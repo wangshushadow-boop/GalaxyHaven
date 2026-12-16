@@ -10,8 +10,66 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "GalaxyHaven.uproject"
+TOOLS_CONFIG = "Release"
 TARGETS = {"editor": "GalaxyHavenEditor", "game": "GalaxyHaven",
            "client": "GalaxyHavenClient", "server": "GalaxyHavenServer"}
+
+
+class Win64:
+    name = "Win64"
+    editor = "UnrealEditor.exe"
+    launcher = ()
+    build_script = "Build.bat"
+    # UBT 按安装目录匹配工具集系列，实际补丁版本由 UBT 校验。
+    msvc = "14.44.35207"
+    toolchain = f"MSVC-{msvc}"
+    build_options = ("-2022", f"-CompilerVersion={msvc}")
+
+    @classmethod
+    def cmake_options(cls, unreal):
+        return ["-G", "Visual Studio 17 2022", "-A", "x64", "-T", f"v143,version={cls.msvc}"]
+
+
+class Linux:
+    name = "Linux"
+    editor = "UnrealEditor"
+    launcher = ("bash",)
+    build_script = "Linux/Build.sh"
+    build_options = ("-buildubt",)
+    clang = "20.1.8"
+    toolchain = f"v26_clang-{clang}-rockylinux8"
+
+    @classmethod
+    def cmake_options(cls, unreal):
+        default = unreal / "Engine/Extras/ThirdPartyNotUE/SDKs/HostLinux/Linux_x64" / cls.toolchain
+        sdk = Path(os.environ.get("LINUX_MULTIARCH_ROOT") or default).expanduser().resolve()
+        root = sdk / "x86_64-unknown-linux-gnu"
+        compiler = root / "bin/clang++"
+        if not compiler.is_file():
+            raise ValueError(f"缺少 {compiler}，请安装 {cls.toolchain} 或设置 LINUX_MULTIARCH_ROOT")
+        version = subprocess.check_output([compiler, "--version"], text=True)
+        if not re.search(rf"clang version {re.escape(cls.clang)}\b", version):
+            raise ValueError(f"需要 Clang {cls.clang}，当前为 {version.strip()}")
+
+        # 规则库和测试程序均使用 UE SDK 的系统头文件与静态 libc++。
+        libs = f'"{root}/lib64/libc++.a" "{root}/lib64/libc++abi.a"'
+        return [
+            f"-DCMAKE_BUILD_TYPE={TOOLS_CONFIG}",
+            f"-DCMAKE_CXX_COMPILER={compiler}",
+            f"-DCMAKE_SYSROOT={root}",
+            "-DCMAKE_CXX_FLAGS=-stdlib=libc++",
+            "-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -nostdlib++",
+            f"-DCMAKE_CXX_STANDARD_LIBRARIES={libs}",
+        ]
+
+
+def host_platform():
+    if platform.machine().lower() in ("amd64", "x86_64"):
+        if sys.platform == "win32":
+            return Win64
+        if sys.platform == "linux":
+            return Linux
+    raise ValueError("仅支持 Windows x64 和 Linux x86_64 原生构建")
 
 
 def run(*args):
@@ -38,7 +96,7 @@ def prepare_tools(config, locked, setup):
         run("git", "clone", "--no-checkout", config["repository"], path)
         run("git", "-C", path, "checkout", "--detach", revision)
     if not (path / ".git").exists() or not (path / "CMakeLists.txt").is_file():
-        raise ValueError(f"缺少可构建的 GameTools 仓库 {path}，请运行 ./Scripts/setup.sh 或检查 GAMETOOLS_ROOT")
+        raise ValueError(f"缺少可构建的 GameTools 仓库 {path}，请运行 Scripts/workspace.py setup 或检查 GAMETOOLS_ROOT")
     head = git(path, "rev-parse", "HEAD")
     dirty = bool(git(path, "status", "--porcelain", "--untracked-files=normal"))
     print(f"GameTools {path} @ {head}" + ("（有本地改动）" if dirty else ""))
@@ -49,18 +107,18 @@ def prepare_tools(config, locked, setup):
     return path
 
 
-def build_tools(path):
-    build = ROOT / "Intermediate" / "GameTools" / "Linux"
-    install = ROOT / "BuildArtifacts" / "GameTools" / "Linux"
-    run("cmake", "-S", path, "-B", build, "-DCMAKE_BUILD_TYPE=Release",
-        "-DBUILD_TESTING=ON")
-    run("cmake", "--build", build, "--config", "Release", "--parallel")
-    run("ctest", "--test-dir", build, "-C", "Release", "--output-on-failure", "--no-tests=error")
-    run("cmake", "--install", build, "--config", "Release", "--prefix", install)
+def build_tools(path, host, unreal):
+    build = ROOT / "Intermediate" / "GameTools" / host.name / host.toolchain
+    install = ROOT / "BuildArtifacts" / "GameTools" / host.name
+    run("cmake", "-S", path, "-B", build, *host.cmake_options(unreal),
+        "-DCMAKE_CXX_STANDARD=20", "-DBUILD_TESTING=ON")
+    run("cmake", "--build", build, "--config", TOOLS_CONFIG, "--parallel")
+    run("ctest", "--test-dir", build, "-C", TOOLS_CONFIG, "--output-on-failure", "--no-tests=error")
+    run("cmake", "--install", build, "--config", TOOLS_CONFIG, "--prefix", install)
 
 
-def engine(config):
-    root = resolve(config, "UE_ROOT") / "Engine"
+def engine(unreal, config):
+    root = unreal / "Engine"
     version = root / "Build" / "Build.version"
     if not version.is_file():
         raise ValueError(f"未找到 {version}，请准备 UE 源码并设置 UE_ROOT")
@@ -69,6 +127,12 @@ def engine(config):
     if actual != config["version"]:
         raise ValueError(f"UE 版本为 {actual}，项目要求 {config['version']}")
     return root
+
+
+def build_target(root, host, name):
+    script = root / "Build/BatchFiles" / host.build_script
+    run(*host.launcher, script, name, host.name, "Development", f"-Project={PROJECT}",
+        "-WaitMutex", *host.build_options)
 
 
 def main():
@@ -83,12 +147,12 @@ def main():
     launch.add_argument("mode", choices=["editor", "client", "server"])
     launch.add_argument("--address", default="127.0.0.1:7777", help="客户端连接地址")
     args = parser.parse_args()
-    if sys.platform != "linux" or platform.machine() != "x86_64":
-        raise ValueError("当前游戏构建脚本仅支持 Linux x86_64")
+    host = host_platform()
     # 使用 YAML 1.2 的 JSON 子集，保持 Python 标准库即可读取。
     config = json.loads((ROOT / "dependencies.yaml").read_text(encoding="utf-8"))
+    unreal = resolve(config["unreal"], "UE_ROOT")
     if args.action == "run":
-        editor = engine(config["unreal"]) / "Binaries/Linux/UnrealEditor"
+        editor = engine(unreal, config["unreal"]) / "Binaries" / host.name / host.editor
         if not editor.is_file():
             raise ValueError("请先编译 UnrealEditor 和 GalaxyHavenEditor")
         modes = {"editor": [], "server": ["/Engine/Maps/Entry", "-server", "-log", "-port=7777"],
@@ -97,15 +161,15 @@ def main():
         return
     tools = prepare_tools(config["gametools"], args.locked, args.action == "setup")
     if args.action == "setup":
-        print("GameTools 就绪。UE 源码路径", resolve(config["unreal"], "UE_ROOT"))
+        print("GameTools 就绪。UE 源码路径", unreal)
         return
-    build_tools(tools)
+    build_tools(tools, host, unreal)
     if args.target == "tools":
         return
-    script = engine(config["unreal"]) / "Build/BatchFiles/Linux/Build.sh"
+    root = engine(unreal, config["unreal"])
     selected = TARGETS.values() if args.target == "all" else [TARGETS[args.target]]
     for name in selected:
-        run("bash", script, name, "Linux", "Development", f"-Project={PROJECT}", "-WaitMutex")
+        build_target(root, host, name)
 
 
 if __name__ == "__main__":

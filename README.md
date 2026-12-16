@@ -11,7 +11,7 @@
 ```text
 Workspace/
 ├── UnrealEngine/    UE 5.9 源码与编译工具
-├── GameTools/       独立 C++17 规则库
+├── GameTools/       独立 C++20 规则库
 └── GalaxyHaven/     当前游戏工程与构建脚本
 ```
 
@@ -21,51 +21,45 @@ Workspace/
 | [GameTools](https://github.com/wangshushadow-boop/GameTools) | 可独立测试的计算和规则，当前实现同类物品转移数量计算 |
 | GalaxyHaven | 组合引擎与规则，管理世界、权限、玩法、资源和状态提交 |
 
-## 快速开始
+## 构建与运行
 
-脚本当前面向 **Linux x86_64**，需要 Git、Python 3.9+、CMake 3.20+ 和 C++17 编译器。以下命令可在没有 UE 的环境中执行。
+在游戏仓库根目录操作。需要 Git、Python 3.9+、CMake 和 CTest。两个平台均使用 C++20，在当前系统原生构建。运行 `build tools` 可独立验证规则库，无需编译编辑器。
 
-```bash
-git clone https://github.com/wangshushadow-boop/GalaxyHaven.git
-cd GalaxyHaven
-./Scripts/setup.sh
-./Scripts/build.sh tools
-python3 Tests/check_layout.py
-```
+| 环境 | Windows x64 | Linux x86_64 |
+| --- | --- | --- |
+| 编译工具 | VS 2022 17.14、MSVC v143 14.44、Windows SDK 10.0.22621.0+ | UE v26 原生 SDK、Clang 20.1.8、libc++、Make |
+| CMake | 建议 3.31+ | 3.20+ |
+| 安装产物 | `BuildArtifacts/GameTools/Win64/lib/GameTools.lib` | `BuildArtifacts/GameTools/Linux/lib/libGameTools.a` |
 
-首次执行 `setup.sh` 时，如果不存在平级 GameTools 目录，脚本会克隆仓库并检出锁定提交，初始为分离 HEAD。要修改该库时，请先在该仓库切换到开发分支。已有工作树会保留当前分支和改动。UE 由开发者单独安装。
+### 准备环境
 
-构建脚本会编译并测试 GameTools，把头文件和静态库安装至 `BuildArtifacts/GameTools/Linux/`，供 [UE 外部模块](Source/ThirdParty/GameTools/GameTools.Build.cs) 链接。构建产物留在本地。
+- 引擎默认位于 `../UnrealEngine`。其他位置用 `UE_ROOT` 指向含 `Engine/` 的根目录，例如 PowerShell 中的 `$env:UE_ROOT = (Resolve-Path ..\ThirdPart\UnrealEngine).Path`。
+- Windows 在引擎根目录依次运行 `.\Setup.bat`、`.\GenerateProjectFiles.bat`。编译编辑器使用 `.\Engine\Build\BatchFiles\Build.bat UnrealEditor Win64 Development -WaitMutex`。
+- Linux 在引擎根目录运行 `./Setup.sh` 准备依赖。若单独安装了 SDK，设置 `LINUX_MULTIARCH_ROOT` 指向包含 `x86_64-unknown-linux-gnu/` 的 `v26_clang-20.1.8-rockylinux8` 目录。此设置也可供 GameTools 独立构建使用。
 
-## 构建与运行 UE
+### 常用命令
 
-准备 UE 5.9 源码版，按引擎说明完成依赖安装并编译 UnrealEditor。项目按 UE 5.9 构建规则配置。若源码目录不在默认位置，用 `UE_ROOT` 指向包含 `Engine/` 的仓库根目录。
+| 操作 | Windows PowerShell | Linux Bash |
+| --- | --- | --- |
+| 检查或获取依赖 | `python Scripts/workspace.py setup` | `./Scripts/setup.sh` |
+| 检查工程布局和构建脚本 | `python Tests/check_layout.py` | `python3 Tests/check_layout.py` |
+| 编译、测试并安装规则库 | `python Scripts/workspace.py build tools` | `./Scripts/build.sh tools` |
+| 构建游戏编辑器目标 | `python Scripts/workspace.py build editor` | `./Scripts/build.sh editor` |
+| 启动编辑器 | `python Scripts/workspace.py run editor` | `./Scripts/run.sh editor` |
+| 联调服务端 | `python Scripts/workspace.py run server` | `./Scripts/run.sh server` |
+| 联调客户端 | `python Scripts/workspace.py run client` | `./Scripts/run.sh client` |
 
-```bash
-./Scripts/build.sh editor
-./Scripts/run.sh editor
-```
+Windows 可将 `python` 换成本机的 `py -3` 或 `python3.14`。Linux 的三个 Shell 脚本只转发参数给 [workspace.py](Scripts/workspace.py)，也可直接用 `python3 Scripts/workspace.py`。
 
-| 构建命令 | 目标 |
-| --- | --- |
-| `./Scripts/build.sh tools` | 只构建、测试并安装 GameTools |
-| `./Scripts/build.sh editor` | GalaxyHavenEditor |
-| `./Scripts/build.sh game` | GalaxyHaven |
-| `./Scripts/build.sh client` | GalaxyHavenClient |
-| `./Scripts/build.sh server` | GalaxyHavenServer |
-| `./Scripts/build.sh` | 依次构建规则库与全部四个 UE Development 目标 |
+- `setup` 仅在缺少 GameTools 时克隆并检出锁定提交，保留已有工作树的分支和改动。
+- `build` 支持 `tools`、`editor`、`game`、`client`、`server` 和 `all`（默认）。所有 UE 目标均先构建规则库，再按 Development 配置编译。
+- `run` 要求已编译 UnrealEditor 和 GalaxyHavenEditor。联调时在两个终端分别启动服务端和客户端，后者可加 `--address 127.0.0.1:7777`。联调使用编辑器的 `-server` 与 `-game` 模式，独立打包和部署尚未接入。
 
-以下命令在两个终端中运行，使用已编译的编辑器进行本地联调。
+### 维护构建脚本
 
-```bash
-# 终端一
-./Scripts/run.sh server
+[workspace.py](Scripts/workspace.py) 顶部的 `Win64` 和 `Linux` 各自维护工具链版本、编译参数和引擎入口。两个平台共用 `build_tools` 和 `build_target`。缓存按平台与工具链分开，只有测试通过才安装到 `BuildArtifacts/`。
 
-# 终端二
-./Scripts/run.sh client --address 127.0.0.1:7777
-```
-
-联调使用 UnrealEditor 的 `-server` 和 `-game` 模式。独立 Client 和 Server 的内容烘焙、打包与部署后续接入。编辑器内的自动化测试 `GalaxyHaven.GameTools.InventoryTransfer` 用于验证游戏模块对静态库的实际调用。
+[GameTools.Build.cs](Source/ThirdParty/GameTools/GameTools.Build.cs) 负责选择目标平台的头文件和静态库。编辑器自动化测试 `GalaxyHaven.GameTools.InventoryTransfer` 用于检查 UE 内的实际调用。
 
 ## 代码边界
 

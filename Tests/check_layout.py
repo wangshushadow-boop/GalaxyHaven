@@ -2,10 +2,14 @@
 import json
 from pathlib import Path
 import re
+import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "Source"
+sys.path.insert(0, str(ROOT / "Scripts"))
+import workspace
 
 
 class LayoutTest(unittest.TestCase):
@@ -23,7 +27,7 @@ class LayoutTest(unittest.TestCase):
             enabled = {n for n, m in modules.items() if kind in m.get("TargetAllowList", [kind])}
             self.assertEqual(enabled, expected)
             suffix = "" if kind == "Game" else kind
-            rules = (SOURCE / f"GalaxyHaven{suffix}.Target.cs").read_text()
+            rules = (SOURCE / f"GalaxyHaven{suffix}.Target.cs").read_text(encoding="utf-8")
             self.assertIn("TargetType." + kind + ";", rules)
             self.assertEqual(set(re.findall(r'"(GalaxyHaven\w*)"', rules)), expected)
 
@@ -35,6 +39,61 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(config["unreal"]["path"], "../UnrealEngine")
         self.assertFalse((ROOT / ".gitmodules").exists())
         self.assertTrue((SOURCE / "ThirdParty/GameTools/GameTools.Build.cs").is_file())
+
+
+class WorkspaceTest(unittest.TestCase):
+    def test_native_platforms(self):
+        for system, machine, expected in (("win32", "AMD64", "Win64"), ("linux", "x86_64", "Linux")):
+            with patch.object(sys, "platform", system), patch("platform.machine", return_value=machine):
+                self.assertEqual(workspace.host_platform().name, expected)
+        with patch("platform.machine", return_value="arm64"), self.assertRaises(ValueError):
+            workspace.host_platform()
+
+    @patch.object(workspace, "run")
+    def test_build_targets(self, run):
+        scripts = ROOT / "Engine/Build/BatchFiles"
+        for name in workspace.TARGETS.values():
+            workspace.build_target(ROOT / "Engine", workspace.Win64, name)
+            self.assertEqual(run.call_args.args[:4], (scripts / "Build.bat", name, "Win64", "Development"))
+            workspace.build_target(ROOT / "Engine", workspace.Linux, name)
+            self.assertEqual(run.call_args.args[:5], ("bash", scripts / "Linux/Build.sh", name, "Linux", "Development"))
+
+    @patch.object(workspace, "run")
+    @patch.object(workspace, "engine", return_value=ROOT / "Engine")
+    @patch.object(Path, "is_file", return_value=True)
+    def test_launch(self, exists, engine, run):
+        for host, binary in ((workspace.Win64, "UnrealEditor.exe"), (workspace.Linux, "UnrealEditor")):
+            editor = ROOT / "Engine/Binaries" / host.name / binary
+            with patch.object(workspace, "host_platform", return_value=host):
+                for mode, flag in (("editor", None), ("client", "-game"), ("server", "-server")):
+                    with patch.object(sys, "argv", ["workspace.py", "run", mode]):
+                        workspace.main()
+                    self.assertEqual(run.call_args.args[:2], (editor, workspace.PROJECT))
+                    if flag:
+                        self.assertIn(flag, run.call_args.args)
+
+    @patch.object(workspace, "run")
+    def test_reject_wrong_clang(self, run):
+        with patch.object(Path, "is_file", return_value=True), \
+             patch("subprocess.check_output", return_value="clang version 20.1.2"), \
+             self.assertRaisesRegex(ValueError, "Clang 20.1.8"):
+            workspace.build_tools(ROOT, workspace.Linux, ROOT)
+        run.assert_not_called()
+
+    @patch.object(workspace, "run")
+    def test_shared_build_steps(self, run):
+        for host in (workspace.Win64, workspace.Linux):
+            run.reset_mock()
+            with patch.object(host, "cmake_options", return_value=["-DTEST_OPTION=ON"]):
+                workspace.build_tools(ROOT, host, ROOT)
+            configure, build, test, install = [call.args for call in run.call_args_list]
+            self.assertIn("-DTEST_OPTION=ON", configure)
+            self.assertEqual(build[:2], ("cmake", "--build"))
+            self.assertEqual(test[:2], ("ctest", "--test-dir"))
+            self.assertEqual(install[:2], ("cmake", "--install"))
+            self.assertEqual(build[2], test[2])
+            self.assertEqual(build[2], install[2])
+            self.assertEqual(install[-1], ROOT / "BuildArtifacts/GameTools" / host.name)
 
 
 if __name__ == "__main__":

@@ -7,18 +7,20 @@ public class GameTools : ModuleRules
     public GameTools(ReadOnlyTargetRules Target) : base(Target)
     {
         Type = ModuleType.External;
-        if (Target.Platform != UnrealTargetPlatform.Linux)
+        if ((Target.Platform != UnrealTargetPlatform.Win64 && Target.Platform != UnrealTargetPlatform.Linux)
+            || Target.Architecture != UnrealArch.X64)
         {
-            throw new BuildException("GalaxyHaven currently supports Linux x86_64. Add a matching GameTools build before enabling other platforms.");
+            throw new BuildException("GameTools supports Win64 and Linux x86_64.");
         }
 
         string Root = Path.GetFullPath(Path.Combine(ModuleDirectory, "..", "..", "..",
-                                                   "BuildArtifacts", "GameTools", "Linux"));
+                                                   "BuildArtifacts", "GameTools", Target.Platform.ToString()));
         string Include = Path.Combine(Root, "include");
-        string Archive = Path.Combine(Root, "lib", "libGameTools.a");
+        string Archive = Path.Combine(Root, "lib",
+            Target.Platform == UnrealTargetPlatform.Win64 ? "GameTools.lib" : "libGameTools.a");
         if (!Directory.Exists(Include) || !File.Exists(Archive))
         {
-            throw new BuildException("Missing GameTools. Run ./Scripts/build.sh tools from GalaxyHaven first.");
+            throw new BuildException($"Missing GameTools for {Target.Platform}. Run Scripts/workspace.py build tools with Python 3 first.");
         }
 
         PublicSystemIncludePaths.Add(Include);
