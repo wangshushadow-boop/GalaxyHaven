@@ -1,0 +1,17 @@
+/Binaries/
+/DerivedDataCache/
+/Intermediate/
+/Saved/
+/BuildArtifacts/
+/.vs/
+/.vscode/
+/.idea/
+*.sln
+*.suo
+*.code-workspace
+*.xcodeproj/
+*.xcworkspace/
+Plugins/**/Binaries/
+Plugins/**/Intermediate/
+__pycache__/
+*.pyc
