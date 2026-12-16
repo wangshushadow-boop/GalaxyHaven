@@ -1,0 +1,38 @@
+{
+    "FileVersion": 3,
+    "EngineAssociation": "",
+    "Category": "Games",
+    "Description": "GalaxyHaven",
+    "Modules": [
+        {
+            "Name": "GalaxyHaven",
+            "Type": "Runtime",
+            "LoadingPhase": "Default"
+        },
+        {
+            "Name": "GalaxyHavenGameplay",
+            "Type": "Runtime",
+            "LoadingPhase": "Default"
+        },
+        {
+            "Name": "GalaxyHavenClient",
+            "Type": "Runtime",
+            "LoadingPhase": "Default",
+            "TargetAllowList": [
+                "Client",
+                "Game",
+                "Editor"
+            ]
+        },
+        {
+            "Name": "GalaxyHavenServer",
+            "Type": "Runtime",
+            "LoadingPhase": "Default",
+            "TargetAllowList": [
+                "Server",
+                "Game",
+                "Editor"
+            ]
+        }
+    ]
+}

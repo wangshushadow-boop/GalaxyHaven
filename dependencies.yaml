@@ -1,0 +1,12 @@
+{
+  "unreal": {
+    "path": "../UnrealEngine",
+    "version": "5.9"
+  },
+  "gametools": {
+    "path": "../GameTools",
+    "repository": "https://github.com/wangshushadow-boop/GameTools.git",
+    "revision": "afe5ca39afe7ea49d9d3106847efcf4a2225f08e",
+    "build_type": "static"
+  }
+}
