@@ -1,5 +1,6 @@
 """无需 UE 即可检查模块、构建目标和依赖锁的基本一致性。"""
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -81,6 +82,18 @@ class WorkspaceTest(unittest.TestCase):
         run.assert_not_called()
 
     @patch.object(workspace, "run")
+    def test_tools_cache(self, run):
+        def cache(flags):
+            with patch.dict(os.environ, CXXFLAGS=flags):
+                run.reset_mock()
+                workspace.build_tools(ROOT, workspace.Win64, ROOT)
+                return run.call_args_list[0].args[4]
+
+        initial = cache("/DFIRST")
+        self.assertNotEqual(initial, cache("/DSECOND"))
+        self.assertEqual(initial, cache("/DFIRST"))
+
+    @patch.object(workspace, "run")
     def test_shared_build_steps(self, run):
         for host in (workspace.Win64, workspace.Linux):
             run.reset_mock()
@@ -88,6 +101,8 @@ class WorkspaceTest(unittest.TestCase):
                 workspace.build_tools(ROOT, host, ROOT)
             configure, build, test, install, game, game_build, game_test = [call.args for call in run.call_args_list]
             self.assertIn("-DTEST_OPTION=ON", configure)
+            self.assertIn("-DGAMETOOLS_BUILD_INVENTORY=ON", configure)
+            self.assertIn("-DGAMETOOLS_BUILD_MATH=ON", configure)
             self.assertEqual(build[:2], ("cmake", "--build"))
             self.assertEqual(test[:2], ("ctest", "--test-dir"))
             self.assertEqual(install[:2], ("cmake", "--install"))

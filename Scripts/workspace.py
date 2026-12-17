@@ -1,5 +1,6 @@
 """GalaxyHaven 开发入口。依赖路径相对于项目根目录，不改变已有仓库的分支。"""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -108,16 +109,22 @@ def prepare_tools(config, locked, setup):
 
 
 def build_tools(path, host, unreal):
-    build = ROOT / "Intermediate" / "GameTools" / host.name / host.toolchain
-    install = ROOT / "BuildArtifacts" / "GameTools" / host.name
     options = host.cmake_options(unreal)
+    # CMake 只在首次配置时读取部分环境参数。按源码、SDK 参数和环境隔离缓存。
+    env = {name: os.environ.get(name, "") for name in (
+        "CXX", "CXXFLAGS", "LDFLAGS", "CL", "_CL_", "CMAKE_TOOLCHAIN_FILE", "CMAKE_GENERATOR")}
+    inputs = json.dumps([str(path), options, env], sort_keys=True)
+    cache = hashlib.sha256(inputs.encode()).hexdigest()[:12]
+    build = ROOT / "Intermediate" / "GameTools" / host.name / host.toolchain / cache
+    install = ROOT / "BuildArtifacts" / "GameTools" / host.name
 
     def build_and_test(source, output, *args):
         run("cmake", "-S", source, "-B", output, *options, "-DCMAKE_CXX_STANDARD=20", *args)
         run("cmake", "--build", output, "--config", TOOLS_CONFIG, "--parallel")
         run("ctest", "--test-dir", output, "-C", TOOLS_CONFIG, "--output-on-failure", "--no-tests=error")
 
-    build_and_test(path, build, "-DBUILD_TESTING=ON")
+    build_and_test(path, build, "-DBUILD_TESTING=ON",
+                   "-DGAMETOOLS_BUILD_INVENTORY=ON", "-DGAMETOOLS_BUILD_MATH=ON")
     run("cmake", "--install", build, "--config", TOOLS_CONFIG, "--prefix", install)
     # 用游戏实际链接的安装产物验证库存提交，不依赖编辑器。
     build_and_test(ROOT / "Tests", build / "GameTests", f"-DGAMETOOLS_INSTALL={install}")
