@@ -126,8 +126,30 @@ def build_tools(path, host, unreal):
     build_and_test(path, build, "-DBUILD_TESTING=ON",
                    "-DGAMETOOLS_BUILD_INVENTORY=ON", "-DGAMETOOLS_BUILD_MATH=ON")
     run("cmake", "--install", build, "--config", TOOLS_CONFIG, "--prefix", install)
-    # 用游戏实际链接的安装产物验证库存提交，不依赖编辑器。
+    # 用游戏实际链接的安装产物验证库存和星图，不依赖编辑器。
     build_and_test(ROOT / "Tests", build / "GameTests", f"-DGAMETOOLS_INSTALL={install}")
+    return build / "GameTests"
+
+
+def export_galaxy(binaries, host, seed, homes):
+    from galaxy_preview import render
+
+    program = (binaries / TOOLS_CONFIG / "galaxy_export.exe" if host.name == "Win64"
+               else binaries / "galaxy_export")
+    atlas = json.loads(subprocess.check_output([program, seed, homes], cwd=ROOT))
+    preview = render(atlas)
+    output = ROOT / "Saved" / "Galaxy" / f'galaxy-{atlas["seed"]}-{int(homes)}'
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.with_suffix(".json").write_text(json.dumps(atlas, ensure_ascii=False, indent=2), encoding="utf-8")
+    output.with_suffix(".svg").write_text(preview, encoding="utf-8")
+    print("星表", output.with_suffix(".json"))
+    print("星图", output.with_suffix(".svg"))
+
+
+def seed_value(value):
+    if not re.fullmatch(r"[0-9]+", value) or int(value) > 0xffffffff:
+        raise argparse.ArgumentTypeError("种子须为 0～4294967295 的十进制整数")
+    return str(int(value))
 
 
 def engine(unreal, config):
@@ -153,22 +175,30 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     setup = commands.add_parser("setup")
     build = commands.add_parser("build")
-    for command in (setup, build):
+    galaxy = commands.add_parser("galaxy", help="生成 JSON 星表和 SVG 预览")
+    galaxy.add_argument("--seed", type=seed_value, default="2026", help="世界种子，0～4294967295")
+    galaxy.add_argument("--homes", choices=list("01234"), default="0", help="预览家园数，默认只显示公共星图")
+    for command in (setup, build, galaxy):
         command.add_argument("--locked", action="store_true", help="严格校验 GameTools 版本和本地改动")
     build.add_argument("target", nargs="?", default="all", choices=["tools", "all", *TARGETS])
     launch = commands.add_parser("run")
-    launch.add_argument("mode", choices=["editor", "client", "server"])
+    launch.add_argument("mode", choices=["editor", "standalone", "client", "server"])
     launch.add_argument("--address", default="127.0.0.1:7777", help="客户端连接地址")
+    launch.add_argument("--seed", type=seed_value, help="单机或联调服务端的银河种子")
     args = parser.parse_args()
     host = host_platform()
     # 使用 YAML 1.2 的 JSON 子集，保持 Python 标准库即可读取。
     config = json.loads((ROOT / "dependencies.yaml").read_text(encoding="utf-8"))
     unreal = resolve(config["unreal"], "UE_ROOT")
     if args.action == "run":
+        if args.seed and args.mode not in ("standalone", "server"):
+            parser.error("只有单机和服务端可以指定银河种子")
         editor = engine(unreal, config["unreal"]) / "Binaries" / host.name / host.editor
         if not editor.is_file():
             raise ValueError("请先编译 UnrealEditor 和 GalaxyHavenEditor")
-        modes = {"editor": [], "server": ["/Engine/Maps/Entry", "-server", "-log", "-port=7777"],
+        entry = "/Engine/Maps/Entry" + (f"?GalaxySeed={args.seed}" if args.seed else "")
+        modes = {"editor": [], "standalone": [entry, "-game"],
+                 "server": [entry, "-server", "-log", "-port=7777"],
                  "client": [args.address, "-game", "-log"]}
         run(editor, PROJECT, *modes[args.mode])
         return
@@ -176,7 +206,10 @@ def main():
     if args.action == "setup":
         print("GameTools 就绪。UE 源码路径", unreal)
         return
-    build_tools(tools, host, unreal)
+    binaries = build_tools(tools, host, unreal)
+    if args.action == "galaxy":
+        export_galaxy(binaries, host, args.seed, args.homes)
+        return
     if args.target == "tools":
         return
     root = engine(unreal, config["unreal"])

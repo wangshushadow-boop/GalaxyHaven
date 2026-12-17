@@ -1,0 +1,147 @@
+#include "Galaxy/SGHGalaxyMap.h"
+#include "Galaxy/SGHGalaxyCanvas.h"
+#include "Galaxy/GHChartStyle.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "Styling/CoreStyle.h"
+#include "Widgets/Images/SImage.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/Text/STextBlock.h"
+
+#define LOCTEXT_NAMESPACE "GHGalaxyMap"
+
+namespace
+{
+    const FLinearColor SecondaryInk = FColor(158, 182, 211);
+    const FLinearColor SurfaceInk = FColor(14, 27, 46);
+
+    TSharedRef<STextBlock> Caption(const FString& Value, int32 Size, FLinearColor Color, bool bBold = false)
+    {
+        return SNew(STextBlock).Text(FText::FromString(Value)).ColorAndOpacity(Color)
+            .Font(FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", Size));
+    }
+}
+
+void SGHGalaxyMap::Construct(const FArguments&, APlayerController* Controller)
+{
+    Player = Controller;
+    ChildSlot.HAlign(HAlign_Center).VAlign(VAlign_Center)
+    [
+        SNew(STextBlock).Text(LOCTEXT("Sync", "正在接收公共星图…"))
+    ];
+}
+
+void SGHGalaxyMap::Tick(const FGeometry&, double, float)
+{
+    // 本地控制器可能早于 GameState 和首个网络快照就绪。
+    if (!Player.IsValid() || Canvas.IsValid()) return;
+    const auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (!State) return;
+    const auto& Chart = State->GetChart();
+    if (Chart.bFailed)
+    {
+        ChildSlot[SNew(STextBlock).Text(LOCTEXT("Error", "公共星图不可用，请检查世界种子。"))];
+        Player.Reset();
+        return;
+    }
+    if (Chart.Planets.IsEmpty()) return;
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven chart ready: seed=%u planets=%d"), Chart.Seed, Chart.Planets.Num());
+    SAssignNew(Canvas, SGHGalaxyCanvas, Chart).OnSelectionChanged(this, &SGHGalaxyMap::UpdateDetails);
+    ChildSlot.HAlign(HAlign_Fill).VAlign(VAlign_Fill)
+    [
+        SNew(SHorizontalBox)
+        + SHorizontalBox::Slot().FillWidth(1)
+        [
+            SNew(SVerticalBox)
+            + SVerticalBox::Slot().FillHeight(1)[Canvas.ToSharedRef()]
+            + SVerticalBox::Slot().AutoHeight().Padding(16, 8)
+            [
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().VAlign(VAlign_Center)
+                [
+                    SNew(STextBlock).Text(LOCTEXT("Controls", "滚轮缩放     左键拖动     点击选星"))
+                    .AutoWrapText(true).ColorAndOpacity(SecondaryInk)
+                ]
+                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(12, 0)
+                [
+                    SNew(STextBlock).Text_Lambda([Weak = Canvas.ToWeakPtr()]
+                    {
+                        const auto Map = Weak.Pin();
+                        return Map ? FText::FromString(FString::Printf(TEXT("%d%%"), Map->ZoomPercent())) : FText::GetEmpty();
+                    })
+                ]
+                + SHorizontalBox::Slot().AutoWidth()
+                [
+                    SNew(SButton).ButtonStyle(GH::ChartStyle::Button()).ContentPadding(FMargin(14, 9)).Text(LOCTEXT("Fit", "重置视图"))
+                    .ButtonColorAndOpacity(FLinearColor(FColor(43, 66, 94))).ForegroundColor(FLinearColor::White)
+                    .OnClicked(Canvas.ToSharedRef(), &SGHGalaxyCanvas::ResetView)
+                ]
+            ]
+        ]
+        + SHorizontalBox::Slot().AutoWidth()
+        [
+            SNew(SBox).WidthOverride(278)
+            [
+                SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+                .BorderBackgroundColor(SurfaceInk).Padding(FMargin(22, 16))
+                [
+                    SNew(SVerticalBox)
+                    + SVerticalBox::Slot().AutoHeight()
+                    [
+                        Caption(FString::Printf(TEXT("星球详情     /     种子 %u"), Chart.Seed), 11, SecondaryInk)
+                    ]
+                    + SVerticalBox::Slot().FillHeight(1)
+                    [
+                        SNew(SScrollBox)
+                        + SScrollBox::Slot()[SAssignNew(Details, SBox)]
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0, 12, 0, 0)
+                    [
+                        SNew(SButton).ButtonStyle(GH::ChartStyle::Button()).HAlign(HAlign_Center).ContentPadding(FMargin(10, 12))
+                        .ButtonColorAndOpacity(FLinearColor(FColor(102, 222, 207))).ForegroundColor(SurfaceInk)
+                        .Text(LOCTEXT("Focus", "定位选中星球"))
+                        .OnClicked(Canvas.ToSharedRef(), &SGHGalaxyCanvas::CenterSelection)
+                    ]
+                ]
+            ]
+        ]
+    ];
+    UpdateDetails();
+}
+
+void SGHGalaxyMap::UpdateDetails()
+{
+    const auto& P = Canvas->Selected();
+    const bool bCenter = P.Previous == INDEX_NONE;
+    const auto Accent = GH::StarArt::Tint(P);
+    const auto Stack = SNew(SVerticalBox);
+    Stack->AddSlot().HAlign(HAlign_Center).AutoHeight().Padding(0, 8)
+    [
+        SNew(SBox).WidthOverride(186).HeightOverride(186)
+        [
+            SNew(SImage).Image(Canvas->Portrait())
+        ]
+    ];
+    Stack->AddSlot().AutoHeight()[Caption(P.Id + TEXT("   /   ") +
+        (bCenter ? FString(TEXT("中央主星")) : P.Arm + TEXT("臂 · 资源星球")), 11, Accent, true)];
+    Stack->AddSlot().AutoHeight().Padding(0, 5, 0, 2)[Caption(P.Name, 22, FLinearColor::White, true)];
+    const auto AddInfo = [&](const TCHAR* Key, const FString& Value)
+    {
+        Stack->AddSlot().AutoHeight().Padding(0, 15, 0, 4)[Caption(Key, 10, SecondaryInk)];
+        const auto Content = Caption(Value, 12, FLinearColor::White);
+        Content->SetAutoWrapText(true);
+        Stack->AddSlot().AutoHeight()[Content];
+    };
+    AddInfo(TEXT("星球直径"), FString::Printf(TEXT("%d m"), P.DiameterM));
+    AddInfo(bCenter ? TEXT("公共设施") : TEXT("可采资源"),
+            bCenter ? FString(TEXT("任务大厅、商店、家园登记处")) : P.Resources);
+    AddInfo(TEXT("通行规则"), bCenter ? TEXT("公共安全区") : P.bFree ? TEXT("免费往返") : TEXT("普通航线"));
+    if (!bCenter) AddInfo(TEXT("从主星出发"), Canvas->Route());
+    Details->SetContent(Stack);
+}
+
+#undef LOCTEXT_NAMESPACE

@@ -1,0 +1,208 @@
+#include "Galaxy/SGHGalaxyCanvas.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Rendering/DrawElements.h"
+#include "Styling/CoreStyle.h"
+
+void SGHGalaxyCanvas::Construct(const FArguments& Args, const FGHGalaxyChart& InChart)
+{
+    Chart = InChart;
+    SelectionChanged = Args._OnSelectionChanged;
+    SetClipping(EWidgetClipping::ClipToBounds);
+    SetCursor(EMouseCursor::GrabHand);
+    Sky.MakeSky(Chart, Background);
+    Sprites.SetNum(Chart.Planets.Num());
+    for (int32 I = 0; I < Sprites.Num(); ++I)
+    {
+        Sprites[I].MakePlanet(Chart.Planets[I]);
+    }
+}
+
+FString SGHGalaxyCanvas::Route() const
+{
+    TArray<FString> Stops;
+    for (int32 I = View.Selected; Chart.Planets.IsValidIndex(I); I = Chart.Planets[I].Previous)
+    {
+        Stops.Insert(Chart.Planets[I].Name, 0);
+    }
+    return FString::Join(Stops, TEXT(" → "));
+}
+
+int32 SGHGalaxyCanvas::OnPaint(const FPaintArgs&, const FGeometry& Geometry, const FSlateRect&,
+    FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle&, bool) const
+{
+    using namespace GH::StarArt;
+    const FVector2f Size(Geometry.GetLocalSize());
+    const auto At = [&](int32 I) { return View.Project(Chart.Planets[I].Position, Size); };
+    const auto Box = [&](int32 Z, FVector2f Center, FVector2f Extent, const FSlateBrush* Brush, FLinearColor Ink)
+    {
+        FSlateDrawElement::MakeBox(Out, Layer + Z,
+            Geometry.ToPaintGeometry(Extent, FSlateLayoutTransform(Center - Extent * .5f)),
+            Brush, ESlateDrawEffect::None, Ink);
+    };
+    const auto Line = [&](int32 Z, TArray<FVector2f> Points, FLinearColor Ink, float Width)
+    {
+        FSlateDrawElement::MakeLines(Out, Layer + Z, Geometry.ToPaintGeometry(), MoveTemp(Points),
+                                     ESlateDrawEffect::None, Ink, true, Width);
+    };
+    const auto Ring = [&](int32 Z, FVector2f Center, float Radius, FLinearColor Ink, int32 Count)
+    {
+        TArray<FVector2f> Points;
+        Points.Reserve(Count + 1);
+        for (int32 J = 0; J <= Count; ++J)
+        {
+            const float Angle = UE_TWO_PI * J / Count;
+            Points.Add(Center + FVector2f(FMath::Cos(Angle), FMath::Sin(Angle)) * Radius);
+        }
+        Line(Z, MoveTemp(Points), Ink, 1.15f);
+    };
+
+    const float R = View.Radius(Size);
+    Box(0, Size * .5f, Size, &Background.Brush, FLinearColor::White);
+    Box(1, At(0), FVector2f(R * 2), &Sky.Brush, FLinearColor::White);
+    for (int32 J = 1; J <= 4; ++J)
+    {
+        Ring(1, At(0), R * J * .25f, FLinearColor(.16f, .33f, .52f, .16f), 128);
+    }
+
+    TSet<int32> Path;
+    for (int32 I = View.Selected; Chart.Planets.IsValidIndex(I); I = Chart.Planets[I].Previous)
+    {
+        Path.Add(I);
+    }
+    for (int32 I = 1; I < Chart.Planets.Num(); ++I)
+    {
+        const auto& Planet = Chart.Planets[I];
+        if (!Chart.Planets.IsValidIndex(Planet.Previous)) continue;
+        TArray<FVector2f> Points;
+        for (int32 J = 0; J <= 24; ++J)
+        {
+            const auto P = RoutePoint(Chart.Planets[Planet.Previous].Position, Planet.Position,
+                                      Planet.Previous == 0, J / 24.f);
+            Points.Add(View.Project(P, Size));
+        }
+        const bool bPath = Path.Contains(I);
+        Line(2, MoveTemp(Points), Tint(Planet).CopyWithNewOpacity(bPath ? 1.f : .68f), bPath ? 2.6f : 1.5f);
+    }
+
+    const auto Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+    static const FSlateRoundedBoxBrush Label(FLinearColor::White, 5.f);
+    for (int32 I = 0; I < Chart.Planets.Num(); ++I)
+    {
+        const auto& Planet = Chart.Planets[I];
+        const bool bSelected = I == View.Selected;
+        const bool bHot = I == Hovered || bSelected;
+        const auto Ink = Tint(Planet);
+        const FVector2f P = At(I);
+        const float Half = I == 0 ? 23.f : 12.f * FMath::Sqrt(Planet.DiameterM / 500.f);
+        if (P.X < -60 || P.Y < -55 || P.X > Size.X + 60 || P.Y > Size.Y + 55) continue;
+        Box(3, P, FVector2f(Half * 2), &Sprites[I].Brush, FLinearColor::White);
+        if (bHot)
+        {
+            Ring(4, P, Half + 2, Ink, 48);
+            if (bSelected) Ring(4, P, Half + 6, Ink.CopyWithNewOpacity(.4f), 48);
+        }
+
+        // 缩小后优先显示主星、选中星和指针下的星球。
+        if (!bHot && I != 0 && R < 250.f) continue;
+        const auto Font = FCoreStyle::GetDefaultFontStyle(bHot ? "Bold" : "Regular", bHot ? 13 : 11);
+        const FVector2f TextSize(Measure->Measure(Planet.Name, Font));
+        const auto Position = P + FVector2f(0, Half + (bHot ? 18.f : 11.f));
+        Box(5, Position, TextSize + FVector2f(9, 3), &Label, FLinearColor(.002f, .005f, .013f, .86f));
+        FSlateDrawElement::MakeText(Out, Layer + 6,
+            Geometry.ToPaintGeometry(TextSize, FSlateLayoutTransform(Position - TextSize * .5f)),
+            Planet.Name, Font, ESlateDrawEffect::None, bHot ? Ink : FLinearColor(.75f, .84f, .94f));
+    }
+    return Layer + 6;
+}
+
+FReply SGHGalaxyCanvas::OnMouseWheel(const FGeometry& Geometry, const FPointerEvent& Mouse)
+{
+    const FVector2f Point(Geometry.AbsoluteToLocal(Mouse.GetScreenSpacePosition()));
+    const FVector2f Size(Geometry.GetLocalSize());
+    View.ZoomAt(Mouse.GetWheelDelta(), Point, Size);
+    Hovered = View.Hit(Chart, Point, Size);
+    Invalidate(EInvalidateWidgetReason::Paint);
+    return FReply::Handled();
+}
+
+FReply SGHGalaxyCanvas::OnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Mouse)
+{
+    if (Mouse.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Unhandled();
+    LastPoint = PressPoint = FVector2f(Geometry.AbsoluteToLocal(Mouse.GetScreenSpacePosition()));
+    bDragging = false;
+    return FReply::Handled().CaptureMouse(SharedThis(this));
+}
+
+FReply SGHGalaxyCanvas::OnMouseMove(const FGeometry& Geometry, const FPointerEvent& Mouse)
+{
+    const FVector2f Point(Geometry.AbsoluteToLocal(Mouse.GetScreenSpacePosition()));
+    const FVector2f Size(Geometry.GetLocalSize());
+    if (HasMouseCapture())
+    {
+        bDragging |= (Point - PressPoint).SizeSquared() > 16.f;
+        if (bDragging)
+        {
+            View.Pan(Point - LastPoint, Size);
+            LastPoint = Point;
+            Invalidate(EInvalidateWidgetReason::Paint);
+        }
+    }
+    const int32 Hit = bDragging ? INDEX_NONE : View.Hit(Chart, Point, Size);
+    if (Hovered != Hit)
+    {
+        Hovered = Hit;
+        Invalidate(EInvalidateWidgetReason::Paint);
+    }
+    SetCursor(bDragging ? EMouseCursor::GrabHandClosed : Hit == INDEX_NONE ? EMouseCursor::GrabHand : EMouseCursor::Hand);
+    return FReply::Handled();
+}
+
+FReply SGHGalaxyCanvas::OnMouseButtonUp(const FGeometry& Geometry, const FPointerEvent& Mouse)
+{
+    if (!HasMouseCapture() || Mouse.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Unhandled();
+    const FVector2f Point(Geometry.AbsoluteToLocal(Mouse.GetScreenSpacePosition()));
+    if (!bDragging && (Point - PressPoint).SizeSquared() <= 16.f)
+    {
+        const int32 Hit = View.Hit(Chart, Point, FVector2f(Geometry.GetLocalSize()));
+        if (Hit != INDEX_NONE && Hit != View.Selected)
+        {
+            View.Selected = Hit;
+            SelectionChanged.ExecuteIfBound();
+            Invalidate(EInvalidateWidgetReason::Paint);
+        }
+    }
+    return FReply::Handled().ReleaseMouseCapture();
+}
+
+void SGHGalaxyCanvas::OnMouseCaptureLost(const FCaptureLostEvent&)
+{
+    bDragging = false;
+    SetCursor(EMouseCursor::GrabHand);
+}
+
+void SGHGalaxyCanvas::OnMouseLeave(const FPointerEvent& Mouse)
+{
+    SLeafWidget::OnMouseLeave(Mouse);
+    Hovered = INDEX_NONE;
+    Invalidate(EInvalidateWidgetReason::Paint);
+}
+
+FReply SGHGalaxyCanvas::ResetView()
+{
+    View.Zoom = 1;
+    View.Offset = FVector2f::ZeroVector;
+    Hovered = INDEX_NONE;
+    Invalidate(EInvalidateWidgetReason::Paint);
+    return FReply::Handled();
+}
+
+FReply SGHGalaxyCanvas::CenterSelection()
+{
+    View.Zoom = FMath::Max(2.f, View.Zoom);
+    View.Offset = FVector2f(-Selected().Position.X, Selected().Position.Y);
+    Hovered = INDEX_NONE;
+    Invalidate(EInvalidateWidgetReason::Paint);
+    return FReply::Handled();
+}

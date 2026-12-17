@@ -1,5 +1,6 @@
 #include "Inventory/GHInventoryGameMode.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Galaxy/GHGalaxyGameState.h"
 
 AGHInventoryPlayerController::AGHInventoryPlayerController()
 {
@@ -9,4 +10,5 @@ AGHInventoryPlayerController::AGHInventoryPlayerController()
 AGHInventoryGameMode::AGHInventoryGameMode()
 {
     PlayerControllerClass = AGHInventoryPlayerController::StaticClass();
+    GameStateClass = AGHGalaxyGameState::StaticClass();
 }

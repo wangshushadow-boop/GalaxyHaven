@@ -1,4 +1,5 @@
 """无需 UE 即可检查模块、构建目标和依赖锁的基本一致性。"""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -43,6 +44,13 @@ class LayoutTest(unittest.TestCase):
 
 
 class WorkspaceTest(unittest.TestCase):
+    def test_seed_range(self):
+        for seed in ("0", "2026", "4294967295"):
+            self.assertEqual(workspace.seed_value(seed), seed)
+        for seed in ("", "-1", "4294967296", "42?other", "+1"):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                workspace.seed_value(seed)
+
     def test_native_platforms(self):
         for system, machine, expected in (("win32", "AMD64", "Win64"), ("linux", "x86_64", "Linux")):
             with patch.object(sys, "platform", system), patch("platform.machine", return_value=machine):
@@ -72,6 +80,11 @@ class WorkspaceTest(unittest.TestCase):
                     self.assertEqual(run.call_args.args[:2], (editor, workspace.PROJECT))
                     if flag:
                         self.assertIn(flag, run.call_args.args)
+                for mode, flag in (("server", "-server"), ("standalone", "-game")):
+                    with patch.object(sys, "argv", ["workspace.py", "run", mode, "--seed", "0"]):
+                        workspace.main()
+                    self.assertIn("/Engine/Maps/Entry?GalaxySeed=0", run.call_args.args)
+                    self.assertIn(flag, run.call_args.args)
 
     @patch.object(workspace, "run")
     def test_reject_wrong_clang(self, run):

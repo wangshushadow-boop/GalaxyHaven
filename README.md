@@ -2,7 +2,7 @@
 
 一款以星球探索、基地建造和多人角色扮演为目标的游戏。本仓库是 Unreal Engine 工程入口，负责游戏规则、内容、客户端、权威服务器和引擎接入。
 
-**当前进度**　[木材转移示例](#背包与私人箱子)已接入 GameTools，可在终端验证存取操作。UE 工程使用引擎自带的 Entry 空地图，尚无可玩星球。背包界面和联机同步仍需在 UE 5.9 源码环境中实机验证。
+**当前进度**　[银河星图](#银河星图)支持生成、导出和游戏内交互，单机与联机均可查看公共航线。右上角可切换到[背包与私人箱子](#背包与私人箱子)。UE 使用引擎自带的 Entry 空地图，尚无可登陆地表。
 
 ## 工作区
 
@@ -22,6 +22,8 @@ Workspace/
 | GalaxyHaven | 组合引擎与规则，管理世界、权限、玩法、资源和状态提交 |
 
 ## 构建与运行
+
+Windows 编译完成后，双击根目录的 [打开UE编辑器.bat](打开UE编辑器.bat) 进入工程，或双击 [运行游戏.bat](运行游戏.bat) 直接以单机模式进入星图（种子 2026，D3D11，1280 × 800 窗口）。两个脚本优先使用 `UE_ROOT`，未设置时依次查找 `../ThirdPart/UnrealEngine` 和 `../UnrealEngine`。
 
 在游戏仓库根目录操作。需要 Git、Python 3.9+、CMake 和 CTest。两个平台均使用 C++20，在当前系统原生构建。运行 `build tools` 可独立验证规则库，无需编译编辑器。
 
@@ -46,6 +48,7 @@ Workspace/
 | 编译、测试并安装规则库 | `python Scripts/workspace.py build tools` | `./Scripts/build.sh tools` |
 | 构建游戏编辑器目标 | `python Scripts/workspace.py build editor` | `./Scripts/build.sh editor` |
 | 启动编辑器 | `python Scripts/workspace.py run editor` | `./Scripts/run.sh editor` |
+| 单机查看星图 | `python Scripts/workspace.py run standalone` | `./Scripts/run.sh standalone` |
 | 联调服务端 | `python Scripts/workspace.py run server` | `./Scripts/run.sh server` |
 | 联调客户端 | `python Scripts/workspace.py run client` | `./Scripts/run.sh client` |
 
@@ -54,6 +57,41 @@ Windows 可将 `python` 换成本机的 `py -3` 或 `python3.14`。Linux 的三�
 - `setup` 仅在缺少 GameTools 时克隆并检出锁定提交，保留已有工作树的分支和改动。
 - `build` 支持 `tools`、`editor`、`game`、`client`、`server` 和 `all`（默认）。所有 UE 目标均先构建规则库，再按 Development 配置编译。
 - `run` 要求已编译 UnrealEditor 和 GalaxyHavenEditor。联调时在两个终端分别启动服务端和客户端，后者可加 `--address 127.0.0.1:7777`。联调使用编辑器的 `-server` 与 `-game` 模式，独立打包和部署尚未接入。
+
+### 银河星图
+
+#### 游戏内操作
+
+构建编辑器目标后，在编辑器点击运行，或在游戏根目录执行 `python Scripts/workspace.py run standalone --seed 2026`。游戏默认显示星图，右上角切换背包，返回时保留选择和视角。
+
+- 滚轮以指针位置为中心缩放，范围 65%～600%。按住左键拖动平移。
+- 左键点选星球会高亮从主星出发的途经航线，右侧显示编号、名称、类型、直径、资源或设施、通行规则和路线。球体插画只用于导航。
+- “定位选中星球”将星球移至画布中心，至少放大到 200%。“重置视图”恢复全图和 100% 缩放，保留当前选择。
+
+[客户端画布](Source/GalaxyHavenClient/Private/Galaxy/SGHGalaxyCanvas.cpp)使用 Slate 局部坐标绘制和命中。背景星尘和球体纹理在收到星图时创建，拖动与缩放不重新生成。使用有渲染的 `-game` 实例，保持星图打开，在控制台运行 `Automation RunTests GalaxyHaven.Chart` 可检查投影和鼠标操作。
+
+#### 离线导出
+
+在游戏根目录执行下列命令。每次会先构建并测试本地 GameTools 与游戏生成器，无需启动编辑器。Linux 将 `python` 换为 `python3`。
+
+```sh
+python Scripts/workspace.py galaxy
+python Scripts/workspace.py galaxy --seed 2026 --homes 1
+```
+
+第二条命令生成 `Saved/Galaxy/galaxy-2026-1.json` 和同名 SVG，直接用浏览器打开 SVG 即可。文件名末尾为预览家园数（0～4），默认 0。相同参数再次导出会覆盖对应预览。种子为 0～4294967295 的十进制整数，默认 2026，0 也是固定种子。
+
+[生成器](Source/GalaxyHavenGameplay/Private/Galaxy/GalaxyMap.cpp)按固定顺序放置以下目的地。GameTools 只按给定半径计算对数螺线上的点。随机取样、重试和全部游戏配置由 GalaxyHaven 管理。
+
+| 星球 | 编号 | 基准直径 | 生成直径 | 航线 |
+|---|---|---:|---:|---|
+| 中央主星 | C | 1,000 m | 800～1,200 m | 固定原点，连接四臂首站 |
+| 公共资源星 | A1～D6 | 500 m | 400～600 m | 每臂六站，首站免费往返，初林 A1 为首航目的地 |
+| 私人家园 | H 加正整数编号 | 200 m | 160～240 m | 独立追加，标记为需授权的直达航线 |
+
+星表版本 1 的 `nodes` 包含稳定编号、类型、资源、直径和地表种子。`links` 为双向航线。导出坐标按星盘半径归一化，+Y 向上，间距至少 0.14。生成器以十万分之一星盘半径为单位取整。地表尺寸单独用米表示。每个星位最多尝试 32 次，失败时不返回残缺星图。家园按调用顺序追加，编号重复或无空间时保留原图。需要保留布局时应保存生成结果和版本，避免依赖跨平台浮点计算完全一致。
+
+[UE 世界子系统](Source/GalaxyHavenGameplay/Private/Galaxy/GHGalaxySubsystem.cpp)在单机或服务端进入世界时生成公共星图。可用 `python Scripts/workspace.py run server --seed 3141` 或地图 URL 参数 `?GalaxySeed=3141` 指定种子。[GameState](Source/GalaxyHavenGameplay/Public/Galaxy/GHGalaxyGameState.h)向客户端同步公共星球和上游航线。客户端不重新抽样，日志中可搜索 `GalaxyHaven chart ready`。私人家园仅供离线预览，当前未接入归属存储、准入校验或实际跃迁。
 
 ### 背包与私人箱子
 

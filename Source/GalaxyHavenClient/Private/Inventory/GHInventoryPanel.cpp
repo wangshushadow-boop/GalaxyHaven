@@ -1,4 +1,6 @@
 #include "Inventory/GHInventoryPanel.h"
+#include "Galaxy/SGHGalaxyMap.h"
+#include "Galaxy/GHChartStyle.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/PlayerController.h"
@@ -7,6 +9,7 @@
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SWidgetSwitcher.h"
 #include "Widgets/Notifications/SProgressBar.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
@@ -60,7 +63,8 @@ namespace
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0, 18, 0, 0)
             [
-                SNew(SButton).HAlign(HAlign_Center).ContentPadding(FMargin(10, 9))
+                SNew(SButton).ButtonStyle(GH::ChartStyle::Button()).HAlign(HAlign_Center).ContentPadding(FMargin(10, 9))
+                .ForegroundColor(FLinearColor::Black)
                 .ButtonColorAndOpacity(Accent)
                 .IsEnabled_Lambda([Inventory, bBag]
                 {
@@ -99,7 +103,7 @@ void UGHInventoryPanel::PlayerControllerChanged(APlayerController* NewPlayerCont
     }
 
     Viewport = Client;
-    Panel = SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)
+    const auto InventoryView = SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)
     [
         SNew(SBox).WidthOverride(480)
         [
@@ -140,9 +144,45 @@ void UGHInventoryPanel::PlayerControllerChanged(APlayerController* NewPlayerCont
             ]
         ]
     ];
+    const auto Pages = SNew(SWidgetSwitcher)
+        + SWidgetSwitcher::Slot()[SNew(SGHGalaxyMap, NewPlayerController)]
+        + SWidgetSwitcher::Slot()[InventoryView];
+    Panel = SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+        .BorderBackgroundColor(FLinearColor(FColor(5, 12, 26))).Padding(0)
+    [
+        SNew(SVerticalBox)
+        + SVerticalBox::Slot().AutoHeight().Padding(20, 12)
+        [
+            SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().VAlign(VAlign_Center)
+            [
+                SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 17))
+                .ColorAndOpacity(FLinearColor::White)
+                .Text_Lambda([Pages]
+                {
+                    return Pages->GetActiveWidgetIndex() == 0 ? LOCTEXT("Chart", "银河星图") : LOCTEXT("Inventory", "背包与私人箱子");
+                })
+            ]
+            + SHorizontalBox::Slot().AutoWidth()
+            [
+                SNew(SButton).ButtonStyle(GH::ChartStyle::Button()).ContentPadding(FMargin(19, 9))
+                .ButtonColorAndOpacity(Mint).ForegroundColor(FLinearColor(FColor(8, 21, 36)))
+                .Text_Lambda([Pages]
+                {
+                    return Pages->GetActiveWidgetIndex() == 0 ? LOCTEXT("ShowBag", "打开背包") : LOCTEXT("ShowChart", "返回星图");
+                })
+                .OnClicked_Lambda([Pages]
+                {
+                    Pages->SetActiveWidgetIndex(1 - Pages->GetActiveWidgetIndex());
+                    return FReply::Handled();
+                })
+            ]
+        ]
+        + SVerticalBox::Slot().FillHeight(1)[Pages]
+    ];
     Client->AddViewportWidgetForPlayer(GetLocalPlayer(), Panel.ToSharedRef(), 10);
     NewPlayerController->SetShowMouseCursor(true);
-    NewPlayerController->SetInputMode(FInputModeGameAndUI());
+    NewPlayerController->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
 }
 
 void UGHInventoryPanel::RemovePanel()
