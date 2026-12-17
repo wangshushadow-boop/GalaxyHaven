@@ -14,7 +14,7 @@ if not exist "%~dp0GalaxyHaven.uproject" (
     echo 请把此脚本放在 GalaxyHaven.uproject 所在目录。
     goto failed
 )
-start "" /D "%~dp0." "%EDITOR%" "%~dp0GalaxyHaven.uproject" /Engine/Maps/Entry?GalaxySeed=2026 -game -d3d11 -windowed -ResX=1280 -ResY=800
+start "" /D "%~dp0." "%EDITOR%" "%~dp0GalaxyHaven.uproject" /Engine/Maps/Entry?GalaxySeed=2026 -game -d3d11 -windowed
 if not errorlevel 1 exit /b 0
 echo 启动失败，请检查引擎和项目路径。
 :failed

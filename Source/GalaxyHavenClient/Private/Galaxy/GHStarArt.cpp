@@ -4,6 +4,7 @@ namespace GH::StarArt
 {
     FLinearColor Tint(const FGHChartPlanet& Planet)
     {
+        if (Planet.HomeSeed) return FColor(112, 255, 200);
         if (Planet.Arm.IsEmpty()) return FColor(255, 198, 103);
         if (Planet.Id.StartsWith(TEXT("A"))) return FColor(90, 237, 196);
         if (Planet.Id.StartsWith(TEXT("B"))) return FColor(255, 139, 110);
@@ -32,7 +33,7 @@ namespace GH::StarArt
     {
         constexpr int32 N = 192;
         const FLinearColor Base = Tint(Planet);
-        const bool bCore = Planet.Arm.IsEmpty();
+        const bool bCore = Planet.Previous == INDEX_NONE;
         const FVector Light = FVector(-.64, -.55, .46).GetSafeNormal();
         const float Shift = float(GetTypeHash(Planet.Id) % 4096) / 64.f;
         TArray<FColor> Pixels;

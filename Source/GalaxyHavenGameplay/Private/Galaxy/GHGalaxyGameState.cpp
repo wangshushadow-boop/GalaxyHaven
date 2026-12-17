@@ -2,6 +2,7 @@
 #include "Galaxy/GHGalaxySubsystem.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
+#include "Planet/GHHomeTerrain.h"
 
 void AGHGalaxyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
@@ -19,6 +20,9 @@ void AGHGalaxyGameState::PublishChart()
     const auto* Galaxy = GetWorld()->GetSubsystem<UGHGalaxySubsystem>();
     const auto* Map = Galaxy ? Galaxy->GetPublicMap() : nullptr;
     Chart = {};
+    LocalHome.Reset();
+    HomeTerrain.Reset();
+    HomePieces.Reset();
     if (!Map)
     {
         Chart.bFailed = true;
@@ -57,6 +61,23 @@ void AGHGalaxyGameState::PublishChart()
         auto& Destination = Chart.Planets[Indices.FindChecked(UTF8_TO_TCHAR(Link.To.c_str()))];
         Destination.Previous = Indices.FindChecked(UTF8_TO_TCHAR(Link.From.c_str()));
         Destination.bFree = Link.Access == GH::Galaxy::EAccess::Free;
+    }
+    // 单机在副本上分配星位，保留离线预览的直径抽样规则和原始公共航线。
+    if (GetNetMode() == NM_Standalone)
+    {
+        auto LocalMap = *Map;
+        if (GH::Galaxy::TryAddHome(LocalMap, 1))
+        {
+            const auto& Home = LocalMap.Planets.back();
+            auto& Entry = LocalHome.Emplace();
+            Entry.Id = UTF8_TO_TCHAR(Home.Id.c_str());
+            Entry.Name = ToString(Home.Name);
+            Entry.Position = FVector2f(Home.X, Home.Y) / float(GH::Galaxy::DiskRadius);
+            Entry.DiameterM = 200;
+            Entry.Previous = Indices.FindChecked(TEXT("C"));
+            Entry.HomeSeed = Home.TerrainSeed;
+            HomeTerrain = MakeShared<GH::Planet::FHomeTerrain>(Home.TerrainSeed, Entry.DiameterM);
+        }
     }
     ForceNetUpdate();
 }

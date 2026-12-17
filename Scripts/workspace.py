@@ -6,8 +6,10 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import subprocess
 import sys
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "GalaxyHaven.uproject"
@@ -164,6 +166,38 @@ def engine(unreal, config):
     return root
 
 
+def prepare_noise():
+    # 单头文件依赖只进入构建缓存，离线重建仍校验内容。
+    header = ROOT / "BuildArtifacts/FastNoiseLite/FastNoiseLite.h"
+    digest = "47a29750dfe13d15651febd235f3c26b1cc57af7c6e26583b838fd7ab5215dc2"
+    if header.is_file() and hashlib.sha256(header.read_bytes()).hexdigest() == digest:
+        return
+    url = "https://raw.githubusercontent.com/Auburn/FastNoiseLite/v1.1.1/Cpp/FastNoiseLite.h"
+    with urlopen(url, timeout=30) as response:
+        data = response.read()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("FastNoiseLite 1.1.1 的 SHA-256 校验失败")
+    header.parent.mkdir(parents=True, exist_ok=True)
+    header.write_bytes(data)
+
+
+def prepare_mannequin(unreal):
+    # UE 模板的包路径固定为 /Game/Characters/Mannequins。在本地准备，避免把引擎素材提交进仓库。
+    source = unreal / "Templates/TemplateResources/High/Characters/Content/Mannequins"
+    dest = ROOT / "Content/Characters/Mannequins"
+    for path in ("Meshes/SKM_Quinn_Simple.uasset", "Anims/Unarmed/ABP_Unarmed.uasset"):
+        if not (source / path).is_file():
+            raise ValueError(f"未找到 UE 第三人称模板资源 {source / path}，请检查 UE_ROOT 和引擎依赖")
+    for folder in ("Meshes", "Rigs", "Materials", "Textures", "Anims/Unarmed"):
+        for asset in (source / folder).rglob("*.uasset"):
+            if asset.parent.name == "Attack" or asset.stem in ("MM_Dash", "MM_WallJump"):
+                continue
+            target = dest / asset.relative_to(source)
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(asset, target)
+
+
 def build_target(root, host, name):
     script = root / "Build/BatchFiles" / host.build_script
     run(*host.launcher, script, name, host.name, "Development", f"-Project={PROJECT}",
@@ -204,7 +238,8 @@ def main():
         return
     tools = prepare_tools(config["gametools"], args.locked, args.action == "setup")
     if args.action == "setup":
-        print("GameTools 就绪。UE 源码路径", unreal)
+        prepare_noise()
+        print("GameTools 和 FastNoiseLite 就绪。UE 源码路径", unreal)
         return
     binaries = build_tools(tools, host, unreal)
     if args.action == "galaxy":
@@ -213,6 +248,9 @@ def main():
     if args.target == "tools":
         return
     root = engine(unreal, config["unreal"])
+    prepare_noise()
+    if args.target != "server":
+        prepare_mannequin(unreal)
     selected = TARGETS.values() if args.target == "all" else [TARGETS[args.target]]
     for name in selected:
         build_target(root, host, name)

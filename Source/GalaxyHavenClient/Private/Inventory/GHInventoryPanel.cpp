@@ -3,6 +3,9 @@
 #include "Galaxy/GHChartStyle.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/UserInterfaceSettings.h"
+#include "UnrealClient.h"
+#include "Widgets/Layout/SDPIScaler.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Styling/CoreStyle.h"
@@ -18,22 +21,24 @@
 
 namespace
 {
-    const FLinearColor Mint(0.21f, 0.84f, 0.67f);
-    const FLinearColor Amber(1.0f, 0.64f, 0.22f);
+    using namespace GH::ChartStyle;
 
     TSharedRef<SWidget> MakeSlot(TWeakObjectPtr<UGHInventoryComponent> Inventory, bool bBag)
     {
-        const FLinearColor Accent = bBag ? Mint : Amber;
+        static const FProgressBarStyle Gauge = FProgressBarStyle()
+            .SetBackgroundImage(FSlateRoundedBoxBrush(Ink,1.f))
+            .SetFillImage(FSlateRoundedBoxBrush(FLinearColor::White,1.f));
+        const FLinearColor Accent = bBag ? Cyan : Gold;
         return SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight()
             [
-                SNew(STextBlock)
+                SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",14))
                 .Text(bBag ? LOCTEXT("Bag", "随身背包") : LOCTEXT("Chest", "私人箱子"))
                 .ColorAndOpacity(Accent)
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0, 6)
             [
-                SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 22))
+                SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 27)).ColorAndOpacity(Light)
                 .Text_Lambda([Inventory, bBag]
                 {
                     if (!Inventory.IsValid() || !Inventory->GetSnapshot().Revision)
@@ -47,9 +52,9 @@ namespace
             ]
             + SVerticalBox::Slot().AutoHeight()
             [
-                SNew(SBox).HeightOverride(6)
+                SNew(SBox).HeightOverride(8)
                 [
-                    SNew(SProgressBar).FillColorAndOpacity(Accent)
+                    SNew(SProgressBar).Style(&Gauge).FillColorAndOpacity(Accent)
                     .Percent_Lambda([Inventory, bBag]() -> TOptional<float>
                     {
                         if (!Inventory.IsValid())
@@ -63,7 +68,7 @@ namespace
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0, 18, 0, 0)
             [
-                SNew(SButton).ButtonStyle(GH::ChartStyle::Button()).HAlign(HAlign_Center).ContentPadding(FMargin(10, 9))
+                SNew(SButton).ButtonStyle(GH::ChartStyle::Button()).TextStyle(GH::ChartStyle::Action()).HAlign(HAlign_Center).ContentPadding(FMargin(10, 9))
                 .ForegroundColor(FLinearColor::Black)
                 .ButtonColorAndOpacity(Accent)
                 .IsEnabled_Lambda([Inventory, bBag]
@@ -105,16 +110,14 @@ void UGHInventoryPanel::PlayerControllerChanged(APlayerController* NewPlayerCont
     Viewport = Client;
     const auto InventoryView = SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)
     [
-        SNew(SBox).WidthOverride(480)
+        SNew(SBox).WidthOverride(590)
         [
-            SNew(SBorder).Padding(28)
-            .BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-            .BorderBackgroundColor(FLinearColor(0.016f, 0.033f, 0.06f, 0.98f))
+            SNew(SBorder).Padding(36).BorderImage(GH::ChartStyle::Frame())
             [
                 SNew(SVerticalBox)
                 + SVerticalBox::Slot().AutoHeight()
                 [
-                    SNew(STextBlock).Text(LOCTEXT("Title", "木材转移"))
+                    SNew(STextBlock).ColorAndOpacity(GH::ChartStyle::Light).Text(LOCTEXT("Title", "木材转移"))
                     .Font(FCoreStyle::GetDefaultFontStyle("Bold", 18))
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0, 22)
@@ -125,7 +128,7 @@ void UGHInventoryPanel::PlayerControllerChanged(APlayerController* NewPlayerCont
                 ]
                 + SVerticalBox::Slot().AutoHeight()
                 [
-                    SNew(STextBlock).ColorAndOpacity(FLinearColor(0.64f, 0.75f, 0.88f))
+                    SNew(STextBlock).ColorAndOpacity(GH::ChartStyle::Muted).Font(FCoreStyle::GetDefaultFontStyle("Regular",12))
                     .Text_Lambda([Inventory]
                     {
                         if (!Inventory.IsValid() || !Inventory->GetSnapshot().Revision || Inventory->IsPending())
@@ -144,42 +147,70 @@ void UGHInventoryPanel::PlayerControllerChanged(APlayerController* NewPlayerCont
             ]
         ]
     ];
+    const auto Galaxy = SNew(SGHGalaxyMap, NewPlayerController);
     const auto Pages = SNew(SWidgetSwitcher)
-        + SWidgetSwitcher::Slot()[SNew(SGHGalaxyMap, NewPlayerController)]
+        + SWidgetSwitcher::Slot()[Galaxy]
         + SWidgetSwitcher::Slot()[InventoryView];
-    Panel = SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-        .BorderBackgroundColor(FLinearColor(FColor(5, 12, 26))).Padding(0)
+    const auto Interface = SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+        .BorderBackgroundColor_Lambda([Galaxy]() -> FSlateColor
+        {
+            return Galaxy->IsVisiting() ? FLinearColor::Transparent : GH::ChartStyle::Ink;
+        }).Padding(0)
     [
         SNew(SVerticalBox)
-        + SVerticalBox::Slot().AutoHeight().Padding(20, 12)
+        + SVerticalBox::Slot().AutoHeight()
         [
-            SNew(SHorizontalBox)
-            + SHorizontalBox::Slot().VAlign(VAlign_Center)
+            SNew(SBorder).BorderImage(GH::ChartStyle::Frame()).Padding(24, 13).Visibility_Lambda([Galaxy]
+            {
+                return Galaxy->IsVisiting() ? EVisibility::Collapsed : EVisibility::Visible;
+            })
             [
-                SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 17))
-                .ColorAndOpacity(FLinearColor::White)
-                .Text_Lambda([Pages]
-                {
-                    return Pages->GetActiveWidgetIndex() == 0 ? LOCTEXT("Chart", "银河星图") : LOCTEXT("Inventory", "背包与私人箱子");
-                })
-            ]
-            + SHorizontalBox::Slot().AutoWidth()
-            [
-                SNew(SButton).ButtonStyle(GH::ChartStyle::Button()).ContentPadding(FMargin(19, 9))
-                .ButtonColorAndOpacity(Mint).ForegroundColor(FLinearColor(FColor(8, 21, 36)))
-                .Text_Lambda([Pages]
-                {
-                    return Pages->GetActiveWidgetIndex() == 0 ? LOCTEXT("ShowBag", "打开背包") : LOCTEXT("ShowChart", "返回星图");
-                })
-                .OnClicked_Lambda([Pages]
-                {
-                    Pages->SetActiveWidgetIndex(1 - Pages->GetActiveWidgetIndex());
-                    return FReply::Handled();
-                })
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().VAlign(VAlign_Center)
+                [
+                    SNew(SHorizontalBox)
+                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                    [
+                        SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",12))
+                        .ColorAndOpacity(GH::ChartStyle::Cyan).Text(INVTEXT("GALAXY  /  HAVEN"))
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(18,0)
+                    [
+                        SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",17))
+                        .ColorAndOpacity(FLinearColor::White)
+                        .Text_Lambda([Pages]
+                        {
+                            return Pages->GetActiveWidgetIndex() == 0 ? LOCTEXT("Chart", "银河星图") : LOCTEXT("Inventory", "背包与私人箱子");
+                        })
+                    ]
+                ]
+                + SHorizontalBox::Slot().AutoWidth()
+                [
+                    SNew(SButton).Tag(TEXT("ToggleBag")).ButtonStyle(GH::ChartStyle::Button()).TextStyle(GH::ChartStyle::Action()).ContentPadding(FMargin(19, 9))
+                    .ButtonColorAndOpacity(GH::ChartStyle::Cyan).ForegroundColor(GH::ChartStyle::Ink)
+                    .Text_Lambda([Pages]
+                    {
+                        return Pages->GetActiveWidgetIndex() == 0 ? LOCTEXT("ShowBag", "打开背包") : LOCTEXT("ShowChart", "返回星图");
+                    })
+                    .OnClicked_Lambda([Pages]
+                    {
+                        Pages->SetActiveWidgetIndex(1 - Pages->GetActiveWidgetIndex());
+                        return FReply::Handled();
+                    })
+                ]
             ]
         ]
         + SVerticalBox::Slot().FillHeight(1)[Pages]
     ];
+    // 玩家层已经应用引擎的 DPI 曲线。按实际视口修正，给窄窗口留足工具栏空间。
+    Panel = SNew(SDPIScaler).DPIScale_Lambda([Weak = Viewport]
+    {
+        if (!Weak.IsValid() || !Weak->Viewport) return 1.f;
+        const FIntPoint Size = Weak->Viewport->GetSizeXY();
+        if (Size.X <= 0 || Size.Y <= 0) return 1.f;
+        const float Scale = FMath::Min3(Size.X / 960.f, Size.Y / 640.f, .3f + Size.Y * .000875f);
+        return Scale / GetDefault<UUserInterfaceSettings>()->GetDPIScaleBasedOnSize(Size);
+    })[Interface];
     Client->AddViewportWidgetForPlayer(GetLocalPlayer(), Panel.ToSharedRef(), 10);
     NewPlayerController->SetShowMouseCursor(true);
     NewPlayerController->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));

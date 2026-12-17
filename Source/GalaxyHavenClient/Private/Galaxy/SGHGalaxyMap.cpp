@@ -1,6 +1,7 @@
 #include "Galaxy/SGHGalaxyMap.h"
 #include "Galaxy/SGHGalaxyCanvas.h"
 #include "Galaxy/GHChartStyle.h"
+#include "Planet/SGHPlanetView.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Styling/CoreStyle.h"
@@ -16,8 +17,7 @@
 
 namespace
 {
-    const FLinearColor SecondaryInk = FColor(158, 182, 211);
-    const FLinearColor SurfaceInk = FColor(14, 27, 46);
+    using namespace GH::ChartStyle;
 
     TSharedRef<STextBlock> Caption(const FString& Value, int32 Size, FLinearColor Color, bool bBold = false)
     {
@@ -41,7 +41,7 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
     if (!Player.IsValid() || Canvas.IsValid()) return;
     const auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State) return;
-    const auto& Chart = State->GetChart();
+    auto Chart = State->GetChart();
     if (Chart.bFailed)
     {
         ChildSlot[SNew(STextBlock).Text(LOCTEXT("Error", "公共星图不可用，请检查世界种子。"))];
@@ -50,6 +50,7 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
     }
     if (Chart.Planets.IsEmpty()) return;
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven chart ready: seed=%u planets=%d"), Chart.Seed, Chart.Planets.Num());
+    if (State->GetLocalHome()) Chart.Planets.Add(*State->GetLocalHome());
     SAssignNew(Canvas, SGHGalaxyCanvas, Chart).OnSelectionChanged(this, &SGHGalaxyMap::UpdateDetails);
     ChildSlot.HAlign(HAlign_Fill).VAlign(VAlign_Fill)
     [
@@ -63,12 +64,12 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
                 SNew(SHorizontalBox)
                 + SHorizontalBox::Slot().VAlign(VAlign_Center)
                 [
-                    SNew(STextBlock).Text(LOCTEXT("Controls", "滚轮缩放     左键拖动     点击选星"))
-                    .AutoWrapText(true).ColorAndOpacity(SecondaryInk)
+                    SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",11)).Text(LOCTEXT("Controls", "滚轮缩放     左键拖动     点击选星"))
+                    .AutoWrapText(true).ColorAndOpacity(Muted)
                 ]
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(12, 0)
                 [
-                    SNew(STextBlock).Text_Lambda([Weak = Canvas.ToWeakPtr()]
+                    SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",12)).ColorAndOpacity(Cyan).Text_Lambda([Weak = Canvas.ToWeakPtr()]
                     {
                         const auto Map = Weak.Pin();
                         return Map ? FText::FromString(FString::Printf(TEXT("%d%%"), Map->ZoomPercent())) : FText::GetEmpty();
@@ -76,23 +77,30 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
                 ]
                 + SHorizontalBox::Slot().AutoWidth()
                 [
-                    SNew(SButton).ButtonStyle(GH::ChartStyle::Button()).ContentPadding(FMargin(14, 9)).Text(LOCTEXT("Fit", "重置视图"))
-                    .ButtonColorAndOpacity(FLinearColor(FColor(43, 66, 94))).ForegroundColor(FLinearColor::White)
+                    SNew(SButton).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(14, 9))
+                    .Visibility(State->GetLocalHome() ? EVisibility::Visible : EVisibility::Collapsed)
+                    .Text(LOCTEXT("MyHome", "我的家园")).ForegroundColor(FLinearColor::White)
+                    .ButtonColorAndOpacity(Panel)
+                    .OnClicked(Canvas.ToSharedRef(), &SGHGalaxyCanvas::SelectHome)
+                ]
+                + SHorizontalBox::Slot().AutoWidth().Padding(8, 0, 0, 0)
+                [
+                    SNew(SButton).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(14, 9)).Text(LOCTEXT("Fit", "重置视图"))
+                    .ButtonColorAndOpacity(Panel).ForegroundColor(FLinearColor::White)
                     .OnClicked(Canvas.ToSharedRef(), &SGHGalaxyCanvas::ResetView)
                 ]
             ]
         ]
         + SHorizontalBox::Slot().AutoWidth()
         [
-            SNew(SBox).WidthOverride(278)
+            SNew(SBox).WidthOverride(302)
             [
-                SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-                .BorderBackgroundColor(SurfaceInk).Padding(FMargin(22, 16))
+                SNew(SBorder).BorderImage(Frame()).Padding(FMargin(22, 18))
                 [
                     SNew(SVerticalBox)
                     + SVerticalBox::Slot().AutoHeight()
                     [
-                        Caption(FString::Printf(TEXT("星球详情     /     种子 %u"), Chart.Seed), 11, SecondaryInk)
+                        Caption(FString::Printf(TEXT("星球详情     /     种子 %u"), Chart.Seed), 11, Muted)
                     ]
                     + SVerticalBox::Slot().FillHeight(1)
                     [
@@ -101,8 +109,20 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0, 12, 0, 0)
                     [
-                        SNew(SButton).ButtonStyle(GH::ChartStyle::Button()).HAlign(HAlign_Center).ContentPadding(FMargin(10, 12))
-                        .ButtonColorAndOpacity(FLinearColor(FColor(102, 222, 207))).ForegroundColor(SurfaceInk)
+                        SNew(SButton).ButtonStyle(Button()).TextStyle(Action()).HAlign(HAlign_Center).ContentPadding(FMargin(10, 12))
+                        .Tag(TEXT("EnterHome"))
+                        .Visibility_Lambda([Weak = Canvas.ToWeakPtr()]
+                        {
+                            auto Map = Weak.Pin();
+                            return Map && Map->Selected().HomeSeed ? EVisibility::Visible : EVisibility::Collapsed;
+                        })
+                        .ButtonColorAndOpacity(Cyan).ForegroundColor(Ink)
+                        .Text(LOCTEXT("Visit", "进入私人星球")).OnClicked(this, &SGHGalaxyMap::EnterHome)
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)
+                    [
+                        SNew(SButton).ButtonStyle(Button()).TextStyle(Action()).HAlign(HAlign_Center).ContentPadding(FMargin(10, 12))
+                        .ButtonColorAndOpacity(Panel).ForegroundColor(FLinearColor::White)
                         .Text(LOCTEXT("Focus", "定位选中星球"))
                         .OnClicked(Canvas.ToSharedRef(), &SGHGalaxyCanvas::CenterSelection)
                     ]
@@ -110,7 +130,34 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
             ]
         ]
     ];
-    UpdateDetails();
+    if (State->GetLocalHome())
+    {
+        Canvas->SelectHome();
+        VisitHome(true);
+    }
+    else UpdateDetails();
+}
+
+FReply SGHGalaxyMap::EnterHome()
+{
+    VisitHome(false);
+    return FReply::Handled();
+}
+
+void SGHGalaxyMap::VisitHome(bool bLand)
+{
+    if (Player.IsValid() && !IsVisiting() && Canvas->Selected().HomeSeed)
+    {
+        ChartPage = ChildSlot.GetWidget();
+        ChildSlot[SNew(SGHPlanetView, Player.Get(), Canvas->Selected())
+            .AutoLand(bLand).OnReturn(this, &SGHGalaxyMap::ReturnToChart)];
+    }
+}
+
+void SGHGalaxyMap::ReturnToChart()
+{
+    ChildSlot[ChartPage.ToSharedRef()];
+    ChartPage.Reset();
 }
 
 void SGHGalaxyMap::UpdateDetails()
@@ -127,19 +174,27 @@ void SGHGalaxyMap::UpdateDetails()
         ]
     ];
     Stack->AddSlot().AutoHeight()[Caption(P.Id + TEXT("   /   ") +
-        (bCenter ? FString(TEXT("中央主星")) : P.Arm + TEXT("臂 · 资源星球")), 11, Accent, true)];
+        (P.HomeSeed ? FString(TEXT("私人星球")) : bCenter ? FString(TEXT("中央主星")) : P.Arm + TEXT("臂 · 资源星球")), 11, Accent, true)];
     Stack->AddSlot().AutoHeight().Padding(0, 5, 0, 2)[Caption(P.Name, 22, FLinearColor::White, true)];
     const auto AddInfo = [&](const TCHAR* Key, const FString& Value)
     {
-        Stack->AddSlot().AutoHeight().Padding(0, 15, 0, 4)[Caption(Key, 10, SecondaryInk)];
-        const auto Content = Caption(Value, 12, FLinearColor::White);
+        Stack->AddSlot().AutoHeight().Padding(0, 15, 0, 4)[Caption(Key, 11, Muted)];
+        const auto Content = Caption(Value, 13, Light);
         Content->SetAutoWrapText(true);
         Stack->AddSlot().AutoHeight()[Content];
     };
     AddInfo(TEXT("星球直径"), FString::Printf(TEXT("%d m"), P.DiameterM));
-    AddInfo(bCenter ? TEXT("公共设施") : TEXT("可采资源"),
-            bCenter ? FString(TEXT("任务大厅、商店、家园登记处")) : P.Resources);
-    AddInfo(TEXT("通行规则"), bCenter ? TEXT("公共安全区") : P.bFree ? TEXT("免费往返") : TEXT("普通航线"));
+    if (P.HomeSeed)
+    {
+        AddInfo(TEXT("地貌"), TEXT("山脊、平原、岩洞"));
+        AddInfo(TEXT("通行规则"), TEXT("我的家园 · 单机"));
+    }
+    else
+    {
+        AddInfo(bCenter ? TEXT("公共设施") : TEXT("可采资源"),
+                bCenter ? FString(TEXT("任务大厅、商店、家园登记处")) : P.Resources);
+        AddInfo(TEXT("通行规则"), bCenter ? TEXT("公共安全区") : P.bFree ? TEXT("免费往返") : TEXT("普通航线"));
+    }
     if (!bCenter) AddInfo(TEXT("从主星出发"), Canvas->Route());
     Details->SetContent(Stack);
 }

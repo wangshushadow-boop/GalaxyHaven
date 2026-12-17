@@ -88,31 +88,56 @@ int32 SGHGalaxyCanvas::OnPaint(const FPaintArgs&, const FGeometry& Geometry, con
 
     const auto Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
     static const FSlateRoundedBoxBrush Label(FLinearColor::White, 5.f);
+    // 缩放和窗口变化都会改变可放置文字的空间。先保留星体位置，再优先布置选中项。
+    TArray<FBox2f,TInlineAllocator<64>> Occupied;
+    const auto Radius = [&](int32 I)
+    {
+        const auto& Planet = Chart.Planets[I];
+        return I == 0 ? 23.f : Planet.HomeSeed ? 13.f : 12.f * FMath::Sqrt(Planet.DiameterM / 500.f);
+    };
     for (int32 I = 0; I < Chart.Planets.Num(); ++I)
     {
+        // 星体纹理的外沿是透明光晕，文字避开可见球体即可。
+        const FVector2f Extent(Radius(I) * .72f);
+        Occupied.Emplace(At(I)-Extent,At(I)+Extent);
+    }
+    for (int32 Index = 0; Index < Chart.Planets.Num(); ++Index)
+    {
+        const int32 I = Index == 0 ? View.Selected : Index == View.Selected ? 0 : Index;
         const auto& Planet = Chart.Planets[I];
         const bool bSelected = I == View.Selected;
         const bool bHot = I == Hovered || bSelected;
         const auto Ink = Tint(Planet);
         const FVector2f P = At(I);
-        const float Half = I == 0 ? 23.f : 12.f * FMath::Sqrt(Planet.DiameterM / 500.f);
+        const float Half = Radius(I);
         if (P.X < -60 || P.Y < -55 || P.X > Size.X + 60 || P.Y > Size.Y + 55) continue;
         Box(3, P, FVector2f(Half * 2), &Sprites[I].Brush, FLinearColor::White);
-        if (bHot)
+        if (bHot || Planet.HomeSeed)
         {
             Ring(4, P, Half + 2, Ink, 48);
             if (bSelected) Ring(4, P, Half + 6, Ink.CopyWithNewOpacity(.4f), 48);
         }
 
         // 缩小后优先显示主星、选中星和指针下的星球。
-        if (!bHot && I != 0 && R < 250.f) continue;
+        if (!bHot && !Planet.HomeSeed && I != 0 && R < 250.f) continue;
         const auto Font = FCoreStyle::GetDefaultFontStyle(bHot ? "Bold" : "Regular", bHot ? 13 : 11);
         const FVector2f TextSize(Measure->Measure(Planet.Name, Font));
-        const auto Position = P + FVector2f(0, Half + (bHot ? 18.f : 11.f));
-        Box(5, Position, TextSize + FVector2f(9, 3), &Label, FLinearColor(.002f, .005f, .013f, .86f));
-        FSlateDrawElement::MakeText(Out, Layer + 6,
-            Geometry.ToPaintGeometry(TextSize, FSlateLayoutTransform(Position - TextSize * .5f)),
-            Planet.Name, Font, ESlateDrawEffect::None, bHot ? Ink : FLinearColor(.75f, .84f, .94f));
+        const FVector2f Extent = (TextSize + FVector2f(9,3)) * .5f;
+        const float Gap = Half * .8f + (bHot ? 7.f : 2.f);
+        const FVector2f Y(0, Gap + Extent.Y), X(Gap + Extent.X, 0);
+        for (const FVector2f Offset : {Y,-Y,X,-X,Y-X*.55f,Y+X*.55f,-Y-X*.55f,-Y+X*.55f})
+        {
+            const auto Position = P + Offset;
+            const FBox2f Bounds(Position - Extent, Position + Extent);
+            if (Bounds.Min.X < 0 || Bounds.Min.Y < 0 || Bounds.Max.X > Size.X || Bounds.Max.Y > Size.Y) continue;
+            if (Occupied.ContainsByPredicate([&](const FBox2f& BoxArea) { return BoxArea.Intersect(Bounds); })) continue;
+            Occupied.Add(Bounds);
+            Box(5, Position, Extent * 2, &Label, FLinearColor(.002f, .005f, .013f, .86f));
+            FSlateDrawElement::MakeText(Out, Layer + 6,
+                Geometry.ToPaintGeometry(TextSize, FSlateLayoutTransform(Position - TextSize * .5f)),
+                Planet.Name, Font, ESlateDrawEffect::None, bHot ? Ink : FLinearColor(.75f, .84f, .94f));
+            break;
+        }
     }
     return Layer + 6;
 }
@@ -204,5 +229,17 @@ FReply SGHGalaxyCanvas::CenterSelection()
     View.Offset = FVector2f(-Selected().Position.X, Selected().Position.Y);
     Hovered = INDEX_NONE;
     Invalidate(EInvalidateWidgetReason::Paint);
+    return FReply::Handled();
+}
+
+FReply SGHGalaxyCanvas::SelectHome()
+{
+    const int32 Home = Chart.Planets.IndexOfByPredicate([](const auto& P) { return P.HomeSeed.IsSet(); });
+    if (Home != INDEX_NONE)
+    {
+        View.Selected = Home;
+        SelectionChanged.ExecuteIfBound();
+        ResetView();
+    }
     return FReply::Handled();
 }
