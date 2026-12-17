@@ -2,7 +2,7 @@
 
 一款以星球探索、基地建造和多人角色扮演为目标的游戏。本仓库是 Unreal Engine 工程入口，负责游戏规则、内容、客户端、权威服务器和引擎接入。
 
-**当前进度**　项目骨架已建立。可独立构建 GameTools 并运行规则测试。UE 工程使用引擎自带的 Entry 空地图，尚无可玩星球。编辑器、客户端与专用服务器仍需在 UE 5.9 源码环境中实机验证。
+**当前进度**　[木材转移示例](#背包与私人箱子)已接入 GameTools，可在终端验证存取操作。UE 工程使用引擎自带的 Entry 空地图，尚无可玩星球。背包界面和联机同步仍需在 UE 5.9 源码环境中实机验证。
 
 ## 工作区
 
@@ -54,6 +54,32 @@ Windows 可将 `python` 换成本机的 `py -3` 或 `python3.14`。Linux 的三�
 - `setup` 仅在缺少 GameTools 时克隆并检出锁定提交，保留已有工作树的分支和改动。
 - `build` 支持 `tools`、`editor`、`game`、`client`、`server` 和 `all`（默认）。所有 UE 目标均先构建规则库，再按 Development 配置编译。
 - `run` 要求已编译 UnrealEditor 和 GalaxyHavenEditor。联调时在两个终端分别启动服务端和客户端，后者可加 `--address 127.0.0.1:7777`。联调使用编辑器的 `-server` 与 `-game` 模式，独立打包和部署尚未接入。
+
+### 背包与私人箱子
+
+`build tools` 会先验证 GameTools，再用安装好的静态库编译并运行 [GalaxyHaven 的库存测试](Tests/wood_transfer_test.cpp)。测试直接调用[游戏提交逻辑](Source/GalaxyHavenGameplay/Private/Inventory/WoodTransfer.h)，覆盖部分转移、拒绝、重复请求和数量守恒。
+
+在 GalaxyHaven 根目录执行对应命令。输入 `s` 存入、`t` 取出、`q` 退出，每条命令按回车确认。终端只验证库存逻辑，不启动 UE 或网络。
+
+```powershell
+# Windows
+& (Get-Item Intermediate/GameTools/Win64/*/GameTests/Release/wood_transfer_test.exe).FullName --play
+```
+
+```bash
+# Linux
+./Intermediate/GameTools/Linux/*/GameTests/wood_transfer_test --play
+```
+
+UE 的默认游戏模式给每个玩家控制器附加独立的[背包组件](Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp)。在编辑器中启动游戏，或用两个终端运行服务端和客户端。[客户端面板](Source/GalaxyHavenClient/Private/Inventory/GHInventoryPanel.cpp)显示可转数量，服务端按当前库存和版本重新计算，每次最多转移 3 份。只有所属玩家收到库存快照。
+
+| 操作 | 背包 | 私人箱子 | 预期反馈 |
+| --- | ---: | ---: | --- |
+| 初始 | 5 | 8 | 可存入 2 份 |
+| 存入 | 3 | 10 | 箱子已满，存入按钮禁用 |
+| 取出 | 6 | 7 | 可再次存入 3 份 |
+
+联调时另开一个客户端，确认其库存仍为 5 和 8。每人仅有两个固定木材槽，库存随控制器创建和销毁。当前不含共享箱子、世界交互或跨会话存档。
 
 ### 维护构建脚本
 

@@ -110,11 +110,17 @@ def prepare_tools(config, locked, setup):
 def build_tools(path, host, unreal):
     build = ROOT / "Intermediate" / "GameTools" / host.name / host.toolchain
     install = ROOT / "BuildArtifacts" / "GameTools" / host.name
-    run("cmake", "-S", path, "-B", build, *host.cmake_options(unreal),
-        "-DCMAKE_CXX_STANDARD=20", "-DBUILD_TESTING=ON")
-    run("cmake", "--build", build, "--config", TOOLS_CONFIG, "--parallel")
-    run("ctest", "--test-dir", build, "-C", TOOLS_CONFIG, "--output-on-failure", "--no-tests=error")
+    options = host.cmake_options(unreal)
+
+    def build_and_test(source, output, *args):
+        run("cmake", "-S", source, "-B", output, *options, "-DCMAKE_CXX_STANDARD=20", *args)
+        run("cmake", "--build", output, "--config", TOOLS_CONFIG, "--parallel")
+        run("ctest", "--test-dir", output, "-C", TOOLS_CONFIG, "--output-on-failure", "--no-tests=error")
+
+    build_and_test(path, build, "-DBUILD_TESTING=ON")
     run("cmake", "--install", build, "--config", TOOLS_CONFIG, "--prefix", install)
+    # 用游戏实际链接的安装产物验证库存提交，不依赖编辑器。
+    build_and_test(ROOT / "Tests", build / "GameTests", f"-DGAMETOOLS_INSTALL={install}")
 
 
 def engine(unreal, config):

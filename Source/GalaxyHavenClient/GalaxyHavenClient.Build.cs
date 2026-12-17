@@ -5,6 +5,8 @@ public class GalaxyHavenClient : ModuleRules
     public GalaxyHavenClient(ReadOnlyTargetRules Target) : base(Target)
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
-        PrivateDependencyModuleNames.AddRange(new string[] { "Core", "Engine", "GalaxyHavenGameplay" });
+        PrivateDependencyModuleNames.AddRange(new string[] {
+            "Core", "CoreUObject", "Engine", "Slate", "SlateCore", "GalaxyHavenGameplay"
+        });
     }
 }

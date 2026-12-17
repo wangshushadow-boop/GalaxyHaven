@@ -86,7 +86,7 @@ class WorkspaceTest(unittest.TestCase):
             run.reset_mock()
             with patch.object(host, "cmake_options", return_value=["-DTEST_OPTION=ON"]):
                 workspace.build_tools(ROOT, host, ROOT)
-            configure, build, test, install = [call.args for call in run.call_args_list]
+            configure, build, test, install, game, game_build, game_test = [call.args for call in run.call_args_list]
             self.assertIn("-DTEST_OPTION=ON", configure)
             self.assertEqual(build[:2], ("cmake", "--build"))
             self.assertEqual(test[:2], ("ctest", "--test-dir"))
@@ -94,6 +94,10 @@ class WorkspaceTest(unittest.TestCase):
             self.assertEqual(build[2], test[2])
             self.assertEqual(build[2], install[2])
             self.assertEqual(install[-1], ROOT / "BuildArtifacts/GameTools" / host.name)
+            self.assertIn("-DTEST_OPTION=ON", game)
+            self.assertIn(f"-DGAMETOOLS_INSTALL={install[-1]}", game)
+            self.assertEqual(game_build[2], game_test[2])
+            self.assertEqual(game_test[:2], ("ctest", "--test-dir"))
 
 
 if __name__ == "__main__":
