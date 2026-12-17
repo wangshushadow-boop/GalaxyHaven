@@ -18,7 +18,7 @@ Workspace/
 | 仓库 | 分工 |
 | --- | --- |
 | [UnrealEngine](https://github.com/UnrealEngine/UnrealEngine) | 引擎、编辑器、渲染、物理、角色移动与网络复制 |
-| [GameTools](https://github.com/wangshushadow-boop/GameTools) | 可独立测试的计算和规则，当前实现同类物品转移数量计算 |
+| [GameTools](https://github.com/wangshushadow-boop/GameTools) | 可独立测试的计算和规则，当前提供背包转移与空间数学 |
 | GalaxyHaven | 组合引擎与规则，管理世界、权限、玩法、资源和状态提交 |
 
 ## 构建与运行
@@ -35,7 +35,7 @@ Workspace/
 
 - 引擎默认位于 `../UnrealEngine`。其他位置用 `UE_ROOT` 指向含 `Engine/` 的根目录，例如 PowerShell 中的 `$env:UE_ROOT = (Resolve-Path ..\ThirdPart\UnrealEngine).Path`。
 - Windows 在引擎根目录依次运行 `.\Setup.bat`、`.\GenerateProjectFiles.bat`。编译编辑器使用 `.\Engine\Build\BatchFiles\Build.bat UnrealEditor Win64 Development -WaitMutex`。
-- Linux 在引擎根目录运行 `./Setup.sh` 准备依赖。若单独安装了 SDK，设置 `LINUX_MULTIARCH_ROOT` 指向包含 `x86_64-unknown-linux-gnu/` 的 `v26_clang-20.1.8-rockylinux8` 目录。此设置也可供 GameTools 独立构建使用。
+- Linux 在引擎根目录运行 `./Setup.sh` 准备依赖。若单独安装了 SDK，设置 `LINUX_MULTIARCH_ROOT` 指向包含 `x86_64-unknown-linux-gnu/` 的 `v26_clang-20.1.8-rockylinux8` 目录。GameTools 自身的独立构建可以使用系统编译器。供 UE 链接的库由本仓库使用指定 SDK 重新编译。
 
 ### 常用命令
 
@@ -59,7 +59,19 @@ Windows 可将 `python` 换成本机的 `py -3` 或 `python3.14`。Linux 的三�
 
 [workspace.py](Scripts/workspace.py) 顶部的 `Win64` 和 `Linux` 各自维护工具链版本、编译参数和引擎入口。两个平台共用 `build_tools` 和 `build_target`。缓存按平台与工具链分开，只有测试通过才安装到 `BuildArtifacts/`。
 
-[GameTools.Build.cs](Source/ThirdParty/GameTools/GameTools.Build.cs) 负责选择目标平台的头文件和静态库。编辑器自动化测试 `GalaxyHaven.GameTools.InventoryTransfer` 用于检查 UE 内的实际调用。
+[GameTools.Build.cs](Source/ThirdParty/GameTools/GameTools.Build.cs) 负责选择目标平台的头文件和静态库。构建脚本显式启用 Inventory 与 Math，UE 仍只链接一个聚合静态库。编辑器自动化测试 `GalaxyHaven.GameTools.InventoryTransfer` 与 `GalaxyHaven.GameTools.Space` 分别检查背包规则和坐标转换。
+
+### 空间数据转换
+
+[GameToolsSpace.h](Source/GalaxyHavenGameplay/Private/GameToolsSpace.h) 集中处理同一原点下 UE 与 GameTools 的双向转换。GameTools 采用右手系，+X 向右、+Y 向上、−Z 向前，使用米、秒、弧度。不同原点间的偏移由业务层先处理。
+
+| 输入类型 | UE 转 GameTools | 约定 |
+| --- | --- | --- |
+| 位置 | `(Y, Z, -X) / 100` | 厘米换算为米 |
+| 方向 | `(Y, Z, -X)` | 保留长度 |
+| 四元数 | `(-Y, -Z, X, W)` | 换手性时对变换后的旋转轴取反 |
+
+[空间测试](Source/GalaxyHavenGameplay/Private/Tests/GameToolsSpaceTest.cpp) 同时检查往返转换、已知方向和绕任意轴旋转，防止正反转换中的同类错误相互抵消。
 
 ## 代码边界
 

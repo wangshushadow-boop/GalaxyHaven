@@ -111,7 +111,8 @@ def build_tools(path, host, unreal):
     build = ROOT / "Intermediate" / "GameTools" / host.name / host.toolchain
     install = ROOT / "BuildArtifacts" / "GameTools" / host.name
     run("cmake", "-S", path, "-B", build, *host.cmake_options(unreal),
-        "-DCMAKE_CXX_STANDARD=20", "-DBUILD_TESTING=ON")
+        "-DCMAKE_CXX_STANDARD=20", "-DBUILD_TESTING=ON",
+        "-DGAMETOOLS_BUILD_INVENTORY=ON", "-DGAMETOOLS_BUILD_MATH=ON")
     run("cmake", "--build", build, "--config", TOOLS_CONFIG, "--parallel")
     run("ctest", "--test-dir", build, "-C", TOOLS_CONFIG, "--output-on-failure", "--no-tests=error")
     run("cmake", "--install", build, "--config", TOOLS_CONFIG, "--prefix", install)

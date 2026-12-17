@@ -88,6 +88,8 @@ class WorkspaceTest(unittest.TestCase):
                 workspace.build_tools(ROOT, host, ROOT)
             configure, build, test, install = [call.args for call in run.call_args_list]
             self.assertIn("-DTEST_OPTION=ON", configure)
+            self.assertIn("-DGAMETOOLS_BUILD_INVENTORY=ON", configure)
+            self.assertIn("-DGAMETOOLS_BUILD_MATH=ON", configure)
             self.assertEqual(build[:2], ("cmake", "--build"))
             self.assertEqual(test[:2], ("ctest", "--test-dir"))
             self.assertEqual(install[:2], ("cmake", "--install"))
