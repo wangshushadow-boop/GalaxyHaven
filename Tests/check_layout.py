@@ -1,5 +1,6 @@
 """无需 UE 即可检查模块、构建目标和依赖锁的基本一致性。"""
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -79,6 +80,17 @@ class WorkspaceTest(unittest.TestCase):
              self.assertRaisesRegex(ValueError, "Clang 20.1.8"):
             workspace.build_tools(ROOT, workspace.Linux, ROOT)
         run.assert_not_called()
+
+    @patch.object(workspace, "run")
+    def test_tools_cache(self, run):
+        def cache(flags):
+            with patch.dict(os.environ, CXXFLAGS=flags):
+                workspace.build_tools(ROOT, workspace.Win64, ROOT)
+                return run.call_args_list[-4].args[4]
+
+        initial = cache("/DFIRST")
+        self.assertNotEqual(initial, cache("/DSECOND"))
+        self.assertEqual(initial, cache("/DFIRST"))
 
     @patch.object(workspace, "run")
     def test_shared_build_steps(self, run):

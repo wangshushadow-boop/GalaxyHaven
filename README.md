@@ -98,6 +98,6 @@ flowchart TD
 ## 版本管理
 
 - 本地开发默认使用现有 GameTools 工作树。版本偏离或存在本地修改时，脚本会提示并继续。
-- 可用 `GAMETOOLS_ROOT` 和 `UE_ROOT` 覆盖路径。更换库源码目录后如 CMake 缓存仍指向旧位置，可清理本项目的 `Intermediate/GameTools/` 后重建。
+- 可用 `GAMETOOLS_ROOT` 和 `UE_ROOT` 覆盖路径。切换库源码目录、SDK 参数或 `CXXFLAGS` 等构建环境变量时，脚本会使用独立缓存。Linux 仍由 UE SDK 配置指定标准库与编译参数。
 - 发布前使用 `./Scripts/build.sh all --locked`，要求 GameTools 提交号匹配且工作树干净。UE 仅校验主次版本。
 - 升级规则库时先推送 GameTools，再更新本仓库的 `gametools.revision`。依赖文件采用 YAML 1.2 兼容的 JSON 格式，保留双引号和花括号即可由 Python 标准库读取。
