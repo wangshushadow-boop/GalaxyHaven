@@ -5,8 +5,9 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "Source"
@@ -85,6 +86,42 @@ class WorkspaceTest(unittest.TestCase):
                         workspace.main()
                     self.assertIn("/Engine/Maps/Entry?GalaxySeed=0", run.call_args.args)
                     self.assertIn(flag, run.call_args.args)
+
+    @patch("subprocess.Popen")
+    def test_multiplayer(self, popen):
+        with tempfile.TemporaryDirectory() as directory, patch.object(workspace, "ROOT", Path(directory)):
+            server = Mock()
+            server.poll.return_value = None
+
+            def launch(args, cwd):
+                if "-server" in args:
+                    Path(args[-1].split("=", 1)[1]).write_bytes(
+                        b"LogTrace: Control listening on port 1985\n"
+                        b"LogNet: Name:GameNetDriver Def:GameNetDriver IpNetDriver_0 IpNetDriver listening on port 7778\r\n")
+                    return server
+                return Mock()
+
+            popen.side_effect = launch
+            workspace.run_multiplayer("UE", ["/Engine/Maps/Entry?GalaxySeed=2026", "-server", "-log", "-port=7777"])
+            commands = [call.args[0] for call in popen.call_args_list]
+            host, first, second = commands
+            self.assertIn("-MULTIHOME=127.0.0.1", host)
+            self.assertEqual(len({args[-1] for args in commands}), 3)
+            for client in (first, second):
+                self.assertEqual(client[2:4], ["127.0.0.1:7778", "-game"])
+            settings = {arg for client in (first, second) for arg in client[4:]
+                        if arg.startswith("-GameUserSettingsIni=")}
+            self.assertEqual(len(settings), 2)
+            server.terminate.assert_not_called()
+
+    def test_server_not_ready(self):
+        server = Mock()
+        server.poll.return_value = 1
+        with self.assertRaisesRegex(ValueError, "提前退出"):
+            workspace.wait_for_server(server, ROOT / "Server.log")
+        server.poll.return_value = None
+        with self.assertRaisesRegex(ValueError, "超时"):
+            workspace.wait_for_server(server, ROOT / "Server.log", timeout=0)
 
     @patch.object(workspace, "run")
     def test_reject_wrong_clang(self, run):

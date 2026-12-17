@@ -9,6 +9,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -204,6 +206,50 @@ def build_target(root, host, name):
         "-WaitMutex", *host.build_options)
 
 
+def wait_for_server(server, log, timeout=120):
+    # 引擎可能在首选端口被占用时改用相邻端口，只连接本次启动的服务端。
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if server.poll() is not None:
+            raise ValueError(f"联调服务端提前退出，请检查 {log}")
+        if log.is_file():
+            match = re.search(rb"GameNetDriver .*IpNetDriver listening on port (\d+)\r?\n", log.read_bytes())
+            if match:
+                return "127.0.0.1:" + match[1].decode("ascii")
+        time.sleep(0.25)
+    raise ValueError(f"等待联调服务端监听超时，请检查 {log}")
+
+
+def run_multiplayer(editor, server_args):
+    logs = ROOT / "Saved/Logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    session = Path(tempfile.mkdtemp(prefix="NetDebug-", dir=logs))
+    print("本次联调日志", session, flush=True)
+    processes = []
+
+    def start(name, *args):
+        log = session / f"{name}.log"
+        # 三个编辑器进程无需争用同一 MCP 监听端口，保留用户原有编辑器设置。
+        no_mcp = "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"
+        process = subprocess.Popen([editor, PROJECT, *args, no_mcp, f"-abslog={log}"], cwd=ROOT)
+        processes.append(process)
+        return process, log
+
+    try:
+        server, log = start("Server", *server_args, "-MULTIHOME=127.0.0.1")
+        address = wait_for_server(server, log)
+        print(f"服务端已就绪，正在启动两个客户端连接 {address}", flush=True)
+        for index, x in enumerate((20, 960), 1):
+            name = f"Client{index}"
+            start(name, address, "-game", "-d3d11", "-windowed", "-ResX=900", "-ResY=600",
+                  f"-WinX={x}", "-WinY=60", f"-GameUserSettingsIni={session / (name + '.ini')}")
+    except (OSError, ValueError, KeyboardInterrupt):
+        for process in reversed(processes):
+            if process.poll() is None:
+                process.terminate()
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="action", required=True)
@@ -216,7 +262,7 @@ def main():
         command.add_argument("--locked", action="store_true", help="严格校验 GameTools 版本和本地改动")
     build.add_argument("target", nargs="?", default="all", choices=["tools", "all", *TARGETS])
     launch = commands.add_parser("run")
-    launch.add_argument("mode", choices=["editor", "standalone", "client", "server"])
+    launch.add_argument("mode", choices=["editor", "standalone", "client", "server", "multiplayer"])
     launch.add_argument("--address", default="127.0.0.1:7777", help="客户端连接地址")
     launch.add_argument("--seed", type=seed_value, help="单机或联调服务端的银河种子")
     args = parser.parse_args()
@@ -225,7 +271,7 @@ def main():
     config = json.loads((ROOT / "dependencies.yaml").read_text(encoding="utf-8"))
     unreal = resolve(config["unreal"], "UE_ROOT")
     if args.action == "run":
-        if args.seed and args.mode not in ("standalone", "server"):
+        if args.seed and args.mode not in ("standalone", "server", "multiplayer"):
             parser.error("只有单机和服务端可以指定银河种子")
         editor = engine(unreal, config["unreal"]) / "Binaries" / host.name / host.editor
         if not editor.is_file():
@@ -234,7 +280,10 @@ def main():
         modes = {"editor": [], "standalone": [entry, "-game"],
                  "server": [entry, "-server", "-log", "-port=7777"],
                  "client": [args.address, "-game", "-log"]}
-        run(editor, PROJECT, *modes[args.mode])
+        if args.mode == "multiplayer":
+            run_multiplayer(editor, modes["server"])
+        else:
+            run(editor, PROJECT, *modes[args.mode])
         return
     tools = prepare_tools(config["gametools"], args.locked, args.action == "setup")
     if args.action == "setup":

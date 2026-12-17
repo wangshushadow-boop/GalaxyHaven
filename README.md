@@ -49,6 +49,7 @@ Windows 编译完成后，双击根目录的 [打开UE编辑器.bat](打开UE编
 | 构建游戏编辑器目标 | `python Scripts/workspace.py build editor` | `./Scripts/build.sh editor` |
 | 启动编辑器 | `python Scripts/workspace.py run editor` | `./Scripts/run.sh editor` |
 | 单机进入家园 | `python Scripts/workspace.py run standalone` | `./Scripts/run.sh standalone` |
+| 本机一服双端 | `python Scripts/workspace.py run multiplayer --seed 2026` | `./Scripts/run.sh multiplayer --seed 2026` |
 | 联调服务端 | `python Scripts/workspace.py run server` | `./Scripts/run.sh server` |
 | 联调客户端 | `python Scripts/workspace.py run client` | `./Scripts/run.sh client` |
 
@@ -56,7 +57,13 @@ Windows 可将 `python` 换成本机的 `py -3` 或 `python3.14`。Linux 的三�
 
 - `setup` 仅在缺少 GameTools 时克隆并检出锁定提交，保留已有工作树的分支和改动。首次 `setup` 或构建 UE 目标会下载 [FastNoiseLite 1.1.1](https://github.com/Auburn/FastNoiseLite/tree/v1.1.1/Cpp) 的 C++ 头文件（MIT），校验 SHA-256 后缓存在 `BuildArtifacts/FastNoiseLite/`，后续可离线复用。
 - `build` 支持 `tools`、`editor`、`game`、`client`、`server` 和 `all`（默认）。所有 UE 目标均先构建规则库，再按 Development 配置编译。
-- `run` 要求已编译 UnrealEditor 和 GalaxyHavenEditor。联调时在两个终端分别启动服务端和客户端，后者可加 `--address 127.0.0.1:7777`。联调使用编辑器的 `-server` 与 `-game` 模式，独立打包和部署尚未接入。
+- `run` 要求已编译 UnrealEditor 和 GalaxyHavenEditor。联调使用编辑器的 `-server` 与 `-game` 模式，独立打包和部署尚未接入。
+
+### 本机联机调试
+
+Windows 双击 [启动联机调试.bat](启动联机调试.bat)。脚本先启动仅监听本机的编辑器服务端（种子 2026），等它开始监听后，再打开两个窗口连接实际端口。两个客户端使用独立的窗口设置，默认进入同一张公共星图。可在一个窗口存入木材，检查另一个窗口的背包与私人箱子仍为 5 和 8。私人星球仍限单机。
+
+每次启动的日志保存在 `Saved/Logs/NetDebug-*/`。在 `Server.log` 中查找两条 `Join succeeded`，在 `Client1.log` 和 `Client2.log` 中核对 `GalaxyHaven chart ready` 的种子和星球数。结束时关闭两个客户端和服务端日志窗口。需要分开启动时，可在不同终端运行 `run server` 和 `run client`，客户端可加 `--address 127.0.0.1:7777`。
 
 ### 银河星图
 
