@@ -8,10 +8,13 @@
 #include "Building/GHBlockTypes.h"
 #include "Planet/GHExplorerSuit.h"
 #include "Building/GHBuildingView.h"
+#include "Inventory/GHFieldPack.h"
 
 class ACameraActor;
+class AGHGroundItem;
 class AGHPlanetCharacter;
 class UMaterialInterface;
+class UMaterialInstanceDynamic;
 class APlayerController;
 struct FGHChartPlanet;
 
@@ -26,7 +29,11 @@ public:
     void Construct(const FArguments& Args, APlayerController* Controller, const FGHChartPlanet& Home);
     virtual ~SGHPlanetView() override;
     // 地表视图只在左键拖动和环视时捕获鼠标。以 Slate 当前捕获为准。
-    bool IsMouseLook() const { return bWalking && !bPressed && HasMouseCapture(); }
+    bool IsMouseLook() const { return bWalking && !bBagOpen && !bPressed && !bToolOrbit && HasMouseCapture(); }
+    FReply PressEntry(GH::Pack::EEntry Entry, const FPointerEvent& Mouse);
+    FReply ToggleBag();
+    FText PackNotice() const { return BagNotice; }
+    GH::Pack::EEntry HeldEntry() const;
     virtual void Tick(const FGeometry& Geometry, double CurrentTime, float DeltaTime) override;
     virtual FReply OnMouseButtonDown(const FGeometry&, const FPointerEvent&) override;
     virtual FReply OnMouseButtonUp(const FGeometry&, const FPointerEvent&) override;
@@ -41,10 +48,16 @@ public:
                           int32, const FWidgetStyle&, bool) const override;
 
 private:
+    friend class GH::Pack::SFieldPack;
+    TWeakPtr<GH::Pack::SFieldPack> PackWidget;
     friend class FGHHomeTest;
     friend class FGHNetworkTerrainTest;
+    friend class FGHBuildingInputTest;
+    friend class FGHFieldPackTest;
+    friend class FGHBrushTargetTest;
     friend class FGHBuildTest;
     friend class FGHArrivalTest;
+    friend class FGHTraversalTest;
     TSharedRef<SWidget> BuildHUD(const FGHChartPlanet& Home);
     void DrawInstruments(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     bool bAutoLand = false;
@@ -52,10 +65,25 @@ private:
     FDelegateHandle SpawnHandle;
     void DressExplorer(AActor* Actor);
     FSimpleDelegate ReturnToChart;
+    TWeakPtr<SWidget> NavigationBar;
     FReply LeaveHome();
-    FReply ToggleBag();
+    FReply UseEntry(GH::Pack::EEntry Entry);
+    FReply CancelEntry();
+    FReply DropEntry(FVector2D Point);
+    void AimEntry(FVector2D Point);
+    FText ActiveTool() const;
+    TOptional<GH::Pack::EEntry> PressedEntry;
+    FText BagNotice;
+    TWeakObjectPtr<AGHGroundItem> NearbyItem;
+    double NextPickupScan = 0;
+    bool bPulling = false;
+    int32 DragTurns = 0;
     bool bBagOpen = false;
     bool bResumeLook = false;
+    bool bAiming = false;
+    double AimAlpha = 0;
+    double ArmFraction = 1;
+    void SetAim(bool bEnable);
     FReply MouseLook(bool bEnable);
     FVector2D AimPoint() const;
     void RotateView(FVector2D Delta);
@@ -85,8 +113,8 @@ private:
     bool RemovesCells() const
     {
         using GH::Building::Block::ETool;
-        return ActionMode == EGHBuildAction::Cut || ActionMode == EGHBuildAction::Erase ||
-            (ActionMode == EGHBuildAction::Block && (BlockTool == ETool::Erase || BlockTool == ETool::Shoot));
+        return IsShooting() || ActionMode == EGHBuildAction::Cut || ActionMode == EGHBuildAction::Erase ||
+            (ActionMode == EGHBuildAction::Block && BlockTool == ETool::Erase);
     }
     bool CanRotate() const
     {
@@ -94,7 +122,7 @@ private:
     }
     FText GridModeName() const;
     void AimWall(FVector Aim, FGHBuildRequest* Start);
-    FReply RotatePart();
+    FReply RotatePart(int32 Step = 1);
     void ClearBuildPreview();
     void AimBuilding(FVector Eye, FVector Aim, FVector2D Position);
     GH::Building::FBuildingView Buildings;
@@ -105,12 +133,35 @@ private:
     bool bBuilding = false;
     EGHBuildAction ActionMode = EGHBuildAction::Place;
     int32 Turns = 0;
-    GH::Planet::ETool Tool = GH::Planet::ETool::Dig;
+    using FTerrainBrush = GH::Planet::FTerrainBrush;
+    FTerrainBrush Brushes[3] = {GH::Planet::ETool::Dig, GH::Planet::ETool::Fill, GH::Planet::ETool::Tunnel};
+    bool bToolOrbit = false;
+    bool bWorkView = false;
+    bool HasTerrainTool() const;
+    void AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTerrainBrush Settings);
+    struct FBrushTarget
+    {
+        FVector Eye, Aim, ImpactPoint;
+        FVector2D Pointer;
+        FTerrainBrush Brush;
+        bool bTerrain;
+        uint8 Material;
+        int32 InventoryRevision;
+    };
+    void ClearBrush();
+    void UpdateBrushMaterial();
+    void SubmitBrush();
+    bool IsShooting() const;
     FVector2D PressPoint = FVector2D::ZeroVector;
     bool bDragging = false;
     bool bPressed = false;
     FText BrushHint;
-    float PreviewRadius = 0;
+    TOptional<FBrushTarget> BrushHit;
+    TStrongObjectPtr<UMaterialInstanceDynamic> GroundMaterial;
+    bool bCanBrush = false;
+    FVector LastClick = FVector::ZeroVector;
+    double ClickUntil = 0;
+    void DrawTarget(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     void CloseScene();
     TWeakObjectPtr<APlayerController> Player;
     TWeakObjectPtr<AActor> PreviousView;

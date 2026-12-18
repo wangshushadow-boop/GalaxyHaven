@@ -2,7 +2,9 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
-#include "Inventory/GHMaterials.h"
+#include "Inventory/GHBagSlots.h"
+#include "Inventory/GHStorageChest.h"
+#include "Inventory/GHGroundItem.h"
 #include "GHInventoryComponent.generated.h"
 
 USTRUCT()
@@ -17,7 +19,15 @@ struct FGHInventorySnapshot
     TArray<int32> Chest;
 
     UPROPERTY()
+    FGHBagLayout Layout;
+
+    UPROPERTY()
     int32 Revision = 0;
+
+    int32 Limit(uint8 Item) const
+    {
+        return GH::Inventory::Resources[Item].Capacity;
+    }
 
     int32 Quantity(int32 Item, bool bBag = true) const
     {
@@ -26,7 +36,7 @@ struct FGHInventorySnapshot
     }
 };
 
-// 绑定在玩家控制器上。箱子随本次会话创建，客户端不能指定其他玩家的容器。
+// 绑定在玩家控制器上。建造后才有容器，客户端不能指定其他玩家的箱子。
 UCLASS()
 class GALAXYHAVENGAMEPLAY_API UGHInventoryComponent : public UActorComponent
 {
@@ -37,6 +47,19 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
     const FGHInventorySnapshot& GetSnapshot() const { return Snapshot; }
+    UFUNCTION(Server, Reliable)
+    void ServerDrop(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard);
+    UFUNCTION(Server, Reliable)
+    void ServerPickUp(AGHGroundItem* Item);
+    AGHGroundItem* NearestItem() const;
+    bool HasChest() const { return IsValid(Storage); }
+    bool CanAccessChest() const;
+    UFUNCTION(Server, Reliable)
+    void ServerBuildChest(int32 ExpectedRevision);
+    UFUNCTION(Server, Reliable)
+    void ServerMove(int32 From, int32 To, int32 Amount, int32 LayoutVersion);
+    UFUNCTION(Server, Reliable)
+    void ServerSort(int32 LayoutVersion);
     int32 PreviewTransfer(uint8 Item, bool bToChest) const;
     void RequestTransfer(uint8 Item, bool bToChest);
     bool IsPending() const { return bPending || Snapshot.Revision < ConfirmedRevision; }
@@ -45,10 +68,22 @@ public:
 
 protected:
     virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
     UPROPERTY(Replicated)
     FGHInventorySnapshot Snapshot;
+    UPROPERTY(Replicated)
+    TObjectPtr<AGHStorageChest> Storage;
+
+    UFUNCTION(Client, Reliable)
+    void ClientChestResult(bool bBuilt);
+
+    UFUNCTION(Client, Reliable)
+    void ClientDropResult(bool bSuccess);
+
+public:
+    FText DropFeedback;
 
     UFUNCTION(Server, Reliable)
     void ServerTransfer(uint8 Item, bool bToChest, int32 ExpectedRevision);

@@ -243,6 +243,7 @@ GH::Building::EPlacement AGHPlanetCharacter::DecideBlock(const FGHBuildRequest& 
     const double Now = GetWorld()->GetTimeSeconds();
     if (!HasAuthority() || !State || Request.GroupId || Request.Slot || Request.Turns ||
         Request.Kind != uint8(EPart::Block)) return EPlacement::Invalid;
+    if (Tool == ETool::Shoot && HeldItem() != EGHHeldItem::BlockGun) return EPlacement::Invalid;
     if (Tool == ETool::Shoot && Now < NextBlockShot) return EPlacement::Cooldown;
 
     FPiece Preview;

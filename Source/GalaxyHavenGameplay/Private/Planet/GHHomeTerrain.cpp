@@ -100,16 +100,17 @@ namespace GH::Planet
         return MaterialAt(FIntVector(FMath::RoundToInt(P.X), FMath::RoundToInt(P.Y), FMath::RoundToInt(P.Z)));
     }
 
-    FBrushPlan FHomeTerrain::PlanBrush(ETool Tool, FVector Point, FVector Direction, int32 SoilAvailable) const
+    FBrushPlan FHomeTerrain::PlanBrush(FTerrainBrush Settings, FVector Point, FVector Direction, int32 SoilAvailable) const
     {
         using namespace Inventory;
         FBrushPlan Plan;
-        if (Point.ContainsNaN() || Direction.ContainsNaN() || Point.GetAbsMax() > 1.e6 ||
-            (Tool != ETool::Dig && Tool != ETool::Fill && Tool != ETool::Tunnel)) return {};
+        if (!Settings.IsValid() || Point.ContainsNaN() || Direction.ContainsNaN() || Point.GetAbsMax() > 1.e6) return {};
+        const ETool Tool = Settings.Tool;
+        const double BrushRadius = Settings.RadiusM();
         if (Tool == ETool::Tunnel && !Direction.Normalize()) return {};
         const FVector End = Tool == ETool::Tunnel ? Point + Direction * TunnelLength : Point;
         // 给零面外侧多留一格以上的插值带。球刷是长度为零的胶囊。
-        constexpr double Band = BrushRadius + 1.75;
+        const double Band = BrushRadius + 1.75;
         const auto Floor = [](FVector V)
         {
             return FIntVector(FMath::FloorToInt(V.X), FMath::FloorToInt(V.Y), FMath::FloorToInt(V.Z));
@@ -147,10 +148,10 @@ namespace GH::Planet
         return Plan;
     }
 
-    TArray<FIntVector> FHomeTerrain::Apply(ETool Tool, FVector Point, FVector Direction, TSet<FIntVector>* Changed)
+    TArray<FIntVector> FHomeTerrain::Apply(FTerrainBrush Brush, FVector Point, FVector Direction, TSet<FIntVector>* Changed)
     {
         TSet<FIntVector> Local;
-        return CommitBrush(PlanBrush(Tool, Point, Direction, MAX_int32), Changed ? *Changed : Local);
+        return CommitBrush(PlanBrush(Brush, Point, Direction, MAX_int32), Changed ? *Changed : Local);
     }
 
     TArray<FIntVector> FHomeTerrain::CommitBrush(const FBrushPlan& Plan, TSet<FIntVector>& Points)

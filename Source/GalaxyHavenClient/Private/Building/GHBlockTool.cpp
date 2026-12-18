@@ -34,10 +34,12 @@ void SGHPlanetView::AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBu
 {
     using namespace GH::Building;
     using Block::ETool;
+    const ETool Mode = IsShooting() ? ETool::Shoot : BlockTool;
+    PreviewPoint = Position;
     FPiece Plan;
     FGHBuildRequest Request;
     const auto Result = Walker->PreviewBlock(StrokeStart ? StrokeStart->Eye : Eye, StrokeStart ? StrokeStart->Aim : Aim,
-        Aim, BlockTool, BlockMaterial, Plan, Request);
+        Aim, Mode, BlockMaterial, Plan, Request);
     if (Start && Request.StartCell != INDEX_NONE) *Start = Request;
     BuildPreview.Reset();
 
@@ -54,9 +56,11 @@ void SGHPlanetView::AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBu
     {
         if (Result == EPlacement::Miss)
         {
-            BrushHint = BlockTool == ETool::Place || BlockTool == ETool::Line || BlockTool == ETool::Fill ?
+            BrushHint = Mode == ETool::Place || Mode == ETool::Line || Mode == ETool::Fill ?
                 LOCTEXT("AimBase","瞄准地基顶面或积木外侧") : LOCTEXT("AimSolid","瞄准一格已建好的积木");
         }
+        else if (Result == EPlacement::NeedFloor)
+            BrushHint = LOCTEXT("TopFace","请对准地基顶面，或已有积木的外侧");
         else BrushHint = PlacementMessage(Result);
         if (Plan.Cells.IsEmpty()) return Buildings.HidePreview();
         return Buildings.ShowPreview(*Camera.Get(), TerrainMaterial.Get(), Plan, EOutline::Blocked);
@@ -64,18 +68,18 @@ void SGHPlanetView::AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBu
 
     BuildPreview = Request;
     PreviewPoint = Position;
-    if (BlockTool == ETool::Shoot)
+    if (Mode == ETool::Shoot)
         BrushHint = LOCTEXT("SingleShot","左键单发试射，击穿后可瞄准后方");
-    else if (BlockTool == ETool::Repair)
+    else if (Mode == ETool::Repair)
         BrushHint = LOCTEXT("Repair","修复受损积木，消耗一份原材");
-    else if (BlockTool == ETool::Erase)
+    else if (Mode == ETool::Erase)
         BrushHint = FText::Format(LOCTEXT("Erase","拆除 {0} 格  ·  不返还材料"), Plan.Cells.Num()/2);
     else
         BrushHint = FText::Format(LOCTEXT("Cost","{0} {1}  ·  {2}"),
             BlockMaterial == Block::Wood ? LOCTEXT("Wood","木材") : LOCTEXT("Stone","石材"), Plan.Cells.Num()/2,
-            BlockTool == ETool::Line ? LOCTEXT("Line","沿轴拖动，松开铺设") :
-            BlockTool == ETool::Fill ? LOCTEXT("Fill","拖到对角，松开填充") :
-            BlockTool == ETool::Replace ? LOCTEXT("Replace","替换材质，旧料不返还") : LOCTEXT("Place","左键放置"));
+            Mode == ETool::Line ? LOCTEXT("Line","沿轴拖动，松开铺设") :
+            Mode == ETool::Fill ? LOCTEXT("Fill","拖到对角，松开填充") :
+            Mode == ETool::Replace ? LOCTEXT("Replace","替换材质，旧料不返还") : LOCTEXT("Place","左键放置"));
     Buildings.ShowPreview(*Camera.Get(), TerrainMaterial.Get(), Plan, RemovesCells() ? EOutline::Cut : EOutline::Ready);
 }
 

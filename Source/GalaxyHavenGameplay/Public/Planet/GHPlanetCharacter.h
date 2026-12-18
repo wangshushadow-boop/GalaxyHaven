@@ -3,10 +3,14 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "Planet/GHHomeTerrain.h"
+#include "Planet/GHEquipment.h"
 #include "Building/GHBlockTypes.h"
 #include "Building/GHBuildRequest.h"
 #include "Building/GHWinch.h"
 #include "GHPlanetCharacter.generated.h"
+
+UENUM()
+enum class EGHTraversal : uint8 { None, Roll, Slide };
 
 class AGHGalaxyGameState;
 namespace GH::Building { struct FImpact; struct FBlockPlan; }
@@ -23,15 +27,21 @@ class GALAXYHAVENGAMEPLAY_API AGHPlanetCharacter : public ACharacter
 
 public:
     AGHPlanetCharacter(const FObjectInitializer& Initializer);
+    EGHHeldItem HeldItem() const { return Equipment->HeldItem(); }
+    UGHEquipmentComponent& Hands() const { return *Equipment; }
+    void Equip(EGHHeldItem Item);
     void SetSprinting(bool bSprint);
-    GH::Planet::EBrushResult TraceBrush(GH::Planet::ETool Tool, FVector Eye, FVector Aim, FHitResult& Hit) const;
+    void SetAiming(bool bAim);
+    void RequestRoll(bool bEnable);
+    EGHTraversal GetTraversal(float* Phase = nullptr) const;
+    GH::Planet::EBrushResult TraceBrush(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim, FHitResult& Hit) const;
     UFUNCTION(Server, Reliable)
     void ServerEditTerrain(uint8 Tool, FVector_NetQuantize10 Eye, FVector_NetQuantizeNormal Aim,
-        FVector_NetQuantize10 ExpectedHit, int32 InventoryRevision);
+        FVector_NetQuantize10 ExpectedHit, int32 InventoryRevision, uint8 RadiusSteps);
 
     FText GetBrushFeedback() const;
     bool WasBrushRejected() const { return bRejected; }
-    TArray<FIntVector> EditTerrain(GH::Planet::ETool Tool, FVector Eye, FVector Aim,
+    TArray<FIntVector> EditTerrain(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim,
         const FVector* ExpectedHit = nullptr, FText* Feedback = nullptr);
     GH::Building::EPlacement PreviewBuild(FVector Eye, FVector Aim, GH::Building::EPart Part, int32 Turns,
         GH::Building::FPiece& Plan, FGHBuildRequest& Request) const;
@@ -68,6 +78,17 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
+    UPROPERTY()
+    TObjectPtr<UGHEquipmentComponent> Equipment;
+    UFUNCTION(Server, Reliable)
+    void ServerEquip(EGHHeldItem Item);
+    friend class UGHPlanetMovement;
+    UPROPERTY(ReplicatedUsing=OnRep_Traversal)
+    EGHTraversal Traversal = EGHTraversal::None;
+    UFUNCTION()
+    void OnRep_Traversal();
+    double TraversalStart = 0;
+
     friend class FGHBuildAuthority;
     GH::Building::EPlacement DecideBlock(const FGHBuildRequest& Request, int32& PieceId);
     double NextBlockShot = 0;
@@ -100,5 +121,5 @@ private:
     FText BrushFeedback;
     friend class AGHHomeScene;
     static AGHPlanetCharacter* Land(APlayerController& Player, FVector Origin, double RadiusCm);
-    GH::Planet::EBrushResult TraceSite(FVector Eye, FVector Aim, FHitResult& Hit) const;
+    GH::Planet::EBrushResult TraceSite(FVector Eye, FVector Aim, FHitResult& Hit, bool bTerrain = false) const;
 };

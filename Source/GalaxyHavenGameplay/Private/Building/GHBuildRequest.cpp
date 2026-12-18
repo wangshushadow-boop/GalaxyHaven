@@ -319,6 +319,8 @@ GH::Building::EPlacement AGHPlanetCharacter::Build(FVector Eye, FVector Aim, GH:
 int32 AGHPlanetCharacter::SubmitBuild(const FGHBuildRequest& Request)
 {
     if (!IsLocallyControlled() || HasAuthority() || NextBuildOperation == MAX_int32) return 0;
+    if (Request.Action == EGHBuildAction::Block && Request.BlockTool == uint8(GH::Building::Block::ETool::Shoot) &&
+        HeldItem() == EGHHeldItem::BlockGun) Equipment->StartUse(Request.Hit);
     ServerBuild(Request, ++NextBuildOperation);
     return NextBuildOperation;
 }
@@ -340,6 +342,13 @@ void AGHPlanetCharacter::ServerBuild_Implementation(const FGHBuildRequest& Reque
         Reply.Action = Request.Action;
         if (BuildAuthority.IsBound()) Reply.Result = BuildAuthority.Execute(*this, Request, Reply.PieceId);
         Reply.Revision = State ? State->GetBuildRevision() : 0;
+        if (Reply.Result == GH::Building::EPlacement::Ready && Reply.Action == EGHBuildAction::Block &&
+            Request.BlockTool == uint8(GH::Building::Block::ETool::Shoot)) Equipment->StartUse(Request.Hit);
+        // 仅在首次成功提交实体构件或新积木后播放，重放和拒绝不产生动作。
+        if (Reply.Result == GH::Building::EPlacement::Ready &&
+            (Reply.Action == EGHBuildAction::Place ||
+             (Reply.Action == EGHBuildAction::Block && Request.BlockTool <= uint8(GH::Building::Block::ETool::Fill))))
+            Equipment->ShowGesture(EGHWorkGesture::Place);
         BuildReceipts.Add(Operation, Reply);
         BuildReceipts.Remove(Operation - 64);
     }

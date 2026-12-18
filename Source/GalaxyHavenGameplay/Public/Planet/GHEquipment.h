@@ -1,0 +1,88 @@
+#pragma once
+
+#include "Components/ActorComponent.h"
+#include "Planet/GHHomeTerrain.h"
+#include "GHEquipment.generated.h"
+
+// 角色随身携带的常用装备。建造是单独的临时模式，进入时收起手持物。
+UENUM()
+enum class EGHHeldItem : uint8 { Empty, Pickaxe, Shovel, Drill, BlockGun };
+
+class AGHPlanetCharacter;
+
+UENUM()
+enum class EGHWorkGesture : uint8 { None, Pickup, Place };
+
+// 装备和动作一起复制，避免同一帧换枪并开火时把后坐力播在铲子上。
+USTRUCT()
+struct FGHHandState
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    EGHHeldItem Item = EGHHeldItem::Empty;
+    UPROPERTY()
+    FVector_NetQuantize Target = FVector::ZeroVector;
+    UPROPERTY()
+    float Started = -1.f;
+};
+
+UCLASS()
+class GALAXYHAVENGAMEPLAY_API UGHEquipmentComponent : public UActorComponent
+{
+    GENERATED_BODY()
+public:
+    UGHEquipmentComponent();
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+    EGHHeldItem HeldItem() const { return State.Item; }
+    bool SetHeld(EGHHeldItem Item);
+    uint8 Worn() const { return WearMask; }
+    void SetWorn(uint8 Mask);
+
+    // 只驱动表现。耐久、材料和地形仍由原来的服务端请求结算。
+    void StartUse(FVector Target);
+    void StopUse();
+    bool GetUse(float& Phase, FVector& Target) const;
+    DECLARE_DELEGATE_OneParam(FChanged, AGHPlanetCharacter&);
+    FChanged Changed;
+
+    // 仅同步外观。搬运表示建造预览，不占用物品，不参与服务端判定。
+    void PreviewCarry(bool bEnable);
+    bool IsCarrying() const { return bCarrying; }
+    UFUNCTION(NetMulticast, Unreliable)
+    void ShowGesture(EGHWorkGesture Gesture);
+    EGHWorkGesture GetGesture(float& Age) const;
+
+private:
+    UPROPERTY(Replicated)
+    bool bCarrying = false;
+    UFUNCTION(Server, Reliable)
+    void ServerCarry(bool bEnable);
+    EGHWorkGesture LocalGesture = EGHWorkGesture::None;
+    double GestureStart = 0;
+
+    UPROPERTY(ReplicatedUsing=OnRep_Worn)
+    uint8 WearMask = 255;
+    UFUNCTION()
+    void OnRep_Worn();
+
+    UPROPERTY(ReplicatedUsing=OnRep_State)
+    FGHHandState State;
+    UFUNCTION()
+    void OnRep_State(const FGHHandState& Previous);
+    double LocalStart = -1.;
+};
+
+namespace GH::Planet
+{
+    inline TOptional<ETool> TerrainTool(EGHHeldItem Item)
+    {
+        switch (Item)
+        {
+        case EGHHeldItem::Pickaxe: return ETool::Dig;
+        case EGHHeldItem::Shovel: return ETool::Fill;
+        case EGHHeldItem::Drill: return ETool::Tunnel;
+        default: return {};
+        }
+    }
+}

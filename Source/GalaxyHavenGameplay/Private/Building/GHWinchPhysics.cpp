@@ -63,6 +63,7 @@ void AGHPlanetCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AGHPlanetCharacter, Winch);
+    DOREPLIFETIME_CONDITION(AGHPlanetCharacter, Traversal, COND_SimulatedOnly);
 }
 
 int32 AGHPlanetCharacter::GetWinchPoints(FVector& A, FVector& B) const

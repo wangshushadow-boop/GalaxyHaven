@@ -3,6 +3,9 @@
 #include "CoreMinimal.h"
 
 class ACharacter;
+class AGHPlanetCharacter;
+class USkeletalMeshComponent;
+enum class EGHHeldItem : uint8;
 class UDynamicMeshComponent;
 
 namespace GH::Planet
@@ -11,6 +14,9 @@ namespace GH::Planet
     struct FExplorerSuit
     {
         static bool Dress(ACharacter& Character);
+        static void ShowEquipment(AGHPlanetCharacter& Character);
+        static FTransform Grip(EGHHeldItem Item);
+        static void AnimateEquipment(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose, bool bAuthored);
         bool Attach(ACharacter& Character);
         void UpdateShadow(const ACharacter& Character) const;
 

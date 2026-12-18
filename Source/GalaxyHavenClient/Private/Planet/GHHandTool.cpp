@@ -1,0 +1,223 @@
+#include "Planet/GHExplorerSuit.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "Components/DynamicMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "DynamicMesh/DynamicMeshAttributeSet.h"
+#include "Materials/MaterialInterface.h"
+
+namespace GH::Planet
+{
+    using namespace UE::Geometry;
+
+    // 工具沿局部 X 轴朝前，原点在握柄中心。只在换装时生成小型外观网格。
+    static FDynamicMesh3 BuildHandTool(EGHHeldItem Item, bool bBit = false)
+    {
+        FDynamicMesh3 Mesh;
+        Mesh.EnableAttributes();
+        Mesh.Attributes()->EnablePrimaryColors();
+        auto* Colors = Mesh.Attributes()->PrimaryColors();
+        const FColor Grip(44,65,83), Steel(190,219,226), Gold(247,156,42), Aqua(34,230,212);
+        const auto Face = [&](FVector A, FVector B, FVector C, FVector D, FColor Tint)
+        {
+            const FVector N = ((C-A) ^ (B-A)).GetSafeNormal();
+            const FLinearColor Color = FLinearColor(Tint) * float(.68 + N.Z*.24 + N.X*.08);
+            const int32 I = Mesh.VertexCount();
+            for (const auto& V : {A,B,C,D})
+            {
+                Mesh.AppendVertex(V);
+                Colors->AppendElement(FVector4f(Color.R,Color.G,Color.B,1));
+            }
+            for (const auto& T : {FIndex3i(I,I+1,I+2),FIndex3i(I,I+2,I+3)})
+                Colors->SetTriangle(Mesh.AppendTriangle(T),T);
+        };
+        const auto Part = [&](FVector A, FVector B, double W, double H, FColor Color, double Scale = 1.)
+        {
+            const FVector Axis = (B-A).GetSafeNormal();
+            const FVector Y = FVector::RightVector * W, Z = (Axis ^ FVector::RightVector) * H;
+            const FVector Corners[] = {-Y-Z,Y-Z,Y+Z,-Y+Z};
+            for (int32 I = 0; I < 4; ++I)
+            {
+                const FVector L = Corners[I], R = Corners[(I+1)%4];
+                Face(A+L,B+L*Scale,B+R*Scale,A+R,Color);
+            }
+            Face(A-Y-Z,A+Y-Z,A+Y+Z,A-Y+Z,Color);
+            Face(B-(Y+Z)*Scale,B-(Y-Z)*Scale,B+(Y+Z)*Scale,B+(Y-Z)*Scale,Color);
+        };
+        if (bBit)
+        {
+            for (int32 I = 0; I < 5; ++I)
+                Part({I*4.,0,0},{4.+I*4,0,0},5.7-I,5.7-I,I%2 ? Grip : Steel,.45);
+            Part({0,0,5.8},{12,0,2.8},1.6,.7,Aqua,.6);
+        }
+        else if (Item == EGHHeldItem::Pickaxe || Item == EGHHeldItem::Shovel)
+        {
+            Part({-19,0,0},{41,0,0},1.6,1.6,Steel);
+            Part({-18,0,0},{10,0,0},2,2,Grip);
+            Part({9,0,0},{12,0,0},2.1,2.1,Item == EGHHeldItem::Pickaxe ? Gold : Aqua);
+            if (Item == EGHHeldItem::Pickaxe)
+            {
+                Part({38,0,-5},{38,0,5},3,3.8,Gold);
+                for (int Side : {-1,1})
+                    Part({38,0,Side*4.},{32,0,Side*22.},2.6,3.1,Steel,.13);
+            }
+            else
+            {
+                Part({34,0,0},{42,0,0},2,.6,Aqua,4.);
+                Part({42,0,0},{57,0,0},8,2.4,Steel,.8);
+                Part({57,0,0},{61,0,0},6.4,1.92,Grip,.45);
+            }
+        }
+        else
+        {
+            Part({-2,0,-8},{2,0,8},2.1,2.5,Grip);
+            const bool bDrill = Item == EGHHeldItem::Drill;
+            Part({-6,0,8},{19,0,8},bDrill ? 6 : 3.4,bDrill ? 6 : 3.8,bDrill ? Gold : Steel);
+            Part({-2,0,8},{2,0,8},bDrill ? 6.3 : 3.6,bDrill ? 6.3 : 4.,Aqua);
+            if (!bDrill)
+            {
+                Part({19,0,8},{31,0,8},2.3,2.3,Grip);
+                Part({28,0,8},{30,0,8},2.6,2.6,Gold);
+                Part({-3,0,13},{7,0,13},1.5,1.5,Grip);
+            }
+        }
+        return Mesh;
+    }
+
+    static UDynamicMeshComponent* NewPart(AGHPlanetCharacter& Owner, FName Tag, USceneComponent* Parent, FName Socket = NAME_None)
+    {
+        auto* Part = NewObject<UDynamicMeshComponent>(&Owner);
+        Part->ComponentTags.Add(Tag);
+        Part->SetupAttachment(Parent,Socket);
+        Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Part->SetGenerateOverlapEvents(false);
+        Part->SetCastShadow(false);
+        Part->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
+        Part->SetMaterial(0,LoadObject<UMaterialInterface>(nullptr,
+            TEXT("/Engine/EngineDebugMaterials/VertexColorViewMode_ColorOnly.VertexColorViewMode_ColorOnly")));
+        Part->RegisterComponent();
+        return Part;
+    }
+
+    // 按横截面生成圆角护具，沿局部高度收边。头盔与护盾使用不同的面罩和灯带。
+    static FDynamicMesh3 BuildArmor(const FVector& Size, uint8 Slot)
+    {
+        FDynamicMesh3 Mesh;
+        Mesh.EnableAttributes();
+        Mesh.Attributes()->EnablePrimaryColors();
+        auto* Colors = Mesh.Attributes()->PrimaryColors();
+        constexpr int32 Sides = 16;
+        constexpr double Height[] = {-1,-.86,-.56,.08,.22,.60,.87,1};
+        constexpr double Radius[] = {.38,.76,.94,1,1,.93,.74,.38};
+        const auto Surface = [&](int32 Row, int32 Side)
+        {
+            const double Angle = 2*UE_PI*Side/Sides;
+            const auto Curve = [Slot](double V){return FMath::Sign(V)*FMath::Pow(FMath::Abs(V),Slot == 5 ? .45 : .85);};
+            const double R = Radius[Row];
+            return Size * FVector(Curve(FMath::Cos(Angle))*R,Curve(FMath::Sin(Angle))*R,Height[Row]);
+        };
+        for (int32 Row = 0; Row < UE_ARRAY_COUNT(Height)-1; ++Row)
+            for (int32 I = 0; I < Sides; ++I)
+            {
+                const FVector A = Surface(Row,I), B = Surface(Row+1,I);
+                const FVector C = Surface(Row+1,I+1), D = Surface(Row,I+1);
+                const auto Normal = ((C-A)^(B-A)).GetSafeNormal();
+                const bool bVisor = Slot == 0 && Normal.Y > .2 && Row >= 2 && Row <= 4;
+                const bool bStrip = (Row == 3 && (Slot != 0 || bVisor)) || Slot == 4;
+                FColor Base = bVisor ? FColor(17,41,66) : Slot == 5 ? FColor(62,89,114) :
+                    Slot == 6 ? FColor(38,155,186) : FColor(174,201,216);
+                if (Slot == 5 && Normal.X > .65 && Row == 2) Base = FColor(254,168,63);
+                const FLinearColor Tint = bStrip ? FLinearColor(FColor(44,241,236)) :
+                    FLinearColor(Base)*float(.5+.28*Normal.Z+.14*Normal.Y+.09*Normal.X);
+                const int32 First = Mesh.VertexCount();
+                for (const FVector& V : {A,B,C,D})
+                {
+                    Mesh.AppendVertex(V);
+                    Colors->AppendElement(FVector4f(Tint.R,Tint.G,Tint.B,1));
+                }
+                for (const auto& Tri : {FIndex3i(First,First+1,First+2),FIndex3i(First,First+2,First+3)})
+                    Colors->SetTriangle(Mesh.AppendTriangle(Tri),Tri);
+            }
+        return Mesh;
+    }
+
+    // 每个部位的外观只在首次穿戴时创建；之后只更新可见性，不改变胶囊或命中。
+    static void ShowArmor(AGHPlanetCharacter& Character)
+    {
+        struct FPiece
+        {
+            uint8 Slot;
+            const TCHAR* Bone;
+            FVector Center, HalfSize;
+        };
+        static const FPiece Parts[] = {
+            {0,TEXT("head"),{0,2,7},{10,11,11.8}},
+            {1,TEXT("spine_05"),{0,7,-3},{14,6,10}},
+            {2,TEXT("hand_r"),{0,0,0},{4.8,4.8,4.8}}, {2,TEXT("hand_l"),{0,0,0},{4.8,4.8,4.8}},
+            {3,TEXT("calf_r"),{0,3,-11},{6,5,10}}, {3,TEXT("calf_l"),{0,3,-11},{6,5,10}},
+            {4,TEXT("spine_05"),{0,14,-3},{2.7,1.4,3.6}},
+            {5,TEXT("spine_03"),{0,-13,3},{14,8,19}},
+            {6,TEXT("lowerarm_l"),{0,0,-11},{7,7,8}},
+            {7,TEXT("foot_r"),{0,1,0},{6,7,5}}, {7,TEXT("foot_l"),{0,1,0},{6,7,5}}
+        };
+        auto* Mesh = Character.GetMesh();
+        const auto& Bones = Mesh->GetSkeletalMeshAsset()->GetRefSkeleton();
+        const uint8 Mask = Character.Hands().Worn();
+        for (int32 I = 0; I < UE_ARRAY_COUNT(Parts); ++I)
+        {
+            const auto& P = Parts[I];
+            const FName Tag(*FString::Printf(TEXT("Wear%d"),I));
+            auto* Part = Character.FindComponentByTag<UDynamicMeshComponent>(Tag);
+            const bool bWorn = (Mask & (1 << P.Slot)) != 0;
+            if (!Part && bWorn)
+            {
+                const int32 Index = Bones.FindBoneIndex(P.Bone);
+                if (Index < 0) continue;
+                // 把模型轴向的配件偏移变换到对应骨骼的参考姿态空间。
+                FTransform Bone = Bones.GetRefBonePose()[Index];
+                for (int32 Parent = Bones.GetParentIndex(Index); Parent >= 0; Parent = Bones.GetParentIndex(Parent))
+                    Bone *= Bones.GetRefBonePose()[Parent];
+                Part = NewPart(Character,Tag,Mesh,P.Bone);
+                Part->SetRelativeTransform(FTransform(Bone.GetRotation().Inverse(),Bone.InverseTransformVector(P.Center)));
+                Part->SetMesh(BuildArmor(P.HalfSize,P.Slot));
+            }
+            if (Part)
+            {
+                Part->SetVisibility(bWorn);
+                Part->SetHiddenInGame(Mesh->bHiddenInGame);
+            }
+        }
+    }
+
+    void FExplorerSuit::ShowEquipment(AGHPlanetCharacter& Character)
+    {
+        auto* Mesh = Character.GetMesh();
+        if (Mesh->GetSkeletalMeshAsset()) ShowArmor(Character);
+        const auto Item = Character.HeldItem();
+        auto* Model = Character.FindComponentByTag<UDynamicMeshComponent>(TEXT("HandTool"));
+        auto* Bit = Character.FindComponentByTag<UDynamicMeshComponent>(TEXT("DrillBit"));
+        if (Bit) Bit->SetVisibility(false);
+        if (Item == EGHHeldItem::Empty)
+        {
+            if (Model) Model->SetVisibility(false);
+            return;
+        }
+        if (!Model) Model = NewPart(Character,TEXT("HandTool"),Mesh,TEXT("hand_r"));
+        // 握点固定在手骨的局部空间。不依赖换装那一帧刚好处于跑步还是站立。
+        Model->SetRelativeTransform(Grip(Item));
+        Model->SetHiddenInGame(Mesh->bHiddenInGame);
+        Model->SetMesh(BuildHandTool(Item));
+        Model->SetVisibility(true);
+        if (Item == EGHHeldItem::Drill)
+        {
+            if (!Bit)
+            {
+                Bit = NewPart(Character,TEXT("DrillBit"),Model);
+                Bit->SetMesh(BuildHandTool(Item,true));
+            }
+            Bit->SetRelativeLocationAndRotation(FVector(19,0,8),FQuat::Identity);
+            Bit->SetHiddenInGame(Mesh->bHiddenInGame);
+            Bit->SetVisibility(true);
+        }
+    }
+}

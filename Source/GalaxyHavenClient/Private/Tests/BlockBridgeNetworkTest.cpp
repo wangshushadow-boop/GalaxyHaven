@@ -329,6 +329,7 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair)
             // 甲刻意不应用换料增量，末页确认触发快照恢复，随后继续用真实射线射击。
             if (bReplace) State->SkipNextBuildDeltaForTest();
         }
+        Local->Equip(Request.BlockTool == uint8(Block::ETool::Shoot) ? EGHHeldItem::BlockGun : EGHHeldItem::Empty);
         Run->Pending = Local->SubmitBuild(Request);
         return !Run->Pending ? Fail(TEXT("意图未提交")) : false;
     }));

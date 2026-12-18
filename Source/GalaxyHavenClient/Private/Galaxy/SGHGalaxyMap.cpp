@@ -17,8 +17,6 @@
 
 namespace
 {
-    using namespace GH::ChartStyle;
-
     TSharedRef<STextBlock> Caption(const FString& Value, int32 Size, FLinearColor Color, bool bBold = false)
     {
         return SNew(STextBlock).Text(FText::FromString(Value)).ColorAndOpacity(Color)
@@ -37,6 +35,7 @@ void SGHGalaxyMap::Construct(const FArguments&, APlayerController* Controller)
 
 void SGHGalaxyMap::Tick(const FGeometry&, double, float)
 {
+    using namespace GH::ChartStyle;
     // 本地控制器可能早于 GameState 和首个网络快照就绪。
     if (!Player.IsValid() || Canvas.IsValid()) return;
     const auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
@@ -162,6 +161,7 @@ void SGHGalaxyMap::ReturnToChart()
 
 void SGHGalaxyMap::UpdateDetails()
 {
+    using namespace GH::ChartStyle;
     const auto& P = Canvas->Selected();
     const bool bCenter = P.Previous == INDEX_NONE;
     const auto Accent = GH::StarArt::Tint(P);

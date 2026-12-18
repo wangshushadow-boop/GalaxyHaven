@@ -11,6 +11,26 @@ namespace GH::Planet
 {
     enum class ETool : uint8 { Dig, Fill, Tunnel };
 
+    // 半米一档。预览、填土避让、密度采样和服务端校验使用同一份工具参数。
+    struct FTerrainBrush
+    {
+        ETool Tool;
+        uint8 HalfMeters;
+        static constexpr uint8 MinSteps = 2;
+        static constexpr double ReachCm = 1200.;
+        static constexpr double ProbeCm = 20.;
+
+        constexpr FTerrainBrush(ETool InTool) : Tool(InTool), HalfMeters(InTool == ETool::Tunnel ? 4 : 3) {}
+        constexpr FTerrainBrush(ETool InTool, uint8 Steps) : Tool(InTool), HalfMeters(Steps) {}
+        constexpr uint8 MaxSteps() const { return Tool == ETool::Tunnel ? 5 : 6; }
+        constexpr bool IsValid() const
+        {
+            return Tool <= ETool::Tunnel && HalfMeters >= MinSteps && HalfMeters <= MaxSteps();
+        }
+        constexpr double RadiusM() const { return HalfMeters * .5; }
+        constexpr double RadiusCm() const { return HalfMeters * 50.; }
+    };
+
     // 暂存一次笔刷的局部变化，库存结算成功后才写入地形和计算坍塌。
     struct FBrushPlan
     {
@@ -47,18 +67,17 @@ namespace GH::Planet
         Inventory::EResource MaterialAt(FIntVector Point) const;
         Inventory::EResource SurfaceMaterial(FVector Point, FVector Normal) const;
         Inventory::EResource FillAt(FIntVector Point) const;
-        FBrushPlan PlanBrush(ETool Tool, FVector Point, FVector Direction, int32 SoilAvailable) const;
+        FBrushPlan PlanBrush(FTerrainBrush Brush, FVector Point, FVector Direction, int32 SoilAvailable) const;
         TArray<FIntVector> CommitBrush(const FBrushPlan& Plan, TSet<FIntVector>& Changed);
         double SurfaceHeight(FVector Direction) const;
         double Radius() const { return RadiusM; }
         static constexpr double MaxRelief = 16.0;
         static constexpr int32 ChunkSize = 24;
-        static constexpr double BrushRadius = 2.5;
         static constexpr double TunnelLength = 5.0;
         TArray<FIntVector> Chunks() const;
         const TArray<TSharedRef<const FFallenRock>>& Rocks() const { return Fallen; }
         // 调用方验证权限和射线。只返回采样值发生变化的区块及其共享边界。
-        TArray<FIntVector> Apply(ETool Tool, FVector Point, FVector Direction, TSet<FIntVector>* Changed = nullptr);
+        TArray<FIntVector> Apply(FTerrainBrush Brush, FVector Point, FVector Direction, TSet<FIntVector>* Changed = nullptr);
         const TMap<FIntVector, float>& GetChanges() const { return Changes; }
         // 客户端直接写入权威密度，不重复执行笔刷和承重判定。
         TArray<FIntVector> ApplyDelta(const TMap<FIntVector, float>& Samples,

@@ -7,13 +7,16 @@
 #include "Misc/Crc.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Camera/PlayerCameraManager.h"
+#include "GameFramework/PlayerState.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/BoxComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Animation/AnimInstance.h"
 #include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -151,7 +154,9 @@ namespace
             return FPointerEvent(FSlateApplication::CursorPointerIndex, Screen, Screen, Keys,
                 Left, 0, FModifierKeysState());
         };
-        Slate.RoutePointerMoveEvent(Path, Mouse({}), false);
+        // 为实际移动提供非零位移，与窗口刷新时的静止悬停区分。
+        Slate.RoutePointerMoveEvent(Path,FPointerEvent(FSlateApplication::CursorPointerIndex,Screen,
+            Screen-FVector2D(1,0),{},EKeys::Invalid,0,FModifierKeysState()),false);
         if (bClick)
         {
             Slate.RoutePointerDownEvent(Path, Mouse({Left}));
@@ -329,6 +334,168 @@ bool FGHSharedPlanetTest::RunTest(const FString&)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHTraversalTest, "GalaxyHaven.Network.Traversal",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHTraversalTest::RunTest(const FString&)
+{
+    struct FRun
+    {
+        double Start = FPlatformTime::Seconds(), Next = 0;
+        int32 Step = 0;
+        bool bCrouch = false, bSlide = false, bRoll = false;
+        FVector Before = FVector::ZeroVector;
+    };
+    auto Run = MakeShared<FRun>();
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Run]
+    {
+        const double Now = FPlatformTime::Seconds();
+        auto* World = GEngine->GameViewport->GetWorld();
+        auto* PC = World ? World->GetFirstPlayerController() : nullptr;
+        auto* Local = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
+        const auto View = PlanetView();
+        const auto Fail = [&](const TCHAR* Reason)
+        {
+            if (View) View->ClearWalkInput();
+            AddError(FString::Printf(TEXT("第三人称步骤 %d，%s，蹲=%d 滑=%d 滚=%d"), Run->Step,
+                Reason, Run->bCrouch, Run->bSlide, Run->bRoll));
+            return true;
+        };
+        if (Now - Run->Start > 32) return Fail(TEXT("双端动作超时"));
+        if (!Local || !Local->GetPlayerState() || !View || !View->Walker.IsValid() ||
+            !View->HasKeyboardFocus() || World->GetNetMode() != NM_Client) return false;
+        AGHPlanetCharacter* Other = nullptr;
+        for (auto* P : TActorRange<AGHPlanetCharacter>(World))
+            if (P->GetLocalRole() == ROLE_SimulatedProxy) Other = P;
+        if (!Other || !Other->GetPlayerState()) return false;
+        const bool bDriver = Local->GetPlayerState()->GetPlayerId() < Other->GetPlayerState()->GetPlayerId();
+        auto* Pawn = bDriver ? Local : Other;
+        const auto Action = Pawn->GetTraversal();
+        Run->bCrouch |= Pawn->bIsCrouched && Pawn->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight() < 70;
+        Run->bSlide |= Action == EGHTraversal::Slide && Pawn->bIsCrouched && Pawn->GetVelocity().Size() > 400;
+        Run->bRoll |= Action == EGHTraversal::Roll && Pawn->GetVelocity().Size() > 400;
+        if (!bDriver)
+        {
+            if (!Run->bCrouch || !Run->bSlide || !Run->bRoll || Action != EGHTraversal::None) return false;
+            TestTrue(TEXT("对端恢复站立"), !Pawn->bIsCrouched);
+            UE_LOG(LogTemp,Display,TEXT("NetworkTraversal remote OK"));
+            return true;
+        }
+        if (Now < Run->Next) return false;
+        const auto Tap = [](FKey K) { SendWalkKey(K,true); SendWalkKey(K,false); };
+        const FKey Right = EKeys::RightMouseButton;
+        const auto Point = View->AimPoint();
+        const auto& Geo = View->GetCachedGeometry();
+        double Wait = .35;
+        switch (Run->Step)
+        {
+        case 0:
+            if (!View->IsMouseLook() || !Local->GetCharacterMovement()->IsMovingOnGround()) return false;
+            Wait = 2.;
+            break;
+        case 1:
+        {
+            // 在镜头臂中间放一块仅阻挡视线的墙，检验收近和恢复。
+            auto* Wall = NewObject<UBoxComponent>(View->Camera.Get());
+            Wall->SetBoxExtent(FVector(40.));
+            Wall->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+            Wall->SetCollisionResponseToAllChannels(ECR_Ignore);
+            Wall->SetCollisionResponseToChannel(ECC_Visibility,ECR_Block);
+            Wall->SetWorldLocation((Local->GetActorLocation()+View->Camera->GetActorLocation())*.5);
+            Wall->RegisterComponent();
+            View->FollowCharacter(.016);
+            Wall->DestroyComponent();
+            if (View->ArmFraction >= .55) return Fail(TEXT("墙面未挡住镜头"));
+            View->OnMouseButtonDown(Geo,FPointerEvent(0,Point,Point,{Right},Right,0,FModifierKeysState()));
+        }
+            break;
+        case 2:
+            if (!View->bAiming || !View->IsMouseLook() || View->ArmFraction < .90 || PC->PlayerCameraManager->GetFOVAngle() > 72 ||
+                FVector::Dist(View->Camera->GetActorLocation(),Local->GetActorLocation()) > 280)
+                return Fail(TEXT("右键未进入过肩瞄准"));
+            CaptureHome(TEXT("ThirdAim"));
+            SendWalkKey(EKeys::A,true);
+            break;
+        case 3:
+            SendWalkKey(EKeys::A,false);
+            if (Local->GetActorForwardVector().Dot(View->Heading) < .95 || Local->GetVelocity().Size() > 325)
+                return Fail(TEXT("瞄准侧移改变朝向或超速"));
+            View->OnMouseButtonUp(Geo,FPointerEvent(0,Point,Point,{},Right,0,FModifierKeysState()));
+            Tap(EKeys::Tab);
+            break;
+        case 4:
+            if (!View->bBagOpen || View->bAiming || View->IsMouseLook()) return Fail(TEXT("背包未释放鼠标"));
+            Tap(EKeys::Tab);
+            Tap(EKeys::C);
+            break;
+        case 5:
+            if (!View->IsMouseLook() || !Run->bCrouch || PC->PlayerCameraManager->GetFOVAngle() < 88)
+                return Fail(TEXT("蹲下或恢复环视失败"));
+            if (Local->GetMesh()->GetSocketTransform(TEXT("pelvis"),RTS_Component).GetLocation().Z > 78)
+                return Fail(TEXT("蹲伏仅缩小了胶囊，骨盆高度没有下降"));
+            CaptureHome(TEXT("ThirdCrouch"));
+            Wait = .18;
+            break;
+        case 6:
+            Tap(EKeys::C);
+            break;
+        case 7:
+            if (Local->bIsCrouched) return Fail(TEXT("无法站起"));
+            SendWalkKey(EKeys::LeftShift,true);
+            SendWalkKey(EKeys::W,true);
+            Wait = .65;
+            break;
+        case 8:
+            if (Local->GetVelocity().Size() < 530) return Fail(TEXT("未达到滑铲速度"));
+            Tap(EKeys::C);
+            Wait = .22;
+            break;
+        case 9:
+            CaptureHome(TEXT("ThirdSlide"));
+            SendWalkKey(EKeys::W,false);
+            SendWalkKey(EKeys::LeftShift,false);
+            Wait = .87;
+            break;
+        case 10:
+            if (!Run->bSlide || !Local->bIsCrouched || Action != EGHTraversal::None) return Fail(TEXT("滑铲未转为蹲伏"));
+            Tap(EKeys::C);
+            break;
+        case 11:
+            Run->Before = Local->GetActorLocation();
+            Local->Equip(EGHHeldItem::Drill);
+            Local->Hands().StartUse(Run->Before+Local->GetActorForwardVector()*400);
+            Tap(EKeys::LeftControl);
+            Wait = .20;
+            break;
+        case 12:
+        {
+            float Phase;
+            FVector Target;
+            if (Local->Hands().GetUse(Phase,Target)) return Fail(TEXT("翻滚时钻进动作未停止"));
+            Local->Equip(EGHHeldItem::Empty);
+            CaptureHome(TEXT("ThirdRoll"));
+            Wait = .32;
+            break;
+        }
+        case 13:
+            if (Action == EGHTraversal::Roll) return false;
+            if (!Run->bRoll || FVector::Dist(Run->Before,Local->GetActorLocation()) < 170)
+                return Fail(TEXT("翻滚位移不足"));
+            Tap(EKeys::LeftControl);
+            Wait = .14;
+            break;
+        default:
+            if (Action != EGHTraversal::None) return Fail(TEXT("翻滚冷却期间再次发动"));
+            UE_LOG(LogTemp,Display,TEXT("NetworkTraversal local OK roll=%.1f"),FVector::Dist(Run->Before,Local->GetActorLocation()));
+            return true;
+        }
+        Run->Next = Now + Wait;
+        ++Run->Step;
+        return false;
+    }));
+    return true;
+}
+
 // 种子 2026 的初始平原。两人各自在外侧施工，再从两端检查全部六个位置的碰撞。
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHNetworkTerrainTest, "GalaxyHaven.Network.Terrain",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
@@ -345,6 +512,8 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         int32 LastTotal = 0;
         uint8 Stored = 0;
         bool bCaptured = false;
+        bool bSelected = false;
+        bool bOpened = false;
         int32 BeforeStore = 0;
         int32 Moved = 0;
         bool bEarly = FParse::Param(FCommandLine::Get(), TEXT("TerrainFirst"));
@@ -385,6 +554,31 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
             }
             for (uint8 Item = Soil; Item < ResourceCount; ++Item)
                 if (Stock.Quantity(Item) > Stock.Quantity(Run->Stored)) Run->Stored = Item;
+            if (!Run->bSelected)
+            {
+                if (!TestTrue(TEXT("点击新采集的材料格"), ClickButton(FName(*FString::Printf(TEXT("PackResource%d"),Run->Stored))))) return true;
+                if (!TestTrue(TEXT("未建造时没有随身箱子"),!Bag->HasChest() && !Bag->PreviewTransfer(Run->Stored,true) &&
+                    Stock.Quantity(Wood,false) == 0 && ClickButton(TEXT("PackChest")))) return true;
+                Run->bSelected = true;
+                Run->Next = Now + .15;
+                return false;
+            }
+            if (!Bag->HasChest() || !Bag->CanAccessChest())
+            {
+                if (Now - Run->Next < 3.) return false;
+                AddError(FString::Printf(TEXT("无法开箱：建造=%d 木材=%d 反馈=%s"),Bag->HasChest(),Stock.Quantity(Wood),
+                    *Bag->GetTransferFeedback().ToString()));
+                return true;
+            }
+            if (!Run->bOpened)
+            {
+                if (!TestTrue(TEXT("关闭背包后从场景开箱"),ClickButton(TEXT("CloseMaterials")))) return true;
+                SendWalkKey(EKeys::E,true);
+                SendWalkKey(EKeys::E,false);
+                Run->bOpened = true;
+                Run->Next = Now + .25;
+                return false;
+            }
             Run->BeforeStore = Stock.Quantity(Run->Stored);
             Run->Moved = Bag->PreviewTransfer(Run->Stored, true);
             if (!TestTrue(TEXT("点击存入新采集的材料"), Run->Stored != Wood && Run->Moved > 0 &&
@@ -394,7 +588,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         }
         if (Run->Step == 5)
         {
-            if (Stock.Revision != 5) return false;
+            if (Stock.Revision != 6) return false;
             TestTrue(TEXT("私人箱子与背包守恒"), Stock.Quantity(Run->Stored, false) == Run->Moved &&
                 Stock.Quantity(Run->Stored) == Run->BeforeStore - Run->Moved);
             if (!TestTrue(TEXT("取回采集物"), ClickButton(FName(*FString::Printf(TEXT("Take%d"), Run->Stored))))) return true;
@@ -403,9 +597,9 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         }
         if (Run->Step == 6)
         {
-            if (Stock.Revision != 6) return false;
+            if (Stock.Revision != 7) return false;
             TestTrue(TEXT("材料取回后数量恢复"), Stock.Quantity(Run->Stored) == Run->BeforeStore &&
-                Stock.Quantity(Run->Stored, false) == 0 && Stock.Quantity(Wood) == 5 && Stock.Quantity(Wood, false) == 8);
+                Stock.Quantity(Run->Stored, false) == 0 && Stock.Quantity(Wood) == 5 - 2 && Stock.Quantity(Wood, false) == 0);
             TestTrue(TEXT("关闭背包回到地表"), ClickButton(TEXT("CloseMaterials")));
             UE_LOG(LogTemp, Display, TEXT("NetworkInventory soil=%d stone=%d iron=%d copper=%d transferred=%d"),
                 Stock.Quantity(Soil), Stock.Quantity(Stone), Stock.Quantity(IronOre), Stock.Quantity(CopperOre), Run->Moved);
@@ -503,7 +697,20 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
             return false;
         }
         const ETool Tools[] = {ETool::Tunnel, ETool::Dig, ETool::Fill};
-        const FName Buttons[] = {TEXT("Tunnel"), TEXT("Dig"), TEXT("Fill")};
+        const FName Buttons[] = {TEXT("PackTunnel"), TEXT("PackDig"), TEXT("PackFill")};
+        const auto View = PlanetView();
+        const auto Active = TerrainTool(Local->HeldItem());
+        if (!Active || *Active != Tools[Run->Step])
+        {
+            if (!View->bBagOpen)
+            {
+                SendWalkKey(EKeys::Tab,true);
+                SendWalkKey(EKeys::Tab,false);
+            }
+            else if (!TestTrue(TEXT("从背包装备地形工具"),ClickButton(Buttons[Run->Step]))) return true;
+            Run->Next = Now + .12;
+            return false;
+        }
         const FVector Target = Site(Local, Run->Step);
         FVector2D Pixel, Size;
         GEngine->GameViewport->GetViewportSize(Size);
@@ -513,18 +720,43 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         if (!PC->ProjectWorldLocationToScreen(Target, Pixel) || Pixel.X < 0 || Pixel.Y < 0 ||
             Pixel.X >= Size.X || Pixel.Y >= Size.Y ||
             !PC->DeprojectScreenPositionToWorld(Pixel.X, Pixel.Y, Eye, Aim)) return false;
-        const auto Result = Local->TraceBrush(Tools[Run->Step], Eye, Aim, Hit);
+        const FTerrainBrush Brush(Tools[Run->Step],5);
+        const auto Result = Local->TraceBrush(Brush, Eye, Aim, Hit);
         UE_LOG(LogTemp, Display, TEXT("NetworkTerrain step=%d pixel=%s preview=%d error=%.1fcm"),
             Run->Step, *(Pixel / Size).ToString(), int32(Result), FVector::Dist(Hit.ImpactPoint, Target));
         if (!TestTrue(TEXT("客户端仅预览施工点"), Result == EBrushResult::Ready &&
-            Local->EditTerrain(Tools[Run->Step], Eye, Aim).IsEmpty())) return true;
+            Local->EditTerrain(Brush, Eye, Aim).IsEmpty())) return true;
         if (!Run->Step)
         {
             Run->TunnelStart = Hit.ImpactPoint;
             Run->Direction = Aim;
         }
-        if (!TestTrue(TEXT("点击地形工具"), ClickButton(Buttons[Run->Step])) ||
-            !TestTrue(TEXT("点击施工位置"), PointAtHome(Pixel / Size, true))) return true;
+        if (!TestTrue(TEXT("指向施工位置"), PointAtHome(Pixel / Size, false))) return true;
+        const auto At = View->LastPoint;
+        const FModifierKeysState Shift(true,false,false,false,false,false,false,false,false);
+        const auto Default = FTerrainBrush(Brush.Tool).HalfMeters;
+        if (!TestTrue(TEXT("不同工具半径互相独立"),View->Brushes[uint8(Brush.Tool)].HalfMeters == Default)) return true;
+        for (uint8 Step = Default; Step < Brush.HalfMeters; ++Step)
+            View->OnMouseWheel(View->GetCachedGeometry(),FPointerEvent(0,At,At,{},EKeys::MouseWheelAxis,1.f,Shift));
+        View->Tick(View->GetCachedGeometry(),Now,0.f);
+        if (!TestTrue(TEXT("鼠标预览点与场景射线相交处一致"), View->bCanBrush && View->BrushHit &&
+            View->BrushHit->ImpactPoint.Equals(Hit.ImpactPoint, 1.))) return true;
+        const auto Param = [&](FName Name)
+        {
+            const auto V = View->GroundMaterial->K2_GetVectorParameterValue(Name);
+            return FVector(V.R,V.G,V.B);
+        };
+        const FVector End = Hit.ImpactPoint + (Run->Step == 0 ? Aim * (100. * FHomeTerrain::TunnelLength) : FVector::ZeroVector);
+        if (!TestTrue(TEXT("地表高亮和笔刷的两个端点及半径一致"),View->GroundMaterial.IsValid() &&
+            Hit.GetComponent()->GetMaterial(0) == View->GroundMaterial.Get() &&
+            Param("StartCm").Equals(Hit.ImpactPoint,1.) && Param("EndCm").Equals(End,1.) &&
+            View->GroundMaterial->K2_GetScalarParameterValue("BrushRadius") == Brush.RadiusCm())) return true;
+        float UsePhase;
+        FVector UseTarget;
+        if (!TestTrue(TEXT("点击施工位置"), PointAtHome(Pixel / Size, true)) ||
+            !TestTrue(TEXT("手持动作与预览复用命中点"),Local->Hands().GetUse(UsePhase, UseTarget) &&
+                UseTarget.Equals(Hit.ImpactPoint,1.)) ||
+            !TestTrue(TEXT("点击标记停在预览位置"), View->ClickUntil > Now && View->LastClick.Equals(Hit.ImpactPoint, 1.))) return true;
         Run->bWaiting = true;
         return false;
     }));
@@ -2123,6 +2355,236 @@ bool FGHBuildingInputTest::RunTest(const FString&)
         }
         ++Run->Step;
         Run->Next = Now + .25;
+        return false;
+    }));
+    return true;
+}
+
+// 在新服双端执行，驱动端丢下一份木材再捡回，随后进入地基预览并放置。
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHWorkPoseTest, "GalaxyHaven.Network.WorkPose",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHWorkPoseTest::RunTest(const FString&)
+{
+    struct FRun
+    {
+        double Start = FPlatformTime::Seconds(), Next = 0;
+        int32 Step = 0, Wood = 0;
+        bool bPickup = false, bCarry = false, bPlace = false;
+    };
+    auto Run = MakeShared<FRun>();
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this,Run]
+    {
+        using namespace GH::Building;
+        const double Now = FPlatformTime::Seconds();
+        if (Now - Run->Start > 45)
+        {
+            AddError(FString::Printf(TEXT("施工动作超时 step=%d pickup=%d carry=%d place=%d"),
+                Run->Step,Run->bPickup,Run->bCarry,Run->bPlace));
+            return true;
+        }
+        auto* World = GEngine->GameViewport->GetWorld();
+        auto* PC = World ? World->GetFirstPlayerController() : nullptr;
+        auto* Local = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
+        auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+        auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+        auto View = PlanetView();
+        if (!Local || !Local->GetPlayerState() || !Bag || !Bag->GetSnapshot().Revision ||
+            !View || !State || !State->IsBuildingReady() || World->GetNetMode() != NM_Client ||
+            !Local->GetCharacterMovement()->IsMovingOnGround()) return false;
+        AGHPlanetCharacter* Remote = nullptr;
+        for (auto* P : TActorRange<AGHPlanetCharacter>(World))
+            if (P->GetLocalRole() == ROLE_SimulatedProxy) Remote = P;
+        if (!Run->Step && (!Remote || !Remote->GetPlayerState())) return false;
+        const bool bDriver = Run->Step || Local->GetPlayerState()->GetPlayerId() < Remote->GetPlayerState()->GetPlayerId();
+        auto* Pawn = bDriver ? Local : Remote;
+        auto* Mesh = Pawn->GetMesh();
+        // 测试不会转动观察端镜头。离屏的角色也要刷新骨骼才能测量手部位置。
+        Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+        const auto& Hands = Pawn->Hands();
+        const auto Hand = Mesh->GetSocketTransform(TEXT("hand_r"),RTS_Component).GetLocation();
+        float Age;
+        const auto Gesture = Hands.GetGesture(Age);
+        Run->bPickup |= Gesture == EGHWorkGesture::Pickup && Age < .8f && Hand.Z < 45;
+        Run->bCarry |= Hands.IsCarrying() && Hand.Z > 114 && Hand.Y > 8;
+        Run->bPlace |= Gesture == EGHWorkGesture::Place && Age < .6f && Hand.Y > 37;
+        if (Run->bPickup && Run->bCarry && Run->bPlace && !Hands.IsCarrying() &&
+            State->GetHomePieces().Num() == 1 && (!bDriver || (Run->Step == 5 && Now >= Run->Next)))
+        {
+            Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPose;
+            UE_LOG(LogTemp,Display,TEXT("WorkPose %s OK"),bDriver ? TEXT("local") : TEXT("remote"));
+            return true;
+        }
+        if (!bDriver || Now < Run->Next) return false;
+        const auto& Stock = Bag->GetSnapshot();
+        const auto Key = [](FKey K) { SendWalkKey(K,true); SendWalkKey(K,false); };
+        switch (Run->Step)
+        {
+        case 0:
+            Run->Wood = Stock.Quantity(GH::Inventory::Wood);
+            for (int32 I = 0; I < GH::Pack::Cells; ++I)
+                if (Stock.Layout.Slots[I].Item() == GH::Pack::EEntry::Wood)
+                {
+                    Bag->ServerDrop(I,1,Stock.Layout.Version,false);
+                    Run->Next = Now + 1.;
+                    ++Run->Step;
+                    break;
+                }
+            break;
+        case 1:
+            if (auto* Item = Bag->NearestItem())
+            {
+                TestEqual(TEXT("扔出一份木材"),Stock.Quantity(GH::Inventory::Wood),Run->Wood-1);
+                Bag->ServerPickUp(Item);
+                ++Run->Step;
+            }
+            break;
+        case 2:
+            if (!Run->bPickup || Age < 1.f || Stock.Quantity(GH::Inventory::Wood) != Run->Wood) break;
+            Key(EKeys::B);
+            Key(EKeys::One);
+            Run->Next = Now + .8;
+            ++Run->Step;
+            break;
+        case 3:
+        {
+            if (!Run->bCarry) break;
+            FVector2D Size;
+            GEngine->GameViewport->GetViewportSize(Size);
+            for (double X : {.68,.32,.58,.42,.76,.24,.5})
+            for (int32 I = 0; I < 26; ++I)
+            {
+                FVector Eye, Aim;
+                FGHBuildRequest Request;
+                FPiece Plan;
+                if (PC->DeprojectScreenPositionToWorld(X*Size.X,(.32 + I*.016)*Size.Y,Eye,Aim) &&
+                    Pawn->PreviewBuild(Eye,Aim,EPart::Foundation,0,Plan,Request) == EPlacement::Ready &&
+                    Pawn->SubmitBuild(Request))
+                {
+                    ++Run->Step;
+                    return false;
+                }
+            }
+            break;
+        }
+        case 4:
+            if (!Run->bPlace || Age < .7f) break;
+            TestTrue(TEXT("服务端确认放置"),Pawn->GetBuildReply().Result == EPlacement::Ready);
+            Key(EKeys::B);
+            Run->Next = Now + 1.;
+            ++Run->Step;
+            break;
+        }
+        return false;
+    }));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHToolPoseTest, "GalaxyHaven.Network.ToolPose",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHToolPoseTest::RunTest(const FString&)
+{
+    struct FRun
+    {
+        double Begin = FPlatformTime::Seconds();
+        double Next = 0.;
+        int32 Item = 0, Frame = 0;
+        bool bStarted = false;
+        bool bRecord = FParse::Param(FCommandLine::Get(), TEXT("ToolFrames"));
+        FVector Idle, Facing;
+        double MaxMotion = 0;
+        bool bTurning = false;
+    };
+    const auto Run = MakeShared<FRun>();
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this,Run]
+    {
+        if (FPlatformTime::Seconds()-Run->Begin > 45.)
+        {
+            AddError(TEXT("装备动画超时"));
+            return true;
+        }
+        auto* World = GEngine->GameViewport->GetWorld();
+        auto* PC = World ? World->GetFirstPlayerController() : nullptr;
+        auto* Pawn = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
+        auto* Camera = PC ? Cast<ACameraActor>(PC->GetViewTarget()) : nullptr;
+        const auto View = PlanetView();
+        if (!Pawn || !Camera || !View || !Pawn->GetCharacterMovement()->IsMovingOnGround() ||
+            FScreenshotRequest::IsScreenshotRequested()) return false;
+        const double Now = World->GetTimeSeconds();
+        if (Run->Item == 0)
+        {
+            if (View->IsMouseLook()) { SendWalkKey(EKeys::Escape,true); SendWalkKey(EKeys::Escape,false); return false; }
+            if (!ClickButton("Land")) return false;
+            Run->Facing = Pawn->GetActorForwardVector();
+            const FVector Up = Pawn->GetActorUpVector();
+            const FVector Focus = Pawn->GetActorLocation() + Up*17 + Run->Facing*18;
+            const FVector Offset = Pawn->GetActorRightVector()*322 + Run->Facing*122 + Up*24;
+            Camera->SetActorLocationAndRotation(Focus+Offset,FRotationMatrix::MakeFromXZ(-Offset,Up).ToQuat());
+            Run->Item = 1;
+            Pawn->Equip(EGHHeldItem::Pickaxe);
+            Run->Next = Now + .35;
+            return false;
+        }
+        const auto Item = EGHHeldItem(Run->Item);
+        auto* Mesh = Pawn->GetMesh();
+        auto& Equipment = Pawn->Hands();
+        const auto Point = [&](FName Bone)
+        {
+            return Mesh->GetSocketTransform(Bone,RTS_Component).GetLocation();
+        };
+        const FVector Hand = Point(TEXT("hand_r"));
+        if (Run->bRecord)
+            FScreenshotRequest::RequestScreenshot(FString::Printf(TEXT("ToolPose%04d"),Run->Frame++),false,false);
+        if (Now < Run->Next) return false;
+        if (!Run->bStarted)
+        {
+            Run->Idle = Hand;
+            Equipment.StartUse(Pawn->GetActorLocation()+Run->Facing*435-Pawn->GetActorUpVector()*55);
+            Run->bStarted = true;
+            Run->MaxMotion = 0;
+            return false;
+        }
+        float Phase;
+        FVector Target;
+        if (Equipment.GetUse(Phase,Target))
+        {
+            if (Phase > .10f && Phase < .35f)
+            {
+                Equipment.StartUse(Target);
+                float Continued;
+                if (!TestTrue(TEXT("快速连点不会重置起手"), Equipment.GetUse(Continued,Target) && Continued >= Phase))
+                    return true;
+            }
+            Run->MaxMotion = FMath::Max(Run->MaxMotion,FVector::Dist(Run->Idle,Hand));
+            const auto ArmLength = [&](FName A, FName B, FName C)
+            {
+                return FMath::IsNearlyEqual(FVector::Dist(Point(A),Point(B)),27.1,.5) &&
+                    FMath::IsNearlyEqual(FVector::Dist(Point(B),Point(C)),26.1,.5);
+            };
+            if (!TestTrue(TEXT("动作不拉长双臂"),ArmLength("upperarm_r","lowerarm_r","hand_r") &&
+                ArmLength("upperarm_l","lowerarm_l","hand_l"))) return true;
+            if (Item == EGHHeldItem::Drill)
+            {
+                const auto* Bit = Pawn->FindComponentByTag<UDynamicMeshComponent>(TEXT("DrillBit"));
+                if (!TestTrue(TEXT("钻头独立且无碰撞"), Bit && Bit->IsVisible() && !Bit->IsCollisionEnabled())) return true;
+                Run->bTurning |= !Bit->GetRelativeRotation().IsNearlyZero(10.);
+            }
+            return false;
+        }
+        UE_LOG(LogTemp,Display,TEXT("ToolPose item=%d handTravel=%.1f frame=%d"), Run->Item,Run->MaxMotion,Run->Frame);
+        if (!TestTrue(TEXT("实际渲染手骨离开待机位置"),Run->MaxMotion > 24.)) return true;
+        if (Item == EGHHeldItem::Drill) TestTrue(TEXT("钻进期间钻头旋转"),Run->bTurning);
+        if (Item == EGHHeldItem::BlockGun)
+        {
+            Equipment.StartUse(Pawn->GetActorLocation()+Run->Facing*400);
+            Pawn->Equip(EGHHeldItem::Empty);
+            TestFalse(TEXT("收起时立即中断"),Equipment.GetUse(Phase,Target));
+            return true;
+        }
+        Run->bStarted = false;
+        Pawn->Equip(EGHHeldItem(++Run->Item));
+        Run->Next = Now + .3;
         return false;
     }));
     return true;

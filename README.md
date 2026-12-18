@@ -129,6 +129,12 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 
 [角色外观](Source/GalaxyHavenClient/Private/Planet/GHExplorerSuit.cpp)使用 UE 第三人称模板的 Quinn 和 ABP_Unarmed。构建编辑器或游戏时，`Scripts/workspace.py` 从本地 UE 的 `Templates/TemplateResources/High/Characters` 准备角色资源。生成的 `Content/Characters/Mannequins` 不提交 Git。新工作树先执行 `python Scripts/workspace.py build editor`。
 
+建造动作使用本地的 The Immersive Template。将授权工程放到与 GalaxyHaven 平级的 `data/TheImmersiveTemplate`，设置 `UE_ROOT` 后运行 `python Scripts/prepare_work_animations.py`。脚本在独立临时工程里将五段动画烘焙到 Quinn，输出到 `Content/Characters/Mannequins/Anims/Construction`。换工作树后需要重新生成。没有这些资源时，挖掘镐和翻滚沿用原有程序动作，其余三种姿态不播放。
+
+挖掘镐沿用原来的挥击节拍。拾取地面物品或放置构件、积木成功后，两端播放对应动作。选择建造构件、放置类积木工具或从背包拖出建材时，角色双手做搬运姿势，退出预览时收手。搬运不生成额外物品。翻滚只改变骨骼姿态，位移仍由角色移动组件处理。
+
+在种子 2026 的新空服上用两个客户端同时执行 `Automation RunTests GalaxyHaven.Network.WorkPose`，检查扔出再拾取一份木材、预览并放置一块地基时的手部位置、库存恢复及两端结果。另开新会话运行 `GalaxyHaven.Network.ToolPose` 和 `GalaxyHaven.Network.Traversal` 检查挥镐和翻滚。
+
 ### 联机地形改造
 
 降落后，按 Esc 释放光标，在底部选择工具，瞄准角色 12 米内可见的地形，**单击鼠标左键**施工一次。光标模式下拖动只转动镜头。

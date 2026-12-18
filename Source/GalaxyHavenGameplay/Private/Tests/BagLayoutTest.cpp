@@ -1,0 +1,52 @@
+#include "Inventory/GHBagSlots.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBagLayoutTest,"GalaxyHaven.Inventory.Layout",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::EditorContext | EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHBagLayoutTest::RunTest(const FString&)
+{
+    using namespace GH::Pack;
+    FGHBagLayout Bag;
+    TArray<int32> Totals{5,0,0,0,0};
+    Bag.Initialize(Totals);
+    const auto Count = [&](EEntry Item)
+    {
+        int64 N = 0;
+        for (const auto& Slot : Bag.Slots)
+            if (Slot.Item() == Item) N += Slot.Count;
+        return N;
+    };
+    const int32 First = Bag.Version;
+    TestTrue(TEXT("默认穿戴八件"),Bag.Worn()==255 && Bag.Slots.Num()==Total);
+    TestFalse(TEXT("不接受负数"),Bag.Move(0,2,-1,First));
+    TestFalse(TEXT("不接受越界"),Bag.Move(Total,2,1,First));
+    TestFalse(TEXT("不能替换穿戴件"),Bag.Move(0,Cells,5,First));
+    TestFalse(TEXT("不允许半堆覆盖工具"),Bag.Move(0,6,2,First));
+    TestTrue(TEXT("拒绝后数量版本不变"),Bag.Version==First && Count(EEntry::Wood)==5);
+    TestTrue(TEXT("分出两份"),Bag.Move(0,2,2,First));
+    TestFalse(TEXT("拒绝重复操作"),Bag.Move(0,2,2,First));
+    TestTrue(TEXT("跨格互换"),Bag.Move(2,6,2,Bag.Version) && Bag.Slots[2].Item()==EEntry::Dig);
+    Totals[0] = 4;
+    Bag.Reconcile(Totals);
+    TestTrue(TEXT("从后堆消耗"),Bag.Slots[0].Count==3 && Bag.Slots[6].Count==1);
+    TestTrue(TEXT("合并不改变总数"),Bag.Move(6,0,1,Bag.Version) && Bag.Slots[0].Count==4 && Count(EEntry::Wood)==4);
+    TestTrue(TEXT("卸下头盔"),Bag.Move(Cells,6,1,Bag.Version) && Bag.Worn()==254);
+    TestFalse(TEXT("手套不能装到头盔槽"),Bag.Move(Cells+2,Cells,1,Bag.Version));
+    TestTrue(TEXT("重新穿戴"),Bag.Move(6,Cells,1,Bag.Version) && Bag.Worn()==255);
+    Totals[1] = MAX_int32;
+    Bag.Reconcile(Totals);
+    const int32 Soil = Bag.Slots.IndexOfByPredicate([](const FGHBagSlot& Slot){return Slot.Item()==EEntry::Soil;});
+    while (Bag.FreeSlot() != INDEX_NONE)
+        if (!TestTrue(TEXT("大量材料拆分"),Bag.Move(Soil,Bag.FreeSlot(),1,Bag.Version))) return false;
+    Totals[2] = 1;
+    Bag.Reconcile(Totals);
+    TestTrue(TEXT("格满时合并重复堆给新材料让位"),Count(EEntry::Stone)==1 && Count(EEntry::Soil)==MAX_int32);
+    TestFalse(TEXT("不能用旧版本整理"),Bag.Sort(First));
+    TestTrue(TEXT("整理时不影响穿戴或材料总数"),Bag.Sort(Bag.Version) && Count(EEntry::Soil)==MAX_int32 &&
+        Count(EEntry::Stone)==1 && Bag.Worn()==255 && Bag.FreeSlot()!=INDEX_NONE);
+    return true;
+}
+#endif

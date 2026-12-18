@@ -14,6 +14,18 @@ bool FGHBrushTest::RunTest(const FString&)
     const FVector Seam(-24, 0, 0);
     const FIntVector Center(Seam);
     const auto Before = Field.Density(Center);
+    TestTrue(TEXT("默认球刷半径 1.5 米，钻头 2 米"),FTerrainBrush(ETool::Dig).RadiusM() == 1.5 &&
+        FTerrainBrush(ETool::Fill).RadiusM() == 1.5 && FTerrainBrush(ETool::Tunnel).RadiusM() == 2.);
+    TestTrue(TEXT("钻机最大 2.5 米，拒绝超限、过小及未知工具"),
+        FTerrainBrush(ETool::Tunnel,5).IsValid() && !FTerrainBrush(ETool::Tunnel,6).IsValid() &&
+        !FTerrainBrush(ETool::Fill,1).IsValid() && !FTerrainBrush(ETool(255),3).IsValid());
+    TestTrue(TEXT("越界施工不产生采样或改动"),
+        Field.Apply(FTerrainBrush(ETool::Dig,7), Seam, Along).IsEmpty() && Field.GetChanges().IsEmpty());
+    const auto Small = Field.PlanBrush(FTerrainBrush(ETool::Dig,2),Seam,Along,0);
+    const auto Large = Field.PlanBrush(FTerrainBrush(ETool::Dig,6),Seam,Along,0);
+    const FIntVector Edge = Center + FIntVector(0,0,2);
+    TestTrue(TEXT("半径控制实际挖除范围，预计算不修改现场"),!Small.Cut.Contains(Edge) && Large.Cut.Contains(Edge) &&
+        Large.Cut.Num() > Small.Cut.Num() && Field.GetChanges().IsEmpty());
     TestTrue(TEXT("无方向的隧道不修改数据"), Field.Apply(ETool::Tunnel, Seam, FVector::ZeroVector).IsEmpty() &&
         Field.Density(Center) == Before);
     TSet<FIntVector> Changed;
