@@ -1,11 +1,16 @@
 #include "Planet/SGHPlanetView.h"
+#include "Building/GHWinch.h"
 #include "Galaxy/GHChartStyle.h"
+#include "Inventory/GHInventoryPanel.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Rendering/DrawElements.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SLeafWidget.h"
 #include "Widgets/SOverlay.h"
@@ -16,7 +21,7 @@
 namespace
 {
     using namespace GH::ChartStyle;
-    enum class ESymbol { Planet, Chart, View, Pick, Fill, Drill, Base, Wall, Column, Beam, Roof, Remove, Stripes };
+    enum class ESymbol { Planet, Chart, View, Pick, Fill, Drill, Base, Wall, Column, Beam, Roof, Stripes };
 
     // 在 24 格画布上画线，随 Slate 布局统一缩放。图标使用按钮的前景色。
     class SFlightIcon : public SLeafWidget
@@ -99,9 +104,6 @@ namespace
             case ESymbol::Beam:
                 Line({{2,7},{22,7},{22,15},{2,15},{2,7}}); Line({{6,7},{6,15}}); Line({{18,7},{18,15}});
                 break;
-            case ESymbol::Remove:
-                Line({{4,4},{20,20}},2.7f); Line({{4,20},{20,4}},2.7f);
-                break;
             }
             return Layer;
         }
@@ -110,11 +112,11 @@ namespace
         float Size;
     };
 
-    TSharedRef<SWidget> IconLabel(ESymbol Symbol, TAttribute<FText> Text)
+    TSharedRef<SWidget> IconLabel(ESymbol Symbol, TAttribute<FText> Text, float Gap = 9.f)
     {
         return SNew(SHorizontalBox)
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(SFlightIcon, Symbol, 22.f)]
-            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(9,0,0,0)
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(Gap,0,0,0)
             [
                 SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 13)).Text(Text)
                 .ColorAndOpacity(FSlateColor::UseForeground())
@@ -148,41 +150,135 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
         const auto Selected = [this, Mode]
         {
             if constexpr (std::is_same_v<decltype(Mode), ETool>) return Tool == Mode;
-            else return !bRemoving && Part == Mode;
+            else return ActionMode == EGHBuildAction::Place && Part == Mode;
         };
-        return SNew(SButton).Tag(Name).ButtonStyle(Button()).ContentPadding(FMargin(15, 10)).IsFocusable(false)
+        constexpr bool bPart = std::is_same_v<decltype(Mode), EPart>;
+        return SNew(SButton).Tag(Name).ButtonStyle(Button()).ContentPadding(FMargin(bPart ? 4 : 15, 10)).IsFocusable(false)
             .ButtonColorAndOpacity_Lambda([Selected]() -> FSlateColor { return Selected() ? Cyan : Panel; })
             .ForegroundColor_Lambda([Selected]() -> FSlateColor { return Selected() ? Ink : Light; })
             .OnClicked_Lambda([this, Mode]
             {
-                if constexpr (std::is_same_v<decltype(Mode), ETool>) Tool = Mode;
-                else { Part = Mode; bRemoving = false; }
-                Turns = 0;
-                return FReply::Handled().SetUserFocus(SharedThis(this));
-            })[IconLabel(Symbol,Label)];
+                if constexpr (std::is_same_v<decltype(Mode), ETool>)
+                {
+                    Tool = Mode;
+                    return FReply::Handled().SetUserFocus(SharedThis(this));
+                }
+                else return SelectPart(Mode);
+            })[IconLabel(Symbol,Label,bPart ? 4.f : 9.f)];
+    };
+    const auto EditButton = [this](EGHBuildAction Mode, FName Name, FText Label, FLinearColor Tint)
+    {
+        const auto Selected = [this, Mode] { return Mode == EGHBuildAction::Line ? IsGridTool() : ActionMode == Mode; };
+        return SNew(SButton).Tag(Name).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(5,10))
+            .IsFocusable(false).OnClicked_Lambda([this, Mode] { return SelectAction(Mode); })
+            .ButtonColorAndOpacity_Lambda([Selected, Tint]() -> FSlateColor { return Selected() ? Tint : Ink; })
+            .ForegroundColor_Lambda([Selected, Tint]() -> FSlateColor { return Selected() ? Ink : Tint; })
+            .Text(Label);
     };
     const auto TerrainBar = SNew(SHorizontalBox)
         .Visibility_Lambda([this] { return bBuilding ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible; })
         + SHorizontalBox::Slot().AutoWidth()[ToolButton(ETool::Dig, "Dig", ESymbol::Pick, LOCTEXT("Dig","挖掘"))]
         + SHorizontalBox::Slot().AutoWidth().Padding(5,0)[ToolButton(ETool::Fill, "Fill", ESymbol::Fill, LOCTEXT("Fill","填充"))]
         + SHorizontalBox::Slot().AutoWidth()[ToolButton(ETool::Tunnel, "Tunnel", ESymbol::Drill, LOCTEXT("Tunnel","开凿隧道"))];
-    const auto BuildBar = SNew(SHorizontalBox)
-        .Visibility_Lambda([this] { return bBuilding ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
-        + SHorizontalBox::Slot().AutoWidth()[ToolButton(EPart::Foundation, "Foundation", ESymbol::Base, LOCTEXT("Base","地基"))]
-        + SHorizontalBox::Slot().AutoWidth().Padding(5,0)[ToolButton(EPart::Wall, "Wall", ESymbol::Wall, LOCTEXT("Wall","墙壁"))]
-        + SHorizontalBox::Slot().AutoWidth()[ToolButton(EPart::Post, "Post", ESymbol::Column, LOCTEXT("Post","立柱"))]
-        + SHorizontalBox::Slot().AutoWidth().Padding(5,0)[ToolButton(EPart::Beam, "Beam", ESymbol::Beam, LOCTEXT("Beam","横梁"))]
-        + SHorizontalBox::Slot().AutoWidth()[ToolButton(EPart::Roof, "Roof", ESymbol::Roof, LOCTEXT("Roof","屋顶"))]
-        + SHorizontalBox::Slot().AutoWidth().Padding(12,0,0,0)
+    using EBlockTool = GH::Building::Block::ETool;
+    const auto BlockButton = [this](EBlockTool Mode, FName Name, FText Label)
+    {
+        return SNew(SButton).Tag(Name).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(9,10))
+            .IsFocusable(false).OnClicked_Lambda([this, Mode] { return SelectBlockTool(Mode); })
+            .ButtonColorAndOpacity_Lambda([this, Mode]() -> FSlateColor { return BlockTool == Mode ? Cyan : Ink; })
+            .ForegroundColor_Lambda([this, Mode]() -> FSlateColor { return BlockTool == Mode ? Ink : Light; })
+            .Text(Label);
+    };
+    const auto BlockBar = SNew(SHorizontalBox)
+        .Visibility_Lambda([this] { return bBuilding && ActionMode == EGHBuildAction::Block ?
+            EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
+        + SHorizontalBox::Slot().AutoWidth()
         [
-            SNew(SButton).Tag(TEXT("Dismantle")).ButtonStyle(Button()).ContentPadding(FMargin(14,10)).IsFocusable(false)
-            .ButtonColorAndOpacity_Lambda([this]() -> FSlateColor { return bRemoving ? Alert : Ink; })
-            .ForegroundColor_Lambda([this]() -> FSlateColor { return bRemoving ? Ink : Alert; })
-            .OnClicked_Lambda([this]
+            SNew(SButton).Tag(TEXT("BackToParts")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(9,10))
+            .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Cyan).Text(LOCTEXT("BackToParts","G 构件"))
+            .OnClicked(this,&SGHPlanetView::ToggleBlockMode)
+        ]
+        + SHorizontalBox::Slot().AutoWidth().Padding(7,0)
+        [
+            SNew(SButton).Tag(TEXT("BlockMaterial")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(9,10))
+            .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Gold)
+            .OnClicked(this,&SGHPlanetView::SwitchBlockMaterial)
+            .Text_Lambda([this]
             {
-                bRemoving = true;
-                return FReply::Handled().SetUserFocus(SharedThis(this));
-            })[IconLabel(ESymbol::Remove, LOCTEXT("Remove","拆除"))]
+                const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+                const auto Item = BlockMaterial == GH::Building::Block::Wood ? GH::Inventory::Wood : GH::Inventory::Stone;
+                return FText::Format(LOCTEXT("BlockStock","C {0} ×{1}"), FText::FromString(GH::Inventory::Resources[Item].Name),
+                    Bag ? Bag->GetSnapshot().Quantity(Item) : 0);
+            })
+        ]
+        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Place, "BlockPlace", LOCTEXT("BlockPlace","单放"))]
+        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Line, "BlockLine", LOCTEXT("BlockLine","拉线"))]
+        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Fill, "BlockFill", LOCTEXT("BlockFill","框填"))]
+        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Erase, "BlockErase", LOCTEXT("BlockErase","框擦"))]
+        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Replace, "BlockReplace", LOCTEXT("BlockReplace","换料"))]
+        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Repair, "BlockRepair", LOCTEXT("BlockRepair","修复"))]
+        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Shoot, "BlockShoot", LOCTEXT("BlockShoot","试射"))];
+    const auto BuildBar = SNew(SHorizontalBox)
+        .Visibility_Lambda([this] { return bBuilding && ActionMode != EGHBuildAction::Block ?
+            EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
+        + SHorizontalBox::Slot().AutoWidth()[ToolButton(EPart::Foundation, "Foundation", ESymbol::Base, LOCTEXT("Base","1 地基"))]
+        + SHorizontalBox::Slot().AutoWidth().Padding(5,0)[ToolButton(EPart::Wall, "Wall", ESymbol::Wall, LOCTEXT("Wall","2 墙壁"))]
+        + SHorizontalBox::Slot().AutoWidth()[ToolButton(EPart::Post, "Post", ESymbol::Column, LOCTEXT("Post","3 立柱"))]
+        + SHorizontalBox::Slot().AutoWidth().Padding(5,0)[ToolButton(EPart::Beam, "Beam", ESymbol::Beam, LOCTEXT("Beam","4 横梁"))]
+        + SHorizontalBox::Slot().AutoWidth()[ToolButton(EPart::Roof, "Roof", ESymbol::Roof, LOCTEXT("Roof","5 屋顶"))]
+        + SHorizontalBox::Slot().AutoWidth().Padding(9,0,0,0)
+        [
+            EditButton(EGHBuildAction::Dismantle, "Dismantle", LOCTEXT("Dismantle","6 拆除"), Alert)
+        ]
+        + SHorizontalBox::Slot().AutoWidth().Padding(5,0,0,0)
+        [
+            EditButton(EGHBuildAction::Cut, "CutWall", LOCTEXT("CutWall","7 切墙"), Gold)
+        ]
+        + SHorizontalBox::Slot().AutoWidth().Padding(5,0,0,0)
+        [
+            EditButton(EGHBuildAction::Patch, "PatchWall", LOCTEXT("PatchWall","8 补墙"), Cyan)
+        ]
+        + SHorizontalBox::Slot().AutoWidth().Padding(5,0,0,0)
+        [
+            EditButton(EGHBuildAction::Line, "GridWall", LOCTEXT("GridWall","9 墙格"), Cyan)
+        ]
+        + SHorizontalBox::Slot().AutoWidth().Padding(5,0,0,0)
+        [
+            EditButton(EGHBuildAction::Blast, "Blast", LOCTEXT("Blast","0 爆破"), Alert)
+        ]
+        + SHorizontalBox::Slot().AutoWidth().Padding(5,0,0,0)
+        [
+            EditButton(EGHBuildAction::Winch, "Winch", LOCTEXT("Winch","T 绞盘"), Cyan)
+        ]
+        + SHorizontalBox::Slot().AutoWidth().Padding(5,0,0,0)
+        [
+            EditButton(EGHBuildAction::Block, "Block", LOCTEXT("Block","G 积木"), Gold)
+        ]
+        + SHorizontalBox::Slot().AutoWidth().Padding(5,0,0,0)
+        [
+            SNew(SButton).Tag(TEXT("RotateBuild")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(6,10))
+            .IsFocusable(false).ButtonColorAndOpacity(Ink)
+            .ForegroundColor_Lambda([this]() -> FSlateColor { return RemovesCells() ? Gold : Cyan; })
+            .IsEnabled_Lambda([this] { return ActionMode == EGHBuildAction::Winch ?
+                Walker.IsValid() && Walker->GetWinch().B.Id : CanRotate(); })
+            .Text_Lambda([this]
+            {
+                if (ActionMode == EGHBuildAction::Winch)
+                    return Walker.IsValid() && Walker->GetWinch().bReeling ?
+                        LOCTEXT("PauseWinch","R 暂停") : LOCTEXT("ReelWinch","R 收绳");
+                if (IsGridTool()) return FText::Format(LOCTEXT("GridMode","R {0}"), GridModeName());
+                return Part == EPart::Foundation ? LOCTEXT("Turn","R 旋转") : LOCTEXT("Cycle","R 换位");
+            })
+            .OnClicked_Lambda([this] { return ActionMode == EGHBuildAction::Winch ?
+                ControlWinch(EGHBuildAction::Reel) : RotatePart(); })
+        ]
+        + SHorizontalBox::Slot().AutoWidth()
+        [
+            SNew(SButton).Tag(TEXT("ReleaseWinch")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(5,10))
+            .Visibility_Lambda([this] { return ActionMode == EGHBuildAction::Winch ? EVisibility::Visible : EVisibility::Collapsed; })
+            .IsEnabled_Lambda([this] { return Walker.IsValid() && Walker->GetWinch().A.Id; })
+            .IsFocusable(false).ButtonColorAndOpacity(Ink).ForegroundColor(Alert).Text(LOCTEXT("ReleaseWinch","X 解除"))
+            .OnClicked_Lambda([this] { return ControlWinch(EGHBuildAction::Release); })
         ];
 
     const auto Location = SNew(SBorder).BorderImage(Frame()).Padding(FMargin(13,8,20,8)).ForegroundColor(Cyan)
@@ -218,8 +314,15 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
         ]
         + SHorizontalBox::Slot().AutoWidth().Padding(0,0,7,0)
         [
+            SNew(SButton).Tag(TEXT("OpenMaterials")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(12,10))
+            .Visibility_Lambda([this] { return bWalking ? EVisibility::Visible : EVisibility::Collapsed; })
+            .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Cyan)
+            .Text(INVTEXT("I  背包")).OnClicked(this,&SGHPlanetView::ToggleBag)
+        ]
+        + SHorizontalBox::Slot().AutoWidth().Padding(0,0,7,0)
+        [
             SNew(SButton).Tag(TEXT("Land")).ButtonStyle(Button()).ContentPadding(FMargin(14,10))
-            .IsEnabled_Lambda([this] { return !Chunks.IsEmpty(); })
+            .IsEnabled_Lambda([this] { return Camera.IsValid(); })
             .ForegroundColor(Light).ButtonColorAndOpacity(Panel).OnClicked(this,&SGHPlanetView::ToggleLanding)
             [
                 IconLabel(ESymbol::View, TAttribute<FText>::CreateLambda([this]
@@ -237,15 +340,16 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
         ];
 
     const auto Dock = SNew(SBorder).BorderImage(Frame()).Padding(7)
-        .Visibility_Lambda([this] { return bWalking ? EVisibility::Visible : EVisibility::Collapsed; })
         [
             SNew(SHorizontalBox)
             + SHorizontalBox::Slot().AutoWidth()[TerrainBar]
             + SHorizontalBox::Slot().AutoWidth()[BuildBar]
-            + SHorizontalBox::Slot().AutoWidth().Padding(14,0,0,0)
+            + SHorizontalBox::Slot().AutoWidth()[BlockBar]
+            + SHorizontalBox::Slot().AutoWidth().Padding(7,0,0,0)
             [
-                SNew(SButton).Tag(TEXT("BuildMode")).ButtonStyle(Button()).ContentPadding(FMargin(14,9))
+                SNew(SButton).Tag(TEXT("BuildMode")).ButtonStyle(Button()).ContentPadding(FMargin(10,9))
                 .ButtonColorAndOpacity(Ink).ForegroundColor(Gold).IsFocusable(false)
+                .Visibility(bNetworkPlayer ? EVisibility::Visible : EVisibility::Collapsed)
                 .OnClicked(this,&SGHPlanetView::ToggleBuilding)
                 [
                     SNew(SHorizontalBox)
@@ -299,21 +403,58 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
             {
                 if (bCharacterFailed) return LOCTEXT("NoCharacter","角色资源加载失败，请重新构建项目。");
                 if (bLandingFailed) return LOCTEXT("NoGround","未找到安全落点，请稍后重试。");
+                if (bNetworkPlayer && Scene.IsValid() && Scene->IsReady())
+                {
+                    const auto* State = Scene->GetWorld()->GetGameState<AGHGalaxyGameState>();
+                    if (State && !State->GetHomeError().IsEmpty()) return State->GetHomeError();
+                    if (!Camera.IsValid()) return LOCTEXT("AwaitPawn","地表已就绪，等待服务端分配角色…");
+                }
                 if (Camera.IsValid()) return FText::GetEmpty();
-                return Pending.IsValid() ? LOCTEXT("Loading","正在生成家园地形…")
+                return Scene.IsValid() && Scene->IsLoading() ? LOCTEXT("Loading","正在生成家园地形…")
                     : LOCTEXT("Failed","地形生成失败，请返回星图重试。");
             })
         ]
-        + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(0,16)
+        // 让缩放框拿到视口实际宽度，窄窗口也能点击工具栏最右边的模式按钮。
+        + SOverlay::Slot().HAlign(HAlign_Fill).VAlign(VAlign_Bottom).Padding(10,16)
         [
-            SNew(SVerticalBox)
+            SNew(SVerticalBox).Visibility(EVisibility::SelfHitTestInvisible)
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0,0,0,10)
             [
-                SNew(STextBlock).ColorAndOpacity(Light).Font(FCoreStyle::GetDefaultFontStyle("Bold",12))
+                SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",12))
+                .ColorAndOpacity_Lambda([this]() -> FSlateColor
+                {
+                    if (ActionMode == EGHBuildAction::Blast)
+                        return BuildPreview.IsSet() ? Gold : Alert;
+                    if (ActionMode == EGHBuildAction::Dismantle) return Alert;
+                    if (StrokeStart) return !BuildPreview ? Alert : RemovesCells() ? Gold : Cyan;
+                    if (Walker.IsValid() && !Walker->GetBrushFeedback().IsEmpty())
+                        return Walker->WasBrushRejected() ? Alert : Light;
+                    if (ActionMode == EGHBuildAction::Winch) return Cyan;
+                    return bBuilding && !BuildPreview.IsSet() ? Alert : Light;
+                })
                 .Visibility(EVisibility::HitTestInvisible).ShadowColorAndOpacity(Ink).ShadowOffset(FVector2D(1,1))
-                .Text_Lambda([this] { return bWalking ? BrushHint : FText::GetEmpty(); })
+                .Text_Lambda([this]
+                {
+                    if (!bWalking || !Walker.IsValid()) return FText::GetEmpty();
+                    if (StrokeStart) return BrushHint;
+                    if (ActionMode == EGHBuildAction::Blast && Walker->GetBuildReply().Action != ActionMode)
+                        return BrushHint;
+                    const FText Feedback = Walker->GetBrushFeedback();
+                    if (ActionMode == EGHBuildAction::Winch && !Feedback.IsEmpty() && !BrushHint.IsEmpty())
+                        return FText::Format(LOCTEXT("WinchNotice","{0}   ·   {1}"), Feedback, BrushHint);
+                    if ((ActionMode == EGHBuildAction::Dismantle || ActionMode == EGHBuildAction::Blast) &&
+                        BuildPreview.IsSet() && !Feedback.IsEmpty())
+                        return FText::Format(LOCTEXT("RemovalNotice","{0}   ·   {1}"), Feedback, BrushHint);
+                    return Feedback.IsEmpty() ? BrushHint : Feedback;
+                })
             ]
-            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[Dock]
+            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Fill)
+            [
+                SNew(SScaleBox)
+                .Visibility_Lambda([this] { return bWalking ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
+                .Stretch(EStretch::ScaleToFitX).StretchDirection(EStretchDirection::DownOnly)
+                [Dock]
+            ]
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[Orbit]
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0,10,0,0)
             [
@@ -327,17 +468,20 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
                     + SHorizontalBox::Slot().AutoWidth().Padding(18,0)[Hint(LOCTEXT("Space","空格"),LOCTEXT("Jump","跳跃"))]
                     + SHorizontalBox::Slot().AutoWidth().Padding(0,0,18,0)
                     [
-                        Hint(LOCTEXT("LMB","左键"),TAttribute<FText>::CreateLambda([this]
+                        SNew(SBox).Visibility(EVisibility::HitTestInvisible)
+                        [Hint(LOCTEXT("LMB","左键"),TAttribute<FText>::CreateLambda([this]
                         {
-                            if (!bBuilding) return LOCTEXT("Edit","施工");
-                            return bRemoving ? LOCTEXT("Clear","拆除") : LOCTEXT("Place","放置");
-                        }))
-                    ]
-                    + SHorizontalBox::Slot().AutoWidth()
-                    [
-                        SNew(SBox).Padding(0,0,18,0).Visibility_Lambda([this]
-                        { return bBuilding && !bRemoving ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
-                        [Hint(INVTEXT("R"),LOCTEXT("Rotate","旋转或换位"))]
+                            if (ActionMode == EGHBuildAction::Block)
+                                return IsBlockDrag() ? LOCTEXT("BlockDrag","拖动施工   R 切工具   C 换材质") :
+                                    LOCTEXT("BlockClick","单击   R 切工具   C 换材质");
+                            if (IsGridTool()) return LOCTEXT("GridDrag","单击 / 拖动   R 切换模式");
+                            if (IsWallTool()) return LOCTEXT("WallDrag","单击 / 拖动");
+                            if (ActionMode == EGHBuildAction::Blast) return LOCTEXT("Detonate","引爆");
+                            if (ActionMode == EGHBuildAction::Winch) return LOCTEXT("WinchPoint","选择锚点");
+                            if (ActionMode == EGHBuildAction::Dismantle) return BuildPreview.IsSet() && BuildPreview->GroupId ?
+                                LOCTEXT("ClearGroup","清理整组") : LOCTEXT("RemovePart","拆除");
+                            return bBuilding ? LOCTEXT("Place","放置") : LOCTEXT("Edit","施工");
+                        }))]
                     ]
                 ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(0,0,18,0)
@@ -360,6 +504,23 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
                     [Hint(LOCTEXT("Drag","左键拖动"),LOCTEXT("Turn","转向"))]
                 ]
                 + SHorizontalBox::Slot().AutoWidth()[Hint(LOCTEXT("Wheel","滚轮"),LOCTEXT("Zoom","调距"))]
+            ]
+        ]
+        + SOverlay::Slot()
+        [
+            SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+            .BorderBackgroundColor(Ink.CopyWithNewOpacity(.8f)).HAlign(HAlign_Center).VAlign(VAlign_Center)
+            .Visibility_Lambda([this] { return bBagOpen ? EVisibility::Visible : EVisibility::Collapsed; })
+            [
+                SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight()
+                [UGHInventoryPanel::MakeInventory(Player->FindComponentByClass<UGHInventoryComponent>())]
+                + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Right).Padding(0,10,0,0)
+                [
+                    SNew(SButton).Tag(TEXT("CloseMaterials")).ButtonStyle(Button()).TextStyle(Action()).IsFocusable(false)
+                    .ContentPadding(FMargin(16,9)).ButtonColorAndOpacity(Cyan).ForegroundColor(Ink)
+                    .Text(INVTEXT("I / Esc   返回地表")).OnClicked(this,&SGHPlanetView::ToggleBag)
+                ]
             ]
         ];
 }
@@ -393,9 +554,27 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
     {
         FSlateDrawElement::MakeLines(Out, Layer+1, Geo.ToPaintGeometry(), MoveTemp(P), ESlateDrawEffect::None, Color, true, Width);
     };
+    if (StrokeStart && ActionMode != EGHBuildAction::Fill && ActionMode != EGHBuildAction::Erase &&
+        (ActionMode != EGHBuildAction::Block || BlockTool == GH::Building::Block::ETool::Line))
+    {
+        const FVector2f Start(Geo.AbsoluteToLocal(PressPoint)), End(Geo.AbsoluteToLocal(LastPoint));
+        if ((End - Start).SizeSquared() > 16)
+        {
+            Stroke({Start,End}, Ink, 3.f);
+            Stroke({Start,End}, !BuildPreview ? Alert : RemovesCells() ? Gold : Cyan, 1.5f);
+        }
+    }
+    // 仅在收到服务端的试射成功回执后，短暂点亮准星四角。
+    if (HitFlash > 0 && !bBagOpen)
+    {
+        const FVector2f Aim(Geo.AbsoluteToLocal(AimPoint()));
+        const float Alpha = HitFlash / .16f;
+        for (const FVector2f D : {FVector2f(1,1), FVector2f(-1,1), FVector2f(-1,-1), FVector2f(1,-1)})
+            Stroke({Aim+D*5,Aim+D*(13.f - 3.f*Alpha)}, Gold.CopyWithNewOpacity(Alpha), 2.5f);
+    }
     if (IsMouseLook() && CurrentDistance <= 850)
     {
-        const FVector2f Aim = Size * .5f;
+        const FVector2f Aim(Geo.AbsoluteToLocal(AimPoint()));
         for (const FVector2f D : {FVector2f(1,0), FVector2f(-1,0), FVector2f(0,1), FVector2f(0,-1)})
         {
             Stroke({Aim+D*3,Aim+D*10},Ink,3.f);

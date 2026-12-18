@@ -1,0 +1,69 @@
+#include "Building/GHBlockMaterial.h"
+
+namespace GH::Building::Block
+{
+    namespace
+    {
+        struct FMaterialRule
+        {
+            double Mass;
+            double Capacity;
+            int32 HP;
+            int32 Reduction;
+            Inventory::EResource Item;
+        };
+
+        // 材料号 0 表示空格，不能直接转为库存下标（库存的 0 表示木材）。
+        constexpr FMaterialRule Rules[] = {
+            {0., 0., 0, 0, Inventory::ResourceCount},
+            {4., 3., 20, 2, Inventory::Wood},
+            {16., 10., 30, 6, Inventory::Stone}
+        };
+        static_assert(Wood == 1 && Stone == 2 && UE_ARRAY_COUNT(Rules) == Stone + 1);
+    }
+
+    double MassKg(uint8 Material) { return Material <= Stone ? Rules[Material].Mass : 0.; }
+    double CapacityKN(uint8 Material) { return Material <= Stone ? Rules[Material].Capacity : 0.; }
+    int32 MaxHP(uint8 Material) { return Material <= Stone ? Rules[Material].HP : 0; }
+
+    int32 RemainingHP(uint8 Material, int32 HP, int32 Damage)
+    {
+        if (HP <= 0 || HP > MaxHP(Material) || Damage < 0) return -1;
+        const int64 Loss = FMath::Max<int64>(0, int64(Damage) - Rules[Material].Reduction);
+        return Loss >= HP ? 0 : HP - int32(Loss);
+    }
+
+    bool PlanCost(ETool Tool, TConstArrayView<FChange> Changes, Inventory::FAmounts& Out)
+    {
+        if (Tool > ETool::Shoot || Changes.Num() > Count ||
+            (Tool == ETool::Repair && Changes.Num() != 1)) return false;
+        Inventory::FAmounts Cost{};
+        // 同一格不能在一笔中结算两次。每格最多扣一份，总量受 Count 限制。
+        int32 Last = INDEX_NONE;
+        for (const FChange& Change : Changes)
+        {
+            const auto [I, Before, After] = Change;
+            if (I <= Last || I >= Count || Before > Stone || After > Stone) return false;
+            Last = I;
+
+            if (Tool == ETool::Erase || Tool == ETool::Shoot)
+            {
+                if (!Before || After) return false;
+                continue;
+            }
+            if (!After) return false;
+            if (Tool == ETool::Repair)
+            {
+                if (Before != After) return false;
+            }
+            else
+            {
+                if (Before == After) continue;
+                if ((Tool == ETool::Replace) != (Before != 0)) return false;
+            }
+            --Cost[Rules[After].Item];
+        }
+        Out = Cost;
+        return true;
+    }
+}

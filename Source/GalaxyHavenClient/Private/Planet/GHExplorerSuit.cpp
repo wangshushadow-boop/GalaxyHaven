@@ -13,8 +13,9 @@
 
 namespace GH::Planet
 {
-    bool FExplorerSuit::Attach(ACharacter& Character)
+    bool FExplorerSuit::Dress(ACharacter& Character)
     {
+        if (Character.GetMesh()->GetSkeletalMeshAsset()) return true;
         auto* Quinn = LoadObject<USkeletalMesh>(nullptr,
             TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple"));
         auto* Anim = LoadClass<UAnimInstance>(nullptr,
@@ -26,6 +27,16 @@ namespace GH::Planet
             FRotator(0,-90,0));
         Mesh->SetSkeletalMeshAsset(Quinn);
         Mesh->SetAnimInstanceClass(Anim);
+        // 网络平滑会使用角色缓存的网格偏移，避免远端模型悬空或朝向错误。
+        Character.CacheInitialMeshOffset(Mesh->GetRelativeLocation(), Mesh->GetRelativeRotation());
+        return true;
+    }
+
+    bool FExplorerSuit::Attach(ACharacter& Character)
+    {
+        if (!Dress(Character)) return false;
+        Shadow = Character.FindComponentByTag<UDynamicMeshComponent>(TEXT("SuitShadow"));
+        if (Shadow.IsValid()) return true;
 
         // Entry 场景没有灯光。为默认金属材质补光，灯具随角色的局部竖直方向旋转。
         const auto Light = [&Character](FRotator Direction, float Strength, FColor Color)
@@ -57,6 +68,7 @@ namespace GH::Planet
             Sphere.Radius = 1;
             Sphere.Generate();
             Shadow = NewObject<UDynamicMeshComponent>(&Character);
+            Shadow->ComponentTags.Add(TEXT("SuitShadow"));
             Shadow->SetCollisionEnabled(ECollisionEnabled::NoCollision);
             Shadow->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
             Shadow->SetWorldScale3D(FVector(32,26,1));

@@ -6,7 +6,7 @@ public class GalaxyHavenGameplay : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine" });
-        PrivateDependencyModuleNames.Add("GameTools");
+        PrivateDependencyModuleNames.AddRange(new string[] { "GameTools", "GeometryFramework", "GeometryCore" });
         PrivateIncludePaths.Add(System.IO.Path.Combine(ModuleDirectory, "../../BuildArtifacts/FastNoiseLite"));
     }
 }

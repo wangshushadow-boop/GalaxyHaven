@@ -16,7 +16,15 @@ bool FGHBrushTest::RunTest(const FString&)
     const auto Before = Field.Density(Center);
     TestTrue(TEXT("无方向的隧道不修改数据"), Field.Apply(ETool::Tunnel, Seam, FVector::ZeroVector).IsEmpty() &&
         Field.Density(Center) == Before);
-    const auto Dirty = Field.Apply(ETool::Dig, Seam, Along);
+    TSet<FIntVector> Changed;
+    const auto Dirty = Field.Apply(ETool::Dig, Seam, Along, &Changed);
+    FHomeTerrain Client(2026, 200);
+    TMap<FIntVector, float> Delta;
+    for (const auto& P : Changed) Delta.Add(P, Field.GetChanges().FindChecked(P));
+    const auto ClientDirty = Client.ApplyDelta(Delta);
+    TestTrue(TEXT("跨负坐标边界的同步结果一致"), ClientDirty.Num() == Dirty.Num() &&
+        Client.GetChanges().OrderIndependentCompareEqual(Field.GetChanges()) &&
+        ClientDirty.Contains(FIntVector(-2,-1,-1)) && ClientDirty.Contains(FIntVector(-1,0,0)));
     TestTrue(TEXT("负坐标交点同时刷新八块"), Dirty.Num() == 8 &&
         Dirty.Contains(FIntVector(-2,-1,-1)) && Dirty.Contains(FIntVector(-1,0,0)));
     TestTrue(TEXT("深层岩石可以挖空"), Field.Density(Center) > 0);
@@ -35,6 +43,45 @@ bool FGHBrushTest::RunTest(const FString&)
     TestTrue(TEXT("再次进入会重建深层区块"), Field.Chunks().Contains(FIntVector(0, 0, 0)));
     return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHMaterialTest, "GalaxyHaven.Chart.Materials",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHMaterialTest::RunTest(const FString&)
+{
+    using namespace GH::Inventory;
+    using namespace GH::Planet;
+    FHomeTerrain Field(2026, 200), Client(2026, 200), Other(3141, 200);
+    FIntVector Ore(0);
+    bool bIron = false, bCopper = false, bDifferent = false;
+    for (int32 X = -50; X < 50; ++X)
+    for (int32 Y = -20; Y < 20; ++Y)
+    {
+        const FIntVector P(X,Y,0);
+        const auto Material = Field.MaterialAt(P);
+        if (!TestEqual(TEXT("同种子矿层一致"), int32(Material), int32(Client.MaterialAt(P)))) return false;
+        if (Material == IronOre) { Ore = P; bIron = true; }
+        bCopper |= Material == CopperOre;
+        bDifferent |= Material != Other.MaterialAt(P);
+    }
+    TestTrue(TEXT("不同种子产生不同铁矿和铜矿分布"), bIron && bCopper && bDifferent);
+    const auto Dig = Field.PlanBrush(ETool::Dig, FVector(Ore), FVector::ZeroVector, 0);
+    TestTrue(TEXT("试算不修改矿层"), Dig.Amounts[IronOre] > 0 && Field.GetChanges().IsEmpty());
+    TSet<FIntVector> Changed;
+    Field.CommitBrush(Dig, Changed);
+    TestTrue(TEXT("重复挖空处不会重复入库"),
+        Field.PlanBrush(ETool::Dig, FVector(Ore), FVector::ZeroVector, 0).Cut.IsEmpty());
+    const auto Fill = Field.PlanBrush(ETool::Fill, FVector(Ore), FVector::ZeroVector, 3);
+    TestTrue(TEXT("泥土用完后扣除石材"), Fill.Amounts[Soil] == -3 && Fill.Amounts[Stone] < 0);
+    Field.CommitBrush(Fill, Changed);
+    Client.ApplyDelta(Field.GetChanges(), Fill.Filled);
+    const auto Again = Client.PlanBrush(ETool::Dig, FVector(Ore), FVector::ZeroVector, 0);
+    TestTrue(TEXT("补齐回填数据后再次开挖只能取回原材料"), Again.Amounts[IronOre] == 0 &&
+        Again.Amounts[CopperOre] == 0 && Again.Amounts[Soil] == 3 && Again.Amounts[Stone] == -Fill.Amounts[Stone]);
+    Client.CommitBrush(Again, Changed);
+    TestTrue(TEXT("回填采样挖走后清除材料覆盖"), Client.FillAt(Ore) == ResourceCount);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHSupportTest, "GalaxyHaven.Chart.Support",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 
@@ -64,7 +111,8 @@ bool FGHSupportTest::RunTest(const FString&)
 
     // 挖断最后支撑，悬臂跨过 120 米区块边界。每个样点只能转为刚体一次。
     const FVector Last(116,0,0);
-    const auto Dirty = Light.Apply(ETool::Dig, Last, FVector::ZeroVector);
+    TSet<FIntVector> Changed;
+    const auto Dirty = Light.Apply(ETool::Dig, Last, FVector::ZeroVector, &Changed);
     TSet<FIntVector> Detached;
     for (const auto& Rock : Light.Rocks())
     for (const auto& P : Rock->Cells)
@@ -72,6 +120,7 @@ bool FGHSupportTest::RunTest(const FString&)
         TestTrue(TEXT("脱落样点不重复且从地形移除"), !Detached.Contains(P) && Light.Density(P) > 0);
         Detached.Add(P);
     }
+    TestTrue(TEXT("增量包含脱落岩层的全部采样点"), Detached.Difference(Changed).IsEmpty());
     TestTrue(TEXT("跨区块脱落并更新碰撞"), Detached.Contains(Tip) && Dirty.Contains(FIntVector(5,0,0)));
     const int32 Count = Light.Rocks().Num();
     Light.Apply(ETool::Dig, Last, FVector::ZeroVector);

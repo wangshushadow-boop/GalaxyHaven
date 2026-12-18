@@ -128,7 +128,9 @@ def build_tools(path, host, unreal):
         run("ctest", "--test-dir", output, "-C", TOOLS_CONFIG, "--output-on-failure", "--no-tests=error")
 
     build_and_test(path, build, "-DBUILD_TESTING=ON",
-                   "-DGAMETOOLS_BUILD_INVENTORY=ON", "-DGAMETOOLS_BUILD_MATH=ON")
+                   "-DGAMETOOLS_BUILD_INVENTORY=ON", "-DGAMETOOLS_BUILD_MATH=ON",
+                   "-DGAMETOOLS_BUILD_BUILDING=ON", "-DGAMETOOLS_BUILD_DESTRUCTION=ON",
+                   "-DGAMETOOLS_BUILD_VOXEL=ON")
     run("cmake", "--install", build, "--config", TOOLS_CONFIG, "--prefix", install)
     # 用游戏实际链接的安装产物验证库存和星图，不依赖编辑器。
     build_and_test(ROOT / "Tests", build / "GameTests", f"-DGAMETOOLS_INSTALL={install}")

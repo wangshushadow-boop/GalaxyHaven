@@ -1,0 +1,157 @@
+#include "Building/GHBuildingReplica.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#include <limits>
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBuildingReplicaTest, "GalaxyHaven.GameTools.BuildingReplica",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
+    EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHBuildingReplicaTest::RunTest(const FString&)
+{
+    using namespace GH::Building;
+    const auto Make = [](int32 Id, int32 Version, EPart Kind, uint8 Slot = 0)
+    {
+        FGHPlacedPart Part;
+        Part.Id = Id;
+        Part.FloorId = Kind == EPart::Foundation ? Id : 10;
+        Part.Kind = uint8(Kind);
+        Part.Slot = Slot;
+        Part.Revision = Version;
+        Part.Floor = FTransform::Identity;
+        Part.FoundationDepth = 40;
+        Part.Contacts = 0x1ff;
+        return Part;
+    };
+    TArray<FGHPlacedPart> Current;
+    int32 Revision = INDEX_NONE;
+    // 每次拒绝都核对原版本和全部记录，包含已删除项与接头数组。
+    const auto Reject = [&](const TCHAR* Label, int32 Base, int32 Version, TConstArrayView<FGHPlacedPart> Batch,
+        EApply Expected = EApply::NeedSnapshot)
+    {
+        const auto Before = Current;
+        const int32 Previous = Revision;
+        const auto Result = ApplyRecords(Current, Revision, Base, Version, Batch);
+        bool bSame = Previous == Revision && Before.Num() == Current.Num();
+        for (int32 I = 0; bSame && I < Before.Num(); ++I)
+            bSame = FGHPlacedPart::StaticStruct()->CompareScriptStruct(&Before[I], &Current[I], 0);
+        TestTrue(Label, Result == Expected && bSame);
+    };
+
+    const auto Floor = Make(10,1,EPart::Foundation);
+    Reject(TEXT("未同步时不能直接接增量"), 0,1,{Floor});
+    Reject(TEXT("零版快照不能带未来记录"), INDEX_NONE,0,{Floor});
+    TestTrue(TEXT("空服初始快照"), ApplyRecords(Current,Revision,INDEX_NONE,0,{}) == EApply::Applied &&
+        Revision == 0 && Current.IsEmpty());
+    TestTrue(TEXT("首件从版本零开始"), ApplyRecords(Current,Revision,0,1,{Floor}) == EApply::Applied &&
+        Revision == 1 && Current.Num() == 1);
+    const auto Post = Make(20,2,EPart::Post);
+    const auto Other = Make(30,3,EPart::Post,2);
+    const auto Roof = Make(40,4,EPart::Roof);
+    Reject(TEXT("缺少前一版本请求快照"), 2,3,{Other});
+    Reject(TEXT("增量不能跳号"), 1,3,{Other});
+    Reject(TEXT("空增量不能推进版本"), 1,2,{});
+    Reject(TEXT("同批重复写入整批拒绝"), 1,2,{Post,Post});
+    Reject(TEXT("快照重复编号整批拒绝"), INDEX_NONE,4,{Post,Floor,Post});
+    TestTrue(TEXT("乱序快照跨版本补齐，按编号排序"),
+        ApplyRecords(Current,Revision,INDEX_NONE,4,{Roof,Other,Floor,Post}) == EApply::Applied &&
+        Revision == 4 && Current.Num() == 4 && Current[0].Id == 10 && Current[1].Id == 20 &&
+        Current[2].Id == 30 && Current[3].Id == 40);
+    Reject(TEXT("忽略旧增量"), 1,2,{Post}, EApply::Ignored);
+    Reject(TEXT("忽略同版快照"), INDEX_NONE,4,{Floor}, EApply::Ignored);
+
+    auto Removed = Post;
+    Removed.bRemoved = true;
+    Removed.Revision = 5;
+    auto Fallen = Roof;
+    Fallen.Revision = 5;
+    Fallen.GroupId = 40;
+    Fallen.BrokenSupports.Add(20);
+    Reject(TEXT("增量记录必须属于当前批次"), 4,5,{Removed,Roof});
+    TestTrue(TEXT("拆柱并移交屋顶，保留历史引用与未涉及件"),
+        ApplyRecords(Current,Revision,4,5,{Fallen,Removed}) == EApply::Applied &&
+        Current.Num() == 4 && Current[1].bRemoved && Current[2].Revision == 3 &&
+        Current[3].GroupId == 40 && Current[3].BrokenSupports.Contains(20));
+    Reject(TEXT("重发不会产生第二组"), 4,5,{Fallen,Removed}, EApply::Ignored);
+    Reject(TEXT("不能复活已删除编号"), 5,6,{Make(20,6,EPart::Post)});
+    Reject(TEXT("已脱落的屋顶不能直接回到静态槽"), 5,6,{Make(40,6,EPart::Roof)});
+    auto Cleared = Fallen;
+    Cleared.Revision = 6;
+    Cleared.GroupId = 0;
+    Cleared.bRemoved = true;
+    const auto Replacement = Make(50,6,EPart::Post);
+    TestTrue(TEXT("整组清理和原位重建使用独立编号"),
+        ApplyRecords(Current,Revision,5,6,{Replacement,Cleared}) == EApply::Applied &&
+        Current.Num() == 5 && Current[1].bRemoved && Current[3].bRemoved &&
+        !Current[3].GroupId && Current[4].Id == 50);
+
+    const auto Wall = Make(60,7,EPart::Wall);
+    const auto Invalid = [&](const TCHAR* Label, auto Change)
+    {
+        auto Bad = Wall;
+        Change(Bad);
+        Reject(Label, 6,7,{Bad});
+    };
+    Invalid(TEXT("构件编号非法"), [](auto& P) { P.Id = 0; });
+    Invalid(TEXT("构件类型非法"), [](auto& P) { P.Kind = 255; });
+    Invalid(TEXT("边号越界"), [](auto& P) { P.Slot = 4; });
+    Invalid(TEXT("无效地基引用"), [](auto& P) { P.FloorId = 30; });
+    Invalid(TEXT("无效残件组引用"), [](auto& P) { P.GroupId = 30; });
+    Invalid(TEXT("组号必须是最小成员"), [](auto& P) { P.GroupId = 61; });
+    Invalid(TEXT("删除件不得同时在残件组"), [](auto& P) { P.bRemoved = true; P.GroupId = 60; });
+    Invalid(TEXT("九个接触点以外的位无效"), [](auto& P) { P.Contacts = 0x200; });
+    Invalid(TEXT("深度必须有限"), [](auto& P) { P.FoundationDepth = std::numeric_limits<double>::infinity(); });
+    Invalid(TEXT("接头不能引用自己"), [](auto& P) { P.BrokenSupports.Add(60); });
+    Invalid(TEXT("缺失接头另一端"), [](auto& P) { P.BrokenSupports.Add(99); });
+    Invalid(TEXT("同一断边不可重复"), [](auto& P) { P.BrokenSupports = {10,10}; });
+    Reject(TEXT("有效记录后遇到已占槽位仍不提交"), 6,7,{Wall,Make(70,7,EPart::Post)});
+    Reject(TEXT("不能把已有柱移到空闲槽"), 6,7,{Make(50,7,EPart::Post,1)});
+    Reject(TEXT("不能把已有柱替换为梁"), 6,7,{Make(50,7,EPart::Beam)});
+    auto Moved = Make(50,7,EPart::Post);
+    Moved.FloorId = 70;
+    Reject(TEXT("不能把已有柱改挂到另一块合法地基"), 6,7,{Make(70,7,EPart::Foundation),Moved});
+    auto Shifted = Make(10,7,EPart::Foundation);
+    Shifted.Floor.AddToTranslation(FVector(10,0,0));
+    Reject(TEXT("不能移动已有地基"), 6,7,{Shifted});
+    auto Deeper = Make(10,7,EPart::Foundation);
+    ++Deeper.FoundationDepth;
+    Reject(TEXT("不能改写已有地基深度"), 6,7,{Deeper});
+    TestTrue(TEXT("异常消息后仍可接受原始更新"), ApplyRecords(Current,Revision,6,7,{Wall}) == EApply::Applied);
+
+    auto Base = Floor;
+    Base.bRemoved = true;
+    Base.Revision = 8;
+    Reject(TEXT("删除地基不得遗留悬空的静态件"), 7,8,{Base});
+    auto Group = Other;
+    Group.Revision = Group.GroupId = 30;
+    auto Member = Replacement;
+    Member.Revision = Member.GroupId = 30;
+    auto Panel = Wall;
+    Panel.Revision = Panel.GroupId = 30;
+    Fallen.Revision = Fallen.GroupId = 30;
+    Fallen.BrokenSupports.Reset();
+    Reject(TEXT("快照不能复活清理过的屋顶"), INDEX_NONE,30,{Fallen,Member,Panel,Group,Base,Removed});
+    Reject(TEXT("快照不能丢失已清理编号的历史"), INDEX_NONE,30,{Member,Panel,Group,Base,Removed});
+    auto Stale = Cleared;
+    --Stale.Revision;
+    Reject(TEXT("快照不能回退单条记录的版本"), INDEX_NONE,30,{Member,Panel,Group,Base,Removed,Stale});
+    auto Rewritten = Cleared;
+    Rewritten.BrokenSupports.Reset();
+    Reject(TEXT("快照不能在同一记录版本改写断边"), INDEX_NONE,30,{Member,Panel,Group,Base,Removed,Rewritten});
+    auto Relocated = Panel;
+    Relocated.Slot = 1;
+    Reject(TEXT("快照不能把墙移到空闲槽"), INDEX_NONE,30,{Member,Relocated,Group,Base,Removed,Cleared});
+    TestTrue(TEXT("拒绝后仍可整批恢复，允许先收到成员再收到组首"),
+        ApplyRecords(Current,Revision,INDEX_NONE,30,{Member,Panel,Group,Base,Removed,Cleared}) == EApply::Applied &&
+        Revision == 30 && Current.Num() == 6 && Current[0].bRemoved && Current[1].bRemoved &&
+        Current[2].GroupId == 30 && Current[3].bRemoved && Current[4].GroupId == 30 && Current[5].GroupId == 30);
+    Reject(TEXT("旧快照不能覆盖新状态"), INDEX_NONE,7,{Floor}, EApply::Ignored);
+    TArray<FGHPlacedPart> Fresh;
+    int32 NewRevision = INDEX_NONE;
+    TestTrue(TEXT("新场景使用独立记录和游标，可再次从原编号开始"),
+        ApplyRecords(Fresh,NewRevision,INDEX_NONE,4,{Floor,Roof}) == EApply::Applied &&
+        NewRevision == 4 && Fresh.Num() == 2 && !Fresh[1].bRemoved);
+    return true;
+}
+#endif

@@ -1,0 +1,32 @@
+#pragma once
+
+#include "Building/GHHomeBuilding.h"
+#include "Containers/Queue.h"
+
+namespace GH::Building
+{
+    // 碰撞盒下标可能被场景重建复用。记录命中时的构件编号和主盒，提交前再核对。
+    struct FImpact
+    {
+        int32 Index = INDEX_NONE;
+        int32 Id = 0;
+        TWeakObjectPtr<UGHBuildingBox> Body;
+        FVector Impulse = FVector::ZeroVector;
+    };
+
+    // 只在游戏线程访问。每个构件排一次，重复接触只保留最大的单次冲量。
+    class FImpactQueue
+    {
+    public:
+        bool Enqueue(const FPiece& Part, int32 Index, FVector Impulse, double SpeedLimit);
+        void Take(int32 Budget, TArray<FImpact>& Out);
+        int32 Num() const { return Targets.Num(); }
+
+    private:
+        TQueue<int32> Order;
+        TMap<int32, FImpact> Targets;
+    };
+
+    // 在副本上批量断开受击件的支撑。旧碰撞、已移交和失效记录不能伤及新件。
+    bool PlanImpacts(const TArray<FPiece>& Parts, TConstArrayView<FImpact> Hits, FWallEdit& Edit);
+}

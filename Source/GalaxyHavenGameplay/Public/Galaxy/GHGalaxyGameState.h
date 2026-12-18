@@ -3,11 +3,84 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameStateBase.h"
 #include "Building/GHHomeBuilding.h"
+#include "Building/GHBuildingImpact.h"
 #include "GHGalaxyGameState.generated.h"
 
+class AGHHomeScene;
 namespace GH::Planet { class FHomeTerrain; }
+namespace GH::Building { enum class EApply : uint8; }
 
-// 仅发布公共导航数据。上游索引指向本次快照中的上一站，主星没有上一站。
+// 每块 8×8，按行从低位开始。1 表示该格归本记录的片段，0 表示该片不再占用它。
+USTRUCT()
+struct FGHWallBlock
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    uint8 Index = 0;
+
+    UPROPERTY()
+    uint64 Solid = 0;
+};
+
+// 只复制建造规则数据。碰撞体和客户端模型由各端在自己的家园场景生成。
+USTRUCT()
+struct FGHPlacedPart
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    int32 Id = 0;
+
+    UPROPERTY()
+    int32 FloorId = 0;
+
+    UPROPERTY()
+    int32 Revision = 0;
+
+    UPROPERTY()
+    uint8 Kind = 0;
+
+    UPROPERTY()
+    uint8 Slot = 0;
+
+    UPROPERTY()
+    FTransform Floor;
+
+    UPROPERTY()
+    double FoundationDepth = 0;
+
+    UPROPERTY()
+    uint16 Contacts = 0;
+
+    UPROPERTY()
+    bool bRemoved = false;
+
+    UPROPERTY()
+    int32 GroupId = 0;
+
+    UPROPERTY()
+    int32 WallId = 0;
+
+    // 完整格表只留在本地。网络传输最终块值，归属由本条 Id、WallId 和 GroupId 指定。
+    UPROPERTY(NotReplicated)
+    TArray<uint8> Cells;
+
+    UPROPERTY()
+    TArray<FGHWallBlock> Blocks;
+
+    UPROPERTY()
+    uint32 ShapeCRC = 0;
+
+    // 三维积木的最终材料字。旧墙继续使用 Blocks 位图。
+    UPROPERTY()
+    TArray<uint32> BlockWords;
+
+    UPROPERTY()
+    TArray<int32> BrokenSupports;
+};
+
+// 星图上的导航数据。上游索引指向本次快照中的上一站，主星没有上一站。
 USTRUCT()
 struct FGHChartPlanet
 {
@@ -37,7 +110,7 @@ struct FGHChartPlanet
     UPROPERTY()
     bool bFree = false;
 
-    // 以下字段只用于单机家园，公共星图不传输地表种子。
+    // 仅在本地补入星图，表面生成参数随共享星球单独下发。
     TOptional<uint32> HomeSeed;
 };
 
@@ -52,11 +125,25 @@ struct FGHGalaxyChart
     UPROPERTY()
     TArray<FGHChartPlanet> Planets;
 
+    // H1 是本次联调的共享星球，独立于 25 颗公共导航节点。
+    UPROPERTY()
+    FGHChartPlanet Home;
+
+    UPROPERTY()
+    uint32 TerrainSeed = 0;
+
+    UPROPERTY()
+    int32 GeneratorVersion = 0;
+
+    // 随星图下发，预览和权威结算始终使用同一半径。
+    UPROPERTY()
+    double BlastRadius = 110.;
+
     UPROPERTY()
     bool bFailed = false;
 };
 
-UCLASS()
+UCLASS(Config=Game)
 class GALAXYHAVENGAMEPLAY_API AGHGalaxyGameState : public AGameStateBase
 {
     GENERATED_BODY()
@@ -67,20 +154,95 @@ public:
     const TOptional<FGHChartPlanet>& GetLocalHome() const { return LocalHome; }
     TSharedPtr<const GH::Planet::FHomeTerrain> GetHomeTerrain() const { return HomeTerrain; }
     const TArray<GH::Building::FPiece>& GetHomePieces() const { return HomePieces; }
-    void PublishChart();
-    void RefreshFootings(FVector Center, const TArray<FIntVector>& Dirty);
+    int32 GetBuildRevision() const { return BuildRevision; }
+    double GetBlastRadius() const { return Chart.BlastRadius; }
+    bool IsBuildingReady() const { return BuildRevision >= 0 && !bWaitingForBuildings; }
+#if WITH_DEV_AUTOMATION_TESTS
+    void SkipNextBuildDeltaForTest(bool bAfterAck = false)
+    {
+        bSkipNextDelta = true;
+        bDiscardAfterAck = bAfterAck;
+    }
+    bool ReplaySkippedBuildDeltaForTest();
+    int32 GetBuildRecoveryCount() const { return RecoveryCount; }
+#endif
+    int32 GetTerrainRevision() const { return TerrainRevision; }
+    FSimpleMulticastDelegate OnHomeGenerationFinished;
+    const FText& GetHomeError() const { return HomeError; }
+    AGHHomeScene* OpenHome();
+    AGHHomeScene* GetHomeScene() const;
+    void CloseHome();
+    bool BreakJoint(int32 UpperId, int32 LowerId);
 
 private:
+    friend class UGHGalaxySubsystem;
+    void PublishChart();
+    TOptional<uint32> InitialSurfaceCRC;
+    friend class AGHHomeScene;
     friend class AGHPlanetCharacter;
+    friend class FGHBuildAuthority;
+    void PublishPieces(TConstArrayView<int32> Indices);
+    int32 BuildRevision = 0;
+    // 只存静态受损格。外层键为地基 ID，片段拆分、合并不改变格号。
+    TMap<int32, TMap<int32, int32>> BlockDamage;
+    int32 TerrainRevision = 0;
+
+    // 服务端和客户端分别维护已提交的记录。网络只通过所属控制器发送快照或连续增量。
+    TArray<FGHPlacedPart> Buildings;
+    friend class UGHBuildingSync;
+    static constexpr int32 HistorySize = 32;
+    TArray<FGHPlacedPart> BuildHistory[HistorySize];
+    FSimpleMulticastDelegate OnBuildingsChanged;
+    GH::Building::EApply ReceiveBuildings(int32 Base, int32 Revision, TConstArrayView<FGHPlacedPart> Records);
+    bool bWaitingForBuildings = false;
+#if WITH_DEV_AUTOMATION_TESTS
+    bool bSkipNextDelta = false;
+    bool bDiscardAfterAck = false;
+    int32 RecoveryCount = 0;
+    TArray<FGHPlacedPart> SkippedRecords;
+#endif
+
+    TWeakObjectPtr<AGHHomeScene> HomeScene;
+    void RefreshFootings(FVector Center, const TArray<FIntVector>& Dirty);
     friend class UGHBuildingBox;
-    void ReleasePiece(int32 Index);
-    void ResolveSupports(const FTransform& Floor);
+    // 半径用厘米，速度用厘米/秒，冲量阈值和上限由速度乘以质量得到。
+    UPROPERTY(Config)
+    double BlastRadiusCm = 110.;
+    UPROPERTY(Config)
+    double BlastSpeed = 40.;
+    UPROPERTY(Config)
+    double ImpactSpeed = 900.;
+    UPROPERTY(Config)
+    double WinchSpeed = 220.;
+    UPROPERTY(Config)
+    double WinchMaxForce = 1600000.;
+    UPROPERTY(Config)
+    double RockImpactSpeed = 350.;
+    UPROPERTY(Config)
+    double FoundationImpactSpeed = 650.;
+    UPROPERTY(Config)
+    double MaxImpulseSpeed = 900.;
+    UPROPERTY(Config)
+    int32 ImpactTargetsPerStep = 8;
+
+    bool Dismantle(const GH::Building::FPiece& Target);
+    bool ResolveSupports(TArray<GH::Building::FPiece>& Pending, TArray<int32> Changed,
+        TConstArrayView<GH::Building::FImpact> Impacts = {}, const FVector* BlastCenter = nullptr,
+        TFunctionRef<bool()> CommitCost = [] { return true; }, TConstArrayView<int32> LocalToWorld = {});
     friend class FGHHomeTest;
+    friend class FGHHomeSceneTest;
     friend class FGHBuildTest;
     TSharedPtr<GH::Planet::FHomeTerrain> HomeTerrain;
     TArray<GH::Building::FPiece> HomePieces;
     TOptional<FGHChartPlanet> LocalHome;
 
-    UPROPERTY(Replicated)
+    friend class AGHInventoryPlayerController;
+    friend class UGHTerrainSync;
+    FText HomeError;
+
+    UFUNCTION()
+    void OnRep_Chart();
+
+    UPROPERTY(ReplicatedUsing=OnRep_Chart)
     FGHGalaxyChart Chart;
 };

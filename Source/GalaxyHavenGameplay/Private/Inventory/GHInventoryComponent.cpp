@@ -2,6 +2,9 @@
 #include "Inventory/WoodTransfer.h"
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
+#include <gametools/inventory/batch.hpp>
+
+using namespace GH::Inventory;
 
 UGHInventoryComponent::UGHInventoryComponent()
 {
@@ -13,8 +16,13 @@ void UGHInventoryComponent::BeginPlay()
     Super::BeginPlay();
     if (GetOwner()->HasAuthority() && Snapshot.Revision == 0)
     {
-        Snapshot.Bag = GH::Inventory::InitialBag;
-        Snapshot.Chest = GH::Inventory::InitialChest;
+        Snapshot.Bag.Init(0, ResourceCount);
+        Snapshot.Chest.Init(0, ResourceCount);
+        Snapshot.Bag[Wood] = InitialBag;
+#if WITH_DEV_AUTOMATION_TESTS
+        if (FParse::Param(FCommandLine::Get(),TEXT("GHBlockTestStone"))) Snapshot.Bag[Stone] = 2;
+#endif
+        Snapshot.Chest[Wood] = InitialChest;
         Snapshot.Revision = 1;
     }
 }
@@ -25,51 +33,66 @@ void UGHInventoryComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
     DOREPLIFETIME_CONDITION(UGHInventoryComponent, Snapshot, COND_OwnerOnly);
 }
 
-int32 UGHInventoryComponent::GetCapacity() const
+int32 UGHInventoryComponent::PreviewTransfer(uint8 Item, bool bToChest) const
 {
-    return GH::Inventory::Capacity;
+    if (Item >= ResourceCount || !Snapshot.Revision) return 0;
+    const auto& Def = Resources[Item];
+    return Preview(Snapshot.Quantity(Item, bToChest), Snapshot.Quantity(Item, !bToChest),
+        Def.TransferLimit, Def.Capacity, Def.TransferLimit);
 }
 
-int32 UGHInventoryComponent::GetBatchSize() const
+void UGHInventoryComponent::RequestTransfer(uint8 Item, bool bToChest)
 {
-    return GH::Inventory::BatchSize;
-}
-
-int32 UGHInventoryComponent::PreviewTransfer(bool bToChest) const
-{
-    const int32 Source = bToChest ? Snapshot.Bag : Snapshot.Chest;
-    const int32 Target = bToChest ? Snapshot.Chest : Snapshot.Bag;
-    return GH::Inventory::Preview(Source, Target, GetBatchSize());
-}
-
-void UGHInventoryComponent::RequestTransfer(bool bToChest)
-{
-    const APlayerController* Player = Cast<APlayerController>(GetOwner());
-    if (!Player || !Player->IsLocalController() || IsPending() || PreviewTransfer(bToChest) == 0)
-    {
-        return;
-    }
+    const auto* Player = Cast<APlayerController>(GetOwner());
+    if (!Player || !Player->IsLocalController() || IsPending() || !PreviewTransfer(Item, bToChest)) return;
     bPending = true;
-    ServerTransfer(bToChest, GetBatchSize(), Snapshot.Revision);
+    ServerTransfer(Item, bToChest, Snapshot.Revision);
 }
 
-void UGHInventoryComponent::ServerTransfer_Implementation(bool bToChest, int32 Requested, int32 ExpectedRevision)
+void UGHInventoryComponent::ServerTransfer_Implementation(uint8 Item, bool bToChest, int32 ExpectedRevision)
 {
-    // RPC 只能由该控制器的所属连接发起。数量和版本仍需按服务端库存复核。
-    int32& Source = bToChest ? Snapshot.Bag : Snapshot.Chest;
-    int32& Target = bToChest ? Snapshot.Chest : Snapshot.Bag;
-    const int32 Moved = GH::Inventory::TryMove(Source, Target, Snapshot.Revision, ExpectedRevision, Requested);
-    if (Moved > 0)
+    int32 Moved = 0;
+    if (Item < ResourceCount && Snapshot.Revision > 0)
     {
-        GetOwner()->ForceNetUpdate();
+        auto& Source = bToChest ? Snapshot.Bag : Snapshot.Chest;
+        auto& Target = bToChest ? Snapshot.Chest : Snapshot.Bag;
+        const auto& Def = Resources[Item];
+        Moved = TryMove(Source[Item], Target[Item], Snapshot.Revision, ExpectedRevision,
+            Def.TransferLimit, Def.Capacity, Def.TransferLimit);
+        if (Moved) GetOwner()->ForceNetUpdate();
     }
-    ClientTransferResult(Moved, Snapshot.Revision);
+    ClientTransferResult(Item, Moved, Snapshot.Revision);
 }
 
-void UGHInventoryComponent::ClientTransferResult_Implementation(int32 Moved, int32 ServerRevision)
+void UGHInventoryComponent::ClientTransferResult_Implementation(uint8 Item, int32 Moved, int32 ServerRevision)
 {
-    // 确认消息可能先于属性复制到达。等待对应快照后才允许下一次操作。
-    LastMoved = Moved;
+    TransferFeedback = Moved && Item < ResourceCount ?
+        FText::FromString(FString::Printf(TEXT("已转移 %d 份%s"), Moved, Resources[Item].Name)) :
+        NSLOCTEXT("GHInventory", "Stale", "库存已变化，请重试");
     ConfirmedRevision = ServerRevision;
     bPending = false;
+}
+
+bool UGHInventoryComponent::ApplyMaterials(const FAmounts& Amounts, int32 ExpectedRevision, FText& Error)
+{
+    if (!GetOwner()->HasAuthority() || ExpectedRevision <= 0 || Snapshot.Revision != ExpectedRevision ||
+        Snapshot.Revision == MAX_int32)
+    {
+        Error = NSLOCTEXT("GHInventory", "Changed", "库存已变化，请重新瞄准施工");
+        return false;
+    }
+    FAmounts Limits;
+    for (int32 I = 0; I < ResourceCount; ++I) Limits[I] = Resources[I].Capacity;
+    using namespace gametools::inventory;
+    const auto Result = apply_batch({Snapshot.Bag.GetData(), size_t(Snapshot.Bag.Num())}, Amounts, Limits);
+    if (Result != BatchStatus::Success)
+    {
+        Error = Result == BatchStatus::InsufficientSource ?
+            NSLOCTEXT("GHInventory", "Short", "泥土和石材不足，请先挖掘或从箱子取出") :
+            NSLOCTEXT("GHInventory", "Full", "背包容量不足，请按 I 存入私人箱子");
+        return false;
+    }
+    ++Snapshot.Revision;
+    GetOwner()->ForceNetUpdate();
+    return true;
 }

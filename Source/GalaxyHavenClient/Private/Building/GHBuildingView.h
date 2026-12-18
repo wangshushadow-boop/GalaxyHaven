@@ -4,21 +4,35 @@
 
 class UDynamicMeshComponent;
 class UMaterialInterface;
+class AGHBuildingDebris;
 
 namespace GH::Building
 {
-    // 与家园相机同生命周期。只为已确认的构件创建碰撞。
+    enum class EOutline { Ready, Cut, Blocked, Blast, Anchor, Rope, Candidate, Guide };
+
+    // 正式外观跟随已确认的碰撞盒，预览跟随家园视图。
     class FBuildingView
     {
     public:
-        void Sync(AActor& Scene, UMaterialInterface* Material, FVector Center);
-        void ShowPreview(AActor& Scene, UMaterialInterface* Material, const FPiece& Piece, bool bReady);
+        void AddVisual(UGHBuildingBox& Box, const FPiece& Piece, UMaterialInterface* Material);
+        void AddDebris(AGHBuildingDebris& Group, UMaterialInterface* Material);
+        void ShowPreview(AActor& Scene, UMaterialInterface* Material, const FPiece& Piece, EOutline Style,
+            const AGHBuildingDebris* Group = nullptr);
+        void ShowBlast(AActor& Scene, UMaterialInterface* Material, const FTransform& Sphere);
+        void ShowWinchPoint(AActor& Scene, UMaterialInterface* Material, FVector Hit, const FVector* First);
+        void UpdateWinches(AActor& Scene, UMaterialInterface* Material);
         void HidePreview();
 
     private:
+        void EnsurePreview(AActor& Scene, UMaterialInterface* Material);
         FVector PreviewExtent = FVector::ZeroVector;
         TWeakObjectPtr<UDynamicMeshComponent> Preview;
+        TWeakObjectPtr<UDynamicMeshComponent> Guide;
+        TArray<TWeakObjectPtr<UDynamicMeshComponent>> Anchors;
+        TArray<TWeakObjectPtr<UDynamicMeshComponent>> Ropes;
+        int32 PreviewGroupId = 0;
         EPart PreviewKind = EPart::Foundation;
-        bool bValid = false;
+        TArray<uint8> PreviewCells;
+        EOutline PreviewStyle = EOutline::Blocked;
     };
 }

@@ -1,0 +1,301 @@
+#include "Planet/GHPlanetCharacter.h"
+#include "Building/GHBlockGrid.h"
+#include "Building/GHBlockMaterial.h"
+#include "Engine/World.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "GameFramework/Controller.h"
+#include "Inventory/GHInventoryComponent.h"
+
+namespace GH::Building
+{
+    struct FBlockPlan
+    {
+        FWallEdit Edit;
+        TArray<int32> LocalToWorld;
+        Inventory::FAmounts Cost{};
+        TArray<Block::FChange> Changes;
+        int32 FloorId = 0;
+        uint8 HitMaterial = 0;
+    };
+
+    namespace Block
+    {
+        // 复用发生重叠的旧片编号。删除后的编号留作历史记录，不交给后来的新片。
+        static bool Partition(const TArray<FPiece>& Parts, const FPiece& Preview,
+            const FStroke& Stroke, FBlockPlan& Plan)
+        {
+            auto& Edit = Plan.Edit;
+            TArray<int32> Owner;
+            Owner.Init(INDEX_NONE,Count);
+            TArray<int32> Sources;
+            TArray<uint8> Materials;
+            Materials.AddZeroed(Count);
+            for (int32 I = 0; I < Parts.Num(); ++I)
+            {
+                const auto& P = Parts[I];
+                if (!P.Fixed() || P.FloorId != Preview.FloorId) continue;
+                const int32 Source = Edit.Pending.Add(P);
+                Plan.LocalToWorld.Add(I);
+                if (P.Kind != EPart::Block) continue;
+                Sources.Add(Source);
+                for (int32 J = 0; J < P.Cells.Num(); J += 2)
+                {
+                    auto& M = Materials[KeyAt(P.Cells,J)];
+                    if (M) return false;
+                    M = MatAt(P.Cells,J);
+                    Owner[KeyAt(P.Cells,J)] = Source;
+                }
+            }
+            TArray<uint8> Before;
+            for (int32 I = 0; I < Count; ++I)
+                if (Materials[I]) Append(Before,I,Materials[I]);
+
+            TArray<TArray<uint8>> Components;
+            if (!PlanEdit(Before,Stroke,Plan.Changes,Components)) return false;
+            int32 NextId = Parts.Last().Id;
+            int32 NextIndex = Parts.Num();
+            TBitArray<> Reused(false, Edit.Pending.Num());
+            for (auto& Cells : Components)
+            {
+                int32 Best = INDEX_NONE, Most = 0;
+                TMap<int32,int32,TInlineSetAllocator<4>> Overlaps;
+                for (int32 J = 0; J < Cells.Num(); J += 2)
+                {
+                    const int32 S = Owner[KeyAt(Cells,J)];
+                    if (S == INDEX_NONE || Reused[S]) continue;
+                    const int32 N = ++Overlaps.FindOrAdd(S);
+                    if (N > Most || (N == Most && S < Best)) { Most = N; Best = S; }
+                }
+                if (Best == INDEX_NONE)
+                {
+                    // 构件始终按递增 ID 追加。
+                    if (NextId == MAX_int32) return false;
+                    const int32 Id = ++NextId;
+                    Plan.LocalToWorld.Add(NextIndex++);
+                    Best = Edit.Pending.AddDefaulted();
+                    auto& New = Edit.Pending[Best];
+                    New.Id = Id;
+                    New.FloorId = Preview.FloorId;
+                    New.Floor = Preview.Floor;
+                    New.Kind = EPart::Block;
+                }
+                else Reused[Best] = true;
+                auto& Part = Edit.Pending[Best];
+                if (Part.Cells == Cells) continue;
+                Part.Cells = MoveTemp(Cells);
+                Edit.Changed.Add(Best);
+            }
+            for (int32 I : Sources)
+            {
+                if (Reused[I]) continue;
+                Edit.Pending[I].bRemoved = true;
+                Edit.Pending[I].Cells.Empty();
+                Edit.Changed.Add(I);
+            }
+            return !Edit.Changed.IsEmpty();
+        }
+    }
+}
+
+GH::Building::EPlacement AGHPlanetCharacter::PreviewBlock(FVector Eye, FVector Aim, FVector EndAim,
+    GH::Building::Block::ETool Tool, uint8 Material, GH::Building::FPiece& Preview, FGHBuildRequest& Request) const
+{
+    GH::Building::FBlockPlan Plan;
+    return PlanBlocks(Eye,Aim,EndAim,Tool,Material,Preview,Request,Plan);
+}
+
+GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim, FVector EndAim,
+    GH::Building::Block::ETool Tool, uint8 Material, GH::Building::FPiece& Preview,
+    FGHBuildRequest& Request, GH::Building::FBlockPlan& Out) const
+{
+    using namespace GH::Building;
+    using namespace GH::Building::Block;
+    using GH::Planet::EBrushResult;
+    Preview = {};
+    Request = {};
+    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (!State || !State->IsBuildingReady() || !GetController()) return EPlacement::Stale;
+    if (Tool > ETool::Shoot || (Material != Wood && Material != Stone) ||
+        Aim.ContainsNaN() || EndAim.ContainsNaN() || !Aim.IsNormalized() || !EndAim.IsNormalized())
+        return EPlacement::Invalid;
+    const bool bAdd = Tool == ETool::Place || Tool == ETool::Line || Tool == ETool::Fill;
+    const auto Resolve = [&](FVector Direction, FIntVector& Cell, bool bFirst)
+    {
+        FHitResult Hit;
+        const auto Ray = TraceSite(Eye, Direction, Hit);
+        if (Ray == EBrushResult::Blocked) return EPlacement::Blocked;
+        if (Ray == EBrushResult::TooFar) return EPlacement::TooFar;
+        const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
+        if (Ray != EBrushResult::Ready || Hit.bStartPenetrating || !Box ||
+            !State->HomePieces.IsValidIndex(Box->PieceIndex)) return EPlacement::Miss;
+        const auto& P = State->HomePieces[Box->PieceIndex];
+        if (!P.Fixed() || !P.Owns(Box) || (!bFirst && P.FloorId != Out.FloorId)) return EPlacement::Stale;
+        const FVector Point = P.Floor.InverseTransformPosition(Hit.ImpactPoint);
+        const FVector Normal = P.Floor.InverseTransformVectorNoScale(Hit.ImpactNormal);
+        if (P.Kind == EPart::Foundation && bAdd && Normal.Z > .99)
+            Cell = FIntVector(FMath::FloorToInt(Point.Y / Size),0,FMath::FloorToInt(-Point.X / Size));
+        else if (P.Kind == EPart::Block)
+        {
+            if (!PickCell(P.Cells, Point, Normal, P.Floor.InverseTransformPosition(Box->GetComponentLocation()),
+                Box->GetUnscaledBoxExtent(),Cell)) return EPlacement::Miss;
+            if (bAdd)
+                Cell += FIntVector(FMath::RoundToInt(Normal.Y), FMath::RoundToInt(Normal.Z), FMath::RoundToInt(-Normal.X));
+            else if (bFirst) Out.HitMaterial = Find(P.Cells,Index(Cell));
+        }
+        else return bAdd ? EPlacement::NeedFloor : EPlacement::Miss;
+        if (!Contains(Cell)) return EPlacement::TooFar;
+        if (bFirst)
+        {
+            Out.FloorId = P.FloorId;
+            Preview.FloorId = P.FloorId;
+            Preview.Kind = EPart::Block;
+            Preview.Floor = P.Floor;
+            Request.Hit = Hit.ImpactPoint;
+            Request.TargetId = P.Id;
+        }
+        return EPlacement::Ready;
+    };
+
+    FStroke Stroke{Tool,Material};
+    const auto First = Resolve(Aim,Stroke.From,true);
+    if (First != EPlacement::Ready) return First;
+    Stroke.To = Stroke.From;
+    if (Tool == ETool::Line || Tool == ETool::Fill || Tool == ETool::Erase)
+    {
+        if (Aim != EndAim)
+        {
+            const auto End = Resolve(EndAim,Stroke.To,false);
+            if (End != EPlacement::Ready) return End;
+        }
+    }
+    else if (Aim != EndAim) return EPlacement::Invalid;
+
+    Request.Action = EGHBuildAction::Block;
+    Request.Kind = uint8(EPart::Block);
+    Request.BlockTool = uint8(Tool);
+    Request.BlockMaterial = Material;
+    Request.StartCell = Index(Stroke.From);
+    Request.EndCell = Index(Stroke.To);
+    Request.Eye = Eye;
+    Request.Aim = Aim;
+    Request.EndAim = EndAim;
+    Request.Revision = State->BuildRevision;
+    Request.TerrainRevision = State->TerrainRevision;
+    const auto* Bag = Tool == ETool::Shoot || Tool == ETool::Erase ? nullptr :
+        GetController()->FindComponentByClass<UGHInventoryComponent>();
+    if (Tool != ETool::Shoot && Tool != ETool::Erase)
+    {
+        if (!Bag) return EPlacement::Stale;
+        Request.InventoryRevision = Bag->GetSnapshot().Revision;
+    }
+    if (Tool == ETool::Shoot || Tool == ETool::Repair)
+    {
+        Append(Preview.Cells,Request.StartCell,Out.HitMaterial);
+        if (Tool == ETool::Shoot) return EPlacement::Ready;
+        Out.Changes.Add({Request.StartCell,Out.HitMaterial,Out.HitMaterial});
+    }
+    else
+    {
+        if (!Partition(State->HomePieces, Preview, Stroke, Out)) return EPlacement::Invalid;
+        FCollisionObjectQueryParams Objects(ECC_Pawn);
+        Objects.AddObjectTypesToQuery(ECC_PhysicsBody);
+        Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
+        Objects.AddObjectTypesToQuery(ECC_WorldStatic);
+        FCollisionQueryParams Sight(SCENE_QUERY_STAT(BlockEdit), true, this);
+        for (const auto& Change : Out.Changes)
+            Append(Preview.Cells,Change.Index,Change.After ? Change.After : Change.Before);
+        for (const auto& Change : Out.Changes)
+        {
+            const FVector Point = Preview.Floor.TransformPosition(Center(Coord(Change.Index)));
+            if (FVector::DistSquared(GetActorLocation(),Point) > FMath::Square(1200.)) return EPlacement::TooFar;
+            if (!Change.Before && GetWorld()->OverlapAnyTestByObjectType(Point,Preview.Floor.GetRotation(),
+                Objects,FCollisionShape::MakeBox(FVector(Size*.5-.5)))) return EPlacement::Occupied;
+            for (FVector Origin : {Eye, GetActorLocation() + GetActorUpVector()*50})
+            {
+                FHitResult Hit;
+                if (!GetWorld()->LineTraceSingleByChannel(Hit,Origin,Point,ECC_Visibility,Sight)) continue;
+                const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
+                if (!Box || !State->HomePieces.IsValidIndex(Box->PieceIndex)) return EPlacement::Blocked;
+                const auto& Obstacle = State->HomePieces[Box->PieceIndex];
+                if (Obstacle.Kind != EPart::Block || Obstacle.FloorId != Out.FloorId ||
+                    !Change.Before || !Obstacle.Owns(Box)) return EPlacement::Blocked;
+            }
+        }
+        if (Tool != ETool::Erase && !Failures(Out.Edit.Pending,Preview.Floor).IsEmpty())
+            return EPlacement::Overload;
+    }
+    if (!PlanCost(Tool,Out.Changes,Out.Cost)) return EPlacement::Invalid;
+    if (Bag)
+    {
+        const auto& Snapshot = Bag->GetSnapshot();
+        for (int32 I = 0; I < GH::Inventory::ResourceCount; ++I)
+            if (Snapshot.Quantity(I) < -Out.Cost[I]) return EPlacement::Shortage;
+    }
+    return EPlacement::Ready;
+}
+
+GH::Building::EPlacement AGHPlanetCharacter::DecideBlock(const FGHBuildRequest& Request, int32& PieceId)
+{
+    using namespace GH::Building;
+    using namespace GH::Building::Block;
+    const auto Tool = ETool(Request.BlockTool);
+    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    const double Now = GetWorld()->GetTimeSeconds();
+    if (!HasAuthority() || !State || Request.GroupId || Request.Slot || Request.Turns ||
+        Request.Kind != uint8(EPart::Block)) return EPlacement::Invalid;
+    if (Tool == ETool::Shoot && Now < NextBlockShot) return EPlacement::Cooldown;
+
+    FPiece Preview;
+    FGHBuildRequest Actual;
+    FBlockPlan Plan;
+    const auto Result = PlanBlocks(Request.Eye,Request.Aim,Request.EndAim,Tool,Request.BlockMaterial,Preview,Actual,Plan);
+    if (Result != EPlacement::Ready) return Result;
+    if (Actual.TargetId != Request.TargetId || !Actual.Hit.Equals(Request.Hit,1.) ||
+        Actual.StartCell != Request.StartCell || Actual.EndCell != Request.EndCell ||
+        Actual.InventoryRevision != Request.InventoryRevision) return EPlacement::Stale;
+
+    const int32 Cell = Actual.StartCell;
+    const int32 FloorId = Plan.FloorId;
+    const auto Charge = [&]()
+    {
+        if (Tool == ETool::Shoot || Tool == ETool::Erase) return true;
+        auto* Bag = GetController()->FindComponentByClass<UGHInventoryComponent>();
+        FText Error;
+        return Bag && Bag->ApplyMaterials(Plan.Cost,Actual.InventoryRevision,Error);
+    };
+    if (Tool == ETool::Shoot || Tool == ETool::Repair)
+    {
+        auto* Entries = State->BlockDamage.Find(FloorId);
+        const int32* Stored = Entries ? Entries->Find(Cell) : nullptr;
+        if (Tool == ETool::Repair)
+        {
+            if (!Stored) return EPlacement::Undamaged;
+            if (!Charge()) return EPlacement::Stale;
+            Entries->Remove(Cell);
+            if (Entries->IsEmpty()) State->BlockDamage.Remove(FloorId);
+            PieceId = Actual.TargetId;
+            return EPlacement::Ready;
+        }
+        const int32 HP = RemainingHP(Plan.HitMaterial, Stored ? *Stored : MaxHP(Plan.HitMaterial),12);
+        if (HP < 0) return EPlacement::Invalid;
+        if (HP)
+        {
+            State->BlockDamage.FindOrAdd(FloorId).Add(Cell,HP);
+            NextBlockShot = Now + .2;
+            PieceId = Actual.TargetId;
+            return EPlacement::Ready;
+        }
+        const auto P = Coord(Cell);
+        if (!Partition(State->HomePieces,Preview,{ETool::Erase,0,P,P},Plan)) return EPlacement::Stale;
+    }
+    if (!State->ResolveSupports(Plan.Edit.Pending, MoveTemp(Plan.Edit.Changed), {}, nullptr, Charge, Plan.LocalToWorld))
+        return EPlacement::Stale;
+    if (Tool == ETool::Shoot) NextBlockShot = Now + .2;
+    if (auto* Entries = State->BlockDamage.Find(FloorId))
+    {
+        for (const auto& Change : Plan.Changes) Entries->Remove(Change.Index);
+        if (Entries->IsEmpty()) State->BlockDamage.Remove(FloorId);
+    }
+    PieceId = Actual.TargetId;
+    return EPlacement::Ready;
+}

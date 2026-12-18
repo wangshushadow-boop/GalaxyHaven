@@ -1,4 +1,6 @@
 #include "Building/GHHomeBuilding.h"
+#include "Building/GHBlockMaterial.h"
+#include <gametools/destruction/support.hpp>
 
 namespace GH::Building
 {
@@ -7,10 +9,16 @@ namespace GH::Building
     {
         switch (Kind)
         {
+        case EPart::Block:
+        {
+            double Total = 0;
+            for (int32 I = 0; I < Cells.Num(); I += 2) Total += Block::MassKg(Block::MatAt(Cells,I));
+            return Total;
+        }
         case EPart::Roof: return 1200;
         case EPart::Beam: return 240;
         case EPart::Post: return 220;
-        case EPart::Wall: return 560;
+        case EPart::Wall: return 560 * Wall::Fraction(Cells);
         case EPart::Foundation: return 1600 + FoundationDepth * 8;
         }
         return 0;
@@ -19,16 +27,25 @@ namespace GH::Building
     // 调用方已筛选同一地基上的固定构件。试放与坍塌计算使用相同的接头位置。
     bool FPiece::Supports(const FPiece& Upper) const
     {
+        if (FloorId != Upper.FloorId || Upper.BrokenSupports.Contains(Id)) return false;
         switch (Upper.Kind)
         {
         case EPart::Roof:
             return Kind == EPart::Beam || Kind == EPart::Post;
         case EPart::Beam:
-            return (Kind == EPart::Wall && Slot == Upper.Slot) ||
+            return (Kind == EPart::Wall && Slot == Upper.Slot && Wall::Top(Cells)) ||
                 (Kind == EPart::Post && (Slot == Upper.Slot || (Slot+1)%4 == Upper.Slot));
+        case EPart::Block:
+        {
+            if (Kind != EPart::Foundation) return false;
+            for (int32 I = 0; I < Upper.Cells.Num(); I += 2)
+                if (Block::Coord(Block::KeyAt(Upper.Cells,I)).Y == 0) return true;
+            return false;
+        }
         case EPart::Post:
-        case EPart::Wall:
             return Kind == EPart::Foundation;
+        case EPart::Wall:
+            return Kind == EPart::Foundation && Wall::Base(Upper.Cells);
         default:
             return false;
         }
@@ -44,7 +61,17 @@ namespace GH::Building
             double Weight = 0;
             FVector2D FirstMoment = FVector2D::ZeroVector;
             bool bFailed = false;
+            double Capacity = 0;
         };
+
+        // 整墙按原有 14 件预留，切出多个独立片段时允许扩容。
+        using FNodes = TArray<FNode, TInlineAllocator<14>>;
+        using FCuts = TArray<uint64, TInlineAllocator<28>>;
+
+        bool Connected(const FNode& Upper, const FNode& Lower, const FCuts& Cuts)
+        {
+            return Lower.Part->Supports(*Upper.Part) && !Cuts.Contains(JointId(*Upper.Part, *Lower.Part));
+        }
 
         // 接触点围成的区域必须覆盖合力作用点。保留 10 cm 误差，避免边界浮点抖动。
         bool BearsLoad(const FNode& Base)
@@ -72,41 +99,49 @@ namespace GH::Building
             }
             return bHasArea;
         }
-    }
 
-    TArray<int32> Failures(const TArray<FPiece>& Pieces, const FTransform& Floor, const FPiece* Candidate)
-    {
-        // 一块地基最多 14 个构件。相邻地基仅拼接，不共享承重接头。
-        TArray<FNode,TInlineAllocator<14>> Nodes;
-        const auto Add = [&](const FPiece& P, int32 Index)
+        // 试放与拆件共用单轮静载计算。下层失效后，上层在下一轮重新分配载荷。
+        bool ApplyLoads(FNodes& Nodes, FCuts& Cuts, TArray<int32>* Failed = nullptr)
         {
-            const auto Local = Floor.InverseTransformPosition(P.Pose().GetLocation());
-            Nodes.Add(FNode{&P, Index, FVector2D(Local.X, Local.Y)});
-        };
-        for (int32 I = 0; I < Pieces.Num(); ++I)
-            if (Pieces[I].Fixed() && Pieces[I].Floor.Equals(Floor,.01)) Add(Pieces[I],I);
-        if (Candidate) Add(*Candidate, Pieces.Num());
-
-        // 先向下传力。任一接头失效后移除相应节点，重新分配剩余载荷，直到没有新的断裂。
-        TArray<int32> Failed;
-        bool bChanged;
-        do
-        {
-            bChanged = false;
+            bool bChanged = false;
             for (auto& Node : Nodes)
             {
                 Node.Weight = Node.Part->MassKg() * .0098;
-                Node.FirstMoment = Node.Center * Node.Weight;
+                // 梁的接头在墙顶中心，墙片自重作用在实际格心的平均位置。
+                FVector2D Center = Node.Center;
+                if (Node.Part->Kind == EPart::Block)
+                {
+                    const auto& Cells = Node.Part->Cells;
+                    Node.Capacity = 0;
+                    Node.FirstMoment = FVector2D::ZeroVector;
+                    for (int32 I = 0; I < Cells.Num(); I += 2)
+                    {
+                        const auto Cell = Block::Coord(Block::KeyAt(Cells,I));
+                        const auto Mat = Block::MatAt(Cells,I);
+                        const auto Point = Block::Center(Cell);
+                        Node.FirstMoment += FVector2D(Point.X,Point.Y) * (Block::MassKg(Mat) * .0098);
+                        if (Cell.Y == 0) Node.Capacity += Block::CapacityKN(Mat);
+                    }
+                    continue;
+                }
+                if (!Node.Part->Cells.IsEmpty())
+                {
+                    const FVector Offset = Node.Part->Floor.InverseTransformVector(
+                        Node.Part->Pose().TransformVector(Wall::Centroid(Node.Part->Cells)));
+                    Center += FVector2D(Offset.X, Offset.Y);
+                }
+                Node.FirstMoment = Center * Node.Weight;
             }
-            for (const auto Kind : {EPart::Roof, EPart::Beam, EPart::Post, EPart::Wall, EPart::Foundation})
+            for (const auto Kind : {EPart::Roof, EPart::Beam, EPart::Post, EPart::Wall, EPart::Block, EPart::Foundation})
             for (auto& Node : Nodes)
             {
                 if (Node.bFailed || Node.Part->Kind != Kind) continue;
                 TArray<FNode*,TInlineAllocator<8>> Below;
                 for (auto& Other : Nodes)
-                    if (!Other.bFailed && Other.Part->Supports(*Node.Part)) Below.Add(&Other);
+                    if (!Other.bFailed && Connected(Node, Other, Cuts)) Below.Add(&Other);
 
                 bool bStable = Kind == EPart::Foundation ? BearsLoad(Node) : !Below.IsEmpty();
+                if (Kind == EPart::Block) bStable &= Node.Weight <= Node.Capacity;
                 if (Kind == EPart::Post) bStable &= Node.Weight <= 16;
                 if (Kind == EPart::Wall) bStable &= Node.Weight <= 36;
                 if (Kind == EPart::Beam) bStable &= Node.Weight <= 20;
@@ -117,8 +152,10 @@ namespace GH::Building
                 }
                 if (!bStable)
                 {
+                    // 只切断本轮承受了过载的下接头。地基失稳只撤锚，不切断上面的柱墙。
+                    for (const FNode* Support : Below) Cuts.Add(JointId(*Node.Part, *Support->Part));
                     Node.bFailed = true;
-                    Failed.Add(Node.Index);
+                    if (Failed) Failed->Add(Node.Index);
                     bChanged = true;
                     continue;
                 }
@@ -128,7 +165,81 @@ namespace GH::Building
                     Support->FirstMoment += Node.FirstMoment / Below.Num();
                 }
             }
-        } while (bChanged);
+            return bChanged;
+        }
+    }
+
+    TArray<int32> Failures(const TArray<FPiece>& Pieces, const FTransform& Floor, const FPiece* Candidate)
+    {
+        FNodes Nodes;
+        const auto Add = [&](const FPiece& P, int32 Index)
+        {
+            const auto Local = Floor.InverseTransformPosition(P.Pose().GetLocation());
+            Nodes.Add(FNode{&P, Index, FVector2D(Local.X, Local.Y)});
+        };
+        for (int32 I = 0; I < Pieces.Num(); ++I)
+            if (Pieces[I].Fixed() && Pieces[I].Floor.Equals(Floor,.01)) Add(Pieces[I],I);
+        if (Candidate) Add(*Candidate, Pieces.Num());
+
+        FCuts Cuts;
+        TArray<int32> Failed;
+        while (ApplyLoads(Nodes, Cuts, &Failed)) {}
         return Failed;
+    }
+
+    TArray<TArray<int32>> DetachedGroups(const TArray<FPiece>& Pieces, int32 FloorId, TConstArrayView<uint64> Broken)
+    {
+        namespace D = gametools::destruction;
+        if (FloorId <= 0) return {};
+        FNodes Nodes;
+        for (const auto& P : Pieces)
+        {
+            if (!P.Fixed() || P.FloorId != FloorId) continue;
+            if (P.Id <= 0) return {};
+            const auto Local = P.Floor.InverseTransformPosition(P.Pose().GetLocation());
+            Nodes.Add(FNode{&P, INDEX_NONE, FVector2D(Local.X, Local.Y)});
+        }
+        if (Nodes.IsEmpty()) return {};
+        // 按稳定 ID 固定分力求和顺序。数组重排不会改变临界载荷或输出组序。
+        Nodes.Sort([](const FNode& A, const FNode& B) { return A.Part->Id < B.Part->Id; });
+        FCuts Cuts;
+        for (uint64 Id : Broken) Cuts.Add(Id);
+        std::vector<D::NodeId> Ids, Anchors;
+        std::vector<D::Connection> Links;
+        for (const FNode& Node : Nodes) Ids.push_back(Node.Part->Id);
+        for (;;)
+        {
+            Anchors.clear();
+            Links.clear();
+            for (const FNode& Upper : Nodes)
+            {
+                const auto& Part = *Upper.Part;
+                if (!Upper.bFailed && Part.Kind == EPart::Foundation && Part.Contacts)
+                    Anchors.push_back(Part.Id);
+                // 失稳构件不能通过上层反向悬挂。两端都脱落时，仍保留未断裂的内部接头。
+                for (const FNode& Lower : Nodes)
+                    if (Upper.bFailed == Lower.bFailed && Connected(Upper, Lower, Cuts))
+                        Links.push_back({JointId(Part, *Lower.Part), uint64(Part.Id), uint64(Lower.Part->Id)});
+            }
+            const auto Graph = D::analyze_support(Ids, Anchors, Links);
+            if (Graph.status != D::SupportStatus::Success) return {};
+            bool bChanged = false;
+            for (const auto& Group : Graph.detached_groups)
+            for (auto Id : Group)
+            {
+                auto* Node = Nodes.FindByPredicate([Id](const FNode& N) { return uint64(N.Part->Id) == Id; });
+                bChanged |= !Node->bFailed;
+                Node->bFailed = true;
+            }
+            // 先排除失去锚点的构件，再对仍连通部分传力。每次重算至少多一个失效构件。
+            if (ApplyLoads(Nodes, Cuts) || bChanged) continue;
+            TArray<TArray<int32>> Groups;
+            for (const auto& Group : Graph.detached_groups)
+            {
+                auto& Members = Groups.AddDefaulted_GetRef();
+                for (auto Id : Group) Members.Add(int32(Id));
+            }
+            return Groups;
+        }
     }
 }

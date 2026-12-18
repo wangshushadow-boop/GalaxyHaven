@@ -1,15 +1,17 @@
 #pragma once
 
 #include "Widgets/SCompoundWidget.h"
-#include "Async/Future.h"
-#include "Planet/GHPlanetMesh.h"
+#include "UObject/StrongObjectPtr.h"
+#include "Planet/GHHomeScene.h"
+#include "Planet/GHHomeTerrain.h"
+#include "Building/GHBuildRequest.h"
+#include "Building/GHBlockTypes.h"
 #include "Planet/GHExplorerSuit.h"
 #include "Building/GHBuildingView.h"
 
 class ACameraActor;
 class AGHPlanetCharacter;
-class AGHFallenRock;
-class APawn;
+class UMaterialInterface;
 class APlayerController;
 struct FGHChartPlanet;
 
@@ -40,13 +42,20 @@ public:
 
 private:
     friend class FGHHomeTest;
+    friend class FGHNetworkTerrainTest;
     friend class FGHBuildTest;
     friend class FGHArrivalTest;
     TSharedRef<SWidget> BuildHUD(const FGHChartPlanet& Home);
     void DrawInstruments(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     bool bAutoLand = false;
+    bool bNetworkPlayer = false;
+    FDelegateHandle SpawnHandle;
+    void DressExplorer(AActor* Actor);
     FSimpleDelegate ReturnToChart;
     FReply LeaveHome();
+    FReply ToggleBag();
+    bool bBagOpen = false;
+    bool bResumeLook = false;
     FReply MouseLook(bool bEnable);
     FVector2D AimPoint() const;
     void RotateView(FVector2D Delta);
@@ -54,13 +63,47 @@ private:
     FReply ToggleLanding();
     void FollowCharacter(double DeltaSeconds = 0);
     void ClearWalkInput();
-    void AimBrush(FVector2D Position, bool bApply);
+    void AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* Start = nullptr);
     FReply ToggleBuilding();
-    void AimBuilding(FVector Eye, FVector Aim, bool bApply);
+    FReply SelectPart(GH::Building::EPart Kind);
+    FReply SelectAction(EGHBuildAction Action);
+    FReply ControlWinch(EGHBuildAction Action);
+    FReply ToggleBlockMode();
+    FReply SelectBlockTool(GH::Building::Block::ETool Mode);
+    FReply SwitchBlockMaterial();
+    bool IsBlockDrag() const;
+    void AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBuildRequest* Start);
+    GH::Building::Block::ETool BlockTool = GH::Building::Block::ETool::Place;
+    uint8 BlockMaterial = GH::Building::Block::Wood;
+    int32 PendingShot = 0;
+    float HitFlash = 0;
+    bool IsGridTool() const
+    {
+        return ActionMode == EGHBuildAction::Line || ActionMode == EGHBuildAction::Fill || ActionMode == EGHBuildAction::Erase;
+    }
+    bool IsWallTool() const { return ActionMode == EGHBuildAction::Cut || ActionMode == EGHBuildAction::Patch || IsGridTool(); }
+    bool RemovesCells() const
+    {
+        using GH::Building::Block::ETool;
+        return ActionMode == EGHBuildAction::Cut || ActionMode == EGHBuildAction::Erase ||
+            (ActionMode == EGHBuildAction::Block && (BlockTool == ETool::Erase || BlockTool == ETool::Shoot));
+    }
+    bool CanRotate() const
+    {
+        return IsGridTool() || (ActionMode == EGHBuildAction::Place && Part != GH::Building::EPart::Roof);
+    }
+    FText GridModeName() const;
+    void AimWall(FVector Aim, FGHBuildRequest* Start);
+    FReply RotatePart();
+    void ClearBuildPreview();
+    void AimBuilding(FVector Eye, FVector Aim, FVector2D Position);
     GH::Building::FBuildingView Buildings;
+    TOptional<FGHBuildRequest> BuildPreview;
+    TOptional<FGHBuildRequest> StrokeStart;
+    FVector2D PreviewPoint = FVector2D::ZeroVector;
     GH::Building::EPart Part = GH::Building::EPart::Foundation;
     bool bBuilding = false;
-    bool bRemoving = false;
+    EGHBuildAction ActionMode = EGHBuildAction::Place;
     int32 Turns = 0;
     GH::Planet::ETool Tool = GH::Planet::ETool::Dig;
     FVector2D PressPoint = FVector2D::ZeroVector;
@@ -72,11 +115,8 @@ private:
     TWeakObjectPtr<APlayerController> Player;
     TWeakObjectPtr<AActor> PreviousView;
     TWeakObjectPtr<ACameraActor> Camera;
-    void InstallChunks(TArray<GH::Planet::FChunkMesh>&& Built);
-    TArray<TWeakObjectPtr<AGHFallenRock>> Rocks;
-    TMap<FIntVector, TWeakObjectPtr<UDynamicMeshComponent>> Chunks;
-    TWeakObjectPtr<UMaterialInterface> TerrainMaterial;
-    TWeakObjectPtr<APawn> PreviousPawn;
+    TWeakObjectPtr<AGHHomeScene> Scene;
+    TStrongObjectPtr<UMaterialInterface> TerrainMaterial;
     TWeakObjectPtr<AGHPlanetCharacter> Walker;
     GH::Planet::FExplorerSuit Suit;
     TSet<FKey> HeldKeys;
@@ -91,7 +131,6 @@ private:
     bool bCharacterFailed = false;
     bool bLandingFailed = false;
     TSharedPtr<const GH::Planet::FHomeTerrain> Terrain;
-    TFuture<TArray<GH::Planet::FChunkMesh>> Pending;
     FVector2D LastPoint = FVector2D::ZeroVector;
     double Yaw = -22;
     double Pitch = 17;

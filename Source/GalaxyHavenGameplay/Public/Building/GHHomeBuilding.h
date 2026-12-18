@@ -2,45 +2,89 @@
 
 #include "CoreMinimal.h"
 #include "Components/BoxComponent.h"
+#include "Building/GHWall.h"
 #include "GHHomeBuilding.generated.h"
 
 class UGHBuildingBox;
 
 namespace GH::Building
 {
-    enum class EPart : uint8 { Foundation, Wall, Post, Beam, Roof };
+    enum class EPart : uint8 { Foundation, Wall, Post, Beam, Roof, Block };
 
     struct FMotion
     {
         FTransform Pose;
         FVector Velocity = FVector::ZeroVector;
         FVector Spin = FVector::ZeroVector;
+        bool bSleeping = false;
     };
 
     // 局部原点在地基上表面中心，+Z 朝向地表外侧，单位厘米。
     struct GALAXYHAVENGAMEPLAY_API FPiece
     {
+        // 会话内正整数。地基本身的 FloorId 等于 Id，碰撞组件的数组下标仅供本地查找。
+        int32 Id = 0;
+        int32 FloorId = 0;
         EPart Kind = EPart::Foundation;
         FTransform Floor = FTransform::Identity;
         int32 Slot = 0;
         double FoundationDepth = 40;
         // 地基下方的九个采样点。拆下、脱落的构件都不再提供连接。
         uint16 Contacts = 0x1ff;
+        // 组号取脱落组最小成员 ID。清理后仅保留已删除的历史记录。
+        int32 GroupId = 0;
+        // 整墙首次编辑前不分配格子。分片各有结构 ID，WallId 始终指向原墙。
+        int32 WallId = 0;
+        TArray<uint8> Cells;
+        int32 OriginalId() const { return WallId ? WallId : Id; }
+        bool Owns(const UGHBuildingBox* Box) const;
+        TArray<Wall::FBoxPart> CollisionBoxes() const;
+        TArray<int32> BrokenSupports;
         bool bRemoved = false;
+        // 服务端关闭家园时仅在每组最小 ID 上暂存运动，重开后交回物理场景。
         TSharedPtr<FMotion> Motion;
         TWeakObjectPtr<UGHBuildingBox> Body;
-        bool Fixed() const { return !bRemoved && !Motion; }
+        bool Fixed() const { return !bRemoved && !GroupId && !Motion; }
         bool Supports(const FPiece& Upper) const;
         double MassKg() const;
         FVector Extent() const;
         FTransform Pose() const;
     };
 
-    enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Uneven, Occupied, Overload };
+    inline uint64 JointId(const FPiece& Upper, const FPiece& Lower)
+    {
+        return (uint64(Upper.Id) << 32) | uint64(Lower.Id);
+    }
+
+    GALAXYHAVENGAMEPLAY_API TArray<TArray<int32>> DetachedGroups(const TArray<FPiece>& Pieces, int32 FloorId,
+        TConstArrayView<uint64> Broken = {});
+
+    enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Uneven, Occupied, Overload, Stale, Invalid, Shortage, Undamaged, Cooldown };
+
+    struct FWallEdit
+    {
+        TArray<FPiece> Pending;
+        TArray<int32> Changed;
+    };
+
+    // 已有墙按原墙编号编辑。首次在空槽铺设时传入地基编号及其边号。
+    EPlacement PlanWall(const TArray<FPiece>& Pieces, int32 TargetId, FVector From, FVector To,
+        Wall::EStroke Stroke, FPiece& Preview, FWallEdit* Edit, int32 NewSlot = INDEX_NONE);
+
+    // 世界坐标和半径均用厘米。命中后整批暂存，由服务端统一复核支撑、移交并提交。
+    GALAXYHAVENGAMEPLAY_API EPlacement PlanBlast(const TArray<FPiece>& Pieces, FVector Center,
+        double Radius, FWallEdit& Edit);
+
+    GALAXYHAVENGAMEPLAY_API FText PlacementMessage(EPlacement Result);
 
     // 同一放置规则同时用于预览和提交，试放不会改变已建构件。
     GALAXYHAVENGAMEPLAY_API TArray<int32> Failures(const TArray<FPiece>& Pieces, const FTransform& Floor,
         const FPiece* Candidate = nullptr);
+
+    int32 NearestEdge(FVector Local);
+
+    // 已确认地表并给定地基坐标系。在地板投影上吸附，复核槽位、接头和承重。
+    EPlacement PlanStructure(const TArray<FPiece>& Pieces, FVector Local, int32 Turns, FPiece& Out);
 
     GALAXYHAVENGAMEPLAY_API EPlacement Plan(const UWorld& World, FVector Center, const TArray<FPiece>& Pieces,
         const FHitResult& Hit, EPart Kind, int32 Turns, FPiece& Out);
@@ -52,17 +96,10 @@ class GALAXYHAVENGAMEPLAY_API UGHBuildingBox : public UBoxComponent
 {
     GENERATED_BODY()
 public:
-    UGHBuildingBox();
     int32 PieceIndex = INDEX_NONE;
-    void Bind(int32 Index, FVector Center);
-    void StartFall(const GH::Building::FPiece& Piece);
-    virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
-    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+    void Bind(int32 Index);
 
 private:
     UFUNCTION()
     void Impact(UPrimitiveComponent* Self, AActor* OtherActor, UPrimitiveComponent* Other, FVector Impulse, const FHitResult& Hit);
-    FVector Origin;
-    FVector PendingImpulse = FVector::ZeroVector;
-    TSharedPtr<GH::Building::FMotion> Motion;
 };

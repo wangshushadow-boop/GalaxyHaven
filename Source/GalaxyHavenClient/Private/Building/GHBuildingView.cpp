@@ -1,67 +1,182 @@
 #include "Building/GHBuildingView.h"
+#include "Building/GHBlockMesh.h"
+#include "Building/GHBlockGeometry.h"
+#include "Building/GHBuildingDebris.h"
+#include "Building/GHWall.h"
+#include "Building/GHWinch.h"
 #include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
-#include "Engine/World.h"
-#include "Galaxy/GHGalaxyGameState.h"
 #include "Materials/MaterialInterface.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "EngineUtils.h"
 
 namespace GH::Building
 {
     using namespace UE::Geometry;
 
     // 按面写入顶点色，沿用家园的无光照材质。预览只绘制边框，保留瞄准视野。
-    static FDynamicMesh3 MakeMesh(const FPiece& Part, TOptional<bool> Preview)
+    static void AppendBuildingQuad(FDynamicMesh3& Mesh, bool bPreview, FVector P, FVector E, int32 Axis,
+        int32 Sign, FColor Tint, const FTransform* Frame)
+    {
+        if (!Mesh.HasAttributes())
+        {
+            Mesh.EnableAttributes();
+            Mesh.Attributes()->EnablePrimaryColors();
+        }
+        auto* Colors = Mesh.Attributes()->PrimaryColors();
+        const int32 A = (Axis + 1) % 3, B = (Axis + 2) % 3;
+        FVector Face = P, U(0), V(0);
+        Face[Axis] += Sign * E[Axis];
+        U[A] = E[A] * Sign;
+        V[B] = E[B];
+        const float Shade = bPreview ? 1.f : Axis == 2 ? (Sign > 0 ? 1.f : .28f) : Axis ? .55f : .77f;
+        const auto Color = FLinearColor(Tint) * Shade;
+        const int32 I = Mesh.VertexCount();
+        for (const FVector& Corner : {Face-U-V, Face-U+V, Face+U+V, Face+U-V})
+        {
+            Mesh.AppendVertex(Frame ? Frame->TransformPosition(Corner) : Corner);
+            Colors->AppendElement(FVector4f(Color.R, Color.G, Color.B, 1));
+        }
+        for (const auto& T : {FIndex3i(I,I+1,I+2), FIndex3i(I,I+2,I+3)})
+            Colors->SetTriangle(Mesh.AppendTriangle(T), T);
+    }
+
+    static FDynamicMesh3 MakeMesh(const FPiece& Part, TOptional<EOutline> Preview, const AGHBuildingDebris* Group = nullptr)
     {
         FDynamicMesh3 Mesh;
-        Mesh.EnableAttributes();
-        Mesh.Attributes()->EnablePrimaryColors();
-        auto* Colors = Mesh.Attributes()->PrimaryColors();
-        const auto Box = [&](FVector P, FVector E, FColor Tint)
+        const auto Quad = [&](FVector P, FVector E, int32 Axis, int32 Sign, FColor Tint, const FTransform* Frame)
+        {
+            AppendBuildingQuad(Mesh, Preview.IsSet(), P, E, Axis, Sign, Tint, Frame);
+        };
+        const auto BlockQuad = [&](FVector P, FVector E, int32 Axis, int32 Sign, FColor Tint, int32)
+        {
+            Quad(P, E, Axis, Sign, Tint, nullptr);
+        };
+        const auto Box = [&](FVector P, FVector E, FColor Tint, const FTransform* Frame = nullptr)
         {
             for (int32 Axis = 0; Axis < 3; ++Axis)
-            for (int32 Sign : {-1, 1})
-            {
-                const int32 A = (Axis + 1) % 3, B = (Axis + 2) % 3;
-                FVector Face = P, U(0), V(0);
-                Face[Axis] += Sign * E[Axis];
-                U[A] = E[A] * Sign;
-                V[B] = E[B];
-                const float Shade = Preview.IsSet() ? 1.f : Axis == 2 ? (Sign > 0 ? 1.f : .28f) : Axis ? .55f : .77f;
-                const auto Color = FLinearColor(Tint) * Shade;
-                const int32 I = Mesh.VertexCount();
-                for (const FVector& Corner : {Face-U-V, Face-U+V, Face+U+V, Face+U-V})
-                {
-                    Mesh.AppendVertex(Corner);
-                    Colors->AppendElement(FVector4f(Color.R, Color.G, Color.B, 1));
-                }
-                for (const auto& T : {FIndex3i(I,I+1,I+2), FIndex3i(I,I+2,I+3)})
-                    Colors->SetTriangle(Mesh.AppendTriangle(T), T);
-            }
+                for (int32 Sign : {-1, 1}) Quad(P, E, Axis, Sign, Tint, Frame);
         };
 
-        const FVector E = Part.Extent();
         if (Preview.IsSet())
         {
-            const FColor Tint = Preview.GetValue() ? FColor(87,255,186) : FColor(255,91,65);
-            for (int32 Axis = 0; Axis < 3; ++Axis)
-            for (int32 I : {-1,1})
-            for (int32 J : {-1,1})
+            // 青色实线代表已确认的绳索，黄色虚线只表示本地选点。
+            if (*Preview == EOutline::Anchor || *Preview == EOutline::Candidate)
             {
-                const int32 A = (Axis+1)%3, B = (Axis+2)%3;
-                FVector P(0), Size(2);
-                P[A] = I * E[A];
-                P[B] = J * E[B];
-                Size[Axis] = E[Axis];
-                Box(P, Size, Tint);
+                const FColor Tint = *Preview == EOutline::Anchor ? FColor(61,255,221) : FColor(255,190,64);
+                Box(FVector(0), FVector(5), Tint);
+                for (int32 Axis = 0; Axis < 3; ++Axis)
+                {
+                    FVector Size(1.4);
+                    Size[Axis] = 8.;
+                    Box(FVector(0), Size, FColor::White);
+                }
+                return Mesh;
+            }
+            if (*Preview == EOutline::Rope || *Preview == EOutline::Guide)
+            {
+                if (*Preview == EOutline::Rope)
+                    Box(FVector(0), FVector(1,1.5,1.5), FColor(61,255,221));
+                else
+                    for (int32 I = 0; I < 20; ++I)
+                        Box(FVector(-.95+.1*I,0,0), FVector(.032,1.2,1.2), FColor(255,190,64));
+                return Mesh;
+            }
+            if (*Preview == EOutline::Blast)
+            {
+                // 单位球只建一次。三个大圆与两条纬线给出纵深，中心亮点标记实际命中处。
+                const FColor Fire(255,80,42), Amber(255,191,53);
+                constexpr int32 Segments = 64;
+                const double Step = 2. * UE_DOUBLE_PI / Segments;
+                const auto Ring = [&](int32 Axis, double Offset, FColor Color)
+                {
+                    const int32 A = (Axis+1)%3, B = (Axis+2)%3;
+                    const double Radius = FMath::Sqrt(1. - Offset * Offset);
+                    const FVector Half(Radius * FMath::Tan(Step * .5) + .001, .011, .011);
+                    for (int32 I = 0; I < Segments; ++I)
+                    {
+                        FVector P(0), T(0);
+                        P[Axis] = Offset;
+                        P[A] = Radius * FMath::Cos(I * Step);
+                        P[B] = Radius * FMath::Sin(I * Step);
+                        T[A] = -P[B];
+                        T[B] = P[A];
+                        const FTransform Frame(FRotationMatrix::MakeFromX(T).ToQuat(), P);
+                        Box(FVector::ZeroVector, Half, Color, &Frame);
+                    }
+                };
+                for (int32 Axis = 0; Axis < 3; ++Axis) Ring(Axis, 0., Fire);
+                for (double Z : {-.55, .55}) Ring(2, Z, Amber);
+                Box(FVector::ZeroVector, FVector(.035), Amber);
+                return Mesh;
+            }
+            const FColor Tint = *Preview == EOutline::Ready ? FColor(87,255,186) :
+                *Preview == EOutline::Cut ? FColor(255,183,54) : FColor(255,91,65);
+            const auto OutlineBox = [&](FVector Center, FVector E, const FTransform* Frame, double Stroke)
+            {
+                for (int32 Axis = 0; Axis < 3; ++Axis)
+                for (int32 I : {-1,1})
+                for (int32 J : {-1,1})
+                {
+                    const int32 A = (Axis+1)%3, B = (Axis+2)%3;
+                    FVector P(0), Size(Stroke);
+                    P[A] = I * E[A];
+                    P[B] = J * E[B];
+                    Size[Axis] = E[Axis];
+                    Box(Center + P, Size, Tint, Frame);
+                }
+            };
+            const auto Outline = [&](const FPiece& Piece, const FTransform* Frame)
+            {
+                for (const auto& Bounds : Piece.CollisionBoxes())
+                    OutlineBox(Bounds.Center, Bounds.Extent, Frame, Piece.Kind == EPart::Block ? .75 : 2.);
+            };
+            // 清理一次会移除整组。按成员局部姿态拼成一个线框，运动时只更新组变换。
+            if (Group)
+            {
+                for (const auto& Member : Group->GetMembers())
+                    Outline(Member.Piece(), &Member.Relative);
+            }
+            else
+            {
+                Outline(Part, nullptr);
+                if (Part.Kind == EPart::Block && *Preview == EOutline::Ready)
+                    Block::DrawMesh(Part.Cells, true, BlockQuad);
             }
             return Mesh;
         }
 
+        const FVector E = Part.Extent();
         const FColor Metal(51,72,90), Edge(105,130,143), Ivory(228,230,218);
         const FColor Orange(252,143,52), Light(112,255,221), Glass(30,79,95);
-        Box(FVector(0), E - FVector(1), Metal);
+        if (Part.Kind == EPart::Wall && !Part.Cells.IsEmpty())
+        {
+            // 单格厚的墙片沿局部 Y/Z 展开。只生成正反面和外露的侧面，门洞内没有封口或内部重叠面。
+            using namespace Wall;
+            const FVector Half(Thickness * .5, CellWidth * .5, CellHeight * .5);
+            for (int32 I = 0; I < Part.Cells.Num(); ++I)
+            {
+                if (!Part.Cells[I]) continue;
+                const int32 Y = I % Columns, Z = I / Columns;
+                const FVector P = CellCenter(I);
+                const FColor Tint = (Y == 13 || Y == 19) ? Metal : P.Z > 30 && P.Z < 90 ? Glass : Ivory;
+                for (int32 S : {-1,1})
+                {
+                    Quad(P, Half, 0, S, Tint, nullptr);
+                    if (Y + S < 0 || Y + S >= Columns || !Part.Cells[I + S])
+                        Quad(P, Half, 1, S, Edge, nullptr);
+                    if (Z + S < 0 || Z + S >= Rows || !Part.Cells[I + S * Columns])
+                        Quad(P, Half, 2, S, Edge, nullptr);
+                }
+            }
+            return Mesh;
+        }
+        if (Part.Kind != EPart::Block) Box(FVector(0), E - FVector(1), Metal);
         switch (Part.Kind)
         {
+        case EPart::Block:
+            Block::DrawMesh(Part.Cells, false, BlockQuad);
+            break;
         case EPart::Foundation:
         case EPart::Roof:
         {
@@ -121,60 +236,170 @@ namespace GH::Building
         return Visual;
     }
 
-    void FBuildingView::Sync(AActor& Scene, UMaterialInterface* Material, FVector Center)
+    void FBuildingView::AddVisual(UGHBuildingBox& Box, const FPiece& Piece, UMaterialInterface* Material)
     {
-        const auto& Parts = Scene.GetWorld()->GetGameState<AGHGalaxyGameState>()->GetHomePieces();
-        for (int32 I = 0; I < Parts.Num(); ++I)
+        if (Piece.Body.Get() != &Box) return;
+        // 返回地表时碰撞盒可能已带有上一视图生成的模型。
+        static const FName VisualTag(TEXT("HomeBuildingVisual"));
+        uint8 Missing = 255;
+        for (const USceneComponent* Child : Box.GetAttachChildren())
         {
-            const auto& Part = Parts[I];
-            if (auto* Existing = Part.Body.Get())
-            {
-                if (Part.bRemoved)
-                {
-                    const auto Children = Existing->GetAttachChildren();
-                    for (USceneComponent* Child : Children) Child->DestroyComponent();
-                    Existing->DestroyComponent();
-                }
-                continue;
-            }
-            if (Part.bRemoved) continue;
-            auto* Box = NewObject<UGHBuildingBox>(&Scene);
-            Box->SetMobility(EComponentMobility::Movable);
-            Box->SetWorldTransform(Part.Motion ? Part.Motion->Pose : Part.Pose());
-            Box->InitBoxExtent(Part.Extent());
-            Box->SetCollisionObjectType(ECC_WorldDynamic);
-            Box->SetCollisionResponseToAllChannels(ECR_Block);
-            Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-            Box->SetGenerateOverlapEvents(false);
-            Box->RegisterComponent();
-            Box->Bind(I, Center);
-            auto* Visual = MakeVisual(Scene, Material);
-            Visual->SetupAttachment(Box);
-            Visual->SetMesh(MakeMesh(Part, {}));
+            if (!Child || !Child->ComponentHasTag(VisualTag)) continue;
+            if (Piece.Kind != EPart::Block) return;
+            for (int32 I = 0; I < 8; ++I)
+                if (Child->ComponentHasTag(Block::VisualTag(I))) Missing &= ~(1 << I);
+        }
+        const auto Attach = [&](FDynamicMesh3&& Mesh, int32 ChunkIndex)
+        {
+            auto* Visual = MakeVisual(*Box.GetOwner(), Material);
+            Visual->ComponentTags.Add(VisualTag);
+            if (ChunkIndex >= 0) Visual->ComponentTags.Add(Block::VisualTag(ChunkIndex));
+            Visual->SetupAttachment(&Box);
+            // 主碰撞盒可能只覆盖构件的一部分。模型仍使用整墙或地基坐标系。
+            Visual->SetRelativeTransform(Piece.Pose().GetRelativeTransform(Box.GetComponentTransform()));
+            Visual->SetMesh(MoveTemp(Mesh));
+            Visual->RegisterComponent();
+        };
+        if (Piece.Kind != EPart::Block) return Attach(MakeMesh(Piece, {}), INDEX_NONE);
+
+        // 只解码一次连通片，将外露面直接写入各自的块。保留未受影响的模型组件。
+        TUniquePtr<FDynamicMesh3> Meshes[8];
+        Block::DrawMesh(Piece.Cells, false, [&](FVector P, FVector E, int32 Axis, int32 Sign, FColor Tint, int32 I)
+        {
+            if (!Meshes[I]) Meshes[I] = MakeUnique<FDynamicMesh3>();
+            AppendBuildingQuad(*Meshes[I], false, P, E, Axis, Sign, Tint, nullptr);
+        }, Missing);
+        for (int32 I = 0; I < 8; ++I)
+            if (Meshes[I]) Attach(MoveTemp(*Meshes[I]), I);
+    }
+
+    void FBuildingView::AddDebris(AGHBuildingDebris& Group, UMaterialInterface* Material)
+    {
+        if (!Group.IsActiveGroup()) return;
+        static const FName VisualTag(TEXT("HomeDebrisVisual"));
+        auto* Root = Group.GetRootComponent();
+        for (const USceneComponent* Child : Root->GetAttachChildren())
+            if (Child && Child->ComponentHasTag(VisualTag)) return;
+        for (const auto& Member : Group.GetMembers())
+        {
+            auto* Visual = MakeVisual(Group, Material);
+            Visual->ComponentTags.Add(VisualTag);
+            Visual->SetupAttachment(Root);
+            Visual->SetRelativeTransform(Member.Relative);
+            Visual->SetMesh(MakeMesh(Member.Piece(), {}));
             Visual->RegisterComponent();
         }
     }
 
-    void FBuildingView::ShowPreview(AActor& Scene, UMaterialInterface* Material, const FPiece& Piece, bool bReady)
+    void FBuildingView::EnsurePreview(AActor& Scene, UMaterialInterface* Material)
     {
-        if (!Preview.IsValid() || PreviewKind != Piece.Kind || bReady != bValid || PreviewExtent != Piece.Extent())
+        if (Preview.IsValid()) return;
+        Preview = MakeVisual(Scene, Material);
+        Preview->ComponentTags.Add(TEXT("HomeBuildingPreview"));
+        Preview->RegisterComponent();
+    }
+
+    void FBuildingView::ShowBlast(AActor& Scene, UMaterialInterface* Material, const FTransform& Sphere)
+    {
+        if (!Preview.IsValid() || PreviewStyle != EOutline::Blast)
         {
-            if (!Preview.IsValid())
-            {
-                Preview = MakeVisual(Scene, Material);
-                Preview->RegisterComponent();
-            }
+            EnsurePreview(Scene, Material);
+            PreviewStyle = EOutline::Blast;
+            Preview->SetMesh(MakeMesh({}, PreviewStyle));
+        }
+        Preview->SetWorldTransform(Sphere);
+        Preview->SetVisibility(true);
+    }
+
+    void FBuildingView::ShowPreview(AActor& Scene, UMaterialInterface* Material, const FPiece& Piece, EOutline Style,
+        const AGHBuildingDebris* Group)
+    {
+        const int32 GroupId = Group ? Group->GetGroupId() : 0;
+        if (!Preview.IsValid() || PreviewGroupId != GroupId || Style != PreviewStyle ||
+            (!Group && (PreviewKind != Piece.Kind || PreviewExtent != Piece.Extent() || PreviewCells != Piece.Cells)))
+        {
+            EnsurePreview(Scene, Material);
+            PreviewGroupId = GroupId;
             PreviewKind = Piece.Kind;
             PreviewExtent = Piece.Extent();
-            bValid = bReady;
-            Preview->SetMesh(MakeMesh(Piece, bReady));
+            PreviewCells = Piece.Cells;
+            PreviewStyle = Style;
+            Preview->SetMesh(MakeMesh(Piece, Style, Group));
         }
-        Preview->SetWorldTransform(Piece.Body.IsValid() ? Piece.Body->GetComponentTransform() : Piece.Pose());
+        if (Group) Preview->SetWorldTransform(Group->GetActorTransform());
+        else Preview->SetWorldTransform(Piece.Pose());
         Preview->SetVisibility(true);
+    }
+
+    static FTransform RopeTransform(FVector A, FVector B)
+    {
+        return FTransform(FRotationMatrix::MakeFromX(B-A).ToQuat(), (A+B)*.5, FVector(FVector::Distance(A,B)*.5,1,1));
+    }
+
+    void FBuildingView::ShowWinchPoint(AActor& Scene, UMaterialInterface* Material, FVector Hit, const FVector* First)
+    {
+        if (!Preview.IsValid() || PreviewStyle != EOutline::Candidate)
+        {
+            EnsurePreview(Scene, Material);
+            PreviewStyle = EOutline::Candidate;
+            Preview->SetMesh(MakeMesh({}, PreviewStyle));
+        }
+        Preview->SetWorldTransform(FTransform(Hit));
+        Preview->SetVisibility(true);
+        if (!First || First->Equals(Hit, .01))
+        {
+            if (Guide.IsValid()) Guide->SetVisibility(false);
+            return;
+        }
+        if (!Guide.IsValid())
+        {
+            Guide = MakeVisual(Scene, Material);
+            Guide->ComponentTags.Add(TEXT("HomeWinchPreview"));
+            Guide->SetMesh(MakeMesh({}, EOutline::Guide));
+            Guide->RegisterComponent();
+        }
+        Guide->SetWorldTransform(RopeTransform(*First, Hit));
+        Guide->SetVisibility(true);
+    }
+
+    void FBuildingView::UpdateWinches(AActor& Scene, UMaterialInterface* Material)
+    {
+        // 模型池只保留几何，不缓存端点归属。每帧按当前有效的角色与残件姿态定位。
+        int32 NumAnchors = 0, NumRopes = 0;
+        const auto Draw = [&](auto& Pool, int32& Used, EOutline Shape, const FTransform& Pose)
+        {
+            if (Pool.Num() == Used) Pool.AddDefaulted();
+            auto& Visual = Pool[Used++];
+            if (!Visual.IsValid())
+            {
+                Visual = MakeVisual(Scene, Material);
+                Visual->ComponentTags.Add(Shape == EOutline::Rope ? TEXT("HomeWinchRope") : TEXT("HomeWinchAnchor"));
+                Visual->SetMesh(MakeMesh({}, Shape));
+                Visual->RegisterComponent();
+            }
+            Visual->SetWorldTransform(Pose);
+            Visual->SetVisibility(true);
+        };
+        for (auto* Owner : TActorRange<AGHPlanetCharacter>(Scene.GetWorld()))
+        {
+            if (!Owner->GetWinch().A.Id) continue;
+            FVector A, B;
+            const int32 Count = Owner->GetWinchPoints(A, B);
+            if (Count < 1) continue;
+            Draw(Anchors, NumAnchors, EOutline::Anchor, FTransform(A));
+            if (Count < 2) continue;
+            Draw(Anchors, NumAnchors, EOutline::Anchor, FTransform(B));
+            if (!A.Equals(B, .01)) Draw(Ropes, NumRopes, EOutline::Rope, RopeTransform(A, B));
+        }
+        for (int32 I = NumAnchors; I < Anchors.Num(); ++I)
+            if (Anchors[I].IsValid()) Anchors[I]->SetVisibility(false);
+        for (int32 I = NumRopes; I < Ropes.Num(); ++I)
+            if (Ropes[I].IsValid()) Ropes[I]->SetVisibility(false);
     }
 
     void FBuildingView::HidePreview()
     {
         if (Preview.IsValid()) Preview->SetVisibility(false);
+        if (Guide.IsValid()) Guide->SetVisibility(false);
     }
 }

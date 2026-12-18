@@ -42,9 +42,9 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
     const auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State) return;
     auto Chart = State->GetChart();
-    if (Chart.bFailed)
+    if (Chart.bFailed || !State->GetHomeError().IsEmpty())
     {
-        ChildSlot[SNew(STextBlock).Text(LOCTEXT("Error", "公共星图不可用，请检查世界种子。"))];
+        ChildSlot[SNew(STextBlock).Text(State->GetHomeError().IsEmpty() ? LOCTEXT("Error", "公共星图不可用，请检查世界种子。") : State->GetHomeError())];
         Player.Reset();
         return;
     }
@@ -79,7 +79,7 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
                 [
                     SNew(SButton).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(14, 9))
                     .Visibility(State->GetLocalHome() ? EVisibility::Visible : EVisibility::Collapsed)
-                    .Text(LOCTEXT("MyHome", "我的家园")).ForegroundColor(FLinearColor::White)
+                    .Text(LOCTEXT("MyHome", "共享星球")).ForegroundColor(FLinearColor::White)
                     .ButtonColorAndOpacity(Panel)
                     .OnClicked(Canvas.ToSharedRef(), &SGHGalaxyCanvas::SelectHome)
                 ]
@@ -117,7 +117,7 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
                             return Map && Map->Selected().HomeSeed ? EVisibility::Visible : EVisibility::Collapsed;
                         })
                         .ButtonColorAndOpacity(Cyan).ForegroundColor(Ink)
-                        .Text(LOCTEXT("Visit", "进入私人星球")).OnClicked(this, &SGHGalaxyMap::EnterHome)
+                        .Text(LOCTEXT("Visit", "进入共享星球")).OnClicked(this, &SGHGalaxyMap::EnterHome)
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)
                     [
@@ -140,7 +140,7 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
 
 FReply SGHGalaxyMap::EnterHome()
 {
-    VisitHome(false);
+    VisitHome(Player.IsValid() && Player->GetNetMode() == NM_Client);
     return FReply::Handled();
 }
 
@@ -174,7 +174,7 @@ void SGHGalaxyMap::UpdateDetails()
         ]
     ];
     Stack->AddSlot().AutoHeight()[Caption(P.Id + TEXT("   /   ") +
-        (P.HomeSeed ? FString(TEXT("私人星球")) : bCenter ? FString(TEXT("中央主星")) : P.Arm + TEXT("臂 · 资源星球")), 11, Accent, true)];
+        (P.HomeSeed ? FString(TEXT("共享星球")) : bCenter ? FString(TEXT("中央主星")) : P.Arm + TEXT("臂 · 资源星球")), 11, Accent, true)];
     Stack->AddSlot().AutoHeight().Padding(0, 5, 0, 2)[Caption(P.Name, 22, FLinearColor::White, true)];
     const auto AddInfo = [&](const TCHAR* Key, const FString& Value)
     {
@@ -187,7 +187,7 @@ void SGHGalaxyMap::UpdateDetails()
     if (P.HomeSeed)
     {
         AddInfo(TEXT("地貌"), TEXT("山脊、平原、岩洞"));
-        AddInfo(TEXT("通行规则"), TEXT("我的家园 · 单机"));
+        AddInfo(TEXT("通行规则"), TEXT("联调星球 · 共同探索"));
     }
     else
     {

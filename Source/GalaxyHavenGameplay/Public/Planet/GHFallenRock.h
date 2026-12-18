@@ -6,18 +6,26 @@
 
 namespace GH::Planet { struct FFallenRock; }
 
-// 刚体使用游戏层提供的球形重力。具体网格由家园场景创建。
+// 服务端决定脱落的采样点并模拟岩块，客户端仅据此构建形状和接收运动。
 UCLASS()
 class GALAXYHAVENGAMEPLAY_API AGHFallenRock : public AActor
 {
     GENERATED_BODY()
 public:
     AGHFallenRock();
-    void Start(UPrimitiveComponent& Shape, TSharedRef<const GH::Planet::FFallenRock> Source, FVector Center);
+    void Start(TSharedRef<const GH::Planet::FFallenRock> Source);
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+    const GH::Planet::FFallenRock* GetRock() const { return Rock.Get(); }
     virtual void Tick(float DeltaSeconds) override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
     TSharedPtr<const GH::Planet::FFallenRock> Rock;
-    FVector Origin;
+    void BuildShape();
+
+    UPROPERTY(ReplicatedUsing=OnRep_Cells)
+    TArray<FIntVector> Cells;
+
+    UFUNCTION()
+    void OnRep_Cells();
 };

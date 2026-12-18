@@ -23,74 +23,112 @@ namespace
 {
     using namespace GH::ChartStyle;
 
-    TSharedRef<SWidget> MakeSlot(TWeakObjectPtr<UGHInventoryComponent> Inventory, bool bBag)
+    TSharedRef<SWidget> TransferButton(TWeakObjectPtr<UGHInventoryComponent> Inventory, uint8 Item, bool bStore)
+    {
+        return SNew(SButton).Tag(FName(*FString::Printf(TEXT("%s%d"), bStore ? TEXT("Store") : TEXT("Take"), Item)))
+            .ButtonStyle(Button()).TextStyle(Action()).HAlign(HAlign_Center).ContentPadding(FMargin(8,8)).IsFocusable(false)
+            .ButtonColorAndOpacity(bStore ? Cyan : Gold).ForegroundColor(Ink)
+            .IsEnabled_Lambda([=]
+            {
+                return Inventory.IsValid() && !Inventory->IsPending() && Inventory->PreviewTransfer(Item, bStore) > 0;
+            })
+            .Text_Lambda([=]
+            {
+                const int32 Amount = Inventory.IsValid() ? Inventory->PreviewTransfer(Item, bStore) : 0;
+                return FText::Format(bStore ? LOCTEXT("Store", "存入 {0}") : LOCTEXT("Take", "取出 {0}"), Amount);
+            })
+            .OnClicked_Lambda([=]
+            {
+                if (Inventory.IsValid()) Inventory->RequestTransfer(Item, bStore);
+                return FReply::Handled();
+            });
+    }
+
+    TSharedRef<SWidget> Quantity(TWeakObjectPtr<UGHInventoryComponent> Inventory, uint8 Item, bool bBag)
     {
         static const FProgressBarStyle Gauge = FProgressBarStyle()
-            .SetBackgroundImage(FSlateRoundedBoxBrush(Ink,1.f))
-            .SetFillImage(FSlateRoundedBoxBrush(FLinearColor::White,1.f));
-        const FLinearColor Accent = bBag ? Cyan : Gold;
+            .SetBackgroundImage(FSlateRoundedBoxBrush(FLinearColor(FColor(40,61,74)), 1.f))
+            .SetFillImage(FSlateRoundedBoxBrush(FLinearColor::White, 1.f));
+        const int32 Limit = GH::Inventory::Resources[Item].Capacity;
         return SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight()
             [
-                SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",14))
-                .Text(bBag ? LOCTEXT("Bag", "随身背包") : LOCTEXT("Chest", "私人箱子"))
-                .ColorAndOpacity(Accent)
-            ]
-            + SVerticalBox::Slot().AutoHeight().Padding(0, 6)
-            [
-                SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold", 27)).ColorAndOpacity(Light)
-                .Text_Lambda([Inventory, bBag]
+                SNew(STextBlock).ColorAndOpacity(Light).Font(FCoreStyle::GetDefaultFontStyle("Bold", 14))
+                .Text_Lambda([=]
                 {
-                    if (!Inventory.IsValid() || !Inventory->GetSnapshot().Revision)
-                    {
-                        return LOCTEXT("Waiting", "—");
-                    }
-                    const auto& State = Inventory->GetSnapshot();
-                    return FText::Format(LOCTEXT("Count", "{0} / {1}"),
-                        bBag ? State.Bag : State.Chest, Inventory->GetCapacity());
+                    if (!Inventory.IsValid() || !Inventory->GetSnapshot().Revision) return INVTEXT("—");
+                    return FText::FromString(FString::Printf(TEXT("%d  /  %d"), Inventory->GetSnapshot().Quantity(Item, bBag), Limit));
                 })
             ]
-            + SVerticalBox::Slot().AutoHeight()
+            + SVerticalBox::Slot().AutoHeight().Padding(0,5,0,0)
             [
-                SNew(SBox).HeightOverride(8)
+                SNew(SBox).HeightOverride(4)
                 [
-                    SNew(SProgressBar).Style(&Gauge).FillColorAndOpacity(Accent)
-                    .Percent_Lambda([Inventory, bBag]() -> TOptional<float>
+                    SNew(SProgressBar).Style(&Gauge).FillColorAndOpacity(bBag ? Cyan : Gold)
+                    .Percent_Lambda([=]() -> TOptional<float>
                     {
-                        if (!Inventory.IsValid())
-                        {
-                            return 0.f;
-                        }
-                        const auto& State = Inventory->GetSnapshot();
-                        return float(bBag ? State.Bag : State.Chest) / Inventory->GetCapacity();
+                        return Inventory.IsValid() ? float(Inventory->GetSnapshot().Quantity(Item, bBag)) / Limit : 0.f;
                     })
                 ]
-            ]
-            + SVerticalBox::Slot().AutoHeight().Padding(0, 18, 0, 0)
-            [
-                SNew(SButton).ButtonStyle(GH::ChartStyle::Button()).TextStyle(GH::ChartStyle::Action()).HAlign(HAlign_Center).ContentPadding(FMargin(10, 9))
-                .ForegroundColor(FLinearColor::Black)
-                .ButtonColorAndOpacity(Accent)
-                .IsEnabled_Lambda([Inventory, bBag]
-                {
-                    return Inventory.IsValid() && !Inventory->IsPending() &&
-                        Inventory->PreviewTransfer(bBag) > 0;
-                })
-                .Text_Lambda([Inventory, bBag]
-                {
-                    const int32 Amount = Inventory.IsValid() ? Inventory->PreviewTransfer(bBag) : 0;
-                    return FText::Format(bBag ? LOCTEXT("Store", "存入 {0} 份") : LOCTEXT("Take", "取出 {0} 份"), Amount);
-                })
-                .OnClicked_Lambda([Inventory, bBag]
-                {
-                    if (Inventory.IsValid())
-                    {
-                        Inventory->RequestTransfer(bBag);
-                    }
-                    return FReply::Handled();
-                })
             ];
     }
+}
+
+TSharedRef<SWidget> UGHInventoryPanel::MakeInventory(TWeakObjectPtr<UGHInventoryComponent> Inventory)
+{
+    using namespace GH::ChartStyle;
+    auto Rows = SNew(SVerticalBox);
+    for (uint8 Item = 0; Item < GH::Inventory::ResourceCount; ++Item)
+    {
+        Rows->AddSlot().AutoHeight().Padding(0,2)
+        [
+            SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(Ink).Padding(14,10)
+            [
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().FillWidth(.75f).VAlign(VAlign_Center)
+                [
+                    SNew(STextBlock).ColorAndOpacity(Light).Font(FCoreStyle::GetDefaultFontStyle("Bold",15))
+                    .Text(FText::FromString(GH::Inventory::Resources[Item].Name))
+                ]
+                + SHorizontalBox::Slot().FillWidth(1.3f).VAlign(VAlign_Center).Padding(0,0,24,0)[Quantity(Inventory,Item,true)]
+                + SHorizontalBox::Slot().FillWidth(.8f).Padding(0,0,4,0)[TransferButton(Inventory,Item,true)]
+                + SHorizontalBox::Slot().FillWidth(.8f).Padding(4,0,0,0)[TransferButton(Inventory,Item,false)]
+                + SHorizontalBox::Slot().FillWidth(1.3f).VAlign(VAlign_Center).Padding(24,0,0,0)[Quantity(Inventory,Item,false)]
+            ]
+        ];
+    }
+    return SNew(SBox).WidthOverride(700)
+    [
+        SNew(SBorder).Padding(24).BorderImage(Frame())
+        [
+            SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(STextBlock).Text(LOCTEXT("Title", "材料库存")).ColorAndOpacity(Light)
+                .Font(FCoreStyle::GetDefaultFontStyle("Bold", 20))
+            ]
+            + SVerticalBox::Slot().AutoHeight().Padding(14,18,14,6)
+            [
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().FillWidth(.75f)[SNew(STextBlock).Text(INVTEXT("材料")).ColorAndOpacity(Muted)]
+                + SHorizontalBox::Slot().FillWidth(1.3f)[SNew(STextBlock).Text(INVTEXT("随身背包")).ColorAndOpacity(Cyan)]
+                + SHorizontalBox::Slot().FillWidth(1.6f).HAlign(HAlign_Center)[SNew(STextBlock).Text(INVTEXT("转移数量")).ColorAndOpacity(Muted)]
+                + SHorizontalBox::Slot().FillWidth(1.3f).Padding(24,0,0,0)[SNew(STextBlock).Text(INVTEXT("私人箱子")).ColorAndOpacity(Gold)]
+            ]
+            + SVerticalBox::Slot().AutoHeight()[Rows]
+            + SVerticalBox::Slot().AutoHeight().Padding(0,14,0,0)
+            [
+                SNew(STextBlock).ColorAndOpacity(Muted).Font(FCoreStyle::GetDefaultFontStyle("Regular",12))
+                .Text_Lambda([Inventory]
+                {
+                    if (!Inventory.IsValid() || !Inventory->GetSnapshot().Revision || Inventory->IsPending())
+                        return LOCTEXT("Sync", "正在同步库存…");
+                    const auto Last = Inventory->GetTransferFeedback();
+                    return Last.IsEmpty() ? LOCTEXT("Hint","采集所得进入背包。填充优先使用背包中的泥土，再使用石材。") : Last;
+                })
+            ]
+        ]
+    ];
 }
 
 void UGHInventoryPanel::PlayerControllerChanged(APlayerController* NewPlayerController)
@@ -108,45 +146,7 @@ void UGHInventoryPanel::PlayerControllerChanged(APlayerController* NewPlayerCont
     }
 
     Viewport = Client;
-    const auto InventoryView = SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)
-    [
-        SNew(SBox).WidthOverride(590)
-        [
-            SNew(SBorder).Padding(36).BorderImage(GH::ChartStyle::Frame())
-            [
-                SNew(SVerticalBox)
-                + SVerticalBox::Slot().AutoHeight()
-                [
-                    SNew(STextBlock).ColorAndOpacity(GH::ChartStyle::Light).Text(LOCTEXT("Title", "木材转移"))
-                    .Font(FCoreStyle::GetDefaultFontStyle("Bold", 18))
-                ]
-                + SVerticalBox::Slot().AutoHeight().Padding(0, 22)
-                [
-                    SNew(SHorizontalBox)
-                    + SHorizontalBox::Slot().Padding(0, 0, 12, 0)[MakeSlot(Inventory, true)]
-                    + SHorizontalBox::Slot().Padding(12, 0, 0, 0)[MakeSlot(Inventory, false)]
-                ]
-                + SVerticalBox::Slot().AutoHeight()
-                [
-                    SNew(STextBlock).ColorAndOpacity(GH::ChartStyle::Muted).Font(FCoreStyle::GetDefaultFontStyle("Regular",12))
-                    .Text_Lambda([Inventory]
-                    {
-                        if (!Inventory.IsValid() || !Inventory->GetSnapshot().Revision || Inventory->IsPending())
-                        {
-                            return LOCTEXT("Sync", "正在同步库存…");
-                        }
-                        const int32 Moved = Inventory->GetLastMoved();
-                        if (Moved < 0)
-                        {
-                            return FText::Format(LOCTEXT("Hint", "每次最多转移 {0} 份，按钮显示可转数量。"), Inventory->GetBatchSize());
-                        }
-                        return Moved == 0 ? LOCTEXT("Rejected", "库存已变化，请按最新数量重试。")
-                                          : FText::Format(LOCTEXT("Done", "已转移 {0} 份木材。"), Moved);
-                    })
-                ]
-            ]
-        ]
-    ];
+    const auto InventoryView = SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)[MakeInventory(Inventory)];
     const auto Galaxy = SNew(SGHGalaxyMap, NewPlayerController);
     const auto Pages = SNew(SWidgetSwitcher)
         + SWidgetSwitcher::Slot()[Galaxy]

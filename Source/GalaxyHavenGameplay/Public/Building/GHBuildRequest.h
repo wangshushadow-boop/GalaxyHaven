@@ -1,0 +1,86 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Building/GHHomeBuilding.h"
+#include "GHBuildRequest.generated.h"
+
+UENUM()
+enum class EGHBuildAction : uint8 { Place, Dismantle, Clear, Cut, Patch, Line, Fill, Erase, Blast, Winch, Reel, Release, Block };
+
+// 只描述射线、构件选择和预览所见。命中与槽号供复核，不能指定新构件的姿态和 ID。
+USTRUCT()
+struct FGHBuildRequest
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    FVector Eye = FVector::ZeroVector;
+
+    UPROPERTY()
+    FVector Aim = FVector::ZeroVector;
+
+    // 墙体编辑只提交同一视点的两条射线，由服务端重新求交和选格。
+    UPROPERTY()
+    FVector EndAim = FVector::ZeroVector;
+
+    UPROPERTY()
+    FVector Hit = FVector::ZeroVector;
+
+    // 新地基的槽号总为零，另核对基准点，避免边界两侧选到不同方向。
+    UPROPERTY()
+    FVector ExpectedFloor = FVector::ZeroVector;
+
+    UPROPERTY()
+    uint8 Kind = 0;
+
+    UPROPERTY()
+    uint8 Turns = 0;
+
+    UPROPERTY()
+    int32 TargetId = 0;
+
+    UPROPERTY()
+    EGHBuildAction Action = EGHBuildAction::Place;
+
+    UPROPERTY()
+    int32 GroupId = 0;
+
+    UPROPERTY()
+    int32 Slot = 0;
+
+    UPROPERTY()
+    int32 Revision = 0;
+
+    UPROPERTY()
+    int32 TerrainRevision = 0;
+
+    // 操作者自己的绞盘代次。旧的收绳或解除请求不能操作下一根绳。
+    UPROPERTY()
+    int32 WinchSerial = 0;
+
+    UPROPERTY()
+    int32 InventoryRevision = 0;
+
+    UPROPERTY()
+    uint8 BlockTool = 0;
+
+    UPROPERTY()
+    uint8 BlockMaterial = 0;
+
+    // 仅用于对照预览，权威格号由服务端射线重新计算。
+    UPROPERTY()
+    int32 StartCell = INDEX_NONE;
+
+    UPROPERTY()
+    int32 EndCell = INDEX_NONE;
+};
+
+struct FGHBuildReply
+{
+    int32 Operation = 0;
+    int32 PieceId = 0;
+    int32 Revision = 0;
+    GH::Building::EPlacement Result = GH::Building::EPlacement::Invalid;
+    bool bReplay = false;
+    EGHBuildAction Action = EGHBuildAction::Place;
+};

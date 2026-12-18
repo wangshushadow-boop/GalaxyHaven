@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Inventory/GHMaterials.h"
 
 class FastNoiseLite;
 class AGHFallenRock;
@@ -9,6 +10,15 @@ class FGHSupportTest;
 namespace GH::Planet
 {
     enum class ETool : uint8 { Dig, Fill, Tunnel };
+
+    // 暂存一次笔刷的局部变化，库存结算成功后才写入地形和计算坍塌。
+    struct FBrushPlan
+    {
+        TMap<FIntVector, float> Samples;
+        TArray<FIntVector> Cut;
+        TMap<FIntVector, Inventory::EResource> Filled;
+        Inventory::FAmounts Amounts{};
+    };
 
     // 每个采样点代表一立方米岩石。离开家园时保留刚体姿态与速度。
     struct FFallenRock
@@ -29,9 +39,16 @@ namespace GH::Planet
     class GALAXYHAVENGAMEPLAY_API FHomeTerrain
     {
     public:
+        // 影响初始地形、采样或网格生成的改动必须同步更新版本。
+        static constexpr int32 GeneratorVersion = 2;
         FHomeTerrain(uint32 Seed, int32 DiameterM);
         ~FHomeTerrain();
         double Density(FIntVector Point) const;
+        Inventory::EResource MaterialAt(FIntVector Point) const;
+        Inventory::EResource SurfaceMaterial(FVector Point, FVector Normal) const;
+        Inventory::EResource FillAt(FIntVector Point) const;
+        FBrushPlan PlanBrush(ETool Tool, FVector Point, FVector Direction, int32 SoilAvailable) const;
+        TArray<FIntVector> CommitBrush(const FBrushPlan& Plan, TSet<FIntVector>& Changed);
         double SurfaceHeight(FVector Direction) const;
         double Radius() const { return RadiusM; }
         static constexpr double MaxRelief = 16.0;
@@ -41,9 +58,14 @@ namespace GH::Planet
         TArray<FIntVector> Chunks() const;
         const TArray<TSharedRef<const FFallenRock>>& Rocks() const { return Fallen; }
         // 调用方验证权限和射线。只返回采样值发生变化的区块及其共享边界。
-        TArray<FIntVector> Apply(ETool Tool, FVector Point, FVector Direction);
+        TArray<FIntVector> Apply(ETool Tool, FVector Point, FVector Direction, TSet<FIntVector>* Changed = nullptr);
+        const TMap<FIntVector, float>& GetChanges() const { return Changes; }
+        // 客户端直接写入权威密度，不重复执行笔刷和承重判定。
+        TArray<FIntVector> ApplyDelta(const TMap<FIntVector, float>& Samples,
+            const TMap<FIntVector, Inventory::EResource>& Fills = {});
 
     private:
+        TArray<FIntVector> MarkChunks(const TSet<FIntVector>& Points);
         void Collapse(const TArray<FIntVector>& Cut);
         friend class ::FGHSupportTest;
         TArray<TSharedRef<const FFallenRock>> Fallen;
@@ -51,6 +73,7 @@ namespace GH::Planet
         double NaturalDensity(FVector P) const;
         TSharedPtr<FastNoiseLite> Noise;
         TMap<FIntVector, float> Changes;
+        TMap<FIntVector, Inventory::EResource> Placed;
         TSet<FIntVector> EditedChunks;
         double RadiusM;
     };

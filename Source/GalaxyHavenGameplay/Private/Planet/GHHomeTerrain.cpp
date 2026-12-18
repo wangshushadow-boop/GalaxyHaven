@@ -73,8 +73,37 @@ namespace GH::Planet
         return Keys.Array();
     }
 
-    TArray<FIntVector> FHomeTerrain::Apply(ETool Tool, FVector Point, FVector Direction)
+    Inventory::EResource FHomeTerrain::FillAt(FIntVector Point) const
     {
+        const auto* Value = Placed.Find(Point);
+        return Value ? *Value : Inventory::ResourceCount;
+    }
+
+    Inventory::EResource FHomeTerrain::MaterialAt(FIntVector Point) const
+    {
+        using namespace Inventory;
+        if (Density(Point) >= 0) return ResourceCount;
+        if (const auto* Value = Placed.Find(Point)) return *Value;
+        const FVector P(Point);
+        const double Depth = RadiusM + SurfaceHeight(P.GetSafeNormal()) - P.Size();
+        if (Depth <= 2) return Soil;
+        // 沿用地表种子，用不同偏移的连续噪声生成矿脉。回填点不再查询天然矿层。
+        if (NoiseAt(P + FVector(127, 41, -83), 7) > .47) return IronOre;
+        if (NoiseAt(P + FVector(-61, 193, 27), 6) > .48) return CopperOre;
+        return Stone;
+    }
+
+    Inventory::EResource FHomeTerrain::SurfaceMaterial(FVector Point, FVector Normal) const
+    {
+        // 命中提示和矿脉着色使用同一个实体侧采样点。实际采集逐点结算。
+        const auto P = Point - Normal * .8;
+        return MaterialAt(FIntVector(FMath::RoundToInt(P.X), FMath::RoundToInt(P.Y), FMath::RoundToInt(P.Z)));
+    }
+
+    FBrushPlan FHomeTerrain::PlanBrush(ETool Tool, FVector Point, FVector Direction, int32 SoilAvailable) const
+    {
+        using namespace Inventory;
+        FBrushPlan Plan;
         if (Point.ContainsNaN() || Direction.ContainsNaN() || Point.GetAbsMax() > 1.e6 ||
             (Tool != ETool::Dig && Tool != ETool::Fill && Tool != ETool::Tunnel)) return {};
         if (Tool == ETool::Tunnel && !Direction.Normalize()) return {};
@@ -87,8 +116,6 @@ namespace GH::Planet
         };
         const auto Lo = Floor(Point.ComponentMin(End) - FVector(Band));
         const auto Hi = Floor(Point.ComponentMax(End) + FVector(Band));
-        FBox Bounds(ForceInit);
-        TArray<FIntVector> Cut;
         for (int32 Z = Lo.Z; Z <= Hi.Z; ++Z)
         for (int32 Y = Lo.Y; Y <= Hi.Y; ++Y)
         for (int32 X = Lo.X; X <= Hi.X; ++X)
@@ -101,32 +128,85 @@ namespace GH::Planet
             const double Brush = Distance - BrushRadius;
             const double Next = Tool == ETool::Fill ? FMath::Min(Old, Brush) : FMath::Max(Old, -Brush);
             if (FMath::IsNearlyEqual(Old, Next, 1.e-6)) continue;
-            Changes.Add(Key, float(Next));
-            if (Old < 0 && Next >= 0) Cut.Add(Key);
-            Bounds += P;
+            const float Value = float(Next);
+            Plan.Samples.Add(Key, Value);
+            // 只给实体与空气之间的变化计价，插值带和失去支撑的岩块不产出材料。
+            if (Old < 0 && Value >= 0)
+            {
+                Plan.Cut.Add(Key);
+                ++Plan.Amounts[MaterialAt(Key)];
+            }
+            else if (Old >= 0 && Value < 0)
+            {
+                const auto Item = SoilAvailable > 0 ? Soil : Stone;
+                if (Item == Soil) --SoilAvailable;
+                Plan.Filled.Add(Key, Item);
+                --Plan.Amounts[Item];
+            }
         }
-        if (!Bounds.IsValid) return {};
-        const int32 OldCount = Fallen.Num();
-        if (!Cut.IsEmpty()) Collapse(Cut);
+        return Plan;
+    }
 
-        // 按各自的范围更新，避免斜跨多块的岩层重建中间无关的地形。
-        TSet<FIntVector> Dirty;
-        const auto Include = [&](const FBox& Region)
+    TArray<FIntVector> FHomeTerrain::Apply(ETool Tool, FVector Point, FVector Direction, TSet<FIntVector>* Changed)
+    {
+        TSet<FIntVector> Local;
+        return CommitBrush(PlanBrush(Tool, Point, Direction, MAX_int32), Changed ? *Changed : Local);
+    }
+
+    TArray<FIntVector> FHomeTerrain::CommitBrush(const FBrushPlan& Plan, TSet<FIntVector>& Points)
+    {
+        Points.Reset();
+        for (const auto& [Key, Value] : Plan.Samples)
         {
-            // 边界采样同时影响相邻区块的三角形及法线。负坐标必须向下取整。
-            const auto First = Floor((Region.Min - FVector(2)) / ChunkSize);
-            const auto Last = Floor((Region.Max + FVector(1)) / ChunkSize);
+            Changes.Add(Key, Value);
+            Points.Add(Key);
+        }
+        if (Points.IsEmpty()) return {};
+        for (const auto& P : Plan.Cut) Placed.Remove(P);
+        Placed.Append(Plan.Filled);
+        const int32 OldCount = Fallen.Num();
+        if (!Plan.Cut.IsEmpty()) Collapse(Plan.Cut);
+
+        // 断裂可能影响笔刷范围之外的采样，必须随本次施工一起同步。
+        for (int32 I = OldCount; I < Fallen.Num(); ++I)
+        {
+            for (const auto& Cell : Fallen[I]->Cells) Placed.Remove(Cell);
+            Points.Append(Fallen[I]->Cells);
+        }
+        return MarkChunks(Points);
+    }
+
+    TArray<FIntVector> FHomeTerrain::ApplyDelta(const TMap<FIntVector, float>& Samples,
+        const TMap<FIntVector, Inventory::EResource>& Fills)
+    {
+        TSet<FIntVector> Points;
+        for (const auto& [Key, Value] : Samples)
+        {
+            Changes.Add(Key, Value);
+            if (const auto* Item = Fills.Find(Key)) Placed.Add(Key, *Item);
+            else Placed.Remove(Key);
+            Points.Add(Key);
+        }
+        return MarkChunks(Points);
+    }
+
+    TArray<FIntVector> FHomeTerrain::MarkChunks(const TSet<FIntVector>& Points)
+    {
+        // 一批增量可能横跨星球。只更新采样点邻域，包含共享边界和法线差分所需的一格。
+        const auto Chunk = [](FIntVector P)
+        {
+            return FIntVector(FMath::FloorToInt(double(P.X) / ChunkSize),
+                FMath::FloorToInt(double(P.Y) / ChunkSize), FMath::FloorToInt(double(P.Z) / ChunkSize));
+        };
+        TSet<FIntVector> Dirty;
+        for (const auto& Point : Points)
+        {
+            const auto First = Chunk(Point - FIntVector(2));
+            const auto Last = Chunk(Point + FIntVector(1));
             for (int32 Z = First.Z; Z <= Last.Z; ++Z)
             for (int32 Y = First.Y; Y <= Last.Y; ++Y)
             for (int32 X = First.X; X <= Last.X; ++X)
                 Dirty.Add(FIntVector(X,Y,Z));
-        };
-        Include(Bounds);
-        for (int32 I = OldCount; I < Fallen.Num(); ++I)
-        {
-            FBox Region(ForceInit);
-            for (const auto& P : Fallen[I]->Cells) Region += FVector(P);
-            Include(Region);
         }
         EditedChunks.Append(Dirty);
         return Dirty.Array();

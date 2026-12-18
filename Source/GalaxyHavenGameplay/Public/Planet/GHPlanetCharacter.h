@@ -3,9 +3,13 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "Planet/GHHomeTerrain.h"
-#include "Building/GHHomeBuilding.h"
+#include "Building/GHBlockTypes.h"
+#include "Building/GHBuildRequest.h"
+#include "Building/GHWinch.h"
 #include "GHPlanetCharacter.generated.h"
 
+class AGHGalaxyGameState;
+namespace GH::Building { struct FImpact; struct FBlockPlan; }
 namespace GH::Planet
 {
     enum class EBrushResult { Ready, Miss, TooFar, Overlap, Blocked };
@@ -18,17 +22,83 @@ class GALAXYHAVENGAMEPLAY_API AGHPlanetCharacter : public ACharacter
     GENERATED_BODY()
 
 public:
-    AGHPlanetCharacter();
-    static AGHPlanetCharacter* Land(APlayerController& Player, FVector Origin, double RadiusCm);
+    AGHPlanetCharacter(const FObjectInitializer& Initializer);
     void SetSprinting(bool bSprint);
     GH::Planet::EBrushResult TraceBrush(GH::Planet::ETool Tool, FVector Eye, FVector Aim, FHitResult& Hit) const;
-    TArray<FIntVector> EditTerrain(GH::Planet::ETool Tool, FVector Eye, FVector Aim);
+    UFUNCTION(Server, Reliable)
+    void ServerEditTerrain(uint8 Tool, FVector_NetQuantize10 Eye, FVector_NetQuantizeNormal Aim,
+        FVector_NetQuantize10 ExpectedHit, int32 InventoryRevision);
+
+    FText GetBrushFeedback() const;
+    bool WasBrushRejected() const { return bRejected; }
+    TArray<FIntVector> EditTerrain(GH::Planet::ETool Tool, FVector Eye, FVector Aim,
+        const FVector* ExpectedHit = nullptr, FText* Feedback = nullptr);
+    GH::Building::EPlacement PreviewBuild(FVector Eye, FVector Aim, GH::Building::EPart Part, int32 Turns,
+        GH::Building::FPiece& Plan, FGHBuildRequest& Request) const;
+    GH::Building::EPlacement PreviewDismantle(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
+        FGHBuildRequest& Request) const;
+    GH::Building::EPlacement PreviewBlast(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
+        FGHBuildRequest& Request) const;
+    GH::Building::EPlacement PreviewWall(FVector Eye, FVector Aim, FVector EndAim, EGHBuildAction Action,
+        GH::Building::FPiece& Plan, FGHBuildRequest& Request, GH::Building::FWallEdit* Edit = nullptr) const;
+    GH::Building::EPlacement PreviewBlock(FVector Eye, FVector Aim, FVector EndAim, GH::Building::Block::ETool Tool,
+        uint8 Material, GH::Building::FPiece& Plan, FGHBuildRequest& Request) const;
+    int32 SubmitBuild(const FGHBuildRequest& Request);
+    GH::Building::EPlacement PreviewWinch(FVector Eye, FVector Aim, FGHBuildRequest& Request,
+        FGHWinchPoint* Point = nullptr) const;
+    int32 SubmitWinchControl(EGHBuildAction Action);
+    const FGHWinchState& GetWinch() const { return Winch; }
+    int32 GetWinchPoints(FVector& A, FVector& B) const;
+    const FGHBuildReply& GetBuildReply() const { return LastBuildReply; }
+
+    UFUNCTION(Server, Reliable)
+    void ServerBuild(const FGHBuildRequest& Request, int32 Operation);
+
+    // 由服务端模块注册。共享模块不依赖专属模块。
+    DECLARE_DELEGATE_RetVal_ThreeParams(GH::Building::EPlacement, FBuildDecision,
+        AGHPlanetCharacter&, const FGHBuildRequest&, int32&);
+    static FBuildDecision BuildAuthority;
+
     GH::Building::EPlacement Build(FVector Eye, FVector Aim, GH::Building::EPart Part, int32 Turns,
         GH::Building::FPiece& Plan, bool bCommit);
     GH::Building::EPlacement Dismantle(FVector Eye, FVector Aim, GH::Building::FPiece& Plan, bool bCommit);
-    virtual void Tick(float DeltaSeconds) override;
+    virtual void BeginPlay() override;
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+    virtual void UnPossessed() override;
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
+    friend class FGHBuildAuthority;
+    GH::Building::EPlacement DecideBlock(const FGHBuildRequest& Request, int32& PieceId);
+    double NextBlockShot = 0;
+    GH::Building::EPlacement PlanBlocks(FVector Eye, FVector Aim, FVector EndAim, GH::Building::Block::ETool Tool,
+        uint8 Material, GH::Building::FPiece& Preview, FGHBuildRequest& Actual, GH::Building::FBlockPlan& Out) const;
+    friend class AGHGalaxyGameState;
+    UPROPERTY(Replicated)
+    FGHWinchState Winch;
+    double CableLength = 0;
+    GH::Building::EPlacement DecideWinch(const FGHBuildRequest& Request, int32& PieceId);
+    void RefreshWinch(const TArray<GH::Building::FPiece>& Parts, TConstArrayView<int32> Changed);
+    bool StepWinch(const AGHGalaxyGameState& State, double Seconds, int32 Budget, TArray<GH::Building::FImpact>& Batch);
+    void ReleaseWinch(const TCHAR* Reason);
+    void PublishWinch();
+
+    UFUNCTION(Client, Reliable)
+    void ClientBuildResult(int32 Operation, int32 PieceId, int32 Revision, uint8 Result, bool bReplay, EGHBuildAction Action);
+
+    int32 NextBuildOperation = 0;
+    int32 LastProcessedBuild = 0;
+    TMap<int32, FGHBuildReply> BuildReceipts;
+    FGHBuildReply LastBuildReply;
+
+    UFUNCTION(Client, Reliable)
+    void ClientBrushResult(bool bSuccess, const FText& Message);
+
+    double NextEditTime = 0;
+    double FeedbackUntil = 0;
+    bool bRejected = false;
+    FText BrushFeedback;
+    friend class AGHHomeScene;
+    static AGHPlanetCharacter* Land(APlayerController& Player, FVector Origin, double RadiusCm);
     GH::Planet::EBrushResult TraceSite(FVector Eye, FVector Aim, FHitResult& Hit) const;
-    FVector Center = FVector::ZeroVector;
 };

@@ -1,0 +1,25 @@
+#pragma once
+
+#include "Building/GHBlockTypes.h"
+#include "Building/GHWall.h"
+
+namespace GH::Building::Block
+{
+    // 地基覆盖 X/Z 的 -1、0 块和 Y 的 0、1 块。掩码按块号置位。
+    inline int32 Chunk(FIntVector P)
+    {
+        return (P.X >= 0 ? 1 : 0) | (P.Y >= Side ? 2 : 0) | (P.Z >= 0 ? 4 : 0);
+    }
+    GALAXYHAVENGAMEPLAY_API FName VisualTag(int32 ChunkIndex);
+    // 有序格表中增删格时连同跨面的邻块刷新，换料只重建本块外观。碰撞只更新占位变化的块。
+    GALAXYHAVENGAMEPLAY_API uint8 DirtyChunks(TConstArrayView<uint8> Before, TConstArrayView<uint8> After,
+        uint8* CollisionMask = nullptr);
+
+    // 只合并同一块内的实心格。盒子可跨材质，用地基局部坐标和厘米表示。
+    GALAXYHAVENGAMEPLAY_API TArray<Wall::FBoxPart> Boxes(TConstArrayView<uint8> Cells, uint8 Mask = 255);
+
+    // 同材质的共面外露面用一格厚的长方体和朝向指定。朝向已转为 UE 局部轴。
+    // 传入完整连通片，块界两侧互相遮挡。输入格式非法时不输出任何面。
+    using FFaceVisitor = TFunctionRef<void(const Wall::FBoxPart& Bounds, int32 Axis, int32 Sign, uint8 Material, int32 ChunkIndex)>;
+    GALAXYHAVENGAMEPLAY_API void VisitFaces(TConstArrayView<uint8> Cells, FFaceVisitor Visit, uint8 Mask = 255);
+}

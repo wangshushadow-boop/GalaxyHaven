@@ -1,19 +1,24 @@
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetMovement.h"
+#include "Inventory/GHInventoryComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 
-AGHPlanetCharacter::AGHPlanetCharacter()
+AGHPlanetCharacter::AGHPlanetCharacter(const FObjectInitializer& Initializer)
+    : Super(Initializer.SetDefaultSubobjectClass<UGHPlanetMovement>(ACharacter::CharacterMovementComponentName))
 {
-    PrimaryActorTick.bCanEverTick = true;
+    bReplicates = true;
+    SetReplicateMovement(true);
     bUseControllerRotationYaw = false;
     GetCapsuleComponent()->InitCapsuleSize(35.f, 90.f);
     auto* Movement = GetCharacterMovement();
     Movement->bOrientRotationToMovement = true;
     Movement->RotationRate = FRotator(0, 620, 0);
-    SetSprinting(false);
+    Movement->MaxWalkSpeed = 500.f;
     Movement->JumpZVelocity = 460.f;
     Movement->AirControl = .35f;
     Movement->SetWalkableFloorAngle(52.f);
@@ -21,14 +26,13 @@ AGHPlanetCharacter::AGHPlanetCharacter()
 
 void AGHPlanetCharacter::SetSprinting(bool bSprint)
 {
-    GetCharacterMovement()->MaxWalkSpeed = bSprint ? 700.f : 500.f;
+    CastChecked<UGHPlanetMovement>(GetCharacterMovement())->bSprinting = bSprint;
 }
 
 AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, FVector Origin, double RadiusCm)
 {
     auto* World = Player.GetWorld();
-    if (!World || World->GetNetMode() != NM_Standalone || !Player.IsLocalController() ||
-        RadiusCm <= 0) return nullptr;
+    if (!World || !Player.HasAuthority() || RadiusCm <= 0) return nullptr;
 
     const auto* Capsule = GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent();
     const double Height = Capsule->GetScaledCapsuleHalfHeight();
@@ -37,24 +41,37 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, FVector 
     Params.ObjectFlags |= RF_Transient;
     Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
 
-    // 优先选择向阳面的平原。碰撞尚未就绪时不生成角色。
+    // 先在已有角色身旁找落点，再搜索向阳面的平原。两者使用相同的坡度和胶囊检查。
+    const AGHPlanetCharacter* Neighbor = nullptr;
+    for (auto It = World->GetPlayerControllerIterator(); It; ++It)
+    {
+        if (!It->IsValid()) continue;
+        Neighbor = Cast<AGHPlanetCharacter>(It->Get()->GetPawn());
+        if (Neighbor) break;
+    }
+    const int32 Nearby = Neighbor ? 8 : 0;
     constexpr int32 Samples = 96;
-    for (int32 I = 0; I < 2 * Samples; ++I)
+    for (int32 I = -Nearby; I < 2 * Samples; ++I)
     {
         const int32 Index = I % Samples;
-        const FVector Up = FRotator(52 - (Index % 8) * 7, (Index / 8) * 11 - 45, 0).Vector();
+        FVector Up;
+        if (I < 0)
+        {
+            const auto Offset = Neighbor->GetActorRightVector().RotateAngleAxis(45 * (I + Nearby), Neighbor->GetActorUpVector());
+            Up = (Neighbor->GetActorLocation() + Offset * 260 - Origin).GetSafeNormal();
+        }
+        else Up = FRotator(52 - (Index % 8) * 7, (Index / 8) * 11 - 45, 0).Vector();
         FHitResult Hit;
         if (!World->LineTraceSingleByChannel(Hit, Origin + Up * (RadiusCm + 2000), Origin, ECC_Visibility, Query) ||
             !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) continue;
         const double Relief = FVector::Dist(Hit.ImpactPoint, Origin) - RadiusCm;
         if (Up.Dot(Hit.ImpactNormal) < .95 || Relief < -850) continue;
-        if (I < Samples && (Relief < 0 || Relief > 350)) continue;
+        if (I >= 0 && I < Samples && (Relief < 0 || Relief > 350)) continue;
 
         const FRotator Facing = FRotationMatrix::MakeFromZX(Up, FVector::UpVector).Rotator();
         const FVector Start = Hit.ImpactPoint + Up * (Height + 12);
         auto* Walker = World->SpawnActor<AGHPlanetCharacter>(Start, Facing, Params);
         if (!Walker) continue;
-        Walker->Center = Origin;
         Walker->GetCharacterMovement()->SetGravityDirection(-Up);
         Player.Possess(Walker);
         if (Player.GetPawn() == Walker)
@@ -68,11 +85,11 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, FVector 
     return nullptr;
 }
 
-void AGHPlanetCharacter::Tick(float DeltaSeconds)
+void AGHPlanetCharacter::BeginPlay()
 {
-    Super::Tick(DeltaSeconds);
-    // 移动组件先于角色更新，按本步结束的位置准备下一步的重力与跳跃方向。
-    const FVector Down = (Center - GetActorLocation()).GetSafeNormal();
+    Super::BeginPlay();
+    // 自主代理在第一帧预测前初始化重力，模拟代理随后接收 UE 的重力方向复制。
+    const FVector Down = (GH::Planet::HomeCenter - GetActorLocation()).GetSafeNormal();
     if (!Down.IsNearlyZero()) GetCharacterMovement()->SetGravityDirection(Down);
 }
 
@@ -80,7 +97,9 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
 {
     using namespace GH::Planet;
     const UWorld* World = GetWorld();
-    if (!World || World->GetNetMode() != NM_Standalone || !HasAuthority() || !IsPlayerControlled() ||
+    const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+    const auto* Scene = State ? State->GetHomeScene() : nullptr;
+    if (!Scene || !Scene->IsReady() || (!HasAuthority() && !IsLocallyControlled()) || !IsPlayerControlled() ||
         Eye.ContainsNaN() || Aim.ContainsNaN() || !Aim.Normalize() ||
         FVector::DistSquared(Eye, GetActorLocation()) > FMath::Square(900.0)) return EBrushResult::Miss;
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeBrush), true, this);
@@ -95,62 +114,21 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
     return EBrushResult::Ready;
 }
 
-GH::Building::EPlacement AGHPlanetCharacter::Build(FVector Eye, FVector Aim, GH::Building::EPart Part, int32 Turns,
-    GH::Building::FPiece& Plan, bool bCommit)
-{
-    using namespace GH::Building;
-    using GH::Planet::EBrushResult;
-    FHitResult Hit;
-    const auto Ray = TraceSite(Eye, Aim, Hit);
-    if (Ray == EBrushResult::TooFar) return EPlacement::TooFar;
-    if (Ray == EBrushResult::Blocked) return EPlacement::Blocked;
-    if (Ray != EBrushResult::Ready) return EPlacement::Miss;
-    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State || !State->HomeTerrain) return EPlacement::Miss;
-    // 提交时从射线重新求解，客户端不提交构件坐标。
-    const auto Result = GH::Building::Plan(*GetWorld(), Center, State->HomePieces, Hit, Part, Turns, Plan);
-    if (Result != EPlacement::Ready) return Result;
-    if (FVector::DistSquared(Plan.Pose().GetLocation(), GetActorLocation()) > FMath::Square(1200.0))
-        return EPlacement::TooFar;
-    if (bCommit)
-    {
-        // 复用已清理的槽位，保留其余构件的碰撞索引。
-        const int32 Free = State->HomePieces.IndexOfByPredicate([](const FPiece& P)
-        {
-            return P.bRemoved && !P.Body.IsValid();
-        });
-        if (Free == INDEX_NONE) State->HomePieces.Add(Plan);
-        else State->HomePieces[Free] = Plan;
-    }
-    return Result;
-}
-
 GH::Building::EPlacement AGHPlanetCharacter::Dismantle(FVector Eye, FVector Aim, GH::Building::FPiece& Plan, bool bCommit)
 {
     using namespace GH::Building;
-    using GH::Planet::EBrushResult;
-    FHitResult Hit;
-    const auto Ray = TraceSite(Eye, Aim, Hit);
-    if (Ray == EBrushResult::TooFar) return EPlacement::TooFar;
-    if (Ray == EBrushResult::Blocked) return EPlacement::Blocked;
-    if (Ray != EBrushResult::Ready) return EPlacement::Miss;
-    const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
-    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!Box || !State || !State->HomeTerrain || !State->HomePieces.IsValidIndex(Box->PieceIndex)) return EPlacement::Miss;
-    auto& Target = State->HomePieces[Box->PieceIndex];
-    if (Target.bRemoved || Target.Body.Get() != Box) return EPlacement::Miss;
-    Plan = Target;
-    if (bCommit)
-    {
-        Target.bRemoved = true;
-        if (!Target.Motion) State->ResolveSupports(Target.Floor);
-    }
-    return EPlacement::Ready;
+    FGHBuildRequest Request;
+    const auto Result = PreviewDismantle(Eye, Aim, Plan, Request);
+    if (!bCommit || Result != EPlacement::Ready) return Result;
+    if (!HasAuthority()) return SubmitBuild(Request) ? EPlacement::Ready : EPlacement::Invalid;
+    int32 Id = 0;
+    return BuildAuthority.IsBound() ? BuildAuthority.Execute(*this, Request, Id) : EPlacement::Invalid;
 }
 
 GH::Planet::EBrushResult AGHPlanetCharacter::TraceBrush(GH::Planet::ETool Tool, FVector Eye, FVector Aim, FHitResult& Hit) const
 {
     using namespace GH::Planet;
+    if (Tool != ETool::Dig && Tool != ETool::Fill && Tool != ETool::Tunnel) return EBrushResult::Miss;
     const auto Result = TraceSite(Eye, Aim, Hit);
     if (Result != EBrushResult::Ready) return Result;
     if (!Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) return EBrushResult::Miss;
@@ -158,11 +136,10 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceBrush(GH::Planet::ETool Tool, 
     // 填土时为胶囊和插值误差留出空间，防止角色被埋进新网格。
     if (Tool == ETool::Fill)
     {
-        const FVector Body = GetActorLocation(), Target = Hit.ImpactPoint;
-        const double R = GetCapsuleComponent()->GetScaledCapsuleRadius();
-        const FVector Half = GetActorUpVector() * (GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - R);
-        if (FMath::PointDistToSegment(Target, Body - Half, Body + Half) < FHomeTerrain::BrushRadius * 100 + R + 40)
-            return EBrushResult::Overlap;
+        const FVector Target = Hit.ImpactPoint;
+        // 检查现场所有玩家，包括发起者和正在经过施工区域的其他玩家。
+        if (GetWorld()->OverlapAnyTestByObjectType(Target, FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn),
+            FCollisionShape::MakeSphere(FHomeTerrain::BrushRadius * 100 + 40))) return EBrushResult::Overlap;
         // 填土不能覆盖已落地的岩块或建筑。
         FCollisionObjectQueryParams Objects(ECC_PhysicsBody);
         Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
@@ -172,11 +149,84 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceBrush(GH::Planet::ETool Tool, 
     return EBrushResult::Ready;
 }
 
-TArray<FIntVector> AGHPlanetCharacter::EditTerrain(GH::Planet::ETool Tool, FVector Eye, FVector Aim)
+void AGHPlanetCharacter::ServerEditTerrain_Implementation(uint8 Tool, FVector_NetQuantize10 Eye,
+    FVector_NetQuantizeNormal Aim, FVector_NetQuantize10 ExpectedHit, int32 InventoryRevision)
 {
+    const double Now = GetWorld()->GetTimeSeconds();
+    if (Now < NextEditTime) return;
+    NextEditTime = Now + .1;
+    auto* Inventory = GetController() ? GetController()->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+    if (!Inventory || InventoryRevision <= 0 || Inventory->GetSnapshot().Revision != InventoryRevision)
+    {
+        ClientBrushResult(false, NSLOCTEXT("GHPlanet", "StaleBag", "库存已变化，请重新瞄准施工"));
+        return;
+    }
+    FText Message;
+    const bool bSuccess = !EditTerrain(static_cast<GH::Planet::ETool>(Tool), Eye, Aim, &ExpectedHit, &Message).IsEmpty();
+    if (!bSuccess && Message.IsEmpty())
+        Message = NSLOCTEXT("GHPlanet", "Rejected", "施工未生效，请检查目标与周围玩家后重试");
+    ClientBrushResult(bSuccess, Message);
+}
+
+void AGHPlanetCharacter::ClientBrushResult_Implementation(bool bSuccess, const FText& Message)
+{
+    bRejected = !bSuccess;
+    BrushFeedback = Message;
+    FeedbackUntil = GetWorld()->GetTimeSeconds() + 2.5;
+}
+
+FText AGHPlanetCharacter::GetBrushFeedback() const
+{
+    return GetWorld()->GetTimeSeconds() < FeedbackUntil ? BrushFeedback : FText::GetEmpty();
+}
+
+TArray<FIntVector> AGHPlanetCharacter::EditTerrain(GH::Planet::ETool Tool, FVector Eye, FVector Aim,
+    const FVector* ExpectedHit, FText* Feedback)
+{
+    if (!HasAuthority()) return {};
     FHitResult Hit;
-    if (TraceBrush(Tool, Eye, Aim, Hit) != GH::Planet::EBrushResult::Ready) return {};
+    const auto Result = TraceBrush(Tool, Eye, Aim, Hit);
+    if (Result != GH::Planet::EBrushResult::Ready)
+    {
+        UE_LOG(LogTemp, Verbose, TEXT("GalaxyHaven terrain rejected tool=%d result=%d"), int32(Tool), int32(Result));
+        return {};
+    }
+    // 客户端命中点只用于拒绝过期的瞄准。另一人挖走表面后，不能误挖后方洞壁。
+    if (ExpectedHit && (ExpectedHit->ContainsNaN() || FVector::DistSquared(*ExpectedHit, Hit.ImpactPoint) > 25. * 25.))
+    {
+        UE_LOG(LogTemp, Verbose, TEXT("GalaxyHaven terrain rejected stale target"));
+        return {};
+    }
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || !State->HomeTerrain) return {};
-    return State->HomeTerrain->Apply(Tool, (Hit.ImpactPoint - Center) / 100.0, Aim);
+    auto* Bag = GetController() ? GetController()->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+    if (!Bag) return {};
+    using namespace GH::Inventory;
+    const auto& Stock = Bag->GetSnapshot();
+    const auto Plan = State->HomeTerrain->PlanBrush(Tool, (Hit.ImpactPoint - GH::Planet::HomeCenter) / 100.0,
+        Aim, Stock.Quantity(Soil));
+    if (Plan.Samples.IsEmpty()) return {};
+    // 游戏线程内同步结算。库存拒绝时尚未改动密度、承重、碰撞或网络队列。
+    FText Error;
+    if (!Bag->ApplyMaterials(Plan.Amounts, Stock.Revision, Error))
+    {
+        if (Feedback) *Feedback = Error;
+        return {};
+    }
+    TSet<FIntVector> Points;
+    auto Dirty = State->HomeTerrain->CommitBrush(Plan, Points);
+    ++State->TerrainRevision;
+    if (Feedback)
+    {
+        FString Summary;
+        for (int32 I = 0; I < ResourceCount; ++I)
+            if (Plan.Amounts[I]) Summary += FString::Printf(TEXT("%s %+d   "), Resources[I].Name, Plan.Amounts[I]);
+        *Feedback = FText::FromString(Summary.TrimEnd());
+    }
+    auto* Scene = State->GetHomeScene();
+    Scene->RefreshTerrain(Dirty);
+    Scene->OnTerrainEdited.Broadcast(Points);
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven terrain committed player=%s tool=%d samples=%d chunks=%d total=%d"),
+        *GetName(), int32(Tool), Points.Num(), Dirty.Num(), State->HomeTerrain->GetChanges().Num());
+    return Dirty;
 }

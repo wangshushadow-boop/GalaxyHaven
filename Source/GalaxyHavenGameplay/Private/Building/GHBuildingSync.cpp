@@ -1,0 +1,397 @@
+#include "Building/GHBuildingSync.h"
+#include "Building/GHBuildingReplica.h"
+#include "Building/GHBuildingDebris.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "Misc/Crc.h"
+#include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetCharacter.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+// 三端对照离散的构件归属和接头输入。运动浮点值随物理步变化，不参与摘要。
+static void TraceBuildingState(const TArray<FGHPlacedPart>& Parts, int32 Revision)
+{
+    if (!FParse::Param(FCommandLine::Get(), TEXT("GHTraceBuildSync"))) return;
+    uint32 CRC = 0;
+    for (const auto& Part : Parts)
+    {
+        const int32 Fields[] = {Part.Id, Part.FloorId, Part.Revision, Part.Kind, Part.Slot,
+            Part.Contacts, Part.GroupId, Part.bRemoved, Part.BrokenSupports.Num(), Part.WallId, Part.Cells.Num()};
+        CRC = FCrc::MemCrc32(Fields, sizeof(Fields), CRC);
+        if (!Part.Cells.IsEmpty()) CRC = FCrc::MemCrc32(Part.Cells.GetData(), Part.Cells.Num(), CRC);
+        for (const int32 Lower : Part.BrokenSupports) CRC = FCrc::MemCrc32(&Lower, sizeof(Lower), CRC);
+    }
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building state rev=%d parts=%d crc=%08x"), Revision, Parts.Num(), CRC);
+}
+#endif
+
+void AGHGalaxyGameState::PublishPieces(TConstArrayView<int32> Indices)
+{
+    check(HasAuthority() && !Indices.IsEmpty());
+    ++BuildRevision;
+    // 在同一笔提交里追踪材料。不得等下一帧补墙后才检查已经消失的格子。
+    if (auto* Scene = GetHomeScene())
+        for (const auto& Pair : Scene->PreviousPawns)
+            if (auto* Player = Pair.Key.Get()) Player->RefreshWinch(HomePieces, Indices);
+    auto& Delta = BuildHistory[BuildRevision % HistorySize];
+    Delta.Reset(Indices.Num());
+    for (int32 Index : Indices)
+    {
+        const auto& Part = HomePieces[Index];
+        // 同一笔拆除、断裂或地形更新只提交一个版本。记录保留原 ID，不复用旧槽中的构件。
+        if (Index == Buildings.Num()) Buildings.AddDefaulted();
+        auto& Record = Buildings[Index];
+        const auto Previous = MoveTemp(Record);
+        Record.Id = Part.Id;
+        Record.FloorId = Part.FloorId;
+        Record.Kind = static_cast<uint8>(Part.Kind);
+        Record.Slot = Part.Slot;
+        Record.Floor = Part.Floor;
+        Record.FoundationDepth = Part.FoundationDepth;
+        Record.Contacts = Part.Contacts;
+        Record.bRemoved = Part.bRemoved;
+        Record.GroupId = Part.GroupId;
+        Record.WallId = Part.WallId;
+        Record.Cells = Part.Cells;
+        Record.BrokenSupports = Part.BrokenSupports;
+        Record.Revision = BuildRevision;
+        auto& Wire = Delta.Add_GetRef(Record);
+        GH::Building::PackWall(Wire, Previous.Id ? &Previous : nullptr);
+#if WITH_DEV_AUTOMATION_TESTS
+        if (Wire.WallId && FParse::Param(FCommandLine::Get(), TEXT("GHTraceBuildSync")))
+            UE_LOG(LogTemp, Display, TEXT("GalaxyHaven wall delta rev=%d wall=%d part=%d group=%d blocks=%d crc=%08x"),
+                BuildRevision, Wire.WallId, Wire.Id, Wire.GroupId, Wire.Blocks.Num(), Wire.ShapeCRC);
+#endif
+    }
+#if WITH_DEV_AUTOMATION_TESTS
+    TraceBuildingState(Buildings, BuildRevision);
+#endif
+    OnBuildingsChanged.Broadcast();
+}
+
+GH::Building::EApply AGHGalaxyGameState::ReceiveBuildings(int32 Base, int32 Revision,
+    TConstArrayView<FGHPlacedPart> Records)
+{
+    using namespace GH::Building;
+    check(!HasAuthority());
+#if WITH_DEV_AUTOMATION_TESTS
+    // 仅测试用，保存一整笔未安装的增量，供恢复后重放。
+    if (bSkipNextDelta && Base != INDEX_NONE && Revision > BuildRevision)
+    {
+        bSkipNextDelta = false;
+        SkippedRecords.Reset();
+        SkippedRecords.Append(Records.GetData(), Records.Num());
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building test skip revision=%d"), Revision);
+        return EApply::Ignored;
+    }
+#endif
+    const auto Result = ApplyRecords(Buildings, BuildRevision, Base, Revision, Records);
+    if (Result != EApply::Applied) return Result;
+
+    // 两个数组都按 ID 排序。只复用同一构件、同一姿态的静态盒，消失或改形的旧盒先撤下。
+    auto* Scene = GetHomeScene();
+    TArray<FPiece> Next;
+    Next.Reserve(Buildings.Num());
+    int32 Old = 0;
+    const auto RemoveOld = [&]
+    {
+        if (auto* Box = HomePieces[Old].Body.Get(); Box && Scene) Scene->RemoveBuilding(*Box);
+        ++Old;
+    };
+    for (const auto& Record : Buildings)
+    {
+        auto& Part = Next.AddDefaulted_GetRef();
+        Part.Id = Record.Id;
+        Part.FloorId = Record.FloorId;
+        Part.Kind = static_cast<EPart>(Record.Kind);
+        Part.Slot = Record.Slot;
+        Part.Floor = Record.Floor;
+        Part.FoundationDepth = Record.FoundationDepth;
+        Part.Contacts = Record.Contacts;
+        Part.bRemoved = Record.bRemoved;
+        Part.GroupId = Record.GroupId;
+        Part.WallId = Record.WallId;
+        Part.Cells = Record.Cells;
+        Part.BrokenSupports = Record.BrokenSupports;
+        while (Old < HomePieces.Num() && HomePieces[Old].Id < Part.Id) RemoveOld();
+        if (Old == HomePieces.Num() || HomePieces[Old].Id != Part.Id) continue;
+        const auto& Previous = HomePieces[Old];
+        if (Previous.Fixed() && Part.Fixed() && Previous.Kind == Part.Kind && Previous.Slot == Part.Slot &&
+            Previous.Floor.Equals(Part.Floor) && Previous.FoundationDepth == Part.FoundationDepth &&
+            (Previous.Cells == Part.Cells || (Part.Kind == EPart::Block && Scene && Scene->IsReady())))
+        {
+            if (Previous.Cells == Part.Cells) Part.Body = Previous.Body;
+            else Scene->RefreshBlock(Previous,Part);
+            ++Old;
+        }
+        else RemoveOld();
+    }
+    while (Old < HomePieces.Num()) RemoveOld();
+    HomePieces = MoveTemp(Next);
+    if (Scene && Scene->IsReady()) Scene->SyncBuildings();
+#if WITH_DEV_AUTOMATION_TESTS
+    TraceBuildingState(Buildings, BuildRevision);
+#endif
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building applied base=%d rev=%d records=%d parts=%d"),
+        Base, Revision, Records.Num(), HomePieces.Num());
+    return Result;
+}
+
+#if WITH_DEV_AUTOMATION_TESTS
+bool AGHGalaxyGameState::ReplaySkippedBuildDeltaForTest()
+{
+    if (HasAuthority() || SkippedRecords.IsEmpty()) return false;
+    const int32 Revision = SkippedRecords[0].Revision;
+    const auto Result = ReceiveBuildings(Revision - 1, Revision, SkippedRecords);
+    SkippedRecords.Reset();
+    return Result == GH::Building::EApply::Ignored;
+}
+#endif
+
+int32 GH::Building::NextBase(int32 Confirmed, int32 Latest, int32 Capacity)
+{
+    return Confirmed < 0 || Latest - Confirmed > Capacity ? INDEX_NONE : Confirmed;
+}
+
+GH::Building::EPage GH::Building::FInbox::Append(const FGHBuildingPage& Page)
+{
+    if (Page.Offset < 0 || Page.Offset != Records.Num() || Page.Total < Page.Offset ||
+        Page.Records.Num() > PageSize || Page.Records.Num() > Page.Total - Page.Offset ||
+        (Page.Records.IsEmpty() && Page.Total != 0)) return EPage::Invalid;
+    if (!Page.Offset)
+    {
+        Base = Page.Base;
+        Revision = Page.Revision;
+        Total = Page.Total;
+    }
+    if (Page.Base != Base || Page.Revision != Revision || Page.Total != Total) return EPage::Invalid;
+    int32 Words = 0;
+    for (const auto& Record : Page.Records)
+    {
+        if (Record.BlockWords.Num() > 1280) return EPage::Invalid;
+        Words += Record.BlockWords.Num();
+    }
+    if (Words > 2048) return EPage::Invalid;
+    Records.Append(Page.Records);
+    return Records.Num() == Total ? EPage::Complete : EPage::More;
+}
+
+GH::Building::EAck GH::Building::FDelivery::Confirm(int32 AppliedRevision, bool bMore, bool bRejected)
+{
+    // 中间页只确认收件。末页必须已提交整个版本，即便后面再没有玩家施工。
+    if (!bRejected && bMore) return EAck::More;
+    if (!bRejected && AppliedRevision >= Revision)
+    {
+        bRetriedSnapshot = false;
+        return EAck::Complete;
+    }
+    if (Base == INDEX_NONE && bRetriedSnapshot) return EAck::Failed;
+    bRetriedSnapshot = Base == INDEX_NONE;
+    Revision = INDEX_NONE;
+    return EAck::Snapshot;
+}
+
+UGHBuildingSync::UGHBuildingSync()
+{
+    SetIsReplicatedByDefault(true);
+    PrimaryComponentTick.bCanEverTick = true;
+    PrimaryComponentTick.bStartWithTickEnabled = false;
+}
+
+void UGHBuildingSync::BeginSync(FSimpleDelegate WhenReady)
+{
+    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (!State || !State->HasAuthority()) return;
+    OnCaughtUp = MoveTemp(WhenReady);
+    State->OnBuildingsChanged.AddUObject(this, &ThisClass::SendNext);
+    SendNext();
+}
+
+void UGHBuildingSync::SendNext()
+{
+    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (bSending || !State || Delivery.Revision == State->BuildRevision) return;
+    // 慢客户端超出共享历史窗口时直接从最新快照重建，不积压每个玩家的未发送队列。
+    Delivery.Base = GH::Building::NextBase(Delivery.Revision, State->BuildRevision, State->HistorySize);
+    if (Delivery.Base == INDEX_NONE)
+    {
+        Delivery.Revision = State->BuildRevision;
+        Outgoing = State->Buildings;
+        for (auto& Part : Outgoing) GH::Building::PackWall(Part);
+    }
+    else
+    {
+        ++Delivery.Revision;
+        Outgoing = State->BuildHistory[Delivery.Revision % State->HistorySize];
+    }
+    Offset = 0;
+    bSending = true;
+    SendPage();
+}
+
+void UGHBuildingSync::SendPage()
+{
+    int32 Limit = GH::Building::PageSize;
+#if WITH_DEV_AUTOMATION_TESTS
+    // 联调时可缩小分页，少量构件也能覆盖跨页接收。
+    FParse::Value(FCommandLine::Get(), TEXT("GHBuildPageSize="), Limit);
+    Limit = FMath::Clamp(Limit, 1, GH::Building::PageSize);
+#endif
+    FGHBuildingPage Page;
+    Page.Sequence = ++Sequence;
+    Page.Base = Delivery.Base;
+    Page.Revision = Delivery.Revision;
+    Page.Offset = Offset;
+    Page.Total = Outgoing.Num();
+    // 限制三维材料增量每页至 8 KiB，并保留原有记录数上限。
+    int32 Count = 0, Words = 0;
+    while (Count < Limit && Offset+Count < Page.Total)
+    {
+        Words += Outgoing[Offset+Count].BlockWords.Num();
+        if (Words > 2048) break;
+        ++Count;
+    }
+    if (Count) Page.Records.Append(Outgoing.GetData() + Offset, Count);
+    Offset += Count;
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building page player=%s seq=%u base=%d rev=%d offset=%d count=%d total=%d"),
+        *GetOwner()->GetName(), Sequence, Page.Base, Page.Revision, Page.Offset, Count, Page.Total);
+    ClientPage(Page);
+}
+
+void UGHBuildingSync::ClientPage_Implementation(const FGHBuildingPage& Page)
+{
+    using namespace GH::Building;
+    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (!State || Page.Sequence <= Sequence) return;
+    Sequence = Page.Sequence;
+    const auto Status = Inbox.Append(Page);
+    if (Status == EPage::More)
+    {
+        State->bWaitingForBuildings = true;
+        SetComponentTickEnabled(false);
+        ServerAck(Sequence, State->BuildRevision, false);
+        return;
+    }
+#if WITH_DEV_AUTOMATION_TESTS
+    // 仅指定客户端故意破坏两次首批快照，走正常的解包、拒绝和重试路径。
+    if (Status == EPage::Complete && Inbox.Base == INDEX_NONE && State->BuildRevision == INDEX_NONE &&
+        State->RecoveryCount < 2 && FParse::Param(FCommandLine::Get(), TEXT("GHRejectBuildSnapshots")))
+    {
+        if (Inbox.Records.IsEmpty()) Inbox.Records.AddDefaulted();
+        Inbox.Records.Last().Id = 0;
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building test reject snapshot rev=%d attempt=%d"),
+            Page.Revision, State->RecoveryCount + 1);
+    }
+#endif
+    const auto Result = Status == EPage::Complete ?
+        State->ReceiveBuildings(Inbox.Base, Inbox.Revision, Inbox.Records) : EApply::NeedSnapshot;
+    Inbox = {};
+    int32 AppliedRevision = State->BuildRevision;
+#if WITH_DEV_AUTOMATION_TESTS
+    if (Result == EApply::Ignored && AppliedRevision < Page.Revision && State->bDiscardAfterAck)
+    {
+        // 在临时副本上完成真实校验与提交，确认后丢弃该副本，模拟下一笔才发现的缺口。
+        auto Temporary = State->Buildings;
+        ApplyRecords(Temporary, AppliedRevision, Page.Base, Page.Revision, State->SkippedRecords);
+        State->bDiscardAfterAck = false;
+    }
+#endif
+    const bool bRejected = Result == EApply::NeedSnapshot;
+    ServerAck(Sequence, AppliedRevision, bRejected);
+    if (bRejected || AppliedRevision < Page.Revision)
+    {
+        State->bWaitingForBuildings = true;
+        SetComponentTickEnabled(false);
+#if WITH_DEV_AUTOMATION_TESTS
+        ++State->RecoveryCount;
+#endif
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building resync current=%d base=%d rev=%d"),
+            State->BuildRevision, Page.Base, Page.Revision);
+        return;
+    }
+    if (Result == EApply::Ignored) return;
+    // 确认接收不等待残件 Actor。若传输期间残件被清理，后续移除版本仍能到达。
+    CheckScene();
+}
+
+void UGHBuildingSync::ServerAck_Implementation(uint32 InSequence, int32 AppliedRevision, bool bRejected)
+{
+    using namespace GH::Building;
+    if (!bSending || InSequence != Sequence) return;
+    const auto Result = Delivery.Confirm(AppliedRevision, Offset < Outgoing.Num(), bRejected);
+    if (Result == EAck::More)
+    {
+        SendPage();
+        return;
+    }
+    Outgoing.Empty();
+    bSending = false;
+    if (Result == EAck::Failed)
+    {
+        OnCaughtUp.Unbind();
+        if (auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>()) State->OnBuildingsChanged.RemoveAll(this);
+        UE_LOG(LogTemp, Error, TEXT("GalaxyHaven building snapshot rejected rev=%d"), Delivery.Revision);
+        ClientSyncFailed(Delivery.Revision);
+        return;
+    }
+    SendNext();
+}
+
+void UGHBuildingSync::ClientSyncFailed_Implementation(int32 InRevision)
+{
+    SetComponentTickEnabled(false);
+    if (auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>())
+    {
+        State->bWaitingForBuildings = true;
+        State->HomeError = NSLOCTEXT("GHBuilding", "SyncFailed", "建筑快照连续校验失败，请重新连接服务器。");
+    }
+    UE_LOG(LogTemp, Warning, TEXT("GalaxyHaven building sync failed rev=%d"), InRevision);
+}
+
+void UGHBuildingSync::CheckScene()
+{
+    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    auto* Scene = State ? State->GetHomeScene() : nullptr;
+    if (!Scene || !Scene->IsReady()) return;
+    // 新的动态组可能还在另一个通道上。碰撞未就绪时不允许本地试放或拆除。
+    State->bWaitingForBuildings = State->GetHomePieces().ContainsByPredicate([Scene](const auto& Part)
+    {
+        return (Part.Fixed() && !Part.Body.IsValid()) || (Part.GroupId && !Scene->FindDebris(Part.GroupId));
+    });
+    if (State->bWaitingForBuildings)
+    {
+        SetComponentTickEnabled(true);
+        return;
+    }
+    // 首次分配角色前等待所有碰撞通道。后续版本仍按页独立确认。
+    const auto* Controller = CastChecked<APlayerController>(GetOwner());
+    if (Controller->GetPawn())
+    {
+        SetComponentTickEnabled(false);
+        return;
+    }
+    SetComponentTickEnabled(true);
+    const int32 Build = State->GetBuildRevision();
+    const int32 Terrain = State->GetTerrainRevision();
+    if (Terrain < 0 || (ConfirmedBuild == Build && ConfirmedTerrain == Terrain)) return;
+    ConfirmedBuild = Build;
+    ConfirmedTerrain = Terrain;
+    ServerSceneReady(Build, Terrain);
+}
+
+void UGHBuildingSync::TickComponent(float DeltaTime, ELevelTick Type, FActorComponentTickFunction* Tick)
+{
+    Super::TickComponent(DeltaTime, Type, Tick);
+    CheckScene();
+}
+
+void UGHBuildingSync::ServerSceneReady_Implementation(int32 Build, int32 Terrain)
+{
+    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (!State || !OnCaughtUp.IsBound() || bSending || Build != Delivery.Revision ||
+        Build != State->GetBuildRevision() || Terrain != State->GetTerrainRevision()) return;
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building ready player=%s rev=%d terrain=%d parts=%d"),
+        *GetOwner()->GetName(), Build, Terrain, State->GetHomePieces().Num());
+    OnCaughtUp.Execute();
+    OnCaughtUp.Unbind();
+}

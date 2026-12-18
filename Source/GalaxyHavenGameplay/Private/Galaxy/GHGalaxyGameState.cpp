@@ -1,8 +1,11 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHGalaxySubsystem.h"
+#include "Building/GHBuildingDebris.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHHomeTerrain.h"
+#include "Planet/GHHomeScene.h"
 
 void AGHGalaxyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
@@ -12,17 +15,25 @@ void AGHGalaxyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 
 void AGHGalaxyGameState::PublishChart()
 {
-    if (!HasAuthority())
+    // 版本和编号以当前世界的 GameState 为会话边界。重开家园不能重发星图或清空历史。
+    if (!HasAuthority() || HomeTerrain.IsValid())
     {
         return;
     }
 
     const auto* Galaxy = GetWorld()->GetSubsystem<UGHGalaxySubsystem>();
     const auto* Map = Galaxy ? Galaxy->GetPublicMap() : nullptr;
+    CloseHome();
+    HomePieces.Reset();
+    BlockDamage.Reset();
+    Buildings.Reset();
+    for (auto& Delta : BuildHistory) Delta.Reset();
+    BuildRevision = TerrainRevision = 0;
     Chart = {};
+    if (FMath::IsFinite(BlastRadiusCm) && BlastRadiusCm > 0) Chart.BlastRadius = BlastRadiusCm;
+    HomeError = FText::GetEmpty();
     LocalHome.Reset();
     HomeTerrain.Reset();
-    HomePieces.Reset();
     if (!Map)
     {
         Chart.bFailed = true;
@@ -62,22 +73,82 @@ void AGHGalaxyGameState::PublishChart()
         Destination.Previous = Indices.FindChecked(UTF8_TO_TCHAR(Link.From.c_str()));
         Destination.bFree = Link.Access == GH::Galaxy::EAccess::Free;
     }
-    // 单机在副本上分配星位，保留离线预览的直径抽样规则和原始公共航线。
-    if (GetNetMode() == NM_Standalone)
+    auto LocalMap = *Map;
+    if (!GH::Galaxy::TryAddHome(LocalMap, 1))
     {
-        auto LocalMap = *Map;
-        if (GH::Galaxy::TryAddHome(LocalMap, 1))
+        Chart.bFailed = true;
+        return;
+    }
+    const auto& Home = LocalMap.Planets.back();
+    Chart.Home.Id = UTF8_TO_TCHAR(Home.Id.c_str());
+    Chart.Home.Name = TEXT("共享星球");
+    Chart.Home.Position = FVector2f(Home.X, Home.Y) / float(GH::Galaxy::DiskRadius);
+    Chart.Home.DiameterM = 200;
+    Chart.Home.Previous = Indices.FindChecked(TEXT("C"));
+    Chart.TerrainSeed = Home.TerrainSeed;
+    Chart.GeneratorVersion = GH::Planet::FHomeTerrain::GeneratorVersion;
+    OnRep_Chart();
+    ForceNetUpdate();
+}
+
+void AGHGalaxyGameState::OnRep_Chart()
+{
+    if (Chart.bFailed || Chart.Planets.IsEmpty()) return;
+    if (Chart.GeneratorVersion != GH::Planet::FHomeTerrain::GeneratorVersion ||
+        Chart.Home.DiameterM <= 0 || Chart.Home.Id.IsEmpty())
+    {
+        HomeError = NSLOCTEXT("GHPlanet", "Version", "星球生成参数不兼容，请更新客户端。");
+        return;
+    }
+    LocalHome = Chart.Home;
+    LocalHome->HomeSeed = Chart.TerrainSeed;
+    HomeTerrain = MakeShared<GH::Planet::FHomeTerrain>(Chart.TerrainSeed, Chart.Home.DiameterM);
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven planet id=%s version=%d seed=%u diameter=%d"),
+        *Chart.Home.Id, Chart.GeneratorVersion, Chart.TerrainSeed, Chart.Home.DiameterM);
+    if (GetNetMode() == NM_Client)
+    {
+        BuildRevision = INDEX_NONE;
+        OpenHome();
+    }
+}
+
+AGHHomeScene* AGHGalaxyGameState::GetHomeScene() const
+{
+    return HomeScene.Get();
+}
+
+AGHHomeScene* AGHGalaxyGameState::OpenHome()
+{
+    if (!HomeTerrain) return nullptr;
+    if (HomeScene.IsValid()) return HomeScene.Get();
+    FActorSpawnParameters Spawn;
+    Spawn.ObjectFlags |= RF_Transient;
+    HomeScene = GetWorld()->SpawnActor<AGHHomeScene>(Spawn);
+    if (HomeScene.IsValid()) HomeScene->Start(*this);
+    return HomeScene.Get();
+}
+
+void AGHGalaxyGameState::CloseHome()
+{
+    if (!HasAuthority() || !HomeScene.IsValid()) return;
+    // 场景只在空服时卸载。已有玩家或仍在分页的连接继续使用当前碰撞和同步游标。
+    for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+        if (auto* Player = It->Get(); Player && Player->GetNetConnection()) return;
+    if (HomeScene->IsReady())
+    {
+        for (auto& Part : HomePieces)
         {
-            const auto& Home = LocalMap.Planets.back();
-            auto& Entry = LocalHome.Emplace();
-            Entry.Id = UTF8_TO_TCHAR(Home.Id.c_str());
-            Entry.Name = ToString(Home.Name);
-            Entry.Position = FVector2f(Home.X, Home.Y) / float(GH::Galaxy::DiskRadius);
-            Entry.DiameterM = 200;
-            Entry.Previous = Indices.FindChecked(TEXT("C"));
-            Entry.HomeSeed = Home.TerrainSeed;
-            HomeTerrain = MakeShared<GH::Planet::FHomeTerrain>(Home.TerrainSeed, Entry.DiameterM);
+            if (Part.bRemoved || !Part.GroupId || Part.Id != Part.GroupId) continue;
+            auto* Group = HomeScene->FindDebris(Part.GroupId);
+            if (!Group || !Group->IsActiveGroup()) continue;
+            auto* Body = CastChecked<UPrimitiveComponent>(Group->GetRootComponent());
+            Part.Motion = MakeShared<GH::Building::FMotion>();
+            Part.Motion->Pose = Group->GetActorTransform();
+            Part.Motion->Velocity = Body->GetPhysicsLinearVelocity();
+            Part.Motion->Spin = Body->GetPhysicsAngularVelocityInRadians();
+            Part.Motion->bSleeping = !Body->IsAnyRigidBodyAwake();
         }
     }
-    ForceNetUpdate();
+    HomeScene->Destroy();
+    HomeScene.Reset();
 }

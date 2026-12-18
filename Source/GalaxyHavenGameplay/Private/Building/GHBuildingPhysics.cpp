@@ -1,25 +1,159 @@
 #include "Building/GHHomeBuilding.h"
+#include "Building/GHBlockTypes.h"
+#include "Building/GHBuildingDebris.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Planet/GHHomeScene.h"
 #include "Planet/GHHomeTerrain.h"
 
-void AGHGalaxyGameState::ReleasePiece(int32 Index)
+using namespace GH::Building;
+
+bool AGHGalaxyGameState::Dismantle(const FPiece& Target)
 {
-    auto& Piece = HomePieces[Index];
-    if (!Piece.Fixed()) return;
-    Piece.Motion = MakeShared<GH::Building::FMotion>();
-    Piece.Motion->Pose = Piece.Pose();
-    if (auto* Body = Piece.Body.Get()) Body->StartFall(Piece);
+    auto* Scene = GetHomeScene();
+    if (!HasAuthority() || !Scene || !Scene->IsReady()) return false;
+    if (Target.GroupId)
+    {
+        auto* Group = Scene->FindDebris(Target.GroupId);
+        if (!Group || !Group->IsActiveGroup()) return false;
+        TArray<int32> Changed;
+        for (int32 I = 0; I < HomePieces.Num(); ++I)
+            if (HomePieces[I].GroupId == Target.GroupId) Changed.Add(I);
+        if (Changed.Num() != Group->GetMembers().Num() || !Group->Destroy()) return false;
+        for (int32 I : Changed)
+        {
+            HomePieces[I].GroupId = 0;
+            HomePieces[I].bRemoved = true;
+            if (HomePieces[I].Kind == EPart::Block) HomePieces[I].Cells.Empty();
+        }
+        PublishPieces(Changed);
+        Scene->SyncBuildings();
+        return true;
+    }
+
+    if (!Target.Body.IsValid()) return false;
+    const int32 Index = Target.Body->PieceIndex;
+    if (!HomePieces.IsValidIndex(Index) || !HomePieces[Index].Fixed() || HomePieces[Index].Id != Target.Id)
+        return false;
+    auto Pending = HomePieces;
+    Pending[Index].bRemoved = true;
+    return ResolveSupports(Pending, {Index});
 }
 
-void AGHGalaxyGameState::ResolveSupports(const FTransform& Floor)
+bool AGHGalaxyGameState::BreakJoint(int32 UpperId, int32 LowerId)
 {
-    for (int32 Index : GH::Building::Failures(HomePieces, Floor)) ReleasePiece(Index);
+    if (!HasAuthority() || UpperId <= 0 || LowerId <= 0 || UpperId == LowerId) return false;
+    const int32 Index = HomePieces.IndexOfByPredicate([&](const FPiece& P) { return P.Fixed() && P.Id == UpperId; });
+    const auto* Lower = HomePieces.FindByPredicate([&](const FPiece& P) { return P.Fixed() && P.Id == LowerId; });
+    if (Index == INDEX_NONE || !Lower || !Lower->Supports(HomePieces[Index])) return false;
+    auto Pending = HomePieces;
+    Pending[Index].BrokenSupports.Add(LowerId);
+    return ResolveSupports(Pending, {Index});
+}
+
+bool AGHGalaxyGameState::ResolveSupports(TArray<FPiece>& Pending, TArray<int32> Changed,
+    TConstArrayView<FImpact> Impacts, const FVector* BlastCenter, TFunctionRef<bool()> CommitCost,
+    TConstArrayView<int32> LocalToWorld)
+{
+    auto* Scene = GetHomeScene();
+    if (!HasAuthority() || !Scene || !Scene->IsReady() || Changed.IsEmpty() || BuildRevision == MAX_int32)
+        return false;
+    TArray<int32> Floors;
+    for (int32 Index : Changed) Floors.AddUnique(Pending[Index].FloorId);
+
+    // 暂存新组，全部创建成功后再移交碰撞。主动删除项不参与分组。
+    TArray<AGHBuildingDebris*> Spawned;
+    for (int32 FloorId : Floors)
+    for (const auto& Group : DetachedGroups(Pending, FloorId))
+    {
+        TArray<int32> Indices;
+        for (int32 Id : Group)
+        {
+            const int32 Index = Pending.IndexOfByPredicate([Id](const FPiece& Part) { return Part.Id == Id; });
+            check(Index != INDEX_NONE && Pending[Index].Fixed());
+            Pending[Index].GroupId = Group[0];
+            Indices.Add(Index);
+            Changed.AddUnique(Index);
+        }
+        auto* Actor = GetWorld()->SpawnActor<AGHBuildingDebris>();
+        if (!Actor)
+        {
+            for (auto* Created : Spawned) Created->Destroy();
+            return false;
+        }
+        Actor->Prepare(Pending, Indices);
+        Spawned.Add(Actor);
+    }
+    // 旧形状只在所有残件都成功创建后撤下。新片按 ID 追加，历史编号不复用。
+    // 只有残件已全部就绪才允许扣料，拒绝不发布预演状态。
+    if (!CommitCost())
+    {
+        for (auto* Created : Spawned) Created->Destroy();
+        return false;
+    }
+    Changed.Sort();
+    // 积木只暂存同一地基的静态件。旧路径的 Pending 仍保持原索引。
+    for (int32& Index : Changed)
+    {
+        auto& Next = Pending[Index];
+        if (!LocalToWorld.IsEmpty()) Index = LocalToWorld[Index];
+        const int32 I = Index;
+        if (I == HomePieces.Num()) HomePieces.AddDefaulted();
+        if (auto* Box = HomePieces[I].Body.Get(); Box && HomePieces[I].Cells != Next.Cells)
+        {
+            if (Next.Fixed() && Next.Kind == EPart::Block) Scene->RefreshBlock(HomePieces[I], Next);
+            else
+            {
+                Scene->RemoveBuilding(*Box);
+                Next.Body.Reset();
+            }
+        }
+        HomePieces[I] = MoveTemp(Next);
+    }
+    // 部分地基失稳或被拆除也会移交积木。只保留仍在同一地基的静态受损格。
+    for (int32 FloorId : Floors)
+    {
+        auto* Damage = BlockDamage.Find(FloorId);
+        if (!Damage) continue;
+        TBitArray<> Static(false,Block::Count);
+        for (const auto& Part : HomePieces)
+            if (Part.Fixed() && Part.Kind == EPart::Block && Part.FloorId == FloorId)
+                for (int32 I = 0; I < Part.Cells.Num(); I += 2)
+                    Static[Block::KeyAt(Part.Cells,I)] = true;
+        for (auto It = Damage->CreateIterator(); It; ++It)
+            if (!Static[It.Key()]) It.RemoveCurrent();
+        if (Damage->IsEmpty()) BlockDamage.Remove(FloorId);
+    }
+    Scene->SyncBuildings();
+    PublishPieces(Changed);
+    // 新组只施加一次冲量。爆破沿爆心到质心的方向，撞击汇总本组成员收到的冲量。
+    if (BlastCenter || !Impacts.IsEmpty())
+    for (auto* Group : Spawned)
+    {
+        auto* Body = CastChecked<UPrimitiveComponent>(Group->GetRootComponent());
+        const double Mass = Body->GetMass();
+        FVector Total = FVector::ZeroVector;
+        if (BlastCenter)
+            Total = (Body->GetCenterOfMass() - *BlastCenter).GetSafeNormal() * (Mass * FMath::Max(0., BlastSpeed));
+        for (const auto& Hit : Impacts)
+            if (HomePieces[Hit.Index].GroupId == Group->GetGroupId()) Total += Hit.Impulse;
+        if (MaxImpulseSpeed <= 0 || !FMath::IsFinite(MaxImpulseSpeed) || Total.ContainsNaN()) continue;
+        const FVector Applied = Total.GetClampedToMaxSize(Mass * MaxImpulseSpeed);
+        Body->AddImpulse(Applied);
+#if WITH_DEV_AUTOMATION_TESTS
+        if (FParse::Param(FCommandLine::Get(), TEXT("GHTraceBuildSync")))
+            UE_LOG(LogTemp, Display, TEXT("GalaxyHaven release group=%d impulse=%.1f applied=%.1f limit=%.1f"),
+                Group->GetGroupId(), Total.Size(), Applied.Size(), Mass * MaxImpulseSpeed);
+#endif
+    }
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven support rev=%d floors=%d changes=%d groups=%d"),
+        BuildRevision, Floors.Num(), Changed.Num(), Spawned.Num());
+    return true;
 }
 
 void AGHGalaxyGameState::RefreshFootings(FVector Center, const TArray<FIntVector>& Dirty)
 {
-    if (!HasAuthority() || GetNetMode() != NM_Standalone || !HomeTerrain || Dirty.IsEmpty()) return;
+    if (!HasAuthority() || !HomeTerrain || Dirty.IsEmpty()) return;
     const auto Touched = [&](const FBox& Bounds)
     {
         constexpr double Size = GH::Planet::FHomeTerrain::ChunkSize * 100;
@@ -30,15 +164,21 @@ void AGHGalaxyGameState::RefreshFootings(FVector Center, const TArray<FIntVector
         }
         return false;
     };
-    for (auto& Part : HomePieces)
+    for (const auto& Pair : GetHomeScene()->Debris)
     {
-        if (Part.bRemoved || !Part.Body.IsValid()) continue;
-        if (Part.Motion)
+        if (auto* Group = Pair.Value.Get())
         {
-            if (Touched(Part.Body->Bounds.GetBox().ExpandBy(10))) Part.Body->WakeAllRigidBodies();
-            continue;
+            auto* Body = CastChecked<UPrimitiveComponent>(Group->GetRootComponent());
+            if (const auto* Instance = Body->GetBodyInstance(); Instance && Touched(Instance->GetBodyBounds().ExpandBy(10)))
+                Body->WakeAllRigidBodies();
         }
-        if (Part.Kind != GH::Building::EPart::Foundation || !Touched(Part.Body->Bounds.GetBox().ExpandBy(15))) continue;
+    }
+    TArray<int32> Changed;
+    TArray<FPiece> Pending;
+    for (const auto& Part : HomePieces)
+    {
+        if (!Part.Fixed() || !Part.Body.IsValid() || Part.Kind != EPart::Foundation ||
+            !Touched(Part.Body->Bounds.GetBox().ExpandBy(15))) continue;
 
         // 地形已完成碰撞更新。支点只接受静态岩土，落石和已倒下的构件不能成为永久锚点。
         const FVector Up = Part.Floor.GetUnitAxis(EAxis::Z);
@@ -52,96 +192,69 @@ void AGHGalaxyGameState::RefreshFootings(FVector Center, const TArray<FIntVector
                 Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) Contacts |= 1 << I;
         }
         if (Part.Contacts == Contacts) continue;
-        Part.Contacts = Contacts;
-        ResolveSupports(Part.Floor);
+        if (Pending.IsEmpty()) Pending = HomePieces;
+        const int32 Index = Part.Body->PieceIndex;
+        Pending[Index].Contacts = Contacts;
+        Changed.Add(Index);
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven footing id=%d contacts=%03x -> %03x chunks=%d"),
+            Part.Id, Part.Contacts, Contacts, Dirty.Num());
     }
+    if (!Changed.IsEmpty() && !ResolveSupports(Pending, MoveTemp(Changed)))
+        UE_LOG(LogTemp, Error, TEXT("GalaxyHaven footing update failed terrain=%d build=%d"), TerrainRevision, BuildRevision);
 }
 
-UGHBuildingBox::UGHBuildingBox()
-{
-    PrimaryComponentTick.bCanEverTick = true;
-    PrimaryComponentTick.bStartWithTickEnabled = false;
-    PrimaryComponentTick.TickGroup = TG_PrePhysics;
-}
-
-void UGHBuildingBox::Bind(int32 Index, FVector Center)
+void UGHBuildingBox::Bind(int32 Index)
 {
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State || !State->HasAuthority() || GetWorld()->GetNetMode() != NM_Standalone ||
-        !State->HomePieces.IsValidIndex(Index)) return;
+    if (!State || !State->HomePieces.IsValidIndex(Index)) return;
     auto& Piece = State->HomePieces[Index];
-    if (Piece.bRemoved || Piece.Body.IsValid()) return;
+    if (!Piece.Fixed() || (Piece.Body.IsValid() && GetAttachParent() != Piece.Body.Get())) return;
     PieceIndex = Index;
-    Piece.Body = this;
-    Origin = Center;
-    if (Piece.Motion)
-    {
-        StartFall(Piece);
-        return;
-    }
+    if (!Piece.Body.IsValid()) Piece.Body = this;
+    if (!State->HasAuthority()) return;
     OnComponentHit.AddDynamic(this, &UGHBuildingBox::Impact);
     SetNotifyRigidBodyCollision(true);
 }
 
-void UGHBuildingBox::StartFall(const GH::Building::FPiece& Piece)
+void UGHBuildingBox::Impact(UPrimitiveComponent*, AActor* OtherActor, UPrimitiveComponent* Other,
+    FVector Impulse, const FHitResult& Hit)
 {
-    Motion = Piece.Motion;
-    OnComponentHit.RemoveDynamic(this, &UGHBuildingBox::Impact);
-    SetWorldTransform(Motion->Pose, false, nullptr, ETeleportType::TeleportPhysics);
-    SetCollisionObjectType(ECC_PhysicsBody);
-    SetEnableGravity(false);
-    SetMassOverrideInKg(NAME_None, Piece.MassKg());
-    SetMaxDepenetrationVelocity(NAME_None, 150);
-    SetSimulatePhysics(true);
-    SetUseCCD(true);
-    SetPhysicsLinearVelocity(Motion->Velocity);
-    SetPhysicsAngularVelocityInRadians(Motion->Spin);
-    WakeAllRigidBodies();
-    SetComponentTickEnabled(true);
-}
-
-void UGHBuildingBox::Impact(UPrimitiveComponent*, AActor*, UPrimitiveComponent* Other, FVector Impulse, const FHitResult&)
-{
-    // 记录本帧最大的冲量，在下个物理步前断开接头，避免在碰撞回调中改造物理场景。
-    if (!Other || Other->GetCollisionObjectType() != ECC_PhysicsBody || Motion ||
-        Impulse.SizeSquared() <= PendingImpulse.SizeSquared()) return;
-    PendingImpulse = Impulse;
-    SetComponentTickEnabled(true);
-}
-
-void UGHBuildingBox::TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick)
-{
-    Super::TickComponent(Delta, Type, Tick);
-    if (!Motion)
+    // 只接受权威物理场景产生的真实刚体接触。回调中不改碰撞或结构。
+    auto* Scene = Cast<AGHHomeScene>(GetOwner());
+    if (!Scene || !Scene->IsReady() || !Scene->State.IsValid() || !Scene->State->HasAuthority() ||
+        !Other || Other->GetCollisionObjectType() != ECC_PhysicsBody || !Other->IsSimulatingPhysics() ||
+        Hit.ImpactPoint.ContainsNaN()) return;
+    auto* Group = Cast<AGHBuildingDebris>(OtherActor);
+    if (Group && !Group->IsActiveGroup()) return;
+    const auto& State = *Scene->State;
+    if (!State.HomePieces.IsValidIndex(PieceIndex)) return;
+    const auto& Target = State.HomePieces[PieceIndex];
+    if (!Target.Owns(this)) return;
+    const double Speed = Target.Kind == EPart::Foundation ? State.FoundationImpactSpeed :
+        Group ? State.ImpactSpeed : State.RockImpactSpeed;
+    const bool bQueued = Scene->Impacts.Enqueue(Target, PieceIndex, Impulse, Speed);
+    if (bQueued) Scene->SetActorTickEnabled(true);
+#if WITH_DEV_AUTOMATION_TESTS
+    if (Group && FMath::IsFinite(Impulse.SizeSquared()) && Impulse.SizeSquared() > 1000000. &&
+        FParse::Param(FCommandLine::Get(), TEXT("GHTraceBuildSync")))
     {
-        SetComponentTickEnabled(false);
-        auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (!State || !State->HasAuthority() || !State->HomePieces.IsValidIndex(PieceIndex)) return;
-        auto& Piece = State->HomePieces[PieceIndex];
-        const FVector Impulse = PendingImpulse;
-        PendingImpulse = FVector::ZeroVector;
-        if (!Piece.Fixed() || Piece.Body.Get() != this) return;
-        // 等效冲击速度阈值，单位 cm/s。基座连接比上层构件更强。
-        const double Limit = Piece.Kind == GH::Building::EPart::Foundation ? 650 : 350;
-        if (Impulse.Size() < Piece.MassKg() * Limit) return;
-        State->ReleasePiece(PieceIndex);
-        State->ResolveSupports(Piece.Floor);
-        AddImpulse(Impulse.GetClampedToMaxSize(Piece.MassKg() * 900));
+        const double Magnitude = Impulse.Size();
+        const double Threshold = Speed * Target.MassKg();
+        const int32 Revision = State.GetBuildRevision();
+        auto& Traces = Group->ImpactTraces;
+        auto* Trace = Traces.FindByPredicate([&](const auto& T) { return T.TargetId == Target.Id; });
+        if (!Trace) Trace = &Traces.AddDefaulted_GetRef();
+        if (Trace->Revision != Revision || Magnitude > Trace->Impulse)
+        {
+            Trace->TargetId = Target.Id;
+            Trace->Revision = Revision;
+            Trace->Impulse = Magnitude;
+            Trace->Threshold = Threshold;
+            Trace->bQueued = bQueued;
+            Group->ForceNetUpdate();
+        }
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven impact source=%d target=%d impulse=%.1f threshold=%.1f queued=%d rev=%d"),
+            Group->GetGroupId(), Target.Id, Magnitude, Threshold, bQueued, Revision);
     }
-    if (IsAnyRigidBodyAwake())
-    {
-        const auto Down = (Origin - GetCenterOfMass()).GetSafeNormal();
-        AddForce(Down * FMath::Abs(GetWorld()->GetGravityZ()), NAME_None, true);
-    }
-}
-
-void UGHBuildingBox::EndPlay(const EEndPlayReason::Type Reason)
-{
-    if (Motion)
-    {
-        Motion->Pose = GetComponentTransform();
-        Motion->Velocity = GetPhysicsLinearVelocity();
-        Motion->Spin = GetPhysicsAngularVelocityInRadians();
-    }
-    Super::EndPlay(Reason);
+#endif
 }
