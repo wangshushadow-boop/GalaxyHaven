@@ -178,19 +178,51 @@ namespace GH::Building
         return Failures(Pieces, Out.Floor, &Out).IsEmpty() ? EPlacement::Ready : EPlacement::Overload;
     }
 
-    static bool FitGround(const UWorld& World, FPiece& Piece, bool bSnap)
+    // 拼接到坡下时顶面不能跟着降低，允许基座向下延伸一块地基的边长。
+    static constexpr double MaxFreeDepth = 240.;
+    static constexpr double MaxSnapDepth = 2 * FoundationHalfSize;
+
+    // 命中空地时也沿用相邻地基的局部网格。仅看外圈八格，不跨空格吸附。
+    static int32 SnapGround(const TArray<FPiece>& Pieces, FVector Point, FTransform& Floor)
+    {
+        constexpr double FoundationSide = 2 * FoundationHalfSize;
+        double Best = DBL_MAX;
+        int32 Anchor = 0;
+        for (const auto& Part : Pieces)
+        {
+            if (Part.Kind != EPart::Foundation || !Part.Fixed()) continue;
+            const FVector Local = Part.Floor.InverseTransformPosition(Point);
+            if (FMath::Abs(Local.Z) > MaxSnapDepth ||
+                FMath::Max(FMath::Abs(Local.X), FMath::Abs(Local.Y)) > FoundationSide + FoundationHalfSize) continue;
+            const auto Step = [](double D)
+            {
+                return FMath::Abs(D) < FoundationHalfSize ? 0. : FMath::Sign(D) * 2 * FoundationHalfSize;
+            };
+            const FVector Offset(Step(Local.X), Step(Local.Y), 0);
+            if (Offset.IsZero()) continue;
+            const double Distance = FVector::DistSquared(Local, Offset);
+            // 补齐拐角时多个基座能给出同一落点。忽略浮点尾差，双方以较小编号决胜。
+            if (FMath::IsNearlyEqual(Distance, Best, .01) ? Part.Id >= Anchor : Distance > Best) continue;
+            Best = Distance;
+            Anchor = Part.Id;
+            Floor = FTransform(Part.Floor.GetRotation(), Part.Floor.TransformPosition(Offset));
+        }
+        return Anchor;
+    }
+
+    static bool FitGround(const UWorld& World, FPiece& Piece, bool bSnap, int32 LiftSteps)
     {
         // 允许基座部分埋入岩土，中心和四角必须有地面，地板上方不能被岩土覆盖。
         const FVector Up = Piece.Floor.GetUnitAxis(EAxis::Z);
         constexpr double D = FoundationHalfSize - 8;
+        const double MaxDepth = bSnap ? MaxSnapDepth : MaxFreeDepth;
         double Highest = -DBL_MAX, Lowest = DBL_MAX;
-        constexpr double MaxDepth = 240;
         for (double X : {-D, 0., D})
         for (double Y : {-D, 0., D})
         {
             const FVector P = Piece.Floor.TransformPosition(FVector(X,Y,0));
             FHitResult Hit;
-            if (!World.LineTraceSingleByObjectType(Hit, P + Up * MaxDepth, P - Up * MaxDepth,
+            if (!World.LineTraceSingleByObjectType(Hit, P + Up * MaxFreeDepth, P - Up * MaxDepth,
                 FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(HomeFooting), true)) ||
                 !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")))
                 return false;
@@ -199,7 +231,7 @@ namespace GH::Building
             Lowest = FMath::Min(Lowest, H);
         }
         // 独立地基随最高落点抬升，拼接时保持地板齐平。
-        const double Rise = bSnap ? 0 : Highest + 12;
+        const double Rise = bSnap ? 0 : Highest + 12 + LiftSteps * LiftStepCm;
         if (Highest > Rise || Rise - Lowest > MaxDepth) return false;
         Piece.FoundationDepth = FMath::Max(Piece.FoundationDepth, Rise - Lowest + 5);
         Piece.Floor.AddToTranslation(Up * Rise);
@@ -207,9 +239,12 @@ namespace GH::Building
     }
 
     EPlacement Plan(const UWorld& World, FVector Center, const TArray<FPiece>& Pieces,
-        const FHitResult& Hit, EPart Kind, int32 Turns, FPiece& Out)
+        const FHitResult& Hit, EPart Kind, int32 Turns, bool bFreeGround, int32 LiftSteps,
+        FPiece& Out, int32& TargetId)
     {
-        if (Kind > EPart::Roof || Turns < 0 || Turns >= 24) return EPlacement::Invalid;
+        TargetId = 0;
+        if (Kind > EPart::Roof || Turns < 0 || Turns >= 24 || LiftSteps < 0 || LiftSteps > MaxLiftSteps ||
+            (Kind != EPart::Foundation && (bFreeGround || LiftSteps))) return EPlacement::Invalid;
         Out = FPiece{};
         Out.Kind = Kind;
         FVector Local = FVector::ZeroVector;
@@ -217,12 +252,13 @@ namespace GH::Building
         {
             if (!Pieces.IsValidIndex(Box->PieceIndex) || !Pieces[Box->PieceIndex].Fixed() ||
                 !Pieces[Box->PieceIndex].Owns(Box)) return EPlacement::Miss;
+            TargetId = Pieces[Box->PieceIndex].Id;
             Out.Floor = Pieces[Box->PieceIndex].Floor;
             Out.FloorId = Pieces[Box->PieceIndex].FloorId;
             Local = Out.Floor.InverseTransformPosition(Hit.ImpactPoint);
             if (Kind == EPart::Foundation)
             {
-                const FVector Offset = TurnPoint(FVector(2 * FoundationHalfSize,0,0), NearestEdge(Local) + Turns);
+                const FVector Offset = TurnPoint(FVector(2 * FoundationHalfSize,0,0), NearestEdge(Local));
                 Out.Floor.AddToTranslation(Out.Floor.TransformVector(Offset));
             }
         }
@@ -230,14 +266,18 @@ namespace GH::Building
         {
             if (!Hit.GetComponent() || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) return EPlacement::Miss;
             if (Kind != EPart::Foundation) return EPlacement::NeedFloor;
-            const FVector Up = (Hit.ImpactPoint - Center).GetSafeNormal();
-            if (Up.IsNearlyZero() || Up.Dot(Hit.ImpactNormal) < .85) return EPlacement::Uneven;
-            const auto North = FRotationMatrix::MakeFromZX(Up,
-                FMath::Abs(Up.Z) < .99 ? FVector::UpVector : FVector::ForwardVector).ToQuat();
-            Out.Floor = FTransform(FQuat(Up, Turns * UE_PI / 12) * North, Hit.ImpactPoint);
+            if (!bFreeGround) TargetId = SnapGround(Pieces, Hit.ImpactPoint, Out.Floor);
+            if (!TargetId)
+            {
+                const FVector Up = (Hit.ImpactPoint - Center).GetSafeNormal();
+                if (Up.IsNearlyZero() || Up.Dot(Hit.ImpactNormal) < .85) return EPlacement::Uneven;
+                const auto North = FRotationMatrix::MakeFromZX(Up,
+                    FMath::Abs(Up.Z) < .99 ? FVector::UpVector : FVector::ForwardVector).ToQuat();
+                Out.Floor = FTransform(FQuat(Up, Turns * UE_PI / 12) * North, Hit.ImpactPoint);
+            }
         }
 
-        if (Kind == EPart::Foundation && !FitGround(World, Out, Hit.GetComponent()->IsA<UGHBuildingBox>()))
+        if (Kind == EPart::Foundation && !FitGround(World, Out, TargetId != 0, LiftSteps))
             return EPlacement::Uneven;
         const auto Structure = PlanStructure(Pieces, Local, Turns, Out);
         if (Structure != EPlacement::Ready) return Structure;

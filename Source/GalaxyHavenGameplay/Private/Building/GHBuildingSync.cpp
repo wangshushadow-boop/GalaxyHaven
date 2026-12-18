@@ -1,4 +1,5 @@
 #include "Building/GHBuildingSync.h"
+#include "Building/GHBlockReplica.h"
 #include "Building/GHBuildingReplica.h"
 #include "Building/GHBuildingDebris.h"
 #include "Engine/World.h"
@@ -168,7 +169,7 @@ GH::Building::EPage GH::Building::FInbox::Append(const FGHBuildingPage& Page)
     int32 Words = 0;
     for (const auto& Record : Page.Records)
     {
-        if (Record.BlockWords.Num() > 1280) return EPage::Invalid;
+        if (Record.BlockWords.Num() > Block::MaxWords) return EPage::Invalid;
         Words += Record.BlockWords.Num();
     }
     if (Words > 2048) return EPage::Invalid;

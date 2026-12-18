@@ -253,4 +253,47 @@ bool FGHWallStrokeTest::RunTest(const FString&)
         Changed == Solid && Parts.IsEmpty());
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHOpeningTest, "GalaxyHaven.GameTools.WallOpenings",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
+    EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHOpeningTest::RunTest(const FString&)
+{
+    using namespace GH::Building::Wall;
+    TArray<uint8> Changed;
+    TArray<TArray<uint8>> Parts;
+    const auto Check = [&](EOpening Opening, FVector Aim, int32 Bottom, std::initializer_list<int32> Widths)
+    {
+        if (!TestTrue(TEXT("预设切除后保留一片连通、落地且有顶的墙"),
+            Edit({}, Aim, Aim, EStroke::Cut, Changed, Parts, Opening) && Parts.Num() == 1 &&
+            Valid(Parts[0]) && Base(Parts[0]) && Top(Parts[0]))) return;
+        for (int32 I = 0; I < Count; ++I)
+        {
+            const int32 Row = I / Columns - Bottom;
+            const int32 Width = Row >= 0 && Row < int32(Widths.size()) ? Widths.begin()[Row] : 0;
+            const bool bHole = 2 * FMath::Abs(I % Columns - Columns / 2) < Width;
+            if (!TestTrue(TEXT("每一行左右对称，实际碰撞材料与预览互补"),
+                bool(Changed[I]) == bHole && bool(Parts[0][I]) == (Original(I) && !bHole))) return;
+        }
+    };
+    Check(EOpening::Door, FVector(0,0,90), 0, {7,7,7,7,7,7,7,7,7,7,7});
+    Check(EOpening::Arch, FVector(0,0,-90), 0, {7,7,7,7,7,7,7,7,7,7,5,3});
+    Check(EOpening::Round, FVector::ZeroVector, 3, {3,5,7,7,7,5,3});
+    Check(EOpening::Window, FVector(0,0,120), 7, {7,7,7,7,7});
+    const FVector Edge(0,160,-120);
+    if (!TestTrue(TEXT("边角方窗整体内移且不截断"),
+        Edit({}, Edge, Edge, EStroke::Cut, Changed, Parts, EOpening::Window) && Parts.Num() == 1 &&
+        Boxes(Changed).Num() == 1 && Boxes(Changed)[0].Extent.Equals(FVector(10,CellWidth * 3.5,50)) &&
+        Centroid(Changed).Equals(FVector(0,4 * CellWidth,-60)))) return false;
+    const auto Before = Parts;
+    const auto Mask = Changed;
+    TestTrue(TEXT("缺料、错误工具、拖动和未知形状不能产生残缺洞口，拒绝时输出不变"),
+        !Edit(Before[0], Edge, Edge, EStroke::Cut, Changed, Parts, EOpening::Window) &&
+        !Edit({}, Edge, Edge, EStroke::Patch, Changed, Parts, EOpening::Door) &&
+        !Edit({}, Edge, FVector::ZeroVector, EStroke::Cut, Changed, Parts, EOpening::Door) &&
+        !Edit({}, Edge, Edge, EStroke::Cut, Changed, Parts, EOpening(255)) &&
+        Parts == Before && Changed == Mask);
+    return true;
+}
 #endif

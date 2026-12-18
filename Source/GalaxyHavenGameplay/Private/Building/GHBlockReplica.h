@@ -4,8 +4,8 @@
 
 namespace GH::Building::Block
 {
-    // 每个字高 12 位是字编号，低 20 位保存连续 10 格的最终材料，低位对应较小格号。
-    constexpr int32 CellsPerWord = 10;
+    // 每个字高 12 位是字编号，低 20 位用五进制保存 8 格（空、木、石、铁矿、铜矿）。
+    constexpr int32 CellsPerWord = 8;
     constexpr int32 MaxWords = Count / CellsPerWord;
     static_assert(Count % CellsPerWord == 0 && MaxWords <= 4096);
 

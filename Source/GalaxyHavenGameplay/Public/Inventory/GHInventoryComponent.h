@@ -24,9 +24,13 @@ struct FGHInventorySnapshot
     UPROPERTY()
     int32 Revision = 0;
 
+    // 由开发测试服设置，普通服继续按材料表结算。
+    UPROPERTY()
+    bool bFreeTerrain = false;
+
     int32 Limit(uint8 Item) const
     {
-        return GH::Inventory::Resources[Item].Capacity;
+        return bFreeTerrain && Item != GH::Inventory::Wood ? MAX_int32 : GH::Inventory::Resources[Item].Capacity;
     }
 
     int32 Quantity(int32 Item, bool bBag = true) const

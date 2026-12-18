@@ -114,6 +114,28 @@ class WorkspaceTest(unittest.TestCase):
             self.assertEqual(len(settings), 2)
             server.terminate.assert_not_called()
 
+    @patch("subprocess.Popen")
+    @patch.object(workspace, "wait_for_server", return_value="127.0.0.1:7779")
+    @patch.object(workspace, "engine", return_value=ROOT / "Engine")
+    @patch.object(Path, "is_file", return_value=True)
+    def test_building_session(self, exists, engine, ready, popen):
+        server, client = Mock(), Mock()
+        server.poll.return_value = None
+        client.wait.return_value = 0
+        popen.side_effect = [server, client]
+        with tempfile.TemporaryDirectory() as directory, patch.object(workspace, "ROOT", Path(directory)), \
+             patch.object(sys, "argv", ["workspace.py", "run", "building", "--seed", "2026"]):
+            (Path(directory) / "dependencies.yaml").write_bytes((ROOT / "dependencies.yaml").read_bytes())
+            workspace.main()
+        host, player = [call.args[0] for call in popen.call_args_list]
+        self.assertIn("-GHFullBag", host)
+        self.assertIn("-MULTIHOME=127.0.0.1", host)
+        self.assertIn("-server", host)
+        self.assertNotIn("-GHFullBag", player)
+        self.assertEqual(player[2:4], ["127.0.0.1:7779", "-game"])
+        client.wait.assert_called_once()
+        server.terminate.assert_called_once()
+
     def test_server_not_ready(self):
         server = Mock()
         server.poll.return_value = 1

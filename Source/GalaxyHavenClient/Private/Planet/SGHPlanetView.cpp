@@ -156,11 +156,13 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
             if (Walker->GetTraversal() != EGHTraversal::None)
             {
                 SetAim(false);
+                HeldPlacement = 0;
                 ClearBuildPreview();
                 ClearBrush();
                 return;
             }
             if (!bHoldingBrush && (HasKeyboardFocus() || !HasTerrainTool())) AimBrush(AimPoint(), false);
+            if (HeldPlacement) ContinuePlacement();
             const auto Held = [this](FKey Key, FKey Arrow) { return HeldKeys.Contains(Key) || HeldKeys.Contains(Arrow); };
             const double Forward = Held(EKeys::W,EKeys::Up) - Held(EKeys::S,EKeys::Down);
             const double Right = Held(EKeys::D,EKeys::Right) - Held(EKeys::A,EKeys::Left);
@@ -275,6 +277,7 @@ FReply SGHPlanetView::MouseLook(bool bEnable)
     bToolOrbit = false;
     SetAim(false);
     bDragging = bPressed = false;
+    HeldPlacement = 0;
     StrokeStart.Reset();
     ClearBuildPreview();
     auto Reply = FReply::Handled().SetUserFocus(SharedThis(this));
@@ -348,7 +351,7 @@ FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& M
     }
     if (bToolOrbit) return FReply::Handled();
     if (Mouse.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Unhandled();
-    if (bWalking && (IsWallTool() || IsBlockDrag()))
+    if (bWalking && ((IsWallTool() && !IsOpening()) || IsBlockDrag()))
     {
         const bool bLook = IsMouseLook();
         PressPoint = LastPoint = bLook ? AimPoint() : FVector2D(Mouse.GetScreenSpacePosition());
@@ -365,7 +368,9 @@ FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& M
         const bool bLook = IsMouseLook();
         if (!bLook) LastPoint = Mouse.GetScreenSpacePosition();
         AimBrush(AimPoint(), true);
-        return FReply::Handled();
+        if (bLook || !HeldPlacement) return FReply::Handled();
+        bPressed = true;
+        return FReply::Handled().SetUserFocus(SharedThis(this)).CaptureMouse(SharedThis(this));
     }
     if (IsMouseLook())
     {
@@ -401,6 +406,7 @@ FReply SGHPlanetView::OnMouseButtonUp(const FGeometry&, const FPointerEvent& Mou
         return FReply::Handled();
     }
     if (Mouse.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Unhandled();
+    HeldPlacement = 0;
     if (StrokeStart)
     {
         // 释放时重新计算最后一段。快速拖动可能在两帧之间完成，单击则两端重合。
@@ -433,6 +439,7 @@ void SGHPlanetView::OnMouseCaptureLost(const FCaptureLostEvent&)
     if (!HasTerrainTool() || bBagOpen || !HasKeyboardFocus()) ClearBrush();
     SetAim(false);
     bDragging = bPressed = false;
+    HeldPlacement = 0;
     StrokeStart.Reset();
     ClearBuildPreview();
 }
@@ -517,7 +524,9 @@ FReply SGHPlanetView::OnMouseWheel(const FGeometry&, const FPointerEvent& Mouse)
         if (bPulling && *PressedEntry >= GH::Pack::EEntry::Foundation && Mouse.GetWheelDelta() != 0)
         {
             const int32 Step = Mouse.GetWheelDelta() > 0 ? 1 : -1;
-            DragTurns = (DragTurns + Step + 24) % 24;
+            if (Mouse.IsAltDown() && *PressedEntry == GH::Pack::EEntry::Foundation)
+                DragLift = FMath::Clamp(DragLift + Step, 0, GH::Building::MaxLiftSteps);
+            else DragTurns = (DragTurns + Step + 24) % 24;
         }
         return FReply::Handled();
     }
@@ -539,9 +548,14 @@ FReply SGHPlanetView::OnMouseWheel(const FGeometry&, const FPointerEvent& Mouse)
         if ((bAiming && !HasTerrainTool()) || StrokeStart || (bPressed && HasTerrainTool())) return FReply::Handled();
         if (bBuilding)
         {
-            if (bPressed || !CanRotate() || Mouse.GetWheelDelta() == 0)
+            if (bPressed || HeldPlacement || !CanRotate() || Mouse.GetWheelDelta() == 0)
                 return FReply::Handled();
             const int32 Step = Mouse.GetWheelDelta() > 0 ? 1 : -1;
+            if (Mouse.IsAltDown() && ActionMode == EGHBuildAction::Place && Part == GH::Building::EPart::Foundation)
+            {
+                LiftSteps = FMath::Clamp(LiftSteps + Step, 0, GH::Building::MaxLiftSteps);
+                return SelectAction(ActionMode);
+            }
             return RotatePart(Step);
         }
         // 每格缩放至 82%，远端沿用 60 km 数值保护。
@@ -654,7 +668,7 @@ FReply SGHPlanetView::ToggleBuilding()
 FReply SGHPlanetView::SelectPart(GH::Building::EPart Kind)
 {
     Part = Kind;
-    Turns = 0;
+    Turns = LiftSteps = 0;
     return SelectAction(EGHBuildAction::Place);
 }
 
@@ -663,6 +677,7 @@ FReply SGHPlanetView::SelectAction(EGHBuildAction Action)
     // 左键未松开时切换工具，不能用旧点击提交新工具下一帧的预览。
     if (bPressed) bDragging = true;
     StrokeStart.Reset();
+    HeldPlacement = 0;
     PendingShot = 0;
     HitFlash = 0;
     ActionMode = Action;
@@ -696,8 +711,19 @@ FText SGHPlanetView::GridModeName() const
     return LOCTEXT("GridLine","连铺");
 }
 
+FReply SGHPlanetView::SelectOpening(EOpening Shape)
+{
+    Opening = Shape;
+    return SelectAction(EGHBuildAction::Cut);
+}
+
 FReply SGHPlanetView::RotatePart(int32 Step)
 {
+    if (ActionMode == EGHBuildAction::Cut)
+    {
+        constexpr int32 Count = int32(EOpening::Arch) + 1;
+        return SelectOpening(EOpening((int32(Opening) + Step + Count) % Count));
+    }
     if (IsGridTool())
     {
         constexpr EGHBuildAction Modes[] = {EGHBuildAction::Line, EGHBuildAction::Fill, EGHBuildAction::Erase};
@@ -706,6 +732,27 @@ FReply SGHPlanetView::RotatePart(int32 Step)
     }
     Turns = (Turns + Step + 24) % 24;
     return SelectAction(ActionMode);
+}
+
+void SGHPlanetView::ContinuePlacement()
+{
+    // 同一时间只提交一件。回执和场景同步可能乱序，必须同时满足才可继续。
+    const auto& Reply = Walker->GetBuildReply();
+    if (Reply.Operation < HeldPlacement) return;
+    if (Reply.Operation != HeldPlacement || Reply.Result != GH::Building::EPlacement::Ready)
+    {
+        HeldPlacement = 0;
+        return;
+    }
+    if (!BuildPreview || BuildPreview->Revision < Reply.Revision || FPlatformTime::Seconds() < NextPlacement) return;
+    // 光标模式下只有指针移到新位置才连放，避免相机自动避障时误触。
+    if (bPressed && (AimPoint() - PressPoint).SizeSquared() <= 16) return;
+    // 放完后准星可能改为命中新件。视角和人物都没动时不能顺势再造一件。
+    if (BuildPreview->Aim.Equals(LastPlacement.Aim, .02) && BuildPreview->Eye.Equals(LastPlacement.Eye, 25.)) return;
+    if (BuildPreview->ExpectedFloor.Equals(LastPlacement.ExpectedFloor, 1.) && BuildPreview->Slot == LastPlacement.Slot) return;
+    if (Part == GH::Building::EPart::Foundation &&
+        FVector::DistSquared(BuildPreview->Hit, LastPlacement.Hit) < FMath::Square(100.)) return;
+    AimBrush(AimPoint(), true);
 }
 
 void SGHPlanetView::ClearBuildPreview()
@@ -841,7 +888,11 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
     }
     if (Key == EKeys::LeftControl || Key == EKeys::RightControl)
     {
-        if (bBuilding) return FReply::Handled();
+        if (bBuilding)
+        {
+            HeldKeys.Add(Key);
+            return FReply::Handled();
+        }
         if (!Event.IsRepeat() && !StrokeStart && !bPressed && Walker->GetTraversal() == EGHTraversal::None &&
             Walker->GetCharacterMovement()->IsMovingOnGround() && !Walker->bIsCrouched)
         {
@@ -970,19 +1021,26 @@ void SGHPlanetView::AimBuilding(FVector Eye, FVector Aim, FVector2D Position)
         Buildings.ShowPreview(*Camera.Get(), TerrainMaterial.Get(), Plan, EOutline::Blocked, Group);
         return;
     }
-    const auto Result = Walker->PreviewBuild(Eye, Aim, Part, Turns, Plan, Request);
+    const bool bFree = Part == EPart::Foundation &&
+        (HeldKeys.Contains(EKeys::LeftControl) || HeldKeys.Contains(EKeys::RightControl));
+    const auto Result = Walker->PreviewBuild(Eye, Aim, Part, Turns, Plan, Request, bFree, LiftSteps);
     if (Result == EPlacement::Ready)
     {
         BuildPreview = Request;
         PreviewPoint = Position;
-        BrushHint = Part == EPart::Foundation ? LOCTEXT("FloorHint","地面自由放置  ·  瞄准已有地基可拼接")
+        BrushHint = Part == EPart::Foundation ? (Request.TargetId ?
+            LOCTEXT("SnapHint","已对齐地基  ·  瞄准边缘或相邻空地继续拼接") :
+            FText::Format(LOCTEXT("FloorHint","自由放置  ·  Alt + 滚轮调高  +{0} 厘米  ·  瞄准邻格自动对齐"),
+                LiftSteps * LiftStepCm))
             : Part == EPart::Post ? LOCTEXT("CornerHint","吸附到最近的角") : Part == EPart::Roof ?
                 LOCTEXT("RoofHint","覆盖整块地基") : LOCTEXT("EdgeHint","吸附到最近的边");
     }
     else
     {
         BuildPreview.Reset();
-        BrushHint = PlacementMessage(Result);
+        BrushHint = Result == EPlacement::Uneven && Part == EPart::Foundation && Request.TargetId ?
+            LOCTEXT("UnevenSnap","相邻地面高差过大  ·  换一侧拼接，或用 Alt + 滚轮调高首块地基") :
+            PlacementMessage(Result);
     }
     if (!Plan.Floor.Equals(FTransform::Identity))
         Buildings.ShowPreview(*Camera.Get(), TerrainMaterial.Get(), Plan,
@@ -996,7 +1054,8 @@ void SGHPlanetView::AimWall(FVector Aim, FGHBuildRequest* Start)
     FPiece Plan;
     FGHBuildRequest Request;
     const auto Result = Walker->PreviewWall(StrokeStart ? StrokeStart->Eye : Camera->GetActorLocation(),
-        StrokeStart ? StrokeStart->Aim : Aim, Aim, ActionMode, Plan, Request);
+        StrokeStart ? StrokeStart->Aim : Aim, Aim, ActionMode, Plan, Request, nullptr,
+        ActionMode == EGHBuildAction::Cut ? Opening : EOpening::Free);
     if (Start) *Start = Request;
     BuildPreview.Reset();
     // 从空闲地基起墙时，同一个地基 ID 下还要锁住按下时的那条边。
@@ -1009,6 +1068,7 @@ void SGHPlanetView::AimWall(FVector Aim, FGHBuildRequest* Start)
     if (Plan.Cells.IsEmpty())
     {
         if (Result != EPlacement::Miss) BrushHint = PlacementMessage(Result);
+        else if (IsOpening()) BrushHint = LOCTEXT("AimOpening","瞄准完整墙面  ·  滚轮换形状  ·  左键开洞");
         else if (!Request.TargetId && IsGridTool() && !RemovesCells())
             BrushHint = LOCTEXT("GridStart","从地基顶面的空闲边缘起墙，或沿已有墙面向上和两侧各延伸 8 格");
         else if (ActionMode == EGHBuildAction::Line)
@@ -1029,7 +1089,8 @@ void SGHPlanetView::AimWall(FVector Aim, FGHBuildRequest* Start)
         int32 Changed = 0;
         for (uint8 Cell : Plan.Cells) Changed += Cell;
         const FText Action = IsGridTool() ? GridModeName() : RemovesCells() ? LOCTEXT("Cut","切除") : LOCTEXT("Patch","补回");
-        BrushHint = FText::Format(LOCTEXT("WallChanges","{0} {1} 格  ·  按住左键拖动，松开提交"), Action, Changed);
+        BrushHint = IsOpening() ? FText::Format(LOCTEXT("OpenWall","左键切除 {0} 格  ·  滚轮换形状"), Changed) :
+            FText::Format(LOCTEXT("WallChanges","{0} {1} 格  ·  按住左键拖动，松开提交"), Action, Changed);
     }
     else BrushHint = PlacementMessage(Result);
     Buildings.ShowPreview(*Camera.Get(), TerrainMaterial.Get(), Plan, Style);
@@ -1057,6 +1118,13 @@ void SGHPlanetView::AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* S
         {
             const int32 Operation = Walker->SubmitBuild(*BuildPreview);
             if (bShot) PendingShot = Operation;
+            else if (ActionMode == EGHBuildAction::Place)
+            {
+                PressPoint = Position;
+                LastPlacement = *BuildPreview;
+                HeldPlacement = Operation;
+                NextPlacement = FPlatformTime::Seconds() + .28;
+            }
         }
         ClearBuildPreview();
         return;
@@ -1145,7 +1213,8 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
     case EBrushResult::Ready: break;
     }
     const auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>();
-    if (!Bag || !Bag->GetSnapshot().Revision || Bag->IsPending())
+    const bool bFree = Bag && Bag->GetSnapshot().bFreeTerrain;
+    if (!Bag || !Bag->GetSnapshot().Revision || (Tool != ETool::Fill && !bFree && Bag->IsPending()))
     {
         bCanBrush = false;
         BrushHint = LOCTEXT("WaitInventory","正在同步材料");
@@ -1154,12 +1223,13 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
     BrushHit->InventoryRevision = Bag->GetSnapshot().Revision;
     using namespace GH::Inventory;
     if (Tool == ETool::Fill)
-        BrushHint = LOCTEXT("FillTerrain","填充");
+        BrushHint = LOCTEXT("FreeFill","填充  ·  不消耗材料");
     else
     {
         const auto Item = BrushHit->Material;
         FString Hint = Item < ResourceCount ? Resources[Item].Name : TEXT("");
         if (Tool == ETool::Tunnel) Hint += TEXT("   ·   沿瞄准方向开凿 5 米");
+        if (bFree) Hint += TEXT("   ·   采集无上限");
         BrushHint = FText::FromString(Hint);
     }
 }
@@ -1173,6 +1243,7 @@ void SGHPlanetView::ClearWalkInput()
     bPulling = false;
     ClearBrush();
     StrokeStart.Reset();
+    HeldPlacement = 0;
     ClearBuildPreview();
     SetAim(false);
     HeldKeys.Reset();

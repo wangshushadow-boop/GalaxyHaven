@@ -12,7 +12,7 @@ namespace GH::Pack
     class SFieldPack;
     inline bool Draggable(EEntry Item)
     {
-        return Item <= EEntry::Stone || (Item >= EEntry::Foundation && Item <= EEntry::Roof);
+        return Item <= EEntry::Roof;
     }
     FText Label(EEntry Item);
     TSharedRef<SWidget> MakePack(TWeakObjectPtr<UGHInventoryComponent> Inventory, SGHPlanetView* View = nullptr);

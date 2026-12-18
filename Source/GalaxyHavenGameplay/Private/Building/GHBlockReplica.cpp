@@ -4,7 +4,11 @@ namespace GH::Building::Block
 {
     namespace
     {
-        constexpr int32 PayloadBits = CellsPerWord * 2;
+        constexpr int32 PayloadBits = 20;
+        constexpr uint32 Radix = Copper + 1;
+        constexpr uint32 Weight[] = {1,5,25,125,625,3125,15625,78125};
+        static_assert(Radix == 5 && UE_ARRAY_COUNT(Weight) == CellsPerWord &&
+            Weight[CellsPerWord-1] * Radix <= (1u << PayloadBits));
 
         bool ValidEncoding(TConstArrayView<uint8> Cells)
         {
@@ -13,7 +17,7 @@ namespace GH::Building::Block
             for (int32 Offset = 0; Offset < Cells.Num(); Offset += 2)
             {
                 const int32 I = KeyAt(Cells, Offset);
-                if (I <= Previous || I >= Count || !MatAt(Cells, Offset) || MatAt(Cells, Offset) > Stone)
+                if (I <= Previous || I >= Count)
                     return false;
                 Previous = I;
             }
@@ -30,8 +34,7 @@ namespace GH::Building::Block
             uint32 Bits = 0;
             while (NextWord(Cells, Offset) == Word)
             {
-                const int32 Shift = 2 * (KeyAt(Cells, Offset) % CellsPerWord);
-                Bits |= uint32(MatAt(Cells, Offset)) << Shift;
+                Bits += uint32(MatAt(Cells, Offset)) * Weight[KeyAt(Cells, Offset) % CellsPerWord];
                 Offset += 2;
             }
             return Bits;
@@ -63,7 +66,8 @@ namespace GH::Building::Block
         for (uint32 Value : Data)
         {
             const int32 Word = int32(Value >> PayloadBits);
-            if (Word <= Last || Word >= MaxWords) return false;
+            Value &= (1u << PayloadBits) - 1;
+            if (Word <= Last || Word >= MaxWords || Value >= Weight[CellsPerWord-1] * Radix) return false;
             Last = Word;
 
             // 没有变化的格子沿用基线，发送过来的字整体替换，包括被清空的位置。
@@ -73,10 +77,9 @@ namespace GH::Building::Block
             while (NextWord(Before, Offset) == Word) Offset += 2;
             for (int32 J = 0; J < CellsPerWord; ++J)
             {
-                const uint8 Material = uint8(Value & 3u);
-                if (Material > Stone) return false;
+                const uint8 Material = uint8(Value % Radix);
                 if (Material) Append(Pending, Word * CellsPerWord + J, Material);
-                Value >>= 2;
+                Value /= Radix;
             }
         }
         if (Before.Num() > Offset) Pending.Append(Before.GetData() + Offset, Before.Num() - Offset);

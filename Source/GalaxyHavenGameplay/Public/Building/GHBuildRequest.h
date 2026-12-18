@@ -37,6 +37,16 @@ struct FGHBuildRequest
     uint8 Turns = 0;
 
     UPROPERTY()
+    bool bFreeGround = false;
+
+    // 只调整独立地基。拼接时沿用既有顶面。
+    UPROPERTY()
+    uint8 LiftSteps = 0;
+
+    UPROPERTY()
+    uint8 Opening = 0;
+
+    UPROPERTY()
     int32 TargetId = 0;
 
     UPROPERTY()

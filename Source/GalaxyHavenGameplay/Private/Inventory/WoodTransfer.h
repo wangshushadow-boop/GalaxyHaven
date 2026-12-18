@@ -9,7 +9,6 @@ namespace GH::Inventory
     constexpr std::int32_t Capacity = 10;
     constexpr std::int32_t BatchSize = 3;
     constexpr std::int32_t InitialBag = 5;
-    constexpr std::int32_t InitialChest = 8;
 
     inline std::int32_t Preview(std::int32_t Source, std::int32_t Target, std::int32_t Requested,
                                 std::int32_t Limit = Capacity, std::int32_t Batch = BatchSize)

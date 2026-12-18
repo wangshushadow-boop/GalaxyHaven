@@ -4,6 +4,9 @@
 #include <cstring>
 #include <limits>
 
+// 采用接近满箱的样例验证部分转移。游戏中新建的箱子为空。
+static constexpr std::int32_t InitialChest = 8;
+
 // 无需 UE 的手动验收，同样使用游戏的预览和提交函数。
 static void Play()
 {

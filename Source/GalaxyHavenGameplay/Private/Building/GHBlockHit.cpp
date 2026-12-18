@@ -44,7 +44,7 @@ namespace GH::Building::Block
                 !InsideBlockBox(Probe - C, FVector(Size * .5)) ||
                 !InsideBlockBox(Local - C, FVector(Size * .5))) return false;
             const uint8 M = Find(Cells, Index(P));
-            if (M != Wood && M != Stone) return false;
+            if (!IsSolidMaterial(M)) return false;
             Out = P;
             return true;
         };

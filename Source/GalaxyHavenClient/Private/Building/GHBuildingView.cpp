@@ -112,6 +112,27 @@ namespace GH::Building
             }
             const FColor Tint = *Preview == EOutline::Ready ? FColor(87,255,186) :
                 *Preview == EOutline::Cut ? FColor(255,183,54) : FColor(255,91,65);
+            if (*Preview == EOutline::Cut && Part.Kind == EPart::Wall && Part.Cells.Num() == Wall::Count)
+            {
+                // 只描出切口外沿。圆窗和拱门分解为多个碰撞盒，盒子之间的横线不属于轮廓。
+                using namespace Wall;
+                for (int32 I = 0; I < Count; ++I)
+                {
+                    if (!Part.Cells[I]) continue;
+                    const FVector P = CellCenter(I);
+                    for (int32 S : {-1,1})
+                    for (int32 Face : {-1,1})
+                    {
+                        if (I % Columns + S < 0 || I % Columns + S >= Columns || !Part.Cells[I + S])
+                            Quad(P + FVector(0,S * CellWidth * .5,0), FVector(Thickness * .5 + 2,2,CellHeight * .5 + 2),
+                                0,Face,Tint,nullptr);
+                        if (!Part.Cells.IsValidIndex(I + S * Columns) || !Part.Cells[I + S * Columns])
+                            Quad(P + FVector(0,0,S * CellHeight * .5), FVector(Thickness * .5 + 2,CellWidth * .5 + 2,2),
+                                0,Face,Tint,nullptr);
+                    }
+                }
+                return Mesh;
+            }
             const auto OutlineBox = [&](FVector Center, FVector E, const FTransform* Frame, double Stroke)
             {
                 for (int32 Axis = 0; Axis < 3; ++Axis)
@@ -181,13 +202,20 @@ namespace GH::Building
         case EPart::Roof:
         {
             const bool bRoof = Part.Kind == EPart::Roof;
+            // 地板按整块宽度等分，跨地基的板缝和内部板缝同宽，底板覆盖四角。
+            const double Pitch = bRoof ? 122. : 2 * E.X / 3;
+            const double Half = Pitch * .5 - 1;
+            if (!bRoof) Box(FVector(0,0,E.Z-1), FVector(E.X,E.Y,.5), Metal);
             for (int32 X = -1; X <= 1; ++X)
             for (int32 Y = -1; Y <= 1; ++Y)
-                Box(FVector(122*X,122*Y,E.Z-1), FVector(60,60,1), bRoof ? Edge : Ivory);
+                Box(FVector(Pitch*X,Pitch*Y,E.Z-1), FVector(Half,Half,1), bRoof ? Edge : Ivory);
             for (int32 S : {-1,1})
             {
-                Box(FVector(0,S*192,E.Z-5), FVector(199,8,5), Edge);
-                Box(FVector(S*192,0,E.Z-5), FVector(8,184,5), Edge);
+                if (bRoof)
+                {
+                    Box(FVector(0,S*192,E.Z-5), FVector(199,8,5), Edge);
+                    Box(FVector(S*192,0,E.Z-5), FVector(8,184,5), Edge);
+                }
                 for (int32 R : {-1,1})
                 {
                     Box(FVector(S*199,R*145,0), FVector(1,33,3), Orange);

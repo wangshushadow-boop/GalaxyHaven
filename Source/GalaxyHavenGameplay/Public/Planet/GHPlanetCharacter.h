@@ -44,13 +44,14 @@ public:
     TArray<FIntVector> EditTerrain(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim,
         const FVector* ExpectedHit = nullptr, FText* Feedback = nullptr);
     GH::Building::EPlacement PreviewBuild(FVector Eye, FVector Aim, GH::Building::EPart Part, int32 Turns,
-        GH::Building::FPiece& Plan, FGHBuildRequest& Request) const;
+        GH::Building::FPiece& Plan, FGHBuildRequest& Request, bool bFreeGround = false, int32 LiftSteps = 0) const;
     GH::Building::EPlacement PreviewDismantle(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request) const;
     GH::Building::EPlacement PreviewBlast(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request) const;
     GH::Building::EPlacement PreviewWall(FVector Eye, FVector Aim, FVector EndAim, EGHBuildAction Action,
-        GH::Building::FPiece& Plan, FGHBuildRequest& Request, GH::Building::FWallEdit* Edit = nullptr) const;
+        GH::Building::FPiece& Plan, FGHBuildRequest& Request, GH::Building::FWallEdit* Edit = nullptr,
+        GH::Building::Wall::EOpening Opening = GH::Building::Wall::EOpening::Free) const;
     GH::Building::EPlacement PreviewBlock(FVector Eye, FVector Aim, FVector EndAim, GH::Building::Block::ETool Tool,
         uint8 Material, GH::Building::FPiece& Plan, FGHBuildRequest& Request) const;
     int32 SubmitBuild(const FGHBuildRequest& Request);

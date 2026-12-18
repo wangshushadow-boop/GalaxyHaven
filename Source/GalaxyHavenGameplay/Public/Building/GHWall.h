@@ -18,6 +18,7 @@ namespace GH::Building::Wall
     // 400 厘米地基两侧各可放九个完整格，另有正中一格。
     inline constexpr int32 BaseRadius = 9;
 
+    enum class EOpening : uint8 { Free, Door, Window, Round, Arch };
     enum class EStroke : uint8 { Cut, Patch, Line, Fill, Erase };
     GALAXYHAVENGAMEPLAY_API bool Adds(EStroke Stroke);
     GALAXYHAVENGAMEPLAY_API bool InBounds(FVector Point);
@@ -45,7 +46,7 @@ namespace GH::Building::Wall
     // 成功后 Changed 仅标出实际变化格，Components 按最小格号排列。
     // 每个掩码都有 Count 格，清空最后一格时没有剩余片段。拒绝或无变化时保持输出不变。
     GALAXYHAVENGAMEPLAY_API bool Edit(const TArray<uint8>& Before, FVector From, FVector To, EStroke Stroke,
-        TArray<uint8>& Changed, TArray<TArray<uint8>>& Components);
+        TArray<uint8>& Changed, TArray<TArray<uint8>>& Components, EOpening Opening = EOpening::Free);
 
     // 球心在原墙局部空间内，可在格表以外。仅删除闭球内的实心格，保留到墙面的法向距离。
     bool Blast(const TArray<uint8>& Before, FVector Center, double Radius, TArray<TArray<uint8>>& Components);

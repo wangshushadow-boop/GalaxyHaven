@@ -40,14 +40,17 @@ bool FGHBlockGridTest::RunTest(const FString&)
     Reject(TEXT("同材质放置无变化"), {ETool::Place,B::Stone,Right,Right});
     Reject(TEXT("空格不能换料"), {ETool::Replace,B::Stone,{0,0,2},{0,0,2}});
     Reject(TEXT("非轴线拒绝"), {ETool::Line,B::Wood,Left,{1,1,2}});
-    Reject(TEXT("拒绝未知材质"), {ETool::Fill,3,{0,0,0},{0,0,1}});
+    Reject(TEXT("拒绝未知材质"), {ETool::Fill,5,{0,0,0},{0,0,1}});
     Reject(TEXT("越界先拒绝，再计算体积"), {ETool::Erase,0,Left,{MAX_int32,0,2}});
     Reject(TEXT("拒绝 513 格"), {ETool::Fill,B::Wood,{-10,0,-10},{8,8,-8}});
     auto Duplicate = Piers;
     B::Append(Duplicate, B::Index(Right), B::Stone);
-    const TArray<uint8> BadMat{1,192}, BadIndex{255,127}, Odd{1};
+    const TArray<uint8> BadIndex{255,127}, Odd{1};
+    TestTrue(TEXT("实心格的四种两位编码均可用，外部编号零不能放置"),
+        B::Valid({1,192}) && B::Valid({1,0}) && B::Find({1,0},1) == B::Copper &&
+        !B::PlanEdit({}, {ETool::Place,0,Left,Left}, Changes,Pieces));
     TestTrue(TEXT("损坏的片段、空片与重复格不能进入提交"),
-        !B::Valid(Duplicate) && !B::Valid(BadMat) && !B::Valid(BadIndex) && !B::Valid(Odd) &&
+        !B::Valid(Duplicate) && !B::Valid(BadIndex) && !B::Valid(Odd) &&
         !B::Valid({}) && !B::PlanEdit(Duplicate, {ETool::Erase,0,Left,Left}, Changes,Pieces));
 
     const FVector Box(-50,-10,20), Half(10,10,20), Hit(-60,-10,10), Normal(-1,0,0);

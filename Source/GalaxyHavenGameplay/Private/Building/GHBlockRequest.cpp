@@ -115,7 +115,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
     Request = {};
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || !State->IsBuildingReady() || !GetController()) return EPlacement::Stale;
-    if (Tool > ETool::Shoot || (Material != Wood && Material != Stone) ||
+    if (Tool > ETool::Shoot || !IsSolidMaterial(Material) ||
         Aim.ContainsNaN() || EndAim.ContainsNaN() || !Aim.IsNormalized() || !EndAim.IsNormalized())
         return EPlacement::Invalid;
     const bool bAdd = Tool == ETool::Place || Tool == ETool::Line || Tool == ETool::Fill;

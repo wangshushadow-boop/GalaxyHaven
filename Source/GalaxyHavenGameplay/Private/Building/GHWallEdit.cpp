@@ -76,7 +76,7 @@ namespace GH::Building
     }
 
     EPlacement PlanWall(const TArray<FPiece>& Pieces, int32 TargetId, FVector From, FVector To,
-        Wall::EStroke Stroke, FPiece& Preview, FWallEdit* Edit, int32 NewSlot)
+        Wall::EStroke Stroke, FPiece& Preview, FWallEdit* Edit, int32 NewSlot, Wall::EOpening Opening)
     {
         const bool bCreate = NewSlot != INDEX_NONE;
         if (bCreate && (NewSlot < 0 || NewSlot >= 4 ||
@@ -125,7 +125,7 @@ namespace GH::Building
         Preview = Original;
         Preview.Cells.Reset();
         TArray<TArray<uint8>> Islands;
-        if (!Wall::Edit(Before, From, To, Stroke, Preview.Cells, Islands)) return EPlacement::Miss;
+        if (!Wall::Edit(Before, From, To, Stroke, Preview.Cells, Islands, Opening)) return EPlacement::Miss;
         if (!Wall::Adds(Stroke) && !Edit) return EPlacement::Ready;
 
         FWallEdit Next;

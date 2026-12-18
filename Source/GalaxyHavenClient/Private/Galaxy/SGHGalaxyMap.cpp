@@ -1,6 +1,8 @@
 #include "Galaxy/SGHGalaxyMap.h"
 #include "Galaxy/SGHGalaxyCanvas.h"
 #include "Galaxy/GHChartStyle.h"
+#include "Galaxy/SGHMovableWindow.h"
+#include "Widgets/SOverlay.h"
 #include "Planet/SGHPlanetView.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -53,8 +55,8 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
     SAssignNew(Canvas, SGHGalaxyCanvas, Chart).OnSelectionChanged(this, &SGHGalaxyMap::UpdateDetails);
     ChildSlot.HAlign(HAlign_Fill).VAlign(VAlign_Fill)
     [
-        SNew(SHorizontalBox)
-        + SHorizontalBox::Slot().FillWidth(1)
+        SNew(SOverlay)
+        + SOverlay::Slot().Padding(0,0,316,0)
         [
             SNew(SVerticalBox)
             + SVerticalBox::Slot().FillHeight(1)[Canvas.ToSharedRef()]
@@ -90,16 +92,19 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
                 ]
             ]
         ]
-        + SHorizontalBox::Slot().AutoWidth()
+        + SOverlay::Slot()
         [
-            SNew(SBox).WidthOverride(302)
+            SNew(SGHMovableWindow).Right(true).TitleHeight(49)
+            [
+            SNew(SBox).WidthOverride(302).HeightOverride(500)
             [
                 SNew(SBorder).BorderImage(Frame()).Padding(FMargin(22, 18))
                 [
                     SNew(SVerticalBox)
                     + SVerticalBox::Slot().AutoHeight()
                     [
-                        Caption(FString::Printf(TEXT("星球详情     /     种子 %u"), Chart.Seed), 11, Muted)
+                        SNew(SBox).Tag(TEXT("PlanetTitle")).Cursor(EMouseCursor::CardinalCross).HeightOverride(30)
+                        [Caption(FString::Printf(TEXT("星球详情     /     种子 %u"), Chart.Seed), 11, Cyan,true)]
                     ]
                     + SVerticalBox::Slot().FillHeight(1)
                     [
@@ -126,6 +131,7 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
                         .OnClicked(Canvas.ToSharedRef(), &SGHGalaxyCanvas::CenterSelection)
                     ]
                 ]
+            ]
             ]
         ]
     ];

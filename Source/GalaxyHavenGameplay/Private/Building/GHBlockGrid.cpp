@@ -16,7 +16,7 @@ namespace GH::Building::Block
         {
             const int32 I = KeyAt(Cells, Offset);
             const uint8 M = MatAt(Cells, Offset);
-            if (I <= Last || I >= Count || (M != Wood && M != Stone)) return false;
+            if (I <= Last || I >= Count) return false;
             Materials[I] = M;
             Last = I;
         }
@@ -25,8 +25,7 @@ namespace GH::Building::Block
 
     bool Valid(TConstArrayView<uint8> Cells)
     {
-        if (Cells.Num() == 2) return KeyAt(Cells, 0) < Count &&
-            (MatAt(Cells, 0) == Wood || MatAt(Cells, 0) == Stone);
+        if (Cells.Num() == 2) return KeyAt(Cells, 0) < Count;
         std::vector<V::MaterialId> Materials;
         if (Cells.IsEmpty() || !ReadGrid(Cells, Materials)) return false;
         const auto Parts = V::label_components(FloorGrid, Materials, V::RegionCoverage::Complete);
@@ -40,7 +39,7 @@ namespace GH::Building::Block
         if (!Contains(A) || !Contains(B) || Stroke.Tool > ETool::Replace) return false;
         const bool bErase = Stroke.Tool == ETool::Erase;
         const bool bReplace = Stroke.Tool == ETool::Replace;
-        if (!bErase && Stroke.Material != Wood && Stroke.Material != Stone) return false;
+        if (!bErase && !IsSolidMaterial(Stroke.Material)) return false;
         if ((Stroke.Tool == ETool::Place || bReplace) && A != B) return false;
         if (Stroke.Tool == ETool::Line && (A.X != B.X) + (A.Y != B.Y) + (A.Z != B.Z) > 1) return false;
 

@@ -5,6 +5,7 @@
 
 namespace GH::Building::Block
 {
+    GALAXYHAVENGAMEPLAY_API Inventory::EResource Resource(uint8 Material);
     GALAXYHAVENGAMEPLAY_API double MassKg(uint8 Material);
     GALAXYHAVENGAMEPLAY_API double CapacityKN(uint8 Material);
     GALAXYHAVENGAMEPLAY_API int32 MaxHP(uint8 Material);

@@ -19,7 +19,10 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBlockBridgeNetworkTest, "GalaxyHaven.Network
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBlockRepairNetworkTest, "GalaxyHaven.Network.BlockRepair",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 
-static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFullBagNetworkTest, "GalaxyHaven.Network.FullBag",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair, bool bFullBag = false)
 {
     using namespace GH::Building;
     struct FRun
@@ -40,10 +43,10 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair)
         } Rebuild;
     };
     const auto Run = MakeShared<FRun>();
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([&Test, Run, bRepair]
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([&Test, Run, bRepair, bFullBag]
     {
         const double Now = FPlatformTime::Seconds();
-        const TCHAR* Name = bRepair ? TEXT("NetworkBlockRepair") : TEXT("NetworkBlockBridge");
+        const TCHAR* Name = bFullBag ? TEXT("NetworkFullBag") : bRepair ? TEXT("NetworkBlockRepair") : TEXT("NetworkBlockBridge");
         auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
         auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
         const int32 Rev = State ? State->GetBuildRevision() : INDEX_NONE;
@@ -81,6 +84,7 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair)
             const int32 Left = Block::Index({-1,0,2});
             const auto Send = [&](const FGHBuildRequest& Intent, int32 Revision, EPlacement Expected = EPlacement::Ready)
             {
+                Local->Equip(Intent.BlockTool == uint8(Block::ETool::Shoot) ? EGHHeldItem::BlockGun : EGHHeldItem::Empty);
                 Run->Pending = Local->SubmitBuild(Intent);
                 Run->ExpectedRevision = Revision;
                 Run->Expected = Expected;
@@ -255,7 +259,14 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair)
             return Fail(TEXT("请给新空服添加 -GHBlockTestStone"));
         const int32 Spent = bA ? int32(Stage >= 3) + int32(Run->bRepaired) : int32(Stage >= 2) + 3 * int32(Stage >= 4);
         const int32 StoneSpent = bA ? int32(bStone) : int32(Run->bRepaired);
-        if (Bag.Quantity(GH::Inventory::Wood) != 5 - Spent ||
+        const int32 StartWood = bFullBag ? GH::Inventory::Resources[GH::Inventory::Wood].Capacity : 5;
+        if (bFullBag && Stage < 2)
+        {
+            for (int32 Item = 0; Item < GH::Inventory::ResourceCount; ++Item)
+                if (Bag.Quantity(Item) != GH::Inventory::Resources[Item].Capacity)
+                    return Fail(TEXT("请确认专用服已开启 -GHFullBag，所有材料应为满额"));
+        }
+        if (Bag.Quantity(GH::Inventory::Wood) != StartWood - Spent ||
             (bRepair && Bag.Quantity(GH::Inventory::Stone) != 2 - StoneSpent)) return false;
         if (Stage == 6)
         {
@@ -276,7 +287,7 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair)
             if (Run->Shots != Required || (bA && !Run->bForged) || (bRepair && (!Run->bRepaired || !Run->bFullRejected)))
                 return Fail(TEXT("未验证射击、修复或拒绝"));
             UE_LOG(LogTemp, Display, TEXT("%s OK player=%d rev=%d wood=%d deck=3 groups=1 stone=%d shots=%d recoveries=%d"),
-                Name, Player, Rev, 5-Spent, Bag.Quantity(GH::Inventory::Stone), Run->Shots, State->GetBuildRecoveryCount());
+                Name, Player, Rev, StartWood-Spent, Bag.Quantity(GH::Inventory::Stone), Run->Shots, State->GetBuildRecoveryCount());
             Run->Done = Now;
             return false;
         }
@@ -337,5 +348,6 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair)
 }
 
 bool FGHBlockBridgeNetworkTest::RunTest(const FString&) { return RunBlockBridge(*this,false); }
+bool FGHFullBagNetworkTest::RunTest(const FString&) { return RunBlockBridge(*this,false,true); }
 bool FGHBlockRepairNetworkTest::RunTest(const FString&) { return RunBlockBridge(*this,true); }
 #endif

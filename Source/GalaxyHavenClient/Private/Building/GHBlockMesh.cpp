@@ -7,7 +7,9 @@ namespace GH::Building::Block
     {
         VisitFaces(Cells, [&](const Wall::FBoxPart& Bounds, int32 Axis, int32 Sign, uint8 Material, int32 ChunkIndex)
         {
-            const FColor Tint = Material == Wood ? FColor(197,132,75) : FColor(153,173,193);
+            const FColor Tint = Material == Wood ? FColor(197,132,75) :
+                Material == Iron ? FColor(94,143,179) :
+                Material == Copper ? FColor(216,104,61) : FColor(153,173,193);
             FVector Half = Bounds.Extent;
             if (bPreview)
             {

@@ -9,6 +9,9 @@ class UGHBuildingBox;
 
 namespace GH::Building
 {
+    inline constexpr int32 LiftStepCm = 20;
+    inline constexpr int32 MaxLiftSteps = 5;
+
     enum class EPart : uint8 { Foundation, Wall, Post, Beam, Roof, Block };
 
     struct FMotion
@@ -69,7 +72,8 @@ namespace GH::Building
 
     // 已有墙按原墙编号编辑。首次在空槽铺设时传入地基编号及其边号。
     EPlacement PlanWall(const TArray<FPiece>& Pieces, int32 TargetId, FVector From, FVector To,
-        Wall::EStroke Stroke, FPiece& Preview, FWallEdit* Edit, int32 NewSlot = INDEX_NONE);
+        Wall::EStroke Stroke, FPiece& Preview, FWallEdit* Edit, int32 NewSlot = INDEX_NONE,
+        Wall::EOpening Opening = Wall::EOpening::Free);
 
     // 世界坐标和半径均用厘米。命中后整批暂存，由服务端统一复核支撑、移交并提交。
     GALAXYHAVENGAMEPLAY_API EPlacement PlanBlast(const TArray<FPiece>& Pieces, FVector Center,
@@ -87,7 +91,8 @@ namespace GH::Building
     EPlacement PlanStructure(const TArray<FPiece>& Pieces, FVector Local, int32 Turns, FPiece& Out);
 
     GALAXYHAVENGAMEPLAY_API EPlacement Plan(const UWorld& World, FVector Center, const TArray<FPiece>& Pieces,
-        const FHitResult& Hit, EPart Kind, int32 Turns, FPiece& Out);
+        const FHitResult& Hit, EPart Kind, int32 Turns, bool bFreeGround, int32 LiftSteps,
+        FPiece& Out, int32& TargetId);
 }
 
 // 由碰撞直接定位家园中的构件，预览不参与射线与物理查询。

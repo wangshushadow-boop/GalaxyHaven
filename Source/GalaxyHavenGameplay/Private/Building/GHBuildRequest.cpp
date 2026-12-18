@@ -29,7 +29,7 @@ FText GH::Building::PlacementMessage(EPlacement Result)
 }
 
 GH::Building::EPlacement AGHPlanetCharacter::PreviewBuild(FVector Eye, FVector Aim, GH::Building::EPart Part,
-    int32 Turns, GH::Building::FPiece& Plan, FGHBuildRequest& Request) const
+    int32 Turns, GH::Building::FPiece& Plan, FGHBuildRequest& Request, bool bFreeGround, int32 LiftSteps) const
 {
     using namespace GH::Building;
     using GH::Planet::EBrushResult;
@@ -51,12 +51,10 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewBuild(FVector Eye, FVector A
     Request.Turns = static_cast<uint8>(Turns);
     Request.Revision = State->GetBuildRevision();
     Request.TerrainRevision = State->GetTerrainRevision();
-    if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent()))
-    {
-        if (!State->HomePieces.IsValidIndex(Box->PieceIndex)) return EPlacement::Miss;
-        Request.TargetId = State->HomePieces[Box->PieceIndex].Id;
-    }
-    const auto Result = GH::Building::Plan(*GetWorld(), GH::Planet::HomeCenter, State->HomePieces, Hit, Part, Turns, Plan);
+    Request.bFreeGround = bFreeGround;
+    Request.LiftSteps = uint8(LiftSteps);
+    const auto Result = GH::Building::Plan(*GetWorld(), GH::Planet::HomeCenter, State->HomePieces,
+        Hit, Part, Turns, bFreeGround, LiftSteps, Plan, Request.TargetId);
     Request.Slot = Plan.Slot;
     if (Result != EPlacement::Ready) return Result;
     if (FVector::DistSquared(Plan.Pose().GetLocation(), GetActorLocation()) > FMath::Square(1200.0))
@@ -126,11 +124,15 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewBlast(FVector Eye, FVector A
 }
 
 GH::Building::EPlacement AGHPlanetCharacter::PreviewWall(FVector Eye, FVector Aim, FVector EndAim, EGHBuildAction Action,
-    GH::Building::FPiece& Plan, FGHBuildRequest& Request, GH::Building::FWallEdit* Edit) const
+    GH::Building::FPiece& Plan, FGHBuildRequest& Request, GH::Building::FWallEdit* Edit,
+    GH::Building::Wall::EOpening Opening) const
 {
     using namespace GH::Building;
     Request = {};
     Plan = {};
+    if (Opening > Wall::EOpening::Arch || (Opening != Wall::EOpening::Free &&
+        (Action != EGHBuildAction::Cut || !Aim.Equals(EndAim, UE_SMALL_NUMBER)))) return EPlacement::Invalid;
+    Request.Opening = uint8(Opening);
     Wall::EStroke Stroke;
     switch (Action)
     {
@@ -256,7 +258,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewWall(FVector Eye, FVector Ai
     const auto& Input = FloorParts.IsEmpty() ? State->HomePieces : FloorParts;
     FWallEdit Pending;
     const auto Result = PlanWall(Input, Request.TargetId, From, To, Stroke, Plan, Edit ? &Pending : nullptr,
-        Target == &NewWall ? NewWall.Slot : INDEX_NONE);
+        Target == &NewWall ? NewWall.Slot : INDEX_NONE, Opening);
     if (Result != EPlacement::Ready) return Result;
 
     for (const auto& Part : State->HomePieces)

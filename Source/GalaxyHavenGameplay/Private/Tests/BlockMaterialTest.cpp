@@ -14,7 +14,7 @@ bool FGHBlockMaterialTest::RunTest(const FString&)
     using namespace GH::Building::Block;
     using GH::Inventory::FAmounts;
     TestTrue(TEXT("木石承载与重量分别配置"), MassKg(Wood) == 4. && MassKg(Stone) == 16. &&
-        CapacityKN(Wood) == 3. && CapacityKN(Stone) == 10. && MassKg(0) == 0. && CapacityKN(3) == 0.);
+        CapacityKN(Wood) == 3. && CapacityKN(Stone) == 10. && MassKg(0) == 0. && CapacityKN(5) == 0.);
     TestTrue(TEXT("木墩两发打穿"), RemainingHP(Wood, MaxHP(Wood), 12) == 10 &&
         RemainingHP(Wood, 10, 12) == 0);
     int32 HP = MaxHP(Stone);
@@ -30,6 +30,11 @@ bool FGHBlockMaterialTest::RunTest(const FString&)
         RemainingHP(Wood, 21, 1) == -1 && RemainingHP(Stone, 30, -1) == -1);
 
     FAmounts Cost{};
+    TestTrue(TEXT("矿石按对应库存扣料并沿用石材强度"), MaxHP(Iron) == MaxHP(Stone) &&
+        MassKg(Copper) == MassKg(Stone) && CapacityKN(Copper) == CapacityKN(Stone) &&
+        PlanCost(ETool::Fill, {{1,0,Iron},{2,0,Copper}},Cost) &&
+        Cost[GH::Inventory::IronOre] == -1 && Cost[GH::Inventory::CopperOre] == -1 &&
+        Cost[GH::Inventory::Stone] == 0 && Cost[GH::Inventory::Wood] == 0);
     const GH::Building::Block::FChange Bridge[] = {{1,0,Wood}, {2,0,Wood}, {3,0,Wood}, {4,0,Wood}, {5,0,Wood}};
     TestTrue(TEXT("两墩三格桥面消耗五木"), PlanCost(ETool::Fill, Bridge, Cost) &&
         Cost[GH::Inventory::Wood] == -5 && Cost[GH::Inventory::Stone] == 0);
@@ -54,7 +59,7 @@ bool FGHBlockMaterialTest::RunTest(const FString&)
         !PlanCost(ETool::Replace, {{1,0,Stone}}, Cost) &&
         !PlanCost(ETool::Place, {{1,Wood,Stone}}, Cost) &&
         !PlanCost(ETool::Repair, {{1,Wood,Stone}}, Cost) &&
-        !PlanCost(ETool::Place, {{1,0,3}}, Cost) && Cost == Good);
+        !PlanCost(ETool::Place, {{1,0,5}}, Cost) && Cost == Good);
     TestTrue(TEXT("同材重放、拆除和打穿不扣料"),
         PlanCost(ETool::Place, {{1,Wood,Wood}}, Cost) && Cost == FAmounts{} &&
         PlanCost(ETool::Erase, {{1,Wood,0}}, Cost) && Cost == FAmounts{} &&
@@ -74,19 +79,19 @@ bool FGHBlockReplicaTest::RunTest(const FString&)
     Pack({}, {}, Data);
     TestTrue(TEXT("空快照"), Data.IsEmpty() && Unpack({}, Data, Current) && Current.IsEmpty());
     Append(Before, 0, Wood);
-    Append(Before, 9, Stone);
-    Append(Before, 10, Wood);
+    Append(Before, 7, Stone);
+    Append(Before, 8, Wood);
     Append(Before, Count - 1, Stone);
     Pack({}, Before, Data);
     if (!TestTrue(TEXT("首末格、跨字与空段"),
-        Data.Num() == 3 && Data[0] == (1u | (2u << 18)) && Data[1] == ((1u << 20) | 1u) &&
+        Data.Num() == 3 && Data[0] == (1u + 2u * 78125u) && Data[1] == ((1u << 20) | 1u) &&
         Unpack({}, Data, Current) && Current == Before)) return false;
     Append(Next, 0, Wood);
-    Append(Next, 9, Wood);
+    Append(Next, 7, Wood);
     Append(Next, Count - 1, Stone);
     Pack(Before, Next, Data);
     if (!TestTrue(TEXT("换料与中间整字清空，末字沿用基线"),
-        Data.Num() == 2 && Data[0] == (1u | (1u << 18)) && Data[1] == (1u << 20) &&
+        Data.Num() == 2 && Data[0] == (1u + 78125u) && Data[1] == (1u << 20) &&
         Unpack(Current, Data, Current) && Current == Next)) return false;
     Pack(Next, Next, Data);
     TestTrue(TEXT("同形不发，原地解码无需另存基线"),
@@ -102,10 +107,10 @@ bool FGHBlockReplicaTest::RunTest(const FString&)
         !Unpack(Before, {1u, 1u}, Current) &&
         !Unpack(Before, {1u << 20, 1u}, Current) &&
         !Unpack(Before, {uint32(MaxWords) << 20}, Current) &&
-        !Unpack(Before, {1u, (1u << 20) | (3u << 18)}, Current) &&
+        !Unpack(Before, {1u, (1u << 20) | 390625u}, Current) &&
         !Unpack(Before, Oversized, Current) && !Unpack({1}, {}, Current) && Current == Next);
     TArray<uint8> Full;
-    for (int32 I = 0; I < Count; ++I) Append(Full, I, I % 2 ? Wood : Stone);
+    for (int32 I = 0; I < Count; ++I) Append(Full, I, 1 + I % 4);
     Pack({}, Full, Data);
     TestTrue(TEXT("交替填充满地基到达上限并完整恢复"),
         Data.Num() == MaxWords && Unpack({}, Data, Current) && Current == Full);

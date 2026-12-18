@@ -226,7 +226,8 @@ void AGHPlanetCharacter::ServerEditTerrain_Implementation(uint8 Tool, FVector_Ne
     if (Now < NextEditTime) return;
     NextEditTime = Now + .1;
     auto* Inventory = GetController() ? GetController()->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-    if (!Inventory || InventoryRevision <= 0 || Inventory->GetSnapshot().Revision != InventoryRevision)
+    if (!Inventory || (Brush.Tool != GH::Planet::ETool::Fill && !Inventory->GetSnapshot().bFreeTerrain &&
+        (InventoryRevision <= 0 || Inventory->GetSnapshot().Revision != InventoryRevision)))
     {
         ClientBrushResult(false, NSLOCTEXT("GHPlanet", "StaleBag", "库存已变化，请重新瞄准施工"));
         return;
@@ -263,8 +264,8 @@ TArray<FIntVector> AGHPlanetCharacter::EditTerrain(GH::Planet::FTerrainBrush Bru
         UE_LOG(LogTemp, Verbose, TEXT("GalaxyHaven terrain rejected tool=%d result=%d"), int32(Tool), int32(Result));
         return {};
     }
-    // 客户端命中点只用于拒绝过期的瞄准。另一人挖走表面后，不能误挖后方洞壁。
-    if (ExpectedHit && (ExpectedHit->ContainsNaN() || FVector::DistSquared(*ExpectedHit, Hit.ImpactPoint) > 25. * 25.))
+    // 服务端仍独立求交。只容许射线网络量化带来的小误差，避免斜坡上滑到别的面。
+    if (ExpectedHit && (ExpectedHit->ContainsNaN() || FVector::DistSquared(*ExpectedHit, Hit.ImpactPoint) > FMath::Square(2.)))
     {
         UE_LOG(LogTemp, Verbose, TEXT("GalaxyHaven terrain rejected stale target"));
         return {};
@@ -275,12 +276,14 @@ TArray<FIntVector> AGHPlanetCharacter::EditTerrain(GH::Planet::FTerrainBrush Bru
     if (!Bag) return {};
     using namespace GH::Inventory;
     const auto& Stock = Bag->GetSnapshot();
+    // 测试阶段所有服都直接回填泥土。填土不读材料余额，不改背包或库存版本。
+    const bool bFreeFill = Tool == GH::Planet::ETool::Fill;
     const auto Plan = State->HomeTerrain->PlanBrush(Brush, (Hit.ImpactPoint - GH::Planet::HomeCenter) / 100.0,
-        Aim, Stock.Quantity(Soil));
+        Aim, MAX_int32);
     if (Plan.Samples.IsEmpty()) return {};
     // 游戏线程内同步结算。库存拒绝时尚未改动密度、承重、碰撞或网络队列。
     FText Error;
-    if (!Bag->ApplyMaterials(Plan.Amounts, Stock.Revision, Error))
+    if (!bFreeFill && !Bag->ApplyMaterials(Plan.Amounts, Stock.Revision, Error))
     {
         if (Feedback) *Feedback = Error;
         return {};
@@ -288,7 +291,8 @@ TArray<FIntVector> AGHPlanetCharacter::EditTerrain(GH::Planet::FTerrainBrush Bru
     TSet<FIntVector> Points;
     auto Dirty = State->HomeTerrain->CommitBrush(Plan, Points);
     ++State->TerrainRevision;
-    if (Feedback)
+    if (Feedback && bFreeFill) *Feedback = NSLOCTEXT("GHPlanet","FreeFill","已填充 · 不消耗材料");
+    else if (Feedback)
     {
         FString Summary;
         for (int32 I = 0; I < ResourceCount; ++I)

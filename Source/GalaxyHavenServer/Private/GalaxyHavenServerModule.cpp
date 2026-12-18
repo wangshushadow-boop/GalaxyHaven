@@ -19,7 +19,9 @@ public:
             !Controller || Controller->GetPawn() != &Player || !Scene || !Scene->IsReady() ||
             Request.Hit.ContainsNaN() || Request.ExpectedFloor.ContainsNaN() ||
             Request.Aim.ContainsNaN() || !Request.Aim.IsNormalized()) return EPlacement::Invalid;
-        if (Request.Action > EGHBuildAction::Block)
+        if (Request.Action > EGHBuildAction::Block || (Request.Opening && Request.Action != EGHBuildAction::Cut) ||
+            ((Request.bFreeGround || Request.LiftSteps) &&
+             (Request.Action != EGHBuildAction::Place || Request.Kind != uint8(EPart::Foundation))))
             return EPlacement::Invalid;
         // 收绳和解除只依赖本人当前的绞盘，避免其他玩家施工导致无法松绳。
         if (Request.Action == EGHBuildAction::Reel || Request.Action == EGHBuildAction::Release)
@@ -55,14 +57,15 @@ public:
             if (Request.GroupId || Request.Turns || Request.Kind != uint8(EPart::Wall) ||
                 Request.EndAim.ContainsNaN() || !Request.EndAim.IsNormalized()) return EPlacement::Invalid;
             FWallEdit Edit;
-            const auto Result = Player.PreviewWall(Request.Eye, Request.Aim, Request.EndAim, Request.Action, Plan, Actual, &Edit);
+            const auto Result = Player.PreviewWall(Request.Eye, Request.Aim, Request.EndAim, Request.Action,
+                Plan, Actual, &Edit, Wall::EOpening(Request.Opening));
             if (Result != EPlacement::Ready) return Result;
             if (Actual.TargetId != Request.TargetId || Actual.Slot != Request.Slot ||
                 !Actual.Hit.Equals(Request.Hit, 1.)) return EPlacement::Stale;
             if (!State->ResolveSupports(Edit.Pending, MoveTemp(Edit.Changed))) return EPlacement::Stale;
             PieceId = Plan.OriginalId();
-            UE_LOG(LogTemp, Display, TEXT("GalaxyHaven wall edited id=%d action=%d cells=%d rev=%d"),
-                PieceId, int32(Request.Action), int32(Algo::Count(Plan.Cells, uint8(1))), State->GetBuildRevision());
+            UE_LOG(LogTemp, Display, TEXT("GalaxyHaven wall edited id=%d action=%d cells=%d rev=%d opening=%d"),
+                PieceId, int32(Request.Action), int32(Algo::Count(Plan.Cells, uint8(1))), State->GetBuildRevision(), Request.Opening);
             return EPlacement::Ready;
         }
         if (Request.Action != EGHBuildAction::Place)
@@ -82,7 +85,7 @@ public:
         }
         if (Request.GroupId) return EPlacement::Invalid;
         const auto Result = Player.PreviewBuild(Request.Eye, Request.Aim, static_cast<EPart>(Request.Kind),
-            Request.Turns, Plan, Actual);
+            Request.Turns, Plan, Actual, Request.bFreeGround, Request.LiftSteps);
         if (Result != EPlacement::Ready) return Result;
         if (Actual.TargetId != Request.TargetId || Actual.Slot != Request.Slot ||
             !Actual.Hit.Equals(Request.Hit, 1.) || !Actual.ExpectedFloor.Equals(Request.ExpectedFloor, 1.))

@@ -194,15 +194,43 @@ namespace GH::Building::Wall
         return true;
     }
 
+    // 门洞从底行起算。窗洞跟随准星，靠边时整体平移，保留至少一格边框。
+    static bool Stamp(const FMaterials& Materials, FIntPoint Aim, EOpening Opening, std::vector<V::CellEdit>& Writes)
+    {
+        if (!Original(Aim.Y * Columns + Aim.X)) return false;
+        constexpr int32 Radius = 3;
+        const bool bDoor = Opening == EOpening::Door || Opening == EOpening::Arch;
+        const int32 HalfHeight = Opening == EOpening::Round ? Radius : 2;
+        const int32 Mid = FMath::Clamp(Aim.X, ChunkSize + Radius + 1, Columns - ChunkSize - Radius - 2);
+        const int32 Bottom = bDoor ? 0 : FMath::Clamp(Aim.Y - HalfHeight, 1, OriginalRows - 2 * HalfHeight - 2);
+        const int32 Height = bDoor ? (Opening == EOpening::Arch ? 12 : 11) : 2 * HalfHeight + 1;
+        for (int32 Y = 0; Y < Height; ++Y)
+        for (int32 X = -Radius; X <= Radius; ++X)
+        {
+            // 以格心到圆心的距离判定。拱门仅裁掉上面两角。
+            const int32 DY = bDoor ? FMath::Max(0, Y - (Height - Radius - 1)) : Y - Radius;
+            if ((Opening == EOpening::Round || Opening == EOpening::Arch) &&
+                4 * (X * X + DY * DY) > (2 * Radius + 1) * (2 * Radius + 1)) continue;
+            if (!Materials[(Bottom + Y) * Columns + Mid + X]) return false;
+            Writes.push_back({{Mid + X, Bottom + Y, 0}, 0});
+        }
+        return true;
+    }
+
     bool Edit(const TArray<uint8>& Before, FVector From, FVector To, EStroke Stroke,
-        TArray<uint8>& Changed, TArray<TArray<uint8>>& Components)
+        TArray<uint8>& Changed, TArray<TArray<uint8>>& Components, EOpening Opening)
     {
         FMaterials Materials;
         if (!InBounds(From) || !InBounds(To) || !Read(Before, Materials)) return false;
 
         const V::MaterialId Material = Adds(Stroke);
         std::vector<V::CellEdit> Writes;
-        if (Stroke == EStroke::Cut || Stroke == EStroke::Patch)
+        if (Opening != EOpening::Free)
+        {
+            if (Opening > EOpening::Arch || Stroke != EStroke::Cut || !From.Equals(To, UE_SMALL_NUMBER) ||
+                !Stamp(Materials, Quantize(From), Opening, Writes)) return false;
+        }
+        else if (Stroke == EStroke::Cut || Stroke == EStroke::Patch)
         {
             constexpr double Radius = 55.;
             From.X = To.X = 0.;

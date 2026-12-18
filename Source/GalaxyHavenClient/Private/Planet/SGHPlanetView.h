@@ -78,6 +78,7 @@ private:
     double NextPickupScan = 0;
     bool bPulling = false;
     int32 DragTurns = 0;
+    int32 DragLift = 0;
     bool bBagOpen = false;
     bool bResumeLook = false;
     bool bAiming = false;
@@ -118,11 +119,19 @@ private:
     }
     bool CanRotate() const
     {
-        return IsGridTool() || (ActionMode == EGHBuildAction::Place && Part != GH::Building::EPart::Roof);
+        return ActionMode == EGHBuildAction::Cut || IsGridTool() || (ActionMode == EGHBuildAction::Place && Part != GH::Building::EPart::Roof);
     }
     FText GridModeName() const;
     void AimWall(FVector Aim, FGHBuildRequest* Start);
+    using EOpening = GH::Building::Wall::EOpening;
+    EOpening Opening = EOpening::Door;
+    bool IsOpening() const { return ActionMode == EGHBuildAction::Cut && Opening != EOpening::Free; }
+    FReply SelectOpening(EOpening Shape);
     FReply RotatePart(int32 Step = 1);
+    void ContinuePlacement();
+    int32 HeldPlacement = 0;
+    FGHBuildRequest LastPlacement;
+    double NextPlacement = 0;
     void ClearBuildPreview();
     void AimBuilding(FVector Eye, FVector Aim, FVector2D Position);
     GH::Building::FBuildingView Buildings;
@@ -133,6 +142,7 @@ private:
     bool bBuilding = false;
     EGHBuildAction ActionMode = EGHBuildAction::Place;
     int32 Turns = 0;
+    int32 LiftSteps = 0;
     using FTerrainBrush = GH::Planet::FTerrainBrush;
     FTerrainBrush Brushes[3] = {GH::Planet::ETool::Dig, GH::Planet::ETool::Fill, GH::Planet::ETool::Tunnel};
     bool bToolOrbit = false;

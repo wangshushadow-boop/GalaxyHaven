@@ -20,7 +20,16 @@ void UGHInventoryComponent::BeginPlay()
         Snapshot.Chest.Init(0, ResourceCount);
         Snapshot.Bag[Wood] = InitialBag;
 #if WITH_DEV_AUTOMATION_TESTS
-        if (FParse::Param(FCommandLine::Get(),TEXT("GHBlockTestStone"))) Snapshot.Bag[Stone] = 2;
+        // 测试服只在玩家首次获得库存时填满背包，后续建造仍按实际用量扣料。
+        if (GetOwner()->GetNetMode() == NM_DedicatedServer && FParse::Param(FCommandLine::Get(),TEXT("GHFullBag")))
+        {
+            Snapshot.bFreeTerrain = true;
+            for (int32 Item = 0; Item < ResourceCount; ++Item)
+                Snapshot.Bag[Item] = Resources[Item].Capacity;
+            UE_LOG(LogTemp,Display,TEXT("GalaxyHaven full bag player=%s items=%d wood=%d stone=%d"),
+                *GetOwner()->GetName(),Snapshot.Bag.Num(),Snapshot.Bag[Wood],Snapshot.Bag[Stone]);
+        }
+        else if (FParse::Param(FCommandLine::Get(),TEXT("GHBlockTestStone"))) Snapshot.Bag[Stone] = 2;
 #endif
         Snapshot.Layout.Initialize(Snapshot.Bag);
         Snapshot.Revision = 1;

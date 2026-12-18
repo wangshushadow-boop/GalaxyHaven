@@ -30,6 +30,10 @@ bool FGHBlockGeometryTest::RunTest(const FString&)
     Append(Pair, Index({1,0,0}), Stone);
     TestTrue(TEXT("木石接缝不露内面，碰撞可合并，外观需分色"), Boxes(Pair).Num() == 1 && FaceCount(Pair) == 10);
 
+    Append(Pair, Index({2,0,0}), Iron);
+    Append(Pair, Index({3,0,0}), Copper);
+    TestTrue(TEXT("四种材质共用一盒且相邻面消隐"), Boxes(Pair).Num() == 1 && FaceCount(Pair) == 18);
+
     // 桥面跨 X 块边界，原点位于地基顶面。中间桥洞不能出现碰撞。
     TArray<uint8> Bridge;
     Append(Bridge, Index({-1,0,2}), Wood);
@@ -91,7 +95,7 @@ bool FGHBlockGeometryTest::RunTest(const FString&)
     TestTrue(TEXT("完整地基范围合并到八盒和二十四面"), Boxes(Cube).Num() == 8 && FaceCount(Cube) == 24);
     const auto Reject = [&](const TArray<uint8>& Bad) { return Boxes(Bad).IsEmpty() && FaceCount(Bad) == 0; };
     TestTrue(TEXT("非法格不产生部分几何"), Reject({}) && Reject({0}) && Reject({0,64,0,128}) &&
-        Reject({0,0}) && Reject({0,192}) && Reject({255,127}));
+        Reject({255,127}) && Reject({255,255}));
     return true;
 }
 #endif

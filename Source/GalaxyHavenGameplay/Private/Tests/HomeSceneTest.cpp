@@ -356,7 +356,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 FHitResult FillHit;
                 FVector FillAim = Aim;
                 bool bCanFill = false;
-                for (int32 Angle = 0; Angle < 360 && !bCanFill; Angle += 30)
+                for (int32 Angle = 180; Angle < 540 && !bCanFill; Angle += 30)
                 {
                     FillAim = Aim.RotateAngleAxis(Angle, Up);
                     bCanFill = Walker->TraceBrush(ETool::Fill, Eye, FillAim, FillHit) == EBrushResult::Ready;
@@ -364,8 +364,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 TestTrue(TEXT("找到附近无人时可以填充的施工点"), bCanFill);
                 using namespace GH::Inventory;
                 const auto& Stock = Bag->GetSnapshot();
-                TestTrue(TEXT("材料不足拒绝填土且地形和库存不变"), Walker->EditTerrain(ETool::Fill, Eye, FillAim).IsEmpty() &&
-                    State->HomeTerrain->GetChanges().IsEmpty() && Stock.Revision == 1);
+                TestTrue(TEXT("普通服初始没有填土材料"), Stock.Quantity(Soil) == 0 && Stock.Quantity(Stone) == 0);
                 FAmounts Full{};
                 Full[Soil] = Resources[Soil].Capacity;
                 FText Error;
@@ -389,6 +388,11 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 TestTrue(TEXT("过期命中不会挖到后面的洞壁"), Walker->EditTerrain(ETool::Dig, Eye, Aim, &Stale).IsEmpty());
                 TestTrue(TEXT("拒绝未知工具且地形不变"), Walker->EditTerrain(static_cast<ETool>(255), Eye, Aim).IsEmpty() &&
                     State->HomeTerrain->GetChanges().IsEmpty());
+                const auto Revision = Stock.Revision;
+                TestTrue(TEXT("普通服零材料也能填土，且不改动背包"),
+                    Stock.Quantity(Soil) == 0 && Stock.Quantity(Stone) == 0 &&
+                    !Walker->EditTerrain(ETool::Fill, Eye, FillAim).IsEmpty() &&
+                    Stock.Revision == Revision && Stock.Quantity(Soil) == 0 && Stock.Quantity(Stone) == 0);
                 TestFalse(TEXT("挖掘产生脏块"), Walker->EditTerrain(ETool::Dig, Eye, Aim).IsEmpty());
                 TestTrue(TEXT("挖掘成功后采集到泥土"), Stock.Revision == 4 && Stock.Quantity(Soil) > 0);
                 const auto Result = Walker->TraceBrush(ETool::Dig, Eye, Aim, After);

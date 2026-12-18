@@ -17,14 +17,22 @@ namespace GH::Building::Block
         constexpr FMaterialRule Rules[] = {
             {0., 0., 0, 0, Inventory::ResourceCount},
             {4., 3., 20, 2, Inventory::Wood},
-            {16., 10., 30, 6, Inventory::Stone}
+            {16., 10., 30, 6, Inventory::Stone},
+            // 未精炼的矿石与石材共用物理参数，仍分别结算对应库存。
+            {16., 10., 30, 6, Inventory::IronOre},
+            {16., 10., 30, 6, Inventory::CopperOre}
         };
-        static_assert(Wood == 1 && Stone == 2 && UE_ARRAY_COUNT(Rules) == Stone + 1);
+        static_assert(Wood == 1 && Stone == 2 && Iron == 3 && Copper == 4 && UE_ARRAY_COUNT(Rules) == Copper + 1);
     }
 
-    double MassKg(uint8 Material) { return Material <= Stone ? Rules[Material].Mass : 0.; }
-    double CapacityKN(uint8 Material) { return Material <= Stone ? Rules[Material].Capacity : 0.; }
-    int32 MaxHP(uint8 Material) { return Material <= Stone ? Rules[Material].HP : 0; }
+    Inventory::EResource Resource(uint8 Material)
+    {
+        return IsSolidMaterial(Material) ? Rules[Material].Item : Inventory::ResourceCount;
+    }
+
+    double MassKg(uint8 Material) { return Material <= Copper ? Rules[Material].Mass : 0.; }
+    double CapacityKN(uint8 Material) { return Material <= Copper ? Rules[Material].Capacity : 0.; }
+    int32 MaxHP(uint8 Material) { return Material <= Copper ? Rules[Material].HP : 0; }
 
     int32 RemainingHP(uint8 Material, int32 HP, int32 Damage)
     {
@@ -43,7 +51,7 @@ namespace GH::Building::Block
         for (const FChange& Change : Changes)
         {
             const auto [I, Before, After] = Change;
-            if (I <= Last || I >= Count || Before > Stone || After > Stone) return false;
+            if (I <= Last || I >= Count || Before > Copper || After > Copper) return false;
             Last = I;
 
             if (Tool == ETool::Erase || Tool == ETool::Shoot)

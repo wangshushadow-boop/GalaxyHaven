@@ -12,7 +12,7 @@ namespace GH::Building::Block
             {
                 const int32 I = KeyAt(Cells, Offset);
                 const uint8 Material = MatAt(Cells, Offset);
-                if (I >= Count || Grid[I] || (Material != Wood && Material != Stone)) return false;
+                if (I >= Count || Grid[I]) return false;
                 Grid[I] = bOccupancyOnly ? 1 : Material;
             }
             return true;

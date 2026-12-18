@@ -1,4 +1,5 @@
 #include "Planet/SGHPlanetView.h"
+#include "Building/GHBlockMaterial.h"
 #include "Camera/CameraActor.h"
 #include "Materials/MaterialInterface.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -19,7 +20,7 @@ FReply SGHPlanetView::SelectBlockTool(GH::Building::Block::ETool Mode)
 FReply SGHPlanetView::SwitchBlockMaterial()
 {
     using namespace GH::Building::Block;
-    BlockMaterial = BlockMaterial == Wood ? Stone : Wood;
+    BlockMaterial = BlockMaterial == Copper ? Wood : BlockMaterial + 1;
     return SelectAction(EGHBuildAction::Block);
 }
 
@@ -76,7 +77,7 @@ void SGHPlanetView::AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBu
         BrushHint = FText::Format(LOCTEXT("Erase","拆除 {0} 格  ·  不返还材料"), Plan.Cells.Num()/2);
     else
         BrushHint = FText::Format(LOCTEXT("Cost","{0} {1}  ·  {2}"),
-            BlockMaterial == Block::Wood ? LOCTEXT("Wood","木材") : LOCTEXT("Stone","石材"), Plan.Cells.Num()/2,
+            FText::FromString(GH::Inventory::Resources[Block::Resource(BlockMaterial)].Name), Plan.Cells.Num()/2,
             Mode == ETool::Line ? LOCTEXT("Line","沿轴拖动，松开铺设") :
             Mode == ETool::Fill ? LOCTEXT("Fill","拖到对角，松开填充") :
             Mode == ETool::Replace ? LOCTEXT("Replace","替换材质，旧料不返还") : LOCTEXT("Place","左键放置"));

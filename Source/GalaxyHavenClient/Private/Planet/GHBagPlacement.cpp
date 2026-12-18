@@ -15,6 +15,8 @@ static uint8 MaterialForEntry(GH::Pack::EEntry Entry)
     {
     case EEntry::Wood: return Wood;
     case EEntry::Stone: return Stone;
+    case EEntry::Iron: return Iron;
+    case EEntry::Copper: return Copper;
     default: return 0;
     }
 }
@@ -25,7 +27,7 @@ FReply SGHPlanetView::PressEntry(GH::Pack::EEntry Entry, const FPointerEvent& Mo
         return FReply::Unhandled();
     BagNotice = FText::GetEmpty();
     PressedEntry = Entry;
-    DragTurns = 0;
+    DragTurns = DragLift = 0;
     PressPoint = LastPoint = Mouse.GetScreenSpacePosition();
     // 捕获归地表视图，拖出时隐藏背包也不会丢失松开和取消事件。
     return FReply::Handled().SetUserFocus(SharedThis(this)).CaptureMouse(SharedThis(this));
@@ -57,6 +59,8 @@ FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry)
     case EEntry::Block: return SelectAction(EGHBuildAction::Block);
     case EEntry::Wood:
     case EEntry::Stone:
+    case EEntry::Iron:
+    case EEntry::Copper:
         BlockMaterial = MaterialForEntry(Entry);
         return SelectBlockTool(GH::Building::Block::ETool::Place);
     case EEntry::Soil:
@@ -131,6 +135,7 @@ void SGHPlanetView::AimEntry(FVector2D Point)
     TGuardValue<EPart> PartGuard(Part, Entry >= EEntry::Foundation ?
         EPart(int32(Entry) - int32(EEntry::Foundation)) : EPart::Foundation);
     TGuardValue<int32> TurnsGuard(Turns, DragTurns);
+    TGuardValue<int32> LiftGuard(LiftSteps, DragLift);
     TGuardValue<Block::ETool> BlockGuard(BlockTool, Block::ETool::Place);
     TGuardValue<uint8> MaterialGuard(BlockMaterial, Material ? Material : BlockMaterial);
     AimBrush(Point, false);
@@ -180,6 +185,7 @@ FReply SGHPlanetView::DropEntry(FVector2D Point)
     LastPoint = Point;
     auto Reply = UseEntry(Entry);
     Turns = DragTurns;
+    LiftSteps = DragLift;
     return Reply;
 }
 

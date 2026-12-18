@@ -222,7 +222,7 @@ def wait_for_server(server, log, timeout=120):
     raise ValueError(f"等待联调服务端监听超时，请检查 {log}")
 
 
-def run_multiplayer(editor, server_args):
+def run_multiplayer(editor, server_args, *, building=False):
     logs = ROOT / "Saved/Logs"
     logs.mkdir(parents=True, exist_ok=True)
     session = Path(tempfile.mkdtemp(prefix="NetDebug-", dir=logs))
@@ -231,7 +231,7 @@ def run_multiplayer(editor, server_args):
 
     def start(name, *args):
         log = session / f"{name}.log"
-        # 三个编辑器进程无需争用同一 MCP 监听端口，保留用户原有编辑器设置。
+        # 联调进程不争用同一 MCP 监听端口，保留用户原有编辑器设置。
         no_mcp = "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"
         process = subprocess.Popen([editor, PROJECT, *args, no_mcp, f"-abslog={log}"], cwd=ROOT)
         processes.append(process)
@@ -240,6 +240,16 @@ def run_multiplayer(editor, server_args):
     try:
         server, log = start("Server", *server_args, "-MULTIHOME=127.0.0.1")
         address = wait_for_server(server, log)
+        if building:
+            print(f"建造测试服 {address} 已就绪，按 Tab 查看背包，按 B 开始建造。", flush=True)
+            client, client_log = start("Client1", address, "-game", "-d3d11", "-windowed",
+                                       "-ResX=1280", "-ResY=720", f"-GameUserSettingsIni={session / 'Client1.ini'}")
+            if client.wait() != 0:
+                raise ValueError(f"建造测试客户端异常退出，请检查 {client_log}")
+            if server.poll() is None:
+                server.terminate()
+            server.wait()
+            return
         print(f"服务端已就绪，正在启动两个客户端连接 {address}", flush=True)
         for index, x in enumerate((20, 960), 1):
             name = f"Client{index}"
@@ -264,7 +274,7 @@ def main():
         command.add_argument("--locked", action="store_true", help="严格校验 GameTools 版本和本地改动")
     build.add_argument("target", nargs="?", default="all", choices=["tools", "all", *TARGETS])
     launch = commands.add_parser("run")
-    launch.add_argument("mode", choices=["editor", "standalone", "client", "server", "multiplayer"])
+    launch.add_argument("mode", choices=["editor", "standalone", "client", "server", "multiplayer", "building"])
     launch.add_argument("--address", default="127.0.0.1:7777", help="客户端连接地址")
     launch.add_argument("--seed", type=seed_value, help="单机或联调服务端的银河种子")
     args = parser.parse_args()
@@ -273,7 +283,7 @@ def main():
     config = json.loads((ROOT / "dependencies.yaml").read_text(encoding="utf-8"))
     unreal = resolve(config["unreal"], "UE_ROOT")
     if args.action == "run":
-        if args.seed and args.mode not in ("standalone", "server", "multiplayer"):
+        if args.seed and args.mode not in ("standalone", "server", "multiplayer", "building"):
             parser.error("只有单机和服务端可以指定银河种子")
         editor = engine(unreal, config["unreal"]) / "Binaries" / host.name / host.editor
         if not editor.is_file():
@@ -282,7 +292,9 @@ def main():
         modes = {"editor": [], "standalone": [entry, "-game"],
                  "server": [entry, "-server", "-log", "-port=7777"],
                  "client": [args.address, "-game", "-log"]}
-        if args.mode == "multiplayer":
+        if args.mode == "building":
+            run_multiplayer(editor, [entry, "-server", "-nullrhi", "-port=7777", "-GHFullBag"], building=True)
+        elif args.mode == "multiplayer":
             run_multiplayer(editor, modes["server"])
         else:
             run(editor, PROJECT, *modes[args.mode])
