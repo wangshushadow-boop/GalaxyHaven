@@ -1,5 +1,7 @@
 #include "Building/GHBlueprintComponent.h"
 #include "Building/GHBlueprintLoadCheck.h"
+#include "Building/GHBuildGeometry.h"
+#include "Building/GHBlueprintInternal.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -11,10 +13,30 @@
 
 using namespace GH::Building;
 
+bool GH::Building::Blueprint::VisibleRoot(const FPiece& Root, const TArray<FPiece>& Added, bool bRebuild,
+    TFunctionRef<bool(FVector)> Visible)
+{
+    const FVector Lift(0, 0, 8);
+    if (Visible(Root.Floor.TransformPosition(Lift))) return true;
+    if (!bRebuild) return false;
+    // 仅原址允许改瞄地基边缘或缺件实体，墙洞不充当施工点。
+    if (Root.Kind == EPart::Foundation)
+        for (int32 Slot = 4; Slot < 8; ++Slot)
+            if (Visible(Root.Floor.TransformPosition(Geometry::Pin(Slot) + Lift))) return true;
+    for (const auto& Part : Added)
+    {
+        if (Part.FloorId != Root.Id || IsRoot(Part.Kind)) continue;
+        const FTransform Pose = Part.Pose();
+        for (const auto& Box : Part.CollisionBoxes())
+            if (Visible(Pose.TransformPosition(Box.Center))) return true;
+    }
+    return false;
+}
+
 namespace
 {
     EPlacement CheckReach(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts,
-        const TArray<FPiece>& Built, const TArray<FPiece>& Added, FVector Eye)
+        const TArray<FPiece>& Built, const TArray<FPiece>& Added, FVector Eye, bool bRebuild = false)
     {
         const UWorld* World = Pawn.GetWorld();
         const double Range = FMath::Square(GH::Debug::Read(World, EGHParam::Reach));
@@ -39,10 +61,12 @@ namespace
         for (const auto& P : Built)
         {
             if (!IsRoot(P.Kind) || !Roots.Contains(P.Id)) continue;
-            const FVector To = P.Floor.TransformPosition(FVector(0,0,8));
-            if (World->LineTraceTestByChannel(From, To, ECC_Visibility, Query) ||
-                (!Eye.IsZero() && World->LineTraceTestByChannel(Eye, To, ECC_Visibility, Query)))
-                return EPlacement::Blocked;
+            if (!Blueprint::VisibleRoot(P, Added, bRebuild, [&](FVector To)
+            {
+                return (!bRebuild || FVector::DistSquared(Pawn.GetActorLocation(), To) <= Range) &&
+                    !World->LineTraceTestByChannel(From, To, ECC_Visibility, Query) &&
+                    (Eye.IsZero() || !World->LineTraceTestByChannel(Eye, To, ECC_Visibility, Query));
+            })) return EPlacement::Blocked;
         }
         return EPlacement::Ready;
     }
@@ -91,18 +115,18 @@ void UGHBlueprintComponent::Accept(int32 Serial, const TArray<uint8>& Bytes)
         const auto* Known = Records.FindByPredicate([&](const FBuildSite& Previous)
         {
             if (Previous.Built.Num()!=Count) return false;
-            for (int32 I=0; I<Count; ++I)
-                if (Previous.Built[I].Id!=Site.Built[I].Id || Previous.Built[I].Cells!=Site.Built[I].Cells)
-                    return false;
+            for (const FPiece& Member : Site.Built)
+                if (!Previous.Built.ContainsByPredicate([&](const FPiece& Old)
+                    { return Member.Id == Old.Id && Blueprint::SameMember(Member, Old); })) return false;
             return true;
         });
-        if (Known) LastSite = Known->Id;
+        if (Known) Site = *Known;
         else
         {
             if (Records.Num() >= MaxSites) return Reject(EPlacement::Limit);
             Site.Id = FGuid::NewGuid();
-            SaveSite(MoveTemp(Site));
         }
+        SaveSite(MoveTemp(Site));
     }
     Current = MoveTemp(Design);
     Key = FGuid::NewGuid();
@@ -152,7 +176,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye, FVector Aim, int32 Turns,
     const auto Result = PlanBlueprint(*GetWorld(), State->GetHomePieces(), Current, Anchor,
         Quarters, Request.bMirror, Site, Out);
     if (Result != EPlacement::Ready) return Result;
-    const auto Range = CheckReach(*Pawn, State->GetHomePieces(), Out.Built, Out.Added, Request.Eye);
+    const auto Range = CheckReach(*Pawn, State->GetHomePieces(), Out.Built, Out.Added, Request.Eye, Site != nullptr);
     if (Range != EPlacement::Ready) return Range;
     if (Out.Stone)
     {

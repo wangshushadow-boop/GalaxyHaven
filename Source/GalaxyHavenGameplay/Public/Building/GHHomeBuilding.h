@@ -135,7 +135,7 @@ namespace GH::Building
     GALAXYHAVENGAMEPLAY_API TArray<TArray<int32>> DetachedGroups(const TArray<FPiece>& Pieces, int32 FloorId,
         TConstArrayView<uint64> Broken = {}, double Scale = 1., int32 RemoveId = 0);
 
-    enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Uneven, Occupied, Overload, Stale, Invalid, Shortage, Undamaged, Cooldown, BrokenJoint, NeedPost, NeedWholeWall, NoChange, Limit, Conflict };
+    enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Uneven, Occupied, Overload, Stale, Invalid, Shortage, Undamaged, Cooldown, BrokenJoint, NeedPost, NeedWholeWall, NoChange, Limit, Conflict, MillInUse };
 
     GALAXYHAVENGAMEPLAY_API EPlacement StrikePostJoint(FPiece& Post, const FPiece& Floor, uint8 Index);
 
@@ -154,6 +154,8 @@ namespace GH::Building
     GALAXYHAVENGAMEPLAY_API EPlacement PlanBlast(const TArray<FPiece>& Pieces, FVector Center,
         double Radius, FWallEdit& Edit);
 
+    // 仅对主动拆除生效。接头、爆破和蓝图采集仍可选中同一构件。
+    GALAXYHAVENGAMEPLAY_API EPlacement CheckDismantle(UWorld& World, const FPiece& Target);
     GALAXYHAVENGAMEPLAY_API FText PlacementMessage(EPlacement Result);
 
     // 同一放置规则同时用于预览和提交，试放不会改变已建构件。

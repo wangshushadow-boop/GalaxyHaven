@@ -4,7 +4,10 @@
 
 namespace GH::Building::Blueprint
 {
+    bool VisibleRoot(const FPiece& Root, const TArray<FPiece>& Added, bool bRebuild,
+        TFunctionRef<bool(FVector)> Visible);
     EPlacement ValidateLayout(const FBlueprintDesign& Design);
+    bool SameMember(const FPiece& P, const FPiece& Old);
     bool FullWall(const TArray<uint8>& Cells);
     FPiece GeometryOnly(const FPiece& Source);
     EPlacement Expand(const TArray<FPiece>& Parts, const FBlueprintDesign& Design, const FPiece& Anchor,

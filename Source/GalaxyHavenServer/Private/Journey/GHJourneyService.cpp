@@ -268,6 +268,11 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
     if (Action == A::Loot) Session.Drops.RemoveAt(0);
     ++Next.Revision;
     J = Next;
+    if (bAtMill && (Action == A::Start || Action == A::Collect))
+    {
+        J.Mill->bMillInUse = Action == A::Start;
+        J.Mill->ForceNetUpdate();
+    }
 
     // 只在首次完整提交之后发短手势。回执重放和失败回滚都不会走到这里。
     auto& Hands = Player->Hands();

@@ -61,6 +61,9 @@ public:
     TWeakObjectPtr<UGHJourney> Operator;
 private:
     friend class UGHJourney;
+    friend class FGHJourneyService;
+    // 加工和待领取期间都保护地基。其他玩家只需要知道是否允许拆除。
+    UPROPERTY(Replicated) bool bMillInUse = false;
     // 专服为每个会话只保存正在本机加工的工单号。客户端只收到运转起点，负数表示停机。
     TMap<TWeakObjectPtr<UGHJourney>, int32> ActiveOrders;
     void SetOperating(UGHJourney& Session, bool bRunning);

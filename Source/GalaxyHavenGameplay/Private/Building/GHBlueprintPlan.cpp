@@ -49,7 +49,7 @@ namespace GH::Building::Blueprint
         }
     }
 
-    static bool SameMember(const FPiece& P, const FPiece& Old)
+    bool SameMember(const FPiece& P, const FPiece& Old)
     {
         return P.Kind == Old.Kind && P.FloorId == Old.FloorId && P.HostId == Old.HostId &&
             P.Floor.Equals(Old.Floor, .01) && P.Level == Old.Level && P.Slot == Old.Slot &&

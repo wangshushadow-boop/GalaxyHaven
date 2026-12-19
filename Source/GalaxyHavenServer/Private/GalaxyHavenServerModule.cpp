@@ -137,7 +137,11 @@ public:
                 Actual.TargetId != Request.TargetId || Actual.Kind != Request.Kind ||
                 Actual.Slot != Request.Slot || Request.Turns ||
                 (!Actual.GroupId && !Actual.Hit.Equals(Request.Hit, 1.))) return EPlacement::Stale;
-            if (!State->Dismantle(Plan)) return EPlacement::Stale;
+            if (!State->Dismantle(Plan))
+            {
+                const auto Reason = CheckDismantle(*Player.GetWorld(), Plan);
+                return Reason == EPlacement::Ready ? EPlacement::Stale : Reason;
+            }
             PieceId = Plan.Id;
             UE_LOG(LogTemp, Display, TEXT("GalaxyHaven dismantle id=%d group=%d rev=%d"),
                 PieceId, Request.GroupId, State->GetBuildRevision());

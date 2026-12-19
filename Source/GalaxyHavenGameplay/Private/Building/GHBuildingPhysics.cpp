@@ -10,6 +10,13 @@
 
 using namespace GH::Building;
 
+EPlacement GH::Building::CheckDismantle(UWorld& World, const FPiece& Target)
+{
+    if (!Target.GroupId && Target.Kind == EPart::Foundation && AGHFieldStation::InUse(World, Target.Id))
+        return EPlacement::MillInUse;
+    return EPlacement::Ready;
+}
+
 bool AGHGalaxyGameState::Dismantle(const FPiece& Target)
 {
     auto* Scene = GetHomeScene();
@@ -34,7 +41,7 @@ bool AGHGalaxyGameState::Dismantle(const FPiece& Target)
     }
 
     if (!Target.Body.IsValid()) return false;
-    if (Target.Kind == EPart::Foundation && AGHFieldStation::InUse(*GetWorld(), Target.Id))
+    if (CheckDismantle(*GetWorld(), Target) == EPlacement::MillInUse)
     {
 #if WITH_DEV_AUTOMATION_TESTS
         // 联机夹具用主动拆除被拒作为同步点，下一物理步按正常撞击队列撤锚。

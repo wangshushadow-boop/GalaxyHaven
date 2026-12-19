@@ -67,6 +67,7 @@ FText GH::Building::PlacementMessage(EPlacement Result)
     {
     case EPlacement::Ready: return NSLOCTEXT("GHBuilding", "Built", "已建造");
     case EPlacement::NoChange: return NSLOCTEXT("GHBuilding", "NoChange", "原址构件完整，无需重建");
+    case EPlacement::MillInUse: return NSLOCTEXT("GHBuilding", "MillInUse", "锯木厂工单尚未领取，暂时无法拆除地基");
     case EPlacement::Conflict: return NSLOCTEXT("GHBuilding", "Conflict", "现场已改变，请检查冲突构件");
     case EPlacement::Limit: return NSLOCTEXT("GHBuilding", "Limit", "蓝图或原址记录超过上限");
     case EPlacement::Miss: return NSLOCTEXT("GHBuilding", "Miss", "请瞄准地表或已有构件");

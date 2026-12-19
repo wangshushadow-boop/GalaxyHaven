@@ -41,8 +41,9 @@ namespace GH::Building::Blueprint
 
         if (P.Kind != EPart::Wall) return !P.bStone && !P.bDoorFrame && !P.WallId && P.Cells.IsEmpty();
         if (P.Cells.IsEmpty()) return !P.bDoorFrame && !P.WallId;
-        if (P.WallId != P.Id || !Wall::Valid(P.Cells) || !Wall::Base(P.Cells) || FullWall(P.Cells)) return false;
-        if (P.bDoorFrame) return !P.bStone && P.Cells == Door();
+        if (P.WallId != P.Id || !Wall::Valid(P.Cells) || !Wall::Base(P.Cells)) return false;
+        // 门框可编辑，补满门洞后仍是不能承梁的木门框，须保留显式格子。
+        if (P.bDoorFrame ? P.bStone : FullWall(P.Cells)) return false;
         for (int32 I = 0; I < P.Cells.Num(); ++I)
             if (P.Cells[I] && !Wall::Original(I)) return false;
         return true;
@@ -109,7 +110,7 @@ namespace GH::Building::Blueprint
         P.bLeftStairs = Source.bLeftStairs;
         P.bDoorFrame = Source.bDoorFrame;
         P.bStone = Source.bStone;
-        if (!FullWall(Source.Cells))
+        if (Source.bDoorFrame || !FullWall(Source.Cells))
         {
             P.Cells = Source.Cells;
             P.WallId = P.Id;

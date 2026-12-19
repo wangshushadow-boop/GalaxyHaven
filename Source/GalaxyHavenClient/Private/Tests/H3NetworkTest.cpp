@@ -375,10 +375,36 @@ namespace GH::Building::BlueprintNetwork
                 Step = 1;
                 return Register(Design, Ids);
             }
-            if (Book->Sites().Num() != 1) return false;
             if (Step == 1)
             {
+                if (Book->Sites().Num() != 1) return Fail(TEXT("首次采集缺少原址"));
                 Site = Book->Sites()[0].Id;
+                FBlueprintDesign Subset;
+                TArray<FPiece> Built;
+                // 保留下层和楼梯，避免未选楼梯遮挡采集射线。只排除上柱。
+                const TArray<int32> Lower{1,2,3,4,5,6,7};
+                if (CaptureBlueprint(Parts, Lower, 1, Subset, Built) != EPlacement::Ready)
+                    return Fail(TEXT("下层子集采集失败"));
+                Step = 4;
+                return Register(Subset, Lower);
+            }
+            if (Step == 4)
+            {
+                if (Book->Sites().Num() != 2 || Book->Sites().Last().Id == Site)
+                    return Fail(TEXT("重叠原址登记顺序错误"));
+                Step = 5;
+                return Register(Entry.Design, {1,2,3,4,5,6,7,8});
+            }
+            if (Step == 5)
+            {
+                if (Book->Sites().Num() != 2 || Book->Sites().Last().Id != Site)
+                    return Fail(TEXT("重复采集未复用并优先选择原址"));
+                Step = 6;
+                Book->Forget(Book->Sites()[0].Id);
+                return false;
+            }
+            if (Step == 6 && Book->Sites().Num() == 1)
+            {
                 Local->Equip(EGHHeldItem::Pickaxe);
                 Step = 2;
             }
@@ -811,12 +837,18 @@ namespace GH::Building::BlueprintNetwork
                 return Register(Design);
             }
 
+            // 等两名玩家落地，避免下落过程改变选址基准。
+            if (!Local->GetCharacterMovement()->IsMovingOnGround() ||
+                !Peer->GetCharacterMovement()->IsMovingOnGround() ||
+                !Local->GetVelocity().IsNearlyZero(1.) || !Peer->GetVelocity().IsNearlyZero(1.)) return false;
             // 四块地基共用顶面。在实际地形上寻找四根均可见且前缘可挖的位置。
             const FVector Mid = (Local->GetActorLocation()+Peer->GetActorLocation())*.5;
             const FVector Up = (Mid-HomeCenter).GetSafeNormal();
             const auto Side = Peer->GetActorLocation()-Local->GetActorLocation();
-            const auto Across = Up.Cross(Side).GetSafeNormal() *
-                (Player > Peer->GetPlayerState()->GetPlayerId() ? 1. : -1.);
+            // 两个出生点分配顺序与玩家 ID 无关。固定从低 Y 一侧找测试坡面，
+            // 避免换边后在另一片岩土上只挖掉个别支点。
+            const FVector Axis = Up.Cross(Side).GetSafeNormal();
+            const FVector Across = Axis.X < 0 ? Axis : -Axis;
             for (int32 Angle = 0; Angle < 360; Angle += 30)
             for (double Distance : {490., 420., 550.})
             {
@@ -1019,8 +1051,10 @@ namespace GH::Building::BlueprintNetwork
             FPiece Target;
             if (Local->PreviewDismantle(Floor.GetLocation()+Up*150, -Up, Target, Request) != EPlacement::Ready ||
                 Target.Id != 1) return Fail(TEXT("未选到厂房地基"));
+            // 工单和设施分开复制。预览保护同步后仍构造请求，验证服务端拒绝并触发失支夹具。
+            if (CheckDismantle(*Local->GetWorld(), Target) != EPlacement::MillInUse) return false;
             ++Step;
-            return Send(Request, 1, 0, EPlacement::Stale);
+            return Send(Request, 1, 0, EPlacement::MillInUse);
         }
         if (Step == 5)
         {

@@ -14,6 +14,23 @@ namespace
     constexpr int32 MaxBytes = 32768;
     constexpr float UploadSeconds = 10.f;
 
+    // 列表按登记顺序排列。同版本再次采集置顶，补建升版保留原顺序。
+    void StoreSite(TArray<FBuildSite>& Records, FBuildSite Site)
+    {
+        const int32 Index = Records.IndexOfByPredicate([&](const FBuildSite& R){ return R.Id == Site.Id; });
+        if (Index != INDEX_NONE)
+        {
+            if (Records[Index].Revision > Site.Revision) return;
+            if (Records[Index].Revision < Site.Revision)
+            {
+                Records[Index] = MoveTemp(Site);
+                return;
+            }
+            Records.RemoveAt(Index);
+        }
+        Records.Add(MoveTemp(Site));
+    }
+
     // 只从专服下发给对应控制器。原址只需建成时的身份、形状和位姿。
     bool ArchiveSite(FArchive& Ar, FBuildSite& Site)
     {
@@ -158,9 +175,7 @@ void UGHBlueprintComponent::SaveSite(FBuildSite Site)
     check(bOk && Bytes.Num() <= MaxBytes);
     LastSite = Site.Id;
     ClientSite(Site.Id,Site.Revision,Bytes);
-    if (auto* Old = Records.FindByPredicate([&](const FBuildSite& R){ return R.Id==Site.Id; }))
-        *Old = MoveTemp(Site);
-    else Records.Add(MoveTemp(Site));
+    StoreSite(Records, MoveTemp(Site));
 }
 
 void UGHBlueprintComponent::ClientSite_Implementation(FGuid Id, int32 Revision, const TArray<uint8>& Bytes)
@@ -173,11 +188,7 @@ void UGHBlueprintComponent::ClientSite_Implementation(FGuid Id, int32 Revision, 
     FMemoryReader Reader(Bytes);
     if (!ArchiveSite(Reader,Site) || Reader.Tell()!=Bytes.Num()) return;
     LastSite = Id;
-    if (auto* Old = Records.FindByPredicate(Matches))
-    {
-        if (Old->Revision < Revision) *Old = MoveTemp(Site);
-    }
-    else Records.Add(MoveTemp(Site));
+    StoreSite(Records, MoveTemp(Site));
 }
 
 void UGHBlueprintComponent::Forget(FGuid Id)

@@ -1337,7 +1337,8 @@ void SGHPlanetView::AimBuilding(FVector Eye, FVector Aim, FVector2D Position)
     }
     if (ActionMode == EGHBuildAction::Dismantle)
     {
-        const auto Result = Walker->PreviewDismantle(Eye, Aim, Plan, Request);
+        auto Result = Walker->PreviewDismantle(Eye, Aim, Plan, Request);
+        if (Result == EPlacement::Ready) Result = CheckDismantle(*Walker->GetWorld(), Plan);
         if (Result != EPlacement::Ready)
         {
             BrushHint = Result == EPlacement::Miss ? LOCTEXT("AimRemoval","瞄准要拆除的构件或要整组清理的残件")

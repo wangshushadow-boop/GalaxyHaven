@@ -137,6 +137,36 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
         Blueprint::Expand({}, Window, Identity, 0, true, nullptr, Changed) == EPlacement::Ready &&
         Changed.Added[5].Cells[Left] == 1 && Changed.Added[5].Cells[Right] == 0);
 
+    auto Modified = Hut;
+    auto& Frame = Modified.Parts[7];
+    Frame.Cells[Left] = 0;
+    for (bool bFilled : {false, true})
+    {
+        if (bFilled)
+            for (int32 I = 0; I < Wall::Count; ++I) Frame.Cells[I] = uint8(Wall::Original(I));
+        if (!TestTrue(TEXT("编辑或补满门框后可保存并复制"),
+            CaptureBlueprint(Modified.Parts, {1, 8}, 1, Captured, Original) == EPlacement::Ready &&
+            Original[1].Cells == Frame.Cells && Original[1].WallId == 8 &&
+            EncodeBlueprint(Captured, Bytes) && DecodeBlueprint(Bytes, Decoded) &&
+            Blueprint::Expand({Previous}, Decoded, Identity, 0, false, nullptr, Changed) == EPlacement::Ready &&
+            Changed.Added.Num() == 2)) return false;
+        const auto& Copy = Changed.Added[1];
+        FPiece Beam;
+        Beam.Kind = EPart::Beam;
+        Beam.Id = Copy.Id + 1;
+        Beam.FloorId = Copy.FloorId;
+        Beam.Slot = Copy.Slot;
+        TestTrue(TEXT("复制后保留门框身份、格子和新墙号且不承梁"),
+            Copy.bDoorFrame && Copy.Cells == Frame.Cells && Copy.WallId == 73 && !Copy.Supports(Beam));
+    }
+    Frame.bStone = true;
+    TestTrue(TEXT("石门框拒绝采集且保留上次结果"),
+        CaptureBlueprint(Modified.Parts, {1, 8}, 1, Captured, Original) == EPlacement::Invalid &&
+        !Captured.Parts[1].bStone && !Original[1].bStone);
+    Frame.bStone = false;
+    Frame.Cells.Reset();
+    TestTrue(TEXT("门框不能省略格子"), ValidateBlueprint(Modified) == EPlacement::Invalid);
+
     auto Edge = Deck;
     auto& Middle = Edge.Parts.AddDefaulted_GetRef();
     Middle.Id = 5;
@@ -186,6 +216,25 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
         Changed.Added[0].Id == 85 && Changed.Added[9].HostId == 93 && Changed.Added[7].WallId == 92);
     TestTrue(TEXT("世界和冻结记录不变"), World[1].JointDamageA == 29 && Site.Built[0].Id == 72 &&
         Site.Built[9].HostId == 80 && !Site.Built[9].bLeftStairs);
+
+    {
+        FPiece Base;
+        Base.Kind = EPart::Foundation;
+        Base.Id = Base.FloorId = 1;
+        Base.Floor = FTransform::Identity;
+        FPiece Pillar = Base;
+        Pillar.Kind = EPart::Post;
+        Pillar.Id = 2;
+        Pillar.Slot = 0;
+        const auto EdgeVisible = [](FVector Point){ return Point.X > 100 && Point.Z < 10; };
+        const auto High = [](FVector Point){ return Point.Z > 50; };
+        TestFalse(TEXT("新建不能绕过中心遮挡"), Blueprint::VisibleRoot(Base, {Pillar}, false, EdgeVisible));
+        TestTrue(TEXT("原址允许看见地基边缘"), Blueprint::VisibleRoot(Base, {Pillar}, true, EdgeVisible));
+        TestTrue(TEXT("原址允许看见缺柱实体"), Blueprint::VisibleRoot(Base, {Pillar}, true, High));
+        TestFalse(TEXT("完全遮挡拒绝重建"), Blueprint::VisibleRoot(Base, {Pillar}, true, [](FVector){ return false; }));
+        Pillar.FloorId = 3;
+        TestFalse(TEXT("其他地基可见不算本地可见"), Blueprint::VisibleRoot(Base, {Pillar}, true, High));
+    }
 
     // 6 × 5 个独立摆件占两层，加地基、对角两柱和楼板恰为 64 件。
     FBlueprintDesign Dense = Deck;

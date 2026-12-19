@@ -10,6 +10,7 @@ class SEditableTextBox;
 class SScrollBox;
 class UGHBlueprintComponent;
 class AGHGalaxyGameState;
+class AGHPlanetCharacter;
 
 namespace GH::Building
 {
@@ -67,7 +68,11 @@ namespace GH::Building
         TArray<FPiece> Source;
         int32 SourceRevision = INDEX_NONE;
         int32 TerrainRevision = INDEX_NONE;
-        int32 SiteCount = 0;
+        TArray<TPair<FGuid, int32>> SiteVersions;
+        bool UpdateSiteVersions(const TArray<FBuildSite>& Records);
+        TArray<FGuid> MatchingSites;
+        void MatchSites(const TArray<FBuildSite>& Records, int32 PartId);
+        FReply CycleSite();
         int32 ConfirmOmit = 0;
         FBlueprintEntry Edited;
         FString Title;
@@ -86,6 +91,10 @@ namespace GH::Building
         int32 Registering = 0;
         bool bRecording = false;
         int32 Operation = 0;
+        FGHBuildRequest Submitted;
+        TWeakObjectPtr<AGHPlanetCharacter> SubmittedBy;
+        bool bRetried = false;
+        void FinishPlacement();
         double Deadline = 0;
         FGuid Site;
         FGuid TargetSite;
@@ -94,6 +103,8 @@ namespace GH::Building
         int32 Lift = 0;
         double NextUpdate = 0;
         TOptional<FGHBuildRequest> Candidate;
+        bool bCandidateReady = false;
+        bool MatchesPreview(const FGHBuildRequest& Request) const;
         FReply Place(FBlueprintEntry Entry);
         FReply Rebuild(FGuid Id);
         FReply Adjust(int32 Step, bool bLift);

@@ -256,6 +256,7 @@ void AGHFieldStation::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
     DOREPLIFETIME(AGHFieldStation, Revision);
     DOREPLIFETIME(AGHFieldStation, OperatingSince);
     DOREPLIFETIME(AGHFieldStation, FloorId);
+    DOREPLIFETIME(AGHFieldStation, bMillInUse);
     DOREPLIFETIME(AGHFieldStation, Beast);
 }
 
@@ -271,12 +272,7 @@ bool AGHFieldStation::InReach(const APawn& Player) const
 bool AGHFieldStation::InUse(UWorld& World, int32 Id)
 {
     for (auto* Mill : TActorRange<AGHFieldStation>(&World))
-        if (Mill->FloorId == Id && Mill->Operator.IsValid())
-        {
-            const auto& Job = *Mill->Operator.Get();
-            if (Job.bAtMill && (Job.Journal.Order == EGHOrder::Running || Job.Journal.Order == EGHOrder::Ready))
-                return true;
-        }
+        if (Mill->FloorId == Id && Mill->bMillInUse) return true;
     return false;
 }
 

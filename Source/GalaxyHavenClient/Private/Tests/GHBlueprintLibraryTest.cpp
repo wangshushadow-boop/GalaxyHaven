@@ -9,6 +9,8 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "HAL/FileManager.h"
 #include "Planet/SGHPlanetView.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "GameFramework/PlayerController.h"
 #include "Tests/AutomationCommon.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/SViewport.h"
@@ -64,6 +66,54 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBlueprintLibraryTest, "GalaxyHaven.Network.B
 bool FGHBlueprintLibraryTest::RunTest(const FString&)
 {
     using namespace GH::Building;
+    {
+        auto Panel = SNew(SBlueprintPanel, nullptr);
+        FGHBuildRequest Request;
+        Request.Action = EGHBuildAction::Blueprint;
+        Request.BlueprintId = FGuid::NewGuid();
+        Panel->Candidate = Request;
+        TestFalse(TEXT("不可施工预览不能直接确认"), Panel->MatchesPreview(Request));
+        Panel->bCandidateReady = true;
+        TestTrue(TEXT("相同施工预览可确认"), Panel->MatchesPreview(Request));
+        auto Changed = Request;
+        Changed.Turns++;
+        TestFalse(TEXT("旋转后重新确认"), Panel->MatchesPreview(Changed));
+        Changed = Request;
+        Changed.bMirror = true;
+        TestFalse(TEXT("镜像后重新确认"), Panel->MatchesPreview(Changed));
+        Changed = Request;
+        Changed.TargetId = 7;
+        TestFalse(TEXT("切换吸附构件后重新确认"), Panel->MatchesPreview(Changed));
+        Changed = Request;
+        Changed.ExpectedFloor.X += 2.;
+        TestFalse(TEXT("落点改变重新确认"), Panel->MatchesPreview(Changed));
+        Changed = Request;
+        Changed.InventoryRevision++;
+        TestFalse(TEXT("库存改变重新确认"), Panel->MatchesPreview(Changed));
+
+        TArray<FBuildSite> Records;
+        Records.SetNum(2);
+        for (auto& Record : Records)
+        {
+            Record.Id = FGuid::NewGuid();
+            Record.Built.AddDefaulted_GetRef().Id = 7;
+        }
+        TestTrue(TEXT("首次收到原址列表"), Panel->UpdateSiteVersions(Records));
+        TestFalse(TEXT("列表相同不刷新"), Panel->UpdateSiteVersions(Records));
+        Records[0].Revision++;
+        TestTrue(TEXT("同数量版本改变刷新"), Panel->UpdateSiteVersions(Records));
+        Records[1].Id = FGuid::NewGuid();
+        TestTrue(TEXT("同数量替换原址刷新"), Panel->UpdateSiteVersions(Records));
+        Panel->MatchSites(Records, 7);
+        TestTrue(TEXT("多个原址优先最新"), Panel->TargetSite == Records[1].Id);
+        Panel->CycleSite();
+        Panel->MatchSites(Records, 7);
+        TestTrue(TEXT("持续瞄准保留手选原址"), Panel->TargetSite == Records[0].Id);
+        Panel->CycleSite();
+        TestTrue(TEXT("原址轮转"), Panel->TargetSite == Records[1].Id);
+        Panel->MatchSites(Records, 8);
+        TestFalse(TEXT("非原址目标清空候选"), Panel->TargetSite.IsValid());
+    }
     const FString Profile = FGuid::NewGuid().ToString();
     const FString Root = FPaths::ProjectSavedDir() / TEXT("Building/Blueprints") / Profile;
     auto& Files = IFileManager::Get();
@@ -208,10 +258,27 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
             if (!TestTrue(TEXT("镜像按钮"), Panel->bMirror)) return true;
             break;
         case 8:
+        {
+            // 只模拟已查询过的超时，测试不向服务端发送虚构的施工号。
+            auto* PC = Cast<APlayerController>(Panel->Service()->GetOwner());
+            auto* Pawn = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
+            if (!Pawn) return false;
+            Panel->SubmittedBy = Pawn;
+            Panel->Operation = MAX_int32;
+            Panel->bRetried = true;
+            Panel->Deadline = 0;
+            Panel->Poll();
+            TestTrue(TEXT("同步超时解除施工锁并清除预览"), !Panel->Operation && !Panel->Candidate &&
+                Panel->Notice.Contains(TEXT("超时")));
+            Panel->Operation = MAX_int32;
+            Panel->bRetried = false;
+            Panel->Poll();
+            TestTrue(TEXT("原角色失效不重放旧请求"), !Panel->Operation && !Panel->bRetried);
             LibraryTest::Press(EKeys::B);
             TestTrue(TEXT("退出释放预览，恢复进入前视角，不改变建筑"), !Panel->Active() &&
                 View->IsMouseLook() && Scene->GetBuildRevision() == Run->Revision && !Panel->Operation);
             return true;
+        }
         }
         ++Run->Step;
         Run->Next = Now + .15;

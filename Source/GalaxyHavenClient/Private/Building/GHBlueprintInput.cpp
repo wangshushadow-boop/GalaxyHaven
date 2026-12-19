@@ -100,11 +100,19 @@ namespace GH::Building
         return Switch(EMode::Place);
     }
 
+    void SBlueprintPanel::FinishPlacement()
+    {
+        if (Operation && View->PendingPlacement == Operation && SubmittedBy == View->Walker)
+            View->PendingPlacement = 0;
+        Operation = 0;
+        SubmittedBy.Reset();
+        Candidate.Reset();
+    }
+
     void SBlueprintPanel::Poll()
     {
         const auto* Component = Service();
-        if (!Component) return;
-        if (Registering && Component->Completed() >= Registering)
+        if (Registering && Component && Component->Completed() >= Registering)
         {
             const auto Result = Component->Result();
             Registering = 0;
@@ -117,6 +125,12 @@ namespace GH::Building
             bRecording = false;
             NextUpdate = 0;
         }
+        if (Operation && (SubmittedBy != View->Walker ||
+            (View->PendingPlacement && View->PendingPlacement != Operation)))
+        {
+            Notice = TEXT("施工角色或操作已切换，请核对现场");
+            FinishPlacement();
+        }
         if (Operation)
         {
             const auto& Reply = View->Walker->GetBuildReply();
@@ -127,20 +141,20 @@ namespace GH::Building
                 if (Reply.Result != EPlacement::Ready)
                 {
                     Notice = TEXT("施工失败   ·   ") + PlacementMessage(Reply.Result).ToString();
-                    Operation = 0;
+                    FinishPlacement();
                 }
                 else if (Bag && Scene && Scene->IsBuildingReady() && Scene->GetBuildRevision() >= Reply.Revision &&
                     Bag->GetSnapshot().Revision >= Reply.InventoryRevision)
                 {
                     Notice = Reply.Action == EGHBuildAction::Rebuild ? TEXT("已补齐缺件，原有损伤保留") : TEXT("整批建成，已记录新址");
-                    Operation = 0;
+                    FinishPlacement();
                 }
                 else Notice = TEXT("已收到回执，等待建筑和库存同步");
             }
             else if (Reply.Operation > Operation)
             {
                 Notice = TEXT("已有新回执，请先核对现场和原址列表");
-                Operation = 0;
+                FinishPlacement();
             }
         }
         if (FPlatformTime::Seconds() < Deadline) return;
@@ -151,7 +165,33 @@ namespace GH::Building
                 TEXT("登记超时，请返回后重新选择蓝图");
             bRecording = false;
         }
-        if (Operation) Notice = TEXT("等待同步超时，请核对现场。不会自动重复提交");
+        if (!Operation) return;
+        // 服务端按角色和操作号缓存回执。仅在尚未收到回执时，以原号查询一次。
+        if (!bRetried && View->Walker->GetBuildReply().Operation < Operation)
+        {
+            bRetried = true;
+            View->Walker->ServerBuild(Submitted, Operation);
+            View->PendingPlacement = Operation;
+            Deadline = View->PlacementDeadline = FPlatformTime::Seconds() +
+                FMath::Clamp(Debug::Read(View->Walker->GetWorld(), EGHParam::BuildReply), .5, 60.);
+            Notice = TEXT("正在查询原施工回执");
+            return;
+        }
+        FinishPlacement();
+        Notice = TEXT("等待同步超时，请先核对现场和原址列表再施工");
+    }
+
+    bool SBlueprintPanel::UpdateSiteVersions(const TArray<FBuildSite>& Records)
+    {
+        bool bChanged = SiteVersions.Num() != Records.Num();
+        SiteVersions.SetNum(Records.Num());
+        for (int32 I = 0; I < Records.Num(); ++I)
+        {
+            auto& Version = SiteVersions[I];
+            bChanged = bChanged || Version.Key != Records[I].Id || Version.Value != Records[I].Revision;
+            Version = { Records[I].Id, Records[I].Revision };
+        }
+        return bChanged;
     }
 
     void SBlueprintPanel::Update()
@@ -161,7 +201,8 @@ namespace GH::Building
             View->Walker->Health() <= 0 || View->Player->GetPawn() != View->Walker.Get())
         {
             Close();
-            Operation = Registering = 0;
+            FinishPlacement();
+            Registering = 0;
             return;
         }
         Poll();
@@ -171,12 +212,13 @@ namespace GH::Building
         if (!Component || !Scene || !Scene->IsBuildingReady())
         {
             Hint = TEXT("正在等待现场同步");
+            Candidate.Reset();
             Preview.Clear();
             return;
         }
-        if (Mode == EMode::Browse && Tab == ETab::Sites && SiteCount != Component->Sites().Num())
+        if (Mode == EMode::Browse && Tab == ETab::Sites && UpdateSiteVersions(Component->Sites()))
         {
-            SiteCount = Component->Sites().Num();
+            ConfirmDelete.Invalidate();
             Refresh();
         }
         const double Now = FPlatformTime::Seconds();
@@ -213,6 +255,21 @@ namespace GH::Building
         if (!View->AimRay(Point, Eye, Direction)) return;
         if (Mode == EMode::Capture) UpdateCapture(*Scene, Eye, Direction, bClick);
         else UpdatePlacement(*Scene, Eye, Direction, bClick);
+    }
+
+    bool SBlueprintPanel::MatchesPreview(const FGHBuildRequest& Request) const
+    {
+        if (!bCandidateReady || !Candidate || !Candidate->ExpectedFloor.Equals(Request.ExpectedFloor, 1.)) return false;
+        // 准星可在同一吸附槽内移动。比较实际落点、槽位、朝向和全部版本，提交仍用预览时的射线。
+        const auto& Shown = *Candidate;
+        return Shown.Action == Request.Action && Shown.BlueprintId == Request.BlueprintId &&
+            Shown.SiteRevision == Request.SiteRevision && Shown.Revision == Request.Revision &&
+            Shown.TerrainRevision == Request.TerrainRevision && Shown.PlacementRevision == Request.PlacementRevision &&
+            Shown.InventoryRevision == Request.InventoryRevision && Shown.Turns == Request.Turns &&
+            Shown.bMirror == Request.bMirror && Shown.bFreeGround == Request.bFreeGround &&
+            Shown.LiftSteps == Request.LiftSteps && Shown.TargetId == Request.TargetId &&
+            Shown.ExpectedRotation == Request.ExpectedRotation && Shown.HostId == Request.HostId &&
+            Shown.Slot == Request.Slot && Shown.Offset == Request.Offset && Shown.Level == Request.Level;
     }
 
     void SBlueprintPanel::UpdatePlacement(const AGHGalaxyGameState& Scene, FVector Eye, FVector Direction, bool bClick)
@@ -272,20 +329,21 @@ namespace GH::Building
             bReady ? TEXT("左键确认整批施工") : *PlacementMessage(Check).ToString());
 
         // 点击时重新求解。场景与私有版本变化后先展示新结果，不能收取上次预览未显示的费用。
-        const bool bChanged = !Candidate || Candidate->BlueprintId != Request.BlueprintId ||
-            Candidate->SiteRevision != Request.SiteRevision || Candidate->Revision != Request.Revision ||
-            Candidate->TerrainRevision != Request.TerrainRevision || Candidate->PlacementRevision != Request.PlacementRevision ||
-            Candidate->InventoryRevision != Request.InventoryRevision;
-        Candidate = Request;
-        if (!bClick || !bReady || Operation || View->PendingPlacement) return;
-        if (bChanged)
+        const bool bConfirm = bClick && bReady && !Operation && !View->PendingPlacement;
+        if (!bConfirm || !MatchesPreview(Request))
         {
-            Notice = TEXT("现场或费用已更新，请再次确认");
+            Candidate = Request;
+            bCandidateReady = bReady;
+            if (bConfirm) Notice = TEXT("预览已更新，请再次确认");
             return;
         }
-        Operation = View->SubmitPlacement(Request);
+        Operation = View->SubmitPlacement(*Candidate);
         if (Operation)
         {
+            Submitted = *Candidate;
+            SubmittedBy = View->Walker;
+            bRetried = false;
+            Candidate.Reset();
             Deadline = View->PlacementDeadline;
             Notice = TEXT("已提交，等待服务端回执");
             Hint.Reset();

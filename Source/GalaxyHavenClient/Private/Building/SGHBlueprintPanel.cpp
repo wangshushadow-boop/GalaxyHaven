@@ -169,7 +169,12 @@ namespace GH::Building
                     + SVerticalBox::Slot().AutoHeight().Padding(0,7,0,0)
                     [
                         SNew(STextBlock).ColorAndOpacity(Cyan).AutoWrapText(true)
-                        .Text_Lambda([this] { return FText::FromString(Hint); })
+                        .Text_Lambda([this]
+                        {
+                            if (Mode != EMode::Capture || !TargetSite.IsValid()) return FText::FromString(Hint);
+                            return FText::FromString(Hint + FString::Printf(TEXT("   ·   原址 %s  (%d/%d)"),
+                                *TargetSite.ToString().Left(6), MatchingSites.IndexOfByKey(TargetSite) + 1, MatchingSites.Num()));
+                        })
                     ]
                     + SVerticalBox::Slot().AutoHeight()
                     [
@@ -278,8 +283,9 @@ namespace GH::Building
             if (!Component || Component->Sites().IsEmpty())
                 Rows->AddSlot()[BlueprintLabel(TEXT("本局还没有原址。记录现场或在新址建造后可在此补建。"), Muted)];
             if (Component)
-            for (const auto& Record : Component->Sites())
+            for (int32 I = Component->Sites().Num() - 1; I >= 0; --I)
             {
+                const auto& Record = Component->Sites()[I];
                 if (Record.Built.IsEmpty()) continue;
                 const FGuid Id = Record.Id;
                 const double Distance = FVector::Distance(View->Walker->GetActorLocation(), Record.Built[0].Floor.GetLocation());
@@ -413,6 +419,7 @@ namespace GH::Building
                 else return Switch(EMode::Edit);
                 return FReply::Handled();
             }, Cyan)];
+            Bar->AddSlot().AutoWidth()[BlueprintButton(TEXT("切换原址"), [this]{ return CycleSite(); })];
             Bar->AddSlot().AutoWidth().Padding(5,0)[BlueprintButton(TEXT("重建瞄准原址"), [this]
             {
                 if (TargetSite.IsValid()) return Rebuild(TargetSite);

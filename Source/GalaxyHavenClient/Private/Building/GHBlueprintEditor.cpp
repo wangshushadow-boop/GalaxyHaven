@@ -15,6 +15,7 @@ namespace GH::Building
         Selected = {};
         Edited = {};
         Undo.Reset();
+        MatchingSites.Reset();
         TargetSite.Invalidate();
         SourceRevision = INDEX_NONE;
         Title = TEXT("新建筑");
@@ -170,6 +171,32 @@ namespace GH::Building
         Preview.Show(*View->Camera.Get());
     }
 
+    void SBlueprintPanel::MatchSites(const TArray<FBuildSite>& Records, int32 PartId)
+    {
+        TArray<FGuid> Matches;
+        if (PartId)
+        {
+            for (int32 I = Records.Num() - 1; I >= 0; --I)
+                if (Records[I].Built.ContainsByPredicate([PartId](const FPiece& Built){ return Built.Id == PartId; }))
+                    Matches.Add(Records[I].Id);
+        }
+        if (Matches == MatchingSites) return;
+        MatchingSites = MoveTemp(Matches);
+        TargetSite = MatchingSites.IsEmpty() ? FGuid() : MatchingSites[0];
+    }
+
+    FReply SBlueprintPanel::CycleSite()
+    {
+        if (MatchingSites.Num() < 2) Notice = TEXT("当前没有其他匹配原址");
+        else
+        {
+            const int32 Next = (MatchingSites.IndexOfByKey(TargetSite) + 1) % MatchingSites.Num();
+            TargetSite = MatchingSites[Next];
+            Notice.Reset();
+        }
+        return FReply::Handled();
+    }
+
     void SBlueprintPanel::UpdateCapture(const AGHGalaxyGameState& Scene, FVector Eye, FVector Direction, bool bClick)
     {
         FPiece Part;
@@ -183,17 +210,9 @@ namespace GH::Building
                 TEXT("仅记录静态地基及其结构，独立防御墙、积木和残件不支持") : PlacementMessage(Check).ToString();
         }
         // 放开准星后，光标移向工具栏时仍指向最后瞄准的原址。
-        if (View->IsMouseLook() || bClick) TargetSite.Invalidate();
-        if (bValid)
-            for (const auto& Record : Service()->Sites())
-                if (Record.Built.ContainsByPredicate([&](const FPiece& Built){ return Built.Id == Part.Id; }))
-                {
-                    TargetSite = Record.Id;
-                    break;
-                }
+        if (bValid || View->IsMouseLook() || bClick) MatchSites(Service()->Sites(), bValid ? Part.Id : 0);
         Hint = Source.IsEmpty() ? TEXT("瞄准构件，左键选取整座地基及上下层") :
             Summary(Source) + TEXT("   ·   左键增减地基，Esc 后编辑选区");
-        if (TargetSite.IsValid()) Hint += TEXT("   ·   可重建原址 ") + TargetSite.ToString().Left(6);
         if (Source.IsEmpty()) Hint += TEXT("   ·   独立墙、积木、绞盘、设施和动态物体不记录");
         if (SourceRevision != INDEX_NONE && (Scene.GetBuildRevision() != SourceRevision ||
             Scene.GetTerrainRevision() != TerrainRevision))
