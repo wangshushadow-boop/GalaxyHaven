@@ -155,7 +155,8 @@ FReply SGHPlanetView::DropEntry(FVector2D Point)
         bPulling = true;
     }
     if (!GH::Pack::Draggable(Entry) || Distance <= 8) return CancelEntry();
-    // 快速拖动可能在两帧间结束。按松开位置重新求交，绝不投递上一落点的请求。
+    // 松开时重算构件和积木落点，只有与拖动预览一致才允许提交。
+    const auto Shown = BuildPreview;
     AimEntry(Point);
     const bool bFill = Entry == EEntry::Soil;
     if (bFill ? (!BrushHit || !bCanBrush) : !BuildPreview)
@@ -174,11 +175,16 @@ FReply SGHPlanetView::DropEntry(FVector2D Point)
         Walker->Equip(EGHHeldItem::Shovel);
         SubmitBrush();
     }
-    else if (BuildPreview->Action == EGHBuildAction::Place)
+    else if (!Shown || !SamePlacement(*Shown, *BuildPreview))
     {
-        if (!SubmitPlacement(*BuildPreview)) return CancelEntry();
+        BagNotice = LOCTEXT("ChangedPlacement","落点已变化，请确认预览后重新拖放");
+        return CancelEntry();
     }
-    else if (!Walker->SubmitBuild(*BuildPreview)) return CancelEntry();
+    else if (Shown->Action == EGHBuildAction::Place)
+    {
+        if (!SubmitPlacement(*Shown)) return CancelEntry();
+    }
+    else if (!Walker->SubmitBuild(*Shown)) return CancelEntry();
     PressedEntry.Reset();
     bPulling = false;
     bResumeLook = false;

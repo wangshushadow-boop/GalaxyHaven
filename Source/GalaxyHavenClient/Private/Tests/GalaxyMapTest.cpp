@@ -2274,6 +2274,12 @@ bool FGHBuildingInputTest::RunTest(const FString&)
                 return false;
             }
             if (FScreenshotRequest::IsScreenshotRequested()) return false;
+            if (!TestTrue(TEXT("确认前有可施工请求"), View->BuildPreview.IsSet())) return true;
+            // 模拟预览后同帧更换落点。第一击只重绘，第二击才能提交。
+            View->BuildPreview->ExpectedFloor.X += 400.;
+            View->AimBrush(View->AimPoint(), true);
+            if (!TestTrue(TEXT("落点已变，先更新预览且不发请求"), !View->PendingPlacement &&
+                View->BuildPreview && View->BuildPreview->ExpectedFloor.Equals(Run->Floor.Floor.GetLocation(), 1.))) return true;
             if (!TestTrue(TEXT("点击已预览位置"), PointAtHome(Run->Point, true))) return true;
         }
         else if (Run->Step == 3)
@@ -2795,6 +2801,8 @@ bool FGHFieldPackTest::RunTest(const FString&)
             Slate.RoutePointerMoveEvent(To,FPointerEvent(0,B,Exit,{Left},EKeys::Invalid,0,FModifierKeysState()),false);
             if (!TestTrue(TEXT("拖出时隐藏背包并捕获指针"), View->bPulling && View->HasMouseCapture())) return false;
             View->Tick(Geo,Now,0);
+            if (Run->Step == 6 && Tag == TEXT("Foundation") && View->BuildPreview)
+                ++View->BuildPreview->Turns;
             if (bCancel)
             {
                 if (!TestTrue(TEXT("取消前能看到有效的地基预览"),View->BuildPreview.IsSet())) return false;
@@ -2866,6 +2874,8 @@ bool FGHFieldPackTest::RunTest(const FString&)
         }
         else if (Run->Step == 6)
         {
+            if (!TestTrue(TEXT("松开时朝向与预览不同，返回背包且无提交"), Drag("Foundation",Run->Target) &&
+                View->bBagOpen && !View->PendingPlacement && !View->PackNotice().IsEmpty())) return true;
             if (!TestTrue(TEXT("空场无法直接放墙并显示原因"),Drag("Wall",Run->Target) &&
                 View->bBagOpen && !View->PackNotice().IsEmpty())) return true;
         }

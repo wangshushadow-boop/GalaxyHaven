@@ -1024,6 +1024,20 @@ int32 SGHPlanetView::SubmitPlacement(const FGHBuildRequest& Request)
     return PendingPlacement;
 }
 
+bool SGHPlanetView::SamePlacement(const FGHBuildRequest& Shown, const FGHBuildRequest& Current)
+{
+    // 允许准星在同一吸附槽内移动。独立地基的位置公差与专服落点复核一致。
+    return Shown.Action == Current.Action && Shown.Kind == Current.Kind &&
+        Shown.Revision == Current.Revision && Shown.TerrainRevision == Current.TerrainRevision &&
+        Shown.PlacementRevision == Current.PlacementRevision && Shown.InventoryRevision == Current.InventoryRevision &&
+        Shown.TargetId == Current.TargetId && Shown.Slot == Current.Slot && Shown.HostId == Current.HostId &&
+        Shown.Level == Current.Level && Shown.Offset == Current.Offset && Shown.Turns == Current.Turns &&
+        Shown.ExpectedRotation == Current.ExpectedRotation && Shown.bFreeGround == Current.bFreeGround &&
+        Shown.LiftSteps == Current.LiftSteps && Shown.ExpectedFloor.Equals(Current.ExpectedFloor, 1.) &&
+        Shown.BlockTool == Current.BlockTool && Shown.BlockMaterial == Current.BlockMaterial &&
+        Shown.StartCell == Current.StartCell && Shown.EndCell == Current.EndCell;
+}
+
 void SGHPlanetView::ContinuePlacement()
 {
     // 同一时间只提交一件。回执和场景同步可能乱序，必须同时满足才可继续。
@@ -1353,11 +1367,12 @@ void SGHPlanetView::AimBuilding(FVector Eye, FVector Aim, FVector2D Position)
     }
     if (ActionMode == EGHBuildAction::Blast)
     {
-        const auto Result = Walker->PreviewBlast(Eye, Aim, Plan, Request);
+        TArray<int32> Targets;
+        const auto Result = Walker->PreviewBlast(Eye, Aim, Plan, Request, &Targets);
         if (Result != EPlacement::Ready)
         {
-            BrushHint = Result == EPlacement::Miss ? LOCTEXT("AimBlast","瞄准静态建筑，查看球形爆破范围")
-                                                   : PlacementMessage(Result);
+            BrushHint = Result == EPlacement::NoChange ? LOCTEXT("NoBlast","范围内没有可爆破的构件") :
+                Result == EPlacement::Miss ? LOCTEXT("AimBlast","瞄准静态建筑，查看球形爆破范围") : PlacementMessage(Result);
             return ClearBuildPreview();
         }
         const auto* State = Walker->GetWorld()->GetGameState<AGHGalaxyGameState>();
@@ -1366,11 +1381,16 @@ void SGHPlanetView::AimBuilding(FVector Eye, FVector Aim, FVector2D Position)
             BrushHint = PlacementMessage(EPlacement::Stale);
             return ClearBuildPreview();
         }
-        // 球心与提交共用同一次命中。只显示范围，受损部位由服务端结算。
+        // 只列出直接命中的构件，连锁失支仍由专服裁决。
         const double Radius = State->GetBlastRadius();
         BuildPreview = Request;
         PreviewPoint = Position;
-        BrushHint = FText::Format(LOCTEXT("BlastRange","左键引爆  ·  半径 {0} 厘米  ·  可能引发坍塌"), Radius);
+        FString Affected;
+        for (int32 I = 0; I < FMath::Min(3, Targets.Num()); ++I)
+            Affected += FString::Printf(TEXT(" #%d"), Targets[I]);
+        if (Targets.Num() > 3) Affected += TEXT(" …");
+        BrushHint = FText::Format(LOCTEXT("BlastRange","左键引爆  ·  半径 {0} 厘米  ·  命中 {1} 件{2}  ·  可能坍塌"),
+            Radius, Targets.Num(), FText::FromString(Affected));
         Buildings.ShowBlast(*Camera.Get(), TerrainMaterial.Get(),
             FTransform(Plan.Pose().GetRotation(), Request.Hit, FVector(Radius)));
         return;
@@ -1399,7 +1419,7 @@ void SGHPlanetView::AimBuilding(FVector Eye, FVector Aim, FVector2D Position)
         {
             const auto* World = Walker->GetWorld();
             const auto* State = World->GetGameState<AGHGalaxyGameState>();
-            const auto Falling = DetachedGroups(State->GetHomePieces(), Plan.FloorId, {}, CapacityScale(*World), Plan.Id);
+            const auto Falling = DetachedGroups(State->GetHomePieces(), Plan.FloorId, {}, LoadRules(*World), Plan.Id);
             int32 Count = 0;
             for (const auto& Members : Falling) Count += Members.Num();
             BrushHint = Count ? FText::Format(LOCTEXT("RemoveFall","拆除 #{0}  ·  预计脱落 {1} 组，共 {2} 件"),
@@ -1570,9 +1590,19 @@ void SGHPlanetView::AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* S
     BrushHint = FText::GetEmpty();
     if ((bBuilding || bShot) && bApply)
     {
-        // 移动与按下可能在两帧之间发生。放置用当前指针补做预览，拆除等操作只提交已显示过的目标。
-        if (ActionMode == EGHBuildAction::Place && (!BuildPreview || (Position - PreviewPoint).SizeSquared() > 16))
+        // 点击时复核新位置，只投递已显示的请求。按住连放时 Tick 已在本帧复核过。
+        if (!bShot && ActionMode == EGHBuildAction::Place && !HeldPlacement)
+        {
+            const auto Shown = BuildPreview;
             AimBrush(Position, false);
+            if (!BuildPreview) return;
+            if (!Shown || !SamePlacement(*Shown, *BuildPreview))
+            {
+                BrushHint = LOCTEXT("ConfirmPlacement","预览已更新，请再次确认");
+                return;
+            }
+            BuildPreview = Shown;
+        }
         if (Walker.IsValid() && BuildPreview.IsSet() && (Position - PreviewPoint).SizeSquared() <= 16)
         {
             const int32 Operation = ActionMode == EGHBuildAction::Place && !bShot ?

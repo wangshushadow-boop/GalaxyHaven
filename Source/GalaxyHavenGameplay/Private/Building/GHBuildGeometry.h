@@ -42,6 +42,7 @@ namespace GH::Building::Geometry
         return (uint64(FloorId) << 32) | (uint64(Level) << 31) | (uint64(Kind) << 24) | Position;
     }
 
+    bool BlastHits(const FPiece& Part, FVector Center, double Radius);
     bool AllowsSeam(const FPiece& A, const FPiece& B, double InsetCm);
     bool MatchesFoot(const FPiece& Post, const FPiece& Base, bool bGenerate);
     bool FitsDecor(FIntPoint Offset, uint8 Rotation, EPart BaseKind, uint8 BaseRotation);

@@ -8,7 +8,6 @@ namespace GH::Building::Blueprint
         TFunctionRef<bool(FVector)> Visible);
     EPlacement ValidateLayout(const FBlueprintDesign& Design);
     bool SameMember(const FPiece& P, const FPiece& Old);
-    bool FullWall(const TArray<uint8>& Cells);
     FPiece GeometryOnly(const FPiece& Source);
     EPlacement Expand(const TArray<FPiece>& Parts, const FBlueprintDesign& Design, const FPiece& Anchor,
         int32 Quarters, bool bMirror, const FBuildSite* Site, FBlueprintPlan& Out);
@@ -17,5 +16,5 @@ namespace GH::Building::Blueprint
 
     // Existing 只取受影响根的在场静态件。新增件已经持有本次暂定 ID。
     EPlacement CheckBatch(const TArray<FPiece>& Existing, const TArray<FPiece>& Added,
-        const FGHBuildTuning& Settings, double Scale, int32& Rejected);
+        const FGHBuildTuning& Settings, FLoadRules Rules, int32& Rejected);
 }

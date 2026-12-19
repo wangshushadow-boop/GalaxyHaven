@@ -55,7 +55,7 @@ namespace GH::Building::Blueprint
             P.Floor.Equals(Old.Floor, .01) && P.Level == Old.Level && P.Slot == Old.Slot &&
             P.Rotation == Old.Rotation && P.Offset == Old.Offset && P.bStone == Old.bStone &&
             P.bDoorFrame == Old.bDoorFrame && P.bLeftStairs == Old.bLeftStairs &&
-            (P.Cells == Old.Cells || (FullWall(P.Cells) && FullWall(Old.Cells)));
+            (P.Cells == Old.Cells || (Wall::IsWhole(P.Cells) && Wall::IsWhole(Old.Cells)));
     }
 
     EPlacement Expand(const TArray<FPiece>& Parts, const FBlueprintDesign& Design, const FPiece& Anchor,
@@ -199,7 +199,7 @@ namespace GH::Building::Blueprint
     }
 
     EPlacement CheckBatch(const TArray<FPiece>& Existing, const TArray<FPiece>& Added,
-        const FGHBuildTuning& Settings, double Scale, int32& Rejected)
+        const FGHBuildTuning& Settings, FLoadRules Rules, int32& Rejected)
     {
         if (Added.IsEmpty()) return EPlacement::NoChange;
         TArray<FShape> Shapes;
@@ -307,7 +307,7 @@ namespace GH::Building::Blueprint
         for (const auto& P : Model)
         {
             if (!IsRoot(P.Kind)) continue;
-            const auto Detached = DetachedGroups(Model, P.Id, {}, Scale);
+            const auto Detached = DetachedGroups(Model, P.Id, {}, Rules);
             if (!Detached.IsEmpty())
             {
                 Rejected = Detached[0][0];
@@ -378,7 +378,7 @@ namespace GH::Building
         for (const auto& P : Parts)
             if (P.Fixed() && Affected.Contains(P.FloorId)) Existing.Add(P);
         int32 Rejected = 0;
-        const auto Check = Blueprint::CheckBatch(Existing, Out.Added, Settings, CapacityScale(World), Rejected);
+        const auto Check = Blueprint::CheckBatch(Existing, Out.Added, Settings, LoadRules(World), Rejected);
         if (Check != EPlacement::Ready) return Reject(Check, Rejected);
         Out.Stone = int32(Stone);
 #if WITH_DEV_AUTOMATION_TESTS

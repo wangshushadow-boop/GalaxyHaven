@@ -20,8 +20,8 @@ namespace GH::Building::WallTest
 
 namespace GH::Building::BlastTest
 {
-    // 两条垂直射线命中墙的外表面。第一颗球保留两个投影在半径内、实际在球外的格心。
-    const FVector Centers[] = {FVector(10, 6.25, 0), FVector(10, 118.5, 0)};
+    // 两次均在外表面引爆，保留底部一排，第二发瞄准首轮未破坏的实心格。
+    const FVector Centers[] = {FVector(10, 6.25, 12), FVector(10, 138.5, 12)};
     constexpr int32 Hole = 6 * Wall::Columns + 14;
 
     bool Check(const AGHGalaxyGameState& State, int32 Rev, int32& Solid, int32& Boxes)
@@ -45,9 +45,15 @@ namespace GH::Building::BlastTest
         {
             // 按原始整墙和两次球心独立计算，不能用服务器下发的上一版材料当作答案。
             const FVector Cell = Wall::CellCenter(I);
+            const auto AffectedBy = [&](int32 Shot)
+            {
+                const FVector Delta = (Cell - Centers[Shot]).GetAbs();
+                const FVector Gap = Delta - FVector(Wall::Thickness, Wall::CellWidth, Wall::CellHeight) * .5;
+                return Gap.ComponentMax(FVector::ZeroVector).Size() <= Radius;
+            };
             bool bKeep = Wall::Original(I) && I != Hole;
             for (int32 Shot = 0; Shot < Rev - 3; ++Shot)
-                bKeep &= FVector::Dist(Cell, Centers[Shot]) > Radius;
+                bKeep &= !AffectedBy(Shot);
             if (P.Cells[I] != uint8(bKeep)) return false;
             const FVector C = Pose.TransformPosition(Cell);
             State.GetWorld()->LineTraceMultiByObjectType(Hits, C + Offset, C - Offset,
@@ -58,7 +64,7 @@ namespace GH::Building::BlastTest
             if (!Box || Box->PieceIndex != 1 || Box->GetCollisionResponseToChannel(ECC_Pawn) != ECR_Block ||
                 !FMath::IsNearlyEqual(double(Hits[0].Distance), 20., .2)) return false;
             ++Solid;
-            if (Rev < 5 && FVector::Dist(Cell, Centers[Rev - 3]) <= Radius) Affected.Add(Box);
+            if (Rev < 5 && AffectedBy(Rev - 3)) Affected.Add(Box);
         }
         // 球内各格的真实碰撞必须来自同一构件的多个盒，避免只测到单盒爆破。
         Boxes = Affected.Num();
@@ -178,6 +184,10 @@ bool FGHBlastNetworkTest::RunTest(const FString&)
         if (Rev == 1)
         {
             const auto& Floor = Parts[0].Floor;
+            TArray<int32> Targets{1};
+            if (Local->PreviewBlast(Floor.TransformPosition(FVector(60, 30, 195)), -Floor.GetUnitAxis(EAxis::Z),
+                Plan, Request, &Targets) != EPlacement::NoChange || !Targets.IsEmpty())
+                return Fail(TEXT("仅有地基时仍可引爆"));
             if (Local->PreviewBuild(Floor.TransformPosition(FVector(60, 30, 195)), -Floor.GetUnitAxis(EAxis::Z),
                 EPart::Wall, 2, Plan, Request) != EPlacement::Ready || Plan.Slot != 2)
                 return Fail(TEXT("墙体预览失败"));
@@ -203,7 +213,9 @@ bool FGHBlastNetworkTest::RunTest(const FString&)
         }
         if (Rev == 4 && !Run->bStaleRejected) return Send(EPlacement::Stale);
         const auto Hit = Pose.TransformPosition(BlastTest::Centers[Rev - 3]);
-        if (Local->PreviewBlast(Hit - Aim * 140, Aim, Plan, Request) != EPlacement::Ready ||
+        TArray<int32> Targets;
+        if (Local->PreviewBlast(Hit - Aim * 140, Aim, Plan, Request, &Targets) != EPlacement::Ready ||
+            Targets != TArray<int32>{2} ||
             Request.Action != EGHBuildAction::Blast || Plan.Id != 2 || Request.TargetId != 2 ||
             !Request.Hit.Equals(Hit, .1)) return Fail(TEXT("爆心未命中墙体表面"));
         if (Rev == 3 && !Run->bForgedRejected)

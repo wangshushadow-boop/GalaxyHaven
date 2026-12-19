@@ -117,13 +117,14 @@ FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, boo
         return Reject(TEXT("Invalid"), TEXT("吸附退出距离不能小于进入距离"));
     if (Candidate[uint16(P::SnapDepth)] < Candidate[uint16(P::FreeDepth)])
         return Reject(TEXT("Invalid"), TEXT("拼接探深不能小于独立探深"));
-    if (Dirty.Contains(P::CapacityScale) || Dirty.Contains(P::WoodMaxHP) || Dirty.Contains(P::StoneMaxHP))
+    const bool bLoadChanged = Dirty.Contains(P::CapacityScale) || Dirty.Contains(P::DeckMargin);
+    if (bLoadChanged || Dirty.Contains(P::WoodMaxHP) || Dirty.Contains(P::StoneMaxHP))
     {
         const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
         if (!State) return Reject(TEXT("Invalid"), TEXT("尚未取得建筑状态，无法复核"));
-        TOptional<double> Capacity;
-        if (Dirty.Contains(P::CapacityScale)) Capacity = Candidate[uint16(P::CapacityScale)];
-        auto Error = State->CheckBuildRules(Capacity, Dirty.Contains(P::WoodMaxHP), Dirty.Contains(P::StoneMaxHP));
+        TOptional<GH::Building::FLoadRules> Rules;
+        if (bLoadChanged) Rules.Emplace(Candidate[uint16(P::CapacityScale)], Candidate[uint16(P::DeckMargin)]);
+        auto Error = State->CheckBuildRules(Rules, Dirty.Contains(P::WoodMaxHP), Dirty.Contains(P::StoneMaxHP));
         if (!Error.IsEmpty()) return Reject(TEXT("Invalid"), MoveTemp(Error));
     }
     if (Candidate[uint16(P::BaseFov)] <= Candidate[uint16(P::AimFov)])

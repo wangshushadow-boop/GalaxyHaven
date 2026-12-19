@@ -4,6 +4,7 @@
 #include "Building/GHBlockMaterial.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include <gametools/destruction/stability.hpp>
+#include <gametools/destruction/footprint.hpp>
 
 namespace GH::Building
 {
@@ -131,8 +132,9 @@ namespace GH::Building
         }
 
         // 试放与拆件共用单轮静载计算。下层失效后，上层在下一轮重新分配载荷。
-        bool ApplyLoads(FNodes& Nodes, FCuts& Cuts, double Scale, TArray<int32>* Failed = nullptr)
+        bool ApplyLoads(FNodes& Nodes, FCuts& Cuts, FLoadRules Rules, TArray<int32>* Failed = nullptr)
         {
+            const double Scale = Rules.Scale;
             bool bChanged = false;
             for (auto& Node : Nodes)
             {
@@ -195,16 +197,13 @@ namespace GH::Building
                 bool bStable = IsRoot(Kind) ? BearsLoad(Node, Scale) : !Below.IsEmpty();
                 if (IsDeck(Kind))
                 {
-                    // 楼板至少两处支承，不能所有支点都挤在同一条边。
-                    FVector2D Min(DBL_MAX,DBL_MAX), Max(-DBL_MAX,-DBL_MAX);
+                    // 下层支点投影形成支撑面。计入楼上构件的偏载，两支点时按有限线段算。
+                    TArray<gametools::destruction::SupportPoint, TInlineAllocator<12>> Points;
                     for (const FNode* Support : Below)
-                    {
-                        Min.X = FMath::Min(Min.X,Support->Center.X);
-                        Min.Y = FMath::Min(Min.Y,Support->Center.Y);
-                        Max.X = FMath::Max(Max.X,Support->Center.X);
-                        Max.Y = FMath::Max(Max.Y,Support->Center.Y);
-                    }
-                    bStable = Below.Num() >= 2 && Min.X <= .01 && Min.Y <= .01 && Max.X >= -.01 && Max.Y >= -.01;
+                        Points.Add({Support->Center.X, Support->Center.Y});
+                    const FVector2D LoadPoint = Node.FirstMoment / Node.Weight;
+                    bStable = gametools::destruction::supports_load(
+                        {Points.GetData(), size_t(Points.Num())}, {LoadPoint.X, LoadPoint.Y}, Rules.DeckMarginCm);
                 }
                 if (Kind == EPart::Block) bStable &= Node.Weight <= Node.Capacity * Scale;
                 if (Kind == EPart::Post) bStable &= Node.Weight <= Load::PostKN * Scale;
@@ -243,7 +242,7 @@ namespace GH::Building
         }
     }
 
-    TArray<int32> Failures(const TArray<FPiece>& Pieces, const FTransform& Floor, const FPiece* Candidate, double Scale)
+    TArray<int32> Failures(const TArray<FPiece>& Pieces, const FTransform& Floor, const FPiece* Candidate, FLoadRules Rules)
     {
         FNodes Nodes;
         const auto Add = [&](const FPiece& P, int32 Index)
@@ -259,7 +258,7 @@ namespace GH::Building
 
         FCuts Cuts;
         TArray<int32> Failed;
-        while (ApplyLoads(Nodes, Cuts, Scale, &Failed)) {}
+        while (ApplyLoads(Nodes, Cuts, Rules, &Failed)) {}
         return Failed;
     }
 
@@ -282,7 +281,7 @@ namespace GH::Building
     }
 
     static TArray<TArray<int32>> SolveGroups(FNodes& Nodes, TConstArrayView<uint64> Broken, bool bDirected,
-        double Scale, bool* Invalid = nullptr)
+        FLoadRules Rules, bool* Invalid = nullptr)
     {
         namespace D = gametools::destruction;
         FCuts Cuts;
@@ -327,7 +326,7 @@ namespace GH::Building
                 Node->bFailed = true;
             }
             // 先排除失去锚点的构件，再对仍连通部分传力。每次重算至少多一个失效构件。
-            if (ApplyLoads(Nodes, Cuts, Scale) || bChanged) continue;
+            if (ApplyLoads(Nodes, Cuts, Rules) || bChanged) continue;
             TArray<TArray<int32>> Groups;
             for (const auto& Group : Graph.detached_groups)
             {
@@ -345,7 +344,7 @@ namespace GH::Building
     }
 
     static TArray<TArray<int32>> EvaluateGroups(FNodes& Nodes, TConstArrayView<uint64> Broken,
-        double Scale, bool* Invalid = nullptr)
+        FLoadRules Rules, bool* Invalid = nullptr)
     {
         if (Nodes.IsEmpty()) return {};
         // 按稳定 ID 固定分力求和顺序。数组重排不会改变临界载荷或输出组序。
@@ -363,19 +362,19 @@ namespace GH::Building
         if (!bLayered && Nodes.ContainsByPredicate([](const FNode& N) { return N.Part->Kind == EPart::Post; }))
         {
             auto Shadow = Nodes;
-            const auto Legacy = SolveGroups(Shadow, Broken, false, Scale, Invalid);
-            const auto Directed = SolveGroups(Nodes, Broken, true, Scale, Invalid);
+            const auto Legacy = SolveGroups(Shadow, Broken, false, Rules, Invalid);
+            const auto Directed = SolveGroups(Nodes, Broken, true, Rules, Invalid);
             if (Legacy != Directed)
                 UE_LOG(LogTemp, Warning, TEXT("GalaxyHaven support mismatch floor=%d D1=%d D3=%d"),
                     Nodes[0].Part->FloorId, Legacy.Num(), Directed.Num());
             return bDirected ? Directed : Legacy;
         }
 #endif
-        return SolveGroups(Nodes, Broken, bDirected, Scale, Invalid);
+        return SolveGroups(Nodes, Broken, bDirected, Rules, Invalid);
     }
 
     TArray<TArray<int32>> DetachedGroups(const TArray<FPiece>& Pieces, int32 FloorId, TConstArrayView<uint64> Broken,
-        double Scale, int32 RemoveId)
+        FLoadRules Rules, int32 RemoveId)
     {
         if (FloorId <= 0) return {};
         FNodes Nodes;
@@ -385,11 +384,11 @@ namespace GH::Building
             if (P.Id <= 0) return {};
             if (P.Id != RemoveId) AddNode(Nodes, P);
         }
-        return EvaluateGroups(Nodes, Broken, Scale);
+        return EvaluateGroups(Nodes, Broken, Rules);
     }
 }
 
-FString AGHGalaxyGameState::CheckBuildRules(TOptional<double> NewCapacity, bool bChangeWood, bool bChangeStone) const
+FString AGHGalaxyGameState::CheckBuildRules(TOptional<GH::Building::FLoadRules> NewRules, bool bChangeWood, bool bChangeStone) const
 {
     using namespace GH::Building;
     // 只试算。已脱落构件、库存、受损格、建筑版本和物理场景均不参与写入。
@@ -400,7 +399,7 @@ FString AGHGalaxyGameState::CheckBuildRules(TOptional<double> NewCapacity, bool 
     for (const auto& Part : HomePieces)
     {
         if (!Part.Fixed()) continue;
-        if (NewCapacity.IsSet())
+        if (NewRules.IsSet())
         {
             if (Part.Id <= 0 || Part.FloorId <= 0) return TEXT("构件编号无效，无法复核承载");
             AddNode(Floors.FindOrAdd(Part.FloorId), Part);
@@ -420,7 +419,7 @@ FString AGHGalaxyGameState::CheckBuildRules(TOptional<double> NewCapacity, bool 
     for (auto& Floor : Floors)
     {
         bool bInvalid = false;
-        const auto Failed = EvaluateGroups(Floor.Value, {}, NewCapacity.GetValue(), &bInvalid);
+        const auto Failed = EvaluateGroups(Floor.Value, {}, NewRules.GetValue(), &bInvalid);
         if (bInvalid) return TEXT("支撑关系无效，无法复核承载");
         if (!Failed.IsEmpty())
             return FString::Printf(TEXT("地基 %d 将有 %d 组构件失稳，已拒绝此次调整"), Floor.Key, Failed.Num());

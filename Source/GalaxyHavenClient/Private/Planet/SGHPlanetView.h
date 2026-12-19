@@ -176,6 +176,7 @@ private:
     bool IsOpening() const { return ActionMode == EGHBuildAction::Cut && Opening != EOpening::Free; }
     FReply SelectOpening(EOpening Shape);
     FReply RotatePart(int32 Step = 1, bool bRotate = false, bool bLift = false);
+    static bool SamePlacement(const FGHBuildRequest& Shown, const FGHBuildRequest& Current);
     void ContinuePlacement();
     int32 HeldPlacement = 0;
     FGHBuildRequest LastPlacement;

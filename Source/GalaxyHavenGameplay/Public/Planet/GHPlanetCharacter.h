@@ -91,7 +91,7 @@ public:
     GH::Building::EPlacement PreviewJoint(FVector Eye, FVector Aim, uint8 JointIndex,
         GH::Building::FPiece& Plan, FGHBuildRequest& Request) const;
     GH::Building::EPlacement PreviewBlast(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
-        FGHBuildRequest& Request) const;
+        FGHBuildRequest& Request, TArray<int32>* Targets = nullptr) const;
     GH::Building::EPlacement PreviewReplacement(FVector Eye, FVector Aim, bool bDoor,
         GH::Building::FPiece& Preview, FGHBuildRequest& Request, GH::Building::FWallEdit* Edit = nullptr) const;
     GH::Building::EPlacement PreviewWall(FVector Eye, FVector Aim, FVector EndAim, EGHBuildAction Action,
@@ -99,6 +99,8 @@ public:
         GH::Building::Wall::EOpening Opening = GH::Building::Wall::EOpening::Free) const;
     GH::Building::EPlacement PreviewBlock(FVector Eye, FVector Aim, FVector EndAim, GH::Building::Block::ETool Tool,
         uint8 Material, GH::Building::FPiece& Plan, FGHBuildRequest& Request) const;
+    // 只向瞄准此格的玩家返回耐久。未收到当前构件和格子的有效结果时返回 false。
+    bool InspectBlock(const FGHBuildRequest& Request, int32& HP, int32& MaxHP);
     int32 SubmitBuild(const FGHBuildRequest& Request);
     GH::Building::EPlacement PreviewWinch(FVector Eye, FVector Aim, FGHBuildRequest& Request,
         FGHWinchPoint* Point = nullptr) const;
@@ -165,6 +167,18 @@ private:
     GH::Building::EPlacement DecideReplacement(const FGHBuildRequest& Request, int32& PieceId);
     GH::Building::EPlacement DecideBlock(const FGHBuildRequest& Request, int32& PieceId);
     double NextBlockShot = 0;
+    UFUNCTION(Server, Unreliable)
+    void ServerInspectBlock(uint32 Serial, FVector Eye, FVector Aim);
+    UFUNCTION(Client, Unreliable)
+    void ClientBlockHealth(uint32 Serial, int32 Revision, int32 Target, int32 Cell, int32 HP, int32 Maximum);
+    double NextBlockInspect = 0;
+    struct FBlockInspection
+    {
+        uint32 Sent = 0, Accepted = 0;
+        int32 Revision = INDEX_NONE, Target = 0, Cell = INDEX_NONE, Operation = 0;
+        int32 HP = 0, Maximum = 0;
+        double Updated = 0;
+    } Inspection;
     GH::Building::EPlacement PlanBlocks(FVector Eye, FVector Aim, FVector EndAim, GH::Building::Block::ETool Tool,
         uint8 Material, GH::Building::FPiece& Preview, FGHBuildRequest& Actual, GH::Building::FBlockPlan& Out) const;
     friend class AGHGalaxyGameState;

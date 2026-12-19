@@ -42,7 +42,7 @@ BUILDING = {**FREE_BUILD, **SIEGE, **BLUEPRINT, "ContinuousPlacement": 2, "DragW
             "PlacementInput": 6, "JointBridge": 17, "Wall": 5, "Blast": 5, "WinchAnchor": 5}
 # 种子 2026 的旧协议现场，未发生柱脚战损时应保持原有摘要。
 BUILDING_CRC = {"Platform": "4eb1348c", "Building": "8bea51cd", "Collapse": "a476f928", "Footing": "2b04572e",
-                "LateJoin": "a476f928", "Wall": "7fb36a1a", "Blast": "6c084e41", "WinchAnchor": "422fa50c"}
+                "LateJoin": "a476f928", "Wall": "7fb36a1a", "Blast": "b1f02ada", "WinchAnchor": "422fa50c"}
 BUILDING_SERVER = ("Server.HomeScene", "Chart.Structure", *("GameTools." + name for name in (
     "BlueprintRules", "BlueprintLoad", "BlockGeometry", "BlockGrid", "BlockIntegration", "BlockMaterial", "BlockReplica", "BlockScale", "BlockShell", "WallReplacement",
     "Building", "BuildingPages", "BuildingReplica", "BuildingPostJoint", "FreeBuilding", "Collapse", "Blast", "Impact",
@@ -133,6 +133,10 @@ def verify_building(session, case):
                 print("D5 预测组与实际组", checks, flush=True)
         if case in ("BlueprintRoots", "BlueprintRootImpact"):
             if actor == "Server":
+                if case == "BlueprintRoots" and (data.count("footing retry roots=") != 1 or
+                        data.count("footing recovered rev=2") != 1):
+                    print("撤锚生成残件失败后未按原编号重算并唯一发布")
+                    return False
                 result = root_impacts(data)
                 if not result or (case == "BlueprintRoots" and result != (2, 3)) or (
                         case == "BlueprintRootImpact" and result[0] < 3):
@@ -186,7 +190,7 @@ def verify_building(session, case):
         if case == "Blast" and actor != "Server":
             # 重放会再次检查同一版本，单独核对三次真正改变墙面的操作。
             retained = re.findall(r"NetworkBlast rev=(\d+) radius=\S+ solid=(\d+) nextBoxes=\d+ unchanged=0", data)
-            if retained != [("3", "220"), ("4", "126"), ("5", "85")]:
+            if retained != [("3", "220"), ("4", "102"), ("5", "66")]:
                 print(actor, "默认爆破留存格数异常", retained)
                 return False
         if case in SIEGE:
@@ -573,6 +577,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         if case in ("LateJoin", "Joint", "JointBridge", "PlacementReplay"):
             flags.append("-GHBuildPageSize=1")
         if case == "BlueprintRoots":
+            flags.append("-GHFailFootingOnce")
             # 先单独测地形撤锚。BlueprintRootImpact 另用正常阈值测下一步残件砸落。
             flags.append("-ini:Game:[/Script/GalaxyHavenGameplay.GHGalaxyGameState]:FoundationImpactSpeed=10000")
         if case == "BlueprintImpact":

@@ -50,7 +50,8 @@ namespace GH::Building
                 if (!World.LineTraceSingleByObjectType(Hit, P + Up * T.FreeDepthCm, P - Up * MaxDepth,
                     FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(HomeFooting), true)) ||
                     !Hit.GetComponent() || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) return false;
-                if (bFixedTop && Up.Dot(Hit.ImpactNormal) < T.MinGroundDot) return false;
+                // 三种地基共享九点坡度限制。固定顶面只改变高度计算，不改变准入条件。
+                if (Piece.Kind == EPart::Foundation && Up.Dot(Hit.ImpactNormal) < T.MinGroundDot) return false;
                 const double H = (Hit.ImpactPoint - P).Dot(Up);
                 Highest = FMath::Max(Highest, H);
                 Lowest = FMath::Min(Lowest, H);
@@ -303,7 +304,7 @@ namespace GH::Building
 
         if (IsRoot(Kind) && !FitGround(World, Out, Kind == EPart::Foundation && TargetId != 0, LiftSteps, T))
             return EPlacement::Uneven;
-        const auto Structure = PlanStructure(Pieces, Local, Turns, Out, PreferredSlot, CapacityScale(World));
+        const auto Structure = PlanStructure(Pieces, Local, Turns, Out, PreferredSlot, LoadRules(World));
         if (Structure != EPlacement::Ready) return Structure;
         return ClearSpace(World, Pieces, Out, T) ? EPlacement::Ready : EPlacement::Occupied;
     }

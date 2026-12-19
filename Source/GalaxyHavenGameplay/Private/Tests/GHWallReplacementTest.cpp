@@ -62,8 +62,18 @@ bool FGHWallReplacementTest::RunTest(const FString&)
     TestTrue(TEXT("切割墙不可整件替换"),
         PlanWallReplacement(Bare,2,false,New) == EPlacement::NeedWholeWall);
     for (int32 I = 0; I < Wall::Count; ++I) Bare[1].Cells[I] = Wall::Original(I);
-    TestTrue(TEXT("补满格子后仍保留编辑历史"),
-        PlanWallReplacement(Bare,2,false,New) == EPlacement::NeedWholeWall);
+    TestTrue(TEXT("补满原始格后允许改建石墙，新墙不引用旧墙编辑历史"),
+        PlanWallReplacement(Bare,2,false,New,&Edit) == EPlacement::Ready && New.Id == 3 &&
+        !New.WallId && New.Cells.IsEmpty() && New.bStone && Edit.Pending[1].bRemoved && Bare[1].WallId == 2);
+    TestTrue(TEXT("补满木墙改门框，新门框使用自身编号"),
+        PlanWallReplacement(Bare,2,true,New) == EPlacement::Ready && New.bDoorFrame && New.WallId == 3 &&
+        Algo::Count(New.Cells,uint8(1)) == 144);
+    Bare[1].bDoorFrame = true;
+    TestTrue(TEXT("补满门框不能改为石墙"), PlanWallReplacement(Bare,2,false,New) == EPlacement::NeedWholeWall);
+    Bare[1].bDoorFrame = false;
+    Bare[1].Cells[Wall::ChunkSize-1] = 1;
+    TestTrue(TEXT("存在延伸格不能整件改建"), PlanWallReplacement(Bare,2,true,New) == EPlacement::NeedWholeWall);
+    Bare[1].Cells[Wall::ChunkSize-1] = 0;
 
     auto Damaged = Model;
     Damaged.Add(Part(4,EPart::Post,0));
@@ -71,6 +81,7 @@ bool FGHWallReplacementTest::RunTest(const FString&)
     Damaged[3].JointDamageA = 50;
     TestTrue(TEXT("其他柱子能托梁也不能丢失必保连接"),
         PlanWallReplacement(Damaged,2,true,New) == EPlacement::NeedSupport);
+    Damaged[1] = Bare[1];
     Damaged[2].BrokenSupports.Add(2);
     TestTrue(TEXT("迁移梁上已断边，未涉及的柱脚伤痕不变"),
         PlanWallReplacement(Damaged,2,false,New,&Edit) == EPlacement::Ready &&

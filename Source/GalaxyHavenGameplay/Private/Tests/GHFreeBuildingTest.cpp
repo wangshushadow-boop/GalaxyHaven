@@ -1,6 +1,11 @@
 #include "Building/GHBuildGeometry.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Building/GHBlueprintInternal.h"
+#include "Components/BoxComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
+#include "Misc/ScopeExit.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 
@@ -130,6 +135,54 @@ bool FGHFreeBuildingTest::RunTest(const FString&)
     Damaged[5].bRemoved = true;
     TestTrue(TEXT("拆板后梯子和上层各自脱落"), DetachedGroups(Damaged,1) == FGroups{{7},{8,9,10}} &&
         Failures(Model,Base.Floor).IsEmpty());
+
+    // 中心平坦，一角在陡坡上。独立、相邻拼接和原址三条路径必须使用相同的坡度限制。
+    {
+        UWorld* GroundWorld = UWorld::CreateWorld(EWorldType::Game, false);
+        if (!TestNotNull(TEXT("地基测试世界"), GroundWorld)) return false;
+        ON_SCOPE_EXIT { GroundWorld->DestroyWorld(false); };
+        AActor* Ground = GroundWorld->SpawnActor<AActor>();
+        if (!TestNotNull(TEXT("测试地面"), Ground)) return false;
+        const FVector Up = FVector::UpVector;
+        const FVector PlanetCenter = -Up * 10000.;
+        FPiece Neighbor;
+        Neighbor.Id = Neighbor.FloorId = 1;
+        Neighbor.Floor = FTransform(FVector(-400, 0, 12));
+        FHitResult Hit;
+        Hit.ImpactPoint = FVector::ZeroVector;
+        Hit.ImpactNormal = Up;
+        UBoxComponent* Corner = nullptr;
+        for (int32 Index = 0; Index < 9; ++Index)
+        {
+            auto* Pad = NewObject<UBoxComponent>(Ground);
+            Pad->ComponentTags.Add(TEXT("HomeSurface"));
+            Pad->SetWorldLocation(Neighbor.Footing(Index) - Up * 5.);
+            Pad->InitBoxExtent(FVector(40, 40, 5));
+            Pad->SetCollisionObjectType(ECC_WorldStatic);
+            Pad->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+            Pad->SetCollisionResponseToAllChannels(ECR_Block);
+            Pad->SetGenerateOverlapEvents(false);
+            Pad->RegisterComponent();
+            if (Index == 4) Hit.Component = Pad;
+            if (Index == 8) Corner = Pad;
+        }
+        const TArray<FPiece> Existing{Neighbor};
+        const auto CheckGround = [&](EPlacement Expected)
+        {
+            FPiece Platform;
+            int32 Target = 0;
+            if (Plan(*GroundWorld, PlanetCenter, Existing, Hit, EPart::Foundation, 0, true, 0, Platform, Target)
+                != Expected || Target) return false;
+            if (Plan(*GroundWorld, PlanetCenter, Existing, Hit, EPart::Foundation, 0, false, 0, Platform, Target)
+                != Expected || Target != Neighbor.Id) return false;
+            Platform.Floor = FTransform(Up * 12.);
+            return Blueprint::CheckSpace(*GroundWorld, Existing, Platform, Tuning(*GroundWorld), true) == Expected &&
+                Platform.Floor.GetLocation().Equals(Up * 12.);
+        };
+        TestTrue(TEXT("平地可首次建造、拼接和锁定顶面重建"), CheckGround(EPlacement::Ready));
+        Corner->SetWorldRotation(FRotator(45., 0., 0.));
+        TestTrue(TEXT("一角过陡三条路径均拒绝"), CheckGround(EPlacement::Uneven));
+    }
 
     if (FParse::Param(FCommandLine::Get(),TEXT("GHProfilePlacement")))
     {

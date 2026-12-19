@@ -78,11 +78,11 @@ namespace GH::Building
     }
 
     EPlacement PlanWallReplacement(const TArray<FPiece>& Pieces, int32 TargetId, bool bDoor,
-        FPiece& Preview, FWallEdit* Edit, double Scale)
+        FPiece& Preview, FWallEdit* Edit, FLoadRules Rules)
     {
         const auto* Old = Pieces.FindByPredicate([TargetId](const FPiece& P) { return P.Id == TargetId; });
         if (!Old || !Old->Fixed()) return EPlacement::Stale;
-        if (Old->Kind != EPart::Wall || Old->bStone || Old->bDoorFrame || Old->WallId || !Old->Cells.IsEmpty())
+        if (Old->Kind != EPart::Wall || Old->bStone || Old->bDoorFrame || !Wall::IsWhole(Old->Cells))
             return EPlacement::NeedWholeWall;
         if (Old->Id <= 0 || Old->Slot < 0 || Old->Slot > 3 || Old->Level > 1) return EPlacement::Invalid;
         int32 LastId = 0;
@@ -92,6 +92,9 @@ namespace GH::Building
         Preview = *Old;
         Preview.Id = LastId + 1;
         Preview.Body.Reset();
+        // 新墙拥有新编号，不能把旧墙的编辑归属交给新件。
+        Preview.WallId = 0;
+        Preview.Cells.Reset();
         Preview.bStone = !bDoor;
         Preview.bDoorFrame = bDoor;
         if (bDoor)
@@ -130,7 +133,7 @@ namespace GH::Building
             }
         }
         Staged.Changed.Add(Staged.Pending.Add(Preview));
-        if (!DetachedGroups(Staged.Pending, Old->FloorId, {}, Scale).IsEmpty()) return EPlacement::Overload;
+        if (!DetachedGroups(Staged.Pending, Old->FloorId, {}, Rules).IsEmpty()) return EPlacement::Overload;
         if (Edit) *Edit = MoveTemp(Staged);
         return EPlacement::Ready;
     }
@@ -153,7 +156,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewReplacement(FVector Eye, FVe
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     FWallEdit Staged;
     const auto Result = PlanWallReplacement(State->HomePieces, Request.TargetId, bDoor, Preview,
-        Edit ? &Staged : nullptr, CapacityScale(*GetWorld()));
+        Edit ? &Staged : nullptr, LoadRules(*GetWorld()));
     if (Result != EPlacement::Ready) return Result;
     if (!bDoor)
     {

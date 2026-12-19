@@ -209,6 +209,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "BlockRepair",
       "consumers": [
+        "GalaxyHavenClient/Private/Building/GHBlockTool.cpp",
         "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp"
       ]
     },
@@ -517,6 +518,45 @@
       "scenario": "DebugLocal",
       "consumers": [
         "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "BlockInspectInterval",
+      "key": "Building.BlockInspectInterval",
+      "label": "积木耐久查询间隔",
+      "domain": "Placement",
+      "unit": "s",
+      "policy": "下次瞄准",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp"
+      ]
+    },
+    {
+      "id": "FootingRetry",
+      "key": "Building.FootingRetrySeconds",
+      "label": "地基复核重试间隔",
+      "domain": "Physics",
+      "unit": "s",
+      "policy": "下次重试",
+      "definition": "GHBuildParams.inl",
+      "scenario": "Impact",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildingPhysics.cpp"
+      ]
+    },
+    {
+      "id": "DeckMargin",
+      "key": "Building.DeckMarginCm",
+      "label": "楼板允许偏载距离",
+      "domain": "Placement",
+      "unit": "cm",
+      "policy": "重算",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugServer",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp"
       ]
     },
     {
@@ -2192,7 +2232,6 @@
       "scenario": "Guard",
       "consumers": [
         "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
-        "GalaxyHavenClient/Private/Planet/GHFlightHUD.cpp",
         "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp",
@@ -2210,7 +2249,6 @@
       "scenario": "Guard",
       "consumers": [
         "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
-        "GalaxyHavenClient/Private/Planet/GHFlightHUD.cpp",
         "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"

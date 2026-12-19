@@ -4,6 +4,8 @@
 #include "BuildingNetworkChecks.h"
 #include "Building/GHBlockTypes.h"
 #include "Building/GHBlockGeometry.h"
+#include "Building/GHBlockMaterial.h"
+#include "Debug/GHDebug.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "EngineUtils.h"
@@ -330,6 +332,19 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair, bool bFullBa
             if (Result != EPlacement::Ready || Request.StartCell != (bLine ? Deck : bRight ? Right : Left) ||
                 Request.EndCell != (bLine ? Deck+2 : Request.StartCell))
                 return Fail(*FString::Printf(TEXT("预览或命中格错误 result=%d cells=%d,%d"), int32(Result), Request.StartCell, Request.EndCell));
+            if (bRepair && Tool == Block::ETool::Repair)
+            {
+                // 分别检查木墩、石墩。修复前后几何版本相同，旧查询不得覆盖最新回执。
+                int32 HP, Maximum;
+                if (!Local->InspectBlock(Request, HP, Maximum)) return false;
+                const int32 Full = Block::MaxHP(Material, World);
+                const int32 Damage = int32(GH::Debug::Read(World, EGHParam::ShotDamage));
+                const int32 ExpectedHP = Run->bRepaired ? Full : Block::RemainingHP(Material, Full, Damage, World);
+                if (Maximum != Full || HP != ExpectedHP) return Fail(TEXT("查询耐久与实际材料或修复结果不符"));
+                UE_LOG(LogTemp, Display, TEXT("NetworkBlockRepair health=%d/%d cell=%d rev=%d"),
+                    HP, Maximum, Request.StartCell, Rev);
+                // 完好时界面会阻止提交，此处仍发送一次以验证服务器拒绝且不扣料。
+            }
             if (Tool == Block::ETool::Shoot && bA && !Run->bForged)
             {
                 Run->Expected = EPlacement::Stale;

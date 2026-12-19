@@ -54,6 +54,33 @@ void SGHPlanetView::AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBu
         return Buildings.HidePreview();
     }
 
+    EOutline Style = RemovesCells() ? EOutline::Cut : EOutline::Ready;
+    int32 HP = 0, Maximum = 0;
+    if ((Mode == ETool::Repair || Block::IsShot(Mode)) &&
+        (Result == EPlacement::Ready || Result == EPlacement::Shortage))
+    {
+        const bool bKnown = Walker->InspectBlock(Request, HP, Maximum);
+        if (Mode == ETool::Repair && !bKnown)
+        {
+            BrushHint = LOCTEXT("CheckingBlock", "正在核对积木耐久");
+            return Buildings.HidePreview();
+        }
+        // 炮击范围可能同时包含不同伤势，只给单格预览着色。重伤取当前试射枪能否一击击穿。
+        if (bKnown && Mode != ETool::Shell)
+        {
+            const int32 Damage = int32(GH::Debug::Read(Walker->GetWorld(), EGHParam::ShotDamage));
+            const bool bLethal = Block::RemainingHP(Block::MatAt(Plan.Cells, 0), HP, Damage, Walker->GetWorld()) == 0;
+            Style = HP == Maximum ? EOutline::IntactBlock :
+                bLethal ? EOutline::FragileBlock : EOutline::DamagedBlock;
+        }
+        if (Mode == ETool::Repair && (HP == Maximum || Result == EPlacement::Shortage))
+        {
+            BrushHint = FText::Format(LOCTEXT("RepairBlocked","耐久 {0}/{1}  ·  {2}"),
+                HP, Maximum, PlacementMessage(HP == Maximum ? EPlacement::Undamaged : Result));
+            return Buildings.ShowPreview(*Camera.Get(), TerrainMaterial.Get(), Plan, Style);
+        }
+    }
+
     if (Result != EPlacement::Ready)
     {
         if (Result == EPlacement::Miss)
@@ -77,7 +104,8 @@ void SGHPlanetView::AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBu
     else if (Mode == ETool::Shoot)
         BrushHint = LOCTEXT("SingleShot","左键单发试射，击穿后可瞄准后方");
     else if (Mode == ETool::Repair)
-        BrushHint = LOCTEXT("Repair","修复受损积木，消耗一份原材");
+        BrushHint = FText::Format(LOCTEXT("Repair","左键修复，消耗 1 份{0}"),
+            FText::FromString(GH::Inventory::Resources[Block::Resource(Block::MatAt(Plan.Cells, 0))].Name));
     else if (Mode == ETool::Erase)
         BrushHint = FText::Format(LOCTEXT("Erase","拆除 {0} 格  ·  不返还材料"), Plan.Cells.Num()/2);
     else
@@ -86,7 +114,9 @@ void SGHPlanetView::AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBu
             Mode == ETool::Line ? LOCTEXT("Line","沿轴拖动，松开铺设") :
             Mode == ETool::Fill ? LOCTEXT("Fill","拖到对角，松开填充") :
             Mode == ETool::Replace ? LOCTEXT("Replace","替换材质，旧料不返还") : LOCTEXT("Place","左键放置"));
-    Buildings.ShowPreview(*Camera.Get(), TerrainMaterial.Get(), Plan, RemovesCells() ? EOutline::Cut : EOutline::Ready);
+    if (Maximum)
+        BrushHint = FText::Format(LOCTEXT("BlockHealth","目标耐久 {0}/{1}  ·  {2}"), HP, Maximum, BrushHint);
+    Buildings.ShowPreview(*Camera.Get(), TerrainMaterial.Get(), Plan, Style);
 }
 
 #undef LOCTEXT_NAMESPACE

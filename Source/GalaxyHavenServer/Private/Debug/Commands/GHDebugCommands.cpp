@@ -44,7 +44,7 @@ namespace
         // 在副本上先检查连锁脱落。最终提交仍走普通施工请求和碰撞、设施校验。
         auto Pending = Pieces;
         Pending[Index].bRemoved = true;
-        if (!DetachedGroups(Pending,Plan.FloorId,{},CapacityScale(*Pawn.GetWorld())).IsEmpty())
+        if (!DetachedGroups(Pending,Plan.FloorId,{},LoadRules(*Pawn.GetWorld())).IsEmpty())
             return Result(TEXT("Invalid"),TEXT("目标承载其他构件，拒绝连锁拆除"));
         if (Pawn.Dismantle(Eye,Aim,Plan,true) != EPlacement::Ready)
             return Result(TEXT("Busy"),TEXT("服务端拆除复核未通过"));

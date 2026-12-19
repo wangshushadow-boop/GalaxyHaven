@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Debug/GHDebug.h"
+#include "Building/GHBlueprintTypes.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Misc/AutomationTest.h"
@@ -82,6 +83,19 @@ bool FGHDebugStructureTest::RunTest(const FString&)
     TestTrue(TEXT("复位不重建星图或建筑"), State->GetBuildRevision() == Revision && Part.Fixed() &&
         Part.Cells == Original && Store->Get(P::CapacityScale) == 1. && Store->Get(P::WoodMaxHP) == 20. &&
         Store->Get(P::StoneMaxHP) == 30.);
+    Pieces = BlueprintPreset(0).Parts;
+    Pieces[1].Slot = 4;
+    Pieces[2].Slot = 6;
+    auto& Upper = Pieces.AddDefaulted_GetRef();
+    Upper.Id = 5;
+    Upper.Kind = EPart::Post;
+    Upper.Slot = 5;
+    Upper.Level = 1;
+    Upper.FloorId = 1;
+    Upper.HostId = 4;
+    TestTrue(TEXT("楼板偏载调整必须复核既有建筑"), !Apply({{P::DeckMargin, 39}}).Ok() &&
+        Store->Get(P::DeckMargin) == 40 && Apply({{P::DeckMargin, 45}}).Ok() &&
+        Store->Get(P::DeckMargin) == 45 && State->GetBuildRevision() == Revision);
     return true;
 }
 #endif

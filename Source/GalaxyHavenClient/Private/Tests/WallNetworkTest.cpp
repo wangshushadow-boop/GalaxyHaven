@@ -255,6 +255,13 @@ static bool RunNetworkWall(FAutomationTestBase& Test, bool bGrid)
         {
             const FVector Eye = Pose.TransformPosition(FVector(bA ? 160 : -160, 0, 10));
             const auto Aim = [&](FVector Point) { return (Pose.TransformPosition(Point) - Eye).GetSafeNormal(); };
+            if (!bGrid && Rev == 4)
+            {
+                FGHBuildRequest Replacement;
+                if (Local->PreviewReplacement(Eye, Aim(FVector::ZeroVector), true, Plan, Replacement) != EPlacement::Ready ||
+                    Replacement.TargetId != 2 || !Plan.bDoorFrame || Plan.WallId != Plan.Id || Plan.Id == 2)
+                    return Fail(TEXT("补回整面木墙后不能预览改建门框"));
+            }
             const auto Result = Local->PreviewWall(Eye, Aim(From), Aim(To), Action, Plan, Run->Request);
             if (Result != Expected || Run->Request.TargetId != 2 || Run->Request.Action != Action)
                 return Fail(*FString::Printf(TEXT("墙体预览异常，结果=%d"), int32(Result)));

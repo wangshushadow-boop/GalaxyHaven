@@ -41,6 +41,11 @@ double GH::Building::CapacityScale(const UWorld& World)
     return GH::Debug::Read(&World, EGHParam::CapacityScale);
 }
 
+GH::Building::FLoadRules GH::Building::LoadRules(const UWorld& World)
+{
+    return {CapacityScale(World), GH::Debug::Read(&World, EGHParam::DeckMargin)};
+}
+
 FGHBuildTuning GH::Building::Tuning(const UWorld& World)
 {
     const auto* State = World.GetGameState<AGHGalaxyGameState>();
@@ -81,7 +86,7 @@ FText GH::Building::PlacementMessage(EPlacement Result)
     case EPlacement::Shortage: return NSLOCTEXT("GHBuilding", "Shortage", "背包中的建材不足");
     case EPlacement::Undamaged: return NSLOCTEXT("GHBuilding", "Undamaged", "积木完好，无需修复");
     case EPlacement::Cooldown: return NSLOCTEXT("GHBuilding", "Cooldown", "请稍后再试射");
-    case EPlacement::NeedWholeWall: return NSLOCTEXT("GHBuilding", "NeedWholeWall", "请瞄准未编辑过的完整木墙");
+    case EPlacement::NeedWholeWall: return NSLOCTEXT("GHBuilding", "NeedWholeWall", "请瞄准完整木墙，先补齐缺口或移除延伸部分");
     case EPlacement::NeedPost: return NSLOCTEXT("GHBuilding", "NeedPost", "请瞄准仍固定在地基上的立柱");
     case EPlacement::BrokenJoint: return NSLOCTEXT("GHBuilding", "BrokenJoint", "该接头已断开，请切换接头");
     case EPlacement::Stale: return NSLOCTEXT("GHBuilding", "Stale", "现场已变化，请重新瞄准");
@@ -202,9 +207,10 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewJoint(FVector Eye, FVector A
 }
 
 GH::Building::EPlacement AGHPlanetCharacter::PreviewBlast(FVector Eye, FVector Aim,
-    GH::Building::FPiece& Plan, FGHBuildRequest& Request) const
+    GH::Building::FPiece& Plan, FGHBuildRequest& Request, TArray<int32>* Targets) const
 {
     using namespace GH::Building;
+    if (Targets) Targets->Reset();
     // 与拆除共用真实表面、角色视线和距离判定。已脱落的残件不能作为引爆目标。
     const auto Result = PreviewDismantle(Eye, Aim, Plan, Request);
     if (Result != EPlacement::Ready) return Result;
@@ -215,7 +221,16 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewBlast(FVector Eye, FVector A
         return EPlacement::Miss;
     }
     Request.Action = EGHBuildAction::Blast;
-    return EPlacement::Ready;
+    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    const double Radius = State->GetBlastRadius();
+    if (Radius <= 0 || !FMath::IsFinite(Radius)) return EPlacement::Stale;
+    for (const auto& Part : State->GetHomePieces())
+    {
+        if (!Geometry::BlastHits(Part, Request.Hit, Radius)) continue;
+        if (!Targets) return EPlacement::Ready;
+        Targets->Add(Part.Id);
+    }
+    return Targets && !Targets->IsEmpty() ? EPlacement::Ready : EPlacement::NoChange;
 }
 
 GH::Building::EPlacement AGHPlanetCharacter::PreviewWall(FVector Eye, FVector Aim, FVector EndAim, EGHBuildAction Action,
@@ -356,7 +371,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewWall(FVector Eye, FVector Ai
     const auto& Input = FloorParts.IsEmpty() ? State->HomePieces : FloorParts;
     FWallEdit Pending;
     const auto Result = PlanWall(Input, Request.TargetId, From, To, Stroke, Plan, Edit ? &Pending : nullptr,
-        Target == &NewWall ? NewWall.Slot : INDEX_NONE, Opening, CapacityScale(*GetWorld()));
+        Target == &NewWall ? NewWall.Slot : INDEX_NONE, Opening, LoadRules(*GetWorld()));
     if (Result != EPlacement::Ready) return Result;
 
     for (const auto& Part : State->HomePieces)

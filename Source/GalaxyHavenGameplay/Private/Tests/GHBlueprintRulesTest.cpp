@@ -22,6 +22,29 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
     TestTrue(TEXT("地基、双石墙和门框"), Hut.Parts[5].bStone && Hut.Parts[6].bStone &&
         Hut.Parts[7].bDoorFrame && !Hut.Parts[7].Cells.IsEmpty() && Hut.Parts[9].HostId == 9);
 
+    {
+        auto OffsetDeck = Deck;
+        OffsetDeck.Parts[1].Slot = 4;
+        OffsetDeck.Parts[2].Slot = 5;
+        const auto& Parts = OffsetDeck.Parts;
+        TestTrue(TEXT("相邻边中点不能支撑楼板中心"), ValidateBlueprint(OffsetDeck) == EPlacement::Overload &&
+            Failures(Parts, Parts[0].Floor).Contains(3) &&
+            DetachedGroups(Parts, 1) == TArray<TArray<int32>>{{4}});
+        OffsetDeck.Parts[2].Slot = 6;
+        TestTrue(TEXT("相对边中点允许建造"), ValidateBlueprint(OffsetDeck) == EPlacement::Ready);
+        auto& HighPost = OffsetDeck.Parts.AddDefaulted_GetRef();
+        HighPost.Kind = EPart::Post;
+        HighPost.Id = 5;
+        HighPost.FloorId = 1;
+        HighPost.HostId = 4;
+        HighPost.Level = 1;
+        HighPost.Slot = 5;
+        // 220 kg 上柱距支撑线 184 cm，合力偏移约 39.69 cm。
+        TestTrue(TEXT("计入上层重量和偏载容差"), DetachedGroups(Parts, 1, {}, {1., 40.}).IsEmpty() &&
+            !DetachedGroups(Parts, 1, {}, {1., 39.}).IsEmpty() &&
+            !Failures(Parts, Parts[0].Floor, nullptr, {1., 39.}).IsEmpty());
+    }
+
     FPiece Anchor;
     Anchor.Floor = FTransform(FRotator(13., 75., -9.), FVector(1000., -3100., 230.));
     Anchor.FoundationDepth = 81.;

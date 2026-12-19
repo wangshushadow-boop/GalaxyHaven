@@ -78,7 +78,7 @@ namespace GH::Building
     }
 
     EPlacement PlanStructure(const TArray<FPiece>& Pieces, FVector Local, int32 Turns, FPiece& Out,
-        int32 PreferredSlot, double Scale)
+        int32 PreferredSlot, FLoadRules Rules)
     {
         namespace B = gametools::building;
         namespace D = gametools::destruction;
@@ -177,6 +177,6 @@ namespace GH::Building
         const auto Graph = D::analyze_stability(Nodes, Anchors, Links);
         if (Graph.status != D::StabilityStatus::Success) return EPlacement::Invalid;
         if (!Graph.detached_groups.empty()) return EPlacement::NeedSupport;
-        return Failures(Pieces, Out.Floor, &Out, Scale).IsEmpty() ? EPlacement::Ready : EPlacement::Overload;
+        return Failures(Pieces, Out.Floor, &Out, Rules).IsEmpty() ? EPlacement::Ready : EPlacement::Overload;
     }
 }

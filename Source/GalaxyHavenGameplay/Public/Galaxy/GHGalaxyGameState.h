@@ -184,7 +184,7 @@ public:
     const TOptional<FGHChartPlanet>& GetLocalHome() const { return LocalHome; }
     TSharedPtr<const GH::Planet::FHomeTerrain> GetHomeTerrain() const { return HomeTerrain; }
     const TArray<GH::Building::FPiece>& GetHomePieces() const { return HomePieces; }
-    FString CheckBuildRules(TOptional<double> NewCapacity, bool bChangeWood, bool bChangeStone) const;
+    FString CheckBuildRules(TOptional<GH::Building::FLoadRules> NewRules, bool bChangeWood, bool bChangeStone) const;
     int32 GetBuildRevision() const { return BuildRevision; }
     double GetBlastRadius() const;
     bool IsBuildingReady() const { return BuildRevision >= 0 && !bWaitingForBuildings; }
@@ -235,6 +235,12 @@ private:
 #endif
 
     TWeakObjectPtr<AGHHomeScene> HomeScene;
+    TSet<int32> PendingFootings;
+    FTimerHandle FootingRetryTimer;
+    void RetryFootings();
+#if WITH_DEV_AUTOMATION_TESTS
+    bool bInjectedFootingFailure = false;
+#endif
     void RefreshFootings(FVector Center, const TArray<FIntVector>& Dirty);
     friend class UGHBuildingBox;
     // 半径用厘米，速度用厘米/秒，冲量阈值和上限由速度乘以质量得到。

@@ -33,6 +33,7 @@ namespace GH::Building::Wall
 
     // 空数组表示原始整墙。非空构件应为一片共面相连的实心格，格值只取 0 和 1。
     GALAXYHAVENGAMEPLAY_API bool Valid(const TArray<uint8>& Cells);
+    bool IsWhole(const TArray<uint8>& Cells);
     GALAXYHAVENGAMEPLAY_API bool Base(const TArray<uint8>& Cells);
     GALAXYHAVENGAMEPLAY_API bool Top(const TArray<uint8>& Cells);
     GALAXYHAVENGAMEPLAY_API double Fraction(const TArray<uint8>& Cells);
@@ -48,6 +49,7 @@ namespace GH::Building::Wall
     GALAXYHAVENGAMEPLAY_API bool Edit(const TArray<uint8>& Before, FVector From, FVector To, EStroke Stroke,
         TArray<uint8>& Changed, TArray<TArray<uint8>>& Components, EOpening Opening = EOpening::Free);
 
-    // 球心在原墙局部空间内，可在格表以外。仅删除闭球内的实心格，保留到墙面的法向距离。
+    // 球心使用原墙局部坐标。闭球与实心格的实际盒体相交即命中。
+    bool BlastCell(int32 Index, FVector Center, double LimitSquared);
     bool Blast(const TArray<uint8>& Before, FVector Center, double Radius, TArray<TArray<uint8>>& Components);
 }

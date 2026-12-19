@@ -58,6 +58,15 @@ namespace GH::Building::Wall
         return Parts.status == V::ComponentStatus::Success && Parts.sizes.size() == 1;
     }
 
+    bool IsWhole(const TArray<uint8>& Cells)
+    {
+        if (Cells.IsEmpty()) return true;
+        if (Cells.Num() != Count) return false;
+        for (int32 I = 0; I < Count; ++I)
+            if (Cells[I] != uint8(Original(I))) return false;
+        return true;
+    }
+
     bool Base(const TArray<uint8>& Cells)
     {
         if (Cells.IsEmpty()) return true;
@@ -259,6 +268,12 @@ namespace GH::Building::Wall
         return Apply(Before, Materials, Writes, Stroke, &Changed, Components);
     }
 
+    bool BlastCell(int32 Index, FVector Center, double LimitSquared)
+    {
+        const FVector Half = FVector(Thickness, CellWidth, CellHeight) * .5;
+        return FBox::BuildAABB(CellCenter(Index), Half).ComputeSquaredDistanceToPoint(Center) <= LimitSquared;
+    }
+
     bool Blast(const TArray<uint8>& Before, FVector Center, double Radius, TArray<TArray<uint8>>& Components)
     {
         FMaterials Materials;
@@ -266,7 +281,7 @@ namespace GH::Building::Wall
         if (Center.ContainsNaN() || Radius <= 0 || !FMath::IsFinite(Limit) || !Read(Before, Materials)) return false;
         std::vector<V::CellEdit> Writes;
         for (int32 I = 0; I < Count; ++I)
-            if (Materials[I] && FVector::DistSquared(CellCenter(I), Center) <= Limit)
+            if (Materials[I] && BlastCell(I, Center, Limit))
                 Writes.push_back({{I % Columns, I / Columns, 0}, 0});
         return Apply(Before, Materials, Writes, EStroke::Cut, nullptr, Components);
     }

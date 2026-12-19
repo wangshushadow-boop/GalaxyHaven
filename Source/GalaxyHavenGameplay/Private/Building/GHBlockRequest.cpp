@@ -126,6 +126,67 @@ namespace GH::Building
     }
 }
 
+bool AGHPlanetCharacter::InspectBlock(const FGHBuildRequest& Request, int32& HP, int32& Maximum)
+{
+    HP = Maximum = 0;
+    if (HasAuthority() || !IsLocallyControlled() || Request.Action != EGHBuildAction::Block ||
+        Request.StartCell == INDEX_NONE) return false;
+
+    // 只改伤痕时几何版本不变。本机收到新回执后丢弃所有更早的查询，其他人造成的伤害靠定期刷新。
+    auto& Seen = Inspection;
+    if (Seen.Revision != Request.Revision || Seen.Target != Request.TargetId ||
+        Seen.Cell != Request.StartCell || Seen.Operation != LastBuildReply.Operation)
+    {
+        Seen.Revision = Request.Revision;
+        Seen.Target = Request.TargetId;
+        Seen.Cell = Request.StartCell;
+        Seen.Operation = LastBuildReply.Operation;
+        Seen.Accepted = Seen.Sent;
+        Seen.Maximum = 0;
+    }
+    const double Now = FPlatformTime::Seconds();
+    const double Interval = GH::Debug::Read(GetWorld(), EGHParam::BlockInspectInterval);
+    if (Now >= NextBlockInspect)
+    {
+        NextBlockInspect = Now + Interval;
+        ServerInspectBlock(++Seen.Sent, Request.Eye, Request.Aim);
+    }
+    if (!Seen.Maximum || Now - Seen.Updated > FMath::Max(1., 3. * Interval)) return false;
+    HP = Seen.HP;
+    Maximum = Seen.Maximum;
+    return true;
+}
+
+void AGHPlanetCharacter::ServerInspectBlock_Implementation(uint32 Serial, FVector Eye, FVector Aim)
+{
+    using namespace GH::Building;
+    const double Now = FPlatformTime::Seconds();
+    if (Now < NextBlockInspect) return;
+    // 允许网络抖动，但不允许逐帧消耗服务端射线预算。复用单格命中规则，不触发开火或扣料。
+    NextBlockInspect = Now + .5 * GH::Debug::Read(GetWorld(), EGHParam::BlockInspectInterval);
+    FPiece Preview;
+    FGHBuildRequest Actual;
+    FBlockPlan Plan;
+    if (PlanBlocks(Eye, Aim, Aim, Block::ETool::Shoot, Block::Wood, Preview, Actual, Plan) != EPlacement::Ready)
+        return;
+    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    const auto* Scars = State->BlockDamage.Find(Plan.FloorId);
+    const auto* Stored = Scars ? Scars->Find(Actual.StartCell) : nullptr;
+    const int32 Maximum = Block::MaxHP(Plan.HitMaterial, GetWorld());
+    ClientBlockHealth(Serial, Actual.Revision, Actual.TargetId, Actual.StartCell, Stored ? *Stored : Maximum, Maximum);
+}
+
+void AGHPlanetCharacter::ClientBlockHealth_Implementation(uint32 Serial, int32 Revision, int32 Target,
+    int32 Cell, int32 HP, int32 Maximum)
+{
+    auto& Seen = Inspection;
+    if (Serial <= Seen.Accepted || Seen.Revision != Revision || Seen.Target != Target || Seen.Cell != Cell) return;
+    Seen.Accepted = Serial;
+    Seen.HP = HP;
+    Seen.Maximum = Maximum;
+    Seen.Updated = FPlatformTime::Seconds();
+}
+
 GH::Building::EPlacement AGHPlanetCharacter::PreviewBlock(FVector Eye, FVector Aim, FVector EndAim,
     GH::Building::Block::ETool Tool, uint8 Material, GH::Building::FPiece& Preview, FGHBuildRequest& Request) const
 {
@@ -257,7 +318,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
             }
         }
         if (Tool != ETool::Erase &&
-            !Failures(Out.Edit.Pending,Preview.Floor,nullptr,CapacityScale(*GetWorld())).IsEmpty())
+            !Failures(Out.Edit.Pending,Preview.Floor,nullptr,LoadRules(*GetWorld())).IsEmpty())
             return EPlacement::Overload;
     }
     if (!PlanCost(Tool,Out.Changes,Out.Cost)) return EPlacement::Invalid;

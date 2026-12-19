@@ -15,15 +15,6 @@ namespace GH::Building::Blueprint
         return Mask;
     }
 
-    bool FullWall(const TArray<uint8>& Cells)
-    {
-        if (Cells.IsEmpty()) return true;
-        if (Cells.Num() != Wall::Count) return false;
-        for (int32 I = 0; I < Wall::Count; ++I)
-            if (Cells[I] != uint8(Wall::Original(I))) return false;
-        return true;
-    }
-
     static bool Shape(const FPiece& P)
     {
         if (P.Kind > EPart::Decor || P.Kind == EPart::Fence || P.Kind == EPart::Block ||
@@ -43,7 +34,7 @@ namespace GH::Building::Blueprint
         if (P.Cells.IsEmpty()) return !P.bDoorFrame && !P.WallId;
         if (P.WallId != P.Id || !Wall::Valid(P.Cells) || !Wall::Base(P.Cells)) return false;
         // 门框可编辑，补满门洞后仍是不能承梁的木门框，须保留显式格子。
-        if (P.bDoorFrame ? P.bStone : FullWall(P.Cells)) return false;
+        if (P.bDoorFrame ? P.bStone : Wall::IsWhole(P.Cells)) return false;
         for (int32 I = 0; I < P.Cells.Num(); ++I)
             if (P.Cells[I] && !Wall::Original(I)) return false;
         return true;
@@ -110,7 +101,7 @@ namespace GH::Building::Blueprint
         P.bLeftStairs = Source.bLeftStairs;
         P.bDoorFrame = Source.bDoorFrame;
         P.bStone = Source.bStone;
-        if (Source.bDoorFrame || !FullWall(Source.Cells))
+        if (Source.bDoorFrame || !Wall::IsWhole(Source.Cells))
         {
             P.Cells = Source.Cells;
             P.WallId = P.Id;

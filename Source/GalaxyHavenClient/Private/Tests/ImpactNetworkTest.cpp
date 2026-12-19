@@ -145,8 +145,8 @@ static bool RunImpact(FAutomationTestBase& Test, bool bBreak)
         if (Rev == 4)
         {
             if (Parts.Num() != 3 || Count(Parts[2]) != 106 || Count(Parts[1]) != 8) return Fail(TEXT("挑墙形状不符"));
-            // 在第 5 行引爆，正好清掉底部 11 格，避免残余墙脚成为第三个撞击目标。
-            const FVector Eye = Pose.TransformPosition(FVector(140,0,-20));
+            // 在第 5 行略偏下引爆，正好清掉底部 11 格，避免残余墙脚成为第三个撞击目标。
+            const FVector Eye = Pose.TransformPosition(FVector(140,0,-25));
             return Send(Local->PreviewBlast(Eye,-Pose.GetUnitAxis(EAxis::X),Plan,Request));
         }
         const int32 Col = Rev == 1 ? 7 : 16;

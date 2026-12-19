@@ -118,7 +118,10 @@ namespace GH::Building
                 Box(FVector::ZeroVector, FVector(.035), Amber);
                 return Mesh;
             }
-            const FColor Tint = *Preview == EOutline::Ready ? FColor(87,255,186) :
+            const FColor Tint = *Preview == EOutline::IntactBlock ? FColor(72,192,255) :
+                *Preview == EOutline::DamagedBlock ? FColor(255,237,92) :
+                *Preview == EOutline::FragileBlock ? FColor(255,128,35) :
+                *Preview == EOutline::Ready ? FColor(87,255,186) :
                 *Preview == EOutline::Cut ? FColor(255,183,54) : FColor(255,91,65);
             if (*Preview == EOutline::Cut && Part.Kind == EPart::Wall && Part.Cells.Num() == Wall::Count)
             {

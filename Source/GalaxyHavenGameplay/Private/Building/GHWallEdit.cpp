@@ -1,4 +1,5 @@
 #include "Building/GHHomeBuilding.h"
+#include "Building/GHBuildGeometry.h"
 
 namespace GH::Building
 {
@@ -76,7 +77,7 @@ namespace GH::Building
     }
 
     EPlacement PlanWall(const TArray<FPiece>& Pieces, int32 TargetId, FVector From, FVector To,
-        Wall::EStroke Stroke, FPiece& Preview, FWallEdit* Edit, int32 NewSlot, Wall::EOpening Opening, double Scale)
+        Wall::EStroke Stroke, FPiece& Preview, FWallEdit* Edit, int32 NewSlot, Wall::EOpening Opening, FLoadRules Rules)
     {
         const bool bCreate = NewSlot != INDEX_NONE;
         if (bCreate && (NewSlot < 0 || NewSlot >= 4 ||
@@ -135,10 +136,30 @@ namespace GH::Building
         Next.Pending = Pieces;
         const auto Result = SplitWall(Pieces, Original, WallId, Sources, WallParts, Islands, LastId, Next);
         if (Result != EPlacement::Ready) return Result;
-        if (Wall::Adds(Stroke) && !DetachedGroups(Next.Pending, Original.FloorId, {}, Scale).IsEmpty())
+        if (Wall::Adds(Stroke) && !DetachedGroups(Next.Pending, Original.FloorId, {}, Rules).IsEmpty())
             return EPlacement::Overload;
         if (Edit) *Edit = MoveTemp(Next);
         return EPlacement::Ready;
+    }
+
+    // 只检查直接命中的实体，不为预览构造整份暂存场景或求解坍塌。
+    bool Geometry::BlastHits(const FPiece& Part, FVector Center, double Radius)
+    {
+        if (!Part.Fixed() || Part.Kind == EPart::Foundation || Part.Kind == EPart::Block) return false;
+        const FVector Local = Part.Pose().InverseTransformPosition(Center);
+        const double Limit = Radius * Radius;
+        if (Part.Kind == EPart::Wall && !Part.Cells.IsEmpty())
+        {
+            if (Part.Cells.Num() != Wall::Count || FMath::Abs(Local.X) > Radius + Wall::Thickness * .5) return false;
+            for (int32 I = 0; I < Wall::Count; ++I)
+                if (Part.Cells[I] && Wall::BlastCell(I, Local, Limit)) return true;
+            return false;
+        }
+        if (Part.Kind != EPart::Stairs && Part.Kind != EPart::StairDeck)
+            return FBox::BuildAABB(FVector::ZeroVector, Part.Extent()).ComputeSquaredDistanceToPoint(Local) <= Limit;
+        for (const auto& Shape : Part.CollisionBoxes())
+            if (FBox::BuildAABB(Shape.Center, Shape.Extent).ComputeSquaredDistanceToPoint(Local) <= Limit) return true;
+        return false;
     }
 
     EPlacement PlanBlast(const TArray<FPiece>& Pieces, FVector Center, double Radius, FWallEdit& Edit)
@@ -170,21 +191,12 @@ namespace GH::Building
             const FTransform Pose = Part.Pose();
             if (Part.Kind != EPart::Wall)
             {
-                // 新模板按实心子盒计算最近距离，避免穿过楼梯口时命中整块包络。
-                if (Part.Kind > EPart::Block)
-                {
-                    const auto Local = Pose.InverseTransformPosition(Center);
-                    if (Part.CollisionBoxes().ContainsByPredicate([&](const auto& Shape)
-                        {
-                            return FBox::BuildAABB(Shape.Center, Shape.Extent).ComputeSquaredDistanceToPoint(Local) <= Limit;
-                        })) Next.Changed.Add(I);
-                }
-                else if (FVector::DistSquared(Center, Pose.GetLocation()) <= Limit) Next.Changed.Add(I);
+                if (Geometry::BlastHits(Part, Center, Radius)) Next.Changed.Add(I);
                 continue;
             }
             // 按原墙可编辑包络粗筛。不逐盒收集，避免同一原墙重复切割或漏掉远端支撑。
             const FVector Local = Pose.InverseTransformPosition(Center);
-            if (FMath::Abs(Local.X) > Radius ||
+            if (FMath::Abs(Local.X) > Radius + Wall::Thickness * .5 ||
                 FMath::Abs(Local.Y) > Radius + Wall::Columns * Wall::CellWidth * .5 ||
                 Local.Z < -Radius - Wall::OriginalRows * Wall::CellHeight * .5 ||
                 Local.Z > Radius + (Wall::Rows - Wall::OriginalRows * .5) * Wall::CellHeight) continue;

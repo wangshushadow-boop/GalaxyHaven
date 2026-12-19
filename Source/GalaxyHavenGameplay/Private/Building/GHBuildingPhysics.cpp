@@ -3,6 +3,8 @@
 #include "Building/GHBlockTypes.h"
 #include "Building/GHBuildingDebris.h"
 #include "Engine/World.h"
+#include "Debug/GHDebug.h"
+#include "TimerManager.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHHomeTerrain.h"
@@ -88,9 +90,9 @@ bool AGHGalaxyGameState::ResolveSupports(TArray<FPiece>& Pending, TArray<int32> 
 
     // 暂存新组，全部创建成功后再移交碰撞。主动删除项不参与分组。
     TArray<AGHBuildingDebris*> Spawned;
-    const double Scale = CapacityScale(*GetWorld());
+    const auto Rules = LoadRules(*GetWorld());
     for (int32 FloorId : Floors)
-    for (const auto& Group : DetachedGroups(Pending, FloorId, {}, Scale))
+    for (const auto& Group : DetachedGroups(Pending, FloorId, {}, Rules))
     {
         TArray<int32> Indices;
         for (int32 Id : Group)
@@ -184,7 +186,10 @@ bool AGHGalaxyGameState::ResolveSupports(TArray<FPiece>& Pending, TArray<int32> 
 
 void AGHGalaxyGameState::RefreshFootings(FVector Center, const TArray<FIntVector>& Dirty)
 {
-    if (!HasAuthority() || !HomeTerrain || Dirty.IsEmpty()) return;
+    if (!HasAuthority() || !HomeTerrain || (Dirty.IsEmpty() && PendingFootings.IsEmpty())) return;
+    // 只保留待复核的根编号，不重放旧构件或旧地形快照。
+    auto Retry = MoveTemp(PendingFootings);
+    GetWorldTimerManager().ClearTimer(FootingRetryTimer);
     const auto Touched = [&](const FBox& Bounds)
     {
         constexpr double Size = GH::Planet::FHomeTerrain::ChunkSize * 100;
@@ -209,7 +214,7 @@ void AGHGalaxyGameState::RefreshFootings(FVector Center, const TArray<FIntVector
     for (const auto& Part : HomePieces)
     {
         if (!Part.Fixed() || !Part.Body.IsValid() || !IsRoot(Part.Kind) ||
-            !Touched(Part.Body->Bounds.GetBox().ExpandBy(15))) continue;
+            (!Retry.Contains(Part.Id) && !Touched(Part.Body->Bounds.GetBox().ExpandBy(15)))) continue;
 
         // 地形已完成碰撞更新。支点只接受静态岩土，落石和已倒下的构件不能成为永久锚点。
         const FVector Up = Part.Floor.GetUnitAxis(EAxis::Z);
@@ -230,8 +235,34 @@ void AGHGalaxyGameState::RefreshFootings(FVector Center, const TArray<FIntVector
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven footing id=%d contacts=%03x -> %03x chunks=%d"),
             Part.Id, Part.Contacts, Contacts, Dirty.Num());
     }
-    if (!Changed.IsEmpty() && !ResolveSupports(Pending, MoveTemp(Changed)))
-        UE_LOG(LogTemp, Error, TEXT("GalaxyHaven footing update failed terrain=%d build=%d"), TerrainRevision, BuildRevision);
+    if (Changed.IsEmpty()) return;
+#if WITH_DEV_AUTOMATION_TESTS
+    const bool bInject = !bInjectedFootingFailure && FParse::Param(FCommandLine::Get(), TEXT("GHFailFootingOnce"));
+    bInjectedFootingFailure |= bInject;
+    TGuardValue<bool> Guard(bFailDebrisSpawn, bFailDebrisSpawn || bInject);
+#endif
+    if (ResolveSupports(Pending, Changed))
+    {
+        if (!Retry.IsEmpty())
+            UE_LOG(LogTemp, Display, TEXT("GalaxyHaven footing recovered rev=%d"), BuildRevision);
+        return;
+    }
+    for (const int32 Index : Changed) PendingFootings.Add(HomePieces[Index].Id);
+    if (Retry.IsEmpty())
+        UE_LOG(LogTemp, Warning, TEXT("GalaxyHaven footing retry roots=%d rev=%d"), PendingFootings.Num(), BuildRevision);
+    GetWorldTimerManager().SetTimer(FootingRetryTimer, this, &ThisClass::RetryFootings,
+        float(GH::Debug::Read(GetWorld(), EGHParam::FootingRetry)), false);
+}
+
+void AGHGalaxyGameState::RetryFootings()
+{
+    if (!GetHomeScene() || !GetHomeScene()->IsReady())
+    {
+        GetWorldTimerManager().SetTimer(FootingRetryTimer, this, &ThisClass::RetryFootings,
+            float(GH::Debug::Read(GetWorld(), EGHParam::FootingRetry)), false);
+        return;
+    }
+    RefreshFootings(GH::Planet::HomeCenter, {});
 }
 
 void UGHBuildingBox::Bind(int32 Index)

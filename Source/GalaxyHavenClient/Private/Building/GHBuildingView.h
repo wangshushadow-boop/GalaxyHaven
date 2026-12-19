@@ -8,7 +8,7 @@ class AGHBuildingDebris;
 
 namespace GH::Building
 {
-    enum class EOutline { Ready, Cut, Blocked, Blast, Anchor, Rope, Candidate, Guide, Joint, BrokenJoint };
+    enum class EOutline { Ready, Cut, Blocked, Blast, Anchor, Rope, Candidate, Guide, Joint, BrokenJoint, IntactBlock, DamagedBlock, FragileBlock };
 
     // 正式外观跟随已确认的碰撞盒，预览跟随家园视图。
     class FBuildingView
