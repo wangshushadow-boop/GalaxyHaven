@@ -71,17 +71,19 @@ namespace GH::Planet
     {
         float Phase;
         const auto Motion = Pawn.Actions().Current(&Phase);
-        if (Motion == EGHMotion::Idle || !Mesh.GetSkeletalMeshAsset()) return;
+        const int64 Held = Pawn.Actions().HeldMs();
+        const bool bRaise = Motion == EGHMotion::Idle && Held >= 0;
+        if ((!bRaise && Motion == EGHMotion::Idle) || !Mesh.GetSkeletalMeshAsset()) return;
         const auto& Bones = Mesh.GetSkeletalMeshAsset()->GetRefSkeleton();
         if (Pose.Num() != Bones.GetNum()) return;
         const bool bDash = Motion == EGHMotion::Dash;
-        const bool bWind = Motion == EGHMotion::Charge;
+        const bool bWind = bRaise || Motion == EGHMotion::Charge;
         const bool bHeavy = Motion == EGHMotion::Heavy;
         const uint8 Combo = Pawn.Actions().Combo();
         const double Side = Combo == 2 ? -1. : 1.;
         const double Reach = bWind ? 0. : (1. - FMath::SmoothStep(.32,1.,double(Phase))) *
             FMath::SmoothStep(0.,.22,double(Phase));
-        const double Coil = bWind ? FMath::SmoothStep(0.,.14,double(Phase)) :
+        const double Coil = bWind ? .15 + .85 * FMath::SmoothStep(0.,double(GH::Melee::HeavyMs),double(Held)) :
             bHeavy ? 1. - FMath::SmoothStep(0.,.20,double(Phase)) : 0.;
         const double Twist = Side * (Coil * 35. - Reach * (bDash ? 0. : Combo == 3 ? 39. : 24.));
         const TArray<FTransform,TInlineAllocator<192>> Base(Pose);

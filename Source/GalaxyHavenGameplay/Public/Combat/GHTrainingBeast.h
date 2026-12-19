@@ -6,6 +6,7 @@
 
 class AGHPlanetCharacter;
 class UGHBeastBrain;
+namespace gametools::combat { struct StrikeResult; }
 
 UENUM()
 enum class EGHBeastPhase : uint8 { Idle, Alert, Windup, Strike, Recover, Down };
@@ -41,7 +42,8 @@ private:
     friend class FGHTrainingTest;
     friend struct FGHBeastTask;
     friend struct FGHBeastCondition;
-    void HitBy(AGHPlanetCharacter& Character, int32 Power = 20);
+    friend class UGHActions;
+    void HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit);
     void SensePlayers();
     void Retaliate();
     void Respawn();
@@ -63,6 +65,13 @@ private:
     UPROPERTY(Transient)
     TObjectPtr<UGHBeastBrain> Brain;
     TWeakObjectPtr<AGHPlanetCharacter> Focus;
-    TArray<TWeakObjectPtr<AGHPlanetCharacter>> Participants;
-    TArray<TWeakObjectPtr<AGHPlanetCharacter>> Warned;
+    struct FParticipant
+    {
+        TWeakObjectPtr<AGHPlanetCharacter> Pawn;
+        int32 Life;
+        AGHPlanetCharacter* Get() const;
+        bool operator==(const FParticipant&) const = default;
+    };
+    TArray<FParticipant> Participants;
+    TArray<FParticipant> Warned;
 };

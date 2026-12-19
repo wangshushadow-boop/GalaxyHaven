@@ -91,20 +91,24 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
     auto& J = Session.Journal;
     if (!Player || Player->GetController() != PC || !State || !State->GetHomeScene() ||
         !State->GetHomeScene()->IsReady() || !Inventory || !Player->HasAuthority() ||
-        World->GetNetMode() != NM_DedicatedServer || Action > A::Dismount) return R::Invalid;
+        World->GetNetMode() != NM_DedicatedServer || Action > A::MultiHit) return R::Invalid;
     auto& Moves = Player->Actions();
     if (Action == A::Dismount)
         return Moves.Allows(EGHMotion::Dismount) && Player->Mount().TryDismount() ? R::Success : R::Blocked;
+    if (Action == A::Attack) return R::Invalid; // 仅用于内部击败进度，禁止绕过按压计时。
     if (Action == A::CancelCharge)
+        return Moves.CancelPress(Intent.ChargeId) ? R::Success : R::NotReady;
+    // 松键即消费匹配的按压。即便版本或目标已失效，也不能让旧请求保留蓄力。
+    const auto Reject = [&](R Reason)
     {
-        if (!Moves.IsCharge(Intent.ChargeId,Intent.Encounter)) return R::NotReady;
-        Moves.Clear();
-        return R::Success;
-    }
+        if (Action == A::ReleaseCharge && Moves.AuthorityFrame().PressId == Intent.ChargeId)
+            Moves.CancelPress(Intent.ChargeId);
+        return Reason;
+    };
     const auto& Current = Inventory->GetSnapshot();
     if (Intent.PriceVersion != RulesVersion || J.Revision >= MAX_int32 - 2 ||
         Intent.Journal != J.Revision || Intent.Inventory != Current.Revision ||
-        Intent.Layout != Current.Layout.Version) return R::Stale;
+        Intent.Layout != Current.Layout.Version) return Reject(R::Stale);
     if (Action == A::Open)
     {
         if (IsValid(J.Camp)) return R::Success;
@@ -119,7 +123,7 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
         return Player->TryDash() ? R::Success : R::Cooldown;
     }
     AGHFieldStation* Camp = J.Camp;
-    if (!IsValid(Camp)) return R::NotReady;
+    if (!IsValid(Camp)) return Reject(R::NotReady);
     if (Action == A::Mount)
     {
         if (!Camp->InReach(*Player)) return R::TooFar;
@@ -128,17 +132,24 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
         Player->Hands().StopUse();
         return R::Success;
     }
-    if (Action == A::Attack || Action == A::Charge || Action == A::ReleaseCharge)
+    if (Action == A::Guard || Action == A::MultiHit)
     {
+        if (!UGHTrainingRules::PracticeEnabled()) return R::Invalid;
         if (!IsValid(Camp->Beast) || !Camp->Beast->Health()) return R::NoTarget;
-        if (Intent.Encounter != Camp->Beast->Encounter()) return R::Stale;
+        if (Intent.Fighter != Player || Intent.Life != Moves.Life() || Intent.TrainingTarget != Camp->Beast ||
+            Intent.Encounter != Camp->Beast->Encounter()) return R::Stale;
+        const auto Motion = Action == A::Guard ? EGHMotion::Guard : EGHMotion::MultiHit;
+        return Moves.StartTraining(Motion, *Camp->Beast) ? R::Success : R::Blocked;
+    }
+    if (Action == A::Charge || Action == A::ReleaseCharge)
+    {
+        if (!IsValid(Camp->Beast) || !Camp->Beast->Health()) return Reject(R::NoTarget);
+        if (Intent.Encounter != Camp->Beast->Encounter()) return Reject(R::Stale);
         if (Action == A::Charge)
-            return Camp->Beast->CanReach(*Player) && Moves.BeginCharge(Intent.Id,Intent.Encounter) ?
+            return Camp->Beast->CanReach(*Player) && Moves.Press(Intent.Id, Intent.Encounter) ?
                 R::Success : R::Blocked;
-        const bool bHeavy = Action == A::ReleaseCharge;
-        if (bHeavy && !Moves.IsCharge(Intent.ChargeId,Intent.Encounter)) return R::NotReady;
-        if (!bHeavy && !Moves.Allows(EGHMotion::Strike)) return R::Blocked;
-        return Player->TryAttack(Camp->Beast,Moves.Power(bHeavy)) ? R::Success : R::Blocked;
+        if (!Intent.ChargeId || Moves.AuthorityFrame().PressId != Intent.ChargeId) return R::NotReady;
+        return Moves.Release(Intent.ChargeId, Intent.Encounter, *Camp->Beast) ? R::Success : R::Blocked;
     }
     if (!Moves.Allows(Action == A::Wear || Action == A::Remove ? EGHMotion::Equip : EGHMotion::Interact))
         return R::Blocked;

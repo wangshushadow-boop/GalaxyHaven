@@ -153,9 +153,14 @@ bool AGHPlanetCharacter::TryDash()
 
     // 成本和冷却已由 GAS 在 CommitAbility 中一起提交，恢复从最后一次疾步开始计时。
     Actions().Commit(EGHMotion::Dash);
-    GetWorldTimerManager().SetTimer(RecoveryTimer, this, &AGHPlanetCharacter::RecoverStamina, 1.f, true, 2.f);
+    StartStaminaRecovery();
     ForceNetUpdate();
     return true;
+}
+
+void AGHPlanetCharacter::StartStaminaRecovery()
+{
+    GetWorldTimerManager().SetTimer(RecoveryTimer, this, &AGHPlanetCharacter::RecoverStamina, 1.f, true, 2.f);
 }
 
 void AGHPlanetCharacter::RecoverStamina()

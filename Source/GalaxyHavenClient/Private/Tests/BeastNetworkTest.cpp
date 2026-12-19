@@ -160,7 +160,8 @@ namespace GH::BeastTests
                     if (Beast->Health() != 120 - 20 * Hits) return Fail(TEXT("普攻伤害不符"));
                     ++Hits;
                     NextHit = Now + .75;
-                    return Send(*Journey, EGHAction::Attack, EStep::Fight);
+                    Journey->Send(EGHAction::Charge);
+                    return Send(*Journey, EGHAction::ReleaseCharge, EStep::Fight);
                 }
             }
 
@@ -193,7 +194,7 @@ namespace GH::BeastTests
                 // 使用新流水号和当前版本，只保留上一代遭遇编号，避免命中重放缓存或其他过期校验。
                 Pending = Journey->LastRequest();
                 ++Pending.Id;
-                Pending.Action = EGHAction::Attack;
+                Pending.Action = EGHAction::Charge;
                 Pending.Journal = Journal.Revision;
                 Pending.Inventory = Bag.Revision;
                 Pending.Layout = Bag.Layout.Version;

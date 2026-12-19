@@ -4,6 +4,9 @@
 #include "Planet/GHPlanetMesh.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/SGHFieldPack.h"
+#include "Combat/GHTrainingBeast.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 #include "Journey/GHJourney.h"
 #include "Planet/GHFallenRock.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
@@ -37,6 +40,7 @@ namespace
 void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Controller, const FGHChartPlanet& Home)
 {
     Player = Controller;
+    MeleePing.Reset(LoadObject<USoundBase>(nullptr, TEXT("/Engine/EngineSounds/1kSineTonePing.1kSineTonePing")));
     bNetworkPlayer = Controller->GetNetMode() == NM_Client;
     auto* State = Controller->GetWorld()->GetGameState<AGHGalaxyGameState>();
     TerrainMaterial.Reset(LoadObject<UMaterialInterface>(nullptr,
@@ -117,6 +121,7 @@ void SGHPlanetView::DressExplorer(AActor* Actor)
 
 void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
 {
+    if (MeleeId) UpdateMelee();
     // 联机接管角色时，延迟到达的视角切换可能把本地相机换回角色。
     if (bNetworkPlayer && Camera.IsValid() && Player.IsValid() && Player->GetViewTarget() != Camera.Get())
         Player->SetViewTarget(Camera.Get());
@@ -286,6 +291,7 @@ void SGHPlanetView::SetAim(bool bEnable)
 
 FReply SGHPlanetView::MouseLook(bool bEnable)
 {
+    if (!bEnable || bBuilding) CancelMelee();
     const bool bUnlock = !bEnable && !bBagOpen && IsMouseLook() && HasTerrainTool();
     bToolOrbit = false;
     SetAim(false);
@@ -345,6 +351,59 @@ FReply SGHPlanetView::LeaveHome()
     return Reply;
 }
 
+void SGHPlanetView::CancelMelee()
+{
+    if (Walker.IsValid()) Walker->Actions().CancelLocalMelee();
+    MeleeId = 0;
+    bReleaseMelee = false;
+}
+
+void SGHPlanetView::UpdateMelee()
+{
+    if (!Walker.IsValid() || !Player.IsValid() || !IsMouseLook() || bBuilding ||
+        Walker->HeldItem() != EGHHeldItem::Empty || Walker->GetTraversal() != EGHTraversal::None ||
+        !Walker->IsLocallyControlled() || Walker->Health() <= 0)
+    {
+        CancelMelee();
+        return;
+    }
+    const auto& Moves = Walker->Actions();
+    if (Moves.HeldMs() < 0 && !Moves.IsPredicting())
+    {
+        // 超时、拒绝或疾步已经结束这次按压，物理松键不再产生请求。
+        MeleeId = 0;
+        bReleaseMelee = false;
+        return;
+    }
+    // 同一输入步先处理移动。获准翻滚或滑铲时不再补发松键。
+    if (bReleaseMelee)
+    {
+        if (auto* Journal = Player->FindComponentByClass<UGHJourney>())
+            Journal->Send(EGHAction::ReleaseCharge, MeleeId);
+        MeleeId = 0;
+        bReleaseMelee = false;
+        return;
+    }
+
+    if (Moves.Current() != EGHMotion::Charge) return;
+    const int64 Age = Moves.HeldMs();
+    const uint8 Cue = Age >= GH::Melee::FullMs ? 2 : Age >= GH::Melee::HeavyMs ? 1 : 0;
+    if (Cue > MeleeCue)
+    {
+        MeleeCue = Cue;
+        if (MeleePing.IsValid())
+            UGameplayStatics::PlaySound2D(Player.Get(), MeleePing.Get(), .25f, Cue == 2 ? .88f : .33f);
+    }
+}
+
+FReply SGHPlanetView::OnMouseButtonDoubleClick(const FGeometry& Geo, const FPointerEvent& Mouse)
+{
+    if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton && IsMouseLook() && !bBuilding &&
+        Walker.IsValid() && Walker->HeldItem() == EGHHeldItem::Empty)
+        return OnMouseButtonDown(Geo, Mouse);
+    return SCompoundWidget::OnMouseButtonDoubleClick(Geo, Mouse);
+}
+
 FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& Mouse)
 {
     if (bCampOpen) return Mouse.GetEffectingButton() == EKeys::RightMouseButton ? ToggleCamp() : FReply::Handled();
@@ -354,6 +413,21 @@ FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& M
         {
             if (auto Pack = PackWidget.Pin(); Pack && Pack->DismissSplit()) return FReply::Handled();
             return PressedEntry ? CancelEntry() : ToggleBag();
+        }
+        return FReply::Handled();
+    }
+    if (bNetworkPlayer && IsMouseLook() && !bBuilding && Walker.IsValid() && Player.IsValid() &&
+        Mouse.GetEffectingButton() == EKeys::LeftMouseButton && Walker->HeldItem() == EGHHeldItem::Empty)
+    {
+        if (bReleaseMelee) UpdateMelee();
+        if (MeleeId || Walker->Mount().IsMounted() || Walker->Health() <= 0 ||
+            Walker->GetTraversal() != EGHTraversal::None) return FReply::Handled();
+        auto* Journal = Player->FindComponentByClass<UGHJourney>();
+        const auto* Camp = Journal ? Journal->State().Camp.Get() : nullptr;
+        if (IsValid(Camp) && IsValid(Camp->Beast) && Camp->Beast->Health())
+        {
+            MeleeCue = 0;
+            MeleeId = Journal->Send(EGHAction::Charge);
         }
         return FReply::Handled();
     }
@@ -418,6 +492,11 @@ FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& M
 
 FReply SGHPlanetView::OnMouseButtonUp(const FGeometry&, const FPointerEvent& Mouse)
 {
+    if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton && MeleeId)
+    {
+        bReleaseMelee = true;
+        return FReply::Handled();
+    }
     if (bCampOpen) return FReply::Handled();
     if (bBagOpen)
     {
@@ -462,6 +541,7 @@ FReply SGHPlanetView::OnMouseButtonUp(const FGeometry&, const FPointerEvent& Mou
 
 void SGHPlanetView::OnMouseCaptureLost(const FCaptureLostEvent&)
 {
+    CancelMelee();
     if (PressedEntry)
         if (auto Pack = PackWidget.Pin()) Pack->ResetDrag();
     PressedEntry.Reset();
@@ -813,23 +893,18 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
     if (bNetworkPlayer && bWalking && !bBagOpen && !Event.IsRepeat())
     {
         if (Key == EKeys::J || (bCampOpen && Key == EKeys::Escape)) return ToggleCamp();
-        if ((Key == EKeys::K || Key == EKeys::L || Key == EKeys::Q || Key == EKeys::H) && Walker.IsValid())
+        if ((Key == EKeys::L || Key == EKeys::H) && Walker.IsValid())
         {
             if (auto* Journey = Player->FindComponentByClass<UGHJourney>())
             {
                 if (Key == EKeys::H)
                     Journey->Send(Walker->Mount().IsMounted() ? EGHAction::Dismount : EGHAction::Mount);
-                else if (Key == EKeys::Q)
-                {
-                    if (!bCharging && Walker->Actions().Allows(EGHMotion::Charge))
-                        bCharging = Journey->Send(EGHAction::Charge) > 0;
-                }
-                else Walker->Actions().Input(Key == EKeys::K ? EGHMotion::Strike : EGHMotion::Dash);
+                else Walker->Actions().Input(EGHMotion::Dash);
             }
             return FReply::Handled();
         }
     }
-    // 面板允许出招，预警时也应能直接翻滚。
+    // 营地面板打开时也允许躲避反击。
     if (bCampOpen && Key != EKeys::LeftControl && Key != EKeys::RightControl) return FReply::Handled();
     if (bBagOpen && Key == EKeys::Escape)
         if (auto Pack = PackWidget.Pin(); Pack && Pack->DismissSplit()) return FReply::Handled();
@@ -985,13 +1060,6 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
 
 FReply SGHPlanetView::OnKeyUp(const FGeometry&, const FKeyEvent& Event)
 {
-    if (Event.GetKey() == EKeys::Q && bCharging)
-    {
-        bCharging = false;
-        if (Player.IsValid() && Walker.IsValid() && Walker->Actions().Current() == EGHMotion::Charge)
-            if (auto* Session = Player->FindComponentByClass<UGHJourney>()) Session->Send(EGHAction::ReleaseCharge);
-        return FReply::Handled();
-    }
     if (bWalking && Event.GetKey() == EKeys::Escape) return FReply::Handled();
     if (bWalking && Walker.IsValid() && Event.GetKey() == EKeys::SpaceBar)
     {
@@ -1327,9 +1395,7 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
 
 void SGHPlanetView::ClearWalkInput()
 {
-    if (bCharging && Player.IsValid())
-        if (auto* Session = Player->FindComponentByClass<UGHJourney>()) Session->Send(EGHAction::CancelCharge);
-    bCharging = false;
+    CancelMelee();
     if (Walker.IsValid()) Walker->Actions().ClearBuffer();
     bToolOrbit = false;
     if (PressedEntry)

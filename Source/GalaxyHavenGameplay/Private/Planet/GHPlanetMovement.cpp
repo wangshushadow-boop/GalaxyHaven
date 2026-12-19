@@ -79,6 +79,8 @@ float UGHPlanetMovement::GetMaxSpeed() const
         const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
         if (Pawn && Pawn->Mount().IsMounted()) return Pawn->Mount().SpeedLimit();
         if (Step.Action != EGHTraversal::None) return 960.f;
+        if (Pawn && Pawn->Actions().Current() == EGHMotion::Charge)
+            return FMath::Min(Super::GetMaxSpeed(), MaxWalkSpeed * .5f);
         if (IsCrouching()) return MaxWalkSpeedCrouched;
         if (bAiming) return 300.f;
         if (bSprinting) return 700.f;
@@ -137,7 +139,8 @@ void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
             Rider->Actions().Allows(bSlide ? EGHMotion::Slide : EGHMotion::Roll))
         {
             // 只在服务器清除被打断的攻击。客户端的移动重放不能再次提交伤害或取消技能。
-            if (Rider->HasAuthority()) Rider->Actions().Clear();
+            if (Rider->HasAuthority()) Rider->Actions().InterruptForEvade();
+            else if (!CharacterOwner->bClientUpdating) Rider->Actions().CancelLocalMelee();
             Step.Action = bSlide ? EGHTraversal::Slide : EGHTraversal::Roll;
             Step.Direction = bSlide ? Velocity : Acceleration;
             if (Step.Direction.IsNearlyZero()) Step.Direction = CharacterOwner->GetControlRotation().Vector();
@@ -170,6 +173,8 @@ void UGHPlanetMovement::CalcVelocity(float Delta, float Friction, bool bFluid, f
 FRotator UGHPlanetMovement::ComputeOrientToMovementRotation(const FRotator& Current, float Delta, FRotator& DeltaRot) const
 {
     if (Step.Action != EGHTraversal::None) return Step.Direction.Rotation();
-    if (bAiming && CharacterOwner) return CharacterOwner->GetControlRotation();
+    const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
+    if (Pawn && (bAiming || Pawn->Actions().Current() == EGHMotion::Charge))
+        return Pawn->GetControlRotation();
     return Super::ComputeOrientToMovementRotation(Current,Delta,DeltaRot);
 }

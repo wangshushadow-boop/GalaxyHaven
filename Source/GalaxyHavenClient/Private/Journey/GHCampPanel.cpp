@@ -71,13 +71,13 @@ namespace GH::Camp
         case A::Remove: return INVTEXT("卸下");
         case A::Accept: return INVTEXT("接单");
         case A::Hunt: return INVTEXT("召唤训练兽");
-        case A::Attack: return INVTEXT("K   普攻");
+        case A::Attack: return INVTEXT("普攻");
         case A::TurnIn: return INVTEXT("交单  +100 星币");
         case A::Loot: return INVTEXT("领取战利品");
         case A::Learn: return INVTEXT("学习疾步  ·  10 星币");
         case A::Dash: return INVTEXT("L   疾步");
         case A::Charge: return INVTEXT("蓄力");
-        case A::ReleaseCharge: return INVTEXT("重击");
+        case A::ReleaseCharge: return INVTEXT("近战出手");
         case A::CancelCharge: return INVTEXT("取消蓄力");
         case A::Mount: return INVTEXT("骑乘");
         case A::Dismount: return INVTEXT("下车");
@@ -154,7 +154,7 @@ namespace GH::Camp
         auto Row = SNew(SHorizontalBox);
         for (A Command : Actions)
         {
-            const bool bEmphasize = Command == A::Start || Command == A::Attack || Command == A::Craft;
+            const bool bEmphasize = Command == A::Start || Command == A::Craft;
             const auto Tag = Command == A::Open ? FName(TEXT("CampReconnect")) :
                 FName(*(TEXT("Camp") + StaticEnum<A>()->GetNameStringByValue(int64(Command))));
             Row->AddSlot().Padding(3,3)
@@ -219,14 +219,14 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                 FString Hint = IsValid(State.Camp) ? TEXT("H  骑乘") : TEXT("连接营地后可召唤独轮车");
                 if (IsValid(Beast))
                 {
-                    Hint += TEXT("    K  连击    按住 Q 蓄力    L  疾步");
+                    Hint += TEXT("    空手左键轻点连击，长按蓄力    L  疾步");
                     const TCHAR* Tell = Beast->Phase() == EGHBeastPhase::Windup ? TEXT("    即将反击！按 Ctrl 翻滚") :
                         Beast->Phase() == EGHBeastPhase::Down ? TEXT("    已倒地") : TEXT("");
                     Hint += FString::Printf(TEXT("\n训练兽  %d / %d%s"),Beast->Health(),AGHTrainingBeast::MaxHealth,Tell);
                 }
                 if (Motion == EGHMotion::Strike) Hint += FString::Printf(TEXT("    连击 %d / 3"),Moves.Combo());
                 if (Motion == EGHMotion::Charge)
-                    Hint += FString::Printf(TEXT("    蓄力 %d%%   松开 Q 重击"),Moves.ChargePercent());
+                    Hint += FString::Printf(TEXT("    蓄力 %d%%   松开左键出招"),Moves.ChargePercent());
                 if (Motion == EGHMotion::Heavy) Hint += TEXT("    重击");
                 if (Moves.HasBuffer()) Hint += TEXT("    已预输入");
                 if (Reply.Id && Reply.Id == Journal->LastRequest().Id && Reply.Result != EGHResult::Success &&
@@ -282,7 +282,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                 return FText::FromString(FString::Printf(TEXT("林地清障    ·    %s"),QuestText(Journal->State().Quest)));
             },Gold)
         ]
-        + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Accept,A::Hunt,A::Attack})]
+        + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Accept,A::Hunt})]
         + SVerticalBox::Slot().VAlign(VAlign_Center)
         [
             Line([Journal]{

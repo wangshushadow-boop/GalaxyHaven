@@ -10,9 +10,11 @@
 #include "GameFramework/PlayerController.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
+#include "TimerManager.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHPlanetMovement.h"
+#include <gametools/combat/strike.hpp>
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHTrainingTest, "GalaxyHaven.Server.TrainingFight",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -29,6 +31,25 @@ bool FGHTrainingTest::RunTest(const FString&)
         }
     }
     if (!TestNotNull(TEXT("需要专用服世界"), World)) return false;
+
+    // 普攻三段、重击两端和穿卸护甲。旧算法只作为单击兼容基准。
+    for (const int32 Power : {20, 25, 35, 30, 60, 12})
+    {
+        for (const int32 Armor : {0, 2})
+        {
+            if (Armor && Power != 12) continue;
+            for (const int32 Hp : {120, Power - Armor, 1, 0})
+            {
+                using namespace gametools::combat;
+                const auto Old = resolve_hit(Power, Armor, false, 15000, 0, Hp);
+                const DamagePart Parts[]{{Power, Armor}};
+                const auto Hit = resolve_strike({Parts}, {Hp});
+                TestTrue(FString::Printf(TEXT("单击对照 威力=%d 护甲=%d 生命=%d"), Power, Armor, Hp),
+                    Hit.status == Old.status && Hit.damage == Old.damage && Hit.applied == Old.applied &&
+                    Hit.after.hp == Old.hp_after && Hit.downed_now == Old.downed_now && !Hit.absorbed);
+            }
+        }
+    }
 
     // 在共享星球的外侧搭一个临时平面，独立验证真正的属性集、能力和服务端命中校验。
     const FVector Position = GH::Planet::HomeCenter + FVector(0,0,30000);
@@ -63,6 +84,56 @@ bool FGHTrainingTest::RunTest(const FString&)
     Beast = AGHTrainingBeast::SpawnNear(*Walker);
     if (!TestNotNull(TEXT("训练兽选择可见地表"), Beast)) return false;
     if (!TestTrue(TEXT("专用服启动状态树"), Beast->Brain && Beast->IsActorTickEnabled())) return false;
+    // 固定世界时钟，仅平移测试帧的起点，覆盖帧率无法稳定命中的毫秒边界。
+    using GH::Melee::EStage;
+    using M = EGHMotion;
+    auto& Moves = Walker->Actions();
+    const int64 Time = Moves.Now();
+    auto& Frame = Moves.Authoritative;
+    struct FSample { int64 Age; EStage Tier; int32 Damage; };
+    for (const auto& [Age, Tier, Damage] : TArray<FSample>{
+        {0,EStage::Tap,20}, {199,EStage::Tap,20}, {200,EStage::Light,35}, {599,EStage::Light,44},
+        {600,EStage::Heavy,45}, {800,EStage::Heavy,50}, {1199,EStage::Heavy,59},
+        {1200,EStage::Full,60}, {3499,EStage::Full,60}, {3500,EStage::Expired,0}})
+    {
+        Moves.Clear();
+        TestTrue(TEXT("按下成功"), Moves.Press(8, Beast->Encounter()));
+        Frame.PressedMs = Time - Age;
+        const bool bCharged = Moves.Current() == M::Charge;
+        TestTrue(FString::Printf(TEXT("档位与威力 %lld"), Age), GH::Melee::Stage(Age) == Tier &&
+            (Tier == EStage::Expired ? Moves.HeldMs() == -1 && !Moves.Release(8,1,*Beast) :
+            bCharged == (Tier != EStage::Tap) && Moves.Power(bCharged) == Damage));
+        TestTrue(TEXT("按住或超时不扣血"), Beast->Health() == 120);
+    }
+    Moves.Clear();
+    Moves.Commit(M::Strike);
+    Frame.StartedMs = Time - 179;
+    TestFalse(TEXT("普攻打断前一毫秒"), Moves.Allows(M::Roll));
+    --Frame.StartedMs;
+    TestTrue(TEXT("普攻打断起点"), Moves.Allows(M::Roll));
+    Frame.StartedMs = Time - 579;
+    TestEqual(TEXT("连段末端"), Moves.Power(false), 25);
+    --Frame.StartedMs;
+    TestEqual(TEXT("连段截止"), Moves.Power(false), 20);
+    Moves.Commit(M::Heavy);
+    Frame.StartedMs = Time - 359;
+    TestFalse(TEXT("重击打断前一毫秒"), Moves.Allows(M::Roll));
+    --Frame.StartedMs;
+    TestTrue(TEXT("重击打断起点"), Moves.Allows(M::Roll));
+    Moves.Clear();
+    Moves.Commit(M::Strike);
+    Frame.StartedMs = Time - 400;
+    TestTrue(TEXT("收招中按住"), Moves.Press(9, 1));
+    Frame.PressedMs = Time - 300;
+    TestTrue(TEXT("提前松开长按不补普攻"), !Moves.Release(9,1,*Beast) &&
+        !Frame.PressId && Moves.Combo() == 1 && Beast->Health() == 120);
+    TestTrue(TEXT("再按下"), Moves.Press(10,1));
+    Frame.StartedMs = Time - 900;
+    Frame.PressedMs = Time - 800;
+    TestTrue(TEXT("收招后计入最初按住时间"), Moves.Power(true) == 50 && Moves.Current() == M::Charge);
+    TestTrue(TEXT("拒绝旧取消和重复按下"), !Moves.CancelPress(9) && !Moves.Press(11,1) && Moves.HeldMs() == 800);
+    TestTrue(TEXT("取消后松键不出招"), Moves.CancelPress(10) && !Moves.Release(10,1,*Beast) && Beast->Health() == 120);
+    Moves.Clear();
     // 只推进这只兽的实际状态树，不推进世界时钟或直接调用反击、刷新。
     using Phase = EGHBeastPhase;
     const auto Advance = [Beast](int32 Steps)
@@ -78,6 +149,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     auto* Wall = AddBox(Midpoint, FVector(10,100,150));
     Advance(2);
     TestTrue(TEXT("遮挡时无法索敌"), Beast->Phase() == Phase::Idle && !Beast->Focus.IsValid());
+    TestTrue(TEXT("松开时遮挡也要清掉按压"), Moves.Press(12,1) && !Moves.Release(12,1,*Beast) && !Frame.PressId);
     TestTrue(TEXT("墙体遮挡不扣血也不占攻击间隔"), !Walker->TryAttack(Beast) && Beast->Health() == 120);
     Wall->DestroyComponent();
     Advance(30);
@@ -127,7 +199,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     Wall->DestroyComponent();
     TestTrue(TEXT("重新出手后恢复仇恨"), Walker->TryAttack(Beast) && Until(Phase::Windup));
     Walker->Actions().Clear();
-    TestTrue(TEXT("准备蓄力"), Walker->Actions().BeginCharge(1, Beast->Encounter()));
+    TestTrue(TEXT("准备蓄力"), Walker->Actions().Press(1, Beast->Encounter()));
     System->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), 1);
     TestTrue(TEXT("过量反击只倒地一次并清空仇恨和蓄力"), Until(Phase::Strike) && Walker->Health() == 0 &&
         Beast->Participants.IsEmpty() && !Walker->TryAttack(Beast) && Walker->Actions().Current() == EGHMotion::Idle);
@@ -138,12 +210,14 @@ bool FGHTrainingTest::RunTest(const FString&)
     TestTrue(TEXT("第三轮出手后开始预警"), Walker->TryAttack(Beast) && Beast->Health() == 60 &&
         Until(Phase::Windup));
     Walker->Actions().Clear();
-    TestTrue(TEXT("蓄力刚开始不能伪报满力伤害"), Walker->Actions().BeginCharge(2, Beast->Encounter()) &&
+    Walker->Actions().Commit(EGHMotion::Charge);
+    TestTrue(TEXT("底层起始威力不能伪报满力伤害"),
         !Walker->TryAttack(Beast, 60) && Beast->Health() == 60 && Walker->Actions().Current() == EGHMotion::Charge);
     TestTrue(TEXT("服务端按当前蓄力时间结算重击"), Walker->TryAttack(Beast, 30) && Beast->Health() == 30 &&
         Walker->Actions().Current() == EGHMotion::Heavy);
     Walker->Actions().Clear();
-    TestTrue(TEXT("再次重击击败训练兽"), Walker->Actions().BeginCharge(3, Beast->Encounter()) &&
+    Walker->Actions().Commit(EGHMotion::Charge);
+    TestTrue(TEXT("再次重击击败训练兽"),
         Walker->TryAttack(Beast, 30));
     Walker->Actions().Clear();
     TestTrue(TEXT("致命伤立即抢占预警，倒地期间拒绝命中"), Beast->Phase() == Phase::Down &&
@@ -154,6 +228,209 @@ bool FGHTrainingTest::RunTest(const FString&)
     Advance(3);
     TestTrue(TEXT("状态树刷新并清空仇恨"), Beast->Encounter() == 2 && Beast->Health() == 120 &&
         Beast->Participants.IsEmpty() && Beast->Phase() == Phase::Alert);
+    auto& Tuning = *GetMutableDefault<UGHTrainingRules>();
+    if (!UGHTrainingRules::PracticeEnabled())
+    {
+        const int32 Before = Frame.Serial;
+        TestTrue(TEXT("未开练习时拒绝新动作"), !Moves.StartTraining(M::Guard, *Beast) &&
+            !Moves.StartTraining(M::MultiHit, *Beast) && Frame.Serial == Before);
+        TGuardValue<int32> PowerOverride(Tuning.CounterPower, 100);
+        TGuardValue<int32> ArmorOverride(Tuning.ArmorDefense, 0);
+        Walker->Hands().SetWorn(1u << 1, false);
+        const int32 Energy = Walker->Stamina();
+        Walker->ReceiveCounterattack(*Beast);
+        TestTrue(TEXT("未开练习时忽略调参且不发布练习反馈"), Walker->Health() == 90 &&
+            Walker->Stamina() == Energy && !Moves.LastCounter().Volley);
+        return true;
+    }
+
+    // 以下练习固定在同一世界时刻。每组重置资源和朝向，只调整服务器动作起点。
+    using Outcome = EGHDefenseOutcome;
+    FGHGuardRules Guard;
+    TestTrue(TEXT("局部切面含正面边界，排除背面和退化投影"),
+        Guard.Covers({1,0,0}, {8,1,0}, {-3,1,FMath::Sqrt(3.)}) &&
+        !Guard.Covers({1,0,0}, {8,1,0}, {0,1,1.74}) &&
+        !Guard.Covers({1,0,0}, {0,1,0}, {0,-1,0}) &&
+        !Guard.Covers({1,0,0}, {1,0,0}, {0,1,0}) &&
+        !Guard.Covers({1,0,0}, {0,1,0}, {1,0,0}));
+    Guard.ParryMs = Guard.DurationMs + 1;
+    FGHMultiHitRules Invalid;
+    Invalid.Second.X = Invalid.First.Y - 1;
+    TestTrue(TEXT("拒绝越界招架窗与重叠攻击段"), !Guard.Valid() && !Invalid.Valid());
+    Walker->Hands().SetWorn(1u << 1, false);
+    const auto ResetPlayer = [&](int32 Energy = 10)
+    {
+        Moves.Clear();
+        Moves.Poise = INDEX_NONE;
+        Walker->GetWorldTimerManager().ClearTimer(Walker->RecoveryTimer);
+        System->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), 100);
+        System->SetNumericAttributeBase(UGHVitals::GetStaminaAttribute(), Energy);
+        Walker->SetActorLocationAndRotation(Position, FRotator::ZeroRotator, false, nullptr, ETeleportType::TeleportPhysics);
+        Walker->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+    };
+    const auto Counter = [&]
+    {
+        Beast->Warned.Add(AGHTrainingBeast::FParticipant{Walker, Moves.Life()});
+        const int32 Volley = Beast->Counterattacks() + 1;
+        Beast->Retaliate();
+        Beast->Retaliate();
+        TestTrue(TEXT("同一预警只结算一次"), Moves.LastCounter().Volley == Volley && Beast->Counterattacks() == Volley);
+    };
+    ResetPlayer();
+    {
+        const int32 Before = Frame.Serial;
+        TGuardValue<int32> InvalidCost(Tuning.Guard.StaminaCost, -1);
+        TestTrue(TEXT("非法配置不占动作"), !Moves.StartTraining(M::Guard, *Beast) && Frame.Serial == Before);
+        Counter();
+        TestTrue(TEXT("非法格挡配置不能免掉普通反击"), Walker->Health() == 90 && Walker->Stamina() == 10);
+    }
+    ResetPlayer();
+    {
+        TGuardValue<int32> Discount(Tuning.Guard.StaminaCost, 3);
+        TestTrue(TEXT("按调整后的成本起手"), Moves.StartTraining(M::Guard, *Beast));
+    }
+    Frame.StartedMs = Time - 100;
+    Counter();
+    TestTrue(TEXT("举盾期间修改成本不影响本次格挡"), Walker->Stamina() == 7 && Walker->Health() == 95);
+    struct FGuardCase { int32 Age, Energy; Outcome Result; int32 Health, Left; bool bBack = false; };
+    for (const auto& Sample : TArray<FGuardCase>{
+        {0,10,Outcome::Parried,100,10}, {99,10,Outcome::Parried,100,10},
+        {100,10,Outcome::Blocked,95,0}, {599,10,Outcome::Blocked,95,0}, {600,10,Outcome::Hit,90,10},
+        {100,9,Outcome::GuardBroken,90,0}, {99,10,Outcome::Hit,90,10,true}})
+    {
+        ResetPlayer(Sample.Energy);
+        if (Sample.bBack) Walker->SetActorRotation(FRotator(0.,180.,0.));
+        if (!TestTrue(TEXT("服务端批准举盾"), Moves.StartTraining(M::Guard, *Beast))) return false;
+        const int32 Serial = Frame.Serial;
+        Frame.StartedMs = Time - Sample.Age;
+        Counter();
+        const auto& Report = Moves.LastCounter();
+        const bool bBroken = Sample.Health == 90;
+        TestTrue(FString::Printf(TEXT("防御 %d ms 体力=%d 背面=%d"), Sample.Age, Sample.Energy, Sample.bBack),
+            Report.Serial == Serial && Report.Outcome == Sample.Result && Report.Applied == 100 - Sample.Health &&
+            !Report.bDowned && Report.bStaggered == bBroken && Moves.Poise == (bBroken ? 0 : 6) &&
+            Walker->Health() == Sample.Health && Walker->Stamina() == Sample.Left &&
+            Walker->GetWorldTimerManager().IsTimerActive(Walker->RecoveryTimer) == (Sample.Left < Sample.Energy) &&
+            (!bBroken || Moves.Current() == M::Idle));
+    }
+    ResetPlayer();
+    TestTrue(TEXT("可提前取消举盾"), Moves.StartTraining(M::Guard, *Beast) && Moves.Allows(M::Roll));
+    Moves.InterruptForEvade();
+    Counter();
+    TestTrue(TEXT("取消后不招架也不扣体力"), Moves.LastCounter().Outcome == Outcome::Hit &&
+        Walker->Health() == 90 && Walker->Stamina() == 10);
+    Counter();
+    TestFalse(TEXT("已失衡不重复触发"), Moves.LastCounter().bStaggered);
+    ResetPlayer(9);
+    TestTrue(TEXT("破防倒地前举盾"), Moves.StartTraining(M::Guard, *Beast));
+    Frame.StartedMs = Time - 100;
+    System->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), 1);
+    const int32 Life = Moves.Life();
+    Counter();
+    TestTrue(TEXT("破防致命优先倒地，实际只扣一血"), Moves.LastCounter().bDowned &&
+        !Moves.LastCounter().bStaggered && Moves.LastCounter().Applied == 1 && Walker->Stamina() == 0 &&
+        Moves.Current() == M::Idle && !Moves.StartTraining(M::Guard, *Beast));
+    Beast->Warned.Add(AGHTrainingBeast::FParticipant{Walker, Life});
+    Walker->ReturnToLanding();
+    Walker->ReturnToLanding();
+    Beast->Retaliate();
+    TestTrue(TEXT("重生只换代一次，旧预警不生效"), Moves.Life() == Life + 1 && !Moves.LastCounter().Volley &&
+        Moves.Poise == INDEX_NONE && Walker->Health() == 100);
+
+    ResetPlayer();
+    auto* Other = World->SpawnActor<AGHTrainingBeast>(Position + FVector(450,200,0), FRotator::ZeroRotator);
+    ON_SCOPE_EXIT { if (IsValid(Other)) Other->Destroy(); };
+    if (!TestNotNull(TEXT("第二个独立目标夹具"), Other)) return false;
+    const auto StartSwing = [&]
+    {
+        Moves.Clear();
+        Beast->HitPoints = 120;
+        Beast->Participants.Reset();
+        return Moves.StartTraining(M::MultiHit, *Beast);
+    };
+    const auto SwingTo = [&](int64 Age)
+    {
+        Frame.StartedMs = Time - Age;
+        Moves.AdvanceSwing();
+    };
+    if (!TestTrue(TEXT("批准双段动作"), StartSwing())) return false;
+    Moves.Swing.Targets.Add(UGHActions::FSwingTarget{Other, Other->Encounter()});
+    SwingTo(100);
+    TestTrue(TEXT("启动和第一段左边界之前没有即时普攻"), Beast->Health() == 120 &&
+        Beast->Participants.IsEmpty() && !Moves.Press(40, Beast->Encounter()));
+    Frame.StartedMs = Time - 101;
+    const int32 AttackSerial = Frame.Serial;
+    TestTrue(TEXT("拒绝举盾不会推进上一招"), !Moves.StartTraining(M::Guard, *Beast) &&
+        Frame.Serial == AttackSerial && Moves.Swing.ProgressMs == 100 && Beast->Health() == 120 &&
+        Beast->Participants.IsEmpty());
+    SwingTo(101);
+    if (!TestTrue(TEXT("同段两个独立目标"), Beast->Health() == 100 && Other->Health() == 100 &&
+        Moves.Swing.Targets.Num() == 2)) return false;
+    TestFalse(TEXT("同段第二个碰撞体不得再结算"), Moves.TrySegment(Moves.Swing.Targets[0], 0));
+    SwingTo(150);
+    SwingTo(240);
+    TestTrue(TEXT("同段多帧与空档只命中一次"), Beast->Health() == 100 && Other->Health() == 100);
+    Frame.StartedMs = Time - 301;
+    TestTrue(TEXT("尾帧未处理前不能换装、骑乘或覆盖动作"), !Moves.Allows(M::Equip) &&
+        !Moves.Allows(M::Mount) && !Moves.Press(41, Beast->Encounter()) && Beast->Health() == 100);
+    SwingTo(301);
+    TestTrue(TEXT("尾帧后正常换装和骑乘"), Moves.Allows(M::Equip) && Moves.Allows(M::Mount));
+    SwingTo(400);
+    TestTrue(TEXT("尾帧完成第二段后释放集合"), Beast->Health() == 80 && Other->Health() == 80 &&
+        !Moves.Swing.Serial && Moves.Swing.Targets.IsEmpty() && !Moves.IsComponentTickEnabled());
+
+    TestTrue(TEXT("重启一招"), StartSwing());
+    SwingTo(500);
+    TestTrue(TEXT("单个长帧跨过两段"), Beast->Health() == 80 && Beast->Participants.Num() == 1);
+    {
+        TGuardValue<int32> ExtraPower(Tuning.MultiHit.Power, 25);
+        TestTrue(TEXT("调整双段威力后起手"), StartSwing());
+    }
+    SwingTo(300);
+    TestTrue(TEXT("双段期间修改威力不影响当前招式"), Beast->Health() == 70);
+    TestTrue(TEXT("中断前起手"), StartSwing());
+    Frame.StartedMs = Time - 179;
+    TestFalse(TEXT("179 毫秒禁止翻滚"), Moves.Allows(M::Roll));
+    --Frame.StartedMs;
+    TestTrue(TEXT("180 毫秒允许翻滚"), Moves.Allows(M::Roll));
+    Moves.InterruptForEvade();
+    SwingTo(300);
+    TestTrue(TEXT("切换前的第一段生效，之后不再补伤害"), Beast->Health() == 100 && !Moves.Swing.Serial);
+
+    TestTrue(TEXT("先启动后放置遮挡"), StartSwing());
+    Wall = AddBox(Midpoint, FVector(10,100,150));
+    SwingTo(120);
+    TestTrue(TEXT("遮挡不扣血也不占命中键"), Beast->Health() == 120 && Beast->Participants.IsEmpty());
+    Wall->DestroyComponent();
+    SwingTo(140);
+    TestTrue(TEXT("本段内恢复可达后首次命中"), Beast->Health() == 100);
+    Player->UnPossess();
+    Player->Possess(Walker);
+    SwingTo(300);
+    TestTrue(TEXT("重新控制不恢复旧攻击"), Beast->Health() == 100 && !Moves.Swing.Serial);
+
+    TestTrue(TEXT("攻击者倒地前启动"), StartSwing());
+    SwingTo(160);
+    System->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), 1);
+    Counter();
+    Walker->ReturnToLanding();
+    SwingTo(300);
+    TestTrue(TEXT("攻击者倒地和原地重生不补第二段"), Beast->Health() == 100 && !Moves.Swing.Serial);
+
+    ResetPlayer();
+    TestTrue(TEXT("目标刷新前启动"), StartSwing());
+    const int32 Encounter = Beast->Encounter();
+    Beast->HitPoints = 1;
+    SwingTo(160);
+    TestTrue(TEXT("第一段击败立即打断状态树"), Beast->Health() == 0 && Beast->Phase() == Phase::Down);
+    Advance(82);
+    SwingTo(300);
+    TestTrue(TEXT("目标换代拒绝旧攻击第二段"), Beast->Encounter() == Encounter + 1 &&
+        Beast->Health() == 120 && Beast->Participants.IsEmpty());
+    Moves.Clear();
+    Frame.Serial = MAX_int32;
+    TestTrue(TEXT("权威序号耗尽不能复用"), !Moves.StartTraining(M::MultiHit, *Beast) &&
+        Frame.Serial == MAX_int32 && !Moves.Swing.Serial);
     return true;
 }
 #endif

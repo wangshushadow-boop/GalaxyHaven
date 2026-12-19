@@ -2,6 +2,8 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Action/GHActions.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Planet/SGHPlanetView.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
@@ -92,7 +94,7 @@ namespace GH::JourneyTests
                 case Action::TurnIn: return Reply.Result == Result::Already;
                 case Action::BuyBrick: return Reply.Result == Result::Funds;
                 case Action::Dash: return Reply.Result == Result::Cooldown;
-                case Action::Attack: return Reply.Result == Result::NoTarget;
+                case Action::Charge: return Reply.Result == Result::NoTarget;
                 case Action::ReleaseCharge: return Reply.Result == Result::NoTarget;
                 case Action::BuildMill: return Reply.Result == Result::NoFloor;
                 default: return false;
@@ -466,6 +468,19 @@ namespace GH::JourneyTests
             const auto* Beast = State.Camp->Beast.Get();
             float Phase = 0.f;
             const auto Motion = Moves.Current(&Phase);
+            const auto Mouse = [&](bool bDown)
+            {
+                const auto View = FSlateApplication::Get().GetKeyboardFocusedWidget();
+                if (!View || View->GetType() != TEXT("SGHPlanetView")) return false;
+                const auto& Geo = View->GetCachedGeometry();
+                const auto P = Geo.LocalToAbsolute(Geo.GetLocalSize() * .5f);
+                TSet<FKey> Keys;
+                if (bDown) Keys.Add(EKeys::LeftMouseButton);
+                const FPointerEvent Event(0, P, P, Keys, EKeys::LeftMouseButton, 0, FModifierKeysState());
+                if (bDown) View->OnMouseButtonDown(Geo, Event);
+                else View->OnMouseButtonUp(Geo, Event);
+                return !bDown || Journey.LastRequest().Action == Action::Charge;
+            };
             if (!Partner.IsValid()) return Fail(TEXT("动作期间队友离线"));
             switch (Step)
             {
@@ -494,9 +509,15 @@ namespace GH::JourneyTests
                     return Finish(State,Bag);
                 }
                 Resume = Now + .45;
-                return Send(Journey, Action::Charge, 4);
+                if (!Mouse(true)) return Fail(TEXT("未进入空手左键蓄力"));
+                Request = Journey.LastRequest();
+                Pending = Request.Id;
+                Expected = EExpect::Success;
+                Step = 4;
+                return false;
             case 4:
-                if (Motion != M::Charge || Moves.IsPredicting()) return Fail(TEXT("蓄力未确认"));
+                if (Motion != M::Charge || Moves.IsPredicting() ||
+                    Local.GetCharacterMovement()->GetMaxSpeed() > 250.f) return Fail(TEXT("蓄力未确认或未限速"));
                 return Send(Journey, Action::Harvest, 5, EExpect::Blocked);
             case 5:
                 if (Bag.Quantity(Inventory::Wood) != InitialWood) return Fail(TEXT("蓄力期间采集成功"));
@@ -506,28 +527,31 @@ namespace GH::JourneyTests
             case 6:
                 bSawRoll |= Local.GetTraversal() == EGHTraversal::Roll;
                 if (!bSawRoll || Motion != M::Idle) return false;
+                Mouse(false);
                 return Send(Journey, Action::ReleaseCharge, 7, EExpect::NotReady);
             case 7:
                 if (Local.GetTraversal() != EGHTraversal::None) return false;
                 if (!IsValid(Beast) || Beast->Health() != 120) return Fail(TEXT("翻滚取消后仍有伤害"));
-                return Send(Journey, Action::Attack, 8);
+                Expected = EExpect::Success;
+                if (!Mouse(true) || !Mouse(false)) return Fail(TEXT("首击未触发"));
+                Step = 8;
+                return false;
             case 8:
             case 10:
             {
                 const int32 Combo = Step == 8 ? 1 : 2;
-                if (Moves.Combo() != Combo) return Fail(TEXT("连击段数错误"));
-                if (Phase < .4f || !IsValid(Beast) || Beast->Health() != (Combo == 1 ? 100 : 75)) return false;
-                // 在允许接招前按下一次 K，后续 RPC 必须由输入缓存自行派发。
-                Moves.Input(M::Strike);
-                if (!Moves.HasBuffer()) return Fail(TEXT("未提前缓存连击"));
+                if (Moves.Combo() != Combo || Phase < .32f || !IsValid(Beast) ||
+                    Beast->Health() != (Combo == 1 ? 100 : 75)) return false;
+                if (!Mouse(true) || !Mouse(false)) return Fail(TEXT("连击轻点未触发"));
                 ++Step;
                 return false;
             }
             case 9:
             case 11:
-                if (Journey.LastRequest().Id == Request.Id) return false;
+                if (Journey.LastRequest().Action != Action::ReleaseCharge) return false;
+                if (!Moves.HasBuffer() && Moves.Combo() == (Step == 9 ? 1 : 2))
+                    return Fail(TEXT("未提前缓存连击"));
                 Request = Journey.LastRequest();
-                if (Request.Action != Action::Attack || Moves.HasBuffer()) return Fail(TEXT("缓存消费错误"));
                 Pending = Request.Id;
                 ++Step;
                 return false;
@@ -539,11 +563,20 @@ namespace GH::JourneyTests
                 ++Step;
                 return false;
             case 13:
-                return Send(Journey, Action::Charge, 14);
+                if (!Mouse(true)) return Fail(TEXT("长按未触发"));
+                Step = 14;
+                return false;
             case 14:
-                if (Motion != M::Charge) return Fail(TEXT("重击未开始"));
-                if (Phase < .38f) return false;
-                return Send(Journey, Action::ReleaseCharge, 15);
+                if (Motion != M::Charge || Phase < .38f) return false;
+                if (Moves.ChargePercent() != 100 || !Mouse(false)) return Fail(TEXT("满蓄未释放"));
+                Step = 18;
+                return false;
+            case 18:
+                if (Journey.LastRequest().Action != Action::ReleaseCharge) return false;
+                Request = Journey.LastRequest();
+                Pending = Request.Id;
+                Step = 15;
+                return false;
             case 15:
                 if (!IsValid(Beast) || Beast->Health() || State.PendingLoot != 1) return false;
                 ++Hits;
@@ -584,7 +617,8 @@ namespace GH::JourneyTests
                     LastHealth = Beast->Health();
                     ++Hits;
                     Resume = Now + .65;
-                    return Send(Journey, Action::Attack, 3);
+                    Journey.Send(Action::Charge);
+                    return Send(Journey, Action::ReleaseCharge, 3);
                 }
                 Resume = Now + .7;
                 Step = 4;
@@ -602,7 +636,7 @@ namespace GH::JourneyTests
                 LootAmount = State.LootMetal;
                 if (bCoop) return Send(Journey, Action::BuyBrick, 10, EExpect::Refusal);
                 // 已倒地的同一目标不能重复产生击败与掉落。
-                return Send(Journey, Action::Attack, 5, EExpect::Refusal);
+                return Send(Journey, Action::Charge, 5, EExpect::Refusal);
             case 5:
                 if (Bag.Layout.FreeSlot() != INDEX_NONE) return Split(PackComponent);
                 return Send(Journey, Action::Loot, 6, EExpect::Full);

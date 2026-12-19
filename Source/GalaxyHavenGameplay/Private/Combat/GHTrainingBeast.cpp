@@ -14,7 +14,24 @@
 #include "StateTreeExecutionContext.h"
 #include "TimerManager.h"
 #include <gametools/attributes/value.hpp>
-#include <gametools/combat/damage.hpp>
+#include <gametools/combat/contact.hpp>
+
+namespace
+{
+    EGHDefenseOutcome PublicOutcome(gametools::combat::DefenseOutcome Outcome)
+    {
+        using enum gametools::combat::DefenseOutcome;
+        switch (Outcome)
+        {
+        case Evaded: return EGHDefenseOutcome::Evaded;
+        case Parried: return EGHDefenseOutcome::Parried;
+        case Blocked: return EGHDefenseOutcome::Blocked;
+        case GuardBroken: return EGHDefenseOutcome::GuardBroken;
+        case Hit: return EGHDefenseOutcome::Hit;
+        default: return EGHDefenseOutcome::Inactive;
+        }
+    }
+}
 
 AGHTrainingBeast::FOnDefeated AGHTrainingBeast::Defeated;
 AGHTrainingBeast::FOnAppeared AGHTrainingBeast::Appeared;
@@ -126,16 +143,28 @@ bool AGHPlanetCharacter::TryAttack(AGHTrainingBeast* Target, int32 Power)
     if (!HasAuthority() || !IsValid(Target) || !Target->Brain || !Target->Health() ||
         GetTraversal() != EGHTraversal::None || Power < 20 || Power > 60 ||
         !CanStrike(Power) || !Target->CanReach(*this)) return false;
+    using namespace gametools::combat;
+    const DamagePart Parts[]{{Power}};
+    const auto Hit = resolve_strike({Parts}, {Target->Health()});
+    if (Hit.status != HitStatus::Success) return false;
     OnStrike(Power);
-    Target->HitBy(*this, Power);
+    Target->HitBy(*this, Hit);
     return true;
 }
 
-void AGHTrainingBeast::HitBy(AGHPlanetCharacter& Character, int32 Power)
+AGHPlanetCharacter* AGHTrainingBeast::FParticipant::Get() const
 {
-    const auto Hit = gametools::combat::resolve_hit(Power, 0, false, 15000, 0, HitPoints);
-    HitPoints = Hit.hp_after;
-    Participants.AddUnique(&Character);
+    auto* Character = Pawn.Get();
+    return Character && Character->Actions().Life() == Life ? Character : nullptr;
+}
+
+void AGHTrainingBeast::HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit)
+{
+    HitPoints = Hit.after.hp;
+    if (Hit.applied || Hit.absorbed)
+        Participants.AddUnique(FParticipant{&Character, Character.Actions().Life()});
+    UE_LOG(LogTemp, Verbose, TEXT("Training strike encounter=%d serial=%d applied=%d hp=%d down=%d"),
+        Generation, Character.Actions().AuthorityFrame().Serial, Hit.applied, HitPoints, Hit.downed_now);
     MulticastStrike(Character.GetActorLocation(), false);
     ForceNetUpdate();
     if (!Hit.downed_now) return;
@@ -143,7 +172,7 @@ void AGHTrainingBeast::HitBy(AGHPlanetCharacter& Character, int32 Power)
     TArray<AGHPlanetCharacter*> Eligible;
     for (const auto& Player : Participants)
     {
-        if (Player.IsValid() && CanReach(*Player.Get())) Eligible.Add(Player.Get());
+        if (auto* Pawn = Player.Get(); Pawn && CanReach(*Pawn)) Eligible.Add(Pawn);
     }
     Participants.Reset();
     // 不推进时钟，让状态树立即中断预警或反击，再发布击败事件。
@@ -187,19 +216,18 @@ void AGHTrainingBeast::Retaliate()
     if (Warned.IsEmpty()) return;
     if (VolleyCount < MAX_int32) ++VolleyCount;
     // 记录每轮出招。命中瞬间按服务端动作复核闪避，闪避不清除参战资格。
-    for (const auto& Player : Warned)
+    for (const auto& Entry : Warned)
     {
-        if (!Player.IsValid() || !CanReach(*Player.Get())) continue;
+        auto* Player = Entry.Get();
+        if (!Player || !CanReach(*Player)) continue;
         MulticastStrike(Player->GetActorLocation(), true);
-        float Phase = 0.f;
-        if ((Player->GetTraversal(&Phase) == EGHTraversal::Roll && Phase >= .12f && Phase <= .82f) ||
-            Player->Actions().Current() == EGHMotion::Dash) continue;
-        Player->ReceiveCounterattack();
+        Player->ReceiveCounterattack(*this);
     }
     Warned.Reset();
-    Participants.RemoveAll([](const auto& Player)
+    Participants.RemoveAll([](const auto& Entry)
     {
-        return !Player.IsValid() || Player->Health() == 0;
+        const auto* Player = Entry.Get();
+        return !Player || Player->Health() == 0;
     });
 }
 
@@ -216,14 +244,63 @@ void AGHTrainingBeast::MulticastStrike_Implementation(FVector_NetQuantize10 Play
     if (GetNetMode() == NM_Client) Strike.Broadcast(PlayerPosition, bCounterattack);
 }
 
-void AGHPlanetCharacter::ReceiveCounterattack()
+void AGHPlanetCharacter::ReceiveCounterattack(const AGHTrainingBeast& Beast)
 {
     using namespace gametools::attributes;
+    using namespace gametools::combat;
+    if (!HasAuthority() || Health() <= 0) return;
+    const bool bPractice = UGHTrainingRules::PracticeEnabled();
+    const auto& Rules = *GetDefault<UGHTrainingRules>();
+    const bool bTuned = bPractice && Rules.CounterPower >= 0 && Rules.ArmorDefense >= 0;
+    const int32 Power = bTuned ? Rules.CounterPower : UGHTrainingRules::BaseCounterPower;
+    const int32 GearDefense = bTuned ? Rules.ArmorDefense : UGHTrainingRules::BaseArmorDefense;
     const bool bArmor = (Hands().Worn() & (1u << 1)) != 0;
-    const Modifier Gear[]{{ModifierKind::Flat, bArmor ? 2 : 0}};
-    const auto Defense = evaluate(0, Gear, 0, 100);
-    const auto Hit = gametools::combat::resolve_hit(12, Defense.value, false, 15000, 0, Health());
-    Abilities->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), Hit.hp_after);
+    const Modifier Gear[]{{ModifierKind::Flat, bArmor ? GearDefense : 0}};
+    const auto Armor = evaluate(0, Gear, 0, 100);
+    if (Armor.status != ValueStatus::Success) return;
+
+    auto& Moves = Actions();
+    const auto& Frame = Moves.AuthorityFrame();
+    const int64 Age = Moves.Now() - Frame.StartedMs;
+    const bool bGuard = bPractice && Frame.Motion == EGHMotion::Guard && Age >= 0 && Age < Frame.DurationMs;
+    // 已获准的举盾沿用快照。配置无效时拒绝新招，普通反击仍按基准值结算。
+    const FGHGuardRules DefaultGuard;
+    const auto& Guard = bGuard ? Moves.Guard : Rules.Guard.Valid() ? Rules.Guard : DefaultGuard;
+    const bool bFront = bGuard && Guard.Covers(GetActorLocation() - GH::Planet::HomeCenter,
+        GetActorForwardVector(), Beast.GetActorLocation() - GetActorLocation());
+    float Phase = 0.f;
+    const bool bEvading = (GetTraversal(&Phase) == EGHTraversal::Roll && Phase >= .12f && Phase <= .82f) ||
+        Moves.Current() == EGHMotion::Dash;
+    const int32 Energy = Stamina();
+    const int32 Poise = !bPractice ? 0 : Moves.Poise == INDEX_NONE ? Guard.InitialPoise : Moves.Poise;
+    const Defense State{bEvading, bFront, bGuard && Age < Guard.ParryMs, bGuard, Energy, Poise};
+    const Impact Force = bPractice ? Impact{true, true, Guard.StaminaCost, Guard.ReductionBp, Guard.PoiseDamage} : Impact{};
+    const DamagePart Parts[]{{Power, Armor.value}};
+    const auto Result = resolve_contact({Parts}, {Health()}, State, Force);
+    const auto& Hit = Result.hit;
+    if (Hit.status != HitStatus::Success) return;
+
+    if (bPractice)
+    {
+        auto& Report = Moves.Counter;
+        Report.Volley = Beast.Counterattacks();
+        Report.Serial = Frame.Serial;
+        Report.Applied = Hit.applied;
+        Report.Outcome = PublicOutcome(Result.outcome);
+        Report.bStaggered = Result.reaction == Reaction::Stagger;
+        Report.bDowned = Hit.downed_now;
+        Moves.Poise = Result.poise_after;
+        UE_LOG(LogTemp, Display, TEXT("Training counter volley=%d serial=%d outcome=%s applied=%d hp=%d down=%d"),
+            Report.Volley, Report.Serial, *StaticEnum<EGHDefenseOutcome>()->GetNameStringByValue(int64(Report.Outcome)),
+            Hit.applied, Hit.after.hp, Hit.downed_now);
+    }
+    if (Result.stamina_after != Energy)
+    {
+        Abilities->SetNumericAttributeBase(UGHVitals::GetStaminaAttribute(), Result.stamina_after);
+        StartStaminaRecovery();
+    }
+    if (Hit.applied) Abilities->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), Hit.after.hp);
+    if (Result.reaction == Reaction::Stagger && bGuard) Moves.Clear();
     if (Hit.downed_now)
     {
         CancelActions();
@@ -235,6 +312,11 @@ void AGHPlanetCharacter::ReceiveCounterattack()
 
 void AGHPlanetCharacter::ReturnToLanding()
 {
+    if (!HasAuthority() || Health() || Actions().LifeId == MAX_int32) return;
+    GetWorldTimerManager().ClearTimer(ReturnTimer);
+    ++Actions().LifeId;
+    Actions().Poise = INDEX_NONE;
+    Actions().Counter = {};
     // 在原安全落点附近重新检查地表，避开交战后新建的墙体、被挖空的落点和玩家。
     const FVector Origin = LandingPose.GetLocation();
     const FVector Up = (Origin - GH::Planet::HomeCenter).GetSafeNormal();

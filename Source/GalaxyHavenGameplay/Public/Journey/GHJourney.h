@@ -14,7 +14,7 @@ enum class EGHAction : uint8
 {
     Open, Harvest, Mine, Start, Collect, Craft, Wear, Remove, BuildMill,
     Accept, Hunt, Attack, TurnIn, Loot, SellMetal, SellWood, BuyBrick, BuyMetal, Learn, Dash,
-    Charge, ReleaseCharge, CancelCharge, Mount, Dismount
+    Charge, ReleaseCharge, CancelCharge, Mount, Dismount, Guard, MultiHit
 };
 
 UENUM()
@@ -89,6 +89,10 @@ struct GALAXYHAVENGAMEPLAY_API FGHJourneyRequest
     UPROPERTY() int32 Building = 0;
     UPROPERTY() int32 Encounter = 0;
     UPROPERTY() int32 ChargeId = 0;
+    // 仅为练习招式携带发起时的身份。服务端从控制器和营地取实际双方并校验。
+    UPROPERTY() TObjectPtr<AGHPlanetCharacter> Fighter;
+    UPROPERTY() TObjectPtr<AGHTrainingBeast> TrainingTarget;
+    UPROPERTY() int32 Life = 0;
     UPROPERTY() int32 PriceVersion = 1;
     bool operator==(const FGHJourneyRequest&) const = default;
 };
@@ -118,7 +122,7 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     const FGHJournal& State() const { return Journal; }
     const FGHReceipt& Last() const { return Reply; }
-    int32 Send(EGHAction Action);
+    int32 Send(EGHAction Action, int32 PressId = 0);
     const FGHJourneyRequest& LastRequest() const { return Sent; }
     UFUNCTION(Server, Reliable) void ServerAct(FGHJourneyRequest Request);
     static FGHJourneyAuthority Authority;

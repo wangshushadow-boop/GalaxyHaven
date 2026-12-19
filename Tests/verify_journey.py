@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "Scripts"))
 import workspace
 
 JOURNEY = ("CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
-           "Actions", "Mount", "BeastAI")
+           "Actions", "Mount", "BeastAI", "Guard", "MultiHit")
 PREVIOUS = ("Traversal", "PackActions", "Terrain", "FieldPack", "BlockBridge", "BlockRepair")
 BUILDING = {"Platform": 6, "Building": 6, "Collapse": 8, "Footing": 5, "LateJoin": 8, "Joint": 6,
             "PlacementInput": 6, "JointBridge": 17, "Wall": 5, "Blast": 5, "WinchAnchor": 5}
@@ -93,12 +93,15 @@ def verify_peers(session, case):
         "Actions": (r"NetworkActions OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "4")]),
         "Mount": (r"NetworkMount OK driver=(\d)", ["0", "1"]),
         "BeastAI": (r"NetworkBeastAI OK first=(\d) hits=(\d+)", [("0", "0"), ("1", "6")]),
+        "Guard": (r"NetworkGuard OK first=(\d) serial=\d+ applied=5 hp=95", ["0", "1"]),
+        "MultiHit": (r"NetworkMultiHit OK first=(\d) serial=\d+ applied=40 hp=80", ["0", "1"]),
         "Traversal": (r"NetworkTraversal (local|remote) OK", ["local", "remote"]),
     }
     if case not in roles:
         return True
     pattern, expected = roles[case]
     actual, scenes = [], []
+    serial = None
     for actor in ("Server", "Client1", "Client2"):
         data = (session / f"{actor}.log").read_text(encoding="utf-8", errors="replace")
         scene = re.search(r"GalaxyHaven home ready: (radius=\d+m chunks=\d+ crc=\w+ mesh=\w+)", data)
@@ -106,6 +109,23 @@ def verify_peers(session, case):
             print(actor, "缺少地表校验值")
             return False
         scenes.append(scene[1])
+        if case in ("Guard", "MultiHit"):
+            if actor == "Server":
+                if case == "Guard":
+                    rows = re.findall(r"Training counter volley=1 serial=(\d+) outcome=Blocked applied=5 hp=95 down=0", data)
+                    if len(rows) != 1:
+                        return False
+                    serial = rows[0]
+                else:
+                    hits = re.findall(r"Training multi life=\d+ serial=(\d+) encounter=\d+ segment=(\d+) applied=20 hp=(\d+) down=0", data)
+                    if len(hits) != 2:
+                        return False
+                    serial = hits[0][0]
+                    if hits != [(serial, "0", "100"), (serial, "1", "80")]:
+                        return False
+            elif not re.search(rf"Network{case} OK first=\d serial={serial} ", data):
+                print(actor, "客户端记录与服务端动作序号不符", serial)
+                return False
         if actor != "Server":
             matches = re.findall(pattern, data)
             if not matches:
@@ -116,11 +136,12 @@ def verify_peers(session, case):
     return sorted(actual) == expected and len(set(scenes)) == 1
 
 
-def run_case(editor, case, port, lag_ms=0):
+def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0):
     session = Path(tempfile.mkdtemp(dir=ROOT / "Saved/Logs", prefix=f"P01-{case}-"))
     print(session, flush=True)
     processes = []
-    server_tests = {"Server": SERVER, "BuildingServer": BUILDING_SERVER}.get(case)
+    server_tests = {"Server": SERVER, "TrainingServer": ("Server.TrainingFight",),
+                    "BuildingServer": BUILDING_SERVER}.get(case)
 
     def start(name, *flags):
         path = session / f"{name}.log"
@@ -131,6 +152,8 @@ def run_case(editor, case, port, lag_ms=0):
             args.append("-GHTraceBuildSync")
         if lag_ms and not server_tests:
             args.append(f"-PktLag={lag_ms}")
+            if variance_ms:
+                args.append(f"-PktLagVariance={variance_ms}")
         process = subprocess.Popen(args, cwd=ROOT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         processes.append(process)
         return process, path
@@ -141,6 +164,8 @@ def run_case(editor, case, port, lag_ms=0):
             flags.append("-GHBuildPageSize=1")
         if case in JOURNEY:
             flags.append("-GHJourneyTest")
+        if case in ("TrainingServer", "Guard", "MultiHit"):
+            flags.append("-GHCombatTraining")
         if case == "BlockRepair":
             flags.extend(["-GHBlockTestStone", "-GHBuildPageSize=1"])
         if case == "FieldPack":
@@ -156,10 +181,11 @@ def run_case(editor, case, port, lag_ms=0):
             test = "GalaxyHaven.Network." + case
             tests = []
             clients = ("Client1",) if case == "PlacementInput" else ("Client1", "Client2")
+            limit = f"t.MaxFPS {max_fps}," if max_fps else ""
             for client in clients:
                 _, path = start(client, address, "-game", "-d3d11" if sys.platform == "win32" else "-vulkan",
                                 "-windowed", "-RenderOffscreen", "-ResX=1000", "-ResY=720",
-                                f"-GameUserSettingsIni={session / client}.ini", "-ExecCmds=Automation RunTests ^" + test + "$")
+                                f"-GameUserSettingsIni={session / client}.ini", f"-ExecCmds={limit}Automation RunTests ^{test}$")
                 tests.append((path, test))
                 if case == "LateJoin" and client == "Client1":
                     deadline = time.monotonic() + 130
@@ -193,7 +219,11 @@ def run_case(editor, case, port, lag_ms=0):
         if lag_ms and not server_tests:
             for name in ("Server", *clients):
                 path = session / f"{name}.log"
-                if f"PktLag set to {lag_ms}" not in path.read_text(encoding="utf-8", errors="replace"):
+                log_text = path.read_text(encoding="utf-8", errors="replace")
+                if variance_ms and f"PktLagVariance set to {variance_ms}" not in log_text:
+                    print(path.name, "未确认发包抖动已启用")
+                    return False
+                if f"PktLag set to {lag_ms}" not in log_text:
                     print(path.name, "未确认延迟模拟已启用")
                     return False
             print(f"专用服和客户端均已启用发包延迟 {lag_ms} 毫秒", flush=True)
@@ -225,18 +255,20 @@ if __name__ == "__main__":
     parser.add_argument("cases", nargs="*")
     parser.add_argument("--port", type=int, default=8441)
     parser.add_argument("--lag-ms", type=int, default=0, help="专服与每个客户端分别增加的发包延迟（毫秒）")
+    parser.add_argument("--variance-ms", type=int, default=0, help="发包延迟的上下浮动量（毫秒）")
+    parser.add_argument("--max-fps", type=int, default=0, help="客户端帧率上限，零表示沿用引擎设置")
     args = parser.parse_args()
-    if args.lag_ms < 0:
-        parser.error("延迟不能为负数")
+    if not 0 <= args.variance_ms <= args.lag_ms or args.max_fps < 0:
+        parser.error("帧率与延迟不能为负数，浮动量需介于零和发包延迟之间")
     root = Path(os.environ.get("UE_ROOT", ROOT.parent / "UnrealEngine"))
     host = workspace.host_platform()
     binary = root / "Engine/Binaries" / host.name / host.editor
-    scenarios = ("Server", *JOURNEY, *PREVIOUS)
+    scenarios = ("Server", "TrainingServer", *JOURNEY, *PREVIOUS)
     failed = []
     for case in args.cases or scenarios:
         if case not in (*scenarios, *BUILDING, "BuildingServer"):
             parser.error(f"未知测试 {case}")
-        if not run_case(binary, case, args.port, args.lag_ms):
+        if not run_case(binary, case, args.port, args.lag_ms, args.variance_ms, args.max_fps):
             failed.append(case)
     print("失败用例", failed)
     sys.exit(bool(failed))

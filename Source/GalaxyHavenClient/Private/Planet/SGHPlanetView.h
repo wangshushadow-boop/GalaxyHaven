@@ -36,6 +36,7 @@ public:
     GH::Pack::EEntry HeldEntry() const;
     virtual void Tick(const FGeometry& Geometry, double CurrentTime, float DeltaTime) override;
     virtual FReply OnMouseButtonDown(const FGeometry&, const FPointerEvent&) override;
+    virtual FReply OnMouseButtonDoubleClick(const FGeometry& Geo, const FPointerEvent& Mouse) override;
     virtual FReply OnMouseButtonUp(const FGeometry&, const FPointerEvent&) override;
     virtual FReply OnMouseMove(const FGeometry&, const FPointerEvent&) override;
     virtual FReply OnMouseWheel(const FGeometry&, const FPointerEvent&) override;
@@ -84,7 +85,13 @@ private:
     int32 DragLift = 0;
     bool bBagOpen = false;
     bool bCampOpen = false;
-    bool bCharging = false;
+    int32 MeleeId = 0;
+    bool bReleaseMelee = false;
+    uint8 MeleeCue = 0;
+    TStrongObjectPtr<class USoundBase> MeleePing;
+    void CancelMelee();
+    void UpdateMelee();
+    void DrawMelee(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     bool bResumeLook = false;
     bool bAiming = false;
     double AimAlpha = 0;

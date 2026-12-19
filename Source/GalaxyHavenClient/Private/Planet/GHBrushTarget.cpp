@@ -52,8 +52,47 @@ int32 SGHPlanetView::OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const
     FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style, bool Enabled) const
 {
     if (!bBagOpen) DrawInstruments(Geo, Out, Layer);
+    if (MeleeId && IsMouseLook() && !bBuilding && Walker.IsValid()) DrawMelee(Geo, Out, Layer + 3);
     if (bWalking && (!bBagOpen || bPulling)) DrawTarget(Geo, Out, Layer + 3);
     return SCompoundWidget::OnPaint(Args, Geo, Clip, Out, Layer + 10, Style, Enabled);
+}
+
+void SGHPlanetView::DrawMelee(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const
+{
+    using namespace GH::ChartStyle;
+    using namespace GH::Melee;
+    const auto& Moves = Walker->Actions();
+    if (Moves.Current() != EGHMotion::Charge) return;
+    const int64 Age = Moves.HeldMs();
+    const bool bWarning = Age >= TimeoutMs - 500;
+    const bool bFull = Age >= FullMs;
+    const bool bFlash = bFull && Age < FullMs + 130;
+    const FVector2f Center(Geo.GetLocalSize() * .5f);
+    const float Radius = bWarning ? 18.f + .02f * (TimeoutMs - Age) : 28.f;
+    const FLinearColor Tint = bWarning ? Alert : bFlash ? FLinearColor::White : Age >= HeavyMs ? Gold : Cyan;
+    const auto Point = [Center](float T, float R)
+    {
+        return Center + R * FVector2f(FMath::Sin(2.f * PI * T), -FMath::Cos(2.f * PI * T));
+    };
+    const auto Ring = [&](float Fraction, FLinearColor Color, float Width, int32 Z)
+    {
+        TArray<FVector2f> Points;
+        Points.Reserve(49);
+        for (int32 I = 0; I <= 48; ++I) Points.Add(Point(Fraction * I / 48.f, Radius));
+        FSlateDrawElement::MakeLines(Out, Z, Geo.ToPaintGeometry(), MoveTemp(Points),
+            ESlateDrawEffect::None, Color, true, Width);
+    };
+    Ring(1.f, Ink, 7.f, Layer);
+    Ring(FMath::Min(1.f, float(Age) / FullMs), Tint, bFlash ? 6.f : 3.f, Layer + 1);
+    constexpr float Mark = float(HeavyMs) / FullMs;
+    const TArray<FVector2f> TickMark{Point(Mark, Radius-5), Point(Mark, Radius+5)};
+    FSlateDrawElement::MakeLines(Out, Layer+2, Geo.ToPaintGeometry(), TickMark,
+        ESlateDrawEffect::None, Light, true, 2.f);
+    const FString Label = bWarning ? FString::Printf(TEXT("%.1f 秒"), FMath::CeilToInt((TimeoutMs-Age)/100.)*.1) :
+        bFull ? TEXT("满蓄力") : Age >= HeavyMs ? TEXT("重击") : TEXT("轻蓄力");
+    FSlateDrawElement::MakeText(Out, Layer+2, Geo.ToPaintGeometry(FVector2f(70,22),
+        FSlateLayoutTransform(Center + FVector2f(-21,36))), Label,
+        FCoreStyle::GetDefaultFontStyle("Bold",11), ESlateDrawEffect::None, Tint);
 }
 
 void SGHPlanetView::DrawTarget(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const

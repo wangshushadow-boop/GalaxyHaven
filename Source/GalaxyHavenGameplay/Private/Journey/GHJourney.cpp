@@ -23,7 +23,7 @@ void UGHJourney::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifeti
     DOREPLIFETIME_CONDITION(UGHJourney, Journal, COND_OwnerOnly);
 }
 
-int32 UGHJourney::Send(EGHAction Action)
+int32 UGHJourney::Send(EGHAction Action, int32 PressId)
 {
     auto* Inventory = GetOwner()->FindComponentByClass<UGHInventoryComponent>();
     auto* StateActor = GetWorld()->GetGameState<AGHGalaxyGameState>();
@@ -39,6 +39,9 @@ int32 UGHJourney::Send(EGHAction Action)
     Sent.Building = StateActor->GetBuildRevision();
     Sent.Encounter = IsValid(Journal.Camp) && IsValid(Journal.Camp->Beast) ? Journal.Camp->Beast->Encounter() : 0;
     Sent.ChargeId = 0;
+    Sent.Fighter = nullptr;
+    Sent.TrainingTarget = nullptr;
+    Sent.Life = 0;
     if (auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>())
     {
         // 控制器可跨角色存在，旧角色的回执和蓄力编号不能带到新角色上。
@@ -48,8 +51,14 @@ int32 UGHJourney::Send(EGHAction Action)
             FirstPawnRequest = Sent.Id;
             ChargeRequest = 0;
         }
+        if (Action == EGHAction::Guard || Action == EGHAction::MultiHit)
+        {
+            Sent.Fighter = Pawn;
+            Sent.TrainingTarget = Sent.Encounter ? Journal.Camp->Beast.Get() : nullptr;
+            Sent.Life = Pawn->Actions().Life();
+        }
         if (Action == EGHAction::Charge) ChargeRequest = Sent.Id;
-        if (Action == EGHAction::ReleaseCharge || Action == EGHAction::CancelCharge) Sent.ChargeId = ChargeRequest;
+        if (Action == EGHAction::ReleaseCharge || Action == EGHAction::CancelCharge) Sent.ChargeId = PressId ? PressId : ChargeRequest;
         Pawn->Actions().Predict(Action, Sent.Id);
     }
     ServerAct(Sent);
@@ -87,10 +96,10 @@ void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
     // 回执中的业务结果可重放，动作校正始终取最新帧，不能把旧攻击重新播放一次。
     if (auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>())
         Response.Motion = Pawn->Actions().AuthorityFrame();
-    UE_LOG(LogTemp, Display, TEXT("Journey id=%d action=%d owner=%s result=%d replay=%d revision=%d inventory=%d layout=%d order=%d encounter=%d floor=%d"),
+    UE_LOG(LogTemp, Display, TEXT("Journey id=%d action=%d owner=%s result=%d replay=%d revision=%d inventory=%d layout=%d order=%d encounter=%d floor=%d serial=%d"),
         Response.Id, int32(Response.Action), *GetOwner()->GetName(), int32(Response.Result), Response.bReplay,
         Response.Revision, Response.Inventory, Response.Layout, Journal.OrderId, Request.Encounter,
-        IsValid(Journal.Mill) ? Journal.Mill->FloorId : 0);
+        IsValid(Journal.Mill) ? Journal.Mill->FloorId : 0, Response.Motion.Serial);
     ClientReceipt(Response);
 }
 

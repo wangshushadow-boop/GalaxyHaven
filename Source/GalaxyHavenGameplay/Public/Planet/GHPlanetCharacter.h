@@ -101,7 +101,8 @@ public:
 private:
     friend class AGHTrainingBeast;
     friend class FGHTrainingTest;
-    void ReceiveCounterattack();
+    void ReceiveCounterattack(const AGHTrainingBeast& Beast);
+    void StartStaminaRecovery();
     void ReturnToLanding();
     void RecoverStamina();
     UPROPERTY()
