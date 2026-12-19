@@ -27,7 +27,9 @@ Workspace/
 
 ## 构建与运行
 
-Windows 编译完成后，双击根目录的 [启动联机调试.bat](启动联机调试.bat) 进行一服双端联调。双击 [打开UE编辑器.bat](打开UE编辑器.bat) 进入工程。[运行游戏.bat](运行游戏.bat) 用于原有本地原型。启动脚本优先使用 `UE_ROOT`，未设置时依次查找 `../ThirdPart/UnrealEngine` 和 `../UnrealEngine`。
+Windows 编译完成后，双击根目录唯一的启动脚本 [运行游戏.bat](运行游戏.bat)。输入 **1** 或直接回车启动一个客户端，输入 **2** 后回车启动两个客户端。脚本用已编译的 UE 启动一个仅监听本机的专用服务器，所有窗口自动连接并降落到同一颗共享星球。默认使用正常开局物品。按 **1** 拿起镐，按 **3** 预览地基，按 **Tab** 打开背包。关闭最后一个游戏窗口后本次专服随之结束，当前版本不保存本局进度。
+
+启动脚本优先使用 `UE_ROOT`，未设置时依次查找 `../ThirdPart/UnrealEngine` 和 `../UnrealEngine`。
 
 在游戏仓库根目录操作。需要 Git、Python 3.9+、CMake 和 CTest。两个平台均使用 C++20，在当前系统原生构建。运行 `build tools` 可独立验证规则库，无需编译编辑器。
 
@@ -52,7 +54,7 @@ Windows 编译完成后，双击根目录的 [启动联机调试.bat](启动联�
 | 编译、测试并安装规则库 | `python Scripts/workspace.py build tools` | `./Scripts/build.sh tools` |
 | 构建游戏编辑器目标 | `python Scripts/workspace.py build editor` | `./Scripts/build.sh editor` |
 | 启动编辑器 | `python Scripts/workspace.py run editor` | `./Scripts/run.sh editor` |
-| 单机进入家园 | `python Scripts/workspace.py run standalone` | `./Scripts/run.sh standalone` |
+| 运行游戏（将 `1` 改为 `2` 可开双端） | `python Scripts/workspace.py run play --clients 1 --seed 2026` | `./Scripts/run.sh play --clients 1 --seed 2026` |
 | 本机一服双端 | `python Scripts/workspace.py run multiplayer --seed 2026` | `./Scripts/run.sh multiplayer --seed 2026` |
 | 联调服务端 | `python Scripts/workspace.py run server` | `./Scripts/run.sh server` |
 | 联调客户端 | `python Scripts/workspace.py run client` | `./Scripts/run.sh client` |
@@ -61,11 +63,11 @@ Windows 可将 `python` 换成本机的 `py -3` 或 `python3.14`。Linux 的三�
 
 - `setup` 仅在缺少 GameTools 时克隆并检出锁定提交，保留已有工作树的分支和改动。首次 `setup` 或构建 UE 目标会下载 [FastNoiseLite 1.1.1](https://github.com/Auburn/FastNoiseLite/tree/v1.1.1/Cpp) 的 C++ 头文件（MIT），校验 SHA-256 后缓存在 `BuildArtifacts/FastNoiseLite/`，后续可离线复用。
 - `build` 支持 `tools`、`editor`、`game`、`client`、`server` 和 `all`（默认）。所有 UE 目标均先构建规则库，再按 Development 配置编译。
-- `run` 要求已编译 UnrealEditor 和 GalaxyHavenEditor。联调使用编辑器的 `-server` 与 `-game` 模式，独立打包和部署尚未接入。
+- `run` 要求已编译 UnrealEditor 和 GalaxyHavenEditor。使用编辑器的 `-server` 与 `-game` 模式。
 
 ### 满材料建造测试
 
-Windows 双击 [启动建造测试.bat](启动建造测试.bat)，或运行 `python Scripts/workspace.py run building --seed 2026`。脚本启动一个仅监听本机的开发专用服和一个游戏窗口。按 **Tab** 查看背包，木材 10 份，泥土、石材、铁矿、铜矿各 2048 份。私人箱子需自行建造。关闭游戏窗口后本次测试服随之结束，重新启动会重置场景和背包。
+开发时运行 `python Scripts/workspace.py run building --seed 2026`。脚本启动一个仅监听本机的开发专用服和一个游戏窗口。按 **Tab** 查看背包，木材 10 份，泥土、石材、铁矿、铜矿各 2048 份。私人箱子需自行建造。关闭游戏窗口后本次测试服随之结束，重新启动会重置场景和背包。
 
 落地后按 **Tab**，把「地基」拖到平地，绿色预览处松开左键。再开背包，把木材、石材、铁矿或铜矿拖到地基顶面铺一块积木。也可以按 **B** 打开建造页，单击「地基」后在绿色预览处再点左键放置，用 **G** 切换积木，**C** 换材质。积木按实际用量扣料。在工具页单击挖掘镐或钻机后可直接施工，收获超过 2048 份后仍入库。填充使用泥土，不消耗库存。[完整建造按键](#自由建造与拆除)
 
@@ -73,7 +75,7 @@ Windows 双击 [启动建造测试.bat](启动建造测试.bat)，或运行 `pyt
 
 ### 独立调试窗口
 
-Windows 编译编辑器后，双击 [启动调参联调.bat](启动调参联调.bat)，或从本目录运行以下命令。普通联调默认关闭工具。调参模式只面向本机开发环境，专服额外启用训练，客户端各自独立运行。
+编译编辑器后，从项目根目录运行以下命令。普通联调默认关闭工具。调参模式只面向本机开发环境，专服额外启用训练，客户端各自独立运行。
 
 ~~~powershell
 python Scripts/workspace.py run multiplayer --seed 2026 --debug-window
@@ -109,7 +111,7 @@ python Tests/verify_journey.py DebugDisabled DebugInspect --max-fps 60
 
 ### 本机联机调试
 
-Windows 双击 [启动联机调试.bat](启动联机调试.bat)。脚本先启动仅监听本机的编辑器服务端（种子 2026），等它开始监听后，再打开两个独立窗口连接实际端口。地表校验通过后，两名玩家自动降落在同一颗星球上。按住 Shift 和 W 快跑，按空格跳跃，在另一个窗口观察动作。按 Esc 释放鼠标以切换窗口。
+运行 `python Scripts/workspace.py run multiplayer --seed 2026`。脚本先启动仅监听本机的编辑器服务端（种子 2026），等它开始监听后，再打开两个独立窗口连接实际端口。地表校验通过后，两名玩家自动降落在同一颗星球上。按住 Shift 和 W 快跑，按空格跳跃，在另一个窗口观察动作。按 Esc 释放鼠标以切换窗口。
 
 每次启动的日志保存在 `Saved/Logs/NetDebug-*/`。在 `Server.log` 中查找两条 `Join succeeded` 和 `GalaxyHaven landing`。对照服务端与两个客户端的 `GalaxyHaven planet` 和 `GalaxyHaven home ready`，检查星球编号、生成器版本、地表种子、直径、区块数和 CRC 一致。结束时关闭两个客户端和服务端日志窗口。需要分开启动时，可在不同终端运行 `run server` 和 `run client`，客户端可加 `--address 127.0.0.1:7777`。
 
@@ -154,7 +156,7 @@ python Scripts/workspace.py galaxy --seed 2026 --homes 1
 
 星表版本 1 的 `nodes` 包含稳定编号、类型、资源、直径和地表种子。`links` 为双向航线。导出坐标按星盘半径归一化，+Y 向上，间距至少 0.14。生成器以十万分之一星盘半径为单位取整。地表尺寸单独用米表示。每个星位最多尝试 32 次，失败时不返回残缺星图。家园按调用顺序追加，编号重复或无空间时保留原图。需要保留布局时应保存生成结果和版本，避免依赖跨平台浮点计算完全一致。
 
-[UE 世界子系统](Source/GalaxyHavenGameplay/Private/Galaxy/GHGalaxySubsystem.cpp)在单机或服务端进入世界时生成公共星图。可用 `python Scripts/workspace.py run server --seed 3141` 或地图 URL 参数 `?GalaxySeed=3141` 指定种子。[GameState](Source/GalaxyHavenGameplay/Public/Galaxy/GHGalaxyGameState.h)向客户端同步公共星球和上游航线。客户端不重新抽样，日志中可搜索 `GalaxyHaven chart ready`。
+[UE 世界子系统](Source/GalaxyHavenGameplay/Private/Galaxy/GHGalaxySubsystem.cpp)在服务端进入世界时生成公共星图。可用 `python Scripts/workspace.py run server --seed 3141` 或地图 URL 参数 `?GalaxySeed=3141` 指定种子。[GameState](Source/GalaxyHavenGameplay/Public/Galaxy/GHGalaxyGameState.h)向客户端同步公共星球和上游航线。客户端不重新抽样，日志中可搜索 `GalaxyHaven chart ready`。
 
 ### 共享星球
 
@@ -505,6 +507,10 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 | 打断与缓存 | 翻滚、滑铲、疾步可立即打断蓄力，普攻 180 毫秒后、重击 360 毫秒后可打断。客户端缓存闪避输入，专用服最多保留一次提前松开的普攻，220 毫秒到期。执行前重新检查动作和目标 |
 | 机械独轮车 | 在营地 7.5 米内、未绑定绞盘时，空手或按座位许可持弓上车，速度上限 10.5 米/秒。上下车都检查脚下支撑和碰撞。骑乘时可在允许的扇区内[射箭](#长剑和弓箭)，禁止近战、起跳、蹲伏、翻滚、使用工具和采集 |
 
+**近战操作**　空手或持剑时，左键轻点连击，按住蓄力，松开出招。提前轻点只保留最早的一次，满 200 毫秒改为长按，清掉待出手的轻点。若此时上一击尚未结束，继续按住可在收招后进入蓄力，收招前松开则放弃这次输入。翻滚优先于疾步，疾步优先于松键。疾步被拒或翻滚仍在冷却时保留原按压。换装、打开背包、失焦和超时后须重新按下左键。K 只负责装备长剑。
+
+**手感调试**　以 `--debug-window` 启动联机调试，按 F10，搜 `Melee.`。普攻伤害、时长、缓存、连段与闪避窗口、蓄力分档和攻击力按本次按下的快照结算。预览同时显示三段伤害、可接招区间和蓄力曲线。`Movement.ChargeScale` 控制移速上限。`Melee.WarnMs`、`Melee.FlashMs`、`Melee.NoticeMs`、`Melee.HeavyPitch`、`Melee.FullPitch` 和 `Audio.MeleeVolume` 分别控制本机倒计时、闪光、提示时长、两档音高和音量。
+
 **A7 接触与受击**　左键松开先起招或缓存，破风和挥动可以预演。[专服接触判定](Source/GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp)只检查按下时选定的目标，出手时锁定沿地表的朝向。前两击在起手后 [90,145) 毫秒判定，第三击为 [115,170)，轻蓄、重击、满蓄分别为 [135,210)、[170,250)、[200,300)。移动可以进入或退出接触范围。默认正面同高时，拳和剑到兽中心的最远水平距离分别约 1.7 米和 2.3 米，包含一次兽体半径。背身、超距和被墙挡住时不会造成伤害。挥空仍可接下一段。
 
 [命中反馈](Source/GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp)以专服的实际扣血和防御结果为准。甲命中时有短暂上身停留、碰撞声、接触闪光和伤害数字。乙看见动作和受击，镜头保持独立。弓箭沿用原有弹道与弹药，命中只提示一次。普通近战可让野怪短暂硬直、沿地表后退，第三击、重击和满蓄在保护期外可打断野怪预警。训练兽原地反击，玩家保持原移动规则。抬升只影响模型。
@@ -512,6 +518,8 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 **调节打击感**　在地表按 **F9** 循环切换正常、减弱、关闭镜震与闪光。控制台 `gh.FeedbackVolume 0` 静音近战反馈，设为 1 恢复。F10 搜 `Melee.` 改武器触及距离、角度、接触窗、硬直和击退，按下时锁定一招的数值。调 `Feedback.` 或 `Audio.` 只改本机。监控页橙色时间条是本招接触窗。`Feedback.InspectShot` 设为 1 回看最新一次，2 到 32 查看更早记录，0 关闭。[参数表](Source/GalaxyHavenGameplay/Public/Debug/GHHitFeedbackParams.inl)列出每项范围与初始值。
 
 **A7 复测**　在项目根目录运行 `python Tests/verify_journey.py ContactServer HitFeedback HitControl HitDebug HitRace --max-fps 60`。可加 `--lag-ms 30 --variance-ms 10`，两侧发包单独加延迟。新终端设置 `GH_POSE_FRAMES=1` 可留测试关键帧，`GH_HIT_AUDIO=1` 让 HitFeedback 等战斗用例第一端启用声音。同时启用截帧和声音时，HitFeedback 使用引擎离线混音，并将第一端游戏音轨保存为 `Client1-Hit.wav`。`GH_HIT_LOSS=1` 让这些用例三端各模拟 2% 发包丢失。单独设置 `GH_HIT_TRAFFIC=1` 运行 HitFeedback 可按路由统计命中 RPC 数量和字节。性能采样单独设置 `GH_HIT_SOAK=1` 运行 HitFeedback，关闭截帧。测试入口按帧汇总触及判定和表现函数的微秒开销，不能代替整帧或 GPU 性能分析。交互联机可运行 `python Scripts/workspace.py run multiplayer --seed 2026 --debug-window`。
+
+**联机复测**　运行 `python Tests/verify_journey.py Server TrainingServer Actions MeleeInput MeleeCancel DebugServer --max-fps 60`。将帧率上限改为 30 或 120，追加 `--lag-ms 30 --variance-ms 10` 可检查网络抖动。设置 `GH_POSE_FRAMES=1` 可保留满蓄和超时前的画面。脚本从 `LogGHMelee` 对比操作端和专服的按压编号、时长与档位，专服决定最终结算。
 
 专用服执行[训练兽状态树](Content/GalaxyHaven/AI/ST_TrainingBeast.uasset)。训练兽发现玩家后进入警戒，受击后向参与者预警约 0.9 秒，再出招并恢复。反击时复核距离、遮挡和闪避，预警后加入的玩家从下一轮开始受威胁。倒地打断当前行为，8 秒后刷新并更换代次。客户端显示动作、感叹号和剩余生命。
 
