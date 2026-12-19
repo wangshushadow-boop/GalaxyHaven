@@ -1,6 +1,7 @@
 #include "Building/GHHomeBuilding.h"
 #include "Building/GHBuildGeometry.h"
 #include "Building/GHBlockMaterial.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include <gametools/destruction/stability.hpp>
 
 namespace GH::Building
@@ -108,7 +109,7 @@ namespace GH::Building
         }
 
         // 接触点围成的区域必须覆盖合力作用点。保留 10 cm 误差，避免边界浮点抖动。
-        bool BearsLoad(const FNode& Base)
+        bool BearsLoad(const FNode& Base, double Scale)
         {
             TArray<FVector2D,TInlineAllocator<9>> Points;
             for (int32 I = 0; I < 9; ++I)
@@ -117,7 +118,7 @@ namespace GH::Building
                     const auto Point = Base.Part->Footing(I);
                     Points.Add(FVector2D(Point.X,Point.Y));
                 }
-            if (Points.Num() < 3 || Base.Weight > Load::BearingKN * Points.Num()) return false;
+            if (Points.Num() < 3 || Base.Weight > Load::BearingKN * Points.Num() * Scale) return false;
             const FVector2D Center = Base.FirstMoment / Base.Weight;
             const double Margin = Base.Part->Kind == EPart::Fence ? 1. : Load::MarginCm;
             bool bHasArea = false;
@@ -140,7 +141,7 @@ namespace GH::Building
         }
 
         // 试放与拆件共用单轮静载计算。下层失效后，上层在下一轮重新分配载荷。
-        bool ApplyLoads(FNodes& Nodes, FCuts& Cuts, TArray<int32>* Failed = nullptr)
+        bool ApplyLoads(FNodes& Nodes, FCuts& Cuts, double Scale, TArray<int32>* Failed = nullptr)
         {
             bool bChanged = false;
             for (auto& Node : Nodes)
@@ -201,7 +202,7 @@ namespace GH::Building
                     if (!--Nodes[I].Above) Order.Add(I);
                 }
 
-                bool bStable = IsRoot(Kind) ? BearsLoad(Node) : !Below.IsEmpty();
+                bool bStable = IsRoot(Kind) ? BearsLoad(Node, Scale) : !Below.IsEmpty();
                 if (IsDeck(Kind))
                 {
                     // 楼板至少两处支承，不能所有支点都挤在同一条边。
@@ -215,14 +216,14 @@ namespace GH::Building
                     }
                     bStable = Below.Num() >= 2 && Min.X <= .01 && Min.Y <= .01 && Max.X >= -.01 && Max.Y >= -.01;
                 }
-                if (Kind == EPart::Block) bStable &= Node.Weight <= Node.Capacity;
-                if (Kind == EPart::Post) bStable &= Node.Weight <= Load::PostKN;
-                if (Kind == EPart::Wall) bStable &= Node.Weight <= Load::WallKN;
-                if (Kind == EPart::Beam) bStable &= Node.Weight <= Load::BeamKN;
+                if (Kind == EPart::Block) bStable &= Node.Weight <= Node.Capacity * Scale;
+                if (Kind == EPart::Post) bStable &= Node.Weight <= Load::PostKN * Scale;
+                if (Kind == EPart::Wall) bStable &= Node.Weight <= Load::WallKN * Scale;
+                if (Kind == EPart::Beam) bStable &= Node.Weight <= Load::BeamKN * Scale;
                 if (Below.Num() == 1 && (Kind == EPart::Roof || Kind == EPart::Beam))
                 {
                     const double Torque = (Node.FirstMoment - Below[0]->Center * Node.Weight).Size() / 100;
-                    bStable &= Torque <= Load::MomentKNm;
+                    bStable &= Torque <= Load::MomentKNm * Scale;
                 }
                 if (!bStable)
                 {
@@ -251,7 +252,7 @@ namespace GH::Building
         }
     }
 
-    TArray<int32> Failures(const TArray<FPiece>& Pieces, const FTransform& Floor, const FPiece* Candidate)
+    TArray<int32> Failures(const TArray<FPiece>& Pieces, const FTransform& Floor, const FPiece* Candidate, double Scale)
     {
         FNodes Nodes;
         const auto Add = [&](const FPiece& P, int32 Index)
@@ -267,7 +268,7 @@ namespace GH::Building
 
         FCuts Cuts;
         TArray<int32> Failed;
-        while (ApplyLoads(Nodes, Cuts, &Failed)) {}
+        while (ApplyLoads(Nodes, Cuts, Scale, &Failed)) {}
         return Failed;
     }
 
@@ -289,7 +290,8 @@ namespace GH::Building
         return {D::SupportStatus::Success, MoveTemp(Graph.detached_groups)};
     }
 
-    static TArray<TArray<int32>> SolveGroups(FNodes& Nodes, TConstArrayView<uint64> Broken, bool bDirected)
+    static TArray<TArray<int32>> SolveGroups(FNodes& Nodes, TConstArrayView<uint64> Broken, bool bDirected,
+        double Scale, bool* Invalid = nullptr)
     {
         namespace D = gametools::destruction;
         FCuts Cuts;
@@ -320,7 +322,11 @@ namespace GH::Building
                 }
             }
             const auto Graph = bDirected ? DirectedSupport(Ids, Anchors, Links) : D::analyze_support(Ids, Anchors, Links);
-            if (Graph.status != D::SupportStatus::Success) return {};
+            if (Graph.status != D::SupportStatus::Success)
+            {
+                if (Invalid) *Invalid = true;
+                return {};
+            }
             bool bChanged = false;
             for (const auto& Group : Graph.detached_groups)
             for (auto Id : Group)
@@ -330,7 +336,7 @@ namespace GH::Building
                 Node->bFailed = true;
             }
             // 先排除失去锚点的构件，再对仍连通部分传力。每次重算至少多一个失效构件。
-            if (ApplyLoads(Nodes, Cuts) || bChanged) continue;
+            if (ApplyLoads(Nodes, Cuts, Scale) || bChanged) continue;
             TArray<TArray<int32>> Groups;
             for (const auto& Group : Graph.detached_groups)
             {
@@ -341,17 +347,15 @@ namespace GH::Building
         }
     }
 
-    TArray<TArray<int32>> DetachedGroups(const TArray<FPiece>& Pieces, int32 FloorId, TConstArrayView<uint64> Broken)
+    static void AddNode(FNodes& Nodes, const FPiece& P)
     {
-        if (FloorId <= 0) return {};
-        FNodes Nodes;
-        for (const auto& P : Pieces)
-        {
-            if (!P.Fixed() || P.FloorId != FloorId) continue;
-            if (P.Id <= 0) return {};
-            const auto Local = P.Floor.InverseTransformPosition(P.Pose().GetLocation());
-            Nodes.Add(FNode{&P, INDEX_NONE, FVector2D(Local.X, Local.Y)});
-        }
+        const auto Local = P.Floor.InverseTransformPosition(P.Pose().GetLocation());
+        Nodes.Add(FNode{&P, INDEX_NONE, FVector2D(Local.X, Local.Y)});
+    }
+
+    static TArray<TArray<int32>> EvaluateGroups(FNodes& Nodes, TConstArrayView<uint64> Broken,
+        double Scale, bool* Invalid = nullptr)
+    {
         if (Nodes.IsEmpty()) return {};
         // 按稳定 ID 固定分力求和顺序。数组重排不会改变临界载荷或输出组序。
         Nodes.Sort([](const FNode& A, const FNode& B) { return A.Part->Id < B.Part->Id; });
@@ -368,14 +372,67 @@ namespace GH::Building
         if (!bLayered && Nodes.ContainsByPredicate([](const FNode& N) { return N.Part->Kind == EPart::Post; }))
         {
             auto Shadow = Nodes;
-            const auto Legacy = SolveGroups(Shadow, Broken, false);
-            const auto Directed = SolveGroups(Nodes, Broken, true);
+            const auto Legacy = SolveGroups(Shadow, Broken, false, Scale, Invalid);
+            const auto Directed = SolveGroups(Nodes, Broken, true, Scale, Invalid);
             if (Legacy != Directed)
                 UE_LOG(LogTemp, Warning, TEXT("GalaxyHaven support mismatch floor=%d D1=%d D3=%d"),
-                    FloorId, Legacy.Num(), Directed.Num());
+                    Nodes[0].Part->FloorId, Legacy.Num(), Directed.Num());
             return bDirected ? Directed : Legacy;
         }
 #endif
-        return SolveGroups(Nodes, Broken, bDirected);
+        return SolveGroups(Nodes, Broken, bDirected, Scale, Invalid);
     }
+
+    TArray<TArray<int32>> DetachedGroups(const TArray<FPiece>& Pieces, int32 FloorId, TConstArrayView<uint64> Broken,
+        double Scale)
+    {
+        if (FloorId <= 0) return {};
+        FNodes Nodes;
+        for (const auto& P : Pieces)
+        {
+            if (!P.Fixed() || P.FloorId != FloorId) continue;
+            if (P.Id <= 0) return {};
+            AddNode(Nodes, P);
+        }
+        return EvaluateGroups(Nodes, Broken, Scale);
+    }
+}
+
+FString AGHGalaxyGameState::CheckBuildRules(TOptional<double> NewCapacity, bool bChangeWood, bool bChangeStone) const
+{
+    using namespace GH::Building;
+    // 只试算。已脱落构件、库存、受损格、建筑版本和物理场景均不参与写入。
+    TMap<int32, FNodes> Floors;
+    int32 Unmatched = 0;
+    if (bChangeWood || bChangeStone)
+        for (const auto& Floor : BlockDamage) Unmatched += Floor.Value.Num();
+    for (const auto& Part : HomePieces)
+    {
+        if (!Part.Fixed()) continue;
+        if (NewCapacity.IsSet())
+        {
+            if (Part.Id <= 0 || Part.FloorId <= 0) return TEXT("构件编号无效，无法复核承载");
+            AddNode(Floors.FindOrAdd(Part.FloorId), Part);
+        }
+        if (!Unmatched || Part.Kind != EPart::Block) continue;
+        const auto* Damaged = BlockDamage.Find(Part.FloorId);
+        if (!Damaged) continue;
+        for (int32 I = 0; I < Part.Cells.Num(); I += 2)
+        {
+            if (!Damaged->Contains(Block::KeyAt(Part.Cells, I))) continue;
+            if (Block::MatAt(Part.Cells, I) == Block::Wood ? bChangeWood : bChangeStone)
+                return FString::Printf(TEXT("地基 %d 存在该材质的受损格，修复后才能调整耐久"), Part.FloorId);
+            --Unmatched;
+        }
+    }
+    if (Unmatched) return TEXT("受损记录与静态积木不一致，无法调整耐久");
+    for (auto& Floor : Floors)
+    {
+        bool bInvalid = false;
+        const auto Failed = EvaluateGroups(Floor.Value, {}, NewCapacity.GetValue(), &bInvalid);
+        if (bInvalid) return TEXT("支撑关系无效，无法复核承载");
+        if (!Failed.IsEmpty())
+            return FString::Printf(TEXT("地基 %d 将有 %d 组构件失稳，已拒绝此次调整"), Floor.Key, Failed.Num());
+    }
+    return {};
 }

@@ -18,6 +18,8 @@
 #include "Layout/WidgetPath.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
+#include "Debug/GHDebug.h"
+#include "Debug/Inspect/GHDebugPlacement.h"
 #include "EngineUtils.h"
 #include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
@@ -36,6 +38,17 @@
 namespace
 {
     using GH::Planet::HomeCenter;
+    float BuildInput(const UWorld* World, EGHParam Id, const TAutoConsoleVariable<float>& Variable)
+    {
+        if (GH::Debug::Enabled() && World)
+        {
+            auto* Store = World->GetSubsystem<UGHDebugTuning>();
+            const double Baseline = Variable.GetValueOnGameThread();
+            if (Store->Baseline(Id) != Baseline) Store->SetBaseline(Id, Baseline);
+            return float(Store->Get(Id));
+        }
+        return Variable.GetValueOnGameThread();
+    }
     constexpr double MaxZoomMeters = 60000;
 
     // 仅影响本地发起下一笔施工的节奏。权威范围和高度使用家园下发的配置。
@@ -52,6 +65,14 @@ namespace
 void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Controller, const FGHChartPlanet& Home)
 {
     Player = Controller;
+    if (GH::Debug::Enabled())
+    {
+        auto* Store = Controller->GetWorld()->GetSubsystem<UGHDebugTuning>();
+        Store->SetBaseline(EGHParam::BuildRepeat, BuildRepeatSeconds.GetValueOnGameThread());
+        Store->SetBaseline(EGHParam::BuildReply, BuildReplySeconds.GetValueOnGameThread());
+        Store->SetBaseline(EGHParam::BuildPixels, BuildMovePixels.GetValueOnGameThread());
+        Store->SetBaseline(EGHParam::BuildGround, BuildGroundMoveCm.GetValueOnGameThread());
+    }
     MeleePing.Reset(LoadObject<USoundBase>(nullptr, TEXT("/Engine/EngineSounds/1kSineTonePing.1kSineTonePing")));
     bNetworkPlayer = Controller->GetNetMode() == NM_Client;
     auto* State = Controller->GetWorld()->GetGameState<AGHGalaxyGameState>();
@@ -207,7 +228,9 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
             const double Forward = Held(EKeys::W,EKeys::Up) - Held(EKeys::S,EKeys::Down);
             const double Right = Held(EKeys::D,EKeys::Right) - Held(EKeys::A,EKeys::Left);
             const FVector Up = -Walker->GetCharacterMovement()->GetGravityDirection();
-            Walker->AddMovementInput((Heading * Forward + Up.Cross(Heading) * Right).GetSafeNormal());
+            const double Vertical = Walker->GetCharacterMovement()->IsFlying() ?
+                HeldKeys.Contains(EKeys::SpaceBar) - HeldKeys.Contains(EKeys::C) : 0.;
+            Walker->AddMovementInput((Heading * Forward + Up.Cross(Heading) * Right + Up * Vertical).GetSafeNormal());
             return;
         }
     }
@@ -409,12 +432,13 @@ void SGHPlanetView::UpdateMelee()
 
     if (Moves.Current() != EGHMotion::Charge) return;
     const int64 Age = Moves.HeldMs();
-    const uint8 Cue = Age >= GH::Melee::FullMs ? 2 : Age >= GH::Melee::HeavyMs ? 1 : 0;
+    const auto& Timing = Moves.ChargeTiming();
+    const uint8 Cue = Age >= Timing.FullMs ? 2 : Age >= Timing.HeavyMs ? 1 : 0;
     if (Cue > MeleeCue)
     {
         MeleeCue = Cue;
         if (MeleePing.IsValid())
-            UGameplayStatics::PlaySound2D(Player.Get(), MeleePing.Get(), .25f, Cue == 2 ? .88f : .33f);
+            UGameplayStatics::PlaySound2D(Player.Get(), MeleePing.Get(), float(GH::Debug::Read(Player->GetWorld(), EGHParam::MeleeVolume)), Cue == 2 ? .88f : .33f);
     }
 }
 
@@ -583,17 +607,20 @@ void SGHPlanetView::OnMouseCaptureLost(const FCaptureLostEvent&)
 void SGHPlanetView::RotateView(FVector2D Delta)
 {
     const FVector Up = -Walker->GetCharacterMovement()->GetGravityDirection();
-    const double Sensitivity = bAiming ? .48 : 1.;
+    const auto* World = Walker->GetWorld();
+    const double Sensitivity = GH::Debug::Read(World, EGHParam::Sensitivity) *
+        (bAiming ? GH::Debug::Read(World, EGHParam::AimSensitivity) : 1.);
     Heading = Heading.RotateAngleAxis(FMath::RadiansToDegrees(Delta.X * .006 * Sensitivity), Up);
     // 施工时远处的落点对俯角更敏感，浅俯角放慢微调，近处加快向前推的响应。
-    double PitchScale = 1.;
+    double PitchScale = GH::Debug::Read(World, EGHParam::VerticalSensitivity);
     if (IsMouseLook() && (bBuilding || HasTerrainTool()) && CurrentDistance <= 850.)
     {
         const double Down = -Elevation;
         const double Fine = FMath::SmoothStep(0.,7.,Down) * (1. - FMath::SmoothStep(10.,21.,Down));
-        PitchScale = 1. - .65*Fine + .35*FMath::SmoothStep(21.,36.,Down);
+        PitchScale *= 1. - .65*Fine + .35*FMath::SmoothStep(21.,36.,Down);
     }
-    Elevation = FMath::Clamp(Elevation - FMath::RadiansToDegrees(Delta.Y * .005 * Sensitivity * PitchScale),-78.,70.);
+    Elevation = FMath::Clamp(Elevation - FMath::RadiansToDegrees(Delta.Y * .005 * Sensitivity * PitchScale),
+        GH::Debug::Read(World, EGHParam::PitchLow),GH::Debug::Read(World, EGHParam::PitchHigh));
 }
 
 FReply SGHPlanetView::OnMouseMove(const FGeometry&, const FPointerEvent& Mouse)
@@ -688,7 +715,7 @@ FReply SGHPlanetView::OnMouseWheel(const FGeometry&, const FPointerEvent& Mouse)
             return RotatePart(Step, Mouse.IsShiftDown(), Mouse.IsAltDown());
         }
         // 每格缩放至 82%，远端沿用 60 km 数值保护。
-        CameraDistance = FMath::Clamp(CameraDistance * FMath::Pow(.82, double(Mouse.GetWheelDelta())), 5., MaxZoomMeters * 100);
+        CameraDistance = FMath::Clamp(CameraDistance * FMath::Pow(GH::Debug::Read(Player->GetWorld(),EGHParam::ZoomRatio), double(Mouse.GetWheelDelta())), 5., MaxZoomMeters * 100);
         return FReply::Handled();
     }
     Altitude = FMath::Clamp(Altitude * FMath::Pow(.82, Mouse.GetWheelDelta()), .05, MaxZoomMeters);
@@ -738,21 +765,23 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
     Heading = FVector::VectorPlaneProject(Transport.RotateVector(Heading),Up).GetSafeNormal();
     PreviousUp = Up;
     const FQuat Frame = FRotationMatrix::MakeFromXZ(Heading, Up).ToQuat();
+    const auto Tune = [this](EGHParam Id) { return GH::Debug::Read(Walker->GetWorld(), Id); };
+    Elevation = FMath::Clamp(Elevation,Tune(EGHParam::PitchLow),Tune(EGHParam::PitchHigh));
     const FQuat Look = Frame * FRotator(Elevation,0,0).Quaternion();
 
     // 对数空间阻尼使从近景到整星的滚轮响应一致。焦点按行星半径从角色过渡到球心。
     const double LogDelta = FMath::Loge(CameraDistance/CurrentDistance);
     CurrentDistance = FMath::Abs(LogDelta) < .0001 ? CameraDistance :
-        CurrentDistance * FMath::Exp(LogDelta * (1 - FMath::Exp(-9. * DeltaSeconds)));
+        CurrentDistance * FMath::Exp(LogDelta * (1 - FMath::Exp(-Tune(EGHParam::ZoomSpeed) * DeltaSeconds)));
     const double Scale = FMath::Max(1., Terrain->Radius()/30.);
     const double Focus = FMath::SmoothStep(3500.*Scale,12500.*Scale,CurrentDistance);
     // 朝向随 UE 移动包发送，瞄准时可侧移、倒退而不转身。
     if (Player.IsValid()) Player->SetControlRotation(Heading.Rotation());
-    AimAlpha = FMath::FInterpTo(AimAlpha,bAiming ? 1. : 0.,DeltaSeconds,16.);
-    const double Distance = FMath::Lerp(CurrentDistance,FMath::Min(CurrentDistance,215.),AimAlpha);
+    AimAlpha = FMath::FInterpTo(AimAlpha,bAiming ? 1. : 0.,DeltaSeconds,Tune(EGHParam::AimInterp));
+    const double Distance = FMath::Lerp(CurrentDistance,FMath::Min(CurrentDistance,Tune(EGHParam::CameraArm)),AimAlpha);
     // 拖放或切换光标模式时保持同一肩侧视点，避免同一个屏幕坐标在下一帧偏移半米。
-    const double Shoulder = (50. + 12.*AimAlpha) * FMath::SmoothStep(75.,150.,Distance);
-    const FVector Target = Walker->GetActorLocation() + Up*(25. + 14.*AimAlpha);
+    const double Shoulder = (Tune(EGHParam::Shoulder) + 12.*AimAlpha) * FMath::SmoothStep(75.,150.,Distance);
+    const FVector Target = Walker->GetActorLocation() + Up*(Tune(EGHParam::CameraHeight) + 14.*AimAlpha);
     // 锁定施工时抬高机位。释放光标保留当前构图，直接用背包拖放则沿用原视角。
     if (!bBuilding && !HasTerrainTool()) bWorkView = false;
     else if (IsMouseLook()) bWorkView = true;
@@ -762,7 +791,7 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
         // 常用俯角下维持稳定的等效肩高，避免抬头时相机同时下沉、落点在坡上几乎不动。
         // 沿镜头上方偏移，贴身、仰视和俯视脚下时平滑收回。
         const double Down = -Look.GetForwardVector().Dot(Up);
-        Lift = 100. * FMath::SmoothStep(-.45,.35,Down) * Look.GetUpVector().Dot(Up) *
+        Lift = Tune(EGHParam::WorkLift) * FMath::SmoothStep(-.45,.35,Down) * Look.GetUpVector().Dot(Up) *
             FMath::SmoothStep(110.,360.,Distance);
     }
     const FVector Pivot = FMath::Lerp(Target + Look.GetRightVector()*Shoulder + Look.GetUpVector()*Lift,HomeCenter,Focus);
@@ -773,13 +802,13 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
     {
         FHitResult Hit;
         if (Camera->GetWorld()->SweepSingleByChannel(Hit,Target,Desired,FQuat::Identity,ECC_Visibility,
-            FCollisionShape::MakeSphere(12.f),FCollisionQueryParams(SCENE_QUERY_STAT(ExplorerCamera),false,Walker.Get())))
+            FCollisionShape::MakeSphere(float(Tune(EGHParam::CameraProbe))),FCollisionQueryParams(SCENE_QUERY_STAT(ExplorerCamera),false,Walker.Get())))
             Limit = Hit.Time;
     }
-    ArmFraction = CurrentDistance > 850 ? 1. : FMath::Min(Limit,FMath::FInterpTo(ArmFraction,1.,DeltaSeconds,10.));
+    ArmFraction = CurrentDistance > 850 ? 1. : FMath::Min(Limit,FMath::FInterpTo(ArmFraction,1.,DeltaSeconds,Tune(EGHParam::CameraRecover)));
     const FVector CameraPoint = FMath::Lerp(Target,Desired,ArmFraction);
     Camera->SetActorLocationAndRotation(CameraPoint,Look);
-    Camera->GetCameraComponent()->SetFieldOfView(float(90. - 24.*AimAlpha));
+    Camera->GetCameraComponent()->SetFieldOfView(float(Tune(EGHParam::BaseFov) - Tune(EGHParam::AimFov)*AimAlpha));
     // 贴墙拉近时连同手中模型一起隐藏。保留收起工具时各组件自身的可见性。
     const bool bClose = ArmFraction * Distance <= 75;
     if (Walker->GetMesh()->bHiddenInGame != bClose) Walker->GetMesh()->SetHiddenInGame(bClose,true);
@@ -920,7 +949,7 @@ int32 SGHPlanetView::SubmitPlacement(const FGHBuildRequest& Request)
 {
     if (PendingPlacement || !Walker.IsValid()) return 0;
     PendingPlacement = Walker->SubmitBuild(Request);
-    PlacementDeadline = FPlatformTime::Seconds() + FMath::Clamp(BuildReplySeconds.GetValueOnGameThread(), .5f, 60.f);
+    PlacementDeadline = FPlatformTime::Seconds() + FMath::Clamp(BuildInput(Player->GetWorld(),EGHParam::BuildReply,BuildReplySeconds), .5f, 60.f);
     return PendingPlacement;
 }
 
@@ -937,7 +966,7 @@ void SGHPlanetView::ContinuePlacement()
     if (!BuildPreview || BuildPreview->Revision < Reply.Revision || FPlatformTime::Seconds() < NextPlacement) return;
     // 光标模式下只有指针移到新位置才连放，避免相机自动避障时误触。
     if (bPressed && (AimPoint() - PressPoint).SizeSquared() <=
-        FMath::Square(FMath::Max(0.f, BuildMovePixels.GetValueOnGameThread()))) return;
+        FMath::Square(FMath::Max(0.f, BuildInput(Player->GetWorld(),EGHParam::BuildPixels,BuildMovePixels)))) return;
     // 放完后准星可能改为命中新件。视角和人物都没动时不能顺势再造一件。
     if (BuildPreview->Aim.Equals(LastPlacement.Aim, .02) && BuildPreview->Eye.Equals(LastPlacement.Eye, 25.)) return;
     if (BuildPreview->Kind == LastPlacement.Kind && BuildPreview->Level == LastPlacement.Level &&
@@ -945,7 +974,7 @@ void SGHPlanetView::ContinuePlacement()
         BuildPreview->Offset == LastPlacement.Offset && BuildPreview->ExpectedRotation == LastPlacement.ExpectedRotation &&
         BuildPreview->ExpectedFloor.Equals(LastPlacement.ExpectedFloor, 1.)) return;
     if (Part == GH::Building::EPart::Foundation && FVector::DistSquared(BuildPreview->Hit, LastPlacement.Hit) <
-        FMath::Square(FMath::Max(0.f, BuildGroundMoveCm.GetValueOnGameThread()))) return;
+        FMath::Square(FMath::Max(0.f, BuildInput(Player->GetWorld(),EGHParam::BuildGround,BuildGroundMoveCm)))) return;
     AimBrush(AimPoint(), true);
 }
 
@@ -1083,6 +1112,11 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
         }
         if (Key == EKeys::R && CanRotate()) return RotatePart();
     }
+    if ((Key == EKeys::C || Key == EKeys::SpaceBar) && Walker->GetCharacterMovement()->IsFlying())
+    {
+        HeldKeys.Add(Key);
+        return FReply::Handled();
+    }
     if (Key == EKeys::C)
     {
         if (!Event.IsRepeat() && !StrokeStart && Walker->GetTraversal() == EGHTraversal::None && !Walker->Mount().IsMounted())
@@ -1133,6 +1167,7 @@ FReply SGHPlanetView::OnKeyUp(const FGeometry&, const FKeyEvent& Event)
     if (bWalking && Event.GetKey() == EKeys::Escape) return FReply::Handled();
     if (bWalking && Walker.IsValid() && Event.GetKey() == EKeys::SpaceBar)
     {
+        HeldKeys.Remove(EKeys::SpaceBar);
         Walker->StopJumping();
         return FReply::Handled();
     }
@@ -1276,6 +1311,8 @@ void SGHPlanetView::AimBuilding(FVector Eye, FVector Aim, FVector2D Position)
     Input.Level = Plan.Level;
     Input.LastSlot = bHasPose ? Plan.Slot : INDEX_NONE;
     Input.GuideId = bFree ? 0 : Plan.GuideId;
+    if (bHasPose && GH::Debug::Enabled())
+        GH::Debug::ObservePlacement(*Walker->GetWorld(), Input.GuideId, Plan.Pose().GetLocation());
     if (!bHasPose) Input.ReleaseSnap();
 
     if (Result == EPlacement::Ready)
@@ -1344,6 +1381,7 @@ void SGHPlanetView::AimWall(FVector Aim, FGHBuildRequest* Start)
     BuildPreview.Reset();
     // 从空闲地基起墙时，同一个地基 ID 下还要锁住按下时的那条边。
     if (StrokeStart && Request.TargetId && (StrokeStart->TargetId != Request.TargetId || StrokeStart->Slot != Request.Slot ||
+        StrokeStart->PlacementRevision != Request.PlacementRevision ||
         StrokeStart->Revision != Request.Revision || StrokeStart->TerrainRevision != Request.TerrainRevision))
     {
         BrushHint = PlacementMessage(EPlacement::Stale);
@@ -1410,7 +1448,7 @@ void SGHPlanetView::AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* S
                 LastPlacement = *BuildPreview;
                 HeldPlacement = Operation;
                 NextPlacement = FPlatformTime::Seconds() +
-                    FMath::Clamp(BuildRepeatSeconds.GetValueOnGameThread(), .05f, 5.f);
+                    FMath::Clamp(BuildInput(Player->GetWorld(),EGHParam::BuildRepeat,BuildRepeatSeconds), .05f, 5.f);
             }
         }
         ClearBuildPreview();
@@ -1460,6 +1498,7 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
 {
     using namespace GH::Planet;
     const ETool Tool = Settings.Tool;
+    Settings.Tune(Walker->GetWorld());
     const FVector Body = Walker->GetActorLocation();
     const double CameraRange = FVector::Dist(Eye,Body);
     FHitResult Hit;
@@ -1472,7 +1511,7 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
         const FCollisionQueryParams Query(SCENE_QUERY_STAT(TerrainPointer),true,Walker.Get());
         if (Walker->GetWorld()->LineTraceSingleByChannel(Hit,Eye,Eye+Aim*Length,ECC_Visibility,Query))
         {
-            if (FVector::DistSquared(Hit.ImpactPoint,Body) > FMath::Square(FTerrainBrush::ReachCm))
+            if (FVector::DistSquared(Hit.ImpactPoint,Body) > FMath::Square(Settings.RangeCm))
                 Result = EBrushResult::TooFar;
             else
             {
@@ -1494,7 +1533,7 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
     case EBrushResult::Miss:
         BrushHint = Hit.bBlockingHit ? LOCTEXT("NotGround","请指向地表") : LOCTEXT("NoHit","未对准地面");
         return;
-    case EBrushResult::TooFar: BrushHint = LOCTEXT("TooFar", "请靠近目标，施工距离为 12 米"); return;
+    case EBrushResult::TooFar: BrushHint = FText::Format(LOCTEXT("TooFar", "请靠近目标，施工距离为 {0} 米"), FText::AsNumber(Settings.RangeCm / 100.)); return;
     case EBrushResult::Overlap: BrushHint = LOCTEXT("Overlap", "填土会覆盖角色、岩块或建筑，请调整位置"); return;
     case EBrushResult::Blocked: BrushHint = LOCTEXT("Blocked", "前方有遮挡，请调整位置"); return;
     case EBrushResult::Ready: break;

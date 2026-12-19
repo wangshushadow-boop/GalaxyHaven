@@ -175,8 +175,9 @@ public:
     const TOptional<FGHChartPlanet>& GetLocalHome() const { return LocalHome; }
     TSharedPtr<const GH::Planet::FHomeTerrain> GetHomeTerrain() const { return HomeTerrain; }
     const TArray<GH::Building::FPiece>& GetHomePieces() const { return HomePieces; }
+    FString CheckBuildRules(TOptional<double> NewCapacity, bool bChangeWood, bool bChangeStone) const;
     int32 GetBuildRevision() const { return BuildRevision; }
-    double GetBlastRadius() const { return Chart.BlastRadius; }
+    double GetBlastRadius() const;
     bool IsBuildingReady() const { return BuildRevision >= 0 && !bWaitingForBuildings; }
 #if WITH_DEV_AUTOMATION_TESTS
     void SkipNextBuildDeltaForTest(bool bAfterAck = false)
@@ -256,6 +257,7 @@ private:
     friend class FGHHomeTest;
     friend class FGHHomeSceneTest;
     friend class FGHBuildTest;
+    friend class FGHDebugStructureTest;
     TSharedPtr<GH::Planet::FHomeTerrain> HomeTerrain;
     TArray<GH::Building::FPiece> HomePieces;
     TOptional<FGHChartPlanet> LocalHome;

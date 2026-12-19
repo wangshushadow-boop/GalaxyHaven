@@ -16,6 +16,8 @@ public:
     static constexpr double BodyHeight = 85.;
     static constexpr double MeleeRange = 350.;
     static constexpr int32 MaxHealth = 80;
+    int32 HealthLimit() const { return LifeHealth; }
+    int32 BitePower() const { return AttackPower; }
     AGHWildBeast();
     uint8 GetNumber() const { return Number; }
     EGHWildPhase Phase() const { return CurrentPhase; }
@@ -37,6 +39,10 @@ private:
     UPROPERTY(Replicated) TObjectPtr<AGHPlanetCharacter> Focus;
     int32 FocusLife = 0;
     double PhaseStart = 0.;
+    double PhaseDuration = 0.;
+    double AttackRange = 0.;
+    int32 AttackPower = 12;
+    UPROPERTY(Replicated) int32 LifeHealth = MaxHealth;
     UPROPERTY(Replicated)
     uint8 Number = 0;
 };

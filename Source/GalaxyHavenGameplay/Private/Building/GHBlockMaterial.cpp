@@ -1,4 +1,5 @@
 #include "Building/GHBlockMaterial.h"
+#include "Debug/GHDebug.h"
 
 namespace GH::Building::Block
 {
@@ -8,19 +9,18 @@ namespace GH::Building::Block
         {
             double Mass;
             double Capacity;
-            int32 HP;
             int32 Reduction;
             Inventory::EResource Item;
         };
 
         // 材料号 0 表示空格，不能直接转为库存下标（库存的 0 表示木材）。
         constexpr FMaterialRule Rules[] = {
-            {0., 0., 0, 0, Inventory::ResourceCount},
-            {4., 3., 20, 2, Inventory::Wood},
-            {16., 10., 30, 6, Inventory::Stone},
+            {0., 0., 0, Inventory::ResourceCount},
+            {4., 3., 2, Inventory::Wood},
+            {16., 10., 6, Inventory::Stone},
             // 未精炼的矿石与石材共用物理参数，仍分别结算对应库存。
-            {16., 10., 30, 6, Inventory::IronOre},
-            {16., 10., 30, 6, Inventory::CopperOre}
+            {16., 10., 6, Inventory::IronOre},
+            {16., 10., 6, Inventory::CopperOre}
         };
         static_assert(Wood == 1 && Stone == 2 && Iron == 3 && Copper == 4 && UE_ARRAY_COUNT(Rules) == Copper + 1);
     }
@@ -32,11 +32,15 @@ namespace GH::Building::Block
 
     double MassKg(uint8 Material) { return Material <= Copper ? Rules[Material].Mass : 0.; }
     double CapacityKN(uint8 Material) { return Material <= Copper ? Rules[Material].Capacity : 0.; }
-    int32 MaxHP(uint8 Material) { return Material <= Copper ? Rules[Material].HP : 0; }
-
-    int32 RemainingHP(uint8 Material, int32 HP, int32 Damage)
+    int32 MaxHP(uint8 Material, const UWorld* World)
     {
-        if (HP <= 0 || HP > MaxHP(Material) || Damage < 0) return -1;
+        if (!IsSolidMaterial(Material)) return 0;
+        return int32(GH::Debug::Read(World, Material == Wood ? EGHParam::WoodMaxHP : EGHParam::StoneMaxHP));
+    }
+
+    int32 RemainingHP(uint8 Material, int32 HP, int32 Damage, const UWorld* World)
+    {
+        if (HP <= 0 || HP > MaxHP(Material, World) || Damage < 0) return -1;
         const int64 Loss = FMath::Max<int64>(0, int64(Damage) - Rules[Material].Reduction);
         return Loss >= HP ? 0 : HP - int32(Loss);
     }

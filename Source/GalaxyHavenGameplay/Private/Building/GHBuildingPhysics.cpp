@@ -65,8 +65,9 @@ bool AGHGalaxyGameState::ResolveSupports(TArray<FPiece>& Pending, TArray<int32> 
 
     // 暂存新组，全部创建成功后再移交碰撞。主动删除项不参与分组。
     TArray<AGHBuildingDebris*> Spawned;
+    const double Scale = CapacityScale(*GetWorld());
     for (int32 FloorId : Floors)
-    for (const auto& Group : DetachedGroups(Pending, FloorId))
+    for (const auto& Group : DetachedGroups(Pending, FloorId, {}, Scale))
     {
         TArray<int32> Indices;
         for (int32 Id : Group)

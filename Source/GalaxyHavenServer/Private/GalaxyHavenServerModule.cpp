@@ -2,6 +2,8 @@
 #include "Algo/Count.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "Debug/GHDebugAuthority.h"
+#include "Debug/GHDebug.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -34,6 +36,10 @@ public:
         // 收绳和解除只依赖本人当前的绞盘，避免其他玩家施工导致无法松绳。
         if (Request.Action == EGHBuildAction::Reel || Request.Action == EGHBuildAction::Release)
             return Player.DecideWinch(Request, PieceId);
+        if ((Request.Action == EGHBuildAction::Place || Request.Action == EGHBuildAction::Blast ||
+             Request.Action == EGHBuildAction::Block ||
+             Request.Action >= EGHBuildAction::Cut) && Request.PlacementRevision != PlacementVersion(*Player.GetWorld()))
+            return EPlacement::Stale;
         if (State->GetBuildRevision() == MAX_int32) return EPlacement::Invalid;
         if (Request.Revision != State->GetBuildRevision() || Request.TerrainRevision != State->GetTerrainRevision())
             return EPlacement::Stale;
@@ -161,6 +167,7 @@ class FGalaxyHavenServerModule final : public IModuleInterface
 public:
     virtual void StartupModule() override
     {
+        GH::Debug::StartAuthority();
         AGHPlanetCharacter::BuildAuthority.BindStatic(&FGHBuildAuthority::Decide);
         UGHJourney::Authority.BindStatic(&FGHJourneyService::Decide);
         DefeatHandle = AGHTrainingBeast::Defeated.AddStatic(&FGHJourneyService::Defeated);
@@ -168,6 +175,7 @@ public:
 
     virtual void ShutdownModule() override
     {
+        GH::Debug::StopAuthority();
         AGHPlanetCharacter::BuildAuthority.Unbind();
         UGHJourney::Authority.Unbind();
         AGHTrainingBeast::Defeated.Remove(DefeatHandle);

@@ -36,19 +36,20 @@ bool FGHOrderLossTest::RunTest(const FString&)
     J.Mill = Mill;
     J.Order = EGHOrder::Running;
     Job->bAtMill = true;
-    Job->Products = 1;
+    J.OrderPlanks = 1;
+    J.OrderWood = 3;
     // 地基已不存在，设施轮询前到达完工时间。旧计时器重入也只能退料一次。
     Job->FinishOrder();
     Job->FinishOrder();
     TestTrue(TEXT("加工中失去地基仅退原料"), J.Order == EGHOrder::Refund &&
-        !J.Mill && !Job->bAtMill && J.OrderId == 7 && J.Revision == 2);
+        !J.Mill && !Job->bAtMill && J.OrderId == 7 && J.Revision == 2 && J.OrderWood == 3);
     J.OrderId = 8;
     J.Mill = Mill;
     Job->bAtMill = true;
     J.Order = EGHOrder::Ready;
     Job->MillLost();
     TestTrue(TEXT("完工后保留原工单和成品"), J.Order == EGHOrder::Ready && J.OrderId == 8 &&
-        !J.Mill && !Job->bAtMill && Job->Products == 1 && J.Revision == 3);
+        !J.Mill && !Job->bAtMill && J.OrderPlanks == 1 && J.Revision == 3);
     return true;
 }
 #endif

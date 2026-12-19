@@ -1,4 +1,5 @@
 #include "Mount/GHMountComponent.h"
+#include "Planet/GHPlanetMovement.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
@@ -18,6 +19,12 @@ void UGHMountComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
     DOREPLIFETIME(UGHMountComponent, bMounted);
 }
 
+float UGHMountComponent::SpeedLimit() const
+{
+    const auto* Rider = CastChecked<AGHPlanetCharacter>(GetOwner());
+    return CastChecked<UGHPlanetMovement>(Rider->GetCharacterMovement())->Rules().MoveMount;
+}
+
 bool UGHMountComponent::CanSwitch() const
 {
     const auto* Rider = Cast<AGHPlanetCharacter>(GetOwner());
@@ -33,7 +40,8 @@ bool UGHMountComponent::CanSwitch() const
     const FVector Position = Capsule->GetComponentLocation();
     FFindFloorResult Floor;
     Movement->FindFloor(Position, Floor, false);
-    if (!Floor.IsWalkableFloor() || Floor.GetDistanceToFloor() > 6.f) return false;
+    const float Clearance = CastChecked<UGHPlanetMovement>(Movement)->Rules().MoveMountFloor;
+    if (!Floor.IsWalkableFloor() || Floor.GetDistanceToFloor() > Clearance) return false;
 
     // 轮组在原有胶囊内展开、收起。全程不移动角色，也不允许在已被填埋的位置切换。
     return !Rider->GetWorld()->OverlapBlockingTestByChannel(Position, Capsule->GetComponentQuat(),

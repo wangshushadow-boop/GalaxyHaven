@@ -45,6 +45,8 @@ struct FGHBeastTaskData
 
     UPROPERTY(Transient)
     float Elapsed = 0.f;
+    UPROPERTY(Transient)
+    float ActiveDuration = 0.f;
 };
 
 USTRUCT(meta = (DisplayName = "训练兽阶段"))

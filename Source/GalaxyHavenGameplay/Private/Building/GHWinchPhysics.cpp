@@ -63,7 +63,8 @@ void AGHPlanetCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AGHPlanetCharacter, Winch);
-    DOREPLIFETIME_CONDITION(AGHPlanetCharacter, Traversal, COND_SimulatedOnly);
+    DOREPLIFETIME(AGHPlanetCharacter, Traversal);
+    DOREPLIFETIME(AGHPlanetCharacter, SprintOverride);
 }
 
 int32 AGHPlanetCharacter::GetWinchPoints(FVector& A, FVector& B) const
@@ -216,6 +217,7 @@ void AGHPlanetCharacter::ReleaseWinch(const TCHAR* Reason)
 
 void AGHPlanetCharacter::UnPossessed()
 {
+    SetDebugSprint(0.f);
     CancelActions();
     ReleaseWinch(TEXT("unpossessed"));
     Super::UnPossessed();

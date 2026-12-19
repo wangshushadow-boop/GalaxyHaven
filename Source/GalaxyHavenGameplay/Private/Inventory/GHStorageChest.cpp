@@ -1,4 +1,5 @@
 #include "Inventory/GHStorageChest.h"
+#include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -49,7 +50,7 @@ AGHStorageChest* AGHStorageChest::Build(AGHPlanetCharacter& Builder)
 bool AGHStorageChest::InReach(const AGHPlanetCharacter& Character) const
 {
     const FVector Start = Character.GetActorLocation();
-    if (FVector::DistSquared(Start,GetActorLocation()) > 300.*300.) return false;
+    if (FVector::DistSquared(Start,GetActorLocation()) > FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::ChestReach))) return false;
     FCollisionQueryParams Query(SCENE_QUERY_STAT(ChestAccess),false,&Character);
     Query.AddIgnoredActor(this);
     return !GetWorld()->LineTraceTestByChannel(Start,GetActorLocation(),ECC_Visibility,Query);

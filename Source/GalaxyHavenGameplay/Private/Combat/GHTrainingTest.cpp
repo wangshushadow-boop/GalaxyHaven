@@ -4,6 +4,7 @@
 #include "Abilities/GHAbilities.h"
 #include "AbilitySystemComponent.h"
 #include "Components/BoxComponent.h"
+#include "Debug/GHDebug.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -181,11 +182,11 @@ bool FGHTrainingTest::RunTest(const FString&)
         Walker->DashCooldownMs() == 0);
     TestTrue(TEXT("出招后进入硬直并再次预警"), Until(Phase::Recover) && Until(Phase::Windup));
     auto& Step = CastChecked<UGHPlanetMovement>(Walker->GetCharacterMovement())->Step;
-    Step.Action = EGHTraversal::Roll;
-    Step.Elapsed = FGHTravelStep::Duration(Step.Action) * .5f;
+    Step.Start(EGHTraversal::Roll, FGHMoveRules{});
+    Step.Elapsed = Step.Duration * .5f;
     TestTrue(TEXT("翻滚中段免伤且保留参战资格"), Until(Phase::Strike) && Beast->Counterattacks() == 2 &&
         Walker->Health() == 100 && Beast->Participants.Num() == 1);
-    Step.Elapsed = FGHTravelStep::Duration(Step.Action) * .9f;
+    Step.Elapsed = Step.Duration * .9f;
     TestTrue(TEXT("翻滚末尾可被命中，护甲减免两点"), Until(Phase::Windup) && Until(Phase::Strike) &&
         Walker->Health() == 90);
     Step = {};
@@ -326,6 +327,11 @@ bool FGHTrainingTest::RunTest(const FString&)
     Frame.StartedMs = Time - 100;
     System->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), 1);
     const int32 Life = Moves.Life();
+    if (GH::Debug::Enabled())
+    {
+        Walker->SetDebugSprint(825.f);
+        TestEqual(TEXT("本次生命使用指定快跑速度"),Walker->DebugSprint(),825.f);
+    }
     Counter();
     TestTrue(TEXT("破防致命优先倒地，实际只扣一血"), Moves.LastCounter().bDowned &&
         !Moves.LastCounter().bStaggered && Moves.LastCounter().Applied == 1 && Walker->Stamina() == 0 &&
@@ -335,7 +341,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     Walker->ReturnToLanding();
     Beast->Retaliate();
     TestTrue(TEXT("重生只换代一次，旧预警不生效"), Moves.Life() == Life + 1 && !Moves.LastCounter().Volley &&
-        Moves.Poise == INDEX_NONE && Walker->Health() == 100);
+        Moves.Poise == INDEX_NONE && Walker->Health() == 100 && Walker->DebugSprint() == 0.f);
 
     ResetPlayer();
     auto* Other = World->SpawnActor<AGHTrainingBeast>(Position + FVector(450,200,0), FRotator::ZeroRotator);
@@ -353,6 +359,54 @@ bool FGHTrainingTest::RunTest(const FString&)
         Frame.StartedMs = Time - Age;
         Moves.AdvanceSwing();
     };
+    if (GH::Debug::Enabled())
+    {
+        // 在服务器同一时刻移动动作时钟，确保改参点严格位于两次结算之间。
+        auto* Store = World->GetSubsystem<UGHDebugTuning>();
+        if (!TestNotNull(TEXT("调参世界"), Store)) return false;
+        const auto Set = [&](EGHParam Id, double Value, bool bReset=false)
+        {
+            FGHDebugBatch Batch;
+            Batch.Base = Store->Revision(Id);
+            Batch.Changes.Emplace(Id,Value,bReset);
+            return Store->Apply(Batch,false).Ok();
+        };
+        Beast->Participants.Reset();
+        Beast->Participants.Add(AGHTrainingBeast::FParticipant{Walker,Moves.Life()});
+        Beast->StartWarning();
+        TestTrue(TEXT("预警中修改护甲"),Set(EGHParam::ArmorDefense,5));
+        Beast->Retaliate();
+        TestEqual(TEXT("本轮沿用原防御2"),Walker->Health(),90);
+        ResetPlayer();
+        Beast->StartWarning();
+        Beast->Retaliate();
+        TestEqual(TEXT("下一轮采用新防御5"),Walker->Health(),93);
+        TestTrue(TEXT("恢复护甲基线"),Set(EGHParam::ArmorDefense,0,true));
+        ResetPlayer();
+        TestTrue(TEXT("原版起手"),StartSwing());
+        SwingTo(101);
+        TestEqual(TEXT("第一段扣20"),Beast->Health(),100);
+        TestTrue(TEXT("两段之间改至25"),Set(EGHParam::Power,25));
+        SwingTo(301);
+        TestEqual(TEXT("第二段仍扣20"),Beast->Health(),80);
+        TestTrue(TEXT("热改后起手"),StartSwing());
+        SwingTo(101);
+        TestEqual(TEXT("新第一段扣25"),Beast->Health(),95);
+        SwingTo(301);
+        TestEqual(TEXT("新第二段扣25"),Beast->Health(),70);
+        TestTrue(TEXT("恢复双段基线"),Set(EGHParam::Power,0,true));
+        Moves.Clear();
+        TestTrue(TEXT("热改前按下"),Moves.Press(42,*Beast));
+        Frame.PressedMs = Time - 220;
+        TestTrue(TEXT("按压中改至250毫秒"),Set(EGHParam::LightMs,250));
+        TestTrue(TEXT("本次按压按200毫秒进入蓄力"),Moves.Current() == M::Charge && Moves.ChargeTiming().LightMs == 200);
+        TestTrue(TEXT("清除按压后再次按下"),Moves.CancelPress(42) && Moves.Press(43,*Beast));
+        Frame.PressedMs = Time - 249;
+        TestTrue(TEXT("下一次按压第249毫秒仍为轻点"),Moves.Current() != M::Charge);
+        --Frame.PressedMs;
+        TestTrue(TEXT("第250毫秒开始蓄力"),Moves.Current() == M::Charge);
+        TestTrue(TEXT("恢复轻蓄起点"),Moves.CancelPress(43) && Set(EGHParam::LightMs,0,true));
+    }
     if (!TestTrue(TEXT("批准双段动作"), StartSwing())) return false;
     Moves.Swing.Targets.Add(UGHActions::FSwingTarget{Other, Other->Encounter()});
     SwingTo(100);

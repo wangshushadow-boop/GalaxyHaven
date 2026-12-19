@@ -11,7 +11,7 @@ namespace GH::Planet
 {
     enum class ETool : uint8 { Dig, Fill, Tunnel };
 
-    // 半米一档。预览、填土避让、密度采样和服务端校验使用同一份工具参数。
+    // 默认半米一档。预览、填土避让、密度采样和服务端校验使用同一份工具参数。
     struct FTerrainBrush
     {
         ETool Tool;
@@ -19,16 +19,26 @@ namespace GH::Planet
         static constexpr uint8 MinSteps = 2;
         static constexpr double ReachCm = 1200.;
         static constexpr double ProbeCm = 20.;
+        int32 Revision = 0;
+        double RangeCm = ReachCm;
+        double StepCm = 50.;
+        double FixedRadiusCm = 0.;
+        double LengthM = 5.;
+        double StrengthPa = 4.e6;
+        int32 Harvest = 1;
+        GALAXYHAVENGAMEPLAY_API void Tune(const UWorld* World);
 
         constexpr FTerrainBrush(ETool InTool) : Tool(InTool), HalfMeters(InTool == ETool::Tunnel ? 4 : 3) {}
         constexpr FTerrainBrush(ETool InTool, uint8 Steps) : Tool(InTool), HalfMeters(Steps) {}
         constexpr uint8 MaxSteps() const { return Tool == ETool::Tunnel ? 5 : 6; }
         constexpr bool IsValid() const
         {
-            return Tool <= ETool::Tunnel && HalfMeters >= MinSteps && HalfMeters <= MaxSteps();
+            return Tool <= ETool::Tunnel && HalfMeters >= MinSteps && HalfMeters <= MaxSteps() &&
+                RadiusCm() >= 10. && RadiusCm() <= 600. && LengthM >= .5 && LengthM <= 15. &&
+                Harvest >= 0 && Harvest <= 100 && StrengthPa >= 5.e4 && StrengthPa <= 1.e8;
         }
-        constexpr double RadiusM() const { return HalfMeters * .5; }
-        constexpr double RadiusCm() const { return HalfMeters * 50.; }
+        constexpr double RadiusM() const { return RadiusCm() / 100.; }
+        constexpr double RadiusCm() const { return FixedRadiusCm > 0. ? FixedRadiusCm : HalfMeters * StepCm; }
     };
 
     // 暂存一次笔刷的局部变化，库存结算成功后才写入地形和计算坍塌。
@@ -38,6 +48,7 @@ namespace GH::Planet
         TArray<FIntVector> Cut;
         TMap<FIntVector, Inventory::EResource> Filled;
         Inventory::FAmounts Amounts{};
+        double StrengthPa = 4.e6;
     };
 
     // 每个采样点代表一立方米岩石。离开家园时保留刚体姿态与速度。
@@ -85,7 +96,7 @@ namespace GH::Planet
 
     private:
         TArray<FIntVector> MarkChunks(const TSet<FIntVector>& Points);
-        void Collapse(const TArray<FIntVector>& Cut);
+        void Collapse(const TArray<FIntVector>& Cut, double StrengthPa = 4.e6);
         friend class ::FGHSupportTest;
         TArray<TSharedRef<const FFallenRock>> Fallen;
         double NoiseAt(FVector P, double Scale) const;

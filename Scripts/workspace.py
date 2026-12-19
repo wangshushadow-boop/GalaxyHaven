@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -254,18 +255,45 @@ def wait_for_server(server, log, timeout=120):
     raise ValueError(f"等待联调服务端监听超时，请检查 {log}")
 
 
-def run_multiplayer(editor, server_args, *, building=False):
+def debug_launch(name, ticket, *, auto_open=False):
+    """仅本次专服和获授权的进程继承凭据。普通游戏进程不启用调试服务。"""
+    env = os.environ.copy()
+    env.pop("GH_DEBUG_TICKET", None)
+    env.pop("GH_DEBUG_TICKET_2", None)
+    if ticket:
+        env["GH_DEBUG_TICKET"] = ticket
+    args = ["-GHDebugTools", f"-GHDebugInstance={name}"]
+    if auto_open:
+        args.append("-GHDebugWindow")
+    if name == "Server":
+        args.append("-GHCombatTraining")
+    return args, env
+
+
+def run_multiplayer(editor, server_args, *, building=False, debug_window=False, debug_web=False, replay=None, record=False):
     logs = ROOT / "Saved/Logs"
     logs.mkdir(parents=True, exist_ok=True)
     session = Path(tempfile.mkdtemp(prefix="NetDebug-", dir=logs))
     print("本次联调日志", session, flush=True)
     processes = []
 
+    ticket = secrets.token_hex(32) if debug_window else None
+    bridge = secrets.token_hex(16) if debug_web or replay else None
+
     def start(name, *args):
         log = session / f"{name}.log"
         # 联调进程不争用同一 MCP 监听端口，保留用户原有编辑器设置。
         no_mcp = "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"
-        process = subprocess.Popen([editor, PROJECT, *args, no_mcp, f"-abslog={log}"], cwd=ROOT)
+        options = {}
+        if debug_window:
+            flags, options["env"] = debug_launch(name, ticket if name != "Client2" else None,
+                                                  auto_open=name == "Client1")
+            args = (*args, *flags)
+            if record and name == "Client1":
+                args = (*args, "-GHDebugRecord")
+            if bridge and name == "Client1":
+                args = (*args, f"-GHDebugBridge={bridge}")
+        process = subprocess.Popen([editor, PROJECT, *args, no_mcp, f"-abslog={log}"], cwd=ROOT, **options)
         processes.append(process)
         return process, log
 
@@ -287,6 +315,14 @@ def run_multiplayer(editor, server_args, *, building=False):
             name = f"Client{index}"
             start(name, address, "-game", "-d3d11", "-windowed", "-ResX=900", "-ResY=600",
                   f"-WinX={x}", "-WinY=60", f"-GameUserSettingsIni={session / (name + '.ini')}")
+        if bridge:
+            import debug_tools
+            connection = debug_tools.Bridge(ROOT / "Saved/DebugTools/Bridge" / bridge)
+            if replay:
+                from debug_replay import replay as run_replay
+                run_replay(connection, replay, processes[1])
+            if debug_web:
+                debug_tools.serve(connection, processes[1])
     except (OSError, ValueError, KeyboardInterrupt):
         for process in reversed(processes):
             if process.poll() is None:
@@ -307,6 +343,11 @@ def main():
     build.add_argument("target", nargs="?", default="all", choices=["tools", "all", *TARGETS])
     launch = commands.add_parser("run")
     launch.add_argument("mode", choices=["editor", "standalone", "client", "server", "multiplayer", "building"])
+    launch.add_argument("--debug-web", action="store_true", help="额外开启本机 Web 调参页")
+    launch.add_argument("--debug-world", help="从指定预设名提取种子和直径，新建测试世界")
+    launch.add_argument("--debug-record", action="store_true", help="录制首端已确认的参数修改")
+    launch.add_argument("--debug-replay", type=Path, help="从 JSONL 记录重放参数")
+    launch.add_argument("--debug-window", action="store_true", help="本机一服双端调参，首端自动打开独立窗口")
     launch.add_argument("--address", default="127.0.0.1:7777", help="客户端连接地址")
     launch.add_argument("--seed", type=seed_value, help="单机或联调服务端的银河种子")
     args = parser.parse_args()
@@ -315,6 +356,9 @@ def main():
     config = json.loads((ROOT / "dependencies.yaml").read_text(encoding="utf-8"))
     unreal = resolve(config["unreal"], "UE_ROOT")
     if args.action == "run":
+        args.debug_window = bool(args.debug_window or args.debug_web or args.debug_world or args.debug_replay or args.debug_record)
+        if args.debug_window and args.mode != "multiplayer":
+            parser.error("--debug-window 仅用于本机一服双端")
         if args.seed and args.mode not in ("standalone", "server", "multiplayer", "building"):
             parser.error("只有单机和服务端可以指定银河种子")
         editor = engine(unreal, config["unreal"]) / "Binaries" / host.name / host.editor
@@ -327,7 +371,11 @@ def main():
         if args.mode == "building":
             run_multiplayer(editor, [entry, "-server", "-nullrhi", "-port=7777", "-GHFullBag"], building=True)
         elif args.mode == "multiplayer":
-            run_multiplayer(editor, modes["server"])
+            if args.debug_world:
+                import debug_tools
+                modes["server"].extend(debug_tools.world_args(ROOT, args.debug_world))
+            run_multiplayer(editor, modes["server"], debug_window=args.debug_window,
+                            debug_web=args.debug_web, replay=args.debug_replay, record=args.debug_record)
         else:
             run(editor, PROJECT, *modes[args.mode])
         return

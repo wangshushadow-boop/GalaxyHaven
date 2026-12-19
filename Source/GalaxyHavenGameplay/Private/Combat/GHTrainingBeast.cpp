@@ -4,12 +4,14 @@
 #include "Combat/GHBeastAI.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
+#include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHWildBeast.h"
 #include "StateTree.h"
 #include "StateTreeExecutionContext.h"
 #include "TimerManager.h"
@@ -55,7 +57,7 @@ AGHTrainingBeast* AGHTrainingBeast::SpawnNear(AGHPlanetCharacter& Character)
     for (int32 I = 0; I < 12; ++I)
     {
         const FVector Side = Character.GetActorForwardVector().RotateAngleAxis(I * 30., Up);
-        const FVector Probe = Start + Side * 450.;
+        const FVector Probe = Start + Side * GH::Debug::Read(World, EGHParam::TrainSpawn);
         FHitResult Ground;
         if (!World->LineTraceSingleByChannel(Ground, Probe + Up * 300., Probe - Up * 600., ECC_Visibility, Query) ||
             !Ground.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) || Up.Dot(Ground.ImpactNormal) < .8)
@@ -77,6 +79,7 @@ void AGHTrainingBeast::BeginPlay()
         Appeared.Broadcast(*this);
         return;
     }
+    HitPoints = LifeHealth = int32(GH::Debug::Read(GetWorld(), EGHParam::TrainHealth));
     const FString Path = FString(GH::Combat::TrainingTree) + TEXT(".ST_TrainingBeast");
     UStateTree* Tree = LoadObject<UStateTree>(nullptr, *Path);
     if (!Tree || !Tree->IsReadyToRun() || !Cast<UGHBeastSchema>(Tree->GetSchema()))
@@ -122,12 +125,13 @@ void AGHTrainingBeast::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AGHTrainingBeast, CurrentPhase);
+    DOREPLIFETIME(AGHTrainingBeast, LifeHealth);
     DOREPLIFETIME(AGHTrainingBeast, VolleyCount);
 }
 
 bool AGHTrainingBeast::CanReach(const AGHPlanetCharacter& Character) const
 {
-    return (!HasAuthority() || Brain) && HasSight(Character, 1500.);
+    return (!HasAuthority() || Brain) && HasSight(Character, GH::Debug::Read(GetWorld(),EGHParam::TrainingRangeCm));
 }
 
 AGHPlanetCharacter* AGHTrainingBeast::FParticipant::Get() const
@@ -189,9 +193,20 @@ void AGHTrainingBeast::SensePlayers()
     }
 }
 
+void AGHTrainingBeast::StartWarning()
+{
+    Warned = Participants;
+    // 预警时锁定攻防系数。是否穿着护甲、实际方向和动作仍在接触时复核。
+    Warning.Emplace(GetWorld());
+}
+
 void AGHTrainingBeast::Retaliate()
 {
-    if (Warned.IsEmpty()) return;
+    if (Warned.IsEmpty())
+    {
+        Warning.Reset();
+        return;
+    }
     if (VolleyCount < MAX_int32) ++VolleyCount;
     // 记录每轮出招。命中瞬间按服务端动作复核闪避，闪避不清除参战资格。
     for (const auto& Entry : Warned)
@@ -202,6 +217,7 @@ void AGHTrainingBeast::Retaliate()
         Player->ReceiveCounterattack(*this);
     }
     Warned.Reset();
+    Warning.Reset();
     Participants.RemoveAll([](const auto& Entry)
     {
         const auto* Player = Entry.Get();
@@ -213,7 +229,7 @@ void AGHTrainingBeast::Respawn()
 {
     if (Generation == MAX_int32) return;
     ++Generation;
-    HitPoints = MaxHealth;
+    HitPoints = LifeHealth = int32(GH::Debug::Read(GetWorld(), EGHParam::TrainHealth));
     ForceNetUpdate();
 }
 
@@ -227,11 +243,14 @@ void AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast)
     using namespace gametools::attributes;
     using namespace gametools::combat;
     if (!HasAuthority() || Health() <= 0) return;
+    if (GH::Debug::Enabled() && Actions().InvincibleLife == Actions().Life()) return;
     const auto* Training = Cast<AGHTrainingBeast>(&Beast);
     const bool bPractice = Training && UGHTrainingRules::PracticeEnabled();
-    const auto& Rules = *GetDefault<UGHTrainingRules>();
+    const auto Rules = bPractice && Training->Warning ? Training->Warning.GetValue() : FGHTrainingSnapshot(GetWorld());
     const bool bTuned = bPractice && Rules.CounterPower >= 0 && Rules.ArmorDefense >= 0;
-    const int32 Power = bTuned ? Rules.CounterPower : UGHTrainingRules::BaseCounterPower;
+    const auto* Wild = Cast<AGHWildBeast>(&Beast);
+    const int32 Power = bTuned ? Rules.CounterPower :
+        Wild ? Wild->BitePower() : UGHTrainingRules::BaseCounterPower;
     const int32 GearDefense = bTuned ? Rules.ArmorDefense : UGHTrainingRules::BaseArmorDefense;
     const bool bArmor = (Hands().Worn() & (1u << 1)) != 0;
     const Modifier Gear[]{{ModifierKind::Flat, bArmor ? GearDefense : 0}};
@@ -253,7 +272,8 @@ void AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast)
     const int32 Energy = Stamina();
     const int32 Poise = !bPractice ? 0 : Moves.Poise == INDEX_NONE ? Guard.InitialPoise : Moves.Poise;
     const Defense State{bEvading, bFront, bGuard && Age < Guard.ParryMs, bGuard, Energy, Poise};
-    const Impact Force = bPractice ? Impact{true, true, Guard.StaminaCost, Guard.ReductionBp, Guard.PoiseDamage} : Impact{};
+    const int32 GuardCost = GH::Debug::Enabled() && Moves.InfiniteStaminaLife == Moves.Life() ? 0 : Guard.StaminaCost;
+    const Impact Force = bPractice ? Impact{true, true, GuardCost, Guard.ReductionBp, Guard.PoiseDamage} : Impact{};
     const DamagePart Parts[]{{Power, Armor.value}};
     const auto Result = resolve_contact({Parts}, {Health()}, State, Force);
     const auto& Hit = Result.hit;
@@ -284,7 +304,8 @@ void AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast)
     {
         CancelActions();
         GetCharacterMovement()->DisableMovement();
-        GetWorldTimerManager().SetTimer(ReturnTimer, this, &AGHPlanetCharacter::ReturnToLanding, 2.f, false);
+        const float Delay = float(GH::Debug::Read(GetWorld(),EGHParam::RespawnMs) / 1000.);
+        GetWorldTimerManager().SetTimer(ReturnTimer, this, &AGHPlanetCharacter::ReturnToLanding, Delay, false);
     }
     ForceNetUpdate();
 }
@@ -293,6 +314,7 @@ void AGHPlanetCharacter::ReturnToLanding()
 {
     if (!HasAuthority() || Health() || Actions().LifeId == MAX_int32) return;
     GetWorldTimerManager().ClearTimer(ReturnTimer);
+    if (DebugSprint() != 0.f) SetDebugSprint(0.f);
     ++Actions().LifeId;
     Actions().Poise = INDEX_NONE;
     Actions().Counter = {};
@@ -309,7 +331,7 @@ void AGHPlanetCharacter::ReturnToLanding()
             Up.Dot(Ground.ImpactNormal) < .8) continue;
         if (TeleportTo(Ground.ImpactPoint + Up * 102., LandingPose.Rotator())) break;
     }
-    Abilities->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), 100);
+    Abilities->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), float(GH::Debug::Read(GetWorld(),EGHParam::HealthLimit)));
     GetCharacterMovement()->SetMovementMode(MOVE_Falling);
     ForceNetUpdate();
 }

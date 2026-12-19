@@ -1,4 +1,6 @@
 #include "Planet/GHHomeTerrain.h"
+#include "Debug/GHDebug.h"
+#include "Engine/World.h"
 
 THIRD_PARTY_INCLUDES_START
 #include <FastNoiseLite.h>
@@ -6,6 +8,22 @@ THIRD_PARTY_INCLUDES_END
 
 namespace GH::Planet
 {
+    void FTerrainBrush::Tune(const UWorld* World)
+    {
+        if (!World || !Debug::Enabled()) return;
+        const auto* Store = World->GetSubsystem<UGHDebugTuning>();
+        if (!Store) return;
+        using P = EGHParam;
+        Revision = Store->Revision(P::TerrainReach);
+        RangeCm = Store->Get(P::TerrainReach);
+        StepCm = Store->Get(P::TerrainStep);
+        const auto Radius = Tool == ETool::Dig ? P::TerrainDig : Tool == ETool::Fill ? P::TerrainFill : P::TerrainTunnel;
+        FixedRadiusCm = Store->HasOverride(Radius) ? Store->Get(Radius) : 0.;
+        LengthM = Store->Get(P::TerrainDepth);
+        StrengthPa = Store->Get(P::TerrainStrength) * 1.e6;
+        Harvest = int32(Store->Get(P::TerrainYield));
+    }
+
     FHomeTerrain::FHomeTerrain(uint32 Seed, int32 DiameterM)
         : Noise(MakeShared<FastNoiseLite>(static_cast<int32>(Seed))), RadiusM(DiameterM * .5)
     {
@@ -108,7 +126,8 @@ namespace GH::Planet
         const ETool Tool = Settings.Tool;
         const double BrushRadius = Settings.RadiusM();
         if (Tool == ETool::Tunnel && !Direction.Normalize()) return {};
-        const FVector End = Tool == ETool::Tunnel ? Point + Direction * TunnelLength : Point;
+        Plan.StrengthPa = Settings.StrengthPa;
+        const FVector End = Tool == ETool::Tunnel ? Point + Direction * Settings.LengthM : Point;
         // 给零面外侧多留一格以上的插值带。球刷是长度为零的胶囊。
         const double Band = BrushRadius + 1.75;
         const auto Floor = [](FVector V)
@@ -135,7 +154,7 @@ namespace GH::Planet
             if (Old < 0 && Value >= 0)
             {
                 Plan.Cut.Add(Key);
-                ++Plan.Amounts[MaterialAt(Key)];
+                Plan.Amounts[MaterialAt(Key)] += Settings.Harvest;
             }
             else if (Old >= 0 && Value < 0)
             {
@@ -166,7 +185,7 @@ namespace GH::Planet
         for (const auto& P : Plan.Cut) Placed.Remove(P);
         Placed.Append(Plan.Filled);
         const int32 OldCount = Fallen.Num();
-        if (!Plan.Cut.IsEmpty()) Collapse(Plan.Cut);
+        if (!Plan.Cut.IsEmpty()) Collapse(Plan.Cut, Plan.StrengthPa);
 
         // 断裂可能影响笔刷范围之外的采样，必须随本次施工一起同步。
         for (int32 I = OldCount; I < Fallen.Num(); ++I)

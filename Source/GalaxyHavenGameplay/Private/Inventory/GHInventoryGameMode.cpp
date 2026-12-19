@@ -1,4 +1,5 @@
 #include "Inventory/GHInventoryGameMode.h"
+#include "Debug/GHDebug.h"
 #include "Building/GHBuildingSync.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHJourney.h"
@@ -9,6 +10,9 @@
 
 AGHInventoryPlayerController::AGHInventoryPlayerController()
 {
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    CreateDefaultSubobject<UGHDebugComponent>(TEXT("DebugTools"));
+#endif
     TerrainSync = CreateDefaultSubobject<UGHTerrainSync>(TEXT("TerrainSync"));
     BuildingSync = CreateDefaultSubobject<UGHBuildingSync>(TEXT("BuildingSync"));
     CreateDefaultSubobject<UGHInventoryComponent>(TEXT("Inventory"));

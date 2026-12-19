@@ -1,5 +1,6 @@
 #include "Planet/SGHPlanetView.h"
 #include "Combat/GHTrainingBeast.h"
+#include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHChartStyle.h"
 #include "GameFramework/GameStateBase.h"
@@ -39,12 +40,14 @@ namespace GH::Camp
             if (Command == A::Hunt) return TEXT("训练兽已在场");
             if (Command == A::Remove) return TEXT("尚未穿戴勘探背包");
             return TEXT("已拥有或已领取");
-        case EGHResult::Cooldown: return TEXT("请等待冷却结束并恢复至 25 体力");
+        case EGHResult::Cooldown: return TEXT("请等待冷却结束并恢复足够体力");
         case EGHResult::NoTarget: return Command == A::Hunt ? TEXT("附近没有合适的空地") : TEXT("没有可攻击的目标");
         case EGHResult::NoFloor: return Command == A::Open ? TEXT("请移至平坦空地重新连接") : TEXT("请靠近空地基并确保能看到台面");
         case EGHResult::Blocked:
             if (Command == A::Mount) return TEXT("收起工具和绞盘，站在平地上再试");
             if (Command == A::Dismount) return TEXT("请在平地上下车");
+            if (Command == A::Guard || Command == A::MultiHit)
+                return TEXT("请空手靠近训练兽，结束当前动作并避开遮挡");
             if (Command == A::Attack || Command == A::Charge || Command == A::ReleaseCharge)
                 return TEXT("请检查动作、距离和遮挡");
             return TEXT("当前无法执行该操作");
@@ -52,19 +55,21 @@ namespace GH::Camp
         }
     }
 
-    static FText Label(A Command)
+    static FText Label(A Command, const UGHJourney& Journal)
     {
-        if (const auto Offer = Journey::Price(Command))
+        const auto* World = Journal.GetWorld();
+        const auto V = [World](EGHParam Id){ return int32(Debug::Read(World,Id)); };
+        if (const auto Offer = Journey::Price(Command,World))
             return FText::FromString(FString::Printf(TEXT("%s %s ×%d   %s%lld 星币"),
                 Offer->Quantity < 0 ? TEXT("出售") : TEXT("买入"), Inventory::Resources[Offer->Item].Name,
                 FMath::Abs(Offer->Quantity), Offer->Coins > 0 ? TEXT("+") : TEXT(""), Offer->Coins));
         switch (Command)
         {
         case A::Open: return INVTEXT("连接营地");
-        case A::Harvest: return INVTEXT("采木 ×1");
-        case A::Mine: return INVTEXT("采金属 ×3");
-        case A::BuildMill: return INVTEXT("建锯木厂  ·  4 木材");
-        case A::Start: return INVTEXT("加工  ·  2 木材");
+        case A::Harvest: return FText::Format(INVTEXT("采木 ×{0}"),V(EGHParam::WoodYield));
+        case A::Mine: return FText::Format(INVTEXT("采金属 ×{0}"),V(EGHParam::MetalYield));
+        case A::BuildMill: return FText::Format(INVTEXT("建锯木厂  ·  {0} 木材"),V(EGHParam::MillWood));
+        case A::Start: return FText::Format(INVTEXT("加工  ·  {0} 木材"),V(EGHParam::OrderWood));
         case A::Collect: return INVTEXT("领取工单");
         case A::Craft: return INVTEXT("制作勘探背包");
         case A::Wear: return INVTEXT("穿戴");
@@ -72,9 +77,12 @@ namespace GH::Camp
         case A::Accept: return INVTEXT("接单");
         case A::Hunt: return INVTEXT("召唤训练兽");
         case A::Attack: return INVTEXT("普攻");
-        case A::TurnIn: return INVTEXT("交单  +100 星币");
+        case A::Guard: return INVTEXT("举盾");
+        case A::MultiHit: return INVTEXT("双段攻击");
+        case A::TurnIn: return FText::Format(INVTEXT("交单  +{0} 星币"),
+            Journal.State().Quest == EGHQuest::Available ? V(EGHParam::QuestReward) : Journal.State().QuestReward);
         case A::Loot: return INVTEXT("领取战利品");
-        case A::Learn: return INVTEXT("学习疾步  ·  10 星币");
+        case A::Learn: return FText::Format(INVTEXT("学习疾步  ·  {0} 星币"),V(EGHParam::LearnPrice));
         case A::Dash: return INVTEXT("L   疾步");
         case A::Charge: return INVTEXT("蓄力");
         case A::ReleaseCharge: return INVTEXT("近战出手");
@@ -89,18 +97,19 @@ namespace GH::Camp
     {
         const auto& Reply = Journal.Last();
         const auto& Request = Journal.LastRequest();
-        if (Request.Id > Reply.Id) return FText::Format(INVTEXT("{0}    ·    等待确认"),Label(Request.Action));
+        if (Request.Id > Reply.Id) return FText::Format(INVTEXT("{0}    ·    等待确认"),Label(Request.Action,Journal));
         if (!Reply.Id) return INVTEXT("靠近公共营地进行采集、交易和交单");
-        return FText::Format(INVTEXT("{0}    ·    {1}"),Label(Reply.Action),FText::FromString(ResultName(Reply.Result,Reply.Action)));
+        return FText::Format(INVTEXT("{0}    ·    {1}"),Label(Reply.Action,Journal),FText::FromString(ResultName(Reply.Result,Reply.Action)));
     }
 
     static FText Vitals(const AGHPlanetCharacter& Character, bool bLearned)
     {
         const auto Ms = bLearned ? Character.DashCooldownMs() : 0;
         const FString Dash = !bLearned ? TEXT("未学") : Ms > 0 ? FString::Printf(TEXT("%.1f s"),Ms / 1000.) :
-            Character.Stamina() < 25 ? TEXT("体力不足") : TEXT("就绪");
-        return FText::FromString(FString::Printf(TEXT("生命 %d    体力 %d    疾步 %s"),
-            Character.Health(),Character.Stamina(),*Dash));
+            Character.Stamina() < Debug::Read(Character.GetWorld(),EGHParam::DashCost) ? TEXT("体力不足") : TEXT("就绪");
+        return FText::FromString(FString::Printf(TEXT("生命 %d/%d    体力 %d/%d    疾步 %s"),
+            Character.Health(),int32(Debug::Read(Character.GetWorld(),EGHParam::HealthLimit)),
+            Character.Stamina(),int32(Debug::Read(Character.GetWorld(),EGHParam::StaminaLimit)),*Dash));
     }
 
     static FString Distance(const AGHPlanetCharacter& Character, const AGHFieldStation& Station)
@@ -119,8 +128,8 @@ namespace GH::Camp
             const double Left = Game ? State.EndTime - Game->GetServerWorldTimeSeconds() : 0.;
             return FString::Printf(TEXT("加工中  %.1f s"),FMath::Max(0.,Left));
         }
-        case EGHOrder::Ready: return TEXT("木板 ×1 待领");
-        case EGHOrder::Refund: return TEXT("锯木厂已毁，待退料");
+        case EGHOrder::Ready: return FString::Printf(TEXT("木板 ×%d 待领"),State.OrderPlanks);
+        case EGHOrder::Refund: return FString::Printf(TEXT("锯木厂已毁，待退木材 ×%d"),State.OrderWood);
         case EGHOrder::Collected: return TEXT("已领取");
         default: return TEXT("可开工");
         }
@@ -162,9 +171,12 @@ namespace GH::Camp
                 SNew(SButton).Tag(Tag).IsFocusable(false).HAlign(HAlign_Center).VAlign(VAlign_Center)
                 .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4,7))
                 .ButtonColorAndOpacity(bEmphasize ? Cyan : Ink).ForegroundColor(bEmphasize ? Ink : Light)
-                .Text(Label(Command))
-                .IsEnabled_Lambda([Journal]{
-                    return Journal.IsValid() && Journal->LastRequest().Id <= Journal->Last().Id;
+                .Text_Lambda([Journal,Command]{return Journal.IsValid() ? Label(Command,*Journal.Get()) : FText::GetEmpty();})
+                .IsEnabled_Lambda([Journal,Command]{
+                    if (!Journal.IsValid() || Journal->LastRequest().Id > Journal->Last().Id) return false;
+                    if (Command != A::Guard && Command != A::MultiHit) return true;
+                    const auto* Camp = Journal->State().Camp.Get();
+                    return IsValid(Camp) && IsValid(Camp->Beast) && Camp->Beast->Health() > 0;
                 })
                 .OnClicked_Lambda([Journal,Command]{
                     if (Journal.IsValid()) Journal->Send(Command);
@@ -222,7 +234,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                     Hint += TEXT("    空手左键轻点连击，长按蓄力    L  疾步");
                     const TCHAR* Tell = Beast->Phase() == EGHBeastPhase::Windup ? TEXT("    即将反击！按 Ctrl 翻滚") :
                         Beast->Phase() == EGHBeastPhase::Down ? TEXT("    已倒地") : TEXT("");
-                    Hint += FString::Printf(TEXT("\n训练兽  %d / %d%s"),Beast->Health(),AGHTrainingBeast::MaxHealth,Tell);
+                    Hint += FString::Printf(TEXT("\n训练兽  %d / %d%s"),Beast->Health(),Beast->HealthLimit(),Tell);
                 }
                 if (Motion == EGHMotion::Strike) Hint += FString::Printf(TEXT("    连击 %d / 3"),Moves.Combo());
                 if (Motion == EGHMotion::Charge)
@@ -255,8 +267,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
             Line([Journal]{
                 const auto* Camp = Journal.IsValid() ? Journal->State().Camp.Get() : nullptr;
                 if (!IsValid(Camp)) return INVTEXT("请连接公共营地");
-                return FText::Format(INVTEXT("木材  {0} / 1     金属  {1} / 3     耗尽 5 秒后刷新"),
-                    FText::AsNumber(Camp->Wood), FText::AsNumber(Camp->Metal));
+                return FText::Format(INVTEXT("木材  {0}     金属  {1}     下次耗尽 {2} 秒后刷新"),
+                    Camp->Wood,Camp->Metal,GH::Debug::Read(Camp->GetWorld(),EGHParam::ResourceCooldownMs)/1000.);
             })
         ]
         + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Harvest,A::Mine,A::Open})]
@@ -272,25 +284,41 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
         ]
         + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Start,A::Collect})]
         + SVerticalBox::Slot().VAlign(VAlign_Center)
-        [Line([]{ return INVTEXT("3 秒加工 1 块木板，回原机器领取"); },Muted)];
+        [Line([Journal]
+        {
+            if (!Journal.IsValid()) return FText::GetEmpty();
+            const auto& State = Journal->State();
+            const bool bLocked = State.Order == EGHOrder::Running || State.Order == EGHOrder::Ready;
+            return FText::Format(INVTEXT("{0} 秒加工 {1} 块木板，回原机器领取"),
+                (bLocked ? State.OrderDurationMs : GH::Debug::Read(Journal->GetWorld(),EGHParam::OrderDurationMs)) / 1000.,
+                bLocked ? State.OrderPlanks : int32(GH::Debug::Read(Journal->GetWorld(),EGHParam::OrderPlanks)));
+        },Muted)];
 
     auto Encounter = SNew(SVerticalBox)
         + SVerticalBox::Slot().VAlign(VAlign_Center)
         [
             Line([Journal]{
                 if (!Journal.IsValid()) return FText::GetEmpty();
-                return FText::FromString(FString::Printf(TEXT("林地清障    ·    %s"),QuestText(Journal->State().Quest)));
+                const auto& State = Journal->State();
+                const auto Target = State.Quest == EGHQuest::Available ?
+                    int32(GH::Debug::Read(Journal->GetWorld(),EGHParam::QuestTarget)) : State.QuestTarget;
+                return FText::FromString(FString::Printf(TEXT("林地清障    ·    %s   %d/%d"),
+                    QuestText(State.Quest),State.QuestProgress,Target));
             },Gold)
         ]
-        + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Accept,A::Hunt})]
+        + SVerticalBox::Slot().AutoHeight()
+        [
+            GH::Debug::Enabled() ? Commands(Journal,{A::Accept,A::Hunt,A::Guard,A::MultiHit}) :
+                Commands(Journal,{A::Accept,A::Hunt})
+        ]
         + SVerticalBox::Slot().VAlign(VAlign_Center)
         [
             Line([Journal]{
                 const auto* Camp = Journal.IsValid() ? Journal->State().Camp.Get() : nullptr;
                 const auto* Beast = IsValid(Camp) ? Camp->Beast.Get() : nullptr;
                 if (!IsValid(Beast)) return INVTEXT("同场接单并参战，每人各计一次");
-                return FText::Format(INVTEXT("训练兽  {0} / {1}    ·    15 米内无遮挡可攻击"),
-                    FText::AsNumber(Beast->Health()),FText::AsNumber(AGHTrainingBeast::MaxHealth));
+                return FText::Format(INVTEXT("训练兽  {0} / {1}    ·    {2} 米内无遮挡可攻击"),
+                    Beast->Health(),Beast->HealthLimit(),GH::Debug::Read(Beast->GetWorld(),EGHParam::TrainingRangeCm)/100.);
             })
         ]
         + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::TurnIn,A::Loot})]
@@ -313,19 +341,27 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                 const auto& Layout = Bag->GetSnapshot().Layout;
                 if (Layout.SurveyEquipped()) return INVTEXT("勘探背包已穿戴    ·    32 格");
                 if (Layout.Has(GH::Pack::EEntry::SurveyPack)) return INVTEXT("勘探背包在背包内    ·    穿戴后增加 2 格");
-                return INVTEXT("1 木板 + 1 金属    ·    勘探背包增加 2 格");
+                return FText::Format(INVTEXT("{0} 木板 + {1} 金属    ·    勘探背包增加 2 格"),
+                    int32(GH::Debug::Read(Bag->GetWorld(),EGHParam::GearPlank)),
+                    int32(GH::Debug::Read(Bag->GetWorld(),EGHParam::GearMetal)));
             })
         ]
         + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Craft,A::Wear,A::Remove})]
         + SVerticalBox::Slot().VAlign(VAlign_Center)
-        [Line([]{return INVTEXT("靠近自建空地基，消耗 4 木材建造锯木厂");},Muted)]
+        [Line([Journal]{return Journal.IsValid() ? FText::Format(INVTEXT("靠近自建空地基，消耗 {0} 木材建造锯木厂"),
+            int32(GH::Debug::Read(Journal->GetWorld(),EGHParam::MillWood))) : FText::GetEmpty();},Muted)]
         + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::BuildMill})];
 
     auto Shop = SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::SellWood,A::SellMetal})]
         + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::BuyBrick,A::BuyMetal})]
         + SVerticalBox::Slot().VAlign(VAlign_Center)
-        [Line([]{return INVTEXT("疾步消耗 25 体力    ·    冷却 2 秒");},Muted)]
+        [Line([Journal]
+        {
+            const auto* World = Journal.IsValid() ? Journal->GetWorld() : nullptr;
+            return FText::FromString(FString::Printf(TEXT("疾步消耗 %d 体力    ·    冷却 %g 秒"),
+                int32(GH::Debug::Read(World,EGHParam::DashCost)), GH::Debug::Read(World,EGHParam::DashCooldownMs) / 1000.));
+        },Muted)]
         + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Learn,A::Dash})];
 
     return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
@@ -350,7 +386,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                                 Line([this,Journal]{
                                     const auto* Camp = Journal.IsValid() ? Journal->State().Camp.Get() : nullptr;
                                     if (!IsValid(Camp) || !Walker.IsValid()) return INVTEXT("尚未连接");
-                                    return FText::FromString(Distance(*Walker.Get(),*Camp) + TEXT("    ·    7.5 米内可交互"));
+                                    return FText::FromString(Distance(*Walker.Get(),*Camp) +
+                                        FString::Printf(TEXT("    ·    %g 米内可交互"),GH::Debug::Read(Camp->GetWorld(),EGHParam::CampReach)/100.));
                                 },Cyan)
                             ]
                             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(12,0)

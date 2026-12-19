@@ -1,5 +1,7 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/WoodTransfer.h"
+#include "Debug/GHDebug.h"
+#include "Engine/World.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
@@ -7,6 +9,11 @@
 
 namespace GH::Inventory
 {
+    static int32 TransferLimit(const UWorld* World, uint8 Item)
+    {
+        return int32(Debug::Read(World,Item == Wood ? EGHParam::WoodTransfer : EGHParam::MaterialTransfer));
+    }
+
     static gametools::inventory::BatchStatus CheckAmounts(const FGHInventorySnapshot& Stock, const FAmounts& Deltas,
                                                          TArray<int32>& Result)
     {
@@ -71,6 +78,21 @@ UGHInventoryComponent::UGHInventoryComponent()
     SetIsReplicatedByDefault(true);
 }
 
+void UGHInventoryComponent::RefreshLimits(EGHParam Id)
+{
+    if (Id != EGHParam::WoodLimit && Id != EGHParam::MaterialLimit) return;
+    const int32 Wood = int32(GH::Debug::Read(GetWorld(),EGHParam::WoodLimit));
+    const int32 Other = int32(GH::Debug::Read(GetWorld(),EGHParam::MaterialLimit));
+    if (Wood == Snapshot.WoodLimit && Other == Snapshot.MaterialLimit) return;
+    Snapshot.WoodLimit = Wood;
+    Snapshot.MaterialLimit = Other;
+    if (Snapshot.Revision > 0)
+    {
+        ++Snapshot.Revision;
+        GetOwner()->ForceNetUpdate();
+    }
+}
+
 void UGHInventoryComponent::BeginPlay()
 {
     using namespace GH::Inventory;
@@ -79,20 +101,26 @@ void UGHInventoryComponent::BeginPlay()
     {
         Snapshot.Bag.Init(0, ResourceCount);
         Snapshot.Chest.Init(0, ResourceCount);
-        Snapshot.Bag[Wood] = InitialBag;
+        if (GH::Debug::Enabled())
+            if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>())
+            {
+                Store->Changed.AddUObject(this,&UGHInventoryComponent::RefreshLimits);
+                RefreshLimits(EGHParam::WoodLimit);
+            }
+        Snapshot.Bag[Wood] = FMath::Min(InitialBag,Snapshot.WoodLimit);
 #if WITH_DEV_AUTOMATION_TESTS
         // 测试服只在玩家首次获得库存时填满背包，后续建造仍按实际用量扣料。
         if (GetOwner()->GetNetMode() == NM_DedicatedServer && FParse::Param(FCommandLine::Get(),TEXT("GHFullBag")))
         {
             Snapshot.bFreeTerrain = true;
             for (int32 Item = 0; Item < ResourceCount; ++Item)
-                Snapshot.Bag[Item] = Resources[Item].Capacity;
+                Snapshot.Bag[Item] = Item == Wood ? Snapshot.WoodLimit : Snapshot.MaterialLimit;
             UE_LOG(LogTemp,Display,TEXT("GalaxyHaven full bag player=%s items=%d wood=%d stone=%d"),
                 *GetOwner()->GetName(),Snapshot.Bag.Num(),Snapshot.Bag[Wood],Snapshot.Bag[Stone]);
         }
         else if (FParse::Param(FCommandLine::Get(),TEXT("GHBlockTestStone"))) Snapshot.Bag[Stone] = 2;
         else if (GetOwner()->GetNetMode() == NM_DedicatedServer && FParse::Param(FCommandLine::Get(),TEXT("GHJourneyTest")))
-            Snapshot.Bag[Soil] = 40;
+            Snapshot.Bag[Soil] = FMath::Min(40,Snapshot.MaterialLimit);
 #endif
         Snapshot.Layout.Initialize(Snapshot.Bag);
         Snapshot.Revision = 1;
@@ -108,6 +136,8 @@ void UGHInventoryComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 
 void UGHInventoryComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
+    if (GH::Debug::Enabled() && GetWorld())
+        if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>()) Store->Changed.RemoveAll(this);
     if (GetOwner()->HasAuthority() && HasChest()) Storage->Destroy();
     Super::EndPlay(Reason);
 }
@@ -141,13 +171,14 @@ void UGHInventoryComponent::ServerBuildChest_Implementation(int32 ExpectedRevisi
 {
     using namespace GH::Inventory;
     auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
-    if (!HasChest() && Pawn && Snapshot.Revision == ExpectedRevision && Snapshot.Quantity(Wood) >= 2)
+    const int32 WoodCost = int32(GH::Debug::Read(GetWorld(),EGHParam::ChestCost));
+    if (!HasChest() && Pawn && Snapshot.Revision == ExpectedRevision && Snapshot.Quantity(Wood) >= WoodCost)
     {
         Storage = AGHStorageChest::Build(*Pawn);
         if (HasChest())
         {
             FAmounts Cost{};
-            Cost[Wood] = -2;
+            Cost[Wood] = -WoodCost;
             FText Error;
             if (!ApplyMaterials(Cost,ExpectedRevision,Error))
             {
@@ -163,16 +194,17 @@ void UGHInventoryComponent::ServerBuildChest_Implementation(int32 ExpectedRevisi
 
 void UGHInventoryComponent::ClientChestResult_Implementation(bool bBuilt)
 {
-    TransferFeedback = bBuilt ? INVTEXT("箱子已建好，靠近后按 E 打开") : INVTEXT("需要 2 份木材和附近的平整空地");
+    TransferFeedback = bBuilt ? INVTEXT("箱子已建好，靠近后按 E 打开") :
+        FText::Format(INVTEXT("需要 {0} 份木材和附近的平整空地"),int32(GH::Debug::Read(GetWorld(),EGHParam::ChestCost)));
 }
 
 int32 UGHInventoryComponent::PreviewTransfer(uint8 Item, bool bToChest) const
 {
     using namespace GH::Inventory;
     if (Item >= ResourceCount || !Snapshot.Revision || !CanAccessChest()) return 0;
-    const auto& Def = Resources[Item];
+    const int32 Limit = TransferLimit(GetWorld(),Item);
     return Preview(Snapshot.Quantity(Item, bToChest), Snapshot.Quantity(Item, !bToChest),
-        Def.TransferLimit, Snapshot.Limit(Item), Def.TransferLimit);
+        Limit, Snapshot.Limit(Item), Limit);
 }
 
 void UGHInventoryComponent::RequestTransfer(uint8 Item, bool bToChest)
@@ -192,9 +224,9 @@ void UGHInventoryComponent::ServerTransfer_Implementation(uint8 Item, bool bToCh
         auto Next = Snapshot;
         auto& Source = bToChest ? Next.Bag : Next.Chest;
         auto& Target = bToChest ? Next.Chest : Next.Bag;
-        const auto& Def = Resources[Item];
+        const int32 Limit = TransferLimit(GetWorld(),Item);
         Moved = TryMove(Source[Item], Target[Item], Next.Revision, ExpectedRevision,
-            Def.TransferLimit, Snapshot.Limit(Item), Def.TransferLimit);
+            Limit, Snapshot.Limit(Item), Limit);
         if (Moved && (!Next.Layout.Reconcile(Next.Bag) ||
             !CommitSnapshot(MoveTemp(Next),ExpectedRevision,Snapshot.Layout.Version))) Moved = 0;
     }

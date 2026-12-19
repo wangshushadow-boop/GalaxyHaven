@@ -1,4 +1,5 @@
 #include "Inventory/GHFieldPack.h"
+#include "Debug/GHDebug.h"
 #include "Inventory/SGHFieldPack.h"
 #include "Inventory/SGHSuitPreview.h"
 #include "Galaxy/SGHMovableWindow.h"
@@ -328,7 +329,9 @@ namespace GH::Pack
         if (Item == EEntry::Chest)
         {
             if (!Bag->GetTransferFeedback().IsEmpty()) return Bag->GetTransferFeedback();
-            return Bag->HasChest() ? INVTEXT("私人箱子    靠近后按 E 打开") : INVTEXT("私人箱子    单击消耗 2 木材，在身旁建造");
+            return Bag->HasChest() ? INVTEXT("私人箱子    靠近后按 E 打开") :
+                FText::Format(INVTEXT("私人箱子    单击消耗 {0} 木材，在身旁建造"),
+                    int32(GH::Debug::Read(Bag->GetWorld(),EGHParam::ChestCost)));
         }
         if (Item == EEntry::SurveyPack)
             return IsWearSlot(Index) ? INVTEXT("勘探背包    ·    增加 2 格    ·    单击卸下") :

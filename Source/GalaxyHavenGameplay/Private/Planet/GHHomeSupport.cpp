@@ -15,7 +15,7 @@ namespace GH::Planet
 
         // 局部静力近似。窗口边缘承担远端反力，按最短支撑路径反向分配自重和弯矩。
         // 是否完全脱离星球另行跨窗口搜索，不把网格区块边界当成固定支座。
-        TArray<FIntVector> Overloaded(const FHomeTerrain& Field, const FBox& CutBounds)
+        TArray<FIntVector> Overloaded(const FHomeTerrain& Field, const FBox& CutBounds, double StrengthPa)
         {
             constexpr int32 Margin = 8;
             const FIntVector Lo = FIntVector(CutBounds.Min) - FIntVector(Margin);
@@ -65,7 +65,6 @@ namespace GH::Planet
                     Supports += Cells[Index(P + D)].Depth == Cell.Depth - 1;
 
                 // 单位方截面 A=1 m²，截面模量 W=1/6 m³。只让本次开挖附近的承重面发生破坏。
-                constexpr double StrengthPa = 4.e6;
                 const double Stress = (Cell.Weight + 6 * Cell.Moment.Size()) / Supports;
                 if (Stress > StrengthPa && CutBounds.ComputeSquaredDistanceToPoint(FVector(World)) <= 4)
                 {
@@ -109,11 +108,11 @@ namespace GH::Planet
         }
     }
 
-    void FHomeTerrain::Collapse(const TArray<FIntVector>& Cut)
+    void FHomeTerrain::Collapse(const TArray<FIntVector>& Cut, double StrengthPa)
     {
         FBox Hole(ForceInit);
         for (const auto& P : Cut) Hole += FVector(P);
-        const auto Broken = Overloaded(*this, Hole);
+        const auto Broken = Overloaded(*this, Hole, StrengthPa);
         TSet<FIntVector> Loose;
         for (const auto& P : Broken)
         {

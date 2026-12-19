@@ -1,0 +1,144 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "Subsystems/WorldSubsystem.h"
+#include "Debug/GHParamId.h"
+#include "GHDebug.generated.h"
+
+namespace GH::Debug
+{
+    using P = EGHParam;
+    struct FDef
+    {
+        P Id;
+        const TCHAR* Key;
+        const TCHAR* Label;
+        const TCHAR* Domain;
+        const TCHAR* Unit;
+        double Default, Min, Max, Step;
+        bool Integer;
+        const TCHAR* Policy;
+        bool Local() const { return FCString::Strcmp(Policy, TEXT("本机")) == 0; }
+    };
+    GALAXYHAVENGAMEPLAY_API TConstArrayView<FDef> Definitions();
+    GALAXYHAVENGAMEPLAY_API const FDef* Find(const FString& Key);
+    GALAXYHAVENGAMEPLAY_API const FDef& Def(P Id);
+    GALAXYHAVENGAMEPLAY_API bool Enabled();
+    GALAXYHAVENGAMEPLAY_API double Read(const UWorld* World, P Id);
+}
+
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHDebugChange
+{
+    GENERATED_BODY()
+    UPROPERTY() uint16 Index = 0;
+    UPROPERTY() double Value = 0;
+    UPROPERTY() bool Reset = false;
+    FGHDebugChange() = default;
+    FGHDebugChange(EGHParam Id, double InValue, bool bReset=false)
+        : Index(uint16(Id)), Value(InValue), Reset(bReset) {}
+    EGHParam Id() const { return EGHParam(Index); }
+    bool operator==(const FGHDebugChange&) const = default;
+};
+
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHDebugBatch
+{
+    GENERATED_BODY()
+    UPROPERTY() int32 Session = 0;
+    UPROPERTY() int32 Request = 0;
+    UPROPERTY() int32 Base = 0;
+    UPROPERTY() TArray<FGHDebugChange> Changes;
+    UPROPERTY() FString Command;
+    UPROPERTY() int32 Target = -1;
+    UPROPERTY() int32 Life = 0;
+    UPROPERTY() double Argument = 0;
+    bool operator==(const FGHDebugBatch&) const = default;
+};
+
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHDebugReply
+{
+    GENERATED_BODY()
+    UPROPERTY() int32 Session = 0;
+    UPROPERTY() int32 Request = 0;
+    UPROPERTY() int32 Revision = 0;
+    UPROPERTY() bool bReplay = false;
+    UPROPERTY() FString Status;
+    UPROPERTY() FString Detail;
+    UPROPERTY() TArray<FGHDebugChange> Values;
+    bool Ok() const { return Status == TEXT("Applied") || Status == TEXT("Unchanged"); }
+};
+
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHDebugSnapshot
+{
+    GENERATED_BODY()
+    UPROPERTY() int32 Session = 0;
+    UPROPERTY() TArray<FGHDebugChange> Values;
+    UPROPERTY() TArray<int32> Revisions;
+    UPROPERTY() TArray<double> Baselines;
+};
+
+// 仅保存本世界的数值。每个参数的 Revision 为其所属领域的版本。
+UCLASS()
+class GALAXYHAVENGAMEPLAY_API UGHDebugTuning : public UWorldSubsystem
+{
+    GENERATED_BODY()
+public:
+    virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+    double Get(EGHParam Id) const { return Values[uint16(Id)]; }
+    double Baseline(EGHParam Id) const { return Defaults[uint16(Id)]; }
+    int32 Revision(EGHParam Id) const { return Revisions[uint16(Id)]; }
+    bool HasOverride(EGHParam Id) const { return Overridden[uint16(Id)]; }
+    void SetBaseline(EGHParam Id, double Value);
+    FGHDebugReply Apply(const FGHDebugBatch& Batch, bool bLocal, bool bPreview=false);
+    FGHDebugSnapshot Snapshot(int32 Session) const;
+    void Receive(const FGHDebugSnapshot& State);
+    bool ReceivePatch(int32 Version, TConstArrayView<FGHDebugChange> Changes);
+    DECLARE_MULTICAST_DELEGATE_OneParam(FChanged, EGHParam);
+    FChanged Changed;
+private:
+    TArray<double> Defaults, Values;
+    TArray<int32> Revisions;
+    TBitArray<> Overridden;
+};
+
+UCLASS()
+class GALAXYHAVENGAMEPLAY_API UGHDebugComponent : public UActorComponent
+{
+    GENERATED_BODY()
+public:
+    UGHDebugComponent();
+    virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+    UGHDebugTuning* Tuning() const;
+    bool CanWrite() const { return bWriter && Session != 0; }
+    int32 SessionId() const { return Session; }
+    int32 Submit(const TArray<FGHDebugChange>& Changes, int32 Base = INDEX_NONE);
+    int32 Command(const FString& Name, int32 Target, int32 Life, double Argument);
+    const FGHDebugReply& Last() const { return LastReply; }
+    DECLARE_MULTICAST_DELEGATE_OneParam(FReceipt, const FGHDebugReply&);
+    FReceipt Receipt;
+
+    // 仅专服模块绑定裁决。授权成功后由该模块维护每连接的请求记录。
+    DECLARE_DELEGATE_RetVal_TwoParams(bool, FAuthorize, UGHDebugComponent&, const FString&);
+    DECLARE_DELEGATE_RetVal_TwoParams(FGHDebugReply, FDecide, UGHDebugComponent&, const FGHDebugBatch&);
+    DECLARE_DELEGATE_OneParam(FClosed, UGHDebugComponent&);
+    static FAuthorize Authorize;
+    static FDecide Decide;
+    static FClosed Closed;
+    UFUNCTION(Server, Reliable) void ServerHello(const FString& Ticket);
+    UFUNCTION(Server, Reliable) void ServerApply(const FGHDebugBatch& Batch);
+    UFUNCTION(Server, Reliable) void ServerRefresh(int32 ExpectedSession);
+    UFUNCTION(Client, Reliable) void ClientPatch(int32 ExpectedSession, int32 Version, const TArray<FGHDebugChange>& Changes);
+    UFUNCTION(Client, Reliable) void ClientSnapshot(const FGHDebugSnapshot& State, bool bWritable);
+    UFUNCTION(Client, Reliable) void ClientReply(const FGHDebugReply& Reply);
+private:
+    int32 Session = 0;
+    int32 Sequence = 0;
+    double RefreshAfter = 0;
+    bool bWriter = false;
+    FGHDebugReply LastReply;
+};

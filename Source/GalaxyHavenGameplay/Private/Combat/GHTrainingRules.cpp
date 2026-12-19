@@ -1,7 +1,89 @@
 #include "Combat/GHTrainingRules.h"
+#include "Action/GHActions.h"
+#include "Debug/GHDebug.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "Planet/GHPlanetCharacter.h"
 #include "Misc/CommandLine.h"
 #include <gametools/combat/damage.hpp>
 #include <gametools/combat/hit_window.hpp>
+
+namespace GH::Melee
+{
+    using P = EGHParam;
+
+    template<class F>
+    static void VisitTraining(FGHTrainingSnapshot& Rules, F&& Field)
+    {
+        auto& Guard = Rules.Guard;
+        auto& Swing = Rules.MultiHit;
+        Field(P::CounterPower,Rules.CounterPower);
+        Field(P::ArmorDefense,Rules.ArmorDefense);
+        Field(P::GuardDurationMs,Guard.DurationMs);
+        Field(P::ParryMs,Guard.ParryMs);
+        Field(P::GuardHalfAngle,Guard.HalfAngle);
+        Field(P::GuardCost,Guard.StaminaCost);
+        Field(P::GuardReductionBp,Guard.ReductionBp);
+        Field(P::InitialPoise,Guard.InitialPoise);
+        Field(P::PoiseDamage,Guard.PoiseDamage);
+        Field(P::Power,Swing.Power);
+        Field(P::MultiHitDurationMs,Swing.DurationMs);
+        Field(P::MultiHitEvadeMs,Swing.EvadeFromMs);
+        Field(P::FirstStartMs,Swing.First.X);
+        Field(P::FirstEndMs,Swing.First.Y);
+        Field(P::SecondStartMs,Swing.Second.X);
+        Field(P::SecondEndMs,Swing.Second.Y);
+    }
+
+    void SetBaselines(UGHDebugTuning& Store)
+    {
+        FGHTrainingSnapshot Rules(nullptr);
+        VisitTraining(Rules,[&](P Id, double Value){ Store.SetBaseline(Id,Value); });
+    }
+
+    FString Validate(TConstArrayView<double> Values, P First, UWorld* World)
+    {
+        const auto V = [&](P Id){ return Values[uint16(Id)]; };
+        if (First >= P::LightMs && First <= P::EvadePriority)
+        {
+            if (V(P::LightMs) >= V(P::HeavyMs) || V(P::HeavyMs) >= V(P::FullMs) || V(P::FullMs) >= V(P::TimeoutMs))
+                return TEXT("轻蓄、重击、满蓄、超时须严格递增");
+            if (V(P::StrikeEvadeMs) >= V(P::StrikeMs) || V(P::HeavyEvadeMs) >= V(P::HeavyDurationMs))
+                return TEXT("闪避起点须早于收招");
+            if (V(P::ComboOpenMs) >= V(P::StrikeMs) || V(P::ComboCloseMs) < V(P::StrikeMs))
+                return TEXT("连段起点须早于收招，截止不能早于收招");
+        }
+        if (First == P::Power || (First >= P::MultiHitDurationMs && First <= P::ArmorDefense))
+        {
+            FGHTrainingSnapshot Rules(nullptr);
+            VisitTraining(Rules,[&](P Id, auto& Field){ Field = std::remove_reference_t<decltype(Field)>(V(Id)); });
+            if (!Rules.Guard.Valid()) return TEXT("招架时间不得超过举盾时长");
+            if (!Rules.MultiHit.Valid()) return TEXT("双段窗口须按序、非空、不重叠，闪避和攻击须在总时长内");
+        }
+        if (World && (First == P::HealthLimit || First == P::StaminaLimit))
+        {
+            for (TActorIterator<AGHPlanetCharacter> It(World); It; ++It)
+                if (It->Health() > V(P::HealthLimit) || It->Stamina() > V(P::StaminaLimit))
+                    return TEXT("上限小于现有角色的生命或体力，请先调整角色当前值");
+        }
+        return {};
+    }
+}
+
+FGHTrainingSnapshot::FGHTrainingSnapshot(const UWorld* World)
+{
+    const auto& Config = *GetDefault<UGHTrainingRules>();
+    Guard = Config.Guard;
+    MultiHit = Config.MultiHit;
+    CounterPower = Config.CounterPower;
+    ArmorDefense = Config.ArmorDefense;
+    if (!World || !GH::Debug::Enabled()) return;
+    if (const auto* Store = World->GetSubsystem<UGHDebugTuning>())
+        GH::Melee::VisitTraining(*this,[&](EGHParam Id, auto& Field)
+        {
+            if (Store->HasOverride(Id)) Field = std::remove_reference_t<decltype(Field)>(Store->Get(Id));
+        });
+}
 
 bool UGHTrainingRules::PracticeEnabled()
 {

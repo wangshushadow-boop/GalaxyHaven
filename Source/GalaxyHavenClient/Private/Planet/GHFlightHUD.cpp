@@ -13,6 +13,8 @@
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScaleBox.h"
+#include "Widgets/Layout/SDPIScaler.h"
+#include "Debug/GHDebug.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SLeafWidget.h"
 #include "Widgets/SOverlay.h"
@@ -344,7 +346,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
             })
         ];
 
-    return SNew(SOverlay)
+    const auto Surface = SNew(SOverlay)
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(26,23)[Location]
         + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(26,23)[Navigation]
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(26,93)[BuildCampShortcut()]
@@ -386,7 +388,9 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
                         const FText Name = GH::Pack::Label(HeldEntry());
                         if (!HasTerrainTool()) return Name;
                         const auto Tool = GH::Planet::TerrainTool(Walker->HeldItem()).GetValue();
-                        return FText::FromString(FString::Printf(TEXT("%s   半径 %.1f m"),*Name.ToString(),Brushes[uint8(Tool)].RadiusM()));
+                        auto Brush = Brushes[uint8(Tool)];
+                        if (Walker.IsValid()) Brush.Tune(Walker->GetWorld());
+                        return FText::FromString(FString::Printf(TEXT("%s   半径 %.1f m"),*Name.ToString(),Brush.RadiusM()));
                     })]
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
                 [SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",10)).ColorAndOpacity(Cyan)
@@ -586,6 +590,11 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
                 .Text_Lambda([this] { return FText::Format(LOCTEXT("DropHint","{0}     ·     右键取消"),BrushHint); })
             ]
         ];
+    if (!GH::Debug::Enabled()) return Surface;
+    return SNew(SDPIScaler).DPIScale_Lambda([this]
+    {
+        return Player.IsValid() ? float(GH::Debug::Read(Player->GetWorld(), EGHParam::HudScale)) : 1.f;
+    })[Surface];
 }
 
 void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const

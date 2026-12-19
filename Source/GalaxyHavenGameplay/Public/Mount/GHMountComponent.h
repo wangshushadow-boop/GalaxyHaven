@@ -14,7 +14,7 @@ public:
     UGHMountComponent();
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     bool IsMounted() const { return bMounted; }
-    float SpeedLimit() const { return 1050.f; }
+    float SpeedLimit() const;
 
     // 由服务端动作裁决入口调用。非正常下马仅用于倒地或退出等强制中断。
     bool TryMount();

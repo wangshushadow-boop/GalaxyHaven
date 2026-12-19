@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GalaxyHaven · 实时调参</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 40 40" width="37" height="37" fill="none" aria-hidden="true">
+        <circle cx="20" cy="20" r="12.5" stroke="currentColor" stroke-width="2"/>
+        <ellipse cx="20" cy="20" rx="19" ry="6" transform="rotate(-32 20 20)" stroke="currentColor" stroke-width="2"/>
+        <circle cx="31" cy="7" r="2.5" fill="currentColor"/>
+      </svg>
+      GalaxyHaven <span>实时调参</span>
+    </div>
+    <div id="connection" role="status">正在连接游戏…</div>
+  </header>
+  <main>
+    <nav>
+      <label for="search">查找参数</label>
+      <input id="search" type="search" placeholder="名称、键或生效时机" autocomplete="off">
+      <label class="filter"><input type="checkbox" id="modified"> 仅看已修改</label>
+      <div id="groups" aria-label="参数分类"></div>
+    </nav>
+    <section aria-labelledby="title">
+      <div class="title">
+        <div><small id="scope"></small><h1 id="title">等待参数列表</h1></div>
+        <button id="refresh" type="button">刷新</button>
+      </div>
+      <p id="help">请保持游戏客户端处于运行状态。</p>
+      <div id="rows"></div>
+    </section>
+    <aside>
+      <div class="heading"><h2>变更核对</h2><span id="count">0 项</span></div>
+      <div id="changes"></div>
+      <p id="warning" role="alert"></p>
+      <button id="rebase" hidden>已核对，改用新版本</button>
+      <div class="actions">
+        <button id="discard" disabled>放弃</button>
+        <button id="apply" disabled>应用本组</button>
+      </div>
+      <h2>最近回执</h2>
+      <output id="receipt">尚未提交</output>
+      <div class="meta" id="metadata"></div>
+    </aside>
+  </main>
+  <template id="parameter">
+    <article>
+      <div class="name"><strong></strong><button class="reset">恢复</button></div>
+      <code></code>
+      <div class="editor">
+        <input class="slider" type="range">
+        <input class="exact" type="number" step="any">
+        <span class="unit"></span>
+      </div>
+      <div class="values"></div>
+    </article>
+  </template>
+</body>
+</html>

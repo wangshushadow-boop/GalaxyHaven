@@ -9,6 +9,8 @@ class AGHPlanetCharacter;
 class AGHTrainingBeast;
 class AGHBeast;
 class UGHJourney;
+class UGHDebugTuning;
+enum class EGHParam : uint16;
 enum class EGHAction : uint8;
 
 namespace GH::Melee
@@ -16,6 +18,9 @@ namespace GH::Melee
     constexpr int64 LightMs = 200, HeavyMs = 600, FullMs = 1200, TimeoutMs = 3500;
     constexpr int64 BufferMs = 220;
     enum class EStage : uint8 { Tap, Light, Heavy, Full, Expired };
+
+    void SetBaselines(UGHDebugTuning& Store);
+    FString Validate(TConstArrayView<double> Values, EGHParam First, UWorld* World);
 
     constexpr EStage Stage(int64 Age)
     {
@@ -28,6 +33,37 @@ namespace GH::Melee
         return 30 + int32(FMath::Clamp<int64>(Age, 0, FullMs) / 40);
     }
 }
+
+// 预演时先取客户端当前版本。收到权威按压帧后，准星和动作改用该次实际分档。
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHChargeTiming
+{
+    GENERATED_BODY()
+    UPROPERTY() int32 LightMs = GH::Melee::LightMs;
+    UPROPERTY() int32 HeavyMs = GH::Melee::HeavyMs;
+    UPROPERTY() int32 FullMs = GH::Melee::FullMs;
+    UPROPERTY() int32 TimeoutMs = GH::Melee::TimeoutMs;
+    GH::Melee::EStage Stage(int64 Age) const
+    {
+        using GH::Melee::EStage;
+        return Age < LightMs ? EStage::Tap : Age < HeavyMs ? EStage::Light :
+            Age < FullMs ? EStage::Heavy : Age < TimeoutMs ? EStage::Full : EStage::Expired;
+    }
+};
+
+struct FGHPressRules
+{
+    FGHChargeTiming Timing;
+    int32 BufferMs = 220;
+    int32 StrikeMs = 450, StrikeEvadeMs = 180, ComboOpenMs = 300, ComboCloseMs = 580;
+    int32 HeavyDurationMs = 650, HeavyEvadeMs = 360;
+    int32 Damage[3]{20,25,35};
+    int32 ChargePower = 30, ChargeStepMs = 40;
+    int32 Power(int64 Age) const
+    {
+        return ChargePower + int32(FMath::Clamp<int64>(Age,0,Timing.FullMs) / ChargeStepMs);
+    }
+};
 
 // 只复制有持续时间的战斗动作。翻滚、滑铲和骑乘从各自的权威组件读入。
 UENUM()
@@ -47,6 +83,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHActionFrame
     // 练习动作按服务端启动快照计时，客户端不读取本地调参值。
     UPROPERTY() int32 DurationMs = 0;
     UPROPERTY() int32 EvadeFromMs = 0;
+    UPROPERTY() int32 ComboOpenMs = 300;
+    UPROPERTY() int32 ComboCloseMs = 580;
+    UPROPERTY() FGHChargeTiming Timing;
     // 按下不覆盖正在执行的动作，松开后才决定普攻、连段或重击。
     UPROPERTY() int32 PressId = 0;
     UPROPERTY() int64 PressedMs = 0;
@@ -60,6 +99,7 @@ class GALAXYHAVENGAMEPLAY_API UGHActions : public UActorComponent
     GENERATED_BODY()
 public:
     UGHActions();
+    virtual void BeginPlay() override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     virtual void TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick) override;
 
@@ -67,8 +107,12 @@ public:
     EGHMotion Current(float* Phase = nullptr) const;
     uint8 Combo() const;
     int32 ChargePercent() const;
+    const FGHChargeTiming& ChargeTiming() const { return Visible().Timing; }
     int32 Power(bool bHeavy) const;
     const FGHActionFrame& AuthorityFrame() const { return Authoritative; }
+    // 专服调试指令绑定角色生命代次，换代后自动失效。
+    int32 InvincibleLife = 0;
+    int32 InfiniteStaminaLife = 0;
     int32 Life() const { return LifeId; }
     const FGHCounterReport& LastCounter() const { return Counter; }
     bool StartTraining(EGHMotion Move, AGHTrainingBeast& Beast);
@@ -124,10 +168,13 @@ private:
     TWeakObjectPtr<AGHBeast> QueuedBeast;
     int32 PressEncounter = 0;
     int32 QueuedEncounter = 0;
+    FGHPressRules PressRules, QueuedRules;
+    bool bExecutingQueued = false;
     void Publish(const FGHActionFrame& Frame);
     void TickMelee();
     EGHMotion Buffered = EGHMotion::Idle;
     int64 Expires = 0;
+    int32 BufferedPriority = 0;
 
     int64 Now() const;
     const FGHActionFrame& Visible() const;

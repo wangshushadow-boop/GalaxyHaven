@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Planet/GHMovementRules.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "GHPlanetMovement.generated.h"
 
@@ -10,7 +11,16 @@ struct FGHTravelStep
     FVector Direction = FVector::ZeroVector;
     float Elapsed = 0;
     float Cooldown = 0;
-    static float Duration(EGHTraversal Type) { return Type == EGHTraversal::Slide ? .62f : .46f; }
+    float Duration = 0;
+    float BaseSpeed = 0;
+    float Curve = 0;
+    float MoveTime = 0;
+    float FirstDelta = 0;
+    void Start(EGHTraversal Type, const FGHMoveRules& Rules, float Stamp = 0.f, float Delta = 0.f);
+    void Confirm(const FGHTraversalState& State);
+    float Phase() const { return Duration > 0 ? FMath::Clamp(Elapsed / Duration, 0.f, 1.f) : 0.f; }
+    float Speed() const;
+    float Limit() const;
 };
 
 // 每个预测、重放及服务端移动步都根据当前位置更新球形重力。
@@ -19,10 +29,23 @@ class UGHPlanetMovement : public UCharacterMovementComponent
 {
     GENERATED_BODY()
 public:
+    UGHPlanetMovement();
+    virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     bool bSprinting = false;
     bool bAiming = false;
     bool bRoll = false;
     FGHTravelStep Step;
+    const FGHMoveRules& Rules() const;
+    const TSharedPtr<const FGHMoveRules>& Snapshot() const { return Active; }
+    void UseSnapshot(const TSharedPtr<const FGHMoveRules>& NewRules);
+    void RefreshRules();
+    virtual void MoveAutonomous(float TimeStamp, float Delta, uint8 Flags, const FVector& Accel) override;
+    virtual void OnClientCorrectionReceived(FNetworkPredictionData_Client_Character& ClientData, float TimeStamp,
+        FVector Location, FVector NewVelocity, FMovementBaseInterfaceData* Base, FName Bone, bool bHasBase,
+        bool bRelative, uint8 ServerMode, FVector Gravity) override;
+    int32 Corrections = 0;
+    double PeakErrorCm = 0;
     virtual FRotator ComputeOrientToMovementRotation(const FRotator& Current, float Delta, FRotator& DeltaRot) const override;
     virtual void CalcVelocity(float Delta, float Friction, bool bFluid, float Braking) override;
     virtual bool ClientUpdatePositionAfterServerUpdate() override;
@@ -33,4 +56,16 @@ public:
     virtual void PerformMovement(float DeltaSeconds) override;
     virtual void UpdateFromCompressedFlags(uint8 Flags) override;
     virtual FNetworkPredictionData_Client* GetPredictionData_Client() const override;
+    virtual void ResetPredictionData_Server() override;
+
+private:
+    void ApplyRules();
+    void OnTuned(EGHParam Id);
+    TSharedPtr<const FGHMoveRules> Active;
+    struct FPrevious
+    {
+        double Until;
+        TSharedPtr<const FGHMoveRules> Snapshot;
+    };
+    TArray<FPrevious> Previous;
 };

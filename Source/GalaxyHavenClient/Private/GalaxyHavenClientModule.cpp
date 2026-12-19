@@ -2,6 +2,7 @@
 #include "Journey/GHCampView.h"
 #include "Journey/GHJourney.h"
 #include "Mount/GHMountView.h"
+#include "Debug/Bridge/GHDebugBridge.h"
 
 class FGalaxyHavenClientModule final : public IModuleInterface
 {
@@ -10,9 +11,11 @@ class FGalaxyHavenClientModule final : public IModuleInterface
     {
         DisplayHandle = AGHFieldStation::Display.AddStatic(&GH::Camp::DrawStation);
         GH::Mount::Startup();
+        GH::Debug::StartBridge();
     }
     virtual void ShutdownModule() override
     {
+        GH::Debug::StopBridge();
         GH::Mount::Shutdown();
         AGHFieldStation::Display.Remove(DisplayHandle);
     }

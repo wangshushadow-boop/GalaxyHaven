@@ -60,6 +60,8 @@ public:
 private:
     int64 LastWood = 0;
     int64 LastMetal = 0;
+    int64 WoodDelayMs = 5000;
+    int64 MetalDelayMs = 5000;
     UFUNCTION() void RefreshDisplay();
     UFUNCTION() void RefreshWorkArea();
     UPROPERTY() TObjectPtr<class UBoxComponent> WorkArea;
@@ -72,8 +74,14 @@ struct GALAXYHAVENGAMEPLAY_API FGHJournal
     UPROPERTY() int32 Revision = 1;
     UPROPERTY() int64 Balance = 0;
     UPROPERTY() EGHQuest Quest = EGHQuest::Available;
+    UPROPERTY() int32 QuestTarget = 1;
+    UPROPERTY() int32 QuestProgress = 0;
+    UPROPERTY() int32 QuestReward = 100;
     UPROPERTY() EGHOrder Order = EGHOrder::Idle;
     UPROPERTY() int32 OrderId = 0;
+    UPROPERTY() int32 OrderWood = 0;
+    UPROPERTY() int32 OrderPlanks = 0;
+    UPROPERTY() int32 OrderDurationMs = 0;
     UPROPERTY() double EndTime = 0;
     UPROPERTY() int32 PendingLoot = 0;
     UPROPERTY() int32 LootMetal = 0;
@@ -100,7 +108,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHJourneyRequest
     UPROPERTY() TObjectPtr<AGHTrainingBeast> TrainingTarget;
     UPROPERTY() TObjectPtr<AGHWildBeast> WildTarget;
     UPROPERTY() int32 Life = 0;
-    UPROPERTY() int32 PriceVersion = 1;
+    UPROPERTY() int64 PriceVersion = 1;
     bool operator==(const FGHJourneyRequest&) const = default;
 };
 
@@ -154,7 +162,6 @@ private:
     TArray<FDrop> Drops;
     FTimerHandle OrderTimer;
     bool bAtMill = false;
-    int32 Products = 0;
     UFUNCTION(Client, Reliable) void ClientReceipt(FGHReceipt Receipt);
     void FinishOrder();
     void MillLost();

@@ -1,4 +1,5 @@
 #include "Planet/GHPlanetCharacter.h"
+#include "Debug/GHDebug.h"
 #include "Building/GHBlockGrid.h"
 #include "Building/GHBlockMaterial.h"
 #include "Engine/World.h"
@@ -181,6 +182,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
     Request.EndAim = EndAim;
     Request.Revision = State->BuildRevision;
     Request.TerrainRevision = State->TerrainRevision;
+    Request.PlacementRevision = GH::Building::PlacementVersion(*GetWorld());
     const auto* Bag = Tool == ETool::Shoot || Tool == ETool::Erase ? nullptr :
         GetController()->FindComponentByClass<UGHInventoryComponent>();
     if (Tool != ETool::Shoot && Tool != ETool::Erase)
@@ -207,7 +209,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
         for (const auto& Change : Out.Changes)
         {
             const FVector Point = Preview.Floor.TransformPosition(Center(Coord(Change.Index)));
-            if (FVector::DistSquared(GetActorLocation(),Point) > FMath::Square(1200.)) return EPlacement::TooFar;
+            if (FVector::DistSquared(GetActorLocation(),Point) > FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::Reach))) return EPlacement::TooFar;
             if (!Change.Before && GetWorld()->OverlapAnyTestByObjectType(Point,Preview.Floor.GetRotation(),
                 Objects,FCollisionShape::MakeBox(FVector(Size*.5-Tuning(*GetWorld()).ContactSkinCm)))) return EPlacement::Occupied;
             for (FVector Origin : {Eye, GetActorLocation() + GetActorUpVector()*50})
@@ -221,7 +223,8 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
                     !Change.Before || !Obstacle.Owns(Box)) return EPlacement::Blocked;
             }
         }
-        if (Tool != ETool::Erase && !Failures(Out.Edit.Pending,Preview.Floor).IsEmpty())
+        if (Tool != ETool::Erase &&
+            !Failures(Out.Edit.Pending,Preview.Floor,nullptr,CapacityScale(*GetWorld())).IsEmpty())
             return EPlacement::Overload;
     }
     if (!PlanCost(Tool,Out.Changes,Out.Cost)) return EPlacement::Invalid;
@@ -277,12 +280,14 @@ GH::Building::EPlacement AGHPlanetCharacter::DecideBlock(const FGHBuildRequest& 
             PieceId = Actual.TargetId;
             return EPlacement::Ready;
         }
-        const int32 HP = RemainingHP(Plan.HitMaterial, Stored ? *Stored : MaxHP(Plan.HitMaterial),12);
+        const int32 Before = Stored ? *Stored : MaxHP(Plan.HitMaterial, GetWorld());
+        const int32 HP = RemainingHP(Plan.HitMaterial, Before,
+            int32(GH::Debug::Read(GetWorld(),EGHParam::ShotDamage)), GetWorld());
         if (HP < 0) return EPlacement::Invalid;
         if (HP)
         {
-            State->BlockDamage.FindOrAdd(FloorId).Add(Cell,HP);
-            NextBlockShot = Now + .2;
+            if (HP < Before) State->BlockDamage.FindOrAdd(FloorId).Add(Cell,HP);
+            NextBlockShot = Now + GH::Debug::Read(GetWorld(),EGHParam::ShotInterval);
             PieceId = Actual.TargetId;
             return EPlacement::Ready;
         }
@@ -291,7 +296,7 @@ GH::Building::EPlacement AGHPlanetCharacter::DecideBlock(const FGHBuildRequest& 
     }
     if (!State->ResolveSupports(Plan.Edit.Pending, MoveTemp(Plan.Edit.Changed), {}, nullptr, Charge, Plan.LocalToWorld))
         return EPlacement::Stale;
-    if (Tool == ETool::Shoot) NextBlockShot = Now + .2;
+    if (Tool == ETool::Shoot) NextBlockShot = Now + GH::Debug::Read(GetWorld(),EGHParam::ShotInterval);
     if (auto* Entries = State->BlockDamage.Find(FloorId))
     {
         for (const auto& Change : Plan.Changes) Entries->Remove(Change.Index);

@@ -1,4 +1,5 @@
 #include "Building/GHBuildRequest.h"
+#include "Debug/GHDebug.h"
 #include "Building/GHBuildGeometry.h"
 #include "Engine/OverlapResult.h"
 #include "Building/GHBuildingDebris.h"
@@ -28,11 +29,34 @@ void FGHBuildTuning::Normalize()
     Bound(SnapExitCm, Defaults.SnapExitCm, SnapEnterCm, 75.);
 }
 
-const FGHBuildTuning& GH::Building::Tuning(const UWorld& World)
+int32 GH::Building::PlacementVersion(const UWorld& World)
 {
-    static const FGHBuildTuning Defaults;
+    return GH::Debug::Enabled() ? World.GetSubsystem<UGHDebugTuning>()->Revision(EGHParam::SnapEnter) : 0;
+}
+
+double GH::Building::CapacityScale(const UWorld& World)
+{
+    return GH::Debug::Read(&World, EGHParam::CapacityScale);
+}
+
+FGHBuildTuning GH::Building::Tuning(const UWorld& World)
+{
     const auto* State = World.GetGameState<AGHGalaxyGameState>();
-    return State ? State->GetChart().Placement : Defaults;
+    auto Settings = State ? State->GetChart().Placement : FGHBuildTuning{};
+    if (GH::Debug::Enabled())
+    {
+        const auto* Store = World.GetSubsystem<UGHDebugTuning>();
+        Settings.LiftStepCm = int32(Store->Get(EGHParam::LiftStep));
+        Settings.MaxLiftSteps = int32(Store->Get(EGHParam::MaxLift));
+        Settings.FreeDepthCm = Store->Get(EGHParam::FreeDepth);
+        Settings.SnapDepthCm = Store->Get(EGHParam::SnapDepth);
+        Settings.MinGroundDot = Store->Get(EGHParam::MinDot);
+        Settings.ContactSkinCm = Store->Get(EGHParam::Skin);
+        Settings.DecorInsetCm = Store->Get(EGHParam::Inset);
+        Settings.SnapEnterCm = Store->Get(EGHParam::SnapEnter);
+        Settings.SnapExitCm = Store->Get(EGHParam::SnapExit);
+    }
+    return Settings;
 }
 
 FText GH::Building::PlacementMessage(EPlacement Result)
@@ -84,6 +108,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewBuild(FVector Eye, FVector A
     Request.Turns = static_cast<uint8>(Turns);
     Request.Revision = State->GetBuildRevision();
     Request.TerrainRevision = State->GetTerrainRevision();
+    Request.PlacementRevision = GH::Building::PlacementVersion(*GetWorld());
     Request.bFreeGround = bFreeGround;
     Request.LiftSteps = uint8(LiftSteps);
     const auto Result = GH::Building::Plan(*GetWorld(), GH::Planet::HomeCenter, State->HomePieces,
@@ -97,7 +122,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewBuild(FVector Eye, FVector A
     Request.Offset = Plan.Offset;
     Request.Slot = Plan.Slot;
     if (Result != EPlacement::Ready) return Result;
-    if (FVector::DistSquared(Plan.Pose().GetLocation(), GetActorLocation()) > FMath::Square(1200.0))
+    if (FVector::DistSquared(Plan.Pose().GetLocation(), GetActorLocation()) > FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::Reach)))
         return EPlacement::TooFar;
     Request.ExpectedFloor = Plan.Floor.GetLocation();
     return EPlacement::Ready;
@@ -143,6 +168,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewDismantle(FVector Eye, FVect
     Request.Slot = Plan.Slot;
     Request.Revision = State->GetBuildRevision();
     Request.TerrainRevision = State->GetTerrainRevision();
+    Request.PlacementRevision = GH::Building::PlacementVersion(*GetWorld());
     return EPlacement::Ready;
 }
 
@@ -301,8 +327,8 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewWall(FVector Eye, FVector Ai
     const auto Pose = Target->Pose();
     const FVector Start = Pose.TransformPosition(From);
     const FVector End = Pose.TransformPosition(To);
-    if (FVector::DistSquared(Start, Body) > FMath::Square(1200.) ||
-        FVector::DistSquared(End, Body) > FMath::Square(1200.)) return EPlacement::TooFar;
+    if (FVector::DistSquared(Start, Body) > FMath::Square(GH::Debug::Read(World,EGHParam::Reach)) ||
+        FVector::DistSquared(End, Body) > FMath::Square(GH::Debug::Read(World,EGHParam::Reach))) return EPlacement::TooFar;
     Request.Action = Action;
     Request.Eye = Eye;
     Request.Aim = Aim;
@@ -313,6 +339,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewWall(FVector Eye, FVector Ai
     Request.Slot = Target->Slot;
     Request.Revision = State->GetBuildRevision();
     Request.TerrainRevision = State->GetTerrainRevision();
+    Request.PlacementRevision = GH::Building::PlacementVersion(*GetWorld());
     // 补墙预览按本地基静态件试算静载，保留原墙历史片段以追踪已断接头。
     TArray<FPiece> FloorParts;
     if (Wall::Adds(Stroke) && !Edit)
@@ -322,7 +349,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewWall(FVector Eye, FVector Ai
     const auto& Input = FloorParts.IsEmpty() ? State->HomePieces : FloorParts;
     FWallEdit Pending;
     const auto Result = PlanWall(Input, Request.TargetId, From, To, Stroke, Plan, Edit ? &Pending : nullptr,
-        Target == &NewWall ? NewWall.Slot : INDEX_NONE, Opening);
+        Target == &NewWall ? NewWall.Slot : INDEX_NONE, Opening, CapacityScale(*GetWorld()));
     if (Result != EPlacement::Ready) return Result;
 
     for (const auto& Part : State->HomePieces)
@@ -371,7 +398,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewWall(FVector Eye, FVector Ai
     {
         if (!Plan.Cells[I]) continue;
         const FVector Point = Pose.TransformPosition(Wall::CellCenter(I));
-        if (FVector::DistSquared(Point, Body) > FMath::Square(1200.)) return EPlacement::TooFar;
+        if (FVector::DistSquared(Point, Body) > FMath::Square(GH::Debug::Read(World,EGHParam::Reach))) return EPlacement::TooFar;
         if (Blocked(Point)) return EPlacement::Blocked;
     }
     // 保留切补的中心线检查，跨越空洞时也不能穿过障碍物。

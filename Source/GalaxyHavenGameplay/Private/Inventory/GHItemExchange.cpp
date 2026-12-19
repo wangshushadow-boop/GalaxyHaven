@@ -1,4 +1,5 @@
 #include "Inventory/GHInventoryComponent.h"
+#include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "GameFramework/PlayerController.h"
 #include "EngineUtils.h"
@@ -7,7 +8,7 @@ AGHGroundItem* UGHInventoryComponent::NearestItem() const
 {
     const auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
     if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Interact)) return nullptr;
-    double Best = 250.*250.;
+    double Best = FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::PickupReach));
     AGHGroundItem* Found = nullptr;
     for (auto* Item : TActorRange<AGHGroundItem>(GetWorld()))
     {

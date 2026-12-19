@@ -4,6 +4,7 @@ import math
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -261,11 +262,42 @@ def report_page_bytes(path):
     return True
 
 
+def debug_traffic(session, case):
+    """同一次会话的调试组件 RPC。不含正常玩法、传输层和 IP 开销。"""
+    calls = {}
+    for name in ("Server", "Client1", "Client2"):
+        data = (session / f"{name}.log").read_text(encoding="utf-8", errors="replace")
+        for method, size in re.findall(r"Sent RPC: [^\n]*?GHDebugComponent[^\n]*?::(\w+) \[([\d.]+) bytes\]", data):
+            calls.setdefault(method, []).append(float(size))
+    print(case, "调试 RPC 数量和字节", {name: (len(items), round(sum(items), 1))
+                                     for name, items in calls.items()}, flush=True)
+    if case == "DebugDisabled":
+        return not calls
+    if case in ("DebugInspect", "DebugLocal"):
+        return set(calls) == {"ServerHello", "ClientSnapshot"} and all(len(items) == 2 for items in calls.values())
+    return True
+
+
+DEBUG_CASES = ("DebugDisabled", "DebugWorld", "DebugCatalog", "DebugRace", "DebugServer", "DebugLocal", "DebugAuthority", "DebugPlacement", "DebugLateJoin",
+               "DebugCombat", "DebugMovement", "DebugSprint", "DebugInspect", "DebugPreset", "DebugDomains", "DebugCommands", "DebugReplay")
+
+
 def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traffic=False):
+    if case == "DebugWorld":
+        from verify_debug_bridge import verify_world
+        return verify_world(editor, port)
+    if case == "DebugCatalog":
+        from verify_debug_bridge import verify_catalog
+        return verify_catalog(editor, port)
+    if case == "DebugReplay":
+        from verify_debug_bridge import verify
+        return verify(editor, port)
     session = Path(tempfile.mkdtemp(dir=ROOT / "Saved/Logs", prefix=f"P01-{case}-"))
     print(session, flush=True)
     processes = []
-    server_tests = {"Server": SERVER, "TrainingServer": ("Server.TrainingFight",),
+    ticket = secrets.token_hex(32) if case in DEBUG_CASES and case != "DebugDisabled" else None
+    second = secrets.token_hex(32) if case == "DebugRace" else None
+    server_tests = {"DebugServer": ("Debug.Contract", "Server.DebugAuthority", "Debug.Movement", "Debug.CombatRules", "Debug.JourneyRules", "Debug.Structure", "Debug.World", "Server.TrainingFight"), "Server": SERVER, "TrainingServer": ("Server.TrainingFight",),
                     "WildServer": ("Server.WildFight",),
                     "BuildingServer": BUILDING_SERVER}.get(case)
 
@@ -274,13 +306,24 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
         args = [editor, workspace.PROJECT, *flags, "-unattended", "-nosplash", "-nosound", "-NoLiveCoding",
                 "-NoPause", f"-abslog={path}",
                 "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"]
+        if case in ("DebugDisabled", "DebugInspect", "DebugLocal", "DebugPlacement"):
+            args.append("-LogCmds=LogNetTraffic Log")
         if case in BUILDING or case == "BuildingServer":
             args.append("-GHTraceBuildSync")
         if lag_ms and not server_tests:
             args.append(f"-PktLag={lag_ms}")
             if variance_ms:
                 args.append(f"-PktLagVariance={variance_ms}")
-        process = subprocess.Popen(args, cwd=ROOT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        env = None
+        if ticket:
+            extra, env = workspace.debug_launch(name, ticket if name != "Client2" else second)
+            args.extend(extra)
+            if name == "Server":
+                args.append("-GHWildPeace")
+                if second:
+                    env["GH_DEBUG_TICKET_2"] = second
+                    args.append("-GHDebugRace")
+        process = subprocess.Popen(args, cwd=ROOT, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         processes.append(process)
         return process, path
 
@@ -341,7 +384,7 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
                                 "-windowed", "-RenderOffscreen", "-ResX=1000", "-ResY=720",
                                 f"-GameUserSettingsIni={session / client}.ini", f"-ExecCmds={limit}Automation RunTests ^{test}$")
                 tests.append((path, test))
-                if case in ("LateJoin", "PlacementReplay", "Wildlife") and client == "Client1":
+                if case in ("LateJoin", "PlacementReplay", "Wildlife", "DebugLateJoin") and client == "Client1":
                     deadline = time.monotonic() + 130
                     while time.monotonic() < deadline:
                         if path.exists() and f"Network{case} ready" in path.read_text(encoding="utf-8", errors="replace"):
@@ -398,6 +441,33 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
             return "GalaxyHaven support mismatch" not in log.read_text(encoding="utf-8", errors="replace")
         if build_traffic and case in BUILDING and not report_page_bytes(session / "Server.log"):
             return False
+        if case == "DebugServer":
+            return True
+        if case in ("DebugDisabled", "DebugInspect", "DebugLocal", "DebugPlacement") and not debug_traffic(session, case):
+            return False
+        if case == "DebugDisabled":
+            return all("NetworkDebugDisabled OK" in (session / f"{name}.log").read_text(encoding="utf-8", errors="replace")
+                       for name in clients) and "GHDebug grant" not in log.read_text(encoding="utf-8", errors="replace")
+        if ticket:
+            server_log = log.read_text(encoding="utf-8", errors="replace")
+            tickets = [ticket, second] if second else [ticket]
+            if server_log.count("GHDebug grant session=") != len(tickets) or any(t in server_log for t in tickets):
+                return False
+            decisions = []
+            for index, client in enumerate(clients):
+                text = (session / f"{client}.log").read_text(encoding="utf-8", errors="replace")
+                if any(t in text for t in tickets) or f"Network{case} OK writer={int(not index or bool(second))}" not in text:
+                    return False
+                if second:
+                    result = re.search(r"NetworkDebugRace OK writer=1 result=(Applied|Stale) revision=1 value=(13|14)\b", text)
+                    if not result:
+                        return False
+                    decisions.append(result.groups())
+            if second:
+                return (sorted(status for status, _ in decisions) == ["Applied", "Stale"]
+                        and len({value for _, value in decisions}) == 1
+                        and server_log.count("result=Applied") == server_log.count("result=Stale") == 1)
+            return True
         return verify_peers(session, case)
     finally:
         for process in reversed(processes):
@@ -423,7 +493,7 @@ if __name__ == "__main__":
     scenarios = ("Server", "TrainingServer", "WildServer", "WildCombat", *JOURNEY, *PREVIOUS)
     failed = []
     for case in args.cases or scenarios:
-        if case not in (*scenarios, *BUILDING, "BuildingServer", "HomeReopen"):
+        if case not in (*scenarios, *DEBUG_CASES, *BUILDING, "BuildingServer", "HomeReopen"):
             parser.error(f"未知测试 {case}")
         if not run_case(binary, case, args.port, args.lag_ms, args.variance_ms, args.max_fps, args.build_traffic):
             failed.append(case)

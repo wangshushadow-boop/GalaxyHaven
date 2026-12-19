@@ -15,6 +15,25 @@
 UENUM()
 enum class EGHTraversal : uint8 { None, Roll, Slide };
 
+// 开始时间供旁观者定位相位，移动时间戳供操作者匹配预测步。仅在动作切换时复制。
+USTRUCT()
+struct FGHTraversalState
+{
+    GENERATED_BODY()
+    UPROPERTY() EGHTraversal Action = EGHTraversal::None;
+    UPROPERTY() double Started = 0.;
+    UPROPERTY() float MoveTime = 0.f;
+    UPROPERTY() float Duration = 0.f;
+    UPROPERTY() float Cooldown = 0.f;
+    UPROPERTY() float BaseSpeed = 0.f;
+    UPROPERTY() float Curve = 0.f;
+    float Phase(double ServerTime) const
+    {
+        return Action != EGHTraversal::None && Duration > 0.f ?
+            FMath::Clamp(float(ServerTime - Started) / Duration, 0.f, 1.f) : 0.f;
+    }
+};
+
 class AGHGalaxyGameState;
 class AGHBeast;
 class UGHVitals;
@@ -49,13 +68,16 @@ public:
     UGHEquipmentComponent& Hands() const { return *Equipment; }
     void Equip(EGHHeldItem Item);
     void SetSprinting(bool bSprint);
+    void SetDebugSprint(float Value);
+    float DebugSprint() const { return SprintOverride; }
     void SetAiming(bool bAim);
     void RequestRoll(bool bEnable);
+    float GetTraversalDuration() const;
     EGHTraversal GetTraversal(float* Phase = nullptr) const;
     GH::Planet::EBrushResult TraceBrush(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim, FHitResult& Hit) const;
     UFUNCTION(Server, Reliable)
     void ServerEditTerrain(uint8 Tool, FVector_NetQuantize10 Eye, FVector_NetQuantizeNormal Aim,
-        FVector_NetQuantize10 ExpectedHit, int32 InventoryRevision, uint8 RadiusSteps);
+        FVector_NetQuantize10 ExpectedHit, int32 InventoryRevision, uint8 RadiusSteps, int32 TuningRevision=0);
 
     FText GetBrushFeedback() const;
     bool WasBrushRejected() const { return bRejected; }
@@ -101,6 +123,7 @@ public:
 
 private:
     friend class AGHTrainingBeast;
+    friend struct FGHDebugCommands;
     friend class UGHWildlife;
     friend class FGHTrainingTest;
     void ReceiveCounterattack(const AGHBeast& Beast);
@@ -126,11 +149,14 @@ private:
     UFUNCTION(Client, Reliable)
     void ClientRestoreHands(EGHHeldItem Item);
     friend class UGHPlanetMovement;
+    UPROPERTY(ReplicatedUsing=OnRep_DebugSprint)
+    float SprintOverride = 0.f;
+    UFUNCTION()
+    void OnRep_DebugSprint();
     UPROPERTY(ReplicatedUsing=OnRep_Traversal)
-    EGHTraversal Traversal = EGHTraversal::None;
+    FGHTraversalState Traversal;
     UFUNCTION()
     void OnRep_Traversal();
-    double TraversalStart = 0;
 
     friend class FGHBuildAuthority;
     GH::Building::EPlacement DecideBlock(const FGHBuildRequest& Request, int32& PieceId);

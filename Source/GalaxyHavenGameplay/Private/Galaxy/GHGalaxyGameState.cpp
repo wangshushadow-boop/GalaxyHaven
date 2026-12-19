@@ -1,4 +1,5 @@
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Debug/GHDebug.h"
 #include "Galaxy/GHGalaxySubsystem.h"
 #include "Building/GHBuildingDebris.h"
 #include "Engine/World.h"
@@ -11,6 +12,14 @@ void AGHGalaxyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AGHGalaxyGameState, Chart);
+}
+
+double AGHGalaxyGameState::GetBlastRadius() const
+{
+    if (GH::Debug::Enabled() && GetWorld())
+        if (const auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>(); Store && Store->HasOverride(EGHParam::BlastRadius))
+            return Store->Get(EGHParam::BlastRadius);
+    return Chart.BlastRadius;
 }
 
 void AGHGalaxyGameState::PublishChart()
@@ -88,6 +97,16 @@ void AGHGalaxyGameState::PublishChart()
     Chart.Home.DiameterM = 200;
     Chart.Home.Previous = Indices.FindChecked(TEXT("C"));
     Chart.TerrainSeed = Home.TerrainSeed;
+    // 仅在新测试世界生成之前应用。热改候选值不能触碰当前世界。
+    if (GH::Debug::Enabled())
+    {
+        uint32 Seed;
+        int32 Diameter;
+        if (FParse::Value(FCommandLine::Get(), TEXT("GHDebugTerrainSeed="), Seed))
+            Chart.TerrainSeed = Seed;
+        if (FParse::Value(FCommandLine::Get(), TEXT("GHDebugDiameter="), Diameter) && Diameter >= 180 && Diameter <= 240)
+            Chart.Home.DiameterM = Diameter;
+    }
     Chart.GeneratorVersion = GH::Planet::FHomeTerrain::GeneratorVersion;
     OnRep_Chart();
     ForceNetUpdate();
@@ -111,6 +130,49 @@ void AGHGalaxyGameState::OnRep_Chart()
             T.DecorInsetCm, T.SnapEnterCm, T.SnapExitCm);
     }
 #endif
+    if (GH::Debug::Enabled())
+    {
+        auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>();
+        Store->SetBaseline(EGHParam::LiftStep, Chart.Placement.LiftStepCm);
+        Store->SetBaseline(EGHParam::MaxLift, Chart.Placement.MaxLiftSteps);
+        Store->SetBaseline(EGHParam::FreeDepth, Chart.Placement.FreeDepthCm);
+        Store->SetBaseline(EGHParam::SnapDepth, Chart.Placement.SnapDepthCm);
+        Store->SetBaseline(EGHParam::MinDot, Chart.Placement.MinGroundDot);
+        Store->SetBaseline(EGHParam::Skin, Chart.Placement.ContactSkinCm);
+        Store->SetBaseline(EGHParam::Inset, Chart.Placement.DecorInsetCm);
+        Store->SetBaseline(EGHParam::SnapEnter, Chart.Placement.SnapEnterCm);
+        Store->SetBaseline(EGHParam::SnapExit, Chart.Placement.SnapExitCm);
+        Store->SetBaseline(EGHParam::BlastRadius, Chart.BlastRadius);
+        Store->SetBaseline(EGHParam::NewSeed, Chart.TerrainSeed);
+        Store->SetBaseline(EGHParam::NewDiameter, Chart.Home.DiameterM);
+        if (HasAuthority())
+        {
+            Store->SetBaseline(EGHParam::BlastSpeed, BlastSpeed);
+            Store->SetBaseline(EGHParam::ImpactSpeed, ImpactSpeed);
+            Store->SetBaseline(EGHParam::WinchSpeed, WinchSpeed);
+            Store->SetBaseline(EGHParam::WinchMaxForce, WinchMaxForce);
+            Store->SetBaseline(EGHParam::RockImpactSpeed, RockImpactSpeed);
+            Store->SetBaseline(EGHParam::FoundationImpactSpeed, FoundationImpactSpeed);
+            Store->SetBaseline(EGHParam::MaxImpulseSpeed, MaxImpulseSpeed);
+            Store->SetBaseline(EGHParam::ImpactTargetsPerStep, ImpactTargetsPerStep);
+            // 权威物理在后续仿真步直接使用配置字段，避免在每次物理接触时查表。
+            Store->Changed.AddWeakLambda(this, [this, Store](EGHParam Id)
+            {
+                switch (Id)
+                {
+                case EGHParam::BlastSpeed: BlastSpeed = Store->Get(Id); break;
+                case EGHParam::ImpactSpeed: ImpactSpeed = Store->Get(Id); break;
+                case EGHParam::WinchSpeed: WinchSpeed = Store->Get(Id); break;
+                case EGHParam::WinchMaxForce: WinchMaxForce = Store->Get(Id); break;
+                case EGHParam::RockImpactSpeed: RockImpactSpeed = Store->Get(Id); break;
+                case EGHParam::FoundationImpactSpeed: FoundationImpactSpeed = Store->Get(Id); break;
+                case EGHParam::MaxImpulseSpeed: MaxImpulseSpeed = Store->Get(Id); break;
+                case EGHParam::ImpactTargetsPerStep: ImpactTargetsPerStep = int32(Store->Get(Id)); break;
+                default: break;
+                }
+            });
+        }
+    }
     LocalHome = Chart.Home;
     LocalHome->HomeSeed = Chart.TerrainSeed;
     HomeTerrain = MakeShared<GH::Planet::FHomeTerrain>(Chart.TerrainSeed, Chart.Home.DiameterM);

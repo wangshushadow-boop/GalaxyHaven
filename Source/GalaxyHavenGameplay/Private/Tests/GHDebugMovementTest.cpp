@@ -1,0 +1,128 @@
+#include "Planet/GHPlanetMovement.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Engine/World.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHDebugMovementTest, "GalaxyHaven.Debug.Movement",
+    EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHDebugMovementTest::RunTest(const FString&)
+{
+    using P = EGHParam;
+    auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    auto* Copy = UWorld::CreateWorld(EWorldType::Game, false);
+    ON_SCOPE_EXIT { Copy->DestroyWorld(false); World->DestroyWorld(false); };
+    auto* Store = World->GetSubsystem<UGHDebugTuning>();
+    auto* Peer = Copy->GetSubsystem<UGHDebugTuning>();
+    if (!TestTrue(TEXT("独立世界"), Store && Peer && Store != Peer)) return false;
+    Peer->SetBaseline(P::BaseFov, 100.);
+    const auto Old = Store->Snapshot(1);
+    const auto Previous = MakeShared<FGHMoveRules>(Store);
+
+    int32 Signals = 0;
+    const auto Handle = Store->Changed.AddLambda([&](P)
+    {
+        ++Signals;
+        TestEqual(TEXT("观察者总能看到同时提交的骑乘参数"), Store->Get(P::MoveMount), 1210.);
+    });
+    FGHDebugBatch Batch;
+    Batch.Changes = {{P::Sprint,760},{P::MoveMount,1210}};
+    TestTrue(TEXT("同一仿真步"), Store->Apply(Batch, false).Ok());
+    TestEqual(TEXT("同批同版本"), Store->Revision(P::MoveRollMs), 1);
+    TestEqual(TEXT("仅变更键通知"), Signals, 2);
+    Store->Changed.Remove(Handle);
+    TestEqual(TEXT("旧步快跑版本"), Previous->Sprint, 700.f);
+    Batch.Base = 1;
+    TestEqual(TEXT("重复设值不升版"), Store->Apply(Batch, false).Status, FString(TEXT("Unchanged")));
+    Batch.Changes = {{P::Sprint,900},{P::MoveRollMs,700}};
+    TestFalse(TEXT("拒绝混合生效时机"), Store->Apply(Batch, false).Ok());
+    Batch.Changes = {{P::MoveRollMs,460.5}};
+    TestFalse(TEXT("拒绝非整数毫秒"), Store->Apply(Batch, false).Ok());
+    Batch.Changes = {{P::MoveRollMs,700},{P::MoveRollMs,701}};
+    TestFalse(TEXT("拒绝同键冲突"), Store->Apply(Batch, false).Ok());
+    TestEqual(TEXT("拒绝不写"), Store->Get(P::Sprint), 760.);
+
+    FGHTravelStep Step;
+    Step.Start(EGHTraversal::Roll, FGHMoveRules(Store));
+    Step.Elapsed = .23f;
+    Batch.Changes = {{P::MoveRollMs,700},{P::MoveRollBase,450},{P::MoveRollPeak,650}};
+    TestTrue(TEXT("翻滚中调整"), Store->Apply(Batch, false).Ok());
+    TestEqual(TEXT("旧动作相位"), Step.Phase(), .5f);
+    TestEqual(TEXT("旧动作峰值"), Step.Speed(), 950.f);
+    Peer->Receive(Store->Snapshot(1));
+    Peer->Receive(Old);
+    TestEqual(TEXT("晚加入且旧快照不回退"), Peer->Revision(P::Sprint), 2);
+    TestEqual(TEXT("本机基线隔离"), Peer->Baseline(P::BaseFov), 100.);
+    auto* Movement = NewObject<UGHPlanetMovement>();
+    const auto Latest = MakeShared<FGHMoveRules>(Peer);
+    Movement->UseSnapshot(Latest);
+    TestEqual(TEXT("重生快跑"), Movement->Rules().Sprint, 760.f);
+    Movement->UseSnapshot(Previous);
+    TestEqual(TEXT("旧步重放"), Movement->Rules().Sprint, 700.f);
+    Movement->UseSnapshot(Latest);
+    Step.Start(EGHTraversal::Roll, Movement->Rules());
+    Step.Elapsed = .35f;
+    TestEqual(TEXT("新动作时长"), Step.Duration, .7f);
+    TestEqual(TEXT("新动作峰值"), Step.Speed(), 1100.f);
+
+    // 同一动作不同端跨版本启动，回包校正时仍保持移动模拟已推进的时间。
+    FGHTraversalState State;
+    State.Action = EGHTraversal::Roll;
+    State.MoveTime = 18.f;
+    State.Started = 100.;
+    State.Duration = .46f;
+    State.Cooldown = .9f;
+    State.BaseSpeed = 400.f;
+    State.Curve = 550.f;
+    TestTrue(TEXT("中途加入按服务器时钟定位动作"), FMath::IsNearlyEqual(State.Phase(100.23), .5f));
+    TestEqual(TEXT("时钟偏差不倒放"), State.Phase(99.9), 0.f);
+    TestEqual(TEXT("延迟包相位封顶"), State.Phase(100.9), 1.f);
+    State.Started += 1.;
+    TestEqual(TEXT("同类动作无空帧也能重新开始"), State.Phase(101.), 0.f);
+
+    Step.Start(EGHTraversal::Roll, Movement->Rules(), 18.f, .01f);
+    Step.Elapsed = .23f;
+    auto Replay = Step;
+    Step.Confirm(State);
+    TestEqual(TEXT("同一移动步恢复权威时长"), Step.Duration, .46f);
+    TestEqual(TEXT("保留预测时间"), Step.Phase(), .5f);
+    TestEqual(TEXT("使用权威速度曲线"), Step.Speed(), 950.f);
+    TestTrue(TEXT("冷却不重复扣起始步"), FMath::IsNearlyEqual(Step.Cooldown, .68f, 1.e-6f));
+    Replay.Confirm(State);
+    TestEqual(TEXT("先前保存的预测步重放结果相同"), Replay.Speed(), Step.Speed());
+    Replay.Elapsed = .459f;
+    Replay.Confirm(State);
+    TestTrue(TEXT("结束前一毫秒仍在翻滚"), Replay.Action == EGHTraversal::Roll);
+    Replay.Elapsed = .461f;
+    Replay.Confirm(State);
+    TestTrue(TEXT("结束后一毫秒翻滚已结束"), Replay.Action == EGHTraversal::None);
+    Replay.Start(EGHTraversal::Roll, Movement->Rules(), 19.f);
+    Replay.Confirm(State);
+    TestEqual(TEXT("上一次回包不修改新动作"), Replay.Duration, .7f);
+    Step.Start(EGHTraversal::Roll, *Previous, 18.f);
+    Step.Action = EGHTraversal::None;
+    Step.Elapsed = .55f;
+    State.Duration = .7f;
+    Step.Confirm(State);
+    TestTrue(TEXT("预测过短时补齐仍在进行的动作"), Step.Action == EGHTraversal::Roll);
+
+    const auto Personal = MakeShared<FGHMoveRules>(Store, 880.f);
+    Movement->UseSnapshot(Personal);
+    TestEqual(TEXT("个人覆盖生效"), Movement->Rules().Sprint, 880.f);
+    TestEqual(TEXT("同版本其他人仍按全服值"), Latest->Sprint, 760.f);
+    Batch.Base = 2;
+    Batch.Changes = {{P::Sprint,0,true}};
+    const auto Reply = Store->Apply(Batch, false);
+    TestTrue(TEXT("恢复本局基线"), Reply.Ok() && Reply.Values.Num() == 1 &&
+        Reply.Values[0].Value == 700 && !Store->HasOverride(P::Sprint) && Store->Get(P::MoveMount) == 1210);
+    Movement->UseSnapshot(MakeShared<FGHMoveRules>(Store, Personal->SprintOverride));
+    TestEqual(TEXT("新版本保留个人值"), Movement->Rules().Sprint, 880.f);
+    Movement->UseSnapshot(MakeShared<FGHMoveRules>(Store));
+    TestEqual(TEXT("取消覆盖或新角色继承最新全服值"), Movement->Rules().Sprint, 700.f);
+    Movement->UseSnapshot(Personal);
+    TestEqual(TEXT("重放历史个人速度"), Movement->Rules().Sprint, 880.f);
+    return true;
+}
+#endif

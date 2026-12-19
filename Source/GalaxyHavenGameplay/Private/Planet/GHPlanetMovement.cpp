@@ -1,7 +1,9 @@
 #include "Planet/GHPlanetMovement.h"
 #include "Planet/GHHomeScene.h"
 #include "Building/GHHomeBuilding.h"
+#include "Engine/World.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/PlayerState.h"
 
 namespace
 {
@@ -16,15 +18,25 @@ namespace
             Flags = (Move->bSprinting ? FLAG_Custom_0 : 0) | (Move->bAiming ? FLAG_Custom_1 : 0) |
                 (Move->bRoll ? FLAG_Custom_2 : 0);
             Before = Move->Step;
+            Rules = Move->Snapshot();
             // 合并移动会回退位置后重演前一帧，不能重复扣减自定义动作的冷却。
-            if (Move->bRoll || Before.Cooldown > 0 || Move->bWantsToCrouch != Character->bIsCrouched)
+            if (Move->bRoll || Before.Cooldown > 0 || Before.Action != EGHTraversal::None ||
+                Move->bWantsToCrouch != Character->bIsCrouched)
                 bForceNoCombine = true;
+        }
+
+        virtual bool CanCombineWith(const FSavedMovePtr& Other, ACharacter* Character, float MaxDelta) const override
+        {
+            return Rules == static_cast<const FPlanetMove&>(*Other).Rules &&
+                Super::CanCombineWith(Other, Character, MaxDelta);
         }
 
         virtual void PrepMoveFor(ACharacter* Character) override
         {
+            auto* Move = CastChecked<UGHPlanetMovement>(Character->GetCharacterMovement());
+            Move->UseSnapshot(Rules);
             Super::PrepMoveFor(Character);
-            CastChecked<UGHPlanetMovement>(Character->GetCharacterMovement())->Step = Before;
+            Move->Step = Before;
         }
 
         virtual uint8 GetCompressedFlags() const override
@@ -36,6 +48,7 @@ namespace
         using Super = FSavedMove_Character;
         uint8 Flags = 0;
         FGHTravelStep Before;
+        TSharedPtr<const FGHMoveRules> Rules;
     };
 
     class FPlanetPrediction final : public FNetworkPredictionData_Client_Character
@@ -46,11 +59,184 @@ namespace
     };
 }
 
+FGHMoveRules::FGHMoveRules(const UGHDebugTuning* Source, float Override)
+    : SprintOverride(Override)
+{
+    const auto Read = [Source](EGHParam Id)
+    {
+        return float(Source ? Source->Get(Id) : GH::Debug::Def(Id).Default);
+    };
+    Revision = Source ? Source->Revision(EGHParam::Sprint) : 0;
+    Sprint = SprintOverride > 0.f ? SprintOverride : Read(EGHParam::Sprint);
+#define GH_PARAM(Id, ...) Id = Read(EGHParam::Id);
+#include "Debug/GHMoveParams.inl"
+#undef GH_PARAM
+}
+
+void FGHTravelStep::Start(EGHTraversal Type, const FGHMoveRules& Rules, float Stamp, float Delta)
+{
+    Action = Type;
+    MoveTime = Stamp;
+    FirstDelta = Delta;
+    Elapsed = 0;
+    Cooldown = Rules.MoveCooldownMs / 1000.f;
+    const bool bSlide = Type == EGHTraversal::Slide;
+    Duration = (bSlide ? Rules.MoveSlideMs : Rules.MoveRollMs) / 1000.f;
+    BaseSpeed = bSlide ? Rules.MoveSlideStart : Rules.MoveRollBase;
+    Curve = bSlide ? Rules.MoveSlideEnd : Rules.MoveRollPeak;
+}
+
+void FGHTravelStep::Confirm(const FGHTraversalState& State)
+{
+    // 只修正同一个已核准的移动步。保留本地已推进的时间，不把整个往返延迟重复算入动作。
+    if (MoveTime <= 0.f || State.MoveTime != MoveTime || State.Duration <= 0.f) return;
+    Duration = State.Duration;
+    BaseSpeed = State.BaseSpeed;
+    Curve = State.Curve;
+    Cooldown = FMath::Max(0.f, State.Cooldown - FMath::Max(0.f, Elapsed - FirstDelta));
+    if (Elapsed >= Duration) Action = EGHTraversal::None;
+    else if (State.Action != EGHTraversal::None) Action = State.Action;
+}
+
+float FGHTravelStep::Speed() const
+{
+    return Action == EGHTraversal::Slide ? FMath::Lerp(BaseSpeed, Curve, Phase()) :
+        BaseSpeed + Curve * FMath::Sin(UE_PI * Phase());
+}
+
+float FGHTravelStep::Limit() const
+{
+    const float Peak = Action == EGHTraversal::Slide ? FMath::Max(BaseSpeed, Curve) : BaseSpeed + Curve;
+    return FMath::Max(960.f, Peak);
+}
+
+UGHPlanetMovement::UGHPlanetMovement()
+{
+    ApplyRules();
+}
+
+const FGHMoveRules& UGHPlanetMovement::Rules() const
+{
+    static const FGHMoveRules Defaults;
+    return Active ? *Active : Defaults;
+}
+
+void UGHPlanetMovement::ApplyRules()
+{
+    const auto& R = Rules();
+    MaxWalkSpeed = R.MoveWalk;
+    MaxWalkSpeedCrouched = R.MoveCrouch;
+    JumpZVelocity = R.MoveJump;
+    AirControl = R.MoveAir;
+    MaxAcceleration = R.MoveAccel;
+    BrakingDecelerationWalking = R.MoveBrake;
+    GroundFriction = R.MoveFriction;
+    GravityScale = R.MoveGravity;
+    RotationRate = FRotator(0, R.MoveTurn, 0);
+    SetWalkableFloorAngle(R.MoveSlope);
+}
+
+void UGHPlanetMovement::UseSnapshot(const TSharedPtr<const FGHMoveRules>& NewRules)
+{
+    if (Active == NewRules) return;
+    Active = NewRules;
+    ApplyRules();
+}
+
+void UGHPlanetMovement::BeginPlay()
+{
+    Super::BeginPlay();
+    if (!GH::Debug::Enabled()) return;
+    if (auto* Tuning = GetWorld()->GetSubsystem<UGHDebugTuning>())
+    {
+        RefreshRules();
+        Tuning->Changed.AddUObject(this, &ThisClass::OnTuned);
+    }
+}
+
+void UGHPlanetMovement::EndPlay(const EEndPlayReason::Type Reason)
+{
+    if (Active)
+        if (auto* Tuning = GetWorld()->GetSubsystem<UGHDebugTuning>()) Tuning->Changed.RemoveAll(this);
+    Super::EndPlay(Reason);
+}
+
+void UGHPlanetMovement::OnTuned(EGHParam Id)
+{
+    RefreshRules();
+}
+
+void UGHPlanetMovement::RefreshRules()
+{
+    if (!GH::Debug::Enabled()) return;
+    auto* Tuning = GetWorld()->GetSubsystem<UGHDebugTuning>();
+    const auto* Rider = Cast<AGHPlanetCharacter>(CharacterOwner);
+    const float Override = Rider ? Rider->DebugSprint() : 0.f;
+    if (!Tuning || (Active && Tuning->Revision(EGHParam::Sprint) == Active->Revision &&
+        Active->SprintOverride == Override)) return;
+
+    // 专服按照已经核准的移动时间划分在途旧步。客户端不发送版本，不能选择旧规则。
+    if (Active && CharacterOwner && CharacterOwner->HasAuthority() && HasPredictionData_Server())
+    {
+        const auto* Player = CharacterOwner->GetPlayerState();
+        const double RTT = Player ? FMath::Clamp(Player->GetPingInMilliseconds() * .001, 0., .5) : 0.;
+        auto* Server = GetPredictionData_Server_Character();
+        const double Until = Server->ServerAccumulatedClientTimeStamp + RTT;
+        if (Previous.Num() >= 16)
+        {
+            Previous.Reset();
+            Server->bForceClientUpdate = true;
+            if (auto* PC = CharacterOwner->GetController())
+                if (auto* Peer = PC->FindComponentByClass<UGHDebugComponent>(); Peer && Peer->SessionId())
+                    Peer->ClientSnapshot(Tuning->Snapshot(Peer->SessionId()), Peer->CanWrite());
+        }
+        else if (RTT > 0 && (Previous.IsEmpty() || Previous.Last().Until < Until))
+            Previous.Add(FPrevious{Until, Active});
+    }
+    UseSnapshot(MakeShared<FGHMoveRules>(Tuning, Override));
+    if (!CharacterOwner) return;
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven movement tuning role=%d revision=%d sprint=%.1f roll=%.0f corrections=%d peakCm=%.2f"),
+        int32(CharacterOwner->GetLocalRole()), Rules().Revision, Rules().Sprint, Rules().MoveRollMs, Corrections, PeakErrorCm);
+}
+
+void UGHPlanetMovement::MoveAutonomous(float TimeStamp, float Delta, uint8 Flags, const FVector& Accel)
+{
+    if (Previous.IsEmpty()) return Super::MoveAutonomous(TimeStamp, Delta, Flags, Accel);
+    const double Clock = GetPredictionData_Server_Character()->ServerAccumulatedClientTimeStamp;
+    while (!Previous.IsEmpty() && Previous[0].Until <= Clock)
+        Previous.RemoveAt(0, 1, EAllowShrinking::No);
+    const auto Latest = Active;
+    if (!Previous.IsEmpty()) UseSnapshot(Previous[0].Snapshot);
+    Super::MoveAutonomous(TimeStamp, Delta, Flags, Accel);
+    UseSnapshot(Latest);
+}
+
+void UGHPlanetMovement::OnClientCorrectionReceived(FNetworkPredictionData_Client_Character& ClientData,
+    float TimeStamp, FVector Location, FVector NewVelocity, FMovementBaseInterfaceData* Base, FName Bone,
+    bool bHasBase, bool bRelative, uint8 ServerMode, FVector Gravity)
+{
+    if (Active)
+    {
+        ++Corrections;
+        if (ClientData.LastAckedMove.IsValid())
+            PeakErrorCm = FMath::Max(PeakErrorCm, FVector::Dist(ClientData.LastAckedMove->SavedLocation, Location));
+    }
+    Super::OnClientCorrectionReceived(ClientData, TimeStamp, Location, NewVelocity, Base, Bone, bHasBase,
+        bRelative, ServerMode, Gravity);
+}
+
 FNetworkPredictionData_Client* UGHPlanetMovement::GetPredictionData_Client() const
 {
     if (!ClientPredictionData)
         const_cast<UGHPlanetMovement*>(this)->ClientPredictionData = new FPlanetPrediction(*this);
     return ClientPredictionData;
+}
+
+void UGHPlanetMovement::ResetPredictionData_Server()
+{
+    // UE 换控制器时会重置已核准的移动时钟，旧角色的在途快照不能沿用。
+    Previous.Reset();
+    Super::ResetPredictionData_Server();
 }
 
 void UGHPlanetMovement::UpdateFromCompressedFlags(uint8 Flags)
@@ -65,7 +251,9 @@ bool UGHPlanetMovement::ClientUpdatePositionAfterServerUpdate()
 {
     // 重放使用历史按键，结束时还原玩家这一帧刚按下或松开的输入。
     const bool Sprint = bSprinting, Aim = bAiming, Roll = bRoll;
+    const auto Latest = Active;
     const bool bReplayed = Super::ClientUpdatePositionAfterServerUpdate();
+    UseSnapshot(Latest);
     bSprinting = Sprint;
     bAiming = Aim;
     bRoll = Roll;
@@ -78,12 +266,12 @@ float UGHPlanetMovement::GetMaxSpeed() const
     {
         const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
         if (Pawn && Pawn->Mount().IsMounted()) return Pawn->Mount().SpeedLimit();
-        if (Step.Action != EGHTraversal::None) return 960.f;
+        if (Step.Action != EGHTraversal::None) return Step.Limit();
         if (Pawn && Pawn->Actions().Current() == EGHMotion::Charge)
-            return FMath::Min(Super::GetMaxSpeed(), MaxWalkSpeed * .5f);
+            return FMath::Min(Super::GetMaxSpeed(), MaxWalkSpeed * Rules().MoveCharge);
         if (IsCrouching()) return MaxWalkSpeedCrouched;
-        if (bAiming) return 300.f;
-        if (bSprinting) return 700.f;
+        if (bAiming) return Rules().MoveAim;
+        if (bSprinting) return Rules().Sprint;
     }
     return Super::GetMaxSpeed();
 }
@@ -119,43 +307,63 @@ void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
         const FVector Down = (GH::Planet::HomeCenter - UpdatedComponent->GetComponentLocation()).GetSafeNormal();
         if (!Down.IsNearlyZero()) SetGravityDirection(Down);
     }
+    auto* Rider = Cast<AGHPlanetCharacter>(CharacterOwner);
+    // PrepMoveFor 恢复的旧步也可能跨过了已确认的动作边界，不能把校正后的曲线覆盖掉。
+    if (Rider && Rider->bClientUpdating) Step.Confirm(Rider->Traversal);
     // 只从移动意图、地面状态和当前速度派生动作，客户端不能指定时长或位移。
     Step.Cooldown = FMath::Max(0.f,Step.Cooldown - DeltaSeconds);
-    if (Step.Action != EGHTraversal::None && (!IsMovingOnGround() ||
-        Step.Elapsed >= FGHTravelStep::Duration(Step.Action) ||
-        (Step.Action == EGHTraversal::Slide && !bWantsToCrouch)))
-        Step.Action = EGHTraversal::None;
-
-    auto* Rider = Cast<AGHPlanetCharacter>(CharacterOwner);
-    if (Rider && Rider->Mount().IsMounted())
+    const bool bMounted = Rider && Rider->Mount().IsMounted();
+    if (bMounted) bWantsToCrouch = false;
+    if (bMounted || !IsMovingOnGround() || (Step.Action == EGHTraversal::Slide && !bWantsToCrouch))
     {
-        bWantsToCrouch = false;
+        Step.MoveTime = 0.f; // 已被打断的动作不能因迟到的时长修正再次启动。
         Step.Action = EGHTraversal::None;
     }
-    if (Rider && IsMovingOnGround() && !IsCrouching() && Step.Cooldown <= 0)
+    else if (Step.Elapsed >= Step.Duration)
+        Step.Action = EGHTraversal::None;
+    if (Rider && IsMovingOnGround() && !IsCrouching() && Step.Cooldown <= 0 && Step.Action == EGHTraversal::None)
     {
-        const bool bSlide = bSprinting && !bAiming && bWantsToCrouch && Velocity.SizeSquared() > FMath::Square(520.);
+        const bool bSlide = bSprinting && !bAiming && bWantsToCrouch &&
+            Velocity.SizeSquared() > FMath::Square(Rules().MoveSlideGate);
         if ((bSlide || (bRoll && !bWantsToCrouch)) &&
             Rider->Actions().Allows(bSlide ? EGHMotion::Slide : EGHMotion::Roll))
         {
             // 只在服务器清除被打断的攻击。客户端的移动重放不能再次提交伤害或取消技能。
             if (Rider->HasAuthority()) Rider->Actions().InterruptForEvade();
             else if (!CharacterOwner->bClientUpdating) Rider->Actions().CancelLocalMelee();
-            Step.Action = bSlide ? EGHTraversal::Slide : EGHTraversal::Roll;
+            float Stamp = 0.f;
+            if (Rider->HasAuthority())
+            {
+                if (HasPredictionData_Server()) Stamp = GetPredictionData_Server_Character()->CurrentClientTimeStamp;
+            }
+            else if (const auto* Replay = GetCurrentReplayedSavedMove()) Stamp = Replay->TimeStamp;
+            else if (HasPredictionData_Client()) Stamp = GetPredictionData_Client_Character()->CurrentTimeStamp;
+            Step.Start(bSlide ? EGHTraversal::Slide : EGHTraversal::Roll, Rules(), Stamp, DeltaSeconds);
+            if (Rider->HasAuthority())
+            {
+                auto& State = Rider->Traversal;
+                State.Started = GetWorld()->GetTimeSeconds() - DeltaSeconds;
+                State.MoveTime = Stamp;
+                State.Duration = Step.Duration;
+                State.Cooldown = Step.Cooldown;
+                State.BaseSpeed = Step.BaseSpeed;
+                State.Curve = Step.Curve;
+            }
+            else if (Rider->bClientUpdating) Step.Confirm(Rider->Traversal);
             Step.Direction = bSlide ? Velocity : Acceleration;
             if (Step.Direction.IsNearlyZero()) Step.Direction = CharacterOwner->GetControlRotation().Vector();
             Step.Direction = FVector::VectorPlaneProject(Step.Direction, GetGravityDirection()).GetSafeNormal();
             if (Step.Direction.IsNearlyZero()) Step.Direction = CharacterOwner->GetActorForwardVector();
-            Step.Elapsed = 0;
-            Step.Cooldown = .9f;
-            CastChecked<AGHPlanetCharacter>(CharacterOwner)->Hands().StopUse();
+            if (!CharacterOwner->bClientUpdating) Rider->Hands().StopUse();
         }
     }
     bRoll = false;
     Super::PerformMovement(DeltaSeconds);
-    if (Step.Action != EGHTraversal::None) Step.Elapsed += DeltaSeconds;
-    if (CharacterOwner && CharacterOwner->HasAuthority())
-        CastChecked<AGHPlanetCharacter>(CharacterOwner)->Traversal = Step.Action;
+    // 预测的短动作可能先于权威时长结束，等待对应回包期间仍推进它的年龄。
+    if (Step.Action != EGHTraversal::None ||
+        (Rider && Step.MoveTime > 0.f && Rider->Traversal.MoveTime != Step.MoveTime))
+        Step.Elapsed += DeltaSeconds;
+    if (Rider && Rider->HasAuthority()) Rider->Traversal.Action = Step.Action;
 }
 
 void UGHPlanetMovement::CalcVelocity(float Delta, float Friction, bool bFluid, float Braking)
@@ -164,10 +372,7 @@ void UGHPlanetMovement::CalcVelocity(float Delta, float Friction, bool bFluid, f
         return Super::CalcVelocity(Delta,Friction,bFluid,Braking);
 
     // 让 UE 行走物理继续处理台阶、墙面阻挡和坠落。
-    const float T = FMath::Clamp(Step.Elapsed / FGHTravelStep::Duration(Step.Action),0.f,1.f);
-    const float Speed = Step.Action == EGHTraversal::Slide ? FMath::Lerp(850.f,220.f,T) :
-        400.f + 550.f * FMath::Sin(UE_PI*T);
-    Velocity = FVector::VectorPlaneProject(Step.Direction,GetGravityDirection()).GetSafeNormal() * Speed;
+    Velocity = FVector::VectorPlaneProject(Step.Direction,GetGravityDirection()).GetSafeNormal() * Step.Speed();
 }
 
 FRotator UGHPlanetMovement::ComputeOrientToMovementRotation(const FRotator& Current, float Delta, FRotator& DeltaRot) const

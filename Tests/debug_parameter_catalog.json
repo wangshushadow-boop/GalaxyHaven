@@ -1,0 +1,2545 @@
+{
+  "version": 1,
+  "parameters": [
+    {
+      "id": "LiftStep",
+      "key": "Building.LiftStepCm",
+      "label": "地基档宽",
+      "domain": "Placement",
+      "unit": "cm",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "MaxLift",
+      "key": "Building.MaxLiftSteps",
+      "label": "地基档数",
+      "domain": "Placement",
+      "unit": "档",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "FreeDepth",
+      "key": "Building.FreeDepthCm",
+      "label": "独立探深",
+      "domain": "Placement",
+      "unit": "cm",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "SnapDepth",
+      "key": "Building.SnapDepthCm",
+      "label": "拼接探深",
+      "domain": "Placement",
+      "unit": "cm",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "MinDot",
+      "key": "Building.MinGroundDot",
+      "label": "最小地面点积",
+      "domain": "Placement",
+      "unit": "比例",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "Skin",
+      "key": "Building.ContactSkinCm",
+      "label": "接触容差",
+      "domain": "Placement",
+      "unit": "cm",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "Inset",
+      "key": "Building.DecorInsetCm",
+      "label": "摆件嵌入",
+      "domain": "Placement",
+      "unit": "cm",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "NewSeed",
+      "key": "World.TerrainSeed",
+      "label": "下局地表种子",
+      "domain": "World",
+      "unit": "编号",
+      "policy": "新世界",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugDomains",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "NewDiameter",
+      "key": "World.DiameterM",
+      "label": "下局星球直径",
+      "domain": "World",
+      "unit": "m",
+      "policy": "新世界",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugDomains",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "BuildRepeat",
+      "key": "Building.RepeatSeconds",
+      "label": "连放间隔",
+      "domain": "BuildInput",
+      "unit": "s",
+      "policy": "本机",
+      "definition": "GHBuildParams.inl",
+      "scenario": "ContinuousPlacement",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "BuildReply",
+      "key": "Building.ReplySeconds",
+      "label": "回执超时",
+      "domain": "BuildInput",
+      "unit": "s",
+      "policy": "本机",
+      "definition": "GHBuildParams.inl",
+      "scenario": "ContinuousPlacement",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "BuildPixels",
+      "key": "Building.MovePixels",
+      "label": "移动阈值",
+      "domain": "BuildInput",
+      "unit": "px",
+      "policy": "本机",
+      "definition": "GHBuildParams.inl",
+      "scenario": "ContinuousPlacement",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "BuildGround",
+      "key": "Building.GroundMoveCm",
+      "label": "地面阈值",
+      "domain": "BuildInput",
+      "unit": "cm",
+      "policy": "本机",
+      "definition": "GHBuildParams.inl",
+      "scenario": "ContinuousPlacement",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "Reach",
+      "key": "Building.ReachCm",
+      "label": "施工射程",
+      "domain": "Placement",
+      "unit": "cm",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp"
+      ]
+    },
+    {
+      "id": "ShotDamage",
+      "key": "Building.ShotDamage",
+      "label": "试射威力",
+      "domain": "Building",
+      "unit": "点",
+      "policy": "下次命中",
+      "definition": "GHBuildParams.inl",
+      "scenario": "BlockRepair",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp"
+      ]
+    },
+    {
+      "id": "ShotInterval",
+      "key": "Building.ShotInterval",
+      "label": "连射间隔",
+      "domain": "Building",
+      "unit": "s",
+      "policy": "下次命中",
+      "definition": "GHBuildParams.inl",
+      "scenario": "BlockRepair",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp"
+      ]
+    },
+    {
+      "id": "BlastRadius",
+      "key": "Building.BlastRadiusCm",
+      "label": "爆破半径",
+      "domain": "Placement",
+      "unit": "cm",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "BlastSpeed",
+      "key": "Building.BlastSpeed",
+      "label": "爆破速度",
+      "domain": "Physics",
+      "unit": "cm/s",
+      "policy": "下一步",
+      "definition": "GHBuildParams.inl",
+      "scenario": "Impact",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "ImpactSpeed",
+      "key": "Building.ImpactSpeed",
+      "label": "撞击门槛",
+      "domain": "Physics",
+      "unit": "cm/s",
+      "policy": "下一步",
+      "definition": "GHBuildParams.inl",
+      "scenario": "Impact",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "WinchSpeed",
+      "key": "Building.WinchSpeed",
+      "label": "收绳速度",
+      "domain": "Physics",
+      "unit": "cm/s",
+      "policy": "下一步",
+      "definition": "GHBuildParams.inl",
+      "scenario": "Impact",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "WinchMaxForce",
+      "key": "Building.WinchMaxForce",
+      "label": "绞盘拉力上限",
+      "domain": "Physics",
+      "unit": "力",
+      "policy": "下一步",
+      "definition": "GHBuildParams.inl",
+      "scenario": "Impact",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "RockImpactSpeed",
+      "key": "Building.RockImpactSpeed",
+      "label": "岩块撞击门槛",
+      "domain": "Physics",
+      "unit": "cm/s",
+      "policy": "下一步",
+      "definition": "GHBuildParams.inl",
+      "scenario": "Impact",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "FoundationImpactSpeed",
+      "key": "Building.FoundationImpactSpeed",
+      "label": "地基撞击门槛",
+      "domain": "Physics",
+      "unit": "cm/s",
+      "policy": "下一步",
+      "definition": "GHBuildParams.inl",
+      "scenario": "Impact",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "MaxImpulseSpeed",
+      "key": "Building.MaxImpulseSpeed",
+      "label": "冲量限速",
+      "domain": "Physics",
+      "unit": "cm/s",
+      "policy": "下一步",
+      "definition": "GHBuildParams.inl",
+      "scenario": "Impact",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "ImpactTargetsPerStep",
+      "key": "Building.ImpactTargetsPerStep",
+      "label": "每步受击预算",
+      "domain": "Physics",
+      "unit": "个",
+      "policy": "下一步",
+      "definition": "GHBuildParams.inl",
+      "scenario": "Impact",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+      ]
+    },
+    {
+      "id": "MeleeVolume",
+      "key": "Audio.MeleeVolume",
+      "label": "蓄力提示音量",
+      "domain": "Audio",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHBuildParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "CameraArm",
+      "key": "Camera.AimDistanceCm",
+      "label": "瞄准臂长",
+      "domain": "Camera",
+      "unit": "cm",
+      "policy": "本机",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "CameraHeight",
+      "key": "Camera.HeightCm",
+      "label": "相机目标高度",
+      "domain": "Camera",
+      "unit": "cm",
+      "policy": "本机",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "CameraRecover",
+      "key": "Camera.RecoverSpeed",
+      "label": "贴墙回位",
+      "domain": "Camera",
+      "unit": "/s",
+      "policy": "本机",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "CameraProbe",
+      "key": "Camera.ProbeRadius",
+      "label": "相机碰撞半径",
+      "domain": "Camera",
+      "unit": "cm",
+      "policy": "本机",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "CapacityScale",
+      "key": "Building.CapacityScale",
+      "label": "结构承载倍率",
+      "domain": "Placement",
+      "unit": "倍",
+      "policy": "重算",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugServer",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp"
+      ]
+    },
+    {
+      "id": "WoodMaxHP",
+      "key": "Building.WoodMaxHP",
+      "label": "木质积木耐久",
+      "domain": "Placement",
+      "unit": "点",
+      "policy": "重算",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugServer",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBlockMaterial.cpp"
+      ]
+    },
+    {
+      "id": "StoneMaxHP",
+      "key": "Building.StoneMaxHP",
+      "label": "石材与矿石积木耐久",
+      "domain": "Placement",
+      "unit": "点",
+      "policy": "重算",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugServer",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBlockMaterial.cpp"
+      ]
+    },
+    {
+      "id": "BaseFov",
+      "key": "Camera.BaseFovDeg",
+      "label": "地表视野",
+      "domain": "Camera",
+      "unit": "°",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "AimFov",
+      "key": "Camera.AimOffsetDeg",
+      "label": "瞄准视野缩减",
+      "domain": "Camera",
+      "unit": "°",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "Sensitivity",
+      "key": "Camera.Sensitivity",
+      "label": "环视灵敏度",
+      "domain": "Camera",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "AimSensitivity",
+      "key": "Camera.AimSensitivity",
+      "label": "瞄准灵敏度",
+      "domain": "Camera",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "AimInterp",
+      "key": "Camera.AimInterp",
+      "label": "瞄准过渡",
+      "domain": "Camera",
+      "unit": "/s",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "Shoulder",
+      "key": "Camera.ShoulderCm",
+      "label": "肩位",
+      "domain": "Camera",
+      "unit": "cm",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "SnapEnter",
+      "key": "Building.SnapEnterCm",
+      "label": "吸附进入",
+      "domain": "Placement",
+      "unit": "cm",
+      "policy": "下次选位",
+      "definition": "GHParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenServer/Private/Debug/GHDebugAuthority.cpp"
+      ]
+    },
+    {
+      "id": "SnapExit",
+      "key": "Building.SnapExitCm",
+      "label": "吸附退出",
+      "domain": "Placement",
+      "unit": "cm",
+      "policy": "下次选位",
+      "definition": "GHParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenServer/Private/Debug/GHDebugAuthority.cpp"
+      ]
+    },
+    {
+      "id": "Power",
+      "key": "Combat.MultiHit.Power",
+      "label": "双段威力",
+      "domain": "Combat",
+      "unit": "点",
+      "policy": "下一招",
+      "definition": "GHParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "Sprint",
+      "key": "Movement.SprintSpeedCmS",
+      "label": "快跑速度",
+      "domain": "Movement",
+      "unit": "cm/s",
+      "policy": "下一步",
+      "definition": "GHParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp",
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp",
+        "GalaxyHavenServer/Private/Debug/Commands/GHDebugCommands.cpp"
+      ]
+    },
+    {
+      "id": "VerticalSensitivity",
+      "key": "Camera.VerticalScale",
+      "label": "纵向灵敏度倍率",
+      "domain": "Camera",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "PitchLow",
+      "key": "Camera.PitchMinDeg",
+      "label": "俯视下限",
+      "domain": "Camera",
+      "unit": "°",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "PitchHigh",
+      "key": "Camera.PitchMaxDeg",
+      "label": "仰视上限",
+      "domain": "Camera",
+      "unit": "°",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "ZoomSpeed",
+      "key": "Camera.ZoomSpeed",
+      "label": "远近跟随速度",
+      "domain": "Camera",
+      "unit": "/s",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "ZoomRatio",
+      "key": "Camera.ZoomRatio",
+      "label": "滚轮缩放比例",
+      "domain": "Camera",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "WorkLift",
+      "key": "Camera.WorkLiftCm",
+      "label": "施工机位抬高",
+      "domain": "Camera",
+      "unit": "cm",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+      ]
+    },
+    {
+      "id": "HudScale",
+      "key": "UI.SurfaceScale",
+      "label": "地表界面缩放",
+      "domain": "Presentation",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/GHFlightHUD.cpp"
+      ]
+    },
+    {
+      "id": "TravelBlend",
+      "key": "Animation.EvadeBlend",
+      "label": "程序闪避混入占比",
+      "domain": "Presentation",
+      "unit": "比例",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/GHExplorerSuit.cpp"
+      ]
+    },
+    {
+      "id": "StrikeReach",
+      "key": "Animation.StrikeReach",
+      "label": "出拳姿态幅度",
+      "domain": "Presentation",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/GHExplorerSuit.cpp"
+      ]
+    },
+    {
+      "id": "FrameCap",
+      "key": "Performance.MaxFPS",
+      "label": "帧率上限，零为不限",
+      "domain": "Network",
+      "unit": "FPS",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugCatalog",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Debug/GHDebugComponent.cpp"
+      ]
+    },
+    {
+      "id": "NetDelay",
+      "key": "Network.OutLagMs",
+      "label": "本端发包延迟",
+      "domain": "Network",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugCatalog",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Debug/GHDebugComponent.cpp"
+      ]
+    },
+    {
+      "id": "NetVariance",
+      "key": "Network.OutVarianceMs",
+      "label": "本端发包延迟浮动",
+      "domain": "Network",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugCatalog",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Debug/GHDebugComponent.cpp"
+      ]
+    },
+    {
+      "id": "NetLoss",
+      "key": "Network.OutLossPct",
+      "label": "本端模拟丢包率",
+      "domain": "Network",
+      "unit": "%",
+      "policy": "本机",
+      "definition": "GHParams.inl",
+      "scenario": "DebugCatalog",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Debug/GHDebugComponent.cpp"
+      ]
+    },
+    {
+      "id": "MoveWalk",
+      "key": "Movement.WalkSpeedCmS",
+      "label": "行走速度",
+      "domain": "Movement",
+      "unit": "cm/s",
+      "policy": "下一步",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveCrouch",
+      "key": "Movement.CrouchSpeedCmS",
+      "label": "蹲行速度",
+      "domain": "Movement",
+      "unit": "cm/s",
+      "policy": "下一步",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveAim",
+      "key": "Movement.AimSpeedCmS",
+      "label": "瞄准速度",
+      "domain": "Movement",
+      "unit": "cm/s",
+      "policy": "下一步",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveCharge",
+      "key": "Movement.ChargeScale",
+      "label": "蓄力移速上限",
+      "domain": "Movement",
+      "unit": "倍",
+      "policy": "下一步",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveJump",
+      "key": "Movement.JumpSpeedCmS",
+      "label": "起跳初速",
+      "domain": "Movement",
+      "unit": "cm/s",
+      "policy": "下一步",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveGravity",
+      "key": "Movement.GravityScale",
+      "label": "球面重力",
+      "domain": "Movement",
+      "unit": "倍",
+      "policy": "下一步",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveAir",
+      "key": "Movement.AirControl",
+      "label": "空中控制",
+      "domain": "Movement",
+      "unit": "倍",
+      "policy": "下一步",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveAccel",
+      "key": "Movement.AccelerationCmS2",
+      "label": "最大加速度",
+      "domain": "Movement",
+      "unit": "cm/s²",
+      "policy": "下一步",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveBrake",
+      "key": "Movement.BrakingCmS2",
+      "label": "地面制动",
+      "domain": "Movement",
+      "unit": "cm/s²",
+      "policy": "下一步",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveFriction",
+      "key": "Movement.GroundFriction",
+      "label": "地面摩擦",
+      "domain": "Movement",
+      "unit": "",
+      "policy": "下一步",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveTurn",
+      "key": "Movement.TurnDegS",
+      "label": "转向速率",
+      "domain": "Movement",
+      "unit": "°/s",
+      "policy": "下一步",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveSlope",
+      "key": "Movement.WalkableFloorDeg",
+      "label": "可行走坡度",
+      "domain": "Movement",
+      "unit": "°",
+      "policy": "下一步",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveMount",
+      "key": "Mount.SpeedCmS",
+      "label": "骑乘速度",
+      "domain": "Movement",
+      "unit": "cm/s",
+      "policy": "下一步",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Mount/GHMountComponent.cpp"
+      ]
+    },
+    {
+      "id": "MoveMountFloor",
+      "key": "Mount.FloorDistanceCm",
+      "label": "上下车离地上限",
+      "domain": "Movement",
+      "unit": "cm",
+      "policy": "上下车",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Mount/GHMountComponent.cpp"
+      ]
+    },
+    {
+      "id": "MoveSlideGate",
+      "key": "Movement.SlideThresholdCmS",
+      "label": "滑铲速度门槛",
+      "domain": "Movement",
+      "unit": "cm/s",
+      "policy": "下次闪避",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveSlideMs",
+      "key": "Movement.SlideDurationMs",
+      "label": "滑铲时长",
+      "domain": "Movement",
+      "unit": "ms",
+      "policy": "下次闪避",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveSlideStart",
+      "key": "Movement.SlideStartCmS",
+      "label": "滑铲初速",
+      "domain": "Movement",
+      "unit": "cm/s",
+      "policy": "下次闪避",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveSlideEnd",
+      "key": "Movement.SlideEndCmS",
+      "label": "滑铲末速",
+      "domain": "Movement",
+      "unit": "cm/s",
+      "policy": "下次闪避",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveRollMs",
+      "key": "Movement.RollDurationMs",
+      "label": "翻滚时长",
+      "domain": "Movement",
+      "unit": "ms",
+      "policy": "下次闪避",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveRollBase",
+      "key": "Movement.RollBaseCmS",
+      "label": "翻滚基础速度",
+      "domain": "Movement",
+      "unit": "cm/s",
+      "policy": "下次闪避",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveRollPeak",
+      "key": "Movement.RollAmplitudeCmS",
+      "label": "翻滚正弦增量",
+      "domain": "Movement",
+      "unit": "cm/s",
+      "policy": "下次闪避",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveCooldownMs",
+      "key": "Movement.EvadeCooldownMs",
+      "label": "闪避冷却",
+      "domain": "Movement",
+      "unit": "ms",
+      "policy": "下次闪避",
+      "definition": "GHMoveParams.inl",
+      "scenario": "DebugSprint",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "WildDetection",
+      "key": "Wildlife.DetectionCm",
+      "label": "发现距离",
+      "domain": "Wildlife",
+      "unit": "cm",
+      "policy": "下次感知",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Wildlife",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp",
+        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+      ]
+    },
+    {
+      "id": "WildLose",
+      "key": "Wildlife.LoseRangeCm",
+      "label": "丢失目标距离",
+      "domain": "Wildlife",
+      "unit": "cm",
+      "policy": "下次感知",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Wildlife",
+      "consumers": [
+        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+      ]
+    },
+    {
+      "id": "WildLeash",
+      "key": "Wildlife.LeashCm",
+      "label": "领地边界",
+      "domain": "Wildlife",
+      "unit": "cm",
+      "policy": "下次感知",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Wildlife",
+      "consumers": [
+        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+      ]
+    },
+    {
+      "id": "WildPatrol",
+      "key": "Wildlife.PatrolCm",
+      "label": "巡游范围",
+      "domain": "Wildlife",
+      "unit": "cm",
+      "policy": "下次感知",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Wildlife",
+      "consumers": [
+        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+      ]
+    },
+    {
+      "id": "WildChase",
+      "key": "Wildlife.ChaseSpeedCmS",
+      "label": "追击速度",
+      "domain": "Wildlife",
+      "unit": "cm/s",
+      "policy": "下次感知",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Wildlife",
+      "consumers": [
+        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+      ]
+    },
+    {
+      "id": "WildReturn",
+      "key": "Wildlife.ReturnSpeedCmS",
+      "label": "回巢速度",
+      "domain": "Wildlife",
+      "unit": "cm/s",
+      "policy": "下次感知",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Wildlife",
+      "consumers": [
+        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+      ]
+    },
+    {
+      "id": "WildSpeedLow",
+      "key": "Wildlife.MinWalkCmS",
+      "label": "巡游速度下限",
+      "domain": "Wildlife",
+      "unit": "cm/s",
+      "policy": "下次巡游",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Wildlife",
+      "consumers": [
+        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+      ]
+    },
+    {
+      "id": "WildSpeedHigh",
+      "key": "Wildlife.MaxWalkCmS",
+      "label": "巡游速度上限",
+      "domain": "Wildlife",
+      "unit": "cm/s",
+      "policy": "下次巡游",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Wildlife",
+      "consumers": [
+        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+      ]
+    },
+    {
+      "id": "WildBite",
+      "key": "Wildlife.BiteRangeCm",
+      "label": "撕咬距离",
+      "domain": "Wildlife",
+      "unit": "cm",
+      "policy": "下次预警",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Wildlife",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHWildBeast.cpp",
+        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+      ]
+    },
+    {
+      "id": "WildPower",
+      "key": "Wildlife.BitePower",
+      "label": "撕咬伤害",
+      "domain": "Wildlife",
+      "unit": "点",
+      "policy": "下次预警",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Wildlife",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHWildBeast.cpp"
+      ]
+    },
+    {
+      "id": "WildWindup",
+      "key": "Wildlife.WindupMs",
+      "label": "野兽预警",
+      "domain": "Wildlife",
+      "unit": "ms",
+      "policy": "下次预警",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Wildlife",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHWildBeast.cpp"
+      ]
+    },
+    {
+      "id": "WildRecover",
+      "key": "Wildlife.RecoveryMs",
+      "label": "野兽收招",
+      "domain": "Wildlife",
+      "unit": "ms",
+      "policy": "下阶段",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Wildlife",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHWildBeast.cpp"
+      ]
+    },
+    {
+      "id": "WildDown",
+      "key": "Wildlife.RespawnMs",
+      "label": "野兽复活",
+      "domain": "Wildlife",
+      "unit": "ms",
+      "policy": "下阶段",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Wildlife",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHWildBeast.cpp"
+      ]
+    },
+    {
+      "id": "WildHealth",
+      "key": "Wildlife.MaxHealth",
+      "label": "野兽生命上限",
+      "domain": "Wildlife",
+      "unit": "点",
+      "policy": "下次出生",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Wildlife",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHWildBeast.cpp",
+        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+      ]
+    },
+    {
+      "id": "WildMin",
+      "key": "Wildlife.MinPopulation",
+      "label": "野兽数量下限",
+      "domain": "Wildlife",
+      "unit": "只",
+      "policy": "下次生成种群",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Wildlife",
+      "consumers": [
+        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+      ]
+    },
+    {
+      "id": "WildMax",
+      "key": "Wildlife.MaxPopulation",
+      "label": "野兽数量上限",
+      "domain": "Wildlife",
+      "unit": "只",
+      "policy": "下次生成种群",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Wildlife",
+      "consumers": [
+        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+      ]
+    },
+    {
+      "id": "WildPlayerRange",
+      "key": "Wildlife.PlayerReachCm",
+      "label": "玩家近战距离",
+      "domain": "Wildlife",
+      "unit": "cm",
+      "policy": "下次攻击",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Wildlife",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHWildBeast.cpp"
+      ]
+    },
+    {
+      "id": "TrainWindup",
+      "key": "Training.WindupMs",
+      "label": "训练兽预警",
+      "domain": "Training",
+      "unit": "ms",
+      "policy": "下阶段",
+      "definition": "GHWorldParams.inl",
+      "scenario": "TrainingServer",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHBeastAI.cpp"
+      ]
+    },
+    {
+      "id": "TrainStrike",
+      "key": "Training.StrikeMs",
+      "label": "训练兽出招",
+      "domain": "Training",
+      "unit": "ms",
+      "policy": "下阶段",
+      "definition": "GHWorldParams.inl",
+      "scenario": "TrainingServer",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHBeastAI.cpp"
+      ]
+    },
+    {
+      "id": "TrainRecover",
+      "key": "Training.RecoveryMs",
+      "label": "训练兽收招",
+      "domain": "Training",
+      "unit": "ms",
+      "policy": "下阶段",
+      "definition": "GHWorldParams.inl",
+      "scenario": "TrainingServer",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHBeastAI.cpp"
+      ]
+    },
+    {
+      "id": "TrainDown",
+      "key": "Training.RespawnMs",
+      "label": "训练兽刷新",
+      "domain": "Training",
+      "unit": "ms",
+      "policy": "下阶段",
+      "definition": "GHWorldParams.inl",
+      "scenario": "TrainingServer",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHBeastAI.cpp"
+      ]
+    },
+    {
+      "id": "TrainHealth",
+      "key": "Training.MaxHealth",
+      "label": "训练兽生命上限",
+      "domain": "Training",
+      "unit": "点",
+      "policy": "下次出生",
+      "definition": "GHWorldParams.inl",
+      "scenario": "TrainingServer",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp"
+      ]
+    },
+    {
+      "id": "TrainSpawn",
+      "key": "Training.SpawnDistanceCm",
+      "label": "训练兽召唤距离",
+      "domain": "Training",
+      "unit": "cm",
+      "policy": "下次召唤",
+      "definition": "GHWorldParams.inl",
+      "scenario": "TrainingServer",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp"
+      ]
+    },
+    {
+      "id": "TerrainReach",
+      "key": "Terrain.ReachCm",
+      "label": "地形射程",
+      "domain": "Terrain",
+      "unit": "cm",
+      "policy": "下次施工",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Terrain",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp",
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp"
+      ]
+    },
+    {
+      "id": "TerrainStep",
+      "key": "Terrain.RadiusStepCm",
+      "label": "工具半径步长",
+      "domain": "Terrain",
+      "unit": "cm",
+      "policy": "下次施工",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Terrain",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp"
+      ]
+    },
+    {
+      "id": "TerrainDig",
+      "key": "Terrain.DigRadiusCm",
+      "label": "挖掘半径",
+      "domain": "Terrain",
+      "unit": "cm",
+      "policy": "下次施工",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Terrain",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp"
+      ]
+    },
+    {
+      "id": "TerrainFill",
+      "key": "Terrain.FillRadiusCm",
+      "label": "填充半径",
+      "domain": "Terrain",
+      "unit": "cm",
+      "policy": "下次施工",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Terrain",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp"
+      ]
+    },
+    {
+      "id": "TerrainTunnel",
+      "key": "Terrain.TunnelRadiusCm",
+      "label": "隧道半径",
+      "domain": "Terrain",
+      "unit": "cm",
+      "policy": "下次施工",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Terrain",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp"
+      ]
+    },
+    {
+      "id": "TerrainDepth",
+      "key": "Terrain.TunnelLengthM",
+      "label": "隧道深度",
+      "domain": "Terrain",
+      "unit": "m",
+      "policy": "下次施工",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Terrain",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp"
+      ]
+    },
+    {
+      "id": "TerrainStrength",
+      "key": "Terrain.StressLimitMPa",
+      "label": "岩层承载极限",
+      "domain": "Terrain",
+      "unit": "MPa",
+      "policy": "下次施工",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Terrain",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp"
+      ]
+    },
+    {
+      "id": "TerrainYield",
+      "key": "Terrain.HarvestPerSample",
+      "label": "每实体采样掉落",
+      "domain": "Terrain",
+      "unit": "份",
+      "policy": "下次施工",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Terrain",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp"
+      ]
+    },
+    {
+      "id": "TerrainInterval",
+      "key": "Terrain.CooldownMs",
+      "label": "连续施工间隔",
+      "domain": "Terrain",
+      "unit": "ms",
+      "policy": "下次施工",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Terrain",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp"
+      ]
+    },
+    {
+      "id": "TerrainClearance",
+      "key": "Terrain.FillClearanceCm",
+      "label": "填土玩家避让",
+      "domain": "Terrain",
+      "unit": "cm",
+      "policy": "下次施工",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Terrain",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp"
+      ]
+    },
+    {
+      "id": "TerrainFeedback",
+      "key": "Terrain.FeedbackMs",
+      "label": "施工提示时长",
+      "domain": "TerrainUI",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHWorldParams.inl",
+      "scenario": "Terrain",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp"
+      ]
+    },
+    {
+      "id": "LightMs",
+      "key": "Melee.LightMs",
+      "label": "轻蓄起点",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "HeavyMs",
+      "key": "Melee.HeavyMs",
+      "label": "重击起点",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "FullMs",
+      "key": "Melee.FullMs",
+      "label": "满蓄起点",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "TimeoutMs",
+      "key": "Melee.TimeoutMs",
+      "label": "蓄力超时",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "BufferMs",
+      "key": "Melee.BufferMs",
+      "label": "输入缓存",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
+      ]
+    },
+    {
+      "id": "StrikeMs",
+      "key": "Melee.StrikeMs",
+      "label": "普攻时长",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "StrikeEvadeMs",
+      "key": "Melee.StrikeEvadeMs",
+      "label": "普攻闪避起点",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "ComboOpenMs",
+      "key": "Melee.ComboOpenMs",
+      "label": "连段起点",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "ComboCloseMs",
+      "key": "Melee.ComboCloseMs",
+      "label": "连段截止",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "HeavyDurationMs",
+      "key": "Melee.HeavyDurationMs",
+      "label": "重击时长",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "HeavyEvadeMs",
+      "key": "Melee.HeavyEvadeMs",
+      "label": "重击闪避起点",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "FirstPower",
+      "key": "Melee.FirstPower",
+      "label": "第一拳威力",
+      "domain": "Melee",
+      "unit": "点",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
+      ]
+    },
+    {
+      "id": "SecondPower",
+      "key": "Melee.SecondPower",
+      "label": "第二拳威力",
+      "domain": "Melee",
+      "unit": "点",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
+      ]
+    },
+    {
+      "id": "ThirdPower",
+      "key": "Melee.ThirdPower",
+      "label": "第三拳威力",
+      "domain": "Melee",
+      "unit": "点",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
+      ]
+    },
+    {
+      "id": "ChargePower",
+      "key": "Melee.ChargePower",
+      "label": "蓄力基础威力",
+      "domain": "Melee",
+      "unit": "点",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
+      ]
+    },
+    {
+      "id": "ChargeStepMs",
+      "key": "Melee.ChargeStepMs",
+      "label": "蓄力每点耗时",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
+      ]
+    },
+    {
+      "id": "DashPriority",
+      "key": "Melee.DashPriority",
+      "label": "疾步输入优先级",
+      "domain": "Melee",
+      "unit": "级",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
+      ]
+    },
+    {
+      "id": "EvadePriority",
+      "key": "Melee.EvadePriority",
+      "label": "翻滚输入优先级",
+      "domain": "Melee",
+      "unit": "级",
+      "policy": "按下时",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Actions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "MultiHitDurationMs",
+      "key": "Combat.MultiHit.DurationMs",
+      "label": "双段时长",
+      "domain": "Combat",
+      "unit": "ms",
+      "policy": "下一招",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "MultiHitEvadeMs",
+      "key": "Combat.MultiHit.EvadeFromMs",
+      "label": "双段闪避起点",
+      "domain": "Combat",
+      "unit": "ms",
+      "policy": "下一招",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "FirstStartMs",
+      "key": "Combat.MultiHit.FirstStartMs",
+      "label": "首段起点",
+      "domain": "Combat",
+      "unit": "ms",
+      "policy": "下一招",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "FirstEndMs",
+      "key": "Combat.MultiHit.FirstEndMs",
+      "label": "首段终点",
+      "domain": "Combat",
+      "unit": "ms",
+      "policy": "下一招",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "SecondStartMs",
+      "key": "Combat.MultiHit.SecondStartMs",
+      "label": "次段起点",
+      "domain": "Combat",
+      "unit": "ms",
+      "policy": "下一招",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "SecondEndMs",
+      "key": "Combat.MultiHit.SecondEndMs",
+      "label": "次段终点",
+      "domain": "Combat",
+      "unit": "ms",
+      "policy": "下一招",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "GuardDurationMs",
+      "key": "Combat.Guard.DurationMs",
+      "label": "举盾时长",
+      "domain": "Combat",
+      "unit": "ms",
+      "policy": "下一招",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "ParryMs",
+      "key": "Combat.Guard.ParryMs",
+      "label": "招架时长",
+      "domain": "Combat",
+      "unit": "ms",
+      "policy": "下一招",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "GuardHalfAngle",
+      "key": "Combat.Guard.HalfAngle",
+      "label": "格挡半角",
+      "domain": "Combat",
+      "unit": "°",
+      "policy": "下一招",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "GuardCost",
+      "key": "Combat.Guard.StaminaCost",
+      "label": "格挡体力",
+      "domain": "Combat",
+      "unit": "点",
+      "policy": "下一招",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "GuardReductionBp",
+      "key": "Combat.Guard.ReductionBp",
+      "label": "格挡减免",
+      "domain": "Combat",
+      "unit": "基点",
+      "policy": "下一招",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "InitialPoise",
+      "key": "Combat.Guard.InitialPoise",
+      "label": "初始韧性",
+      "domain": "Combat",
+      "unit": "点",
+      "policy": "下一招",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "PoiseDamage",
+      "key": "Combat.Guard.PoiseDamage",
+      "label": "削韧",
+      "domain": "Combat",
+      "unit": "点",
+      "policy": "下一招",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "CounterPower",
+      "key": "Combat.CounterPower",
+      "label": "训练兽反击力",
+      "domain": "Combat",
+      "unit": "点",
+      "policy": "下一招",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "ArmorDefense",
+      "key": "Combat.ArmorDefense",
+      "label": "护甲防御",
+      "domain": "Combat",
+      "unit": "点",
+      "policy": "下一招",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "TrainingRangeCm",
+      "key": "Combat.TrainingRangeCm",
+      "label": "训练兽互动距离",
+      "domain": "Combat",
+      "unit": "cm",
+      "policy": "下次判距",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp",
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp"
+      ]
+    },
+    {
+      "id": "DashCost",
+      "key": "Dash.Cost",
+      "label": "疾步消耗",
+      "domain": "Dash",
+      "unit": "点",
+      "policy": "下次疾步",
+      "definition": "GHCombatParams.inl",
+      "scenario": "QuestTradeSkill",
+      "consumers": [
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp"
+      ]
+    },
+    {
+      "id": "DashCooldownMs",
+      "key": "Dash.CooldownMs",
+      "label": "疾步冷却",
+      "domain": "Dash",
+      "unit": "ms",
+      "policy": "下次疾步",
+      "definition": "GHCombatParams.inl",
+      "scenario": "QuestTradeSkill",
+      "consumers": [
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp"
+      ]
+    },
+    {
+      "id": "DashDurationMs",
+      "key": "Dash.DurationMs",
+      "label": "疾步时长",
+      "domain": "Dash",
+      "unit": "ms",
+      "policy": "下次疾步",
+      "definition": "GHCombatParams.inl",
+      "scenario": "QuestTradeSkill",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
+      ]
+    },
+    {
+      "id": "DashSpeed",
+      "key": "Dash.SpeedCmS",
+      "label": "疾步速度",
+      "domain": "Dash",
+      "unit": "cm/s",
+      "policy": "下次疾步",
+      "definition": "GHCombatParams.inl",
+      "scenario": "QuestTradeSkill",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp"
+      ]
+    },
+    {
+      "id": "RecoveryStartMs",
+      "key": "Vitals.RecoveryStartMs",
+      "label": "体力恢复延时",
+      "domain": "Vitals",
+      "unit": "ms",
+      "policy": "下次恢复",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Guard",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp"
+      ]
+    },
+    {
+      "id": "RecoveryStepMs",
+      "key": "Vitals.RecoveryStepMs",
+      "label": "体力恢复间隔",
+      "domain": "Vitals",
+      "unit": "ms",
+      "policy": "下次恢复",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Guard",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp"
+      ]
+    },
+    {
+      "id": "RecoveryPoints",
+      "key": "Vitals.RecoveryPoints",
+      "label": "每次恢复体力",
+      "domain": "Vitals",
+      "unit": "点",
+      "policy": "下次恢复",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Guard",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp"
+      ]
+    },
+    {
+      "id": "RespawnMs",
+      "key": "Vitals.RespawnMs",
+      "label": "倒地等待",
+      "domain": "Vitals",
+      "unit": "ms",
+      "policy": "下次恢复",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Guard",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp"
+      ]
+    },
+    {
+      "id": "HealthLimit",
+      "key": "Vitals.HealthLimit",
+      "label": "生命上限",
+      "domain": "Vitals",
+      "unit": "点",
+      "policy": "重算上限",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Guard",
+      "consumers": [
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "StaminaLimit",
+      "key": "Vitals.StaminaLimit",
+      "label": "体力上限",
+      "domain": "Vitals",
+      "unit": "点",
+      "policy": "重算上限",
+      "definition": "GHCombatParams.inl",
+      "scenario": "Guard",
+      "consumers": [
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "BuyMetalPrice",
+      "key": "Economy.BuyMetalPrice",
+      "label": "金属买价",
+      "domain": "Economy",
+      "unit": "星币",
+      "policy": "下次交易",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "DebugDomains",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "BuyBrickPrice",
+      "key": "Economy.BuyBrickPrice",
+      "label": "砖块买价",
+      "domain": "Economy",
+      "unit": "星币",
+      "policy": "下次交易",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "DebugDomains",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "SellMetalPrice",
+      "key": "Economy.SellMetalPrice",
+      "label": "金属单价",
+      "domain": "Economy",
+      "unit": "星币",
+      "policy": "下次交易",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "DebugDomains",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "SellWoodPrice",
+      "key": "Economy.SellWoodPrice",
+      "label": "木材单价",
+      "domain": "Economy",
+      "unit": "星币",
+      "policy": "下次交易",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "DebugDomains",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "SellMetalCount",
+      "key": "Economy.SellMetalCount",
+      "label": "每次卖金属",
+      "domain": "Economy",
+      "unit": "份",
+      "policy": "下次交易",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "DebugDomains",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "SellWoodCount",
+      "key": "Economy.SellWoodCount",
+      "label": "每次卖木材",
+      "domain": "Economy",
+      "unit": "份",
+      "policy": "下次交易",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "DebugDomains",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "OrderDurationMs",
+      "key": "Crafting.OrderDurationMs",
+      "label": "木板加工时长",
+      "domain": "Crafting",
+      "unit": "ms",
+      "policy": "下次开工",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "Mill",
+      "consumers": [
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenServer/Private/Journey/GHJourneyService.cpp"
+      ]
+    },
+    {
+      "id": "OrderWood",
+      "key": "Crafting.OrderWood",
+      "label": "每单投入木材",
+      "domain": "Crafting",
+      "unit": "份",
+      "policy": "下次开工",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "Mill",
+      "consumers": [
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "OrderPlanks",
+      "key": "Crafting.OrderPlanks",
+      "label": "每单木板产出",
+      "domain": "Crafting",
+      "unit": "份",
+      "policy": "下次开工",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "Mill",
+      "consumers": [
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "GearPlank",
+      "key": "Crafting.GearPlank",
+      "label": "勘探背包木板",
+      "domain": "Crafting",
+      "unit": "份",
+      "policy": "下次开工",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "Mill",
+      "consumers": [
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "GearMetal",
+      "key": "Crafting.GearMetal",
+      "label": "勘探背包金属",
+      "domain": "Crafting",
+      "unit": "份",
+      "policy": "下次开工",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "Mill",
+      "consumers": [
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "MillWood",
+      "key": "Crafting.MillWood",
+      "label": "锯木厂木材",
+      "domain": "Crafting",
+      "unit": "份",
+      "policy": "下次开工",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "Mill",
+      "consumers": [
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenServer/Private/Journey/GHJourneyService.cpp"
+      ]
+    },
+    {
+      "id": "CampReach",
+      "key": "Journey.CampReach",
+      "label": "营地与工坊交互距离",
+      "domain": "Journey",
+      "unit": "cm",
+      "policy": "下次交互",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "TransactionReplay",
+      "consumers": [
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourney.cpp"
+      ]
+    },
+    {
+      "id": "MillReach",
+      "key": "Journey.MillReach",
+      "label": "锯木厂选址距离",
+      "domain": "Journey",
+      "unit": "cm",
+      "policy": "下次交互",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "TransactionReplay",
+      "consumers": [
+        "GalaxyHavenServer/Private/Journey/GHJourneyService.cpp"
+      ]
+    },
+    {
+      "id": "LearnPrice",
+      "key": "Journey.LearnPrice",
+      "label": "学习疾步消耗",
+      "domain": "Journey",
+      "unit": "星币",
+      "policy": "下次交互",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "TransactionReplay",
+      "consumers": [
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "QuestTarget",
+      "key": "Quest.QuestTarget",
+      "label": "委托击败目标数",
+      "domain": "Quest",
+      "unit": "次",
+      "policy": "下次接单",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "QuestTradeSkill",
+      "consumers": [
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "QuestReward",
+      "key": "Quest.QuestReward",
+      "label": "委托奖励",
+      "domain": "Quest",
+      "unit": "星币",
+      "policy": "下次接单",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "QuestTradeSkill",
+      "consumers": [
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "WoodYield",
+      "key": "Harvest.WoodYield",
+      "label": "采木产量",
+      "domain": "Harvest",
+      "unit": "份",
+      "policy": "下次采集",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "HarvestRace",
+      "consumers": [
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourney.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "MetalYield",
+      "key": "Harvest.MetalYield",
+      "label": "金属产量",
+      "domain": "Harvest",
+      "unit": "份",
+      "policy": "下次采集",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "HarvestRace",
+      "consumers": [
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourney.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "ResourceCooldownMs",
+      "key": "Harvest.ResourceCooldownMs",
+      "label": "资源刷新延时",
+      "domain": "Harvest",
+      "unit": "ms",
+      "policy": "下次采集",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "HarvestRace",
+      "consumers": [
+        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourney.cpp"
+      ]
+    },
+    {
+      "id": "LootOne",
+      "key": "Loot.LootOne",
+      "label": "掉落一份权重",
+      "domain": "Loot",
+      "unit": "票",
+      "policy": "下次击败",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "FightAndLoot",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp",
+        "GalaxyHavenServer/Private/Journey/GHJourneyService.cpp"
+      ]
+    },
+    {
+      "id": "LootTwo",
+      "key": "Loot.LootTwo",
+      "label": "掉落两份权重",
+      "domain": "Loot",
+      "unit": "票",
+      "policy": "下次击败",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "FightAndLoot",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "LootThree",
+      "key": "Loot.LootThree",
+      "label": "掉落三份权重",
+      "domain": "Loot",
+      "unit": "票",
+      "policy": "下次击败",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "FightAndLoot",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "WoodLimit",
+      "key": "Inventory.WoodLimit",
+      "label": "木材持有上限",
+      "domain": "Inventory",
+      "unit": "份",
+      "policy": "重算容量",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "PackActions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "MaterialLimit",
+      "key": "Inventory.MaterialLimit",
+      "label": "其他材料持有上限",
+      "domain": "Inventory",
+      "unit": "份",
+      "policy": "重算容量",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "PackActions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+      ]
+    },
+    {
+      "id": "WoodTransfer",
+      "key": "Inventory.WoodTransfer",
+      "label": "木材转移上限",
+      "domain": "Inventory",
+      "unit": "份",
+      "policy": "下次交互",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "PackActions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp"
+      ]
+    },
+    {
+      "id": "MaterialTransfer",
+      "key": "Inventory.MaterialTransfer",
+      "label": "其他材料转移上限",
+      "domain": "Inventory",
+      "unit": "份",
+      "policy": "下次交互",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "PackActions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp"
+      ]
+    },
+    {
+      "id": "ChestReach",
+      "key": "Inventory.ChestReach",
+      "label": "箱子交互距离",
+      "domain": "Inventory",
+      "unit": "cm",
+      "policy": "下次交互",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "PackActions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Inventory/GHStorageChest.cpp"
+      ]
+    },
+    {
+      "id": "ChestCost",
+      "key": "Inventory.ChestCost",
+      "label": "箱子木材消耗",
+      "domain": "Inventory",
+      "unit": "份",
+      "policy": "下次交互",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "PackActions",
+      "consumers": [
+        "GalaxyHavenClient/Private/Inventory/GHFieldPack.cpp",
+        "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp"
+      ]
+    },
+    {
+      "id": "PickupReach",
+      "key": "Inventory.PickupReach",
+      "label": "拾取距离",
+      "domain": "Inventory",
+      "unit": "cm",
+      "policy": "下次交互",
+      "definition": "GHJourneyParams.inl",
+      "scenario": "PackActions",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Inventory/GHGroundItem.cpp",
+        "GalaxyHavenGameplay/Private/Inventory/GHItemExchange.cpp"
+      ]
+    }
+  ],
+  "limits": [
+    [
+      "需要新世界",
+      "生成器版本、直径和地表种子",
+      "地形校验由专服和两端共同完成，生成器版本由构建决定"
+    ],
+    [
+      "固定协议",
+      "积木网格大小、接头布局和序列化容量",
+      "修改协议和碰撞生成后重新构建并回归"
+    ],
+    [
+      "重算受限",
+      "承载重算会导致坍塌、同材质已有受损格",
+      "拒绝整批，清理风险后可重新提交"
+    ],
+    [
+      "重建受限",
+      "已有物体的质量、碰撞形状",
+      "刚体惯量、约束和睡眠状态尚无原地迁移路径"
+    ],
+    [
+      "规划",
+      "未接入的天气、完整音频混音和载具系统",
+      "随实际消费者新增"
+    ]
+  ]
+}

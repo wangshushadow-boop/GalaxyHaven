@@ -49,6 +49,12 @@ class UGHDashAbility final : public UGameplayAbility
     GENERATED_BODY()
 public:
     UGHDashAbility();
+    virtual bool CheckCost(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,
+        FGameplayTagContainer* Tags = nullptr) const override;
+    virtual void ApplyCost(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,
+        FGameplayAbilityActivationInfo Activation) const override;
+    virtual void ApplyCooldown(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,
+        FGameplayAbilityActivationInfo Activation) const override;
     virtual void ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,
         const FGameplayAbilityActivationInfo Activation, const FGameplayEventData* Trigger) override;
 };

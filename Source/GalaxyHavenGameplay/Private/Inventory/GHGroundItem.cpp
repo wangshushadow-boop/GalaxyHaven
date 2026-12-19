@@ -1,4 +1,5 @@
 #include "Inventory/GHGroundItem.h"
+#include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -43,7 +44,7 @@ AGHGroundItem* AGHGroundItem::Drop(AGHPlanetCharacter& Character, FGHBagSlot Sta
 bool AGHGroundItem::InReach(const AGHPlanetCharacter& Character) const
 {
     const FVector Start = Character.GetActorLocation();
-    if (FVector::DistSquared(Start,GetActorLocation()) > 250.*250.) return false;
+    if (FVector::DistSquared(Start,GetActorLocation()) > FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::PickupReach))) return false;
     return !GetWorld()->LineTraceTestByChannel(Start,GetActorLocation(),ECC_Visibility,
         FCollisionQueryParams(SCENE_QUERY_STAT(PickUpItem),false,&Character));
 }

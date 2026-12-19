@@ -1,4 +1,6 @@
 #include "Journey/GHJourney.h"
+#include "Journey/GHJourneyPlans.h"
+#include "Debug/GHDebug.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Components/BoxComponent.h"
 #include "Engine/World.h"
@@ -33,6 +35,7 @@ int32 UGHJourney::Send(EGHAction Action, int32 PressId, AGHWildBeast* Wild)
     const auto& Bag = Inventory->GetSnapshot();
     if (!Bag.Revision) return 0;
     Sent.Action = Action;
+    Sent.PriceVersion = GH::Journey::QuoteVersion(Action,GetWorld());
     ++Sent.Id;
     Sent.Journal = Journal.Revision;
     Sent.Inventory = Bag.Revision;
@@ -165,6 +168,11 @@ void AGHFieldStation::RefreshDisplay()
 void AGHFieldStation::BeginPlay()
 {
     Super::BeginPlay();
+    if (HasAuthority())
+    {
+        Wood = int32(GH::Debug::Read(GetWorld(),EGHParam::WoodYield));
+        Metal = int32(GH::Debug::Read(GetWorld(),EGHParam::MetalYield));
+    }
     RefreshDisplay();
     if (!HasAuthority()) SetActorTickEnabled(false);
 }
@@ -216,7 +224,7 @@ bool AGHFieldStation::InReach(const APawn& Player) const
 {
     const FVector Eye = Player.GetActorLocation() + Player.GetActorUpVector() * 50;
     const FVector Target = GetActorLocation() + GetActorUpVector() * 95;
-    return FVector::DistSquared(Eye, Target) <= FMath::Square(750.) &&
+    return FVector::DistSquared(Eye, Target) <= FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::CampReach)) &&
         !GetWorld()->LineTraceTestByChannel(Eye, Target, ECC_Visibility,
             FCollisionQueryParams(SCENE_QUERY_STAT(JourneyReach), true, &Player));
 }
@@ -244,6 +252,7 @@ void AGHFieldStation::Take(bool bWood, int32 Remaining)
 {
     (bWood ? Wood : Metal) = Remaining;
     (bWood ? LastWood : LastMetal) = int64(GetWorld()->GetTimeSeconds() * 1000.);
+    (bWood ? WoodDelayMs : MetalDelayMs) = int64(GH::Debug::Read(GetWorld(),EGHParam::ResourceCooldownMs));
     ++Revision;
     ForceNetUpdate();
 }
@@ -264,8 +273,10 @@ void AGHFieldStation::Tick(float DeltaSeconds)
     if ((Wood && Metal) || Revision == MAX_int32) return;
     const int64 Now = int64(GetWorld()->GetTimeSeconds() * 1000.);
     using gametools::resource::check_respawn;
-    const auto Tree = check_respawn(Wood, 1, LastWood, 5000, Now);
-    const auto Vein = check_respawn(Metal, 3, LastMetal, 5000, Now);
+    const auto Tree = check_respawn(Wood, FMath::Max(Wood,int32(GH::Debug::Read(GetWorld(),EGHParam::WoodYield))),
+        LastWood, WoodDelayMs, Now);
+    const auto Vein = check_respawn(Metal, FMath::Max(Metal,int32(GH::Debug::Read(GetWorld(),EGHParam::MetalYield))),
+        LastMetal, MetalDelayMs, Now);
     if (Tree.respawned || Vein.respawned)
     {
         Wood = Tree.remaining_after;

@@ -1,0 +1,83 @@
+:root {
+  color-scheme: dark;
+  --fg: #e5edf3;
+  --secondary: #a1b4c3;
+  --subtle: #8398ab;
+  --accent: #61e4ce;
+  --line: #263645;
+  --panel: #121f2b;
+  --focus: #8fc5ff;
+  font: 14px/1.55 "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  background: #0b131d;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+* { box-sizing: border-box }
+body, h1, h2, p { margin: 0 }
+header, .brand, .heading, .title, .name, .editor, .actions, .filter, nav button {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+header { min-height: 70px; border-bottom: 1px solid var(--line); padding: 14px 3vw; background: #101b26 }
+.brand { font: 650 19px "Segoe UI", sans-serif; letter-spacing: .1px }
+.brand span { color: var(--secondary); font: 500 15px "Microsoft YaHei UI", sans-serif; margin-left: 6px }
+svg, #connection.connected, .heading span, small, .changed .values { color: var(--accent) }
+#connection { color: #f4bb7f; font-size: 13px }
+main { display: grid; grid-template-columns: 212px minmax(320px,1fr) 276px; max-width: 1500px; margin: auto }
+nav, aside { position: sticky; top: 0; max-height: 100vh; align-self: start; overflow: auto; padding: 25px 17px }
+nav { border-right: 1px solid var(--line) }
+nav > label { font-size: 13px; color: var(--secondary) }
+input, button { font: inherit; color: inherit; border: 1px solid #34495b; border-radius: 6px; min-width: 0 }
+input { width: 100%; padding: 7px 9px; background: #0c1620 }
+input:focus-visible, button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+input[type=range], input[type=checkbox] { cursor: pointer; accent-color: var(--accent); padding: 0; margin: 0 }
+input[type=checkbox] { width: 16px; height: 16px }
+#search { margin: 7px 0 12px }
+.filter { gap: 7px; justify-content: flex-start; margin-bottom: 18px }
+button { padding: 6px 13px; background: #1b2b3b; cursor: pointer; white-space: nowrap }
+button:hover:not(:disabled) { border-color: var(--accent) }
+button:disabled, input:disabled { opacity: .46; cursor: default }
+nav button { width: 100%; margin: 2px 0; padding: 8px; gap: 4px; border-color: transparent; background: transparent; color: var(--secondary); white-space: normal }
+nav button[aria-pressed=true] { background: #163836; color: var(--accent) }
+nav button span { font-size: 12px; color: var(--subtle) }
+section { padding: 24px clamp(16px, 2.2vw, 36px) 48px }
+h1 { font-size: 24px; font-weight: 600 }
+h2 { font-size: 16px }
+small, code, .values, .meta { font-size: 12px }
+#help, output, .meta, #changes, .unit, .values { color: var(--secondary) }
+#help { margin: 8px 0 19px; font-size: 13px }
+article { padding: 15px 17px; background: var(--panel); border-radius: 9px; border: 1px solid var(--line); margin-bottom: 12px }
+article.draft { border-color: #479f99 }
+strong { font-size: 16px; font-weight: 600 }
+code { display: block; color: var(--subtle); overflow-wrap: anywhere }
+.reset { padding: 3px 9px; background: transparent; color: var(--secondary); font-size: 12px }
+.editor { margin: 13px 0 10px }
+.exact { width: 115px; flex: 0 0 115px; text-align: right; font-variant-numeric: tabular-nums }
+.unit { min-width: 46px; font-size: 13px }
+aside { background: var(--panel); padding: 20px; border: 1px solid var(--line); border-radius: 10px; top: 24px; margin: 24px 14px 24px 0; max-height: calc(100vh - 48px) }
+#changes { margin: 15px 0; overflow-wrap: anywhere }
+.diff { padding: 10px 0; border-top: 1px solid var(--line) }
+.diff b { display: block; color: var(--fg); font-weight: 500 }
+#warning { margin: 10px 0; color: #ffc58f }
+.actions { margin: 14px 0 21px }
+#apply { flex: 1; background: var(--accent); color: #072a2a; border-color: transparent; font-weight: 650 }
+output, .meta { display: block; margin-top: 9px; overflow-wrap: anywhere }
+.meta { border-top: 1px solid var(--line); padding-top: 15px }
+@media (max-width: 1000px) {
+  main { grid-template-columns: minmax(300px,1fr) 252px }
+  nav { position: static; grid-column: 1/-1; padding: 15px 16px 4px; border: none }
+  nav > label:first-child { display: none }
+  #search { max-width: 300px; margin-right: 16px }
+  .filter { display: inline-flex; margin-bottom: 0 }
+  #groups { display: flex; gap: 5px; overflow: auto }
+  nav button { width: auto; flex: none }
+}
+@media (max-width: 640px) {
+  main { display: flex; flex-direction: column }
+  header { align-items: flex-start; flex-direction: column }
+  nav { width: 100% }
+  aside { position: sticky; top: auto; bottom: 0; width: 100%; max-height: 40vh; margin: 0; border-radius: 0 }
+  section { padding-bottom: 10px }
+  .exact { flex-basis: 95px }
+  .actions { margin: 7px 0 }
+  .meta { display: none }
+}

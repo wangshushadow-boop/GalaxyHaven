@@ -7,7 +7,7 @@ public class GalaxyHavenClient : ModuleRules
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PrivateDependencyModuleNames.AddRange(new string[] {
             "Core", "CoreUObject", "Engine", "InputCore", "Slate", "SlateCore", "GalaxyHavenGameplay",
-            "GeometryCore", "GeometryFramework"
+            "GeometryCore", "GeometryFramework", "Json", "ApplicationCore", "RenderCore"
         });
     }
 }

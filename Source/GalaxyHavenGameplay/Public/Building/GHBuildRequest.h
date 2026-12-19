@@ -92,6 +92,9 @@ struct FGHBuildRequest
     UPROPERTY()
     int32 TerrainRevision = 0;
 
+    UPROPERTY()
+    int32 PlacementRevision = 0;
+
     // 操作者自己的绞盘代次。旧的收绳或解除请求不能操作下一根绳。
     UPROPERTY()
     int32 WinchSerial = 0;

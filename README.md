@@ -71,6 +71,42 @@ Windows 双击 [启动建造测试.bat](启动建造测试.bat)，或运行 `pyt
 
 服务端参数 `-GHFullBag` 仅在启用开发自动化的专用服生效。使用新空服，两端同时执行 `Automation RunTests GalaxyHaven.Network.FullBag` 可核对初始材料和搭桥扣料。另开空服，两端同时运行 `GalaxyHaven.Network.Terrain` 可核对采集、免费填充和箱子存取。两端连接另一满材料空服并运行 `GalaxyHaven.Network.FieldPack`，可验证拖放与取消、拖土换铲、持枪试射、远端手持模型、材质同步及个人库存隔离。
 
+### 独立调试窗口
+
+Windows 编译编辑器后，双击 [启动调参联调.bat](启动调参联调.bat)，或从本目录运行以下命令。普通联调默认关闭工具。调参模式只面向本机开发环境，专服额外启用训练，客户端各自独立运行。
+
+~~~powershell
+python Scripts/workspace.py run multiplayer --seed 2026 --debug-window
+~~~
+
+首端自动打开独立的「运行时调试」窗口，可拖到副屏。按 **F10** 打开或唤回，关闭窗口保留本局改动，切回游戏后重新按下操作键。第二端也能用 F10 打开窗口，可调自己的表现、查看共享参数。只有首端持有本次专服的一次性写权限。调试快捷键可在窗口的「快捷键」页修改。窗口保持打开且游戏获得焦点时，**F6 / F7** 微调收藏项，**F8** 切换已保存的 A/B。
+
+1. 在「参数」页搜索稳定键或中文名。试着把地表视野从 90 改为 100，另一端保持原视野。填入吸附进入 14 cm、退出 20 cm，点「应用本组」。提交失败时按提示核对约束或最新版本。当前攻击、翻滚或进行中的工单保留开始时的参数。
+2. 在「指令」页核对玩家、生命代次和作用范围。个人快跑可切回跟随全服。飞行时空格上升、C 下降。无敌、无限体力等开关可以关闭。发放物品、拆除、传送等操作会改变本局状态，参数撤销不会返还物品或还原现场。训练局按 J 打开协作委托，可练习举盾和双段攻击。
+3. 在「监控」页查看速度、动作、网络校正与曲线，按需开启游戏内绘制。离开监控或关闭窗口会停止采样与绘制。预设先「导入预览」再应用。每个领域和生效时机分别提交，跨组遇到冲突时核对已成功的组。文件保存在 `Saved/DebugTools/Presets/`，布局按客户端实例分开，不会改写项目默认配置。
+
+可在上述命令后添加以下选项。录制和回放请分两次启动，每次先结束上一局。
+
+| 选项 | 用途 |
+| --- | --- |
+| `--debug-web` | 另外打开当前首端的本机网页。只监听回环地址，关闭首端后退出服务。不要分享带会话凭据的页面地址 |
+| `--debug-record` | 将已确认的调参结果写入 `Saved/DebugTools/Records/*.jsonl`。角色操作与一次性指令不录入 |
+| `--debug-replay <记录路径>` | 新会话中按相对时间重放，检查构建、种子、基线、版本和结果，首处分歧停止 |
+| `--debug-world <预设名>` | 使用预设中 World 组的地表种子和直径启动新服，文件名省略 .json。当前世界保持不变 |
+
+控制台也可执行 `gh.Debug.Set Camera.BaseFovDeg=100`、`gh.Debug.Set Camera.BaseFovDeg=reset` 或 `gh.Debug.Set Building.SnapEnterCm=14 Building.SnapExitCm=20`。所有入口经过同一校验。存量承载重算会造成坍塌或同材质存在受损积木时，专服拒绝该批。质量、碰撞形状和固定网格不支持原地迁移。[参数清单](Tests/debug_parameter_catalog.json) 列出稳定键、生效时机、引用位置和对应回归入口。
+
+~~~powershell
+python Tests/check_debug_catalog.py
+python Tests/check_debug_isolation.py
+python Tests/test_debug_replay.py
+python Tests/verify_debug_web.py
+python Tests/verify_journey.py DebugServer DebugLocal DebugPreset DebugDisabled DebugAuthority DebugRace DebugLateJoin
+python Tests/verify_journey.py DebugPlacement DebugCombat DebugMovement DebugDomains DebugCommands DebugWorld DebugReplay DebugCatalog
+python Tests/verify_journey.py DebugSprint Actions --max-fps 60 --lag-ms 30 --variance-ms 10
+python Tests/verify_journey.py DebugDisabled DebugInspect --max-fps 60
+~~~
+
 ### 本机联机调试
 
 Windows 双击 [启动联机调试.bat](启动联机调试.bat)。脚本先启动仅监听本机的编辑器服务端（种子 2026），等它开始监听后，再打开两个独立窗口连接实际端口。地表校验通过后，两名玩家自动降落在同一颗星球上。按住 Shift 和 W 快跑，按空格跳跃，在另一个窗口观察动作。按 Esc 释放鼠标以切换窗口。
@@ -238,7 +274,7 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 
 **搭一座两层小屋**　在地基四角放柱，从背包「建造」页点选楼梯口板，确定出口方向后放在柱顶。瞄准开口板边框放楼梯，沿折返梯上楼。上层墙柱装在楼板上，顶层可以盖屋顶。整楼板没有通行孔。层高 316 厘米，楼梯分两跑，结构和碰撞按星球局部重力方向布置。拆掉楼板会使依附的楼梯和上层失去支点。敲击上层柱脚只伤及该柱与承载板的接头。摆件不提供额外支撑，相邻防御墙独立结算地形变化。
 
-**建造参数**　服务端从 [DefaultGame.ini](Config/DefaultGame.ini) 的 `GHGalaxyGameState.BuildSettings` 读取下表参数，创建星图时校验并同步给客户端。改动后重启专服并重新连接。共享选位通过 `GH::Building::Tuning(World)` 读取本局数值。后续调试面板可直接展示这份快照。构件尺寸和接头网格见 [GHBuildGeometry.h](Source/GalaxyHavenGameplay/Private/Building/GHBuildGeometry.h)，质量和承重常量见 [GHBuildingSupport.cpp](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp)。
+**建造参数**　服务端从 [DefaultGame.ini](Config/DefaultGame.ini) 的 `GHGalaxyGameState.BuildSettings` 读取下表参数，创建星图时校验并同步给客户端。直接编辑 INI 后重启专服并重新连接。调参局可在独立窗口中热改，旧预览需重新选位。共享选位通过 `GH::Building::Tuning(World)` 读取本局数值。构件尺寸和接头网格见 [GHBuildGeometry.h](Source/GalaxyHavenGameplay/Private/Building/GHBuildGeometry.h)，质量和承重常量见 [GHBuildingSupport.cpp](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp)。
 
 | 配置字段 | 默认值 | 作用 |
 | --- | --- | --- |

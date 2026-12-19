@@ -1,4 +1,6 @@
 #include "Combat/GHBeastAI.h"
+#include "Debug/GHDebug.h"
+#include "Engine/World.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "StateTree.h"
 #include "StateTreeExecutionContext.h"
@@ -27,10 +29,28 @@ EStateTreeRunStatus FGHBeastTask::EnterState(FStateTreeExecutionContext& Context
     const FStateTreeTransitionResult&) const
 {
     auto* Beast = CastChecked<AGHTrainingBeast>(NotNullGet(Context.GetOwner()));
-    Context.GetInstanceData(*this).Elapsed = 0.f;
+    auto& Data = Context.GetInstanceData(*this);
+    Data.Elapsed = 0.f;
+    Data.ActiveDuration = Duration;
+    // 编译后的任务由全体训练兽共享。只在进入阶段时读取覆盖值并保存在实例中。
+    if (GH::Debug::Enabled())
+    {
+        EGHParam Key = EGHParam::Count;
+        switch (Phase)
+        {
+        case EGHBeastPhase::Windup: Key = EGHParam::TrainWindup; break;
+        case EGHBeastPhase::Strike: Key = EGHParam::TrainStrike; break;
+        case EGHBeastPhase::Recover: Key = EGHParam::TrainRecover; break;
+        case EGHBeastPhase::Down: Key = EGHParam::TrainDown; break;
+        default: break;
+        }
+        auto* Store = Beast->GetWorld()->GetSubsystem<UGHDebugTuning>();
+        if (Store && Key != EGHParam::Count && Store->HasOverride(Key))
+            Data.ActiveDuration = float(Store->Get(Key) / 1000.);
+    }
     Beast->CurrentPhase = Phase;
     // 反击绑定预警开始时的参与者。预警后加入战斗的玩家有下一轮完整的闪避时间。
-    if (Phase == EGHBeastPhase::Windup) Beast->Warned = Beast->Participants;
+    if (Phase == EGHBeastPhase::Windup) Beast->StartWarning();
     if (Phase == EGHBeastPhase::Strike) Beast->Retaliate();
     if (Phase == EGHBeastPhase::Down)
     {
@@ -44,6 +64,8 @@ EStateTreeRunStatus FGHBeastTask::EnterState(FStateTreeExecutionContext& Context
 EStateTreeRunStatus FGHBeastTask::Tick(FStateTreeExecutionContext& Context, float DeltaTime) const
 {
     auto* Beast = CastChecked<AGHTrainingBeast>(NotNullGet(Context.GetOwner()));
+    // 调试提前刷新已更换生命代次，倒地阶段只需退出。
+    if (Phase == EGHBeastPhase::Down && Beast->Health() > 0) return EStateTreeRunStatus::Succeeded;
     if (Phase != EGHBeastPhase::Down)
     {
         // 倒地由存活父状态抢占，不能在本帧触发攻击完成事件。
@@ -52,7 +74,7 @@ EStateTreeRunStatus FGHBeastTask::Tick(FStateTreeExecutionContext& Context, floa
     }
     auto& Data = Context.GetInstanceData(*this);
     Data.Elapsed += DeltaTime;
-    if (Duration <= 0.f || Data.Elapsed < Duration) return EStateTreeRunStatus::Running;
+    if (Data.ActiveDuration <= 0.f || Data.Elapsed < Data.ActiveDuration) return EStateTreeRunStatus::Running;
     if (Phase == EGHBeastPhase::Down)
     {
         Beast->Respawn();

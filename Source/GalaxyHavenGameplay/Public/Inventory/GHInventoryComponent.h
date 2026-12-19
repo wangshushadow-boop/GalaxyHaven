@@ -7,6 +7,8 @@
 #include "Inventory/GHGroundItem.h"
 #include "GHInventoryComponent.generated.h"
 
+enum class EGHParam : uint16;
+
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
 {
@@ -28,10 +30,13 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
     UPROPERTY()
     bool bFreeTerrain = false;
 
+    UPROPERTY() int32 WoodLimit = GH::Inventory::Resources[GH::Inventory::Wood].Capacity;
+    UPROPERTY() int32 MaterialLimit = GH::Inventory::Resources[GH::Inventory::Stone].Capacity;
+
     int32 Limit(uint8 Item) const
     {
         return bFreeTerrain && Item >= GH::Inventory::Soil && Item <= GH::Inventory::CopperOre ?
-            MAX_int32 : GH::Inventory::Resources[Item].Capacity;
+            MAX_int32 : Item == GH::Inventory::Wood ? WoodLimit : MaterialLimit;
     }
 
     int32 Quantity(int32 Item, bool bBag = true) const
@@ -81,6 +86,7 @@ protected:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
+    void RefreshLimits(EGHParam Id);
     UPROPERTY(Replicated)
     FGHInventorySnapshot Snapshot;
     UPROPERTY(Replicated)

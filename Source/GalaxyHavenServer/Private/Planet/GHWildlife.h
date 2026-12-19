@@ -18,6 +18,7 @@ public:
 
 private:
     friend class FGHWildFightTest;
+    friend class FGHDebugWorldTest;
     struct FWalker
     {
         TWeakObjectPtr<AGHWildBeast> Beast;

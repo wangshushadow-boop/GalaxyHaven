@@ -1,6 +1,7 @@
 #include "Journey/GHJourneyService.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Combat/GHTrainingBeast.h"
+#include "Debug/GHDebug.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -40,7 +41,7 @@ namespace
     const GH::Building::FPiece* AvailableFloor(AGHPlanetCharacter& Player, const AGHGalaxyGameState& State)
     {
         const GH::Building::FPiece* Nearest = nullptr;
-        double Distance = FMath::Square(600.);
+        double Distance = FMath::Square(GH::Debug::Read(Player.GetWorld(),EGHParam::MillReach));
         const FVector Eye = Player.GetActorLocation() + Player.GetActorUpVector() * 50;
         const auto* World = Player.GetWorld();
         FCollisionObjectQueryParams Objects;
@@ -107,7 +108,7 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
         return Reason;
     };
     const auto& Current = Inventory->GetSnapshot();
-    if (Intent.PriceVersion != RulesVersion || J.Revision >= MAX_int32 - 2 ||
+    if (Intent.PriceVersion != QuoteVersion(Action,World) || J.Revision >= MAX_int32 - 2 ||
         Intent.Journal != J.Revision || Intent.Inventory != Current.Revision ||
         Intent.Layout != Current.Layout.Version) return Reject(R::Stale);
     if (Action == A::Open)
@@ -188,25 +189,28 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
     case A::Harvest:
     case A::Mine:
         if (Camp->Revision != Intent.Resource || Camp->Revision == MAX_int32) return R::Stale;
-        Result = Harvest(Action == A::Harvest, Action == A::Harvest ? Camp->Wood : Camp->Metal, Bag, Remaining);
+        Result = Harvest(Action == A::Harvest, Action == A::Harvest ? Camp->Wood : Camp->Metal, Bag, Remaining,World);
         break;
     case A::Start:
         if (bWorking || J.OrderId == MAX_int32) return R::Busy;
-        Result = Recipe(false, Bag, Products);
+        Result = Recipe(false, Bag, Products,World);
         Next.Order = EGHOrder::Running;
-        Next.EndTime = State->GetServerWorldTimeSeconds() + 3.;
+        Next.OrderWood = Current.Quantity(Wood) - Bag.Quantity(Wood);
+        Next.OrderPlanks = Products;
+        Next.OrderDurationMs = int32(GH::Debug::Read(World,EGHParam::OrderDurationMs));
+        Next.EndTime = State->GetServerWorldTimeSeconds() + Next.OrderDurationMs / 1000.;
         ++Next.OrderId;
         break;
     case A::Collect:
-        if (J.Order == EGHOrder::Ready) Delta[Plank] = Session.Products;
-        else if (J.Order == EGHOrder::Refund) Delta[Wood] = 2;
+        if (J.Order == EGHOrder::Ready) Delta[Plank] = J.OrderPlanks;
+        else if (J.Order == EGHOrder::Refund) Delta[Wood] = J.OrderWood;
         else return R::NotReady;
         if (!Bag.PlanMaterials(Delta)) return R::NoRoom;
         Next.Order = EGHOrder::Collected;
         Next.EndTime = 0;
         break;
     case A::Craft:
-        Result = Recipe(true, Bag, Products);
+        Result = Recipe(true, Bag, Products,World);
         break;
     case A::Wear:
     case A::Remove:
@@ -219,12 +223,12 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
         if (Intent.Building != State->GetBuildRevision()) return R::Stale;
         Floor = AvailableFloor(*Player, *State);
         if (!Floor) return R::NoFloor;
-        Delta[Wood] = -4;
+        Delta[Wood] = -int32(GH::Debug::Read(World,EGHParam::MillWood));
         if (!Bag.PlanMaterials(Delta)) return R::Missing;
         break;
     case A::Accept:
     case A::TurnIn:
-        Result = Advance(Action, Next);
+        Result = Advance(Action, Next,World);
         break;
     case A::Loot:
         if (Session.Drops.IsEmpty()) return R::NotReady;
@@ -234,11 +238,11 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
         Next.LootMetal = Next.PendingLoot ? Session.Drops[1].Amount : 0;
         break;
     case A::Learn:
-        Result = Learn(Next);
+        Result = Learn(Next,World);
         if (Result == R::Success && !Player->LearnDash()) return R::Blocked;
         break;
     default:
-        Result = Exchange(Action, Bag, Next.Balance);
+        Result = Exchange(Action, Bag, Next.Balance,World);
         break;
     }
     if (Result != R::Success) return Result;
@@ -258,9 +262,8 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
     if (Action == A::Harvest || Action == A::Mine) Camp->Take(Action == A::Harvest, Remaining);
     if (Action == A::Start)
     {
-        Session.Products = Products;
         Session.bAtMill = bAtMill;
-        World->GetTimerManager().SetTimer(Session.OrderTimer, &Session, &UGHJourney::FinishOrder, 3.f);
+        World->GetTimerManager().SetTimer(Session.OrderTimer, &Session, &UGHJourney::FinishOrder, Next.OrderDurationMs / 1000.f);
     }
     if (Action == A::Loot) Session.Drops.RemoveAt(0);
     ++Next.Revision;
@@ -283,16 +286,18 @@ void FGHJourneyService::Defeated(AGHTrainingBeast& Beast, const TArray<AGHPlanet
             !Identity || J.PendingLoot == MAX_int32) continue;
         // 营地只维护一只训练兽。一次遭遇每人抽一次，交换出手、遍历或领取顺序不影响个人结果。
         const uint64 DrawId = GH::Rewards::MakeDrawId(Beast.Encounter(), Identity->GetPlayerId());
-        const auto Ticket = GH::Rewards::Ticket(Camp->SessionSeed, DrawId, 1, TotalWeight());
+        const auto* World = Beast.GetWorld();
+        const auto Ticket = GH::Rewards::Ticket(Camp->SessionSeed, DrawId, 1, TotalWeight(World));
         if (!Ticket) continue;
-        const int32 Amount = Drop(*Ticket);
+        const int32 Amount = Drop(*Ticket,World);
         if (!Amount) continue;
         Session->LastDefeat = Beast.Encounter();
-        Session->Drops.Add(UGHJourney::FDrop{DrawId, Amount, RulesVersion});
+        const auto* Tuning = World->GetSubsystem<UGHDebugTuning>();
+        Session->Drops.Add(UGHJourney::FDrop{DrawId, Amount, Tuning ? Tuning->Revision(EGHParam::LootOne) : 0});
         J.PendingLoot = Session->Drops.Num();
         J.LootMetal = Session->Drops[0].Amount;
         // 同一营地接受委托即加入该场公开狩猎，只接收训练兽确认的有效参与者。
-        if (J.Quest == EGHQuest::Active) Advance(EGHAction::Attack, J);
+        if (J.Quest == EGHQuest::Active) Advance(EGHAction::Attack, J,World);
         ++J.Revision;
         PC->ForceNetUpdate();
     }

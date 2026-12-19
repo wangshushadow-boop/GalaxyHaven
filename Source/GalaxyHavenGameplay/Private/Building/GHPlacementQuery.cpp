@@ -288,7 +288,7 @@ namespace GH::Building
 
         if (IsRoot(Kind) && !FitGround(World, Out, Kind == EPart::Foundation && TargetId != 0, LiftSteps, T))
             return EPlacement::Uneven;
-        const auto Structure = PlanStructure(Pieces, Local, Turns, Out, PreferredSlot);
+        const auto Structure = PlanStructure(Pieces, Local, Turns, Out, PreferredSlot, CapacityScale(World));
         if (Structure != EPlacement::Ready) return Structure;
         return ClearSpace(World, Pieces, Out, T) ? EPlacement::Ready : EPlacement::Occupied;
     }

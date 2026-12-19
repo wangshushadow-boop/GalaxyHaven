@@ -29,7 +29,7 @@ void SGHPlanetView::UpdateBrushMaterial()
     // 同一材质实例覆盖所有地形块。按世界坐标逐像素判断，不会越过山脊或遮挡物。
     const auto& Target = *BrushHit;
     const FVector P = Target.ImpactPoint;
-    const FVector Q = Target.Brush.Tool == ETool::Tunnel ? P + Target.Aim * (100. * FHomeTerrain::TunnelLength) : P;
+    const FVector Q = Target.Brush.Tool == ETool::Tunnel ? P + Target.Aim * (100. * Target.Brush.LengthM) : P;
     Material->SetVectorParameterValue(TEXT("StartCm"), FLinearColor(P.X,P.Y,P.Z));
     Material->SetVectorParameterValue(TEXT("EndCm"), FLinearColor(Q.X,Q.Y,Q.Z));
     Material->SetVectorParameterValue(TEXT("BrushTint"),
@@ -48,7 +48,7 @@ void SGHPlanetView::SubmitBrush()
     ClickUntil = FPlatformTime::Seconds() + .18;
     Walker->Hands().StartUse(Target.ImpactPoint);
     Walker->ServerEditTerrain(uint8(Target.Brush.Tool),Target.Eye,Target.Aim,Target.ImpactPoint,
-        Target.InventoryRevision,Target.Brush.HalfMeters);
+        Target.InventoryRevision,Target.Brush.HalfMeters,Target.Brush.Revision);
 }
 
 int32 SGHPlanetView::OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const FSlateRect& Clip,
@@ -93,10 +93,10 @@ void SGHPlanetView::DrawWildlife(const FGeometry& Geo, FSlateWindowElementList& 
             Beast->Phase() == EGHWildPhase::Return ? TEXT("返回领地") :
             Beast == Selected ? (Walker->HeldItem() == EGHHeldItem::Empty ? TEXT("左键攻击") : TEXT("X 收起工具")) :
             bThreat ? TEXT("追击中") : TEXT("野怪");
-        const FString Info = FString::Printf(TEXT("%s   %d/%d"), Label, Beast->Health(), AGHWildBeast::MaxHealth);
+        const FString Info = FString::Printf(TEXT("%s   %d/%d"), Label, Beast->Health(), Beast->HealthLimit());
         const float Half = bWarn && bThreat ? 89.f : 60.f;
         Box(-Half, -23, Half * 2, 25, Ink.CopyWithNewOpacity(.84f));
-        if (Beast->Health()) Box(-Half, -1, 2 * Half * Beast->Health() / AGHWildBeast::MaxHealth, 3, Color);
+        if (Beast->Health()) Box(-Half, -1, 2 * Half * Beast->Health() / Beast->HealthLimit(), 3, Color);
         FSlateDrawElement::MakeText(Out, Layer+1, Geo.ToPaintGeometry(FVector2f(Half*2,20),
             FSlateLayoutTransform(Center + FVector2f(7 - Half,-22))), Info,
             FCoreStyle::GetDefaultFontStyle("Bold",10), ESlateDrawEffect::None, Color);
@@ -106,10 +106,11 @@ void SGHPlanetView::DrawWildlife(const FGeometry& Geo, FSlateWindowElementList& 
 void SGHPlanetView::DrawMelee(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const
 {
     using namespace GH::ChartStyle;
-    using namespace GH::Melee;
     const auto& Moves = Walker->Actions();
     if (Moves.Current() != EGHMotion::Charge) return;
     const int64 Age = Moves.HeldMs();
+    const auto& Timing = Moves.ChargeTiming();
+    const int64 TimeoutMs = Timing.TimeoutMs, FullMs = Timing.FullMs, HeavyMs = Timing.HeavyMs;
     const bool bWarning = Age >= TimeoutMs - 500;
     const bool bFull = Age >= FullMs;
     const bool bFlash = bFull && Age < FullMs + 130;
@@ -130,7 +131,7 @@ void SGHPlanetView::DrawMelee(const FGeometry& Geo, FSlateWindowElementList& Out
     };
     Ring(1.f, Ink, 7.f, Layer);
     Ring(FMath::Min(1.f, float(Age) / FullMs), Tint, bFlash ? 6.f : 3.f, Layer + 1);
-    constexpr float Mark = float(HeavyMs) / FullMs;
+    const float Mark = float(HeavyMs) / FullMs;
     const TArray<FVector2f> TickMark{Point(Mark, Radius-5), Point(Mark, Radius+5)};
     FSlateDrawElement::MakeLines(Out, Layer+2, Geo.ToPaintGeometry(), TickMark,
         ESlateDrawEffect::None, Light, true, 2.f);
@@ -183,7 +184,8 @@ void SGHPlanetView::DrawTarget(const FGeometry& Geo, FSlateWindowElementList& Ou
         using namespace GH::Inventory;
         const auto& Brush = BrushHit->Brush;
         const double Range = FVector::Dist(Walker->GetActorLocation(),BrushHit->ImpactPoint);
-        if (!bValid) Text = Range > FTerrainBrush::ReachCm ? TEXT("超出 12 米") : TEXT("无法施工");
+        if (!bValid) Text = Range > Brush.RangeCm ?
+            FString::Printf(TEXT("超出 %.1f 米"), Brush.RangeCm / 100.) : FString(TEXT("无法施工"));
         else Text = bFill ? TEXT("填充") : Brush.Tool == ETool::Tunnel ? TEXT("开凿") : TEXT("挖掘");
         if (BrushHit->Material < ResourceCount)
         {

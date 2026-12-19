@@ -45,7 +45,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHBuildTuning
 
 namespace GH::Building
 {
-    GALAXYHAVENGAMEPLAY_API const FGHBuildTuning& Tuning(const UWorld& World);
+    GALAXYHAVENGAMEPLAY_API FGHBuildTuning Tuning(const UWorld& World);
+    GALAXYHAVENGAMEPLAY_API int32 PlacementVersion(const UWorld& World);
+    GALAXYHAVENGAMEPLAY_API double CapacityScale(const UWorld& World);
 
     inline constexpr uint8 JointHealth = 100;
     inline constexpr double PostJointOffset = 8.;
@@ -124,7 +126,7 @@ namespace GH::Building
     }
 
     GALAXYHAVENGAMEPLAY_API TArray<TArray<int32>> DetachedGroups(const TArray<FPiece>& Pieces, int32 FloorId,
-        TConstArrayView<uint64> Broken = {});
+        TConstArrayView<uint64> Broken = {}, double Scale = 1.);
 
     enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Uneven, Occupied, Overload, Stale, Invalid, Shortage, Undamaged, Cooldown, BrokenJoint, NeedPost };
 
@@ -139,7 +141,7 @@ namespace GH::Building
     // 已有墙按原墙编号编辑。首次在空槽铺设时传入地基或楼板编号及其边号。
     EPlacement PlanWall(const TArray<FPiece>& Pieces, int32 TargetId, FVector From, FVector To,
         Wall::EStroke Stroke, FPiece& Preview, FWallEdit* Edit, int32 NewSlot = INDEX_NONE,
-        Wall::EOpening Opening = Wall::EOpening::Free);
+        Wall::EOpening Opening = Wall::EOpening::Free, double Scale = 1.);
 
     // 世界坐标和半径均用厘米。命中后整批暂存，由服务端统一复核支撑、移交并提交。
     GALAXYHAVENGAMEPLAY_API EPlacement PlanBlast(const TArray<FPiece>& Pieces, FVector Center,
@@ -149,12 +151,13 @@ namespace GH::Building
 
     // 同一放置规则同时用于预览和提交，试放不会改变已建构件。
     GALAXYHAVENGAMEPLAY_API TArray<int32> Failures(const TArray<FPiece>& Pieces, const FTransform& Floor,
-        const FPiece* Candidate = nullptr);
+        const FPiece* Candidate = nullptr, double Scale = 1.);
 
     int32 NearestEdge(FVector Local);
 
     // 已确认地表并给定地基坐标系。在地板投影上吸附，复核槽位、接头和承重。
-    EPlacement PlanStructure(const TArray<FPiece>& Pieces, FVector Local, int32 Turns, FPiece& Out, int32 PreferredSlot = INDEX_NONE);
+    EPlacement PlanStructure(const TArray<FPiece>& Pieces, FVector Local, int32 Turns, FPiece& Out,
+        int32 PreferredSlot = INDEX_NONE, double Scale = 1.);
 
     GALAXYHAVENGAMEPLAY_API EPlacement Plan(const UWorld& World, FVector Center, const TArray<FPiece>& Pieces,
         const FHitResult& Hit, EPart Kind, int32 Turns, bool bFreeGround, int32 LiftSteps,

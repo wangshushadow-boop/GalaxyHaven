@@ -1,5 +1,6 @@
 #include "Planet/GHWildlife.h"
 #include "Components/PrimitiveComponent.h"
+#include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -15,11 +16,13 @@ namespace
     constexpr float StepSeconds = .1f;
     constexpr double Height = AGHWildBeast::BodyHeight;
     constexpr double Clearance = 54.;
-    constexpr double Detection = 1000.;
-    constexpr double LoseRange = 1600.;
-    constexpr double Leash = 2600.;
-    constexpr double Bite = 220.;
     using Phase = EGHWildPhase;
+
+    float PatrolSpeed(const UWorld* World, FRandomStream& Random)
+    {
+        return Random.FRandRange(float(GH::Debug::Read(World, EGHParam::WildSpeedLow)),
+            float(GH::Debug::Read(World, EGHParam::WildSpeedHigh)));
+    }
 
     // 沿当地径向投影。只认有碰撞的地表，不把屋顶、角色或坠落的岩块当作地面。
     bool Ground(UWorld& World, const FVector& Up, double Start, double End, FVector& Point)
@@ -119,13 +122,17 @@ bool UGHWildlife::Place(FWalker& Walker, int32 Index, const APawn* Near)
         else
         {
             Beast->SetActorLocationAndRotation(Point, Facing);
-            if (!Beast->Health()) ++Beast->Generation;
-            Beast->HitPoints = AGHWildBeast::MaxHealth;
+            if (!Beast->Health())
+            {
+                ++Beast->Generation;
+                Beast->LifeHealth = int32(GH::Debug::Read(&World, EGHParam::WildHealth));
+            }
+            Beast->HitPoints = Beast->LifeHealth;
             Beast->SetPhase(Phase::Roam);
         }
         Walker.LostSteps = 0;
         Walker.Steps = Random.RandRange(30, 75);
-        Walker.Speed = Random.FRandRange(95.f, 185.f);
+        Walker.Speed = PatrolSpeed(&World, Random);
         Walker.Turn = 0.;
         return true;
     }
@@ -174,7 +181,7 @@ void UGHWildlife::Walk(FWalker& Walker)
         {
             Walker.Steps = Random.RandRange(35, 110);
             Walker.Turn = Random.FRandRange(-105.f, 105.f);
-            Walker.Speed = Random.FRandRange(95.f, 185.f);
+            Walker.Speed = PatrolSpeed(GetWorld(), Random);
         }
         return;
     }
@@ -195,7 +202,7 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
     };
     if (Beast.Phase() == Phase::Down)
     {
-        if (Age >= 12. && Beast.Encounter() < MAX_int32) Restore();
+        if (Age >= Beast.PhaseDuration && Beast.Encounter() < MAX_int32) Restore();
         return;
     }
 
@@ -217,17 +224,17 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
         {
             Walker.LostSteps = 0;
             Walker.Turn = Random.FRandRange(-90.f, 90.f);
-            Beast.HitPoints = AGHWildBeast::MaxHealth;
+            Beast.HitPoints = Beast.LifeHealth;
             Beast.SetPhase(Phase::Roam);
         }
         else if (Age > 12.) Restore();
-        else Approach(Beast, Walker.Home, 320. * StepSeconds);
+        else Approach(Beast, Walker.Home, GH::Debug::Read(GetWorld(), EGHParam::WildReturn) * StepSeconds);
         return;
     }
     if (Beast.Phase() == Phase::Roam)
     {
         AGHPlanetCharacter* Best = nullptr;
-        double Range = Detection;
+        double Range = GH::Debug::Read(GetWorld(), EGHParam::WildDetection);
         for (auto* Player : Players)
         {
             if (!Beast.HasSight(*Player, Range)) continue;
@@ -235,12 +242,14 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
             Range = FVector::Distance(Here, Player->GetActorLocation());
         }
         if (Best) Beast.SetPhase(Phase::Chase, Best);
-        else if (FromHome > 1400.) Beast.SetPhase(Phase::Return);
+        else if (FromHome > GH::Debug::Read(GetWorld(), EGHParam::WildPatrol)) Beast.SetPhase(Phase::Return);
         else Walk(Walker);
         return;
     }
 
     auto* Target = Beast.Target();
+    const double Leash = GH::Debug::Read(GetWorld(), EGHParam::WildLeash);
+    const double LoseRange = GH::Debug::Read(GetWorld(), EGHParam::WildLose);
     if (!IsValid(Target) || !Target->IsPlayerControlled() || Target->Health() <= 0 ||
         Target->Actions().Life() != Beast.FocusLife || FromHome > Leash ||
         FVector::Distance(Here, Target->GetActorLocation()) > LoseRange ||
@@ -254,9 +263,9 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
     const bool bVisible = Beast.HasSight(*Target, LoseRange);
     if (Beast.Phase() == Phase::Windup)
     {
-        if (Age < .8) return;
+        if (Age < Beast.PhaseDuration) return;
         // 预警期间不换人。命中瞬间按权威位置、遮挡和角色闪避重新结算。
-        if (bVisible && ToPlayer.SizeSquared() <= Bite * Bite)
+        if (bVisible && ToPlayer.SizeSquared() <= FMath::Square(Beast.AttackRange))
         {
             Target->ReceiveCounterattack(Beast);
             UE_LOG(LogTemp, Display, TEXT("Wild bite id=%d generation=%d hp=%d"),
@@ -267,17 +276,17 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
     }
     if (Beast.Phase() == Phase::Recover)
     {
-        if (Age >= 1.4) Beast.SetPhase(Phase::Chase, Target);
+        if (Age >= Beast.PhaseDuration) Beast.SetPhase(Phase::Chase, Target);
         return;
     }
-    if (bVisible && ToPlayer.SizeSquared() <= Bite * Bite)
+    if (bVisible && ToPlayer.SizeSquared() <= FMath::Square(GH::Debug::Read(GetWorld(), EGHParam::WildBite)))
     {
         Walker.LostSteps = 0;
         Beast.SetActorRotation(FRotationMatrix::MakeFromZX(Beast.GetActorUpVector(), ToPlayer).ToQuat());
         Beast.SetPhase(Phase::Windup, Target);
         return;
     }
-    if (bVisible && Approach(Beast, Target->GetActorLocation(), 360. * StepSeconds))
+    if (bVisible && Approach(Beast, Target->GetActorLocation(), GH::Debug::Read(GetWorld(), EGHParam::WildChase) * StepSeconds))
         Walker.LostSteps = 0;
     else if (++Walker.LostSteps >= 15)
         Beast.SetPhase(Phase::Return);
@@ -302,7 +311,8 @@ void UGHWildlife::Advance()
         if (bFightTest && (Players.Num() < 2 || ++Warmup < 120)) return;
 #endif
         First = Players[0];
-        Herd.SetNum(Random.RandRange(10, 20));
+        Herd.SetNum(Random.RandRange(int32(GH::Debug::Read(GetWorld(), EGHParam::WildMin)),
+            int32(GH::Debug::Read(GetWorld(), EGHParam::WildMax))));
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven wildlife target=%d"), Herd.Num());
     }
 

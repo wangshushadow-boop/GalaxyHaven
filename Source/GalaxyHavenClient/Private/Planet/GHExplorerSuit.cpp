@@ -1,5 +1,6 @@
 #include "Planet/GHExplorerSuit.h"
 #include "Planet/GHWorkPose.h"
+#include "Debug/GHDebug.h"
 #include "Mount/GHMountView.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHCharacterMesh.h"
@@ -30,7 +31,8 @@ namespace GH::Planet
         if (Pose.Num() != Bones.GetNum()) return;
         const bool bRoll = Action == EGHTraversal::Roll;
         const bool bSlide = Action == EGHTraversal::Slide;
-        const double Blend = FMath::SmoothStep(0.,.22,double(FMath::Min(Phase,1.f-Phase)));
+        const double Blend = FMath::SmoothStep(0.,GH::Debug::Read(Pawn->GetWorld(), EGHParam::TravelBlend),
+            double(FMath::Min(Phase,1.f-Phase)));
         const double Fold = bRoll ? Blend : 1.;
         const double Slide = bSlide ? Blend : 0.;
         const double Thigh = bRoll ? 102.*Fold : 57. + 30.*Slide;
@@ -81,9 +83,10 @@ namespace GH::Planet
         const bool bHeavy = Motion == EGHMotion::Heavy;
         const uint8 Combo = Pawn.Actions().Combo();
         const double Side = Combo == 2 ? -1. : 1.;
-        const double Reach = bWind ? 0. : (1. - FMath::SmoothStep(.32,1.,double(Phase))) *
+        const double Reach = bWind ? 0. : GH::Debug::Read(Pawn.GetWorld(), EGHParam::StrikeReach) *
+            (1. - FMath::SmoothStep(.32,1.,double(Phase))) *
             FMath::SmoothStep(0.,.22,double(Phase));
-        const double Coil = bWind ? .15 + .85 * FMath::SmoothStep(0.,double(GH::Melee::HeavyMs),double(Held)) :
+        const double Coil = bWind ? .15 + .85 * FMath::SmoothStep(0.,double(Pawn.Actions().ChargeTiming().HeavyMs),double(Held)) :
             bHeavy ? 1. - FMath::SmoothStep(0.,.20,double(Phase)) : 0.;
         const double Twist = Side * (Coil * 35. - Reach * (bDash ? 0. : Combo == 3 ? 39. : 24.));
         const TArray<FTransform,TInlineAllocator<192>> Base(Pose);

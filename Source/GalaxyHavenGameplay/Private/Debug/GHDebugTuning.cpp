@@ -1,0 +1,236 @@
+#include "Debug/GHDebug.h"
+#include "Action/GHActions.h"
+#include "Engine/World.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "Journey/GHJourneyPlans.h"
+#include "Misc/CommandLine.h"
+
+namespace GH::Debug
+{
+    static constexpr FDef Table[] = {
+#define GH_PARAM(Id, ...) {P::Id, __VA_ARGS__},
+#include "Debug/GHParams.inl"
+#undef GH_PARAM
+    };
+    static_assert(UE_ARRAY_COUNT(Table) == uint16(P::Count));
+
+    TConstArrayView<FDef> Definitions() { return Table; }
+
+    const FDef* Find(const FString& Key)
+    {
+        for (const auto& Item : Table)
+            if (Key.Equals(Item.Key, ESearchCase::CaseSensitive)) return &Item;
+        return nullptr;
+    }
+
+    const FDef& Def(P Id)
+    {
+        check(Id < P::Count);
+        return Table[uint16(Id)];
+    }
+
+    bool Enabled()
+    {
+#if UE_BUILD_SHIPPING || UE_BUILD_TEST
+        return false;
+#else
+        static const bool bEnabled = FParse::Param(FCommandLine::Get(), TEXT("GHDebugTools"));
+        return bEnabled;
+#endif
+    }
+
+    double Read(const UWorld* World, P Id)
+    {
+        if (Enabled() && World)
+            if (const auto* Store = World->GetSubsystem<UGHDebugTuning>()) return Store->Get(Id);
+        return Def(Id).Default;
+    }
+}
+
+void UGHDebugTuning::Initialize(FSubsystemCollectionBase& Collection)
+{
+    Super::Initialize(Collection);
+    for (const auto& Item : GH::Debug::Definitions()) Defaults.Add(Item.Default);
+    Values = Defaults;
+    Revisions.Init(0, Values.Num());
+    Overridden.Init(false, Values.Num());
+    GH::Melee::SetBaselines(*this);
+}
+
+void UGHDebugTuning::SetBaseline(EGHParam Id, double Value)
+{
+    if (Id >= EGHParam::Count || !FMath::IsFinite(Value)) return;
+    const int32 Index = uint16(Id);
+    Defaults[Index] = Value;
+    if (!Overridden[Index] && Values[Index] != Value)
+    {
+        Values[Index] = Value;
+        Changed.Broadcast(Id);
+    }
+}
+
+FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, bool bPreview)
+{
+    using namespace GH::Debug;
+    FGHDebugReply Reply;
+    Reply.Session = Batch.Session;
+    Reply.Request = Batch.Request;
+    const auto Reject = [&](const TCHAR* Status, FString Detail)
+    {
+        Reply.Status = Status;
+        Reply.Detail = MoveTemp(Detail);
+        return Reply;
+    };
+#if UE_BUILD_SHIPPING || UE_BUILD_TEST
+    return Reject(TEXT("Denied"), TEXT("此构建禁用调参"));
+#else
+    if (!Batch.Command.IsEmpty() || Batch.Changes.IsEmpty() || Batch.Changes.Num() > Values.Num() ||
+        Batch.Changes[0].Id() >= P::Count)
+        return Reject(TEXT("Invalid"), TEXT("无效的参数批次"));
+
+    const auto& First = Def(Batch.Changes[0].Id());
+    Reply.Revision = Revision(First.Id);
+    if (First.Local() != bLocal) return Reject(TEXT("Denied"), TEXT("参数作用域不符"));
+    if (Batch.Base != Reply.Revision) return Reject(TEXT("Stale"), TEXT("参数已更新，请核对最新值"));
+
+    // 先在副本上试算，允许同一批次同时上调吸附进入和退出距离。
+    TArray<double> Candidate = Values;
+    TBitArray<> Seen(false, Values.Num());
+    TArray<P> Dirty;
+    for (const auto& Change : Batch.Changes)
+    {
+        if (Change.Id() >= P::Count || Seen[Change.Index])
+            return Reject(TEXT("Invalid"), TEXT("未知或重复的参数"));
+        Seen[Change.Index] = true;
+        const auto& Item = Def(Change.Id());
+        if (FCString::Strcmp(First.Domain, Item.Domain) || FCString::Strcmp(First.Policy, Item.Policy))
+            return Reject(TEXT("Invalid"), TEXT("一次只能提交同一领域和生效时机的参数"));
+        const double Value = Change.Reset ? Defaults[Change.Index] : Change.Value;
+        if (!FMath::IsFinite(Change.Value) || (!Change.Reset && (Value < Item.Min || Value > Item.Max ||
+            (Item.Integer && FMath::FloorToDouble(Value) != Value))))
+            return Reject(TEXT("Invalid"), FString::Printf(TEXT("%s 的类型或范围不符"), Item.Key));
+        Candidate[Change.Index] = Value;
+        if (Value != Values[Change.Index] || (Change.Reset && Overridden[Change.Index]))
+            Dirty.Add(Change.Id());
+    }
+    if (Candidate[uint16(P::SnapExit)] < Candidate[uint16(P::SnapEnter)])
+        return Reject(TEXT("Invalid"), TEXT("吸附退出距离不能小于进入距离"));
+    if (Candidate[uint16(P::SnapDepth)] < Candidate[uint16(P::FreeDepth)])
+        return Reject(TEXT("Invalid"), TEXT("拼接探深不能小于独立探深"));
+    if (Dirty.Contains(P::CapacityScale) || Dirty.Contains(P::WoodMaxHP) || Dirty.Contains(P::StoneMaxHP))
+    {
+        const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+        if (!State) return Reject(TEXT("Invalid"), TEXT("尚未取得建筑状态，无法复核"));
+        TOptional<double> Capacity;
+        if (Dirty.Contains(P::CapacityScale)) Capacity = Candidate[uint16(P::CapacityScale)];
+        auto Error = State->CheckBuildRules(Capacity, Dirty.Contains(P::WoodMaxHP), Dirty.Contains(P::StoneMaxHP));
+        if (!Error.IsEmpty()) return Reject(TEXT("Invalid"), MoveTemp(Error));
+    }
+    if (Candidate[uint16(P::BaseFov)] <= Candidate[uint16(P::AimFov)])
+        return Reject(TEXT("Invalid"), TEXT("瞄准后的视野必须大于零"));
+    if (auto Error = GH::Melee::Validate(Candidate, First.Id, GetWorld()); !Error.IsEmpty())
+        return Reject(TEXT("Invalid"), MoveTemp(Error));
+    if (auto Error = GH::Journey::Validate(Candidate, First.Id, GetWorld()); !Error.IsEmpty())
+        return Reject(TEXT("Invalid"), MoveTemp(Error));
+    const auto V = [&](P Id) { return Candidate[uint16(Id)]; };
+    if (V(P::NetVariance) > V(P::NetDelay) && (Seen[uint16(P::NetDelay)] || Seen[uint16(P::NetVariance)]))
+        return Reject(TEXT("Invalid"), TEXT("发包延迟浮动不能大于延迟"));
+    if (Seen[uint16(P::FrameCap)] && V(P::FrameCap) > 0 && V(P::FrameCap) < 10 && V(P::FrameCap) != Baseline(P::FrameCap))
+        return Reject(TEXT("Invalid"), TEXT("帧率上限设为零或至少 10 FPS"));
+    if (V(P::WildDetection) > V(P::WildLose) || V(P::WildBite) > V(P::WildLose) ||
+        V(P::WildLose) > V(P::WildLeash) || V(P::WildPatrol) > V(P::WildLeash))
+        return Reject(TEXT("Invalid"), TEXT("野兽须在丢失距离内发现和攻击，搜索和巡游不得越过领地"));
+    if (V(P::WildMin) > V(P::WildMax) || V(P::WildSpeedLow) > V(P::WildSpeedHigh))
+        return Reject(TEXT("Invalid"), TEXT("野兽数量或巡游速度下限高于上限"));
+    if (!Dirty.IsEmpty() && Reply.Revision == MAX_int32)
+        return Reject(TEXT("Invalid"), TEXT("参数版本已用尽"));
+
+    Reply.Status = Dirty.IsEmpty() ? TEXT("Unchanged") : TEXT("Applied");
+    for (const auto& Change : Batch.Changes)
+        Reply.Values.Emplace(Change.Id(), Candidate[Change.Index], Candidate[Change.Index] == Defaults[Change.Index]);
+    if (bPreview || Dirty.IsEmpty()) return Reply;
+
+    Values = MoveTemp(Candidate);
+    ++Reply.Revision;
+    for (const auto& Item : Definitions())
+        if (!FCString::Strcmp(First.Domain, Item.Domain)) Revisions[uint16(Item.Id)] = Reply.Revision;
+    for (const auto Id : Dirty) Overridden[uint16(Id)] = Get(Id) != Baseline(Id);
+    for (const auto Id : Dirty) Changed.Broadcast(Id);
+    return Reply;
+#endif
+}
+
+FGHDebugSnapshot UGHDebugTuning::Snapshot(int32 Session) const
+{
+    FGHDebugSnapshot State;
+    State.Session = Session;
+    State.Baselines.SetNumZeroed(Values.Num());
+    State.Revisions.SetNumZeroed(Values.Num());
+    for (const auto& Item : GH::Debug::Definitions())
+    {
+        if (Item.Local()) continue;
+        const int32 Index = uint16(Item.Id);
+        State.Baselines[Index] = Defaults[Index];
+        State.Revisions[Index] = Revisions[Index];
+        State.Values.Emplace(Item.Id, Values[Index], !Overridden[Index]);
+    }
+    return State;
+}
+
+void UGHDebugTuning::Receive(const FGHDebugSnapshot& State)
+{
+    if (State.Revisions.Num() != Values.Num() || State.Baselines.Num() != Values.Num()) return;
+    TBitArray<> Seen(false, Values.Num());
+    for (const auto& Entry : State.Values)
+    {
+        if (Entry.Id() >= EGHParam::Count || Seen[Entry.Index] || GH::Debug::Def(Entry.Id()).Local() ||
+            !FMath::IsFinite(Entry.Value) || !FMath::IsFinite(State.Baselines[Entry.Index])) return;
+        Seen[Entry.Index] = true;
+    }
+    for (const auto& Item : GH::Debug::Definitions())
+        if (!Item.Local() && !Seen[uint16(Item.Id)]) return;
+
+    // 回执与全量同步的顺序不固定。先写入所有较新的领域，再通知观察者。
+    TArray<EGHParam> Dirty;
+    for (const auto& Entry : State.Values)
+    {
+        const int32 Index = Entry.Index;
+        if (State.Revisions[Index] < Revisions[Index]) continue;
+        if (Values[Index] != Entry.Value || Defaults[Index] != State.Baselines[Index])
+            Dirty.Add(Entry.Id());
+        Revisions[Index] = State.Revisions[Index];
+        Defaults[Index] = State.Baselines[Index];
+        Values[Index] = Entry.Value;
+        Overridden[Index] = !Entry.Reset;
+    }
+    for (const auto Id : Dirty) Changed.Broadcast(Id);
+}
+
+bool UGHDebugTuning::ReceivePatch(int32 Version, TConstArrayView<FGHDebugChange> Changes)
+{
+    using namespace GH::Debug;
+    if (Changes.IsEmpty() || Changes[0].Id() >= P::Count) return false;
+    const auto Id = Changes[0].Id();
+    const int32 Previous = Revision(Id);
+    if (Version <= Previous) return true;
+    if (Version != Previous+1) return false;
+    const auto& Domain = Def(Id);
+    for (const auto& Entry : Changes)
+    {
+        if (Entry.Id() >= P::Count || !FMath::IsFinite(Entry.Value)) return false;
+        const auto& D = Def(Entry.Id());
+        if (D.Local() || FCString::Strcmp(Domain.Domain,D.Domain)) return false;
+    }
+    // 整个领域先切换版本再通知，回调不会读到半批新值。
+    TArray<P> Dirty;
+    for (const auto& Entry : Changes)
+    {
+        if (Values[Entry.Index] != Entry.Value) Dirty.Add(Entry.Id());
+        Values[Entry.Index] = Entry.Value;
+        Overridden[Entry.Index] = !Entry.Reset;
+    }
+    for (const auto& D : Definitions())
+        if (!FCString::Strcmp(Domain.Domain,D.Domain)) Revisions[uint16(D.Id)] = Version;
+    for (const auto Key : Dirty) Changed.Broadcast(Key);
+    return true;
+}

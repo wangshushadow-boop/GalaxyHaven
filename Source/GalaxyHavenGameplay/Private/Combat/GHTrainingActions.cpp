@@ -13,7 +13,8 @@ bool UGHActions::StartTraining(EGHMotion Move, AGHTrainingBeast& Beast)
         Pawn.HeldItem() != EGHHeldItem::Empty || !Beast.Brain || !Beast.Health() || !Beast.CanReach(Pawn))
         return false;
 
-    const auto& Rules = *GetDefault<UGHTrainingRules>();
+    const FGHTrainingSnapshot Rules(GetWorld());
+    const auto& MultiHit = Rules.MultiHit;
     auto Frame = Next(Move);
     if (Move == EGHMotion::Guard)
     {
@@ -23,16 +24,16 @@ bool UGHActions::StartTraining(EGHMotion Move, AGHTrainingBeast& Beast)
     }
     else
     {
-        if (!Rules.MultiHit.Valid()) return false;
-        Frame.DurationMs = Rules.MultiHit.DurationMs;
-        Frame.EvadeFromMs = Rules.MultiHit.EvadeFromMs;
+        if (!MultiHit.Valid()) return false;
+        Frame.DurationMs = MultiHit.DurationMs;
+        Frame.EvadeFromMs = MultiHit.EvadeFromMs;
     }
     Publish(Frame);
     if (Move == EGHMotion::MultiHit)
     {
         Swing.Serial = Authoritative.Serial;
         Swing.Life = LifeId;
-        Swing.Rules = Rules.MultiHit;
+        Swing.Rules = MultiHit;
         Swing.Targets.Add(FSwingTarget{&Beast, Beast.Encounter()});
         SetComponentTickEnabled(true);
     }

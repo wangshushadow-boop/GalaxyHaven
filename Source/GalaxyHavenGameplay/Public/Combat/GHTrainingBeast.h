@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Combat/GHBeast.h"
+#include "Combat/GHTrainingRules.h"
 #include "GHTrainingBeast.generated.h"
 
 class AGHPlanetCharacter;
@@ -18,6 +19,7 @@ class GALAXYHAVENGAMEPLAY_API AGHTrainingBeast : public AGHBeast
 
 public:
     static constexpr int32 MaxHealth = 120;
+    int32 HealthLimit() const { return LifeHealth; }
     AGHTrainingBeast();
     static AGHTrainingBeast* SpawnNear(AGHPlanetCharacter& Character);
     EGHBeastPhase Phase() const { return CurrentPhase; }
@@ -35,13 +37,17 @@ public:
     FOnStrike Strike;
 
 private:
+    UPROPERTY(Replicated) int32 LifeHealth = MaxHealth;
     friend class AGHPlanetCharacter;
     friend class FGHTrainingTest;
+    friend struct FGHDebugCommands;
     friend struct FGHBeastTask;
     friend struct FGHBeastCondition;
     friend class UGHActions;
     virtual void HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
     void SensePlayers();
+    void StartWarning();
+    TOptional<FGHTrainingSnapshot> Warning;
     void Retaliate();
     void Respawn();
     virtual void BeginPlay() override;

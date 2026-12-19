@@ -1,0 +1,262 @@
+#include "Debug/Inspect/SGHDebugInspect.h"
+#include "Debug/GHDebugInspect.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/LineBatchComponent.h"
+#include "EngineUtils.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "GameFramework/PlayerController.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHWildBeast.h"
+#include "Rendering/DrawElements.h"
+#include "Widgets/Input/SCheckBox.h"
+#include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/SLeafWidget.h"
+#include "Widgets/Text/STextBlock.h"
+
+class SGHDebugPlot final : public SLeafWidget
+{
+public:
+    SLATE_BEGIN_ARGS(SGHDebugPlot) {}
+    SLATE_END_ARGS()
+    void Construct(const FArguments&, FLinearColor InTint) { Tint = InTint; }
+    void Push(double Value, bool bClear)
+    {
+        if (bClear) Count = 0;
+        Values[Next] = float(Value);
+        Next = (Next+1)%Capacity;
+        Count = FMath::Min(Count+1,Capacity);
+        Invalidate(EInvalidateWidgetReason::Paint);
+    }
+    FVector2D ComputeDesiredSize(float) const override { return FVector2D(100,72); }
+    int32 OnPaint(const FPaintArgs&, const FGeometry& Area, const FSlateRect&, FSlateWindowElementList& List,
+        int32 LayerId, const FWidgetStyle&, bool) const override
+    {
+        if (Count<2) return LayerId;
+        const auto Size=Area.GetLocalSize();
+        float Max=1;
+        for (int32 I=0; I<Count; ++I) Max=FMath::Max(Max,Values[(Next+Capacity-1-I)%Capacity]);
+        TArray<FVector2f> Points;
+        Points.Reserve(Count);
+        for (int32 I=Count; I>0; --I)
+        {
+            const float T=Values[(Next+Capacity-I)%Capacity]/Max;
+            Points.Emplace(float(Size.X)*(Capacity-I)/(Capacity-1),4.f+(float(Size.Y)-8.f)*(1.f-T));
+        }
+        FSlateDrawElement::MakeLines(List,LayerId,Area.ToPaintGeometry(),MoveTemp(Points),ESlateDrawEffect::None,Tint,true,1.7f);
+        return LayerId;
+    }
+private:
+    static constexpr int32 Capacity=150;
+    float Values[Capacity]{};
+    int32 Count=0, Next=0;
+    FLinearColor Tint;
+};
+
+namespace GH::Debug
+{
+    enum ELayer : int32 { Trail=1, Collision=2, AI=4, Building=8, Snap=16, Reach=32 };
+    static constexpr uint32 MonitorBatch=0x4748544c;
+}
+
+TSharedRef<SWidget> SGHDebugInspect::Metrics()
+{
+    using namespace GH::Debug;
+    const auto Options=SNew(SHorizontalBox);
+    const auto Add=[&](int32 Flag,const TCHAR* Name)
+    {
+        Options->AddSlot().AutoWidth().Padding(0,4,16,4)
+        [
+            SNew(SCheckBox).IsChecked_Lambda([this,Flag]{
+                return FlagsMask&Flag ? ECheckBoxState::Checked : ECheckBoxState::Unchecked;
+            }).OnCheckStateChanged_Lambda([this,Flag](ECheckBoxState State){
+                ViewFlags(State==ECheckBoxState::Checked ? FlagsMask|Flag : FlagsMask&~Flag);
+            })[ SNew(STextBlock).Text(FText::FromString(Name)) ]
+        ];
+    };
+    Add(Trail,TEXT("移动轨迹"));
+    Add(Collision,TEXT("碰撞胶囊"));
+    Add(Reach,TEXT("互动范围"));
+    Add(AI,TEXT("野兽感知与追击"));
+    Add(ELayer::Building,TEXT("构件与支撑"));
+    Add(Snap,TEXT("选位候选"));
+    const auto Graphs=SNew(SHorizontalBox);
+    const auto Plot=[&](const TCHAR* Name,FLinearColor Color,TSharedPtr<SGHDebugPlot>& Widget)
+    {
+        Graphs->AddSlot().FillWidth(1).Padding(5)
+        [
+            SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Text(FText::FromString(Name)).ColorAndOpacity(Color)]
+            + SVerticalBox::Slot().AutoHeight()[SAssignNew(Widget,SGHDebugPlot,Color)]
+        ];
+    };
+    Plot(TEXT("目标速度  cm/s"),FLinearColor(.12f,.91f,.81f),Speed);
+    Plot(TEXT("本机帧耗时  ms"),FLinearColor(.85f,.66f,.25f),Frame);
+    Plot(TEXT("本机往返  ms"),FLinearColor(.36f,.6f,1.f),Ping);
+    return SNew(SScrollBox)
+        + SScrollBox::Slot().Padding(0,9)
+        [ SNew(STextBlock).Text_Lambda([this]{ return FText::FromString(Summary); }).AutoWrapText(true) ]
+        + SScrollBox::Slot()[ Graphs ]
+        + SScrollBox::Slot().Padding(0,8)
+        [ SNew(STextBlock).Text(INVTEXT("最近 150 次采样，间隔约 100 ms，曲线按各自峰值缩放")) ]
+        + SScrollBox::Slot().Padding(0,5)[ SNew(SScrollBox).Orientation(Orient_Horizontal) + SScrollBox::Slot()[Options] ]
+        + SScrollBox::Slot().Padding(0,8)
+        [ SNew(STextBlock).Text_Lambda([this]{ return FText::FromString(Details); }).AutoWrapText(true) ]
+        + SScrollBox::Slot().Padding(0,8)
+        [ SNew(STextBlock).Text_Lambda([this]{ return FText::FromString(Activity); }).AutoWrapText(true) ];
+}
+
+EActiveTimerReturnType SGHDebugInspect::Sample(double, float)
+{
+    using namespace GH::Debug;
+    if (!Component.IsValid()) { ClearDrawing(); return EActiveTimerReturnType::Stop; }
+    if (!ValidTarget())
+    {
+        Summary=TEXT("当前角色已失效，重新选择后继续采样");
+        ViewFlags(0);
+        return EActiveTimerReturnType::Continue;
+    }
+    const auto* Controller=CastChecked<APlayerController>(Component->GetOwner());
+    auto& Pawn=*Selected.Get();
+    auto State=GH::Debug::Sample(*Controller);
+    const bool bMine=Controller->GetPawn()==&Pawn;
+    if (!bMine)
+    {
+        State.Speed=Pawn.GetVelocity().Size();
+        State.Motion=StaticEnum<EGHMotion>()->GetNameStringByValue(int64(Pawn.Actions().Current(&State.Phase)));
+        State.ActionSerial=Pawn.Actions().AuthorityFrame().Serial;
+    }
+    Speed->Push(State.Speed,!HistoryCount);
+    Frame->Push(State.FrameMs,!HistoryCount);
+    Ping->Push(State.PingMs,!HistoryCount);
+    HistoryCount=FMath::Min(HistoryCount+1,150);
+    Summary=FString::Printf(TEXT("目标    %s  %.0f%%      速度 %.1f cm/s"),*State.Motion,State.Phase*100.,State.Speed);
+    if (bMine) Summary+=FString::Printf(TEXT("    限速 %.1f    生命 %d    体力 %d"),State.SpeedLimit,State.Health,State.Stamina);
+    Summary+=FString::Printf(TEXT("\n本机    %.1f FPS    %.1f ms    RTT %.1f ms    接收 %d B/s    发送 %d B/s    移动 v%d    校正 %d 次    峰值 %.2f cm"),
+        State.FrameMs>0 ? 1000./State.FrameMs : 0.,State.FrameMs,State.PingMs,State.InBytesPerSecond,State.OutBytesPerSecond,
+        State.MovementRevision,State.Corrections,State.PeakErrorCm);
+    if (State.ActionSerial!=Serial || !HistoryCount || Events.IsEmpty())
+    {
+        Serial=State.ActionSerial;
+        Events.Insert(FString::Printf(TEXT("%.2f s   #%d   %s"),State.Time,Serial,*State.Motion),0);
+        if (Events.Num()>8) Events.Pop();
+        Activity=TEXT("动作时间线\n")+FString::Join(Events,TEXT("\n"));
+    }
+    const auto* Store=Component->Tuning();
+    Details=FString::Printf(TEXT("下次双段命中窗口  [%.0f, %.0f) / [%.0f, %.0f) ms    下次选位  %.1f / %.1f cm"),
+        Store->Get(P::FirstStartMs),Store->Get(P::FirstEndMs),Store->Get(P::SecondStartMs),Store->Get(P::SecondEndMs),
+        Store->Get(P::SnapEnter),Store->Get(P::SnapExit));
+    if (bMine)
+    {
+        const auto& Counter=Pawn.Actions().LastCounter();
+        Details+=FString::Printf(TEXT("\n最近反击   轮次 %d    动作 #%d    扣血 %d"),Counter.Volley,Counter.Serial,Counter.Applied);
+    }
+    if (FlagsMask) Draw(Pawn);
+    return EActiveTimerReturnType::Continue;
+}
+
+void SGHDebugInspect::Placement(const UWorld& World, int32 GuideId, const FVector& Position)
+{
+    if ((FlagsMask&GH::Debug::Snap) && Component.IsValid() && Component->GetWorld()==&World)
+    {
+        Candidate=Position;
+        Guide=GuideId;
+        PreviewTime=FPlatformTime::Seconds();
+    }
+}
+
+void SGHDebugInspect::ViewFlags(int32 Flags)
+{
+    FlagsMask=Flags;
+    if (!(Flags&GH::Debug::Trail)) Positions.Reset();
+    if (!(Flags&GH::Debug::AI)) BeastTrails.Reset();
+    if (!(Flags&GH::Debug::Snap)) PreviewTime=-1;
+    ClearDrawing();
+}
+
+void SGHDebugInspect::ClearDrawing()
+{
+    if (Lines.IsValid()) Lines->ClearBatch(GH::Debug::MonitorBatch);
+    Lines.Reset();
+}
+
+void SGHDebugInspect::Draw(AGHPlanetCharacter& Pawn)
+{
+    using namespace GH::Debug;
+    ClearDrawing();
+    auto* World=Pawn.GetWorld();
+    Lines=World->GetLineBatcher(UWorld::ELineBatcherType::WorldPersistent);
+    if (!Lines.IsValid()) return;
+    const FVector Here=Pawn.GetActorLocation();
+    const auto* Store=Component->Tuning();
+    auto Line=[this](const FVector& A,const FVector& B,FLinearColor Color){
+        Lines->DrawLine(A,B,Color,0,2,.25f,MonitorBatch);
+    };
+    auto Sphere=[this](const FVector& Center,double R,FLinearColor Color){
+        Lines->DrawSphere(Center,float(R),12,Color,.25f,0,1,MonitorBatch);
+    };
+    const FLinearColor Teal(.04f,1,.7f), Amber(1,.6f,.06f);
+    if (FlagsMask&Trail)
+    {
+        Positions.Add(Here);
+        if (Positions.Num()>80) Positions.RemoveAt(0);
+        for (int32 I=1; I<Positions.Num(); ++I) Line(Positions[I-1],Positions[I],Teal);
+    }
+    if (FlagsMask&Collision)
+    {
+        const auto* Capsule=Pawn.GetCapsuleComponent();
+        Lines->DrawCapsule(Here,Capsule->GetScaledCapsuleHalfHeight(),Capsule->GetScaledCapsuleRadius(),
+            Capsule->GetComponentQuat(),Teal,.25f,0,1,MonitorBatch);
+    }
+    if (FlagsMask&Reach) Sphere(Here,Store->Get(P::TrainingRangeCm),Amber);
+    if (FlagsMask&AI)
+    {
+        int32 Visible=0;
+        const double Time=FPlatformTime::Seconds();
+        for (auto* Beast : TActorRange<AGHWildBeast>(World))
+        {
+            const auto Position=Beast->GetActorLocation();
+            if (FVector::DistSquared(Here,Position)>FMath::Square(3500.)) continue;
+            // 灰蓝线只表示本机看到的历史轨迹，红线表示当前追击目标。
+            auto& Path=BeastTrails.FindOrAdd(Beast->GetNumber());
+            if (Path.Encounter!=Beast->Encounter() || Time-Path.LastSample>.5) Path.Positions.Reset();
+            Path.Encounter=Beast->Encounter();
+            Path.LastSample=Time;
+            Path.Positions.Add(Position);
+            if (Path.Positions.Num()>32) Path.Positions.RemoveAt(0);
+            for (int32 I=1; I<Path.Positions.Num(); ++I)
+                Line(Path.Positions[I-1],Path.Positions[I],FLinearColor(.4f,.65f,1.f));
+            Sphere(Position,Store->Get(P::WildDetection),Amber);
+            if (const auto* Target=Beast->Target()) Line(Position,Target->GetActorLocation(),FLinearColor::Red);
+            if (++Visible==12) break;
+        }
+        for (auto It=BeastTrails.CreateIterator(); It; ++It)
+            if (It.Value().LastSample!=Time) It.RemoveCurrent();
+        Details+=TEXT("\n野兽    蓝色为已观察轨迹，橙色为下次感知范围，红色为当前追击方向。");
+    }
+    const bool bSnap=(FlagsMask&Snap) && FPlatformTime::Seconds()-PreviewTime<.25;
+    if (!bSnap && !(FlagsMask&ELayer::Building)) return;
+    const auto* State=World->GetGameState<AGHGalaxyGameState>();
+    if (!State) return;
+    if (bSnap)
+    {
+        Sphere(Candidate,Store->Get(P::SnapEnter),Teal);
+        Sphere(Candidate,Store->Get(P::SnapExit),Amber);
+        Details+=FString::Printf(TEXT("\n本机选位辅助构件  #%d"),Guide);
+    }
+    TArray<const GH::Building::FPiece*,TInlineAllocator<48>> Nearby;
+    for (const auto& Piece : State->GetHomePieces())
+    {
+        if (!Piece.Fixed()) continue;
+        if (bSnap && Piece.Id==Guide) Line(Candidate,Piece.Pose().GetLocation(),Teal);
+        if (!(FlagsMask&ELayer::Building) || Nearby.Num()>=48) continue;
+        const auto Pose=Piece.Pose();
+        if (FVector::DistSquared(Pose.GetLocation(),Here)>FMath::Square(1600.)) continue;
+        Nearby.Add(&Piece);
+        Lines->DrawBox(Pose.GetLocation(),Piece.Extent(),Pose.GetRotation(),Teal,.25f,0,1,MonitorBatch);
+        if (Nearby.Num()<=8) Details+=FString::Printf(TEXT("   #%d"),Piece.Id);
+    }
+    for (const auto* Lower : Nearby)
+        for (const auto* Upper : Nearby)
+            if (Lower!=Upper && Lower->Supports(*Upper)) Line(Lower->Pose().GetLocation(),Upper->Pose().GetLocation(),Amber);
+}

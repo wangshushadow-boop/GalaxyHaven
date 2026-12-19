@@ -1,4 +1,5 @@
 #include "Planet/GHWildBeast.h"
+#include "Debug/GHDebug.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
@@ -22,23 +23,25 @@ void AGHWildBeast::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
     DOREPLIFETIME_CONDITION(AGHWildBeast, Number, COND_InitialOnly);
     DOREPLIFETIME(AGHWildBeast, CurrentPhase);
     DOREPLIFETIME(AGHWildBeast, Focus);
+    DOREPLIFETIME(AGHWildBeast, LifeHealth);
 }
 
 void AGHWildBeast::BeginPlay()
 {
     Super::BeginPlay();
+    if (HasAuthority()) HitPoints = LifeHealth = int32(GH::Debug::Read(GetWorld(), EGHParam::WildHealth));
     if (GetNetMode() == NM_Client) Appeared.Broadcast(*this);
 }
 
 bool AGHWildBeast::CanReach(const AGHPlanetCharacter& Character) const
 {
-    return Health() > 0 && HasSight(Character, MeleeRange);
+    return Health() > 0 && HasSight(Character, GH::Debug::Read(GetWorld(), EGHParam::WildPlayerRange));
 }
 
 AGHWildBeast* AGHWildBeast::Nearest(const AGHPlanetCharacter& Character)
 {
     AGHWildBeast* Best = nullptr;
-    double Distance = MeleeRange * MeleeRange;
+    double Distance = FMath::Square(GH::Debug::Read(Character.GetWorld(), EGHParam::WildPlayerRange));
     for (auto* Beast : TActorRange<AGHWildBeast>(Character.GetWorld()))
     {
         const double D = FVector::DistSquared(Character.GetActorLocation(), Beast->GetActorLocation());
@@ -53,6 +56,18 @@ void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* Player)
 {
     CurrentPhase = Next;
     PhaseStart = GetWorld()->GetTimeSeconds();
+    // 只在阶段切换时取新值，预警中途调整不会改变该次攻击的时长、范围或伤害。
+    switch (Next)
+    {
+    case EGHWildPhase::Windup:
+        PhaseDuration = GH::Debug::Read(GetWorld(), EGHParam::WildWindup) / 1000.;
+        AttackRange = GH::Debug::Read(GetWorld(), EGHParam::WildBite);
+        AttackPower = int32(GH::Debug::Read(GetWorld(), EGHParam::WildPower));
+        break;
+    case EGHWildPhase::Recover: PhaseDuration = GH::Debug::Read(GetWorld(), EGHParam::WildRecover) / 1000.; break;
+    case EGHWildPhase::Down: PhaseDuration = GH::Debug::Read(GetWorld(), EGHParam::WildDown) / 1000.; break;
+    default: PhaseDuration = 0.; break;
+    }
     Focus = Player;
     FocusLife = Player ? Player->Actions().Life() : 0;
     ForceNetUpdate();

@@ -50,6 +50,16 @@ public:
     static bool PracticeEnabled();
 };
 
+// 先复制当前练习服基线，再应用本世界的调试覆盖。进行中的动作独占这份快照。
+struct FGHTrainingSnapshot
+{
+    FGHGuardRules Guard;
+    FGHMultiHitRules MultiHit;
+    int32 CounterPower;
+    int32 ArmorDefense;
+    explicit FGHTrainingSnapshot(const UWorld* World);
+};
+
 UENUM()
 enum class EGHDefenseOutcome : uint8 { Inactive, Evaded, Parried, Blocked, GuardBroken, Hit };
 

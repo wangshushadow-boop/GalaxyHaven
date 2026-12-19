@@ -31,7 +31,7 @@ bool AGHBeast::HasSight(const AGHPlanetCharacter& Character, double Range) const
 bool AGHPlanetCharacter::TryAttack(AGHBeast* Target, int32 Power)
 {
     if (!HasAuthority() || !IsValid(Target) || !Target->Health() ||
-        GetTraversal() != EGHTraversal::None || Power < 20 || Power > 60 ||
+        GetTraversal() != EGHTraversal::None || Power <= 0 ||
         !CanStrike(Power) || !Target->CanReach(*this)) return false;
     using namespace gametools::combat;
     const DamagePart Parts[]{{Power}};

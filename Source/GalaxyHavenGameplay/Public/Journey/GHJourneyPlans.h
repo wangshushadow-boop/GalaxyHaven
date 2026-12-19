@@ -12,12 +12,14 @@ namespace GH::Journey
         int32 Quantity;
         int64 Coins;
     };
-    GALAXYHAVENGAMEPLAY_API TOptional<FPrice> Price(EGHAction Action);
-    GALAXYHAVENGAMEPLAY_API EGHResult Exchange(EGHAction Action, FGHInventorySnapshot& Bag, int64& Balance);
-    GALAXYHAVENGAMEPLAY_API EGHResult Recipe(bool bEquipment, FGHInventorySnapshot& Bag, int32& Products);
-    GALAXYHAVENGAMEPLAY_API EGHResult Harvest(bool bWood, int32 Remaining, FGHInventorySnapshot& Bag, int32& After);
-    GALAXYHAVENGAMEPLAY_API EGHResult Advance(EGHAction Action, FGHJournal& State);
-    GALAXYHAVENGAMEPLAY_API EGHResult Learn(FGHJournal& State);
-    GALAXYHAVENGAMEPLAY_API int32 Drop(uint32 Ticket);
-    GALAXYHAVENGAMEPLAY_API uint32 TotalWeight();
+    FString Validate(TConstArrayView<double> Values, EGHParam First, UWorld* World);
+    GALAXYHAVENGAMEPLAY_API int64 QuoteVersion(EGHAction Action, const UWorld* World);
+    GALAXYHAVENGAMEPLAY_API TOptional<FPrice> Price(EGHAction Action, const UWorld* World=nullptr);
+    GALAXYHAVENGAMEPLAY_API EGHResult Exchange(EGHAction Action, FGHInventorySnapshot& Bag, int64& Balance, const UWorld* World=nullptr);
+    GALAXYHAVENGAMEPLAY_API EGHResult Recipe(bool bEquipment, FGHInventorySnapshot& Bag, int32& Products, const UWorld* World=nullptr);
+    GALAXYHAVENGAMEPLAY_API EGHResult Harvest(bool bWood, int32 Remaining, FGHInventorySnapshot& Bag, int32& After, const UWorld* World=nullptr);
+    GALAXYHAVENGAMEPLAY_API EGHResult Advance(EGHAction Action, FGHJournal& State, const UWorld* World=nullptr);
+    GALAXYHAVENGAMEPLAY_API EGHResult Learn(FGHJournal& State, const UWorld* World=nullptr);
+    GALAXYHAVENGAMEPLAY_API int32 Drop(uint32 Ticket, const UWorld* World=nullptr);
+    GALAXYHAVENGAMEPLAY_API uint32 TotalWeight(const UWorld* World=nullptr);
 }

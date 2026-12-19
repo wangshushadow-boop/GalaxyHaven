@@ -76,7 +76,7 @@ namespace GH::Building
     }
 
     EPlacement PlanWall(const TArray<FPiece>& Pieces, int32 TargetId, FVector From, FVector To,
-        Wall::EStroke Stroke, FPiece& Preview, FWallEdit* Edit, int32 NewSlot, Wall::EOpening Opening)
+        Wall::EStroke Stroke, FPiece& Preview, FWallEdit* Edit, int32 NewSlot, Wall::EOpening Opening, double Scale)
     {
         const bool bCreate = NewSlot != INDEX_NONE;
         if (bCreate && (NewSlot < 0 || NewSlot >= 4 ||
@@ -135,7 +135,8 @@ namespace GH::Building
         Next.Pending = Pieces;
         const auto Result = SplitWall(Pieces, Original, WallId, Sources, WallParts, Islands, LastId, Next);
         if (Result != EPlacement::Ready) return Result;
-        if (Wall::Adds(Stroke) && !DetachedGroups(Next.Pending, Original.FloorId).IsEmpty()) return EPlacement::Overload;
+        if (Wall::Adds(Stroke) && !DetachedGroups(Next.Pending, Original.FloorId, {}, Scale).IsEmpty())
+            return EPlacement::Overload;
         if (Edit) *Edit = MoveTemp(Next);
         return EPlacement::Ready;
     }

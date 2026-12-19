@@ -1,5 +1,7 @@
 #include "Abilities/GHAbilities.h"
 #include "AbilitySystemComponent.h"
+#include "Debug/GHDebug.h"
+#include "Debug/GHDebugVitals.h"
 #include "GameplayEffectComponents/TargetTagsGameplayEffectComponent.h"
 #include "NativeGameplayTags.h"
 #include "Net/UnrealNetwork.h"
@@ -14,9 +16,25 @@
 
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_GHDashCooldown, "GalaxyHaven.Cooldown.Dash");
 
-namespace
+UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_GHDashCost, "GalaxyHaven.Cost.Dash");
+
+bool GH::Debug::Refill(AGHPlanetCharacter& Character, bool bHealth)
 {
-    constexpr int32 DashCost = 25;
+    if (!Enabled() || !Character.HasAuthority() || Character.GetNetMode() != NM_DedicatedServer ||
+        Character.Health() <= 0) return false;
+    const int32 Limit = int32(Read(Character.GetWorld(),bHealth ? P::HealthLimit : P::StaminaLimit));
+    if ((bHealth ? Character.Health() : Character.Stamina()) >= Limit) return false;
+    Character.GetAbilitySystemComponent()->SetNumericAttributeBase(
+        bHealth ? UGHVitals::GetHealthAttribute() : UGHVitals::GetStaminaAttribute(),Limit);
+    Character.ForceNetUpdate();
+    return true;
+}
+
+static int32 DashCostFor(const AGHPlanetCharacter& Character)
+{
+    const auto& Moves = Character.Actions();
+    return GH::Debug::Enabled() && Moves.InfiniteStaminaLife == Moves.Life() ? 0 :
+        int32(GH::Debug::Read(Character.GetWorld(),EGHParam::DashCost));
 }
 
 void UGHVitals::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -41,7 +59,9 @@ UGHDashCost::UGHDashCost()
     auto& Cost = Modifiers.AddDefaulted_GetRef();
     Cost.Attribute = UGHVitals::GetStaminaAttribute();
     Cost.ModifierOp = EGameplayModOp::AddBase;
-    Cost.ModifierMagnitude = FScalableFloat(-float(DashCost));
+    FSetByCallerFloat Amount;
+    Amount.DataTag = TAG_GHDashCost;
+    Cost.ModifierMagnitude = Amount;
 }
 
 UGHDashCooldown::UGHDashCooldown()
@@ -65,6 +85,31 @@ UGHDashAbility::UGHDashAbility()
     CooldownGameplayEffectClass = UGHDashCooldown::StaticClass();
 }
 
+bool UGHDashAbility::CheckCost(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,
+    FGameplayTagContainer* Tags) const
+{
+    const auto* Character = Info ? Cast<AGHPlanetCharacter>(Info->AvatarActor.Get()) : nullptr;
+    return Character && Character->Stamina() >= DashCostFor(*Character);
+}
+
+void UGHDashAbility::ApplyCost(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,
+    FGameplayAbilityActivationInfo Activation) const
+{
+    const float Cost = float(DashCostFor(*CastChecked<AGHPlanetCharacter>(Info->AvatarActor.Get())));
+    auto Effect = MakeOutgoingGameplayEffectSpec(Handle,Info,Activation,CostGameplayEffectClass);
+    Effect.Data->SetSetByCallerMagnitude(TAG_GHDashCost,-Cost);
+    ApplyGameplayEffectSpecToOwner(Handle,Info,Activation,Effect);
+}
+
+void UGHDashAbility::ApplyCooldown(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,
+    FGameplayAbilityActivationInfo Activation) const
+{
+    const float Duration = float(GH::Debug::Read(Info->AvatarActor->GetWorld(),EGHParam::DashCooldownMs) / 1000.);
+    auto Effect = MakeOutgoingGameplayEffectSpec(Handle,Info,Activation,CooldownGameplayEffectClass);
+    Effect.Data->SetDuration(Duration,true);
+    ApplyGameplayEffectSpecToOwner(Handle,Info,Activation,Effect);
+}
+
 void UGHDashAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,
     const FGameplayAbilityActivationInfo Activation, const FGameplayEventData* Trigger)
 {
@@ -79,8 +124,8 @@ void UGHDashAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle, co
         auto Dash = MakeShared<FRootMotionSource_ConstantForce>();
         Dash->InstanceName = TEXT("GHDash");
         Dash->Priority = 500;
-        Dash->Duration = .25f;
-        Dash->Force = Forward * 1600.;
+        Dash->Duration = float(GH::Debug::Read(Character->GetWorld(),EGHParam::DashDurationMs) / 1000.);
+        Dash->Force = Forward * GH::Debug::Read(Character->GetWorld(),EGHParam::DashSpeed);
         Dash->AccumulateMode = ERootMotionAccumulateMode::Override;
         Dash->FinishVelocityParams.Mode = ERootMotionFinishVelocityMode::SetVelocity;
         Move->ApplyRootMotionSource(Dash);
@@ -147,7 +192,8 @@ bool AGHPlanetCharacter::TryDash()
     const bool bBlocked = !Actions().Allows(EGHMotion::Dash) ||
         !GetCharacterMovement()->IsMovingOnGround() || bIsCrouched;
     using namespace gametools::skill;
-    const auto Eligibility = check_cast(KnowsDash(), bBlocked, Stamina(), DashCost, DashCooldownMs());
+    const int32 Cost = DashCostFor(*this);
+    const auto Eligibility = check_cast(KnowsDash(), bBlocked, Stamina(), Cost, DashCooldownMs());
     if (Eligibility.status != CastStatus::Success ||
         !Abilities->TryActivateAbilityByClass(UGHDashAbility::StaticClass(), false)) return false;
 
@@ -160,11 +206,15 @@ bool AGHPlanetCharacter::TryDash()
 
 void AGHPlanetCharacter::StartStaminaRecovery()
 {
-    GetWorldTimerManager().SetTimer(RecoveryTimer, this, &AGHPlanetCharacter::RecoverStamina, 1.f, true, 2.f);
+    const float Period = float(GH::Debug::Read(GetWorld(),EGHParam::RecoveryStepMs) / 1000.);
+    const float Delay = float(GH::Debug::Read(GetWorld(),EGHParam::RecoveryStartMs) / 1000.);
+    GetWorldTimerManager().SetTimer(RecoveryTimer, this, &AGHPlanetCharacter::RecoverStamina, Period, true, Delay);
 }
 
 void AGHPlanetCharacter::RecoverStamina()
 {
-    Abilities->SetNumericAttributeBase(UGHVitals::GetStaminaAttribute(), FMath::Min(100, Stamina() + 5));
-    if (Stamina() >= 100) GetWorldTimerManager().ClearTimer(RecoveryTimer);
+    const int32 Cap = int32(GH::Debug::Read(GetWorld(),EGHParam::StaminaLimit));
+    const int32 Gain = int32(GH::Debug::Read(GetWorld(),EGHParam::RecoveryPoints));
+    Abilities->SetNumericAttributeBase(UGHVitals::GetStaminaAttribute(), FMath::Min(Cap, Stamina() + Gain));
+    if (Stamina() >= Cap) GetWorldTimerManager().ClearTimer(RecoveryTimer);
 }
