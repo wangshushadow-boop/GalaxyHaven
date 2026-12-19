@@ -33,9 +33,9 @@ namespace GH::SlateTests
         auto& Slate = FSlateApplication::Get();
         if (const auto View = PlanetView(); View && View->IsMouseLook())
         {
-            const FKeyEvent Escape(EKeys::Escape, FModifierKeysState(), 0, false, 0, 0);
-            Slate.ProcessKeyDownEvent(Escape);
-            Slate.ProcessKeyUpEvent(Escape);
+            const FKeyEvent TogglePointer(EKeys::P, FModifierKeysState(), 0, false, 0, 0);
+            Slate.ProcessKeyDownEvent(TogglePointer);
+            Slate.ProcessKeyUpEvent(TogglePointer);
         }
         auto Button = FindWidget(Slate.GetGameViewport().ToSharedRef(), Tag);
         if (!Button || !Button->GetVisibility().IsVisible()) return false;

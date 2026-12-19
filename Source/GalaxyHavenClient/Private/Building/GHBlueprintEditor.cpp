@@ -212,7 +212,7 @@ namespace GH::Building
         // 放开准星后，光标移向工具栏时仍指向最后瞄准的原址。
         if (bValid || View->IsMouseLook() || bClick) MatchSites(Service()->Sites(), bValid ? Part.Id : 0);
         Hint = Source.IsEmpty() ? TEXT("瞄准构件，左键选取整座地基及上下层") :
-            Summary(Source) + TEXT("   ·   左键增减地基，Esc 后编辑选区");
+            Summary(Source) + TEXT("   ·   左键增减地基，切换为自由指针后编辑选区");
         if (Source.IsEmpty()) Hint += TEXT("   ·   独立墙、积木、绞盘、设施和动态物体不记录");
         if (SourceRevision != INDEX_NONE && (Scene.GetBuildRevision() != SourceRevision ||
             Scene.GetTerrainRevision() != TerrainRevision))

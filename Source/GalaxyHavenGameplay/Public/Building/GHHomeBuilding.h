@@ -61,7 +61,12 @@ namespace GH::Building
     inline constexpr uint8 JointHealth = 100;
     inline constexpr double PostJointOffset = 8.;
 
+    // 建造射线保留近场一段，覆盖最大施工半径并给命中点留出余量。
+    inline constexpr double ViewRadiusCm = 1300.;
+
     enum class EPart : uint8 { Foundation, Wall, Post, Beam, Roof, Block, Deck, StairDeck, Stairs, Fence, Decor };
+
+    GALAXYHAVENGAMEPLAY_API int32 TurnDegrees(const UWorld& World, EPart Kind);
 
     inline bool IsRoot(EPart Kind) { return Kind == EPart::Foundation || Kind == EPart::Fence; }
     inline bool IsDeck(EPart Kind) { return Kind == EPart::Deck || Kind == EPart::StairDeck; }
@@ -179,7 +184,8 @@ namespace GH::Building
 
     GALAXYHAVENGAMEPLAY_API EPlacement Plan(const UWorld& World, FVector Center, const TArray<FPiece>& Pieces,
         const FHitResult& Hit, EPart Kind, int32 Turns, bool bFreeGround, int32 LiftSteps,
-        FPiece& Out, int32& TargetId, int32 Rotation = 0, int32 PreferredSlot = INDEX_NONE, int32 GuideId = 0);
+        FPiece& Out, int32& TargetId, int32 Rotation = 0, int32 PreferredSlot = INDEX_NONE, int32 GuideId = 0,
+        FText* Hint = nullptr);
 }
 
 // 由碰撞直接定位家园中的构件，预览不参与射线与物理查询。

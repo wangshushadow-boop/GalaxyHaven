@@ -328,7 +328,7 @@ namespace GH::Pack
     {
         if (View && View->Hotbar && View->Hotbar->IsTarget())
             return View->Hotbar->CanDropHere() ? INVTEXT("松开绑定到快捷栏") :
-                INVTEXT("×  无法绑定，请选择手持物品或可直接放置的建材");
+                INVTEXT("×  无法绑定，请选择手持物品、构件或建造工具");
         if (Bag.IsValid() && !Bag->DropFeedback.IsEmpty()) return Bag->DropFeedback;
         if (!Message.IsEmpty()) return Message;
         if (View && !View->PackNotice().IsEmpty()) return View->PackNotice();
@@ -340,14 +340,14 @@ namespace GH::Pack
         for (int32 I = 0; I < Total; ++I)
             if (Tiles[I] && Tiles[I]->IsHovered()) { Index = I; break; }
         if (!View) return INVTEXT("拖动换位    Shift 取半    Ctrl 取一    地表使用");
-        if (Index == INDEX_NONE && Tab != EPage::Building) return INVTEXT("仅限手持物品和可直接放置的建材");
+        if (Index == INDEX_NONE && Tab != EPage::Building) return INVTEXT("仅限手持物品、构件和建造工具");
         if (Tab == EPage::Building && Selected == INDEX_NONE && Index == INDEX_NONE)
             return INVTEXT("左键选构件   ·   滚轮转向   ·   再点左键放置");
         if (!Layout().Slots.IsValidIndex(Index)) return INVTEXT("右键使用    Shift 取半    Ctrl 取一    X 收起");
         const auto& Slot = Layout().Slots[Index];
         if (!Slot.Count) return INVTEXT("右键使用    Shift 取半    Ctrl 取一    X 收起");
         const auto Item = Slot.Item();
-        if (Item == EEntry::Dismantle) return INVTEXT("单击选择拆除工具    ·    Y 敲击柱脚接头");
+        if (Item == EEntry::Dismantle) return INVTEXT("单击拆除或拖到快捷栏    ·    Y 敲击柱脚接头");
         if (Item == EEntry::Chest)
         {
             if (!Bag->GetTransferFeedback().IsEmpty()) return Bag->GetTransferFeedback();

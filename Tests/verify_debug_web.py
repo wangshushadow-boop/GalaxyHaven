@@ -54,27 +54,24 @@ DRIVER = r"""
         const field = q(selector);
         field.value = number;
         field.dispatchEvent(new Event("input", {bubbles:true}));
+        field.dispatchEvent(new Event("change", {bubbles:true}));
     }
     try {
         await waitFor(() => q(".exact"), "首组没有输入框");
         if (location.hash || q(".exact").value !== "90") throw Error("会话清理或初始值错误");
         edit(".exact", 160);
-        if (!q("#apply").disabled) throw Error("越界仍可提交");
+        if (!q("#warning").textContent.includes("超出范围")) throw Error("越界未提示");
         edit(".slider", 100);
         if (q(".exact").value !== "100") throw Error("滑块和输入框未联动");
-        q("#apply").click();
         await waitFor(() => q(".values").textContent.includes("当前 100"), "提交后值未更新");
         q(".reset").click();
-        q("#apply").click();
         await waitFor(() => q(".values").textContent.includes("当前 90"), "未恢复基线");
         edit("#search", "吸附");
         edit(".exact", 14);
-        q("#apply").click();
         await waitFor(() => !q("#rebase").hidden, "未提示版本冲突");
-        if (!q("#apply").disabled || !q("#changes").textContent.includes("11  →  14"))
+        if (!q("#changes").textContent.includes("11  →  14"))
             throw Error("冲突时未展示原草稿与新值");
         q("#rebase").click();
-        q("#apply").click();
         await waitFor(() => q(".values").textContent.includes("当前 14"), "人工核对后未生效");
         if (!q(".exact").disabled || !q(".slider").disabled || !q(".reset").disabled)
             throw Error("授权撤销后全服字段仍可修改");

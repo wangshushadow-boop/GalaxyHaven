@@ -21,6 +21,8 @@
 #include "Building/GHBlueprintComponent.h"
 #include "Tests/AutomationCommon.h"
 #include "Widgets/SWindow.h"
+#include "Widgets/Input/SButton.h"
+#include "Misc/FileHelper.h"
 
 namespace GH::DebugTests
 {
@@ -31,6 +33,16 @@ namespace GH::DebugTests
         auto* Children = Widget->GetChildren();
         for (int32 I=0; I<Children->Num(); ++I)
             if (auto Surface = FindSurface(Children->GetChildAt(I))) return Surface;
+        return nullptr;
+    }
+
+    static TSharedPtr<SButton> SaveButton(const TSharedRef<SWidget>& Widget)
+    {
+        if (Widget->GetTag() == TEXT("SaveConfig") && Widget->GetType() == TEXT("SButton"))
+            return StaticCastSharedRef<SButton>(Widget);
+        auto* Children = Widget->GetChildren();
+        for (int32 I=0; I<Children->Num(); ++I)
+            if (auto Found = SaveButton(Children->GetChildAt(I))) return Found;
         return nullptr;
     }
 
@@ -63,6 +75,20 @@ namespace GH::DebugTests
             if (!Pawn || !State || !State->IsBuildingReady() || !State->GetHomeScene() ||
                 !State->GetHomeScene()->IsReady()) return false;
             auto* Service = PC->FindComponentByClass<UGHDebugComponent>();
+            if (Case == TEXT("TuningRestart"))
+            {
+                using namespace Building;
+                auto* Camera = Cast<ACameraActor>(PC->GetViewTarget());
+                if (!Camera) return false;
+                if (Debug::Enabled() || (Service && Service->SessionId())) return Fail(TEXT("重启时仍启用调参"));
+                const auto Settings = Tuning(*World);
+                if (TurnDegrees(*World,EPart::Foundation)!=45 || TurnDegrees(*World,EPart::Decor)!=60 ||
+                    Settings.SnapEnterCm!=18 || Settings.SnapExitCm!=22 || State->GetChart().Home.DiameterM!=210 ||
+                    Debug::Read(World,P::BuildRepeat)!=.35) return Fail(TEXT("重启后未读取保存的本机和专服配置"));
+                if (Camera->GetCameraComponent()->FieldOfView != 103.f) return false;
+                UE_LOG(LogTemp,Display,TEXT("NetworkTuningRestart OK turn=45 snap=18/22 diameter=210 fov=103"));
+                return true;
+            }
             if (!Service || !Service->SessionId()) return false;
             auto* Store = Service->Tuning();
             const bool bWriter = Service->CanWrite();
@@ -86,7 +112,99 @@ namespace GH::DebugTests
                 State->GetBuildRevision() != Build || State->GetTerrainRevision() != Terrain)
                 return Fail(TEXT("调参污染了建筑或地形状态"));
 
-            if (Case == TEXT("DebugLocal"))
+            if (Case == TEXT("DebugSave"))
+            {
+                FString TestId;
+                FGuid Slot;
+                if (!FApp::IsUnattended() || !FParse::Value(FCommandLine::Get(),TEXT("GHTestTuning="),TestId) ||
+                    !FGuid::ParseExact(TestId,EGuidFormats::Digits,Slot)) return Fail(TEXT("测试需要独立配置"));
+                const FString Path = FPaths::ProjectSavedDir()/TEXT("Automation")/Slot.ToString()/TEXT("DefaultTuning.ini");
+                auto* Sub = PC->GetLocalPlayer()->GetSubsystem<UGHDebugWindowSubsystem>();
+                if (!Phase)
+                {
+                    if (!Sub || Sub->GetWindow() || !GEngine->GameViewport->GetWindow())
+                        return Fail(TEXT("启动时应隐藏调参窗口"));
+                    auto& Slate = FSlateApplication::Get();
+                    Slate.ProcessWindowActivatedEvent(FWindowActivateEvent(FWindowActivateEvent::EA_Activate,
+                        GEngine->GameViewport->GetWindow().ToSharedRef()));
+                    Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::F10,FModifierKeysState(),0,false,0,0));
+                    if (!Sub->GetPanel()) return Fail(TEXT("按 F10 未打开调参窗口"));
+                    UE_LOG(LogTemp,Display,TEXT("DebugSave F10 opened writer=%d"),bWriter);
+                    ++Phase;
+                }
+                const auto Panel = Sub->GetPanel();
+                const auto Save = Panel ? SaveButton(Panel.ToSharedRef()) : nullptr;
+                if (!Save || (Phase==1 && Save->IsEnabled()!=bWriter)) return Fail(TEXT("保存按钮权限不符"));
+                if (!bWriter)
+                {
+                    if (Service->SaveDefaults().IsEmpty()) return Fail(TEXT("观察端可以写入仓库"));
+                    if (Store->Get(P::NewDiameter)!=210) return false;
+                    if (Store->Get(P::BaseFov)!=90) return Fail(TEXT("本局本机值污染观察端"));
+                }
+                else if (Phase==1)
+                {
+                    Panel->Edit(P::BaseFov,103);
+                    Panel->EditRelated(P::BuildRepeat,.35);
+                    Panel->Edit(P::InspectShot,1);
+                    if (Store->Get(P::BaseFov)!=103 || Store->Get(P::BuildRepeat)!=.35)
+                        return Fail(TEXT("本地参数没有即时生效"));
+                    Panel->BeginDrag(P::FoundationTurn);
+                    for (int32 N : {30,60,90,45}) Panel->Edit(P::FoundationTurn,N);
+                    Panel->EndDrag();
+                    ++Phase;
+                    return false;
+                }
+                else if (Phase==2)
+                {
+                    if (Store->Get(P::FoundationTurn)!=45) return false;
+                    Panel->Edit(P::SnapEnter,18);
+                    ++Phase;
+                    return false;
+                }
+                else if (Phase==3)
+                {
+                    if (Service->Last().Status!=TEXT("Invalid")) return false;
+                    Save->SimulateClick();
+                    FString Text;
+                    if (Store->Get(P::SnapEnter)!=10 || !FFileHelper::LoadFileToString(Text,*Path) ||
+                        Text.Contains(TEXT("FoundationTurn"))) return Fail(TEXT("无效草稿被保存或改变了生效值"));
+                    Panel->Edit(P::SnapExit,22);
+                    ++Phase;
+                    return false;
+                }
+                else if (Phase==4)
+                {
+                    if (Store->Get(P::SnapEnter)!=18) return false;
+                    Panel->Edit(P::NewDiameter,210);
+                    Save->SimulateClick();
+                    ++Phase;
+                    return false;
+                }
+                else
+                {
+                    if (Store->Get(P::NewDiameter)!=210) return false;
+                    if (!Panel->Feedback().Contains(TEXT("已保存"))) return Fail(*Panel->Feedback());
+                    Panel->Edit(P::BaseFov,96);
+                    Panel->Edit(P::BaseFov,0,true);
+                    if (Store->Get(P::BaseFov)!=103) return Fail(TEXT("恢复未采用刚保存的默认值"));
+                    // 模拟另一进程先改配置。本次保存必须拒绝，并保留对方的文件。
+                    FString SavedText, After;
+                    if (!FFileHelper::LoadFileToString(SavedText,*Path)) return Fail(TEXT("配置没有落盘"));
+                    const auto External = SavedText + TEXT("\n");
+                    const auto Utf8 = FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM;
+                    if (!FFileHelper::SaveStringToFile(External,*Path,Utf8)) return Fail(TEXT("无法准备配置冲突"));
+                    Panel->Edit(P::BaseFov,95);
+                    Save->SimulateClick();
+                    if (!Panel->Feedback().Contains(TEXT("外部修改")) || !FFileHelper::LoadFileToString(After,*Path) ||
+                        After != External) return Fail(TEXT("覆盖了外部修改"));
+                    if (!FFileHelper::SaveStringToFile(SavedText,*Path,Utf8)) return Fail(TEXT("无法还原隔离配置"));
+                }
+                if (Building::TurnDegrees(*World,Building::EPart::Foundation)!=45 ||
+                    Building::Tuning(*World).SnapEnterCm!=18 || Building::Tuning(*World).SnapExitCm!=22 ||
+                    State->GetChart().Home.DiameterM!=200) return Fail(TEXT("本次选位或下局参数生效时机错误"));
+                Sub->Close();
+            }
+            else if (Case == TEXT("DebugLocal"))
             {
                 auto* Camera = Cast<ACameraActor>(PC->GetViewTarget());
                 if (!Camera) return false;
@@ -115,8 +233,18 @@ namespace GH::DebugTests
                     {
                         if (Actual!=100.f) return Fail(TEXT("实测地表相机视角未保持 100 度"));
                         if (++Phase==7)
-                            View->OnMouseButtonDown(View->GetCachedGeometry(),
+                        {
+                            // 仅远程武器支持瞄准。调参窗口夺走焦点后，必须实际应用右键返回的捕获请求。
+                            Pawn->Equip(EGHHeldItem::BlockGun);
+                            if (Pawn->HeldItem()!=EGHHeldItem::BlockGun) return Fail(TEXT("未能装备试射枪"));
+                            auto& Slate = FSlateApplication::Get();
+                            FWidgetPath Path;
+                            if (!Slate.GeneratePathToWidgetUnchecked(View.ToSharedRef(),Path)) return Fail(TEXT("地表视图无法接收输入"));
+                            const FReply Reply = View->OnMouseButtonDown(View->GetCachedGeometry(),
                                 FPointerEvent(0,Point,Point,{Right},Right,0,FModifierKeysState()));
+                            Slate.ProcessReply(Path,Reply,nullptr,nullptr);
+                            if (!View->IsMouseLook()) return Fail(TEXT("右键未恢复环视"));
+                        }
                         return false;
                     }
                     if (Phase==7)
@@ -167,7 +295,9 @@ namespace GH::DebugTests
                 TArray<FGHDebugChange> Edits{{P::SnapEnter,14},{P::SnapExit,20}};
                 if (Case == TEXT("DebugPlacement"))
                     Edits.Append({{P::StoneWallCost,3},{P::ShellRadiusCm,60},{P::ShellDamage,22},{P::ShellInterval,.75},
-                        {P::BlueprintMaxParts,3},{P::BlueprintMaxRoots,3},{P::BlueprintRounds,4}});
+                        {P::BlueprintMaxParts,3},{P::BlueprintMaxRoots,3},{P::BlueprintRounds,4},
+                        {P::FoundationTurn,30},{P::WallTurn,180},{P::DecorTurn,45},{P::FenceTurn,60},
+                        {P::PlateTurn,180},{P::PostTurn,180}});
                 if (Case == TEXT("DebugDomains")) { Id=P::BuyMetalPrice; Expected=18; Edits={{Id,Expected}}; }
                 if (Case == TEXT("DebugCombat")) { Id=P::Power; Expected=25; Edits={{Id,Expected}}; }
                 if (Case == TEXT("DebugMovement")) { Id=P::Sprint; Expected=760; Edits={{Id,Expected}}; }
@@ -237,6 +367,14 @@ namespace GH::DebugTests
                         Store->Get(P::ShellRadiusCm)!=60 || Store->Get(P::ShellDamage)!=22 ||
                         Store->Get(P::ShellInterval)!=.75 || Store->Revision(P::ShellDamage)!=1))
                         return Fail(TEXT("改建、蓝图或炮击参数未整批同步"));
+                    if (Case == TEXT("DebugPlacement"))
+                    {
+                        using namespace Building;
+                        if (TurnDegrees(*World,EPart::Foundation)!=30 || TurnDegrees(*World,EPart::Wall)!=180 ||
+                            TurnDegrees(*World,EPart::Post)!=180 || TurnDegrees(*World,EPart::Fence)!=60 ||
+                            TurnDegrees(*World,EPart::Decor)!=45 || TurnDegrees(*World,EPart::Deck)!=180)
+                            return Fail(TEXT("旋转步长未整批同步"));
+                    }
                     if (Case == TEXT("DebugPlacement") && bWriter)
                     {
                         if (Phase == 2)
@@ -276,6 +414,8 @@ namespace GH::DebugTests
         return true; \
     }
 
+GH_DEBUG_NETWORK_TEST(DebugSave)
+GH_DEBUG_NETWORK_TEST(TuningRestart)
 GH_DEBUG_NETWORK_TEST(DebugLocal)
 GH_DEBUG_NETWORK_TEST(DebugAuthority)
 GH_DEBUG_NETWORK_TEST(DebugPlacement)

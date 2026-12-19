@@ -5,9 +5,10 @@
 // 尺寸同时决定网络姿态和端点网格。运行时可调的选位容差使用 Tuning(World)。
 namespace GH::Building::Geometry
 {
-    inline constexpr double Half = 200.;
+    inline constexpr double Half = Wall::OriginalWidth / 2;
     inline constexpr double Inset = 16.;
     inline constexpr double Seat = Half - Inset;
+    inline constexpr double WallSeat = Half - Wall::Thickness / 2;
     inline constexpr double WallHeight = Wall::CellHeight * Wall::OriginalRows;
     inline constexpr double BeamHeight = 30.;
     inline constexpr double PostHeight = WallHeight + BeamHeight;
@@ -32,6 +33,9 @@ namespace GH::Building::Geometry
 
     // 槽号 0–3 保留四角编号，4–7 对应同方向的边中点。
     inline FVector Pin(int32 Slot) { return Turn(FVector(Seat,Slot < 4 ? Seat : 0.,0.),Slot); }
+
+    // 整墙沿外边贴齐，角柱与相邻墙的端部共用接缝。
+    inline FVector WallPin(int32 Slot) { return Turn(FVector(WallSeat,0,0),Slot); }
 
     // 整板、开口板和屋顶互斥。自由件用居中坐标加偏置，局部 X、Y 各保留九位。
     inline uint64 SlotKey(int32 FloorId, uint8 Level, EPart Kind, int32 Slot, FIntPoint Offset)

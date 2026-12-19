@@ -170,7 +170,7 @@ namespace GH::MeleeCancel
                         if (Sent.Action!=EGHAction::CancelCharge || Sent.ChargeId!=Request)
                             return Fail(TEXT("失焦未取消按压"));
                         Slate.SetKeyboardFocus(View,EFocusCause::SetDirectly);
-                        if (!View->HasMouseCapture() && !Tap(EKeys::Escape))
+                        if (!View->HasMouseCapture() && !Tap(EKeys::P))
                             return Fail(TEXT("恢复环视失败"));
                         Next = Now+.35;
                         Step = EStep::Up;

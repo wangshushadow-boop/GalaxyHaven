@@ -70,11 +70,6 @@ void SGHDebugPanel::Construct(const FArguments&, UGHDebugComponent* Service, con
     Layout.GetString(TEXT("Panel"),TEXT("Search"),Search);
     if (!Layout.GetString(TEXT("Panel"),TEXT("Category"),Category)) Category=TEXT("Camera");
     Layout.GetBool(TEXT("Panel"),TEXT("Changed"),bChangedOnly);
-    if (!Layout.GetString(TEXT("Panel"),TEXT("Preset"),PresetName)) PresetName = Instance;
-    Layout.GetBool(TEXT("Panel"),TEXT("AutoLocal"),bApplyLocal);
-    bool bWatchFile = false;
-    Layout.GetBool(TEXT("Panel"),TEXT("Watch"),bWatchFile);
-    SetWatch(bWatchFile);
     TArray<FString> Groups{TEXT(""),TEXT("★"),TEXT("最近修改")};
     for (const auto& D : Definitions()) Groups.AddUnique(D.Domain);
     if (!Groups.Contains(Category)) Category.Empty();
@@ -92,7 +87,7 @@ void SGHDebugPanel::Construct(const FArguments&, UGHDebugComponent* Service, con
                 10, FLinearColor::White) ]
         ];
     }
-    Message = TEXT("本机参数即时生效。全服参数编辑后点「应用本组」。");
+    Message = TEXT("参数自动生效。首端可将已确认的改动保存为项目默认值。");
     Parameters =
         SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor(FLinearColor(.018f,.027f,.042f)).Padding(13)
@@ -120,17 +115,19 @@ void SGHDebugPanel::Construct(const FArguments&, UGHDebugComponent* Service, con
                 ]
                 + SHorizontalBox::Slot().AutoWidth()
                 [
-                    SNew(SButton).Text(INVTEXT("放弃草稿"))
-                    .IsEnabled_Lambda([this]{ return !Request && (!Draft.IsEmpty() || !InvalidInputs.IsEmpty()); })
-                    .OnClicked_Lambda([this]{ Discard(); Message = TEXT("已放弃草稿"); return FReply::Handled(); })
+                    SNew(SButton).Text(INVTEXT("放弃无效修改"))
+                    .Visibility_Lambda([this]{
+                        return !Request && (!Draft.IsEmpty() || !InvalidInputs.IsEmpty()) ? EVisibility::Visible : EVisibility::Collapsed;
+                    })
+                    .OnClicked_Lambda([this]{ Discard(); Message = TEXT("已放弃无效修改"); return FReply::Handled(); })
                 ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(6,0,0,0)
                 [
-                    SNew(SButton).Text_Lambda([this]{
-                        return Prepared.Num()>1 ? FText::FromString(FString::Printf(TEXT("应用 %d 组"),Prepared.Num())) : INVTEXT("应用本组");
-                    }).ButtonColorAndOpacity(FLinearColor(.07f,.39f,.51f))
-                    .IsEnabled_Lambda([this]{ return !Request && !Draft.IsEmpty() && InvalidInputs.IsEmpty(); })
-                    .OnClicked_Lambda([this]{ Apply(); return FReply::Handled(); })
+                    SNew(SButton).Tag(TEXT("SaveConfig")).Text(INVTEXT("保存配置"))
+                    .ToolTipText(INVTEXT("首端将已确认的参数写入 Config/DefaultTuning.ini。网络模拟、帧率限制及命中回看仅本局有效。"))
+                    .ButtonColorAndOpacity(FLinearColor(.07f,.39f,.51f))
+                    .IsEnabled_Lambda([this]{ return Component.IsValid() && Component->CanWrite() && !bSavePending; })
+                    .OnClicked_Lambda([this]{ SaveConfig(); return FReply::Handled(); })
                 ]
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0,0,0,6)[ HistoryBar() ]
@@ -149,7 +146,6 @@ void SGHDebugPanel::Construct(const FArguments&, UGHDebugComponent* Service, con
                 [ SNew(SScrollBox) + SScrollBox::Slot()
                     [ SNew(STextBlock).ColorAndOpacity(Muted).Text_Lambda([this]{ return FText::FromString(Report+Preview); }) ] ]
             ]
-            + SVerticalBox::Slot().AutoHeight()[ PresetBar() ]
             + SVerticalBox::Slot().AutoHeight().Padding(0,9,0,0)
             [
                 SNew(STextBlock).AutoWrapText(true)
@@ -206,8 +202,8 @@ TSharedRef<SWidget> SGHDebugPanel::ShortcutBar()
     auto Box=SNew(SVerticalBox);
     Box->AddSlot().AutoHeight().Padding(0,4,0,14)
         [GH::Debug::Label(TEXT("选择按键后按新组合键。按 Esc 取消。优先使用功能键，避免冲突。"))];
-    const TCHAR* Captions[]={TEXT("打开或唤回工具窗口"),TEXT("收藏首项减一档"),TEXT("收藏首项加一档"),TEXT("切换 A / B 方案")};
-    for (int32 I=0; I<4; ++I)
+    const TCHAR* Captions[]={TEXT("打开或唤回工具窗口"),TEXT("收藏首项减一档"),TEXT("收藏首项加一档")};
+    for (int32 I=0; I<UE_ARRAY_COUNT(Captions); ++I)
     {
         Box->AddSlot().AutoHeight().Padding(0,5)
         [
@@ -236,7 +232,7 @@ TSharedRef<SWidget> SGHDebugPanel::ShortcutBar()
         [
             SNew(SButton).Text(INVTEXT("恢复默认键位")).OnClicked_Lambda([this]{
                 *Keys=FGHDebugKeys();
-                KeyMessage=TEXT("已恢复 F10 / F6 / F7 / F8");
+                KeyMessage=TEXT("已恢复 F10 / F6 / F7");
                 return FReply::Handled();
             })
         ]
@@ -244,7 +240,7 @@ TSharedRef<SWidget> SGHDebugPanel::ShortcutBar()
         [ SNew(STextBlock).Text_Lambda([this]{ return FText::FromString(KeyMessage); }) ]
     ];
     Box->AddSlot().AutoHeight().Padding(0,12)
-        [ GH::Debug::Label(TEXT("微调与 A/B 在游戏窗口获得焦点且工具打开时生效。星标最近添加的参数排在首位。")) ];
+        [ GH::Debug::Label(TEXT("微调 在游戏窗口获得焦点且工具打开时生效。星标最近添加的参数排在首位。")) ];
     return SNew(SScrollBox) + SScrollBox::Slot().Padding(24)[Box];
 }
 
@@ -254,16 +250,13 @@ void SGHDebugPanel::SaveLayout(FConfigFile& Layout) const
     Layout.SetString(TEXT("Panel"),TEXT("Search"),*Search);
     Layout.SetString(TEXT("Panel"),TEXT("Category"),*Category);
     Layout.SetString(TEXT("Panel"),TEXT("Changed"),bChangedOnly ? TEXT("True") : TEXT("False"));
-    Layout.SetString(TEXT("Panel"),TEXT("Preset"),*PresetName);
-    Layout.SetBool(TEXT("Panel"),TEXT("Watch"),bWatch);
-    Layout.SetBool(TEXT("Panel"),TEXT("AutoLocal"),bApplyLocal);
 }
 
 void SGHDebugPanel::Disconnect()
 {
     if (Inspector) Inspector->Stop();
     Inspector.Reset();
-    SetWatch(false);
+    bSavePending = false;
     if (auto Handle = Throttle.Pin()) UnRegisterActiveTimer(Handle.ToSharedRef());
     Past.Reset();
     Future.Reset();
@@ -345,7 +338,7 @@ TSharedRef<SWidget> SGHDebugPanel::MakeRow(EGHParam Id)
         .BorderBackgroundColor(FLinearColor(.04f,.062f,.09f)).Padding(8,6).ToolTipText(FText::FromString(Tooltip))
         .Visibility_Lambda([this,Id]
         {
-            return !bChangedOnly || (Tuning.IsValid() && Tuning->HasOverride(Id)) ||
+            return !bChangedOnly || (Tuning.IsValid() && Tuning->Get(Id) != Tuning->SavedDefault(Id)) ||
                 Draft.ContainsByPredicate([Id](const auto& Change){ return Change.Id()==Id; })
                 ? EVisibility::Visible : EVisibility::Collapsed;
         })
@@ -376,9 +369,9 @@ TSharedRef<SWidget> SGHDebugPanel::MakeRow(EGHParam Id)
                         if (!FCString::Strcmp(D.Policy,TEXT("新世界")))
                             return FText::FromString(FString::Printf(TEXT("本局 %s    下次开服 %s    v%d"),
                                 *Number(Tuning->Baseline(D.Id)),*Number(Tuning->Get(D.Id)),Tuning->Revision(D.Id)));
-                        return FText::FromString(FString::Printf(TEXT("%s %s   基线 %s   %s  v%d"),
-                            Tuning->HasOverride(D.Id) ? TEXT("覆盖") : TEXT("本局"),
-                            *Number(Tuning->Get(D.Id)),*Number(Tuning->Baseline(D.Id)),D.Policy,Tuning->Revision(D.Id)));
+                        return FText::FromString(FString::Printf(TEXT("%s %s   默认 %s   %s  v%d"),
+                            Tuning->Get(D.Id) != Tuning->SavedDefault(D.Id) ? TEXT("已改") : TEXT("本局"),
+                            *Number(Tuning->Get(D.Id)),*Number(Tuning->SavedDefault(D.Id)),D.Policy,Tuning->Revision(D.Id)));
                     })
                 ]
             ]
@@ -420,7 +413,7 @@ TSharedRef<SWidget> SGHDebugPanel::MakeRow(EGHParam Id)
                             {
                                 if (N != Value(Id) || InvalidInputs.Contains(Id)) Edit(Id,N);
                             }
-                            else { InvalidInputs.Add(Id); Error = TEXT("请输入有限数值，或放弃本组草稿"); }
+                            else { InvalidInputs.Add(Id); Error = TEXT("请输入有限数值，或放弃无效修改"); }
                         })
                     ]
                 ]
@@ -446,23 +439,17 @@ double SGHDebugPanel::Value(EGHParam Id) const
 
 void SGHDebugPanel::Shortcut(int32 Direction)
 {
-    if (!Direction) { SwitchSlot(); return; }
+    if (!Direction) return;
     if (Favorites.IsEmpty()) { Error = TEXT("请先收藏一个参数"); return; }
     if (const auto* D = GH::Debug::Find(Favorites[0]))
     {
         Edit(D->Id,FMath::Clamp(Value(D->Id)+Direction*D->Step,D->Min,D->Max));
-        if (!D->Local() && Draft.Num() == 1 && Draft[0].Id() == D->Id && Error.IsEmpty() &&
-            !GH::Debug::Presets::NeedsReview(D->Id)) Apply();
     }
 }
 
 void SGHDebugPanel::EditRelated(EGHParam Id,double N)
 {
-    if (Request || !Prepared.IsEmpty() || HistoryAction || Id>=EGHParam::Count ||
-        (!Draft.IsEmpty() && !GH::Debug::Presets::SameGroup(Draft[0].Id(),Id))) return;
-    TGuardValue<bool> Group(bGroupLocal,true);
-    Edit(Id,N);
-    if (Error.IsEmpty() && !Draft.IsEmpty()) bLinkedDraft=true;
+    if (Id < EGHParam::Count && (InvalidInputs.Contains(Id) || N != Value(Id))) Edit(Id,N);
 }
 
 void SGHDebugPanel::Edit(EGHParam Id, double N, bool bReset)
@@ -470,7 +457,7 @@ void SGHDebugPanel::Edit(EGHParam Id, double N, bool bReset)
     using namespace GH::Debug;
     if (!Component.IsValid() || !Tuning.IsValid() || Id >= P::Count || !Prepared.IsEmpty() || HistoryAction) return;
     const auto& D = Def(Id);
-    if (!bFlushing && Drag == Id && !FCString::Strcmp(D.Policy,TEXT("下一步")) && !bReset)
+    if (!bFlushing && Drag == Id && !D.Local() && !bReset)
     {
         Latest = N;
         if (!Throttle.IsValid()) Throttle = RegisterActiveTimer(.05f,FWidgetActiveTimerDelegate::CreateSP(this,&SGHDebugPanel::FlushDrag));
@@ -485,13 +472,18 @@ void SGHDebugPanel::Edit(EGHParam Id, double N, bool bReset)
             D.Integer ? TEXT("整数") : TEXT("数值"));
         return;
     }
+    if (bReset && Tuning->SavedDefault(Id) != Tuning->Baseline(Id))
+    {
+        N = Tuning->SavedDefault(Id);
+        bReset = false;
+    }
     InvalidInputs.Remove(Id);
     if (!Draft.IsEmpty())
     {
         const auto& First = Def(Draft[0].Id());
         if (FCString::Strcmp(First.Domain,D.Domain) || FCString::Strcmp(First.Policy,D.Policy))
         {
-            Error = FString::Printf(TEXT("请先应用或放弃 %s 草稿"),First.Domain);
+            Error = FString::Printf(TEXT("请先修正或放弃 %s 的无效修改"),First.Domain);
             return;
         }
     }
@@ -500,15 +492,29 @@ void SGHDebugPanel::Edit(EGHParam Id, double N, bool bReset)
     Draft.Emplace(Id,N,bReset);
     Error.Reset();
     Report.Reset();
-    Message = FString::Printf(TEXT("%s  ·  %d 项待应用   %s   v%d"),D.Domain,Draft.Num(),D.Policy,Base);
     if (!InvalidInputs.IsEmpty())
     {
-        Error=TEXT("组中仍有无效输入，请更正或放弃草稿");
+        Error=TEXT("组中仍有无效输入，请更正或放弃无效修改");
         RefreshPreview();
         return;
     }
-    if (D.Local() && !bGroupLocal && !bLinkedDraft) Apply();
-    else RefreshPreview();
+    Apply();
+}
+
+void SGHDebugPanel::SaveConfig()
+{
+    if (!Component.IsValid() || !Tuning.IsValid()) return;
+    if (!Component->CanWrite()) { bSavePending = false; Error = TEXT("仅授权客户端可保存配置"); return; }
+    // 文本框失焦时可能刚发出修改。保留本次点击，收到最后一笔回执再落盘。
+    bSavePending = Request || Latest.IsSet();
+    if (bSavePending) { Message = TEXT("等待专服确认后保存配置"); return; }
+    if (!Draft.IsEmpty() || !InvalidInputs.IsEmpty())
+    {
+        if (Error.IsEmpty()) Error = TEXT("还有未生效的修改，请先修正");
+        return;
+    }
+    Error = Component->SaveDefaults();
+    if (Error.IsEmpty()) Message = TEXT("已保存至 Config/DefaultTuning.ini。新世界参数下次开服生效。");
 }
 
 void SGHDebugPanel::Discard()
@@ -519,7 +525,6 @@ void SGHDebugPanel::Discard()
     Preview.Reset();
     Report.Reset();
     HistoryAction = 0;
-    bLinkedDraft = false;
     bAutoCommit = false;
     Request = 0;
     Base = -1;
@@ -546,7 +551,7 @@ void SGHDebugPanel::Submit()
     for (const auto& C : Draft)
         Before.Changes.Emplace(C.Id(),Tuning->Get(C.Id()),!Tuning->HasOverride(C.Id()));
     Request = Component->Submit(Draft,Base);
-    if (!Request) { Error = TEXT("提交失败，请检查连接与权限"); return; }
+    if (!Request) { bSavePending = false; Error = TEXT("提交失败，请检查连接与权限"); return; }
     Message = FString::Printf(TEXT("等待回执  #%d"),Request);
     // 本机提交在 Submit 返回前广播，拿到编号之后只认匹配的结果。
     if (Component->Last().Request == Request) Received(Component->Last());
@@ -559,24 +564,27 @@ void SGHDebugPanel::Received(const FGHDebugReply& Reply)
     if (Reply.Ok())
     {
         if (Reply.Status==TEXT("Applied")) Remember(Reply);
-        Message = FString::Printf(TEXT("%s   ·   #%d    v%d"),*Reply.Status,Reply.Request,Reply.Revision);
+        const auto& Item = GH::Debug::Def(Draft[0].Id());
+        const auto* State = !GH::Debug::Persistent(Item.Id) ? TEXT("仅本局有效") :
+            Tuning->Get(Item.Id) != Tuning->SavedDefault(Item.Id) ? TEXT("已修改，尚未保存") : TEXT("已恢复默认值");
+        Message = FString::Printf(TEXT("%s  ·  %s  ·  %s    v%d"), Item.Label, State, Item.Policy, Reply.Revision);
         if (bAutoCommit)
         {
-            const auto& D = GH::Debug::Def(Draft[0].Id());
-            Report += FString::Printf(TEXT("%s  %s  %s\n"),D.Domain,D.Policy,*Message);
+            Report += Message + TEXT("\n");
             Prepared.RemoveAt(0);
-            for (auto& Item : Prepared)
-                if (!FCString::Strcmp(GH::Debug::Def(Item.Changes[0].Id()).Domain,D.Domain)) Item.Base = Reply.Revision;
+            for (auto& Group : Prepared)
+                if (!FCString::Strcmp(GH::Debug::Def(Group.Changes[0].Id()).Domain,Item.Domain)) Group.Base = Reply.Revision;
             if (!Prepared.IsEmpty()) { SelectGroup(); Apply(); return; }
         }
         const FString Summary = MoveTemp(Report);
         Discard();
         Report = Summary;
+        if (bSavePending && !Latest.IsSet()) SaveConfig();
     }
     else
     {
         Error = Reply.Status + TEXT("    ") + Reply.Detail;
-        Latest.Reset();
+        bSavePending = false;
         RefreshPreview();
     }
 }

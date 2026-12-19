@@ -27,7 +27,10 @@ namespace GH::Building::BlastTest
     bool Check(const AGHGalaxyGameState& State, int32 Rev, int32& Solid, int32& Boxes)
     {
         const auto& Parts = State.GetHomePieces();
-        if (Parts.Num() != 2) return false;
+        if (Parts.Num() != (Rev == 5 ? 3 : 2)) return false;
+        // 4 米墙第二发之后，顶行第 19 列仍在两球之外，却与下方断开。
+        if (Rev == 5 && (Parts[2].Id != 3 || Parts[2].GroupId != 3 || Parts[2].WallId != 2 ||
+            Parts[2].Body.IsValid() || Parts[2].Cells.Num() != Wall::Count)) return false;
         const auto& Base = Parts[0];
         const auto& P = Parts[1];
         if (!Base.Fixed() || Base.Id != 1 || Base.Kind != EPart::Foundation || !Base.Body.IsValid() ||
@@ -54,6 +57,12 @@ namespace GH::Building::BlastTest
             bool bKeep = Wall::Original(I) && I != Hole;
             for (int32 Shot = 0; Shot < Rev - 3; ++Shot)
                 bKeep &= !AffectedBy(Shot);
+            if (Rev == 5)
+            {
+                const bool bDetached = I == 12 * Wall::Columns + 19;
+                if (Parts[2].Cells[I] != uint8(bDetached) || (bDetached && !bKeep)) return false;
+                bKeep &= !bDetached;
+            }
             if (P.Cells[I] != uint8(bKeep)) return false;
             const FVector C = Pose.TransformPosition(Cell);
             State.GetWorld()->LineTraceMultiByObjectType(Hits, C + Offset, C - Offset,

@@ -204,7 +204,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
             + SHorizontalBox::Slot().AutoWidth()
             [
                 SNew(SButton).Tag("CampOpen").ButtonStyle(Button()).TextStyle(Action()).IsFocusable(false)
-                .Text(INVTEXT("J   营地")).ButtonColorAndOpacity(Cyan).ForegroundColor(Ink)
+                .Text_Lambda([this]{return Preferences->Hint(INVTEXT("J   营地"),true);}).ButtonColorAndOpacity(Cyan).ForegroundColor(Ink)
                 .ContentPadding(FMargin(12,6)).OnClicked(this,&SGHPlanetView::ToggleCamp)
             ]
             + SHorizontalBox::Slot().AutoWidth().Padding(9,0).VAlign(VAlign_Center)
@@ -222,13 +222,13 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
             SNew(STextBlock).Visibility(EVisibility::HitTestInvisible).ColorAndOpacity(Gold)
             .ShadowColorAndOpacity(Ink).ShadowOffset(FVector2D(1,1)).Font(FCoreStyle::GetDefaultFontStyle("Bold",11))
             .Text_Lambda([this,Journal]{
-                if (!Journal.IsValid() || !Walker.IsValid()) return FText::GetEmpty();
+                if (!Journal.IsValid() || !Walker.IsValid() || !Preferences->On(GH::Options::EId::Quest)) return FText::GetEmpty();
                 const auto& State = Journal->State();
                 const auto& Reply = Journal->Last();
                 const auto* Beast = IsValid(State.Camp) ? State.Camp->Beast.Get() : nullptr;
                 const bool Riding = Walker->Mount().IsMounted();
                 const bool Bow = Walker->HeldItem() == EGHHeldItem::Bow;
-                if (Riding && !Bow) return INVTEXT("独轮车    H  下车");
+                if (Riding && !Bow) return Preferences->Hint(INVTEXT("独轮车    H  下车"));
                 const auto& Moves = Walker->Actions();
                 const auto Motion = Moves.Current();
                 FString Hint = Riding ? TEXT("独轮车    H  下车") :
@@ -250,7 +250,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                 if (Reply.Id && Reply.Id == Journal->LastRequest().Id && Reply.Result != EGHResult::Success &&
                     (Reply.Action == EGHAction::Attack || Reply.Action >= EGHAction::Dash))
                     Hint += TEXT("\n") + GH::Camp::ReplyText(*Journal.Get()).ToString();
-                return FText::FromString(Hint);
+                return Preferences->Hint(FText::FromString(Hint));
             })
         ];
 }
@@ -408,7 +408,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                             [
                                 SNew(SButton).Tag("CampClose").IsFocusable(false).ButtonStyle(Button()).TextStyle(Action())
                                 .ButtonColorAndOpacity(Ink).ForegroundColor(Light).ContentPadding(FMargin(12,7))
-                                .Text(INVTEXT("J / Esc   关闭")).OnClicked(this,&SGHPlanetView::ToggleCamp)
+                                .Text_Lambda([this]{return Preferences->Hint(INVTEXT("J / Esc   关闭"),true);}).OnClicked(this,&SGHPlanetView::ToggleCamp)
                             ]
                         ]
                         + SVerticalBox::Slot().AutoHeight().Padding(6,4,6,9)

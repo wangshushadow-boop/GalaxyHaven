@@ -59,7 +59,6 @@ aside { background: var(--panel); padding: 20px; border: 1px solid var(--line); 
 .diff b { display: block; color: var(--fg); font-weight: 500 }
 #warning { margin: 10px 0; color: #ffc58f }
 .actions { margin: 14px 0 21px }
-#apply { flex: 1; background: var(--accent); color: #072a2a; border-color: transparent; font-weight: 650 }
 output, .meta { display: block; margin-top: 9px; overflow-wrap: anywhere }
 .meta { border-top: 1px solid var(--line); padding-top: 15px }
 @media (max-width: 1000px) {

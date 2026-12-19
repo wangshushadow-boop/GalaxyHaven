@@ -28,6 +28,15 @@ bool FGHDebugStructureTest::RunTest(const FString&)
         Batch.Changes = MoveTemp(Changes);
         return Store->Apply(Batch, false, bPreview);
     };
+    TestTrue(TEXT("非整档角度整批拒绝，旧朝向和版本不受影响"),
+        !Apply({{P::FoundationTurn,45},{P::WallTurn,135}}).Ok() &&
+        !Apply({{P::FoundationTurn,20}}).Ok() &&
+        Store->Get(P::FoundationTurn) == 15. && Store->Get(P::WallTurn) == 90. &&
+        Store->Revision(P::SnapEnter) == 0);
+    TestTrue(TEXT("上下限合法，仅试算不修改步长"),
+        Apply({{P::FoundationTurn,180},{P::WallTurn,180},{P::DecorTurn,15}},true).Ok() &&
+        Store->Get(P::WallTurn) == 90. && Store->Revision(P::SnapEnter) == 0);
+
     auto& Pieces = State->HomePieces;
     Pieces.SetNum(2);
     Pieces[0].Id = Pieces[0].FloorId = 1;

@@ -10,6 +10,7 @@
 #include "Building/GHBlockMaterial.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Rendering/DrawElements.h"
@@ -27,6 +28,8 @@
 #include "Widgets/Text/STextBlock.h"
 
 #define LOCTEXT_NAMESPACE "GHFlightHUD"
+
+using HUDOption = GH::Options::EId;
 
 namespace
 {
@@ -157,7 +160,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
         + SHorizontalBox::Slot().AutoWidth()
         [
             SNew(SButton).Tag(TEXT("BackToParts")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(9,10))
-            .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Cyan).Text(LOCTEXT("BackToParts","G 构件"))
+            .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Cyan).Text_Lambda([this]{return Preferences->Hint(INVTEXT("G 构件"),true);})
             .OnClicked(this,&SGHPlanetView::ToggleBlockMode)
         ]
         + SHorizontalBox::Slot().AutoWidth().Padding(7,0)
@@ -169,8 +172,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
             {
                 const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
                 const auto Item = GH::Building::Block::Resource(BlockMaterial);
-                return FText::Format(LOCTEXT("BlockStock","C {0} ×{1}"), FText::FromString(GH::Inventory::Resources[Item].Name),
-                    Bag ? Bag->GetSnapshot().Quantity(Item) : 0);
+                return FText::Format(LOCTEXT("BlockStock","{2} {0} ×{1}"), FText::FromString(GH::Inventory::Resources[Item].Name),
+                    Bag ? Bag->GetSnapshot().Quantity(Item) : 0,Preferences->Label(EKeys::C));
             })
         ]
         + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Place, "BlockPlace", LOCTEXT("BlockPlace","单放"))]
@@ -209,14 +212,17 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                 Walker.IsValid() && Walker->GetWinch().B.Id : CanRotate(); })
             .Text_Lambda([this]
             {
+                FText Action;
                 if (ActionMode == EGHBuildAction::Winch)
-                    return Walker.IsValid() && Walker->GetWinch().bReeling ?
-                        LOCTEXT("PauseWinch","R 暂停") : LOCTEXT("ReelWinch","R 收绳");
-                if (ActionMode == EGHBuildAction::StrikeJoint)
-                    return JointIndex ? LOCTEXT("SwitchToA","R 切到 A") : LOCTEXT("SwitchToB","R 切到 B");
-                if (ActionMode == EGHBuildAction::Cut) return LOCTEXT("NextOpening","R 换形状");
-                if (IsGridTool()) return FText::Format(LOCTEXT("GridMode","R {0}"), GridModeName());
-                return SlotCount(Part) ? LOCTEXT("Cycle","R 换位") : LOCTEXT("TurnBuild","R 旋转");
+                    Action = Walker.IsValid() && Walker->GetWinch().bReeling ? INVTEXT("暂停") : INVTEXT("收绳");
+                else if (ActionMode == EGHBuildAction::StrikeJoint)
+                    Action = JointIndex ? INVTEXT("切到 A") : INVTEXT("切到 B");
+                else if (ActionMode == EGHBuildAction::Cut) Action = INVTEXT("换形状");
+                else if (IsGridTool()) Action = GridModeName();
+                else if ((Part == EPart::Wall || Part == EPart::Foundation) && Walker.IsValid())
+                    Action = FText::Format(INVTEXT("转 {0}°"), TurnStep(Part));
+                else Action = SlotCount(Part) ? INVTEXT("换位") : INVTEXT("旋转");
+                return FText::Format(INVTEXT("{0} {1}"),Preferences->Label(EKeys::R),Action);
             })
             .OnClicked_Lambda([this] { return ActionMode == EGHBuildAction::Winch ?
                 ControlWinch(EGHBuildAction::Reel) : RotatePart(); })
@@ -224,10 +230,11 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
         + SHorizontalBox::Slot().AutoWidth()
         [
             SNew(SButton).Tag(TEXT("TurnInPlace")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(6,10))
-            .Visibility_Lambda([this] { return ActionMode == EGHBuildAction::Place && SlotCount(Part) ?
+            .Visibility_Lambda([this] { return ActionMode == EGHBuildAction::Place && Part != EPart::Wall && SlotCount(Part) ?
                 EVisibility::Visible : EVisibility::Collapsed; })
             .IsFocusable(false).ButtonColorAndOpacity(Ink).ForegroundColor(Cyan)
-            .Text_Lambda([this] { return Part == EPart::Post ? INVTEXT("转向 90°") : INVTEXT("翻面"); })
+            .Text_Lambda([this] { return Part == EPart::Post && Walker.IsValid() ?
+                FText::Format(INVTEXT("转向 {0}°"), TurnStep(Part)) : INVTEXT("翻面"); })
             .OnClicked_Lambda([this] { return RotatePart(1,true); })
         ]
         + SHorizontalBox::Slot().AutoWidth()[WallButton(EGHBuildAction::Reinforce,"Reinforce",INVTEXT("改石墙"))]
@@ -239,7 +246,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                 EVisibility::Visible : EVisibility::Collapsed; })
             .IsFocusable(false).ButtonColorAndOpacity(Ink).ForegroundColor(Gold)
             .Text_Lambda([this] { return ActionMode == EGHBuildAction::Dismantle ?
-                LOCTEXT("SelectJoint","Y 敲击柱脚") : LOCTEXT("SelectRemoval","拆除"); })
+                Preferences->Hint(INVTEXT("Y 敲击柱脚"),true) : LOCTEXT("SelectRemoval","拆除"); })
             .OnClicked_Lambda([this] { return SelectAction(ActionMode == EGHBuildAction::Dismantle ?
                 EGHBuildAction::StrikeJoint : EGHBuildAction::Dismantle); })
         ]
@@ -248,7 +255,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
             SNew(SButton).Tag(TEXT("ReleaseWinch")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(5,10))
             .Visibility_Lambda([this] { return ActionMode == EGHBuildAction::Winch ? EVisibility::Visible : EVisibility::Collapsed; })
             .IsEnabled_Lambda([this] { return Walker.IsValid() && Walker->GetWinch().A.Id; })
-            .IsFocusable(false).ButtonColorAndOpacity(Ink).ForegroundColor(Alert).Text(LOCTEXT("ReleaseWinch","X 解除"))
+            .IsFocusable(false).ButtonColorAndOpacity(Ink).ForegroundColor(Alert).Text_Lambda([this]{return Preferences->Hint(INVTEXT("X 解除"),true);})
             .OnClicked_Lambda([this] { return ControlWinch(EGHBuildAction::Release); })
         ];
 
@@ -288,7 +295,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
             SNew(SButton).Tag(TEXT("OpenMaterials")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(12,10))
             .Visibility_Lambda([this] { return bWalking ? EVisibility::Visible : EVisibility::Collapsed; })
             .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Cyan)
-            .Text(INVTEXT("Tab  背包")).OnClicked(this,&SGHPlanetView::ToggleBag,GH::Pack::EPage::All)
+            .Text_Lambda([this]{return FText::Format(INVTEXT("{0}  背包"),Preferences->Label(EKeys::Tab));}).OnClicked(this,&SGHPlanetView::ToggleBag,GH::Pack::EPage::All)
         ]
         + SHorizontalBox::Slot().AutoWidth().Padding(0,0,7,0)
         [
@@ -336,12 +343,12 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                     [
                         SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(Gold)
                         .Padding(FMargin(6,1))
-                        [SNew(STextBlock).Text(INVTEXT("B")).Font(FCoreStyle::GetDefaultFontStyle("Bold",12)).ColorAndOpacity(Ink)]
+                        [SNew(STextBlock).Text_Lambda([this]{return Preferences->Label(EKeys::B);}).Font(FCoreStyle::GetDefaultFontStyle("Bold",12)).ColorAndOpacity(Ink)]
                     ]
                     + SHorizontalBox::Slot().AutoWidth().Padding(9,0,0,0).VAlign(VAlign_Center)
                     [
                         SNew(STextBlock).ColorAndOpacity(Gold).Font(FCoreStyle::GetDefaultFontStyle("Bold",13))
-                        .Text(LOCTEXT("Finish","收起"))
+                        .Text(INVTEXT("选件"))
                     ]
                 ]
             ]
@@ -373,13 +380,26 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
 
     const auto Pack = SNew(GH::Pack::SFieldPack,Player->FindComponentByClass<UGHInventoryComponent>(),this);
     if (!Bindings) Bindings = MakeShared<GH::Pack::FHotbar>();
-    Hotbar = SNew(GH::Pack::SHotbar,Bindings.ToSharedRef(),Pack);
+    Hotbar = SNew(GH::Pack::SHotbar,Bindings.ToSharedRef(),Pack)
+        .Preferences(Preferences).OnUse(this,&SGHPlanetView::UseHotbar);
+    Hotbar->SetColorAndOpacity(TAttribute<FLinearColor>::CreateLambda([this] {
+        return FLinearColor::White.CopyWithNewOpacity(Preferences->Get(HUDOption::BarAlpha));
+    }));
+    const auto BarWidth = [this] { return float(.63 * Preferences->Get(HUDOption::BarSize)); };
+    const auto SideWidth = [BarWidth] { return (1.f-BarWidth())*.5f; };
     const auto Vitals = [this](bool bHealth)
     {
         static const auto Style = FProgressBarStyle()
             .SetBackgroundImage(FSlateRoundedBoxBrush(Ink.CopyWithNewOpacity(.84f),5.f,Muted,1.f))
             .SetFillImage(FSlateRoundedBoxBrush(Cyan,4.f));
-        return SNew(SHorizontalBox)
+        return SNew(SHorizontalBox).Visibility_Lambda([this,bHealth] {
+            const int32 Mode = int32(Preferences->Get(HUDOption::Vitals));
+            if (Mode==2 || !Walker.IsValid()) return EVisibility::Hidden;
+            if (Mode==1 && (bHealth ? Walker->Health() : Walker->Stamina()) >=
+                GH::Debug::Read(Walker->GetWorld(),bHealth ? EGHParam::HealthLimit : EGHParam::StaminaLimit))
+                return EVisibility::Hidden;
+            return EVisibility::HitTestInvisible;
+        })
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
             [
                 SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",13))
@@ -405,27 +425,40 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
     };
     const auto BarVisibility = [this] {
         return bNetworkPlayer && bWalking && Walker.IsValid() && !bCampOpen && !BlueprintActive()
-            ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+            ? (IsMouseLook() || PressedEntry ? EVisibility::HitTestInvisible : EVisibility::SelfHitTestInvisible)
+            : EVisibility::Collapsed;
     };
     const auto Surface = SNew(SOverlay)
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(26,23)[Location]
         + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(26,23)[Navigation]
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(26,93)[BuildCampShortcut()]
+        + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(26,126)
+        [
+            SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",11)).ColorAndOpacity(Cyan)
+            .ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(Ink).Visibility(EVisibility::HitTestInvisible)
+            .Text_Lambda([this] {
+                FString Stats;
+                if (Preferences->On(HUDOption::FPS)) Stats = FString::Printf(TEXT("%.0f FPS"),SmoothedFPS);
+                if (Preferences->On(HUDOption::Ping) && Player.IsValid() && Player->GetPlayerState<APlayerState>())
+                    Stats += FString::Printf(TEXT("    %.0f ms"),Player->GetPlayerState<APlayerState>()->GetPingInMilliseconds());
+                return FText::FromString(Stats);
+            })
+        ]
         + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(0,144)
         [
             SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",13)).ColorAndOpacity(Cyan)
             .ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(Ink).Visibility(EVisibility::HitTestInvisible)
             .Text_Lambda([this]
             {
-                if (bBagOpen || !bWalking || !NearbyItem.IsValid() || !NearbyItem->Contents.Count) return FText::GetEmpty();
-                return FText::Format(INVTEXT("F   拾取 {0} × {1}"),GH::Pack::Label(NearbyItem->Contents.Item()),
-                    FText::AsNumber(NearbyItem->Contents.Count));
+                if (!Preferences->On(HUDOption::Names) || bBagOpen || !bWalking || !NearbyItem.IsValid() || !NearbyItem->Contents.Count) return FText::GetEmpty();
+                return FText::Format(INVTEXT("{2}{0} × {1}"),GH::Pack::Label(NearbyItem->Contents.Item()),
+                    FText::AsNumber(NearbyItem->Contents.Count),Preferences->Hint(INVTEXT("F   拾取 ")));
             })
         ]
         + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(0,114)
         [
             SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",13)).ColorAndOpacity(Gold)
-            .ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(Ink).Text(INVTEXT("E   打开私人箱子"))
+            .ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(Ink).Text_Lambda([this]{return Preferences->Hint(INVTEXT("E   打开私人箱子"));})
             .Visibility_Lambda([this]
             {
                 auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
@@ -470,45 +503,50 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                 [SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",10)).ColorAndOpacity(Cyan)
                     .Text_Lambda([this]
                     {
-                        using GH::Pack::EEntry;
-                        if (bNetworkPlayer && IsMouseLook() && Walker.IsValid() &&
-                            GH::Planet::CanMelee(Walker->HeldItem()) && !Walker->Mount().IsMounted())
+                        if (!Preferences->On(HUDOption::Hints)) return FText::GetEmpty();
+                        const auto ToolHint = [this]() -> FText
                         {
-                            if (FPlatformTime::Seconds() < MeleeNoticeUntil) return MeleeNotice;
-                        }
-                        switch (HeldEntry())
-                        {
-                        case EEntry::Dig: return INVTEXT("左键 挖掘    X 收起");
-                        case EEntry::Fill: return INVTEXT("左键 填充    X 收起");
-                        case EEntry::Tunnel: return INVTEXT("左键 开凿    X 收起");
-                        case EEntry::Sword: return INVTEXT("左键 挥剑 / 连招    按住 蓄力    X 收起");
-                        case EEntry::Bow:
-                        {
-                            const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-                            if (!Bag || !Walker.IsValid()) return FText::GetEmpty();
-                            const auto& Hands = Walker->Hands();
-                            const auto& Seat = Walker->Mount();
-                            const int32 Count = Bag->ArrowCount();
-                            const FText Notice = Hands.BowNotice();
-                            if (Hands.DrawingBow())
-                                return FText::FromString(FString::Printf(TEXT("箭 %d    蓄力 %d%%    剩 %.1f 秒    %s"),
-                                    Count,FMath::RoundToInt(Hands.BowCharge()*100),Hands.BowRemaining(),
-                                    Notice.IsEmpty() ? TEXT("松手发射    X 收弓") : *Notice.ToString()));
-                            if (!Notice.IsEmpty())
-                                return FText::Format(INVTEXT("箭 {0}    {1}"),FText::AsNumber(Count),Notice);
-                            if (Count && Hands.BowCooldown() > 0.)
-                                return FText::FromString(FString::Printf(TEXT("箭 %d    再次开弓 %.1f 秒"),Count,Hands.BowCooldown()));
-                            const TCHAR* Hint = Seat.IsMounted() && !Seat.CanHoldBow() ? TEXT("当前座位不允许骑射") :
-                                bOutsideBowSeat ? TEXT("超出骑射角度") : !Count ? TEXT("箭已用完") : TEXT("右键瞄准    按住左键拉弓");
-                            const int32 Cost = int32(GH::Debug::Read(Walker->GetWorld(),EGHParam::BowWood));
-                            const FString Refill = Seat.IsMounted() ? TEXT("下车制箭") :
-                                FString::Printf(TEXT("R 制箭（%d 木材）"),Cost);
-                            return FText::FromString(FString::Printf(TEXT("箭 %d    %s    %s"),Count,Hint,*Refill));
-                        }
-                        case EEntry::Gun: return bShell ? INVTEXT("左键 炮击积木    R 换单发    X 收起") :
-                            INVTEXT("左键 试射积木    R 换炮击    X 收起");
-                        default: return INVTEXT("Tab 选择装备");
-                        }
+                            using GH::Pack::EEntry;
+                            if (bNetworkPlayer && IsMouseLook() && Walker.IsValid() &&
+                                GH::Planet::CanMelee(Walker->HeldItem()) && !Walker->Mount().IsMounted())
+                            {
+                                if (FPlatformTime::Seconds() < MeleeNoticeUntil) return MeleeNotice;
+                            }
+                            switch (HeldEntry())
+                            {
+                            case EEntry::Dig: return INVTEXT("左键 挖掘    X 收起");
+                            case EEntry::Fill: return INVTEXT("左键 填充    X 收起");
+                            case EEntry::Tunnel: return INVTEXT("左键 开凿    X 收起");
+                            case EEntry::Sword: return INVTEXT("左键 挥剑 / 连招    按住 蓄力    X 收起");
+                            case EEntry::Bow:
+                            {
+                                const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+                                if (!Bag || !Walker.IsValid()) return FText::GetEmpty();
+                                const auto& Hands = Walker->Hands();
+                                const auto& Seat = Walker->Mount();
+                                const int32 Count = Bag->ArrowCount();
+                                const FText Notice = Hands.BowNotice();
+                                if (Hands.DrawingBow())
+                                    return FText::FromString(FString::Printf(TEXT("箭 %d    蓄力 %d%%    剩 %.1f 秒    %s"),
+                                        Count,FMath::RoundToInt(Hands.BowCharge()*100),Hands.BowRemaining(),
+                                        Notice.IsEmpty() ? TEXT("松手发射    X 收弓") : *Notice.ToString()));
+                                if (!Notice.IsEmpty())
+                                    return FText::Format(INVTEXT("箭 {0}    {1}"),FText::AsNumber(Count),Notice);
+                                if (Count && Hands.BowCooldown() > 0.)
+                                    return FText::FromString(FString::Printf(TEXT("箭 %d    再次开弓 %.1f 秒"),Count,Hands.BowCooldown()));
+                                const TCHAR* Hint = Seat.IsMounted() && !Seat.CanHoldBow() ? TEXT("当前座位不允许骑射") :
+                                    bOutsideBowSeat ? TEXT("超出骑射角度") : !Count ? TEXT("箭已用完") : TEXT("右键瞄准    按住左键拉弓");
+                                const int32 Cost = int32(GH::Debug::Read(Walker->GetWorld(),EGHParam::BowWood));
+                                const FString Refill = Seat.IsMounted() ? TEXT("下车制箭") :
+                                    FString::Printf(TEXT("R 制箭（%d 木材）"),Cost);
+                                return FText::FromString(FString::Printf(TEXT("箭 %d    %s    %s"),Count,Hint,*Refill));
+                            }
+                            case EEntry::Gun: return bShell ? INVTEXT("左键 炮击积木    R 换单发    X 收起") :
+                                INVTEXT("左键 试射积木    R 换炮击    X 收起");
+                            default: return INVTEXT("Tab 选择装备");
+                            }
+                        };
+                        return Preferences->Hint(ToolHint());
                     })]
             ]
         ]
@@ -565,19 +603,25 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                         .Text_Lambda([this]
                         {
                             if (!bWalking || !Walker.IsValid()) return FText::GetEmpty();
-                            if (StrokeStart || bPulling) return BrushHint;
+                            if (ConfirmTarget && FPlatformTime::Seconds() <= ConfirmUntil)
+                                return INVTEXT("再次点击确认拆除");
+                            const bool bRejected = Walker->WasBrushRejected() && !Walker->GetBrushFeedback().IsEmpty();
+                            const bool bFailure = bBuilding && (bRejected || (!BuildPreview && Walker->GetBrushFeedback().IsEmpty()));
+                            if (bFailure && !Preferences->On(HUDOption::Errors)) return FText::GetEmpty();
+                            const FText Tip = Preferences->Hint(BrushHint, bFailure);
+                            if (StrokeStart || bPulling) return Tip;
                             if ((ActionMode == EGHBuildAction::Blast || ActionMode == EGHBuildAction::StrikeJoint) &&
                                 Walker->GetBuildReply().Action != ActionMode)
-                                return BrushHint;
+                                return Tip;
                             const FText Feedback = Walker->GetBrushFeedback();
                             if ((ActionMode == EGHBuildAction::Winch || ActionMode == EGHBuildAction::StrikeJoint ||
                                  ActionMode == EGHBuildAction::Reinforce || ActionMode == EGHBuildAction::DoorFrame || IsShooting()) &&
-                                !Feedback.IsEmpty() && !BrushHint.IsEmpty())
-                                return FText::Format(LOCTEXT("ToolNotice","{0}   ·   {1}"), Feedback, BrushHint);
+                                !Feedback.IsEmpty() && !Tip.IsEmpty())
+                                return FText::Format(LOCTEXT("ToolNotice","{0}   ·   {1}"), Feedback, Tip);
                             if ((ActionMode == EGHBuildAction::Dismantle || ActionMode == EGHBuildAction::Blast) &&
-                                BuildPreview.IsSet() && !Feedback.IsEmpty())
-                                return FText::Format(LOCTEXT("RemovalNotice","{0}   ·   {1}"), Feedback, BrushHint);
-                            return Feedback.IsEmpty() ? BrushHint : Feedback;
+                                BuildPreview.IsSet() && !Feedback.IsEmpty() && !Tip.IsEmpty())
+                                return FText::Format(LOCTEXT("RemovalNotice","{0}   ·   {1}"), Feedback, Tip);
+                            return Feedback.IsEmpty() ? Tip : Feedback;
                         })
                     ]
                     + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[Orbit]
@@ -605,7 +649,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
             + SVerticalBox::Slot().FillHeight(.13f)
             [
                 SNew(SHorizontalBox).Visibility_Lambda(BarVisibility)
-                + SHorizontalBox::Slot().FillWidth(.185f).Padding(16,0,12,0)
+                + SHorizontalBox::Slot().FillWidth(TAttribute<float>::CreateLambda(SideWidth)).Padding(16,0,12,0)
                 [
                     SNew(SScaleBox).HAlign(HAlign_Left).VAlign(VAlign_Center).Stretch(EStretch::ScaleToFit)
                     [
@@ -614,12 +658,12 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                         + SVerticalBox::Slot().AutoHeight().Padding(0,4)[Vitals(false)]
                     ]
                 ]
-                + SHorizontalBox::Slot().FillWidth(.63f)
+                + SHorizontalBox::Slot().FillWidth(TAttribute<float>::CreateLambda(BarWidth))
                 [
                     SNew(SScaleBox).HAlign(HAlign_Center).VAlign(VAlign_Center)
                     .Stretch(EStretch::ScaleToFit)[Hotbar.ToSharedRef()]
                 ]
-                + SHorizontalBox::Slot().FillWidth(.185f)[SNullWidget::NullWidget]
+                + SHorizontalBox::Slot().FillWidth(TAttribute<float>::CreateLambda(SideWidth))[SNullWidget::NullWidget]
             ]
             + SVerticalBox::Slot().FillHeight(.04f)[SNew(SSpacer).Visibility_Lambda(BarVisibility)]
         ]
@@ -635,10 +679,9 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                 .Text_Lambda([this] { return FText::Format(LOCTEXT("DropHint","{0}     ·     右键取消"),BrushHint); })
             ]
         ];
-    if (!GH::Debug::Enabled()) return Surface;
     return SNew(SDPIScaler).DPIScale_Lambda([this]
     {
-        return Player.IsValid() ? float(GH::Debug::Read(Player->GetWorld(), EGHParam::HudScale)) : 1.f;
+        return float(Preferences->Get(HUDOption::Scale));
     })[Surface];
 }
 
@@ -660,13 +703,6 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
         {Fade(0,.84f), Fade(133,0), Fade(Size.Y-180,0), Fade(Size.Y,.88f)}, Orient_Horizontal);
     if (!bWalking || !Walker.IsValid()) return;
 
-    // 将地理北极投影到脚下的切平面，角度按顺时针增加。
-    const auto Up = Walker->GetActorUpVector();
-    const FVector North = FVector::VectorPlaneProject(FVector::UpVector, Up).GetSafeNormal();
-    if (North.IsNearlyZero()) return;
-    const float Bearing = FMath::UnwindDegrees(float(FMath::RadiansToDegrees(
-        FMath::Atan2(Heading.Dot(Up.Cross(North)), Heading.Dot(North)))));
-    const float Center = Size.X * .5f;
     const auto Stroke = [&](TArray<FVector2f> P, FLinearColor Color, float Width)
     {
         FSlateDrawElement::MakeLines(Out, Layer+1, Geo.ToPaintGeometry(), MoveTemp(P), ESlateDrawEffect::None, Color, true, Width);
@@ -674,7 +710,7 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
     if (StrokeStart && ActionMode != EGHBuildAction::Fill && ActionMode != EGHBuildAction::Erase &&
         (ActionMode != EGHBuildAction::Block || BlockTool == GH::Building::Block::ETool::Line))
     {
-        const FVector2f Start(Geo.AbsoluteToLocal(PressPoint)), End(Geo.AbsoluteToLocal(LastPoint));
+        const FVector2f Start(LocalPointer(PressPoint)), End(LocalPointer(LastPoint));
         if ((End - Start).SizeSquared() > 16)
         {
             Stroke({Start,End}, Ink, 3.f);
@@ -682,16 +718,18 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
         }
     }
     // 仅在收到服务端的试射成功回执后，短暂点亮准星四角。
-    if (HitFlash > 0 && !bBagOpen)
+    if (HitFlash > 0 && IsShooting())
     {
-        const FVector2f Aim(Geo.AbsoluteToLocal(AimPoint()));
+        const FVector2f Aim(LocalPointer(AimPoint()));
         const float Alpha = HitFlash / .16f;
         for (const FVector2f D : {FVector2f(1,1), FVector2f(-1,1), FVector2f(-1,-1), FVector2f(1,-1)})
             Stroke({Aim+D*5,Aim+D*(13.f - 3.f*Alpha)}, Gold.CopyWithNewOpacity(Alpha), 2.5f);
     }
-    if (IsMouseLook() && !BrushHit && (HasTerrainTool() || Walker->HeldItem() == EGHHeldItem::Bow || CurrentDistance <= 850))
+    const bool bRanged = HasAimWeapon();
+    const bool bWorkPointer = HasTerrainTool() || ((bBuilding || BlueprintActive()) && CurrentDistance <= 850);
+    if (IsMouseLook() && !BrushHit && (bRanged || bWorkPointer))
     {
-        const FVector2f Aim(Geo.AbsoluteToLocal(AimPoint()));
+        const FVector2f Aim(LocalPointer(AimPoint()));
         // 目标高亮只代表准星预览，白色斜角只来自服务端实际造成伤害的箭。
         if (ArrowFlash > 0 && Walker->HeldItem() == EGHHeldItem::Bow)
         {
@@ -700,17 +738,48 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
             for (const FVector2f D : {FVector2f(1,1),FVector2f(1,-1),FVector2f(-1,1),FVector2f(-1,-1)})
                 Stroke({Aim+D*4,Aim+D*10},FLinearColor::White.CopyWithNewOpacity(Alpha),2.f);
         }
-        const auto Tint = bOutsideBowSeat ? Alert : BowTarget.IsValid() ? Gold : bAiming ? Cyan : Light;
-        for (const FVector2f D : {FVector2f(1,0), FVector2f(-1,0), FVector2f(0,1), FVector2f(0,-1)})
+        const int32 Style = int32(Preferences->Get(HUDOption::Reticle));
+        const float Scale = Preferences->Get(HUDOption::Size);
+        const int32 Color = int32(Preferences->Get(HUDOption::Tint));
+        const auto Tint = bOutsideBowSeat ? Alert : BowTarget.IsValid() ? Gold : Color ? GH::Options::Swatch(Color) :
+            bRanged ? FLinearColor::White : Light;
+        // 中心点固定在射线上。右键只收拢外侧短线，目标高亮和命中反馈都保留中心点。
+        const float Gap = Scale*(bRanged ? FMath::Lerp(10.f,7.f,float(AimAlpha)) : 4.f);
+        const float End = Gap + Scale*(bRanged ? 7.f : 5.f);
+        if (Style==2)
         {
-            Stroke({Aim+D*3,Aim+D*10},Ink,3.f);
-            Stroke({Aim+D*4,Aim+D*9},Tint,1.5f);
+            TArray<FVector2f> Circle;
+            for (int32 I=0; I<=32; ++I)
+            {
+                const float Angle=I*UE_PI/16.f;
+                Circle.Add(Aim+FVector2f(FMath::Cos(Angle),FMath::Sin(Angle))*(Gap+Scale*2.f));
+            }
+            Stroke(MoveTemp(Circle),Tint,2.f*Scale);
+        }
+        if (Style==0) for (const FVector2f D : {FVector2f(1,0), FVector2f(-1,0), FVector2f(0,1), FVector2f(0,-1)})
+        {
+            Stroke({Aim+D*(Gap-1.f),Aim+D*(End+1.f)},Ink,bRanged ? 4.f : 3.f);
+            Stroke({Aim+D*Gap,Aim+D*End},Tint,bRanged ? 2.f : 1.5f);
+        }
+        if ((Style==0 && bRanged) || Style==1)
+        {
+            static const FSlateRoundedBoxBrush Dot(FLinearColor::White,3.f,Ink,1.25f);
+            FSlateDrawElement::MakeBox(Out,Layer+2,Geo.ToPaintGeometry(FVector2f(6,6)*Scale,
+                FSlateLayoutTransform(Aim-FVector2f(3,3)*Scale)),&Dot,ESlateDrawEffect::None,Color || Style==1 ? Tint : FLinearColor::White);
         }
     }
+
+    // 将地理北极投影到脚下的切平面，角度按顺时针增加。
+    const auto Up = Walker->GetActorUpVector();
+    const FVector North = FVector::VectorPlaneProject(FVector::UpVector, Up).GetSafeNormal();
+    if (North.IsNearlyZero()) return;
+    const float Bearing = FMath::UnwindDegrees(float(FMath::RadiansToDegrees(
+        FMath::Atan2(Heading.Dot(Up.Cross(North)), Heading.Dot(North)))));
+    const float Center = Size.X * .5f;
     const TCHAR* Directions[] = {TEXT("N"),TEXT("NE"),TEXT("E"),TEXT("SE"),TEXT("S"),TEXT("SW"),TEXT("W"),TEXT("NW")};
     // 自由光标时右上多一个按钮。按实际可用宽度缩短刻度，避免压住方位文字。
     const auto Nav = NavigationBar.Pin();
-    const float Room = Nav ? float(Geo.AbsoluteToLocal(Nav->GetCachedGeometry().LocalToAbsolute(FVector2D::ZeroVector)).X) - Center : Center;
+    const float Room = Nav ? float(LocalPointer(Nav->GetCachedGeometry().LocalToAbsolute(FVector2D::ZeroVector)).X) - Center : Center;
     const float Scale = FMath::Clamp((Room - 15.f) / 204.f,.25f,1.f);
     const int32 First = FMath::FloorToInt(Bearing/5);
     for (int32 I = First-11; I <= First+11; ++I)

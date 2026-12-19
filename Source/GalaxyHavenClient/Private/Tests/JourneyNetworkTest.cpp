@@ -614,9 +614,9 @@ namespace GH::JourneyTests
                     if (bFirst)
                     {
                         if (!Mouse(true) || !Observed->Hands().DrawingBow()) return Fail(TEXT("长弓左键未进入拉弓"));
-                        Key(EKeys::Escape);
+                        Key(EKeys::P);
                         if (Observed->Hands().DrawingBow()) return Fail(TEXT("退出环视未取消拉弓"));
-                        Key(EKeys::Escape);
+                        Key(EKeys::P);
                         if (!Mouse(true) || !Observed->Hands().DrawingBow()) return Fail(TEXT("恢复环视后不能重新开弓"));
                     }
                     ++WeaponStage;

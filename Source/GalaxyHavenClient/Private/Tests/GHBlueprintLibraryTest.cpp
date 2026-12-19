@@ -217,7 +217,7 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
         {
         case 0:
             if (!View->HasKeyboardFocus()) return false;
-            if (!View->IsMouseLook()) LibraryTest::Press(EKeys::Escape);
+            if (!View->IsMouseLook()) LibraryTest::Press(EKeys::P);
             if (!View->IsMouseLook()) return false;
             Run->Revision = Scene->GetBuildRevision();
             LibraryTest::Press(EKeys::B);
@@ -250,7 +250,7 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
             if (Panel->Registering) return false;
             if (!TestTrue(TEXT("登记设计并捕获准星"), Panel->Service()->Handle().IsValid() && View->IsMouseLook())) return true;
             LibraryTest::Press(EKeys::R);
-            LibraryTest::Press(EKeys::Escape);
+            LibraryTest::Press(EKeys::P);
             if (!TestTrue(TEXT("单次旋转和释放光标"), Panel->Turns == 1 && !View->IsMouseLook())) return true;
             break;
         case 7:

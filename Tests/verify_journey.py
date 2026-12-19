@@ -16,9 +16,9 @@ import workspace
 
 JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
            "Actions", "Mount", "BeastAI", "Guard", "MultiHit")
-PREVIOUS = ("PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "Hotbar", "BlockBridge", "BlockRepair", "Wildlife")
+PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "Hotbar", "BlockBridge", "BlockRepair", "Wildlife")
 SINGLE_BUILDER = {"BlueprintLibrary", "PlacementInput", "ContinuousPlacement", "DragWall"}
-FREE_BUILD = {"SnapPlacement": 5, "FreePlacement": 7, "MultiLevel": 15, "PlacementReplay": 13}
+FREE_BUILD = {"SiteRebuild": 5, "SnapPlacement": 5, "FreePlacement": 7, "MultiLevel": 15, "PlacementReplay": 13}
 SIEGE = {"WallReplace": 6, "BlockSiege": 8}
 # 每条记录按公开版本、根编号、新增数、保留数、石材数、原址修订号核对。
 BLUEPRINT_COMMITS = {
@@ -39,10 +39,10 @@ BLUEPRINT = {"BlueprintCapture": 10, "BlueprintReload": 1, "BlueprintPlace": 1, 
              "BlueprintRebuild": 8, "BlueprintRecovery": 5, "BlueprintCollapse": 5,
              "BlueprintImpact": 2, "BlueprintRoots": 2, "BlueprintRootImpact": None, "BlueprintMill": 4, "BlueprintMillReady": 4}
 BUILDING = {**FREE_BUILD, **SIEGE, **BLUEPRINT, "ContinuousPlacement": 2, "DragWall": 9, "Impact": 6, "Tow": 5, "Platform": 6, "Building": 6, "Collapse": 8, "Footing": 5, "LateJoin": 8, "Joint": 6,
-            "PlacementInput": 6, "JointBridge": 17, "Wall": 5, "Blast": 5, "WinchAnchor": 5}
+            "PlacementInput": 6, "GridSupport": 45, "JointBridge": 17, "Wall": 5, "Blast": 5, "WinchAnchor": 5}
 # 种子 2026 的旧协议现场，未发生柱脚战损时应保持原有摘要。
 BUILDING_CRC = {"Platform": "4eb1348c", "Building": "8bea51cd", "Collapse": "a476f928", "Footing": "2b04572e",
-                "LateJoin": "a476f928", "Wall": "7fb36a1a", "Blast": "b1f02ada", "WinchAnchor": "422fa50c"}
+                "LateJoin": "a476f928", "Wall": "7fb36a1a", "Blast": "81aa731b", "WinchAnchor": "422fa50c"}
 BUILDING_SERVER = ("Server.HomeScene", "Chart.Structure", *("GameTools." + name for name in (
     "BlueprintRules", "BlueprintLoad", "BlockGeometry", "BlockGrid", "BlockIntegration", "BlockMaterial", "BlockReplica", "BlockScale", "BlockShell", "WallReplacement",
     "Building", "BuildingPages", "BuildingReplica", "BuildingPostJoint", "FreeBuilding", "Collapse", "Blast", "Impact",
@@ -190,7 +190,7 @@ def verify_building(session, case):
         if case == "Blast" and actor != "Server":
             # 重放会再次检查同一版本，单独核对三次真正改变墙面的操作。
             retained = re.findall(r"NetworkBlast rev=(\d+) radius=\S+ solid=(\d+) nextBoxes=\d+ unchanged=0", data)
-            if retained != [("3", "220"), ("4", "102"), ("5", "66")]:
+            if retained != [("3", "220"), ("4", "119"), ("5", "73")]:
                 print(actor, "默认爆破留存格数异常", retained)
                 return False
         if case in SIEGE:
@@ -251,7 +251,7 @@ def verify_building(session, case):
         print("地表或服务端版本异常", scenes, expected)
         return False
     if case in BUILDING_CRC and expected[-1][2] != BUILDING_CRC[case]:
-        print(case, "与战损接入前的建筑状态不符", expected)
+        print(case, "与建筑回归基准不符", expected)
         return False
     for actor in actors[1:]:
         rows = expected
@@ -416,6 +416,7 @@ def verify_peers(session, case):
         # 两个桥墩在修复前各受一发，修复后木墩两发、石墩五发才会断开。
         "BlockRepair": (r"NetworkBlockRepair OK .* deck=3 groups=1 stone=\d+ shots=(\d+)\b", ["3", "6"]),
         "WorkPose": (r"WorkPose (local|remote) OK", ["local", "remote"]),
+        "PlayerSettings": (r"NetworkPlayerSettings OK fov=(\d+)", ["106", "83"]),
         "Hotbar": (r"NetworkHotbar OK slot8=(Beam|Roof)", ["Beam", "Roof"]),
         "WeaponArt": (r"NetworkWeaponArt OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "4")]),
         "PoseMix": (r"NetworkPoseMix OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "4")]),
@@ -534,12 +535,33 @@ def debug_traffic(session, case):
     return True
 
 
-DEBUG_CASES = ("HitDebug", "DebugAnimation", "DebugAnimationJoin", "DebugDisabled", "DebugWorld", "DebugCatalog", "DebugRace", "DebugServer", "DebugLocal", "DebugAuthority", "DebugPlacement", "DebugLateJoin",
+DEBUG_CASES = ("DebugSave", "HitDebug", "DebugAnimation", "DebugAnimationJoin", "DebugDisabled", "DebugWorld", "DebugCatalog", "DebugRace", "DebugServer", "DebugLocal", "DebugAuthority", "DebugPlacement", "DebugLateJoin",
                "DebugCombat", "DebugMovement", "DebugSprint", "DebugInspect", "DebugPreset", "DebugDomains", "DebugCommands", "DebugReplay")
 
 
 def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traffic=False):
     args = (port, lag_ms, variance_ms, max_fps, build_traffic)
+    if case == "PlayerSettings":
+        profile = secrets.token_hex(16).upper()
+        if not run_session(editor, case, *args, settings=profile):
+            return False
+        return run_session(editor, case, *args, settings=profile, reload_settings=True)
+    if case == "DebugSave":
+        # 两次启动使用相同的隔离配置，保留文件供排错。真实仓库不接受测试数据。
+        tuning = secrets.token_hex(16).upper()
+        path = ROOT / "Saved/Automation" / tuning / "DefaultTuning.ini"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"[Tuning]\nBuilding.DecorTurnDeg=60\n")
+        if not run_session(editor, case, *args, tuning=tuning):
+            return False
+        expected = ["[Tuning]", "Building.DecorTurnDeg=60", "Building.FoundationTurnDeg=45",
+                    "Building.RepeatSeconds=0.35", "Building.SnapEnterCm=18", "Building.SnapExitCm=22",
+                    "Camera.BaseFovDeg=103", "World.DiameterM=210"]
+        if path.read_text(encoding="utf-8").splitlines() != expected:
+            print("写入配置不符", path, path.read_text(encoding="utf-8"))
+            return False
+        print("已验证配置，关闭调试工具重启一服双端", path, flush=True)
+        return run_session(editor, "TuningRestart", *args, tuning=tuning)
     if case not in BLUEPRINT and case != "BlueprintLibrary":
         return run_session(editor, case, *args)
     # 每轮独立的测试档位。重开用例在全部进程退出后沿用两名玩家各自的目录。
@@ -565,7 +587,8 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
                     folder.rmdir()
 
 
-def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic, profiles=None, saved=None):
+def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic, profiles=None, saved=None, tuning=None,
+                settings=None, reload_settings=False):
     if case == "DebugWorld":
         from verify_debug_bridge import verify_world
         return verify_world(editor, port)
@@ -593,6 +616,14 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         # 在同时编译其他目标的开发机上，独立客户端不必争用 UBT 的平台探测锁。
         if os.environ.get("GH_TEST_MULTIPROCESS") == "1":
             args.append("-Multiprocess")
+        if settings and name.startswith("Client"):
+            args.append("-GHSettingsTest=" + settings)
+            if name == "Client2":
+                args.append("-GHSecondPlayer")
+            if reload_settings:
+                args.append("-GHReloadSettings")
+        if tuning:
+            args.append("-GHTestTuning=" + tuning)
         if profiles and name in profiles:
             args.append("-GHBlueprintProfile=" + profiles[name])
             if name == "Client1":
@@ -646,6 +677,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             args.extend(extra)
             if name == "Server":
                 args.append("-GHWildPeace")
+                if case != "DebugSave":
+                    args.append("-GHCombatTraining")
                 if second:
                     env["GH_DEBUG_TICKET_2"] = second
                     args.append("-GHDebugRace")
@@ -685,7 +718,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         elif case in ("HitFeedback", "HitDebug", "HitRace", "MeleeInput", "MeleeCancel", "Actions", "PoseMix", "ArcheryInput", "ArcheryParty", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt"):
             flags.append("-GHArcheryRange")
         elif case in JOURNEY or case in ("WorkPose", "ToolPose", "PoseFallback", "Wildlife",
-                                         "Hotbar", "PlacementInput", "DragWall"):
+                                         "PlayerSettings", "Hotbar", "PlacementInput", "DragWall"):
             # 伤害断言、纯游荡轨迹和持续操作界面的用例需要隔离随机袭击。
             flags.append("-GHWildPeace")
         if case == "Wildlife":
@@ -703,7 +736,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         if case == "HomeReopen":
             flags.extend(["-GHKeepReopenedHome", "-GHBuildPageSize=2",
                           "-ExecCmds=Automation RunTests ^GalaxyHaven.Server.HomeScene$"])
-        if case in ("FieldPack", "Hotbar"):
+        if case in ("FieldPack", "Hotbar", "PlayerSettings"):
             flags.append("-GHFullBag")
         if server_tests:
             flags.append("-ExecCmds=Automation RunTests " + "+".join("^GalaxyHaven." + t + "$" for t in server_tests))
@@ -731,6 +764,10 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             limit = f"t.MaxFPS {max_fps}," if max_fps else ""
             for client in clients:
                 display = ["-ResX=1000", "-ResY=720"]
+                if case in ("Traversal", "Terrain", "ArcheryInput"):
+                    # 窗口移动、界面缩放都不应改变屏幕准星和鼠标射线的对应关系。
+                    display = (["-ResX=1280", "-ResY=720"] if client == "Client1" else
+                               ["-ResX=1600", "-ResY=900"]) + ["-WinX=143", "-WinY=81"]
                 if case == "Hotbar" and os.environ.get("GH_HOTBAR_WIDE") == "1":
                     display = (["-ResX=1280", "-ResY=720"] if client == "Client1" else
                                ["-ResX=1920", "-ResY=1080", "-GHDebugTools"])
@@ -810,6 +847,18 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             return "GalaxyHaven support mismatch" not in log.read_text(encoding="utf-8", errors="replace")
         if build_traffic and case in BUILDING and not report_page_bytes(session / "Server.log"):
             return False
+        if case == "TuningRestart":
+            scenes = set()
+            for name in ("Server", *clients):
+                data = (session / f"{name}.log").read_text(encoding="utf-8", errors="replace")
+                planet = re.search(r"GalaxyHaven planet id=\w+ version=\d+ seed=\d+ diameter=210\b", data)
+                surface = re.search(r"GalaxyHaven home ready: radius=105m chunks=\d+ crc=\w+ mesh=\w+", data)
+                if not planet or not surface or "GHDebug grant" in data:
+                    return False
+                if name != "Server" and "NetworkTuningRestart OK" not in data:
+                    return False
+                scenes.add((planet[0], surface[0]))
+            return len(scenes) == 1
         if case == "DebugServer":
             return True
         if case in ("DebugDisabled", "DebugInspect", "DebugLocal", "DebugPlacement") and not debug_traffic(session, case):

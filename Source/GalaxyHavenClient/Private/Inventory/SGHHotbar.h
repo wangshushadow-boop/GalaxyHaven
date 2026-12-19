@@ -3,16 +3,20 @@
 #include "Inventory/GHHotbar.h"
 #include "Widgets/SCompoundWidget.h"
 
+class UGHPlayerSettings;
 class SBox;
 class SBorder;
 
 namespace GH::Pack
 {
-    // 按下与松开由地表视图统一捕获。这里只负责显示和按实际排列命中。
+    // 拖动由地表捕获，单击走与数字键相同的入口。
     class SHotbar : public SCompoundWidget
     {
     public:
+        DECLARE_DELEGATE_RetVal_OneParam(FReply, FUseSlot, int32);
         SLATE_BEGIN_ARGS(SHotbar) {}
+            SLATE_ARGUMENT(UGHPlayerSettings*, Preferences)
+            SLATE_EVENT(FUseSlot, OnUse)
         SLATE_END_ARGS()
 
         void Construct(const FArguments&, TSharedRef<FHotbar> Model, TSharedRef<SFieldPack> Backpack);

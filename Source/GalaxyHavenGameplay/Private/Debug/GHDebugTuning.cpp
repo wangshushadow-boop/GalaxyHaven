@@ -39,9 +39,16 @@ namespace GH::Debug
 #endif
     }
 
+    bool Tuned(const UWorld* World)
+    {
+        if (Enabled()) return true;
+        const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
+        return Store && Store->HasProjectValues();
+    }
+
     double Read(const UWorld* World, P Id)
     {
-        if (Enabled() && World)
+        if (World)
             if (const auto* Store = World->GetSubsystem<UGHDebugTuning>()) return Store->Get(Id);
         return Def(Id).Default;
     }
@@ -55,6 +62,11 @@ void UGHDebugTuning::Initialize(FSubsystemCollectionBase& Collection)
     Revisions.Init(0, Values.Num());
     Overridden.Init(false, Values.Num());
     GH::Melee::SetBaselines(*this);
+    if (const FString Error = LoadProject(); !Error.IsEmpty())
+    {
+        bLoadFailed = true;
+        UE_LOG(LogTemp, Warning, TEXT("DefaultTuning.ini 无效，整份忽略。%s"), *Error);
+    }
 }
 
 void UGHDebugTuning::SetBaseline(EGHParam Id, double Value)
@@ -67,6 +79,41 @@ void UGHDebugTuning::SetBaseline(EGHParam Id, double Value)
         Values[Index] = Value;
         Changed.Broadcast(Id);
     }
+}
+
+FString UGHDebugTuning::ValidateRules(TConstArrayView<double> Candidate, const TBitArray<>& Seen, UWorld* World) const
+{
+    using namespace GH::Debug;
+    for (P Id : {P::FoundationTurn, P::FenceTurn, P::DecorTurn, P::WallTurn, P::PostTurn, P::PlateTurn})
+        if (int32(Candidate[uint16(Id)]) % int32(Def(Id).Step))
+            return FString::Printf(TEXT("%s 必须按 %d° 递增"), Def(Id).Key, int32(Def(Id).Step));
+    if (Candidate[uint16(P::SnapExit)] < Candidate[uint16(P::SnapEnter)])
+        return TEXT("吸附退出距离不能小于进入距离");
+    if (Candidate[uint16(P::SnapDepth)] < Candidate[uint16(P::FreeDepth)])
+        return TEXT("拼接探深不能小于独立探深");
+    if (Candidate[uint16(P::BaseFov)] <= Candidate[uint16(P::AimFov)])
+        return TEXT("瞄准后的视野必须大于零");
+    const auto V = [&](P Id) { return Candidate[uint16(Id)]; };
+    if (V(P::FreshMs) >= V(P::ExpireMs))
+        return TEXT("顿帧有效期必须早于反馈过期时间");
+    if (V(P::AnimLegFadeStart) >= V(P::AnimLegFadeEnd))
+        return TEXT("拾放腿部开始衰减速度须小于完全衰减速度");
+    if (V(P::NetVariance) > V(P::NetDelay) && (Seen[uint16(P::NetDelay)] || Seen[uint16(P::NetVariance)]))
+        return TEXT("发包延迟浮动不能大于延迟");
+    if (Seen[uint16(P::FrameCap)] && V(P::FrameCap) > 0 && V(P::FrameCap) < 10 && V(P::FrameCap) != Baseline(P::FrameCap))
+        return TEXT("帧率上限设为零或至少 10 FPS");
+    if (V(P::WildDetection) > V(P::WildLose) || V(P::WildBite) > V(P::WildLose) ||
+        V(P::WildLose) > V(P::WildLeash) || V(P::WildPatrol) > V(P::WildLeash))
+        return TEXT("野兽须在丢失距离内发现和攻击，搜索和巡游不得越过领地");
+    if (V(P::WildMin) > V(P::WildMax) || V(P::WildSpeedLow) > V(P::WildSpeedHigh))
+        return TEXT("野兽数量或巡游速度下限高于上限");
+    for (TConstSetBitIterator<> It(Seen); It; ++It)
+    {
+        const auto Id = P(It.GetIndex());
+        if (auto Error = GH::Melee::Validate(Candidate, Id, World); !Error.IsEmpty()) return Error;
+        if (auto Error = GH::Journey::Validate(Candidate, Id, World); !Error.IsEmpty()) return Error;
+    }
+    return {};
 }
 
 FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, bool bPreview)
@@ -113,10 +160,8 @@ FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, boo
         if (Value != Values[Change.Index] || (Change.Reset && Overridden[Change.Index]))
             Dirty.Add(Change.Id());
     }
-    if (Candidate[uint16(P::SnapExit)] < Candidate[uint16(P::SnapEnter)])
-        return Reject(TEXT("Invalid"), TEXT("吸附退出距离不能小于进入距离"));
-    if (Candidate[uint16(P::SnapDepth)] < Candidate[uint16(P::FreeDepth)])
-        return Reject(TEXT("Invalid"), TEXT("拼接探深不能小于独立探深"));
+    if (auto Error = ValidateRules(Candidate, Seen, GetWorld()); !Error.IsEmpty())
+        return Reject(TEXT("Invalid"), MoveTemp(Error));
     const bool bLoadChanged = Dirty.Contains(P::CapacityScale) || Dirty.Contains(P::DeckMargin);
     if (bLoadChanged || Dirty.Contains(P::WoodMaxHP) || Dirty.Contains(P::StoneMaxHP))
     {
@@ -127,26 +172,6 @@ FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, boo
         auto Error = State->CheckBuildRules(Rules, Dirty.Contains(P::WoodMaxHP), Dirty.Contains(P::StoneMaxHP));
         if (!Error.IsEmpty()) return Reject(TEXT("Invalid"), MoveTemp(Error));
     }
-    if (Candidate[uint16(P::BaseFov)] <= Candidate[uint16(P::AimFov)])
-        return Reject(TEXT("Invalid"), TEXT("瞄准后的视野必须大于零"));
-    if (auto Error = GH::Melee::Validate(Candidate, First.Id, GetWorld()); !Error.IsEmpty())
-        return Reject(TEXT("Invalid"), MoveTemp(Error));
-    if (auto Error = GH::Journey::Validate(Candidate, First.Id, GetWorld()); !Error.IsEmpty())
-        return Reject(TEXT("Invalid"), MoveTemp(Error));
-    const auto V = [&](P Id) { return Candidate[uint16(Id)]; };
-    if (V(P::FreshMs) >= V(P::ExpireMs))
-        return Reject(TEXT("Invalid"), TEXT("顿帧有效期必须早于反馈过期时间"));
-    if (V(P::AnimLegFadeStart) >= V(P::AnimLegFadeEnd))
-        return Reject(TEXT("Invalid"), TEXT("拾放腿部开始衰减速度须小于完全衰减速度"));
-    if (V(P::NetVariance) > V(P::NetDelay) && (Seen[uint16(P::NetDelay)] || Seen[uint16(P::NetVariance)]))
-        return Reject(TEXT("Invalid"), TEXT("发包延迟浮动不能大于延迟"));
-    if (Seen[uint16(P::FrameCap)] && V(P::FrameCap) > 0 && V(P::FrameCap) < 10 && V(P::FrameCap) != Baseline(P::FrameCap))
-        return Reject(TEXT("Invalid"), TEXT("帧率上限设为零或至少 10 FPS"));
-    if (V(P::WildDetection) > V(P::WildLose) || V(P::WildBite) > V(P::WildLose) ||
-        V(P::WildLose) > V(P::WildLeash) || V(P::WildPatrol) > V(P::WildLeash))
-        return Reject(TEXT("Invalid"), TEXT("野兽须在丢失距离内发现和攻击，搜索和巡游不得越过领地"));
-    if (V(P::WildMin) > V(P::WildMax) || V(P::WildSpeedLow) > V(P::WildSpeedHigh))
-        return Reject(TEXT("Invalid"), TEXT("野兽数量或巡游速度下限高于上限"));
     if (!Dirty.IsEmpty() && Reply.Revision == MAX_int32)
         return Reject(TEXT("Invalid"), TEXT("参数版本已用尽"));
 

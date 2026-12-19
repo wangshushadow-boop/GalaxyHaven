@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "BuildingNetworkChecks.h"
+#include "Tests/GHSlateTest.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -15,7 +16,7 @@
 
 namespace GH::Building::FreeBuildTest
 {
-    enum class EScene { Snap, Free, Levels, Replay };
+    enum class EScene { Snap, Free, Levels, Replay, Rebuild };
 
     // 从两名角色落点挑选一处斜向地基。入口的实测高差须允许角色直接走上去。
     static bool FindEntrance(AGHPlanetCharacter& Player, AGHPlanetCharacter* Peer, FGHBuildRequest& Request)
@@ -194,6 +195,7 @@ namespace GH::Building::FreeBuildTest
                 return Send(Foundation, 1);
             }
             const auto& Parts = State->GetHomePieces();
+            if (Scene == EScene::Rebuild) return Rebuild(Parts);
             if (Parts.IsEmpty() || Parts[0].Id != 1 || !Parts[0].Fixed() || Parts[0].Kind != EPart::Foundation)
                 return Fail(TEXT("首块地基缺失"));
             if (Scene == EScene::Snap) return Snap(Parts);
@@ -213,12 +215,130 @@ namespace GH::Building::FreeBuildTest
             return Send(Request, Post.Id);
         }
 
+        bool Rebuild(const TArray<FPiece>& Parts);
         bool Snap(const TArray<FPiece>& Parts);
         bool Free(const TArray<FPiece>& Parts);
         bool Storeys(const TArray<FPiece>& Parts);
         bool Traverse(const TArray<FPiece>& Parts);
         bool Released(const TArray<FPiece>& Parts);
     };
+
+    bool FRun::Rebuild(const TArray<FPiece>& Parts)
+    {
+        using namespace GH::SlateTests;
+        if (Parts.IsEmpty() || Parts[0].Id != 1 || Parts[0].bRemoved != (Rev >= 4))
+            return Fail(TEXT("原地基状态错误"));
+        const auto& Floor = Parts[0].Floor;
+        const FVector From = Floor.TransformPosition(FVector(60,30,195));
+        const FVector Down = -Floor.GetUnitAxis(EAxis::Z);
+        FPiece Plan;
+        FGHBuildRequest Request;
+        if (Rev == 1)
+        {
+            if (Probe) return false;
+            const auto View = PlanetView();
+            if (!View || !View->HasKeyboardFocus()) return false;
+            SendWalkKey(EKeys::Four,true);
+            SendWalkKey(EKeys::Four,false);
+            if (!View->bBuilding || View->Part != EPart::Wall) return Fail(TEXT("数字键未选中墙壁"));
+            ++Probe;
+            for (int32 I = 0; I < 4; ++I)
+            {
+                View->AimBuilding(From,Down,View->AimPoint());
+                if (!View->BuildPreview || View->BuildPreview->Slot != I ||
+                    Local->PreviewBuild(From,Down,EPart::Wall,I,Plan,Request) != EPlacement::Ready || Plan.Slot != I)
+                    return Fail(TEXT("按 R 未沿地基四边换位"));
+                const auto Pose = Plan.Pose().GetRelativeTransform(Floor);
+                for (double End : {-1.,1.})
+                {
+                    const auto Corner = Pose.TransformPosition(Plan.Extent()*FVector(1.,End,-1.));
+                    if (!Corner.Equals(FVector(200,200*End,0).RotateAngleAxis(90.*I,FVector::UpVector),.01))
+                        return Fail(TEXT("墙底外侧端点未对齐地基顶面两角"));
+                }
+                SendWalkKey(EKeys::R,true);
+                SendWalkKey(EKeys::R,false);
+            }
+            View->AimBuilding(From,Down,View->AimPoint());
+            if (!View->BuildPreview || View->BuildPreview->Slot) return Fail(TEXT("第四次旋转未回到原边"));
+            UE_LOG(LogTemp,Display,TEXT("SiteRebuild wall R slots=0,1,2,3,0 corners OK"));
+            if (!bFirst) return false;
+            return Send(*View->BuildPreview,2);
+        }
+        if (Parts.Num() < 2 || Parts[1].Slot != 0 || Parts[1].bRemoved != (Rev >= 3)) return Fail(TEXT("墙体状态错误"));
+        if (Rev == 2)
+        {
+            if (!NetworkChecks::StaticScene(*State,2)) return Fail(TEXT("墙与地基复制异常"));
+            if (bFirst) return false;
+            if (Local->PreviewDismantle(From,Floor.GetUnitAxis(EAxis::X),Plan,Request) != EPlacement::Ready ||
+                Request.TargetId != 2) return Fail(TEXT("乙拆墙失败"));
+            return Send(Request,2);
+        }
+        if (Rev == 3)
+        {
+            if (!bFirst) return false;
+            if (Local->PreviewDismantle(From,Down,Plan,Request) != EPlacement::Ready || Request.TargetId != 1)
+                return Fail(TEXT("甲拆地基失败"));
+            return Send(Request,1);
+        }
+        if (Rev == 4)
+        {
+            if (bFirst) return false;
+            if (!NetworkChecks::StaticScene(*State,0)) return Fail(TEXT("原址残留碰撞或模型"));
+            const auto View = PlanetView();
+            if (!View || !View->HasKeyboardFocus()) return false;
+            if (!Step)
+            {
+                if (View->IsMouseLook()) { SendWalkKey(EKeys::P,true); SendWalkKey(EKeys::P,false); }
+                SendWalkKey(EKeys::Three,true);
+                SendWalkKey(EKeys::Three,false);
+                View->CurrentDistance = View->CameraDistance = 1800.;
+                View->Heading = Floor.GetUnitAxis(EAxis::X);
+                View->Elevation = -45.;
+            }
+            if (++Step < 5) return false;
+            const auto* PC = Local->GetWorld()->GetFirstPlayerController();
+            FVector2D Pixel, Size;
+            const auto& Geo = GEngine->GameViewport->GetGameViewportWidget()->GetCachedGeometry();
+            GEngine->GameViewport->GetViewportSize(Size);
+            if (!PC->ProjectWorldLocationToScreen(Floor.TransformPosition(FVector(15.,35.,0.)),Pixel))
+                return Fail(TEXT("远景无法投影旧址"));
+            const FVector2D P = Geo.LocalToAbsolute(Pixel / Size * FVector2D(Geo.GetLocalSize()));
+            View->AimBrush(P,false);
+            if (!View->BuildPreview || !View->BuildPreview->bFreeGround || View->BuildPreview->TargetId)
+                return Fail(*FString::Printf(TEXT("远景未默认自由放置 %s"),*View->BrushHint.ToString()));
+            const FVector FreeHit = Floor.InverseTransformPosition(View->BuildPreview->Hit);
+            SendWalkKey(EKeys::LeftAlt,true);
+            if (!View->SnapHeld()) return Fail(TEXT("未收到 Alt 键按下事件"));
+            View->AimBrush(P,false);
+            if (!View->BuildPreview || View->BuildPreview->TargetId != 1 || View->BuildPreview->bFreeGround ||
+                !View->BuildPreview->ExpectedFloor.Equals(Floor.GetLocation(),.01))
+                return Fail(*FString::Printf(TEXT("Alt 未找到原址，地基局部命中 %s，目标 %d，%s"),
+                    *FreeHit.ToString(),View->BuildPreview ? View->BuildPreview->TargetId : -1,*View->BrushHint.ToString()));
+            Request = *View->BuildPreview;
+            SendWalkKey(EKeys::LeftAlt,false);
+            View->AimBrush(P,false);
+            if (!View->BuildPreview || !View->BuildPreview->bFreeGround) return Fail(TEXT("松开 Alt 未恢复自由放置"));
+            UE_LOG(LogTemp,Display,TEXT("SiteRebuild distant camera=%.0f free/Alt/free OK original=%d"),
+                View->CurrentDistance,Request.TargetId);
+            // 拿刚验证的同一把工具再次按住 Alt，通过鼠标事件真正提交，验证松键不会多造一块。
+            SendWalkKey(EKeys::LeftAlt,true);
+            View->AimBrush(P,false);
+            const auto Button = EKeys::LeftMouseButton;
+            View->OnMouseButtonDown(Geo,FPointerEvent(0,P,P,{Button},Button,0,FModifierKeysState()));
+            Operation = View->HeldPlacement;
+            View->OnMouseButtonUp(Geo,FPointerEvent(0,P,P,{},Button,0,FModifierKeysState()));
+            SendWalkKey(EKeys::LeftAlt,false);
+            if (!Operation || !View->bBuilding || View->Part != EPart::Foundation) return Fail(TEXT("原址补建点击未生效"));
+            Action = EGHBuildAction::Place;
+            ExpectedId = 3;
+            ExpectedRev = 5;
+            return false;
+        }
+        if (Rev != 5 || Parts.Num() != 3 || !Parts[2].Fixed() || Parts[2].Id != 3 ||
+            !Parts[2].Floor.Equals(Floor,.01) || !NetworkChecks::StaticScene(*State,1))
+            return Fail(TEXT("补建未恢复原位置、朝向或残留重复碰撞"));
+        return Finish();
+    }
 
     bool FRun::Snap(const TArray<FPiece>& Parts)
     {
@@ -280,7 +400,7 @@ namespace GH::Building::FreeBuildTest
         const auto& Panel = Parts[2];
         const auto Pose = Panel.Pose().GetRelativeTransform(Base.Floor);
         if (Panel.Kind != EPart::Wall || Panel.Slot != 0 || Panel.Rotation != 12 ||
-            !Pose.GetLocation().Equals(FVector(184,0,130), .05) ||
+            !Pose.GetLocation().Equals(FVector(190,0,130), .05) ||
             !Pose.GetUnitAxis(EAxis::X).Equals(-FVector::ForwardVector, .001))
             return Fail(TEXT("墙翻面后改变了边位或朝向"));
         if (Rev < 5) return bFirst == (Rev == 3) ? Strike(Post, 1, 0) : false;
@@ -398,13 +518,13 @@ namespace GH::Building::FreeBuildTest
         if (Rev == 3)
         {
             if (Decor(161,-75,0) != EPlacement::Occupied) return Fail(TEXT("摆件贯穿墙体"));
-            // 同一条边的进入、保持、释放和 Ctrl 脱附由两个阈值独立控制。
+            // 同一条边的进入、保持、释放和松开 Alt 脱附由两个阈值独立控制。
             const auto& Params = Tuning(*Local->GetWorld());
             const auto Align = [&](double Gap, int32 Guide, int32 ExpectedGuide)
             {
-                return Local->PreviewBuild(Floor.TransformPosition(FVector(149-Gap,-75,140)), Down, EPart::Decor, 0,
+                return Local->PreviewBuild(Floor.TransformPosition(FVector(155-Gap,-75,140)), Down, EPart::Decor, 0,
                     Plan, Request, false, 0, 0, INDEX_NONE, Guide) == EPlacement::Ready && Plan.GuideId == ExpectedGuide &&
-                    (!ExpectedGuide || Plan.Offset == FIntPoint(149,-75));
+                    (!ExpectedGuide || Plan.Offset == FIntPoint(155,-75));
             };
             const double Between = (Params.SnapEnterCm + Params.SnapExitCm) * .5;
             if (!Align(Params.SnapEnterCm*.5,0,3) || !Align(Params.SnapExitCm+2.,3,0) ||
@@ -414,7 +534,7 @@ namespace GH::Building::FreeBuildTest
                 return Fail(TEXT("贴墙对齐、保持或自由摆放错误"));
             return Send(Request, 4);
         }
-        if (Parts[3].Offset != FIntPoint(149,-75) || !Parts[3].Fixed()) return Fail(TEXT("贴墙摆件漂移"));
+        if (Parts[3].Offset != FIntPoint(155,-75) || !Parts[3].Fixed()) return Fail(TEXT("贴墙摆件漂移"));
         if (Rev == 4)
         {
             if (!FenceSite(*Local, Floor, Request)) return Fail(TEXT("防御墙未找到落点"));
@@ -648,6 +768,15 @@ namespace GH::Building::FreeBuildTest
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Run] { return Run->Tick(); }));
         return true;
     }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHSiteRebuildNetworkTest, "GalaxyHaven.Network.SiteRebuild",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHSiteRebuildNetworkTest::RunTest(const FString&)
+{
+    using namespace GH::Building::FreeBuildTest;
+    return Start(*this, EScene::Rebuild, TEXT("SiteRebuild"));
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHSnapPlacementNetworkTest, "GalaxyHaven.Network.SnapPlacement",

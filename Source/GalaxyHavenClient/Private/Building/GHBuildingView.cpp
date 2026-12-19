@@ -7,6 +7,8 @@
 #include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Settings/GHPlayerSettings.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "EngineUtils.h"
 
@@ -41,7 +43,7 @@ namespace GH::Building
             Colors->SetTriangle(Mesh.AppendTriangle(T), T);
     }
 
-    static FDynamicMesh3 MakeMesh(const FPiece& Part, TOptional<EOutline> Preview, const AGHBuildingDebris* Group = nullptr)
+    static FDynamicMesh3 MakeMesh(const FPiece& Part, TOptional<EOutline> Preview, const AGHBuildingDebris* Group = nullptr, bool bGrid = false)
     {
         FDynamicMesh3 Mesh;
         const auto Quad = [&](FVector P, FVector E, int32 Axis, int32 Sign, FColor Tint, const FTransform* Frame)
@@ -176,6 +178,15 @@ namespace GH::Building
                 {
                     // 箭头随局部 X 转向。楼梯的两跑相反，标记落在入口踏步上。
                     const FVector Size = Part.Extent();
+                    if (bGrid)
+                    {
+                        for (int32 I=1; I<Block::Width; ++I)
+                        {
+                            const double Offset = (I - Block::Width/2)*Block::Size;
+                            Quad({Offset,0,Size.Z+1}, {.35,Size.Y,0},2,1,Tint,nullptr);
+                            Quad({0,Offset,Size.Z+1}, {Size.X,.35,0},2,1,Tint,nullptr);
+                        }
+                    }
                     FVector Start(0,0,Size.Z + 5);
                     if (Part.Kind == EPart::StairDeck || Part.Kind == EPart::Stairs)
                     {
@@ -248,7 +259,8 @@ namespace GH::Building
             }
             return Mesh;
         }
-        if (Part.Kind != EPart::Block) Box(FVector(0), E - FVector(1), Metal);
+        if (Part.Kind != EPart::Block)
+            Box(FVector(0), E - (Part.Kind == EPart::Wall ? FVector(1,0,0) : FVector(1)), Metal);
         switch (Part.Kind)
         {
         case EPart::Block:
@@ -318,10 +330,10 @@ namespace GH::Building
             for (int32 I = -1; I <= 1; ++I)
             {
                 const double X = S * (E.X - 1);
-                Box(FVector(X,I*108,-46), FVector(1,52,69), Ivory);
-                Box(FVector(X,I*108,60), FVector(1,52,28), Glass);
-                Box(FVector(X,I*108,107), FVector(1,52,12), Ivory);
-                Box(FVector(X,I*108,28), FVector(1,52,2), Light);
+                Box(FVector(X,I*(E.Y/1.5),-46), FVector(1,E.Y/3.-2,69), Ivory);
+                Box(FVector(X,I*(E.Y/1.5),60), FVector(1,E.Y/3.-2,28), Glass);
+                Box(FVector(X,I*(E.Y/1.5),107), FVector(1,E.Y/3.-2,12), Ivory);
+                Box(FVector(X,I*(E.Y/1.5),28), FVector(1,E.Y/3.-2,2), Light);
             }
             break;
         case EPart::Post:
@@ -410,18 +422,35 @@ namespace GH::Building
 
     void FBuildingView::EnsurePreview(AActor& Scene, UMaterialInterface* Material)
     {
-        if (Preview.IsValid()) return;
-        Preview = MakeVisual(Scene, Material);
-        Preview->ComponentTags.Add(TEXT("HomeBuildingPreview"));
-        Preview->RegisterComponent();
+        if (!Preview.IsValid())
+        {
+            Preview = MakeVisual(Scene, Material);
+            Preview->ComponentTags.Add(TEXT("HomeBuildingPreview"));
+            Preview->RegisterComponent();
+            LastOpacity = 1.f;
+        }
+        const auto* Options = UGHPlayerSettings::For(Scene.GetWorld());
+        const float Opacity = Options ? Options->Get(GH::Options::EId::Opacity) : 1.f;
+        if (LastOpacity == Opacity) return;
+        LastOpacity = Opacity;
+        if (Opacity >= 1.f) return Preview->SetMaterial(0, Material);
+        if (!TransparentPreview.IsValid())
+        {
+            auto* Parent = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/GalaxyHaven/Terrain/M_GHBuildPreview.M_GHBuildPreview"));
+            if (!Parent) return;
+            TransparentPreview = UMaterialInstanceDynamic::Create(Parent, &Scene);
+        }
+        TransparentPreview->SetScalarParameterValue(TEXT("PreviewOpacity"),Opacity);
+        Preview->SetMaterial(0,TransparentPreview.Get());
     }
 
     void FBuildingView::ShowMarker(AActor& Scene, UMaterialInterface* Material, EOutline Style, const FTransform& Pose)
     {
         if (Alignment.IsValid()) Alignment->SetVisibility(false);
-        if (!Preview.IsValid() || PreviewStyle != Style)
+        const bool bRebuild = !Preview.IsValid() || PreviewStyle != Style;
+        EnsurePreview(Scene, Material);
+        if (bRebuild)
         {
-            EnsurePreview(Scene, Material);
             PreviewStyle = Style;
             Preview->SetMesh(MakeMesh({}, Style));
         }
@@ -447,20 +476,25 @@ namespace GH::Building
     void FBuildingView::ShowPreview(AActor& Scene, UMaterialInterface* Material, const FPiece& Piece, EOutline Style,
         const AGHBuildingDebris* Group)
     {
-        if (Alignment.IsValid() && (!Piece.GuideId || Group)) Alignment->SetVisibility(false);
+        const auto* Options = UGHPlayerSettings::For(Scene.GetWorld());
+        const bool bGrid = !Group && Piece.Kind==EPart::Foundation && Options && Options->On(GH::Options::EId::Grid);
+        if (Alignment.IsValid() && (!Piece.GuideId || Group || (Options && !Options->On(GH::Options::EId::Guides))))
+            Alignment->SetVisibility(false);
         const int32 GroupId = Group ? Group->GetGroupId() : 0;
-        if (!Preview.IsValid() || PreviewGroupId != GroupId || Style != PreviewStyle ||
+        const bool bNew = !Preview.IsValid();
+        EnsurePreview(Scene, Material);
+        if (bNew || bPreviewGrid != bGrid || PreviewGroupId != GroupId || Style != PreviewStyle ||
             (!Group && (PreviewKind != Piece.Kind || PreviewExtent != Piece.Extent() ||
                 bPreviewPlaced != Piece.Body.IsValid() || PreviewCells != Piece.Cells)))
         {
-            EnsurePreview(Scene, Material);
+            bPreviewGrid = bGrid;
             PreviewGroupId = GroupId;
             PreviewKind = Piece.Kind;
             bPreviewPlaced = Piece.Body.IsValid();
             PreviewExtent = Piece.Extent();
             PreviewCells = Piece.Cells;
             PreviewStyle = Style;
-            Preview->SetMesh(MakeMesh(Piece, Style, Group));
+            Preview->SetMesh(MakeMesh(Piece, Style, Group, bGrid));
         }
         if (Group) Preview->SetWorldTransform(Group->GetActorTransform());
         else Preview->SetWorldTransform(Piece.Pose());

@@ -2,6 +2,84 @@
   "version": 1,
   "parameters": [
     {
+      "id": "FoundationTurn",
+      "key": "Building.FoundationTurnDeg",
+      "label": "地基旋转步长",
+      "domain": "Placement",
+      "unit": "°",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp"
+      ]
+    },
+    {
+      "id": "FenceTurn",
+      "key": "Building.FenceTurnDeg",
+      "label": "防御墙旋转步长",
+      "domain": "Placement",
+      "unit": "°",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp"
+      ]
+    },
+    {
+      "id": "DecorTurn",
+      "key": "Building.DecorTurnDeg",
+      "label": "摆件旋转步长",
+      "domain": "Placement",
+      "unit": "°",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp"
+      ]
+    },
+    {
+      "id": "WallTurn",
+      "key": "Building.WallTurnDeg",
+      "label": "墙壁换边步长",
+      "domain": "Placement",
+      "unit": "°",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp"
+      ]
+    },
+    {
+      "id": "PostTurn",
+      "key": "Building.PostTurnDeg",
+      "label": "立柱原地旋转步长",
+      "domain": "Placement",
+      "unit": "°",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp"
+      ]
+    },
+    {
+      "id": "PlateTurn",
+      "key": "Building.PlateTurnDeg",
+      "label": "楼板和屋顶旋转步长",
+      "domain": "Placement",
+      "unit": "°",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp"
+      ]
+    },
+    {
       "id": "LiftStep",
       "key": "Building.LiftStepCm",
       "label": "地基档宽",
@@ -136,7 +214,8 @@
       "scenario": "ContinuousPlacement",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp",
+        "GalaxyHavenClient/Private/Settings/GHOptions.inl"
       ]
     },
     {
@@ -608,7 +687,7 @@
       "definition": "GHParams.inl",
       "scenario": "DebugLocal",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Settings/GHOptions.inl"
       ]
     },
     {
@@ -634,7 +713,7 @@
       "definition": "GHParams.inl",
       "scenario": "DebugLocal",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Settings/GHOptions.inl"
       ]
     },
     {
@@ -647,7 +726,7 @@
       "definition": "GHParams.inl",
       "scenario": "DebugLocal",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Settings/GHOptions.inl"
       ]
     },
     {
@@ -749,7 +828,7 @@
       "definition": "GHParams.inl",
       "scenario": "DebugLocal",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Settings/GHOptions.inl"
       ]
     },
     {
@@ -788,7 +867,7 @@
       "definition": "GHParams.inl",
       "scenario": "DebugLocal",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Settings/GHOptions.inl"
       ]
     },
     {
@@ -801,7 +880,7 @@
       "definition": "GHParams.inl",
       "scenario": "DebugLocal",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Settings/GHOptions.inl"
       ]
     },
     {
@@ -827,7 +906,7 @@
       "definition": "GHParams.inl",
       "scenario": "DebugLocal",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/GHFlightHUD.cpp"
+        "GalaxyHavenClient/Private/Settings/GHOptions.inl"
       ]
     },
     {
@@ -3974,7 +4053,8 @@
       "definition": "GHHitFeedbackParams.inl",
       "scenario": "HitDebug",
       "consumers": [
-        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp",
+        "GalaxyHavenClient/Private/Settings/GHOptions.inl"
       ]
     },
     {

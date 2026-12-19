@@ -125,7 +125,8 @@ bool FGHBlastTest::RunTest(const FString&)
     {
         const auto& Lower = Edit.Pending[I];
         const auto& Upper = Edit.Pending[I+5];
-        const double Mass = 560. * (I == 1 ? 3. : 1.) / Wall::OriginalCount;
+        // 左柱最近面距球心 3.5 格，半弦长约 47 厘米，中央五行被切除。
+        const double Mass = 560. * (I == 1 ? 4. : 1.) / Wall::OriginalCount;
         TestTrue(TEXT("两侧按实际切除量保留上下材料和质量"),
             Floor.Supports(Lower) && !Floor.Supports(Upper) &&
             FMath::IsNearlyEqual(Lower.MassKg(),Mass) && FMath::IsNearlyEqual(Upper.MassKg(),Mass));

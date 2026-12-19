@@ -41,7 +41,7 @@ bool FGHGridSupportNetworkTest::RunTest(const FString&)
         };
         if (Run->Done)
         {
-            if (Rev != 47) return Fail(TEXT("上段落下后墙脚不应再次脱落"));
+            if (Rev != 45) return Fail(TEXT("上段落下后墙脚不应再次脱落"));
             return Now - Run->Done > 2;
         }
         if (Now - Run->Start > 70) return Fail(TEXT("超时"));
@@ -75,21 +75,21 @@ bool FGHGridSupportNetworkTest::RunTest(const FString&)
             if (Rev >= 2 && (Parts.Num() < 2 || !Parts[1].Fixed() || !Parts[1].Body.IsValid() ||
                 Parts[1].Id != 2 || Parts[1].WallId != 2 || Parts[1].Cells.Num() != Wall::Count))
                 return Fail(TEXT("原墙编号或碰撞错误"));
-            if (Rev == 3 && Count(Parts[1]) == 35) Run->Dragged = Parts[1].Cells;
-            if (Rev >= 4 && Rev <= 38 && Count(Parts[1]) != Rev - 3) return Fail(TEXT("点建格数错误"));
-            if ((Rev == 38 || Rev == 39 || Rev == 40 || Rev == 42 || Rev == 46) &&
+            if (Rev == 3 && Count(Parts[1]) == 33) Run->Dragged = Parts[1].Cells;
+            if (Rev >= 4 && Rev <= 36 && Count(Parts[1]) != Rev - 3) return Fail(TEXT("点建格数错误"));
+            if ((Rev == 36 || Rev == 37 || Rev == 38 || Rev == 40 || Rev == 44) &&
                 Parts[1].Cells != Run->Dragged) return Fail(TEXT("逐格形状与拖建不符"));
-            if (Rev == 41 && Count(Parts[1]) != 38) return Fail(TEXT("移柱后重试未增加三格"));
-            if (Rev == 44 && (Parts.Num() != 4 || !Parts[3].Fixed() || !Parts[3].Body.IsValid() ||
-                Parts[3].WallId != 2 || Count(Parts[1]) != 7 || Count(Parts[3]) != 43))
+            if (Rev == 39 && Count(Parts[1]) != 36) return Fail(TEXT("移柱后重试未增加三格"));
+            if (Rev == 42 && (Parts.Num() != 4 || !Parts[3].Fixed() || !Parts[3].Body.IsValid() ||
+                Parts[3].WallId != 2 || Count(Parts[1]) != 7 || Count(Parts[3]) != 41))
                 return Fail(TEXT("加固后未留住上段"));
-            if (Rev == 45 && (!Parts[3].bRemoved || Count(Parts[1]) != 51))
+            if (Rev == 43 && (!Parts[3].bRemoved || Count(Parts[1]) != 49))
                 return Fail(TEXT("修复后未合并静态片"));
             Run->Checked = Rev;
         }
-        if (Rev == 47)
+        if (Rev == 45)
         {
-            if (Parts.Num() != 5 || Count(Parts[1]) != 7 || Count(Parts[4]) != 27 ||
+            if (Parts.Num() != 5 || Count(Parts[1]) != 7 || Count(Parts[4]) != 25 ||
                 Parts[4].GroupId != 5 || Parts[4].WallId != 2 || Parts[4].Body.IsValid())
                 return Fail(TEXT("无右柱时脱落归属不符"));
             for (auto* Group : TActorRange<AGHBuildingDebris>(World))
@@ -97,7 +97,7 @@ bool FGHGridSupportNetworkTest::RunTest(const FString&)
                 if (!Group->IsActiveGroup()) continue;
                 if (Group->GetGroupId() != 5 || Group->GetMembers().Num() != 1 ||
                     Group->GetMembers()[0].Cells != Parts[4].Cells) return Fail(TEXT("残件材料不符"));
-                UE_LOG(LogTemp, Display, TEXT("NetworkGridSupport OK player=%d rev=47 same=35 braced=7+43 detached=27 group=5"), Player);
+                UE_LOG(LogTemp, Display, TEXT("NetworkGridSupport OK player=%d rev=45 same=33 braced=7+41 detached=25 group=5"), Player);
                 Run->Done = Now;
                 break;
             }
@@ -105,7 +105,7 @@ bool FGHGridSupportNetworkTest::RunTest(const FString&)
         }
 
         // 甲横铺并擦回一格，乙从墙脚逐格重建，随后双方轮流施工。
-        if (bA != (Rev == 0 || Rev == 2 || Rev == 3 || Rev == 38 || Rev == 43 || Rev == 46)) return false;
+        if (bA != (Rev == 0 || Rev == 2 || Rev == 3 || Rev == 36 || Rev == 41 || Rev == 44)) return false;
         FGHBuildRequest Request;
         FPiece Plan;
         const auto Submit = [&](EPlacement Result, EPlacement Expected = EPlacement::Ready)
@@ -138,34 +138,34 @@ bool FGHGridSupportNetworkTest::RunTest(const FString&)
             return Submit(Result,Expected);
         };
         using Action = EGHBuildAction;
-        if (Rev == 1) return Edit(Action::Line,Cell(7,0) - FVector(0,0,10),Cell(7,16));
-        if (Rev == 2) return Edit(Action::Line,Cell(7,16),Cell(25,16));
-        if (Rev == 3) return Edit(Action::Erase,Cell(7,1),Cell(25,16));
-        if (Rev < 38)
+        if (Rev == 1) return Edit(Action::Line,Cell(8,0) - FVector(0,0,10),Cell(8,16));
+        if (Rev == 2) return Edit(Action::Line,Cell(8,16),Cell(24,16));
+        if (Rev == 3) return Edit(Action::Erase,Cell(8,1),Cell(24,16));
+        if (Rev < 36)
         {
             const int32 Step = Rev - 3;
-            const FVector Next = Step <= 16 ? Cell(7,Step) : Cell(7 + Step - 16,16);
+            const FVector Next = Step <= 16 ? Cell(8,Step) : Cell(8 + Step - 16,16);
             return Edit(Action::Line,Next,Next);
         }
-        // 角柱横向占据 [168,200] 厘米，高 290 厘米。斜线先跨列再跨行，
-        // 两个端点格均空，只有中间的 (25,14) 格与柱顶重叠。
-        if (Rev == 38)
+        // 边中柱横向占据 [-16,16] 厘米，高 290 厘米。斜线先跨列再跨行，
+        // 两个端点格均空，只有中间的 (15,14) 格与柱顶重叠。
+        if (Rev == 36)
             return Submit(Local->PreviewBuild(Floor.TransformPosition(FVector(60,30,195)),
-                -Floor.GetUnitAxis(EAxis::Z),EPart::Post,2,Plan,Request));
-        if (Rev == 39)
+                -Floor.GetUnitAxis(EAxis::Z),EPart::Post,0,Plan,Request,false,0,0,6));
+        if (Rev == 37)
         {
-            if (Parts.Num() != 3 || Parts[2].Slot != 2 || !Parts[2].Fixed() || Parts[1].Cells != Run->Dragged)
-                return Fail(TEXT("角柱占位或拒绝后墙体不符"));
-            if (!Run->bRejected) return Edit(Action::Line,Cell(24,14),Cell(25,15),EPlacement::Occupied);
-            return Submit(Local->PreviewDismantle(Pose.TransformPosition(FVector(130,184,0)),
+            if (Parts.Num() != 3 || Parts[2].Slot != 6 || !Parts[2].Fixed() || Parts[1].Cells != Run->Dragged)
+                return Fail(TEXT("边中柱占位或拒绝后墙体不符"));
+            if (!Run->bRejected) return Edit(Action::Line,Cell(14,14),Cell(15,15),EPlacement::Occupied);
+            return Submit(Local->PreviewDismantle(Pose.TransformPosition(FVector(130,0,0)),
                 -Pose.GetUnitAxis(EAxis::X),Plan,Request));
         }
-        if (Rev == 40) return Edit(Action::Line,Cell(24,14),Cell(25,15));
-        if (Rev == 41) return Edit(Action::Erase,Cell(24,14),Cell(25,15));
-        if (Rev == 42) return Edit(Action::Line,Cell(25,16),Cell(25,0));
-        if (Rev == 44) return Edit(Action::Line,Cell(7,7),Cell(7,7));
-        if (Rev == 45) return Edit(Action::Erase,Cell(25,15),Cell(25,0));
-        return Edit(Action::Erase,Cell(7,7),Cell(7,7));
+        if (Rev == 38) return Edit(Action::Line,Cell(14,14),Cell(15,15));
+        if (Rev == 39) return Edit(Action::Erase,Cell(14,14),Cell(15,15));
+        if (Rev == 40) return Edit(Action::Line,Cell(24,16),Cell(24,0));
+        if (Rev == 42) return Edit(Action::Line,Cell(8,7),Cell(8,7));
+        if (Rev == 43) return Edit(Action::Erase,Cell(24,15),Cell(24,0));
+        return Edit(Action::Erase,Cell(8,7),Cell(8,7));
     }));
     return true;
 }

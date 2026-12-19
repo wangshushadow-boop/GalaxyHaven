@@ -10,7 +10,7 @@ namespace GH::Planet
 {
     void FTerrainBrush::Tune(const UWorld* World)
     {
-        if (!World || !Debug::Enabled()) return;
+        if (!World || !Debug::Tuned(World)) return;
         const auto* Store = World->GetSubsystem<UGHDebugTuning>();
         if (!Store) return;
         using P = EGHParam;
@@ -18,7 +18,7 @@ namespace GH::Planet
         RangeCm = Store->Get(P::TerrainReach);
         StepCm = Store->Get(P::TerrainStep);
         const auto Radius = Tool == ETool::Dig ? P::TerrainDig : Tool == ETool::Fill ? P::TerrainFill : P::TerrainTunnel;
-        FixedRadiusCm = Store->HasOverride(Radius) ? Store->Get(Radius) : 0.;
+        FixedRadiusCm = Store->Customized(Radius) ? Store->Get(Radius) : 0.;
         LengthM = Store->Get(P::TerrainDepth);
         StrengthPa = Store->Get(P::TerrainStrength) * 1.e6;
         Harvest = int32(Store->Get(P::TerrainYield));

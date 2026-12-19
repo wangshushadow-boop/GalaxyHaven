@@ -9,10 +9,13 @@
 #include "Planet/GHExplorerSuit.h"
 #include "Building/GHBuildingView.h"
 #include "Inventory/GHFieldPack.h"
+#include "Settings/GHPlayerSettings.h"
 
 namespace GH::Building { class SBlueprintPanel; }
+namespace GH::Building::FreeBuildTest { struct FRun; }
 
 namespace GH::Pack { class FHotbar; class SHotbar; }
+class SGHSettingsMenu;
 class ACameraActor;
 class AGHBeast;
 class AGHGroundItem;
@@ -58,6 +61,23 @@ private:
     TSharedPtr<GH::Building::SBlueprintPanel> Blueprints;
     bool BlueprintActive() const;
     FReply OpenBlueprints();
+    friend class FGHSettingsTest;
+    float SmoothedFPS = 0.f;
+    UGHPlayerSettings* Preferences = nullptr;
+    TSharedPtr<SGHSettingsMenu> Menu;
+    bool bMenuLook=false, bInitialCursor=false, bRunLocked=false, bSprintLocked=false;
+    double LastForward=-1, ConfirmUntil=0;
+    TOptional<FGHBuildRequest> ConfirmTarget;
+    TMap<FKey,FKey> PressedActions;
+    FReply ResumeGame();
+    FReply Dispatch(FKey Physical, const FInputEvent& Event, bool bDown, const FPointerEvent* Mouse=nullptr);
+    FReply KeyDown(const FKeyEvent& Event);
+    FReply KeyUp(const FKeyEvent& Event);
+    FReply PointerDown(const FPointerEvent& Mouse);
+    FReply PointerUp(const FPointerEvent& Mouse);
+    bool SnapHeld() const { return Preferences->Snapping(HeldKeys.Contains(EKeys::LeftAlt)); }
+    int32 TurnStep(GH::Building::EPart Kind) const;
+    bool ConfirmRemoval(const FGHBuildRequest& Request);
     bool AimRay(FVector2D Position, FVector& Eye, FVector& Aim) const;
     friend class GH::Pack::SFieldPack;
     TWeakPtr<GH::Pack::SFieldPack> PackWidget;
@@ -68,6 +88,7 @@ private:
     friend class FGHHomeTest;
     friend class FGHNetworkTerrainTest;
     friend class FGHBuildingInputTest;
+    friend struct GH::Building::FreeBuildTest::FRun;
     friend class FGHFieldPackTest;
     friend class FGHHotbarTest;
     friend class FGHBrushTargetTest;
@@ -91,6 +112,7 @@ private:
     FReply CancelEntry();
     FReply DropEntry(FVector2D Point);
     void AimEntry(FVector2D Point);
+    GH::Pack::EEntry ActiveEntry() const;
     FText ActiveTool() const;
     TOptional<GH::Pack::EEntry> PressedEntry;
     FText BagNotice;
@@ -106,12 +128,13 @@ private:
         int32 GuideId = 0;
         int32 PreferredSlot = INDEX_NONE;
         int32 LastSlot = INDEX_NONE;
+        int32 FloorId = 0;
         int32 TargetId = 0;
         int32 HostId = 0;
         int32 Level = 0;
         void ReleaseSnap()
         {
-            GuideId = TargetId = HostId = Level = 0;
+            GuideId = TargetId = FloorId = HostId = Level = 0;
             LastSlot = PreferredSlot = INDEX_NONE;
         }
     };
@@ -148,11 +171,15 @@ private:
     bool bAiming = false;
     double AimAlpha = 0;
     double ArmFraction = 1;
+    bool HasAimWeapon() const;
     void SetAim(bool bEnable);
     FReply MouseLook(bool bEnable);
     FVector2D AimPoint() const;
+    // 指针事件使用桌面坐标，OnPaint 的几何原点在窗口内。先经桌面几何转回控件局部坐标。
+    FVector2f LocalPointer(FVector2D Point) const { return FVector2f(GetTickSpaceGeometry().AbsoluteToLocal(Point)); }
     void RotateView(FVector2D Delta);
     void UpdateCamera();
+    FReply ZoomCamera(double Delta);
     FReply ToggleLanding();
     void FollowCharacter(double DeltaSeconds = 0);
     void ClearWalkInput();
@@ -188,7 +215,7 @@ private:
             (ActionMode == EGHBuildAction::Place && Part != GH::Building::EPart::Stairs);
     }
     FText GridModeName() const;
-    void AimWall(FVector Aim, FGHBuildRequest* Start);
+    void AimWall(FVector Eye, FVector Aim, FGHBuildRequest* Start);
     using EOpening = GH::Building::Wall::EOpening;
     EOpening Opening = EOpening::Door;
     bool IsOpening() const { return ActionMode == EGHBuildAction::Cut && Opening != EOpening::Free; }

@@ -23,7 +23,8 @@ namespace GH::SlateTests
         constexpr EEntry Allowed[] = {
             EEntry::Dig, EEntry::Gun, EEntry::Fill, EEntry::Tunnel, EEntry::Sword, EEntry::Bow,
             EEntry::Foundation, EEntry::Wall, EEntry::Post, EEntry::Beam, EEntry::Roof,
-            EEntry::Deck, EEntry::StairDeck, EEntry::Stairs, EEntry::Fence, EEntry::Decor
+            EEntry::Deck, EEntry::StairDeck, EEntry::Stairs, EEntry::Fence, EEntry::Decor,
+            EEntry::Dismantle, EEntry::Cut, EEntry::Patch, EEntry::Grid, EEntry::Blast, EEntry::Winch, EEntry::Block
         };
         FHotbar Bar;
         Bar.Initialize({});
@@ -34,9 +35,9 @@ namespace GH::SlateTests
         {
             const auto Item = EEntry(Id);
             if (MakeArrayView(Allowed).Contains(Item))
-                Test.TestTrue(TEXT("手持或成品可绑定"), FHotbar::Accepts(Item) && FHotbar::Available(Item,Stock));
+                Test.TestTrue(TEXT("手持、成品和施工工具可绑定"), FHotbar::Accepts(Item) && FHotbar::Available(Item,Stock));
             else
-                Test.TestFalse(TEXT("非成品、穿戴、命令和未知条目拒绝"), Bar.Bind(0,Item));
+                Test.TestFalse(TEXT("原料、穿戴和未知条目拒绝"), Bar.Bind(0,Item));
         }
         Test.TestFalse(TEXT("负下标拒绝"),Bar.Bind(-1,EEntry::Dig));
         Test.TestFalse(TEXT("越界拒绝"),Bar.Bind(10,EEntry::Dig));
@@ -194,8 +195,8 @@ bool FGHHotbarTest::RunTest(const FString&)
         case 0:
             if (GH::Debug::Enabled()) World->GetSubsystem<UGHDebugTuning>()->SetBaseline(EGHParam::HudScale,1.25);
             CheckBindings(*this,Stock.Layout);
-            if (!TestTrue(TEXT("满材料专服与初始空槽"),Stock.bFreeTerrain && Bar->At(7) == EEntry::Empty)) return true;
-            if (View->IsMouseLook()) Key(EKeys::Escape);
+            if (!TestTrue(TEXT("初始第八格为拆除"),Stock.bFreeTerrain && Bar->At(7) == EEntry::Dismantle)) return true;
+            if (View->IsMouseLook()) Key(EKeys::P);
             Key(EKeys::Tab);
             break;
         case 1:
@@ -209,7 +210,7 @@ bool FGHHotbarTest::RunTest(const FString&)
             }
             Key(EKeys::Tab);
             Key(EKeys::One);
-            Key(EKeys::Eight);
+            Key(EKeys::Nine);
             Key(EKeys::Zero);
             if (!TestTrue(TEXT("关包按 1 取镐，空槽保留手中物品"),!View->bBagOpen &&
                 View->HeldEntry() == EEntry::Dig && !View->bBuilding)) return true;
@@ -222,11 +223,43 @@ bool FGHHotbarTest::RunTest(const FString&)
             Run->Totals = Stock.Bag;
             break;
         case 3:
+        {
+            const auto Click = [&](FVector2D P, FKey Button)
+            {
+                auto Route = Path(P);
+                Slate.RoutePointerDownEvent(Route,FPointerEvent(Cursor,P,P,{Button},Button,0,FModifierKeysState()));
+                Slate.RoutePointerUpEvent(Route,FPointerEvent(Cursor,P,P,{},Button,0,FModifierKeysState()));
+            };
+            Click(Center("Hotbar3"),Left);
+            if (!TestTrue(TEXT("点第三格切地基"),View->ActiveEntry() == EEntry::Foundation)) return true;
+            Key(EKeys::R);
+            Click(Center("Hotbar3"),Left);
+            Click(Ground,EKeys::RightMouseButton);
+            Key(EKeys::Nine);
+            Key(EKeys::B);
+            Key(EKeys::B);
+            if (!TestTrue(TEXT("重复点击、右键、空格与开关建造目录均保持旋转"),
+                View->ActiveEntry() == EEntry::Foundation && View->Placement.Turns == 1 && !View->bBagOpen)) return true;
+            Click(Center("Hotbar4"),Left);
+            if (!TestTrue(TEXT("鼠标切墙"),View->ActiveEntry() == EEntry::Wall)) return true;
+            Click(Target,Left);
+            if (!TestTrue(TEXT("鼠标切拆除"),View->ActiveEntry() == EEntry::Dismantle)) return true;
+            Key(EKeys::Three);
+            Key(EKeys::Eight);
+            Click(Ground,EKeys::RightMouseButton);
+            if (!TestTrue(TEXT("数字键切拆除后右键仍为拆除"),View->ActiveEntry() == EEntry::Dismantle)) return true;
+            Key(EKeys::One);
             Key(EKeys::Tab);
+        }
             break;
         case 4:
             if (!View->PressedEntry)
             {
+                if (!Down("Dismantle") || !Up(Center("Hotbar9")) ||
+                    !TestTrue(TEXT("拆除工具拖入数字格"),Bar->At(7) == EEntry::Empty && Bar->At(8) == EEntry::Dismantle) ||
+                    !Down("Dismantle") || !Up(Target) || !TestTrue(TEXT("拆除移回第八格"),Bar->At(7) == EEntry::Dismantle))
+                    return true;
+                UE_LOG(LogTemp,Display,TEXT("Hotbar mouse switch, sticky selection and dismantle binding OK"));
                 if (!Down(bFirst ? "Beam" : "Roof")) return true;
                 Move(Ground);
                 Run->Next = Now + .18;

@@ -92,11 +92,11 @@ FGHTrainingSnapshot::FGHTrainingSnapshot(const UWorld* World)
     MultiHit = Config.MultiHit;
     CounterPower = Config.CounterPower;
     ArmorDefense = Config.ArmorDefense;
-    if (!World || !GH::Debug::Enabled()) return;
+    if (!World || !GH::Debug::Tuned(World)) return;
     if (const auto* Store = World->GetSubsystem<UGHDebugTuning>())
         GH::Melee::VisitTraining(*this,[&](EGHParam Id, auto& Field)
         {
-            if (Store->HasOverride(Id)) Field = std::remove_reference_t<decltype(Field)>(Store->Get(Id));
+            if (Store->Customized(Id)) Field = std::remove_reference_t<decltype(Field)>(Store->Get(Id));
         });
 }
 

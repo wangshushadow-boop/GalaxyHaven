@@ -40,7 +40,7 @@ bool FGHWallTest::RunTest(const FString&)
                     ++Hits;
             if (Hits != Cells[I]) return false;
         }
-        return FMath::IsNearlyEqual(Area, 336. * 260. * Fraction(Cells), 1.e-6);
+        return FMath::IsNearlyEqual(Area, 400. * 260. * Fraction(Cells), 1.e-6);
     };
 
     TArray<uint8> Changed;
@@ -75,7 +75,7 @@ bool FGHWallTest::RunTest(const FString&)
         Changed == Hole && Parts.Num() == 1 && Valid(Parts[0]) && Fraction(Parts[0]) == 1. &&
         Boxes(Parts[0]).Num() == 1 && Covered(Parts[0]));
 
-    const FVector Left(0,-168,0), Right(0,168,0);
+    const FVector Left(0,-200,0), Right(0,200,0);
     if (!TestTrue(TEXT("跨块横切得到上下两片"),
         Edit({}, Left, Right, EStroke::Cut, Changed, Parts) && Parts.Num() == 2 && Valid(Parts[0]) && Valid(Parts[1])))
         return false;
@@ -135,7 +135,7 @@ bool FGHWallTest::RunTest(const FString&)
     Reject(TEXT("多片并集上补洞也不能新增悬空岛"), Cells, Left, Right, EStroke::Patch);
     Cells[Columns + 9] = 0;
     Reject(TEXT("补洞不能凭空新增悬空岛"), Cells, Head, Head, EStroke::Patch);
-    const FVector Corner(0,-168,-130);
+    const FVector Corner(0,-200,-130);
     TestTrue(TEXT("切掉最后一格，允许没有剩余片段"), Valid(Cells) && Base(Cells) &&
         Edit(Cells, Corner, Corner, EStroke::Cut, Changed, Parts) && Changed == Cells && Parts.IsEmpty());
     return true;
@@ -195,13 +195,13 @@ bool FGHWallStrokeTest::RunTest(const FString&)
     Reject(TEXT("空白地基不能用补墙起笔"), Blank, At(16,0), At(16,0), EStroke::Patch);
     Reject(TEXT("角接触不能从旧墙延伸"), {}, At(25,13), At(25,13), EStroke::Line);
     Reject(TEXT("非法操作不产生局部变化"), {}, Start, End, EStroke(255));
-    const FVector Offset = At(25,0) + FVector(20,CellWidth * .49,9.9);
+    const FVector Offset = At(24,0) + FVector(20,CellWidth * .49,9.9);
     if (!TestTrue(TEXT("点建量化到地基最右一格，允许从有厚度的表面起笔"),
-        Edit(Blank,Offset,Offset,EStroke::Line,Changed,Parts) && Parts.Num() == 1 && Changed[25] &&
+        Edit(Blank,Offset,Offset,EStroke::Line,Changed,Parts) && Parts.Num() == 1 && Changed[24] &&
         FMath::IsNearlyEqual(Fraction(Changed),1. / OriginalCount))) return false;
     const auto RightFoot = Parts[0];
     TestTrue(TEXT("可从另一处地基向上加独立支撑"),
-        Edit(RightFoot,At(7,20),At(7,0),EStroke::Line,Changed,Parts) && Parts.Num() == 2 &&
+        Edit(RightFoot,At(8,20),At(8,0),EStroke::Line,Changed,Parts) && Parts.Num() == 2 &&
         Base(Parts[0]) && Base(Parts[1]) && Parts[1] == RightFoot && Valid(Parts[0]));
     Reject(TEXT("补墙不能远离旧墙脚另起一片"), RightFoot, At(9,0), At(9,0), EStroke::Patch);
 

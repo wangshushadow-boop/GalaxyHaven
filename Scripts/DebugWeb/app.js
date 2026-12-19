@@ -12,7 +12,7 @@ const domainNames = {
   Loot: "掉落", Physics: "物理", Quest: "任务", Vitals: "角色属性"
 };
 let state, selected, version, fetching = false, sending = false, online = false;
-let lastState, conflicted = false;
+let lastState, conflicted = false, pending = false;
 const draft = new Map();
 const rowNodes = new Map();
 const name = p => domainNames[p.domain] || p.domain;
@@ -62,7 +62,7 @@ function rowState(p) {
 function changes() {
   const first = current();
   el("changes").replaceChildren();
-  if (!draft.size) el("changes").textContent = "尚无草稿。调整数值后在这里对照生效值与修改值。";
+  if (!draft.size) el("changes").textContent = "修改后自动生效。要设为默认值，请在首端按 F10 并点「保存配置」。";
   let warning = "";
   if (first) {
     for (const [key] of draft) {
@@ -85,13 +85,12 @@ function changes() {
   el("count").textContent = draft.size + " 项";
   el("warning").textContent = warning;
   el("rebase").hidden = !first || !draft.size || version === first.revision;
-  el("apply").disabled = !online || fetching || sending || !draft.size || !!warning;
-  el("apply").textContent = sending ? "正在提交…" : "应用本组";
   el("discard").disabled = !draft.size || sending;
   el("refresh").disabled = fetching || sending || !token;
   for (const button of el("groups").children)
     button.disabled = sending || (draft.size > 0 && button.dataset.group !== selected);
-  if (draft.size && !warning) el("warning").textContent = "应用或放弃当前草稿后可切换分组。";
+  if (sending) el("warning").textContent = "正在等待确认…";
+  return online && !sending && draft.size && !warning;
 }
 
 function edit(p, n) {
@@ -113,6 +112,7 @@ function parameter(p) {
   const slider = row.querySelector(".slider");
   const exact = row.querySelector(".exact");
   for (const input of [slider, exact]) {
+    input.addEventListener("change", submit);
     input.min = p.min;
     input.max = p.max;
     input.setAttribute("aria-label", p.label + (input === exact ? " 精确值" : " 滑块"));
@@ -120,7 +120,7 @@ function parameter(p) {
   slider.step = p.step;
   slider.addEventListener("input", () => edit(p, slider.valueAsNumber));
   exact.addEventListener("input", () => edit(p, exact.valueAsNumber));
-  row.querySelector(".reset").addEventListener("click", () => edit(p, null));
+  row.querySelector(".reset").addEventListener("click", () => { edit(p, null); submit(); });
   rowState(p);
   return row;
 }
@@ -156,9 +156,9 @@ function render() {
   el("scope").textContent = p ? target(p) + "   /   " + timing(p) + "   /   v" + p.revision : "";
   el("title").textContent = p ? name(p) : "没有匹配项";
   el("help").textContent = !list.length ? "更换关键词或清除筛选后重试。" :
-    p.policy === "新世界" ? "当前世界保持原样。提交后从游戏内导出预设，在下一局启动时载入。" :
-    p.local ? "应用后仅影响当前客户端。恢复会移除本局覆盖。" :
-    "同组参数一起提交。专服确认后同步到各端，已有操作按原快照结算。";
+    p.policy === "新世界" ? "当前世界保持原样。在首端 F10 窗口保存配置后，下次开服生效。" :
+    p.local ? "当前调整仅影响本机。松开滑块或确认输入即生效。" :
+    "松开滑块或确认输入后自动提交。专服确认后同步到各端，已有操作按原快照结算。";
   rowNodes.clear();
   el("rows").replaceChildren(...list.map(parameter));
   el("metadata").textContent = "种子 " + (state.seed ?? "—") + "   ·   共 " + state.parameters.length + " 项";
@@ -201,14 +201,16 @@ async function refresh(force = false) {
   } finally {
     fetching = false;
     changes();
+    if (pending) { pending = false; submit(); }
   }
 }
 
-el("discard").onclick = () => { draft.clear(); conflicted = false; render(); };
-el("rebase").onclick = () => { version = current().revision; conflicted = false; changes(); };
+el("discard").onclick = () => { pending = false; draft.clear(); conflicted = false; render(); };
+el("rebase").onclick = () => { version = current().revision; conflicted = false; submit(); };
 el("refresh").onclick = () => refresh(true);
-el("apply").onclick = async () => {
-  if (el("apply").disabled) return;
+async function submit() {
+  if (!changes()) return;
+  if (fetching) { pending = true; return; }
   sending = true;
   render();
   let result;
@@ -223,7 +225,7 @@ el("apply").onclick = async () => {
   await refresh(true);
   render();
   receipt(result);
-};
+}
 el("search").oninput = render;
 el("modified").onchange = render;
 if (token) {

@@ -1,5 +1,7 @@
 #include "Planet/SGHPlanetView.h"
 #include "Building/GHBlockMaterial.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "Engine/World.h"
 #include "Debug/GHDebug.h"
 #include "Camera/CameraActor.h"
 #include "Materials/MaterialInterface.h"
@@ -40,8 +42,44 @@ void SGHPlanetView::AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBu
     PreviewPoint = Position;
     FPiece Plan;
     FGHBuildRequest Request;
-    const auto Result = Walker->PreviewBlock(StrokeStart ? StrokeStart->Eye : Eye, StrokeStart ? StrokeStart->Aim : Aim,
+    auto Result = Walker->PreviewBlock(StrokeStart ? StrokeStart->Eye : Eye, StrokeStart ? StrokeStart->Aim : Aim,
         Aim, Mode, BlockMaterial, Plan, Request);
+    // 仅对单格续建取样。拖放指定材料、替换和批量铺设保留玩家手选的材料。
+    if (Mode == ETool::Place && !PressedEntry && Preferences->On(GH::Options::EId::Match) &&
+        Request.TargetId && Request.StartCell != INDEX_NONE)
+    {
+        const auto* State = Walker->GetWorld()->GetGameState<AGHGalaxyGameState>();
+        const auto* Hit = State ? State->GetHomePieces().FindByPredicate([&](const FPiece& Piece) {
+            return Piece.Id==Request.TargetId && Piece.Kind==EPart::Block;
+        }) : nullptr;
+        if (Hit)
+        {
+            const auto Cell = Block::Coord(Request.StartCell);
+            const FVector LocalHit = Hit->Floor.InverseTransformPosition(Request.Hit);
+            double Best = DBL_MAX;
+            uint8 Match = BlockMaterial;
+            for (const auto& Direction : {FIntVector(1,0,0), FIntVector(0,1,0), FIntVector(0,0,1)})
+                for (int32 Sign : {-1,1})
+                {
+                    const auto Neighbor = Cell + Direction*Sign;
+                    if (!Block::Contains(Neighbor)) continue;
+                    const uint8 Material = Block::Find(Hit->Cells,Block::Index(Neighbor));
+                    const double Distance = FVector::DistSquared(LocalHit,Block::Center(Neighbor));
+                    if (Material && Distance<Best) { Best=Distance; Match=Material; }
+                }
+            if (Match != BlockMaterial)
+            {
+                FPiece Matched;
+                FGHBuildRequest Alternate;
+                if (Walker->PreviewBlock(Eye,Aim,Aim,Mode,Match,Matched,Alternate)==EPlacement::Ready)
+                {
+                    Result = EPlacement::Ready;
+                    Plan = MoveTemp(Matched);
+                    Request = Alternate;
+                }
+            }
+        }
+    }
     if (Start && Request.StartCell != INDEX_NONE) *Start = Request;
     BuildPreview.Reset();
 
@@ -110,7 +148,7 @@ void SGHPlanetView::AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBu
         BrushHint = FText::Format(LOCTEXT("Erase","拆除 {0} 格  ·  不返还材料"), Plan.Cells.Num()/2);
     else
         BrushHint = FText::Format(LOCTEXT("Cost","{0} {1}  ·  {2}"),
-            FText::FromString(GH::Inventory::Resources[Block::Resource(BlockMaterial)].Name), Plan.Cells.Num()/2,
+            FText::FromString(GH::Inventory::Resources[Block::Resource(Request.BlockMaterial)].Name), Plan.Cells.Num()/2,
             Mode == ETool::Line ? LOCTEXT("Line","沿轴拖动，松开铺设") :
             Mode == ETool::Fill ? LOCTEXT("Fill","拖到对角，松开填充") :
             Mode == ETool::Replace ? LOCTEXT("Replace","替换材质，旧料不返还") : LOCTEXT("Place","左键放置"));

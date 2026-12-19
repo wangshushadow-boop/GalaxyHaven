@@ -58,13 +58,11 @@ namespace GH::HitDebug
             Sub->Open();
             auto Panel = Sub->GetPanel();
             if (!Panel) return false;
-            Panel->SaveSlot(false);
             Panel->Edit(P::ShakeScale, 0.);
-            Panel->SaveSlot(true);
             const bool bOff = Store->Get(P::ShakeScale) == 0.;
-            Panel->SwitchSlot();
+            Panel->Undo();
             const bool bOriginal = Store->Get(P::ShakeScale) == 1.;
-            Panel->SwitchSlot();
+            Panel->Undo(true);
             const bool bAlternate = Store->Get(P::ShakeScale) == 0.;
             Panel->Edit(P::ShakeScale, 0., true);
             Panel->Edit(P::StrongStopMs, 0.);
@@ -209,7 +207,7 @@ namespace GH::HitDebug
                 if (Events.Num() != 2 || Events[1].Outcome != EGHImpactOutcome::Miss ||
                     Events[1].Reason != EGHMissReason::Range || Events[1].RuleRevision != Revision + 1 ||
                     Beast->Health() != 60) return Fail(TEXT("第二次按压未按新距离挥空"));
-                if (!LocalFeedback(*PC, *Service)) return Fail(TEXT("F10 本机编辑、A/B、非法输入或复原失败"));
+                if (!LocalFeedback(*PC, *Service)) return Fail(TEXT("F10 本机编辑、撤销重做、非法输入或复原失败"));
                 Request = Service->Submit({{P::FullContactBeginMs,0,true},{P::FistReachCm,0,true}});
                 Step = EStep::Reset;
                 return false;

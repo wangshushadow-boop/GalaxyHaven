@@ -29,8 +29,7 @@ public:
     bool Import(const FString& Json);
     FString Export(const FString& Name) const;
     void Undo(bool bRedo = false);
-    void SaveSlot(bool bB);
-    void SwitchSlot();
+    void SaveConfig();
     void BeginDrag(EGHParam Id);
     void EndDrag();
     int32 HistorySize() const { return Past.Num(); }
@@ -53,20 +52,14 @@ private:
     TSharedPtr<SGHDebugInspect> Inspector;
     TSharedPtr<FGHDebugKeys> Keys;
     FString KeyMessage;
-    bool bGroupLocal = false;
-    bool bLinkedDraft = false;
+    bool bSavePending = false;
     int32 Page = 0;
     TArray<FString> Recent;
-    FString PresetName, Preview, Report;
-    FString Slots[2];
-    bool bActiveB = false;
-    bool bWatch = false;
-    bool bApplyLocal = false;
+    FString Preview, Report;
     bool bAutoCommit = false;
     int32 HistoryAction = 0;
     FGHDebugBatch Before;
     GH::Debug::Presets::FGroups Past, Future, Prepared;
-    GH::Debug::Presets::FFile PresetFile;
     EGHParam Drag = EGHParam::Count;
     bool bMerged = false;
     bool bReleased = false;
@@ -74,15 +67,11 @@ private:
     TOptional<double> Latest;
     double SentAt = 0;
     TWeakPtr<FActiveTimerHandle> Throttle;
-    TWeakPtr<FActiveTimerHandle> Watcher;
 
     void RefreshRows();
     bool Matches(const GH::Debug::FDef& Item) const;
-    TSharedRef<SWidget> PresetBar();
     TSharedRef<SWidget> HistoryBar();
     TSharedRef<SWidget> ShortcutBar();
-    void SetWatch(bool bEnable);
-    EActiveTimerReturnType Poll(double, float);
     EActiveTimerReturnType FlushDrag(double, float);
     void ResetGroup();
     void Remember(const FGHDebugReply& Reply);
@@ -90,8 +79,6 @@ private:
     void RefreshPreview();
     void SelectGroup();
     void Submit();
-    void WriteFile();
-    void ReadFile();
     TSharedRef<SWidget> MakeRow(EGHParam Id);
     double Value(EGHParam Id) const;
     FText Status() const;

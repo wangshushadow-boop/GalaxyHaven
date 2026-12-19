@@ -15,7 +15,8 @@
 namespace GH::Building::WinchAnchorTest
 {
     constexpr int32 Anchor = 7 * Wall::Columns + 21;
-    const FVector Foot(-197, 100, 0);
+    // 齐边整墙覆盖了地基外沿的顶面，第一挂点选在可见的地基外立面。
+    const FVector Foot(-200, 100, -5);
     const FVector Face = Wall::CellCenter(Anchor) + FVector(10, 0, 0);
 
     enum class EStep { Base, Wall, Spoof, First, Replay, Second, Split, Erase, Repair, OldRelease, Release };
@@ -198,7 +199,7 @@ static bool RunWinchAnchor(FAutomationTestBase& Test, bool bLogout)
                 const auto& Floor = Parts[0].Floor;
                 const auto Pose = Parts[1].Pose();
                 const FVector Hit = bGround ? Floor.TransformPosition(Foot) : Pose.TransformPosition(Face);
-                const auto Aim = bGround ? -Floor.GetUnitAxis(EAxis::Z) : -Pose.GetUnitAxis(EAxis::X);
+                const auto Aim = bGround ? Floor.GetUnitAxis(EAxis::X) : -Pose.GetUnitAxis(EAxis::X);
                 if (Local->PreviewWinch(Hit - Aim * 140, Aim, Request) != EPlacement::Ready ||
                     Request.Action != Action::Winch || Request.WinchSerial != Serial || !Request.Hit.Equals(Hit, .2) ||
                     Request.TargetId != (bGround ? 1 : Rev == 2 ? 2 : 3)) return Fail(TEXT("挂点预览错误"));

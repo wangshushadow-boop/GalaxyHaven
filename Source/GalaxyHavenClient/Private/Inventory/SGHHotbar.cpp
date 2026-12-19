@@ -1,4 +1,6 @@
 #include "Inventory/SGHHotbar.h"
+#include "Settings/GHPlayerSettings.h"
+#include "Widgets/Layout/SScaleBox.h"
 #include "Inventory/SGHFieldPack.h"
 #include "Galaxy/GHChartStyle.h"
 #include "Widgets/Layout/SBorder.h"
@@ -11,7 +13,7 @@ namespace GH::Pack
 {
     using namespace GH::ChartStyle;
 
-    void SHotbar::Construct(const FArguments&, TSharedRef<FHotbar> Model, TSharedRef<SFieldPack> Backpack)
+    void SHotbar::Construct(const FArguments& Args, TSharedRef<FHotbar> Model, TSharedRef<SFieldPack> Backpack)
     {
         Bindings = Model;
         Pack = Backpack;
@@ -25,6 +27,12 @@ namespace GH::Pack
                 [
                     SAssignNew(Cells[I],SBorder).Padding(3).Tag(FName(*FString::Printf(TEXT("Hotbar%d"),Key)))
                     .BorderImage(this,&SHotbar::Background,I)
+                    .Cursor(EMouseCursor::Hand)
+                    .ToolTipText_Lambda([this,I] { return At(I) == EEntry::Empty ? FText::GetEmpty() : Label(At(I)); })
+                    .OnMouseButtonDown_Lambda([Use=Args._OnUse,I](const FGeometry&,const FPointerEvent& Mouse) {
+                        return Mouse.GetEffectingButton() == EKeys::LeftMouseButton && Use.IsBound() ?
+                            Use.Execute(I) : FReply::Handled();
+                    })
                     [
                         SNew(SOverlay)
                         + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(0,9,0,0)
@@ -33,8 +41,15 @@ namespace GH::Pack
                         [
                             SNew(SBorder).BorderImage(Frame()).Padding(5,0)
                             [
-                                SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",12))
-                                .ColorAndOpacity(Light).Text(FText::AsNumber(Key))
+                                SNew(SScaleBox).StretchDirection(EStretchDirection::DownOnly)
+                                [
+                                    SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",12))
+                                    .ColorAndOpacity(Light).Text_Lambda([Settings=Args._Preferences,Key] {
+                                        static const FKey Keys[] = {EKeys::Zero,EKeys::One,EKeys::Two,EKeys::Three,
+                                            EKeys::Four,EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine};
+                                        return Settings ? Settings->Label(Keys[Key]) : FText::AsNumber(Key);
+                                    })
+                                ]
                             ]
                         ]
                         + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Bottom)
@@ -49,7 +64,8 @@ namespace GH::Pack
                 ]
             ];
         }
-        ChildSlot[SNew(SBorder).BorderImage(Frame()).Padding(3,5)[Row]];
+        ChildSlot[SNew(SBorder).BorderImage(Frame()).Padding(3,5)
+            .OnMouseButtonDown_Lambda([](const FGeometry&,const FPointerEvent&) { return FReply::Handled(); })[Row]];
     }
 
     const FSlateBrush* SHotbar::Background(int32 Index) const
@@ -59,7 +75,8 @@ namespace GH::Pack
         static const FSlateRoundedBoxBrush Hovered(FLinearColor(FColor(12,71,82)),6.f,Cyan,3.f);
         static const FSlateRoundedBoxBrush Invalid(Panel,6.f,Alert,2.f);
         if (Target == Index) return bAllowed ? &Hovered : &Invalid;
-        return Current != EEntry::Empty && Current == At(Index) ? &Active : &Normal;
+        if (Current != EEntry::Empty && Current == At(Index)) return &Active;
+        return Cells[Index] && Cells[Index]->IsHovered() ? &Hovered : &Normal;
     }
 
     void SHotbar::Refresh(EEntry Active)
@@ -106,7 +123,7 @@ namespace GH::Pack
             Refresh(Current);
         }
         else Pack->Message = Target == INDEX_NONE ? INVTEXT("请拖到快捷格内") :
-            INVTEXT("无法绑定，仅限手持物品和可直接放置的建材");
+            INVTEXT("无法绑定，仅限手持物品、构件和建造工具");
     }
 
     TSharedRef<SWidget> SHotbar::DragLayer()

@@ -46,6 +46,23 @@ GH::Building::FLoadRules GH::Building::LoadRules(const UWorld& World)
     return {CapacityScale(World), GH::Debug::Read(&World, EGHParam::DeckMargin)};
 }
 
+int32 GH::Building::TurnDegrees(const UWorld& World, EPart Kind)
+{
+    // 只影响下一次转动。旧朝向和蓝图仍使用原有 15° 编码。
+    EGHParam Id;
+    switch (Kind)
+    {
+    case EPart::Foundation: Id = EGHParam::FoundationTurn; break;
+    case EPart::Fence: Id = EGHParam::FenceTurn; break;
+    case EPart::Decor: Id = EGHParam::DecorTurn; break;
+    case EPart::Wall: Id = EGHParam::WallTurn; break;
+    case EPart::Post: Id = EGHParam::PostTurn; break;
+    case EPart::Beam: return 180;
+    default: Id = EGHParam::PlateTurn; break;
+    }
+    return int32(GH::Debug::Read(&World, Id));
+}
+
 FGHBuildTuning GH::Building::Tuning(const UWorld& World)
 {
     const auto* State = World.GetGameState<AGHGalaxyGameState>();
@@ -96,12 +113,13 @@ FText GH::Building::PlacementMessage(EPlacement Result)
 
 GH::Building::EPlacement AGHPlanetCharacter::PreviewBuild(FVector Eye, FVector Aim, GH::Building::EPart Part,
     int32 Turns, GH::Building::FPiece& Plan, FGHBuildRequest& Request, bool bFreeGround, int32 LiftSteps,
-    int32 Rotation, int32 PreferredSlot, int32 GuideId) const
+    int32 Rotation, int32 PreferredSlot, int32 GuideId, FText* Hint) const
 {
     using namespace GH::Building;
     using GH::Planet::EBrushResult;
     Request = {};
     Plan = {};
+    if (Hint) *Hint = FText::GetEmpty();
     if (Part > EPart::Decor || Part == EPart::Block || Turns < 0 || Turns >= 24 ||
         Rotation < 0 || Rotation >= 24 || PreferredSlot < INDEX_NONE || PreferredSlot > 7 || GuideId < 0 ||
         LiftSteps < 0 || LiftSteps > Tuning(*GetWorld()).MaxLiftSteps) return EPlacement::Invalid;
@@ -124,7 +142,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewBuild(FVector Eye, FVector A
     Request.bFreeGround = bFreeGround;
     Request.LiftSteps = uint8(LiftSteps);
     const auto Result = GH::Building::Plan(*GetWorld(), GH::Planet::HomeCenter, State->HomePieces,
-        Hit, Part, Turns, bFreeGround, LiftSteps, Plan, Request.TargetId, Rotation, PreferredSlot, GuideId);
+        Hit, Part, Turns, bFreeGround, LiftSteps, Plan, Request.TargetId, Rotation, PreferredSlot, GuideId, Hint);
     Request.Rotation = uint8(Rotation);
     Request.PreferredSlot = PreferredSlot;
     Request.GuideId = GuideId;
@@ -261,7 +279,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewWall(FVector Eye, FVector Ai
     const FVector Body = GetActorLocation();
     if ((!HasAuthority() && !IsLocallyControlled()) || !IsPlayerControlled() || Eye.ContainsNaN() ||
         Aim.ContainsNaN() || EndAim.ContainsNaN() || !Aim.Normalize() || !EndAim.Normalize()) return EPlacement::Invalid;
-    if (FVector::DistSquared(Eye, Body) > FMath::Square(900.)) return EPlacement::TooFar;
+    if (FVector::DistSquared(Eye, Body) > FMath::Square(ViewRadiusCm)) return EPlacement::TooFar;
 
     // 已开洞处没有碰撞，按墙的设计平面投影。起点锁定最近的墙，终点不能越到另一面。
     const auto Project = [Eye](const FPiece& Part, FVector Ray, FVector& Local, double& Distance)

@@ -17,10 +17,11 @@ namespace GH::Building
         if (TitleBox && (TitleBox->HasKeyboardFocus() || TitleBox->HasFocusedDescendants()))
             return K == EKeys::Escape ? FReply::Handled().SetUserFocus(View->AsShared()) : FReply::Handled();
         if (!Event.IsRepeat() && K == EKeys::B) return Exit();
+        if (K == EKeys::Escape) return Event.IsRepeat() ? FReply::Handled() : Back();
         if (!Aiming()) return FReply::Handled();
-        if (K == EKeys::Escape && !Event.IsRepeat()) return View->MouseLook(!View->IsMouseLook());
+        if (K == EKeys::P && !Event.IsRepeat()) return View->MouseLook(!View->IsMouseLook());
         if (K == EKeys::R && !Event.IsRepeat()) return Adjust(1, false);
-        if (K == EKeys::LeftControl || K == EKeys::RightControl)
+        if (K == EKeys::LeftAlt || K == EKeys::RightAlt)
         {
             View->HeldKeys.Add(K);
             NextUpdate = 0;
@@ -37,7 +38,7 @@ namespace GH::Building
     FReply SBlueprintPanel::Wheel(const FPointerEvent& Mouse)
     {
         if (!Mouse.GetWheelDelta()) return FReply::Handled();
-        return Adjust(Mouse.GetWheelDelta() > 0 ? 1 : -1, Mouse.IsAltDown());
+        return Adjust(Mouse.GetWheelDelta() > 0 ? 1 : -1, Mouse.IsShiftDown());
     }
 
     FReply SBlueprintPanel::Adjust(int32 Step, bool bLift)
@@ -48,7 +49,7 @@ namespace GH::Building
             if (!Candidate || !Candidate->TargetId)
                 Lift = FMath::Clamp(Lift + Step, 0, Tuning(*View->Walker->GetWorld()).MaxLiftSteps);
         }
-        else Turns = (Turns + Step + 24) % 24;
+        else Turns = (Turns + (View->Preferences->On(GH::Options::EId::Reverse) ? -Step : Step) + 24) % 24;
         NextUpdate = 0;
         return FReply::Handled();
     }
@@ -252,7 +253,13 @@ namespace GH::Building
         const FVector2D Point = View->AimPoint();
         if (!View->IsMouseLook() && ChildSlot.GetWidget()->GetCachedGeometry().IsUnderLocation(Point)) return;
         FVector Eye, Direction;
-        if (!View->AimRay(Point, Eye, Direction)) return;
+        if (!View->AimRay(Point, Eye, Direction))
+        {
+            Candidate.Reset();
+            Preview.Clear();
+            Hint = TEXT("请瞄准角色附近的可见位置");
+            return;
+        }
         if (Mode == EMode::Capture) UpdateCapture(*Scene, Eye, Direction, bClick);
         else UpdatePlacement(*Scene, Eye, Direction, bClick);
     }
@@ -276,8 +283,7 @@ namespace GH::Building
     {
         FBlueprintPlan Plan;
         FGHBuildRequest Request;
-        const bool bFree = !Site.IsValid() &&
-            (View->HeldKeys.Contains(EKeys::LeftControl) || View->HeldKeys.Contains(EKeys::RightControl));
+        const bool bFree = !Site.IsValid() && !View->SnapHeld();
         const auto Settings = Tuning(*Scene.GetWorld());
         Lift = FMath::Min(Lift, Settings.MaxLiftSteps);
         const auto Check = Service()->Preview(Eye, Direction, Turns, bMirror, bFree, Lift, Site, Plan, Request);
@@ -318,8 +324,8 @@ namespace GH::Building
         }
         else
         {
-            Hint = Request.TargetId ? FString::Printf(TEXT("吸附 %d°   ·   Ctrl 暂停吸附"), (Turns%4)*90) :
-                FString::Printf(TEXT("独立 %d°   ·   抬高 %d cm   ·   Alt + 滚轮调高"), Turns*15,
+            Hint = Request.TargetId ? FString::Printf(TEXT("吸附 %d°   ·   松开 Alt 取消吸附"), (Turns%4)*90) :
+                FString::Printf(TEXT("独立 %d°   ·   抬高 %d cm   ·   Alt 吸附   ·   Shift + 滚轮调高"), Turns*15,
                     Lift*Settings.LiftStepCm);
             Hint += TEXT("   ·   滚轮旋转");
         }

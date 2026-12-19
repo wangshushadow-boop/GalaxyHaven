@@ -12,11 +12,12 @@ namespace GH::Building::Wall
     inline constexpr int32 Columns = OriginalColumns + 2 * ChunkSize;
     inline constexpr int32 Rows = OriginalRows + ChunkSize;
     inline constexpr int32 Count = Columns * Rows;
-    inline constexpr double CellWidth = 336. / OriginalColumns;
+    inline constexpr double OriginalWidth = 400.;
+    inline constexpr double CellWidth = OriginalWidth / OriginalColumns;
     inline constexpr double CellHeight = 260. / OriginalRows;
     inline constexpr double Thickness = 20.;
-    // 400 厘米地基两侧各可放九个完整格，另有正中一格。
-    inline constexpr int32 BaseRadius = 9;
+    // 整墙的首尾两格恰好落在地基边缘，扩展格不能单独承重。
+    inline constexpr int32 BaseRadius = OriginalColumns / 2;
 
     enum class EOpening : uint8 { Free, Door, Window, Round, Arch };
     enum class EStroke : uint8 { Cut, Patch, Line, Fill, Erase };

@@ -5,6 +5,7 @@
 #include "Combat/GHBeast.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
+#include "Settings/GHPlayerSettings.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/GameStateBase.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -12,6 +13,12 @@
 #include "SceneViewExtension.h"
 
 // 修改最终渲染视图，不写入相机 Actor、控制器或移动/瞄准使用的朝向。
+static double PlayerShake(const UWorld* World)
+{
+    const auto* Options = UGHPlayerSettings::For(World);
+    return Options ? Options->Get(GH::Options::EId::Shake) : GH::Debug::Read(World,EGHParam::ShakeScale);
+}
+
 class FGHImpactCamera final : public FWorldSceneViewExtension
 {
 public:
@@ -25,7 +32,7 @@ public:
             !FSlateApplication::IsInitialized() || !FSlateApplication::Get().IsActive()) return;
         const double T = (GetWorld()->GetTimeSeconds() - Start)/Duration;
         if (T < 0 || T >= 1.) return;
-        const double Amount = Scale * GH::Debug::Read(GetWorld(),EGHParam::ShakeScale) * Degrees *
+        const double Amount = Scale * PlayerShake(GetWorld()) * Degrees *
             FMath::Square(1.-T) * FMath::Cos(UE_TWO_PI*T);
         if (FMath::IsNearlyZero(Amount)) return;
         View.ViewRotation = (View.ViewRotation.Quaternion()*FRotator(Amount,Side*.55*Amount,0.).Quaternion()).Rotator();
@@ -287,7 +294,7 @@ void UGHImpactRouter::Tick(float DeltaTime)
             B.Pawn->HeldItem()!=EGHHeldItem::Sword || B.Pawn->GetTraversal()!=EGHTraversal::None ||
             B.Pawn->Actions().View().Frame.Instance!=B.Instance;
     });
-    if (Camera && Camera->Duration > 0 && Value(EGHParam::ShakeScale)==0) Camera->Duration = 0;
+    if (Camera && Camera->Duration > 0 && PlayerShake(GetWorld())==0) Camera->Duration = 0;
     if (!Voices.IsEmpty()) UpdateVoices();
 }
 
@@ -374,7 +381,7 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
     else
         Sound(bGuard ? (E.Outcome==O::GuardBroken ? EAudio::Break : EAudio::Block) :
             bArrowHit ? EAudio::Arrow : E.bSword ? EAudio::Slice : EAudio::Punch,Point,Grade,bLocal);
-    if (bLocal && bFresh && Camera && Camera->bEnabled && ComfortScale()>0 && Value(P::ShakeScale)>0)
+    if (bLocal && bFresh && Camera && Camera->bEnabled && ComfortScale()>0 && PlayerShake(GetWorld())>0)
     {
         Camera->Start = Now;
         Camera->Degrees = Value(Grade==2 ? P::StrongShakeDeg : Grade==1 ? P::MidShakeDeg : P::WeakShakeDeg);
@@ -389,7 +396,8 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
     }
 
     const float Burst = bFresh ? Value(P::BurstMs)*.001f : 0.f;
-    const float Number = bLocal && (E.Applied>0 || bGuard) ? Value(P::NumberMs)*.001f : 0.f;
+    const auto* Options = UGHPlayerSettings::For(GetWorld());
+    const float Number = bLocal && (!Options || Options->On(GH::Options::EId::Damage)) && (E.Applied>0 || bGuard) ? Value(P::NumberMs)*.001f : 0.f;
     if (Burst<=0 && Number<=Late) return;
     if (Cues.Num()>=32)
     {

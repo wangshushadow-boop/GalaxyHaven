@@ -208,21 +208,21 @@ namespace GH::Debug
                     [
                         SNew(SEditableTextBox).ToolTipText(FText::FromString(D.Key))
                         .Text_Lambda([ReadValue,Id]{ return FText::FromString(FString::Printf(TEXT("%.10g"),ReadValue(Id))); })
-                        .OnTextCommitted_Lambda([ReadValue,EditValue,Id](const FText& Text,ETextCommit::Type Commit)
+                        .OnTextCommitted_Lambda([EditValue,Id](const FText& Text,ETextCommit::Type Commit)
                         {
                             if (Commit==ETextCommit::OnCleared) return;
                             double N=0;
                             const auto Input=Text.ToString().TrimStartAndEnd();
                             if (!Input.IsNumeric() || !LexTryParseString(N,*Input) || !FMath::IsFinite(N))
                                 EditValue(Id,std::numeric_limits<double>::quiet_NaN());
-                            else if (ReadValue(Id)!=N) EditValue(Id,N);
+                            else EditValue(Id,N);
                         })
                     ]
                 ]
             ];
         }
         auto Box=SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Text(FText::FromString(Description.Title+TEXT("     /     一起编辑，点应用本组确认")))]
+            + SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Text(FText::FromString(Description.Title+TEXT("     /     调整后自动生效")))]
             + SVerticalBox::Slot().AutoHeight()[Fields];
         if (Domain==TEXT("Combat") || Domain==TEXT("Movement") || Domain==TEXT("Melee"))
             Box->AddSlot().AutoHeight()[SNew(SCurve,Model)];

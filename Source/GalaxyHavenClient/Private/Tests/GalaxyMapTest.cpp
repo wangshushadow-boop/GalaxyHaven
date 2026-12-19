@@ -379,6 +379,16 @@ bool FGHTraversalTest::RunTest(const FString&)
             View->FollowCharacter(.016);
             Wall->DestroyComponent();
             if (View->ArmFraction >= .55) return Fail(TEXT("墙面未挡住镜头"));
+            for (const auto Item : {EGHHeldItem::Empty, EGHHeldItem::Pickaxe})
+            {
+                Local->Equip(Item);
+                if (Local->HeldItem() != Item) return Fail(TEXT("未能切换空手或镐"));
+                View->OnMouseButtonDown(Geo,FPointerEvent(0,Point,Point,{Right},Right,0,FModifierKeysState()));
+                if (View->bAiming) return Fail(TEXT("空手或持镐时右键误入瞄准"));
+                View->OnMouseButtonUp(Geo,FPointerEvent(0,Point,Point,{},Right,0,FModifierKeysState()));
+            }
+            Local->Equip(EGHHeldItem::BlockGun);
+            if (Local->HeldItem() != EGHHeldItem::BlockGun) return Fail(TEXT("未能装备试射枪"));
             View->OnMouseButtonDown(Geo,FPointerEvent(0,Point,Point,{Right},Right,0,FModifierKeysState()));
         }
             break;
@@ -386,6 +396,10 @@ bool FGHTraversalTest::RunTest(const FString&)
             if (!View->bAiming || !View->IsMouseLook() || View->ArmFraction < .90 || PC->PlayerCameraManager->GetFOVAngle() > 72 ||
                 FVector::Dist(View->Camera->GetActorLocation(),Local->GetActorLocation()) > 280)
                 return Fail(TEXT("右键未进入过肩瞄准"));
+            FVector Eye, Ray;
+            if (!View->LocalPointer(Point).Equals(FVector2f(Geo.GetLocalSize() * .5f), .5f) ||
+                !View->AimRay(Point, Eye, Ray) || Ray.Dot(PC->PlayerCameraManager->GetCameraRotation().Vector()) < .99999)
+                return Fail(TEXT("锁定准星未对准视口中心"));
             CaptureHome(TEXT("ThirdAim"));
             SendWalkKey(EKeys::A,true);
             break;
@@ -394,6 +408,7 @@ bool FGHTraversalTest::RunTest(const FString&)
             if (Local->GetActorForwardVector().Dot(View->Heading) < .95 || Local->GetVelocity().Size() > 325)
                 return Fail(TEXT("瞄准侧移改变朝向或超速"));
             View->OnMouseButtonUp(Geo,FPointerEvent(0,Point,Point,{},Right,0,FModifierKeysState()));
+            Local->Equip(EGHHeldItem::Empty);
             Tap(EKeys::Tab);
             break;
         case 4:
@@ -668,8 +683,8 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         }
         if (PlanetView()->IsMouseLook())
         {
-            SendWalkKey(EKeys::Escape, true);
-            SendWalkKey(EKeys::Escape, false);
+            SendWalkKey(EKeys::P, true);
+            SendWalkKey(EKeys::P, false);
             Run->Next = Now + .2;
             return false;
         }
@@ -717,7 +732,9 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
             View->OnMouseWheel(View->GetCachedGeometry(),FPointerEvent(0,At,At,{},EKeys::MouseWheelAxis,1.f,Shift));
         View->Tick(View->GetCachedGeometry(),Now,0.f);
         if (!TestTrue(TEXT("鼠标预览点与场景射线相交处一致"), View->bCanBrush && View->BrushHit &&
-            View->BrushHit->ImpactPoint.Equals(Hit.ImpactPoint, 1.))) return true;
+            View->BrushHit->ImpactPoint.Equals(Hit.ImpactPoint, 1.) &&
+            View->LocalPointer(View->BrushHit->Pointer).Equals(
+                FVector2f(Pixel / Size * FVector2D(View->GetCachedGeometry().GetLocalSize())), 1.f))) return true;
         const auto Param = [&](FName Name)
         {
             const auto V = View->GroundMaterial->K2_GetVectorParameterValue(Name);
@@ -831,8 +848,8 @@ bool FGHArrivalTest::RunTest(const FString&)
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]
     {
-        SendWalkKey(EKeys::Escape,true);
-        SendWalkKey(EKeys::Escape,false);
+        SendWalkKey(EKeys::P,true);
+        SendWalkKey(EKeys::P,false);
         auto View = PlanetView();
         TestTrue(TEXT("Home 回到地表，Esc 释放鼠标"), View && FMath::Abs(View->CurrentDistance - 400) < 2 &&
             !View->IsMouseLook() && !View->HasMouseCapture());
@@ -845,10 +862,10 @@ bool FGHArrivalTest::RunTest(const FString&)
         {
             return FPointerEvent(FSlateApplication::CursorPointerIndex, P + Delta, P, Keys, Key, 0, FModifierKeysState());
         };
-        const auto Escape = []
+        const auto TogglePointer = []
         {
-            SendWalkKey(EKeys::Escape,true);
-            SendWalkKey(EKeys::Escape,false);
+            SendWalkKey(EKeys::P,true);
+            SendWalkKey(EKeys::P,false);
         };
         const auto CheckLook = [&](const TCHAR* Step)
         {
@@ -858,19 +875,19 @@ bool FGHArrivalTest::RunTest(const FString&)
             TestTrue(Step, View->IsMouseLook() && View->HasKeyboardFocus() && View->HasMouseCapture() &&
                 View->GetCursor() == EMouseCursor::None && !View->Camera->GetActorQuat().Equals(Before));
         };
-        Escape();
-        CheckLook(TEXT("再次按 Esc 恢复无按键环视"));
-        Escape();
+        TogglePointer();
+        CheckLook(TEXT("再次按 P 恢复无按键环视"));
+        TogglePointer();
         const auto Right = EKeys::RightMouseButton;
         Slate.RoutePointerDownEvent(Path, Mouse(Right, {Right}));
         Slate.RoutePointerUpEvent(Path, Mouse(Right, {}));
         CheckLook(TEXT("松开右键后仍能环视"));
-        if (View->IsMouseLook()) Escape();
+        if (View->IsMouseLook()) TogglePointer();
         const auto Left = EKeys::LeftMouseButton;
         Slate.RoutePointerDownEvent(Path, Mouse(Left, {Left}));
-        Escape();
+        TogglePointer();
         Slate.RoutePointerUpEvent(Path, Mouse(Left, {}));
-        CheckLook(TEXT("按住左键期间用 Esc 恢复环视"));
+        CheckLook(TEXT("按住左键期间用 P 恢复环视"));
         Slate.SetKeyboardFocus(Slate.GetGameViewport());
         TestTrue(TEXT("焦点离开地表时释放鼠标"), !View->HasMouseCapture() && !View->IsMouseLook());
         return true;
@@ -1957,11 +1974,11 @@ bool FGHWallDragTest::RunTest(const FString&)
                     continue;
                 const FVector Toward = Plan.Pose().GetLocation() - Sight;
                 const double Yaw = FMath::Atan2(Up.Dot(Front.Cross(Toward)), Front.Dot(Toward));
-                if (!View->IsMouseLook()) Key(EKeys::Escape);
+                if (!View->IsMouseLook()) Key(EKeys::P);
                 const FVector2D Move(Yaw / .006, 0);
                 View->OnMouseMove(View->GetCachedGeometry(),
                     FPointerEvent(0, Move, FVector2D::ZeroVector, TSet<FKey>{}, EKeys::Invalid, 0, FModifierKeysState()));
-                Key(EKeys::Escape);
+                Key(EKeys::P);
                 Key(EKeys::B);
                 Run->Step = Pawn->SubmitBuild(Request);
                 return false;
@@ -2166,7 +2183,7 @@ bool FGHBuildingInputTest::RunTest(const FString&)
             Run->InitialCount = Parts.Num();
             Run->InitialRevision = State->GetBuildRevision();
             Run->InitialOperation = Reply.Operation;
-            if (!View->IsMouseLook()) Key(EKeys::Escape);
+            if (!View->IsMouseLook()) Key(EKeys::P);
             Key(EKeys::B);
             if (!TestFalse(TEXT("从环视打开建造菜单释放光标"), View->IsMouseLook())) return true;
         }
@@ -2333,16 +2350,16 @@ bool FGHBuildingInputTest::RunTest(const FString&)
                 View->OnMouseWheel(Geo, FPointerEvent(0, FVector2D::ZeroVector, FVector2D::ZeroVector,
                     TSet<FKey>{}, EKeys::MouseWheelAxis, 1, Shift));
                 View->Tick(Geo, Now, 0.f);
-                if (!TestTrue(TEXT("Shift 滚轮原地转向，不改变接点和安装面"),
-                    View->BuildPreview && View->BuildPreview->Slot == Part.Slot &&
-                    View->BuildPreview->Rotation == (Index ? 6 : 12) &&
-                    Preview->GetComponentLocation().Equals(Part.Pose().GetLocation(), 1.) &&
+                if (!TestTrue(TEXT("Shift 滚轮让墙沿地基换边、立柱原地转向"),
+                    View->BuildPreview && View->BuildPreview->Slot == (Index ? Part.Slot : (Part.Slot + 1) % 4) &&
+                    View->BuildPreview->Rotation == (Index ? 6 : 0) &&
+                    Preview->GetComponentLocation().Equals(Part.Pose().GetLocation(), 1.) == (Index != 0) &&
                     !Preview->GetComponentQuat().Equals(Part.Pose().GetRotation(), .002))) return true;
                 Key(EKeys::R);
                 View->Tick(Geo, Now, 0.f);
                 if (!TestTrue(TEXT("R 只切换接点，保留朝向，不发起施工"),
-                    View->Placement.PreferredSlot == (Part.Slot / 4) * 4 + (Part.Slot + 1) % 4 &&
-                    View->Placement.Rotation == (Index ? 6 : 12) &&
+                    View->Placement.PreferredSlot == (Part.Slot / 4) * 4 + (Part.Slot + (Index ? 1 : 2)) % 4 &&
+                    View->Placement.Rotation == (Index ? 6 : 0) &&
                     Reply.Operation == Run->InitialOperation + 1 && State->GetBuildRevision() == Run->InitialRevision + 1))
                     return true;
             }
@@ -2477,11 +2494,12 @@ bool FGHBuildingInputTest::RunTest(const FString&)
         }
         else if (Run->Step == 23)
         {
-            TestTrue(TEXT("右键取消后回到空手，不显示旧地形栏"), !View->IsMouseLook() &&
-                !View->bBuilding && Pawn->HeldItem() == EGHHeldItem::Empty && !FindWidget(View.ToSharedRef(),"Dig"));
-            TestTrue(TEXT("关闭建造栏隐藏预览，其他构件未提交"), (!Preview || !Preview->IsVisible()) &&
+            TestTrue(TEXT("右键转镜后保留构件工具"), !View->IsMouseLook() &&
+                View->bBuilding && Pawn->HeldItem() == EGHHeldItem::Empty && !FindWidget(View.ToSharedRef(),"Dig"));
+            Key(EKeys::One);
+            TestTrue(TEXT("主动换镐后隐藏预览，其他构件未提交"), !View->bBuilding && !View->BuildPreview &&
                 Parts.Num() == Run->InitialCount + 1 && State->GetBuildRevision() == Run->InitialRevision + 2);
-            Key(EKeys::Escape);
+            Key(EKeys::P);
             Key(EKeys::Three);
         }
         else if (Run->Step == 24)
@@ -2527,7 +2545,7 @@ bool FGHBuildingInputTest::RunTest(const FString&)
             if (Reply.Operation < Run->InitialOperation + 4 || State->GetBuildRevision() < Run->InitialRevision + 4) return false;
             if (!TestTrue(TEXT("立柱已复制"), Reply.Result == EPlacement::Ready && Parts.Last().Kind == EPart::Post &&
                 Parts.Last().Id == Reply.PieceId && Parts.Last().Body.IsValid())) return true;
-            Key(EKeys::Escape);
+            Key(EKeys::P);
             Key(EKeys::Y);
         }
         else
@@ -2636,7 +2654,7 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
         };
         if (!Run->Step)
         {
-            if (!View->IsMouseLook()) Key(EKeys::Escape);
+            if (!View->IsMouseLook()) Key(EKeys::P);
             Key(EKeys::B);
             ++Run->Step;
             return false;
@@ -2645,20 +2663,21 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
         {
             if (!TestTrue(TEXT("可用鼠标选择地基并恢复中心准星"),
                 ClickButton(TEXT("Foundation")) && View->IsMouseLook())) return true;
-            Key(EKeys::Escape);
-            const FModifierKeysState Alt(false,false,false,false,true,false,false,false,false);
+            Key(EKeys::P);
+            const FModifierKeysState Shift(true,false,false,false,false,false,false,false,false);
             View->OnMouseWheel(Geo, FPointerEvent(0, FVector2D::ZeroVector, FVector2D::ZeroVector,
-                TSet<FKey>{}, EKeys::MouseScrollUp, 1, Alt));
+                TSet<FKey>{}, EKeys::MouseScrollUp, 1, Shift));
             ++Run->Step;
             return false;
         }
         const auto& Reply = Pawn->GetBuildReply();
         if (Run->Step == 3)
         {
+            SendWalkKey(EKeys::LeftAlt,true);
             // 离屏窗口也会收到桌面合成的悬停事件。整个按住阶段保持测试指针不动。
             if (!TestTrue(TEXT("保持准星在首次按下位置"),PointAtHome(Run->Point,false))) return true;
             if (State->GetBuildRevision() < 1 || Now < Run->Pressed + .65) return false;
-            if (!TestTrue(TEXT("原地按住一轮只放一块，高度与 Alt + 滚轮预览一致"),
+            if (!TestTrue(TEXT("原地按住一轮只放一块，高度与 Shift + 滚轮预览一致"),
                 Reply.Operation == 1 && State->GetHomePieces().Num() == 1 &&
                 State->GetHomePieces()[0].Floor.Equals(Run->Floor.Floor,.01))) return true;
         }
@@ -2692,6 +2711,7 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
         }
         if (State->GetBuildRevision() < 2 || Reply.Operation < 2) return false;
         Press(false);
+        SendWalkKey(EKeys::LeftAlt,false);
         TestTrue(TEXT("移动准星后自动放置第二块"), Reply.Operation == 2 && Reply.Result == EPlacement::Ready &&
             State->GetHomePieces().Num() == 2 && State->GetHomePieces()[1].Floor.Equals(Run->Floor.Floor,.01));
         return true;
@@ -2808,7 +2828,7 @@ bool FGHFieldPackTest::RunTest(const FString&)
         if (Run->Step == 0)
         {
             if (!TestTrue(TEXT("需要空场满材料测试服"),Stock.bFreeTerrain && !State->GetBuildRevision())) return true;
-            if (View->IsMouseLook()) Key(EKeys::Escape);
+            if (View->IsMouseLook()) Key(EKeys::P);
             Key(EKeys::Tab);
         }
         else if (Run->Step == 1)
@@ -2966,7 +2986,9 @@ bool FGHFieldPackTest::RunTest(const FString&)
                         !PointAtHome(Pixel/Size,false)) continue;
                     View->Tick(Geo,Now,0);
                     if (!View->BuildPreview || View->BuildPreview->BlockTool != uint8(Block::ETool::Shoot)) continue;
-                    if (!TestTrue(TEXT("试射枪左键只提交积木射击"),
+                    // 模拟移动与点击落在同一帧，不能依赖 Tick 预先为本次点击生成射线。
+                    View->BuildPreview.Reset();
+                    if (!TestTrue(TEXT("试射枪左键即时取点，只提交积木射击"),
                         !View->BrushHit && PointAtHome(Pixel/Size,true) && View->PendingShot == 6)) return true;
                     ++Run->Step;
                     return false;
@@ -3053,7 +3075,7 @@ bool FGHPackActionsTest::RunTest(const FString&)
         switch (Run->Step)
         {
         case 0:
-            if (View->IsMouseLook()) Key(EKeys::Escape);
+            if (View->IsMouseLook()) Key(EKeys::P);
             Key(EKeys::Tab);
             GH::PoseTests::CaptureFrame(TEXT("WeaponBag"),true);
             break;
@@ -3223,7 +3245,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
         const auto Radius = [&]() { return View->GroundMaterial->K2_GetScalarParameterValue("BrushRadius"); };
         if (Run->Step == 0)
         {
-            if (View->IsMouseLook()) Key(EKeys::Escape);
+            if (View->IsMouseLook()) Key(EKeys::P);
             if (!TestTrue(TEXT("出生空手，无悬浮地形栏"),Pawn->HeldItem() == EGHHeldItem::Empty &&
                 !FindWidget(View.ToSharedRef(),"Dig") && !View->BrushHit)) return true;
         }
@@ -3268,7 +3290,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
             Wheel(1,true);
             Pawn->ServerEditTerrain(uint8(ETool::Dig),Run->Eye,Run->Aim,Run->P,Bag->GetSnapshot().Revision,255);
             View->Elevation = -35;
-            Key(EKeys::Escape);
+            Key(EKeys::P);
         }
         else if (Run->Step == 6)
         {
@@ -3309,7 +3331,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
             if (FScreenshotRequest::IsScreenshotRequested()) return false;
             Run->Frames = 0;
             Run->Locked = View->BrushHit->ImpactPoint;
-            Key(EKeys::Escape);
+            Key(EKeys::P);
         }
         else if (Run->Step == 7)
         {
@@ -3624,7 +3646,7 @@ bool FGHToolPoseTest::RunTest(const FString&)
         const double Now = World->GetTimeSeconds();
         if (Run->Item == 0)
         {
-            if (View->IsMouseLook()) { SendWalkKey(EKeys::Escape,true); SendWalkKey(EKeys::Escape,false); return false; }
+            if (View->IsMouseLook()) { SendWalkKey(EKeys::P,true); SendWalkKey(EKeys::P,false); return false; }
             if (!ClickButton("Land")) return false;
             Run->Facing = Pawn->GetActorForwardVector();
             const FVector Up = Pawn->GetActorUpVector();

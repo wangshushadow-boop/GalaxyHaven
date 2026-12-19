@@ -25,6 +25,8 @@ namespace GH::Debug
     GALAXYHAVENGAMEPLAY_API const FDef* Find(const FString& Key);
     GALAXYHAVENGAMEPLAY_API const FDef& Def(P Id);
     GALAXYHAVENGAMEPLAY_API bool Enabled();
+    GALAXYHAVENGAMEPLAY_API bool Tuned(const UWorld* World);
+    GALAXYHAVENGAMEPLAY_API bool Persistent(P Id);
     GALAXYHAVENGAMEPLAY_API double Read(const UWorld* World, P Id);
 }
 
@@ -92,6 +94,18 @@ public:
     double Baseline(EGHParam Id) const { return Defaults[uint16(Id)]; }
     int32 Revision(EGHParam Id) const { return Revisions[uint16(Id)]; }
     bool HasOverride(EGHParam Id) const { return Overridden[uint16(Id)]; }
+    bool HasProjectValues() const { return !Project.IsEmpty(); }
+    bool Customized(EGHParam Id) const { return HasOverride(Id) || Project.Contains(Id); }
+    template<class T> T Configured(EGHParam Id, T Fallback) const
+    {
+        const auto* Value = Project.Find(Id);
+        return Value ? static_cast<T>(*Value) : Fallback;
+    }
+    double SavedDefault(EGHParam Id) const
+    {
+        const auto* Value = Saved.Find(Id);
+        return Value ? *Value : Baseline(Id);
+    }
     void SetBaseline(EGHParam Id, double Value);
     FGHDebugReply Apply(const FGHDebugBatch& Batch, bool bLocal, bool bPreview=false);
     FGHDebugSnapshot Snapshot(int32 Session) const;
@@ -100,6 +114,14 @@ public:
     DECLARE_MULTICAST_DELEGATE_OneParam(FChanged, EGHParam);
     FChanged Changed;
 private:
+    friend class UGHDebugComponent;
+    FString LoadProject();
+    FString SaveProject();
+    FString ValidateRules(TConstArrayView<double> Candidate, const TBitArray<>& Seen, UWorld* World) const;
+    // 本局基线与本次保存的下局默认值分开，避免修改专服已发布的版本。
+    TMap<EGHParam, double> Project, Saved;
+    FString SourceText;
+    bool bLoadFailed = false;
     TArray<double> Defaults, Values;
     TArray<int32> Revisions;
     TBitArray<> Overridden;
@@ -115,6 +137,7 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     UGHDebugTuning* Tuning() const;
     bool CanWrite() const { return bWriter && Session != 0; }
+    FString SaveDefaults();
     int32 SessionId() const { return Session; }
     int32 Submit(const TArray<FGHDebugChange>& Changes, int32 Base = INDEX_NONE);
     int32 Command(const FString& Name, int32 Target, int32 Life, double Argument);

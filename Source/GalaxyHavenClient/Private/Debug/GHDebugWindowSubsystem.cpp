@@ -14,19 +14,19 @@
 
 bool FGHDebugKeys::Bind(int32 Index,const FInputChord& Chord)
 {
-    if (Index<0 || Index>=4 || !Chord.IsValidChord() || Chord.Key.IsMouseButton() ||
+    if (Index<0 || Index>=UE_ARRAY_COUNT(Values) || !Chord.IsValidChord() || Chord.Key.IsMouseButton() ||
         Chord.Key==EKeys::Escape || (Chord.bAlt && Chord.Key==EKeys::F4)) return false;
-    for (int32 I=0; I<4; ++I) if (I!=Index && Values[I]==Chord) return false;
+    for (int32 I=0; I<UE_ARRAY_COUNT(Values); ++I) if (I!=Index && Values[I]==Chord) return false;
     Values[Index]=Chord;
     return true;
 }
 
 void FGHDebugKeys::Load(const FConfigFile& Layout)
 {
-    const TCHAR* Flags[]={TEXT("GHDebugKey="),TEXT("GHDebugLess="),TEXT("GHDebugMore="),TEXT("GHDebugSwap=")};
+    const TCHAR* Flags[]={TEXT("GHDebugKey="),TEXT("GHDebugLess="),TEXT("GHDebugMore=")};
     // 先读完整组合，避免某个新键被另一项尚未读取的默认键挡住。
     auto Proposed=*this;
-    for (int32 I=0; I<4; ++I)
+    for (int32 I=0; I<UE_ARRAY_COUNT(Values); ++I)
     {
         FString Value;
         if (FParse::Value(FCommandLine::Get(),Flags[I],Value)) Proposed.Values[I]=FInputChord(FKey(FName(*Value)));
@@ -38,13 +38,13 @@ void FGHDebugKeys::Load(const FConfigFile& Layout)
             Proposed.Values[I]=FInputChord(FKey(FName(*Key)),Mask&1,Mask&2,Mask&4,Mask&8);
         }
     }
-    for (int32 I=0; I<4; ++I) if (!Proposed.Bind(I,Proposed.Values[I])) return;
+    for (int32 I=0; I<UE_ARRAY_COUNT(Values); ++I) if (!Proposed.Bind(I,Proposed.Values[I])) return;
     *this=Proposed;
 }
 
 void FGHDebugKeys::Save(FConfigFile& Layout) const
 {
-    for (int32 I=0; I<4; ++I)
+    for (int32 I=0; I<UE_ARRAY_COUNT(Values); ++I)
     {
         const auto& C=Values[I];
         const int32 Mods=C.bShift+2*C.bCtrl+4*C.bAlt+8*C.bCmd;
@@ -64,7 +64,7 @@ namespace GH::Debug
             if (!Owner.IsValid() || Bindings->bCapturing) return false;
             const FInputChord Chord(Event.GetKey(),Event.IsShiftDown(),Event.IsControlDown(),Event.IsAltDown(),Event.IsCommandDown());
             const auto& Keys=Bindings->Values;
-            if (Chord!=Keys[0] && Chord!=Keys[1] && Chord!=Keys[2] && Chord!=Keys[3]) return false;
+            if (Chord!=Keys[0] && Chord!=Keys[1] && Chord!=Keys[2]) return false;
             const auto* Client = Owner->GetLocalPlayer()->ViewportClient.Get();
             const auto Active = Slate.GetActiveTopLevelWindow();
             if (!Client || !Active || (Active != Client->GetWindow() && Active != Owner->GetWindow())) return false;
@@ -75,7 +75,7 @@ namespace GH::Debug
             }
             if (const auto Panel = Owner->GetPanel(); Panel && Active == Client->GetWindow())
             {
-                if (!Event.IsRepeat()) Panel->Shortcut(Chord == Keys[3] ? 0 : Chord == Keys[2] ? 1 : -1);
+                if (!Event.IsRepeat()) Panel->Shortcut(Chord == Keys[2] ? 1 : -1);
                 return true;
             }
             return false;

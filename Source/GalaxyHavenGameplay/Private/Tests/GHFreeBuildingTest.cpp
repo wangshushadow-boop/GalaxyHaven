@@ -67,7 +67,7 @@ bool FGHFreeBuildingTest::RunTest(const FString&)
         Wall.Slot == 0 && Wall.Pose().GetUnitAxis(EAxis::X).Equals(-Base.Floor.GetUnitAxis(EAxis::X),.001));
 
     FPiece Item = At(EPart::Decor);
-    Item.Offset = FIntPoint(151,10);
+    Item.Offset = FIntPoint(157,10);
     TestTrue(TEXT("贴墙允许深度与建造顺序无关"), Geometry::AllowsSeam(Wall,Item,2.) &&
         Geometry::AllowsSeam(Item,Wall,2.) && !Geometry::AllowsSeam(Item,Wall,1.9));
     Item.Offset.X += 1;
@@ -151,7 +151,7 @@ bool FGHFreeBuildingTest::RunTest(const FString&)
         FHitResult Hit;
         Hit.ImpactPoint = FVector::ZeroVector;
         Hit.ImpactNormal = Up;
-        UBoxComponent* Corner = nullptr;
+        TArray<UBoxComponent*> Pads;
         for (int32 Index = 0; Index < 9; ++Index)
         {
             auto* Pad = NewObject<UBoxComponent>(Ground);
@@ -164,7 +164,7 @@ bool FGHFreeBuildingTest::RunTest(const FString&)
             Pad->SetGenerateOverlapEvents(false);
             Pad->RegisterComponent();
             if (Index == 4) Hit.Component = Pad;
-            if (Index == 8) Corner = Pad;
+            Pads.Add(Pad);
         }
         const TArray<FPiece> Existing{Neighbor};
         const auto CheckGround = [&](EPlacement Expected)
@@ -180,8 +180,47 @@ bool FGHFreeBuildingTest::RunTest(const FString&)
                 Platform.Floor.GetLocation().Equals(Up * 12.);
         };
         TestTrue(TEXT("平地可首次建造、拼接和锁定顶面重建"), CheckGround(EPlacement::Ready));
-        Corner->SetWorldRotation(FRotator(45., 0., 0.));
+        auto EdgeHit = Hit;
+        EdgeHit.ImpactPoint = FVector(-160,0,0);
+        FPiece WallPreview;
+        int32 WallHost = 0;
+        const auto AimEdge = [&](bool bFree)
+        {
+            return Plan(*GroundWorld,PlanetCenter,Existing,EdgeHit,EPart::Wall,0,bFree,0,WallPreview,WallHost);
+        };
+        TestTrue(TEXT("墙边辅助吸附需要 Alt，四十厘米处仍可对齐"), AimEdge(true) == EPlacement::NeedFloor &&
+            AimEdge(false) == EPlacement::Ready && WallHost == Neighbor.Id && WallPreview.Slot == 0 &&
+            WallPreview.Floor.Equals(Neighbor.Floor));
+        EdgeHit.ImpactPoint.X += 1.;
+        TestTrue(TEXT("超过辅助距离不可隔空搭墙"), AimEdge(false) == EPlacement::NeedFloor &&
+            !WallHost && Existing.Num() == 1);
+        Pads[8]->SetWorldRotation(FRotator(45., 0., 0.));
         TestTrue(TEXT("一角过陡三条路径均拒绝"), CheckGround(EPlacement::Uneven));
+
+        FPiece Removed;
+        Removed.Id = Removed.FloorId = 2;
+        Removed.Floor = FTransform(Up * 12.);
+        Removed.bRemoved = true;
+        const TArray<FPiece> History{Neighbor,Removed};
+        FPiece Replacement;
+        int32 Reference = 0;
+        const auto Rebuild = [&](bool bFree)
+        {
+            return Plan(*GroundWorld, PlanetCenter, History, Hit, EPart::Foundation, 0, bFree, 0, Replacement, Reference);
+        };
+        Pads[8]->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        TestTrue(TEXT("自由新建仍要求九点着地"), Rebuild(true) == EPlacement::Uneven);
+        TestTrue(TEXT("原址缺一角仍稳定，优先原址并重算接地掩码"), Rebuild(false) == EPlacement::Ready &&
+            Reference == 2 && Replacement.Id == 3 && Replacement.Contacts == 0xff &&
+            Replacement.Floor.Equals(Removed.Floor) && !Replacement.bRemoved);
+        Hit.bBlockingHit = true;
+        Hit.TraceStart = FVector(-300,0,212);
+        Hit.ImpactPoint = FVector(300,0,-188);
+        TestTrue(TEXT("斜射穿过原顶面，地面落点越界仍回到旧址"), Rebuild(false) == EPlacement::Ready &&
+            Reference == 2 && Replacement.Floor.Equals(Removed.Floor));
+        for (int32 I = 2; I < 8; ++I) Pads[I]->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        TestTrue(TEXT("两点不足以补建，原地基仍保持已拆状态"), Rebuild(false) != EPlacement::Ready &&
+            History[1].bRemoved && History[1].Floor.Equals(Removed.Floor) && History[1].Contacts == Removed.Contacts);
     }
 
     if (FParse::Param(FCommandLine::Get(),TEXT("GHProfilePlacement")))

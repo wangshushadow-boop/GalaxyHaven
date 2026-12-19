@@ -1,0 +1,41 @@
+#pragma once
+
+#include "Settings/GHOptionTypes.h"
+#include "Subsystems/LocalPlayerSubsystem.h"
+#include "GHPlayerSettings.generated.h"
+
+// 偏好归本地玩家所有。只从项目配置取默认值，不写回调参表，也不参与网络复制。
+UCLASS()
+class UGHPlayerSettings final : public ULocalPlayerSubsystem
+{
+    GENERATED_BODY()
+public:
+    virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+    virtual void Deinitialize() override;
+    static UGHPlayerSettings* For(const UWorld* World);
+    double Get(GH::Options::EId Id) const;
+    bool On(GH::Options::EId Id) const { return Get(Id)!=0; }
+    bool English() const { return On(GH::Options::EId::Language); }
+    bool Set(GH::Options::EId Id, double Value, bool bSave=true);
+    bool Modified(GH::Options::EId Id) const;
+    void Reset(GH::Options::EId Id);
+    void ResetPage(GH::Options::EPage Page);
+    bool Flush();
+    bool Failed() const { return bFailed; }
+    FKey Resolve(FKey Key, const FModifierKeysState& Mods) const;
+    FText Label(FKey Logical) const;
+    FText Hint(const FText& Text,bool bAlways=false) const;
+    const FInputChord& Binding(int32 Slot) const { return Bindings[Slot]; }
+    int32 Conflict(const FInputChord& Chord) const;
+    bool Bind(int32 Slot, const FInputChord& Chord, bool bReplace=false);
+    void ResetAction(int32 Index);
+    int32 Rotation(bool bWall, int32 ServerStep) const;
+    bool Snapping(bool bHeld) const;
+private:
+    FString Path;
+    TArray<TOptional<double>> Overrides;
+    TArray<FInputChord> Bindings;
+    bool bDirty = false, bFailed = false;
+    void ApplyLanguage();
+    void DefaultKeys();
+};

@@ -146,7 +146,7 @@ void UGHPlanetMovement::UseSnapshot(const TSharedPtr<const FGHMoveRules>& NewRul
 void UGHPlanetMovement::BeginPlay()
 {
     Super::BeginPlay();
-    if (!GH::Debug::Enabled()) return;
+    if (!GH::Debug::Tuned(GetWorld())) return;
     if (auto* Tuning = GetWorld()->GetSubsystem<UGHDebugTuning>())
     {
         RefreshRules();
@@ -168,7 +168,7 @@ void UGHPlanetMovement::OnTuned(EGHParam Id)
 
 void UGHPlanetMovement::RefreshRules()
 {
-    if (!GH::Debug::Enabled()) return;
+    if (!GH::Debug::Tuned(GetWorld())) return;
     auto* Tuning = GetWorld()->GetSubsystem<UGHDebugTuning>();
     const auto* Rider = Cast<AGHPlanetCharacter>(CharacterOwner);
     const float Override = Rider ? Rider->DebugSprint() : 0.f;

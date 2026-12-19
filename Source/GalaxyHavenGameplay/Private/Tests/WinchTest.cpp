@@ -33,7 +33,7 @@ bool FGHWinchTest::RunTest(const FString&)
     Panel.Slot = 1;
     const TArray<FPiece> House{Base,Panel};
     const FVector X = FVector::ForwardVector, Y = FVector::RightVector, Z = FVector::UpVector;
-    const FVector RightHit(10,82,103), TopHit(10,0,103), Middle(10,0,0);
+    const FVector RightHit(10,94,103), TopHit(10,0,103), Middle(10,0,0);
     FGHWinchPoint Right, Top, Hole;
     if (!TestTrue(TEXT("整墙记录原编号和实际命中位置，不吸附到格心"),
         MakeWinchPoint(Panel,RightHit,X,Right) && Right.Id == 20 && Right.WallId == 20 &&
@@ -47,9 +47,9 @@ bool FGHWinchTest::RunTest(const FString&)
     TestTrue(TEXT("建筑变化先到时隐藏旧挂点，保留同编号的其他实心格"),
         !HasWinchMaterial(CutFirst, Right) && HasWinchMaterial(CutFirst, Top) && HasWinchMaterial(Panel, Right));
     TestTrue(TEXT("沿法线内退判定侧边、顶面与正面角点归属"),
-        MakeWinchPoint(Panel,FVector(0,-168,0),-Y,Edge) && Edge.Cell == 6 * Wall::Columns + 8 &&
+        MakeWinchPoint(Panel,FVector(0,-200,0),-Y,Edge) && Edge.Cell == 6 * Wall::Columns + 8 &&
         MakeWinchPoint(Panel,FVector(0,0,130),Z,Edge) && Edge.Cell == 12 * Wall::Columns + 16 &&
-        MakeWinchPoint(Panel,FVector(10,168,130),X,Edge) && Edge.Cell == 12 * Wall::Columns + 24);
+        MakeWinchPoint(Panel,FVector(10,200,130),X,Edge) && Edge.Cell == 12 * Wall::Columns + 24);
     const auto RejectHit = [&](const TCHAR* Label, const FPiece& Part, FVector Local, FVector Normal)
     {
         auto Saved = Right;
@@ -62,8 +62,8 @@ bool FGHWinchTest::RunTest(const FString&)
         TestTrue(Label, !RemapWinchPoint(Pieces,Point,Changed) && Same(Before,Point));
     };
     RejectHit(TEXT("超出墙厚不能绑定"), Panel,FVector(11,0,0),X);
-    RejectHit(TEXT("空的延伸格不能绑定"), Panel,FVector(10,180,0),X);
-    RejectHit(TEXT("拒绝反向侧面法线"), Panel,FVector(0,168,0),-Y);
+    RejectHit(TEXT("空的延伸格不能绑定"), Panel,FVector(10,210,0),X);
+    RejectHit(TEXT("拒绝反向侧面法线"), Panel,FVector(0,200,0),-Y);
     RejectHit(TEXT("零法线无效"), Panel,TopHit,FVector::ZeroVector);
     FVector Invalid = TopHit;
     Invalid.Y = std::numeric_limits<double>::infinity();
@@ -99,7 +99,7 @@ bool FGHWinchTest::RunTest(const FString&)
 
     // 横切后上片编号为 22。只在本次移交时允许原来的固定挂点迁到这个组。
     if (!TestTrue(TEXT("横切后仅顶片失去支撑"),
-        PlanWall(Merged.Pending,20,FVector(0,-168,0),FVector(0,168,0),Wall::EStroke::Cut,Preview,&Dropped)
+        PlanWall(Merged.Pending,20,FVector(0,-200,0),FVector(0,200,0),Wall::EStroke::Cut,Preview,&Dropped)
             == EPlacement::Ready && Dropped.Pending.Num() == 4 &&
         DetachedGroups(Dropped.Pending,10) == TArray<TArray<int32>>{{22}})) return false;
     Dropped.Pending[3].GroupId = 22;

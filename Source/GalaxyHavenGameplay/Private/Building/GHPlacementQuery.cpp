@@ -1,6 +1,8 @@
 #include "Building/GHBuildGeometry.h"
 #include "Building/GHBlueprintInternal.h"
 #include "Engine/OverlapResult.h"
+#include "Building/GHBuildingDebris.h"
+#include "GameFramework/Pawn.h"
 #include "Engine/World.h"
 
 namespace GH::Building
@@ -36,29 +38,100 @@ namespace GH::Building
             return Anchor;
         }
 
+        // 只借用已拆地基的姿态。历史件不提供承重、占位和碰撞，新地基仍分配新编号。
+        const FPiece* RemovedBase(const TArray<FPiece>& Pieces, const FHitResult& Hit, double Depth)
+        {
+            const FPiece* Best = nullptr;
+            double Distance = DBL_MAX;
+            for (const auto& P : Pieces)
+            {
+                if (!P.bRemoved || P.Kind != EPart::Foundation) continue;
+                const FVector Ground = P.Floor.InverseTransformPosition(Hit.ImpactPoint);
+                if (FMath::Abs(Ground.Z) > Depth) continue;
+                // 斜视坡地时，穿过原顶面的射线可能落在地基外。优先用原顶面的交点，
+                // 光标直接指向下方泥土时也允许按地面落点找回旧址。
+                FVector Point = Ground;
+                if (Hit.bBlockingHit && Ground.Z < 0.)
+                {
+                    const FVector Eye = P.Floor.InverseTransformPosition(Hit.TraceStart);
+                    if (Eye.Z > 0.)
+                    {
+                        const FVector Top = FMath::Lerp(Eye,Ground,Eye.Z / (Eye.Z - Ground.Z));
+                        if (FMath::Max(FMath::Abs(Top.X),FMath::Abs(Top.Y)) <= Geometry::Half) Point = Top;
+                    }
+                }
+                if (FMath::Max(FMath::Abs(Point.X),FMath::Abs(Point.Y)) > Geometry::Half) continue;
+                const double D = Point.SizeSquared();
+                if (!Best || D < Distance - .01 || (FMath::IsNearlyEqual(D,Distance,.01) && P.Id > Best->Id))
+                {
+                    Best = &P;
+                    Distance = D;
+                }
+            }
+            return Best;
+        }
+
+        // 允许准星落在地基外一小段裸地上，按局部坐标与边线的距离确定同一层的安装面。
+        const FPiece* WallBase(const TArray<FPiece>& Pieces, FVector Point, double Depth)
+        {
+            const FPiece* Best = nullptr;
+            double Distance = DBL_MAX;
+            for (const auto& P : Pieces)
+            {
+                if (P.Kind != EPart::Foundation || !P.Fixed()) continue;
+                const FVector Local = P.Floor.InverseTransformPosition(Point);
+                const double Edge = FMath::Max(FMath::Abs(Local.X), FMath::Abs(Local.Y)) - Geometry::Half;
+                if (FMath::Abs(Edge) > 40. || FMath::Abs(Local.Z) > Depth) continue;
+                const double D = FMath::Square(Edge) + FMath::Square(Local.Z);
+                if (!Best || D < Distance - .01 || (FMath::IsNearlyEqual(D,Distance,.01) && P.Id < Best->Id))
+                {
+                    Best = &P;
+                    Distance = D;
+                }
+            }
+            return Best;
+        }
+
         // 九点采样与后续挖土复核共用各根模板的接触面。
-        bool FitGround(const UWorld& World, FPiece& Piece, bool bSnap, int32 LiftSteps, const FGHBuildTuning& T, bool bFixedTop = false)
+        bool FitGround(const UWorld& World, FPiece& Piece, bool bSnap, int32 LiftSteps, const FGHBuildTuning& T,
+            bool bFixedTop = false, bool bRebuild = false, FText* Hint = nullptr)
         {
             const FVector Up = Piece.Floor.GetUnitAxis(EAxis::Z);
             Piece.bSnappedRoot = bSnap;
             const double MaxDepth = bSnap ? T.SnapDepthCm : T.FreeDepthCm;
             double Highest = -DBL_MAX, Lowest = DBL_MAX;
+            Piece.Contacts = 0;
             for (int32 I = 0; I < 9; ++I)
             {
                 const FVector P = Piece.Floor.TransformPosition(Piece.Footing(I));
                 FHitResult Hit;
                 if (!World.LineTraceSingleByObjectType(Hit, P + Up * T.FreeDepthCm, P - Up * MaxDepth,
                     FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(HomeFooting), true)) ||
-                    !Hit.GetComponent() || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) return false;
-                // 三种地基共享九点坡度限制。固定顶面只改变高度计算，不改变准入条件。
-                if (Piece.Kind == EPart::Foundation && Up.Dot(Hit.ImpactNormal) < T.MinGroundDot) return false;
+                    !Hit.GetComponent() || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")))
+                {
+                    if (bRebuild && !Hit.bBlockingHit) continue;
+                    if (Hint) *Hint = FText::Format(INVTEXT("支点 {0}/9 未接地，请回填地面"), I+1);
+                    return false;
+                }
                 const double H = (Hit.ImpactPoint - P).Dot(Up);
+                if ((bSnap || bFixedTop) && H > .01)
+                {
+                    if (Hint) *Hint = FText::Format(INVTEXT("支点 {0}/9 高于地基顶面，请先整平"), I+1);
+                    return false;
+                }
+                if (Piece.Kind == EPart::Foundation && Up.Dot(Hit.ImpactNormal) < T.MinGroundDot)
+                {
+                    if (bRebuild) continue;
+                    if (Hint) *Hint = FText::Format(INVTEXT("支点 {0}/9 坡度过大，请先整平"), I+1);
+                    return false;
+                }
+                Piece.Contacts |= 1 << I;
                 Highest = FMath::Max(Highest, H);
                 Lowest = FMath::Min(Lowest, H);
             }
 
             const double Rise = bSnap || bFixedTop ? 0 : Highest + 12 + LiftSteps * T.LiftStepCm;
-            if (Highest > Rise || Rise - Lowest > MaxDepth) return false;
+            if (!Piece.Contacts || Highest > Rise + .01 || Rise - Lowest > MaxDepth) return false;
             Piece.FoundationDepth = FMath::Max(Piece.FoundationDepth, Rise - Lowest + 5);
             Piece.Floor.AddToTranslation(Up * Rise);
             return true;
@@ -136,7 +209,7 @@ namespace GH::Building
                 {
                     const int32 A = P.Slot % 2;
                     if (FMath::Abs(Local[1-A]) <= P.Extent().Y)
-                        Offer(A,(P.Slot < 2 ? 1. : -1.) * (Geometry::Seat - Wall::Thickness/2 - Radius));
+                        Offer(A,(P.Slot < 2 ? 1. : -1.) * (Geometry::WallSeat - Wall::Thickness/2 - Radius));
                 }
             }
             if (Out.GuideId)
@@ -164,7 +237,7 @@ namespace GH::Building
             return false;
         }
 
-        bool ClearSpace(const UWorld& World, const TArray<FPiece>& Pieces, const FPiece& Out, const FGHBuildTuning& T)
+        bool ClearSpace(const UWorld& World, const TArray<FPiece>& Pieces, const FPiece& Out, const FGHBuildTuning& T, FText* Hint = nullptr)
         {
             FCollisionObjectQueryParams Objects;
             Objects.AddObjectTypesToQuery(ECC_Pawn);
@@ -182,9 +255,19 @@ namespace GH::Building
                 for (const auto& Match : Matches)
                 {
                     const auto* Box = Cast<UGHBuildingBox>(Match.GetComponent());
-                    if (!Box || !Pieces.IsValidIndex(Box->PieceIndex)) return false;
-                    const auto& Other = Pieces[Box->PieceIndex];
-                    if (!Other.Fixed() || !Other.Owns(Box) || !Geometry::AllowsSeam(Out,Other,T.DecorInsetCm)) return false;
+                    if (Box && Pieces.IsValidIndex(Box->PieceIndex))
+                    {
+                        const auto& Other = Pieces[Box->PieceIndex];
+                        if (Other.Fixed() && Other.Owns(Box) && Geometry::AllowsSeam(Out,Other,T.DecorInsetCm)) continue;
+                        if (Hint) *Hint = FText::Format(INVTEXT("与构件 #{0} 重叠"), Other.Id);
+                    }
+                    else if (Hint)
+                    {
+                        if (Cast<AGHBuildingDebris>(Match.GetActor())) *Hint = INVTEXT("残件占用，请用拆除工具清理或用绞盘拖走");
+                        else if (Cast<APawn>(Match.GetActor())) *Hint = INVTEXT("角色占用，请离开建造范围");
+                        else *Hint = INVTEXT("有物体占用，请先移开");
+                    }
+                    return false;
                 }
             }
             return true;
@@ -228,7 +311,7 @@ namespace GH::Building
 
     EPlacement Plan(const UWorld& World, FVector Center, const TArray<FPiece>& Pieces,
         const FHitResult& Hit, EPart Kind, int32 Turns, bool bFreeGround, int32 LiftSteps,
-        FPiece& Out, int32& TargetId, int32 Rotation, int32 PreferredSlot, int32 GuideId)
+        FPiece& Out, int32& TargetId, int32 Rotation, int32 PreferredSlot, int32 GuideId, FText* Hint)
     {
         using namespace Geometry;
         const auto& T = Tuning(World);
@@ -237,12 +320,13 @@ namespace GH::Building
         if (Kind > EPart::Decor || Kind == EPart::Block || Turns < 0 || Turns >= 24 ||
             Rotation < 0 || Rotation >= 24 || GuideId < 0 || LiftSteps < 0 || LiftSteps > T.MaxLiftSteps ||
             (Kind != EPart::Foundation && LiftSteps) ||
-            (!IsRoot(Kind) && Kind != EPart::Decor && bFreeGround) ||
+            (!IsRoot(Kind) && Kind != EPart::Decor && Kind != EPart::Wall && bFreeGround) ||
             ((IsRoot(Kind) || Kind == EPart::Decor || Kind == EPart::Stairs) && Rotation))
             return EPlacement::Invalid;
         Out.Kind = Kind;
         Out.Rotation = uint8(Kind == EPart::Decor ? Turns : Rotation);
         FVector Local = FVector::ZeroVector;
+        bool bRebuild = false;
         if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent()))
         {
             if (!Pieces.IsValidIndex(Box->PieceIndex)) return EPlacement::Miss;
@@ -287,9 +371,25 @@ namespace GH::Building
         else
         {
             if (!Hit.GetComponent() || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) return EPlacement::Miss;
-            if (!IsRoot(Kind)) return EPlacement::NeedFloor;
-            if (!bFreeGround && Kind == EPart::Foundation)
-                TargetId = SnapGround(Pieces, Hit.ImpactPoint, Out.Floor, T.SnapDepthCm);
+            if (Kind == EPart::Wall && !bFreeGround)
+            {
+                const auto* Base = WallBase(Pieces, Hit.ImpactPoint, T.SnapDepthCm);
+                if (!Base) return EPlacement::NeedFloor;
+                TargetId = Out.FloorId = Base->Id;
+                Out.Floor = Base->Floor;
+                Local = Base->Floor.InverseTransformPosition(Hit.ImpactPoint);
+            }
+            else if (!IsRoot(Kind)) return EPlacement::NeedFloor;
+            else if (!bFreeGround && Kind == EPart::Foundation)
+            {
+                if (const auto* Old = RemovedBase(Pieces, Hit, T.SnapDepthCm))
+                {
+                    TargetId = Old->Id;
+                    Out.Floor = Old->Floor;
+                    bRebuild = true;
+                }
+                else TargetId = SnapGround(Pieces, Hit.ImpactPoint, Out.Floor, T.SnapDepthCm);
+            }
             if (!TargetId)
             {
                 const FVector Up = (Hit.ImpactPoint - Center).GetSafeNormal();
@@ -302,10 +402,23 @@ namespace GH::Building
             }
         }
 
-        if (IsRoot(Kind) && !FitGround(World, Out, Kind == EPart::Foundation && TargetId != 0, LiftSteps, T))
+        const bool bSnap = Kind == EPart::Foundation && TargetId != 0;
+        // 从邻块边缘拼回同一格也属于补建。
+        if (bSnap && !bRebuild)
+            bRebuild = Pieces.ContainsByPredicate([&](const FPiece& P)
+                { return P.bRemoved && P.Kind == EPart::Foundation && P.Floor.Equals(Out.Floor,.1); });
+        // 原址允许局部缺土，实际支点须通过与存量地基相同的合力及承载检查。
+        if (IsRoot(Kind) && !FitGround(World, Out, bSnap, LiftSteps, T, false, bRebuild, Hint))
             return EPlacement::Uneven;
         const auto Structure = PlanStructure(Pieces, Local, Turns, Out, PreferredSlot, LoadRules(World));
-        if (Structure != EPlacement::Ready) return Structure;
-        return ClearSpace(World, Pieces, Out, T) ? EPlacement::Ready : EPlacement::Occupied;
+        if (Structure != EPlacement::Ready)
+        {
+            if (Hint && bRebuild && (Structure == EPlacement::Overload || Structure == EPlacement::NeedSupport))
+                *Hint = INVTEXT("原址支撑不足，请回填地基下方");
+            return Structure;
+        }
+        if (!ClearSpace(World, Pieces, Out, T, Hint)) return EPlacement::Occupied;
+        if (Hint && bRebuild) *Hint = INVTEXT("已对齐原址  ·  左键补建地基  ·  松开 Alt 自由放置");
+        return EPlacement::Ready;
     }
 }

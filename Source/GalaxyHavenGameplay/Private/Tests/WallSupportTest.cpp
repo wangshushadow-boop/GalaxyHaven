@@ -22,7 +22,7 @@ bool FGHWallSupportTest::RunTest(const FString&)
         return Part;
     };
     const TArray<FPiece> House{Make(10, EPart::Foundation), Make(20, EPart::Wall)};
-    const FVector Bottom(0,0,-130), Ceiling(0,0,130), Left(0,-168,0), Right(0,168,0);
+    const FVector Bottom(0,0,-130), Ceiling(0,0,130), Left(0,-200,0), Right(0,200,0);
     FPiece Preview;
     FWallEdit Split;
     if (!TestTrue(TEXT("竖切按原墙编号提交两个变化下标"),

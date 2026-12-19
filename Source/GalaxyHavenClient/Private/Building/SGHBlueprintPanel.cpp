@@ -16,21 +16,19 @@
 
 namespace GH::Building
 {
-    using namespace GH::ChartStyle;
-
     namespace
     {
-        TSharedRef<SWidget> BlueprintLabel(const FString& Value, FLinearColor Tint = Light, int32 Size = 11)
+        TSharedRef<SWidget> BlueprintLabel(const FString& Value, FLinearColor Tint = ChartStyle::Light, int32 Size = 11)
         {
             return SNew(STextBlock).Text(FText::FromString(Value)).ColorAndOpacity(Tint)
                 .Font(FCoreStyle::GetDefaultFontStyle("Bold", Size)).AutoWrapText(true);
         }
 
         template<class F>
-        TSharedRef<SWidget> BlueprintButton(const FString& Value, F Click, FLinearColor Tint = Light, FName WidgetTag = NAME_None)
+        TSharedRef<SWidget> BlueprintButton(const FString& Value, F Click, FLinearColor Tint = ChartStyle::Light, FName WidgetTag = NAME_None)
         {
-            return SNew(SButton).Tag(WidgetTag).IsFocusable(false).ButtonStyle(Button()).TextStyle(Action())
-                .ContentPadding(FMargin(10,6)).ButtonColorAndOpacity(Tint).ForegroundColor(Ink)
+            return SNew(SButton).Tag(WidgetTag).IsFocusable(false).ButtonStyle(ChartStyle::Button()).TextStyle(ChartStyle::Action())
+                .ContentPadding(FMargin(10,6)).ButtonColorAndOpacity(Tint).ForegroundColor(ChartStyle::Ink)
                 .Text(FText::FromString(Value)).OnClicked_Lambda(MoveTemp(Click));
         }
 
@@ -154,6 +152,7 @@ namespace GH::Building
 
     void SBlueprintPanel::Refresh()
     {
+        using namespace GH::ChartStyle;
         TitleBox.Reset();
         SetVisibility(EVisibility::SelfHitTestInvisible);
         const auto Content = Mode == EMode::Browse ? Browse() : Mode == EMode::Edit ? Editor() : Toolbar();
@@ -171,7 +170,7 @@ namespace GH::Building
                         SNew(STextBlock).ColorAndOpacity(Cyan).AutoWrapText(true)
                         .Text_Lambda([this]
                         {
-                            if (Mode != EMode::Capture || !TargetSite.IsValid()) return FText::FromString(Hint);
+                            if (Mode != EMode::Capture || !TargetSite.IsValid()) return View->Preferences->Hint(FText::FromString(Hint),true);
                             return FText::FromString(Hint + FString::Printf(TEXT("   ·   原址 %s  (%d/%d)"),
                                 *TargetSite.ToString().Left(6), MatchingSites.IndexOfByKey(TargetSite) + 1, MatchingSites.Num()));
                         })
@@ -238,6 +237,7 @@ namespace GH::Building
 
     TSharedRef<SWidget> SBlueprintPanel::Browse()
     {
+        using namespace GH::ChartStyle;
         auto Rows = SNew(SScrollBox);
         const auto AddEntry = [&](const FBlueprintEntry& Item)
         {
@@ -329,6 +329,7 @@ namespace GH::Building
 
     TSharedRef<SWidget> SBlueprintPanel::Editor()
     {
+        using namespace GH::ChartStyle;
         auto Rows = SNew(SScrollBox);
         if (const auto Previous = EditorList.Pin()) Rows->SetScrollOffset(Previous->GetScrollOffset());
         EditorList = Rows;
@@ -410,6 +411,7 @@ namespace GH::Building
 
     TSharedRef<SWidget> SBlueprintPanel::Toolbar()
     {
+        using namespace GH::ChartStyle;
         auto Bar = SNew(SHorizontalBox);
         if (Mode == EMode::Capture)
         {
@@ -440,7 +442,7 @@ namespace GH::Building
         }
         Bar->AddSlot().AutoWidth()[BlueprintButton(TEXT("返回"), [this]{ return Back(); })];
         Bar->AddSlot().AutoWidth().Padding(5,0)[BlueprintButton(TEXT("退出"), [this]{ return Exit(); })];
-        Bar->AddSlot().VAlign(VAlign_Center)[BlueprintLabel(TEXT("Esc 光标 / 环视   ·   右键返回   ·   B 退出"), Muted, 10)];
+        Bar->AddSlot().VAlign(VAlign_Center)[BlueprintLabel(View->Preferences->Hint(INVTEXT("P 光标 / 环视   ·   右键转镜   ·   B 退出")).ToString(), Muted, 10)];
         return Bar;
     }
 }

@@ -183,12 +183,13 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
     const auto* Scene = State ? State->GetHomeScene() : nullptr;
     if (!Scene || !Scene->IsReady() || (!HasAuthority() && !IsLocallyControlled()) || !IsPlayerControlled() ||
         Eye.ContainsNaN() || Aim.ContainsNaN() || !Aim.Normalize()) return EBrushResult::Miss;
-    // 远景只允许地形工具提交命中面前方的一小段射线。建筑和武器仍限制原视点。
+    // 远景地形使用命中点前的短射线。建筑保留角色周围的有限射线，仍逐次复核距离和视线。
     const double EyeDistanceSq = FVector::DistSquared(Eye,GetActorLocation());
-    const bool bShortProbe = EyeDistanceSq > FMath::Square(900.);
+    if (!bTerrain && EyeDistanceSq > FMath::Square(GH::Building::ViewRadiusCm)) return EBrushResult::Miss;
+    const bool bShortProbe = bTerrain && EyeDistanceSq > FMath::Square(900.);
     const double ProbeLength = FTerrainBrush::ProbeCm + 2.;
     const double Reach = GH::Debug::Read(World, bTerrain ? EGHParam::TerrainReach : EGHParam::Reach);
-    if (bShortProbe && (!bTerrain || EyeDistanceSq > FMath::Square(Reach + ProbeLength)))
+    if (bShortProbe && EyeDistanceSq > FMath::Square(Reach + ProbeLength))
         return EBrushResult::Miss;
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeBrush), true, this);
     if (!World->LineTraceSingleByChannel(Hit, Eye, Eye + Aim * (bShortProbe ? ProbeLength : 3000.), ECC_Visibility, Query)) return EBrushResult::Miss;

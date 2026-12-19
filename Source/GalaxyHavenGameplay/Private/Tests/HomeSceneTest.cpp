@@ -43,7 +43,7 @@ static void TestGridBuild(FAutomationTestBase& Test, AGHPlanetCharacter& Walker,
         const bool bX = FMath::Abs(Local.X) > FMath::Abs(Local.Y);
         const FVector Out = bX ? FVector(FMath::Sign(Local.X), 0, 0) : FVector(0, FMath::Sign(Local.Y), 0);
         Normal = Plan.Floor.GetUnitAxis(EAxis::Z);
-        Edge = Plan.Floor.TransformPosition(Out * 184);
+        Edge = Plan.Floor.TransformPosition(Out * 190);
         if (World.LineTraceTestByChannel(Sight, Edge, ECC_Visibility,
             FCollisionQueryParams(SCENE_QUERY_STAT(GridSite), true, &Walker))) continue;
         if (Authority.Execute(Walker, Request, FloorId) == EPlacement::Ready) break;
@@ -54,7 +54,7 @@ static void TestGridBuild(FAutomationTestBase& Test, AGHPlanetCharacter& Walker,
     // 在距边缘 30 厘米处俯视横拖，两条射线都平行于墙，底行仍应连续。
     const auto Outward = (Edge - Parts.Last().Floor.GetLocation()).GetSafeNormal();
     const auto Tangent = Normal.Cross(Outward);
-    const FVector Above = Edge - Outward * 14 + Normal * 120;
+    const FVector Above = Edge - Outward * 20 + Normal * 120;
     const FVector Across = Tangent * (2 * Wall::CellWidth);
     const auto Down = -Normal * 120;
     if (!Test.TestTrue(TEXT("俯视沿同一边吸附五格，不能越入地基中心"),
@@ -63,7 +63,7 @@ static void TestGridBuild(FAutomationTestBase& Test, AGHPlanetCharacter& Walker,
         Walker.PreviewWall(Above, Down, Down - Outward * 30, EGHBuildAction::Line, Plan, Request) == EPlacement::Miss &&
         Parts.Num() == OldCount + 1)) return;
     if (!Test.TestTrue(TEXT("沿墙向上拖动仍以墙面为准"),
-        Walker.PreviewWall(Above, Down, Outward * 14 - Normal * 50, EGHBuildAction::Line, Plan, Request) == EPlacement::Ready &&
+        Walker.PreviewWall(Above, Down, Outward * 20 - Normal * 50, EGHBuildAction::Line, Plan, Request) == EPlacement::Ready &&
         Algo::Count(Plan.Cells, uint8(1)) == 4 && Plan.Cells[16 + 3 * Wall::Columns])) return;
 
     // 从地基的空边缘向下点一格，再横向铺到五格，跨过第 15 与 16 列之间的块边界。

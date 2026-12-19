@@ -157,7 +157,7 @@ void SGHPlanetView::DrawTarget(const FGeometry& Geo, FSlateWindowElementList& Ou
     using GH::Planet::ETool;
     if (!Walker.IsValid() || (!BrushHit && !bPulling)) return;
     // 准星直接使用反投影时的鼠标坐标，不从切面轮廓的屏幕包围盒推算中心。
-    const FVector2f Center(Geo.AbsoluteToLocal(BrushHit ? BrushHit->Pointer : AimPoint()));
+    const FVector2f Center(LocalPointer(BrushHit ? BrushHit->Pointer : AimPoint()));
     const bool bValid = BrushHit ? bCanBrush : BuildPreview.IsSet();
     const bool bFill = bPulling || (BrushHit && BrushHit->Brush.Tool == ETool::Fill);
     const FLinearColor Color = !bValid ? Alert : bFill ? Cyan : Gold;

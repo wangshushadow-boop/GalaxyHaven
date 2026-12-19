@@ -139,7 +139,7 @@ namespace GH::Building::WallTest
             Member.Kind == uint8(Part.Kind) && Member.Slot == Part.Slot &&
             Box.Center.Equals(Member.Relative.TransformPosition(FVector(0, 0, 90)), .01) &&
             Box.Rotation.Quaternion().Equals(Member.Relative.GetRotation(), .001) &&
-            FVector(Box.X, Box.Y, Box.Z).Equals(FVector(20, 336, 80), .01) &&
+            FVector(Box.X, Box.Y, Box.Z).Equals(FVector(20, 400, 80), .01) &&
             HasModel(*Body, TEXT("HomeDebrisVisual"), Member.Relative * Group.GetActorTransform(), 68);
     }
 }
@@ -368,7 +368,7 @@ static bool RunNetworkWall(FAutomationTestBase& Test, bool bGrid)
                 Run->Done = Now;
                 return false;
             }
-            return bA ? Edit(EGHBuildAction::Cut, FVector(0, -155, 0), FVector(0, 155, 0)) : false;
+            return bA ? Edit(EGHBuildAction::Cut, FVector(0, -185, 0), FVector(0, 185, 0)) : false;
         }
         if (!Run->bBlocked) return Fail(TEXT("未验证封闭门洞"));
         AGHBuildingDebris* Group = nullptr;

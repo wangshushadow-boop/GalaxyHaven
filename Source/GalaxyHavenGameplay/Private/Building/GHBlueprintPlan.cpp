@@ -167,10 +167,10 @@ namespace GH::Building::Blueprint
         if (Upper.Kind == EPart::Post)
             P += Pin(Upper.Slot) + Turn(FVector(Foot ? PostJointOffset : -PostJointOffset, 0., 0.),
                 Upper.Slot + Upper.Rotation / 6);
-        else if (Upper.Kind == EPart::Wall) P += Pin(Upper.Slot + 4);
+        else if (Upper.Kind == EPart::Wall) P += WallPin(Upper.Slot);
         else if (Upper.Kind == EPart::Beam)
         {
-            P += Lower.Kind == EPart::Post ? Pin(Lower.Slot) : Pin(Upper.Slot + 4);
+            P += Lower.Kind == EPart::Post ? Pin(Lower.Slot) : WallPin(Upper.Slot);
             P.Z += WallHeight;
         }
         else if (Upper.Kind == EPart::Decor) P += FVector(Upper.Offset.X, Upper.Offset.Y, 0.);

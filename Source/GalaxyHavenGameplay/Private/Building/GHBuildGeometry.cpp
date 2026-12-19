@@ -64,7 +64,7 @@ namespace GH::Building
         {
         case EPart::Foundation: return FVector(Half, Half, FoundationDepth / 2);
         case EPart::Post: return FVector(Inset, Inset, PostHeight / 2);
-        case EPart::Wall: return FVector(Wall::Thickness/2, Half - 2 * Inset, WallHeight / 2);
+        case EPart::Wall: return FVector(Wall::Thickness/2, Half, WallHeight / 2);
         case EPart::Beam: return FVector(Inset, Half - 2 * Inset, BeamHeight / 2);
         case EPart::Block: return FVector::ZeroVector;
         case EPart::Deck:
@@ -87,7 +87,8 @@ namespace GH::Building
         if (Kind == EPart::Fence) P.Z -= FoundationDepth;
         if (Kind == EPart::Roof || IsDeck(Kind)) P.Z += PostHeight;
         if (Kind == EPart::Post) P += Pin(Slot);
-        if (Kind == EPart::Wall || Kind == EPart::Beam) P += Pin(4 + Slot);
+        if (Kind == EPart::Wall) P += WallPin(Slot);
+        if (Kind == EPart::Beam) P += Pin(4 + Slot);
         if (Kind == EPart::Beam) P.Z += WallHeight;
         if (Kind == EPart::Decor) P += FVector(Offset.X,Offset.Y,0.);
         const FQuat Facing(FVector::UpVector, (Slot % 4) * UE_HALF_PI + Rotation * UE_PI / 12);

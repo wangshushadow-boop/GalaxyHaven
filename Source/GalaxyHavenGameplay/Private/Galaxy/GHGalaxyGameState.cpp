@@ -40,8 +40,22 @@ void AGHGalaxyGameState::PublishChart()
     BuildRevision = TerrainRevision = 0;
     Chart = {};
     Chart.Placement = BuildSettings;
-    Chart.Placement.Normalize();
     if (FMath::IsFinite(BlastRadiusCm) && BlastRadiusCm > 0) Chart.BlastRadius = BlastRadiusCm;
+    const auto* Tuning = GetWorld()->GetSubsystem<UGHDebugTuning>();
+    if (Tuning)
+    {
+        Chart.Placement.LiftStepCm = Tuning->Configured(EGHParam::LiftStep, Chart.Placement.LiftStepCm);
+        Chart.Placement.MaxLiftSteps = Tuning->Configured(EGHParam::MaxLift, Chart.Placement.MaxLiftSteps);
+        Chart.Placement.FreeDepthCm = Tuning->Configured(EGHParam::FreeDepth, Chart.Placement.FreeDepthCm);
+        Chart.Placement.SnapDepthCm = Tuning->Configured(EGHParam::SnapDepth, Chart.Placement.SnapDepthCm);
+        Chart.Placement.MinGroundDot = Tuning->Configured(EGHParam::MinDot, Chart.Placement.MinGroundDot);
+        Chart.Placement.ContactSkinCm = Tuning->Configured(EGHParam::Skin, Chart.Placement.ContactSkinCm);
+        Chart.Placement.DecorInsetCm = Tuning->Configured(EGHParam::Inset, Chart.Placement.DecorInsetCm);
+        Chart.Placement.SnapEnterCm = Tuning->Configured(EGHParam::SnapEnter, Chart.Placement.SnapEnterCm);
+        Chart.Placement.SnapExitCm = Tuning->Configured(EGHParam::SnapExit, Chart.Placement.SnapExitCm);
+        Chart.BlastRadius = Tuning->Configured(EGHParam::BlastRadius, Chart.BlastRadius);
+    }
+    Chart.Placement.Normalize();
     HomeError = FText::GetEmpty();
     LocalHome.Reset();
     HomeTerrain.Reset();
@@ -97,7 +111,12 @@ void AGHGalaxyGameState::PublishChart()
     Chart.Home.DiameterM = 200;
     Chart.Home.Previous = Indices.FindChecked(TEXT("C"));
     Chart.TerrainSeed = Home.TerrainSeed;
-    // 仅在新测试世界生成之前应用。热改候选值不能触碰当前世界。
+    if (Tuning)
+    {
+        Chart.TerrainSeed = Tuning->Configured(EGHParam::NewSeed, Chart.TerrainSeed);
+        Chart.Home.DiameterM = Tuning->Configured(EGHParam::NewDiameter, Chart.Home.DiameterM);
+    }
+    // 显式指定的测试世界优先。热改候选值不能触碰当前世界。
     if (GH::Debug::Enabled())
     {
         uint32 Seed;
@@ -130,7 +149,7 @@ void AGHGalaxyGameState::OnRep_Chart()
             T.DecorInsetCm, T.SnapEnterCm, T.SnapExitCm);
     }
 #endif
-    if (GH::Debug::Enabled())
+    if (GH::Debug::Tuned(GetWorld()))
     {
         auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>();
         Store->SetBaseline(EGHParam::LiftStep, Chart.Placement.LiftStepCm);
@@ -147,13 +166,21 @@ void AGHGalaxyGameState::OnRep_Chart()
         Store->SetBaseline(EGHParam::NewDiameter, Chart.Home.DiameterM);
         if (HasAuthority())
         {
+            BlastSpeed = Store->Configured(EGHParam::BlastSpeed, BlastSpeed);
             Store->SetBaseline(EGHParam::BlastSpeed, BlastSpeed);
+            ImpactSpeed = Store->Configured(EGHParam::ImpactSpeed, ImpactSpeed);
             Store->SetBaseline(EGHParam::ImpactSpeed, ImpactSpeed);
+            WinchSpeed = Store->Configured(EGHParam::WinchSpeed, WinchSpeed);
             Store->SetBaseline(EGHParam::WinchSpeed, WinchSpeed);
+            WinchMaxForce = Store->Configured(EGHParam::WinchMaxForce, WinchMaxForce);
             Store->SetBaseline(EGHParam::WinchMaxForce, WinchMaxForce);
+            RockImpactSpeed = Store->Configured(EGHParam::RockImpactSpeed, RockImpactSpeed);
             Store->SetBaseline(EGHParam::RockImpactSpeed, RockImpactSpeed);
+            FoundationImpactSpeed = Store->Configured(EGHParam::FoundationImpactSpeed, FoundationImpactSpeed);
             Store->SetBaseline(EGHParam::FoundationImpactSpeed, FoundationImpactSpeed);
+            MaxImpulseSpeed = Store->Configured(EGHParam::MaxImpulseSpeed, MaxImpulseSpeed);
             Store->SetBaseline(EGHParam::MaxImpulseSpeed, MaxImpulseSpeed);
+            ImpactTargetsPerStep = Store->Configured(EGHParam::ImpactTargetsPerStep, ImpactTargetsPerStep);
             Store->SetBaseline(EGHParam::ImpactTargetsPerStep, ImpactTargetsPerStep);
             // 权威物理在后续仿真步直接使用配置字段，避免在每次物理接触时查表。
             Store->Changed.AddWeakLambda(this, [this, Store](EGHParam Id)

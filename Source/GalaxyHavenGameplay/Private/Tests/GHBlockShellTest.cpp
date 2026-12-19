@@ -38,7 +38,7 @@ bool FGHBlockShellTest::RunTest(const FString&)
         if (!X || I == Rock) Append(Hits,I,M);
     }
     Append(Hits,Index({0,1,0}),Wood);
-    TArray<FChange> Changes;
+    TArray<GH::Building::Block::FChange> Changes;
     TArray<TArray<uint8>> Pieces;
     TMap<int32,int32> Scars;
     Scars.Add(Outside,5);

@@ -33,7 +33,7 @@ EStateTreeRunStatus FGHBeastTask::EnterState(FStateTreeExecutionContext& Context
     Data.Elapsed = 0.f;
     Data.ActiveDuration = Duration;
     // 编译后的任务由全体训练兽共享。只在进入阶段时读取覆盖值并保存在实例中。
-    if (GH::Debug::Enabled())
+    if (GH::Debug::Tuned(Beast->GetWorld()))
     {
         EGHParam Key = EGHParam::Count;
         switch (Phase)
@@ -45,7 +45,7 @@ EStateTreeRunStatus FGHBeastTask::EnterState(FStateTreeExecutionContext& Context
         default: break;
         }
         auto* Store = Beast->GetWorld()->GetSubsystem<UGHDebugTuning>();
-        if (Store && Key != EGHParam::Count && Store->HasOverride(Key))
+        if (Store && Key != EGHParam::Count && Store->Customized(Key))
             Data.ActiveDuration = float(Store->Get(Key) / 1000.);
     }
     Beast->CurrentPhase = Phase;

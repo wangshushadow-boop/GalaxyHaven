@@ -81,11 +81,10 @@ class WorkspaceTest(unittest.TestCase):
                     self.assertEqual(run.call_args.args[:2], (editor, workspace.PROJECT))
                     if flag:
                         self.assertIn(flag, run.call_args.args)
-                for mode, flag in (("server", "-server"), ("standalone", "-game")):
-                    with patch.object(sys, "argv", ["workspace.py", "run", mode, "--seed", "0"]):
-                        workspace.main()
-                    self.assertIn("/Engine/Maps/Entry?GalaxySeed=0", run.call_args.args)
-                    self.assertIn(flag, run.call_args.args)
+                with patch.object(sys, "argv", ["workspace.py", "run", "server", "--seed", "0"]):
+                    workspace.main()
+                self.assertIn("/Engine/Maps/Entry?GalaxySeed=0", run.call_args.args)
+                self.assertIn("-server", run.call_args.args)
 
     @patch("subprocess.Popen")
     def test_multiplayer(self, popen):
@@ -93,7 +92,7 @@ class WorkspaceTest(unittest.TestCase):
             server = Mock()
             server.poll.return_value = None
 
-            def launch(args, cwd):
+            def launch(args, cwd, env):
                 if "-server" in args:
                     Path(args[-1].split("=", 1)[1]).write_bytes(
                         b"LogTrace: Control listening on port 1985\n"
@@ -105,6 +104,8 @@ class WorkspaceTest(unittest.TestCase):
             workspace.run_multiplayer("UE", ["/Engine/Maps/Entry?GalaxySeed=2026", "-server", "-log", "-port=7777"])
             commands = [call.args[0] for call in popen.call_args_list]
             host, first, second = commands
+            self.assertNotIn("-GHSecondPlayer", first)
+            self.assertIn("-GHSecondPlayer", second)
             self.assertIn("-MULTIHOME=127.0.0.1", host)
             self.assertEqual(len({args[-1] for args in commands}), 3)
             for client in (first, second):
@@ -119,17 +120,32 @@ class WorkspaceTest(unittest.TestCase):
     @patch.object(workspace, "engine", return_value=ROOT / "Engine")
     @patch.object(Path, "is_file", return_value=True)
     @patch.object(workspace, "host_platform", return_value=workspace.Win64)
-    def test_building_session(self, host_platform, exists, engine, ready, popen):
+    def test_single_client(self, host_platform, exists, engine, ready, popen):
+        for mode in ("play", "building"):
+            for auto_open in (False, True):
+                with self.subTest(mode=mode, auto_open=auto_open):
+                    popen.reset_mock()
+                    self.check_single_client(mode, popen, auto_open)
+
+    def check_single_client(self, mode, popen, auto_open):
         server, client = Mock(), Mock()
         server.poll.return_value = None
         client.wait.return_value = 0
         popen.side_effect = [server, client]
+        options = ["--debug-window", "--training"] if auto_open else []
         with tempfile.TemporaryDirectory() as directory, patch.object(workspace, "ROOT", Path(directory)), \
-             patch.object(sys, "argv", ["workspace.py", "run", "building", "--seed", "2026"]):
+             patch.object(sys, "argv", ["workspace.py", "run", mode, "--seed", "2026", *options]):
             (Path(directory) / "dependencies.yaml").write_bytes((ROOT / "dependencies.yaml").read_bytes())
             workspace.main()
         host, player = [call.args[0] for call in popen.call_args_list]
-        self.assertIn("-GHFullBag", host)
+        self.assertEqual("-GHFullBag" in host, mode == "building")
+        self.assertIn("/Engine/Maps/Entry?GalaxySeed=2026", host)
+        for command in (host, player):
+            self.assertIn("-GHDebugTools", command)
+            self.assertEqual("-GHDebugWindow" in command, auto_open and command is player)
+            self.assertEqual("-GHCombatTraining" in command, auto_open and command is host)
+        tickets = [call.kwargs["env"]["GH_DEBUG_TICKET"] for call in popen.call_args_list]
+        self.assertTrue(tickets[0] and tickets[0] == tickets[1])
         self.assertIn("-MULTIHOME=127.0.0.1", host)
         self.assertIn("-server", host)
         self.assertNotIn("-GHFullBag", player)

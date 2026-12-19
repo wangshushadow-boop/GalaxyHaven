@@ -59,9 +59,15 @@ def generate():
     sources = {}
     for module in ["GalaxyHavenClient", "GalaxyHavenGameplay", "GalaxyHavenServer"]:
         for p in sorted((SOURCE / module).rglob("*")):
+            if p.name == "GHOptions.inl":
+                # 玩家偏好通过注册项的第九列指定项目默认值。
+                sources[p.relative_to(SOURCE).as_posix()] = " ".join(
+                    "EGHParam::" + line.split(",")[8].strip().rstrip(")")
+                    for line in p.read_text(encoding="utf-8").splitlines() if line.startswith("GH_OPTION("))
+                continue
             if p.suffix not in (".cpp", ".h") or "Tests" in p.parts or "Test" in p.name:
                 continue
-            if p.name in ("GHDebugTuning.cpp", "GHDebug.h", "GHParamId.h"):
+            if p.name in ("GHDebugTuning.cpp", "GHProjectTuning.cpp", "GHDebug.h", "GHParamId.h"):
                 continue
             sources[p.relative_to(SOURCE).as_posix()] = p.read_text(encoding="utf-8-sig")
     for row in rows:

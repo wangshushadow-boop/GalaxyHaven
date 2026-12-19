@@ -92,18 +92,25 @@ FReply SGHPlanetView::CancelEntry()
 FReply SGHPlanetView::UseHotbar(int32 Slot)
 {
     using namespace GH::Pack;
+    if (!Walker.IsValid() || !bWalking || PressedEntry || bCampOpen || BlueprintActive()) return FReply::Handled();
+    if (bBagOpen)
+    {
+        const auto Pack = PackWidget.Pin();
+        if (!Pack || Pack->IsChestOpen() || Pack->DismissSplit()) return FReply::Handled();
+    }
     const EEntry Entry = Hotbar->At(Slot);
     const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
     // 依据最新快照复核，空格和失效的绑定不能打断现有工具或放置预览。
     if (!Bag || !FHotbar::Available(Entry,Bag->GetSnapshot().Layout)) return FReply::Handled();
     if (IsHandItem(Entry))
     {
-        if (HeldEntry() == Entry || !Walker->Hands().CanEquip(HandItem(Entry))) return FReply::Handled();
+        if (ActiveEntry() == Entry || !Walker->Hands().CanEquip(HandItem(Entry))) return FReply::Handled();
     }
-    else if ((bBuilding && ActionMode == EGHBuildAction::Place && EntryFor(Part) == Entry) ||
+    else if (ActiveEntry() == Entry ||
              !Walker->Actions().Allows(EGHMotion::Tool)) return FReply::Handled();
 
     if (bBowHeld) CancelBowInput();
+    if (!IsHandItem(Entry) && !PartFor(Entry)) bBuilding = true;
     return UseEntry(Entry);
 }
 
@@ -114,9 +121,10 @@ FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry)
     if (const auto Kind = GH::Pack::PartFor(Entry))
     {
         // 点选与快捷键共用构件入口。选件只切换预览，放置仍由左键确认。
+        const bool bKeep = ActiveEntry() == Entry;
         bBagOpen = false;
         bBuilding = true;
-        SelectPart(*Kind);
+        if (!bKeep) SelectPart(*Kind);
         return MouseLook(bLook);
     }
     switch (Entry)
@@ -165,22 +173,31 @@ bool SGHPlanetView::IsShooting() const
     return !bBagOpen && !bBuilding && HeldEntry() == GH::Pack::EEntry::Gun;
 }
 
-FText SGHPlanetView::ActiveTool() const
+GH::Pack::EEntry SGHPlanetView::ActiveEntry() const
 {
     using GH::Pack::EEntry;
+    if (!bBuilding) return HeldEntry();
     switch (ActionMode)
     {
-    case EGHBuildAction::Place: return GH::Pack::Label(GH::Pack::EntryFor(Part));
-    case EGHBuildAction::Dismantle: return GH::Pack::Label(EEntry::Dismantle);
-    case EGHBuildAction::Cut: return GH::Pack::Label(EEntry::Cut);
-    case EGHBuildAction::Patch: return GH::Pack::Label(EEntry::Patch);
-    case EGHBuildAction::Blast: return GH::Pack::Label(EEntry::Blast);
+    case EGHBuildAction::Place: return GH::Pack::EntryFor(Part);
+    case EGHBuildAction::Dismantle: return EEntry::Dismantle;
+    case EGHBuildAction::Cut: return EEntry::Cut;
+    case EGHBuildAction::Patch: return EEntry::Patch;
+    case EGHBuildAction::Blast: return EEntry::Blast;
+    case EGHBuildAction::Winch: return EEntry::Winch;
+    case EGHBuildAction::Block: return EEntry::Block;
+    default: return IsGridTool() ? EEntry::Grid : EEntry::Empty;
+    }
+}
+
+FText SGHPlanetView::ActiveTool() const
+{
+    switch (ActionMode)
+    {
     case EGHBuildAction::Reinforce: return LOCTEXT("Reinforce","改建石墙");
     case EGHBuildAction::DoorFrame: return LOCTEXT("DoorFrame","改建门框");
     case EGHBuildAction::StrikeJoint: return LOCTEXT("PostJoint","敲击柱脚");
-    case EGHBuildAction::Winch: return GH::Pack::Label(EEntry::Winch);
-    case EGHBuildAction::Block: return GH::Pack::Label(EEntry::Block);
-    default: return GridModeName();
+    default: return IsGridTool() ? GridModeName() : GH::Pack::Label(ActiveEntry());
     }
 }
 

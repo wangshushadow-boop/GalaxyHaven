@@ -36,7 +36,9 @@ class LaunchTest(unittest.TestCase):
     def test_normal_launch(self):
         calls, _ = self.launch(False)
         for args, _ in calls:
-            self.assertFalse(any(arg.startswith("-GHDebug") for arg in args))
+            self.assertIn("-GHDebugTools", args)
+            self.assertNotIn("-GHDebugWindow", args)
+            self.assertNotIn("-GHCombatTraining", args)
 
     def test_ticket_scope(self):
         with patch.dict(os.environ, {"GH_DEBUG_TICKET": "old"}):

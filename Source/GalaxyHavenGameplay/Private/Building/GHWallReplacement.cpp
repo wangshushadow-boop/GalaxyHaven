@@ -17,7 +17,7 @@ namespace GH::Building
         // 在根地基局部整数厘米格描述墙底承载边和墙顶梁座。翻面不移动边，楼上墙底对接实际楼板。
         B::Socket WallSocket(const FPiece& Part, bool bTop)
         {
-            const auto Point = Geometry::Pin(4 + Part.Slot);
+            const auto Point = Geometry::WallPin(Part.Slot);
             const double Z = Geometry::Storey * Part.Level + (bTop ? Geometry::WallHeight : 0.);
             return {{uint64(Part.Id), uint64(bTop)},
                 {FMath::RoundToInt64(Point.X), FMath::RoundToInt64(Point.Y), FMath::RoundToInt64(Z)},

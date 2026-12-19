@@ -13,7 +13,7 @@
 void FGHMeleeRules::Read(const UWorld* World, bool bSword)
 {
     using P = EGHParam;
-    const auto* Store = GH::Debug::Enabled() && World ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
+    const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
     const auto V = [&](P Id) { return Store ? Store->Get(Id) : GH::Debug::Def(Id).Default; };
     Shape.Revision = Store ? Store->Revision(P::TapContactBeginMs) : 0;
     Shape.bSword = bSword;

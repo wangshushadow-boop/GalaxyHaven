@@ -31,7 +31,7 @@ namespace GH::Actions
         Rules.Life = Pawn.Actions().Life();
         Rules.Melee.Read(World, Pawn.HeldItem() == EGHHeldItem::Sword);
         // 正式运行也读取同一份参数表的默认值。按压期间沿用本次快照。
-        const auto* Store = Debug::Enabled() ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
+        const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
         const auto V = [&](P Id){ return int32(Store ? Store->Get(Id) : Debug::Def(Id).Default); };
         Rules.Timing.LightMs = V(P::LightMs);
         Rules.Timing.HeavyMs = V(P::HeavyMs);
@@ -175,7 +175,7 @@ UGHActions::UGHActions()
 void UGHActions::BeginPlay()
 {
     Super::BeginPlay();
-    if (!GH::Debug::Enabled() || !GetOwner()->HasAuthority()) return;
+    if (!GH::Debug::Tuned(GetWorld()) || !GetOwner()->HasAuthority()) return;
     auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
     auto* System = Pawn->GetAbilitySystemComponent();
     System->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(),float(GH::Debug::Read(GetWorld(),EGHParam::HealthLimit)));

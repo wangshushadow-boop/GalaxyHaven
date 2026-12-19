@@ -4,6 +4,7 @@
 
 class UDynamicMeshComponent;
 class UMaterialInterface;
+class UMaterialInstanceDynamic;
 class AGHBuildingDebris;
 
 namespace GH::Building
@@ -37,6 +38,9 @@ namespace GH::Building
         int32 PreviewGroupId = 0;
         EPart PreviewKind = EPart::Foundation;
         bool bPreviewPlaced = false;
+        bool bPreviewGrid = false;
+        float LastOpacity = 1.f;
+        TWeakObjectPtr<UMaterialInstanceDynamic> TransparentPreview;
         TArray<uint8> PreviewCells;
         EOutline PreviewStyle = EOutline::Blocked;
     };
