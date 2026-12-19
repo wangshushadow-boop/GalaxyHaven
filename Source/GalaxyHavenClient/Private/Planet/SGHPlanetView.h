@@ -137,6 +137,7 @@ private:
     void AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBuildRequest* Start);
     GH::Building::Block::ETool BlockTool = GH::Building::Block::ETool::Place;
     uint8 BlockMaterial = GH::Building::Block::Wood;
+    bool bShell = false;
     int32 PendingShot = 0;
     float HitFlash = 0;
     bool IsGridTool() const

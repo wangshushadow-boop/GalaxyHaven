@@ -1082,6 +1082,13 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
         PendingShot = 0;
         return MouseLook(IsMouseLook());
     }
+    if (Key == EKeys::R && IsShooting() && !Event.IsRepeat())
+    {
+        bShell = !bShell;
+        ClearBuildPreview();
+        if (bPressed) bDragging = true;
+        return FReply::Handled();
+    }
     if (bBuilding && !Event.IsRepeat())
     {
         using GH::Building::EPart;
@@ -1239,6 +1246,23 @@ void SGHPlanetView::AimBuilding(FVector Eye, FVector Aim, FVector2D Position)
         Buildings.ShowJoint(*Camera.Get(), TerrainMaterial.Get(), Plan, JointIndex);
         return;
     }
+    if (ActionMode == EGHBuildAction::Reinforce || ActionMode == EGHBuildAction::DoorFrame)
+    {
+        const bool bDoor = ActionMode == EGHBuildAction::DoorFrame;
+        const auto Result = Walker->PreviewReplacement(Eye, Aim, bDoor, Plan, Request);
+        if (Result != EPlacement::Ready)
+        {
+            BrushHint = Result == EPlacement::Miss ? PlacementMessage(EPlacement::NeedWholeWall) : PlacementMessage(Result);
+            return ClearBuildPreview();
+        }
+        BuildPreview = Request;
+        PreviewPoint = Position;
+        BrushHint = bDoor ? LOCTEXT("DoorHint","改为门框  ·  不承托上方横梁") :
+            FText::Format(LOCTEXT("StoneHint","改为石墙  ·  消耗石材 {0} 份"),
+                int32(GH::Debug::Read(Walker->GetWorld(), EGHParam::StoneWallCost)));
+        Buildings.ShowPreview(*Camera.Get(), TerrainMaterial.Get(), Plan, EOutline::Ready);
+        return;
+    }
     if (ActionMode == EGHBuildAction::Blast)
     {
         const auto Result = Walker->PreviewBlast(Eye, Aim, Plan, Request);
@@ -1279,10 +1303,20 @@ void SGHPlanetView::AimBuilding(FVector Eye, FVector Aim, FVector2D Position)
             return ClearBuildPreview();
         }
         // 命中残件时红框和提示覆盖整组，点击只提交预览时的目标 ID。
-        BrushHint = Group ? FText::Format(LOCTEXT("RemoveGroup","左键清理残件组 #{0} 的全部 {1} 件"),
-                                         Request.GroupId, Group->GetMembers().Num())
-                          : FText::Format(LOCTEXT("RemoveSupport","左键拆除构件 #{0}，可能导致其他构件脱落"),
-                                         Request.TargetId);
+        if (Group)
+            BrushHint = FText::Format(LOCTEXT("RemoveGroup","左键清理残件组 #{0} 的全部 {1} 件"),
+                Request.GroupId, Group->GetMembers().Num());
+        else
+        {
+            const auto* World = Walker->GetWorld();
+            const auto* State = World->GetGameState<AGHGalaxyGameState>();
+            const auto Falling = DetachedGroups(State->GetHomePieces(), Plan.FloorId, {}, CapacityScale(*World), Plan.Id);
+            int32 Count = 0;
+            for (const auto& Members : Falling) Count += Members.Num();
+            BrushHint = Count ? FText::Format(LOCTEXT("RemoveFall","拆除 #{0}  ·  预计脱落 {1} 组，共 {2} 件"),
+                Request.TargetId, Falling.Num(), Count) :
+                FText::Format(LOCTEXT("RemoveSingle","左键拆除构件 #{0}"), Request.TargetId);
+        }
         BuildPreview = Request;
         PreviewPoint = Position;
         Buildings.ShowPreview(*Camera.Get(), TerrainMaterial.Get(), Plan, EOutline::Blocked, Group);

@@ -161,6 +161,8 @@ namespace GH::DebugTests
                 P Id = P::SnapEnter;
                 double Expected = 14;
                 TArray<FGHDebugChange> Edits{{P::SnapEnter,14},{P::SnapExit,20}};
+                if (Case == TEXT("DebugPlacement"))
+                    Edits.Append({{P::StoneWallCost,3},{P::ShellRadiusCm,60},{P::ShellDamage,22},{P::ShellInterval,.75}});
                 if (Case == TEXT("DebugDomains")) { Id=P::BuyMetalPrice; Expected=18; Edits={{Id,Expected}}; }
                 if (Case == TEXT("DebugCombat")) { Id=P::Power; Expected=25; Edits={{Id,Expected}}; }
                 if (Case == TEXT("DebugMovement")) { Id=P::Sprint; Expected=760; Edits={{Id,Expected}}; }
@@ -181,7 +183,7 @@ namespace GH::DebugTests
                         if (bLate) UE_LOG(LogTemp,Display,TEXT("NetworkDebugLateJoin ready"));
                         if (Case == TEXT("DebugPlacement"))
                         {
-                            Request = Service->Submit({{P::SnapEnter,21},{P::SnapExit,18}});
+                            Request = Service->Submit({{P::SnapEnter,21},{P::SnapExit,18},{P::ShellDamage,99}});
                             return false;
                         }
                     }
@@ -202,6 +204,10 @@ namespace GH::DebugTests
                     const auto Settings = Building::Tuning(*World);
                     if (Settings.SnapEnterCm!=14 || Settings.SnapExitCm!=20)
                         return Fail(TEXT("实际选位参数未切换"));
+                    if (Case == TEXT("DebugPlacement") && (Store->Get(P::StoneWallCost)!=3 ||
+                        Store->Get(P::ShellRadiusCm)!=60 || Store->Get(P::ShellDamage)!=22 ||
+                        Store->Get(P::ShellInterval)!=.75 || Store->Revision(P::ShellDamage)!=1))
+                        return Fail(TEXT("改建或炮击参数未整批同步"));
                 }
             }
             UE_LOG(LogTemp,Display,TEXT("Network%s OK writer=%d scene_crc=%08x"),*Case,bWriter,Surface);

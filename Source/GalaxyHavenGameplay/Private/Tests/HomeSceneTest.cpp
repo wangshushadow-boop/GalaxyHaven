@@ -408,6 +408,27 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             if (!TestTrue(TEXT("重开前有可移交的地基"), Floor != INDEX_NONE)) return true;
             const int32 Id = Pending[Floor].Id;
             Pending[Floor].Contacts = 0;
+            // 同一现场先模拟无法创建残件，再在创建后拒绝扣料。两次都不能动原建筑。
+            const auto Forecast = DetachedGroups(State->HomePieces, Id, {}, CapacityScale(*State->GetWorld()), Id);
+            auto RemovedFloor = State->HomePieces;
+            RemovedFloor[Floor].bRemoved = true;
+            TestTrue(TEXT("拆地基预览与正式求解均只掉落一面墙"), Forecast.Num() == 1 && Forecast[0].Num() == 1 &&
+                Forecast == DetachedGroups(RemovedFloor, Id, {}, CapacityScale(*State->GetWorld())));
+            const auto OldBody = State->HomePieces[Floor].Body;
+            const int32 OldRevision = State->BuildRevision;
+            for (bool bFailSpawn : {true, false})
+            {
+                TGuardValue<bool> SpawnFailure(State->bFailDebrisSpawn, bFailSpawn);
+                auto Attempt = Pending;
+                bool bCostCalled = false;
+                const bool bApplied = State->ResolveSupports(Attempt, {Floor}, {}, nullptr,
+                    [&] { bCostCalled = true; return false; });
+                TestTrue(bFailSpawn ? TEXT("残件创建失败不触发扣料") : TEXT("扣料失败销毁暂存残件"),
+                    !bApplied && bCostCalled != bFailSpawn && State->BuildRevision == OldRevision &&
+                    !Scene->FindDebris(Id) && State->HomePieces.Num() == Pending.Num() &&
+                    State->HomePieces[Floor].Fixed() && State->HomePieces[Floor].Contacts &&
+                    OldBody.IsValid() && State->HomePieces[Floor].Body == OldBody);
+            }
             if (!TestTrue(TEXT("移交地基和墙体"), State->ResolveSupports(Pending, {Floor}))) return true;
             auto* Group = Scene->FindDebris(Id);
             if (!TestTrue(TEXT("形成一组双成员残件"), Group && Group->GetMembers().Num() == 2)) return true;

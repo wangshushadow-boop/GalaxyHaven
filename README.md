@@ -274,6 +274,17 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 
 **搭一座两层小屋**　在地基四角放柱，从背包「建造」页点选楼梯口板，确定出口方向后放在柱顶。瞄准开口板边框放楼梯，沿折返梯上楼。上层墙柱装在楼板上，顶层可以盖屋顶。整楼板没有通行孔。层高 316 厘米，楼梯分两跑，结构和碰撞按星球局部重力方向布置。拆掉楼板会使依附的楼梯和上层失去支点。敲击上层柱脚只伤及该柱与承载板的接头。摆件不提供额外支撑，相邻防御墙独立结算地形变化。
 
+**改建与拆除预览**　按 **B** 选「墙壁」，点「改石墙」或「改门框」，瞄准完整木墙后单击。再点同一按钮返回放置。石墙默认消耗一份石材，整墙质量由 560 千克增至 840 千克，承载上限由 36 千牛增至 54 千牛。木门框不耗料，留出 7×11 格门洞，墙顶有梁需要承托时拒绝改建。改建保留原楼层、朝向和槽位，分配新构件编号。两人同时改同一面墙时只向成功的一方扣料。用拆除工具瞄准固定构件，可预看预计脱落的组数和件数。专服以确认时的支撑状态为准。
+
+**改建与炮击调参**　在调参局的「选位吸附」分组修改下表参数，或执行 `gh.Debug.Set Building.StoneWallCost=2 Building.ShellRadiusCm=60 Building.ShellDamage=22 Building.ShellInterval=0.75`。整批通过校验后由专服同步，重新选位后使用新值。
+
+| 稳定键 | 默认值 | 范围 |
+| --- | --- | --- |
+| `Building.StoneWallCost` | 1 份石材 | 1–100 |
+| `Building.ShellRadiusCm` | 80 厘米 | 0–200 |
+| `Building.ShellDamage` | 50 点 | 1–1000 |
+| `Building.ShellInterval` | 0.5 秒 | 0.02–10 |
+
 **建造参数**　服务端从 [DefaultGame.ini](Config/DefaultGame.ini) 的 `GHGalaxyGameState.BuildSettings` 读取下表参数，创建星图时校验并同步给客户端。直接编辑 INI 后重启专服并重新连接。调参局可在独立窗口中热改，旧预览需重新选位。共享选位通过 `GH::Building::Tuning(World)` 读取本局数值。构件尺寸和接头网格见 [GHBuildGeometry.h](Source/GalaxyHavenGameplay/Private/Building/GHBuildGeometry.h)，质量和承重常量见 [GHBuildingSupport.cpp](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp)。
 
 | 配置字段 | 默认值 | 作用 |
@@ -290,6 +301,8 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 **编辑范围与消耗**　每块地基单独承重。每格边长 20 厘米，水平 20×20 格，最高 32 格。单放瞄准地基顶面或现有积木外侧。拉线沿单轴，框填、框擦取两端格围成的长方体，每笔最多 512 格。放置与换料按实际新增的目标材料每格一份，修复按受损格原材一份。同材质重放不会消除伤痕。拆除、击穿和换下的旧料不返还。旧墙工具与积木分开操作。
 
 **试射和承重**　试射最短间隔 0.2 秒，射程按角色 12 米交互距离复核。木格 20 耐久，单发扣 10。石格 30 耐久，单发扣 6。铁矿和铜矿块暂时沿用石格的重量、承载和耐久参数，铺设和修复分别消耗对应的矿石。只有服务端保存受损值，命中未击穿时不改建筑版本。合并盒按实际命中点、地基姿态和表面法线反查格号。外露面按材质合并，换料不重建碰撞。铺设、换料会预检重量和接地支撑，超载拒绝。拆除和击穿可触发坍塌。试射仅针对静态积木，旧爆破与绞盘仍用于原有构件。
+
+**积木炮击**　装备试射枪后按 **R** 切到炮击，查看高亮格和基础伤害，左键开火。再按 **R** 或重新装备回到单格试射。以命中格中心为球心，只影响同一地基网格内的静态积木。按材质减伤后保留未击穿格的伤痕，失去支撑的积木整组脱落。单格试射和炮击共用射击冷却。专服按接收顺序结算射击与修复，旧版本请求需重新选位。玩家挡住缺口时不能补建，等人走开再填。数字键 **0** 的旧建筑爆破规则保持不变。
 
 **积木测试**　在无界面编辑器专用服执行 `Automation RunTests GalaxyHaven.GameTools.Block`。一服双端使用种子 2026，每轮新空服，三端加 `-GHTraceBuildSync`。两名玩家分别执行 `Automation RunTests GalaxyHaven.Network.BlockBridge`，核对同格重复命中、两端库存和三格残件。第二轮服务端增加 `-GHBlockTestStone -GHBuildPageSize=1`，两端执行 `Automation RunTests GalaxyHaven.Network.BlockRepair`。该测试开关只在开发自动化构建中给每人补两份石材，供换料、修复、满血拒绝和快照恢复使用。两端出现 `NetworkBlockRepair OK` 后还会清走桥面、用相同版本抢建左墩并重放旧射击意图。确认两端均输出 `NetworkBlockRebuild OK`，最终版本 10，只有先到的施工请求扣一份木材。
 
@@ -360,6 +373,8 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 
 ```powershell
 python Tests/verify_journey.py BuildingServer PlacementInput
+python Tests/verify_journey.py WallReplace BlockSiege DebugPlacement FieldPack
+python Tests/verify_journey.py Wall Blast BlockBridge BlockRepair
 python Tests/verify_journey.py Joint JointBridge Platform Building Collapse Footing LateJoin
 python Tests/verify_journey.py Joint JointBridge --lag-ms 60
 python Tests/verify_journey.py Wall Blast WinchAnchor

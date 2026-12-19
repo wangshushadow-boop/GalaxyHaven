@@ -19,13 +19,14 @@ JOURNEY = ("CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "Tr
 PREVIOUS = ("Traversal", "PackActions", "Terrain", "FieldPack", "BlockBridge", "BlockRepair", "Wildlife")
 SINGLE_BUILDER = {"PlacementInput", "ContinuousPlacement", "DragWall"}
 FREE_BUILD = {"SnapPlacement": 5, "FreePlacement": 7, "MultiLevel": 15, "PlacementReplay": 13}
-BUILDING = {**FREE_BUILD, "ContinuousPlacement": 2, "DragWall": 9, "Impact": 6, "Tow": 5, "Platform": 6, "Building": 6, "Collapse": 8, "Footing": 5, "LateJoin": 8, "Joint": 6,
+SIEGE = {"WallReplace": 6, "BlockSiege": 8}
+BUILDING = {**FREE_BUILD, **SIEGE, "ContinuousPlacement": 2, "DragWall": 9, "Impact": 6, "Tow": 5, "Platform": 6, "Building": 6, "Collapse": 8, "Footing": 5, "LateJoin": 8, "Joint": 6,
             "PlacementInput": 6, "JointBridge": 17, "Wall": 5, "Blast": 5, "WinchAnchor": 5}
 # 种子 2026 的旧协议现场，未发生柱脚战损时应保持原有摘要。
 BUILDING_CRC = {"Platform": "4eb1348c", "Building": "8bea51cd", "Collapse": "a476f928", "Footing": "2b04572e",
                 "LateJoin": "a476f928", "Wall": "7fb36a1a", "Blast": "6c084e41", "WinchAnchor": "422fa50c"}
 BUILDING_SERVER = ("Server.HomeScene", "Chart.Structure", *("GameTools." + name for name in (
-    "BlockGeometry", "BlockGrid", "BlockIntegration", "BlockMaterial", "BlockReplica", "BlockScale",
+    "BlockGeometry", "BlockGrid", "BlockIntegration", "BlockMaterial", "BlockReplica", "BlockScale", "BlockShell", "WallReplacement",
     "Building", "BuildingPages", "BuildingReplica", "BuildingPostJoint", "FreeBuilding", "Collapse", "Blast", "Impact",
     "GridReplica", "GridSupport", "Wall", "WallOpenings", "WallStroke", "WallSupport", "Winch")))
 SERVER = ("Inventory.Layout", "Inventory.SurveyPack", "Server.Philox", "Server.TrainingFight", "Server.OrderLoss")
@@ -40,6 +41,7 @@ def verify_building(session, case):
     tuning = set()
     scenes = set()
     winners = []
+    builders = set()
     recovered = 0
     for actor in actors:
         data = (session / f"{actor}.log").read_text(encoding="utf-8", errors="replace")
@@ -55,6 +57,31 @@ def verify_building(session, case):
         tuning.add(settings[1].strip())
         rows = re.findall(r"building state rev=(\d+) parts=(\d+) crc=(\w+) pose=(\w+)", data)
         traces[actor] = [(int(r), int(n), crc, pose) for r, n, crc, pose in rows if int(r) > 0]
+        if case == "Blast" and actor != "Server":
+            # 重放会再次检查同一版本，单独核对三次真正改变墙面的操作。
+            retained = re.findall(r"NetworkBlast rev=(\d+) radius=\S+ solid=(\d+) nextBoxes=\d+ unchanged=0", data)
+            if retained != [("3", "220"), ("4", "126"), ("5", "85")]:
+                print(actor, "默认爆破留存格数异常", retained)
+                return False
+        if case in SIEGE:
+            if actor != "Server":
+                ready = re.search(rf"Network{case} OK player=(\d+) revision={SIEGE[case]}\b", data)
+                if not ready or ready[1] in builders:
+                    print(actor, "缺少独立玩家的改建或炮击终态")
+                    return False
+                builders.add(ready[1])
+                if case == "WallReplace":
+                    winner = re.search(r"NetworkWallReplace OK .* won=([01])\b", data)
+                    if not winner:
+                        return False
+                    winners.append(winner[1])
+                elif not re.search(r"NetworkBlockSiege OK .* walk=3\b", data):
+                    return False
+            elif case == "BlockSiege":
+                shots = re.findall(r"GalaxyHaven shell floor=1 cell=6450 radius=80\.00 damage=50 hits=37 removed=37 scars=0 rev=7\b", data)
+                if len(shots) != 1:
+                    print("炮击权威命中数或重放次数异常", len(shots))
+                    return False
         if case in FREE_BUILD and actor != "Server":
             if not re.search(rf"Network{case} OK player=\d+ revision={FREE_BUILD[case]}\b", data):
                 print(actor, "缺少自由建造终态", case)
@@ -108,7 +135,7 @@ def verify_building(session, case):
     print(case, scenes.pop(), expected, flush=True)
     if winners:
         print("接头竞争结果", winners, flush=True)
-    if case in ("Joint", "SnapPlacement") and sorted(winners) != ["0", "1"]:
+    if case in ("Joint", "SnapPlacement", "WallReplace") and sorted(winners) != ["0", "1"]:
         return False
     return case not in ("Joint", "PlacementReplay") or recovered == 1
 
@@ -186,6 +213,9 @@ def verify_peers(session, case):
             peers.append(found.groups())
         return peers[0] == peers[1][::-1] and peers[0][0] != peers[0][1]
     roles = {
+        "BlockBridge": (r"NetworkBlockBridge OK .* deck=3 groups=1 stone=\d+ shots=(\d+)\b", ["2", "2"]),
+        # 两个桥墩在修复前各受一发，修复后木墩两发、石墩五发才会断开。
+        "BlockRepair": (r"NetworkBlockRepair OK .* deck=3 groups=1 stone=\d+ shots=(\d+)\b", ["3", "6"]),
         "WildCombat": (r"NetworkWildCombat OK attacker=(\d) hits=(\d+) hp=\d+ generation=2",
                        [("0", "0"), ("1", "4")]),
         "Actions": (r"NetworkActions OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "4")]),
@@ -200,6 +230,7 @@ def verify_peers(session, case):
     pattern, expected = roles[case]
     actual, scenes = [], []
     serial = None
+    final_build = None
     for actor in ("Server", "Client1", "Client2"):
         data = (session / f"{actor}.log").read_text(encoding="utf-8", errors="replace")
         scene = re.search(r"GalaxyHaven home ready: (radius=\d+m chunks=\d+ crc=\w+ mesh=\w+)", data)
@@ -207,6 +238,15 @@ def verify_peers(session, case):
             print(actor, "缺少地表校验值")
             return False
         scenes.append(scene[1])
+        if case in ("BlockBridge", "BlockRepair"):
+            states = re.findall(r"building state rev=(\d+) parts=(\d+) crc=(\w+) pose=(\w+)", data)
+            if not states or (final_build and states[-1] != final_build):
+                print(actor, "积木桥终态不同步", states[-1:], final_build)
+                return False
+            final_build = states[-1]
+            if case == "BlockRepair" and actor != "Server" and not re.search(r"NetworkBlockRebuild OK player=\d+ rev=10\b", data):
+                print(actor, "未完成抢建或旧射击重放")
+                return False
         if case == "WildCombat" and actor == "Server":
             bites = re.findall(r"Wild bite id=1 generation=1 hp=(\d+)", data)
             if not bites or int(bites[-1]) >= 100:
@@ -308,7 +348,7 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
                 "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"]
         if case in ("DebugDisabled", "DebugInspect", "DebugLocal", "DebugPlacement"):
             args.append("-LogCmds=LogNetTraffic Log")
-        if case in BUILDING or case == "BuildingServer":
+        if case in BUILDING or case in ("BuildingServer", "BlockBridge", "BlockRepair"):
             args.append("-GHTraceBuildSync")
         if lag_ms and not server_tests:
             args.append(f"-PktLag={lag_ms}")
@@ -349,6 +389,8 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
             flags.append("-GHTraceWildlife")
         if case in ("TrainingServer", "Guard", "MultiHit"):
             flags.append("-GHCombatTraining")
+        if case in SIEGE:
+            flags.extend(["-GHFullBag", "-GHBuildPageSize=1", "-GHWildPeace"])
         if case == "BlockRepair":
             flags.extend(["-GHBlockTestStone", "-GHBuildPageSize=1"])
         if case == "HomeReopen":

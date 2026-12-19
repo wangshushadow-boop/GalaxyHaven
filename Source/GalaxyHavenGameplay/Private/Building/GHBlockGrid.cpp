@@ -1,5 +1,8 @@
 #include "Building/GHBlockGrid.h"
-#include <gametools/voxel/components.hpp>
+#include "Building/GHBlockMaterial.h"
+#include <gametools/destruction/damage.hpp>
+#include <gametools/voxel/cell_damage.hpp>
+#include <gametools/voxel/footprint.hpp>
 
 namespace GH::Building::Block
 {
@@ -30,6 +33,37 @@ namespace GH::Building::Block
         if (Cells.IsEmpty() || !ReadGrid(Cells, Materials)) return false;
         const auto Parts = V::label_components(FloorGrid, Materials, V::RegionCoverage::Complete);
         return Parts.status == V::ComponentStatus::Success && Parts.sizes.size() == 1;
+    }
+
+    static int32 GridIndex(const V::Coord& P)
+    {
+        return Index({int32(P[0]),int32(P[1]),int32(P[2])});
+    }
+
+    static bool ApplyGrid(std::vector<V::MaterialId>& Materials, const std::vector<V::CellEdit>& Writes,
+        TArray<FChange>& Changes, TArray<TArray<uint8>>& Components)
+    {
+        const auto Delta = V::apply_edits(FloorGrid, Materials, Writes, Side);
+        if (Delta.status != V::EditStatus::Success) return false;
+        const auto Parts = V::label_components(FloorGrid, Materials, V::RegionCoverage::Complete);
+        if (Parts.status != V::ComponentStatus::Success) return false;
+
+        // 以格号而非命令方向排序，反向拖建与正向拖建有相同的扣料、分片结果。
+        Changes.Reset(int32(Delta.changes.size()));
+        for (const auto& Item : Delta.changes)
+        {
+            Changes.Add(FChange{GridIndex(Item.cell),
+                uint8(Item.before),uint8(Item.after)});
+        }
+        Changes.Sort([](const FChange& L, const FChange& R) { return L.Index < R.Index; });
+
+        Components.Reset();
+        for (const auto N : Parts.sizes) Components.AddDefaulted_GetRef().Reserve(2 * int32(N));
+        for (int32 I = 0; I < Count; ++I)
+        {
+            if (Parts.labels[I]) Append(Components[int32(Parts.labels[I])-1], I, uint8(Materials[I]));
+        }
+        return true;
     }
 
     bool PlanEdit(TConstArrayView<uint8> Before, const FStroke& Stroke,
@@ -63,27 +97,93 @@ namespace GH::Building::Block
         }
         if (Writes.empty()) return false;
 
-        const auto Delta = V::apply_edits(FloorGrid, Materials, Writes, Side);
-        if (Delta.status != V::EditStatus::Success) return false;
-        const auto Parts = V::label_components(FloorGrid, Materials, V::RegionCoverage::Complete);
-        if (Parts.status != V::ComponentStatus::Success) return false;
+        return ApplyGrid(Materials, Writes, Changes, Components);
+    }
 
-        // 以格号而非命令方向排序，反向拖建与正向拖建有相同的扣料、分片结果。
-        Changes.Reset(int32(Delta.changes.size()));
-        for (const auto& Item : Delta.changes)
+    bool ShellArea(FIntVector Origin, double RadiusCm, TArray<int32>& Indices)
+    {
+        if (!Contains(Origin) || !FMath::IsFinite(RadiusCm) || RadiusCm < 0.) return false;
+        // V4 只接受整数格半径。向外取整只作粗筛，按厘米复核格心，调参为半格时不会多打一圈。
+        const double Radius = FMath::Min(RadiusCm, Size * (2*Width + Height));
+        const uint32 Steps = uint32(FMath::CeilToInt(Radius / Size));
+        const auto Area = V::collect_cells(FloorGrid, {{Origin.X,Origin.Y,Origin.Z},Steps}, Count);
+        if (Area.status != V::FootprintStatus::Success) return false;
+        Indices.Reset(int32(Area.cells.size()));
+        for (const V::Coord& Cell : Area.cells)
         {
-            const auto& P = Item.cell;
-            Changes.Add(FChange{Index({int32(P[0]),int32(P[1]),int32(P[2])}),
-                uint8(Item.before),uint8(Item.after)});
+            const FIntVector P{int32(Cell[0]),int32(Cell[1]),int32(Cell[2])};
+            const FIntVector D = P - Origin;
+            if ((D.X*D.X + D.Y*D.Y + D.Z*D.Z) * Size * Size <= Radius * Radius)
+                Indices.Add(Index(P));
         }
-        Changes.Sort([](const FChange& L, const FChange& R) { return L.Index < R.Index; });
+        Indices.Sort();
+        return true;
+    }
 
-        Components.Reset();
-        for (const auto N : Parts.sizes) Components.AddDefaulted_GetRef().Reserve(2 * int32(N));
-        for (int32 I = 0; I < Count; ++I)
+    bool PlanShell(TConstArrayView<uint8> Before, TConstArrayView<uint8> Hits,
+        int32 Power, TMap<int32,int32>& Scars, TArray<FChange>& Changes, TArray<TArray<uint8>>& Components,
+        const UWorld* World)
+    {
+        namespace D = gametools::destruction;
+        if (Power <= 0 || Hits.IsEmpty() || (Hits.Num() & 1) || Hits.Num() > 2 * Count) return false;
+        std::vector<V::MaterialId> Materials;
+        if (!ReadGrid(Before,Materials)) return false;
+        std::vector<V::Coord> Contacts;
+        Contacts.reserve(Hits.Num()/2);
+        for (int32 I = 0; I < Hits.Num(); I += 2)
         {
-            if (Parts.labels[I]) Append(Components[int32(Parts.labels[I])-1], I, uint8(Materials[I]));
+            const int32 Key = KeyAt(Hits,I);
+            if (Key >= Count || Materials[Key] != MatAt(Hits,I)) return false;
+            const FIntVector P = Coord(Key);
+            Contacts.push_back({P.X,P.Y,P.Z});
         }
+
+        std::vector<V::CellScar> Existing;
+        Existing.reserve(Scars.Num());
+        for (const auto& Entry : Scars)
+        {
+            if (Entry.Key < 0 || Entry.Key >= Count || Entry.Value <= 0) return false;
+            const FIntVector P = Coord(Entry.Key);
+            Existing.push_back({{P.X,P.Y,P.Z},Materials[Entry.Key],uint32(Entry.Value)});
+        }
+        const V::MaterialDurability Limits[] = {
+            {Wood,uint32(MaxHP(Wood,World))}, {Stone,uint32(MaxHP(Stone,World))},
+            {Iron,uint32(MaxHP(Iron,World))}, {Copper,uint32(MaxHP(Copper,World))}
+        };
+        const V::CellDamageView View{FloorGrid,Materials,Limits,Existing,V::RegionCoverage::Complete};
+        const auto Snapshot = V::collect_cell_targets(View,Contacts);
+        if (Snapshot.status != V::CellDamageStatus::Success) return false;
+
+        // 同炮的重复格由 V5 去重，D2 按材料逐击减免。临时目标号仅在本次快照内有意义。
+        std::vector<D::Durability> Targets;
+        std::vector<D::Hit> Shots;
+        Targets.reserve(Snapshot.targets.size());
+        Shots.reserve(Snapshot.targets.size());
+        for (const auto& Target : Snapshot.targets)
+        {
+            const D::TargetKey Key{D::TargetKind::Cell,Targets.size()};
+            Targets.push_back({Key,Target.current,Target.maximum});
+            Shots.push_back({Key,uint32(Power),uint32(DamageReduction(uint8(Target.material)))});
+        }
+        const auto Damage = D::plan_damage(Targets,Shots);
+        if (Damage.status != D::DamageStatus::Success) return false;
+        std::vector<V::CellResolution> Results;
+        Results.reserve(Damage.changes.size());
+        for (const auto& Change : Damage.changes)
+        {
+            const auto& Target = Snapshot.targets[Change.key.id];
+            Results.push_back({Target.cell,Target.material,Change.before,Change.after});
+        }
+        const auto Plan = V::plan_cell_changes(View,Results);
+        if (Plan.status != V::CellDamageStatus::Success) return false;
+        if (Plan.edits.empty())
+        {
+            Changes.Reset();
+            Components.Reset();
+        }
+        else if (!ApplyGrid(Materials,Plan.edits,Changes,Components)) return false;
+        for (const auto& Cell : Plan.removals) Scars.Remove(GridIndex(Cell));
+        for (const auto& Write : Plan.writes) Scars.Add(GridIndex(Write.cell),int32(Write.current));
         return true;
     }
 }

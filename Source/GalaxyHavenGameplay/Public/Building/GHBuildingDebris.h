@@ -39,6 +39,12 @@ struct GALAXYHAVENGAMEPLAY_API FGHDebrisMember
     UPROPERTY()
     int32 WallId = 0;
 
+    UPROPERTY()
+    bool bStone = false;
+
+    UPROPERTY()
+    bool bDoorFrame = false;
+
     // 格表随建造版本分块传输。两条复制通道会合时，从已确认片段恢复。
     UPROPERTY(NotReplicated)
     TArray<uint8> Cells;

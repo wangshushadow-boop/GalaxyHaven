@@ -70,6 +70,7 @@ FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry)
     case EEntry::Empty:
         if (!Walker.IsValid()) return CancelEntry();
         bBuilding = bBagOpen = false;
+        bShell = false;
         SelectPart(Part);
         Walker->Equip(Entry == EEntry::Dig ? EGHHeldItem::Pickaxe :
             Entry == EEntry::Tunnel ? EGHHeldItem::Drill :
@@ -109,6 +110,8 @@ FText SGHPlanetView::ActiveTool() const
     case EGHBuildAction::Cut: return GH::Pack::Label(EEntry::Cut);
     case EGHBuildAction::Patch: return GH::Pack::Label(EEntry::Patch);
     case EGHBuildAction::Blast: return GH::Pack::Label(EEntry::Blast);
+    case EGHBuildAction::Reinforce: return LOCTEXT("Reinforce","改建石墙");
+    case EGHBuildAction::DoorFrame: return LOCTEXT("DoorFrame","改建门框");
     case EGHBuildAction::StrikeJoint: return LOCTEXT("PostJoint","敲击柱脚");
     case EGHBuildAction::Winch: return GH::Pack::Label(EEntry::Winch);
     case EGHBuildAction::Block: return GH::Pack::Label(EEntry::Block);

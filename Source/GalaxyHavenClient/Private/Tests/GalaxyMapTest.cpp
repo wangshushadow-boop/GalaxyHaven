@@ -2311,6 +2311,16 @@ bool FGHBuildingInputTest::RunTest(const FString&)
                 Rotate && Rotate->GetVisibility().IsVisible() &&
                 PC->DeprojectScreenPositionToWorld(Pixel.X, Pixel.Y, Eye, Aim) &&
                 Pawn->Build(Eye, Aim, Kinds[Index], 0, Part, false) == Expected && Shows(Part))) return true;
+            if (!Index)
+            {
+                if (!TestTrue(TEXT("墙体工具栏可改石墙、门框并返回放置，选中不扣费"),
+                    ClickButton("Reinforce") && View->ActionMode == EGHBuildAction::Reinforce &&
+                    ClickButton("DoorFrame") && View->ActionMode == EGHBuildAction::DoorFrame &&
+                    ClickButton("DoorFrame") && View->ActionMode == EGHBuildAction::Place &&
+                    State->GetBuildRevision() == Run->InitialRevision + 1)) return true;
+                if (!PointAtHome(Run->Point, false)) return true;
+                View->Tick(View->GetCachedGeometry(), Now, 0.f);
+            }
             if (Index < 2)
             {
                 const auto& Geo = View->GetCachedGeometry();
@@ -2936,6 +2946,10 @@ bool FGHFieldPackTest::RunTest(const FString&)
         else if (Run->Step == 13)
         {
             if (!TestTrue(TEXT("换枪不进入建造模式"),ClickButton("PackGun") && View->IsShooting())) return true;
+            Key(EKeys::R);
+            TestTrue(TEXT("试射枪切到炮击"), View->bShell && !View->BuildPreview);
+            Key(EKeys::R);
+            TestFalse(TEXT("返回单发"), View->bShell);
         }
         else if (Run->Step == 14)
         {

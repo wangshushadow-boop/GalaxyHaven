@@ -23,7 +23,7 @@ namespace GH::Building
     {
         // 复用发生重叠的旧片编号。删除后的编号留作历史记录，不交给后来的新片。
         static bool Partition(const TArray<FPiece>& Parts, const FPiece& Preview,
-            const FStroke& Stroke, FBlockPlan& Plan)
+            FBlockPlan& Plan, TFunctionRef<bool(TConstArrayView<uint8>, TArray<TArray<uint8>>&)> Apply)
         {
             auto& Edit = Plan.Edit;
             TArray<int32> Owner;
@@ -52,7 +52,8 @@ namespace GH::Building
                 if (Materials[I]) Append(Before,I,Materials[I]);
 
             TArray<TArray<uint8>> Components;
-            if (!PlanEdit(Before,Stroke,Plan.Changes,Components)) return false;
+            if (!Apply(Before,Components)) return false;
+            if (Plan.Changes.IsEmpty()) return true; // 本次炮击只有耐久变化。
             int32 NextId = Parts.Last().Id;
             int32 NextIndex = Parts.Num();
             TBitArray<> Reused(false, Edit.Pending.Num());
@@ -95,6 +96,33 @@ namespace GH::Building
             }
             return !Edit.Changed.IsEmpty();
         }
+
+        static bool Partition(const TArray<FPiece>& Parts, const FPiece& Preview,
+            const FStroke& Stroke, FBlockPlan& Plan)
+        {
+            return Partition(Parts,Preview,Plan,[&](TConstArrayView<uint8> Before, TArray<TArray<uint8>>& Components)
+            {
+                return PlanEdit(Before,Stroke,Plan.Changes,Components);
+            });
+        }
+
+        // 预览和服务端从命中格出发复算范围。只查看同一地基的静态积木，客户端不持有伤痕。
+        static bool SelectShell(const TArray<FPiece>& Parts, FPiece& Preview, FIntVector Origin, double Radius)
+        {
+            TArray<int32> Area;
+            if (!ShellArea(Origin,Radius,Area)) return false;
+            TArray<uint8> Materials;
+            Materials.AddZeroed(Count);
+            for (const auto& Part : Parts)
+            {
+                if (!Part.Fixed() || Part.FloorId != Preview.FloorId || Part.Kind != EPart::Block) continue;
+                for (int32 J = 0; J < Part.Cells.Num(); J += 2)
+                    Materials[KeyAt(Part.Cells,J)] = MatAt(Part.Cells,J);
+            }
+            for (const int32 I : Area)
+                if (Materials[I]) Append(Preview.Cells,I,Materials[I]);
+            return !Preview.Cells.IsEmpty();
+        }
     }
 }
 
@@ -116,7 +144,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
     Request = {};
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || !State->IsBuildingReady() || !GetController()) return EPlacement::Stale;
-    if (Tool > ETool::Shoot || !IsSolidMaterial(Material) ||
+    if (Tool > ETool::Shell || !IsSolidMaterial(Material) ||
         Aim.ContainsNaN() || EndAim.ContainsNaN() || !Aim.IsNormalized() || !EndAim.IsNormalized())
         return EPlacement::Invalid;
     const bool bAdd = Tool == ETool::Place || Tool == ETool::Line || Tool == ETool::Fill;
@@ -183,6 +211,11 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
     Request.Revision = State->BuildRevision;
     Request.TerrainRevision = State->TerrainRevision;
     Request.PlacementRevision = GH::Building::PlacementVersion(*GetWorld());
+    if (Tool == ETool::Shell)
+    {
+        const double Radius = GH::Debug::Read(GetWorld(),EGHParam::ShellRadiusCm);
+        return SelectShell(State->HomePieces,Preview,Stroke.From,Radius) ? EPlacement::Ready : EPlacement::Invalid;
+    }
     const auto* Bag = Tool == ETool::Shoot || Tool == ETool::Erase ? nullptr :
         GetController()->FindComponentByClass<UGHInventoryComponent>();
     if (Tool != ETool::Shoot && Tool != ETool::Erase)
@@ -246,8 +279,8 @@ GH::Building::EPlacement AGHPlanetCharacter::DecideBlock(const FGHBuildRequest& 
     const double Now = GetWorld()->GetTimeSeconds();
     if (!HasAuthority() || !State || Request.GroupId || Request.Slot || Request.Turns ||
         Request.Kind != uint8(EPart::Block)) return EPlacement::Invalid;
-    if (Tool == ETool::Shoot && HeldItem() != EGHHeldItem::BlockGun) return EPlacement::Invalid;
-    if (Tool == ETool::Shoot && Now < NextBlockShot) return EPlacement::Cooldown;
+    if (IsShot(Tool) && HeldItem() != EGHHeldItem::BlockGun) return EPlacement::Invalid;
+    if (IsShot(Tool) && Now < NextBlockShot) return EPlacement::Cooldown;
 
     FPiece Preview;
     FGHBuildRequest Actual;
@@ -260,6 +293,36 @@ GH::Building::EPlacement AGHPlanetCharacter::DecideBlock(const FGHBuildRequest& 
 
     const int32 Cell = Actual.StartCell;
     const int32 FloorId = Plan.FloorId;
+    if (Tool == ETool::Shell)
+    {
+        const int32 Power = int32(GH::Debug::Read(GetWorld(),EGHParam::ShellDamage));
+        TMap<int32,int32> Scars;
+        if (const auto* Old = State->BlockDamage.Find(FloorId)) Scars = *Old;
+        const auto Fire = [&](TConstArrayView<uint8> Before, TArray<TArray<uint8>>& Components)
+        {
+            return PlanShell(Before,Preview.Cells,Power,Scars,Plan.Changes,Components,GetWorld());
+        };
+        if (!Partition(State->HomePieces,Preview,Plan,Fire)) return EPlacement::Invalid;
+
+        // 先准备所有残件，再移交伤痕。ResolveSupports 随静态格清理已脱落片段的伤痕。
+        const auto CommitScars = [&]()
+        {
+            if (Scars.IsEmpty()) State->BlockDamage.Remove(FloorId);
+            else State->BlockDamage.FindOrAdd(FloorId) = MoveTemp(Scars);
+            return true;
+        };
+        if (Plan.Changes.IsEmpty()) CommitScars();
+        else if (!State->ResolveSupports(Plan.Edit.Pending,MoveTemp(Plan.Edit.Changed),{},nullptr,
+            CommitScars,Plan.LocalToWorld)) return EPlacement::Stale;
+
+        NextBlockShot = Now + GH::Debug::Read(GetWorld(),EGHParam::ShellInterval);
+        PieceId = Actual.TargetId;
+        const auto* Remaining = State->BlockDamage.Find(FloorId);
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven shell floor=%d cell=%d radius=%.2f damage=%d hits=%d removed=%d scars=%d rev=%d"),
+            FloorId,Cell,GH::Debug::Read(GetWorld(),EGHParam::ShellRadiusCm),Power,Preview.Cells.Num()/2,
+            Plan.Changes.Num(),Remaining ? Remaining->Num() : 0,State->GetBuildRevision());
+        return EPlacement::Ready;
+    }
     const auto Charge = [&]()
     {
         if (Tool == ETool::Shoot || Tool == ETool::Erase) return true;

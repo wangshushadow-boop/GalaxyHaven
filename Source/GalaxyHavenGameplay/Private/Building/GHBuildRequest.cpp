@@ -75,6 +75,7 @@ FText GH::Building::PlacementMessage(EPlacement Result)
     case EPlacement::Shortage: return NSLOCTEXT("GHBuilding", "Shortage", "背包中的建材不足");
     case EPlacement::Undamaged: return NSLOCTEXT("GHBuilding", "Undamaged", "积木完好，无需修复");
     case EPlacement::Cooldown: return NSLOCTEXT("GHBuilding", "Cooldown", "请稍后再试射");
+    case EPlacement::NeedWholeWall: return NSLOCTEXT("GHBuilding", "NeedWholeWall", "请瞄准未编辑过的完整木墙");
     case EPlacement::NeedPost: return NSLOCTEXT("GHBuilding", "NeedPost", "请瞄准仍固定在地基上的立柱");
     case EPlacement::BrokenJoint: return NSLOCTEXT("GHBuilding", "BrokenJoint", "该接头已断开，请切换接头");
     case EPlacement::Stale: return NSLOCTEXT("GHBuilding", "Stale", "现场已变化，请重新瞄准");
@@ -427,7 +428,7 @@ GH::Building::EPlacement AGHPlanetCharacter::Build(FVector Eye, FVector Aim, GH:
 int32 AGHPlanetCharacter::SubmitBuild(const FGHBuildRequest& Request)
 {
     if (!IsLocallyControlled() || HasAuthority() || NextBuildOperation == MAX_int32) return 0;
-    if (Request.Action == EGHBuildAction::Block && Request.BlockTool == uint8(GH::Building::Block::ETool::Shoot) &&
+    if (Request.Action == EGHBuildAction::Block && GH::Building::Block::IsShot(GH::Building::Block::ETool(Request.BlockTool)) &&
         HeldItem() == EGHHeldItem::BlockGun) Equipment->StartUse(Request.Hit);
     ServerBuild(Request, ++NextBuildOperation);
     return NextBuildOperation;
@@ -444,9 +445,7 @@ void AGHPlanetCharacter::ServerBuild_Implementation(const FGHBuildRequest& Reque
         Reply = Previous->Reply;
         Reply.bReplay = true;
         // 不能拿旧回执确认另一个槽位、朝向或接头。保留首笔结果供原请求重放。
-        if ((Request.Action == EGHBuildAction::StrikeJoint || Reply.Action == EGHBuildAction::StrikeJoint ||
-             Request.Action == EGHBuildAction::Place || Reply.Action == EGHBuildAction::Place) &&
-            !FGHBuildRequest::StaticStruct()->CompareScriptStruct(&Previous->Request, &Request, 0))
+        if (!FGHBuildRequest::StaticStruct()->CompareScriptStruct(&Previous->Request, &Request, 0))
         {
             Reply.Result = GH::Building::EPlacement::Invalid;
             Reply.PieceId = 0;
@@ -460,7 +459,7 @@ void AGHPlanetCharacter::ServerBuild_Implementation(const FGHBuildRequest& Reque
         if (BuildAuthority.IsBound()) Reply.Result = BuildAuthority.Execute(*this, Request, Reply.PieceId);
         Reply.Revision = State ? State->GetBuildRevision() : 0;
         if (Reply.Result == GH::Building::EPlacement::Ready && Reply.Action == EGHBuildAction::Block &&
-            Request.BlockTool == uint8(GH::Building::Block::ETool::Shoot)) Equipment->StartUse(Request.Hit);
+            GH::Building::Block::IsShot(GH::Building::Block::ETool(Request.BlockTool))) Equipment->StartUse(Request.Hit);
         // 仅在首次成功提交实体构件或新积木后播放，重放和拒绝不产生动作。
         if (Reply.Result == GH::Building::EPlacement::Ready &&
             (Reply.Action == EGHBuildAction::Place ||
@@ -492,6 +491,8 @@ void AGHPlanetCharacter::ClientBuildResult_Implementation(int32 Operation, int32
             BrushFeedback = NSLOCTEXT("GHBuilding", "Cleared", "已清理残件");
         if (!bRejected && Action == EGHBuildAction::StrikeJoint)
             BrushFeedback = NSLOCTEXT("GHBuilding", "JointHit", "已命中接头");
+        if (!bRejected && (Action == EGHBuildAction::Reinforce || Action == EGHBuildAction::DoorFrame))
+            BrushFeedback = NSLOCTEXT("GHBuilding", "Replaced", "墙体改建完成");
         if (!bRejected && Action == EGHBuildAction::Blast)
             BrushFeedback = NSLOCTEXT("GHBuilding", "Blasted", "已爆破");
         if (!bRejected && Action == EGHBuildAction::Winch)

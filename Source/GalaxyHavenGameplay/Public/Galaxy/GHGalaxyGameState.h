@@ -74,6 +74,12 @@ struct FGHPlacedPart
     UPROPERTY()
     int32 WallId = 0;
 
+    UPROPERTY()
+    bool bStone = false;
+
+    UPROPERTY()
+    bool bDoorFrame = false;
+
     // 完整格表只留在本地。网络传输最终块值，归属由本条 Id、WallId 和 GroupId 指定。
     UPROPERTY(NotReplicated)
     TArray<uint8> Cells;
@@ -256,6 +262,9 @@ private:
         TFunctionRef<bool()> CommitCost = [] { return true; }, TConstArrayView<int32> LocalToWorld = {});
     friend class FGHHomeTest;
     friend class FGHHomeSceneTest;
+#if WITH_DEV_AUTOMATION_TESTS
+    bool bFailDebrisSpawn = false;
+#endif
     friend class FGHBuildTest;
     friend class FGHDebugStructureTest;
     TSharedPtr<GH::Planet::FHomeTerrain> HomeTerrain;

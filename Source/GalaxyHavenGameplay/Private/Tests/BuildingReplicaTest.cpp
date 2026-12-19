@@ -79,6 +79,22 @@ bool FGHBuildingReplicaTest::RunTest(const FString&)
         Current = {Floor};
         Revision = 1;
     }
+    {
+        auto Stone = Make(20,2,EPart::Wall);
+        Stone.bStone = true;
+        TestTrue(TEXT("石墙随完整快照恢复"), ApplyRecords(Current,Revision,INDEX_NONE,2,{Floor,Stone}) ==
+            EApply::Applied && Current.Last().bStone);
+        Stone.Revision = 3;
+        Stone.bStone = false;
+        Reject(TEXT("禁止沿用石墙编号降级"), 2,3,{Stone});
+        Stone.bDoorFrame = true;
+        Reject(TEXT("门框缺少开口格表"), INDEX_NONE,3,{Floor,Stone});
+        auto Invalid = Make(30,3,EPart::Post);
+        Invalid.bStone = true;
+        Reject(TEXT("立柱不能冒充石墙"), 2,3,{Invalid});
+        Current = {Floor};
+        Revision = 1;
+    }
     const auto Other = Make(30,3,EPart::Post,2);
     const auto Roof = Make(40,4,EPart::Roof);
     Reject(TEXT("缺少前一版本请求快照"), 2,3,{Other});

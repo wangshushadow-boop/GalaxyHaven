@@ -223,6 +223,61 @@
       ]
     },
     {
+      "id": "StoneWallCost",
+      "key": "Building.StoneWallCost",
+      "label": "改建石墙用石",
+      "domain": "Placement",
+      "unit": "份",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHWallReplacement.cpp"
+      ]
+    },
+    {
+      "id": "ShellRadiusCm",
+      "key": "Building.ShellRadiusCm",
+      "label": "积木炮击半径",
+      "domain": "Placement",
+      "unit": "cm",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenClient/Private/Building/GHBlockTool.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp"
+      ]
+    },
+    {
+      "id": "ShellDamage",
+      "key": "Building.ShellDamage",
+      "label": "积木炮击威力",
+      "domain": "Placement",
+      "unit": "点",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenClient/Private/Building/GHBlockTool.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp"
+      ]
+    },
+    {
+      "id": "ShellInterval",
+      "key": "Building.ShellInterval",
+      "label": "积木炮击间隔",
+      "domain": "Placement",
+      "unit": "s",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp"
+      ]
+    },
+    {
       "id": "BlastRadius",
       "key": "Building.BlastRadiusCm",
       "label": "爆破半径",

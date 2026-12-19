@@ -70,6 +70,8 @@ namespace GH::Building
 
         bool ValidRecord(const FGHPlacedPart& Part)
         {
+            if ((Part.bStone || Part.bDoorFrame) && (Part.Kind != uint8(EPart::Wall) ||
+                (Part.bDoorFrame && (Part.bStone || !Part.WallId)))) return false;
             if (Part.JointDamageA || Part.JointDamageB)
             {
                 if (Part.Kind != uint8(EPart::Post) || Part.JointDamageA > JointHealth ||
@@ -117,6 +119,7 @@ namespace GH::Building
         {
             // 编号在同一场景内不复用。整墙首次编辑时可成为自己的原墙，后续不再改归属。
             if (Part.Revision < Old.Revision || Part.FloorId != Old.FloorId || Part.Kind != Old.Kind ||
+                Part.bStone != Old.bStone || Part.bDoorFrame != Old.bDoorFrame ||
                 Part.Slot != Old.Slot || Part.Level != Old.Level || Part.HostId != Old.HostId ||
                 Part.Rotation != Old.Rotation || Part.Offset != Old.Offset ||
                 !Part.Floor.Equals(Old.Floor) || Part.FoundationDepth != Old.FoundationDepth ||
@@ -193,6 +196,7 @@ namespace GH::Building
                     const auto* Root = Indices.Find(Part.WallId);
                     if (!Root || Parts[*Root].WallId != Part.WallId || Parts[*Root].Slot != Part.Slot ||
                         Parts[*Root].FloorId != Part.FloorId || Parts[*Root].HostId != Part.HostId ||
+                        Parts[*Root].bStone != Part.bStone || Parts[*Root].bDoorFrame != Part.bDoorFrame ||
                         Parts[*Root].Rotation != Part.Rotation) return false;
                 }
                 if (Part.GroupId)

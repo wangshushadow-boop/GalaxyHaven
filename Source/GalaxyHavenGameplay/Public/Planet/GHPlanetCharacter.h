@@ -92,6 +92,8 @@ public:
         GH::Building::FPiece& Plan, FGHBuildRequest& Request) const;
     GH::Building::EPlacement PreviewBlast(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request) const;
+    GH::Building::EPlacement PreviewReplacement(FVector Eye, FVector Aim, bool bDoor,
+        GH::Building::FPiece& Preview, FGHBuildRequest& Request, GH::Building::FWallEdit* Edit = nullptr) const;
     GH::Building::EPlacement PreviewWall(FVector Eye, FVector Aim, FVector EndAim, EGHBuildAction Action,
         GH::Building::FPiece& Plan, FGHBuildRequest& Request, GH::Building::FWallEdit* Edit = nullptr,
         GH::Building::Wall::EOpening Opening = GH::Building::Wall::EOpening::Free) const;
@@ -159,6 +161,7 @@ private:
     void OnRep_Traversal();
 
     friend class FGHBuildAuthority;
+    GH::Building::EPlacement DecideReplacement(const FGHBuildRequest& Request, int32& PieceId);
     GH::Building::EPlacement DecideBlock(const FGHBuildRequest& Request, int32& PieceId);
     double NextBlockShot = 0;
     GH::Building::EPlacement PlanBlocks(FVector Eye, FVector Aim, FVector EndAim, GH::Building::Block::ETool Tool,

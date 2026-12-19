@@ -10,6 +10,7 @@ namespace GH::Building
     namespace Load
     {
         constexpr double WeightKN = .0098;
+        constexpr double WallKg = 560., StoneFactor = 1.5;
         constexpr double PostKN = 16., BeamKN = 20., WallKN = 36.;
         constexpr double MomentKNm = 18., BearingKN = 25.;
         constexpr double MarginCm = 10.;
@@ -30,7 +31,7 @@ namespace GH::Building
         case EPart::Roof: return 1200;
         case EPart::Beam: return 240;
         case EPart::Post: return 220;
-        case EPart::Wall: return 560 * Wall::Fraction(Cells);
+        case EPart::Wall: return Load::WallKg * (bStone ? Load::StoneFactor : 1.) * Wall::Fraction(Cells);
         case EPart::Foundation: return 1600 + FoundationDepth * 8;
         case EPart::Deck: return Load::DeckKg;
         case EPart::StairDeck: return Load::StairDeckKg;
@@ -53,7 +54,7 @@ namespace GH::Building
         case EPart::Roof:
             return SameSurface && (Kind == EPart::Beam || Kind == EPart::Post);
         case EPart::Beam:
-            return SameSurface && ((Kind == EPart::Wall && Slot == Upper.Slot && Wall::Top(Cells)) ||
+            return SameSurface && ((Kind == EPart::Wall && !bDoorFrame && Slot == Upper.Slot && Wall::Top(Cells)) ||
                 (Kind == EPart::Post && (Slot < 4 ? Slot == Upper.Slot || (Slot+1)%4 == Upper.Slot :
                     Slot == Upper.Slot + 4)));
         case EPart::Block:
@@ -218,7 +219,8 @@ namespace GH::Building
                 }
                 if (Kind == EPart::Block) bStable &= Node.Weight <= Node.Capacity * Scale;
                 if (Kind == EPart::Post) bStable &= Node.Weight <= Load::PostKN * Scale;
-                if (Kind == EPart::Wall) bStable &= Node.Weight <= Load::WallKN * Scale;
+                if (Kind == EPart::Wall)
+                    bStable &= Node.Weight <= Load::WallKN * (Node.Part->bStone ? Load::StoneFactor : 1.) * Scale;
                 if (Kind == EPart::Beam) bStable &= Node.Weight <= Load::BeamKN * Scale;
                 if (Below.Num() == 1 && (Kind == EPart::Roof || Kind == EPart::Beam))
                 {
@@ -384,7 +386,7 @@ namespace GH::Building
     }
 
     TArray<TArray<int32>> DetachedGroups(const TArray<FPiece>& Pieces, int32 FloorId, TConstArrayView<uint64> Broken,
-        double Scale)
+        double Scale, int32 RemoveId)
     {
         if (FloorId <= 0) return {};
         FNodes Nodes;
@@ -392,7 +394,7 @@ namespace GH::Building
         {
             if (!P.Fixed() || P.FloorId != FloorId) continue;
             if (P.Id <= 0) return {};
-            AddNode(Nodes, P);
+            if (P.Id != RemoveId) AddNode(Nodes, P);
         }
         return EvaluateGroups(Nodes, Broken, Scale);
     }

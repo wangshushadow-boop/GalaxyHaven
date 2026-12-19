@@ -89,6 +89,9 @@ namespace GH::Building
         int32 GroupId = 0;
         // 整墙首次编辑前不分配格子。分片各有结构 ID，WallId 始终指向原墙。
         int32 WallId = 0;
+        // 改建分配新 ID，后续开洞、破裂和脱落沿用原墙类型。
+        bool bStone = false;
+        bool bDoorFrame = false;
         TArray<uint8> Cells;
         int32 OriginalId() const { return WallId ? WallId : Id; }
         bool Owns(const UGHBuildingBox* Box) const;
@@ -125,10 +128,11 @@ namespace GH::Building
         return JointId(Upper, Lower) | (uint64(1) << (Index == 0 ? 31 : 63));
     }
 
+    // 拆除预览跳过目标本身，保留所有邻件与断边。正式结算使用已标记移除的暂存图。
     GALAXYHAVENGAMEPLAY_API TArray<TArray<int32>> DetachedGroups(const TArray<FPiece>& Pieces, int32 FloorId,
-        TConstArrayView<uint64> Broken = {}, double Scale = 1.);
+        TConstArrayView<uint64> Broken = {}, double Scale = 1., int32 RemoveId = 0);
 
-    enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Uneven, Occupied, Overload, Stale, Invalid, Shortage, Undamaged, Cooldown, BrokenJoint, NeedPost };
+    enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Uneven, Occupied, Overload, Stale, Invalid, Shortage, Undamaged, Cooldown, BrokenJoint, NeedPost, NeedWholeWall };
 
     GALAXYHAVENGAMEPLAY_API EPlacement StrikePostJoint(FPiece& Post, const FPiece& Floor, uint8 Index);
 

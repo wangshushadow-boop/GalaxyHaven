@@ -78,7 +78,11 @@ bool AGHGalaxyGameState::ResolveSupports(TArray<FPiece>& Pending, TArray<int32> 
             Indices.Add(Index);
             Changed.AddUnique(Index);
         }
-        auto* Actor = GetWorld()->SpawnActor<AGHBuildingDebris>();
+        AGHBuildingDebris* Actor = nullptr;
+#if WITH_DEV_AUTOMATION_TESTS
+        if (!bFailDebrisSpawn)
+#endif
+            Actor = GetWorld()->SpawnActor<AGHBuildingDebris>();
         if (!Actor)
         {
             for (auto* Created : Spawned) Created->Destroy();

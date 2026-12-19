@@ -173,6 +173,15 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
         + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Erase, "BlockErase", LOCTEXT("BlockErase","框擦"))]
         + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Replace, "BlockReplace", LOCTEXT("BlockReplace","换料"))]
         + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Repair, "BlockRepair", LOCTEXT("BlockRepair","修复"))];
+    const auto WallButton = [this](EGHBuildAction Mode, FName Name, FText Label)
+    {
+        return SNew(SButton).Tag(Name).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(6,10))
+            .Visibility_Lambda([this] { return ((ActionMode == EGHBuildAction::Place && Part == EPart::Wall) ||
+                ActionMode == EGHBuildAction::Reinforce || ActionMode == EGHBuildAction::DoorFrame) ?
+                EVisibility::Visible : EVisibility::Collapsed; })
+            .IsFocusable(false).ButtonColorAndOpacity(Ink).ForegroundColor(Cyan).Text(Label)
+            .OnClicked_Lambda([this, Mode] { return ActionMode == Mode ? SelectPart(EPart::Wall) : SelectAction(Mode); });
+    };
     const auto BuildBar = SNew(SHorizontalBox)
         .Visibility_Lambda([this] { return bBuilding && ActionMode != EGHBuildAction::Block ?
             EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
@@ -215,6 +224,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
             .Text_Lambda([this] { return Part == EPart::Post ? INVTEXT("转向 90°") : INVTEXT("翻面"); })
             .OnClicked_Lambda([this] { return RotatePart(1,true); })
         ]
+        + SHorizontalBox::Slot().AutoWidth()[WallButton(EGHBuildAction::Reinforce,"Reinforce",INVTEXT("改石墙"))]
+        + SHorizontalBox::Slot().AutoWidth()[WallButton(EGHBuildAction::DoorFrame,"DoorFrame",INVTEXT("改门框"))]
         + SHorizontalBox::Slot().AutoWidth()
         [
             SNew(SButton).Tag(TEXT("JointTool")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(6,10))
@@ -402,7 +413,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
                         case EEntry::Dig: return INVTEXT("左键 挖掘    X 收起");
                         case EEntry::Fill: return INVTEXT("左键 填充    X 收起");
                         case EEntry::Tunnel: return INVTEXT("左键 开凿    X 收起");
-                        case EEntry::Gun: return INVTEXT("左键 试射积木    X 收起");
+                        case EEntry::Gun: return bShell ? INVTEXT("左键 炮击积木    R 换单发    X 收起") :
+                            INVTEXT("左键 试射积木    R 换炮击    X 收起");
                         default: return INVTEXT("Tab 选择装备");
                         }
                     })]
@@ -460,7 +472,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
                         Walker->GetBuildReply().Action != ActionMode)
                         return BrushHint;
                     const FText Feedback = Walker->GetBrushFeedback();
-                    if ((ActionMode == EGHBuildAction::Winch || ActionMode == EGHBuildAction::StrikeJoint) &&
+                    if ((ActionMode == EGHBuildAction::Winch || ActionMode == EGHBuildAction::StrikeJoint ||
+                         ActionMode == EGHBuildAction::Reinforce || ActionMode == EGHBuildAction::DoorFrame || IsShooting()) &&
                         !Feedback.IsEmpty() && !BrushHint.IsEmpty())
                         return FText::Format(LOCTEXT("ToolNotice","{0}   ·   {1}"), Feedback, BrushHint);
                     if ((ActionMode == EGHBuildAction::Dismantle || ActionMode == EGHBuildAction::Blast) &&

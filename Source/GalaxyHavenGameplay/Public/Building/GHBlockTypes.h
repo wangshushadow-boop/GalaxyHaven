@@ -9,7 +9,8 @@ namespace GH::Building::Block
     constexpr double Size = 20.;
     constexpr uint8 Wood = 1, Stone = 2, Iron = 3, Copper = 4;
     constexpr bool IsSolidMaterial(uint8 Material) { return Material >= Wood && Material <= Copper; }
-    enum class ETool : uint8 { Place, Line, Fill, Erase, Replace, Repair, Shoot };
+    enum class ETool : uint8 { Place, Line, Fill, Erase, Replace, Repair, Shoot, Shell };
+    constexpr bool IsShot(ETool Tool) { return Tool == ETool::Shoot || Tool == ETool::Shell; }
 
     inline bool Contains(FIntVector P)
     {

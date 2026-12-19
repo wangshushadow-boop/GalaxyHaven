@@ -23,7 +23,7 @@ public:
             !Controller || Controller->GetPawn() != &Player || !Scene || !Scene->IsReady() ||
             Request.Hit.ContainsNaN() || Request.ExpectedFloor.ContainsNaN() ||
             Request.Aim.ContainsNaN() || !Request.Aim.IsNormalized()) return EPlacement::Invalid;
-        if (Request.Action > EGHBuildAction::StrikeJoint ||
+        if (Request.Action > EGHBuildAction::DoorFrame ||
             (Request.Action != EGHBuildAction::StrikeJoint && (Request.LowerId || Request.JointIndex)) ||
             (Request.Opening && Request.Action != EGHBuildAction::Cut) ||
             (Request.Action != EGHBuildAction::Place && (Request.bFreeGround || Request.LiftSteps ||
@@ -45,6 +45,9 @@ public:
             return EPlacement::Stale;
         if (Request.Action == EGHBuildAction::Winch) return Player.DecideWinch(Request, PieceId);
         if (Request.Action == EGHBuildAction::Block) return Player.DecideBlock(Request, PieceId);
+
+        if (Request.Action == EGHBuildAction::Reinforce || Request.Action == EGHBuildAction::DoorFrame)
+            return Player.DecideReplacement(Request, PieceId);
 
         // 不信任客户端碰撞与支撑结果。按当前角色、地面和结构独立重做射线和试放。
         FPiece Plan;

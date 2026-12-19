@@ -1,5 +1,6 @@
 #include "Planet/SGHPlanetView.h"
 #include "Building/GHBlockMaterial.h"
+#include "Debug/GHDebug.h"
 #include "Camera/CameraActor.h"
 #include "Materials/MaterialInterface.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -35,7 +36,7 @@ void SGHPlanetView::AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBu
 {
     using namespace GH::Building;
     using Block::ETool;
-    const ETool Mode = IsShooting() ? ETool::Shoot : BlockTool;
+    const ETool Mode = IsShooting() ? (bShell ? ETool::Shell : ETool::Shoot) : BlockTool;
     PreviewPoint = Position;
     FPiece Plan;
     FGHBuildRequest Request;
@@ -69,7 +70,11 @@ void SGHPlanetView::AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBu
 
     BuildPreview = Request;
     PreviewPoint = Position;
-    if (Mode == ETool::Shoot)
+    if (Mode == ETool::Shell)
+        BrushHint = FText::Format(LOCTEXT("Shell","炮击 {0} 格  ·  半径 {1} cm  ·  基础伤害 {2} 点"),
+            Plan.Cells.Num()/2, int32(GH::Debug::Read(Walker->GetWorld(), EGHParam::ShellRadiusCm)),
+            int32(GH::Debug::Read(Walker->GetWorld(), EGHParam::ShellDamage)));
+    else if (Mode == ETool::Shoot)
         BrushHint = LOCTEXT("SingleShot","左键单发试射，击穿后可瞄准后方");
     else if (Mode == ETool::Repair)
         BrushHint = LOCTEXT("Repair","修复受损积木，消耗一份原材");

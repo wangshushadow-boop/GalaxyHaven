@@ -210,7 +210,8 @@ namespace GH::Building
                 if (!Part.Cells[I]) continue;
                 const int32 Y = I % Columns, Z = I / Columns;
                 const FVector P = CellCenter(I);
-                const FColor Tint = (Y == 13 || Y == 19) ? Metal : P.Z > 30 && P.Z < 90 ? Glass : Ivory;
+                const FColor Tint = Part.bStone ? ((Y + Z/2) % 2 ? Edge : FColor(145,158,166)) :
+                    (Y == 13 || Y == 19) ? Metal : P.Z > 30 && P.Z < 90 ? Glass : Ivory;
                 for (int32 S : {-1,1})
                 {
                     Quad(P, Half, 0, S, Tint, nullptr);
@@ -298,6 +299,18 @@ namespace GH::Building
             break;
         }
         case EPart::Wall:
+            if (Part.bStone)
+            {
+                for (int32 Row = 0; Row < 8; ++Row)
+                for (int32 Col = 0; Col < 6; ++Col)
+                {
+                    const double Y = (Col - 2.5) * E.Y / 3.;
+                    const double Z = (Row - 3.5) * E.Z / 4.;
+                    Box(FVector(0,Y,Z), FVector(E.X,E.Y/6.-.6,E.Z/8.-.6),
+                        (Col + Row) % 2 ? Edge : FColor(145,158,166));
+                }
+                break;
+            }
             for (int32 S : {-1,1})
             for (int32 I = -1; I <= 1; ++I)
             {

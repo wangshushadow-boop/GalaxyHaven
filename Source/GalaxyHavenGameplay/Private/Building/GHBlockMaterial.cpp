@@ -38,16 +38,21 @@ namespace GH::Building::Block
         return int32(GH::Debug::Read(World, Material == Wood ? EGHParam::WoodMaxHP : EGHParam::StoneMaxHP));
     }
 
+    int32 DamageReduction(uint8 Material)
+    {
+        return IsSolidMaterial(Material) ? Rules[Material].Reduction : 0;
+    }
+
     int32 RemainingHP(uint8 Material, int32 HP, int32 Damage, const UWorld* World)
     {
         if (HP <= 0 || HP > MaxHP(Material, World) || Damage < 0) return -1;
-        const int64 Loss = FMath::Max<int64>(0, int64(Damage) - Rules[Material].Reduction);
+        const int64 Loss = FMath::Max<int64>(0, int64(Damage) - DamageReduction(Material));
         return Loss >= HP ? 0 : HP - int32(Loss);
     }
 
     bool PlanCost(ETool Tool, TConstArrayView<FChange> Changes, Inventory::FAmounts& Out)
     {
-        if (Tool > ETool::Shoot || Changes.Num() > Count ||
+        if (Tool > ETool::Shell || Changes.Num() > Count ||
             (Tool == ETool::Repair && Changes.Num() != 1)) return false;
         Inventory::FAmounts Cost{};
         // 同一格不能在一笔中结算两次。每格最多扣一份，总量受 Count 限制。
@@ -58,7 +63,7 @@ namespace GH::Building::Block
             if (I <= Last || I >= Count || Before > Copper || After > Copper) return false;
             Last = I;
 
-            if (Tool == ETool::Erase || Tool == ETool::Shoot)
+            if (Tool == ETool::Erase || IsShot(Tool))
             {
                 if (!Before || After) return false;
                 continue;
