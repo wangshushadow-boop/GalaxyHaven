@@ -179,7 +179,7 @@ void AGHGalaxyGameState::RefreshFootings(FVector Center, const TArray<FIntVector
     TArray<FPiece> Pending;
     for (const auto& Part : HomePieces)
     {
-        if (!Part.Fixed() || !Part.Body.IsValid() || Part.Kind != EPart::Foundation ||
+        if (!Part.Fixed() || !Part.Body.IsValid() || !IsRoot(Part.Kind) ||
             !Touched(Part.Body->Bounds.GetBox().ExpandBy(15))) continue;
 
         // 地形已完成碰撞更新。支点只接受静态岩土，落石和已倒下的构件不能成为永久锚点。
@@ -187,7 +187,7 @@ void AGHGalaxyGameState::RefreshFootings(FVector Center, const TArray<FIntVector
         uint16 Contacts = 0;
         for (int32 I = 0; I < 9; ++I)
         {
-            const FVector P = Part.Floor.TransformPosition(FVector((I/3-1)*192, (I%3-1)*192, 0));
+            const FVector P = Part.Floor.TransformPosition(Part.Footing(I));
             FHitResult Hit;
             if (GetWorld()->LineTraceSingleByObjectType(Hit, P + Up * 10, P - Up * (Part.FoundationDepth + 5),
                 FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(HomeSupport),true)) &&
@@ -232,7 +232,7 @@ void UGHBuildingBox::Impact(UPrimitiveComponent*, AActor* OtherActor, UPrimitive
     if (!State.HomePieces.IsValidIndex(PieceIndex)) return;
     const auto& Target = State.HomePieces[PieceIndex];
     if (!Target.Owns(this)) return;
-    const double Speed = Target.Kind == EPart::Foundation ? State.FoundationImpactSpeed :
+    const double Speed = IsRoot(Target.Kind) ? State.FoundationImpactSpeed :
         Group ? State.ImpactSpeed : State.RockImpactSpeed;
     const bool bQueued = Scene->Impacts.Enqueue(Target, PieceIndex, Impulse, Speed);
     if (bQueued) Scene->SetActorTickEnabled(true);

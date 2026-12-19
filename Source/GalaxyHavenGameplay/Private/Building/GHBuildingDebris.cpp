@@ -12,6 +12,10 @@ GH::Building::FPiece FGHDebrisMember::Piece() const
     Part.Id = Id;
     Part.Kind = GH::Building::EPart(Kind);
     Part.Slot = Slot;
+    Part.Rotation = Rotation;
+    Part.Level = Level;
+    Part.HostId = HostId;
+    Part.Offset = Offset;
     Part.WallId = WallId;
     Part.Cells = Cells;
     Part.FoundationDepth = FoundationDepth;
@@ -61,6 +65,10 @@ void AGHBuildingDebris::Prepare(const TArray<GH::Building::FPiece>& Parts, TCons
         Member.Id = Part.Id;
         Member.Kind = uint8(Part.Kind);
         Member.Slot = Part.Slot;
+        Member.Rotation = Part.Rotation;
+        Member.Level = Part.Level;
+        Member.HostId = Part.HostId;
+        Member.Offset = Part.Offset;
         Member.WallId = Part.WallId;
         Member.Cells = Part.Cells;
         Member.FoundationDepth = Part.FoundationDepth;
@@ -93,6 +101,8 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
     {
         const auto* Part = Pieces.FindByPredicate([&](const auto& P) { return P.Id == Member.Id; });
         if (!Part || Part->GroupId != GroupId || Part->bRemoved || Part->Body.IsValid() ||
+            uint8(Part->Kind) != Member.Kind || Part->Slot != Member.Slot || Part->Level != Member.Level ||
+            Part->Rotation != Member.Rotation || Part->HostId != Member.HostId || Part->Offset != Member.Offset ||
             Part->WallId != Member.WallId || (bActive && Part->Cells != Member.Cells))
         {
             if (bActive)

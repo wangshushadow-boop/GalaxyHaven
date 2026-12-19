@@ -11,7 +11,7 @@ namespace GH::Building
         bool CanAnchor(const FPiece& Part)
         {
             return Part.Id > 0 && Part.GroupId >= 0 && Part.GroupId <= Part.Id &&
-                !Part.bRemoved && (Part.Fixed() || Part.GroupId > 0) && Part.Kind <= EPart::Roof;
+                !Part.bRemoved && (Part.Fixed() || Part.GroupId > 0) && Part.Kind <= EPart::Decor && Part.Kind != EPart::Block;
         }
 
         bool InsideBox(FVector Local, FVector Extent)
@@ -19,6 +19,15 @@ namespace GH::Building
             return FMath::Abs(Local.X) <= Extent.X + EdgeTolerance &&
                 FMath::Abs(Local.Y) <= Extent.Y + EdgeTolerance &&
                 FMath::Abs(Local.Z) <= Extent.Z + EdgeTolerance;
+        }
+
+        bool InsideSolid(const FPiece& Part, FVector Local)
+        {
+            if (Part.Kind != EPart::StairDeck && Part.Kind != EPart::Stairs) return InsideBox(Local, Part.Extent());
+            return Part.CollisionBoxes().ContainsByPredicate([&](const auto& Box)
+            {
+                return InsideBox(Local - Box.Center, Box.Extent);
+            });
         }
 
         bool InsideCell(FVector Local, int32 Cell)
@@ -83,7 +92,7 @@ namespace GH::Building
             Result.Cell = AnchorCell(Part,Probe);
             if (Result.Cell == INDEX_NONE || !InsideCell(Local,Result.Cell)) return false;
         }
-        else if (!InsideBox(Local,Part.Extent()) || !InsideBox(Probe,Part.Extent())) return false;
+        else if (!InsideSolid(Part,Local) || !InsideSolid(Part,Probe)) return false;
         Out = Result;
         return true;
     }
@@ -98,7 +107,7 @@ namespace GH::Building
         if (Old.Kind != EPart::Wall)
         {
             if (Point.WallId || Point.Cell != INDEX_NONE || !CanAnchor(Old) ||
-                !InsideBox(Point.Local,Old.Extent())) return false;
+                !InsideSolid(Old,Point.Local)) return false;
             Point.GroupId = Old.GroupId;
             return true;
         }

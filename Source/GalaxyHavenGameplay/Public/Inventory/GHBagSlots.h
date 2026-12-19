@@ -12,7 +12,8 @@ namespace GH::Pack
         Dismantle, Cut, Patch, Grid, Blast,
         Winch, Block, Dig, Fill, Tunnel, Gun, Empty,
         Chest, Helmet, Armor, Gloves, Guards, Pendant, Pack, Shield, Boots,
-        Plank, Metal, Brick, SurveyPack
+        Plank, Metal, Brick, SurveyPack,
+        Deck, StairDeck, Stairs, Fence, Decor
     };
     // 快照按材料索引排列，物品编号保持兼容原来的建造、手持和穿戴条目。
     inline constexpr EEntry MaterialEntries[] = {

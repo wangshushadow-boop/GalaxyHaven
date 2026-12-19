@@ -28,7 +28,7 @@ namespace GH::Pack
         virtual int32 OnPaint(const FPaintArgs&,const FGeometry&,const FSlateRect&,FSlateWindowElementList&,
             int32,const FWidgetStyle&,bool) const override;
 
-        void Open(bool bAtChest);
+        void Open(EPage Page = EPage::All);
         bool MovePointer(FVector2D Position);
         FReply Finish(FVector2D Position);
         void ResetDrag();
@@ -46,6 +46,7 @@ namespace GH::Pack
         TSharedPtr<SWidget> Suit;
         int32 DiscardIndex = INDEX_NONE;
         int32 DiscardCount = 0;
+        TSharedRef<SWidget> BuildIcon(EEntry Item);
         TSharedRef<SWidget> MakeTile(int32 Index);
         TSharedRef<SWidget> Art(EEntry Item, float Size);
         void FillGrid();
@@ -68,7 +69,7 @@ namespace GH::Pack
         TSharedPtr<SVerticalBox> Left, Right;
         TSharedPtr<SWidget> Hand;
         TSharedPtr<SBorder> Tiles[Total];
-        int32 Tab = 0;
+        EPage Tab = EPage::All;
         int32 Version = -1;
         int32 Selected = INDEX_NONE;
         FText Message;

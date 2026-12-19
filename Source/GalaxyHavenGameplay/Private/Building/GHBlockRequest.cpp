@@ -209,7 +209,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
             const FVector Point = Preview.Floor.TransformPosition(Center(Coord(Change.Index)));
             if (FVector::DistSquared(GetActorLocation(),Point) > FMath::Square(1200.)) return EPlacement::TooFar;
             if (!Change.Before && GetWorld()->OverlapAnyTestByObjectType(Point,Preview.Floor.GetRotation(),
-                Objects,FCollisionShape::MakeBox(FVector(Size*.5-.5)))) return EPlacement::Occupied;
+                Objects,FCollisionShape::MakeBox(FVector(Size*.5-Tuning(*GetWorld()).ContactSkinCm)))) return EPlacement::Occupied;
             for (FVector Origin : {Eye, GetActorLocation() + GetActorUpVector()*50})
             {
                 FHitResult Hit;

@@ -1,4 +1,6 @@
 #include "Building/GHBuildRequest.h"
+#include "Building/GHBuildGeometry.h"
+#include "Engine/OverlapResult.h"
 #include "Building/GHBuildingDebris.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Engine/World.h"
@@ -6,6 +8,32 @@
 #include "Planet/GHHomeScene.h"
 
 AGHPlanetCharacter::FBuildDecision AGHPlanetCharacter::BuildAuthority;
+
+void FGHBuildTuning::Normalize()
+{
+    const FGHBuildTuning Defaults;
+    const auto Bound = [](double& Value, double Fallback, double Low, double High)
+    {
+        Value = FMath::Clamp(FMath::IsFinite(Value) ? Value : Fallback, Low, High);
+    };
+    // 允许调试时关掉对齐或内嵌。脱离距离不可小于进入距离。
+    LiftStepCm = FMath::Clamp(LiftStepCm, 1, 100);
+    MaxLiftSteps = FMath::Clamp(MaxLiftSteps, 0, 24);
+    Bound(FreeDepthCm, Defaults.FreeDepthCm, 40., 800.);
+    Bound(SnapDepthCm, Defaults.SnapDepthCm, FreeDepthCm, 800.);
+    Bound(MinGroundDot, Defaults.MinGroundDot, .5, 1.);
+    Bound(ContactSkinCm, Defaults.ContactSkinCm, 0., 1.);
+    Bound(DecorInsetCm, Defaults.DecorInsetCm, 0., 5.);
+    Bound(SnapEnterCm, Defaults.SnapEnterCm, 0., 50.);
+    Bound(SnapExitCm, Defaults.SnapExitCm, SnapEnterCm, 75.);
+}
+
+const FGHBuildTuning& GH::Building::Tuning(const UWorld& World)
+{
+    static const FGHBuildTuning Defaults;
+    const auto* State = World.GetGameState<AGHGalaxyGameState>();
+    return State ? State->GetChart().Placement : Defaults;
+}
 
 FText GH::Building::PlacementMessage(EPlacement Result)
 {
@@ -31,13 +59,16 @@ FText GH::Building::PlacementMessage(EPlacement Result)
 }
 
 GH::Building::EPlacement AGHPlanetCharacter::PreviewBuild(FVector Eye, FVector Aim, GH::Building::EPart Part,
-    int32 Turns, GH::Building::FPiece& Plan, FGHBuildRequest& Request, bool bFreeGround, int32 LiftSteps) const
+    int32 Turns, GH::Building::FPiece& Plan, FGHBuildRequest& Request, bool bFreeGround, int32 LiftSteps,
+    int32 Rotation, int32 PreferredSlot, int32 GuideId) const
 {
     using namespace GH::Building;
     using GH::Planet::EBrushResult;
     Request = {};
     Plan = {};
-    if (Part > EPart::Roof || Turns < 0 || Turns >= 24) return EPlacement::Invalid;
+    if (Part > EPart::Decor || Part == EPart::Block || Turns < 0 || Turns >= 24 ||
+        Rotation < 0 || Rotation >= 24 || PreferredSlot < INDEX_NONE || PreferredSlot > 7 || GuideId < 0 ||
+        LiftSteps < 0 || LiftSteps > Tuning(*GetWorld()).MaxLiftSteps) return EPlacement::Invalid;
     FHitResult Hit;
     const auto Ray = TraceSite(Eye, Aim, Hit);
     if (Ray == EBrushResult::TooFar) return EPlacement::TooFar;
@@ -56,7 +87,14 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewBuild(FVector Eye, FVector A
     Request.bFreeGround = bFreeGround;
     Request.LiftSteps = uint8(LiftSteps);
     const auto Result = GH::Building::Plan(*GetWorld(), GH::Planet::HomeCenter, State->HomePieces,
-        Hit, Part, Turns, bFreeGround, LiftSteps, Plan, Request.TargetId);
+        Hit, Part, Turns, bFreeGround, LiftSteps, Plan, Request.TargetId, Rotation, PreferredSlot, GuideId);
+    Request.Rotation = uint8(Rotation);
+    Request.PreferredSlot = PreferredSlot;
+    Request.GuideId = GuideId;
+    Request.ExpectedRotation = Plan.Rotation;
+    Request.Level = Plan.Level;
+    Request.HostId = Plan.HostId;
+    Request.Offset = Plan.Offset;
     Request.Slot = Plan.Slot;
     if (Result != EPlacement::Ready) return Result;
     if (FVector::DistSquared(Plan.Pose().GetLocation(), GetActorLocation()) > FMath::Square(1200.0))
@@ -122,10 +160,10 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewJoint(FVector Eye, FVector A
         return EPlacement::NeedPost;
     }
     Request.Action = EGHBuildAction::StrikeJoint;
-    Request.LowerId = Plan.FloorId;
+    Request.LowerId = Plan.HostId ? Plan.HostId : Plan.FloorId;
     Request.JointIndex = JointIndex;
     if (JointIndex >= 2) return EPlacement::Invalid;
-    if (Plan.BrokenSupports.Contains(Plan.FloorId) || Plan.JointDamage(JointIndex) >= JointHealth)
+    if (Plan.BrokenSupports.Contains(Request.LowerId) || Plan.JointDamage(JointIndex) >= JointHealth)
         return EPlacement::BrokenJoint;
     return EPlacement::Ready;
 }
@@ -222,20 +260,22 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewWall(FVector Eye, FVector Ai
         return FVector(0, FMath::Clamp(Y, -Limit, Limit), Wall::CellCenter(0).Z);
     };
     if ((Action == EGHBuildAction::Line || Action == EGHBuildAction::Fill) &&
-        Direct && Direct->Kind == EPart::Foundation &&
+        Direct && (Direct->Kind == EPart::Foundation || IsDeck(Direct->Kind)) &&
         Hit.ImpactNormal.Dot(Direct->Floor.GetUnitAxis(EAxis::Z)) > .99)
     {
         const FVector P = Direct->Floor.InverseTransformPosition(Hit.ImpactPoint);
         if (FMath::Max(FMath::Abs(P.X), FMath::Abs(P.Y)) >= 160.)
         {
             NewWall.Kind = EPart::Wall;
-            NewWall.FloorId = Direct->Id;
+            NewWall.FloorId = Direct->FloorId;
+            NewWall.HostId = IsDeck(Direct->Kind) ? Direct->Id : 0;
+            NewWall.Level = NewWall.HostId ? 1 : 0;
             NewWall.Floor = Direct->Floor;
             NewWall.Slot = NearestEdge(P);
             Target = State->HomePieces.FindByPredicate([&](const FPiece& Part)
             {
                 return Part.Fixed() && Part.Kind == EPart::Wall &&
-                    Part.FloorId == NewWall.FloorId && Part.Slot == NewWall.Slot;
+                    Part.FloorId == NewWall.FloorId && Part.HostId == NewWall.HostId && Part.Slot == NewWall.Slot;
             });
             if (!Target) Target = &NewWall;
             From = Foot(*Target, Hit.ImpactPoint);
@@ -268,7 +308,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewWall(FVector Eye, FVector Ai
     Request.Aim = Aim;
     Request.EndAim = EndAim;
     Request.Hit = Start;
-    Request.TargetId = Target == &NewWall ? NewWall.FloorId : Target->OriginalId();
+    Request.TargetId = Target == &NewWall ? Direct->Id : Target->OriginalId();
     Request.Kind = uint8(EPart::Wall);
     Request.Slot = Target->Slot;
     Request.Revision = State->GetBuildRevision();
@@ -301,9 +341,24 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewWall(FVector Eye, FVector Ai
         Objects.AddObjectTypesToQuery(ECC_PhysicsBody);
         Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
         Objects.AddObjectTypesToQuery(ECC_WorldStatic);
+        const auto& Settings = Tuning(*World);
+        TArray<FOverlapResult> Overlaps;
         for (const auto& Shape : Wall::Boxes(Plan.Cells))
-            if (World->OverlapAnyTestByObjectType(Pose.TransformPosition(Shape.Center), Pose.GetRotation(),
-                Objects, FCollisionShape::MakeBox(Shape.Extent - FVector(.5)))) return EPlacement::Occupied;
+        {
+            Overlaps.Reset();
+            World->OverlapMultiByObjectType(Overlaps, Pose.TransformPosition(Shape.Center), Pose.GetRotation(),
+                Objects, FCollisionShape::MakeBox(Shape.Extent - FVector(Settings.ContactSkinCm)));
+            for (const auto& Other : Overlaps)
+            {
+                const auto* Box = Cast<UGHBuildingBox>(Other.GetComponent());
+                if (!Box || !State->HomePieces.IsValidIndex(Box->PieceIndex)) return EPlacement::Occupied;
+                const auto& Existing = State->HomePieces[Box->PieceIndex];
+                if (!Existing.Fixed() || !Existing.Owns(Box)) return EPlacement::Occupied;
+                // 可忽略同一原墙的静态分片。角色仍需逐个检查，不复用已忽略操作人的视线查询。
+                if (Existing.Kind == EPart::Wall && Existing.OriginalId() == Request.TargetId) continue;
+                if (!Geometry::AllowsSeam(Plan, Existing, Settings.DecorInsetCm)) return EPlacement::Occupied;
+            }
+        }
     }
     const FVector Sight = Body + GetActorUpVector() * 50;
     const auto Blocked = [&](const FVector& Point)
@@ -361,8 +416,9 @@ void AGHPlanetCharacter::ServerBuild_Implementation(const FGHBuildRequest& Reque
     {
         Reply = Previous->Reply;
         Reply.bReplay = true;
-        // 不允许拿旧回执确认另一侧接头。保留首笔回执，原请求仍然可以重放。
-        if ((Request.Action == EGHBuildAction::StrikeJoint || Reply.Action == EGHBuildAction::StrikeJoint) &&
+        // 不能拿旧回执确认另一个槽位、朝向或接头。保留首笔结果供原请求重放。
+        if ((Request.Action == EGHBuildAction::StrikeJoint || Reply.Action == EGHBuildAction::StrikeJoint ||
+             Request.Action == EGHBuildAction::Place || Reply.Action == EGHBuildAction::Place) &&
             !FGHBuildRequest::StaticStruct()->CompareScriptStruct(&Previous->Request, &Request, 0))
         {
             Reply.Result = GH::Building::EPlacement::Invalid;

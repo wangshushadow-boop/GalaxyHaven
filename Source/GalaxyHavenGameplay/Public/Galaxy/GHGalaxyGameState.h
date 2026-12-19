@@ -45,6 +45,18 @@ struct FGHPlacedPart
     uint8 Slot = 0;
 
     UPROPERTY()
+    uint8 Level = 0;
+
+    UPROPERTY()
+    uint8 Rotation = 0;
+
+    UPROPERTY()
+    int32 HostId = 0;
+
+    UPROPERTY()
+    FIntPoint Offset = FIntPoint::ZeroValue;
+
+    UPROPERTY()
     FTransform Floor;
 
     UPROPERTY()
@@ -146,6 +158,9 @@ struct FGHGalaxyChart
     double BlastRadius = 110.;
 
     UPROPERTY()
+    FGHBuildTuning Placement;
+
+    UPROPERTY()
     bool bFailed = false;
 };
 
@@ -212,6 +227,9 @@ private:
     void RefreshFootings(FVector Center, const TArray<FIntVector>& Dirty);
     friend class UGHBuildingBox;
     // 半径用厘米，速度用厘米/秒，冲量阈值和上限由速度乘以质量得到。
+    UPROPERTY(Config)
+    FGHBuildTuning BuildSettings;
+
     UPROPERTY(Config)
     double BlastRadiusCm = 110.;
     UPROPERTY(Config)

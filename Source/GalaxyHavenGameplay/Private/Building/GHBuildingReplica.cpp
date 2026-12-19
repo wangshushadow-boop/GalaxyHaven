@@ -1,4 +1,5 @@
 #include "Building/GHBuildingReplica.h"
+#include "Building/GHBuildGeometry.h"
 #include "Misc/Crc.h"
 #include "Building/GHBlockGrid.h"
 #include "Building/GHBlockReplica.h"
@@ -76,11 +77,29 @@ namespace GH::Building
                 if (!Part.bRemoved && !Part.GroupId && Part.JointDamageA == JointHealth &&
                     Part.JointDamageB == JointHealth) return false;
             }
-            const bool bBase = Part.Kind == uint8(EPart::Foundation);
-            const bool bSingle = bBase || Part.Kind == uint8(EPart::Roof);
+            const auto Kind = EPart(Part.Kind);
+            const bool bBase = IsRoot(Kind);
+            const bool bEdge = Kind == EPart::Wall || Kind == EPart::Beam;
+            const int32 Slots = Kind == EPart::Post ? 8 : (bEdge ? 4 : 1);
+            if (Kind > EPart::Decor || Part.Slot >= Slots || Part.Level > 1 ||
+                !Part.Floor.GetScale3D().Equals(FVector::OneVector) || Part.Rotation >= 24 ||
+                (Part.Level && (bBase || IsDeck(Kind) || Kind == EPart::Stairs || Kind == EPart::Block))) return false;
+            if (Part.Level || Kind == EPart::Stairs)
+            {
+                if (Part.HostId <= 0 || Part.HostId >= Part.Id) return false;
+            }
+            else if (Part.HostId) return false;
+            if (Kind == EPart::Decor)
+            {
+                constexpr double Limit = Geometry::Half - Geometry::DecorHalf;
+                if (Part.Offset.X < -Limit || Part.Offset.X > Limit || Part.Offset.Y < -Limit || Part.Offset.Y > Limit)
+                    return false;
+            }
+            else if (Part.Offset != FIntPoint::ZeroValue || Part.Rotation % (bEdge ? 12 : 6) ||
+                ((bBase || Kind == EPart::Block) && Part.Rotation)) return false;
             if (Part.Kind == uint8(EPart::Block))
             {
-                if (Part.Slot || Part.WallId || !Part.Floor.GetScale3D().Equals(FVector::OneVector) ||
+                if (Part.WallId ||
                     (Part.bRemoved ? !Part.Cells.IsEmpty() : !Block::Valid(Part.Cells))) return false;
             }
             else if (Part.WallId || !Part.Cells.IsEmpty())
@@ -89,7 +108,6 @@ namespace GH::Building
                     Part.Cells.IsEmpty() || !Wall::Valid(Part.Cells)) return false;
             }
             return Part.Id > 0 && Part.FloorId > 0 && (!bBase || Part.FloorId == Part.Id) &&
-                Part.Kind <= uint8(EPart::Block) && Part.Slot < (bSingle ? 1 : 4) &&
                 Part.GroupId >= 0 && Part.GroupId <= Part.Id && !(Part.bRemoved && Part.GroupId) &&
                 Part.Contacts <= 0x1ff && Part.Floor.IsValid() && FMath::IsFinite(Part.FoundationDepth) &&
                 (bBase ? Part.FoundationDepth > 0 : Part.FoundationDepth >= 0);
@@ -99,7 +117,9 @@ namespace GH::Building
         {
             // 编号在同一场景内不复用。整墙首次编辑时可成为自己的原墙，后续不再改归属。
             if (Part.Revision < Old.Revision || Part.FloorId != Old.FloorId || Part.Kind != Old.Kind ||
-                Part.Slot != Old.Slot || !Part.Floor.Equals(Old.Floor) || Part.FoundationDepth != Old.FoundationDepth ||
+                Part.Slot != Old.Slot || Part.Level != Old.Level || Part.HostId != Old.HostId ||
+                Part.Rotation != Old.Rotation || Part.Offset != Old.Offset ||
+                !Part.Floor.Equals(Old.Floor) || Part.FoundationDepth != Old.FoundationDepth ||
                 (Part.WallId != Old.WallId && (Old.WallId || Part.WallId != Part.Id)) ||
                 Part.JointDamageA < Old.JointDamageA || Part.JointDamageB < Old.JointDamageB ||
                 (Old.bRemoved && !Part.bRemoved) ||
@@ -121,12 +141,29 @@ namespace GH::Building
             for (const auto& Part : Parts)
             {
                 const auto* Base = Indices.Find(Part.FloorId);
-                if (!Base || Parts[*Base].Kind != uint8(EPart::Foundation)) return false;
-                if (Part.Kind == uint8(EPart::Post) && (!Parts[*Base].Floor.Equals(Part.Floor) ||
-                    (!Part.bRemoved && !Part.GroupId && Part.BrokenSupports.Contains(Part.FloorId)))) return false;
+                const auto Kind = EPart(Part.Kind);
+                const bool bFixed = !Part.bRemoved && !Part.GroupId;
+                const auto RootKind = Kind == EPart::Fence ? EPart::Fence : EPart::Foundation;
+                if (!Base || EPart(Parts[*Base].Kind) != RootKind ||
+                    !Parts[*Base].Floor.Equals(Part.Floor)) return false;
+                const FGHPlacedPart* Surface = &Parts[*Base];
+                if (Part.HostId)
+                {
+                    const auto* Host = Indices.Find(Part.HostId);
+                    if (!Host) return false;
+                    const auto& Plate = Parts[*Host];
+                    Surface = &Plate;
+                    if (!IsDeck(EPart(Plate.Kind)) || Plate.FloorId != Part.FloorId ||
+                        (bFixed && (Plate.bRemoved || Plate.GroupId)) ||
+                        (Kind == EPart::Stairs && (Plate.Kind != uint8(EPart::StairDeck) ||
+                            Part.Rotation != Plate.Rotation))) return false;
+                }
+                if (Kind == EPart::Decor && !Geometry::FitsDecor(Part.Offset, Part.Rotation,
+                    EPart(Surface->Kind), Surface->Rotation)) return false;
+                if (Kind == EPart::Post && bFixed &&
+                    Part.BrokenSupports.Contains(Part.HostId ? Part.HostId : Part.FloorId)) return false;
                 if (Part.Kind == uint8(EPart::Block))
                 {
-                    if (!Parts[*Base].Floor.Equals(Part.Floor)) return false;
                     if (!Part.bRemoved && !Part.GroupId)
                     {
                         auto& Seen = BlockMasks.FindOrAdd(Part.FloorId);
@@ -155,7 +192,8 @@ namespace GH::Building
                 {
                     const auto* Root = Indices.Find(Part.WallId);
                     if (!Root || Parts[*Root].WallId != Part.WallId || Parts[*Root].Slot != Part.Slot ||
-                        Parts[*Root].FloorId != Part.FloorId || !Parts[*Base].Floor.Equals(Part.Floor)) return false;
+                        Parts[*Root].FloorId != Part.FloorId || Parts[*Root].HostId != Part.HostId ||
+                        Parts[*Root].Rotation != Part.Rotation) return false;
                 }
                 if (Part.GroupId)
                 {
@@ -167,7 +205,8 @@ namespace GH::Building
                 else if (!Part.bRemoved)
                 {
                     if (Parts[*Base].bRemoved || Parts[*Base].GroupId) return false;
-                    const uint64 Slot = (uint64(Part.FloorId) << 8) | (uint64(Part.Kind) << 2) | Part.Slot;
+                    // 顶面共用一个位置。自由摆件按面内厘米坐标占位，分片墙仍按原墙共享。
+                    const uint64 Slot = Geometry::SlotKey(Part.FloorId, Part.Level, Kind, Part.Slot, Part.Offset);
                     if (Part.Kind != uint8(EPart::Block) && Occupied.Contains(Slot) && (!Part.WallId || Walls.FindRef(Slot) != Part.WallId)) return false;
                     Occupied.Add(Slot);
                     if (Part.WallId)

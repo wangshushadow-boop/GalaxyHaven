@@ -25,12 +25,12 @@ namespace GH::Pack
         return EEntry(int32(EEntry::Dig) + int32(Pawn->HeldItem()) - 1);
     }
 
-    void SFieldPack::Open(bool bAtChest)
+    void SFieldPack::Open(EPage Page)
     {
         ResetDrag();
         Selected = INDEX_NONE;
-        Tab = 0;
-        bChest = bAtChest;
+        bChest = Page == EPage::Chest;
+        Tab = bChest ? EPage::All : Page;
         Message = FText::GetEmpty();
         FillGrid();
     }
@@ -117,6 +117,8 @@ namespace GH::Pack
     bool SFieldPack::MovePointer(FVector2D Position)
     {
         Pointer = Position;
+        if (View && View->PressedEntry && CatalogTemplate(*View->PressedEntry))
+            return (Pointer - View->PressPoint).SizeSquared() > 64 && !Window->Contains(Position);
         if (Version != Layout().Version || !Layout().Slots.IsValidIndex(Source)) return false;
         Hover = Hit(Position);
         // 只有整堆离开窗口才切入场景，已拆出的材料永远不会误触施工。

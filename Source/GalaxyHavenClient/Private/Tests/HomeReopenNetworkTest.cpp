@@ -33,6 +33,7 @@ namespace GH::Building::HomeReopenTest
             const auto& M = Members[I];
             const auto& Part = I == 0 ? Floor : Panel;
             if (M.Kind != uint8(Part.Kind) || M.Slot != Part.Slot || M.WallId != Part.WallId ||
+                M.Rotation != Part.Rotation || M.Level != Part.Level || M.HostId != Part.HostId || M.Offset != Part.Offset ||
                 M.Cells != Part.Cells || !FMath::IsNearlyEqual(M.FoundationDepth, Part.FoundationDepth, .01) ||
                 !(M.Relative * Floor.Pose()).Equals(Part.Pose(), .01)) return false;
             const auto& Box = Body->GetSimpleCollisionShapes().BoxElems[I];
@@ -78,12 +79,14 @@ bool FGHHomeReopenNetworkTest::RunTest(const FString&)
                 Reason, Rev, Terrain, Run->Landed, Run->Groups));
             return true;
         };
-        if (Rev > 11 || Terrain > 1) return Fail(TEXT("出现额外编辑"));
+        // 专服 HomeScene 先填土再挖掘，每次成功都发布一个地形版本。
+        constexpr int32 EditedTerrain = 2;
+        if (Rev > 11 || Terrain > EditedTerrain) return Fail(TEXT("出现额外编辑"));
         if (Run->Done) return Now - Run->Done > 3;
         if (Now - Run->Start > 100) return Fail(TEXT("等待双端降落或恢复残件超时"));
         auto* Scene = State ? State->GetHomeScene() : nullptr;
         if (!Scene || !Scene->IsReady() || World->GetNetMode() != NM_Client || !State->IsBuildingReady() ||
-            Rev != 11 || Terrain != 1 || !State->GetHomeTerrain()) return false;
+            Rev != 11 || Terrain != EditedTerrain || !State->GetHomeTerrain()) return false;
         auto* PC = World->GetFirstPlayerController();
         auto* Local = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
         if (!Local || !Local->GetPlayerState()) return false;
@@ -132,8 +135,8 @@ bool FGHHomeReopenNetworkTest::RunTest(const FString&)
         if (Run->Groups != 1 || Scene->FindDebris(Floor->Id) != Group ||
             !HomeReopenTest::Matches(*Group, *Floor, *Panel))
             return Fail(TEXT("残件组、成员、模型或组合碰撞不符"));
-        UE_LOG(LogTemp, Display, TEXT("NetworkHomeReopen OK player=%d peer=%d rev=%d terrain=%d samples=%d records=%d group=%d floor=%d wall=%d cells=5 boxes=2 landed=2"),
-            Player, Peer, Rev, Terrain, Samples, Parts.Num(), Group->GetGroupId(), Floor->Id, Panel->Id);
+        UE_LOG(LogTemp, Display, TEXT("NetworkHomeReopen OK player=%d peer=%d rev=%d terrain=%d samples=%d surface=%08x records=%d group=%d floor=%d wall=%d cells=5 boxes=2 landed=2"),
+            Player, Peer, Rev, Terrain, Samples, Scene->GetSurfaceCRC(), Parts.Num(), Group->GetGroupId(), Floor->Id, Panel->Id);
         Run->Done = Now;
         return false;
     }));

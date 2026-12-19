@@ -22,6 +22,18 @@ struct GALAXYHAVENGAMEPLAY_API FGHDebrisMember
     uint8 Slot = 0;
 
     UPROPERTY()
+    uint8 Level = 0;
+
+    UPROPERTY()
+    uint8 Rotation = 0;
+
+    UPROPERTY()
+    int32 HostId = 0;
+
+    UPROPERTY()
+    FIntPoint Offset = FIntPoint::ZeroValue;
+
+    UPROPERTY()
     double FoundationDepth = 0;
 
     UPROPERTY()

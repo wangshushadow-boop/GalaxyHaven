@@ -15,14 +15,16 @@ import workspace
 JOURNEY = ("CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
            "Actions", "Mount", "BeastAI", "Guard", "MultiHit")
 PREVIOUS = ("Traversal", "PackActions", "Terrain", "FieldPack", "BlockBridge", "BlockRepair")
-BUILDING = {"Platform": 6, "Building": 6, "Collapse": 8, "Footing": 5, "LateJoin": 8, "Joint": 6,
+SINGLE_BUILDER = {"PlacementInput", "ContinuousPlacement", "DragWall"}
+FREE_BUILD = {"SnapPlacement": 5, "FreePlacement": 7, "MultiLevel": 15, "PlacementReplay": 13}
+BUILDING = {**FREE_BUILD, "ContinuousPlacement": 2, "DragWall": 9, "Impact": 6, "Tow": 5, "Platform": 6, "Building": 6, "Collapse": 8, "Footing": 5, "LateJoin": 8, "Joint": 6,
             "PlacementInput": 6, "JointBridge": 17, "Wall": 5, "Blast": 5, "WinchAnchor": 5}
 # 种子 2026 的旧协议现场，未发生柱脚战损时应保持原有摘要。
 BUILDING_CRC = {"Platform": "4eb1348c", "Building": "8bea51cd", "Collapse": "a476f928", "Footing": "2b04572e",
                 "LateJoin": "a476f928", "Wall": "7fb36a1a", "Blast": "6c084e41", "WinchAnchor": "422fa50c"}
 BUILDING_SERVER = ("Server.HomeScene", "Chart.Structure", *("GameTools." + name for name in (
     "BlockGeometry", "BlockGrid", "BlockIntegration", "BlockMaterial", "BlockReplica", "BlockScale",
-    "Building", "BuildingPages", "BuildingReplica", "BuildingPostJoint", "Collapse", "Blast", "Impact",
+    "Building", "BuildingPages", "BuildingReplica", "BuildingPostJoint", "FreeBuilding", "Collapse", "Blast", "Impact",
     "GridReplica", "GridSupport", "Wall", "WallOpenings", "WallStroke", "WallSupport", "Winch")))
 SERVER = ("Inventory.Layout", "Inventory.SurveyPack", "Server.Philox", "Server.TrainingFight", "Server.OrderLoss")
 
@@ -30,9 +32,10 @@ SERVER = ("Inventory.Layout", "Inventory.SurveyPack", "Server.Philox", "Server.T
 def verify_building(session, case):
     """逐版本核对构件数与 CRC。晚加入端只对照加入及恢复时的快照版本。"""
     actors = ["Server", "Client1"]
-    if case != "PlacementInput":
+    if case not in SINGLE_BUILDER:
         actors.append("Client2")
     traces = {}
+    tuning = set()
     scenes = set()
     winners = []
     recovered = 0
@@ -43,8 +46,24 @@ def verify_building(session, case):
             print(actor, "地表摘要缺失或支撑分组不一致")
             return False
         scenes.add(scene[1])
-        rows = re.findall(r"building state rev=(\d+) parts=(\d+) crc=(\w+)", data)
-        traces[actor] = [(int(r), int(n), crc) for r, n, crc in rows if int(r) > 0]
+        settings = re.search(r"GalaxyHaven placement tuning (.+)", data)
+        if not settings:
+            print(actor, "缺少建造参数同步记录")
+            return False
+        tuning.add(settings[1].strip())
+        rows = re.findall(r"building state rev=(\d+) parts=(\d+) crc=(\w+) pose=(\w+)", data)
+        traces[actor] = [(int(r), int(n), crc, pose) for r, n, crc, pose in rows if int(r) > 0]
+        if case in FREE_BUILD and actor != "Server":
+            if not re.search(rf"Network{case} OK player=\d+ revision={FREE_BUILD[case]}\b", data):
+                print(actor, "缺少自由建造终态", case)
+                return False
+            if case == "SnapPlacement":
+                race = re.search(r"NetworkSnapPlacement race player=\d+ op=\d+ base=1 won=(\d) revision=2", data)
+                if not race:
+                    return False
+                winners.append(race[1])
+            if case == "PlacementReplay":
+                recovered += data.count("NetworkPlacementReplay recovered=12 ignored=12")
         if case == "JointBridge" and actor != "Server":
             if not all(marker in data for marker in ("revision=8 group=2 members=1 static=3",
                                                      "revision=13 group=3 members=2 static=1",
@@ -65,6 +84,9 @@ def verify_building(session, case):
                     return False
                 winners.append(won[1])
                 recovered += data.count("NetworkJoint recovered=4 ignored=4 damage=100,0")
+    if len(tuning) != 1 or (case == "SnapPlacement" and "lift=18 max=4" not in next(iter(tuning))):
+        print("建造参数不一致或服务端配置未生效", tuning)
+        return False
     expected = traces["Server"]
     if len(scenes) != 1 or [row[0] for row in expected] != list(range(1, BUILDING[case] + 1)):
         print("地表或服务端版本异常", scenes, expected)
@@ -76,19 +98,36 @@ def verify_building(session, case):
         rows = expected
         if actor == "Client2" and case == "LateJoin":
             rows = [row for row in expected if row[0] in (5, 7, 8)]
+        if actor == "Client2" and case == "PlacementReplay":
+            rows = [row for row in expected if row[0] >= 9]
         if traces[actor] != rows:
             print(actor, "建筑状态不一致", traces)
             return False
     print(case, scenes.pop(), expected, flush=True)
     if winners:
         print("接头竞争结果", winners, flush=True)
-    return case != "Joint" or (sorted(winners) == ["0", "1"] and recovered == 1)
+    if case in ("Joint", "SnapPlacement") and sorted(winners) != ["0", "1"]:
+        return False
+    return case not in ("Joint", "PlacementReplay") or recovered == 1
 
 
 def verify_peers(session, case):
     """确认两端承担不同角色，避免两端只走同一条分支也能通过。"""
     if case in BUILDING:
         return verify_building(session, case)
+    if case == "HomeReopen":
+        server = (session / "Server.log").read_text(encoding="utf-8", errors="replace")
+        expected = re.search(r"ServerReopen ready (rev=11 terrain=2 samples=[1-9]\d* surface=\w+)", server)
+        if not expected:
+            return False
+        peers = []
+        for actor in ("Client1", "Client2"):
+            data = (session / f"{actor}.log").read_text(encoding="utf-8", errors="replace")
+            found = re.search(r"NetworkHomeReopen OK player=(\d+) peer=(\d+) " + re.escape(expected[1]), data)
+            if not found:
+                return False
+            peers.append(found.groups())
+        return peers[0] == peers[1][::-1] and peers[0][0] != peers[0][1]
     roles = {
         "Actions": (r"NetworkActions OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "4")]),
         "Mount": (r"NetworkMount OK driver=(\d)", ["0", "1"]),
@@ -136,7 +175,22 @@ def verify_peers(session, case):
     return sorted(actual) == expected and len(set(scenes)) == 1
 
 
-def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0):
+def report_page_bytes(path):
+    """逐页对应专服发送的 ClientPage，统计 RPC 数据和头部，不含整包传输开销。"""
+    log = path.read_text(encoding="utf-8", errors="replace")
+    pages = re.findall(r"GalaxyHaven building page player=\S+ seq=\d+ base=(-?\d+) rev=(\d+)", log)
+    sizes = re.findall(r"Sent RPC: .*?::ClientPage \[([\d.]+) bytes\]", log)
+    if not pages or len(sizes) != len(pages):
+        print("建筑页与 RPC 计数不匹配", len(pages), len(sizes))
+        return False
+    for label, snapshot in (("增量", False), ("快照", True)):
+        group = [float(size) for (base, rev), size in zip(pages, sizes) if rev != "0" and (base == "-1") == snapshot]
+        if group:
+            print(f"建筑{label} {len(group)} 页，RPC 共 {sum(group):.1f} 字节，单页 {min(group):.1f}–{max(group):.1f} 字节")
+    return True
+
+
+def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traffic=False):
     session = Path(tempfile.mkdtemp(dir=ROOT / "Saved/Logs", prefix=f"P01-{case}-"))
     print(session, flush=True)
     processes = []
@@ -160,14 +214,24 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0):
 
     try:
         flags = []
-        if case in ("LateJoin", "Joint", "JointBridge"):
+        if build_traffic and case in BUILDING:
+            flags.append("-LogCmds=LogNetTraffic Log")
+        if case in ("LateJoin", "Joint", "JointBridge", "PlacementReplay"):
             flags.append("-GHBuildPageSize=1")
+        if case == "BuildingServer":
+            flags.append("-GHProfilePlacement")
+        if case == "SnapPlacement":
+            # 只改专用服参数，客户端必须收到与本地默认值不同的档宽和上限。
+            flags.append("-ini:Game:[/Script/GalaxyHavenGameplay.GHGalaxyGameState]:BuildSettings=(LiftStepCm=18,MaxLiftSteps=4)")
         if case in JOURNEY:
             flags.append("-GHJourneyTest")
         if case in ("TrainingServer", "Guard", "MultiHit"):
             flags.append("-GHCombatTraining")
         if case == "BlockRepair":
             flags.extend(["-GHBlockTestStone", "-GHBuildPageSize=1"])
+        if case == "HomeReopen":
+            flags.extend(["-GHKeepReopenedHome", "-GHBuildPageSize=2",
+                          "-ExecCmds=Automation RunTests ^GalaxyHaven.Server.HomeScene$"])
         if case == "FieldPack":
             flags.append("-GHFullBag")
         if server_tests:
@@ -175,22 +239,33 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0):
         server, log = start("Server", "/Engine/Maps/Entry?GalaxySeed=2026", "-server", "-nullrhi",
                             f"-port={port}", "-MULTIHOME=127.0.0.1", *flags)
         address = workspace.wait_for_server(server, log)
+        if case == "HomeReopen":
+            deadline = time.monotonic() + 130
+            while time.monotonic() < deadline and server.poll() is None:
+                data = log.read_text(encoding="utf-8", errors="replace")
+                if "ServerReopen ready" in data and re.search(
+                        r"Result=\{Success\}.*Path=\{GalaxyHaven.Server.HomeScene\}", data):
+                    break
+                time.sleep(.5)
+            else:
+                print("重开家园现场未准备好")
+                return False
         if server_tests:
             tests = [(log, "GalaxyHaven." + t) for t in server_tests]
         else:
             test = "GalaxyHaven.Network." + case
             tests = []
-            clients = ("Client1",) if case == "PlacementInput" else ("Client1", "Client2")
+            clients = ("Client1",) if case in SINGLE_BUILDER else ("Client1", "Client2")
             limit = f"t.MaxFPS {max_fps}," if max_fps else ""
             for client in clients:
                 _, path = start(client, address, "-game", "-d3d11" if sys.platform == "win32" else "-vulkan",
                                 "-windowed", "-RenderOffscreen", "-ResX=1000", "-ResY=720",
                                 f"-GameUserSettingsIni={session / client}.ini", f"-ExecCmds={limit}Automation RunTests ^{test}$")
                 tests.append((path, test))
-                if case == "LateJoin" and client == "Client1":
+                if case in ("LateJoin", "PlacementReplay") and client == "Client1":
                     deadline = time.monotonic() + 130
                     while time.monotonic() < deadline:
-                        if path.exists() and "NetworkLateJoin ready" in path.read_text(encoding="utf-8", errors="replace"):
+                        if path.exists() and f"Network{case} ready" in path.read_text(encoding="utf-8", errors="replace"):
                             break
                         if any(p.poll() is not None for p in processes):
                             return False
@@ -242,6 +317,8 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0):
             }[case]
         if case == "BuildingServer":
             return "GalaxyHaven support mismatch" not in log.read_text(encoding="utf-8", errors="replace")
+        if build_traffic and case in BUILDING and not report_page_bytes(session / "Server.log"):
+            return False
         return verify_peers(session, case)
     finally:
         for process in reversed(processes):
@@ -257,6 +334,7 @@ if __name__ == "__main__":
     parser.add_argument("--lag-ms", type=int, default=0, help="专服与每个客户端分别增加的发包延迟（毫秒）")
     parser.add_argument("--variance-ms", type=int, default=0, help="发包延迟的上下浮动量（毫秒）")
     parser.add_argument("--max-fps", type=int, default=0, help="客户端帧率上限，零表示沿用引擎设置")
+    parser.add_argument("--build-traffic", action="store_true", help="从专服日志统计建筑增量与快照 RPC 的字节数")
     args = parser.parse_args()
     if not 0 <= args.variance_ms <= args.lag_ms or args.max_fps < 0:
         parser.error("帧率与延迟不能为负数，浮动量需介于零和发包延迟之间")
@@ -266,9 +344,9 @@ if __name__ == "__main__":
     scenarios = ("Server", "TrainingServer", *JOURNEY, *PREVIOUS)
     failed = []
     for case in args.cases or scenarios:
-        if case not in (*scenarios, *BUILDING, "BuildingServer"):
+        if case not in (*scenarios, *BUILDING, "BuildingServer", "HomeReopen"):
             parser.error(f"未知测试 {case}")
-        if not run_case(binary, case, args.port, args.lag_ms, args.variance_ms, args.max_fps):
+        if not run_case(binary, case, args.port, args.lag_ms, args.variance_ms, args.max_fps, args.build_traffic):
             failed.append(case)
     print("失败用例", failed)
     sys.exit(bool(failed))

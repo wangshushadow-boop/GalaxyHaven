@@ -1,10 +1,21 @@
 #include "Building/GHHomeBuilding.h"
+#include "Building/GHBuildGeometry.h"
 #include "Building/GHBlockMaterial.h"
 #include <gametools/destruction/stability.hpp>
 
 namespace GH::Building
 {
-    // 模块等效质量与接头限值为游戏参数。长度用厘米，重量和力矩用 kN、kN·m。
+    // 质量和荷载的共享默认表。模板尺寸在 GHBuildGeometry 中，选位阈值由服务端下发。
+    namespace Load
+    {
+        constexpr double WeightKN = .0098;
+        constexpr double PostKN = 16., BeamKN = 20., WallKN = 36.;
+        constexpr double MomentKNm = 18., BearingKN = 25.;
+        constexpr double MarginCm = 10.;
+        constexpr double DeckKg = 800., StairDeckKg = 550., StairsKg = 350.;
+        constexpr double DecorKg = 25., FenceKg = 420.;
+    }
+
     double FPiece::MassKg() const
     {
         switch (Kind)
@@ -20,32 +31,45 @@ namespace GH::Building
         case EPart::Post: return 220;
         case EPart::Wall: return 560 * Wall::Fraction(Cells);
         case EPart::Foundation: return 1600 + FoundationDepth * 8;
+        case EPart::Deck: return Load::DeckKg;
+        case EPart::StairDeck: return Load::StairDeckKg;
+        case EPart::Stairs: return Load::StairsKg;
+        case EPart::Decor: return Load::DecorKg;
+        case EPart::Fence: return Load::FenceKg;
         }
         return 0;
     }
 
-    // 调用方已筛选同一地基上的固定构件。试放与坍塌计算使用相同的接头位置。
+    // 同一根不能跨层借支撑。上层通过实际安装板传力，楼梯和摆件不向外供力。
     bool FPiece::Supports(const FPiece& Upper) const
     {
-        if (FloorId != Upper.FloorId || Upper.BrokenSupports.Contains(Id)) return false;
+        if (FloorId != Upper.FloorId || Id == Upper.Id || Upper.BrokenSupports.Contains(Id)) return false;
+        const bool SameSurface = Level == Upper.Level && HostId == Upper.HostId;
         switch (Upper.Kind)
         {
+        case EPart::Deck:
+        case EPart::StairDeck:
         case EPart::Roof:
-            return Kind == EPart::Beam || Kind == EPart::Post;
+            return SameSurface && (Kind == EPart::Beam || Kind == EPart::Post);
         case EPart::Beam:
-            return (Kind == EPart::Wall && Slot == Upper.Slot && Wall::Top(Cells)) ||
-                (Kind == EPart::Post && (Slot == Upper.Slot || (Slot+1)%4 == Upper.Slot));
+            return SameSurface && ((Kind == EPart::Wall && Slot == Upper.Slot && Wall::Top(Cells)) ||
+                (Kind == EPart::Post && (Slot < 4 ? Slot == Upper.Slot || (Slot+1)%4 == Upper.Slot :
+                    Slot == Upper.Slot + 4)));
         case EPart::Block:
-        {
-            if (Kind != EPart::Foundation) return false;
+            if (Kind != EPart::Foundation || Upper.Level) return false;
             for (int32 I = 0; I < Upper.Cells.Num(); I += 2)
                 if (Block::Coord(Block::KeyAt(Upper.Cells,I)).Y == 0) return true;
             return false;
-        }
         case EPart::Post:
-            return Kind == EPart::Foundation && (Upper.JointDamageA < JointHealth || Upper.JointDamageB < JointHealth);
+            return Geometry::OnSurface(Upper, *this) &&
+                (Upper.JointDamageA < JointHealth || Upper.JointDamageB < JointHealth);
         case EPart::Wall:
-            return Kind == EPart::Foundation && Wall::Base(Upper.Cells);
+            return Geometry::OnSurface(Upper, *this) && Wall::Base(Upper.Cells);
+        case EPart::Decor:
+            return Geometry::OnSurface(Upper, *this);
+        case EPart::Stairs:
+            return Kind == EPart::StairDeck && Level == 0 && Upper.Level == 0 && Upper.HostId == Id &&
+                Upper.Rotation == Rotation && Upper.Floor.Equals(Floor,.01);
         default:
             return false;
         }
@@ -62,6 +86,8 @@ namespace GH::Building
             FVector2D FirstMoment = FVector2D::ZeroVector;
             bool bFailed = false;
             double Capacity = 0;
+            int32 Above = 0;
+            TArray<int32,TInlineAllocator<4>> Supports{};
         };
 
         // 整墙按原有 14 件预留，切出多个独立片段时允许扩容。
@@ -86,9 +112,14 @@ namespace GH::Building
         {
             TArray<FVector2D,TInlineAllocator<9>> Points;
             for (int32 I = 0; I < 9; ++I)
-                if (Base.Part->Contacts & (1 << I)) Points.Add(FVector2D((I/3-1)*192, (I%3-1)*192));
-            if (Points.Num() < 3 || Base.Weight > 25 * Points.Num()) return false;
+                if (Base.Part->Contacts & (1 << I))
+                {
+                    const auto Point = Base.Part->Footing(I);
+                    Points.Add(FVector2D(Point.X,Point.Y));
+                }
+            if (Points.Num() < 3 || Base.Weight > Load::BearingKN * Points.Num()) return false;
             const FVector2D Center = Base.FirstMoment / Base.Weight;
+            const double Margin = Base.Part->Kind == EPart::Fence ? 1. : Load::MarginCm;
             bool bHasArea = false;
             for (int32 I = 0; I < Points.Num(); ++I)
             for (int32 J = I+1; J < Points.Num(); ++J)
@@ -103,7 +134,7 @@ namespace GH::Building
                     Right |= D < -.01;
                 }
                 bHasArea |= Left || Right;
-                if ((!Left && Distance > 10) || (!Right && Distance < -10)) return false;
+                if ((!Left && Distance > Margin) || (!Right && Distance < -Margin)) return false;
             }
             return bHasArea;
         }
@@ -114,7 +145,9 @@ namespace GH::Building
             bool bChanged = false;
             for (auto& Node : Nodes)
             {
-                Node.Weight = Node.Part->MassKg() * .0098;
+                Node.Above = 0;
+                Node.Supports.Reset();
+                Node.Weight = Node.Part->MassKg() * Load::WeightKN;
                 // 梁的接头在墙顶中心，墙片自重作用在实际格心的平均位置。
                 FVector2D Center = Node.Center;
                 if (Node.Part->Kind == EPart::Block)
@@ -127,7 +160,7 @@ namespace GH::Building
                         const auto Cell = Block::Coord(Block::KeyAt(Cells,I));
                         const auto Mat = Block::MatAt(Cells,I);
                         const auto Point = Block::Center(Cell);
-                        Node.FirstMoment += FVector2D(Point.X,Point.Y) * (Block::MassKg(Mat) * .0098);
+                        Node.FirstMoment += FVector2D(Point.X,Point.Y) * (Block::MassKg(Mat) * Load::WeightKN);
                         if (Cell.Y == 0) Node.Capacity += Block::CapacityKN(Mat);
                     }
                     continue;
@@ -140,23 +173,56 @@ namespace GH::Building
                 }
                 Node.FirstMoment = Center * Node.Weight;
             }
-            for (const auto Kind : {EPart::Roof, EPart::Beam, EPart::Post, EPart::Wall, EPart::Block, EPart::Foundation})
-            for (auto& Node : Nodes)
-            {
-                if (Node.bFailed || Node.Part->Kind != Kind) continue;
-                TArray<FNode*,TInlineAllocator<8>> Below;
-                for (auto& Other : Nodes)
-                    if (!Other.bFailed && Connected(Node, Other, Cuts)) Below.Add(&Other);
 
-                bool bStable = Kind == EPart::Foundation ? BearsLoad(Node) : !Below.IsEmpty();
+            // 按实际接头做拓扑排序。一个下件无论有几个完好柱脚，都只接收一份载荷。
+            for (auto& Upper : Nodes)
+            {
+                if (Upper.bFailed) continue;
+                for (int32 I = 0; I < Nodes.Num(); ++I)
+                {
+                    auto& Lower = Nodes[I];
+                    if (Lower.bFailed || !Connected(Upper, Lower, Cuts)) continue;
+                    Upper.Supports.Add(I);
+                    ++Lower.Above;
+                }
+            }
+            TArray<int32,TInlineAllocator<16>> Order;
+            for (int32 I = 0; I < Nodes.Num(); ++I)
+                if (!Nodes[I].bFailed && !Nodes[I].Above) Order.Add(I);
+
+            for (int32 Head = 0; Head < Order.Num(); ++Head)
+            {
+                auto& Node = Nodes[Order[Head]];
+                const auto Kind = Node.Part->Kind;
+                TArray<FNode*,TInlineAllocator<8>> Below;
+                for (int32 I : Node.Supports)
+                {
+                    Below.Add(&Nodes[I]);
+                    if (!--Nodes[I].Above) Order.Add(I);
+                }
+
+                bool bStable = IsRoot(Kind) ? BearsLoad(Node) : !Below.IsEmpty();
+                if (IsDeck(Kind))
+                {
+                    // 楼板至少两处支承，不能所有支点都挤在同一条边。
+                    FVector2D Min(DBL_MAX,DBL_MAX), Max(-DBL_MAX,-DBL_MAX);
+                    for (const FNode* Support : Below)
+                    {
+                        Min.X = FMath::Min(Min.X,Support->Center.X);
+                        Min.Y = FMath::Min(Min.Y,Support->Center.Y);
+                        Max.X = FMath::Max(Max.X,Support->Center.X);
+                        Max.Y = FMath::Max(Max.Y,Support->Center.Y);
+                    }
+                    bStable = Below.Num() >= 2 && Min.X <= .01 && Min.Y <= .01 && Max.X >= -.01 && Max.Y >= -.01;
+                }
                 if (Kind == EPart::Block) bStable &= Node.Weight <= Node.Capacity;
-                if (Kind == EPart::Post) bStable &= Node.Weight <= 16;
-                if (Kind == EPart::Wall) bStable &= Node.Weight <= 36;
-                if (Kind == EPart::Beam) bStable &= Node.Weight <= 20;
+                if (Kind == EPart::Post) bStable &= Node.Weight <= Load::PostKN;
+                if (Kind == EPart::Wall) bStable &= Node.Weight <= Load::WallKN;
+                if (Kind == EPart::Beam) bStable &= Node.Weight <= Load::BeamKN;
                 if (Below.Num() == 1 && (Kind == EPart::Roof || Kind == EPart::Beam))
                 {
                     const double Torque = (Node.FirstMoment - Below[0]->Center * Node.Weight).Size() / 100;
-                    bStable &= Torque <= 18;
+                    bStable &= Torque <= Load::MomentKNm;
                 }
                 if (!bStable)
                 {
@@ -173,6 +239,14 @@ namespace GH::Building
                     Support->FirstMoment += Node.FirstMoment / Below.Num();
                 }
             }
+            // 未出队的构件存在循环依赖，不能由环内成员相互承重。
+            for (auto& Node : Nodes)
+                if (!Node.bFailed && Node.Above)
+                {
+                    Node.bFailed = true;
+                    if (Failed) Failed->Add(Node.Index);
+                    bChanged = true;
+                }
             return bChanged;
         }
     }
@@ -186,8 +260,10 @@ namespace GH::Building
             Nodes.Add(FNode{&P, Index, FVector2D(Local.X, Local.Y)});
         };
         for (int32 I = 0; I < Pieces.Num(); ++I)
-            if (Pieces[I].Fixed() && Pieces[I].Floor.Equals(Floor,.01)) Add(Pieces[I],I);
+            if (Pieces[I].Fixed() && Pieces[I].Floor.Equals(Floor,.01) &&
+                (!Candidate || Pieces[I].FloorId == Candidate->FloorId)) Add(Pieces[I],I);
         if (Candidate) Add(*Candidate, Pieces.Num());
+        Nodes.Sort([](const FNode& A, const FNode& B) { return A.Part->Id < B.Part->Id; });
 
         FCuts Cuts;
         TArray<int32> Failed;
@@ -228,7 +304,7 @@ namespace GH::Building
             for (const FNode& Upper : Nodes)
             {
                 const auto& Part = *Upper.Part;
-                if (!Upper.bFailed && Part.Kind == EPart::Foundation && Part.Contacts)
+                if (!Upper.bFailed && IsRoot(Part.Kind) && Part.Contacts)
                     Anchors.push_back(Part.Id);
                 // 失稳构件不能通过上层反向悬挂。两端都脱落时，仍保留未断裂的内部接头。
                 for (const FNode& Lower : Nodes)
@@ -279,13 +355,17 @@ namespace GH::Building
         if (Nodes.IsEmpty()) return {};
         // 按稳定 ID 固定分力求和顺序。数组重排不会改变临界载荷或输出组序。
         Nodes.Sort([](const FNode& A, const FNode& B) { return A.Part->Id < B.Part->Id; });
-        // 只在涉及柱脚战损时切换裁决。开发构建从同一初始状态复算两条路径，比较静载收敛后的分组。
-        const bool bDirected = !Broken.IsEmpty() || Nodes.ContainsByPredicate([](const FNode& N)
+        // 新结构从首次建造起仅沿有效方向支撑。原单层场景继续做 D1/D3 对照。
+        const bool bLayered = Nodes.ContainsByPredicate([](const FNode& Node)
+        {
+            return Node.Part->Kind >= EPart::Deck || Node.Part->Level;
+        });
+        const bool bDirected = bLayered || !Broken.IsEmpty() || Nodes.ContainsByPredicate([](const FNode& N)
         {
             return N.Part->JointDamageA || N.Part->JointDamageB;
         });
 #if WITH_DEV_AUTOMATION_TESTS
-        if (Nodes.ContainsByPredicate([](const FNode& N) { return N.Part->Kind == EPart::Post; }))
+        if (!bLayered && Nodes.ContainsByPredicate([](const FNode& N) { return N.Part->Kind == EPart::Post; }))
         {
             auto Shadow = Nodes;
             const auto Legacy = SolveGroups(Shadow, Broken, false);

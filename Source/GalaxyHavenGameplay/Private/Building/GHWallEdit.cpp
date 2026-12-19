@@ -62,7 +62,7 @@ namespace GH::Building
             {
                 auto& Beam = Pending[I];
                 if (!Beam.Fixed() || Beam.Kind != EPart::Beam || Beam.FloorId != Original.FloorId ||
-                    Beam.Slot != Original.Slot) continue;
+                    Beam.HostId != Original.HostId || Beam.Slot != Original.Slot) continue;
                 const int32 Removed = Beam.BrokenSupports.RemoveAll([&](int32 Id)
                 {
                     return Id != NewTop && WallParts.Contains(Id);
@@ -97,13 +97,16 @@ namespace GH::Building
             LastId = FMath::Max(LastId, Part.Id);
             if (bCreate)
             {
-                if (!Part.Fixed() || Part.FloorId != TargetId) continue;
-                if (Part.Kind == EPart::Wall && Part.Slot == NewSlot) return EPlacement::Occupied;
-                if (Part.Kind == EPart::Foundation)
+                if (!Part.Fixed()) continue;
+                if (Part.Kind == EPart::Wall && Part.Slot == NewSlot &&
+                    (Part.HostId ? Part.HostId : Part.FloorId) == TargetId) return EPlacement::Occupied;
+                if (Part.Id == TargetId && (Part.Kind == EPart::Foundation || IsDeck(Part.Kind)))
                 {
                     First.Kind = EPart::Wall;
                     First.Floor = Part.Floor;
-                    First.FloorId = Part.Id;
+                    First.FloorId = Part.FloorId;
+                    First.HostId = IsDeck(Part.Kind) ? Part.Id : 0;
+                    First.Level = First.HostId ? 1 : 0;
                     First.Slot = NewSlot;
                 }
                 continue;
@@ -162,11 +165,20 @@ namespace GH::Building
             if (!Part.Fixed() || Part.Kind == EPart::Foundation) continue;
             // 积木伤害由专用命中工具结算。旧爆破只处理原有构件。
             if (Part.Kind == EPart::Block) continue;
-            if (!Part.Floor.IsValid() || Part.Kind > EPart::Roof) return EPlacement::Invalid;
+            if (!Part.Floor.IsValid() || Part.Kind > EPart::Decor) return EPlacement::Invalid;
             const FTransform Pose = Part.Pose();
             if (Part.Kind != EPart::Wall)
             {
-                if (FVector::DistSquared(Center, Pose.GetLocation()) <= Limit) Next.Changed.Add(I);
+                // 新模板按实心子盒计算最近距离，避免穿过楼梯口时命中整块包络。
+                if (Part.Kind > EPart::Block)
+                {
+                    const auto Local = Pose.InverseTransformPosition(Center);
+                    if (Part.CollisionBoxes().ContainsByPredicate([&](const auto& Shape)
+                        {
+                            return FBox::BuildAABB(Shape.Center, Shape.Extent).ComputeSquaredDistanceToPoint(Local) <= Limit;
+                        })) Next.Changed.Add(I);
+                }
+                else if (FVector::DistSquared(Center, Pose.GetLocation()) <= Limit) Next.Changed.Add(I);
                 continue;
             }
             // 按原墙可编辑包络粗筛。不逐盒收集，避免同一原墙重复切割或漏掉远端支撑。

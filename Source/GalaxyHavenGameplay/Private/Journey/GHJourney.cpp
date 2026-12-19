@@ -1,5 +1,6 @@
 #include "Journey/GHJourney.h"
 #include "Combat/GHTrainingBeast.h"
+#include "Components/BoxComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -159,6 +160,29 @@ AGHFieldStation::AGHFieldStation()
     bAlwaysRelevant = true;
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.TickInterval = .25f;
+}
+
+void AGHFieldStation::SetMillFloor(int32 Id)
+{
+    check(HasAuthority() && Id > 0 && !FloorId);
+    FloorId = Id;
+    RefreshWorkArea();
+}
+
+void AGHFieldStation::RefreshWorkArea()
+{
+    if (!FloorId || WorkArea) return;
+    // 工单设备只保留施工空间，不阻挡角色移动、选中地基或绞盘视线。
+    WorkArea = NewObject<UBoxComponent>(this);
+    WorkArea->SetupAttachment(GetRootComponent());
+    WorkArea->SetRelativeLocation(FVector(0,0,WorkHeight));
+    WorkArea->InitBoxExtent(WorkExtent());
+    WorkArea->SetCollisionObjectType(ECC_WorldDynamic);
+    WorkArea->SetCollisionResponseToAllChannels(ECR_Ignore);
+    WorkArea->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Overlap);
+    WorkArea->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    WorkArea->SetGenerateOverlapEvents(false);
+    WorkArea->RegisterComponent();
 }
 
 void AGHFieldStation::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const

@@ -18,6 +18,7 @@ namespace GH::Building
         void AddDebris(AGHBuildingDebris& Group, UMaterialInterface* Material);
         void ShowPreview(AActor& Scene, UMaterialInterface* Material, const FPiece& Piece, EOutline Style,
             const AGHBuildingDebris* Group = nullptr);
+        void ShowAlignment(AActor& Scene, UMaterialInterface* Material, const FPiece& Reference, const FPiece& Piece);
         void ShowJoint(AActor& Scene, UMaterialInterface* Material, const FPiece& Post, uint8 Index);
         void ShowBlast(AActor& Scene, UMaterialInterface* Material, const FTransform& Sphere);
         void ShowWinchPoint(AActor& Scene, UMaterialInterface* Material, FVector Hit, const FVector* First);
@@ -30,10 +31,12 @@ namespace GH::Building
         FVector PreviewExtent = FVector::ZeroVector;
         TWeakObjectPtr<UDynamicMeshComponent> Preview;
         TWeakObjectPtr<UDynamicMeshComponent> Guide;
+        TWeakObjectPtr<UDynamicMeshComponent> Alignment;
         TArray<TWeakObjectPtr<UDynamicMeshComponent>> Anchors;
         TArray<TWeakObjectPtr<UDynamicMeshComponent>> Ropes;
         int32 PreviewGroupId = 0;
         EPart PreviewKind = EPart::Foundation;
+        bool bPreviewPlaced = false;
         TArray<uint8> PreviewCells;
         EOutline PreviewStyle = EOutline::Blocked;
     };

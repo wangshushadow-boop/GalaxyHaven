@@ -169,6 +169,28 @@ namespace GH::Building
             else
             {
                 Outline(Part, nullptr);
+                if (Part.Kind != EPart::Block && !Part.Body.IsValid() && Part.Cells.IsEmpty())
+                {
+                    // 箭头随局部 X 转向。楼梯的两跑相反，标记落在入口踏步上。
+                    const FVector Size = Part.Extent();
+                    FVector Start(0,0,Size.Z + 5);
+                    if (Part.Kind == EPart::StairDeck || Part.Kind == EPart::Stairs)
+                    {
+                        const auto Boxes = Part.CollisionBoxes();
+                        const auto& Entry = Boxes[0];
+                        Start = Entry.Center + FVector(0,0,Entry.Extent.Z + 5);
+                        if (Part.Kind == EPart::StairDeck) Start.Y = (Boxes[2].Center.Y + Boxes[2].Extent.Y) * .5;
+                    }
+                    const FColor Arrow(255,199,84);
+                    Box(Start, FVector(20,2,1.5), Arrow);
+                    for (double Side : {-1.,1.})
+                    {
+                        const FTransform Wing(FQuat(FVector::UpVector, Side * .65), Start + FVector(12,-Side*6,0));
+                        Box(FVector::ZeroVector, FVector(11,2,1.5), Arrow, &Wing);
+                    }
+                    const double PivotX = Part.Kind == EPart::Fence ? -Size.X : 0.;
+                    Box(FVector(PivotX,0,-Size.Z + 3), FVector(5), Arrow);
+                }
                 if (Part.Kind == EPart::Block && *Preview == EOutline::Ready)
                     Block::DrawMesh(Part.Cells, true, BlockQuad);
             }
@@ -200,11 +222,54 @@ namespace GH::Building
             }
             return Mesh;
         }
+        if (IsDeck(Part.Kind) || Part.Kind == EPart::Stairs)
+        {
+            // 整板、开口板和楼梯复用实际支撑形状。静态与残件都不会封住洞口。
+            const bool bSteps = Part.Kind == EPart::Stairs;
+            for (const auto& Bounds : Part.CollisionBoxes())
+            {
+                const FVector P = Bounds.Center;
+                const FVector Size = Bounds.Extent;
+                Box(P, Size - FVector(.3), Metal);
+                const FVector Top = P + FVector(0,0,Size.Z - .6);
+                Box(Top, FVector(Size.X - .6, Size.Y - .6, .6), bSteps ? Edge : Ivory);
+                if (bSteps)
+                {
+                    const double Side = P.Y > 0 ? 1. : -1.;
+                    Box(Top + FVector(Side*(Size.X - 2),0,.6), FVector(1.8,Size.Y - 1,.4), Orange);
+                }
+                else
+                    for (int32 S : {-1,1})
+                        Box(Top + FVector(0,S*(Size.Y-4),.6), FVector(Size.X-1,2,.4), Edge);
+            }
+            return Mesh;
+        }
         if (Part.Kind != EPart::Block) Box(FVector(0), E - FVector(1), Metal);
         switch (Part.Kind)
         {
         case EPart::Block:
             Block::DrawMesh(Part.Cells, false, BlockQuad);
+            break;
+        case EPart::Deck:
+        case EPart::StairDeck:
+        case EPart::Stairs:
+            break; // 以上三种已按子盒生成。
+        case EPart::Fence:
+        {
+            const double Width = E.X / 6;
+            for (int32 I = 0; I < 6; ++I)
+                Box(FVector((2*I-5)*Width,0,-5), FVector(Width-1,E.Y,E.Z-9), I%2 ? Edge : Glass);
+            Box(FVector(0,0,E.Z-6), FVector(E.X,E.Y,5), Orange);
+            for (int32 S : {-1,1})
+                Box(FVector(S*(E.X-8),0,0), FVector(7,E.Y,E.Z), Ivory);
+            break;
+        }
+        case EPart::Decor:
+            Box(FVector(0,0,-E.Z*.65), FVector(E.X,E.Y,E.Z*.35), Edge);
+            Box(FVector(0,0,E.Z*.84), FVector(E.X,E.Y,E.Z*.16), Ivory);
+            Box(FVector(E.X-1,0,0), FVector(1,E.Y*.62,E.Z*.16), Light);
+            for (int32 S : {-1,1})
+                Box(FVector(0,S*E.Y*.7,0), FVector(E.X,2,E.Z), Orange);
             break;
         case EPart::Foundation:
         case EPart::Roof:
@@ -337,6 +402,7 @@ namespace GH::Building
 
     void FBuildingView::ShowMarker(AActor& Scene, UMaterialInterface* Material, EOutline Style, const FTransform& Pose)
     {
+        if (Alignment.IsValid()) Alignment->SetVisibility(false);
         if (!Preview.IsValid() || PreviewStyle != Style)
         {
             EnsurePreview(Scene, Material);
@@ -365,13 +431,16 @@ namespace GH::Building
     void FBuildingView::ShowPreview(AActor& Scene, UMaterialInterface* Material, const FPiece& Piece, EOutline Style,
         const AGHBuildingDebris* Group)
     {
+        if (Alignment.IsValid() && (!Piece.GuideId || Group)) Alignment->SetVisibility(false);
         const int32 GroupId = Group ? Group->GetGroupId() : 0;
         if (!Preview.IsValid() || PreviewGroupId != GroupId || Style != PreviewStyle ||
-            (!Group && (PreviewKind != Piece.Kind || PreviewExtent != Piece.Extent() || PreviewCells != Piece.Cells)))
+            (!Group && (PreviewKind != Piece.Kind || PreviewExtent != Piece.Extent() ||
+                bPreviewPlaced != Piece.Body.IsValid() || PreviewCells != Piece.Cells)))
         {
             EnsurePreview(Scene, Material);
             PreviewGroupId = GroupId;
             PreviewKind = Piece.Kind;
+            bPreviewPlaced = Piece.Body.IsValid();
             PreviewExtent = Piece.Extent();
             PreviewCells = Piece.Cells;
             PreviewStyle = Style;
@@ -385,6 +454,48 @@ namespace GH::Building
     static FTransform RopeTransform(FVector A, FVector B)
     {
         return FTransform(FRotationMatrix::MakeFromX(B-A).ToQuat(), (A+B)*.5, FVector(FVector::Distance(A,B)*.5,1,1));
+    }
+
+    void FBuildingView::ShowAlignment(AActor& Scene, UMaterialInterface* Material, const FPiece& Reference, const FPiece& Piece)
+    {
+        if (!Alignment.IsValid())
+        {
+            Alignment = MakeVisual(Scene, Material);
+            Alignment->ComponentTags.Add(TEXT("HomePlacementGuide"));
+            Alignment->SetMesh(MakeMesh({}, EOutline::Guide));
+            Alignment->RegisterComponent();
+        }
+        const auto Pose = Piece.Pose();
+        FVector A, B;
+        if (Piece.Kind == EPart::Fence)
+        {
+            // 防御墙以起点转向，连接线与新段方向一致。
+            A = Pose.TransformPosition(FVector(-Piece.Extent().X,0,Piece.Extent().Z + 6));
+            B = Pose.TransformPosition(FVector(Piece.Extent().X,0,Piece.Extent().Z + 6));
+        }
+        else
+        {
+            if (Piece.GuideAxis < 0 || Piece.GuideAxis > 1) return Alignment->SetVisibility(false);
+            const int32 Axis = Piece.GuideAxis, Along = 1 - Axis;
+            const FVector Other = Piece.Floor.InverseTransformPosition(Reference.Pose().GetLocation());
+            FVector Point = Piece.Floor.InverseTransformPosition(Pose.GetLocation());
+            const FVector AlignmentAxis = Pose.InverseTransformVector(
+                Piece.Floor.GetUnitAxis(Axis ? EAxis::Y : EAxis::X));
+            const FVector Size = Piece.Extent();
+            const double Radius = FMath::Abs(AlignmentAxis.X)*Size.X + FMath::Abs(AlignmentAxis.Y)*Size.Y;
+            // 同心时画中心线，贴边时画接触边，不能把两个物品的中心斜接起来。
+            const double Delta = Other[Axis] - Point[Axis];
+            if (FMath::Abs(Delta) > .5) Point[Axis] += FMath::Sign(Delta)*Radius;
+            Point.Z += Size.Z + 5;
+            FVector End = Point;
+            Point[Along] = FMath::Min(Other[Along], End[Along]) - Radius;
+            End[Along] = FMath::Max(Other[Along], End[Along]) + Radius;
+            A = Piece.Floor.TransformPosition(Point);
+            B = Piece.Floor.TransformPosition(End);
+        }
+        const bool bVisible = !A.Equals(B,.01);
+        if (bVisible) Alignment->SetWorldTransform(RopeTransform(A, B));
+        Alignment->SetVisibility(bVisible);
     }
 
     void FBuildingView::ShowWinchPoint(AActor& Scene, UMaterialInterface* Material, FVector Hit, const FVector* First)
@@ -443,6 +554,7 @@ namespace GH::Building
 
     void FBuildingView::HidePreview()
     {
+        if (Alignment.IsValid()) Alignment->SetVisibility(false);
         if (Preview.IsValid()) Preview->SetVisibility(false);
         if (Guide.IsValid()) Guide->SetVisibility(false);
     }

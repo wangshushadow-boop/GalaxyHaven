@@ -31,7 +31,7 @@ public:
     // 地表视图只在左键拖动和环视时捕获鼠标。以 Slate 当前捕获为准。
     bool IsMouseLook() const { return bWalking && !bBagOpen && !bCampOpen && !bPressed && !bToolOrbit && HasMouseCapture(); }
     FReply PressEntry(GH::Pack::EEntry Entry, const FPointerEvent& Mouse);
-    FReply ToggleBag();
+    FReply ToggleBag(GH::Pack::EPage Page = GH::Pack::EPage::All);
     FText PackNotice() const { return BagNotice; }
     GH::Pack::EEntry HeldEntry() const;
     virtual void Tick(const FGeometry& Geometry, double CurrentTime, float DeltaTime) override;
@@ -81,8 +81,28 @@ private:
     TWeakObjectPtr<AGHGroundItem> NearbyItem;
     double NextPickupScan = 0;
     bool bPulling = false;
-    int32 DragTurns = 0;
-    int32 DragLift = 0;
+    // 拖出预览不覆盖当前工具的角度和手选接点，取消后仍可继续原工具。
+    struct FPlacementInput
+    {
+        int32 Turns = 0;
+        int32 LiftSteps = 0;
+        int32 Rotation = 0;
+        int32 GuideId = 0;
+        int32 PreferredSlot = INDEX_NONE;
+        int32 LastSlot = INDEX_NONE;
+        int32 TargetId = 0;
+        int32 HostId = 0;
+        int32 Level = 0;
+        void ReleaseSnap()
+        {
+            GuideId = TargetId = HostId = Level = 0;
+            LastSlot = PreferredSlot = INDEX_NONE;
+        }
+    };
+    FPlacementInput Placement, DragPlacement;
+    void AdjustPlacement(GH::Building::EPart Kind, int32 Step, bool bRotate, bool bLift);
+    static int32 SlotCount(GH::Building::EPart Kind);
+    static bool FreePlacement(GH::Building::EPart Kind);
     bool bBagOpen = false;
     bool bCampOpen = false;
     int32 MeleeId = 0;
@@ -132,7 +152,7 @@ private:
     bool CanRotate() const
     {
         return ActionMode == EGHBuildAction::Cut || ActionMode == EGHBuildAction::StrikeJoint || IsGridTool() ||
-            (ActionMode == EGHBuildAction::Place && Part != GH::Building::EPart::Roof);
+            (ActionMode == EGHBuildAction::Place && Part != GH::Building::EPart::Stairs);
     }
     FText GridModeName() const;
     void AimWall(FVector Aim, FGHBuildRequest* Start);
@@ -140,11 +160,14 @@ private:
     EOpening Opening = EOpening::Door;
     bool IsOpening() const { return ActionMode == EGHBuildAction::Cut && Opening != EOpening::Free; }
     FReply SelectOpening(EOpening Shape);
-    FReply RotatePart(int32 Step = 1);
+    FReply RotatePart(int32 Step = 1, bool bRotate = false, bool bLift = false);
     void ContinuePlacement();
     int32 HeldPlacement = 0;
     FGHBuildRequest LastPlacement;
     double NextPlacement = 0;
+    double PlacementDeadline = 0;
+    int32 PendingPlacement = 0;
+    int32 SubmitPlacement(const FGHBuildRequest& Request);
     void ClearBuildPreview();
     void AimBuilding(FVector Eye, FVector Aim, FVector2D Position);
     GH::Building::FBuildingView Buildings;
@@ -155,8 +178,6 @@ private:
     bool bBuilding = false;
     EGHBuildAction ActionMode = EGHBuildAction::Place;
     uint8 JointIndex = 0;
-    int32 Turns = 0;
-    int32 LiftSteps = 0;
     using FTerrainBrush = GH::Planet::FTerrainBrush;
     FTerrainBrush Brushes[3] = {GH::Planet::ETool::Dig, GH::Planet::ETool::Fill, GH::Planet::ETool::Tunnel};
     bool bToolOrbit = false;

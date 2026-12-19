@@ -23,32 +23,86 @@ namespace GH::Pack
 {
     using namespace GH::ChartStyle;
 
+    // 新模板只出现在建造页，不占背包格，也不参与材料交易。
+    using Building::EPart;
+    struct FPartChoice
+    {
+        EEntry Item;
+        EPart Kind;
+        const TCHAR* Tag = nullptr;
+        const TCHAR* Name = nullptr;
+    };
+    static constexpr FPartChoice Parts[] = {
+        {EEntry::Foundation, EPart::Foundation},
+        {EEntry::Wall, EPart::Wall},
+        {EEntry::Post, EPart::Post},
+        {EEntry::Beam, EPart::Beam},
+        {EEntry::Roof, EPart::Roof},
+        {EEntry::Deck, EPart::Deck, TEXT("Deck"), TEXT("整楼板")},
+        {EEntry::StairDeck, EPart::StairDeck, TEXT("StairDeck"), TEXT("楼梯口板")},
+        {EEntry::Stairs, EPart::Stairs, TEXT("Stairs"), TEXT("楼梯")},
+        {EEntry::Fence, EPart::Fence, TEXT("Fence"), TEXT("防御墙")},
+        {EEntry::Decor, EPart::Decor, TEXT("Decor"), TEXT("摆件")}
+    };
+
+    static const FPartChoice* FindPart(EEntry Item)
+    {
+        for (const auto& Choice : Parts)
+            if (Choice.Item == Item) return &Choice;
+        return nullptr;
+    }
+
+    TOptional<EPart> PartFor(EEntry Item)
+    {
+        if (const auto* Choice = FindPart(Item)) return Choice->Kind;
+        return {};
+    }
+
+    EEntry EntryFor(EPart Part)
+    {
+        for (const auto& Choice : Parts)
+            if (Choice.Kind == Part) return Choice.Item;
+        return EEntry::Empty;
+    }
+
+    bool CatalogTemplate(EEntry Item)
+    {
+        const auto* Choice = FindPart(Item);
+        return Choice && Choice->Tag;
+    }
+
+    bool Draggable(EEntry Item)
+    {
+        return Item <= EEntry::Copper || FindPart(Item);
+    }
+
     struct FSlotInfo
     {
         const TCHAR* Tag;
         const TCHAR* Name;
-        const TCHAR* Key;
     };
 
     static constexpr FSlotInfo Slots[] = {
-        {TEXT("Foundation"),TEXT("地基"),TEXT("1")}, {TEXT("Wall"),TEXT("墙壁"),TEXT("2")},
-        {TEXT("Post"),TEXT("立柱"),TEXT("3")}, {TEXT("Beam"),TEXT("横梁"),TEXT("4")},
-        {TEXT("Roof"),TEXT("屋顶"),TEXT("5")}, {TEXT("Dismantle"),TEXT("拆除"),TEXT("6")},
-        {TEXT("CutWall"),TEXT("开洞"),TEXT("7")}, {TEXT("PatchWall"),TEXT("补墙"),TEXT("8")},
-        {TEXT("GridWall"),TEXT("墙格"),TEXT("9")}, {TEXT("Blast"),TEXT("爆破"),TEXT("0")},
-        {TEXT("Winch"),TEXT("绞盘"),TEXT("T")}, {TEXT("Block"),TEXT("积木"),TEXT("G")},
-        {TEXT("PackDig"),TEXT("挖掘镐"),TEXT("")}, {TEXT("PackFill"),TEXT("填土铲"),TEXT("")},
-        {TEXT("PackTunnel"),TEXT("钻机"),TEXT("")}, {TEXT("PackGun"),TEXT("试射枪"),TEXT("")},
-        {TEXT("PackEmpty"),TEXT("空手"),TEXT("X")}, {TEXT("PackChest"),TEXT("私人箱子"),TEXT("")},
-        {TEXT("Helmet"),TEXT("头盔"),TEXT("")}, {TEXT("Armor"),TEXT("护甲"),TEXT("")},
-        {TEXT("Gloves"),TEXT("手套"),TEXT("")}, {TEXT("Guards"),TEXT("护腿"),TEXT("")},
-        {TEXT("Pendant"),TEXT("饰品"),TEXT("")}, {TEXT("Backpack"),TEXT("背包"),TEXT("")},
-        {TEXT("Shield"),TEXT("护盾"),TEXT("")}, {TEXT("Boots"),TEXT("靴子"),TEXT("")}
+        {TEXT("Foundation"),TEXT("地基")}, {TEXT("Wall"),TEXT("墙壁")},
+        {TEXT("Post"),TEXT("立柱")}, {TEXT("Beam"),TEXT("横梁")},
+        {TEXT("Roof"),TEXT("屋顶")}, {TEXT("Dismantle"),TEXT("拆除")},
+        {TEXT("CutWall"),TEXT("开洞")}, {TEXT("PatchWall"),TEXT("补墙")},
+        {TEXT("GridWall"),TEXT("墙格")}, {TEXT("Blast"),TEXT("爆破")},
+        {TEXT("Winch"),TEXT("绞盘")}, {TEXT("Block"),TEXT("积木")},
+        {TEXT("PackDig"),TEXT("挖掘镐")}, {TEXT("PackFill"),TEXT("填土铲")},
+        {TEXT("PackTunnel"),TEXT("钻机")}, {TEXT("PackGun"),TEXT("试射枪")},
+        {TEXT("PackEmpty"),TEXT("空手")}, {TEXT("PackChest"),TEXT("私人箱子")},
+        {TEXT("Helmet"),TEXT("头盔")}, {TEXT("Armor"),TEXT("护甲")},
+        {TEXT("Gloves"),TEXT("手套")}, {TEXT("Guards"),TEXT("护腿")},
+        {TEXT("Pendant"),TEXT("饰品")}, {TEXT("Backpack"),TEXT("背包")},
+        {TEXT("Shield"),TEXT("护盾")}, {TEXT("Boots"),TEXT("靴子")}
     };
     static_assert(UE_ARRAY_COUNT(Slots) == int32(EEntry::Boots) - int32(EEntry::Foundation) + 1);
 
     FText Label(EEntry Entry)
     {
+        if (const auto* Choice = FindPart(Entry); Choice && Choice->Name)
+            return FText::FromString(Choice->Name);
         if (Entry == EEntry::SurveyPack) return INVTEXT("勘探背包");
         const auto Material = MaterialIndex(Entry);
         if (Material != Inventory::ResourceCount) return FText::FromString(Inventory::Resources[Material].Name);
@@ -121,11 +175,19 @@ namespace GH::Pack
 
     TSharedRef<SWidget> SFieldPack::Art(EEntry Item,float Size)
     {
+        if (CatalogTemplate(Item)) return SNew(SItemArt,TAttribute<EEntry>(Item),Size);
         const auto& Icon = Icons[int32(Item)];
         if (Icon.GetResourceObject())
             return SNew(SBox).WidthOverride(Size*1.24f).HeightOverride(Size)
                 [SNew(SImage).Image(&Icon).Visibility(EVisibility::HitTestInvisible)];
         return SNew(SItemArt,TAttribute<EEntry>(Item),Size);
+    }
+
+    TSharedRef<SWidget> SFieldPack::BuildIcon(EEntry Item)
+    {
+        return SNew(SVerticalBox)
+            + SVerticalBox::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)[Art(Item,27)]
+            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[Caption(*Label(Item).ToString(),10,Cyan)];
     }
 
     TSharedRef<SWidget> SFieldPack::MakeTile(int32 Index)
@@ -145,7 +207,9 @@ namespace GH::Pack
         else if (Item == EEntry::SurveyPack) TileTag = TEXT("SurveyPack");
         else if (Cell.Count) TileTag = Slots[int32(Item)-int32(EEntry::Foundation)].Tag;
         auto Content = SNew(SOverlay);
-        if (Cell.Count || bWear)
+        if (!bWear && Cell.Count && ((Item >= EEntry::Foundation && Item <= EEntry::Block) || Item == EEntry::Chest))
+            Content->AddSlot()[BuildIcon(Item)];
+        else if (Cell.Count || bWear)
         {
             Content->AddSlot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(0,0,0,bWear ? 16 : 0)
             [
@@ -165,9 +229,6 @@ namespace GH::Pack
                         return FText::AsNumber(LeftCount);
                     })
                 ];
-            else if (!bWear && Item >= EEntry::Dismantle && Item <= EEntry::Block)
-                Content->AddSlot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(3,0)
-                    [Caption(Slots[int32(Item)-int32(EEntry::Foundation)].Key,9,Muted)];
         }
         auto Tile = SAssignNew(Tiles[Index],SBorder).Tag(FName(*TileTag)).Padding(2)
             .Cursor(EMouseCursor::Hand)
@@ -185,10 +246,10 @@ namespace GH::Pack
     {
         switch (Tab)
         {
-        case 1: return MaterialIndex(Item) != Inventory::ResourceCount;
-        case 2: return Item >= EEntry::Dig && Item <= EEntry::Gun;
-        case 3: return WearSlot(Item) != INDEX_NONE;
-        case 4: return (Item >= EEntry::Foundation && Item <= EEntry::Block) || Item == EEntry::Chest;
+        case EPage::Materials: return MaterialIndex(Item) != Inventory::ResourceCount;
+        case EPage::Tools: return Item >= EEntry::Dig && Item <= EEntry::Gun;
+        case EPage::Equipment: return WearSlot(Item) != INDEX_NONE;
+        case EPage::Building: return (Item >= EEntry::Foundation && Item <= EEntry::Block) || Item == EEntry::Chest;
         default: return true;
         }
     }
@@ -212,10 +273,30 @@ namespace GH::Pack
         };
         const int32 Capacity = Layout().Capacity();
         for (int32 I = 0; I < Capacity; ++I)
-            if (!Tab || Matches(Layout().Slots[BagSlot(I)].Item())) Add(BagSlot(I));
+            if (Matches(Layout().Slots[BagSlot(I)].Item())) Add(BagSlot(I));
+        if (Tab == EPage::Building && View)
+        {
+            for (const auto& Choice : Parts)
+            {
+                if (!Choice.Tag) continue;
+                Grid->AddSlot(N%6,N/6)
+                [
+                    SNew(SBorder).Tag(FName(Choice.Tag)).Cursor(EMouseCursor::Hand).Padding(1)
+                    .BorderImage(Card()).ToolTipText(INVTEXT("单击选择，或拖出背包放置一次"))
+                    .OnMouseButtonDown_Lambda([this,Item=Choice.Item](const FGeometry&,const FPointerEvent& Mouse)
+                    {
+                        if (DismissSplit()) return FReply::Handled();
+                        if (Mouse.GetEffectingButton() == EKeys::RightMouseButton) return View->UseEntry(Item);
+                        return View->PressEntry(Item,Mouse);
+                    })
+                    [BuildIcon(Choice.Item)]
+                ];
+                ++N;
+            }
+        }
         // 分类只筛选视图，空格仍对应同一组真实格子，绝不移动被隐藏的物品。
-        if (Tab)
-            for (int32 I = 0; I < Capacity; ++I)
+        if (Tab != EPage::All)
+            for (int32 I = 0; I < Capacity && N < Capacity; ++I)
                 if (!Layout().Slots[BagSlot(I)].Count) Add(BagSlot(I));
         while (N < Capacity)
         {
@@ -237,6 +318,8 @@ namespace GH::Pack
         for (int32 I = 0; I < Total; ++I)
             if (Tiles[I] && Tiles[I]->IsHovered()) { Index = I; break; }
         if (!View) return INVTEXT("拖动换位    Shift 取半    Ctrl 取一    地表使用");
+        if (Tab == EPage::Building && Selected == INDEX_NONE && Index == INDEX_NONE)
+            return INVTEXT("左键选构件   ·   滚轮转向   ·   再点左键放置");
         if (!Layout().Slots.IsValidIndex(Index)) return INVTEXT("右键使用    Shift 取半    Ctrl 取一    X 收起");
         const auto& Slot = Layout().Slots[Index];
         if (!Slot.Count) return INVTEXT("右键使用    Shift 取半    Ctrl 取一    X 收起");
@@ -253,7 +336,7 @@ namespace GH::Pack
         const TCHAR* Help = IsWearSlot(Index) ? TEXT("单击卸下") : WearSlot(Item) != INDEX_NONE ? TEXT("单击穿戴") :
             MaterialIndex(Item) != Inventory::ResourceCount && Item > EEntry::Copper ? TEXT("加工材料   Shift 取半   Ctrl 取一") :
             Item < EEntry::Foundation ? TEXT("右键使用   Shift 取半   Ctrl 取一") :
-            Item <= EEntry::Roof ? TEXT("单击连续建造   拖出放置") : TEXT("单击使用");
+            PartFor(Item).IsSet() ? TEXT("左键选中后点地放置   拖出放一件") : TEXT("单击使用");
         return FText::FromString(FString::Printf(TEXT("%s    ·    %s"),*Label(Item).ToString(),Help));
     }
 
@@ -358,22 +441,24 @@ namespace GH::Pack
                 .Tag(FName(*FString::Printf(TEXT("BagTab%d"),I)))
                 .HAlign(HAlign_Fill).VAlign(VAlign_Fill).ContentPadding(0)
                 .OnClicked_Lambda([this,I]{
-                    Tab=I;
+                    Tab = EPage(I);
                     ResetDrag();
                     Selected=INDEX_NONE;
                     Message=FText::GetEmpty();
                     if (View) View->BagNotice=FText::GetEmpty();
                     FillGrid();
+                    // 切换分类后仍由地表视图处理关包和工具按键。
+                    if (View) return FReply::Handled().SetUserFocus(View->AsShared());
                     return FReply::Handled();
                 })
                 [
                     SNew(SVerticalBox)
                     + SVerticalBox::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
                     [SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",13)).Text(FText::FromString(Names[I]))
-                        .ColorAndOpacity_Lambda([this,I]{ return FSlateColor(Tab == I ? Cyan : Light); })]
+                        .ColorAndOpacity_Lambda([this,I]{ return FSlateColor(Tab == EPage(I) ? Cyan : Light); })]
                     + SVerticalBox::Slot().AutoHeight().Padding(4,0)
                     [SNew(SBox).HeightOverride(3)[SNew(SImage).Image(FCoreStyle::Get().GetBrush("WhiteBrush"))
-                        .ColorAndOpacity_Lambda([this,I]{ return FSlateColor(Tab == I ? Cyan : FLinearColor::Transparent); })]]
+                        .ColorAndOpacity_Lambda([this,I]{ return FSlateColor(Tab == EPage(I) ? Cyan : FLinearColor::Transparent); })]]
                 ]
             ];
         }

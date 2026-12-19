@@ -287,6 +287,8 @@ namespace GH::JourneyTests
                 const FVector Up = Floor.GetUnitAxis(EAxis::Z);
                 FPiece Preview;
                 FGHBuildRequest Build;
+                if (Local.PreviewBuild(Floor.GetLocation() + Up * 150, -Up, EPart::Decor, 0, Preview, Build, true)
+                    != EPlacement::Occupied) return Fail(TEXT("摆件不得占用锯木厂的操作区"));
                 if (Local.PreviewDismantle(Floor.GetLocation() + Up * 150, -Up, Preview, Build) != EPlacement::Ready)
                     return Fail(TEXT("拆除预览失败"));
                 BuildOperation = Local.SubmitBuild(Build);

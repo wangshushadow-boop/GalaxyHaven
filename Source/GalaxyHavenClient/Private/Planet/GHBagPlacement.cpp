@@ -27,7 +27,7 @@ FReply SGHPlanetView::PressEntry(GH::Pack::EEntry Entry, const FPointerEvent& Mo
         return FReply::Unhandled();
     BagNotice = FText::GetEmpty();
     PressedEntry = Entry;
-    DragTurns = DragLift = 0;
+    DragPlacement = {};
     PressPoint = LastPoint = Mouse.GetScreenSpacePosition();
     // 捕获归地表视图，拖出时隐藏背包也不会丢失松开和取消事件。
     return FReply::Handled().SetUserFocus(SharedThis(this)).CaptureMouse(SharedThis(this));
@@ -46,8 +46,7 @@ FReply SGHPlanetView::CancelEntry()
 FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry)
 {
     using GH::Pack::EEntry;
-    if (Entry >= EEntry::Foundation && Entry <= EEntry::Roof)
-        return SelectPart(GH::Building::EPart(int32(Entry) - int32(EEntry::Foundation)));
+    if (const auto Kind = GH::Pack::PartFor(Entry)) return SelectPart(*Kind);
     switch (Entry)
     {
     case EEntry::Dismantle: return SelectAction(EGHBuildAction::Dismantle);
@@ -105,7 +104,7 @@ FText SGHPlanetView::ActiveTool() const
     using GH::Pack::EEntry;
     switch (ActionMode)
     {
-    case EGHBuildAction::Place: return GH::Pack::Label(EEntry(int32(EEntry::Foundation) + int32(Part)));
+    case EGHBuildAction::Place: return GH::Pack::Label(GH::Pack::EntryFor(Part));
     case EGHBuildAction::Dismantle: return GH::Pack::Label(EEntry::Dismantle);
     case EGHBuildAction::Cut: return GH::Pack::Label(EEntry::Cut);
     case EGHBuildAction::Patch: return GH::Pack::Label(EEntry::Patch);
@@ -133,10 +132,7 @@ void SGHPlanetView::AimEntry(FVector2D Point)
     TGuardValue<bool> BuildingGuard(bBuilding, Entry != EEntry::Soil);
     const uint8 Material = MaterialForEntry(Entry);
     TGuardValue<EGHBuildAction> ActionGuard(ActionMode, Material ? EGHBuildAction::Block : EGHBuildAction::Place);
-    TGuardValue<EPart> PartGuard(Part, Entry >= EEntry::Foundation ?
-        EPart(int32(Entry) - int32(EEntry::Foundation)) : EPart::Foundation);
-    TGuardValue<int32> TurnsGuard(Turns, DragTurns);
-    TGuardValue<int32> LiftGuard(LiftSteps, DragLift);
+    TGuardValue<EPart> PartGuard(Part, GH::Pack::PartFor(Entry).Get(EPart::Foundation));
     TGuardValue<Block::ETool> BlockGuard(BlockTool, Block::ETool::Place);
     TGuardValue<uint8> MaterialGuard(BlockMaterial, Material ? Material : BlockMaterial);
     AimBrush(Point, false);
@@ -155,6 +151,8 @@ FReply SGHPlanetView::DropEntry(FVector2D Point)
         if (!Pack->MovePointer(Point))
         {
             PressedEntry.Reset();
+            if (GH::Pack::CatalogTemplate(Entry))
+                return Distance <= 8 ? UseEntry(Entry) : CancelEntry();
             return Pack->Finish(Point);
         }
         bPulling = true;
@@ -179,14 +177,18 @@ FReply SGHPlanetView::DropEntry(FVector2D Point)
         Walker->Equip(EGHHeldItem::Shovel);
         SubmitBrush();
     }
+    else if (BuildPreview->Action == EGHBuildAction::Place)
+    {
+        if (!SubmitPlacement(*BuildPreview)) return CancelEntry();
+    }
     else if (!Walker->SubmitBuild(*BuildPreview)) return CancelEntry();
     PressedEntry.Reset();
     bPulling = false;
     bResumeLook = false;
     LastPoint = Point;
     auto Reply = UseEntry(Entry);
-    Turns = DragTurns;
-    LiftSteps = DragLift;
+    Placement = DragPlacement;
+    Placement.ReleaseSnap();
     return Reply;
 }
 

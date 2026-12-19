@@ -176,8 +176,10 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
             EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(12,0)
         [
-            SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",14)).ColorAndOpacity(Cyan)
-            .Text_Lambda([this] { return ActiveTool(); })
+            SNew(SButton).Tag(TEXT("ChooseBuildItem")).ButtonStyle(Button()).TextStyle(Action())
+            .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Cyan).ContentPadding(FMargin(9,10))
+            .Text_Lambda([this] { return FText::Format(LOCTEXT("ChooseBuildItem","{0}  ·  换件"), ActiveTool()); })
+            .OnClicked(this,&SGHPlanetView::ToggleBag,GH::Pack::EPage::Building)
         ]
         + SHorizontalBox::Slot().AutoWidth()
         [
@@ -197,10 +199,19 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
                     return JointIndex ? LOCTEXT("SwitchToA","R 切到 A") : LOCTEXT("SwitchToB","R 切到 B");
                 if (ActionMode == EGHBuildAction::Cut) return LOCTEXT("NextOpening","R 换形状");
                 if (IsGridTool()) return FText::Format(LOCTEXT("GridMode","R {0}"), GridModeName());
-                return Part == EPart::Foundation ? LOCTEXT("Turn","R 旋转") : LOCTEXT("Cycle","R 换位");
+                return SlotCount(Part) ? LOCTEXT("Cycle","R 换位") : LOCTEXT("TurnBuild","R 旋转");
             })
             .OnClicked_Lambda([this] { return ActionMode == EGHBuildAction::Winch ?
                 ControlWinch(EGHBuildAction::Reel) : RotatePart(); })
+        ]
+        + SHorizontalBox::Slot().AutoWidth()
+        [
+            SNew(SButton).Tag(TEXT("TurnInPlace")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(6,10))
+            .Visibility_Lambda([this] { return ActionMode == EGHBuildAction::Place && SlotCount(Part) ?
+                EVisibility::Visible : EVisibility::Collapsed; })
+            .IsFocusable(false).ButtonColorAndOpacity(Ink).ForegroundColor(Cyan)
+            .Text_Lambda([this] { return Part == EPart::Post ? INVTEXT("转向 90°") : INVTEXT("翻面"); })
+            .OnClicked_Lambda([this] { return RotatePart(1,true); })
         ]
         + SHorizontalBox::Slot().AutoWidth()
         [
@@ -258,7 +269,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
             SNew(SButton).Tag(TEXT("OpenMaterials")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(12,10))
             .Visibility_Lambda([this] { return bWalking ? EVisibility::Visible : EVisibility::Collapsed; })
             .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Cyan)
-            .Text(INVTEXT("Tab  背包")).OnClicked(this,&SGHPlanetView::ToggleBag)
+            .Text(INVTEXT("Tab  背包")).OnClicked(this,&SGHPlanetView::ToggleBag,GH::Pack::EPage::All)
         ]
         + SHorizontalBox::Slot().AutoWidth().Padding(0,0,7,0)
         [
@@ -483,10 +494,10 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
                     + SHorizontalBox::Slot().AutoWidth().Padding(12,0,0,0)[Hint(INVTEXT("Shift"),LOCTEXT("Sprint","快跑"))]
                     + SHorizontalBox::Slot().AutoWidth().Padding(12,0,0,0)[
                         SNew(SBox).Visibility_Lambda([this] { return !bBuilding ||
-                            (ActionMode == EGHBuildAction::Place && Part == EPart::Foundation) ?
+                            (ActionMode == EGHBuildAction::Place && FreePlacement(Part)) ?
                             EVisibility::HitTestInvisible : EVisibility::Collapsed; })
                         [Hint(INVTEXT("Ctrl"), TAttribute<FText>::CreateLambda([this]
-                        { return bBuilding ? LOCTEXT("FreeGround","按住取消地面吸附") : LOCTEXT("Roll","翻滚"); }))]
+                        { return bBuilding ? LOCTEXT("FreeGround","按住取消吸附") : LOCTEXT("Roll","翻滚"); }))]
                     ]
                     + SHorizontalBox::Slot().AutoWidth().Padding(12,0,0,0)
                     [
@@ -518,6 +529,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
                             if (ActionMode == EGHBuildAction::Winch) return LOCTEXT("WinchPoint","选择锚点");
                             if (ActionMode == EGHBuildAction::Dismantle) return BuildPreview.IsSet() && BuildPreview->GroupId ?
                                 LOCTEXT("ClearGroup","清理整组") : LOCTEXT("RemovePart","拆除");
+                            if (SlotCount(Part)) return LOCTEXT("RepeatSlot","滚轮换位   Shift + 滚轮转向");
                             if (bBuilding && CanRotate()) return LOCTEXT("PlaceRepeat","按住连放   滚轮旋转");
                             return LOCTEXT("Place","放置");
                         }))]

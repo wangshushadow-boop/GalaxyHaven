@@ -13,12 +13,23 @@
 static void TraceBuildingState(const TArray<FGHPlacedPart>& Parts, int32 Revision)
 {
     if (!FParse::Param(FCommandLine::Get(), TEXT("GHTraceBuildSync"))) return;
-    uint32 CRC = 0;
+    uint32 CRC = 0, PoseCRC = 0;
     for (const auto& Part : Parts)
     {
         const int32 Fields[] = {Part.Id, Part.FloorId, Part.Revision, Part.Kind, Part.Slot,
             Part.Contacts, Part.GroupId, Part.bRemoved, Part.BrokenSupports.Num(), Part.WallId, Part.Cells.Num()};
         CRC = FCrc::MemCrc32(Fields, sizeof(Fields), CRC);
+        // 根变换的方向基不受四元数等价符号影响。毫米和十万分之一单位向量足以检出错层和错向。
+        const auto Origin = Part.Floor.GetLocation() * 10.;
+        const auto X = Part.Floor.GetUnitAxis(EAxis::X) * 100000.;
+        const auto Z = Part.Floor.GetUnitAxis(EAxis::Z) * 100000.;
+        const int64 Pose[] = {Part.Id, Part.FloorId, Part.HostId, Part.Level, Part.Kind, Part.Slot,
+            Part.Rotation, Part.Offset.X, Part.Offset.Y, Part.JointDamageA, Part.JointDamageB,
+            FMath::RoundToInt64(Origin.X), FMath::RoundToInt64(Origin.Y), FMath::RoundToInt64(Origin.Z),
+            FMath::RoundToInt64(X.X), FMath::RoundToInt64(X.Y), FMath::RoundToInt64(X.Z),
+            FMath::RoundToInt64(Z.X), FMath::RoundToInt64(Z.Y), FMath::RoundToInt64(Z.Z),
+            FMath::RoundToInt64(Part.FoundationDepth * 10.)};
+        PoseCRC = FCrc::MemCrc32(Pose, sizeof(Pose), PoseCRC);
         // 完好构件保留原有摘要，受损后两侧按固定顺序参与三端校验。
         if (Part.JointDamageA || Part.JointDamageB)
         {
@@ -28,7 +39,7 @@ static void TraceBuildingState(const TArray<FGHPlacedPart>& Parts, int32 Revisio
         if (!Part.Cells.IsEmpty()) CRC = FCrc::MemCrc32(Part.Cells.GetData(), Part.Cells.Num(), CRC);
         for (const int32 Lower : Part.BrokenSupports) CRC = FCrc::MemCrc32(&Lower, sizeof(Lower), CRC);
     }
-    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building state rev=%d parts=%d crc=%08x"), Revision, Parts.Num(), CRC);
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building state rev=%d parts=%d crc=%08x pose=%08x"), Revision, Parts.Num(), CRC, PoseCRC);
 }
 #endif
 
@@ -53,6 +64,10 @@ void AGHGalaxyGameState::PublishPieces(TConstArrayView<int32> Indices)
         Record.FloorId = Part.FloorId;
         Record.Kind = static_cast<uint8>(Part.Kind);
         Record.Slot = Part.Slot;
+        Record.Rotation = Part.Rotation;
+        Record.Level = Part.Level;
+        Record.HostId = Part.HostId;
+        Record.Offset = Part.Offset;
         Record.Floor = Part.Floor;
         Record.FoundationDepth = Part.FoundationDepth;
         Record.Contacts = Part.Contacts;
@@ -114,6 +129,10 @@ GH::Building::EApply AGHGalaxyGameState::ReceiveBuildings(int32 Base, int32 Revi
         Part.FloorId = Record.FloorId;
         Part.Kind = static_cast<EPart>(Record.Kind);
         Part.Slot = Record.Slot;
+        Part.Rotation = Record.Rotation;
+        Part.Level = Record.Level;
+        Part.HostId = Record.HostId;
+        Part.Offset = Record.Offset;
         Part.Floor = Record.Floor;
         Part.FoundationDepth = Record.FoundationDepth;
         Part.Contacts = Record.Contacts;
@@ -128,6 +147,8 @@ GH::Building::EApply AGHGalaxyGameState::ReceiveBuildings(int32 Base, int32 Revi
         if (Old == HomePieces.Num() || HomePieces[Old].Id != Part.Id) continue;
         const auto& Previous = HomePieces[Old];
         if (Previous.Fixed() && Part.Fixed() && Previous.Kind == Part.Kind && Previous.Slot == Part.Slot &&
+            Previous.Level == Part.Level && Previous.Rotation == Part.Rotation &&
+            Previous.HostId == Part.HostId && Previous.Offset == Part.Offset &&
             Previous.Floor.Equals(Part.Floor) && Previous.FoundationDepth == Part.FoundationDepth &&
             (Previous.Cells == Part.Cells || (Part.Kind == EPart::Block && Scene && Scene->IsReady())))
         {

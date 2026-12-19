@@ -98,7 +98,7 @@ void UGHInventoryPanel::PlayerControllerChanged(APlayerController* NewPlayerCont
                         Pages->SetActiveWidgetIndex(bOpen ? 1 : 0);
                         if (bOpen)
                         {
-                            ChartPack->Open(false);
+                            ChartPack->Open();
                             return FReply::Handled().SetUserFocus(ChartPack);
                         }
                         return FReply::Handled();

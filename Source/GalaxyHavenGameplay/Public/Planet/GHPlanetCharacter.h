@@ -62,7 +62,8 @@ public:
     TArray<FIntVector> EditTerrain(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim,
         const FVector* ExpectedHit = nullptr, FText* Feedback = nullptr);
     GH::Building::EPlacement PreviewBuild(FVector Eye, FVector Aim, GH::Building::EPart Part, int32 Turns,
-        GH::Building::FPiece& Plan, FGHBuildRequest& Request, bool bFreeGround = false, int32 LiftSteps = 0) const;
+        GH::Building::FPiece& Plan, FGHBuildRequest& Request, bool bFreeGround = false, int32 LiftSteps = 0,
+        int32 Rotation = 0, int32 PreferredSlot = INDEX_NONE, int32 GuideId = 0) const;
     GH::Building::EPlacement PreviewDismantle(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request) const;
     GH::Building::EPlacement PreviewJoint(FVector Eye, FVector Aim, uint8 JointIndex,

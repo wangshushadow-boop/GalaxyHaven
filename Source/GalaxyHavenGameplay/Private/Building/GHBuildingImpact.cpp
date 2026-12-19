@@ -42,7 +42,7 @@ namespace GH::Building
             if (!CurrentHit(Parts, Hit)) continue;
             if (Next.Pending.IsEmpty()) Next.Pending = Parts;
             auto& Target = Next.Pending[Hit.Index];
-            if (Target.Kind == EPart::Foundation)
+            if (IsRoot(Target.Kind))
             {
                 if (!Target.Contacts) continue;
                 Target.Contacts = 0;

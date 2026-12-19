@@ -30,6 +30,8 @@ void AGHGalaxyGameState::PublishChart()
     for (auto& Delta : BuildHistory) Delta.Reset();
     BuildRevision = TerrainRevision = 0;
     Chart = {};
+    Chart.Placement = BuildSettings;
+    Chart.Placement.Normalize();
     if (FMath::IsFinite(BlastRadiusCm) && BlastRadiusCm > 0) Chart.BlastRadius = BlastRadiusCm;
     HomeError = FText::GetEmpty();
     LocalHome.Reset();
@@ -100,6 +102,15 @@ void AGHGalaxyGameState::OnRep_Chart()
         HomeError = NSLOCTEXT("GHPlanet", "Version", "星球生成参数不兼容，请更新客户端。");
         return;
     }
+#if WITH_DEV_AUTOMATION_TESTS
+    if (FParse::Param(FCommandLine::Get(), TEXT("GHTraceBuildSync")))
+    {
+        const auto& T = Chart.Placement;
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven placement tuning lift=%d max=%d depth=%.2f,%.2f slope=%.3f skin=%.2f inset=%.2f snap=%.2f,%.2f"),
+            T.LiftStepCm, T.MaxLiftSteps, T.FreeDepthCm, T.SnapDepthCm, T.MinGroundDot, T.ContactSkinCm,
+            T.DecorInsetCm, T.SnapEnterCm, T.SnapExitCm);
+    }
+#endif
     LocalHome = Chart.Home;
     LocalHome->HomeSeed = Chart.TerrainSeed;
     HomeTerrain = MakeShared<GH::Planet::FHomeTerrain>(Chart.TerrainSeed, Chart.Home.DiameterM);

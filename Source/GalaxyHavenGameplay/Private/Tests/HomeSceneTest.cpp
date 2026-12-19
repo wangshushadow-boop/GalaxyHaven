@@ -464,7 +464,8 @@ bool FGHHomeSceneTest::RunTest(const FString&)
         {
             if (!HasAnyErrors() && FParse::Param(FCommandLine::Get(), TEXT("GHKeepReopenedHome")))
             {
-                UE_LOG(LogTemp, Display, TEXT("ServerReopen ready rev=%d terrain=%d"), State->BuildRevision, State->TerrainRevision);
+                UE_LOG(LogTemp, Display, TEXT("ServerReopen ready rev=%d terrain=%d samples=%d surface=%08x"),
+                    State->BuildRevision, State->TerrainRevision, State->HomeTerrain->GetChanges().Num(), Reopened->GetSurfaceCRC());
                 return true;
             }
             auto* Visitor = State->GetWorld()->SpawnActor<AGHInventoryPlayerController>();

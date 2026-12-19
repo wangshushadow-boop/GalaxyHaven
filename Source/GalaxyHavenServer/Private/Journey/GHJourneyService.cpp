@@ -57,10 +57,10 @@ namespace
             for (auto* Station : TActorRange<AGHFieldStation>(Player.GetWorld()))
                 if (Station->FloorId == Piece.Id) { bTaken = true; break; }
             if (bTaken) continue;
-            const FVector Center = P + Piece.Floor.GetUnitAxis(EAxis::Z) * 65;
+            const FVector Center = P + Piece.Floor.GetUnitAxis(EAxis::Z) * AGHFieldStation::WorkHeight;
             // 沿用构件的占地对象与球面角色视点，忽略仅用于可见性检测的体积。
             const bool bOccupied = World->OverlapAnyTestByObjectType(Center, Piece.Floor.GetRotation(),
-                Objects, FCollisionShape::MakeBox(FVector(70, 55, 60)));
+                Objects, FCollisionShape::MakeBox(AGHFieldStation::WorkExtent()));
             const bool bBlocked = World->LineTraceTestByChannel(Eye, Center, ECC_Visibility,
                 FCollisionQueryParams(SCENE_QUERY_STAT(ReachMill), true, &Player));
             if (bOccupied || bBlocked)
@@ -242,7 +242,7 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
     {
         auto* Mill = World->SpawnActor<AGHFieldStation>(Floor->Floor.GetLocation(), Floor->Floor.Rotator());
         if (!Mill) return R::Blocked;
-        Mill->FloorId = Floor->Id;
+        Mill->SetMillFloor(Floor->Id);
         Mill->Operator = &Session;
         Next.Mill = Mill;
     }

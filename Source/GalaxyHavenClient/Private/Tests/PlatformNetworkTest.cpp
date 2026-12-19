@@ -29,7 +29,7 @@ namespace GH::Building::PlatformTest
             const int32 Facing = FMath::RoundToInt(FMath::Atan2(Dir.Y, Dir.X) * 12 / UE_PI);
             // 先按照地形选择扩展方向，再试放。只朝角色正前方铺设会遗漏横坡上的平地。
             for (int32 Skew : {0, -2, 2, -3, 3, -1, 1, -4, 4})
-            for (int32 Lift = 0; Lift <= MaxLiftSteps; ++Lift)
+            for (int32 Lift = 0; Lift <= Tuning(World).MaxLiftSteps; ++Lift)
             {
                 const int32 Turns = (24 + Facing + Skew) % 24;
                 if (Player.PreviewBuild(Eye, -Up, EPart::Foundation, Turns, Base, First, false, Lift) != EPlacement::Ready)

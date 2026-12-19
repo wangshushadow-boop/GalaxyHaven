@@ -157,6 +157,41 @@ namespace GH::Pack
                 Face(Dark,{{17,37},{59,16},{59,33},{17,55}});
                 Stroke(Aqua,{{17,45},{59,24}},4);
                 break;
+            case EEntry::Deck:
+            case EEntry::StairDeck:
+                Slab(32,29,29,8);
+                if (Item == EEntry::StairDeck)
+                {
+                    Face(Dark,{{15,29},{32,21},{49,29},{32,37}});
+                    Stroke(Warm,{{15,29},{32,21},{49,29}},3);
+                }
+                else
+                {
+                    Stroke(Blue,{{13,25},{42,37}},2);
+                    Stroke(Blue,{{23,21},{52,33}},2);
+                }
+                break;
+            case EEntry::Stairs:
+                for (int32 I = 3; I >= 0; --I)
+                {
+                    const float X = 6 + 11.f*I, Y = 43 - 10.f*I;
+                    Face(Blue,{{X,Y},{X+12,Y},{X+12,55},{X,55}});
+                    Face(Snow,{{X,Y},{X+7,Y-5},{X+19,Y-5},{X+12,Y}});
+                    Stroke(Warm,{{X,Y},{X+12,Y}},2);
+                }
+                break;
+            case EEntry::Fence:
+                Face(Dark,{{6,18},{58,18},{58,51},{6,51}});
+                for (float X : {9.f,24.f,40.f,55.f}) Stroke(Blue,{{X,16},{X,53}},7);
+                Stroke(Warm,{{5,15},{59,15}},5);
+                Stroke(Snow,{{8,26},{56,26}},4);
+                break;
+            case EEntry::Decor:
+                Slab(32,43,22,7);
+                Slab(32,26,18,16);
+                Stroke(Aqua,{{19,36},{26,39}},4);
+                Stroke(Warm,{{22,18},{32,22},{42,18}},4);
+                break;
             case EEntry::Roof:
                 Slab(32,35,27,6);
                 Face(Blue,{{5,35},{26,10},{33,47}});

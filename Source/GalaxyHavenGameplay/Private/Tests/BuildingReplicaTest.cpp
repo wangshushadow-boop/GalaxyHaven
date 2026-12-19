@@ -184,6 +184,54 @@ bool FGHBuildingReplicaTest::RunTest(const FString&)
     TestTrue(TEXT("新场景使用独立记录和游标，可再次从原编号开始"),
         ApplyRecords(Fresh,NewRevision,INDEX_NONE,4,{Floor,Roof}) == EApply::Applied &&
         NewRevision == 4 && Fresh.Num() == 2 && !Fresh[1].bRemoved);
+    // 跨页时上层件可能先于实际承载板出现。重建后只接受相同姿态的后续增量。
+    auto Plate = Make(30,3,EPart::StairDeck);
+    Plate.Rotation = 6;
+    auto Stair = Make(31,4,EPart::Stairs);
+    Stair.HostId = Plate.Id;
+    Stair.Rotation = 6;
+    auto Upper = Make(32,5,EPart::Post);
+    Upper.Level = 1;
+    Upper.HostId = Plate.Id;
+    Upper.Rotation = 12;
+    Fresh.Reset();
+    NewRevision = INDEX_NONE;
+    TestTrue(TEXT("不同楼层可共用角号"), ApplyRecords(Fresh, NewRevision, INDEX_NONE, 5,
+        {Upper,Stair,Plate,Post,Floor}) == EApply::Applied && Fresh.Num() == 5);
+    const auto RejectPose = [&](const FGHPlacedPart& Bad)
+    {
+        return ApplyRecords(Fresh, NewRevision, 5, 6, {Bad}) == EApply::NeedSnapshot &&
+            Fresh.Num() == 5 && NewRevision == 5 && Fresh.Last().Rotation == 12;
+    };
+    Upper.Revision = 6;
+    Upper.Rotation = 6;
+    TestTrue(TEXT("同编号不可偷换合法姿态"), RejectPose(Upper));
+    TestTrue(TEXT("屋顶与楼梯口互斥"), RejectPose(Make(33,6,EPart::Roof)));
+    auto Fake = Make(33,6,EPart::Post,7);
+    Fake.Level = 1;
+    Fake.HostId = Post.Id;
+    TestTrue(TEXT("不能把立柱当楼板"), RejectPose(Fake));
+    Fake.HostId = Plate.Id;
+    Fake.Rotation = 1;
+    TestTrue(TEXT("拒绝未对齐的柱脚"), RejectPose(Fake));
+    auto Ornament = Make(33,6,EPart::Decor);
+    Ornament.Offset = FIntPoint(175, 0);
+    Ornament.Rotation = 3;
+    TestTrue(TEXT("摆件不能转出板面"), RejectPose(Ornament));
+    Ornament.Offset = FIntPoint::ZeroValue;
+    Ornament.Level = 1;
+    Ornament.HostId = Plate.Id;
+    TestTrue(TEXT("快照不能让摆件悬在楼梯口"), RejectPose(Ornament));
+    auto WrongStair = Make(33,6,EPart::Stairs);
+    WrongStair.HostId = Plate.Id;
+    TestTrue(TEXT("楼梯方向和开口不符"), RejectPose(WrongStair));
+    FGHBuildTuning Settings;
+    Settings.SnapExitCm = -1;
+    Settings.ContactSkinCm = std::numeric_limits<double>::quiet_NaN();
+    Settings.MaxLiftSteps = 999;
+    Settings.Normalize();
+    TestTrue(TEXT("配置边界和非有限值归一化"), Settings.SnapExitCm >= Settings.SnapEnterCm &&
+        Settings.ContactSkinCm == FGHBuildTuning{}.ContactSkinCm && Settings.MaxLiftSteps < 255);
     return true;
 }
 #endif

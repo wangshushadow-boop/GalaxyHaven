@@ -7,15 +7,53 @@
 
 class UGHBuildingBox;
 
+// 由服务端随星球参数同步。配置在创建家园前归一化，规则和预览读取同一份值。
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHBuildTuning
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    int32 LiftStepCm = 20;
+
+    UPROPERTY()
+    int32 MaxLiftSteps = 5;
+
+    UPROPERTY()
+    double FreeDepthCm = 240.;
+
+    UPROPERTY()
+    double SnapDepthCm = 400.;
+
+    UPROPERTY()
+    double MinGroundDot = .85;
+
+    UPROPERTY()
+    double ContactSkinCm = .5;
+
+    UPROPERTY()
+    double DecorInsetCm = 2.;
+
+    UPROPERTY()
+    double SnapEnterCm = 10.;
+
+    UPROPERTY()
+    double SnapExitCm = 15.;
+
+    void Normalize();
+};
+
 namespace GH::Building
 {
-    inline constexpr int32 LiftStepCm = 20;
-    inline constexpr int32 MaxLiftSteps = 5;
+    GALAXYHAVENGAMEPLAY_API const FGHBuildTuning& Tuning(const UWorld& World);
 
     inline constexpr uint8 JointHealth = 100;
     inline constexpr double PostJointOffset = 8.;
 
-    enum class EPart : uint8 { Foundation, Wall, Post, Beam, Roof, Block };
+    enum class EPart : uint8 { Foundation, Wall, Post, Beam, Roof, Block, Deck, StairDeck, Stairs, Fence, Decor };
+
+    inline bool IsRoot(EPart Kind) { return Kind == EPart::Foundation || Kind == EPart::Fence; }
+    inline bool IsDeck(EPart Kind) { return Kind == EPart::Deck || Kind == EPart::StairDeck; }
 
     struct FMotion
     {
@@ -34,6 +72,14 @@ namespace GH::Building
         EPart Kind = EPart::Foundation;
         FTransform Floor = FTransform::Identity;
         int32 Slot = 0;
+        // 结构件以槽为基准，局部旋转每档 15 度。自由落点按根局部厘米量化。
+        uint8 Level = 0;
+        uint8 Rotation = 0;
+        int32 HostId = 0;
+        FIntPoint Offset = FIntPoint::ZeroValue;
+        int32 GuideId = 0; // 仅选位时保留，不能为建筑提供支撑。
+        int32 GuideAxis = INDEX_NONE; // 对齐约束的局部轴，仅用于绘制辅助线。
+        FVector Footing(int32 Index) const;
         double FoundationDepth = 40;
         // 地基下方的九个采样点。拆下、脱落的构件都不再提供连接。
         uint16 Contacts = 0x1ff;
@@ -90,7 +136,7 @@ namespace GH::Building
         TArray<int32> Changed;
     };
 
-    // 已有墙按原墙编号编辑。首次在空槽铺设时传入地基编号及其边号。
+    // 已有墙按原墙编号编辑。首次在空槽铺设时传入地基或楼板编号及其边号。
     EPlacement PlanWall(const TArray<FPiece>& Pieces, int32 TargetId, FVector From, FVector To,
         Wall::EStroke Stroke, FPiece& Preview, FWallEdit* Edit, int32 NewSlot = INDEX_NONE,
         Wall::EOpening Opening = Wall::EOpening::Free);
@@ -108,11 +154,11 @@ namespace GH::Building
     int32 NearestEdge(FVector Local);
 
     // 已确认地表并给定地基坐标系。在地板投影上吸附，复核槽位、接头和承重。
-    EPlacement PlanStructure(const TArray<FPiece>& Pieces, FVector Local, int32 Turns, FPiece& Out);
+    EPlacement PlanStructure(const TArray<FPiece>& Pieces, FVector Local, int32 Turns, FPiece& Out, int32 PreferredSlot = INDEX_NONE);
 
     GALAXYHAVENGAMEPLAY_API EPlacement Plan(const UWorld& World, FVector Center, const TArray<FPiece>& Pieces,
         const FHitResult& Hit, EPart Kind, int32 Turns, bool bFreeGround, int32 LiftSteps,
-        FPiece& Out, int32& TargetId);
+        FPiece& Out, int32& TargetId, int32 Rotation = 0, int32 PreferredSlot = INDEX_NONE, int32 GuideId = 0);
 }
 
 // 由碰撞直接定位家园中的构件，预览不参与射线与物理查询。

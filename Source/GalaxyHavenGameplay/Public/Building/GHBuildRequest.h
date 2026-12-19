@@ -37,6 +37,27 @@ struct FGHBuildRequest
     uint8 Turns = 0;
 
     UPROPERTY()
+    int32 PreferredSlot = INDEX_NONE;
+
+    UPROPERTY()
+    int32 GuideId = 0;
+
+    UPROPERTY()
+    uint8 ExpectedRotation = 0;
+
+    UPROPERTY()
+    uint8 Level = 0;
+
+    UPROPERTY()
+    uint8 Rotation = 0;
+
+    UPROPERTY()
+    int32 HostId = 0;
+
+    UPROPERTY()
+    FIntPoint Offset = FIntPoint::ZeroValue;
+
+    UPROPERTY()
     bool bFreeGround = false;
 
     // 只调整独立地基。拼接时沿用既有顶面。

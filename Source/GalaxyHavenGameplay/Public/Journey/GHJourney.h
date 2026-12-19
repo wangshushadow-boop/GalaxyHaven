@@ -45,7 +45,10 @@ public:
     UPROPERTY(Replicated) int32 Wood = 1;
     UPROPERTY(Replicated) int32 Metal = 3;
     UPROPERTY(ReplicatedUsing=RefreshDisplay) int32 Revision = 1;
-    UPROPERTY(Replicated) int32 FloorId = 0;
+    UPROPERTY(ReplicatedUsing=RefreshWorkArea) int32 FloorId = 0;
+    static constexpr double WorkHeight = 65.;
+    static FVector WorkExtent() { return FVector(70,55,60); }
+    void SetMillFloor(int32 Id);
     UPROPERTY(Replicated) TObjectPtr<AGHTrainingBeast> Beast;
     bool InReach(const APawn& Player) const;
     bool HasSupport() const;
@@ -57,6 +60,8 @@ private:
     int64 LastWood = 0;
     int64 LastMetal = 0;
     UFUNCTION() void RefreshDisplay();
+    UFUNCTION() void RefreshWorkArea();
+    UPROPERTY() TObjectPtr<class UBoxComponent> WorkArea;
 };
 
 USTRUCT()

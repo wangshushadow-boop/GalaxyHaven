@@ -24,8 +24,9 @@ public:
         if (Request.Action > EGHBuildAction::StrikeJoint ||
             (Request.Action != EGHBuildAction::StrikeJoint && (Request.LowerId || Request.JointIndex)) ||
             (Request.Opening && Request.Action != EGHBuildAction::Cut) ||
-            ((Request.bFreeGround || Request.LiftSteps) &&
-             (Request.Action != EGHBuildAction::Place || Request.Kind != uint8(EPart::Foundation))))
+            (Request.Action != EGHBuildAction::Place && (Request.bFreeGround || Request.LiftSteps ||
+             Request.Rotation || Request.PreferredSlot != INDEX_NONE || Request.GuideId ||
+             Request.ExpectedRotation || Request.HostId || Request.Level || Request.Offset != FIntPoint::ZeroValue)))
             return EPlacement::Invalid;
         // 始终允许松绳，其他施工动作要与战斗及骑乘互斥。
         if (Request.Action != EGHBuildAction::Release && !Player.Actions().Allows(EGHMotion::Tool))
@@ -58,7 +59,7 @@ public:
             for (int32 I = 0; I < State->HomePieces.Num(); ++I)
             {
                 const auto& Part = State->HomePieces[I];
-                if (!Part.Fixed() || Part.FloorId != Actual.LowerId) continue;
+                if (!Part.Fixed() || Part.FloorId != Plan.FloorId) continue;
                 if (Part.Id == Actual.TargetId) Upper = Pending.Num();
                 if (Part.Id == Actual.LowerId) Lower = Pending.Num();
                 Pending.Add(Part);
@@ -73,7 +74,7 @@ public:
             const auto& Post = State->HomePieces[Index];
             PieceId = Post.Id;
             UE_LOG(LogTemp, Display, TEXT("GalaxyHaven joint upper=%d lower=%d index=%d damage=%d,%d group=%d rev=%d"),
-                PieceId, Post.FloorId, Actual.JointIndex, Post.JointDamageA, Post.JointDamageB,
+                PieceId, Actual.LowerId, Actual.JointIndex, Post.JointDamageA, Post.JointDamageB,
                 Post.GroupId, State->GetBuildRevision());
             return EPlacement::Ready;
         }
@@ -125,16 +126,27 @@ public:
                 PieceId, Request.GroupId, State->GetBuildRevision());
             return EPlacement::Ready;
         }
-        if (Request.GroupId) return EPlacement::Invalid;
+        if (Request.GroupId || !Request.EndAim.IsZero() || Request.BlockTool || Request.BlockMaterial ||
+            Request.StartCell != INDEX_NONE || Request.EndCell != INDEX_NONE) return EPlacement::Invalid;
         const auto Result = Player.PreviewBuild(Request.Eye, Request.Aim, static_cast<EPart>(Request.Kind),
-            Request.Turns, Plan, Actual, Request.bFreeGround, Request.LiftSteps);
+            Request.Turns, Plan, Actual, Request.bFreeGround, Request.LiftSteps,
+            Request.Rotation, Request.PreferredSlot, Request.GuideId);
         if (Result != EPlacement::Ready) return Result;
         if (Actual.TargetId != Request.TargetId || Actual.Slot != Request.Slot ||
+            Actual.HostId != Request.HostId || Actual.Level != Request.Level || Actual.Offset != Request.Offset ||
+            Actual.ExpectedRotation != Request.ExpectedRotation ||
             !Actual.Hit.Equals(Request.Hit, 1.) || !Actual.ExpectedFloor.Equals(Request.ExpectedFloor, 1.))
             return EPlacement::Stale;
 
+        Plan.GuideId = 0;
+        Plan.GuideAxis = INDEX_NONE;
         const int32 Index = State->HomePieces.Add(Plan);
         Scene->SyncBuildings();
+        if (!State->HomePieces[Index].Body.IsValid())
+        {
+            State->HomePieces.Pop();
+            return EPlacement::Stale;
+        }
         State->PublishPieces(MakeArrayView(&Index, 1));
         PieceId = Plan.Id;
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building committed id=%d floor=%d kind=%d slot=%d rev=%d collision=%d"),
