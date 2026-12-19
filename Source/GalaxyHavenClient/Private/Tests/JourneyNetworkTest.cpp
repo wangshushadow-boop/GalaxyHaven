@@ -1,0 +1,732 @@
+#include "Journey/GHJourney.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Action/GHActions.h"
+#include "Combat/GHTrainingBeast.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "Planet/GHHomeScene.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Misc/AutomationTest.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "Tests/AutomationCommon.h"
+
+namespace GH::JourneyTests
+{
+    using Action = EGHAction;
+    using Result = EGHResult;
+    using Item = Pack::EEntry;
+    enum class ECase { CraftAndWear, HarvestRace, FightAndLoot, QuestTradeSkill, TransactionReplay, Mill, Actions };
+    enum class EExpect { Success, Refusal, Full, Replay, Conflict, ResourceRace, Stale, Blocked, NotReady };
+
+    // 两个客户端各自运行。用公开点位版本和怪物生命同步，只读取自己的背包和委托。
+    struct FRun
+    {
+        FAutomationTestBase& Test;
+        const TCHAR* Name;
+        ECase Scenario;
+        bool bFirst = false;
+        int32 Step = 0;
+        double Started = FPlatformTime::Seconds();
+        double Resume = 0;
+        int32 Pending = 0;
+        int32 PendingLayout = 0;
+        EExpect Expected = EExpect::Success;
+        FGHReceipt Original;
+        FGHJourneyRequest Request;
+        FGHJourneyRequest Collected;
+        int32 InitialWood = 0;
+        int32 LootAmount = 0;
+        int32 LastHealth = 0;
+        int32 Hits = 0;
+        uint8 SeenCombo = 0;
+        bool bSawCharge = false;
+        bool bSawRoll = false;
+        uint64 SurveyId = 0;
+        bool bWon = false;
+        int32 BuildOperation = 0;
+        TWeakObjectPtr<AGHPlanetCharacter> Partner;
+        FVector LocalStart = FVector::ZeroVector;
+        FVector RemoteStart = FVector::ZeroVector;
+
+        FRun(FAutomationTestBase& InTest, const TCHAR* InName, ECase InScenario)
+            : Test(InTest), Name(InName), Scenario(InScenario) {}
+
+        bool Fail(const TCHAR* Reason)
+        {
+            Test.AddError(FString::Printf(TEXT("Network%s %s 甲=%d 阶段=%d 请求=%d 格位=%d"),
+                Name, Reason, bFirst, Step, Pending, PendingLayout));
+            return true;
+        }
+
+        bool Finish(const FGHJournal& State, const FGHInventorySnapshot& Bag)
+        {
+            UE_LOG(LogTemp, Display, TEXT("Network%s OK first=%d won=%d hits=%d journal=%d inventory=%d layout=%d wood=%d metal=%d balance=%lld"),
+                Name, bFirst, bWon, Hits, State.Revision, Bag.Revision, Bag.Layout.Version,
+                Bag.Quantity(Inventory::Wood), Bag.Quantity(Inventory::Metal), State.Balance);
+            return true;
+        }
+
+        bool Accepts(const FGHReceipt& Reply) const
+        {
+            if (Expected == EExpect::Replay)
+                return Reply.bReplay && Reply.Result == Original.Result && Reply.Revision == Original.Revision &&
+                    Reply.Inventory == Original.Inventory && Reply.Layout == Original.Layout;
+            if (Reply.bReplay) return false;
+            switch (Expected)
+            {
+            case EExpect::Success: return Reply.Result == Result::Success;
+            case EExpect::Blocked: return Reply.Result == Result::Blocked;
+            case EExpect::NotReady: return Reply.Result == Result::NotReady;
+            case EExpect::Refusal:
+                switch (Request.Action)
+                {
+                case Action::Collect:
+                case Action::Loot: return Reply.Result == Result::NotReady;
+                case Action::Learn:
+                case Action::TurnIn: return Reply.Result == Result::Already;
+                case Action::BuyBrick: return Reply.Result == Result::Funds;
+                case Action::Dash: return Reply.Result == Result::Cooldown;
+                case Action::Attack: return Reply.Result == Result::NoTarget;
+                case Action::ReleaseCharge: return Reply.Result == Result::NoTarget;
+                case Action::BuildMill: return Reply.Result == Result::NoFloor;
+                default: return false;
+                }
+            case EExpect::Full: return Reply.Result == Result::NoRoom;
+            case EExpect::Conflict: return Reply.Result == Result::Invalid;
+            case EExpect::ResourceRace: return Reply.Result == Result::Success || Reply.Result == Result::Stale ||
+                                               Reply.Result == Result::Depleted;
+            case EExpect::Stale: return Reply.Result == Result::Stale;
+            default: return false;
+            }
+        }
+
+        bool Send(UGHJourney& Journey, Action Intent, int32 Next, EExpect Expect = EExpect::Success)
+        {
+            Pending = Journey.Send(Intent);
+            Request = Journey.LastRequest();
+            Expected = Expect;
+            Step = Next;
+            return Pending ? false : Fail(TEXT("请求没有发出"));
+        }
+
+        bool Resend(UGHJourney& Journey, FGHJourneyRequest Intent, int32 Next, EExpect Expect)
+        {
+            Original = Journey.Last();
+            Journey.ServerAct(Intent);
+            Pending = Intent.Id;
+            Request = Intent;
+            Expected = Expect;
+            Step = Next;
+            return false;
+        }
+
+        // 同一批泥土按一份一格拆分，使用实际背包 RPC，等待每次布局复制。
+        bool Split(UGHInventoryComponent& PackComponent)
+        {
+            const auto& Layout = PackComponent.GetSnapshot().Layout;
+            const int32 From = Layout.Slots.IndexOfByPredicate([](const FGHBagSlot& Cell)
+                { return Cell.Item() == Item::Soil && Cell.Count > 1; });
+            if (From == INDEX_NONE) return Fail(TEXT("拆分需要 -GHJourneyTest 的 40 份泥土"));
+            PendingLayout = Layout.Version + 1;
+            PackComponent.ServerMove(From, Layout.FreeSlot(), 1, Layout.Version);
+            return false;
+        }
+
+        bool Sort(UGHInventoryComponent& PackComponent, int32 Next)
+        {
+            PendingLayout = PackComponent.GetSnapshot().Layout.Version + 1;
+            PackComponent.ServerSort(PendingLayout - 1);
+            Step = Next;
+            return false;
+        }
+
+        bool Tick()
+        {
+            const double Now = FPlatformTime::Seconds();
+            if (Now - Started > 100.) return Fail(TEXT("超时"));
+            auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
+            auto* PC = World ? World->GetFirstPlayerController() : nullptr;
+            auto* Local = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
+            auto* Journey = PC ? PC->FindComponentByClass<UGHJourney>() : nullptr;
+            auto* PackComponent = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+            if (!Local || !Local->GetPlayerState() || !Journey || !PackComponent || World->GetNetMode() != NM_Client)
+                return false;
+            const auto& Bag = PackComponent->GetSnapshot();
+            const auto& State = Journey->State();
+            const auto& Reply = Journey->Last();
+            if (!Bag.Revision || !Bag.Layout.Version || Bag.Layout.Version < PendingLayout) return false;
+            PendingLayout = 0;
+            if (Pending)
+            {
+                if (Reply.Id != Pending || Reply.Action != Request.Action ||
+                    (Expected == EExpect::Replay && !Reply.bReplay && Reply.Result == Result::Success)) return false;
+                if (!Accepts(Reply))
+                    return Fail(*FString::Printf(TEXT("裁决不符 操作=%d 预期=%d 实际=%d 重放=%d"),
+                        int32(Request.Action), int32(Expected), int32(Reply.Result), Reply.bReplay));
+                if (State.Revision < Reply.Revision || Bag.Revision < Reply.Inventory || Bag.Layout.Version < Reply.Layout)
+                    return false;
+                if ((Expected == EExpect::Refusal || Expected == EExpect::Full ||
+                    Expected == EExpect::Blocked || Expected == EExpect::NotReady) &&
+                    (Request.Inventory != Bag.Revision || Request.Layout != Bag.Layout.Version || Request.Journal != State.Revision))
+                    return Fail(TEXT("拒绝后背包或日志版本变化"));
+                Pending = 0;
+            }
+            if (Step == 0)
+            {
+                if (!Local->GetCharacterMovement()->IsMovingOnGround()) return false;
+                for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
+                {
+                    if (Other->GetLocalRole() != ROLE_SimulatedProxy || !Other->GetPlayerState()) continue;
+                    const int32 Peer = Other->GetPlayerState()->GetPlayerId();
+                    const int32 Player = Local->GetPlayerState()->GetPlayerId();
+                    if (Peer == Player) continue;
+                    bFirst = Player < Peer;
+                    Partner = Other;
+                    LocalStart = Local->GetActorLocation();
+                    RemoteStart = Other->GetActorLocation();
+                    InitialWood = Bag.Quantity(Inventory::Wood);
+                    return Send(*Journey, Action::Open, 1);
+                }
+                return false;
+            }
+            if (!IsValid(State.Camp) || Now < Resume) return false;
+            switch (Scenario)
+            {
+            case ECase::CraftAndWear: return Craft(*Journey, *PackComponent);
+            case ECase::HarvestRace: return Race(*Journey, Bag);
+            case ECase::TransactionReplay: return Replay(*Journey, Bag);
+            case ECase::Mill: return Mill(*Journey, Bag, *Local);
+            case ECase::Actions: return Actions(*Journey, Bag, *Local, Now);
+            case ECase::FightAndLoot:
+            case ECase::QuestTradeSkill: return Encounter(*Journey, *PackComponent, *Local, Now);
+            }
+            return Fail(TEXT("测试编号无效"));
+        }
+
+        bool Mill(UGHJourney& Journey, const FGHInventorySnapshot& Bag, AGHPlanetCharacter& Local)
+        {
+            using namespace GH::Building;
+            auto* World = Local.GetWorld();
+            const auto* Galaxy = World->GetGameState<AGHGalaxyGameState>();
+            if (!Galaxy || !Galaxy->IsBuildingReady()) return false;
+            const auto& State = Journey.State();
+            const auto& Pieces = Galaxy->GetHomePieces();
+            if (!bFirst)
+            {
+                // 在同一地基上重复申请，不能扣掉第二人的木材。
+                if (Step == 1)
+                {
+                    for (auto* Station : TActorRange<AGHFieldStation>(World))
+                        if (Station->FloorId && !Pieces.IsEmpty())
+                            return Send(Journey, Action::BuildMill, 2, EExpect::Refusal);
+                    return false;
+                }
+                if (Bag.Quantity(Inventory::Wood) != InitialWood || State.Mill)
+                    return Fail(TEXT("重复建厂扣料"));
+                return Finish(State, Bag);
+            }
+            switch (Step)
+            {
+            case 1:
+                return Send(Journey, Action::Harvest, 2);
+            case 2:
+            {
+                AGHPlanetCharacter* Other = nullptr;
+                for (auto* Peer : TActorRange<AGHPlanetCharacter>(World))
+                    if (Peer != &Local && Peer->GetLocalRole() == ROLE_SimulatedProxy) Other = Peer;
+                if (!Other) return false;
+                const FVector Mid = (Local.GetActorLocation() + Other->GetActorLocation()) * .5;
+                const FVector Up = (Mid - Planet::HomeCenter).GetSafeNormal();
+                const FVector Across = Up.Cross(Other->GetActorLocation() - Local.GetActorLocation()).GetSafeNormal();
+                for (double Range : {450., 400., 500., 360.})
+                for (int32 Angle = 0; Angle < 360; Angle += 15)
+                {
+                    const FVector Eye = Mid + Across.RotateAngleAxis(Angle, Up) * Range + Up * 250;
+                    FPiece Preview;
+                    FGHBuildRequest Build;
+                    if (Local.PreviewBuild(Eye, -Up, EPart::Foundation, 0, Preview, Build) != EPlacement::Ready) continue;
+                    const FVector Center = Preview.Floor.GetLocation();
+                    if (FVector::Dist(Center, Local.GetActorLocation()) > 590 ||
+                        FVector::Dist(Center, Other->GetActorLocation()) > 590) continue;
+                    // 地基会随坡面最高采样点抬高，两人都必须能看到建成后的台面。
+                    const auto CanSeeTop = [&](const AGHPlanetCharacter& Walker)
+                    {
+                        const FVector From = Walker.GetActorLocation() + Walker.GetActorUpVector() * 50;
+                        return Preview.Floor.InverseTransformPosition(From).Z > 10 &&
+                            !World->LineTraceTestByChannel(From, Center, ECC_Visibility,
+                                FCollisionQueryParams(SCENE_QUERY_STAT(MillTest), true, &Walker));
+                    };
+                    if (!CanSeeTop(Local) || !CanSeeTop(*Other)) continue;
+                    BuildOperation = Local.SubmitBuild(Build);
+                    Step = 3;
+                    return false;
+                }
+                return Fail(TEXT("未找到空地"));
+            }
+            case 3:
+                if (Local.GetBuildReply().Operation != BuildOperation) return false;
+                if (Local.GetBuildReply().Result != EPlacement::Ready) return Fail(TEXT("建地基失败"));
+                if (Pieces.IsEmpty()) return false;
+                return Send(Journey, Action::BuildMill, 4);
+            case 4:
+                if (!IsValid(State.Mill)) return false;
+                if (State.Mill->FloorId != Pieces[0].Id || Bag.Quantity(Inventory::Wood) != InitialWood - 3)
+                    return Fail(TEXT("锯木厂归属或成本错误"));
+                return Send(Journey, Action::Start, 5);
+            case 5:
+            {
+                const auto& Floor = Pieces[0].Floor;
+                const FVector Up = Floor.GetUnitAxis(EAxis::Z);
+                FPiece Preview;
+                FGHBuildRequest Build;
+                if (Local.PreviewDismantle(Floor.GetLocation() + Up * 150, -Up, Preview, Build) != EPlacement::Ready)
+                    return Fail(TEXT("拆除预览失败"));
+                BuildOperation = Local.SubmitBuild(Build);
+                Step = 6;
+                return false;
+            }
+            case 6:
+                if (Local.GetBuildReply().Operation != BuildOperation) return false;
+                if (Local.GetBuildReply().Result == EPlacement::Ready || !Pieces[0].Fixed())
+                    return Fail(TEXT("加工中仍能拆除"));
+                if (State.Order != EGHOrder::Ready) return false;
+                return Send(Journey, Action::Collect, 7);
+            case 7:
+                if (Bag.Quantity(Inventory::Plank) != 1 || Bag.Quantity(Inventory::Wood) != InitialWood - 5)
+                    return Fail(TEXT("地基工单产出错误"));
+                return Finish(State, Bag);
+            }
+            return Fail(TEXT("未知建厂步骤"));
+        }
+
+        bool Craft(UGHJourney& Journey, UGHInventoryComponent& PackComponent)
+        {
+            const auto& Bag = PackComponent.GetSnapshot();
+            const auto& Layout = Bag.Layout;
+            const auto& State = Journey.State();
+            const auto& Worn = Layout.Slots[Pack::WearSlot(Item::Pack)];
+            switch (Step)
+            {
+            case 1:
+                return Send(Journey, Action::Start, 2);
+            case 2:
+                if (Bag.Quantity(Inventory::Wood) != InitialWood - 2 || Bag.Quantity(Inventory::Plank) != 0 ||
+                    State.OrderId <= 0) return Fail(TEXT("开工扣料或提前产出异常"));
+                if (Layout.FreeSlot() != INDEX_NONE) return Split(PackComponent);
+                if (State.Order != EGHOrder::Ready) return false;
+                return Send(Journey, Action::Collect, 3, EExpect::Full);
+            case 3:
+                if (Bag.Quantity(Inventory::Plank) || State.Order != EGHOrder::Ready) return Fail(TEXT("满包丢失工单"));
+                return Sort(PackComponent, 4);
+            case 4:
+                return Send(Journey, Action::Collect, 5);
+            case 5:
+                if (State.Order != EGHOrder::Collected || Bag.Quantity(Inventory::Plank) != 1)
+                    return Fail(TEXT("未能领取唯一一块木板"));
+                return Send(Journey, Action::Collect, 6, EExpect::Refusal);
+            case 6:
+                if (!Bag.Quantity(Inventory::Metal))
+                {
+                    if (!State.Camp->Metal) return false;
+                    Resume = FPlatformTime::Seconds() + .25;
+                    return Send(Journey, Action::Mine, 6, EExpect::ResourceRace);
+                }
+                if (Bag.Quantity(Inventory::Metal) != 3) return Fail(TEXT("矿点产量异常"));
+                return Send(Journey, Action::Craft, 7);
+            case 7:
+                if (Bag.Quantity(Inventory::Metal) != 2 || Bag.Quantity(Inventory::Plank) ||
+                    !Layout.Has(Item::SurveyPack) || Layout.Capacity() != 30) return Fail(TEXT("装配扣料或容量异常"));
+                return Send(Journey, Action::Wear, 8);
+            case 8:
+                if (Worn.Item() != Item::SurveyPack || !Worn.InstanceId || !Layout.Has(Item::Pack) ||
+                    Layout.Capacity() != 32) return Fail(TEXT("换装后原背包或额外格位异常"));
+                SurveyId = Worn.InstanceId;
+                if (Layout.FreeSlot() != INDEX_NONE) return Split(PackComponent);
+                return Send(Journey, Action::Remove, 9, EExpect::Full);
+            case 9:
+                if (Layout.Capacity() != 32 || SurveyId != Worn.InstanceId) return Fail(TEXT("满包卸装没有保留原状"));
+                return Sort(PackComponent, 10);
+            case 10:
+                return Send(Journey, Action::Remove, 11);
+            case 11:
+                if (Layout.Capacity() != 30 || Worn.Count || !Layout.Has(Item::Pack) ||
+                    !Layout.Slots.ContainsByPredicate([&](const FGHBagSlot& Cell)
+                        { return Cell.Item() == Item::SurveyPack && Cell.InstanceId == SurveyId; }))
+                    return Fail(TEXT("卸装后格位或装备实例异常"));
+                return Finish(State, Bag);
+            }
+            return Fail(TEXT("工单阶段无效"));
+        }
+
+        bool Race(UGHJourney& Journey, const FGHInventorySnapshot& Bag)
+        {
+            const auto& State = Journey.State();
+            const auto& Camp = *State.Camp;
+            switch (Step)
+            {
+            case 1:
+                // 部分客户端可能已看到木材耗尽。两人都要尝试，分别核对自己的回执。
+                return Send(Journey, Action::Harvest, 2, EExpect::ResourceRace);
+            case 2:
+                bWon = Journey.Last().Result == Result::Success;
+                if (Bag.Quantity(Inventory::Wood) != InitialWood + int32(bWon))
+                    return Fail(TEXT("公共资源的归属与库存不符"));
+                if (Camp.Revision < 2) return false;
+                if (Camp.Wood != 0 || Camp.Revision != 2) return Fail(TEXT("两端没有看到同一次耗尽"));
+                Step = 3;
+                return false;
+            case 3:
+            {
+                if (!Camp.Wood) return false;
+                if (Camp.Wood != 1 || Camp.Revision != 3) return Fail(TEXT("刷新数量或代次不符"));
+                auto Stale = Request;
+                ++Stale.Id;
+                Stale.Inventory = Bag.Revision;
+                Stale.Layout = Bag.Layout.Version;
+                Stale.Journal = State.Revision;
+                return Resend(Journey, Stale, 4, EExpect::Stale);
+            }
+            case 4:
+                if (Camp.Wood != 1 || Camp.Revision != 3 || Bag.Quantity(Inventory::Wood) != InitialWood + int32(bWon))
+                    return Fail(TEXT("旧代次请求消耗了新资源"));
+                return Finish(State, Bag);
+            }
+            return Fail(TEXT("采集阶段无效"));
+        }
+
+        bool Replay(UGHJourney& Journey, const FGHInventorySnapshot& Bag)
+        {
+            const auto& State = Journey.State();
+            switch (Step)
+            {
+            case 1:
+                return Send(Journey, Action::Start, 2);
+            case 2:
+                return Resend(Journey, Request, 3, EExpect::Replay);
+            case 3:
+            {
+                auto Conflict = Request;
+                Conflict.Action = Action::SellWood;
+                return Resend(Journey, Conflict, 4, EExpect::Conflict);
+            }
+            case 4:
+                if (Bag.Quantity(Inventory::Wood) != InitialWood - 2 || State.Balance ||
+                    State.OrderId != 1 || Bag.Revision != Request.Inventory + 1 ||
+                    Bag.Layout.Version != Request.Layout + 1) return Fail(TEXT("重放或改参导致多次扣料"));
+                if (State.Order != EGHOrder::Ready) return false;
+                return Send(Journey, Action::Collect, 5);
+            case 5:
+                Collected = Request;
+                return Resend(Journey, Request, 6, EExpect::Replay);
+            case 6:
+                return Send(Journey, Action::Collect, 7, EExpect::Refusal);
+            case 7:
+            {
+                auto OldPrice = Request;
+                ++OldPrice.Id;
+                OldPrice.Action = Action::SellWood;
+                --OldPrice.PriceVersion;
+                return Resend(Journey, OldPrice, 8, EExpect::Stale);
+            }
+            case 8:
+                if (Bag.Quantity(Inventory::Plank) != 1 || State.Order != EGHOrder::Collected ||
+                    Bag.Quantity(Inventory::Wood) != InitialWood - 2 || State.Balance ||
+                    Bag.Revision != Request.Inventory || Bag.Layout.Version != Request.Layout ||
+                    State.Revision != Request.Journal) return Fail(TEXT("旧报价或工单重复结算"));
+                // 已连接的 Open 不改变版本，连续请求使原领取回执离开缓存。
+                for (int32 I = 1; I <= 32; ++I)
+                {
+                    auto Open = Request;
+                    Open.Id += I;
+                    Open.Action = Action::Open;
+                    Open.PriceVersion = Collected.PriceVersion;
+                    Journey.ServerAct(Open);
+                }
+                return Resend(Journey, Collected, 9, EExpect::Stale);
+            case 9:
+                if (State.Order != EGHOrder::Collected || Bag.Quantity(Inventory::Plank) != 1 ||
+                    Bag.Revision != Collected.Inventory + 1 || State.Revision != Collected.Journal + 1)
+                    return Fail(TEXT("窗口外请求重新入账"));
+                return Finish(State, Bag);
+            }
+            return Fail(TEXT("重放阶段无效"));
+        }
+
+        bool Actions(UGHJourney& Journey, const FGHInventorySnapshot& Bag, AGHPlanetCharacter& Local, double Now)
+        {
+            using M = EGHMotion;
+            auto& Moves = Local.Actions();
+            const auto& State = Journey.State();
+            const auto* Beast = State.Camp->Beast.Get();
+            float Phase = 0.f;
+            const auto Motion = Moves.Current(&Phase);
+            if (!Partner.IsValid()) return Fail(TEXT("动作期间队友离线"));
+            switch (Step)
+            {
+            case 1:
+                if (Send(Journey, Action::Dash, 2, EExpect::NotReady)) return true;
+                return !Moves.IsPredicting() || Moves.Current() != M::Dash ? Fail(TEXT("未本地预测疾步")) : false;
+            case 2:
+                if (Moves.IsPredicting() || Motion != M::Idle || Local.Stamina() != 100 || Local.KnowsDash() ||
+                    FVector::Dist(LocalStart,Local.GetActorLocation()) > 30.)
+                    return Fail(TEXT("未学疾步被拒后预测或属性未还原"));
+                if (!bFirst) return Send(Journey, Action::Hunt, 3);
+                Step = 3;
+                return false;
+            case 3:
+                if (!IsValid(Beast)) return false;
+                if (!bFirst)
+                {
+                    const auto& Peer = Partner->Actions();
+                    bSawCharge |= Peer.Current() == M::Charge;
+                    bSawRoll |= Partner->GetTraversal() == EGHTraversal::Roll;
+                    if (Peer.Combo()) SeenCombo |= 1 << (Peer.Combo() - 1);
+                    if (Beast->Health()) return false;
+                    if (!bSawCharge || !bSawRoll || SeenCombo != 7 || State.PendingLoot)
+                        return Fail(*FString::Printf(TEXT("远端蓄力=%d 翻滚=%d 连击=%d 掉落=%d"),
+                            bSawCharge, bSawRoll, SeenCombo, State.PendingLoot));
+                    return Finish(State,Bag);
+                }
+                Resume = Now + .45;
+                return Send(Journey, Action::Charge, 4);
+            case 4:
+                if (Motion != M::Charge || Moves.IsPredicting()) return Fail(TEXT("蓄力未确认"));
+                return Send(Journey, Action::Harvest, 5, EExpect::Blocked);
+            case 5:
+                if (Bag.Quantity(Inventory::Wood) != InitialWood) return Fail(TEXT("蓄力期间采集成功"));
+                Moves.Input(M::Roll);
+                Step = 6;
+                return false;
+            case 6:
+                bSawRoll |= Local.GetTraversal() == EGHTraversal::Roll;
+                if (!bSawRoll || Motion != M::Idle) return false;
+                return Send(Journey, Action::ReleaseCharge, 7, EExpect::NotReady);
+            case 7:
+                if (Local.GetTraversal() != EGHTraversal::None) return false;
+                if (!IsValid(Beast) || Beast->Health() != 120) return Fail(TEXT("翻滚取消后仍有伤害"));
+                return Send(Journey, Action::Attack, 8);
+            case 8:
+            case 10:
+            {
+                const int32 Combo = Step == 8 ? 1 : 2;
+                if (Moves.Combo() != Combo) return Fail(TEXT("连击段数错误"));
+                if (Phase < .4f || !IsValid(Beast) || Beast->Health() != (Combo == 1 ? 100 : 75)) return false;
+                // 在允许接招前按下一次 K，后续 RPC 必须由输入缓存自行派发。
+                Moves.Input(M::Strike);
+                if (!Moves.HasBuffer()) return Fail(TEXT("未提前缓存连击"));
+                ++Step;
+                return false;
+            }
+            case 9:
+            case 11:
+                if (Journey.LastRequest().Id == Request.Id) return false;
+                Request = Journey.LastRequest();
+                if (Request.Action != Action::Attack || Moves.HasBuffer()) return Fail(TEXT("缓存消费错误"));
+                Pending = Request.Id;
+                ++Step;
+                return false;
+            case 12:
+                if (!IsValid(Beast) || Beast->Health() != 40) return false;
+                if (Moves.Combo() != 3) return Fail(TEXT("第三段连击缺失"));
+                Hits = 3;
+                Resume = Now + .65;
+                ++Step;
+                return false;
+            case 13:
+                return Send(Journey, Action::Charge, 14);
+            case 14:
+                if (Motion != M::Charge) return Fail(TEXT("重击未开始"));
+                if (Phase < .38f) return false;
+                return Send(Journey, Action::ReleaseCharge, 15);
+            case 15:
+                if (!IsValid(Beast) || Beast->Health() || State.PendingLoot != 1) return false;
+                ++Hits;
+                return Resend(Journey, Request, 16, EExpect::Replay);
+            case 16:
+                return Send(Journey, Action::ReleaseCharge, 17, EExpect::Refusal);
+            case 17:
+                if (State.PendingLoot != 1 || Moves.IsPredicting()) return Fail(TEXT("重击重复结算或预测残留"));
+                return Finish(State,Bag);
+            }
+            return Fail(TEXT("动作阶段无效"));
+        }
+
+        bool Encounter(UGHJourney& Journey, UGHInventoryComponent& PackComponent, AGHPlanetCharacter& Local, double Now)
+        {
+            const bool bCoop = Scenario == ECase::QuestTradeSkill;
+            const auto& State = Journey.State();
+            const auto& Bag = PackComponent.GetSnapshot();
+            const auto* Beast = State.Camp->Beast.Get();
+            switch (Step)
+            {
+            case 1:
+                return Send(Journey, Action::Accept, 2);
+            case 2:
+                if (State.Quest != EGHQuest::Active || State.PendingLoot || State.Balance)
+                    return Fail(TEXT("接单时状态异常"));
+                if (bFirst) return Send(Journey, Action::Hunt, 3);
+                Step = 3;
+                return false;
+            case 3:
+                if (!IsValid(Beast)) return false;
+                if (Beast->Health())
+                {
+                    if (!bCoop && !bFirst) return false;
+                    // 合作用例按剩余生命轮流出手，保证两人都有有效贡献。另一用例只有甲攻击。
+                    const int32 Strikes = (AGHTrainingBeast::MaxHealth - Beast->Health()) / 20;
+                    if ((bCoop && (Strikes % 2 == 0) != bFirst) || Beast->Health() == LastHealth) return false;
+                    LastHealth = Beast->Health();
+                    ++Hits;
+                    Resume = Now + .65;
+                    return Send(Journey, Action::Attack, 3);
+                }
+                Resume = Now + .7;
+                Step = 4;
+                return false;
+            case 4:
+                if (!bCoop && !bFirst)
+                {
+                    if (State.PendingLoot || State.Quest != EGHQuest::Active || Bag.Quantity(Inventory::Metal))
+                        return Fail(TEXT("旁观者被当作击败者"));
+                    return Finish(State, Bag);
+                }
+                if (State.PendingLoot != 1 || State.Quest != EGHQuest::Ready ||
+                    State.LootMetal < 1 || State.LootMetal > 3 || Hits != (bCoop ? 3 : 6))
+                    return Fail(TEXT("击败进度或个人掉落错误"));
+                LootAmount = State.LootMetal;
+                if (bCoop) return Send(Journey, Action::BuyBrick, 10, EExpect::Refusal);
+                // 已倒地的同一目标不能重复产生击败与掉落。
+                return Send(Journey, Action::Attack, 5, EExpect::Refusal);
+            case 5:
+                if (Bag.Layout.FreeSlot() != INDEX_NONE) return Split(PackComponent);
+                return Send(Journey, Action::Loot, 6, EExpect::Full);
+            case 6:
+                if (State.PendingLoot != 1 || State.LootMetal != LootAmount || Bag.Quantity(Inventory::Metal))
+                    return Fail(TEXT("满包时丢失或重抽掉落"));
+                return Sort(PackComponent, 7);
+            case 7:
+                return Send(Journey, Action::Loot, 8);
+            case 8:
+                return Send(Journey, Action::Loot, 9, EExpect::Refusal);
+            case 9:
+                if (State.PendingLoot || Bag.Quantity(Inventory::Metal) != LootAmount)
+                    return Fail(TEXT("重复领取或入账错误"));
+                return Finish(State, Bag);
+            case 10:
+                if (Journey.Last().Result != Result::Funds || Bag.Quantity(Inventory::Brick))
+                    return Fail(TEXT("余额不足仍能买砖"));
+                return Send(Journey, Action::TurnIn, 11);
+            case 11:
+                return Send(Journey, Action::TurnIn, 12, EExpect::Refusal);
+            case 12:
+                if (State.Balance != 100 || State.Quest != EGHQuest::Claimed)
+                    return Fail(TEXT("奖励没有按个人委托结算一次"));
+                if (Bag.Layout.FreeSlot() != INDEX_NONE) return Split(PackComponent);
+                return Send(Journey, Action::BuyBrick, 13, EExpect::Full);
+            case 13:
+                if (State.Balance != 100 || Bag.Quantity(Inventory::Brick)) return Fail(TEXT("满包仍成交"));
+                return Sort(PackComponent, 14);
+            case 14:
+                return Send(Journey, Action::BuyBrick, 15);
+            case 15:
+                if (State.Balance != 90 || Bag.Quantity(Inventory::Brick) != 1) return Fail(TEXT("商店买入异常"));
+                return Send(Journey, Action::SellWood, 16);
+            case 16:
+                if (State.Balance != 94 || Bag.Quantity(Inventory::Wood) != InitialWood - 2)
+                    return Fail(TEXT("商店卖出异常"));
+                return Send(Journey, Action::Learn, 17);
+            case 17:
+                return Send(Journey, Action::Learn, 18, EExpect::Refusal);
+            case 18:
+                if (!State.bLearned || State.Balance != 84) return Fail(TEXT("疾步未授予或重复收费"));
+                if (!Local.KnowsDash()) return false;
+                return Send(Journey, Action::Dash, 19);
+            case 19:
+                return Send(Journey, Action::Dash, 20, EExpect::Refusal);
+            case 20:
+                if (Journey.Last().Result != Result::Cooldown) return Fail(TEXT("疾步冷却未生效"));
+                if (Local.Stamina() == 100) return false;
+                if (Local.Stamina() != 75 || State.Balance != 84)
+                    return Fail(TEXT("疾步重复扣体力或收费"));
+                Step = 21;
+                return false;
+            case 21:
+            {
+                if (!Partner.IsValid()) return Fail(TEXT("疾步期间队友失去连接"));
+                // 本用例没有行走输入。等待位移同时到达自主代理与远端模拟代理。
+                const double SelfCm = FVector::Dist(LocalStart, Local.GetActorLocation());
+                const double PeerCm = FVector::Dist(RemoteStart, Partner->GetActorLocation());
+                if (SelfCm < 100. || PeerCm < 100.) return false;
+                if (Partner->Stamina() != 100) return Fail(TEXT("他人体力应仅向所属端复制"));
+                UE_LOG(LogTemp, Display, TEXT("NetworkQuestTradeSkill dash local=%.1f remote=%.1f"), SelfCm, PeerCm);
+                return Finish(State, Bag);
+            }
+            }
+            return Fail(TEXT("委托阶段无效"));
+        }
+    };
+
+    static bool Begin(FAutomationTestBase& Test, const TCHAR* Name, ECase Scenario)
+    {
+        const auto Run = MakeShared<FRun>(Test, Name, Scenario);
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Run] { return Run->Tick(); }));
+        return true;
+    }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHActionsTest, "GalaxyHaven.Network.Actions",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHCraftAndWearTest, "GalaxyHaven.Network.CraftAndWear",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHMillTest, "GalaxyHaven.Network.Mill",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHHarvestRaceTest, "GalaxyHaven.Network.HarvestRace",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFightAndLootTest, "GalaxyHaven.Network.FightAndLoot",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHQuestTradeSkillTest, "GalaxyHaven.Network.QuestTradeSkill",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHTransactionReplayTest, "GalaxyHaven.Network.TransactionReplay",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHActionsTest::RunTest(const FString&)
+{
+    return GH::JourneyTests::Begin(*this, TEXT("Actions"), GH::JourneyTests::ECase::Actions);
+}
+
+bool FGHMillTest::RunTest(const FString&)
+{
+    return GH::JourneyTests::Begin(*this, TEXT("Mill"), GH::JourneyTests::ECase::Mill);
+}
+
+bool FGHCraftAndWearTest::RunTest(const FString&)
+{
+    return GH::JourneyTests::Begin(*this, TEXT("CraftAndWear"), GH::JourneyTests::ECase::CraftAndWear);
+}
+
+bool FGHHarvestRaceTest::RunTest(const FString&)
+{
+    return GH::JourneyTests::Begin(*this, TEXT("HarvestRace"), GH::JourneyTests::ECase::HarvestRace);
+}
+
+bool FGHFightAndLootTest::RunTest(const FString&)
+{
+    return GH::JourneyTests::Begin(*this, TEXT("FightAndLoot"), GH::JourneyTests::ECase::FightAndLoot);
+}
+
+bool FGHQuestTradeSkillTest::RunTest(const FString&)
+{
+    return GH::JourneyTests::Begin(*this, TEXT("QuestTradeSkill"), GH::JourneyTests::ECase::QuestTradeSkill);
+}
+
+bool FGHTransactionReplayTest::RunTest(const FString&)
+{
+    return GH::JourneyTests::Begin(*this, TEXT("TransactionReplay"), GH::JourneyTests::ECase::TransactionReplay);
+}
+#endif

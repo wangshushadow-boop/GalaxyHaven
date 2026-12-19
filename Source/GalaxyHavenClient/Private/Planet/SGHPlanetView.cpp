@@ -4,6 +4,7 @@
 #include "Planet/GHPlanetMesh.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/SGHFieldPack.h"
+#include "Journey/GHJourney.h"
 #include "Planet/GHFallenRock.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Camera/CameraActor.h"
@@ -99,6 +100,7 @@ void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Control
     SetCursor(TAttribute<TOptional<EMouseCursor::Type>>::CreateLambda([this]() -> TOptional<EMouseCursor::Type>
     {
         if (!bWalking) return EMouseCursor::GrabHand;
+        if (bCampOpen) return EMouseCursor::Default;
         if (bBagOpen) return bPulling ? EMouseCursor::None : EMouseCursor::Default;
         return IsMouseLook() || bToolOrbit || BrushHit ? EMouseCursor::None : EMouseCursor::Crosshairs;
     }));
@@ -128,7 +130,7 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
             GH::Pack::Draggable(*PressedEntry);
         const bool bPlaceMode = ActionMode == EGHBuildAction::Place ||
             (ActionMode == EGHBuildAction::Block && BlockTool <= GH::Building::Block::ETool::Fill);
-        Walker->Hands().PreviewCarry(bWalking && (bBagOpen ? bDragMaterial : bBuilding && bPlaceMode));
+        Walker->Hands().PreviewCarry(bWalking && !bCampOpen && (bBagOpen ? bDragMaterial : bBuilding && bPlaceMode));
         if (bWalking)
         {
             // 拖动施工期间固定透视投影，两条射线共用按下时的视点。
@@ -143,6 +145,7 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
                     HitFlash = .16f;
                 PendingShot = 0;
             }
+            if (bCampOpen) return;
             if (!bBagOpen && FPlatformTime::Seconds() >= NextPickupScan)
             {
                 NextPickupScan = FPlatformTime::Seconds() + .2;
@@ -161,8 +164,18 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
                 ClearBrush();
                 return;
             }
-            if (!bHoldingBrush && (HasKeyboardFocus() || !HasTerrainTool())) AimBrush(AimPoint(), false);
-            if (HeldPlacement) ContinuePlacement();
+            if (Walker->Actions().Allows(EGHMotion::Tool))
+            {
+                if (!bHoldingBrush && (HasKeyboardFocus() || !HasTerrainTool())) AimBrush(AimPoint(), false);
+                if (HeldPlacement) ContinuePlacement();
+            }
+            else
+            {
+                HeldPlacement = 0;
+                StrokeStart.Reset();
+                ClearBuildPreview();
+                ClearBrush();
+            }
             const auto Held = [this](FKey Key, FKey Arrow) { return HeldKeys.Contains(Key) || HeldKeys.Contains(Arrow); };
             const double Forward = Held(EKeys::W,EKeys::Up) - Held(EKeys::S,EKeys::Down);
             const double Right = Held(EKeys::D,EKeys::Right) - Held(EKeys::A,EKeys::Left);
@@ -294,6 +307,22 @@ FReply SGHPlanetView::MouseLook(bool bEnable)
     return Reply.UseHighPrecisionMouseMovement(SharedThis(this)).LockMouseToWidget(SharedThis(this));
 }
 
+FReply SGHPlanetView::ToggleCamp()
+{
+    if (!bWalking || !bNetworkPlayer || bBagOpen || !Player.IsValid()) return FReply::Handled();
+    if (!bCampOpen)
+    {
+        auto* Journey = Player->FindComponentByClass<UGHJourney>();
+        if (!Journey) return FReply::Handled();
+        if (!IsValid(Journey->State().Camp)) Journey->Send(EGHAction::Open);
+        bResumeLook = IsMouseLook();
+        ClearWalkInput();
+        ClearBrush();
+    }
+    bCampOpen = !bCampOpen;
+    return MouseLook(!bCampOpen && bResumeLook);
+}
+
 FReply SGHPlanetView::ToggleBag()
 {
     if (!bBagOpen)
@@ -318,6 +347,7 @@ FReply SGHPlanetView::LeaveHome()
 
 FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& Mouse)
 {
+    if (bCampOpen) return Mouse.GetEffectingButton() == EKeys::RightMouseButton ? ToggleCamp() : FReply::Handled();
     if (bBagOpen)
     {
         if (Mouse.GetEffectingButton() == EKeys::RightMouseButton)
@@ -327,7 +357,8 @@ FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& M
         }
         return FReply::Handled();
     }
-    if (bWalking && Walker.IsValid() && Walker->GetTraversal() != EGHTraversal::None) return FReply::Handled();
+    if (bWalking && Walker.IsValid() && !Walker->Actions().Allows(EGHMotion::Tool) &&
+        Mouse.GetEffectingButton() == EKeys::LeftMouseButton) return FReply::Handled();
     if (bWalking && Mouse.GetEffectingButton() == EKeys::RightMouseButton)
     {
         if (bBuilding)
@@ -387,6 +418,7 @@ FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& M
 
 FReply SGHPlanetView::OnMouseButtonUp(const FGeometry&, const FPointerEvent& Mouse)
 {
+    if (bCampOpen) return FReply::Handled();
     if (bBagOpen)
     {
         if (PressedEntry && Mouse.GetEffectingButton() == EKeys::LeftMouseButton)
@@ -462,6 +494,7 @@ void SGHPlanetView::RotateView(FVector2D Delta)
 
 FReply SGHPlanetView::OnMouseMove(const FGeometry&, const FPointerEvent& Mouse)
 {
+    if (bCampOpen) return FReply::Unhandled();
     if (bBagOpen)
     {
         if (!PressedEntry) return FReply::Unhandled();
@@ -518,6 +551,7 @@ FReply SGHPlanetView::OnMouseMove(const FGeometry&, const FPointerEvent& Mouse)
 
 FReply SGHPlanetView::OnMouseWheel(const FGeometry&, const FPointerEvent& Mouse)
 {
+    if (bCampOpen) return FReply::Handled();
     if (bBagOpen)
     {
         if (auto Pack = PackWidget.Pin(); Pack && Pack->Wheel(Mouse.GetWheelDelta())) return FReply::Handled();
@@ -771,6 +805,27 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
         if (bPulling && Key == EKeys::R && !Event.IsRepeat()) DragTurns = (DragTurns + 1) % 24;
         return FReply::Handled();
     }
+    if (bNetworkPlayer && bWalking && !bBagOpen && !Event.IsRepeat())
+    {
+        if (Key == EKeys::J || (bCampOpen && Key == EKeys::Escape)) return ToggleCamp();
+        if ((Key == EKeys::K || Key == EKeys::L || Key == EKeys::Q || Key == EKeys::H) && Walker.IsValid())
+        {
+            if (auto* Journey = Player->FindComponentByClass<UGHJourney>())
+            {
+                if (Key == EKeys::H)
+                    Journey->Send(Walker->Mount().IsMounted() ? EGHAction::Dismount : EGHAction::Mount);
+                else if (Key == EKeys::Q)
+                {
+                    if (!bCharging && Walker->Actions().Allows(EGHMotion::Charge))
+                        bCharging = Journey->Send(EGHAction::Charge) > 0;
+                }
+                else Walker->Actions().Input(Key == EKeys::K ? EGHMotion::Strike : EGHMotion::Dash);
+            }
+            return FReply::Handled();
+        }
+    }
+    // 面板允许出招，预警时也应能直接翻滚。
+    if (bCampOpen && Key != EKeys::LeftControl && Key != EKeys::RightControl) return FReply::Handled();
     if (bBagOpen && Key == EKeys::Escape)
         if (auto Pack = PackWidget.Pin(); Pack && Pack->DismissSplit()) return FReply::Handled();
     if (bWalking && !bBagOpen && Key == EKeys::F && !Event.IsRepeat())
@@ -879,7 +934,7 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
     }
     if (Key == EKeys::C)
     {
-        if (!Event.IsRepeat() && !StrokeStart && Walker->GetTraversal() == EGHTraversal::None)
+        if (!Event.IsRepeat() && !StrokeStart && Walker->GetTraversal() == EGHTraversal::None && !Walker->Mount().IsMounted())
         {
             if (Walker->GetCharacterMovement()->bWantsToCrouch) Walker->UnCrouch();
             else if (Walker->GetCharacterMovement()->IsMovingOnGround()) Walker->Crouch();
@@ -897,13 +952,13 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
             Walker->GetCharacterMovement()->IsMovingOnGround() && !Walker->bIsCrouched)
         {
             SetAim(false);
-            Walker->RequestRoll(true);
+            Walker->Actions().Input(EGHMotion::Roll);
         }
         return FReply::Handled();
     }
     if (Key == EKeys::SpaceBar)
     {
-        if (Walker->GetTraversal() != EGHTraversal::None) return FReply::Handled();
+        if (!Walker->Actions().Allows(EGHMotion::Jump)) return FReply::Handled();
         if (Walker->bIsCrouched)
         {
             Walker->UnCrouch();
@@ -923,6 +978,13 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
 
 FReply SGHPlanetView::OnKeyUp(const FGeometry&, const FKeyEvent& Event)
 {
+    if (Event.GetKey() == EKeys::Q && bCharging)
+    {
+        bCharging = false;
+        if (Player.IsValid() && Walker.IsValid() && Walker->Actions().Current() == EGHMotion::Charge)
+            if (auto* Session = Player->FindComponentByClass<UGHJourney>()) Session->Send(EGHAction::ReleaseCharge);
+        return FReply::Handled();
+    }
     if (bWalking && Event.GetKey() == EKeys::Escape) return FReply::Handled();
     if (bWalking && Walker.IsValid() && Event.GetKey() == EKeys::SpaceBar)
     {
@@ -1236,6 +1298,10 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
 
 void SGHPlanetView::ClearWalkInput()
 {
+    if (bCharging && Player.IsValid())
+        if (auto* Session = Player->FindComponentByClass<UGHJourney>()) Session->Send(EGHAction::CancelCharge);
+    bCharging = false;
+    if (Walker.IsValid()) Walker->Actions().ClearBuffer();
     bToolOrbit = false;
     if (PressedEntry)
         if (auto Pack = PackWidget.Pin()) Pack->ResetDrag();

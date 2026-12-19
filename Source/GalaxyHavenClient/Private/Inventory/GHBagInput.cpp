@@ -56,7 +56,7 @@ namespace GH::Pack
     int32 SFieldPack::Hit(FVector2D Point) const
     {
         for (int32 I = 0; I < Total; ++I)
-            if ((!bChest || I >= Cells) && Tiles[I] && Tiles[I]->GetCachedGeometry().IsUnderLocation(Point)) return I;
+            if ((!bChest || IsWearSlot(I)) && Tiles[I] && Tiles[I]->GetCachedGeometry().IsUnderLocation(Point)) return I;
         return INDEX_NONE;
     }
 
@@ -81,7 +81,7 @@ namespace GH::Pack
         if (bRight && DismissSplit()) return FReply::Handled();
         if (!bRight && Mouse.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Unhandled();
         DiscardIndex = INDEX_NONE;
-        if (Version != Layout().Version || !Layout().Slots.IsValidIndex(Index) || (bChest && Index < Cells)) return FReply::Handled();
+        if (Version != Layout().Version || !Layout().Slots.IsValidIndex(Index) || (bChest && !IsWearSlot(Index))) return FReply::Handled();
         const auto& Cell = Layout().Slots[Index];
         Message = FText::GetEmpty();
         if (View) View->BagNotice = FText::GetEmpty();
@@ -131,10 +131,12 @@ namespace GH::Pack
         {
             const auto& A = Layout().Slots[From];
             const auto& B = Layout().Slots[To];
-            if ((To >= Cells && WearSlot(A.Item()) != To) || (From >= Cells && B.Count))
+            if ((IsWearSlot(To) && WearSlot(A.Item()) != To) || (IsWearSlot(From) && B.Count))
                 Message = INVTEXT("请放到空格或对应装备位");
             else if (Count < A.Count && B.Count && A.Type != B.Type)
                 Message = INVTEXT("请选择空格或同类材料");
+            else if ((IsWearSlot(From) || IsWearSlot(To)) && !FGHBagLayout(Layout()).Move(From,To,Count,Expected))
+                Message = INVTEXT("卸装后空间不足，请先腾出背包格");
             else Bag->ServerMove(From,To,Count,Expected);
         }
         return FReply::Handled().ReleaseMouseCapture();
@@ -170,7 +172,7 @@ namespace GH::Pack
                 return Activate(From);
             return Release;
         }
-        if (Item < EEntry::Foundation) return Release;
+        if (MaterialIndex(Item) != Inventory::ResourceCount) return Release;
         return Activate(From);
     }
 
@@ -178,9 +180,14 @@ namespace GH::Pack
     {
         const auto Release = FReply::Handled().ReleaseMouseCapture();
         const auto Item = Layout().Slots[From].Item();
-        if (Item >= EEntry::Helmet)
-            return Move(From,From >= Cells ? Layout().FreeSlot() : WearSlot(Item),1,Version);
+        if (WearSlot(Item) != INDEX_NONE)
+            return Move(From,IsWearSlot(From) ? Layout().FreeSlot() : WearSlot(Item),1,Version);
         if (!View) return Release;
+        if (MaterialIndex(Item) != Inventory::ResourceCount && Item > EEntry::Copper)
+        {
+            Message = INVTEXT("加工材料可用于制作、存放和交易");
+            return Release;
+        }
         if (Item == EEntry::Soil && !Layout().Has(EEntry::Fill))
         {
             Message = INVTEXT("请先拾取填土铲");
@@ -209,9 +216,9 @@ namespace GH::Pack
         const auto& Cell = Layout().Slots[From];
         const int32 N = Source == INDEX_NONE ? Cell.Count : Amount;
         ResetDrag();
-        if (From >= Cells || Cell.Item() == Held()) Message = INVTEXT("请先卸下装备或按 X 收起工具");
+        if (IsWearSlot(From) || Cell.Item() == Held()) Message = INVTEXT("请先卸下装备或按 X 收起工具");
         else if (!CanDrop(Cell.Item())) Message = INVTEXT("建造配方不能丢弃");
-        else if (bDiscard && Cell.Type >= Inventory::ResourceCount) Message = INVTEXT("工具和装备可丢下，不能永久废弃");
+        else if (bDiscard && MaterialIndex(Cell.Item()) == Inventory::ResourceCount) Message = INVTEXT("工具和装备可丢下，不能永久废弃");
         else if (bDiscard)
         {
             DiscardIndex = From;

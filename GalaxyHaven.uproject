@@ -3,6 +3,10 @@
     "EngineAssociation": "",
     "Category": "Games",
     "Description": "GalaxyHaven",
+    "Plugins": [
+        { "Name": "GameplayAbilities", "Enabled": true },
+        { "Name": "StateTree", "Enabled": true }
+    ],
     "Modules": [
         {
             "Name": "GalaxyHaven",

@@ -1,5 +1,6 @@
 #include "Planet/GHExplorerSuit.h"
 #include "Planet/GHWorkPose.h"
+#include "Mount/GHMountView.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHCharacterMesh.h"
 #include "Animation/AnimInstance.h"
@@ -65,6 +66,59 @@ namespace GH::Planet
         }
     }
 
+    // 只叠加上身动作。使用当前骨架和步态，预输入、网络校正和模拟代理共用相同姿态。
+    static void AdjustStrike(const AGHPlanetCharacter& Pawn, USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose)
+    {
+        float Phase;
+        const auto Motion = Pawn.Actions().Current(&Phase);
+        if (Motion == EGHMotion::Idle || !Mesh.GetSkeletalMeshAsset()) return;
+        const auto& Bones = Mesh.GetSkeletalMeshAsset()->GetRefSkeleton();
+        if (Pose.Num() != Bones.GetNum()) return;
+        const bool bDash = Motion == EGHMotion::Dash;
+        const bool bWind = Motion == EGHMotion::Charge;
+        const bool bHeavy = Motion == EGHMotion::Heavy;
+        const uint8 Combo = Pawn.Actions().Combo();
+        const double Side = Combo == 2 ? -1. : 1.;
+        const double Reach = bWind ? 0. : (1. - FMath::SmoothStep(.32,1.,double(Phase))) *
+            FMath::SmoothStep(0.,.22,double(Phase));
+        const double Coil = bWind ? FMath::SmoothStep(0.,.14,double(Phase)) :
+            bHeavy ? 1. - FMath::SmoothStep(0.,.20,double(Phase)) : 0.;
+        const double Twist = Side * (Coil * 35. - Reach * (bDash ? 0. : Combo == 3 ? 39. : 24.));
+        const TArray<FTransform,TInlineAllocator<192>> Base(Pose);
+        for (int32 I = 1; I < Pose.Num(); ++I)
+        {
+            const int32 Parent = Bones.GetParentIndex(I);
+            auto& Bone = Pose[I];
+            Bone = Base[I].GetRelativeTransform(Base[Parent]) * Pose[Parent];
+            const FName Name = Bones.GetBoneName(I);
+            double Pitch = 0., Yaw = 0.;
+            if (Name == TEXT("spine_01"))
+            {
+                Pitch = Coil * 9. - Reach * (bDash ? 28. : bHeavy ? 24. : 10.);
+                Yaw = Twist;
+            }
+            else if (Name == TEXT("neck_01")) Yaw = -Twist*.8;
+            else if (Name == TEXT("upperarm_r") || Name == TEXT("upperarm_l"))
+            {
+                const bool bRight = Name == TEXT("upperarm_r");
+                const bool bPunch = bRight == (Side > 0.) || bHeavy || bWind;
+                Pitch = bDash ? -Reach * 30. : bPunch ? Reach * 81. + Coil * 47. : Reach * 23.;
+                Yaw = (bRight ? 1. : -1.) * (Coil * 28. - Reach * 13.);
+            }
+            else if (Name == TEXT("lowerarm_r") || Name == TEXT("lowerarm_l"))
+            {
+                const bool bPunch = (Name == TEXT("lowerarm_r")) == (Side > 0.);
+                Pitch = Coil * 81. + Reach * (bPunch || bHeavy ? 6. : 52.);
+            }
+            if (Pitch != 0. || Yaw != 0.)
+            {
+                const FQuat Turn = FQuat(FVector::UpVector,FMath::DegreesToRadians(Yaw)) *
+                    FQuat(FVector::ForwardVector,FMath::DegreesToRadians(Pitch));
+                Bone.SetRotation((Turn*Bone.GetRotation()).GetNormalized());
+            }
+        }
+    }
+
     bool FExplorerSuit::Dress(ACharacter& Character)
     {
         if (Character.GetMesh()->GetSkeletalMeshAsset()) return true;
@@ -82,12 +136,14 @@ namespace GH::Planet
         CastChecked<UGHCharacterMesh>(Mesh)->AdjustPose.BindLambda([Work = MakeShared<FWorkPose>()]
             (USkeletalMeshComponent& Body, TArray<FTransform>& Pose)
         {
+            if (GH::Mount::ApplyPose(Body, Pose)) return;
             const auto* Pawn = Cast<AGHPlanetCharacter>(Body.GetOwner());
             const bool bRoll = Pawn && Pawn->GetTraversal() == EGHTraversal::Roll;
             if (!bRoll) AdjustTravelPose(Body, Pose);
             const bool bAuthored = Work->Apply(Body, Pose);
             if (bRoll && !bAuthored) AdjustTravelPose(Body, Pose);
             FExplorerSuit::AnimateEquipment(Body, Pose, bAuthored);
+            if (Pawn && Pawn->GetTraversal() == EGHTraversal::None) AdjustStrike(*Pawn,Body,Pose);
         });
         if (auto* Player = Cast<AGHPlanetCharacter>(&Character))
         {

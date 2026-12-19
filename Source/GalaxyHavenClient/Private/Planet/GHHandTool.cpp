@@ -124,7 +124,7 @@ namespace GH::Planet
                 const auto Normal = ((C-A)^(B-A)).GetSafeNormal();
                 const bool bVisor = Slot == 0 && Normal.Y > .2 && Row >= 2 && Row <= 4;
                 const bool bStrip = (Row == 3 && (Slot != 0 || bVisor)) || Slot == 4;
-                FColor Base = bVisor ? FColor(17,41,66) : Slot == 5 ? FColor(62,89,114) :
+                FColor Base = bVisor ? FColor(17,41,66) : Slot == 8 ? FColor(237,155,49) : Slot == 5 ? FColor(62,89,114) :
                     Slot == 6 ? FColor(38,155,186) : FColor(174,201,216);
                 if (Slot == 5 && Normal.X > .65 && Row == 2) Base = FColor(254,168,63);
                 const FLinearColor Tint = bStrip ? FLinearColor(FColor(44,241,236)) :
@@ -158,11 +158,12 @@ namespace GH::Planet
             {4,TEXT("spine_05"),{0,14,-3},{2.7,1.4,3.6}},
             {5,TEXT("spine_03"),{0,-13,3},{14,8,19}},
             {6,TEXT("lowerarm_l"),{0,0,-11},{7,7,8}},
-            {7,TEXT("foot_r"),{0,1,0},{6,7,5}}, {7,TEXT("foot_l"),{0,1,0},{6,7,5}}
+            {7,TEXT("foot_r"),{0,1,0},{6,7,5}}, {7,TEXT("foot_l"),{0,1,0},{6,7,5}},
+            {8,TEXT("spine_03"),{-13,-14,-1},{4,6,11}}, {8,TEXT("spine_03"),{13,-14,-1},{4,6,11}}
         };
         auto* Mesh = Character.GetMesh();
         const auto& Bones = Mesh->GetSkeletalMeshAsset()->GetRefSkeleton();
-        const uint8 Mask = Character.Hands().Worn();
+        const uint16 Mask = Character.Hands().Appearance();
         for (int32 I = 0; I < UE_ARRAY_COUNT(Parts); ++I)
         {
             const auto& P = Parts[I];

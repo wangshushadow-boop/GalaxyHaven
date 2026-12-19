@@ -4,6 +4,8 @@
 
 **当前进度**　[本机一服双端](#本机联机调试)默认进入 [H1 共享星球](#共享星球)。两个客户端可以互相看到行走、快跑、跳跃、蹲下、滑铲和翻滚。按 Tab 或 I 打开[背包](#背包与私人箱子)，按 M 打开[银河星图](#银河星图)。两名玩家可在同一颗星球上[挖掘、填充和开凿隧道](#联机地形改造)。按 **B** 进入[联机自由建造](#自由建造与拆除)，可以一起搭地基、立柱、墙、梁和屋顶，也能跨块铺墙、框选增删、开门洞和爆破建筑。落下的残件能撞断其他受力接头。按 **T** 连接绞盘，拖走残墙后同伴就能在原处重建。
 
+落地后按 **J** 连接[公共营地](#公共营地与个人工单)，采集、做装备、参加狩猎委托或和商店交易。**K** 连击，按住 **Q** 蓄力后松开重击，学会后按 **L** 疾步。在营地旁空手按 **H** 骑上机械独轮车，在安全地面再次按 **H** 下车。
+
 ## 工作区
 
 三个 Git 仓库平级管理。各自保存提交历史，游戏仓库通过 [dependencies.yaml](dependencies.yaml) 指定依赖位置和版本。
@@ -18,7 +20,7 @@ Workspace/
 | 仓库 | 分工 |
 | --- | --- |
 | [UnrealEngine](https://github.com/UnrealEngine/UnrealEngine) | 引擎、编辑器、渲染、物理、角色移动与网络复制 |
-| [GameTools](https://github.com/wangshushadow-boop/GameTools) | 可独立测试的计算和规则，当前提供堆栈转移、批量库存结算、空间数学、建造吸附、结构支撑、体素批量编辑与连通片标记 |
+| [GameTools](https://github.com/wangshushadow-boop/GameTools) | 可独立测试的计算和规则，当前提供堆栈转移、批量库存结算、空间数学、建造吸附、结构支撑、体素批量编辑、连通片标记以及营地生产、装备、战斗、经济与任务的计算 |
 | GalaxyHaven | 组合引擎与规则，管理世界、权限、玩法、资源和状态提交 |
 
 ## 构建与运行
@@ -136,12 +138,14 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 | Esc | 切换环视和光标模式。可以点右上角“恢复环视”。自由光标下手持地形工具时，按住右键临时转动镜头，松开回到光标操作。空手或持枪时右键恢复环视并瞄准 |
 | Tab 或 I | 打开背包，查看材料，选择装备或构件。再按 Tab、I 或 Esc 返回地表 |
 | E / F | 在自己的箱子旁开箱 / 拾取附近可收纳的物品 |
+| J / K / Q / L | 连接营地或开关面板 / 普攻连击 / 按住蓄力、松开重击 / 疾步 |
+| H | 在已连接的营地旁展开个人机械独轮车，或在可站立处收起 |
 | X | 收起手持装备。建造状态下仍保留绞盘解除操作 |
 | M | 打开星图，联机角色仍留在地表。选择“共享星球”并点击“进入共享星球”返回同一角色 |
 
 右上角“全景”仍可进入独立观察模式，点击“继续行走”回到同一角色。近景跟随时从肩部向镜头做球形扫掠，遇到墙面或地形会收近镜头，解除遮挡后平滑拉远。环视和光标模式保持同一肩侧视点，开关背包时不会横移。贴近人物时会隐藏自身模型，拉远后恢复。拉远观察不扩大施工权限。
 
-[地表角色](Source/GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp)沿用 UE 的角色预测、服务端校正和模拟代理复制。[移动组件](Source/GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp)在服务端和自主代理的每个移动步按位置更新重力，快跑、瞄准、翻滚和蹲伏意图随移动指令发送。服务端与本地预测都根据地面和速度计算滑铲。翻滚约 0.46 秒，滑铲约 0.62 秒，共享 0.9 秒起动间隔。动作没有无敌效果。其他玩家的角色接收 UE 复制的重力方向。[客户端](Source/GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp)处理输入、相机和模型。
+[地表角色](Source/GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp)沿用 UE 的角色预测、服务端校正和模拟代理复制。[移动组件](Source/GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp)在服务端和自主代理的每个移动步按位置更新重力，快跑、瞄准、翻滚和蹲伏意图随移动指令发送。服务端与本地预测都根据地面和速度计算滑铲。翻滚约 0.46 秒，滑铲约 0.62 秒，共享 0.9 秒起动间隔。翻滚进度 12% 至 82% 期间和疾步期间能躲避训练兽的反击，滑铲不免伤。其他玩家的角色接收 UE 复制的重力方向。[客户端](Source/GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp)处理输入、相机和模型。
 
 [角色外观](Source/GalaxyHavenClient/Private/Planet/GHExplorerSuit.cpp)使用 UE 第三人称模板的 Quinn 和 ABP_Unarmed。构建编辑器或游戏时，`Scripts/workspace.py` 从本地 UE 的 `Templates/TemplateResources/High/Characters` 准备角色资源。生成的 `Content/Characters/Mannequins` 不提交 Git。新工作树先执行 `python Scripts/workspace.py build editor`。
 
@@ -333,9 +337,60 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 - 先让甲正常落地，乙加 `-GHRejectBuildSnapshots` 执行同一 LateJoin 用例。乙拒绝两次初始快照，日志应出现 `NetworkLateJoin reject OK`，保持版本 -1，无角色且有重连提示。服务端会输出一条预期错误 `building snapshot rejected rev=0`，甲不受影响。
 - 服务端加 `-GHKeepReopenedHome -GHBuildPageSize=2 -ExecCmds="Automation RunTests GalaxyHaven.Server.HomeScene"`，等 `ServerReopen ready` 和测试成功后再连接两端，均执行 `Automation RunTests GalaxyHaven.Network.HomeReopen`。两端核对已挖地形、建筑版本 11、同一组地基和五格墙的碰撞与模型、两人落地。此开关仅用于保留自动化测试现场，常规家园测试会恢复原状态。
 
+### 公共营地与个人工单
+
+首次在共享星球落地后按 **J**。专用服在首位连接者身旁的天然地表设置公共营地，同一世界的其他玩家连接同一处。营地操作需在 7.5 米内且无遮挡，随身装配与换装可离开营地。个人进度仅在当前会话生效。
+
+1. **采集与制作**　采金属得到 3 份，采木得到 1 份。点位耗尽后约 5 秒恢复，只有采集成功者入包。未建厂时可试用营地的锯木设施，开工扣 2 木，约 3 秒后领 1 木板。满包时产物保留，整理后再领。用 1 木板和 1 金属制作勘探背包。穿上后可用 32 格，卸下时需腾出足够空间放回旧物品。
+2. **自建锯木厂**　通过原有建造操作放置一块空地基。站在 6 米内能看见台面的位置，花 4 木材建厂，每人限一座，每块地基限一座。后续开工和领取在该机器旁进行。有未完成或未领取的工单时无法主动拆地基。地基意外失去支撑后，在营地领回原料或已完成的成品。
+3. **狩猎与交单**　先接单，再召唤训练兽，15 米内无遮挡时按 **K** 普攻。独立普攻造成 20 点伤害，连击和蓄力见下表。训练兽有 120 点生命，击败约 8 秒后刷新。接取同一营地委托的玩家组成公开狩猎队。实际命中并在击败时仍在场的参与者各自获得进度和个人战利品。战利品每次为 1 至 3 份金属，背包满时保留原结果。交单获得 100 星币，每人一次。旁观者不会获得奖励。
+4. **交易与技能**　卖 2 金属得 20 星币，卖 2 木得 4 星币。买 1 砖需 10 星币，买 1 金属需 15 星币。花 10 星币学习疾步，站立在地面时按 **L**，每次消耗 25 体力、冷却 2 秒。专用服通过 GAS 判定和施加消耗，角色移动组件处理位移与碰撞。
+
+[服务端裁决](Source/GalaxyHavenServer/Private/Journey/GHJourneyService.cpp)按玩家缓存最近 32 次操作结果，重放原请求不会再次扣料。采集点、设施与训练兽状态公开，钱包、工单和个人奖励只发给本人。重复请求、对同一工单再次领取、超出回执窗口分别检查。当前不含跨进程存档、旅途切服、购星、玩家市场或离线生产。
+
+### 动作与训练兽
+
+动作规则参考 gamekit 的 Action 模块，由 GameTools 的 `GameTools::Action` 提供纯 C++20 接口。GalaxyHaven 中 P0 统一动作准入与打断，P1 管理时间窗口、输入缓存、客户端预测与服务端校正，P2 接入连击、蓄力、骑乘和训练兽 AI。技能消耗与冷却继续由 GAS 管理。
+
+[角色动作组件](Source/GalaxyHavenGameplay/Private/Action/GHActions.cpp)使用 GameTools 的动作组、标签、优先级和取消窗口。全身动作会限制工具、交互和换装。攻击、蓄力、重击、疾步先在本地显示姿态，回执和公开动作帧按序号校正。伤害、战利品、体力、冷却和疾步位移由专用服确认。翻滚、滑铲和骑乘移动沿用角色移动组件。死亡或失去控制权时清理动作和骑乘。
+
+| 玩法 | 服务端规则 |
+| --- | --- |
+| 三段普攻 | 每段持续 450 毫秒。前两段在起手后 300 至不足 580 毫秒内接下一段，依次造成 20、25、35 点伤害。第三段结束后从第一段重新开始 |
+| 蓄力重击 | 起始 30 点伤害，每 40 毫秒加 1 点，1.2 秒达到 60 点。3.5 秒超时取消。松键请求须匹配蓄力编号和训练兽代次 |
+| 打断与缓存 | 翻滚、滑铲、疾步可立即打断蓄力，普攻 180 毫秒后、重击 360 毫秒后可打断。客户端短暂缓存最多一个冲突的按键，翻滚优先于疾步和普攻，220 毫秒过期。执行前重新检查动作和目标 |
+| 机械独轮车 | 在营地 7.5 米内、空手且未绑定绞盘时上车，速度上限 10.5 米/秒。上下车都检查脚下支撑和碰撞。骑乘中禁止起跳、蹲伏、翻滚、攻击、工具使用和采集 |
+
+专用服执行[训练兽状态树](Content/GalaxyHaven/AI/ST_TrainingBeast.uasset)。训练兽发现玩家后进入警戒，受击后向参与者预警约 0.9 秒，再出招并恢复。反击时复核距离、遮挡和闪避，预警后加入的玩家从下一轮开始受威胁。倒地打断当前行为，8 秒后刷新并更换代次。客户端显示动作、感叹号和剩余生命。
+
+修改[生成规则](Source/GalaxyHavenGameplay/Private/Combat/GHBuildTrainingTreeCommandlet.cpp)后，先构建 Editor，再在游戏根目录运行以下 PowerShell 命令重建资产。它会覆盖同名状态树，日常运行直接加载已有资产。
+
+```powershell
+& "$env:UE_ROOT/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" "$PWD/GalaxyHaven.uproject" -run=GHBuildTrainingTree -unattended -nullrhi -nosound -nop4 -NoLiveCoding
+```
+
+### 营地与动作联机验证
+
+在游戏根目录编译 editor 后，使用 `python Tests/verify_journey.py` 逐项启动独立专用服和离屏双客户端。Linux 使用 `python3`，图形用例需要可用的图形环境。可在命令后指定选项名，如 `Server CraftAndWear Mill`。日志在 `Saved/Logs/P01-<名称>-*/`。运行前把 `UE_ROOT` 指向引擎根目录，避免和其他正在运行的 UE 构建争用工具链。
+
+| 选项 | 核对内容 |
+| --- | --- |
+| Server | 背包布局、装备、Philox 官方向量、GAS 战斗和锯木厂失去支撑 |
+| CraftAndWear、Mill | 满包待领、穿脱容量、建厂占地、加工中拆除拒绝 |
+| HarvestRace、TransactionReplay | 两人争抢、资源代次、重复回执、改参和过期报价 |
+| FightAndLoot、QuestTradeSkill | 围观无奖励、共同击败、个人掉落、交单与疾步 |
+| Actions | 未学疾步预测回退、蓄力禁止采集、翻滚打断、缓存连击、重击重放、旁观者动作与掉落 |
+| Mount、Traversal | 两端骑乘模型、移动速度、安全下车、瞄准、跳蹲和滑铲翻滚 |
+| BeastAI | 双端警戒与预警、反击和恢复、旁观者安全、击败与刷新、旧代次请求 |
+| PackActions、Terrain、FieldPack、BlockBridge、BlockRepair | 原有背包、地形、建造与破坏回归 |
+
+动作、骑乘、训练兽和移动用例还会比较三端的地表校验值，核对两个客户端分工。用 `python Tests/verify_journey.py Actions --lag-ms 50` 模拟每端发包延迟 50 毫秒。脚本会检查三个进程的日志以确认 UE 已启用延迟模拟。
+
+手动验证营地、动作、骑乘和训练兽用例时，开发专用服传 `-GHJourneyTest` 给每人额外 40 泥土以便拆分满包。两个客户端执行 `Automation RunTests GalaxyHaven.Network.<选项名>`。不要和 `-GHFullBag` 混用。
+
 ### 背包与私人箱子
 
-地表按 **Tab** 或 **I** 打开[随身背包](Source/GalaxyHavenClient/Private/Inventory/GHFieldPack.cpp)。竖向背包上方是角色预览和八个穿戴位，下方是 6 列 5 行的物品格。拖动标题栏可移动背包、箱子界面或星球详情。星图和地表共用同一份背包。穿戴件同步外观，暂未提供防御或容量加成。
+地表按 **Tab** 或 **I** 打开[随身背包](Source/GalaxyHavenClient/Private/Inventory/GHFieldPack.cpp)。竖向背包上方是角色预览和八个穿戴位，下方是 6 列 5 行的物品格。拖动标题栏可移动背包、箱子界面或星球详情。星图和地表共用同一份背包。穿戴件同步外观。穿上护甲可减免训练兽的 2 点反击伤害。勘探背包替换普通背包后增加 2 格，穿戴位地址保持不变。
 
 - 左键拖到空格移动，拖到其他物品上交换位置，拖到相同材料上合堆。整理会合并材料并按类型排列。分类只筛选当前视图。
 - 按住 **Shift** 取半堆或 **Ctrl** 取一份，拖到目标格，或者单击取出后再点目标格。滚轮微调数量，右键或 **Esc** 取消。拆出的部分不会触发场景放置。
@@ -348,11 +403,14 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 
 | 材料 | 来源 | 背包和私人箱子各自上限 | 单次转移上限 |
 | --- | --- | ---: | ---: |
-| 木材 | 初始背包 5 份、建造后箱子为空，暂未开放伐木 | 10 | 3 |
+| 木材 | 初始背包 5 份，营地木料点或玩家丢下的包裹 | 10 | 3 |
 | 泥土 | 天然地表下约 2 米内 | 2048 | 64 |
 | 石材 | 较深的普通岩层 | 2048 | 64 |
 | 铁矿 | 银蓝色矿脉 | 2048 | 64 |
 | 铜矿 | 橙褐色矿脉 | 2048 | 64 |
+| 木板 | 锯木工单 | 2048 | 64 |
+| 金属 | 营地金属点、商店或个人战利品 | 2048 | 64 |
+| 砖块 | 营地商店 | 2048 | 64 |
 
 [材料定义](Source/GalaxyHavenGameplay/Public/Inventory/GHMaterials.h)由游戏维护。矿脉通过地表种子和已有的 FastNoiseLite 生成。瞄准时显示命中表面附近的材料，实际收益按整次挖掘或隧道内被移除的实体采样点统计，每点一份。插值带和坍塌掉落的岩块不额外产出。
 
@@ -388,7 +446,7 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 
 [workspace.py](Scripts/workspace.py) 顶部的 `Win64` 和 `Linux` 各自维护工具链版本、编译参数和引擎入口。两个平台共用 `build_tools` 和 `build_target`。缓存按平台与工具链分开，只有测试通过才安装到 `BuildArtifacts/`。
 
-[GameTools.Build.cs](Source/ThirdParty/GameTools/GameTools.Build.cs) 负责选择目标平台的头文件和静态库。构建脚本显式启用 Inventory、Math、Building、Destruction 与 Voxel，UE 仍只链接一个聚合静态库。编辑器自动化测试 `GalaxyHaven.GameTools.InventoryTransfer` 与 `GalaxyHaven.GameTools.Space` 分别检查背包规则和坐标转换。[依赖锁](dependencies.yaml)固定 GameTools `ef34bc49a07d58ed5be46cb029a35f5ae0b60605`。指定该版本的干净检出作为 `GAMETOOLS_ROOT`，依次执行 `python Scripts/workspace.py build tools --locked` 和 `python Scripts/workspace.py build editor --locked`。
+[GameTools.Build.cs](Source/ThirdParty/GameTools/GameTools.Build.cs) 负责选择目标平台的头文件和静态库。构建脚本显式启用全部 15 项规则，UE 只链接一个聚合静态库。开发时使用配套的 GameTools 工作树，正式发布前按下面的版本流程更新依赖锁。含服务端的目标首次编译时校验并解压 Random123 v1.14.0 到 BuildArtifacts，缓存 ZIP 在离线重建时仍会校验。仅 Client 和 tools 不下载该库。编辑器自动化测试 `GalaxyHaven.GameTools.InventoryTransfer` 与 `GalaxyHaven.GameTools.Space` 分别检查背包规则和坐标转换。[依赖锁](dependencies.yaml)固定 GameTools `f1b69f810182b167e062e6b248ba282f1568210b`，包含营地与动作规则。验证锁定版本时，指定对应的干净检出作为 `GAMETOOLS_ROOT`，依次执行 `python Scripts/workspace.py build tools --locked` 和 `python Scripts/workspace.py build editor --locked`。
 
 ### 空间数据转换
 

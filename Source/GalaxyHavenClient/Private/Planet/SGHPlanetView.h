@@ -29,7 +29,7 @@ public:
     void Construct(const FArguments& Args, APlayerController* Controller, const FGHChartPlanet& Home);
     virtual ~SGHPlanetView() override;
     // 地表视图只在左键拖动和环视时捕获鼠标。以 Slate 当前捕获为准。
-    bool IsMouseLook() const { return bWalking && !bBagOpen && !bPressed && !bToolOrbit && HasMouseCapture(); }
+    bool IsMouseLook() const { return bWalking && !bBagOpen && !bCampOpen && !bPressed && !bToolOrbit && HasMouseCapture(); }
     FReply PressEntry(GH::Pack::EEntry Entry, const FPointerEvent& Mouse);
     FReply ToggleBag();
     FText PackNotice() const { return BagNotice; }
@@ -59,6 +59,9 @@ private:
     friend class FGHArrivalTest;
     friend class FGHTraversalTest;
     TSharedRef<SWidget> BuildHUD(const FGHChartPlanet& Home);
+    TSharedRef<SWidget> BuildCampPanel();
+    TSharedRef<SWidget> BuildCampShortcut();
+    FReply ToggleCamp();
     void DrawInstruments(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     bool bAutoLand = false;
     bool bNetworkPlayer = false;
@@ -80,6 +83,8 @@ private:
     int32 DragTurns = 0;
     int32 DragLift = 0;
     bool bBagOpen = false;
+    bool bCampOpen = false;
+    bool bCharging = false;
     bool bResumeLook = false;
     bool bAiming = false;
     double AimAlpha = 0;

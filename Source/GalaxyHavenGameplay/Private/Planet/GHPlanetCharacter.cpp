@@ -1,4 +1,6 @@
 #include "Planet/GHPlanetCharacter.h"
+#include "Abilities/GHAbilities.h"
+#include "AbilitySystemComponent.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetMovement.h"
 #include "Planet/GHCharacterMesh.h"
@@ -14,6 +16,12 @@ AGHPlanetCharacter::AGHPlanetCharacter(const FObjectInitializer& Initializer)
         .SetDefaultSubobjectClass<UGHCharacterMesh>(ACharacter::MeshComponentName))
 {
     Equipment = CreateDefaultSubobject<UGHEquipmentComponent>(TEXT("Equipment"));
+    ActionState = CreateDefaultSubobject<UGHActions>(TEXT("Actions"));
+    Vehicle = CreateDefaultSubobject<UGHMountComponent>(TEXT("Mount"));
+    Abilities = CreateDefaultSubobject<UAbilitySystemComponent>(TEXT("Abilities"));
+    Abilities->SetIsReplicated(true);
+    Abilities->SetReplicationMode(EGameplayEffectReplicationMode::Mixed);
+    Vitals = CreateDefaultSubobject<UGHVitals>(TEXT("Vitals"));
     bReplicates = true;
     SetReplicateMovement(true);
     bUseControllerRotationYaw = false;
@@ -111,7 +119,7 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, FVector 
         if (!Walker) continue;
         Walker->GetCharacterMovement()->SetGravityDirection(-Up);
         if (const auto* Bag = Player.FindComponentByClass<UGHInventoryComponent>())
-            Walker->Hands().SetWorn(Bag->GetSnapshot().Layout.Worn());
+            Walker->Hands().SetWorn(Bag->GetSnapshot().Layout.Worn(),Bag->GetSnapshot().Layout.SurveyEquipped());
         Player.Possess(Walker);
         if (Player.GetPawn() == Walker)
         {
@@ -127,6 +135,8 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, FVector 
 void AGHPlanetCharacter::BeginPlay()
 {
     Super::BeginPlay();
+    LandingPose = GetActorTransform();
+    Abilities->InitAbilityActorInfo(this, this);
     // 自主代理在第一帧预测前初始化重力，模拟代理随后接收 UE 的重力方向复制。
     const FVector Down = (GH::Planet::HomeCenter - GetActorLocation()).GetSafeNormal();
     if (!Down.IsNearlyZero()) GetCharacterMovement()->SetGravityDirection(Down);
@@ -195,7 +205,8 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceBrush(GH::Planet::FTerrainBrus
 
 void AGHPlanetCharacter::Equip(EGHHeldItem Item)
 {
-    if (!IsLocallyControlled() || !Equipment->SetHeld(Item)) return;
+    if (!IsLocallyControlled() || (Item != EGHHeldItem::Empty && !Actions().Allows(EGHMotion::Equip)) ||
+        !Equipment->SetHeld(Item)) return;
     FeedbackUntil = 0;
     bRejected = false;
     // 换装与使用请求保持在同一角色的可靠通道上。
@@ -204,6 +215,12 @@ void AGHPlanetCharacter::Equip(EGHHeldItem Item)
 
 void AGHPlanetCharacter::ServerEquip_Implementation(EGHHeldItem Item)
 {
+    if (Item == EGHHeldItem::Empty || Actions().Allows(EGHMotion::Equip)) Equipment->SetHeld(Item);
+    if (Item != HeldItem()) ClientRestoreHands(HeldItem());
+}
+
+void AGHPlanetCharacter::ClientRestoreHands_Implementation(EGHHeldItem Item)
+{
     Equipment->SetHeld(Item);
 }
 
@@ -211,6 +228,11 @@ void AGHPlanetCharacter::ServerEditTerrain_Implementation(uint8 Tool, FVector_Ne
     FVector_NetQuantizeNormal Aim, FVector_NetQuantize10 ExpectedHit, int32 InventoryRevision, uint8 RadiusSteps)
 {
     const auto Active = GH::Planet::TerrainTool(HeldItem());
+    if (!Actions().Allows(EGHMotion::Tool))
+    {
+        ClientBrushResult(false, INVTEXT("请先停止当前动作或下车"));
+        return;
+    }
     if (!Active || uint8(*Active) != Tool)
     {
         ClientBrushResult(false, NSLOCTEXT("GHPlanet", "WrongTool", "请先装备对应的地形工具"));
@@ -255,7 +277,7 @@ FText AGHPlanetCharacter::GetBrushFeedback() const
 TArray<FIntVector> AGHPlanetCharacter::EditTerrain(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim,
     const FVector* ExpectedHit, FText* Feedback)
 {
-    if (!HasAuthority()) return {};
+    if (!HasAuthority() || !Actions().Allows(EGHMotion::Tool)) return {};
     FHitResult Hit;
     const auto Tool = Brush.Tool;
     const auto Result = TraceBrush(Brush, Eye, Aim, Hit);

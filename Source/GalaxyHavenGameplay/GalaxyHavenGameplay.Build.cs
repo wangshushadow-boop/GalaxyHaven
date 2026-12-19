@@ -5,8 +5,13 @@ public class GalaxyHavenGameplay : ModuleRules
     public GalaxyHavenGameplay(ReadOnlyTargetRules Target) : base(Target)
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
-        PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine" });
-        PrivateDependencyModuleNames.AddRange(new string[] { "GameTools", "GeometryFramework", "GeometryCore" });
+        PublicDependencyModuleNames.AddRange(new string[] {
+            "Core", "CoreUObject", "Engine", "GameplayAbilities", "GameplayTags", "GameplayTasks"
+        });
+        PrivateDependencyModuleNames.AddRange(new string[] { "GameTools", "GeometryFramework", "GeometryCore", "StateTreeModule" });
+        if (Target.bBuildEditor)
+            PrivateDependencyModuleNames.Add("StateTreeEditorModule");
         PrivateIncludePaths.Add(System.IO.Path.Combine(ModuleDirectory, "../../BuildArtifacts/FastNoiseLite"));
+        RuntimeDependencies.Add("$(ProjectDir)/ThirdPartyNotices.txt", StagedFileType.NonUFS);
     }
 }

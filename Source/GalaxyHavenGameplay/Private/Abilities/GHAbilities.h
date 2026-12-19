@@ -1,0 +1,54 @@
+#pragma once
+
+#include "AttributeSet.h"
+#include "Abilities/GameplayAbility.h"
+#include "GameplayEffect.h"
+#include "GHAbilities.generated.h"
+
+// 当前生命和体力只通过能力组件修改。初始化、扣费和复制共用该属性集。
+UCLASS()
+class UGHVitals final : public UAttributeSet
+{
+    GENERATED_BODY()
+
+public:
+    UPROPERTY(ReplicatedUsing=OnRep_Health)
+    FGameplayAttributeData Health{100.f};
+    UPROPERTY(ReplicatedUsing=OnRep_Stamina)
+    FGameplayAttributeData Stamina{100.f};
+
+    GAMEPLAYATTRIBUTE_PROPERTY_GETTER(UGHVitals, Health)
+    GAMEPLAYATTRIBUTE_PROPERTY_GETTER(UGHVitals, Stamina)
+
+    UFUNCTION()
+    void OnRep_Health(const FGameplayAttributeData& Old);
+    UFUNCTION()
+    void OnRep_Stamina(const FGameplayAttributeData& Old);
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
+};
+
+UCLASS()
+class UGHDashCost final : public UGameplayEffect
+{
+    GENERATED_BODY()
+public:
+    UGHDashCost();
+};
+
+UCLASS()
+class UGHDashCooldown final : public UGameplayEffect
+{
+    GENERATED_BODY()
+public:
+    UGHDashCooldown();
+};
+
+UCLASS()
+class UGHDashAbility final : public UGameplayAbility
+{
+    GENERATED_BODY()
+public:
+    UGHDashAbility();
+    virtual void ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,
+        const FGameplayAbilityActivationInfo Activation, const FGameplayEventData* Trigger) override;
+};

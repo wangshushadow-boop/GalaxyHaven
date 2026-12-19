@@ -26,7 +26,7 @@ namespace GH::Pack
         TStrongObjectPtr<UTextureRenderTarget2D> Target;
         FSlateBrush Portrait;
         double LastFrame = 0;
-        uint8 Worn = 0;
+        uint16 Worn = 0;
         uint8 Held = 0;
     };
 }

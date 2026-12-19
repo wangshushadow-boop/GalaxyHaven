@@ -6,7 +6,7 @@
 namespace GH::Inventory
 {
     // 索引同时用于库存快照与回填增量。新增材料时在末尾追加。
-    enum EResource : uint8 { Wood, Soil, Stone, IronOre, CopperOre, ResourceCount };
+    enum EResource : uint8 { Wood, Soil, Stone, IronOre, CopperOre, Plank, Metal, Brick, ResourceCount };
     using FAmounts = std::array<int32, ResourceCount>;
 
     struct FResource
@@ -21,7 +21,10 @@ namespace GH::Inventory
         {TEXT("泥土"), 2048, 64},
         {TEXT("石材"), 2048, 64},
         {TEXT("铁矿"), 2048, 64},
-        {TEXT("铜矿"), 2048, 64}
+        {TEXT("铜矿"), 2048, 64},
+        {TEXT("木板"), 2048, 64},
+        {TEXT("金属"), 2048, 64},
+        {TEXT("砖块"), 2048, 64}
     };
     static_assert(UE_ARRAY_COUNT(Resources) == ResourceCount);
 }

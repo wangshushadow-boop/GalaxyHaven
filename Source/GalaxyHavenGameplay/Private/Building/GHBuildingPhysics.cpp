@@ -5,6 +5,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHHomeTerrain.h"
+#include "Journey/GHJourney.h"
 
 using namespace GH::Building;
 
@@ -32,6 +33,7 @@ bool AGHGalaxyGameState::Dismantle(const FPiece& Target)
     }
 
     if (!Target.Body.IsValid()) return false;
+    if (Target.Kind == EPart::Foundation && AGHFieldStation::InUse(*GetWorld(), Target.Id)) return false;
     const int32 Index = Target.Body->PieceIndex;
     if (!HomePieces.IsValidIndex(Index) || !HomePieces[Index].Fixed() || HomePieces[Index].Id != Target.Id)
         return false;

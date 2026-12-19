@@ -76,12 +76,26 @@ float UGHPlanetMovement::GetMaxSpeed() const
 {
     if (IsMovingOnGround() || IsFalling())
     {
+        const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
+        if (Pawn && Pawn->Mount().IsMounted()) return Pawn->Mount().SpeedLimit();
         if (Step.Action != EGHTraversal::None) return 960.f;
         if (IsCrouching()) return MaxWalkSpeedCrouched;
         if (bAiming) return 300.f;
         if (bSprinting) return 700.f;
     }
     return Super::GetMaxSpeed();
+}
+
+bool UGHPlanetMovement::CanCrouchInCurrentState() const
+{
+    const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
+    return Pawn && !Pawn->Mount().IsMounted() && Super::CanCrouchInCurrentState();
+}
+
+bool UGHPlanetMovement::CanAttemptJump() const
+{
+    const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
+    return Pawn && Pawn->Actions().Allows(EGHMotion::Jump) && Super::CanAttemptJump();
 }
 
 void UGHPlanetMovement::SetBase(FMovementBaseInterfaceData* Base, FName Bone, bool bNotifyActor)
@@ -110,11 +124,20 @@ void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
         (Step.Action == EGHTraversal::Slide && !bWantsToCrouch)))
         Step.Action = EGHTraversal::None;
 
-    if (CharacterOwner && IsMovingOnGround() && !IsCrouching() && Step.Cooldown <= 0)
+    auto* Rider = Cast<AGHPlanetCharacter>(CharacterOwner);
+    if (Rider && Rider->Mount().IsMounted())
+    {
+        bWantsToCrouch = false;
+        Step.Action = EGHTraversal::None;
+    }
+    if (Rider && IsMovingOnGround() && !IsCrouching() && Step.Cooldown <= 0)
     {
         const bool bSlide = bSprinting && !bAiming && bWantsToCrouch && Velocity.SizeSquared() > FMath::Square(520.);
-        if (bSlide || (bRoll && !bWantsToCrouch))
+        if ((bSlide || (bRoll && !bWantsToCrouch)) &&
+            Rider->Actions().Allows(bSlide ? EGHMotion::Slide : EGHMotion::Roll))
         {
+            // 只在服务器清除被打断的攻击。客户端的移动重放不能再次提交伤害或取消技能。
+            if (Rider->HasAuthority()) Rider->Actions().Clear();
             Step.Action = bSlide ? EGHTraversal::Slide : EGHTraversal::Roll;
             Step.Direction = bSlide ? Velocity : Acceleration;
             if (Step.Direction.IsNearlyZero()) Step.Direction = CharacterOwner->GetControlRotation().Vector();

@@ -8,7 +8,7 @@
 #include "GHInventoryComponent.generated.h"
 
 USTRUCT()
-struct FGHInventorySnapshot
+struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
 {
     GENERATED_BODY()
 
@@ -30,7 +30,8 @@ struct FGHInventorySnapshot
 
     int32 Limit(uint8 Item) const
     {
-        return bFreeTerrain && Item != GH::Inventory::Wood ? MAX_int32 : GH::Inventory::Resources[Item].Capacity;
+        return bFreeTerrain && Item >= GH::Inventory::Soil && Item <= GH::Inventory::CopperOre ?
+            MAX_int32 : GH::Inventory::Resources[Item].Capacity;
     }
 
     int32 Quantity(int32 Item, bool bBag = true) const
@@ -38,6 +39,10 @@ struct FGHInventorySnapshot
         const auto& Items = bBag ? Bag : Chest;
         return Items.IsValidIndex(Item) ? Items[Item] : 0;
     }
+
+    // 只更改调用方持有的候选副本。多项变化共用一次版本递增。
+    bool PlanMaterials(const GH::Inventory::FAmounts& Deltas, bool bCraftSurveyPack = false);
+    bool PlanSurveyPack(bool bEquip);
 };
 
 // 绑定在玩家控制器上。建造后才有容器，客户端不能指定其他玩家的箱子。
@@ -51,6 +56,7 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
     const FGHInventorySnapshot& GetSnapshot() const { return Snapshot; }
+    bool CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion);
     UFUNCTION(Server, Reliable)
     void ServerDrop(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard);
     UFUNCTION(Server, Reliable)

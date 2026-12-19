@@ -1,6 +1,7 @@
 #include "Inventory/GHInventoryGameMode.h"
 #include "Building/GHBuildingSync.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Journey/GHJourney.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Engine/World.h"
 #include "Planet/GHHomeScene.h"
@@ -11,6 +12,7 @@ AGHInventoryPlayerController::AGHInventoryPlayerController()
     TerrainSync = CreateDefaultSubobject<UGHTerrainSync>(TEXT("TerrainSync"));
     BuildingSync = CreateDefaultSubobject<UGHBuildingSync>(TEXT("BuildingSync"));
     CreateDefaultSubobject<UGHInventoryComponent>(TEXT("Inventory"));
+    CreateDefaultSubobject<UGHJourney>(TEXT("Journey"));
 }
 
 AGHInventoryGameMode::AGHInventoryGameMode()

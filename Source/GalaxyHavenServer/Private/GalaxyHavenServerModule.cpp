@@ -5,6 +5,8 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Combat/GHTrainingBeast.h"
+#include "Journey/GHJourneyService.h"
 
 class FGHBuildAuthority
 {
@@ -23,6 +25,9 @@ public:
             ((Request.bFreeGround || Request.LiftSteps) &&
              (Request.Action != EGHBuildAction::Place || Request.Kind != uint8(EPart::Foundation))))
             return EPlacement::Invalid;
+        // 始终允许松绳，其他施工动作要与战斗及骑乘互斥。
+        if (Request.Action != EGHBuildAction::Release && !Player.Actions().Allows(EGHMotion::Tool))
+            return EPlacement::Blocked;
         // 收绳和解除只依赖本人当前的绞盘，避免其他玩家施工导致无法松绳。
         if (Request.Action == EGHBuildAction::Reel || Request.Action == EGHBuildAction::Release)
             return Player.DecideWinch(Request, PieceId);
@@ -108,12 +113,18 @@ public:
     virtual void StartupModule() override
     {
         AGHPlanetCharacter::BuildAuthority.BindStatic(&FGHBuildAuthority::Decide);
+        UGHJourney::Authority.BindStatic(&FGHJourneyService::Decide);
+        DefeatHandle = AGHTrainingBeast::Defeated.AddStatic(&FGHJourneyService::Defeated);
     }
 
     virtual void ShutdownModule() override
     {
         AGHPlanetCharacter::BuildAuthority.Unbind();
+        UGHJourney::Authority.Unbind();
+        AGHTrainingBeast::Defeated.Remove(DefeatHandle);
     }
+private:
+    FDelegateHandle DefeatHandle;
 };
 
 IMPLEMENT_MODULE(FGalaxyHavenServerModule, GalaxyHavenServer);

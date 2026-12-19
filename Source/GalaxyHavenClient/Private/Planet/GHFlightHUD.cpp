@@ -323,6 +323,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
     return SNew(SOverlay)
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(26,23)[Location]
         + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(26,23)[Navigation]
+        + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(26,93)[BuildCampShortcut()]
         + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(0,144)
         [
             SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",13)).ColorAndOpacity(Cyan)
@@ -541,6 +542,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
             .Visibility_Lambda([this] { return bBagOpen && !bPulling ? EVisibility::Visible : EVisibility::Collapsed; })
             [GH::Pack::MakePack(Player->FindComponentByClass<UGHInventoryComponent>(), this)]
         ]
+        + SOverlay::Slot()[BuildCampPanel()]
         + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(0,28)
         [
             SNew(SBorder).BorderImage(Frame()).Padding(16,8)

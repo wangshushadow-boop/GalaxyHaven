@@ -49,8 +49,11 @@ namespace GH::Pack
 
     FText Label(EEntry Entry)
     {
+        if (Entry == EEntry::SurveyPack) return INVTEXT("勘探背包");
+        const auto Material = MaterialIndex(Entry);
+        if (Material != Inventory::ResourceCount) return FText::FromString(Inventory::Resources[Material].Name);
         const int32 Index = int32(Entry) - int32(EEntry::Foundation);
-        return FText::FromString(Index < 0 ? Inventory::Resources[uint8(Entry)].Name : Slots[Index].Name);
+        return FText::FromString(Slots[Index].Name);
     }
 
     static TSharedRef<STextBlock> Caption(const TCHAR* Text, int32 Size, FLinearColor Tint)
@@ -94,7 +97,7 @@ namespace GH::Pack
         if (!Shared.IsValid())
             Shared = FImageUtils::ImportFileAsTexture2D(FPaths::ProjectContentDir()/TEXT("GalaxyHaven/Inventory/PackAtlas.png"));
         Atlas.Reset(Shared.Get());
-        Icons.SetNum(int32(EEntry::Boots)+3);
+        Icons.SetNum(int32(EEntry::SurveyPack)+3);
         const auto Region = [this](int32 Id,float X,float Y,float W,float H)
         {
             if (!Atlas.IsValid()) return;
@@ -127,17 +130,19 @@ namespace GH::Pack
 
     TSharedRef<SWidget> SFieldPack::MakeTile(int32 Index)
     {
-        const bool bWear = Index >= Cells;
+        const bool bWear = IsWearSlot(Index);
         const auto Cell = Layout().Slots[Index];
-        const auto Item = bWear ? EEntry(int32(EEntry::Helmet)+Index-Cells) : Cell.Item();
-        const bool bMaterial = Item < EEntry::Foundation;
+        const auto Item = bWear && !Cell.Count ? EEntry(int32(EEntry::Helmet)+Index-Cells) : Cell.Item();
+        const auto Material = MaterialIndex(Item);
+        const bool bMaterial = Material != Inventory::ResourceCount;
         FString TileTag = FString::Printf(TEXT("BagCell%d"),Index);
         if (bWear) TileTag = FString::Printf(TEXT("WearSlot%d"),Index-Cells);
         else if (bMaterial)
         {
             if (Layout().Slots.IndexOfByPredicate([Item](const FGHBagSlot& Other){return Other.Item()==Item;}) == Index)
-                TileTag = FString::Printf(TEXT("PackResource%d"),int32(Item));
+                TileTag = FString::Printf(TEXT("PackResource%d"),int32(Material));
         }
+        else if (Item == EEntry::SurveyPack) TileTag = TEXT("SurveyPack");
         else if (Cell.Count) TileTag = Slots[int32(Item)-int32(EEntry::Foundation)].Tag;
         auto Content = SNew(SOverlay);
         if (Cell.Count || bWear)
@@ -180,9 +185,9 @@ namespace GH::Pack
     {
         switch (Tab)
         {
-        case 1: return Item < EEntry::Foundation;
+        case 1: return MaterialIndex(Item) != Inventory::ResourceCount;
         case 2: return Item >= EEntry::Dig && Item <= EEntry::Gun;
-        case 3: return Item >= EEntry::Helmet;
+        case 3: return WearSlot(Item) != INDEX_NONE;
         case 4: return (Item >= EEntry::Foundation && Item <= EEntry::Block) || Item == EEntry::Chest;
         default: return true;
         }
@@ -205,13 +210,14 @@ namespace GH::Pack
             Grid->AddSlot(N%6,N/6)[MakeTile(I)];
             ++N;
         };
-        for (int32 I = 0; I < Cells; ++I)
-            if (!Tab || Matches(Layout().Slots[I].Item())) Add(I);
+        const int32 Capacity = Layout().Capacity();
+        for (int32 I = 0; I < Capacity; ++I)
+            if (!Tab || Matches(Layout().Slots[BagSlot(I)].Item())) Add(BagSlot(I));
         // 分类只筛选视图，空格仍对应同一组真实格子，绝不移动被隐藏的物品。
         if (Tab)
-            for (int32 I = 0; I < Cells; ++I)
-                if (!Layout().Slots[I].Count) Add(I);
-        while (N < Cells)
+            for (int32 I = 0; I < Capacity; ++I)
+                if (!Layout().Slots[BagSlot(I)].Count) Add(BagSlot(I));
+        while (N < Capacity)
         {
             Grid->AddSlot(N%6,N/6)[SNew(SBorder).BorderImage(Card()).RenderOpacity(.24f)];
             ++N;
@@ -240,7 +246,11 @@ namespace GH::Pack
             if (!Bag->GetTransferFeedback().IsEmpty()) return Bag->GetTransferFeedback();
             return Bag->HasChest() ? INVTEXT("私人箱子    靠近后按 E 打开") : INVTEXT("私人箱子    单击消耗 2 木材，在身旁建造");
         }
-        const TCHAR* Help = Index >= Cells ? TEXT("单击卸下") : Item >= EEntry::Helmet ? TEXT("单击穿戴") :
+        if (Item == EEntry::SurveyPack)
+            return IsWearSlot(Index) ? INVTEXT("勘探背包    ·    增加 2 格    ·    单击卸下") :
+                INVTEXT("勘探背包    ·    增加 2 格    ·    单击穿戴");
+        const TCHAR* Help = IsWearSlot(Index) ? TEXT("单击卸下") : WearSlot(Item) != INDEX_NONE ? TEXT("单击穿戴") :
+            MaterialIndex(Item) != Inventory::ResourceCount && Item > EEntry::Copper ? TEXT("加工材料   Shift 取半   Ctrl 取一") :
             Item < EEntry::Foundation ? TEXT("右键使用   Shift 取半   Ctrl 取一") :
             Item <= EEntry::Roof ? TEXT("单击连续建造   拖出放置") : TEXT("单击使用");
         return FText::FromString(FString::Printf(TEXT("%s    ·    %s"),*Label(Item).ToString(),Help));
@@ -268,10 +278,10 @@ namespace GH::Pack
                         return FReply::Handled();
                     });
             };
-            Rows->AddSlot().FillHeight(1).Padding(0,4)
+            Rows->AddSlot().FillHeight(1).Padding(0,1)
             [
                 SNew(SHorizontalBox)
-                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Art(EEntry(I),34)]
+                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Art(MaterialEntries[I],32)]
                 + SHorizontalBox::Slot().FillWidth(2).VAlign(VAlign_Center).Padding(10,0)
                 [
                     SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",11)).ColorAndOpacity(Light)
@@ -423,7 +433,10 @@ namespace GH::Pack
                         [
                             SNew(SBox).Tag("BagTitle").Cursor(EMouseCursor::CardinalCross)
                             [SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",17)).ColorAndOpacity(Light)
-                                .Text_Lambda([this]{ return bChest ? INVTEXT("私人箱子") : INVTEXT("随身背包"); })]
+                                .Text_Lambda([this]{
+                                    if (bChest) return INVTEXT("私人箱子");
+                                    return Layout().SurveyEquipped() ? INVTEXT("随身背包    ·    32 格") : INVTEXT("随身背包");
+                                })]
                         ]
                         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
                         [

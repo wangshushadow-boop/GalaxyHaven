@@ -2,8 +2,11 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "AbilitySystemInterface.h"
 #include "Planet/GHHomeTerrain.h"
 #include "Planet/GHEquipment.h"
+#include "Action/GHActions.h"
+#include "Mount/GHMountComponent.h"
 #include "Building/GHBlockTypes.h"
 #include "Building/GHBuildRequest.h"
 #include "Building/GHWinch.h"
@@ -13,6 +16,8 @@ UENUM()
 enum class EGHTraversal : uint8 { None, Roll, Slide };
 
 class AGHGalaxyGameState;
+class AGHTrainingBeast;
+class UGHVitals;
 namespace GH::Building { struct FImpact; struct FBlockPlan; }
 namespace GH::Planet
 {
@@ -21,12 +26,25 @@ namespace GH::Planet
 
 // 角色移动使用 UE 厘米坐标。地表碰撞来自当前家园，重力方向只取决于球心。
 UCLASS()
-class GALAXYHAVENGAMEPLAY_API AGHPlanetCharacter : public ACharacter
+class GALAXYHAVENGAMEPLAY_API AGHPlanetCharacter : public ACharacter, public IAbilitySystemInterface
 {
     GENERATED_BODY()
 
 public:
     AGHPlanetCharacter(const FObjectInitializer& Initializer);
+    virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
+    virtual void PossessedBy(AController* NewController) override;
+    virtual void OnRep_Controller() override;
+    int32 Health() const;
+    int32 Stamina() const;
+    bool KnowsDash() const;
+    int64 DashCooldownMs() const;
+    bool LearnDash();
+    bool TryDash();
+    bool TryAttack(AGHTrainingBeast* Target, int32 Power = 20);
+    UGHActions& Actions() const { return *ActionState; }
+    UGHMountComponent& Mount() const { return *Vehicle; }
+    void CancelActions();
     EGHHeldItem HeldItem() const { return Equipment->HeldItem(); }
     UGHEquipmentComponent& Hands() const { return *Equipment; }
     void Equip(EGHHeldItem Item);
@@ -79,10 +97,29 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
+    friend class AGHTrainingBeast;
+    friend class FGHTrainingTest;
+    void ReceiveCounterattack();
+    void ReturnToLanding();
+    void RecoverStamina();
+    UPROPERTY()
+    TObjectPtr<UAbilitySystemComponent> Abilities;
+    UPROPERTY()
+    TObjectPtr<UGHVitals> Vitals;
+    FTransform LandingPose;
+    FTimerHandle RecoveryTimer;
+    FTimerHandle ReturnTimer;
+    bool CanStrike(int32 Power) const;
+    void OnStrike(int32 Power);
+    UPROPERTY() TObjectPtr<UGHActions> ActionState;
+    UPROPERTY() TObjectPtr<UGHMountComponent> Vehicle;
+
     UPROPERTY()
     TObjectPtr<UGHEquipmentComponent> Equipment;
     UFUNCTION(Server, Reliable)
     void ServerEquip(EGHHeldItem Item);
+    UFUNCTION(Client, Reliable)
+    void ClientRestoreHands(EGHHeldItem Item);
     friend class UGHPlanetMovement;
     UPROPERTY(ReplicatedUsing=OnRep_Traversal)
     EGHTraversal Traversal = EGHTraversal::None;

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -130,7 +131,12 @@ def build_tools(path, host, unreal):
     build_and_test(path, build, "-DBUILD_TESTING=ON",
                    "-DGAMETOOLS_BUILD_INVENTORY=ON", "-DGAMETOOLS_BUILD_MATH=ON",
                    "-DGAMETOOLS_BUILD_BUILDING=ON", "-DGAMETOOLS_BUILD_DESTRUCTION=ON",
-                   "-DGAMETOOLS_BUILD_VOXEL=ON")
+                   "-DGAMETOOLS_BUILD_VOXEL=ON",
+                   "-DGAMETOOLS_BUILD_CRAFTING=ON", "-DGAMETOOLS_BUILD_ATTRIBUTES=ON",
+                   "-DGAMETOOLS_BUILD_EQUIPMENT=ON", "-DGAMETOOLS_BUILD_COMBAT=ON",
+                   "-DGAMETOOLS_BUILD_RESOURCE=ON", "-DGAMETOOLS_BUILD_SKILL=ON",
+                   "-DGAMETOOLS_BUILD_QUEST=ON", "-DGAMETOOLS_BUILD_ECONOMY=ON",
+                   "-DGAMETOOLS_BUILD_LOOT=ON", "-DGAMETOOLS_BUILD_ACTION=ON")
     run("cmake", "--install", build, "--config", TOOLS_CONFIG, "--prefix", install)
     # 用游戏实际链接的安装产物验证库存和星图，不依赖编辑器。
     build_and_test(ROOT / "Tests", build / "GameTests", f"-DGAMETOOLS_INSTALL={install}")
@@ -183,6 +189,32 @@ def prepare_noise():
         raise ValueError("FastNoiseLite 1.1.1 的 SHA-256 校验失败")
     header.parent.mkdir(parents=True, exist_ok=True)
     header.write_bytes(data)
+
+
+def prepare_random123():
+    # 仅含服务端代码的目标需要计数器随机数。离线重建也核对原始压缩包。
+    archive = ROOT / "BuildArtifacts/random123.zip"
+    if not archive.is_file():
+        with urlopen("https://codeload.github.com/DEShawResearch/random123/zip/refs/tags/v1.14.0",
+                     timeout=30) as response:
+            data = response.read()
+    else:
+        data = archive.read_bytes()
+    if hashlib.sha256(data).hexdigest() != "65583398d24067bf8c3d9541d625866540cc94a6cf1a4c8ef8fe31b7cf0e04a4":
+        raise ValueError("Random123 v1.14.0 的 SHA-256 校验失败")
+    if not archive.is_file():
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        archive.write_bytes(data)
+    with zipfile.ZipFile(archive) as source:
+        for name in source.namelist():
+            relative = name.removeprefix("random123-1.14.0/")
+            if name.endswith("/") or not (relative.startswith("include/Random123/") or relative == "LICENSE"):
+                continue
+            dest = archive.parent / "Random123" / relative
+            content = source.read(name)
+            if not dest.is_file() or dest.read_bytes() != content:
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(content)
 
 
 def prepare_mannequin(unreal):
@@ -312,6 +344,8 @@ def main():
         return
     root = engine(unreal, config["unreal"])
     prepare_noise()
+    if args.target != "client":
+        prepare_random123()
     if args.target != "server":
         prepare_mannequin(unreal)
     selected = TARGETS.values() if args.target == "all" else [TARGETS[args.target]]

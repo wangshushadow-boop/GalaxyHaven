@@ -36,8 +36,9 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     EGHHeldItem HeldItem() const { return State.Item; }
     bool SetHeld(EGHHeldItem Item);
-    uint8 Worn() const { return WearMask; }
-    void SetWorn(uint8 Mask);
+    uint8 Worn() const { return uint8(WearMask); }
+    uint16 Appearance() const { return WearMask; }
+    void SetWorn(uint8 Mask, bool bSurvey);
 
     // 只驱动表现。耐久、材料和地形仍由原来的服务端请求结算。
     void StartUse(FVector Target);
@@ -62,7 +63,7 @@ private:
     double GestureStart = 0;
 
     UPROPERTY(ReplicatedUsing=OnRep_Worn)
-    uint8 WearMask = 255;
+    uint16 WearMask = 255;
     UFUNCTION()
     void OnRep_Worn();
 

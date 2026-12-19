@@ -27,6 +27,8 @@ public:
     virtual void CalcVelocity(float Delta, float Friction, bool bFluid, float Braking) override;
     virtual bool ClientUpdatePositionAfterServerUpdate() override;
     virtual float GetMaxSpeed() const override;
+    virtual bool CanCrouchInCurrentState() const override;
+    virtual bool CanAttemptJump() const override;
     virtual void SetBase(FMovementBaseInterfaceData* Base, FName Bone, bool bNotifyActor) override;
     virtual void PerformMovement(float DeltaSeconds) override;
     virtual void UpdateFromCompressedFlags(uint8 Flags) override;

@@ -216,6 +216,7 @@ void AGHPlanetCharacter::ReleaseWinch(const TCHAR* Reason)
 
 void AGHPlanetCharacter::UnPossessed()
 {
+    CancelActions();
     ReleaseWinch(TEXT("unpossessed"));
     Super::UnPossessed();
 }

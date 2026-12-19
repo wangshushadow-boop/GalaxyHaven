@@ -17,7 +17,7 @@ AGHStorageChest::AGHStorageChest()
 
 AGHStorageChest* AGHStorageChest::Build(AGHPlanetCharacter& Builder)
 {
-    if (!Builder.HasAuthority() || Builder.GetTraversal() != EGHTraversal::None) return nullptr;
+    if (!Builder.HasAuthority() || !Builder.Actions().Allows(EGHMotion::Interact)) return nullptr;
     auto* World = Builder.GetWorld();
     const FVector Up = Builder.GetActorUpVector();
     const FVector Origin = Builder.GetActorLocation();

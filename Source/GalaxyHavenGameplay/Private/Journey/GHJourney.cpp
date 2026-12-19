@@ -1,0 +1,226 @@
+#include "Journey/GHJourney.h"
+#include "Combat/GHTrainingBeast.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "GameFramework/PlayerController.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
+#include <gametools/resource/harvest.hpp>
+
+FGHJourneyAuthority UGHJourney::Authority;
+
+UGHJourney::UGHJourney()
+{
+    SetIsReplicatedByDefault(true);
+}
+
+void UGHJourney::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME_CONDITION(UGHJourney, Journal, COND_OwnerOnly);
+}
+
+int32 UGHJourney::Send(EGHAction Action)
+{
+    auto* Inventory = GetOwner()->FindComponentByClass<UGHInventoryComponent>();
+    auto* StateActor = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (!Inventory || !StateActor || Sent.Id == MAX_int32 || GetNetMode() != NM_Client) return 0;
+    const auto& Bag = Inventory->GetSnapshot();
+    if (!Bag.Revision) return 0;
+    Sent.Action = Action;
+    ++Sent.Id;
+    Sent.Journal = Journal.Revision;
+    Sent.Inventory = Bag.Revision;
+    Sent.Layout = Bag.Layout.Version;
+    Sent.Resource = IsValid(Journal.Camp) ? Journal.Camp->Revision : 0;
+    Sent.Building = StateActor->GetBuildRevision();
+    Sent.Encounter = IsValid(Journal.Camp) && IsValid(Journal.Camp->Beast) ? Journal.Camp->Beast->Encounter() : 0;
+    Sent.ChargeId = 0;
+    if (auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>())
+    {
+        // 控制器可跨角色存在，旧角色的回执和蓄力编号不能带到新角色上。
+        if (PredictingPawn.Get() != Pawn)
+        {
+            PredictingPawn = Pawn;
+            FirstPawnRequest = Sent.Id;
+            ChargeRequest = 0;
+        }
+        if (Action == EGHAction::Charge) ChargeRequest = Sent.Id;
+        if (Action == EGHAction::ReleaseCharge || Action == EGHAction::CancelCharge) Sent.ChargeId = ChargeRequest;
+        Pawn->Actions().Predict(Action, Sent.Id);
+    }
+    ServerAct(Sent);
+    return Sent.Id;
+}
+
+void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
+{
+    if (GetNetMode() != NM_DedicatedServer || !Authority.IsBound()) return;
+    FGHReceipt Response;
+    Response.Id = Request.Id;
+    Response.Action = Request.Action;
+    if (Request.Id <= Highest)
+    {
+        const auto* Cached = Receipts.FindByPredicate([&](const FCached& Entry){ return Entry.Request.Id == Request.Id; });
+        if (Cached && Cached->Request == Request)
+        {
+            Response = Cached->Receipt;
+            Response.bReplay = true;
+        }
+        else Response.Result = Cached ? EGHResult::Invalid : EGHResult::Stale;
+    }
+    else
+    {
+        Highest = Request.Id;
+        Response.Result = Authority.Execute(*this, Request);
+        Response.Revision = Journal.Revision;
+        const auto& Bag = GetOwner()->FindComponentByClass<UGHInventoryComponent>()->GetSnapshot();
+        Response.Inventory = Bag.Revision;
+        Response.Layout = Bag.Layout.Version;
+        if (Receipts.Num() == 32) Receipts.RemoveAt(0, 1, EAllowShrinking::No);
+        Receipts.Add(FCached{Request, Response});
+        GetOwner()->ForceNetUpdate();
+    }
+    // 回执中的业务结果可重放，动作校正始终取最新帧，不能把旧攻击重新播放一次。
+    if (auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>())
+        Response.Motion = Pawn->Actions().AuthorityFrame();
+    UE_LOG(LogTemp, Display, TEXT("Journey id=%d action=%d owner=%s result=%d replay=%d revision=%d inventory=%d layout=%d order=%d encounter=%d floor=%d"),
+        Response.Id, int32(Response.Action), *GetOwner()->GetName(), int32(Response.Result), Response.bReplay,
+        Response.Revision, Response.Inventory, Response.Layout, Journal.OrderId, Request.Encounter,
+        IsValid(Journal.Mill) ? Journal.Mill->FloorId : 0);
+    ClientReceipt(Response);
+}
+
+void UGHJourney::ClientReceipt_Implementation(FGHReceipt Receipt)
+{
+    if (Receipt.Id >= FirstPawnRequest && PredictingPawn.IsValid() && PredictingPawn->GetController() == GetOwner())
+        PredictingPawn->Actions().Resolve(Receipt.Id, Receipt.Motion);
+    Reply = Receipt;
+}
+
+void UGHJourney::FinishOrder()
+{
+    if (Journal.Order != EGHOrder::Running || Journal.Revision == MAX_int32) return;
+    // 计时器可能比设施下一次轮询更早触发，完工前再查一次支撑。
+    if (bAtMill && (!IsValid(Journal.Mill) || !Journal.Mill->HasSupport()))
+    {
+        MillLost();
+        return;
+    }
+    Journal.Order = EGHOrder::Ready;
+    ++Journal.Revision;
+    GetOwner()->ForceNetUpdate();
+}
+
+void UGHJourney::MillLost()
+{
+    Journal.Mill = nullptr;
+    if (bAtMill && Journal.Order == EGHOrder::Running)
+    {
+        GetWorld()->GetTimerManager().ClearTimer(OrderTimer);
+        Journal.Order = EGHOrder::Refund;
+    }
+    bAtMill = false;
+    if (Journal.Revision < MAX_int32) ++Journal.Revision;
+    GetOwner()->ForceNetUpdate();
+}
+
+AGHFieldStation::FOnDisplay AGHFieldStation::Display;
+
+void AGHFieldStation::RefreshDisplay()
+{
+    if (GetNetMode() == NM_Client && HasActorBegunPlay()) Display.Broadcast(*this);
+}
+
+void AGHFieldStation::BeginPlay()
+{
+    Super::BeginPlay();
+    RefreshDisplay();
+    if (!HasAuthority()) SetActorTickEnabled(false);
+}
+
+AGHFieldStation::AGHFieldStation()
+{
+    SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Origin")));
+    bReplicates = true;
+    SetReplicateMovement(true);
+    bAlwaysRelevant = true;
+    PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.TickInterval = .25f;
+}
+
+void AGHFieldStation::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(AGHFieldStation, Wood);
+    DOREPLIFETIME(AGHFieldStation, Metal);
+    DOREPLIFETIME(AGHFieldStation, Revision);
+    DOREPLIFETIME(AGHFieldStation, FloorId);
+    DOREPLIFETIME(AGHFieldStation, Beast);
+}
+
+bool AGHFieldStation::InReach(const APawn& Player) const
+{
+    const FVector Eye = Player.GetActorLocation() + Player.GetActorUpVector() * 50;
+    const FVector Target = GetActorLocation() + GetActorUpVector() * 95;
+    return FVector::DistSquared(Eye, Target) <= FMath::Square(750.) &&
+        !GetWorld()->LineTraceTestByChannel(Eye, Target, ECC_Visibility,
+            FCollisionQueryParams(SCENE_QUERY_STAT(JourneyReach), true, &Player));
+}
+
+bool AGHFieldStation::InUse(UWorld& World, int32 Id)
+{
+    for (auto* Mill : TActorRange<AGHFieldStation>(&World))
+        if (Mill->FloorId == Id && Mill->Operator.IsValid())
+        {
+            const auto& Job = *Mill->Operator.Get();
+            if (Job.bAtMill && (Job.Journal.Order == EGHOrder::Running || Job.Journal.Order == EGHOrder::Ready))
+                return true;
+        }
+    return false;
+}
+
+bool AGHFieldStation::HasSupport() const
+{
+    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    return State && State->GetHomePieces().ContainsByPredicate([this](const auto& Piece)
+        { return Piece.Id == FloorId && Piece.Fixed(); });
+}
+
+void AGHFieldStation::Take(bool bWood, int32 Remaining)
+{
+    (bWood ? Wood : Metal) = Remaining;
+    (bWood ? LastWood : LastMetal) = int64(GetWorld()->GetTimeSeconds() * 1000.);
+    ++Revision;
+    ForceNetUpdate();
+}
+
+void AGHFieldStation::Tick(float DeltaSeconds)
+{
+    Super::Tick(DeltaSeconds);
+    if (!HasAuthority()) return;
+    if (FloorId)
+    {
+        if (!Operator.IsValid() || !HasSupport())
+        {
+            if (Operator.IsValid() && Operator->Journal.Mill == this) Operator->MillLost();
+            Destroy();
+        }
+        return;
+    }
+    if ((Wood && Metal) || Revision == MAX_int32) return;
+    const int64 Now = int64(GetWorld()->GetTimeSeconds() * 1000.);
+    using gametools::resource::check_respawn;
+    const auto Tree = check_respawn(Wood, 1, LastWood, 5000, Now);
+    const auto Vein = check_respawn(Metal, 3, LastMetal, 5000, Now);
+    if (Tree.respawned || Vein.respawned)
+    {
+        Wood = Tree.remaining_after;
+        Metal = Vein.remaining_after;
+        ++Revision;
+        ForceNetUpdate();
+    }
+}

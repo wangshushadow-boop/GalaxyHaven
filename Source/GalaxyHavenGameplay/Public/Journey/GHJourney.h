@@ -1,0 +1,148 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "GameFramework/Actor.h"
+#include "Action/GHActions.h"
+#include "GHJourney.generated.h"
+
+class AGHTrainingBeast;
+class UGHJourney;
+
+UENUM()
+enum class EGHAction : uint8
+{
+    Open, Harvest, Mine, Start, Collect, Craft, Wear, Remove, BuildMill,
+    Accept, Hunt, Attack, TurnIn, Loot, SellMetal, SellWood, BuyBrick, BuyMetal, Learn, Dash,
+    Charge, ReleaseCharge, CancelCharge, Mount, Dismount
+};
+
+UENUM()
+enum class EGHResult : uint8
+{
+    Success, Invalid, Stale, TooFar, NoRoom, Missing, Busy, NotReady, Depleted, Funds,
+    Already, Cooldown, NoTarget, NoFloor, Blocked
+};
+
+UENUM()
+enum class EGHOrder : uint8 { Idle, Running, Ready, Refund, Collected };
+
+UENUM()
+enum class EGHQuest : uint8 { Available, Active, Ready, Claimed };
+
+// 同一地表的公共营地与个人锯木厂。库存、钱包和掉落不在公共 Actor 上。
+UCLASS()
+class GALAXYHAVENGAMEPLAY_API AGHFieldStation : public AActor
+{
+    GENERATED_BODY()
+public:
+    AGHFieldStation();
+    DECLARE_MULTICAST_DELEGATE_OneParam(FOnDisplay, AGHFieldStation&);
+    static FOnDisplay Display;
+    virtual void BeginPlay() override;
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
+    virtual void Tick(float DeltaSeconds) override;
+    UPROPERTY(Replicated) int32 Wood = 1;
+    UPROPERTY(Replicated) int32 Metal = 3;
+    UPROPERTY(ReplicatedUsing=RefreshDisplay) int32 Revision = 1;
+    UPROPERTY(Replicated) int32 FloorId = 0;
+    UPROPERTY(Replicated) TObjectPtr<AGHTrainingBeast> Beast;
+    bool InReach(const APawn& Player) const;
+    bool HasSupport() const;
+    void Take(bool bWood, int32 Remaining);
+    static bool InUse(UWorld& World, int32 Id);
+    uint64 SessionSeed = 0;
+    TWeakObjectPtr<UGHJourney> Operator;
+private:
+    int64 LastWood = 0;
+    int64 LastMetal = 0;
+    UFUNCTION() void RefreshDisplay();
+};
+
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHJournal
+{
+    GENERATED_BODY()
+    UPROPERTY() int32 Revision = 1;
+    UPROPERTY() int64 Balance = 0;
+    UPROPERTY() EGHQuest Quest = EGHQuest::Available;
+    UPROPERTY() EGHOrder Order = EGHOrder::Idle;
+    UPROPERTY() int32 OrderId = 0;
+    UPROPERTY() double EndTime = 0;
+    UPROPERTY() int32 PendingLoot = 0;
+    UPROPERTY() int32 LootMetal = 0;
+    UPROPERTY() bool bLearned = false;
+    UPROPERTY() TObjectPtr<AGHFieldStation> Camp;
+    UPROPERTY() TObjectPtr<AGHFieldStation> Mill;
+};
+
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHJourneyRequest
+{
+    GENERATED_BODY()
+    UPROPERTY() EGHAction Action = EGHAction::Open;
+    UPROPERTY() int32 Id = 0;
+    UPROPERTY() int32 Journal = 0;
+    UPROPERTY() int32 Inventory = 0;
+    UPROPERTY() int32 Layout = 0;
+    UPROPERTY() int32 Resource = 0;
+    UPROPERTY() int32 Building = 0;
+    UPROPERTY() int32 Encounter = 0;
+    UPROPERTY() int32 ChargeId = 0;
+    UPROPERTY() int32 PriceVersion = 1;
+    bool operator==(const FGHJourneyRequest&) const = default;
+};
+
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHReceipt
+{
+    GENERATED_BODY()
+    UPROPERTY() int32 Id = 0;
+    UPROPERTY() EGHAction Action = EGHAction::Open;
+    UPROPERTY() EGHResult Result = EGHResult::Invalid;
+    UPROPERTY() int32 Revision = 0;
+    UPROPERTY() int32 Inventory = 0;
+    UPROPERTY() int32 Layout = 0;
+    UPROPERTY() bool bReplay = false;
+    UPROPERTY() FGHActionFrame Motion;
+};
+
+DECLARE_DELEGATE_RetVal_TwoParams(EGHResult, FGHJourneyAuthority, UGHJourney&, const FGHJourneyRequest&);
+
+UCLASS()
+class GALAXYHAVENGAMEPLAY_API UGHJourney : public UActorComponent
+{
+    GENERATED_BODY()
+public:
+    UGHJourney();
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
+    const FGHJournal& State() const { return Journal; }
+    const FGHReceipt& Last() const { return Reply; }
+    int32 Send(EGHAction Action);
+    const FGHJourneyRequest& LastRequest() const { return Sent; }
+    UFUNCTION(Server, Reliable) void ServerAct(FGHJourneyRequest Request);
+    static FGHJourneyAuthority Authority;
+
+private:
+    friend class FGHJourneyService;
+    friend class FGHOrderLossTest;
+    UPROPERTY(Replicated) FGHJournal Journal;
+    FGHReceipt Reply;
+    FGHJourneyRequest Sent;
+    TWeakObjectPtr<AGHPlanetCharacter> PredictingPawn;
+    int32 FirstPawnRequest = 0;
+    int32 ChargeRequest = 0;
+    struct FCached { FGHJourneyRequest Request; FGHReceipt Receipt; };
+    TArray<FCached> Receipts;
+    int32 Highest = 0;
+    int32 LastDefeat = 0;
+    struct FDrop { uint64 DrawId; int32 Amount; int32 TableVersion; };
+    TArray<FDrop> Drops;
+    FTimerHandle OrderTimer;
+    bool bAtMill = false;
+    int32 Products = 0;
+    UFUNCTION(Client, Reliable) void ClientReceipt(FGHReceipt Receipt);
+    void FinishOrder();
+    void MillLost();
+    friend class AGHFieldStation;
+};

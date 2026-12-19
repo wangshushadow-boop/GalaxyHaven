@@ -118,7 +118,8 @@ class WorkspaceTest(unittest.TestCase):
     @patch.object(workspace, "wait_for_server", return_value="127.0.0.1:7779")
     @patch.object(workspace, "engine", return_value=ROOT / "Engine")
     @patch.object(Path, "is_file", return_value=True)
-    def test_building_session(self, exists, engine, ready, popen):
+    @patch.object(workspace, "host_platform", return_value=workspace.Win64)
+    def test_building_session(self, host_platform, exists, engine, ready, popen):
         server, client = Mock(), Mock()
         server.poll.return_value = None
         client.wait.return_value = 0
@@ -178,6 +179,8 @@ class WorkspaceTest(unittest.TestCase):
             self.assertIn("-DGAMETOOLS_BUILD_BUILDING=ON", configure)
             self.assertIn("-DGAMETOOLS_BUILD_DESTRUCTION=ON", configure)
             self.assertIn("-DGAMETOOLS_BUILD_VOXEL=ON", configure)
+            for module in "CRAFTING ATTRIBUTES EQUIPMENT COMBAT RESOURCE SKILL QUEST ECONOMY LOOT ACTION".split():
+                self.assertIn(f"-DGAMETOOLS_BUILD_{module}=ON", configure)
             self.assertEqual(build[:2], ("cmake", "--build"))
             self.assertEqual(test[:2], ("ctest", "--test-dir"))
             self.assertEqual(install[:2], ("cmake", "--install"))

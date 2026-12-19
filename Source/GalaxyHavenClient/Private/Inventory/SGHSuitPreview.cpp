@@ -60,7 +60,7 @@ namespace GH::Pack
         }
         // 背包隐藏时 Slate 不会 Tick。静止画面复用上一帧，只在重新打开或换装时刷新。
         const uint8 Next = uint8(Pawn->HeldItem());
-        const uint8 Mask = Pawn->Hands().Worn();
+        const uint16 Mask = Pawn->Hands().Appearance();
         const double Gap = Now - LastFrame;
         LastFrame = Now;
         if (Gap <= .18 && Next == Held && Mask == Worn) return;

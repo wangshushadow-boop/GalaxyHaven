@@ -33,11 +33,13 @@ void UGHEquipmentComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
     DOREPLIFETIME_CONDITION(UGHEquipmentComponent, bCarrying, COND_SimulatedOnly);
 }
 
-void UGHEquipmentComponent::SetWorn(uint8 Mask)
+void UGHEquipmentComponent::SetWorn(uint8 Mask, bool bSurvey)
 {
-    if (GetOwner()->HasAuthority() && WearMask != Mask)
+    // 低 8 位沿用穿戴部位，第 9 位同时控制勘探背包的两只侧袋。
+    const uint16 Next = Mask | (bSurvey ? 0x100 : 0);
+    if (GetOwner()->HasAuthority() && WearMask != Next)
     {
-        WearMask = Mask;
+        WearMask = Next;
         GetOwner()->ForceNetUpdate();
     }
 }
@@ -67,7 +69,7 @@ bool UGHEquipmentComponent::SetHeld(EGHHeldItem Item)
 void UGHEquipmentComponent::StartUse(FVector Target)
 {
     const auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (State.Item == EGHHeldItem::Empty || Pawn->GetTraversal() != EGHTraversal::None || Target.ContainsNaN()) return;
+    if (State.Item == EGHHeldItem::Empty || !Pawn->Actions().Allows(EGHMotion::Tool) || Target.ContainsNaN()) return;
     State.Target = Target;
     const double Now = GetWorld()->GetTimeSeconds();
     const double Duration = UseDuration(State.Item);
@@ -91,13 +93,13 @@ void UGHEquipmentComponent::PreviewCarry(bool bEnable)
 
 void UGHEquipmentComponent::ServerCarry_Implementation(bool bEnable)
 {
-    bCarrying = bEnable;
+    bCarrying = bEnable && CastChecked<AGHPlanetCharacter>(GetOwner())->Actions().Allows(EGHMotion::Tool);
 }
 
 void UGHEquipmentComponent::ShowGesture_Implementation(EGHWorkGesture Gesture)
 {
     if (GetNetMode() == NM_DedicatedServer ||
-        CastChecked<AGHPlanetCharacter>(GetOwner())->GetTraversal() != EGHTraversal::None) return;
+        !CastChecked<AGHPlanetCharacter>(GetOwner())->Actions().Allows(EGHMotion::Interact)) return;
     if (Gesture == LocalGesture && GetWorld()->GetTimeSeconds()-GestureStart < .40) return;
     LocalGesture = Gesture;
     GestureStart = GetWorld()->GetTimeSeconds();
