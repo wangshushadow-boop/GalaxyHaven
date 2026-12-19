@@ -17,6 +17,7 @@ GH::Building::FPiece FGHDebrisMember::Piece() const
     Part.HostId = HostId;
     Part.Offset = Offset;
     Part.WallId = WallId;
+    Part.bLeftStairs = bLeftStairs;
     Part.bStone = bStone;
     Part.bDoorFrame = bDoorFrame;
     Part.Cells = Cells;
@@ -72,6 +73,7 @@ void AGHBuildingDebris::Prepare(const TArray<GH::Building::FPiece>& Parts, TCons
         Member.HostId = Part.HostId;
         Member.Offset = Part.Offset;
         Member.WallId = Part.WallId;
+        Member.bLeftStairs = Part.bLeftStairs;
         Member.bStone = Part.bStone;
         Member.bDoorFrame = Part.bDoorFrame;
         Member.Cells = Part.Cells;
@@ -107,7 +109,7 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
         if (!Part || Part->GroupId != GroupId || Part->bRemoved || Part->Body.IsValid() ||
             uint8(Part->Kind) != Member.Kind || Part->Slot != Member.Slot || Part->Level != Member.Level ||
             Part->Rotation != Member.Rotation || Part->HostId != Member.HostId || Part->Offset != Member.Offset ||
-            Part->bStone != Member.bStone || Part->bDoorFrame != Member.bDoorFrame ||
+            Part->bLeftStairs != Member.bLeftStairs || Part->bStone != Member.bStone || Part->bDoorFrame != Member.bDoorFrame ||
             Part->WallId != Member.WallId || (bActive && Part->Cells != Member.Cells))
         {
             if (bActive)

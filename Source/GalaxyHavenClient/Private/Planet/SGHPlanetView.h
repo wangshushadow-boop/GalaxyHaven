@@ -10,6 +10,8 @@
 #include "Building/GHBuildingView.h"
 #include "Inventory/GHFieldPack.h"
 
+namespace GH::Building { class SBlueprintPanel; }
+
 class ACameraActor;
 class AGHGroundItem;
 class AGHPlanetCharacter;
@@ -50,6 +52,11 @@ public:
 
 private:
     friend class GH::Pack::SFieldPack;
+    friend class GH::Building::SBlueprintPanel;
+    TSharedPtr<GH::Building::SBlueprintPanel> Blueprints;
+    bool BlueprintActive() const;
+    FReply OpenBlueprints();
+    bool AimRay(FVector2D Position, FVector& Eye, FVector& Aim) const;
     TWeakPtr<GH::Pack::SFieldPack> PackWidget;
     friend class FGHHomeTest;
     friend class FGHNetworkTerrainTest;

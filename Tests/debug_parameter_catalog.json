@@ -149,6 +149,8 @@
       "definition": "GHBuildParams.inl",
       "scenario": "ContinuousPlacement",
       "consumers": [
+        "GalaxyHavenClient/Private/Building/GHBlueprintEditor.cpp",
+        "GalaxyHavenClient/Private/Building/GHBlueprintInput.cpp",
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
       ]
@@ -192,6 +194,7 @@
       "scenario": "DebugPlacement",
       "consumers": [
         "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBlueprintDecision.cpp",
         "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
         "GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp"
       ]
@@ -223,6 +226,58 @@
       ]
     },
     {
+      "id": "BlueprintMaxParts",
+      "key": "Building.BlueprintMaxParts",
+      "label": "蓝图件数上限",
+      "domain": "Placement",
+      "unit": "件",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBlueprintPlan.cpp"
+      ]
+    },
+    {
+      "id": "BlueprintMaxRoots",
+      "key": "Building.BlueprintMaxRoots",
+      "label": "蓝图地基上限",
+      "domain": "Placement",
+      "unit": "块",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBlueprintPlan.cpp"
+      ]
+    },
+    {
+      "id": "BlueprintRefresh",
+      "key": "Building.BlueprintRefresh",
+      "label": "蓝图复查间隔",
+      "domain": "BuildInput",
+      "unit": "s",
+      "policy": "本机",
+      "definition": "GHBuildParams.inl",
+      "scenario": "ContinuousPlacement",
+      "consumers": [
+        "GalaxyHavenClient/Private/Building/GHBlueprintInput.cpp"
+      ]
+    },
+    {
+      "id": "BlueprintRounds",
+      "key": "Building.BlueprintRounds",
+      "label": "分载对照轮数（0 关闭）",
+      "domain": "Placement",
+      "unit": "轮",
+      "policy": "下次选位",
+      "definition": "GHBuildParams.inl",
+      "scenario": "DebugPlacement",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBlueprintLoadCheck.cpp"
+      ]
+    },
+    {
       "id": "StoneWallCost",
       "key": "Building.StoneWallCost",
       "label": "改建石墙用石",
@@ -232,7 +287,10 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
+        "GalaxyHavenClient/Private/Building/GHBlueprintInput.cpp",
+        "GalaxyHavenClient/Private/Building/SGHBlueprintPanel.cpp",
         "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBlueprintPlan.cpp",
         "GalaxyHavenGameplay/Private/Building/GHWallReplacement.cpp"
       ]
     },

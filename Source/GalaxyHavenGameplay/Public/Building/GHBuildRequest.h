@@ -5,7 +5,7 @@
 #include "GHBuildRequest.generated.h"
 
 UENUM()
-enum class EGHBuildAction : uint8 { Place, Dismantle, Clear, Cut, Patch, Line, Fill, Erase, Blast, Winch, Reel, Release, Block, StrikeJoint, Reinforce, DoorFrame };
+enum class EGHBuildAction : uint8 { Place, Dismantle, Clear, Cut, Patch, Line, Fill, Erase, Blast, Winch, Reel, Release, Block, StrikeJoint, Reinforce, DoorFrame, Blueprint, Rebuild };
 
 // 只描述射线、构件选择和预览所见。命中与槽号供复核，不能指定新构件的姿态和 ID。
 USTRUCT()
@@ -103,6 +103,15 @@ struct FGHBuildRequest
     int32 InventoryRevision = 0;
 
     UPROPERTY()
+    FGuid BlueprintId;
+
+    UPROPERTY()
+    bool bMirror = false;
+
+    UPROPERTY()
+    int32 SiteRevision = 0;
+
+    UPROPERTY()
     uint8 BlockTool = 0;
 
     UPROPERTY()
@@ -124,4 +133,6 @@ struct FGHBuildReply
     GH::Building::EPlacement Result = GH::Building::EPlacement::Invalid;
     bool bReplay = false;
     EGHBuildAction Action = EGHBuildAction::Place;
+    int32 InventoryRevision = 0;
+    FGuid SiteId;
 };

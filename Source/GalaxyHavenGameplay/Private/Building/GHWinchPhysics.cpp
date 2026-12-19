@@ -280,8 +280,22 @@ bool AGHPlanetCharacter::StepWinch(const AGHGalaxyGameState& State, double Secon
         // 超出本步预算的牵引由下步重算，松绳后不会留下待结算的拉力。
         const auto& Part = *End.Part;
         const double Speed = IsRoot(Part.Kind) ? State.FoundationImpactSpeed : State.ImpactSpeed;
-        if (Speed <= 0 || !FMath::IsFinite(Speed) || Force * .4 < Part.MassKg() * Speed ||
-            Batch.Num() >= Budget || Batch.ContainsByPredicate([&](const auto& Hit) { return Hit.Id == Part.Id; })) return;
+        if (Speed <= 0 || !FMath::IsFinite(Speed) || Force * .4 < Part.MassKg() * Speed) return;
+#if WITH_DEV_AUTOMATION_TESTS
+        // 两端刚拉紧时确定性地放入同一物理步的撞击。仍由正式分支去重并结算。
+        if (GetNetMode() == NM_DedicatedServer && !IsRoot(Part.Kind) && Batch.IsEmpty() &&
+            FParse::Param(FCommandLine::Get(), TEXT("GHBlueprintImpact")))
+        {
+            FImpactQueue Queue;
+            const auto Impulse = Direction * (Part.MassKg() * (Speed + 1.));
+            if (Queue.Enqueue(Part, Part.Body->PieceIndex, Impulse, Speed))
+            {
+                Queue.Take(Budget, Batch);
+                UE_LOG(LogTemp, Display, TEXT("NetworkBlueprintImpact concurrent=%d impulse=%.1f"), Part.Id, Impulse.Size());
+            }
+        }
+#endif
+        if (Batch.Num() >= Budget || Batch.ContainsByPredicate([&](const auto& Hit) { return Hit.Id == Part.Id; })) return;
         Batch.Add(FImpact{Part.Body->PieceIndex, Part.Id, Part.Body, FVector::ZeroVector});
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven winch overload id=%d force=%.1f load=%.1f threshold=%.1f"),
             Part.Id, Force, Force * .4, Part.MassKg() * Speed);

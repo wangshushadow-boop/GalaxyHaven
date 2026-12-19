@@ -304,6 +304,25 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 bPlaced = true;
                 const auto Part = State->GetHomePieces().Last();
                 TestTrue(TEXT("服务端创建地基碰撞"), Part.Body.IsValid() && Part.Body->GetOwner() == Scene);
+                TArray<FPiece> Batch{Part, Part};
+                for (int32 J = 0; J < Batch.Num(); ++J)
+                {
+                    Batch[J].Id = Batch[J].FloorId = Part.Id + J + 1;
+                    Batch[J].Body.Reset();
+                }
+                TArray<UGHBuildingBox*> Before;
+                Scene->GetComponents(Before);
+                int32 Charges = 0;
+                const auto RejectCost = [&]() { ++Charges; return false; };
+                Scene->FailBlueprintPart = 1;
+                TestFalse(TEXT("最后一件准备失败"), Scene->CommitBlueprint(Batch, RejectCost));
+                TestEqual(TEXT("准备失败不扣料"), Charges, 0);
+                Scene->FailBlueprintPart = INDEX_NONE;
+                TestFalse(TEXT("支付拒绝不提交"), Scene->CommitBlueprint(Batch, RejectCost));
+                TArray<UGHBuildingBox*> After;
+                Scene->GetComponents(After);
+                TestTrue(TEXT("清除预备组件，原件和版本不变"), Charges == 1 && Before.Num() == After.Num() &&
+                    State->HomePieces.Num() == 1 && State->HomePieces[0].Body == Part.Body && State->BuildRevision == 1);
                 FGHBuildRequest Remove;
                 if (!TestTrue(TEXT("拆件预览保留地基"), Walker->PreviewDismantle(Eye, Ray, Plan, Remove) ==
                     EPlacement::Ready && Plan.Fixed() && State->GetBuildRevision() == 1)) break;

@@ -1,4 +1,5 @@
 #include "Building/GHHomeBuilding.h"
+#include "Building/GHBlueprintLoadCheck.h"
 #include "Building/GHBlockTypes.h"
 #include "Building/GHBuildingDebris.h"
 #include "Engine/World.h"
@@ -33,7 +34,22 @@ bool AGHGalaxyGameState::Dismantle(const FPiece& Target)
     }
 
     if (!Target.Body.IsValid()) return false;
-    if (Target.Kind == EPart::Foundation && AGHFieldStation::InUse(*GetWorld(), Target.Id)) return false;
+    if (Target.Kind == EPart::Foundation && AGHFieldStation::InUse(*GetWorld(), Target.Id))
+    {
+#if WITH_DEV_AUTOMATION_TESTS
+        // 联机夹具用主动拆除被拒作为同步点，下一物理步按正常撞击队列撤锚。
+        if (GetNetMode() == NM_DedicatedServer && FParse::Param(FCommandLine::Get(), TEXT("GHBlueprintMill")))
+        {
+            const auto Impulse = Target.Floor.GetUnitAxis(EAxis::Z) * (-Target.MassKg() * (FoundationImpactSpeed + 1.));
+            if (Scene->Impacts.Enqueue(Target, Target.Body->PieceIndex, Impulse, FoundationImpactSpeed))
+            {
+                UE_LOG(LogTemp, Display, TEXT("NetworkBlueprintMill protected=%d queued=1"), Target.Id);
+                Scene->SetActorTickEnabled(true);
+            }
+        }
+#endif
+        return false;
+    }
     const int32 Index = Target.Body->PieceIndex;
     if (!HomePieces.IsValidIndex(Index) || !HomePieces[Index].Fixed() || HomePieces[Index].Id != Target.Id)
         return false;
@@ -93,6 +109,7 @@ bool AGHGalaxyGameState::ResolveSupports(TArray<FPiece>& Pending, TArray<int32> 
     }
     // 旧形状只在所有残件都成功创建后撤下。新片按 ID 追加，历史编号不复用。
     // 只有残件已全部就绪才允许扣料，拒绝不发布预演状态。
+    CheckBlueprintCollapse(*GetWorld(), HomePieces, Pending, Floors);
     if (!CommitCost())
     {
         for (auto* Created : Spawned) Created->Destroy();

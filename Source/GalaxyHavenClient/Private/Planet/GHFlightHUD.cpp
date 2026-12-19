@@ -1,4 +1,5 @@
 #include "Planet/SGHPlanetView.h"
+#include "Building/SGHBlueprintPanel.h"
 #include "Building/GHWinch.h"
 #include "Galaxy/GHChartStyle.h"
 #include "Inventory/GHFieldPack.h"
@@ -304,6 +305,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
             .OnClicked(this,&SGHPlanetView::LeaveHome)[IconLabel(ESymbol::Chart, LOCTEXT("Chart","星图"))]
         ];
 
+    Navigation->SetVisibility(TAttribute<EVisibility>::CreateLambda([this] { return BlueprintActive() ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible; }));
     NavigationBar = Navigation;
     const auto Dock = SNew(SBorder).BorderImage(Frame()).Padding(7)
         [
@@ -386,7 +388,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
         + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(26,76)
         [
             SNew(SBorder).Tag("HeldItem").BorderImage(Frame()).Padding(10,5)
-            .Visibility_Lambda([this] { return bWalking && !bBuilding && !bBagOpen ?
+            .Visibility_Lambda([this] { return bWalking && !bBuilding && !bBagOpen && !BlueprintActive() ?
                 EVisibility::HitTestInvisible : EVisibility::Collapsed; })
             [
                 SNew(SHorizontalBox)
@@ -444,7 +446,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
         // 让缩放框拿到视口实际宽度，窄窗口也能点击工具栏最右边的模式按钮。
         + SOverlay::Slot().HAlign(HAlign_Fill).VAlign(VAlign_Bottom).Padding(10,16)
         [
-            SNew(SVerticalBox).Visibility_Lambda([this] { return bBagOpen ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible; })
+            SNew(SVerticalBox).Visibility_Lambda([this] { return bBagOpen || BlueprintActive() ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible; })
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0,0,0,10)
             [
                 SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",12))
@@ -596,6 +598,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
             [GH::Pack::MakePack(Player->FindComponentByClass<UGHInventoryComponent>(), this)]
         ]
         + SOverlay::Slot()[BuildCampPanel()]
+        + SOverlay::Slot()[SAssignNew(Blueprints, GH::Building::SBlueprintPanel, this)]
         + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(0,28)
         [
             SNew(SBorder).BorderImage(Frame()).Padding(16,8)

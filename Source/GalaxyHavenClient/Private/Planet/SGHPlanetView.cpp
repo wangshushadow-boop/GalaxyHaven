@@ -1,4 +1,5 @@
 #include "Planet/SGHPlanetView.h"
+#include "Building/SGHBlueprintPanel.h"
 #include "Building/GHBuildingDebris.h"
 #include "Building/GHWinch.h"
 #include "Planet/GHPlanetMesh.h"
@@ -137,7 +138,7 @@ void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Control
     SetCursor(TAttribute<TOptional<EMouseCursor::Type>>::CreateLambda([this]() -> TOptional<EMouseCursor::Type>
     {
         if (!bWalking) return EMouseCursor::GrabHand;
-        if (bCampOpen) return EMouseCursor::Default;
+        if (bCampOpen || (BlueprintActive() && !Blueprints->Aiming())) return EMouseCursor::Default;
         if (bBagOpen) return bPulling ? EMouseCursor::None : EMouseCursor::Default;
         return IsMouseLook() || bToolOrbit || BrushHit ? EMouseCursor::None : EMouseCursor::Crosshairs;
     }));
@@ -154,6 +155,7 @@ void SGHPlanetView::DressExplorer(AActor* Actor)
 
 void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
 {
+    if (BlueprintActive() && !Walker.IsValid()) Blueprints->Close();
     if (MeleeId) UpdateMelee();
     // 联机接管角色时，延迟到达的视角切换可能把本地相机换回角色。
     if (bNetworkPlayer && Camera.IsValid() && Player.IsValid() && Player->GetViewTarget() != Camera.Get())
@@ -193,7 +195,8 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
                     HitFlash = .16f;
                 PendingShot = 0;
             }
-            if (bCampOpen) return;
+            if (Blueprints) Blueprints->Update();
+            if (bCampOpen || (BlueprintActive() && !Blueprints->Aiming())) return;
             if (!bBagOpen && FPlatformTime::Seconds() >= NextPickupScan)
             {
                 NextPickupScan = FPlatformTime::Seconds() + .2;
@@ -212,7 +215,7 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
                 ClearBrush();
                 return;
             }
-            if (Walker->Actions().Allows(EGHMotion::Tool))
+            if (!BlueprintActive() && Walker->Actions().Allows(EGHMotion::Tool))
             {
                 if (!bHoldingBrush && (HasKeyboardFocus() || !HasTerrainTool())) AimBrush(AimPoint(), false);
                 if (HeldPlacement) ContinuePlacement();
@@ -360,7 +363,7 @@ FReply SGHPlanetView::MouseLook(bool bEnable)
 
 FReply SGHPlanetView::ToggleCamp()
 {
-    if (!bWalking || !bNetworkPlayer || bBagOpen || !Player.IsValid()) return FReply::Handled();
+    if (BlueprintActive() || !bWalking || !bNetworkPlayer || bBagOpen || !Player.IsValid()) return FReply::Handled();
     if (!bCampOpen)
     {
         auto* Journey = Player->FindComponentByClass<UGHJourney>();
@@ -374,8 +377,25 @@ FReply SGHPlanetView::ToggleCamp()
     return MouseLook(!bCampOpen && bResumeLook);
 }
 
+bool SGHPlanetView::BlueprintActive() const
+{
+    return Blueprints && Blueprints->Active();
+}
+
+FReply SGHPlanetView::OpenBlueprints()
+{
+    if (!bNetworkPlayer || !bBagOpen || !Walker.IsValid() || !Blueprints || PressedEntry)
+        return FReply::Handled();
+    ClearWalkInput();
+    Walker->Equip(EGHHeldItem::Empty);
+    PendingShot = 0;
+    bBagOpen = bBuilding = false;
+    return Blueprints->Open();
+}
+
 FReply SGHPlanetView::ToggleBag(GH::Pack::EPage Page)
 {
+    if (BlueprintActive()) return FReply::Handled();
     if (!bBagOpen)
     {
         bResumeLook = IsMouseLook();
@@ -444,6 +464,7 @@ void SGHPlanetView::UpdateMelee()
 
 FReply SGHPlanetView::OnMouseButtonDoubleClick(const FGeometry& Geo, const FPointerEvent& Mouse)
 {
+    if (BlueprintActive()) return FReply::Handled();
     if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton && IsMouseLook() && !bBuilding &&
         Walker.IsValid() && (GH::Planet::CanMelee(Walker->HeldItem()) || Walker->HeldItem() == EGHHeldItem::Bow))
         return OnMouseButtonDown(Geo, Mouse);
@@ -452,6 +473,7 @@ FReply SGHPlanetView::OnMouseButtonDoubleClick(const FGeometry& Geo, const FPoin
 
 FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& Mouse)
 {
+    if (BlueprintActive()) return Blueprints->Press(Mouse);
     if (bCampOpen) return Mouse.GetEffectingButton() == EKeys::RightMouseButton ? ToggleCamp() : FReply::Handled();
     if (bBagOpen)
     {
@@ -552,6 +574,7 @@ FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& M
 
 FReply SGHPlanetView::OnMouseButtonUp(const FGeometry&, const FPointerEvent& Mouse)
 {
+    if (BlueprintActive()) return FReply::Handled();
     if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton && MeleeId)
     {
         bReleaseMelee = true;
@@ -695,6 +718,7 @@ FReply SGHPlanetView::OnMouseMove(const FGeometry&, const FPointerEvent& Mouse)
 
 FReply SGHPlanetView::OnMouseWheel(const FGeometry&, const FPointerEvent& Mouse)
 {
+    if (BlueprintActive()) return Blueprints->Wheel(Mouse);
     if (bCampOpen) return FReply::Handled();
     if (bBagOpen)
     {
@@ -1000,6 +1024,11 @@ void SGHPlanetView::ClearBuildPreview()
 FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
 {
     const auto Key = Event.GetKey();
+    if (BlueprintActive())
+    {
+        FReply Reply = Blueprints->Key(Event);
+        if (Reply.IsEventHandled()) return Reply;
+    }
     if (PressedEntry)
     {
         if (Key == EKeys::Escape || Key == EKeys::Tab || Key == EKeys::I || Key == EKeys::B)
@@ -1471,6 +1500,20 @@ void SGHPlanetView::AimWall(FVector Aim, FGHBuildRequest* Start)
     Buildings.ShowPreview(*Camera.Get(), TerrainMaterial.Get(), Plan, Style);
 }
 
+bool SGHPlanetView::AimRay(FVector2D Position, FVector& Eye, FVector& Aim) const
+{
+    // 用实际游戏视口换算物理像素，兼容编辑器嵌入窗口和桌面缩放。
+    auto* Client = Player->GetWorld()->GetGameViewport();
+    const auto View = Client ? Client->GetGameViewportWidget() : nullptr;
+    if (!View) return false;
+    const auto& Geo = View->GetCachedGeometry();
+    if (!Geo.IsUnderLocation(Position)) return false;
+    FVector2D Pixels;
+    Client->GetViewportSize(Pixels);
+    const FVector2D Pixel = FVector2D(Geo.AbsoluteToLocal(Position)) * Pixels / FVector2D(Geo.GetLocalSize());
+    return Player->DeprojectScreenPositionToWorld(Pixel.X, Pixel.Y, Eye, Aim);
+}
+
 void SGHPlanetView::AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* Start)
 {
     using namespace GH::Planet;
@@ -1522,17 +1565,8 @@ void SGHPlanetView::AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* S
         BrushHint = LOCTEXT("ReturnToWork","Home  返回角色后施工");
         return ClearBuildPreview();
     }
-    // 用实际游戏视口换算物理像素，兼容编辑器嵌入窗口和桌面缩放。
-    auto* Client = Player->GetWorld()->GetGameViewport();
-    const auto View = Client ? Client->GetGameViewportWidget() : nullptr;
-    if (!View) return ClearBuildPreview();
-    const auto& Geo = View->GetCachedGeometry();
-    if (!Geo.IsUnderLocation(Position)) return ClearBuildPreview();
-    FVector2D Pixels;
-    Client->GetViewportSize(Pixels);
-    const FVector2D Pixel = FVector2D(Geo.AbsoluteToLocal(Position)) * Pixels / FVector2D(Geo.GetLocalSize());
     FVector Eye, Aim;
-    if (!Player->DeprojectScreenPositionToWorld(Pixel.X, Pixel.Y, Eye, Aim)) return ClearBuildPreview();
+    if (!AimRay(Position, Eye, Aim)) return ClearBuildPreview();
     if (!bShot && !bBuilding)
     {
         AimTerrain(Eye,Aim,Position,Brushes[uint8(Active.GetValue())]);
@@ -1653,6 +1687,7 @@ void SGHPlanetView::OnFocusLost(const FFocusEvent& Event)
 
 void SGHPlanetView::CloseScene()
 {
+    if (Blueprints) Blueprints->Close();
     ClearWalkInput();
     if (SpawnHandle.IsValid() && Player.IsValid() && Player->GetWorld())
     {

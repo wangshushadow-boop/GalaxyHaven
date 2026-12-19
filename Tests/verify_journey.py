@@ -17,19 +17,65 @@ import workspace
 JOURNEY = ("WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
            "Actions", "Mount", "BeastAI", "Guard", "MultiHit")
 PREVIOUS = ("PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "BlockBridge", "BlockRepair", "Wildlife")
-SINGLE_BUILDER = {"PlacementInput", "ContinuousPlacement", "DragWall"}
+SINGLE_BUILDER = {"BlueprintLibrary", "PlacementInput", "ContinuousPlacement", "DragWall"}
 FREE_BUILD = {"SnapPlacement": 5, "FreePlacement": 7, "MultiLevel": 15, "PlacementReplay": 13}
 SIEGE = {"WallReplace": 6, "BlockSiege": 8}
-BUILDING = {**FREE_BUILD, **SIEGE, "ContinuousPlacement": 2, "DragWall": 9, "Impact": 6, "Tow": 5, "Platform": 6, "Building": 6, "Collapse": 8, "Footing": 5, "LateJoin": 8, "Joint": 6,
+# 每条记录按公开版本、根编号、新增数、保留数、石材数、原址修订号核对。
+BLUEPRINT_COMMITS = {
+    "BlueprintCapture": [(10, 1, 1, 7, 0, 2)],
+    "BlueprintReload": [(1, 1, 8, 0, 0, 1)],
+    "BlueprintPlace": [(1, 1, 13, 0, 2, 1)],
+    "BlueprintRace": [(1, 1, 13, 0, 2, 1)],
+    "BlueprintRebuild": [(1, 1, 3, 0, 1, 1), (4, 1, 1, 2, 1, 2), (8, 5, 3, 0, 1, 3)],
+    "BlueprintRecovery": [(1, 1, 2, 0, 1, 1), (3, 1, 1, 1, 1, 2), (5, 1, 1, 1, 1, 3)],
+    "BlueprintCollapse": [(1, 1, 4, 0, 0, 1)],
+    "BlueprintImpact": [(1, 1, 2, 0, 0, 1)],
+    "BlueprintRoots": [(1, 1, 6, 0, 0, 1)],
+    "BlueprintRootImpact": [(1, 1, 6, 0, 0, 1)],
+    "BlueprintMill": [(1, 1, 1, 0, 0, 1), (4, 2, 1, 0, 0, 2)],
+    "BlueprintMillReady": [(1, 1, 1, 0, 0, 1), (4, 2, 1, 0, 0, 2)],
+}
+BLUEPRINT = {"BlueprintCapture": 10, "BlueprintReload": 1, "BlueprintPlace": 1, "BlueprintRace": 1,
+             "BlueprintRebuild": 8, "BlueprintRecovery": 5, "BlueprintCollapse": 5,
+             "BlueprintImpact": 2, "BlueprintRoots": 2, "BlueprintRootImpact": None, "BlueprintMill": 4, "BlueprintMillReady": 4}
+BUILDING = {**FREE_BUILD, **SIEGE, **BLUEPRINT, "ContinuousPlacement": 2, "DragWall": 9, "Impact": 6, "Tow": 5, "Platform": 6, "Building": 6, "Collapse": 8, "Footing": 5, "LateJoin": 8, "Joint": 6,
             "PlacementInput": 6, "JointBridge": 17, "Wall": 5, "Blast": 5, "WinchAnchor": 5}
 # 种子 2026 的旧协议现场，未发生柱脚战损时应保持原有摘要。
 BUILDING_CRC = {"Platform": "4eb1348c", "Building": "8bea51cd", "Collapse": "a476f928", "Footing": "2b04572e",
                 "LateJoin": "a476f928", "Wall": "7fb36a1a", "Blast": "6c084e41", "WinchAnchor": "422fa50c"}
 BUILDING_SERVER = ("Server.HomeScene", "Chart.Structure", *("GameTools." + name for name in (
-    "BlockGeometry", "BlockGrid", "BlockIntegration", "BlockMaterial", "BlockReplica", "BlockScale", "BlockShell", "WallReplacement",
+    "BlueprintRules", "BlueprintLoad", "BlockGeometry", "BlockGrid", "BlockIntegration", "BlockMaterial", "BlockReplica", "BlockScale", "BlockShell", "WallReplacement",
     "Building", "BuildingPages", "BuildingReplica", "BuildingPostJoint", "FreeBuilding", "Collapse", "Blast", "Impact",
     "GridReplica", "GridSupport", "Wall", "WallOpenings", "WallStroke", "WallSupport", "Winch")))
 SERVER = ("Inventory.Layout", "Inventory.SurveyPack", "Server.Philox", "Server.TrainingFight", "Server.OrderLoss", "Server.ProductionPose")
+
+
+def root_impacts(data):
+    """只用真实超阈值撞击与队列结算推导后续版本，不从最后一条公开状态倒推。"""
+    impacts = re.findall(r"GalaxyHaven impact source=(\d+) target=(\d+) impulse=([\d.]+) threshold=([\d.]+) "
+                         r"queued=1 rev=(\d+)", data)
+    batches = re.findall(r"GalaxyHaven impact step targets=(\d+) pending=(\d+) rev=(\d+)", data)
+    groups = [int(g) for g in re.findall(r"GalaxyHaven debris active group=(\d+) boxes=", data)]
+    detached = {1}
+    revision = 2
+    for size, pending, published in batches:
+        targets = set()
+        for source, target, impulse, threshold, base in impacts:
+            if int(base) != revision:
+                continue
+            if (int(source) not in detached or int(target) not in (2, 3, 4) or int(target) in detached or
+                    float(impulse) < float(threshold) or float(threshold) <= 0):
+                return None
+            # 同一刚体可有多个接触点，同一步只应形成一个目标。
+            targets.add(int(target))
+        if not targets or int(size) != len(targets) or int(pending) or int(published) != revision + 1:
+            return None
+        detached.update(targets)
+        revision += 1
+    if (any(not 2 <= int(hit[4]) < revision for hit in impacts) or sorted(groups) != sorted(detached) or
+            data.count("GalaxyHaven support rev=2 floors=1 changes=3 groups=1") != 1):
+        return None
+    return revision, 4 - len(detached)
 
 
 def verify_building(session, case):
@@ -41,6 +87,10 @@ def verify_building(session, case):
     tuning = set()
     scenes = set()
     winners = []
+    targets = set()
+    collapse_groups = 0
+    final_revision = BUILDING[case]
+    fixed_roots = 0
     builders = set()
     recovered = 0
     for actor in actors:
@@ -57,6 +107,82 @@ def verify_building(session, case):
         tuning.add(settings[1].strip())
         rows = re.findall(r"building state rev=(\d+) parts=(\d+) crc=(\w+) pose=(\w+)", data)
         traces[actor] = [(int(r), int(n), crc, pose) for r, n, crc, pose in rows if int(r) > 0]
+        if case in BLUEPRINT and actor == "Server":
+            commits = re.findall(r"blueprint committed root=(\d+) added=(\d+) kept=(\d+) stone=(\d+) "
+                                 r"rev=(\d+) inventory=[1-9]\d* siteRev=(\d+)", data)
+            bill = [(int(r), int(root), int(added), int(kept), int(stone), int(site))
+                    for root, added, kept, stone, r, site in commits]
+            if bill != BLUEPRINT_COMMITS[case]:
+                print("专服蓝图账单不符", bill, BLUEPRINT_COMMITS[case])
+                return False
+        if actor == "Server" and case in ("BlueprintPlace", "BlueprintCollapse"):
+            count = 13 if case == "BlueprintPlace" else 4
+            if not re.search(rf"GalaxyHaven D4 floor=1 nodes={count} edges=\d+ status=0 overload=\d+", data):
+                print("缺少 D4 承重分析")
+                return False
+            if case == "BlueprintCollapse":
+                checks = re.findall(r"GalaxyHaven D5 floor=1 status=0 .*? predicted=\[(.*?)\] actual=\[(.*?)\] equal=(\d)", data)
+                # 同一批成员可以组成一个刚体或多个刚体，按“组号/成员号”核对两端的独立预测。
+                if not checks or checks[-1][1] not in ("3/3,3/4", "3/3,4/4"):
+                    print("缺少 D5 连锁对照或实际脱落组不符", checks)
+                    return False
+                if any((predicted == actual) != (equal == "1") for predicted, actual, equal in checks):
+                    print("D5 对照结果与组成员不一致", checks)
+                    return False
+                collapse_groups = len({item.split("/")[0] for item in checks[-1][1].split(",")})
+                print("D5 预测组与实际组", checks, flush=True)
+        if case in ("BlueprintRoots", "BlueprintRootImpact"):
+            if actor == "Server":
+                result = root_impacts(data)
+                if not result or (case == "BlueprintRoots" and result != (2, 3)) or (
+                        case == "BlueprintRootImpact" and result[0] < 3):
+                    print("地基失支、后续撞击和实际脱落组不符", result)
+                    return False
+                final_revision, fixed_roots = result
+            else:
+                dig = re.search(r"NetworkBlueprintRoots harvest=(\d+) before=(\d+)", data)
+                outcome = re.search(r"NetworkBlueprintRoots fixed=(\d+) harvested=(\d+) after=(\d+)", data)
+                if not outcome or int(outcome[1]) != fixed_roots:
+                    return False
+                if actor == "Client1" and (not dig or outcome[2] != dig[1] or int(outcome[3]) != int(dig[2]) + int(dig[1])):
+                    return False
+                if actor == "Client2" and (dig or int(outcome[2])):
+                    return False
+        if actor == "Server" and case == "BlueprintImpact":
+            injected = re.findall(r"NetworkBlueprintImpact concurrent=2 impulse=([\d.]+)", data)
+            applied = re.findall(r"GalaxyHaven release group=2 impulse=([\d.]+) applied=([\d.]+)", data)
+            if (len(injected) != 1 or len(applied) != 1 or applied[0][0] != injected[0] or float(applied[0][1]) <= 0
+                    or data.count("impact step targets=1 pending=0 rev=2") != 1 or "winch overload id=2" in data):
+                print("同一步绞盘与撞击未唯一结算", injected, applied)
+                return False
+        if case in ("BlueprintMill", "BlueprintMillReady"):
+            ready = int(case == "BlueprintMillReady")
+            if actor == "Server" and data.count("NetworkBlueprintMill protected=1 queued=1") != 1:
+                return False
+            if actor == "Client1" and f"NetworkBlueprintMill collected ready={ready} wood={0 if ready else 2} plank={ready}" not in data:
+                return False
+        if case in BLUEPRINT and actor != "Server":
+            ready = re.search(rf"Network{case} OK player=(\d+) revision={final_revision} "
+                              r"writer=([01]) won=([01]) sites=(\d+) spent=(\d+) walk=(\d+)\b", data)
+            if not ready or ready[1] in builders or ready[2] != str(int(actor == "Client1")):
+                print(actor, "蓝图测试未完成或角色重复")
+                return False
+            builders.add(ready[1])
+            owner = int(ready[3] if case == "BlueprintRace" else ready[2])
+            cost = sum(row[4] for row in BLUEPRINT_COMMITS[case])
+            if int(ready[4]) != owner or int(ready[5]) != owner * cost or int(ready[6]) != (12 if case == "BlueprintPlace" else 0):
+                print(actor, "原址、材料变化或楼梯通行不符", ready.groups())
+                return False
+            if case == "BlueprintRace":
+                winners.append(ready[3])
+                target = re.search(r"NetworkBlueprintRace target=(.+) turns=(\d+)", data)
+                if not target:
+                    return False
+                targets.add(target.groups())
+            if case == "BlueprintCollapse" and f"NetworkBlueprintCollapse groups={collapse_groups} members=2" not in data:
+                return False
+            if case == "BlueprintRecovery":
+                recovered += data.count("NetworkBlueprintRecovery recovered=5 ignored=4")
         if case == "Blast" and actor != "Server":
             # 重放会再次检查同一版本，单独核对三次真正改变墙面的操作。
             retained = re.findall(r"NetworkBlast rev=(\d+) radius=\S+ solid=(\d+) nextBoxes=\d+ unchanged=0", data)
@@ -117,7 +243,7 @@ def verify_building(session, case):
         print("建造参数不一致或服务端配置未生效", tuning)
         return False
     expected = traces["Server"]
-    if len(scenes) != 1 or [row[0] for row in expected] != list(range(1, BUILDING[case] + 1)):
+    if len(scenes) != 1 or [row[0] for row in expected] != list(range(1, final_revision + 1)):
         print("地表或服务端版本异常", scenes, expected)
         return False
     if case in BUILDING_CRC and expected[-1][2] != BUILDING_CRC[case]:
@@ -129,15 +255,20 @@ def verify_building(session, case):
             rows = [row for row in expected if row[0] in (5, 7, 8)]
         if actor == "Client2" and case == "PlacementReplay":
             rows = [row for row in expected if row[0] >= 9]
+        if actor == "Client2" and case == "BlueprintRecovery":
+            rows = [row for row in expected if row[0] in (3, 5)]
         if traces[actor] != rows:
             print(actor, "建筑状态不一致", traces)
             return False
     print(case, scenes.pop(), expected, flush=True)
-    if winners:
-        print("接头竞争结果", winners, flush=True)
-    if case in ("Joint", "SnapPlacement", "WallReplace") and sorted(winners) != ["0", "1"]:
+    if case == "BlueprintRace" and len(targets) != 1:
+        print("蓝图抢建落点不一致", targets)
         return False
-    return case not in ("Joint", "PlacementReplay") or recovered == 1
+    if winners:
+        print("同版竞争结果", winners, flush=True)
+    if case in ("Joint", "SnapPlacement", "WallReplace", "BlueprintRace") and sorted(winners) != ["0", "1"]:
+        return False
+    return case not in ("Joint", "PlacementReplay", "BlueprintRecovery") or recovered == 1
 
 
 def verify_wildlife(session):
@@ -340,6 +471,33 @@ DEBUG_CASES = ("DebugAnimation", "DebugAnimationJoin", "DebugDisabled", "DebugWo
 
 
 def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traffic=False):
+    args = (port, lag_ms, variance_ms, max_fps, build_traffic)
+    if case not in BLUEPRINT and case != "BlueprintLibrary":
+        return run_session(editor, case, *args)
+    # 每轮独立的测试档位。重开用例在全部进程退出后沿用两名玩家各自的目录。
+    profiles = {name: secrets.token_hex(16).upper() for name in ("Client1", "Client2")}
+    base = ROOT / "Saved/Building/Blueprints"
+    if any((base / slot).exists() for slot in profiles.values()):
+        raise RuntimeError("蓝图测试档位已存在")
+    saved = []
+    try:
+        if case == "BlueprintReload" and not run_session(editor, "BlueprintCapture", *args, profiles, saved):
+            return False
+        if case == "BlueprintMill" and not run_session(editor, "BlueprintMillReady", *args, profiles, saved):
+            return False
+        return run_session(editor, case, *args, profiles, saved)
+    finally:
+        # 只移除本轮自动化在新档位生成的文件。
+        for slot in profiles.values():
+            folder = base / slot
+            if folder.is_dir():
+                for path in folder.glob("*.json"):
+                    path.unlink()
+                if not any(folder.iterdir()):
+                    folder.rmdir()
+
+
+def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic, profiles=None, saved=None):
     if case == "DebugWorld":
         from verify_debug_bridge import verify_world
         return verify_world(editor, port)
@@ -366,6 +524,13 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
         # 在同时编译其他目标的开发机上，独立客户端不必争用 UBT 的平台探测锁。
         if os.environ.get("GH_TEST_MULTIPROCESS") == "1":
             args.append("-Multiprocess")
+        if profiles and name in profiles:
+            args.append("-GHBlueprintProfile=" + profiles[name])
+            if name == "Client1":
+                args.append("-GHBlueprintWriter")
+                if case == "BlueprintReload":
+                    args.extend(["-GHPreviousBlueprint=" + saved[0], "-GHPreviousSite=" + saved[1],
+                                 "-GHPreviousDigest=" + saved[2]])
         if case == "PoseFallback" and name == "Client2":
             args.append("-GHNoPoseClips")
         if case == "DebugInspect" and os.environ.get("GH_POSE_BUDGET") == "1":
@@ -378,6 +543,8 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
             args.append("-LogCmds=LogNetTraffic Log")
         if case in BUILDING or case in ("BuildingServer", "BlockBridge", "BlockRepair"):
             args.append("-GHTraceBuildSync")
+        if case in ("BuildingServer", "BlueprintPlace", "BlueprintCollapse"):
+            args.append("-GHBlueprintLoad")
         if lag_ms and not server_tests:
             args.append(f"-PktLag={lag_ms}")
             if variance_ms:
@@ -401,6 +568,11 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
             flags.append("-LogCmds=LogNetTraffic Log")
         if case in ("LateJoin", "Joint", "JointBridge", "PlacementReplay"):
             flags.append("-GHBuildPageSize=1")
+        if case == "BlueprintRoots":
+            # 先单独测地形撤锚。BlueprintRootImpact 另用正常阈值测下一步残件砸落。
+            flags.append("-ini:Game:[/Script/GalaxyHavenGameplay.GHGalaxyGameState]:FoundationImpactSpeed=10000")
+        if case == "BlueprintImpact":
+            flags.append("-GHBlueprintImpact")
         if case == "BuildingServer":
             flags.append("-GHProfilePlacement")
         if case == "SnapPlacement":
@@ -417,7 +589,11 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
             flags.append("-GHTraceWildlife")
         if case in ("TrainingServer", "Guard", "MultiHit"):
             flags.append("-GHCombatTraining")
-        if case in SIEGE:
+        if case in ("BlueprintMill", "BlueprintMillReady"):
+            flags.extend(["-GHJourneyTest", "-GHBuildPageSize=1", "-GHWildPeace", "-GHBlueprintMill"])
+        elif case == "BlueprintRace":
+            flags.extend(["-GHBlockTestStone", "-GHBuildPageSize=1", "-GHWildPeace"])
+        elif case in SIEGE or case in BLUEPRINT:
             flags.extend(["-GHFullBag", "-GHBuildPageSize=1", "-GHWildPeace"])
         if case == "BlockRepair":
             flags.extend(["-GHBlockTestStone", "-GHBuildPageSize=1"])
@@ -454,7 +630,7 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
                                 "-windowed", "-RenderOffscreen", "-ResX=1000", "-ResY=720",
                                 f"-GameUserSettingsIni={session / client}.ini", f"-ExecCmds={limit}Automation RunTests ^{test}$")
                 tests.append((path, test))
-                if case in ("LateJoin", "PlacementReplay", "Wildlife", "DebugLateJoin", "DebugAnimationJoin") and client == "Client1":
+                if case in ("LateJoin", "PlacementReplay", "BlueprintRecovery", "Wildlife", "DebugLateJoin", "DebugAnimationJoin") and client == "Client1":
                     deadline = time.monotonic() + 130
                     while time.monotonic() < deadline:
                         if path.exists() and f"Network{case} ready" in path.read_text(encoding="utf-8", errors="replace"):
@@ -555,6 +731,18 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
                         and len({value for _, value in decisions}) == 1
                         and server_log.count("result=Applied") == server_log.count("result=Stale") == 1)
             return True
+        if case in ("BlueprintCapture", "BlueprintReload"):
+            first = (session / "Client1.log").read_text(encoding="utf-8", errors="replace")
+            second_log = (session / "Client2.log").read_text(encoding="utf-8", errors="replace")
+            record = re.search(r"NetworkBlueprint private handle=(\w{32}) site=(\w{32}) digest=(\d+)", first)
+            if not record or any(item in second_log for item in record.groups()[:2]):
+                print("蓝图档位记录缺失或私人句柄泄露")
+                return False
+            if case == "BlueprintCapture":
+                saved.extend(record.groups())
+            elif record[1] == saved[0] or record[2] == saved[1] or record[3] != saved[2]:
+                print("跨进程设计摘要不一致或复用了旧句柄")
+                return False
         return verify_peers(session, case)
     finally:
         for process in reversed(processes):
@@ -580,9 +768,10 @@ if __name__ == "__main__":
     scenarios = ("Server", "TrainingServer", "WildServer", "WildCombat", *JOURNEY, *PREVIOUS)
     failed = []
     for case in args.cases or scenarios:
-        if case not in (*scenarios, *DEBUG_CASES, *BUILDING, "BuildingServer", "HomeReopen"):
+        if case not in (*scenarios, *DEBUG_CASES, *BUILDING, "BuildingServer", "HomeReopen", "BlueprintLibrary", "DebugBlueprint"):
             parser.error(f"未知测试 {case}")
-        if not run_case(binary, case, args.port, args.lag_ms, args.variance_ms, args.max_fps, args.build_traffic):
+        # 蓝图参数与单件建造共用同一组授权、版本和双端回归。
+        if not run_case(binary, "DebugPlacement" if case == "DebugBlueprint" else case, args.port, args.lag_ms, args.variance_ms, args.max_fps, args.build_traffic):
             failed.append(case)
     print("失败用例", failed)
     sys.exit(bool(failed))

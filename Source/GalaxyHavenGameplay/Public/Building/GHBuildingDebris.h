@@ -43,6 +43,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHDebrisMember
     bool bStone = false;
 
     UPROPERTY()
+    bool bLeftStairs = false;
+
+    UPROPERTY()
     bool bDoorFrame = false;
 
     // 格表随建造版本分块传输。两条复制通道会合时，从已确认片段恢复。

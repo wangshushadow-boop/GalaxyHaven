@@ -4,6 +4,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Debug/GHDebugAuthority.h"
 #include "Debug/GHDebug.h"
+#include "Building/GHBlueprintComponent.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -23,10 +24,12 @@ public:
             !Controller || Controller->GetPawn() != &Player || !Scene || !Scene->IsReady() ||
             Request.Hit.ContainsNaN() || Request.ExpectedFloor.ContainsNaN() ||
             Request.Aim.ContainsNaN() || !Request.Aim.IsNormalized()) return EPlacement::Invalid;
-        if (Request.Action > EGHBuildAction::DoorFrame ||
+        const bool bBatch = Request.Action == EGHBuildAction::Blueprint || Request.Action == EGHBuildAction::Rebuild;
+        if (Request.Action > EGHBuildAction::Rebuild ||
+            (!bBatch && (Request.BlueprintId.IsValid() || Request.bMirror || Request.SiteRevision)) ||
             (Request.Action != EGHBuildAction::StrikeJoint && (Request.LowerId || Request.JointIndex)) ||
             (Request.Opening && Request.Action != EGHBuildAction::Cut) ||
-            (Request.Action != EGHBuildAction::Place && (Request.bFreeGround || Request.LiftSteps ||
+            (!bBatch && Request.Action != EGHBuildAction::Place && (Request.bFreeGround || Request.LiftSteps ||
              Request.Rotation || Request.PreferredSlot != INDEX_NONE || Request.GuideId ||
              Request.ExpectedRotation || Request.HostId || Request.Level || Request.Offset != FIntPoint::ZeroValue)))
             return EPlacement::Invalid;
@@ -43,6 +46,11 @@ public:
         if (State->GetBuildRevision() == MAX_int32) return EPlacement::Invalid;
         if (Request.Revision != State->GetBuildRevision() || Request.TerrainRevision != State->GetTerrainRevision())
             return EPlacement::Stale;
+        if (bBatch)
+        {
+            auto* Blueprints = Controller->FindComponentByClass<UGHBlueprintComponent>();
+            return Blueprints ? Blueprints->Decide(Request, PieceId) : EPlacement::Invalid;
+        }
         if (Request.Action == EGHBuildAction::Winch) return Player.DecideWinch(Request, PieceId);
         if (Request.Action == EGHBuildAction::Block) return Player.DecideBlock(Request, PieceId);
 

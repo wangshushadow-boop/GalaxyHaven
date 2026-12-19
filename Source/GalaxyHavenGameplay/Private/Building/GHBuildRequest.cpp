@@ -1,5 +1,7 @@
 #include "Building/GHBuildRequest.h"
 #include "Debug/GHDebug.h"
+#include "Building/GHBlueprintComponent.h"
+#include "Inventory/GHInventoryComponent.h"
 #include "Building/GHBuildGeometry.h"
 #include "Engine/OverlapResult.h"
 #include "Building/GHBuildingDebris.h"
@@ -64,6 +66,9 @@ FText GH::Building::PlacementMessage(EPlacement Result)
     switch (Result)
     {
     case EPlacement::Ready: return NSLOCTEXT("GHBuilding", "Built", "已建造");
+    case EPlacement::NoChange: return NSLOCTEXT("GHBuilding", "NoChange", "原址构件完整，无需重建");
+    case EPlacement::Conflict: return NSLOCTEXT("GHBuilding", "Conflict", "现场已改变，请检查冲突构件");
+    case EPlacement::Limit: return NSLOCTEXT("GHBuilding", "Limit", "蓝图或原址记录超过上限");
     case EPlacement::Miss: return NSLOCTEXT("GHBuilding", "Miss", "请瞄准地表或已有构件");
     case EPlacement::TooFar: return NSLOCTEXT("GHBuilding", "Range", "距离过远，请靠近");
     case EPlacement::Blocked: return NSLOCTEXT("GHBuilding", "Blocked", "视线被挡住了");
@@ -449,6 +454,7 @@ void AGHPlanetCharacter::ServerBuild_Implementation(const FGHBuildRequest& Reque
         {
             Reply.Result = GH::Building::EPlacement::Invalid;
             Reply.PieceId = 0;
+            Reply.SiteId.Invalidate();
             Reply.Action = Request.Action;
         }
     }
@@ -460,9 +466,17 @@ void AGHPlanetCharacter::ServerBuild_Implementation(const FGHBuildRequest& Reque
         Reply.Revision = State ? State->GetBuildRevision() : 0;
         if (Reply.Result == GH::Building::EPlacement::Ready && Reply.Action == EGHBuildAction::Block &&
             GH::Building::Block::IsShot(GH::Building::Block::ETool(Request.BlockTool))) Equipment->StartUse(Request.Hit);
+        const bool bBatch = Reply.Action == EGHBuildAction::Blueprint || Reply.Action == EGHBuildAction::Rebuild;
+        if (bBatch && GetController())
+        {
+            if (const auto* Bag = GetController()->FindComponentByClass<UGHInventoryComponent>())
+                Reply.InventoryRevision = Bag->GetSnapshot().Revision;
+            if (Reply.Result == GH::Building::EPlacement::Ready)
+                Reply.SiteId = GetController()->FindComponentByClass<UGHBlueprintComponent>()->LastSite;
+        }
         // 仅在首次成功提交实体构件或新积木后播放，重放和拒绝不产生动作。
         if (Reply.Result == GH::Building::EPlacement::Ready &&
-            (Reply.Action == EGHBuildAction::Place ||
+            (bBatch || Reply.Action == EGHBuildAction::Place ||
              (Reply.Action == EGHBuildAction::Block && Request.BlockTool <= uint8(GH::Building::Block::ETool::Fill))))
             Equipment->ShowGesture(EGHWorkGesture::Place);
         BuildReceipts.Add(Operation, FBuildReceipt{Reply, Request});
@@ -471,18 +485,22 @@ void AGHPlanetCharacter::ServerBuild_Implementation(const FGHBuildRequest& Reque
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building decision player=%s op=%d target=%d kind=%d slot=%d expected=%d terrain=%d result=%d id=%d rev=%d replay=%d"),
         *GetName(), Operation, Request.TargetId, Request.Kind, Request.Slot, Request.Revision, Request.TerrainRevision,
         int32(Reply.Result), Reply.PieceId, Reply.Revision, Reply.bReplay);
-    ClientBuildResult(Operation, Reply.PieceId, Reply.Revision, uint8(Reply.Result), Reply.bReplay, Reply.Action);
+    ClientBuildResult(Operation, Reply.PieceId, Reply.Revision, uint8(Reply.Result), Reply.bReplay, Reply.Action, Reply.InventoryRevision, Reply.SiteId);
 }
 
 void AGHPlanetCharacter::ClientBuildResult_Implementation(int32 Operation, int32 PieceId, int32 Revision,
-    uint8 Result, bool bReplay, EGHBuildAction Action)
+    uint8 Result, bool bReplay, EGHBuildAction Action, int32 InventoryRevision, FGuid SiteId)
 {
     const auto Status = static_cast<GH::Building::EPlacement>(Result);
-    LastBuildReply = {Operation, PieceId, Revision, Status, bReplay, Action};
+    LastBuildReply = {Operation, PieceId, Revision, Status, bReplay, Action, InventoryRevision, SiteId};
     if (!bReplay)
     {
         bRejected = Status != GH::Building::EPlacement::Ready;
         BrushFeedback = GH::Building::PlacementMessage(Status);
+        if (!bRejected && Action == EGHBuildAction::Blueprint)
+            BrushFeedback = NSLOCTEXT("GHBuilding", "BlueprintDone", "已按蓝图建造");
+        if (!bRejected && Action == EGHBuildAction::Rebuild)
+            BrushFeedback = NSLOCTEXT("GHBuilding", "RebuildDone", "已补齐原址缺件");
         if (!bRejected && Action == EGHBuildAction::Block)
             BrushFeedback = NSLOCTEXT("GHBuilding", "BlockDone", "积木操作完成");
         if (!bRejected && Action == EGHBuildAction::Dismantle)

@@ -177,7 +177,7 @@ private:
     void PublishWinch();
 
     UFUNCTION(Client, Reliable)
-    void ClientBuildResult(int32 Operation, int32 PieceId, int32 Revision, uint8 Result, bool bReplay, EGHBuildAction Action);
+    void ClientBuildResult(int32 Operation, int32 PieceId, int32 Revision, uint8 Result, bool bReplay, EGHBuildAction Action, int32 InventoryRevision, FGuid SiteId);
 
     int32 NextBuildOperation = 0;
     int32 LastProcessedBuild = 0;

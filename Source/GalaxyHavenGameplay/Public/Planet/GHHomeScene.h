@@ -12,6 +12,7 @@ class AGHBuildingDebris;
 class UGHBuildingBox;
 class UDynamicMeshComponent;
 namespace GH::Building { struct FPiece; }
+namespace GH::Building::Wall { struct FBoxPart; }
 namespace UE::Geometry { class FDynamicMesh3; }
 namespace GH::Planet
 {
@@ -52,6 +53,14 @@ private:
     GH::Building::FImpactQueue Impacts;
     friend class AGHPlanetCharacter;
     friend class FGHBuildAuthority;
+    friend class UGHBlueprintComponent;
+    UGHBuildingBox* MakeStaticBox(const FTransform& Pose, const GH::Building::Wall::FBoxPart& Shape,
+        UGHBuildingBox* Parent, bool bEnabled);
+    bool CommitBlueprint(TArray<GH::Building::FPiece>& Added, TFunctionRef<bool()> Charge);
+#if WITH_DEV_AUTOMATION_TESTS
+    friend class FGHHomeSceneTest;
+    int32 FailBlueprintPart = INDEX_NONE;
+#endif
     friend class UGHTerrainSync;
     friend class FGHHomeTest;
     friend class FGHBuildTest;

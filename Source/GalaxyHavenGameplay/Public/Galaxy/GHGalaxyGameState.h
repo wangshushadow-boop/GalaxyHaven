@@ -78,6 +78,9 @@ struct FGHPlacedPart
     bool bStone = false;
 
     UPROPERTY()
+    bool bLeftStairs = false;
+
+    UPROPERTY()
     bool bDoorFrame = false;
 
     // 完整格表只留在本地。网络传输最终块值，归属由本条 Id、WallId 和 GroupId 指定。
@@ -209,6 +212,7 @@ private:
     friend class AGHHomeScene;
     friend class AGHPlanetCharacter;
     friend class FGHBuildAuthority;
+    friend class UGHBlueprintComponent;
     void PublishPieces(TConstArrayView<int32> Indices);
     int32 BuildRevision = 0;
     // 只存静态受损格。外层键为地基 ID，片段拆分、合并不改变格号。

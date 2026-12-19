@@ -70,6 +70,7 @@ namespace GH::Building
 
         bool ValidRecord(const FGHPlacedPart& Part)
         {
+            if (Part.bLeftStairs && Part.Kind != uint8(EPart::Stairs)) return false;
             if ((Part.bStone || Part.bDoorFrame) && (Part.Kind != uint8(EPart::Wall) ||
                 (Part.bDoorFrame && (Part.bStone || !Part.WallId)))) return false;
             if (Part.JointDamageA || Part.JointDamageB)
@@ -119,7 +120,7 @@ namespace GH::Building
         {
             // 编号在同一场景内不复用。整墙首次编辑时可成为自己的原墙，后续不再改归属。
             if (Part.Revision < Old.Revision || Part.FloorId != Old.FloorId || Part.Kind != Old.Kind ||
-                Part.bStone != Old.bStone || Part.bDoorFrame != Old.bDoorFrame ||
+                Part.bLeftStairs != Old.bLeftStairs || Part.bStone != Old.bStone || Part.bDoorFrame != Old.bDoorFrame ||
                 Part.Slot != Old.Slot || Part.Level != Old.Level || Part.HostId != Old.HostId ||
                 Part.Rotation != Old.Rotation || Part.Offset != Old.Offset ||
                 !Part.Floor.Equals(Old.Floor) || Part.FoundationDepth != Old.FoundationDepth ||

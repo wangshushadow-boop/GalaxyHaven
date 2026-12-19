@@ -283,6 +283,14 @@ namespace GH::Pack
             if (Matches(Layout().Slots[BagSlot(I)].Item())) Add(BagSlot(I));
         if (Tab == EPage::Building && View)
         {
+            Grid->AddSlot(N%6,N/6)
+            [
+                SNew(SButton).Tag("BlueprintOpen").IsFocusable(false).ButtonStyle(Button()).TextStyle(Action())
+                .ButtonColorAndOpacity(Cyan).ForegroundColor(Ink).Text(INVTEXT("蓝图"))
+                .ToolTipText(INVTEXT("记录、保存建筑或按本局原址重建"))
+                .OnClicked_Lambda([this] { return DismissSplit() ? FReply::Handled() : View->OpenBlueprints(); })
+            ];
+            ++N;
             for (const auto& Choice : Parts)
             {
                 if (!Choice.Tag) continue;

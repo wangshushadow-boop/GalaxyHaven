@@ -277,6 +277,75 @@ void AGHHomeScene::RefreshBlock(const GH::Building::FPiece& Old, GH::Building::F
     ChangedBoxes.Add(Next.Id,Collision);
 }
 
+UGHBuildingBox* AGHHomeScene::MakeStaticBox(const FTransform& Pose, const GH::Building::Wall::FBoxPart& Shape,
+    UGHBuildingBox* Parent, bool bEnabled)
+{
+    auto* Box = NewObject<UGHBuildingBox>(this);
+    Box->SetMobility(EComponentMobility::Static);
+    if (Parent) Box->SetupAttachment(Parent);
+    Box->SetWorldTransform(FTransform(Pose.GetRotation(), Pose.TransformPosition(Shape.Center)));
+    Box->InitBoxExtent(Shape.Extent);
+    Box->SetCollisionObjectType(ECC_WorldDynamic);
+    Box->SetCollisionResponseToAllChannels(ECR_Block);
+    Box->SetCollisionEnabled(bEnabled ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+    Box->SetGenerateOverlapEvents(false);
+    Box->RegisterComponent();
+    return Box;
+}
+
+bool AGHHomeScene::CommitBlueprint(TArray<GH::Building::FPiece>& Added, TFunctionRef<bool()> Charge)
+{
+    if (!State.IsValid() || !State->HasAuthority() || !IsReady() || Added.IsEmpty()) return false;
+    // 注册阶段关闭碰撞和回调，尚不占用世界编号。付款前任何失败都只需释放临时组件。
+    TArray<UGHBuildingBox*> Boxes;
+    TArray<int32> Ends;
+    const auto Abort = [&]()
+    {
+        for (int32 I = Boxes.Num()-1; I >= 0; --I) Boxes[I]->DestroyComponent();
+        return false;
+    };
+    for (const auto& Part : Added)
+    {
+#if WITH_DEV_AUTOMATION_TESTS
+        if (Ends.Num() == FailBlueprintPart) return Abort();
+#endif
+        if (!Part.Fixed() || Part.Body.IsValid()) return Abort();
+        UGHBuildingBox* Root = nullptr;
+        const FTransform Pose = Part.Pose();
+        for (const auto& Shape : Part.CollisionBoxes())
+        {
+            auto* Box = MakeStaticBox(Pose, Shape, Root, false);
+            Boxes.Add(Box);
+            if (!Box->IsRegistered()) return Abort();
+            if (!Root) Root = Box;
+        }
+        if (!Root) return Abort();
+        Ends.Add(Boxes.Num());
+    }
+    if (!Charge()) return Abort();
+
+    TArray<int32> Indices;
+    int32 NextBox = 0;
+    for (int32 I = 0; I < Added.Num(); ++I)
+    {
+        const int32 Index = State->HomePieces.Add(MoveTemp(Added[I]));
+        Indices.Add(Index);
+        for (; NextBox < Ends[I]; ++NextBox)
+        {
+            Boxes[NextBox]->Bind(Index);
+            Boxes[NextBox]->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+        }
+    }
+    State->PublishPieces(Indices);
+    for (int32 Index : Indices)
+    {
+        const auto& Part = State->HomePieces[Index];
+        OnBuildingAdded.Broadcast(*Part.Body.Get(), Part);
+    }
+    SyncBuildings();
+    return true;
+}
+
 void AGHHomeScene::SyncBuildings()
 {
     const auto& Parts = State->GetHomePieces();
@@ -301,17 +370,7 @@ void AGHHomeScene::SyncBuildings()
         const auto Shapes = Mask ? GH::Building::Block::Boxes(Part.Cells,*Mask) : Part.CollisionBoxes();
         for (const auto& Shape : Shapes)
         {
-            auto* Box = NewObject<UGHBuildingBox>(this);
-            Box->SetMobility(EComponentMobility::Static);
-            if (auto* Root = Part.Body.Get()) Box->SetupAttachment(Root);
-            Box->SetWorldTransform(FTransform(Pose.GetRotation(), Pose.TransformPosition(Shape.Center)));
-            Box->InitBoxExtent(Shape.Extent);
-            Box->SetCollisionObjectType(ECC_WorldDynamic);
-            Box->SetCollisionResponseToAllChannels(ECR_Block);
-            Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-            Box->SetGenerateOverlapEvents(false);
-            Box->RegisterComponent();
-            Box->Bind(I);
+            MakeStaticBox(Pose, Shape, Part.Body.Get(), true)->Bind(I);
         }
         OnBuildingAdded.Broadcast(*Part.Body.Get(), Part);
     }

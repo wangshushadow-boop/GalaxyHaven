@@ -83,6 +83,8 @@ namespace GH::Building
         int32 GuideAxis = INDEX_NONE; // 对齐约束的局部轴，仅用于绘制辅助线。
         FVector Footing(int32 Index) const;
         double FoundationDepth = 40;
+        // 仅原址记录需要区分独立和拼接的探地深度，普通静态复制直接沿用最终形状。
+        bool bSnappedRoot = false;
         // 地基下方的九个采样点。拆下、脱落的构件都不再提供连接。
         uint16 Contacts = 0x1ff;
         // 组号取脱落组最小成员 ID。清理后仅保留已删除的历史记录。
@@ -90,6 +92,7 @@ namespace GH::Building
         // 整墙首次编辑前不分配格子。分片各有结构 ID，WallId 始终指向原墙。
         int32 WallId = 0;
         // 改建分配新 ID，后续开洞、破裂和脱落沿用原墙类型。
+        bool bLeftStairs = false;
         bool bStone = false;
         bool bDoorFrame = false;
         TArray<uint8> Cells;
@@ -132,7 +135,7 @@ namespace GH::Building
     GALAXYHAVENGAMEPLAY_API TArray<TArray<int32>> DetachedGroups(const TArray<FPiece>& Pieces, int32 FloorId,
         TConstArrayView<uint64> Broken = {}, double Scale = 1., int32 RemoveId = 0);
 
-    enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Uneven, Occupied, Overload, Stale, Invalid, Shortage, Undamaged, Cooldown, BrokenJoint, NeedPost, NeedWholeWall };
+    enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Uneven, Occupied, Overload, Stale, Invalid, Shortage, Undamaged, Cooldown, BrokenJoint, NeedPost, NeedWholeWall, NoChange, Limit, Conflict };
 
     GALAXYHAVENGAMEPLAY_API EPlacement StrikePostJoint(FPiece& Post, const FPiece& Floor, uint8 Index);
 

@@ -1,4 +1,5 @@
 #include "Building/GHBuildGeometry.h"
+#include "Building/GHBlueprintInternal.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 
@@ -36,9 +37,10 @@ namespace GH::Building
         }
 
         // 九点采样与后续挖土复核共用各根模板的接触面。
-        bool FitGround(const UWorld& World, FPiece& Piece, bool bSnap, int32 LiftSteps, const FGHBuildTuning& T)
+        bool FitGround(const UWorld& World, FPiece& Piece, bool bSnap, int32 LiftSteps, const FGHBuildTuning& T, bool bFixedTop = false)
         {
             const FVector Up = Piece.Floor.GetUnitAxis(EAxis::Z);
+            Piece.bSnappedRoot = bSnap;
             const double MaxDepth = bSnap ? T.SnapDepthCm : T.FreeDepthCm;
             double Highest = -DBL_MAX, Lowest = DBL_MAX;
             for (int32 I = 0; I < 9; ++I)
@@ -48,12 +50,13 @@ namespace GH::Building
                 if (!World.LineTraceSingleByObjectType(Hit, P + Up * T.FreeDepthCm, P - Up * MaxDepth,
                     FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(HomeFooting), true)) ||
                     !Hit.GetComponent() || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) return false;
+                if (bFixedTop && Up.Dot(Hit.ImpactNormal) < T.MinGroundDot) return false;
                 const double H = (Hit.ImpactPoint - P).Dot(Up);
                 Highest = FMath::Max(Highest, H);
                 Lowest = FMath::Min(Lowest, H);
             }
 
-            const double Rise = bSnap ? 0 : Highest + 12 + LiftSteps * T.LiftStepCm;
+            const double Rise = bSnap || bFixedTop ? 0 : Highest + 12 + LiftSteps * T.LiftStepCm;
             if (Highest > Rise || Rise - Lowest > MaxDepth) return false;
             Piece.FoundationDepth = FMath::Max(Piece.FoundationDepth, Rise - Lowest + 5);
             Piece.Floor.AddToTranslation(Up * Rise);
@@ -185,6 +188,18 @@ namespace GH::Building
             }
             return true;
         }
+    }
+
+    EPlacement Blueprint::CheckSpace(const UWorld& World, const TArray<FPiece>& Pieces, FPiece& Part,
+        const FGHBuildTuning& Settings, bool bSnap)
+    {
+        // 多根套用基准高度，重建沿用该地基首次确认的顶面。只更新实际深度，禁止再次抬高。
+        if (Part.Kind == EPart::Foundation)
+        {
+            Part.FoundationDepth = FPiece{}.FoundationDepth;
+            if (!FitGround(World, Part, bSnap, 0, Settings, true)) return EPlacement::Uneven;
+        }
+        return ClearSpace(World, Pieces, Part, Settings) ? EPlacement::Ready : EPlacement::Occupied;
     }
 
     bool Geometry::AllowsSeam(const FPiece& A, const FPiece& B, double InsetCm)

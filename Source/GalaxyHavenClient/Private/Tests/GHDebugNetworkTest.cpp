@@ -18,6 +18,7 @@
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHHomeScene.h"
+#include "Building/GHBlueprintComponent.h"
 #include "Tests/AutomationCommon.h"
 #include "Widgets/SWindow.h"
 
@@ -40,6 +41,9 @@ namespace GH::DebugTests
         double Started = FPlatformTime::Seconds();
         int32 Phase = 0, Build = 0, Terrain = 0, Request = 0;
         uint32 Surface = 0;
+        int32 Registration = 0;
+        int32 Submission = 0;
+        FGHBuildRequest BeforeEdit;
         TWeakObjectPtr<AGHHomeScene> Scene;
         FRun(FAutomationTestBase& InTest, FString InCase) : Test(InTest), Case(MoveTemp(InCase)) {}
 
@@ -162,7 +166,8 @@ namespace GH::DebugTests
                 double Expected = 14;
                 TArray<FGHDebugChange> Edits{{P::SnapEnter,14},{P::SnapExit,20}};
                 if (Case == TEXT("DebugPlacement"))
-                    Edits.Append({{P::StoneWallCost,3},{P::ShellRadiusCm,60},{P::ShellDamage,22},{P::ShellInterval,.75}});
+                    Edits.Append({{P::StoneWallCost,3},{P::ShellRadiusCm,60},{P::ShellDamage,22},{P::ShellInterval,.75},
+                        {P::BlueprintMaxParts,3},{P::BlueprintMaxRoots,3},{P::BlueprintRounds,4}});
                 if (Case == TEXT("DebugDomains")) { Id=P::BuyMetalPrice; Expected=18; Edits={{Id,Expected}}; }
                 if (Case == TEXT("DebugCombat")) { Id=P::Power; Expected=25; Edits={{Id,Expected}}; }
                 if (Case == TEXT("DebugMovement")) { Id=P::Sprint; Expected=760; Edits={{Id,Expected}}; }
@@ -170,6 +175,29 @@ namespace GH::DebugTests
                 {
                     if (!Phase)
                     {
+                        if (Case == TEXT("DebugPlacement"))
+                        {
+                            // 先拿到真实的四件报价。改上限后即使只篡改选位版本也不能施工。
+                            auto* Book = PC->FindComponentByClass<UGHBlueprintComponent>();
+                            if (!Book) return Fail(TEXT("缺失蓝图组件"));
+                            if (!Registration)
+                            {
+                                Registration = Book->Register(Building::BlueprintPreset(0));
+                                return false;
+                            }
+                            if (Book->Completed() != Registration) return false;
+                            if (!Book->Handle().IsValid()) return Fail(TEXT("无法登记双柱平台"));
+                            const FVector Up = Pawn->GetActorUpVector();
+                            for (int32 I = 0; I < 24; ++I)
+                            {
+                                const FVector Eye = Pawn->GetActorLocation() + Up*150. +
+                                    Pawn->GetActorForwardVector().RotateAngleAxis(15.*I, Up)*480.;
+                                Building::FBlueprintPlan Plan;
+                                if (Book->Preview(Eye, -Up, 0, false, true, 0, {}, Plan, BeforeEdit) ==
+                                    Building::EPlacement::Ready) break;
+                                if (I == 23) return Fail(TEXT("调参前没有可用蓝图落点"));
+                            }
+                        }
                         Request = Service->Submit(Edits);
                         if (!Request) return Fail(TEXT("未提交"));
                         ++Phase;
@@ -183,7 +211,7 @@ namespace GH::DebugTests
                         if (bLate) UE_LOG(LogTemp,Display,TEXT("NetworkDebugLateJoin ready"));
                         if (Case == TEXT("DebugPlacement"))
                         {
-                            Request = Service->Submit({{P::SnapEnter,21},{P::SnapExit,18},{P::ShellDamage,99}});
+                            Request = Service->Submit({{P::SnapEnter,21},{P::SnapExit,18},{P::ShellDamage,99},{P::BlueprintMaxParts,1}});
                             return false;
                         }
                     }
@@ -205,9 +233,31 @@ namespace GH::DebugTests
                     if (Settings.SnapEnterCm!=14 || Settings.SnapExitCm!=20)
                         return Fail(TEXT("实际选位参数未切换"));
                     if (Case == TEXT("DebugPlacement") && (Store->Get(P::StoneWallCost)!=3 ||
+                        Store->Get(P::BlueprintMaxParts)!=3 || Store->Get(P::BlueprintMaxRoots)!=3 || Store->Get(P::BlueprintRounds)!=4 ||
                         Store->Get(P::ShellRadiusCm)!=60 || Store->Get(P::ShellDamage)!=22 ||
                         Store->Get(P::ShellInterval)!=.75 || Store->Revision(P::ShellDamage)!=1))
-                        return Fail(TEXT("改建或炮击参数未整批同步"));
+                        return Fail(TEXT("改建、蓝图或炮击参数未整批同步"));
+                    if (Case == TEXT("DebugPlacement") && bWriter)
+                    {
+                        if (Phase == 2)
+                        {
+                            Submission = Pawn->SubmitBuild(BeforeEdit);
+                            ++Phase;
+                            return false;
+                        }
+                        if (Pawn->GetBuildReply().Operation != Submission) return false;
+                        if (Phase == 3)
+                        {
+                            if (Pawn->GetBuildReply().Result != Building::EPlacement::Stale)
+                                return Fail(TEXT("旧蓝图报价未过期"));
+                            BeforeEdit.PlacementRevision = Building::PlacementVersion(*World);
+                            Submission = Pawn->SubmitBuild(BeforeEdit);
+                            ++Phase;
+                            return false;
+                        }
+                        if (Pawn->GetBuildReply().Result != Building::EPlacement::Limit)
+                            return Fail(TEXT("超出新上限的四件蓝图未拒绝"));
+                    }
                 }
             }
             UE_LOG(LogTemp,Display,TEXT("Network%s OK writer=%d scene_crc=%08x"),*Case,bWriter,Surface);

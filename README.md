@@ -272,6 +272,10 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 #### 自由建造与拆除
 
+按 **B → 蓝图** 可以从现场采集两层建筑、编辑要保留的构件，或者直接选择预设。详见[蓝图操作](docs/controls.md#蓝图与原址重建)。个人设计默认保存在 `Saved/Building/Blueprints/Local`，同机多窗口需要独立档位时使用 `-GHBlueprintProfile=<32位GUID>`。专服逐件复核承载、实体占位和库存，一笔只发布一个建筑版本。每次新建或登记原屋会记录本局原址，拆除、战损后可锁定原位只补缺件。断线后保留本机设计，清除私有原址。
+
+调试局在 `Placement` 域可调整 `Building.BlueprintMaxParts`、`Building.BlueprintMaxRoots` 和石墙报价。`Building.BlueprintRounds` 为分载及连锁对照轮数，默认 0 关闭，输出 D4/D5 日志，正式承重仍由游戏处理。`BuildInput` 域的 `Building.BlueprintRefresh` 只影响本机预览。
+
 降落后按 **B** 直达背包「建造」页，按 **Tab** 或 **I** 打开「全部」页。用鼠标单击构件进入预览，瞄准绿色位置后再点左键放置。背包内按数字键不会选件或关包。
 
 将建筑构件拖出，背包会收起并显示场景预览。拖动时滚轮旋转或换位，首块地基可用 **Alt + 滚轮** 调高。松开左键只放置一次并保留光标，**右键** 或 **Esc** 取消并返回背包。无效位置会提示原因。木材、石材、铁矿和铜矿可拖到地基顶面或已有积木外侧，泥土可拖到地表填充。拆除、爆破等工具需要先单击装备，再在场景内操作。

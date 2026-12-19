@@ -52,6 +52,8 @@ namespace GH::Building
             Box(X, X + Tread, 0, RunWidth, Base, -Base - I * Rise);
         }
         Box(Landing, Exit, -RunWidth, RunWidth, Base, 0);
+        if (bLeftStairs)
+            for (auto& Step : Result) Step.Center.Y *= -1.;
         return Result;
     }
 

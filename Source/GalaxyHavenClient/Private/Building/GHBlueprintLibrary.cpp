@@ -1,0 +1,210 @@
+#include "Building/GHBlueprintLibrary.h"
+#include "Dom/JsonObject.h"
+#include "HAL/CriticalSection.h"
+#include "HAL/FileManager.h"
+#include "Misc/Base64.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Serialization/JsonSerializer.h"
+#if PLATFORM_WINDOWS
+#include "Windows/WindowsHWrapper.h"
+#endif
+
+namespace GH::Building
+{
+    namespace
+    {
+        constexpr int32 FileLimit = 64 * 1024;
+        constexpr int32 EntryLimit = 32;
+
+        bool ValidTitle(const FString& Name)
+        {
+            if (Name.IsEmpty() || Name.Len() > 32 || Name.TrimStartAndEnd() != Name) return false;
+            for (const TCHAR Ch : Name)
+                if (FChar::IsControl(Ch)) return false;
+            return true;
+        }
+
+        // 只接受一层对象。先拒绝重复键，再使用 DOM，避免同名字段被静默覆盖。
+        bool FlatObject(const FString& Json)
+        {
+            auto Reader = TJsonReaderFactory<>::Create(Json);
+            EJsonNotation Token;
+            if (!Reader->ReadNext(Token) || Token != EJsonNotation::ObjectStart) return false;
+            TSet<FString> Keys;
+            while (Reader->ReadNext(Token))
+            {
+                if (Token == EJsonNotation::ObjectEnd)
+                    return Keys.Num() == 6 && !Reader->ReadNext(Token) && Reader->GetErrorMessage().IsEmpty();
+                if (Token != EJsonNotation::Number && Token != EJsonNotation::String) return false;
+                const FString& Key = Reader->GetIdentifier();
+                if (Keys.Num() >= 6 || Key.IsEmpty() || Keys.Contains(Key)) return false;
+                Keys.Add(Key);
+            }
+            return false;
+        }
+
+        bool ReadEntry(const FString& Filename, FGuid Id, FBlueprintEntry& Out)
+        {
+            TUniquePtr<FArchive> File(IFileManager::Get().CreateFileReader(*Filename));
+            if (!File || File->TotalSize() <= 0 || File->TotalSize() > FileLimit) return false;
+            TArray<uint8> Buffer;
+            Buffer.SetNumUninitialized(int32(File->TotalSize()));
+            File->Serialize(Buffer.GetData(), Buffer.Num());
+            if (File->IsError() || Buffer.Contains(0)) return false;
+            const FUTF8ToTCHAR Decoded(reinterpret_cast<const ANSICHAR*>(Buffer.GetData()), Buffer.Num());
+            const FString Json(Decoded.Length(), Decoded.Get());
+            const FTCHARToUTF8 Utf8(*Json);
+            if (Utf8.Length() != Buffer.Num() || FMemory::Memcmp(Utf8.Get(), Buffer.GetData(), Buffer.Num())) return false;
+
+            TSharedPtr<FJsonObject> Object;
+            if (!FlatObject(Json) || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Object)) return false;
+            for (const TCHAR* Key : {TEXT("version"), TEXT("revision"), TEXT("digest")})
+                if (!Object->HasTypedField<EJson::Number>(Key)) return false;
+            for (const TCHAR* Key : {TEXT("id"), TEXT("name"), TEXT("design")})
+                if (!Object->HasTypedField<EJson::String>(Key)) return false;
+
+            FBlueprintEntry Item;
+            Item.Id = Id;
+            Item.Name = Object->GetStringField(TEXT("name"));
+            const double Revision = Object->GetNumberField(TEXT("revision"));
+            if (Object->GetNumberField(TEXT("version")) != 1 || !(Revision >= 1 && Revision <= MAX_int32) ||
+                double(int32(Revision)) != Revision || !ValidTitle(Item.Name) ||
+                !Object->GetStringField(TEXT("id")).Equals(Id.ToString(), ESearchCase::CaseSensitive)) return false;
+            Item.Revision = int32(Revision);
+            const FString Payload = Object->GetStringField(TEXT("design"));
+            TArray<uint8> Data;
+            if (Payload.IsEmpty() || !FBase64::Decode(Payload, Data) || FBase64::Encode(Data) != Payload) return false;
+            Item.Digest = FCrc::MemCrc32(Data.GetData(), Data.Num());
+            if (Object->GetNumberField(TEXT("digest")) != Item.Digest || !DecodeBlueprint(Data, Item.Design)) return false;
+            Out = MoveTemp(Item);
+            return true;
+        }
+
+        // IFileManager::Move 在覆盖时会先删除原文件。使用同一目录内的原子替换保留失败前的版本。
+        bool PublishEntry(const FString& From, const FString& To)
+        {
+#if PLATFORM_WINDOWS
+            return !!::MoveFileExW(*From, *To, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+#else
+            return ::rename(TCHAR_TO_UTF8(*From), TCHAR_TO_UTF8(*To)) == 0;
+#endif
+        }
+
+        FString LocalProfile()
+        {
+            FString Profile;
+            if (!FParse::Value(FCommandLine::Get(), TEXT("GHBlueprintProfile="), Profile))
+                return TEXT("Local");
+            return Profile;
+        }
+    }
+
+    FBlueprintLibrary::FBlueprintLibrary() : FBlueprintLibrary(LocalProfile()) {}
+
+    FBlueprintLibrary::FBlueprintLibrary(const FString& Profile)
+    {
+        FGuid Id;
+        const FString Root = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir() / TEXT("Building/Blueprints"));
+        if (Profile == TEXT("Local")) Directory = Root / TEXT("Local");
+        else if ((FGuid::ParseExact(Profile, EGuidFormats::Digits, Id) ||
+                  FGuid::ParseExact(Profile, EGuidFormats::DigitsWithHyphens, Id)) && Id.IsValid())
+            Directory = Root / Id.ToString();
+    }
+
+    FString FBlueprintLibrary::File(FGuid Id) const
+    {
+        return Directory / (Id.ToString() + TEXT(".json"));
+    }
+
+    TArray<FBlueprintEntry> FBlueprintLibrary::List() const
+    {
+        TArray<FBlueprintEntry> Entries;
+        if (Directory.IsEmpty()) return Entries;
+        TArray<FString> Names;
+        IFileManager::Get().FindFiles(Names, *(Directory / TEXT("*.json")), true, false);
+        Names.Sort();
+        for (const FString& Filename : Names)
+        {
+            FGuid Id;
+            if (!FGuid::ParseExact(FPaths::GetBaseFilename(Filename), EGuidFormats::Digits, Id) || !Id.IsValid()) continue;
+            FBlueprintEntry& Item = Entries.AddDefaulted_GetRef();
+            if (!ReadEntry(File(Id), Id, Item))
+            {
+                Item.Id = Id;
+                Item.Name = Id.ToString().Left(8);
+                Item.Error = TEXT("文件损坏或版本不支持");
+            }
+            if (Entries.Num() == EntryLimit) break;
+        }
+        return Entries;
+    }
+
+    bool FBlueprintLibrary::Matches(const FBlueprintEntry& Entry) const
+    {
+        if (!Entry.Id.IsValid()) return false;
+        FBlueprintEntry Current;
+        if (!ReadEntry(File(Entry.Id), Entry.Id, Current))
+            return !Entry.Error.IsEmpty() && IFileManager::Get().FileExists(*File(Entry.Id));
+        return Entry.Error.IsEmpty() && Current.Name == Entry.Name &&
+            Current.Revision == Entry.Revision && Current.Digest == Entry.Digest;
+    }
+
+    bool FBlueprintLibrary::Save(FBlueprintEntry& Entry, const FString& Name, const FBlueprintDesign& Design, FString& Error) const
+    {
+        Error = TEXT("档位无效或名称不符合要求，请输入 1 至 32 个字符");
+        const FString Title = Name.TrimStartAndEnd();
+        if (Directory.IsEmpty() || !ValidTitle(Title)) return false;
+        Error = TEXT("设计无效或版本不支持，请重新采集");
+        TArray<uint8> Data;
+        if (!EncodeBlueprint(Design, Data) ||
+            Entry.Revision < 0 || Entry.Revision == MAX_int32 || !Entry.Error.IsEmpty()) return false;
+        FSystemWideCriticalSection Lock(TEXT("GalaxyHavenBlueprints_") + FPaths::GetCleanFilename(Directory));
+        Error = TEXT("蓝图库正被使用或条目已更改，请刷新后重试");
+        if (!Lock.IsValid() || (Entry.Id.IsValid() && !Matches(Entry))) return false;
+        Error = TEXT("蓝图库已满，请移除旧蓝图后重试");
+        if (!Entry.Id.IsValid() && List().Num() >= EntryLimit) return false;
+
+        const FGuid Id = Entry.Id.IsValid() ? Entry.Id : FGuid::NewGuid();
+        const uint32 Digest = FCrc::MemCrc32(Data.GetData(), Data.Num());
+        auto Object = MakeShared<FJsonObject>();
+        Object->SetNumberField(TEXT("version"), 1);
+        Object->SetStringField(TEXT("id"), Id.ToString());
+        Object->SetStringField(TEXT("name"), Title);
+        TArray<uint8> Previous;
+        const bool bSameContent = Entry.Id.IsValid() && Digest == Entry.Digest &&
+            EncodeBlueprint(Entry.Design, Previous) && Previous == Data;
+        const int32 NextRevision = Entry.Revision + (bSameContent ? 0 : 1);
+        Object->SetNumberField(TEXT("revision"), NextRevision);
+        Object->SetNumberField(TEXT("digest"), Digest);
+        Object->SetStringField(TEXT("design"), FBase64::Encode(Data));
+        FString Json;
+        auto& Files = IFileManager::Get();
+        Error = TEXT("保存失败，请检查目录权限与磁盘空间");
+        if (!FJsonSerializer::Serialize(Object, TJsonWriterFactory<>::Create(&Json)) ||
+            !Files.MakeDirectory(*Directory, true)) return false;
+        const FString Temp = File(Id) + TEXT(".") + FGuid::NewGuid().ToString() + TEXT(".tmp");
+        FBlueprintEntry Verified;
+        if (!FFileHelper::SaveStringToFile(Json, *Temp, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM) ||
+            !ReadEntry(Temp, Id, Verified) || Verified.Digest != Digest || Verified.Name != Title ||
+            Verified.Revision != NextRevision || (Entry.Id.IsValid() && Files.IsReadOnly(*File(Id))) ||
+            !PublishEntry(Temp, File(Id)))
+        {
+            Files.Delete(*Temp);
+            return false;
+        }
+        Entry = MoveTemp(Verified);
+        Error.Reset();
+        return true;
+    }
+
+    bool FBlueprintLibrary::Remove(const FBlueprintEntry& Entry, FString& Error) const
+    {
+        FSystemWideCriticalSection Lock(TEXT("GalaxyHavenBlueprints_") + FPaths::GetCleanFilename(Directory));
+        Error = TEXT("移除失败，请刷新列表或检查目录权限");
+        if (!Lock.IsValid() || Directory.IsEmpty() || !Matches(Entry) ||
+            !IFileManager::Get().Delete(*File(Entry.Id), true)) return false;
+        Error.Reset();
+        return true;
+    }
+}
