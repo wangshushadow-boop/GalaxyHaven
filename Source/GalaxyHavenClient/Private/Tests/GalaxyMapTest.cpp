@@ -6,6 +6,7 @@
 #include "Galaxy/GHChartStyle.h"
 #include "Misc/Crc.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Tests/GHSlateTest.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/PlayerState.h"
 #include "Components/CapsuleComponent.h"
@@ -64,29 +65,36 @@ bool FGHStarViewTest::RunTest(const FString&)
 
 namespace
 {
-    TSharedPtr<SWidget> FindWidget(const TSharedRef<SWidget>& Widget, FName Name)
+    using namespace GH::SlateTests;
+
+    // 未绑定的构件和施工命令从背包选取。关包后等待跟随相机、投影和命中网格同步。
+    struct FBagChoice
     {
-        if (Widget->GetType() == Name || Widget->GetTag() == Name)
+        int32 Step = INDEX_NONE;
+        uint64 ReadyFrame = 0;
+
+        bool Waiting(int32 Current, FName Tag)
         {
-            return Widget;
+            if (Step != Current)
+            {
+                Step = Current;
+                ReadyFrame = 0;
+                SendWalkKey(EKeys::Tab, true);
+                SendWalkKey(EKeys::Tab, false);
+                return true;
+            }
+            if (!ReadyFrame)
+            {
+                if (ClickButton(Tag)) ReadyFrame = GFrameCounter + 3;
+                return true;
+            }
+            return GFrameCounter < ReadyFrame;
         }
-        auto* Children = Widget->GetChildren();
-        for (int32 I = 0; I < Children->Num(); ++I)
-        {
-            if (auto Found = FindWidget(Children->GetChildAt(I), Name)) return Found;
-        }
-        return nullptr;
-    }
+    };
 
     TSharedPtr<SGHGalaxyCanvas> FindChart(const TSharedRef<SWidget>& Widget)
     {
         return StaticCastSharedPtr<SGHGalaxyCanvas>(FindWidget(Widget, TEXT("SGHGalaxyCanvas")));
-    }
-
-    TSharedPtr<SGHPlanetView> PlanetView()
-    {
-        return StaticCastSharedPtr<SGHPlanetView>(FindWidget(
-            FSlateApplication::Get().GetGameViewport().ToSharedRef(), TEXT("SGHPlanetView")));
     }
 
     UDynamicMeshComponent* HomeSurface(APlayerController* PC)
@@ -95,48 +103,12 @@ namespace
         return Scene ? Scene->FindComponentByTag<UDynamicMeshComponent>(TEXT("HomeSurface")) : nullptr;
     }
 
-    bool ClickButton(FName Tag)
-    {
-        auto& Slate = FSlateApplication::Get();
-        if (const auto View = PlanetView(); View && View->IsMouseLook())
-        {
-            const FKeyEvent Escape(EKeys::Escape, FModifierKeysState(), 0, false, 0, 0);
-            Slate.ProcessKeyDownEvent(Escape);
-            Slate.ProcessKeyUpEvent(Escape);
-        }
-        auto Button = FindWidget(Slate.GetGameViewport().ToSharedRef(), Tag);
-        if (!Button || !Button->GetVisibility().IsVisible()) return false;
-        auto Window = Slate.FindWidgetWindow(Button.ToSharedRef());
-        if (!Window) return false;
-        const auto& Geo = Button->GetCachedGeometry();
-        const auto P = Geo.LocalToAbsolute(Geo.GetLocalSize() * .5f);
-        auto Path = Slate.LocateWindowUnderMouse(P, {Window.ToSharedRef()});
-        if (!Path.ContainsWidget(Button.Get())) return false;
-        const auto Left = EKeys::LeftMouseButton;
-        const auto Event = [&](TSet<FKey> Keys)
-        {
-            return FPointerEvent(FSlateApplication::CursorPointerIndex, P, P, Keys, Left, 0, FModifierKeysState());
-        };
-        Slate.RoutePointerMoveEvent(Path, Event({}), false);
-        if (!Button->IsHovered()) return false;
-        Slate.RoutePointerDownEvent(Path, Event({Left}));
-        Slate.RoutePointerUpEvent(Path, Event({}));
-        return true;
-    }
-
     void CaptureHome(const TCHAR* Name)
     {
         if (FParse::Param(FCommandLine::Get(), TEXT("HomeScreenshots")))
         {
             FScreenshotRequest::RequestScreenshot(FString(Name), true, false);
         }
-    }
-
-    void SendWalkKey(FKey Key, bool bPressed)
-    {
-        const FKeyEvent Event(Key, FModifierKeysState(), 0, false, 0, 0);
-        if (bPressed) FSlateApplication::Get().ProcessKeyDownEvent(Event);
-        else FSlateApplication::Get().ProcessKeyUpEvent(Event);
     }
 
     bool PointAtHome(FVector2D P, bool bClick, const FVector2D* DragEnd = nullptr, TFunction<void()> WhilePressed = {})
@@ -1826,6 +1798,7 @@ bool FGHWallDragTest::RunTest(const FString&)
     {
         double Start = FPlatformTime::Seconds();
         int32 Step = 0;
+        FBagChoice Choice;
         FVector FloorAim = FVector::ZeroVector;
         int32 Edge = 0;
         int32 BlastId = 0;
@@ -1855,6 +1828,9 @@ bool FGHWallDragTest::RunTest(const FString&)
         if (Run->Step && !TestTrue(TEXT("每一步只发一次请求，服务端接受"), Reply.Operation == Run->Step &&
             Reply.Result == EPlacement::Ready && !Reply.bReplay)) return true;
         if (State->GetBuildRevision() < FMath::Min(9, Run->Step)) return false;
+        if (Run->Step == 3 && Run->Choice.Waiting(3, "PatchWall")) return false;
+        if (Run->Step == 4 && Run->Choice.Waiting(4, "GridWall")) return false;
+        if (Run->Step == 8 && Run->Choice.Waiting(8, "Blast")) return false;
         const auto Key = [](FKey K) { SendWalkKey(K, true); SendWalkKey(K, false); };
         FVector2D Size;
         GEngine->GameViewport->GetViewportSize(Size);
@@ -1940,7 +1916,7 @@ bool FGHWallDragTest::RunTest(const FString&)
                     Run->bRopeShot = true;
                 }
                 if (FScreenshotRequest::IsScreenshotRequested()) return false;
-                Key(EKeys::One);
+                Key(EKeys::Three);
                 Refresh();
                 if (!TestTrue(TEXT("换工具保留已绑定绳索"), Rope->IsVisible())) return true;
                 Key(EKeys::T);
@@ -2039,11 +2015,10 @@ bool FGHWallDragTest::RunTest(const FString&)
                     UE_LOG(LogTemp, Display, TEXT("NetworkWallDrag OK cut=53 patch=53 point=1 line=4 fill=6 erase=11 rev=8"));
                     Run->BlastId = WallPart.Id;
                     Run->BlastWall = WallPart.Pose();
-                    Key(EKeys::Zero);
                 }
                 FVector2D Pixel;
                 FVector Eye, Aim;
-                if (!TestTrue(TEXT("按 0 瞄准已恢复的墙心"), PC->ProjectWorldLocationToScreen(
+                if (!TestTrue(TEXT("选择爆破后瞄准已恢复的墙心"), PC->ProjectWorldLocationToScreen(
                     Run->BlastWall.GetLocation(), Pixel) && PC->DeprojectScreenPositionToWorld(Pixel.X, Pixel.Y, Eye, Aim) &&
                     Pawn->PreviewBlast(Eye, Aim, Plan, Request) == EPlacement::Ready &&
                     Request.TargetId == Run->BlastId && PointAtHome(Pixel / Size, false))) return true;
@@ -2073,12 +2048,19 @@ bool FGHWallDragTest::RunTest(const FString&)
         switch (Run->Step)
         {
         case 2:
-            if (!TestTrue(TEXT("在建造页点选开洞"), ClickButton(TEXT("CutWall")))) return true;
+            if (!Run->PreviewFrame)
+            {
+                if (!TestTrue(TEXT("在建造页点选开洞"), ClickButton(TEXT("CutWall")))) return true;
+                // 开包时相机冻结。关包后先让跟随视角、投影和 Slate 命中网格同时更新。
+                Run->PreviewFrame = GFrameCounter + 3;
+                return false;
+            }
+            if (GFrameCounter < Run->PreviewFrame) return false;
+            Run->PreviewFrame = 0;
             View->OnMouseWheel(View->GetCachedGeometry(), FPointerEvent(0, FVector2D::ZeroVector,
                 FVector2D::ZeroVector, TSet<FKey>{}, EKeys::MouseScrollDown, -1, FModifierKeysState()));
             break;
-        case 3: Key(EKeys::Eight); break;
-        case 4: Key(EKeys::Nine); From = To = Cell(25,5); break;
+        case 4: From = To = Cell(25,5); break;
         case 5: From = Cell(25,5); To = Cell(25,9); break;
         case 6: Key(EKeys::R); From = Cell(25,6); To = Cell(27,8); break;
         case 7: Key(EKeys::R); From = Cell(25,5); To = Cell(27,9); break;
@@ -2089,7 +2071,11 @@ bool FGHWallDragTest::RunTest(const FString&)
             WallPart.Pose().TransformPosition(To), End))) return true;
         Start /= Size;
         End /= Size;
-        if (!TestTrue(TEXT("派发单击或拖动"), PointAtHome(Start, true, Run->Step == 4 ? nullptr : &End))) return true;
+        bool bCaptured = false;
+        if (!TestTrue(TEXT("派发单击或拖动"), PointAtHome(Start, true, Run->Step == 4 ? nullptr : &End,
+            [&] { bCaptured = View->HasMouseCapture(); }))) return true;
+        if (!TestTrue(*FString::Printf(TEXT("墙面起点由地表捕获，步骤 %d，位置 %s"),Run->Step,*Start.ToString()), bCaptured))
+            return true;
         ++Run->Step;
         return false;
     }));
@@ -2119,6 +2105,7 @@ bool FGHBuildingInputTest::RunTest(const FString&)
         bool bCaptured = false;
         int32 SlotSearch = 0;
         int32 CatalogStep = 0;
+        FBagChoice Choice;
     };
     const auto Run = MakeShared<FRun>();
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Run, Key]
@@ -2144,6 +2131,18 @@ bool FGHBuildingInputTest::RunTest(const FString&)
         if (!View->HasKeyboardFocus() && !(View->bBagOpen && View->HasFocusedDescendants())) return false;
         const auto& Parts = State->GetHomePieces();
         const auto& Reply = Pawn->GetBuildReply();
+        FName Choice;
+        switch (Run->Step)
+        {
+        case 6: Choice = "Beam"; break;
+        case 7: Choice = "Roof"; break;
+        case 8: Choice = "Dismantle"; break;
+        case 10: case 12: Choice = "CutWall"; break;
+        case 11: case 13: Choice = "PatchWall"; break;
+        case 14: Choice = "GridWall"; break;
+        case 18: Choice = "Blast"; break;
+        }
+        if (!Choice.IsNone() && Run->Choice.Waiting(Run->Step, Choice)) return false;
         // 离屏窗口仍会收到桌面光标的合成悬停。路由鼠标后在同一帧更新视图并读取实际组件。
         if (Run->Step == 2 || (Run->Step >= 4 && Run->Step <= 8))
         {
@@ -2301,20 +2300,19 @@ bool FGHBuildingInputTest::RunTest(const FString&)
             if (!TestTrue(TEXT("投影地基上的吸附目标"), PC->ProjectWorldLocationToScreen(
                 Run->Floor.Floor.TransformPosition(FVector(60, 30, 0)), Pixel))) return true;
             Run->Point = Pixel / Size;
-            Key(EKeys::Two);
+            Key(EKeys::Four);
             if (!TestTrue(TEXT("瞄准已复制的地基"), PointAtHome(Run->Point, false))) return true;
         }
         else if (Run->Step <= 7)
         {
             const EPart Kinds[] = {EPart::Wall, EPart::Post, EPart::Beam, EPart::Roof};
-            const FKey NextKeys[] = {EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six};
             const int32 Index = Run->Step - 4;
             const auto Rotate = FindWidget(View.ToSharedRef(), TEXT("RotateBuild"));
             const auto Pixel = Run->Point * Size;
             FVector Eye, Aim;
             FPiece Part;
             const auto Expected = Index < 2 ? EPlacement::Ready : EPlacement::NeedSupport;
-            if (!TestTrue(FString::Printf(TEXT("数字键 %d 对应构件模型与换位开关"), Index + 2),
+            if (!TestTrue(FString::Printf(TEXT("第 %d 步的构件模型与换位开关"), Run->Step),
                 Rotate && Rotate->GetVisibility().IsVisible() &&
                 PC->DeprojectScreenPositionToWorld(Pixel.X, Pixel.Y, Eye, Aim) &&
                 Pawn->Build(Eye, Aim, Kinds[Index], 0, Part, false) == Expected && Shows(Part))) return true;
@@ -2350,21 +2348,21 @@ bool FGHBuildingInputTest::RunTest(const FString&)
             }
             if (Run->Step == 7)
             {
-                // 在地基上按住左键切到爆破，再更新一次视图。松开不能提交，下一步仍应能正常拆除。
-                if (!TestTrue(TEXT("按住左键切换到爆破"), PointAtHome(Run->Point, true, nullptr, [&]
+                // 在地基上按住左键切到另一构件。旧点击松开时不能提交新预览。
+                if (!TestTrue(TEXT("按住左键切换到地基"), PointAtHome(Run->Point, true, nullptr, [&]
                 {
-                    Key(EKeys::Zero);
+                    Key(EKeys::Three);
                     View->Tick(View->GetCachedGeometry(), Now, 0.f);
-                }))) return true;
+                }) && View->Part == EPart::Foundation)) return true;
             }
-            Key(NextKeys[Index]);
+            if (Run->Step == 4) Key(EKeys::Six);
         }
         else if (Run->Step == 8)
         {
             const auto Rotate = FindWidget(View.ToSharedRef(), TEXT("RotateBuild"));
             const auto* Mesh = Preview ? Preview->GetMesh() : nullptr;
             const auto* Colors = Mesh && Mesh->HasAttributes() ? Mesh->Attributes()->PrimaryColors() : nullptr;
-            if (!TestTrue(TEXT("按 6 后原地基显示红色拆除框，不可旋转"), Rotate && !Rotate->GetVisibility().IsVisible() &&
+            if (!TestTrue(TEXT("选择拆除后原地基显示红色拆除框，不可旋转"), Rotate && !Rotate->GetVisibility().IsVisible() &&
                 Shows(Run->Floor) && Colors && Colors->IsElement(0) &&
                 Colors->GetElement(0).X > Colors->GetElement(0).Y)) return true;
             if (!TestTrue(TEXT("拆除预览保留原构件、碰撞和版本"), Run->Floor.Body.IsValid() &&
@@ -2390,7 +2388,6 @@ bool FGHBuildingInputTest::RunTest(const FString&)
             if (!TestTrue(TEXT("主动拆除只留下历史记录，移除原碰撞和模型"), Parts.Num() == Run->InitialCount + 1 &&
                 Parts.Last().Id == Run->Floor.Id && Parts.Last().bRemoved && Parts.Last().GroupId == 0 &&
                 !Run->Floor.Body.IsValid() && !Run->Model.IsValid())) return true;
-            Key(EKeys::Seven);
         }
         else if (Run->Step <= 13)
         {
@@ -2408,20 +2405,13 @@ bool FGHBuildingInputTest::RunTest(const FString&)
                 if (!TestTrue(TEXT("默认门洞，能点选方窗"), Door &&
                     Door->GetForegroundColor().GetSpecifiedColor().Equals(Ink) && ClickButton(TEXT("Window"))))
                     return true;
-                Key(EKeys::Eight);
-            }
-            else if (Run->Step == 11)
-            {
-                Key(EKeys::Seven);
             }
             else if (Run->Step == 12)
             {
                 const auto Window = FindWidget(View.ToSharedRef(), TEXT("Window"));
                 if (!TestTrue(TEXT("重新选择开洞保留方窗"), Window &&
                     Window->GetForegroundColor().GetSpecifiedColor().Equals(Ink))) return true;
-                Key(EKeys::Eight);
             }
-            else Key(EKeys::Nine);
         }
         else if (Run->Step <= 17)
         {
@@ -2437,11 +2427,7 @@ bool FGHBuildingInputTest::RunTest(const FString&)
             {
                 if (!TestTrue(TEXT("点击 R 切换到框填"), ClickButton(TEXT("RotateBuild")))) return true;
             }
-            else if (Run->Step == 17)
-            {
-                Key(EKeys::Zero);
-            }
-            else Key(EKeys::R);
+            else if (Run->Step < 17) Key(EKeys::R);
         }
         else if (Run->Step == 18)
         {
@@ -2496,11 +2482,13 @@ bool FGHBuildingInputTest::RunTest(const FString&)
             TestTrue(TEXT("关闭建造栏隐藏预览，其他构件未提交"), (!Preview || !Preview->IsVisible()) &&
                 Parts.Num() == Run->InitialCount + 1 && State->GetBuildRevision() == Run->InitialRevision + 2);
             Key(EKeys::Escape);
-            Key(EKeys::B);
+            Key(EKeys::Three);
         }
         else if (Run->Step == 24)
         {
-            if (!TestTrue(TEXT("重新点选地基恢复环视"), ClickButton(TEXT("Foundation")) && View->IsMouseLook())) return true;
+            if (!TestTrue(TEXT("环视时按 3 直接预览地基，未提交施工"), View->IsMouseLook() &&
+                View->bBuilding && !View->bBagOpen && View->Part == EPart::Foundation &&
+                Reply.Operation == Run->InitialOperation + 2 && State->GetBuildRevision() == Run->InitialRevision + 2)) return true;
             View->Elevation = -20.;
         }
         else if (Run->Step == 25)
@@ -2521,7 +2509,7 @@ bool FGHBuildingInputTest::RunTest(const FString&)
             if (Reply.Operation < Run->InitialOperation + 3 || State->GetBuildRevision() < Run->InitialRevision + 3) return false;
             if (!TestTrue(TEXT("锁定时服务端落点与中心预览一致"), Reply.Result == EPlacement::Ready && View->IsMouseLook() &&
                 Parts.Last().Floor.GetLocation().Equals(Run->LockedFloor,1.))) return true;
-            Key(EKeys::Three);
+            Key(EKeys::Six);
         }
         else if (Run->Step == 27)
         {
@@ -2790,15 +2778,16 @@ bool FGHFieldPackTest::RunTest(const FString&)
             const auto B = Geo.LocalToAbsolute(Target * FVector2D(Geo.GetLocalSize()));
             auto From = Slate.LocateWindowUnderMouse(A,{Window.ToSharedRef()});
             if (!From.ContainsWidget(Tile.Get())) return false;
+            const uint32 Cursor = FSlateApplication::CursorPointerIndex;
             const auto Left = EKeys::LeftMouseButton;
             const auto Right = EKeys::RightMouseButton;
-            Slate.RoutePointerDownEvent(From,FPointerEvent(0,A,A,{Left},Left,0,FModifierKeysState()));
+            Slate.RoutePointerDownEvent(From,FPointerEvent(Cursor,A,A,{Left},Left,0,FModifierKeysState()));
             // 先移出竖向背包，再指向包含原窗口区域的任意世界点。
             const auto Exit = Geo.LocalToAbsolute(FVector2D(Geo.GetLocalSize()) * FVector2D(.04,.54));
             auto Outside = Slate.LocateWindowUnderMouse(Exit,{Window.ToSharedRef()});
-            Slate.RoutePointerMoveEvent(Outside,FPointerEvent(0,Exit,A,{Left},EKeys::Invalid,0,FModifierKeysState()),false);
+            Slate.RoutePointerMoveEvent(Outside,FPointerEvent(Cursor,Exit,A,{Left},EKeys::Invalid,0,FModifierKeysState()),false);
             auto To = Slate.LocateWindowUnderMouse(B,{Window.ToSharedRef()});
-            Slate.RoutePointerMoveEvent(To,FPointerEvent(0,B,Exit,{Left},EKeys::Invalid,0,FModifierKeysState()),false);
+            Slate.RoutePointerMoveEvent(To,FPointerEvent(Cursor,B,Exit,{Left},EKeys::Invalid,0,FModifierKeysState()),false);
             if (!TestTrue(TEXT("拖出时隐藏背包并捕获指针"), View->bPulling && View->HasMouseCapture())) return false;
             View->Tick(Geo,Now,0);
             if (Run->Step == 6 && Tag == TEXT("Foundation") && View->BuildPreview)
@@ -2806,10 +2795,11 @@ bool FGHFieldPackTest::RunTest(const FString&)
             if (bCancel)
             {
                 if (!TestTrue(TEXT("取消前能看到有效的地基预览"),View->BuildPreview.IsSet())) return false;
-                Slate.RoutePointerDownEvent(To,FPointerEvent(0,B,B,{Left,Right},Right,0,FModifierKeysState()));
-                Slate.RoutePointerUpEvent(To,FPointerEvent(0,B,B,{Left},Right,0,FModifierKeysState()));
+                // 同帧隐藏的背包仍可能留在命中网格中。和真实鼠标按下一样，交给捕获者。
+                Slate.ProcessMouseButtonDownEvent(nullptr,FPointerEvent(Cursor,B,B,{Left,Right},Right,0,FModifierKeysState()));
+                Slate.ProcessMouseButtonUpEvent(FPointerEvent(Cursor,B,B,{Left},Right,0,FModifierKeysState()));
             }
-            Slate.RoutePointerUpEvent(To,FPointerEvent(0,B,B,{},Left,0,FModifierKeysState()));
+            Slate.RoutePointerUpEvent(To,FPointerEvent(Cursor,B,B,{},Left,0,FModifierKeysState()));
             return !View->bPulling && !View->PressedEntry && !View->HasMouseCapture();
         };
 
@@ -3070,12 +3060,19 @@ bool FGHPackActionsTest::RunTest(const FString&)
         case 1:
             Run->Title = Center("BagTitle");
             if (Run->Title.IsZero()) return false;
-            TestTrue(TEXT("标题栏拖动"), Gesture("BagTitle",Run->Title+FVector2D(115,15)));
+            TestTrue(TEXT("将标题拖向快捷栏"), Gesture("BagTitle",FVector2D(Run->Title.X-115,Center("Hotbar8").Y)));
             break;
         case 2:
-            if (!TestTrue(TEXT("标题栏移动后仍在视口"), (Center("BagTitle")-Run->Title).Equals(FVector2D(115,15),3))) return true;
+        {
+            const auto Pack = FindWidget(View.ToSharedRef(),"BagWindow");
+            const auto Bar = FindWidget(View.ToSharedRef(),"Hotbar8");
+            if (!TestTrue(TEXT("拖到下边界仍完整显示快捷栏"), Pack && Bar &&
+                FMath::IsNearlyEqual(Center("BagTitle").X,Run->Title.X-115,3.) &&
+                Pack->GetCachedGeometry().LocalToAbsolute(Pack->GetCachedGeometry().GetLocalSize()).Y <
+                Bar->GetCachedGeometry().LocalToAbsolute(FVector2D::ZeroVector).Y)) return true;
             TestTrue(TEXT("Shift 拖到空格"),Gesture("PackResource0",Center("BagCell29"),true));
             break;
+        }
         case 3:
             if (Layout.Slots[29].Count != 2) return false;
             TestTrue(TEXT("拆分不改变材料总量"),Layout.Slots[0].Count == 3 && Stock.Quantity(0)==5 && Stock.Revision==1);

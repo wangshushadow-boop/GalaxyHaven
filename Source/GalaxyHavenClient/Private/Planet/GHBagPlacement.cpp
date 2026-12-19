@@ -3,6 +3,8 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHHandSlots.h"
 #include "Inventory/SGHFieldPack.h"
+#include "Inventory/SGHHotbar.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 
 #define LOCTEXT_NAMESPACE "GHBagPlacement"
@@ -34,20 +36,89 @@ FReply SGHPlanetView::PressEntry(GH::Pack::EEntry Entry, const FPointerEvent& Mo
     return FReply::Handled().SetUserFocus(SharedThis(this)).CaptureMouse(SharedThis(this));
 }
 
-FReply SGHPlanetView::CancelEntry()
+void SGHPlanetView::ResetEntryDrag()
 {
     if (auto Pack = PackWidget.Pin()) Pack->ResetDrag();
+    if (Hotbar) Hotbar->ClearTarget();
     PressedEntry.Reset();
     bPulling = false;
+}
+
+// 布局版本可能在背包隐藏、指针静止时变化，此时没有鼠标事件可直接返回 FReply。
+void SGHPlanetView::AbortEntryDrag()
+{
+    auto Reply = CancelEntry();
+    if (!HasMouseCapture()) return;
+    FWidgetPath Path;
+    auto& Slate = FSlateApplication::Get();
+    if (Slate.GeneratePathToWidgetUnchecked(SharedThis(this),Path))
+        Slate.ProcessReply(Path,Reply,nullptr,nullptr);
+}
+
+void SGHPlanetView::UpdateEntryDrag(FVector2D Point)
+{
+    const auto Pack = PackWidget.Pin();
+    if (!PressedEntry || !Pack) return;
+    LastPoint = Point;
+    const bool bOutside = Pack->MovePointer(Point);
+    const bool bMoved = (Point - PressPoint).SizeSquared() > 64;
+    // 地表捕获指针，即使已经拖出背包，每次移动和松手也必须优先检查快捷栏。
+    if (Hotbar && !Pack->IsChestOpen())
+    {
+        if (Hotbar->PointAt(Point,*PressedEntry))
+        {
+            if (bPulling)
+            {
+                ClearBuildPreview();
+                ClearBrush();
+                if (Walker.IsValid()) Walker->Hands().PreviewCarry(false);
+            }
+            bPulling = false;
+        }
+        else bPulling |= bOutside;
+        Hotbar->ShowDrag(Point, bMoved && !bPulling ? *PressedEntry : GH::Pack::EEntry::Empty);
+    }
+    else bPulling |= bOutside;
+}
+
+FReply SGHPlanetView::CancelEntry()
+{
+    ResetEntryDrag();
     ClearBuildPreview();
     ClearBrush();
     return FReply::Handled().SetUserFocus(SharedThis(this)).ReleaseMouseCapture();
 }
 
+FReply SGHPlanetView::UseHotbar(int32 Slot)
+{
+    using namespace GH::Pack;
+    const EEntry Entry = Hotbar->At(Slot);
+    const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+    // 依据最新快照复核，空格和失效的绑定不能打断现有工具或放置预览。
+    if (!Bag || !FHotbar::Available(Entry,Bag->GetSnapshot().Layout)) return FReply::Handled();
+    if (IsHandItem(Entry))
+    {
+        if (HeldEntry() == Entry || !Walker->Hands().CanEquip(HandItem(Entry))) return FReply::Handled();
+    }
+    else if ((bBuilding && ActionMode == EGHBuildAction::Place && EntryFor(Part) == Entry) ||
+             !Walker->Actions().Allows(EGHMotion::Tool)) return FReply::Handled();
+
+    if (bBowHeld) CancelBowInput();
+    return UseEntry(Entry);
+}
+
 FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry)
 {
     using GH::Pack::EEntry;
-    if (const auto Kind = GH::Pack::PartFor(Entry)) return SelectPart(*Kind);
+    const bool bLook = bBagOpen ? bResumeLook : IsMouseLook();
+    if (const auto Kind = GH::Pack::PartFor(Entry))
+    {
+        // 点选与快捷键共用构件入口。选件只切换预览，放置仍由左键确认。
+        bBagOpen = false;
+        bBuilding = true;
+        SelectPart(*Kind);
+        return MouseLook(bLook);
+    }
     switch (Entry)
     {
     case EEntry::Dismantle: return SelectAction(EGHBuildAction::Dismantle);
@@ -77,7 +148,7 @@ FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry)
         SelectPart(Part);
         Walker->Equip(Entry == EEntry::Soil ? EGHHeldItem::Shovel : GH::Pack::HandItem(Entry));
         // 武器用准星攻击，即使从自由光标打开背包也能直接出招。
-        return MouseLook(bResumeLook || Entry == EEntry::Sword || Entry == EEntry::Bow);
+        return MouseLook(bLook || Entry == EEntry::Sword || Entry == EEntry::Bow);
     default: return CancelEntry();
     }
 }
@@ -141,18 +212,21 @@ FReply SGHPlanetView::DropEntry(FVector2D Point)
     const EEntry Entry = *PressedEntry;
     const double Distance = (Point - PressPoint).Size();
     if (!HasMouseCapture() || !Walker.IsValid() || !GetCachedGeometry().IsUnderLocation(Point)) return CancelEntry();
+    auto Pack = PackWidget.Pin();
+    if (!Pack || !Pack->DragValid()) return CancelEntry();
+    UpdateEntryDrag(Point);
+    if (Hotbar && Hotbar->IsTarget())
+    {
+        if (Distance > 8) Hotbar->Drop(Entry);
+        return CancelEntry();
+    }
     if (!bPulling)
     {
-        auto Pack = PackWidget.Pin();
-        if (!Pack) return CancelEntry();
-        if (!Pack->MovePointer(Point))
-        {
-            PressedEntry.Reset();
-            if (GH::Pack::CatalogTemplate(Entry))
-                return Distance <= 8 ? UseEntry(Entry) : CancelEntry();
-            return Pack->Finish(Point);
-        }
-        bPulling = true;
+        if (Hotbar) Hotbar->ClearTarget();
+        PressedEntry.Reset();
+        if (GH::Pack::CatalogTemplate(Entry))
+            return Distance <= 8 ? UseEntry(Entry) : CancelEntry();
+        return Pack->Finish(Point);
     }
     if (!GH::Pack::Draggable(Entry) || Distance <= 8) return CancelEntry();
     // 松开时重算构件和积木落点，只有与拖动预览一致才允许提交。
@@ -185,8 +259,7 @@ FReply SGHPlanetView::DropEntry(FVector2D Point)
         if (!SubmitPlacement(*Shown)) return CancelEntry();
     }
     else if (!Walker->SubmitBuild(*Shown)) return CancelEntry();
-    PressedEntry.Reset();
-    bPulling = false;
+    ResetEntryDrag();
     bResumeLook = false;
     LastPoint = Point;
     auto Reply = UseEntry(Entry);

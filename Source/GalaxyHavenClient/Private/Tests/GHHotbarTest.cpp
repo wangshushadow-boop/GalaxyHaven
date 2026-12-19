@@ -1,0 +1,315 @@
+#include "Inventory/GHHotbar.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Inventory/SGHHotbar.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "Debug/GHDebug.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Tests/GHSlateTest.h"
+#include "Tests/GHPoseReady.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Misc/AutomationTest.h"
+
+namespace GH::SlateTests
+{
+    static void CheckBindings(FAutomationTestBase& Test, const FGHBagLayout& Stock)
+    {
+        using namespace Pack;
+        constexpr EEntry Allowed[] = {
+            EEntry::Dig, EEntry::Gun, EEntry::Fill, EEntry::Tunnel, EEntry::Sword, EEntry::Bow,
+            EEntry::Foundation, EEntry::Wall, EEntry::Post, EEntry::Beam, EEntry::Roof,
+            EEntry::Deck, EEntry::StairDeck, EEntry::Stairs, EEntry::Fence, EEntry::Decor
+        };
+        FHotbar Bar;
+        Bar.Initialize({});
+        Test.TestTrue(TEXT("未取得背包时不能绑定"), !Bar.Bind(0,EEntry::Gun));
+        Bar.Initialize(Stock);
+        const FHotbar Initial = Bar;
+        for (int32 Id = 0; Id <= MAX_uint8; ++Id)
+        {
+            const auto Item = EEntry(Id);
+            if (MakeArrayView(Allowed).Contains(Item))
+                Test.TestTrue(TEXT("手持或成品可绑定"), FHotbar::Accepts(Item) && FHotbar::Available(Item,Stock));
+            else
+                Test.TestFalse(TEXT("非成品、穿戴、命令和未知条目拒绝"), Bar.Bind(0,Item));
+        }
+        Test.TestFalse(TEXT("负下标拒绝"),Bar.Bind(-1,EEntry::Dig));
+        Test.TestFalse(TEXT("越界拒绝"),Bar.Bind(10,EEntry::Dig));
+        for (int32 I = 0; I < FHotbar::Count; ++I)
+            Test.TestTrue(TEXT("拒绝不修改任意槽"),Initial.At(I) == Bar.At(I));
+        Test.TestTrue(TEXT("同物幂等，移位清原格"),Bar.Bind(0,EEntry::Dig) && Bar.Bind(9,EEntry::Dig) &&
+            Bar.At(9) == EEntry::Dig && Bar.At(0) == EEntry::Empty);
+        Test.TestTrue(TEXT("覆盖保留原库存"),Bar.Bind(9,EEntry::Beam) && Stock.Has(EEntry::Dig));
+        FGHBagLayout Missing = Stock;
+        for (auto& Slot : Missing.Slots)
+            if (Slot.Item() == EEntry::Gun) Slot = {};
+        Bar.Initialize(Missing);
+        Test.TestTrue(TEXT("刷新不重置，失去后恢复"),Bar.At(9) == EEntry::Beam &&
+            Bar.At(1) == EEntry::Gun && !FHotbar::Available(Bar.At(1),Missing) && FHotbar::Available(Bar.At(1),Stock));
+        FHotbar NewPlayer;
+        NewPlayer.Initialize(Missing);
+        Test.TestTrue(TEXT("另一玩家缺枪且无绑定"),NewPlayer.At(1) == EEntry::Empty && NewPlayer.At(9) == EEntry::Empty);
+    }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHHotbarTest, "GalaxyHaven.Network.Hotbar",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHHotbarTest::RunTest(const FString&)
+{
+    using namespace GH::Pack;
+    using namespace GH::SlateTests;
+    struct FRun
+    {
+        double Deadline = FPlatformTime::Seconds() + 50;
+        double Next = 0;
+        int32 Step = 0;
+        int32 Version = 0;
+        int32 Revision = 0;
+        EEntry Bound = EEntry::Empty;
+        TArray<int32> Totals;
+        FVector2D Last = FVector2D::ZeroVector;
+        GH::PoseTests::FReadyPair Pair;
+    };
+    const auto Run = MakeShared<FRun>();
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this,Run]
+    {
+        const double Now = FPlatformTime::Seconds();
+        if (Now > Run->Deadline)
+        {
+            AddError(FString::Printf(TEXT("快捷栏联调超时，步骤 %d"),Run->Step));
+            return true;
+        }
+        if (Now < Run->Next || FScreenshotRequest::IsScreenshotRequested()) return false;
+        auto* World = GEngine->GameViewport->GetWorld();
+        auto* PC = World ? World->GetFirstPlayerController() : nullptr;
+        auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
+        auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+        auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+        const auto View = PlanetView();
+        if (Run->Step == 12)
+        {
+            if (!TestTrue(TEXT("返回星图后重进地表"),!View && ClickButton("EnterHome"))) return true;
+            Run->Next = Now + .3;
+            ++Run->Step;
+            return false;
+        }
+        if (!View || !View->Hotbar || !Pawn || !Bag || !State || !State->IsBuildingReady() ||
+            !Pawn->GetPlayerState() || !Pawn->GetCharacterMovement()->IsMovingOnGround() ||
+            !Bag->GetSnapshot().Revision) return false;
+        const auto Key = [](FKey K){ SendWalkKey(K,true); SendWalkKey(K,false); };
+        if (Run->Step == 13)
+        {
+            if (!View->bWalking || !View->HasKeyboardFocus()) return false;
+            TestTrue(TEXT("星图往返保留同一玩家的绑定"),View->Hotbar->At(7) == Run->Bound &&
+                View->Hotbar->At(8) == EEntry::Deck && View->Hotbar->At(9) == EEntry::Bow);
+            const int32 Operation = Pawn->GetBuildReply().Operation;
+            const int32 Revision = State->GetBuildRevision();
+            const int32 Version = Bag->GetSnapshot().Layout.Version;
+            const auto Previewing = [&](EEntry Entry)
+            {
+                return View->bBuilding && !View->bBagOpen && View->ActionMode == EGHBuildAction::Place &&
+                    EntryFor(View->Part) == Entry && Pawn->HeldItem() == EGHHeldItem::Empty;
+            };
+            Key(EKeys::Eight);
+            TestTrue(TEXT("按 8 直接预览本机绑定的构件"),Previewing(Run->Bound));
+            Key(EKeys::Nine);
+            TestTrue(TEXT("按 9 切到目录中的楼板"),Previewing(EEntry::Deck));
+            Key(EKeys::One);
+            TestTrue(TEXT("按 1 收起构件并持镐"),!View->bBuilding && !View->BuildPreview && View->HeldEntry() == EEntry::Dig);
+            Key(EKeys::Two);
+            TestTrue(TEXT("按 2 持枪"),View->HeldEntry() == EEntry::Gun);
+            Key(EKeys::Five);
+            TestTrue(TEXT("按 5 持铲"),View->HeldEntry() == EEntry::Fill);
+            Key(EKeys::Seven);
+            TestTrue(TEXT("按 7 持钻"),View->HeldEntry() == EEntry::Tunnel);
+            Key(EKeys::Three);
+            Key(EKeys::R);
+            Key(EKeys::Three);
+            FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(EKeys::One,FModifierKeysState(),0,true,0,0));
+            TestTrue(TEXT("持工具直切地基，重复选择与键盘自动重复均保留旋转"),
+                Previewing(EEntry::Foundation) && View->Placement.Turns == 1);
+            Key(EKeys::Zero);
+            TestTrue(TEXT("按 0 取弓并退出预览，切换不施工、不改库存"),View->HeldEntry() == EEntry::Bow &&
+                !View->bBuilding && View->IsMouseLook() && Pawn->GetBuildReply().Operation == Operation &&
+                State->GetBuildRevision() == Revision && Bag->GetSnapshot().Layout.Version == Version);
+            UE_LOG(LogTemp,Display,TEXT("NetworkHotbar OK slot8=%s scale=%.2f"),Run->Bound == EEntry::Beam ? TEXT("Beam") : TEXT("Roof"),
+                GH::Debug::Read(World,EGHParam::HudScale));
+            return true;
+        }
+        AGHPlanetCharacter* Peer = nullptr;
+        for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
+            if (Other->GetLocalRole() == ROLE_SimulatedProxy) Peer = Other;
+        if (!Peer || !Peer->GetPlayerState()) return false;
+        const bool bFirst = Pawn->GetPlayerState()->GetPlayerId() < Peer->GetPlayerState()->GetPlayerId();
+        if (!Run->Pair.Ready(*Pawn,*Peer,bFirst)) return false;
+
+        const auto& Stock = Bag->GetSnapshot();
+        const auto Bar = View->Hotbar;
+        const EEntry Expected = bFirst ? EEntry::Beam : EEntry::Roof;
+        auto& Slate = FSlateApplication::Get();
+        const auto Window = Slate.FindWidgetWindow(View.ToSharedRef());
+        if (!Window) return false;
+        const auto Center = [&](FName Tag) -> FVector2D
+        {
+            const auto Widget = FindWidget(View.ToSharedRef(),Tag);
+            if (!Widget) return FVector2D::ZeroVector;
+            const auto& Geo = Widget->GetCachedGeometry();
+            return Geo.LocalToAbsolute(Geo.GetLocalSize() * .5f);
+        };
+        const auto Path = [&](FVector2D P) { return Slate.LocateWindowUnderMouse(P,{Window.ToSharedRef()}); };
+        const auto Left = EKeys::LeftMouseButton;
+        const uint32 Cursor = FSlateApplication::CursorPointerIndex;
+        const auto Down = [&](FName Tag)
+        {
+            const auto A = Center(Tag);
+            Run->Last = A;
+            auto From = Path(A);
+            Slate.RoutePointerDownEvent(From,FPointerEvent(Cursor,A,A,{Left},Left,0,FModifierKeysState()));
+            return TestTrue(*FString::Printf(TEXT("捕获 %s"),*Tag.ToString()),View->PressedEntry.IsSet() && View->HasMouseCapture());
+        };
+        const auto Move = [&](FVector2D P)
+        {
+            auto Route = Path(P);
+            Slate.RoutePointerMoveEvent(Route,FPointerEvent(Cursor,P,Run->Last,{Left},EKeys::Invalid,0,FModifierKeysState()),false);
+            Run->Last = P;
+        };
+        const auto Up = [&](FVector2D P)
+        {
+            auto Route = Path(P);
+            Slate.RoutePointerUpEvent(Route,FPointerEvent(Cursor,P,Run->Last,{},Left,0,FModifierKeysState()));
+            return TestTrue(TEXT("松手后仍在背包且已清除拖动"),View->bBagOpen && !View->PressedEntry &&
+                !View->bPulling && !View->HasMouseCapture() && !Bar->IsTarget());
+        };
+        const auto Target = Center("Hotbar8");
+        const auto& Geo = View->GetCachedGeometry();
+        const auto Ground = Geo.LocalToAbsolute(FVector2D(Geo.GetLocalSize()) * FVector2D(.30,.58));
+        switch (Run->Step)
+        {
+        case 0:
+            if (GH::Debug::Enabled()) World->GetSubsystem<UGHDebugTuning>()->SetBaseline(EGHParam::HudScale,1.25);
+            CheckBindings(*this,Stock.Layout);
+            if (!TestTrue(TEXT("满材料专服与初始空槽"),Stock.bFreeTerrain && Bar->At(7) == EEntry::Empty)) return true;
+            if (View->IsMouseLook()) Key(EKeys::Escape);
+            Key(EKeys::Tab);
+            break;
+        case 1:
+            if (!TestTrue(TEXT("开包即显示角色预览"),!Center("SSuitPreview").IsZero())) return true;
+            for (int32 I = 0; I < Wearables; ++I)
+            {
+                const FName Tag(*FString::Printf(TEXT("WearSlot%d"),I));
+                const auto Tile = FindWidget(View.ToSharedRef(),Tag);
+                if (!TestTrue(TEXT("八个装备位无需展开即可操作"),Tile && Path(Center(Tag)).ContainsWidget(Tile.Get())))
+                    return true;
+            }
+            Key(EKeys::Tab);
+            Key(EKeys::One);
+            Key(EKeys::Eight);
+            Key(EKeys::Zero);
+            if (!TestTrue(TEXT("关包按 1 取镐，空槽保留手中物品"),!View->bBagOpen &&
+                View->HeldEntry() == EEntry::Dig && !View->bBuilding)) return true;
+            break;
+        case 2:
+            if (Peer->HeldItem() != EGHHeldItem::Pickaxe || Pawn->HeldItem() != EGHHeldItem::Pickaxe) return false;
+            GH::PoseTests::CaptureFrame(TEXT("Hotbar"),true);
+            Run->Version = Stock.Layout.Version;
+            Run->Revision = Stock.Revision;
+            Run->Totals = Stock.Bag;
+            break;
+        case 3:
+            Key(EKeys::Tab);
+            break;
+        case 4:
+            if (!View->PressedEntry)
+            {
+                if (!Down(bFirst ? "Beam" : "Roof")) return true;
+                Move(Ground);
+                Run->Next = Now + .18;
+                return false;
+            }
+            Key(EKeys::Two);
+            if (!TestTrue(TEXT("拖到场景预览时数字键不能换装"),View->bPulling && View->PressedEntry == Expected &&
+                View->HeldEntry() == EEntry::Dig)) return true;
+            Move(Target);
+            if (!TestTrue(TEXT("回栏时清理场景预览"),Bar->CanDropHere() && !View->bPulling && !View->BuildPreview)) return true;
+            {
+                // 只测 Slate 命中和移动事件分派，绘制与 GPU 时间不计入。
+                constexpr int32 Samples = 200;
+                const double Start = FPlatformTime::Seconds();
+                for (int32 I = 0; I < Samples; ++I) Move(Target + FVector2D(I % 2 ? 1 : -1,0));
+                const double Us = (FPlatformTime::Seconds()-Start) * 1.e6 / Samples;
+                UE_LOG(LogTemp,Display,TEXT("Hotbar Slate drag %d samples %.2f us/event"),Samples,Us);
+            }
+            GH::PoseTests::CaptureFrame(TEXT("HotbarHover"),true);
+            break;
+        case 5:
+            if (!Up(Target) || !TestTrue(TEXT("写入第八格"),Bar->At(7) == Expected)) return true;
+            GH::PoseTests::CaptureFrame(TEXT("HotbarBound"),true);
+            break;
+        case 6:
+            if (!Down("PackResource4")) return true;
+            Move(Ground);
+            Move(Target);
+            if (!TestTrue(TEXT("铜矿禁止绑定"),Bar->IsTarget() && !Bar->CanDropHere())) return true;
+            GH::PoseTests::CaptureFrame(TEXT("HotbarDenied"),true);
+            break;
+        case 7:
+            if (!Up(Target) || !TestTrue(TEXT("拒绝不覆盖"),Bar->At(7) == Expected)) return true;
+            // 不发移动消息，模拟同帧快速拖动和改绑。
+            if (!Down("PackSword") || !Up(Center("Hotbar0")) || Bar->At(9) != EEntry::Sword)
+            {
+                AddError(TEXT("手持物快速绑定失败"));
+                return true;
+            }
+            if (!Down("PackBow") || !Up(Center("Hotbar0"))) return true;
+            TestTrue(TEXT("长弓替换剑"),Bar->At(9) == EEntry::Bow);
+            if (!Down("PackGun")) return true;
+            Move(Target);
+            Key(EKeys::Escape);
+            TestTrue(TEXT("取消不换装"),!Bar->IsTarget() && !View->HasMouseCapture() && !View->PressedEntry);
+            if (!Down("Foundation")) return true;
+            Move(Ground);
+            if (!Up((Target + Center("Hotbar9")) * .5)) return true;
+            TestTrue(TEXT("间隙不绑定也不施工"),Bar->At(8) == EEntry::Empty && Bar->At(2) == EEntry::Foundation);
+            if (!TestTrue(TEXT("打开构件目录"),ClickButton("BagTab4"))) return true;
+            break;
+        case 8:
+            if (!Down("Deck") || !Up(Center("Hotbar9"))) return true;
+            TestTrue(TEXT("目录项直接绑定"),Bar->At(8) == EEntry::Deck);
+            if (!TestTrue(TEXT("回到全部"),ClickButton("BagTab0"))) return true;
+            break;
+        case 9:
+            if (!TestTrue(TEXT("绑定前后库存和版本不变"),Stock.Revision == Run->Revision &&
+                Stock.Layout.Version == Run->Version && Stock.Bag == Run->Totals)) return true;
+            if (!Down("Wall")) return true;
+            Move(Ground);
+            // 真实服务端整理让布局失效，隐藏中的背包不会执行自身 Tick。
+            Bag->ServerSort(Run->Version);
+            break;
+        case 10:
+            if (Stock.Layout.Version == Run->Version || View->PressedEntry) return false;
+            if (!TestTrue(TEXT("排序中止过期拖动"),View->bBagOpen && !View->bPulling && !View->HasMouseCapture())) return true;
+            if (!Up(Target)) return true;
+            Key(EKeys::Tab);
+            break;
+        case 11:
+            if (!TestTrue(TEXT("两端绑定隔离，未误操作场景或角色"),!View->bBagOpen &&
+                Bar->At(7) == Expected && Bar->At(9) == EEntry::Bow && Bar->At(8) == EEntry::Deck &&
+                Stock.Bag == Run->Totals && !State->GetBuildRevision() && !State->GetTerrainRevision() &&
+                Pawn->HeldItem() == EGHHeldItem::Pickaxe && Peer->HeldItem() == EGHHeldItem::Pickaxe)) return true;
+            Run->Bound = Expected;
+            Key(EKeys::M);
+            break;
+        }
+        Run->Next = Now + .24;
+        ++Run->Step;
+        return false;
+    }));
+    return true;
+}
+#endif

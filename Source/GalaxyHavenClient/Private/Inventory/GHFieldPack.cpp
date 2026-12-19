@@ -1,6 +1,7 @@
 #include "Inventory/GHFieldPack.h"
 #include "Debug/GHDebug.h"
 #include "Inventory/SGHFieldPack.h"
+#include "Inventory/SGHHotbar.h"
 #include "Inventory/SGHSuitPreview.h"
 #include "Galaxy/SGHMovableWindow.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -172,7 +173,7 @@ namespace GH::Pack
         for (int32 I = 0; I < 3; ++I) Region(int32(EEntry::Fill)+I,257+137.2f*I,975,109,84);
         for (int32 I = 0; I < 4; ++I) Region(int32(EEntry::Foundation)+I,394+137.2f*I,1080,109,84);
         Region(int32(EEntry::Roof),117,1187,109,84);
-        ChildSlot[SAssignNew(Window,SGHMovableWindow).TitleHeight(43)[BuildWindow()]];
+        ChildSlot[SAssignNew(Window,SGHMovableWindow).TitleHeight(43).Right(View != nullptr)[BuildWindow()]];
         FillGrid();
     }
 
@@ -237,12 +238,14 @@ namespace GH::Pack
                     })
                 ];
         }
+        if (View && !bWear && Cell.Count && !FHotbar::Accepts(Item))
+            Content->SetRenderOpacity(.52f);
         auto Tile = SAssignNew(Tiles[Index],SBorder).Tag(FName(*TileTag)).Padding(2)
             .Cursor(EMouseCursor::Hand)
             .BorderImage_Lambda([this,Index,Item,Cell]
             {
                 const bool bFocus = Tiles[Index] && Tiles[Index]->IsHovered();
-                return Card(bFocus || Selected == Index || Hover == Index || (Cell.Count && Item == Held()));
+                return Card(bFocus || Source == Index || Selected == Index || Hover == Index || (Cell.Count && Item == Held()));
             })
             .OnMouseButtonDown_Lambda([this,Index](const FGeometry&,const FPointerEvent& Mouse){ return Begin(Index,Mouse); })
             [Content];
@@ -297,7 +300,8 @@ namespace GH::Pack
                 Grid->AddSlot(N%6,N/6)
                 [
                     SNew(SBorder).Tag(FName(Choice.Tag)).Cursor(EMouseCursor::Hand).Padding(1)
-                    .BorderImage(Card()).ToolTipText(INVTEXT("单击选择，或拖出背包放置一次"))
+                    .BorderImage_Lambda([this,Item=Choice.Item] { return Card(View->PressedEntry == Item); })
+                    .ToolTipText(INVTEXT("单击选择，拖到快捷栏绑定，或拖到场景放置一次"))
                     .OnMouseButtonDown_Lambda([this,Item=Choice.Item](const FGeometry&,const FPointerEvent& Mouse)
                     {
                         if (DismissSplit()) return FReply::Handled();
@@ -322,6 +326,9 @@ namespace GH::Pack
 
     FText SFieldPack::Hint() const
     {
+        if (View && View->Hotbar && View->Hotbar->IsTarget())
+            return View->Hotbar->CanDropHere() ? INVTEXT("松开绑定到快捷栏") :
+                INVTEXT("×  无法绑定，请选择手持物品或可直接放置的建材");
         if (Bag.IsValid() && !Bag->DropFeedback.IsEmpty()) return Bag->DropFeedback;
         if (!Message.IsEmpty()) return Message;
         if (View && !View->PackNotice().IsEmpty()) return View->PackNotice();
@@ -333,6 +340,7 @@ namespace GH::Pack
         for (int32 I = 0; I < Total; ++I)
             if (Tiles[I] && Tiles[I]->IsHovered()) { Index = I; break; }
         if (!View) return INVTEXT("拖动换位    Shift 取半    Ctrl 取一    地表使用");
+        if (Index == INDEX_NONE && Tab != EPage::Building) return INVTEXT("仅限手持物品和可直接放置的建材");
         if (Tab == EPage::Building && Selected == INDEX_NONE && Index == INDEX_NONE)
             return INVTEXT("左键选构件   ·   滚轮转向   ·   再点左键放置");
         if (!Layout().Slots.IsValidIndex(Index)) return INVTEXT("右键使用    Shift 取半    Ctrl 取一    X 收起");
@@ -522,7 +530,7 @@ namespace GH::Pack
             + SWidgetSwitcher::Slot()[SNew(SSuitPreview,Bag)]
             + SWidgetSwitcher::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
             [SNew(SBox).WidthOverride(196).HeightOverride(288)[SNew(SImage).Image(&Icons[Icons.Num()-2])]];
-        return SNew(SBox).WidthOverride(480).HeightOverride(805)
+        return SNew(SBox).Tag("BagWindow").WidthOverride(480).HeightOverride(805)
         [
             SNew(SBorder).BorderImage(Shell()).Padding(14,3)
             [

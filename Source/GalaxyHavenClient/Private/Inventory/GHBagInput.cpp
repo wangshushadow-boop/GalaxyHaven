@@ -1,4 +1,5 @@
 #include "Inventory/SGHFieldPack.h"
+#include "Inventory/SGHHotbar.h"
 #include "Inventory/GHHandSlots.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Galaxy/GHChartStyle.h"
@@ -15,6 +16,15 @@ namespace GH::Pack
     {
         static const FGHBagLayout Empty;
         return Bag.IsValid() ? Bag->GetSnapshot().Layout : Empty;
+    }
+
+    bool SFieldPack::CanBind(EEntry Item) const
+    {
+        if (!DragValid() || bChest || bPartial || bCarrying || !FHotbar::Accepts(Item)) return false;
+        if (CatalogTemplate(Item)) return Tab == EPage::Building && Source == INDEX_NONE;
+        const auto& Now = Layout();
+        return Now.IsBagSlot(Source) && Tiles[Source] && Now.Slots[Source].Count > 0 &&
+            Now.Slots[Source].Item() == Item;
     }
 
     EEntry SFieldPack::Held() const
@@ -45,8 +55,9 @@ namespace GH::Pack
 
     void SFieldPack::Tick(const FGeometry&, double, float)
     {
-        if (Version != Layout().Version)
+        if (!DragValid())
         {
+            if (View && View->PressedEntry) View->AbortEntryDrag();
             ResetDrag();
             Selected = INDEX_NONE;
             FillGrid();
@@ -57,7 +68,10 @@ namespace GH::Pack
     int32 SFieldPack::Hit(FVector2D Point) const
     {
         for (int32 I = 0; I < Total; ++I)
-            if ((!bChest || IsWearSlot(I)) && Tiles[I] && Tiles[I]->GetCachedGeometry().IsUnderLocation(Point)) return I;
+        {
+            if (!Tiles[I] || (bChest && !IsWearSlot(I))) continue;
+            if (Tiles[I]->GetCachedGeometry().IsUnderLocation(Point)) return I;
+        }
         return INDEX_NONE;
     }
 
@@ -107,7 +121,7 @@ namespace GH::Pack
             return FReply::Handled();
         }
         if (!Cell.Count) return FReply::Handled();
-        Selected = Source = Index;
+        Source = Index;
         Start = Pointer = Mouse.GetScreenSpacePosition();
         bPartial = Cell.Count > 1 && (Mouse.IsShiftDown() || Mouse.IsControlDown());
         Amount = bPartial ? (Mouse.IsControlDown() ? 1 : Cell.Count / 2) : Cell.Count;
@@ -161,6 +175,7 @@ namespace GH::Pack
         }
         const auto Item = Layout().Slots[From].Item();
         const bool bClick = (Position-Start).SizeSquared() <= 64 && From == To;
+        if (bClick) Selected = From;
         if (bPartial && bClick)
         {
             bCarrying = true;
@@ -288,7 +303,7 @@ namespace GH::Pack
         FSlateWindowElementList& Out,int32 Layer,const FWidgetStyle& Style,bool Enabled) const
     {
         Layer = SCompoundWidget::OnPaint(Args,Geo,Clip,Out,Layer,Style,Enabled);
-        if (Layout().Slots.IsValidIndex(Source) && (bPartial || (Start-Pointer).SizeSquared() > 64))
+        if (Layout().Slots.IsValidIndex(Source) && (bPartial || (!View && (Start-Pointer).SizeSquared() > 64)))
         {
             const auto Item = Layout().Slots[Source].Item();
             const FString Value = FString::Printf(TEXT("%s  × %d"),*Label(Item).ToString(),Amount);

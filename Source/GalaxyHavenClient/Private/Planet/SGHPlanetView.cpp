@@ -1,4 +1,5 @@
 #include "Planet/SGHPlanetView.h"
+#include "Inventory/SGHHotbar.h"
 #include "Building/SGHBlueprintPanel.h"
 #include "Building/GHBuildingDebris.h"
 #include "Building/GHWinch.h"
@@ -144,7 +145,7 @@ void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Control
     }));
     bAutoLand = Args._AutoLand;
     ReturnToChart = Args._OnReturn;
-    ChildSlot[BuildHUD(Home)];
+    ChildSlot[BuildHUD(Home,Args._Hotbar)];
 }
 
 void SGHPlanetView::DressExplorer(AActor* Actor)
@@ -156,6 +157,14 @@ void SGHPlanetView::DressExplorer(AActor* Actor)
 void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
 {
     if (BlueprintActive() && !Walker.IsValid()) Blueprints->Close();
+    if (PressedEntry)
+    {
+        const auto Pack = PackWidget.Pin();
+        if (!Pack || !Pack->DragValid() || !Walker.IsValid()) AbortEntryDrag();
+    }
+    if (Hotbar && bWalking)
+        Hotbar->Refresh(bBuilding && ActionMode == EGHBuildAction::Place ?
+            GH::Pack::EntryFor(Part) : HeldEntry());
     if (MeleeId) UpdateMelee();
     BowTarget.Reset();
     bOutsideBowSeat = false;
@@ -674,10 +683,7 @@ void SGHPlanetView::OnMouseCaptureLost(const FCaptureLostEvent&)
 {
     CancelBowInput();
     CancelMelee();
-    if (PressedEntry)
-        if (auto Pack = PackWidget.Pin()) Pack->ResetDrag();
-    PressedEntry.Reset();
-    bPulling = false;
+    if (PressedEntry) ResetEntryDrag();
     bToolOrbit = false;
     // 正常解锁、右键转镜结束和单击松开都要保留高亮。失焦由 OnFocusLost 清除。
     if (!HasTerrainTool() || bBagOpen || !HasKeyboardFocus()) ClearBrush();
@@ -714,9 +720,7 @@ FReply SGHPlanetView::OnMouseMove(const FGeometry&, const FPointerEvent& Mouse)
     if (bBagOpen)
     {
         if (!PressedEntry) return FReply::Unhandled();
-        LastPoint = Mouse.GetScreenSpacePosition();
-        if (!bPulling)
-            if (auto Pack = PackWidget.Pin()) bPulling = Pack->MovePointer(LastPoint);
+        UpdateEntryDrag(Mouse.GetScreenSpacePosition());
         // 每帧只在 Tick 计算最后一次移动的预览，避免高回报率鼠标重复求解同一片积木。
         return FReply::Handled();
     }
@@ -1163,6 +1167,15 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
     if (Key == EKeys::M && !Event.IsRepeat()) return LeaveHome();
     if (Key == EKeys::Home && !bWalking && !Event.IsRepeat()) return ToggleLanding();
     if (!bWalking || !Walker.IsValid()) return FReply::Unhandled();
+    // 先由背包、营地和蓝图处理按键。地表无论手持什么，数字都只查当前快捷栏。
+    if (bNetworkPlayer && Hotbar)
+    {
+        static const FKey Digits[] = {EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,
+            EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine,EKeys::Zero};
+        static_assert(UE_ARRAY_COUNT(Digits) == GH::Pack::FHotbar::Count);
+        const int32 Slot = MakeArrayView(Digits).IndexOfByKey(Key);
+        if (Slot != INDEX_NONE) return Event.IsRepeat() ? FReply::Handled() : UseHotbar(Slot);
+    }
     if (Key == EKeys::Escape)
     {
         if (Event.IsRepeat()) return FReply::Handled();
@@ -1215,17 +1228,6 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
     }
     if (bBuilding && !Event.IsRepeat())
     {
-        using GH::Building::EPart;
-        if (Key == EKeys::One) return SelectPart(EPart::Foundation);
-        if (Key == EKeys::Two) return SelectPart(EPart::Wall);
-        if (Key == EKeys::Three) return SelectPart(EPart::Post);
-        if (Key == EKeys::Four) return SelectPart(EPart::Beam);
-        if (Key == EKeys::Five) return SelectPart(EPart::Roof);
-        if (Key == EKeys::Six) return SelectAction(EGHBuildAction::Dismantle);
-        if (Key == EKeys::Seven) return SelectAction(EGHBuildAction::Cut);
-        if (Key == EKeys::Eight) return SelectAction(EGHBuildAction::Patch);
-        if (Key == EKeys::Nine) return SelectAction(EGHBuildAction::Line);
-        if (Key == EKeys::Zero) return SelectAction(EGHBuildAction::Blast);
         if (Key == EKeys::T) return SelectAction(EGHBuildAction::Winch);
         if (Key == EKeys::Y) return SelectAction(EGHBuildAction::StrikeJoint);
         if (Key == EKeys::G) return ToggleBlockMode();
@@ -1746,10 +1748,7 @@ void SGHPlanetView::ClearWalkInput()
     CancelMelee();
     if (Walker.IsValid()) Walker->Actions().ClearBuffer();
     bToolOrbit = false;
-    if (PressedEntry)
-        if (auto Pack = PackWidget.Pin()) Pack->ResetDrag();
-    PressedEntry.Reset();
-    bPulling = false;
+    if (PressedEntry) ResetEntryDrag();
     ClearBrush();
     StrokeStart.Reset();
     HeldPlacement = 0;

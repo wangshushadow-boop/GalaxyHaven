@@ -102,11 +102,12 @@ namespace GH::Camp
         return FText::Format(INVTEXT("{0}    ·    {1}"),Label(Reply.Action,Journal),FText::FromString(ResultName(Reply.Result,Reply.Action)));
     }
 
-    static FText Vitals(const AGHPlanetCharacter& Character, bool bLearned)
+    static FText Vitals(const AGHPlanetCharacter& Character, bool bLearned, bool bCompact = false)
     {
         const auto Ms = bLearned ? Character.DashCooldownMs() : 0;
         const FString Dash = !bLearned ? TEXT("未学") : Ms > 0 ? FString::Printf(TEXT("%.1f s"),Ms / 1000.) :
             Character.Stamina() < Debug::Read(Character.GetWorld(),EGHParam::DashCost) ? TEXT("体力不足") : TEXT("就绪");
+        if (bCompact) return bLearned ? FText::FromString(TEXT("疾步 ") + Dash) : FText::GetEmpty();
         return FText::FromString(FString::Printf(TEXT("生命 %d/%d    体力 %d/%d    疾步 %s"),
             Character.Health(),int32(Debug::Read(Character.GetWorld(),EGHParam::HealthLimit)),
             Character.Stamina(),int32(Debug::Read(Character.GetWorld(),EGHParam::StaminaLimit)),*Dash));
@@ -212,7 +213,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                 .ShadowColorAndOpacity(Ink).ShadowOffset(FVector2D(1,1)).Font(FCoreStyle::GetDefaultFontStyle("Bold",11))
                 .Text_Lambda([this,Journal]{
                     return Walker.IsValid() && Journal.IsValid() ?
-                        GH::Camp::Vitals(*Walker.Get(),Journal->State().bLearned) : FText::GetEmpty();
+                        GH::Camp::Vitals(*Walker.Get(),Journal->State().bLearned,true) : FText::GetEmpty();
                 })
             ]
         ]

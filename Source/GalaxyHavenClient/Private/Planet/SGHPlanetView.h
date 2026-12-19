@@ -12,6 +12,7 @@
 
 namespace GH::Building { class SBlueprintPanel; }
 
+namespace GH::Pack { class FHotbar; class SHotbar; }
 class ACameraActor;
 class AGHBeast;
 class AGHGroundItem;
@@ -26,6 +27,7 @@ class SGHPlanetView : public SCompoundWidget
 public:
     SLATE_BEGIN_ARGS(SGHPlanetView) : _AutoLand(false) {}
         SLATE_ARGUMENT(bool, AutoLand)
+        SLATE_ARGUMENT(TSharedPtr<GH::Pack::FHotbar>, Hotbar)
         SLATE_EVENT(FSimpleDelegate, OnReturn)
     SLATE_END_ARGS()
 
@@ -52,22 +54,27 @@ public:
                           int32, const FWidgetStyle&, bool) const override;
 
 private:
-    friend class GH::Pack::SFieldPack;
     friend class GH::Building::SBlueprintPanel;
     TSharedPtr<GH::Building::SBlueprintPanel> Blueprints;
     bool BlueprintActive() const;
     FReply OpenBlueprints();
     bool AimRay(FVector2D Position, FVector& Eye, FVector& Aim) const;
+    friend class GH::Pack::SFieldPack;
     TWeakPtr<GH::Pack::SFieldPack> PackWidget;
+    TSharedPtr<GH::Pack::SHotbar> Hotbar;
+    void UpdateEntryDrag(FVector2D Point);
+    void ResetEntryDrag();
+    void AbortEntryDrag();
     friend class FGHHomeTest;
     friend class FGHNetworkTerrainTest;
     friend class FGHBuildingInputTest;
     friend class FGHFieldPackTest;
+    friend class FGHHotbarTest;
     friend class FGHBrushTargetTest;
     friend class FGHBuildTest;
     friend class FGHArrivalTest;
     friend class FGHTraversalTest;
-    TSharedRef<SWidget> BuildHUD(const FGHChartPlanet& Home);
+    TSharedRef<SWidget> BuildHUD(const FGHChartPlanet& Home, TSharedPtr<GH::Pack::FHotbar> Bindings);
     TSharedRef<SWidget> BuildCampPanel();
     TSharedRef<SWidget> BuildCampShortcut();
     FReply ToggleCamp();
@@ -79,6 +86,7 @@ private:
     FSimpleDelegate ReturnToChart;
     TWeakPtr<SWidget> NavigationBar;
     FReply LeaveHome();
+    FReply UseHotbar(int32 Slot);
     FReply UseEntry(GH::Pack::EEntry Entry);
     FReply CancelEntry();
     FReply DropEntry(FVector2D Point);

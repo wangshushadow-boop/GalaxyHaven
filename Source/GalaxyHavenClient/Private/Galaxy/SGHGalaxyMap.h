@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Widgets/SCompoundWidget.h"
 
+namespace GH::Pack { class FHotbar; }
 class APlayerController;
 class SBox;
 class SGHGalaxyCanvas;
@@ -22,6 +23,7 @@ private:
     FReply EnterHome();
     void VisitHome(bool bLand);
     void ReturnToChart();
+    TSharedPtr<GH::Pack::FHotbar> Hotbar;
     TSharedPtr<SWidget> ChartPage;
     TWeakObjectPtr<APlayerController> Player;
     TSharedPtr<SGHGalaxyCanvas> Canvas;

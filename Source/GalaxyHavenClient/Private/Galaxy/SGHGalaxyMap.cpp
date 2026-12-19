@@ -4,6 +4,7 @@
 #include "Galaxy/SGHMovableWindow.h"
 #include "Widgets/SOverlay.h"
 #include "Planet/SGHPlanetView.h"
+#include "Inventory/GHHotbar.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Styling/CoreStyle.h"
@@ -153,9 +154,10 @@ void SGHGalaxyMap::VisitHome(bool bLand)
 {
     if (Player.IsValid() && !IsVisiting() && Canvas->Selected().HomeSeed)
     {
+        if (!Hotbar) Hotbar = MakeShared<GH::Pack::FHotbar>();
         ChartPage = ChildSlot.GetWidget();
         ChildSlot[SNew(SGHPlanetView, Player.Get(), Canvas->Selected())
-            .AutoLand(bLand).OnReturn(this, &SGHGalaxyMap::ReturnToChart)];
+            .AutoLand(bLand).Hotbar(Hotbar).OnReturn(this, &SGHGalaxyMap::ReturnToChart)];
     }
 }
 

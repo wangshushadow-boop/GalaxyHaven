@@ -16,7 +16,7 @@ import workspace
 
 JOURNEY = ("ArcheryInput", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
            "Actions", "Mount", "BeastAI", "Guard", "MultiHit")
-PREVIOUS = ("PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "BlockBridge", "BlockRepair", "Wildlife")
+PREVIOUS = ("PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "Hotbar", "BlockBridge", "BlockRepair", "Wildlife")
 SINGLE_BUILDER = {"BlueprintLibrary", "PlacementInput", "ContinuousPlacement", "DragWall"}
 FREE_BUILD = {"SnapPlacement": 5, "FreePlacement": 7, "MultiLevel": 15, "PlacementReplay": 13}
 SIEGE = {"WallReplace": 6, "BlockSiege": 8}
@@ -365,6 +365,7 @@ def verify_peers(session, case):
         # 两个桥墩在修复前各受一发，修复后木墩两发、石墩五发才会断开。
         "BlockRepair": (r"NetworkBlockRepair OK .* deck=3 groups=1 stone=\d+ shots=(\d+)\b", ["3", "6"]),
         "WorkPose": (r"WorkPose (local|remote) OK", ["local", "remote"]),
+        "Hotbar": (r"NetworkHotbar OK slot8=(Beam|Roof)", ["Beam", "Roof"]),
         "WeaponArt": (r"NetworkWeaponArt OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "4")]),
         "PoseMix": (r"NetworkPoseMix OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "4")]),
         "PoseFallback": (r"NetworkPoseFallback (OK)", ["OK", "OK"]),
@@ -547,7 +548,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             args.append("-GHNoPoseClips")
         if case == "DebugInspect" and os.environ.get("GH_POSE_BUDGET") == "1":
             args.append("-GHPoseBudget")
-        if name.startswith("Client") and case in ("PoseMix", "WorkPose", "WeaponArt", "Archery", "ArcheryInput", "ArcheryParty", "WildArchery", "PackActions") and os.environ.get("GH_POSE_FRAMES") == "1":
+        if name.startswith("Client") and (case == "Hotbar" or (
+                case in ("PoseMix", "WorkPose", "WeaponArt", "Archery", "ArcheryInput", "ArcheryParty", "WildArchery", "PackActions") and os.environ.get("GH_POSE_FRAMES") == "1")):
             args.append(f"-GHPoseFrames={session / name}")
         if name.startswith("Client") and os.environ.get("GH_PROFILE_POSE") == "1":
             args.append("-GHProfilePose")
@@ -605,8 +607,9 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             flags.append("-GHWildCombatTest")
         elif case in ("ArcheryInput", "ArcheryParty", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt"):
             flags.append("-GHArcheryRange")
-        elif case in JOURNEY or case in ("WorkPose", "ToolPose", "PoseFallback", "Wildlife"):
-            # 营地伤害断言和纯游荡轨迹需要隔离随机袭击。
+        elif case in JOURNEY or case in ("WorkPose", "ToolPose", "PoseFallback", "Wildlife",
+                                         "Hotbar", "PlacementInput", "DragWall"):
+            # 伤害断言、纯游荡轨迹和持续操作界面的用例需要隔离随机袭击。
             flags.append("-GHWildPeace")
         if case == "Wildlife":
             flags.append("-GHTraceWildlife")
@@ -623,7 +626,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         if case == "HomeReopen":
             flags.extend(["-GHKeepReopenedHome", "-GHBuildPageSize=2",
                           "-ExecCmds=Automation RunTests ^GalaxyHaven.Server.HomeScene$"])
-        if case == "FieldPack":
+        if case in ("FieldPack", "Hotbar"):
             flags.append("-GHFullBag")
         if server_tests:
             flags.append("-ExecCmds=Automation RunTests " + "+".join("^GalaxyHaven." + t + "$" for t in server_tests))
@@ -650,8 +653,12 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             clients = ("Client1",) if case in SINGLE_BUILDER else ("Client1", "Client2")
             limit = f"t.MaxFPS {max_fps}," if max_fps else ""
             for client in clients:
+                display = ["-ResX=1000", "-ResY=720"]
+                if case == "Hotbar" and os.environ.get("GH_HOTBAR_WIDE") == "1":
+                    display = (["-ResX=1280", "-ResY=720"] if client == "Client1" else
+                               ["-ResX=1920", "-ResY=1080", "-GHDebugTools"])
                 _, path = start(client, address, "-game", "-d3d11" if sys.platform == "win32" else "-vulkan",
-                                "-windowed", "-RenderOffscreen", "-ResX=1000", "-ResY=720",
+                                "-windowed", "-RenderOffscreen", *display,
                                 f"-GameUserSettingsIni={session / client}.ini", f"-ExecCmds={limit}Automation RunTests ^{test}$")
                 tests.append((path, test))
                 if case in ("LateJoin", "PlacementReplay", "BlueprintRecovery", "Wildlife", "DebugLateJoin", "DebugAnimationJoin") and client == "Client1":

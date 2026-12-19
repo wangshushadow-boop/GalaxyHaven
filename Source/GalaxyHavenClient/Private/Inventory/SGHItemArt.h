@@ -24,14 +24,16 @@ namespace GH::Pack
 
         virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D(Size, Size); }
         virtual int32 OnPaint(const FPaintArgs&, const FGeometry& Geo, const FSlateRect&, FSlateWindowElementList& Out,
-            int32 Layer, const FWidgetStyle&, bool) const override
+            int32 Layer, const FWidgetStyle& Style, bool) const override
         {
             const EEntry Item = Entry.Get();
             const float Scale = Size / 64.f;
+            const float Opacity = Style.GetColorAndOpacityTint().A;
             TArray<FSlateVertex> Verts;
             TArray<SlateIndex> Indices;
             const auto Face = [&](FColor C, std::initializer_list<FVector2f> P)
             {
+                C.A = FMath::RoundToInt(C.A * Opacity);
                 const int32 First = Verts.Num();
                 for (const auto Point : P)
                     Verts.Add(FSlateVertex::Make<ESlateVertexRounding::Disabled>(
@@ -47,7 +49,7 @@ namespace GH::Pack
             {
                 for (auto& V : P) V *= Scale;
                 FSlateDrawElement::MakeLines(Out,Layer+1,Geo.ToPaintGeometry(),MoveTemp(P),
-                    ESlateDrawEffect::None,FLinearColor(C),true,Width * Scale);
+                    ESlateDrawEffect::None,FLinearColor(C).CopyWithNewOpacity(Opacity),true,Width * Scale);
             };
             const FColor Snow(223,248,255), Aqua(93,227,217), Blue(72,142,173), Dark(29,69,97);
             const FColor Warm(255,195,94), Red(251,118,94);
@@ -231,6 +233,8 @@ namespace GH::Pack
                 for (int K = 16; K <= 49; K += 8) Stroke(Blue,{{float(K),12},{float(K),32}},3);
                 break;
             case EEntry::Dig:
+                Stroke(Dark,{{11,55},{42,15}},10);
+                Stroke(Dark,{{9,11},{25,8},{41,15},{51,26},{56,44}},9);
                 Stroke(Warm,{{11,55},{42,15}},7);
                 Stroke(Snow,{{9,11},{25,8},{41,15},{51,26},{56,44}},6);
                 break;

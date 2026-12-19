@@ -2232,6 +2232,7 @@
       "scenario": "Guard",
       "consumers": [
         "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenClient/Private/Planet/GHFlightHUD.cpp",
         "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp",
@@ -2249,6 +2250,7 @@
       "scenario": "Guard",
       "consumers": [
         "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenClient/Private/Planet/GHFlightHUD.cpp",
         "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"

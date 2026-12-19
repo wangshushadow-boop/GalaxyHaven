@@ -54,7 +54,7 @@ void SGHPlanetView::SubmitBrush()
 int32 SGHPlanetView::OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const FSlateRect& Clip,
     FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style, bool Enabled) const
 {
-    if (!bBagOpen) DrawInstruments(Geo, Out, Layer);
+    DrawInstruments(Geo, Out, Layer);
     if (bWalking && bNetworkPlayer && !bBagOpen && !bCampOpen && !bBuilding)
         DrawWildlife(Geo, Out, Layer + 1);
     if (MeleeId && IsMouseLook() && !bBuilding && Walker.IsValid()) DrawMelee(Geo, Out, Layer + 3);

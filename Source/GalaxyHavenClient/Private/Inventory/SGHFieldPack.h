@@ -34,7 +34,11 @@ namespace GH::Pack
         void ResetDrag();
         bool Wheel(double Delta);
         bool DismissSplit();
+        bool IsChestOpen() const { return bChest; }
+        bool DragValid() const { return Version == Layout().Version; }
     private:
+        friend class SHotbar;
+        bool CanBind(EEntry Item) const;
         TSharedRef<SWidget> BuildWindow();
         virtual FReply OnMouseWheel(const FGeometry&, const FPointerEvent&) override;
         TSharedRef<SWidget> ChestWindow();
