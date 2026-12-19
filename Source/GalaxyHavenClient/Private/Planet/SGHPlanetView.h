@@ -124,7 +124,8 @@ private:
     }
     bool CanRotate() const
     {
-        return ActionMode == EGHBuildAction::Cut || IsGridTool() || (ActionMode == EGHBuildAction::Place && Part != GH::Building::EPart::Roof);
+        return ActionMode == EGHBuildAction::Cut || ActionMode == EGHBuildAction::StrikeJoint || IsGridTool() ||
+            (ActionMode == EGHBuildAction::Place && Part != GH::Building::EPart::Roof);
     }
     FText GridModeName() const;
     void AimWall(FVector Aim, FGHBuildRequest* Start);
@@ -146,6 +147,7 @@ private:
     GH::Building::EPart Part = GH::Building::EPart::Foundation;
     bool bBuilding = false;
     EGHBuildAction ActionMode = EGHBuildAction::Place;
+    uint8 JointIndex = 0;
     int32 Turns = 0;
     int32 LiftSteps = 0;
     using FTerrainBrush = GH::Planet::FTerrainBrush;

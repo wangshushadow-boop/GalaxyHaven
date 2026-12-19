@@ -65,6 +65,8 @@ public:
         GH::Building::FPiece& Plan, FGHBuildRequest& Request, bool bFreeGround = false, int32 LiftSteps = 0) const;
     GH::Building::EPlacement PreviewDismantle(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request) const;
+    GH::Building::EPlacement PreviewJoint(FVector Eye, FVector Aim, uint8 JointIndex,
+        GH::Building::FPiece& Plan, FGHBuildRequest& Request) const;
     GH::Building::EPlacement PreviewBlast(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request) const;
     GH::Building::EPlacement PreviewWall(FVector Eye, FVector Aim, FVector EndAim, EGHBuildAction Action,
@@ -147,7 +149,12 @@ private:
 
     int32 NextBuildOperation = 0;
     int32 LastProcessedBuild = 0;
-    TMap<int32, FGHBuildReply> BuildReceipts;
+    struct FBuildReceipt
+    {
+        FGHBuildReply Reply;
+        FGHBuildRequest Request;
+    };
+    TMap<int32, FBuildReceipt> BuildReceipts;
     FGHBuildReply LastBuildReply;
 
     UFUNCTION(Client, Reliable)

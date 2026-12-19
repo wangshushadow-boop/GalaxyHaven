@@ -210,6 +210,7 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 | 3 | 立柱 | 吸附到地基的角。先放一根再转两次可选对角 |
 | 4 | 横梁 | 选择有墙或端柱的边 |
 | 5 | 屋顶 | 覆盖整块地基。先搭好能分担重量的支撑，例如两根对角立柱 |
+| Y | 敲击柱脚 | 瞄准立柱，R、滚轮或工具栏切换 A 和 B。左键敲击所选接头一次。已断的接头仍可查看 |
 | 6 | 拆除与清理 | 瞄准静态构件时红框标出单件，瞄准残件时框选整组。左键提交，R 不旋转 |
 | 7 | 开洞 | 默认门洞。滚轮、R 或点击形状按钮切换门洞、方窗、圆窗、拱门、自由切割。橙色框标出实际切除范围，预设左键单击，自由切割可拖动 |
 | 8 | 补墙 | 在同一墙面内向缺口拖动，只补回缺失且接到原墙的格子。红框时无法提交 |
@@ -228,7 +229,11 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 
 **两人同建**　两名玩家同时瞄准同一角位时，先通过服务端复核的一方放置成功，另一方会收到现场变化的提示。此时重新瞄准即可。角色挡住预定位置、视线受阻、缺少支撑或试放会导致失稳时均拒绝。客户端只绘制预览，权威确认后两端才出现可踩踏的碰撞。
 
-[共享放置规则](Source/GalaxyHavenGameplay/Private/Building/GHHomeBuilding.cpp)在地基局部平面使用 GameTools Building 选位并检查槽位，再用 Destruction 判断锚点连通性。[静载计算](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp)复核自重、单支点弯矩与地基接触区。相邻地基独立承重。构件 ID 在会话中递增，地基以自己的 ID 标识承重范围，接头由上下构件的 ID 唯一确定。
+[共享放置规则](Source/GalaxyHavenGameplay/Private/Building/GHHomeBuilding.cpp)在地基局部平面使用 GameTools Building 选位并检查槽位，再用 Destruction 判断锚点连通性。[静载计算](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp)复核自重、单支点弯矩与地基接触区。相邻地基独立承重。构件 ID 在会话中递增，地基以自己的 ID 标识承重范围，普通接头按上下构件的 ID 标识，柱脚再区分 A、B 两个端点。
+
+**柱脚战损**　按 B 进入建造，按 Y 瞄准固定立柱。金色标记指向选中侧，红色表示已断。每侧初始耐久 100，每次命中扣 50。只剩一侧时仍按一个柱底支点承重。可以在同一块地基的相邻两角各立一柱并搭一根梁。击断其中一柱的两侧接头后，另一柱可继续托住轻梁。再击断另一柱，梁和最后一柱一起脱落。屋顶的重量和弯矩仍单独检查，单根柱未必托得住屋顶。
+
+专用服复查瞄准射线、交互距离、地形与建筑版本、柱和地基的 ID 及端点。每次有效损伤都要更新耐久显示，因此都会发布一个建筑版本。两人从同一版本出手仅首笔生效。原操作号和原参数返回缓存回执，同号改参会被拒绝。两侧损伤随增量和快照同步，重建只使用新编号。旧的整对断边仍然能一次断开整组柱脚。客户端和服务端需要使用同一版协议。
 
 [建造请求](Source/GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp)沿用玩家角色的可靠通道。角色保留最近 64 次操作的原始回执，更旧的操作号不能再次提交。[服务端](Source/GalaxyHavenServer/Private/GalaxyHavenServerModule.cpp)重新检查角色、地形与建筑版本、射线、目标 ID、位置和槽位。成功才更新建筑版本。[共享场景](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSync.cpp)按复制记录建立静态碰撞，[客户端](Source/GalaxyHavenClient/Private/Building/GHBuildingView.cpp)为每个静态构件或独立墙片挂接一份模型。
 
@@ -280,6 +285,24 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 | `WinchMaxForce` | 1600000 | 拉力上限，千克·厘米/秒²。轻片还受相对加速度上限约束 |
 
 **当前范围**　手动铺设和切补限同一地基边。爆破可以同时影响多个构件，不编辑地形、角色和动态残件。补洞不会召回掉落的墙片。
+
+#### 柱脚与连廊联机回归
+
+在本地相邻的 GameTools 工作树构建，所需新增接口为 Building 的 socket 以及 Destruction 的 damage 和 stability。当前锁定的提交还缺少这些接口，联调需要包含上述接口的本地版本。详见 [H0/H1 记录](../GameTools/PLAN-building-siege.md#game)。
+
+先按首页设置 UE_ROOT 和编译目标。然后在游戏仓库运行以下命令。脚本按例重启种子 2026 的空服，记录放在 Saved/Logs，使用真实离屏图形客户端。
+
+```powershell
+python Tests/verify_journey.py BuildingServer PlacementInput
+python Tests/verify_journey.py Joint JointBridge Platform Building Collapse Footing LateJoin
+python Tests/verify_journey.py Joint JointBridge --lag-ms 60
+python Tests/verify_journey.py Wall Blast WinchAnchor
+```
+
+- BuildingServer 在无界面专用服上检查家园场景、静载、柱脚、分页、积木、墙片、爆破、撞击和绞盘。PlacementInput 单独用一端检查快捷键、标记、切换和断后拒绝。
+- [Joint](Source/GalaxyHavenClient/Private/Tests/JointNetworkTest.cpp) 让两端在同一版本争抢 A，比较胜负和重发回执。甲跳过版本 4 的断边增量，通过分页快照恢复并忽略重发。乙直接应用增量。版本 6 时地基 1 留下，柱 2 独立转组。
+- [JointBridge](Source/GalaxyHavenClient/Private/Tests/JointBridgeNetworkTest.cpp) 由两端轮流建造和敲击。版本 8 仅失去柱 2，版本 13 柱 3 和梁 4 成组脱落。清理并原址重建到版本 17，旧命中不能伤到新柱 5、6。
+- 双端用例自动核对三端初始地表和各版本的构件数、CRC。延迟复验会确认专用服和两个客户端都启用了 60 毫秒发包延迟。晚加入端对照版本 5、7、8。旧建造、爆破和墙片用例还会核对接入战损前的最终 CRC。
 
 #### 建造验收
 

@@ -47,6 +47,38 @@ bool FGHBuildingReplicaTest::RunTest(const FString&)
     TestTrue(TEXT("首件从版本零开始"), ApplyRecords(Current,Revision,0,1,{Floor}) == EApply::Applied &&
         Revision == 1 && Current.Num() == 1);
     const auto Post = Make(20,2,EPart::Post);
+    // 一对柱与地基的两条边在初始快照、增量、补发快照和脱落中保持独立。
+    {
+        auto Half = Post;
+        Half.JointDamageA = 50;
+        Half.Revision = 3;
+        TestTrue(TEXT("晚加入收到柱脚损伤"), ApplyRecords(Current,Revision,INDEX_NONE,3,{Half,Floor}) ==
+            EApply::Applied && Current[1].JointDamageA == 50 && !Current[1].JointDamageB);
+        auto Cut = Half;
+        Cut.JointDamageA = JointHealth;
+        Reject(TEXT("同一记录版本不能偷改损伤"), INDEX_NONE,4,{Floor,Cut});
+        Cut.Revision = 4;
+        TestTrue(TEXT("单边断开不转组"), ApplyRecords(Current,Revision,3,4,{Cut}) == EApply::Applied &&
+            Current[1].JointDamageA == JointHealth && !Current[1].JointDamageB && !Current[1].GroupId);
+        Half.Revision = 5;
+        Reject(TEXT("后续快照不能复活旧接头"), INDEX_NONE,5,{Floor,Half});
+        Reject(TEXT("后续增量不能复活旧接头"), 4,5,{Half});
+        auto Wrong = Floor;
+        Wrong.Revision = 5;
+        Wrong.JointDamageA = 50;
+        Reject(TEXT("地基不能携带柱脚损伤"), 4,5,{Wrong});
+        Cut.Revision = 5;
+        Cut.JointDamageB = JointHealth + 1;
+        Reject(TEXT("损伤越界"), 4,5,{Cut});
+        Cut.JointDamageB = JointHealth;
+        Reject(TEXT("断光的柱不能保持静态"), 4,5,{Cut});
+        Cut.GroupId = Cut.Id;
+        TestTrue(TEXT("双边断开和转组整批提交"), ApplyRecords(Current,Revision,4,5,{Cut}) == EApply::Applied &&
+            Current[1].JointDamageA == JointHealth && Current[1].JointDamageB == JointHealth &&
+            Current[1].GroupId == Cut.Id);
+        Current = {Floor};
+        Revision = 1;
+    }
     const auto Other = Make(30,3,EPart::Post,2);
     const auto Roof = Make(40,4,EPart::Roof);
     Reject(TEXT("缺少前一版本请求快照"), 2,3,{Other});

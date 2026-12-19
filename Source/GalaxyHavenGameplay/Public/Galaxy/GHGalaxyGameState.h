@@ -78,6 +78,12 @@ struct FGHPlacedPart
 
     UPROPERTY()
     TArray<int32> BrokenSupports;
+
+    UPROPERTY()
+    uint8 JointDamageA = 0;
+
+    UPROPERTY()
+    uint8 JointDamageB = 0;
 };
 
 // 星图上的导航数据。上游索引指向本次快照中的上一站，主星没有上一站。

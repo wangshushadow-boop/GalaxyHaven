@@ -753,6 +753,11 @@ FReply SGHPlanetView::SelectOpening(EOpening Shape)
 
 FReply SGHPlanetView::RotatePart(int32 Step)
 {
+    if (ActionMode == EGHBuildAction::StrikeJoint)
+    {
+        JointIndex = 1 - JointIndex;
+        return SelectAction(ActionMode);
+    }
     if (ActionMode == EGHBuildAction::Cut)
     {
         constexpr int32 Count = int32(EOpening::Arch) + 1;
@@ -859,6 +864,7 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
         }
         if (Key == EKeys::G) return UseEntry(EEntry::Block);
         if (Key == EKeys::T) return UseEntry(EEntry::Winch);
+        if (Key == EKeys::Y) return SelectAction(EGHBuildAction::StrikeJoint);
         const FKey Shortcuts[] = {EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,
             EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine,EKeys::Zero};
         for (int32 I = 0; I < UE_ARRAY_COUNT(Shortcuts); ++I)
@@ -917,6 +923,7 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
         if (Key == EKeys::Nine) return SelectAction(EGHBuildAction::Line);
         if (Key == EKeys::Zero) return SelectAction(EGHBuildAction::Blast);
         if (Key == EKeys::T) return SelectAction(EGHBuildAction::Winch);
+        if (Key == EKeys::Y) return SelectAction(EGHBuildAction::StrikeJoint);
         if (Key == EKeys::G) return ToggleBlockMode();
         if (ActionMode == EGHBuildAction::Block)
         {
@@ -1032,6 +1039,28 @@ void SGHPlanetView::AimBuilding(FVector Eye, FVector Aim, FVector2D Position)
         BuildPreview = Request;
         PreviewPoint = Position;
         Buildings.ShowWinchPoint(*Camera.Get(), TerrainMaterial.Get(), Request.Hit, Points ? &A : nullptr);
+        return;
+    }
+    if (ActionMode == EGHBuildAction::StrikeJoint)
+    {
+        const auto Result = Walker->PreviewJoint(Eye, Aim, JointIndex, Plan, Request);
+        if (Result != EPlacement::Ready && Result != EPlacement::BrokenJoint)
+        {
+            BrushHint = Result == EPlacement::Miss ? LOCTEXT("AimPost","瞄准立柱，查看柱脚接头") : PlacementMessage(Result);
+            return ClearBuildPreview();
+        }
+        const bool bReady = Result == EPlacement::Ready;
+        // 已断接头仍可查看，切换前不能再次提交。
+        BuildPreview.Reset();
+        if (bReady)
+        {
+            BuildPreview = Request;
+            PreviewPoint = Position;
+        }
+        BrushHint = FText::Format(LOCTEXT("JointStatus","接头 {0}  ·  耐久 {1}/{2}  ·  {3}"),
+            JointIndex ? INVTEXT("B") : INVTEXT("A"), JointHealth - Plan.JointDamage(JointIndex), int32(JointHealth),
+            bReady ? LOCTEXT("StrikeJoint","左键敲击") : PlacementMessage(Result));
+        Buildings.ShowJoint(*Camera.Get(), TerrainMaterial.Get(), Plan, JointIndex);
         return;
     }
     if (ActionMode == EGHBuildAction::Blast)

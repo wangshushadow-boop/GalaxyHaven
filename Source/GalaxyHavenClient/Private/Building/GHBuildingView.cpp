@@ -82,6 +82,14 @@ namespace GH::Building
                         Box(FVector(-.95+.1*I,0,0), FVector(.032,1.2,1.2), FColor(255,190,64));
                 return Mesh;
             }
+            if (*Preview == EOutline::Joint || *Preview == EOutline::BrokenJoint)
+            {
+                // 在柱脚外侧包住所选半边，白点对齐接头中心，避免标记埋入柱身。
+                const FColor Tint = *Preview == EOutline::Joint ? FColor(255,190,64) : FColor(255,91,65);
+                Box(FVector(0), FVector(1), Tint);
+                Box(FVector(0), FVector(.34,1.05,.4), FColor::White);
+                return Mesh;
+            }
             if (*Preview == EOutline::Blast)
             {
                 // 单位球只建一次。三个大圆与两条纬线给出纵深，中心亮点标记实际命中处。
@@ -327,16 +335,31 @@ namespace GH::Building
         Preview->RegisterComponent();
     }
 
-    void FBuildingView::ShowBlast(AActor& Scene, UMaterialInterface* Material, const FTransform& Sphere)
+    void FBuildingView::ShowMarker(AActor& Scene, UMaterialInterface* Material, EOutline Style, const FTransform& Pose)
     {
-        if (!Preview.IsValid() || PreviewStyle != EOutline::Blast)
+        if (!Preview.IsValid() || PreviewStyle != Style)
         {
             EnsurePreview(Scene, Material);
-            PreviewStyle = EOutline::Blast;
-            Preview->SetMesh(MakeMesh({}, PreviewStyle));
+            PreviewStyle = Style;
+            Preview->SetMesh(MakeMesh({}, Style));
         }
-        Preview->SetWorldTransform(Sphere);
+        Preview->SetWorldTransform(Pose);
         Preview->SetVisibility(true);
+    }
+
+    void FBuildingView::ShowJoint(AActor& Scene, UMaterialInterface* Material, const FPiece& Post, uint8 Index)
+    {
+        const auto Pose = Post.Pose();
+        const auto Half = Post.Extent();
+        const FVector Center(Index ? PostJointOffset : -PostJointOffset, 0, -Half.Z + 8);
+        const FVector Size(Half.X - PostJointOffset + 2, Half.Y + 4, 7);
+        const auto Style = Post.JointDamage(Index) < JointHealth ? EOutline::Joint : EOutline::BrokenJoint;
+        ShowMarker(Scene, Material, Style, FTransform(Pose.GetRotation(), Pose.TransformPosition(Center), Size));
+    }
+
+    void FBuildingView::ShowBlast(AActor& Scene, UMaterialInterface* Material, const FTransform& Sphere)
+    {
+        ShowMarker(Scene, Material, EOutline::Blast, Sphere);
     }
 
     void FBuildingView::ShowPreview(AActor& Scene, UMaterialInterface* Material, const FPiece& Piece, EOutline Style,
@@ -366,14 +389,7 @@ namespace GH::Building
 
     void FBuildingView::ShowWinchPoint(AActor& Scene, UMaterialInterface* Material, FVector Hit, const FVector* First)
     {
-        if (!Preview.IsValid() || PreviewStyle != EOutline::Candidate)
-        {
-            EnsurePreview(Scene, Material);
-            PreviewStyle = EOutline::Candidate;
-            Preview->SetMesh(MakeMesh({}, PreviewStyle));
-        }
-        Preview->SetWorldTransform(FTransform(Hit));
-        Preview->SetVisibility(true);
+        ShowMarker(Scene, Material, EOutline::Candidate, FTransform(Hit));
         if (!First || First->Equals(Hit, .01))
         {
             if (Guide.IsValid()) Guide->SetVisibility(false);

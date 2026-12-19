@@ -19,6 +19,12 @@ static void TraceBuildingState(const TArray<FGHPlacedPart>& Parts, int32 Revisio
         const int32 Fields[] = {Part.Id, Part.FloorId, Part.Revision, Part.Kind, Part.Slot,
             Part.Contacts, Part.GroupId, Part.bRemoved, Part.BrokenSupports.Num(), Part.WallId, Part.Cells.Num()};
         CRC = FCrc::MemCrc32(Fields, sizeof(Fields), CRC);
+        // 完好构件保留原有摘要，受损后两侧按固定顺序参与三端校验。
+        if (Part.JointDamageA || Part.JointDamageB)
+        {
+            const uint8 Damage[] = {Part.JointDamageA, Part.JointDamageB};
+            CRC = FCrc::MemCrc32(Damage, sizeof(Damage), CRC);
+        }
         if (!Part.Cells.IsEmpty()) CRC = FCrc::MemCrc32(Part.Cells.GetData(), Part.Cells.Num(), CRC);
         for (const int32 Lower : Part.BrokenSupports) CRC = FCrc::MemCrc32(&Lower, sizeof(Lower), CRC);
     }
@@ -55,6 +61,8 @@ void AGHGalaxyGameState::PublishPieces(TConstArrayView<int32> Indices)
         Record.WallId = Part.WallId;
         Record.Cells = Part.Cells;
         Record.BrokenSupports = Part.BrokenSupports;
+        Record.JointDamageA = Part.JointDamageA;
+        Record.JointDamageB = Part.JointDamageB;
         Record.Revision = BuildRevision;
         auto& Wire = Delta.Add_GetRef(Record);
         GH::Building::PackWall(Wire, Previous.Id ? &Previous : nullptr);
@@ -114,6 +122,8 @@ GH::Building::EApply AGHGalaxyGameState::ReceiveBuildings(int32 Base, int32 Revi
         Part.WallId = Record.WallId;
         Part.Cells = Record.Cells;
         Part.BrokenSupports = Record.BrokenSupports;
+        Part.JointDamageA = Record.JointDamageA;
+        Part.JointDamageB = Record.JointDamageB;
         while (Old < HomePieces.Num() && HomePieces[Old].Id < Part.Id) RemoveOld();
         if (Old == HomePieces.Num() || HomePieces[Old].Id != Part.Id) continue;
         const auto& Previous = HomePieces[Old];

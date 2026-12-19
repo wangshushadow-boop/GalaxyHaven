@@ -12,6 +12,9 @@ namespace GH::Building
     inline constexpr int32 LiftStepCm = 20;
     inline constexpr int32 MaxLiftSteps = 5;
 
+    inline constexpr uint8 JointHealth = 100;
+    inline constexpr double PostJointOffset = 8.;
+
     enum class EPart : uint8 { Foundation, Wall, Post, Beam, Roof, Block };
 
     struct FMotion
@@ -42,7 +45,15 @@ namespace GH::Building
         int32 OriginalId() const { return WallId ? WallId : Id; }
         bool Owns(const UGHBuildingBox* Box) const;
         TArray<Wall::FBoxPart> CollisionBoxes() const;
+        // 整对断开沿用下层件编号。柱脚两侧独立累计损伤，编号随柱件保留到清理。
         TArray<int32> BrokenSupports;
+        uint8 JointDamageA = 0;
+        uint8 JointDamageB = 0;
+        uint8 JointDamage(uint8 Index) const
+        {
+            check(Index < 2);
+            return Index == 0 ? JointDamageA : JointDamageB;
+        }
         bool bRemoved = false;
         // 服务端关闭家园时仅在每组最小 ID 上暂存运动，重开后交回物理场景。
         TSharedPtr<FMotion> Motion;
@@ -59,10 +70,19 @@ namespace GH::Building
         return (uint64(Upper.Id) << 32) | uint64(Lower.Id);
     }
 
+    // 两个正 int32 编号各空出一位。整对、A、B 三种断边互不重叠。
+    inline uint64 PostJointId(const FPiece& Upper, const FPiece& Lower, uint8 Index)
+    {
+        check(Index < 2);
+        return JointId(Upper, Lower) | (uint64(1) << (Index == 0 ? 31 : 63));
+    }
+
     GALAXYHAVENGAMEPLAY_API TArray<TArray<int32>> DetachedGroups(const TArray<FPiece>& Pieces, int32 FloorId,
         TConstArrayView<uint64> Broken = {});
 
-    enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Uneven, Occupied, Overload, Stale, Invalid, Shortage, Undamaged, Cooldown };
+    enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Uneven, Occupied, Overload, Stale, Invalid, Shortage, Undamaged, Cooldown, BrokenJoint, NeedPost };
+
+    GALAXYHAVENGAMEPLAY_API EPlacement StrikePostJoint(FPiece& Post, const FPiece& Floor, uint8 Index);
 
     struct FWallEdit
     {

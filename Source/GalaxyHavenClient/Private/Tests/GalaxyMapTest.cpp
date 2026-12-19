@@ -2095,7 +2095,7 @@ bool FGHWallDragTest::RunTest(const FString&)
     return true;
 }
 
-// 单个图形客户端。用真实键鼠放置并拆除地基，保留历史记录时也可在同一空场复跑。
+// 单个图形客户端。用真实键鼠放置、拆除、切换柱脚接头并敲断一侧。
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBuildingInputTest, "GalaxyHaven.Network.PlacementInput",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 
@@ -2427,14 +2427,84 @@ bool FGHBuildingInputTest::RunTest(const FString&)
             if (!TestTrue(TEXT("锁定时左键按中心准星放置"),View->IsMouseLook() &&
                 View->PreviewPoint.Equals(View->AimPoint(),1.) && PointAtHome({.29,.68},true))) return true;
         }
-        else
+        else if (Run->Step == 26)
         {
             if (Reply.Operation < Run->InitialOperation + 3 || State->GetBuildRevision() < Run->InitialRevision + 3) return false;
-            TestTrue(TEXT("锁定时服务端落点与中心预览一致"),Reply.Result == EPlacement::Ready && View->IsMouseLook() &&
-                Parts.Last().Floor.GetLocation().Equals(Run->LockedFloor,1.));
-            UE_LOG(LogTemp, Display, TEXT("NetworkBuildingInput keys=B,1-8,R cursor=1 locked=1 dismantled=1 rev=%d"),
-                State->GetBuildRevision());
-            return true;
+            if (!TestTrue(TEXT("锁定时服务端落点与中心预览一致"), Reply.Result == EPlacement::Ready && View->IsMouseLook() &&
+                Parts.Last().Floor.GetLocation().Equals(Run->LockedFloor,1.))) return true;
+            Key(EKeys::Three);
+        }
+        else if (Run->Step == 27)
+        {
+            if (!View->BuildPreview && View->Turns < 3)
+            {
+                Key(EKeys::R);
+                Run->Next = Now + .15;
+                return false;
+            }
+            if (!TestTrue(TEXT("在新地基上点击立柱"), View->BuildPreview && View->BuildPreview->Kind == uint8(EPart::Post) &&
+                PointAtHome({.5,.5}, true))) return true;
+        }
+        else if (Run->Step == 28)
+        {
+            if (Reply.Operation < Run->InitialOperation + 4 || State->GetBuildRevision() < Run->InitialRevision + 4) return false;
+            if (!TestTrue(TEXT("立柱已复制"), Reply.Result == EPlacement::Ready && Parts.Last().Kind == EPart::Post &&
+                Parts.Last().Id == Reply.PieceId && Parts.Last().Body.IsValid())) return true;
+            Key(EKeys::Escape);
+            Key(EKeys::Y);
+        }
+        else
+        {
+            const int32 Hits = FMath::Min(2, Run->Step - 29);
+            const int32 Changes = 4 + Hits;
+            if (Reply.Operation < Run->InitialOperation + Changes || State->GetBuildRevision() < Run->InitialRevision + Changes)
+                return false;
+            const auto& Post = Parts.Last();
+            if (!TestTrue(TEXT("切换和无效点击不发请求，只有 B 受损，立柱仍固定"),
+                View->ActionMode == EGHBuildAction::StrikeJoint && Reply.Operation == Run->InitialOperation + Changes &&
+                State->GetBuildRevision() == Run->InitialRevision + Changes && Reply.Result == EPlacement::Ready &&
+                (!Hits || Reply.Action == EGHBuildAction::StrikeJoint) && Post.Id == Reply.PieceId && Post.Fixed() &&
+                Post.JointDamage(0) == 0 && Post.JointDamage(1) == Hits * 50)) return true;
+            // 按实际柱身投影路由鼠标。换接头只应移动无碰撞标记，不改变瞄准的立柱。
+            const auto AimJoint = [&](uint8 Index)
+            {
+                for (double Height : {0., -80., 80.})
+                {
+                    FVector2D Pixel;
+                    if (!PC->ProjectWorldLocationToScreen(Post.Pose().TransformPosition(FVector(0,0,Height)), Pixel) ||
+                        !PointAtHome(Pixel / Size, false)) continue;
+                    View->Tick(View->GetCachedGeometry(), Now, 0.f);
+                    if (!Preview || !Preview->IsVisible()) continue;
+                    Run->Point = Pixel / Size;
+                    const auto Local = Post.Pose().InverseTransformPosition(Preview->GetComponentLocation());
+                    const int32 Health = JointHealth - Post.JointDamage(Index);
+                    const auto& Pick = View->BuildPreview;
+                    return !Preview->IsCollisionEnabled() && FMath::IsNearlyEqual(Local.X, Index ? PostJointOffset : -PostJointOffset, .1) &&
+                        FMath::IsNearlyZero(Local.Y, .1) && FMath::Abs(Local.Z + Post.Extent().Z) < 16. &&
+                        View->BrushHint.ToString().Contains(FString::Printf(TEXT("%d/%d"), Health, int32(JointHealth))) &&
+                        (Health ? Pick && Pick->JointIndex == Index && Pick->TargetId == Post.Id && Pick->LowerId == Post.FloorId :
+                            !Pick && View->BrushHint.ToString().Contains(PlacementMessage(EPlacement::BrokenJoint).ToString()));
+                }
+                return false;
+            };
+            if (!Hits)
+            {
+                if (!TestTrue(TEXT("Y 进入柱脚模式并预览 A"), AimJoint(0))) return true;
+                Key(EKeys::R);
+                if (!TestTrue(TEXT("R 切到 B"), !View->BuildPreview && AimJoint(1))) return true;
+                View->OnMouseWheel(View->GetCachedGeometry(), FPointerEvent(0, FVector2D::ZeroVector,
+                    FVector2D::ZeroVector, TSet<FKey>{}, EKeys::MouseWheelAxis, -1.f, FModifierKeysState()));
+                if (!TestTrue(TEXT("滚轮切回 A，点击按钮切到 B"), AimJoint(0) && ClickButton(TEXT("RotateBuild")))) return true;
+            }
+            if (Run->Step == 32)
+            {
+                if (!TestTrue(TEXT("已断接头不再提交，A 仍可预览"), AimJoint(0))) return true;
+                UE_LOG(LogTemp, Display, TEXT("NetworkBuildingInput keys=B,1-8,R,Y cursor=1 locked=1 dismantled=1 joint=B rev=%d"),
+                    State->GetBuildRevision());
+                return true;
+            }
+            if (!TestTrue(TEXT("核对 B 的耐久并单击"), AimJoint(1) && PointAtHome(Run->Point, true))) return true;
+            if (Hits == 2) Key(EKeys::R);
         }
         ++Run->Step;
         Run->Next = Now + .25;

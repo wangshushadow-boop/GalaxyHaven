@@ -21,7 +21,9 @@ public:
             !Controller || Controller->GetPawn() != &Player || !Scene || !Scene->IsReady() ||
             Request.Hit.ContainsNaN() || Request.ExpectedFloor.ContainsNaN() ||
             Request.Aim.ContainsNaN() || !Request.Aim.IsNormalized()) return EPlacement::Invalid;
-        if (Request.Action > EGHBuildAction::Block || (Request.Opening && Request.Action != EGHBuildAction::Cut) ||
+        if (Request.Action > EGHBuildAction::StrikeJoint ||
+            (Request.Action != EGHBuildAction::StrikeJoint && (Request.LowerId || Request.JointIndex)) ||
+            (Request.Opening && Request.Action != EGHBuildAction::Cut) ||
             ((Request.bFreeGround || Request.LiftSteps) &&
              (Request.Action != EGHBuildAction::Place || Request.Kind != uint8(EPart::Foundation))))
             return EPlacement::Invalid;
@@ -40,6 +42,41 @@ public:
         // 不信任客户端碰撞与支撑结果。按当前角色、地面和结构独立重做射线和试放。
         FPiece Plan;
         FGHBuildRequest Actual;
+        if (Request.Action == EGHBuildAction::StrikeJoint)
+        {
+            if (Request.JointIndex >= 2 || Request.LowerId <= 0 || Request.GroupId || Request.Turns ||
+                Request.Kind != uint8(EPart::Post) || !Request.EndAim.IsZero()) return EPlacement::Invalid;
+            const auto Result = Player.PreviewJoint(Request.Eye, Request.Aim, Request.JointIndex, Plan, Actual);
+            if (Result != EPlacement::Ready) return Result;
+            if (Actual.TargetId != Request.TargetId || Actual.Slot != Request.Slot ||
+                Actual.LowerId != Request.LowerId || !Actual.Hit.Equals(Request.Hit, 1.)) return EPlacement::Stale;
+
+            // 只暂存命中地基的静态件。移交残件失败时不发布任何伤害或断边。
+            TArray<FPiece> Pending;
+            TArray<int32> LocalToWorld;
+            int32 Upper = INDEX_NONE, Lower = INDEX_NONE;
+            for (int32 I = 0; I < State->HomePieces.Num(); ++I)
+            {
+                const auto& Part = State->HomePieces[I];
+                if (!Part.Fixed() || Part.FloorId != Actual.LowerId) continue;
+                if (Part.Id == Actual.TargetId) Upper = Pending.Num();
+                if (Part.Id == Actual.LowerId) Lower = Pending.Num();
+                Pending.Add(Part);
+                LocalToWorld.Add(I);
+            }
+            if (Upper == INDEX_NONE || Lower == INDEX_NONE) return EPlacement::Stale;
+            const auto Damage = StrikePostJoint(Pending[Upper], Pending[Lower], Actual.JointIndex);
+            if (Damage != EPlacement::Ready) return Damage;
+            const int32 Index = LocalToWorld[Upper];
+            if (!State->ResolveSupports(Pending, {Upper}, {}, nullptr, [] { return true; }, LocalToWorld))
+                return EPlacement::Stale;
+            const auto& Post = State->HomePieces[Index];
+            PieceId = Post.Id;
+            UE_LOG(LogTemp, Display, TEXT("GalaxyHaven joint upper=%d lower=%d index=%d damage=%d,%d group=%d rev=%d"),
+                PieceId, Post.FloorId, Actual.JointIndex, Post.JointDamageA, Post.JointDamageB,
+                Post.GroupId, State->GetBuildRevision());
+            return EPlacement::Ready;
+        }
         if (Request.Action == EGHBuildAction::Blast)
         {
             if (Request.GroupId || Request.Turns || !Request.EndAim.IsZero()) return EPlacement::Invalid;

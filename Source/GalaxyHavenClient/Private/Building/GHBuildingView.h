@@ -8,7 +8,7 @@ class AGHBuildingDebris;
 
 namespace GH::Building
 {
-    enum class EOutline { Ready, Cut, Blocked, Blast, Anchor, Rope, Candidate, Guide };
+    enum class EOutline { Ready, Cut, Blocked, Blast, Anchor, Rope, Candidate, Guide, Joint, BrokenJoint };
 
     // 正式外观跟随已确认的碰撞盒，预览跟随家园视图。
     class FBuildingView
@@ -18,6 +18,7 @@ namespace GH::Building
         void AddDebris(AGHBuildingDebris& Group, UMaterialInterface* Material);
         void ShowPreview(AActor& Scene, UMaterialInterface* Material, const FPiece& Piece, EOutline Style,
             const AGHBuildingDebris* Group = nullptr);
+        void ShowJoint(AActor& Scene, UMaterialInterface* Material, const FPiece& Post, uint8 Index);
         void ShowBlast(AActor& Scene, UMaterialInterface* Material, const FTransform& Sphere);
         void ShowWinchPoint(AActor& Scene, UMaterialInterface* Material, FVector Hit, const FVector* First);
         void UpdateWinches(AActor& Scene, UMaterialInterface* Material);
@@ -25,6 +26,7 @@ namespace GH::Building
 
     private:
         void EnsurePreview(AActor& Scene, UMaterialInterface* Material);
+        void ShowMarker(AActor& Scene, UMaterialInterface* Material, EOutline Style, const FTransform& Pose);
         FVector PreviewExtent = FVector::ZeroVector;
         TWeakObjectPtr<UDynamicMeshComponent> Preview;
         TWeakObjectPtr<UDynamicMeshComponent> Guide;

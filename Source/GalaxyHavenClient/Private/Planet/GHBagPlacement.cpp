@@ -110,6 +110,7 @@ FText SGHPlanetView::ActiveTool() const
     case EGHBuildAction::Cut: return GH::Pack::Label(EEntry::Cut);
     case EGHBuildAction::Patch: return GH::Pack::Label(EEntry::Patch);
     case EGHBuildAction::Blast: return GH::Pack::Label(EEntry::Blast);
+    case EGHBuildAction::StrikeJoint: return LOCTEXT("PostJoint","敲击柱脚");
     case EGHBuildAction::Winch: return GH::Pack::Label(EEntry::Winch);
     case EGHBuildAction::Block: return GH::Pack::Label(EEntry::Block);
     default: return GridModeName();

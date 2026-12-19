@@ -193,12 +193,25 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
                 if (ActionMode == EGHBuildAction::Winch)
                     return Walker.IsValid() && Walker->GetWinch().bReeling ?
                         LOCTEXT("PauseWinch","R 暂停") : LOCTEXT("ReelWinch","R 收绳");
+                if (ActionMode == EGHBuildAction::StrikeJoint)
+                    return JointIndex ? LOCTEXT("SwitchToA","R 切到 A") : LOCTEXT("SwitchToB","R 切到 B");
                 if (ActionMode == EGHBuildAction::Cut) return LOCTEXT("NextOpening","R 换形状");
                 if (IsGridTool()) return FText::Format(LOCTEXT("GridMode","R {0}"), GridModeName());
                 return Part == EPart::Foundation ? LOCTEXT("Turn","R 旋转") : LOCTEXT("Cycle","R 换位");
             })
             .OnClicked_Lambda([this] { return ActionMode == EGHBuildAction::Winch ?
                 ControlWinch(EGHBuildAction::Reel) : RotatePart(); })
+        ]
+        + SHorizontalBox::Slot().AutoWidth()
+        [
+            SNew(SButton).Tag(TEXT("JointTool")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(6,10))
+            .Visibility_Lambda([this] { return ActionMode == EGHBuildAction::Dismantle || ActionMode == EGHBuildAction::StrikeJoint ?
+                EVisibility::Visible : EVisibility::Collapsed; })
+            .IsFocusable(false).ButtonColorAndOpacity(Ink).ForegroundColor(Gold)
+            .Text_Lambda([this] { return ActionMode == EGHBuildAction::Dismantle ?
+                LOCTEXT("SelectJoint","Y 敲击柱脚") : LOCTEXT("SelectRemoval","6 拆除"); })
+            .OnClicked_Lambda([this] { return SelectAction(ActionMode == EGHBuildAction::Dismantle ?
+                EGHBuildAction::StrikeJoint : EGHBuildAction::Dismantle); })
         ]
         + SHorizontalBox::Slot().AutoWidth()
         [
@@ -410,6 +423,12 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
                 {
                     if (ActionMode == EGHBuildAction::Blast)
                         return BuildPreview.IsSet() ? Gold : Alert;
+                    if (ActionMode == EGHBuildAction::StrikeJoint)
+                    {
+                        if (Walker.IsValid() && Walker->GetBuildReply().Action == ActionMode &&
+                            Walker->WasBrushRejected() && !Walker->GetBrushFeedback().IsEmpty()) return Alert;
+                        return BuildPreview.IsSet() ? Gold : Alert;
+                    }
                     if (ActionMode == EGHBuildAction::Dismantle) return Alert;
                     if (StrokeStart) return !BuildPreview ? Alert : RemovesCells() ? Gold : Cyan;
                     if (Walker.IsValid() && !Walker->GetBrushFeedback().IsEmpty())
@@ -422,11 +441,13 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
                 {
                     if (!bWalking || !Walker.IsValid()) return FText::GetEmpty();
                     if (StrokeStart || bPulling) return BrushHint;
-                    if (ActionMode == EGHBuildAction::Blast && Walker->GetBuildReply().Action != ActionMode)
+                    if ((ActionMode == EGHBuildAction::Blast || ActionMode == EGHBuildAction::StrikeJoint) &&
+                        Walker->GetBuildReply().Action != ActionMode)
                         return BrushHint;
                     const FText Feedback = Walker->GetBrushFeedback();
-                    if (ActionMode == EGHBuildAction::Winch && !Feedback.IsEmpty() && !BrushHint.IsEmpty())
-                        return FText::Format(LOCTEXT("WinchNotice","{0}   ·   {1}"), Feedback, BrushHint);
+                    if ((ActionMode == EGHBuildAction::Winch || ActionMode == EGHBuildAction::StrikeJoint) &&
+                        !Feedback.IsEmpty() && !BrushHint.IsEmpty())
+                        return FText::Format(LOCTEXT("ToolNotice","{0}   ·   {1}"), Feedback, BrushHint);
                     if ((ActionMode == EGHBuildAction::Dismantle || ActionMode == EGHBuildAction::Blast) &&
                         BuildPreview.IsSet() && !Feedback.IsEmpty())
                         return FText::Format(LOCTEXT("RemovalNotice","{0}   ·   {1}"), Feedback, BrushHint);
@@ -492,6 +513,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
                             if (IsGridTool()) return LOCTEXT("GridDrag","单击 / 拖动   R 切换模式");
                             if (IsOpening()) return LOCTEXT("OpenShape","开洞   滚轮换形状");
                             if (IsWallTool()) return LOCTEXT("WallDrag","单击 / 拖动");
+                            if (ActionMode == EGHBuildAction::StrikeJoint) return LOCTEXT("HitJoint","敲击   滚轮换接头");
                             if (ActionMode == EGHBuildAction::Blast) return LOCTEXT("Detonate","引爆");
                             if (ActionMode == EGHBuildAction::Winch) return LOCTEXT("WinchPoint","选择锚点");
                             if (ActionMode == EGHBuildAction::Dismantle) return BuildPreview.IsSet() && BuildPreview->GroupId ?

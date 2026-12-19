@@ -23,6 +23,8 @@ FText GH::Building::PlacementMessage(EPlacement Result)
     case EPlacement::Shortage: return NSLOCTEXT("GHBuilding", "Shortage", "背包中的建材不足");
     case EPlacement::Undamaged: return NSLOCTEXT("GHBuilding", "Undamaged", "积木完好，无需修复");
     case EPlacement::Cooldown: return NSLOCTEXT("GHBuilding", "Cooldown", "请稍后再试射");
+    case EPlacement::NeedPost: return NSLOCTEXT("GHBuilding", "NeedPost", "请瞄准仍固定在地基上的立柱");
+    case EPlacement::BrokenJoint: return NSLOCTEXT("GHBuilding", "BrokenJoint", "该接头已断开，请切换接头");
     case EPlacement::Stale: return NSLOCTEXT("GHBuilding", "Stale", "现场已变化，请重新瞄准");
     default: return NSLOCTEXT("GHBuilding", "Invalid", "无效的建造请求");
     }
@@ -103,6 +105,28 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewDismantle(FVector Eye, FVect
     Request.Slot = Plan.Slot;
     Request.Revision = State->GetBuildRevision();
     Request.TerrainRevision = State->GetTerrainRevision();
+    return EPlacement::Ready;
+}
+
+GH::Building::EPlacement AGHPlanetCharacter::PreviewJoint(FVector Eye, FVector Aim, uint8 JointIndex,
+    GH::Building::FPiece& Plan, FGHBuildRequest& Request) const
+{
+    using namespace GH::Building;
+    // 射线选择柱件，玩家在同一柱脚的两个接头中选一侧。已断接头仍可查看。
+    const auto Result = PreviewDismantle(Eye, Aim, Plan, Request);
+    if (Result != EPlacement::Ready) return Result;
+    if (Request.Action != EGHBuildAction::Dismantle || Plan.Kind != EPart::Post)
+    {
+        Request = {};
+        Plan = {};
+        return EPlacement::NeedPost;
+    }
+    Request.Action = EGHBuildAction::StrikeJoint;
+    Request.LowerId = Plan.FloorId;
+    Request.JointIndex = JointIndex;
+    if (JointIndex >= 2) return EPlacement::Invalid;
+    if (Plan.BrokenSupports.Contains(Plan.FloorId) || Plan.JointDamage(JointIndex) >= JointHealth)
+        return EPlacement::BrokenJoint;
     return EPlacement::Ready;
 }
 
@@ -335,8 +359,16 @@ void AGHPlanetCharacter::ServerBuild_Implementation(const FGHBuildRequest& Reque
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (const auto* Previous = BuildReceipts.Find(Operation))
     {
-        Reply = *Previous;
+        Reply = Previous->Reply;
         Reply.bReplay = true;
+        // 不允许拿旧回执确认另一侧接头。保留首笔回执，原请求仍然可以重放。
+        if ((Request.Action == EGHBuildAction::StrikeJoint || Reply.Action == EGHBuildAction::StrikeJoint) &&
+            !FGHBuildRequest::StaticStruct()->CompareScriptStruct(&Previous->Request, &Request, 0))
+        {
+            Reply.Result = GH::Building::EPlacement::Invalid;
+            Reply.PieceId = 0;
+            Reply.Action = Request.Action;
+        }
     }
     else if (Operation > 0 && LastProcessedBuild < MAX_int32 && Operation == LastProcessedBuild + 1)
     {
@@ -351,7 +383,7 @@ void AGHPlanetCharacter::ServerBuild_Implementation(const FGHBuildRequest& Reque
             (Reply.Action == EGHBuildAction::Place ||
              (Reply.Action == EGHBuildAction::Block && Request.BlockTool <= uint8(GH::Building::Block::ETool::Fill))))
             Equipment->ShowGesture(EGHWorkGesture::Place);
-        BuildReceipts.Add(Operation, Reply);
+        BuildReceipts.Add(Operation, FBuildReceipt{Reply, Request});
         BuildReceipts.Remove(Operation - 64);
     }
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building decision player=%s op=%d target=%d kind=%d slot=%d expected=%d terrain=%d result=%d id=%d rev=%d replay=%d"),
@@ -375,6 +407,8 @@ void AGHPlanetCharacter::ClientBuildResult_Implementation(int32 Operation, int32
             BrushFeedback = NSLOCTEXT("GHBuilding", "Removed", "已拆除");
         if (!bRejected && Action == EGHBuildAction::Clear)
             BrushFeedback = NSLOCTEXT("GHBuilding", "Cleared", "已清理残件");
+        if (!bRejected && Action == EGHBuildAction::StrikeJoint)
+            BrushFeedback = NSLOCTEXT("GHBuilding", "JointHit", "已命中接头");
         if (!bRejected && Action == EGHBuildAction::Blast)
             BrushFeedback = NSLOCTEXT("GHBuilding", "Blasted", "已爆破");
         if (!bRejected && Action == EGHBuildAction::Winch)

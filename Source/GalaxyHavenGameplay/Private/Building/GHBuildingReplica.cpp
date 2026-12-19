@@ -69,6 +69,13 @@ namespace GH::Building
 
         bool ValidRecord(const FGHPlacedPart& Part)
         {
+            if (Part.JointDamageA || Part.JointDamageB)
+            {
+                if (Part.Kind != uint8(EPart::Post) || Part.JointDamageA > JointHealth ||
+                    Part.JointDamageB > JointHealth) return false;
+                if (!Part.bRemoved && !Part.GroupId && Part.JointDamageA == JointHealth &&
+                    Part.JointDamageB == JointHealth) return false;
+            }
             const bool bBase = Part.Kind == uint8(EPart::Foundation);
             const bool bSingle = bBase || Part.Kind == uint8(EPart::Roof);
             if (Part.Kind == uint8(EPart::Block))
@@ -94,12 +101,14 @@ namespace GH::Building
             if (Part.Revision < Old.Revision || Part.FloorId != Old.FloorId || Part.Kind != Old.Kind ||
                 Part.Slot != Old.Slot || !Part.Floor.Equals(Old.Floor) || Part.FoundationDepth != Old.FoundationDepth ||
                 (Part.WallId != Old.WallId && (Old.WallId || Part.WallId != Part.Id)) ||
+                Part.JointDamageA < Old.JointDamageA || Part.JointDamageB < Old.JointDamageB ||
                 (Old.bRemoved && !Part.bRemoved) ||
                 (Old.GroupId && !Part.bRemoved && Part.GroupId != Old.GroupId)) return false;
 
             // 快照中未变更的记录保留原版本，不能用同一版本改写材料或接头。
             return Part.Revision != Old.Revision || (Part.bRemoved == Old.bRemoved &&
                 Part.GroupId == Old.GroupId && Part.WallId == Old.WallId && Part.Contacts == Old.Contacts &&
+                Part.JointDamageA == Old.JointDamageA && Part.JointDamageB == Old.JointDamageB &&
                 Part.Cells == Old.Cells && Part.BrokenSupports == Old.BrokenSupports);
         }
 
@@ -113,6 +122,8 @@ namespace GH::Building
             {
                 const auto* Base = Indices.Find(Part.FloorId);
                 if (!Base || Parts[*Base].Kind != uint8(EPart::Foundation)) return false;
+                if (Part.Kind == uint8(EPart::Post) && (!Parts[*Base].Floor.Equals(Part.Floor) ||
+                    (!Part.bRemoved && !Part.GroupId && Part.BrokenSupports.Contains(Part.FloorId)))) return false;
                 if (Part.Kind == uint8(EPart::Block))
                 {
                     if (!Parts[*Base].Floor.Equals(Part.Floor)) return false;

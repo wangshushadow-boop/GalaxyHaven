@@ -1,6 +1,6 @@
 #include "Building/GHHomeBuilding.h"
 #include "Building/GHBlockMaterial.h"
-#include <gametools/destruction/support.hpp>
+#include <gametools/destruction/stability.hpp>
 
 namespace GH::Building
 {
@@ -43,7 +43,7 @@ namespace GH::Building
             return false;
         }
         case EPart::Post:
-            return Kind == EPart::Foundation;
+            return Kind == EPart::Foundation && (Upper.JointDamageA < JointHealth || Upper.JointDamageB < JointHealth);
         case EPart::Wall:
             return Kind == EPart::Foundation && Wall::Base(Upper.Cells);
         default:
@@ -68,9 +68,17 @@ namespace GH::Building
         using FNodes = TArray<FNode, TInlineAllocator<14>>;
         using FCuts = TArray<uint64, TInlineAllocator<28>>;
 
+        bool Intact(const FPiece& Post, const FPiece& Base, uint8 Index, const FCuts& Cuts)
+        {
+            return Post.JointDamage(Index) < JointHealth && !Cuts.Contains(PostJointId(Post, Base, Index));
+        }
+
+        // 静载仍按支点而非端点数量分力。旧的整对断边优先于两个柱脚的局部耐久。
         bool Connected(const FNode& Upper, const FNode& Lower, const FCuts& Cuts)
         {
-            return Lower.Part->Supports(*Upper.Part) && !Cuts.Contains(JointId(*Upper.Part, *Lower.Part));
+            if (!Lower.Part->Supports(*Upper.Part) || Cuts.Contains(JointId(*Upper.Part, *Lower.Part))) return false;
+            return Upper.Part->Kind != EPart::Post || Intact(*Upper.Part, *Lower.Part, 0, Cuts) ||
+                Intact(*Upper.Part, *Lower.Part, 1, Cuts);
         }
 
         // 接触点围成的区域必须覆盖合力作用点。保留 10 cm 误差，避免边界浮点抖动。
@@ -187,21 +195,27 @@ namespace GH::Building
         return Failed;
     }
 
-    TArray<TArray<int32>> DetachedGroups(const TArray<FPiece>& Pieces, int32 FloorId, TConstArrayView<uint64> Broken)
+    // D3 只沿下件到上件传播。当前模板仍由静载限制高度和悬挑，不额外扣减跨距预算。
+    static gametools::destruction::SupportResult DirectedSupport(std::span<const std::uint64_t> Ids,
+        std::span<const std::uint64_t> Bases, std::span<const gametools::destruction::Connection> Links)
     {
         namespace D = gametools::destruction;
-        if (FloorId <= 0) return {};
-        FNodes Nodes;
-        for (const auto& P : Pieces)
-        {
-            if (!P.Fixed() || P.FloorId != FloorId) continue;
-            if (P.Id <= 0) return {};
-            const auto Local = P.Floor.InverseTransformPosition(P.Pose().GetLocation());
-            Nodes.Add(FNode{&P, INDEX_NONE, FVector2D(Local.X, Local.Y)});
-        }
-        if (Nodes.IsEmpty()) return {};
-        // 按稳定 ID 固定分力求和顺序。数组重排不会改变临界载荷或输出组序。
-        Nodes.Sort([](const FNode& A, const FNode& B) { return A.Part->Id < B.Part->Id; });
+        std::vector<D::StabilityNode> Nodes;
+        std::vector<D::Anchor> Anchors;
+        std::vector<D::StabilityEdge> Edges;
+        Nodes.reserve(Ids.size());
+        Edges.reserve(Links.size());
+        for (auto Id : Ids) Nodes.push_back({Id});
+        for (auto Base : Bases) Anchors.push_back({Base, 0});
+        for (const auto& Link : Links) Edges.push_back({Link.id, Link.a, Link.b, std::nullopt, 0});
+        auto Graph = D::analyze_stability(Nodes, Anchors, Edges);
+        if (Graph.status != D::StabilityStatus::Success) return {D::SupportStatus::InvalidInput, {}};
+        return {D::SupportStatus::Success, MoveTemp(Graph.detached_groups)};
+    }
+
+    static TArray<TArray<int32>> SolveGroups(FNodes& Nodes, TConstArrayView<uint64> Broken, bool bDirected)
+    {
+        namespace D = gametools::destruction;
         FCuts Cuts;
         for (uint64 Id : Broken) Cuts.Add(Id);
         std::vector<D::NodeId> Ids, Anchors;
@@ -218,10 +232,18 @@ namespace GH::Building
                     Anchors.push_back(Part.Id);
                 // 失稳构件不能通过上层反向悬挂。两端都脱落时，仍保留未断裂的内部接头。
                 for (const FNode& Lower : Nodes)
-                    if (Upper.bFailed == Lower.bFailed && Connected(Upper, Lower, Cuts))
-                        Links.push_back({JointId(Part, *Lower.Part), uint64(Part.Id), uint64(Lower.Part->Id)});
+                {
+                    if (Upper.bFailed != Lower.bFailed || !Connected(Upper, Lower, Cuts)) continue;
+                    const auto Add = [&](uint64 Id) { Links.push_back({Id, uint64(Part.Id), uint64(Lower.Part->Id)}); };
+                    if (bDirected && Part.Kind == EPart::Post)
+                    {
+                        for (uint8 I = 0; I < 2; ++I)
+                            if (Intact(Part, *Lower.Part, I, Cuts)) Add(PostJointId(Part, *Lower.Part, I));
+                    }
+                    else Add(JointId(Part, *Lower.Part));
+                }
             }
-            const auto Graph = D::analyze_support(Ids, Anchors, Links);
+            const auto Graph = bDirected ? DirectedSupport(Ids, Anchors, Links) : D::analyze_support(Ids, Anchors, Links);
             if (Graph.status != D::SupportStatus::Success) return {};
             bool bChanged = false;
             for (const auto& Group : Graph.detached_groups)
@@ -241,5 +263,39 @@ namespace GH::Building
             }
             return Groups;
         }
+    }
+
+    TArray<TArray<int32>> DetachedGroups(const TArray<FPiece>& Pieces, int32 FloorId, TConstArrayView<uint64> Broken)
+    {
+        if (FloorId <= 0) return {};
+        FNodes Nodes;
+        for (const auto& P : Pieces)
+        {
+            if (!P.Fixed() || P.FloorId != FloorId) continue;
+            if (P.Id <= 0) return {};
+            const auto Local = P.Floor.InverseTransformPosition(P.Pose().GetLocation());
+            Nodes.Add(FNode{&P, INDEX_NONE, FVector2D(Local.X, Local.Y)});
+        }
+        if (Nodes.IsEmpty()) return {};
+        // 按稳定 ID 固定分力求和顺序。数组重排不会改变临界载荷或输出组序。
+        Nodes.Sort([](const FNode& A, const FNode& B) { return A.Part->Id < B.Part->Id; });
+        // 只在涉及柱脚战损时切换裁决。开发构建从同一初始状态复算两条路径，比较静载收敛后的分组。
+        const bool bDirected = !Broken.IsEmpty() || Nodes.ContainsByPredicate([](const FNode& N)
+        {
+            return N.Part->JointDamageA || N.Part->JointDamageB;
+        });
+#if WITH_DEV_AUTOMATION_TESTS
+        if (Nodes.ContainsByPredicate([](const FNode& N) { return N.Part->Kind == EPart::Post; }))
+        {
+            auto Shadow = Nodes;
+            const auto Legacy = SolveGroups(Shadow, Broken, false);
+            const auto Directed = SolveGroups(Nodes, Broken, true);
+            if (Legacy != Directed)
+                UE_LOG(LogTemp, Warning, TEXT("GalaxyHaven support mismatch floor=%d D1=%d D3=%d"),
+                    FloorId, Legacy.Num(), Directed.Num());
+            return bDirected ? Directed : Legacy;
+        }
+#endif
+        return SolveGroups(Nodes, Broken, bDirected);
     }
 }

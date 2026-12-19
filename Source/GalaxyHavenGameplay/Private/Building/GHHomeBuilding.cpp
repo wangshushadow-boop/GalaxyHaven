@@ -3,6 +3,8 @@
 #include "Engine/World.h"
 #include "GameToolsSpace.h"
 #include <gametools/building/placement.hpp>
+#include <gametools/building/socket.hpp>
+#include <gametools/destruction/damage.hpp>
 #include <gametools/destruction/support.hpp>
 
 namespace GH::Building
@@ -57,6 +59,54 @@ namespace GH::Building
     {
         for (int32 I = 0; I < Turns % 4; ++I) Local = FVector(-Local.Y, Local.X, Local.Z);
         return Local;
+    }
+
+    // 柱端以柱心为原点，地基端按角位编号。统一换算到地基的整数厘米网格再配对。
+    static bool MatchPostSockets(const FPiece& Post, const FPiece& Base)
+    {
+        namespace B = gametools::building;
+        if (Post.Slot < 0 || Post.Slot >= 4 || Post.Id <= 0 || Base.Id <= 0 ||
+            Base.Kind != EPart::Foundation || Base.Id != Base.FloorId || Base.Id != Post.FloorId ||
+            !Base.Floor.Equals(Post.Floor, .01)) return false;
+
+        const auto ToGrid = [](FVector P) -> B::GridPoint
+        {
+            return {FMath::RoundToInt64(P.X), FMath::RoundToInt64(P.Y), FMath::RoundToInt64(P.Z)};
+        };
+        B::Socket Feet[2], Seats[2];
+        const auto Pose = Post.Pose();
+        constexpr double Corner = FoundationHalfSize - Inset;
+        constexpr uint32 Type = uint32(EPart::Post);
+        for (uint64 I = 0; I < 2; ++I)
+        {
+            const double X = I == 0 ? -PostJointOffset : PostJointOffset;
+            const FVector Foot = Pose.TransformPosition(FVector(X, 0., -Post.Extent().Z));
+            const FVector Seat = TurnPoint(FVector(Corner + X, Corner, 0.), Post.Slot);
+            Feet[I] = {{uint64(Post.Id), I}, ToGrid(Base.Floor.InverseTransformPosition(Foot)), Type, -3};
+            Seats[I] = {{uint64(Base.Id), uint64(Post.Slot) * 2 + I}, ToGrid(Seat), Type, 3};
+        }
+        const auto Match = B::match_sockets(Feet, Seats);
+        return Match.status == B::SocketStatus::Success && Match.pairs.size() == 2;
+    }
+
+    EPlacement StrikePostJoint(FPiece& Post, const FPiece& Floor, uint8 Index)
+    {
+        namespace D = gametools::destruction;
+        if (Index >= 2 || Post.JointDamageA > JointHealth || Post.JointDamageB > JointHealth)
+            return EPlacement::Invalid;
+        if (!Post.Fixed() || Post.Kind != EPart::Post) return EPlacement::NeedPost;
+        if (!Floor.Fixed() || !MatchPostSockets(Post, Floor)) return EPlacement::Stale;
+        if (Post.BrokenSupports.Contains(Floor.Id) || Post.JointDamage(Index) == JointHealth)
+            return EPlacement::BrokenJoint;
+
+        const D::TargetKey Key{D::TargetKind::Joint, PostJointId(Post, Floor, Index)};
+        const D::Durability Target{Key, uint32(JointHealth - Post.JointDamage(Index)), JointHealth};
+        const D::Hit Hit{Key, 50, 0};
+        const auto Plan = D::plan_damage({&Target, 1}, {&Hit, 1});
+        if (Plan.status != D::DamageStatus::Success || Plan.changes.size() != 1) return EPlacement::Invalid;
+        uint8& Damage = Index == 0 ? Post.JointDamageA : Post.JointDamageB;
+        Damage = uint8(JointHealth - Plan.changes.front().after);
+        return EPlacement::Ready;
     }
 
     int32 NearestEdge(FVector Local)
@@ -126,6 +176,7 @@ namespace GH::Building
         B::SlotId Slots[4];
         std::vector<B::Contact> Contacts[4];
         B::Candidate Choices[4];
+        const FPiece* PostBase = nullptr;
         for (int32 I = 0; I < Count; ++I)
         {
             Out.Slot = Count == 4 ? (I + Turns) % 4 : 0;
@@ -135,7 +186,14 @@ namespace GH::Building
             {
                 if (!Lower->Supports(Out)) continue;
                 const auto Type = uint32(Out.Kind);
-                Contacts[I].push_back({JointId(Out, *Lower), uint64(Lower->Id), Type, Type, true});
+                if (bCorner)
+                {
+                    PostBase = Lower;
+                    Contacts[I].reserve(2);
+                    for (uint8 J = 0; J < 2; ++J)
+                        Contacts[I].push_back({PostJointId(Out, *Lower, J), uint64(Lower->Id), Type, Type, true});
+                }
+                else Contacts[I].push_back({JointId(Out, *Lower), uint64(Lower->Id), Type, Type, true});
             }
             const FVector Point = bBase || Out.Kind == EPart::Roof ? FVector::ZeroVector :
                 TurnPoint(FVector(FoundationHalfSize - Inset, bCorner ? FoundationHalfSize - Inset : 0., 0.), Out.Slot);
@@ -155,6 +213,8 @@ namespace GH::Building
         if (Placement.status == B::PlacementStatus::NoCandidate) return EPlacement::Miss;
         if (Placement.status != B::PlacementStatus::Success) return EPlacement::Invalid;
         Out.Slot = int32(Slots[Placement.candidate_id] & 3);
+        // 只复核选中的角位，预览每帧只做一次端点匹配。接头不合时不能切到另一个角。
+        if (bCorner && (!PostBase || !MatchPostSockets(Out, *PostBase))) return EPlacement::NeedSupport;
 
         // 接入所选姿态的全部支点。已建上层构件也可能反过来得到新支撑。
         std::vector<D::NodeId> Nodes{uint64(Out.Id)}, Anchors;
@@ -169,8 +229,16 @@ namespace GH::Building
             Nodes.push_back(Upper->Id);
             if (Upper->Kind == EPart::Foundation && Upper->Contacts) Anchors.push_back(Upper->Id);
             for (const auto* Lower : Parts)
-                if (Lower->Supports(*Upper))
-                    Links.push_back({JointId(*Upper, *Lower), uint64(Upper->Id), uint64(Lower->Id)});
+            {
+                if (!Lower->Supports(*Upper)) continue;
+                if (Upper->Kind == EPart::Post)
+                {
+                    for (uint8 J = 0; J < 2; ++J)
+                        if (Upper->JointDamage(J) < JointHealth)
+                            Links.push_back({PostJointId(*Upper, *Lower, J), uint64(Upper->Id), uint64(Lower->Id)});
+                }
+                else Links.push_back({JointId(*Upper, *Lower), uint64(Upper->Id), uint64(Lower->Id)});
+            }
         }
         const auto Graph = D::analyze_support(Nodes, Anchors, Links);
         if (Graph.status != D::SupportStatus::Success) return EPlacement::Invalid;

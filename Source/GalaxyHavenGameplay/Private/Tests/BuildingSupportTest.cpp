@@ -4,7 +4,8 @@
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBuildingSupportTest, "GalaxyHaven.Chart.Structure",
-    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
+    EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
 
 bool FGHBuildingSupportTest::RunTest(const FString&)
 {

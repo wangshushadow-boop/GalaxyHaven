@@ -241,6 +241,7 @@ namespace GH::Pack
         const auto& Slot = Layout().Slots[Index];
         if (!Slot.Count) return INVTEXT("右键使用    Shift 取半    Ctrl 取一    X 收起");
         const auto Item = Slot.Item();
+        if (Item == EEntry::Dismantle) return INVTEXT("单击选择拆除工具    ·    Y 敲击柱脚接头");
         if (Item == EEntry::Chest)
         {
             if (!Bag->GetTransferFeedback().IsEmpty()) return Bag->GetTransferFeedback();
