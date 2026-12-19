@@ -10,6 +10,7 @@ class USkeletalMeshComponent;
 namespace GH::Animation
 {
     struct FClipSamples;
+    enum class EClipMode : uint8 { Local, Sword, Reaction };
 
     // 每个角色在穿戴时预取可用的序列。缺片不阻止其他片段使用。
     class FAnimLibrary
@@ -26,7 +27,8 @@ namespace GH::Animation
         float BlendIn(FName Clip) const;
         float BlendOut(FName Clip) const;
         bool Blend(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose, FName Clip,
-            float Phase, float Weight, float Legs, const FQuat& Aim = FQuat::Identity);
+            float Phase, float Weight, float Legs, const FQuat& Aim = FQuat::Identity,
+            EClipMode Mode = EClipMode::Local);
         void Disable(FName Clip) { Clips.Remove(Clip); }
 
     private:

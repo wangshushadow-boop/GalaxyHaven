@@ -7,3 +7,7 @@
 {TEXT("Strike1"), TEXT("/Game/Characters/Mannequins/Anims/Combat/GH_Strike1"), 0.400000f, 0.000000f, 0.000000f, false, false},
 {TEXT("Strike2"), TEXT("/Game/Characters/Mannequins/Anims/Combat/GH_Strike2"), 0.466667f, 0.000000f, 0.000000f, false, false},
 {TEXT("Heavy"), TEXT("/Game/Characters/Mannequins/Anims/Combat/GH_Heavy"), 0.618182f, 0.000000f, 0.000000f, false, false},
+{TEXT("HitFront"), TEXT("/Game/Characters/Mannequins/Anims/Combat/GH_HitFront"), -1.f, 0.000000f, 0.000000f, false, false},
+{TEXT("HitBack"), TEXT("/Game/Characters/Mannequins/Anims/Combat/GH_HitBack"), -1.f, 0.000000f, 0.000000f, false, false},
+{TEXT("HitLeft"), TEXT("/Game/Characters/Mannequins/Anims/Combat/GH_HitLeft"), -1.f, 0.000000f, 0.000000f, false, false},
+{TEXT("HitRight"), TEXT("/Game/Characters/Mannequins/Anims/Combat/GH_HitRight"), -1.f, 0.000000f, 0.000000f, false, false},

@@ -18,6 +18,7 @@ GH_PARAM(DashPriority, TEXT("Melee.DashPriority"), TEXT("疾步输入优先级")
 GH_PARAM(EvadePriority, TEXT("Melee.EvadePriority"), TEXT("翻滚输入优先级"), TEXT("Melee"), TEXT("级"), 40, 21, 100, 1, true, TEXT("按下时"))
 
 GH_PARAM(MeleeNoticeMs, TEXT("Melee.NoticeMs"), TEXT("近战提示时长"), TEXT("Presentation"), TEXT("ms"), 1300, 200, 5000, 50, true, TEXT("本机"))
+
 GH_PARAM(MultiHitDurationMs, TEXT("Combat.MultiHit.DurationMs"), TEXT("双段时长"), TEXT("Combat"), TEXT("ms"), 300, 2, 5000, 1, true, TEXT("下一招"))
 GH_PARAM(MultiHitEvadeMs, TEXT("Combat.MultiHit.EvadeFromMs"), TEXT("双段闪避起点"), TEXT("Combat"), TEXT("ms"), 180, 0, 4999, 1, true, TEXT("下一招"))
 GH_PARAM(FirstStartMs, TEXT("Combat.MultiHit.FirstStartMs"), TEXT("首段起点"), TEXT("Combat"), TEXT("ms"), 100, 0, 4999, 1, true, TEXT("下一招"))

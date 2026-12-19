@@ -75,6 +75,20 @@ bool FGHArcheryTest::RunTest(const FString&)
     };
     const int32 Stock = Bag->ArrowCount();
     if (!TestTrue(TEXT("领弓与箭"),Stock>=3 && Hands.SetHeld(EGHHeldItem::Bow))) return false;
+    // 肩侧准星偏离兽心 30 厘米。箭应穿过准星射线的入点，且不能越过出箭点前的墙。
+    const FVector Muzzle = Hands.BowOrigin();
+    const FVector Side(0., 30., 0.);
+    const FVector Eye = Muzzle + Side - Aim * 215.;
+    AGHBeast* Seen = nullptr;
+    const FVector Blocked = Hands.SightDirection(Eye, Aim, &Seen);
+    TestTrue(TEXT("准星与出箭点在墙面会合"), !Seen &&
+        (Blocked * (395. / Blocked.X)).Equals(Aim * 395. + Side, .05));
+    Wall->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    const FVector Edge = Hands.SightDirection(Eye, Aim, &Seen);
+    const double Depth = 800. - FMath::Sqrt(52. * 52. - Side.SizeSquared());
+    TestTrue(TEXT("瞄兽身边缘不吸附到兽心"), Seen == Target &&
+        (Edge * (Depth / Edge.X)).Equals(Aim * Depth + Side, .05));
+    Wall->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
     Seat.bHandsFree = false;
     TestFalse(TEXT("未配置双手离把不准带弓上车"),Seat.TryMount());
     Seat.bHandsFree = true;

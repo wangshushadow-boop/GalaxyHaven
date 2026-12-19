@@ -68,7 +68,8 @@ namespace GH::JourneyTests
         TWeakObjectPtr<AGHPlanetCharacter> Observed;
         FDelegateHandle PoseHandle;
         EVisibilityBasedAnimTickOption Visibility{};
-        int32 Origins[3]{};
+        int32 Origins[GH::Melee::SwordSteps]{};
+        bool bSwordCombo = false;
         int32 Sampled = 0;
         uint8 Captured = 0;
         int32 WeaponStage = 0;
@@ -96,7 +97,8 @@ namespace GH::JourneyTests
             if (Trace.Plan.Upper != EUpper::Combat) return;
             bMixedCharge |= Frame.Motion == EGHMotion::Charge;
             if (Frame.Motion != EGHMotion::Strike) return;
-            if (Frame.Combo < 1 || Frame.Combo > 3 || !Frame.OriginPress || Trace.Clip.IsNone())
+            if (Frame.Combo < 1 || Frame.Combo > GH::Melee::LightSteps(bSwordCombo) || !Frame.OriginPress ||
+                Trace.Clip.IsNone() || (bSwordCombo && Trace.Clip != TEXT("SwordRegular")))
             {
                 bBadLayer = true;
                 return;
@@ -110,7 +112,9 @@ namespace GH::JourneyTests
             if (FMath::IsNearlyZero(Trace.CorrectionMs))
                 bBadLayer |= FMath::Abs(Trace.Phase - Input.Action.Phase) * Frame.DurationMs > Input.Delta*1000.f + 1.f;
             const uint8 Bit = 1 << (Frame.Combo-1);
-            if (!(Captured & Bit) && Trace.Phase >= .22f)
+            // 离屏截图可能阻塞一帧，操作端先发出下一刀的缓存输入，避免读回图像占用接招窗口。
+            const bool bCanCapture = !bFirst || Frame.QueuedId || Frame.Combo == GH::Melee::LightSteps(bSwordCombo);
+            if (bCanCapture && !(Captured & Bit) && Trace.Phase >= .22f)
             {
                 Captured |= Bit;
                 GH::PoseTests::CaptureFrame(*FString::Printf(TEXT("Strike%d"),Frame.Combo));
@@ -131,7 +135,7 @@ namespace GH::JourneyTests
         bool Finish(const FGHJournal& State, const FGHInventorySnapshot& Bag)
         {
             if (PoseHandle.IsValid() && (bBadLayer || !bMixedRoll || !bMixedCharge || !Origins[0] ||
-                Origins[0] >= Origins[1] || Origins[1] >= Origins[2]))
+                Origins[0] >= Origins[1] || Origins[1] >= Origins[2] || (bSwordCombo && Origins[2] >= Origins[3])))
                 return Fail(*FString::Printf(TEXT("混合姿态异常 违例=%d 翻滚=%d 蓄力=%d 来源=%d/%d/%d 采样=%d"),
                     bBadLayer,bMixedRoll,bMixedCharge,Origins[0],Origins[1],Origins[2],Sampled));
             UE_LOG(LogTemp, Display, TEXT("Network%s OK first=%d won=%d hits=%d journal=%d inventory=%d layout=%d wood=%d metal=%d balance=%lld"),
@@ -259,6 +263,7 @@ namespace GH::JourneyTests
                     if (FCString::Strcmp(Name,TEXT("WeaponArt")) == 0)
                     {
                         if (!Pair.Ready(*Local,*Other,bFirst)) return false;
+                        bSwordCombo = true;
                         WeaponStage = 1;
                     }
                     if (WeaponStage || FCString::Strcmp(Name,TEXT("PoseMix")) == 0)
@@ -552,10 +557,11 @@ namespace GH::JourneyTests
             // 伤害在有效窗结算，逐击记录实扣，不把掉血时间当作下一次输入的起点。
             if (bFirst && Step>=8 && IsValid(Beast))
             {
-                constexpr int32 Hp[]{120,100,75,40,0};
+                constexpr int32 HandHp[]{120,100,75,40,0}, SwordHp[]{120,100,75,50,15,0};
+                const auto Hp = bSwordCombo ? MakeArrayView(SwordHp) : MakeArrayView(HandHp);
                 if (Beast->Health()!=Hp[SeenDamage])
                 {
-                    if (SeenDamage>=4 || Beast->Health()!=Hp[SeenDamage+1]) return Fail(TEXT("连击扣血顺序不符"));
+                    if (SeenDamage+1>=Hp.Num() || Beast->Health()!=Hp[SeenDamage+1]) return Fail(TEXT("连击扣血顺序不符"));
                     ++SeenDamage;
                 }
             }
@@ -698,7 +704,7 @@ namespace GH::JourneyTests
                     bSawRoll |= Partner->GetTraversal() == EGHTraversal::Roll;
                     if (Peer.Combo()) SeenCombo |= 1 << (Peer.Combo() - 1);
                     if (Beast->Health()) return false;
-                    if (!bSawCharge || !bSawRoll || SeenCombo != 7 || State.PendingLoot)
+                    if (!bSawCharge || !bSawRoll || SeenCombo != (bSwordCombo ? 15 : 7) || State.PendingLoot)
                         return Fail(*FString::Printf(TEXT("远端蓄力=%d 翻滚=%d 连击=%d 掉落=%d"),
                             bSawCharge, bSawRoll, SeenCombo, State.PendingLoot));
                     return Finish(State,Bag);
@@ -734,8 +740,9 @@ namespace GH::JourneyTests
                 return false;
             case 8:
             case 10:
+            case 12:
             {
-                const int32 Combo = Step == 8 ? 1 : 2;
+                const int32 Combo = 1 + (Step-8)/2;
                 if (Moves.Combo() != Combo || Phase < .32f || !IsValid(Beast)) return false;
                 if (!Mouse(true) || !Mouse(false)) return Fail(TEXT("连击轻点未触发"));
                 ++Step;
@@ -743,43 +750,44 @@ namespace GH::JourneyTests
             }
             case 9:
             case 11:
+            case 13:
                 if (Journey.LastRequest().Action != Action::ReleaseCharge) return false;
-                if (!Moves.HasBuffer() && Moves.Combo() == (Step == 9 ? 1 : 2))
+                if (!Moves.HasBuffer() && Moves.Combo() == (Step-7)/2)
                     return Fail(TEXT("未提前缓存连击"));
                 Request = Journey.LastRequest();
                 Pending = Request.Id;
-                ++Step;
-                return false;
-            case 12:
-                if (!IsValid(Beast) || Beast->Health() != 40) return false;
-                if (Moves.Combo() != 3) return Fail(TEXT("第三段连击缺失"));
-                Hits = 3;
-                Resume = Now + .65;
-                ++Step;
-                return false;
-            case 13:
-                if (!Mouse(true)) return Fail(TEXT("长按未触发"));
-                Step = 14;
+                Step = Step == 11 && !bSwordCombo ? 14 : Step+1;
                 return false;
             case 14:
-                if (Motion != M::Charge || Phase < .38f) return false;
-                if (Moves.ChargePercent() != 100 || !Mouse(false)) return Fail(TEXT("满蓄未释放"));
-                Step = 18;
-                return false;
-            case 18:
-                if (Journey.LastRequest().Action != Action::ReleaseCharge) return false;
-                Request = Journey.LastRequest();
-                Pending = Request.Id;
+                if (!IsValid(Beast) || Beast->Health() != (bSwordCombo ? 15 : 40)) return false;
+                if (Moves.Combo() != GH::Melee::LightSteps(bSwordCombo)) return Fail(TEXT("末段连击缺失"));
+                Hits = Moves.Combo();
+                Resume = Now + .65;
                 Step = 15;
                 return false;
             case 15:
+                if (!Mouse(true)) return Fail(TEXT("长按未触发"));
+                Step = 16;
+                return false;
+            case 16:
+                if (Motion != M::Charge || Phase < .38f) return false;
+                if (Moves.ChargePercent() != 100 || !Mouse(false)) return Fail(TEXT("满蓄未释放"));
+                Step = 17;
+                return false;
+            case 17:
+                if (Journey.LastRequest().Action != Action::ReleaseCharge) return false;
+                Request = Journey.LastRequest();
+                Pending = Request.Id;
+                Step = 18;
+                return false;
+            case 18:
                 if (!IsValid(Beast) || Beast->Health() || State.PendingLoot != 1) return false;
                 ++Hits;
-                return Resend(Journey, Request, 16, EExpect::Replay);
-            case 16:
-                return Send(Journey, Action::ReleaseCharge, 17, EExpect::Refusal);
-            case 17:
-                if (SeenDamage != 4 || State.PendingLoot != 1 || Moves.IsPredicting())
+                return Resend(Journey, Request, 19, EExpect::Replay);
+            case 19:
+                return Send(Journey, Action::ReleaseCharge, 20, EExpect::Refusal);
+            case 20:
+                if (SeenDamage != Hits || State.PendingLoot != 1 || Moves.IsPredicting())
                     return Fail(TEXT("重击重复结算或预测残留"));
                 return Finish(State,Bag);
             }

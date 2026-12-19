@@ -78,24 +78,44 @@ namespace GH::Actions
     static void ClearStrike(FGHActionFrame& Frame)
     {
         Frame.Tier = 0;
+        Frame.SwordWind = 0;
         Frame.bSword = false;
         Frame.BeginMs = Frame.EndMs = 0;
         Frame.StrikeUp = Frame.StrikeDirection = FVector::ZeroVector;
     }
 
-    // 蓄力与连段共用原始按下时间。上一招未收完时只能保持按住。
+    // 重击用下一次按下的时间判断是否接招，玩家可以在接上后继续蓄力。
+    static bool LinkHeavy(const FGHActionFrame& Frame)
+    {
+        return Frame.Motion == M::Heavy && Frame.bSword && Frame.Combo > 0 &&
+            Frame.Combo < SwordSteps && Frame.PressId && Frame.PressedMs >= Frame.StartedMs &&
+            Frame.PressedMs - Frame.StartedMs < Frame.ComboCloseMs;
+    }
+
+    static uint8 SwordWind(const FGHActionFrame& Frame, int64 Time)
+    {
+        int64 Start = Frame.PressedMs + Frame.Timing.LightMs;
+        if (Frame.Motion == M::Strike || Frame.Motion == M::Heavy)
+            Start = FMath::Max(Start, Frame.StartedMs + (LinkHeavy(Frame) ? Frame.ComboOpenMs : Frame.DurationMs));
+        return uint8(FMath::Clamp<int64>(Time - Start,0,160) * 255 / 160);
+    }
+
+    // 蓄力与连段共用原始按下时间。剑重击在上一刀接触结束后才可接下一刀。
     static FGHActionFrame Effective(FGHActionFrame Frame, int64 Time)
     {
         if (!Frame.PressId) return Frame;
         const auto StageNow = Frame.Timing.Stage(Time - Frame.PressedMs);
-        if (StageNow != EStage::Tap && StageNow != EStage::Expired &&
-            Time - Frame.StartedMs >= Rule(Frame.Motion, Frame.DurationMs).duration_ms)
+        const bool bChain = LinkHeavy(Frame);
+        const int64 Ready = bChain ? Frame.ComboOpenMs : Rule(Frame.Motion, Frame.DurationMs).duration_ms;
+        if (StageNow != EStage::Tap && StageNow != EStage::Expired && Time - Frame.StartedMs >= Ready)
         {
+            const uint8 Wind = SwordWind(Frame,Time);
             ClearStrike(Frame);
+            Frame.SwordWind = Wind;
             Frame.Motion = M::Charge;
             Frame.StartedMs = Frame.PressedMs;
             Frame.DurationMs = Frame.Timing.TimeoutMs;
-            Frame.Combo = 0;
+            Frame.Combo = bChain ? Frame.Combo + 1 : 0;
         }
         return Frame;
     }
@@ -135,7 +155,7 @@ namespace GH::Actions
                 if (Frame.Motion == M::Strike)
                 {
                     Windows[0] = {Frame.EvadeFromMs,Old.duration_ms,Evade};
-                    if (Frame.Combo < 3 && Request == M::Strike)
+                    if (Frame.Combo < LightSteps(Frame.bSword) && Request == M::Strike)
                     {
                         Windows[1] = {Frame.ComboOpenMs,Old.duration_ms,Follow};
                         ++Spec.priority;
@@ -150,10 +170,11 @@ namespace GH::Actions
         return decide(Slots,Spec,Tags,Windows,bBuffer ? BufferMode::OnConflict : BufferMode::Never);
     }
 
-    static uint8 NextCombo(const FGHActionFrame& Frame, int64 Time)
+    static uint8 NextCombo(const FGHActionFrame& Frame, int64 Time, bool bSword)
     {
         const int64 Age = Time - Frame.StartedMs;
-        if (Frame.Motion == M::Strike && Frame.Combo < 3 && Age >= Frame.ComboOpenMs && Age < Frame.ComboCloseMs)
+        if (Frame.Motion == M::Strike && Frame.bSword == bSword && Frame.Combo < LightSteps(bSword) &&
+            Age >= Frame.ComboOpenMs && Age < Frame.ComboCloseMs)
             return Frame.Combo + 1;
         return 1;
     }
@@ -247,7 +268,8 @@ FGHActionView UGHActions::View() const
 
 uint8 UGHActions::Combo() const
 {
-    return Current() == EGHMotion::Strike ? Visible().Combo : 0;
+    const auto Motion = Current();
+    return Motion == EGHMotion::Strike || Motion == EGHMotion::Heavy ? Visible().Combo : 0;
 }
 
 bool UGHActions::Allows(EGHMotion Move) const
@@ -261,6 +283,9 @@ bool UGHActions::Allows(EGHMotion Move) const
     if (Swing.Serial && Move != EGHMotion::Roll && Move != EGHMotion::Slide && Move != EGHMotion::Dash)
         return false;
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    // 换装可以放下剑，不能借换装打断其他全身动作。
+    if (Move == EGHMotion::Equip && Visible().Motion == EGHMotion::Guard && Visible().bSword)
+        return GH::Actions::Check(Pawn,{},Now(),Move,false).accepted();
     if (Move == EGHMotion::Equip && Visible().PressId)
     {
         // 换装可放弃尚未出手的按压，但仍要遵守上一招的收招时间。
@@ -288,7 +313,7 @@ int32 UGHActions::Power(bool bHeavy) const
 {
     const auto& Rules = bExecutingQueued ? QueuedRules : Visible().PressId || Visible().Motion == EGHMotion::Charge
         ? PressRules : GH::Actions::ReadPress(*CastChecked<AGHPlanetCharacter>(GetOwner()));
-    if (!bHeavy) return Rules.Damage[GH::Actions::NextCombo(Visible(),Now())-1];
+    if (!bHeavy) return Rules.TapPower(GH::Actions::NextCombo(Visible(),Now(),Rules.Melee.Shape.bSword));
     const int64 Time = Now();
     return Rules.Power(Time - GH::Actions::Effective(Visible(), Time).StartedMs);
 }
@@ -310,7 +335,7 @@ FGHActionFrame UGHActions::Next(EGHMotion Move) const
         const auto& Rules = bExecutingQueued ? QueuedRules : PressRules;
         if (Move == EGHMotion::Strike)
         {
-            Frame.Combo = GH::Actions::NextCombo(Before,Frame.StartedMs);
+            Frame.Combo = GH::Actions::NextCombo(Before,Frame.StartedMs,Rules.Melee.Shape.bSword);
             Frame.DurationMs = Rules.StrikeMs;
             Frame.EvadeFromMs = Rules.StrikeEvadeMs;
             Frame.ComboOpenMs = Rules.ComboOpenMs;
@@ -320,6 +345,12 @@ FGHActionFrame UGHActions::Next(EGHMotion Move) const
         {
             Frame.DurationMs = Rules.HeavyDurationMs;
             Frame.EvadeFromMs = Rules.HeavyEvadeMs;
+            if (Rules.Melee.Shape.bSword)
+            {
+                Frame.Combo = GH::Actions::LinkHeavy(Before) ? Before.Combo + 1 : 1;
+                Frame.SwordWind = GH::Actions::SwordWind(Before,Frame.StartedMs);
+                Frame.ComboCloseMs = Frame.DurationMs + Rules.ComboCloseMs - Rules.StrikeMs;
+            }
         }
         else
         {
@@ -333,6 +364,8 @@ FGHActionFrame UGHActions::Next(EGHMotion Move) const
         const FIntPoint Contact = Rules.Melee.Window(Frame.Tier, Frame.Combo);
         Frame.BeginMs = Contact.X;
         Frame.EndMs = Contact.Y;
+        if (Frame.bSword && Move == EGHMotion::Heavy)
+            Frame.ComboOpenMs = FMath::Max(Frame.EndMs,Frame.EvadeFromMs);
         Frame.StrikeUp = (Pawn.GetActorLocation() - GH::Planet::HomeCenter).GetSafeNormal();
         Frame.StrikeDirection = GH::Melee::Facing(Pawn, Frame.StrikeUp);
     }
@@ -354,6 +387,31 @@ void UGHActions::Publish(const FGHActionFrame& Frame)
     if (Swing.Serial) Swing = {};
     RefreshTickEnabled();
     Pawn.ForceNetUpdate();
+}
+
+void UGHActions::ServerSwordGuard_Implementation(bool bRaised, int32 ExpectedLife)
+{
+    auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    if (ExpectedLife != LifeId) return;
+    if (!bRaised)
+    {
+        if (Authoritative.Motion == EGHMotion::Guard && Authoritative.bSword) Commit(EGHMotion::Idle);
+        return;
+    }
+    if (!Pawn.IsPlayerControlled() || Pawn.HeldItem() != EGHHeldItem::Sword || Active.Instance ||
+        Authoritative.PressId || Authoritative.QueuedId || !Allows(EGHMotion::Guard)) return;
+
+    const auto Rules = FGHTrainingSnapshot(GetWorld()).Guard;
+    if (!Rules.Valid()) return;
+    Guard = Rules;
+    auto Frame = Next(EGHMotion::Guard);
+    // 持续格挡由松键、破防、闪避或换装结束。连续点按不能反复刷新招架窗口。
+    Frame.bSword = true;
+    Frame.DurationMs = MAX_int32;
+    Frame.ParryMs = Frame.StartedMs >= NextSwordParryMs ? Guard.ParryMs : 0;
+    NextSwordParryMs = Frame.StartedMs + Guard.DurationMs;
+    Publish(Frame);
+    Pawn.Hands().StopUse();
 }
 
 void UGHActions::Commit(EGHMotion Move)

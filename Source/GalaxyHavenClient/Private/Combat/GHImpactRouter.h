@@ -26,6 +26,8 @@ struct FGHImpactPose
 {
     int64 Sequence = 0;
     float StopMs = 0, Back = 0, Side = 0;
+    FName ReactionClip;
+    float ReactionPhase = 0, ReactionWeight = 0;
 };
 
 UCLASS()
@@ -41,7 +43,7 @@ public:
     virtual TStatId GetStatId() const override;
 
     FGHImpactPose Pose(AGHPlanetCharacter& Pawn, const FGHActionView& View, bool bStrike);
-    void Blade(AGHPlanetCharacter& Pawn, const FGHActionView& View, float Phase, FVector Base, FVector Tip);
+    void Blade(AGHPlanetCharacter& Pawn, const FGHActionView& View, FVector Base, FVector Tip);
     void TraceContact(AGHPlanetCharacter& Pawn, const FGHActionView& View, FVector Start, FVector End);
     void Draw(APlayerController& Player, const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     void AllowCamera(bool bAllow);
@@ -71,13 +73,12 @@ private:
         bool Accept(int64 Sequence);
 
         int32 Swing = 0, Press = 0, Instance = 0;
-        float PracticePhase = 0;
-        double PracticeAt = -1.;
         int64 Sequence = 0;
         float StopMs = 0;
         double StopUntil = 0, ReactionAt = 0;
         float Duration = 0, Hold = 0;
         FVector2f Reaction = FVector2f::ZeroVector;
+        FName ReactionClip;
     };
     struct FCue
     {
@@ -85,7 +86,8 @@ private:
         TWeakObjectPtr<AGHBeast> Beast;
         int32 Life = 0, Encounter = 0, Lane = 0, Grade = 0;
         FVector LocalPoint = FVector::ZeroVector, Normal = FVector::ZeroVector;
-        bool bIncoming = false, bSword = false, bGuard = false, bDowned = false;
+        FVector Slash = FVector::ZeroVector;
+        bool bIncoming = false, bSword = false, bGuard = false, bDowned = false, bHeavy = false;
         double Start = 0;
         float Burst = 0, Number = 0, Rise = 0, Size = 0;
         FString Label;
@@ -96,6 +98,7 @@ private:
         int32 Life, Instance;
         double At, Duration;
         FVector Base, Tip;
+        bool bHeavy, bFinisher;
     };
     struct FPending
     {

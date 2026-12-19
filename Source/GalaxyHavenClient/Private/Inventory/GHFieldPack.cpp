@@ -355,7 +355,7 @@ namespace GH::Pack
                 FText::Format(INVTEXT("私人箱子    单击消耗 {0} 木材，在身旁建造"),
                     int32(GH::Debug::Read(Bag->GetWorld(),EGHParam::ChestCost)));
         }
-        if (Item == EEntry::Sword) return INVTEXT("骑士长剑    单击或 K 装备，左键挥剑，近战可蓄力连招，X 收起");
+        if (Item == EEntry::Sword) return INVTEXT("骑士长剑    单击或 K 装备，轻点左键连击，长按松开重劈，右键防御，X 收起");
         if (Item == EEntry::Bow) return INVTEXT("长弓    单击或 U 装备，右键瞄准，按住左键拉弓，松手发射，步行时 R 制箭");
         if (Item == EEntry::SurveyPack)
             return IsWearSlot(Index) ? INVTEXT("勘探背包    ·    增加 2 格    ·    单击卸下") :

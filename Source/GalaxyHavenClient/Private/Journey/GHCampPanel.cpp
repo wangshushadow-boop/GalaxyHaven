@@ -235,17 +235,16 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                     IsValid(State.Camp) ? TEXT("H  骑乘") : TEXT("连接营地后可召唤独轮车");
                 if (IsValid(Beast))
                 {
-                    if (!Bow) Hint += TEXT("    空手左键轻点连击，长按蓄力    L  疾步");
+                    if (!Bow) Hint += TEXT("    L  疾步");
                     else if (BowTarget.Get() == Beast) Hint += TEXT("    已瞄准训练兽");
                     const TCHAR* Tell = Beast->Phase() == EGHBeastPhase::Windup ?
                         (Riding ? TEXT("    即将反击！") : TEXT("    即将反击！按 Ctrl 翻滚")) :
                         Beast->Phase() == EGHBeastPhase::Down ? TEXT("    已倒地") : TEXT("");
                     Hint += FString::Printf(TEXT("\n训练兽  %d / %d%s"),Beast->Health(),Beast->HealthLimit(),Tell);
                 }
-                if (Motion == EGHMotion::Strike) Hint += FString::Printf(TEXT("    连击 %d / 3"),Moves.Combo());
-                if (Motion == EGHMotion::Charge)
-                    Hint += FString::Printf(TEXT("    蓄力 %d%%   松开左键出招"),Moves.ChargePercent());
-                if (Motion == EGHMotion::Heavy) Hint += TEXT("    重击");
+                if (Motion == EGHMotion::Strike || (Motion == EGHMotion::Heavy && Moves.Combo()))
+                    Hint += FString::Printf(TEXT("    连击 %d / %d"),Moves.Combo(),
+                        GH::Melee::LightSteps(Moves.View().Frame.bSword));
                 if (Moves.HasBuffer()) Hint += TEXT("    已预输入");
                 if (Reply.Id && Reply.Id == Journal->LastRequest().Id && Reply.Result != EGHResult::Success &&
                     (Reply.Action == EGHAction::Attack || Reply.Action >= EGHAction::Dash))

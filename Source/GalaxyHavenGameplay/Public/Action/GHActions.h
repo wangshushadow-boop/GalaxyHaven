@@ -18,6 +18,8 @@ namespace GH::Melee
 {
     constexpr int64 LightMs = 200, HeavyMs = 600, FullMs = 1200, TimeoutMs = 3500;
     constexpr int64 BufferMs = 220;
+    constexpr uint8 SwordSteps = 4;
+    constexpr uint8 LightSteps(bool bSword) { return bSword ? SwordSteps : 3; }
     enum class EStage : uint8 { Tap, Light, Heavy, Full, Expired };
 
     void SetBaselines(UGHDebugTuning& Store);
@@ -62,6 +64,11 @@ struct FGHPressRules
     int32 HeavyDurationMs = 650, HeavyEvadeMs = 360;
     int32 Damage[3]{20,25,35};
     int32 ChargePower = 30, ChargeStepMs = 40;
+    int32 TapPower(uint8 Step) const
+    {
+        // 沿用首击、中段、终结三档数值。剑的两次中段共用第二档。
+        return Damage[Step <= 1 ? 0 : Step == GH::Melee::LightSteps(Melee.Shape.bSword) ? 2 : 1];
+    }
     int32 Power(int64 Age) const
     {
         return ChargePower + int32(FMath::Clamp<int64>(Age,0,Timing.FullMs) / ChargeStepMs);
@@ -101,6 +108,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHActionFrame
     UPROPERTY() int32 EvadeFromMs = 0;
     UPROPERTY() int32 ComboOpenMs = 300;
     UPROPERTY() int32 ComboCloseMs = 580;
+    // 剑重击松手时已完成的起手比例，后续按压不能改变本刀的播放起点。
+    UPROPERTY() uint8 SwordWind = 0;
     UPROPERTY() FGHChargeTiming Timing;
     // 按下不覆盖正在执行的动作，松开后才决定普攻、连段或重击。
     UPROPERTY() int32 PressId = 0;
@@ -145,6 +154,8 @@ public:
     int32 Life() const { return LifeId; }
     const FGHCounterReport& LastCounter() const { return Counter; }
     bool StartTraining(EGHMotion Move, AGHTrainingBeast& Beast);
+    UFUNCTION(Server, Reliable)
+    void ServerSwordGuard(bool bRaised, int32 ExpectedLife);
     void InterruptForEvade();
     int64 HeldMs() const;
     bool Press(int32 Id, AGHBeast* Beast);
@@ -177,6 +188,7 @@ private:
     UPROPERTY(Replicated) FGHCounterReport Counter;
     int32 Poise = INDEX_NONE;
     FGHGuardRules Guard;
+    int64 NextSwordParryMs = 0;
 
     // 同一招共用角色、生命代次和动作序号。每个目标独立记录已结算的段。
     struct FSwingTarget

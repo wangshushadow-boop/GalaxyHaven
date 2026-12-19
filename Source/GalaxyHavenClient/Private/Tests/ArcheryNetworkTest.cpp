@@ -44,8 +44,23 @@ namespace GH::ArcheryTests
         if (Trace.Clip != TEXT("LongBow") || !Base[0].Equals(Pose[0])) return false;
         if (Pawn.Hands().BowCharge()>=1.f)
         {
-            UE_LOG(LogTemp,Display,TEXT("Archery pose mounted=%d grip_cm=%.3f"),Pawn.Mount().IsMounted(),Trace.HandErrorCm);
-            if (Trace.HandErrorCm<0 || Trace.HandErrorCm>3.f) return false;
+            const auto Bone = [&](const TCHAR* Name) { return Mesh.GetBoneIndex(Name); };
+            const int32 Left = Bone(TEXT("hand_l")), Right = Bone(TEXT("hand_r"));
+            const int32 Shoulder = Bone(TEXT("upperarm_r")), Elbow = Bone(TEXT("lowerarm_r"));
+            const FVector Aim = Mesh.GetComponentTransform().InverseTransformVectorNoScale(Pawn.Hands().BowDirection());
+            const FVector Wrist = Pose[Right].GetLocation();
+            const auto Length = [&](int32 A, int32 B)
+            {
+                return FMath::IsNearlyEqual(FVector::Distance(Base[A].GetLocation(),Base[B].GetLocation()),
+                    FVector::Distance(Pose[A].GetLocation(),Pose[B].GetLocation()),.01);
+            };
+            const double HandAxis = Pose[Left].GetRotation().GetAxisX().Dot(Aim);
+            const double ElbowHeight = Pose[Elbow].GetLocation().Z - Wrist.Z;
+            UE_LOG(LogTemp,Display,TEXT("Archery pose mounted=%d grip_cm=%.3f axis=%.3f elbow_cm=%.2f"),
+                Pawn.Mount().IsMounted(),Trace.HandErrorCm,HandAxis,ElbowHeight);
+            if (Trace.HandErrorCm<0 || Trace.HandErrorCm>3.f || HandAxis<.99 ||
+                !Length(Shoulder,Elbow) || !Length(Elbow,Right) || !Length(Bone(TEXT("upperarm_l")),Bone(TEXT("lowerarm_l"))) ||
+                !Length(Bone(TEXT("lowerarm_l")),Left)) return false;
         }
         for (const TCHAR* Name : {TEXT("pelvis"),TEXT("thigh_l"),TEXT("thigh_r"),TEXT("calf_l"),
             TEXT("calf_r"),TEXT("foot_l"),TEXT("foot_r")})

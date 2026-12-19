@@ -270,7 +270,8 @@ float UGHPlanetMovement::GetMaxSpeed() const
         if (Pawn && Pawn->Actions().Current() == EGHMotion::Charge)
             return FMath::Min(Super::GetMaxSpeed(), MaxWalkSpeed * Rules().MoveCharge);
         if (IsCrouching()) return MaxWalkSpeedCrouched;
-        if (bAiming) return Rules().MoveAim;
+        if (bAiming || (Pawn && Pawn->HeldItem() == EGHHeldItem::Sword &&
+            Pawn->Actions().Current() == EGHMotion::Guard)) return Rules().MoveAim;
         if (bSprinting) return Rules().Sprint;
     }
     return Super::GetMaxSpeed();
@@ -378,7 +379,13 @@ FRotator UGHPlanetMovement::ComputeOrientToMovementRotation(const FRotator& Curr
 {
     if (Step.Action != EGHTraversal::None) return Step.Direction.Rotation();
     const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
-    if (Pawn && ((bAiming && !Pawn->Mount().IsMounted()) || Pawn->Actions().Current() == EGHMotion::Charge))
-        return Pawn->GetControlRotation();
+    // 不按右键拉弓时也要转身，否则倒退会让上身独自承担接近半圈的偏转。
+    if (Pawn)
+    {
+        const auto Motion = Pawn->Actions().Current();
+        if (Motion == EGHMotion::Charge || (Motion == EGHMotion::Guard && Pawn->HeldItem() == EGHHeldItem::Sword) ||
+            ((bAiming || Pawn->Hands().DrawingBow()) && !Pawn->Mount().IsMounted()))
+            return Pawn->GetControlRotation();
+    }
     return Super::ComputeOrientToMovementRotation(Current,Delta,DeltaRot);
 }

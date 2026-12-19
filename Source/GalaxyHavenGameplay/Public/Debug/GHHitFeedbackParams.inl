@@ -43,7 +43,7 @@ GH_PARAM(FlinchDeg, TEXT("Feedback.FlinchDeg"), TEXT("野怪后仰上限"), TEXT
 GH_PARAM(LiftCm, TEXT("Feedback.LiftCm"), TEXT("重击抬升"), TEXT("Presentation"), TEXT("cm"), 12, 0, 35, 1, true, TEXT("本机"))
 GH_PARAM(FreshMs, TEXT("Feedback.FreshMs"), TEXT("顿帧有效期"), TEXT("Presentation"), TEXT("ms"), 100, 0, 200, 10, true, TEXT("本机"))
 GH_PARAM(ExpireMs, TEXT("Feedback.ExpireMs"), TEXT("反馈过期"), TEXT("Presentation"), TEXT("ms"), 450, 200, 1000, 10, true, TEXT("本机"))
-GH_PARAM(TrailMs, TEXT("Feedback.TrailMs"), TEXT("剑轨寿命"), TEXT("Presentation"), TEXT("ms"), 95, 0, 250, 5, true, TEXT("本机"))
+GH_PARAM(TrailMs, TEXT("Feedback.TrailMs"), TEXT("剑轨寿命"), TEXT("Presentation"), TEXT("ms"), 85, 0, 250, 5, true, TEXT("本机"))
 GH_PARAM(BurstMs, TEXT("Feedback.BurstMs"), TEXT("命中闪光寿命"), TEXT("Presentation"), TEXT("ms"), 130, 0, 400, 5, true, TEXT("本机"))
 GH_PARAM(NumberMs, TEXT("Feedback.NumberMs"), TEXT("飘字寿命"), TEXT("Presentation"), TEXT("ms"), 650, 0, 1500, 5, true, TEXT("本机"))
 GH_PARAM(EffectScale, TEXT("Feedback.EffectScale"), TEXT("接触特效倍率"), TEXT("Presentation"), TEXT("倍"), 1, 0, 2, 0.05, false, TEXT("本机"))

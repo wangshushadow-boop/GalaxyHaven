@@ -90,7 +90,7 @@ FVector UGHEquipmentComponent::BowOrigin() const
     return GetOwner()->GetActorLocation()+GetOwner()->GetActorUpVector()*Height;
 }
 
-FVector UGHEquipmentComponent::SightDirection(FVector Eye, FVector Aim, AGHBeast** OutHit) const
+FVector UGHEquipmentComponent::SightDirection(FVector Eye, FVector Aim, AGHBeast** OutHit, FVector* OutPoint) const
 {
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     const FVector Origin = BowOrigin();
@@ -99,8 +99,10 @@ FVector UGHEquipmentComponent::SightDirection(FVector Eye, FVector Aim, AGHBeast
     // 镜头可能在玩家背后数米，从与出箭点齐平的准星射线开始，排除身后目标。
     const FVector Start = Eye + Aim*FMath::Max(0.,(Origin-Eye).Dot(Aim));
     double Distance;
-    const auto* Target = GH::Archery::Trace(Pawn,Start,Aim,Range,Radius,Distance);
-    const FVector Point = Target ? Target->GetActorLocation() : Start + Aim*Distance;
+    // 保留准星射线上的入点，瞄到边缘也不吸附到兽心。再从出箭点复查近身遮挡。
+    GH::Archery::Trace(Pawn,Start,Aim,Range,Radius,Distance);
+    const FVector Point = Start + Aim*Distance;
+    if (OutPoint) *OutPoint = Point;
     const FVector Direction = (Point-Origin).GetSafeNormal(UE_SMALL_NUMBER,Aim);
     if (OutHit) *OutHit = GH::Archery::Trace(Pawn,Origin,Direction,Range,Radius,Distance);
     return Direction;

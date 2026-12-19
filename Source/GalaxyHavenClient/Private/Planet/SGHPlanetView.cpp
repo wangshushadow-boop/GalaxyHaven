@@ -14,8 +14,6 @@
 #include "Inventory/SGHFieldPack.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Planet/GHWildBeast.h"
-#include "Kismet/GameplayStatics.h"
-#include "Sound/SoundBase.h"
 #include "Journey/GHJourney.h"
 #include "Planet/GHFallenRock.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
@@ -84,7 +82,6 @@ void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Control
         BuildInput(Controller->GetWorld(), EGHParam::BuildPixels, BuildMovePixels);
         BuildInput(Controller->GetWorld(), EGHParam::BuildGround, BuildGroundMoveCm);
     }
-    MeleePing.Reset(LoadObject<USoundBase>(nullptr, TEXT("/Engine/EngineSounds/1kSineTonePing.1kSineTonePing")));
     bNetworkPlayer = Controller->GetNetMode() == NM_Client;
     auto* State = Controller->GetWorld()->GetGameState<AGHGalaxyGameState>();
     TerrainMaterial.Reset(LoadObject<UMaterialInterface>(nullptr,
@@ -180,6 +177,7 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
     }
     if (Hotbar && bWalking)
         Hotbar->Refresh(ActiveEntry());
+    UpdateCombatFocus();
     if (bAiming && (!IsMouseLook() || !HasAimWeapon())) SetAim(false);
     if (MeleeId) UpdateMelee();
     BowTarget.Reset();
@@ -209,10 +207,12 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
             if (IsMouseLook() && !bBuilding && Walker->HeldItem() == EGHHeldItem::Bow)
             {
                 AGHBeast* Target = nullptr;
-                const FVector Direction = BowAim(&Target);
+                FVector Point = FVector::ZeroVector;
+                const FVector Direction = BowAim(&Target, &Point);
                 const auto& Seat = Walker->Mount();
                 bOutsideBowSeat = Seat.IsMounted() && !Seat.AllowsBow(Direction);
                 if (!bOutsideBowSeat) BowTarget = Target;
+                Walker->Hands().PreviewBow(Direction, float(AimAlpha), Point);
                 if (bBowHeld) Walker->Hands().AimBow(Direction);
             }
             ArrowFlash = FMath::Max(0.f, ArrowFlash - DeltaSeconds);
@@ -284,7 +284,8 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
             const FVector Up = -Walker->GetCharacterMovement()->GetGravityDirection();
             const double Vertical = Walker->GetCharacterMovement()->IsFlying() ?
                 HeldKeys.Contains(EKeys::SpaceBar) - HeldKeys.Contains(EKeys::C) : 0.;
-            Walker->AddMovementInput((Heading * Forward + Up.Cross(Heading) * Right + Up * Vertical).GetSafeNormal());
+            const FVector Facing = CombatForward();
+            Walker->AddMovementInput((Facing * Forward + Up.Cross(Facing) * Right + Up * Vertical).GetSafeNormal());
             return;
         }
     }
@@ -379,7 +380,11 @@ bool SGHPlanetView::HasTerrainTool() const
 FVector2D SGHPlanetView::AimPoint() const
 {
     const auto& Geo = GetCachedGeometry();
-    return IsMouseLook() && !StrokeStart ? FVector2D(Geo.LocalToAbsolute(Geo.GetLocalSize() * .5f)) : LastPoint;
+    if (!IsMouseLook() || StrokeStart) return LastPoint;
+    // 长弓的绘制、预览和松弦共用偏上的瞄准点，其他工具仍走视口中心。
+    const bool bBow = Walker.IsValid() && Walker->HeldItem() == EGHHeldItem::Bow;
+    const FVector2f Anchor(.5f,bBow ? .45f : .5f);
+    return FVector2D(Geo.LocalToAbsolute(FVector2f(Geo.GetLocalSize()) * Anchor));
 }
 
 bool SGHPlanetView::HasAimWeapon() const
@@ -393,13 +398,20 @@ bool SGHPlanetView::HasAimWeapon() const
 void SGHPlanetView::SetAim(bool bEnable)
 {
     bAiming = bEnable && HasAimWeapon();
-    if (Walker.IsValid()) Walker->SetAiming(bAiming);
+    if (Walker.IsValid())
+    {
+        // 防御和锁定仍可面向目标侧移，镜头不进入瞄准状态。
+        Walker->SetAiming(bAiming || GuardLife || LockedTarget.IsValid());
+        if (!bAiming) Walker->Hands().PreviewBow(FVector::ZeroVector, 0.f);
+    }
 }
 
 FReply SGHPlanetView::MouseLook(bool bEnable)
 {
+    SetSwordGuard(false);
     if (!bEnable || bBuilding)
     {
+        if (LockedEncounter) SetCombatTarget(nullptr);
         CancelMelee();
         CancelBowInput();
     }
@@ -478,10 +490,11 @@ FReply SGHPlanetView::LeaveHome()
     return Reply;
 }
 
-FVector SGHPlanetView::BowAim(AGHBeast** OutHit) const
+FVector SGHPlanetView::BowAim(AGHBeast** OutHit, FVector* OutPoint) const
 {
-    if (!Camera.IsValid() || !Walker.IsValid()) return FVector::ZeroVector;
-    return Walker->Hands().SightDirection(Camera->GetActorLocation(),Camera->GetActorForwardVector(),OutHit);
+    FVector Eye, Aim;
+    if (!Walker.IsValid() || !Player.IsValid() || !AimRay(AimPoint(), Eye, Aim)) return FVector::ZeroVector;
+    return Walker->Hands().SightDirection(Eye, Aim, OutHit, OutPoint);
 }
 
 void SGHPlanetView::CancelBowInput()
@@ -517,7 +530,7 @@ void SGHPlanetView::UpdateMelee()
     if (View.Frame.PressId != MeleeId || View.HeldMs < 0)
     {
         // 超时、切换装备、拒绝或疾步已结束这次按压。保留物理归属直到松键。
-        if (View.Frame.PressId == MeleeId) NotifyMelee(INVTEXT("蓄力已超时，请重新按下左键"));
+        if (View.Frame.PressId == MeleeId) NotifyMelee(INVTEXT("按住时间过长，请重新按下左键"));
         MeleeId = 0;
         bReleaseMelee = bMeleeDash = false;
         return;
@@ -538,18 +551,6 @@ void SGHPlanetView::UpdateMelee()
             Journal->Send(EGHAction::ReleaseCharge, MeleeId);
         MeleeId = 0;
         bReleaseMelee = false;
-        return;
-    }
-
-    if (View.Frame.Motion != EGHMotion::Charge) return;
-    const int64 Age = View.HeldMs;
-    const auto& Timing = View.Frame.Timing;
-    const uint8 Cue = Age >= Timing.FullMs ? 2 : Age >= Timing.HeavyMs ? 1 : 0;
-    if (Cue > MeleeCue)
-    {
-        MeleeCue = Cue;
-        if (MeleePing.IsValid())
-            UGameplayStatics::PlaySound2D(Player.Get(), MeleePing.Get(), float(GH::Debug::Read(Player->GetWorld(), EGHParam::MeleeVolume)), Cue == 2 ? .88f : .33f);
     }
 }
 
@@ -593,15 +594,20 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
             }
             return FReply::Handled();
         }
-        if (bMeleeHeld || !Walker->IsLocallyControlled() || Walker->Mount().IsMounted()) return FReply::Handled();
+        if (bMeleeHeld || GuardLife || Walker->Actions().Current() == EGHMotion::Guard ||
+            !Walker->IsLocallyControlled() || Walker->Mount().IsMounted()) return FReply::Handled();
         bMeleeHeld = true;
         MeleeNoticeUntil = 0.;
         auto* Journal = Player->FindComponentByClass<UGHJourney>();
         if (Journal)
         {
             const auto* Camp = Journal->State().Camp.Get();
-            auto* Target = GH::Melee::SelectTarget(*Walker.Get(), IsValid(Camp) ? Camp->Beast.Get() : nullptr);
-            MeleeCue = 0;
+            // 锁定距离大于可攻击距离。够不到时照常空挥，不改打旁边的兽。
+            AGHBeast* Target = LockedTarget.Get();
+            if (!LockedEncounter)
+                Target = GH::Melee::SelectTarget(*Walker.Get(), IsValid(Camp) ? Camp->Beast.Get() : nullptr);
+            else if (Target && (Target->Encounter() != LockedEncounter || !Target->Health() || !Target->CanReach(*Walker.Get())))
+                Target = nullptr;
             MeleeId = Journal->Send(EGHAction::Charge, 0, Target);
         }
         return FReply::Handled();
@@ -623,7 +629,9 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
             return Orbit.UseHighPrecisionMouseMovement(SharedThis(this)).LockMouseToWidget(SharedThis(this));
         }
         auto Reply = IsMouseLook() ? FReply::Handled() : MouseLook(true);
-        if (CameraDistance <= 850 && HasAimWeapon())
+        if (Walker.IsValid() && Walker->HeldItem() == EGHHeldItem::Sword && !bBuilding && !bBlueprintOrbit)
+            SetSwordGuard(true);
+        else if (CameraDistance <= 850 && HasAimWeapon())
             SetAim(!bAiming || !Preferences->On(Setting::AimToggle));
         return Reply;
     }
@@ -666,6 +674,11 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
 FReply SGHPlanetView::PointerUp(const FPointerEvent& Mouse)
 {
     if (BlueprintActive() && !bToolOrbit) return FReply::Handled();
+    if (Mouse.GetEffectingButton() == EKeys::RightMouseButton && GuardLife)
+    {
+        SetSwordGuard(false);
+        return FReply::Handled();
+    }
     if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton && bBowHeld)
     {
         bBowHeld = false;
@@ -740,6 +753,8 @@ FReply SGHPlanetView::PointerUp(const FPointerEvent& Mouse)
 
 void SGHPlanetView::OnMouseCaptureLost(const FCaptureLostEvent&)
 {
+    SetSwordGuard(false);
+    if (LockedEncounter) SetCombatTarget(nullptr);
     CancelBowInput();
     CancelMelee();
     if (PressedEntry) ResetEntryDrag();
@@ -761,7 +776,8 @@ void SGHPlanetView::RotateView(FVector2D Delta)
     if (Preferences->On(Setting::InvertY)) Delta.Y=-Delta.Y;
     const double Sensitivity = Preferences->Get(Setting::Sensitivity) *
         (bAiming ? Preferences->Get(Setting::AimSensitivity) : 1.);
-    Heading = Heading.RotateAngleAxis(FMath::RadiansToDegrees(Delta.X * .006 * Sensitivity), Up);
+    if (!LockedTarget.IsValid())
+        Heading = Heading.RotateAngleAxis(FMath::RadiansToDegrees(Delta.X * .006 * Sensitivity), Up);
     // 施工时远处的落点对俯角更敏感，浅俯角放慢微调，近处加快向前推的响应。
     double PitchScale = Preferences->Get(Setting::Vertical);
     if (IsMouseLook() && (bBuilding || HasTerrainTool()) && CurrentDistance <= 850.)
@@ -931,10 +947,8 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
     const auto Transport = FQuat::FindBetweenNormals(PreviousUp,Up);
     Heading = FVector::VectorPlaneProject(Transport.RotateVector(Heading),Up).GetSafeNormal();
     PreviousUp = Up;
-    const FQuat Frame = FRotationMatrix::MakeFromXZ(Heading, Up).ToQuat();
     const auto Tune = [this](EGHParam Id) { return GH::Debug::Read(Walker->GetWorld(), Id); };
     Elevation = FMath::Clamp(Elevation,Tune(EGHParam::PitchLow),Tune(EGHParam::PitchHigh));
-    const FQuat Look = Frame * FRotator(Elevation,0,0).Quaternion();
 
     // 对数空间阻尼使从近景到整星的滚轮响应一致。焦点按行星半径从角色过渡到球心。
     const double LogDelta = FMath::Loge(CameraDistance/CurrentDistance);
@@ -943,12 +957,34 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
     const double Scale = FMath::Max(1., Terrain->Radius()/30.);
     const double Focus = FMath::SmoothStep(3500.*Scale,12500.*Scale,CurrentDistance);
     // 朝向随 UE 移动包发送，瞄准时可侧移、倒退而不转身。
-    if (Player.IsValid()) Player->SetControlRotation(Heading.Rotation());
-    AimAlpha = FMath::FInterpTo(AimAlpha,bAiming ? 1. : 0.,DeltaSeconds,Tune(EGHParam::AimInterp));
-    const double Distance = FMath::Lerp(CurrentDistance,FMath::Min(CurrentDistance,Tune(EGHParam::CameraArm)),AimAlpha);
-    // 拖放或切换光标模式时保持同一肩侧视点，避免同一个屏幕坐标在下一帧偏移半米。
-    const double Shoulder = (Tune(EGHParam::Shoulder) + 12.*AimAlpha) * FMath::SmoothStep(75.,150.,Distance);
-    const FVector Target = Walker->GetActorLocation() + Up*(Tune(EGHParam::CameraHeight) + 14.*AimAlpha);
+    const FVector Facing = CombatForward();
+    if (Player.IsValid()) Player->SetControlRotation(Facing.Rotation());
+    const double AimSpeed = Tune(EGHParam::AimInterp);
+    AimAlpha = FMath::FInterpTo(AimAlpha,bAiming ? 1. : 0.,DeltaSeconds,AimSpeed);
+
+    // 装备弓或枪时就切到右肩上方，给弓身和拉弦肘留出空间。贴身视角逐渐收回偏移。
+    // 肩位和高度与右键变焦分开，瞄准时只沿原视线推近，避免近处目标横移。
+    const double RangedView = HasAimWeapon() ? FMath::SmoothStep(100.,230.,CurrentDistance) : 0.;
+    RangedAlpha = FMath::FInterpTo(RangedAlpha,RangedView,DeltaSeconds,AimSpeed);
+    const double AimDistance = Tune(EGHParam::CameraArm) + 40.*RangedAlpha;
+    const double Distance = FMath::Lerp(CurrentDistance,FMath::Min(CurrentDistance,AimDistance),AimAlpha);
+    const double Shoulder = Tune(EGHParam::Shoulder)*(1. + .6*RangedAlpha) * FMath::SmoothStep(75.,150.,Distance);
+    const double Height = Tune(EGHParam::CameraHeight) + 18.*RangedAlpha;
+    const FVector Target = Walker->GetActorLocation() + Up*Height;
+    if (const auto* Beast = LockedTarget.Get())
+    {
+        // 人物直接朝向目标，镜头沿地表最短转角跟进。持弓时补偿右肩偏移，俯仰由鼠标控制。
+        double Turn = FMath::Atan2(Facing.Dot(Up.Cross(Heading)),Facing.Dot(Heading));
+        if (Walker->HeldItem() == EGHHeldItem::Bow)
+        {
+            const FVector Delta = FVector::VectorPlaneProject(Beast->GetActorLocation()-Target,Up);
+            Turn -= FMath::Asin(FMath::Clamp(Shoulder/FMath::Max(1.,Delta.Size()),-.8,.8));
+        }
+        Turn = FMath::UnwindRadians(Turn) * (1. - FMath::Exp(-AimSpeed*DeltaSeconds));
+        Heading = FQuat(Up,Turn).RotateVector(Heading);
+    }
+    const FQuat Frame = FRotationMatrix::MakeFromXZ(Heading, Up).ToQuat();
+    const FQuat Look = Frame * FRotator(Elevation,0,0).Quaternion();
     // 锁定施工时抬高机位。释放光标保留当前构图，直接用背包拖放则沿用原视角。
     if (!bBuilding && !HasTerrainTool()) bWorkView = false;
     else if (IsMouseLook()) bWorkView = true;
@@ -1230,6 +1266,8 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
             }
         return FReply::Handled();
     }
+    if (bWalking && !bBagOpen && Key == EKeys::Q && !Event.IsRepeat() && CycleCombatTarget())
+        return FReply::Handled();
     if (bWalking && !bBagOpen && Key == EKeys::E && !Event.IsRepeat())
     {
         const auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>();
@@ -1259,6 +1297,11 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     if (Key == EKeys::Escape)
     {
         if (Event.IsRepeat()) return FReply::Handled();
+        if (LockedEncounter)
+        {
+            SetCombatTarget(nullptr);
+            return FReply::Handled();
+        }
         if (StrokeStart) return MouseLook(IsMouseLook());
         bMenuLook=IsMouseLook();
         bInitialCursor=Preferences->On(Setting::Cursor);
@@ -1898,6 +1941,8 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
 
 void SGHPlanetView::ClearWalkInput()
 {
+    SetSwordGuard(false);
+    if (LockedEncounter) SetCombatTarget(nullptr);
     CancelBowInput();
     CancelMelee();
     if (Walker.IsValid()) Walker->Actions().ClearBuffer();

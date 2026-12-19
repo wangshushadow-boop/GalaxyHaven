@@ -333,7 +333,7 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
     const bool bGuard = E.Outcome==O::Blocked || E.Outcome==O::Parried || E.Outcome==O::GuardBroken;
     if (!bGuard && E.Applied<=0 && E.Absorbed<=0) return;
     const int32 Grade = E.Outcome==O::GuardBroken || E.Tier>=2 ? 2 :
-        bIncoming || bArrowHit || E.Combo==3 || E.Tier==1 ? 1 : 0;
+        bIncoming || bArrowHit || E.Combo==GH::Melee::LightSteps(E.bSword) || E.Tier==1 ? 1 : 0;
     const bool bFresh = LastAge <= Value(P::FreshMs);
     const float Stop = bFresh ? Value(Grade==2 ? P::StrongStopMs : Grade==1 ? P::MidStopMs : P::WeakStopMs) : 0.f;
     const float Hold = Stop*.001f*Value(P::VictimStopScale);
@@ -361,13 +361,22 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
     }
     else if (!E.bDowned && Late<React)
     {
-        const FVector Local = Pawn.GetActorQuat().UnrotateVector(E.Normal);
+        // 反击接触点是服务器命中时的角色局部坐标。网络延迟期间角色转身也不改变来袭方向。
+        const FVector Local = E.LocalPoint.IsNearlyZero() ? Pawn.GetActorQuat().UnrotateVector(E.Normal) : FVector(E.LocalPoint);
+        Source.ReactionClip = NAME_None;
+        if (E.Applied > 0 && (E.Outcome == O::Hit || E.Outcome == O::GuardBroken))
+        {
+            Source.ReactionClip = FMath::Abs(Local.X) >= FMath::Abs(Local.Y)
+                ? (Local.X >= 0 ? TEXT("HitFront") : TEXT("HitBack"))
+                : (Local.Y >= 0 ? TEXT("HitRight") : TEXT("HitLeft"));
+        }
         const float Scale = E.Outcome==O::Parried ? -.5f : E.Outcome==O::Blocked ? .5f :
             E.Outcome==O::GuardBroken ? 1.5f : 1.f;
         Source.Reaction = FVector2f(Local.X,Local.Y).GetSafeNormal()*Scale;
         if (Source.Reaction.IsNearlyZero()) Source.Reaction.X = Scale;
         Source.ReactionAt = Now-Late;
-        Source.Duration = React;
+        // 方向片长 0.8 秒，沿用回弹时长参数对播放速度的调节。
+        Source.Duration = Source.ReactionClip.IsNone() ? React : React * (.8f/.24f);
         Source.Hold = Hold;
         ++Counts.Reactions;
     }
@@ -415,10 +424,30 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
     Cue.LocalPoint = E.LocalPoint;
     Cue.bIncoming = bIncoming;
     Cue.bSword = E.bSword;
+    if (E.bSword)
+    {
+        Cue.bHeavy = E.Tier > 0;
+        // 命中沿本刀最近一次有效的剑尖运动方向切开。远端尚未采到剑轨时按出招方向补足。
+        const FVector Across = Pawn.GetActorRightVector() * (E.Combo%2 ? -1. : 1.);
+        Cue.Slash = (Across - Pawn.GetActorUpVector() * (Cue.bHeavy ? 1.5 : .45)).GetSafeNormal();
+        const FBlade* Next = nullptr;
+        for (int32 I=Blades.Num()-1; I>=0; --I)
+        {
+            const auto& B = Blades[I];
+            if (B.Pawn.Get()!=&Pawn || B.Life!=E.Life || B.Instance!=E.Instance) continue;
+            if (Next && FVector::DistSquared(Next->Tip,B.Tip)>16.)
+            {
+                Cue.Slash = (Next->Tip-B.Tip).GetSafeNormal();
+                break;
+            }
+            Next = &B;
+        }
+    }
     Cue.bGuard = bGuard;
     Cue.bDowned = E.bDowned;
     Cue.Start = Now-Late;
     Cue.Burst = Burst;
+    if (E.bSword) Cue.Burst *= Cue.bHeavy ? 1.8f : 1.5f;
     Cue.Number = Number;
     Cue.Size = Strength*Value(P::EffectScale);
     Cue.Rise = Value(P::NumberRiseCm);
@@ -449,7 +478,7 @@ FGHImpactPose UGHImpactRouter::Pose(AGHPlanetCharacter& Pawn, const FGHActionVie
         {
             Source->Swing = Key;
             Sound(Frame.bSword ? EAudio::Slash : EAudio::Swing,Pawn.GetActorLocation(),
-                Frame.Tier>=2 ? 2 : Frame.Combo==3 || Frame.Tier==1 ? 1 : 0,Pawn.IsLocallyControlled());
+                Frame.Tier>=2 ? 2 : Frame.Combo==GH::Melee::LightSteps(Frame.bSword) || Frame.Tier==1 ? 1 : 0,Pawn.IsLocallyControlled());
         }
     }
     if (!Source || Source->Life!=View.Life) return PoseData;
@@ -468,6 +497,9 @@ FGHImpactPose UGHImpactRouter::Pose(AGHPlanetCharacter& Pawn, const FGHActionVie
         const float Weight = (1.f-T*T)*Value(EGHParam::AnimReactWeight);
         PoseData.Back = Source->Reaction.X*Weight;
         PoseData.Side = Source->Reaction.Y*Weight;
+        PoseData.ReactionClip = Source->ReactionClip;
+        PoseData.ReactionPhase = T;
+        PoseData.ReactionWeight = FMath::Min(1.f,Weight/.35f);
     }
     return PoseData;
 }

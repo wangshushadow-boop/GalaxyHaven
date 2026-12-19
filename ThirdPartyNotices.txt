@@ -1,3 +1,9 @@
+Quaternius — Universal Animation Library 2 (Standard)
+Sword_Regular_Combo, Sword_Heavy_Combo
+https://quaternius.itch.io/universal-animation-library-2
+CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
+
 FastNoiseLite 1.1.1
 https://github.com/Auburn/FastNoiseLite/tree/v1.1.1/Cpp
 

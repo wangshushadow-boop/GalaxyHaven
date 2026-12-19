@@ -37,7 +37,6 @@ GH_PARAM(RockImpactSpeed, TEXT("Building.RockImpactSpeed"), TEXT("岩块撞击�
 GH_PARAM(FoundationImpactSpeed, TEXT("Building.FoundationImpactSpeed"), TEXT("地基撞击门槛"), TEXT("Physics"), TEXT("cm/s"), 650, 1, 10000, 10, false, TEXT("下一步"))
 GH_PARAM(MaxImpulseSpeed, TEXT("Building.MaxImpulseSpeed"), TEXT("冲量限速"), TEXT("Physics"), TEXT("cm/s"), 900, 0, 10000, 10, false, TEXT("下一步"))
 GH_PARAM(ImpactTargetsPerStep, TEXT("Building.ImpactTargetsPerStep"), TEXT("每步受击预算"), TEXT("Physics"), TEXT("个"), 8, 1, 128, 1, true, TEXT("下一步"))
-GH_PARAM(MeleeVolume, TEXT("Audio.MeleeVolume"), TEXT("蓄力提示音量"), TEXT("Audio"), TEXT("倍"), 0.25, 0, 1, 0.01, false, TEXT("本机"))
 GH_PARAM(CameraArm, TEXT("Camera.AimDistanceCm"), TEXT("瞄准臂长"), TEXT("Camera"), TEXT("cm"), 215, 50, 850, 5, false, TEXT("本机"))
 GH_PARAM(CameraHeight, TEXT("Camera.HeightCm"), TEXT("相机目标高度"), TEXT("Camera"), TEXT("cm"), 25, -100, 300, 1, false, TEXT("本机"))
 GH_PARAM(CameraRecover, TEXT("Camera.RecoverSpeed"), TEXT("贴墙回位"), TEXT("Camera"), TEXT("/s"), 10, 1, 100, 1, false, TEXT("本机"))

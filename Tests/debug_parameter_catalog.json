@@ -533,19 +533,6 @@
       ]
     },
     {
-      "id": "MeleeVolume",
-      "key": "Audio.MeleeVolume",
-      "label": "蓄力提示音量",
-      "domain": "Audio",
-      "unit": "倍",
-      "policy": "本机",
-      "definition": "GHBuildParams.inl",
-      "scenario": "Actions",
-      "consumers": [
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
-      ]
-    },
-    {
       "id": "CameraArm",
       "key": "Camera.AimDistanceCm",
       "label": "瞄准臂长",

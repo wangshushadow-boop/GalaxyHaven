@@ -41,6 +41,9 @@ namespace GH::Animation
         FPosePlan Plan;
         FName Clip;
         FName Reason;
+        FName ReactionClip;
+        float ReactionPhase = 0, ReactionWeight = 0;
+        bool bSwordSequence = false;
         float Weight = 0;
         float Phase = 0;
         float CorrectionMs = 0;

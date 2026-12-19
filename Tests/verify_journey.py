@@ -391,7 +391,8 @@ def verify_peers(session, case):
         for peer in ("Client1", "Client2"):
             data = (session / (peer + ".log")).read_text(encoding="utf-8", errors="replace")
             ids.append(re.findall(r"PoseMix combo=(\d) origin=(\d+) seq=\d+ clip=\w+", data))
-        if ids[0] != ids[1] or [n for n, _ in ids[0]] != ["1", "2", "3"]:
+        expected = ["1", "2", "3", "4"] if case == "WeaponArt" else ["1", "2", "3"]
+        if ids[0] != ids[1] or [n for n, _ in ids[0]] != expected:
             print("预测和观察端的出招来源不一致", ids)
             return False
     if case in BUILDING:
@@ -418,7 +419,7 @@ def verify_peers(session, case):
         "WorkPose": (r"WorkPose (local|remote) OK", ["local", "remote"]),
         "PlayerSettings": (r"NetworkPlayerSettings OK fov=(\d+)", ["106", "83"]),
         "Hotbar": (r"NetworkHotbar OK slot8=(Beam|Roof)", ["Beam", "Roof"]),
-        "WeaponArt": (r"NetworkWeaponArt OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "4")]),
+        "WeaponArt": (r"NetworkWeaponArt OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "5")]),
         "PoseMix": (r"NetworkPoseMix OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "4")]),
         "PoseFallback": (r"NetworkPoseFallback (OK)", ["OK", "OK"]),
         "WildCombat": (r"NetworkWildCombat OK attacker=(\d) hits=(\d+) hp=\d+ generation=2",
@@ -427,7 +428,7 @@ def verify_peers(session, case):
         "HitFeedback": (r"NetworkHitFeedback OK first=(\d) own=2 remote=2 miss=2 hp=40", ["0", "1"]),
         "HitRace": (r"NetworkHitRace OK first=(\d)", ["0", "1"]),
         "HitControl": (r"NetworkHitControl OK attacker=(\d) hits=2 interrupted=1", ["0", "1"]),
-        "AirCombo": (r"NetworkAirCombo OK sword=(\d) local=123 remote=123", ["0", "1"]),
+        "AirCombo": (r"NetworkAirCombo OK sword=(\d) unarmed=123 light=1234 heavy=1234 clips=ff", ["0", "1"]),
         "MeleeInput": (r"NetworkMeleeInput OK driver=(\d) combo=123 hp=0", ["0", "1"]),
         "MeleeCancel": (r"NetworkMeleeCancel OK driver=(\d) shots=0", ["0", "1"]),
         "ArcheryInput": (r"NetworkArcheryInput OK driver=(\d) shots=1 hp=80", ["0", "1"]),
@@ -645,7 +646,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         if case == "DebugInspect" and os.environ.get("GH_POSE_BUDGET") == "1":
             args.append("-GHPoseBudget")
         if name.startswith("Client") and (case == "Hotbar" or (
-                case in ("HitFeedback", "HitControl", "MeleeInput", "MeleeCancel", "PoseMix", "WorkPose", "WeaponArt", "Archery", "ArcheryInput", "ArcheryParty", "WildArchery", "PackActions") and os.environ.get("GH_POSE_FRAMES") == "1")):
+                case in ("AirCombo", "HitFeedback", "HitControl", "MeleeInput", "MeleeCancel", "PoseMix", "WorkPose", "WeaponArt", "Archery", "ArcheryInput", "ArcheryParty", "WildArchery", "PackActions") and os.environ.get("GH_POSE_FRAMES") == "1")):
             args.append(f"-GHPoseFrames={session / name}")
             if case == "HitFeedback":
                 args.append("-GHDebugTools")
@@ -715,7 +716,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             flags.append("-GHWildArchery")
         elif case in ("WildCombat", "HitControl"):
             flags.append("-GHWildCombatTest")
-        elif case in ("HitFeedback", "HitDebug", "HitRace", "MeleeInput", "MeleeCancel", "Actions", "PoseMix", "ArcheryInput", "ArcheryParty", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt"):
+        elif case in ("AirCombo", "HitFeedback", "HitDebug", "HitRace", "MeleeInput", "MeleeCancel", "Actions", "PoseMix", "ArcheryInput", "ArcheryParty", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt"):
             flags.append("-GHArcheryRange")
         elif case in JOURNEY or case in ("WorkPose", "ToolPose", "PoseFallback", "Wildlife",
                                          "PlayerSettings", "Hotbar", "PlacementInput", "DragWall"):

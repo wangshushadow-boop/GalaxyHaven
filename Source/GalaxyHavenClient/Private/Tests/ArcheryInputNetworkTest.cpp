@@ -136,6 +136,9 @@ namespace GH::ArcheryInput
                 return false;
             case EStep::Aim:
                 if (Camera->GetCameraComponent()->FieldOfView > BaseFov-10. || !Aim(*PC,Target)) return false;
+                if (Hands.BowSightWeight()<=0.f || Hands.BowPoseDirection().IsNearlyZero() ||
+                    Hands.DrawingBow() || Arrows!=30 || Hands.BowShots()!=0)
+                    return Fail(TEXT("右键瞄准应举弓且不蓄力、不扣箭"));
                 if (!Mouse(EKeys::LeftMouseButton,true) || !Hands.DrawingBow())
                     return Fail(TEXT("准星瞄准后未拉弓"));
                 Step = EStep::Draw;

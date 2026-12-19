@@ -44,7 +44,7 @@ FIntPoint FGHMeleeRules::Window(uint8 Tier, uint8 Combo) const
     using GH::Melee::EStage;
     switch (EStage(Tier))
     {
-    case EStage::Tap: return Combo == 3 ? Third : Tap;
+    case EStage::Tap: return Combo == GH::Melee::LightSteps(Shape.bSword) ? Third : Tap;
     case EStage::Light: return Light;
     case EStage::Heavy: return Heavy;
     case EStage::Full: return Full;
@@ -57,7 +57,7 @@ FGHMeleeControl FGHMeleeRules::Control(uint8 Tier, uint8 Combo) const
     using GH::Melee::EStage;
     if (Tier >= uint8(EStage::Heavy)) return Strong;
     if (Tier == uint8(EStage::Light)) return Mid;
-    if (Combo != 3) return Weak;
+    if (Combo != GH::Melee::LightSteps(Shape.bSword)) return Weak;
     auto Result = Mid;
     Result.bInterrupt = true;
     return Result;
@@ -169,7 +169,7 @@ bool UGHActions::TryStartMelee(AGHBeast* Beast, EGHMotion Move)
         Active.Life = LifeId;
         Active.Encounter = Beast->Encounter();
         Active.Target = Beast;
-        Active.Power = bHeavy ? Rules.Power(Frame.StartedMs - Authoritative.PressedMs) : Rules.Damage[Frame.Combo - 1];
+        Active.Power = bHeavy ? Rules.Power(Frame.StartedMs - Authoritative.PressedMs) : Rules.TapPower(Frame.Combo);
         Active.Shape = Rules.Melee.Shape;
         Active.Control = Rules.Melee.Control(Frame.Tier, Frame.Combo);
     }

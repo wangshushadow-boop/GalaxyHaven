@@ -28,7 +28,9 @@ def mapping(manifest):
         for key in ("sourcePack", "source", "sourceSkeleton"):
             if not re.fullmatch("[A-Za-z0-9_]+(?:/[A-Za-z0-9_]+)*", clip[key]):
                 raise ValueError(f"{name} 无效来源路径")
-        if (clip["type"] != "AnimSequence" or clip["retarget"] != "QuinnLocal" or
+        reaction = clip["retarget"] == "UE4Reaction" and clip["mask"] == "Upper" and name in (
+            "HitFront", "HitBack", "HitLeft", "HitRight")
+        if (clip["type"] != "AnimSequence" or (clip["retarget"] != "QuinnLocal" and not reaction) or
                 clip["mask"] not in ("Upper", "Partial", "Full") or type(clip["loop"]) is not bool or
                 not 0 <= clip["range"][0] < clip["range"][1] <= 1):
             raise ValueError(f"{name} 采样方式错误")
@@ -101,9 +103,11 @@ def bake_clip(u, manifest, clip, mesh, skeleton, ref, result):
     result["skeleton"] = original.get_path_name()
     if result["skeleton"].split(".")[0] != "/Game/" + clip["sourceSkeleton"]:
         raise ValueError("来源骨架与清单不符")
-    check_reference(poses, poses.get_reference_pose(original), ref, result)
+    reaction = clip["retarget"] == "UE4Reaction"
     options = u.AnimPoseEvaluationOptions()
-    options.set_editor_property("optional_skeletal_mesh", mesh)
+    if not reaction:
+        check_reference(poses, poses.get_reference_pose(original), ref, result)
+        options.set_editor_property("optional_skeletal_mesh", mesh)
     start, end = [value * source.get_play_length() for value in clip["range"]]
     length = end - start
     rate = manifest["rate"]
@@ -131,7 +135,14 @@ def bake_clip(u, manifest, clip, mesh, skeleton, ref, result):
             base = poses.get_bone_pose(ref, bone)
             keys = [poses.get_bone_pose(frame, bone) for frame in frames]
             positions = [base.translation] * len(keys)
-            if str(bone) == "pelvis":
+            if reaction:
+                # UE4 受击只取相对首帧的上身旋转，保留 Quinn 骨长和持械姿势。
+                # 播放端以首帧为基准叠加，缺少的脊椎和颈部关节沿用角色姿势。
+                if str(bone) not in ("spine_01", "spine_02", "spine_03", "neck_01", "head",
+                                     "clavicle_l", "clavicle_r", "upperarm_l", "upperarm_r",
+                                     "lowerarm_l", "lowerarm_r", "hand_l", "hand_r"):
+                    continue
+            elif str(bone) == "pelvis":
                 positions = [k.translation for k in keys]
                 if name == "Roll":
                     # 原片后半段骨盆中心最低到 -4 cm，给贴地翻身留出臀部厚度。
@@ -188,6 +199,7 @@ def prepare():
     import workspace
     root = workspace.ROOT
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--only", nargs="+", help="只更新指定的动作，不替换其他本地资源")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="检查清单和运行时映射，显示本地资源可用性")
     mode.add_argument("--write-map", action="store_true", help="更新客户端只读映射")
@@ -200,6 +212,11 @@ def prepare():
         return
     if table.read_text(encoding="utf-8") != generated:
         raise ValueError("动作清单与客户端不一致，请检查后用 --write-map 更新")
+    if options.only:
+        missing = set(options.only) - {clip["id"] for clip in manifest["clips"]}
+        if missing:
+            raise ValueError(f"找不到动作 {sorted(missing)}")
+        manifest["clips"] = [clip for clip in manifest["clips"] if clip["id"] in options.only]
     # 只复制来源项目中需要的根目录，保留包名。缺少可选来源不影响其他素材。
     folders = {}
     available = []
@@ -263,7 +280,9 @@ def prepare():
                 print(clip["id"], exc)
                 continue
             print(clip["id"], row["frames"], "帧", target)
-        report.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+        merged = json.loads(report.read_text(encoding="utf-8")) if options.only and report.exists() else {}
+        merged.update(results)
+        report.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
         print("动作验证报告", report)
         if any("error" in row for row in results.values()):
             raise SystemExit(1)

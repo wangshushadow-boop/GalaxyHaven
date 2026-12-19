@@ -17,7 +17,8 @@ class AnimationCatalogTest(unittest.TestCase):
         table = animations.mapping(self.manifest)
         self.assertEqual((ROOT / animations.MAPPING).read_text(encoding="utf-8"), table)
         self.assertEqual({c["id"] for c in self.manifest["clips"]},
-                         {"Mine", "Pickup", "Place", "Carry", "Roll", "Strike1", "Strike2", "Strike3", "Heavy"})
+                         {"Mine", "Pickup", "Place", "Carry", "Roll", "Strike1", "Strike2", "Strike3", "Heavy",
+                          "HitFront", "HitBack", "HitLeft", "HitRight"})
         for clip in self.manifest["clips"]:
             self.assertNotIn(clip["sourcePack"], table)
             self.assertNotIn(clip["source"], table)

@@ -93,6 +93,16 @@ public:
     bool DrawingBow() const { return Bow.Request > 0; }
     float BowCharge() const;
     FVector BowDirection() const { return Bow.Direction; }
+    // 右键尚未拉弦时的本地举弓，不启动射击、扣箭或发送方向包。
+    void PreviewBow(FVector Direction, float Weight, FVector Point = FVector::ZeroVector)
+    {
+        Sight = Direction;
+        SightWeight = Weight;
+        SightPoint = Point;
+    }
+    const FVector* BowSightPoint() const { return Sight.IsNearlyZero() ? nullptr : &SightPoint; }
+    float BowSightWeight() const { return SightWeight; }
+    FVector BowPoseDirection() const { return SightWeight > 0 && !DrawingBow() ? Sight : FVector(Bow.Direction); }
     int32 BowShots() const { return Shots; }
     int32 BowRequest() const { return Bow.Request; }
     bool ArrowReady() const;
@@ -101,7 +111,7 @@ public:
     FText BowNotice() const;
     void NotifyBow(const FText& Message);
     FVector BowOrigin() const;
-    FVector SightDirection(FVector Eye, FVector Aim, AGHBeast** OutHit = nullptr) const;
+    FVector SightDirection(FVector Eye, FVector Aim, AGHBeast** OutHit = nullptr, FVector* OutPoint = nullptr) const;
     // 释放与取消共用同一可靠通道，重复或过期编号不再生效。
     UFUNCTION(Server, Reliable)
     void ServerEndBow(int32 Request, bool bShoot, FVector_NetQuantizeNormal Direction);
@@ -153,6 +163,9 @@ private:
     uint16 AimSample = 0;
     double NextAim = 0, NextShot = 0, ReleasedAt = -1.;
     FVector SentDirection = FVector::ZeroVector;
+    FVector Sight = FVector::ZeroVector;
+    FVector SightPoint = FVector::ZeroVector;
+    float SightWeight = 0.f;
     FTimerHandle DrawWatch;
     void CheckDraw();
     EGHBowBlock DrawBlock(FVector Direction) const;

@@ -1,4 +1,5 @@
 #include "Debug/Inspect/SGHDebugInspect.h"
+#include "Action/GHActions.h"
 #include "Combat/GHImpactRouter.h"
 #include "Debug/GHDebugInspect.h"
 #include "Components/CapsuleComponent.h"
@@ -65,8 +66,9 @@ public:
     {
         Current=View;
         const auto& Move=Current.Frame;
-        bCombo=Move.Combo>0 && Move.Combo<3 && Move.ComboCloseMs>Current.AgeMs &&
-            (Move.Motion==EGHMotion::Strike || (Move.Motion==EGHMotion::Idle && View.HeldMs<0));
+        bCombo=Move.Combo>0 && Move.Combo<GH::Melee::LightSteps(Move.bSword) && Move.ComboCloseMs>Current.AgeMs &&
+            (Move.Motion==EGHMotion::Strike || Move.Motion==EGHMotion::Heavy ||
+                (Move.Motion==EGHMotion::Idle && View.HeldMs<0));
         const bool bShow=bCombo || Move.Motion==EGHMotion::Strike || Move.Motion==EGHMotion::Heavy ||
             Move.Motion==EGHMotion::Guard || Move.Motion==EGHMotion::MultiHit;
         SetVisibility(bShow ? EVisibility::HitTestInvisible : EVisibility::Collapsed);
@@ -276,7 +278,7 @@ void SGHDebugInspect::DescribePose(const UGHDebugTuning& Store)
     if (ActionPlot->GetVisibility().IsVisible())
     {
         Details+=FString::Printf(TEXT("\n白线当前 %lld ms    灰色动作时长 %d ms"),View.AgeMs,M.DurationMs);
-        if (M.Combo>0 && M.Combo<3)
+        if (M.Combo>0 && M.Combo<GH::Melee::LightSteps(M.bSword) && M.ComboCloseMs>0)
             Details+=FString::Printf(TEXT("    绿色接段 [%d, %d) ms"),M.ComboOpenMs,M.ComboCloseMs);
         if (M.EvadeFromMs>0) Details+=FString::Printf(TEXT("    蓝色闪避起点 %d ms"),M.EvadeFromMs);
     }

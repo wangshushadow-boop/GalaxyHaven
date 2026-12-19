@@ -312,8 +312,10 @@ void AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast)
     auto& Moves = Actions();
     const auto& Frame = Moves.AuthorityFrame();
     const int64 Age = Moves.Now() - Frame.StartedMs;
-    const bool bGuard = bPractice && Frame.Motion == EGHMotion::Guard && Age >= 0 && Age < Frame.DurationMs;
-    // 已获准的举盾沿用快照。配置无效时拒绝新招，普通反击仍按基准值结算。
+    // 野怪和训练兽共用正面判定，普通持剑防御不依赖训练模式。
+    const bool bGuard = Frame.Motion == EGHMotion::Guard && Age >= 0 && Age < Frame.DurationMs &&
+        (Frame.bSword ? HeldItem() == EGHHeldItem::Sword : bPractice);
+    // 已获准的防御沿用快照。配置无效时拒绝新招，普通反击仍按基准值结算。
     const FGHGuardRules DefaultGuard;
     const auto& Guard = bGuard ? Moves.Guard : Rules.Guard.Valid() ? Rules.Guard : DefaultGuard;
     const bool bFront = bGuard && Guard.Covers(GetActorLocation() - GH::Planet::HomeCenter,
@@ -323,9 +325,10 @@ void AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast)
         Moves.Current() == EGHMotion::Dash;
     const int32 Energy = Stamina();
     const int32 Poise = !bPractice ? 0 : Moves.Poise == INDEX_NONE ? Guard.InitialPoise : Moves.Poise;
-    const Defense State{bEvading, bFront, bGuard && Age < Guard.ParryMs, bGuard, Energy, Poise};
+    const Defense State{bEvading, bFront, bGuard && Age < Frame.ParryMs, bGuard, Energy, Poise};
     const int32 GuardCost = GH::Debug::Enabled() && Moves.InfiniteStaminaLife == Moves.Life() ? 0 : Guard.StaminaCost;
-    const Impact Force = bPractice ? Impact{true, true, GuardCost, Guard.ReductionBp, Guard.PoiseDamage} : Impact{};
+    const Impact Force = bPractice || bGuard ?
+        Impact{true, true, GuardCost, Guard.ReductionBp, Guard.PoiseDamage} : Impact{};
     const DamagePart Parts[]{{Power, Armor.value}};
     const auto Result = resolve_contact({Parts}, {Health()}, State, Force);
     const auto& Hit = Result.hit;

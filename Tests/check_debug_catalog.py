@@ -46,7 +46,7 @@ def definitions(path):
                        else "ArcheryParty" if path.name == "GHTrainingArcheryParams.inl"
                        else "WildArchery" if path.name == "GHWildArcheryParams.inl"
                        else "HitDebug" if path.name == "GHHitFeedbackParams.inl"
-                       else "MeleeCancel" if ident in ("MeleeWarnMs", "MeleeNoticeMs", "TimeoutMs")
+                       else "MeleeCancel" if ident in ("MeleeNoticeMs", "TimeoutMs")
                        else "MeleeInput" if key.startswith("Melee.")
                        else "DebugAnimation" if path.name == "GHAnimationParams.inl"
                        else "DebugServer" if policy == "重算" else SCENARIOS[domain])

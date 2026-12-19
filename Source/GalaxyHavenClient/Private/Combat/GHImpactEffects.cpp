@@ -1,36 +1,125 @@
 #include "Combat/GHImpactRouter.h"
 #include "Combat/GHHitProfile.h"
+#include "Action/GHActions.h"
 #include "Combat/GHBeast.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Rendering/DrawElements.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Rendering/SlateRenderer.h"
 #include "Styling/CoreStyle.h"
 
-void UGHImpactRouter::Blade(AGHPlanetCharacter& Pawn, const FGHActionView& View, float Phase, FVector Base, FVector Tip)
+namespace
 {
-    if (View.Frame.Motion!=EGHMotion::Strike && View.Frame.Motion!=EGHMotion::Heavy)
+    // 将同一帧的剑光、刀痕和碎光合成一批渐变三角形。顶点使用视口局部坐标，适配 DPI。
+    struct FSwordLight
     {
-        // 没有候选目标的练剑动作走工具时间线，也只有破风和剑轨。
-        auto& Source = Sources.FindOrAdd(&Pawn);
-        if (Source.Life!=View.Life)
+        const FGeometry& Geo;
+        TArray<FSlateVertex> Vertices;
+        TArray<SlateIndex> Indices;
+
+        explicit FSwordLight(const FGeometry& InGeo) : Geo(InGeo) {}
+
+        void Point(FVector2f P, FColor Tint, float Alpha)
         {
-            Source = {};
-            Source.Life = View.Life;
+            Tint.A = FMath::RoundToInt(255.f*FMath::Clamp(Alpha,0.f,1.f));
+            Vertices.Add(FSlateVertex::Make<ESlateVertexRounding::Disabled>(
+                Geo.GetAccumulatedRenderTransform(),P,FVector2f(.5f,.5f),Tint));
         }
-        const double Clock = GetWorld()->GetTimeSeconds();
-        if (Phase<Source.PracticePhase || Clock-Source.PracticeAt>.25)
-            Sound(EAudio::Slash,Pawn.GetActorLocation(),0,Pawn.IsLocallyControlled());
-        Source.PracticePhase = Phase;
-        Source.PracticeAt = Clock;
-    }
+
+        // 由内到外依次为透明尾、彩色光晕、白热刃线和外沿，尾端随时间收尖。
+        void Edge(FVector2f Base, FVector2f Tip, FVector2f Normal, bool bHeavy, bool bFinisher,
+            float Life, float Flash, bool bConnect)
+        {
+            const float Power = FMath::SmoothStep(.08f,.9f,Life);
+            const float Alpha = Flash*Power*(bFinisher || bHeavy ? 1.f : .93f);
+            // 光带沿剑身展开，尾端向剑尖收拢。迎着镜头挥剑时仍保留一层可见的光晕。
+            const float Width = FMath::Sqrt(Life);
+            const FVector2f Span = (Tip-Base)*((bHeavy ? .9f : .8f)*Width);
+            const FVector2f Center = Tip-Span*.5f;
+            const FVector2f Side = Normal.GetSafeNormal();
+            const FVector2f Half = Side*(.5f*FMath::Abs(FVector2f::DotProduct(Side,Span))) +
+                Normal*((bHeavy ? 29.f : 22.f)*Width);
+            const FColor Tint = bHeavy ? FColor(255,153,45) : FColor(32,188,255);
+            const FColor Rim = bHeavy ? FColor(255,233,138) : FColor(129,255,253);
+            constexpr int32 Rows = 9;
+            const int32 First = Vertices.Num();
+            Point(Center-Half,Tint,0);
+            Point(Center-Half*.72f,Tint,.32f*Alpha);
+            Point(Center-Half*.42f,Tint,.63f*Alpha);
+            Point(Center-Half*.15f,Rim,.9f*Alpha);
+            Point(Center,FColor::White,Alpha);
+            Point(Center+Half*.15f,Rim,.9f*Alpha);
+            Point(Center+Half*.42f,Tint,.63f*Alpha);
+            Point(Center+Half*.72f,Tint,.32f*Alpha);
+            Point(Center+Half,Tint,0);
+            if (!bConnect) return;
+            for (int32 I=First; I<First+Rows-1; ++I)
+                Indices.Append({SlateIndex(I-Rows),SlateIndex(I),SlateIndex(I+1),
+                    SlateIndex(I-Rows),SlateIndex(I+1),SlateIndex(I-Rows+1)});
+        }
+
+        // 四角渐隐，中心最亮。短宽的用作光晕，细长的用作切痕或飞溅的火花。
+        void Glint(FVector2f Center, FVector2f Axis, float Length, float Width, FColor Tint, float Alpha)
+        {
+            const FVector2f Side(-Axis.Y,Axis.X);
+            const int32 I = Vertices.Num();
+            Point(Center,Tint,Alpha);
+            Point(Center+Axis*Length,Tint,0);
+            Point(Center+Side*Width,Tint,0);
+            Point(Center-Axis*Length,Tint,0);
+            Point(Center-Side*Width,Tint,0);
+            for (int32 J=0; J<4; ++J)
+                Indices.Append({SlateIndex(I),SlateIndex(I+1+J),SlateIndex(I+1+(J+1)%4)});
+        }
+
+        void Impact(FVector2f Center, float Angle, float Size, float T, float Flash, bool bHeavy, int32 Grade)
+        {
+            const FVector2f Along(FMath::Cos(Angle),FMath::Sin(Angle));
+            const FVector2f Across(-Along.Y,Along.X);
+            const FColor Glow = bHeavy ? FColor(255,124,36) : FColor(53,214,255);
+            const float Fade = (1.f-T)*Flash;
+            const float Punch = Flash*FMath::Square(1.f-T);
+            const float Span = Size*(bHeavy ? 112.f : 88.f);
+            Glint(Center,Along,Span*.62f,Span*.54f,Glow,Punch*.85f);
+            Glint(Center,Along,Span*(1.f+T),Size*14.f,Glow,Fade);
+            Glint(Center,Along,Span,Size*4.f,FColor::White,Fade);
+            Glint(Center,Across,Span*.52f,Size*5.f,FColor::White,Punch);
+            const int32 Count = 9+Grade*3+(bHeavy ? 4 : 0);
+            for (int32 I=0; I<Count; ++I)
+            {
+                // 固定相位和速度，连续帧不会重新抽样导致火花抖动。
+                const float A = Angle + I*2.39996f;
+                const FVector2f D(FMath::Cos(A),FMath::Sin(A));
+                const float Speed = .46f+.1f*((I*7)%8);
+                const FVector2f P = Center + D*(Span*Speed*(.12f+T*(1.8f-T))) + FVector2f(0,Size*18.f*T*T);
+                const float Length = Size*(I%3 ? 16.f : 27.f)*(1.f-.7f*T);
+                Glint(P,D,Length,Size*4.f,I%3 ? FColor(255,169,53) : Glow,Fade);
+                Glint(P,D,.65f*Length,Size*1.7f,FColor(255,250,192),Fade);
+            }
+        }
+
+        void Draw(FSlateWindowElementList& Out, int32 Layer) const
+        {
+            if (Indices.IsEmpty()) return;
+            const auto& White = *FCoreStyle::Get().GetBrush("WhiteBrush");
+            const auto Handle = FSlateApplication::Get().GetRenderer()->GetResourceHandle(White,Geo.GetLocalSize(),1.f);
+            FSlateDrawElement::MakeCustomVerts(Out,Layer,Handle,Vertices,Indices,nullptr,0,0);
+        }
+    };
+}
+
+void UGHImpactRouter::Blade(AGHPlanetCharacter& Pawn, const FGHActionView& View, FVector Base, FVector Tip)
+{
     if (GH::Debug::Enabled()) TraceContact(Pawn,View,Base,Tip);
     const double Duration = .001*Value(EGHParam::TrailMs);
     if (Duration<=0) return;
     const double Now = GetWorld()->GetTimeSeconds();
     if (Blades.Num()>=64) Blades.RemoveAt(0,1,EAllowShrinking::No);
-    Blades.Add(FBlade{&Pawn,View.Life,View.Frame.Instance,Now,Duration,Base,Tip});
+    Blades.Add(FBlade{&Pawn,View.Life,View.Frame.Instance,Now,Duration,Base,Tip,
+        View.Frame.Motion==EGHMotion::Heavy,View.Frame.Combo==GH::Melee::SwordSteps});
 }
 
 void UGHImpactRouter::Draw(APlayerController& Player, const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const
@@ -115,31 +204,76 @@ void UGHImpactRouter::Draw(APlayerController& Player, const FGeometry& Geo, FSla
         }
     }
 
+    FSwordLight Light(Geo);
     // 每把剑单独接带。远端跳帧、切招、卸装或传送期间不能跨帧拉出长线。
     if (Flash>0 && Value(EGHParam::TrailMs)>0)
     {
-        TArray<const FBlade*,TInlineAllocator<4>> Previous;
+        struct FEdge { FVector2f Base, Tip; float Life, Scale; };
+        struct FStrip
+        {
+            const FBlade* Last = nullptr;
+            TArray<FEdge,TInlineAllocator<24>> Points;
+        };
+        TArray<FStrip,TInlineAllocator<2>> Strips;
+        const auto DrawStrip = [&](const FStrip& Strip)
+        {
+            const auto& P = Strip.Points;
+            if (P.Num()<2) return;
+            // 相邻弧段共享截面。用前后两点求切线，弯道外侧不会出现三角缺口。
+            for (int32 I=0; I<P.Num(); ++I)
+            {
+                const auto& Prev = P[FMath::Max(0,I-1)];
+                const auto& Next = P[FMath::Min(I+1,P.Num()-1)];
+                const FVector2f Path = (Next.Tip-Prev.Tip).GetSafeNormal();
+                const FVector2f Normal = FVector2f(-Path.Y,Path.X)*P[I].Scale;
+                const FVector2f Tip = I>0 && I+1<P.Num() ?
+                    P[I].Tip*.75f+(Prev.Tip+Next.Tip)*.125f : P[I].Tip;
+                Light.Edge(P[I].Base,Tip,Normal,Strip.Last->bHeavy,Strip.Last->bFinisher,
+                    P[I].Life*FMath::Min(1.f,I*.65f),Flash,I>0);
+            }
+        };
         for (const auto& B : Blades)
         {
             if (!B.Pawn.IsValid() || Now-B.At>=B.Duration || B.Life!=B.Pawn->Actions().Life()) continue;
-            const int32 Slot = Previous.IndexOfByPredicate([&](const FBlade* Old){return Old->Pawn==B.Pawn;});
-            if (Slot==INDEX_NONE)
+            auto* Strip = Strips.FindByPredicate([&](const FStrip& S){return S.Last->Pawn==B.Pawn;});
+            if (!Strip)
             {
-                Previous.Add(&B);
+                Strips.AddDefaulted_GetRef().Last = &B;
                 continue;
             }
-            const auto& A = *Previous[Slot];
-            Previous[Slot] = &B;
-            if (B.Instance!=A.Instance || B.At-A.At>.07 || B.At<=A.At ||
-                FVector::DistSquared(A.Tip,B.Tip)>FMath::Square(160.) || !Visible(B.Tip,B.Pawn.Get())) continue;
-            FVector2f A0,A1,B0,B1;
-            if (!Project(A.Base,A0) || !Project(A.Tip,A1) || !Project(B.Base,B0) || !Project(B.Tip,B1)) continue;
-            const float T = float((Now-B.At)/B.Duration);
-            const float Bright = Flash*FMath::Square(1.f-T);
-            Line(A1,B1,FLinearColor(.75f,.97f,1.f,.86f*Bright),2.f);
-            Line(FMath::Lerp(A0,A1,.88f),FMath::Lerp(B0,B1,.88f),FLinearColor(.2f,.83f,1.f,.32f*Bright),5.f);
-            Line(FMath::Lerp(A0,A1,.68f),FMath::Lerp(B0,B1,.68f),FLinearColor(.15f,.5f,1.f,.15f*Bright),7.f);
+            const auto& A = *Strip->Last;
+            if (B.At<=A.At) continue;
+            // 剑尖短暂触地时按刃身判断可见性。发生遮挡、切招或跳变后只留最新的连续轨迹。
+            if (B.Instance!=A.Instance || B.At-A.At>.075 ||
+                FVector::DistSquared(A.Base,B.Base)>FMath::Square(175.) ||
+                !Visible(FMath::Lerp(B.Base,B.Tip,.72),B.Pawn.Get()))
+            {
+                Strip->Points.Reset();
+                Strip->Last = &B;
+                continue;
+            }
+            Strip->Last = &B;
+            // 限制握点跳变，允许高速转腕。沿旋转弧补点，避免低帧率把弧光拉成直线。
+            const FVector Blade = A.Tip-A.Base;
+            const FQuat Turn = FQuat::FindBetweenVectors(Blade,B.Tip-B.Base);
+            const int32 Steps = FMath::Clamp(FMath::CeilToInt(Turn.GetAngle()/.24),1,8);
+            for (int32 I=Strip->Points.IsEmpty() ? 0 : 1; I<=Steps; ++I)
+            {
+                const double U = double(I)/Steps;
+                const FVector Base = FMath::Lerp(A.Base,B.Base,U);
+                const FVector Tip = Base+FQuat::Slerp(FQuat::Identity,Turn,U).RotateVector(Blade);
+                FVector2f P0,P1;
+                if (!Project(Base,P0) || !Project(Tip,P1))
+                {
+                    Strip->Points.Reset();
+                    break;
+                }
+                const float Life = 1.f-float((Now-FMath::Lerp(A.At,B.At,U))/B.Duration);
+                const float Scale = FMath::Clamp(540.f/float(FVector::Distance(Tip,Eye)),.15f,1.5f);
+                Strip->Points.Add(FEdge{P0,P1,Life,Scale});
+            }
         }
+        for (const auto& Strip : Strips) DrawStrip(Strip);
     }
 
     for (const auto& Cue : Cues)
@@ -163,10 +297,16 @@ void UGHImpactRouter::Draw(APlayerController& Player, const FGeometry& Geo, FSla
             FVector2f Axis;
             if (!Project(Point+25.*Cue.Normal,Axis)) Axis = Center;
             const float Angle = FMath::Atan2(Axis.Y-Center.Y,Axis.X-Center.X);
-            const bool bRadial = !Cue.bSword || Cue.bGuard;
-            const int32 Sides = Cue.bGuard ? 6 : 20;
-            if (bRadial)
+            if (Cue.bSword && !Cue.bGuard)
             {
+                FVector2f End;
+                const float Cut = Project(Point+50.*Cue.Slash,End) && (End-Center).SizeSquared()>1.f ?
+                    FMath::Atan2(End.Y-Center.Y,End.X-Center.X) : Angle;
+                Light.Impact(Center,Cut,Size,T,Flash,Cue.bHeavy,Cue.Grade);
+            }
+            else
+            {
+                const int32 Sides = Cue.bGuard ? 6 : 20;
                 TArray<FVector2f> Ring;
                 Ring.Reserve(Sides+1);
                 for (int32 I=0; I<=Sides; ++I)
@@ -176,14 +316,14 @@ void UGHImpactRouter::Draw(APlayerController& Player, const FGeometry& Geo, FSla
                 }
                 FSlateDrawElement::MakeLines(Out,Layer,Geo.ToPaintGeometry(),MoveTemp(Ring),ESlateDrawEffect::None,
                     Color.CopyWithNewOpacity(.85f*Fade),true,2.f);
-            }
-            const int32 Rays = 5+2*Cue.Grade;
-            for (int32 I=0; I<Rays; ++I)
-            {
-                const float A = Angle+(bRadial ? UE_TWO_PI*I/Rays : 1.9f*(float(I)/(Rays-1)-.5f));
-                const FVector2f D(FMath::Cos(A),FMath::Sin(A));
-                const float Span = (I%2 ? 20.f : 33.f)*Size;
-                Line(Center+D*Radius,Center+D*(Radius+Span*(1.f-T)),Color.CopyWithNewOpacity(Fade),1.5f+Size);
+                const int32 Rays = 5+2*Cue.Grade;
+                for (int32 I=0; I<Rays; ++I)
+                {
+                    const float A = Angle+UE_TWO_PI*I/Rays;
+                    const FVector2f D(FMath::Cos(A),FMath::Sin(A));
+                    const float Span = (I%2 ? 20.f : 33.f)*Size;
+                    Line(Center+D*Radius,Center+D*(Radius+Span*(1.f-T)),Color.CopyWithNewOpacity(Fade),1.5f+Size);
+                }
             }
         }
         if (Age>=Cue.Number || Cue.Label.IsEmpty()) continue;
@@ -201,4 +341,5 @@ void UGHImpactRouter::Draw(APlayerController& Player, const FGeometry& Geo, FSla
         Label(Layer+1,FVector2f(1,2),FLinearColor::Black);
         Label(Layer+2,FVector2f::ZeroVector,Color);
     }
+    Light.Draw(Out,Layer);
 }

@@ -93,7 +93,7 @@ namespace GH::Debug
         }
         else if (Domain==TEXT("Melee"))
         {
-            Model.Title=TEXT("三段连击与蓄力  ·  曲线从轻蓄到超时前");
+            Model.Title=TEXT("空手三连与持剑四连  ·  曲线从轻蓄到超时前");
             Model.Keys={P::FirstPower,P::SecondPower,P::ThirdPower,P::BufferMs,P::ComboOpenMs,P::ComboCloseMs,
                 P::StrikeMs,P::StrikeEvadeMs,P::HeavyDurationMs,P::HeavyEvadeMs,
                 P::LightMs,P::HeavyMs,P::FullMs,P::TimeoutMs,P::ChargePower,P::ChargeStepMs,
@@ -121,7 +121,7 @@ namespace GH::Debug
                     V(Begin),V(End),V(Begin)+Offset,V(End)+Offset);
             };
             Window(TEXT("普攻"),P::TapContactBeginMs,P::TapContactEndMs,P::ComboOpenMs);
-            Window(TEXT("三击"),P::ThirdContactBeginMs,P::ThirdContactEndMs,P::ComboOpenMs);
+            Window(TEXT("末击"),P::ThirdContactBeginMs,P::ThirdContactEndMs,P::ComboOpenMs);
             Window(TEXT("轻蓄"),P::LightContactBeginMs,P::LightContactEndMs,P::HeavyDurationMs);
             Window(TEXT("重击"),P::HeavyContactBeginMs,P::HeavyContactEndMs,P::HeavyDurationMs);
             Window(TEXT("满蓄"),P::FullContactBeginMs,P::FullContactEndMs,P::HeavyDurationMs);
@@ -133,7 +133,8 @@ namespace GH::Debug
                     const int32 Ms=T.LightMs+(T.TimeoutMs-1-T.LightMs)*I/100;
                     Add(I/100.,double(Rules.Power(Ms))/Maximum);
                 }
-                Model.Summary=FString::Printf(TEXT("三段 %.0f / %.0f / %.0f 点　连段 [%.0f, %.0f) ms　缓存 %.0f ms\n")
+                Model.Summary=FString::Printf(TEXT("首击 / 中段 / 末击 %.0f / %.0f / %.0f 点（剑有两次中段）\n")
+                    TEXT("轻击接段 [%.0f, %.0f) ms　缓存 %.0f ms\n")
                     TEXT("轻蓄 %d ms  %d 点　重击 %d ms  %d 点　满蓄 %d ms  %d 点　超时 %d ms"),
                     V(P::FirstPower),V(P::SecondPower),V(P::ThirdPower),V(P::ComboOpenMs),V(P::ComboCloseMs),V(P::BufferMs),
                     T.LightMs,Rules.Power(T.LightMs),T.HeavyMs,Rules.Power(T.HeavyMs),T.FullMs,Maximum,T.TimeoutMs);

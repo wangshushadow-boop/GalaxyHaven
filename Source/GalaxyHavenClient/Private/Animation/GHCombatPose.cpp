@@ -15,6 +15,31 @@ namespace GH::Animation
         {
             return Length > 0.f ? FMath::SmoothStep(0.f,Length,Age) : 1.f;
         }
+
+        // 两条原片各按剑尖穿过正前方的帧切成四刀。蓄力只走到预备帧，松手后再接触。
+        float SwordTime(const FGHActionFrame& Frame, float Phase, float Peak)
+        {
+            struct FCut { float First, Ready, Hit, Last; };
+            static constexpr FCut Light[] = {
+                {0,0,7.4f,13}, {13,13,21.45f,27}, {27,27,36.7f,42}, {42,42,47.45f,90}
+            };
+            static constexpr FCut Heavy[] = {
+                {0,10,14.4f,21}, {21,29,34,42}, {42,50,53.7f,60}, {60,73,78.5f,130}
+            };
+            static_assert(UE_ARRAY_COUNT(Light) == GH::Melee::SwordSteps && UE_ARRAY_COUNT(Heavy) == GH::Melee::SwordSteps);
+            const bool bLight = Frame.Motion == EGHMotion::Strike;
+            const int32 Index = FMath::Clamp(int32(Frame.Combo),1,int32(GH::Melee::SwordSteps))-1;
+            const FCut& Cut = bLight ? Light[Index] : Heavy[Index];
+            const float End = bLight ? Light[GH::Melee::SwordSteps-1].Last : Heavy[GH::Melee::SwordSteps-1].Last;
+            const float Start = FMath::Lerp(Cut.First,Cut.Ready,Frame.SwordWind/255.f);
+            if (Frame.Motion == EGHMotion::Charge) return Start / End;
+            const float Contact = FMath::Clamp(Peak,.01f,.99f);
+            if (Phase < Contact) return FMath::Lerp(Start,Cut.Hit,Phase/Contact) / End;
+            // 末刀有较长的回正段，先留出接触窗让剑刃完整切过，再加快收招。
+            float Follow = (Phase-Contact)/(1.f-Contact);
+            if (Frame.Combo == GH::Melee::SwordSteps) Follow *= .35f + .65f*Follow;
+            return FMath::Lerp(Cut.Hit,Cut.Last,Follow) / End;
+        }
     }
 
     float FCombatPose::ClipTime(float Phase, float Peak, float Contact)
@@ -64,8 +89,7 @@ namespace GH::Animation
         const int64 Started = bWind && Frame.PressId ? Frame.PressedMs : Frame.StartedMs;
         const int32 Length = FMath::Max(0,bWind && Frame.PressId ? Frame.Timing.TimeoutMs : Frame.DurationMs);
         const float Now = float(bWind && View.HeldMs >= 0 ? View.HeldMs : View.AgeMs);
-        bNewAction = Origin != Key || S.Motion != LastMotion ||
-            (S.Motion == EGHMotion::Strike && Combo != Frame.Combo);
+        bNewAction = Origin != Key || S.Motion != LastMotion || Combo != Frame.Combo;
         Combo = Frame.Combo;
         if (bNewAction)
         {
@@ -223,6 +247,14 @@ namespace GH::Animation
             if (auto* Router = Mesh.GetWorld()->GetSubsystem<UGHImpactRouter>())
                 Impact = Router->Pose(*Pawn,Input.Action,bStrike);
         if (Plan.Base!=EBase::Travel) Impact = {};
+        if (!Impact.ReactionClip.IsNone() && Library.Has(Impact.ReactionClip))
+        {
+            // 受击在武器握姿求解之后叠加，避免手臂被重新固定。缺片仍可用原来的后仰。
+            Trace.ReactionClip = Impact.ReactionClip;
+            Trace.ReactionPhase = Impact.ReactionPhase;
+            Trace.ReactionWeight = Impact.ReactionWeight;
+            Impact.Back = Impact.Side = 0.f;
+        }
         FSample S = Sample(Input,Plan,Mesh.GetWorld(),Impact);
         if (!bActive && S.Reaction == 0.f && Impact.Side == 0.f) return;
         auto* Asset = Mesh.GetSkeletalMeshAsset();
@@ -250,9 +282,15 @@ namespace GH::Animation
             Trace.Phase = S.Phase;
             Trace.CorrectionMs = Age - float(Input.Action.AgeMs);
             const float Weight = bFromLast ? S.Out : Trace.Weight;
-            if (!S.Clip.IsNone() && Library.Blend(Mesh,Pose,S.Clip,
-                ClipTime(S.Phase,Peak,Library.Contact(S.Clip)),Weight,0.f))
+            const bool bSword = Input.Item == EGHHeldItem::Sword &&
+                ((bStrike && Frame.bSword) || Frame.Motion == EGHMotion::Charge);
+            if (bSword) S.Clip = Frame.Motion == EGHMotion::Strike ? TEXT("SwordRegular") : TEXT("SwordHeavy");
+            const float Time = bSword ? SwordTime(Frame,S.Phase,Peak) : ClipTime(S.Phase,Peak,Library.Contact(S.Clip));
+            const float Legs = bSword && Input.bLegs ? 1.f-FMath::SmoothStep(0.f,100.f,Input.Speed) : 0.f;
+            if (!S.Clip.IsNone() && Library.Blend(Mesh,Pose,S.Clip,Time,Weight,Legs,FQuat::Identity,
+                bSword ? EClipMode::Sword : EClipMode::Local))
             {
+                Trace.bSwordSequence = bSword;
                 Trace.Clip = S.Clip;
                 S.Reach = S.Coil = 0;
             }

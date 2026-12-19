@@ -25,6 +25,8 @@ namespace GH::Animation
             bool bLoop;
         } Entries[] = {
 #include "Animation/GHAnimMap.inl"
+            {TEXT("SwordRegular"),TEXT("/Game/BrowserDownloads/DL_Quaternius_Sword_Regular_Combo"),-1.f,0.f,0.f,true,false},
+            {TEXT("SwordHeavy"),TEXT("/Game/BrowserDownloads/DL_Quaternius_Sword_Heavy_Combo"),-1.f,0.f,0.f,true,false},
         };
         for (const FEntry& Entry : Entries)
         {
@@ -200,9 +202,9 @@ namespace GH::Animation
 #endif
 
     bool FAnimLibrary::Blend(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose, FName Clip,
-        float Phase, float Weight, float Legs, const FQuat& Aim)
+        float Phase, float Weight, float Legs, const FQuat& Aim, EClipMode Mode)
     {
-        const auto* Data = Clips.Find(Clip);
+        auto* Data = Clips.Find(Clip);
         auto* Asset = Mesh.GetSkeletalMeshAsset();
         auto* Anim = Mesh.GetAnimInstance();
         if (!Data || !Asset || !Anim || Data->Sequence->GetSkeleton() != Asset->GetSkeleton()) return false;
@@ -211,6 +213,8 @@ namespace GH::Animation
         if (Pose.Num() != Bones.GetNum() || !Required.IsValid()) return false;
         if (CachedMesh.Get() != Asset || Serial != Required.GetSerialNumber() || Upper.Num() != Pose.Num())
             Prepare(Mesh);
+        else if (!Data->Samples)
+            Data->Samples = FClipSamples::Find(*Data->Sequence,*Asset,Required);
         if (Spine == INDEX_NONE || !Data->Samples || !FMath::IsFinite(Phase)) return false;
         if (Weight <= 0.f) return true;
         const auto& Samples = *Data->Samples;
@@ -221,15 +225,34 @@ namespace GH::Animation
         Base.Append(Pose);
         Weight = FMath::Min(Weight,1.f);
         Legs = Data->bAllowLegs ? FMath::Clamp(Legs,0.f,1.f) : 0.f;
+        const int32 Pelvis = Bones.GetParentIndex(Spine);
+        FQuat SwordHip = FQuat::Identity;
         for (int32 Index = 0; Index < Samples.Indices.Num(); ++Index)
         {
             const int32 I = Samples.Indices[Index];
             if (I <= 0) continue;
+            if (Mode == EClipMode::Sword && I == Pelvis)
+                SwordHip = Pose[0].GetRotation() * Samples.Read(Index,Frame).GetRotation();
             const float Alpha = Upper[I] ? Weight : Weight * Legs;
             if (Alpha <= 0.f) continue;
             const int32 Parent = Bones.GetParentIndex(I);
             FTransform Mixed;
-            Mixed.Blend(Base[I].GetRelativeTransform(Base[Parent]),Samples.Read(Index,Frame),Alpha);
+            const auto Local = Base[I].GetRelativeTransform(Base[Parent]);
+            auto Target = Samples.Read(Index,Frame);
+            if (Mode == EClipMode::Sword && I == Spine)
+            {
+                // 移动时腿部归步态控制，把原片骨盆转向补到腰部，保留转身斩的剑尖方向。
+                const FQuat Turn = Pose[Parent].GetRotation().Inverse() * SwordHip;
+                Target.SetRotation((Turn * Target.GetRotation()).GetNormalized());
+            }
+            else if (Mode == EClipMode::Reaction)
+            {
+                // 受击只叠加相对于原片起始姿势的旋转，保留当前步态、持械和骨长。
+                const FQuat Delta = Target.GetRotation() * Samples.Keys[Index].GetRotation().Inverse();
+                Target = Local;
+                Target.SetRotation((Delta * Local.GetRotation()).GetNormalized());
+            }
+            Mixed.Blend(Local,Target,Alpha);
             Pose[I] = Mixed * Pose[Parent];
             if (I == Spine) Pose[I].SetRotation((Aim * Pose[I].GetRotation()).GetNormalized());
         }

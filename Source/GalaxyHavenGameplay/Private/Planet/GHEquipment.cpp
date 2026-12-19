@@ -68,7 +68,8 @@ bool UGHEquipmentComponent::SetHeld(EGHHeldItem Item)
     if (GetOwner()->HasAuthority())
     {
         const auto& Frame = Moves.AuthorityFrame();
-        if (Frame.PressId || Frame.QueuedId) Moves.CancelPress(Frame.PressId ? Frame.PressId : Frame.QueuedId);
+        if (Frame.Motion == EGHMotion::Guard && Frame.bSword) Moves.Commit(EGHMotion::Idle);
+        else if (Frame.PressId || Frame.QueuedId) Moves.CancelPress(Frame.PressId ? Frame.PressId : Frame.QueuedId);
     }
     else Moves.CancelLocalMelee();
     StopUse();

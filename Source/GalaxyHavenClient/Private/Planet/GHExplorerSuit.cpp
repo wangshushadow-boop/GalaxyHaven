@@ -109,8 +109,9 @@ namespace GH::Planet
                 Input.GestureId = Hands.GestureId();
                 Input.GestureDuration = Hands.GestureDuration();
                 if (Input.Gesture != EGHWorkGesture::None && !Input.bUsing)
-                {
                     Input.Target = Hands.GestureTarget();
+                if (Input.Item == EGHHeldItem::Sword || (Input.Gesture != EGHWorkGesture::None && !Input.bUsing))
+                {
                     Input.Speed = Pawn->GetVelocity().Size();
                     Input.bLegs = !Pawn->bIsCrouched && Pawn->GetCharacterMovement()->IsMovingOnGround();
                 }
@@ -130,6 +131,10 @@ namespace GH::Planet
                 if (Input.Item == EGHHeldItem::Sword || Input.Item == EGHHeldItem::Bow ||
                     (Plan.bEquipment && Input.Item != EGHHeldItem::Empty))
                     Tool.Apply(Body,Pose,Input,Trace);
+                if (!Trace.ReactionClip.IsNone() && !Library.Blend(Body,Pose,Trace.ReactionClip,
+                    Trace.ReactionPhase,Trace.ReactionWeight,0.f,FQuat::Identity,EClipMode::Reaction))
+                    Trace.ReactionClip = NAME_None;
+                if (Input.Item == EGHHeldItem::Sword) Tool.TraceBlade(Body,Pose,Input,Trace);
                 if (GH::Debug::Enabled() && Input.Item==EGHHeldItem::Empty && Input.Action.Frame.BeginMs>0 &&
                     (Input.Action.Frame.Motion==EGHMotion::Strike || Input.Action.Frame.Motion==EGHMotion::Heavy))
                     if (auto* Router = Body.GetWorld()->GetSubsystem<UGHImpactRouter>())

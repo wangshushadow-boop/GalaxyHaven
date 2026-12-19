@@ -134,6 +134,62 @@
       "output": "Characters/Mannequins/Anims/Combat/GH_Heavy",
       "fallback": "程序挥拳",
       "range": [0, 1]
+    },
+    {
+      "id": "HitFront",
+      "sourcePack": "BasicMultiplayerMeleeComb",
+      "source": "BMMCSystem/Demonstration/EpicGamesContent/Animations/ParagonGraystone/HitReact_Front",
+      "sourceSkeleton": "BMMCSystem/Demonstration/Mannequin/Character/Mesh/Mannequin_UE4_BMMCS_Skeleton",
+      "type": "AnimSequence",
+      "retarget": "UE4Reaction",
+      "mask": "Upper",
+      "loop": false,
+      "contact": null,
+      "output": "Characters/Mannequins/Anims/Combat/GH_HitFront",
+      "fallback": "程序受击",
+      "range": [0, 1]
+    },
+    {
+      "id": "HitBack",
+      "sourcePack": "BasicMultiplayerMeleeComb",
+      "source": "BMMCSystem/Demonstration/EpicGamesContent/Animations/ParagonGraystone/HitReact_Back",
+      "sourceSkeleton": "BMMCSystem/Demonstration/Mannequin/Character/Mesh/Mannequin_UE4_BMMCS_Skeleton",
+      "type": "AnimSequence",
+      "retarget": "UE4Reaction",
+      "mask": "Upper",
+      "loop": false,
+      "contact": null,
+      "output": "Characters/Mannequins/Anims/Combat/GH_HitBack",
+      "fallback": "程序受击",
+      "range": [0, 1]
+    },
+    {
+      "id": "HitLeft",
+      "sourcePack": "BasicMultiplayerMeleeComb",
+      "source": "BMMCSystem/Demonstration/EpicGamesContent/Animations/ParagonGraystone/HitReact_Left",
+      "sourceSkeleton": "BMMCSystem/Demonstration/Mannequin/Character/Mesh/Mannequin_UE4_BMMCS_Skeleton",
+      "type": "AnimSequence",
+      "retarget": "UE4Reaction",
+      "mask": "Upper",
+      "loop": false,
+      "contact": null,
+      "output": "Characters/Mannequins/Anims/Combat/GH_HitLeft",
+      "fallback": "程序受击",
+      "range": [0, 1]
+    },
+    {
+      "id": "HitRight",
+      "sourcePack": "BasicMultiplayerMeleeComb",
+      "source": "BMMCSystem/Demonstration/EpicGamesContent/Animations/ParagonGraystone/HitReact_Right",
+      "sourceSkeleton": "BMMCSystem/Demonstration/Mannequin/Character/Mesh/Mannequin_UE4_BMMCS_Skeleton",
+      "type": "AnimSequence",
+      "retarget": "UE4Reaction",
+      "mask": "Upper",
+      "loop": false,
+      "contact": null,
+      "output": "Characters/Mannequins/Anims/Combat/GH_HitRight",
+      "fallback": "程序受击",
+      "range": [0, 1]
     }
   ]
 }

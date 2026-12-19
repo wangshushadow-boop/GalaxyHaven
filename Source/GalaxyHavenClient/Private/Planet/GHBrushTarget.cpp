@@ -63,7 +63,6 @@ int32 SGHPlanetView::OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const
             if (auto* FX = Player->GetWorld()->GetSubsystem<UGHImpactRouter>())
                 FX->Draw(*Player.Get(), Geo, Out, Layer + 2);
     }
-    if (MeleeId && IsMouseLook() && !bBuilding && Walker.IsValid()) DrawMelee(Geo, Out, Layer + 3);
     if (bWalking && (!bBagOpen || bPulling)) DrawTarget(Geo, Out, Layer + 3);
     return SCompoundWidget::OnPaint(Args, Geo, Clip, Out, Layer + 10, Style, Enabled);
 }
@@ -76,7 +75,27 @@ void SGHPlanetView::DrawWildlife(const FGeometry& Geo, FSlateWindowElementList& 
     Player->GetViewportSize(Width, Height);
     if (Width <= 0 || Height <= 0) return;
     const bool bBow = Walker->HeldItem() == EGHHeldItem::Bow;
-    const auto* Selected = bBow ? Cast<AGHWildBeast>(BowTarget.Get()) : AGHWildBeast::Nearest(*Walker.Get());
+    const auto* Locked = LockedTarget.Get();
+    const auto* Selected = Locked ? Cast<AGHWildBeast>(Locked) :
+        bBow ? Cast<AGHWildBeast>(BowTarget.Get()) : AGHWildBeast::Nearest(*Walker.Get());
+    // 锁定标记跟随实际目标。持弓时移到头顶，留出准星及落点。
+    if (Locked)
+    {
+        FVector2D Pixel;
+        const FVector Point = Locked->GetActorLocation() + Locked->GetActorUpVector() * (bBow ? 90. : 25.);
+        if (Player->ProjectWorldLocationToScreen(Point,Pixel))
+        {
+            const FVector2f At(Pixel.X * Geo.GetLocalSize().X / Width, Pixel.Y * Geo.GetLocalSize().Y / Height);
+            const auto Diamond = [&](FLinearColor Tint, float Thickness)
+            {
+                const FVector2f X(9,0), Y(0,11);
+                FSlateDrawElement::MakeLines(Out,Layer+2,Geo.ToPaintGeometry(),
+                    TArray<FVector2f>{At-Y,At+X,At+Y,At-X,At-Y},ESlateDrawEffect::None,Tint,true,Thickness);
+            };
+            Diamond(Ink,4.f);
+            Diamond(Cyan,2.f);
+        }
+    }
     for (auto* Beast : TActorRange<AGHWildBeast>(Player->GetWorld()))
     {
         const FVector P = Beast->GetActorLocation();
@@ -99,6 +118,7 @@ void SGHPlanetView::DrawWildlife(const FGeometry& Geo, FSlateWindowElementList& 
         const TCHAR* Label = !Beast->Health() ? TEXT("已击杀") :
             bWarn ? (bThreat ? TEXT("即将扑咬！Ctrl 翻滚") : TEXT("准备扑咬")) :
             Beast->Phase() == EGHWildPhase::Return ? TEXT("返回领地") :
+            Beast == Locked ? TEXT("已锁定") :
             Beast == Selected && bBow ? TEXT("射箭目标") :
             Beast == Selected ? (GH::Planet::CanMelee(Walker->HeldItem()) ? TEXT("左键攻击") : TEXT("X 收起工具")) :
             bThreat ? TEXT("追击中") : TEXT("野怪");
@@ -110,45 +130,6 @@ void SGHPlanetView::DrawWildlife(const FGeometry& Geo, FSlateWindowElementList& 
             FSlateLayoutTransform(Center + FVector2f(7 - Half,-22))), Info,
             FCoreStyle::GetDefaultFontStyle("Bold",10), ESlateDrawEffect::None, Color);
     }
-}
-
-void SGHPlanetView::DrawMelee(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const
-{
-    using namespace GH::ChartStyle;
-    const auto& Moves = Walker->Actions();
-    if (Moves.Current() != EGHMotion::Charge) return;
-    const int64 Age = Moves.HeldMs();
-    const auto& Timing = Moves.ChargeTiming();
-    const int64 TimeoutMs = Timing.TimeoutMs, FullMs = Timing.FullMs, HeavyMs = Timing.HeavyMs;
-    const bool bWarning = Age >= TimeoutMs - 500;
-    const bool bFull = Age >= FullMs;
-    const bool bFlash = bFull && Age < FullMs + 130;
-    const FVector2f Center(Geo.GetLocalSize() * .5f);
-    const float Radius = bWarning ? 18.f + .02f * (TimeoutMs - Age) : 28.f;
-    const FLinearColor Tint = bWarning ? Alert : bFlash ? FLinearColor::White : Age >= HeavyMs ? Gold : Cyan;
-    const auto Point = [Center](float T, float R)
-    {
-        return Center + R * FVector2f(FMath::Sin(2.f * PI * T), -FMath::Cos(2.f * PI * T));
-    };
-    const auto Ring = [&](float Fraction, FLinearColor Color, float Width, int32 Z)
-    {
-        TArray<FVector2f> Points;
-        Points.Reserve(49);
-        for (int32 I = 0; I <= 48; ++I) Points.Add(Point(Fraction * I / 48.f, Radius));
-        FSlateDrawElement::MakeLines(Out, Z, Geo.ToPaintGeometry(), MoveTemp(Points),
-            ESlateDrawEffect::None, Color, true, Width);
-    };
-    Ring(1.f, Ink, 7.f, Layer);
-    Ring(FMath::Min(1.f, float(Age) / FullMs), Tint, bFlash ? 6.f : 3.f, Layer + 1);
-    const float Mark = float(HeavyMs) / FullMs;
-    const TArray<FVector2f> TickMark{Point(Mark, Radius-5), Point(Mark, Radius+5)};
-    FSlateDrawElement::MakeLines(Out, Layer+2, Geo.ToPaintGeometry(), TickMark,
-        ESlateDrawEffect::None, Light, true, 2.f);
-    const FString Label = bWarning ? FString::Printf(TEXT("%.1f 秒"), FMath::CeilToInt((TimeoutMs-Age)/100.)*.1) :
-        bFull ? TEXT("满蓄力") : Age >= HeavyMs ? TEXT("重击") : TEXT("轻蓄力");
-    FSlateDrawElement::MakeText(Out, Layer+2, Geo.ToPaintGeometry(FVector2f(70,22),
-        FSlateLayoutTransform(Center + FVector2f(-21,36))), Label,
-        FCoreStyle::GetDefaultFontStyle("Bold",11), ESlateDrawEffect::None, Tint);
 }
 
 void SGHPlanetView::DrawTarget(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const

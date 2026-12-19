@@ -1,6 +1,9 @@
 #include "Tests/GHMeleeApproach.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Action/GHActions.h"
+#include "Animation/GHAnimLibrary.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Combat/GHImpactRouter.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Engine/Engine.h"
@@ -131,6 +134,36 @@ bool FGHHitRaceTest::RunTest(const FString&)
         TestEqual(TEXT("旁观无飘字"),After.Numbers,Before.Numbers);
         TestEqual(TEXT("无额外扣血"),Beast->Health(),100);
         TestEqual(TEXT("不改变玩家生命"),Pawn->Health(),Hp);
+
+        // 同一帧送入四个方向的受击，检查命中时的相对方向以及真实 Quinn 骨骼的叠加结果。
+        GH::Animation::FAnimLibrary Library;
+        auto& Mesh = *Pawn->GetMesh();
+        const auto& Base = Mesh.GetComponentSpaceTransforms();
+        const int32 Foot = Mesh.GetBoneIndex(TEXT("foot_l")), Head = Mesh.GetBoneIndex(TEXT("head"));
+        if (!TestTrue(TEXT("受击骨骼就绪"),Base.IsValidIndex(Foot) && Base.IsValidIndex(Head))) return true;
+        const FVector Directions[] = {FVector::ForwardVector,-FVector::ForwardVector,-FVector::RightVector,FVector::RightVector};
+        const FName Expected[] = {TEXT("HitFront"),TEXT("HitBack"),TEXT("HitLeft"),TEXT("HitRight")};
+        for (int32 I=0; I<4; ++I)
+        {
+            const FVector Direction = Other->GetActorQuat().RotateVector(Directions[I]);
+            E = FGHImpactEvent::Contact(*Other,*Beast,EGHImpactSource::Counter,
+                Other->GetActorLocation()+Direction*40.,Direction);
+            E.Applied = 7;
+            E.ServerMs = Time;
+            Deliver(610+I);
+            const auto Reaction = Router->Pose(*Other,Other->Actions().View(),false);
+            TestEqual(TEXT("按来袭方向选片"),Reaction.ReactionClip,Expected[I]);
+            TArray<FTransform> Pose = Base;
+            TestTrue(TEXT("读取方向受击片段"), Library.Blend(Mesh,Pose,Reaction.ReactionClip,.25f,
+                Reaction.ReactionWeight,0.f,FQuat::Identity,GH::Animation::EClipMode::Reaction));
+            TestTrue(TEXT("受击保留脚步并带动头部"),Pose[Foot].Equals(Base[Foot]) && !Pose[Head].Equals(Base[Head],.01));
+        }
+        E.Outcome = EGHImpactOutcome::Blocked;
+        Deliver(614);
+        TestTrue(TEXT("格挡不套用受击片段"),Router->Pose(*Other,Other->Actions().View(),false).ReactionClip.IsNone());
+        E.Outcome = EGHImpactOutcome::Parried;
+        Deliver(615);
+        TestTrue(TEXT("弹反不套用受击片段"),Router->Pose(*Other,Other->Actions().View(),false).ReactionClip.IsNone());
         UE_LOG(LogTemp,Display,TEXT("NetworkHitRace OK first=%d hp=%d injected=%d duplicate=%d"),
             Run->bFirst,Beast->Health(),After.Hits-Before.Hits,After.Duplicates-Before.Duplicates);
         return true;

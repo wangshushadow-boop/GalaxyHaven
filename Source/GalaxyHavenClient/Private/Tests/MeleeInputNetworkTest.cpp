@@ -2,7 +2,9 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Action/GHActions.h"
+#include "Animation/GHPoseTypes.h"
 #include "Combat/GHTrainingBeast.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "EngineUtils.h"
@@ -240,13 +242,43 @@ bool FGHAirComboTest::RunTest(const FString&)
         double Start = FPlatformTime::Seconds();
         int32 Sent = 0;
         int32 LocalCombo = 0, RemoteCombo = 0;
+        int32 HeavySent = 0, HeavyCombo = 0;
+        uint32 Clips = 0, Captured = 0;
+        bool bHolding = false;
+        FDelegateHandle Subscription;
+        TWeakObjectPtr<USkeletalMeshComponent> SwordMesh;
+        EVisibilityBasedAnimTickOption Visibility{};
+
+        ~FRun()
+        {
+            GH::Animation::OnPose().Remove(Subscription);
+            if (SwordMesh.IsValid()) SwordMesh->VisibilityBasedAnimTickOption = Visibility;
+        }
+        void Capture(const AActor&, const GH::Animation::FPoseInput& Input, const GH::Animation::FPoseTrace& Trace)
+        {
+            const auto& Frame = Input.Action.Frame;
+            if (!Trace.bSwordSequence || Frame.Combo < 1 || Frame.Combo > 4 || Trace.Weight <= 0.f) return;
+            const bool bHeavy = Frame.Motion == EGHMotion::Heavy;
+            if (!bHeavy && Frame.Motion != EGHMotion::Strike) return;
+            if (Trace.Clip != (bHeavy ? TEXT("SwordHeavy") : TEXT("SwordRegular"))) return;
+            const uint32 Bit = 1u << ((bHeavy ? 4 : 0)+Frame.Combo-1);
+            Clips |= Bit;
+            if (!(Captured & Bit) && Trace.Phase*Frame.DurationMs >= Frame.BeginMs+25)
+            {
+                Captured |= Bit;
+                GH::PoseTests::CaptureFrame(*FString::Printf(TEXT("Sword%s%d"),bHeavy ? TEXT("Heavy") : TEXT("Light"),
+                    Frame.Combo),true);
+            }
+        }
     };
     const auto Run = MakeShared<FRun>();
+    Run->Subscription = GH::Animation::OnPose().AddRaw(&Run.Get(),&FRun::Capture);
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Run,this]
     {
         if (FPlatformTime::Seconds() - Run->Start > 45.)
         {
-            AddError(TEXT("空挥三连同步超时"));
+            AddError(FString::Printf(TEXT("空挥同步超时，本机 %d 对方 %d 重击 %d/%d 动作 %02x"),
+                Run->LocalCombo,Run->RemoteCombo,Run->HeavyCombo,Run->HeavySent,Run->Clips));
             return true;
         }
         auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
@@ -261,9 +293,17 @@ bool FGHAirComboTest::RunTest(const FString&)
         {
             if (Peer->GetLocalRole() != ROLE_SimulatedProxy || !Peer->GetPlayerState()) continue;
             const bool Sword = Local->GetPlayerState()->GetPlayerId() < Peer->GetPlayerState()->GetPlayerId();
+            if (!Run->SwordMesh.IsValid())
+            {
+                Run->SwordMesh = (Sword ? Local : Peer)->GetMesh();
+                Run->Visibility = Run->SwordMesh->VisibilityBasedAnimTickOption;
+                Run->SwordMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+            }
             if (!Run->Pair.Ready(*Local, *Peer, Sword)) return false;
             if (Sword && Local->HeldItem() != EGHHeldItem::Sword)
             {
+                // 等对方已观察到空手并收起钻机，避免同帧换剑合并掉握手所需的空手状态。
+                if (Peer->HeldItem() != EGHHeldItem::Empty) return false;
                 GH::ArcheryInput::Tap(EKeys::K);
                 return false;
             }
@@ -280,7 +320,7 @@ bool FGHAirComboTest::RunTest(const FString&)
             const auto& Moves = Local->Actions();
             if (!TestTrue(TEXT("空挥双方按顺序出招"), Check(Moves, Run->LocalCombo, Sword) &&
                 Check(Peer->Actions(), Run->RemoteCombo, !Sword))) return true;
-            if (Run->Sent < 3 && Run->LocalCombo == Run->Sent &&
+            if (Run->Sent < GH::Melee::LightSteps(Sword) && Run->LocalCombo == Run->Sent &&
                 (!Run->Sent || Moves.View().AgeMs >= Moves.AuthorityFrame().ComboOpenMs - 100))
             {
                 if (!TestTrue(TEXT("无目标左键轻点"), GH::MeleeInput::FRun::Press(Moves, *Journal, true) &&
@@ -288,8 +328,33 @@ bool FGHAirComboTest::RunTest(const FString&)
                     !Journal->LastRequest().WildTarget)) return true;
                 ++Run->Sent;
             }
-            if (Run->LocalCombo != 3 || Run->RemoteCombo != 3 || Moves.IsPredicting()) return false;
-            UE_LOG(LogTemp, Display, TEXT("NetworkAirCombo OK sword=%d local=123 remote=123"), Sword);
+            const auto& Blade = Sword ? Moves : Peer->Actions();
+            const auto& Frame = Blade.AuthorityFrame();
+            if (Frame.Motion == EGHMotion::Heavy && Frame.Combo != Run->HeavyCombo)
+            {
+                if (!TestTrue(TEXT("每次松开长按只推进一刀"), Frame.bSword && Frame.OriginPress &&
+                    Frame.Combo == Run->HeavyCombo+1 && Frame.Tier > 0)) return true;
+                Run->HeavyCombo = Frame.Combo;
+            }
+            if (Run->LocalCombo != GH::Melee::LightSteps(Sword) || Run->RemoteCombo != GH::Melee::LightSteps(!Sword))
+                return false;
+            if (Sword && Run->bHolding)
+            {
+                // 第二次按住跨过上一刀接招截止时间，仍以按下时锁定的段数出招。
+                if (Moves.HeldMs() < (Run->HeavySent == 1 ? 720 : 310)) return false;
+                if (!TestTrue(TEXT("松开长按"),GH::ArcheryInput::Mouse(EKeys::LeftMouseButton,false))) return true;
+                ++Run->HeavySent;
+                Run->bHolding = false;
+            }
+            else if (Sword && Run->HeavySent < 4 && Run->HeavySent == Run->HeavyCombo &&
+                (Run->HeavySent ? Moves.View().AgeMs >= 200 : Moves.Current() == EGHMotion::Idle))
+            {
+                if (!TestTrue(TEXT("无目标按住左键"),GH::MeleeInput::FRun::Press(Moves,*Journal,false))) return true;
+                Run->bHolding = true;
+            }
+            if (Run->HeavyCombo != 4 || Moves.IsPredicting() || Run->Clips != 0xff ||
+                Blade.View().AgeMs < Frame.EndMs) return false;
+            UE_LOG(LogTemp, Display, TEXT("NetworkAirCombo OK sword=%d unarmed=123 light=1234 heavy=1234 clips=%02x"), Sword,Run->Clips);
             return true;
         }
         return false;

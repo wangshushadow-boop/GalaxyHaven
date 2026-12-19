@@ -511,13 +511,26 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                                 GH::Planet::CanMelee(Walker->HeldItem()) && !Walker->Mount().IsMounted())
                             {
                                 if (FPlatformTime::Seconds() < MeleeNoticeUntil) return MeleeNotice;
+                                const auto View = Walker->Actions().View();
+                                const auto& Move = View.Frame;
+                                if (Move.Motion == EGHMotion::Guard && Move.bSword)
+                                    return INVTEXT("正面防御中    松开右键收剑    Ctrl 翻滚");
+                                if (Move.Motion == EGHMotion::Strike && Move.Combo < GH::Melee::LightSteps(Move.bSword) &&
+                                    View.AgeMs >= Move.ComboOpenMs && View.AgeMs < Move.ComboCloseMs && !Move.QueuedId)
+                                    return INVTEXT("现在轻点左键接招");
+                                if (LockedTarget.IsValid())
+                                    return Walker->HeldItem() == EGHHeldItem::Sword ?
+                                        INVTEXT("右键防御    Q 切换目标    Esc 解除锁定") :
+                                        INVTEXT("左键连击    Q 切换目标    Esc 解除锁定");
+                                if (Walker->HeldItem() == EGHHeldItem::Empty)
+                                    return INVTEXT("左键攻击    Q 索敌    Tab 选择装备");
                             }
                             switch (HeldEntry())
                             {
                             case EEntry::Dig: return INVTEXT("左键 挖掘    X 收起");
                             case EEntry::Fill: return INVTEXT("左键 填充    X 收起");
                             case EEntry::Tunnel: return INVTEXT("左键 开凿    X 收起");
-                            case EEntry::Sword: return INVTEXT("左键 挥剑 / 连招    按住 蓄力    X 收起");
+                            case EEntry::Sword: return INVTEXT("左键攻击    右键防御    Q 索敌    X 收起");
                             case EEntry::Bow:
                             {
                                 const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
@@ -535,7 +548,9 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                                 if (Count && Hands.BowCooldown() > 0.)
                                     return FText::FromString(FString::Printf(TEXT("箭 %d    再次开弓 %.1f 秒"),Count,Hands.BowCooldown()));
                                 const TCHAR* Hint = Seat.IsMounted() && !Seat.CanHoldBow() ? TEXT("当前座位不允许骑射") :
-                                    bOutsideBowSeat ? TEXT("超出骑射角度") : !Count ? TEXT("箭已用完") : TEXT("右键瞄准    按住左键拉弓");
+                                    bOutsideBowSeat ? TEXT("超出骑射角度") : !Count ? TEXT("箭已用完") :
+                                    LockedTarget.IsValid() ? TEXT("Q 切换    Esc 解除    左键拉弓") :
+                                    Seat.IsMounted() ? TEXT("右键瞄准    按住左键拉弓") : TEXT("右键瞄准    左键拉弓    Q 索敌");
                                 const int32 Cost = int32(GH::Debug::Read(Walker->GetWorld(),EGHParam::BowWood));
                                 const FString Refill = Seat.IsMounted() ? TEXT("下车制箭") :
                                     FString::Printf(TEXT("R 制箭（%d 木材）"),Cost);
