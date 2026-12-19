@@ -62,6 +62,7 @@ bool UGHEquipmentComponent::SetHeld(EGHHeldItem Item)
         const auto* Controller = CastChecked<AGHPlanetCharacter>(GetOwner())->GetController();
         const auto* Bag = Controller ? Controller->FindComponentByClass<UGHInventoryComponent>() : nullptr;
         if (!Bag || !Bag->GetSnapshot().Layout.Has(GH::Pack::HandEntry(Item))) return false;
+        if (Item == EGHHeldItem::Bow && GetOwner()->HasAuthority()) Bow.bHasArrow = Bag->ArrowCount() > 0;
     }
     StopUse();
     State.Item = Item;

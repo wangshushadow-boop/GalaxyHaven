@@ -104,10 +104,14 @@ void AGHArrow::Tick(float DeltaSeconds)
     StopAt = Travel;
     SetActorTickEnabled(false);
     ForceNetUpdate();
-    SetLifeSpan(.35f);
+    SetLifeSpan(StaySeconds);
     if (!Beast) return;
     using namespace gametools::combat;
     const DamagePart Parts[]{{Power}};
     const auto Result = resolve_strike({Parts},{Beast->Health()});
-    if (Result.status == HitStatus::Success) Beast->HitBy(*Pawn,Result);
+    if (Result.status == HitStatus::Success)
+    {
+        Beast->HitByArrow(*Pawn,Result);
+        if (Result.applied > 0) Pawn->Hands().ClientArrowHit();
+    }
 }

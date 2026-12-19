@@ -54,11 +54,16 @@ AGHTrainingBeast* AGHTrainingBeast::SpawnNear(AGHPlanetCharacter& Character)
     const FVector Start = Character.GetActorLocation();
     const FVector Up = (Start - GH::Planet::HomeCenter).GetSafeNormal();
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(TrainingLanding), true, &Character);
+    double SpawnDistance = GH::Debug::Read(World, EGHParam::TrainSpawn);
+#if WITH_DEV_AUTOMATION_TESTS
+    // 两位射手仍在营地接取委托，只有这一场改变召唤点到玩家的水平距离。
+    if (FParse::Param(FCommandLine::Get(), TEXT("GHArcheryParty"))) SpawnDistance = 2000.;
+#endif
     // 限定在有现成碰撞的地表，避开地基、遮挡与陡坡。
     for (int32 I = 0; I < 12; ++I)
     {
         const FVector ProbeDirection = Character.GetActorForwardVector().RotateAngleAxis(I * 30., Up);
-        const FVector Probe = Start + ProbeDirection * GH::Debug::Read(World, EGHParam::TrainSpawn);
+        const FVector Probe = Start + ProbeDirection * SpawnDistance;
         FHitResult Ground;
         if (!World->LineTraceSingleByChannel(Ground, Probe + Up * 300., Probe - Up * 600., ECC_Visibility, Query) ||
             !Ground.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) || Up.Dot(Ground.ImpactNormal) < .8)
@@ -147,26 +152,51 @@ bool AGHTrainingBeast::CanReach(const AGHPlanetCharacter& Character) const
 AGHPlanetCharacter* AGHTrainingBeast::FParticipant::Get() const
 {
     auto* Character = Pawn.Get();
-    return Character && Character->Actions().Life() == Life ? Character : nullptr;
+    if (!Character || !Character->IsPlayerControlled() || Character->Health() <= 0 ||
+        Character->Actions().Life() != Life) return nullptr;
+    return bMelee || Character->GetWorld()->GetTimeSeconds() < ArrowUntil ? Character : nullptr;
 }
 
 void AGHTrainingBeast::HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit)
 {
+    ApplyHit(Character, Hit, false);
+}
+
+void AGHTrainingBeast::HitByArrow(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit)
+{
+    ApplyHit(Character, Hit, true);
+}
+
+void AGHTrainingBeast::ApplyHit(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit, bool bArrow)
+{
     HitPoints = Hit.after.hp;
     if (Hit.applied || Hit.absorbed)
-        Participants.AddUnique(FParticipant{&Character, Character.Actions().Life()});
+    {
+        const int32 Index = Participants.AddUnique(FParticipant{&Character, Character.Actions().Life(), !bArrow});
+        auto& Member = Participants[Index];
+        if (bArrow) Member.ArrowUntil = GetWorld()->GetTimeSeconds() +
+            GH::Debug::Read(GetWorld(), EGHParam::TrainContribution) * .001;
+        else Member.bMelee = true;
+    }
     UE_LOG(LogTemp, Verbose, TEXT("Training strike encounter=%d serial=%d applied=%d hp=%d down=%d"),
         Generation, Character.Actions().AuthorityFrame().Serial, Hit.applied, HitPoints, Hit.downed_now);
-    MulticastStrike(Character.GetActorLocation(), false);
+    if (!bArrow) MulticastStrike(Character.GetActorLocation(), false);
     ForceNetUpdate();
     if (!Hit.downed_now) return;
 
     TArray<AGHPlanetCharacter*> Eligible;
+    // 飞行期间射手可能已离开现场。补刀者和其他贡献者按同一时刻的距离与生命代次结算。
+    const double RewardSq = FMath::Square(GH::Debug::Read(GetWorld(), EGHParam::TrainReward));
     for (const auto& Player : Participants)
     {
-        if (auto* Pawn = Player.Get(); Pawn && (Pawn == &Character || CanReach(*Pawn))) Eligible.Add(Pawn);
+        auto* Pawn = Player.Get();
+        if (!Pawn) continue;
+        const bool bArrowCredit = Player.ArrowUntil > GetWorld()->GetTimeSeconds() &&
+            FVector::DistSquared(Pawn->GetActorLocation(), GetActorLocation()) <= RewardSq;
+        if (bArrowCredit || (Player.bMelee && CanReach(*Pawn))) Eligible.Add(Pawn);
     }
     Participants.Reset();
+    Targets.Reset();
     // 不推进时钟，让状态树立即中断预警或反击，再发布击败事件。
     FStateTreeExecutionContext Context(*this, *Brain->Tree, Brain->Data);
     Context.Tick(0.f);
@@ -176,10 +206,12 @@ void AGHTrainingBeast::HitBy(AGHPlanetCharacter& Character, const gametools::com
 void AGHTrainingBeast::SensePlayers()
 {
     Focus.Reset();
+    Targets.Reset();
     double Closest = TNumericLimits<double>::Max();
-    const auto Consider = [&](AGHPlanetCharacter* Candidate)
+    const double MeleeRange = GH::Debug::Read(GetWorld(), EGHParam::TrainingRangeCm);
+    const auto Consider = [&](AGHPlanetCharacter* Candidate, double Range)
     {
-        if (!IsValid(Candidate) || !CanReach(*Candidate)) return false;
+        if (!IsValid(Candidate) || !HasSight(*Candidate, Range)) return false;
         const double Distance = FVector::DistSquared(Candidate->GetActorLocation(), GetActorLocation());
         if (Distance < Closest)
         {
@@ -188,13 +220,30 @@ void AGHTrainingBeast::SensePlayers()
         }
         return true;
     };
-    // 优先面向最近的参与者。附近玩家只能触发警戒，不能凭距离取得战利品。
-    Participants.RemoveAll([&](const auto& Player) { return !Consider(Player.Get()); });
-    Warned.RemoveAll([&](const auto& Player) { return !Participants.Contains(Player); });
-    if (Participants.IsEmpty())
+    // 失去视线立即撤销本轮反击。射手可在贡献有效期内回到射界，但必须重新经历完整预警。
+    Participants.RemoveAll([&](FParticipant& Player)
+    {
+        auto* Pawn = Player.Get();
+        if (!Pawn) return true;
+        const bool bArcher = Player.ArrowUntil > GetWorld()->GetTimeSeconds();
+        const double Range = bArcher ? GH::Debug::Read(GetWorld(), EGHParam::TrainAggro) : 0.;
+        const bool bVisible = Consider(Pawn, Player.bMelee ? FMath::Max(MeleeRange, Range) : Range);
+        const double Distance = FVector::DistSquared(Pawn->GetActorLocation(), GetActorLocation());
+        if (!bVisible || Distance > FMath::Square(MeleeRange)) Player.bMelee = false;
+        if (Player.bMelee || (bVisible && bArcher && Distance <=
+            FMath::Square(GH::Debug::Read(GetWorld(), EGHParam::TrainCounter)))) Targets.Add(Player);
+        return !Player.bMelee && !bArcher;
+    });
+    Warned.RemoveAll([&](FParticipant& Player)
+    {
+        const auto* Current = Targets.FindByKey(Player);
+        if (Current) Player = *Current; // 同一生命续期后，已发出的预警沿用新截止时间。
+        return !Current;
+    });
+    if (!Focus.IsValid())
     {
         for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
-            if (auto* Controller = It->Get()) Consider(Cast<AGHPlanetCharacter>(Controller->GetPawn()));
+            if (auto* Controller = It->Get()) Consider(Cast<AGHPlanetCharacter>(Controller->GetPawn()), MeleeRange);
     }
     if (Focus.IsValid())
     {
@@ -205,7 +254,7 @@ void AGHTrainingBeast::SensePlayers()
 
 void AGHTrainingBeast::StartWarning()
 {
-    Warned = Participants;
+    Warned = Targets;
     // 预警时锁定攻防系数。是否穿着护甲、实际方向和动作仍在接触时复核。
     Warning.Emplace(GetWorld());
 }
@@ -222,17 +271,16 @@ void AGHTrainingBeast::Retaliate()
     for (const auto& Entry : Warned)
     {
         auto* Player = Entry.Get();
-        if (!Player || !CanReach(*Player)) continue;
+        if (!Player) continue;
+        const bool bRanged = Entry.ArrowUntil > GetWorld()->GetTimeSeconds() &&
+            HasSight(*Player, GH::Debug::Read(GetWorld(), EGHParam::TrainCounter));
+        if (!bRanged && !(Entry.bMelee && CanReach(*Player))) continue;
         MulticastStrike(Player->GetActorLocation(), true);
         Player->ReceiveCounterattack(*this);
     }
     Warned.Reset();
     Warning.Reset();
-    Participants.RemoveAll([](const auto& Entry)
-    {
-        const auto* Player = Entry.Get();
-        return !Player || Player->Health() == 0;
-    });
+    Participants.RemoveAll([](const auto& Entry) { return !Entry.Get(); });
 }
 
 void AGHTrainingBeast::Respawn()

@@ -34,10 +34,15 @@ private:
     friend class FGHWildFightTest;
     virtual void BeginPlay() override;
     virtual void HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
+    virtual void HitByArrow(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
+    void CommitHit(AGHPlanetCharacter& Character, int32 Remaining, bool bArrow);
     void SetPhase(EGHWildPhase Next, AGHPlanetCharacter* Player = nullptr);
     UPROPERTY(Replicated) EGHWildPhase CurrentPhase = EGHWildPhase::Roam;
     UPROPERTY(Replicated) TObjectPtr<AGHPlanetCharacter> Focus;
     int32 FocusLife = 0;
+    double ProvokedUntil = 0.;
+    double HealAfter = 0.;
+    FVector LastKnown = FVector::ZeroVector;
     double PhaseStart = 0.;
     double PhaseDuration = 0.;
     double AttackRange = 0.;

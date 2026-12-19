@@ -555,9 +555,8 @@ namespace GH::JourneyTests
                 TSet<FKey> Keys;
                 if (bDown) Keys.Add(EKeys::LeftMouseButton);
                 const FPointerEvent Event(0, P, P, Keys, EKeys::LeftMouseButton, 0, FModifierKeysState());
-                if (bDown) View->OnMouseButtonDown(Geo, Event);
-                else View->OnMouseButtonUp(Geo, Event);
-                return !bDown || Journey.LastRequest().Action == Action::Charge;
+                const auto Reply = bDown ? View->OnMouseButtonDown(Geo,Event) : View->OnMouseButtonUp(Geo,Event);
+                return Reply.IsEventHandled() && (!bDown || WeaponStage || Journey.LastRequest().Action == Action::Charge);
             };
             if (!Partner.IsValid()) return Fail(TEXT("动作期间队友离线"));
             if (WeaponStage)
@@ -599,13 +598,11 @@ namespace GH::JourneyTests
                 case 4:
                     if (bFirst)
                     {
-                        Mouse(true);
-                        if (!Observed->Hands().DrawingBow()) return Fail(TEXT("长弓左键未进入拉弓"));
+                        if (!Mouse(true) || !Observed->Hands().DrawingBow()) return Fail(TEXT("长弓左键未进入拉弓"));
                         Key(EKeys::Escape);
                         if (Observed->Hands().DrawingBow()) return Fail(TEXT("退出环视未取消拉弓"));
                         Key(EKeys::Escape);
-                        Mouse(true);
-                        if (!Observed->Hands().DrawingBow()) return Fail(TEXT("恢复环视后不能重新开弓"));
+                        if (!Mouse(true) || !Observed->Hands().DrawingBow()) return Fail(TEXT("恢复环视后不能重新开弓"));
                     }
                     ++WeaponStage;
                     return false;
@@ -621,12 +618,10 @@ namespace GH::JourneyTests
                     if (bFirst)
                     {
                         auto& Hands = Observed->Hands();
-                        const int32 Id = Hands.BowRequest();
-                        if (!Id) return Fail(TEXT("拉弓预测被拒绝"));
+                        if (!Hands.DrawingBow()) return Fail(TEXT("拉弓预测被拒绝"));
                         // 等旁观端实际看到持弓和搭箭，再松手，避免低帧率机器跳过整段蓄力。
                         if (Partner->HeldItem()!=Held::Empty) return false;
-                        Mouse(false);
-                        Hands.ServerEndBow(Id,true,Hands.BowDirection());
+                        if (!Mouse(false) || Hands.DrawingBow()) return Fail(TEXT("松开左键未结束拉弓"));
                     }
                     else Key(EKeys::X);
                     ++WeaponStage;

@@ -56,6 +56,9 @@ struct FGHHandState
     int32 GestureBarrier = 0;
 };
 
+UENUM()
+enum class EGHBowBlock : uint8 { None, Busy, Expired, Angle, Seat, Empty, Cooldown };
+
 // 连续瞄准只传方向。按压编号、开始时间和发射序号可从一次状态复制恢复。
 USTRUCT()
 struct FGHBowPose
@@ -67,6 +70,9 @@ struct FGHBowPose
     UPROPERTY() FVector_NetQuantizeNormal Direction = FVector::ForwardVector;
     UPROPERTY() double FiredAt = -1.;
     UPROPERTY() float Strength = 0;
+    // 仅公开是否还能搭箭以及本次射击的冷却终点，箭袋数量仍只复制给持有人。
+    UPROPERTY() bool bHasArrow = true;
+    UPROPERTY() double ReadyAt = 0.;
 };
 
 UCLASS()
@@ -83,13 +89,18 @@ public:
     bool BeginBow(FVector Direction);
     void AimBow(FVector Direction);
     void ReleaseBow(FVector Direction);
-    void CancelBow();
+    void CancelBow(EGHBowBlock Block = EGHBowBlock::None);
     bool DrawingBow() const { return Bow.Request > 0; }
     float BowCharge() const;
     FVector BowDirection() const { return Bow.Direction; }
     int32 BowShots() const { return Shots; }
     int32 BowRequest() const { return Bow.Request; }
     bool ArrowReady() const;
+    double BowRemaining() const;
+    double BowCooldown() const;
+    float TakeArrowHit();
+    FText BowNotice() const;
+    void NotifyBow(const FText& Message);
     FVector BowOrigin() const;
     FVector SightDirection(FVector Eye, FVector Aim, AGHBeast** OutHit = nullptr) const;
     // 释放与取消共用同一可靠通道，重复或过期编号不再生效。
@@ -119,12 +130,19 @@ public:
 
 private:
     friend class FGHArcheryTest;
+    friend class AGHArrow;
+    friend class UGHInventoryComponent;
+    UFUNCTION(Client, Unreliable)
+    void ClientArrowHit();
+    double ArrowHitUntil = 0.;
+    FText Notice;
+    double NoticeUntil = 0.;
     UFUNCTION(Server, Reliable)
     void ServerBeginBow(int32 Request, int32 Life, int32 Seat, FVector_NetQuantizeNormal Direction);
     UFUNCTION(Server, Unreliable)
     void ServerAimBow(int32 Request, uint16 Sample, FVector_NetQuantizeNormal Direction);
     UFUNCTION(Client, Reliable)
-    void ClientRejectBow(int32 Request);
+    void ClientRejectBow(int32 Request, EGHBowBlock Block);
     UPROPERTY(ReplicatedUsing=OnRep_Bow) FGHBowPose Bow;
     UFUNCTION() void OnRep_Bow(const FGHBowPose& Previous);
     UPROPERTY(Replicated) int32 Shots = 0;
@@ -133,7 +151,8 @@ private:
     {
         int32 Power = 0, Bonus = 0;
         float Speed = 0, Range = 0, Radius = 0, Height = 0;
-        double Interval = 0, Timeout = 0;
+        double Interval = 0, Timeout = 0, AimPeriod = 0;
+        float StaySeconds = 0;
     };
     FBowRules BowRules;
     int32 LastRequest = 0, DrawLife = 0, DrawSeat = 0;
@@ -142,7 +161,7 @@ private:
     FVector SentDirection = FVector::ZeroVector;
     FTimerHandle DrawWatch;
     void CheckDraw();
-    bool CanDraw(FVector Direction) const;
+    EGHBowBlock DrawBlock(FVector Direction) const;
     void StartDraw(int32 Request, FVector Direction);
     bool Shoot(FVector Direction);
 

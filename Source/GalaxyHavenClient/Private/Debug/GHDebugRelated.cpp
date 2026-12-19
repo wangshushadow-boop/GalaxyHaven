@@ -31,7 +31,8 @@ namespace GH::Debug
                 P::AnimReactMs,P::AnimReactWeight,P::AnimWorkBlendIn,P::AnimMineBlendOut,P::AnimMineRate,
                 P::AnimToolIKWeight,P::AnimCarrySpeed,P::AnimLegFadeStart,P::AnimLegFadeEnd,
                 P::AnimPickupMs,P::AnimPlaceMs,P::AnimOperateMs,P::AnimStationLoopMs,
-                P::BowGripY,P::BowGripZ,P::BowPull,P::BowAimInterp,P::BowRecoveryMs};
+                P::BowGripY,P::BowGripZ,P::BowPull,P::BowAimInterp,P::BowRecoveryMs,
+                P::BowRaise,P::BowSnap,P::BowOpen,P::BowTurn,P::BowReach,P::BowHitMs};
             const double Start=V(P::AnimLegFadeStart), End=V(P::AnimLegFadeEnd);
             Model.Valid=Start<End;
             Model.Summary=FString::Printf(TEXT("起拳 %.0f ms，峰值 %.0f%%。拾放腿部随速度 %.0f 至 %.0f cm/s 逐渐退回步态。")

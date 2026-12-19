@@ -569,7 +569,7 @@ MultiHit=(Power=25)
 | 骑士长剑 **K** | 左键挥剑，面对训练兽或野怪可连续轻点三段，按住后松开蓄力攻击。命中、伤害与体力沿用现有近战规则 |
 | 长弓 **U** | 环视时轻点左键点射，按住拉弓，松开射击。近景按住右键过肩瞄准。手持栏显示余箭和蓄力进度，**X** 收弓取消 |
 
-**步射与补箭**　站立、移动或蹲伏时均可开弓。每人初始 30 支箭，专服确认发射后扣 1 支，射空也消耗。按 **Esc** 退出环视、换装、翻滚或失焦会取消拉弓，不扣箭。下车后手持长弓、未拉弓时按 **R**，每次用 1 份木材补最多 10 支，补到 30 支为止。箭数仅本人可见。
+**步射与补箭**　站立、移动或蹲伏时均可开弓。每人初始 30 支箭，专服确认发射后扣 1 支，射空也消耗。按 **Esc** 退出环视、换装、翻滚、失焦或按 **F** 拾取可用物品时取消拉弓，不扣箭。拉弓期间不播放迟到的采集手势。下车后手持长弓、未拉弓时按 **R**，每次用 1 份木材补最多 10 支，补到 30 支为止。箭数仅本人可见。队友能看到搭箭、空弦和补箭后的变化。手持栏显示剩余拉弓时间、射击冷却和制箭结果。准星金色代表当前瞄准目标，白色斜角表示专服已确认箭伤。
 
 **骑射**　按 **J** 连接营地，关闭面板后在营地旁按 **H** 上车。可带弓上车，也可上车后按 **U**。默认相对车头左右各 75°、相对当地水平面上下各 55°。转弯越界、上下车都会取消正在进行的拉弓，重新对准后再按左键。座位必须在 [DefaultGame.ini](Config/DefaultGame.ini) 声明 `bHandsFree=True` 和 `SeatWeapon=Bow`，未配置的座位不能骑射。
 
@@ -579,8 +579,15 @@ MultiHit=(Power=25)
 | --- | --- |
 | 专服，下一次按下左键 | 点射 20 点，800 ms 拉满时额外增加 20 点，满蓄后可保持 7 秒。松弦后间隔 600 ms 才能再次开弓。箭速 35 米/秒、射程 45 米、兽体命中半径 52 cm、出箭点抬高 40 cm |
 | 专服，实时 | `Bow.Seat` 开关、`Bow.Yaw` 与 `Bow.Pitch` 半角。关闭许可或缩小扇区可能中断当前骑射 |
-| 专服，入场或制箭 | `Bow.Quiver` 控制入场箭数与补充上限，`Bow.Bundle` 控制下次每份木材的制箭量。调整上限不会立即补满 |
-| 本机表现 | 瞄准跟随速度、握弓前移与抬高、拉弦距离和松弦回落时长，只影响姿势 |
+| 专服，入场或制箭 | `Bow.Quiver` 控制入场箭数与补充上限，`Bow.Wood` 和 `Bow.Bundle` 分别控制一次制箭的木材成本和产量。调整上限不会立即补满 |
+| 专服，射击规则 | `Bow.AimHz` 控制方向更新频率，`Bow.CheckMs` 控制拉弓复核周期，`Bow.StayMs` 控制停箭时长。步射后向容差 `Bow.BackTolerance` 实时生效 |
+| 本机表现 | 瞄准跟随速度、握弓前移与抬高、拉弦距离和松弦回落时长。用 `Bow.Raise`、`Bow.Snap`、`Bow.Open`、`Bow.Turn`、`Bow.Reach` 微调举弓、回弹、开肩、胸椎转角和伸展。用 `Bow.HitMs` 调整命中准星时长，用 `Bow.Volume` 调整拉弓、松弦和命中音量 |
+
+**野怪远射**　普通索敌仍按原有距离。中箭后默认维持 4 秒追击，最远感知 45 米，野怪本身仍受领地限制。回巢后距最近一次有效箭伤至少 6 秒才能回满生命。对应参数见 [Wildlife.ProvokedRangeCm、ProvokedMs、HealDelayMs](Source/GalaxyHavenGameplay/Public/Debug/GHWildArcheryParams.inl)。
+
+**营地协同**　可在调试面板用 `Training.SpawnDistanceCm` 设置下次召唤距离，默认 450 厘米，最远 4500 厘米，实际落点仍要通过地表与视线检查。训练兽只向有有效贡献的射手发起远程反击。默认在 48 米内感知射手，在 46 米内且无遮挡时预警并反击。遮挡会取消本轮威胁。射手每次命中保留 15 秒贡献，击败时按同一生命代次、存活和 50 米奖励范围结算，补刀者也须满足条件。近战仍按原有互动范围判定。参数见 [Training.AggroCm、CounterCm、RewardCm、ContributionMs](Source/GalaxyHavenGameplay/Public/Debug/GHTrainingArcheryParams.inl)。
+
+运行 `python Tests/verify_journey.py ArcheryInput WildArchery ArcheryParty ArcheryQuiver --max-fps 60` 检查转向骑射、移动野怪、双射手反击和领奖、拾取取消、最后一箭、补箭与座位失效。测试通过 Slate 发送键鼠事件，瞄准读取实际相机。专服只安排初始弹药、目标位置和座位失效等测试条件。
 
 在项目根目录执行 `python Scripts/prepare_weapons.py`，从本机 `../data/MooresRPGTemplate/Content` 安装 `SM_Knightly_Sword_A`、`SM_Bow_C`、`SM_Arrow_A` 和依赖。使用 `--check` 核对。第三方包位于本地 `Content/MRPGT/`，不随 Git 分发，请使用有权使用的副本，发布前另行核对许可。未安装时使用简化模型。自有背光材质随项目提供，可用 UE 的 PythonScript 命令配合 `-AllowCommandletRendering` 运行 [生成脚本](Scripts/create_weapon_material.py) 重建。
 

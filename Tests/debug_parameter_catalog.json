@@ -3091,7 +3091,7 @@
     {
       "id": "BowBundle",
       "key": "Bow.Bundle",
-      "label": "每份木材制箭",
+      "label": "每批制箭数量",
       "domain": "Archery",
       "unit": "支",
       "policy": "下次制箭",
@@ -3171,6 +3171,261 @@
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Planet/GHEquipment.cpp"
+      ]
+    },
+    {
+      "id": "BowAimHz",
+      "key": "Bow.AimHz",
+      "label": "方向采样上限",
+      "domain": "Archery",
+      "unit": "Hz",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+      ]
+    },
+    {
+      "id": "BowCheckMs",
+      "key": "Bow.CheckMs",
+      "label": "拉弓状态检查周期",
+      "domain": "Archery",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+      ]
+    },
+    {
+      "id": "BowBackTolerance",
+      "key": "Bow.BackTolerance",
+      "label": "步射后向容差",
+      "domain": "Archery",
+      "unit": "度",
+      "policy": "实时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+      ]
+    },
+    {
+      "id": "BowStayMs",
+      "key": "Bow.StayMs",
+      "label": "命中后箭矢停留",
+      "domain": "Archery",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+      ]
+    },
+    {
+      "id": "BowWood",
+      "key": "Bow.Wood",
+      "label": "每次制箭木材消耗",
+      "domain": "Archery",
+      "unit": "份",
+      "policy": "下次制箭",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/GHFlightHUD.cpp",
+        "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp"
+      ]
+    },
+    {
+      "id": "BowRaise",
+      "key": "Bow.Raise",
+      "label": "举弓完成进度",
+      "domain": "Presentation",
+      "unit": "%",
+      "policy": "本机",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/GHToolPose.cpp"
+      ]
+    },
+    {
+      "id": "BowSnap",
+      "key": "Bow.Snap",
+      "label": "回弹完成进度",
+      "domain": "Presentation",
+      "unit": "%",
+      "policy": "本机",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/GHToolPose.cpp"
+      ]
+    },
+    {
+      "id": "BowOpen",
+      "key": "Bow.Open",
+      "label": "开肩角",
+      "domain": "Presentation",
+      "unit": "度",
+      "policy": "本机",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/GHToolPose.cpp"
+      ]
+    },
+    {
+      "id": "BowTurn",
+      "key": "Bow.Turn",
+      "label": "胸椎偏转上限",
+      "domain": "Presentation",
+      "unit": "度",
+      "policy": "本机",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/GHToolPose.cpp"
+      ]
+    },
+    {
+      "id": "BowReach",
+      "key": "Bow.Reach",
+      "label": "持弓伸展距离",
+      "domain": "Presentation",
+      "unit": "cm",
+      "policy": "本机",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/GHToolPose.cpp"
+      ]
+    },
+    {
+      "id": "BowHitMs",
+      "key": "Bow.HitMs",
+      "label": "箭伤准星反馈时长",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/GHFlightHUD.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+      ]
+    },
+    {
+      "id": "BowVolume",
+      "key": "Bow.Volume",
+      "label": "拉弓、松弦和命中音量",
+      "domain": "Audio",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/GHArcherySound.cpp"
+      ]
+    },
+    {
+      "id": "WildProvokedRange",
+      "key": "Wildlife.ProvokedRangeCm",
+      "label": "中箭追击距离",
+      "domain": "Wildlife",
+      "unit": "cm",
+      "policy": "下次感知",
+      "definition": "GHWildArcheryParams.inl",
+      "scenario": "WildArchery",
+      "consumers": [
+        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+      ]
+    },
+    {
+      "id": "WildProvokedMs",
+      "key": "Wildlife.ProvokedMs",
+      "label": "中箭仇恨保持时间",
+      "domain": "Wildlife",
+      "unit": "ms",
+      "policy": "下次中箭",
+      "definition": "GHWildArcheryParams.inl",
+      "scenario": "WildArchery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHWildBeast.cpp"
+      ]
+    },
+    {
+      "id": "WildHealDelayMs",
+      "key": "Wildlife.HealDelayMs",
+      "label": "中箭后回巢回血等待",
+      "domain": "Wildlife",
+      "unit": "ms",
+      "policy": "下次中箭",
+      "definition": "GHWildArcheryParams.inl",
+      "scenario": "WildArchery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHWildBeast.cpp"
+      ]
+    },
+    {
+      "id": "TrainAggro",
+      "key": "Training.AggroCm",
+      "label": "训练兽追踪射手距离",
+      "domain": "Training",
+      "unit": "cm",
+      "policy": "下次感知",
+      "definition": "GHTrainingArcheryParams.inl",
+      "scenario": "ArcheryParty",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp"
+      ]
+    },
+    {
+      "id": "TrainCounter",
+      "key": "Training.CounterCm",
+      "label": "训练兽反击射手距离",
+      "domain": "Training",
+      "unit": "cm",
+      "policy": "下次感知",
+      "definition": "GHTrainingArcheryParams.inl",
+      "scenario": "ArcheryParty",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp"
+      ]
+    },
+    {
+      "id": "TrainReward",
+      "key": "Training.RewardCm",
+      "label": "训练兽射手奖励距离",
+      "domain": "Training",
+      "unit": "cm",
+      "policy": "击败时",
+      "definition": "GHTrainingArcheryParams.inl",
+      "scenario": "ArcheryParty",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp"
+      ]
+    },
+    {
+      "id": "TrainContribution",
+      "key": "Training.ContributionMs",
+      "label": "箭矢命中贡献保留",
+      "domain": "Training",
+      "unit": "ms",
+      "policy": "箭矢命中时",
+      "definition": "GHTrainingArcheryParams.inl",
+      "scenario": "ArcheryParty",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp"
       ]
     }
   ],

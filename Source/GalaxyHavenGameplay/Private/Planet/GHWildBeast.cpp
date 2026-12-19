@@ -56,6 +56,9 @@ void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* Player)
 {
     CurrentPhase = Next;
     PhaseStart = GetWorld()->GetTimeSeconds();
+    if (Next == EGHWildPhase::Down || Next == EGHWildPhase::Roam)
+        ProvokedUntil = HealAfter = 0.;
+    if (Next == EGHWildPhase::Return) ProvokedUntil = 0.;
     // 只在阶段切换时取新值，预警中途调整不会改变该次攻击的时长、范围或伤害。
     switch (Next)
     {
@@ -75,10 +78,38 @@ void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* Player)
 
 void AGHWildBeast::HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit)
 {
-    HitPoints = Hit.after.hp;
-    if (Hit.downed_now) SetPhase(EGHWildPhase::Down);
-    else if (CurrentPhase == EGHWildPhase::Roam) SetPhase(EGHWildPhase::Chase, &Character);
-    else ForceNetUpdate();
+    CommitHit(Character, Hit.after.hp, false);
+}
+
+void AGHWildBeast::HitByArrow(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit)
+{
+    CommitHit(Character, Hit.after.hp, true);
+}
+
+void AGHWildBeast::CommitHit(AGHPlanetCharacter& Character, int32 Remaining, bool bArrow)
+{
+    const int32 Applied = HitPoints - Remaining;
+    if (Applied <= 0) return;
+    HitPoints = Remaining;
+    if (!HitPoints) SetPhase(EGHWildPhase::Down);
+    else
+    {
+        // 预警和收招保留已经锁定的目标。回巢回血的宽限从最近一次有效箭伤开始。
+        if (CurrentPhase == EGHWildPhase::Roam || CurrentPhase == EGHWildPhase::Return ||
+            (bArrow && CurrentPhase == EGHWildPhase::Chase && Target() != &Character))
+            SetPhase(EGHWildPhase::Chase, &Character);
+        else ForceNetUpdate();
+        if (bArrow)
+        {
+            const double Now = GetWorld()->GetTimeSeconds();
+            if (Target() == &Character)
+            {
+                LastKnown = Character.GetActorLocation();
+                ProvokedUntil = Now + GH::Debug::Read(GetWorld(), EGHParam::WildProvokedMs) * .001;
+            }
+            HealAfter = Now + GH::Debug::Read(GetWorld(), EGHParam::WildHealDelayMs) * .001;
+        }
+    }
     UE_LOG(LogTemp, Display, TEXT("Wild hit id=%d generation=%d applied=%d hp=%d down=%d"),
-        Number, Generation, Hit.applied, HitPoints, Hit.downed_now);
+        Number, Generation, Applied, HitPoints, !HitPoints);
 }

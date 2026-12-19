@@ -6,7 +6,6 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "EngineUtils.h"
-#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -14,11 +13,14 @@
 #include "Journey/GHJourney.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHToolPose.h"
+#include "Tests/ArcheryInput.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/GHPoseReady.h"
 
 namespace GH::ArcheryTests
 {
+    using ArcheryInput::Key;
+
     enum class EStep
     {
         Meet, Equip, Mounted, Interrupted, Down,
@@ -63,17 +65,10 @@ namespace GH::ArcheryTests
         EStep Step = EStep::Meet;
         bool bDriver = false, bMoving = false;
         bool bCrouch = false, bMounted = false, bTurned = false, bObserved = false;
-        int32 Pending = 0, Request = 0, Wood = 0;
+        int32 Pending = 0, Request = 0, Wood = 0, BeforeRefill = 0;
         double Started = FPlatformTime::Seconds(), Wait = 0.;
         FVector Facing = FVector::ZeroVector;
         TWeakObjectPtr<AGHPlanetCharacter> Partner;
-
-        static void Key(FKey Code,bool bDown)
-        {
-            FKeyEvent Event(Code,FModifierKeysState(),0,false,0,0);
-            if (bDown) FSlateApplication::Get().ProcessKeyDownEvent(Event);
-            else FSlateApplication::Get().ProcessKeyUpEvent(Event);
-        }
 
         bool Fail(const TCHAR* Why)
         {
@@ -249,7 +244,6 @@ namespace GH::ArcheryTests
                 FVector Target;
                 if (!Hands.GetUse(Phase,Target) || Hands.ArrowReady())
                     return Fail(TEXT("松弦回落和冷却未同时开始"));
-                Hands.ServerEndBow(Request,true,Direction);
                 Step = Riding ? EStep::Impact : EStep::Hit;
                 return false;
             }
@@ -257,6 +251,8 @@ namespace GH::ArcheryTests
                 Local->UnCrouch();
                 if (Local->bIsCrouched || !Hands.ArrowReady() || Hands.BowShots()!=1 ||
                     Bag->ArrowCount()!=29 || Beast->Health()!=80) return false;
+                // 等正常释放已命中并回写弹药，再重发旧请求，防止重发掩盖松手链路故障。
+                Hands.ServerEndBow(Request,true,Hands.BowDirection());
                 if (!Hands.BeginBow(Aim())) return Fail(TEXT("步射后未恢复"));
                 Request = Hands.BowRequest();
                 Wait = Now + .35;
@@ -285,6 +281,7 @@ namespace GH::ArcheryTests
                 return false;
             case EStep::Impact:
                 if (Hands.BowShots()!=2 || Bag->ArrowCount()!=28 || Beast->Health()!=40 || !Hands.ArrowReady()) return false;
+                Hands.ServerEndBow(Request,true,Hands.BowDirection());
                 UE_LOG(LogTemp,Display,TEXT("Archery hit arrows=%d shots=%d hp=%d"),Bag->ArrowCount(),Hands.BowShots(),Beast->Health());
                 if (!Hands.BeginBow(Facing)) return Fail(TEXT("转向前无法开弓"));
                 Request = Hands.BowRequest();
@@ -307,17 +304,16 @@ namespace GH::ArcheryTests
             {
                 if (Seat.IsMounted()) return false;
                 if (Bag->ArrowCount()!=28 || Hands.BowShots()!=2) return Fail(TEXT("迟到释放重复扣箭"));
-                const int32 Revision = Bag->GetSnapshot().Revision;
-                Key(EKeys::R,true);
-                Key(EKeys::R,false);
-                Bag->ServerMakeArrows(Revision);
+                BeforeRefill = Bag->GetSnapshot().Revision;
+                if (!ArcheryInput::Tap(EKeys::R)) return Fail(TEXT("R 键未处理"));
                 Step = EStep::Roll;
                 return false;
             }
             case EStep::Roll:
-                if (Bag->ArrowCount()!=30) return false;
-                if (Bag->GetSnapshot().Quantity(Inventory::Wood)!=Wood-1)
+                if (Bag->ArrowCount()!=30 || Bag->GetSnapshot().Revision == BeforeRefill) return false;
+                if (Bag->GetSnapshot().Quantity(Inventory::Wood)!=Wood-1 || Bag->GetSnapshot().Revision != BeforeRefill+1)
                     return Fail(TEXT("补箭未按上限和版本扣木材"));
+                Bag->ServerMakeArrows(BeforeRefill);
                 // 刚倒车时角色朝车尾，步射复核的是镜头朝向。
                 if (!Hands.BeginBow(Local->GetControlRotation().Vector()))
                     return Fail(TEXT("下车后未恢复步射"));
@@ -337,7 +333,8 @@ namespace GH::ArcheryTests
                 if (!bObserved || !Local->Actions().Allows(EGHMotion::Equip)) return false;
                 Hands.ServerEndBow(Request,true,Facing);
                 Local->Equip(EGHHeldItem::Sword);
-                if (Bag->ArrowCount()!=30 || Hands.BowShots()!=2 || Beast->Health()!=40)
+                if (Bag->ArrowCount()!=30 || Hands.BowShots()!=2 || Beast->Health()!=40 ||
+                    Bag->GetSnapshot().Quantity(Inventory::Wood)!=Wood-1 || Bag->GetSnapshot().Revision != BeforeRefill+1)
                     return Fail(TEXT("最终结算不一致"));
                 UE_LOG(LogTemp,Display,TEXT("NetworkArchery OK driver=1 shots=2 hp=40"));
                 return true;

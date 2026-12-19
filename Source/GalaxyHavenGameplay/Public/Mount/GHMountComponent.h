@@ -25,6 +25,9 @@ public:
     bool TryMount();
     bool TryDismount();
     void ForceDismount();
+    // 座位随载具失效，组件仍属于角色，继续负责复制和拦截旧请求。
+    void DestroySeat();
+    bool HasSeat() const { return !bSeatDestroyed; }
 
     DECLARE_MULTICAST_DELEGATE_TwoParams(FMountChanged, AGHPlanetCharacter&, bool);
     static FMountChanged Changed;
@@ -33,6 +36,7 @@ private:
     friend class FGHArcheryTest;
     UPROPERTY(Config) bool bHandsFree = false;
     UPROPERTY(Config) EGHHeldItem SeatWeapon = EGHHeldItem::Empty;
+    UPROPERTY(Replicated) bool bSeatDestroyed = false;
     UPROPERTY(Replicated) int32 SeatSerial = 0;
     UPROPERTY(ReplicatedUsing=OnRep_Mounted)
     bool bMounted = false;

@@ -64,7 +64,7 @@ namespace GH::Actions
         case M::Mount: return {Id,0,1,1,0,Stop};
         case M::Dismount: return {Id,0,1,1,Riding,Fallen | Traversing};
         case M::Jump: return {Id,0,1,1,0,Stop};
-        case M::Tool: case M::Interact: return {Id,1,1,1,0,Stop};
+        case M::Tool: case M::Interact: case M::Pickup: return {Id,1,1,1,0,Stop};
         case M::Equip: return {Id,2,1,1,0,Stop};
         default: return {};
         }
@@ -238,6 +238,9 @@ uint8 UGHActions::Combo() const
 bool UGHActions::Allows(EGHMotion Move) const
 {
     if (Visible().Serial == MAX_int32) return false;
+    // 拾取可打断拉弓。其余交互必须先结束拉弓，迟到的工作手势也走这条准入规则。
+    if (Move == EGHMotion::Interact && CastChecked<AGHPlanetCharacter>(GetOwner())->Hands().DrawingBow())
+        return false;
     // 到达时长但尚未处理尾帧时，换装、上车或起新招都不能吞掉最后一段。
     // 闪避有独立的打断入口，会先结算切换左侧的接触。
     if (Swing.Serial && Move != EGHMotion::Roll && Move != EGHMotion::Slide && Move != EGHMotion::Dash)

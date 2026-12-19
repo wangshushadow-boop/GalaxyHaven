@@ -24,6 +24,10 @@ public:
 protected:
     friend class AGHPlanetCharacter;
     friend class AGHArrow;
+    virtual void HitByArrow(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit)
+    {
+        HitBy(Character,Hit);
+    }
     virtual void HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit)
         PURE_VIRTUAL(AGHBeast::HitBy, );
     UPROPERTY(Replicated) int32 HitPoints = 0;

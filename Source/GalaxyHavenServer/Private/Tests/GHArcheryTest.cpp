@@ -154,7 +154,12 @@ bool FGHArcheryTest::RunTest(const FString&)
             TestTrue(TEXT("松手前耗尽弹药，释放和新按压均拒绝"),
                 !Gear.DrawingBow() && !Begin(9) && Gear.BowShots()==2 && Bag->ArrowCount()==0);
             if (!TestTrue(TEXT("下车补箭"),Vehicle.TryDismount())) return true;
-            Bag->ServerMakeArrows(Bag->GetSnapshot().Revision);
+            const int32 Revision = Bag->GetSnapshot().Revision;
+            Bag->ServerMakeArrows(Revision);
+            const int32 Refilled = Bag->ArrowCount();
+            Bag->ServerMakeArrows(Revision);
+            TestTrue(TEXT("未满袋重发旧制箭请求不再扣料或加箭"),Refilled==10 && Bag->ArrowCount()==Refilled &&
+                Bag->GetSnapshot().Revision==Revision+1);
             if (!TestTrue(TEXT("重新上车拉弓"),Bag->ArrowCount()>0 && Vehicle.TryMount() && Begin(10))) return true;
             const int32 Epoch = Vehicle.SeatRevision(), Before = Bag->ArrowCount();
             // 同一帧结束座位生命期并销毁临时角色，后续移动帧不再访问座位。

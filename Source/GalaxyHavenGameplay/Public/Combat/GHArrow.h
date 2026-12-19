@@ -43,5 +43,6 @@ private:
     int32 ShooterLife = 0;
     int32 Power = 0;
     float Radius = 0;
+    float StaySeconds = 0;
     float Travel = 0;
 };

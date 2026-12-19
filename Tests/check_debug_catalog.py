@@ -43,6 +43,8 @@ def definitions(path):
             assert integer in ("true", "false")
             yield dict(id=ident, key=key, label=label, domain=domain, unit=unit, policy=policy,
                        definition=path.name, scenario="Archery" if path.name == "GHArcheryParams.inl"
+                       else "ArcheryParty" if path.name == "GHTrainingArcheryParams.inl"
+                       else "WildArchery" if path.name == "GHWildArcheryParams.inl"
                        else "DebugAnimation" if path.name == "GHAnimationParams.inl"
                        else "DebugServer" if policy == "重算" else SCENARIOS[domain])
 

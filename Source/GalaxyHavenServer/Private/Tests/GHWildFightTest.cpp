@@ -93,6 +93,45 @@ bool FGHWildFightTest::RunTest(const FString&)
     TestTrue(TEXT("越界松键不结算伤害"), !Moves.Release(2,1,*Beast) && Beast->Health() == AGHWildBeast::MaxHealth);
     Tick();
     TestTrue(TEXT("拉远后立即失去目标"), Beast->Phase() == P::Return && !Beast->Target());
+
+    // 在同一块平地重放箭伤，手动推进两个截止时刻，不依赖测试机帧率。
+    Beast->SetActorLocation(Walker.Home);
+    Player->SetActorLocation(Origin - FVector(1450,0,0));
+    Tick();
+    Beast->CommitHit(*Player, Beast->Health(), true);
+    TestTrue(TEXT("零伤害不触发追击或延迟回血"), Beast->Phase() == P::Roam && !Beast->HealAfter);
+    Beast->CommitHit(*Player, 40, true);
+    Tick();
+    TestTrue(TEXT("二十二米外中箭后朝射手追击"), Beast->Phase() == P::Chase && Beast->Target() == Player &&
+        Beast->GetActorLocation().X < Walker.Home.X && Beast->Health() == 40);
+    Beast->ProvokedUntil = World->GetTimeSeconds();
+    Tick();
+    Tick();
+    TestTrue(TEXT("仇恨过期后回巢，回血宽限仍有效"), Beast->Phase() == P::Return && !Beast->Target() &&
+        Beast->Health() == 40);
+    Beast->CommitHit(*Player, 20, true);
+    Tick();
+    TestTrue(TEXT("回程中箭重新追击"), Beast->Phase() == P::Chase && Beast->Target() == Player &&
+        Beast->Health() == 20);
+
+    Player->SetActorLocation(Origin - FVector(2800,0,0));
+    double Furthest = 0.;
+    for (int32 I = 0; I < 110 && Beast->Phase() == P::Chase; ++I)
+    {
+        Tick();
+        Furthest = FMath::Max(Furthest, FVector::Dist(Beast->GetActorLocation(), Walker.Home));
+    }
+    TestTrue(TEXT("射手退出领地后追击不越界，受阻后回巢"),
+        Furthest > 2400. && Furthest <= 2600. && Beast->Phase() == P::Return);
+    Beast->SetActorLocation(Walker.Home);
+    Beast->HealAfter = World->GetTimeSeconds();
+    Tick();
+    TestTrue(TEXT("回血宽限到期且已经回巢才恢复"), Beast->Phase() == P::Roam &&
+        Beast->Health() == Beast->HealthLimit() && !Beast->Target());
+    Beast->CommitHit(*Player, 40, true);
+    Beast->CommitHit(*Player, 0, true);
+    TestTrue(TEXT("击杀后旧射手和定时状态不带入下轮"), Beast->Phase() == P::Down && !Beast->Target() &&
+        !Beast->ProvokedUntil && !Beast->HealAfter);
     return true;
 }
 #endif

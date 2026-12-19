@@ -136,11 +136,21 @@ void UGHInventoryComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
     DOREPLIFETIME_CONDITION(UGHInventoryComponent, Storage, COND_OwnerOnly);
 }
 
+void UGHInventoryComponent::SetArrows(int32 Count)
+{
+    Arrows = Count;
+    if (auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>())
+    {
+        Pawn->Hands().Bow.bHasArrow = Count > 0;
+        Pawn->ForceNetUpdate();
+    }
+    GetOwner()->ForceNetUpdate();
+}
+
 bool UGHInventoryComponent::SpendArrow()
 {
     if (!GetOwner()->HasAuthority() || Arrows <= 0) return false;
-    --Arrows;
-    GetOwner()->ForceNetUpdate();
+    SetArrows(Arrows-1);
     return true;
 }
 
@@ -148,13 +158,24 @@ void UGHInventoryComponent::ServerMakeArrows_Implementation(int32 ExpectedRevisi
 {
     const auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
     const int32 Limit = int32(GH::Debug::Read(GetWorld(),EGHParam::BowQuiver));
-    if (!Pawn || Pawn->HeldItem() != EGHHeldItem::Bow || Pawn->Hands().DrawingBow() ||
-        !Pawn->Actions().Allows(EGHMotion::Interact) || Arrows >= Limit) return;
+    if (!Pawn || Pawn->HeldItem() != EGHHeldItem::Bow) return;
+    if (!Pawn->Actions().Allows(EGHMotion::Interact))
+        return ClientRefill(INVTEXT("请在步行且未拉弓时制箭"));
+    if (ExpectedRevision != Snapshot.Revision) return ClientRefill(INVTEXT("背包已变化，请重新制箭"));
+    if (Arrows >= Limit) return ClientRefill(INVTEXT("箭袋已满"));
     GH::Inventory::FAmounts Cost{};
-    Cost[GH::Inventory::Wood] = -1;
+    Cost[GH::Inventory::Wood] = -int32(GH::Debug::Read(GetWorld(),EGHParam::BowWood));
     FText Error;
-    if (ApplyMaterials(Cost,ExpectedRevision,Error))
-        Arrows = FMath::Min(Limit,Arrows + int32(GH::Debug::Read(GetWorld(),EGHParam::BowBundle)));
+    if (!ApplyMaterials(Cost,ExpectedRevision,Error)) return ClientRefill(INVTEXT("制箭失败，请检查木材和背包"));
+    const int32 Added = FMath::Min(Limit-Arrows,int32(GH::Debug::Read(GetWorld(),EGHParam::BowBundle)));
+    SetArrows(Arrows+Added);
+    ClientRefill(FText::Format(INVTEXT("已补充 {0} 支箭"),FText::AsNumber(Added)));
+}
+
+void UGHInventoryComponent::ClientRefill_Implementation(const FText& Message)
+{
+    if (auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>())
+        if (Pawn->HeldItem() == EGHHeldItem::Bow) Pawn->Hands().NotifyBow(Message);
 }
 
 void UGHInventoryComponent::EndPlay(const EEndPlayReason::Type Reason)

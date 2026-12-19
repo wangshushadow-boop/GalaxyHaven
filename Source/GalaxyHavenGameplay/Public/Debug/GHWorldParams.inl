@@ -20,7 +20,7 @@ GH_PARAM(TrainStrike, TEXT("Training.StrikeMs"), TEXT("训练兽出招"), TEXT("
 GH_PARAM(TrainRecover, TEXT("Training.RecoveryMs"), TEXT("训练兽收招"), TEXT("Training"), TEXT("ms"), 1400, 50, 30000, 50, true, TEXT("下阶段"))
 GH_PARAM(TrainDown, TEXT("Training.RespawnMs"), TEXT("训练兽刷新"), TEXT("Training"), TEXT("ms"), 8000, 100, 300000, 500, true, TEXT("下阶段"))
 GH_PARAM(TrainHealth, TEXT("Training.MaxHealth"), TEXT("训练兽生命上限"), TEXT("Training"), TEXT("点"), 120, 1, 100000, 5, true, TEXT("下次出生"))
-GH_PARAM(TrainSpawn, TEXT("Training.SpawnDistanceCm"), TEXT("训练兽召唤距离"), TEXT("Training"), TEXT("cm"), 450, 150, 1500, 10, false, TEXT("下次召唤"))
+GH_PARAM(TrainSpawn, TEXT("Training.SpawnDistanceCm"), TEXT("训练兽召唤距离"), TEXT("Training"), TEXT("cm"), 450, 150, 4500, 10, false, TEXT("下次召唤"))
 GH_PARAM(TerrainReach, TEXT("Terrain.ReachCm"), TEXT("地形射程"), TEXT("Terrain"), TEXT("cm"), 1200, 100, 2000, 50, false, TEXT("下次施工"))
 GH_PARAM(TerrainStep, TEXT("Terrain.RadiusStepCm"), TEXT("工具半径步长"), TEXT("Terrain"), TEXT("cm"), 50, 10, 100, 5, false, TEXT("下次施工"))
 GH_PARAM(TerrainDig, TEXT("Terrain.DigRadiusCm"), TEXT("挖掘半径"), TEXT("Terrain"), TEXT("cm"), 150, 10, 600, 10, false, TEXT("下次施工"))

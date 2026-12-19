@@ -122,6 +122,9 @@ private:
     bool bOutsideBowSeat = false;
     FVector BowAim(AGHBeast** OutHit = nullptr) const;
     void CancelBowInput();
+    enum class EBowSound { Draw, Release, Hit };
+    void BowSound(EBowSound Cue) const;
+    float ArrowFlash = 0.f;
     void CancelMelee();
     void UpdateMelee();
     void DrawMelee(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;

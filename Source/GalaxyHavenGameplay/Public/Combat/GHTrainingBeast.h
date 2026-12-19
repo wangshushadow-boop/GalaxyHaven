@@ -46,6 +46,8 @@ private:
     friend struct FGHBeastCondition;
     friend class UGHActions;
     virtual void HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
+    virtual void HitByArrow(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
+    void ApplyHit(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit, bool bArrow);
     void SensePlayers();
     void StartWarning();
     TOptional<FGHTrainingSnapshot> Warning;
@@ -69,9 +71,13 @@ private:
     {
         TWeakObjectPtr<AGHPlanetCharacter> Pawn;
         int32 Life;
+        // 同一生命只登记一次。近战须持续在场，箭矢按命中时限独立保留。
+        bool bMelee;
+        double ArrowUntil = 0.;
         AGHPlanetCharacter* Get() const;
-        bool operator==(const FParticipant&) const = default;
+        bool operator==(const FParticipant& Other) const { return Pawn == Other.Pawn && Life == Other.Life; }
     };
     TArray<FParticipant> Participants;
+    TArray<FParticipant> Targets;
     TArray<FParticipant> Warned;
 };

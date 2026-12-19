@@ -65,7 +65,7 @@ public:
     UFUNCTION(Server, Reliable)
     void ServerDrop(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard);
     UFUNCTION(Server, Reliable)
-    void ServerPickUp(AGHGroundItem* Item);
+    void ServerPickUp(AGHGroundItem* Item, int32 DrawRequest = 0);
     AGHGroundItem* NearestItem() const;
     int32 ArrowCount() const { return Arrows; }
     bool SpendArrow();
@@ -93,6 +93,9 @@ private:
     // 箭袋只随控制器同步给自己，独立于材料事务，旧工单不能还原已射出的箭。
     UPROPERTY(Replicated) int32 Arrows = 0;
     void RefreshLimits(EGHParam Id);
+    void SetArrows(int32 Count);
+    UFUNCTION(Client, Reliable)
+    void ClientRefill(const FText& Message);
     UPROPERTY(Replicated)
     FGHInventorySnapshot Snapshot;
     UPROPERTY(Replicated)

@@ -69,7 +69,7 @@ struct FGHPressRules
 UENUM()
 enum class EGHMotion : uint8
 {
-    Idle, Strike, Charge, Heavy, Dash, Roll, Slide, Tool, Equip, Interact, Mount, Dismount, Jump, Guard, MultiHit
+    Idle, Strike, Charge, Heavy, Dash, Roll, Slide, Tool, Equip, Interact, Mount, Dismount, Jump, Guard, MultiHit, Pickup
 };
 
 USTRUCT()

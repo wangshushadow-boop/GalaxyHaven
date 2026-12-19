@@ -189,8 +189,8 @@ namespace GH::Planet
         const auto Read = [&Mesh](EGHParam Id){ return GH::Debug::Read(Mesh.GetWorld(),Id); };
         const bool Drawing = Hands.DrawingBow();
         const float Charge = Hands.BowCharge();
-        const double Draw = Drawing ? FMath::SmoothStep(0.f,.36f,Charge) :
-            Input.bUsing ? 1.-Ease(.12f,1.f) : 0.;
+        const double Draw = Drawing ? FMath::SmoothStep(0.f,float(Read(EGHParam::BowRaise)*.01),Charge) :
+            Input.bUsing ? 1.-Ease(float(Read(EGHParam::BowSnap)*.01),1.f) : 0.;
         const FVector Idle = (Front*.58-Side*.82).GetSafeNormal();
         const FVector Aim = Mesh.GetComponentTransform().InverseTransformVectorNoScale(Hands.BowDirection());
         if (SmoothedAim.IsNearlyZero() || Draw == 0.) SmoothedAim = Aim;
@@ -200,8 +200,9 @@ namespace GH::Planet
         if (Draw > 0.)
         {
             const double Yaw = FMath::Atan2(Direction.Dot(Side),Direction.Dot(Front));
-            const double Open = FMath::DegreesToRadians(30.)*Draw;
-            const FQuat Turn(Up,FMath::Clamp(Yaw*Draw+Open,-1.2,1.2));
+            const double Open = FMath::DegreesToRadians(Read(EGHParam::BowOpen))*Draw;
+            const double Limit = FMath::DegreesToRadians(Read(EGHParam::BowTurn));
+            const FQuat Turn(Up,FMath::Clamp(Yaw*Draw+Open,-Limit,Limit));
             const TArray<FTransform,TInlineAllocator<192>> Base(Pose);
             for (int32 I = Chest; I < Pose.Num(); ++I)
             {
@@ -215,7 +216,7 @@ namespace GH::Planet
         const FQuat Facing = FQuat(Direction,-.25*(1.-Draw))*FRotationMatrix::MakeFromYZ(-Direction,Up).ToQuat();
         const FQuat Wrist = Facing*Grip.GetRotation().Inverse();
         const FVector Palm = Center+Front*25.-Side*40.-Up*14.;
-        const FVector Drawn = Center+Direction*56.-Side*12.+Up*9.;
+        const FVector Drawn = Center+Direction*Read(EGHParam::BowReach)-Side*12.+Up*9.;
         const FVector Offset = Direction*Read(EGHParam::BowGripY)+Up*Read(EGHParam::BowGripZ);
         Arm(true,FMath::Lerp(Palm,Drawn,Draw)+Offset-Wrist.RotateVector(Grip.GetLocation()),Wrist);
         CloseGrip(Bones,Pose,false,HandL,LeftTips);
@@ -224,7 +225,7 @@ namespace GH::Planet
         const FTransform Held = Grip * Pose[HandL];
         const FVector Rest = Held.TransformPosition(FVector(-2.,17.7,5.));
         const double Pull = Read(EGHParam::BowPull)*Charge;
-        const FVector Nock = Rest-Direction*Pull*(Drawing ? 1. : Input.bUsing ? 1.-Ease(0,.12f) : 0.);
+        const FVector Nock = Rest-Direction*Pull*(Drawing ? 1. : Input.bUsing ? 1.-Ease(0,float(Read(EGHParam::BowSnap)*.01)) : 0.);
         const auto RightWrist = FRotationMatrix::MakeFromXZ(-Direction,Up).ToQuat();
         const FVector GripPoint(-8.,3.,0.);
         const FVector Pinch = Rest-Direction*Pull-RightWrist.RotateVector(GripPoint);

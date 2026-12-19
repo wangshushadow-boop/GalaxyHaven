@@ -18,8 +18,8 @@ bool FGHBeastCondition::TestCondition(FStateTreeExecutionContext& Context) const
     case EGHBeastSignal::Downed: return Beast->Health() == 0;
     case EGHBeastSignal::Sighted: return Beast->Focus.IsValid();
     case EGHBeastSignal::LostSight: return !Beast->Focus.IsValid();
-    case EGHBeastSignal::Provoked: return !Beast->Participants.IsEmpty();
-    case EGHBeastSignal::Disengaged: return Beast->Participants.IsEmpty();
+    case EGHBeastSignal::Provoked: return !Beast->Targets.IsEmpty();
+    case EGHBeastSignal::Disengaged: return Beast->Targets.IsEmpty();
     case EGHBeastSignal::Escaped: return Beast->Warned.IsEmpty();
     }
     return false;

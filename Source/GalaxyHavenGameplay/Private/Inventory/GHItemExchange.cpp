@@ -8,7 +8,7 @@
 AGHGroundItem* UGHInventoryComponent::NearestItem() const
 {
     const auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
-    if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Interact)) return nullptr;
+    if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Pickup)) return nullptr;
     double Best = FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::PickupReach));
     AGHGroundItem* Found = nullptr;
     for (auto* Item : TActorRange<AGHGroundItem>(GetWorld()))
@@ -61,12 +61,14 @@ void UGHInventoryComponent::ClientDropResult_Implementation(bool bSuccess)
     DropFeedback = bSuccess ? FText::GetEmpty() : INVTEXT("物品或位置已变化，操作未完成");
 }
 
-void UGHInventoryComponent::ServerPickUp_Implementation(AGHGroundItem* Item)
+void UGHInventoryComponent::ServerPickUp_Implementation(AGHGroundItem* Item, int32 DrawRequest)
 {
     using namespace GH::Pack;
     auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
-    if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Interact) || !IsValid(Item) ||
+    if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Pickup) || !IsValid(Item) ||
         Item->IsActorBeingDestroyed() || !Item->InReach(*Pawn)) return;
+    // 控制器和角色走不同通道，旧拾取不能取消下一次开弓。
+    if (Pawn->Hands().DrawingBow() && Pawn->Hands().BowRequest()!=DrawRequest) return;
     auto& Stack = Item->Contents;
     auto& Layout = Snapshot.Layout;
     if (Stack.Count <= 0 || !CanDrop(Stack.Item()) || Layout.Version == MAX_int32) return;
@@ -90,6 +92,7 @@ void UGHInventoryComponent::ServerPickUp_Implementation(AGHGroundItem* Item)
         Stack.Count = 0;
         GetOwner()->ForceNetUpdate();
     }
+    Pawn->Hands().CancelBow();
     Pawn->Hands().ShowGesture(EGHWorkGesture::Pickup);
     if (!Stack.Count) Item->Destroy();
     else Item->ForceNetUpdate();

@@ -229,6 +229,86 @@ bool FGHTrainingTest::RunTest(const FString&)
     Advance(3);
     TestTrue(TEXT("状态树刷新并清空仇恨"), Beast->Encounter() == 2 && Beast->Health() == 120 &&
         Beast->Participants.IsEmpty() && Beast->Phase() == Phase::Alert);
+    {
+        // 临时目标只测命中后的归属和反击。实际箭矢飞行与委托进度由双端 ArcheryParty 验证。
+        auto* Distant = World->SpawnActor<AGHTrainingBeast>(Position + FVector(2000,0,0), FRotator::ZeroRotator);
+        if (!TestNotNull(TEXT("远程训练目标"), Distant)) return false;
+        int32 Defeats = 0, Awards = 0;
+        const auto Handle = AGHTrainingBeast::Defeated.AddLambda([&](AGHTrainingBeast& Target,
+            const TArray<AGHPlanetCharacter*>& Members)
+        {
+            if (&Target == Distant)
+            {
+                ++Defeats;
+                Awards += Members.Num();
+            }
+        });
+        ON_SCOPE_EXIT
+        {
+            AGHTrainingBeast::Defeated.Remove(Handle);
+            Distant->Destroy();
+            System->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), 100);
+        };
+        const auto Arrow = [&](int32 Damage)
+        {
+            using namespace gametools::combat;
+            const DamagePart Parts[]{{Damage}};
+            Distant->HitByArrow(*Walker, resolve_strike({Parts}, {Distant->Health()}));
+        };
+        const auto Run = [&](int32 Steps)
+        {
+            for (int32 I = 0; I < Steps; ++I) Distant->Tick(.1f);
+        };
+        Run(2);
+        TestTrue(TEXT("远处围观不触发警戒，不能从远处挥剑"), Distant->Phase() == Phase::Idle &&
+            !Distant->CanReach(*Walker));
+        Arrow(20);
+        Run(4);
+        TestTrue(TEXT("二十米箭伤触发远程反击预警"), Distant->Phase() == Phase::Windup &&
+            Distant->Warned.Num() == 1 && Walker->Health() == 100);
+        Wall = AddBox(Position + FVector(1000,0,0), FVector(10,100,150));
+        Run(13);
+        TestTrue(TEXT("躲在墙后取消预警，保留箭矢贡献"), Distant->Counterattacks() == 0 &&
+            Distant->Participants.Num() == 1 && Distant->Targets.IsEmpty() && Walker->Health() == 100);
+        Wall->DestroyComponent();
+        Run(14);
+        if (!TestTrue(TEXT("射手重现后须完整预警再反击"), Distant->Counterattacks() == 1 &&
+            Walker->Health() < 100 && Distant->Participants.Num() == 1)) return false;
+        Distant->Participants[0].ArrowUntil = World->GetTimeSeconds();
+        Run(1);
+        TestTrue(TEXT("贡献截止时移出参与者"), Distant->Participants.IsEmpty() && Distant->Targets.IsEmpty());
+        Arrow(20);
+        if (!TestEqual(TEXT("重新命中登记一次"), Distant->Participants.Num(), 1)) return false;
+        Distant->Participants[0].ArrowUntil = World->GetTimeSeconds() + .1;
+        Arrow(20);
+        TestTrue(TEXT("再次命中刷新时限且不重复登记"), Distant->Participants.Num() == 1 &&
+            Distant->Participants[0].ArrowUntil > World->GetTimeSeconds() + 1.);
+        const double UntilArrow = Distant->Participants[0].ArrowUntil;
+        Distant->SetActorLocation(Position + FVector(800,0,0));
+        if (!TestTrue(TEXT("箭伤后近战命中"), Walker->TryAttack(Distant))) return false;
+        Moves.Clear();
+        Distant->SetActorLocation(Position + FVector(2000,0,0));
+        Run(1);
+        if (!TestTrue(TEXT("近战退场仍按原箭伤时限参战"), Distant->Participants.Num() == 1 &&
+            !Distant->Participants[0].bMelee && Distant->Participants[0].ArrowUntil == UntilArrow &&
+            Distant->Targets.Num() == 1)) return false;
+        Distant->Participants[0].ArrowUntil = World->GetTimeSeconds();
+        Run(1);
+        TestTrue(TEXT("已退场的近战资格不随箭伤到期恢复"), Distant->Participants.IsEmpty());
+        Distant->SetActorLocation(Position + FVector(800,0,0));
+        if (!TestTrue(TEXT("近战后切弓"), Walker->TryAttack(Distant))) return false;
+        Moves.Clear();
+        Arrow(10);
+        if (!TestEqual(TEXT("两种命中只登记一次"), Distant->Participants.Num(), 1)) return false;
+        Distant->Participants[0].ArrowUntil = World->GetTimeSeconds();
+        Run(1);
+        TestTrue(TEXT("箭伤到期仍保留持续在场的近战贡献"), Distant->Participants.Num() == 1 &&
+            Distant->Participants[0].bMelee && Distant->Targets.Num() == 1);
+        Distant->SetActorLocation(Position + FVector(5500,0,0));
+        Arrow(10);
+        TestTrue(TEXT("远离现场后在途箭击杀无奖励特权"), Defeats == 1 && !Awards &&
+            Distant->Phase() == Phase::Down && Distant->Participants.IsEmpty());
+    }
     auto& Tuning = *GetMutableDefault<UGHTrainingRules>();
     if (!UGHTrainingRules::PracticeEnabled())
     {
@@ -271,7 +351,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     };
     const auto Counter = [&]
     {
-        Beast->Warned.Add(AGHTrainingBeast::FParticipant{Walker, Moves.Life()});
+        Beast->Warned.Add(AGHTrainingBeast::FParticipant{Walker, Moves.Life(), true});
         const int32 Volley = Beast->Counterattacks() + 1;
         Beast->Retaliate();
         Beast->Retaliate();
@@ -336,7 +416,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     TestTrue(TEXT("破防致命优先倒地，实际只扣一血"), Moves.LastCounter().bDowned &&
         !Moves.LastCounter().bStaggered && Moves.LastCounter().Applied == 1 && Walker->Stamina() == 0 &&
         Moves.Current() == M::Idle && !Moves.StartTraining(M::Guard, *Beast));
-    Beast->Warned.Add(AGHTrainingBeast::FParticipant{Walker, Life});
+    Beast->Warned.Add(AGHTrainingBeast::FParticipant{Walker, Life, true});
     Walker->ReturnToLanding();
     Walker->ReturnToLanding();
     Beast->Retaliate();
@@ -372,7 +452,8 @@ bool FGHTrainingTest::RunTest(const FString&)
             return Store->Apply(Batch,false).Ok();
         };
         Beast->Participants.Reset();
-        Beast->Participants.Add(AGHTrainingBeast::FParticipant{Walker,Moves.Life()});
+        Beast->Participants.Add(AGHTrainingBeast::FParticipant{Walker, Moves.Life(), true});
+        Beast->SensePlayers();
         Beast->StartWarning();
         TestTrue(TEXT("预警中修改护甲"),Set(EGHParam::ArmorDefense,5));
         Beast->Retaliate();

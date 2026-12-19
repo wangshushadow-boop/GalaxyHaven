@@ -37,8 +37,8 @@ private:
     bool Place(FWalker& Walker, int32 Index, const APawn* Near);
     bool Clear(const FVector& Point, const AGHWildBeast* Self, double Spacing) const;
     void Walk(FWalker& Walker);
-    bool Step(AGHWildBeast& Beast, FVector Forward, double Stride);
-    bool Approach(AGHWildBeast& Beast, FVector Goal, double Stride);
+    bool Step(FWalker& Walker, FVector Forward, double Stride);
+    bool Approach(FWalker& Walker, FVector Goal, double Stride);
     void Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*> Players);
 
     TWeakObjectPtr<AGHHomeScene> Scene;
@@ -50,6 +50,7 @@ private:
 #if WITH_DEV_AUTOMATION_TESTS
     bool bPeaceful = false;
     bool bFightTest = false;
+    bool bArcheryTest = false;
     int32 Warmup = 0;
 #endif
 };

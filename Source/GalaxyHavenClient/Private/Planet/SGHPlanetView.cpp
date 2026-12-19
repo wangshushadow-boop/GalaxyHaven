@@ -190,6 +190,12 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
                 if (!bOutsideBowSeat) BowTarget = Target;
                 if (bBowHeld) Walker->Hands().AimBow(Direction);
             }
+            ArrowFlash = FMath::Max(0.f, ArrowFlash - DeltaSeconds);
+            if (const float Remaining = Walker->Hands().TakeArrowHit(); Remaining > 0.f)
+            {
+                ArrowFlash = Remaining;
+                BowSound(EBowSound::Hit);
+            }
             HitFlash = FMath::Max(0.f, HitFlash - DeltaSeconds);
             const auto& Reply = Walker->GetBuildReply();
             if (PendingPlacement)
@@ -523,7 +529,11 @@ FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& M
             return FReply::Handled();
         if (Walker->HeldItem() == EGHHeldItem::Bow)
         {
-            if (!bBowHeld) bBowHeld = Walker->Hands().BeginBow(BowAim());
+            if (!bBowHeld && Walker->Hands().BeginBow(BowAim()))
+            {
+                bBowHeld = true;
+                BowSound(EBowSound::Draw);
+            }
             return FReply::Handled();
         }
         if (Walker->Mount().IsMounted()) return FReply::Handled();
@@ -604,7 +614,12 @@ FReply SGHPlanetView::OnMouseButtonUp(const FGeometry&, const FPointerEvent& Mou
     if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton && bBowHeld)
     {
         bBowHeld = false;
-        if (Walker.IsValid() && IsMouseLook()) Walker->Hands().ReleaseBow(BowAim());
+        if (Walker.IsValid() && IsMouseLook())
+        {
+            auto& Hands = Walker->Hands();
+            Hands.ReleaseBow(BowAim());
+            if (Hands.BowCooldown() > 0.) BowSound(EBowSound::Release);
+        }
         else CancelBowInput();
         return FReply::Handled();
     }
@@ -1111,7 +1126,12 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
     if (bWalking && !bBagOpen && Key == EKeys::F && !Event.IsRepeat())
     {
         if (auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>())
-            if (auto* Item = Bag->NearestItem()) Bag->ServerPickUp(Item);
+            if (auto* Item = Bag->NearestItem())
+            {
+                const int32 Request = Walker->Hands().BowRequest();
+                CancelBowInput();
+                Bag->ServerPickUp(Item,Request);
+            }
         return FReply::Handled();
     }
     if (bWalking && !bBagOpen && Key == EKeys::E && !Event.IsRepeat())
@@ -1180,7 +1200,9 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
     }
     if (Key == EKeys::R && !bBuilding && Walker->HeldItem() == EGHHeldItem::Bow && !Event.IsRepeat())
     {
-        if (auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>())
+        if (Walker->Hands().DrawingBow())
+            Walker->Hands().NotifyBow(INVTEXT("拉弓时无法制箭"));
+        else if (auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>())
             Bag->ServerMakeArrows(Bag->GetSnapshot().Revision);
         return FReply::Handled();
     }

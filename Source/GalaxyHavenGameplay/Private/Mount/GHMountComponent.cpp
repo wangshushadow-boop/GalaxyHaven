@@ -19,6 +19,7 @@ void UGHMountComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(UGHMountComponent, bMounted);
     DOREPLIFETIME(UGHMountComponent, SeatSerial);
+    DOREPLIFETIME(UGHMountComponent, bSeatDestroyed);
 }
 
 float UGHMountComponent::SpeedLimit() const
@@ -54,7 +55,7 @@ bool UGHMountComponent::CanSwitch() const
 
 bool UGHMountComponent::CanHoldBow() const
 {
-    return bHandsFree && SeatWeapon == EGHHeldItem::Bow && GH::Debug::Read(GetWorld(),EGHParam::BowSeat) > 0.;
+    return HasSeat() && bHandsFree && SeatWeapon == EGHHeldItem::Bow && GH::Debug::Read(GetWorld(),EGHParam::BowSeat) > 0.;
 }
 
 bool UGHMountComponent::AllowsBow(FVector Direction) const
@@ -72,13 +73,21 @@ bool UGHMountComponent::AllowsBow(FVector Direction) const
 
 void UGHMountComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
-    if (bMounted && GetOwner()->HasAuthority()) ForceDismount();
+    if (GetOwner() && GetOwner()->HasAuthority()) DestroySeat();
     Super::EndPlay(Reason);
+}
+
+void UGHMountComponent::DestroySeat()
+{
+    if (bSeatDestroyed || !GetOwner()->HasAuthority()) return;
+    bSeatDestroyed = true;
+    if (bMounted) ForceDismount();
+    else GetOwner()->ForceNetUpdate();
 }
 
 bool UGHMountComponent::TryMount()
 {
-    if (bMounted || !CanSwitch() || SeatSerial >= MAX_int32-1) return false;
+    if (!HasSeat() || bMounted || !CanSwitch() || SeatSerial >= MAX_int32-1) return false;
     auto* Rider = CastChecked<AGHPlanetCharacter>(GetOwner());
     if (Rider->HeldItem() != EGHHeldItem::Empty && (Rider->HeldItem() != EGHHeldItem::Bow || !CanHoldBow()))
         return false;

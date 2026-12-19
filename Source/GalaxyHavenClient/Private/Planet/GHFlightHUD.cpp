@@ -423,13 +423,21 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
                             const auto& Hands = Walker->Hands();
                             const auto& Seat = Walker->Mount();
                             const int32 Count = Bag->ArrowCount();
+                            const FText Notice = Hands.BowNotice();
                             if (Hands.DrawingBow())
-                                return FText::FromString(FString::Printf(TEXT("箭 %d    蓄力 %d%%    松手发射    X 收弓"),
-                                    Count,FMath::RoundToInt(Hands.BowCharge()*100)));
+                                return FText::FromString(FString::Printf(TEXT("箭 %d    蓄力 %d%%    剩 %.1f 秒    %s"),
+                                    Count,FMath::RoundToInt(Hands.BowCharge()*100),Hands.BowRemaining(),
+                                    Notice.IsEmpty() ? TEXT("松手发射    X 收弓") : *Notice.ToString()));
+                            if (!Notice.IsEmpty())
+                                return FText::Format(INVTEXT("箭 {0}    {1}"),FText::AsNumber(Count),Notice);
+                            if (Count && Hands.BowCooldown() > 0.)
+                                return FText::FromString(FString::Printf(TEXT("箭 %d    再次开弓 %.1f 秒"),Count,Hands.BowCooldown()));
                             const TCHAR* Hint = Seat.IsMounted() && !Seat.CanHoldBow() ? TEXT("当前座位不允许骑射") :
                                 bOutsideBowSeat ? TEXT("超出骑射角度") : !Count ? TEXT("箭已用完") : TEXT("右键瞄准    按住左键拉弓");
-                            return FText::FromString(FString::Printf(TEXT("箭 %d    %s    %s"),Count,Hint,
-                                Seat.IsMounted() ? TEXT("下车制箭") : TEXT("R 制箭（1 木材）")));
+                            const int32 Cost = int32(GH::Debug::Read(Walker->GetWorld(),EGHParam::BowWood));
+                            const FString Refill = Seat.IsMounted() ? TEXT("下车制箭") :
+                                FString::Printf(TEXT("R 制箭（%d 木材）"),Cost);
+                            return FText::FromString(FString::Printf(TEXT("箭 %d    %s    %s"),Count,Hint,*Refill));
                         }
                         case EEntry::Gun: return bShell ? INVTEXT("左键 炮击积木    R 换单发    X 收起") :
                             INVTEXT("左键 试射积木    R 换炮击    X 收起");
@@ -679,6 +687,14 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
     if (IsMouseLook() && !BrushHit && (HasTerrainTool() || Walker->HeldItem() == EGHHeldItem::Bow || CurrentDistance <= 850))
     {
         const FVector2f Aim(Geo.AbsoluteToLocal(AimPoint()));
+        // 目标高亮只代表准星预览，白色斜角只来自服务端实际造成伤害的箭。
+        if (ArrowFlash > 0 && Walker->HeldItem() == EGHHeldItem::Bow)
+        {
+            const float Duration = float(GH::Debug::Read(Walker->GetWorld(),EGHParam::BowHitMs)*.001);
+            const float Alpha = FMath::Min(1.f,ArrowFlash/Duration);
+            for (const FVector2f D : {FVector2f(1,1),FVector2f(1,-1),FVector2f(-1,1),FVector2f(-1,-1)})
+                Stroke({Aim+D*4,Aim+D*10},FLinearColor::White.CopyWithNewOpacity(Alpha),2.f);
+        }
         const auto Tint = bOutsideBowSeat ? Alert : BowTarget.IsValid() ? Gold : bAiming ? Cyan : Light;
         for (const FVector2f D : {FVector2f(1,0), FVector2f(-1,0), FVector2f(0,1), FVector2f(0,-1)})
         {
