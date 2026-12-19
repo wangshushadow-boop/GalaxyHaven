@@ -1,21 +1,20 @@
 #pragma once
 
-#include "CoreMinimal.h"
-#include "UObject/StrongObjectPtr.h"
+#include "Animation/GHPoseTypes.h"
 
-class UAnimSequence;
 class USkeletalMeshComponent;
+namespace GH::Animation { class FAnimLibrary; }
 
 namespace GH::Planet
 {
-    // 每个角色维护自己的搬运过渡，动画资源由 UE 共享。
+    // 手势和持续持物可以交叉过渡。工具与翻滚各自有独立的程序替代。
     struct FWorkPose
     {
-        FWorkPose();
-        bool Apply(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose);
-
+        void Apply(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose, const Animation::FPoseInput& Input,
+            const Animation::FPosePlan& Plan, Animation::FAnimLibrary& Library, Animation::FPoseTrace& Trace);
     private:
-        TStrongObjectPtr<UAnimSequence> Mine, Pickup, Carry, Place, Roll;
-        float CarryWeight = 0;
+        int32 Life = 0, GestureId = 0, Suppressed = 0;
+        float CarryWeight = 0, LastToolPhase = -1;
+        float BlendIn = 0, MineOut = 0, Rate = 1;
     };
 }

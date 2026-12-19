@@ -32,6 +32,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Layout/WidgetPath.h"
 #include "Misc/AutomationTest.h"
+#include "Tests/GHPoseReady.h"
 #include "Widgets/SViewport.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHStarViewTest, "GalaxyHaven.Chart.Projection",
@@ -3418,6 +3419,7 @@ bool FGHWorkPoseTest::RunTest(const FString&)
         double Start = FPlatformTime::Seconds(), Next = 0;
         int32 Step = 0, Wood = 0;
         bool bPickup = false, bCarry = false, bPlace = false;
+        GH::PoseTests::FReadyPair Pair;
     };
     auto Run = MakeShared<FRun>();
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this,Run]
@@ -3452,9 +3454,22 @@ bool FGHWorkPoseTest::RunTest(const FString&)
         const auto Hand = Mesh->GetSocketTransform(TEXT("hand_r"),RTS_Component).GetLocation();
         float Age;
         const auto Gesture = Hands.GetGesture(Age);
-        Run->bPickup |= Gesture == EGHWorkGesture::Pickup && Age < .8f && Hand.Z < 45;
-        Run->bCarry |= Hands.IsCarrying() && Hand.Z > 114 && Hand.Y > 8;
-        Run->bPlace |= Gesture == EGHWorkGesture::Place && Age < .6f && Hand.Y > 37;
+        if (!Remote || !Run->Pair.Ready(*Local,*Remote,bDriver)) return false;
+        if (!Run->bPickup && Gesture == EGHWorkGesture::Pickup && Age < .8f && Hand.Z < 45)
+        {
+            Run->bPickup = true;
+            GH::PoseTests::CaptureFrame(TEXT("Pickup"));
+        }
+        if (!Run->bCarry && Hands.IsCarrying() && Hand.Z > 114 && Hand.Y > 8)
+        {
+            Run->bCarry = true;
+            GH::PoseTests::CaptureFrame(TEXT("Carry"));
+        }
+        if (!Run->bPlace && Gesture == EGHWorkGesture::Place && Age < .6f && Hand.Y > 37)
+        {
+            Run->bPlace = true;
+            GH::PoseTests::CaptureFrame(TEXT("Place"));
+        }
         if (Run->bPickup && Run->bCarry && Run->bPlace && !Hands.IsCarrying() &&
             State->GetHomePieces().Num() == 1 && (!bDriver || (Run->Step == 6 && Now >= Run->Next)))
         {

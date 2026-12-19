@@ -1,0 +1,86 @@
+#include "Animation/GHCombatPose.h"
+#include "Misc/AutomationTest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+namespace GH::Animation
+{
+    IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHCombatPoseTest, "GalaxyHaven.Animation.CombatPose",
+        EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+    bool FGHCombatPoseTest::RunTest(const FString&)
+    {
+        FCombatPose Pose;
+        FPoseInput Input;
+        Input.Delta = .01f;
+        Input.Health = 100;
+        FGHActionFrame Frame;
+        Frame.Motion = EGHMotion::Strike;
+        Frame.DurationMs = 450;
+        Frame.Instance = 1;
+        Frame.OriginPress = 8;
+        Frame.Combo = 2;
+        const auto At = [&](int64 Time, bool bPredicted = false)
+        {
+            Input.Action = UGHActions::Describe(Frame,Time);
+            Input.Action.bPredicted = bPredicted;
+            return Pose.Sample(Input,Resolve(Input),nullptr);
+        };
+        const auto Strike = At(100,true);
+        TestTrue(TEXT("第二拳换手"), Strike.bLeft && Strike.Clip == TEXT("Strike2") && Strike.Reach > 0);
+        Frame.StartedMs = 40;
+        Frame.Instance = 3;
+        const auto Correction = At(110);
+        TestTrue(TEXT("确认同一次按压不重播"), !Pose.bNewAction && Correction.Phase >= Strike.Phase);
+        ++Frame.Serial;
+        Frame.QueuedId = 9;
+        At(120);
+        TestFalse(TEXT("入队不换招"), Pose.bNewAction);
+        TestTrue(TEXT("有限时间内回到真实相位"), FMath::IsNearlyEqual(At(200).Phase,160.f/450.f));
+        TestEqual(TEXT("有标记时对齐接触点"), Pose.ClipTime(.3f,.3f,.6f),.6f);
+        TestEqual(TEXT("无标记时线性采样"), Pose.ClipTime(.3f,.3f,-1.f),.3f);
+
+        Frame = {};
+        Frame.PressId = 9;
+        Frame.PressedMs = 1000;
+        const auto Raise = At(1199,true);
+        const auto Charge = At(1200,false);
+        TestTrue(TEXT("轻点转蓄力不重抬手"), Raise.Coil > 0 && Charge.Coil >= Raise.Coil && !Pose.bNewAction);
+        TestFalse(TEXT("蓄力到期不继续抬手"), At(4500).Coil > 0);
+        Frame = {};
+        Frame.Motion = EGHMotion::Strike;
+        Frame.Combo = 3;
+        Frame.DurationMs = 450;
+        const auto Third = At(100);
+        TestTrue(TEXT("第三段缺片保留右拳和大转体"), Third.bThird && !Third.bLeft && Third.Reach > 0);
+
+        Frame = {};
+        Frame.Motion = EGHMotion::Guard;
+        Frame.DurationMs = 500;
+        Frame.ParryMs = 20;
+        const auto Guard = At(20);
+        TestTrue(TEXT("在本次招架截止前抬臂且不出拳"), Guard.Weight == 1 && Guard.Guard == 1 && Guard.Reach == 0);
+        Frame.Motion = EGHMotion::MultiHit;
+        Frame.DurationMs = 410;
+        Frame.First = FIntPoint(115,130);
+        Frame.Second = FIntPoint(305,345);
+        const auto First = At(115);
+        const auto Second = At(305);
+        TestTrue(TEXT("两次挥击按自定义窗口换手"), First.Reach > 0 && !First.bLeft && Second.Reach > 0 && Second.bLeft);
+        Input.Base = EBase::Roll;
+        TestTrue(TEXT("闪避后不继续第二击"), At(310).Reach == 0.f);
+        Input.Base = EBase::Travel;
+        Frame = {};
+        Input.Counter.Volley = 1;
+        Input.Counter.Outcome = EGHDefenseOutcome::Blocked;
+        TestTrue(TEXT("确认格挡后有反馈"), At(0).Reaction > 0);
+        Input.Delta = 1;
+        TestEqual(TEXT("相同轮次不重播"), At(1000).Reaction,0.f);
+        Input.Delta = .01f;
+        Input.Health = 80;
+        TestTrue(TEXT("独立扣血产生受击"), At(1010).Reaction > 0);
+        ++Input.Action.Life;
+        TestEqual(TEXT("换代清掉旧冲击"), Pose.Sample(Input,Resolve(Input),nullptr).Reaction,0.f);
+        return true;
+    }
+}
+#endif

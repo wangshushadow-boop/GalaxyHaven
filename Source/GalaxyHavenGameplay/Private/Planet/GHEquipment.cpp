@@ -1,5 +1,6 @@
 #include "Planet/GHEquipment.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Debug/GHDebug.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/GameStateBase.h"
@@ -77,9 +78,10 @@ void UGHEquipmentComponent::StartUse(FVector Target)
     // 连点时先完成当前挥动，避免一直卡在起手。连射可从举枪姿势直接接后坐。
     const bool bGun = State.Item == EGHHeldItem::BlockGun;
     if (Phase < (bGun ? .49 : .90)) return;
-    LocalGesture = EGHWorkGesture::None;
+    ActiveCue.Gesture = EGHWorkGesture::None;
     LocalStart = bGun && Phase < .75 ? Now-.21*Duration : Now;
     State.Started = float(LocalStart);
+    if (GetOwner()->HasAuthority()) State.GestureBarrier = GestureSerial;
     if (GetOwner()->HasAuthority()) GetOwner()->ForceNetUpdate();
 }
 
@@ -96,31 +98,64 @@ void UGHEquipmentComponent::ServerCarry_Implementation(bool bEnable)
     bCarrying = bEnable && CastChecked<AGHPlanetCharacter>(GetOwner())->Actions().Allows(EGHMotion::Tool);
 }
 
-void UGHEquipmentComponent::ShowGesture_Implementation(EGHWorkGesture Gesture)
+void UGHEquipmentComponent::ShowGesture(EGHWorkGesture Gesture, FVector Target)
 {
-    if (GetNetMode() == NM_DedicatedServer ||
-        !CastChecked<AGHPlanetCharacter>(GetOwner())->Actions().Allows(EGHMotion::Interact)) return;
-    if (Gesture == LocalGesture && GetWorld()->GetTimeSeconds()-GestureStart < .40) return;
-    LocalGesture = Gesture;
-    GestureStart = GetWorld()->GetTimeSeconds();
+    if (GetNetMode() != NM_DedicatedServer || GestureSerial == MAX_int32) return;
+    FGHWorkCue Cue;
+    Cue.Gesture = Gesture;
+    Cue.Life = CastChecked<AGHPlanetCharacter>(GetOwner())->Actions().Life();
+    Cue.Id = ++GestureSerial;
+    Cue.Started = GetWorld()->GetTimeSeconds();
+    Cue.Target = Target;
+    ReceiveGesture(Cue);
+}
+
+void UGHEquipmentComponent::ReceiveGesture_Implementation(FGHWorkCue Cue)
+{
+    if (GetNetMode() != NM_Client) return;
+    const auto& Actions = CastChecked<AGHPlanetCharacter>(GetOwner())->Actions();
+    if (!Cue.IsNew(Actions.Life(), GestureSerial)) return;
+    // 即便手势被遮住、节流或已经结束，旧序号也不能再覆盖它。
+    GestureSerial = Cue.Id;
+    const auto* Game = GetWorld()->GetGameState();
+    if (!Game || !Actions.Allows(EGHMotion::Interact)) return;
+    if (Cue.Life == ActiveCue.Life && Cue.Gesture == ActiveCue.Gesture && Cue.Started - ActiveCue.Started < .40)
+        return;
+
+    const auto Id = Cue.Gesture == EGHWorkGesture::Operate ? EGHParam::AnimOperateMs :
+        Cue.Gesture == EGHWorkGesture::Place ? EGHParam::AnimPlaceMs : EGHParam::AnimPickupMs;
+    const float Duration = float(GH::Debug::Read(GetWorld(), Id) / 1000.);
+    const double Age = FMath::Max(0., Game->GetServerWorldTimeSeconds() - Cue.Started);
+    if (Age >= Duration) return;
+    ActiveCue = Cue;
+    GestureLength = Duration;
+    GestureStart = GetWorld()->GetTimeSeconds() - Age;
 }
 
 EGHWorkGesture UGHEquipmentComponent::GetGesture(float& Age) const
 {
     Age = float(GetWorld()->GetTimeSeconds() - GestureStart);
-    return LocalGesture;
+    if (Age < 0.f || Age >= GestureLength ||
+        ActiveCue.Life != CastChecked<AGHPlanetCharacter>(GetOwner())->Actions().Life())
+        return EGHWorkGesture::None;
+    return ActiveCue.Gesture;
 }
 
 void UGHEquipmentComponent::StopUse()
 {
-    LocalGesture = EGHWorkGesture::None;
+    ActiveCue.Gesture = EGHWorkGesture::None;
     LocalStart = -1.;
     State.Started = -1.f;
+    if (GetOwner()->HasAuthority()) State.GestureBarrier = GestureSerial;
 }
 
 void UGHEquipmentComponent::OnRep_State(const FGHHandState& Previous)
 {
-    if (State.Item != Previous.Item) Changed.ExecuteIfBound(*CastChecked<AGHPlanetCharacter>(GetOwner()));
+    if (State.Item != Previous.Item)
+        Changed.ExecuteIfBound(*CastChecked<AGHPlanetCharacter>(GetOwner()));
+    // RPC 与属性可乱序。旧状态不得清掉之后才开始的手势，迟到的旧手势也不能复活。
+    GestureSerial = FMath::Max(GestureSerial,State.GestureBarrier);
+    if (ActiveCue.Id <= State.GestureBarrier) ActiveCue.Gesture = EGHWorkGesture::None;
     // 只在收到动作时校时。随后使用客户端单调时间，避免时钟修正导致骨骼倒放。
     const auto* Game = GetWorld()->GetGameState();
     const double Age = Game ? FMath::Max(0.,Game->GetServerWorldTimeSeconds() - double(State.Started)) : 0.;

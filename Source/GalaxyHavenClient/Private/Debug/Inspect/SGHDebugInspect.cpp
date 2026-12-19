@@ -51,6 +51,7 @@ void SGHDebugInspect::Construct(const FArguments&, UGHDebugComponent* Service, b
     else
     {
         GH::Debug::PlacementPreview.AddSP(this,&SGHDebugInspect::Placement);
+        GH::Animation::OnPose().AddSP(this,&SGHDebugInspect::ObservePose);
         Timer=RegisterActiveTimer(.1f,FWidgetActiveTimerDelegate::CreateSP(this,&SGHDebugInspect::Sample));
     }
     ChildSlot
@@ -94,6 +95,8 @@ void SGHDebugInspect::Stop()
     Timer.Reset();
     if (Component.IsValid()) Component->Receipt.RemoveAll(this);
     GH::Debug::PlacementPreview.RemoveAll(this);
+    GH::Animation::OnPose().RemoveAll(this);
+    bHasPose=false;
     ClearDrawing();
     Selected.Reset();
     Component.Reset();
@@ -104,6 +107,7 @@ void SGHDebugInspect::Select(AGHPlanetCharacter* Character)
     Pending={};
     Notice.Reset();
     Selected=Character;
+    bHasPose=false;
     const auto* State = Character ? Character->GetPlayerState() : nullptr;
     PlayerId=State ? State->GetPlayerId() : -1;
     Life=Character ? Character->Actions().Life() : 0;

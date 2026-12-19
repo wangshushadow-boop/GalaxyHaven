@@ -24,6 +24,20 @@ namespace GH::Debug
             Model.Summary=FString::Printf(TEXT("瞄准臂长 %.1f　肩位 %+.1f　目标高度 %+.1f。最终镜位还受瞄准过渡与碰撞限制。"),
                 V(P::CameraArm),V(P::Shoulder),V(P::CameraHeight));
         }
+        else if (Domain==TEXT("Presentation"))
+        {
+            Model.Title=TEXT("本机动作  ·  战斗 / 工具与搬运 / 采集生产");
+            Model.Keys={P::AnimStrikeBlendMs,P::AnimStrikePeak,P::AnimGuardRaiseMs,P::AnimCorrectionMs,
+                P::AnimReactMs,P::AnimReactWeight,P::AnimWorkBlendIn,P::AnimMineBlendOut,P::AnimMineRate,
+                P::AnimToolIKWeight,P::AnimCarrySpeed,P::AnimLegFadeStart,P::AnimLegFadeEnd,
+                P::AnimPickupMs,P::AnimPlaceMs,P::AnimOperateMs,P::AnimStationLoopMs};
+            const double Start=V(P::AnimLegFadeStart), End=V(P::AnimLegFadeEnd);
+            Model.Valid=Start<End;
+            Model.Summary=FString::Printf(TEXT("起拳 %.0f ms，峰值 %.0f%%。拾放腿部随速度 %.0f 至 %.0f cm/s 逐渐退回步态。")
+                TEXT("拾取 / 放置 / 开工 %.0f / %.0f / %.0f ms。当前动作保留起始时长，握持权重可实时调整。"),
+                V(P::AnimStrikeBlendMs),100*V(P::AnimStrikePeak),Start,End,
+                V(P::AnimPickupMs),V(P::AnimPlaceMs),V(P::AnimOperateMs));
+        }
         else if (Domain==TEXT("Placement"))
         {
             Model.Title=TEXT("吸附保持区间  ·  厘米");

@@ -56,8 +56,8 @@ AGHTrainingBeast* AGHTrainingBeast::SpawnNear(AGHPlanetCharacter& Character)
     // 限定在有现成碰撞的地表，避开地基、遮挡与陡坡。
     for (int32 I = 0; I < 12; ++I)
     {
-        const FVector Side = Character.GetActorForwardVector().RotateAngleAxis(I * 30., Up);
-        const FVector Probe = Start + Side * GH::Debug::Read(World, EGHParam::TrainSpawn);
+        const FVector ProbeDirection = Character.GetActorForwardVector().RotateAngleAxis(I * 30., Up);
+        const FVector Probe = Start + ProbeDirection * GH::Debug::Read(World, EGHParam::TrainSpawn);
         FHitResult Ground;
         if (!World->LineTraceSingleByChannel(Ground, Probe + Up * 300., Probe - Up * 600., ECC_Visibility, Query) ||
             !Ground.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) || Up.Dot(Ground.ImpactNormal) < .8)
@@ -324,8 +324,8 @@ void AGHPlanetCharacter::ReturnToLanding()
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(TrainingReturn), true, this);
     for (int32 I = 0; I <= 16; ++I)
     {
-        const FVector Side = LandingPose.GetRotation().GetRightVector().RotateAngleAxis(45 * I, Up);
-        const FVector Base = Origin + Side * (I == 0 ? 0. : I <= 8 ? 220. : 500.);
+        const FVector ProbeDirection = LandingPose.GetRotation().GetRightVector().RotateAngleAxis(45 * I, Up);
+        const FVector Base = Origin + ProbeDirection * (I == 0 ? 0. : I <= 8 ? 220. : 500.);
         FHitResult Ground;
         if (!GetWorld()->LineTraceSingleByChannel(Ground, Base + Up * 1000., Base - Up * 1000., ECC_Visibility, Query) ||
             Up.Dot(Ground.ImpactNormal) < .8) continue;

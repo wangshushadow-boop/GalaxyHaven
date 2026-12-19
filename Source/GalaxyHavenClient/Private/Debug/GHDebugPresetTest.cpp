@@ -54,13 +54,16 @@ bool FGHDebugPresetTest::RunTest(const FString&)
                 Panel->SelectPage(0);
                 const auto Read=[Store](P Id){return Store->Get(Id);};
                 for (const auto* Domain : {TEXT("Camera"),TEXT("Placement"),TEXT("Melee"),TEXT("Combat"),
-                    TEXT("Movement"),TEXT("Loot"),TEXT("BuildInput")})
+                    TEXT("Movement"),TEXT("Loot"),TEXT("BuildInput"),TEXT("Presentation")})
                 {
                     const auto Group=Related(Domain,Read);
                     TestTrue(TEXT("关联预览使用有效数据"),Group.Valid && Group.Keys.Num()>1);
                     for (const auto Id : Group.Keys)
                         TestTrue(TEXT("各分量能作为同一批提交"),Presets::SameGroup(Id,Group.Keys[0]));
                 }
+                TestFalse(TEXT("拾放退回步态的起止速度不可相同"),Related(TEXT("Presentation"),[&](P Id){
+                    return Id==P::AnimLegFadeEnd ? Read(P::AnimLegFadeStart) : Read(Id);
+                }).Valid);
                 const auto Roll=Related(TEXT("Movement"),Read);
                 TestTrue(TEXT("翻滚中点达到峰值"),Roll.Points.Num()==65 && Roll.Points[32].Y==1);
                 TestFalse(TEXT("交叉窗口不画有效时轴"),Related(TEXT("Combat"),[&](P Id){

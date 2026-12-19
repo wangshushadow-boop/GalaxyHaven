@@ -1,10 +1,12 @@
 #pragma once
 
 #include "Debug/GHDebug.h"
+#include "Animation/GHPoseTypes.h"
 #include "Widgets/SCompoundWidget.h"
 
 class AGHPlanetCharacter;
 class SGHDebugPlot;
+class SGHDebugActionPlot;
 class ULineBatchComponent;
 
 // 选择目标时锁定玩家编号、角色指针和生命代次，换人后不得把旧指令转给新角色。
@@ -19,6 +21,7 @@ public:
     void Select(AGHPlanetCharacter* Character);
     void ViewFlags(int32 Flags);
     int32 SampleCount() const { return HistoryCount; }
+    bool HasPose() const { return bHasPose; }
     bool HasDrawing() const { return Lines.IsValid(); }
 
 private:
@@ -32,6 +35,12 @@ private:
     int32 FlagsMask = 0, HistoryCount = 0;
     TWeakObjectPtr<ULineBatchComponent> Lines;
     TSharedPtr<SGHDebugPlot> Speed, Frame, Ping;
+    TSharedPtr<SGHDebugActionPlot> ActionPlot;
+    GH::Animation::FPoseInput PoseInput;
+    GH::Animation::FPoseTrace PoseTrace;
+    bool bHasPose=false;
+    void ObservePose(const AActor& Actor,const GH::Animation::FPoseInput& Input,const GH::Animation::FPoseTrace& Trace);
+    void DescribePose(const UGHDebugTuning& Store);
     TArray<FVector> Positions;
     struct FTrail
     {

@@ -14,9 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Scripts"))
 import workspace
 
-JOURNEY = ("CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
+JOURNEY = ("PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
            "Actions", "Mount", "BeastAI", "Guard", "MultiHit")
-PREVIOUS = ("Traversal", "PackActions", "Terrain", "FieldPack", "BlockBridge", "BlockRepair", "Wildlife")
+PREVIOUS = ("PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "BlockBridge", "BlockRepair", "Wildlife")
 SINGLE_BUILDER = {"PlacementInput", "ContinuousPlacement", "DragWall"}
 FREE_BUILD = {"SnapPlacement": 5, "FreePlacement": 7, "MultiLevel": 15, "PlacementReplay": 13}
 SIEGE = {"WallReplace": 6, "BlockSiege": 8}
@@ -29,7 +29,7 @@ BUILDING_SERVER = ("Server.HomeScene", "Chart.Structure", *("GameTools." + name 
     "BlockGeometry", "BlockGrid", "BlockIntegration", "BlockMaterial", "BlockReplica", "BlockScale", "BlockShell", "WallReplacement",
     "Building", "BuildingPages", "BuildingReplica", "BuildingPostJoint", "FreeBuilding", "Collapse", "Blast", "Impact",
     "GridReplica", "GridSupport", "Wall", "WallOpenings", "WallStroke", "WallSupport", "Winch")))
-SERVER = ("Inventory.Layout", "Inventory.SurveyPack", "Server.Philox", "Server.TrainingFight", "Server.OrderLoss")
+SERVER = ("Inventory.Layout", "Inventory.SurveyPack", "Server.Philox", "Server.TrainingFight", "Server.OrderLoss", "Server.ProductionPose")
 
 
 def verify_building(session, case):
@@ -195,6 +195,19 @@ def verify_wildlife(session):
 
 def verify_peers(session, case):
     """确认两端承担不同角色，避免两端只走同一条分支也能通过。"""
+    if case == "PoseFallback":
+        for index, peer in enumerate(("Client1", "Client2")):
+            data = (session / (peer + ".log")).read_text(encoding="utf-8", errors="replace")
+            if f"NetworkPoseFallback OK empty={index}" not in data:
+                return False
+    if case == "PoseMix":
+        ids = []
+        for peer in ("Client1", "Client2"):
+            data = (session / (peer + ".log")).read_text(encoding="utf-8", errors="replace")
+            ids.append(re.findall(r"PoseMix combo=(\d) origin=(\d+) seq=\d+ clip=\w+", data))
+        if ids[0] != ids[1] or [n for n, _ in ids[0]] != ["1", "2", "3"]:
+            print("预测和观察端的出招来源不一致", ids)
+            return False
     if case in BUILDING:
         return verify_building(session, case)
     if case == "Wildlife":
@@ -216,6 +229,9 @@ def verify_peers(session, case):
         "BlockBridge": (r"NetworkBlockBridge OK .* deck=3 groups=1 stone=\d+ shots=(\d+)\b", ["2", "2"]),
         # 两个桥墩在修复前各受一发，修复后木墩两发、石墩五发才会断开。
         "BlockRepair": (r"NetworkBlockRepair OK .* deck=3 groups=1 stone=\d+ shots=(\d+)\b", ["3", "6"]),
+        "WorkPose": (r"WorkPose (local|remote) OK", ["local", "remote"]),
+        "PoseMix": (r"NetworkPoseMix OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "4")]),
+        "PoseFallback": (r"NetworkPoseFallback (OK)", ["OK", "OK"]),
         "WildCombat": (r"NetworkWildCombat OK attacker=(\d) hits=(\d+) hp=\d+ generation=2",
                        [("0", "0"), ("1", "4")]),
         "Actions": (r"NetworkActions OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "4")]),
@@ -318,7 +334,7 @@ def debug_traffic(session, case):
     return True
 
 
-DEBUG_CASES = ("DebugDisabled", "DebugWorld", "DebugCatalog", "DebugRace", "DebugServer", "DebugLocal", "DebugAuthority", "DebugPlacement", "DebugLateJoin",
+DEBUG_CASES = ("DebugAnimation", "DebugAnimationJoin", "DebugDisabled", "DebugWorld", "DebugCatalog", "DebugRace", "DebugServer", "DebugLocal", "DebugAuthority", "DebugPlacement", "DebugLateJoin",
                "DebugCombat", "DebugMovement", "DebugSprint", "DebugInspect", "DebugPreset", "DebugDomains", "DebugCommands", "DebugReplay")
 
 
@@ -346,6 +362,17 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
         args = [editor, workspace.PROJECT, *flags, "-unattended", "-nosplash", "-nosound", "-NoLiveCoding",
                 "-NoPause", f"-abslog={path}",
                 "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"]
+        # 在同时编译其他目标的开发机上，独立客户端不必争用 UBT 的平台探测锁。
+        if os.environ.get("GH_TEST_MULTIPROCESS") == "1":
+            args.append("-Multiprocess")
+        if case == "PoseFallback" and name == "Client2":
+            args.append("-GHNoPoseClips")
+        if case == "DebugInspect" and os.environ.get("GH_POSE_BUDGET") == "1":
+            args.append("-GHPoseBudget")
+        if name.startswith("Client") and case in ("PoseMix", "WorkPose") and os.environ.get("GH_POSE_FRAMES") == "1":
+            args.append(f"-GHPoseFrames={session / name}")
+        if name.startswith("Client") and os.environ.get("GH_PROFILE_POSE") == "1":
+            args.append("-GHProfilePose")
         if case in ("DebugDisabled", "DebugInspect", "DebugLocal", "DebugPlacement"):
             args.append("-LogCmds=LogNetTraffic Log")
         if case in BUILDING or case in ("BuildingServer", "BlockBridge", "BlockRepair"):
@@ -382,7 +409,7 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
             flags.append("-GHJourneyTest")
         if case == "WildCombat":
             flags.append("-GHWildCombatTest")
-        elif case in JOURNEY or case == "Wildlife":
+        elif case in JOURNEY or case in ("WorkPose", "ToolPose", "PoseFallback", "Wildlife"):
             # 营地伤害断言和纯游荡轨迹需要隔离随机袭击。
             flags.append("-GHWildPeace")
         if case == "Wildlife":
@@ -426,7 +453,7 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
                                 "-windowed", "-RenderOffscreen", "-ResX=1000", "-ResY=720",
                                 f"-GameUserSettingsIni={session / client}.ini", f"-ExecCmds={limit}Automation RunTests ^{test}$")
                 tests.append((path, test))
-                if case in ("LateJoin", "PlacementReplay", "Wildlife", "DebugLateJoin") and client == "Client1":
+                if case in ("LateJoin", "PlacementReplay", "Wildlife", "DebugLateJoin", "DebugAnimationJoin") and client == "Client1":
                     deadline = time.monotonic() + 130
                     while time.monotonic() < deadline:
                         if path.exists() and f"Network{case} ready" in path.read_text(encoding="utf-8", errors="replace"):
@@ -466,6 +493,15 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
                     print(path.name, "未确认延迟模拟已启用")
                     return False
             print(f"专用服和客户端均已启用发包延迟 {lag_ms} 毫秒", flush=True)
+        if case == "ProductionPose":
+            pairs = []
+            for client in clients:
+                detail = (session / f"{client}.log").read_text(encoding="utf-8", errors="replace")
+                found = re.search(r"NetworkProductionPose OK first=(\d) won=(\d)", detail)
+                if not found:
+                    return False
+                pairs.append(found.groups())
+            return all(sorted(group) == ["0", "1"] for group in zip(*pairs))
         if case in ("HarvestRace", "FightAndLoot", "QuestTradeSkill"):
             totals = []
             for client in ("Client1", "Client2"):
@@ -496,15 +532,23 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
             if server_log.count("GHDebug grant session=") != len(tickets) or any(t in server_log for t in tickets):
                 return False
             decisions = []
+            starts = []
             for index, client in enumerate(clients):
                 text = (session / f"{client}.log").read_text(encoding="utf-8", errors="replace")
                 if any(t in text for t in tickets) or f"Network{case} OK writer={int(not index or bool(second))}" not in text:
                     return False
+                if case == "DebugAnimationJoin":
+                    match = re.search(r"NetworkDebugAnimationJoin OK writer=\d start=([\d.]+)", text)
+                    if not match:
+                        return False
+                    starts.append(match[1])
                 if second:
                     result = re.search(r"NetworkDebugRace OK writer=1 result=(Applied|Stale) revision=1 value=(13|14)\b", text)
                     if not result:
                         return False
                     decisions.append(result.groups())
+            if case == "DebugAnimationJoin":
+                return len(set(starts)) == 1
             if second:
                 return (sorted(status for status, _ in decisions) == ["Applied", "Stale"]
                         and len({value for _, value in decisions}) == 1

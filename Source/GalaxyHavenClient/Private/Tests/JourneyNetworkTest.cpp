@@ -2,6 +2,8 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Action/GHActions.h"
+#include "Animation/GHPoseTypes.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Planet/SGHPlanetView.h"
 #include "Combat/GHTrainingBeast.h"
@@ -17,6 +19,7 @@
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHPoseReady.h"
 
 namespace GH::JourneyTests
 {
@@ -56,6 +59,57 @@ namespace GH::JourneyTests
         FVector LocalStart = FVector::ZeroVector;
         FVector RemoteStart = FVector::ZeroVector;
 
+        // PoseMix 复用真实输入和回执的 Actions 路线。两端都观测同一个出招者。
+        TWeakObjectPtr<AGHPlanetCharacter> Observed;
+        FDelegateHandle PoseHandle;
+        EVisibilityBasedAnimTickOption Visibility{};
+        int32 Origins[3]{};
+        int32 Sampled = 0;
+        uint8 Captured = 0;
+        bool bMixedRoll = false, bMixedCharge = false, bBadLayer = false;
+
+        ~FRun()
+        {
+            if (PoseHandle.IsValid()) GH::Animation::OnPose().Remove(PoseHandle);
+            if (Observed.IsValid()) Observed->GetMesh()->VisibilityBasedAnimTickOption = Visibility;
+        }
+
+        void Observe(const AActor& Actor, const GH::Animation::FPoseInput& Input, const GH::Animation::FPoseTrace& Trace)
+        {
+            using namespace GH::Animation;
+            if (Observed.Get() != &Actor) return;
+            const auto& Frame = Input.Action.Frame;
+            if (Trace.Plan.Base == EBase::Roll)
+            {
+                bMixedRoll = true;
+                bBadLayer |= Trace.Plan.Upper != EUpper::Free || Trace.Plan.bEquipment;
+                return;
+            }
+            if (Trace.Plan.Upper != EUpper::Combat) return;
+            bMixedCharge |= Frame.Motion == EGHMotion::Charge;
+            if (Frame.Motion != EGHMotion::Strike) return;
+            if (Frame.Combo < 1 || Frame.Combo > 3 || !Frame.OriginPress || Trace.Clip.IsNone())
+            {
+                bBadLayer = true;
+                return;
+            }
+            int32& Origin = Origins[Frame.Combo-1];
+            if (!Origin)
+                UE_LOG(LogTemp,Display,TEXT("PoseMix combo=%d origin=%d seq=%d clip=%s"),Frame.Combo,
+                    Frame.OriginPress,Frame.Instance,*Trace.Clip.ToString());
+            bBadLayer |= Origin && Origin != Frame.OriginPress;
+            Origin = Frame.OriginPress;
+            if (FMath::IsNearlyZero(Trace.CorrectionMs))
+                bBadLayer |= FMath::Abs(Trace.Phase - Input.Action.Phase) * Frame.DurationMs > Input.Delta*1000.f + 1.f;
+            const uint8 Bit = 1 << (Frame.Combo-1);
+            if (!(Captured & Bit) && Trace.Phase >= .22f)
+            {
+                Captured |= Bit;
+                GH::PoseTests::CaptureFrame(*FString::Printf(TEXT("Strike%d"),Frame.Combo));
+            }
+            ++Sampled;
+        }
+
         FRun(FAutomationTestBase& InTest, const TCHAR* InName, ECase InScenario)
             : Test(InTest), Name(InName), Scenario(InScenario) {}
 
@@ -68,6 +122,10 @@ namespace GH::JourneyTests
 
         bool Finish(const FGHJournal& State, const FGHInventorySnapshot& Bag)
         {
+            if (PoseHandle.IsValid() && (bBadLayer || !bMixedRoll || !bMixedCharge || !Origins[0] ||
+                Origins[0] >= Origins[1] || Origins[1] >= Origins[2]))
+                return Fail(*FString::Printf(TEXT("混合姿态异常 违例=%d 翻滚=%d 蓄力=%d 来源=%d/%d/%d 采样=%d"),
+                    bBadLayer,bMixedRoll,bMixedCharge,Origins[0],Origins[1],Origins[2],Sampled));
             UE_LOG(LogTemp, Display, TEXT("Network%s OK first=%d won=%d hits=%d journal=%d inventory=%d layout=%d wood=%d metal=%d balance=%lld"),
                 Name, bFirst, bWon, Hits, State.Revision, Bag.Revision, Bag.Layout.Version,
                 Bag.Quantity(Inventory::Wood), Bag.Quantity(Inventory::Metal), State.Balance);
@@ -190,6 +248,14 @@ namespace GH::JourneyTests
                     if (Peer == Player) continue;
                     bFirst = Player < Peer;
                     Partner = Other;
+                    if (FCString::Strcmp(Name,TEXT("PoseMix")) == 0)
+                    {
+                        Observed = bFirst ? Local : Other;
+                        Visibility = Observed->GetMesh()->VisibilityBasedAnimTickOption;
+                        Observed->GetMesh()->VisibilityBasedAnimTickOption =
+                            EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+                        PoseHandle = GH::Animation::OnPose().AddRaw(this,&FRun::Observe);
+                    }
                     LocalStart = Local->GetActorLocation();
                     RemoteStart = Other->GetActorLocation();
                     InitialWood = Bag.Quantity(Inventory::Wood);
@@ -714,6 +780,13 @@ namespace GH::JourneyTests
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Run] { return Run->Tick(); }));
         return true;
     }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHPoseMixTest, "GalaxyHaven.Network.PoseMix",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+bool FGHPoseMixTest::RunTest(const FString&)
+{
+    return GH::JourneyTests::Begin(*this, TEXT("PoseMix"), GH::JourneyTests::ECase::Actions);
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHActionsTest, "GalaxyHaven.Network.Actions",

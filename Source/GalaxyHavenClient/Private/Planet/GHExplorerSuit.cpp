@@ -1,5 +1,10 @@
 #include "Planet/GHExplorerSuit.h"
 #include "Planet/GHWorkPose.h"
+#include "Animation/GHPoseProfile.h"
+#include "Animation/GHAnimLibrary.h"
+#include "Animation/GHCombatPose.h"
+#include "Mount/GHMountComponent.h"
+#include "Planet/GHToolPose.h"
 #include "Debug/GHDebug.h"
 #include "Mount/GHMountView.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -60,68 +65,73 @@ namespace GH::Planet
         }
         if (bRoll)
         {
-            for (auto& Bone : Pose)
+            for (int32 I = 1; I < Pose.Num(); ++I)
             {
+                auto& Bone = Pose[I];
                 Bone.SetLocation(Pivot + Turn.RotateVector(Bone.GetLocation()-Pivot));
                 Bone.SetRotation(Turn * Bone.GetRotation());
             }
         }
     }
 
-    // 只叠加上身动作。使用当前骨架和步态，预输入、网络校正和模拟代理共用相同姿态。
-    static void AdjustStrike(const AGHPlanetCharacter& Pawn, USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose)
+    namespace
     {
-        float Phase;
-        const auto Motion = Pawn.Actions().Current(&Phase);
-        const int64 Held = Pawn.Actions().HeldMs();
-        const bool bRaise = Motion == EGHMotion::Idle && Held >= 0;
-        if ((!bRaise && Motion == EGHMotion::Idle) || !Mesh.GetSkeletalMeshAsset()) return;
-        const auto& Bones = Mesh.GetSkeletalMeshAsset()->GetRefSkeleton();
-        if (Pose.Num() != Bones.GetNum()) return;
-        const bool bDash = Motion == EGHMotion::Dash;
-        const bool bWind = bRaise || Motion == EGHMotion::Charge;
-        const bool bHeavy = Motion == EGHMotion::Heavy;
-        const uint8 Combo = Pawn.Actions().Combo();
-        const double Side = Combo == 2 ? -1. : 1.;
-        const double Reach = bWind ? 0. : GH::Debug::Read(Pawn.GetWorld(), EGHParam::StrikeReach) *
-            (1. - FMath::SmoothStep(.32,1.,double(Phase))) *
-            FMath::SmoothStep(0.,.22,double(Phase));
-        const double Coil = bWind ? .15 + .85 * FMath::SmoothStep(0.,double(Pawn.Actions().ChargeTiming().HeavyMs),double(Held)) :
-            bHeavy ? 1. - FMath::SmoothStep(0.,.20,double(Phase)) : 0.;
-        const double Twist = Side * (Coil * 35. - Reach * (bDash ? 0. : Combo == 3 ? 39. : 24.));
-        const TArray<FTransform,TInlineAllocator<192>> Base(Pose);
-        for (int32 I = 1; I < Pose.Num(); ++I)
+        struct FCharacterPose
         {
-            const int32 Parent = Bones.GetParentIndex(I);
-            auto& Bone = Pose[I];
-            Bone = Base[I].GetRelativeTransform(Base[Parent]) * Pose[Parent];
-            const FName Name = Bones.GetBoneName(I);
-            double Pitch = 0., Yaw = 0.;
-            if (Name == TEXT("spine_01"))
+            GH::Animation::FAnimLibrary Library;
+            GH::Animation::FCombatPose Combat;
+            FWorkPose Work;
+            FToolPose Tool;
+
+            void Apply(USkeletalMeshComponent& Body, TArray<FTransform>& Pose)
             {
-                Pitch = Coil * 9. - Reach * (bDash ? 28. : bHeavy ? 24. : 10.);
-                Yaw = Twist;
+                using namespace GH::Animation;
+#if WITH_DEV_AUTOMATION_TESTS
+                FPoseProfile Profile;
+#endif
+                auto* Pawn = Cast<AGHPlanetCharacter>(Body.GetOwner());
+                if (!Pawn || !Body.GetSkeletalMeshAsset() || !Body.GetWorld()) return;
+                const auto& Hands = Pawn->Hands();
+                FPoseInput Input;
+                Input.Action = Pawn->Actions().View();
+                Input.Counter = Pawn->Actions().LastCounter();
+                Input.Delta = Body.GetWorld()->GetDeltaSeconds();
+                Input.Health = Pawn->Health();
+                const auto Travel = Pawn->GetTraversal(&Input.TravelPhase);
+                if (Input.Health <= 0) Input.Base = EBase::Down;
+                else if (Pawn->Mount().IsMounted()) Input.Base = EBase::Mounted;
+                else if (Travel == EGHTraversal::Roll) Input.Base = EBase::Roll;
+                else if (Travel == EGHTraversal::Slide) Input.Base = EBase::Slide;
+                Input.Item = Hands.HeldItem();
+                Input.bUsing = Hands.GetUse(Input.ToolPhase,Input.Target);
+                Input.bCarrying = Hands.IsCarrying();
+                Input.Gesture = Hands.GetGesture(Input.GestureAge);
+                Input.GestureId = Hands.GestureId();
+                Input.GestureDuration = Hands.GestureDuration();
+                if (Input.Gesture != EGHWorkGesture::None && !Input.bUsing)
+                {
+                    Input.Target = Hands.GestureTarget();
+                    Input.Speed = Pawn->GetVelocity().Size();
+                    Input.bLegs = !Pawn->bIsCrouched && Pawn->GetCharacterMovement()->IsMovingOnGround();
+                }
+
+                const auto Plan = Resolve(Input);
+                FPoseTrace Trace;
+                Trace.Plan = Plan;
+                if (Plan.Base == EBase::Mounted)
+                {
+                    if (!GH::Mount::ApplyPose(Body,Pose)) Trace.Reason = TEXT("MountSkeleton");
+                }
+                else if (Plan.Base == EBase::Travel || Plan.Base == EBase::Slide)
+                    AdjustTravelPose(Body,Pose);
+                Work.Apply(Body,Pose,Input,Plan,Library,Trace);
+                if (Plan.Base == EBase::Roll && Trace.Clip.IsNone()) AdjustTravelPose(Body,Pose);
+                Combat.Apply(Body,Pose,Input,Plan,Library,Trace);
+                if (Plan.bEquipment && Input.Item != EGHHeldItem::Empty)
+                    Tool.Apply(Body,Pose,Input,Trace);
+                if (OnPose().IsBound()) OnPose().Broadcast(*Pawn,Input,Trace);
             }
-            else if (Name == TEXT("neck_01")) Yaw = -Twist*.8;
-            else if (Name == TEXT("upperarm_r") || Name == TEXT("upperarm_l"))
-            {
-                const bool bRight = Name == TEXT("upperarm_r");
-                const bool bPunch = bRight == (Side > 0.) || bHeavy || bWind;
-                Pitch = bDash ? -Reach * 30. : bPunch ? Reach * 81. + Coil * 47. : Reach * 23.;
-                Yaw = (bRight ? 1. : -1.) * (Coil * 28. - Reach * 13.);
-            }
-            else if (Name == TEXT("lowerarm_r") || Name == TEXT("lowerarm_l"))
-            {
-                const bool bPunch = (Name == TEXT("lowerarm_r")) == (Side > 0.);
-                Pitch = Coil * 81. + Reach * (bPunch || bHeavy ? 6. : 52.);
-            }
-            if (Pitch != 0. || Yaw != 0.)
-            {
-                const FQuat Turn = FQuat(FVector::UpVector,FMath::DegreesToRadians(Yaw)) *
-                    FQuat(FVector::ForwardVector,FMath::DegreesToRadians(Pitch));
-                Bone.SetRotation((Turn*Bone.GetRotation()).GetNormalized());
-            }
-        }
+        };
     }
 
     bool FExplorerSuit::Dress(ACharacter& Character)
@@ -138,17 +148,10 @@ namespace GH::Planet
             FRotator(0,-90,0));
         Mesh->SetSkeletalMeshAsset(Quinn);
         Mesh->SetAnimInstanceClass(Anim);
-        CastChecked<UGHCharacterMesh>(Mesh)->AdjustPose.BindLambda([Work = MakeShared<FWorkPose>()]
+        CastChecked<UGHCharacterMesh>(Mesh)->AdjustPose.BindLambda([Rig = MakeShared<FCharacterPose>()]
             (USkeletalMeshComponent& Body, TArray<FTransform>& Pose)
         {
-            if (GH::Mount::ApplyPose(Body, Pose)) return;
-            const auto* Pawn = Cast<AGHPlanetCharacter>(Body.GetOwner());
-            const bool bRoll = Pawn && Pawn->GetTraversal() == EGHTraversal::Roll;
-            if (!bRoll) AdjustTravelPose(Body, Pose);
-            const bool bAuthored = Work->Apply(Body, Pose);
-            if (bRoll && !bAuthored) AdjustTravelPose(Body, Pose);
-            FExplorerSuit::AnimateEquipment(Body, Pose, bAuthored);
-            if (Pawn && Pawn->GetTraversal() == EGHTraversal::None) AdjustStrike(*Pawn,Body,Pose);
+            Rig->Apply(Body,Pose);
         });
         if (auto* Player = Cast<AGHPlanetCharacter>(&Character))
         {

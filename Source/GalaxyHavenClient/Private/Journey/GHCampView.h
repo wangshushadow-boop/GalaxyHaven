@@ -2,5 +2,5 @@
 class AGHFieldStation;
 namespace GH::Camp
 {
-    void DrawStation(AGHFieldStation& Station);
+    void DrawStation(AGHFieldStation& Station, bool bOperationOnly);
 }

@@ -14,6 +14,7 @@
 #include "Journey/GHJourney.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHHomeScene.h"
+#include "Planet/GHToolPose.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
 
@@ -33,6 +34,39 @@ namespace GH::MountTest
             auto* Part = Pawn.FindComponentByTag<UDynamicMeshComponent>(Tag);
             if (!Part || Part->IsVisible() != bVisible || Part->IsCollisionEnabled() ||
                 !Part->GetMesh() || Part->GetMesh()->TriangleCount() == 0) return false;
+        }
+        return true;
+    }
+
+    // 在已落座的副本上合成两个瞄准方向。正式路径仍不允许骑乘者用工具或攻击。
+    static bool CheckSeatAim(USkeletalMeshComponent& Mesh)
+    {
+        const auto& Seat = Mesh.GetComponentSpaceTransforms();
+        const int32 Hand = Mesh.GetBoneIndex(TEXT("hand_r"));
+        if (!Seat.IsValidIndex(Hand)) return false;
+        Planet::FToolPose Tool;
+        Animation::FPoseInput Input;
+        Input.Base = Animation::EBase::Mounted;
+        Input.Item = EGHHeldItem::BlockGun;
+        Input.bUsing = true;
+        Input.ToolPhase = .4f;
+        Input.Delta = 1.f/60.f;
+        if (Animation::Resolve(Input).bEquipment) return false;
+        FVector Last = Seat[Hand].GetLocation();
+        for (const double X : {-150.,150.})
+        {
+            auto Copy = Seat;
+            Animation::FPoseTrace Trace;
+            Input.Target = Mesh.GetComponentTransform().TransformPosition(FVector(X,400,150));
+            Tool.Apply(Mesh,Copy,Input,Trace);
+            if (FVector::Dist(Copy[Hand].GetLocation(),Last) < 1. || !Copy[0].Equals(Seat[0])) return false;
+            Last = Copy[Hand].GetLocation();
+            for (const TCHAR* Name : {TEXT("pelvis"),TEXT("thigh_l"),TEXT("thigh_r"),TEXT("calf_l"),
+                TEXT("calf_r"),TEXT("foot_l"),TEXT("foot_r")})
+            {
+                const int32 Id = Mesh.GetBoneIndex(Name);
+                if (!Copy.IsValidIndex(Id) || !Copy[Id].Equals(Seat[Id])) return false;
+            }
         }
         return true;
     }
@@ -146,6 +180,7 @@ namespace GH::MountTest
                 Local->RequestRoll(false);
                 if (!HasModel(*Local,true) || Local->GetVelocity().Size() > 100.)
                     return Fail(TEXT("翻滚或采集打断骑乘"));
+                if (!CheckSeatAim(*Local->GetMesh())) return Fail(TEXT("合成瞄准未能独立于座位"));
                 if (bDriver)
                 {
                     // 朝远离搭档的方向行驶，使用地表视图实际处理的移动键。

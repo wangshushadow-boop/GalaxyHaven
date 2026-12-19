@@ -133,6 +133,8 @@ FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, boo
     if (auto Error = GH::Journey::Validate(Candidate, First.Id, GetWorld()); !Error.IsEmpty())
         return Reject(TEXT("Invalid"), MoveTemp(Error));
     const auto V = [&](P Id) { return Candidate[uint16(Id)]; };
+    if (V(P::AnimLegFadeStart) >= V(P::AnimLegFadeEnd))
+        return Reject(TEXT("Invalid"), TEXT("拾放腿部开始衰减速度须小于完全衰减速度"));
     if (V(P::NetVariance) > V(P::NetDelay) && (Seen[uint16(P::NetDelay)] || Seen[uint16(P::NetVariance)]))
         return Reject(TEXT("Invalid"), TEXT("发包延迟浮动不能大于延迟"));
     if (Seen[uint16(P::FrameCap)] && V(P::FrameCap) > 0 && V(P::FrameCap) < 10 && V(P::FrameCap) != Baseline(P::FrameCap))

@@ -131,6 +131,22 @@ void UGHJourney::ClientReceipt_Implementation(FGHReceipt Receipt)
     Reply = Receipt;
 }
 
+void UGHJourney::SetOperating(bool bRunning)
+{
+    auto* Station = bAtMill ? Journal.Mill.Get() : Journal.Camp.Get();
+    if (IsValid(Station)) Station->SetOperating(*this, bRunning);
+}
+
+void UGHJourney::EndPlay(const EEndPlayReason::Type Reason)
+{
+    if (GetOwner()->HasAuthority() && Journal.Order == EGHOrder::Running)
+    {
+        GetWorld()->GetTimerManager().ClearTimer(OrderTimer);
+        SetOperating(false);
+    }
+    Super::EndPlay(Reason);
+}
+
 void UGHJourney::FinishOrder()
 {
     if (Journal.Order != EGHOrder::Running || Journal.Revision == MAX_int32) return;
@@ -140,6 +156,7 @@ void UGHJourney::FinishOrder()
         MillLost();
         return;
     }
+    SetOperating(false);
     Journal.Order = EGHOrder::Ready;
     ++Journal.Revision;
     GetOwner()->ForceNetUpdate();
@@ -147,12 +164,13 @@ void UGHJourney::FinishOrder()
 
 void UGHJourney::MillLost()
 {
-    Journal.Mill = nullptr;
     if (bAtMill && Journal.Order == EGHOrder::Running)
     {
         GetWorld()->GetTimerManager().ClearTimer(OrderTimer);
+        SetOperating(false);
         Journal.Order = EGHOrder::Refund;
     }
+    Journal.Mill = nullptr;
     bAtMill = false;
     if (Journal.Revision < MAX_int32) ++Journal.Revision;
     GetOwner()->ForceNetUpdate();
@@ -162,7 +180,27 @@ AGHFieldStation::FOnDisplay AGHFieldStation::Display;
 
 void AGHFieldStation::RefreshDisplay()
 {
-    if (GetNetMode() == NM_Client && HasActorBegunPlay()) Display.Broadcast(*this);
+    if (GetNetMode() == NM_Client && HasActorBegunPlay()) Display.Broadcast(*this, false);
+}
+
+void AGHFieldStation::RefreshOperation()
+{
+    if (GetNetMode() == NM_Client && HasActorBegunPlay()) Display.Broadcast(*this, true);
+}
+
+void AGHFieldStation::SetOperating(UGHJourney& Session, bool bRunning)
+{
+    if (!HasAuthority()) return;
+    const TWeakObjectPtr<UGHJourney> Key(&Session);
+    const int32 Id = Session.Journal.OrderId;
+    if (bRunning)
+        ActiveOrders.Add(Key, Id);
+    else if (ActiveOrders.FindRef(Key) == Id)
+        ActiveOrders.Remove(Key);
+    // 同一台机器可服务多人。中间工单加入或退出都不重启循环，也不改采集版本。
+    if (IsOperating() == !ActiveOrders.IsEmpty()) return;
+    OperatingSince = ActiveOrders.IsEmpty() ? -1. : GetWorld()->GetTimeSeconds();
+    ForceNetUpdate();
 }
 
 void AGHFieldStation::BeginPlay()
@@ -216,6 +254,7 @@ void AGHFieldStation::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
     DOREPLIFETIME(AGHFieldStation, Wood);
     DOREPLIFETIME(AGHFieldStation, Metal);
     DOREPLIFETIME(AGHFieldStation, Revision);
+    DOREPLIFETIME(AGHFieldStation, OperatingSince);
     DOREPLIFETIME(AGHFieldStation, FloorId);
     DOREPLIFETIME(AGHFieldStation, Beast);
 }

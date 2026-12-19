@@ -79,7 +79,13 @@ struct GALAXYHAVENGAMEPLAY_API FGHActionFrame
     UPROPERTY() EGHMotion Motion = EGHMotion::Idle;
     UPROPERTY() uint8 Combo = 0;
     UPROPERTY() int32 Serial = 0;
+    // 帧版本会随输入缓存更新。启动序号与来源按压只在真正换招时写入。
+    UPROPERTY() int32 Instance = 0;
+    UPROPERTY() int32 OriginPress = 0;
     UPROPERTY() int64 StartedMs = 0;
+    UPROPERTY() int32 ParryMs = 0;
+    UPROPERTY() FIntPoint First = FIntPoint::ZeroValue;
+    UPROPERTY() FIntPoint Second = FIntPoint::ZeroValue;
     // 练习动作按服务端启动快照计时，客户端不读取本地调参值。
     UPROPERTY() int32 DurationMs = 0;
     UPROPERTY() int32 EvadeFromMs = 0;
@@ -91,6 +97,17 @@ struct GALAXYHAVENGAMEPLAY_API FGHActionFrame
     UPROPERTY() int64 PressedMs = 0;
     UPROPERTY() int32 QueuedId = 0;
     UPROPERTY() int64 ExpiresMs = 0;
+};
+
+// 同一时刻的可见动作。只给表现和监控读取，不能用来提交判定。
+struct FGHActionView
+{
+    FGHActionFrame Frame;
+    int32 Life = 0;
+    int64 AgeMs = 0;
+    int64 HeldMs = -1;
+    float Phase = 0;
+    bool bPredicted = false;
 };
 
 UCLASS()
@@ -105,6 +122,8 @@ public:
 
     bool Allows(EGHMotion Move) const;
     EGHMotion Current(float* Phase = nullptr) const;
+    FGHActionView View() const;
+    static FGHActionView Describe(const FGHActionFrame& Frame, int64 Time);
     uint8 Combo() const;
     int32 ChargePercent() const;
     const FGHChargeTiming& ChargeTiming() const { return Visible().Timing; }

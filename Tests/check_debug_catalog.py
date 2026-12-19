@@ -41,7 +41,8 @@ def definitions(path):
             assert float(low) <= float(default) <= float(high) and float(step) > 0, line
             assert integer in ("true", "false")
             yield dict(id=ident, key=key, label=label, domain=domain, unit=unit, policy=policy,
-                       definition=path.name, scenario="DebugServer" if policy == "重算" else SCENARIOS[domain])
+                       definition=path.name, scenario="DebugAnimation" if path.name == "GHAnimationParams.inl"
+                       else "DebugServer" if policy == "重算" else SCENARIOS[domain])
 
 
 def generate():

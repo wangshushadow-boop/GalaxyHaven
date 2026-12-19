@@ -38,7 +38,7 @@ class GALAXYHAVENGAMEPLAY_API AGHFieldStation : public AActor
     GENERATED_BODY()
 public:
     AGHFieldStation();
-    DECLARE_MULTICAST_DELEGATE_OneParam(FOnDisplay, AGHFieldStation&);
+    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnDisplay, AGHFieldStation&, bool /*只更新运转*/);
     static FOnDisplay Display;
     virtual void BeginPlay() override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
@@ -51,6 +51,8 @@ public:
     static FVector WorkExtent() { return FVector(70,55,60); }
     void SetMillFloor(int32 Id);
     UPROPERTY(Replicated) TObjectPtr<AGHTrainingBeast> Beast;
+    bool IsOperating() const { return OperatingSince >= 0.; }
+    double OperationStart() const { return OperatingSince; }
     bool InReach(const APawn& Player) const;
     bool HasSupport() const;
     void Take(bool bWood, int32 Remaining);
@@ -58,6 +60,12 @@ public:
     uint64 SessionSeed = 0;
     TWeakObjectPtr<UGHJourney> Operator;
 private:
+    friend class UGHJourney;
+    // 专服为每个会话只保存正在本机加工的工单号。客户端只收到运转起点，负数表示停机。
+    TMap<TWeakObjectPtr<UGHJourney>, int32> ActiveOrders;
+    void SetOperating(UGHJourney& Session, bool bRunning);
+    UPROPERTY(ReplicatedUsing=RefreshOperation) double OperatingSince = -1.;
+    UFUNCTION() void RefreshOperation();
     int64 LastWood = 0;
     int64 LastMetal = 0;
     int64 WoodDelayMs = 5000;
@@ -134,6 +142,7 @@ class GALAXYHAVENGAMEPLAY_API UGHJourney : public UActorComponent
     GENERATED_BODY()
 public:
     UGHJourney();
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     const FGHJournal& State() const { return Journal; }
     const FGHReceipt& Last() const { return Reply; }
@@ -145,6 +154,7 @@ public:
 private:
     friend class FGHJourneyService;
     friend class FGHOrderLossTest;
+    friend class FGHProductionPoseTest;
     UPROPERTY(Replicated) FGHJournal Journal;
     FGHReceipt Reply;
     FGHJourneyRequest Sent;
@@ -163,6 +173,7 @@ private:
     FTimerHandle OrderTimer;
     bool bAtMill = false;
     UFUNCTION(Client, Reliable) void ClientReceipt(FGHReceipt Receipt);
+    void SetOperating(bool bRunning);
     void FinishOrder();
     void MillLost();
     friend class AGHFieldStation;

@@ -1,114 +1,104 @@
 #include "Planet/GHWorkPose.h"
-#include "Planet/GHPlanetCharacter.h"
-#include "Animation/AnimInstance.h"
-#include "Animation/AnimSequence.h"
-#include "Animation/AttributesRuntime.h"
-#include "AnimationRuntime.h"
+#include "Animation/GHAnimLibrary.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "Engine/SkeletalMesh.h"
+#include "Debug/GHDebug.h"
 #include "Engine/World.h"
-#include "GameFramework/CharacterMovementComponent.h"
-#include "Misc/PackageName.h"
 
 namespace GH::Planet
 {
     namespace
     {
-        UAnimSequence* LoadClip(const TCHAR* Name)
-        {
-            const FString Package = FString::Printf(TEXT("/Game/Characters/Mannequins/Anims/Construction/GH_%s"),Name);
-            if (!FPackageName::DoesPackageExist(Package)) return nullptr;
-            return LoadObject<UAnimSequence>(nullptr,*(Package + TEXT(".GH_") + Name));
-        }
-
         float Envelope(float Phase, float In, float Out)
         {
-            return FMath::SmoothStep(0.f,In,Phase) * FMath::SmoothStep(0.f,Out,1.f-Phase);
+            return (In > 0 ? FMath::SmoothStep(0.f,In,Phase) : 1.f) *
+                (Out > 0 ? FMath::SmoothStep(0.f,Out,1.f-Phase) : 1.f);
         }
+    }
 
-        // 只取当前 LOD 需要的骨骼。局部空间混合避免手肘缩短，根、胶囊和相机不参与。
-        bool BlendClip(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose, UAnimSequence* Clip,
-            float Phase, float Weight, float Legs, const FQuat& Aim = FQuat::Identity)
+    void FWorkPose::Apply(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose, const Animation::FPoseInput& Input,
+        const Animation::FPosePlan& Plan, Animation::FAnimLibrary& Library, Animation::FPoseTrace& Trace)
+    {
+        using namespace GH::Animation;
+        const auto* World = Mesh.GetWorld();
+        if (Life != Input.Action.Life)
         {
-            if (!Clip || !Mesh.GetAnimInstance() || !Mesh.GetSkeletalMeshAsset() ||
-                Clip->GetSkeleton() != Mesh.GetSkeletalMeshAsset()->GetSkeleton()) return false;
-            const auto& Bones = Mesh.GetSkeletalMeshAsset()->GetRefSkeleton();
-            const auto& Required = Mesh.GetAnimInstance()->GetRequiredBones();
-            if (Pose.Num() != Bones.GetNum() || !Required.IsValid()) return false;
-            if (Weight <= 0.f) return true;
-            FMemMark Mark(FMemStack::Get());
-            FCompactPose Local;
-            Local.SetBoneContainer(&Required);
-            Local.ResetToRefPose();
-            FBlendedCurve Curve;
-            Curve.InitFrom(Required);
-            UE::Anim::FStackAttributeContainer Attributes;
-            FAnimationPoseData Data(Local,Curve,Attributes);
-            Clip->GetBonePose(Data,FAnimExtractContext(double(Phase)*Clip->GetPlayLength()));
-            const int32 Spine = Mesh.GetBoneIndex(TEXT("spine_01"));
-            const TArray<FTransform,TInlineAllocator<192>> Base(Pose);
-            for (const auto Index : Local.ForEachBoneIndex())
+            *this = {};
+            Life = Input.Action.Life;
+        }
+        const bool bOccupied = Plan.Base != EBase::Travel || Plan.Upper == EUpper::Combat || Input.bUsing;
+        if (bOccupied)
+        {
+            CarryWeight = 0;
+            if (Input.Gesture != EGHWorkGesture::None) Suppressed = Input.GestureId;
+        }
+        if (!Input.bUsing) LastToolPhase = -1;
+        const auto Sample = [&](FName Clip, float Phase, float Weight, float Legs, const FQuat& Turn = FQuat::Identity)
+        {
+            Trace.Phase = Phase;
+            if (Library.Blend(Mesh,Pose,Clip,Phase,Weight,Legs,Turn))
             {
-                const int32 I = Required.MakeMeshPoseIndex(Index).GetInt();
-                if (I <= 0) continue;
-                const float Alpha = I == Spine || Bones.BoneIsChildOf(I,Spine) ? Weight : Weight*Legs;
-                if (Alpha <= 0.f) continue;
-                const int32 Parent = Bones.GetParentIndex(I);
-                FTransform Mixed;
-                Mixed.Blend(Base[I].GetRelativeTransform(Base[Parent]),Local[Index],Alpha);
-                Pose[I] = Mixed * Pose[Parent];
-                if (I == Spine) Pose[I].SetRotation(Aim * Pose[I].GetRotation());
+                Trace.Clip = Clip;
+                Trace.Weight = Weight;
+                return true;
             }
-            return true;
-        }
-    }
+            Trace.Reason = Library.Has(Clip) ? TEXT("Skeleton") : TEXT("MissingClip");
+            return false;
+        };
 
-    FWorkPose::FWorkPose()
-        : Mine(LoadClip(TEXT("Mine"))), Pickup(LoadClip(TEXT("Pickup"))), Carry(LoadClip(TEXT("Carry"))),
-          Place(LoadClip(TEXT("Place"))), Roll(LoadClip(TEXT("Roll")))
-    {
-    }
-
-    bool FWorkPose::Apply(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose)
-    {
-        auto* Pawn = Cast<AGHPlanetCharacter>(Mesh.GetOwner());
-        if (!Pawn) return false;
-        float Phase;
-        const auto Travel = Pawn->GetTraversal(&Phase);
-        if (Travel == EGHTraversal::Roll)
-            return BlendClip(Mesh,Pose,Roll.Get(),Phase,Envelope(Phase,.14f,.20f),1.f);
-        if (Travel != EGHTraversal::None) return false;
-
-        auto& Hands = Pawn->Hands();
-        FVector Target;
-        if (Hands.GetUse(Phase,Target))
+        if (Plan.Base == EBase::Roll)
         {
-            if (Pawn->HeldItem() != EGHHeldItem::Pickaxe || !Mine.IsValid()) return false;
-            const float Weight = Envelope(Phase,.12f,.18f);
-            const FVector Aim = Mesh.GetComponentTransform().InverseTransformPosition(Target) - FVector(0,0,130);
-            const double Yaw = FMath::Clamp(FMath::Atan2(-Aim.X,Aim.Y),-1.12,1.12);
-            const double Pitch = FMath::Clamp(FMath::Atan2(Aim.Z,Aim.Size2D())+.35,-.45,.65);
-            const FQuat Turn = FQuat(FVector::UpVector,Yaw*Weight) *
-                FQuat(FVector::ForwardVector,Pitch*Weight*FMath::SmoothStep(.55f,.80f,Phase));
-            // 镐落下后留出收手时间，连点节拍仍取自装备组件。
-            return BlendClip(Mesh,Pose,Mine.Get(),FMath::Min(1.f,Phase*1.13f),Weight,0.f,Turn);
+            Sample(TEXT("Roll"),Input.TravelPhase,Envelope(Input.TravelPhase,
+                Library.BlendIn(TEXT("Roll")),Library.BlendOut(TEXT("Roll"))),1.f);
+            return;
+        }
+        if (bOccupied && Plan.Upper != EUpper::Tool) return;
+        const bool bGesture = Plan.Upper == EUpper::Gesture && Input.GestureDuration > 0 &&
+            Input.GestureId != Suppressed;
+        const float Phase = Input.bUsing ? Input.ToolPhase :
+            bGesture ? Input.GestureAge / Input.GestureDuration : 0.f;
+        if ((Input.bUsing && (LastToolPhase < 0 || LastToolPhase > Phase)) ||
+            (bGesture && Input.GestureId != GestureId))
+        {
+            BlendIn = GH::Debug::Read(World,EGHParam::AnimWorkBlendIn);
+            MineOut = GH::Debug::Read(World,EGHParam::AnimMineBlendOut);
+            Rate = GH::Debug::Read(World,EGHParam::AnimMineRate);
+            if (bGesture) GestureId = Input.GestureId;
+        }
+        if (Input.bUsing) LastToolPhase = Phase;
+        // 网格空间的 +Z 沿当地竖直方向，+Y 沿前向。
+        if (Input.bUsing || (bGesture && Input.Gesture == EGHWorkGesture::Mine && Input.Item == EGHHeldItem::Pickaxe))
+        {
+            if (Input.Item != EGHHeldItem::Pickaxe) return;
+            const FVector Aim = Mesh.GetComponentTransform().InverseTransformPosition(Input.Target) - FVector(0,0,130);
+            if (Input.bUsing || (Aim.Y > 0 && FMath::Abs(Aim.X) <= Aim.Y))
+            {
+                const float Weight = Envelope(Phase,BlendIn,MineOut);
+                const double Yaw = FMath::Clamp(FMath::Atan2(-Aim.X,Aim.Y),-1.12,1.12);
+                const double Pitch = FMath::Clamp(FMath::Atan2(Aim.Z,Aim.Size2D())+.35,-.45,.65);
+                const FQuat Turn = FQuat(FVector::UpVector,Yaw*Weight) *
+                    FQuat(FVector::ForwardVector,Pitch*Weight*FMath::SmoothStep(.55f,.80f,Phase));
+                if (Sample(TEXT("Mine"),FMath::Min(1.f,Phase*Rate),Weight,0.f,Turn) || Input.bUsing) return;
+            }
         }
 
-        auto* World = Pawn->GetWorld();
-        CarryWeight = FMath::FInterpConstantTo(CarryWeight,Hands.IsCarrying() ? 1.f : 0.f,World->GetDeltaSeconds(),6.f);
-        if (CarryWeight > 0 && Carry.IsValid())
-            BlendClip(Mesh,Pose,Carry.Get(),FMath::Frac(World->GetTimeSeconds()/Carry->GetPlayLength()),CarryWeight,0.f);
-
-        float Age;
-        const auto Gesture = Hands.GetGesture(Age);
-        if (Gesture == EGHWorkGesture::None) return false;
-        const bool bPickup = Gesture == EGHWorkGesture::Pickup;
-        Phase = Age / (bPickup ? .92f : .65f);
-        if (Phase >= 1.f) return false;
-        const float Legs = Pawn->bIsCrouched || !Pawn->GetCharacterMovement()->IsMovingOnGround() ? 0.f :
-            1.f-FMath::SmoothStep(5.f,85.f,float(Pawn->GetVelocity().Size()));
-        BlendClip(Mesh,Pose,bPickup ? Pickup.Get() : Place.Get(),Phase,
-            Envelope(Phase,.12f,bPickup ? .30f : .23f),Legs);
-        return false;
+        if (Input.bCarrying || CarryWeight > 0)
+        {
+            CarryWeight = FMath::FInterpConstantTo(CarryWeight,Input.bCarrying ? 1.f : 0.f,Input.Delta,
+                float(GH::Debug::Read(World,EGHParam::AnimCarrySpeed)));
+            const float Period = Library.Length(TEXT("Carry"));
+            if (Period > 0 && CarryWeight > 0)
+                Sample(TEXT("Carry"),FMath::Frac(World->GetTimeSeconds()/Period),CarryWeight,0.f);
+            else if (Period <= 0) Trace.Reason = TEXT("MissingCarry");
+        }
+        if (!bGesture || Phase >= 1.f) return;
+        const bool bOperate = Input.Gesture == EGHWorkGesture::Operate;
+        const bool bPickup = !bOperate && Input.Gesture != EGHWorkGesture::Place;
+        const float Start = GH::Debug::Read(World,EGHParam::AnimLegFadeStart);
+        const float End = GH::Debug::Read(World,EGHParam::AnimLegFadeEnd);
+        const float Legs = Input.bLegs && !bOperate ? 1.f - FMath::SmoothStep(Start,End,Input.Speed) : 0.f;
+        const FName Clip = bOperate ? TEXT("Carry") : bPickup ? TEXT("Pickup") : TEXT("Place");
+        const float Weight = Envelope(Phase,BlendIn,Library.BlendOut(Clip));
+        // 合成在身前短暂合手。没有独立制作片时用持物姿态过渡，不向远处机器转身。
+        Sample(Clip,Phase,Weight,Legs);
     }
 }

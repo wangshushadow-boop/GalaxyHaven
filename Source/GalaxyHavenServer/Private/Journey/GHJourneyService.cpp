@@ -268,6 +268,33 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
     if (Action == A::Loot) Session.Drops.RemoveAt(0);
     ++Next.Revision;
     J = Next;
+
+    // 只在首次完整提交之后发短手势。回执重放和失败回滚都不会走到这里。
+    auto& Hands = Player->Hands();
+    switch (Action)
+    {
+    case A::Harvest:
+    case A::Mine:
+    {
+        const bool bWood = Action == A::Harvest;
+        const FVector Point = Camp->GetActorTransform().TransformPosition(FVector(bWood ? -31. : 33., 0., 76.));
+        Hands.ShowGesture(bWood ? EGHWorkGesture::Harvest : EGHWorkGesture::Mine, Point);
+        break;
+    }
+    case A::Start:
+        Session.SetOperating(true);
+        [[fallthrough]];
+    case A::Craft:
+        Hands.ShowGesture(EGHWorkGesture::Operate);
+        break;
+    case A::BuildMill:
+        Hands.ShowGesture(EGHWorkGesture::Place);
+        break;
+    case A::Collect:
+        Hands.ShowGesture(EGHWorkGesture::Pickup);
+        break;
+    default: break;
+    }
     return R::Success;
 }
 

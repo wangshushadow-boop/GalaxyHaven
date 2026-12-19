@@ -1,4 +1,6 @@
+#include "Planet/GHToolPose.h"
 #include "Planet/GHExplorerSuit.h"
+#include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -66,18 +68,19 @@ namespace GH::Planet
         }
 
         // 沿掌心方向逐节握拢，保留动画原有的手指张角。手腕和工具插槽都不移动。
-        void CloseGrip(const FReferenceSkeleton& Bones, TArray<FTransform>& Pose, bool bGun)
+        void CloseGrip(const FReferenceSkeleton& Bones, TArray<FTransform>& Pose, bool bGun, int32 Hand,
+            TConstArrayView<int32> Tips)
         {
-            const int32 Hand = Bones.FindBoneIndex(TEXT("hand_r"));
             if (Hand == INDEX_NONE) return;
             const FVector Axis = Pose[Hand].GetRotation().GetAxisZ();
-            static const FName Tips[] = {TEXT("index_03_r"),TEXT("middle_03_r"),TEXT("ring_03_r"),TEXT("pinky_03_r")};
-            for (int32 I = 0; I < UE_ARRAY_COUNT(Tips); ++I)
+            for (int32 I = 0; I < Tips.Num(); ++I)
             {
-                const int32 Last = Bones.FindBoneIndex(Tips[I]);
+                const int32 Last = Tips[I];
                 if (Last == INDEX_NONE) continue;
                 const int32 Mid = Bones.GetParentIndex(Last);
+                if (Mid <= 0) continue;
                 const int32 First = Bones.GetParentIndex(Mid);
+                if (First <= 0) continue;
                 const double Strength = I == 0 && bGun ? .35 : 1.;
                 const FTransform TipLocal = Pose[Last].GetRelativeTransform(Pose[Mid]);
                 const FTransform MidLocal = Pose[Mid].GetRelativeTransform(Pose[First]);
@@ -118,24 +121,45 @@ namespace GH::Planet
         };
     }
 
-    void FExplorerSuit::AnimateEquipment(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose, bool bAuthored)
+    void FToolPose::Apply(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose,
+        const Animation::FPoseInput& Input, Animation::FPoseTrace& Trace)
     {
-        auto* Pawn = Cast<AGHPlanetCharacter>(Mesh.GetOwner());
-        float Phase;
-        FVector Target;
-        if (!Pawn || Pawn->HeldItem() == EGHHeldItem::Empty || !Mesh.GetSkeletalMeshAsset()) return;
-        const auto& Bones = Mesh.GetSkeletalMeshAsset()->GetRefSkeleton();
-        if (Pose.Num() != Bones.GetNum()) return;
-        const auto Item = Pawn->HeldItem();
-        CloseGrip(Bones,Pose,Item == EGHHeldItem::BlockGun);
-        if (bAuthored || !Pawn->Hands().GetUse(Phase,Target) || Pawn->GetTraversal() != EGHTraversal::None) return;
-        const int32 Spine = Mesh.GetBoneIndex(TEXT("spine_03"));
-        const int32 Chest = Mesh.GetBoneIndex(TEXT("spine_05"));
-        const int32 Neck = Mesh.GetBoneIndex(TEXT("neck_01"));
-        FArm Right{Mesh.GetBoneIndex(TEXT("upperarm_r")),Mesh.GetBoneIndex(TEXT("lowerarm_r")),Mesh.GetBoneIndex(TEXT("hand_r"))};
-        FArm Left{Mesh.GetBoneIndex(TEXT("upperarm_l")),Mesh.GetBoneIndex(TEXT("lowerarm_l")),Mesh.GetBoneIndex(TEXT("hand_l"))};
-        if (Spine < 0 || Chest < 0 || Neck < 0 || Right.Upper < 0 || Right.Lower < 0 || Right.Hand < 0 ||
-            Left.Upper < 0 || Left.Lower < 0 || Left.Hand < 0) return;
+        auto* Asset = Mesh.GetSkeletalMeshAsset();
+        if (!Asset || Pose.Num() != Asset->GetRefSkeleton().GetNum()) return;
+        const auto& Bones = Asset->GetRefSkeleton();
+        if (Cached.Get() != Asset)
+        {
+            Cached = Asset;
+            Spine = Mesh.GetBoneIndex(TEXT("spine_03"));
+            Chest = Mesh.GetBoneIndex(TEXT("spine_05"));
+            Neck = Mesh.GetBoneIndex(TEXT("neck_01"));
+            UpperR = Mesh.GetBoneIndex(TEXT("upperarm_r"));
+            LowerR = Mesh.GetBoneIndex(TEXT("lowerarm_r"));
+            HandR = Mesh.GetBoneIndex(TEXT("hand_r"));
+            UpperL = Mesh.GetBoneIndex(TEXT("upperarm_l"));
+            LowerL = Mesh.GetBoneIndex(TEXT("lowerarm_l"));
+            HandL = Mesh.GetBoneIndex(TEXT("hand_l"));
+            static const FName Names[] = {TEXT("index_03_r"),TEXT("middle_03_r"),TEXT("ring_03_r"),TEXT("pinky_03_r")};
+            for (int32 I = 0; I < UE_ARRAY_COUNT(Names); ++I) Tips[I] = Bones.FindBoneIndex(Names[I]);
+            bReady = Spine > 0 && Chest > 0 && Neck > 0 && UpperR > 0 && LowerR > 0 && HandR > 0 &&
+                UpperL > 0 && LowerL > 0 && HandL > 0 && Bones.GetParentIndex(HandR) == LowerR &&
+                Bones.GetParentIndex(HandL) == LowerL && Bones.GetParentIndex(LowerR) == UpperR &&
+                Bones.GetParentIndex(LowerL) == UpperL;
+        }
+        if (!bReady)
+        {
+            Trace.Reason = TEXT("ToolSkeleton");
+            return;
+        }
+        const auto Item = Input.Item;
+        CloseGrip(Bones,Pose,Item == EGHHeldItem::BlockGun,HandR,Tips);
+        if (!Input.bUsing || Trace.Clip == TEXT("Mine")) return;
+        const auto* Pawn = Cast<AGHPlanetCharacter>(Mesh.GetOwner());
+        if (!Pawn) return;
+        const float Phase = Input.ToolPhase;
+        const FVector Target = Input.Target;
+        FArm Right{UpperR,LowerR,HandR};
+        FArm Left{UpperL,LowerL,HandL};
         const FVector Center = Pose[Chest].GetLocation();
         const FVector Aim = Mesh.GetComponentTransform().InverseTransformPosition(Target) - Center;
         const double Elevation = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan2(Aim.Z,Aim.Size2D())),-50.,40.);
@@ -148,12 +172,19 @@ namespace GH::Planet
         const bool bShovel = Item == EGHHeldItem::Shovel;
         const bool bDrill = Item == EGHHeldItem::Drill;
         const double W = Key.Weight;
+        const float Strength = GH::Debug::Read(Mesh.GetWorld(),EGHParam::AnimToolIKWeight);
+        const float Correction = GH::Debug::Read(Mesh.GetWorld(),EGHParam::AnimCorrectionMs);
+        IK = IK < 0 || Correction <= 0 ? Strength :
+            FMath::FInterpConstantTo(IK,Strength,Input.Delta,1000.f/Correction);
+        Trace.Phase = Phase;
+        Trace.Weight = W;
+        Trace.IKWeight = bPick ? 0.f : float(W)*IK;
         const FVector Palm = Center + Forward*Key.Point.X + Side*Key.Point.Y + Up*Key.Point.Z;
         const double Pitch = FMath::DegreesToRadians(Key.Pitch);
         const FVector Facing = FQuat(Up,bShovel ? -.40 : -.08).RotateVector(Forward);
         const FVector Axis = Facing*FMath::Cos(Pitch) + Up*FMath::Sin(Pitch);
         const FQuat Tool = FRotationMatrix::MakeFromXY(Axis,Up ^ Facing).ToQuat();
-        const FTransform Handle = Grip(Item);
+        const FTransform Handle = FExplorerSuit::Grip(Item);
         Right.HandRot = Tool * Handle.GetRotation().Inverse();
         const FVector RightGoal = Palm - Right.HandRot.RotateVector(Handle.GetLocation());
         Left.HandRot = FRotationMatrix::MakeFromXY(Axis,-Tool.GetAxisZ()).ToQuat();
@@ -182,17 +213,26 @@ namespace GH::Planet
             {
                 const bool bRight = I == Right.Upper || I == Right.Lower || I == Right.Hand;
                 FArm& Arm = bRight ? Right : Left;
+                const double Alpha = bRight || bPick ? W : W * IK;
                 if (I == Arm.Upper)
                 {
                     const bool bLongHandle = bRight && (bPick || bShovel);
                     const FVector Pole = Side*(bRight ? .8 : -.8) - (bLongHandle ? Up*.4+Forward*.85 : Up+Forward*.4);
                     Arm.Solve(Base,Bone,bRight ? RightGoal : LeftGoal,Pole);
-                    Bone.SetRotation(FQuat::Slerp(Bone.GetRotation(),Arm.UpperRot,W));
+                    Bone.SetRotation(FQuat::Slerp(Bone.GetRotation(),Arm.UpperRot,Alpha));
                 }
-                else if (I == Arm.Lower) Bone.SetRotation(FQuat::Slerp(Bone.GetRotation(),Arm.LowerRot,W));
+                else if (I == Arm.Lower) Bone.SetRotation(FQuat::Slerp(Bone.GetRotation(),Arm.LowerRot,Alpha));
                 else if (I == Arm.Hand && (bRight || !bPick))
-                    Bone.SetRotation(FQuat::Slerp(Bone.GetRotation(),Arm.HandRot,W));
+                    Bone.SetRotation(FQuat::Slerp(Bone.GetRotation(),Arm.HandRot,Alpha));
             }
+        }
+        if (!bPick && Trace.IKWeight > 0)
+        {
+            const FVector Contact = Pose[Left.Hand].TransformPosition(FVector(8,-3,0));
+            const FTransform Actual = Handle * Pose[Right.Hand];
+            const FVector GripPoint = Actual.GetLocation() + Actual.GetRotation().RotateVector(
+                Tool.UnrotateVector(Support - Palm));
+            Trace.HandErrorCm = FVector::Dist(Contact,GripPoint);
         }
         if (bDrill)
         {

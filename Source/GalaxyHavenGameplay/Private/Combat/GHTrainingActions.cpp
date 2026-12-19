@@ -21,12 +21,15 @@ bool UGHActions::StartTraining(EGHMotion Move, AGHTrainingBeast& Beast)
         if (!Rules.Guard.Valid()) return false;
         Guard = Rules.Guard;
         Frame.DurationMs = Guard.DurationMs;
+        Frame.ParryMs = Guard.ParryMs;
     }
     else
     {
         if (!MultiHit.Valid()) return false;
         Frame.DurationMs = MultiHit.DurationMs;
         Frame.EvadeFromMs = MultiHit.EvadeFromMs;
+        Frame.First = MultiHit.First;
+        Frame.Second = MultiHit.Second;
     }
     Publish(Frame);
     if (Move == EGHMotion::MultiHit)

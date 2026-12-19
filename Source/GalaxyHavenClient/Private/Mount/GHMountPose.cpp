@@ -102,7 +102,6 @@ namespace GH::Mount
         // 消除跑步动画的交替迈步和根部起伏。下马后恢复动画蓝图本帧求得的姿态。
         const double Lean = .15 + .15*FMath::Clamp(Speed/Player->Mount().SpeedLimit(),0.,1.);
         const auto& Ref = Bones.GetRefBonePose();
-        Pose[0] = Ref[0];
         for (int32 I = 1; I < Pose.Num(); ++I)
         {
             auto& Bone = Pose[I];

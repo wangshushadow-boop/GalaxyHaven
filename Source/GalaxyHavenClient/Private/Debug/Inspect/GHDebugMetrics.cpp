@@ -53,6 +53,59 @@ private:
     FLinearColor Tint;
 };
 
+// 比例轴覆盖整个可接续区间。普攻收招后仍能观察剩余的连段窗口。
+class SGHDebugActionPlot final : public SLeafWidget
+{
+public:
+    SLATE_BEGIN_ARGS(SGHDebugActionPlot) {}
+    SLATE_END_ARGS()
+    void Construct(const FArguments&) {}
+    void Update(const FGHActionView& View)
+    {
+        Current=View;
+        const auto& Move=Current.Frame;
+        bCombo=Move.Combo>0 && Move.Combo<3 && Move.ComboCloseMs>Current.AgeMs &&
+            (Move.Motion==EGHMotion::Strike || (Move.Motion==EGHMotion::Idle && View.HeldMs<0));
+        const bool bShow=bCombo || Move.Motion==EGHMotion::Strike || Move.Motion==EGHMotion::Heavy ||
+            Move.Motion==EGHMotion::Guard || Move.Motion==EGHMotion::MultiHit;
+        SetVisibility(bShow ? EVisibility::HitTestInvisible : EVisibility::Collapsed);
+        Invalidate(EInvalidateWidgetReason::Paint);
+    }
+    FVector2D ComputeDesiredSize(float) const override { return FVector2D(100,36); }
+    int32 OnPaint(const FPaintArgs&,const FGeometry& Area,const FSlateRect&,FSlateWindowElementList& List,
+        int32 LayerId,const FWidgetStyle&,bool) const override
+    {
+        const auto& M=Current.Frame;
+        const float Span=float(bCombo ? FMath::Max(M.DurationMs,M.ComboCloseMs) : M.DurationMs);
+        if (Span<=0) return LayerId;
+        const float Width=float(Area.GetLocalSize().X);
+        const auto Line=[&](float A,float B,float H,float Y,FLinearColor Colour,float Thickness)
+        {
+            TArray<FVector2f> Points;
+            Points.Emplace(A*Width/Span,H);
+            Points.Emplace(B*Width/Span,Y);
+            FSlateDrawElement::MakeLines(List,LayerId,Area.ToPaintGeometry(),MoveTemp(Points),
+                ESlateDrawEffect::None,Colour,true,Thickness);
+        };
+        Line(0,M.DurationMs,18,18,FLinearColor(.22f,.28f,.34f),22.f);
+        if (bCombo) Line(M.ComboOpenMs,M.ComboCloseMs,13,13,FLinearColor(.13f,.86f,.72f),7.f);
+        if (M.EvadeFromMs>0) Line(M.EvadeFromMs,M.DurationMs,24,24,FLinearColor(.22f,.6f,1.f),7.f);
+        const FLinearColor Contact(1.f,.64f,.18f);
+        if (M.Motion==EGHMotion::MultiHit)
+        {
+            Line(M.First.X,M.First.Y,13,13,Contact,7.f);
+            Line(M.Second.X,M.Second.Y,13,13,Contact,7.f);
+        }
+        if (M.Motion==EGHMotion::Guard && M.ParryMs>0) Line(0,M.ParryMs,13,13,Contact,7.f);
+        Line(float(Current.AgeMs),float(Current.AgeMs),1,35,FLinearColor::White,2.f);
+        return LayerId;
+    }
+
+private:
+    FGHActionView Current;
+    bool bCombo=false;
+};
+
 namespace GH::Debug
 {
     enum ELayer : int32 { Trail=1, Collision=2, AI=4, Building=8, Snap=16, Reach=32 };
@@ -97,6 +150,7 @@ TSharedRef<SWidget> SGHDebugInspect::Metrics()
         + SScrollBox::Slot().Padding(0,9)
         [ SNew(STextBlock).Text_Lambda([this]{ return FText::FromString(Summary); }).AutoWrapText(true) ]
         + SScrollBox::Slot()[ Graphs ]
+        + SScrollBox::Slot()[ SAssignNew(ActionPlot,SGHDebugActionPlot).Visibility(EVisibility::Collapsed) ]
         + SScrollBox::Slot().Padding(0,8)
         [ SNew(STextBlock).Text(INVTEXT("最近 150 次采样，间隔约 100 ms，曲线按各自峰值缩放")) ]
         + SScrollBox::Slot().Padding(0,5)[ SNew(SScrollBox).Orientation(Orient_Horizontal) + SScrollBox::Slot()[Options] ]
@@ -113,6 +167,9 @@ EActiveTimerReturnType SGHDebugInspect::Sample(double, float)
     if (!ValidTarget())
     {
         Summary=TEXT("当前角色已失效，重新选择后继续采样");
+        bHasPose=false;
+        Details.Reset();
+        ActionPlot->SetVisibility(EVisibility::Collapsed);
         ViewFlags(0);
         return EActiveTimerReturnType::Continue;
     }
@@ -151,8 +208,64 @@ EActiveTimerReturnType SGHDebugInspect::Sample(double, float)
         const auto& Counter=Pawn.Actions().LastCounter();
         Details+=FString::Printf(TEXT("\n最近反击   轮次 %d    动作 #%d    扣血 %d"),Counter.Volley,Counter.Serial,Counter.Applied);
     }
+    if (bHasPose) DescribePose(*Store);
+    else ActionPlot->SetVisibility(EVisibility::Collapsed);
     if (FlagsMask) Draw(Pawn);
     return EActiveTimerReturnType::Continue;
+}
+
+void SGHDebugInspect::ObservePose(const AActor& Actor,const GH::Animation::FPoseInput& Input,
+    const GH::Animation::FPoseTrace& Trace)
+{
+    if (&Actor!=Selected.Get() || Input.Action.Life!=Life) return;
+    // 逐帧只替换最新值，文本和图表按监控页原有频率刷新。
+    PoseInput=Input;
+    PoseTrace=Trace;
+    bHasPose=true;
+}
+
+void SGHDebugInspect::DescribePose(const UGHDebugTuning& Store)
+{
+    using namespace GH::Animation;
+    using P=EGHParam;
+    const auto& View=PoseInput.Action;
+    const auto& M=View.Frame;
+    ActionPlot->Update(View);
+    static const TCHAR* Bases[]={TEXT("步态"),TEXT("翻滚"),TEXT("滑铲"),TEXT("骑乘"),TEXT("倒地")};
+    static const TCHAR* Layers[]={TEXT("自由"),TEXT("战斗"),TEXT("工具"),TEXT("短手势"),TEXT("搬运")};
+    const auto& Trace=PoseTrace;
+    Details+=FString::Printf(TEXT("\n姿态   %s / %s    %s   帧 #%d   实例 #%d   段 %d   %s   权重 %.2f   相位 %.2f   纠偏 %+.1f ms"),
+        Bases[int32(Trace.Plan.Base)],Layers[int32(Trace.Plan.Upper)],View.bPredicted ? TEXT("预测") : TEXT("确认"),
+        M.Serial,M.Instance,M.Combo,*Trace.Clip.ToString(),Trace.Weight,Trace.Phase,Trace.CorrectionMs);
+    if (!Trace.Reason.IsNone()) Details+=FString::Printf(TEXT("   分支 %s"),*Trace.Reason.ToString());
+    if (M.Motion==EGHMotion::Strike || M.Motion==EGHMotion::Heavy)
+        Details+=Trace.Clip==TEXT("ProceduralCombat") ? TEXT("   出拳幅度生效") : TEXT("   序列不使用程序出拳幅度");
+    if (Trace.Plan.Base==EBase::Roll)
+        Details+=Trace.Clip==TEXT("Roll") ? TEXT("   序列不使用程序闪避混入") : TEXT("   程序闪避混入生效");
+    if (Trace.HandErrorCm>=0)
+        Details+=FString::Printf(TEXT("\n副手   IK 权重 %.2f   握点误差 %.2f cm"),Trace.IKWeight,Trace.HandErrorCm);
+    if (Trace.Plan.Upper==EUpper::Gesture)
+    {
+        const auto Id=PoseInput.Gesture==EGHWorkGesture::Operate ? P::AnimOperateMs :
+            PoseInput.Gesture==EGHWorkGesture::Place ? P::AnimPlaceMs : P::AnimPickupMs;
+        Details+=FString::Printf(TEXT("\n手势 #%d   本次 %.0f ms    下次 %.0f ms"),
+            PoseInput.GestureId,PoseInput.GestureDuration*1000.f,Store.Get(Id));
+    }
+    if (M.Motion==EGHMotion::Strike || M.Motion==EGHMotion::Heavy)
+        Details+=FString::Printf(TEXT("\n起拳混合 / 峰值    本次 %.0f ms / %.0f%%    下次 %.0f ms / %.0f%%"),
+            Trace.StrikeBlendMs,100.f*Trace.StrikePeak,Store.Get(P::AnimStrikeBlendMs),100.*Store.Get(P::AnimStrikePeak));
+    if (M.Motion==EGHMotion::Guard)
+        Details+=FString::Printf(TEXT("\n抬臂设置    本次 %.0f ms    下次 %.0f ms    橙色招架 [0, %d) ms"),
+            Trace.GuardRaiseMs,Store.Get(P::AnimGuardRaiseMs),M.ParryMs);
+    if (M.Motion==EGHMotion::MultiHit)
+        Details+=FString::Printf(TEXT("\n橙色命中 [%d, %d) / [%d, %d) ms"),M.First.X,M.First.Y,M.Second.X,M.Second.Y);
+    if (ActionPlot->GetVisibility().IsVisible())
+    {
+        Details+=FString::Printf(TEXT("\n白线当前 %lld ms    灰色动作时长 %d ms"),View.AgeMs,M.DurationMs);
+        if (M.Combo>0 && M.Combo<3)
+            Details+=FString::Printf(TEXT("    绿色接段 [%d, %d) ms"),M.ComboOpenMs,M.ComboCloseMs);
+        if (M.EvadeFromMs>0) Details+=FString::Printf(TEXT("    蓝色闪避起点 %d ms"),M.EvadeFromMs);
+    }
 }
 
 void SGHDebugInspect::Placement(const UWorld& World, int32 GuideId, const FVector& Position)

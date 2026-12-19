@@ -755,7 +755,7 @@
       "definition": "GHParams.inl",
       "scenario": "DebugLocal",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/GHExplorerSuit.cpp"
+        "GalaxyHavenClient/Private/Animation/GHCombatPose.cpp"
       ]
     },
     {
@@ -2567,6 +2567,251 @@
       "consumers": [
         "GalaxyHavenGameplay/Private/Inventory/GHGroundItem.cpp",
         "GalaxyHavenGameplay/Private/Inventory/GHItemExchange.cpp"
+      ]
+    },
+    {
+      "id": "AnimStrikeBlendMs",
+      "key": "Animation.StrikeBlendMs",
+      "label": "起拳混合时间",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHAnimationParams.inl",
+      "scenario": "DebugAnimation",
+      "consumers": [
+        "GalaxyHavenClient/Private/Animation/GHCombatPose.cpp",
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp"
+      ]
+    },
+    {
+      "id": "AnimStrikePeak",
+      "key": "Animation.StrikePeak",
+      "label": "挥拳峰值相位",
+      "domain": "Presentation",
+      "unit": "比例",
+      "policy": "本机",
+      "definition": "GHAnimationParams.inl",
+      "scenario": "DebugAnimation",
+      "consumers": [
+        "GalaxyHavenClient/Private/Animation/GHCombatPose.cpp",
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp"
+      ]
+    },
+    {
+      "id": "AnimGuardRaiseMs",
+      "key": "Animation.GuardRaiseMs",
+      "label": "举臂到位时间",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHAnimationParams.inl",
+      "scenario": "DebugAnimation",
+      "consumers": [
+        "GalaxyHavenClient/Private/Animation/GHCombatPose.cpp",
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp"
+      ]
+    },
+    {
+      "id": "AnimReactWeight",
+      "key": "Animation.ReactWeight",
+      "label": "受击幅度",
+      "domain": "Presentation",
+      "unit": "比例",
+      "policy": "本机",
+      "definition": "GHAnimationParams.inl",
+      "scenario": "DebugAnimation",
+      "consumers": [
+        "GalaxyHavenClient/Private/Animation/GHCombatPose.cpp",
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp"
+      ]
+    },
+    {
+      "id": "AnimCorrectionMs",
+      "key": "Animation.CorrectionMs",
+      "label": "动作纠偏时长",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHAnimationParams.inl",
+      "scenario": "DebugAnimation",
+      "consumers": [
+        "GalaxyHavenClient/Private/Animation/GHCombatPose.cpp",
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/GHToolPose.cpp"
+      ]
+    },
+    {
+      "id": "AnimWorkBlendIn",
+      "key": "Animation.WorkBlendIn",
+      "label": "工作动作混入",
+      "domain": "Presentation",
+      "unit": "比例",
+      "policy": "本机",
+      "definition": "GHAnimationParams.inl",
+      "scenario": "DebugAnimation",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/GHWorkPose.cpp"
+      ]
+    },
+    {
+      "id": "AnimMineBlendOut",
+      "key": "Animation.MineBlendOut",
+      "label": "挥镐混出",
+      "domain": "Presentation",
+      "unit": "比例",
+      "policy": "本机",
+      "definition": "GHAnimationParams.inl",
+      "scenario": "DebugAnimation",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/GHWorkPose.cpp"
+      ]
+    },
+    {
+      "id": "AnimMineRate",
+      "key": "Animation.MineRate",
+      "label": "挥镐采样速率",
+      "domain": "Presentation",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHAnimationParams.inl",
+      "scenario": "DebugAnimation",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/GHWorkPose.cpp"
+      ]
+    },
+    {
+      "id": "AnimPickupMs",
+      "key": "Animation.PickupMs",
+      "label": "拾取动作时长",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHAnimationParams.inl",
+      "scenario": "DebugAnimation",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp",
+        "GalaxyHavenGameplay/Private/Planet/GHEquipment.cpp"
+      ]
+    },
+    {
+      "id": "AnimPlaceMs",
+      "key": "Animation.PlaceMs",
+      "label": "放置动作时长",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHAnimationParams.inl",
+      "scenario": "DebugAnimation",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp",
+        "GalaxyHavenGameplay/Private/Planet/GHEquipment.cpp"
+      ]
+    },
+    {
+      "id": "AnimCarrySpeed",
+      "key": "Animation.CarrySpeed",
+      "label": "搬运混合速度",
+      "domain": "Presentation",
+      "unit": "每秒",
+      "policy": "本机",
+      "definition": "GHAnimationParams.inl",
+      "scenario": "DebugAnimation",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/GHWorkPose.cpp"
+      ]
+    },
+    {
+      "id": "AnimLegFadeStart",
+      "key": "Animation.LegFadeStart",
+      "label": "拾放腿部开始衰减速度",
+      "domain": "Presentation",
+      "unit": "cm/s",
+      "policy": "本机",
+      "definition": "GHAnimationParams.inl",
+      "scenario": "DebugAnimation",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/GHWorkPose.cpp"
+      ]
+    },
+    {
+      "id": "AnimLegFadeEnd",
+      "key": "Animation.LegFadeEnd",
+      "label": "拾放腿部完全衰减速度",
+      "domain": "Presentation",
+      "unit": "cm/s",
+      "policy": "本机",
+      "definition": "GHAnimationParams.inl",
+      "scenario": "DebugAnimation",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/GHWorkPose.cpp"
+      ]
+    },
+    {
+      "id": "AnimToolIKWeight",
+      "key": "Animation.ToolIKWeight",
+      "label": "副手握持修正权重",
+      "domain": "Presentation",
+      "unit": "比例",
+      "policy": "本机",
+      "definition": "GHAnimationParams.inl",
+      "scenario": "DebugAnimation",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/GHToolPose.cpp"
+      ]
+    },
+    {
+      "id": "AnimOperateMs",
+      "key": "Animation.OperateMs",
+      "label": "制作开工手势时长",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHAnimationParams.inl",
+      "scenario": "DebugAnimation",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp",
+        "GalaxyHavenGameplay/Private/Planet/GHEquipment.cpp"
+      ]
+    },
+    {
+      "id": "AnimStationLoopMs",
+      "key": "Animation.StationLoopMs",
+      "label": "设施运转周期",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHAnimationParams.inl",
+      "scenario": "DebugAnimation",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Journey/GHCampView.cpp"
+      ]
+    },
+    {
+      "id": "AnimReactMs",
+      "key": "Animation.ReactMs",
+      "label": "受击回弹时长",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHAnimationParams.inl",
+      "scenario": "DebugAnimation",
+      "consumers": [
+        "GalaxyHavenClient/Private/Animation/GHCombatPose.cpp",
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp"
       ]
     }
   ],

@@ -26,3 +26,4 @@ GH_PARAM(NetLoss, TEXT("Network.OutLossPct"), TEXT("本端模拟丢包率"), TEX
 #include "Debug/GHWorldParams.inl"
 #include "Debug/GHCombatParams.inl"
 #include "Debug/GHJourneyParams.inl"
+#include "Debug/GHAnimationParams.inl"

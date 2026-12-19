@@ -199,6 +199,37 @@ EGHMotion UGHActions::Current(float* Phase) const
     return Age < Length ? State.Motion : EGHMotion::Idle;
 }
 
+FGHActionView UGHActions::Describe(const FGHActionFrame& Frame, int64 Time)
+{
+    FGHActionView Result;
+    Result.Frame = GH::Actions::Effective(Frame, Time);
+    auto& Move = Result.Frame;
+    Result.AgeMs = FMath::Max<int64>(0, Time - Move.StartedMs);
+    if (Frame.PressId)
+    {
+        const int64 Age = FMath::Max<int64>(0, Time - Frame.PressedMs);
+        if (Age < Frame.Timing.TimeoutMs) Result.HeldMs = Age;
+    }
+    const int64 Length = GH::Actions::Rule(Move.Motion, Move.DurationMs).duration_ms;
+    if (Result.AgeMs < Length)
+        Result.Phase = float(Result.AgeMs) / float(Length);
+    else
+        Move.Motion = EGHMotion::Idle;
+    if (Move.Motion == EGHMotion::Idle && Result.HeldMs >= 0)
+        Result.AgeMs = Result.HeldMs;
+    if ((Move.Motion == EGHMotion::Charge || Move.Motion == EGHMotion::Idle) && Result.HeldMs >= 0)
+        Move.OriginPress = Frame.PressId;
+    return Result;
+}
+
+FGHActionView UGHActions::View() const
+{
+    auto Result = Describe(Visible(), Now());
+    Result.Life = LifeId;
+    Result.bPredicted = IsPredicting();
+    return Result;
+}
+
 uint8 UGHActions::Combo() const
 {
     return Current() == EGHMotion::Strike ? Visible().Combo : 0;
@@ -243,6 +274,9 @@ FGHActionFrame UGHActions::Next(EGHMotion Move) const
     Frame.StartedMs = Now();
     const auto& Before = Visible();
     Frame.Serial = Before.Serial == MAX_int32 ? MAX_int32 : Before.Serial + 1;
+    Frame.Instance = Frame.Serial;
+    if (Move == EGHMotion::Strike || Move == EGHMotion::Heavy)
+        Frame.OriginPress = bExecutingQueued ? Before.QueuedId : Before.PressId;
     if (Move == EGHMotion::Dash) Frame.DurationMs = int32(GH::Debug::Read(GetWorld(),EGHParam::DashDurationMs));
     if (Move == EGHMotion::Strike || Move == EGHMotion::Heavy || Move == EGHMotion::Charge)
     {

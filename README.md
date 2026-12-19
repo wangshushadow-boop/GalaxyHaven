@@ -196,7 +196,35 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 
 [角色外观](Source/GalaxyHavenClient/Private/Planet/GHExplorerSuit.cpp)使用 UE 第三人称模板的 Quinn 和 ABP_Unarmed。构建编辑器或游戏时，`Scripts/workspace.py` 从本地 UE 的 `Templates/TemplateResources/High/Characters` 准备角色资源。生成的 `Content/Characters/Mannequins` 不提交 Git。新工作树先执行 `python Scripts/workspace.py build editor`。
 
-建造动作使用本地的 The Immersive Template。将授权工程放到与 GalaxyHaven 平级的 `data/TheImmersiveTemplate`，设置 `UE_ROOT` 后运行 `python Scripts/prepare_work_animations.py`。脚本在独立临时工程里将五段动画烘焙到 Quinn，输出到 `Content/Characters/Mannequins/Anims/Construction`。换工作树后需要重新生成。没有这些资源时，挖掘镐和翻滚沿用原有程序动作，其余三种姿态不播放。
+### 角色动作与现场调参
+
+[姿态选择](Source/GalaxyHavenClient/Private/Animation/GHPoseResolver.cpp)先确定移动、骑乘或翻滚，再选择上身战斗、工具、手势和搬运。连招按真实起招实例衔接，举盾和双段从服务端启动快照取时间窗。伤害、地形和交易仍由专服提交。营地采木和采矿、制作、开工、建厂与领取成功后才发短手势。机器在还有人加工时持续运转，离开设施不打断已开的工单。晚加入只恢复公开运转状态。
+
+设置 `UE_ROOT`，将本机已授权的工作动作包放在平级 `data/TheImmersiveTemplate`，近战包放在 `data/BasicMultiplayerMeleeComb`。新工作树先构建编辑器，再按需运行以下命令。脚本使用独立临时工程，输出到本地 `Content/Characters/Mannequins/Anims/Construction` 和 `Combat`，检查结果写到 `Saved/Logs/GHAnimationBake.json`。资源清单修改后用 `--write-map` 刷新客户端映射并重新构建。
+
+~~~powershell
+python Scripts/prepare_work_animations.py --check
+python Scripts/prepare_work_animations.py
+python Tests/test_animation_catalog.py
+~~~
+
+[动作清单](Scripts/animations.json)收录五段工作片和四段近战候选。第三段原片是踢技，当前只叠加上身，第三击使用程序拳。缺少可选序列时逐个回退，挥镐、翻滚和出拳有程序动作，拾放、搬运和操作保留基础姿态。图形端仍需 Quinn 和基础动画蓝图。
+
+用 `python Scripts/workspace.py run multiplayer --seed 2026 --debug-window` 启动。F10 的「参数」页搜 `Animation.`，在「监控」页看当前动作、窗口、片段、手部误差和预测纠偏。调整权重立即影响本机，时长和相位曲线从下一次相应动作取值。可用 `gh.Debug.Set Animation.PickupMs=720 Animation.PlaceMs=500 Animation.CarrySpeed=8` 比较拾放节奏。`Animation.LegFadeStart` 必须小于 `Animation.LegFadeEnd`。攻击时间窗、采集产量和工单时长仍由有权限的首端按原领域提交。调试开关不影响无工具启动的正常动作。
+
+~~~powershell
+python Tests/verify_journey.py WorkPose ToolPose PoseMix PoseFallback ProductionPose DebugAnimation DebugAnimationJoin
+python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 60 --lag-ms 50 --variance-ms 10
+~~~
+
+`PoseMix` 对照两端的起招来源和实际分层，`PoseFallback` 让第二端禁用可选动画。后面三项分别验证并发开工和回执、两端独立调参与旧工单快照、真正晚加入后的运转恢复。开发环境可单独在测试终端设置以下环境变量，用完后关闭该终端。常规启动不记录逐帧数据。
+
+| 环境变量 | 使用方式 |
+| --- | --- |
+| `GH_PROFILE_POSE=1` | 在各客户端日志中按 `GHPose cost_us=` 汇总每次姿态回调的微秒数。日志写入时间不计入回调 |
+| `GH_POSE_FRAMES=1` | 运行 `WorkPose PoseMix`，在对应的 `Saved/Logs/P01-*` 目录保存两端拾放和连招画面 |
+| `GH_POSE_BUDGET=1` | 单独运行 `python Tests/verify_journey.py DebugInspect --max-fps 60`。甲开启监控、乙关闭监控，分别预热 10 秒、采样 60 秒。在真实网格副本上测量姿态选择、三段连击及施工，记录 `PoseBudget` 的中位数和 P95。引擎启用计数时，检查预热后的游戏线程 `Malloc` 和 `Realloc` 次数。关闭监控时非零会失败。下发给角色的操作和伤害保持原样 |
+| `GH_TEST_MULTIPROCESS=1` | 在同时编译其他目标的开发机上让联调进程使用 UE 多进程模式，减少启动平台探测与构建锁冲突 |
 
 挖掘镐沿用原来的挥击节拍。拾取地面物品或放置构件、积木成功后，两端播放对应动作。选择建造构件、放置类积木工具或从背包拖出建材时，角色双手做搬运姿势，退出预览时收手。搬运不生成额外物品。翻滚只改变骨骼姿态，位移仍由角色移动组件处理。
 

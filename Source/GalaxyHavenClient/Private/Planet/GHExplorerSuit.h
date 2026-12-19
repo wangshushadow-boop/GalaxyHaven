@@ -16,7 +16,6 @@ namespace GH::Planet
         static bool Dress(ACharacter& Character);
         static void ShowEquipment(AGHPlanetCharacter& Character);
         static FTransform Grip(EGHHeldItem Item);
-        static void AnimateEquipment(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose, bool bAuthored);
         bool Attach(ACharacter& Character);
         void UpdateShadow(const ACharacter& Character) const;
 
