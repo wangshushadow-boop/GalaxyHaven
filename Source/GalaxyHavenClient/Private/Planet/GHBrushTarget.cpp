@@ -1,6 +1,9 @@
 #include "Planet/SGHPlanetView.h"
 #include "Galaxy/GHChartStyle.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHWildBeast.h"
+#include "EngineUtils.h"
+#include "GameFramework/PlayerController.h"
 #include "Camera/CameraActor.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Rendering/DrawElements.h"
@@ -52,9 +55,52 @@ int32 SGHPlanetView::OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const
     FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style, bool Enabled) const
 {
     if (!bBagOpen) DrawInstruments(Geo, Out, Layer);
+    if (bWalking && bNetworkPlayer && !bBagOpen && !bCampOpen && !bBuilding)
+        DrawWildlife(Geo, Out, Layer + 1);
     if (MeleeId && IsMouseLook() && !bBuilding && Walker.IsValid()) DrawMelee(Geo, Out, Layer + 3);
     if (bWalking && (!bBagOpen || bPulling)) DrawTarget(Geo, Out, Layer + 3);
     return SCompoundWidget::OnPaint(Args, Geo, Clip, Out, Layer + 10, Style, Enabled);
+}
+
+void SGHPlanetView::DrawWildlife(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const
+{
+    using namespace GH::ChartStyle;
+    if (!Walker.IsValid() || !Player.IsValid() || !Camera.IsValid()) return;
+    int32 Width, Height;
+    Player->GetViewportSize(Width, Height);
+    if (Width <= 0 || Height <= 0) return;
+    const auto* Selected = AGHWildBeast::Nearest(*Walker.Get());
+    for (auto* Beast : TActorRange<AGHWildBeast>(Player->GetWorld()))
+    {
+        const FVector P = Beast->GetActorLocation();
+        if (FVector::DistSquared(P, Walker->GetActorLocation()) > FMath::Square(1600.)) continue;
+        FVector2D Pixel;
+        if (!Player->ProjectWorldLocationToScreen(P + Beast->GetActorUpVector() * 135., Pixel) ||
+            Player->GetWorld()->LineTraceTestByChannel(Camera->GetActorLocation(), P, ECC_Visibility,
+                FCollisionQueryParams(SCENE_QUERY_STAT(WildLabel), true, Walker.Get()))) continue;
+        const FVector2f Center(Pixel.X * Geo.GetLocalSize().X / Width, Pixel.Y * Geo.GetLocalSize().Y / Height);
+        const bool bThreat = Beast->Target() == Walker.Get();
+        const bool bWarn = Beast->Phase() == EGHWildPhase::Windup;
+        const FLinearColor Color = bWarn ? Alert : Beast == Selected ? Cyan : Gold;
+        const auto Box = [&](float X, float Y, float W, float H, FLinearColor Tint)
+        {
+            FSlateDrawElement::MakeBox(Out, Layer, Geo.ToPaintGeometry(FVector2f(W,H),
+                FSlateLayoutTransform(Center + FVector2f(X,Y))), FCoreStyle::Get().GetBrush("WhiteBrush"),
+                ESlateDrawEffect::None, Tint);
+        };
+        const TCHAR* Label = !Beast->Health() ? TEXT("已击杀") :
+            bWarn ? (bThreat ? TEXT("即将扑咬！Ctrl 翻滚") : TEXT("准备扑咬")) :
+            Beast->Phase() == EGHWildPhase::Return ? TEXT("返回领地") :
+            Beast == Selected ? (Walker->HeldItem() == EGHHeldItem::Empty ? TEXT("左键攻击") : TEXT("X 收起工具")) :
+            bThreat ? TEXT("追击中") : TEXT("野怪");
+        const FString Info = FString::Printf(TEXT("%s   %d/%d"), Label, Beast->Health(), AGHWildBeast::MaxHealth);
+        const float Half = bWarn && bThreat ? 89.f : 60.f;
+        Box(-Half, -23, Half * 2, 25, Ink.CopyWithNewOpacity(.84f));
+        if (Beast->Health()) Box(-Half, -1, 2 * Half * Beast->Health() / AGHWildBeast::MaxHealth, 3, Color);
+        FSlateDrawElement::MakeText(Out, Layer+1, Geo.ToPaintGeometry(FVector2f(Half*2,20),
+            FSlateLayoutTransform(Center + FVector2f(7 - Half,-22))), Info,
+            FCoreStyle::GetDefaultFontStyle("Bold",10), ESlateDrawEffect::None, Color);
+    }
 }
 
 void SGHPlanetView::DrawMelee(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const

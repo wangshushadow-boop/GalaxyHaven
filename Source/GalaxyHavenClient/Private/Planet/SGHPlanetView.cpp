@@ -5,6 +5,7 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/SGHFieldPack.h"
 #include "Combat/GHTrainingBeast.h"
+#include "Planet/GHWildBeast.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 #include "Journey/GHJourney.h"
@@ -445,10 +446,11 @@ FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& M
             Walker->GetTraversal() != EGHTraversal::None) return FReply::Handled();
         auto* Journal = Player->FindComponentByClass<UGHJourney>();
         const auto* Camp = Journal ? Journal->State().Camp.Get() : nullptr;
-        if (IsValid(Camp) && IsValid(Camp->Beast) && Camp->Beast->Health())
+        auto* Wild = AGHWildBeast::Nearest(*Walker.Get());
+        if (Journal && (Wild || (IsValid(Camp) && IsValid(Camp->Beast) && Camp->Beast->Health())))
         {
             MeleeCue = 0;
-            MeleeId = Journal->Send(EGHAction::Charge);
+            MeleeId = Journal->Send(EGHAction::Charge, 0, Wild);
         }
         return FReply::Handled();
     }

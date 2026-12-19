@@ -1,0 +1,54 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/WorldSubsystem.h"
+#include "GHWildlife.generated.h"
+
+class AGHWildBeast;
+class AGHHomeScene;
+class AGHPlanetCharacter;
+
+// 一颗共享星球只运行一份种群模拟。切换场景时撤销旧计时器和复制实体。
+UCLASS()
+class UGHWildlife final : public UWorldSubsystem
+{
+    GENERATED_BODY()
+public:
+    virtual void OnWorldBeginPlay(UWorld& World) override;
+
+private:
+    friend class FGHWildFightTest;
+    struct FWalker
+    {
+        TWeakObjectPtr<AGHWildBeast> Beast;
+        FVector Home = FVector::ZeroVector;
+        double RetryAt = 0.;
+        int32 LostSteps = 0;
+        int32 Steps = 0;
+        double Speed = 0.;
+        double Turn = 0.;
+    };
+
+    void Start();
+    UFUNCTION()
+    void Stop(AActor* DestroyedScene);
+    void Advance();
+    bool Place(FWalker& Walker, int32 Index, const APawn* Near);
+    bool Clear(const FVector& Point, const AGHWildBeast* Self, double Spacing) const;
+    void Walk(FWalker& Walker);
+    bool Step(AGHWildBeast& Beast, FVector Forward, double Stride);
+    bool Approach(AGHWildBeast& Beast, FVector Goal, double Stride);
+    void Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*> Players);
+
+    TWeakObjectPtr<AGHHomeScene> Scene;
+    FTimerHandle Timer;
+    FRandomStream Random;
+    TArray<FWalker> Herd;
+    double Radius = 0.;
+    bool bTrace = false;
+#if WITH_DEV_AUTOMATION_TESTS
+    bool bPeaceful = false;
+    bool bFightTest = false;
+    int32 Warmup = 0;
+#endif
+};

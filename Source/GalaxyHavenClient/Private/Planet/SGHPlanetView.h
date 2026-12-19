@@ -112,6 +112,7 @@ private:
     void CancelMelee();
     void UpdateMelee();
     void DrawMelee(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
+    void DrawWildlife(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     bool bResumeLook = false;
     bool bAiming = false;
     double AimAlpha = 0;

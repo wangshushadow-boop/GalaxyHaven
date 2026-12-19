@@ -16,7 +16,7 @@ UENUM()
 enum class EGHTraversal : uint8 { None, Roll, Slide };
 
 class AGHGalaxyGameState;
-class AGHTrainingBeast;
+class AGHBeast;
 class UGHVitals;
 namespace GH::Building { struct FImpact; struct FBlockPlan; }
 namespace GH::Planet
@@ -41,7 +41,7 @@ public:
     int64 DashCooldownMs() const;
     bool LearnDash();
     bool TryDash();
-    bool TryAttack(AGHTrainingBeast* Target, int32 Power = 20);
+    bool TryAttack(AGHBeast* Target, int32 Power = 20);
     UGHActions& Actions() const { return *ActionState; }
     UGHMountComponent& Mount() const { return *Vehicle; }
     void CancelActions();
@@ -101,8 +101,9 @@ public:
 
 private:
     friend class AGHTrainingBeast;
+    friend class UGHWildlife;
     friend class FGHTrainingTest;
-    void ReceiveCounterattack(const AGHTrainingBeast& Beast);
+    void ReceiveCounterattack(const AGHBeast& Beast);
     void StartStaminaRecovery();
     void ReturnToLanding();
     void RecoverStamina();

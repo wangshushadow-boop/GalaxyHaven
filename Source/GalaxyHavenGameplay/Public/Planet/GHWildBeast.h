@@ -1,0 +1,42 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Combat/GHBeast.h"
+#include "GHWildBeast.generated.h"
+
+UENUM()
+enum class EGHWildPhase : uint8 { Roam, Chase, Windup, Recover, Return, Down };
+
+// 每次进入场景分配一组编号。移动由专用服决定，客户端只接收姿态并挂接模型。
+UCLASS()
+class GALAXYHAVENGAMEPLAY_API AGHWildBeast final : public AGHBeast
+{
+    GENERATED_BODY()
+public:
+    static constexpr double BodyHeight = 85.;
+    static constexpr double MeleeRange = 350.;
+    static constexpr int32 MaxHealth = 80;
+    AGHWildBeast();
+    uint8 GetNumber() const { return Number; }
+    EGHWildPhase Phase() const { return CurrentPhase; }
+    AGHPlanetCharacter* Target() const { return Focus.Get(); }
+    virtual bool CanReach(const AGHPlanetCharacter& Character) const override;
+    static AGHWildBeast* Nearest(const AGHPlanetCharacter& Character);
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+    DECLARE_MULTICAST_DELEGATE_OneParam(FOnAppeared, AGHWildBeast&);
+    static FOnAppeared Appeared;
+
+private:
+    friend class UGHWildlife;
+    friend class FGHWildFightTest;
+    virtual void BeginPlay() override;
+    virtual void HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
+    void SetPhase(EGHWildPhase Next, AGHPlanetCharacter* Player = nullptr);
+    UPROPERTY(Replicated) EGHWildPhase CurrentPhase = EGHWildPhase::Roam;
+    UPROPERTY(Replicated) TObjectPtr<AGHPlanetCharacter> Focus;
+    int32 FocusLife = 0;
+    double PhaseStart = 0.;
+    UPROPERTY(Replicated)
+    uint8 Number = 0;
+};

@@ -7,6 +7,7 @@
 
 class AGHPlanetCharacter;
 class AGHTrainingBeast;
+class AGHBeast;
 class UGHJourney;
 enum class EGHAction : uint8;
 
@@ -73,8 +74,8 @@ public:
     bool StartTraining(EGHMotion Move, AGHTrainingBeast& Beast);
     void InterruptForEvade();
     int64 HeldMs() const;
-    bool Press(int32 Id, int32 Encounter);
-    bool Release(int32 Id, int32 Encounter, class AGHTrainingBeast& Beast);
+    bool Press(int32 Id, AGHBeast& Beast);
+    bool Release(int32 Id, int32 Encounter, AGHBeast& Beast);
     bool CancelPress(int32 Id);
     void CancelLocalMelee();
     void Commit(EGHMotion Move);
@@ -119,6 +120,8 @@ private:
     FGHActionFrame Confirmed;
     FGHActionFrame Predicted;
     int32 PredictionId = 0;
+    TWeakObjectPtr<AGHBeast> PressBeast;
+    TWeakObjectPtr<AGHBeast> QueuedBeast;
     int32 PressEncounter = 0;
     int32 QueuedEncounter = 0;
     void Publish(const FGHActionFrame& Frame);

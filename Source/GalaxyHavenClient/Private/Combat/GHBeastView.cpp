@@ -5,16 +5,19 @@
 #include "Engine/World.h"
 #include "Generators/SphereGenerator.h"
 #include "Materials/MaterialInterface.h"
+#include "Planet/GHWildBeast.h"
 
 void UGHBeastView::Initialize(FSubsystemCollectionBase& Collection)
 {
     Super::Initialize(Collection);
     AGHTrainingBeast::Appeared.AddUObject(this, &UGHBeastView::Attach);
+    AGHWildBeast::Appeared.AddUObject(this, &UGHBeastView::AttachWild);
 }
 
 void UGHBeastView::Deinitialize()
 {
     AGHTrainingBeast::Appeared.RemoveAll(this);
+    AGHWildBeast::Appeared.RemoveAll(this);
     for (auto& Model : Models)
         if (Model.Beast.IsValid()) Model.Beast->Strike.RemoveAll(this);
     Models.Reset();
@@ -29,10 +32,31 @@ TStatId UGHBeastView::GetStatId() const
 void UGHBeastView::Attach(AGHTrainingBeast& Beast)
 {
     if (GetWorld() != Beast.GetWorld()) return;
-    using namespace UE::Geometry;
     auto& Model = Models.AddDefaulted_GetRef();
     Model.Beast = &Beast;
     Beast.Strike.AddUObject(this, &UGHBeastView::OnStrike, Model.Beast);
+    Build(Model, Beast, Beast.GetRootComponent());
+}
+
+void UGHBeastView::AttachWild(AGHWildBeast& Beast)
+{
+    if (GetWorld() != Beast.GetWorld()) return;
+    auto& Model = Models.AddDefaulted_GetRef();
+    Model.Wild = &Beast;
+    // 保持复制根节点的权威姿态，只对绝对坐标下的模型插值。
+    auto* Pivot = NewObject<USceneComponent>(&Beast);
+    Pivot->SetupAttachment(Beast.GetRootComponent());
+    Pivot->SetAbsolute(true, true, false);
+    Pivot->SetWorldTransform(Beast.GetActorTransform());
+    Pivot->RegisterComponent();
+    Model.Pivot = Pivot;
+    Build(Model, Beast, Pivot);
+}
+
+void UGHBeastView::Build(FModel& Model, AActor& Beast, USceneComponent* Parent)
+{
+    using namespace UE::Geometry;
+    const bool bWild = Model.Wild.IsValid();
 
     // 无碰撞网格表现躯干、头部、能量脉冲和反击预警。顶点色按当地光照方向烘焙。
     auto* Material = LoadObject<UMaterialInterface>(nullptr,
@@ -71,7 +95,7 @@ void UGHBeastView::Attach(AGHTrainingBeast& Beast)
     const auto Finish = [&]()
     {
         auto* Part = NewObject<UDynamicMeshComponent>(&Beast);
-        Part->SetupAttachment(Beast.GetRootComponent());
+        Part->SetupAttachment(Parent);
         Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Part->SetCanEverAffectNavigation(false);
         Part->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
@@ -82,12 +106,14 @@ void UGHBeastView::Attach(AGHTrainingBeast& Beast)
         return Part;
     };
 
-    const FColor Fur(45,100,98), Stripe(50,161,142), Dark(24,40,54), Gold(255,181,66), Ivory(252,236,195);
+    const FColor Fur = bWild ? FColor(148,68,45) : FColor(45,100,98);
+    const FColor Stripe = bWild ? FColor(235,142,57) : FColor(50,161,142);
+    const FColor Dark(24,40,54), Gold(255,181,66), Ivory(252,236,195);
     Add({-15,0,-10}, {76,48,46}, Fur);
     Add({-64,0,-6}, {46,20,21}, Stripe, FRotator(-38,0,0));
     for (double S : {-1.,1.})
     {
-        for (double X : {-57.,24.})
+        if (!bWild) for (double X : {-57.,24.})
         {
             Add({X,S*25,-46}, {19,17,31}, Fur);
             Add({X+2,S*25,-73}, {18,16,12}, Dark);
@@ -109,6 +135,18 @@ void UGHBeastView::Attach(AGHTrainingBeast& Beast)
         Add({37,S*29,-10}, {5,6,15}, Ivory, FRotator(19,0,S*12));
     }
     Model.Head = Finish();
+    if (bWild)
+    {
+        for (int32 I = 0; I < 4; ++I)
+        {
+            Add({0,0,-22}, {19,17,31}, Fur);
+            Add({2,0,-49}, {18,16,12}, Dark);
+            Model.Legs[I] = Finish();
+            Model.Legs[I]->SetRelativeLocation(FVector(I < 2 ? -57. : 24., I % 2 ? 25. : -25., -24.));
+        }
+        Model.Head->SetRelativeLocation(FVector(42,0,14));
+        return;
+    }
     Add({0,0,0}, {9,9,9}, Gold);
     Add({0,0,0}, {5,5,13}, Ivory);
     Model.Pulse = Finish();
@@ -132,13 +170,59 @@ void UGHBeastView::OnStrike(FVector PlayerPosition, bool bCounterattack, TWeakOb
     }
 }
 
+void UGHBeastView::AnimateWild(FModel& Model, float DeltaTime)
+{
+    const FTransform Target = Model.Wild->GetActorTransform();
+    const FTransform Old = Model.Pivot->GetComponentTransform();
+    if (FVector::DistSquared(Old.GetLocation(), Target.GetLocation()) > FMath::Square(200.))
+    {
+        Model.Pivot->SetWorldTransform(Target);
+        return;
+    }
+    FTransform Pose;
+    Pose.Blend(Old, Target, 1. - FMath::Exp(-10. * DeltaTime));
+    Model.Pivot->SetWorldTransform(Pose);
+    // 按实际显示的行程摆腿，停步时四脚归位。对角腿同相。
+    const double Travel = FVector::Distance(Old.GetLocation(), Pose.GetLocation());
+    const double Weight = FMath::Clamp(Travel / FMath::Max(DeltaTime * 90., .001), 0., 1.);
+    Model.Gait += Travel * UE_TWO_PI / 115.;
+    const double Now = GetWorld()->GetTimeSeconds();
+    const auto Phase = Model.Wild->Phase();
+    const bool bDown = !Model.Wild->Health();
+    if (Model.LastHealth > Model.Wild->Health()) Model.LastStrike = Now;
+    Model.LastHealth = Model.Wild->Health();
+    if (Model.bWindingUp && Phase == EGHWildPhase::Recover) Model.BiteStart = Now;
+    Model.bWindingUp = Phase == EGHWildPhase::Windup;
+    const double Bite = FMath::Sin(UE_PI * FMath::Clamp((Now - Model.BiteStart) / .32, 0., 1.));
+    const double Flinch = FMath::Sin(UE_PI * FMath::Clamp((Now - Model.LastStrike) / .22, 0., 1.));
+    const double Crouch = Model.bWindingUp ? 1. : 0.;
+    const double Bounce = Weight * 2.5 * FMath::Abs(FMath::Sin(Model.Gait)) - Crouch * 13.;
+    const double Lunge = 24. * Bite - 10. * Flinch - 6. * Crouch;
+    Model.Body->SetRelativeLocation(bDown ? FVector(0,0,-46) : FVector(Lunge, 0, Bounce));
+    Model.Body->SetRelativeScale3D(FVector(1., 1., bDown ? .53 : 1. - .12 * Crouch));
+    Model.Head->SetRelativeLocation(bDown ? FVector(42,0,-40) : FVector(42 + Lunge * 1.6, 0, 14 + Bounce * 1.4));
+    Model.Head->SetRelativeRotation(bDown ? FRotator(-22.,0.,42.) :
+        FRotator(18.*Flinch - 24.*Crouch + 12.*Bite,0.,0.));
+    for (int32 I = 0; I < 4; ++I)
+    {
+        const double Side = (I == 0 || I == 3) ? 1. : -1.;
+        Model.Legs[I]->SetVisibility(!bDown);
+        Model.Legs[I]->SetRelativeRotation(FRotator(Side * Weight * 24. * FMath::Sin(Model.Gait), 0., 0.));
+    }
+}
+
 void UGHBeastView::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
     const double Now = GetWorld()->GetTimeSeconds();
-    Models.RemoveAll([](const FModel& Model) { return !Model.Beast.IsValid(); });
+    Models.RemoveAll([](const FModel& Model) { return !Model.Beast.IsValid() && !Model.Wild.IsValid(); });
     for (auto& Model : Models)
     {
+        if (Model.Wild.IsValid())
+        {
+            AnimateWild(Model, DeltaTime);
+            continue;
+        }
         const double T = FMath::Clamp((Now - Model.LastStrike) / .24, 0., 1.);
         const bool bDown = Model.Beast->Health() <= 0;
         const EGHBeastPhase Phase = Model.Beast->Phase();

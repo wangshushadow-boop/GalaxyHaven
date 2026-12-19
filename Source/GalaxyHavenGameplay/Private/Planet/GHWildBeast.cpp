@@ -1,0 +1,69 @@
+#include "Planet/GHWildBeast.h"
+#include "EngineUtils.h"
+#include "Engine/World.h"
+#include "Net/UnrealNetwork.h"
+#include "Planet/GHPlanetCharacter.h"
+#include <gametools/combat/strike.hpp>
+
+AGHWildBeast::FOnAppeared AGHWildBeast::Appeared;
+
+AGHWildBeast::AGHWildBeast()
+{
+    HitPoints = MaxHealth;
+    // H1 只有 10～20 只，允许从星球远景看到背面转过来的野怪。
+    bAlwaysRelevant = true;
+    SetNetUpdateFrequency(10.f);
+    GetReplicatedMovement_Mutable().RotationQuantizationLevel = ERotatorQuantization::ShortComponents;
+}
+
+void AGHWildBeast::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME_CONDITION(AGHWildBeast, Number, COND_InitialOnly);
+    DOREPLIFETIME(AGHWildBeast, CurrentPhase);
+    DOREPLIFETIME(AGHWildBeast, Focus);
+}
+
+void AGHWildBeast::BeginPlay()
+{
+    Super::BeginPlay();
+    if (GetNetMode() == NM_Client) Appeared.Broadcast(*this);
+}
+
+bool AGHWildBeast::CanReach(const AGHPlanetCharacter& Character) const
+{
+    return Health() > 0 && HasSight(Character, MeleeRange);
+}
+
+AGHWildBeast* AGHWildBeast::Nearest(const AGHPlanetCharacter& Character)
+{
+    AGHWildBeast* Best = nullptr;
+    double Distance = MeleeRange * MeleeRange;
+    for (auto* Beast : TActorRange<AGHWildBeast>(Character.GetWorld()))
+    {
+        const double D = FVector::DistSquared(Character.GetActorLocation(), Beast->GetActorLocation());
+        if (D > Distance || !Beast->CanReach(Character)) continue;
+        Best = Beast;
+        Distance = D;
+    }
+    return Best;
+}
+
+void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* Player)
+{
+    CurrentPhase = Next;
+    PhaseStart = GetWorld()->GetTimeSeconds();
+    Focus = Player;
+    FocusLife = Player ? Player->Actions().Life() : 0;
+    ForceNetUpdate();
+}
+
+void AGHWildBeast::HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit)
+{
+    HitPoints = Hit.after.hp;
+    if (Hit.downed_now) SetPhase(EGHWildPhase::Down);
+    else if (CurrentPhase == EGHWildPhase::Roam) SetPhase(EGHWildPhase::Chase, &Character);
+    else ForceNetUpdate();
+    UE_LOG(LogTemp, Display, TEXT("Wild hit id=%d generation=%d applied=%d hp=%d down=%d"),
+        Number, Generation, Hit.applied, HitPoints, Hit.downed_now);
+}

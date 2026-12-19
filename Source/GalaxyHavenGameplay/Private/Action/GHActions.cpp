@@ -1,5 +1,5 @@
 #include "Action/GHActions.h"
-#include "Combat/GHTrainingBeast.h"
+#include "Combat/GHBeast.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -230,11 +230,11 @@ void UGHActions::Commit(EGHMotion Move)
     Pawn->Hands().StopUse();
 }
 
-bool UGHActions::Press(int32 Id, int32 Encounter)
+bool UGHActions::Press(int32 Id, AGHBeast& Beast)
 {
     using namespace GH::Actions;
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (!Pawn.HasAuthority() || Id <= 0 || Encounter <= 0 || HeldMs() >= 0 ||
+    if (!Pawn.HasAuthority() || Id <= 0 || !Beast.Health() || HeldMs() >= 0 ||
         Pawn.HeldItem() != EGHHeldItem::Empty || Authoritative.Serial == MAX_int32) return false;
     const int64 Time = Now();
     // 不允许新的按压缓存替换仍在结算中的练习动作序号。
@@ -244,7 +244,8 @@ bool UGHActions::Press(int32 Id, int32 Encounter)
     auto Frame = Authoritative;
     Frame.PressId = Id;
     Frame.PressedMs = Time;
-    PressEncounter = Encounter;
+    PressBeast = &Beast;
+    PressEncounter = Beast.Encounter();
     Publish(Frame);
     return true;
 }
@@ -261,7 +262,7 @@ bool UGHActions::CancelPress(int32 Id)
     return true;
 }
 
-bool UGHActions::Release(int32 Id, int32 Encounter, AGHTrainingBeast& Beast)
+bool UGHActions::Release(int32 Id, int32 Encounter, AGHBeast& Beast)
 {
     using namespace GH::Actions;
     if (!GetOwner()->HasAuthority() || Id <= 0 || Authoritative.PressId != Id) return false;
@@ -270,7 +271,7 @@ bool UGHActions::Release(int32 Id, int32 Encounter, AGHTrainingBeast& Beast)
     const int64 Age = Time - Authoritative.PressedMs;
     const auto Tier = Stage(Age);
     UE_LOG(LogTemp, Verbose, TEXT("Melee server id=%d ms=%lld stage=%d"), Id, Age, int32(Tier));
-    if (Tier != EStage::Expired && Encounter == PressEncounter && Beast.Encounter() == Encounter &&
+    if (Tier != EStage::Expired && PressBeast.Get() == &Beast && Encounter == PressEncounter && Beast.Encounter() == Encounter &&
         Pawn.HeldItem() == EGHHeldItem::Empty && Beast.Health() && Beast.CanReach(Pawn))
     {
         if (Tier == EStage::Tap)
@@ -285,6 +286,7 @@ bool UGHActions::Release(int32 Id, int32 Encounter, AGHTrainingBeast& Beast)
                     Frame.QueuedId = Id;
                     Frame.ExpiresMs = Time + BufferMs;
                     QueuedEncounter = Encounter;
+                    QueuedBeast = &Beast;
                 }
                 Publish(Frame);
                 return true;
@@ -307,9 +309,12 @@ void UGHActions::TickMelee()
     const int64 Time = Now();
     const bool Valid = Session && Pawn.Health() > 0 && Pawn.HeldItem() == EGHHeldItem::Empty &&
         !Pawn.Mount().IsMounted() && Pawn.GetTraversal() == EGHTraversal::None;
-    auto* Camp = Valid ? Session->State().Camp.Get() : nullptr;
-    auto* Beast = IsValid(Camp) ? Camp->Beast.Get() : nullptr;
-    const int32 Encounter = IsValid(Beast) && Beast->Health() ? Beast->Encounter() : 0;
+    // 预输入与下一次按压可以指向不同的兽，分别核对实体与代次。
+    const auto Live = [Valid](const AGHBeast* Target)
+    {
+        return Valid && Target && Target->Health() ? Target->Encounter() : 0;
+    };
+    const int32 Encounter = Live(PressBeast.Get());
     if (Frame.PressId && (Encounter != PressEncounter || Time - Frame.PressedMs >= TimeoutMs))
     {
         UE_LOG(LogTemp, Verbose, TEXT("Melee stop id=%d timeout=%d encounter=%d"), Frame.PressId,
@@ -318,7 +323,8 @@ void UGHActions::TickMelee()
     }
     if (Frame.QueuedId)
     {
-        if (Time >= Frame.ExpiresMs || Encounter != QueuedEncounter ||
+        auto* Beast = QueuedBeast.Get();
+        if (Time >= Frame.ExpiresMs || Live(Beast) != QueuedEncounter ||
             (Frame.PressId && Time - Frame.PressedMs >= LightMs)) DropTap(Frame);
         else if (Allows(M::Strike))
         {

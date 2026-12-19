@@ -38,9 +38,7 @@ AGHTrainingBeast::FOnAppeared AGHTrainingBeast::Appeared;
 
 AGHTrainingBeast::AGHTrainingBeast()
 {
-    SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Body")));
-    bReplicates = true;
-    SetReplicateMovement(true);
+    HitPoints = MaxHealth;
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.bStartWithTickEnabled = false;
     PrimaryActorTick.TickInterval = .1f;
@@ -123,33 +121,13 @@ void AGHTrainingBeast::EndPlay(const EEndPlayReason::Type Reason)
 void AGHTrainingBeast::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-    DOREPLIFETIME(AGHTrainingBeast, HitPoints);
-    DOREPLIFETIME(AGHTrainingBeast, Generation);
     DOREPLIFETIME(AGHTrainingBeast, CurrentPhase);
     DOREPLIFETIME(AGHTrainingBeast, VolleyCount);
 }
 
 bool AGHTrainingBeast::CanReach(const AGHPlanetCharacter& Character) const
 {
-    if (!Character.IsPlayerControlled() || Character.Health() <= 0 || Character.GetWorld() != GetWorld() ||
-        FVector::DistSquared(Character.GetActorLocation(), GetActorLocation()) > FMath::Square(1500.)) return false;
-    const FCollisionQueryParams Query(SCENE_QUERY_STAT(TrainingStrike), true, &Character);
-    const FVector Eye = Character.GetActorLocation() + Character.GetActorUpVector() * 50.;
-    return !GetWorld()->LineTraceTestByChannel(Eye, GetActorLocation(), ECC_Visibility, Query);
-}
-
-bool AGHPlanetCharacter::TryAttack(AGHTrainingBeast* Target, int32 Power)
-{
-    if (!HasAuthority() || !IsValid(Target) || !Target->Brain || !Target->Health() ||
-        GetTraversal() != EGHTraversal::None || Power < 20 || Power > 60 ||
-        !CanStrike(Power) || !Target->CanReach(*this)) return false;
-    using namespace gametools::combat;
-    const DamagePart Parts[]{{Power}};
-    const auto Hit = resolve_strike({Parts}, {Target->Health()});
-    if (Hit.status != HitStatus::Success) return false;
-    OnStrike(Power);
-    Target->HitBy(*this, Hit);
-    return true;
+    return (!HasAuthority() || Brain) && HasSight(Character, 1500.);
 }
 
 AGHPlanetCharacter* AGHTrainingBeast::FParticipant::Get() const
@@ -244,12 +222,13 @@ void AGHTrainingBeast::MulticastStrike_Implementation(FVector_NetQuantize10 Play
     if (GetNetMode() == NM_Client) Strike.Broadcast(PlayerPosition, bCounterattack);
 }
 
-void AGHPlanetCharacter::ReceiveCounterattack(const AGHTrainingBeast& Beast)
+void AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast)
 {
     using namespace gametools::attributes;
     using namespace gametools::combat;
     if (!HasAuthority() || Health() <= 0) return;
-    const bool bPractice = UGHTrainingRules::PracticeEnabled();
+    const auto* Training = Cast<AGHTrainingBeast>(&Beast);
+    const bool bPractice = Training && UGHTrainingRules::PracticeEnabled();
     const auto& Rules = *GetDefault<UGHTrainingRules>();
     const bool bTuned = bPractice && Rules.CounterPower >= 0 && Rules.ArmorDefense >= 0;
     const int32 Power = bTuned ? Rules.CounterPower : UGHTrainingRules::BaseCounterPower;
@@ -283,7 +262,7 @@ void AGHPlanetCharacter::ReceiveCounterattack(const AGHTrainingBeast& Beast)
     if (bPractice)
     {
         auto& Report = Moves.Counter;
-        Report.Volley = Beast.Counterattacks();
+        Report.Volley = Training->Counterattacks();
         Report.Serial = Frame.Serial;
         Report.Applied = Hit.applied;
         Report.Outcome = PublicOutcome(Result.outcome);

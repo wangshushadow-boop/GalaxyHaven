@@ -1,19 +1,18 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "GameFramework/Actor.h"
+#include "Combat/GHBeast.h"
 #include "GHTrainingBeast.generated.h"
 
 class AGHPlanetCharacter;
 class UGHBeastBrain;
-namespace gametools::combat { struct StrikeResult; }
 
 UENUM()
 enum class EGHBeastPhase : uint8 { Idle, Alert, Windup, Strike, Recover, Down };
 
 // 训练兽不改变地形或建筑碰撞，只向实际参与者推送一次击败事件。
 UCLASS()
-class GALAXYHAVENGAMEPLAY_API AGHTrainingBeast : public AActor
+class GALAXYHAVENGAMEPLAY_API AGHTrainingBeast : public AGHBeast
 {
     GENERATED_BODY()
 
@@ -21,10 +20,8 @@ public:
     static constexpr int32 MaxHealth = 120;
     AGHTrainingBeast();
     static AGHTrainingBeast* SpawnNear(AGHPlanetCharacter& Character);
-    int32 Health() const { return HitPoints; }
-    int32 Encounter() const { return Generation; }
     EGHBeastPhase Phase() const { return CurrentPhase; }
-    bool CanReach(const AGHPlanetCharacter& Character) const;
+    virtual bool CanReach(const AGHPlanetCharacter& Character) const override;
     int32 Counterattacks() const { return VolleyCount; }
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
 
@@ -43,7 +40,7 @@ private:
     friend struct FGHBeastTask;
     friend struct FGHBeastCondition;
     friend class UGHActions;
-    void HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit);
+    virtual void HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
     void SensePlayers();
     void Retaliate();
     void Respawn();
@@ -53,10 +50,6 @@ private:
     UFUNCTION(NetMulticast, Unreliable)
     void MulticastStrike(FVector_NetQuantize10 PlayerPosition, bool bCounterattack);
 
-    UPROPERTY(Replicated)
-    int32 HitPoints = MaxHealth;
-    UPROPERTY(Replicated)
-    int32 Generation = 1;
     UPROPERTY(Replicated)
     EGHBeastPhase CurrentPhase = EGHBeastPhase::Idle;
     UPROPERTY(Replicated)

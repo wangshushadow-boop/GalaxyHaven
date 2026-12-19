@@ -40,7 +40,7 @@ namespace GH::Camp
             if (Command == A::Remove) return TEXT("尚未穿戴勘探背包");
             return TEXT("已拥有或已领取");
         case EGHResult::Cooldown: return TEXT("请等待冷却结束并恢复至 25 体力");
-        case EGHResult::NoTarget: return Command == A::Hunt ? TEXT("附近没有合适的空地") : TEXT("没有可攻击的训练兽");
+        case EGHResult::NoTarget: return Command == A::Hunt ? TEXT("附近没有合适的空地") : TEXT("没有可攻击的目标");
         case EGHResult::NoFloor: return Command == A::Open ? TEXT("请移至平坦空地重新连接") : TEXT("请靠近空地基并确保能看到台面");
         case EGHResult::Blocked:
             if (Command == A::Mount) return TEXT("收起工具和绞盘，站在平地上再试");

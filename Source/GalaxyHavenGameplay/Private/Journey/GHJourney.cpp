@@ -6,6 +6,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHWildBeast.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
@@ -24,7 +25,7 @@ void UGHJourney::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifeti
     DOREPLIFETIME_CONDITION(UGHJourney, Journal, COND_OwnerOnly);
 }
 
-int32 UGHJourney::Send(EGHAction Action, int32 PressId)
+int32 UGHJourney::Send(EGHAction Action, int32 PressId, AGHWildBeast* Wild)
 {
     auto* Inventory = GetOwner()->FindComponentByClass<UGHInventoryComponent>();
     auto* StateActor = GetWorld()->GetGameState<AGHGalaxyGameState>();
@@ -42,6 +43,7 @@ int32 UGHJourney::Send(EGHAction Action, int32 PressId)
     Sent.ChargeId = 0;
     Sent.Fighter = nullptr;
     Sent.TrainingTarget = nullptr;
+    Sent.WildTarget = nullptr;
     Sent.Life = 0;
     if (auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>())
     {
@@ -51,6 +53,8 @@ int32 UGHJourney::Send(EGHAction Action, int32 PressId)
             PredictingPawn = Pawn;
             FirstPawnRequest = Sent.Id;
             ChargeRequest = 0;
+            ChargeTarget.Reset();
+            ChargeEncounter = ChargeLife = 0;
         }
         if (Action == EGHAction::Guard || Action == EGHAction::MultiHit)
         {
@@ -58,7 +62,20 @@ int32 UGHJourney::Send(EGHAction Action, int32 PressId)
             Sent.TrainingTarget = Sent.Encounter ? Journal.Camp->Beast.Get() : nullptr;
             Sent.Life = Pawn->Actions().Life();
         }
-        if (Action == EGHAction::Charge) ChargeRequest = Sent.Id;
+        if (Action == EGHAction::Charge)
+        {
+            ChargeRequest = Sent.Id;
+            ChargeTarget = Wild;
+            ChargeEncounter = Wild ? Wild->Encounter() : Sent.Encounter;
+            ChargeLife = Pawn->Actions().Life();
+        }
+        if (Action == EGHAction::Charge || Action == EGHAction::ReleaseCharge)
+        {
+            Sent.Fighter = Pawn;
+            Sent.WildTarget = ChargeTarget.Get();
+            Sent.Encounter = ChargeEncounter;
+            Sent.Life = ChargeLife;
+        }
         if (Action == EGHAction::ReleaseCharge || Action == EGHAction::CancelCharge) Sent.ChargeId = PressId ? PressId : ChargeRequest;
         Pawn->Actions().Predict(Action, Sent.Id);
     }

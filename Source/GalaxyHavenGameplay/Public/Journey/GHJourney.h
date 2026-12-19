@@ -7,6 +7,7 @@
 #include "GHJourney.generated.h"
 
 class AGHTrainingBeast;
+class AGHWildBeast;
 class UGHJourney;
 
 UENUM()
@@ -94,9 +95,10 @@ struct GALAXYHAVENGAMEPLAY_API FGHJourneyRequest
     UPROPERTY() int32 Building = 0;
     UPROPERTY() int32 Encounter = 0;
     UPROPERTY() int32 ChargeId = 0;
-    // 仅为练习招式携带发起时的身份。服务端从控制器和营地取实际双方并校验。
+    // 只提交目标与生命代次，服务端复核双方身份、距离和遮挡。
     UPROPERTY() TObjectPtr<AGHPlanetCharacter> Fighter;
     UPROPERTY() TObjectPtr<AGHTrainingBeast> TrainingTarget;
+    UPROPERTY() TObjectPtr<AGHWildBeast> WildTarget;
     UPROPERTY() int32 Life = 0;
     UPROPERTY() int32 PriceVersion = 1;
     bool operator==(const FGHJourneyRequest&) const = default;
@@ -127,7 +129,7 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     const FGHJournal& State() const { return Journal; }
     const FGHReceipt& Last() const { return Reply; }
-    int32 Send(EGHAction Action, int32 PressId = 0);
+    int32 Send(EGHAction Action, int32 PressId = 0, AGHWildBeast* Wild = nullptr);
     const FGHJourneyRequest& LastRequest() const { return Sent; }
     UFUNCTION(Server, Reliable) void ServerAct(FGHJourneyRequest Request);
     static FGHJourneyAuthority Authority;
@@ -141,6 +143,9 @@ private:
     TWeakObjectPtr<AGHPlanetCharacter> PredictingPawn;
     int32 FirstPawnRequest = 0;
     int32 ChargeRequest = 0;
+    TWeakObjectPtr<AGHWildBeast> ChargeTarget;
+    int32 ChargeEncounter = 0;
+    int32 ChargeLife = 0;
     struct FCached { FGHJourneyRequest Request; FGHReceipt Receipt; };
     TArray<FCached> Receipts;
     int32 Highest = 0;

@@ -1,0 +1,326 @@
+#include "Planet/GHWildlife.h"
+#include "Components/PrimitiveComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "Planet/GHHomeScene.h"
+#include "Planet/GHHomeTerrain.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHWildBeast.h"
+#include "TimerManager.h"
+
+namespace
+{
+    using GH::Planet::HomeCenter;
+    constexpr float StepSeconds = .1f;
+    constexpr double Height = AGHWildBeast::BodyHeight;
+    constexpr double Clearance = 54.;
+    constexpr double Detection = 1000.;
+    constexpr double LoseRange = 1600.;
+    constexpr double Leash = 2600.;
+    constexpr double Bite = 220.;
+    using Phase = EGHWildPhase;
+
+    // 沿当地径向投影。只认有碰撞的地表，不把屋顶、角色或坠落的岩块当作地面。
+    bool Ground(UWorld& World, const FVector& Up, double Start, double End, FVector& Point)
+    {
+        FHitResult Hit;
+        if (!World.LineTraceSingleByObjectType(Hit, HomeCenter + Up * Start, HomeCenter + Up * End,
+            FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(WildGround), true)) ||
+            !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) || Hit.ImpactNormal.Dot(Up) < .88) return false;
+        Point = Hit.ImpactPoint + Up * Height;
+        return true;
+    }
+}
+
+void UGHWildlife::OnWorldBeginPlay(UWorld& World)
+{
+    Super::OnWorldBeginPlay(World);
+    if (World.GetNetMode() != NM_DedicatedServer) return;
+    if (auto* State = World.GetGameState<AGHGalaxyGameState>())
+        State->OnHomeGenerationFinished.AddUObject(this, &ThisClass::Start);
+}
+
+void UGHWildlife::Start()
+{
+    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    auto* Home = State ? State->GetHomeScene() : nullptr;
+    if (!Home || !Home->IsReady() || Scene.IsValid()) return;
+    Scene = Home;
+    Home->OnDestroyed.AddDynamic(this, &ThisClass::Stop);
+    Radius = State->GetHomeTerrain()->Radius() * 100.;
+    Random.Initialize(int32(FGuid::NewGuid().A));
+    bTrace = FParse::Param(FCommandLine::Get(), TEXT("GHTraceWildlife"));
+#if WITH_DEV_AUTOMATION_TESTS
+    bPeaceful = FParse::Param(FCommandLine::Get(), TEXT("GHWildPeace"));
+    bFightTest = FParse::Param(FCommandLine::Get(), TEXT("GHWildCombatTest"));
+    Warmup = 0;
+    if (bFightTest) Random.Initialize(426);
+#endif
+    GetWorld()->GetTimerManager().SetTimer(Timer, this, &ThisClass::Advance, StepSeconds, true);
+}
+
+void UGHWildlife::Stop(AActor* DestroyedScene)
+{
+    GetWorld()->GetTimerManager().ClearTimer(Timer);
+    for (const auto& Walker : Herd)
+        if (Walker.Beast.IsValid()) Walker.Beast->Destroy();
+    Herd.Reset();
+    Scene.Reset();
+}
+
+bool UGHWildlife::Clear(const FVector& Point, const AGHWildBeast* Self, double Spacing) const
+{
+    for (const auto& Walker : Herd)
+    {
+        const auto* Other = Walker.Beast.Get();
+        if (Other && Other != Self && FVector::DistSquared(Point, Other->GetActorLocation()) < Spacing * Spacing)
+            return false;
+    }
+    return true;
+}
+
+bool UGHWildlife::Place(FWalker& Walker, int32 Index, const APawn* Near)
+{
+    auto* Beast = Walker.Beast.Get();
+    auto& World = *GetWorld();
+    for (int32 Attempt = 0; Attempt < 32; ++Attempt)
+    {
+        FVector Up = Random.VRand();
+        // 首批两只优先出现在首位玩家附近。周围没有空地时继续在全球采样。
+        if (Beast)
+        {
+            // 复活或被困时只在原领地找支撑。原点被占用时逐步扩大搜索范围。
+            Up = (Walker.Home - HomeCenter + Up * (Attempt * 40.)).GetSafeNormal();
+        }
+        else if (Near && Attempt < 16)
+        {
+            const FVector Side = Near->GetActorForwardVector().RotateAngleAxis(
+                Random.FRandRange(-75.f, 75.f), Near->GetActorUpVector());
+            Up = (Near->GetActorLocation() - HomeCenter + Side * Random.FRandRange(1200.f, 2200.f)).GetSafeNormal();
+#if WITH_DEV_AUTOMATION_TESTS
+            if (bFightTest && Index == 0)
+                Up = (Near->GetActorLocation() - HomeCenter - Near->GetActorRightVector() * 700.).GetSafeNormal();
+#endif
+        }
+        FVector Point;
+        if (!Ground(World, Up, Radius + 2000., Radius - 1800., Point) || !Clear(Point, Beast, Beast ? 210. : 800.)) continue;
+        if (World.OverlapBlockingTestByChannel(Point, FQuat::Identity, ECC_Pawn,
+            FCollisionShape::MakeSphere(Clearance), FCollisionQueryParams(SCENE_QUERY_STAT(WildSpawn), true))) continue;
+        const auto Facing = FRotationMatrix::MakeFromZX(Up, Random.VRand()).Rotator();
+        if (!Beast)
+        {
+            Beast = World.SpawnActor<AGHWildBeast>(Point, Facing);
+            if (!Beast) return false;
+            Beast->Number = uint8(Index + 1);
+            Walker.Beast = Beast;
+            Walker.Home = Point;
+        }
+        else
+        {
+            Beast->SetActorLocationAndRotation(Point, Facing);
+            if (!Beast->Health()) ++Beast->Generation;
+            Beast->HitPoints = AGHWildBeast::MaxHealth;
+            Beast->SetPhase(Phase::Roam);
+        }
+        Walker.LostSteps = 0;
+        Walker.Steps = Random.RandRange(30, 75);
+        Walker.Speed = Random.FRandRange(95.f, 185.f);
+        Walker.Turn = 0.;
+        return true;
+    }
+    return false;
+}
+
+// 游荡、追击和回程都沿当地切平面前进，每一步使用实际地表和前方碰撞。
+bool UGHWildlife::Step(AGHWildBeast& Beast, FVector Forward, double Stride)
+{
+    const FVector Start = Beast.GetActorLocation();
+    const double Distance = FVector::Dist(Start, HomeCenter) - Height;
+    const FVector NextUp = (Start - HomeCenter + Forward * Stride).GetSafeNormal();
+    FVector Next;
+    if (!Ground(*GetWorld(), NextUp, Distance + 30., Distance - 30., Next) ||
+        !Clear(Next, &Beast, 210.) ||
+        GetWorld()->SweepTestByChannel(Start, Next + Forward * 40., FQuat::Identity, ECC_Pawn,
+            FCollisionShape::MakeSphere(Clearance), FCollisionQueryParams(SCENE_QUERY_STAT(WildStep), true)))
+        return false;
+    Beast.SetActorLocationAndRotation(Next, FRotationMatrix::MakeFromZX(NextUp, Forward).ToQuat());
+    return true;
+}
+
+bool UGHWildlife::Approach(AGHWildBeast& Beast, FVector Goal, double Stride)
+{
+    const FVector Up = Beast.GetActorUpVector();
+    const FVector Direction = FVector::VectorPlaneProject(Goal - Beast.GetActorLocation(), Up).GetSafeNormal();
+    if (Direction.IsNearlyZero()) return false;
+    for (double Angle : {0., 40., -40., 75., -75.})
+        if (Step(Beast, Direction.RotateAngleAxis(Angle, Up), Stride)) return true;
+    return false;
+}
+
+void UGHWildlife::Walk(FWalker& Walker)
+{
+    auto& Beast = *Walker.Beast.Get();
+    const FVector Up = Beast.GetActorUpVector();
+    const double Angle = FMath::Clamp(Walker.Turn, -13., 13.);
+    const FVector Forward = Beast.GetActorForwardVector().RotateAngleAxis(Angle, Up);
+    Walker.Turn -= Angle;
+
+    // 每步重新建立切平面，跨越极点时沿用上一步的前向。转大弯时先原地转身。
+    const double Stride = FMath::Abs(Walker.Turn) > 30. ? 0. : Walker.Speed * StepSeconds;
+    if (Step(Beast, Forward, Stride))
+    {
+        if (--Walker.Steps <= 0)
+        {
+            Walker.Steps = Random.RandRange(35, 110);
+            Walker.Turn = Random.FRandRange(-105.f, 105.f);
+            Walker.Speed = Random.FRandRange(95.f, 185.f);
+        }
+        return;
+    }
+
+    if (FMath::Abs(Walker.Turn) < 1.) Walker.Turn = Random.RandRange(0, 1) ? 120. : -120.;
+    Beast.SetActorRotation(FRotationMatrix::MakeFromZX(Up, Forward).ToQuat());
+}
+
+void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*> Players)
+{
+    auto& Beast = *Walker.Beast.Get();
+    const double Now = GetWorld()->GetTimeSeconds();
+    const double Age = Now - Beast.PhaseStart;
+    const auto Restore = [&]
+    {
+        if (Now >= Walker.RetryAt && !Place(Walker, Beast.GetNumber() - 1, nullptr))
+            Walker.RetryAt = Now + 1.;
+    };
+    if (Beast.Phase() == Phase::Down)
+    {
+        if (Age >= 12. && Beast.Encounter() < MAX_int32) Restore();
+        return;
+    }
+
+    // 预警和收招期间也要检查支撑，地面消失时中止本轮攻击。
+    const FVector Start = Beast.GetActorLocation();
+    const double Floor = FVector::Distance(HomeCenter, Start) - Height;
+    FVector Here;
+    if (!Ground(*GetWorld(), (Start - HomeCenter).GetSafeNormal(), Floor + 30., Floor - 30., Here))
+    {
+        if (Beast.Phase() != Phase::Return) Beast.SetPhase(Phase::Return);
+        Restore();
+        return;
+    }
+    if (!Here.Equals(Start, .1)) Beast.SetActorLocation(Here);
+    const double FromHome = FVector::Distance(Here, Walker.Home);
+    if (Beast.Phase() == Phase::Return)
+    {
+        if (FromHome < 160.)
+        {
+            Walker.LostSteps = 0;
+            Walker.Turn = Random.FRandRange(-90.f, 90.f);
+            Beast.HitPoints = AGHWildBeast::MaxHealth;
+            Beast.SetPhase(Phase::Roam);
+        }
+        else if (Age > 12.) Restore();
+        else Approach(Beast, Walker.Home, 320. * StepSeconds);
+        return;
+    }
+    if (Beast.Phase() == Phase::Roam)
+    {
+        AGHPlanetCharacter* Best = nullptr;
+        double Range = Detection;
+        for (auto* Player : Players)
+        {
+            if (!Beast.HasSight(*Player, Range)) continue;
+            Best = Player;
+            Range = FVector::Distance(Here, Player->GetActorLocation());
+        }
+        if (Best) Beast.SetPhase(Phase::Chase, Best);
+        else if (FromHome > 1400.) Beast.SetPhase(Phase::Return);
+        else Walk(Walker);
+        return;
+    }
+
+    auto* Target = Beast.Target();
+    if (!IsValid(Target) || !Target->IsPlayerControlled() || Target->Health() <= 0 ||
+        Target->Actions().Life() != Beast.FocusLife || FromHome > Leash ||
+        FVector::Distance(Here, Target->GetActorLocation()) > LoseRange ||
+        FVector::Distance(Walker.Home, Target->GetActorLocation()) > Leash)
+    {
+        Beast.SetPhase(Phase::Return);
+        return;
+    }
+
+    const FVector ToPlayer = Target->GetActorLocation() - Here;
+    const bool bVisible = Beast.HasSight(*Target, LoseRange);
+    if (Beast.Phase() == Phase::Windup)
+    {
+        if (Age < .8) return;
+        // 预警期间不换人。命中瞬间按权威位置、遮挡和角色闪避重新结算。
+        if (bVisible && ToPlayer.SizeSquared() <= Bite * Bite)
+        {
+            Target->ReceiveCounterattack(Beast);
+            UE_LOG(LogTemp, Display, TEXT("Wild bite id=%d generation=%d hp=%d"),
+                Beast.GetNumber(), Beast.Encounter(), Target->Health());
+        }
+        Beast.SetPhase(Phase::Recover, Target);
+        return;
+    }
+    if (Beast.Phase() == Phase::Recover)
+    {
+        if (Age >= 1.4) Beast.SetPhase(Phase::Chase, Target);
+        return;
+    }
+    if (bVisible && ToPlayer.SizeSquared() <= Bite * Bite)
+    {
+        Walker.LostSteps = 0;
+        Beast.SetActorRotation(FRotationMatrix::MakeFromZX(Beast.GetActorUpVector(), ToPlayer).ToQuat());
+        Beast.SetPhase(Phase::Windup, Target);
+        return;
+    }
+    if (bVisible && Approach(Beast, Target->GetActorLocation(), 360. * StepSeconds))
+        Walker.LostSteps = 0;
+    else if (++Walker.LostSteps >= 15)
+        Beast.SetPhase(Phase::Return);
+}
+
+void UGHWildlife::Advance()
+{
+    if (!Scene.IsValid() || !Scene->IsReady()) return;
+    TArray<AGHPlanetCharacter*, TInlineAllocator<8>> Players;
+    for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+    {
+        auto* Controller = It->Get();
+        auto* Player = Controller ? Controller->GetPawn<AGHPlanetCharacter>() : nullptr;
+        if (Player && Player->Health() > 0) Players.Add(Player);
+    }
+    const APawn* First = nullptr;
+    if (Herd.IsEmpty())
+    {
+        if (Players.IsEmpty()) return;
+#if WITH_DEV_AUTOMATION_TESTS
+        // 等双端自动化加载后再放出第一只，双方都能观察完整的发现和追击过程。
+        if (bFightTest && (Players.Num() < 2 || ++Warmup < 120)) return;
+#endif
+        First = Players[0];
+        Herd.SetNum(Random.RandRange(10, 20));
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven wildlife target=%d"), Herd.Num());
+    }
+
+    TConstArrayView<AGHPlanetCharacter*> Candidates = Players;
+    for (int32 I = 0; I < Herd.Num(); ++I)
+    {
+        auto& Walker = Herd[I];
+#if WITH_DEV_AUTOMATION_TESTS
+        // 旧的营地回归隔离野怪索敌，实战用例只让第一只响应，保持伤害来源确定。
+        if (bPeaceful || (bFightTest && I > 0)) Candidates = {};
+#endif
+        if (Walker.Beast.IsValid()) Simulate(Walker, Candidates);
+        else if (!Place(Walker, I, I < 2 ? First : nullptr)) continue;
+        if (bTrace)
+        {
+            const auto& Beast = *Walker.Beast.Get();
+            const FVector P = Beast.GetActorLocation();
+            UE_LOG(LogTemp, Display, TEXT("Wildlife pose id=%d xyz=%.1f,%.1f,%.1f"), Beast.GetNumber(), P.X, P.Y, P.Z);
+        }
+    }
+}

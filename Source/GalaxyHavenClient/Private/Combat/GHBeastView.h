@@ -4,7 +4,9 @@
 #include "GHBeastView.generated.h"
 
 class AGHTrainingBeast;
+class AGHWildBeast;
 class UDynamicMeshComponent;
+class USceneComponent;
 
 UCLASS()
 class UGHBeastView final : public UTickableWorldSubsystem
@@ -22,6 +24,13 @@ private:
     struct FModel
     {
         TWeakObjectPtr<AGHTrainingBeast> Beast;
+        TWeakObjectPtr<AGHWildBeast> Wild;
+        TWeakObjectPtr<USceneComponent> Pivot;
+        TWeakObjectPtr<UDynamicMeshComponent> Legs[4];
+        double Gait = 0.;
+        int32 LastHealth = 0;
+        double BiteStart = -100.;
+        bool bWindingUp = false;
         TWeakObjectPtr<UDynamicMeshComponent> Body;
         TWeakObjectPtr<UDynamicMeshComponent> Head;
         TWeakObjectPtr<UDynamicMeshComponent> Pulse;
@@ -32,5 +41,8 @@ private:
     };
     TArray<FModel> Models;
     void Attach(AGHTrainingBeast& Beast);
+    void AttachWild(AGHWildBeast& Beast);
+    void Build(FModel& Model, AActor& Beast, USceneComponent* Parent);
+    void AnimateWild(FModel& Model, float DeltaTime);
     void OnStrike(FVector PlayerPosition, bool bCounterattack, TWeakObjectPtr<AGHTrainingBeast> Beast);
 };

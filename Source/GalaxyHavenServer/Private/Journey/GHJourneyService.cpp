@@ -7,6 +7,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHWildBeast.h"
 #include "Rewards/GHRewardDraw.h"
 #include "TimerManager.h"
 
@@ -123,6 +124,19 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
         return Player->TryDash() ? R::Success : R::Cooldown;
     }
     AGHFieldStation* Camp = J.Camp;
+    if (Action == A::Charge || Action == A::ReleaseCharge)
+    {
+        // 营地只授权它自己的训练兽。野怪在共享星球上独立存在，无需连接营地。
+        AGHBeast* Target = Intent.WildTarget.Get();
+        if (!Target && IsValid(Camp)) Target = Camp->Beast.Get();
+        if (!IsValid(Target) || !Target->Health()) return Reject(R::NoTarget);
+        if (Intent.Encounter != Target->Encounter() || Intent.Fighter != Player ||
+            Intent.Life != Moves.Life()) return Reject(R::Stale);
+        if (Action == A::Charge)
+            return Target->CanReach(*Player) && Moves.Press(Intent.Id, *Target) ? R::Success : R::Blocked;
+        if (!Intent.ChargeId || Moves.AuthorityFrame().PressId != Intent.ChargeId) return R::NotReady;
+        return Moves.Release(Intent.ChargeId, Intent.Encounter, *Target) ? R::Success : R::Blocked;
+    }
     if (!IsValid(Camp)) return Reject(R::NotReady);
     if (Action == A::Mount)
     {
@@ -140,16 +154,6 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
             Intent.Encounter != Camp->Beast->Encounter()) return R::Stale;
         const auto Motion = Action == A::Guard ? EGHMotion::Guard : EGHMotion::MultiHit;
         return Moves.StartTraining(Motion, *Camp->Beast) ? R::Success : R::Blocked;
-    }
-    if (Action == A::Charge || Action == A::ReleaseCharge)
-    {
-        if (!IsValid(Camp->Beast) || !Camp->Beast->Health()) return Reject(R::NoTarget);
-        if (Intent.Encounter != Camp->Beast->Encounter()) return Reject(R::Stale);
-        if (Action == A::Charge)
-            return Camp->Beast->CanReach(*Player) && Moves.Press(Intent.Id, Intent.Encounter) ?
-                R::Success : R::Blocked;
-        if (!Intent.ChargeId || Moves.AuthorityFrame().PressId != Intent.ChargeId) return R::NotReady;
-        return Moves.Release(Intent.ChargeId, Intent.Encounter, *Camp->Beast) ? R::Success : R::Blocked;
     }
     if (!Moves.Allows(Action == A::Wear || Action == A::Remove ? EGHMotion::Equip : EGHMotion::Interact))
         return R::Blocked;

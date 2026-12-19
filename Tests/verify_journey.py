@@ -1,5 +1,6 @@
 """逐例重启专用服和两个独立图形客户端，验证动作、营地、背包和建造。"""
 import argparse
+import math
 import os
 from pathlib import Path
 import re
@@ -14,7 +15,7 @@ import workspace
 
 JOURNEY = ("CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
            "Actions", "Mount", "BeastAI", "Guard", "MultiHit")
-PREVIOUS = ("Traversal", "PackActions", "Terrain", "FieldPack", "BlockBridge", "BlockRepair")
+PREVIOUS = ("Traversal", "PackActions", "Terrain", "FieldPack", "BlockBridge", "BlockRepair", "Wildlife")
 SINGLE_BUILDER = {"PlacementInput", "ContinuousPlacement", "DragWall"}
 FREE_BUILD = {"SnapPlacement": 5, "FreePlacement": 7, "MultiLevel": 15, "PlacementReplay": 13}
 BUILDING = {**FREE_BUILD, "ContinuousPlacement": 2, "DragWall": 9, "Impact": 6, "Tow": 5, "Platform": 6, "Building": 6, "Collapse": 8, "Footing": 5, "LateJoin": 8, "Joint": 6,
@@ -111,10 +112,65 @@ def verify_building(session, case):
     return case not in ("Joint", "PlacementReplay") or recovered == 1
 
 
+def verify_wildlife(session):
+    """按编号依次匹配权威轨迹。客户端可以跳过服务端采样，但是不能自行生成位置。"""
+    routes = {}
+    surfaces = set()
+    for actor in ("Server", "Client1", "Client2"):
+        data = (session / f"{actor}.log").read_text(encoding="utf-8", errors="replace")
+        surface = re.search(r"GalaxyHaven home ready: (radius=\d+m chunks=\d+ crc=\w+ mesh=\w+)", data)
+        if not surface:
+            return False
+        surfaces.add(surface[1])
+        if actor == "Server":
+            targets = re.findall(r"GalaxyHaven wildlife target=(\d+)", data)
+            if len(targets) != 1 or not 10 <= int(targets[0]) <= 20:
+                return False
+            count = int(targets[0])
+        elif f"NetworkWildlife OK count={count}" not in data:
+            return False
+        tracks = {}
+        for number, xyz in re.findall(r"Wildlife pose id=(\d+) xyz=([0-9.,-]+)", data):
+            tracks.setdefault(int(number), []).append(tuple(map(float, xyz.split(","))))
+        if set(tracks) != set(range(1, count + 1)):
+            print(actor, "野怪编号不完整", tracks.keys())
+            return False
+        if actor == "Server":
+            routes = tracks
+            # 本用例不改地形，不能靠重新选点或瞬移通过行走检查。坐标按毫米记录。
+            for number, points in routes.items():
+                if any(math.dist(points[0], route[0]) < 799.8 for i, route in routes.items() if i < number):
+                    print("野怪出生间距不足", number)
+                    return False
+                steps = list(map(math.dist, points, points[1:]))
+                if sum(steps) < 150 or max(steps) > 40:
+                    print("野怪未游荡或发生位置跳变", number)
+                    return False
+            continue
+        moving = 0
+        for number, points in tracks.items():
+            route = routes[number]
+            index = 0
+            for point in points:
+                while index < len(route) and math.dist(point, route[index]) > 1.2:
+                    index += 1
+                if index == len(route):
+                    print(actor, "野怪偏离服务端轨迹", number, point)
+                    return False
+            if sum(map(math.dist, points, points[1:])) > 150:
+                moving += 1
+        print(actor, "野怪总数", count, "行走超过 1.5 米", moving, flush=True)
+        if moving < count * .8:
+            return False
+    return len(surfaces) == 1
+
+
 def verify_peers(session, case):
     """确认两端承担不同角色，避免两端只走同一条分支也能通过。"""
     if case in BUILDING:
         return verify_building(session, case)
+    if case == "Wildlife":
+        return verify_wildlife(session)
     if case == "HomeReopen":
         server = (session / "Server.log").read_text(encoding="utf-8", errors="replace")
         expected = re.search(r"ServerReopen ready (rev=11 terrain=2 samples=[1-9]\d* surface=\w+)", server)
@@ -129,6 +185,8 @@ def verify_peers(session, case):
             peers.append(found.groups())
         return peers[0] == peers[1][::-1] and peers[0][0] != peers[0][1]
     roles = {
+        "WildCombat": (r"NetworkWildCombat OK attacker=(\d) hits=(\d+) hp=\d+ generation=2",
+                       [("0", "0"), ("1", "4")]),
         "Actions": (r"NetworkActions OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "4")]),
         "Mount": (r"NetworkMount OK driver=(\d)", ["0", "1"]),
         "BeastAI": (r"NetworkBeastAI OK first=(\d) hits=(\d+)", [("0", "0"), ("1", "6")]),
@@ -148,6 +206,19 @@ def verify_peers(session, case):
             print(actor, "缺少地表校验值")
             return False
         scenes.append(scene[1])
+        if case == "WildCombat" and actor == "Server":
+            bites = re.findall(r"Wild bite id=1 generation=1 hp=(\d+)", data)
+            if not bites or int(bites[-1]) >= 100:
+                print("未记录到野怪对玩家的伤害")
+                return False
+            hits = re.findall(r"Wild hit id=1 generation=1 applied=20 hp=(\d+) down=(\d)", data)
+            if hits != [("60", "0"), ("40", "0"), ("20", "0"), ("0", "1")]:
+                print("野怪受击序列错误", hits)
+                return False
+        if case == "WildCombat" and actor != "Server":
+            if not re.search(rf"NetworkWildCombat OK attacker=\d hits=\d+ hp={bites[-1]} generation=2", data):
+                print(actor, "目标玩家剩余生命与服务端不符", bites[-1])
+                return False
         if case in ("Guard", "MultiHit"):
             if actor == "Server":
                 if case == "Guard":
@@ -195,6 +266,7 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
     print(session, flush=True)
     processes = []
     server_tests = {"Server": SERVER, "TrainingServer": ("Server.TrainingFight",),
+                    "WildServer": ("Server.WildFight",),
                     "BuildingServer": BUILDING_SERVER}.get(case)
 
     def start(name, *flags):
@@ -225,6 +297,13 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
             flags.append("-ini:Game:[/Script/GalaxyHavenGameplay.GHGalaxyGameState]:BuildSettings=(LiftStepCm=18,MaxLiftSteps=4)")
         if case in JOURNEY:
             flags.append("-GHJourneyTest")
+        if case == "WildCombat":
+            flags.append("-GHWildCombatTest")
+        elif case in JOURNEY or case == "Wildlife":
+            # 营地伤害断言和纯游荡轨迹需要隔离随机袭击。
+            flags.append("-GHWildPeace")
+        if case == "Wildlife":
+            flags.append("-GHTraceWildlife")
         if case in ("TrainingServer", "Guard", "MultiHit"):
             flags.append("-GHCombatTraining")
         if case == "BlockRepair":
@@ -262,7 +341,7 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
                                 "-windowed", "-RenderOffscreen", "-ResX=1000", "-ResY=720",
                                 f"-GameUserSettingsIni={session / client}.ini", f"-ExecCmds={limit}Automation RunTests ^{test}$")
                 tests.append((path, test))
-                if case in ("LateJoin", "PlacementReplay") and client == "Client1":
+                if case in ("LateJoin", "PlacementReplay", "Wildlife") and client == "Client1":
                     deadline = time.monotonic() + 130
                     while time.monotonic() < deadline:
                         if path.exists() and f"Network{case} ready" in path.read_text(encoding="utf-8", errors="replace"):
@@ -341,7 +420,7 @@ if __name__ == "__main__":
     root = Path(os.environ.get("UE_ROOT", ROOT.parent / "UnrealEngine"))
     host = workspace.host_platform()
     binary = root / "Engine/Binaries" / host.name / host.editor
-    scenarios = ("Server", "TrainingServer", *JOURNEY, *PREVIOUS)
+    scenarios = ("Server", "TrainingServer", "WildServer", "WildCombat", *JOURNEY, *PREVIOUS)
     failed = []
     for case in args.cases or scenarios:
         if case not in (*scenarios, *BUILDING, "BuildingServer", "HomeReopen"):

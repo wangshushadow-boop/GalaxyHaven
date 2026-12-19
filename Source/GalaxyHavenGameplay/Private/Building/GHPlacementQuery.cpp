@@ -6,11 +6,10 @@ namespace GH::Building
 {
     namespace
     {
-        using namespace Geometry;
-
         // 命中空地时也沿用相邻地基的局部网格。仅看外圈八格，不跨空格吸附。
         static int32 SnapGround(const TArray<FPiece>& Pieces, FVector Point, FTransform& Floor, double MaxSnapDepth)
         {
+            using Geometry::Half;
             constexpr double FoundationSide = 2 * Half;
             double Best = DBL_MAX;
             int32 Anchor = 0;
@@ -63,14 +62,14 @@ namespace GH::Building
 
         FTransform FenceAt(FVector Start, FQuat Direction)
         {
-            return FTransform(Direction, Start + Direction.GetAxisX() * FenceHalf);
+            return FTransform(Direction, Start + Direction.GetAxisX() * Geometry::FenceHalf);
         }
 
         // 末端只给下一段提供方向与起点，每一段仍单独探地和承重。
         void ContinueFence(const FPiece& Host, FVector Hit, int32 Turns, FPiece& Out)
         {
             const int32 Sign = Host.Floor.InverseTransformPosition(Hit).X >= 0 ? 1 : -1;
-            const auto Start = Host.Floor.TransformPosition(FVector(Sign * FenceHalf,0.,0.));
+            const auto Start = Host.Floor.TransformPosition(FVector(Sign * Geometry::FenceHalf,0.,0.));
             const int32 Angle = Sign > 0 ? Turns : Turns + 12;
             Out.Floor = FenceAt(Start, Host.Floor.GetRotation() * FQuat(FVector::UpVector,Angle * UE_PI / 12));
             Out.GuideId = Host.Id;
@@ -79,7 +78,7 @@ namespace GH::Building
         double DecorRadius(int32 Rotation)
         {
             const double Angle = Rotation * UE_PI / 12;
-            return DecorHalf * (FMath::Abs(FMath::Cos(Angle)) + FMath::Abs(FMath::Sin(Angle)));
+            return Geometry::DecorHalf * (FMath::Abs(FMath::Cos(Angle)) + FMath::Abs(FMath::Sin(Angle)));
         }
 
         // 同一承载面的摆件中心、边线和墙内侧均可给出对齐线。单次只取一条，按编号消除等距歧义。
@@ -104,7 +103,7 @@ namespace GH::Building
                     if (FMath::IsNearlyEqual(Score, Best, .001) ? P.Id >= Out.GuideId : Score > Best) return;
                     if (P.Kind == EPart::Decor)
                     {
-                        const FVector Start = Out.Floor.TransformPosition(Local + FVector(0,0,DecorHalf));
+                        const FVector Start = Out.Floor.TransformPosition(Local + FVector(0,0,Geometry::DecorHalf));
                         FHitResult Obstruction;
                         if (World.LineTraceSingleByObjectType(Obstruction,Start,P.Pose().GetLocation(),
                             FCollisionObjectQueryParams(ECC_WorldDynamic)))
@@ -133,7 +132,7 @@ namespace GH::Building
                 {
                     const int32 A = P.Slot % 2;
                     if (FMath::Abs(Local[1-A]) <= P.Extent().Y)
-                        Offer(A,(P.Slot < 2 ? 1. : -1.) * (Seat - Wall::Thickness/2 - Radius));
+                        Offer(A,(P.Slot < 2 ? 1. : -1.) * (Geometry::Seat - Wall::Thickness/2 - Radius));
                 }
             }
             if (Out.GuideId)
@@ -145,6 +144,7 @@ namespace GH::Building
 
         bool FenceSeam(const FPiece& A, const FPiece& B)
         {
+            using Geometry::FenceHalf;
             const FVector X = A.Floor.GetUnitAxis(EAxis::X), Y = B.Floor.GetUnitAxis(EAxis::X);
             const FVector Up = A.Floor.GetUnitAxis(EAxis::Z);
             if (Up.Dot(B.Floor.GetUnitAxis(EAxis::Z)) < .99999) return false;
@@ -194,20 +194,20 @@ namespace GH::Building
         if (A.Kind == EPart::Decor || B.Kind == EPart::Decor)
         {
             const auto& Item = A.Kind == EPart::Decor ? A : B;
-            const auto& Side = A.Kind == EPart::Decor ? B : A;
-            if (Side.Kind != EPart::Wall) return false;
-            const double Distance = FMath::Abs(Side.Pose().InverseTransformPosition(Item.Pose().GetLocation()).X);
+            const auto& OtherPart = A.Kind == EPart::Decor ? B : A;
+            if (OtherPart.Kind != EPart::Wall) return false;
+            const double Distance = FMath::Abs(OtherPart.Pose().InverseTransformPosition(Item.Pose().GetLocation()).X);
             return Distance + InsetCm + UE_KINDA_SMALL_NUMBER >= Wall::Thickness/2 + DecorRadius(Item.Rotation);
         }
         if (A.Kind == EPart::Wall && B.Kind == EPart::Wall)
             return (A.Slot + B.Slot) % 2 != 0;
         const auto& Post = A.Kind == EPart::Post ? A : B;
-        const auto& Side = A.Kind == EPart::Post ? B : A;
+        const auto& OtherPart = A.Kind == EPart::Post ? B : A;
         if (Post.Kind != EPart::Post) return false;
-        if (Post.Slot >= 4) return Side.Kind == EPart::Beam && Post.Slot == Side.Slot + 4;
+        if (Post.Slot >= 4) return OtherPart.Kind == EPart::Beam && Post.Slot == OtherPart.Slot + 4;
         // 墙面只允许端部进入相邻角柱的接缝，不能横穿中柱。
-        return (Side.Kind == EPart::Wall || Side.Kind == EPart::Beam) &&
-            (Side.Slot == Post.Slot || Side.Slot == (Post.Slot+1)%4);
+        return (OtherPart.Kind == EPart::Wall || OtherPart.Kind == EPart::Beam) &&
+            (OtherPart.Slot == Post.Slot || OtherPart.Slot == (Post.Slot+1)%4);
     }
 
     EPlacement Plan(const UWorld& World, FVector Center, const TArray<FPiece>& Pieces,
