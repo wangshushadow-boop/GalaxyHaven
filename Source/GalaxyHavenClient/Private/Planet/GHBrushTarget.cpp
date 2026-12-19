@@ -1,4 +1,5 @@
 #include "Planet/SGHPlanetView.h"
+#include "Combat/GHImpactRouter.h"
 #include "Galaxy/GHChartStyle.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
@@ -56,7 +57,12 @@ int32 SGHPlanetView::OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const
 {
     DrawInstruments(Geo, Out, Layer);
     if (bWalking && bNetworkPlayer && !bBagOpen && !bCampOpen && !bBuilding)
+    {
         DrawWildlife(Geo, Out, Layer + 1);
+        if (Player.IsValid())
+            if (auto* FX = Player->GetWorld()->GetSubsystem<UGHImpactRouter>())
+                FX->Draw(*Player.Get(), Geo, Out, Layer + 2);
+    }
     if (MeleeId && IsMouseLook() && !bBuilding && Walker.IsValid()) DrawMelee(Geo, Out, Layer + 3);
     if (bWalking && (!bBagOpen || bPulling)) DrawTarget(Geo, Out, Layer + 3);
     return SCompoundWidget::OnPaint(Args, Geo, Clip, Out, Layer + 10, Style, Enabled);

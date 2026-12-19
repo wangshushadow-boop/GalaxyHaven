@@ -31,6 +31,11 @@ bool UGHActions::StartTraining(EGHMotion Move, AGHTrainingBeast& Beast)
         Frame.First = MultiHit.First;
         Frame.Second = MultiHit.Second;
     }
+    if (Active.Instance)
+    {
+        AdvanceMelee(Now(), true);
+        if (!Beast.Health()) return false;
+    }
     Publish(Frame);
     if (Move == EGHMotion::MultiHit)
     {
@@ -38,7 +43,7 @@ bool UGHActions::StartTraining(EGHMotion Move, AGHTrainingBeast& Beast)
         Swing.Life = LifeId;
         Swing.Rules = MultiHit;
         Swing.Targets.Add(FSwingTarget{&Beast, Beast.Encounter()});
-        SetComponentTickEnabled(true);
+        RefreshTickEnabled();
     }
     Pawn.Hands().StopUse();
     return true;
@@ -49,6 +54,7 @@ void UGHActions::InterruptForEvade()
 {
     if (!GetOwner()->HasAuthority()) return;
     if (Swing.Serial) AdvanceSwing();
+    if (Active.Instance) AdvanceMelee(Now(), true);
     Clear();
 }
 
@@ -92,7 +98,7 @@ void UGHActions::AdvanceSwing()
     if (End == Rules.DurationMs)
     {
         Swing = {};
-        SetComponentTickEnabled(false);
+        RefreshTickEnabled();
     }
 }
 
@@ -111,6 +117,11 @@ bool UGHActions::TrySegment(FSwingTarget& Target, uint32 Segment)
     Target.HitMask |= Bit;
     UE_LOG(LogTemp, Display, TEXT("Training multi life=%d serial=%d encounter=%d segment=%u applied=%d hp=%d down=%d"),
         LifeId, Swing.Serial, Target.Encounter, Segment, Result.hit.applied, Result.hit.after.hp, Result.hit.downed_now);
+    auto Event = FGHImpactEvent::Contact(Pawn, *Beast, EGHImpactSource::Practice, Beast->GetActorLocation(),
+        (Pawn.GetActorLocation() - Beast->GetActorLocation()).GetSafeNormal());
+    Event.Segment = uint8(Segment);
+    Event.Damage(Result.hit);
     Beast->HitBy(Pawn, Result.hit);
+    PublishImpact(Event);
     return true;
 }

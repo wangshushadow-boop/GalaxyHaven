@@ -471,6 +471,11 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                     .Text_Lambda([this]
                     {
                         using GH::Pack::EEntry;
+                        if (bNetworkPlayer && IsMouseLook() && Walker.IsValid() &&
+                            GH::Planet::CanMelee(Walker->HeldItem()) && !Walker->Mount().IsMounted())
+                        {
+                            if (FPlatformTime::Seconds() < MeleeNoticeUntil) return MeleeNotice;
+                        }
                         switch (HeldEntry())
                         {
                         case EEntry::Dig: return INVTEXT("左键 挖掘    X 收起");

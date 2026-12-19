@@ -37,7 +37,8 @@ private:
     bool Place(FWalker& Walker, int32 Index, const APawn* Near);
     bool Clear(const FVector& Point, const AGHWildBeast* Self, double Spacing) const;
     void Walk(FWalker& Walker);
-    bool Step(FWalker& Walker, FVector Forward, double Stride);
+    bool Step(FWalker& Walker, FVector Forward, double Stride, bool bPush = false);
+    bool AdvancePush(FWalker& Walker, double Now);
     bool Approach(FWalker& Walker, FVector Goal, double Stride);
     void Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*> Players);
 

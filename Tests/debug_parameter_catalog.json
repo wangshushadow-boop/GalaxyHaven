@@ -1651,7 +1651,7 @@
       "unit": "ms",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
@@ -1666,7 +1666,7 @@
       "unit": "ms",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
@@ -1681,7 +1681,7 @@
       "unit": "ms",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
@@ -1696,7 +1696,7 @@
       "unit": "ms",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeCancel",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
@@ -1711,8 +1711,9 @@
       "unit": "ms",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeInput",
       "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
       ]
     },
@@ -1724,8 +1725,9 @@
       "unit": "ms",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeInput",
       "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
@@ -1738,8 +1740,9 @@
       "unit": "ms",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeInput",
       "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
@@ -1752,8 +1755,9 @@
       "unit": "ms",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeInput",
       "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
@@ -1766,8 +1770,9 @@
       "unit": "ms",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeInput",
       "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
@@ -1780,8 +1785,9 @@
       "unit": "ms",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeInput",
       "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
@@ -1794,8 +1800,9 @@
       "unit": "ms",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeInput",
       "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
@@ -1808,8 +1815,9 @@
       "unit": "点",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeInput",
       "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
       ]
     },
@@ -1821,8 +1829,9 @@
       "unit": "点",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeInput",
       "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
       ]
     },
@@ -1834,8 +1843,9 @@
       "unit": "点",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeInput",
       "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
       ]
     },
@@ -1847,7 +1857,7 @@
       "unit": "点",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
@@ -1861,7 +1871,7 @@
       "unit": "ms",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
@@ -1875,9 +1885,10 @@
       "unit": "级",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeInput",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
+        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
     {
@@ -1888,10 +1899,23 @@
       "unit": "级",
       "policy": "按下时",
       "definition": "GHCombatParams.inl",
-      "scenario": "Actions",
+      "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "MeleeNoticeMs",
+      "key": "Melee.NoticeMs",
+      "label": "近战提示时长",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHCombatParams.inl",
+      "scenario": "MeleeCancel",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
       ]
     },
     {
@@ -2724,7 +2748,7 @@
       "definition": "GHAnimationParams.inl",
       "scenario": "DebugAnimation",
       "consumers": [
-        "GalaxyHavenClient/Private/Animation/GHCombatPose.cpp",
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp",
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp"
       ]
     },
@@ -2910,7 +2934,7 @@
       "definition": "GHAnimationParams.inl",
       "scenario": "DebugAnimation",
       "consumers": [
-        "GalaxyHavenClient/Private/Animation/GHCombatPose.cpp",
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp",
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp"
       ]
     },
@@ -3323,7 +3347,7 @@
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenClient/Private/Planet/GHFlightHUD.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
       ]
     },
     {
@@ -3428,6 +3452,802 @@
       "scenario": "ArcheryParty",
       "consumers": [
         "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp"
+      ]
+    },
+    {
+      "id": "TapContactBeginMs",
+      "key": "Melee.TapContactBeginMs",
+      "label": "普通前两击接触起点",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp",
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "TapContactEndMs",
+      "key": "Melee.TapContactEndMs",
+      "label": "普通前两击接触终点",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "ThirdContactBeginMs",
+      "key": "Melee.ThirdContactBeginMs",
+      "label": "第三击接触起点",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "ThirdContactEndMs",
+      "key": "Melee.ThirdContactEndMs",
+      "label": "第三击接触终点",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "LightContactBeginMs",
+      "key": "Melee.LightContactBeginMs",
+      "label": "轻蓄接触起点",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "LightContactEndMs",
+      "key": "Melee.LightContactEndMs",
+      "label": "轻蓄接触终点",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "HeavyContactBeginMs",
+      "key": "Melee.HeavyContactBeginMs",
+      "label": "重击接触起点",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "HeavyContactEndMs",
+      "key": "Melee.HeavyContactEndMs",
+      "label": "重击接触终点",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "FullContactBeginMs",
+      "key": "Melee.FullContactBeginMs",
+      "label": "满蓄接触起点",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "FullContactEndMs",
+      "key": "Melee.FullContactEndMs",
+      "label": "满蓄接触终点",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "SwordOffsetMs",
+      "key": "Melee.SwordOffsetMs",
+      "label": "剑击接触偏移",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "FistReachCm",
+      "key": "Melee.FistReachCm",
+      "label": "拳触及距离",
+      "domain": "Melee",
+      "unit": "cm",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp",
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
+      ]
+    },
+    {
+      "id": "FistHalfAngleDeg",
+      "key": "Melee.FistHalfAngleDeg",
+      "label": "拳扇区半角",
+      "domain": "Melee",
+      "unit": "度",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
+      ]
+    },
+    {
+      "id": "SwordReachCm",
+      "key": "Melee.SwordReachCm",
+      "label": "剑触及距离",
+      "domain": "Melee",
+      "unit": "cm",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp",
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
+      ]
+    },
+    {
+      "id": "SwordHalfAngleDeg",
+      "key": "Melee.SwordHalfAngleDeg",
+      "label": "剑扇区半角",
+      "domain": "Melee",
+      "unit": "度",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
+      ]
+    },
+    {
+      "id": "TrainingRadiusCm",
+      "key": "Melee.TrainingRadiusCm",
+      "label": "训练兽接触半径",
+      "domain": "Melee",
+      "unit": "cm",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
+      ]
+    },
+    {
+      "id": "WildRadiusCm",
+      "key": "Melee.WildRadiusCm",
+      "label": "野怪接触半径",
+      "domain": "Melee",
+      "unit": "cm",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
+      ]
+    },
+    {
+      "id": "OriginHeightCm",
+      "key": "Melee.OriginHeightCm",
+      "label": "近战原点偏高",
+      "domain": "Melee",
+      "unit": "cm",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
+      ]
+    },
+    {
+      "id": "HeightToleranceCm",
+      "key": "Melee.HeightToleranceCm",
+      "label": "近战允许高差",
+      "domain": "Melee",
+      "unit": "cm",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
+      ]
+    },
+    {
+      "id": "WeakStaggerMs",
+      "key": "Melee.WeakStaggerMs",
+      "label": "弱档硬直",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
+      ]
+    },
+    {
+      "id": "MidStaggerMs",
+      "key": "Melee.MidStaggerMs",
+      "label": "中档硬直",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
+      ]
+    },
+    {
+      "id": "StrongStaggerMs",
+      "key": "Melee.StrongStaggerMs",
+      "label": "强档硬直",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
+      ]
+    },
+    {
+      "id": "WeakPushCm",
+      "key": "Melee.WeakPushCm",
+      "label": "弱档击退",
+      "domain": "Melee",
+      "unit": "cm",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
+      ]
+    },
+    {
+      "id": "MidPushCm",
+      "key": "Melee.MidPushCm",
+      "label": "中档击退",
+      "domain": "Melee",
+      "unit": "cm",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
+      ]
+    },
+    {
+      "id": "StrongPushCm",
+      "key": "Melee.StrongPushCm",
+      "label": "强档击退",
+      "domain": "Melee",
+      "unit": "cm",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
+      ]
+    },
+    {
+      "id": "ControlGuardMs",
+      "key": "Melee.ControlGuardMs",
+      "label": "硬直后保护",
+      "domain": "Melee",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
+      ]
+    },
+    {
+      "id": "PushStepCm",
+      "key": "Melee.PushStepCm",
+      "label": "击退安全步长",
+      "domain": "Melee",
+      "unit": "cm",
+      "policy": "按下时",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp"
+      ]
+    },
+    {
+      "id": "WeakStopMs",
+      "key": "Feedback.WeakStopMs",
+      "label": "弱档顿帧",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "MidStopMs",
+      "key": "Feedback.MidStopMs",
+      "label": "中档顿帧",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "StrongStopMs",
+      "key": "Feedback.StrongStopMs",
+      "label": "强档顿帧",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "VictimStopScale",
+      "key": "Feedback.VictimStopScale",
+      "label": "受击停留比例",
+      "domain": "Presentation",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "WeakShakeDeg",
+      "key": "Feedback.WeakShakeDeg",
+      "label": "弱档镜头角度",
+      "domain": "Presentation",
+      "unit": "度",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "MidShakeDeg",
+      "key": "Feedback.MidShakeDeg",
+      "label": "中档镜头角度",
+      "domain": "Presentation",
+      "unit": "度",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "StrongShakeDeg",
+      "key": "Feedback.StrongShakeDeg",
+      "label": "强档镜头角度",
+      "domain": "Presentation",
+      "unit": "度",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "WeakShakeMs",
+      "key": "Feedback.WeakShakeMs",
+      "label": "弱档镜头回正",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "MidShakeMs",
+      "key": "Feedback.MidShakeMs",
+      "label": "中档镜头回正",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "StrongShakeMs",
+      "key": "Feedback.StrongShakeMs",
+      "label": "强档镜头回正",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "ShakeScale",
+      "key": "Feedback.ShakeScale",
+      "label": "镜震系数",
+      "domain": "Presentation",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "FlashScale",
+      "key": "Feedback.FlashScale",
+      "label": "闪光系数",
+      "domain": "Presentation",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactEffects.cpp"
+      ]
+    },
+    {
+      "id": "SwordForwardPeak",
+      "key": "Feedback.SwordForwardPeak",
+      "label": "正向剑路接触相位",
+      "domain": "Presentation",
+      "unit": "比例",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/GHToolPose.cpp"
+      ]
+    },
+    {
+      "id": "SwordReversePeak",
+      "key": "Feedback.SwordReversePeak",
+      "label": "反向剑路接触相位",
+      "domain": "Presentation",
+      "unit": "比例",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/GHToolPose.cpp"
+      ]
+    },
+    {
+      "id": "FlinchDeg",
+      "key": "Feedback.FlinchDeg",
+      "label": "野怪后仰上限",
+      "domain": "Presentation",
+      "unit": "度",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHBeastView.cpp"
+      ]
+    },
+    {
+      "id": "LiftCm",
+      "key": "Feedback.LiftCm",
+      "label": "重击抬升",
+      "domain": "Presentation",
+      "unit": "cm",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHBeastView.cpp"
+      ]
+    },
+    {
+      "id": "FreshMs",
+      "key": "Feedback.FreshMs",
+      "label": "顿帧有效期",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "ExpireMs",
+      "key": "Feedback.ExpireMs",
+      "label": "反馈过期",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "TrailMs",
+      "key": "Feedback.TrailMs",
+      "label": "剑轨寿命",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactEffects.cpp"
+      ]
+    },
+    {
+      "id": "BurstMs",
+      "key": "Feedback.BurstMs",
+      "label": "命中闪光寿命",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "NumberMs",
+      "key": "Feedback.NumberMs",
+      "label": "飘字寿命",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "EffectScale",
+      "key": "Feedback.EffectScale",
+      "label": "接触特效倍率",
+      "domain": "Presentation",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "NumberRiseCm",
+      "key": "Feedback.NumberRiseCm",
+      "label": "飘字上升",
+      "domain": "Presentation",
+      "unit": "cm",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "DrawRangeCm",
+      "key": "Feedback.DrawRangeCm",
+      "label": "反馈绘制范围",
+      "domain": "Presentation",
+      "unit": "cm",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactEffects.cpp"
+      ]
+    },
+    {
+      "id": "SwingVolume",
+      "key": "Audio.SwingVolume",
+      "label": "挥击音量",
+      "domain": "Audio",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactAudio.cpp"
+      ]
+    },
+    {
+      "id": "ContactVolume",
+      "key": "Audio.ContactVolume",
+      "label": "命中音量",
+      "domain": "Audio",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactAudio.cpp"
+      ]
+    },
+    {
+      "id": "GuardVolume",
+      "key": "Audio.GuardVolume",
+      "label": "格挡音量",
+      "domain": "Audio",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactAudio.cpp"
+      ]
+    },
+    {
+      "id": "WeakHitPitch",
+      "key": "Audio.WeakHitPitch",
+      "label": "弱档命中音高",
+      "domain": "Audio",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactAudio.cpp"
+      ]
+    },
+    {
+      "id": "MidHitPitch",
+      "key": "Audio.MidHitPitch",
+      "label": "中档命中音高",
+      "domain": "Audio",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactAudio.cpp"
+      ]
+    },
+    {
+      "id": "StrongHitPitch",
+      "key": "Audio.StrongHitPitch",
+      "label": "强档命中音高",
+      "domain": "Audio",
+      "unit": "倍",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactAudio.cpp"
+      ]
+    },
+    {
+      "id": "HitVoices",
+      "key": "Audio.HitVoices",
+      "label": "命中并发声道",
+      "domain": "Audio",
+      "unit": "路",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactAudio.cpp"
+      ]
+    },
+    {
+      "id": "InspectShot",
+      "key": "Feedback.InspectShot",
+      "label": "命中回看（1 最新，0 关）",
+      "domain": "Presentation",
+      "unit": "条",
+      "policy": "本机",
+      "definition": "GHHitFeedbackParams.inl",
+      "scenario": "HitDebug",
+      "consumers": [
+        "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
       ]
     }
   ],

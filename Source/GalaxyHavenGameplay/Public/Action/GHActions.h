@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Combat/GHTrainingRules.h"
+#include "Combat/GHMeleeContact.h"
 #include "GHActions.generated.h"
 
 class AGHPlanetCharacter;
@@ -54,6 +55,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHChargeTiming
 struct FGHPressRules
 {
     FGHChargeTiming Timing;
+    FGHMeleeRules Melee;
+    int32 Life = 0;
     int32 BufferMs = 220;
     int32 StrikeMs = 450, StrikeEvadeMs = 180, ComboOpenMs = 300, ComboCloseMs = 580;
     int32 HeavyDurationMs = 650, HeavyEvadeMs = 360;
@@ -82,6 +85,13 @@ struct GALAXYHAVENGAMEPLAY_API FGHActionFrame
     // 帧版本会随输入缓存更新。启动序号与来源按压只在真正换招时写入。
     UPROPERTY() int32 Instance = 0;
     UPROPERTY() int32 OriginPress = 0;
+    // 普通近战只复制本次出手的有效窗和切平面朝向。后续输入不得覆盖这些字段。
+    UPROPERTY() uint8 Tier = 0;
+    UPROPERTY() bool bSword = false;
+    UPROPERTY() int32 BeginMs = 0;
+    UPROPERTY() int32 EndMs = 0;
+    UPROPERTY() FVector_NetQuantizeNormal StrikeDirection = FVector::ZeroVector;
+    UPROPERTY() FVector_NetQuantizeNormal StrikeUp = FVector::ZeroVector;
     UPROPERTY() int64 StartedMs = 0;
     UPROPERTY() int32 ParryMs = 0;
     UPROPERTY() FIntPoint First = FIntPoint::ZeroValue;
@@ -145,16 +155,24 @@ public:
     void Clear();
 
     // 本地表现预测不改写服务器帧、体力、伤害或库存。
-    void Predict(EGHAction Command, int32 Request);
+    void Predict(EGHAction Command, int32 Request, int32 PressId);
     void Resolve(int32 Request, const FGHActionFrame& Frame);
     bool IsPredicting() const { return PredictionId > 0; }
     void Input(EGHMotion Move);
     bool HasBuffer() const;
     void ClearBuffer();
 
+    void PublishImpact(FGHImpactEvent Event);
+    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnImpact, AGHPlanetCharacter&, const FGHImpactEvent&);
+    static FOnImpact Impact;
+
 private:
     friend class FGHTrainingTest;
+    friend class FGHMeleeContactTest;
     friend class AGHPlanetCharacter;
+    int64 ImpactSequence = 0;
+    UFUNCTION(Client, Reliable) void ClientImpact(const FGHImpactEvent& Event);
+    UFUNCTION(NetMulticast, Unreliable) void MulticastImpact(const FGHImpactEvent& Event);
     UPROPERTY(Replicated) int32 LifeId = 1;
     UPROPERTY(Replicated) FGHCounterReport Counter;
     int32 Poise = INDEX_NONE;
@@ -190,6 +208,21 @@ private:
     FGHPressRules PressRules, QueuedRules;
     bool bExecutingQueued = false;
     void Publish(const FGHActionFrame& Frame);
+    // 动作时钟和窗口只读同一 Instance 的 Authoritative，不能读取后来覆盖的 PressRules。
+    struct FActiveMelee
+    {
+        int32 Instance = 0, Life = 0, Encounter = 0, Power = 0;
+        int64 ProgressMs = 0;
+        TWeakObjectPtr<AGHBeast> Target;
+        FGHMeleeShape Shape;
+        FGHMeleeControl Control;
+    };
+    FActiveMelee Active;
+    bool bCommittingMelee = false;
+    bool TryStartMelee(AGHBeast& Beast, EGHMotion Move);
+    void AdvanceMelee(int64 Time, bool bInterrupt = false);
+    void CancelMelee(EGHMissReason Reason);
+    void RefreshTickEnabled();
     void TickMelee();
     EGHMotion Buffered = EGHMotion::Idle;
     int64 Expires = 0;

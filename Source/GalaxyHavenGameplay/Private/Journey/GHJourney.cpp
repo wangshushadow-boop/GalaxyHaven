@@ -57,6 +57,7 @@ int32 UGHJourney::Send(EGHAction Action, int32 PressId, AGHWildBeast* Wild)
             FirstPawnRequest = Sent.Id;
             ChargeRequest = 0;
             ChargeTarget.Reset();
+            ChargeTraining.Reset();
             ChargeEncounter = ChargeLife = 0;
         }
         if (Action == EGHAction::Guard || Action == EGHAction::MultiHit)
@@ -69,6 +70,7 @@ int32 UGHJourney::Send(EGHAction Action, int32 PressId, AGHWildBeast* Wild)
         {
             ChargeRequest = Sent.Id;
             ChargeTarget = Wild;
+            ChargeTraining = !Wild && Sent.Encounter ? Journal.Camp->Beast.Get() : nullptr;
             ChargeEncounter = Wild ? Wild->Encounter() : Sent.Encounter;
             ChargeLife = Pawn->Actions().Life();
         }
@@ -76,11 +78,13 @@ int32 UGHJourney::Send(EGHAction Action, int32 PressId, AGHWildBeast* Wild)
         {
             Sent.Fighter = Pawn;
             Sent.WildTarget = ChargeTarget.Get();
+            Sent.TrainingTarget = ChargeTraining.Get();
             Sent.Encounter = ChargeEncounter;
             Sent.Life = ChargeLife;
         }
-        if (Action == EGHAction::ReleaseCharge || Action == EGHAction::CancelCharge) Sent.ChargeId = PressId ? PressId : ChargeRequest;
-        Pawn->Actions().Predict(Action, Sent.Id);
+        if (Action == EGHAction::ReleaseCharge || Action == EGHAction::CancelCharge)
+            Sent.ChargeId = PressId ? PressId : ChargeRequest;
+        Pawn->Actions().Predict(Action, Sent.Id, Sent.ChargeId);
     }
     ServerAct(Sent);
     return Sent.Id;

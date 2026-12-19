@@ -190,7 +190,7 @@ bool UGHWildlife::Place(FWalker& Walker, int32 Index, const APawn* Near)
 }
 
 // 游荡、追击和回程都沿当地切平面前进，每一步使用实际地表和前方碰撞。
-bool UGHWildlife::Step(FWalker& Walker, FVector Forward, double Stride)
+bool UGHWildlife::Step(FWalker& Walker, FVector Forward, double Stride, bool bPush)
 {
     auto& Beast = *Walker.Beast.Get();
     const FVector Start = Beast.GetActorLocation();
@@ -202,11 +202,41 @@ bool UGHWildlife::Step(FWalker& Walker, FVector Forward, double Stride)
     const double Limit = FMath::Square(GH::Debug::Read(GetWorld(), EGHParam::WildLeash));
     if (FVector::DistSquared(Next, Walker.Home) > FMath::Max(Limit, FVector::DistSquared(Start, Walker.Home)) ||
         !Clear(Next, &Beast, 210.) ||
-        GetWorld()->SweepTestByChannel(Start, Next + Forward * 40., FQuat::Identity, ECC_Pawn,
+        GetWorld()->SweepTestByChannel(Start, bPush ? Next : Next + Forward * 40., FQuat::Identity, ECC_Pawn,
             FCollisionShape::MakeSphere(Clearance), FCollisionQueryParams(SCENE_QUERY_STAT(WildStep), true)))
         return false;
-    Beast.SetActorLocationAndRotation(Next, FRotationMatrix::MakeFromZX(NextUp, Forward).ToQuat());
+    const FVector Facing = bPush ? Beast.GetActorForwardVector() : Forward;
+    Beast.SetActorLocationAndRotation(Next, FRotationMatrix::MakeFromZX(NextUp, Facing).ToQuat());
     return true;
+}
+
+// 按累计进度补齐本步。首个 AI 更新跨过整个硬直时也只移动一次。
+bool UGHWildlife::AdvancePush(FWalker& Walker, double Now)
+{
+    auto& Beast = *Walker.Beast.Get();
+    auto& Push = Beast.Push;
+    if (!Beast.StaggerUntil || Push.Encounter != Beast.Encounter()) return false;
+    const double T = FMath::Clamp((Now - Push.Started) / (Beast.StaggerUntil - Push.Started), 0., 1.);
+    const double Goal = Push.Distance * T * (2. - T);
+    while (Goal - Push.Moved > UE_KINDA_SMALL_NUMBER)
+    {
+        const FVector Up = (Beast.GetActorLocation() - HomeCenter).GetSafeNormal();
+        const FVector Direction = FVector::VectorPlaneProject(Push.Direction, Up).GetSafeNormal();
+        const double Length = FMath::Min(Push.Step, Goal - Push.Moved);
+        if (Direction.IsNearlyZero() || !Step(Walker, Direction, Length, true))
+        {
+            UE_LOG(LogTemp, Verbose, TEXT("GHControl blocked id=%d moved=%.1f"), Beast.GetNumber(), Push.Moved);
+            Push.Distance = 0.;
+            break;
+        }
+        Push.Moved += Length;
+    }
+    if (Now < Beast.StaggerUntil) return true;
+    UE_LOG(LogTemp, Verbose, TEXT("GHControl end id=%d moved=%.1f elapsed=%.3f"),
+        Beast.GetNumber(), Push.Moved, Now - Push.Started);
+    Beast.StaggerUntil = 0.;
+    Beast.ForceNetUpdate();
+    return false;
 }
 
 bool UGHWildlife::Approach(FWalker& Walker, FVector Goal, double Stride)
@@ -318,6 +348,11 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
         return;
     }
 
+    if (Beast.StaggerUntil)
+    {
+        if (AdvancePush(Walker, Now)) return;
+        Here = Beast.GetActorLocation();
+    }
     const FVector ToPlayer = Target->GetActorLocation() - Here;
     const bool bVisible = Beast.HasSight(*Target, LoseRange);
     if (Beast.Phase() == Phase::Windup)

@@ -30,3 +30,4 @@ GH_PARAM(NetLoss, TEXT("Network.OutLossPct"), TEXT("本端模拟丢包率"), TEX
 #include "Debug/GHArcheryParams.inl"
 #include "Debug/GHWildArcheryParams.inl"
 #include "Debug/GHTrainingArcheryParams.inl"
+#include "Debug/GHHitFeedbackParams.inl"

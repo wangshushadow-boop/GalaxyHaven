@@ -1,4 +1,5 @@
 #include "Debug/Inspect/SGHDebugInspect.h"
+#include "Combat/GHImpactRouter.h"
 #include "Debug/GHDebugInspect.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/LineBatchComponent.h"
@@ -91,6 +92,7 @@ public:
         if (bCombo) Line(M.ComboOpenMs,M.ComboCloseMs,13,13,FLinearColor(.13f,.86f,.72f),7.f);
         if (M.EvadeFromMs>0) Line(M.EvadeFromMs,M.DurationMs,24,24,FLinearColor(.22f,.6f,1.f),7.f);
         const FLinearColor Contact(1.f,.64f,.18f);
+        if (M.EndMs>M.BeginMs) Line(M.BeginMs,M.EndMs,13,13,Contact,7.f);
         if (M.Motion==EGHMotion::MultiHit)
         {
             Line(M.First.X,M.First.Y,13,13,Contact,7.f);
@@ -237,6 +239,11 @@ void SGHDebugInspect::DescribePose(const UGHDebugTuning& Store)
     Details+=FString::Printf(TEXT("\n姿态   %s / %s    %s   帧 #%d   实例 #%d   段 %d   %s   权重 %.2f   相位 %.2f   纠偏 %+.1f ms"),
         Bases[int32(Trace.Plan.Base)],Layers[int32(Trace.Plan.Upper)],View.bPredicted ? TEXT("预测") : TEXT("确认"),
         M.Serial,M.Instance,M.Combo,*Trace.Clip.ToString(),Trace.Weight,Trace.Phase,Trace.CorrectionMs);
+    if (M.EndMs>M.BeginMs)
+        Details+=FString::Printf(TEXT("\n%s   档位 %d   橙色接触 [%d, %d) ms   按压 #%d"),
+            M.bSword?TEXT("剑"):TEXT("拳"),M.Tier,M.BeginMs,M.EndMs,M.OriginPress);
+    if (Selected.IsValid())
+        if (auto* FX=Selected->GetWorld()->GetSubsystem<UGHImpactRouter>()) Details+=TEXT("\n")+FX->Summary();
     if (!Trace.Reason.IsNone()) Details+=FString::Printf(TEXT("   分支 %s"),*Trace.Reason.ToString());
     if (M.Motion==EGHMotion::Strike || M.Motion==EGHMotion::Heavy)
         Details+=Trace.Clip==TEXT("ProceduralCombat") ? TEXT("   出拳幅度生效") : TEXT("   序列不使用程序出拳幅度");

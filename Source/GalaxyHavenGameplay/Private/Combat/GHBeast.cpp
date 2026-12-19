@@ -3,6 +3,7 @@
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHWildBeast.h"
 #include <gametools/combat/strike.hpp>
 
 AGHBeast::AGHBeast()
@@ -23,21 +24,23 @@ bool AGHBeast::HasSight(const AGHPlanetCharacter& Character, double Range) const
 {
     if (!Character.IsPlayerControlled() || Character.Health() <= 0 || Character.GetWorld() != GetWorld() ||
         FVector::DistSquared(Character.GetActorLocation(), GetActorLocation()) > FMath::Square(Range)) return false;
-    const FCollisionQueryParams Query(SCENE_QUERY_STAT(BeastSight), true, &Character);
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(BeastSight), true, &Character);
+    Query.AddIgnoredActor(this);
     const FVector Eye = Character.GetActorLocation() + Character.GetActorUpVector() * 50.;
     return !GetWorld()->LineTraceTestByChannel(Eye, GetActorLocation(), ECC_Visibility, Query);
 }
 
-bool AGHPlanetCharacter::TryAttack(AGHBeast* Target, int32 Power)
+bool AGHPlanetCharacter::CommitMelee(AGHBeast& Target, int32 Power, FGHImpactEvent& Event,
+    const FGHMeleeControl& Control)
 {
-    if (!HasAuthority() || !IsValid(Target) || !Target->Health() ||
-        GetTraversal() != EGHTraversal::None || Power <= 0 ||
-        !CanStrike(Power) || !Target->CanReach(*this)) return false;
+    if (!HasAuthority() || Power <= 0 || Target.Health() <= 0) return false;
     using namespace gametools::combat;
     const DamagePart Parts[]{{Power}};
-    const auto Hit = resolve_strike({Parts}, {Target->Health()});
+    const auto Hit = resolve_strike({Parts}, {Target.Health()});
     if (Hit.status != HitStatus::Success) return false;
-    OnStrike(Power);
-    Target->HitBy(*this, Hit);
+    Event.Damage(Hit);
+    Target.HitBy(*this, Hit);
+    if (Hit.applied > 0 && !Hit.downed_now)
+        if (auto* Wild = Cast<AGHWildBeast>(&Target)) Wild->TryApplyMeleeReaction(*this, Control);
     return true;
 }

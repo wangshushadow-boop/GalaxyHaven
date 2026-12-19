@@ -60,7 +60,6 @@ public:
     int64 DashCooldownMs() const;
     bool LearnDash();
     bool TryDash();
-    bool TryAttack(AGHBeast* Target, int32 Power = 20);
     UGHActions& Actions() const { return *ActionState; }
     UGHMountComponent& Mount() const { return *Vehicle; }
     void CancelActions();
@@ -72,6 +71,8 @@ public:
     float DebugSprint() const { return SprintOverride; }
     void SetAiming(bool bAim);
     void RequestRoll(bool bEnable);
+    bool HasPendingRoll() const;
+    float RollCooldown() const;
     float GetTraversalDuration() const;
     EGHTraversal GetTraversal(float* Phase = nullptr) const;
     GH::Planet::EBrushResult TraceBrush(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim, FHitResult& Hit) const;
@@ -142,8 +143,8 @@ private:
     FTransform LandingPose;
     FTimerHandle RecoveryTimer;
     FTimerHandle ReturnTimer;
-    bool CanStrike(int32 Power) const;
-    void OnStrike(int32 Power);
+    friend class UGHActions;
+    bool CommitMelee(AGHBeast& Target, int32 Power, FGHImpactEvent& Event, const FGHMeleeControl& Control);
     UPROPERTY() TObjectPtr<UGHActions> ActionState;
     UPROPERTY() TObjectPtr<UGHMountComponent> Vehicle;
 

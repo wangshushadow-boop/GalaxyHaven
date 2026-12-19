@@ -1,0 +1,188 @@
+#include "Combat/GHMeleeContact.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Combat/GHTrainingBeast.h"
+#include "Components/BoxComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
+#include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHWildBeast.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHMeleeContactTest, "GalaxyHaven.Server.MeleeContact",
+    EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHMeleeContactTest::RunTest(const FString&)
+{
+    UWorld* World = nullptr;
+    for (const auto& Context : GEngine->GetWorldContexts())
+        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer)
+        {
+            World = Context.World();
+            break;
+        }
+    if (!TestNotNull(TEXT("需要专用服世界"), World)) return false;
+
+    using namespace GH::Melee;
+    using R = EGHMissReason;
+    FGHMeleeRules Fist, Sword;
+    Fist.Read(World, false);
+    Sword.Read(World, true);
+    TestTrue(TEXT("五种接触窗口和三档打断资格"),
+        Fist.Window(0, 1) == FIntPoint(90, 145) && Fist.Window(0, 2) == Fist.Window(0, 1) &&
+        Fist.Window(0, 3) == FIntPoint(115, 170) && Fist.Window(1, 0) == FIntPoint(135, 210) &&
+        Fist.Window(2, 0) == FIntPoint(170, 250) && Fist.Window(3, 0) == FIntPoint(200, 300) &&
+        !Fist.Control(0, 1).bInterrupt && Fist.Control(0, 3).bInterrupt && !Fist.Control(1, 0).bInterrupt &&
+        Fist.Control(2, 0).bInterrupt && Fist.Control(3, 0).bInterrupt);
+
+    for (const FVector& Up : {FVector::UpVector, FVector::ForwardVector, -FVector::UpVector})
+    {
+        const FVector Center = GH::Planet::HomeCenter + Up * 30000.;
+        const FVector Dir = FVector::RightVector;
+        const auto Check = [&](const FGHMeleeShape& Shape, double Distance, double Height, double Angle)
+        {
+            const FVector Target = Center + Up * Height + Dir.RotateAngleAxis(Angle, Up) * Distance;
+            return Probe(Shape, Center, Up, Dir, Target, Shape.WildRadiusCm);
+        };
+        TestTrue(TEXT("相对球面高度、角度、距离的边界与外侧"),
+            Check(Fist.Shape, 170., 100., 0.).Reason == R::None &&
+            Check(Fist.Shape, 171., 99., 0.).Reason == R::Range &&
+            Check(Fist.Shape, 169., -101., 0.).Reason == R::Height &&
+            Check(Fist.Shape, 169., 99., 38.).Reason == R::None &&
+            Check(Fist.Shape, 169., 99., -39.).Reason == R::Angle &&
+            Check(Fist.Shape, 169., 99., 180.).Reason == R::Angle);
+        const auto Edge = Check(Sword.Shape, 230., 0., 0.);
+        TestTrue(TEXT("剑身更长，半径只计算一次，重叠和无效方向分别处理"),
+            Edge.Reason == R::None && Edge.Point.Equals(Center + Dir * 185.) && Edge.Normal.Equals(-Dir) &&
+            Check(Sword.Shape, 231., 0., 0.).Reason == R::Range &&
+            Check(Sword.Shape, 0., 0., 0.).Normal.Equals(-Dir) &&
+            Probe(Fist.Shape, Center, Up, FVector::ZeroVector, Center, 45.).Reason == R::Invalid);
+    }
+
+    // 固定服务器时钟，模拟真实角色和兽在两次组件更新间移动。双方都走 Press / Release。
+    const FVector Origin = GH::Planet::HomeCenter + FVector(0., 0., 35000.);
+    const FVector NearPoint = Origin + FVector(160., 0., 0.);
+    auto* First = World->SpawnActor<APlayerController>();
+    auto* Second = World->SpawnActor<APlayerController>();
+    auto* Left = World->SpawnActor<AGHPlanetCharacter>(Origin, FRotator::ZeroRotator);
+    auto* Right = World->SpawnActor<AGHPlanetCharacter>(Origin + FVector(320., 0., 0.), FRotator(0., 180., 0.));
+    auto* Beast = World->SpawnActor<AGHWildBeast>(NearPoint, FRotator::ZeroRotator);
+    auto* Stage = World->SpawnActor<AActor>();
+    ON_SCOPE_EXIT
+    {
+        if (IsValid(Beast)) Beast->Destroy();
+        if (IsValid(Left)) Left->Destroy();
+        if (IsValid(Right)) Right->Destroy();
+        if (IsValid(First)) First->Destroy();
+        if (IsValid(Second)) Second->Destroy();
+        if (IsValid(Stage)) Stage->Destroy();
+    };
+    if (!TestTrue(TEXT("创建两端与野怪"), First && Second && Left && Right && Beast && Stage)) return false;
+    First->Possess(Left);
+    Second->Possess(Right);
+    First->SetControlRotation(FRotator::ZeroRotator);
+    Second->SetControlRotation(FRotator(0., 180., 0.));
+    auto& Moves = Left->Actions();
+    auto& Peer = Right->Actions();
+    const int64 Time = Moves.Now();
+    const auto Start = [&](UGHActions& Action, int32 Id)
+    {
+        Action.Clear();
+        return Action.Press(Id, *Beast) && Action.Release(Id, Beast->Encounter(), *Beast);
+    };
+    if (!TestTrue(TEXT("松键只起招，重复松键不重开"),
+        Start(Moves, 1) && Beast->Health() == 80 && !Moves.Release(1, Beast->Encounter(), *Beast) &&
+        Moves.Active.Instance && Moves.IsComponentTickEnabled())) return false;
+    const int32 Instance = Moves.Active.Instance;
+    Moves.AdvanceMelee(Time + 90);
+    TestTrue(TEXT("左端无交集，下一次按压修改序号而不吞旧招"),
+        Beast->Health() == 80 && Moves.Press(2, *Beast) && Moves.Authoritative.Serial != Instance &&
+        Moves.Authoritative.Instance == Instance && Moves.CancelPress(2) && Moves.IsComponentTickEnabled());
+    Moves.AdvanceMelee(Time + 91);
+    Moves.AdvanceMelee(Time + 145);
+    TestTrue(TEXT("第一有效毫秒命中一次后停止轮询"),
+        Beast->Health() == 60 && Moves.ImpactSequence == 1 && !Moves.Active.Instance && !Moves.IsComponentTickEnabled());
+
+    if (!TestTrue(TEXT("准备窗口内遮挡"), Start(Moves, 3))) return false;
+    auto* Wall = NewObject<UBoxComponent>(Stage);
+    Wall->InitBoxExtent(FVector(10., 80., 100.));
+    Wall->SetWorldLocation(Origin + FVector(80., 0., 0.));
+    Wall->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    Wall->SetCollisionResponseToAllChannels(ECR_Block);
+    Wall->RegisterComponent();
+    Moves.AdvanceMelee(Time + 101);
+    TestTrue(TEXT("遮挡不消耗窗口"), Moves.Active.Instance && Beast->Health() == 60);
+    Wall->DestroyComponent();
+    Moves.AdvanceMelee(Time + 120);
+    TestTrue(TEXT("窗口内移除遮挡后命中"), !Moves.Active.Instance && Beast->Health() == 40);
+
+    if (!TestTrue(TEXT("准备前摇后撤"), Start(Moves, 4))) return false;
+    Beast->SetActorLocation(Origin + FVector(210., 0., 0.));
+    Moves.AdvanceMelee(Time + 145);
+    Beast->SetActorLocation(NearPoint);
+    Moves.AdvanceMelee(Time + 220);
+    TestTrue(TEXT("窗口已闭，退避后重进不补伤"), !Moves.Active.Instance &&
+        Moves.ImpactSequence == 3 && Beast->Health() == 40);
+    if (!TestTrue(TEXT("准备失效攻击"), Start(Moves, 5))) return false;
+    ++Moves.Active.Encounter;
+    Moves.AdvanceMelee(Time + 160);
+    TestTrue(TEXT("目标代次不符不补伤"), !Moves.Active.Instance && Beast->Health() == 40);
+    if (!TestTrue(TEXT("准备左端打断"), Start(Moves, 6))) return false;
+    Moves.AdvanceMelee(Time + 90, true);
+    TestTrue(TEXT("恰在左端打断无交集"), !Moves.Active.Instance && Beast->Health() == 40);
+
+    if (!TestTrue(TEXT("准备整窗跨帧"), Start(Moves, 7))) return false;
+    Moves.AdvanceMelee(Time + 89);
+    Moves.AdvanceMelee(Time + 500);
+    TestTrue(TEXT("低帧跨过整个动作仍命中一次"), !Moves.Active.Instance && Beast->Health() == 20);
+    if (!TestTrue(TEXT("两人抢最后一击"), Start(Moves, 8) && Start(Peer, 1))) return false;
+    Moves.AdvanceMelee(Time + 100);
+    Peer.AdvanceMelee(Time + 100);
+    TestTrue(TEXT("先到者击败，后到者取消，生命不溢出"),
+        Beast->Health() == 0 && Beast->Phase() == EGHWildPhase::Down &&
+        !Moves.Active.Instance && !Peer.Active.Instance && Moves.ImpactSequence == 7 && Peer.ImpactSequence == 1);
+    // 旧剑击在生效前换装不能借用拳击或新武器的判定，也不能留下迟到的命中。
+    auto* Training = World->SpawnActor<AGHTrainingBeast>(NearPoint, FRotator::ZeroRotator);
+    if (!TestNotNull(TEXT("准备换装和重入夹具"), Training)) return false;
+    ON_SCOPE_EXIT { if (IsValid(Training)) Training->Destroy(); };
+    auto* Bag = NewObject<UGHInventoryComponent>(First);
+    Bag->RegisterComponent();
+    const int32 InventoryRevision = Bag->GetSnapshot().Revision;
+    Moves.Clear();
+    if (!TestTrue(TEXT("真实背包已装剑"), Left->Hands().SetHeld(EGHHeldItem::Sword) &&
+        Moves.Press(9, *Training) && Moves.Release(9, Training->Encounter(), *Training) &&
+        Moves.AuthorityFrame().bSword && Left->Hands().SetHeld(EGHHeldItem::Empty))) return false;
+    Moves.AdvanceMelee(Time + 200);
+    TestTrue(TEXT("武器变化废弃原攻击且不改变背包"), Training->Health() == 120 &&
+        !Moves.Active.Instance && Bag->GetSnapshot().Revision == InventoryRevision);
+
+    int32 Deaths = 0, Contributions = 0;
+    const auto Handle = AGHTrainingBeast::Defeated.AddLambda([&](AGHTrainingBeast& Target,
+        const TArray<AGHPlanetCharacter*>& Participants)
+    {
+        if (&Target != Training) return;
+        ++Deaths;
+        Contributions += Participants.Num();
+        // 模拟击败监听器立即推进并清理角色动作，提交完成后不能写回旧状态。
+        Moves.AdvanceMelee(Time + 650);
+        Moves.Clear();
+    });
+    ON_SCOPE_EXIT { AGHTrainingBeast::Defeated.Remove(Handle); };
+    for (int32 Id : {10, 11})
+    {
+        Moves.Clear();
+        if (!TestTrue(TEXT("准备满蓄击败"), Moves.Press(Id,*Training))) return false;
+        Moves.Authoritative.PressedMs = Time - 1200;
+        if (!TestTrue(TEXT("满蓄出手"), Moves.Release(Id,Training->Encounter(),*Training))) return false;
+        Moves.AdvanceMelee(Time + 250);
+    }
+    TestTrue(TEXT("击败广播重入不重复应用，不复活旧动作"), Deaths == 1 && Contributions == 1 &&
+        Training->Health() == 0 && Moves.ImpactSequence == 10 && Moves.Current() == EGHMotion::Idle &&
+        !Moves.Active.Instance && !Moves.IsComponentTickEnabled());
+    return true;
+}
+#endif

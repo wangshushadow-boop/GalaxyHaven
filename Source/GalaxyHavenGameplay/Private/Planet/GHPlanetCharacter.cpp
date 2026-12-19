@@ -65,6 +65,16 @@ void AGHPlanetCharacter::RequestRoll(bool bEnable)
     CastChecked<UGHPlanetMovement>(GetCharacterMovement())->bRoll = bEnable;
 }
 
+bool AGHPlanetCharacter::HasPendingRoll() const
+{
+    return CastChecked<UGHPlanetMovement>(GetCharacterMovement())->bRoll;
+}
+
+float AGHPlanetCharacter::RollCooldown() const
+{
+    return CastChecked<UGHPlanetMovement>(GetCharacterMovement())->Step.Cooldown;
+}
+
 void AGHPlanetCharacter::OnRep_Traversal()
 {
     if (GetLocalRole() == ROLE_AutonomousProxy)

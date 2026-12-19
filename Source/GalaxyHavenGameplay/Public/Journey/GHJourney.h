@@ -165,6 +165,7 @@ private:
     int32 FirstPawnRequest = 0;
     int32 ChargeRequest = 0;
     TWeakObjectPtr<AGHWildBeast> ChargeTarget;
+    TWeakObjectPtr<AGHTrainingBeast> ChargeTraining;
     int32 ChargeEncounter = 0;
     int32 ChargeLife = 0;
     struct FCached { FGHJourneyRequest Request; FGHReceipt Receipt; };

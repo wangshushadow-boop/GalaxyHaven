@@ -15,7 +15,8 @@ namespace GH::Planet
         int32 Spine, Chest, Neck, UpperR, LowerR, HandR, UpperL, LowerL, HandL;
         int32 Tips[4]{};
         bool bReady = false;
-        float IK = -1;
+        float IK = -1, SwordPeak = 0;
+        int32 LastSwing = -1, LastCombo = -1;
         int32 LeftTips[4]{};
         FVector SmoothedAim = FVector::ZeroVector;
         void Weapon(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose,

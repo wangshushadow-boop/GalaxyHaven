@@ -64,6 +64,14 @@ bool UGHEquipmentComponent::SetHeld(EGHHeldItem Item)
         if (!Bag || !Bag->GetSnapshot().Layout.Has(GH::Pack::HandEntry(Item))) return false;
         if (Item == EGHHeldItem::Bow && GetOwner()->HasAuthority()) Bow.bHasArrow = Bag->ArrowCount() > 0;
     }
+    // 角色换装和控制器的按压分属两个通道，不能依赖取消请求先到。
+    auto& Moves = CastChecked<AGHPlanetCharacter>(GetOwner())->Actions();
+    if (GetOwner()->HasAuthority())
+    {
+        const auto& Frame = Moves.AuthorityFrame();
+        if (Frame.PressId || Frame.QueuedId) Moves.CancelPress(Frame.PressId ? Frame.PressId : Frame.QueuedId);
+    }
+    else Moves.CancelLocalMelee();
     StopUse();
     State.Item = Item;
     if (GetOwner()->HasAuthority()) GetOwner()->ForceNetUpdate();

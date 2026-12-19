@@ -73,20 +73,6 @@ double UGHEquipmentComponent::BowCooldown() const
     return FMath::Max(0.,NextShot-GH::Archery::InputTime(*GetOwner()));
 }
 
-void UGHEquipmentComponent::ClientArrowHit_Implementation()
-{
-    ArrowHitUntil = FPlatformTime::Seconds()+GH::Debug::Read(GetWorld(),EGHParam::BowHitMs)*.001;
-}
-
-float UGHEquipmentComponent::TakeArrowHit()
-{
-    // 在星图期间飞行的箭可能命中，返回地表时不重播过期反馈。
-    if (!ArrowHitUntil) return 0.f;
-    const double Remaining = ArrowHitUntil-FPlatformTime::Seconds();
-    ArrowHitUntil = 0.;
-    return FMath::Max(0.f,float(Remaining));
-}
-
 void UGHEquipmentComponent::NotifyBow(const FText& Message)
 {
     Notice = Message;
@@ -323,6 +309,7 @@ bool UGHEquipmentComponent::Shoot(FVector Direction)
     Arrow->Radius = BowRules.Radius;
     Arrow->StaySeconds = BowRules.StaySeconds;
     Arrow->Power = BowRules.Power + FMath::RoundToInt(BowRules.Bonus*Bow.Strength);
+    Arrow->ShotId = Shots + 1;
     Arrow->ShooterLife = DrawLife;
     Arrow->Fired = GetWorld()->GetTimeSeconds();
     NextShot = Arrow->Fired + BowRules.Interval;

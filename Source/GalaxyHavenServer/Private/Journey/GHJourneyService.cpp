@@ -124,13 +124,14 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
         if (!J.bLearned) return R::NotReady;
         return Player->TryDash() ? R::Success : R::Cooldown;
     }
-    if (Player->Hands().DrawingBow() && Action != A::Mount) return R::Blocked;
+    if (Player->Hands().DrawingBow() && Action != A::Mount) return Reject(R::Blocked);
     AGHFieldStation* Camp = J.Camp;
     if (Action == A::Charge || Action == A::ReleaseCharge)
     {
         // 营地只授权它自己的训练兽。野怪在共享星球上独立存在，无需连接营地。
         AGHBeast* Target = Intent.WildTarget.Get();
-        if (!Target && IsValid(Camp)) Target = Camp->Beast.Get();
+        if (!Target && IsValid(Camp) && Intent.TrainingTarget == Camp->Beast)
+            Target = Intent.TrainingTarget.Get();
         if (!IsValid(Target) || !Target->Health()) return Reject(R::NoTarget);
         if (Intent.Encounter != Target->Encounter() || Intent.Fighter != Player ||
             Intent.Life != Moves.Life()) return Reject(R::Stale);

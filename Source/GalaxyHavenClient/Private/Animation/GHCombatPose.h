@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Animation/GHPoseTypes.h"
+#include "Combat/GHImpactRouter.h"
 
 struct FBoneContainer;
 class USkeletalMesh;
@@ -13,6 +14,7 @@ namespace GH::Animation
     // 随网格持有。所有时间来自同一份可见动作，姿态不产生结算或通知。
     struct FCombatPose
     {
+        static FQuat Facing(const USkeletalMeshComponent& Mesh, const FGHActionFrame& Frame, float Phase);
         void Apply(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose, const FPoseInput& Input,
             const FPosePlan& Plan, FAnimLibrary& Library, FPoseTrace& Trace);
 
@@ -25,11 +27,12 @@ namespace GH::Animation
             float Phase = 0, Weight = 0, Out = 1, Reach = 0, Coil = 0, Guard = 0, Reaction = 0;
             bool bLeft = false, bThird = false;
         };
-        FSample Sample(const FPoseInput& Input, const FPosePlan& Plan, const UWorld* World);
+        FSample Sample(const FPoseInput& Input, const FPosePlan& Plan, const UWorld* World, FGHImpactPose Impact = {});
         static float ClipTime(float Phase, float Peak, float Contact);
 
-        int32 Life = INDEX_NONE, Health = 0, Volley = 0;
-        float ReactMs = 0, ReactLeft = 0, ReactScale = 0;
+        int32 Life = INDEX_NONE;
+        int64 StopSequence = 0;
+        float Freeze = 0, Release = 0;
         EGHMotion LastMotion = EGHMotion::Idle;
         int32 Origin = 0, Duration = 0;
         uint8 Combo = 0;

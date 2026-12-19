@@ -1,4 +1,6 @@
 #include "Planet/SGHPlanetView.h"
+#include "Combat/GHImpactRouter.h"
+#include "Combat/GHMeleeContact.h"
 #include "Inventory/SGHHotbar.h"
 #include "Building/SGHBlueprintPanel.h"
 #include "Building/GHBuildingDebris.h"
@@ -24,6 +26,7 @@
 #include "Debug/Inspect/GHDebugPlacement.h"
 #include "EngineUtils.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
@@ -200,10 +203,15 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
                 if (bBowHeld) Walker->Hands().AimBow(Direction);
             }
             ArrowFlash = FMath::Max(0.f, ArrowFlash - DeltaSeconds);
-            if (const float Remaining = Walker->Hands().TakeArrowHit(); Remaining > 0.f)
+            if (auto* FX = Walker->GetWorld()->GetSubsystem<UGHImpactRouter>())
             {
-                ArrowFlash = Remaining;
-                BowSound(EBowSound::Hit);
+                FX->AllowCamera(IsMouseLook() && !bAiming && !bBuilding && !bBowHeld && HasKeyboardFocus());
+                if (FX->TakeArrow())
+                {
+                    ArrowFlash = float(GH::Debug::Read(Walker->GetWorld(), EGHParam::BowHitMs) * .001);
+                    BowSound(EBowSound::Hit);
+                }
+                if (FX->TakeTooFar()) NotifyMelee(INVTEXT("靠近后出招"));
             }
             HitFlash = FMath::Max(0.f, HitFlash - DeltaSeconds);
             const auto& Reply = Walker->GetBuildReply();
@@ -465,27 +473,44 @@ void SGHPlanetView::CancelMelee()
 {
     if (Walker.IsValid()) Walker->Actions().CancelLocalMelee();
     MeleeId = 0;
-    bReleaseMelee = false;
+    bMeleeHeld = bReleaseMelee = bMeleeDash = false;
+    MeleeNoticeUntil = 0.;
+}
+
+void SGHPlanetView::NotifyMelee(const FText& Notice)
+{
+    MeleeNotice = Notice;
+    MeleeNoticeUntil = FPlatformTime::Seconds() + .001 * GH::Debug::Read(Walker->GetWorld(), EGHParam::MeleeNoticeMs);
 }
 
 void SGHPlanetView::UpdateMelee()
 {
     if (!Walker.IsValid() || !Player.IsValid() || !IsMouseLook() || bBuilding ||
-        !GH::Planet::CanMelee(Walker->HeldItem()) || Walker->GetTraversal() != EGHTraversal::None ||
+        !GH::Planet::CanMelee(Walker->HeldItem()) ||
         !Walker->IsLocallyControlled() || Walker->Health() <= 0)
     {
         CancelMelee();
         return;
     }
-    const auto& Moves = Walker->Actions();
-    if (Moves.HeldMs() < 0 && !Moves.IsPredicting())
+    const auto View = Walker->Actions().View();
+    if (View.Frame.PressId != MeleeId || View.HeldMs < 0)
     {
-        // 超时、拒绝或疾步已经结束这次按压，物理松键不再产生请求。
+        // 超时、切换装备、拒绝或疾步已结束这次按压。保留物理归属直到松键。
+        if (View.Frame.PressId == MeleeId) NotifyMelee(INVTEXT("蓄力已超时，请重新按下左键"));
         MeleeId = 0;
-        bReleaseMelee = false;
+        bReleaseMelee = bMeleeDash = false;
         return;
     }
-    // 同一输入步先处理移动。获准翻滚或滑铲时不再补发松键。
+    // 同一步先让移动组件处理翻滚、滑铲。等待专服打断原按压，预测移动不能主动取消它。
+    if (Walker->GetTraversal() != EGHTraversal::None) return;
+    if (Walker->HasPendingRoll() || (SlideInputFrame == GFrameCounter &&
+        Walker->GetCharacterMovement()->bWantsToCrouch && !Walker->bIsCrouched)) return;
+    if (bMeleeDash)
+    {
+        bMeleeDash = false;
+        Walker->Actions().Input(EGHMotion::Dash);
+    }
+    // 疾步与松键走同一个可靠通道，疾步被拒时原按压仍能结算。
     if (bReleaseMelee)
     {
         if (auto* Journal = Player->FindComponentByClass<UGHJourney>())
@@ -495,9 +520,9 @@ void SGHPlanetView::UpdateMelee()
         return;
     }
 
-    if (Moves.Current() != EGHMotion::Charge) return;
-    const int64 Age = Moves.HeldMs();
-    const auto& Timing = Moves.ChargeTiming();
+    if (View.Frame.Motion != EGHMotion::Charge) return;
+    const int64 Age = View.HeldMs;
+    const auto& Timing = View.Frame.Timing;
     const uint8 Cue = Age >= Timing.FullMs ? 2 : Age >= Timing.HeavyMs ? 1 : 0;
     if (Cue > MeleeCue)
     {
@@ -545,10 +570,12 @@ FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& M
             }
             return FReply::Handled();
         }
-        if (Walker->Mount().IsMounted()) return FReply::Handled();
+        if (bMeleeHeld || !Walker->IsLocallyControlled() || Walker->Mount().IsMounted()) return FReply::Handled();
+        bMeleeHeld = true;
+        MeleeNoticeUntil = 0.;
         auto* Journal = Player->FindComponentByClass<UGHJourney>();
         const auto* Camp = Journal ? Journal->State().Camp.Get() : nullptr;
-        auto* Wild = AGHWildBeast::Nearest(*Walker.Get());
+        auto* Wild = GH::Melee::SelectWild(*Walker.Get(), IsValid(Camp) ? Camp->Beast.Get() : nullptr);
         if (Journal && (Wild || (IsValid(Camp) && IsValid(Camp->Beast) && Camp->Beast->Health())))
         {
             MeleeCue = 0;
@@ -632,9 +659,22 @@ FReply SGHPlanetView::OnMouseButtonUp(const FGeometry&, const FPointerEvent& Mou
         else CancelBowInput();
         return FReply::Handled();
     }
-    if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton && MeleeId)
+    if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton && bMeleeHeld)
     {
-        bReleaseMelee = true;
+        bMeleeHeld = false;
+        bReleaseMelee = MeleeId != 0;
+        // 等同批 Ctrl、滑铲和疾步输入到齐，在发包前处理松键。只等 Slate 的绘制更新会在低帧时多蓄一帧。
+        if (bReleaseMelee && !ReleaseTick.IsValid())
+        {
+            ReleaseTick = FWorldDelegates::OnWorldTickStart.AddSPLambda(this,
+                [this](UWorld* World, ELevelTick, float)
+                {
+                    if (Walker.IsValid() && Walker->GetWorld() != World) return;
+                    FWorldDelegates::OnWorldTickStart.Remove(ReleaseTick);
+                    ReleaseTick.Reset();
+                    if (bReleaseMelee) UpdateMelee();
+                });
+        }
         return FReply::Handled();
     }
     if (bCampOpen) return FReply::Handled();
@@ -1107,6 +1147,11 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
     }
     if (bNetworkPlayer && bWalking && !bBagOpen && !Event.IsRepeat())
     {
+        if (Key == EKeys::F9 && !bCampOpen && !bBuilding && Walker.IsValid())
+        {
+            if (auto* FX = Walker->GetWorld()->GetSubsystem<UGHImpactRouter>()) NotifyMelee(FX->CycleComfort());
+            return FReply::Handled();
+        }
         if (Key == EKeys::J || (bCampOpen && Key == EKeys::Escape)) return ToggleCamp();
         if (!bCampOpen && !bBuilding && Walker.IsValid() && (Key == EKeys::K || Key == EKeys::U))
         {
@@ -1118,6 +1163,7 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
             {
                 if (Key == EKeys::H)
                     Journey->Send(Walker->Mount().IsMounted() ? EGHAction::Dismount : EGHAction::Mount);
+                else if (MeleeId) bMeleeDash = true;
                 else Walker->Actions().Input(EGHMotion::Dash);
             }
             return FReply::Handled();
@@ -1255,7 +1301,11 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
         if (!Event.IsRepeat() && !StrokeStart && Walker->GetTraversal() == EGHTraversal::None && !Walker->Mount().IsMounted())
         {
             if (Walker->GetCharacterMovement()->bWantsToCrouch) Walker->UnCrouch();
-            else if (Walker->GetCharacterMovement()->IsMovingOnGround()) Walker->Crouch();
+            else if (Walker->GetCharacterMovement()->IsMovingOnGround())
+            {
+                SlideInputFrame = GFrameCounter;
+                Walker->Crouch();
+            }
         }
         return FReply::Handled();
     }
@@ -1270,8 +1320,15 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
         if (!Event.IsRepeat() && !StrokeStart && !bPressed && Walker->GetTraversal() == EGHTraversal::None &&
             Walker->GetCharacterMovement()->IsMovingOnGround() && !Walker->bIsCrouched)
         {
-            SetAim(false);
-            Walker->Actions().Input(EGHMotion::Roll);
+            if (MeleeId && Walker->RollCooldown() > 0.f)
+                NotifyMelee(INVTEXT("翻滚冷却中，仍可松手出招"));
+            else
+            {
+                SetAim(false);
+                Walker->Actions().Input(EGHMotion::Roll);
+                if (MeleeId && !Walker->HasPendingRoll() && !Walker->Actions().HasBuffer())
+                    NotifyMelee(INVTEXT("当前动作尚不能翻滚"));
+            }
         }
         return FReply::Handled();
     }
@@ -1813,6 +1870,7 @@ void SGHPlanetView::CloseScene()
 
 SGHPlanetView::~SGHPlanetView()
 {
+    FWorldDelegates::OnWorldTickStart.Remove(ReleaseTick);
     CloseScene();
 }
 

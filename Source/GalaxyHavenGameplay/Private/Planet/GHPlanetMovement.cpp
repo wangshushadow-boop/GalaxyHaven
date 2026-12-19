@@ -330,7 +330,6 @@ void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
         {
             // 只在服务器清除被打断的攻击。客户端的移动重放不能再次提交伤害或取消技能。
             if (Rider->HasAuthority()) Rider->Actions().InterruptForEvade();
-            else if (!CharacterOwner->bClientUpdating) Rider->Actions().CancelLocalMelee();
             float Stamp = 0.f;
             if (Rider->HasAuthority())
             {

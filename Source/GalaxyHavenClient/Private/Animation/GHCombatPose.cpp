@@ -1,4 +1,6 @@
 #include "Animation/GHCombatPose.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "Engine/World.h"
 #include "Animation/GHAnimLibrary.h"
 #include "Animation/AnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -21,7 +23,19 @@ namespace GH::Animation
         return Phase < Peak ? Contact * Phase / Peak : Contact + (1 - Contact) * (Phase - Peak) / (1 - Peak);
     }
 
-    FCombatPose::FSample FCombatPose::Sample(const FPoseInput& Input, const FPosePlan& Plan, const UWorld* World)
+    // 把起招切向运到当前球面切平面。只旋转上身骨链，收招中放回步态朝向。
+    FQuat FCombatPose::Facing(const USkeletalMeshComponent& Mesh, const FGHActionFrame& Frame, float Phase)
+    {
+        if (Frame.EndMs<=0 || Frame.DurationMs<=Frame.EndMs || Frame.StrikeDirection.IsNearlyZero() ||
+            Frame.StrikeUp.IsNearlyZero()) return FQuat::Identity;
+        const auto Transport = FQuat::FindBetweenNormals(Frame.StrikeUp.GetSafeNormal(),Mesh.GetUpVector());
+        const FVector Aim = Mesh.GetComponentQuat().UnrotateVector(Transport.RotateVector(Frame.StrikeDirection));
+        const double Weight = 1.-FMath::SmoothStep(float(Frame.EndMs)/Frame.DurationMs,1.f,Phase);
+        return FQuat(FVector::UpVector,FMath::Atan2(-Aim.X,Aim.Y)*Weight);
+    }
+
+    FCombatPose::FSample FCombatPose::Sample(const FPoseInput& Input, const FPosePlan& Plan, const UWorld* World,
+        FGHImpactPose Impact)
     {
         FSample S;
         const auto& View = Input.Action;
@@ -31,33 +45,11 @@ namespace GH::Animation
         const bool bReset = Life != View.Life || Plan.Base != EBase::Travel;
         if (bReset)
         {
-            ReactLeft = 0;
             LastMotion = EGHMotion::Idle;
+            StopSequence = 0;
         }
-        else
-        {
-            // 训练反击看已确认轮次。野兽咬击只在实际扣血后后仰，初次同步不补播。
-            const auto& Hit = Input.Counter;
-            const bool bCounter = Hit.Volley > 0 && Hit.Volley != Volley;
-            if (bCounter || Input.Health < Health)
-            {
-                ReactScale = 1.f;
-                if (bCounter)
-                {
-                    if (Hit.Outcome == EGHDefenseOutcome::Parried) ReactScale = -.5f;
-                    else if (Hit.Outcome == EGHDefenseOutcome::Blocked) ReactScale = .5f;
-                    else if (Hit.Outcome == EGHDefenseOutcome::GuardBroken || Hit.bStaggered) ReactScale = 1.5f;
-                    else if (!Hit.Applied) ReactScale = 0.f;
-                }
-                ReactLeft = ReactMs = Read(EGHParam::AnimReactMs);
-            }
-            ReactLeft = FMath::Max(0.f,ReactLeft - Step);
-            if (ReactLeft > 0.f)
-                S.Reaction = FMath::Sin(UE_PI * ReactLeft / ReactMs) * ReactScale * Read(EGHParam::AnimReactWeight);
-        }
+        if (Plan.Base == EBase::Travel) S.Reaction = Impact.Back;
         Life = View.Life;
-        Health = Input.Health;
-        Volley = Input.Counter.Volley;
         if (Plan.Upper != EUpper::Combat)
         {
             LastMotion = EGHMotion::Idle;
@@ -80,6 +72,7 @@ namespace GH::Animation
             bFromLast = LastMotion != EGHMotion::Idle;
             BlendMs = Read(EGHParam::AnimStrikeBlendMs);
             Peak = Read(EGHParam::AnimStrikePeak);
+            Release = 0;
             GuardMs = Read(EGHParam::AnimGuardRaiseMs);
             CorrectionMs = Read(EGHParam::AnimCorrectionMs);
             CorrectLeft = Offset = 0;
@@ -98,7 +91,24 @@ namespace GH::Animation
         Origin = Key;
         Start = Started;
         Duration = Length;
-        Age = FMath::Clamp(Now + (CorrectLeft > 0 ? Offset * CorrectLeft / CorrectionMs : 0.f),0.f,float(Length));
+        const float PreviousAge = bNewAction ? 0.f : FMath::Min(Age,float(Length));
+        Age = FMath::Clamp(Now + (CorrectLeft > 0 ? Offset * CorrectLeft / CorrectionMs : 0.f),PreviousAge,float(Length));
+        if (Frame.BeginMs>0 && Frame.BeginMs<Length && !bWind)
+        {
+            Peak = float(Frame.BeginMs)/Length;
+            // 只消费匹配这次出手的确认。停留太晚时缩短，让最后一帧仍然回到权威相位。
+            if (Impact.Sequence>StopSequence && Impact.StopMs>0 && Now<Length)
+            {
+                StopSequence = Impact.Sequence;
+                Freeze = FMath::Max(PreviousAge,float(Frame.BeginMs));
+                Release = Now+FMath::Min(Impact.StopMs,.5f*(Length-Now));
+            }
+            if (Release>0 && Length>Release)
+            {
+                const float T = FMath::Clamp((Now-Release)/(Length-Release),0.f,1.f);
+                Age = FMath::Max(PreviousAge,FMath::Lerp(Freeze,float(Length),T));
+            }
+        }
         S.Phase = Length > 0 ? Age / Length : 0.f;
         const float Blend = FMath::Min(BlendMs,Length * .5f);
         S.Weight = Fade(Age,Blend);
@@ -182,7 +192,7 @@ namespace GH::Animation
         double Pitch = 0., Yaw = 0.;
         if (Joint == EJoint::Spine)
         {
-            Pitch = Coil * 9. - Reach * (bDash ? 28. : bHeavy ? 24. : 10.) - Guard * 10. + S.Reaction * 30.;
+            Pitch = Coil * 9. - Reach * (bDash ? 28. : bHeavy ? 24. : 10.) - Guard * 10.;
             Yaw = Twist;
         }
         else if (Joint == EJoint::Neck) Yaw = -Twist * .8;
@@ -205,9 +215,16 @@ namespace GH::Animation
     void FCombatPose::Apply(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose, const FPoseInput& Input,
         const FPosePlan& Plan, FAnimLibrary& Library, FPoseTrace& Trace)
     {
-        FSample S = Sample(Input,Plan,Mesh.GetWorld());
         const bool bActive = Plan.Upper == EUpper::Combat;
-        if (!bActive && S.Reaction == 0.f) return;
+        const auto& Frame = Input.Action.Frame;
+        const bool bStrike = bActive && (Frame.Motion==EGHMotion::Strike || Frame.Motion==EGHMotion::Heavy);
+        FGHImpactPose Impact;
+        if (auto* Pawn = Cast<AGHPlanetCharacter>(Mesh.GetOwner()))
+            if (auto* Router = Mesh.GetWorld()->GetSubsystem<UGHImpactRouter>())
+                Impact = Router->Pose(*Pawn,Input.Action,bStrike);
+        if (Plan.Base!=EBase::Travel) Impact = {};
+        FSample S = Sample(Input,Plan,Mesh.GetWorld(),Impact);
+        if (!bActive && S.Reaction == 0.f && Impact.Side == 0.f) return;
         auto* Asset = Mesh.GetSkeletalMeshAsset();
         auto* Anim = Mesh.GetAnimInstance();
         if (!Asset || !Anim || !Anim->GetRequiredBones().IsValid() || Asset->GetRefSkeleton().GetNum() != Pose.Num())
@@ -274,11 +291,12 @@ namespace GH::Animation
                 Bone = Link.Last;
             }
             Bone = Bone * Parent;
-            if (Link.Joint == EJoint::Spine && Reaction != 0)
+            if (Link.Joint == EJoint::Spine)
             {
-                FSample Hit;
-                Hit.Reaction = Reaction;
-                Rotate(Bone,Link.Joint,Hit);
+                const FQuat Face = bStrike ? Facing(Mesh,Frame,S.Phase) : FQuat::Identity;
+                const FQuat Back(FVector::ForwardVector,FMath::DegreesToRadians(30.f*Reaction));
+                const FQuat Side(FVector::RightVector,FMath::DegreesToRadians(30.f*Impact.Side));
+                Bone.SetRotation((Back*Side*Face*Bone.GetRotation()).GetNormalized());
             }
         }
     }

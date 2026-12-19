@@ -40,6 +40,7 @@ private:
     UPROPERTY(ReplicatedUsing=OnRep_Stop) float StopAt = -1.f;
     UFUNCTION() void OnRep_Stop();
 
+    int32 ShotId = 0;
     int32 ShooterLife = 0;
     int32 Power = 0;
     float Radius = 0;

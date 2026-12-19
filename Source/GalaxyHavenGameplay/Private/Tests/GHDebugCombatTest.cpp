@@ -34,6 +34,11 @@ bool FGHDebugCombatTest::RunTest(const FString&)
         TestEqual(TEXT("恢复骑射基线"),Store->Get(P::BowYaw),Store->Baseline(P::BowYaw));
 
         const int32 Before = Store->Revision(P::FullMs);
+        TestFalse(TEXT("只改末尾追加的近战键也校验"),Apply({{P::TapContactEndMs,90}}).Ok());
+        TestFalse(TEXT("剑起点必须为正"),Apply({{P::SwordOffsetMs,-80},{P::TapContactBeginMs,80}}).Ok());
+        TestFalse(TEXT("普攻接触不能晚于接段"),Apply({{P::ComboOpenMs,169}}).Ok());
+        TestFalse(TEXT("缩短蓄力收招不得截掉剑窗"),Apply({{P::HeavyDurationMs,365},{P::SwordOffsetMs,70}}).Ok());
+        TestEqual(TEXT("拒绝后保留旧窗口"),Store->Get(P::TapContactEndMs),145.);
         TestFalse(TEXT("分档不能重合"),Apply({{P::LightMs,600},{P::FullMs,1600}}).Ok());
         TestFalse(TEXT("连段须在收招前开放"),Apply({{P::ComboOpenMs,450}}).Ok());
         TestEqual(TEXT("拒绝不改时长"),Store->Get(P::FullMs),1200.);

@@ -21,6 +21,7 @@
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHMeleeApproach.h"
 #include "Tests/GHPoseReady.h"
 
 namespace GH::JourneyTests
@@ -35,6 +36,7 @@ namespace GH::JourneyTests
     struct FRun
     {
         FAutomationTestBase& Test;
+        MeleeTests::FApproach Approach;
         const TCHAR* Name;
         ECase Scenario;
         bool bFirst = false;
@@ -52,6 +54,7 @@ namespace GH::JourneyTests
         int32 LastHealth = 0;
         int32 Hits = 0;
         uint8 SeenCombo = 0;
+        int32 SeenDamage = 0;
         bool bSawCharge = false;
         bool bSawRoll = false;
         uint64 SurveyId = 0;
@@ -546,8 +549,20 @@ namespace GH::JourneyTests
             const auto* Beast = State.Camp->Beast.Get();
             float Phase = 0.f;
             const auto Motion = Moves.Current(&Phase);
+            // 伤害在有效窗结算，逐击记录实扣，不把掉血时间当作下一次输入的起点。
+            if (bFirst && Step>=8 && IsValid(Beast))
+            {
+                constexpr int32 Hp[]{120,100,75,40,0};
+                if (Beast->Health()!=Hp[SeenDamage])
+                {
+                    if (SeenDamage>=4 || Beast->Health()!=Hp[SeenDamage+1]) return Fail(TEXT("连击扣血顺序不符"));
+                    ++SeenDamage;
+                }
+            }
             const auto Mouse = [&](bool bDown)
             {
+                if (!WeaponStage) return ArcheryInput::Mouse(EKeys::LeftMouseButton,bDown) &&
+                    (!bDown || Journey.LastRequest().Action==Action::Charge);
                 const auto View = FSlateApplication::Get().GetKeyboardFocusedWidget();
                 if (!View || View->GetType() != TEXT("SGHPlanetView")) return false;
                 const auto& Geo = View->GetCachedGeometry();
@@ -556,7 +571,7 @@ namespace GH::JourneyTests
                 if (bDown) Keys.Add(EKeys::LeftMouseButton);
                 const FPointerEvent Event(0, P, P, Keys, EKeys::LeftMouseButton, 0, FModifierKeysState());
                 const auto Reply = bDown ? View->OnMouseButtonDown(Geo,Event) : View->OnMouseButtonUp(Geo,Event);
-                return Reply.IsEventHandled() && (!bDown || WeaponStage || Journey.LastRequest().Action == Action::Charge);
+                return Reply.IsEventHandled();
             };
             if (!Partner.IsValid()) return Fail(TEXT("动作期间队友离线"));
             if (WeaponStage)
@@ -701,7 +716,7 @@ namespace GH::JourneyTests
                 return Send(Journey, Action::Harvest, 5, EExpect::Blocked);
             case 5:
                 if (Bag.Quantity(Inventory::Wood) != InitialWood) return Fail(TEXT("蓄力期间采集成功"));
-                Moves.Input(M::Roll);
+                if (!ArcheryInput::Tap(EKeys::LeftControl)) return Fail(TEXT("未接受翻滚按键"));
                 Step = 6;
                 return false;
             case 6:
@@ -712,6 +727,7 @@ namespace GH::JourneyTests
             case 7:
                 if (Local.GetTraversal() != EGHTraversal::None) return false;
                 if (!IsValid(Beast) || Beast->Health() != 120) return Fail(TEXT("翻滚取消后仍有伤害"));
+                if (!Approach.Ready(Local,*Beast)) return false;
                 Expected = EExpect::Success;
                 if (!Mouse(true) || !Mouse(false)) return Fail(TEXT("首击未触发"));
                 Step = 8;
@@ -720,8 +736,7 @@ namespace GH::JourneyTests
             case 10:
             {
                 const int32 Combo = Step == 8 ? 1 : 2;
-                if (Moves.Combo() != Combo || Phase < .32f || !IsValid(Beast) ||
-                    Beast->Health() != (Combo == 1 ? 100 : 75)) return false;
+                if (Moves.Combo() != Combo || Phase < .32f || !IsValid(Beast)) return false;
                 if (!Mouse(true) || !Mouse(false)) return Fail(TEXT("连击轻点未触发"));
                 ++Step;
                 return false;
@@ -764,7 +779,8 @@ namespace GH::JourneyTests
             case 16:
                 return Send(Journey, Action::ReleaseCharge, 17, EExpect::Refusal);
             case 17:
-                if (State.PendingLoot != 1 || Moves.IsPredicting()) return Fail(TEXT("重击重复结算或预测残留"));
+                if (SeenDamage != 4 || State.PendingLoot != 1 || Moves.IsPredicting())
+                    return Fail(TEXT("重击重复结算或预测残留"));
                 return Finish(State,Bag);
             }
             return Fail(TEXT("动作阶段无效"));
@@ -794,6 +810,8 @@ namespace GH::JourneyTests
                     // 合作用例按剩余生命轮流出手，保证两人都有有效贡献。另一用例只有甲攻击。
                     const int32 Strikes = (AGHTrainingBeast::MaxHealth - Beast->Health()) / 20;
                     if ((bCoop && (Strikes % 2 == 0) != bFirst) || Beast->Health() == LastHealth) return false;
+                    if (!Approach.Ready(Local,*Beast,125.,20.,bCoop ? (bFirst ? -15. : 15.) : 0.))
+                        return false;
                     LastHealth = Beast->Health();
                     ++Hits;
                     Resume = Now + .65;
@@ -814,7 +832,14 @@ namespace GH::JourneyTests
                     State.LootMetal < 1 || State.LootMetal > 3 || Hits != (bCoop ? 3 : 6))
                     return Fail(TEXT("击败进度或个人掉落错误"));
                 LootAmount = State.LootMetal;
-                if (bCoop) return Send(Journey, Action::BuyBrick, 10, EExpect::Refusal);
+                if (bCoop)
+                {
+                    // 疾步位移从战斗收招后起算，不能把接近目标的路程当成疾步通过。
+                    if (!Partner.IsValid()) return Fail(TEXT("战斗后同伴离线"));
+                    LocalStart = Local.GetActorLocation();
+                    RemoteStart = Partner->GetActorLocation();
+                    return Send(Journey, Action::BuyBrick, 10, EExpect::Refusal);
+                }
                 // 已倒地的同一目标不能重复产生击败与掉落。
                 return Send(Journey, Action::Charge, 5, EExpect::Refusal);
             case 5:
@@ -873,7 +898,7 @@ namespace GH::JourneyTests
             case 21:
             {
                 if (!Partner.IsValid()) return Fail(TEXT("疾步期间队友失去连接"));
-                // 本用例没有行走输入。等待位移同时到达自主代理与远端模拟代理。
+                // 此阶段没有行走输入。等待疾步位移同时到达自主代理与远端模拟代理。
                 const double SelfCm = FVector::Dist(LocalStart, Local.GetActorLocation());
                 const double PeerCm = FVector::Dist(RemoteStart, Partner->GetActorLocation());
                 if (SelfCm < 100. || PeerCm < 100.) return false;

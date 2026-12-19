@@ -13,6 +13,7 @@
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHMeleeApproach.h"
 
 namespace GH::CombatNetworkTests
 {
@@ -21,6 +22,7 @@ namespace GH::CombatNetworkTests
     struct FRun
     {
         FAutomationTestBase& Test;
+        MeleeTests::FApproach Approach;
         const bool bGuard;
         const double Started = FPlatformTime::Seconds();
         EStep Step = EStep::Join;
@@ -137,6 +139,7 @@ namespace GH::CombatNetworkTests
                 {
                     if (Beast->Health() != 120 || Beast->Counterattacks()) return Fail(TEXT("非初始训练兽"));
                     if (!bGuard) return Send(*Journey, EGHAction::MultiHit, EStep::Result);
+                    if (!Approach.Ready(*Local,*Beast)) return false;
                     if (!Journey->Send(EGHAction::Charge)) return Fail(TEXT("按下普攻失败"));
                     return Send(*Journey, EGHAction::ReleaseCharge, EStep::Windup);
                 }

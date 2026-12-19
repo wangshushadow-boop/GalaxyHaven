@@ -1,4 +1,8 @@
 #include "Planet/GHToolPose.h"
+#include "Animation/GHCombatPose.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Engine/World.h"
 #include "Planet/GHExplorerSuit.h"
 #include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -143,10 +147,23 @@ namespace GH::Planet
         }
         const auto& Bones = Mesh.GetSkeletalMeshAsset()->GetRefSkeleton();
         const FVector Center = Pose[Chest].GetLocation();
-        const FVector Up = FVector::UpVector, Front = FVector::RightVector, Side = -FVector::ForwardVector;
         const auto& Frame = Input.Action.Frame;
-        const bool Strike = Frame.Motion == EGHMotion::Strike || Frame.Motion == EGHMotion::Heavy;
-        const float T = Strike ? Trace.Phase : Input.bUsing ? Input.ToolPhase : 0.f;
+        const bool Strike = !Bow && (Frame.Motion == EGHMotion::Strike || Frame.Motion == EGHMotion::Heavy);
+        const FQuat AttackFacing = Strike ? Animation::FCombatPose::Facing(Mesh,Frame,Trace.Phase) : FQuat::Identity;
+        const FVector Up = FVector::UpVector, Front = AttackFacing.GetAxisY(), Side = -AttackFacing.GetAxisX();
+        float T = Strike ? Trace.Phase : Input.bUsing ? Input.ToolPhase : 0.f;
+        if (Strike && Frame.BeginMs>0 && Frame.DurationMs>Frame.BeginMs)
+        {
+            if (LastSwing!=Frame.OriginPress || LastCombo!=Frame.Combo)
+            {
+                SwordPeak = float(GH::Debug::Read(Mesh.GetWorld(),Frame.Combo==2 ?
+                    EGHParam::SwordReversePeak : EGHParam::SwordForwardPeak));
+                LastSwing = Frame.OriginPress;
+                LastCombo = Frame.Combo;
+            }
+            const float Peak = float(Frame.BeginMs)/Frame.DurationMs;
+            T = T<Peak ? SwordPeak*T/Peak : SwordPeak+(1.f-SwordPeak)*(T-Peak)/(1.f-Peak);
+        }
         const auto Ease = [T](float A,float B){ return FMath::SmoothStep(A,B,T); };
         const auto Grip = FExplorerSuit::Grip(Input.Item);
         const auto Arm = [&](bool Left,FVector Goal,FQuat Rotation,double DrawWeight = 0.)
@@ -178,10 +195,33 @@ namespace GH::Planet
             const FVector Axis = (Front*FMath::Cos(Angle) + Side*FMath::Sin(Angle) +
                 Up*(.67+Raise*1.06-Cut*1.05)).GetSafeNormal();
             const FQuat Wrist = FRotationMatrix::MakeFromZY(-Axis,Up).ToQuat()*Grip.GetRotation().Inverse();
-            Arm(false,Center+Front*(22.+17.*Cut)+Side*(25.+Across*(15.*Raise-36.*Cut))+Up*(-28.+51.*Raise+16.*Cut),Wrist);
+            FVector Goal = Center+Front*(22.+17.*Cut)+Side*(25.+Across*(15.*Raise-36.*Cut))+Up*(-28.+51.*Raise+16.*Cut);
+            if (Strike && T<.5f)
+            {
+                // 剑刃越过正前方时顺势伸肘。按当前骨长限制握点，只在切出阶段伸展，收剑不二次前探。
+                const FVector Shoulder = Pose[UpperR].GetLocation();
+                const FVector Elbow = Pose[LowerR].GetLocation();
+                const double Reach = FVector::Distance(Shoulder,Elbow)+FVector::Distance(Elbow,Pose[HandR].GetLocation());
+                const double Remaining = FMath::Max(0.,Reach-(Goal-Shoulder).Dot(Front));
+                Goal += Front*(Remaining*4.*Cut*(1.-Cut));
+            }
+            Arm(false,Goal,Wrist);
             CloseGrip(Bones,Pose,false,HandR,Tips);
             Trace.Clip = TEXT("KnightSword");
-            Trace.Phase = T;
+            if (!Strike) Trace.Phase = T;
+            if ((Strike || Input.bUsing) && T>=.10f && T<=.54f)
+            {
+                auto* Pawn = CastChecked<AGHPlanetCharacter>(Mesh.GetOwner());
+                if (auto* FX = Mesh.GetWorld()->GetSubsystem<UGHImpactRouter>())
+                {
+                    const auto* Sword = Pawn->FindComponentByTag<UStaticMeshComponent>(TEXT("KnightSword"));
+                    const UStaticMesh* Asset = Sword ? Sword->GetStaticMesh().Get() : nullptr;
+                    const double End = Asset ? Asset->GetBoundingBox().Min.Z : -94.;
+                    const auto Blade = Grip*Pose[HandR]*Mesh.GetComponentTransform();
+                    FX->Blade(*Pawn,Input.Action,T,Blade.TransformPosition(FVector(0,0,-10.)),
+                        Blade.TransformPosition(FVector(0,0,End)));
+                }
+            }
             return;
         }
 

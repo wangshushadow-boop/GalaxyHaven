@@ -130,6 +130,17 @@ namespace GH::Planet
                 if (Input.Item == EGHHeldItem::Sword || Input.Item == EGHHeldItem::Bow ||
                     (Plan.bEquipment && Input.Item != EGHHeldItem::Empty))
                     Tool.Apply(Body,Pose,Input,Trace);
+                if (GH::Debug::Enabled() && Input.Item==EGHHeldItem::Empty && Input.Action.Frame.BeginMs>0 &&
+                    (Input.Action.Frame.Motion==EGHMotion::Strike || Input.Action.Frame.Motion==EGHMotion::Heavy))
+                    if (auto* Router = Body.GetWorld()->GetSubsystem<UGHImpactRouter>())
+                    {
+                        const int32 Hand = Body.GetBoneIndex(Input.Action.Frame.Combo==2 ? TEXT("hand_l") : TEXT("hand_r"));
+                        if (Pose.IsValidIndex(Hand))
+                        {
+                            const FVector Point = Body.GetComponentTransform().TransformPosition(Pose[Hand].GetLocation());
+                            Router->TraceContact(*Pawn,Input.Action,Point,Point);
+                        }
+                    }
                 if (OnPose().IsBound()) OnPose().Broadcast(*Pawn,Input,Trace);
             }
         };

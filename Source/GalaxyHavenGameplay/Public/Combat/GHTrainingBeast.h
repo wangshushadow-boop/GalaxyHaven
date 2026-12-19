@@ -34,8 +34,6 @@ public:
     // 表现订阅方只在客户端模块中注册，不在专用服构建模型。
     DECLARE_MULTICAST_DELEGATE_OneParam(FOnAppeared, AGHTrainingBeast&);
     static FOnAppeared Appeared;
-    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnStrike, FVector, bool);
-    FOnStrike Strike;
 
 private:
     UPROPERTY(Replicated) int32 LifeHealth = MaxHealth;
@@ -56,8 +54,6 @@ private:
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
-    UFUNCTION(NetMulticast, Unreliable)
-    void MulticastStrike(FVector_NetQuantize10 PlayerPosition, bool bCounterattack);
 
     UPROPERTY(Replicated)
     EGHBeastPhase CurrentPhase = EGHBeastPhase::Idle;

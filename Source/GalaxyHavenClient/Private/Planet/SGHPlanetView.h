@@ -122,7 +122,13 @@ private:
     bool bBagOpen = false;
     bool bCampOpen = false;
     int32 MeleeId = 0;
+    bool bMeleeHeld = false;
     bool bReleaseMelee = false;
+    FDelegateHandle ReleaseTick;
+    bool bMeleeDash = false;
+    uint64 SlideInputFrame = MAX_uint64;
+    FText MeleeNotice;
+    double MeleeNoticeUntil = 0.;
     uint8 MeleeCue = 0;
     TStrongObjectPtr<class USoundBase> MeleePing;
     bool bBowHeld = false;
@@ -135,6 +141,7 @@ private:
     float ArrowFlash = 0.f;
     void CancelMelee();
     void UpdateMelee();
+    void NotifyMelee(const FText& Notice);
     void DrawMelee(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     void DrawWildlife(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     bool bResumeLook = false;

@@ -98,7 +98,6 @@ public:
     bool ArrowReady() const;
     double BowRemaining() const;
     double BowCooldown() const;
-    float TakeArrowHit();
     FText BowNotice() const;
     void NotifyBow(const FText& Message);
     FVector BowOrigin() const;
@@ -132,9 +131,6 @@ private:
     friend class FGHArcheryTest;
     friend class AGHArrow;
     friend class UGHInventoryComponent;
-    UFUNCTION(Client, Unreliable)
-    void ClientArrowHit();
-    double ArrowHitUntil = 0.;
     FText Notice;
     double NoticeUntil = 0.;
     UFUNCTION(Server, Reliable)

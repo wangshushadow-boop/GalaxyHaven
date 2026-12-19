@@ -1,4 +1,5 @@
 #include "Combat/GHBeastView.h"
+#include "Debug/GHDebug.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
@@ -18,8 +19,6 @@ void UGHBeastView::Deinitialize()
 {
     AGHTrainingBeast::Appeared.RemoveAll(this);
     AGHWildBeast::Appeared.RemoveAll(this);
-    for (auto& Model : Models)
-        if (Model.Beast.IsValid()) Model.Beast->Strike.RemoveAll(this);
     Models.Reset();
     Super::Deinitialize();
 }
@@ -34,7 +33,7 @@ void UGHBeastView::Attach(AGHTrainingBeast& Beast)
     if (GetWorld() != Beast.GetWorld()) return;
     auto& Model = Models.AddDefaulted_GetRef();
     Model.Beast = &Beast;
-    Beast.Strike.AddUObject(this, &UGHBeastView::OnStrike, Model.Beast);
+    Model.Volley = Beast.Counterattacks();
     Build(Model, Beast, Beast.GetRootComponent());
 }
 
@@ -58,7 +57,7 @@ void UGHBeastView::Build(FModel& Model, AActor& Beast, USceneComponent* Parent)
     using namespace UE::Geometry;
     const bool bWild = Model.Wild.IsValid();
 
-    // 无碰撞网格表现躯干、头部、能量脉冲和反击预警。顶点色按当地光照方向烘焙。
+    // 无碰撞网格表现躯干、头部和反击预警。顶点色按当地光照方向烘焙。
     auto* Material = LoadObject<UMaterialInterface>(nullptr,
         TEXT("/Engine/EngineDebugMaterials/VertexColorViewMode_ColorOnly.VertexColorViewMode_ColorOnly"));
     FSphereGenerator Sphere;
@@ -147,10 +146,6 @@ void UGHBeastView::Build(FModel& Model, AActor& Beast, USceneComponent* Parent)
         Model.Head->SetRelativeLocation(FVector(42,0,14));
         return;
     }
-    Add({0,0,0}, {9,9,9}, Gold);
-    Add({0,0,0}, {5,5,13}, Ivory);
-    Model.Pulse = Finish();
-    Model.Pulse->SetVisibility(false);
     const FColor Warning(255,92,31);
     Add({0,0,12}, {8,8,20}, Warning);
     Add({0,0,-20}, {7,7,7}, Gold);
@@ -159,14 +154,33 @@ void UGHBeastView::Build(FModel& Model, AActor& Beast, USceneComponent* Parent)
     Model.Warning->SetVisibility(false);
 }
 
-void UGHBeastView::OnStrike(FVector PlayerPosition, bool bCounterattack, TWeakObjectPtr<AGHTrainingBeast> Beast)
+double UGHBeastView::FModel::Reaction(double Now, int32 Current, bool bDown, double& Height) const
 {
+    Height = 0.;
+    if (bDown || Encounter!=Current || Duration<=0) return 0.;
+    const double T = FMath::Clamp((Now-Start-Hold)/Duration,0.,1.);
+    Height = Lift*4.*T*(1.-T);
+    return FMath::Square(1.-T);
+}
+
+void UGHBeastView::React(AGHBeast& Beast, FVector Normal, float Strength, bool bLift,
+    float Hold, float Duration, float Late)
+{
+    const double Now = GetWorld()->GetTimeSeconds();
     for (auto& Model : Models)
     {
-        if (Model.Beast != Beast) continue;
-        Model.Player = PlayerPosition;
-        Model.LastStrike = GetWorld()->GetTimeSeconds();
-        Model.bCounterattack = bCounterattack;
+        if (Model.Beast.Get()!=&Beast && Model.Wild.Get()!=&Beast) continue;
+        double Height;
+        const double Previous = Model.Reaction(Now,Beast.Encounter(),false,Height);
+        const float Limit = float(GH::Debug::Read(GetWorld(),EGHParam::FlinchDeg));
+        Model.Angle = FMath::Min(Limit,FMath::Max(Limit*Strength,float(Model.Angle*Previous)));
+        Model.Away = -Beast.GetActorQuat().UnrotateVector(Normal).GetSafeNormal2D();
+        Model.Lift = bLift && Model.Wild.IsValid() ? float(GH::Debug::Read(GetWorld(),EGHParam::LiftCm)) : 0.f;
+        Model.Encounter = Beast.Encounter();
+        Model.Start = Now-Late;
+        Model.Hold = Hold;
+        Model.Duration = Duration;
+        return;
     }
 }
 
@@ -189,24 +203,26 @@ void UGHBeastView::AnimateWild(FModel& Model, float DeltaTime)
     const double Now = GetWorld()->GetTimeSeconds();
     const auto Phase = Model.Wild->Phase();
     const bool bDown = !Model.Wild->Health();
-    if (Model.LastHealth > Model.Wild->Health()) Model.LastStrike = Now;
-    Model.LastHealth = Model.Wild->Health();
     if (Model.bWindingUp && Phase == EGHWildPhase::Recover) Model.BiteStart = Now;
     Model.bWindingUp = Phase == EGHWildPhase::Windup;
     const double Bite = FMath::Sin(UE_PI * FMath::Clamp((Now - Model.BiteStart) / .32, 0., 1.));
-    const double Flinch = FMath::Sin(UE_PI * FMath::Clamp((Now - Model.LastStrike) / .22, 0., 1.));
+    double Lift;
+    const double Flinch = Model.Angle * Model.Reaction(Now,Model.Wild->Encounter(),bDown,Lift);
+    const FVector Lean = Model.Away*Flinch*.6;
     const double Crouch = Model.bWindingUp ? 1. : 0.;
     const double Bounce = Weight * 2.5 * FMath::Abs(FMath::Sin(Model.Gait)) - Crouch * 13.;
-    const double Lunge = 24. * Bite - 10. * Flinch - 6. * Crouch;
-    Model.Body->SetRelativeLocation(bDown ? FVector(0,0,-46) : FVector(Lunge, 0, Bounce));
+    const double Lunge = 24. * Bite - 6. * Crouch;
+    Model.Body->SetRelativeRotation(FRotator(-Model.Away.X*Flinch,0.,Model.Away.Y*Flinch));
+    Model.Body->SetRelativeLocation(bDown ? FVector(0,0,-46) : FVector(Lunge, 0, Bounce + Lift)+Lean);
     Model.Body->SetRelativeScale3D(FVector(1., 1., bDown ? .53 : 1. - .12 * Crouch));
-    Model.Head->SetRelativeLocation(bDown ? FVector(42,0,-40) : FVector(42 + Lunge * 1.6, 0, 14 + Bounce * 1.4));
+    Model.Head->SetRelativeLocation(bDown ? FVector(42,0,-40) : FVector(42 + Lunge * 1.6, 0, 14 + Bounce * 1.4 + Lift)+Lean*1.4);
     Model.Head->SetRelativeRotation(bDown ? FRotator(-22.,0.,42.) :
-        FRotator(18.*Flinch - 24.*Crouch + 12.*Bite,0.,0.));
+        FRotator(Flinch - 24.*Crouch + 12.*Bite,0.,Model.Away.Y*Flinch));
     for (int32 I = 0; I < 4; ++I)
     {
         const double Side = (I == 0 || I == 3) ? 1. : -1.;
         Model.Legs[I]->SetVisibility(!bDown);
+        Model.Legs[I]->SetRelativeLocation(FVector(I<2 ? -57. : 24., I%2 ? 25. : -25.,-24.+Lift));
         Model.Legs[I]->SetRelativeRotation(FRotator(Side * Weight * 24. * FMath::Sin(Model.Gait), 0., 0.));
     }
 }
@@ -223,25 +239,29 @@ void UGHBeastView::Tick(float DeltaTime)
             AnimateWild(Model, DeltaTime);
             continue;
         }
-        const double T = FMath::Clamp((Now - Model.LastStrike) / .24, 0., 1.);
+        // 出牙按反击轮次表现，不视为命中。受击只来自去重后的权威结果。
+        if (Model.Volley!=Model.Beast->Counterattacks())
+        {
+            Model.Volley = Model.Beast->Counterattacks();
+            Model.BiteStart = Now;
+        }
+        const double T = FMath::Clamp((Now - Model.BiteStart) / .24, 0., 1.);
         const bool bDown = Model.Beast->Health() <= 0;
         const EGHBeastPhase Phase = Model.Beast->Phase();
         const bool bWindup = Phase == EGHBeastPhase::Windup && !bDown;
         const double Crouch = bWindup ? 1. : Phase == EGHBeastPhase::Recover ? .35 : 0.;
         const double Lift = Phase == EGHBeastPhase::Alert ? 7. : 0.;
-        const double Recoil = (Model.bCounterattack ? 1. : -1.) * FMath::Sin(UE_PI*T);
+        double Ignore;
+        const double Flinch = Model.Angle * Model.Reaction(Now,Model.Beast->Encounter(),bDown,Ignore);
+        const FVector Lean = Model.Away*Flinch*.65;
+        const double Recoil = bDown ? 0. : FMath::Sin(UE_PI*T);
+        Model.Body->SetRelativeRotation(FRotator(-Model.Away.X*Flinch,0.,Model.Away.Y*Flinch));
         const double Breath = 1.5 * FMath::Sin(3. * Now);
         Model.Body->SetRelativeScale3D(FVector(1.,1.,bDown ? .54 : 1. + Breath*.012 - .17*Crouch));
-        Model.Body->SetRelativeLocation(FVector(4.*Recoil-7.*Crouch,0.,bDown ? -39. : -14.*Crouch));
-        Model.Head->SetRelativeLocation(FVector(42.+13.*Recoil-9.*Crouch,0.,bDown ? -44. : 14.+Breath+Lift-25.*Crouch));
-        Model.Head->SetRelativeRotation(FRotator(bDown ? -25. : Lift-10.*Recoil-18.*Crouch,0.,bDown ? 35. : 0.));
+        Model.Body->SetRelativeLocation(FVector(4.*Recoil-7.*Crouch,0.,bDown ? -39. : -14.*Crouch)+Lean);
+        Model.Head->SetRelativeLocation(FVector(42.+13.*Recoil-9.*Crouch,0.,bDown ? -44. : 14.+Breath+Lift-25.*Crouch)+Lean*1.4);
+        Model.Head->SetRelativeRotation(FRotator(bDown ? -25. : Lift-10.*Recoil-18.*Crouch+Flinch,0.,bDown ? 35. : Model.Away.Y*Flinch));
         Model.Warning->SetVisibility(bWindup);
         if (bWindup) Model.Warning->SetRelativeScale3D(FVector(1. + .17*FMath::Sin(20.*Now)));
-        Model.Pulse->SetVisibility(T < 1.);
-        if (T < 1.)
-        {
-            const FVector Target = Model.Beast->GetActorLocation();
-            Model.Pulse->SetWorldLocation(FMath::Lerp(Model.Player, Target, Model.bCounterattack ? 1.-T : T));
-        }
     }
 }

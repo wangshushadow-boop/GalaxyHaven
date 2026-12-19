@@ -22,6 +22,7 @@ void AGHWildBeast::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME_CONDITION(AGHWildBeast, Number, COND_InitialOnly);
     DOREPLIFETIME(AGHWildBeast, CurrentPhase);
+    DOREPLIFETIME(AGHWildBeast, StaggerUntil);
     DOREPLIFETIME(AGHWildBeast, Focus);
     DOREPLIFETIME(AGHWildBeast, LifeHealth);
 }
@@ -54,6 +55,11 @@ AGHWildBeast* AGHWildBeast::Nearest(const AGHPlanetCharacter& Character)
 
 void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* Player)
 {
+    if (Next == EGHWildPhase::Return || Next == EGHWildPhase::Down || Next == EGHWildPhase::Roam)
+    {
+        StaggerUntil = 0.;
+        Push = {};
+    }
     CurrentPhase = Next;
     PhaseStart = GetWorld()->GetTimeSeconds();
     if (Next == EGHWildPhase::Down || Next == EGHWildPhase::Roam)
@@ -112,4 +118,26 @@ void AGHWildBeast::CommitHit(AGHPlanetCharacter& Character, int32 Remaining, boo
     }
     UE_LOG(LogTemp, Display, TEXT("Wild hit id=%d generation=%d applied=%d hp=%d down=%d"),
         Number, Generation, Applied, HitPoints, !HitPoints);
+}
+
+void AGHWildBeast::TryApplyMeleeReaction(const AGHPlanetCharacter& Attacker, const FGHMeleeControl& Rules)
+{
+    if (!HasAuthority() || !Health() || Rules.StaggerMs <= 0 || Rules.PushStepCm <= 0 ||
+        CurrentPhase == EGHWildPhase::Return || CurrentPhase == EGHWildPhase::Down) return;
+    const double Now = GetWorld()->GetTimeSeconds();
+    if (Now < Push.GuardUntil) return;
+    const bool bWindup = CurrentPhase == EGHWildPhase::Windup;
+    if (bWindup && !Rules.bInterrupt) return;
+    if (bWindup) SetPhase(EGHWildPhase::Chase, Target());
+    StaggerUntil = Now + Rules.StaggerMs * .001;
+    Push.Direction = (GetActorLocation() - Attacker.GetActorLocation()).GetSafeNormal();
+    Push.Encounter = Encounter();
+    Push.Started = Now;
+    Push.GuardUntil = StaggerUntil + Rules.ControlGuardMs * .001;
+    Push.Step = Rules.PushStepCm;
+    Push.Distance = Rules.PushCm;
+    Push.Moved = 0.;
+    ForceNetUpdate();
+    UE_LOG(LogTemp, Verbose, TEXT("GHControl begin id=%d generation=%d ms=%d push=%d interrupt=%d"),
+        GetNumber(), Encounter(), Rules.StaggerMs, Rules.PushCm, bWindup);
 }

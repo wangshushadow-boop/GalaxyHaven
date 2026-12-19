@@ -4,6 +4,8 @@
 #include "Combat/GHBeast.h"
 #include "GHWildBeast.generated.h"
 
+struct FGHMeleeControl;
+
 UENUM()
 enum class EGHWildPhase : uint8 { Roam, Chase, Windup, Recover, Return, Down };
 
@@ -17,6 +19,8 @@ public:
     static constexpr double MeleeRange = 350.;
     static constexpr int32 MaxHealth = 80;
     int32 HealthLimit() const { return LifeHealth; }
+    void TryApplyMeleeReaction(const AGHPlanetCharacter& Attacker, const FGHMeleeControl& Rules);
+    double StaggerEnd() const { return StaggerUntil; }
     int32 BitePower() const { return AttackPower; }
     AGHWildBeast();
     uint8 GetNumber() const { return Number; }
@@ -40,6 +44,16 @@ private:
     UPROPERTY(Replicated) EGHWildPhase CurrentPhase = EGHWildPhase::Roam;
     UPROPERTY(Replicated) TObjectPtr<AGHPlanetCharacter> Focus;
     int32 FocusLife = 0;
+    // 只有服务端推进击退。观察端仅需要硬直截止时刻和原有移动复制。
+    UPROPERTY(Replicated) double StaggerUntil = 0.;
+    struct FPush
+    {
+        FVector Direction = FVector::ZeroVector;
+        double Started = 0., GuardUntil = 0.;
+        double Distance = 0., Moved = 0., Step = 0.;
+        int32 Encounter = 0;
+    };
+    FPush Push;
     double ProvokedUntil = 0.;
     double HealAfter = 0.;
     FVector LastKnown = FVector::ZeroVector;

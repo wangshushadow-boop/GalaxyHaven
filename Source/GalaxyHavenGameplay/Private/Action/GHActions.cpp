@@ -8,9 +8,12 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Journey/GHJourney.h"
 #include "Net/UnrealNetwork.h"
+#include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHPlanetMovement.h"
 #include <gametools/action/action.hpp>
+
+DEFINE_LOG_CATEGORY_STATIC(LogGHMelee, Log, All);
 
 namespace GH::Actions
 {
@@ -21,13 +24,15 @@ namespace GH::Actions
     using namespace GH::Melee;
     using P = EGHParam;
 
-    static FGHPressRules ReadPress(const UWorld* World)
+    static FGHPressRules ReadPress(const AGHPlanetCharacter& Pawn)
     {
+        const UWorld* World = Pawn.GetWorld();
         FGHPressRules Rules;
-        if (!Debug::Enabled()) return Rules;
-        const auto* Store = World->GetSubsystem<UGHDebugTuning>();
-        if (!Store) return Rules;
-        const auto V = [&](P Id){ return int32(Store->Get(Id)); };
+        Rules.Life = Pawn.Actions().Life();
+        Rules.Melee.Read(World, Pawn.HeldItem() == EGHHeldItem::Sword);
+        // 正式运行也读取同一份参数表的默认值。按压期间沿用本次快照。
+        const auto* Store = Debug::Enabled() ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
+        const auto V = [&](P Id){ return int32(Store ? Store->Get(Id) : Debug::Def(Id).Default); };
         Rules.Timing.LightMs = V(P::LightMs);
         Rules.Timing.HeavyMs = V(P::HeavyMs);
         Rules.Timing.FullMs = V(P::FullMs);
@@ -70,6 +75,14 @@ namespace GH::Actions
         }
     }
 
+    static void ClearStrike(FGHActionFrame& Frame)
+    {
+        Frame.Tier = 0;
+        Frame.bSword = false;
+        Frame.BeginMs = Frame.EndMs = 0;
+        Frame.StrikeUp = Frame.StrikeDirection = FVector::ZeroVector;
+    }
+
     // 蓄力与连段共用原始按下时间。上一招未收完时只能保持按住。
     static FGHActionFrame Effective(FGHActionFrame Frame, int64 Time)
     {
@@ -78,6 +91,7 @@ namespace GH::Actions
         if (StageNow != EStage::Tap && StageNow != EStage::Expired &&
             Time - Frame.StartedMs >= Rule(Frame.Motion, Frame.DurationMs).duration_ms)
         {
+            ClearStrike(Frame);
             Frame.Motion = M::Charge;
             Frame.StartedMs = Frame.PressedMs;
             Frame.DurationMs = Frame.Timing.TimeoutMs;
@@ -215,6 +229,7 @@ FGHActionView UGHActions::Describe(const FGHActionFrame& Frame, int64 Time)
         Result.Phase = float(Result.AgeMs) / float(Length);
     else
         Move.Motion = EGHMotion::Idle;
+    if (Move.Motion == EGHMotion::Idle) GH::Actions::ClearStrike(Move);
     if (Move.Motion == EGHMotion::Idle && Result.HeldMs >= 0)
         Result.AgeMs = Result.HeldMs;
     if ((Move.Motion == EGHMotion::Charge || Move.Motion == EGHMotion::Idle) && Result.HeldMs >= 0)
@@ -245,7 +260,15 @@ bool UGHActions::Allows(EGHMotion Move) const
     // 闪避有独立的打断入口，会先结算切换左侧的接触。
     if (Swing.Serial && Move != EGHMotion::Roll && Move != EGHMotion::Slide && Move != EGHMotion::Dash)
         return false;
-    return GH::Actions::Check(*CastChecked<AGHPlanetCharacter>(GetOwner()),Visible(),Now(),Move,false).accepted();
+    const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    if (Move == EGHMotion::Equip && Visible().PressId)
+    {
+        // 换装可放弃尚未出手的按压，但仍要遵守上一招的收招时间。
+        auto Before = Visible();
+        GH::Actions::DropPress(Before);
+        return GH::Actions::Check(Pawn,Before,Now(),Move,false).accepted();
+    }
+    return GH::Actions::Check(Pawn,Visible(),Now(),Move,false).accepted();
 }
 
 int64 UGHActions::HeldMs() const
@@ -264,7 +287,7 @@ int32 UGHActions::ChargePercent() const
 int32 UGHActions::Power(bool bHeavy) const
 {
     const auto& Rules = bExecutingQueued ? QueuedRules : Visible().PressId || Visible().Motion == EGHMotion::Charge
-        ? PressRules : GH::Actions::ReadPress(GetWorld());
+        ? PressRules : GH::Actions::ReadPress(*CastChecked<AGHPlanetCharacter>(GetOwner()));
     if (!bHeavy) return Rules.Damage[GH::Actions::NextCombo(Visible(),Now())-1];
     const int64 Time = Now();
     return Rules.Power(Time - GH::Actions::Effective(Visible(), Time).StartedMs);
@@ -283,8 +306,8 @@ FGHActionFrame UGHActions::Next(EGHMotion Move) const
     if (Move == EGHMotion::Dash) Frame.DurationMs = int32(GH::Debug::Read(GetWorld(),EGHParam::DashDurationMs));
     if (Move == EGHMotion::Strike || Move == EGHMotion::Heavy || Move == EGHMotion::Charge)
     {
-        const auto& Rules = bExecutingQueued ? QueuedRules : Before.PressId || Before.Motion == EGHMotion::Charge
-            ? PressRules : GH::Actions::ReadPress(GetWorld());
+        const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+        const auto& Rules = bExecutingQueued ? QueuedRules : PressRules;
         if (Move == EGHMotion::Strike)
         {
             Frame.Combo = GH::Actions::NextCombo(Before,Frame.StartedMs);
@@ -302,9 +325,24 @@ FGHActionFrame UGHActions::Next(EGHMotion Move) const
         {
             Frame.Timing = Rules.Timing;
             Frame.DurationMs = Rules.Timing.TimeoutMs;
+            return Frame;
         }
+        // 预测和权威出手共享取窗规则。提前轻点到执行时仍是轻点，不计算排队时长。
+        Frame.Tier = Move == EGHMotion::Heavy ? uint8(Before.Timing.Stage(Frame.StartedMs - Before.PressedMs)) : 0;
+        Frame.bSword = Rules.Melee.Shape.bSword;
+        const FIntPoint Contact = Rules.Melee.Window(Frame.Tier, Frame.Combo);
+        Frame.BeginMs = Contact.X;
+        Frame.EndMs = Contact.Y;
+        Frame.StrikeUp = (Pawn.GetActorLocation() - GH::Planet::HomeCenter).GetSafeNormal();
+        Frame.StrikeDirection = GH::Melee::Facing(Pawn, Frame.StrikeUp);
     }
     return Frame;
+}
+
+void UGHActions::RefreshTickEnabled()
+{
+    const bool bServerWork = Swing.Serial || Active.Instance || Authoritative.PressId || Authoritative.QueuedId;
+    SetComponentTickEnabled(GetOwner()->HasAuthority() ? bServerWork : Buffered != EGHMotion::Idle);
 }
 
 void UGHActions::Publish(const FGHActionFrame& Frame)
@@ -314,7 +352,7 @@ void UGHActions::Publish(const FGHActionFrame& Frame)
     Authoritative = Frame;
     if (Serial < MAX_int32) Authoritative.Serial = Serial + 1;
     if (Swing.Serial) Swing = {};
-    SetComponentTickEnabled(Frame.PressId || Frame.QueuedId);
+    RefreshTickEnabled();
     Pawn.ForceNetUpdate();
 }
 
@@ -322,8 +360,12 @@ void UGHActions::Commit(EGHMotion Move)
 {
     auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
     if (!Pawn->HasAuthority()) return;
+    // 普通出手只经 TryStartMelee，其他动作不能绕过按压编号和目标授权。
+    if (Move == EGHMotion::Strike || Move == EGHMotion::Heavy) return;
     if (Move == EGHMotion::Dash && Swing.Serial) AdvanceSwing();
-    if (Move == EGHMotion::Charge) PressRules = GH::Actions::ReadPress(GetWorld());
+    if (Move == EGHMotion::Idle) CancelMelee(EGHMissReason::Interrupted);
+    else if (Active.Instance) AdvanceMelee(Now(), true);
+    if (Move == EGHMotion::Charge) PressRules = GH::Actions::ReadPress(*Pawn);
     Publish(Next(Move));
     Pawn->Hands().StopUse();
 }
@@ -342,7 +384,7 @@ bool UGHActions::Press(int32 Id, AGHBeast& Beast)
     auto Frame = Authoritative;
     Frame.PressId = Id;
     Frame.PressedMs = Time;
-    PressRules = ReadPress(GetWorld());
+    PressRules = ReadPress(Pawn);
     Frame.Timing = PressRules.Timing;
     PressBeast = &Beast;
     PressEncounter = Beast.Encounter();
@@ -357,7 +399,7 @@ bool UGHActions::CancelPress(int32 Id)
     if (Frame.PressId == Id) GH::Actions::DropPress(Frame);
     else if (Frame.QueuedId != Id) return false;
     GH::Actions::DropTap(Frame);
-    UE_LOG(LogTemp, Verbose, TEXT("Melee cancel id=%d"), Id);
+    UE_LOG(LogGHMelee, Verbose, TEXT("Melee cancel id=%d"), Id);
     Publish(Frame);
     return true;
 }
@@ -368,70 +410,86 @@ bool UGHActions::Release(int32 Id, int32 Encounter, AGHBeast& Beast)
     if (!GetOwner()->HasAuthority() || Id <= 0 || Authoritative.PressId != Id) return false;
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     const int64 Time = Now();
+    if (Active.Instance) AdvanceMelee(Time);
+    if (Authoritative.PressId != Id) return false;
     const int64 Age = Time - Authoritative.PressedMs;
     const auto Tier = Authoritative.Timing.Stage(Age);
-    UE_LOG(LogTemp, Verbose, TEXT("Melee server id=%d ms=%lld stage=%d"), Id, Age, int32(Tier));
+    UE_LOG(LogGHMelee, Verbose, TEXT("Melee server id=%d ms=%lld stage=%d"), Id, Age, int32(Tier));
     if (Tier != EStage::Expired && PressBeast.Get() == &Beast && Encounter == PressEncounter && Beast.Encounter() == Encounter &&
-        GH::Planet::CanMelee(Pawn.HeldItem()) && Beast.Health() && Beast.CanReach(Pawn))
+        PressRules.Life == LifeId && GH::Planet::CanMelee(Pawn.HeldItem()) &&
+        PressRules.Melee.Shape.bSword == (Pawn.HeldItem() == EGHHeldItem::Sword) && Beast.Health() && Beast.CanReach(Pawn))
     {
         if (Tier == EStage::Tap)
         {
+            // 可靠请求可能先于本帧的组件更新。先复查旧轻点，避免新松键抢占同一个窗口。
+            if (Authoritative.QueuedId && Time < Authoritative.ExpiresMs)
+            {
+                const int32 First = Authoritative.QueuedId;
+                TickMelee();
+                if (Authoritative.OriginPress == First || Authoritative.QueuedId == First)
+                {
+                    auto Frame = Authoritative;
+                    DropPress(Frame);
+                    Publish(Frame);
+                    return true;
+                }
+            }
             const auto Decision = Check(Pawn, Authoritative, Time, M::Strike, true);
-            if (Decision.status == Status::Buffered)
+            if (Decision.status == Status::Buffered && PressRules.BufferMs > 0)
             {
                 auto Frame = Authoritative;
                 DropPress(Frame);
-                if (Time >= Frame.ExpiresMs)
-                {
-                    Frame.QueuedId = Id;
-                    QueuedRules = PressRules;
-                    Frame.ExpiresMs = Time + QueuedRules.BufferMs;
-                    QueuedEncounter = Encounter;
-                    QueuedBeast = &Beast;
-                }
+                Frame.QueuedId = Id;
+                QueuedRules = PressRules;
+                Frame.ExpiresMs = Time + QueuedRules.BufferMs;
+                QueuedEncounter = Encounter;
+                QueuedBeast = &Beast;
                 Publish(Frame);
                 return true;
             }
-            if (Decision.accepted() && Pawn.TryAttack(&Beast, Power(false))) return true;
+            if (Decision.accepted() && TryStartMelee(Beast, M::Strike)) return true;
         }
-        else if (Current() == M::Charge && Pawn.TryAttack(&Beast, Power(true))) return true;
+        else if (Current() == M::Charge && TryStartMelee(Beast, M::Heavy)) return true;
     }
     CancelPress(Id);
     return false;
 }
 
-// 仅在有按压或预输入的专用服角色上运行。到期先于执行，排队时间不参与蓄力。
+// 先推进已出手攻击。到期先于执行，排队时间不参与蓄力。
 void UGHActions::TickMelee()
 {
     using namespace GH::Actions;
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    const int64 Time = Now();
+    if (Active.Instance) AdvanceMelee(Time);
+    if (!Authoritative.PressId && !Authoritative.QueuedId) return;
     const auto* Session = Journal(Pawn);
     auto Frame = Authoritative;
-    const int64 Time = Now();
     const bool Valid = Session && Pawn.Health() > 0 && GH::Planet::CanMelee(Pawn.HeldItem()) &&
         !Pawn.Mount().IsMounted() && Pawn.GetTraversal() == EGHTraversal::None;
     // 预输入与下一次按压可以指向不同的兽，分别核对实体与代次。
-    const auto Live = [Valid](const AGHBeast* Target)
+    const auto Live = [&](const AGHBeast* Target, const FGHPressRules& Rules)
     {
-        return Valid && Target && Target->Health() ? Target->Encounter() : 0;
+        return Valid && Target && Target->Health() && Rules.Life == LifeId &&
+            Rules.Melee.Shape.bSword == (Pawn.HeldItem() == EGHHeldItem::Sword) ? Target->Encounter() : 0;
     };
-    const int32 Encounter = Live(PressBeast.Get());
+    const int32 Encounter = Live(PressBeast.Get(), PressRules);
     if (Frame.PressId && (Encounter != PressEncounter || Time - Frame.PressedMs >= Frame.Timing.TimeoutMs))
     {
-        UE_LOG(LogTemp, Verbose, TEXT("Melee stop id=%d timeout=%d encounter=%d"), Frame.PressId,
-            Time - Frame.PressedMs >= Frame.Timing.TimeoutMs, Encounter);
+        UE_LOG(LogGHMelee, Verbose, TEXT("Melee stop id=%d timeout=%d ms=%lld encounter=%d"), Frame.PressId,
+            Time - Frame.PressedMs >= Frame.Timing.TimeoutMs, Time - Frame.PressedMs, Encounter);
         DropPress(Frame);
     }
     if (Frame.QueuedId)
     {
         auto* Beast = QueuedBeast.Get();
-        if (Time >= Frame.ExpiresMs || Live(Beast) != QueuedEncounter ||
+        if (Time >= Frame.ExpiresMs || Live(Beast, QueuedRules) != QueuedEncounter ||
             (Frame.PressId && Time - Frame.PressedMs >= Frame.Timing.LightMs)) DropTap(Frame);
         else if (Allows(M::Strike))
         {
             DropTap(Frame);
             TGuardValue<bool> ExecuteQueued(bExecutingQueued,true);
-            if (Pawn.TryAttack(Beast, Power(false)))
+            if (Beast && TryStartMelee(*Beast, M::Strike))
             {
                 // 在前一笔轻点等待期间，玩家可能又按下了左键。
                 if (Frame.PressId)
@@ -455,12 +513,15 @@ void UGHActions::OnRep_Action()
     if (Current() != EGHMotion::Idle) CastChecked<AGHPlanetCharacter>(GetOwner())->Hands().StopUse();
 }
 
-void UGHActions::Predict(EGHAction Command, int32 Request)
+void UGHActions::Predict(EGHAction Command, int32 Request, int32 PressId)
 {
     using A = EGHAction;
     using M = EGHMotion;
     using namespace GH::Actions;
     const auto Frame = Visible();
+    // 旧松手/取消仍交给专服拒绝，不能提前抹掉新的本地按压。
+    if (Command == A::ReleaseCharge && Frame.PressId != PressId) return;
+    if (Command == A::CancelCharge && (!PressId || (Frame.PressId ? Frame.PressId : Frame.QueuedId) != PressId)) return;
     const int64 Time = Now();
     switch (Command)
     {
@@ -468,22 +529,28 @@ void UGHActions::Predict(EGHAction Command, int32 Request)
         Predicted = Frame;
         Predicted.PressId = Request;
         Predicted.PressedMs = Time;
-        PressRules = ReadPress(GetWorld());
+        PressRules = ReadPress(*CastChecked<AGHPlanetCharacter>(GetOwner()));
         Predicted.Timing = PressRules.Timing;
         break;
     case A::ReleaseCharge:
     {
         if (!Frame.PressId) return;
         const auto Tier = Frame.Timing.Stage(Time - Frame.PressedMs);
-        UE_LOG(LogTemp, Verbose, TEXT("Melee client id=%d ms=%lld stage=%d"),
+        UE_LOG(LogGHMelee, Verbose, TEXT("Melee client id=%d ms=%lld stage=%d"),
             Frame.PressId, Time - Frame.PressedMs, int32(Tier));
         const M Move = Tier == EStage::Tap ? M::Strike : M::Heavy;
-        if (Allows(Move)) Predicted = Next(Move);
+        if (Tier == EStage::Tap && Frame.QueuedId && Time < Frame.ExpiresMs)
+        {
+            Predicted = Frame;
+            DropPress(Predicted);
+        }
+        else if (Tier != EStage::Expired && Allows(Move)) Predicted = Next(Move);
         else
         {
             Predicted = Frame;
             DropPress(Predicted);
-            if (Tier == EStage::Tap && Time >= Frame.ExpiresMs)
+            DropTap(Predicted);
+            if (Tier == EStage::Tap && PressRules.BufferMs > 0)
             {
                 Predicted.QueuedId = Frame.PressId;
                 Predicted.ExpiresMs = Time + PressRules.BufferMs;
@@ -519,21 +586,29 @@ void UGHActions::CancelLocalMelee()
 
 bool UGHActions::HasBuffer() const
 {
-    return Buffered != EGHMotion::Idle || (Visible().QueuedId && Now() < Visible().ExpiresMs);
+    const auto& Frame = Visible();
+    return Buffered != EGHMotion::Idle || (Frame.QueuedId && Now() < Frame.ExpiresMs &&
+        (!Frame.PressId || Now() - Frame.PressedMs < Frame.Timing.LightMs));
 }
 
 void UGHActions::Resolve(int32 Request, const FGHActionFrame& Frame)
 {
     // 回执和角色属性分属不同通道。旧回执不能覆盖更晚的预测或服务器帧。
     if (Frame.Serial > Confirmed.Serial) Confirmed = Frame;
-    if (PredictionId == Request) PredictionId = 0;
+    if (PredictionId == Request)
+    {
+        UE_LOG(LogGHMelee, Verbose, TEXT("resolve request=%d predicted=%d/%d server=%d/%d origin=%d queued=%d"),
+            Request, int32(Predicted.Motion), Predicted.Combo, int32(Frame.Motion), Frame.Combo,
+            Frame.OriginPress, Frame.QueuedId);
+        PredictionId = 0;
+    }
 }
 
 void UGHActions::ClearBuffer()
 {
     Buffered = EGHMotion::Idle;
     Expires = 0;
-    if (!GetOwner()->HasAuthority()) SetComponentTickEnabled(false);
+    RefreshTickEnabled();
 }
 
 void UGHActions::Clear()
@@ -579,7 +654,7 @@ void UGHActions::Input(EGHMotion Move)
     Buffered = Move;
     BufferedPriority = Spec.priority;
     Expires = SlotData[0].pending.expires_ms;
-    SetComponentTickEnabled(true);
+    RefreshTickEnabled();
 }
 
 void UGHActions::TickComponent(float Delta, ELevelTick Type, FActorComponentTickFunction* Tick)
@@ -588,7 +663,7 @@ void UGHActions::TickComponent(float Delta, ELevelTick Type, FActorComponentTick
     if (GetOwner()->HasAuthority())
     {
         if (Swing.Serial) AdvanceSwing();
-        else TickMelee();
+        if (Active.Instance || Authoritative.PressId || Authoritative.QueuedId) TickMelee();
         return;
     }
     using namespace GH::Actions;
@@ -606,17 +681,6 @@ void UGHActions::TickComponent(float Delta, ELevelTick Type, FActorComponentTick
     const auto Intent = Buffered;
     ClearBuffer();
     Dispatch(Intent);
-}
-
-bool AGHPlanetCharacter::CanStrike(int32 Power) const
-{
-    const bool bHeavy = Actions().Current() == EGHMotion::Charge;
-    return Actions().Allows(bHeavy ? EGHMotion::Heavy : EGHMotion::Strike) && Power == Actions().Power(bHeavy);
-}
-
-void AGHPlanetCharacter::OnStrike(int32 Power)
-{
-    Actions().Commit(Actions().Current() == EGHMotion::Charge ? EGHMotion::Heavy : EGHMotion::Strike);
 }
 
 void AGHPlanetCharacter::CancelActions()

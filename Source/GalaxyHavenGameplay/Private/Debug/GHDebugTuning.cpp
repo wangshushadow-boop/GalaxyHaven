@@ -134,6 +134,8 @@ FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, boo
     if (auto Error = GH::Journey::Validate(Candidate, First.Id, GetWorld()); !Error.IsEmpty())
         return Reject(TEXT("Invalid"), MoveTemp(Error));
     const auto V = [&](P Id) { return Candidate[uint16(Id)]; };
+    if (V(P::FreshMs) >= V(P::ExpireMs))
+        return Reject(TEXT("Invalid"), TEXT("顿帧有效期必须早于反馈过期时间"));
     if (V(P::AnimLegFadeStart) >= V(P::AnimLegFadeEnd))
         return Reject(TEXT("Invalid"), TEXT("拾放腿部开始衰减速度须小于完全衰减速度"));
     if (V(P::NetVariance) > V(P::NetDelay) && (Seen[uint16(P::NetDelay)] || Seen[uint16(P::NetVariance)]))

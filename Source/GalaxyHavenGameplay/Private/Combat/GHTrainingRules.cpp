@@ -44,14 +44,29 @@ namespace GH::Melee
     FString Validate(TConstArrayView<double> Values, P First, UWorld* World)
     {
         const auto V = [&](P Id){ return Values[uint16(Id)]; };
-        if (First >= P::LightMs && First <= P::EvadePriority)
+        // 新键在注册表末尾追加。按域校验整批的终值，不依赖枚举的相邻关系。
+        if (!FCString::Strcmp(GH::Debug::Def(First).Domain, TEXT("Melee")))
         {
+            const auto Window = [&](P Begin, P End, P Stop)
+            {
+                const double Offset = V(P::SwordOffsetMs);
+                return V(Begin) + FMath::Min(0., Offset) > 0. && V(Begin) < V(End) &&
+                    V(End) + FMath::Max(0., Offset) <= V(Stop);
+            };
+            if (!Window(P::TapContactBeginMs,P::TapContactEndMs,P::ComboOpenMs) ||
+                !Window(P::ThirdContactBeginMs,P::ThirdContactEndMs,P::ComboOpenMs) ||
+                !Window(P::LightContactBeginMs,P::LightContactEndMs,P::HeavyDurationMs) ||
+                !Window(P::HeavyContactBeginMs,P::HeavyContactEndMs,P::HeavyDurationMs) ||
+                !Window(P::FullContactBeginMs,P::FullContactEndMs,P::HeavyDurationMs))
+                return TEXT("拳与剑接触窗须在起手后，结束不晚于普攻连段起点或蓄力收招");
             if (V(P::LightMs) >= V(P::HeavyMs) || V(P::HeavyMs) >= V(P::FullMs) || V(P::FullMs) >= V(P::TimeoutMs))
                 return TEXT("轻蓄、重击、满蓄、超时须严格递增");
             if (V(P::StrikeEvadeMs) >= V(P::StrikeMs) || V(P::HeavyEvadeMs) >= V(P::HeavyDurationMs))
                 return TEXT("闪避起点须早于收招");
             if (V(P::ComboOpenMs) >= V(P::StrikeMs) || V(P::ComboCloseMs) < V(P::StrikeMs))
                 return TEXT("连段起点须早于收招，截止不能早于收招");
+            if (V(P::DashPriority) >= V(P::EvadePriority))
+                return TEXT("翻滚输入优先级须高于疾步");
         }
         if (First == P::Power || (First >= P::MultiHitDurationMs && First <= P::ArmorDefense))
         {

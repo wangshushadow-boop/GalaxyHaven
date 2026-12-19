@@ -58,8 +58,14 @@ bool FGHWildFightTest::RunTest(const FString&)
     Walker.Speed = 100.;
     TArray<AGHPlanetCharacter*> Players{Player};
     const auto Tick = [&] { AI->Simulate(Walker, Players); };
+    auto& Moves = Player->Actions();
+    const auto Blocked = [&](int32 Id)
+    {
+        return Moves.Press(Id, *Beast) && !Moves.Release(Id, Beast->Encounter(), *Beast) &&
+            !Moves.AuthorityFrame().PressId && Moves.Current() == EGHMotion::Idle;
+    };
     Tick();
-    TestTrue(TEXT("遮挡阻止发现，超过近战距离不能命中"), Beast->Phase() == P::Roam && !Player->TryAttack(Beast));
+    TestTrue(TEXT("遮挡阻止发现，超过近战距离不能命中"), Beast->Phase() == P::Roam && Blocked(101));
     Wall->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Tick();
     TestTrue(TEXT("视野内主动索敌"), Beast->Phase() == P::Chase && Beast->Target() == Player);
@@ -68,7 +74,7 @@ bool FGHWildFightTest::RunTest(const FString&)
     Wall->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
     Beast->PhaseStart -= 1.;
     Tick();
-    TestTrue(TEXT("预警后挡墙阻止双向伤害"), Player->Health() == 100 && !Player->TryAttack(Beast) &&
+    TestTrue(TEXT("预警后挡墙阻止双向伤害"), Player->Health() == 100 && Blocked(102) &&
         Beast->Health() == AGHWildBeast::MaxHealth);
     Beast->PhaseStart -= 2.;
     Tick();
@@ -85,7 +91,6 @@ bool FGHWildFightTest::RunTest(const FString&)
     const auto Hp = Player->Health();
     Tick();
     TestTrue(TEXT("一次扑咬只扣一次血"), Hp < 100 && Player->Health() == Hp && Beast->Phase() == P::Recover);
-    auto& Moves = Player->Actions();
     TestTrue(TEXT("同代次不能换目标松键"), Moves.Press(1, *Beast) && !Moves.Release(1, 1, *Other) &&
         !Moves.AuthorityFrame().PressId && Other->Health() == AGHWildBeast::MaxHealth);
     TestTrue(TEXT("松键时目标已离开范围"), Moves.Press(2,*Beast));
@@ -128,8 +133,36 @@ bool FGHWildFightTest::RunTest(const FString&)
     Tick();
     TestTrue(TEXT("回血宽限到期且已经回巢才恢复"), Beast->Phase() == P::Roam &&
         Beast->Health() == Beast->HealthLimit() && !Beast->Target());
+    // 同一专服时间推进控制曲线，避免用 Sleep 掩盖跨步和多人重复控制。
+    Player->SetActorLocation(Walker.Home - FVector(140,0,0));
+    Beast->SetPhase(P::Windup, Player);
+    FGHMeleeControl Force{400,120,650,15,false};
+    Beast->TryApplyMeleeReaction(*Player,Force);
+    TestTrue(TEXT("弱击不取消预警"), Beast->Phase()==P::Windup && !Beast->StaggerEnd());
+    Force.bInterrupt = true;
+    Beast->TryApplyMeleeReaction(*Player,Force);
+    const double Start = Beast->Push.Started;
+    TestTrue(TEXT("强击立即打断预警"), Beast->Phase()==P::Chase && Beast->StaggerEnd()>Start);
+    const auto BeforePush = Beast->GetActorLocation();
+    const FVector Facing = Beast->GetActorForwardVector();
+    TestTrue(TEXT("半程处于硬直"),AI->AdvancePush(Walker,Start+.2));
+    TestTrue(TEXT("控制结束仅补余量"),!AI->AdvancePush(Walker,Start+.41));
+    const double Travel = FVector::Dist(BeforePush,Beast->GetActorLocation());
+    TestTrue(TEXT("切线击退保留朝向"),Travel>115 && Travel<125 && Facing.Dot(Beast->GetActorForwardVector())>.99);
+    Beast->TryApplyMeleeReaction(*Player,Force);
+    TestFalse(TEXT("保护期间不能连控"),Beast->StaggerEnd()>0.);
+    Beast->Push.GuardUntil=0.;
+    Beast->SetActorLocation(Walker.Home);
+    auto* Stop = Box(Walker.Home + FVector(100,0,0), FVector(8,100,140));
+    Beast->TryApplyMeleeReaction(*Player,Force);
+    AI->AdvancePush(Walker,Start+1.);
+    TestTrue(TEXT("击退遇墙停在可行点"),FVector::Dist(Walker.Home,Beast->GetActorLocation())<50.);
+    Stop->DestroyComponent();
+    Beast->Push.GuardUntil=0.;
+    Beast->TryApplyMeleeReaction(*Player,Force);
     Beast->CommitHit(*Player, 40, true);
     Beast->CommitHit(*Player, 0, true);
+    TestFalse(TEXT("致死移除未完成的击退"),Beast->StaggerEnd()>0.);
     TestTrue(TEXT("击杀后旧射手和定时状态不带入下轮"), Beast->Phase() == P::Down && !Beast->Target() &&
         !Beast->ProvokedUntil && !Beast->HealAfter);
     return true;

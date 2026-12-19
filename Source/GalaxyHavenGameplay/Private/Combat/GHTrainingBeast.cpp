@@ -3,6 +3,7 @@
 #include "AbilitySystemComponent.h"
 #include "Combat/GHBeastAI.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -180,7 +181,6 @@ void AGHTrainingBeast::ApplyHit(AGHPlanetCharacter& Character, const gametools::
     }
     UE_LOG(LogTemp, Verbose, TEXT("Training strike encounter=%d serial=%d applied=%d hp=%d down=%d"),
         Generation, Character.Actions().AuthorityFrame().Serial, Hit.applied, HitPoints, Hit.downed_now);
-    if (!bArrow) MulticastStrike(Character.GetActorLocation(), false);
     ForceNetUpdate();
     if (!Hit.downed_now) return;
 
@@ -275,7 +275,6 @@ void AGHTrainingBeast::Retaliate()
         const bool bRanged = Entry.ArrowUntil > GetWorld()->GetTimeSeconds() &&
             HasSight(*Player, GH::Debug::Read(GetWorld(), EGHParam::TrainCounter));
         if (!bRanged && !(Entry.bMelee && CanReach(*Player))) continue;
-        MulticastStrike(Player->GetActorLocation(), true);
         Player->ReceiveCounterattack(*this);
     }
     Warned.Reset();
@@ -289,11 +288,6 @@ void AGHTrainingBeast::Respawn()
     ++Generation;
     HitPoints = LifeHealth = int32(GH::Debug::Read(GetWorld(), EGHParam::TrainHealth));
     ForceNetUpdate();
-}
-
-void AGHTrainingBeast::MulticastStrike_Implementation(FVector_NetQuantize10 PlayerPosition, bool bCounterattack)
-{
-    if (GetNetMode() == NM_Client) Strike.Broadcast(PlayerPosition, bCounterattack);
 }
 
 void AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast)
@@ -351,6 +345,20 @@ void AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast)
             Report.Volley, Report.Serial, *StaticEnum<EGHDefenseOutcome>()->GetNameStringByValue(int64(Report.Outcome)),
             Hit.applied, Hit.after.hp, Hit.downed_now);
     }
+    // 在破防或倒地清空动作之前保存攻守身份。预警不产生实击反馈。
+    const FVector Direction = Beast.GetActorLocation() - GetActorLocation();
+    auto Event = FGHImpactEvent::Contact(*this, Beast, EGHImpactSource::Counter,
+        GetActorLocation() + Direction.GetSafeNormal() * GetCapsuleComponent()->GetScaledCapsuleRadius(), Direction);
+    Event.Damage(Hit);
+    using Outcome = EGHImpactOutcome;
+    switch (PublicOutcome(Result.outcome))
+    {
+    case EGHDefenseOutcome::Evaded: Event.Outcome = Outcome::Evaded; break;
+    case EGHDefenseOutcome::Blocked: Event.Outcome = Outcome::Blocked; break;
+    case EGHDefenseOutcome::Parried: Event.Outcome = Outcome::Parried; break;
+    case EGHDefenseOutcome::GuardBroken: Event.Outcome = Outcome::GuardBroken; break;
+    default: break;
+    }
     if (Result.stamina_after != Energy)
     {
         Abilities->SetNumericAttributeBase(UGHVitals::GetStaminaAttribute(), Result.stamina_after);
@@ -365,6 +373,7 @@ void AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast)
         const float Delay = float(GH::Debug::Read(GetWorld(),EGHParam::RespawnMs) / 1000.);
         GetWorldTimerManager().SetTimer(ReturnTimer, this, &AGHPlanetCharacter::ReturnToLanding, Delay, false);
     }
+    Moves.PublishImpact(Event);
     ForceNetUpdate();
 }
 

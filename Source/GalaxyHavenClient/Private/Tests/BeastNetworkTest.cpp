@@ -9,10 +9,12 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Journey/GHJourney.h"
+#include "Journey/GHJourneyPlans.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHMeleeApproach.h"
 
 namespace GH::BeastTests
 {
@@ -22,6 +24,7 @@ namespace GH::BeastTests
     struct FRun
     {
         FAutomationTestBase& Test;
+        MeleeTests::FApproach Approach;
         const double Started = FPlatformTime::Seconds();
         EStep Step = EStep::Join;
         TWeakObjectPtr<AGHPlanetCharacter> Partner;
@@ -157,6 +160,7 @@ namespace GH::BeastTests
                 else
                 {
                     if (!bAttacker || Now < NextHit || (Hits && !bRetaliated) || Hits >= 6) return false;
+                    if (!Approach.Ready(*Local,*Beast)) return false;
                     if (Beast->Health() != 120 - 20 * Hits) return Fail(TEXT("普攻伤害不符"));
                     ++Hits;
                     NextHit = Now + .75;
@@ -191,10 +195,17 @@ namespace GH::BeastTests
             {
                 if (Beast->Phase() == Phase::Idle) return false;
                 if (Beast->Phase() != Phase::Alert) return Fail(TEXT("刷新后仍有仇恨"));
-                // 使用新流水号和当前版本，只保留上一代遭遇编号，避免命中重放缓存或其他过期校验。
-                Pending = Journey->LastRequest();
-                ++Pending.Id;
+                // 旁观者上一条是召唤请求，没有攻击者与目标。两端均重建完整按压，只故意过期 Encounter。
+                const auto* State = World->GetGameState<AGHGalaxyGameState>();
+                if (!State) return Fail(TEXT("游戏状态失效"));
+                Pending = FGHJourneyRequest{};
+                Pending.Id = Journey->LastRequest().Id + 1;
                 Pending.Action = EGHAction::Charge;
+                Pending.Fighter = Local;
+                Pending.Life = Local->Actions().Life();
+                Pending.TrainingTarget = Beast;
+                Pending.Building = State->GetBuildRevision();
+                Pending.PriceVersion = GH::Journey::QuoteVersion(Pending.Action,World);
                 Pending.Journal = Journal.Revision;
                 Pending.Inventory = Bag.Revision;
                 Pending.Layout = Bag.Layout.Version;

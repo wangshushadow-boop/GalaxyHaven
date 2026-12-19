@@ -9,6 +9,7 @@
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHMeleeApproach.h"
 
 namespace GH::WildCombatTests
 {
@@ -16,6 +17,7 @@ namespace GH::WildCombatTests
     struct FRun
     {
         FAutomationTestBase& Test;
+        MeleeTests::FApproach Approach;
         const double Start = FPlatformTime::Seconds();
         TWeakObjectPtr<AGHWildBeast> Seen;
         TWeakObjectPtr<AGHPlanetCharacter> Victim;
@@ -88,6 +90,7 @@ namespace GH::WildCombatTests
                     return false;
                 }
                 if (!bFighter || !bBitten || Now < Next || Hits >= 4) return false;
+                if (!Approach.Ready(*Local,*Beast)) return false;
                 if (AGHWildBeast::Nearest(*Local) != Beast || Beast->Health() != 80 - 20 * Hits)
                     return Fail(TEXT("选中目标错误或发生重复伤害"));
                 if (!Journal->Send(EGHAction::Charge, 0, Beast)) return Fail(TEXT("无法按下"));

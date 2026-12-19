@@ -72,14 +72,38 @@ namespace GH::Animation
         Frame = {};
         Input.Counter.Volley = 1;
         Input.Counter.Outcome = EGHDefenseOutcome::Blocked;
-        TestTrue(TEXT("确认格挡后有反馈"), At(0).Reaction > 0);
+        TestEqual(TEXT("未收到命中事件时不按轮次猜受击"),At(0).Reaction,0.f);
+        FGHImpactPose Impact;
+        Impact.Back = .25f;
+        TestTrue(TEXT("确认格挡后有反馈"),Pose.Sample(Input,Resolve(Input),nullptr,Impact).Reaction > 0);
         Input.Delta = 1;
         TestEqual(TEXT("相同轮次不重播"), At(1000).Reaction,0.f);
         Input.Delta = .01f;
         Input.Health = 80;
-        TestTrue(TEXT("独立扣血产生受击"), At(1010).Reaction > 0);
+        TestEqual(TEXT("单独复制血条不重复播放受击"),At(1010).Reaction,0.f);
         ++Input.Action.Life;
         TestEqual(TEXT("换代清掉旧冲击"), Pose.Sample(Input,Resolve(Input),nullptr).Reaction,0.f);
+        Frame = {};
+        Frame.Motion = EGHMotion::Strike;
+        Frame.Combo = 1;
+        Frame.Instance = 9;
+        Frame.DurationMs = 450;
+        Frame.BeginMs = 90;
+        Frame.EndMs = 145;
+        TestTrue(TEXT("权威窗口对齐峰值"),FMath::IsNearlyEqual(At(90).Reach,1.f));
+        Impact.Sequence = 1;
+        Impact.StopMs = 50;
+        const auto Freeze = [&](int64 Time)
+        {
+            Input.Action = UGHActions::Describe(Frame,Time);
+            return Pose.Sample(Input,Resolve(Input),nullptr,Impact).Phase;
+        };
+        const float Stopped = Freeze(110);
+        TestEqual(TEXT("命中只停上身"),Freeze(150),Stopped);
+        TestTrue(TEXT("停顿结束单调追赶"),Freeze(180)>Stopped && Freeze(449)>.99f);
+        ++Frame.Instance;
+        Frame.Combo = 2;
+        TestTrue(TEXT("接段不继承停顿"),FMath::IsNearlyEqual(At(15).Phase,15.f/450.f));
         return true;
     }
 }

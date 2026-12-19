@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Scripts"))
 import workspace
 
-JOURNEY = ("ArcheryInput", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
+JOURNEY = ("HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
            "Actions", "Mount", "BeastAI", "Guard", "MultiHit")
 PREVIOUS = ("PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "Hotbar", "BlockBridge", "BlockRepair", "Wildlife")
 SINGLE_BUILDER = {"BlueprintLibrary", "PlacementInput", "ContinuousPlacement", "DragWall"}
@@ -328,12 +328,63 @@ def verify_wildlife(session):
     return len(surfaces) == 1
 
 
+def report_hit_traffic(path):
+    """按连接统计可靠确认发送量与不可靠广播排队量，包含反击，不含传输开销。"""
+    data = path.read_text(encoding="utf-8", errors="replace")
+    for method, action in (("ClientImpact", "Sent"), ("MulticastImpact", "Queu?ing unreliable multicast")):
+        sizes = [float(size) for size in re.findall(rf"{action} RPC: [^\n]*?::{method} \[([\d.]+) bytes\]", data)]
+        if not sizes:
+            print("未采集到命中 RPC", method)
+            return False
+        print(method, f"{len(sizes)} 次，合计 {sum(sizes):.1f} 字节，单次 {min(sizes):.1f}–{max(sizes):.1f} 字节")
+    return True
+
+
+def report_hit_samples(session):
+    """按帧合并同一进程内的查询和表现开销。只统计有调用的帧，另报实际帧率。"""
+    for actor in ("Client1", "Client2", "Server"):
+        data = (session / (actor + ".log")).read_text(encoding="utf-8", errors="replace")
+        if actor != "Server":
+            result = re.search(r"NetworkHitSoak OK [^\r\n]+", data)
+            if not result:
+                return False
+            print(actor, result[0])
+        frames = {}
+        stages = {}
+        for frame, stage, us in re.findall(r"GHHitSample frame=(\d+) stage=(\w+) us=([.\d]+)", data):
+            frames[frame] = frames.get(frame, 0.) + float(us)
+            stages[stage] = stages.get(stage, 0) + 1
+        if not frames:
+            return False
+        samples = sorted(frames.values())
+        p50, p95 = (samples[math.ceil(len(samples) * q) - 1] for q in (.5, .95))
+        print(actor, stages, f"frames={len(samples)} p50={p50:.2f}us p95={p95:.2f}us peak={samples[-1]:.2f}us")
+    return True
+
+
 def verify_peers(session, case):
     """确认两端承担不同角色，避免两端只走同一条分支也能通过。"""
     if case == "PoseFallback":
         for index, peer in enumerate(("Client1", "Client2")):
             data = (session / (peer + ".log")).read_text(encoding="utf-8", errors="replace")
             if f"NetworkPoseFallback OK empty={index}" not in data:
+                return False
+    if case in ("MeleeInput", "MeleeCancel"):
+        authority = (session / "Server.log").read_text(encoding="utf-8", errors="replace")
+        released = re.findall(r"Melee server id=(\d+) ms=(\d+) stage=(\d+)", authority)
+        if case == "MeleeCancel":
+            expired = re.findall(r"Melee stop id=\d+ timeout=1 ms=(\d+)", authority)
+            if released or len(expired) != 1 or int(expired[0]) < 3500:
+                print("取消场景出招或未到超时", released, expired)
+                return False
+        else:
+            predicted = []
+            for peer in ("Client1", "Client2"):
+                data = (session / (peer + ".log")).read_text(encoding="utf-8", errors="replace")
+                predicted.extend(re.findall(r"Melee client id=(\d+) ms=(\d+) stage=(\d+)", data))
+            print("近战编号、按住毫秒、档位", predicted, released)
+            if ([n for n, _, _ in predicted] != [n for n, _, _ in released] or
+                    [tier for _, _, tier in released] != ["0", "0", "0", "3"]):
                 return False
     if case in ("PoseMix", "WeaponArt"):
         ids = []
@@ -372,6 +423,11 @@ def verify_peers(session, case):
         "WildCombat": (r"NetworkWildCombat OK attacker=(\d) hits=(\d+) hp=\d+ generation=2",
                        [("0", "0"), ("1", "4")]),
         "Actions": (r"NetworkActions OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "4")]),
+        "HitFeedback": (r"NetworkHitFeedback OK first=(\d) own=2 remote=2 miss=2 hp=40", ["0", "1"]),
+        "HitRace": (r"NetworkHitRace OK first=(\d)", ["0", "1"]),
+        "HitControl": (r"NetworkHitControl OK attacker=(\d) hits=2 interrupted=1", ["0", "1"]),
+        "MeleeInput": (r"NetworkMeleeInput OK driver=(\d) combo=123 hp=0", ["0", "1"]),
+        "MeleeCancel": (r"NetworkMeleeCancel OK driver=(\d) shots=0", ["0", "1"]),
         "ArcheryInput": (r"NetworkArcheryInput OK driver=(\d) shots=1 hp=80", ["0", "1"]),
         "ArcheryParty": (r"NetworkArcheryParty OK first=(\d) shots=3 loot=1", ["0", "1"]),
         "WildArchery": (r"NetworkWildArchery OK driver=(\d) shots=2 hp=0", ["0", "1"]),
@@ -477,7 +533,7 @@ def debug_traffic(session, case):
     return True
 
 
-DEBUG_CASES = ("DebugAnimation", "DebugAnimationJoin", "DebugDisabled", "DebugWorld", "DebugCatalog", "DebugRace", "DebugServer", "DebugLocal", "DebugAuthority", "DebugPlacement", "DebugLateJoin",
+DEBUG_CASES = ("HitDebug", "DebugAnimation", "DebugAnimationJoin", "DebugDisabled", "DebugWorld", "DebugCatalog", "DebugRace", "DebugServer", "DebugLocal", "DebugAuthority", "DebugPlacement", "DebugLateJoin",
                "DebugCombat", "DebugMovement", "DebugSprint", "DebugInspect", "DebugPreset", "DebugDomains", "DebugCommands", "DebugReplay")
 
 
@@ -524,6 +580,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
     ticket = secrets.token_hex(32) if case in DEBUG_CASES and case != "DebugDisabled" else None
     second = secrets.token_hex(32) if case == "DebugRace" else None
     server_tests = {"DebugServer": ("Debug.Contract", "Server.DebugAuthority", "Debug.Movement", "Debug.CombatRules", "Debug.JourneyRules", "Debug.Structure", "Debug.World", "Server.TrainingFight"), "Server": SERVER, "TrainingServer": ("Server.TrainingFight",),
+                    "ContactServer": ("Server.MeleeContact",),
                     "WildServer": ("Server.WildFight",),
                     "BuildingServer": BUILDING_SERVER}.get(case)
 
@@ -544,13 +601,22 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                                  "-GHPreviousDigest=" + saved[2]])
         if case in ("Archery", "ArcheryInterrupt", "ArcheryParty", "ArcheryInput", "WildArchery", "ArcheryQuiver"):
             args.append("-LogCmds=LogGHArchery Verbose")
+        if case in ("MeleeInput", "MeleeCancel", "Actions", "TrainingServer", "ContactServer", "HitControl", "HitFeedback", "HitDebug", "HitRace"):
+            if case == "HitFeedback" and name == "Server" and os.environ.get("GH_HIT_TRAFFIC") == "1":
+                args.append("-LogCmds=LogGHMelee Verbose,LogNetTraffic Log")
+            elif case != "HitFeedback" or os.environ.get("GH_HIT_SOAK") != "1":
+                args.append("-LogCmds=LogGHMelee Verbose")
+        if case == "HitRace" and name == "Client2":
+            args.append("-GHHitLateJoin")
         if case == "PoseFallback" and name == "Client2":
             args.append("-GHNoPoseClips")
         if case == "DebugInspect" and os.environ.get("GH_POSE_BUDGET") == "1":
             args.append("-GHPoseBudget")
         if name.startswith("Client") and (case == "Hotbar" or (
-                case in ("PoseMix", "WorkPose", "WeaponArt", "Archery", "ArcheryInput", "ArcheryParty", "WildArchery", "PackActions") and os.environ.get("GH_POSE_FRAMES") == "1")):
+                case in ("HitFeedback", "HitControl", "MeleeInput", "MeleeCancel", "PoseMix", "WorkPose", "WeaponArt", "Archery", "ArcheryInput", "ArcheryParty", "WildArchery", "PackActions") and os.environ.get("GH_POSE_FRAMES") == "1")):
             args.append(f"-GHPoseFrames={session / name}")
+            if case == "HitFeedback":
+                args.append("-GHDebugTools")
         if name.startswith("Client") and os.environ.get("GH_PROFILE_POSE") == "1":
             args.append("-GHProfilePose")
         if case in ("DebugDisabled", "DebugInspect", "DebugLocal", "DebugPlacement"):
@@ -559,6 +625,16 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             args.append("-GHTraceBuildSync")
         if case in ("BuildingServer", "BlueprintPlace", "BlueprintCollapse"):
             args.append("-GHBlueprintLoad")
+        # 仅在明确请求的战斗实测中启用声音和实际包丢失，其他场景沿用原有启动方式。
+        if case == "HitFeedback" and os.environ.get("GH_HIT_SOAK") == "1":
+            args.append("-GHHitSoak")
+        if case in ("HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel"):
+            if os.environ.get("GH_HIT_AUDIO") == "1" and name == "Client1":
+                args.remove("-nosound")
+                if case == "HitFeedback" and os.environ.get("GH_POSE_FRAMES") == "1":
+                    args.extend(["-NonRealtimeAudio", f"-GHHitMix={session / 'Client1-Hit.wav'}"])
+            if os.environ.get("GH_HIT_LOSS") == "1":
+                args.append("-PktLoss=2")
         if lag_ms and not server_tests:
             args.append(f"-PktLag={lag_ms}")
             if variance_ms:
@@ -603,9 +679,9 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             flags.append("-ExecCmds=Automation RunTests ^GalaxyHaven.Server.ArcheryQuiver$")
         if case == "WildArchery":
             flags.append("-GHWildArchery")
-        elif case == "WildCombat":
+        elif case in ("WildCombat", "HitControl"):
             flags.append("-GHWildCombatTest")
-        elif case in ("ArcheryInput", "ArcheryParty", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt"):
+        elif case in ("HitFeedback", "HitDebug", "HitRace", "MeleeInput", "MeleeCancel", "Actions", "PoseMix", "ArcheryInput", "ArcheryParty", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt"):
             flags.append("-GHArcheryRange")
         elif case in JOURNEY or case in ("WorkPose", "ToolPose", "PoseFallback", "Wildlife",
                                          "Hotbar", "PlacementInput", "DragWall"):
@@ -613,7 +689,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             flags.append("-GHWildPeace")
         if case == "Wildlife":
             flags.append("-GHTraceWildlife")
-        if case in ("TrainingServer", "Guard", "MultiHit"):
+        if case in ("TrainingServer", "Guard", "MultiHit", "HitDebug"):
             flags.append("-GHCombatTraining")
         if case in ("BlueprintMill", "BlueprintMillReady"):
             flags.extend(["-GHJourneyTest", "-GHBuildPageSize=1", "-GHWildPeace", "-GHBlueprintMill"])
@@ -661,7 +737,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                                 "-windowed", "-RenderOffscreen", *display,
                                 f"-GameUserSettingsIni={session / client}.ini", f"-ExecCmds={limit}Automation RunTests ^{test}$")
                 tests.append((path, test))
-                if case in ("LateJoin", "PlacementReplay", "BlueprintRecovery", "Wildlife", "DebugLateJoin", "DebugAnimationJoin") and client == "Client1":
+                if case in ("LateJoin", "PlacementReplay", "BlueprintRecovery", "Wildlife", "DebugLateJoin", "DebugAnimationJoin", "HitRace") and client == "Client1":
                     deadline = time.monotonic() + 130
                     while time.monotonic() < deadline:
                         if path.exists() and f"Network{case} ready" in path.read_text(encoding="utf-8", errors="replace"):
@@ -690,6 +766,12 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         if tests:
             print("超时", tests)
             return False
+        if os.environ.get("GH_HIT_LOSS") == "1" and case in ("HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel"):
+            for name in ("Server", *clients):
+                if "PktLoss set to 2" not in (session / f"{name}.log").read_text(encoding="utf-8", errors="replace"):
+                    print(name, "未确认 2% 丢包已生效")
+                    return False
+            print("三端均已确认 2% 丢包", flush=True)
         if lag_ms and not server_tests:
             for name in ("Server", *clients):
                 path = session / f"{name}.log"
@@ -774,6 +856,10 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             elif record[1] == saved[0] or record[2] == saved[1] or record[3] != saved[2]:
                 print("跨进程设计摘要不一致或复用了旧句柄")
                 return False
+        if case == "HitFeedback" and os.environ.get("GH_HIT_TRAFFIC") == "1" and not report_hit_traffic(log):
+            return False
+        if case == "HitFeedback" and os.environ.get("GH_HIT_SOAK") == "1" and not report_hit_samples(session):
+            return False
         return verify_peers(session, case)
     finally:
         for process in reversed(processes):
@@ -796,7 +882,7 @@ if __name__ == "__main__":
     root = Path(os.environ.get("UE_ROOT", ROOT.parent / "UnrealEngine"))
     host = workspace.host_platform()
     binary = root / "Engine/Binaries" / host.name / host.editor
-    scenarios = ("Server", "TrainingServer", "WildServer", "WildCombat", *JOURNEY, *PREVIOUS)
+    scenarios = ("Server", "ContactServer", "TrainingServer", "WildServer", "WildCombat", *JOURNEY, *PREVIOUS)
     failed = []
     for case in args.cases or scenarios:
         if case not in (*scenarios, *DEBUG_CASES, *BUILDING, "BuildingServer", "HomeReopen", "BlueprintLibrary", "DebugBlueprint"):
