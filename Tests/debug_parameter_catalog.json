@@ -2192,6 +2192,7 @@
       "scenario": "Guard",
       "consumers": [
         "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenClient/Private/Planet/GHFlightHUD.cpp",
         "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp",
@@ -2209,6 +2210,7 @@
       "scenario": "Guard",
       "consumers": [
         "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenClient/Private/Planet/GHFlightHUD.cpp",
         "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
@@ -2870,6 +2872,267 @@
       "consumers": [
         "GalaxyHavenClient/Private/Animation/GHCombatPose.cpp",
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp"
+      ]
+    },
+    {
+      "id": "BowPower",
+      "key": "Bow.Power",
+      "label": "点射伤害",
+      "domain": "Archery",
+      "unit": "点",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+      ]
+    },
+    {
+      "id": "BowBonus",
+      "key": "Bow.Bonus",
+      "label": "满蓄额外伤害",
+      "domain": "Archery",
+      "unit": "点",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+      ]
+    },
+    {
+      "id": "BowDrawMs",
+      "key": "Bow.DrawMs",
+      "label": "拉满时间",
+      "domain": "Archery",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+      ]
+    },
+    {
+      "id": "BowHoldMs",
+      "key": "Bow.HoldMs",
+      "label": "满蓄最长保持",
+      "domain": "Archery",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+      ]
+    },
+    {
+      "id": "BowIntervalMs",
+      "key": "Bow.IntervalMs",
+      "label": "射击间隔",
+      "domain": "Archery",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+      ]
+    },
+    {
+      "id": "BowSpeed",
+      "key": "Bow.Speed",
+      "label": "箭速",
+      "domain": "Archery",
+      "unit": "cm/s",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+      ]
+    },
+    {
+      "id": "BowRange",
+      "key": "Bow.Range",
+      "label": "最大射程",
+      "domain": "Archery",
+      "unit": "cm",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+      ]
+    },
+    {
+      "id": "BowRadius",
+      "key": "Bow.Radius",
+      "label": "兽体命中半径",
+      "domain": "Archery",
+      "unit": "cm",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+      ]
+    },
+    {
+      "id": "BowHeight",
+      "key": "Bow.Height",
+      "label": "发射点抬高",
+      "domain": "Archery",
+      "unit": "cm",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+      ]
+    },
+    {
+      "id": "BowSeat",
+      "key": "Bow.Seat",
+      "label": "独轮车允许双手持弓",
+      "domain": "Archery",
+      "unit": "开关",
+      "policy": "实时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Mount/GHMountComponent.cpp"
+      ]
+    },
+    {
+      "id": "BowYaw",
+      "key": "Bow.Yaw",
+      "label": "骑射水平半角",
+      "domain": "Archery",
+      "unit": "度",
+      "policy": "实时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Mount/GHMountComponent.cpp"
+      ]
+    },
+    {
+      "id": "BowPitch",
+      "key": "Bow.Pitch",
+      "label": "骑射俯仰半角",
+      "domain": "Archery",
+      "unit": "度",
+      "policy": "实时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Mount/GHMountComponent.cpp"
+      ]
+    },
+    {
+      "id": "BowQuiver",
+      "key": "Bow.Quiver",
+      "label": "初始箭数及补充上限",
+      "domain": "Archery",
+      "unit": "支",
+      "policy": "入场或补箭",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp"
+      ]
+    },
+    {
+      "id": "BowBundle",
+      "key": "Bow.Bundle",
+      "label": "每份木材制箭",
+      "domain": "Archery",
+      "unit": "支",
+      "policy": "下次制箭",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp"
+      ]
+    },
+    {
+      "id": "BowAimInterp",
+      "key": "Bow.AimInterp",
+      "label": "上身瞄准跟随速度",
+      "domain": "Presentation",
+      "unit": "1/s",
+      "policy": "本机",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp",
+        "GalaxyHavenClient/Private/Planet/GHToolPose.cpp"
+      ]
+    },
+    {
+      "id": "BowGripY",
+      "key": "Bow.GripY",
+      "label": "握弓前移",
+      "domain": "Presentation",
+      "unit": "cm",
+      "policy": "本机",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/GHToolPose.cpp"
+      ]
+    },
+    {
+      "id": "BowGripZ",
+      "key": "Bow.GripZ",
+      "label": "握弓抬高",
+      "domain": "Presentation",
+      "unit": "cm",
+      "policy": "本机",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/GHToolPose.cpp"
+      ]
+    },
+    {
+      "id": "BowPull",
+      "key": "Bow.Pull",
+      "label": "拉弦距离",
+      "domain": "Presentation",
+      "unit": "cm",
+      "policy": "本机",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp",
+        "GalaxyHavenClient/Private/Planet/GHToolPose.cpp"
+      ]
+    },
+    {
+      "id": "BowRecoveryMs",
+      "key": "Bow.RecoveryMs",
+      "label": "松弦回落时长",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Planet/GHEquipment.cpp"
       ]
     }
   ],

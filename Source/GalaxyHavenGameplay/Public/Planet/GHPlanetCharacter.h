@@ -128,6 +128,7 @@ private:
     friend struct FGHDebugCommands;
     friend class UGHWildlife;
     friend class FGHTrainingTest;
+    friend class FGHArcheryTest;
     void ReceiveCounterattack(const AGHBeast& Beast);
     void StartStaminaRecovery();
     void ReturnToLanding();

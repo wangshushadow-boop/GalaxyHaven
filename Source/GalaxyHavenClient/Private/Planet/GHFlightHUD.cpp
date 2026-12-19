@@ -416,7 +416,21 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
                         case EEntry::Fill: return INVTEXT("左键 填充    X 收起");
                         case EEntry::Tunnel: return INVTEXT("左键 开凿    X 收起");
                         case EEntry::Sword: return INVTEXT("左键 挥剑 / 连招    按住 蓄力    X 收起");
-                        case EEntry::Bow: return INVTEXT("右键 瞄准    左键 试射（无伤害）    X 收起");
+                        case EEntry::Bow:
+                        {
+                            const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+                            if (!Bag || !Walker.IsValid()) return FText::GetEmpty();
+                            const auto& Hands = Walker->Hands();
+                            const auto& Seat = Walker->Mount();
+                            const int32 Count = Bag->ArrowCount();
+                            if (Hands.DrawingBow())
+                                return FText::FromString(FString::Printf(TEXT("箭 %d    蓄力 %d%%    松手发射    X 收弓"),
+                                    Count,FMath::RoundToInt(Hands.BowCharge()*100)));
+                            const TCHAR* Hint = Seat.IsMounted() && !Seat.CanHoldBow() ? TEXT("当前座位不允许骑射") :
+                                bOutsideBowSeat ? TEXT("超出骑射角度") : !Count ? TEXT("箭已用完") : TEXT("右键瞄准    按住左键拉弓");
+                            return FText::FromString(FString::Printf(TEXT("箭 %d    %s    %s"),Count,Hint,
+                                Seat.IsMounted() ? TEXT("下车制箭") : TEXT("R 制箭（1 木材）")));
+                        }
                         case EEntry::Gun: return bShell ? INVTEXT("左键 炮击积木    R 换单发    X 收起") :
                             INVTEXT("左键 试射积木    R 换炮击    X 收起");
                         default: return INVTEXT("Tab 选择装备");
@@ -662,13 +676,14 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
         for (const FVector2f D : {FVector2f(1,1), FVector2f(-1,1), FVector2f(-1,-1), FVector2f(1,-1)})
             Stroke({Aim+D*5,Aim+D*(13.f - 3.f*Alpha)}, Gold.CopyWithNewOpacity(Alpha), 2.5f);
     }
-    if (IsMouseLook() && !BrushHit && (HasTerrainTool() || CurrentDistance <= 850))
+    if (IsMouseLook() && !BrushHit && (HasTerrainTool() || Walker->HeldItem() == EGHHeldItem::Bow || CurrentDistance <= 850))
     {
         const FVector2f Aim(Geo.AbsoluteToLocal(AimPoint()));
+        const auto Tint = bOutsideBowSeat ? Alert : BowTarget.IsValid() ? Gold : bAiming ? Cyan : Light;
         for (const FVector2f D : {FVector2f(1,0), FVector2f(-1,0), FVector2f(0,1), FVector2f(0,-1)})
         {
             Stroke({Aim+D*3,Aim+D*10},Ink,3.f);
-            Stroke({Aim+D*4,Aim+D*9},bAiming ? Cyan : Light,1.5f);
+            Stroke({Aim+D*4,Aim+D*9},Tint,1.5f);
         }
     }
     const TCHAR* Directions[] = {TEXT("N"),TEXT("NE"),TEXT("E"),TEXT("SE"),TEXT("S"),TEXT("SW"),TEXT("W"),TEXT("NW")};

@@ -17,6 +17,7 @@ namespace GH::Planet
 }
 
 class AGHPlanetCharacter;
+class AGHBeast;
 
 UENUM()
 enum class EGHWorkGesture : uint8 { None, Pickup, Place, Harvest, Mine, Operate };
@@ -55,6 +56,19 @@ struct FGHHandState
     int32 GestureBarrier = 0;
 };
 
+// 连续瞄准只传方向。按压编号、开始时间和发射序号可从一次状态复制恢复。
+USTRUCT()
+struct FGHBowPose
+{
+    GENERATED_BODY()
+    UPROPERTY() int32 Request = 0;
+    UPROPERTY() double Start = 0;
+    UPROPERTY() float Duration = 0;
+    UPROPERTY() FVector_NetQuantizeNormal Direction = FVector::ForwardVector;
+    UPROPERTY() double FiredAt = -1.;
+    UPROPERTY() float Strength = 0;
+};
+
 UCLASS()
 class GALAXYHAVENGAMEPLAY_API UGHEquipmentComponent : public UActorComponent
 {
@@ -64,13 +78,30 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     EGHHeldItem HeldItem() const { return State.Item; }
     bool SetHeld(EGHHeldItem Item);
+    bool CanEquip(EGHHeldItem Item) const;
+
+    bool BeginBow(FVector Direction);
+    void AimBow(FVector Direction);
+    void ReleaseBow(FVector Direction);
+    void CancelBow();
+    bool DrawingBow() const { return Bow.Request > 0; }
+    float BowCharge() const;
+    FVector BowDirection() const { return Bow.Direction; }
+    int32 BowShots() const { return Shots; }
+    int32 BowRequest() const { return Bow.Request; }
+    bool ArrowReady() const;
+    FVector BowOrigin() const;
+    FVector SightDirection(FVector Eye, FVector Aim, AGHBeast** OutHit = nullptr) const;
+    // 释放与取消共用同一可靠通道，重复或过期编号不再生效。
+    UFUNCTION(Server, Reliable)
+    void ServerEndBow(int32 Request, bool bShoot, FVector_NetQuantizeNormal Direction);
     uint8 Worn() const { return uint8(WearMask); }
     uint16 Appearance() const { return WearMask; }
     void SetWorn(uint8 Mask, bool bSurvey);
 
     // 只驱动表现。耐久、材料和地形仍由原来的服务端请求结算。
     void StartUse(FVector Target);
-    // 试挥和试射仅播放手持动作，命中仍走原有战斗请求。
+    // 无目标试挥只驱动长剑表现。
     void Practice(FVector Target);
     void StopUse();
     bool GetUse(float& Phase, FVector& Target) const;
@@ -87,6 +118,34 @@ public:
     float GestureDuration() const { return GestureLength; }
 
 private:
+    friend class FGHArcheryTest;
+    UFUNCTION(Server, Reliable)
+    void ServerBeginBow(int32 Request, int32 Life, int32 Seat, FVector_NetQuantizeNormal Direction);
+    UFUNCTION(Server, Unreliable)
+    void ServerAimBow(int32 Request, uint16 Sample, FVector_NetQuantizeNormal Direction);
+    UFUNCTION(Client, Reliable)
+    void ClientRejectBow(int32 Request);
+    UPROPERTY(ReplicatedUsing=OnRep_Bow) FGHBowPose Bow;
+    UFUNCTION() void OnRep_Bow(const FGHBowPose& Previous);
+    UPROPERTY(Replicated) int32 Shots = 0;
+
+    struct FBowRules
+    {
+        int32 Power = 0, Bonus = 0;
+        float Speed = 0, Range = 0, Radius = 0, Height = 0;
+        double Interval = 0, Timeout = 0;
+    };
+    FBowRules BowRules;
+    int32 LastRequest = 0, DrawLife = 0, DrawSeat = 0;
+    uint16 AimSample = 0;
+    double NextAim = 0, NextShot = 0, ReleasedAt = -1.;
+    FVector SentDirection = FVector::ZeroVector;
+    FTimerHandle DrawWatch;
+    void CheckDraw();
+    bool CanDraw(FVector Direction) const;
+    void StartDraw(int32 Request, FVector Direction);
+    bool Shoot(FVector Direction);
+
     UPROPERTY(Replicated)
     bool bCarrying = false;
     UFUNCTION(Server, Reliable)

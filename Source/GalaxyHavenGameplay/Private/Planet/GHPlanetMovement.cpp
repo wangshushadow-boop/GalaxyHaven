@@ -379,7 +379,7 @@ FRotator UGHPlanetMovement::ComputeOrientToMovementRotation(const FRotator& Curr
 {
     if (Step.Action != EGHTraversal::None) return Step.Direction.Rotation();
     const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
-    if (Pawn && (bAiming || Pawn->Actions().Current() == EGHMotion::Charge))
+    if (Pawn && ((bAiming && !Pawn->Mount().IsMounted()) || Pawn->Actions().Current() == EGHMotion::Charge))
         return Pawn->GetControlRotation();
     return Super::ComputeOrientToMovementRotation(Current,Delta,DeltaRot);
 }

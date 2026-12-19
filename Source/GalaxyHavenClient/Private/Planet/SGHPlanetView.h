@@ -13,6 +13,7 @@
 namespace GH::Building { class SBlueprintPanel; }
 
 class ACameraActor;
+class AGHBeast;
 class AGHGroundItem;
 class AGHPlanetCharacter;
 class UMaterialInterface;
@@ -116,6 +117,11 @@ private:
     bool bReleaseMelee = false;
     uint8 MeleeCue = 0;
     TStrongObjectPtr<class USoundBase> MeleePing;
+    bool bBowHeld = false;
+    TWeakObjectPtr<AGHBeast> BowTarget;
+    bool bOutsideBowSeat = false;
+    FVector BowAim(AGHBeast** OutHit = nullptr) const;
+    void CancelBowInput();
     void CancelMelee();
     void UpdateMelee();
     void DrawMelee(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;

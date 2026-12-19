@@ -225,14 +225,19 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                 const auto& State = Journal->State();
                 const auto& Reply = Journal->Last();
                 const auto* Beast = IsValid(State.Camp) ? State.Camp->Beast.Get() : nullptr;
-                if (Walker->Mount().IsMounted()) return INVTEXT("独轮车    H  下车");
+                const bool Riding = Walker->Mount().IsMounted();
+                const bool Bow = Walker->HeldItem() == EGHHeldItem::Bow;
+                if (Riding && !Bow) return INVTEXT("独轮车    H  下车");
                 const auto& Moves = Walker->Actions();
                 const auto Motion = Moves.Current();
-                FString Hint = IsValid(State.Camp) ? TEXT("H  骑乘") : TEXT("连接营地后可召唤独轮车");
+                FString Hint = Riding ? TEXT("独轮车    H  下车") :
+                    IsValid(State.Camp) ? TEXT("H  骑乘") : TEXT("连接营地后可召唤独轮车");
                 if (IsValid(Beast))
                 {
-                    Hint += TEXT("    空手左键轻点连击，长按蓄力    L  疾步");
-                    const TCHAR* Tell = Beast->Phase() == EGHBeastPhase::Windup ? TEXT("    即将反击！按 Ctrl 翻滚") :
+                    if (!Bow) Hint += TEXT("    空手左键轻点连击，长按蓄力    L  疾步");
+                    else if (BowTarget.Get() == Beast) Hint += TEXT("    已瞄准训练兽");
+                    const TCHAR* Tell = Beast->Phase() == EGHBeastPhase::Windup ?
+                        (Riding ? TEXT("    即将反击！") : TEXT("    即将反击！按 Ctrl 翻滚")) :
                         Beast->Phase() == EGHBeastPhase::Down ? TEXT("    已倒地") : TEXT("");
                     Hint += FString::Printf(TEXT("\n训练兽  %d / %d%s"),Beast->Health(),Beast->HealthLimit(),Tell);
                 }

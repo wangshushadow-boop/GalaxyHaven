@@ -1,0 +1,216 @@
+#include "Planet/GHPlanetCharacter.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Combat/GHArrow.h"
+#include "Components/BoxComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Misc/AutomationTest.h"
+#include "Planet/GHHomeScene.h"
+#include "Planet/GHWildBeast.h"
+#include "Tests/AutomationCommon.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHArcheryTest, "GalaxyHaven.Server.Archery",
+    EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHArcheryTest::RunTest(const FString&)
+{
+    UWorld* World = nullptr;
+    for (const auto& Context : GEngine->GetWorldContexts())
+        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
+    if (!TestNotNull(TEXT("射箭专用服"),World)) return false;
+
+    // 仅让临时角色消耗箭、销毁座位。测试平台远离正常玩家和星球碰撞。
+    const FVector Origin = GH::Planet::HomeCenter + FVector(0,0,30000);
+    auto* PC = World->SpawnActor<APlayerController>();
+    auto* Stage = World->SpawnActor<AActor>();
+    auto* Pawn = World->SpawnActor<AGHPlanetCharacter>(Origin,FRotator::ZeroRotator);
+    auto* Target = World->SpawnActor<AGHWildBeast>(Origin+FVector(800,0,40),FRotator::ZeroRotator);
+    struct FRun
+    {
+        TArray<TWeakObjectPtr<AActor>> Temporary;
+        TWeakObjectPtr<AGHArrow> Arrow;
+        int32 Step = 0;
+        double Started = FPlatformTime::Seconds();
+        double Ready = 0.;
+        ~FRun()
+        {
+            for (auto Actor : Temporary)
+                if (Actor.IsValid()) Actor->Destroy();
+        }
+    };
+    const auto Run = MakeShared<FRun>();
+    Run->Temporary = {Pawn,PC,Target,Stage};
+    if (!TestTrue(TEXT("创建试射平台"),PC && Stage && Pawn && Target)) return false;
+    const auto Box = [Stage](FVector Center,FVector Extent)
+    {
+        auto* Shape = NewObject<UBoxComponent>(Stage);
+        Shape->InitBoxExtent(Extent);
+        Shape->SetWorldLocation(Center);
+        Shape->SetCollisionObjectType(ECC_WorldStatic);
+        Shape->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        Shape->SetCollisionResponseToAllChannels(ECR_Block);
+        Shape->RegisterComponent();
+        return Shape;
+    };
+    Box(Origin-FVector(0,0,102),FVector(1200,1200,10))->ComponentTags.Add(TEXT("HomeSurface"));
+    auto* Wall = Box(Origin+FVector(400,0,0),FVector(5,160,160));
+    Target->SetReplicates(false);
+    Pawn->SetReplicates(false);
+    auto* Bag = NewObject<UGHInventoryComponent>(PC);
+    Bag->RegisterComponent();
+    PC->Possess(Pawn);
+    Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+    auto& Hands = Pawn->Hands();
+    auto& Seat = Pawn->Mount();
+    const auto Aim = FVector::ForwardVector;
+    const auto Begin = [Pawn,Aim,&Hands,&Seat](int32 Id)
+    {
+        Hands.ServerBeginBow_Implementation(Id,Pawn->Actions().Life(),Seat.SeatRevision(),Aim);
+        return Hands.BowRequest() == Id;
+    };
+    const int32 Stock = Bag->ArrowCount();
+    if (!TestTrue(TEXT("领弓与箭"),Stock>=3 && Hands.SetHeld(EGHHeldItem::Bow))) return false;
+    Seat.bHandsFree = false;
+    TestFalse(TEXT("未配置双手离把不准带弓上车"),Seat.TryMount());
+    Seat.bHandsFree = true;
+    Seat.SeatWeapon = EGHHeldItem::Empty;
+    TestFalse(TEXT("未指定骑射武器不准带弓上车"),Seat.TryMount());
+    Seat.SeatWeapon = EGHHeldItem::Bow;
+    const int32 Ground = Seat.SeatRevision();
+    if (!TestTrue(TEXT("步射拉弓中落座"),Begin(1) && Seat.TryMount())) return false;
+    Hands.ServerEndBow_Implementation(1,true,Aim);
+    Hands.ServerBeginBow_Implementation(2,Pawn->Actions().Life(),Ground,Aim);
+    TestTrue(TEXT("落座取消步射，旧座位按下和迟到松弦无效"),
+        !Hands.DrawingBow() && Bag->ArrowCount()==Stock && !Hands.BowShots());
+    TestTrue(TEXT("座位只准持弓，拒绝后向与垂直射击"),Hands.CanEquip(EGHHeldItem::Bow) &&
+        !Hands.CanEquip(EGHHeldItem::Sword) && !Seat.AllowsBow(-Aim) && !Seat.AllowsBow(FVector::UpVector));
+    if (!TestTrue(TEXT("正向骑射"),Begin(3))) return false;
+    Pawn->SetActorRotation(FRotator(0,180,0));
+    Hands.ServerEndBow_Implementation(3,true,Aim);
+    TestTrue(TEXT("转弯后重新复核扇区"),!Hands.DrawingBow() && Bag->ArrowCount()==Stock && !Hands.BowShots());
+    Pawn->SetActorRotation(FRotator::ZeroRotator);
+
+    const int32 Hp = Target->Health();
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([=,this]
+    {
+        const double Now = FPlatformTime::Seconds();
+        if (Now - Run->Started > 110.)
+        {
+            AddError(FString::Printf(TEXT("射箭专服超时 步骤=%d"),Run->Step));
+            return true;
+        }
+        if (!TestTrue(TEXT("试射场有效"),IsValid(World) && IsValid(Target))) return true;
+        if (Run->Step < 3)
+        {
+            if (!TestTrue(TEXT("临时角色有效"),IsValid(Pawn) && IsValid(Bag))) return true;
+            auto& Gear = Pawn->Hands();
+            auto& Vehicle = Pawn->Mount();
+            if (Run->Arrow.IsStale())
+            {
+                AddError(TEXT("箭在观测到终点前销毁"));
+                return true;
+            }
+            if (Run->Arrow.IsValid())
+            {
+                auto* Arrow = Run->Arrow.Get();
+                if (!Arrow->Stopped()) return false;
+                const float Expected = Run->Step==0 ? 395.f : Gear.BowRules.Range;
+                TestTrue(TEXT("墙前或射程终点停箭，目标无伤"),
+                    FMath::IsNearlyEqual(Arrow->Distance(),Expected,1.f) && Target->Health()==Hp);
+                Wall->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                Arrow->Destroy();
+                Run->Arrow.Reset();
+                ++Run->Step;
+            }
+            if (!Gear.ArrowReady()) return false;
+            const int32 Id = Run->Step*2+4;
+            if (!TestTrue(TEXT("骑射按下"),Begin(Id))) return true;
+            if (Run->Step < 2)
+            {
+                const float Beyond = Gear.BowRules.Range + Gear.BowRules.Radius + 20.f;
+                Target->SetActorLocation(Gear.BowOrigin()+Aim*(Run->Step==0 ? 800.f : Beyond));
+                Gear.ServerEndBow_Implementation(Id,true,Aim);
+                Gear.ServerEndBow_Implementation(Id,true,Aim);
+                TestTrue(TEXT("重复释放只消耗一支箭"),Gear.BowShots()==Run->Step+1 && Bag->ArrowCount()==Stock-(Run->Step+1));
+                Gear.ServerBeginBow_Implementation(Id+1,Pawn->Actions().Life(),Vehicle.SeatRevision(),Aim);
+                TestFalse(TEXT("射击间隔内不能立即再次开弓"),Gear.DrawingBow());
+                int32 Count = 0;
+                for (auto* Arrow : TActorRange<AGHArrow>(World))
+                    if (Arrow->GetInstigator()==Pawn)
+                    {
+                        ++Count;
+                        Run->Arrow = Arrow;
+                    }
+                if (!TestEqual(TEXT("重复释放只生成一支箭"),Count,1)) return true;
+                return false;
+            }
+            for (int32 I=Bag->ArrowCount(); I>0; --I) Bag->SpendArrow();
+            Gear.ServerEndBow_Implementation(Id,true,Aim);
+            TestTrue(TEXT("松手前耗尽弹药，释放和新按压均拒绝"),
+                !Gear.DrawingBow() && !Begin(9) && Gear.BowShots()==2 && Bag->ArrowCount()==0);
+            if (!TestTrue(TEXT("下车补箭"),Vehicle.TryDismount())) return true;
+            Bag->ServerMakeArrows(Bag->GetSnapshot().Revision);
+            if (!TestTrue(TEXT("重新上车拉弓"),Bag->ArrowCount()>0 && Vehicle.TryMount() && Begin(10))) return true;
+            const int32 Epoch = Vehicle.SeatRevision(), Before = Bag->ArrowCount();
+            // 同一帧结束座位生命期并销毁临时角色，后续移动帧不再访问座位。
+            Vehicle.EndPlay(EEndPlayReason::Destroyed);
+            Gear.ServerEndBow_Implementation(10,true,Aim);
+            TestTrue(TEXT("座位销毁取消蓄力，迟到释放不扣箭"),!Vehicle.IsMounted() &&
+                Vehicle.SeatRevision()>Epoch && !Gear.DrawingBow() && Gear.BowShots()==2 && Bag->ArrowCount()==Before);
+            Pawn->Destroy();
+            PC->Destroy();
+            ++Run->Step;
+            return false;
+        }
+
+        // 两个客户端都已进入拉弓姿态，再预留一段复制时间让对端观测。
+        TArray<AGHPlanetCharacter*> Riders;
+        for (auto It = World->GetPlayerControllerIterator(); It; ++It)
+        {
+            auto* Controller = It->Get();
+            auto* Rider = Controller ? Controller->GetPawn<AGHPlanetCharacter>() : nullptr;
+            if (IsValid(Rider) && Rider->Mount().IsMounted() && Rider->Hands().DrawingBow())
+                Riders.Add(Rider);
+        }
+        if (Riders.Num()!=2)
+        {
+            Run->Ready = 0.;
+            return false;
+        }
+        if (!Run->Ready) Run->Ready = Now + .75;
+        if (Now < Run->Ready) return false;
+        for (auto* Rider : Riders)
+        {
+            auto& Equipment = Rider->Hands();
+            auto* Inventory = Rider->GetController()->FindComponentByClass<UGHInventoryComponent>();
+            if (!TestNotNull(TEXT("玩家箭袋"),Inventory)) return true;
+            const int32 Request = Equipment.BowRequest(), Epoch = Rider->Mount().SeatRevision();
+            const int32 Before = Inventory->ArrowCount(), Shots = Equipment.BowShots();
+            const FVector Direction = Equipment.BowDirection();
+            if (Run->Step==3) Rider->Mount().ForceDismount();
+            else
+            {
+                // 走真实反击、死亡和复活计时流程，不直接写生命或座位状态。
+                const int32 Health = Rider->Health();
+                for (int32 I=0; I<Health && Rider->Health()>0; ++I)
+                    Rider->ReceiveCounterattack(*Target);
+                TestEqual(TEXT("骑乘中死亡"),Rider->Health(),0);
+            }
+            Equipment.ServerEndBow_Implementation(Request,true,Direction);
+            TestTrue(TEXT("中断后迟到的释放不可发射"),!Rider->Mount().IsMounted() &&
+                Rider->Mount().SeatRevision()>Epoch && !Equipment.DrawingBow() &&
+                Shots==Equipment.BowShots() && Before==Inventory->ArrowCount());
+        }
+        Run->Ready = 0.;
+        if (++Run->Step<5) return false;
+        UE_LOG(LogTemp,Display,TEXT("ServerArchery OK riders=2 forced=2 down=2 wall=1 range=1"));
+        return true;
+    }));
+    return true;
+}
+#endif

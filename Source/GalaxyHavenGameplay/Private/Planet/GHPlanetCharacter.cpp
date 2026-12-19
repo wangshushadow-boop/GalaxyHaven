@@ -230,8 +230,7 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceBrush(GH::Planet::FTerrainBrus
 
 void AGHPlanetCharacter::Equip(EGHHeldItem Item)
 {
-    if (!IsLocallyControlled() || (Item != EGHHeldItem::Empty && !Actions().Allows(EGHMotion::Equip)) ||
-        !Equipment->SetHeld(Item)) return;
+    if (!IsLocallyControlled() || !Equipment->CanEquip(Item) || !Equipment->SetHeld(Item)) return;
     FeedbackUntil = 0;
     bRejected = false;
     // 换装与使用请求保持在同一角色的可靠通道上。
@@ -240,7 +239,7 @@ void AGHPlanetCharacter::Equip(EGHHeldItem Item)
 
 void AGHPlanetCharacter::ServerEquip_Implementation(EGHHeldItem Item)
 {
-    if (Item == EGHHeldItem::Empty || Actions().Allows(EGHMotion::Equip)) Equipment->SetHeld(Item);
+    if (Equipment->CanEquip(Item)) Equipment->SetHeld(Item);
     if (Item != HeldItem()) ClientRestoreHands(HeldItem());
 }
 

@@ -157,6 +157,10 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
 {
     if (BlueprintActive() && !Walker.IsValid()) Blueprints->Close();
     if (MeleeId) UpdateMelee();
+    BowTarget.Reset();
+    bOutsideBowSeat = false;
+    if (bBowHeld && (!Walker.IsValid() || !Walker->Hands().DrawingBow() || !IsMouseLook() || bBuilding))
+        CancelBowInput();
     // 联机接管角色时，延迟到达的视角切换可能把本地相机换回角色。
     if (bNetworkPlayer && Camera.IsValid() && Player.IsValid() && Player->GetViewTarget() != Camera.Get())
         Player->SetViewTarget(Camera.Get());
@@ -176,6 +180,16 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
             // 拖动施工期间固定透视投影，两条射线共用按下时的视点。
             const bool bHoldingBrush = bPressed && !bBuilding && !bDragging && BrushHit.IsSet();
             if (!StrokeStart && !bBagOpen && !bHoldingBrush) FollowCharacter(DeltaSeconds);
+            // 相机更新后只采样一次，瞄准同步、准星和目标标签共享结果。按下和松开仍即时采样。
+            if (IsMouseLook() && !bBuilding && Walker->HeldItem() == EGHHeldItem::Bow)
+            {
+                AGHBeast* Target = nullptr;
+                const FVector Direction = BowAim(&Target);
+                const auto& Seat = Walker->Mount();
+                bOutsideBowSeat = Seat.IsMounted() && !Seat.AllowsBow(Direction);
+                if (!bOutsideBowSeat) BowTarget = Target;
+                if (bBowHeld) Walker->Hands().AimBow(Direction);
+            }
             HitFlash = FMath::Max(0.f, HitFlash - DeltaSeconds);
             const auto& Reply = Walker->GetBuildReply();
             if (PendingPlacement)
@@ -339,7 +353,11 @@ void SGHPlanetView::SetAim(bool bEnable)
 
 FReply SGHPlanetView::MouseLook(bool bEnable)
 {
-    if (!bEnable || bBuilding) CancelMelee();
+    if (!bEnable || bBuilding)
+    {
+        CancelMelee();
+        CancelBowInput();
+    }
     const bool bUnlock = !bEnable && !bBagOpen && IsMouseLook() && HasTerrainTool();
     bToolOrbit = false;
     SetAim(false);
@@ -416,6 +434,18 @@ FReply SGHPlanetView::LeaveHome()
     return Reply;
 }
 
+FVector SGHPlanetView::BowAim(AGHBeast** OutHit) const
+{
+    if (!Camera.IsValid() || !Walker.IsValid()) return FVector::ZeroVector;
+    return Walker->Hands().SightDirection(Camera->GetActorLocation(),Camera->GetActorForwardVector(),OutHit);
+}
+
+void SGHPlanetView::CancelBowInput()
+{
+    bBowHeld = false;
+    if (Walker.IsValid()) Walker->Hands().CancelBow();
+}
+
 void SGHPlanetView::CancelMelee()
 {
     if (Walker.IsValid()) Walker->Actions().CancelLocalMelee();
@@ -489,22 +519,18 @@ FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& M
         (GH::Planet::CanMelee(Walker->HeldItem()) || Walker->HeldItem() == EGHHeldItem::Bow))
     {
         if (bReleaseMelee) UpdateMelee();
-        if (MeleeId || Walker->Mount().IsMounted() || Walker->Health() <= 0 ||
-            Walker->GetTraversal() != EGHTraversal::None) return FReply::Handled();
+        if (MeleeId || Walker->Health() <= 0 || Walker->GetTraversal() != EGHTraversal::None)
+            return FReply::Handled();
+        if (Walker->HeldItem() == EGHHeldItem::Bow)
+        {
+            if (!bBowHeld) bBowHeld = Walker->Hands().BeginBow(BowAim());
+            return FReply::Handled();
+        }
+        if (Walker->Mount().IsMounted()) return FReply::Handled();
         auto* Journal = Player->FindComponentByClass<UGHJourney>();
         const auto* Camp = Journal ? Journal->State().Camp.Get() : nullptr;
         auto* Wild = AGHWildBeast::Nearest(*Walker.Get());
-        if (Walker->HeldItem() == EGHHeldItem::Bow)
-        {
-            if (!Camera.IsValid()) return FReply::Handled();
-            const FVector Eye = Camera->GetActorLocation();
-            const FVector End = Eye + Camera->GetActorForwardVector()*4500.;
-            FHitResult Hit;
-            const bool bHit = Walker->GetWorld()->LineTraceSingleByChannel(Hit,Eye,End,ECC_Visibility,
-                FCollisionQueryParams(SCENE_QUERY_STAT(PracticeBow),true,Walker.Get()));
-            Walker->Hands().Practice(bHit ? Hit.ImpactPoint : End);
-        }
-        else if (Journal && (Wild || (IsValid(Camp) && IsValid(Camp->Beast) && Camp->Beast->Health())))
+        if (Journal && (Wild || (IsValid(Camp) && IsValid(Camp->Beast) && Camp->Beast->Health())))
         {
             MeleeCue = 0;
             MeleeId = Journal->Send(EGHAction::Charge, 0, Wild);
@@ -575,6 +601,13 @@ FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& M
 FReply SGHPlanetView::OnMouseButtonUp(const FGeometry&, const FPointerEvent& Mouse)
 {
     if (BlueprintActive()) return FReply::Handled();
+    if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton && bBowHeld)
+    {
+        bBowHeld = false;
+        if (Walker.IsValid() && IsMouseLook()) Walker->Hands().ReleaseBow(BowAim());
+        else CancelBowInput();
+        return FReply::Handled();
+    }
     if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton && MeleeId)
     {
         bReleaseMelee = true;
@@ -624,6 +657,7 @@ FReply SGHPlanetView::OnMouseButtonUp(const FGeometry&, const FPointerEvent& Mou
 
 void SGHPlanetView::OnMouseCaptureLost(const FCaptureLostEvent&)
 {
+    CancelBowInput();
     CancelMelee();
     if (PressedEntry)
         if (auto Pack = PackWidget.Pin()) Pack->ResetDrag();
@@ -1129,6 +1163,12 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
         ClearBrush();
         PendingShot = 0;
         return MouseLook(IsMouseLook());
+    }
+    if (Key == EKeys::R && !bBuilding && Walker->HeldItem() == EGHHeldItem::Bow && !Event.IsRepeat())
+    {
+        if (auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>())
+            Bag->ServerMakeArrows(Bag->GetSnapshot().Revision);
+        return FReply::Handled();
     }
     if (Key == EKeys::R && IsShooting() && !Event.IsRepeat())
     {
@@ -1650,6 +1690,7 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
 
 void SGHPlanetView::ClearWalkInput()
 {
+    CancelBowInput();
     CancelMelee();
     if (Walker.IsValid()) Walker->Actions().ClearBuffer();
     bToolOrbit = false;

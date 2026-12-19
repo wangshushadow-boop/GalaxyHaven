@@ -99,6 +99,7 @@ void UGHInventoryComponent::BeginPlay()
     Super::BeginPlay();
     if (GetOwner()->HasAuthority() && Snapshot.Revision == 0)
     {
+        Arrows = int32(GH::Debug::Read(GetWorld(),EGHParam::BowQuiver));
         Snapshot.Bag.Init(0, ResourceCount);
         Snapshot.Chest.Init(0, ResourceCount);
         if (GH::Debug::Enabled())
@@ -130,8 +131,30 @@ void UGHInventoryComponent::BeginPlay()
 void UGHInventoryComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME_CONDITION(UGHInventoryComponent, Arrows, COND_OwnerOnly);
     DOREPLIFETIME_CONDITION(UGHInventoryComponent, Snapshot, COND_OwnerOnly);
     DOREPLIFETIME_CONDITION(UGHInventoryComponent, Storage, COND_OwnerOnly);
+}
+
+bool UGHInventoryComponent::SpendArrow()
+{
+    if (!GetOwner()->HasAuthority() || Arrows <= 0) return false;
+    --Arrows;
+    GetOwner()->ForceNetUpdate();
+    return true;
+}
+
+void UGHInventoryComponent::ServerMakeArrows_Implementation(int32 ExpectedRevision)
+{
+    const auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
+    const int32 Limit = int32(GH::Debug::Read(GetWorld(),EGHParam::BowQuiver));
+    if (!Pawn || Pawn->HeldItem() != EGHHeldItem::Bow || Pawn->Hands().DrawingBow() ||
+        !Pawn->Actions().Allows(EGHMotion::Interact) || Arrows >= Limit) return;
+    GH::Inventory::FAmounts Cost{};
+    Cost[GH::Inventory::Wood] = -1;
+    FText Error;
+    if (ApplyMaterials(Cost,ExpectedRevision,Error))
+        Arrows = FMath::Min(Limit,Arrows + int32(GH::Debug::Read(GetWorld(),EGHParam::BowBundle)));
 }
 
 void UGHInventoryComponent::EndPlay(const EEndPlayReason::Type Reason)

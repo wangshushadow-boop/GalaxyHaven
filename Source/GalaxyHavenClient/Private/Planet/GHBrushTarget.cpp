@@ -69,11 +69,13 @@ void SGHPlanetView::DrawWildlife(const FGeometry& Geo, FSlateWindowElementList& 
     int32 Width, Height;
     Player->GetViewportSize(Width, Height);
     if (Width <= 0 || Height <= 0) return;
-    const auto* Selected = AGHWildBeast::Nearest(*Walker.Get());
+    const bool bBow = Walker->HeldItem() == EGHHeldItem::Bow;
+    const auto* Selected = bBow ? Cast<AGHWildBeast>(BowTarget.Get()) : AGHWildBeast::Nearest(*Walker.Get());
     for (auto* Beast : TActorRange<AGHWildBeast>(Player->GetWorld()))
     {
         const FVector P = Beast->GetActorLocation();
-        if (FVector::DistSquared(P, Walker->GetActorLocation()) > FMath::Square(1600.)) continue;
+        // 保留近处威胁的标签，远处仅显示实际出箭射线首先碰到的野兽。
+        if (Beast != Selected && FVector::DistSquared(P, Walker->GetActorLocation()) > FMath::Square(1600.)) continue;
         FVector2D Pixel;
         if (!Player->ProjectWorldLocationToScreen(P + Beast->GetActorUpVector() * 135., Pixel) ||
             Player->GetWorld()->LineTraceTestByChannel(Camera->GetActorLocation(), P, ECC_Visibility,
@@ -91,7 +93,8 @@ void SGHPlanetView::DrawWildlife(const FGeometry& Geo, FSlateWindowElementList& 
         const TCHAR* Label = !Beast->Health() ? TEXT("已击杀") :
             bWarn ? (bThreat ? TEXT("即将扑咬！Ctrl 翻滚") : TEXT("准备扑咬")) :
             Beast->Phase() == EGHWildPhase::Return ? TEXT("返回领地") :
-            Beast == Selected ? (Walker->HeldItem() == EGHHeldItem::Bow ? TEXT("试射无伤害") : GH::Planet::CanMelee(Walker->HeldItem()) ? TEXT("左键攻击") : TEXT("X 收起工具")) :
+            Beast == Selected && bBow ? TEXT("射箭目标") :
+            Beast == Selected ? (GH::Planet::CanMelee(Walker->HeldItem()) ? TEXT("左键攻击") : TEXT("X 收起工具")) :
             bThreat ? TEXT("追击中") : TEXT("野怪");
         const FString Info = FString::Printf(TEXT("%s   %d/%d"), Label, Beast->Health(), Beast->HealthLimit());
         const float Half = bWarn && bThreat ? 89.f : 60.f;

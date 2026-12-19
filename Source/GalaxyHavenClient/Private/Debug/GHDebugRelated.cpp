@@ -26,11 +26,12 @@ namespace GH::Debug
         }
         else if (Domain==TEXT("Presentation"))
         {
-            Model.Title=TEXT("本机动作  ·  战斗 / 工具与搬运 / 采集生产");
+            Model.Title=TEXT("本机动作  ·  战斗与弓箭 / 工具与搬运 / 采集生产");
             Model.Keys={P::AnimStrikeBlendMs,P::AnimStrikePeak,P::AnimGuardRaiseMs,P::AnimCorrectionMs,
                 P::AnimReactMs,P::AnimReactWeight,P::AnimWorkBlendIn,P::AnimMineBlendOut,P::AnimMineRate,
                 P::AnimToolIKWeight,P::AnimCarrySpeed,P::AnimLegFadeStart,P::AnimLegFadeEnd,
-                P::AnimPickupMs,P::AnimPlaceMs,P::AnimOperateMs,P::AnimStationLoopMs};
+                P::AnimPickupMs,P::AnimPlaceMs,P::AnimOperateMs,P::AnimStationLoopMs,
+                P::BowGripY,P::BowGripZ,P::BowPull,P::BowAimInterp,P::BowRecoveryMs};
             const double Start=V(P::AnimLegFadeStart), End=V(P::AnimLegFadeEnd);
             Model.Valid=Start<End;
             Model.Summary=FString::Printf(TEXT("起拳 %.0f ms，峰值 %.0f%%。拾放腿部随速度 %.0f 至 %.0f cm/s 逐渐退回步态。")
@@ -74,6 +75,20 @@ namespace GH::Debug
             }
             Model.Summary=FString::Printf(TEXT("0 至 %.0f ms　峰值 %.1f cm/s　无碰撞理论位移 %.1f cm"),
                 Duration,Top,(Base+2.*Peak/UE_DOUBLE_PI)*Duration/1000.);
+        }
+        else if (Domain==TEXT("Archery"))
+        {
+            Model.Title=TEXT("弓箭蓄力  ·  从按下到拉满");
+            Model.Keys={P::BowPower,P::BowBonus,P::BowDrawMs,P::BowHoldMs,P::BowIntervalMs,P::BowSpeed,P::BowRange};
+            const double Base=V(P::BowPower), Bonus=V(P::BowBonus), Speed=V(P::BowSpeed);
+            Model.Valid=Base>0 && Bonus>=0 && Speed>0;
+            if (Model.Valid)
+            {
+                for (int32 I=0; I<=100; ++I)
+                    Add(I/100.,(Base+FMath::RoundToInt(Bonus*I/100.))/(Base+Bonus));
+                Model.Summary=FString::Printf(TEXT("点射 %.0f 点，%.0f ms 拉满至 %.0f 点。最多保持 %.0f ms，射击间隔 %.0f ms，飞至射程末端需 %.2f 秒。"),
+                    Base,V(P::BowDrawMs),Base+Bonus,V(P::BowHoldMs),V(P::BowIntervalMs),V(P::BowRange)/Speed);
+            }
         }
         else if (Domain==TEXT("Melee"))
         {

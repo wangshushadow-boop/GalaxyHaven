@@ -106,7 +106,7 @@ namespace GH::Pack
             return FText::FromString(Choice->Name);
         if (Entry == EEntry::SurveyPack) return INVTEXT("勘探背包");
         if (Entry == EEntry::Sword) return INVTEXT("骑士长剑");
-        if (Entry == EEntry::Bow) return INVTEXT("练习长弓");
+        if (Entry == EEntry::Bow) return INVTEXT("长弓");
         const auto Material = MaterialIndex(Entry);
         if (Material != Inventory::ResourceCount) return FText::FromString(Inventory::Resources[Material].Name);
         const int32 Index = int32(Entry) - int32(EEntry::Foundation);
@@ -348,7 +348,7 @@ namespace GH::Pack
                     int32(GH::Debug::Read(Bag->GetWorld(),EGHParam::ChestCost)));
         }
         if (Item == EEntry::Sword) return INVTEXT("骑士长剑    单击或 K 装备，左键挥剑，近战可蓄力连招，X 收起");
-        if (Item == EEntry::Bow) return INVTEXT("练习长弓    单击或 U 装备，右键瞄准，左键试射，无伤害");
+        if (Item == EEntry::Bow) return INVTEXT("长弓    单击或 U 装备，右键瞄准，按住左键拉弓，松手发射，步行时 R 制箭");
         if (Item == EEntry::SurveyPack)
             return IsWearSlot(Index) ? INVTEXT("勘探背包    ·    增加 2 格    ·    单击卸下") :
                 INVTEXT("勘探背包    ·    增加 2 格    ·    单击穿戴");

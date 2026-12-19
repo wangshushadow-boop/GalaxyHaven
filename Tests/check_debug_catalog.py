@@ -11,6 +11,7 @@ CATALOG = ROOT / "Tests/debug_parameter_catalog.json"
 
 # 关联回归入口。命中源码位置只证明存在消费点，实测范围另见验证记录。
 SCENARIOS = {
+    "Archery": "Archery",
     "Camera": "DebugLocal", "BuildInput": "ContinuousPlacement", "Placement": "DebugPlacement",
     "Movement": "DebugSprint", "Mount": "Mount", "Melee": "Actions", "Combat": "DebugCombat",
     "Building": "BlockRepair", "Physics": "Impact", "World": "DebugDomains", "Audio": "Actions",
@@ -41,7 +42,8 @@ def definitions(path):
             assert float(low) <= float(default) <= float(high) and float(step) > 0, line
             assert integer in ("true", "false")
             yield dict(id=ident, key=key, label=label, domain=domain, unit=unit, policy=policy,
-                       definition=path.name, scenario="DebugAnimation" if path.name == "GHAnimationParams.inl"
+                       definition=path.name, scenario="Archery" if path.name == "GHArcheryParams.inl"
+                       else "DebugAnimation" if path.name == "GHAnimationParams.inl"
                        else "DebugServer" if policy == "重算" else SCENARIOS[domain])
 
 

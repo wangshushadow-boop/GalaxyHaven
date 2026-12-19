@@ -24,6 +24,7 @@ public:
     static AGHTrainingBeast* SpawnNear(AGHPlanetCharacter& Character);
     EGHBeastPhase Phase() const { return CurrentPhase; }
     virtual bool CanReach(const AGHPlanetCharacter& Character) const override;
+    virtual bool CanReceiveArrow(const AGHPlanetCharacter& Shooter) const override;
     int32 Counterattacks() const { return VolleyCount; }
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
 

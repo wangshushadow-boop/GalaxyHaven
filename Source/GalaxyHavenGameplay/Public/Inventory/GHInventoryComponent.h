@@ -67,6 +67,10 @@ public:
     UFUNCTION(Server, Reliable)
     void ServerPickUp(AGHGroundItem* Item);
     AGHGroundItem* NearestItem() const;
+    int32 ArrowCount() const { return Arrows; }
+    bool SpendArrow();
+    UFUNCTION(Server, Reliable)
+    void ServerMakeArrows(int32 ExpectedRevision);
     bool HasChest() const { return IsValid(Storage); }
     bool CanAccessChest() const;
     UFUNCTION(Server, Reliable)
@@ -86,6 +90,8 @@ protected:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
+    // 箭袋只随控制器同步给自己，独立于材料事务，旧工单不能还原已射出的箭。
+    UPROPERTY(Replicated) int32 Arrows = 0;
     void RefreshLimits(EGHParam Id);
     UPROPERTY(Replicated)
     FGHInventorySnapshot Snapshot;

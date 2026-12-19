@@ -4,6 +4,7 @@
 
 class ACharacter;
 class AGHPlanetCharacter;
+class AGHArrow;
 class USkeletalMeshComponent;
 enum class EGHHeldItem : uint8;
 class UDynamicMeshComponent;
@@ -14,6 +15,7 @@ namespace GH::Planet
     struct FExplorerSuit
     {
         static bool Dress(ACharacter& Character);
+        static void ShowArrow(AGHArrow& Arrow);
         static void ShowEquipment(AGHPlanetCharacter& Character);
         static FTransform Grip(EGHHeldItem Item);
         bool Attach(ACharacter& Character);

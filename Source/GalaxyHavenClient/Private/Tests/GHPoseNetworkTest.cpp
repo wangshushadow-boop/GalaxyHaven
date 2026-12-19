@@ -280,6 +280,7 @@ namespace GH::PoseTests
             auto& Store = *Service.Tuning();
             const auto& Seen = bFirst ? Own : Other;
             const auto& Hands = (bFirst ? Local : Peer)->Hands();
+            const double Grip = bFirst ? 3.5 : -2.5;
             const double GestureMs = bFirst ? 1200. : 900.;
             const double PeriodMs = bFirst ? 1500. : 750.;
             const auto Matches = [&](double Duration, double Period)
@@ -298,13 +299,16 @@ namespace GH::PoseTests
                 Service.Submit({{P::AnimLegFadeStart,100},{P::AnimLegFadeEnd,80},{P::AnimOperateMs,800}});
                 if (Service.Last().Status != TEXT("Invalid") || Store.Revision(P::AnimOperateMs) != Before ||
                     Store.HasOverride(P::AnimOperateMs)) return Fail(TEXT("无效动画批次部分应用"));
-                if (!Service.Submit({{P::AnimOperateMs,GestureMs},{P::AnimStationLoopMs,PeriodMs}}) ||
+                if (!Service.Submit({{P::AnimOperateMs,GestureMs},{P::AnimStationLoopMs,PeriodMs},{P::BowGripY,Grip}}) ||
                     !Service.Last().Ok()) return Fail(TEXT("本机调参失败"));
                 Service.Submit({{P::AnimOperateMs,850}},Before);
                 if (Service.Last().Status != TEXT("Stale") || Store.Get(P::AnimOperateMs) != GestureMs)
                     return Fail(TEXT("过期批次覆盖手势"));
+                if (Store.Get(P::BowGripY) != Grip || Store.Revision(P::BowPower) != 0)
+                    return Fail(TEXT("本机握弓调整污染射击规则"));
                 if (!bFirst)
                 {
+                    if (Service.Submit({{P::BowPower,30}})) return Fail(TEXT("只读端能改弓箭伤害"));
                     if (Service.Submit({{P::OrderDurationMs,4500}})) return Fail(TEXT("只读端能改共享规则"));
                     return Send(Journey,A::Harvest,3);
                 }
@@ -314,6 +318,8 @@ namespace GH::PoseTests
             case 2:
                 // 等待读端连接并采木后再开工，两端都已设置各自的表现参数。
                 if (Camp.Revision < 2) return false;
+                if (!Service.Submit({{P::BowPower,28},{P::BowSpeed,4200}}))
+                    return Fail(TEXT("未提交弓箭伤害和箭速"));
                 return Send(Journey,A::Start,3);
             case 3:
                 if (Journey.Last().Result != R::Success) return Fail(TEXT("采集或开工失败"));
@@ -327,7 +333,10 @@ namespace GH::PoseTests
                 Step = 4;
                 return false;
             case 4:
-                if (Store.Get(P::OrderDurationMs) != 5000.) return false;
+                if (Store.Get(P::OrderDurationMs) != 5000. || !Store.Revision(P::BowPower)) return false;
+                if (Store.Revision(P::BowPower) != 1 || Store.Get(P::BowPower) != 28. ||
+                    Store.Get(P::BowSpeed) != 4200. || Store.Get(P::BowGripY) != Grip)
+                    return Fail(TEXT("弓箭规则未整批同步或覆盖了本机握弓位置"));
                 if (!Matches(GestureMs,PeriodMs) || Camp.OperationStart() != Started ||
                     (bFirst && J.OrderDurationMs != Store.Baseline(P::OrderDurationMs)))
                     return Fail(TEXT("调参改变了已启动的工单或动作"));

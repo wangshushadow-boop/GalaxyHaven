@@ -53,6 +53,9 @@ bool FGHPoseResolverTest::RunTest(const FString&)
     TestTrue(TEXT("防御独占"), !Resolve(Input).bEquipment);
     Input.Base = EBase::Mounted;
     TestTrue(TEXT("骑乘不出拳"), Resolve(Input).Upper == EUpper::Free);
+    Input.Item = EGHHeldItem::Bow;
+    TestTrue(TEXT("骑射保持座位和上身持弓"), Resolve(Input).Base == EBase::Mounted &&
+        Resolve(Input).Upper == EUpper::Tool && Resolve(Input).bEquipment);
     Input.Base = EBase::Down;
     TestTrue(TEXT("倒地清手"), Resolve(Input).Upper == EUpper::Free);
     Input = {};

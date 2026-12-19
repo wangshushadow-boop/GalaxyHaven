@@ -124,6 +124,7 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
         if (!J.bLearned) return R::NotReady;
         return Player->TryDash() ? R::Success : R::Cooldown;
     }
+    if (Player->Hands().DrawingBow() && Action != A::Mount) return R::Blocked;
     AGHFieldStation* Camp = J.Camp;
     if (Action == A::Charge || Action == A::ReleaseCharge)
     {
@@ -143,8 +144,7 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
     {
         if (!Camp->InReach(*Player)) return R::TooFar;
         if (!Moves.Allows(EGHMotion::Mount) || Player->GetWinch().A.Id ||
-            Player->HeldItem() != EGHHeldItem::Empty || !Player->Mount().TryMount()) return R::Blocked;
-        Player->Hands().StopUse();
+            !Player->Mount().TryMount()) return R::Blocked;
         return R::Success;
     }
     if (Action == A::Guard || Action == A::MultiHit)

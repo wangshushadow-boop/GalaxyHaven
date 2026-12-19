@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Scripts"))
 import workspace
 
-JOURNEY = ("WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
+JOURNEY = ("Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
            "Actions", "Mount", "BeastAI", "Guard", "MultiHit")
 PREVIOUS = ("PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "BlockBridge", "BlockRepair", "Wildlife")
 SINGLE_BUILDER = {"BlueprintLibrary", "PlacementInput", "ContinuousPlacement", "DragWall"}
@@ -367,6 +367,8 @@ def verify_peers(session, case):
         "WildCombat": (r"NetworkWildCombat OK attacker=(\d) hits=(\d+) hp=\d+ generation=2",
                        [("0", "0"), ("1", "4")]),
         "Actions": (r"NetworkActions OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "4")]),
+        "Archery": (r"NetworkArchery OK driver=(\d) shots=2 hp=40", ["0", "1"]),
+        "ArcheryInterrupt": (r"NetworkArcheryInterrupt OK driver=(\d) shots=0", ["0", "1"]),
         "Mount": (r"NetworkMount OK driver=(\d)", ["0", "1"]),
         "BeastAI": (r"NetworkBeastAI OK first=(\d) hits=(\d+)", [("0", "0"), ("1", "6")]),
         "Guard": (r"NetworkGuard OK first=(\d) serial=\d+ applied=5 hp=95", ["0", "1"]),
@@ -531,11 +533,13 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                 if case == "BlueprintReload":
                     args.extend(["-GHPreviousBlueprint=" + saved[0], "-GHPreviousSite=" + saved[1],
                                  "-GHPreviousDigest=" + saved[2]])
+        if case in ("Archery", "ArcheryInterrupt"):
+            args.append("-LogCmds=LogGHArchery Verbose")
         if case == "PoseFallback" and name == "Client2":
             args.append("-GHNoPoseClips")
         if case == "DebugInspect" and os.environ.get("GH_POSE_BUDGET") == "1":
             args.append("-GHPoseBudget")
-        if name.startswith("Client") and case in ("PoseMix", "WorkPose", "WeaponArt", "PackActions") and os.environ.get("GH_POSE_FRAMES") == "1":
+        if name.startswith("Client") and case in ("PoseMix", "WorkPose", "WeaponArt", "Archery", "PackActions") and os.environ.get("GH_POSE_FRAMES") == "1":
             args.append(f"-GHPoseFrames={session / name}")
         if name.startswith("Client") and os.environ.get("GH_PROFILE_POSE") == "1":
             args.append("-GHProfilePose")
@@ -580,6 +584,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             flags.append("-ini:Game:[/Script/GalaxyHavenGameplay.GHGalaxyGameState]:BuildSettings=(LiftStepCm=18,MaxLiftSteps=4)")
         if case in JOURNEY:
             flags.append("-GHJourneyTest")
+        if case == "ArcheryInterrupt":
+            flags.append("-ExecCmds=Automation RunTests ^GalaxyHaven.Server.Archery$")
         if case == "WildCombat":
             flags.append("-GHWildCombatTest")
         elif case in JOURNEY or case in ("WorkPose", "ToolPose", "PoseFallback", "Wildlife"):
@@ -622,7 +628,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             tests = [(log, "GalaxyHaven." + t) for t in server_tests]
         else:
             test = "GalaxyHaven.Network." + case
-            tests = []
+            tests = [(log, "GalaxyHaven.Server.Archery")] if case == "ArcheryInterrupt" else []
             clients = ("Client1",) if case in SINGLE_BUILDER else ("Client1", "Client2")
             limit = f"t.MaxFPS {max_fps}," if max_fps else ""
             for client in clients:

@@ -8,6 +8,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Planet/SGHPlanetView.h"
 #include "Combat/GHTrainingBeast.h"
+#include "Combat/GHArrow.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
 #include "Engine/Engine.h"
@@ -68,6 +69,7 @@ namespace GH::JourneyTests
         int32 Sampled = 0;
         uint8 Captured = 0;
         int32 WeaponStage = 0;
+        bool bSawArrow = false;
         GH::PoseTests::FReadyPair Pair;
         bool bMixedRoll = false, bMixedCharge = false, bBadLayer = false;
 
@@ -583,7 +585,7 @@ namespace GH::JourneyTests
                     return false;
                 case 2:
                     if (Observed->HeldItem() != Held::Bow) return false;
-                    if (!Visible(TEXT("LongBow"),TEXT("hand_l")) || !Visible(TEXT("PracticeArrow"),NAME_None))
+                    if (!Visible(TEXT("LongBow"),TEXT("hand_l")) || !Visible(TEXT("NockedArrow"),NAME_None))
                         return false;
                     if (!bFirst) Key(EKeys::U);
                     else if (Partner->HeldItem() != Held::Bow) return false;
@@ -597,37 +599,68 @@ namespace GH::JourneyTests
                 case 4:
                     if (bFirst)
                     {
-                        UE_LOG(LogTemp,Display,TEXT("WeaponArt bow shot"));
                         Mouse(true);
-                        Mouse(false);
+                        if (!Observed->Hands().DrawingBow()) return Fail(TEXT("长弓左键未进入拉弓"));
+                        Key(EKeys::Escape);
+                        if (Observed->Hands().DrawingBow()) return Fail(TEXT("退出环视未取消拉弓"));
+                        Key(EKeys::Escape);
+                        Mouse(true);
+                        if (!Observed->Hands().DrawingBow()) return Fail(TEXT("恢复环视后不能重新开弓"));
                     }
                     ++WeaponStage;
                     return false;
                 case 5:
+                    if (!Observed->Hands().DrawingBow() || Observed->Hands().BowCharge() < .55f ||
+                        !Visible(TEXT("NockedArrow"),NAME_None)) return false;
+                    GH::PoseTests::CaptureFrame(TEXT("Draw"),true);
+                    UE_LOG(LogTemp,Display,TEXT("WeaponArt draw first=%d charge=%.2f"),bFirst,Observed->Hands().BowCharge());
+                    ++WeaponStage;
+                    Resume = Now+.15;
+                    return false;
+                case 6:
+                    if (bFirst)
+                    {
+                        auto& Hands = Observed->Hands();
+                        const int32 Id = Hands.BowRequest();
+                        if (!Id) return Fail(TEXT("拉弓预测被拒绝"));
+                        // 等旁观端实际看到持弓和搭箭，再松手，避免低帧率机器跳过整段蓄力。
+                        if (Partner->HeldItem()!=Held::Empty) return false;
+                        Mouse(false);
+                        Hands.ServerEndBow(Id,true,Hands.BowDirection());
+                    }
+                    else Key(EKeys::X);
+                    ++WeaponStage;
+                    return false;
+                case 7:
                 {
-                    FVector Target;
-                    float Age;
-                    if (!Observed->Hands().GetUse(Age,Target) || Age < .48f ||
-                        FVector::Dist(Part(TEXT("PracticeArrow"))->GetComponentLocation(),
-                            Part(TEXT("LongBow"))->GetComponentLocation()) < 90.) return false;
-                    UE_LOG(LogTemp,Display,TEXT("WeaponArt arrow flight first=%d age=%.3f"),bFirst,Age);
+                    for (auto* Flight : TActorRange<AGHArrow>(Local.GetWorld()))
+                    {
+                        if (Flight->GetInstigator() != Observed.Get()) continue;
+                        const auto* Model = Flight->FindComponentByClass<UStaticMeshComponent>();
+                        if (Model && Model->IsVisible() && Model->GetStaticMesh() && !Model->IsCollisionEnabled() &&
+                            Flight->Distance() > 0) bSawArrow = true;
+                    }
+                    const auto* Pack = Journey.GetOwner()->FindComponentByClass<UGHInventoryComponent>();
+                    if (!bSawArrow || !Pack || Observed->Hands().BowShots() != 1 ||
+                        Pack->ArrowCount() != (bFirst ? 29 : 30)) return false;
+                    UE_LOG(LogTemp,Display,TEXT("WeaponArt arrow flight first=%d arrows=%d"),bFirst,Pack->ArrowCount());
                     if (!bFirst) Key(EKeys::K);
                     ++WeaponStage;
                     return false;
                 }
-                case 6:
+                case 8:
                     if (bFirst && Partner->HeldItem() != Held::Sword) return false;
                     if (bFirst) Key(EKeys::K);
                     ++WeaponStage;
                     return false;
-                case 7:
+                case 9:
                     if (Observed->HeldItem() != Held::Sword) return false;
                     if (!Visible(TEXT("KnightSword"),TEXT("hand_r")) || Part(TEXT("LongBow"))->IsVisible() ||
-                        Part(TEXT("PracticeArrow"))->IsVisible()) return Fail(TEXT("换剑后外观错误"));
+                        Part(TEXT("NockedArrow"))->IsVisible()) return Fail(TEXT("换剑后外观错误"));
                     Resume = Now + .5;
                     ++WeaponStage;
                     return false;
-                case 8:
+                case 10:
                     GH::PoseTests::CaptureFrame(TEXT("Sword"));
                     WeaponStage = 0;
                     Resume = Now + .5;

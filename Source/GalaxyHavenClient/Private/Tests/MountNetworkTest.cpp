@@ -38,7 +38,7 @@ namespace GH::MountTest
         return true;
     }
 
-    // 在已落座的副本上合成两个瞄准方向。正式路径仍不允许骑乘者用工具或攻击。
+    // 在已落座的副本上合成两个瞄准方向。正式路径只有获准座位的长弓可以射击。
     static bool CheckSeatAim(USkeletalMeshComponent& Mesh)
     {
         const auto& Seat = Mesh.GetComponentSpaceTransforms();

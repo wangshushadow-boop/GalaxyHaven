@@ -18,7 +18,6 @@ namespace
         case EGHHeldItem::Drill: return .94f;
         case EGHHeldItem::BlockGun: return .38f;
         case EGHHeldItem::Sword: return .55f;
-        case EGHHeldItem::Bow: return .95f;
         default: return 0.f;
         }
     }
@@ -34,6 +33,8 @@ void UGHEquipmentComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME_CONDITION(UGHEquipmentComponent, State, COND_SimulatedOnly);
     DOREPLIFETIME(UGHEquipmentComponent, WearMask);
+    DOREPLIFETIME(UGHEquipmentComponent, Shots);
+    DOREPLIFETIME_CONDITION(UGHEquipmentComponent, Bow, COND_SimulatedOnly);
     DOREPLIFETIME_CONDITION(UGHEquipmentComponent, bCarrying, COND_SimulatedOnly);
 }
 
@@ -73,7 +74,7 @@ void UGHEquipmentComponent::Practice(FVector Target)
 {
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     if (!Pawn.IsLocallyControlled() || Target.ContainsNaN() ||
-        (State.Item != EGHHeldItem::Sword && State.Item != EGHHeldItem::Bow)) return;
+        State.Item != EGHHeldItem::Sword) return;
     const double Previous = LocalStart;
     StartUse(Target);
     if (Previous != LocalStart) ServerPractice(State.Item,Target);
@@ -82,7 +83,7 @@ void UGHEquipmentComponent::Practice(FVector Target)
 void UGHEquipmentComponent::ServerPractice_Implementation(EGHHeldItem Item, FVector_NetQuantize Target)
 {
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (Item != State.Item || (Item != EGHHeldItem::Sword && Item != EGHHeldItem::Bow) ||
+    if (Item != State.Item || Item != EGHHeldItem::Sword ||
         Pawn.Health() <= 0 || Pawn.Mount().IsMounted() || Pawn.GetTraversal() != EGHTraversal::None ||
         FVector::DistSquared(Pawn.GetActorLocation(),Target) > FMath::Square(6000.)) return;
     StartUse(Target);
@@ -165,6 +166,8 @@ EGHWorkGesture UGHEquipmentComponent::GetGesture(float& Age) const
 
 void UGHEquipmentComponent::StopUse()
 {
+    CancelBow();
+    ReleasedAt = -1.;
     ActiveCue.Gesture = EGHWorkGesture::None;
     LocalStart = -1.;
     State.Started = -1.f;
@@ -186,6 +189,13 @@ void UGHEquipmentComponent::OnRep_State(const FGHHandState& Previous)
 
 bool UGHEquipmentComponent::GetUse(float& Phase, FVector& Target) const
 {
+    if (State.Item == EGHHeldItem::Bow)
+    {
+        if (ReleasedAt < 0. || DrawingBow()) return false;
+        Phase = float((FPlatformTime::Seconds()-ReleasedAt)*1000. / GH::Debug::Read(GetWorld(),EGHParam::BowRecoveryMs));
+        Target = BowOrigin() + Bow.Direction*100.;
+        return Phase >= 0 && Phase < 1.f;
+    }
     if (LocalStart < 0.) return false;
     const double Elapsed = GetWorld()->GetTimeSeconds() - LocalStart;
     const float Duration = UseDuration(State.Item);

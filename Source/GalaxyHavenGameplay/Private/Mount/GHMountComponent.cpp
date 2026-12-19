@@ -1,5 +1,6 @@
 #include "Mount/GHMountComponent.h"
 #include "Planet/GHPlanetMovement.h"
+#include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
@@ -17,6 +18,7 @@ void UGHMountComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(UGHMountComponent, bMounted);
+    DOREPLIFETIME(UGHMountComponent, SeatSerial);
 }
 
 float UGHMountComponent::SpeedLimit() const
@@ -50,9 +52,38 @@ bool UGHMountComponent::CanSwitch() const
         FCollisionResponseParams(Capsule->GetCollisionResponseToChannels()));
 }
 
+bool UGHMountComponent::CanHoldBow() const
+{
+    return bHandsFree && SeatWeapon == EGHHeldItem::Bow && GH::Debug::Read(GetWorld(),EGHParam::BowSeat) > 0.;
+}
+
+bool UGHMountComponent::AllowsBow(FVector Direction) const
+{
+    if (!bMounted || !CanHoldBow() || !Direction.IsNormalized()) return false;
+    const auto* Rider = CastChecked<AGHPlanetCharacter>(GetOwner());
+    // 车轮沿角色前向，俯仰和偏航均相对于当前球面切平面。
+    const FVector Up = -Rider->GetCharacterMovement()->GetGravityDirection();
+    const FVector Forward = FVector::VectorPlaneProject(Rider->GetActorForwardVector(),Up).GetSafeNormal();
+    const FVector Aim = FVector::VectorPlaneProject(Direction,Up).GetSafeNormal();
+    return !Forward.IsNearlyZero() && !Aim.IsNearlyZero() &&
+        Aim.Dot(Forward) >= FMath::Cos(FMath::DegreesToRadians(GH::Debug::Read(GetWorld(),EGHParam::BowYaw))) &&
+        FMath::Abs(Direction.Dot(Up)) <= FMath::Sin(FMath::DegreesToRadians(GH::Debug::Read(GetWorld(),EGHParam::BowPitch)));
+}
+
+void UGHMountComponent::EndPlay(const EEndPlayReason::Type Reason)
+{
+    if (bMounted && GetOwner()->HasAuthority()) ForceDismount();
+    Super::EndPlay(Reason);
+}
+
 bool UGHMountComponent::TryMount()
 {
-    if (bMounted || !CanSwitch()) return false;
+    if (bMounted || !CanSwitch() || SeatSerial >= MAX_int32-1) return false;
+    auto* Rider = CastChecked<AGHPlanetCharacter>(GetOwner());
+    if (Rider->HeldItem() != EGHHeldItem::Empty && (Rider->HeldItem() != EGHHeldItem::Bow || !CanHoldBow()))
+        return false;
+    Rider->Hands().StopUse();
+    ++SeatSerial;
     bMounted = true;
     GetOwner()->ForceNetUpdate();
     return true;
@@ -69,6 +100,8 @@ void UGHMountComponent::ForceDismount()
 {
     if (bMounted && GetOwner()->HasAuthority())
     {
+        CastChecked<AGHPlanetCharacter>(GetOwner())->Hands().StopUse();
+        ++SeatSerial;
         bMounted = false;
         GetOwner()->ForceNetUpdate();
     }
@@ -76,5 +109,7 @@ void UGHMountComponent::ForceDismount()
 
 void UGHMountComponent::OnRep_Mounted()
 {
-    Changed.Broadcast(*CastChecked<AGHPlanetCharacter>(GetOwner()), bMounted);
+    auto& Rider = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    if (Rider.IsLocallyControlled()) Rider.Hands().CancelBow();
+    Changed.Broadcast(Rider, bMounted);
 }

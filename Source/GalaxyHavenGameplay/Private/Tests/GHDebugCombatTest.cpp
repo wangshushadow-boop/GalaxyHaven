@@ -21,6 +21,18 @@ bool FGHDebugCombatTest::RunTest(const FString&)
             Batch.Changes = MoveTemp(Changes);
             return Store->Apply(Batch,false);
         };
+        const int32 BowVersion = Store->Revision(P::BowPower);
+        TestEqual(TEXT("专服拒绝本机握弓参数"),Apply({{P::BowGripY,3.5}}).Status,FString(TEXT("Denied")));
+        TestEqual(TEXT("握弓位置保持默认"),Store->Get(P::BowGripY),Store->Baseline(P::BowGripY));
+        TestFalse(TEXT("按下时与实时骑射参数不能混批"),Apply({{P::BowPower,28},{P::BowYaw,60}}).Ok());
+        TestFalse(TEXT("非法箭速整批拒绝"),Apply({{P::BowPower,28},{P::BowSpeed,0}}).Ok());
+        TestEqual(TEXT("拒绝不改弓箭伤害"),Store->Get(P::BowPower),Store->Baseline(P::BowPower));
+        TestEqual(TEXT("拒绝不升弓箭版本"),Store->Revision(P::BowPower),BowVersion);
+        TestTrue(TEXT("同步调整骑射半角"),Apply({{P::BowYaw,60},{P::BowPitch,40}}).Ok());
+        TestEqual(TEXT("骑射半角立即生效"),Store->Get(P::BowYaw),60.);
+        TestTrue(TEXT("恢复骑射半角"),Apply({{P::BowYaw,0,true},{P::BowPitch,0,true}}).Ok());
+        TestEqual(TEXT("恢复骑射基线"),Store->Get(P::BowYaw),Store->Baseline(P::BowYaw));
+
         const int32 Before = Store->Revision(P::FullMs);
         TestFalse(TEXT("分档不能重合"),Apply({{P::LightMs,600},{P::FullMs,1600}}).Ok());
         TestFalse(TEXT("连段须在收招前开放"),Apply({{P::ComboOpenMs,450}}).Ok());

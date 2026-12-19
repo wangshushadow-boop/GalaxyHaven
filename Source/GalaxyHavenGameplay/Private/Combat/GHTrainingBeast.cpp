@@ -9,6 +9,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
+#include "Journey/GHJourney.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
@@ -129,6 +130,15 @@ void AGHTrainingBeast::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
     DOREPLIFETIME(AGHTrainingBeast, VolleyCount);
 }
 
+bool AGHTrainingBeast::CanReceiveArrow(const AGHPlanetCharacter& Shooter) const
+{
+    if (HasAuthority() && !Brain) return false;
+    const auto* PC = Shooter.GetController();
+    const auto* Journal = PC ? PC->FindComponentByClass<UGHJourney>() : nullptr;
+    const auto* Camp = Journal ? Journal->State().Camp.Get() : nullptr;
+    return IsValid(Camp) && Camp->Beast == this;
+}
+
 bool AGHTrainingBeast::CanReach(const AGHPlanetCharacter& Character) const
 {
     return (!HasAuthority() || Brain) && HasSight(Character, GH::Debug::Read(GetWorld(),EGHParam::TrainingRangeCm));
@@ -154,7 +164,7 @@ void AGHTrainingBeast::HitBy(AGHPlanetCharacter& Character, const gametools::com
     TArray<AGHPlanetCharacter*> Eligible;
     for (const auto& Player : Participants)
     {
-        if (auto* Pawn = Player.Get(); Pawn && CanReach(*Pawn)) Eligible.Add(Pawn);
+        if (auto* Pawn = Player.Get(); Pawn && (Pawn == &Character || CanReach(*Pawn))) Eligible.Add(Pawn);
     }
     Participants.Reset();
     // 不推进时钟，让状态树立即中断预警或反击，再发布击败事件。

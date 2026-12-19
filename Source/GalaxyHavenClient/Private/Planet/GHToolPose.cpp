@@ -129,11 +129,16 @@ namespace GH::Planet
         const Animation::FPoseInput& Input, Animation::FPoseTrace& Trace)
     {
         const bool Bow = Input.Item == EGHHeldItem::Bow;
-        auto* Arrow = Bow ? Mesh.GetOwner()->FindComponentByTag<UMeshComponent>(TEXT("PracticeArrow")) : nullptr;
-        if (Input.Base != Animation::EBase::Travel || Trace.Plan.Upper == Animation::EUpper::Gesture)
+        auto* Arrow = Bow ? Mesh.GetOwner()->FindComponentByTag<UMeshComponent>(TEXT("NockedArrow")) : nullptr;
+        auto* Upper = Bow ? Mesh.GetOwner()->FindComponentByTag<UDynamicMeshComponent>(TEXT("UpperString")) : nullptr;
+        auto* Lower = Bow ? Mesh.GetOwner()->FindComponentByTag<UDynamicMeshComponent>(TEXT("LowerString")) : nullptr;
+        if ((Input.Base != Animation::EBase::Travel && !(Bow && Input.Base == Animation::EBase::Mounted)) ||
+            Trace.Plan.Upper == Animation::EUpper::Gesture)
         {
             if (Arrow) Arrow->SetVisibility(false);
-            LastShot = -1;
+            if (Upper) Upper->SetVisibility(false);
+            if (Lower) Lower->SetVisibility(false);
+            SmoothedAim = FVector::ZeroVector;
             return;
         }
         const auto& Bones = Mesh.GetSkeletalMeshAsset()->GetRefSkeleton();
@@ -144,10 +149,12 @@ namespace GH::Planet
         const float T = Strike ? Trace.Phase : Input.bUsing ? Input.ToolPhase : 0.f;
         const auto Ease = [T](float A,float B){ return FMath::SmoothStep(A,B,T); };
         const auto Grip = FExplorerSuit::Grip(Input.Item);
-        const auto Arm = [&](bool Left,FVector Goal,FQuat Rotation)
+        const auto Arm = [&](bool Left,FVector Goal,FQuat Rotation,double DrawWeight = 0.)
         {
             FArm Chain = Left ? FArm{UpperL,LowerL,HandL} : FArm{UpperR,LowerR,HandR};
-            Chain.Solve(Pose,Pose[Chain.Upper],Goal,Side*(Left ? -1. : 1.)-Up*.85);
+            // 右肘顺着拉弦向后上方展开，避免满蓄时夹在胸前。
+            const FVector Pole = Side*(Left ? -1. : 1.)-Up*.85;
+            Chain.Solve(Pose,Pose[Chain.Upper],Goal,FMath::Lerp(Pole,Side-Front+Up*.35,DrawWeight));
             const TArray<FTransform,TInlineAllocator<192>> Base(Pose);
             for (int32 I = Chain.Upper; I < Pose.Num(); ++I)
             {
@@ -162,7 +169,7 @@ namespace GH::Planet
         if (!Bow)
         {
             // 剑尖朝模型 -Z。剑击沿现有时间窗挥过，第二段反向斜切，蓄力抬剑。
-            LastShot = -1;
+            SmoothedAim = FVector::ZeroVector;
             const double Raise = Frame.Motion == EGHMotion::Charge ? 1. :
                 Ease(0,.14f)*(1.-Ease(.14f,.42f));
             const double Cut = Ease(.12f,.45f)*(1.-Ease(.5f,1.f));
@@ -178,42 +185,69 @@ namespace GH::Planet
             return;
         }
 
-        const auto& Body = Mesh.GetComponentTransform();
-        const FVector Aim = Input.bUsing ? (Body.InverseTransformPosition(Input.Target)-Center).GetSafeNormal() : Front;
-        const double Draw = Ease(0,.32f)*(1.-Ease(.55f,.90f));
-        // 待机把弓侧向身体外，让弓弦和箭杆都能从背后看清。拉弓时转向准星。
+        const auto& Hands = CastChecked<AGHPlanetCharacter>(Mesh.GetOwner())->Hands();
+        const auto Read = [&Mesh](EGHParam Id){ return GH::Debug::Read(Mesh.GetWorld(),Id); };
+        const bool Drawing = Hands.DrawingBow();
+        const float Charge = Hands.BowCharge();
+        const double Draw = Drawing ? FMath::SmoothStep(0.f,.36f,Charge) :
+            Input.bUsing ? 1.-Ease(.12f,1.f) : 0.;
         const FVector Idle = (Front*.58-Side*.82).GetSafeNormal();
-        const FVector Direction = FMath::Lerp(Idle,Aim,Draw).GetSafeNormal(UE_SMALL_NUMBER,Front);
+        const FVector Aim = Mesh.GetComponentTransform().InverseTransformVectorNoScale(Hands.BowDirection());
+        if (SmoothedAim.IsNearlyZero() || Draw == 0.) SmoothedAim = Aim;
+        SmoothedAim = FMath::VInterpTo(SmoothedAim,Aim,Input.Delta,Read(EGHParam::BowAimInterp));
+        const FVector Direction = FMath::Lerp(Idle,SmoothedAim,Draw).GetSafeNormal(UE_SMALL_NUMBER,Front);
+        // 让左肩顺出箭方向展开。只旋转胸椎子树，头部抵消侧身角，保留下身和座位基姿。
+        if (Draw > 0.)
+        {
+            const double Yaw = FMath::Atan2(Direction.Dot(Side),Direction.Dot(Front));
+            const double Open = FMath::DegreesToRadians(30.)*Draw;
+            const FQuat Turn(Up,FMath::Clamp(Yaw*Draw+Open,-1.2,1.2));
+            const TArray<FTransform,TInlineAllocator<192>> Base(Pose);
+            for (int32 I = Chest; I < Pose.Num(); ++I)
+            {
+                const int32 Parent = Bones.GetParentIndex(I);
+                if (I != Chest && Parent < Chest) continue;
+                if (I == Chest) Pose[I].SetRotation(Turn*Base[I].GetRotation());
+                else Pose[I] = Base[I].GetRelativeTransform(Base[Parent])*Pose[Parent];
+                if (I == Neck) Pose[I].SetRotation(FQuat(Up,-Open)*Pose[I].GetRotation());
+            }
+        }
         const FQuat Facing = FQuat(Direction,-.25*(1.-Draw))*FRotationMatrix::MakeFromYZ(-Direction,Up).ToQuat();
         const FQuat Wrist = Facing*Grip.GetRotation().Inverse();
         const FVector Palm = Center+Front*25.-Side*40.-Up*14.;
         const FVector Drawn = Center+Direction*56.-Side*12.+Up*9.;
-        Arm(true,FMath::Lerp(Palm,Drawn,Draw)-Wrist.RotateVector(Grip.GetLocation()),Wrist);
+        const FVector Offset = Direction*Read(EGHParam::BowGripY)+Up*Read(EGHParam::BowGripZ);
+        Arm(true,FMath::Lerp(Palm,Drawn,Draw)+Offset-Wrist.RotateVector(Grip.GetLocation()),Wrist);
         CloseGrip(Bones,Pose,false,HandL,LeftTips);
+
+        // 以解算后真实握点为准，弦、箭尾和右手共用一个搭箭点。松弦比右手回落快。
         const FTransform Held = Grip * Pose[HandL];
         const FVector Rest = Held.TransformPosition(FVector(-2.,17.7,5.));
-        constexpr float Release = .40f;
-        const double Pull = Ease(.06f,Release)*(1.-Ease(Release,.74f));
-        const FVector Nock = Rest-Direction*(35.*Pull);
-        Arm(false,FMath::Lerp(Center+Front*11.+Side*21.-Up*49.,Nock+Side*5.,Pull),
-            FRotationMatrix::MakeFromXZ(-Direction,Up).ToQuat());
+        const double Pull = Read(EGHParam::BowPull)*Charge;
+        const FVector Nock = Rest-Direction*Pull*(Drawing ? 1. : Input.bUsing ? 1.-Ease(0,.12f) : 0.);
+        const auto RightWrist = FRotationMatrix::MakeFromXZ(-Direction,Up).ToQuat();
+        const FVector GripPoint(-8.,3.,0.);
+        const FVector Pinch = Rest-Direction*Pull-RightWrist.RotateVector(GripPoint);
+        Arm(false,FMath::Lerp(Center+Front*11.+Side*21.-Up*49.,Pinch,Draw),RightWrist,Draw);
         CloseGrip(Bones,Pose,false,HandR,Tips);
         Trace.Clip = TEXT("LongBow");
-        Trace.Phase = T;
-        if (!Arrow) return;
-        FVector Position = Nock, Axis = Direction;
-        if (T >= Release)
+        Trace.Phase = Drawing ? Charge : T;
+        Trace.Weight = float(Draw);
+        Trace.IKWeight = float(Draw);
+        if (Drawing && Draw >= .999)
+            Trace.HandErrorCm = FVector::Dist(Pose[HandR].TransformPosition(GripPoint),Nock);
+        const auto Stretch = [&](UDynamicMeshComponent* Strand,double Z)
         {
-            if (LastShot < Release || T < LastShot) Launch = Body.TransformPosition(Nock);
-            const double Travel = FMath::Clamp((T-Release)/.45f,0.f,1.f);
-            const FVector Dir = (Input.Target-Launch).GetSafeNormal();
-            const double Distance = FMath::Max(0.,FVector::Distance(Input.Target,Launch)-83.);
-            Position = Body.InverseTransformPosition(Launch+Dir*(Travel*Distance));
-            Axis = Body.InverseTransformVectorNoScale(Dir);
-        }
-        LastShot = T;
-        Arrow->SetRelativeLocationAndRotation(Position,FRotationMatrix::MakeFromXZ(Axis,Up).ToQuat());
-        Arrow->SetVisibility(T < .85f);
+            if (!Strand) return;
+            const FVector Span = Held.TransformPosition(FVector(0,17.7,Z))-Nock;
+            Strand->SetRelativeTransform(FTransform(Span.Rotation(),Nock,FVector(Span.Size(),1.,1.)));
+            Strand->SetVisibility(true);
+        };
+        Stretch(Upper,84.);
+        Stretch(Lower,-84.);
+        if (!Arrow) return;
+        Arrow->SetRelativeLocationAndRotation(Nock,FRotationMatrix::MakeFromXZ(Direction,Up).ToQuat());
+        Arrow->SetVisibility(!Input.bUsing && Hands.ArrowReady());
     }
 
     void FToolPose::Apply(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose,
