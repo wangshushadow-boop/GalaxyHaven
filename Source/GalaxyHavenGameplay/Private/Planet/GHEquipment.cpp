@@ -2,6 +2,7 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Debug/GHDebug.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHHandSlots.h"
 #include "GameFramework/Controller.h"
 #include "GameFramework/GameStateBase.h"
 #include "Net/UnrealNetwork.h"
@@ -16,6 +17,8 @@ namespace
         case EGHHeldItem::Shovel: return .84f;
         case EGHHeldItem::Drill: return .94f;
         case EGHHeldItem::BlockGun: return .38f;
+        case EGHHeldItem::Sword: return .55f;
+        case EGHHeldItem::Bow: return .95f;
         default: return 0.f;
         }
     }
@@ -52,13 +55,12 @@ void UGHEquipmentComponent::OnRep_Worn()
 
 bool UGHEquipmentComponent::SetHeld(EGHHeldItem Item)
 {
-    if (Item > EGHHeldItem::BlockGun || Item == State.Item) return false;
+    if (Item > EGHHeldItem::Bow || Item == State.Item) return false;
     if (Item != EGHHeldItem::Empty)
     {
         const auto* Controller = CastChecked<AGHPlanetCharacter>(GetOwner())->GetController();
         const auto* Bag = Controller ? Controller->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-        using GH::Pack::EEntry;
-        if (Bag && !Bag->GetSnapshot().Layout.Has(EEntry(int32(EEntry::Dig)+int32(Item)-1))) return false;
+        if (!Bag || !Bag->GetSnapshot().Layout.Has(GH::Pack::HandEntry(Item))) return false;
     }
     StopUse();
     State.Item = Item;
@@ -67,18 +69,38 @@ bool UGHEquipmentComponent::SetHeld(EGHHeldItem Item)
     return true;
 }
 
+void UGHEquipmentComponent::Practice(FVector Target)
+{
+    const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    if (!Pawn.IsLocallyControlled() || Target.ContainsNaN() ||
+        (State.Item != EGHHeldItem::Sword && State.Item != EGHHeldItem::Bow)) return;
+    const double Previous = LocalStart;
+    StartUse(Target);
+    if (Previous != LocalStart) ServerPractice(State.Item,Target);
+}
+
+void UGHEquipmentComponent::ServerPractice_Implementation(EGHHeldItem Item, FVector_NetQuantize Target)
+{
+    const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    if (Item != State.Item || (Item != EGHHeldItem::Sword && Item != EGHHeldItem::Bow) ||
+        Pawn.Health() <= 0 || Pawn.Mount().IsMounted() || Pawn.GetTraversal() != EGHTraversal::None ||
+        FVector::DistSquared(Pawn.GetActorLocation(),Target) > FMath::Square(6000.)) return;
+    StartUse(Target);
+}
+
 void UGHEquipmentComponent::StartUse(FVector Target)
 {
     const auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
     if (State.Item == EGHHeldItem::Empty || !Pawn->Actions().Allows(EGHMotion::Tool) || Target.ContainsNaN()) return;
-    State.Target = Target;
     const double Now = GetWorld()->GetTimeSeconds();
     const double Duration = UseDuration(State.Item);
+    if (Duration <= 0.) return;
     const double Phase = LocalStart < 0. ? 1. : (Now-LocalStart)/Duration;
     // 连点时先完成当前挥动，避免一直卡在起手。连射可从举枪姿势直接接后坐。
     const bool bGun = State.Item == EGHHeldItem::BlockGun;
     if (Phase < (bGun ? .49 : .90)) return;
     ActiveCue.Gesture = EGHWorkGesture::None;
+    State.Target = Target;
     LocalStart = bGun && Phase < .75 ? Now-.21*Duration : Now;
     State.Started = float(LocalStart);
     if (GetOwner()->HasAuthority()) State.GestureBarrier = GestureSerial;

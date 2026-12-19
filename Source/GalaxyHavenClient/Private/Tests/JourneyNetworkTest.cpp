@@ -4,6 +4,7 @@
 #include "Action/GHActions.h"
 #include "Animation/GHPoseTypes.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Planet/SGHPlanetView.h"
 #include "Combat/GHTrainingBeast.h"
@@ -66,6 +67,8 @@ namespace GH::JourneyTests
         int32 Origins[3]{};
         int32 Sampled = 0;
         uint8 Captured = 0;
+        int32 WeaponStage = 0;
+        GH::PoseTests::FReadyPair Pair;
         bool bMixedRoll = false, bMixedCharge = false, bBadLayer = false;
 
         ~FRun()
@@ -248,7 +251,12 @@ namespace GH::JourneyTests
                     if (Peer == Player) continue;
                     bFirst = Player < Peer;
                     Partner = Other;
-                    if (FCString::Strcmp(Name,TEXT("PoseMix")) == 0)
+                    if (FCString::Strcmp(Name,TEXT("WeaponArt")) == 0)
+                    {
+                        if (!Pair.Ready(*Local,*Other,bFirst)) return false;
+                        WeaponStage = 1;
+                    }
+                    if (WeaponStage || FCString::Strcmp(Name,TEXT("PoseMix")) == 0)
                     {
                         Observed = bFirst ? Local : Other;
                         Visibility = Observed->GetMesh()->VisibilityBasedAnimTickOption;
@@ -550,6 +558,82 @@ namespace GH::JourneyTests
                 return !bDown || Journey.LastRequest().Action == Action::Charge;
             };
             if (!Partner.IsValid()) return Fail(TEXT("动作期间队友离线"));
+            if (WeaponStage)
+            {
+                const auto Key = [](FKey Code)
+                {
+                    FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(Code,FModifierKeysState(),0,false,0,0));
+                    FSlateApplication::Get().ProcessKeyUpEvent(FKeyEvent(Code,FModifierKeysState(),0,false,0,0));
+                };
+                const auto Part = [&](FName Tag){return Observed->FindComponentByTag<UStaticMeshComponent>(Tag);};
+                const auto Visible = [&](FName Tag,FName Socket)
+                {
+                    const auto* Model = Part(Tag);
+                    return Model && Model->IsVisible() && Model->GetStaticMesh() && Model->GetMaterial(0) &&
+                        Model->GetAttachSocketName() == Socket && !Model->IsCollisionEnabled();
+                };
+                using Held = EGHHeldItem;
+                if (Now-Started > 60.) return Fail(*FString::Printf(TEXT("武器联调超时 步骤=%d"),WeaponStage));
+                switch (WeaponStage)
+                {
+                case 1:
+                    if (!Bag.Layout.Has(Item::Sword) || !Bag.Layout.Has(Item::Bow)) return Fail(TEXT("初始武器缺失"));
+                    if (bFirst) Key(EKeys::U);
+                    ++WeaponStage;
+                    return false;
+                case 2:
+                    if (Observed->HeldItem() != Held::Bow) return false;
+                    if (!Visible(TEXT("LongBow"),TEXT("hand_l")) || !Visible(TEXT("PracticeArrow"),NAME_None))
+                        return false;
+                    if (!bFirst) Key(EKeys::U);
+                    else if (Partner->HeldItem() != Held::Bow) return false;
+                    Resume = Now + 1.;
+                    ++WeaponStage;
+                    return false;
+                case 3:
+                    GH::PoseTests::CaptureFrame(TEXT("Bow"));
+                    ++WeaponStage;
+                    return false;
+                case 4:
+                    if (bFirst)
+                    {
+                        UE_LOG(LogTemp,Display,TEXT("WeaponArt bow shot"));
+                        Mouse(true);
+                        Mouse(false);
+                    }
+                    ++WeaponStage;
+                    return false;
+                case 5:
+                {
+                    FVector Target;
+                    float Age;
+                    if (!Observed->Hands().GetUse(Age,Target) || Age < .48f ||
+                        FVector::Dist(Part(TEXT("PracticeArrow"))->GetComponentLocation(),
+                            Part(TEXT("LongBow"))->GetComponentLocation()) < 90.) return false;
+                    UE_LOG(LogTemp,Display,TEXT("WeaponArt arrow flight first=%d age=%.3f"),bFirst,Age);
+                    if (!bFirst) Key(EKeys::K);
+                    ++WeaponStage;
+                    return false;
+                }
+                case 6:
+                    if (bFirst && Partner->HeldItem() != Held::Sword) return false;
+                    if (bFirst) Key(EKeys::K);
+                    ++WeaponStage;
+                    return false;
+                case 7:
+                    if (Observed->HeldItem() != Held::Sword) return false;
+                    if (!Visible(TEXT("KnightSword"),TEXT("hand_r")) || Part(TEXT("LongBow"))->IsVisible() ||
+                        Part(TEXT("PracticeArrow"))->IsVisible()) return Fail(TEXT("换剑后外观错误"));
+                    Resume = Now + .5;
+                    ++WeaponStage;
+                    return false;
+                case 8:
+                    GH::PoseTests::CaptureFrame(TEXT("Sword"));
+                    WeaponStage = 0;
+                    Resume = Now + .5;
+                    return false;
+                }
+            }
             switch (Step)
             {
             case 1:
@@ -780,6 +864,13 @@ namespace GH::JourneyTests
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Run] { return Run->Tick(); }));
         return true;
     }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHWeaponArtTest, "GalaxyHaven.Network.WeaponArt",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+bool FGHWeaponArtTest::RunTest(const FString&)
+{
+    return GH::JourneyTests::Begin(*this, TEXT("WeaponArt"), GH::JourneyTests::ECase::Actions);
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHPoseMixTest, "GalaxyHaven.Network.PoseMix",

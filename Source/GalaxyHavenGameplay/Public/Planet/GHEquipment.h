@@ -6,7 +6,15 @@
 
 // 角色随身携带的常用装备。建造是单独的临时模式，进入时收起手持物。
 UENUM()
-enum class EGHHeldItem : uint8 { Empty, Pickaxe, Shovel, Drill, BlockGun };
+enum class EGHHeldItem : uint8 { Empty, Pickaxe, Shovel, Drill, BlockGun, Sword, Bow };
+
+namespace GH::Planet
+{
+    inline bool CanMelee(EGHHeldItem Item)
+    {
+        return Item == EGHHeldItem::Empty || Item == EGHHeldItem::Sword;
+    }
+}
 
 class AGHPlanetCharacter;
 
@@ -62,6 +70,8 @@ public:
 
     // 只驱动表现。耐久、材料和地形仍由原来的服务端请求结算。
     void StartUse(FVector Target);
+    // 试挥和试射仅播放手持动作，命中仍走原有战斗请求。
+    void Practice(FVector Target);
     void StopUse();
     bool GetUse(float& Phase, FVector& Target) const;
     DECLARE_DELEGATE_OneParam(FChanged, AGHPlanetCharacter&);
@@ -81,6 +91,8 @@ private:
     bool bCarrying = false;
     UFUNCTION(Server, Reliable)
     void ServerCarry(bool bEnable);
+    UFUNCTION(Server, Reliable)
+    void ServerPractice(EGHHeldItem Item, FVector_NetQuantize Target);
     UFUNCTION(NetMulticast, Unreliable)
     void ReceiveGesture(FGHWorkCue Cue);
     int32 GestureSerial = 0;

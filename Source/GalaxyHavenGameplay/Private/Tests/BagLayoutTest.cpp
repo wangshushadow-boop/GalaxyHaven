@@ -1,4 +1,5 @@
 #include "Inventory/GHBagSlots.h"
+#include "Inventory/GHHandSlots.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
@@ -21,6 +22,12 @@ bool FGHBagLayoutTest::RunTest(const FString&)
     };
     const int32 First = Bag.Version;
     TestTrue(TEXT("默认穿戴八件"),Bag.Worn()==255 && Bag.Slots.Num()==Total);
+    for (auto Weapon : {EEntry::Sword,EEntry::Bow})
+    {
+        TestTrue(TEXT("初始背包各有一件武器"),Count(Weapon)==1 && IsHandItem(Weapon) && HandEntry(HandItem(Weapon))==Weapon);
+        const int32 Slot = Bag.Slots.IndexOfByPredicate([Weapon](const FGHBagSlot& Cell){ return Cell.Item()==Weapon; });
+        TestTrue(TEXT("武器只占普通格"),Bag.IsBagSlot(Slot) && !Bag.Move(Slot,Cells,1,First) && Count(Weapon)==1);
+    }
     TestFalse(TEXT("不接受负数"),Bag.Move(0,2,-1,First));
     TestFalse(TEXT("不接受越界"),Bag.Move(Total,2,1,First));
     TestFalse(TEXT("不能替换穿戴件"),Bag.Move(0,Cells,5,First));

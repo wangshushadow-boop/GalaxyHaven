@@ -406,7 +406,7 @@ void SGHPlanetView::CancelMelee()
 void SGHPlanetView::UpdateMelee()
 {
     if (!Walker.IsValid() || !Player.IsValid() || !IsMouseLook() || bBuilding ||
-        Walker->HeldItem() != EGHHeldItem::Empty || Walker->GetTraversal() != EGHTraversal::None ||
+        !GH::Planet::CanMelee(Walker->HeldItem()) || Walker->GetTraversal() != EGHTraversal::None ||
         !Walker->IsLocallyControlled() || Walker->Health() <= 0)
     {
         CancelMelee();
@@ -445,7 +445,7 @@ void SGHPlanetView::UpdateMelee()
 FReply SGHPlanetView::OnMouseButtonDoubleClick(const FGeometry& Geo, const FPointerEvent& Mouse)
 {
     if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton && IsMouseLook() && !bBuilding &&
-        Walker.IsValid() && Walker->HeldItem() == EGHHeldItem::Empty)
+        Walker.IsValid() && (GH::Planet::CanMelee(Walker->HeldItem()) || Walker->HeldItem() == EGHHeldItem::Bow))
         return OnMouseButtonDown(Geo, Mouse);
     return SCompoundWidget::OnMouseButtonDoubleClick(Geo, Mouse);
 }
@@ -463,7 +463,8 @@ FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& M
         return FReply::Handled();
     }
     if (bNetworkPlayer && IsMouseLook() && !bBuilding && Walker.IsValid() && Player.IsValid() &&
-        Mouse.GetEffectingButton() == EKeys::LeftMouseButton && Walker->HeldItem() == EGHHeldItem::Empty)
+        Mouse.GetEffectingButton() == EKeys::LeftMouseButton &&
+        (GH::Planet::CanMelee(Walker->HeldItem()) || Walker->HeldItem() == EGHHeldItem::Bow))
     {
         if (bReleaseMelee) UpdateMelee();
         if (MeleeId || Walker->Mount().IsMounted() || Walker->Health() <= 0 ||
@@ -471,11 +472,23 @@ FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& M
         auto* Journal = Player->FindComponentByClass<UGHJourney>();
         const auto* Camp = Journal ? Journal->State().Camp.Get() : nullptr;
         auto* Wild = AGHWildBeast::Nearest(*Walker.Get());
-        if (Journal && (Wild || (IsValid(Camp) && IsValid(Camp->Beast) && Camp->Beast->Health())))
+        if (Walker->HeldItem() == EGHHeldItem::Bow)
+        {
+            if (!Camera.IsValid()) return FReply::Handled();
+            const FVector Eye = Camera->GetActorLocation();
+            const FVector End = Eye + Camera->GetActorForwardVector()*4500.;
+            FHitResult Hit;
+            const bool bHit = Walker->GetWorld()->LineTraceSingleByChannel(Hit,Eye,End,ECC_Visibility,
+                FCollisionQueryParams(SCENE_QUERY_STAT(PracticeBow),true,Walker.Get()));
+            Walker->Hands().Practice(bHit ? Hit.ImpactPoint : End);
+        }
+        else if (Journal && (Wild || (IsValid(Camp) && IsValid(Camp->Beast) && Camp->Beast->Health())))
         {
             MeleeCue = 0;
             MeleeId = Journal->Send(EGHAction::Charge, 0, Wild);
         }
+        else if (Walker->HeldItem() == EGHHeldItem::Sword)
+            Walker->Hands().Practice(Walker->GetActorLocation() + Walker->GetActorForwardVector()*150.);
         return FReply::Handled();
     }
     if (bWalking && Walker.IsValid() && !Walker->Actions().Allows(EGHMotion::Tool) &&
@@ -999,6 +1012,10 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
     if (bNetworkPlayer && bWalking && !bBagOpen && !Event.IsRepeat())
     {
         if (Key == EKeys::J || (bCampOpen && Key == EKeys::Escape)) return ToggleCamp();
+        if (!bCampOpen && !bBuilding && Walker.IsValid() && (Key == EKeys::K || Key == EKeys::U))
+        {
+            return UseEntry(Key == EKeys::K ? GH::Pack::EEntry::Sword : GH::Pack::EEntry::Bow);
+        }
         if ((Key == EKeys::L || Key == EKeys::H) && Walker.IsValid())
         {
             if (auto* Journey = Player->FindComponentByClass<UGHJourney>())
@@ -1039,6 +1056,8 @@ FReply SGHPlanetView::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
             Walker->Equip(EGHHeldItem::Empty);
             return FReply::Handled();
         }
+        if (Key == EKeys::K) return UseEntry(EEntry::Sword);
+        if (Key == EKeys::U) return UseEntry(EEntry::Bow);
         if (Key == EKeys::G) return UseEntry(EEntry::Block);
         if (Key == EKeys::T) return UseEntry(EEntry::Winch);
         if (Key == EKeys::Y) return SelectAction(EGHBuildAction::StrikeJoint);

@@ -11,6 +11,10 @@ namespace GH::Planet
     // Quinn 右手食指沿 -X，拇指侧朝 +Z，掌心向 +Y。长柄斜穿掌心，枪和钻机垂直握持。
     FTransform FExplorerSuit::Grip(EGHHeldItem Item)
     {
+        if (Item == EGHHeldItem::Sword)
+            return FTransform(FRotationMatrix::MakeFromZY(FVector::ForwardVector,-FVector::RightVector).ToQuat(),FVector(-8,3,0),FVector(1.32,1.28,1.09));
+        if (Item == EGHHeldItem::Bow)
+            return FTransform(FRotationMatrix::MakeFromZY(FVector::ForwardVector,FVector::RightVector).ToQuat(),FVector(8,-3,0),FVector(1.35,1.1,1.));
         const double A = FMath::DegreesToRadians(Item == EGHHeldItem::Pickaxe ? 39. :
             Item == EGHHeldItem::Shovel ? 32. : 0.);
         const FVector X(-FMath::Cos(A),0,FMath::Sin(A));
@@ -121,6 +125,97 @@ namespace GH::Planet
         };
     }
 
+    void FToolPose::Weapon(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose,
+        const Animation::FPoseInput& Input, Animation::FPoseTrace& Trace)
+    {
+        const bool Bow = Input.Item == EGHHeldItem::Bow;
+        auto* Arrow = Bow ? Mesh.GetOwner()->FindComponentByTag<UMeshComponent>(TEXT("PracticeArrow")) : nullptr;
+        if (Input.Base != Animation::EBase::Travel || Trace.Plan.Upper == Animation::EUpper::Gesture)
+        {
+            if (Arrow) Arrow->SetVisibility(false);
+            LastShot = -1;
+            return;
+        }
+        const auto& Bones = Mesh.GetSkeletalMeshAsset()->GetRefSkeleton();
+        const FVector Center = Pose[Chest].GetLocation();
+        const FVector Up = FVector::UpVector, Front = FVector::RightVector, Side = -FVector::ForwardVector;
+        const auto& Frame = Input.Action.Frame;
+        const bool Strike = Frame.Motion == EGHMotion::Strike || Frame.Motion == EGHMotion::Heavy;
+        const float T = Strike ? Trace.Phase : Input.bUsing ? Input.ToolPhase : 0.f;
+        const auto Ease = [T](float A,float B){ return FMath::SmoothStep(A,B,T); };
+        const auto Grip = FExplorerSuit::Grip(Input.Item);
+        const auto Arm = [&](bool Left,FVector Goal,FQuat Rotation)
+        {
+            FArm Chain = Left ? FArm{UpperL,LowerL,HandL} : FArm{UpperR,LowerR,HandR};
+            Chain.Solve(Pose,Pose[Chain.Upper],Goal,Side*(Left ? -1. : 1.)-Up*.85);
+            const TArray<FTransform,TInlineAllocator<192>> Base(Pose);
+            for (int32 I = Chain.Upper; I < Pose.Num(); ++I)
+            {
+                const int32 Parent = Bones.GetParentIndex(I);
+                if (I != Chain.Upper && Parent < Chain.Upper) continue;
+                if (I != Chain.Upper) Pose[I] = Base[I].GetRelativeTransform(Base[Parent])*Pose[Parent];
+                if (I == Chain.Upper) Pose[I].SetRotation(Chain.UpperRot);
+                if (I == Chain.Lower) Pose[I].SetRotation(Chain.LowerRot);
+                if (I == Chain.Hand) Pose[I].SetRotation(Rotation);
+            }
+        };
+        if (!Bow)
+        {
+            // 剑尖朝模型 -Z。剑击沿现有时间窗挥过，第二段反向斜切，蓄力抬剑。
+            LastShot = -1;
+            const double Raise = Frame.Motion == EGHMotion::Charge ? 1. :
+                Ease(0,.14f)*(1.-Ease(.14f,.42f));
+            const double Cut = Ease(.12f,.45f)*(1.-Ease(.5f,1.f));
+            const double Across = Frame.Combo == 2 ? -1. : 1.;
+            const double Angle = .94*(1.-FMath::Max(Raise,Cut)) + Across*(.98*Raise-1.20*Cut);
+            const FVector Axis = (Front*FMath::Cos(Angle) + Side*FMath::Sin(Angle) +
+                Up*(.67+Raise*1.06-Cut*1.05)).GetSafeNormal();
+            const FQuat Wrist = FRotationMatrix::MakeFromZY(-Axis,Up).ToQuat()*Grip.GetRotation().Inverse();
+            Arm(false,Center+Front*(22.+17.*Cut)+Side*(25.+Across*(15.*Raise-36.*Cut))+Up*(-28.+51.*Raise+16.*Cut),Wrist);
+            CloseGrip(Bones,Pose,false,HandR,Tips);
+            Trace.Clip = TEXT("KnightSword");
+            Trace.Phase = T;
+            return;
+        }
+
+        const auto& Body = Mesh.GetComponentTransform();
+        const FVector Aim = Input.bUsing ? (Body.InverseTransformPosition(Input.Target)-Center).GetSafeNormal() : Front;
+        const double Draw = Ease(0,.32f)*(1.-Ease(.55f,.90f));
+        // 待机把弓侧向身体外，让弓弦和箭杆都能从背后看清。拉弓时转向准星。
+        const FVector Idle = (Front*.58-Side*.82).GetSafeNormal();
+        const FVector Direction = FMath::Lerp(Idle,Aim,Draw).GetSafeNormal(UE_SMALL_NUMBER,Front);
+        const FQuat Facing = FQuat(Direction,-.25*(1.-Draw))*FRotationMatrix::MakeFromYZ(-Direction,Up).ToQuat();
+        const FQuat Wrist = Facing*Grip.GetRotation().Inverse();
+        const FVector Palm = Center+Front*25.-Side*40.-Up*14.;
+        const FVector Drawn = Center+Direction*56.-Side*12.+Up*9.;
+        Arm(true,FMath::Lerp(Palm,Drawn,Draw)-Wrist.RotateVector(Grip.GetLocation()),Wrist);
+        CloseGrip(Bones,Pose,false,HandL,LeftTips);
+        const FTransform Held = Grip * Pose[HandL];
+        const FVector Rest = Held.TransformPosition(FVector(-2.,17.7,5.));
+        constexpr float Release = .40f;
+        const double Pull = Ease(.06f,Release)*(1.-Ease(Release,.74f));
+        const FVector Nock = Rest-Direction*(35.*Pull);
+        Arm(false,FMath::Lerp(Center+Front*11.+Side*21.-Up*49.,Nock+Side*5.,Pull),
+            FRotationMatrix::MakeFromXZ(-Direction,Up).ToQuat());
+        CloseGrip(Bones,Pose,false,HandR,Tips);
+        Trace.Clip = TEXT("LongBow");
+        Trace.Phase = T;
+        if (!Arrow) return;
+        FVector Position = Nock, Axis = Direction;
+        if (T >= Release)
+        {
+            if (LastShot < Release || T < LastShot) Launch = Body.TransformPosition(Nock);
+            const double Travel = FMath::Clamp((T-Release)/.45f,0.f,1.f);
+            const FVector Dir = (Input.Target-Launch).GetSafeNormal();
+            const double Distance = FMath::Max(0.,FVector::Distance(Input.Target,Launch)-83.);
+            Position = Body.InverseTransformPosition(Launch+Dir*(Travel*Distance));
+            Axis = Body.InverseTransformVectorNoScale(Dir);
+        }
+        LastShot = T;
+        Arrow->SetRelativeLocationAndRotation(Position,FRotationMatrix::MakeFromXZ(Axis,Up).ToQuat());
+        Arrow->SetVisibility(T < .85f);
+    }
+
     void FToolPose::Apply(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose,
         const Animation::FPoseInput& Input, Animation::FPoseTrace& Trace)
     {
@@ -141,6 +236,8 @@ namespace GH::Planet
             HandL = Mesh.GetBoneIndex(TEXT("hand_l"));
             static const FName Names[] = {TEXT("index_03_r"),TEXT("middle_03_r"),TEXT("ring_03_r"),TEXT("pinky_03_r")};
             for (int32 I = 0; I < UE_ARRAY_COUNT(Names); ++I) Tips[I] = Bones.FindBoneIndex(Names[I]);
+            static const FName Left[] = {TEXT("index_03_l"),TEXT("middle_03_l"),TEXT("ring_03_l"),TEXT("pinky_03_l")};
+            for (int32 I = 0; I < UE_ARRAY_COUNT(Left); ++I) LeftTips[I] = Bones.FindBoneIndex(Left[I]);
             bReady = Spine > 0 && Chest > 0 && Neck > 0 && UpperR > 0 && LowerR > 0 && HandR > 0 &&
                 UpperL > 0 && LowerL > 0 && HandL > 0 && Bones.GetParentIndex(HandR) == LowerR &&
                 Bones.GetParentIndex(HandL) == LowerL && Bones.GetParentIndex(LowerR) == UpperR &&
@@ -152,6 +249,11 @@ namespace GH::Planet
             return;
         }
         const auto Item = Input.Item;
+        if (Item == EGHHeldItem::Bow || Item == EGHHeldItem::Sword)
+        {
+            Weapon(Mesh,Pose,Input,Trace);
+            return;
+        }
         CloseGrip(Bones,Pose,Item == EGHHeldItem::BlockGun,HandR,Tips);
         if (!Input.bUsing || Trace.Clip == TEXT("Mine")) return;
         const auto* Pawn = Cast<AGHPlanetCharacter>(Mesh.GetOwner());

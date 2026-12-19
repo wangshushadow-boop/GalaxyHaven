@@ -27,10 +27,10 @@ namespace GH::PoseTests
         }
     };
 
-    inline void CaptureFrame(const TCHAR* Action)
+    inline void CaptureFrame(const TCHAR* Action, bool bShowUI = false)
     {
         FString Prefix;
         if (FParse::Value(FCommandLine::Get(),TEXT("GHPoseFrames="),Prefix) && !FScreenshotRequest::IsScreenshotRequested())
-            FScreenshotRequest::RequestScreenshot(Prefix + TEXT("-") + Action + TEXT(".png"),false,false);
+            FScreenshotRequest::RequestScreenshot(Prefix + TEXT("-") + Action + TEXT(".png"),bShowUI,false);
     }
 }

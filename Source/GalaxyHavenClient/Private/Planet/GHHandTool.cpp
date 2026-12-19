@@ -3,8 +3,13 @@
 #include "Components/DynamicMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
+#include "Components/StaticMeshComponent.h"
+#include "Misc/PackageName.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Engine/Texture2D.h"
 
 namespace GH::Planet
 {
@@ -44,7 +49,29 @@ namespace GH::Planet
             Face(A-Y-Z,A+Y-Z,A+Y+Z,A-Y+Z,Color);
             Face(B-(Y+Z)*Scale,B-(Y-Z)*Scale,B+(Y+Z)*Scale,B+(Y-Z)*Scale,Color);
         };
-        if (bBit)
+        if (Item == EGHHeldItem::Sword)
+        {
+            Part({0,0,7},{0,0,-7},1.7,1.7,Grip);
+            Part({0,0,-6},{0,0,-9},10,1.5,Gold);
+            Part({0,0,-9},{0,0,-80},3,.8,Steel,.65);
+            Part({0,0,-80},{0,0,-94},2,.6,Aqua,.02);
+        }
+        else if (Item == EGHHeldItem::Bow && bBit)
+        {
+            Part({0,0,0},{76,0,0},.45,.45,Gold);
+            Part({76,0,0},{83,0,0},1.5,1,Steel,.01);
+        }
+        else if (Item == EGHHeldItem::Bow)
+        {
+            for (double S : {-1.,1.})
+            {
+                Part({0,0,0},{0,2,32*S},1.7,1.5,Grip);
+                Part({0,2,32*S},{0,12,68*S},1.5,1.4,Steel);
+                Part({0,12,68*S},{0,18,84*S},1.2,1,Aqua,.6);
+            }
+            Part({0,18,-84},{0,18,84},.15,.15,Gold);
+        }
+        else if (bBit)
         {
             for (int32 I = 0; I < 5; ++I)
                 Part({I*4.,0,0},{4.+I*4,0,0},5.7-I,5.7-I,I%2 ? Grip : Steel,.45);
@@ -190,6 +217,69 @@ namespace GH::Planet
         }
     }
 
+    // 授权素材按需装配，缺少包时使用同握点的简模。每件武器只建一次组件。
+    static void ShowWeapon(AGHPlanetCharacter& Character, EGHHeldItem Item)
+    {
+        struct FPart
+        {
+            EGHHeldItem Kind;
+            const TCHAR* Tag;
+            const TCHAR* Name;
+            FName Socket;
+            const TCHAR* Texture;
+        };
+        static const FPart Parts[] = {
+            {EGHHeldItem::Sword,TEXT("KnightSword"),TEXT("SM_Knightly_Sword_A"),TEXT("hand_r"),TEXT("T_Knightly_Sword_A_M_Knightly_Sword")},
+            {EGHHeldItem::Bow,TEXT("LongBow"),TEXT("SM_Bow_C"),TEXT("hand_l"),TEXT("T_Bow_C")},
+            {EGHHeldItem::Bow,TEXT("PracticeArrow"),TEXT("SM_Arrow_A"),NAME_None,TEXT("T_Arrow_A")}
+        };
+        auto* Body = Character.GetMesh();
+        for (const auto& Part : Parts)
+        {
+            auto* Model = Character.FindComponentByTag<UMeshComponent>(Part.Tag);
+            const bool bActive = Item == Part.Kind;
+            if (!Model && bActive)
+            {
+                const FString Package = FString(TEXT("/Game/MRPGT/StaticMeshes/Weapons/")) + Part.Name;
+                auto* Asset = FPackageName::DoesPackageExist(Package) ? LoadObject<UStaticMesh>(nullptr,*Package) : nullptr;
+                if (Asset)
+                {
+                    auto* Component = NewObject<UStaticMeshComponent>(&Character);
+                    Component->ComponentTags.Add(Part.Tag);
+                    Component->SetupAttachment(Body,Part.Socket);
+                    Component->SetStaticMesh(Asset);
+                    const FString Prefix = FString(TEXT("/Game/MRPGT/Textures/")) + Part.Texture;
+                    auto* Color = LoadObject<UTexture2D>(nullptr,*(Prefix + TEXT("_BaseColor")));
+                    auto* Normal = LoadObject<UTexture2D>(nullptr,*(Prefix + TEXT("_Normal")));
+                    auto* Surface = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/GalaxyHaven/Weapons/M_GHWeapon"));
+                    if (Color && Normal && Surface)
+                    {
+                        auto* Material = Component->CreateDynamicMaterialInstance(0,Surface);
+                        Material->SetTextureParameterValue(TEXT("WeaponColor"),Color);
+                        Material->SetTextureParameterValue(TEXT("WeaponNormal"),Normal);
+                    }
+                    Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                    Component->SetGenerateOverlapEvents(false);
+                    Component->SetCanEverAffectNavigation(false);
+                    Component->RegisterComponent();
+                    Model = Component;
+                }
+                else
+                {
+                    auto* Simple = NewPart(Character,Part.Tag,Body,Part.Socket);
+                    Simple->SetMesh(BuildHandTool(Item,Part.Socket.IsNone()));
+                    Model = Simple;
+                }
+                if (!Part.Socket.IsNone()) Model->SetRelativeTransform(FExplorerSuit::Grip(Item));
+            }
+            if (Model)
+            {
+                Model->SetHiddenInGame(Body->bHiddenInGame);
+                Model->SetVisibility(bActive && !Part.Socket.IsNone());
+            }
+        }
+    }
+
     void FExplorerSuit::ShowEquipment(AGHPlanetCharacter& Character)
     {
         auto* Mesh = Character.GetMesh();
@@ -198,7 +288,8 @@ namespace GH::Planet
         auto* Model = Character.FindComponentByTag<UDynamicMeshComponent>(TEXT("HandTool"));
         auto* Bit = Character.FindComponentByTag<UDynamicMeshComponent>(TEXT("DrillBit"));
         if (Bit) Bit->SetVisibility(false);
-        if (Item == EGHHeldItem::Empty)
+        ShowWeapon(Character,Item);
+        if (Item == EGHHeldItem::Empty || Item == EGHHeldItem::Sword || Item == EGHHeldItem::Bow)
         {
             if (Model) Model->SetVisibility(false);
             return;

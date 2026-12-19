@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Scripts"))
 import workspace
 
-JOURNEY = ("PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
+JOURNEY = ("WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
            "Actions", "Mount", "BeastAI", "Guard", "MultiHit")
 PREVIOUS = ("PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "BlockBridge", "BlockRepair", "Wildlife")
 SINGLE_BUILDER = {"PlacementInput", "ContinuousPlacement", "DragWall"}
@@ -200,7 +200,7 @@ def verify_peers(session, case):
             data = (session / (peer + ".log")).read_text(encoding="utf-8", errors="replace")
             if f"NetworkPoseFallback OK empty={index}" not in data:
                 return False
-    if case == "PoseMix":
+    if case in ("PoseMix", "WeaponArt"):
         ids = []
         for peer in ("Client1", "Client2"):
             data = (session / (peer + ".log")).read_text(encoding="utf-8", errors="replace")
@@ -230,6 +230,7 @@ def verify_peers(session, case):
         # 两个桥墩在修复前各受一发，修复后木墩两发、石墩五发才会断开。
         "BlockRepair": (r"NetworkBlockRepair OK .* deck=3 groups=1 stone=\d+ shots=(\d+)\b", ["3", "6"]),
         "WorkPose": (r"WorkPose (local|remote) OK", ["local", "remote"]),
+        "WeaponArt": (r"NetworkWeaponArt OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "4")]),
         "PoseMix": (r"NetworkPoseMix OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "4")]),
         "PoseFallback": (r"NetworkPoseFallback (OK)", ["OK", "OK"]),
         "WildCombat": (r"NetworkWildCombat OK attacker=(\d) hits=(\d+) hp=\d+ generation=2",
@@ -369,7 +370,7 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
             args.append("-GHNoPoseClips")
         if case == "DebugInspect" and os.environ.get("GH_POSE_BUDGET") == "1":
             args.append("-GHPoseBudget")
-        if name.startswith("Client") and case in ("PoseMix", "WorkPose") and os.environ.get("GH_POSE_FRAMES") == "1":
+        if name.startswith("Client") and case in ("PoseMix", "WorkPose", "WeaponArt", "PackActions") and os.environ.get("GH_POSE_FRAMES") == "1":
             args.append(f"-GHPoseFrames={session / name}")
         if name.startswith("Client") and os.environ.get("GH_PROFILE_POSE") == "1":
             args.append("-GHProfilePose")

@@ -105,6 +105,8 @@ namespace GH::Pack
         if (const auto* Choice = FindPart(Entry); Choice && Choice->Name)
             return FText::FromString(Choice->Name);
         if (Entry == EEntry::SurveyPack) return INVTEXT("勘探背包");
+        if (Entry == EEntry::Sword) return INVTEXT("骑士长剑");
+        if (Entry == EEntry::Bow) return INVTEXT("练习长弓");
         const auto Material = MaterialIndex(Entry);
         if (Material != Inventory::ResourceCount) return FText::FromString(Inventory::Resources[Material].Name);
         const int32 Index = int32(Entry) - int32(EEntry::Foundation);
@@ -176,7 +178,9 @@ namespace GH::Pack
 
     TSharedRef<SWidget> SFieldPack::Art(EEntry Item,float Size)
     {
-        if (CatalogTemplate(Item)) return SNew(SItemArt,TAttribute<EEntry>(Item),Size);
+        // 图集末尾两项用于面板装饰，新增道具走独立图标。
+        if (CatalogTemplate(Item) || int32(Item) >= Icons.Num()-2)
+            return SNew(SItemArt,TAttribute<EEntry>(Item),Size);
         const auto& Icon = Icons[int32(Item)];
         if (Icon.GetResourceObject())
             return SNew(SBox).WidthOverride(Size*1.24f).HeightOverride(Size)
@@ -205,6 +209,8 @@ namespace GH::Pack
             if (Layout().Slots.IndexOfByPredicate([Item](const FGHBagSlot& Other){return Other.Item()==Item;}) == Index)
                 TileTag = FString::Printf(TEXT("PackResource%d"),int32(Material));
         }
+        else if (Item == EEntry::Sword) TileTag = TEXT("PackSword");
+        else if (Item == EEntry::Bow) TileTag = TEXT("PackBow");
         else if (Item == EEntry::SurveyPack) TileTag = TEXT("SurveyPack");
         else if (Cell.Count) TileTag = Slots[int32(Item)-int32(EEntry::Foundation)].Tag;
         auto Content = SNew(SOverlay);
@@ -248,8 +254,8 @@ namespace GH::Pack
         switch (Tab)
         {
         case EPage::Materials: return MaterialIndex(Item) != Inventory::ResourceCount;
-        case EPage::Tools: return Item >= EEntry::Dig && Item <= EEntry::Gun;
-        case EPage::Equipment: return WearSlot(Item) != INDEX_NONE;
+        case EPage::Tools: return IsHandItem(Item);
+        case EPage::Equipment: return WearSlot(Item) != INDEX_NONE || Item == EEntry::Sword || Item == EEntry::Bow;
         case EPage::Building: return (Item >= EEntry::Foundation && Item <= EEntry::Block) || Item == EEntry::Chest;
         default: return true;
         }
@@ -333,6 +339,8 @@ namespace GH::Pack
                 FText::Format(INVTEXT("私人箱子    单击消耗 {0} 木材，在身旁建造"),
                     int32(GH::Debug::Read(Bag->GetWorld(),EGHParam::ChestCost)));
         }
+        if (Item == EEntry::Sword) return INVTEXT("骑士长剑    单击或 K 装备，左键挥剑，近战可蓄力连招，X 收起");
+        if (Item == EEntry::Bow) return INVTEXT("练习长弓    单击或 U 装备，右键瞄准，左键试射，无伤害");
         if (Item == EEntry::SurveyPack)
             return IsWearSlot(Index) ? INVTEXT("勘探背包    ·    增加 2 格    ·    单击卸下") :
                 INVTEXT("勘探背包    ·    增加 2 格    ·    单击穿戴");

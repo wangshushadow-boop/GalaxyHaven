@@ -413,6 +413,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home)
                         case EEntry::Dig: return INVTEXT("左键 挖掘    X 收起");
                         case EEntry::Fill: return INVTEXT("左键 填充    X 收起");
                         case EEntry::Tunnel: return INVTEXT("左键 开凿    X 收起");
+                        case EEntry::Sword: return INVTEXT("左键 挥剑 / 连招    按住 蓄力    X 收起");
+                        case EEntry::Bow: return INVTEXT("右键 瞄准    左键 试射（无伤害）    X 收起");
                         case EEntry::Gun: return bShell ? INVTEXT("左键 炮击积木    R 换单发    X 收起") :
                             INVTEXT("左键 试射积木    R 换炮击    X 收起");
                         default: return INVTEXT("Tab 选择装备");

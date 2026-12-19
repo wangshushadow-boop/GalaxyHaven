@@ -1,6 +1,7 @@
 #include "Planet/SGHPlanetView.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHHandSlots.h"
 #include "Inventory/SGHFieldPack.h"
 #include "GameFramework/PlayerController.h"
 
@@ -66,17 +67,17 @@ FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry)
     case EEntry::Dig:
     case EEntry::Fill:
     case EEntry::Tunnel:
+    case EEntry::Sword:
+    case EEntry::Bow:
     case EEntry::Gun:
     case EEntry::Empty:
         if (!Walker.IsValid()) return CancelEntry();
         bBuilding = bBagOpen = false;
         bShell = false;
         SelectPart(Part);
-        Walker->Equip(Entry == EEntry::Dig ? EGHHeldItem::Pickaxe :
-            Entry == EEntry::Tunnel ? EGHHeldItem::Drill :
-            Entry == EEntry::Gun ? EGHHeldItem::BlockGun :
-            Entry == EEntry::Empty ? EGHHeldItem::Empty : EGHHeldItem::Shovel);
-        return MouseLook(bResumeLook);
+        Walker->Equip(Entry == EEntry::Soil ? EGHHeldItem::Shovel : GH::Pack::HandItem(Entry));
+        // 武器用准星攻击，即使从自由光标打开背包也能直接出招。
+        return MouseLook(bResumeLook || Entry == EEntry::Sword || Entry == EEntry::Bow);
     default: return CancelEntry();
     }
 }
@@ -85,14 +86,7 @@ GH::Pack::EEntry SGHPlanetView::HeldEntry() const
 {
     using GH::Pack::EEntry;
     if (!Walker.IsValid()) return EEntry::Empty;
-    switch (Walker->HeldItem())
-    {
-    case EGHHeldItem::Pickaxe: return EEntry::Dig;
-    case EGHHeldItem::Shovel: return EEntry::Fill;
-    case EGHHeldItem::Drill: return EEntry::Tunnel;
-    case EGHHeldItem::BlockGun: return EEntry::Gun;
-    default: return EEntry::Empty;
-    }
+    return GH::Pack::HandEntry(Walker->HeldItem());
 }
 
 bool SGHPlanetView::IsShooting() const

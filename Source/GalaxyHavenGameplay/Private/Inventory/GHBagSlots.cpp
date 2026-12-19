@@ -75,9 +75,10 @@ void FGHBagLayout::Initialize(const TArray<int32>& Totals)
     NextInstance = (uint64(Seed.A & 0x7fffffff) << 32) + Seed.B + 1;
     int32 At = 6;
     for (int32 I = int32(EEntry::Dig); I <= int32(EEntry::Gun); ++I) Slots[At++] = FGHBagSlot(EEntry(I));
-    Slots[At++] = FGHBagSlot(EEntry::Chest);
-    At = 12;
+    Slots[At++] = FGHBagSlot(EEntry::Sword);
+    Slots[At++] = FGHBagSlot(EEntry::Bow);
     for (int32 I = int32(EEntry::Foundation); I <= int32(EEntry::Block); ++I) Slots[At++] = FGHBagSlot(EEntry(I));
+    Slots[At++] = FGHBagSlot(EEntry::Chest);
     for (int32 I = 0; I < Wearables; ++I)
         Slots[Cells+I] = FGHBagSlot(EEntry(int32(EEntry::Helmet) + I),1,NextInstance++);
     Reconcile(Totals);

@@ -247,6 +247,19 @@ namespace GH::Pack
                 Stroke(Dark,{{45,19},{42,32}},3);
                 Stroke(Warm,{{20,36},{16,52},{29,52}},7);
                 break;
+            case EEntry::Sword:
+                Stroke(Warm,{{9,55},{24,40}},6);
+                Face(Snow,{{18,38},{47,9},{58,6},{55,17},{26,46}});
+                Face(Blue,{{22,42},{58,6},{55,17},{26,46}});
+                Stroke(Warm,{{12,31},{32,51}},5);
+                Stroke(Aqua,{{20,41},{24,45}},5);
+                break;
+            case EEntry::Bow:
+                Stroke(Snow,{{8,14},{20,45},{50,56}},2);
+                Stroke(Warm,{{8,14},{26,13},{39,21},{49,36},{50,56}},5);
+                Stroke(Aqua,{{13,51},{52,12}},3);
+                Face(Snow,{{43,12},{56,8},{52,21}});
+                break;
             case EEntry::Gun:
                 Face(Snow,{{7,18},{46,18},{46,32},{7,32}});
                 Face(Blue,{{5,29},{37,29},{36,38},{5,38}});

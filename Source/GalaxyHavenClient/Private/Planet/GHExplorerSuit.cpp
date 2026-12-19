@@ -127,7 +127,8 @@ namespace GH::Planet
                 Work.Apply(Body,Pose,Input,Plan,Library,Trace);
                 if (Plan.Base == EBase::Roll && Trace.Clip.IsNone()) AdjustTravelPose(Body,Pose);
                 Combat.Apply(Body,Pose,Input,Plan,Library,Trace);
-                if (Plan.bEquipment && Input.Item != EGHHeldItem::Empty)
+                if (Input.Item == EGHHeldItem::Sword || Input.Item == EGHHeldItem::Bow ||
+                    (Plan.bEquipment && Input.Item != EGHHeldItem::Empty))
                     Tool.Apply(Body,Pose,Input,Trace);
                 if (OnPose().IsBound()) OnPose().Broadcast(*Pawn,Input,Trace);
             }

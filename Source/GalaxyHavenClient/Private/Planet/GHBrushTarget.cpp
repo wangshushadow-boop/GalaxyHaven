@@ -91,7 +91,7 @@ void SGHPlanetView::DrawWildlife(const FGeometry& Geo, FSlateWindowElementList& 
         const TCHAR* Label = !Beast->Health() ? TEXT("已击杀") :
             bWarn ? (bThreat ? TEXT("即将扑咬！Ctrl 翻滚") : TEXT("准备扑咬")) :
             Beast->Phase() == EGHWildPhase::Return ? TEXT("返回领地") :
-            Beast == Selected ? (Walker->HeldItem() == EGHHeldItem::Empty ? TEXT("左键攻击") : TEXT("X 收起工具")) :
+            Beast == Selected ? (Walker->HeldItem() == EGHHeldItem::Bow ? TEXT("试射无伤害") : GH::Planet::CanMelee(Walker->HeldItem()) ? TEXT("左键攻击") : TEXT("X 收起工具")) :
             bThreat ? TEXT("追击中") : TEXT("野怪");
         const FString Info = FString::Printf(TEXT("%s   %d/%d"), Label, Beast->Health(), Beast->HealthLimit());
         const float Half = bWarn && bThreat ? 89.f : 60.f;

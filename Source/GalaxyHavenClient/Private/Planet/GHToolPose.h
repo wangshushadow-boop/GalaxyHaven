@@ -16,5 +16,10 @@ namespace GH::Planet
         int32 Tips[4]{};
         bool bReady = false;
         float IK = -1;
+        int32 LeftTips[4]{};
+        float LastShot = -1;
+        FVector Launch = FVector::ZeroVector;
+        void Weapon(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose,
+            const Animation::FPoseInput& Input, Animation::FPoseTrace& Trace);
     };
 }

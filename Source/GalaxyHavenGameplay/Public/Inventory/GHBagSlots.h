@@ -13,7 +13,7 @@ namespace GH::Pack
         Winch, Block, Dig, Fill, Tunnel, Gun, Empty,
         Chest, Helmet, Armor, Gloves, Guards, Pendant, Pack, Shield, Boots,
         Plank, Metal, Brick, SurveyPack,
-        Deck, StairDeck, Stairs, Fence, Decor
+        Deck, StairDeck, Stairs, Fence, Decor, Sword, Bow
     };
     // 快照按材料索引排列，物品编号保持兼容原来的建造、手持和穿戴条目。
     inline constexpr EEntry MaterialEntries[] = {
@@ -45,9 +45,14 @@ namespace GH::Pack
             Cells + int32(Entry) - int32(EEntry::Helmet) : INDEX_NONE;
     }
 
+    inline bool IsHandItem(EEntry Item)
+    {
+        return (Item >= EEntry::Dig && Item <= EEntry::Gun) || Item == EEntry::Sword || Item == EEntry::Bow;
+    }
+
     inline bool CanDrop(EEntry Item)
     {
-        return MaterialIndex(Item) != Inventory::ResourceCount || (Item >= EEntry::Dig && Item <= EEntry::Gun) ||
+        return MaterialIndex(Item) != Inventory::ResourceCount || IsHandItem(Item) ||
             WearSlot(Item) != INDEX_NONE;
     }
 }

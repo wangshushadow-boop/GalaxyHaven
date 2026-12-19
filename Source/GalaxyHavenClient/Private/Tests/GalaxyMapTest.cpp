@@ -3042,9 +3042,11 @@ bool FGHPackActionsTest::RunTest(const FString&)
             auto To = Slate.LocateWindowUnderMouse(B,{Window.ToSharedRef()});
             const auto Button = Right ? EKeys::RightMouseButton : EKeys::LeftMouseButton;
             const FModifierKeysState Mods(Shift,false,Ctrl,false,false,false,false,false,false);
-            Slate.RoutePointerDownEvent(From,FPointerEvent(0,A,A,{Button},Button,0,Mods));
-            if (A != B) Slate.RoutePointerMoveEvent(To,FPointerEvent(0,B,A,{Button},EKeys::Invalid,0,Mods),false);
-            Slate.RoutePointerUpEvent(To,FPointerEvent(0,B,B,{},Button,0,Mods));
+            // 与按键和页签点击使用同一鼠标指针，切回背包时才能释放准星捕获。
+            const uint32 Cursor = FSlateApplication::CursorPointerIndex;
+            Slate.RoutePointerDownEvent(From,FPointerEvent(Cursor,A,A,{Button},Button,0,Mods));
+            if (A != B) Slate.RoutePointerMoveEvent(To,FPointerEvent(Cursor,B,A,{Button},EKeys::Invalid,0,Mods),false);
+            Slate.RoutePointerUpEvent(To,FPointerEvent(Cursor,B,B,{},Button,0,Mods));
             return true;
         };
         const auto Key = [](FKey K){SendWalkKey(K,true); SendWalkKey(K,false);};
@@ -3053,6 +3055,7 @@ bool FGHPackActionsTest::RunTest(const FString&)
         case 0:
             if (View->IsMouseLook()) Key(EKeys::Escape);
             Key(EKeys::Tab);
+            GH::PoseTests::CaptureFrame(TEXT("WeaponBag"),true);
             break;
         case 1:
             Run->Title = Center("BagTitle");
@@ -3111,6 +3114,40 @@ bool FGHPackActionsTest::RunTest(const FString&)
             break;
         case 14:
             if (Stock.Quantity(0)!=4) return false;
+            if (!TestTrue(TEXT("全部页点选长弓"),Gesture("PackBow",FVector2D::ZeroVector) &&
+                Pawn->HeldItem()==EGHHeldItem::Bow)) return true;
+            break;
+        case 15:
+            if (!TestTrue(TEXT("从自由光标选弓后可直接瞄准"),View->IsMouseLook())) return true;
+            Key(EKeys::Tab);
+            break;
+        case 16:
+            if (!TestTrue(TEXT("切到装备页"),ClickButton("BagTab3"))) return true;
+            break;
+        case 17:
+            if (!TestTrue(TEXT("装备页只显示穿戴件与武器"),!FindWidget(View.ToSharedRef(),"PackDig") &&
+                !Center("PackBow").IsZero() && !Center("PackSword").IsZero())) return true;
+            if (!TestTrue(TEXT("持弓时直接换剑"),Gesture("PackSword",FVector2D::ZeroVector) &&
+                Pawn->HeldItem()==EGHHeldItem::Sword)) return true;
+            break;
+        case 18:
+            if (!TestTrue(TEXT("换剑后可直接攻击"),View->IsMouseLook())) return true;
+            Key(EKeys::Tab);
+            break;
+        case 19:
+            if (!TestTrue(TEXT("切到工具页"),ClickButton("BagTab2"))) return true;
+            break;
+        case 20:
+            if (!TestTrue(TEXT("持剑时右键换弓"),Gesture("PackBow",FVector2D::ZeroVector,false,false,true) &&
+                Pawn->HeldItem()==EGHHeldItem::Bow)) return true;
+            break;
+        case 21:
+            Key(EKeys::X);
+            TestTrue(TEXT("收起后弓剑仍在背包"),Pawn->HeldItem()==EGHHeldItem::Empty &&
+                Layout.Has(EEntry::Sword) && Layout.Has(EEntry::Bow));
+            Key(EKeys::Tab);
+            break;
+        case 22:
             TestTrue(TEXT("右键使用挖掘镐"),Gesture("PackDig",FVector2D::ZeroVector,false,false,true));
             TestTrue(TEXT("持镐并关闭背包"),Pawn->HeldItem()==EGHHeldItem::Pickaxe);
             return true;

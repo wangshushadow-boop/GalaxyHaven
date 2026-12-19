@@ -330,7 +330,7 @@ bool UGHActions::Press(int32 Id, AGHBeast& Beast)
     using namespace GH::Actions;
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     if (!Pawn.HasAuthority() || Id <= 0 || !Beast.Health() || HeldMs() >= 0 ||
-        Pawn.HeldItem() != EGHHeldItem::Empty || Authoritative.Serial == MAX_int32) return false;
+        !GH::Planet::CanMelee(Pawn.HeldItem()) || Authoritative.Serial == MAX_int32) return false;
     const int64 Time = Now();
     // 不允许新的按压缓存替换仍在结算中的练习动作序号。
     if (Swing.Serial || (Authoritative.Motion == M::Guard && Current() == M::Guard)) return false;
@@ -369,7 +369,7 @@ bool UGHActions::Release(int32 Id, int32 Encounter, AGHBeast& Beast)
     const auto Tier = Authoritative.Timing.Stage(Age);
     UE_LOG(LogTemp, Verbose, TEXT("Melee server id=%d ms=%lld stage=%d"), Id, Age, int32(Tier));
     if (Tier != EStage::Expired && PressBeast.Get() == &Beast && Encounter == PressEncounter && Beast.Encounter() == Encounter &&
-        Pawn.HeldItem() == EGHHeldItem::Empty && Beast.Health() && Beast.CanReach(Pawn))
+        GH::Planet::CanMelee(Pawn.HeldItem()) && Beast.Health() && Beast.CanReach(Pawn))
     {
         if (Tier == EStage::Tap)
         {
@@ -405,7 +405,7 @@ void UGHActions::TickMelee()
     const auto* Session = Journal(Pawn);
     auto Frame = Authoritative;
     const int64 Time = Now();
-    const bool Valid = Session && Pawn.Health() > 0 && Pawn.HeldItem() == EGHHeldItem::Empty &&
+    const bool Valid = Session && Pawn.Health() > 0 && GH::Planet::CanMelee(Pawn.HeldItem()) &&
         !Pawn.Mount().IsMounted() && Pawn.GetTraversal() == EGHTraversal::None;
     // 预输入与下一次按压可以指向不同的兽，分别核对实体与代次。
     const auto Live = [Valid](const AGHBeast* Target)
