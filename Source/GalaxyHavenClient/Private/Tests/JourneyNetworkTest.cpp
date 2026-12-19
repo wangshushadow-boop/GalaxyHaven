@@ -176,7 +176,7 @@ namespace GH::JourneyTests
 
         bool Send(UGHJourney& Journey, Action Intent, int32 Next, EExpect Expect = EExpect::Success)
         {
-            Pending = Journey.Send(Intent);
+            Pending = Journey.Send(Intent, 0, Intent == Action::Charge ? Journey.State().Camp->Beast.Get() : nullptr);
             Request = Journey.LastRequest();
             Expected = Expect;
             Step = Next;
@@ -815,7 +815,7 @@ namespace GH::JourneyTests
                     LastHealth = Beast->Health();
                     ++Hits;
                     Resume = Now + .65;
-                    Journey.Send(Action::Charge);
+                    Journey.Send(Action::Charge, 0, State.Camp->Beast.Get());
                     return Send(Journey, Action::ReleaseCharge, 3);
                 }
                 Resume = Now + .7;

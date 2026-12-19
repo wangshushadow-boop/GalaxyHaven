@@ -574,15 +574,13 @@ FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&, const FPointerEvent& M
         bMeleeHeld = true;
         MeleeNoticeUntil = 0.;
         auto* Journal = Player->FindComponentByClass<UGHJourney>();
-        const auto* Camp = Journal ? Journal->State().Camp.Get() : nullptr;
-        auto* Wild = GH::Melee::SelectWild(*Walker.Get(), IsValid(Camp) ? Camp->Beast.Get() : nullptr);
-        if (Journal && (Wild || (IsValid(Camp) && IsValid(Camp->Beast) && Camp->Beast->Health())))
+        if (Journal)
         {
+            const auto* Camp = Journal->State().Camp.Get();
+            auto* Target = GH::Melee::SelectTarget(*Walker.Get(), IsValid(Camp) ? Camp->Beast.Get() : nullptr);
             MeleeCue = 0;
-            MeleeId = Journal->Send(EGHAction::Charge, 0, Wild);
+            MeleeId = Journal->Send(EGHAction::Charge, 0, Target);
         }
-        else if (Walker->HeldItem() == EGHHeldItem::Sword)
-            Walker->Hands().Practice(Walker->GetActorLocation() + Walker->GetActorForwardVector()*150.);
         return FReply::Handled();
     }
     if (bWalking && Walker.IsValid() && !Walker->Actions().Allows(EGHMotion::Tool) &&

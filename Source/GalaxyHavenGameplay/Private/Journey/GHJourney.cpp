@@ -27,7 +27,7 @@ void UGHJourney::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifeti
     DOREPLIFETIME_CONDITION(UGHJourney, Journal, COND_OwnerOnly);
 }
 
-int32 UGHJourney::Send(EGHAction Action, int32 PressId, AGHWildBeast* Wild)
+int32 UGHJourney::Send(EGHAction Action, int32 PressId, AGHBeast* Target)
 {
     auto* Inventory = GetOwner()->FindComponentByClass<UGHInventoryComponent>();
     auto* StateActor = GetWorld()->GetGameState<AGHGalaxyGameState>();
@@ -57,7 +57,6 @@ int32 UGHJourney::Send(EGHAction Action, int32 PressId, AGHWildBeast* Wild)
             FirstPawnRequest = Sent.Id;
             ChargeRequest = 0;
             ChargeTarget.Reset();
-            ChargeTraining.Reset();
             ChargeEncounter = ChargeLife = 0;
         }
         if (Action == EGHAction::Guard || Action == EGHAction::MultiHit)
@@ -69,16 +68,15 @@ int32 UGHJourney::Send(EGHAction Action, int32 PressId, AGHWildBeast* Wild)
         if (Action == EGHAction::Charge)
         {
             ChargeRequest = Sent.Id;
-            ChargeTarget = Wild;
-            ChargeTraining = !Wild && Sent.Encounter ? Journal.Camp->Beast.Get() : nullptr;
-            ChargeEncounter = Wild ? Wild->Encounter() : Sent.Encounter;
+            ChargeTarget = Target;
+            ChargeEncounter = Target ? Target->Encounter() : 0;
             ChargeLife = Pawn->Actions().Life();
         }
         if (Action == EGHAction::Charge || Action == EGHAction::ReleaseCharge)
         {
             Sent.Fighter = Pawn;
-            Sent.WildTarget = ChargeTarget.Get();
-            Sent.TrainingTarget = ChargeTraining.Get();
+            Sent.WildTarget = Cast<AGHWildBeast>(ChargeTarget.Get());
+            Sent.TrainingTarget = Cast<AGHTrainingBeast>(ChargeTarget.Get());
             Sent.Encounter = ChargeEncounter;
             Sent.Life = ChargeLife;
         }

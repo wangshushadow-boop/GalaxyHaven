@@ -147,8 +147,8 @@ public:
     bool StartTraining(EGHMotion Move, AGHTrainingBeast& Beast);
     void InterruptForEvade();
     int64 HeldMs() const;
-    bool Press(int32 Id, AGHBeast& Beast);
-    bool Release(int32 Id, int32 Encounter, AGHBeast& Beast);
+    bool Press(int32 Id, AGHBeast* Beast);
+    bool Release(int32 Id, int32 Encounter, AGHBeast* Beast);
     bool CancelPress(int32 Id);
     void CancelLocalMelee();
     void Commit(EGHMotion Move);
@@ -219,7 +219,7 @@ private:
     };
     FActiveMelee Active;
     bool bCommittingMelee = false;
-    bool TryStartMelee(AGHBeast& Beast, EGHMotion Move);
+    bool TryStartMelee(AGHBeast* Beast, EGHMotion Move);
     void AdvanceMelee(int64 Time, bool bInterrupt = false);
     void CancelMelee(EGHMissReason Reason);
     void RefreshTickEnabled();

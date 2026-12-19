@@ -108,7 +108,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     int32 PressGeneration = 0;
     const auto PressFor = [&](int32 Id, int64 Age)
     {
-        if (!Moves.Press(Id, *Beast)) return false;
+        if (!Moves.Press(Id, Beast)) return false;
         PressGeneration = Beast->Encounter();
         Frame.PressedMs = Time - Age;
         return true;
@@ -121,7 +121,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     {
         const int32 Before = Frame.Instance;
         const int32 Health = Beast->Health();
-        if (!Moves.Release(Id, PressGeneration, *Beast)) return false;
+        if (!Moves.Release(Id, PressGeneration, Beast)) return false;
         if (Before != Frame.Instance)
         {
             TestEqual(TEXT("起手本身不结算"), Beast->Health(), Health);
@@ -239,7 +239,7 @@ bool FGHTrainingTest::RunTest(const FString&)
         if (!TestTrue(TEXT("首击后再次按住"), Tap(1) && PressFor(2, At - 100))) return false;
         Frame.StartedMs = Time - At;
         TestTrue(TEXT("旧请求和重复按下不改变新按压"), !Moves.CancelPress(1) && !Release(1) &&
-            !Moves.Press(2,*Beast) && !Moves.Press(3,*Beast) && Moves.HeldMs() == At - 100);
+            !Moves.Press(2,Beast) && !Moves.Press(3,Beast) && Moves.HeldMs() == At - 100);
         if (At == 400)
             TestTrue(TEXT("收招中释放取消本次长按"), !Release(2) && !Frame.PressId && !Frame.QueuedId &&
                 Moves.Combo() == 1 && Beast->Health() == 100);
@@ -281,7 +281,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     auto* Wall = AddBox(Midpoint, FVector(10,100,150));
     Advance(2);
     TestTrue(TEXT("遮挡时无法索敌"), Beast->Phase() == Phase::Idle && !Beast->Focus.IsValid());
-    TestTrue(TEXT("松开时遮挡也要清掉按压"), Moves.Press(12,*Beast) && !Moves.Release(12,1,*Beast) && !Frame.PressId);
+    TestTrue(TEXT("松开时遮挡也要清掉按压"), Moves.Press(12,Beast) && !Moves.Release(12,1,Beast) && !Frame.PressId);
     TestTrue(TEXT("墙体遮挡不扣血也不占攻击间隔"), !Tap(13) && Beast->Health() == 120);
     Wall->DestroyComponent();
     Advance(30);
@@ -331,7 +331,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     Wall->DestroyComponent();
     TestTrue(TEXT("重新出手后恢复仇恨"), Tap(15) && Until(Phase::Windup));
     Walker->Actions().Clear();
-    TestTrue(TEXT("准备蓄力"), Walker->Actions().Press(1, *Beast));
+    TestTrue(TEXT("准备蓄力"), Walker->Actions().Press(1, Beast));
     System->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), 1);
     TestTrue(TEXT("过量反击只倒地一次并清空仇恨和蓄力"), Until(Phase::Strike) && Walker->Health() == 0 &&
         Beast->Participants.IsEmpty() && !Tap(16) && Walker->Actions().Current() == EGHMotion::Idle);
@@ -416,7 +416,7 @@ bool FGHTrainingTest::RunTest(const FString&)
             Distant->SetActorLocation(Position + FVector(135,0,0));
             Player->SetControlRotation((Distant->GetActorLocation() - Walker->GetActorLocation()).Rotation());
             const int32 Before = Distant->Health();
-            if (!Moves.Press(Id,*Distant) || !Moves.Release(Id,Distant->Encounter(),*Distant)) return false;
+            if (!Moves.Press(Id,Distant) || !Moves.Release(Id,Distant->Encounter(),Distant)) return false;
             Contact();
             return Distant->Health() == Before - 20;
         };
@@ -614,11 +614,11 @@ bool FGHTrainingTest::RunTest(const FString&)
         Moves.Clear();
         TestFalse(TEXT("拒绝翻滚与疾步优先级相同"),Set(EGHParam::DashPriority,40));
         TestEqual(TEXT("拒绝后保留原优先级"), Store->Get(EGHParam::DashPriority), 30.);
-        TestTrue(TEXT("热改前按下"),Moves.Press(42,*Beast));
+        TestTrue(TEXT("热改前按下"),Moves.Press(42,Beast));
         Frame.PressedMs = Time - 220;
         TestTrue(TEXT("按压中改至250毫秒"),Set(EGHParam::LightMs,250));
         TestTrue(TEXT("本次按压按200毫秒进入蓄力"),Moves.Current() == M::Charge && Moves.ChargeTiming().LightMs == 200);
-        TestTrue(TEXT("清除按压后再次按下"),Moves.CancelPress(42) && Moves.Press(43,*Beast));
+        TestTrue(TEXT("清除按压后再次按下"),Moves.CancelPress(42) && Moves.Press(43,Beast));
         Frame.PressedMs = Time - 249;
         TestTrue(TEXT("下一次按压第249毫秒仍为轻点"),Moves.Current() != M::Charge);
         --Frame.PressedMs;
@@ -655,7 +655,7 @@ bool FGHTrainingTest::RunTest(const FString&)
         Contact();
         TestTrue(TEXT("距离不足不能扣血"), Beast->Health() == 100 && !Moves.Active.Instance);
         Frame.StartedMs = Time - 600;
-        if (!TestTrue(TEXT("恢复后新按压使用基线"), PressFor(49,0) && Moves.Release(49,PressGeneration,*Beast) &&
+        if (!TestTrue(TEXT("恢复后新按压使用基线"), PressFor(49,0) && Moves.Release(49,PressGeneration,Beast) &&
             Frame.BeginMs == 90 && Moves.Active.Shape.ReachCm == 125.)) return false;
         TestTrue(TEXT("前摇期间改参"), Set(P::FistReachCm,30) && Set(P::TapContactBeginMs,120));
         Moves.AdvanceMelee(Frame.StartedMs + 91);
@@ -666,7 +666,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     Moves.Swing.Targets.Add(UGHActions::FSwingTarget{Other, Other->Encounter()});
     SwingTo(100);
     TestTrue(TEXT("启动和第一段左边界之前没有即时普攻"), Beast->Health() == 120 &&
-        Beast->Participants.IsEmpty() && !Moves.Press(40, *Beast));
+        Beast->Participants.IsEmpty() && !Moves.Press(40, Beast));
     Frame.StartedMs = Time - 101;
     const int32 AttackSerial = Frame.Serial;
     TestTrue(TEXT("拒绝举盾不会推进上一招"), !Moves.StartTraining(M::Guard, *Beast) &&
@@ -681,7 +681,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     TestTrue(TEXT("同段多帧与空档只命中一次"), Beast->Health() == 100 && Other->Health() == 100);
     Frame.StartedMs = Time - 301;
     TestTrue(TEXT("尾帧未处理前不能换装、骑乘或覆盖动作"), !Moves.Allows(M::Equip) &&
-        !Moves.Allows(M::Mount) && !Moves.Press(41, *Beast) && Beast->Health() == 100);
+        !Moves.Allows(M::Mount) && !Moves.Press(41, Beast) && Beast->Health() == 100);
     SwingTo(301);
     TestTrue(TEXT("尾帧后正常换装和骑乘"), Moves.Allows(M::Equip) && Moves.Allows(M::Mount));
     SwingTo(400);

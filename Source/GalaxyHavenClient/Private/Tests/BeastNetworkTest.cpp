@@ -164,7 +164,7 @@ namespace GH::BeastTests
                     if (Beast->Health() != 120 - 20 * Hits) return Fail(TEXT("普攻伤害不符"));
                     ++Hits;
                     NextHit = Now + .75;
-                    Journey->Send(EGHAction::Charge);
+                    Journey->Send(EGHAction::Charge, 0, Beast);
                     return Send(*Journey, EGHAction::ReleaseCharge, EStep::Fight);
                 }
             }

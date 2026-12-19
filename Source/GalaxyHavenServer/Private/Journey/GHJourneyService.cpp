@@ -130,15 +130,19 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
     {
         // 营地只授权它自己的训练兽。野怪在共享星球上独立存在，无需连接营地。
         AGHBeast* Target = Intent.WildTarget.Get();
-        if (!Target && IsValid(Camp) && Intent.TrainingTarget == Camp->Beast)
+        if (Intent.TrainingTarget)
+        {
+            if (Target || !IsValid(Camp) || Intent.TrainingTarget != Camp->Beast) return Reject(R::NoTarget);
             Target = Intent.TrainingTarget.Get();
-        if (!IsValid(Target) || !Target->Health()) return Reject(R::NoTarget);
-        if (Intent.Encounter != Target->Encounter() || Intent.Fighter != Player ||
+        }
+        // 空挥必须从按下起就没有目标和代次，过期或失效的目标不能变成空挥。
+        if (Target && (!IsValid(Target) || !Target->Health())) return Reject(R::NoTarget);
+        if (Intent.Encounter != (Target ? Target->Encounter() : 0) || Intent.Fighter != Player ||
             Intent.Life != Moves.Life()) return Reject(R::Stale);
         if (Action == A::Charge)
-            return Target->CanReach(*Player) && Moves.Press(Intent.Id, *Target) ? R::Success : R::Blocked;
+            return (!Target || Target->CanReach(*Player)) && Moves.Press(Intent.Id, Target) ? R::Success : R::Blocked;
         if (!Intent.ChargeId || Moves.AuthorityFrame().PressId != Intent.ChargeId) return R::NotReady;
-        return Moves.Release(Intent.ChargeId, Intent.Encounter, *Target) ? R::Success : R::Blocked;
+        return Moves.Release(Intent.ChargeId, Intent.Encounter, Target) ? R::Success : R::Blocked;
     }
     if (!IsValid(Camp)) return Reject(R::NotReady);
     if (Action == A::Mount)

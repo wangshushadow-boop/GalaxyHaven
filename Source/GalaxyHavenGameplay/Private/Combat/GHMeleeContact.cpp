@@ -73,7 +73,7 @@ namespace GH::Melee
         return Aim.IsNearlyZero() ? FVector::VectorPlaneProject(Pawn.GetActorForwardVector(), Up).GetSafeNormal() : Aim;
     }
 
-    AGHWildBeast* SelectWild(const AGHPlanetCharacter& Pawn, const AGHTrainingBeast* Training)
+    AGHBeast* SelectTarget(const AGHPlanetCharacter& Pawn, AGHTrainingBeast* Training)
     {
         const FVector Center = Pawn.GetActorLocation();
         const FVector Up = (Center - Planet::HomeCenter).GetSafeNormal();
@@ -98,7 +98,8 @@ namespace GH::Melee
             Best = Beast;
         }
         if (Front) return Front;
-        return IsValid(Training) && Training->Health() > 0 && Training->CanReach(Pawn) ? nullptr : Rear;
+        if (IsValid(Training) && Training->Health() > 0 && Training->CanReach(Pawn)) return Training;
+        return Rear;
     }
 
     // 授权距离用于选中目标，命中另算攻击原点到代理球表面的距离。这里不查询世界。
@@ -148,7 +149,7 @@ namespace GH::Melee
     }
 }
 
-bool UGHActions::TryStartMelee(AGHBeast& Beast, EGHMotion Move)
+bool UGHActions::TryStartMelee(AGHBeast* Beast, EGHMotion Move)
 {
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     const auto& Rules = bExecutingQueued ? QueuedRules : PressRules;
@@ -156,18 +157,22 @@ bool UGHActions::TryStartMelee(AGHBeast& Beast, EGHMotion Move)
     if (!Pawn.HasAuthority() || !Pawn.IsPlayerControlled() || bCommittingMelee || Active.Instance ||
         Rules.Life != LifeId || !GH::Planet::CanMelee(Pawn.HeldItem()) ||
         Rules.Melee.Shape.bSword != (Pawn.HeldItem() == EGHHeldItem::Sword) ||
-        !Beast.Health() || !Allows(Move) || !Beast.CanReach(Pawn)) return false;
+        !Allows(Move) || (Beast && (!Beast->Health() || !Beast->CanReach(Pawn)))) return false;
     const auto Frame = Next(Move);
     if (!Frame.OriginPress || Frame.BeginMs <= 0 || Frame.BeginMs >= Frame.EndMs || Frame.EndMs > Frame.DurationMs ||
         !Frame.StrikeDirection.IsNormalized() || !Frame.StrikeUp.IsNormalized()) return false;
 
-    Active.Instance = Frame.Instance;
-    Active.Life = LifeId;
-    Active.Encounter = Beast.Encounter();
-    Active.Target = &Beast;
-    Active.Power = bHeavy ? Rules.Power(Frame.StartedMs - Authoritative.PressedMs) : Rules.Damage[Frame.Combo - 1];
-    Active.Shape = Rules.Melee.Shape;
-    Active.Control = Rules.Melee.Control(Frame.Tier, Frame.Combo);
+    // 空挥同样发布出招、朝向和连段窗口，只给有目标的攻击安排接触检测。
+    if (Beast)
+    {
+        Active.Instance = Frame.Instance;
+        Active.Life = LifeId;
+        Active.Encounter = Beast->Encounter();
+        Active.Target = Beast;
+        Active.Power = bHeavy ? Rules.Power(Frame.StartedMs - Authoritative.PressedMs) : Rules.Damage[Frame.Combo - 1];
+        Active.Shape = Rules.Melee.Shape;
+        Active.Control = Rules.Melee.Control(Frame.Tier, Frame.Combo);
+    }
     Publish(Frame);
     Pawn.Hands().StopUse();
     return true;

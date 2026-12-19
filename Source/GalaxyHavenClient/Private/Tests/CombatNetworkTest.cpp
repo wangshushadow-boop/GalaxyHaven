@@ -140,7 +140,7 @@ namespace GH::CombatNetworkTests
                     if (Beast->Health() != 120 || Beast->Counterattacks()) return Fail(TEXT("非初始训练兽"));
                     if (!bGuard) return Send(*Journey, EGHAction::MultiHit, EStep::Result);
                     if (!Approach.Ready(*Local,*Beast)) return false;
-                    if (!Journey->Send(EGHAction::Charge)) return Fail(TEXT("按下普攻失败"));
+                    if (!Journey->Send(EGHAction::Charge, 0, Beast)) return Fail(TEXT("按下普攻失败"));
                     return Send(*Journey, EGHAction::ReleaseCharge, EStep::Windup);
                 }
                 Step = EStep::Result;

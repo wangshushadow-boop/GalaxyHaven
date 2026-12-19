@@ -61,7 +61,7 @@ bool FGHWildFightTest::RunTest(const FString&)
     auto& Moves = Player->Actions();
     const auto Blocked = [&](int32 Id)
     {
-        return Moves.Press(Id, *Beast) && !Moves.Release(Id, Beast->Encounter(), *Beast) &&
+        return Moves.Press(Id, Beast) && !Moves.Release(Id, Beast->Encounter(), Beast) &&
             !Moves.AuthorityFrame().PressId && Moves.Current() == EGHMotion::Idle;
     };
     Tick();
@@ -91,11 +91,11 @@ bool FGHWildFightTest::RunTest(const FString&)
     const auto Hp = Player->Health();
     Tick();
     TestTrue(TEXT("一次扑咬只扣一次血"), Hp < 100 && Player->Health() == Hp && Beast->Phase() == P::Recover);
-    TestTrue(TEXT("同代次不能换目标松键"), Moves.Press(1, *Beast) && !Moves.Release(1, 1, *Other) &&
+    TestTrue(TEXT("同代次不能换目标松键"), Moves.Press(1, Beast) && !Moves.Release(1, 1, Other) &&
         !Moves.AuthorityFrame().PressId && Other->Health() == AGHWildBeast::MaxHealth);
-    TestTrue(TEXT("松键时目标已离开范围"), Moves.Press(2,*Beast));
+    TestTrue(TEXT("松键时目标已离开范围"), Moves.Press(2,Beast));
     Player->SetActorLocation(Origin - FVector(2000,0,0));
-    TestTrue(TEXT("越界松键不结算伤害"), !Moves.Release(2,1,*Beast) && Beast->Health() == AGHWildBeast::MaxHealth);
+    TestTrue(TEXT("越界松键不结算伤害"), !Moves.Release(2,1,Beast) && Beast->Health() == AGHWildBeast::MaxHealth);
     Tick();
     TestTrue(TEXT("拉远后立即失去目标"), Beast->Phase() == P::Return && !Beast->Target());
 

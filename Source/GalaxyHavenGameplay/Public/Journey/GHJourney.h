@@ -149,7 +149,7 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     const FGHJournal& State() const { return Journal; }
     const FGHReceipt& Last() const { return Reply; }
-    int32 Send(EGHAction Action, int32 PressId = 0, AGHWildBeast* Wild = nullptr);
+    int32 Send(EGHAction Action, int32 PressId = 0, AGHBeast* Target = nullptr);
     const FGHJourneyRequest& LastRequest() const { return Sent; }
     UFUNCTION(Server, Reliable) void ServerAct(FGHJourneyRequest Request);
     static FGHJourneyAuthority Authority;
@@ -164,8 +164,7 @@ private:
     TWeakObjectPtr<AGHPlanetCharacter> PredictingPawn;
     int32 FirstPawnRequest = 0;
     int32 ChargeRequest = 0;
-    TWeakObjectPtr<AGHWildBeast> ChargeTarget;
-    TWeakObjectPtr<AGHTrainingBeast> ChargeTraining;
+    TWeakObjectPtr<AGHBeast> ChargeTarget;
     int32 ChargeEncounter = 0;
     int32 ChargeLife = 0;
     struct FCached { FGHJourneyRequest Request; FGHReceipt Receipt; };

@@ -17,7 +17,6 @@ namespace
         case EGHHeldItem::Shovel: return .84f;
         case EGHHeldItem::Drill: return .94f;
         case EGHHeldItem::BlockGun: return .38f;
-        case EGHHeldItem::Sword: return .55f;
         default: return 0.f;
         }
     }
@@ -77,25 +76,6 @@ bool UGHEquipmentComponent::SetHeld(EGHHeldItem Item)
     if (GetOwner()->HasAuthority()) GetOwner()->ForceNetUpdate();
     else Changed.ExecuteIfBound(*CastChecked<AGHPlanetCharacter>(GetOwner()));
     return true;
-}
-
-void UGHEquipmentComponent::Practice(FVector Target)
-{
-    const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (!Pawn.IsLocallyControlled() || Target.ContainsNaN() ||
-        State.Item != EGHHeldItem::Sword) return;
-    const double Previous = LocalStart;
-    StartUse(Target);
-    if (Previous != LocalStart) ServerPractice(State.Item,Target);
-}
-
-void UGHEquipmentComponent::ServerPractice_Implementation(EGHHeldItem Item, FVector_NetQuantize Target)
-{
-    const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (Item != State.Item || Item != EGHHeldItem::Sword ||
-        Pawn.Health() <= 0 || Pawn.Mount().IsMounted() || Pawn.GetTraversal() != EGHTraversal::None ||
-        FVector::DistSquared(Pawn.GetActorLocation(),Target) > FMath::Square(6000.)) return;
-    StartUse(Target);
 }
 
 void UGHEquipmentComponent::StartUse(FVector Target)

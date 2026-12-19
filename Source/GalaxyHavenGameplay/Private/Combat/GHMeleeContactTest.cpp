@@ -88,19 +88,28 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     Second->SetControlRotation(FRotator(0., 180., 0.));
     auto& Moves = Left->Actions();
     auto& Peer = Right->Actions();
+    // 空挥不能在松键时偷换目标，即使一只存活的兽就在面前，也不安排伤害检测。
+    TestTrue(TEXT("空挥不能补选身前野怪"), Moves.Press(30, nullptr) &&
+        !Moves.Release(30, Beast->Encounter(), Beast) && Moves.HeldMs() < 0);
+    TestTrue(TEXT("目标丢失不能被降为正常空挥"), Moves.Press(31, Beast) &&
+        !Moves.Release(31, 0, nullptr) && Moves.HeldMs() < 0);
+    TestTrue(TEXT("空挥发布首击且不产生接触事件"), Moves.Press(32, nullptr) &&
+        Moves.Release(32, 0, nullptr) && !Moves.Release(32, 0, nullptr) && Moves.Combo() == 1 &&
+        !Moves.Active.Instance && !Moves.IsComponentTickEnabled() && !Moves.ImpactSequence && Beast->Health() == 80);
+    Moves.Clear();
     const int64 Time = Moves.Now();
     const auto Start = [&](UGHActions& Action, int32 Id)
     {
         Action.Clear();
-        return Action.Press(Id, *Beast) && Action.Release(Id, Beast->Encounter(), *Beast);
+        return Action.Press(Id, Beast) && Action.Release(Id, Beast->Encounter(), Beast);
     };
     if (!TestTrue(TEXT("松键只起招，重复松键不重开"),
-        Start(Moves, 1) && Beast->Health() == 80 && !Moves.Release(1, Beast->Encounter(), *Beast) &&
+        Start(Moves, 1) && Beast->Health() == 80 && !Moves.Release(1, Beast->Encounter(), Beast) &&
         Moves.Active.Instance && Moves.IsComponentTickEnabled())) return false;
     const int32 Instance = Moves.Active.Instance;
     Moves.AdvanceMelee(Time + 90);
     TestTrue(TEXT("左端无交集，下一次按压修改序号而不吞旧招"),
-        Beast->Health() == 80 && Moves.Press(2, *Beast) && Moves.Authoritative.Serial != Instance &&
+        Beast->Health() == 80 && Moves.Press(2, Beast) && Moves.Authoritative.Serial != Instance &&
         Moves.Authoritative.Instance == Instance && Moves.CancelPress(2) && Moves.IsComponentTickEnabled());
     Moves.AdvanceMelee(Time + 91);
     Moves.AdvanceMelee(Time + 145);
@@ -154,7 +163,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     const int32 InventoryRevision = Bag->GetSnapshot().Revision;
     Moves.Clear();
     if (!TestTrue(TEXT("真实背包已装剑"), Left->Hands().SetHeld(EGHHeldItem::Sword) &&
-        Moves.Press(9, *Training) && Moves.Release(9, Training->Encounter(), *Training) &&
+        Moves.Press(9, Training) && Moves.Release(9, Training->Encounter(), Training) &&
         Moves.AuthorityFrame().bSword && Left->Hands().SetHeld(EGHHeldItem::Empty))) return false;
     Moves.AdvanceMelee(Time + 200);
     TestTrue(TEXT("武器变化废弃原攻击且不改变背包"), Training->Health() == 120 &&
@@ -175,9 +184,9 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     for (int32 Id : {10, 11})
     {
         Moves.Clear();
-        if (!TestTrue(TEXT("准备满蓄击败"), Moves.Press(Id,*Training))) return false;
+        if (!TestTrue(TEXT("准备满蓄击败"), Moves.Press(Id,Training))) return false;
         Moves.Authoritative.PressedMs = Time - 1200;
-        if (!TestTrue(TEXT("满蓄出手"), Moves.Release(Id,Training->Encounter(),*Training))) return false;
+        if (!TestTrue(TEXT("满蓄出手"), Moves.Release(Id,Training->Encounter(),Training))) return false;
         Moves.AdvanceMelee(Time + 250);
     }
     TestTrue(TEXT("击败广播重入不重复应用，不复活旧动作"), Deaths == 1 && Contributions == 1 &&

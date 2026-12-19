@@ -228,4 +228,72 @@ bool FGHMeleeInputTest::RunTest(const FString&)
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Run]{return Run->Tick();}));
     return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHAirComboTest, "GalaxyHaven.Network.AirCombo",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHAirComboTest::RunTest(const FString&)
+{
+    struct FRun
+    {
+        GH::PoseTests::FReadyPair Pair;
+        double Start = FPlatformTime::Seconds();
+        int32 Sent = 0;
+        int32 LocalCombo = 0, RemoteCombo = 0;
+    };
+    const auto Run = MakeShared<FRun>();
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Run,this]
+    {
+        if (FPlatformTime::Seconds() - Run->Start > 45.)
+        {
+            AddError(TEXT("空挥三连同步超时"));
+            return true;
+        }
+        auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
+        auto* PC = World ? World->GetFirstPlayerController() : nullptr;
+        auto* Local = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
+        auto* Journal = PC ? PC->FindComponentByClass<UGHJourney>() : nullptr;
+        auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+        const auto View = FSlateApplication::Get().GetKeyboardFocusedWidget();
+        if (!Local || !Local->GetPlayerState() || !Journal || !Bag || !Bag->GetSnapshot().Revision ||
+            !View || !View->HasMouseCapture() || !Local->GetCharacterMovement()->IsMovingOnGround()) return false;
+        for (auto* Peer : TActorRange<AGHPlanetCharacter>(World))
+        {
+            if (Peer->GetLocalRole() != ROLE_SimulatedProxy || !Peer->GetPlayerState()) continue;
+            const bool Sword = Local->GetPlayerState()->GetPlayerId() < Peer->GetPlayerState()->GetPlayerId();
+            if (!Run->Pair.Ready(*Local, *Peer, Sword)) return false;
+            if (Sword && Local->HeldItem() != EGHHeldItem::Sword)
+            {
+                GH::ArcheryInput::Tap(EKeys::K);
+                return false;
+            }
+            if (!Sword && Peer->HeldItem() != EGHHeldItem::Sword) return false;
+            // 两人都不连接营地。分别检查自己与对方收到的专服出招，排除仅本地播放。
+            const auto Check = [](const UGHActions& Moves, int32& Last, bool WithSword)
+            {
+                const auto& Frame = Moves.AuthorityFrame();
+                if (Frame.Motion != EGHMotion::Strike || Frame.Combo == Last) return true;
+                if (Frame.Combo != Last + 1 || Frame.bSword != WithSword || !Frame.OriginPress) return false;
+                Last = Frame.Combo;
+                return true;
+            };
+            const auto& Moves = Local->Actions();
+            if (!TestTrue(TEXT("空挥双方按顺序出招"), Check(Moves, Run->LocalCombo, Sword) &&
+                Check(Peer->Actions(), Run->RemoteCombo, !Sword))) return true;
+            if (Run->Sent < 3 && Run->LocalCombo == Run->Sent &&
+                (!Run->Sent || Moves.View().AgeMs >= Moves.AuthorityFrame().ComboOpenMs - 100))
+            {
+                if (!TestTrue(TEXT("无目标左键轻点"), GH::MeleeInput::FRun::Press(Moves, *Journal, true) &&
+                    !Journal->LastRequest().Encounter && !Journal->LastRequest().TrainingTarget &&
+                    !Journal->LastRequest().WildTarget)) return true;
+                ++Run->Sent;
+            }
+            if (Run->LocalCombo != 3 || Run->RemoteCombo != 3 || Moves.IsPredicting()) return false;
+            UE_LOG(LogTemp, Display, TEXT("NetworkAirCombo OK sword=%d local=123 remote=123"), Sword);
+            return true;
+        }
+        return false;
+    }));
+    return true;
+}
 #endif

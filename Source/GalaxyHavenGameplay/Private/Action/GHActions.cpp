@@ -370,11 +370,11 @@ void UGHActions::Commit(EGHMotion Move)
     Pawn->Hands().StopUse();
 }
 
-bool UGHActions::Press(int32 Id, AGHBeast& Beast)
+bool UGHActions::Press(int32 Id, AGHBeast* Beast)
 {
     using namespace GH::Actions;
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (!Pawn.HasAuthority() || Id <= 0 || !Beast.Health() || HeldMs() >= 0 ||
+    if (!Pawn.HasAuthority() || Id <= 0 || (Beast && !Beast->Health()) || HeldMs() >= 0 ||
         !GH::Planet::CanMelee(Pawn.HeldItem()) || Authoritative.Serial == MAX_int32) return false;
     const int64 Time = Now();
     // 不允许新的按压缓存替换仍在结算中的练习动作序号。
@@ -386,8 +386,8 @@ bool UGHActions::Press(int32 Id, AGHBeast& Beast)
     Frame.PressedMs = Time;
     PressRules = ReadPress(Pawn);
     Frame.Timing = PressRules.Timing;
-    PressBeast = &Beast;
-    PressEncounter = Beast.Encounter();
+    PressBeast = Beast;
+    PressEncounter = Beast ? Beast->Encounter() : 0;
     Publish(Frame);
     return true;
 }
@@ -404,7 +404,7 @@ bool UGHActions::CancelPress(int32 Id)
     return true;
 }
 
-bool UGHActions::Release(int32 Id, int32 Encounter, AGHBeast& Beast)
+bool UGHActions::Release(int32 Id, int32 Encounter, AGHBeast* Beast)
 {
     using namespace GH::Actions;
     if (!GetOwner()->HasAuthority() || Id <= 0 || Authoritative.PressId != Id) return false;
@@ -415,9 +415,10 @@ bool UGHActions::Release(int32 Id, int32 Encounter, AGHBeast& Beast)
     const int64 Age = Time - Authoritative.PressedMs;
     const auto Tier = Authoritative.Timing.Stage(Age);
     UE_LOG(LogGHMelee, Verbose, TEXT("Melee server id=%d ms=%lld stage=%d"), Id, Age, int32(Tier));
-    if (Tier != EStage::Expired && PressBeast.Get() == &Beast && Encounter == PressEncounter && Beast.Encounter() == Encounter &&
+    if (Tier != EStage::Expired && PressBeast.Get() == Beast && Encounter == PressEncounter &&
         PressRules.Life == LifeId && GH::Planet::CanMelee(Pawn.HeldItem()) &&
-        PressRules.Melee.Shape.bSword == (Pawn.HeldItem() == EGHHeldItem::Sword) && Beast.Health() && Beast.CanReach(Pawn))
+        PressRules.Melee.Shape.bSword == (Pawn.HeldItem() == EGHHeldItem::Sword) &&
+        (Beast ? Beast->Encounter() == Encounter && Beast->Health() && Beast->CanReach(Pawn) : Encounter == 0))
     {
         if (Tier == EStage::Tap)
         {
@@ -443,7 +444,7 @@ bool UGHActions::Release(int32 Id, int32 Encounter, AGHBeast& Beast)
                 QueuedRules = PressRules;
                 Frame.ExpiresMs = Time + QueuedRules.BufferMs;
                 QueuedEncounter = Encounter;
-                QueuedBeast = &Beast;
+                QueuedBeast = Beast;
                 Publish(Frame);
                 return true;
             }
@@ -468,10 +469,12 @@ void UGHActions::TickMelee()
     const bool Valid = Session && Pawn.Health() > 0 && GH::Planet::CanMelee(Pawn.HeldItem()) &&
         !Pawn.Mount().IsMounted() && Pawn.GetTraversal() == EGHTraversal::None;
     // 预输入与下一次按压可以指向不同的兽，分别核对实体与代次。
-    const auto Live = [&](const AGHBeast* Target, const FGHPressRules& Rules)
+    const auto Live = [&](const AGHBeast* Target, const FGHPressRules& Rules) -> int32
     {
-        return Valid && Target && Target->Health() && Rules.Life == LifeId &&
-            Rules.Melee.Shape.bSword == (Pawn.HeldItem() == EGHHeldItem::Sword) ? Target->Encounter() : 0;
+        if (!Valid || Rules.Life != LifeId || Rules.Melee.Shape.bSword != (Pawn.HeldItem() == EGHHeldItem::Sword))
+            return INDEX_NONE;
+        if (!Target) return 0;
+        return Target->Health() ? Target->Encounter() : INDEX_NONE;
     };
     const int32 Encounter = Live(PressBeast.Get(), PressRules);
     if (Frame.PressId && (Encounter != PressEncounter || Time - Frame.PressedMs >= Frame.Timing.TimeoutMs))
@@ -489,7 +492,7 @@ void UGHActions::TickMelee()
         {
             DropTap(Frame);
             TGuardValue<bool> ExecuteQueued(bExecutingQueued,true);
-            if (Beast && TryStartMelee(*Beast, M::Strike))
+            if (TryStartMelee(Beast, M::Strike))
             {
                 // 在前一笔轻点等待期间，玩家可能又按下了左键。
                 if (Frame.PressId)

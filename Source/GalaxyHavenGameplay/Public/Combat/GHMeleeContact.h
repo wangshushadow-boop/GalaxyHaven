@@ -5,7 +5,7 @@
 
 class AGHPlanetCharacter;
 class AGHTrainingBeast;
-class AGHWildBeast;
+class AGHBeast;
 
 // 每次按下只保存当前武器的几何。新按压、缓存和已起动的攻击独立持有快照。
 struct FGHMeleeShape
@@ -37,9 +37,8 @@ struct FGHMeleeContact
 
 namespace GH::Melee
 {
-    // 只在发起近战意图时选择。返回空且有有效训练兽时，沿用营地目标路径。
-    GALAXYHAVENGAMEPLAY_API AGHWildBeast* SelectWild(const AGHPlanetCharacter& Pawn,
-        const AGHTrainingBeast* Training);
+    // 每次按下只选一次。没有目标也可出招，本段不会中途补选。
+    GALAXYHAVENGAMEPLAY_API AGHBeast* SelectTarget(const AGHPlanetCharacter& Pawn, AGHTrainingBeast* Training);
     FVector Facing(const AGHPlanetCharacter& Pawn, const FVector& Up);
     FGHMeleeContact Probe(const FGHMeleeShape& Shape, const FVector& Center, const FVector& Up,
         const FVector& Forward, const FVector& Target, double Radius);

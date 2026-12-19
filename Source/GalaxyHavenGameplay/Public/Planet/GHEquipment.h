@@ -111,8 +111,6 @@ public:
 
     // 只驱动表现。耐久、材料和地形仍由原来的服务端请求结算。
     void StartUse(FVector Target);
-    // 无目标试挥只驱动长剑表现。
-    void Practice(FVector Target);
     void StopUse();
     bool GetUse(float& Phase, FVector& Target) const;
     DECLARE_DELEGATE_OneParam(FChanged, AGHPlanetCharacter&);
@@ -165,8 +163,6 @@ private:
     bool bCarrying = false;
     UFUNCTION(Server, Reliable)
     void ServerCarry(bool bEnable);
-    UFUNCTION(Server, Reliable)
-    void ServerPractice(EGHHeldItem Item, FVector_NetQuantize Target);
     UFUNCTION(NetMulticast, Unreliable)
     void ReceiveGesture(FGHWorkCue Cue);
     int32 GestureSerial = 0;
