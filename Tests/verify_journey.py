@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / "Scripts"))
 import workspace
 
 JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
-           "Actions", "Mount", "BeastAI", "Guard", "MultiHit")
+           "Actions", "Mount", "BeastAI", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
 PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "Hotbar", "BlockBridge", "BlockRepair", "Wildlife")
 SINGLE_BUILDER = {"BlueprintLibrary", "PlacementInput", "ContinuousPlacement", "DragWall"}
 FREE_BUILD = {"SiteRebuild": 5, "SnapPlacement": 5, "FreePlacement": 7, "MultiLevel": 15, "PlacementReplay": 13}
@@ -47,7 +47,8 @@ BUILDING_SERVER = ("Server.HomeScene", "Chart.Structure", *("GameTools." + name 
     "BlueprintRules", "BlueprintLoad", "BlockGeometry", "BlockGrid", "BlockIntegration", "BlockMaterial", "BlockReplica", "BlockScale", "BlockShell", "WallReplacement",
     "Building", "BuildingPages", "BuildingReplica", "BuildingPostJoint", "FreeBuilding", "Collapse", "Blast", "Impact",
     "GridReplica", "GridSupport", "Wall", "WallOpenings", "WallStroke", "WallSupport", "Winch")))
-SERVER = ("Inventory.Layout", "Inventory.SurveyPack", "Server.Philox", "Server.TrainingFight", "Server.OrderLoss", "Server.ProductionPose")
+SERVER = ("Inventory.Layout", "Inventory.SurveyPack", "Server.Philox", "Server.TrainingFight", "Server.OrderLoss",
+          "Server.ProductionPose", "Server.JourneyRoutes", "Journey.CatalogRules")
 
 
 def root_impacts(data):
@@ -413,6 +414,9 @@ def verify_peers(session, case):
             peers.append(found.groups())
         return peers[0] == peers[1][::-1] and peers[0][0] != peers[0][1]
     roles = {
+        "JourneyIsolation": (r"NetworkJourneyIsolation OK driver=(\d) hp=60 order=(\d)", [("0", "0"), ("1", "1")]),
+        "Catalog": (r"NetworkCatalog OK driver=(\d) balance=(\d+) planks=(\d+)", [("0", "0", "0"), ("1", "13", "3")]),
+        "CatalogReject": (r"NetworkCatalogReject OK driver=(\d) rejected=11", ["0", "1"]),
         "BlockBridge": (r"NetworkBlockBridge OK .* deck=3 groups=1 stone=\d+ shots=(\d+)\b", ["2", "2"]),
         # 两个桥墩在修复前各受一发，修复后木墩两发、石墩五发才会断开。
         "BlockRepair": (r"NetworkBlockRepair OK .* deck=3 groups=1 stone=\d+ shots=(\d+)\b", ["3", "6"]),
@@ -456,6 +460,32 @@ def verify_peers(session, case):
             print(actor, "缺少地表校验值")
             return False
         scenes.append(scene[1])
+        if case in ("Catalog", "CatalogReject"):
+            if actor == "Server":
+                published = re.search(r"Journey catalog version=(\d+) entries=8\b", data)
+                if not published:
+                    print("专服未发布测试目录")
+                    return False
+                serial = published[1]
+                if case == "Catalog" and not all(re.search(
+                        rf"Journey id=\d+ .* result=0 replay=0 .* definition={item} catalog={serial}\b", data)
+                        for item in (1091, 2091)):
+                    print("专服缺少新增条目提交记录")
+                    return False
+            elif not re.search(rf"Network{case} OK .* version={serial}\b", data):
+                print(actor, "两端目录版本不一致")
+                return False
+        if case == "JourneyIsolation" and actor == "Server":
+            ready = re.search(r"Journey ready owner=(\S+) order=1 revision=(\d+) ", data)
+            if not ready:
+                return False
+            # 同一按压先正常松键，再重放。两次都应携带完工前的个人日志版本。
+            events = re.findall(rf"Journey id=(\d+) action=\d+ owner={re.escape(ready[1])} result=0 replay=(\d) "
+                                rf"revision={ready[2]} .* reqJournal={int(ready[2])-1} life=\d+ charge=([1-9]\d*) ",
+                                data[ready.end():])
+            if len(events) != 2 or events[0][1] != "0" or events[1] != (events[0][0], "1", events[0][2]):
+                print("工单与松键交错顺序不符", events)
+                return False
         if case in ("BlockBridge", "BlockRepair"):
             states = re.findall(r"building state rev=(\d+) parts=(\d+) crc=(\w+) pose=(\w+)", data)
             if not states or (final_build and states[-1] != final_build):
@@ -537,11 +567,19 @@ def debug_traffic(session, case):
 
 
 DEBUG_CASES = ("DebugSave", "HitDebug", "DebugAnimation", "DebugAnimationJoin", "DebugDisabled", "DebugWorld", "DebugCatalog", "DebugRace", "DebugServer", "DebugLocal", "DebugAuthority", "DebugPlacement", "DebugLateJoin",
-               "DebugCombat", "DebugMovement", "DebugSprint", "DebugInspect", "DebugPreset", "DebugDomains", "DebugCommands", "DebugReplay")
+               "DebugCombat", "DebugMovement", "DebugSprint", "DebugInspect", "DebugPreset", "DebugDomains", "DebugCommands", "DebugReplay", "CatalogLateJoin")
 
 
 def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traffic=False):
     args = (port, lag_ms, variance_ms, max_fps, build_traffic)
+    if case in ("Catalog", "CatalogLateJoin"):
+        # 普通服保留两端本地默认值。晚加入场景先限制容量，让第二次领取必然满包。
+        tuning = secrets.token_hex(16).upper()
+        path = ROOT / "Saved/Automation" / tuning / "DefaultTuning.ini"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"[Tuning]\nEconomy.BuyMetalPrice=19\nCrafting.OrderPlanks=3\nInventory.WoodLimit=3\n"
+                         if case == "Catalog" else b"[Tuning]\nInventory.MaterialLimit=2\n")
+        return run_session(editor, case, *args, tuning=tuning)
     if case == "PlayerSettings":
         profile = secrets.token_hex(16).upper()
         if not run_session(editor, case, *args, settings=profile):
@@ -623,7 +661,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                 args.append("-GHSecondPlayer")
             if reload_settings:
                 args.append("-GHReloadSettings")
-        if tuning:
+        if tuning and (case != "Catalog" or name == "Server"):
             args.append("-GHTestTuning=" + tuning)
         if profiles and name in profiles:
             args.append("-GHBlueprintProfile=" + profiles[name])
@@ -641,6 +679,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                 args.append("-LogCmds=LogGHMelee Verbose")
         if case == "HitRace" and name == "Client2":
             args.append("-GHHitLateJoin")
+        if case in ("Catalog", "CatalogReject") and name == "Client2":
+            args.append("-GHJourneyObserver")
         if case == "PoseFallback" and name == "Client2":
             args.append("-GHNoPoseClips")
         if case == "DebugInspect" and os.environ.get("GH_POSE_BUDGET") == "1":
@@ -704,7 +744,9 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         if case == "SnapPlacement":
             # 只改专用服参数，客户端必须收到与本地默认值不同的档宽和上限。
             flags.append("-ini:Game:[/Script/GalaxyHavenGameplay.GHGalaxyGameState]:BuildSettings=(LiftStepCm=18,MaxLiftSteps=4)")
-        if case in JOURNEY:
+        if case in ("Catalog", "CatalogReject", "CatalogLateJoin"):
+            flags.append("-GHJourneyCatalogTest")
+        if case in JOURNEY or case == "CatalogLateJoin":
             flags.append("-GHJourneyTest")
         if case == "ArcheryInterrupt":
             flags.append("-ExecCmds=Automation RunTests ^GalaxyHaven.Server.Archery$")
@@ -776,7 +818,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                                 "-windowed", "-RenderOffscreen", *display,
                                 f"-GameUserSettingsIni={session / client}.ini", f"-ExecCmds={limit}Automation RunTests ^{test}$")
                 tests.append((path, test))
-                if case in ("LateJoin", "PlacementReplay", "BlueprintRecovery", "Wildlife", "DebugLateJoin", "DebugAnimationJoin", "HitRace") and client == "Client1":
+                if case in ("LateJoin", "PlacementReplay", "BlueprintRecovery", "Wildlife", "DebugLateJoin", "DebugAnimationJoin", "HitRace", "CatalogLateJoin") and client == "Client1":
                     deadline = time.monotonic() + 130
                     while time.monotonic() < deadline:
                         if path.exists() and f"Network{case} ready" in path.read_text(encoding="utf-8", errors="replace"):
@@ -831,6 +873,21 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                     return False
                 pairs.append(found.groups())
             return all(sorted(group) == ["0", "1"] for group in zip(*pairs))
+        if case == "TransactionReplay":
+            # 每端首次连接后，必须是 32 次成功且不改变资产的重新打开，不能拿无效请求填满窗口。
+            authority = log.read_text(encoding="utf-8", errors="replace")
+            records = re.findall(r"Journey id=(\d+) action=0 owner=(\S+) result=0 replay=0 "
+                                 r"revision=(\d+) inventory=(\d+) layout=(\d+) order=1 ", authority)
+            owners = {row[1] for row in records}
+            if len(owners) != 2:
+                print("重复打开缺少玩家", owners)
+                return False
+            for owner in owners:
+                repeated = [row for row in records if row[1] == owner]
+                ids = [int(row[0]) for row in repeated]
+                if ids != list(range(ids[0], ids[0] + 32)) or len({row[2:] for row in repeated}) != 1:
+                    print("重复打开回执或版本不符", owner, ids)
+                    return False
         if case in ("HarvestRace", "FightAndLoot", "QuestTradeSkill"):
             totals = []
             for client in ("Client1", "Client2"):

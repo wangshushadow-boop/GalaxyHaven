@@ -1,5 +1,6 @@
 #pragma once
 #include "Journey/GHJourney.h"
+#include "Journey/GHJourneyCatalog.h"
 #include "Inventory/GHInventoryComponent.h"
 
 // 客户端可用同一报价和配方预览，服务端始终从自己的快照重新计算。
@@ -14,9 +15,12 @@ namespace GH::Journey
     };
     FString Validate(TConstArrayView<double> Values, EGHParam First, UWorld* World);
     GALAXYHAVENGAMEPLAY_API int64 QuoteVersion(EGHAction Action, const UWorld* World);
+    GALAXYHAVENGAMEPLAY_API int32 DefaultId(EGHAction Action);
+    GALAXYHAVENGAMEPLAY_API const FGHJourneyDefinition* ResolveDefinition(EGHAction Action, int32 Id, const UWorld* World);
+    GALAXYHAVENGAMEPLAY_API TOptional<FPrice> Price(int32 Id, const UWorld* World);
+    GALAXYHAVENGAMEPLAY_API EGHResult Exchange(int32 Id, FGHInventorySnapshot& Bag, int64& Balance, const UWorld* World);
+    GALAXYHAVENGAMEPLAY_API EGHResult Recipe(int32 Id, FGHInventorySnapshot& Bag, int32& Products, int32& DurationMs, const UWorld* World);
     GALAXYHAVENGAMEPLAY_API TOptional<FPrice> Price(EGHAction Action, const UWorld* World=nullptr);
-    GALAXYHAVENGAMEPLAY_API EGHResult Exchange(EGHAction Action, FGHInventorySnapshot& Bag, int64& Balance, const UWorld* World=nullptr);
-    GALAXYHAVENGAMEPLAY_API EGHResult Recipe(bool bEquipment, FGHInventorySnapshot& Bag, int32& Products, const UWorld* World=nullptr);
     GALAXYHAVENGAMEPLAY_API EGHResult Harvest(bool bWood, int32 Remaining, FGHInventorySnapshot& Bag, int32& After, const UWorld* World=nullptr);
     GALAXYHAVENGAMEPLAY_API EGHResult Advance(EGHAction Action, FGHJournal& State, const UWorld* World=nullptr);
     GALAXYHAVENGAMEPLAY_API EGHResult Learn(FGHJournal& State, const UWorld* World=nullptr);

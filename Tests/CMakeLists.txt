@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(GalaxyHavenTests LANGUAGES CXX)
 
 enable_testing()
-find_package(GameTools CONFIG REQUIRED COMPONENTS Inventory Math
+find_package(GameTools CONFIG REQUIRED COMPONENTS Inventory Math Combat Building Destruction Voxel
     PATHS "${GAMETOOLS_INSTALL}" NO_DEFAULT_PATH)
 add_library(game_rules INTERFACE)
 target_include_directories(game_rules INTERFACE ../Source/GalaxyHavenGameplay/Private)
@@ -14,6 +14,10 @@ endif()
 add_executable(wood_transfer_test wood_transfer_test.cpp)
 target_link_libraries(wood_transfer_test PRIVATE game_rules)
 add_test(NAME GalaxyHaven.Inventory.WoodTransfer COMMAND wood_transfer_test)
+
+add_executable(gametools_install_test gametools_install_test.cpp)
+target_link_libraries(gametools_install_test PRIVATE game_rules)
+add_test(NAME GalaxyHaven.GameTools.InstalledAPI COMMAND gametools_install_test)
 
 add_library(galaxy_map STATIC ../Source/GalaxyHavenGameplay/Private/Galaxy/GalaxyMap.cpp)
 target_link_libraries(galaxy_map PUBLIC game_rules)

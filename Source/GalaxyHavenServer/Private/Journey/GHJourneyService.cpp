@@ -1,300 +1,151 @@
 #include "Journey/GHJourneyService.h"
+#include "Journey/GHJourneyHandlers.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Debug/GHDebug.h"
-#include "EngineUtils.h"
+#include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Planet/GHWildBeast.h"
 #include "Rewards/GHRewardDraw.h"
 #include "TimerManager.h"
 
 namespace
 {
-    AGHFieldStation* OpenCamp(AGHPlanetCharacter& Player)
+    // 旧接口也要匹配固定条目和当前目录。后续处理器只接收已核对的编号。
+    EGHResult CheckDefinition(FGHJourneyRequest& Intent, const AGHGalaxyGameState& State)
     {
-        UWorld* World = Player.GetWorld();
-        for (auto* Station : TActorRange<AGHFieldStation>(World))
-            if (!Station->FloorId) return Station;
-
-        const FVector Up = Player.GetActorUpVector();
-        const FCollisionQueryParams Query(SCENE_QUERY_STAT(CampGround), true, &Player);
-        for (int32 I = 0; I < 8; ++I)
-        {
-            const FVector P = Player.GetActorLocation() + Player.GetActorRightVector().RotateAngleAxis(45 * I, Up) * 200;
-            FHitResult Hit;
-            if (!World->LineTraceSingleByChannel(Hit, P + Up * 150, P - Up * 400, ECC_Visibility, Query) ||
-                !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) || Up.Dot(Hit.ImpactNormal) < .8) continue;
-            auto* Camp = World->SpawnActor<AGHFieldStation>(Hit.ImpactPoint, Player.GetActorRotation());
-            if (!Camp) return nullptr;
-            const FGuid Seed = FGuid::NewGuid();
-            Camp->SessionSeed = (uint64(Seed.A) << 32) | Seed.B;
-            return Camp;
-        }
-        return nullptr;
-    }
-
-    // 每块地基只允许一座机器。重查静态归属、坡面、占位和玩家距离。
-    const GH::Building::FPiece* AvailableFloor(AGHPlanetCharacter& Player, const AGHGalaxyGameState& State)
-    {
-        const GH::Building::FPiece* Nearest = nullptr;
-        double Distance = FMath::Square(GH::Debug::Read(Player.GetWorld(),EGHParam::MillReach));
-        const FVector Eye = Player.GetActorLocation() + Player.GetActorUpVector() * 50;
-        const auto* World = Player.GetWorld();
-        FCollisionObjectQueryParams Objects;
-        Objects.AddObjectTypesToQuery(ECC_Pawn);
-        Objects.AddObjectTypesToQuery(ECC_PhysicsBody);
-        Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
-        Objects.AddObjectTypesToQuery(ECC_WorldStatic);
-        for (const auto& Piece : State.GetHomePieces())
-        {
-            if (Piece.Kind != GH::Building::EPart::Foundation || !Piece.Fixed()) continue;
-            const FVector P = Piece.Floor.GetLocation();
-            const double D = FVector::DistSquared(Player.GetActorLocation(), P);
-            if (D > Distance) continue;
-            bool bTaken = false;
-            for (auto* Station : TActorRange<AGHFieldStation>(Player.GetWorld()))
-                if (Station->FloorId == Piece.Id) { bTaken = true; break; }
-            if (bTaken) continue;
-            const FVector Center = P + Piece.Floor.GetUnitAxis(EAxis::Z) * AGHFieldStation::WorkHeight;
-            // 沿用构件的占地对象与球面角色视点，忽略仅用于可见性检测的体积。
-            const bool bOccupied = World->OverlapAnyTestByObjectType(Center, Piece.Floor.GetRotation(),
-                Objects, FCollisionShape::MakeBox(AGHFieldStation::WorkExtent()));
-            const bool bBlocked = World->LineTraceTestByChannel(Eye, Center, ECC_Visibility,
-                FCollisionQueryParams(SCENE_QUERY_STAT(ReachMill), true, &Player));
-            if (bOccupied || bBlocked)
-            {
-                UE_LOG(LogTemp, Display, TEXT("Journey mill floor=%d occupied=%d blocked=%d distance=%.1f"),
-                    Piece.Id, bOccupied, bBlocked, FMath::Sqrt(D));
-                continue;
-            }
-            Nearest = &Piece;
-            Distance = D;
-        }
-        return Nearest;
+        using namespace GH::Journey;
+        using A = EGHAction;
+        const int32 Fixed = DefaultId(Intent.Action);
+        if (!Fixed && Intent.Action != A::Trade && Intent.Action != A::StartRecipe &&
+            Intent.Action != A::CraftRecipe)
+            return Intent.DefinitionId || Intent.CatalogVersion ? EGHResult::Invalid : EGHResult::Success;
+        if (Fixed && !Intent.DefinitionId) Intent.DefinitionId = Fixed;
+        if (Intent.DefinitionId <= 0 || (Fixed && Fixed != Intent.DefinitionId))
+            return EGHResult::Invalid;
+        const auto& Catalog = State.GetJourneyCatalog();
+        if (!Catalog.Version || Intent.CatalogVersion != Catalog.Version) return EGHResult::Stale;
+        return ResolveDefinition(Intent.Action, Intent.DefinitionId, State.GetWorld())
+            ? EGHResult::Success : EGHResult::Invalid;
     }
 }
 
-EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest& Intent)
+EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest& Request)
 {
-    using namespace GH::Journey;
-    using namespace GH::Inventory;
-    using A = EGHAction;
-    using R = EGHResult;
-    const auto Action = Intent.Action;
+    using namespace GH::Journey::Server;
     auto* PC = Cast<APlayerController>(Session.GetOwner());
     auto* Player = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
     UWorld* World = Session.GetWorld();
-    auto* State = World->GetGameState<AGHGalaxyGameState>();
-    auto* Inventory = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-    auto& J = Session.Journal;
+    const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
     if (!Player || Player->GetController() != PC || !State || !State->GetHomeScene() ||
-        !State->GetHomeScene()->IsReady() || !Inventory || !Player->HasAuthority() ||
-        World->GetNetMode() != NM_DedicatedServer || Action > A::MultiHit) return R::Invalid;
-    auto& Moves = Player->Actions();
-    if (Action == A::Dismount)
-        return Moves.Allows(EGHMotion::Dismount) && Player->Mount().TryDismount() ? R::Success : R::Blocked;
-    if (Action == A::Attack) return R::Invalid; // 仅用于内部击败进度，禁止绕过按压计时。
-    if (Action == A::CancelCharge)
-        return Moves.CancelPress(Intent.ChargeId) ? R::Success : R::NotReady;
-    // 松键即消费匹配的按压。即便版本或目标已失效，也不能让旧请求保留蓄力。
-    const auto Reject = [&](R Reason)
+        !State->GetHomeScene()->IsReady() || !Player->HasAuthority() ||
+        World->GetNetMode() != NM_DedicatedServer) return EGHResult::Invalid;
+
+    const auto Kind = Route(Request.Action);
+    if (Kind == ERoute::Invalid) return EGHResult::Invalid;
+    auto Intent = Request;
+    // 近战在处理器内拒绝非法目录字段，确保匹配的松键仍会消费当次按压。
+    if (Kind != ERoute::Melee)
     {
-        if (Action == A::ReleaseCharge && Moves.AuthorityFrame().PressId == Intent.ChargeId)
-            Moves.CancelPress(Intent.ChargeId);
-        return Reason;
-    };
-    const auto& Current = Inventory->GetSnapshot();
-    if (Intent.PriceVersion != QuoteVersion(Action,World) || J.Revision >= MAX_int32 - 2 ||
-        Intent.Journal != J.Revision || Intent.Inventory != Current.Revision ||
-        Intent.Layout != Current.Layout.Version) return Reject(R::Stale);
-    if (Action == A::Open)
-    {
-        if (IsValid(J.Camp)) return R::Success;
-        J.Camp = OpenCamp(*Player);
-        if (!J.Camp) return R::NoFloor;
-        ++J.Revision;
-        return R::Success;
+        const auto Entry = CheckDefinition(Intent, *State);
+        if (Entry != EGHResult::Success) return Entry;
     }
-    if (Action == A::Dash)
+    const FContext Context{*Player, *State, Intent, Session.Journal, Session.bAtMill,
+        Session.Drops.Num() > 1 ? Session.Drops[1].Amount : 0};
+    if (!IsTransaction(Kind))
     {
-        if (!J.bLearned) return R::NotReady;
-        return Player->TryDash() ? R::Success : R::Cooldown;
-    }
-    if (Player->Hands().DrawingBow() && Action != A::Mount) return Reject(R::Blocked);
-    AGHFieldStation* Camp = J.Camp;
-    if (Action == A::Charge || Action == A::ReleaseCharge)
-    {
-        // 营地只授权它自己的训练兽。野怪在共享星球上独立存在，无需连接营地。
-        AGHBeast* Target = Intent.WildTarget.Get();
-        if (Intent.TrainingTarget)
+        AGHFieldStation* Opened = nullptr;
+        const auto Result = Execute(Kind, Context, Opened);
+        if (Result == EGHResult::Success && Opened && Session.Journal.Camp != Opened)
         {
-            if (Target || !IsValid(Camp) || Intent.TrainingTarget != Camp->Beast) return Reject(R::NoTarget);
-            Target = Intent.TrainingTarget.Get();
+            Session.Journal.Camp = Opened;
+            ++Session.Journal.Revision;
+            Session.Journal.FacilityChanged = Session.Journal.Revision;
         }
-        // 空挥必须从按下起就没有目标和代次，过期或失效的目标不能变成空挥。
-        if (Target && (!IsValid(Target) || !Target->Health())) return Reject(R::NoTarget);
-        if (Intent.Encounter != (Target ? Target->Encounter() : 0) || Intent.Fighter != Player ||
-            Intent.Life != Moves.Life()) return Reject(R::Stale);
-        if (Action == A::Charge)
-            return (!Target || Target->CanReach(*Player)) && Moves.Press(Intent.Id, Target) ? R::Success : R::Blocked;
-        if (!Intent.ChargeId || Moves.AuthorityFrame().PressId != Intent.ChargeId) return R::NotReady;
-        return Moves.Release(Intent.ChargeId, Intent.Encounter, Target) ? R::Success : R::Blocked;
-    }
-    if (!IsValid(Camp)) return Reject(R::NotReady);
-    if (Action == A::Mount)
-    {
-        if (!Camp->InReach(*Player)) return R::TooFar;
-        if (!Moves.Allows(EGHMotion::Mount) || Player->GetWinch().A.Id ||
-            !Player->Mount().TryMount()) return R::Blocked;
-        return R::Success;
-    }
-    if (Action == A::Guard || Action == A::MultiHit)
-    {
-        if (!UGHTrainingRules::PracticeEnabled()) return R::Invalid;
-        if (!IsValid(Camp->Beast) || !Camp->Beast->Health()) return R::NoTarget;
-        if (Intent.Fighter != Player || Intent.Life != Moves.Life() || Intent.TrainingTarget != Camp->Beast ||
-            Intent.Encounter != Camp->Beast->Encounter()) return R::Stale;
-        const auto Motion = Action == A::Guard ? EGHMotion::Guard : EGHMotion::MultiHit;
-        return Moves.StartTraining(Motion, *Camp->Beast) ? R::Success : R::Blocked;
-    }
-    if (!Moves.Allows(Action == A::Wear || Action == A::Remove ? EGHMotion::Equip : EGHMotion::Interact))
-        return R::Blocked;
-    const bool bWorking = J.Order == EGHOrder::Running || J.Order == EGHOrder::Ready || J.Order == EGHOrder::Refund;
-    const bool bAtMill = Action == A::Start ? IsValid(J.Mill) : Session.bAtMill;
-    if (Action == A::Start || Action == A::Collect)
-    {
-        auto* Station = bAtMill ? J.Mill.Get() : Camp;
-        if (!IsValid(Station) || !Station->InReach(*Player)) return R::TooFar;
-        if (bAtMill && !Station->HasSupport()) return R::Stale;
-    }
-    else if (Action != A::Wear && Action != A::Remove && Action != A::Craft && Action != A::BuildMill &&
-             !Camp->InReach(*Player)) return R::TooFar;
-
-    if (Action == A::Hunt)
-    {
-        if (IsValid(Camp->Beast)) return R::Already;
-        Camp->Beast = AGHTrainingBeast::SpawnNear(*Player);
-        Camp->ForceNetUpdate();
-        return Camp->Beast ? R::Success : R::NoTarget;
+        return Result;
     }
 
-    // 以下操作无异步间隙。仅在所有候选值有效后替换背包和个人进度。
-    FGHJournal Next = J;
-    auto Bag = Current;
-    FAmounts Delta{};
-    int32 Remaining = 0, Products = 0;
-    R Result = R::Success;
-    const GH::Building::FPiece* Floor = nullptr;
-    switch (Action)
-    {
-    case A::Harvest:
-    case A::Mine:
-        if (Camp->Revision != Intent.Resource || Camp->Revision == MAX_int32) return R::Stale;
-        Result = Harvest(Action == A::Harvest, Action == A::Harvest ? Camp->Wood : Camp->Metal, Bag, Remaining,World);
-        break;
-    case A::Start:
-        if (bWorking || J.OrderId == MAX_int32) return R::Busy;
-        Result = Recipe(false, Bag, Products,World);
-        Next.Order = EGHOrder::Running;
-        Next.OrderWood = Current.Quantity(Wood) - Bag.Quantity(Wood);
-        Next.OrderPlanks = Products;
-        Next.OrderDurationMs = int32(GH::Debug::Read(World,EGHParam::OrderDurationMs));
-        Next.EndTime = State->GetServerWorldTimeSeconds() + Next.OrderDurationMs / 1000.;
-        ++Next.OrderId;
-        break;
-    case A::Collect:
-        if (J.Order == EGHOrder::Ready) Delta[Plank] = J.OrderPlanks;
-        else if (J.Order == EGHOrder::Refund) Delta[Wood] = J.OrderWood;
-        else return R::NotReady;
-        if (!Bag.PlanMaterials(Delta)) return R::NoRoom;
-        Next.Order = EGHOrder::Collected;
-        Next.EndTime = 0;
-        break;
-    case A::Craft:
-        Result = Recipe(true, Bag, Products,World);
-        break;
-    case A::Wear:
-    case A::Remove:
-        if (Bag.Layout.SurveyEquipped() == (Action == A::Wear)) return R::Already;
-        if (!Bag.PlanSurveyPack(Action == A::Wear)) return Action == A::Wear ? R::Missing : R::NoRoom;
-        break;
-    case A::BuildMill:
-        if (J.Mill) return R::Already;
-        if (bWorking) return R::Busy;
-        if (Intent.Building != State->GetBuildRevision()) return R::Stale;
-        Floor = AvailableFloor(*Player, *State);
-        if (!Floor) return R::NoFloor;
-        Delta[Wood] = -int32(GH::Debug::Read(World,EGHParam::MillWood));
-        if (!Bag.PlanMaterials(Delta)) return R::Missing;
-        break;
-    case A::Accept:
-    case A::TurnIn:
-        Result = Advance(Action, Next,World);
-        break;
-    case A::Loot:
-        if (Session.Drops.IsEmpty()) return R::NotReady;
-        Delta[Metal] = Session.Drops[0].Amount;
-        if (!Bag.PlanMaterials(Delta)) return R::NoRoom;
-        --Next.PendingLoot;
-        Next.LootMetal = Next.PendingLoot ? Session.Drops[1].Amount : 0;
-        break;
-    case A::Learn:
-        Result = Learn(Next,World);
-        if (Result == R::Success && !Player->LearnDash()) return R::Blocked;
-        break;
-    default:
-        Result = Exchange(Action, Bag, Next.Balance,World);
-        break;
-    }
-    if (Result != R::Success) return Result;
-    if (Floor)
+    if (Intent.Action == EGHAction::Loot &&
+        (Session.Drops.IsEmpty() || Session.Drops.Num() != Session.Journal.PendingLoot ||
+         Session.Drops[0].Amount != Session.Journal.LootMetal)) return EGHResult::NotReady;
+    auto* Inventory = PC->FindComponentByClass<UGHInventoryComponent>();
+    if (!Inventory) return EGHResult::Invalid;
+    FChange Change;
+    const auto Result = Plan(Kind, Context, Inventory->GetSnapshot(), Change);
+    if (Result != EGHResult::Success) return Result;
+    return Commit(Session, *Inventory, Context, Change);
+}
+
+EGHResult FGHJourneyService::Commit(UGHJourney& Session, UGHInventoryComponent& Inventory,
+    const GH::Journey::Server::FContext& Context, GH::Journey::Server::FChange& Change)
+{
+    using A = EGHAction;
+    const auto& Intent = Context.Intent;
+    const auto Action = Intent.Action;
+    auto& Next = Change.Next;
+    auto& Player = Context.Player;
+    auto* World = Player.GetWorld();
+    const bool bStart = Action == A::Start || Action == A::StartRecipe;
+
+    // 学习只修改日志和 GAS。成功授予后不再有可能失败的库存写入。
+    if (Action == A::Learn && (Change.Bag.IsSet() || !Player.LearnDash())) return EGHResult::Blocked;
+    if (const auto* Floor = Change.Floor)
     {
         auto* Mill = World->SpawnActor<AGHFieldStation>(Floor->Floor.GetLocation(), Floor->Floor.Rotator());
-        if (!Mill) return R::Blocked;
+        if (!Mill) return EGHResult::Blocked;
         Mill->SetMillFloor(Floor->Id);
         Mill->Operator = &Session;
         Next.Mill = Mill;
     }
-    if (Bag.Revision != Intent.Inventory && !Inventory->CommitSnapshot(MoveTemp(Bag), Intent.Inventory, Intent.Layout))
+    if (Change.Bag && !Inventory.CommitSnapshot(MoveTemp(*Change.Bag), Intent.Inventory, Intent.Layout))
     {
-        if (Floor) Next.Mill->Destroy();
-        return R::Stale;
+        if (Change.Floor)
+        {
+            Next.Mill->Operator = nullptr;
+            Next.Mill->Destroy();
+        }
+        return EGHResult::Stale;
     }
-    if (Action == A::Harvest || Action == A::Mine) Camp->Take(Action == A::Harvest, Remaining);
-    if (Action == A::Start)
-    {
-        Session.bAtMill = bAtMill;
-        World->GetTimerManager().SetTimer(Session.OrderTimer, &Session, &UGHJourney::FinishOrder, Next.OrderDurationMs / 1000.f);
-    }
+    if (Action == A::Harvest || Action == A::Mine) Next.Camp->Take(Action == A::Harvest, Change.Remaining);
     if (Action == A::Loot) Session.Drops.RemoveAt(0);
     ++Next.Revision;
-    J = Next;
-    if (bAtMill && (Action == A::Start || Action == A::Collect))
+    if (Next.Balance != Session.Journal.Balance) Next.WalletChanged = Next.Revision;
+    if (Next.Quest != Session.Journal.Quest) Next.QuestChanged = Next.Revision;
+    if (Action == A::Loot) Next.LootChanged = Next.Revision;
+    if (Change.Floor) Next.FacilityChanged = Next.Revision;
+    Session.Journal = Next;
+    if (bStart)
     {
-        J.Mill->bMillInUse = Action == A::Start;
-        J.Mill->ForceNetUpdate();
+        Session.bAtMill = Change.bAtMill;
+        World->GetTimerManager().SetTimer(Session.OrderTimer, &Session, &UGHJourney::FinishOrder,
+            Next.OrderDurationMs / 1000.f);
+        Session.SetOperating(true);
+    }
+    if (Change.bAtMill && (bStart || Action == A::Collect))
+    {
+        Next.Mill->bMillInUse = bStart;
+        Next.Mill->ForceNetUpdate();
     }
 
-    // 只在首次完整提交之后发短手势。回执重放和失败回滚都不会走到这里。
-    auto& Hands = Player->Hands();
+    // 仅首次提交播放手势。重放由请求层直接返回，不进入提交路径。
+    auto& Hands = Player.Hands();
     switch (Action)
     {
     case A::Harvest:
     case A::Mine:
     {
         const bool bWood = Action == A::Harvest;
-        const FVector Point = Camp->GetActorTransform().TransformPosition(FVector(bWood ? -31. : 33., 0., 76.));
+        const FVector Point = Next.Camp->GetActorTransform().TransformPosition(FVector(bWood ? -31. : 33., 0., 76.));
         Hands.ShowGesture(bWood ? EGHWorkGesture::Harvest : EGHWorkGesture::Mine, Point);
         break;
     }
     case A::Start:
-        Session.SetOperating(true);
-        [[fallthrough]];
+    case A::StartRecipe:
     case A::Craft:
+    case A::CraftRecipe:
         Hands.ShowGesture(EGHWorkGesture::Operate);
         break;
     case A::BuildMill:
@@ -305,7 +156,7 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
         break;
     default: break;
     }
-    return R::Success;
+    return EGHResult::Success;
 }
 
 void FGHJourneyService::Defeated(AGHTrainingBeast& Beast, const TArray<AGHPlanetCharacter*>& Players)
@@ -334,8 +185,10 @@ void FGHJourneyService::Defeated(AGHTrainingBeast& Beast, const TArray<AGHPlanet
         J.PendingLoot = Session->Drops.Num();
         J.LootMetal = Session->Drops[0].Amount;
         // 同一营地接受委托即加入该场公开狩猎，只接收训练兽确认的有效参与者。
-        if (J.Quest == EGHQuest::Active) Advance(EGHAction::Attack, J,World);
         ++J.Revision;
+        J.LootChanged = J.Revision;
+        if (J.Quest == EGHQuest::Active && Advance(EGHAction::Attack, J,World) == EGHResult::Success)
+            J.QuestChanged = J.Revision;
         PC->ForceNetUpdate();
     }
 }

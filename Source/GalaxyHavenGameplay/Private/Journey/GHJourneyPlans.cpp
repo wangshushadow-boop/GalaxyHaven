@@ -1,6 +1,8 @@
 #include "Journey/GHJourneyPlans.h"
+#include "Journey/GHJourneyRules.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
 #include <gametools/crafting/recipe.hpp>
 #include <gametools/economy/trade.hpp>
@@ -53,37 +55,91 @@ namespace GH::Journey
     int64 QuoteVersion(EGHAction Action, const UWorld* World)
     {
         // 每类报价只检查自身领域版本。取消、松键和已开工单不依赖当前价格。
-        if (!Debug::Enabled() || !World) return RulesVersion;
-        const auto* Store = World->GetSubsystem<UGHDebugTuning>();
-        if (!Store) return RulesVersion;
+        if (!World) return RulesVersion;
         P Id;
         switch (Action)
         {
-        case EGHAction::SellMetal: case EGHAction::SellWood:
+        case EGHAction::Trade: case EGHAction::SellMetal: case EGHAction::SellWood:
         case EGHAction::BuyBrick: case EGHAction::BuyMetal: Id = P::BuyMetalPrice; break;
+        case EGHAction::StartRecipe: case EGHAction::CraftRecipe:
         case EGHAction::Craft: case EGHAction::BuildMill: case EGHAction::Start: Id = P::OrderWood; break;
         case EGHAction::Learn: Id = P::LearnPrice; break;
         case EGHAction::Accept: Id = P::QuestReward; break;
         default: return RulesVersion;
         }
-        return int64(RulesVersion) + Store->Revision(Id);
+        if (World->GetNetMode() == NM_Client && Action != EGHAction::BuildMill &&
+            (Id == P::BuyMetalPrice || Id == P::OrderWood))
+        {
+            const auto* Game = World->GetGameState<AGHGalaxyGameState>();
+            if (!Game) return RulesVersion;
+            const auto& Catalog = Game->GetJourneyCatalog();
+            return int64(RulesVersion) + (Id == P::BuyMetalPrice ? Catalog.TradeRevision : Catalog.RecipeRevision);
+        }
+        const auto* Store = World->GetSubsystem<UGHDebugTuning>();
+        return Debug::Enabled() && Store ? int64(RulesVersion) + Store->Revision(Id) : RulesVersion;
+    }
+
+    // 仅给已发布的六条命令保留映射。新内容通过通用行为和定义号访问。
+    int32 DefaultId(EGHAction Action)
+    {
+        switch (Action)
+        {
+        case EGHAction::SellMetal: return 1001;
+        case EGHAction::SellWood: return 1002;
+        case EGHAction::BuyBrick: return 1003;
+        case EGHAction::BuyMetal: return 1004;
+        case EGHAction::Start: return 2001;
+        case EGHAction::Craft: return 2002;
+        default: return 0;
+        }
+    }
+
+    const FGHJourneyDefinition* ResolveDefinition(EGHAction Action, int32 Id, const UWorld* World)
+    {
+        const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+        return Game ? ResolveDefinition(Action, Id, Game->GetJourneyCatalog()) : nullptr;
+    }
+
+    const FGHJourneyDefinition* ResolveDefinition(EGHAction Action, int32 Id, const FGHJourneyCatalog& Entries)
+    {
+        using K = EGHJourneyKind;
+        const int32 Legacy = DefaultId(Action);
+        if (Legacy && Id && Id != Legacy) return nullptr;
+        const auto* Line = Entries.Find(Legacy ? Legacy : Id);
+        if (!Line) return nullptr;
+        switch (Action)
+        {
+        case EGHAction::Trade: return Line->Kind == K::Buy || Line->Kind == K::Sell ? Line : nullptr;
+        case EGHAction::SellMetal: return Line->Kind == K::Sell && Line->Item == Metal ? Line : nullptr;
+        case EGHAction::SellWood: return Line->Kind == K::Sell && Line->Item == Wood ? Line : nullptr;
+        case EGHAction::BuyBrick: return Line->Kind == K::Buy && Line->Item == Brick ? Line : nullptr;
+        case EGHAction::BuyMetal: return Line->Kind == K::Buy && Line->Item == Metal ? Line : nullptr;
+        case EGHAction::StartRecipe: case EGHAction::Start: return Line->Kind == K::Work ? Line : nullptr;
+        case EGHAction::CraftRecipe: case EGHAction::Craft: return Line->Kind == K::Craft ? Line : nullptr;
+        default: return nullptr;
+        }
+    }
+
+    TOptional<FPrice> Price(int32 Id, const UWorld* World)
+    {
+        return Price(ResolveDefinition(EGHAction::Trade, Id, World), World);
+    }
+
+    TOptional<FPrice> Price(const FGHJourneyDefinition* Line, const UWorld* World)
+    {
+        if (!Line || Line->Item >= ResourceCount ||
+            (Line->Kind != EGHJourneyKind::Buy && Line->Kind != EGHJourneyKind::Sell)) return {};
+        const bool Sell = Line->Kind == EGHJourneyKind::Sell;
+        const int32 Quantity = Line->Quantity.Get(World);
+        const auto Q = economy::quote(Line->UnitPrice.Get(World), Quantity, 0);
+        if (Q.status != economy::TradeStatus::Success) return {};
+        return FPrice{EResource(Line->Item), Sell ? -Quantity : Quantity, Sell ? Q.seller_gets : -Q.buyer_pays};
     }
 
     TOptional<FPrice> Price(EGHAction Action, const UWorld* World)
     {
-        EResource Item;
-        int32 Quantity, Unit;
-        switch (Action)
-        {
-        case EGHAction::SellMetal: Item = Metal; Quantity = -Value(World,P::SellMetalCount); Unit = Value(World,P::SellMetalPrice); break;
-        case EGHAction::SellWood: Item = Wood; Quantity = -Value(World,P::SellWoodCount); Unit = Value(World,P::SellWoodPrice); break;
-        case EGHAction::BuyBrick: Item = Brick; Quantity = 1; Unit = Value(World,P::BuyBrickPrice); break;
-        case EGHAction::BuyMetal: Item = Metal; Quantity = 1; Unit = Value(World,P::BuyMetalPrice); break;
-        default: return {};
-        }
-        const auto Q = economy::quote(Unit, FMath::Abs(Quantity), 0);
-        if (Q.status != economy::TradeStatus::Success) return {};
-        return FPrice{Item, Quantity, Quantity < 0 ? Q.seller_gets : -Q.buyer_pays};
+        const auto* Line = ResolveDefinition(Action, 0, World);
+        return Price(Line, World);
     }
 
     // 所有入账入口共用同一余额边界，不允许先扣款再补偿。
@@ -94,9 +150,14 @@ namespace GH::Journey
         return true;
     }
 
-    EGHResult Exchange(EGHAction Action, FGHInventorySnapshot& Bag, int64& Balance, const UWorld* World)
+    EGHResult Exchange(int32 Id, FGHInventorySnapshot& Bag, int64& Balance, const UWorld* World)
     {
-        const auto Offer = Price(Action,World);
+        return Exchange(ResolveDefinition(EGHAction::Trade, Id, World), Bag, Balance, World);
+    }
+
+    EGHResult Exchange(const FGHJourneyDefinition* Line, FGHInventorySnapshot& Bag, int64& Balance, const UWorld* World)
+    {
+        const auto Offer = Price(Line, World);
         if (!Offer) return EGHResult::Invalid;
         int64 Candidate = Balance;
         if (!Adjust(Candidate, Offer->Coins)) return EGHResult::Funds;
@@ -107,27 +168,38 @@ namespace GH::Journey
         return EGHResult::Success;
     }
 
-    EGHResult Recipe(bool bEquipment, FGHInventorySnapshot& Bag, int32& Products, const UWorld* World)
+    EGHResult Recipe(int32 Id, FGHInventorySnapshot& Bag, int32& Products, int32& DurationMs, const UWorld* World)
+    {
+        const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+        return Recipe(Game ? Game->GetJourneyCatalog().Find(Id) : nullptr, Bag, Products, DurationMs, World);
+    }
+
+    EGHResult Recipe(const FGHJourneyDefinition* Line, FGHInventorySnapshot& Bag, int32& Products, int32& DurationMs, const UWorld* World)
     {
         using namespace crafting;
-        if (Bag.Bag.Num() != ResourceCount) return EGHResult::Invalid;
+        if (!Line || Bag.Bag.Num() != ResourceCount || Line->Inputs.Num() > ResourceCount) return EGHResult::Invalid;
+        const bool bEquipment = Line->Kind == EGHJourneyKind::Craft;
+        if (!bEquipment && Line->Kind != EGHJourneyKind::Work) return EGHResult::Invalid;
         if (bEquipment && Bag.Layout.Has(Pack::EEntry::SurveyPack)) return EGHResult::Already;
         // 最后一项只表示独立产物，实例由格位布局创建。
-        const Ingredient Boards[]{{Wood,Value(World,P::OrderWood)}};
-        const Ingredient Gear[]{{Plank,Value(World,P::GearPlank)}, {Metal,Value(World,P::GearMetal)}};
-        const int32 Quantity = bEquipment ? 1 : Value(World,P::OrderPlanks);
+        Ingredient Inputs[ResourceCount]{};
+        int32 Size = 0;
+        for (const auto& Input : Line->Inputs)
+            Inputs[Size++] = {Input.Item, Input.Quantity.Get(World)};
+        const int32 Quantity = Line->Quantity.Get(World);
         if (!bEquipment && Quantity > Bag.Limit(Plank)) return EGHResult::NoRoom;
-        const Ingredient Result[]{{bEquipment ? uint32(ResourceCount) : uint32(Plank), Quantity}};
+        const Ingredient Result[]{{Line->Item, Quantity}};
         int32 Counts[ResourceCount + 1]{};
         for (int32 I = 0; I < ResourceCount; ++I) Counts[I] = Bag.Bag[I];
         RecipeLine Lines[ResourceCount + 1]{};
-        const auto Inputs = bEquipment ? std::span<const Ingredient>(Gear) : std::span<const Ingredient>(Boards);
-        const auto Plan = plan_recipe(Inputs, Result, 1, Counts, Lines);
-        if (Plan.status != RecipeStatus::Success) return EGHResult::Missing;
+        const auto Plan = plan_recipe({Inputs, size_t(Size)}, Result, 1, Counts, Lines);
+        if (Plan.status == RecipeStatus::InsufficientMaterials) return EGHResult::Missing;
+        if (Plan.status != RecipeStatus::Success) return EGHResult::Invalid;
         FAmounts Changes{};
         for (int32 I = 0; I < ResourceCount; ++I) Changes[I] = -Lines[I].consume;
         if (!Bag.PlanMaterials(Changes, bEquipment)) return EGHResult::NoRoom;
         Products = Lines[Result[0].index].produce;
+        DurationMs = Line->DurationMs.Get(World);
         return EGHResult::Success;
     }
 

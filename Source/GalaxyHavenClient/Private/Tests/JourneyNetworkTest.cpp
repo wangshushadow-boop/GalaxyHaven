@@ -1,6 +1,7 @@
 #include "Journey/GHJourney.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Journey/GHJourneyPlans.h"
 #include "Action/GHActions.h"
 #include "Animation/GHPoseTypes.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -519,25 +520,39 @@ namespace GH::JourneyTests
                 auto OldPrice = Request;
                 ++OldPrice.Id;
                 OldPrice.Action = Action::SellWood;
+                OldPrice.DefinitionId = GH::Journey::DefaultId(OldPrice.Action);
+                OldPrice.CatalogVersion = Journey.GetWorld()->GetGameState<AGHGalaxyGameState>()->GetJourneyCatalog().Version;
                 --OldPrice.PriceVersion;
                 return Resend(Journey, OldPrice, 8, EExpect::Stale);
             }
             case 8:
+            {
                 if (Bag.Quantity(Inventory::Plank) != 1 || State.Order != EGHOrder::Collected ||
                     Bag.Quantity(Inventory::Wood) != InitialWood - 2 || State.Balance ||
                     Bag.Revision != Request.Inventory || Bag.Layout.Version != Request.Layout ||
                     State.Revision != Request.Journal) return Fail(TEXT("旧报价或工单重复结算"));
                 // 已连接的 Open 不改变版本，连续请求使原领取回执离开缓存。
-                for (int32 I = 1; I <= 32; ++I)
+                FGHJourneyRequest Open;
+                Open.Action = Action::Open;
+                Open.Journal = State.Revision;
+                Open.Inventory = Bag.Revision;
+                Open.Layout = Bag.Layout.Version;
+                for (int32 I = 1; I < 32; ++I)
                 {
-                    auto Open = Request;
-                    Open.Id += I;
-                    Open.Action = Action::Open;
-                    Open.PriceVersion = Collected.PriceVersion;
+                    Open.Id = Request.Id + I;
                     Journey.ServerAct(Open);
                 }
-                return Resend(Journey, Collected, 9, EExpect::Stale);
+                Open.Id = Request.Id + 32;
+                return Resend(Journey, Open, 9, EExpect::Success);
+            }
             case 9:
+                if (State.Revision != Request.Journal || Bag.Revision != Request.Inventory ||
+                    Bag.Layout.Version != Request.Layout || State.Order != EGHOrder::Collected ||
+                    State.OrderId != 1 || Bag.Quantity(Inventory::Plank) != 1 ||
+                    Bag.Quantity(Inventory::Wood) != InitialWood - 2 || State.Balance)
+                    return Fail(TEXT("重复打开改变了日志、工单或库存"));
+                return Resend(Journey, Collected, 10, EExpect::Stale);
+            case 10:
                 if (State.Order != EGHOrder::Collected || Bag.Quantity(Inventory::Plank) != 1 ||
                     Bag.Revision != Collected.Inventory + 1 || State.Revision != Collected.Journal + 1)
                     return Fail(TEXT("窗口外请求重新入账"));

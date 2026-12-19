@@ -1,0 +1,2 @@
+1091|50|On|Buy|Camp|买入木板|Plank|1|7
+2091|20|On|Work|Mill|批量锯木|Plank|2|2000|Wood=3

@@ -1,0 +1,228 @@
+#include "Journey/GHJourneyPlans.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Debug/GHDebug.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "Misc/AutomationTest.h"
+#include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "Tests/AutomationCommon.h"
+
+namespace GH::CatalogLateJoin
+{
+    using A = EGHAction;
+    using R = EGHResult;
+    using P = EGHParam;
+    enum class EStep { Open, Begin, Tune, TuneRecipe, Sync, WaitPeer, FirstPickup, SecondOrder,
+                       Full, Expand, SecondPickup, OldPrice, NewPrice };
+
+    struct FRun
+    {
+        explicit FRun(FAutomationTestBase& InTest) : Test(InTest) {}
+        FAutomationTestBase& Test;
+        EStep Step = EStep::Open;
+        double Started = FPlatformTime::Seconds();
+        int32 Pending = 0, Edit = 0, InitialWood = 0, InitialPlanks = 0;
+        FGHJourneyRequest Purchase;
+
+        bool Fail(const TCHAR* Reason)
+        {
+            Test.AddError(FString::Printf(TEXT("CatalogLateJoin 阶段=%d 请求=%d %s"), int32(Step), Pending, Reason));
+            return true;
+        }
+
+        bool Tick()
+        {
+            if (FPlatformTime::Seconds() - Started > 120.) return Fail(TEXT("等待同步超时"));
+            auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
+            auto* PC = World ? World->GetFirstPlayerController() : nullptr;
+            auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
+            const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+            if (!Pawn || !Game || !Game->GetHomeScene() || !Game->GetHomeScene()->IsReady()) return false;
+            auto* Service = PC->FindComponentByClass<UGHDebugComponent>();
+            auto* Session = PC->FindComponentByClass<UGHJourney>();
+            const auto* Stock = PC->FindComponentByClass<UGHInventoryComponent>();
+            if (!Service || !Service->SessionId() || !Session || !Stock || !Stock->GetSnapshot().Revision) return false;
+            const auto& Catalog = Game->GetJourneyCatalog();
+            if (!Catalog.Version) return false;
+            if (!Catalog.Find(1091) || !Catalog.Find(2091)) return Fail(TEXT("未收到专服附加目录"));
+            const auto& J = Session->State();
+            const auto& Reply = Session->Last();
+            const auto& Bag = Stock->GetSnapshot();
+            const bool bWriter = Service->CanWrite();
+            const int32 RecipeId = Journey::DefaultId(A::Start);
+            const int32 MetalId = Journey::DefaultId(A::BuyMetal);
+            const auto Price = Journey::Price(MetalId, World);
+            const auto* Recipe = Journey::ResolveDefinition(A::StartRecipe, RecipeId, World);
+            if (!Price || !Recipe) return Fail(TEXT("缺失基础价格或配方"));
+
+            if (Step == EStep::Open)
+            {
+                FString Instance;
+                FParse::Value(FCommandLine::Get(), TEXT("GHDebugInstance="), Instance);
+                if (bWriter != (Instance == TEXT("Client1"))) return Fail(TEXT("调参授权错误"));
+                if (!Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
+                if (bWriter && (Price->Coins != -15 || Recipe->Quantity.Get(World) != 1 ||
+                    Journey::QuoteVersion(A::Trade, World) != Journey::RulesVersion))
+                    return Fail(TEXT("调参前的价格或配方错误"));
+                InitialWood = Bag.Quantity(Inventory::Wood);
+                InitialPlanks = Bag.Quantity(Inventory::Plank);
+                Pending = Session->Send(A::Open);
+                Step = bWriter ? EStep::Begin : EStep::Sync;
+                return false;
+            }
+            if (Pending)
+            {
+                if (Reply.Id != Pending) return false;
+                const auto Expected = Step == EStep::OldPrice ? R::Stale : Step == EStep::NewPrice ? R::Funds :
+                    Step == EStep::Full ? R::NoRoom : R::Success;
+                if (Reply.Result != Expected || Reply.bReplay)
+                    return Fail(*FString::Printf(TEXT("预期裁决=%d 实际=%d"), int32(Expected), int32(Reply.Result)));
+                if (J.Revision < Reply.Revision || Bag.Revision < Reply.Inventory || Bag.Layout.Version < Reply.Layout)
+                    return false;
+                Pending = 0;
+            }
+            if (!IsValid(J.Camp)) return false;
+            if (Step == EStep::Begin)
+            {
+                Pending = Session->SendDefinition(A::StartRecipe, RecipeId);
+                Step = EStep::Tune;
+                return false;
+            }
+            if (Step == EStep::Tune)
+            {
+                if (J.Order != EGHOrder::Running || J.OrderId != 1 || J.OrderDefinitionId != RecipeId || J.OrderPlanks != 1)
+                    return Fail(TEXT("旧工单未按开工时配方锁定"));
+                Edit = Service->Submit({{P::BuyMetalPrice,18}});
+                if (!Edit) return Fail(TEXT("调参提交失败"));
+                Step = EStep::TuneRecipe;
+                return false;
+            }
+            if (Step == EStep::TuneRecipe)
+            {
+                // 交易与工单分属两个调参领域，分别确认后再放行晚加入客户端。
+                if (Service->Last().Request != Edit) return false;
+                if (Service->Last().Status != TEXT("Applied")) return Fail(*Service->Last().Status);
+                Edit = Service->Submit({{P::OrderPlanks,2}});
+                if (!Edit) return Fail(TEXT("配方调参提交失败"));
+                Step = EStep::Sync;
+                return false;
+            }
+            if (Step == EStep::Sync && bWriter)
+            {
+                if (Service->Last().Request != Edit) return false;
+                if (Service->Last().Status != TEXT("Applied")) return Fail(*Service->Last().Status);
+            }
+            const auto* Store = Service->Tuning();
+            if (!Store || !Store->Revision(P::BuyMetalPrice) || !Store->Revision(P::OrderPlanks)) return false;
+            // 调参回执与公开目录分别复制。等到两者都到达，再核对显示值和提交版本。
+            if (Catalog.TradeRevision != Store->Revision(P::BuyMetalPrice) ||
+                Catalog.RecipeRevision != Store->Revision(P::OrderPlanks)) return false;
+            if (Price->Coins != -18 || Recipe->Quantity.Get(World) != 2 ||
+                Journey::QuoteVersion(A::Trade, World) != Journey::RulesVersion + 1 ||
+                Journey::QuoteVersion(A::StartRecipe, World) != Journey::RulesVersion + 1)
+                return Fail(TEXT("交易或加工版本没有随领域同步"));
+
+            if (!bWriter)
+            {
+                if (J.Order != EGHOrder::Idle || J.OrderId || J.OrderDefinitionId || J.OrderPlanks || J.Balance ||
+                    J.Quest != EGHQuest::Available || J.PendingLoot || Bag.Quantity(Inventory::Wood) != InitialWood ||
+                    Bag.Quantity(Inventory::Plank) != InitialPlanks || Bag.Quantity(Inventory::Metal))
+                    return Fail(TEXT("晚加入者收到他人进度或拒绝时库存变化"));
+                if (Step == EStep::Sync)
+                {
+                    Purchase.Action = A::Trade;
+                    Purchase.Id = Session->LastRequest().Id + 1;
+                    Purchase.Journal = J.Revision;
+                    Purchase.Inventory = Bag.Revision;
+                    Purchase.Layout = Bag.Layout.Version;
+                    Purchase.CatalogVersion = Catalog.Version;
+                    Purchase.DefinitionId = MetalId;
+                    Purchase.PriceVersion = Journey::RulesVersion;
+                    Pending = Purchase.Id;
+                    Session->ServerAct(Purchase);
+                    Step = EStep::OldPrice;
+                    return false;
+                }
+                if (Purchase.Journal != J.Revision || Purchase.Inventory != Bag.Revision || Purchase.Layout != Bag.Layout.Version)
+                    return Fail(TEXT("拒绝交易修改了个人版本"));
+                if (Step == EStep::OldPrice)
+                {
+                    // 除请求编号外只更新报价版本。新报价应通过版本检查，再因余额不足拒绝。
+                    Pending = ++Purchase.Id;
+                    Purchase.PriceVersion = Journey::QuoteVersion(A::Trade, World);
+                    Session->ServerAct(Purchase);
+                    Step = EStep::NewPrice;
+                    return false;
+                }
+            }
+            else
+            {
+                if (Step == EStep::Sync)
+                {
+                    UE_LOG(LogTemp, Display, TEXT("NetworkCatalogLateJoin ready"));
+                    Step = EStep::WaitPeer;
+                }
+                if (Step == EStep::WaitPeer || Step == EStep::SecondOrder)
+                {
+                    const int32 Order = Step == EStep::WaitPeer ? 1 : 2;
+                    if (J.OrderId != Order || J.OrderPlanks != Order || J.OrderDefinitionId != RecipeId)
+                        return Fail(TEXT("新旧工单产量或编号错误"));
+                    if (Game->PlayerArray.Num() < 2 || J.Order != EGHOrder::Ready) return false;
+                    Pending = Session->Send(A::Collect);
+                    Step = Order == 1 ? EStep::FirstPickup : EStep::Full;
+                    return false;
+                }
+                if (Step == EStep::Full)
+                {
+                    const auto& Request = Session->LastRequest();
+                    if (J.Order != EGHOrder::Ready || J.OrderId != 2 || J.OrderPlanks != 2 ||
+                        Bag.Quantity(Inventory::Plank) != InitialPlanks + 1 || Request.Inventory != Bag.Revision ||
+                        Request.Layout != Bag.Layout.Version || Request.Journal != J.Revision)
+                        return Fail(TEXT("满包拒绝后工单或物品变化"));
+                    Edit = Service->Submit({{P::MaterialLimit,4}});
+                    if (!Edit) return Fail(TEXT("扩容调参提交失败"));
+                    Step = EStep::Expand;
+                    return false;
+                }
+                if (Step == EStep::Expand)
+                {
+                    if (Service->Last().Request != Edit) return false;
+                    if (Service->Last().Status != TEXT("Applied")) return Fail(*Service->Last().Status);
+                    if (Bag.MaterialLimit != 4) return false;
+                    Pending = Session->Send(A::Collect);
+                    Step = EStep::SecondPickup;
+                    return false;
+                }
+                const bool bFirst = Step == EStep::FirstPickup;
+                if (J.Order != EGHOrder::Collected || Bag.Quantity(Inventory::Plank) != InitialPlanks + (bFirst ? 1 : 3) ||
+                    Bag.Quantity(Inventory::Wood) != InitialWood - (bFirst ? 2 : 4))
+                    return Fail(TEXT("领取数量或开工扣料错误"));
+                if (bFirst)
+                {
+                    Pending = Session->SendDefinition(A::StartRecipe, RecipeId);
+                    Step = EStep::SecondOrder;
+                    return false;
+                }
+            }
+            UE_LOG(LogTemp, Display, TEXT("NetworkCatalogLateJoin OK writer=%d price=18 planks=%d order=%d"),
+                bWriter, Bag.Quantity(Inventory::Plank), J.OrderId);
+            return true;
+        }
+    };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHCatalogLateJoinTest,"GalaxyHaven.Network.CatalogLateJoin",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHCatalogLateJoinTest::RunTest(const FString&)
+{
+    const auto Run = MakeShared<GH::CatalogLateJoin::FRun>(*this);
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Run] { return Run->Tick(); }));
+    return true;
+}
+#endif

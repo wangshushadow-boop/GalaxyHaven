@@ -15,7 +15,8 @@ enum class EGHAction : uint8
 {
     Open, Harvest, Mine, Start, Collect, Craft, Wear, Remove, BuildMill,
     Accept, Hunt, Attack, TurnIn, Loot, SellMetal, SellWood, BuyBrick, BuyMetal, Learn, Dash,
-    Charge, ReleaseCharge, CancelCharge, Mount, Dismount, Guard, MultiHit
+    Charge, ReleaseCharge, CancelCharge, Mount, Dismount, Guard, MultiHit,
+    Trade, StartRecipe, CraftRecipe
 };
 
 UENUM()
@@ -83,6 +84,11 @@ struct GALAXYHAVENGAMEPLAY_API FGHJournal
 {
     GENERATED_BODY()
     UPROPERTY() int32 Revision = 1;
+    // 只在专服记录这些数据最后变更时的日志版本。客户端仍只提交自己读到的 Revision。
+    UPROPERTY(NotReplicated) int32 WalletChanged = 1;
+    UPROPERTY(NotReplicated) int32 QuestChanged = 1;
+    UPROPERTY(NotReplicated) int32 LootChanged = 1;
+    UPROPERTY(NotReplicated) int32 FacilityChanged = 1;
     UPROPERTY() int64 Balance = 0;
     UPROPERTY() EGHQuest Quest = EGHQuest::Available;
     UPROPERTY() int32 QuestTarget = 1;
@@ -90,6 +96,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHJournal
     UPROPERTY() int32 QuestReward = 100;
     UPROPERTY() EGHOrder Order = EGHOrder::Idle;
     UPROPERTY() int32 OrderId = 0;
+    UPROPERTY() int32 OrderDefinitionId = 0;
     UPROPERTY() int32 OrderWood = 0;
     UPROPERTY() int32 OrderPlanks = 0;
     UPROPERTY() int32 OrderDurationMs = 0;
@@ -108,6 +115,10 @@ struct GALAXYHAVENGAMEPLAY_API FGHJourneyRequest
     UPROPERTY() EGHAction Action = EGHAction::Open;
     UPROPERTY() int32 Id = 0;
     UPROPERTY() int32 Journal = 0;
+    UPROPERTY() int32 OrderId = 0;
+    UPROPERTY() EGHOrder OrderStage = EGHOrder::Idle;
+    UPROPERTY() int32 DefinitionId = 0;
+    UPROPERTY() int32 CatalogVersion = 0;
     UPROPERTY() int32 Inventory = 0;
     UPROPERTY() int32 Layout = 0;
     UPROPERTY() int32 Resource = 0;
@@ -130,6 +141,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHReceipt
     UPROPERTY() int32 Id = 0;
     UPROPERTY() EGHAction Action = EGHAction::Open;
     UPROPERTY() EGHResult Result = EGHResult::Invalid;
+    UPROPERTY() int32 DefinitionId = 0;
+    UPROPERTY() int32 CatalogVersion = 0;
     UPROPERTY() int32 Revision = 0;
     UPROPERTY() int32 Inventory = 0;
     UPROPERTY() int32 Layout = 0;
@@ -150,6 +163,7 @@ public:
     const FGHJournal& State() const { return Journal; }
     const FGHReceipt& Last() const { return Reply; }
     int32 Send(EGHAction Action, int32 PressId = 0, AGHBeast* Target = nullptr);
+    int32 SendDefinition(EGHAction Action, int32 DefinitionId);
     const FGHJourneyRequest& LastRequest() const { return Sent; }
     UFUNCTION(Server, Reliable) void ServerAct(FGHJourneyRequest Request);
     static FGHJourneyAuthority Authority;
@@ -158,6 +172,7 @@ private:
     friend class FGHJourneyService;
     friend class FGHOrderLossTest;
     friend class FGHProductionPoseTest;
+    int32 SendIntent(EGHAction Action, int32 DefinitionId, int32 PressId, AGHBeast* Target);
     UPROPERTY(Replicated) FGHJournal Journal;
     FGHReceipt Reply;
     FGHJourneyRequest Sent;

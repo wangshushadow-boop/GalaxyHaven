@@ -2356,6 +2356,8 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "DebugDomains",
       "consumers": [
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
       ]
     },
@@ -2369,7 +2371,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "DebugDomains",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp"
       ]
     },
     {
@@ -2382,7 +2384,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "DebugDomains",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp"
       ]
     },
     {
@@ -2395,7 +2397,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "DebugDomains",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp"
       ]
     },
     {
@@ -2408,7 +2410,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "DebugDomains",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp"
       ]
     },
     {
@@ -2421,7 +2423,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "DebugDomains",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp"
       ]
     },
     {
@@ -2434,8 +2436,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "Mill",
       "consumers": [
-        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
-        "GalaxyHavenServer/Private/Journey/GHJourneyService.cpp"
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp"
       ]
     },
     {
@@ -2448,7 +2449,8 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "Mill",
       "consumers": [
-        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
       ]
     },
@@ -2462,8 +2464,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "Mill",
       "consumers": [
-        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp"
       ]
     },
     {
@@ -2476,8 +2477,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "Mill",
       "consumers": [
-        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp"
       ]
     },
     {
@@ -2490,8 +2490,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "Mill",
       "consumers": [
-        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp"
       ]
     },
     {
@@ -2505,7 +2504,7 @@
       "scenario": "Mill",
       "consumers": [
         "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
-        "GalaxyHavenServer/Private/Journey/GHJourneyService.cpp"
+        "GalaxyHavenServer/Private/Journey/GHJourneyTransactions.cpp"
       ]
     },
     {
@@ -2532,7 +2531,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "TransactionReplay",
       "consumers": [
-        "GalaxyHavenServer/Private/Journey/GHJourneyService.cpp"
+        "GalaxyHavenServer/Private/Journey/GHJourneyTransactions.cpp"
       ]
     },
     {

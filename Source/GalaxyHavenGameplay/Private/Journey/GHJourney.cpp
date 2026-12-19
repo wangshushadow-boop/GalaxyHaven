@@ -29,25 +29,42 @@ void UGHJourney::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifeti
 
 int32 UGHJourney::Send(EGHAction Action, int32 PressId, AGHBeast* Target)
 {
-    auto* Inventory = GetOwner()->FindComponentByClass<UGHInventoryComponent>();
-    auto* StateActor = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!Inventory || !StateActor || Sent.Id == MAX_int32 || GetNetMode() != NM_Client) return 0;
-    const auto& Bag = Inventory->GetSnapshot();
-    if (!Bag.Revision) return 0;
+    return SendIntent(Action, GH::Journey::DefaultId(Action), PressId, Target);
+}
+
+int32 UGHJourney::SendDefinition(EGHAction Action, int32 DefinitionId)
+{
+    if (DefinitionId <= 0 || !GH::Journey::ResolveDefinition(Action, DefinitionId, GetWorld())) return 0;
+    return SendIntent(Action, DefinitionId, 0, nullptr);
+}
+
+int32 UGHJourney::SendIntent(EGHAction Action, int32 DefinitionId, int32 PressId, AGHBeast* Target)
+{
+    const auto* StateActor = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (!StateActor || Sent.Id == MAX_int32 || GetNetMode() != NM_Client) return 0;
+    const auto& Catalog = StateActor->GetJourneyCatalog();
+    if (DefinitionId && !Catalog.Find(DefinitionId)) return 0;
+    const auto* Inventory = GetOwner()->FindComponentByClass<UGHInventoryComponent>();
+    const int32 NextId = Sent.Id + 1;
+    // 不复用上一条请求中的目标、目录或按压编号。动作在库存未同步时仍可发送。
+    Sent = {};
+    Sent.Id = NextId;
     Sent.Action = Action;
     Sent.PriceVersion = GH::Journey::QuoteVersion(Action,GetWorld());
-    ++Sent.Id;
+    Sent.DefinitionId = DefinitionId;
+    Sent.CatalogVersion = DefinitionId ? Catalog.Version : 0;
     Sent.Journal = Journal.Revision;
-    Sent.Inventory = Bag.Revision;
-    Sent.Layout = Bag.Layout.Version;
+    Sent.OrderId = Journal.OrderId;
+    Sent.OrderStage = Journal.Order;
+    if (Inventory)
+    {
+        const auto& Bag = Inventory->GetSnapshot();
+        Sent.Inventory = Bag.Revision;
+        Sent.Layout = Bag.Layout.Version;
+    }
     Sent.Resource = IsValid(Journal.Camp) ? Journal.Camp->Revision : 0;
     Sent.Building = StateActor->GetBuildRevision();
     Sent.Encounter = IsValid(Journal.Camp) && IsValid(Journal.Camp->Beast) ? Journal.Camp->Beast->Encounter() : 0;
-    Sent.ChargeId = 0;
-    Sent.Fighter = nullptr;
-    Sent.TrainingTarget = nullptr;
-    Sent.WildTarget = nullptr;
-    Sent.Life = 0;
     if (auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>())
     {
         // 控制器可跨角色存在，旧角色的回执和蓄力编号不能带到新角色上。
@@ -94,6 +111,8 @@ void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
     FGHReceipt Response;
     Response.Id = Request.Id;
     Response.Action = Request.Action;
+    Response.DefinitionId = Request.DefinitionId;
+    Response.CatalogVersion = Request.CatalogVersion;
     if (Request.Id <= Highest)
     {
         const auto* Cached = Receipts.FindByPredicate([&](const FCached& Entry){ return Entry.Request.Id == Request.Id; });
@@ -109,9 +128,12 @@ void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
         Highest = Request.Id;
         Response.Result = Authority.Execute(*this, Request);
         Response.Revision = Journal.Revision;
-        const auto& Bag = GetOwner()->FindComponentByClass<UGHInventoryComponent>()->GetSnapshot();
-        Response.Inventory = Bag.Revision;
-        Response.Layout = Bag.Layout.Version;
+        if (const auto* Inventory = GetOwner()->FindComponentByClass<UGHInventoryComponent>())
+        {
+            const auto& Bag = Inventory->GetSnapshot();
+            Response.Inventory = Bag.Revision;
+            Response.Layout = Bag.Layout.Version;
+        }
         if (Receipts.Num() == 32) Receipts.RemoveAt(0, 1, EAllowShrinking::No);
         Receipts.Add(FCached{Request, Response});
         GetOwner()->ForceNetUpdate();
@@ -119,10 +141,11 @@ void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
     // 回执中的业务结果可重放，动作校正始终取最新帧，不能把旧攻击重新播放一次。
     if (auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>())
         Response.Motion = Pawn->Actions().AuthorityFrame();
-    UE_LOG(LogTemp, Display, TEXT("Journey id=%d action=%d owner=%s result=%d replay=%d revision=%d inventory=%d layout=%d order=%d encounter=%d floor=%d serial=%d"),
+    UE_LOG(LogTemp, Display, TEXT("Journey id=%d action=%d owner=%s result=%d replay=%d revision=%d inventory=%d layout=%d order=%d encounter=%d floor=%d serial=%d definition=%d catalog=%d reqJournal=%d life=%d charge=%d motion=%d instance=%d"),
         Response.Id, int32(Response.Action), *GetOwner()->GetName(), int32(Response.Result), Response.bReplay,
         Response.Revision, Response.Inventory, Response.Layout, Journal.OrderId, Request.Encounter,
-        IsValid(Journal.Mill) ? Journal.Mill->FloorId : 0, Response.Motion.Serial);
+        IsValid(Journal.Mill) ? Journal.Mill->FloorId : 0, Response.Motion.Serial, Request.DefinitionId,
+        Request.CatalogVersion, Request.Journal, Request.Life, Request.ChargeId, int32(Response.Motion.Motion), Response.Motion.Instance);
     ClientReceipt(Response);
 }
 
@@ -161,6 +184,8 @@ void UGHJourney::FinishOrder()
     SetOperating(false);
     Journal.Order = EGHOrder::Ready;
     ++Journal.Revision;
+    UE_LOG(LogTemp, Display, TEXT("Journey ready owner=%s order=%d revision=%d definition=%d"),
+        *GetOwner()->GetName(), Journal.OrderId, Journal.Revision, Journal.OrderDefinitionId);
     GetOwner()->ForceNetUpdate();
 }
 
@@ -175,6 +200,7 @@ void UGHJourney::MillLost()
     Journal.Mill = nullptr;
     bAtMill = false;
     if (Journal.Revision < MAX_int32) ++Journal.Revision;
+    Journal.FacilityChanged = Journal.Revision;
     GetOwner()->ForceNetUpdate();
 }
 

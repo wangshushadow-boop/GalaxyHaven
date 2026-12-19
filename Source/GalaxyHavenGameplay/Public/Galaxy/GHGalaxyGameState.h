@@ -4,6 +4,7 @@
 #include "GameFramework/GameStateBase.h"
 #include "Building/GHHomeBuilding.h"
 #include "Building/GHBuildingImpact.h"
+#include "Journey/GHJourneyCatalog.h"
 #include "GHGalaxyGameState.generated.h"
 
 class AGHHomeScene;
@@ -181,6 +182,7 @@ class GALAXYHAVENGAMEPLAY_API AGHGalaxyGameState : public AGameStateBase
 public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     const FGHGalaxyChart& GetChart() const { return Chart; }
+    const FGHJourneyCatalog& GetJourneyCatalog() const { return JourneyCatalog; }
     const TOptional<FGHChartPlanet>& GetLocalHome() const { return LocalHome; }
     TSharedPtr<const GH::Planet::FHomeTerrain> GetHomeTerrain() const { return HomeTerrain; }
     const TArray<GH::Building::FPiece>& GetHomePieces() const { return HomePieces; }
@@ -290,4 +292,6 @@ private:
 
     UPROPERTY(ReplicatedUsing=OnRep_Chart)
     FGHGalaxyChart Chart;
+    UPROPERTY(Replicated)
+    FGHJourneyCatalog JourneyCatalog;
 };

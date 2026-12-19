@@ -1,4 +1,4 @@
-#include "Journey/GHJourneyPlans.h"
+#include "Journey/GHJourneyRules.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
@@ -40,8 +40,10 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
         Bag.Chest.Init(0,ResourceCount);
         Bag.Layout.Initialize(Bag.Bag);
         Bag.Revision = 1;
+        FGHJourneyCatalog Catalog;
+        TestTrue(TEXT("加载测试世界目录"), BuildCatalog(GetDefault<UGHJourneySettings>()->Entries, Catalog).IsEmpty());
         int64 Balance = 100;
-        TestTrue(TEXT("只扣当前报价"),Exchange(A::BuyMetal,Bag,Balance,World) == EGHResult::Success &&
+        TestTrue(TEXT("只扣当前报价"),Exchange(ResolveDefinition(A::BuyMetal, 0, Catalog), Bag, Balance, World) == EGHResult::Success &&
             Balance == (bLive ? 82 : 85) && Bag.Quantity(Metal) == 1);
         FGHJournal State;
         TestTrue(TEXT("接单"),Advance(A::Accept,State,World) == EGHResult::Success);

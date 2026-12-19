@@ -12,6 +12,7 @@ void AGHGalaxyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AGHGalaxyGameState, Chart);
+    DOREPLIFETIME(AGHGalaxyGameState, JourneyCatalog);
 }
 
 double AGHGalaxyGameState::GetBlastRadius() const
@@ -30,6 +31,17 @@ void AGHGalaxyGameState::PublishChart()
         return;
     }
 
+    // 新世界启动时装载一次。目录不可用时保留星球、移动与战斗。
+    const FString CatalogError = GH::Journey::LoadCatalog(JourneyCatalog);
+    if (!CatalogError.IsEmpty())
+    {
+        UE_LOG(LogTemp, Error, TEXT("营地目录加载失败 %s"), *CatalogError);
+    }
+    else
+    {
+        JourneyCatalog.CaptureValues(GetWorld());
+        UE_LOG(LogTemp, Display, TEXT("Journey catalog version=%d entries=%d"), JourneyCatalog.Version, JourneyCatalog.Entries.Num());
+    }
     const auto* Galaxy = GetWorld()->GetSubsystem<UGHGalaxySubsystem>();
     const auto* Map = Galaxy ? Galaxy->GetPublicMap() : nullptr;
     CloseHome();
@@ -185,6 +197,12 @@ void AGHGalaxyGameState::OnRep_Chart()
             // 权威物理在后续仿真步直接使用配置字段，避免在每次物理接触时查表。
             Store->Changed.AddWeakLambda(this, [this, Store](EGHParam Id)
             {
+                if (JourneyCatalog.Version && (JourneyCatalog.TradeRevision != Store->Revision(EGHParam::BuyMetalPrice) ||
+                    JourneyCatalog.RecipeRevision != Store->Revision(EGHParam::OrderWood)))
+                {
+                    JourneyCatalog.CaptureValues(GetWorld());
+                    ForceNetUpdate();
+                }
                 switch (Id)
                 {
                 case EGHParam::BlastSpeed: BlastSpeed = Store->Get(Id); break;

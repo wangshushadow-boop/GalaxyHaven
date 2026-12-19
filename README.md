@@ -506,6 +506,23 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 
 [服务端裁决](Source/GalaxyHavenServer/Private/Journey/GHJourneyService.cpp)按玩家缓存最近 32 次操作结果，重放原请求不会再次扣料。采集点、设施与训练兽状态公开，钱包、工单和个人奖励只发给本人。重复请求、对同一工单再次领取、超出回执窗口分别检查。当前不含跨进程存档、旅途切服、购星、玩家市场或离线生产。
 
+#### 增加营地商品和配方
+
+在 [DefaultGame.ini](Config/DefaultGame.ini) 的 `[/Script/GalaxyHavenGameplay.GHJourneySettings]` 段末尾追加以下两行，重启专服。客户端从当前世界获取目录，按 **J** 可以看到新按钮。不要同时启用下方的测试配置，否则会产生重复编号。
+
+```ini
+.Entries=1091|50|On|Buy|Camp|买入木板|Plank|1|7
+.Entries=2091|20|On|Work|Mill|批量锯木|Plank|2|2000|Wood=3
+```
+
+- 前六项依次为唯一正整数 ID、显示顺序、开关（`On` 或 `Off`）、操作、站点和名称。同一站点顺序相同时按 ID 排列。保留原六个 ID 供旧操作使用。
+- `Buy` 与 `Sell` 在 `Camp` 交易，后三项为材料、每次数量和单价。例中出售 2 金属得到 20 星币，再买 1 木板剩 13 星币。
+- `Work` 在 `Mill` 加工，后四项为产物、产量、时长（毫秒）和用料。例中扣 3 木材，2 秒后领 2 木板。`Craft` 在 `Portable` 即时制作，时长填 `-`。当前支持木材加工木板和制作勘探背包。新物品种类、其他加工方式需要补执行代码。
+- 数值可按现有六行使用对应的 F10 参数键。专服把当前数值和报价版本一起下发，未开启调试的客户端也使用专服报价。开工时保存实际投入、产出与时长，后续调参只影响新单。
+- 若日志报告重复 ID、固定编号用途改变、未知材料、站点或数值键错误，按字段修复整批配置再重启。首次加载失败时交易和制作不可用，移动与战斗仍可使用。
+
+使用仓库默认配置运行 `python Tests/verify_journey.py Server Catalog CatalogReject CatalogLateJoin JourneyIsolation`。脚本仅给目录联机用例的专服加 `-GHJourneyCatalogTest`，从 [测试数据](Tests/JourneyCatalog.txt) 追加上述两项。客户端不需要安装测试数据。普通专服仍提供六项默认内容。
+
 ### 动作与训练兽
 
 动作规则参考 gamekit 的 Action 模块，由 GameTools 的 `GameTools::Action` 提供纯 C++20 接口。GalaxyHaven 中 P0 统一动作准入与打断，P1 管理时间窗口、输入缓存、客户端预测与服务端校正，P2 接入连击、蓄力、骑乘和训练兽 AI。技能消耗与冷却继续由 GAS 管理。
@@ -706,7 +723,11 @@ MultiHit=(Power=25)
 
 [workspace.py](Scripts/workspace.py) 顶部的 `Win64` 和 `Linux` 各自维护工具链版本、编译参数和引擎入口。两个平台共用 `build_tools` 和 `build_target`。缓存按平台与工具链分开，只有测试通过才安装到 `BuildArtifacts/`。
 
-[GameTools.Build.cs](Source/ThirdParty/GameTools/GameTools.Build.cs) 负责选择目标平台的头文件和静态库。构建脚本显式启用全部 15 项规则，UE 只链接一个聚合静态库。开发时使用配套的 GameTools 工作树，正式发布前按下面的版本流程更新依赖锁。含服务端的目标首次编译时校验并解压 Random123 v1.14.0 到 BuildArtifacts，缓存 ZIP 在离线重建时仍会校验。仅 Client 和 tools 不下载该库。编辑器自动化测试 `GalaxyHaven.GameTools.InventoryTransfer` 与 `GalaxyHaven.GameTools.Space` 分别检查背包规则和坐标转换。[依赖锁](dependencies.yaml)固定 GameTools `f1b69f810182b167e062e6b248ba282f1568210b`，包含营地与动作规则。当前战斗接入还需要本地 GameTools 的 `combat/strike.hpp`、`combat/contact.hpp` 和 `combat/hit_window.hpp`，此锁定版本尚不含这些接口。推送配套 GameTools 提交并更新依赖锁后，指定对应的干净检出作为 `GAMETOOLS_ROOT`，依次执行 `python Scripts/workspace.py build tools --locked` 和 `python Scripts/workspace.py build editor --locked`。
+[GameTools.Build.cs](Source/ThirdParty/GameTools/GameTools.Build.cs) 负责选择目标平台的头文件和静态库。构建脚本显式启用全部 15 项规则，UE 只链接一个聚合静态库。开发时使用配套的 GameTools 工作树，正式发布前按下面的版本流程更新依赖锁。含服务端的目标首次编译时校验并解压 Random123 v1.14.0 到 BuildArtifacts，缓存 ZIP 在离线重建时仍会校验。仅 Client 和 tools 不下载该库。编辑器自动化测试 `GalaxyHaven.GameTools.InventoryTransfer` 与 `GalaxyHaven.GameTools.Space` 分别检查背包规则和坐标转换。
+
+`build tools` 会从正式与测试源码收集引用，核对本次安装清单和磁盘文件。若发现缺失，按日志核对锁定提交、实际提交与安装目录。即使旧文件仍在磁盘，也必须由本次安装提供。CTest 的 `GalaxyHaven.GameTools.InstalledAPI` 还会链接并调用战斗、建造、支撑和体素接口。
+
+[依赖锁](dependencies.yaml) 中的 `f1b69f8` 缺少以上四个模块中游戏引用的 12 个头文件。当前开发可使用包含 `aa47647` 的配套本地副本。正式发布需先确认配套提交可从声明的远端取得，更新锁并指定对应的干净检出作为 `GAMETOOLS_ROOT`，依次执行 `python Scripts/workspace.py build tools --locked` 和 `python Scripts/workspace.py build all --locked`。
 
 ### 空间数据转换
 

@@ -114,7 +114,26 @@ def prepare_tools(config, locked, setup):
     return path
 
 
-def build_tools(path, host, unreal):
+def check_tools_install(path, install, manifest, revision):
+    # 本次 CMake 安装清单使用完整路径。目录里可能还留有上次安装的旧文件。
+    installed = {Path(line).as_posix() for line in manifest.read_text(encoding="utf-8").splitlines()}
+    include = re.compile(r'^\s*#\s*include\s*[<"](gametools/[^>"]+)[>"]', re.MULTILINE)
+    missing = []
+    sources = (file for tree in ("Source", "Tests") for file in (ROOT / tree).rglob("*"))
+    for source in sorted(sources):
+        if source.suffix.lower() not in (".cpp", ".h", ".hpp", ".inl", ".cxx", ".cc") or not source.is_file():
+            continue
+        for header in include.findall(source.read_text(encoding="utf-8-sig")):
+            file = install / "include" / header
+            if file.as_posix() not in installed or not file.is_file():
+                missing.append(f"  {source.relative_to(ROOT).as_posix()} -> {header}")
+    if missing:
+        head = git(path, "rev-parse", "HEAD")
+        raise ValueError(f"GameTools 本次安装缺少以下头文件，锁定 {revision}，实际 {head}，"
+                         f"安装目录 {install}\n" + "\n".join(missing))
+
+
+def build_tools(path, host, unreal, revision):
     options = host.cmake_options(unreal)
     # CMake 只在首次配置时读取部分环境参数。按源码、SDK 参数和环境隔离缓存。
     env = {name: os.environ.get(name, "") for name in (
@@ -139,8 +158,10 @@ def build_tools(path, host, unreal):
                    "-DGAMETOOLS_BUILD_QUEST=ON", "-DGAMETOOLS_BUILD_ECONOMY=ON",
                    "-DGAMETOOLS_BUILD_LOOT=ON", "-DGAMETOOLS_BUILD_ACTION=ON")
     run("cmake", "--install", build, "--config", TOOLS_CONFIG, "--prefix", install)
-    # 用游戏实际链接的安装产物验证库存和星图，不依赖编辑器。
-    build_and_test(ROOT / "Tests", build / "GameTests", f"-DGAMETOOLS_INSTALL={install}")
+    check_tools_install(path, install, build / "install_manifest.txt", revision)
+    # 让 CMake 的缓存也指向这次安装的聚合库，提前验证 UE 用到的接口。
+    build_and_test(ROOT / "Tests", build / "GameTests", f"-DGAMETOOLS_INSTALL={install}",
+                   f"-DGameTools_DIR={install / 'lib/cmake/GameTools'}")
     return build / "GameTests"
 
 
@@ -396,7 +417,7 @@ def main():
         prepare_noise()
         print("GameTools 和 FastNoiseLite 就绪。UE 源码路径", unreal)
         return
-    binaries = build_tools(tools, host, unreal)
+    binaries = build_tools(tools, host, unreal, config["gametools"]["revision"])
     if args.action == "galaxy":
         export_galaxy(binaries, host, args.seed, args.homes)
         return

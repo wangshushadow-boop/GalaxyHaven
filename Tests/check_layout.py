@@ -1,5 +1,7 @@
 """无需 UE 即可检查模块、构建目标和依赖锁的基本一致性。"""
 import argparse
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -42,6 +44,58 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(config["unreal"]["path"], "../UnrealEngine")
         self.assertFalse((ROOT / ".gitmodules").exists())
         self.assertTrue((SOURCE / "ThirdParty/GameTools/GameTools.Build.cs").is_file())
+
+
+class ToolsDependencyTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.tools = self.root / "GameTools"
+        (self.tools / ".git").mkdir(parents=True)
+        (self.tools / "CMakeLists.txt").touch()
+        self.config = {"path": str(self.tools), "revision": "a" * 40, "build_type": "static"}
+        self.install = self.root / "install"
+        self.manifest = self.root / "install_manifest.txt"
+        self.source = self.root / "Source"
+        self.source.mkdir()
+
+    def test_lock(self):
+        with patch.dict(os.environ, GAMETOOLS_ROOT=str(self.tools)), redirect_stdout(StringIO()):
+            with self.assertRaisesRegex(ValueError, "完整提交号"):
+                workspace.prepare_tools(dict(self.config, revision="abc"), True, False)
+            for head, dirty in (("b" * 40, ""), ("a" * 40, " M README.md")):
+                with patch.object(workspace, "git", side_effect=[head, dirty]), \
+                     self.assertRaisesRegex(ValueError, "锁定模式"):
+                    workspace.prepare_tools(self.config, True, False)
+                with patch.object(workspace, "git", side_effect=[head, dirty]), redirect_stderr(StringIO()) as err:
+                    self.assertEqual(workspace.prepare_tools(self.config, False, False), self.tools)
+                    self.assertIn("开发模式", err.getvalue())
+            with patch.object(workspace, "git", side_effect=["a" * 40, ""]):
+                self.assertEqual(workspace.prepare_tools(self.config, True, False), self.tools)
+
+    def test_installed_headers(self):
+        (self.source / "Attack.cpp").write_text('#include <gametools/combat/hit_window.hpp>\n')
+        (self.source / "Tests").mkdir()
+        (self.source / "Tests/Check.h").write_text('  # include "gametools/voxel/footprint.hpp"\n')
+        (self.root / "Tests").mkdir()
+        (self.root / "Tests/Consumer.cpp").write_text('#include <gametools/combat/hit_window.hpp>\n')
+        hit = self.install / "include/gametools/combat/hit_window.hpp"
+        area = self.install / "include/gametools/voxel/footprint.hpp"
+        hit.parent.mkdir(parents=True)
+        area.parent.mkdir(parents=True)
+        # 旧头文件仍在磁盘，新头文件只在清单。两种缺口都应报告。
+        hit.touch()
+        self.manifest.write_text(f"{area.as_posix()}\n", encoding="utf-8")
+        with patch.object(workspace, "ROOT", self.root), patch.object(workspace, "git", return_value="b" * 40):
+            with self.assertRaises(ValueError) as failure:
+                workspace.check_tools_install(self.tools, self.install, self.manifest, self.config["revision"])
+            for detail in ("Attack.cpp", "Tests/Check.h", "Tests/Consumer.cpp", "hit_window.hpp", "footprint.hpp",
+                           self.config["revision"], "b" * 40, str(self.install)):
+                self.assertIn(detail, str(failure.exception))
+            self.manifest.write_text(f"{area.as_posix()}\n{hit}\n", encoding="utf-8")
+            area.touch()
+            workspace.check_tools_install(self.tools, self.install, self.manifest, self.config["revision"])
 
 
 class WorkspaceTest(unittest.TestCase):
@@ -167,27 +221,29 @@ class WorkspaceTest(unittest.TestCase):
         with patch.object(Path, "is_file", return_value=True), \
              patch("subprocess.check_output", return_value="clang version 20.1.2"), \
              self.assertRaisesRegex(ValueError, "Clang 20.1.8"):
-            workspace.build_tools(ROOT, workspace.Linux, ROOT)
+            workspace.build_tools(ROOT, workspace.Linux, ROOT, "a" * 40)
         run.assert_not_called()
 
+    @patch.object(workspace, "check_tools_install")
     @patch.object(workspace, "run")
-    def test_tools_cache(self, run):
+    def test_tools_cache(self, run, check):
         def cache(flags):
             with patch.dict(os.environ, CXXFLAGS=flags):
                 run.reset_mock()
-                workspace.build_tools(ROOT, workspace.Win64, ROOT)
+                workspace.build_tools(ROOT, workspace.Win64, ROOT, "a" * 40)
                 return run.call_args_list[0].args[4]
 
         initial = cache("/DFIRST")
         self.assertNotEqual(initial, cache("/DSECOND"))
         self.assertEqual(initial, cache("/DFIRST"))
 
+    @patch.object(workspace, "check_tools_install")
     @patch.object(workspace, "run")
-    def test_shared_build_steps(self, run):
+    def test_shared_build_steps(self, run, check):
         for host in (workspace.Win64, workspace.Linux):
             run.reset_mock()
             with patch.object(host, "cmake_options", return_value=["-DTEST_OPTION=ON"]):
-                workspace.build_tools(ROOT, host, ROOT)
+                workspace.build_tools(ROOT, host, ROOT, "a" * 40)
             configure, build, test, install, game, game_build, game_test = [call.args for call in run.call_args_list]
             self.assertIn("-DTEST_OPTION=ON", configure)
             self.assertIn("-DGAMETOOLS_BUILD_INVENTORY=ON", configure)
@@ -203,6 +259,7 @@ class WorkspaceTest(unittest.TestCase):
             self.assertEqual(build[2], test[2])
             self.assertEqual(build[2], install[2])
             self.assertEqual(install[-1], ROOT / "BuildArtifacts/GameTools" / host.name)
+            check.assert_called_with(ROOT, install[-1], build[2] / "install_manifest.txt", "a" * 40)
             self.assertIn("-DTEST_OPTION=ON", game)
             self.assertIn(f"-DGAMETOOLS_INSTALL={install[-1]}", game)
             self.assertEqual(game_build[2], game_test[2])
