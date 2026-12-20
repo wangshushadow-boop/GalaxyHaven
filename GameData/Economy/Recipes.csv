@@ -4,3 +4,10 @@ CraftSurveyPack,2002,10,On,Craft,Portable,制作勘探背包,SurveyPack,1,-,随�
 FireRedBrick,2003,30,On,Work,8002,烧制红砖,Brick,2,4000,砖窑用木材作燃料，将泥土烧成两份砖块
 SmeltIron,2004,40,On,Work,8003,冶炼铁矿,Metal,1,5000,在熔炉内把铁矿炼成通用金属
 SmeltCopper,2005,50,On,Work,8003,冶炼铜矿,Metal,1,4500,在熔炉内把铜矿炼成通用金属
+SawTimberBatch,2006,60,On,Work,8001,批量制板,Plank,3,7000,自建锯木厂加工一面榫接木板墙的板材
+FireBrickBatch,2007,70,On,Work,8002,整窑烧砖,Brick,4,7500,砖窑连续烧制两面红砖墙的砖料
+SiftStone,2008,80,On,Work,8004,筛取石材,Stone,2,4000,筛石场从泥土中挑出两份可用石材
+WashIron,2009,90,On,Work,8005,分选铁矿,IronOre,2,6500,选矿棚从混合砂石中分出铁矿
+WashCopper,2010,100,On,Work,8005,分选铜矿,CopperOre,2,7000,选矿棚分选一面包铜木墙所需的铜矿
+ReclaimWood,2011,110,On,Work,8006,木板改料,Wood,1,1800,拆解背包中的多余木板，回收木材
+CrushBricks,2012,120,On,Work,8006,碎砖回填,Soil,3,2500,粉碎背包中的砖块作为回填料

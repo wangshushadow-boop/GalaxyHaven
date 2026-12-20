@@ -7,3 +7,6 @@ BuyWood,1005,60,On,Buy,Camp,买入木材,Wood,1,4,建厂或生产缺少燃料时
 BuySoil,1006,70,On,Buy,Camp,买入泥土,Soil,2,2,每次购买一炉红砖所需的泥土
 BuyIronOre,1007,80,On,Buy,Camp,买入铁矿,IronOre,2,6,每次购买一炉冶炼所需的铁矿
 SellPlank,1008,90,On,Sell,Camp,出售木板,Plank,1,5,将多余的锯木产物换成星币
+BuyStoneBundle,1009,100,On,Buy,Camp,买入石材,Stone,2,4,每次两份，用于砌墙和搭建选矿棚
+BuyCopperOre,1010,110,On,Buy,Camp,买入铜矿,CopperOre,2,6,购入一面包铜木墙所需的原矿
+BuySinglePlank,1011,120,On,Buy,Camp,补购木板,Plank,1,9,缺少板材时可以直接在营地补购

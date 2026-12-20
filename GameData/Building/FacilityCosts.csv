@@ -4,3 +4,11 @@ BrickKiln_Wood,8002,Wood,3,搭建砖窑所需的木架
 BrickKiln_Metal,8002,Metal,1,制作窑门所需的金属
 Smelter_Wood,8003,Wood,4,搭建熔炉所需的支架
 Smelter_Brick,8003,Brick,2,砌筑炉膛所需的砖块，可购买或在砖窑烧制
+GravelYard_Wood,8004,Wood,3,筛石场的木制框架
+GravelYard_Metal,8004,Metal,1,制作筛网
+OreWash_Plank,8005,Plank,2,搭建选矿槽
+OreWash_Stone,8005,Stone,2,砌筑分选池底座
+OreWash_Metal,8005,Metal,1,安装分选网
+SalvageShop_Wood,8006,Wood,2,支撑拆料工作台
+SalvageShop_Brick,8006,Brick,2,砌筑拆料台基础
+SalvageShop_Metal,8006,Metal,1,安装拆料夹具

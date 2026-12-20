@@ -8,3 +8,13 @@ SmeltIron_IronOre,2004,IronOre,2,铁矿冶炼的矿石投入
 SmeltIron_Wood,2004,Wood,1,铁矿冶炼的燃料
 SmeltCopper_CopperOre,2005,CopperOre,2,铜矿冶炼的矿石投入
 SmeltCopper_Wood,2005,Wood,1,铜矿冶炼的燃料
+SawTimberBatch_Wood,2006,Wood,4,批量制板共用一批原木
+FireBrickBatch_Soil,2007,Soil,4,整窑共用四份泥坯
+FireBrickBatch_Wood,2007,Wood,1,整窑共用一份燃料
+SiftStone_Soil,2008,Soil,4,筛石场待筛分的砂土
+WashIron_Stone,2009,Stone,3,分选铁矿需要的原石
+WashIron_Soil,2009,Soil,1,混入含铁砂土
+WashCopper_Stone,2010,Stone,3,分选铜矿需要的原石
+WashCopper_Wood,2010,Wood,1,洗矿槽的木质滤料
+ReclaimWood_Plank,2011,Plank,1,拆成短木材的板料
+CrushBricks_Brick,2012,Brick,2,粉碎两份砖料

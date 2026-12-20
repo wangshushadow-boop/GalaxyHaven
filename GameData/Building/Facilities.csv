@@ -2,3 +2,6 @@ Name,Id,SortOrder,Enabled,Station,Label,Behavior,Comment
 Sawmill,8001,10,On,Foundation,锯木厂,Mill,在空地基上建造，供玩家在厂内加工木板
 BrickKiln,8002,30,On,Foundation,砖窑,Mill,建在地基上，用于烧制红砖
 Smelter,8003,40,On,Foundation,熔炉,Mill,建在地基上，可接铁矿和铜矿两种冶炼工单
+GravelYard,8004,50,On,Foundation,筛石场,Mill,把采集的泥土筛分为加固墙体所需的石材
+OreWash,8005,60,On,Foundation,选矿棚,Mill,用石材搭配不同辅料，分选铁矿或铜矿
+SalvageShop,8006,70,On,Foundation,拆料工坊,Mill,将背包里多余的木板或砖块拆成原料
