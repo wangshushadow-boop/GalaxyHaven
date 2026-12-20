@@ -3,3 +3,7 @@ SellWood,1002,10,On,Sell,Camp,出售木材,Wood,Economy.SellWoodCount,Economy.Se
 SellMetal,1001,20,On,Sell,Camp,出售金属,Metal,Economy.SellMetalCount,Economy.SellMetalPrice,在营地按批出售金属换取星币
 BuyBrick,1003,30,On,Buy,Camp,买入砖块,Brick,1,Economy.BuyBrickPrice,在营地花费星币购买一份砖块
 BuyMetal,1004,40,On,Buy,Camp,买入金属,Metal,1,Economy.BuyMetalPrice,在营地补购制作勘探背包所需的金属
+BuyWood,1005,60,On,Buy,Camp,买入木材,Wood,1,4,建厂或生产缺少燃料时可在营地补购
+BuySoil,1006,70,On,Buy,Camp,买入泥土,Soil,2,2,每次购买一炉红砖所需的泥土
+BuyIronOre,1007,80,On,Buy,Camp,买入铁矿,IronOre,2,6,每次购买一炉冶炼所需的铁矿
+SellPlank,1008,90,On,Sell,Camp,出售木板,Plank,1,5,将多余的锯木产物换成星币

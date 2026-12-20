@@ -1,2 +1,4 @@
 Name,Id,Behavior,Label,Health,Power,RespawnMs,TableId,Comment
 Monster_6001,6001,Training,训练兽,Training.MaxHealth,Combat.CounterPower,Training.RespawnMs,7001,林地清障的狩猎目标，击败后按配置计时刷新
+Monster_6002,6002,Training,掘土兽,80,7,6000,7002,窑场驱兽的目标，掉落烧砖和建造材料
+Monster_6003,6003,Training,铁背兽,180,16,12000,7003,矿道守卫的目标，反击较强并掉落矿物

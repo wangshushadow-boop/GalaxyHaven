@@ -1,3 +1,6 @@
 Name,Id,SortOrder,Enabled,Kind,Station,Label,Product,Quantity,DurationMs,Comment
 SawPlank,2001,10,On,Work,Mill,加工木板,Plank,Crafting.OrderPlanks,Crafting.OrderDurationMs,开工时扣除木材并锁定产量，完工后领取木板
 CraftSurveyPack,2002,10,On,Craft,Portable,制作勘探背包,SurveyPack,1,-,随身消耗木板和金属制作扩容背包
+FireRedBrick,2003,30,On,Work,8002,烧制红砖,Brick,2,4000,砖窑用木材作燃料，将泥土烧成两份砖块
+SmeltIron,2004,40,On,Work,8003,冶炼铁矿,Metal,1,5000,在熔炉内把铁矿炼成通用金属
+SmeltCopper,2005,50,On,Work,8003,冶炼铜矿,Metal,1,4500,在熔炉内把铜矿炼成通用金属

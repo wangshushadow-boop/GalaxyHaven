@@ -1,2 +1,4 @@
 Name,Id,Enabled,Behavior,Label,Comment
 StoneWall,9001,On,StoneWall,石墙,消耗石材加固已有墙体
+RedBrickWall,9002,On,StoneWall,红砖墙,用砖块加固现有墙体，沿用石墙的结构规则
+IronBrickWall,9003,On,StoneWall,包铁砖墙,用金属和砖块加固现有墙体，沿用石墙的结构规则

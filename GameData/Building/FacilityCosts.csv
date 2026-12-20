@@ -1,2 +1,6 @@
 Name,OwnerId,Material,Quantity,Comment
 Sawmill_Wood,8001,Wood,Crafting.MillWood,建造一座锯木厂所需的木材
+BrickKiln_Wood,8002,Wood,3,搭建砖窑所需的木架
+BrickKiln_Metal,8002,Metal,1,制作窑门所需的金属
+Smelter_Wood,8003,Wood,4,搭建熔炉所需的支架
+Smelter_Brick,8003,Brick,2,砌筑炉膛所需的砖块，可购买或在砖窑烧制

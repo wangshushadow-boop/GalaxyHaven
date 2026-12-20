@@ -1,2 +1,4 @@
 Name,Id,Enabled,Behavior,Label,LearnPrice,CostId,CooldownId,DurationMs,Speed,Comment
 Skill_3001,3001,On,Dash,疾步,Journey.LearnPrice,4001,4002,Dash.DurationMs,Dash.SpeedCmS,在营地付费学习，站在地面时可消耗体力冲刺
+Skill_3002,3002,On,Dash,碎步,6,4003,4004,150,1300,消耗较少体力的短距离位移，适合调整近战站位
+Skill_3003,3003,On,Dash,奔袭,20,4005,4006,350,1900,长距离冲刺，适合快速接近目标

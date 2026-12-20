@@ -1,2 +1,4 @@
 Name,Id,SortOrder,Enabled,Station,Label,Behavior,Comment
 Sawmill,8001,10,On,Foundation,锯木厂,Mill,在空地基上建造，供玩家在厂内加工木板
+BrickKiln,8002,30,On,Foundation,砖窑,Mill,建在地基上，用于烧制红砖
+Smelter,8003,40,On,Foundation,熔炉,Mill,建在地基上，可接铁矿和铜矿两种冶炼工单

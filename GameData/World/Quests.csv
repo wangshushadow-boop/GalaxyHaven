@@ -1,2 +1,4 @@
 Name,Id,Enabled,Behavior,Label,MonsterId,Target,Reward,Comment
 Quest_5001,5001,On,Defeat,林地清障,6001,Quest.QuestTarget,Quest.QuestReward,击败指定数量的训练兽后交单领取星币
+Quest_5002,5002,On,Defeat,窑场驱兽,6002,2,120,击败两只掘土兽后交单领取星币
+Quest_5003,5003,On,Defeat,矿道守卫,6003,1,160,击败一只铁背兽后交单领取星币

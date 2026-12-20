@@ -22,3 +22,5 @@ Item_33,33,砖块,Bag,-,-,-,false,可在营地购买的建造材料
 Item_34,34,勘探背包,Pack,-,-,-,false,用木板和金属制作，穿戴后增加可用背包格
 Item_40,40,骑士长剑,Hand,Sword,KnightSword,KnightSword,true,初始近战武器，轻击和重击均支持连招
 Item_41,41,长弓,Hand,Bow,-,LongBow,true,初始远程武器，使用长弓外观
+Item_140,140,巡林短剑,Hand,Sword,RangerBlade,RangerBlade,true,初始配发的短剑，适合近距离横扫
+Item_141,141,矿卫重剑,Hand,Sword,MineGuardBlade,MineGuardBlade,false,备用长刃，攻击距离较远，默认不随初始装备发放

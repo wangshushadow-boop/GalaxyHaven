@@ -2,3 +2,9 @@ Name,TableId,SortOrder,Material,Amount,Weight,Comment
 Loot_7001_1,7001,1,Metal,1,Loot.LootOne,训练兽掉落一份金属的抽取权重
 Loot_7001_2,7001,2,Metal,2,Loot.LootTwo,训练兽掉落两份金属的抽取权重
 Loot_7001_3,7001,3,Metal,3,Loot.LootThree,训练兽掉落三份金属的抽取权重
+Loot_7002_1,7002,1,Soil,2,5,掘土兽常见掉落，可供砖窑烧制一炉红砖
+Loot_7002_2,7002,2,Stone,2,3,掘土兽掉落的石墙加固材料
+Loot_7002_3,7002,3,Brick,1,2,掘土兽偶尔掉落成品砖块
+Loot_7003_1,7003,1,IronOre,2,5,铁背兽常见掉落，可供熔炉冶炼一炉铁矿
+Loot_7003_2,7003,2,CopperOre,2,3,铁背兽掉落的铜矿，可供熔炉冶炼
+Loot_7003_3,7003,3,Metal,1,2,铁背兽偶尔掉落可直接使用的金属

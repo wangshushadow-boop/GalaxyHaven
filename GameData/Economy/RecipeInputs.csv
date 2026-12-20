@@ -2,3 +2,9 @@ Name,OwnerId,Material,Quantity,Comment
 SawPlank_Wood,2001,Wood,Crafting.OrderWood,每笔锯木工单开工时扣除的木材
 SurveyPack_Plank,2002,Plank,Crafting.GearPlank,制作勘探背包需要的木板，可在锯木厂加工
 SurveyPack_Metal,2002,Metal,Crafting.GearMetal,制作勘探背包需要的金属，可采集或在营地购买
+FireRedBrick_Soil,2003,Soil,2,烧制一炉红砖的泥坯原料
+FireRedBrick_Wood,2003,Wood,1,烧制一炉红砖的燃料
+SmeltIron_IronOre,2004,IronOre,2,铁矿冶炼的矿石投入
+SmeltIron_Wood,2004,Wood,1,铁矿冶炼的燃料
+SmeltCopper_CopperOre,2005,CopperOre,2,铜矿冶炼的矿石投入
+SmeltCopper_Wood,2005,Wood,1,铜矿冶炼的燃料

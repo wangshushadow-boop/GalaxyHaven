@@ -1,3 +1,7 @@
 Name,Id,Kind,Value,Comment
 Effect_4001,4001,StaminaCost,Dash.Cost,每次施放疾步扣除的体力
 Effect_4002,4002,Cooldown,Dash.CooldownMs,两次疾步之间的冷却时间，单位为毫秒
+Effect_4003,4003,StaminaCost,12,碎步每次施放消耗的体力
+Effect_4004,4004,Cooldown,1200,碎步冷却时间，单位为毫秒
+Effect_4005,4005,StaminaCost,40,奔袭每次施放消耗的体力
+Effect_4006,4006,Cooldown,4500,奔袭冷却时间，单位为毫秒

@@ -30,7 +30,7 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     const auto* Default = Catalog.Find(DefaultQuest);
     const auto* Beast = Catalog.FindMonster(DefaultMonster);
     const auto* Table = Catalog.FindTable(7001);
-    if (!TestTrue(TEXT("默认委托关联原训练兽和金属表"), Catalog.Version > 0 && Catalog.Entries.Num() == 1 &&
+    if (!TestTrue(TEXT("默认委托关联原训练兽和金属表"), Catalog.Version > 0 &&
         Default && Default->MonsterId == DefaultMonster && Default->Target == 1 && Default->Reward == 100 &&
         Beast && Beast->Health == 120 && Beast->Power == 12 && Beast->RespawnMs == 8000 &&
         Beast->TableId == 7001 && Table && Table->Version > 0 && Table->TotalWeight() == 10)) return false;
@@ -42,13 +42,16 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     }
     TestNull(TEXT("票号越界不发奖"), Table->Draw(10));
     const int32 DefaultVersion = Catalog.Version;
+    const int32 Expected = Catalog.Entries.Num() + 1;
+    const int32 QuestCount = Rows.Quests.Num(), MonsterCount = Rows.Monsters.Num();
+    const int32 TableCount = Rows.Tables.Num(), EntryCount = Rows.Entries.Num();
     if (const auto Error = Rows.Read(true); !Error.IsEmpty())
     {
         AddError(Error);
         return false;
     }
-    if (!TestTrue(TEXT("变体表合并"), Rows.Quests.Num() == 2 && Rows.Monsters.Num() == 2 &&
-        Rows.Tables.Num() == 2 && Rows.Entries.Num() == 4)) return false;
+    if (!TestTrue(TEXT("变体表合并"), Rows.Quests.Num() == QuestCount + 1 && Rows.Monsters.Num() == MonsterCount + 1 &&
+        Rows.Tables.Num() == TableCount + 1 && Rows.Entries.Num() == EntryCount + 1)) return false;
     auto Disabled = Rows.Quests.Last();
     Disabled.Id = 5092;
     Disabled.Enabled = TEXT("Off");
@@ -83,18 +86,18 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     const auto* Extra = Catalog.Find(5091);
     const auto* Monster = Catalog.FindMonster(6091);
     const auto* Fixed = Catalog.FindTable(7091);
-    if (!TestTrue(TEXT("停用委托不可见，零权重行不抽中"), Catalog.Entries.Num() == 2 && !Catalog.Find(5092) &&
+    if (!TestTrue(TEXT("停用委托不可见，零权重行不抽中"), Catalog.Entries.Num() == Expected && !Catalog.Find(5092) &&
         Extra && Extra->MonsterId == 6091 && Monster && Monster->TableId == 7091 &&
         Fixed && Fixed->Draw(0) && Fixed->Draw(0)->Material == Brick && Fixed->Draw(0)->Amount == 2)) return false;
 
-    const auto Invalid = [this, &Rows, &Catalog, Version](const TCHAR* Field, auto Mutate)
+    const auto Invalid = [this, &Rows, &Catalog, Version, Expected](const TCHAR* Field, auto Mutate)
     {
         auto Bad = Rows;
         Mutate(Bad);
         const FString Error = BuildCatalog(Bad, Catalog);
         TestTrue(*FString::Printf(TEXT("拒绝错误配置并保留旧目录 %s"), Field),
             Error.Contains(TEXT("World/")) && Error.Contains(TEXT(".csv ")) && Error.Contains(Field) &&
-            Catalog.Version == Version && Catalog.Entries.Num() == 2 && Catalog.Find(5091) && Catalog.FindTable(7091));
+            Catalog.Version == Version && Catalog.Entries.Num() == Expected && Catalog.Find(5091) && Catalog.FindTable(7091));
     };
     Invalid(TEXT("字段 Id"), [](auto& Bad){ Bad.Tables.Last().Id = 0; });
     Invalid(TEXT("字段 Id"), [](auto& Bad){ Bad.Tables.Last().Id = MIN_int32; });
@@ -115,10 +118,10 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     Invalid(TEXT("SortOrder"), [](auto& Bad){ Bad.Entries.Last().SortOrder = 0; });
     Invalid(TEXT("SortOrder"), [](auto& Bad){ Bad.Entries[0].SortOrder = Bad.Entries[1].SortOrder; });
     Invalid(TEXT("Material"), [](auto& Bad){ Bad.Entries.Last().Material = TEXT("Bow"); });
-    Invalid(TEXT("Amount"), [](auto& Bad){ Bad.Entries[4].Amount = 11; });
+    Invalid(TEXT("Amount"), [EntryCount](auto& Bad){ Bad.Entries[EntryCount + 1].Amount = 11; });
     Invalid(TEXT("Weight"), [](auto& Bad){ Bad.Entries.Last().Weight = TEXT("Quest.QuestTarget"); });
     Invalid(TEXT("Weight"), [](auto& Bad){ Bad.Entries.Last().Weight = TEXT("100001"); });
-    Invalid(TEXT("TotalWeight"), [](auto& Bad){ Bad.Entries[3].Weight = TEXT("0"); });
+    Invalid(TEXT("TotalWeight"), [EntryCount](auto& Bad){ Bad.Entries[EntryCount].Weight = TEXT("0"); });
     if (HasAnyErrors()) return false;
 
     auto* World = UWorld::CreateWorld(EWorldType::Game, false);

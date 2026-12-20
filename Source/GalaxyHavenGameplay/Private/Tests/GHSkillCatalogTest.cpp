@@ -24,19 +24,30 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
         return false;
     }
     const auto* Dash = Catalog.Find(DefaultDash);
-    TestTrue(TEXT("默认疾步保留原规则"), Catalog.Version > 0 && Catalog.Entries.Num() == 1 && Dash &&
+    TestTrue(TEXT("默认疾步保留原规则"), Catalog.Version > 0 && Dash &&
         Dash->LearnPrice == 10 && Dash->Cost == 25 && Dash->CooldownMs == 2000 &&
         Dash->DurationMs == 250 && Dash->Speed == 1600);
     const int32 BaseVersion = Catalog.Version;
+    const int32 Expected = Catalog.Entries.Num() + 1; // 变体中仅启用轻步。
+    const int32 SkillCount = Rows.Skills.Num(), EffectCount = Rows.Effects.Num();
     if (const auto Error = Rows.Read(true); !Error.IsEmpty())
     {
         AddError(Error);
         return false;
     }
-    if (!TestTrue(TEXT("默认表和变体合并"), Rows.Skills.Num() == 3 && Rows.Effects.Num() == 5)) return false;
-    const auto ById = [](const auto& A, const auto& B){ return A.Id < B.Id; };
-    Rows.Skills.Sort(ById);
-    Rows.Effects.Sort(ById);
+    if (!TestTrue(TEXT("默认表和变体合并"), Rows.Skills.Num() == SkillCount + 2 &&
+        Rows.Effects.Num() == EffectCount + 3)) return false;
+    // 让下方的异常输入始终修改指定样例，新增正式行不改变测试对象。
+    const auto Place = [](auto& Lines, int32 Id, int32 At)
+    {
+        const int32 Index = Lines.IndexOfByPredicate([Id](const auto& Row) { return Row.Id == Id; });
+        if (Index == INDEX_NONE || !Lines.IsValidIndex(At)) return false;
+        Lines.Swap(At, Index);
+        return true;
+    };
+    if (!TestTrue(TEXT("定位疾步和测试变体"), Place(Rows.Skills, DefaultDash, 0) &&
+        Place(Rows.Skills, 3091, 1) && Place(Rows.Skills, 3092, 2) &&
+        Place(Rows.Effects, 4091, 2) && Place(Rows.Effects, 4092, 3))) return false;
     Rows.Skills[1].Speed = TEXT("1200.5");
     Rows.Skills[2].Enabled = TEXT("Off");
     if (const FString Error = BuildCatalog(Rows, Catalog); !Error.IsEmpty())
@@ -47,7 +58,7 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
     const int32 Version = Catalog.Version;
     const auto* Light = Catalog.Find(3091);
     TestTrue(TEXT("按编号前向引用效果，停用条目不发布"), Version > 0 && Version != BaseVersion &&
-        Catalog.Entries.Num() == 2 && !Catalog.Find(3092) && Light && Light->Cost == 15 &&
+        Catalog.Entries.Num() == Expected && !Catalog.Find(3092) && Light && Light->Cost == 15 &&
         Light->CooldownMs == 3000 && Light->LearnPrice == 7 && Light->DurationMs == 200 && Light->Speed == 1200.5);
     Rows.Skills[1].Comment = TEXT("只改技能说明");
     Rows.Effects[0].Comment = TEXT("只改效果说明");
@@ -56,7 +67,7 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
     Rows.Effects.Swap(0, 1);
     TestTrue(TEXT("行顺序不影响版本"), BuildCatalog(Rows, Catalog).IsEmpty() && Catalog.Version == Version);
 
-    const auto Invalid = [this, &Rows, &Catalog, Version](const TCHAR* Field, auto Mutate)
+    const auto Invalid = [this, &Rows, &Catalog, Version, Expected](const TCHAR* Field, auto Mutate)
     {
         auto Bad = Rows;
         Mutate(Bad);
@@ -64,7 +75,7 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
         const auto* Prev = Catalog.Find(3091);
         TestTrue(*FString::Printf(TEXT("拒绝错误配置并保留已发布目录 %s"), Field),
             Reason.Contains(TEXT(".csv Id=")) && Reason.Contains(Field) && Catalog.Version == Version &&
-            Catalog.Entries.Num() == 2 && Prev && Prev->Cost == 15);
+            Catalog.Entries.Num() == Expected && Prev && Prev->Cost == 15);
     };
     Invalid(TEXT("重复"), [](auto& Bad){ Bad.Effects[2].Id = Bad.Effects[1].Id; });
     Invalid(TEXT("字段 Id"), [](auto& Bad){ Bad.Effects[2].Id = 0; });
@@ -118,7 +129,7 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
     Disabled.Skills.Reset();
     TestTrue(TEXT("缺少固定疾步时保留旧目录"), BuildCatalog(Disabled, Catalog).Contains(TEXT("Id=3001")) &&
         Catalog.Version == Version);
-    Disabled.Skills.Add_GetRef(Rows.Skills.Last()).Enabled = TEXT("Off");
+    Disabled.Skills.Add_GetRef(Rows.Skills[2]).Enabled = TEXT("Off");
     TestTrue(TEXT("显式停用疾步后不可查找"), BuildCatalog(Disabled, Catalog).IsEmpty() && Catalog.Version > 0 &&
         Catalog.Entries.IsEmpty() && !Catalog.Find(DefaultDash));
     return true;

@@ -1,2 +1,5 @@
 Name,OwnerId,Material,Quantity,Comment
 StoneWall_Stone,9001,Stone,Building.StoneWallCost,将一面墙加固为石墙所需的石材
+RedBrickWall_Brick,9002,Brick,2,一炉红砖可加固一面墙
+IronBrickWall_Brick,9003,Brick,2,包铁砖墙的砌筑材料
+IronBrickWall_Metal,9003,Metal,1,包铁砖墙额外消耗的金属
