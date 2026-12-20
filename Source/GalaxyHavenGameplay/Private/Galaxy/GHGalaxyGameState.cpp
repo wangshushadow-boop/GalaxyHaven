@@ -1,5 +1,6 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Debug/GHDebug.h"
+#include "Settings/GHRuleDefaults.h"
 #include "Galaxy/GHGalaxySubsystem.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Building/GHBuildingDebris.h"
@@ -155,7 +156,7 @@ void AGHGalaxyGameState::PublishChart()
     Chart.Home.Id = UTF8_TO_TCHAR(Home.Id.c_str());
     Chart.Home.Name = TEXT("共享星球");
     Chart.Home.Position = FVector2f(Home.X, Home.Y) / float(GH::Galaxy::DiskRadius);
-    Chart.Home.DiameterM = 200;
+    Chart.Home.DiameterM = GH::Defaults::NewDiameter;
     Chart.Home.Previous = Indices.FindChecked(TEXT("C"));
     Chart.TerrainSeed = Home.TerrainSeed;
     if (Tuning)
@@ -196,9 +197,9 @@ void AGHGalaxyGameState::OnRep_Chart()
             T.DecorInsetCm, T.SnapEnterCm, T.SnapExitCm);
     }
 #endif
-    if (GH::Debug::Tuned(GetWorld()))
+    // 正常开局与 F10 均使用本世界实际发布的星球和施工参数。
+    if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>())
     {
-        auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>();
         Store->SetBaseline(EGHParam::LiftStep, Chart.Placement.LiftStepCm);
         Store->SetBaseline(EGHParam::MaxLift, Chart.Placement.MaxLiftSteps);
         Store->SetBaseline(EGHParam::FreeDepth, Chart.Placement.FreeDepthCm);

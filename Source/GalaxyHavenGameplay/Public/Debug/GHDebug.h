@@ -102,7 +102,6 @@ public:
     int32 Revision(EGHParam Id) const { return Revisions[uint16(Id)]; }
     bool HasOverride(EGHParam Id) const { return Overridden[uint16(Id)]; }
     bool HasProjectValues() const { return !Project.IsEmpty(); }
-    bool Customized(EGHParam Id) const { return HasOverride(Id) || Project.Contains(Id); }
     template<class T> T Configured(EGHParam Id, T Fallback) const
     {
         const auto* Value = Project.Find(Id);

@@ -10,15 +10,18 @@ namespace GH::Planet
 {
     void FTerrainBrush::Tune(const UWorld* World)
     {
-        if (!World || !Debug::Tuned(World)) return;
-        const auto* Store = World->GetSubsystem<UGHDebugTuning>();
-        if (!Store) return;
+        const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
+        if (!Store)
+        {
+            *this = FTerrainBrush(Tool, HalfMeters);
+            return;
+        }
         using P = EGHParam;
         Revision = Store->Revision(P::TerrainReach);
         RangeCm = Store->Get(P::TerrainReach);
         StepCm = Store->Get(P::TerrainStep);
         const auto Radius = Tool == ETool::Dig ? P::TerrainDig : Tool == ETool::Fill ? P::TerrainFill : P::TerrainTunnel;
-        FixedRadiusCm = Store->Customized(Radius) ? Store->Get(Radius) : 0.;
+        BaseRadiusCm = Store->Get(Radius);
         LengthM = Store->Get(P::TerrainDepth);
         StrengthPa = Store->Get(P::TerrainStrength) * 1.e6;
         Harvest = int32(Store->Get(P::TerrainYield));

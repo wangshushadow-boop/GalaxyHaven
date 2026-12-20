@@ -10,6 +10,24 @@ SOURCE = ROOT / "Source"
 TABLES = SOURCE / "GalaxyHavenGameplay/Public/Debug"
 CATALOG = ROOT / "Tests/debug_parameter_catalog.json"
 
+# 仅检查允许引用调参键的数值列，避免把标签、资源名、备注等文本计为引用。
+# 每列允许使用哪些业务键，以及行间约束，仍由 UE 的目录校验负责。
+BUSINESS_FIELDS = {
+    "Building/FacilityCosts": ("Quantity",),
+    "Building/WallCosts": ("Quantity",),
+    "Combat/Effects": ("Value",),
+    "Combat/Skills": ("LearnPrice", "DurationMs", "Speed"),
+    "Economy/RecipeInputs": ("Quantity",),
+    "Economy/Recipes": ("Quantity", "DurationMs"),
+    "Economy/Shops": ("Quantity", "UnitPrice"),
+    "Items/Weapons": ("ReachCm", "HalfAngleDeg", "OffsetMs"),
+    "World/LootEntries": ("Weight",),
+    "World/Monsters": ("Health", "Power", "RespawnMs"),
+    "World/Quests": ("Target", "Reward"),
+}
+INTEGER = re.compile(r"-?[0-9]+")
+DECIMAL = re.compile(r"-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
+
 # 关联回归入口。命中源码位置只证明存在消费点，实测范围另见验证记录。
 SCENARIOS = {
     "Archery": "Archery",
@@ -31,6 +49,37 @@ LIMITS = [
 ]
 
 
+def business_defaults():
+    values = {}
+    with (ROOT / "GameData/Tuning/Business.csv").open(encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            key = row["Key"]
+            assert key and key not in values, f"业务键为空或重复 {key!r}"
+            values[key] = row["Value"]
+    return values
+
+
+def check_references(business):
+    referenced = set()
+    for table, fields in BUSINESS_FIELDS.items():
+        with (ROOT / "GameData" / (table + ".csv")).open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream)
+            for field in fields:
+                assert field in (reader.fieldnames or ()), f"{table}.csv 缺少列 {field}"
+            for row in reader:
+                for field in fields:
+                    value = row[field] or ""
+                    if table == "Economy/Recipes" and field == "DurationMs" and value == "-" and row["Kind"] == "Craft":
+                        continue
+                    if DECIMAL.fullmatch(value):
+                        continue
+                    assert value in business, (
+                        f"{table}.csv 第 {reader.line_num} 行 {field}={value!r} 需要数值或已注册的 CSV 业务键")
+                    referenced.add(value)
+    missing = business.keys() - referenced
+    assert not missing, f"没有业务表引用的 CSV 参数 {sorted(missing)}"
+
+
 def definitions(path, business):
     for line in path.read_text(encoding="utf-8").splitlines():
         include = re.fullmatch(r'#include "Debug/(\w+\.inl)"', line)
@@ -43,9 +92,11 @@ def definitions(path, business):
             if default == "GH_CSV":
                 assert key in business, f"缺少业务默认值 {key}"
                 default = business.pop(key)
-                if integer == "true":
-                    assert re.fullmatch(r"-?\d+", default), key
-            assert float(low) <= float(default) <= float(high) and float(step) > 0, line
+                # 与导入器的 std::from_chars 固定小数格式保持一致。
+                number = INTEGER if integer == "true" else DECIMAL
+                assert number.fullmatch(default or ""), f"Business.csv {key} 数值格式错误 {default!r}"
+            assert float(low) <= float(default) <= float(high) and float(step) > 0, (
+                f"{key} 默认值 {default} 应在 [{low}, {high}] 内且步长 {step} 须为正")
             assert integer in ("true", "false")
             yield dict(id=ident, key=key, label=label, domain=domain, unit=unit, policy=policy,
                        definition=path.name, scenario="Archery" if path.name == "GHArcheryParams.inl"
@@ -58,15 +109,13 @@ def definitions(path, business):
                        else "DebugServer" if policy == "重算" else SCENARIOS[domain])
 
 
-def generate():
-    business = {}
-    with (ROOT / "GameData/Tuning/Business.csv").open(encoding="utf-8-sig", newline="") as stream:
-        for row in csv.DictReader(stream):
-            key = row["Key"]
-            assert key not in business, f"重复业务键 {key}"
-            business[key] = row["Value"]
-    rows = list(definitions(TABLES / "GHParams.inl", business))
-    assert not business, f"未绑定或重复定义的业务默认值 {list(business)}"
+def generate(business=None):
+    if business is None:
+        business = business_defaults()
+    unused = business.copy()
+    rows = list(definitions(TABLES / "GHParams.inl", unused))
+    assert not unused, f"未绑定或重复定义的业务默认值 {list(unused)}"
+    check_references(business)
     for field in ("id", "key"):
         assert len({r[field] for r in rows}) == len(rows), f"{field} 重复"
     sources = {}
@@ -94,11 +143,15 @@ def generate():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--write", action="store_true")
-    data = generate()
-    if parser.parse_args().write:
-        CATALOG.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    assert data == json.loads(CATALOG.read_text(encoding="utf-8")), "调参索引过期，使用 --write 更新并检查差异"
+    args = parser.parse_args()
+    business = business_defaults()
+    data = generate(business)
+    count = len(data["parameters"])
+    print(f"注册参数 {count} 项，业务 CSV 已引用 {len(business)} 项，非业务 {count - len(business)} 项")
     missing = [row["key"] for row in data["parameters"] if not row["consumers"]]
-    print(len(data["parameters"]), "项注册参数，缺少静态引用", missing)
+    print("缺少静态引用", missing)
     if missing:
         raise SystemExit(1)
+    if args.write:
+        CATALOG.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    assert data == json.loads(CATALOG.read_text(encoding="utf-8")), "调参索引过期，使用 --write 更新并检查差异"

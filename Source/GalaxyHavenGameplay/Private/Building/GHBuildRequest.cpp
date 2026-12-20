@@ -67,9 +67,8 @@ FGHBuildTuning GH::Building::Tuning(const UWorld& World)
 {
     const auto* State = World.GetGameState<AGHGalaxyGameState>();
     auto Settings = State ? State->GetChart().Placement : FGHBuildTuning{};
-    if (GH::Debug::Enabled())
+    if (const auto* Store = World.GetSubsystem<UGHDebugTuning>())
     {
-        const auto* Store = World.GetSubsystem<UGHDebugTuning>();
         Settings.LiftStepCm = int32(Store->Get(EGHParam::LiftStep));
         Settings.MaxLiftSteps = int32(Store->Get(EGHParam::MaxLift));
         Settings.FreeDepthCm = Store->Get(EGHParam::FreeDepth);

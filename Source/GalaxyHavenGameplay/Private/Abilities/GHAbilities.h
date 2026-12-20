@@ -3,6 +3,7 @@
 #include "AttributeSet.h"
 #include "Abilities/GameplayAbility.h"
 #include "GameplayEffect.h"
+#include "Settings/GHRuleDefaults.h"
 #include "GHAbilities.generated.h"
 
 namespace GH::Skills
@@ -18,9 +19,9 @@ class UGHVitals final : public UAttributeSet
 
 public:
     UPROPERTY(ReplicatedUsing=OnRep_Health)
-    FGameplayAttributeData Health{100.f};
+    FGameplayAttributeData Health{float(GH::Defaults::HealthLimit)};
     UPROPERTY(ReplicatedUsing=OnRep_Stamina)
-    FGameplayAttributeData Stamina{100.f};
+    FGameplayAttributeData Stamina{float(GH::Defaults::StaminaLimit)};
 
     GAMEPLAYATTRIBUTE_PROPERTY_GETTER(UGHVitals, Health)
     GAMEPLAYATTRIBUTE_PROPERTY_GETTER(UGHVitals, Stamina)

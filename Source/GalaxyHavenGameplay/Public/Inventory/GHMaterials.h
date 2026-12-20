@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Settings/GHRuleDefaults.h"
 #include <array>
 
 namespace GH::Inventory
@@ -12,19 +13,18 @@ namespace GH::Inventory
     struct FResource
     {
         const TCHAR* Name;
-        int32 Capacity;
-        int32 TransferLimit;
+        int32 Capacity = Defaults::MaterialLimit;
     };
 
     inline constexpr FResource Resources[] = {
-        {TEXT("木材"), 10, 3},
-        {TEXT("泥土"), 2048, 64},
-        {TEXT("石材"), 2048, 64},
-        {TEXT("铁矿"), 2048, 64},
-        {TEXT("铜矿"), 2048, 64},
-        {TEXT("木板"), 2048, 64},
-        {TEXT("金属"), 2048, 64},
-        {TEXT("砖块"), 2048, 64}
+        {TEXT("木材"), Defaults::WoodLimit},
+        {TEXT("泥土")},
+        {TEXT("石材")},
+        {TEXT("铁矿")},
+        {TEXT("铜矿")},
+        {TEXT("木板")},
+        {TEXT("金属")},
+        {TEXT("砖块")}
     };
     static_assert(UE_ARRAY_COUNT(Resources) == ResourceCount);
 

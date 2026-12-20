@@ -102,12 +102,9 @@ void UGHInventoryComponent::BeginPlay()
         Arrows = int32(GH::Debug::Read(GetWorld(),EGHParam::BowQuiver));
         Snapshot.Bag.Init(0, ResourceCount);
         Snapshot.Chest.Init(0, ResourceCount);
-        if (GH::Debug::Tuned(GetWorld()))
-            if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>())
-            {
-                Store->Changed.AddUObject(this,&UGHInventoryComponent::RefreshLimits);
-                RefreshLimits(EGHParam::WoodLimit);
-            }
+        RefreshLimits(EGHParam::WoodLimit);
+        if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>())
+            Store->Changed.AddUObject(this,&UGHInventoryComponent::RefreshLimits);
         Snapshot.Bag[Wood] = FMath::Min(InitialBag,Snapshot.WoodLimit);
 #if WITH_DEV_AUTOMATION_TESTS
         // 测试服只在玩家首次获得库存时填满背包，后续建造仍按实际用量扣料。
@@ -180,7 +177,7 @@ void UGHInventoryComponent::ClientRefill_Implementation(const FText& Message)
 
 void UGHInventoryComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
-    if (GH::Debug::Tuned(GetWorld()) && GetWorld())
+    if (GetWorld())
         if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>()) Store->Changed.RemoveAll(this);
     if (GetOwner()->HasAuthority() && HasChest()) Storage->Destroy();
     Super::EndPlay(Reason);

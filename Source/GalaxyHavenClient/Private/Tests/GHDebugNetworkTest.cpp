@@ -14,6 +14,8 @@
 #include "EngineUtils.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Planet/GHHomeTerrain.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -44,6 +46,44 @@ namespace GH::DebugTests
         for (int32 I=0; I<Children->Num(); ++I)
             if (auto Found = SaveButton(Children->GetChildAt(I))) return Found;
         return nullptr;
+    }
+
+    // DebugSave 和 TuningRestart 共用一份隔离配置。分别验证开启和关闭调试时的真实世界。
+    static bool CheckSources(FAutomationTestBase& Test, APlayerController& PC, const AGHGalaxyGameState& State)
+    {
+        auto* World = PC.GetWorld();
+        const auto* Store = World->GetSubsystem<UGHDebugTuning>();
+        const auto* Inventory = PC.FindComponentByClass<UGHInventoryComponent>();
+        if (!Store || !Inventory) return false;
+        int32 Checked = 0;
+        for (const auto& D : Debug::Definitions())
+        {
+            // 帧率与模拟丢包来自各进程的引擎启动参数，允许不同。
+            if (!FCString::Strcmp(D.Domain, TEXT("Network"))) continue;
+            const double Expected = D.Id == P::NewSeed ? double(State.GetChart().TerrainSeed) :
+                Store->Configured(D.Id, Debug::Read(nullptr, D.Id));
+            if (!Test.TestEqual(D.Key, Store->Baseline(D.Id), Expected)) return false;
+            ++Checked;
+        }
+        const auto& Bag = Inventory->GetSnapshot();
+        if (Bag.WoodLimit != Store->Get(P::WoodLimit) || Bag.MaterialLimit != Store->Get(P::MaterialLimit))
+            return false;
+        Planet::FTerrainBrush Brush(Planet::ETool::Tunnel);
+        Brush.Tune(World);
+        if (Brush.RadiusCm() != Store->Get(P::TerrainTunnel) || Brush.StepCm != Store->Get(P::TerrainStep))
+            return false;
+
+        // 连放阈值在普通游戏中也支持控制台。显式覆盖和撤回都要同步给 F10。
+        auto* Pixels = IConsoleManager::Get().FindConsoleVariable(TEXT("gh.Build.MovePixels"));
+        if (!Pixels) return false;
+        const double Before = Store->Baseline(P::BuildPixels);
+        const float Changed = Before == 17. ? 18.f : 17.f;
+        Pixels->Set(Changed, ECVF_SetByCode);
+        const bool bApplied = Store->Get(P::BuildPixels) == Changed;
+        Pixels->Unset(ECVF_SetByCode);
+        if (!bApplied || Store->Get(P::BuildPixels) != Before) return false;
+        UE_LOG(LogTemp,Display,TEXT("DefaultSources OK debug=%d keys=%d"), Debug::Enabled(), Checked);
+        return true;
     }
 
     struct FRun
@@ -88,6 +128,7 @@ namespace GH::DebugTests
                     Settings.SnapEnterCm!=18 || Settings.SnapExitCm!=22 || State->GetChart().Home.DiameterM!=210 ||
                     Debug::Read(World,P::BuildRepeat)!=.35) return Fail(TEXT("重启后未读取保存的本机和专服配置"));
                 if (Camera->GetCameraComponent()->FieldOfView != 103.f) return false;
+                if (!CheckSources(Test,*PC,*State)) return Fail(TEXT("关闭调试后基线与玩法不一致"));
                 UE_LOG(LogTemp,Display,TEXT("NetworkTuningRestart OK turn=45 snap=18/22 diameter=210 fov=103"));
                 return true;
             }
@@ -124,6 +165,7 @@ namespace GH::DebugTests
                 auto* Sub = PC->GetLocalPlayer()->GetSubsystem<UGHDebugWindowSubsystem>();
                 if (!Phase)
                 {
+                    if (!CheckSources(Test,*PC,*State)) return Fail(TEXT("开启调试后基线与玩法不一致"));
                     if (!Sub || Sub->GetWindow() || !GEngine->GameViewport->GetWindow())
                         return Fail(TEXT("启动时应隐藏调参窗口"));
                     auto& Slate = FSlateApplication::Get();
@@ -232,7 +274,7 @@ namespace GH::DebugTests
                 UE_LOG(LogTemp,Display,TEXT("DebugSave CSV key=%s default=%.0f reset=1 writer=%d"), Price.Key, Original, bWriter);
                 if (Building::TurnDegrees(*World,Building::EPart::Foundation)!=45 ||
                     Building::Tuning(*World).SnapEnterCm!=18 || Building::Tuning(*World).SnapExitCm!=22 ||
-                    State->GetChart().Home.DiameterM!=200) return Fail(TEXT("本次选位或下局参数生效时机错误"));
+                    State->GetChart().Home.DiameterM!=Store->Baseline(P::NewDiameter)) return Fail(TEXT("本次选位或下局参数生效时机错误"));
                 Sub->Close();
             }
             else if (Case == TEXT("DebugLocal"))

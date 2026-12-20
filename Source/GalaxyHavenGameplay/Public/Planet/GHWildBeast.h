@@ -17,7 +17,6 @@ class GALAXYHAVENGAMEPLAY_API AGHWildBeast final : public AGHBeast
     GENERATED_BODY()
 public:
     static constexpr double BodyHeight = 85.;
-    static constexpr double MeleeRange = 350.;
     static constexpr int32 MaxHealth = GH::Defaults::WildHealth;
     int32 HealthLimit() const { return LifeHealth; }
     void TryApplyMeleeReaction(const AGHPlanetCharacter& Attacker, const FGHMeleeControl& Rules);

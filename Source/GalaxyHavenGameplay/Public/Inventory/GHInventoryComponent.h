@@ -5,6 +5,7 @@
 #include "Inventory/GHBagSlots.h"
 #include "Inventory/GHStorageChest.h"
 #include "Inventory/GHGroundItem.h"
+#include "Settings/GHRuleDefaults.h"
 #include "GHInventoryComponent.generated.h"
 
 enum class EGHParam : uint16;
@@ -30,8 +31,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
     UPROPERTY()
     bool bFreeTerrain = false;
 
-    UPROPERTY() int32 WoodLimit = GH::Inventory::Resources[GH::Inventory::Wood].Capacity;
-    UPROPERTY() int32 MaterialLimit = GH::Inventory::Resources[GH::Inventory::Stone].Capacity;
+    UPROPERTY() int32 WoodLimit = GH::Defaults::WoodLimit;
+    UPROPERTY() int32 MaterialLimit = GH::Defaults::MaterialLimit;
 
     int32 Limit(uint8 Item) const
     {

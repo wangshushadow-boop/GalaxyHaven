@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Inventory/GHMaterials.h"
+#include "Settings/GHRuleDefaults.h"
 
 class FastNoiseLite;
 class AGHFallenRock;
@@ -11,34 +12,43 @@ namespace GH::Planet
 {
     enum class ETool : uint8 { Dig, Fill, Tunnel };
 
-    // 默认半米一档。预览、填土避让、密度采样和服务端校验使用同一份工具参数。
+    // 网络传输档位。预览、填土避让、密度采样和服务端校验共用同一份参数快照。
     struct FTerrainBrush
     {
         ETool Tool;
         uint8 HalfMeters;
         static constexpr uint8 MinSteps = 2;
-        static constexpr double ReachCm = 1200.;
+        static constexpr double ReachCm = Defaults::TerrainReach;
+        static constexpr double DefaultStrengthPa = Defaults::TerrainStrength * 1.e6;
+        static constexpr double MinRadiusCm = 10.;
+        static constexpr double MaxRadiusCm = 600.;
         static constexpr double ProbeCm = 20.;
         int32 Revision = 0;
         double RangeCm = ReachCm;
-        double StepCm = 50.;
-        double FixedRadiusCm = 0.;
-        double LengthM = 5.;
-        double StrengthPa = 4.e6;
-        int32 Harvest = 1;
+        double StepCm = Defaults::TerrainStep;
+        double BaseRadiusCm = Tool == ETool::Dig ? Defaults::TerrainDig :
+            Tool == ETool::Fill ? Defaults::TerrainFill : Defaults::TerrainTunnel;
+        double LengthM = Defaults::TerrainDepth;
+        double StrengthPa = DefaultStrengthPa;
+        int32 Harvest = Defaults::TerrainYield;
         GALAXYHAVENGAMEPLAY_API void Tune(const UWorld* World);
 
-        constexpr FTerrainBrush(ETool InTool) : Tool(InTool), HalfMeters(InTool == ETool::Tunnel ? 4 : 3) {}
+        static constexpr uint8 DefaultSteps(ETool InTool) { return InTool == ETool::Tunnel ? 4 : 3; }
+        constexpr FTerrainBrush(ETool InTool) : FTerrainBrush(InTool, DefaultSteps(InTool)) {}
         constexpr FTerrainBrush(ETool InTool, uint8 Steps) : Tool(InTool), HalfMeters(Steps) {}
         constexpr uint8 MaxSteps() const { return Tool == ETool::Tunnel ? 5 : 6; }
         constexpr bool IsValid() const
         {
             return Tool <= ETool::Tunnel && HalfMeters >= MinSteps && HalfMeters <= MaxSteps() &&
-                RadiusCm() >= 10. && RadiusCm() <= 600. && LengthM >= .5 && LengthM <= 15. &&
+                BaseRadiusCm >= MinRadiusCm && BaseRadiusCm <= MaxRadiusCm && LengthM >= .5 && LengthM <= 15. &&
                 Harvest >= 0 && Harvest <= 100 && StrengthPa >= 5.e4 && StrengthPa <= 1.e8;
         }
         constexpr double RadiusM() const { return RadiusCm() / 100.; }
-        constexpr double RadiusCm() const { return FixedRadiusCm > 0. ? FixedRadiusCm : HalfMeters * StepCm; }
+        constexpr double RadiusCm() const
+        {
+            // F10 调整默认档的半径，滚轮只在此基础上增减，修改步长不移动默认档。
+            return FMath::Clamp(BaseRadiusCm + (HalfMeters - DefaultSteps(Tool)) * StepCm, MinRadiusCm, MaxRadiusCm);
+        }
     };
 
     // 暂存一次笔刷的局部变化，库存结算成功后才写入地形和计算坍塌。
@@ -48,7 +58,7 @@ namespace GH::Planet
         TArray<FIntVector> Cut;
         TMap<FIntVector, Inventory::EResource> Filled;
         Inventory::FAmounts Amounts{};
-        double StrengthPa = 4.e6;
+        double StrengthPa = FTerrainBrush::DefaultStrengthPa;
     };
 
     // 每个采样点代表一立方米岩石。离开家园时保留刚体姿态与速度。
@@ -84,7 +94,7 @@ namespace GH::Planet
         double Radius() const { return RadiusM; }
         static constexpr double MaxRelief = 16.0;
         static constexpr int32 ChunkSize = 24;
-        static constexpr double TunnelLength = 5.0;
+        static constexpr double TunnelLength = Defaults::TerrainDepth;
         TArray<FIntVector> Chunks() const;
         const TArray<TSharedRef<const FFallenRock>>& Rocks() const { return Fallen; }
         // 调用方验证权限和射线。只返回采样值发生变化的区块及其共享边界。
@@ -96,7 +106,7 @@ namespace GH::Planet
 
     private:
         TArray<FIntVector> MarkChunks(const TSet<FIntVector>& Points);
-        void Collapse(const TArray<FIntVector>& Cut, double StrengthPa = 4.e6);
+        void Collapse(const TArray<FIntVector>& Cut, double StrengthPa = FTerrainBrush::DefaultStrengthPa);
         friend class ::FGHSupportTest;
         TArray<TSharedRef<const FFallenRock>> Fallen;
         double NoiseAt(FVector P, double Scale) const;

@@ -25,6 +25,7 @@
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "Debug/GHDebug.h"
+#include "Settings/GHRuleDefaults.h"
 #include "Debug/Inspect/GHDebugPlacement.h"
 #include "EngineUtils.h"
 #include "Engine/GameViewportClient.h"
@@ -47,27 +48,32 @@ using Setting = GH::Options::EId;
 namespace
 {
     using GH::Planet::HomeCenter;
-    float BuildInput(const UWorld* World, EGHParam Id, const TAutoConsoleVariable<float>& Variable)
+    void BindBuildInput(UGHDebugTuning& Store, EGHParam Id, TAutoConsoleVariable<float>& Variable)
     {
-        if (World && GH::Debug::Tuned(World))
+        // 控制台只提供显式的本机覆盖。保留声明的 double 精度，避免把 0.28f 误判成用户修改。
+        const auto Refresh = [&Store, Id](IConsoleVariable* CVar)
         {
-            auto* Store = World->GetSubsystem<UGHDebugTuning>();
-            const double Baseline = Store->Configured(Id, double(Variable.GetValueOnGameThread()));
-            if (Store->Baseline(Id) != Baseline) Store->SetBaseline(Id, Baseline);
-            return float(Store->Get(Id));
-        }
-        return Variable.GetValueOnGameThread();
+            const auto& Def = GH::Debug::Def(Id);
+            const double Initial = Def.Setting.GetValue();
+            const float Value = CVar->GetFloat();
+            const double Local = !FMath::IsFinite(Value) || Value == float(Initial)
+                ? Initial : FMath::Clamp(double(Value), Def.Min, Def.Max);
+            Store.SetBaseline(Id, Store.Configured(Id, Local));
+        };
+        auto& Changed = Variable->OnChangedDelegate();
+        if (!Changed.IsBoundToObject(&Store)) Changed.AddWeakLambda(&Store, Refresh);
+        Refresh(Variable.AsVariable());
     }
     constexpr double MaxZoomMeters = 60000;
 
     // 仅影响本地发起下一笔施工的节奏。权威范围和高度使用家园下发的配置。
-    TAutoConsoleVariable<float> BuildRepeatSeconds(TEXT("gh.Build.RepeatSeconds"), .28f,
+    TAutoConsoleVariable<float> BuildRepeatSeconds(TEXT("gh.Build.RepeatSeconds"), float(GH::Defaults::BuildRepeat),
         TEXT("连续放置最小间隔（秒）"));
-    TAutoConsoleVariable<float> BuildReplySeconds(TEXT("gh.Build.ReplySeconds"), 5.f,
+    TAutoConsoleVariable<float> BuildReplySeconds(TEXT("gh.Build.ReplySeconds"), float(GH::Defaults::BuildReply),
         TEXT("超时后停止连续施工并释放输入（秒）"));
-    TAutoConsoleVariable<float> BuildMovePixels(TEXT("gh.Build.MovePixels"), 4.f,
+    TAutoConsoleVariable<float> BuildMovePixels(TEXT("gh.Build.MovePixels"), float(GH::Defaults::BuildPixels),
         TEXT("自由光标连放最小移动量（像素）"));
-    TAutoConsoleVariable<float> BuildGroundMoveCm(TEXT("gh.Build.GroundMoveCm"), 100.f,
+    TAutoConsoleVariable<float> BuildGroundMoveCm(TEXT("gh.Build.GroundMoveCm"), float(GH::Defaults::BuildGround),
         TEXT("地基连放最小命中点间距（厘米）"));
 }
 
@@ -75,12 +81,12 @@ void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Control
 {
     Player = Controller;
     Preferences = Controller->GetLocalPlayer()->GetSubsystem<UGHPlayerSettings>();
-    if (GH::Debug::Enabled())
+    if (auto* Store = Controller->GetWorld()->GetSubsystem<UGHDebugTuning>())
     {
-        BuildInput(Controller->GetWorld(), EGHParam::BuildRepeat, BuildRepeatSeconds);
-        BuildInput(Controller->GetWorld(), EGHParam::BuildReply, BuildReplySeconds);
-        BuildInput(Controller->GetWorld(), EGHParam::BuildPixels, BuildMovePixels);
-        BuildInput(Controller->GetWorld(), EGHParam::BuildGround, BuildGroundMoveCm);
+        BindBuildInput(*Store, EGHParam::BuildRepeat, BuildRepeatSeconds);
+        BindBuildInput(*Store, EGHParam::BuildReply, BuildReplySeconds);
+        BindBuildInput(*Store, EGHParam::BuildPixels, BuildMovePixels);
+        BindBuildInput(*Store, EGHParam::BuildGround, BuildGroundMoveCm);
     }
     bNetworkPlayer = Controller->GetNetMode() == NM_Client;
     auto* State = Controller->GetWorld()->GetGameState<AGHGalaxyGameState>();
@@ -1156,7 +1162,7 @@ int32 SGHPlanetView::SubmitPlacement(const FGHBuildRequest& Request)
 {
     if (PendingPlacement || !Walker.IsValid()) return 0;
     PendingPlacement = Walker->SubmitBuild(Request);
-    PlacementDeadline = FPlatformTime::Seconds() + FMath::Clamp(BuildInput(Player->GetWorld(),EGHParam::BuildReply,BuildReplySeconds), .5f, 60.f);
+    PlacementDeadline = FPlatformTime::Seconds() + GH::Debug::Read(Player->GetWorld(), EGHParam::BuildReply);
     return PendingPlacement;
 }
 
@@ -1194,7 +1200,7 @@ void SGHPlanetView::ContinuePlacement()
     if (!BuildPreview || BuildPreview->Revision < Reply.Revision || FPlatformTime::Seconds() < NextPlacement) return;
     // 光标模式下只有指针移到新位置才连放，避免相机自动避障时误触。
     if (bPressed && (AimPoint() - PressPoint).SizeSquared() <=
-        FMath::Square(FMath::Max(0.f, BuildInput(Player->GetWorld(),EGHParam::BuildPixels,BuildMovePixels)))) return;
+        FMath::Square(GH::Debug::Read(Player->GetWorld(), EGHParam::BuildPixels))) return;
     // 放完后准星可能改为命中新件。视角和人物都没动时不能顺势再造一件。
     if (BuildPreview->Aim.Equals(LastPlacement.Aim, .02) && BuildPreview->Eye.Equals(LastPlacement.Eye, 25.)) return;
     if (BuildPreview->Kind == LastPlacement.Kind && BuildPreview->Level == LastPlacement.Level &&
@@ -1202,7 +1208,7 @@ void SGHPlanetView::ContinuePlacement()
         BuildPreview->Offset == LastPlacement.Offset && BuildPreview->ExpectedRotation == LastPlacement.ExpectedRotation &&
         BuildPreview->ExpectedFloor.Equals(LastPlacement.ExpectedFloor, 1.)) return;
     if (Part == GH::Building::EPart::Foundation && FVector::DistSquared(BuildPreview->Hit, LastPlacement.Hit) <
-        FMath::Square(FMath::Max(0.f, BuildInput(Player->GetWorld(),EGHParam::BuildGround,BuildGroundMoveCm)))) return;
+        FMath::Square(GH::Debug::Read(Player->GetWorld(), EGHParam::BuildGround))) return;
     AimBrush(AimPoint(), true);
 }
 
@@ -1841,9 +1847,7 @@ void SGHPlanetView::AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* S
                 PressPoint = Position;
                 LastPlacement = *BuildPreview;
                 HeldPlacement = Preferences->On(Setting::Continuous) ? Operation : 0;
-                NextPlacement = FPlatformTime::Seconds() +
-                    (Preferences->Modified(Setting::Interval) ? Preferences->Get(Setting::Interval) :
-                        FMath::Clamp(BuildInput(Player->GetWorld(),EGHParam::BuildRepeat,BuildRepeatSeconds), .05f, 5.f));
+                NextPlacement = FPlatformTime::Seconds() + Preferences->Get(Setting::Interval);
             }
         }
         ClearBuildPreview();

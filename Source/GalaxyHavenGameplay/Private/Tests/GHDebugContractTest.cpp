@@ -1,5 +1,7 @@
 #include "Debug/GHDebug.h"
 #include "Misc/AutomationTest.h"
+#include "Abilities/GHAbilities.h"
+#include "Inventory/GHInventoryComponent.h"
 #include "Engine/World.h"
 #if WITH_DEV_AUTOMATION_TESTS
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHDebugContractTest, "GalaxyHaven.Debug.Contract",
@@ -12,11 +14,25 @@ bool FGHDebugContractTest::RunTest(const FString&)
     auto* Store = World->GetSubsystem<UGHDebugTuning>();
     if (TestNotNull(TEXT("每个调试世界有独立数据"), Store))
     {
+        const auto* Vitals = GetDefault<UGHVitals>();
+        const FGHInventorySnapshot Bag;
+        TestEqual(TEXT("默认生命来自参数声明"), Vitals->Health.GetCurrentValue(), float(GH::Debug::Read(nullptr,P::HealthLimit)));
+        TestEqual(TEXT("默认体力来自参数声明"), Vitals->Stamina.GetCurrentValue(), float(GH::Debug::Read(nullptr,P::StaminaLimit)));
+        TestEqual(TEXT("默认木材容量"), Bag.WoodLimit, int32(GH::Debug::Read(nullptr,P::WoodLimit)));
+        TestEqual(TEXT("默认材料容量"), Bag.MaterialLimit, int32(GH::Debug::Read(nullptr,P::MaterialLimit)));
+        for (uint8 I=0; I<GH::Inventory::ResourceCount; ++I)
+            TestEqual(TEXT("材料目录与裸快照容量一致"), GH::Inventory::Resources[I].Capacity, Bag.Limit(I));
         FGHDebugBatch Batch;
         for (const auto& D : GH::Debug::Definitions())
         {
-            if (!D.Business()) continue;
             const double Base = GH::Debug::Read(nullptr, D.Id);
+            TestTrue(D.Key, FMath::IsFinite(Base) && Base >= D.Min && Base <= D.Max &&
+                (!D.Integer || Base == FMath::FloorToDouble(Base)));
+            if (!D.Business())
+            {
+                TestEqual(D.Key, Base, D.Setting.GetValue());
+                continue;
+            }
             TestTrue(D.Key, Store->Baseline(D.Id) == Base && Store->Get(D.Id) == Base &&
                 !GH::Debug::Persistent(D.Id) && !D.Local());
             Store->SetBaseline(D.Id, Base + 1.);

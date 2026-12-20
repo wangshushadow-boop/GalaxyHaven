@@ -181,7 +181,7 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 | Ctrl | 站立着地时沿移动方向翻滚，无方向输入时向镜头前方翻滚。建造时禁用翻滚，可用 Ctrl + 滚轮缩放镜头，按住 Alt 开启对齐吸附 |
 | C | 站立与蹲伏切换。冲刺达到速度后按 C 滑铲，结束保持蹲姿。蹲下时按空格尝试站起。积木栏内 C 保留为切换材质 |
 | 滚轮 | 平滑拉近拉远，远处焦点逐渐转向球心。建造时滚轮改为旋转、换位或切换墙体工具，Ctrl + 滚轮可缩放镜头 |
-| Shift + 滚轮 | 选中地基时调高度。手持地形工具时，向上扩大半径、向下缩小，每档 0.5 米。三种工具在本次地表会话内分别记忆 |
+| Shift + 滚轮 | 选中地基时调高度。手持地形工具时，向上扩大半径、向下缩小，默认每档 0.5 米。三种工具在本次地表会话内分别记忆 |
 | V / Home | 在同一场景内切到整星距离，或回到跟随角色的默认距离与俯角 |
 | Esc | 打开游戏菜单，选择「设置」调整个人偏好。背包、营地、拖动和锁定目标时优先退出当前操作。联机世界继续运行 |
 | P | 切换环视和光标模式。可以点右上角“恢复环视”。自由光标下手持地形工具时，按住右键临时转动镜头，松开回到光标操作。空手时右键恢复环视，持弓或试射枪时还可进入瞄准 |
@@ -543,7 +543,17 @@ python Scripts/workspace.py data --check
 
 既有工程升级时，请检查 [DefaultTuning.ini](Config/DefaultTuning.ini)。旧业务键会记录提示并跳过，同一文件中的合法设置仍会读取。要保留旧的业务数值，请人工确认后将它们迁入 Business 表，避免旧版调参文件静默改变平衡。[DefaultGame.ini](Config/DefaultGame.ini) 中仅在确有需要时填写不同于注册默认值的场景启动配置。
 
-新增 F10 业务键时，在 `GH*Params.inl` 中用 `GH_CSV` 标记来源，声明范围、单位、作用域和生效时机，在 Business 表添加同名键和数值，在消费者的字段校验中允许该键。全局手感键直接在注册项填写初值。F10 根据注册项生成控件。单纯新增 CSV 列不会授予联网写入权限。修改行结构或参数声明后要编译 Editor，修改表值只需导入。可用 `python Tests/check_debug_catalog.py` 检查注册表。
+#### 扩展配置与验证
+
+1. 新增物品、怪物时，可在可调列填独立数值或该列允许的业务键。`Comment` 可为空，备注中的键不算业务引用。
+2. 新增 F10 业务键时，在 `GH*Params.inl` 声明稳定键、范围、单位、作用域和生效时机，把默认值位置写为 `GH_CSV`。在 `Business.csv` 填同名键和唯一数值，让业务表实际引用它。同步接入 UE 的字段校验和玩法逻辑。若增加可调列，还要更新行结构与 [BUSINESS_FIELDS](Tests/check_debug_catalog.py)。新增列不会自动获得联机写入权限。
+3. 非业务参数只在注册项填写初值。无世界的构造函数通过 [GH::Defaults](Source/GalaxyHavenGameplay/Public/Settings/GHRuleDefaults.h) 取初值，游戏中的逻辑通过 `GH::Debug::Read(World, Id)` 或世界的参数快照取生效值。业务键需要运行时从表里读取。
+4. 新增注册项、调整标签或改变引用点后，运行 `python Tests/check_debug_catalog.py --write` 并检查索引差异。日常检查运行 `python Tests/check_debug_catalog.py` 和 `python Tests/test_debug_catalog.py`。索引核对业务键、实际引用列、数值格式和范围，UE 导入器继续核对各列的允许键及跨字段约束。修改代码后先编译 Editor，修改表值后按上文导入，再运行 `python Scripts/workspace.py data --check`。
+5. 运行 `python Tests/verify_journey.py --quick DebugServer DebugSave Terrain` 可验证默认值、F10 保存与重置、关闭调试重启和地形联机操作。保存测试读写隔离的项目配置。
+
+**地形工具**　F10 中挖掘、填充、隧道的基准半径对应各工具的默认档。实际半径等于基准半径加上相对默认档的档数乘以步长，限制在 10～600 cm。比如隧道基准 200 cm，步长改成 60 cm 后，默认档仍为 200 cm，按住 Shift 向上滚一档为 260 cm。重置参数保留玩家当前档位。
+
+**建筑输入**　连放间隔、回执超时、光标与地面移动阈值的初值来自 [GHBuildParams.inl](Source/GalaxyHavenGameplay/Public/Debug/GHBuildParams.inl)。已保存的项目设置优先于控制台值，本局 F10 覆盖优先于基线。玩家显式设置的个人连放间隔仍优先用于本机操作，恢复个人选项默认值后跟随项目。
 
 下文变体使用 [Tests/GameData](Tests/GameData/) 下的独立样例。手工试用时把各文件的数据行追加到正式同名表，保留一份表头，再导入。运行自动化前恢复默认数据并重新导入，避免重复编号。
 

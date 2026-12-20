@@ -1597,7 +1597,7 @@
     {
       "id": "TerrainDig",
       "key": "Terrain.DigRadiusCm",
-      "label": "挖掘半径",
+      "label": "挖掘基准半径",
       "domain": "Terrain",
       "unit": "cm",
       "policy": "下次施工",
@@ -1610,7 +1610,7 @@
     {
       "id": "TerrainFill",
       "key": "Terrain.FillRadiusCm",
-      "label": "填充半径",
+      "label": "填充基准半径",
       "domain": "Terrain",
       "unit": "cm",
       "policy": "下次施工",
@@ -1623,7 +1623,7 @@
     {
       "id": "TerrainTunnel",
       "key": "Terrain.TunnelRadiusCm",
-      "label": "隧道半径",
+      "label": "隧道基准半径",
       "domain": "Terrain",
       "unit": "cm",
       "policy": "下次施工",

@@ -200,7 +200,7 @@ UGHActions::UGHActions()
 void UGHActions::BeginPlay()
 {
     Super::BeginPlay();
-    if (!GH::Debug::Tuned(GetWorld()) || !GetOwner()->HasAuthority()) return;
+    if (!GetOwner()->HasAuthority()) return;
     auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
     auto* System = Pawn->GetAbilitySystemComponent();
     System->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(),float(GH::Debug::Read(GetWorld(),EGHParam::HealthLimit)));
