@@ -291,7 +291,7 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 调试局在 `Placement` 域可调整 `Building.BlueprintMaxParts`、`Building.BlueprintMaxRoots` 和石墙报价。`Building.BlueprintRounds` 为分载及连锁对照轮数，默认 0 关闭，输出 D4/D5 日志，正式承重仍由游戏处理。`BuildInput` 域的 `Building.BlueprintRefresh` 只影响本机预览。
 
-降落后按快捷栏里构件对应的数字键即可预览。默认按 **3** 选地基，瞄准绿色位置后再点左键放置。也可按 **B** 直达背包「建造」页，或按 **Tab**、**I** 打开「全部」页，单击构件进入预览。背包内按数字键不会选件或关包。
+降落后按快捷栏里构件对应的数字键即可预览。默认按 **3** 选地基，瞄准绿色位置后再点左键放置。也可按 **B** 直达背包「建造」页，或按 **Tab**、**I** 回到上次使用的背包分类，单击构件进入预览。背包内可用数字键选择快捷栏物品，背包保持打开，选中构件不会立即施工。
 
 将建筑构件拖出，背包会收起并显示场景预览。拖动时滚轮旋转或换位，首块地基可用 **Shift + 滚轮** 调高。松开左键只放置一次并保留光标，**右键** 或 **Esc** 取消并返回背包。无效位置会提示原因。木材、石材、铁矿和铜矿可拖到地基顶面或已有积木外侧，泥土可拖到地表填充。拆除、爆破等工具可以点选，也可以拖到快捷栏。
 
@@ -353,7 +353,7 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 **积木炮击**　装备试射枪后按 **R** 切到炮击，查看高亮格和基础伤害，左键开火。再按 **R** 或重新装备回到单格试射。以命中格中心为球心，只影响同一地基网格内的静态积木。按材质减伤后保留未击穿格的伤痕，失去支撑的积木整组脱落。单格试射和炮击共用射击冷却。专服按接收顺序结算射击与修复，旧版本请求需重新选位。玩家挡住缺口时不能补建，等人走开再填。建筑爆破仍从背包「建造」页选取。
 
-**积木测试**　在无界面编辑器专用服执行 `Automation RunTests GalaxyHaven.GameTools.Block`。一服双端使用种子 2026，每轮新空服，三端加 `-GHTraceBuildSync`。两名玩家分别执行 `Automation RunTests GalaxyHaven.Network.BlockBridge`，核对同格重复命中、两端库存和三格残件。第二轮服务端增加 `-GHBlockTestStone -GHBuildPageSize=1`，两端执行 `Automation RunTests GalaxyHaven.Network.BlockRepair`。该测试开关只在开发自动化构建中给每人补两份石材，供换料、修复、满血拒绝和快照恢复使用。两端出现 `NetworkBlockRepair OK` 后还会清走桥面、用相同版本抢建左墩并重放旧射击意图。确认两端均输出 `NetworkBlockRebuild OK`，最终版本 10，只有先到的施工请求扣一份木材。
+**积木测试**　在无界面编辑器专用服执行 `Automation RunTests GalaxyHaven.GameTools.Block`。一服双端使用种子 2026，每轮新空服，三端加 `-GHTraceBuildSync`。两名玩家分别执行 `Automation RunTests GalaxyHaven.Network.BlockBridge`，核对同格重复命中、两端库存和三格残件。第二轮服务端增加 `-GHBlockTestStone -GHBuildPageSize=1`，两端执行 `Automation RunTests GalaxyHaven.Network.BlockRepair`。该测试开关只在开发自动化构建中给每人补两份石材，供换料、修复、满血拒绝和快照恢复使用。两端出现 `NetworkBlockRepair OK` 后还会验证旧清理请求被拒，用钻机清走桥面、用相同版本抢建左墩并重放旧射击意图。确认两端均输出 `NetworkBlockRebuild OK`，最终版本为清场完成版本加 2，只有先到的施工请求扣一份木材。
 
 **两人同建**　两名玩家同时瞄准同一角位时，先通过服务端复核的一方放置成功，另一方会收到现场变化的提示。此时重新瞄准即可。角色挡住预定位置、视线受阻、缺少支撑或试放会导致失稳时均拒绝。客户端只绘制预览，权威确认后两端才出现可踩踏的碰撞。
 
@@ -416,7 +416,7 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 #### 自由建造、柱脚与连廊联机回归
 
-在本地相邻的 GameTools 工作树构建，所需新增接口为 Building 的 socket 以及 Destruction 的 damage 和 stability。当前锁定的提交还缺少这些接口，联调需要包含上述接口的本地版本。详见 [H0/H1 记录](../GameTools/PLAN-building-siege.md#game)。
+在本地相邻的 GameTools 工作树构建，所需新增接口为 Building 的 socket 以及 Destruction 的 damage 和 stability。当前锁定的 GameTools 已提供这些接口，可按下文的锁定构建步骤联调。详见 [H0/H1 记录](../GameTools/PLAN-building-siege.md#game)。
 
 先按首页设置 UE_ROOT 和编译目标。然后在游戏仓库运行以下命令。脚本按例重启种子 2026 的空服，记录放在 Saved/Logs，使用真实离屏图形客户端。
 
@@ -438,8 +438,10 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 - [自由建造](Source/GalaxyHavenClient/Private/Tests/FreeBuildNetworkTest.cpp) 四个双端场景分别验证抢位与柱脚方向、对齐与阻挡、折返梯通行及跨层断边、晚加入与漏包恢复。SnapPlacement 单独覆盖服务端参数下发。脚本逐版本核对原 CRC 和独立姿态摘要，晚加入端从首份完整快照开始。BuildingServer 会输出共享规则的取样计时。
 - 追加 `--build-traffic` 时，脚本从专服日志逐页对应 `ClientPage`，分别汇总两端增量和快照的 RPC 字节，排除版本 0 的空快照。统计含 RPC 头和参数，未计底层封包与重传。该开关会增加日志量，默认关闭。
 - [Joint](Source/GalaxyHavenClient/Private/Tests/JointNetworkTest.cpp) 让两端在同一版本争抢 A，比较胜负和重发回执。甲跳过版本 4 的断边增量，通过分页快照恢复并忽略重发。乙直接应用增量。版本 6 时地基 1 留下，柱 2 独立转组。
-- [JointBridge](Source/GalaxyHavenClient/Private/Tests/JointBridgeNetworkTest.cpp) 由两端轮流建造和敲击。版本 8 仅失去柱 2，版本 13 柱 3 和梁 4 成组脱落。清理并原址重建到版本 17，旧命中不能伤到新柱 5、6。
+- [JointBridge](Source/GalaxyHavenClient/Private/Tests/JointBridgeNetworkTest.cpp) 由两端轮流建造和敲击。版本 8 仅失去柱 2。钻机清场后再命中四次，柱 3 和梁 4 成组脱落。第二次清场后原址重建三件，旧命中不能伤到新柱 5、6。两轮清场均须检查旧 Clear 被拒和每刀的版本增量。
 - 双端用例自动核对三端初始地表和各版本的构件数、CRC。延迟复验会确认专用服和两个客户端都启用了 60 毫秒发包延迟。晚加入端对照版本 5、7、8。旧建造、爆破和墙片用例还会核对接入战损前的最终 CRC。
+
+**单次结构损失**　同步与重建测试使用 [专服自动化夹具](Source/GalaxyHavenServer/Private/Tests/GHStructureLossTest.cpp)。请用 `python Tests/verify_journey.py` 启动 `Collapse`、`LateJoin`、`SiteRebuild`、`MultiLevel`、`PlacementReplay`、`Tow` 和蓝图回归。脚本为同机进程创建独立目录。客户端选中目标后写入就绪标记，专服只执行启动时已指定的版本、构件和残件组，客户端等待真实同步结果。手动调试时三端加相同的 `-GHLossSession=<本轮空目录绝对路径>`，专服另加 `-ExecCmds="Automation RunTests GalaxyHaven.Server.StructureLoss"` 和脚本 `STRUCTURE_LOSSES` 中对应的 `-GHLosses=<步骤>`。玩家拆除用 `GridSupport`、`BlockRepair`、`JointBridge` 和 `Mill` 验证。
 
 #### 建造验收
 
@@ -447,9 +449,9 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 
 - 一服双端使用种子 2026，在新空服上两端同时运行 [`GalaxyHaven.Network.Platform`](Source/GalaxyHavenClient/Private/Tests/PlatformNetworkTest.cpp)。验证瞄准邻格空地和地基边缘可拼出 8×8 米平台，未知预设被拒绝，门洞 77 格与逐格碰撞一致。两端应记录 `NetworkPlatform OK`，版本 6。
 - 在一个服务端和两个独立图形客户端上联调，两端同时运行 `Automation RunTests GalaxyHaven.Network.Building`。检查双方同角抢占、重复请求、过期预览、角色占位、悬空和单柱过载。两端都应记录 `NetworkBuilding both players standing OK`，最终为同一块地基、两柱、一墙、一梁、一顶，版本为 6。服务端日志用 `GalaxyHaven building decision` 核对操作号、构件 ID 与重发标记。
-- 两端分别运行 [`GalaxyHaven.Network.Collapse` 和 `GalaxyHaven.Network.Footing`](Source/GalaxyHavenClient/Private/Tests/CollapseNetworkTest.cpp)，每轮只运行其中一个。前者核对拆柱、屋顶掉落、重复及过期请求、清理和原址重建，最终两端记录 `NetworkCollapse rebuilt OK`，版本 8。后者用真实挖掘请求移除一侧支点，两端记录 `NetworkFooting OK`，版本 5，单个刚体有三个成员，邻接地基保持静态。服务端可查 `GalaxyHaven footing`、`support rev`、`debris active` 和 `dismantle`。
+- 两端分别运行 [`GalaxyHaven.Network.Collapse` 和 `GalaxyHaven.Network.Footing`](Source/GalaxyHavenClient/Private/Tests/CollapseNetworkTest.cpp)，每轮只运行其中一个。前者核对柱子损失、屋顶掉落、清理和原址重建，并对最后一笔建造做重复及过期请求检查，最终两端记录 `NetworkCollapse rebuilt OK`，版本 8。后者用真实挖掘请求移除一侧支点，两端记录 `NetworkFooting OK`，版本 5，单个刚体有三个成员，邻接地基保持静态。服务端可查 `GalaxyHaven footing`、`support rev`、`debris active` 和 `dismantle`。
 - 两端同时运行 [`GalaxyHaven.Network.Wall`](Source/GalaxyHavenClient/Private/Tests/WallNetworkTest.cpp)。检查错误目标、过期版本和非法射线均未改变原墙。甲切出 53 格门洞，乙占位时补墙被拒绝，穿过去后再补成功，回走受阻。甲横切 85 格后，墙脚和动态上段各有 68 格。两端都应记录 `NetworkWall OK`，版本 5，残件组 3。三端加 `-GHTraceBuildSync` 可逐版本核对 CRC。
-- 另开一服一端，在图形客户端运行 `Automation RunTests GalaxyHaven.Network.PlacementInput`，检查 B 直达建造页、背包内数字键无效、鼠标选件和换件、从空手直接按数字键预览地基、切换构件、旋转、预览、点击建造与拆除，以及 G 进入积木栏、C 切换材料、R 轮换工具和鼠标返回构件栏。另用空服运行 `GalaxyHaven.Network.ContinuousPlacement`，检查鼠标点选工具、Shift + 滚轮调高、按住 Alt 拼接、静止防重复和移动后连放。再用空服运行 `GalaxyHaven.Network.DragWall`，快速拖动开洞并补回，再点建、连铺、框填和框擦，检查 `NetworkWallDrag OK` 和版本 8。随后从背包选择爆破，核对球心、半径和无碰撞预览，再单击引爆并检查 `NetworkBlastInput OK` 和版本 9。
+- 另开一服一端，在图形客户端运行 `Automation RunTests GalaxyHaven.Network.PlacementInput`，检查 B 直达建造页、背包内数字键选中快捷栏但不关包或施工、鼠标选件和换件、从空手直接按数字键预览地基、切换构件、旋转、预览、点击建造与拆除，以及 G 进入积木栏、C 切换材料、R 轮换工具和鼠标返回构件栏。另用空服运行 `GalaxyHaven.Network.ContinuousPlacement`，检查鼠标点选工具、Shift + 滚轮调高、按住 Alt 拼接、静止防重复和移动后连放。再用空服运行 `GalaxyHaven.Network.DragWall`，快速拖动开洞并补回，再点建、连铺、框填和框擦，检查 `NetworkWallDrag OK` 和版本 8。随后从背包选择爆破，核对球心、半径和无碰撞预览，再单击引爆并检查 `NetworkBlastInput OK` 和版本 9。
 - 在无玩家的独立编辑器服务端使用 `-server -nullrhi -ExecCmds="Automation RunTests GalaxyHaven.Server.HomeScene+GalaxyHaven.GameTools.Building+GalaxyHaven.GameTools.Collapse+GalaxyHaven.GameTools.Wall+GalaxyHaven.GameTools.Grid"`。`Wall`、`WallStroke`、`WallSupport` 检查扫掠、接头、质量与分片。`GridSupport` 对照跨块拖建、逐格点建和加固后的脱落结果。`GridReplica` 检查变化块、清空、转组及损坏包回滚。`HomeScene` 验证从地基起笔和框填 15 格中仅一格被挡时整笔拒绝。`BuildingPages`、`BuildingReplica` 检查 2,049 条记录跨页、版本缺口、旧包与无效引用。`GalaxyHaven.Chart.Structure` 覆盖静载。
 
 #### 爆破与撞击验收
@@ -467,7 +469,7 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 
 三个联机用例各开一服双端，种子 2026，三端加 `-GHTraceBuildSync`。两个图形客户端同时运行同名的 `Automation RunTests`。按玩家 ID 区分角色，较小者为甲。核对服务端和两个客户端的建筑版本与 CRC。
 
-1. [`GalaxyHaven.Network.Tow`](Source/GalaxyHavenClient/Private/Tests/WinchTowNetworkTest.cpp) 由甲建地基和墙，乙收绳。服务端只记录一次 `winch overload id=2`，版本 3 生成组 2。乙拖走墙后甲在版本 4 重建墙 3。乙暂停、解除、重挂动态组并收绳，甲清理旧组。两端应输出 `NetworkTow OK`，版本 5，绞盘序号 10。另开新空服，两个客户端都加 `-GHTowSwap` 可互换分工，检查另一侧的选点和视线。
+1. [`GalaxyHaven.Network.Tow`](Source/GalaxyHavenClient/Private/Tests/WinchTowNetworkTest.cpp) 由甲建地基和墙，乙收绳。服务端只记录一次 `winch overload id=2`，版本 3 生成组 2。乙拖走墙后甲在版本 4 重建墙 3。乙暂停、解除、重挂动态组并收绳，甲确认选中后由专服夹具清理旧组。两端应输出 `NetworkTow OK`，版本 5，绞盘序号 10。另开新空服，两个客户端都加 `-GHTowSwap` 可互换分工，检查另一侧的选点和视线。
 2. [`GalaxyHaven.Network.WinchAnchor`](Source/GalaxyHavenClient/Private/Tests/WinchAnchorNetworkTest.cpp) 检查伪造位置、重复绑定、分片迁移、擦除、补回、重新绑定及过期解除。两端应输出 `NetworkWinchAnchor OK`，版本 5，绞盘序号 7。
 3. `GalaxyHaven.Network.WinchLogout` 等甲端打印 `NetworkWinchLogout observed`、乙端打印 `NetworkWinchLogout bound` 且乙端测试成功后，直接关闭乙客户端。核对服务端 `winch release` 和甲端 `NetworkWinchLogout OK`，版本保持 2，场景中不再显示绳和挂点。
 
@@ -475,7 +477,7 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 
 #### 跨块建造与晚加入穿门
 
-先用一个空服和两个独立图形客户端同时执行 [`Automation RunTests GalaxyHaven.Network.GridSupport`](Source/GalaxyHavenClient/Private/Tests/GridSupportNetworkTest.cpp)。甲建地基，乙从边缘立起第一列。两人先拖出倒 L 形墙，再从墙脚逐格重建。检查边中柱顶部只挡住连铺的中间一格时整笔被拒，拆柱后能重试。加右支撑再切左柱，两片均保留。补回左柱、移除右支撑后切同一格，上段应整体掉落。
+先用一个空服和两个独立图形客户端同时执行 [`Automation RunTests GalaxyHaven.Network.GridSupport`](Source/GalaxyHavenClient/Private/Tests/GridSupportNetworkTest.cpp)。甲建地基，乙从边缘立起第一列。两人先拖出倒 L 形墙，再从墙脚逐格重建。检查边中柱顶部只挡住连铺的中间一格时整笔被拒，旧拆除请求被拒后用钻机分次移除柱子，再重试连铺。加右支撑再切左柱，两片均保留。补回左柱、移除右支撑后切同一格，上段应整体掉落。
 
 另开一服双端检查晚加入者能否穿门。
 
@@ -485,11 +487,11 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 
 #### 晚加入验收
 
-使用编辑器专用服务端和两个独立图形客户端。每轮使用种子 2026 和新空服。按顺序运行 [`GalaxyHaven.Network.LateJoin`](Source/GalaxyHavenClient/Private/Tests/LateJoinNetworkTest.cpp)。
+使用编辑器专用服务端和两个独立图形客户端。每轮使用种子 2026 和新空服。优先执行 `python Tests/verify_journey.py LateJoin`。手动复测按上文配置单次结构损失，专服使用 `-GHLosses=4-3-0+5-4-4`，再按顺序运行 [`GalaxyHaven.Network.LateJoin`](Source/GalaxyHavenClient/Private/Tests/LateJoinNetworkTest.cpp)。
 
 1. 启动服务端和客户端甲，甲执行 `Automation RunTests GalaxyHaven.Network.LateJoin`。如需检查分页，在服务端启动参数中加入 `-GHBuildPageSize=2`。三端均可加 `-GHTraceBuildSync` 输出建筑状态摘要。
 2. 等甲日志出现 `NetworkLateJoin ready` 后再连接客户端乙，并在乙执行同一测试。此时应已拆掉柱 3。乙从版本 5 加入，静态地基 1、柱 2 和接头 2→1 保留，屋顶 4 成为动态组 4。
-3. 乙清理残件。测试在乙端故意跳过版本 6 的应用，甲补柱使版本升至 7。乙应记录一次 `building resync`，收到版本 7 的完整快照并忽略重放的旧版本 6，原组件身份不变。故障注入仅用于开发自动化。
+3. 乙确认选中残件后，专服夹具清场。测试在乙端故意跳过版本 6 的应用，甲补柱使版本升至 7。乙应记录一次 `building resync`，收到版本 7 的完整快照并忽略重放的旧版本 6，原组件身份不变。故障注入仅用于开发自动化。
 4. 乙补顶时再跳过最后一笔版本 8，之后无人施工。乙应主动恢复版本 8 并忽略重放。两端均应记录 `NetworkLateJoin OK`，静态 ID 为 1、2、5、6，四条接头，无活动残件。甲恢复 0 次，乙恢复 2 次。对照三端 `GalaxyHaven building state` 中版本 5、7、8 的 CRC，按版本分别一致。
 
 另外两轮各用独立空服，三端启用 `-GHTraceBuildSync`。
@@ -624,16 +626,16 @@ Skill_3091,3091,On,Dash,轻步,7,4091,4092,200,1200,低消耗短距离位移
 | 玩法 | 服务端规则 |
 | --- | --- |
 | 轻击 | 每段持续 450 毫秒，在起手后 300 至不足 580 毫秒内接下一段。空手三段的基础伤害为 20、25、35，持剑四段为 20、25、25、35。打完后从第一段重新开始 |
-| 左键近战 | 专用服按配对的按下与松开请求计时。少于 200 毫秒接普攻，200 至 599 毫秒轻蓄 35 至 44 点，600 至 1199 毫秒重击 45 至 59 点，1200 至 3499 毫秒满蓄 60 点。满 3500 毫秒取消。松开时复查按压编号、玩家和目标身份、双方代次、距离和遮挡 |
+| 左键近战 | 专用服按配对的按下与松开请求计时。少于 200 毫秒接普攻，200 至 599 毫秒轻蓄 35 至 44 点，600 至 1199 毫秒重击 45 至 59 点，达到 1200 毫秒后保持满蓄 60 点，持有超过 3500 毫秒仍可松手出招。松开时复查按压编号、玩家和目标身份、双方代次及距离，接触时再判遮挡 |
 | 蓄力表现 | 按下开始计时。持剑长按会先摆出本刀的预备姿势，松开后挥出。蓄力时移速上限为正常行走的一半。打开背包或营地、失焦、获准闪避都会取消按压 |
-| 打断与缓存 | 翻滚、滑铲、疾步可立即打断蓄力，普攻 180 毫秒后、重击 360 毫秒后可打断。客户端缓存闪避输入，专用服最多保留一次提前松开的普攻，220 毫秒到期。执行前重新检查动作和目标 |
+| 打断与缓存 | 翻滚、滑铲、疾步可立即打断蓄力，普攻 180 毫秒后、重击 360 毫秒后可打断。客户端缓存闪避输入，专服可缓存一次提前松开的轻击或重击，从可出招时刻起 220 毫秒到期。执行前重新检查动作和目标，等待时间不增加蓄力 |
 | 机械独轮车 | 在营地 7.5 米内、未绑定绞盘时，空手或按座位许可持弓上车，速度上限 10.5 米/秒。上下车都检查脚下支撑和碰撞。骑乘时可在允许的扇区内[射箭](#长剑和弓箭)，禁止近战、起跳、蹲伏、翻滚、使用工具和采集 |
 
-**近战操作**　按 **K** 装备骑士长剑。每次松手出一刀，连续轻点左键接轻击，连续长按并松开接重击。两套剑招各四刀，轻重切换时从新招的第一刀开始。接重击时，在上一刀松手后 780 毫秒内再次按下即可保留连段，蓄力可以跨过该时限。空手仍为轻击三连。按下时没有目标，本段只挥出动作，不会命中随后靠近的怪物。提前轻点只保留最早的一次，满 200 毫秒改为长按，清掉待出手的轻点。接重击时须等上一刀开放续招，其他长按须等上一击结束，提前松开会放弃这次输入。翻滚优先于疾步，疾步优先于松键。疾步被拒或翻滚仍在冷却时保留原按压。换装、打开背包、失焦和超时后须重新按下左键。K 只负责装备长剑。
+**近战操作**　按 **K** 装备骑士长剑。每次松手出一刀，连续轻点左键接轻击，连续长按并松开接重击。两套剑招各四刀，轻重切换时从新招的第一刀开始。接重击时，在上一刀松手后 780 毫秒内再次按下即可保留连段，蓄力可以跨过该时限。空手仍为轻击三连。空手按下时没有目标，本次只挥空。长剑按挥击范围检查接触，每刀对同一只怪物至多命中一次。提前轻点只保留最早的一次，满 200 毫秒改为长按，清掉待出手的轻点。提前松开重击可以排队，能续招时等上一刀开放续招，否则等上一击结束。翻滚优先于疾步，疾步优先于松键。疾步被拒或翻滚仍在冷却时保留原按压。换装、打开背包或失焦取消按压后须重新按下左键。K 只负责装备长剑。
 
 **手感调试**　以 `--debug-window` 启动联机调试，按 F10，搜 `Melee.`。普攻伤害、时长、缓存、连段与闪避窗口、蓄力分档和攻击力按本次按下的快照结算。预览同时显示首击、中段、末击的伤害、可接招区间和蓄力曲线。`Movement.ChargeScale` 控制移速上限。`Melee.WarnMs`、`Melee.FlashMs`、`Melee.NoticeMs`、`Melee.HeavyPitch`、`Melee.FullPitch` 和 `Audio.MeleeVolume` 分别控制本机倒计时、闪光、提示时长、两档音高和音量。
 
-**A7 接触与受击**　左键松开先起招或缓存，破风和挥动可以预演。[专服接触判定](Source/GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp)只检查按下时选定的目标，出手时锁定沿地表的朝向。普通轻击在起手后 [90,145) 毫秒判定，最后一击为 [115,170)，轻蓄、重击、满蓄分别为 [135,210)、[170,250)、[200,300)。移动可以进入或退出接触范围。默认正面同高时，拳和剑到兽中心的最远水平距离分别约 1.7 米和 2.3 米，包含一次兽体半径。背身、超距和被墙挡住时不会造成伤害。挥空仍可接下一段。
+**A7 接触与受击**　左键松开先起招或缓存，破风和挥动可以预演。[专服接触判定](Source/GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp)在出手时锁定沿地表的朝向。拳击只检查按下时选定的目标，长剑在接触窗口内扫过范围内的训练兽和野怪。普通轻击在起手后 [90,145) 毫秒判定，最后一击为 [115,170)，轻蓄、重击、满蓄分别为 [135,210)、[170,250)、[200,300)。移动可以进入或退出接触范围。默认正面同高时，拳和剑到兽中心的最远水平距离分别约 1.7 米和 2.3 米，包含一次兽体半径。背身、超距和被墙挡住时不会造成伤害。挥空仍可接下一段。
 
 [命中反馈](Source/GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp)以专服的实际扣血和防御结果为准。甲命中时有短暂上身停留、碰撞声、接触闪光和伤害数字。乙看见动作和受击，镜头保持独立。弓箭沿用原有弹道与弹药，命中只提示一次。普通近战可让野怪短暂硬直、沿地表后退，轻击的最后一击、重击和满蓄在保护期外可打断野怪预警。训练兽或野怪命中玩家时，按命中瞬间攻击者相对玩家的前、后、左、右播放上身受击动作，保留腿部步态。格挡和弹反保留防御反馈，倒地优先。
 
@@ -641,7 +643,7 @@ Skill_3091,3091,On,Dash,轻步,7,4091,4092,200,1200,低消耗短距离位移
 
 **A7 复测**　在项目根目录运行 `python Tests/verify_journey.py ContactServer HitFeedback HitControl HitDebug HitRace --max-fps 60`。可加 `--lag-ms 30 --variance-ms 10`，两侧发包单独加延迟。新终端设置 `GH_POSE_FRAMES=1` 可留测试关键帧，`GH_HIT_AUDIO=1` 让 HitFeedback 等战斗用例第一端启用声音。同时启用截帧和声音时，HitFeedback 使用引擎离线混音，并将第一端游戏音轨保存为 `Client1-Hit.wav`。`GH_HIT_LOSS=1` 让这些用例三端各模拟 2% 发包丢失。单独设置 `GH_HIT_TRAFFIC=1` 运行 HitFeedback 可按路由统计命中 RPC 数量和字节。性能采样单独设置 `GH_HIT_SOAK=1` 运行 HitFeedback，关闭截帧。测试入口按帧汇总触及判定和表现函数的微秒开销，不能代替整帧或 GPU 性能分析。交互联机可运行 `python Scripts/workspace.py run multiplayer --seed 2026 --debug-window`。
 
-**联机复测**　运行 `python Tests/verify_journey.py Server TrainingServer Actions MeleeInput MeleeCancel DebugServer --max-fps 60`。将帧率上限改为 30 或 120，追加 `--lag-ms 30 --variance-ms 10` 可检查网络抖动。设置 `GH_POSE_FRAMES=1` 可保留满蓄和超时前的画面。脚本从 `LogGHMelee` 对比操作端和专服的按压编号、时长与档位，专服决定最终结算。
+**联机复测**　运行 `python Tests/verify_journey.py Server TrainingServer Actions MeleeInput MeleeCancel DebugServer --max-fps 60`。将帧率上限改为 30 或 120，追加 `--lag-ms 30 --variance-ms 10` 可检查网络抖动。设置 `GH_POSE_FRAMES=1` 可保留满蓄及取消按压前的画面。脚本从 `LogGHMelee` 对比操作端和专服的按压编号、时长与档位，专服决定最终结算。
 
 专用服执行[训练兽状态树](Content/GalaxyHaven/AI/ST_TrainingBeast.uasset)。训练兽发现玩家后进入警戒，受击后向参与者预警约 0.9 秒，再出招并恢复。反击时复核距离、遮挡和闪避，预警后加入的玩家从下一轮开始受威胁。倒地打断当前行为，8 秒后刷新并更换代次。客户端显示动作、感叹号和剩余生命。
 
@@ -806,7 +808,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 - 右键使用物品，或把物品拖到角色身上。材料和构件可直接拖出背包施工。工具可拖到手持栏，穿戴件可拖到对应部位。按 **X** 收起工具。
 - 将物品拖到「丢下」会在附近生成包裹，靠近后按 **F** 捡回。其他玩家也可拾取，背包不能重复拥有同一件工具或穿戴件。已穿戴或手持的物品要先卸下。建造配方不能丢下。「废弃」仅接受材料，确认后永久删除所选数量。
 - 在地表背包的建造页点「私人箱子」，消耗 2 份木材，在身旁空地建造一个空箱。每个玩家有一个箱子，站在自己箱子 3 米以内且无遮挡时按 **E** 存取。服务端检查归属、距离和库存版本。
-- 运行 `python Tests/verify_journey.py SiteRebuild`，两端检查斜向地基四边的墙底端点，交替拆墙、拆地基，在 18 米镜头距离按住 Alt 原址补建并核对复制和碰撞。
+- 运行 `python Tests/verify_journey.py SiteRebuild`，两端检查斜向地基四边的墙底端点，交替选中墙、地基触发单次结构损失，在 18 米镜头距离按住 Alt 原址补建并核对复制和碰撞。
 - 运行 `python Tests/verify_journey.py Hotbar` 验证一服双端的快捷栏拖放、拆除改绑、绑定隔离、鼠标和数字键换装、右键保留选择和构件预览，截图随日志写入 `Saved/Logs/P01-Hotbar-*`。设置环境变量 `GH_HOTBAR_WIDE=1` 可改测 1280×720 和 1920×1080，后者使用 125% 界面缩放。
 - 在普通空服的两端执行 `Automation RunTests GalaxyHaven.Network.PackActions`，验证移动窗口、拆分、合并、穿戴、丢下、拾取、取消和确认废弃、右键使用。
 
@@ -861,7 +863,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 
 `build tools` 会从正式与测试源码收集引用，核对本次安装清单和磁盘文件。若发现缺失，按日志核对锁定提交、实际提交与安装目录。即使旧文件仍在磁盘，也必须由本次安装提供。CTest 的 `GalaxyHaven.GameTools.InstalledAPI` 还会链接并调用战斗、建造、支撑和体素接口。
 
-[依赖锁](dependencies.yaml) 固定到 [GameTools `aa47647`](https://github.com/wangshushadow-boop/GameTools/commit/aa476471edc40c4c048dde6eedc62ffd9b928db9)，可从远端分支 [`codex/framework-rules`](https://github.com/wangshushadow-boop/GameTools/tree/codex/framework-rules) 取得。首次运行 `python Scripts/workspace.py setup` 时，若平级目录没有 GameTools，脚本会克隆仓库并检出锁定提交。已有工作树会保留原来的提交和改动。
+[依赖锁](dependencies.yaml) 固定到 [GameTools `07154f5`](https://github.com/wangshushadow-boop/GameTools/commit/07154f53ace98ff484518ad7efa32a37686df2b1)，可从远端分支 [`codex/framework-rules`](https://github.com/wangshushadow-boop/GameTools/tree/codex/framework-rules) 取得。首次运行 `python Scripts/workspace.py setup` 时，若平级目录没有 GameTools，脚本会克隆仓库并检出锁定提交。已有工作树会保留原来的提交和改动。
 
 要在保留已有工作树的同时复现锁定构建，请将 `GAMETOOLS_ROOT` 指向一个新目录，再运行 `python Scripts/workspace.py setup`、`python Scripts/workspace.py build tools --locked` 和 `python Scripts/workspace.py build all --locked`。锁定模式要求 GameTools 的提交号与依赖文件一致且工作树干净。
 

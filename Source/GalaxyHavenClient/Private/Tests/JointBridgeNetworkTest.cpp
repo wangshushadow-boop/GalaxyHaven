@@ -1,7 +1,7 @@
 #include "Planet/GHPlanetCharacter.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "BuildingNetworkChecks.h"
+#include "DrillNetworkChecks.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "EngineUtils.h"
@@ -27,6 +27,7 @@ bool FGHJointBridgeNetworkTest::RunTest(const FString&)
         bool bReplay = false;
         FGHBuildRequest OldHit;
         int32 OldOperation = 0, Released = 0, Probe = 0;
+        FDrillCheck Drill;
     };
     const auto Run = MakeShared<FRun>();
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Run]
@@ -34,11 +35,12 @@ bool FGHJointBridgeNetworkTest::RunTest(const FString&)
         const double Now = FPlatformTime::Seconds();
         auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
         auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        const int32 Rev = State ? State->GetBuildRevision() : INDEX_NONE;
+        const int32 Revision = State ? State->GetBuildRevision() : INDEX_NONE;
+        const int32 Phase = Run->Drill.Step(Revision);
         const auto Fail = [&](const TCHAR* Reason)
         {
             AddError(FString::Printf(TEXT("双柱连廊%s，版本=%d 操作=%d 预期版本=%d 已移交=%d 重试=%d"),
-                Reason, Rev, Run->Pending, Run->ExpectedRevision, Run->Released, Run->Probe));
+                Reason, Revision, Run->Pending, Run->ExpectedRevision, Run->Released, Run->Probe));
             return true;
         };
         if (Now - Run->Start > 70) return Fail(TEXT("超时"));
@@ -64,7 +66,12 @@ bool FGHJointBridgeNetworkTest::RunTest(const FString&)
                 return Fail(TEXT("服务端裁决或重放回执错误"));
             Run->Pending = 0;
         }
-        if (Rev < Run->ExpectedRevision) return false;
+        if (Revision < Run->ExpectedRevision) return false;
+        if (Run->Drill.Active())
+        {
+            const auto* Error = Run->Drill.Tick(*Local, *State, Player, Now);
+            return Error ? Fail(Error) : false;
+        }
         FGHBuildRequest Intent;
         FPiece Plan;
         const auto Send = [&](int32 Id, EPlacement Expected = EPlacement::Ready, bool bReplay = false)
@@ -72,7 +79,7 @@ bool FGHJointBridgeNetworkTest::RunTest(const FString&)
             Run->Action = Intent.Action;
             Run->Expected = Expected;
             Run->ExpectedId = Id;
-            Run->ExpectedRevision = bReplay ? Intent.Revision + 1 : Rev + (Expected == EPlacement::Ready);
+            Run->ExpectedRevision = bReplay ? Intent.Revision + 1 : Revision + (Expected == EPlacement::Ready);
             Run->bReplay = bReplay;
             if (bReplay)
             {
@@ -84,15 +91,15 @@ bool FGHJointBridgeNetworkTest::RunTest(const FString&)
         };
 
         // 甲乙轮流施工。第一次放置地基、双柱和梁，清场后再按相同的槽位重建。
-        const bool bTurn = (Player < Peer) == (Rev % 2 == 0);
+        const bool bTurn = (Player < Peer) == (Phase % 2 == 0);
         const auto& Parts = State->GetHomePieces();
-        if (!Rev)
+        if (!Phase)
         {
             if (!bTurn) return false;
             if (!FindSite(*Local, Other, false, Intent)) return Fail(TEXT("找不到场地"));
             return Send(1);
         }
-        if (Rev > 17 || Parts.Num() != FMath::Min(Rev, 4) + FMath::Max(0, Rev - 14) ||
+        if (Phase > 17 || Parts.Num() != FMath::Min(Phase, 4) + FMath::Max(0, Phase - 14) ||
             Parts[0].Id != 1 || Parts[0].Kind != EPart::Foundation || !Parts[0].Fixed()) return Fail(TEXT("地基或件数异常"));
         const auto& Base = Parts[0];
         AGHBuildingDebris* Group = nullptr;
@@ -103,9 +110,9 @@ bool FGHJointBridgeNetworkTest::RunTest(const FString&)
             Group = Actor;
         }
         const FVector Eye = Local->GetActorLocation() + Local->GetActorUpVector() * 50;
-        if (Rev == 8 || Rev == 13)
+        if (Phase == 8 || Phase == 13)
         {
-            const bool bFirst = Rev == 8;
+            const bool bFirst = Phase == 8;
             const int32 Id = bFirst ? 2 : 3;
             const int32 Count = bFirst ? 1 : 2;
             const int32 Fixed = bFirst ? 3 : 1;
@@ -116,25 +123,20 @@ bool FGHJointBridgeNetworkTest::RunTest(const FString&)
                 (bFirst ? !Parts[2].Fixed() || !Parts[3].Fixed() : !Parts[1].bRemoved || Parts[3].GroupId != Id))
                 return Fail(TEXT("柱梁移交、碰撞或成员不一致"));
             // 清理前双方都要看到同一组。柱脚可能落在地基原位，不以刚体位移为判据。
-            if (Run->Released != Rev)
+            if (Run->Released != Phase)
             {
                 if (Run->Released != (bFirst ? 0 : 8)) return Fail(TEXT("跳过前一轮残件检查"));
-                Run->Released = Rev;
+                Run->Released = Phase;
                 UE_LOG(LogTemp, Display, TEXT("NetworkJointBridge released player=%d revision=%d group=%d members=%d static=%d"),
-                    Player, Rev, Id, Count, Fixed);
+                    Player, Revision, Id, Count, Fixed);
                 if (!bTurn) Local->Equip(EGHHeldItem::Sword);
             }
-            if (!bTurn || Other->HeldItem() != EGHHeldItem::Sword) return false;
-            for (const auto& Member : Group->GetMembers())
-            {
-                const auto Pose = Member.Relative * Group->GetActorTransform();
-                if (Local->PreviewDismantle(Eye, (Pose.GetLocation()-Eye).GetSafeNormal(), Plan, Intent) == EPlacement::Ready &&
-                    Intent.Action == EGHBuildAction::Clear && Intent.GroupId == Id) return Send(Id);
-            }
+            if (bTurn && Other->HeldItem() != EGHHeldItem::Sword) return false;
+            Run->Drill.Begin(*State, Id, true, bTurn);
             return false;
         }
         if (Group) return Fail(TEXT("出现额外残件或清场未生效"));
-        if (Rev == 17)
+        if (Phase == 17)
         {
             if (Run->Released != 13 || !Run->OldOperation || !StaticScene(*State, 4))
                 return Fail(TEXT("未完成两次移交和原址重建"));
@@ -151,19 +153,19 @@ bool FGHJointBridgeNetworkTest::RunTest(const FString&)
             Intent = Run->OldHit;
             if (Run->Probe == 0) { ++Run->Probe; return Send(Intent.TargetId, EPlacement::Ready, true); }
             if (Run->Probe == 1) { ++Run->Probe; return Send(0, EPlacement::Stale); }
-            if (Run->Probe == 2) { ++Run->Probe; Intent.Revision = Rev; return Send(0, EPlacement::Stale); }
+            if (Run->Probe == 2) { ++Run->Probe; Intent.Revision = Revision; return Send(0, EPlacement::Stale); }
             if (!Run->Done)
             {
-                UE_LOG(LogTemp, Display, TEXT("NetworkJointBridge OK player=%d revision=17 posts=5,6 beam=7 replay=%d"),
-                    Player, Run->OldHit.Revision + 1);
+                UE_LOG(LogTemp, Display, TEXT("NetworkJointBridge OK player=%d revision=%d posts=5,6 beam=7 replay=%d"),
+                    Player, Revision, Run->OldHit.Revision + 1);
                 Run->Done = Now;
             }
             return Now - Run->Done > 2.;
         }
         if (!bTurn) return false;
-        if (Rev < 4 || Rev >= 14)
+        if (Phase < 4 || Phase >= 14)
         {
-            const int32 Step = Rev < 4 ? Rev : Rev - 13;
+            const int32 Step = Phase < 4 ? Phase : Phase - 13;
             const EPart Kind = Step == 3 ? EPart::Beam : EPart::Post;
             const int32 Slot = Step == 1 ? 1 : 2;
             const FVector From = Base.Floor.TransformPosition(FVector(60, 30, 195));
@@ -173,9 +175,9 @@ bool FGHJointBridgeNetworkTest::RunTest(const FString&)
         }
 
         // 每根柱脚先后击断 A、B。只断一边时不得失去静态支撑。
-        const bool bFirst = Rev < 8;
+        const bool bFirst = Phase < 8;
         const auto& Post = Parts[bFirst ? 1 : 2];
-        const int32 Hits = Rev - (bFirst ? 4 : 9);
+        const int32 Hits = Phase - (bFirst ? 4 : 9);
         if (!Parts[3].Fixed() || !Post.Fixed() || !Post.Supports(Parts[3]) || !Base.Supports(Post) ||
             !StaticScene(*State, bFirst ? 4 : 3) || Post.JointDamage(0) != FMath::Min(100, Hits * 50) ||
             Post.JointDamage(1) != FMath::Max(0, (Hits - 2) * 50)) return Fail(TEXT("柱脚或横梁支撑异常"));

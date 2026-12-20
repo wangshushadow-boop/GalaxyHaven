@@ -1,7 +1,7 @@
 #include "Planet/GHPlanetCharacter.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "BuildingNetworkChecks.h"
+#include "DrillNetworkChecks.h"
 #include "Building/GHBlockTypes.h"
 #include "Building/GHBlockGeometry.h"
 #include "Building/GHBlockMaterial.h"
@@ -42,6 +42,7 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair, bool bFullBa
             double Prepared = 0, Next = 0;
             bool bRejected = false;
             int32 Shots = 0;
+            NetworkChecks::FDrillCheck Drill;
         } Rebuild;
     };
     const auto Run = MakeShared<FRun>();
@@ -79,8 +80,15 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair, bool bFullBa
         const bool bA = Player < OtherId;
         if (Run->Done)
         {
-            // 混材轮继续清场。两端在版本 8 预览同一格，故意让乙的请求晚于甲到达。
+            // 混材轮继续清场。两端在清场后的同一版本预览原址，故意让乙的请求晚于甲到达。
             auto& R = Run->Rebuild;
+            if (R.Drill.Active())
+            {
+                if (!bA && Now - Run->Done < 1.5) return false;
+                const auto* Error = R.Drill.Tick(*Local, *State, Player, Now);
+                return Error ? Fail(Error) : false;
+            }
+            const int32 Phase = R.Drill.Step(Rev);
             const auto& Parts = State->GetHomePieces();
             const auto& Floor = Parts[0].Floor;
             const int32 Left = Block::Index({-1,0,2});
@@ -98,7 +106,7 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair, bool bFullBa
                 const auto& Reply = Local->GetBuildReply();
                 if (Reply.Operation != Run->Pending) return false;
                 if (Reply.bReplay || Reply.Result != Run->Expected || Reply.Revision != Run->ExpectedRevision)
-                    return Fail(TEXT("清场、抢建或射击裁决错误"));
+                    return Fail(TEXT("抢建或射击裁决错误"));
                 Run->Pending = 0;
                 R.Next = Now + .45;
             }
@@ -106,19 +114,6 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair, bool bFullBa
 
             FPiece Plan;
             FGHBuildRequest Intent;
-            if (Rev == 7)
-            {
-                if (bA || Now - Run->Done < 1.5) return false;
-                for (auto* Group : TActorRange<AGHBuildingDebris>(World))
-                {
-                    if (!Group->IsActiveGroup()) continue;
-                    const FVector Center = Group->GetActorTransform().TransformPosition(Block::Center({0,1,2}));
-                    const FVector Up = Floor.GetRotation().GetUpVector();
-                    if (Local->PreviewDismantle(Center + Up*180, -Up, Plan, Intent) == EPlacement::Ready &&
-                        Intent.GroupId == Group->GetGroupId()) return Send(Intent,8);
-                }
-                return false;
-            }
             for (auto* Group : TActorRange<AGHBuildingDebris>(World))
                 if (Group->IsActiveGroup()) return false;
             int32 Active = 0;
@@ -134,8 +129,8 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair, bool bFullBa
                     return Fail(TEXT("重建的左墩格号或材质不符"));
                 ++Active;
             }
-            if (Active != int32(Rev == 9)) return Fail(TEXT("重建的静态件数量错误"));
-            if (Rev == 8)
+            if (Active != int32(Phase == 9)) return Fail(TEXT("重建的静态件数量错误"));
+            if (Phase == 8)
             {
                 if (!R.Prepared)
                 {
@@ -145,29 +140,29 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair, bool bFullBa
                         R.Place.StartCell != Left) return Fail(TEXT("原址无法放置"));
                     R.Prepared = Now;
                 }
-                if (bA && Now - R.Prepared > 1.) return Send(R.Place,9);
+                if (bA && Now - R.Prepared > 1.) return Send(R.Place,Rev+1);
                 return false;
             }
             if (!R.Prepared) return Fail(TEXT("缺少相同基线的施工请求"));
             if (Inventory->GetSnapshot().Quantity(GH::Inventory::Wood) != (bA ? 2 : 1)) return false;
-            if (Rev == 9)
+            if (Phase == 9)
             {
                 if (!R.bRejected)
                 {
                     // 用新操作号重发击穿前的瞄准意图，避免只验证到回执缓存。
                     R.bRejected = true;
-                    return Send(bA ? R.OldShot : R.Place,9,EPlacement::Stale);
+                    return Send(bA ? R.OldShot : R.Place,Rev,EPlacement::Stale);
                 }
                 if (!bA || R.Shots == 2) return false;
                 const FVector Aim = R.OldShot.Aim;
                 if (Local->PreviewBlock(R.OldShot.Eye,Aim,Aim,Block::ETool::Shoot,Block::Wood,Plan,Intent) != EPlacement::Ready ||
                     Intent.StartCell != Left || Intent.TargetId == R.OldShot.TargetId) return Fail(TEXT("新格身份或命中错误"));
                 ++R.Shots;
-                return Send(Intent,R.Shots == 1 ? 9 : 10);
+                return Send(Intent,Rev + int32(R.Shots == 2));
             }
-            if (Rev != 10 || !R.bRejected || (bA && R.Shots != 2)) return Fail(TEXT("原址新格耐久错误"));
-            UE_LOG(LogTemp,Display,TEXT("NetworkBlockRebuild OK player=%d rev=10 wood=%d shots=%d"),
-                Player,Inventory->GetSnapshot().Quantity(GH::Inventory::Wood),R.Shots);
+            if (Phase != 10 || !R.bRejected || (bA && R.Shots != 2)) return Fail(TEXT("原址新格耐久错误"));
+            UE_LOG(LogTemp,Display,TEXT("NetworkBlockRebuild OK player=%d rev=%d wood=%d shots=%d"),
+                Player,Rev,Inventory->GetSnapshot().Quantity(GH::Inventory::Wood),R.Shots);
             return true;
         }
         // 修复轮每人先打一发再修满，随后木墩两发、石墩五发。重复操作号不计入。
@@ -284,6 +279,7 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair, bool bFullBa
                         return P.Kind == EPart::Block && P.Id == Members[0].Id &&
                             P.GroupId == Group->GetGroupId() && P.Cells == Members[0].Cells;
                     })) return Fail(TEXT("残件成员或材料不符"));
+                if (bRepair) Run->Rebuild.Drill.Begin(*State, Group->GetGroupId(), true, !bA);
             }
             if (!Active) return false;
             if (Run->Shots != Required || (bA && !Run->bForged) || (bRepair && (!Run->bRepaired || !Run->bFullRejected)))

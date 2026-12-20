@@ -382,6 +382,29 @@ namespace GH::JourneyTests
                     return Fail(TEXT("重复建厂扣料"));
                 return Finish(State, Bag);
             }
+            const auto& Placed = Local.GetBuildReply();
+            if (Step >= 3)
+            {
+                if (Placed.Operation != BuildOperation || Galaxy->GetBuildRevision() < Placed.Revision) return false;
+                if (Placed.Result != EPlacement::Ready || Galaxy->GetBuildRevision() != Placed.Revision ||
+                    Pieces.Num() != 1 || Pieces[0].Id != Placed.PieceId || !Pieces[0].Fixed() || Pieces[0].Drill.Edited())
+                    return Fail(TEXT("地基未建成或遭到钻切"));
+            }
+            if (Step >= 5 && Step <= 7)
+            {
+                // 钻机回执和工单复制走不同通道。期间只允许原工单自然完工一次。
+                const auto& Start = Journey.Last();
+                const bool bReady = State.Order == EGHOrder::Ready;
+                if (!IsValid(State.Mill) || State.Mill->FloorId != Placed.PieceId ||
+                    (!bReady && State.Order != EGHOrder::Running) || State.Revision != Start.Revision + int32(bReady) ||
+                    State.OrderId != Request.OrderId + 1 || State.OrderDefinitionId != Request.DefinitionId ||
+                    State.OrderFacilityId != 8001 || State.Consumed(Inventory::Wood) != 2 || State.Produced(Inventory::Plank) != 1 ||
+                    Bag.Revision != Start.Inventory || Bag.Layout.Version != Start.Layout ||
+                    Bag.Quantity(Inventory::Wood) != InitialWood - 5 || Bag.Quantity(Inventory::Plank))
+                    return Fail(TEXT("钻切前后锯木厂、工单或库存变化"));
+                if (!AGHFieldStation::InUse(*World, Placed.PieceId))
+                    return Step == 5 ? false : Fail(TEXT("领取前地基保护消失"));
+            }
             switch (Step)
             {
             case 1:
@@ -392,38 +415,55 @@ namespace GH::JourneyTests
                     if (Peer != &Local && Peer->GetLocalRole() == ROLE_SimulatedProxy) return PlaceFloor(Local, Peer);
                 return false;
             }
-            case 3:
-                if (Local.GetBuildReply().Operation != BuildOperation) return false;
-                if (Local.GetBuildReply().Result != EPlacement::Ready) return Fail(TEXT("建地基失败"));
-                if (Pieces.IsEmpty()) return false;
-                return Send(Journey, Action::BuildMill, 4);
             case 4:
                 if (!IsValid(State.Mill)) return false;
                 if (State.Mill->FloorId != Pieces[0].Id || State.Mill->FacilityId != 8001 ||
                     Bag.Quantity(Inventory::Wood) != InitialWood - 3)
                     return Fail(TEXT("锯木厂归属或成本错误"));
                 return Send(Journey, Action::Start, 5);
+            case 3:
             case 5:
             {
-                const auto& Floor = Pieces[0].Floor;
-                const FVector Up = Floor.GetUnitAxis(EAxis::Z);
+                const auto& Part = Pieces[0];
+                const FVector Up = Part.Floor.GetUnitAxis(EAxis::Z);
+                const FVector Eye = Part.Floor.GetLocation() + Up * 150;
+                Planet::FTerrainBrush Brush(Planet::ETool::Dig, 6);
+                Brush.Tune(World);
+                FHitResult Hit;
+                const auto Trace = Local.TraceBrush(Brush, Eye, -Up, Hit);
+                if (!Part.Owns(Cast<UGHBuildingBox>(Hit.GetComponent()))) return Fail(TEXT("钻机未命中同一地基"));
+                if (Step == 3)
+                {
+                    if (Trace != Planet::EBrushResult::Ready || CheckDismantle(*World, Part) != EPlacement::Ready)
+                        return Fail(TEXT("未建厂就禁止钻切地基"));
+                    return Send(Journey, Action::BuildMill, 4);
+                }
+                if (Trace != Planet::EBrushResult::Blocked || CheckDismantle(*World, Part) != EPlacement::MillInUse)
+                    return Fail(TEXT("本地预览未保护工单地基"));
                 FPiece Preview;
                 FGHBuildRequest Build;
-                if (Local.PreviewBuild(Floor.GetLocation() + Up * 150, -Up, EPart::Decor, 0, Preview, Build, true)
+                if (Local.PreviewBuild(Eye, -Up, EPart::Decor, 0, Preview, Build, true)
                     != EPlacement::Occupied) return Fail(TEXT("摆件不得占用锯木厂的操作区"));
-                if (Local.PreviewDismantle(Floor.GetLocation() + Up * 150, -Up, Preview, Build) != EPlacement::Ready)
-                    return Fail(TEXT("拆除预览失败"));
-                BuildOperation = Local.SubmitBuild(Build);
+                // 即使客户端已拦截，仍发送同一命中，核对专服独立判定的拒绝原因。
+                Local.Equip(EGHHeldItem::Drill);
+                if (Local.HeldItem() != EGHHeldItem::Drill) return Fail(TEXT("未能装备钻机"));
+                Local.ServerEditTerrain(uint8(Brush.Tool), Eye, -Up, Hit.ImpactPoint, Bag.Revision, Brush.HalfMeters,
+                    Brush.Revision, Part.Id, nullptr, Placed.Revision);
                 Step = 6;
                 return false;
             }
             case 6:
-                if (Local.GetBuildReply().Operation != BuildOperation) return false;
-                if (Local.GetBuildReply().Result == EPlacement::Ready || !Pieces[0].Fixed())
-                    return Fail(TEXT("加工中仍能拆除"));
-                if (State.Order != EGHOrder::Ready) return false;
-                return Send(Journey, Action::Collect, 7);
+                if (!Local.WasBrushRejected()) return false;
+                if (Local.GetBrushFeedback().ToString() != TEXT("请先移走地基上的生产设施"))
+                    return Fail(*FString::Printf(TEXT("钻切未触达设施保护，反馈为 %s"), *Local.GetBrushFeedback().ToString()));
+                UE_LOG(LogTemp, Display, TEXT("NetworkMill drill protected=1 floor=%d rev=%d order=%d inventory=%d"),
+                    Placed.PieceId, Placed.Revision, State.OrderId, Bag.Revision);
+                Step = 7;
+                return false;
             case 7:
+                if (State.Order != EGHOrder::Ready) return false;
+                return Send(Journey, Action::Collect, 8);
+            case 8:
                 if (Bag.Quantity(Inventory::Plank) != 1 || Bag.Quantity(Inventory::Wood) != InitialWood - 5)
                     return Fail(TEXT("地基工单产出错误"));
                 return Finish(State, Bag);

@@ -1,5 +1,7 @@
 #include "Building/GHBlockGrid.h"
+#include "Building/GHBlockGridInternal.h"
 #include "Building/GHBlockMaterial.h"
+#include "Building/GHBlockShellProbe.h"
 #include <gametools/destruction/damage.hpp>
 #include <gametools/voxel/cell_damage.hpp>
 #include <gametools/voxel/footprint.hpp>
@@ -40,7 +42,7 @@ namespace GH::Building::Block
         return Index({int32(P[0]),int32(P[1]),int32(P[2])});
     }
 
-    static bool ApplyGrid(std::vector<V::MaterialId>& Materials, const std::vector<V::CellEdit>& Writes,
+    static bool ApplyGrid(std::span<V::MaterialId> Materials, const std::vector<V::CellEdit>& Writes,
         TArray<FChange>& Changes, TArray<TArray<uint8>>& Components)
     {
         const auto Delta = V::apply_edits(FloorGrid, Materials, Writes, Side);
@@ -120,14 +122,17 @@ namespace GH::Building::Block
         return true;
     }
 
-    bool PlanShell(TConstArrayView<uint8> Before, TConstArrayView<uint8> Hits,
+    static bool ValidShell(TConstArrayView<uint8> Hits, int32 Power)
+    {
+        return Power > 0 && !Hits.IsEmpty() && !(Hits.Num() & 1) && Hits.Num() <= 2 * Count;
+    }
+
+    bool PlanDenseShell(std::span<uint32> Materials, TConstArrayView<uint8> Hits,
         int32 Power, TMap<int32,int32>& Scars, TArray<FChange>& Changes, TArray<TArray<uint8>>& Components,
         const UWorld* World)
     {
         namespace D = gametools::destruction;
-        if (Power <= 0 || Hits.IsEmpty() || (Hits.Num() & 1) || Hits.Num() > 2 * Count) return false;
-        std::vector<V::MaterialId> Materials;
-        if (!ReadGrid(Before,Materials)) return false;
+        if (Materials.size() != Count || !ValidShell(Hits,Power)) return false;
         std::vector<V::Coord> Contacts;
         Contacts.reserve(Hits.Num()/2);
         for (int32 I = 0; I < Hits.Num(); I += 2)
@@ -185,5 +190,18 @@ namespace GH::Building::Block
         for (const auto& Cell : Plan.removals) Scars.Remove(GridIndex(Cell));
         for (const auto& Write : Plan.writes) Scars.Add(GridIndex(Write.cell),int32(Write.current));
         return true;
+    }
+
+    bool PlanShell(TConstArrayView<uint8> Before, TConstArrayView<uint8> Hits,
+        int32 Power, TMap<int32,int32>& Scars, TArray<FChange>& Changes, TArray<TArray<uint8>>& Components,
+        const UWorld* World)
+    {
+        if (!ValidShell(Hits,Power)) return false;
+        std::vector<V::MaterialId> Materials;
+        if (!ReadGrid(Before,Materials)) return false;
+#if WITH_DEV_AUTOMATION_TESTS
+        if (ShellTest::Capture) ShellTest::Capture->Decoded = Materials.capacity() * sizeof(V::MaterialId);
+#endif
+        return PlanDenseShell(Materials,Hits,Power,Scars,Changes,Components,World);
     }
 }

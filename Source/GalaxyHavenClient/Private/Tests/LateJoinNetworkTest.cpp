@@ -129,13 +129,13 @@ bool FGHLateJoinNetworkTest::RunTest(const FString&)
                 Reply.PieceId != Run->ExpectedId || Reply.Revision != Run->ExpectedRevision || Reply.bReplay)
                 return Fail(TEXT("操作回执与预期不符"));
             Run->Pending = 0;
-            if (Reply.Revision == 6)
-            {
-                // 服务端已清理，乙刻意漏收这一笔。确认旧视图未被成功回执直接修改。
-                if (Rev != 5 || !LateJoinTest::Matches(*State, 5)) return Fail(TEXT("未保留漏收前的版本"));
-                UE_LOG(LogTemp, Display, TEXT("NetworkLateJoin skipped=6 local=5 op=%d"), Reply.Operation);
-                Run->bSkipped = true;
-            }
+        }
+        if (bLate && Run->bSnapshot && !Run->bSkipped && State->HasSkippedBuildDeltaForTest())
+        {
+            // 乙确认版本 6 后刻意丢弃增量，此时本地仍须是 5。
+            if (Rev != 5 || !LateJoinTest::Matches(*State, 5)) return Fail(TEXT("未保留漏收前的版本"));
+            UE_LOG(LogTemp, Display, TEXT("NetworkLateJoin skipped=6 local=5"));
+            Run->bSkipped = true;
         }
         if (Rev < Run->ExpectedRevision) return false;
         if (Rev > 8 || Rev < 0 || (bLate && Rev == 6)) return Fail(TEXT("发生意外版本跳转"));
@@ -168,7 +168,8 @@ bool FGHLateJoinNetworkTest::RunTest(const FString&)
             const FVector Eye = Local->GetActorLocation() + Local->GetActorUpVector() * 50;
             if (Local->PreviewDismantle(Eye, (Target->Pose().GetLocation() - Eye).GetSafeNormal(), Plan,
                 Run->Request) != EPlacement::Ready || Run->Request.TargetId != 3) return Fail(TEXT("未瞄准对角柱"));
-            return Send(3);
+            Run->ExpectedRevision = 5;
+            return NetworkChecks::SignalLoss(Run->Request) ? false : Fail(TEXT("未触发对角柱损失"));
         }
         if (Rev == 5)
         {
@@ -188,11 +189,12 @@ bool FGHLateJoinNetworkTest::RunTest(const FString&)
             Run->bSnapshot = true;
             // 模拟版本 6 已确认后丢失，仍须由下一笔增量发现缺口。
             State->SkipNextBuildDeltaForTest(true);
-            return Send(4);
+            Run->ExpectedRevision = 6;
+            return NetworkChecks::SignalLoss(Run->Request) ? false : Fail(TEXT("未触发残件清理"));
         }
         if (Rev == 6 && !Run->Next)
         {
-            // 给乙留出核对清理回执的时间，再发下一笔增量触发缺口检测。
+            // 给乙留出确认丢弃增量的时间，再发下一笔增量触发缺口检测。
             Run->Next = Now + 1;
             return false;
         }

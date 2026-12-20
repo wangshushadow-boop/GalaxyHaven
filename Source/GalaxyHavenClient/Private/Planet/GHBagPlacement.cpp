@@ -275,7 +275,7 @@ FReply SGHPlanetView::DropEntry(FVector2D Point)
         Walker->Equip(EGHHeldItem::Shovel);
         SubmitBrush();
     }
-    else if (!Shown || !SamePlacement(*Shown, *BuildPreview))
+    else if (!Shown || !GH::Building::FPlacementSequence::SamePlacement(*Shown, *BuildPreview))
     {
         BagNotice = LOCTEXT("ChangedPlacement","落点已变化，请确认预览后重新拖放");
         return CancelEntry();

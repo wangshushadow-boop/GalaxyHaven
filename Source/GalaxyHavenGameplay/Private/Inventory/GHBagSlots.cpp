@@ -1,4 +1,5 @@
 #include "Inventory/GHBagSlots.h"
+#include "Inventory/GHBagReconcile.h"
 #include "Inventory/GHItemCatalog.h"
 #include <gametools/attributes/value.hpp>
 #include <gametools/equipment/loadout.hpp>
@@ -86,12 +87,16 @@ void FGHBagLayout::Initialize(const TArray<int32>& Totals)
 
 bool FGHBagLayout::Reconcile(const TArray<int32>& Totals)
 {
-    using namespace GH::Pack;
-    if (Version == MAX_int32 || Slots.Num() != Total || Totals.Num() > GH::Inventory::ResourceCount) return false;
+    return GH::Pack::ReconcileMaterials(*this,Totals,false);
+}
+
+bool GH::Pack::ReconcileMaterials(FGHBagLayout& Layout, const TArray<int32>& Totals, bool bCraftSurveyPack)
+{
+    if (Layout.Version == MAX_int32 || Layout.Slots.Num() != Total || Totals.Num() > GH::Inventory::ResourceCount) return false;
     // 先在副本中扣完所有材料，腾出的格子可以容纳同笔入库的产物。
-    auto Next = Slots;
-    uint64 NextId = NextInstance;
-    const int32 Limit = Capacity();
+    auto Next = Layout.Slots;
+    uint64 NextId = Layout.NextInstance;
+    const int32 Limit = Layout.Capacity();
     GH::Inventory::FAmounts Left{};
     GH::Inventory::FAmounts First;
     First.fill(INDEX_NONE);
@@ -111,22 +116,24 @@ bool FGHBagLayout::Reconcile(const TArray<int32>& Totals)
         if (!Slot.Count) Slot = {};
         else if (First[Material] == INDEX_NONE) First[Material] = Index;
     }
+    const auto Insert = [&](EEntry Item, int32 Count)
+    {
+        const int32 Index = FindFree(Next,Limit);
+        if (Index == INDEX_NONE || !NextId || NextId == MAX_uint64) return false;
+        Next[Index] = FGHBagSlot(Item,Count,NextId++);
+        return true;
+    };
     // 已有材料原地补充，新材料只使用空格。保留玩家拆开的堆，直到主动合并或整理。
     for (int32 I = 0; I < Totals.Num(); ++I)
     {
         if (!Left[I]) continue;
-        if (First[I] != INDEX_NONE)
-        {
-            Next[First[I]].Count += Left[I];
-            continue;
-        }
-        const int32 Index = FindFree(Next,Limit);
-        if (Index == INDEX_NONE || !NextId || NextId == MAX_uint64) return false;
-        Next[Index] = FGHBagSlot(MaterialEntries[I],Left[I],NextId++);
+        if (First[I] != INDEX_NONE) Next[First[I]].Count += Left[I];
+        else if (!Insert(MaterialEntries[I],Left[I])) return false;
     }
-    Slots = MoveTemp(Next);
-    NextInstance = NextId;
-    ++Version;
+    if (bCraftSurveyPack && !Insert(EEntry::SurveyPack,1)) return false;
+    Layout.Slots = MoveTemp(Next);
+    Layout.NextInstance = NextId;
+    ++Layout.Version;
     return true;
 }
 

@@ -43,22 +43,7 @@ bool AGHGalaxyGameState::Dismantle(const FPiece& Target)
     }
 
     if (!Target.Body.IsValid()) return false;
-    if (CheckDismantle(*GetWorld(), Target) == EPlacement::MillInUse)
-    {
-#if WITH_DEV_AUTOMATION_TESTS
-        // 联机夹具用主动拆除被拒作为同步点，下一物理步按正常撞击队列撤锚。
-        if (GetNetMode() == NM_DedicatedServer && FParse::Param(FCommandLine::Get(), TEXT("GHBlueprintMill")))
-        {
-            const auto Impulse = Target.Floor.GetUnitAxis(EAxis::Z) * (-Target.MassKg() * (FoundationImpactSpeed + 1.));
-            if (Scene->Impacts.Enqueue(Target, Target.Body->PieceIndex, Impulse, FoundationImpactSpeed))
-            {
-                UE_LOG(LogTemp, Display, TEXT("NetworkBlueprintMill protected=%d queued=1"), Target.Id);
-                Scene->SetActorTickEnabled(true);
-            }
-        }
-#endif
-        return false;
-    }
+    if (CheckDismantle(*GetWorld(), Target) != EPlacement::Ready) return false;
     const int32 Index = Target.Body->PieceIndex;
     if (!HomePieces.IsValidIndex(Index) || !HomePieces[Index].Fixed() || HomePieces[Index].Id != Target.Id)
         return false;

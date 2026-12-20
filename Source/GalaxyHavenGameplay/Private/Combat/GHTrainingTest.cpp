@@ -144,7 +144,9 @@ bool FGHTrainingTest::RunTest(const FString&)
         if (!TestTrue(TEXT("按下成功"), PressFor(8, Age))) return false;
         const bool bCharged = Tier != EStage::Tap;
         TestTrue(FString::Printf(TEXT("按住 %lld 毫秒不自动出招"), Age),
-            Frame.Timing.Stage(Age) == Tier && (Moves.Current() == M::Charge) == bCharged &&
+            Frame.Timing.Stage(Age) == Tier && GH::Melee::Stage(Age) == Tier &&
+            (!bCharged || (GH::Melee::Power(Age) == Damage && Moves.Power(true) == Damage)) &&
+            (Moves.Current() == M::Charge) == bCharged &&
             Beast->Health() == 120 && Moves.HeldMs() == Age);
         TestTrue(FString::Printf(TEXT("松开 %lld 毫秒只结算一次"), Age),
             Release(8) && !Release(8) && !Frame.PressId && !Frame.QueuedId &&
@@ -226,6 +228,56 @@ bool FGHTrainingTest::RunTest(const FString&)
         Moves.TickMelee();
     }
     TestTrue(TEXT("目标换代后缓存作废"), !Frame.QueuedId && Frame.Combo == 1 && Beast->Health() == 100);
+
+    {
+        auto* NextTarget = World->SpawnActor<AGHTrainingBeast>(Position + FVector(135,40,0), FRotator::ZeroRotator);
+        if (!TestNotNull(TEXT("独立的下一次按压目标"), NextTarget)) return false;
+        ON_SCOPE_EXIT { NextTarget->Destroy(); };
+        if (!TestTrue(TEXT("缓存第二拳时按向另一只兽"), QueueAt(0) && Moves.Press(3, NextTarget))) return false;
+        // 模拟两次按下之间调参。新按压仍在轻点档，不能改动第二拳的目标或威力。
+        Frame.PressedMs = Time - 230;
+        Moves.PressRules.Timing.LightMs = Frame.Timing.LightMs = 250;
+        Moves.PressRules.Damage[1] = Moves.PressRules.Damage[2] = 41;
+        Moves.TickMelee();
+        TestTrue(TEXT("第二拳沿用旧快照，保留下一次按压的时钟和分档"),
+            Frame.OriginPress == 2 && Frame.PressId == 3 && !Frame.QueuedId && Frame.Timing.LightMs == 250 &&
+            Moves.HeldMs() == 230 && Moves.Active.Target.Get() == Beast && Moves.Active.Power == 25);
+        if (!TestTrue(TEXT("新轻点在第二拳出手后入队"), Moves.Release(3, NextTarget->Encounter(), NextTarget) &&
+            Frame.QueuedId == 3 && !Frame.PressId)) return false;
+        Frame.StartedMs -= 300;
+        Frame.ExpiresMs -= 300;
+        Moves.TickMelee();
+        TestTrue(TEXT("跨过第二拳接触窗再向另一只兽出第三拳"), Beast->Health() == 75 &&
+            Frame.OriginPress == 3 && Frame.Combo == 3 && Frame.Motion == M::Strike &&
+            Moves.Active.Target.Get() == NextTarget && Moves.Active.Power == 41);
+        Contact();
+        Contact();
+        TestTrue(TEXT("两只兽各按对应威力结算一次"), Beast->Health() == 75 && NextTarget->Health() == 79);
+
+        if (!TestTrue(TEXT("再次排队后换目标按下"), QueueAt(100) && Moves.Press(3, NextTarget))) return false;
+        {
+            TGuardValue<int32> NextLife(Beast->Generation, Beast->Encounter() + 1);
+            Moves.TickMelee();
+        }
+        TestTrue(TEXT("旧目标换代只撤缓存，新目标仍可出手"), !Frame.QueuedId && Frame.PressId == 3 &&
+            Beast->Health() == 100 && Moves.Release(3, NextTarget->Encounter(), NextTarget) &&
+            Moves.Active.Target.Get() == NextTarget && Frame.OriginPress == 3);
+        Contact();
+    }
+    if (!TestTrue(TEXT("缓存后目标移出距离"), QueueAt(100))) return false;
+    const FVector Near = Beast->GetActorLocation();
+    Beast->SetActorLocation(Position + FVector(1501,0,0));
+    ++Frame.StartedMs;
+    ++Frame.ExpiresMs;
+    Moves.TickMelee();
+    TestTrue(TEXT("接招前一毫秒仍保留缓存"), Frame.QueuedId == 2 && Frame.OriginPress == 1);
+    --Frame.StartedMs;
+    --Frame.ExpiresMs;
+    Moves.TickMelee();
+    Beast->SetActorLocation(Near);
+    Moves.TickMelee();
+    TestTrue(TEXT("接招时复核距离，移回也不补发"), !Frame.QueuedId && Frame.OriginPress == 1 &&
+        !Moves.Active.Instance && Beast->Health() == 100);
 
     for (const bool bHeavy : {false,true})
     {

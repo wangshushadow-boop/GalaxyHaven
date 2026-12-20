@@ -4,10 +4,11 @@
 #include "UObject/StrongObjectPtr.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHHomeTerrain.h"
-#include "Building/GHBuildRequest.h"
+#include "Building/GHPlacementSequence.h"
 #include "Building/GHWallCatalog.h"
 #include "Building/GHBlockTypes.h"
 #include "Planet/GHExplorerSuit.h"
+#include "Planet/GHPlanetInput.h"
 #include "Building/GHBuildingView.h"
 #include "Inventory/GHFieldPack.h"
 #include "Settings/GHPlayerSettings.h"
@@ -38,8 +39,7 @@ public:
     void Construct(const FArguments& Args, APlayerController* Controller, const FGHChartPlanet& Home);
     virtual ~SGHPlanetView() override;
     static constexpr float BowReticleY = .45f;
-    // 地表视图只在左键拖动和环视时捕获鼠标。以 Slate 当前捕获为准。
-    bool IsMouseLook() const { return bWalking && !bBagOpen && !bCampOpen && !bPressed && !bToolOrbit && HasMouseCapture(); }
+    bool IsMouseLook() const { return bWalking && !bBagOpen && !bCampOpen && PointerState.IsLook(HasMouseCapture()); }
     FReply PressEntry(GH::Pack::EEntry Entry, const FPointerEvent& Mouse);
     FReply ToggleBag(GH::Pack::EPage Page = GH::Pack::EPage::Resume);
     FText PackNotice() const { return BagNotice; }
@@ -70,12 +70,14 @@ private:
     TSharedPtr<SGHSettingsMenu> Menu;
     bool bMenuLook=false, bInitialCursor=false, bRunLocked=false, bSprintLocked=false;
     double LastForward=-1;
-    TMap<FKey,FKey> PressedActions;
+    GH::Planet::FInputBindings InputBindings;
+    GH::Planet::FPointerCapture PointerState;
     FReply ResumeGame();
     FReply Dispatch(FKey Physical, const FInputEvent& Event, bool bDown, const FPointerEvent* Mouse=nullptr);
     FReply KeyDown(const FKeyEvent& Event);
     FReply KeyUp(FKey Key);
-    void ReleasePointerBindings();
+    void CancelAttacks(GH::Planet::EInputLoss Reason);
+    FReply CapturePress();
     bool HandleMovementKey(const FKeyEvent& Event);
     FReply PointerDown(const FPointerEvent& Mouse);
     FReply PointerUp(const FPointerEvent& Mouse);
@@ -255,13 +257,8 @@ private:
     bool IsOpening() const { return ActionMode == EGHBuildAction::Cut && Opening != EOpening::Free; }
     FReply SelectOpening(EOpening Shape);
     FReply RotatePart(int32 Step = 1, bool bRotate = false, bool bLift = false);
-    static bool SamePlacement(const FGHBuildRequest& Shown, const FGHBuildRequest& Current);
+    GH::Building::FPlacementSequence Placements;
     void ContinuePlacement();
-    int32 HeldPlacement = 0;
-    FGHBuildRequest LastPlacement;
-    double NextPlacement = 0;
-    double PlacementDeadline = 0;
-    int32 PendingPlacement = 0;
     int32 SubmitPlacement(const FGHBuildRequest& Request);
     void ClearBuildPreview();
     void AimBuilding(FVector Eye, FVector Aim, FVector2D Position);
@@ -279,7 +276,6 @@ private:
     FTerrainBrush Brushes[2] = {GH::Planet::ETool::Dig, GH::Planet::ETool::Fill};
     bool bDrillHeld = false;
     double NextDrill = 0.;
-    bool bToolOrbit = false;
     bool HasTerrainTool() const;
     void AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTerrainBrush Settings);
     struct FBrushTarget
@@ -299,8 +295,6 @@ private:
     void SubmitBrush();
     bool IsShooting() const;
     FVector2D PressPoint = FVector2D::ZeroVector;
-    bool bDragging = false;
-    bool bPressed = false;
     FText BrushHint;
     TOptional<FBrushTarget> BrushHit;
     TStrongObjectPtr<UMaterialInstanceDynamic> GroundMaterial;

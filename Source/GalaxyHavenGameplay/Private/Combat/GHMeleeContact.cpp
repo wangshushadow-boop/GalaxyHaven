@@ -200,15 +200,14 @@ namespace GH::Melee
     }
 }
 
-bool UGHActions::TryStartMelee(AGHBeast* Beast, EGHMotion Move)
+bool UGHActions::TryStartMelee(AGHBeast* Beast, const FMeleeRelease& Shot)
 {
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    const auto& Rules = bExecutingQueued ? QueuedRules : PressRules;
-    const bool bHeavy = Move == EGHMotion::Heavy;
-    if (!Pawn.HasAuthority() || !Pawn.IsPlayerControlled() || bCommittingMelee || Active.Instance ||
-        Rules.Life != LifeId || !Rules.Melee.Shape.Matches(Pawn) ||
-        !Allows(Move) || (Beast && (!Beast->Health() || !Beast->CanReach(Pawn)))) return false;
-    const auto Frame = Next(Move);
+    // 松手和出队入口已在同一时刻核对生命、武器、目标、距离和动作资格。
+    if (!Pawn.HasAuthority() || !Pawn.IsPlayerControlled() || bCommittingMelee || Active.Instance) return false;
+    const auto& Rules = Shot.Rules;
+    const bool bHeavy = Shot.Move == EGHMotion::Heavy;
+    const auto Frame = NextMelee(Shot);
     if (!Frame.OriginPress || Frame.BeginMs <= 0 || Frame.BeginMs >= Frame.EndMs || Frame.EndMs > Frame.DurationMs ||
         !Frame.StrikeDirection.IsNormalized() || !Frame.StrikeUp.IsNormalized()) return false;
 
@@ -219,8 +218,7 @@ bool UGHActions::TryStartMelee(AGHBeast* Beast, EGHMotion Move)
         Active.Life = LifeId;
         Active.Encounter = Beast ? Beast->Encounter() : 0;
         Active.Target = Beast;
-        const int64 Held = bExecutingQueued ? QueuedHeldMs : Frame.StartedMs - Authoritative.PressedMs;
-        Active.Power = bHeavy ? Rules.Power(Held) : Rules.TapPower(Frame.Combo);
+        Active.Power = bHeavy ? Rules.Power(Shot.HeldMs) : Rules.TapPower(Frame.Combo);
         Active.Shape = Rules.Melee.Shape;
         if (Frame.bSword)
         {

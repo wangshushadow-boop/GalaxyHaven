@@ -1,5 +1,6 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Combat/GHRangedWeapons.h"
+#include "Inventory/GHBagReconcile.h"
 #include "Inventory/WoodTransfer.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -36,15 +37,7 @@ bool FGHInventorySnapshot::PlanMaterials(const GH::Inventory::FAmounts& Deltas, 
     if (bCraftSurveyPack && Layout.Has(EEntry::SurveyPack)) return false;
     TArray<int32> NewBag;
     if (GH::Inventory::CheckAmounts(*this,Deltas,NewBag) != gametools::inventory::BatchStatus::Success) return false;
-    auto NewLayout = Layout;
-    if (!NewLayout.Reconcile(NewBag)) return false;
-    if (bCraftSurveyPack)
-    {
-        const int32 Into = NewLayout.FreeSlot();
-        if (Into == INDEX_NONE || !NewLayout.NextInstance || NewLayout.NextInstance == MAX_uint64) return false;
-        NewLayout.Slots[Into] = FGHBagSlot(EEntry::SurveyPack,1,NewLayout.NextInstance++);
-    }
-    Layout = MoveTemp(NewLayout);
+    if (!ReconcileMaterials(Layout,NewBag,bCraftSurveyPack)) return false;
     Bag = MoveTemp(NewBag);
     ++Revision;
     return true;

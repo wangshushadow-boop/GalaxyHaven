@@ -181,6 +181,20 @@ bool AGHPlanetCharacter::DrillObject(const FHitResult& Hit, int32 TargetPiece, A
     if (CheckDismantle(*GetWorld(),Part) != EPlacement::Ready)
     {
         Feedback = INVTEXT("请先移走地基上的生产设施");
+#if WITH_DEV_AUTOMATION_TESTS
+        UE_LOG(LogTemp, Display, TEXT("Drill blocked reason=MillInUse id=%d rev=%d"), Part.Id, BuildVersion);
+        // 蓝图测试在确认玩家钻切被拒后，经正常撞击队列撤锚，核对进行中和已完成的工单。
+        if (GetNetMode() == NM_DedicatedServer && FParse::Param(FCommandLine::Get(), TEXT("GHBlueprintMill")))
+        {
+            const double Speed = State->FoundationImpactSpeed;
+            const auto Impulse = Part.Floor.GetUnitAxis(EAxis::Z) * (-Part.MassKg() * (Speed + 1.));
+            if (Scene->Impacts.Enqueue(Part, Index, Impulse, Speed))
+            {
+                UE_LOG(LogTemp, Display, TEXT("NetworkBlueprintMill protected=%d queued=1"), Part.Id);
+                Scene->SetActorTickEnabled(true);
+            }
+        }
+#endif
         return false;
     }
     if (Part.Kind == EPart::Wall)

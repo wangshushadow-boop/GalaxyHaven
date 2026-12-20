@@ -72,6 +72,7 @@ bool FGHWinchTowNetworkTest::RunTest(const FString&)
             Run->Next = Now + .25;
             return false;
         }
+        if (Rev < Run->ExpectedRevision) return false;
 
         FGHBuildRequest Request;
         FPiece Plan;
@@ -95,14 +96,25 @@ bool FGHWinchTowNetworkTest::RunTest(const FString&)
         const auto X = Floor.GetUnitAxis(EAxis::X), Z = Floor.GetUnitAxis(EAxis::Z);
         // 两个出生位置可能交换。各自选择同侧外角，避免斜穿横躺在地板上的残墙。
         const double NearY = Floor.InverseTransformPosition(Local->GetActorLocation()).Y < 0 ? -196. : 196.;
+        // 翻倒的残墙可能遮住近侧地基角，重建和重挂均须在当前可见的地基上预览。
+        const auto OnFloor = [&](auto Preview)
+        {
+            for (double Y : {NearY, -NearY, 0.})
+            for (double Offset : {-198., -120., 0., 120., 190.})
+            {
+                const FVector Eye = Floor.TransformPosition(FVector(Offset, Y, 100.));
+                if (Preview(Eye) && Request.TargetId == 1 && !Request.GroupId) return true;
+            }
+            return false;
+        };
         const auto WallSite = [&]
         {
-            // 重建时从近侧地基角落旋转两次选中原槽，不隔着运动中的墙体瞄准远端地板。
             if (Rev == 3)
-            {
-                return Local->PreviewBuild(Floor.TransformPosition(FVector(-198, NearY, 100)), -Z, EPart::Wall, 2,
-                    Plan, Request) == EPlacement::Ready && Plan.Slot == 0 && Request.TargetId == 1;
-            }
+                return OnFloor([&](FVector Eye)
+                {
+                    return Local->PreviewBuild(Eye, -Z, EPart::Wall, 0, Plan, Request, false, 0, 0, Parts[1].Slot)
+                        == EPlacement::Ready && Plan.Slot == 0;
+                });
             for (double Y : {0., -55., 55.})
             for (double Offset : {130., 85., 40.})
                 if (Local->PreviewBuild(Floor.TransformPosition(FVector(Offset, Y, 160)), -Z, EPart::Wall, 0,
@@ -196,7 +208,10 @@ bool FGHWinchTowNetworkTest::RunTest(const FString&)
         if (bBuilder)
         {
             if (!Run->bReattached || !NetworkChecks::AimRoof(*Local, *Group, Request)) return false;
-            return Send(2, 5, 10);
+            if (Request.TargetId != 2) return Fail(TEXT("未选中牵引中的残墙"));
+            if (!NetworkChecks::SignalLoss(Request)) return Fail(TEXT("无法触发残墙损失"));
+            Run->ExpectedRevision = Rev + 1;
+            return false;
         }
         if (Serial == 8 && Run->bReattached) return Send(0, 4, 9, EGHBuildAction::Reel);
         if (Now - Run->Rebuilt < 1.5) return false;
@@ -215,8 +230,8 @@ bool FGHWinchTowNetworkTest::RunTest(const FString&)
         }
         if (Serial == 7)
         {
-            if (Local->PreviewWinch(Floor.TransformPosition(FVector(-198, NearY, 100)), -Z, Request) == EPlacement::Ready &&
-                Request.TargetId == 1) return Send(1, 4, 8);
+            if (OnFloor([&](FVector Eye) { return Local->PreviewWinch(Eye, -Z, Request) == EPlacement::Ready; }))
+                return Send(1, 4, 8);
         }
         return false;
     }));

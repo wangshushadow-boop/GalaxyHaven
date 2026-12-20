@@ -4,12 +4,23 @@
 #include "Components/DynamicMeshComponent.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Misc/FileHelper.h"
 #include "PhysicsEngine/AggregateGeom.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 
 namespace GH::Building::NetworkChecks
 {
+    // 恢复、重建等测试只需约定时刻的一次结构损失。标记只表示本端已就绪，
+    // 由本次专服测试预先指定目标，客户端仍须等待真正的权威增量。
+    inline bool SignalLoss(const FGHBuildRequest& Request)
+    {
+        FString Session;
+        if (!FParse::Value(FCommandLine::Get(), TEXT("GHLossSession="), Session)) return false;
+        const auto Marker = FString::Printf(TEXT("loss-%d-%d-%d"), Request.Revision, Request.TargetId, Request.GroupId);
+        return FFileHelper::SaveStringToFile(TEXT("ready"), *(Session / Marker));
+    }
+
     // 玩家面向地基的 -X 侧。晚加入时先由甲独自建造，挖掘场景还需要后方一块齐平地基。
     inline bool FindSite(AGHPlanetCharacter& A, const AGHPlanetCharacter* B, bool bDig, FGHBuildRequest& Request)
     {

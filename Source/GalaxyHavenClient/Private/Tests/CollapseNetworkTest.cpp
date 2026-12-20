@@ -83,7 +83,8 @@ namespace GH::Building::CollapseTest
                     return Fail(TEXT("服务端回执结果、操作版本或目标编号错误"));
                 if (Reply.Result == EPlacement::Occupied)
                     UE_LOG(LogTemp, Display, TEXT("NetworkCollapse debris blocked player=%d revision=%d"), Id, Rev);
-                if (!bDig && bA && Reply.Revision == 5 && Reply.Result == EPlacement::Ready)
+                // 在最后一次真实建造上检查幂等重放和旧预览，结构损失本身没有玩家回执。
+                if (!bDig && !bA && Reply.Revision == 8 && Reply.Result == EPlacement::Ready)
                 {
                     if (!Run->bReplay)
                     {
@@ -163,7 +164,8 @@ namespace GH::Building::CollapseTest
                 if (Local->PreviewDismantle(Eye, (Target.Pose().GetLocation() - Eye).GetSafeNormal(),
                     Plan, Run->Request) != EPlacement::Ready || Run->Request.TargetId != Target.Id)
                     return Fail(TEXT("未命中待拆立柱"));
-                return Send(Target.Id);
+                Run->ExpectedRevision = 5;
+                return SignalLoss(Run->Request) ? false : Fail(TEXT("未触发立柱损失"));
             }
             if (Rev == 5)
             {
@@ -212,7 +214,11 @@ namespace GH::Building::CollapseTest
                     return false;
                 }
                 if (Now - Run->Released < 2.5) return false;
-                if (AimRoof(*Local, *Group, Run->Request)) return Send(GroupId);
+                if (AimRoof(*Local, *Group, Run->Request))
+                {
+                    Run->ExpectedRevision = 6;
+                    return SignalLoss(Run->Request) ? false : Fail(TEXT("未触发屋顶残件清理"));
+                }
                 return false;
             }
             if (Rev != 8 || Parts.Num() != 6 || !Run->bObserved || Group || !StaticScene(*State, 4) ||

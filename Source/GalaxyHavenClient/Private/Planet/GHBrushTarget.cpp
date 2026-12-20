@@ -165,7 +165,7 @@ void SGHPlanetView::DrawTarget(const FGeometry& Geo, FSlateWindowElementList& Ou
         FSlateDrawElement::MakeLines(Out,Layer,Geo.ToPaintGeometry(),Points,ESlateDrawEffect::None,Ink,true,Width+2.8f);
         FSlateDrawElement::MakeLines(Out,Layer+1,Geo.ToPaintGeometry(),Points,ESlateDrawEffect::None,Tint,true,Width);
     };
-    const bool bDrawReticle = IsMouseLook() || bToolOrbit || bPulling;
+    const bool bDrawReticle = IsMouseLook() || PointerState.IsOrbiting() || bPulling;
     if (bDrawReticle && bValid)
     {
         const float Gap = 7.f + 5.f * float(FMath::Clamp((ClickUntil - FPlatformTime::Seconds())/.18,0.,1.));

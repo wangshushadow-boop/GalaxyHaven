@@ -28,15 +28,21 @@ namespace GH::Melee
     void SetBaselines(UGHDebugTuning& Store);
     FString Validate(TConstArrayView<double> Values, EGHParam First, UWorld* World);
 
-    constexpr EStage Stage(int64 Age)
+    constexpr EStage StageAt(int64 Age, int64 Light, int64 Heavy, int64 Full)
     {
-        return Age < LightMs ? EStage::Tap : Age < HeavyMs ? EStage::Light :
-               Age < FullMs ? EStage::Heavy : EStage::Full;
+        return Age < Light ? EStage::Tap : Age < Heavy ? EStage::Light :
+               Age < Full ? EStage::Heavy : EStage::Full;
     }
 
+    constexpr int32 PowerAt(int64 Age, int64 Full, int32 Base, int32 Step)
+    {
+        return Base + int32(FMath::Clamp<int64>(Age, 0, Full) / Step);
+    }
+
+    constexpr EStage Stage(int64 Age) { return StageAt(Age, LightMs, HeavyMs, FullMs); }
     constexpr int32 Power(int64 Age)
     {
-        return Defaults::ChargePower + int32(FMath::Clamp<int64>(Age, 0, FullMs) / Defaults::ChargeStepMs);
+        return PowerAt(Age, FullMs, Defaults::ChargePower, Defaults::ChargeStepMs);
     }
 }
 
@@ -52,9 +58,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHChargeTiming
     UPROPERTY() int32 TimeoutMs = GH::Melee::TimeoutMs;
     GH::Melee::EStage Stage(int64 Age) const
     {
-        using GH::Melee::EStage;
-        return Age < LightMs ? EStage::Tap : Age < HeavyMs ? EStage::Light :
-            Age < FullMs ? EStage::Heavy : EStage::Full;
+        return GH::Melee::StageAt(Age, LightMs, HeavyMs, FullMs);
     }
 };
 
@@ -76,7 +80,7 @@ struct FGHPressRules
     }
     int32 Power(int64 Age) const
     {
-        return ChargePower + int32(FMath::Clamp<int64>(Age,0,Timing.FullMs) / ChargeStepMs);
+        return GH::Melee::PowerAt(Age, Timing.FullMs, ChargePower, ChargeStepMs);
     }
 };
 
@@ -239,7 +243,24 @@ private:
     int32 QueuedEncounter = 0;
     int32 QueuedHeldMs = 0;
     FGHPressRules PressRules, QueuedRules;
-    bool bExecutingQueued = false;
+    // 只在本次判定内借用帧和规则。缓存以松手时长复原按下时刻，接招窗口仍按执行时刻计算。
+    struct FMeleeRelease
+    {
+        const FGHActionFrame& Before;
+        const FGHPressRules& Rules;
+        int64 Time;
+        int64 HeldMs = Time - Before.PressedMs;
+        GH::Melee::EStage Tier = Before.Timing.Stage(HeldMs);
+        EGHMotion Move = Tier == GH::Melee::EStage::Tap ? EGHMotion::Strike : EGHMotion::Heavy;
+        bool YieldsToQueue() const
+        {
+            return Move == EGHMotion::Strike && Before.QueuedId && Time < Before.ExpiresMs;
+        }
+    };
+    enum class EMeleePlan : uint8 { Start, Queue, Drop };
+    bool CanSwitch(const FGHActionFrame& Frame, EGHMotion Move) const;
+    EMeleePlan PlanMelee(const FMeleeRelease& Shot, bool bPredict = false) const;
+    FGHActionFrame NextMelee(const FMeleeRelease& Shot) const;
     void Publish(const FGHActionFrame& Frame);
     // 动作时钟和窗口只读同一 Instance 的 Authoritative，不能读取后来覆盖的 PressRules。
     struct FActiveMelee
@@ -254,11 +275,12 @@ private:
     };
     FActiveMelee Active;
     bool bCommittingMelee = false;
-    bool TryStartMelee(AGHBeast* Beast, EGHMotion Move);
+    bool TryStartMelee(AGHBeast* Beast, const FMeleeRelease& Shot);
     void AdvanceMelee(int64 Time, bool bInterrupt = false);
     void CancelMelee(EGHMissReason Reason);
     void RefreshTickEnabled();
     void TickMelee();
+    void AdvanceMeleeInputs(int64 Time);
     EGHMotion Buffered = EGHMotion::Idle;
     int64 Expires = 0;
     int32 BufferedPriority = 0;

@@ -21,6 +21,13 @@ JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "Me
 PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "Hotbar", "BlockBridge", "BlockRepair", "Wildlife")
 SINGLE_BUILDER = {"BlueprintLibrary", "PlacementInput", "ContinuousPlacement", "DragWall"}
 FREE_BUILD = {"SiteRebuild": 5, "SnapPlacement": 5, "FreePlacement": 7, "MultiLevel": 15, "PlacementReplay": 13}
+# 仅为同步和重建场景准备单次结构损失。专服按版本、构件、残件组依次执行。
+STRUCTURE_LOSSES = {
+    "Collapse": "4-3-0+5-4-4", "LateJoin": "4-3-0+5-4-4", "Tow": "4-2-2",
+    "SiteRebuild": "2-2-0+3-1-0", "MultiLevel": "13-8-8", "PlacementReplay": "12-8-8",
+    "BlueprintCapture": "8-8-0", "BlueprintRecovery": "1-2-0+3-3-0",
+    "BlueprintRebuild": "2-3-0+4-4-0+5-2-0+6-1-0", "BlueprintMill": "2-1-1", "BlueprintMillReady": "2-1-1",
+}
 SIEGE = {"WallReplace": 6, "WallVariant": 8, "BlockSiege": 8}
 # 每条记录按公开版本、根编号、新增数、保留数、石材数、原址修订号核对。
 BLUEPRINT_COMMITS = {
@@ -41,7 +48,7 @@ BLUEPRINT = {"BlueprintCapture": 10, "BlueprintReload": 1, "BlueprintPlace": 1, 
              "BlueprintRebuild": 8, "BlueprintRecovery": 5, "BlueprintCollapse": 5,
              "BlueprintImpact": 2, "BlueprintRoots": 2, "BlueprintRootImpact": None, "BlueprintMill": 4, "BlueprintMillReady": 4}
 BUILDING = {**FREE_BUILD, **SIEGE, **BLUEPRINT, "ContinuousPlacement": 2, "DragWall": 9, "Impact": 6, "Tow": 5, "Platform": 6, "Building": 6, "Collapse": 8, "Footing": 5, "LateJoin": 8, "Joint": 6,
-            "PlacementInput": 6, "GridSupport": 45, "JointBridge": 17, "Wall": 5, "Blast": 5, "WinchAnchor": 5}
+            "PlacementInput": 6, "GridSupport": None, "JointBridge": None, "Wall": 5, "Blast": 5, "WinchAnchor": 5}
 # 种子 2026 的旧协议现场，未发生柱脚战损时应保持原有摘要。
 BUILDING_CRC = {"Platform": "4eb1348c", "Building": "8bea51cd", "Collapse": "a476f928", "Footing": "2b04572e",
                 "LateJoin": "a476f928", "Wall": "7fb36a1a", "Blast": "81aa731b", "WinchAnchor": "422fa50c"}
@@ -93,6 +100,38 @@ def catalog_size(fixture, *tables):
     return count
 
 
+def drill_revisions(session, case):
+    """每轮先拒绝一笔旧操作。两端要观察到相同的清场区间，每刀只推进一个版本。"""
+    rounds = {"GridSupport": [(37, 3, 0)], "BlockRepair": [(7, 2, 2)],
+              "JointBridge": [(8, 2, 2), (4, 3, 3)]}[case]
+    server = (session / "Server.log").read_text(encoding="utf-8", errors="replace")
+    peers = [(session / f"Client{i}.log").read_text(encoding="utf-8", errors="replace") for i in (1, 2)]
+    cleared = [re.findall(r"NetworkDrill cleared player=(\d+) target=(\d+) group=(\d+) "
+                          r"start=(\d+) end=(\d+) cuts=(\d+)", data) for data in peers]
+    if any(len(rows) != len(rounds) for rows in cleared):
+        print("缺少双端清场记录", cleared)
+        return None
+    ends = [0]
+    for (gap, target, group), a, b in zip(rounds, *cleared):
+        start = ends[-1] + gap
+        end = int(a[4])
+        action = "Clear" if group else "Dismantle"
+        denial = rf"NetworkDrill rejected player=\d+ action={action} target={target} group={group} rev={start}\b"
+        invalid = rf"building decision .* target={target} .* expected={start} terrain=\d+ result=10 id=0 rev={start} replay=0\b"
+        if (a[0] == b[0] or a[1:] != b[1:] or end <= start or
+                tuple(map(int, a[1:])) != (target, group, start, end, end - start) or
+                len(re.findall(invalid, server)) != 1 or
+                sum(len(re.findall(denial, data)) for data in peers) != 1):
+            print("旧操作拒绝或清场版本错误", a, b)
+            return None
+        ends.append(end)
+    # 积木桥的一小片可能一刀清空，柱子和连廊则必须实际覆盖中途保留余料的路径。
+    if case != "BlockRepair" and all(int(row[5]) == 1 for row in cleared[0]):
+        print(case, "未发生多次钻切")
+        return None
+    return ends[1:]
+
+
 def verify_building(session, case):
     """逐版本核对构件数与 CRC。晚加入端只对照加入及恢复时的快照版本。"""
     actors = ["Server", "Client1"]
@@ -102,9 +141,15 @@ def verify_building(session, case):
     tuning = set()
     scenes = set()
     winners = []
+    bridge_replays = []
     targets = set()
     collapse_groups = 0
     final_revision = BUILDING[case]
+    if case in ("GridSupport", "JointBridge"):
+        ends = drill_revisions(session, case)
+        if not ends:
+            return False
+        final_revision = ends[-1] + (7 if case == "GridSupport" else 3)
     fixed_roots = 0
     wall_version = None
     builders = set()
@@ -177,7 +222,10 @@ def verify_building(session, case):
                 return False
         if case in ("BlueprintMill", "BlueprintMillReady"):
             ready = int(case == "BlueprintMillReady")
-            if actor == "Server" and data.count("NetworkBlueprintMill protected=1 queued=1") != 1:
+            if actor == "Server" and (data.count("NetworkBlueprintMill protected=1 queued=1") != 1 or
+                                      data.count("Drill blocked reason=MillInUse id=1 rev=1") != 1):
+                return False
+            if actor == "Client1" and f"NetworkBlueprintMill drill protected=1 ready={ready}" not in data:
                 return False
             if actor == "Client1" and f"NetworkBlueprintMill collected ready={ready} wood={0 if ready else 2} plank={ready}" not in data:
                 return False
@@ -252,10 +300,15 @@ def verify_building(session, case):
                 winners.append(race[1])
             if case == "PlacementReplay":
                 recovered += data.count("NetworkPlacementReplay recovered=12 ignored=12")
+        if case == "GridSupport" and actor != "Server":
+            if not re.search(rf"NetworkGridSupport OK player=\d+ rev={final_revision} same=33 braced=7\+41 detached=25 group=5\b", data):
+                print(actor, "缺少移柱后的墙体编辑记录")
+                return False
         if case == "JointBridge" and actor != "Server":
+            bridge_replays.extend(int(r) for r in re.findall(r"NetworkJointBridge OK .* replay=(\d+)\b", data))
             if not all(marker in data for marker in ("revision=8 group=2 members=1 static=3",
-                                                     "revision=13 group=3 members=2 static=1",
-                                                     "revision=17 posts=5,6 beam=7")):
+                                                     f"revision={ends[0]+4} group=3 members=2 static=1",
+                                                     f"revision={final_revision} posts=5,6 beam=7")):
                 print(actor, "缺少连廊移交或重建记录")
                 return False
         if case == "Joint":
@@ -272,6 +325,9 @@ def verify_building(session, case):
                     return False
                 winners.append(won[1])
                 recovered += data.count("NetworkJoint recovered=4 ignored=4 damage=100,0")
+    if case == "JointBridge" and sorted(bridge_replays) != [5, ends[0] + 1]:
+        print("两端重放版本与各自首次射击不匹配", bridge_replays)
+        return False
     if len(tuning) != 1 or (case == "SnapPlacement" and "lift=18 max=4" not in next(iter(tuning))):
         print("建造参数不一致或服务端配置未生效", tuning)
         return False
@@ -393,6 +449,21 @@ def report_hit_samples(session):
 
 def verify_peers(session, case):
     """确认两端承担不同角色，避免两端只走同一条分支也能通过。"""
+    if case == "BlockRepair":
+        ends = drill_revisions(session, case)
+        if not ends:
+            return False
+        rebuilt = ends[0] + 2
+    if case == "Mill":
+        authority = (session / "Server.log").read_text(encoding="utf-8", errors="replace")
+        denials = re.findall(r"Drill blocked reason=MillInUse id=(\d+) rev=(\d+)\b", authority)
+        protected = []
+        for peer in ("Client1", "Client2"):
+            data = (session / f"{peer}.log").read_text(encoding="utf-8", errors="replace")
+            protected.extend(re.findall(r"NetworkMill drill protected=1 floor=(\d+) rev=(\d+)\b", data))
+        if len(denials) != 1 or denials != protected:
+            print("工单保护未唯一命中同一地基版本", denials, protected)
+            return False
     if case == "PoseFallback":
         for index, peer in enumerate(("Client1", "Client2")):
             data = (session / (peer + ".log")).read_text(encoding="utf-8", errors="replace")
@@ -487,6 +558,7 @@ def verify_peers(session, case):
     actual, scenes = [], []
     serial = None
     final_build = None
+    repair_trace = None
     for actor in ("Server", "Client1", "Client2"):
         data = (session / f"{actor}.log").read_text(encoding="utf-8", errors="replace")
         scene = re.search(r"GalaxyHaven home ready: (radius=\d+m chunks=\d+ crc=\w+ mesh=\w+)", data)
@@ -603,9 +675,16 @@ def verify_peers(session, case):
                 print(actor, "积木桥终态不同步", states[-1:], final_build)
                 return False
             final_build = states[-1]
-            if case == "BlockRepair" and actor != "Server" and not re.search(r"NetworkBlockRebuild OK player=\d+ rev=10\b", data):
-                print(actor, "未完成抢建或旧射击重放")
-                return False
+            if case == "BlockRepair":
+                trace = [row for row in states if int(row[0])]
+                if actor == "Server":
+                    repair_trace = trace
+                    if [int(row[0]) for row in trace] != list(range(1, rebuilt + 1)):
+                        print("积木桥权威版本缺失")
+                        return False
+                elif trace != repair_trace or not re.search(rf"NetworkBlockRebuild OK player=\d+ rev={rebuilt}\b", data):
+                    print(actor, "未完成抢建、旧射击重放或逐版同步")
+                    return False
         if case == "WildCombat" and actor == "Server":
             bites = re.findall(r"Wild bite id=1 generation=1 hp=(\d+)", data)
             if not bites or int(bites[-1]) >= 100:
@@ -786,6 +865,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         # 在同时编译其他目标的开发机上，独立客户端不必争用 UBT 的平台探测锁。
         if os.environ.get("GH_TEST_MULTIPROCESS") == "1":
             args.append("-Multiprocess")
+        if case in STRUCTURE_LOSSES:
+            args.append(f"-GHLossSession={session}")
         if case in ("ItemServer", "ItemVariant"):
             args.append("-GHItemVariantTest")
         if settings and name.startswith("Client"):
@@ -862,6 +943,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
 
     try:
         flags = []
+        if case in STRUCTURE_LOSSES:
+            flags.extend([f"-GHLosses={STRUCTURE_LOSSES[case]}", f"-ExecCmds={automation} ^GalaxyHaven.Server.StructureLoss$"])
         if build_traffic and case in BUILDING:
             flags.append("-LogCmds=LogNetTraffic Log")
         if case in ("LateJoin", "Joint", "JointBridge", "PlacementReplay"):
@@ -948,6 +1031,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             test = "GalaxyHaven.Network." + case
             server_case = {"ArcheryInterrupt": "Archery", "ArcheryQuiver": "ArcheryQuiver"}.get(case)
             tests = [(log, "GalaxyHaven.Server." + server_case)] if server_case else []
+            if case in STRUCTURE_LOSSES:
+                tests.append((log, "GalaxyHaven.Server.StructureLoss"))
             clients = ("Client1",) if case in SINGLE_BUILDER else ("Client1", "Client2")
             limit = f"t.MaxFPS {max_fps}," if max_fps else ""
             for client in clients:

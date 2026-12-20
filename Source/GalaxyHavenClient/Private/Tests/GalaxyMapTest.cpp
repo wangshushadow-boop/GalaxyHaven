@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Camera/CameraActor.h"
+#include "Building/GHPlacementSequence.h"
 #include "Building/GHWinch.h"
 #include "Galaxy/GHChartStyle.h"
 #include "Misc/Crc.h"
@@ -2206,13 +2207,19 @@ bool FGHBuildingInputTest::RunTest(const FString&)
         {
             if (Run->CatalogStep == 0)
             {
-                for (const FKey& Digit : {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five,
-                    EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine, EKeys::Zero})
+                // 右键菜单弹出后独占输入，数字键只在浏览列表时切换快捷栏。
+                if (!FindWidget(View.ToSharedRef(), "BagUse"))
                 {
-                    Key(Digit);
-                    if (!TestTrue(TEXT("背包内数字键不选件、不关包、不施工"), View->bBagOpen && !View->bBuilding &&
-                        !View->IsMouseLook() && Reply.Operation == Run->InitialOperation &&
-                        State->GetBuildRevision() == Run->InitialRevision)) return true;
+                    for (const FKey& Digit : {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five,
+                        EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine, EKeys::Zero})
+                    {
+                        Key(Digit);
+                        if (!TestTrue(TEXT("背包内数字键不关包、不捕获鼠标、不施工"), View->bBagOpen &&
+                            !View->HasMouseCapture() && !View->BuildPreview && Reply.Operation == Run->InitialOperation &&
+                            State->GetBuildRevision() == Run->InitialRevision)) return true;
+                        if (Digit == EKeys::Four && !TestTrue(TEXT("数字键 4 选中墙体"),
+                            View->ActiveEntry() == GH::Pack::EEntry::Wall)) return true;
+                    }
                 }
                 // B 直接显示建造分类，不需要先点击分类按钮。
                 for (const auto* Tag : {TEXT("Deck"),TEXT("StairDeck"),TEXT("Stairs"),TEXT("Fence"),TEXT("Decor")})
@@ -2242,9 +2249,10 @@ bool FGHBuildingInputTest::RunTest(const FString&)
             if (Run->CatalogStep == 1)
             {
                 Key(EKeys::Seven);
-                if (!TestTrue(TEXT("Tab 打开全部物品，数字键不会换掉已有构件"), View->bBagOpen &&
-                    View->Part == EPart::StairDeck && FindWidget(View.ToSharedRef(), TEXT("PackTunnel")) &&
-                    !FindWidget(View.ToSharedRef(), TEXT("StairDeck")))) return true;
+                if (!TestTrue(TEXT("Tab 恢复建造页，数字键 7 切换钻机且保留光标"), View->bBagOpen &&
+                    !View->bBuilding && Pawn->HeldItem() == EGHHeldItem::Drill && !View->HasMouseCapture() &&
+                    !FindWidget(View.ToSharedRef(), TEXT("PackTunnel")) && FindWidget(View.ToSharedRef(), TEXT("StairDeck"))))
+                    return true;
                 if (!UsePackItem("Foundation")) return false;
                 if (!TestTrue(TEXT("预览地基后恢复中心准星"),
                     View->IsMouseLook() && View->Part == EPart::Foundation)) return true;
@@ -2312,7 +2320,7 @@ bool FGHBuildingInputTest::RunTest(const FString&)
             // 模拟预览后同帧更换落点。第一击只重绘，第二击才能提交。
             View->BuildPreview->ExpectedFloor.X += 400.;
             View->AimBrush(View->AimPoint(), true);
-            if (!TestTrue(TEXT("落点已变，先更新预览且不发请求"), !View->PendingPlacement &&
+            if (!TestTrue(TEXT("落点已变，先更新预览且不发请求"), !View->Placements.Pending() &&
                 View->BuildPreview && View->BuildPreview->ExpectedFloor.Equals(Run->Floor.Floor.GetLocation(), 1.))) return true;
             if (!TestTrue(TEXT("点击已预览位置"), PointAtHome(Run->Point, true))) return true;
         }
@@ -2388,7 +2396,7 @@ bool FGHBuildingInputTest::RunTest(const FString&)
                 {
                     Key(EKeys::Three);
                     View->Tick(View->GetCachedGeometry(), Now, 0.f);
-                }) && View->Part == EPart::Foundation)) return true;
+                }) && View->Part == EPart::Foundation && !View->Placements.Held())) return true;
             }
             if (Run->Step == 4) Key(EKeys::Six);
         }
@@ -2498,10 +2506,25 @@ bool FGHBuildingInputTest::RunTest(const FString&)
             if (!TestTrue(TEXT("选中修复，空场不产生请求"), Repair &&
                 Repair->GetForegroundColor().GetSpecifiedColor().Equals(GH::ChartStyle::Ink) &&
                 Reply.Operation == Run->InitialOperation + 1 && ClickButton(TEXT("BackToParts")))) return true;
-            const FPointerEvent Cancel(0, FVector2D::ZeroVector, FVector2D::ZeroVector, {EKeys::RightMouseButton},
-                EKeys::RightMouseButton, 0, FModifierKeysState());
-            View->OnMouseButtonDown(View->GetCachedGeometry(), Cancel);
-            View->OnMouseButtonUp(View->GetCachedGeometry(), Cancel);
+            auto& Slate = FSlateApplication::Get();
+            const auto Window = Slate.FindWidgetWindow(View.ToSharedRef());
+            if (!TestTrue(TEXT("找到转镜窗口"), Window.IsValid())) return true;
+            const auto& Geo = View->GetCachedGeometry();
+            const FVector2D Point = Geo.LocalToAbsolute(Geo.GetLocalSize() * .5f);
+            auto Path = Slate.LocateWindowUnderMouse(Point, {Window.ToSharedRef()});
+            const auto Left = EKeys::LeftMouseButton, Right = EKeys::RightMouseButton;
+            const auto Mouse = [&](FKey Button, TSet<FKey> Held)
+            {
+                return FPointerEvent(FSlateApplication::CursorPointerIndex, Point, Point, Held, Button, 0, {});
+            };
+            Slate.RoutePointerDownEvent(Path, Mouse(Right, {Right}));
+            TestTrue(TEXT("按住右键临时转镜并捕获鼠标"), View->PointerState.IsOrbiting() && View->HasMouseCapture());
+            Slate.RoutePointerDownEvent(Path, Mouse(Left, {Left, Right}));
+            Slate.RoutePointerUpEvent(Path, Mouse(Left, {Right}));
+            TestTrue(TEXT("转镜期间单击左键不归还捕获、不施工"), View->PointerState.IsOrbiting() &&
+                View->HasMouseCapture() && !View->Placements.Held() && Reply.Operation == Run->InitialOperation + 1);
+            Slate.RoutePointerUpEvent(Path, Mouse(Right, {}));
+            if (!TestTrue(TEXT("松开右键才结束转镜"), !View->PointerState.IsOrbiting() && !View->HasMouseCapture())) return true;
         }
         else if (Run->Step == 23)
         {
@@ -2626,10 +2649,70 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHContinuousPlacementTest, "GalaxyHaven.Networ
 bool FGHContinuousPlacementTest::RunTest(const FString&)
 {
     using namespace GH::Building;
+    // 固定时钟分别送入回执与场景版本，避免靠真实网络制造特定乱序。
+    {
+        FGHBuildRequest First;
+        First.Kind = uint8(EPart::Foundation);
+        First.Revision = 3;
+        First.Aim = FVector::ForwardVector;
+        FGHBuildRequest Next = First;
+        Next.Aim = FVector::RightVector;
+        Next.Hit.X = 100.;
+        TestTrue(TEXT("初次确认允许同一吸附槽内移动"), FPlacementSequence::SamePlacement(First, Next));
+        ++Next.InventoryRevision;
+        TestFalse(TEXT("库存版本变化需重新确认"), FPlacementSequence::SamePlacement(First, Next));
+        ++Next.Revision;
+        FPlacementSequence Sequence;
+        FGHBuildReply Reply;
+        Reply.Operation = 7;
+        Reply.Result = EPlacement::Ready;
+        Reply.Revision = 4;
+        const auto Begin = [&] { Sequence.Await(7, 15.); Sequence.Hold(First, 11.); };
+        Begin();
+        Sequence.Poll(Reply, 3, 10.);
+        TestTrue(TEXT("回执先到仍等场景"), Sequence.Pending() == 7 && !Sequence.Ready(Reply, Next, 11.));
+        Sequence.Poll(Reply, 4, 10.);
+        TestTrue(TEXT("场景追平仍须等待间隔"), !Sequence.Pending() && !Sequence.Ready(Reply, Next, 10.99));
+        TestTrue(TEXT("到达间隔边界，旧预览仍不可用"), !Sequence.Ready(Reply, First, 11.) && Sequence.Ready(Reply, Next, 11.));
+        TestFalse(TEXT("只变版本不能在原槽连放"), Sequence.Moved(Next, 100.));
+        Next.ExpectedFloor.X = 200.;
+        Next.Aim = First.Aim;
+        TestFalse(TEXT("准星静止，命中新构件也不连放"), Sequence.Moved(Next, 100.));
+        Next.Aim = FVector::RightVector;
+        TestTrue(TEXT("地基移动恰好达到阈值才连放"), !Sequence.Moved(Next, 101.) && Sequence.Moved(Next, 100.));
+        Begin();
+        --Reply.Operation;
+        Sequence.Poll(Reply, 4, 11.);
+        TestTrue(TEXT("场景先到，旧操作回执不解锁"), Sequence.Pending() == 7 && !Sequence.Ready(Reply, Next, 11.));
+        ++Reply.Operation;
+        Sequence.Poll(Reply, 4, 15.);
+        TestTrue(TEXT("截止时收到匹配回执仍可续放"), Sequence.Ready(Reply, Next, 15.));
+        ++Reply.Operation;
+        TestTrue(TEXT("更新的回执终止上一操作连放"), !Sequence.Ready(Reply, Next, 15.) && !Sequence.Held());
+        --Reply.Operation;
+        Begin();
+        Sequence.Release();
+        TestTrue(TEXT("松手或切换工具只结束连放，仍等原回执"), !Sequence.Held() && Sequence.Pending() == 7);
+        Sequence.Poll(Reply, 4, 11.);
+        TestTrue(TEXT("松手后到达的回执不能续放"), !Sequence.Pending() && !Sequence.Ready(Reply, Next, 11.));
+        Begin();
+        Reply.Result = EPlacement::Stale;
+        Sequence.Poll(Reply, 3, 11.);
+        TestTrue(TEXT("拒绝结束本轮连放"), !Sequence.Ready(Reply, Next, 11.) && !Sequence.Held() && !Sequence.Pending());
+        Begin();
+        Reply.Result = EPlacement::Ready;
+        Sequence.Poll(Reply, 3, 15.);
+        TestTrue(TEXT("场景等待超时结束本轮连放"), !Sequence.Held() && !Sequence.Pending());
+        Sequence.Await(8, 20.);
+        Sequence.Finish(7);
+        TestTrue(TEXT("旧蓝图操作结束不清除新请求"), Sequence.Pending() == 8 && Sequence.Deadline() == 20.);
+    }
     struct FRun
     {
         double Start = FPlatformTime::Seconds(), Pressed = 0;
         int32 Step = 0;
+        int32 InventoryRevision = 0;
+        TArray<int32> Materials;
         FVector2D Point = FVector2D::ZeroVector;
         FPiece Floor;
     };
@@ -2649,6 +2732,9 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
         const auto View = PlanetView();
         if (!Pawn || !State || World->GetNetMode() != NM_Client || !View || !View->HasKeyboardFocus() ||
             !Pawn->GetCharacterMovement()->IsMovingOnGround() || !State->IsBuildingReady()) return false;
+        const auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
+        if (!Bag || !Bag->GetSnapshot().Revision) return false;
+        const auto& Stock = Bag->GetSnapshot();
         const auto& Geo = View->GetCachedGeometry();
         const auto Left = EKeys::LeftMouseButton;
         const auto Key = [](FKey K) { SendWalkKey(K,true); SendWalkKey(K,false); };
@@ -2711,6 +2797,8 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
                 View->Tick(Geo, Now, 0.f);
                 if (Run->Step == 2)
                 {
+                    Run->InventoryRevision = Stock.Revision;
+                    Run->Materials = Stock.Bag;
                     Press(true);
                     Run->Pressed = Now;
                 }
@@ -2723,8 +2811,10 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
         if (State->GetBuildRevision() < 2 || Reply.Operation < 2) return false;
         Press(false);
         SendWalkKey(EKeys::LeftAlt,false);
-        TestTrue(TEXT("移动准星后自动放置第二块"), Reply.Operation == 2 && Reply.Result == EPlacement::Ready &&
-            State->GetHomePieces().Num() == 2 && State->GetHomePieces()[1].Floor.Equals(Run->Floor.Floor,.01));
+        TestTrue(TEXT("移动准星后只放第二块，基础构件不扣料"), Reply.Operation == 2 && !Reply.bReplay &&
+            Reply.Result == EPlacement::Ready && Reply.Revision == 2 && State->GetBuildRevision() == 2 &&
+            State->GetHomePieces().Num() == 2 && State->GetHomePieces()[1].Floor.Equals(Run->Floor.Floor,.01) &&
+            Stock.Revision == Run->InventoryRevision && Stock.Bag == Run->Materials);
         return true;
     }));
     return true;
@@ -2896,7 +2986,7 @@ bool FGHFieldPackTest::RunTest(const FString&)
         else if (Run->Step == 6)
         {
             if (!TestTrue(TEXT("松开时朝向与预览不同，返回背包且无提交"), Drag("Foundation",Run->Target) &&
-                View->bBagOpen && !View->PendingPlacement && !View->PackNotice().IsEmpty())) return true;
+                View->bBagOpen && !View->Placements.Pending() && !View->PackNotice().IsEmpty())) return true;
             if (!TestTrue(TEXT("空场无法直接放墙并显示原因"),Drag("Wall",Run->Target) &&
                 View->bBagOpen && !View->PackNotice().IsEmpty())) return true;
         }
@@ -3244,17 +3334,18 @@ bool FGHPackActionsTest::RunTest(const FString&)
                 Gesture("PackTunnel",FVector2D::ZeroVector,false,false,true))) return true;
             break;
         case 30:
-            TestTrue(TEXT("从菜单装备钻机"),ClickButton("BagUse"));
+            if (!TestTrue(TEXT("从菜单装备钻机"),ClickButton("BagUse"))) return true;
             if (!TestTrue(TEXT("持钻机时背包保持打开"),View->bBagOpen && Pawn->HeldItem()==EGHHeldItem::Drill)) return true;
-            if (!TestTrue(TEXT("重新选择装备分类"),ClickButton("BagTab3"))) return true;
             break;
         case 31:
-            Key(EKeys::Tab);
+            // 菜单收起后等待 Slate 更新命中网格，再点装备页。
+            if (!TestTrue(TEXT("重新选择装备分类"),ClickButton("BagTab3"))) return true;
             break;
         case 32:
+        case 33:
             Key(EKeys::Tab);
             break;
-        case 33:
+        case 34:
             if (!TestTrue(TEXT("重新开包恢复装备页的空位与剑的位置"),Center("PackTunnel").IsZero() &&
                 Center("PackSword").Equals(Run->EmptyCell,1.))) return true;
             if (!TestTrue(TEXT("双击长弓替换钻机，保留背包和光标"),DoubleClickItem("PackBow") &&
@@ -3464,9 +3555,9 @@ bool FGHBrushTargetTest::RunTest(const FString&)
             const FVector2D Point = View->AimPoint();
             const auto Right = EKeys::RightMouseButton;
             View->OnMouseButtonDown(Geo,FPointerEvent(0,Point,Point,{Right},Right,0,FModifierKeysState()));
-            if (!TestTrue(TEXT("自由光标按住右键临时转镜"),View->bToolOrbit && !View->IsMouseLook())) return true;
+            if (!TestTrue(TEXT("自由光标按住右键临时转镜"),View->PointerState.IsOrbiting() && !View->IsMouseLook())) return true;
             View->OnMouseButtonUp(Geo,FPointerEvent(0,Point,Point,{},Right,0,FModifierKeysState()));
-            if (!TestTrue(TEXT("松开右键后保留光标和高亮"),!View->bToolOrbit && !View->IsMouseLook() &&
+            if (!TestTrue(TEXT("松开右键后保留光标和高亮"),!View->PointerState.IsOrbiting() && !View->IsMouseLook() &&
                 View->AimPoint().Equals(Point,.5) && Radius() == 150)) return true;
         }
         else if (Run->Step == 10 || Run->Step == 11)

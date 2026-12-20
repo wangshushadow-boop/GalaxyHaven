@@ -137,6 +137,14 @@ namespace GH::Building::FreeBuildTest
             return Operation ? false : Fail(TEXT("无法提交操作"));
         }
 
+        bool SignalLoss(const FGHBuildRequest& Request)
+        {
+            // 损失由专服夹具触发，只等待场景增量，不占用玩家操作号。
+            if (!NetworkChecks::SignalLoss(Request)) return Fail(TEXT("无法触发构件损失"));
+            ExpectedRev = Rev + 1;
+            return false;
+        }
+
         bool Tick()
         {
             auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
@@ -271,14 +279,14 @@ namespace GH::Building::FreeBuildTest
             if (bFirst) return false;
             if (Local->PreviewDismantle(From,Floor.GetUnitAxis(EAxis::X),Plan,Request) != EPlacement::Ready ||
                 Request.TargetId != 2) return Fail(TEXT("乙拆墙失败"));
-            return Send(Request,2);
+            return SignalLoss(Request);
         }
         if (Rev == 3)
         {
             if (!bFirst) return false;
             if (Local->PreviewDismantle(From,Down,Plan,Request) != EPlacement::Ready || Request.TargetId != 1)
                 return Fail(TEXT("甲拆地基失败"));
-            return Send(Request,1);
+            return SignalLoss(Request);
         }
         if (Rev == 4)
         {
@@ -325,7 +333,7 @@ namespace GH::Building::FreeBuildTest
             View->AimBrush(P,false);
             const auto Button = EKeys::LeftMouseButton;
             View->OnMouseButtonDown(Geo,FPointerEvent(0,P,P,{Button},Button,0,FModifierKeysState()));
-            Operation = View->HeldPlacement;
+            Operation = View->Placements.Held();
             View->OnMouseButtonUp(Geo,FPointerEvent(0,P,P,{},Button,0,FModifierKeysState()));
             SendWalkKey(EKeys::LeftAlt,false);
             if (!Operation || !View->bBuilding || View->Part != EPart::Foundation) return Fail(TEXT("原址补建点击未生效"));
@@ -630,7 +638,8 @@ namespace GH::Building::FreeBuildTest
         if (Peer->HeldItem() != EGHHeldItem::Empty) return false;
         FGHBuildRequest Request;
         if (!NetworkChecks::AimRoof(*Local, *Group, Request)) return false;
-        return Send(Request, 8);
+        if (Request.TargetId != 8) return Fail(TEXT("未选中脱落的上柱"));
+        return SignalLoss(Request);
     }
 
     bool FRun::Storeys(const TArray<FPiece>& Parts)

@@ -103,7 +103,7 @@ namespace GH::Building::BlueprintNetwork
         double Done = 0.;
         int32 Player = 0, Rev = 0, Step = 0, Walk = 0;
         int32 InitialStone = INDEX_NONE, HarvestStone = 0, Registration = 0, Operation = 0, Job = 0;
-        bool bRace = false, bWon = false, bCheckedPrice = false;
+        bool bRace = false, bWon = false, bCheckedPrice = false, bDrillRejected = false;
         FGHBuildRequest Saved;
         FGHBuildReply Expected;
         FBlueprintEntry Entry;
@@ -288,6 +288,16 @@ namespace GH::Building::BlueprintNetwork
             return Send(Request, 1, 1);
         }
 
+        // 只模拟原址损失。选取仍走玩家射线，后续等真实建筑增量，不等待玩家建造回执。
+        bool RequestLoss(const FGHBuildRequest& Request, int32 TargetId, int32 GroupId)
+        {
+            if (Request.Revision != Rev || Request.TargetId != TargetId || Request.GroupId != GroupId)
+                return Fail(TEXT("战损目标或版本不符"));
+            if (!NetworkChecks::SignalLoss(Request)) return Fail(TEXT("未能通知专服模拟战损"));
+            Expected.Revision = Rev + 1;
+            return false;
+        }
+
         bool Remove(const FPiece& Piece)
         {
             FGHBuildRequest Request;
@@ -295,7 +305,7 @@ namespace GH::Building::BlueprintNetwork
             const FVector Aim = (Piece.Pose().GetLocation() - Eye()).GetSafeNormal();
             if (Local->PreviewDismantle(Eye(), Aim, Hit, Request) != EPlacement::Ready || Hit.Id != Piece.Id)
                 return Fail(TEXT("拆除未命中目标"));
-            return Send(Request, Rev + 1, Piece.Id);
+            return RequestLoss(Request, Piece.Id, Piece.GroupId);
         }
 
         bool Repair(int32 Count, int32 Cost, int32 Root)
@@ -1077,21 +1087,42 @@ namespace GH::Building::BlueprintNetwork
             if (bReady && Journal.Order == EGHOrder::Running) return false;
             if (Journal.Order != (bReady ? EGHOrder::Ready : EGHOrder::Running) || Bag->Quantity(Inventory::Wood))
                 return Fail(TEXT("失支前工单阶段或原料错误"));
-            const auto& Floor = Parts[0].Floor;
-            const auto Up = Floor.GetUnitAxis(EAxis::Z);
-            FPiece Target;
-            if (Local->PreviewDismantle(Floor.GetLocation()+Up*150, -Up, Target, Request) != EPlacement::Ready ||
-                Target.Id != 1) return Fail(TEXT("未选到厂房地基"));
-            // 工单和设施分开复制。预览保护同步后仍构造请求，验证服务端拒绝并触发失支夹具。
+            if (Rev != 1 || Parts.Num() != 1 || Parts[0].Id != 1 || !Parts[0].Fixed())
+                return Fail(TEXT("工单地基未就绪"));
+            const auto& Target = Parts[0];
+            // 工单和设施分开复制。等保护同步后，仍将本地拦截的同一命中送到专服。
             if (CheckDismantle(*Local->GetWorld(), Target) != EPlacement::MillInUse) return false;
+            const auto Up = Target.Floor.GetUnitAxis(EAxis::Z);
+            const FVector From = Target.Floor.GetLocation() + Up * 150;
+            Planet::FTerrainBrush Brush(Planet::ETool::Dig, 6);
+            Brush.Tune(Local->GetWorld());
+            FHitResult Hit;
+            if (Local->TraceBrush(Brush, From, -Up, Hit) != Planet::EBrushResult::Blocked ||
+                !Target.Owns(Cast<UGHBuildingBox>(Hit.GetComponent()))) return Fail(TEXT("钻机未命中受保护的厂房地基"));
+            Local->Equip(EGHHeldItem::Drill);
+            if (Local->HeldItem() != EGHHeldItem::Drill) return Fail(TEXT("未能装备钻机"));
+            Local->ServerEditTerrain(uint8(Brush.Tool), From, -Up, Hit.ImpactPoint, Bag->Revision, Brush.HalfMeters,
+                Brush.Revision, Target.Id, nullptr, Rev);
             ++Step;
-            return Send(Request, 1, 0, EPlacement::MillInUse);
+            return false;
         }
         if (Step == 5)
         {
+            if (!bDrillRejected)
+            {
+                if (!Local->WasBrushRejected()) return false;
+                if (Local->GetBrushFeedback().ToString() != TEXT("请先移走地基上的生产设施"))
+                    return Fail(*FString::Printf(TEXT("钻切未触达设施保护，反馈为 %s"), *Local->GetBrushFeedback().ToString()));
+                UE_LOG(LogTemp, Display, TEXT("NetworkBlueprintMill drill protected=1 ready=%d"), int32(bReady));
+                bDrillRejected = true;
+                // 最终重新装备钻机才通知旁观端结束。
+                Local->Equip(EGHHeldItem::Empty);
+                if (Local->HeldItem() != EGHHeldItem::Empty) return Fail(TEXT("未能收起钻机"));
+            }
             if (Rev < 2 || IsValid(Journal.Mill) || Journal.Order != (bReady ? EGHOrder::Ready : EGHOrder::Refund))
                 return false;
-            if (Parts[0].GroupId != 1 || Parts[0].bRemoved) return Fail(TEXT("主动拆除绕过工单保护"));
+            if (Rev != 2 || Parts.Num() != 1 || Parts[0].GroupId != 1 || Parts[0].bRemoved || Parts[0].Drill.Edited())
+                return Fail(TEXT("主动钻切绕过工单保护"));
             return Act(EGHAction::Collect);
         }
         if (Step == 6)
@@ -1099,7 +1130,7 @@ namespace GH::Building::BlueprintNetwork
             const auto* Group = State->GetHomeScene()->FindDebris(1);
             if (!Group || !Group->IsActiveGroup() || !NetworkChecks::AimRoof(*Local, *Group, Request)) return false;
             ++Step;
-            return Send(Request, 3, 1);
+            return RequestLoss(Request, 1, 1);
         }
         if (Step == 7)
         {

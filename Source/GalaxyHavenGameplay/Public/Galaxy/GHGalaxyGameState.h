@@ -221,6 +221,7 @@ public:
         bDiscardAfterAck = bAfterAck;
     }
     bool ReplaySkippedBuildDeltaForTest();
+    bool HasSkippedBuildDeltaForTest() const { return !bSkipNextDelta && !bDiscardAfterAck && !SkippedRecords.IsEmpty(); }
     int32 GetBuildRecoveryCount() const { return RecoveryCount; }
 #endif
     int32 GetTerrainRevision() const { return TerrainRevision; }
@@ -299,6 +300,7 @@ private:
     friend class FGHHomeTest;
     friend class FGHHomeSceneTest;
 #if WITH_DEV_AUTOMATION_TESTS
+    friend class FGHStructureLossTest;
     bool bFailDebrisSpawn = false;
 #endif
     friend class FGHBuildTest;

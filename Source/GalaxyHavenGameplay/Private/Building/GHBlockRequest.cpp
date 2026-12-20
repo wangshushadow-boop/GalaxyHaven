@@ -1,7 +1,9 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Debug/GHDebug.h"
 #include "Building/GHBlockGrid.h"
+#include "Building/GHBlockGridInternal.h"
 #include "Building/GHBlockMaterial.h"
+#include "Building/GHBlockShellProbe.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/Controller.h"
@@ -15,6 +17,8 @@ namespace GH::Building
         TArray<int32> LocalToWorld;
         Inventory::FAmounts Cost{};
         TArray<Block::FChange> Changes;
+        // 仅服务端在同一笔炮击的选格和分片间传递可修改的材料表。
+        TArray<uint32> ShellMaterials;
         int32 FloorId = 0;
         uint8 HitMaterial = 0;
     };
@@ -22,15 +26,16 @@ namespace GH::Building
     namespace Block
     {
         // 复用发生重叠的旧片编号。删除后的编号留作历史记录，不交给后来的新片。
-        static bool Partition(const TArray<FPiece>& Parts, const FPiece& Preview,
-            FBlockPlan& Plan, TFunctionRef<bool(TConstArrayView<uint8>, TArray<TArray<uint8>>&)> Apply)
+        template<typename T>
+        static bool Partition(const TArray<FPiece>& Parts, const FPiece& Preview, FBlockPlan& Plan,
+            TArray<T>& Materials, TFunctionRef<bool(TArray<TArray<uint8>>&)> Apply)
         {
             auto& Edit = Plan.Edit;
             TArray<int32> Owner;
             Owner.Init(INDEX_NONE,Count);
             TArray<int32> Sources;
-            TArray<uint8> Materials;
-            Materials.AddZeroed(Count);
+            const bool bSelected = !Materials.IsEmpty();
+            if (!bSelected) Materials.AddZeroed(Count);
             for (int32 I = 0; I < Parts.Num(); ++I)
             {
                 const auto& P = Parts[I];
@@ -39,20 +44,25 @@ namespace GH::Building
                 Plan.LocalToWorld.Add(I);
                 if (P.Kind != EPart::Block) continue;
                 Sources.Add(Source);
+                if (P.Cells.Num() & 1) return false;
                 for (int32 J = 0; J < P.Cells.Num(); J += 2)
                 {
-                    auto& M = Materials[KeyAt(P.Cells,J)];
-                    if (M) return false;
-                    M = MatAt(P.Cells,J);
-                    Owner[KeyAt(P.Cells,J)] = Source;
+                    const int32 Key = KeyAt(P.Cells,J);
+                    if (Key >= Count || Owner[Key] != INDEX_NONE) return false;
+                    Owner[Key] = Source;
+                    if (!bSelected) Materials[Key] = MatAt(P.Cells,J);
                 }
             }
-            TArray<uint8> Before;
-            for (int32 I = 0; I < Count; ++I)
-                if (Materials[I]) Append(Before,I,Materials[I]);
+#if WITH_DEV_AUTOMATION_TESTS
+            if (auto* Buffers = ShellTest::Capture)
+            {
+                Buffers->Owner = Owner.GetAllocatedSize();
+                if (!bSelected) Buffers->Materials = Materials.GetAllocatedSize();
+            }
+#endif
 
             TArray<TArray<uint8>> Components;
-            if (!Apply(Before,Components)) return false;
+            if (!Apply(Components)) return false;
             if (Plan.Changes.IsEmpty()) return true; // 本次炮击只有耐久变化。
             int32 NextId = Parts.Last().Id;
             int32 NextIndex = Parts.Num();
@@ -100,29 +110,79 @@ namespace GH::Building
         static bool Partition(const TArray<FPiece>& Parts, const FPiece& Preview,
             const FStroke& Stroke, FBlockPlan& Plan)
         {
-            return Partition(Parts,Preview,Plan,[&](TConstArrayView<uint8> Before, TArray<TArray<uint8>>& Components)
+            TArray<uint8> Materials;
+            return Partition(Parts,Preview,Plan,Materials,[&](TArray<TArray<uint8>>& Components)
             {
+                TArray<uint8> Before;
+                for (int32 I = 0; I < Count; ++I)
+                    if (Materials[I]) Append(Before,I,Materials[I]);
+#if WITH_DEV_AUTOMATION_TESTS
+                if (ShellTest::Capture) ShellTest::Capture->Sparse = Before.GetAllocatedSize();
+#endif
                 return PlanEdit(Before,Stroke,Plan.Changes,Components);
             });
         }
 
         // 预览和服务端从命中格出发复算范围。只查看同一地基的静态积木，客户端不持有伤痕。
-        static bool SelectShell(const TArray<FPiece>& Parts, FPiece& Preview, FIntVector Origin, double Radius)
+        template<typename T>
+        static bool SelectShell(const TArray<FPiece>& Parts, FPiece& Preview, FIntVector Origin, double Radius,
+            TArray<T>& Materials)
         {
             TArray<int32> Area;
             if (!ShellArea(Origin,Radius,Area)) return false;
-            TArray<uint8> Materials;
             Materials.AddZeroed(Count);
             for (const auto& Part : Parts)
             {
                 if (!Part.Fixed() || Part.FloorId != Preview.FloorId || Part.Kind != EPart::Block) continue;
+                if (Part.Cells.Num() & 1) return false;
+                // 先验证完整地基。命中区外的重复格也会影响伤痕和后续分片。
+                int32 Last = INDEX_NONE;
                 for (int32 J = 0; J < Part.Cells.Num(); J += 2)
-                    Materials[KeyAt(Part.Cells,J)] = MatAt(Part.Cells,J);
+                {
+                    const int32 Key = KeyAt(Part.Cells,J);
+                    if (Key <= Last || Key >= Count || Materials[Key]) return false;
+                    Materials[Key] = MatAt(Part.Cells,J);
+                    Last = Key;
+                }
             }
             for (const int32 I : Area)
-                if (Materials[I]) Append(Preview.Cells,I,Materials[I]);
+                if (Materials[I]) Append(Preview.Cells,I,uint8(Materials[I]));
+#if WITH_DEV_AUTOMATION_TESTS
+            if (ShellTest::Capture) ShellTest::Capture->Selection = Materials.GetAllocatedSize();
+#endif
             return !Preview.Cells.IsEmpty();
         }
+
+        static bool PartitionDamage(const TArray<FPiece>& Parts, const FPiece& Preview, FBlockPlan& Plan,
+            int32 Power, TMap<int32,int32>& Scars, const UWorld* World)
+        {
+            // 炮击已选格，钻机则由 Partition 在建立归属表时一并填充材料。
+            auto Materials = MoveTemp(Plan.ShellMaterials);
+            return Partition(Parts,Preview,Plan,Materials,[&](TArray<TArray<uint8>>& Components)
+            {
+                return PlanDenseShell({Materials.GetData(),size_t(Materials.Num())},Preview.Cells,
+                    Power,Scars,Plan.Changes,Components,World);
+            });
+        }
+
+#if WITH_DEV_AUTOMATION_TESTS
+        bool ShellTest::PlanShot(const TArray<FPiece>& Parts, FIntVector Origin, double Radius, int32 Power,
+            const TMap<int32,int32>& Previous, FResult& Out)
+        {
+            FPiece Preview;
+            Preview.Kind = EPart::Block;
+            Preview.FloorId = Parts[0].Id;
+            Preview.Floor = Parts[0].Floor;
+            FBlockPlan Plan;
+            Plan.FloorId = Preview.FloorId;
+            if (!SelectShell(Parts,Preview,Origin,Radius,Plan.ShellMaterials)) return false;
+            auto Scars = Previous;
+            if (!PartitionDamage(Parts,Preview,Plan,Power,Scars,nullptr)) return false;
+            Out = {MoveTemp(Preview.Cells), MoveTemp(Scars), MoveTemp(Plan.Changes),
+                MoveTemp(Plan.Edit), MoveTemp(Plan.LocalToWorld)};
+            return true;
+        }
+#endif
     }
 }
 
@@ -275,7 +335,11 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
     if (Tool == ETool::Shell)
     {
         const double Radius = GH::Debug::Read(GetWorld(),EGHParam::ShellRadiusCm);
-        return SelectShell(State->HomePieces,Preview,Stroke.From,Radius) ? EPlacement::Ready : EPlacement::Invalid;
+        TArray<uint8> PreviewMaterials;
+        const bool bSelected = HasAuthority() ?
+            SelectShell(State->HomePieces,Preview,Stroke.From,Radius,Out.ShellMaterials) :
+            SelectShell(State->HomePieces,Preview,Stroke.From,Radius,PreviewMaterials);
+        return bSelected ? EPlacement::Ready : EPlacement::Invalid;
     }
     const auto* Bag = Tool == ETool::Shoot || Tool == ETool::Erase ? nullptr :
         GetController()->FindComponentByClass<UGHInventoryComponent>();
@@ -360,11 +424,7 @@ GH::Building::EPlacement AGHPlanetCharacter::DamageBlocks(const GH::Building::FP
     const int32 FloorId = Plan.FloorId;
     TMap<int32,int32> Scars;
     if (const auto* Old = State->BlockDamage.Find(FloorId)) Scars = *Old;
-    const auto Fire = [&](TConstArrayView<uint8> Before, TArray<TArray<uint8>>& Components)
-    {
-        return PlanShell(Before,Preview.Cells,Power,Scars,Plan.Changes,Components,GetWorld());
-    };
-    if (!Partition(State->HomePieces,Preview,Plan,Fire)) return EPlacement::Invalid;
+    if (!PartitionDamage(State->HomePieces,Preview,Plan,Power,Scars,GetWorld())) return EPlacement::Invalid;
 
     // 先准备所有残件，再移交伤痕。ResolveSupports 随静态格清理已脱落片段的伤痕。
     const auto CommitScars = [&]()

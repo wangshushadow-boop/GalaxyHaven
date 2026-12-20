@@ -23,6 +23,32 @@ bool FGHSettingsTest::RunTest(const FString&)
 {
     using namespace GH::Options;
     using namespace GH::SlateTests;
+    GH::Planet::FPointerCapture Pointer;
+    TestTrue(TEXT("环视以 Slate 捕获为准"), Pointer.IsLook(true) && !Pointer.IsLook(false));
+    Pointer.Press();
+    Pointer.Move(16.);
+    TestTrue(TEXT("按下并移动四像素仍可单击"), !Pointer.IsLook(true) && Pointer.CanClick(16.) && !Pointer.CanClick(17.));
+    Pointer.Move(17.);
+    Pointer.Move(0.);
+    TestTrue(TEXT("拖出容差再回来仍是拖动"), Pointer.IsDragging() && !Pointer.CanClick(0.));
+    Pointer.Reset();
+    Pointer.Orbit();
+    TestTrue(TEXT("临时转镜不算环视或左键按压"), Pointer.IsOrbiting() && !Pointer.IsLook(true) && !Pointer.IsPressed());
+    Pointer.Reset();
+    TestTrue(TEXT("归还捕获不残留转镜和拖动"), !Pointer.IsOrbiting() && !Pointer.IsDragging() && Pointer.IsLook(true));
+
+    using GH::Planet::EInputLoss;
+    using GH::Planet::FAttackInput;
+    const FAttackInput Held{true, true, false};
+    const FAttackInput Released{false, false, true};
+    TestTrue(TEXT("开包只取消仍按住的攻击"), Held.CancelMelee(EInputLoss::OpenBag) && Held.CancelBow(EInputLoss::OpenBag) &&
+        !Released.CancelMelee(EInputLoss::OpenBag) && !Released.CancelBow(EInputLoss::OpenBag));
+    TestTrue(TEXT("背包归还捕获不清攻击"), !Held.CancelMelee(EInputLoss::BagCapture) && !Held.CancelBow(EInputLoss::BagCapture));
+    TestTrue(TEXT("场景归还捕获只保留自由光标已松手的箭"), Released.CancelMelee(EInputLoss::WorldCapture) &&
+        !Released.CancelBow(EInputLoss::WorldCapture) && Held.CancelBow(EInputLoss::WorldCapture) &&
+        FAttackInput{}.CancelBow(EInputLoss::WorldCapture));
+    TestTrue(TEXT("失焦清空所有攻击"), Released.CancelMelee(EInputLoss::Focus) && Released.CancelBow(EInputLoss::Focus));
+
     struct FRun
     {
         double Deadline = FPlatformTime::Seconds()+45;
@@ -150,6 +176,19 @@ bool FGHSettingsTest::RunTest(const FString&)
             const FPointerEvent Button(0,FVector2D::ZeroVector,FVector2D::ZeroVector,{MouseKey},MouseKey,0,{});
             View->Menu->OnPreviewMouseButtonDown(View->Menu->GetCachedGeometry(),Button);
             TestTrue(TEXT("鼠标也能绑定"),Settings->Resolve(MouseKey,{})==EKeys::W);
+            GH::Planet::FInputBindings Bindings;
+            Bindings.Resolve(*Settings, MouseKey, {}, true, false);
+            Bindings.Resolve(*Settings, Forward, {}, true, false);
+            int32 Releases = 0;
+            const auto Release = [&](FKey Key) { if (Key == EKeys::W) ++Releases; };
+            Bindings.ReleasePointer(Release);
+            TestEqual(TEXT("开包不释放仍由键盘按住的移动"), Releases, 0);
+            const auto LastKey = Bindings.Resolve(*Settings, Forward, {}, false, false);
+            TestTrue(TEXT("释放最后一个别名才结束移动"), LastKey && !LastKey->bDown && LastKey->Key == EKeys::W);
+            Bindings.Resolve(*Settings, MouseKey, {}, true, false);
+            Bindings.ReleasePointer(Release);
+            Bindings.ReleasePointer(Release);
+            TestEqual(TEXT("鼠标独占的移动只释放一次"), Releases, 1);
             if (!ClickButton("Bind1")) return false;
             const FKeyEvent Chord(EKeys::O,Ctrl,0,false,0,0);
             Slate.ProcessKeyDownEvent(Chord);
@@ -190,12 +229,26 @@ bool FGHSettingsTest::RunTest(const FString&)
             TestTrue(TEXT("备用键也驱动角色"),View->HeldKeys.Contains(EKeys::W));
             SendWalkKey(EKeys::LeftControl,false);
             TestFalse(TEXT("组合键不触发单独的 Ctrl 翻滚"),View->Walker->HasPendingRoll());
+            SendWalkKey(Forward,true);
+            Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::O,{},0,true,0,0));
+            SendWalkKey(Forward,false);
+            TestTrue(TEXT("修饰键松开后，重复事件仍沿用按下时的移动绑定"),View->HeldKeys.Contains(EKeys::W));
             SendWalkKey(EKeys::O,false);
             TestTrue(TEXT("先松 Ctrl 也能停止移动"),View->HeldKeys.IsEmpty());
             SendWalkKey(EKeys::RightAlt,true);
             TestFalse(TEXT("按住备用吸附键关闭"),View->SnapHeld());
             SendWalkKey(EKeys::RightAlt,false);
             TestTrue(TEXT("松开重新吸附"),View->SnapHeld());
+            SendWalkKey(Forward,true);
+            SendWalkKey(EKeys::LeftShift,true);
+            Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::LeftControl,Ctrl,0,false,0,0));
+            View->ClearWalkInput();
+            TestTrue(TEXT("清理地表输入后，无残留移动和冲刺"),View->HeldKeys.IsEmpty() &&
+                !View->bSprintLocked && !View->bRunLocked && View->LastForward < 0.);
+            SendWalkKey(EKeys::LeftControl,false);
+            SendWalkKey(EKeys::LeftShift,false);
+            SendWalkKey(Forward,false);
+            TestFalse(TEXT("清理前按下的 Ctrl 在恢复后松开不会触发翻滚"),View->Walker->HasPendingRoll());
             // 对实际预览组件验材质、网格和缓存失效，避免只验证配置文件。
             auto Show = [&] {
                 View->Buildings.ShowPreview(*View->Camera.Get(),View->TerrainMaterial.Get(),{},GH::Building::EOutline::Ready);

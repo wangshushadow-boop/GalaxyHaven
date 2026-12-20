@@ -103,8 +103,7 @@ namespace GH::Building
 
     void SBlueprintPanel::FinishPlacement()
     {
-        if (Operation && View->PendingPlacement == Operation && SubmittedBy == View->Walker)
-            View->PendingPlacement = 0;
+        if (Operation && SubmittedBy == View->Walker) View->Placements.Finish(Operation);
         Operation = 0;
         SubmittedBy.Reset();
         Candidate.Reset();
@@ -127,7 +126,7 @@ namespace GH::Building
             NextUpdate = 0;
         }
         if (Operation && (SubmittedBy != View->Walker ||
-            (View->PendingPlacement && View->PendingPlacement != Operation)))
+            (View->Placements.Pending() && View->Placements.Pending() != Operation)))
         {
             Notice = TEXT("施工角色或操作已切换，请核对现场");
             FinishPlacement();
@@ -172,9 +171,9 @@ namespace GH::Building
         {
             bRetried = true;
             View->Walker->ServerBuild(Submitted, Operation);
-            View->PendingPlacement = Operation;
-            Deadline = View->PlacementDeadline = FPlatformTime::Seconds() +
+            Deadline = FPlatformTime::Seconds() +
                 FMath::Clamp(Debug::Read(View->Walker->GetWorld(), EGHParam::BuildReply), .5, 60.);
+            View->Placements.Await(Operation, Deadline);
             Notice = TEXT("正在查询原施工回执");
             return;
         }
@@ -339,7 +338,7 @@ namespace GH::Building
             bReady ? TEXT("左键确认整批施工") : *PlacementMessage(Check).ToString());
 
         // 点击时重新求解。场景与私有版本变化后先展示新结果，不能收取上次预览未显示的费用。
-        const bool bConfirm = bClick && bReady && !Operation && !View->PendingPlacement;
+        const bool bConfirm = bClick && bReady && !Operation && !View->Placements.Pending();
         if (!bConfirm || !MatchesPreview(Request))
         {
             Candidate = Request;
@@ -354,7 +353,7 @@ namespace GH::Building
             SubmittedBy = View->Walker;
             bRetried = false;
             Candidate.Reset();
-            Deadline = View->PlacementDeadline;
+            Deadline = View->Placements.Deadline();
             Notice = TEXT("已提交，等待服务端回执");
             Hint.Reset();
             Preview.Clear();

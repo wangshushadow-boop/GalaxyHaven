@@ -356,8 +356,9 @@ void AGHPlanetCharacter::ServerEditTerrain_Implementation(uint8 Tool, FVector_Ne
     {
         FHitResult Hit;
         FText Feedback;
+        // 先复核真实射线与命中偏差。由 DrillObject 核对对象、版本和设施保护，保留具体拒绝原因。
         const bool bApplied = HeldItem() == EGHHeldItem::Drill && !ExpectedHit.ContainsNaN() &&
-            TraceBrush(Brush,Eye,Aim,Hit) == GH::Planet::EBrushResult::Ready &&
+            TraceSite(Eye,Aim,Hit,true) == GH::Planet::EBrushResult::Ready &&
             FVector::DistSquared(ExpectedHit,Hit.ImpactPoint) <= FMath::Square(MovingTarget ? 60. : 2.) &&
             DrillObject(Hit,TargetPiece,MovingTarget,BuildVersion,Brush,Feedback);
         if (bApplied) Equipment->StartUse(Hit.ImpactPoint);
