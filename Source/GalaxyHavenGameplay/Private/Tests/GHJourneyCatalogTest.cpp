@@ -1,6 +1,7 @@
 #include "Journey/GHJourneyRules.h"
 #include "Data/GHDataTables.h"
 #include "Data/GHJourneyRows.h"
+#include "Data/GHCatalogLimits.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
 
@@ -31,6 +32,28 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     const int32 Count = Catalog.Entries.Num();
     if (!TestTrue(TEXT("主表和用料表均有数据"), Rows.Shops.Num() >= 2 && Rows.Recipes.Num() >= 2 &&
         !Rows.Facilities.IsEmpty() && Rows.RecipeInputs.Num() >= 2 && !Rows.FacilityCosts.IsEmpty())) return false;
+    {
+        auto Large = Rows;
+        auto Offer = Rows.Shops[0];
+        Offer.Enabled = TEXT("On");
+        Offer.Id = 100000;
+        for (int32 I = Count; I < GH::Data::PublicRows; ++I)
+        {
+            ++Offer.Id;
+            Large.Shops.Add(Offer);
+        }
+        FGHJourneyCatalog Published;
+        TestTrue(TEXT("公开目录可填满"), BuildCatalog(Large, Published).IsEmpty() &&
+            Published.Entries.Num() == GH::Data::PublicRows);
+        const int32 Before = Published.Version;
+        ++Offer.Id;
+        Large.Shops.Add(Offer);
+        TestTrue(TEXT("越界保留原有目录"), BuildCatalog(Large, Published).Contains(TEXT("超过上限")) &&
+            Published.Version == Before && !Published.Find(Offer.Id));
+        Large.Shops.Last().Enabled = TEXT("Off");
+        TestTrue(TEXT("停用条目不占联机名额"), BuildCatalog(Large, Published).IsEmpty() &&
+            Published.Version == Before);
+    }
     Rows.Shops.Swap(0, 1);
     Rows.RecipeInputs.Swap(0, 1);
     TestTrue(TEXT("重排不改变定义和版本"), BuildCatalog(Rows, Catalog).IsEmpty() &&

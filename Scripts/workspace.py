@@ -408,6 +408,8 @@ def main():
                 source.read_text(encoding="utf-8-sig")
             except UnicodeDecodeError as exc:
                 raise ValueError(f"{source} 需要保存为 UTF-8") from exc
+        # 两种模式均先核对键、真实引用和索引，失败时不会启动 Editor 或写入资产。
+        run(sys.executable, "-B", ROOT / "Tests/check_debug_catalog.py")
         binary = "UnrealEditor-Cmd.exe" if host is Win64 else host.editor
         editor = engine(unreal, config["unreal"]) / "Binaries" / host.name / binary
         if not editor.is_file():

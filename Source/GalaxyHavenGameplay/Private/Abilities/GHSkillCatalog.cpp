@@ -1,4 +1,5 @@
 #include "Abilities/GHSkillCatalog.h"
+#include "Data/GHCatalogLimits.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -128,8 +129,8 @@ namespace GH::Skills
 
     FString BuildCatalog(const FSkillRows& Rows, FGHSkillCatalog& Out, const UWorld* World)
     {
-        if (Rows.Skills.Num() > 64 || Rows.Skills.Num() + Rows.Effects.Num() > 192)
-            return TEXT("Combat/Skills.csv 最多 64 条，与 Effects.csv 合计最多 192 条");
+        if (auto Error = Data::CheckRows(TEXT("Combat/Effects"), Rows.Effects.Num(), Data::EffectRows); !Error.IsEmpty())
+            return Error;
         TMap<int32, Catalog::FEffect> Effects;
         TSet<int32> Seen;
         for (const auto& Row : Rows.Effects)
@@ -155,6 +156,7 @@ namespace GH::Skills
             if (Row.Enabled == TEXT("On")) Candidate.Entries.Add(MoveTemp(Skill));
         }
         if (!Seen.Contains(DefaultDash)) return TEXT("Combat/Skills.csv 缺少固定技能 Id=3001");
+        if (auto Error = Data::CheckRows(TEXT("Combat/Skills 启用总数"), Candidate.Entries.Num()); !Error.IsEmpty()) return Error;
         Candidate.Entries.Sort([](const FGHSkillDefinition& A, const FGHSkillDefinition& B){ return A.Id < B.Id; });
         Candidate.Version = 1; // 全部停用时仍是一份有效的空目录。
         Candidate.CaptureValues(World);

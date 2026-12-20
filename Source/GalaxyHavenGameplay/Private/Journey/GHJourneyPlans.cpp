@@ -200,24 +200,28 @@ namespace GH::Journey
 
     const FGHJourneyDefinition* ResolveDefinition(EGHAction Action, int32 Id, const FGHJourneyCatalog& Entries)
     {
-        using K = EGHJourneyKind;
         const int32 Legacy = Action == EGHAction::BuildMill ? 0 : DefaultId(Action);
         if (Legacy && Id && Id != Legacy) return nullptr;
         const auto* Line = Entries.Find(Legacy ? Legacy : Id);
-        if (!Line) return nullptr;
+        return Line && MatchesAction(Action, *Line) ? Line : nullptr;
+    }
+
+    bool MatchesAction(EGHAction Action, const FGHJourneyDefinition& Line)
+    {
+        using K = EGHJourneyKind;
         switch (Action)
         {
-        case EGHAction::Trade: return Line->Kind == K::Buy || Line->Kind == K::Sell ? Line : nullptr;
-        case EGHAction::SellMetal: return Line->Kind == K::Sell && Line->Item == Metal ? Line : nullptr;
-        case EGHAction::SellWood: return Line->Kind == K::Sell && Line->Item == Wood ? Line : nullptr;
-        case EGHAction::BuyBrick: return Line->Kind == K::Buy && Line->Item == Brick ? Line : nullptr;
-        case EGHAction::BuyMetal: return Line->Kind == K::Buy && Line->Item == Metal ? Line : nullptr;
-        case EGHAction::Start: return Line->Kind == K::Work && !Line->FacilityId && Line->Item == Plank &&
-            Line->Inputs.Num() == 1 && Line->Inputs[0].Item == Wood ? Line : nullptr;
-        case EGHAction::StartRecipe: return Line->Kind == K::Work ? Line : nullptr;
-        case EGHAction::BuildMill: return Line->Kind == K::Facility ? Line : nullptr;
-        case EGHAction::CraftRecipe: case EGHAction::Craft: return Line->Kind == K::Craft ? Line : nullptr;
-        default: return nullptr;
+        case EGHAction::Trade: return Line.Kind == K::Buy || Line.Kind == K::Sell;
+        case EGHAction::SellMetal: return Line.Kind == K::Sell && Line.Item == Metal;
+        case EGHAction::SellWood: return Line.Kind == K::Sell && Line.Item == Wood;
+        case EGHAction::BuyBrick: return Line.Kind == K::Buy && Line.Item == Brick;
+        case EGHAction::BuyMetal: return Line.Kind == K::Buy && Line.Item == Metal;
+        case EGHAction::Start: return Line.Kind == K::Work && !Line.FacilityId && Line.Item == Plank &&
+            Line.Inputs.Num() == 1 && Line.Inputs[0].Item == Wood;
+        case EGHAction::StartRecipe: return Line.Kind == K::Work;
+        case EGHAction::BuildMill: return Line.Kind == K::Facility;
+        case EGHAction::CraftRecipe: case EGHAction::Craft: return Line.Kind == K::Craft;
+        default: return false;
         }
     }
 

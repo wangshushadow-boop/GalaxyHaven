@@ -18,6 +18,7 @@
 namespace GH::Camp
 {
     bool ClickDefinition(const TSharedRef<SWidget>& Root, int32 Id);
+    bool NextTradePage(const TSharedRef<SWidget>& Root);
 }
 
 namespace GH::CatalogTests
@@ -41,6 +42,7 @@ namespace GH::CatalogTests
         FGHJournal Original;
         PoseTests::FReadyPair Pair;
         bool bSawProduction = false;
+        int32 PageTurns = 0;
 
         FRun(FAutomationTestBase& InTest, bool InReject) : Test(InTest), bReject(InReject) {}
 
@@ -64,7 +66,14 @@ namespace GH::CatalogTests
         {
             auto View = FSlateApplication::Get().GetGameViewport();
             const int32 LastId = Session.LastRequest().Id;
-            if (!View || !Camp::ClickDefinition(View.ToSharedRef(), Id)) return false;
+            if (!View) return false;
+            if (!Camp::ClickDefinition(View.ToSharedRef(), Id))
+            {
+                if (Id == 1091 && Camp::NextTradePage(View.ToSharedRef())) ++PageTurns;
+                return false;
+            }
+            if (Id == 1091)
+                UE_LOG(LogTemp, Display, TEXT("Catalog pagination pagesTurned=%d"), PageTurns);
             const auto& Request = Session.LastRequest();
             if (Request.Id != LastId + 1 || Request.DefinitionId != Id) return Fail(TEXT("按钮未提交对应定义"));
             return Wait(Request.Id, Id, Result);

@@ -1,4 +1,5 @@
 #include "Building/GHWallCatalog.h"
+#include "Data/GHCatalogLimits.h"
 #include "Data/GHDataTables.h"
 #include "Data/GHJourneyRows.h"
 #include "Debug/GHDebug.h"
@@ -103,7 +104,7 @@ namespace GH::Building
     FString BuildWallCatalog(const FWallRows& Rows, FGHWallCatalog& Out, const UWorld* World)
     {
         using namespace GH::Inventory;
-        if (Rows.Walls.IsEmpty() || Rows.Walls.Num() > 64) return TEXT("Walls 需有 1 至 64 条");
+        if (Rows.Walls.IsEmpty()) return TEXT("Walls 不能为空");
         FGHWallCatalog Candidate;
         TArray<FWallMaterial> Profiles;
         if (auto Error = IndexMaterials(Rows.Materials, Profiles); !Error.IsEmpty()) return Error;
@@ -156,6 +157,7 @@ namespace GH::Building
             if (!Entry.Costs.ContainsByPredicate([](int32 Amount) { return Amount > 0; }))
                 return FString::Printf(TEXT("WallCosts OwnerId=%d 缺少材料"), Entry.Id);
         Candidate.Entries.RemoveAll([&Disabled](const auto& Entry){ return Disabled.Contains(Entry.Id); });
+        if (auto Error = Data::CheckRows(TEXT("Walls 启用总数"), Candidate.Entries.Num()); !Error.IsEmpty()) return Error;
         if (!Candidate.Find(DefaultStoneWall)) return TEXT("Walls 缺少启用的默认石墙 Id=9001");
         Candidate.Entries.Sort([](const FGHWallDefinition& A, const FGHWallDefinition& B) { return A.Id < B.Id; });
         Candidate.CaptureValues(World);

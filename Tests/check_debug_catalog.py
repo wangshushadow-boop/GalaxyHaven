@@ -140,15 +140,22 @@ def generate(business=None):
             if p.name in ("GHDebugTuning.cpp", "GHProjectTuning.cpp", "GHDebug.h", "GHParamId.h"):
                 continue
             sources[p.relative_to(SOURCE).as_posix()] = p.read_text(encoding="utf-8-sig")
+    # 每个源文件只扫描一次，保留原先的路径顺序和移动快照成员识别规则。
+    consumers = {row["id"]: [] for row in rows}
+    moves = {row["id"] for row in rows if row["definition"] == "GHMoveParams.inl"}
+    for name, text in sources.items():
+        used = set(re.findall(r"\b(?:EGHParam|P)::(\w+)", text))
+        used.update(moves.intersection(re.findall(r"\b\w+\b", text)))
+        for ident in used.intersection(consumers):
+            consumers[ident].append(name)
     for row in rows:
-        pattern = re.compile(r"\b(?:EGHParam|P)::" + row["id"] + r"\b")
-        row["consumers"] = [name for name, text in sources.items() if pattern.search(text) or
-                            (row["definition"] == "GHMoveParams.inl" and
-                             re.search(r"\b" + row["id"] + r"\b", text))]
+        row["consumers"] = consumers[row["id"]]
     return {"version": 1, "parameters": rows, "limits": LIMITS}
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("配置检查需要启用 Python 断言，请关闭优化模式")
     parser = argparse.ArgumentParser()
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args()

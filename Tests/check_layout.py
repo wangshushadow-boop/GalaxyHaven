@@ -18,6 +18,14 @@ import workspace
 
 
 class LayoutTest(unittest.TestCase):
+    def test_data_checks_bindings_before_editor(self):
+        for flags in ([], ["--check"]):
+            with patch.object(sys, "argv", ["workspace.py", "data", *flags]), \
+                    patch.object(workspace, "run", side_effect=ValueError("绑定错误")) as run:
+                with self.assertRaisesRegex(ValueError, "绑定错误"):
+                    workspace.main()
+                run.assert_called_once_with(sys.executable, "-B", ROOT / "Tests/check_debug_catalog.py")
+
     def test_log_directory_on_fresh_checkout(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(workspace, "ROOT", Path(temp)):
             logs = Path(temp) / "Saved/Logs"

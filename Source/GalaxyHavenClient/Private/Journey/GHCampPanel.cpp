@@ -364,7 +364,12 @@ namespace GH::Camp
             });
     }
 
-    // 只在公开目录或当前报价版本变化时重建可见按钮。点击不接受尚未显示的新报价。
+    static FName PageTag(A Command, int32 Step)
+    {
+        return FName(*FString::Printf(TEXT("CampPage_%d_%d"), int32(Command), Step));
+    }
+
+    // 目录或报价更新、切页才重建当前页，条目仍按服务端排序，提交使用稳定编号。
     class SCampEntries final : public SCompoundWidget
     {
     public:
@@ -385,6 +390,49 @@ namespace GH::Camp
         A Command = A::Trade;
         int32 Version = INDEX_NONE;
         int64 Quote = 0;
+        static constexpr int32 PageSize = 16;
+        int32 Page = 0;
+
+        FReply Turn(int32 Step)
+        {
+            Page += Step;
+            Version = INDEX_NONE;
+            return FReply::Handled();
+        }
+
+        void Display(const TSharedRef<SWidget>& List, int32 Count)
+        {
+            if (Count <= PageSize)
+            {
+                ChildSlot[List];
+                return;
+            }
+            const int32 Pages = FMath::DivideAndRoundUp(Count, PageSize);
+            ChildSlot
+            [
+                SNew(SVerticalBox)
+                + SVerticalBox::Slot()[List]
+                + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
+                [
+                    SNew(SHorizontalBox)
+                    + SHorizontalBox::Slot().AutoWidth()
+                    [
+                        SNew(SButton).Tag(PageTag(Command,-1)).Text(INVTEXT("上一页")).ButtonStyle(Button())
+                        .TextStyle(Action()).IsFocusable(false).IsEnabled(Page > 0).OnClicked(this,&SCampEntries::Turn,-1)
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8,0)
+                    [
+                        SNew(STextBlock).TextStyle(Action()).ColorAndOpacity(Light)
+                        .Text(FText::Format(INVTEXT("{0} / {1}"),Page+1,Pages))
+                    ]
+                    + SHorizontalBox::Slot().AutoWidth()
+                    [
+                        SNew(SButton).Tag(PageTag(Command,1)).Text(INVTEXT("下一页")).ButtonStyle(Button())
+                        .TextStyle(Action()).IsFocusable(false).IsEnabled(Page+1 < Pages).OnClicked(this,&SCampEntries::Turn,1)
+                    ]
+                ]
+            ];
+        }
 
         void Refresh()
         {
@@ -404,36 +452,47 @@ namespace GH::Camp
                 return;
             }
             auto List = SNew(SScrollBox);
+            const auto First = [this](int32 Count)
+            {
+                Page = FMath::Clamp(Page, 0, FMath::Max(0, Count - 1) / PageSize);
+                return Page * PageSize;
+            };
             if (bQuests)
             {
-                for (const auto& Quest : Game->GetQuestCatalog().Entries)
-                    List->AddSlot().Padding(3, 1)[QuestRow(Journal, Quest, Version)];
-                if (Game->GetQuestCatalog().Entries.IsEmpty())
+                const auto& Entries = Game->GetQuestCatalog().Entries;
+                const int32 Begin = First(Entries.Num());
+                for (int32 I = Begin; I < FMath::Min(Begin + PageSize, Entries.Num()); ++I)
+                    List->AddSlot().Padding(3, 1)[QuestRow(Journal, Entries[I], Version)];
+                if (Entries.IsEmpty())
                     List->AddSlot()[SNew(STextBlock).ColorAndOpacity(Muted).Text(INVTEXT("暂无可接委托"))];
-                ChildSlot[List];
+                Display(List, Entries.Num());
                 return;
             }
             if (bSkills)
             {
-                for (const auto& Skill : Game->GetSkillCatalog().Entries)
-                    List->AddSlot()[SkillRow(Journal, Skill, Version)];
-                if (Game->GetSkillCatalog().Entries.IsEmpty())
+                const auto& Entries = Game->GetSkillCatalog().Entries;
+                const int32 Begin = First(Entries.Num());
+                for (int32 I = Begin; I < FMath::Min(Begin + PageSize, Entries.Num()); ++I)
+                    List->AddSlot()[SkillRow(Journal, Entries[I], Version)];
+                if (Entries.IsEmpty())
                     List->AddSlot()[SNew(STextBlock).ColorAndOpacity(Muted).Text(INVTEXT("暂无可用技能"))];
-                ChildSlot[List];
+                Display(List, Entries.Num());
                 return;
             }
-            TSharedPtr<SHorizontalBox> Row;
-            int32 Count = 0;
-            const bool Trade = Command == A::Trade;
+            TArray<const FGHJourneyDefinition*> Entries;
             for (const auto& Entry : Game->GetJourneyCatalog().Entries)
+                if (Journey::MatchesAction(Command, Entry)) Entries.Add(&Entry);
+            const int32 Begin = First(Entries.Num());
+            TSharedPtr<SHorizontalBox> Row;
+            const bool Trade = Command == A::Trade;
+            for (int32 I = Begin; I < FMath::Min(Begin + PageSize, Entries.Num()); ++I)
             {
-                if (!Journey::ResolveDefinition(Command, Entry.Id, World)) continue;
-                if (!Trade || Count % 2 == 0)
+                const auto& Entry = *Entries[I];
+                if (!Trade || I % 2 == 0)
                 {
                     Row = SNew(SHorizontalBox);
                     List->AddSlot()[Row.ToSharedRef()];
                 }
-                ++Count;
                 const auto Valid = [Owner = Journal, Op = Command, Revision = Version, Price = Quote, Required = Entry.FacilityId]
                 {
                     if (!Owner.IsValid() || Owner->LastRequest().Id > Owner->Last().Id) return false;
@@ -467,12 +526,12 @@ namespace GH::Camp
                     ]
                 ];
             }
-            if (!Count)
+            if (Entries.IsEmpty())
             {
                 ChildSlot[SNew(STextBlock).ColorAndOpacity(Muted).Text(INVTEXT("暂无可用条目"))];
                 return;
             }
-            ChildSlot[SNew(SBox).MaxDesiredHeight(Trade ? 106.f : 78.f)[List]];
+            Display(SNew(SBox).MaxDesiredHeight(Trade ? 106.f : 78.f)[List], Entries.Num());
         }
     };
 
@@ -494,6 +553,11 @@ namespace GH::Camp
     bool ClickDefinition(const TSharedRef<SWidget>& Root, int32 Id)
     {
         return ClickButton(Root, DefinitionTag(Id));
+    }
+
+    bool NextTradePage(const TSharedRef<SWidget>& Root)
+    {
+        return ClickButton(Root, PageTag(A::Trade,1));
     }
 
     bool ClickSkill(const TSharedRef<SWidget>& Root, A Op, int32 Id)

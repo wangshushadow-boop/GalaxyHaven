@@ -558,6 +558,8 @@ def verify_peers(session, case):
             if actor == "Server":
                 fixture = case if case == "FacilityVariant" else "JourneyCatalog"
                 entries = catalog_size(fixture, "Economy/Shops", "Economy/Recipes", "Building/Facilities")
+                if case == "Catalog":
+                    entries += 64
                 published = re.search(rf"Journey catalog version=([1-9]\d*) entries={entries}\b", data)
                 if not published:
                     print("专服未发布测试目录")
@@ -579,6 +581,9 @@ def verify_peers(session, case):
                     return False
             elif not re.search(rf"Network{case} OK .* version={serial}\b", data):
                 print(actor, "两端目录版本不一致")
+                return False
+            elif case == "Catalog" and not re.search(r"Catalog pagination pagesTurned=[1-9]\d*", data):
+                print(actor, "未通过分页访问末页商品")
                 return False
         if case == "JourneyIsolation" and actor == "Server":
             ready = re.search(r"Journey ready owner=(\S+) order=1 revision=(\d+) ", data)
@@ -877,6 +882,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             flags.append("-GHQuestVariantTest")
         if case in ("Catalog", "CatalogReject", "CatalogLateJoin"):
             flags.append("-GHJourneyCatalogTest")
+        if case == "Catalog":
+            flags.append("-GHExpandedCatalog")
         if case == "FacilityVariant":
             flags.extend(["-GHFacilityVariantTest", "-GHJourneyTest", "-GHWildPeace"])
         if case == "WallVariant":

@@ -2,6 +2,7 @@
 #include "Building/GHWallCatalog.h"
 #include "Data/GHDataTables.h"
 #include "Data/GHJourneyRows.h"
+#include "Data/GHCatalogLimits.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Inventory/GHMaterials.h"
@@ -178,7 +179,7 @@ namespace GH::Journey
     {
         using K = EGHJourneyKind;
         const int32 Count = Rows.Shops.Num() + Rows.Recipes.Num() + Rows.Facilities.Num();
-        if (Count < 1 || Count > 64) return TEXT("Shops、Recipes 和 Facilities 总共需有 1 至 64 条");
+        if (!Count) return TEXT("Shops、Recipes 和 Facilities 不能为空");
         FGHJourneyCatalog Candidate;
         TMap<int32, int32> Source;
         TSet<int32> Disabled;
@@ -242,6 +243,8 @@ namespace GH::Journey
         // 导入时连停用行也检查。数量键必须按本次 CSV 基线解析，不能取到上次发布的值。
         if (auto Error = CheckQuantities(Candidate, Data::ParameterDefaults()); !Error.IsEmpty()) return Error;
         Candidate.Entries.RemoveAll([&Disabled](const auto& Entry){ return Disabled.Contains(Entry.Id); });
+        if (auto Error = Data::CheckRows(TEXT("Shops、Recipes、Facilities 启用总数"), Candidate.Entries.Num()); !Error.IsEmpty())
+            return Error;
         Candidate.Entries.Sort([](const FGHJourneyDefinition& A, const FGHJourneyDefinition& B)
         {
             return A.SortOrder != B.SortOrder ? A.SortOrder < B.SortOrder : A.Id < B.Id;
@@ -264,6 +267,20 @@ namespace GH::Journey
             if (auto Error = Data::AppendFixture(TEXT("JourneyCatalog/Shops"), Shops); !Error.IsEmpty()) return Error;
             if (auto Error = Data::AppendFixture(TEXT("JourneyCatalog/Recipes"), Recipes); !Error.IsEmpty()) return Error;
             if (auto Error = Data::AppendFixture(TEXT("JourneyCatalog/RecipeInputs"), RecipeInputs); !Error.IsEmpty()) return Error;
+            if (FParse::Param(FCommandLine::Get(), TEXT("GHExpandedCatalog")))
+            {
+                // 在既有商品和联机验证的木板商品之间插入四页，客户端只依赖复制的目录。
+                const auto* Source = Shops.FindByPredicate([](const FGHShopRow& Row) { return Row.Id == 1091; });
+                if (!Source) return TEXT("扩容测试缺少商品 1091");
+                FGHShopRow Extra = *Source;
+                Extra.SortOrder = 45;
+                for (int32 I = 0; I < 64; ++I)
+                {
+                    Extra.Id = 91000 + I;
+                    Extra.Label = FString::Printf(TEXT("扩容商品 %d"), I + 1);
+                    Shops.Add(Extra);
+                }
+            }
         }
         if (IsRunningDedicatedServer() && FParse::Param(FCommandLine::Get(), TEXT("GHFacilityVariantTest")))
         {

@@ -1,4 +1,5 @@
 #include "Journey/GHQuestCatalog.h"
+#include "Data/GHCatalogLimits.h"
 #include "Debug/GHDebug.h"
 #include "Inventory/GHMaterials.h"
 #include "Misc/CommandLine.h"
@@ -207,9 +208,9 @@ namespace GH::Quests
 {
     FString BuildCatalog(const FQuestRows& Rows, FGHQuestCatalog& Out, const UWorld* World)
     {
-        if (Rows.Quests.Num() > 64 || Rows.Monsters.Num() > 64 ||
-            Rows.Quests.Num() + Rows.Monsters.Num() + Rows.Tables.Num() > 192)
-            return TEXT("World/Quests.csv 与 Monsters.csv 各最多 64 条，含 LootTables.csv 合计最多 192 条");
+        if (auto Error = Data::CheckRows(TEXT("World/Monsters"), Rows.Monsters.Num()); !Error.IsEmpty()) return Error;
+        if (auto Error = Data::CheckRows(TEXT("World/LootTables"), Rows.Tables.Num(), Data::LootTables); !Error.IsEmpty())
+            return Error;
         FGHQuestCatalog Candidate;
         TSet<int32> Seen;
         TSet<int32> Disabled;
@@ -246,7 +247,9 @@ namespace GH::Quests
         {
             auto* Group = Grouped.Find(Row.TableId);
             if (!Group) return Catalog::EntryError(Row, TEXT("TableId"));
-            if (Group->Num() >= 32) return Catalog::EntryError(Row, TEXT("Entries 超过 32 项"));
+            if (Group->Num() >= Data::LootEntriesPerTable)
+                return Data::CheckRows(*FString::Printf(TEXT("World/LootEntries TableId=%d"), Row.TableId),
+                    Group->Num() + 1, Data::LootEntriesPerTable);
             Group->Add(&Row);
         }
         for (auto& Group : Grouped)
@@ -279,6 +282,7 @@ namespace GH::Quests
         const auto* DefaultBeast = Candidate.FindMonster(DefaultMonster);
         if (!DefaultBeast || DefaultBeast->bWild) return TEXT("World/Monsters.csv 缺少默认训练兽 Id=6001");
         Candidate.Entries.RemoveAll([&Disabled](const auto& Quest){ return Disabled.Contains(Quest.Id); });
+        if (auto Error = Data::CheckRows(TEXT("World/Quests 启用总数"), Candidate.Entries.Num()); !Error.IsEmpty()) return Error;
         const auto ById = [](const auto& A, const auto& B){ return A.Id < B.Id; };
         Candidate.Entries.Sort(ById);
         Candidate.Monsters.Sort(ById);

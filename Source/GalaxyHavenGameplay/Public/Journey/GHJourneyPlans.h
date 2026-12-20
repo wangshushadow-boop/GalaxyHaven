@@ -18,6 +18,7 @@ namespace GH::Journey
     FString Validate(TConstArrayView<double> Values, const TBitArray<>& Seen, UWorld* World);
     GALAXYHAVENGAMEPLAY_API int64 QuoteVersion(EGHAction Action, const UWorld* World);
     GALAXYHAVENGAMEPLAY_API int32 DefaultId(EGHAction Action);
+    GALAXYHAVENGAMEPLAY_API bool MatchesAction(EGHAction Action, const FGHJourneyDefinition& Entry);
     GALAXYHAVENGAMEPLAY_API const FGHJourneyDefinition* ResolveDefinition(EGHAction Action, int32 Id, const UWorld* World);
     GALAXYHAVENGAMEPLAY_API TOptional<FPrice> Price(int32 Id, const UWorld* World);
     GALAXYHAVENGAMEPLAY_API EGHResult Exchange(int32 Id, FGHInventorySnapshot& Bag, int64& Balance, const UWorld* World);
