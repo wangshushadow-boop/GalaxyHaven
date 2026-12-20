@@ -4,6 +4,15 @@ https://quaternius.itch.io/universal-animation-library-2
 CC0 1.0 Universal
 https://creativecommons.org/publicdomain/zero/1.0/
 
+Quaternius — Sci-Fi Gun Pack (Rifle, Pistol, LongPistol)
+https://poly.pizza/bundle/Scifi-Gun-Pack-rBroUbKkqM
+CC0 1.0 Universal
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Epic Games — Lyra Starter Game (local UE sample)
+MM_Rifle / MM_Pistol — Fire, Reload, Idle_ADS, Idle_Hipfire
+Retargeted and grip-adjusted for Quinn in Content/Characters/Mannequins/Anims/Firearms.
+
 FastNoiseLite 1.1.1
 https://github.com/Auburn/FastNoiseLite/tree/v1.1.1/Cpp
 

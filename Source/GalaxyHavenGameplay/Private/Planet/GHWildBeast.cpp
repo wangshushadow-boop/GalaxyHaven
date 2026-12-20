@@ -62,9 +62,10 @@ void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* Player)
     }
     CurrentPhase = Next;
     PhaseStart = GetWorld()->GetTimeSeconds();
-    if (Next == EGHWildPhase::Down || Next == EGHWildPhase::Roam)
-        ProvokedUntil = HealAfter = 0.;
-    if (Next == EGHWildPhase::Return) ProvokedUntil = 0.;
+    if (Next == EGHWildPhase::Down) HealAfter.Reset();
+    // 纯近战回巢和死亡重生仍回满。远程受伤后重选站位也保留剩余生命。
+    if (Next == EGHWildPhase::Roam && !HealAfter) HitPoints = LifeHealth;
+    if (!Player) ProvokedUntil = 0.;
     // 只在阶段切换时取新值，预警中途调整不会改变该次攻击的时长、范围或伤害。
     switch (Next)
     {
@@ -92,7 +93,7 @@ void AGHWildBeast::HitByArrow(AGHPlanetCharacter& Character, const gametools::co
     CommitHit(Character, Hit.after.hp, true);
 }
 
-void AGHWildBeast::CommitHit(AGHPlanetCharacter& Character, int32 Remaining, bool bArrow)
+void AGHWildBeast::CommitHit(AGHPlanetCharacter& Character, int32 Remaining, bool bRanged)
 {
     const int32 Applied = HitPoints - Remaining;
     if (Applied <= 0) return;
@@ -100,15 +101,15 @@ void AGHWildBeast::CommitHit(AGHPlanetCharacter& Character, int32 Remaining, boo
     if (!HitPoints) SetPhase(EGHWildPhase::Down);
     else
     {
-        // 预警和收招保留已经锁定的目标。回巢回血的宽限从最近一次有效箭伤开始。
+        // 预警和收招保留已经锁定的目标。远程开战后，近战补刀也会推迟回血。
         if (CurrentPhase == EGHWildPhase::Roam || CurrentPhase == EGHWildPhase::Return ||
-            (bArrow && CurrentPhase == EGHWildPhase::Chase && Target() != &Character))
+            (bRanged && CurrentPhase == EGHWildPhase::Chase && Target() != &Character))
             SetPhase(EGHWildPhase::Chase, &Character);
         else ForceNetUpdate();
-        if (bArrow)
+        if (bRanged || HealAfter)
         {
             const double Now = GetWorld()->GetTimeSeconds();
-            if (Target() == &Character)
+            if (bRanged && Target() == &Character)
             {
                 LastKnown = Character.GetActorLocation();
                 ProvokedUntil = Now + GH::Debug::Read(GetWorld(), EGHParam::WildProvokedMs) * .001;

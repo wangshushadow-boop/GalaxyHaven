@@ -3111,7 +3111,8 @@
       "scenario": "Archery",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHFirearm.cpp"
       ]
     },
     {
@@ -3124,7 +3125,8 @@
       "definition": "GHArcheryParams.inl",
       "scenario": "Archery",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHFirearm.cpp"
       ]
     },
     {
@@ -3470,10 +3472,10 @@
     {
       "id": "WildHealDelayMs",
       "key": "Wildlife.HealDelayMs",
-      "label": "中箭后回巢回血等待",
+      "label": "远程受伤后回巢回血等待",
       "domain": "Wildlife",
       "unit": "ms",
-      "policy": "下次中箭",
+      "policy": "下次受伤",
       "definition": "GHWildArcheryParams.inl",
       "scenario": "WildArchery",
       "consumers": [

@@ -83,6 +83,51 @@ namespace GH::Planet
             FWorkPose Work;
             FToolPose Tool;
 
+            float Raise = 0.f;
+
+            void ApplyGun(USkeletalMeshComponent& Body, TArray<FTransform>& Pose, const UGHEquipmentComponent& Hands,
+                const Animation::FPoseInput& Input, Animation::FPoseTrace& Trace)
+            {
+                using namespace GH::Animation;
+                struct FClips { FName Ready, Aim, Fire, Reload; };
+                static const FClips Rifle{TEXT("RifleReady"),TEXT("RifleAim"),TEXT("RifleFire"),TEXT("RifleReload")};
+                static const FClips Pistol{TEXT("PistolReady"),TEXT("PistolAim"),TEXT("PistolFire"),TEXT("PistolReload")};
+                static const FClips Long{TEXT("LongPistolReady"),TEXT("LongPistolAim"),TEXT("LongPistolFire"),TEXT("LongPistolReload")};
+                const auto Entry = Pack::EEntry(Hands.HeldEntry());
+                const auto& Clips = Entry == Pack::EEntry::Rifle ? Rifle : Entry == Pack::EEntry::Pistol ? Pistol : Long;
+                const bool Reload = Hands.Reloading();
+                const bool Fire = Input.bUsing && !Reload;
+                const FVector Sight = Hands.GunSight();
+                Raise = FMath::FInterpTo(Raise, !Sight.IsNearlyZero() && !Reload ? 1.f : 0.f, Input.Delta, 16.f);
+                const float Time = Body.GetWorld()->GetTimeSeconds();
+                const auto Play = [&](FName Clip, float Weight, FQuat Turn, bool bLoop)
+                {
+                    const float Phase = bLoop ? Time / FMath::Max(.01f,Library.Length(Clip)) : Input.ToolPhase;
+                    if (Library.Blend(Body,Pose,Clip,Phase,Weight,0.f,Turn,EClipMode::Weapon))
+                    {
+                        Trace.Clip = Clip;
+                        Trace.Phase = Phase;
+                        Trace.Weight = Weight;
+                    }
+                    else Trace.Reason = TEXT("GunClip");
+                };
+                // 只在腰部以上转向，双手、枪和枪托一起转动。后坐偏转保留原片的相对运动。
+                const FVector Direction = Fire ? (Input.Target-Hands.BowOrigin()).GetSafeNormal() : Sight;
+                const FVector Local = Body.GetComponentTransform().InverseTransformVectorNoScale(Direction);
+                const double Yaw = FMath::Clamp(FMath::Atan2(-Local.X,Local.Y),-1.2,1.2);
+                const double Pitch = FMath::Clamp(FMath::Asin(Local.Z),-1.05,1.05);
+                const FQuat Aim = FQuat(FVector::UpVector,Yaw) * FQuat(FVector::ForwardVector,Pitch);
+                Play(Clips.Ready,1.f,FQuat::Identity,true);
+                if (Raise>.001f) Play(Clips.Aim,Raise,FQuat::Slerp(FQuat::Identity,Aim,Raise),true);
+                if (Input.bUsing)
+                {
+                    const float Out = 1.f - FMath::SmoothStep(.78f,1.f,Input.ToolPhase);
+                    const float Weight = Reload ? FMath::SmoothStep(0.f,.06f,Input.ToolPhase)*Out : Out;
+                    Play(Reload ? Clips.Reload : Clips.Fire,Weight,Reload ? FQuat::Identity :
+                        FQuat::Slerp(FQuat::Identity,Aim,Weight*(1.f - Raise*(1.f-Weight))),false);
+                }
+            }
+
             void Apply(USkeletalMeshComponent& Body, TArray<FTransform>& Pose)
             {
                 using namespace GH::Animation;
@@ -128,7 +173,11 @@ namespace GH::Planet
                 Work.Apply(Body,Pose,Input,Plan,Library,Trace);
                 if (Plan.Base == EBase::Roll && Trace.Clip.IsNone()) AdjustTravelPose(Body,Pose);
                 Combat.Apply(Body,Pose,Input,Plan,Library,Trace);
-                if (Input.Item == EGHHeldItem::Sword || Input.Item == EGHHeldItem::Bow ||
+                if (Input.Item == EGHHeldItem::Firearm)
+                {
+                    if (Plan.bEquipment) ApplyGun(Body,Pose,Hands,Input,Trace);
+                }
+                else if (Input.Item == EGHHeldItem::Sword || Input.Item == EGHHeldItem::Bow ||
                     (Plan.bEquipment && Input.Item != EGHHeldItem::Empty))
                     Tool.Apply(Body,Pose,Input,Trace);
                 if (!Trace.ReactionClip.IsNone() && !Library.Blend(Body,Pose,Trace.ReactionClip,

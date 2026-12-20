@@ -13,7 +13,8 @@ namespace GH::Pack
         Winch, Block, Dig, Fill, Tunnel, Gun, Empty,
         Chest, Helmet, Armor, Gloves, Guards, Pendant, Pack, Shield, Boots,
         Plank, Metal, Brick, SurveyPack,
-        Deck, StairDeck, Stairs, Fence, Decor, Sword, Bow
+        Deck, StairDeck, Stairs, Fence, Decor, Sword, Bow,
+        Rifle = 142, Pistol, LongPistol
     };
     // 存量编号也是配置表主键。128 至 191 留作同类装备变体，不占用建造编号。
     static_assert(uint8(EEntry::Dig) == 17 && uint8(EEntry::Helmet) == 23 &&
@@ -32,12 +33,12 @@ namespace GH::Pack
         return Inventory::ResourceCount;
     }
 
-    inline constexpr int32 Cells = 30;
+    inline constexpr int32 Cells = 33;
     inline constexpr int32 Wearables = int32(EEntry::Boots) - int32(EEntry::Helmet) + 1;
     inline constexpr int32 BonusCells = 2;
     inline constexpr int32 Total = Cells + Wearables + BonusCells;
 
-    // 背包序号与传输用的数组下标在这里转换，穿戴位始终为 30…37。
+    // 背包序号与传输用的数组下标在这里转换，穿戴位紧随基础格。
     inline int32 BagSlot(int32 Ordinal) { return Ordinal < Cells ? Ordinal : Ordinal + Wearables; }
     inline bool IsWearSlot(int32 Index) { return Index >= Cells && Index < Cells + Wearables; }
 

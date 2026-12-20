@@ -7,10 +7,15 @@
 
 // 角色随身携带的常用装备。建造是单独的临时模式，进入时收起手持物。
 UENUM()
-enum class EGHHeldItem : uint8 { Empty, Pickaxe, Shovel, Drill, BlockGun, Sword, Bow };
+enum class EGHHeldItem : uint8 { Empty, Pickaxe, Shovel, Drill, BlockGun, Sword, Bow, Firearm };
 
 namespace GH::Planet
 {
+    inline bool IsRanged(EGHHeldItem Item)
+    {
+        return Item == EGHHeldItem::Bow || Item == EGHHeldItem::Firearm;
+    }
+
     inline bool CanMelee(EGHHeldItem Item)
     {
         return Item == EGHHeldItem::Empty || Item == EGHHeldItem::Sword;
@@ -19,6 +24,7 @@ namespace GH::Planet
 
 class AGHPlanetCharacter;
 class AGHBeast;
+namespace GH::FirearmTest { struct FRun; }
 
 UENUM()
 enum class EGHWorkGesture : uint8 { None, Pickup, Place, Harvest, Mine, Operate };
@@ -55,6 +61,8 @@ struct FGHHandState
     FVector_NetQuantize Target = FVector::ZeroVector;
     UPROPERTY()
     float Started = -1.f;
+    UPROPERTY() bool bReload = false;
+    UPROPERTY() FVector_NetQuantizeNormal GunSight = FVector::ZeroVector;
     // 最新一次换装、用工具或打断时，已经失效的手势序号上界。
     UPROPERTY()
     int32 GestureBarrier = 0;
@@ -91,6 +99,13 @@ public:
     bool SetHeld(EGHHeldItem Item);
     bool SetHeldEntry(uint8 Entry);
     bool CanEquip(EGHHeldItem Item) const;
+
+    void UseFirearm(FVector Direction, bool bReload = false);
+    int32 MagazineSize() const;
+    int32 Rounds() const;
+    bool Reloading() const;
+    void AimFirearm(FVector Direction);
+    FVector GunSight() const { return State.GunSight; }
 
     bool BeginBow(FVector Direction);
     void AimBow(FVector Direction);
@@ -143,6 +158,7 @@ public:
 
 private:
     friend class FGHArcheryTest;
+    friend struct GH::FirearmTest::FRun;
     friend class AGHArrow;
     friend class UGHInventoryComponent;
     FText Notice;
@@ -177,6 +193,24 @@ private:
     EGHBowBlock DrawBlock(FVector Direction) const;
     void StartDraw(int32 Request, FVector Direction);
     bool Shoot(FVector Direction);
+
+    // 弹匣归角色，按枪型保存，收起或交换枪械都不清空已用弹数。
+    UPROPERTY(Replicated) uint8 Spent[3] = {};
+    FTimerHandle ReloadTimer;
+    double NextFire = 0., NextSight = 0.;
+    uint32 GunRequest = 0;
+    int32 GunShots = 0;
+    float GunDuration() const;
+    bool CanUseFirearm(uint8 Entry, int32 Life) const;
+    bool AllowsShot(FVector Direction) const;
+    void StartFirearm(FVector Direction, bool bReload);
+    void FinishReload(uint8 Entry, int32 Life);
+    UFUNCTION(Server, Reliable)
+    void ServerFirearm(uint8 Entry, int32 Life, uint32 Request, bool bReload, FVector_NetQuantizeNormal Direction);
+    UFUNCTION(Client, Reliable)
+    void ClientRejectFirearm(uint32 Request);
+    UFUNCTION(Server, Unreliable)
+    void ServerGunSight(uint8 Entry, FVector_NetQuantizeNormal Direction);
 
     UPROPERTY(Replicated)
     bool bCarrying = false;

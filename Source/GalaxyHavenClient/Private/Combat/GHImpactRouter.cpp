@@ -329,11 +329,11 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
         return;
     }
     const bool bIncoming = E.Source==EGHImpactSource::Counter;
-    const bool bArrowHit = E.Source==EGHImpactSource::Arrow;
+    const bool bRangedHit = E.Source==EGHImpactSource::Arrow || E.Source==EGHImpactSource::Firearm;
     const bool bGuard = E.Outcome==O::Blocked || E.Outcome==O::Parried || E.Outcome==O::GuardBroken;
     if (!bGuard && E.Applied<=0 && E.Absorbed<=0) return;
     const int32 Grade = E.Outcome==O::GuardBroken || E.Tier>=2 ? 2 :
-        bIncoming || bArrowHit || E.Combo==GH::Melee::LightSteps(E.bSword) || E.Tier==1 ? 1 : 0;
+        bIncoming || bRangedHit || E.Combo==GH::Melee::LightSteps(E.bSword) || E.Tier==1 ? 1 : 0;
     const bool bFresh = LastAge <= Value(P::FreshMs);
     const float Stop = bFresh ? Value(Grade==2 ? P::StrongStopMs : Grade==1 ? P::MidStopMs : P::WeakStopMs) : 0.f;
     const float Hold = Stop*.001f*Value(P::VictimStopScale);
@@ -344,7 +344,7 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
     {
         ++Counts.Hits;
         if (bLocal) ++Counts.LocalHits;
-        if (Stop>0 && !bArrowHit && E.EventSeq>Source.Sequence)
+        if (Stop>0 && !bRangedHit && E.EventSeq>Source.Sequence)
         {
             Source.StopMs = Stop;
             Source.Press = E.OriginPress;
@@ -383,13 +383,13 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
 
     AActor* Target = bIncoming ? static_cast<AActor*>(&Pawn) : static_cast<AActor*>(Beast);
     const FVector Point = Target->GetActorTransform().TransformPosition(E.LocalPoint);
-    if (bLocal && bArrowHit)
+    if (bLocal && bRangedHit)
     {
         bArrow = true; // 本机箭声由原准星提示统一触发
     }
     else
         Sound(bGuard ? (E.Outcome==O::GuardBroken ? EAudio::Break : EAudio::Block) :
-            bArrowHit ? EAudio::Arrow : E.bSword ? EAudio::Slice : EAudio::Punch,Point,Grade,bLocal);
+            bRangedHit ? EAudio::Arrow : E.bSword ? EAudio::Slice : EAudio::Punch,Point,Grade,bLocal);
     if (bLocal && bFresh && Camera && Camera->bEnabled && ComfortScale()>0 && PlayerShake(GetWorld())>0)
     {
         Camera->Start = Now;

@@ -25,6 +25,18 @@ namespace GH::Animation
             bool bLoop;
         } Entries[] = {
 #include "Animation/GHAnimMap.inl"
+            {TEXT("RifleReady"),TEXT("/Game/Characters/Mannequins/Anims/Firearms/GH_Rifle_Ready"),-1.f,0.f,0.f,false,true},
+            {TEXT("RifleAim"),TEXT("/Game/Characters/Mannequins/Anims/Firearms/GH_Rifle_Aim"),-1.f,0.f,0.f,false,true},
+            {TEXT("RifleFire"),TEXT("/Game/Characters/Mannequins/Anims/Firearms/GH_Rifle_Fire"),-1.f,0.f,0.f,false,false},
+            {TEXT("RifleReload"),TEXT("/Game/Characters/Mannequins/Anims/Firearms/GH_Rifle_Reload"),-1.f,0.f,0.f,false,false},
+            {TEXT("PistolReady"),TEXT("/Game/Characters/Mannequins/Anims/Firearms/GH_Pistol_Ready"),-1.f,0.f,0.f,false,true},
+            {TEXT("PistolAim"),TEXT("/Game/Characters/Mannequins/Anims/Firearms/GH_Pistol_Aim"),-1.f,0.f,0.f,false,true},
+            {TEXT("PistolFire"),TEXT("/Game/Characters/Mannequins/Anims/Firearms/GH_Pistol_Fire"),-1.f,0.f,0.f,false,false},
+            {TEXT("PistolReload"),TEXT("/Game/Characters/Mannequins/Anims/Firearms/GH_Pistol_Reload"),-1.f,0.f,0.f,false,false},
+            {TEXT("LongPistolReady"),TEXT("/Game/Characters/Mannequins/Anims/Firearms/GH_LongPistol_Ready"),-1.f,0.f,0.f,false,true},
+            {TEXT("LongPistolAim"),TEXT("/Game/Characters/Mannequins/Anims/Firearms/GH_LongPistol_Aim"),-1.f,0.f,0.f,false,true},
+            {TEXT("LongPistolFire"),TEXT("/Game/Characters/Mannequins/Anims/Firearms/GH_LongPistol_Fire"),-1.f,0.f,0.f,false,false},
+            {TEXT("LongPistolReload"),TEXT("/Game/Characters/Mannequins/Anims/Firearms/GH_LongPistol_Reload"),-1.f,0.f,0.f,false,false},
             {TEXT("SwordRegular"),TEXT("/Game/BrowserDownloads/DL_Quaternius_Sword_Regular_Combo"),-1.f,0.f,0.f,true,false},
             {TEXT("SwordHeavy"),TEXT("/Game/BrowserDownloads/DL_Quaternius_Sword_Heavy_Combo"),-1.f,0.f,0.f,true,false},
         };
@@ -226,23 +238,23 @@ namespace GH::Animation
         Weight = FMath::Min(Weight,1.f);
         Legs = Data->bAllowLegs ? FMath::Clamp(Legs,0.f,1.f) : 0.f;
         const int32 Pelvis = Bones.GetParentIndex(Spine);
-        FQuat SwordHip = FQuat::Identity;
+        FQuat WeaponHip = FQuat::Identity;
         for (int32 Index = 0; Index < Samples.Indices.Num(); ++Index)
         {
             const int32 I = Samples.Indices[Index];
             if (I <= 0) continue;
-            if (Mode == EClipMode::Sword && I == Pelvis)
-                SwordHip = Pose[0].GetRotation() * Samples.Read(Index,Frame).GetRotation();
+            if (Mode == EClipMode::Weapon && I == Pelvis)
+                WeaponHip = Pose[0].GetRotation() * Samples.Read(Index,Frame).GetRotation();
             const float Alpha = Upper[I] ? Weight : Weight * Legs;
             if (Alpha <= 0.f) continue;
             const int32 Parent = Bones.GetParentIndex(I);
             FTransform Mixed;
             const auto Local = Base[I].GetRelativeTransform(Base[Parent]);
             auto Target = Samples.Read(Index,Frame);
-            if (Mode == EClipMode::Sword && I == Spine)
+            if (Mode == EClipMode::Weapon && I == Spine)
             {
-                // 移动时腿部归步态控制，把原片骨盆转向补到腰部，保留转身斩的剑尖方向。
-                const FQuat Turn = Pose[Parent].GetRotation().Inverse() * SwordHip;
+                // 移动时腿部归步态控制，把原片骨盆转向补到腰部，保留原片的持械方向。
+                const FQuat Turn = Pose[Parent].GetRotation().Inverse() * WeaponHip;
                 Target.SetRotation((Turn * Target.GetRotation()).GetNormalized());
             }
             else if (Mode == EClipMode::Reaction)

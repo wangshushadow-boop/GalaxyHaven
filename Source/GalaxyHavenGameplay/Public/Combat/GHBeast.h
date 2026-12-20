@@ -5,6 +5,7 @@
 #include "GHBeast.generated.h"
 
 class AGHPlanetCharacter;
+enum class EGHImpactSource : uint8;
 namespace gametools::combat { struct StrikeResult; }
 
 // 两类战斗目标共用生命代次、视线和命中结算，各自处理受击后的行为与奖励。
@@ -14,6 +15,7 @@ class GALAXYHAVENGAMEPLAY_API AGHBeast : public AActor
     GENERATED_BODY()
 public:
     AGHBeast();
+    void RangedHit(AGHPlanetCharacter& Pawn, FVector Point, int32 Power, int32 ShotId, EGHImpactSource Source);
     int32 Health() const { return HitPoints; }
     int32 Encounter() const { return Generation; }
     virtual bool CanReceiveArrow(const AGHPlanetCharacter&) const { return true; }

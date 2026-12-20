@@ -13,6 +13,8 @@
 #include "GameFramework/PlayerState.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Rendering/SlateRenderer.h"
 #include "Rendering/DrawElements.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
@@ -33,6 +35,40 @@ using HUDOption = GH::Options::EId;
 
 namespace
 {
+    // Slate 把软件光标中心放在点击位置。让箭尖对齐该点，两侧分别绘制亮面和色面。
+    class SFlightPointer : public SLeafWidget
+    {
+    public:
+        SLATE_BEGIN_ARGS(SFlightPointer) {}
+        SLATE_END_ARGS()
+        void Construct(const FArguments&, FLinearColor InAccent) { Accent = InAccent; }
+        virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D(52,52); }
+        virtual int32 OnPaint(const FPaintArgs&, const FGeometry& Geo, const FSlateRect&, FSlateWindowElementList& Out,
+            int32 Layer, const FWidgetStyle&, bool) const override
+        {
+            using namespace GH::ChartStyle;
+            const FVector2f Size(Geo.GetLocalSize());
+            const FVector2f Tip = Size * .5f;
+            const FVector2f Left = Tip + FVector2f(3,21), Fold = Tip + FVector2f(9,14), Right = Tip + FVector2f(19,13);
+            FSlateDrawElement::MakeLines(Out,Layer,Geo.ToPaintGeometry(),{Tip,Left,Fold,Right,Tip},
+                ESlateDrawEffect::None,Ink,true,3.5f);
+            const auto Vertex = [&](FVector2f Point, FLinearColor Color)
+            {
+                return FSlateVertex::Make<ESlateVertexRounding::Disabled>(Geo.GetAccumulatedRenderTransform(),
+                    Point,FVector2f(.5f,.5f),Color.ToFColorSRGB());
+            };
+            const auto& White = *FCoreStyle::Get().GetBrush("WhiteBrush");
+            const auto Handle = FSlateApplication::Get().GetRenderer()->GetResourceHandle(White,Size,1.f);
+            FSlateDrawElement::MakeCustomVerts(Out,Layer+1,Handle,
+                {Vertex(Tip,Light),Vertex(Left,Accent),Vertex(Fold,Accent),
+                 Vertex(Tip,FLinearColor::White),Vertex(Fold,Light),Vertex(Right,Light)},
+                {0,1,2,3,4,5},nullptr,0,0);
+            return Layer+1;
+        }
+    private:
+        FLinearColor Accent;
+    };
+
     enum class ESymbol { Planet, Chart, View, Stripes };
 
     // 在 24 格画布上画线，随 Slate 布局统一缩放。图标使用按钮的前景色。
@@ -126,9 +162,18 @@ namespace
     }
 }
 
+TOptional<TSharedRef<SWidget>> SGHPlanetView::OnMapCursor(const FCursorReply& Reply) const
+{
+    if (Reply.GetCursorType() == EMouseCursor::Default) return PointerIcon.ToSharedRef();
+    if (Reply.GetCursorType() == EMouseCursor::Hand) return LinkIcon.ToSharedRef();
+    return SCompoundWidget::OnMapCursor(Reply);
+}
+
 TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedPtr<GH::Pack::FHotbar> Bindings)
 {
     using namespace GH::ChartStyle;
+    PointerIcon = SNew(SFlightPointer,Cyan);
+    LinkIcon = SNew(SFlightPointer,Gold);
     using GH::Building::EPart;
     const auto OpeningButton = [this](EOpening Shape, FName Name, FText Label)
     {
@@ -556,6 +601,13 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                             }
                             if (Walker.IsValid() && Walker->HeldItem() == EGHHeldItem::Sword)
                                 return INVTEXT("左键攻击    右键防御    Q 索敌    X 收起");
+                            if (Walker.IsValid() && Walker->HeldItem() == EGHHeldItem::Firearm)
+                            {
+                                const auto& Gun = Walker->Hands();
+                                const TCHAR* Hint = Gun.Reloading() ? TEXT("换弹中") : Gun.Rounds() ?
+                                    TEXT("左键开火    右键瞄准    R 换弹    X 收起") : TEXT("弹匣已空    R 换弹");
+                                return FText::FromString(FString::Printf(TEXT("%d / %d    %s"),Gun.Rounds(),Gun.MagazineSize(),Hint));
+                            }
                             switch (HeldEntry())
                             {
                             case EEntry::Dig: return INVTEXT("左键 挖掘    X 收起");
@@ -580,7 +632,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                                 const TCHAR* Hint = Seat.IsMounted() && !Seat.CanHoldBow() ? TEXT("当前座位不允许骑射") :
                                     bOutsideBowSeat ? TEXT("超出骑射角度") : !Count ? TEXT("箭已用完") :
                                     LockedTarget.IsValid() ? TEXT("Q 切换    Esc 解除    左键拉弓") :
-                                    Seat.IsMounted() ? TEXT("右键瞄准    按住左键拉弓") : TEXT("右键瞄准    左键拉弓    Q 索敌");
+                                    !IsMouseLook() ? TEXT("按住左键拉弓    松开发射") :
+                                    Seat.IsMounted() ? TEXT("按住左键拉弓    右键瞄准") : TEXT("左键拉弓    右键瞄准    Q 索敌");
                                 const int32 Cost = int32(GH::Debug::Read(Walker->GetWorld(),EGHParam::BowWood));
                                 const FString Refill = Seat.IsMounted() ? TEXT("下车制箭") :
                                     FString::Printf(TEXT("R 制箭（%d 木材）"),Cost);
@@ -772,11 +825,11 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
     }
     const bool bRanged = HasAimWeapon();
     const bool bWorkPointer = HasTerrainTool() || ((bBuilding || BlueprintActive()) && CurrentDistance <= 850);
-    if (IsMouseLook() && !BrushHit && (bRanged || bWorkPointer))
+    if (!BrushHit && ((IsMouseLook() && (bRanged || bWorkPointer)) || HasFreeAimPoint()))
     {
         const FVector2f Aim(LocalPointer(AimPoint()));
         // 目标高亮只代表准星预览，白色斜角只来自服务端实际造成伤害的箭。
-        if (ArrowFlash > 0 && Walker->HeldItem() == EGHHeldItem::Bow)
+        if (ArrowFlash > 0 && GH::Planet::IsRanged(Walker->HeldItem()))
         {
             const float Duration = float(GH::Debug::Read(Walker->GetWorld(),EGHParam::BowHitMs)*.001);
             const float Alpha = FMath::Min(1.f,ArrowFlash/Duration);
@@ -788,9 +841,10 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
         const int32 Color = int32(Preferences->Get(HUDOption::Tint));
         const auto Tint = bOutsideBowSeat ? Alert : BowTarget.IsValid() ? Gold : Color ? GH::Options::Swatch(Color) :
             bRanged ? FLinearColor::White : Light;
-        // 中心点固定在射线上。右键只收拢外侧短线，目标高亮和命中反馈都保留中心点。
-        const float Gap = Scale*(bRanged ? FMath::Lerp(10.f,7.f,float(AimAlpha)) : 4.f);
-        const float End = Gap + Scale*(bRanged ? 7.f : 5.f);
+        // 中心留空隙观察落点，举枪时等比例收拢，深色衬边保证亮背景上的对比度。
+        const float Gap = Scale*(bRanged ? FMath::Lerp(7.f,4.5f,float(AimAlpha)) : 4.f);
+        const float End = Gap + Scale*(bRanged ? 6.f : 5.f);
+        const auto Accent = bRanged && !Color && !bOutsideBowSeat && !BowTarget.IsValid() ? Cyan : Tint;
         if (Style==2)
         {
             TArray<FVector2f> Circle;
@@ -799,18 +853,29 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
                 const float Angle=I*UE_PI/16.f;
                 Circle.Add(Aim+FVector2f(FMath::Cos(Angle),FMath::Sin(Angle))*(Gap+Scale*2.f));
             }
-            Stroke(MoveTemp(Circle),Tint,2.f*Scale);
+            Stroke(Circle,Ink,3.5f*Scale);
+            Stroke(MoveTemp(Circle),Tint,1.5f*Scale);
         }
         if (Style==0) for (const FVector2f D : {FVector2f(1,0), FVector2f(-1,0), FVector2f(0,1), FVector2f(0,-1)})
         {
-            Stroke({Aim+D*(Gap-1.f),Aim+D*(End+1.f)},Ink,bRanged ? 4.f : 3.f);
-            Stroke({Aim+D*Gap,Aim+D*End},Tint,bRanged ? 2.f : 1.5f);
+            if (bRanged && D.Y > 0)
+            {
+                const FVector2f Tip = Aim+D*(End-Scale);
+                const FVector2f Wing(3.f*Scale,-3.f*Scale);
+                TArray<FVector2f> Chevron{Tip+Wing,Tip,Tip+FVector2f(-Wing.X,Wing.Y)};
+                Stroke(Chevron,Ink,3.5f*Scale);
+                Stroke(MoveTemp(Chevron),Accent,1.65f*Scale);
+                continue;
+            }
+            Stroke({Aim+D*(Gap-Scale),Aim+D*(End+Scale)},Ink,3.5f*Scale);
+            Stroke({Aim+D*Gap,Aim+D*End},Tint,1.65f*Scale);
         }
         if ((Style==0 && bRanged) || Style==1)
         {
-            static const FSlateRoundedBoxBrush Dot(FLinearColor::White,3.f,Ink,1.25f);
-            FSlateDrawElement::MakeBox(Out,Layer+2,Geo.ToPaintGeometry(FVector2f(6,6)*Scale,
-                FSlateLayoutTransform(Aim-FVector2f(3,3)*Scale)),&Dot,ESlateDrawEffect::None,Color || Style==1 ? Tint : FLinearColor::White);
+            static const FSlateRoundedBoxBrush Dot(FLinearColor::White,3.f,Ink,1.f);
+            const float Radius = (Style==1 ? 3.f : 2.5f)*Scale;
+            FSlateDrawElement::MakeBox(Out,Layer+2,Geo.ToPaintGeometry(FVector2f(2*Radius,2*Radius),
+                FSlateLayoutTransform(Aim-FVector2f(Radius,Radius))),&Dot,ESlateDrawEffect::None,Tint);
         }
     }
 

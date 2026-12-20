@@ -274,6 +274,49 @@ namespace GH::Planet
         Model->SetRelativeLocation(FVector(-83.,0.,0.));
     }
 
+    static void ShowFirearm(AGHPlanetCharacter& Character, EGHHeldItem Item)
+    {
+        auto* Body = Character.GetMesh();
+        auto* Gun = Character.FindComponentByTag<UStaticMeshComponent>(TEXT("Firearm"));
+        if (Item != EGHHeldItem::Firearm)
+        {
+            if (Gun) Gun->SetVisibility(false);
+            return;
+        }
+        const auto Entry = Pack::EEntry(Character.Hands().HeldEntry());
+        const bool bRifle = Entry == Pack::EEntry::Rifle;
+        const bool bLong = Entry == Pack::EEntry::LongPistol;
+        const TCHAR* Name = bRifle ? TEXT("Rifle") : bLong ? TEXT("LongPistol") : TEXT("Pistol");
+        const FString Path = FString::Printf(TEXT("/Game/TechPreview/%s/%s/StaticMeshes/%s"),Name,Name,Name);
+        auto* Mesh = LoadObject<UStaticMesh>(nullptr,*Path);
+        if (!Mesh)
+        {
+            if (Gun) Gun->SetVisibility(false);
+            return;
+        }
+        if (!Gun)
+        {
+            Gun = NewObject<UStaticMeshComponent>(&Character);
+            Gun->ComponentTags.Add(TEXT("Firearm"));
+            Gun->SetupAttachment(Body,TEXT("hand_r"));
+            Gun->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Gun->SetGenerateOverlapEvents(false);
+            Gun->SetCanEverAffectNavigation(false);
+            Gun->RegisterComponent();
+        }
+        // 动画烘焙时使用同一套右掌坐标。长管手枪的原点位于枪管，需要单独移到握把。
+        const FTransform Grip = bRifle ?
+            FTransform(FQuat(-.103714,-.081582,.991231,-.006964).GetNormalized(),FVector(-6.48825,3.43613,-.81352)) :
+            FTransform(FQuat(-.022873,-.024093,.995902,.084119).GetNormalized(),FVector(-7.15028,2.94203,.26185));
+        const double Scale = bRifle ? .101 : bLong ? .096 : .103;
+        const FVector Pivot = bLong ? FVector(0,148,1) : FVector::ZeroVector;
+        const FQuat Align = FRotator(0,90,0).Quaternion();
+        Gun->SetStaticMesh(Mesh);
+        Gun->SetRelativeTransform(FTransform(Align,Align.RotateVector(-Pivot*Scale),FVector(Scale))*Grip);
+        Gun->SetHiddenInGame(Body->bHiddenInGame);
+        Gun->SetVisibility(true);
+    }
+
     static void ShowWeapon(AGHPlanetCharacter& Character, EGHHeldItem Item)
     {
         auto* Body = Character.GetMesh();
@@ -339,7 +382,8 @@ namespace GH::Planet
         auto* Bit = Character.FindComponentByTag<UDynamicMeshComponent>(TEXT("DrillBit"));
         if (Bit) Bit->SetVisibility(false);
         ShowWeapon(Character,Item);
-        if (Item == EGHHeldItem::Empty || Item == EGHHeldItem::Sword || Item == EGHHeldItem::Bow)
+        ShowFirearm(Character,Item);
+        if (Item == EGHHeldItem::Empty || Item == EGHHeldItem::Sword || IsRanged(Item))
         {
             if (Model) Model->SetVisibility(false);
             return;

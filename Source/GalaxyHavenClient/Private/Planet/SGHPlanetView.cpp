@@ -153,7 +153,9 @@ void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Control
         if (!bWalking) return EMouseCursor::GrabHand;
         if (bCampOpen || (BlueprintActive() && !Blueprints->Aiming())) return EMouseCursor::Default;
         if (bBagOpen) return bPulling ? EMouseCursor::None : EMouseCursor::Default;
-        return IsMouseLook() || bToolOrbit || BrushHit ? EMouseCursor::None : EMouseCursor::Crosshairs;
+        if (IsMouseLook() || bToolOrbit || BrushHit) return EMouseCursor::None;
+        // 隐藏射击准星时仍保留自由指针，方便操作快捷栏。
+        return HasFreeAimPoint() && Preferences->Get(Setting::Reticle) != 3 ? EMouseCursor::None : EMouseCursor::Default;
     }));
     bAutoLand = Args._AutoLand;
     ReturnToChart = Args._OnReturn;
@@ -188,7 +190,7 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
     if (MeleeId) UpdateMelee();
     BowTarget.Reset();
     bOutsideBowSeat = false;
-    if (bBowHeld && (!Walker.IsValid() || !Walker->Hands().DrawingBow() || !IsMouseLook() || bBuilding))
+    if (bBowHeld && (!HasAimWeapon() || !Walker->Hands().DrawingBow() || !HasMouseCapture()))
         CancelBowInput();
     // 联机接管角色时，延迟到达的视角切换可能把本地相机换回角色。
     if (bNetworkPlayer && Camera.IsValid() && Player.IsValid() && Player->GetViewTarget() != Camera.Get())
@@ -210,7 +212,7 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
             const bool bHoldingBrush = bPressed && !bBuilding && !bDragging && BrushHit.IsSet();
             if (!StrokeStart && (!bBagOpen || bPulling) && !bHoldingBrush) FollowCharacter(DeltaSeconds);
             // 相机更新后只采样一次，瞄准同步、准星和目标标签共享结果。按下和松开仍即时采样。
-            if (IsMouseLook() && !bBuilding && Walker->HeldItem() == EGHHeldItem::Bow)
+            if (GH::Planet::IsRanged(Walker->HeldItem()) && ((IsMouseLook() && !bBuilding) || HasFreeAimPoint()))
             {
                 AGHBeast* Target = nullptr;
                 FVector Point = FVector::ZeroVector;
@@ -218,7 +220,9 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
                 const auto& Seat = Walker->Mount();
                 bOutsideBowSeat = Seat.IsMounted() && !Seat.AllowsBow(Direction);
                 if (!bOutsideBowSeat) BowTarget = Target;
-                Walker->Hands().PreviewBow(Direction, float(AimAlpha), Point);
+                if (Walker->HeldItem() == EGHHeldItem::Firearm)
+                    Walker->Hands().AimFirearm(bAiming ? Direction : FVector::ZeroVector);
+                else Walker->Hands().PreviewBow(Direction, float(AimAlpha), Point);
                 if (bBowHeld) Walker->Hands().AimBow(Direction);
             }
             ArrowFlash = FMath::Max(0.f, ArrowFlash - DeltaSeconds);
@@ -387,9 +391,9 @@ FVector2D SGHPlanetView::AimPoint() const
 {
     const auto& Geo = GetCachedGeometry();
     if (!IsMouseLook() || StrokeStart) return LastPoint;
-    // 长弓的绘制、预览和松弦共用偏上的瞄准点，其他工具仍走视口中心。
-    const bool bBow = Walker.IsValid() && Walker->HeldItem() == EGHHeldItem::Bow;
-    const FVector2f Anchor(.5f,bBow ? BowReticleY : .5f);
+    // 弓和枪的绘制、预览和发射共用偏上的准星，其他工具仍走视口中心。
+    const bool bRanged = Walker.IsValid() && GH::Planet::IsRanged(Walker->HeldItem());
+    const FVector2f Anchor(.5f,bRanged ? BowReticleY : .5f);
     return FVector2D(Geo.LocalToAbsolute(FVector2f(Geo.GetLocalSize()) * Anchor));
 }
 
@@ -398,7 +402,29 @@ bool SGHPlanetView::HasAimWeapon() const
     if (!Walker.IsValid() || bBuilding || bBagOpen || bCampOpen || BlueprintActive()) return false;
     // 只有明确支持过肩瞄准的武器才启用变焦、瞄准灵敏度和射击准星。
     const auto Item = Walker->HeldItem();
-    return Item == EGHHeldItem::Bow || Item == EGHHeldItem::BlockGun;
+    return GH::Planet::IsRanged(Item) || Item == EGHHeldItem::BlockGun;
+}
+
+bool SGHPlanetView::IsWorldPoint(FVector2D Position) const
+{
+    const auto Bar = NavigationBar.Pin();
+    return GetTickSpaceGeometry().IsUnderLocation(Position) &&
+        !(Bar && Bar->GetCachedGeometry().IsUnderLocation(Position)) &&
+        !(Hotbar && Hotbar->GetCachedGeometry().IsUnderLocation(Position)) &&
+        !(CampButton && CampButton->GetCachedGeometry().IsUnderLocation(Position));
+}
+
+bool SGHPlanetView::HasFreeAimPoint() const
+{
+    return HasAimWeapon() && !Menu->Active() && !IsMouseLook() && (IsHovered() || HasMouseCapture()) &&
+        IsWorldPoint(LastPoint);
+}
+
+bool SGHPlanetView::CanAttackWithPointer() const
+{
+    if (!bWalking || !bNetworkPlayer || bBuilding || !Walker.IsValid() || !Player.IsValid()) return false;
+    const auto Item = Walker->HeldItem();
+    return GH::Planet::IsRanged(Item) || (IsMouseLook() && GH::Planet::CanMelee(Item));
 }
 
 void SGHPlanetView::SetAim(bool bEnable)
@@ -408,14 +434,18 @@ void SGHPlanetView::SetAim(bool bEnable)
     {
         // 防御和锁定仍可面向目标侧移，镜头不进入瞄准状态。
         Walker->SetAiming(bAiming || GuardLife || LockedTarget.IsValid());
-        if (!bAiming) Walker->Hands().PreviewBow(FVector::ZeroVector, 0.f);
+        if (!bAiming)
+        {
+            Walker->Hands().PreviewBow(FVector::ZeroVector, 0.f);
+            Walker->Hands().AimFirearm(FVector::ZeroVector);
+        }
     }
 }
 
 FReply SGHPlanetView::MouseLook(bool bEnable)
 {
     SetSwordGuard(false);
-    if (!bEnable || bBuilding)
+    if (!bEnable || bBuilding || (bBowHeld && bPressed))
     {
         if (LockedEncounter) SetCombatTarget(nullptr);
         CancelMelee();
@@ -563,8 +593,8 @@ void SGHPlanetView::UpdateMelee()
 FReply SGHPlanetView::OnMouseButtonDoubleClick(const FGeometry& Geo, const FPointerEvent& Mouse)
 {
     if (BlueprintActive()) return FReply::Handled();
-    if (bBuilding || (Preferences->Resolve(Mouse.GetEffectingButton(),Mouse.GetModifierKeys()) == EKeys::LeftMouseButton && IsMouseLook() &&
-        Walker.IsValid() && (GH::Planet::CanMelee(Walker->HeldItem()) || Walker->HeldItem() == EGHHeldItem::Bow)))
+    if (bBuilding || (CanAttackWithPointer() &&
+        Preferences->Resolve(Mouse.GetEffectingButton(),Mouse.GetModifierKeys()) == EKeys::LeftMouseButton))
         return OnMouseButtonDown(Geo, Mouse);
     return SCompoundWidget::OnMouseButtonDoubleClick(Geo, Mouse);
 }
@@ -584,19 +614,33 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
         }
         return FReply::Handled();
     }
-    if (bNetworkPlayer && IsMouseLook() && !bBuilding && Walker.IsValid() && Player.IsValid() &&
-        Mouse.GetEffectingButton() == EKeys::LeftMouseButton &&
-        (GH::Planet::CanMelee(Walker->HeldItem()) || Walker->HeldItem() == EGHHeldItem::Bow))
+    if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton && CanAttackWithPointer())
     {
+        if (!IsMouseLook())
+        {
+            LastPoint = Mouse.GetScreenSpacePosition();
+            if (!IsWorldPoint(LastPoint)) return FReply::Handled();
+        }
         if (bReleaseMelee) UpdateMelee();
         if (MeleeId || Walker->Health() <= 0 || Walker->GetTraversal() != EGHTraversal::None)
             return FReply::Handled();
+        if (Walker->HeldItem() == EGHHeldItem::Firearm)
+        {
+            Walker->Hands().UseFirearm(BowAim());
+            return FReply::Handled();
+        }
         if (Walker->HeldItem() == EGHHeldItem::Bow)
         {
             if (!bBowHeld && Walker->Hands().BeginBow(BowAim()))
             {
                 bBowHeld = true;
                 BowSound(EBowSound::Draw);
+                if (!IsMouseLook())
+                {
+                    // 自由光标拉弓只捕获松键和拖动，保持镜头不动。
+                    bPressed = true;
+                    return FReply::Handled().SetUserFocus(SharedThis(this)).CaptureMouse(SharedThis(this));
+                }
             }
             return FReply::Handled();
         }
@@ -687,15 +731,18 @@ FReply SGHPlanetView::PointerUp(const FPointerEvent& Mouse)
     }
     if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton && bBowHeld)
     {
+        const bool bLook = IsMouseLook();
+        if (!bLook) LastPoint = Mouse.GetScreenSpacePosition();
         bBowHeld = false;
-        if (Walker.IsValid() && IsMouseLook())
+        if (HasAimWeapon() && HasMouseCapture() && (bLook || IsWorldPoint(LastPoint)))
         {
             auto& Hands = Walker->Hands();
             Hands.ReleaseBow(BowAim());
             if (Hands.BowCooldown() > 0.) BowSound(EBowSound::Release);
         }
         else CancelBowInput();
-        return FReply::Handled();
+        bPressed = false;
+        return bLook ? FReply::Handled() : FReply::Handled().ReleaseMouseCapture();
     }
     if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton && bMeleeHeld)
     {
@@ -818,7 +865,7 @@ FReply SGHPlanetView::OnMouseMove(const FGeometry&, const FPointerEvent& Mouse)
         RotateView(Mouse.GetCursorDelta());
         return FReply::Handled();
     }
-    if (bBuilding && bPressed)
+    if (bPressed && (bBuilding || (Walker.IsValid() && Walker->HeldItem() == EGHHeldItem::Bow)))
     {
         LastPoint = Mouse.GetScreenSpacePosition();
         return FReply::Handled();
@@ -979,9 +1026,9 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
     const FVector Target = Walker->GetActorLocation() + Up*Height;
     if (const auto* Beast = LockedTarget.Get())
     {
-        // 人物直接朝向目标，镜头沿地表最短转角跟进。持弓时补偿右肩偏移，俯仰由鼠标控制。
+        // 人物直接朝向目标，镜头沿地表最短转角跟进。远程武器补偿右肩偏移，俯仰由鼠标控制。
         double Turn = FMath::Atan2(Facing.Dot(Up.Cross(Heading)),Facing.Dot(Heading));
-        if (Walker->HeldItem() == EGHHeldItem::Bow)
+        if (GH::Planet::IsRanged(Walker->HeldItem()))
         {
             const FVector Delta = FVector::VectorPlaneProject(Beast->GetActorLocation()-Target,Up);
             Turn -= FMath::Asin(FMath::Clamp(Shoulder/FMath::Max(1.,Delta.Size()),-.8,.8));
@@ -1365,6 +1412,11 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
         PendingShot = 0;
         return MouseLook(IsMouseLook());
     }
+    if (Key == EKeys::R && !bBuilding && Walker->HeldItem() == EGHHeldItem::Firearm && !Event.IsRepeat())
+    {
+        Walker->Hands().UseFirearm(FVector::ForwardVector,true);
+        return FReply::Handled();
+    }
     if (Key == EKeys::R && !bBuilding && Walker->HeldItem() == EGHHeldItem::Bow && !Event.IsRepeat())
     {
         if (Walker->Hands().DrawingBow())
@@ -1420,7 +1472,7 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     if (Key == EKeys::LeftControl || Key == EKeys::RightControl)
     {
         if (bBuilding) return FReply::Handled();
-        if (!Event.IsRepeat() && !StrokeStart && !bPressed && Walker->GetTraversal() == EGHTraversal::None &&
+        if (!Event.IsRepeat() && !StrokeStart && (!bPressed || bBowHeld) && Walker->GetTraversal() == EGHTraversal::None &&
             Walker->GetCharacterMovement()->IsMovingOnGround() && !Walker->bIsCrouched)
         {
             if (MeleeId && Walker->RollCooldown() > 0.f)

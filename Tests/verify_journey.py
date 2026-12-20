@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "Scripts"))
 import workspace
 
 QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
-JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
+JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
            "Actions", "Mount", "BeastAI", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
 PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "Hotbar", "BlockBridge", "BlockRepair", "Wildlife")
 SINGLE_BUILDER = {"BlueprintLibrary", "PlacementInput", "ContinuousPlacement", "DragWall"}
@@ -467,6 +467,7 @@ def verify_peers(session, case):
         "AirCombo": (r"NetworkAirCombo OK sword=(\d) unarmed=123 light=1234 heavy=1234 clips=ff", ["0", "1"]),
         "MeleeInput": (r"NetworkMeleeInput OK driver=(\d) combo=123 hp=0", ["0", "1"]),
         "MeleeCancel": (r"NetworkMeleeCancel OK driver=(\d) shots=0", ["0", "1"]),
+        "Firearms": (r"NetworkFirearms OK driver=(\d) guns=3 hp=48", ["0", "1"]),
         "ArcheryInput": (r"NetworkArcheryInput OK driver=(\d) shots=1 hp=80", ["0", "1"]),
         "ArcheryParty": (r"NetworkArcheryParty OK first=(\d) shots=3 loot=1", ["0", "1"]),
         "WildArchery": (r"NetworkWildArchery OK driver=(\d) shots=2 hp=0", ["0", "1"]),
@@ -802,7 +803,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         if case == "DebugInspect" and os.environ.get("GH_POSE_BUDGET") == "1":
             args.append("-GHPoseBudget")
         if name.startswith("Client") and (case == "Hotbar" or (
-                case in ("AirCombo", "HitFeedback", "HitControl", "MeleeInput", "MeleeCancel", "PoseMix", "WorkPose", "WeaponArt", "Archery", "ArcheryInput", "ArcheryParty", "WildArchery", "PackActions") and os.environ.get("GH_POSE_FRAMES") == "1")):
+                case in ("AirCombo", "HitFeedback", "HitControl", "MeleeInput", "MeleeCancel", "PoseMix", "WorkPose", "WeaponArt", "Archery", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "PackActions") and os.environ.get("GH_POSE_FRAMES") == "1")):
             args.append(f"-GHPoseFrames={session / name}")
             if case == "HitFeedback":
                 args.append("-GHDebugTools")
@@ -882,7 +883,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             flags.append("-GHWildArchery")
         elif case in ("WildCombat", "HitControl"):
             flags.append("-GHWildCombatTest")
-        elif case in ("AirCombo", "HitFeedback", "HitDebug", "HitRace", "MeleeInput", "MeleeCancel", "Actions", "PoseMix", "ArcheryInput", "ArcheryParty", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt"):
+        elif case in ("AirCombo", "HitFeedback", "HitDebug", "HitRace", "MeleeInput", "MeleeCancel", "Actions", "PoseMix", "ArcheryInput", "Firearms", "ArcheryParty", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt"):
             flags.append("-GHArcheryRange")
         elif case in JOURNEY or case in ("SkillVariant", "QuestVariant", "WorkPose", "ToolPose", "PoseFallback", "Wildlife",
                                          "PlayerSettings", "Hotbar", "PlacementInput", "DragWall"):

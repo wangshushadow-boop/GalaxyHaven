@@ -42,13 +42,13 @@ namespace GH::Pack
 
             // 旧编号与槽位绑定，不能通过配置把材料改成武器或把头盔装在其他部位。
             constexpr const TCHAR* Hands[] = {
-                TEXT("-"), TEXT("Pickaxe"), TEXT("Shovel"), TEXT("Drill"), TEXT("BlockGun"), TEXT("Sword"), TEXT("Bow")
+                TEXT("-"), TEXT("Pickaxe"), TEXT("Shovel"), TEXT("Drill"), TEXT("BlockGun"), TEXT("Sword"), TEXT("Bow"), TEXT("Firearm")
             };
             constexpr const TCHAR* Slots[] = {
                 TEXT("Helmet"), TEXT("Armor"), TEXT("Gloves"), TEXT("Guards"),
                 TEXT("Pendant"), TEXT("Pack"), TEXT("Shield"), TEXT("Boots")
             };
-            static_assert(UE_ARRAY_COUNT(Hands) == UE_ARRAY_COUNT(HandEntries) && UE_ARRAY_COUNT(Slots) == Wearables);
+            static_assert(UE_ARRAY_COUNT(Hands) == int32(EGHHeldItem::Firearm) + 1 && UE_ARRAY_COUNT(Slots) == Wearables);
             const TCHAR* RequiredSlot = TEXT("Bag");
             if (MaterialIndex(Item.Entry) != Inventory::ResourceCount)
             {
@@ -61,6 +61,11 @@ namespace GH::Pack
                 const int32 Index = int32(bSurvey ? EEntry::Pack : Item.Entry) - int32(EEntry::Helmet);
                 RequiredSlot = Slots[Index];
                 Item.Slot = Cells + Index;
+            }
+            else if (Item.Entry >= EEntry::Rifle && Item.Entry <= EEntry::LongPistol)
+            {
+                RequiredSlot = TEXT("Hand");
+                Item.Hand = EGHHeldItem::Firearm;
             }
             else if (Id >= FirstVariantId && Row.Slot != TEXT("Hand"))
             {

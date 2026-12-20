@@ -265,6 +265,25 @@ namespace GH::Pack
                 Stroke(Aqua,{{13,51},{52,12}},3);
                 Face(Snow,{{43,12},{56,8},{52,21}});
                 break;
+            case EEntry::Rifle:
+                Stroke(Aqua,{{7,30},{59,30}},4);
+                Face(Snow,{{12,23},{43,23},{39,35},{14,35}});
+                Stroke(Blue,{{17,34},{13,45}},6);
+                Stroke(Snow,{{30,34},{32,44}},8);
+                Stroke(Snow,{{16,17},{35,17}},6);
+                Stroke(Aqua,{{40,37},{52,37}},3);
+                break;
+            case EEntry::Pistol:
+            case EEntry::LongPistol:
+            {
+                const float Tip = Item==EEntry::LongPistol ? 59.f : 48.f;
+                Face(Snow,{{10,14},{Tip,14},{Tip,27},{10,27}});
+                Stroke(Blue,{{20,27},{14,51}},12);
+                Stroke(Item==EEntry::LongPistol ? FColor(232,81,54) : Aqua,{{12,22},{Tip-2,22}},5);
+                Stroke(Snow,{{24,34},{34,34},{35,27}},3);
+                if (Item==EEntry::LongPistol) Stroke(Warm,{{39,31},{55,31}},6);
+                break;
+            }
             case EEntry::Gun:
                 Face(Snow,{{7,18},{46,18},{46,32},{7,32}});
                 Face(Blue,{{5,29},{37,29},{36,38},{5,38}});

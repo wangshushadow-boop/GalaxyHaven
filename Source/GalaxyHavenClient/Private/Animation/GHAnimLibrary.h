@@ -10,7 +10,7 @@ class USkeletalMeshComponent;
 namespace GH::Animation
 {
     struct FClipSamples;
-    enum class EClipMode : uint8 { Local, Sword, Reaction };
+    enum class EClipMode : uint8 { Local, Weapon, Reaction };
 
     // 每个角色在穿戴时预取可用的序列。缺片不阻止其他片段使用。
     class FAnimLibrary

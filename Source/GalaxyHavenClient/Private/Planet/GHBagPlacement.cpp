@@ -152,7 +152,7 @@ FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry)
     SelectPart(Part);
     Walker->EquipEntry(uint8(Entry));
     // 武器用准星攻击，即使从自由光标打开背包也能直接出招。
-    return MouseLook(bLook || Hand == EGHHeldItem::Sword || Hand == EGHHeldItem::Bow);
+    return MouseLook(bLook || Hand == EGHHeldItem::Sword || GH::Planet::IsRanged(Hand));
 }
 
 GH::Pack::EEntry SGHPlanetView::HeldEntry() const

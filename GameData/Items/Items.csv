@@ -24,3 +24,6 @@ Item_40,40,骑士长剑,Hand,Sword,KnightSword,KnightSword,true,初始近战武�
 Item_41,41,长弓,Hand,Bow,-,LongBow,true,初始远程武器，使用长弓外观
 Item_140,140,巡林短剑,Hand,Sword,RangerBlade,RangerBlade,true,初始配发的短剑，适合近距离横扫
 Item_141,141,矿卫重剑,Hand,Sword,MineGuardBlade,MineGuardBlade,false,备用长刃，攻击距离较远，默认不随初始装备发放
+Item_142,142,脉冲步枪,Hand,Firearm,-,-,true,双手持握的科技步枪
+Item_143,143,科幻手枪,Hand,Firearm,-,-,true,轻便的科技手枪
+Item_144,144,长管手枪,Hand,Firearm,-,-,true,射击间隔较长的高威力手枪

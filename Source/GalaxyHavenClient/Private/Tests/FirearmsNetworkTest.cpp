@@ -1,0 +1,269 @@
+#include "Tests/ArcheryInput.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Combat/GHTrainingBeast.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/StaticMesh.h"
+#include "EngineUtils.h"
+#include "Framework/Application/SlateApplication.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Journey/GHJourney.h"
+#include "Misc/AutomationTest.h"
+#include "Tests/AutomationCommon.h"
+#include "Tests/GHPoseReady.h"
+#include "Tests/GHSlateTest.h"
+#include "Animation/GHPoseTypes.h"
+
+namespace GH::FirearmTest
+{
+    using Pack::EEntry;
+
+    struct FRun
+    {
+        FAutomationTestBase& Test;
+        explicit FRun(FAutomationTestBase& InTest) : Test(InTest) {}
+        TWeakObjectPtr<AGHPlanetCharacter> Partner;
+        enum class EStep { Meet, Camp, Summon, Bag, Select, Raise, Aim, Fire, Fired, BeginReload, Interrupted, Reload, Next, Done };
+        EStep Step = EStep::Meet;
+        double Start = FPlatformTime::Seconds(), Wait = 0.;
+        bool bDriver = false;
+        int32 Index = 0, Seen = 0, Shots = 0, Reloads = 0;
+
+        TSet<FName> Played;
+
+        void OnPose(const AActor& Actor, const Animation::FPoseInput& Input, const Animation::FPoseTrace& Trace)
+        {
+            const auto* Pawn = Cast<AGHPlanetCharacter>(&Actor);
+            if (Pawn && Pawn->IsLocallyControlled() && Input.Item==EGHHeldItem::Firearm && !Trace.Clip.IsNone())
+                Played.Add(Trace.Clip);
+        }
+
+        bool Fail(const TCHAR* Reason)
+        {
+            Test.AddError(FString::Printf(TEXT("枪械 %s driver=%d step=%d gun=%d seen=%d shots=%d reload=%d"),
+                Reason,bDriver,int32(Step),Index,Seen,Shots,Reloads));
+            return true;
+        }
+
+        bool Tick()
+        {
+            using namespace ArcheryInput;
+            const double Now = FPlatformTime::Seconds();
+            if (Now-Start>65.) return Fail(TEXT("超时"));
+            auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
+            auto* PC = World ? World->GetFirstPlayerController() : nullptr;
+            auto* Local = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
+            auto* Session = PC ? PC->FindComponentByClass<UGHJourney>() : nullptr;
+            auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+            if (!Local || !Local->GetPlayerState() || !Session || !Bag || !Bag->GetSnapshot().Revision ||
+                World->GetNetMode()!=NM_Client || Local->GetLocalRole()!=ROLE_AutonomousProxy) return false;
+            if (Step == EStep::Meet)
+            {
+                const auto View = FSlateApplication::Get().GetKeyboardFocusedWidget();
+                if (!View || View->GetType()!=TEXT("SGHPlanetView") || !View->HasMouseCapture() ||
+                    !Local->GetCharacterMovement()->IsMovingOnGround()) return false;
+                for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
+                {
+                    if (Other->GetLocalRole()!=ROLE_SimulatedProxy || !Other->GetPlayerState()) continue;
+                    bDriver = Local->GetPlayerState()->GetPlayerId() < Other->GetPlayerState()->GetPlayerId();
+                    Partner = Other;
+                    for (auto Item : {EEntry::Gun,EEntry::Rifle,EEntry::Pistol,EEntry::LongPistol})
+                        if (!Bag->GetSnapshot().Layout.Has(Item)) return Fail(TEXT("缺少初始枪械"));
+                    if (!Tap(EKeys::J)) return Fail(TEXT("营地未打开"));
+                    Step = EStep::Camp;
+                    break;
+                }
+                return false;
+            }
+            auto* Peer = Partner.Get();
+            if (!Peer) return Fail(TEXT("搭档离开"));
+            auto* Camp = Session->State().Camp.Get();
+            if (!IsValid(Camp)) return false;
+            if (Step == EStep::Camp)
+            {
+                if (!Tap(EKeys::J)) return Fail(TEXT("营地未关闭"));
+                if (bDriver) Session->Send(EGHAction::Hunt);
+                else Local->Equip(EGHHeldItem::Drill);
+                Step = EStep::Summon;
+                return false;
+            }
+            auto* Beast = Camp->Beast.Get();
+            if (!IsValid(Beast)) return false;
+            auto* Shooter = bDriver ? Local : Peer;
+            auto& Hands = Shooter->Hands();
+            auto* Model = Shooter->FindComponentByTag<UStaticMeshComponent>(TEXT("Firearm"));
+            const TCHAR* Names[] = {TEXT("Rifle"),TEXT("Pistol"),TEXT("LongPistol")};
+            if (Hands.HeldItem()==EGHHeldItem::Firearm && Model && Model->IsVisible() && Model->GetStaticMesh())
+            {
+                const int32 Gun = Hands.HeldEntry()-int32(EEntry::Rifle);
+                if (Gun<0 || Gun>2 || Model->GetStaticMesh()->GetName()!=Names[Gun] ||
+                    Model->GetAttachSocketName()!=TEXT("hand_r")) return Fail(TEXT("握点或枪型错误"));
+                Seen |= 1<<Gun;
+                float Phase;
+                FVector Target;
+                if (Hands.GetUse(Phase,Target))
+                {
+                    if (Hands.Reloading()) Reloads |= 1<<Gun;
+                    else Shots |= 1<<Gun;
+                }
+            }
+            if (Hands.HeldItem()==EGHHeldItem::BlockGun)
+            {
+                if ((Model && Model->IsVisible()) || Seen!=7 || Shots!=7 || Reloads!=7 ||
+                    Beast->Health()!=48 || Bag->ArrowCount()!=30) return Fail(TEXT("切回试射枪后结果不一致"));
+                if (bDriver)
+                    for (const auto* Name : Names)
+                        for (const auto* Action : {TEXT("Aim"),TEXT("Fire"),TEXT("Reload")})
+                            if (!Played.Contains(FName(*FString::Printf(TEXT("%s%s"),Name,Action))))
+                                return Fail(TEXT("未播放适配动作"));
+                UE_LOG(LogTemp,Display,TEXT("NetworkFirearms OK driver=%d guns=3 hp=48"),bDriver);
+                return true;
+            }
+            if (!bDriver || Now<Wait) return false;
+            switch (Step)
+            {
+            case EStep::Summon:
+                if (Peer->HeldItem()!=EGHHeldItem::Drill) return false;
+                if (!Tap(EKeys::Tab)) return Fail(TEXT("背包未打开"));
+                Step = EStep::Bag;
+                Wait = Now+.2;
+                break;
+            case EStep::Bag:
+                if (!Index) PoseTests::CaptureFrame(TEXT("Bag"),true);
+                Step = EStep::Select;
+                break;
+            case EStep::Select:
+                if (!SlateTests::ClickButton(FName(*FString::Printf(TEXT("PackEntry%d"),int32(EEntry::Rifle)+Index))) ||
+                    Hands.HeldEntry()!=uint8(EEntry::Rifle)+Index) return Fail(TEXT("背包换枪失败"));
+                Step = EStep::Raise;
+                Wait = Now+.25;
+                break;
+            case EStep::Raise:
+                if (!SlateTests::PlanetView()->IsMouseLook()) return Fail(TEXT("换枪后未恢复环视"));
+                // 首枪直接左键，验证从未按下右键也能命中。
+                if (Index == 0)
+                {
+                    Step = EStep::Fire;
+                    break;
+                }
+                if (!Mouse(EKeys::RightMouseButton,true)) return Fail(TEXT("瞄准输入失败"));
+                Wait = Now+.6;
+                Step = EStep::Aim;
+                break;
+            case EStep::Aim:
+                if (!SlateTests::PlanetView()->IsMouseLook()) return Fail(TEXT("瞄准时丢失环视"));
+                if (!Aim(*PC,Beast->GetActorLocation()) || Hands.GunSight().IsNearlyZero()) return false;
+                PoseTests::CaptureFrame(Names[Index],true);
+                if (Index == 1)
+                {
+                    if (!Mouse(EKeys::RightMouseButton,false) || !Move({45.,0.}) || !Tap(EKeys::P))
+                        return Fail(TEXT("释放光标失败"));
+                    Wait = Now+.6;
+                }
+                Step = EStep::Fire;
+                break;
+            case EStep::Fire:
+                if (Index < 2 && !Hands.GunSight().IsNearlyZero()) return Fail(TEXT("腰射仍在瞄准"));
+                if (Index == 0 && !Aim(*PC,Beast->GetActorLocation())) return false;
+                if (Index == 0) PoseTests::CaptureFrame(TEXT("HipFire"),true);
+                if (Index == 1)
+                {
+                    int32 Width, Height;
+                    PC->GetViewportSize(Width,Height);
+                    FVector2D Pixel;
+                    if (Width <= 0 || Height <= 0 || !PC->ProjectWorldLocationToScreen(Beast->GetActorLocation(),Pixel) ||
+                        FMath::Abs(Pixel.X / Width - .5) < .04) return Fail(TEXT("目标未偏离中心"));
+                    const FVector2D UV = Pixel / FVector2D(Width,Height);
+                    if (!PointerLeft(UV,true) || !PointerLeft(UV,false) || SlateTests::PlanetView()->IsMouseLook())
+                        return Fail(TEXT("自由光标开火失败"));
+                }
+                else if (!Mouse(EKeys::LeftMouseButton,true) || !Mouse(EKeys::LeftMouseButton,false))
+                    return Fail(TEXT("开火输入失败"));
+                Hands.UseFirearm(Local->GetActorForwardVector()); // 冷却期间重复输入不能再扣弹
+                Step = EStep::Fired;
+                Wait = Now+.95;
+                break;
+            case EStep::Fired:
+            {
+                const int32 Health[] = {102,80,48};
+                if (Hands.Rounds()!=Hands.MagazineSize()-1 || Beast->Health()!=Health[Index])
+                    return Fail(TEXT("命中或弹匣计数错误"));
+                if (Index == 0)
+                {
+                    // 越过冷却后直接重发原编号，绕过本机节流，由专服识别重复请求。
+                    Hands.ServerFirearm(Hands.HeldEntry(),Local->Actions().Life(),Hands.GunRequest,false,
+                        (Beast->GetActorLocation()-Hands.BowOrigin()).GetSafeNormal());
+                    if (!Mouse(EKeys::RightMouseButton,true)) return Fail(TEXT("腰射后举枪失败"));
+                    Wait = Now+.6;
+                }
+                Step = EStep::BeginReload;
+                break;
+            }
+            case EStep::BeginReload:
+                if (Index == 0)
+                {
+                    if (Hands.Rounds()!=Hands.MagazineSize()-1 || Beast->Health()!=102)
+                        return Fail(TEXT("专服重复执行过期射击"));
+                    PoseTests::CaptureFrame(Names[Index],true);
+                }
+                if (Index == 1)
+                {
+                    if (!Tap(EKeys::P)) return Fail(TEXT("恢复环视失败"));
+                }
+                else Mouse(EKeys::RightMouseButton,false);
+                if (!Tap(EKeys::R) || !Hands.Reloading()) return Fail(TEXT("换弹未开始"));
+                Hands.UseFirearm(Local->GetActorForwardVector());
+                if (Index == 0)
+                {
+                    Wait = Now+Hands.GunDuration()+.4;
+                    Local->EquipEntry(uint8(EEntry::Pistol));
+                    if (Hands.HeldEntry()!=uint8(EEntry::Pistol) || Hands.Reloading() ||
+                        Hands.Rounds()!=Hands.MagazineSize()) return Fail(TEXT("换枪未打断装填或弹匣串用"));
+                    Local->EquipEntry(uint8(EEntry::Rifle));
+                    Step = EStep::Interrupted;
+                    break;
+                }
+                Step = EStep::Reload;
+                break;
+            case EStep::Interrupted:
+                if (Hands.HeldEntry()!=uint8(EEntry::Rifle) || Hands.Reloading() ||
+                    Hands.Rounds()!=Hands.MagazineSize()-1) return Fail(TEXT("已取消的装填补满了弹匣"));
+                if (!Tap(EKeys::R) || !Hands.Reloading()) return Fail(TEXT("取消后无法重新装填"));
+                Step = EStep::Reload;
+                break;
+            case EStep::Reload:
+                if (Hands.Rounds()!=Hands.MagazineSize() || Hands.Reloading()) return false;
+                Step = EStep::Next;
+                Wait = Now+.2;
+                break;
+            case EStep::Next:
+                if (++Index<3) Step = EStep::Summon;
+                else
+                {
+                    Local->Equip(EGHHeldItem::BlockGun);
+                    Step = EStep::Done;
+                }
+                break;
+            default: break;
+            }
+            return false;
+        }
+    };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFirearmsTest,"GalaxyHaven.Network.Firearms",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHFirearmsTest::RunTest(const FString&)
+{
+    const auto Run = MakeShared<GH::FirearmTest::FRun>(*this);
+    GH::Animation::OnPose().AddSP(Run,&GH::FirearmTest::FRun::OnPose);
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Run]{return Run->Tick();}));
+    return true;
+}
+#endif

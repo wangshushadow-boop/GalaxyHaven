@@ -521,7 +521,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
             SNew(SHorizontalBox)
             + SHorizontalBox::Slot().AutoWidth()
             [
-                SNew(SButton).Tag("CampOpen").ButtonStyle(Button()).TextStyle(Action()).IsFocusable(false)
+                SAssignNew(CampButton,SButton).Tag("CampOpen").ButtonStyle(Button()).TextStyle(Action()).IsFocusable(false)
+                .Cursor(EMouseCursor::Hand)
                 .Text_Lambda([this]{return Preferences->Hint(INVTEXT("J   营地"),true);}).ButtonColorAndOpacity(Cyan).ForegroundColor(Ink)
                 .ContentPadding(FMargin(12,6)).OnClicked(this,&SGHPlanetView::ToggleCamp)
             ]
@@ -663,7 +664,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
             Line([Bag]{
                 if (!Bag.IsValid()) return FText::GetEmpty();
                 const auto& Layout = Bag->GetSnapshot().Layout;
-                if (Layout.SurveyEquipped()) return INVTEXT("勘探背包已穿戴    ·    32 格");
+                if (Layout.SurveyEquipped()) return FText::Format(INVTEXT("勘探背包已穿戴    ·    {0} 格"), Layout.Capacity());
                 if (Layout.Has(GH::Pack::EEntry::SurveyPack)) return INVTEXT("勘探背包在背包内    ·    穿戴后增加 2 格");
                 return INVTEXT("穿戴勘探背包增加 2 格");
             })

@@ -14,6 +14,7 @@
 #include "Tests/ArcheryInput.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/GHPoseReady.h"
+#include "Tests/GHSlateTest.h"
 
 namespace GH::QuiverTests
 {
@@ -116,14 +117,29 @@ namespace GH::QuiverTests
                     Step = EStep::Cancelled;
                     return false;
                 case EStep::Cancelled:
+                {
                     if (Logs!=Wood+1) return false;
                     if (Arrows!=1 || Hands.BowShots()) return Fail(TEXT("拾取误射"));
-                    if (!Mouse(EKeys::LeftMouseButton,true) || !Hands.DrawingBow()) return Fail(TEXT("重新开弓失败"));
+                    if (!Tap(EKeys::P)) return Fail(TEXT("释放光标失败"));
+                    const auto View = SlateTests::PlanetView();
+                    const auto Button = SlateTests::FindWidget(View.ToSharedRef(),TEXT("CampOpen"));
+                    if (!Button) return Fail(TEXT("找不到营地按钮"));
+                    const auto& Geo = Button->GetCachedGeometry();
+                    const auto& Root = View->GetCachedGeometry();
+                    const FVector2D Center = Geo.LocalToAbsolute(Geo.GetLocalSize()*.5f);
+                    const FVector2D UV = FVector2D(Root.AbsoluteToLocal(Center))/FVector2D(Root.GetLocalSize());
+                    if (!PointerLeft({.42,.45},true) || !Hands.DrawingBow() || !PointerLeft(UV,false) ||
+                        Hands.DrawingBow() || Hands.BowCooldown()>0. || View->HasMouseCapture())
+                        return Fail(TEXT("拖到营地按钮松手未取消拉弓"));
+                    if (!PointerLeft({.42,.45},true) || !Hands.DrawingBow() || View->IsMouseLook())
+                        return Fail(TEXT("自由光标开弓失败"));
                     Step = EStep::Shoot;
                     Wait = Now+.3;
                     return false;
+                }
                 case EStep::Shoot:
-                    if (!Mouse(EKeys::LeftMouseButton,false) || Hands.DrawingBow()) return Fail(TEXT("松弦失败"));
+                    if (!PointerLeft({.58,.45},false) || Hands.DrawingBow() || SlateTests::PlanetView()->HasMouseCapture() ||
+                        !Tap(EKeys::P)) return Fail(TEXT("自由光标松弦或恢复环视失败"));
                     Step = EStep::Empty;
                     Wait = Now+1.;
                     return false;

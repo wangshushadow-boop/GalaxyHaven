@@ -105,17 +105,5 @@ void AGHArrow::Tick(float DeltaSeconds)
     SetActorTickEnabled(false);
     ForceNetUpdate();
     SetLifeSpan(StaySeconds);
-    if (!Beast) return;
-    using namespace gametools::combat;
-    const DamagePart Parts[]{{Power}};
-    const auto Result = resolve_strike({Parts},{Beast->Health()});
-    if (Result.status == HitStatus::Success)
-    {
-        auto Event = FGHImpactEvent::Contact(*Pawn, *Beast, EGHImpactSource::Arrow, GetActorLocation(),
-            GetActorLocation() - Beast->GetActorLocation());
-        Event.Instance = ShotId;
-        Event.Damage(Result);
-        Beast->HitByArrow(*Pawn,Result);
-        if (Result.applied > 0) Pawn->Actions().PublishImpact(Event);
-    }
+    if (Beast) Beast->RangedHit(*Pawn,GetActorLocation(),Power,ShotId,EGHImpactSource::Arrow);
 }

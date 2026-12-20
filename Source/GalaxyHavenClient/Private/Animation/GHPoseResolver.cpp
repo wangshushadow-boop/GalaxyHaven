@@ -38,7 +38,7 @@ namespace GH::Animation
         if (Input.bUsing) Plan.Upper = EUpper::Tool;
         else if (Input.Gesture != EGHWorkGesture::None) Plan.Upper = EUpper::Gesture;
         else if (Input.bCarrying) Plan.Upper = EUpper::Carry;
-        else if (Input.Item == EGHHeldItem::Bow) Plan.Upper = EUpper::Tool;
+        else if (GH::Planet::IsRanged(Input.Item)) Plan.Upper = EUpper::Tool;
         Plan.bEquipment = Plan.Upper == EUpper::Tool || Plan.Upper == EUpper::Free;
         return Plan;
     }

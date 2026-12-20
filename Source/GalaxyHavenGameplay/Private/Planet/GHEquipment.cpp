@@ -6,6 +6,7 @@
 #include "GameFramework/Controller.h"
 #include "GameFramework/GameStateBase.h"
 #include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
 
 namespace
 {
@@ -33,6 +34,7 @@ void UGHEquipmentComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
     DOREPLIFETIME_CONDITION(UGHEquipmentComponent, State, COND_SimulatedOnly);
     DOREPLIFETIME(UGHEquipmentComponent, WearMask);
     DOREPLIFETIME(UGHEquipmentComponent, Shots);
+    DOREPLIFETIME_CONDITION(UGHEquipmentComponent, Spent, COND_OwnerOnly);
     DOREPLIFETIME_CONDITION(UGHEquipmentComponent, Bow, COND_SimulatedOnly);
     DOREPLIFETIME_CONDITION(UGHEquipmentComponent, bCarrying, COND_SimulatedOnly);
 }
@@ -55,7 +57,7 @@ void UGHEquipmentComponent::OnRep_Worn()
 
 bool UGHEquipmentComponent::SetHeld(EGHHeldItem Item)
 {
-    return Item <= EGHHeldItem::Bow && SetHeldEntry(uint8(GH::Pack::HandEntry(Item)));
+    return Item <= EGHHeldItem::Firearm && SetHeldEntry(uint8(GH::Pack::HandEntry(Item)));
 }
 
 bool UGHEquipmentComponent::SetHeldEntry(uint8 Entry)
@@ -161,6 +163,9 @@ void UGHEquipmentComponent::StopUse()
 {
     CancelBow();
     ReleasedAt = -1.;
+    State.bReload = false;
+    State.GunSight = FVector::ZeroVector;
+    if (GetOwner()->HasAuthority()) GetWorld()->GetTimerManager().ClearTimer(ReloadTimer);
     ActiveCue.Gesture = EGHWorkGesture::None;
     LocalStart = -1.;
     State.Started = -1.f;
@@ -174,6 +179,7 @@ void UGHEquipmentComponent::OnRep_State(const FGHHandState& Previous)
     // RPC 与属性可乱序。旧状态不得清掉之后才开始的手势，迟到的旧手势也不能复活。
     GestureSerial = FMath::Max(GestureSerial,State.GestureBarrier);
     if (ActiveCue.Id <= State.GestureBarrier) ActiveCue.Gesture = EGHWorkGesture::None;
+    if (State.Started == Previous.Started && State.Entry == Previous.Entry) return;
     // 只在收到动作时校时。随后使用客户端单调时间，避免时钟修正导致骨骼倒放。
     const auto* Game = GetWorld()->GetGameState();
     const double Age = Game ? FMath::Max(0.,Game->GetServerWorldTimeSeconds() - double(State.Started)) : 0.;
@@ -191,7 +197,7 @@ bool UGHEquipmentComponent::GetUse(float& Phase, FVector& Target) const
     }
     if (LocalStart < 0.) return false;
     const double Elapsed = GetWorld()->GetTimeSeconds() - LocalStart;
-    const float Duration = UseDuration(State.Item);
+    const float Duration = State.Item == EGHHeldItem::Firearm ? GunDuration() : UseDuration(State.Item);
     if (Elapsed < 0. || Elapsed >= Duration) return false;
     Phase = float(Elapsed / Duration);
     Target = State.Target;

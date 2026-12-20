@@ -22,6 +22,7 @@ namespace GH::SlateTests
         using namespace Pack;
         constexpr EEntry Allowed[] = {
             EEntry::Dig, EEntry::Gun, EEntry::Fill, EEntry::Tunnel, EEntry::Sword, EEntry::Bow,
+            EEntry(140), EEntry::Rifle, EEntry::Pistol, EEntry::LongPistol,
             EEntry::Foundation, EEntry::Wall, EEntry::Post, EEntry::Beam, EEntry::Roof,
             EEntry::Deck, EEntry::StairDeck, EEntry::Stairs, EEntry::Fence, EEntry::Decor,
             EEntry::Dismantle, EEntry::Cut, EEntry::Patch, EEntry::Grid, EEntry::Blast, EEntry::Winch, EEntry::Block
@@ -36,6 +37,8 @@ namespace GH::SlateTests
             const auto Item = EEntry(Id);
             if (MakeArrayView(Allowed).Contains(Item))
                 Test.TestTrue(TEXT("手持、成品和施工工具可绑定"), FHotbar::Accepts(Item) && FHotbar::Available(Item,Stock));
+            else if (Item == EEntry(141))
+                Test.TestTrue(TEXT("未配发的矿卫重剑可绑定但不能取出"), FHotbar::Accepts(Item) && !FHotbar::Available(Item,Stock));
             else
                 Test.TestFalse(TEXT("原料、穿戴和未知条目拒绝"), Bar.Bind(0,Item));
         }

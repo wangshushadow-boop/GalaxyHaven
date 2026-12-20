@@ -265,7 +265,8 @@ namespace GH::Pack
         {
         case EPage::Materials: return MaterialIndex(Item) != Inventory::ResourceCount;
         case EPage::Tools: return IsHandItem(Item);
-        case EPage::Equipment: return WearSlot(Item) != INDEX_NONE || HandItem(Item) == EGHHeldItem::Sword || Item == EEntry::Bow;
+        case EPage::Equipment: return WearSlot(Item) != INDEX_NONE || HandItem(Item) == EGHHeldItem::Sword ||
+            HandItem(Item) == EGHHeldItem::Firearm || Item == EEntry::Bow;
         case EPage::Building: return (Item >= EEntry::Foundation && Item <= EEntry::Block) || Item == EEntry::Chest;
         default: return true;
         }
@@ -365,6 +366,8 @@ namespace GH::Pack
         if (HandItem(Item) == EGHHeldItem::Sword)
             return FText::Format(INVTEXT("{0}    {1}装备，轻点左键连击，长按松开重劈，右键防御，X 收起"),
                 Label(Item), Item == EEntry::Sword ? INVTEXT("单击或 K ") : INVTEXT("单击"));
+        if (HandItem(Item) == EGHHeldItem::Firearm)
+            return FText::Format(INVTEXT("{0}    ·    单击装备    左键开火    右键瞄准    R 换弹"), Label(Item));
         if (Item == EEntry::Bow)
             return FText::Format(INVTEXT("{0}    单击或 U 装备，右键瞄准，按住左键拉弓，松手发射，步行时 R 制箭"),Label(Item));
         if (Item == EEntry::SurveyPack)
@@ -558,7 +561,7 @@ namespace GH::Pack
                             [SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",17)).ColorAndOpacity(Light)
                                 .Text_Lambda([this]{
                                     if (bChest) return INVTEXT("私人箱子");
-                                    return Layout().SurveyEquipped() ? INVTEXT("随身背包    ·    32 格") : INVTEXT("随身背包");
+                                    return Layout().SurveyEquipped() ? FText::Format(INVTEXT("随身背包    ·    {0} 格"), Layout().Capacity()) : INVTEXT("随身背包");
                                 })]
                         ]
                         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)

@@ -1,6 +1,7 @@
 #include "Planet/GHWildlife.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Combat/GHImpactEvent.h"
 #include "Components/BoxComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -112,14 +113,20 @@ bool FGHWildFightTest::RunTest(const FString&)
     Beast->ProvokedUntil = World->GetTimeSeconds();
     Tick();
     Tick();
-    TestTrue(TEXT("仇恨过期后回巢，回血宽限仍有效"), Beast->Phase() == P::Return && !Beast->Target() &&
-        Beast->Health() == 40);
-    Beast->CommitHit(*Player, 20, true);
+    const double Now = World->GetTimeSeconds();
+    TestTrue(TEXT("回巢即可继续游荡，远程受伤后默认等十二秒才回血"), Beast->Phase() == P::Roam &&
+        !Beast->Target() && Beast->Health() == 40 && Beast->HealAfter && *Beast->HealAfter == Now + 12.);
+    Beast->HealAfter = Now + .01;
     Tick();
-    TestTrue(TEXT("回程中箭重新追击"), Beast->Phase() == P::Chase && Beast->Target() == Player &&
-        Beast->Health() == 20);
+    TestEqual(TEXT("等待期间不回血"), Beast->Health(), 40);
+    Beast->SetPhase(P::Return);
+    Beast->RangedHit(*Player, Beast->GetActorLocation(), 20, 1, EGHImpactSource::Firearm);
+    Tick();
+    TestTrue(TEXT("回程中枪重新追击并重算等待"), Beast->Phase() == P::Chase && Beast->Target() == Player &&
+        Beast->Health() == 20 && Beast->HealAfter && *Beast->HealAfter == Now + 12.);
 
     Player->SetActorLocation(Origin - FVector(2800,0,0));
+    Beast->HealAfter = Now;
     double Furthest = 0.;
     for (int32 I = 0; I < 110 && Beast->Phase() == P::Chase; ++I)
     {
@@ -128,11 +135,31 @@ bool FGHWildFightTest::RunTest(const FString&)
     }
     TestTrue(TEXT("射手退出领地后追击不越界，受阻后回巢"),
         Furthest > 2400. && Furthest <= 2600. && Beast->Phase() == P::Return);
-    Beast->SetActorLocation(Walker.Home);
-    Beast->HealAfter = World->GetTimeSeconds();
     Tick();
-    TestTrue(TEXT("回血宽限到期且已经回巢才恢复"), Beast->Phase() == P::Roam &&
-        Beast->Health() == Beast->HealthLimit() && !Beast->Target());
+    TestEqual(TEXT("等待到期但仍在追击或回程时不回血"), Beast->Health(), 20);
+    Beast->SetActorLocation(Walker.Home);
+    Tick();
+    Tick();
+    TestTrue(TEXT("回巢后每秒恢复四点，重复模拟不多回"), Beast->Phase() == P::Roam &&
+        Beast->Health() == 24 && Beast->HealAfter && *Beast->HealAfter == Now + 1.);
+    Tick();
+    TestEqual(TEXT("同秒多次更新生命不变"), Beast->Health(), 24);
+    Beast->CommitHit(*Player, 19, false);
+    TestTrue(TEXT("混合战斗中近战也中断恢复"), Beast->HealAfter && *Beast->HealAfter == Now + 12.);
+    Beast->SetActorLocation(Walker.Home);
+    Beast->SetPhase(P::Return);
+    Tick();
+    for (int32 I = 0; I < 16; ++I)
+    {
+        Beast->HealAfter = Now;
+        Tick();
+    }
+    TestTrue(TEXT("恢复不超过上限，满血清除计时"), Beast->Health() == Beast->HealthLimit() && !Beast->HealAfter);
+    Beast->CommitHit(*Player, 40, false);
+    Beast->SetActorLocation(Walker.Home);
+    Beast->SetPhase(P::Return);
+    Tick();
+    TestEqual(TEXT("纯近战回巢仍回满"), Beast->Health(), Beast->HealthLimit());
     // 同一专服时间推进控制曲线，避免用 Sleep 掩盖跨步和多人重复控制。
     Player->SetActorLocation(Walker.Home - FVector(140,0,0));
     Beast->SetPhase(P::Windup, Player);

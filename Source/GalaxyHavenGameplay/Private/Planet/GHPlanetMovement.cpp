@@ -382,7 +382,7 @@ FRotator UGHPlanetMovement::ComputeOrientToMovementRotation(const FRotator& Curr
     {
         const auto Motion = Pawn->Actions().Current();
         if (Motion == EGHMotion::Charge || (Motion == EGHMotion::Guard && Pawn->HeldItem() == EGHHeldItem::Sword) ||
-            ((bAiming || Pawn->Hands().DrawingBow()) && !Pawn->Mount().IsMounted()))
+            ((bAiming || Pawn->Hands().DrawingBow() || Pawn->HeldItem()==EGHHeldItem::Firearm) && !Pawn->Mount().IsMounted()))
             return Pawn->GetControlRotation();
     }
     return Super::ComputeOrientToMovementRotation(Current,Delta,DeltaRot);

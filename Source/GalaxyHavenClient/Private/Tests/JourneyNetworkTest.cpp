@@ -581,21 +581,21 @@ namespace GH::JourneyTests
                 return Send(Journey, Action::Craft, 7);
             case 7:
                 if (Bag.Quantity(Inventory::Metal) != 2 || Bag.Quantity(Inventory::Plank) ||
-                    !Layout.Has(Item::SurveyPack) || Layout.Capacity() != 30) return Fail(TEXT("装配扣料或容量异常"));
+                    !Layout.Has(Item::SurveyPack) || Layout.Capacity() != GH::Pack::Cells) return Fail(TEXT("装配扣料或容量异常"));
                 return Send(Journey, Action::Wear, 8);
             case 8:
                 if (Worn.Item() != Item::SurveyPack || !Worn.InstanceId || !Layout.Has(Item::Pack) ||
-                    Layout.Capacity() != 32) return Fail(TEXT("换装后原背包或额外格位异常"));
+                    Layout.Capacity() != GH::Pack::Cells + GH::Pack::BonusCells) return Fail(TEXT("换装后原背包或额外格位异常"));
                 SurveyId = Worn.InstanceId;
                 if (Layout.FreeSlot() != INDEX_NONE) return Split(PackComponent);
                 return Send(Journey, Action::Remove, 9, EExpect::Full);
             case 9:
-                if (Layout.Capacity() != 32 || SurveyId != Worn.InstanceId) return Fail(TEXT("满包卸装没有保留原状"));
+                if (Layout.Capacity() != GH::Pack::Cells + GH::Pack::BonusCells || SurveyId != Worn.InstanceId) return Fail(TEXT("满包卸装没有保留原状"));
                 return Sort(PackComponent, 10);
             case 10:
                 return Send(Journey, Action::Remove, 11);
             case 11:
-                if (Layout.Capacity() != 30 || Worn.Count || !Layout.Has(Item::Pack) ||
+                if (Layout.Capacity() != GH::Pack::Cells || Worn.Count || !Layout.Has(Item::Pack) ||
                     !Layout.Slots.ContainsByPredicate([&](const FGHBagSlot& Cell)
                         { return Cell.Item() == Item::SurveyPack && Cell.InstanceId == SurveyId; }))
                     return Fail(TEXT("卸装后格位或装备实例异常"));

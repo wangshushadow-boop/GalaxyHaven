@@ -55,6 +55,7 @@ public:
     virtual FReply OnKeyUp(const FGeometry&, const FKeyEvent&) override;
     virtual void OnFocusLost(const FFocusEvent&) override;
     virtual void OnMouseCaptureLost(const FCaptureLostEvent&) override;
+    virtual TOptional<TSharedRef<SWidget>> OnMapCursor(const FCursorReply& Reply) const override;
     virtual int32 OnPaint(const FPaintArgs&, const FGeometry&, const FSlateRect&, FSlateWindowElementList&,
                           int32, const FWidgetStyle&, bool) const override;
 
@@ -108,6 +109,8 @@ private:
     void DressExplorer(AActor* Actor);
     FSimpleDelegate ReturnToChart;
     TWeakPtr<SWidget> NavigationBar;
+    TSharedPtr<SWidget> CampButton;
+    TSharedPtr<SWidget> PointerIcon, LinkIcon;
     FReply LeaveHome();
     FReply UseHotbar(int32 Slot);
     FReply UseEntry(GH::Pack::EEntry Entry);
@@ -181,6 +184,9 @@ private:
     double RangedAlpha = 0;
     double ArmFraction = 1;
     bool HasAimWeapon() const;
+    bool CanAttackWithPointer() const;
+    bool IsWorldPoint(FVector2D Position) const;
+    bool HasFreeAimPoint() const;
     void SetAim(bool bEnable);
     FReply MouseLook(bool bEnable);
     FVector2D AimPoint() const;

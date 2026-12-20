@@ -74,15 +74,15 @@ void SGHPlanetView::DrawWildlife(const FGeometry& Geo, FSlateWindowElementList& 
     int32 Width, Height;
     Player->GetViewportSize(Width, Height);
     if (Width <= 0 || Height <= 0) return;
-    const bool bBow = Walker->HeldItem() == EGHHeldItem::Bow;
+    const bool bRanged = GH::Planet::IsRanged(Walker->HeldItem());
     const auto* Locked = LockedTarget.Get();
     const auto* Selected = Locked ? Cast<AGHWildBeast>(Locked) :
-        bBow ? Cast<AGHWildBeast>(BowTarget.Get()) : AGHWildBeast::Nearest(*Walker.Get());
+        bRanged ? Cast<AGHWildBeast>(BowTarget.Get()) : AGHWildBeast::Nearest(*Walker.Get());
     // 锁定标记跟随实际目标。持弓时移到头顶，留出准星及落点。
     if (Locked)
     {
         FVector2D Pixel;
-        const FVector Point = Locked->GetActorLocation() + Locked->GetActorUpVector() * (bBow ? 90. : 25.);
+        const FVector Point = Locked->GetActorLocation() + Locked->GetActorUpVector() * (bRanged ? 90. : 25.);
         if (Player->ProjectWorldLocationToScreen(Point,Pixel))
         {
             const FVector2f At(Pixel.X * Geo.GetLocalSize().X / Width, Pixel.Y * Geo.GetLocalSize().Y / Height);
@@ -119,7 +119,7 @@ void SGHPlanetView::DrawWildlife(const FGeometry& Geo, FSlateWindowElementList& 
             bWarn ? (bThreat ? TEXT("即将扑咬！Ctrl 翻滚") : TEXT("准备扑咬")) :
             Beast->Phase() == EGHWildPhase::Return ? TEXT("返回领地") :
             Beast == Locked ? TEXT("已锁定") :
-            Beast == Selected && bBow ? TEXT("射箭目标") :
+            Beast == Selected && bRanged ? TEXT("射击目标") :
             Beast == Selected ? (GH::Planet::CanMelee(Walker->HeldItem()) ? TEXT("左键攻击") : TEXT("X 收起工具")) :
             bThreat ? TEXT("追击中") : TEXT("野怪");
         const FString Info = FString::Printf(TEXT("%s   %d/%d"), Label, Beast->Health(), Beast->HealthLimit());

@@ -288,7 +288,7 @@ namespace GH::Animation
             const float Time = bSword ? SwordTime(Frame,S.Phase,Peak) : ClipTime(S.Phase,Peak,Library.Contact(S.Clip));
             const float Legs = bSword && Input.bLegs ? 1.f-FMath::SmoothStep(0.f,100.f,Input.Speed) : 0.f;
             if (!S.Clip.IsNone() && Library.Blend(Mesh,Pose,S.Clip,Time,Weight,Legs,FQuat::Identity,
-                bSword ? EClipMode::Sword : EClipMode::Local))
+                bSword ? EClipMode::Weapon : EClipMode::Local))
             {
                 Trace.bSwordSequence = bSword;
                 Trace.Clip = S.Clip;

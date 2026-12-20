@@ -44,3 +44,20 @@ bool AGHPlanetCharacter::CommitMelee(AGHBeast& Target, int32 Power, FGHImpactEve
         if (auto* Wild = Cast<AGHWildBeast>(&Target)) Wild->TryApplyMeleeReaction(*this, Control);
     return true;
 }
+
+void AGHBeast::RangedHit(AGHPlanetCharacter& Pawn, FVector Point,
+    int32 Power, int32 ShotId, EGHImpactSource Source)
+{
+    if (!HasAuthority() || !Health()) return;
+    using namespace gametools::combat;
+    const DamagePart Parts[]{{Power}};
+    const auto Result = resolve_strike({Parts},{Health()});
+    if (Result.status == HitStatus::Success)
+    {
+        auto Event = FGHImpactEvent::Contact(Pawn, *this, Source, Point, Point - GetActorLocation());
+        Event.Instance = ShotId;
+        Event.Damage(Result);
+        HitByArrow(Pawn,Result);
+        if (Result.applied > 0) Pawn.Actions().PublishImpact(Event);
+    }
+}

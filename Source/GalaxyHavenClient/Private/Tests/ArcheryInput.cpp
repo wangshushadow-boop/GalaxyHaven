@@ -6,6 +6,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Pawn.h"
 #include "Planet/SGHPlanetView.h"
+#include "Tests/GHSlateTest.h"
 
 namespace GH::ArcheryInput
 {
@@ -44,6 +45,26 @@ namespace GH::ArcheryInput
         return Pointer(Button,bDown,FVector2D::ZeroVector);
     }
 
+    bool PointerLeft(FVector2D UV, bool bDown)
+    {
+        auto& Slate = FSlateApplication::Get();
+        const auto View = SlateTests::PlanetView();
+        if (!View || View->IsMouseLook()) return false;
+        const auto Window = Slate.FindWidgetWindow(View.ToSharedRef());
+        if (!Window) return false;
+        const auto& Geo = View->GetCachedGeometry();
+        const FVector2D Point = Geo.LocalToAbsolute(FVector2D(Geo.GetLocalSize())*UV);
+        auto Path = Slate.LocateWindowUnderMouse(Point,{Window.ToSharedRef()});
+        if (!Path.ContainsWidget(View.Get())) return false;
+        const FKey Left = EKeys::LeftMouseButton;
+        const uint32 Cursor = FSlateApplication::CursorPointerIndex;
+        if (bDown)
+            Slate.RoutePointerDownEvent(Path,FPointerEvent(Cursor,Point,Point,{Left},Left,0,FModifierKeysState()));
+        else
+            Slate.RoutePointerUpEvent(Path,FPointerEvent(Cursor,Point,Point,{},Left,0,FModifierKeysState()));
+        return true;
+    }
+
     bool Move(FVector2D Delta)
     {
         return Pointer(EKeys::Invalid,false,Delta);
@@ -53,8 +74,7 @@ namespace GH::ArcheryInput
     {
         const auto* Camera = Cast<ACameraActor>(PC.GetViewTarget());
         const APawn* Pawn = PC.GetPawn();
-        if (!Camera || !Pawn || !FSlateApplication::Get().GetPressedMouseButtons().Contains(EKeys::RightMouseButton))
-            return false;
+        if (!Camera || !Pawn) return false;
         // 长弓准星高于视口中心。按松弦使用的屏幕位置反投影，远处目标才不会从箭下穿过。
         int32 Width, Height;
         PC.GetViewportSize(Width, Height);
@@ -83,7 +103,8 @@ namespace GH::ArcheryInput
         using Setting = GH::Options::EId;
         const auto* Settings = UGHPlayerSettings::For(PC.GetWorld());
         if (!Settings) return false;
-        const double Gain = Settings->Get(Setting::Sensitivity) * Settings->Get(Setting::AimSensitivity);
+        const bool bZoom = FSlateApplication::Get().GetPressedMouseButtons().Contains(EKeys::RightMouseButton);
+        const double Gain = Settings->Get(Setting::Sensitivity) * (bZoom ? Settings->Get(Setting::AimSensitivity) : 1.);
         const double X = Yaw / (.006 * Gain);
         const double Y = -Pitch / (.005 * Gain * Settings->Get(Setting::Vertical));
         Move({Settings->On(Setting::InvertX) ? -X : X, Settings->On(Setting::InvertY) ? -Y : Y});

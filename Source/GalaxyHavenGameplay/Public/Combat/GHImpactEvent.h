@@ -8,7 +8,7 @@ class AGHPlanetCharacter;
 namespace gametools::combat { struct StrikeResult; }
 
 UENUM()
-enum class EGHImpactSource : uint8 { Melee, Practice, Arrow, Counter };
+enum class EGHImpactSource : uint8 { Melee, Practice, Arrow, Counter, Firearm };
 UENUM()
 enum class EGHImpactOutcome : uint8 { Hit, Blocked, Parried, GuardBroken, Evaded, Miss, Cancelled };
 UENUM()

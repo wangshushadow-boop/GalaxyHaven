@@ -39,7 +39,7 @@ private:
     virtual void BeginPlay() override;
     virtual void HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
     virtual void HitByArrow(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
-    void CommitHit(AGHPlanetCharacter& Character, int32 Remaining, bool bArrow);
+    void CommitHit(AGHPlanetCharacter& Character, int32 Remaining, bool bRanged);
     void SetPhase(EGHWildPhase Next, AGHPlanetCharacter* Player = nullptr);
     UPROPERTY(Replicated) EGHWildPhase CurrentPhase = EGHWildPhase::Roam;
     UPROPERTY(Replicated) TObjectPtr<AGHPlanetCharacter> Focus;
@@ -55,7 +55,8 @@ private:
     };
     FPush Push;
     double ProvokedUntil = 0.;
-    double HealAfter = 0.;
+    // 远程受伤后，记录下次允许恢复生命的专服时间，满血或死亡时清除。
+    TOptional<double> HealAfter;
     FVector LastKnown = FVector::ZeroVector;
     double PhaseStart = 0.;
     double PhaseDuration = 0.;

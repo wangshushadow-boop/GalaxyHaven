@@ -164,13 +164,7 @@ bool UGHWildlife::Place(FWalker& Walker, int32 Index, const APawn* Near)
                 ++Beast->Generation;
                 Beast->LifeHealth = int32(GH::Debug::Read(&World, EGHParam::WildHealth));
             }
-            // 失去地面支撑时重选站位，也要保留本次受击的回血宽限。
-            if (World.GetTimeSeconds() < Beast->HealAfter) Beast->SetPhase(Phase::Return);
-            else
-            {
-                Beast->HitPoints = Beast->LifeHealth;
-                Beast->SetPhase(Phase::Roam);
-            }
+            Beast->SetPhase(Phase::Roam);
         }
         Walker.LostSteps = 0;
         Walker.Steps = Random.RandRange(30, 75);
@@ -307,10 +301,8 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
     {
         if (FromHome < 160.)
         {
-            if (Now < Beast.HealAfter) return;
             Walker.LostSteps = 0;
             Walker.Turn = Random.FRandRange(-90.f, 90.f);
-            Beast.HitPoints = Beast.LifeHealth;
             Beast.SetPhase(Phase::Roam);
         }
         else if (Age > 12.) Restore();
@@ -329,7 +321,18 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
         }
         if (Best) Beast.SetPhase(Phase::Chase, Best);
         else if (FromHome > GH::Debug::Read(GetWorld(), EGHParam::WildPatrol)) Beast.SetPhase(Phase::Return);
-        else Walk(Walker);
+        else
+        {
+            // 回巢后只在游荡时每秒恢复上限的 5%，追击和回程花掉的时间不补算。
+            if (Beast.HealAfter && Now >= *Beast.HealAfter)
+            {
+                const int32 Gain = FMath::Max(1, Beast.LifeHealth / 20);
+                Beast.HitPoints = FMath::Min(Beast.HitPoints + Gain, Beast.LifeHealth);
+                if (Beast.HitPoints == Beast.LifeHealth) Beast.HealAfter.Reset();
+                else Beast.HealAfter = Now + 1.;
+            }
+            Walk(Walker);
+        }
         return;
     }
 

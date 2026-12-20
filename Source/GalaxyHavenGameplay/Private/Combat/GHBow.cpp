@@ -134,14 +134,20 @@ EGHBowBlock UGHEquipmentComponent::DrawBlock(FVector Direction) const
         if (!CanEquip(EGHHeldItem::Bow)) return EGHBowBlock::Seat;
         return Pawn.Mount().AllowsBow(Direction) ? EGHBowBlock::None : EGHBowBlock::Angle;
     }
+    if (!Pawn.Actions().Allows(EGHMotion::Tool)) return EGHBowBlock::Busy;
+    return AllowsShot(Direction) ? EGHBowBlock::None : EGHBowBlock::Angle;
+}
+
+bool UGHEquipmentComponent::AllowsShot(FVector Direction) const
+{
+    if (Direction.ContainsNaN() || !Direction.IsNormalized()) return false;
+    const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     // 步行中可以侧移、倒退，按同步的视角朝向复核，不能直接向镜头后方发射。
     const FVector Up = Pawn.GetActorUpVector();
     FVector Front = FVector::VectorPlaneProject(Pawn.GetControlRotation().Vector(),Up).GetSafeNormal();
     if (Front.IsNearlyZero()) Front = FVector::VectorPlaneProject(Pawn.GetActorForwardVector(),Up).GetSafeNormal();
-    if (!Pawn.Actions().Allows(EGHMotion::Tool)) return EGHBowBlock::Busy;
     return !Front.IsNearlyZero() && Direction.Dot(Front) >=
-        -FMath::Sin(FMath::DegreesToRadians(GH::Debug::Read(GetWorld(),EGHParam::BowBackTolerance))) ?
-        EGHBowBlock::None : EGHBowBlock::Angle;
+        -FMath::Sin(FMath::DegreesToRadians(GH::Debug::Read(GetWorld(),EGHParam::BowBackTolerance)));
 }
 
 float UGHEquipmentComponent::BowCharge() const

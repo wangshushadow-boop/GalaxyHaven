@@ -12,6 +12,7 @@ namespace GH::Pack
 
     inline EEntry HandEntry(EGHHeldItem Item)
     {
+        if (Item == EGHHeldItem::Firearm) return EEntry::Rifle;
         return int32(Item) < UE_ARRAY_COUNT(HandEntries) ? HandEntries[int32(Item)] : EEntry::Empty;
     }
 

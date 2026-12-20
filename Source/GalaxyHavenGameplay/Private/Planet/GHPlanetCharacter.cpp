@@ -244,7 +244,7 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceBrush(GH::Planet::FTerrainBrus
 
 void AGHPlanetCharacter::Equip(EGHHeldItem Item)
 {
-    if (Item <= EGHHeldItem::Bow) EquipEntry(uint8(GH::Pack::HandEntry(Item)));
+    if (Item <= EGHHeldItem::Firearm) EquipEntry(uint8(GH::Pack::HandEntry(Item)));
 }
 
 void AGHPlanetCharacter::EquipEntry(uint8 Entry)
