@@ -15,6 +15,9 @@ namespace GH::Pack
         Plank, Metal, Brick, SurveyPack,
         Deck, StairDeck, Stairs, Fence, Decor, Sword, Bow
     };
+    // 存量编号也是配置表主键。128 至 191 留作同类装备变体，不占用建造编号。
+    static_assert(uint8(EEntry::Dig) == 17 && uint8(EEntry::Helmet) == 23 &&
+        uint8(EEntry::SurveyPack) == 34 && uint8(EEntry::Sword) == 40 && uint8(EEntry::Bow) == 41);
     // 快照按材料索引排列，物品编号保持兼容原来的建造、手持和穿戴条目。
     inline constexpr EEntry MaterialEntries[] = {
         EEntry::Wood, EEntry::Soil, EEntry::Stone, EEntry::Iron, EEntry::Copper,
@@ -38,17 +41,8 @@ namespace GH::Pack
     inline int32 BagSlot(int32 Ordinal) { return Ordinal < Cells ? Ordinal : Ordinal + Wearables; }
     inline bool IsWearSlot(int32 Index) { return Index >= Cells && Index < Cells + Wearables; }
 
-    inline int32 WearSlot(EEntry Entry)
-    {
-        if (Entry == EEntry::SurveyPack) Entry = EEntry::Pack;
-        return Entry >= EEntry::Helmet && Entry <= EEntry::Boots ?
-            Cells + int32(Entry) - int32(EEntry::Helmet) : INDEX_NONE;
-    }
-
-    inline bool IsHandItem(EEntry Item)
-    {
-        return (Item >= EEntry::Dig && Item <= EEntry::Gun) || Item == EEntry::Sword || Item == EEntry::Bow;
-    }
+    GALAXYHAVENGAMEPLAY_API int32 WearSlot(EEntry Entry);
+    GALAXYHAVENGAMEPLAY_API bool IsHandItem(EEntry Item);
 
     inline bool CanDrop(EEntry Item)
     {

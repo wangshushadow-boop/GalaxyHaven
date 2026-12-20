@@ -66,6 +66,7 @@ public:
     EGHHeldItem HeldItem() const { return Equipment->HeldItem(); }
     UGHEquipmentComponent& Hands() const { return *Equipment; }
     void Equip(EGHHeldItem Item);
+    void EquipEntry(uint8 Entry);
     void SetSprinting(bool bSprint);
     void SetDebugSprint(float Value);
     float DebugSprint() const { return SprintOverride; }
@@ -150,10 +151,11 @@ private:
 
     UPROPERTY()
     TObjectPtr<UGHEquipmentComponent> Equipment;
+    uint16 EquipRequest = 0;
     UFUNCTION(Server, Reliable)
-    void ServerEquip(EGHHeldItem Item);
+    void ServerEquip(uint8 Entry, int32 CatalogVersion, uint16 Request);
     UFUNCTION(Client, Reliable)
-    void ClientRestoreHands(EGHHeldItem Item);
+    void ClientRestoreHands(uint8 Entry, uint16 Request);
     friend class UGHPlanetMovement;
     UPROPERTY(ReplicatedUsing=OnRep_DebugSprint)
     float SprintOverride = 0.f;

@@ -28,8 +28,8 @@ namespace GH::Actions
     {
         const UWorld* World = Pawn.GetWorld();
         FGHPressRules Rules;
+        if (!Rules.Melee.Read(World, Pack::EEntry(Pawn.Hands().HeldEntry()))) return Rules;
         Rules.Life = Pawn.Actions().Life();
-        Rules.Melee.Read(World, Pawn.HeldItem() == EGHHeldItem::Sword);
         // 正式运行也读取同一份参数表的默认值。按压期间沿用本次快照。
         const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
         const auto V = [&](P Id){ return int32(Store ? Store->Get(Id) : Debug::Def(Id).Default); };
@@ -79,6 +79,7 @@ namespace GH::Actions
     {
         Frame.Tier = 0;
         Frame.SwordWind = 0;
+        Frame.WeaponEntry = 0;
         Frame.bSword = false;
         Frame.BeginMs = Frame.EndMs = 0;
         Frame.StrikeUp = Frame.StrikeDirection = FVector::ZeroVector;
@@ -170,10 +171,10 @@ namespace GH::Actions
         return decide(Slots,Spec,Tags,Windows,bBuffer ? BufferMode::OnConflict : BufferMode::Never);
     }
 
-    static uint8 NextCombo(const FGHActionFrame& Frame, int64 Time, bool bSword)
+    static uint8 NextCombo(const FGHActionFrame& Frame, int64 Time, const FGHMeleeShape& Shape)
     {
         const int64 Age = Time - Frame.StartedMs;
-        if (Frame.Motion == M::Strike && Frame.bSword == bSword && Frame.Combo < LightSteps(bSword) &&
+        if (Frame.Motion == M::Strike && Frame.WeaponEntry == Shape.WeaponEntry && Frame.Combo < LightSteps(Shape.bSword) &&
             Age >= Frame.ComboOpenMs && Age < Frame.ComboCloseMs)
             return Frame.Combo + 1;
         return 1;
@@ -313,7 +314,7 @@ int32 UGHActions::Power(bool bHeavy) const
 {
     const auto& Rules = bExecutingQueued ? QueuedRules : Visible().PressId || Visible().Motion == EGHMotion::Charge
         ? PressRules : GH::Actions::ReadPress(*CastChecked<AGHPlanetCharacter>(GetOwner()));
-    if (!bHeavy) return Rules.TapPower(GH::Actions::NextCombo(Visible(),Now(),Rules.Melee.Shape.bSword));
+    if (!bHeavy) return Rules.TapPower(GH::Actions::NextCombo(Visible(),Now(),Rules.Melee.Shape));
     const int64 Time = Now();
     return Rules.Power(Time - GH::Actions::Effective(Visible(), Time).StartedMs);
 }
@@ -333,9 +334,10 @@ FGHActionFrame UGHActions::Next(EGHMotion Move) const
     {
         const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
         const auto& Rules = bExecutingQueued ? QueuedRules : PressRules;
+        Frame.WeaponEntry = Rules.Melee.Shape.WeaponEntry;
         if (Move == EGHMotion::Strike)
         {
-            Frame.Combo = GH::Actions::NextCombo(Before,Frame.StartedMs,Rules.Melee.Shape.bSword);
+            Frame.Combo = GH::Actions::NextCombo(Before,Frame.StartedMs,Rules.Melee.Shape);
             Frame.DurationMs = Rules.StrikeMs;
             Frame.EvadeFromMs = Rules.StrikeEvadeMs;
             Frame.ComboOpenMs = Rules.ComboOpenMs;
@@ -347,7 +349,7 @@ FGHActionFrame UGHActions::Next(EGHMotion Move) const
             Frame.EvadeFromMs = Rules.HeavyEvadeMs;
             if (Rules.Melee.Shape.bSword)
             {
-                Frame.Combo = GH::Actions::LinkHeavy(Before) ? Before.Combo + 1 : 1;
+                Frame.Combo = Before.WeaponEntry == Frame.WeaponEntry && GH::Actions::LinkHeavy(Before) ? Before.Combo + 1 : 1;
                 Frame.SwordWind = GH::Actions::SwordWind(Before,Frame.StartedMs);
                 Frame.ComboCloseMs = Frame.DurationMs + Rules.ComboCloseMs - Rules.StrikeMs;
             }
@@ -407,6 +409,7 @@ void UGHActions::ServerSwordGuard_Implementation(bool bRaised, int32 ExpectedLif
     auto Frame = Next(EGHMotion::Guard);
     // 持续格挡由松键、破防、闪避或换装结束。连续点按不能反复刷新招架窗口。
     Frame.bSword = true;
+    Frame.WeaponEntry = Pawn.Hands().HeldEntry();
     Frame.DurationMs = MAX_int32;
     Frame.ParryMs = Frame.StartedMs >= NextSwordParryMs ? Guard.ParryMs : 0;
     NextSwordParryMs = Frame.StartedMs + Guard.DurationMs;
@@ -443,6 +446,7 @@ bool UGHActions::Press(int32 Id, AGHBeast* Beast)
     Frame.PressId = Id;
     Frame.PressedMs = Time;
     PressRules = ReadPress(Pawn);
+    if (!PressRules.Life) return false;
     Frame.Timing = PressRules.Timing;
     PressBeast = Beast;
     PressEncounter = Beast ? Beast->Encounter() : 0;
@@ -474,8 +478,7 @@ bool UGHActions::Release(int32 Id, int32 Encounter, AGHBeast* Beast)
     const auto Tier = Authoritative.Timing.Stage(Age);
     UE_LOG(LogGHMelee, Verbose, TEXT("Melee server id=%d ms=%lld stage=%d"), Id, Age, int32(Tier));
     if (Tier != EStage::Expired && PressBeast.Get() == Beast && Encounter == PressEncounter &&
-        PressRules.Life == LifeId && GH::Planet::CanMelee(Pawn.HeldItem()) &&
-        PressRules.Melee.Shape.bSword == (Pawn.HeldItem() == EGHHeldItem::Sword) &&
+        PressRules.Life == LifeId && PressRules.Melee.Shape.Matches(Pawn) &&
         (Beast ? Beast->Encounter() == Encounter && Beast->Health() && Beast->CanReach(Pawn) : Encounter == 0))
     {
         if (Tier == EStage::Tap)
@@ -529,7 +532,7 @@ void UGHActions::TickMelee()
     // 预输入与下一次按压可以指向不同的兽，分别核对实体与代次。
     const auto Live = [&](const AGHBeast* Target, const FGHPressRules& Rules) -> int32
     {
-        if (!Valid || Rules.Life != LifeId || Rules.Melee.Shape.bSword != (Pawn.HeldItem() == EGHHeldItem::Sword))
+        if (!Valid || Rules.Life != LifeId || !Rules.Melee.Shape.Matches(Pawn))
             return INDEX_NONE;
         if (!Target) return 0;
         return Target->Health() ? Target->Encounter() : INDEX_NONE;
@@ -591,6 +594,7 @@ void UGHActions::Predict(EGHAction Command, int32 Request, int32 PressId)
         Predicted.PressId = Request;
         Predicted.PressedMs = Time;
         PressRules = ReadPress(*CastChecked<AGHPlanetCharacter>(GetOwner()));
+        if (!PressRules.Life) return;
         Predicted.Timing = PressRules.Timing;
         break;
     case A::ReleaseCharge:
@@ -633,6 +637,21 @@ void UGHActions::Predict(EGHAction Command, int32 Request, int32 PressId)
     default: return;
     }
     PredictionId = Request;
+}
+
+void UGHActions::OnHeldChange()
+{
+    if (!GetOwner()->HasAuthority())
+    {
+        CancelLocalMelee();
+        return;
+    }
+    // 当场注销接触检测。即使同一帧内又切回原剑，旧攻击也不会恢复。
+    CancelMelee(EGHMissReason::Invalid);
+    if (Authoritative.Motion == EGHMotion::Guard && Authoritative.bSword)
+        Commit(EGHMotion::Idle);
+    else if (Authoritative.PressId || Authoritative.QueuedId)
+        CancelPress(Authoritative.PressId ? Authoritative.PressId : Authoritative.QueuedId);
 }
 
 void UGHActions::CancelLocalMelee()

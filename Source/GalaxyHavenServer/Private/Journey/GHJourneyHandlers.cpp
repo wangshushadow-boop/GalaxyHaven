@@ -109,7 +109,10 @@ namespace GH::Journey::Server
         if (Intent.Encounter != (Target ? Target->Encounter() : 0) || Intent.Fighter != &C.Player ||
             Intent.Life != Moves.Life()) return Reject(R::Stale);
         if (Intent.Action == A::Charge)
+        {
+            if (Intent.PressEntry != C.Player.Hands().HeldEntry()) return R::Stale;
             return (!Target || Target->CanReach(C.Player)) && Moves.Press(Intent.Id, Target) ? R::Success : R::Blocked;
+        }
         if (!Intent.ChargeId || Moves.AuthorityFrame().PressId != Intent.ChargeId) return R::NotReady;
         return Moves.Release(Intent.ChargeId, Intent.Encounter, Target) ? R::Success : R::Blocked;
     }

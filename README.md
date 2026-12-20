@@ -627,6 +627,29 @@ python Tests/verify_journey.py HitRace
 
 手动验证营地、动作、骑乘和训练兽用例时，开发专用服传 `-GHJourneyTest` 给每人额外 40 泥土以便拆分满包。两个客户端执行 `Automation RunTests GalaxyHaven.Network.<选项名>`。不要和 `-GHFullBag` 混用。
 
+### 增加同类武器和穿戴装备
+
+[DefaultGame.ini](Config/DefaultGame.ini) 中的三张表分别定义物品、攻击和手持外观。专服和客户端使用相同的文件，修改后重启三端。目录版本包含三张表。手持请求只带物品编号、版本和请求序号，专服重新检查版本、持有状态和动作资格。
+
+| 配置段 | 一行的字段顺序 | 使用位置 |
+| --- | --- | --- |
+| `GHItemSettings.Entries` | 编号、显示名、槽位、手持行为、攻击键、外观键、是否初始发放 | 背包、快捷栏、穿戴、换装、材料名称 |
+| `GHWeaponSettings.Profiles` | 攻击键、距离（厘米）、半角（度）、接触窗口偏移（毫秒） | 专服判定和本地预测。可使用原剑对应的 F10 参数键，或填写数值 |
+| `GHWeaponVisualSettings.Visuals` | 外观键、手持行为、模型名、贴图前缀、握持比例 | 客户端从 `/Game/MRPGT/StaticMeshes/Weapons` 和 `/Game/MRPGT/Textures` 加载。比例只影响外观和剑光 |
+
+例如，在 `[/Script/GalaxyHavenGameplay.GHItemSettings]` 内追加以下两行，就可以使用预设的练习剑和头盔。分隔符为 `|`，无引用的字段填 `-`。
+
+```ini
+.Entries=128|练习长剑|Hand|Sword|PracticeSword|PracticeSword|On
+.Entries=129|练习头盔|Helmet|-|-|-|On
+```
+
+落地后打开背包点选练习长剑，按 **K** 切回骑士长剑。两把剑共用挥砍动作。练习剑的触及距离为 150 厘米，半角为 40°，接触窗口向后偏移 20 毫秒。按下时记录实际装备与攻击参数，换装会取消旧按压和未结算的攻击。已经开始的攻击不会改用新武器的距离。穿戴变体沿用对应部位的角色外观，背包中用名称和图标颜色区分。
+
+- 保留原 23 个物品编号。新增编号用 128–191，可选 `Hand` 配 `Sword`，或选 `Helmet`、`Armor`、`Gloves`、`Guards`、`Pendant`、`Shield`、`Boots`。背包扩容仍由勘探背包处理。初始背包最多额外发放三件变体，`Off` 只关闭初始发放。
+- 目录加载拒绝重复编号、未知攻击和外观、槽位与行为不匹配、超出容量的初始发放。模型和贴图需要在客户端已有对应资源。新增动作类型、新材料索引和新扩容规则仍需要代码。
+- 仓库默认不发放上述两件物品。`python Tests/verify_journey.py --quick ItemServer ItemVariant` 会通过 `-GHItemVariantTest` 追加 [独立测试条目](Tests/ItemVariant.txt)。运行时请保留默认物品表，避免重复编号。`ItemServer` 验证目录、装备槽与近战快照，`ItemVariant` 验证一服双端换装、迟到输入和实际出手窗口。
+
 ### 长剑和弓箭
 
 进入新会话后，每人的背包第二行最后两格分别放着骑士长剑和长弓。地表按 **Tab** 或 **I**，在「全部」「工具」或「装备」里单击、右键，或拖到手持栏。选中后进入准星视角，可以直接切换武器。装备不消耗物品。**X** 收起，收起后才能丢下。翻滚、骑乘等状态沿用动作限制。

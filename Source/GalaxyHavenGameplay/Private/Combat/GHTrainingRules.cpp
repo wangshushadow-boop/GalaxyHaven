@@ -1,5 +1,6 @@
 #include "Combat/GHTrainingRules.h"
 #include "Action/GHActions.h"
+#include "Combat/GHWeaponProfiles.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -47,17 +48,7 @@ namespace GH::Melee
         // 新键在注册表末尾追加。按域校验整批的终值，不依赖枚举的相邻关系。
         if (!FCString::Strcmp(GH::Debug::Def(First).Domain, TEXT("Melee")))
         {
-            const auto Window = [&](P Begin, P End, P Stop)
-            {
-                const double Offset = V(P::SwordOffsetMs);
-                return V(Begin) + FMath::Min(0., Offset) > 0. && V(Begin) < V(End) &&
-                    V(End) + FMath::Max(0., Offset) <= V(Stop);
-            };
-            if (!Window(P::TapContactBeginMs,P::TapContactEndMs,P::ComboOpenMs) ||
-                !Window(P::ThirdContactBeginMs,P::ThirdContactEndMs,P::ComboOpenMs) ||
-                !Window(P::LightContactBeginMs,P::LightContactEndMs,P::HeavyDurationMs) ||
-                !Window(P::HeavyContactBeginMs,P::HeavyContactEndMs,P::HeavyDurationMs) ||
-                !Window(P::FullContactBeginMs,P::FullContactEndMs,P::HeavyDurationMs))
+            if (!ContactWindowsValid(Values))
                 return TEXT("拳与剑接触窗须在起手后，结束不晚于普攻连段起点或蓄力收招");
             if (V(P::LightMs) >= V(P::HeavyMs) || V(P::HeavyMs) >= V(P::FullMs) || V(P::FullMs) >= V(P::TimeoutMs))
                 return TEXT("轻蓄、重击、满蓄、超时须严格递增");

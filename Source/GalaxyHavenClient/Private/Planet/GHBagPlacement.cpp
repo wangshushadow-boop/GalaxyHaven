@@ -142,30 +142,24 @@ FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry)
     case EEntry::Copper:
         BlockMaterial = MaterialForEntry(Entry);
         return SelectBlockTool(GH::Building::Block::ETool::Place);
-    case EEntry::Soil:
-    case EEntry::Dig:
-    case EEntry::Fill:
-    case EEntry::Tunnel:
-    case EEntry::Sword:
-    case EEntry::Bow:
-    case EEntry::Gun:
-    case EEntry::Empty:
-        if (!Walker.IsValid()) return CancelEntry();
-        bBuilding = bBagOpen = false;
-        bShell = false;
-        SelectPart(Part);
-        Walker->Equip(Entry == EEntry::Soil ? EGHHeldItem::Shovel : GH::Pack::HandItem(Entry));
-        // 武器用准星攻击，即使从自由光标打开背包也能直接出招。
-        return MouseLook(bLook || Entry == EEntry::Sword || Entry == EEntry::Bow);
-    default: return CancelEntry();
+    default: break;
     }
+    if (Entry == EEntry::Soil) Entry = EEntry::Fill;
+    const auto Hand = GH::Pack::HandItem(Entry);
+    if (!Walker.IsValid() || (Entry != EEntry::Empty && Hand == EGHHeldItem::Empty)) return CancelEntry();
+    bBuilding = bBagOpen = false;
+    bShell = false;
+    SelectPart(Part);
+    Walker->EquipEntry(uint8(Entry));
+    // 武器用准星攻击，即使从自由光标打开背包也能直接出招。
+    return MouseLook(bLook || Hand == EGHHeldItem::Sword || Hand == EGHHeldItem::Bow);
 }
 
 GH::Pack::EEntry SGHPlanetView::HeldEntry() const
 {
     using GH::Pack::EEntry;
     if (!Walker.IsValid()) return EEntry::Empty;
-    return GH::Pack::HandEntry(Walker->HeldItem());
+    return EEntry(Walker->Hands().HeldEntry());
 }
 
 bool SGHPlanetView::IsShooting() const

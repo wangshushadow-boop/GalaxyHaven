@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
+#include "Inventory/GHBagSlots.h"
 #include "Planet/GHHomeTerrain.h"
 #include "GHEquipment.generated.h"
 
@@ -47,6 +48,9 @@ struct FGHHandState
 
     UPROPERTY()
     EGHHeldItem Item = EGHHeldItem::Empty;
+    // 多种装备可以共享相同动作，换装和外观还需要实际物品编号。
+    UPROPERTY()
+    uint8 Entry = uint8(GH::Pack::EEntry::Empty);
     UPROPERTY()
     FVector_NetQuantize Target = FVector::ZeroVector;
     UPROPERTY()
@@ -83,7 +87,9 @@ public:
     UGHEquipmentComponent();
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     EGHHeldItem HeldItem() const { return State.Item; }
+    uint8 HeldEntry() const { return State.Entry; }
     bool SetHeld(EGHHeldItem Item);
+    bool SetHeldEntry(uint8 Entry);
     bool CanEquip(EGHHeldItem Item) const;
 
     bool BeginBow(FVector Direction);

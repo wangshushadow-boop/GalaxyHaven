@@ -1,6 +1,5 @@
 #include "Inventory/SGHFieldPack.h"
 #include "Inventory/SGHHotbar.h"
-#include "Inventory/GHHandSlots.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Galaxy/GHChartStyle.h"
 #include "Galaxy/SGHMovableWindow.h"
@@ -32,8 +31,7 @@ namespace GH::Pack
         if (View) return View->HeldEntry();
         auto* PC = Bag.IsValid() ? Cast<APlayerController>(Bag->GetOwner()) : nullptr;
         auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
-        if (!Pawn || Pawn->HeldItem() == EGHHeldItem::Empty) return EEntry::Empty;
-        return HandEntry(Pawn->HeldItem());
+        return Pawn ? EEntry(Pawn->Hands().HeldEntry()) : EEntry::Empty;
     }
 
     void SFieldPack::Open(EPage Page)

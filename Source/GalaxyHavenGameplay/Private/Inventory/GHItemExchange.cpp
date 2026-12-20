@@ -1,5 +1,4 @@
 #include "Inventory/GHInventoryComponent.h"
-#include "Inventory/GHHandSlots.h"
 #include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "GameFramework/PlayerController.h"
@@ -41,7 +40,7 @@ void UGHInventoryComponent::ServerDrop_Implementation(int32 Index, int32 Count, 
     if (!CanDrop(Entry) || Count > Slot.Count || (bDiscard && !bResource) ||
         (bResource && Count > Snapshot.Quantity(Material))) return ClientDropResult(false);
     // 工具留在手里时不可移出背包。先收起可以保证装备与丢下跨通道到达时不会复制工具。
-    if (IsHandItem(Entry) && HandEntry(Pawn->HeldItem()) == Entry)
+    if (Pawn->Hands().HeldEntry() == uint8(Entry))
         return ClientDropResult(false);
     if (!bDiscard && !AGHGroundItem::Drop(*Pawn,FGHBagSlot(Entry,Count,Slot.InstanceId))) return ClientDropResult(false);
     if (bResource)

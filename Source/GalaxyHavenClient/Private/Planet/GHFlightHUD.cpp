@@ -172,7 +172,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
             {
                 const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
                 const auto Item = GH::Building::Block::Resource(BlockMaterial);
-                return FText::Format(LOCTEXT("BlockStock","{2} {0} ×{1}"), FText::FromString(GH::Inventory::Resources[Item].Name),
+                return FText::Format(LOCTEXT("BlockStock","{2} {0} ×{1}"), FText::FromString(GH::Inventory::MaterialName(Item)),
                     Bag ? Bag->GetSnapshot().Quantity(Item) : 0,Preferences->Label(EKeys::C));
             })
         ]
@@ -525,12 +525,13 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                                 if (Walker->HeldItem() == EGHHeldItem::Empty)
                                     return INVTEXT("左键攻击    Q 索敌    Tab 选择装备");
                             }
+                            if (Walker.IsValid() && Walker->HeldItem() == EGHHeldItem::Sword)
+                                return INVTEXT("左键攻击    右键防御    Q 索敌    X 收起");
                             switch (HeldEntry())
                             {
                             case EEntry::Dig: return INVTEXT("左键 挖掘    X 收起");
                             case EEntry::Fill: return INVTEXT("左键 填充    X 收起");
                             case EEntry::Tunnel: return INVTEXT("左键 开凿    X 收起");
-                            case EEntry::Sword: return INVTEXT("左键攻击    右键防御    Q 索敌    X 收起");
                             case EEntry::Bow:
                             {
                                 const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;

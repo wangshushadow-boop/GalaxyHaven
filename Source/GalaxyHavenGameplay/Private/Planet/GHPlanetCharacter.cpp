@@ -5,12 +5,15 @@
 #include "Planet/GHPlanetMovement.h"
 #include "Planet/GHCharacterMesh.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHHandSlots.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Components/CapsuleComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "Misc/CommandLine.h"
 
 AGHPlanetCharacter::AGHPlanetCharacter(const FObjectInitializer& Initializer)
     : Super(Initializer.SetDefaultSubobjectClass<UGHPlanetMovement>(ACharacter::CharacterMovementComponentName)
@@ -241,22 +244,45 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceBrush(GH::Planet::FTerrainBrus
 
 void AGHPlanetCharacter::Equip(EGHHeldItem Item)
 {
-    if (!IsLocallyControlled() || !Equipment->CanEquip(Item) || !Equipment->SetHeld(Item)) return;
+    if (Item <= EGHHeldItem::Bow) EquipEntry(uint8(GH::Pack::HandEntry(Item)));
+}
+
+void AGHPlanetCharacter::EquipEntry(uint8 Entry)
+{
+    using namespace GH::Pack;
+    if (!IsLocallyControlled()) return;
+    const int32 Version = ItemCatalogVersion();
+    if (Entry != uint8(EEntry::Empty))
+    {
+        const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+        if (!Version || !State || State->GetItemCatalogVersion() != Version) return;
+    }
+    if (!Equipment->CanEquip(HandItem(EEntry(Entry))) || !Equipment->SetHeldEntry(Entry)) return;
     FeedbackUntil = 0;
     bRejected = false;
     // 换装与使用请求保持在同一角色的可靠通道上。
-    if (!HasAuthority()) ServerEquip(Item);
+    if (!HasAuthority()) ServerEquip(Entry, Version, ++EquipRequest);
 }
 
-void AGHPlanetCharacter::ServerEquip_Implementation(EGHHeldItem Item)
+void AGHPlanetCharacter::ServerEquip_Implementation(uint8 Entry, int32 CatalogVersion, uint16 Request)
 {
-    if (Equipment->CanEquip(Item)) Equipment->SetHeld(Item);
-    if (Item != HeldItem()) ClientRestoreHands(HeldItem());
+    using namespace GH::Pack;
+    const int32 Version = ItemCatalogVersion();
+    const bool bMatch = Entry == uint8(EEntry::Empty) || (Version && Version == CatalogVersion);
+    const bool bAccepted = bMatch && Equipment->CanEquip(HandItem(EEntry(Entry))) &&
+        (Entry == Equipment->HeldEntry() || Equipment->SetHeldEntry(Entry));
+    if (!bAccepted) ClientRestoreHands(Equipment->HeldEntry(), Request);
+#if WITH_DEV_AUTOMATION_TESTS
+    if (FParse::Param(FCommandLine::Get(), TEXT("GHItemVariantTest")))
+        UE_LOG(LogTemp, Display, TEXT("Equipment authority entry=%u version=%d accepted=%d"),
+            uint32(Entry), Version, int32(bAccepted));
+#endif
 }
 
-void AGHPlanetCharacter::ClientRestoreHands_Implementation(EGHHeldItem Item)
+void AGHPlanetCharacter::ClientRestoreHands_Implementation(uint8 Entry, uint16 Request)
 {
-    Equipment->SetHeld(Item);
+    // 上一次被拒的纠正不能覆盖随后已经预测的换装。
+    if (Request == EquipRequest) Equipment->SetHeldEntry(Entry);
 }
 
 void AGHPlanetCharacter::ServerEditTerrain_Implementation(uint8 Tool, FVector_NetQuantize10 Eye,
@@ -361,7 +387,7 @@ TArray<FIntVector> AGHPlanetCharacter::EditTerrain(GH::Planet::FTerrainBrush Bru
     {
         FString Summary;
         for (int32 I = 0; I < ResourceCount; ++I)
-            if (Plan.Amounts[I]) Summary += FString::Printf(TEXT("%s %+d   "), Resources[I].Name, Plan.Amounts[I]);
+            if (Plan.Amounts[I]) Summary += FString::Printf(TEXT("%s %+d   "), GH::Inventory::MaterialName(I), Plan.Amounts[I]);
         *Feedback = FText::FromString(Summary.TrimEnd());
     }
     auto* Scene = State->GetHomeScene();

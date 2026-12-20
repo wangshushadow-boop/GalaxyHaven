@@ -6,6 +6,7 @@
 class AGHPlanetCharacter;
 class AGHTrainingBeast;
 class AGHBeast;
+namespace GH::Pack { enum class EEntry : uint8; }
 
 // 每次按下只保存当前武器的几何。新按压、缓存和已起动的攻击独立持有快照。
 struct FGHMeleeShape
@@ -13,7 +14,9 @@ struct FGHMeleeShape
     double ReachCm = 0., HalfAngleDeg = 0., OriginHeightCm = 0., HeightToleranceCm = 0.;
     double TrainingRadiusCm = 0., WildRadiusCm = 0.;
     int32 Revision = 0;
+    uint8 WeaponEntry = 0;
     bool bSword = false;
+    bool Matches(const AGHPlanetCharacter& Pawn) const;
 };
 
 struct FGHMeleeRules
@@ -22,7 +25,7 @@ struct FGHMeleeRules
     FIntPoint Tap, Third, Light, Heavy, Full;
     FGHMeleeControl Weak, Mid, Strong;
 
-    void Read(const UWorld* World, bool bSword);
+    bool Read(const UWorld* World, GH::Pack::EEntry Entry);
     FIntPoint Window(uint8 Tier, uint8 Combo) const;
     FGHMeleeControl Control(uint8 Tier, uint8 Combo) const;
 };

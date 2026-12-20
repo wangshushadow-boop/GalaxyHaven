@@ -1,6 +1,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Debug/GHDebug.h"
 #include "Galaxy/GHGalaxySubsystem.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Building/GHBuildingDebris.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -13,6 +14,7 @@ void AGHGalaxyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AGHGalaxyGameState, Chart);
     DOREPLIFETIME(AGHGalaxyGameState, JourneyCatalog);
+    DOREPLIFETIME(AGHGalaxyGameState, ItemCatalogVersion);
 }
 
 double AGHGalaxyGameState::GetBlastRadius() const
@@ -31,6 +33,8 @@ void AGHGalaxyGameState::PublishChart()
         return;
     }
 
+    ItemCatalogVersion = GH::Pack::ItemCatalogVersion();
+    UE_LOG(LogTemp, Display, TEXT("Item catalog version=%d"), ItemCatalogVersion);
     // 新世界启动时装载一次。目录不可用时保留星球、移动与战斗。
     const FString CatalogError = GH::Journey::LoadCatalog(JourneyCatalog);
     if (!CatalogError.IsEmpty())

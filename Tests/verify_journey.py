@@ -415,6 +415,7 @@ def verify_peers(session, case):
             peers.append(found.groups())
         return peers[0] == peers[1][::-1] and peers[0][0] != peers[0][1]
     roles = {
+        "ItemVariant": (r"NetworkItemVariant OK driver=(\d) entry=128 window=110-165", ["0", "1"]),
         "JourneyIsolation": (r"NetworkJourneyIsolation OK driver=(\d) hp=60 order=(\d)", [("0", "0"), ("1", "1")]),
         "Catalog": (r"NetworkCatalog OK driver=(\d) balance=(\d+) planks=(\d+)", [("0", "0", "0"), ("1", "13", "3")]),
         "CatalogReject": (r"NetworkCatalogReject OK driver=(\d) rejected=11", ["0", "1"]),
@@ -461,6 +462,20 @@ def verify_peers(session, case):
             print(actor, "缺少地表校验值")
             return False
         scenes.append(scene[1])
+        if case == "ItemVariant":
+            if actor == "Server":
+                published = re.search(r"Item catalog version=([1-9]\d*)", data)
+                if not published:
+                    print("物品目录未发布")
+                    return False
+                serial = published[1]
+                equipped = re.findall(rf"Equipment authority entry=(128|40) version={serial} accepted=1\b", data)
+                if equipped != ["128", "40", "128"]:
+                    print("同类武器换装顺序或版本不符", equipped)
+                    return False
+            elif not re.search(rf"NetworkItemVariant OK .* version={serial}\b", data):
+                print(actor, "物品版本与专服不一致")
+                return False
         if case in ("Catalog", "CatalogReject"):
             if actor == "Server":
                 published = re.search(r"Journey catalog version=(\d+) entries=8\b", data)
@@ -647,6 +662,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
     second = secrets.token_hex(32) if case == "DebugRace" else None
     server_tests = {"DebugServer": ("Debug.Contract", "Server.DebugAuthority", "Debug.Movement", "Debug.CombatRules", "Debug.JourneyRules", "Debug.Structure", "Debug.World", "Server.TrainingFight"), "Server": SERVER, "TrainingServer": ("Server.TrainingFight",),
                     "ContactServer": ("Server.MeleeContact",),
+                    "ItemServer": ("Inventory.ItemCatalog", "Server.MeleeContact"),
                     "WildServer": ("Server.WildFight",),
                     "BuildingServer": BUILDING_SERVER}.get(case)
 
@@ -658,6 +674,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         # 在同时编译其他目标的开发机上，独立客户端不必争用 UBT 的平台探测锁。
         if os.environ.get("GH_TEST_MULTIPROCESS") == "1":
             args.append("-Multiprocess")
+        if case in ("ItemServer", "ItemVariant"):
+            args.append("-GHItemVariantTest")
         if settings and name.startswith("Client"):
             args.append("-GHSettingsTest=" + settings)
             if name == "Client2":
@@ -1001,7 +1019,8 @@ if __name__ == "__main__":
     if args.quick:
         print("快速回归", *cases, flush=True)
     for case in cases:
-        if case not in (*scenarios, *DEBUG_CASES, *BUILDING, "BuildingServer", "HomeReopen", "BlueprintLibrary", "DebugBlueprint"):
+        if case not in (*scenarios, *DEBUG_CASES, *BUILDING, "ItemServer", "ItemVariant",
+                        "BuildingServer", "HomeReopen", "BlueprintLibrary", "DebugBlueprint"):
             parser.error(f"未知测试 {case}")
         # 蓝图参数与单件建造共用同一组授权、版本和双端回归。
         if not run_case(binary, "DebugPlacement" if case == "DebugBlueprint" else case, args.port,

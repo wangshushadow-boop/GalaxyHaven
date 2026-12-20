@@ -55,25 +55,28 @@ void UGHEquipmentComponent::OnRep_Worn()
 
 bool UGHEquipmentComponent::SetHeld(EGHHeldItem Item)
 {
-    if (Item > EGHHeldItem::Bow || Item == State.Item) return false;
-    if (Item != EGHHeldItem::Empty)
+    return Item <= EGHHeldItem::Bow && SetHeldEntry(uint8(GH::Pack::HandEntry(Item)));
+}
+
+bool UGHEquipmentComponent::SetHeldEntry(uint8 Entry)
+{
+    using namespace GH::Pack;
+    if (Entry == State.Entry) return false;
+    const EEntry Definition = EEntry(Entry);
+    const auto Item = HandItem(Definition);
+    if (Definition != EEntry::Empty)
     {
+        if (Item == EGHHeldItem::Empty) return false;
         const auto* Controller = CastChecked<AGHPlanetCharacter>(GetOwner())->GetController();
         const auto* Bag = Controller ? Controller->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-        if (!Bag || !Bag->GetSnapshot().Layout.Has(GH::Pack::HandEntry(Item))) return false;
+        if (!Bag || !Bag->GetSnapshot().Layout.Has(Definition)) return false;
         if (Item == EGHHeldItem::Bow && GetOwner()->HasAuthority()) Bow.bHasArrow = Bag->ArrowCount() > 0;
     }
     // 角色换装和控制器的按压分属两个通道，不能依赖取消请求先到。
-    auto& Moves = CastChecked<AGHPlanetCharacter>(GetOwner())->Actions();
-    if (GetOwner()->HasAuthority())
-    {
-        const auto& Frame = Moves.AuthorityFrame();
-        if (Frame.Motion == EGHMotion::Guard && Frame.bSword) Moves.Commit(EGHMotion::Idle);
-        else if (Frame.PressId || Frame.QueuedId) Moves.CancelPress(Frame.PressId ? Frame.PressId : Frame.QueuedId);
-    }
-    else Moves.CancelLocalMelee();
+    CastChecked<AGHPlanetCharacter>(GetOwner())->Actions().OnHeldChange();
     StopUse();
     State.Item = Item;
+    State.Entry = Entry;
     if (GetOwner()->HasAuthority()) GetOwner()->ForceNetUpdate();
     else Changed.ExecuteIfBound(*CastChecked<AGHPlanetCharacter>(GetOwner()));
     return true;
@@ -166,7 +169,7 @@ void UGHEquipmentComponent::StopUse()
 
 void UGHEquipmentComponent::OnRep_State(const FGHHandState& Previous)
 {
-    if (State.Item != Previous.Item)
+    if (State.Entry != Previous.Entry)
         Changed.ExecuteIfBound(*CastChecked<AGHPlanetCharacter>(GetOwner()));
     // RPC 与属性可乱序。旧状态不得清掉之后才开始的手势，迟到的旧手势也不能复活。
     GestureSerial = FMath::Max(GestureSerial,State.GestureBarrier);

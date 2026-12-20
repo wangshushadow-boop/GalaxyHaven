@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Inventory/GHFieldPack.h"
+#include "Inventory/GHHandSlots.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Rendering/SlateRenderer.h"
 #include "Rendering/DrawElements.h"
@@ -61,7 +62,7 @@ namespace GH::Pack
                 Face(Snow,{{X-R,Y},{X,Y-D},{X+R,Y},{X,Y+D}});
                 Stroke(Aqua,{{X-R,Y+H},{X,Y+D+H},{X+R,Y+H}},2);
             };
-            switch (Item)
+            switch (HandItem(Item) == EGHHeldItem::Sword ? EEntry::Sword : Item)
             {
             case EEntry::Chest:
                 Face(FColor(150,82,45),{{5,19},{58,19},{58,53},{5,53}});
@@ -253,7 +254,7 @@ namespace GH::Pack
                 break;
             case EEntry::Sword:
                 Stroke(Warm,{{9,55},{24,40}},6);
-                Face(Snow,{{18,38},{47,9},{58,6},{55,17},{26,46}});
+                Face(Item == EEntry::Sword ? Snow : Aqua,{{18,38},{47,9},{58,6},{55,17},{26,46}});
                 Face(Blue,{{22,42},{58,6},{55,17},{26,46}});
                 Stroke(Warm,{{12,31},{32,51}},5);
                 Stroke(Aqua,{{20,41},{24,45}},5);

@@ -345,10 +345,12 @@ namespace GH::Planet
         auto* Pawn = CastChecked<AGHPlanetCharacter>(Mesh.GetOwner());
         if (auto* FX = Mesh.GetWorld()->GetSubsystem<UGHImpactRouter>())
         {
-            const auto* Sword = Pawn->FindComponentByTag<UStaticMeshComponent>(TEXT("KnightSword"));
+            const auto* Model = Pawn->FindComponentByTag<UMeshComponent>(TEXT("KnightSword"));
+            const auto* Sword = Cast<UStaticMeshComponent>(Model);
             const UStaticMesh* Asset = Sword ? Sword->GetStaticMesh().Get() : nullptr;
             const double End = Asset ? Asset->GetBoundingBox().Min.Z : -94.;
-            const auto Blade = FExplorerSuit::Grip(Input.Item)*Pose[HandR]*Mesh.GetComponentTransform();
+            const auto Grip = Model ? Model->GetRelativeTransform() : FExplorerSuit::Grip(Input.Item);
+            const auto Blade = Grip*Pose[HandR]*Mesh.GetComponentTransform();
             FX->Blade(*Pawn,Input.Action,Blade.TransformPosition(FVector(0,0,-10.)),
                 Blade.TransformPosition(FVector(0,0,End)));
         }

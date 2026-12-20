@@ -1,4 +1,6 @@
 #include "Inventory/GHFieldPack.h"
+#include "Inventory/GHHandSlots.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Debug/GHDebug.h"
 #include "Inventory/SGHFieldPack.h"
 #include "Inventory/SGHHotbar.h"
@@ -103,15 +105,13 @@ namespace GH::Pack
 
     FText Label(EEntry Entry)
     {
+        if (const auto* Definition = FindItem(Entry))
+            return FText::FromString(Definition->Label);
         if (const auto* Choice = FindPart(Entry); Choice && Choice->Name)
             return FText::FromString(Choice->Name);
-        if (Entry == EEntry::SurveyPack) return INVTEXT("勘探背包");
-        if (Entry == EEntry::Sword) return INVTEXT("骑士长剑");
-        if (Entry == EEntry::Bow) return INVTEXT("长弓");
-        const auto Material = MaterialIndex(Entry);
-        if (Material != Inventory::ResourceCount) return FText::FromString(Inventory::Resources[Material].Name);
-        const int32 Index = int32(Entry) - int32(EEntry::Foundation);
-        return FText::FromString(Slots[Index].Name);
+        if (Entry >= EEntry::Foundation && Entry <= EEntry::Boots)
+            return FText::FromString(Slots[int32(Entry)-int32(EEntry::Foundation)].Name);
+        return FText::Format(INVTEXT("未知物品 {0}"),int32(Entry));
     }
 
     static TSharedRef<STextBlock> Caption(const TCHAR* Text, int32 Size, FLinearColor Tint)
@@ -179,13 +179,18 @@ namespace GH::Pack
 
     TSharedRef<SWidget> SFieldPack::Art(EEntry Item,float Size)
     {
+        // 穿戴变体沿用对应装备位的图标，勘探背包保留独立图标。
+        const int32 Slot = WearSlot(Item);
+        const int32 Index = Slot != INDEX_NONE && Item != EEntry::SurveyPack
+            ? int32(EEntry::Helmet) + Slot - Cells : int32(Item);
         // 图集末尾两项用于面板装饰，新增道具走独立图标。
-        if (CatalogTemplate(Item) || int32(Item) >= Icons.Num()-2)
+        if (CatalogTemplate(Item) || Index >= Icons.Num()-2)
             return SNew(SItemArt,TAttribute<EEntry>(Item),Size);
-        const auto& Icon = Icons[int32(Item)];
+        const auto& Icon = Icons[Index];
         if (Icon.GetResourceObject())
             return SNew(SBox).WidthOverride(Size*1.24f).HeightOverride(Size)
-                [SNew(SImage).Image(&Icon).Visibility(EVisibility::HitTestInvisible)];
+                [SNew(SImage).Image(&Icon).ColorAndOpacity(Index == int32(Item) ? FLinearColor::White : Cyan)
+                    .Visibility(EVisibility::HitTestInvisible)];
         return SNew(SItemArt,TAttribute<EEntry>(Item),Size);
     }
 
@@ -213,7 +218,9 @@ namespace GH::Pack
         else if (Item == EEntry::Sword) TileTag = TEXT("PackSword");
         else if (Item == EEntry::Bow) TileTag = TEXT("PackBow");
         else if (Item == EEntry::SurveyPack) TileTag = TEXT("SurveyPack");
-        else if (Cell.Count) TileTag = Slots[int32(Item)-int32(EEntry::Foundation)].Tag;
+        else if (Cell.Count && Item >= EEntry::Foundation && Item <= EEntry::Boots)
+            TileTag = Slots[int32(Item)-int32(EEntry::Foundation)].Tag;
+        else if (Cell.Count) TileTag = FString::Printf(TEXT("PackEntry%u"), uint32(Item));
         auto Content = SNew(SOverlay);
         if (!bWear && Cell.Count && ((Item >= EEntry::Foundation && Item <= EEntry::Block) || Item == EEntry::Chest))
             Content->AddSlot()[BuildIcon(Item)];
@@ -258,7 +265,7 @@ namespace GH::Pack
         {
         case EPage::Materials: return MaterialIndex(Item) != Inventory::ResourceCount;
         case EPage::Tools: return IsHandItem(Item);
-        case EPage::Equipment: return WearSlot(Item) != INDEX_NONE || Item == EEntry::Sword || Item == EEntry::Bow;
+        case EPage::Equipment: return WearSlot(Item) != INDEX_NONE || HandItem(Item) == EGHHeldItem::Sword || Item == EEntry::Bow;
         case EPage::Building: return (Item >= EEntry::Foundation && Item <= EEntry::Block) || Item == EEntry::Chest;
         default: return true;
         }
@@ -355,11 +362,14 @@ namespace GH::Pack
                 FText::Format(INVTEXT("私人箱子    单击消耗 {0} 木材，在身旁建造"),
                     int32(GH::Debug::Read(Bag->GetWorld(),EGHParam::ChestCost)));
         }
-        if (Item == EEntry::Sword) return INVTEXT("骑士长剑    单击或 K 装备，轻点左键连击，长按松开重劈，右键防御，X 收起");
-        if (Item == EEntry::Bow) return INVTEXT("长弓    单击或 U 装备，右键瞄准，按住左键拉弓，松手发射，步行时 R 制箭");
+        if (HandItem(Item) == EGHHeldItem::Sword)
+            return FText::Format(INVTEXT("{0}    {1}装备，轻点左键连击，长按松开重劈，右键防御，X 收起"),
+                Label(Item), Item == EEntry::Sword ? INVTEXT("单击或 K ") : INVTEXT("单击"));
+        if (Item == EEntry::Bow)
+            return FText::Format(INVTEXT("{0}    单击或 U 装备，右键瞄准，按住左键拉弓，松手发射，步行时 R 制箭"),Label(Item));
         if (Item == EEntry::SurveyPack)
-            return IsWearSlot(Index) ? INVTEXT("勘探背包    ·    增加 2 格    ·    单击卸下") :
-                INVTEXT("勘探背包    ·    增加 2 格    ·    单击穿戴");
+            return FText::Format(INVTEXT("{0}    ·    增加 {1} 格    ·    {2}"), Label(Item), BonusCells,
+                IsWearSlot(Index) ? INVTEXT("单击卸下") : INVTEXT("单击穿戴"));
         const TCHAR* Help = IsWearSlot(Index) ? TEXT("单击卸下") : WearSlot(Item) != INDEX_NONE ? TEXT("单击穿戴") :
             MaterialIndex(Item) != Inventory::ResourceCount && Item > EEntry::Copper ? TEXT("加工材料   Shift 取半   Ctrl 取一") :
             Item < EEntry::Foundation ? TEXT("右键使用   Shift 取半   Ctrl 取一") :
@@ -400,7 +410,7 @@ namespace GH::Pack
                         if (!Bag.IsValid()) return FText::GetEmpty();
                         const auto& Stock = Bag->GetSnapshot();
                         return FText::FromString(FString::Printf(TEXT("%s    %d   /   %d"),
-                            Inventory::Resources[I].Name,Stock.Quantity(I),Stock.Quantity(I,false)));
+                            Inventory::MaterialName(I),Stock.Quantity(I),Stock.Quantity(I,false)));
                     })
                 ]
                 + SHorizontalBox::Slot().Padding(3,2)[Transfer(true)]

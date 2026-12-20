@@ -1,4 +1,5 @@
 #include "Inventory/GHBagSlots.h"
+#include "Inventory/GHItemCatalog.h"
 #include <gametools/attributes/value.hpp>
 #include <gametools/equipment/loadout.hpp>
 
@@ -17,6 +18,7 @@ namespace GH::Pack
     static bool CanChangeEquipment(const TArray<FGHBagSlot>& Slots, int32 From, int32 To)
     {
         using namespace gametools::equipment;
+        if (!ItemCatalogVersion()) return false;
         Item Equipped[Wearables];
         size_t Count = 0;
         for (int32 I = 0; I < Wearables; ++I)
@@ -73,14 +75,10 @@ void FGHBagLayout::Initialize(const TArray<int32>& Totals)
     // 每个初始库存分配独立编号段，丢下和拾回时随装备保存实例编号。
     const FGuid Seed = FGuid::NewGuid();
     NextInstance = (uint64(Seed.A & 0x7fffffff) << 32) + Seed.B + 1;
-    int32 At = 6;
-    for (int32 I = int32(EEntry::Dig); I <= int32(EEntry::Gun); ++I) Slots[At++] = FGHBagSlot(EEntry(I));
-    Slots[At++] = FGHBagSlot(EEntry::Sword);
-    Slots[At++] = FGHBagSlot(EEntry::Bow);
+    InitializeEquipment(*this);
+    int32 At = FirstBuildSlot;
     for (int32 I = int32(EEntry::Foundation); I <= int32(EEntry::Block); ++I) Slots[At++] = FGHBagSlot(EEntry(I));
     Slots[At++] = FGHBagSlot(EEntry::Chest);
-    for (int32 I = 0; I < Wearables; ++I)
-        Slots[Cells+I] = FGHBagSlot(EEntry(int32(EEntry::Helmet) + I),1,NextInstance++);
     Reconcile(Totals);
 }
 
@@ -159,7 +157,9 @@ bool FGHBagLayout::Move(int32 From, int32 To, int32 Amount, int32 ExpectedVersio
         auto Next = Slots;
         Swap(Next[From],Next[To]);
         // 先放入换下的装备，再收拢失效的扩展格。全过程可以无损拒绝。
-        if (Next[WearSlot(EEntry::Pack)].Item() != EEntry::SurveyPack)
+        const int32 PackSlot = WearSlot(EEntry::Pack);
+        if (!Next.IsValidIndex(PackSlot)) return false;
+        if (Next[PackSlot].Item() != EEntry::SurveyPack)
         {
             for (int32 I = Cells + Wearables; I < Total; ++I)
             {

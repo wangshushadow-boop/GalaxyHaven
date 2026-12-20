@@ -1932,7 +1932,7 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
     else
     {
         const auto Item = BrushHit->Material;
-        FString Hint = Item < ResourceCount ? Resources[Item].Name : TEXT("");
+        FString Hint = Item < ResourceCount ? GH::Inventory::MaterialName(Item) : TEXT("");
         if (Tool == ETool::Tunnel) Hint += TEXT("   ·   沿瞄准方向开凿 5 米");
         if (bFree) Hint += TEXT("   ·   采集无上限");
         BrushHint = FText::FromString(Hint);

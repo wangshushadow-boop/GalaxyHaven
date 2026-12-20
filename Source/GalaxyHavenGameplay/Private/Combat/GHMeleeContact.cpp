@@ -2,29 +2,46 @@
 #include "Combat/GHHitProfile.h"
 #include "Action/GHActions.h"
 #include "Combat/GHTrainingBeast.h"
+#include "Combat/GHWeaponProfiles.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
 #include <gametools/combat/hit_window.hpp>
 
-void FGHMeleeRules::Read(const UWorld* World, bool bSword)
+bool FGHMeleeShape::Matches(const AGHPlanetCharacter& Pawn) const
+{
+    return WeaponEntry == Pawn.Hands().HeldEntry() &&
+        Pawn.HeldItem() == (bSword ? EGHHeldItem::Sword : EGHHeldItem::Empty);
+}
+
+bool FGHMeleeRules::Read(const UWorld* World, GH::Pack::EEntry Entry)
 {
     using P = EGHParam;
+    const GH::Melee::FWeaponProfile* Profile = nullptr;
+    if (Entry != GH::Pack::EEntry::Empty)
+    {
+        const auto* Item = GH::Pack::FindItem(Entry);
+        if (!Item || Item->Hand != EGHHeldItem::Sword) return false;
+        Profile = GH::Melee::FindWeaponProfile(Item->Attack);
+        if (!Profile) return false;
+    }
     const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
     const auto V = [&](P Id) { return Store ? Store->Get(Id) : GH::Debug::Def(Id).Default; };
     Shape.Revision = Store ? Store->Revision(P::TapContactBeginMs) : 0;
-    Shape.bSword = bSword;
-    Shape.ReachCm = V(bSword ? P::SwordReachCm : P::FistReachCm);
-    Shape.HalfAngleDeg = V(bSword ? P::SwordHalfAngleDeg : P::FistHalfAngleDeg);
+    Shape.WeaponEntry = uint8(Entry);
+    Shape.bSword = Profile != nullptr;
+    Shape.ReachCm = Profile ? Profile->ReachCm.Get(V(P::SwordReachCm)) : V(P::FistReachCm);
+    Shape.HalfAngleDeg = Profile ? Profile->HalfAngleDeg.Get(V(P::SwordHalfAngleDeg)) : V(P::FistHalfAngleDeg);
     Shape.OriginHeightCm = V(P::OriginHeightCm);
     Shape.HeightToleranceCm = V(P::HeightToleranceCm);
     Shape.TrainingRadiusCm = V(P::TrainingRadiusCm);
     Shape.WildRadiusCm = V(P::WildRadiusCm);
 
-    const int32 Offset = bSword ? int32(V(P::SwordOffsetMs)) : 0;
+    const int32 Offset = Profile ? int32(Profile->OffsetMs.Get(V(P::SwordOffsetMs))) : 0;
     const auto Range = [&](P Begin, P End) { return FIntPoint(int32(V(Begin)) + Offset, int32(V(End)) + Offset); };
     Tap = Range(P::TapContactBeginMs, P::TapContactEndMs);
     Third = Range(P::ThirdContactBeginMs, P::ThirdContactEndMs);
@@ -37,6 +54,7 @@ void FGHMeleeRules::Read(const UWorld* World, bool bSword)
     Weak = {int32(V(P::WeakStaggerMs)), int32(V(P::WeakPushCm)), GuardMs, StepCm, false};
     Mid = {int32(V(P::MidStaggerMs)), int32(V(P::MidPushCm)), GuardMs, StepCm, false};
     Strong = {int32(V(P::StrongStaggerMs)), int32(V(P::StrongPushCm)), GuardMs, StepCm, true};
+    return true;
 }
 
 FIntPoint FGHMeleeRules::Window(uint8 Tier, uint8 Combo) const
@@ -79,7 +97,7 @@ namespace GH::Melee
         const FVector Up = (Center - Planet::HomeCenter).GetSafeNormal();
         const FVector Aim = Facing(Pawn, Up);
         FGHMeleeRules Rules;
-        Rules.Read(Pawn.GetWorld(), Pawn.HeldItem() == EGHHeldItem::Sword);
+        if (!Rules.Read(Pawn.GetWorld(), Pack::EEntry(Pawn.Hands().HeldEntry()))) return nullptr;
         const double Cos = FMath::Cos(FMath::DegreesToRadians(Rules.Shape.HalfAngleDeg));
         AGHWildBeast* Front = nullptr;
         AGHWildBeast* Rear = nullptr;
@@ -155,8 +173,7 @@ bool UGHActions::TryStartMelee(AGHBeast* Beast, EGHMotion Move)
     const auto& Rules = bExecutingQueued ? QueuedRules : PressRules;
     const bool bHeavy = Move == EGHMotion::Heavy;
     if (!Pawn.HasAuthority() || !Pawn.IsPlayerControlled() || bCommittingMelee || Active.Instance ||
-        Rules.Life != LifeId || !GH::Planet::CanMelee(Pawn.HeldItem()) ||
-        Rules.Melee.Shape.bSword != (Pawn.HeldItem() == EGHHeldItem::Sword) ||
+        Rules.Life != LifeId || !Rules.Melee.Shape.Matches(Pawn) ||
         !Allows(Move) || (Beast && (!Beast->Health() || !Beast->CanReach(Pawn)))) return false;
     const auto Frame = Next(Move);
     if (!Frame.OriginPress || Frame.BeginMs <= 0 || Frame.BeginMs >= Frame.EndMs || Frame.EndMs > Frame.DurationMs ||
@@ -208,7 +225,7 @@ void UGHActions::AdvanceMelee(int64 Time, bool bInterrupt)
     const auto& Frame = Authoritative;
     if (Active.Instance != Frame.Instance || LifeId != Active.Life || !Pawn.IsPlayerControlled() ||
         Pawn.Health() <= 0 || Pawn.Mount().IsMounted() || Pawn.GetTraversal() != EGHTraversal::None ||
-        !GH::Planet::CanMelee(Pawn.HeldItem()) || Active.Shape.bSword != (Pawn.HeldItem() == EGHHeldItem::Sword) ||
+        !Active.Shape.Matches(Pawn) ||
         !Beast || Beast->GetWorld() != GetWorld() || !Beast->Health() || Beast->Encounter() != Active.Encounter)
     {
         CancelMelee(EGHMissReason::Invalid);

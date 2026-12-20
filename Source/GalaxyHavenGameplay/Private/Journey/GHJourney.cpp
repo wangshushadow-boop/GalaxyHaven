@@ -84,6 +84,7 @@ int32 UGHJourney::SendIntent(EGHAction Action, int32 DefinitionId, int32 PressId
         }
         if (Action == EGHAction::Charge)
         {
+            Sent.PressEntry = Pawn->Hands().HeldEntry();
             ChargeRequest = Sent.Id;
             ChargeTarget = Target;
             ChargeEncounter = Target ? Target->Encounter() : 0;

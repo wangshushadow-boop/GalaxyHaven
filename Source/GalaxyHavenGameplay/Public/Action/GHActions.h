@@ -92,8 +92,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHActionFrame
     // 帧版本会随输入缓存更新。启动序号与来源按压只在真正换招时写入。
     UPROPERTY() int32 Instance = 0;
     UPROPERTY() int32 OriginPress = 0;
-    // 普通近战只复制本次出手的有效窗和切平面朝向。后续输入不得覆盖这些字段。
+    // 本次出手的物品身份、有效窗和切平面朝向不能被后续输入覆盖。
     UPROPERTY() uint8 Tier = 0;
+    UPROPERTY() uint8 WeaponEntry = 0;
     UPROPERTY() bool bSword = false;
     UPROPERTY() int32 BeginMs = 0;
     UPROPERTY() int32 EndMs = 0;
@@ -161,6 +162,7 @@ public:
     bool Press(int32 Id, AGHBeast* Beast);
     bool Release(int32 Id, int32 Encounter, AGHBeast* Beast);
     bool CancelPress(int32 Id);
+    void OnHeldChange();
     void CancelLocalMelee();
     void Commit(EGHMotion Move);
     void Clear();

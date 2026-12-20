@@ -180,7 +180,7 @@ void SGHPlanetView::DrawTarget(const FGeometry& Geo, FSlateWindowElementList& Ou
         if (BrushHit->Material < ResourceCount)
         {
             Text += TEXT("  ·  ");
-            Text += Resources[BrushHit->Material].Name;
+            Text += GH::Inventory::MaterialName(BrushHit->Material);
         }
         // 斜坡上的轮廓通常横向展开，给落点和地形边界留出观察空间。
         const double Depth = FVector::Dist(Camera->GetActorLocation(),BrushHit->ImpactPoint);

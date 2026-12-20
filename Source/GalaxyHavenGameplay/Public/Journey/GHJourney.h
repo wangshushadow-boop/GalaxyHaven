@@ -4,6 +4,7 @@
 #include "Components/ActorComponent.h"
 #include "GameFramework/Actor.h"
 #include "Action/GHActions.h"
+#include "Inventory/GHBagSlots.h"
 #include "GHJourney.generated.h"
 
 class AGHTrainingBeast;
@@ -125,6 +126,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHJourneyRequest
     UPROPERTY() int32 Building = 0;
     UPROPERTY() int32 Encounter = 0;
     UPROPERTY() int32 ChargeId = 0;
+    // 按下和换装来自不同可靠通道，不能用后到的请求触发另一件装备。
+    UPROPERTY() uint8 PressEntry = uint8(GH::Pack::EEntry::Empty);
     // 只提交目标与生命代次，服务端复核双方身份、距离和遮挡。
     UPROPERTY() TObjectPtr<AGHPlanetCharacter> Fighter;
     UPROPERTY() TObjectPtr<AGHTrainingBeast> TrainingTarget;

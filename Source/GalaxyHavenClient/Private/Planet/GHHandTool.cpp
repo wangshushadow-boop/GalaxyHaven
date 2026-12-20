@@ -1,5 +1,7 @@
 #include "Planet/GHExplorerSuit.h"
 #include "Combat/GHArrow.h"
+#include "Inventory/GHItemCatalog.h"
+#include "Inventory/GHItemProfiles.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -233,11 +235,6 @@ namespace GH::Planet
     static const FWeaponPart ArrowPart = {
         EGHHeldItem::Bow,TEXT("NockedArrow"),TEXT("SM_Arrow_A"),NAME_None,TEXT("T_Arrow_A")
     };
-    static const FWeaponPart WeaponParts[] = {
-        {EGHHeldItem::Sword,TEXT("KnightSword"),TEXT("SM_Knightly_Sword_A"),TEXT("hand_r"),TEXT("T_Knightly_Sword_A_M_Knightly_Sword")},
-        {EGHHeldItem::Bow,TEXT("LongBow"),TEXT("SM_Bow_C"),TEXT("hand_l"),TEXT("T_Bow_C")},
-        ArrowPart
-    };
 
     // 飞箭与手上搭的箭使用同一套模型和材质。游戏逻辑只复制箭头及弹道。
     static UMeshComponent* MakeWeapon(AActor& Character, USceneComponent* Body, const FWeaponPart& Part)
@@ -280,20 +277,45 @@ namespace GH::Planet
     static void ShowWeapon(AGHPlanetCharacter& Character, EGHHeldItem Item)
     {
         auto* Body = Character.GetMesh();
-        for (const auto& Part : WeaponParts)
+        const auto* Definition = Pack::FindItem(Pack::EEntry(Character.Hands().HeldEntry()));
+        const auto* Visual = Definition ? Pack::FindWeaponVisual(Definition->Visual) : nullptr;
+        // 骨骼和组件标签沿用原动作约定。换同类武器时按外观键更新模型。
+        for (const auto Kind : {EGHHeldItem::Sword, EGHHeldItem::Bow})
         {
-            auto* Model = Character.FindComponentByTag<UMeshComponent>(Part.Tag);
-            const bool bActive = Item == Part.Kind;
-            if (!Model && bActive)
+            const bool bSword = Kind == EGHHeldItem::Sword;
+            const TCHAR* Tag = bSword ? TEXT("KnightSword") : TEXT("LongBow");
+            auto* Model = Character.FindComponentByTag<UMeshComponent>(Tag);
+            const bool bActive = Item == Kind && Visual && Visual->Hand == Kind;
+            if (bActive)
             {
-                Model = MakeWeapon(Character,Body,Part);
-                if (!Part.Socket.IsNone()) Model->SetRelativeTransform(FExplorerSuit::Grip(Item));
+                const FName VisualTag(*FString::Printf(TEXT("WeaponVisual_%s"), *Visual->Key.ToString()));
+                if (Model && !Model->ComponentHasTag(VisualTag))
+                {
+                    Model->DestroyComponent();
+                    Model = nullptr;
+                }
+                if (!Model)
+                {
+                    const FName Socket = bSword ? TEXT("hand_r") : TEXT("hand_l");
+                    Model = MakeWeapon(Character, Body, {Kind, Tag, *Visual->Mesh, Socket, *Visual->Texture});
+                    Model->ComponentTags.Add(VisualTag);
+                    auto Grip = FExplorerSuit::Grip(Item);
+                    Grip.MultiplyScale3D(FVector(Visual->Scale));
+                    Model->SetRelativeTransform(Grip);
+                }
             }
             if (Model)
             {
                 Model->SetHiddenInGame(Body->bHiddenInGame);
-                Model->SetVisibility(bActive && !Part.Socket.IsNone());
+                Model->SetVisibility(bActive);
             }
+        }
+        auto* Arrow = Character.FindComponentByTag<UMeshComponent>(ArrowPart.Tag);
+        if (!Arrow && Item == EGHHeldItem::Bow) Arrow = MakeWeapon(Character, Body, ArrowPart);
+        if (Arrow)
+        {
+            Arrow->SetHiddenInGame(Body->bHiddenInGame);
+            Arrow->SetVisibility(false);
         }
 
         for (const FName Tag : {FName(TEXT("UpperString")),FName(TEXT("LowerString"))})

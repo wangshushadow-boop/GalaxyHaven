@@ -1,11 +1,10 @@
 #pragma once
 
-#include "Inventory/GHBagSlots.h"
-#include "Planet/GHEquipment.h"
+#include "Inventory/GHItemCatalog.h"
 
 namespace GH::Pack
 {
-    // 按手持枚举排列，背包保留既有编号。客户端点选和服务端查验共用同一张表。
+    // 旧快捷键取行为对应的默认条目。相同行为的变体使用背包中的实际编号。
     inline constexpr EEntry HandEntries[] = {
         EEntry::Empty, EEntry::Dig, EEntry::Fill, EEntry::Tunnel, EEntry::Gun, EEntry::Sword, EEntry::Bow
     };
@@ -18,8 +17,7 @@ namespace GH::Pack
 
     inline EGHHeldItem HandItem(EEntry Entry)
     {
-        for (int32 I = 1; I < UE_ARRAY_COUNT(HandEntries); ++I)
-            if (HandEntries[I] == Entry) return EGHHeldItem(I);
-        return EGHHeldItem::Empty;
+        const auto* Item = FindItem(Entry);
+        return Item ? Item->Hand : EGHHeldItem::Empty;
     }
 }

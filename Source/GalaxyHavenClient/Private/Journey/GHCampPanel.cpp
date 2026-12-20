@@ -204,7 +204,7 @@ namespace GH::Camp
         {
             // 主行按实际结算材料和方向展示，自定义名称不能代替报价。
             const FString Trade = FString::Printf(TEXT("%s%s"), Offer->Quantity > 0 ? TEXT("买入") : TEXT("出售"),
-                Inventory::Resources[Offer->Item].Name);
+                GH::Inventory::MaterialName(Offer->Item));
             FString Text = FString::Printf(TEXT("%s ×%d   %s%lld 星币"),
                 *Trade, FMath::Abs(Offer->Quantity), Offer->Coins > 0 ? TEXT("+") : TEXT(""), Offer->Coins);
             if (Entry.Label != Trade) Text += TEXT("\n") + Entry.Label;
@@ -214,7 +214,7 @@ namespace GH::Camp
         for (const auto& Cost : Entry.Inputs)
         {
             if (!Inputs.IsEmpty()) Inputs += TEXT(" + ");
-            Inputs += FString::Printf(TEXT("%d %s"), Cost.Quantity.Get(World), Inventory::Resources[Cost.Item].Name);
+            Inputs += FString::Printf(TEXT("%d %s"), Cost.Quantity.Get(World), GH::Inventory::MaterialName(Cost.Item));
         }
         if (Entry.Kind == EGHJourneyKind::Work)
             return FText::FromString(FString::Printf(TEXT("%s   %s → %d 木板   %g 秒"),

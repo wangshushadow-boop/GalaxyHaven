@@ -2,12 +2,14 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Combat/GHTrainingBeast.h"
+#include "Combat/GHWeaponProfiles.h"
 #include "Components/BoxComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
 #include "Misc/ScopeExit.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -28,10 +30,28 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     if (!TestNotNull(TEXT("需要专用服世界"), World)) return false;
 
     using namespace GH::Melee;
+    using GH::Pack::EEntry;
     using R = EGHMissReason;
+    FWeaponProfiles Profiles;
+    const auto Build = [&](TArray<FString> Rows) { return BuildWeaponProfiles(Rows, Profiles); };
+    if (!TestTrue(TEXT("攻击几何和接触偏移接受边界值及对应调参键"),
+        Build({TEXT("Short|30|5|-80"), TEXT("Long|280|85|130"),
+            TEXT("Standard|Melee.SwordReachCm|Melee.SwordHalfAngleDeg|Melee.SwordOffsetMs")}).IsEmpty()))
+        return false;
+    const int32 Version = Profiles.Version;
+    for (const TCHAR* Invalid : {TEXT("Short|160|36|20"), TEXT("Other|Melee.FistReachCm|55|10"),
+        TEXT("Other|281|55|10"), TEXT("Other|160|-1|10"), TEXT("Other|160|55|0.5"),
+        TEXT("Other|160|55|131"), TEXT("Other|160|55|"), TEXT("Other|160|55|5|")})
+    {
+        TestTrue(TEXT("重复、越界和错误参数绑定不覆盖有效攻击表"),
+            !Build({TEXT("Short|150|40|20"), Invalid}).IsEmpty() &&
+            Profiles.Version == Version && Profiles.Rows.Num() == 3);
+    }
     FGHMeleeRules Fist, Sword;
-    Fist.Read(World, false);
-    Sword.Read(World, true);
+    if (!TestTrue(TEXT("默认拳剑读取配置，未登记的攻击不可用"),
+        Fist.Read(World, EEntry::Empty) && Sword.Read(World, EEntry::Sword) &&
+        !HasWeaponProfile(TEXT("UnknownProfile")) && Sword.Shape.HalfAngleDeg == 55. &&
+        Sword.Window(0, 1) == FIntPoint(90, 145))) return false;
     TestTrue(TEXT("五种接触窗口和三档打断资格"),
         Fist.Window(0, 1) == FIntPoint(90, 145) && Fist.Window(0, 2) == Fist.Window(0, 1) &&
         Fist.Window(0, 3) == FIntPoint(115, 170) && Fist.Window(1, 0) == FIntPoint(135, 210) &&
@@ -167,8 +187,41 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         Moves.AuthorityFrame().bSword && Left->Hands().SetHeld(EGHHeldItem::Empty))) return false;
     Moves.AdvanceMelee(Time + 200);
     TestTrue(TEXT("武器变化废弃原攻击且不改变背包"), Training->Health() == 120 &&
-        !Moves.Active.Instance && Bag->GetSnapshot().Revision == InventoryRevision);
+        !Moves.Active.Instance && Moves.ImpactSequence == 8 && Bag->GetSnapshot().Revision == InventoryRevision);
 
+    if (FParse::Param(FCommandLine::Get(), TEXT("GHItemVariantTest")))
+    {
+        constexpr uint8 Variant = 128;
+        auto& Hands = Left->Hands();
+        Moves.Clear();
+        if (!TestTrue(TEXT("原剑按压后切换同类变体"), Hands.SetHeld(EGHHeldItem::Sword) &&
+            Moves.Press(40, Training) && Hands.SetHeldEntry(Variant) &&
+            Hands.HeldItem() == EGHHeldItem::Sword && Hands.HeldEntry() == Variant &&
+            !Moves.AuthorityFrame().PressId)) return false;
+        TestTrue(TEXT("头盔不能占用手持位"), !Hands.SetHeldEntry(uint8(EEntry::Helmet)) &&
+            Hands.HeldEntry() == Variant && Bag->GetSnapshot().Revision == InventoryRevision);
+        if (!TestTrue(TEXT("旧剑松键不能消耗新按压"), Moves.Press(41, Training) &&
+            !Moves.Release(40, Training->Encounter(), Training) && Moves.AuthorityFrame().PressId == 41 &&
+            Moves.Release(41, Training->Encounter(), Training))) return false;
+        const auto& Frame = Moves.AuthorityFrame();
+        TestTrue(TEXT("变体轻击按配置锁定攻击身份、形状和窗口"), Frame.WeaponEntry == Variant &&
+            Frame.Combo == 1 && Frame.BeginMs == 110 && Frame.EndMs == 165 &&
+            Moves.Active.Shape.ReachCm == 150. && Moves.Active.Shape.HalfAngleDeg == 40.);
+        // 权威侧强制换装，模拟两次接触更新之间又切回同一把剑。
+        if (!TestTrue(TEXT("变体前摇时切回原剑再换回变体"), Hands.SetHeld(EGHHeldItem::Sword) &&
+            Hands.SetHeldEntry(Variant))) return false;
+        Moves.AdvanceMelee(Time + 150);
+        TestTrue(TEXT("同类换装使旧攻击失效且不重写快照"), Training->Health() == 120 &&
+            !Moves.Active.Instance && Moves.ImpactSequence == 9 && Frame.WeaponEntry == Variant && Frame.BeginMs == 110);
+        Moves.Authoritative.StartedMs = Time - 470;
+        TestTrue(TEXT("新剑不沿用旧剑连段和窗口"), Hands.SetHeld(EGHHeldItem::Sword) && Moves.Press(42, nullptr) &&
+            Moves.Release(42, 0, nullptr) && Frame.Combo == 1 && Frame.BeginMs == 90 &&
+            Frame.WeaponEntry == uint8(EEntry::Sword));
+        Moves.Clear();
+        Hands.SetHeld(EGHHeldItem::Empty);
+    }
+
+    const int64 ImpactsBeforeDeath = Moves.ImpactSequence;
     int32 Deaths = 0, Contributions = 0;
     const auto Handle = AGHTrainingBeast::Defeated.AddLambda([&](AGHTrainingBeast& Target,
         const TArray<AGHPlanetCharacter*>& Participants)
@@ -190,7 +243,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         Moves.AdvanceMelee(Time + 250);
     }
     TestTrue(TEXT("击败广播重入不重复应用，不复活旧动作"), Deaths == 1 && Contributions == 1 &&
-        Training->Health() == 0 && Moves.ImpactSequence == 10 && Moves.Current() == EGHMotion::Idle &&
+        Training->Health() == 0 && Moves.ImpactSequence == ImpactsBeforeDeath + 2 && Moves.Current() == EGHMotion::Idle &&
         !Moves.Active.Instance && !Moves.IsComponentTickEnabled());
     return true;
 }

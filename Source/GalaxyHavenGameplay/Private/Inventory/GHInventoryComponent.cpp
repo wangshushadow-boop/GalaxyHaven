@@ -281,7 +281,7 @@ void UGHInventoryComponent::ClientTransferResult_Implementation(uint8 Item, int3
 {
     using namespace GH::Inventory;
     TransferFeedback = Moved && Item < ResourceCount ?
-        FText::FromString(FString::Printf(TEXT("已转移 %d 份%s"), Moved, Resources[Item].Name)) :
+        FText::FromString(FString::Printf(TEXT("已转移 %d 份%s"), Moved, GH::Inventory::MaterialName(Item))) :
         NSLOCTEXT("GHInventory", "Stale", "库存已变化，请重试");
     ConfirmedRevision = ServerRevision;
     bPending = false;

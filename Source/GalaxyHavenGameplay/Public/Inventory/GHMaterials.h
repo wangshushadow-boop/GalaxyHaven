@@ -27,4 +27,6 @@ namespace GH::Inventory
         {TEXT("砖块"), 2048, 64}
     };
     static_assert(UE_ARRAY_COUNT(Resources) == ResourceCount);
+
+    GALAXYHAVENGAMEPLAY_API const TCHAR* MaterialName(int32 Index);
 }

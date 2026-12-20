@@ -143,12 +143,12 @@ void SGHPlanetView::AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBu
         BrushHint = LOCTEXT("SingleShot","左键单发试射，击穿后可瞄准后方");
     else if (Mode == ETool::Repair)
         BrushHint = FText::Format(LOCTEXT("Repair","左键修复，消耗 1 份{0}"),
-            FText::FromString(GH::Inventory::Resources[Block::Resource(Block::MatAt(Plan.Cells, 0))].Name));
+            FText::FromString(GH::Inventory::MaterialName(Block::Resource(Block::MatAt(Plan.Cells, 0)))));
     else if (Mode == ETool::Erase)
         BrushHint = FText::Format(LOCTEXT("Erase","拆除 {0} 格  ·  不返还材料"), Plan.Cells.Num()/2);
     else
         BrushHint = FText::Format(LOCTEXT("Cost","{0} {1}  ·  {2}"),
-            FText::FromString(GH::Inventory::Resources[Block::Resource(Request.BlockMaterial)].Name), Plan.Cells.Num()/2,
+            FText::FromString(GH::Inventory::MaterialName(Block::Resource(Request.BlockMaterial))), Plan.Cells.Num()/2,
             Mode == ETool::Line ? LOCTEXT("Line","沿轴拖动，松开铺设") :
             Mode == ETool::Fill ? LOCTEXT("Fill","拖到对角，松开填充") :
             Mode == ETool::Replace ? LOCTEXT("Replace","替换材质，旧料不返还") : LOCTEXT("Place","左键放置"));

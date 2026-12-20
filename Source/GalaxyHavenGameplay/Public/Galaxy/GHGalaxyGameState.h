@@ -183,6 +183,7 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     const FGHGalaxyChart& GetChart() const { return Chart; }
     const FGHJourneyCatalog& GetJourneyCatalog() const { return JourneyCatalog; }
+    int32 GetItemCatalogVersion() const { return ItemCatalogVersion; }
     const TOptional<FGHChartPlanet>& GetLocalHome() const { return LocalHome; }
     TSharedPtr<const GH::Planet::FHomeTerrain> GetHomeTerrain() const { return HomeTerrain; }
     const TArray<GH::Building::FPiece>& GetHomePieces() const { return HomePieces; }
@@ -294,4 +295,7 @@ private:
     FGHGalaxyChart Chart;
     UPROPERTY(Replicated)
     FGHJourneyCatalog JourneyCatalog;
+    // 两端以同一份物品和资源配置解释背包编号。版本不同不得预测或提交换装。
+    UPROPERTY(Replicated)
+    int32 ItemCatalogVersion = 0;
 };
