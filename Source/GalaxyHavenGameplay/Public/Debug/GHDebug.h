@@ -85,6 +85,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHDebugSnapshot
     UPROPERTY() TArray<FGHDebugChange> Values;
     UPROPERTY() TArray<int32> Revisions;
     UPROPERTY() TArray<double> Baselines;
+    // 只传服务端实际采用的共享 INI 键，本机设置和文件内容留在各端。
+    UPROPERTY() TArray<uint16> ProjectKeys;
+    UPROPERTY() bool bPractice = false;
 };
 
 // 仅保存本世界的数值。每个参数的 Revision 为其所属领域的版本。
@@ -102,6 +105,8 @@ public:
     double Baseline(EGHParam Id) const { return Defaults[uint16(Id)]; }
     int32 Revision(EGHParam Id) const { return Revisions[uint16(Id)]; }
     bool HasOverride(EGHParam Id) const { return Overridden[uint16(Id)]; }
+    bool UsesProjectFile(EGHParam Id) const { return FromProject[uint16(Id)]; }
+    bool PracticeEnabled() const { return bPractice; }
     template<class T> T Configured(EGHParam Id, T Fallback) const
     {
         const auto* Value = Project.Find(Id);
@@ -131,6 +136,8 @@ private:
     TArray<double> Defaults, Values;
     TArray<int32> Revisions;
     TBitArray<> Overridden;
+    TBitArray<> FromProject;
+    bool bPractice = false;
 };
 
 UCLASS()

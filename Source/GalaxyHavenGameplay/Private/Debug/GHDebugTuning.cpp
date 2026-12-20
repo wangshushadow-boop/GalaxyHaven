@@ -1,5 +1,6 @@
 #include "Debug/GHDebug.h"
 #include "Action/GHActions.h"
+#include "Combat/GHTrainingRules.h"
 #include "Data/GHDataTables.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -76,18 +77,22 @@ void UGHDebugTuning::Initialize(FSubsystemCollectionBase& Collection)
     Values = Defaults;
     Revisions.Init(0, Values.Num());
     Overridden.Init(false, Values.Num());
+    FromProject.Init(false, Values.Num());
+    bPractice = UGHTrainingRules::PracticeEnabled();
     GH::Melee::SetBaselines(*this);
     if (const FString Error = LoadProject(); !Error.IsEmpty())
     {
         bLoadFailed = true;
         UE_LOG(LogTemp, Warning, TEXT("DefaultTuning.ini 无效，整份忽略。%s"), *Error);
     }
+    for (const auto& Pair : Project) FromProject[uint16(Pair.Key)] = true;
 }
 
 void UGHDebugTuning::SetBaseline(EGHParam Id, double Value)
 {
     if (Id >= EGHParam::Count || GH::Debug::Def(Id).Business() || !FMath::IsFinite(Value)) return;
     const int32 Index = uint16(Id);
+    if (Defaults[Index] != Value) FromProject[Index] = false;
     Defaults[Index] = Value;
     if (!Overridden[Index] && Values[Index] != Value)
     {
@@ -209,6 +214,7 @@ FGHDebugSnapshot UGHDebugTuning::Snapshot(int32 Session) const
     FGHDebugSnapshot State;
     State.Schema = GH::Debug::Schema();
     State.Session = Session;
+    State.bPractice = bPractice;
     State.Baselines.SetNumZeroed(Values.Num());
     State.Revisions.SetNumZeroed(Values.Num());
     for (const auto& Item : GH::Debug::Definitions())
@@ -217,6 +223,7 @@ FGHDebugSnapshot UGHDebugTuning::Snapshot(int32 Session) const
         const int32 Index = uint16(Item.Id);
         State.Baselines[Index] = Defaults[Index];
         State.Revisions[Index] = Revisions[Index];
+        if (FromProject[Index]) State.ProjectKeys.Add(uint16(Index));
         State.Values.Emplace(Item.Id, Values[Index], !Overridden[Index]);
     }
     return State;
@@ -237,7 +244,16 @@ bool UGHDebugTuning::Receive(const FGHDebugSnapshot& State)
     for (const auto& Item : GH::Debug::Definitions())
         if (!Item.Local() && !Seen[uint16(Item.Id)]) return false;
 
+    TBitArray<> Sources(false, Values.Num());
+    for (const uint16 Index : State.ProjectKeys)
+    {
+        if (!Seen.IsValidIndex(Index) || !Seen[Index] || Sources[Index] ||
+            !GH::Debug::Persistent(EGHParam(Index))) return false;
+        Sources[Index] = true;
+    }
+
     // 回执与全量同步的顺序不固定。先写入所有较新的领域，再通知观察者。
+    bPractice = State.bPractice;
     TArray<EGHParam> Dirty;
     for (const auto& Entry : State.Values)
     {
@@ -247,6 +263,7 @@ bool UGHDebugTuning::Receive(const FGHDebugSnapshot& State)
             Dirty.Add(Entry.Id());
         Revisions[Index] = State.Revisions[Index];
         Defaults[Index] = State.Baselines[Index];
+        FromProject[Index] = Sources[Index];
         Values[Index] = Entry.Value;
         Overridden[Index] = !Entry.Reset;
     }

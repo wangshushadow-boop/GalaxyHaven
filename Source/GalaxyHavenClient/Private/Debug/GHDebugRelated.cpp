@@ -50,7 +50,7 @@ namespace GH::Debug
         }
         else if (Domain==TEXT("Combat"))
         {
-            Model.Title=TEXT("双段攻击  ·  命中窗口");
+            Model.Title=TEXT("练习专用  ·  双段攻击命中窗口");
             Model.Keys={P::MultiHitDurationMs,P::FirstStartMs,P::FirstEndMs,P::SecondStartMs,P::SecondEndMs,P::MultiHitEvadeMs};
             const double Duration=V(P::MultiHitDurationMs), A=V(P::FirstStartMs), B=V(P::FirstEndMs);
             const double C=V(P::SecondStartMs), D=V(P::SecondEndMs);
@@ -223,7 +223,7 @@ namespace GH::Debug
             ];
         }
         auto Box=SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Text(FText::FromString(Description.Title+TEXT("     /     调整后自动生效")))]
+            + SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Text(FText::FromString(Description.Title+TEXT("     /     生效条件见下方各项")))]
             + SVerticalBox::Slot().AutoHeight()[Fields];
         if (Domain==TEXT("Combat") || Domain==TEXT("Movement") || Domain==TEXT("Melee"))
             Box->AddSlot().AutoHeight()[SNew(SCurve,Model)];

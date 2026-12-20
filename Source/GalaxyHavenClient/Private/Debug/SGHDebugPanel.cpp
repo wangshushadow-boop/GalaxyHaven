@@ -5,6 +5,8 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "Settings/GHPlayerSettings.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
@@ -44,6 +46,7 @@ namespace GH::Debug
             {TEXT("BuildInput"),TEXT("连放输入")}, {TEXT("Crafting"),TEXT("生产")},
             {TEXT("Dash"),TEXT("疾步")}, {TEXT("Harvest"),TEXT("采集")},
             {TEXT("Loot"),TEXT("掉落")}, {TEXT("Melee"),TEXT("近战")}, {TEXT("Archery"),TEXT("弓箭")},
+            {TEXT("Firearms"),TEXT("枪械")},
             {TEXT("Physics"),TEXT("物理")}, {TEXT("Quest"),TEXT("任务")},
             {TEXT("Training"),TEXT("训练兽")}, {TEXT("Vitals"),TEXT("角色属性")}
         };
@@ -56,10 +59,60 @@ namespace GH::Debug
         return FString::Printf(TEXT("%.10g"),Value);
     }
 
-    static const TCHAR* SourceLabel(const FDef& D)
+    static const TCHAR* SourceLabel(const FDef& D, const UGHDebugTuning& Store)
     {
         if (D.Business()) return TEXT("业务 CSV");
-        return Persistent(D.Id) ? TEXT("项目设置") : TEXT("仅本局");
+        if (Store.UsesProjectFile(D.Id)) return TEXT("项目设置 INI");
+        if (!FCString::Strcmp(D.Policy,TEXT("新世界"))) return TEXT("开服星图");
+        if (!FCString::Strcmp(D.Domain,TEXT("Network"))) return TEXT("引擎启动值");
+        if (D.Local() && Store.Baseline(D.Id) != D.Setting.GetValue()) return TEXT("本机控制台");
+        return TEXT("UE 配置");
+    }
+
+    static bool PracticeOnly(const FDef& D)
+    {
+        // 持剑格挡也读取 Guard 的时长、角度、减免等，不能将整个战斗域列为练习专用。
+        return D.Id == P::ArmorDefense || D.Id == P::InitialPoise || D.Id == P::PoiseDamage ||
+               FStringView(D.Key).StartsWith(TEXT("Combat.MultiHit."));
+    }
+
+    static FString ScopeAndTiming(const FDef& D, const UGHDebugTuning& Store)
+    {
+        if (D.Local()) return TEXT("本机 · 下次使用");
+        const TCHAR* Scope = TEXT("全服");
+        const TCHAR* Timing = D.Policy;
+        if (PracticeOnly(D))
+        {
+            Scope = Store.PracticeEnabled() ? TEXT("全服 · 仅练习（已开启）") : TEXT("仅练习（本服未开启）");
+            if (D.Id == P::ArmorDefense) Timing = TEXT("穿护甲时 · 下次训练兽反击预警");
+        }
+        else if (D.Id == P::TrainingRangeCm || D.Id == P::CounterPower || !FCString::Strcmp(D.Domain,TEXT("Training")))
+            Scope = TEXT("全服 · 训练兽");
+        else if (!FCString::Strcmp(D.Domain,TEXT("Wildlife"))) Scope = TEXT("全服 · 野兽");
+        else if (!FCString::Strcmp(D.Domain,TEXT("Vitals")) || !FCString::Strcmp(D.Domain,TEXT("Movement")))
+            Scope = TEXT("全服 · 角色");
+        else if (D.Id == P::StoneMaxHP || D.Id == P::WoodMaxHP) Scope = TEXT("全服 · 仅积木");
+        else if (!FCString::Strcmp(D.Policy,TEXT("新世界"))) Timing = TEXT("保存后下次开服");
+        return FString::Printf(TEXT("%s · %s"), Scope, Timing);
+    }
+
+    // 个人选项与单角色指令叠加在调参值上。只能提示其实际值，不能把它写回参数。
+    static FString IndividualValue(const FDef& D, const UGHDebugComponent* Service)
+    {
+        if (!Service) return {};
+        if (D.Id == P::Sprint)
+        {
+            const auto* PC = Cast<APlayerController>(Service->GetOwner());
+            const auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
+            if (Pawn && Pawn->DebugSprint() > 0.f)
+                return TEXT("   当前角色指令优先 ") + Number(Pawn->DebugSprint());
+        }
+        if (D.Local())
+            if (const auto* Settings = UGHPlayerSettings::For(Service->GetWorld()))
+                for (const auto& Option : Options::Registry())
+                    if (Option.Source == D.Id && Settings->Modified(Option.Id))
+                        return TEXT("   个人偏好优先 ") + Number(Settings->Get(Option.Id));
+        return {};
     }
 }
 
@@ -93,7 +146,7 @@ void SGHDebugPanel::Construct(const FArguments&, UGHDebugComponent* Service, con
                 10, FLinearColor::White) ]
         ];
     }
-    Message = TEXT("调参自动生效。首端可保存项目设置。业务 CSV 的修改仅在本局生效。");
+    Message = TEXT("参数按各行标注的条件生效。首端可保存项目设置。业务 CSV 调参只在本局有效。");
     Parameters =
         SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor(FLinearColor(.018f,.027f,.042f)).Padding(13)
@@ -104,7 +157,7 @@ void SGHDebugPanel::Construct(const FArguments&, UGHDebugComponent* Service, con
                 SNew(SHorizontalBox)
                 + SHorizontalBox::Slot().FillWidth(1)
                 [
-                    SNew(SEditableTextBox).HintText(INVTEXT("搜索中文名、稳定键、分类、来源或生效时机"))
+                    SNew(SEditableTextBox).HintText(INVTEXT("搜索名称、稳定键、来源、适用模式或生效时机"))
                     .Text(FText::FromString(Search))
                     .OnTextChanged_Lambda([this](const FText& Text){
                         Search = Text.ToString();
@@ -290,7 +343,10 @@ bool SGHDebugPanel::Matches(const GH::Debug::FDef& D) const
         !(Category==TEXT("最近修改") && Recent.Contains(D.Key))) return false;
     return Search.IsEmpty() || FString(D.Key).Contains(Search) || FString(D.Label).Contains(Search) ||
         GH::Debug::GroupLabel(D.Domain).Contains(Search) || FString(D.Policy).Contains(Search) ||
-        FString(GH::Debug::SourceLabel(D)).Contains(Search);
+        (Tuning.IsValid() && (FString(GH::Debug::SourceLabel(D,*Tuning.Get())).Contains(Search) ||
+            GH::Debug::ScopeAndTiming(D,*Tuning.Get()).Contains(Search) ||
+            GH::Debug::IndividualValue(D, Component.Get()).Contains(Search))) ||
+        (D.Business() && FString(TEXT("GameData/Tuning/Business.csv")).Contains(Search));
 }
 
 void SGHDebugPanel::RefreshRows()
@@ -334,6 +390,21 @@ void SGHDebugPanel::RefreshRows()
         Rows->AddSlot().AutoHeight()[Label(Category == TEXT("★") ? TEXT("点参数左侧的星标加入收藏。游戏中可用快捷键微调首项。") : TEXT("当前筛选下没有参数"))];
 }
 
+FText SGHDebugPanel::ParameterInfo(EGHParam Id) const
+{
+    using namespace GH::Debug;
+    const auto* Store = Tuning.Get();
+    if (!Store) return FText::GetEmpty();
+    const auto& D = Def(Id);
+    const bool bNextWorld = !FCString::Strcmp(D.Policy,TEXT("新世界"));
+    const TCHAR* Kind = bNextWorld ? TEXT("候选") : Store->HasOverride(Id) ? TEXT("本局覆盖") : TEXT("本局");
+    FString Info = FString::Printf(TEXT("%s %s   %s基线 %s   v%d"), Kind, *Number(Store->Get(Id)),
+        SourceLabel(D,*Store), *Number(Store->Baseline(Id)), Store->Revision(Id));
+    if (Store->SavedDefault(Id) != Store->Baseline(Id)) Info += TEXT("   已保存 ") + Number(Store->SavedDefault(Id));
+    Info += TEXT("\n") + ScopeAndTiming(D,*Store) + IndividualValue(D,Component.Get());
+    return FText::FromString(MoveTemp(Info));
+}
+
 TSharedRef<SWidget> SGHDebugPanel::MakeRow(EGHParam Id)
 {
     using namespace GH::Debug;
@@ -343,10 +414,14 @@ TSharedRef<SWidget> SGHDebugPanel::MakeRow(EGHParam Id)
         .ToolTipText_Lambda([this,D]
         {
             if (!Tuning.IsValid()) return FText::GetEmpty();
-            const auto* Origin = D.Business() ? TEXT("GameData/Tuning/Business.csv，调参仅本局有效") : SourceLabel(D);
-            return FText::FromString(FString::Printf(TEXT("%s  ·  %s\n%s  %s – %s %s   步长 %s\n%s   本局基线 %s\n%s，%s"),
+            FString Detail = D.Business() ? TEXT("GameData/Tuning/Business.csv · 只影响引用此键的记录，重启恢复表值") :
+                Persistent(D.Id) ? TEXT("项目设置可保存至 Config/DefaultTuning.ini") : TEXT("仅本局有效");
+            if (PracticeOnly(D)) Detail += TEXT("\n本机联机启动命令加 --training 开启练习。");
+            if (D.Id == P::ArmorDefense) Detail += TEXT("普通战斗和野兽攻击按常规护甲结算。");
+            if (D.Id == P::Sprint) Detail += TEXT("\n角色单独设置快跑速度后，清除角色指令才能跟随全服值。");
+            return FText::FromString(FString::Printf(TEXT("%s  ·  %s\n%s  %s – %s %s   步长 %s\n%s\n%s"),
                 D.Key, D.Domain, D.Integer ? TEXT("整数") : TEXT("数值"), *Number(D.Min), *Number(D.Max), D.Unit,
-                *Number(D.Step), Origin, *Number(Tuning->Baseline(D.Id)), D.Local() ? TEXT("本机") : TEXT("全服"), D.Policy));
+                *Number(D.Step), *ParameterInfo(D.Id).ToString(), *Detail));
         })
         .Visibility_Lambda([this,Id]
         {
@@ -374,17 +449,9 @@ TSharedRef<SWidget> SGHDebugPanel::MakeRow(EGHParam Id)
                 [ Label(D.Label,11,FLinearColor::White) ]
                 + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
                 [
-                    SNew(STextBlock).ColorAndOpacity(Muted)
-                    .Text_Lambda([this,D]
-                    {
-                        if (!Tuning.IsValid()) return FText::GetEmpty();
-                        if (!FCString::Strcmp(D.Policy,TEXT("新世界")))
-                            return FText::FromString(FString::Printf(TEXT("%s   本局 %s    下次开服 %s    v%d"),
-                                SourceLabel(D),*Number(Tuning->Baseline(D.Id)),*Number(Tuning->Get(D.Id)),Tuning->Revision(D.Id)));
-                        return FText::FromString(FString::Printf(TEXT("%s %s   %s %s   %s  v%d"),
-                            Tuning->Get(D.Id) != Tuning->SavedDefault(D.Id) ? TEXT("已改") : TEXT("本局"),
-                            *Number(Tuning->Get(D.Id)),SourceLabel(D),*Number(Tuning->SavedDefault(D.Id)),D.Policy,Tuning->Revision(D.Id)));
-                    })
+                    SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(Muted)
+                    .Font(FCoreStyle::GetDefaultFontStyle("Regular", 9))
+                    .Text_Lambda([this,Id]{ return ParameterInfo(Id); })
                 ]
             ]
             + SVerticalBox::Slot().AutoHeight().Padding(0,4,0,0)
@@ -585,7 +652,8 @@ void SGHDebugPanel::Received(const FGHDebugReply& Reply)
         const auto& Item = GH::Debug::Def(Draft[0].Id());
         const auto* State = !GH::Debug::Persistent(Item.Id) ? TEXT("仅本局有效") :
             Tuning->Get(Item.Id) != Tuning->SavedDefault(Item.Id) ? TEXT("已修改，尚未保存") : TEXT("已恢复默认值");
-        Message = FString::Printf(TEXT("%s  ·  %s  ·  %s    v%d"), Item.Label, State, Item.Policy, Reply.Revision);
+        Message = FString::Printf(TEXT("%s  ·  %s  ·  %s    v%d"), Item.Label, State,
+            *GH::Debug::ScopeAndTiming(Item,*Tuning.Get()), Reply.Revision);
         if (bAutoCommit)
         {
             Report += Message + TEXT("\n");

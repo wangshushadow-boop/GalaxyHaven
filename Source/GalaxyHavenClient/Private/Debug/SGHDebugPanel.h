@@ -26,6 +26,7 @@ public:
     void EditRelated(EGHParam Id, double Number);
     void Apply();
     FString Feedback() const { return Error.IsEmpty() ? Message : Error; }
+    FText ParameterInfo(EGHParam Id) const;
     bool Import(const FString& Json);
     FString Export(const FString& Name) const;
     void Undo(bool bRedo = false);

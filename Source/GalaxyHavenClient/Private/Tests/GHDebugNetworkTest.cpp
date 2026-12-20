@@ -57,6 +57,8 @@ namespace GH::DebugTests
         const auto* Store = World->GetSubsystem<UGHDebugTuning>();
         const auto* Inventory = PC.FindComponentByClass<UGHInventoryComponent>();
         if (!Store || !Inventory) return false;
+        if (!Store->UsesProjectFile(P::DecorTurn) || Store->UsesProjectFile(P::BuyMetalPrice) ||
+            Store->PracticeEnabled()) return false;
         int32 Checked = 0;
         for (const auto& D : Debug::Definitions())
         {
@@ -175,6 +177,16 @@ namespace GH::DebugTests
                         GEngine->GameViewport->GetWindow().ToSharedRef()));
                     Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::F10,FModifierKeysState(),0,false,0,0));
                     if (!Sub->GetPanel()) return Fail(TEXT("按 F10 未打开调参窗口"));
+                    const auto Info = [&Sub](P Id) { return Sub->GetPanel()->ParameterInfo(Id).ToString(); };
+                    if (!Info(P::DecorTurn).Contains(TEXT("项目设置 INI")) ||
+                        !Info(P::BuyMetalPrice).Contains(TEXT("业务 CSV")) ||
+                        !Info(P::BaseFov).Contains(TEXT("本机")) ||
+                        !Info(P::MoveWalk).Contains(TEXT("全服 · 角色")) ||
+                        !Info(P::NewDiameter).Contains(TEXT("下次开服")) ||
+                        !Info(P::ArmorDefense).Contains(TEXT("仅练习（本服未开启）")) ||
+                        !Info(P::Power).Contains(TEXT("仅练习")) ||
+                        Info(P::GuardCost).Contains(TEXT("仅练习")))
+                        return Fail(TEXT("F10 的来源、作用域、练习限制或生效时机不符"));
                     UE_LOG(LogTemp,Display,TEXT("DebugSave F10 opened writer=%d"),bWriter);
                     ++Phase;
                 }
@@ -234,6 +246,8 @@ namespace GH::DebugTests
                 else if (Phase==5)
                 {
                     if (Store->Get(Price.Id)!=NewPrice) return false;
+                    if (!Panel->ParameterInfo(Price.Id).ToString().Contains(TEXT("本局覆盖")))
+                        return Fail(TEXT("F10 未显示当前业务参数的临时覆盖"));
                     const auto Quote = Journey::Price(EGHAction::BuyMetal,World);
                     if (!Quote || Quote->Coins!=-int32(NewPrice)) return false;
                     Panel->Edit(P::NewDiameter,210);
@@ -374,7 +388,11 @@ namespace GH::DebugTests
                         {P::FoundationTurn,30},{P::WallTurn,180},{P::DecorTurn,45},{P::FenceTurn,60},
                         {P::PlateTurn,180},{P::PostTurn,180}});
                 if (Case == TEXT("DebugDomains")) { Id=P::BuyMetalPrice; Expected=18; Edits={{Id,Expected}}; }
-                if (Case == TEXT("DebugCombat")) { Id=P::Power; Expected=25; Edits={{Id,Expected}}; }
+                if (Case == TEXT("DebugCombat"))
+                {
+                    if (!Store->PracticeEnabled()) return Fail(TEXT("未同步专服开启的练习模式"));
+                    Id=P::Power; Expected=25; Edits={{Id,Expected}};
+                }
                 if (Case == TEXT("DebugMovement")) { Id=P::Sprint; Expected=760; Edits={{Id,Expected}}; }
                 if (bWriter)
                 {

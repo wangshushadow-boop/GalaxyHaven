@@ -646,6 +646,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugServer",
       "consumers": [
+        "GalaxyHavenClient/Private/Debug/SGHDebugPanel.cpp",
         "GalaxyHavenGameplay/Private/Building/GHBlockMaterial.cpp"
       ]
     },
@@ -659,6 +660,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugServer",
       "consumers": [
+        "GalaxyHavenClient/Private/Debug/SGHDebugPanel.cpp",
         "GalaxyHavenGameplay/Private/Building/GHBlockMaterial.cpp"
       ]
     },
@@ -798,6 +800,7 @@
       "definition": "GHParams.inl",
       "scenario": "DebugSprint",
       "consumers": [
+        "GalaxyHavenClient/Private/Debug/SGHDebugPanel.cpp",
         "GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp",
         "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp",
         "GalaxyHavenServer/Private/Debug/Commands/GHDebugCommands.cpp"
@@ -2151,6 +2154,7 @@
       "definition": "GHCombatParams.inl",
       "scenario": "DebugCombat",
       "consumers": [
+        "GalaxyHavenClient/Private/Debug/SGHDebugPanel.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
@@ -2164,6 +2168,7 @@
       "definition": "GHCombatParams.inl",
       "scenario": "DebugCombat",
       "consumers": [
+        "GalaxyHavenClient/Private/Debug/SGHDebugPanel.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
@@ -2177,6 +2182,7 @@
       "definition": "GHCombatParams.inl",
       "scenario": "DebugCombat",
       "consumers": [
+        "GalaxyHavenClient/Private/Debug/SGHDebugPanel.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
@@ -2192,6 +2198,7 @@
       "definition": "GHCombatParams.inl",
       "scenario": "DebugCombat",
       "consumers": [
+        "GalaxyHavenClient/Private/Debug/SGHDebugPanel.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
@@ -2206,6 +2213,7 @@
       "scenario": "DebugCombat",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp",
+        "GalaxyHavenClient/Private/Debug/SGHDebugPanel.cpp",
         "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp"
       ]
