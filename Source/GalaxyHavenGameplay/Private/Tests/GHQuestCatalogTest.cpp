@@ -41,6 +41,14 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
             Drop->Amount == (Ticket < 6 ? 1 : Ticket < 9 ? 2 : 3));
     }
     TestNull(TEXT("票号越界不发奖"), Table->Draw(10));
+    const auto* Wolf = Catalog.FindMonster(6101);
+    const auto* RockWolf = Catalog.FindMonster(6102);
+    if (!TestTrue(TEXT("按行为整理野兽目录，各自绑定属性和掉落表"), !Beast->bWild &&
+        Catalog.WildMonsterIds.Contains(6101) && Catalog.WildMonsterIds.Contains(6102) &&
+        !Catalog.WildMonsterIds.Contains(DefaultMonster) && Wolf && Wolf->bWild && Wolf->Health == 80 &&
+        Wolf->Power == 12 && Wolf->RespawnMs == 12000 && Wolf->TableId == 7101 &&
+        RockWolf && RockWolf->bWild && RockWolf->Health == 120 && RockWolf->Power == 16 &&
+        RockWolf->RespawnMs == 18000 && RockWolf->TableId == 7102)) return false;
     const int32 DefaultVersion = Catalog.Version;
     const int32 Expected = Catalog.Entries.Num() + 1;
     const int32 QuestCount = Rows.Quests.Num(), MonsterCount = Rows.Monsters.Num();
@@ -106,9 +114,18 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     Invalid(TEXT("Behavior"), [](auto& Bad){ Bad.Quests[0].Behavior = TEXT("Talk"); });
     Invalid(TEXT("MonsterId"), [](auto& Bad){ Bad.Quests.Last().MonsterId = 9999; });
     Invalid(TEXT("MonsterId"), [](auto& Bad){ Bad.Quests[0].MonsterId = 7001; });
+    Invalid(TEXT("MonsterId"), [](auto& Bad){ Bad.Quests[0].MonsterId = 6101; });
     Invalid(TEXT("Target"), [](auto& Bad){ Bad.Quests[0].Target = TEXT("0"); });
     Invalid(TEXT("Reward"), [](auto& Bad){ Bad.Quests[0].Reward = TEXT("Quest.QuestTarget"); });
-    Invalid(TEXT("Behavior"), [](auto& Bad){ Bad.Monsters[0].Behavior = TEXT("Wild"); });
+    Invalid(TEXT("Behavior"), [](auto& Bad){ Bad.Monsters[0].Behavior = TEXT("Unknown"); });
+    Invalid(TEXT("Health"), [](auto& Bad)
+    {
+        for (auto& Row : Bad.Monsters) if (Row.Id == 6101) Row.Health = TEXT("Training.MaxHealth");
+    });
+    Invalid(TEXT("Behavior"), [](auto& Bad)
+    {
+        Bad.Monsters.RemoveAll([](const auto& Row){ return Row.Behavior == TEXT("Wild"); });
+    });
     Invalid(TEXT("Health"), [](auto& Bad){ Bad.Monsters[0].Health = TEXT("0"); });
     Invalid(TEXT("Power"), [](auto& Bad){ Bad.Monsters[0].Power = TEXT("1.5"); });
     Invalid(TEXT("RespawnMs"), [](auto& Bad){ Bad.Monsters[0].RespawnMs = TEXT("99"); });
@@ -147,6 +164,12 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
         TestTrue(TEXT("旧单副本和常量定义保持原值"), Original.Target == 1 && Original.Reward == 100 &&
             Extra->Target == 1 && Extra->Reward == 137 && Monster->Health == 80 && Monster->Power == 5 &&
             Monster->RespawnMs == 8000);
+        TestTrue(TEXT("野外调参只更新绑定的同类定义"), Apply(P::WildHealth, 135) && Apply(P::WildPower, 22) &&
+            Apply(P::WildDown, 7000) && Catalog.CaptureValues(World) &&
+            Catalog.FindMonster(6101)->Health == 135 && Catalog.FindMonster(6101)->Power == 22 &&
+            Catalog.FindMonster(6101)->RespawnMs == 7000 && Catalog.FindMonster(6102)->Health == 120 &&
+            Catalog.FindMonster(6102)->Power == 16 && Catalog.FindMonster(6102)->RespawnMs == 18000 &&
+            Catalog.FindMonster(DefaultMonster)->Health == 140);
         const int32 Changed = Catalog.Version;
         TestTrue(TEXT("调权只改变相关表和目录的版本"), Apply(P::LootTwo, 0) && Catalog.CaptureValues(World) &&
             Catalog.Version != Changed && Catalog.FindTable(7001)->Version != TableVersion &&

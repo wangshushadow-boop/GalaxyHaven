@@ -34,6 +34,7 @@ private:
     UFUNCTION()
     void Stop(AActor* DestroyedScene);
     void Advance();
+    void OnDefeated(AGHWildBeast& Beast, AGHPlanetCharacter& Killer);
     bool Place(FWalker& Walker, int32 Index, const APawn* Near);
     bool Clear(const FVector& Point, const AGHWildBeast* Self, double Spacing) const;
     void Walk(FWalker& Walker);
@@ -45,6 +46,9 @@ private:
     TWeakObjectPtr<AGHHomeScene> Scene;
     FTimerHandle Timer;
     FRandomStream Random;
+    int32 FirstSpecies = 0;
+    int32 DefeatSerial = 0;
+    uint64 LootSeed = 0;
     TArray<FWalker> Herd;
     double Radius = 0.;
     bool bTrace = false;

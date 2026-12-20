@@ -65,3 +65,6 @@ LongPistolRangeCm,LongPistol.RangeCm,4500,长管手枪最大射程（cm）
 LongPistolRadiusCm,LongPistol.RadiusCm,52,长管手枪兽体命中半径（cm）
 LongPistolHeightCm,LongPistol.HeightCm,40,长管手枪发射点抬高（cm）
 LongPistolBackToleranceDeg,LongPistol.BackToleranceDeg,3,长管手枪步射后向容差（度）
+WildHealth,Wildlife.MaxHealth,80,绑定野兽在出生和复活时的生命上限
+WildPower,Wildlife.BitePower,12,绑定野兽预警时锁定的单次撕咬伤害
+WildDown,Wildlife.RespawnMs,12000,绑定野兽倒地后经过多久复活，单位毫秒

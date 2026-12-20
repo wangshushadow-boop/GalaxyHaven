@@ -5,6 +5,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Journey/GHJourneyService.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHHomeTerrain.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -50,10 +51,15 @@ void UGHWildlife::Start()
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     auto* Home = State ? State->GetHomeScene() : nullptr;
     if (!Home || !Home->IsReady() || Scene.IsValid()) return;
+    const int32 SpeciesCount = State->GetQuestCatalog().WildMonsterIds.Num();
+    if (!SpeciesCount) return;
     Scene = Home;
     Home->OnDestroyed.AddDynamic(this, &ThisClass::Stop);
     Radius = State->GetHomeTerrain()->Radius() * 100.;
     Random.Initialize(int32(FGuid::NewGuid().A));
+    const FGuid Seed = FGuid::NewGuid();
+    LootSeed = (uint64(Seed.A) << 32) | Seed.B;
+    FirstSpecies = Random.RandRange(0, SpeciesCount - 1);
     bTrace = FParse::Param(FCommandLine::Get(), TEXT("GHTraceWildlife"));
 #if WITH_DEV_AUTOMATION_TESTS
     // 固定靶场必须排除随机游荡的兽进入弹道或近战选敌范围。野外实战使用独立场景。
@@ -62,9 +68,26 @@ void UGHWildlife::Start()
     bFightTest = FParse::Param(FCommandLine::Get(), TEXT("GHWildCombatTest"));
     bArcheryTest = FParse::Param(FCommandLine::Get(), TEXT("GHWildArchery"));
     Warmup = 0;
-    if (bFightTest || bArcheryTest) Random.Initialize(426);
+    if (bFightTest || bArcheryTest)
+    {
+        FirstSpecies = 0;
+        Random.Initialize(426);
+    }
 #endif
     GetWorld()->GetTimerManager().SetTimer(Timer, this, &ThisClass::Advance, StepSeconds, true);
+}
+
+void UGHWildlife::OnDefeated(AGHWildBeast& Beast, AGHPlanetCharacter& Killer)
+{
+    const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    auto* PC = Killer.GetController();
+    auto* Session = PC ? PC->FindComponentByClass<UGHJourney>() : nullptr;
+    const auto* Identity = Killer.GetPlayerState();
+    if (!Game || !Identity || !Session || PC->GetPawn() != &Killer || DefeatSerial == MAX_int32) return;
+    // 各只野兽的生命代次会重复，按本世界内的击败次序分配独立票号。
+    if (FGHJourneyService::GrantDefeat(*Session, Game->GetQuestCatalog(), Beast.MonsterId(),
+        ++DefeatSerial, Identity->GetPlayerId(), LootSeed, true))
+        PC->ForceNetUpdate();
 }
 
 void UGHWildlife::Stop(AActor* DestroyedScene)
@@ -150,9 +173,17 @@ bool UGHWildlife::Place(FWalker& Walker, int32 Index, const APawn* Near)
         const auto Facing = FRotationMatrix::MakeFromZX(Up, Heading).Rotator();
         if (!Beast)
         {
-            Beast = World.SpawnActor<AGHWildBeast>(Point, Facing);
+            const auto* Game = World.GetGameState<AGHGalaxyGameState>();
+            if (!Game || Game->GetQuestCatalog().WildMonsterIds.IsEmpty()) return false;
+            const auto& Species = Game->GetQuestCatalog().WildMonsterIds;
+            const FTransform Transform(Facing, Point);
+            Beast = World.SpawnActorDeferred<AGHWildBeast>(AGHWildBeast::StaticClass(), Transform);
             if (!Beast) return false;
             Beast->Number = uint8(Index + 1);
+            Beast->DefinitionId = Species[(FirstSpecies + Index) % Species.Num()];
+            Beast->Defeated.BindUObject(this, &ThisClass::OnDefeated);
+            Beast->FinishSpawning(Transform);
+            if (!IsValid(Beast)) return false;
             Walker.Beast = Beast;
             Walker.Home = Point;
         }
@@ -161,8 +192,10 @@ bool UGHWildlife::Place(FWalker& Walker, int32 Index, const APawn* Near)
             Beast->SetActorLocationAndRotation(Point, Facing);
             if (!Beast->Health())
             {
+                const auto* Species = Beast->Definition();
+                if (!Species) return false;
                 ++Beast->Generation;
-                Beast->LifeHealth = int32(GH::Debug::Read(&World, EGHParam::WildHealth));
+                Beast->LifeHealth = Species->Health;
             }
             Beast->SetPhase(Phase::Roam);
         }

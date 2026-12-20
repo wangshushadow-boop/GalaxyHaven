@@ -49,6 +49,17 @@ namespace GH::WildlifeTests
             if (Seen.IsEmpty())
             {
                 if (Current.Num() < 10) return false;
+                TSet<int32> Species;
+                for (const auto& Pair : Current)
+                {
+                    const auto* Beast = Pair.Value.Get();
+                    const auto* Definition = Beast->Definition();
+                    if (!Definition) return false;
+                    if (!Definition->bWild || Definition->Health != Beast->HealthLimit())
+                        return Fail(TEXT("野兽的定义或初始生命与目录不符"));
+                    Species.Add(Beast->MonsterId());
+                }
+                if (!Species.Contains(6101) || !Species.Contains(6102)) return Fail(TEXT("缺少同一行为的另一种野兽"));
                 Seen = Current;
                 UE_LOG(LogTemp, Display, TEXT("NetworkWildlife ready count=%d"), Seen.Num());
             }

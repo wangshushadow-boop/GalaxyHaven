@@ -49,6 +49,37 @@ bool FGHQuestRewardsTest::RunTest(const FString&)
             TurnIn(Player) == R::Success && AcceptQuest(Player, Catalog.Find(5091)) == R::Already &&
             Player.ClaimedQuests.Num() == 2 && Player.Balance == 237);
     }
+    auto* Hunter = NewObject<UGHJourney>();
+    const auto& Loot = Hunter->State();
+    const auto Hunt = [&](int32 Id, int32 Serial)
+    {
+        return FGHJourneyService::GrantDefeat(*Hunter, Catalog, Id, Serial, 13, 2026, true);
+    };
+    TestTrue(TEXT("拒绝来源不明、角色无效、遭遇无效和行为不匹配的奖励"),
+        !Grant(6101, 3) && !Hunt(6001, 1) && !Hunt(0, 1) && !Hunt(6101, 0) &&
+        !FGHJourneyService::GrantDefeat(*Hunter, Catalog, 6101, 1, INDEX_NONE, 2026, true) &&
+        !Loot.PendingLoot && Loot.Revision == 1);
+    TestTrue(TEXT("击杀记录野外掉落快照，重复结算不发奖也不推进委托"),
+        Hunt(6101, 1) && !Hunt(6101, 1) && Loot.PendingLoot == 1 && Loot.LootTableId == 7101 &&
+        Loot.LootVersion > 0 && Loot.LootAmount == 1 && !Loot.QuestProgress &&
+        (Loot.LootMaterial == GH::Inventory::Wood || Loot.LootMaterial == GH::Inventory::Stone));
+    const auto Material = Loot.LootMaterial;
+    TestTrue(TEXT("野兽和训练兽遭遇编号独立，后续掉落不替换队首"),
+        FGHJourneyService::GrantDefeat(*Hunter, Catalog, 6001, 1, 13, 2026) &&
+        Hunt(6102, 2) && Loot.PendingLoot == 3 && Loot.LootTableId == 7101);
+    const auto& Queue = Hunter->Drops;
+    TestTrue(TEXT("按击杀顺序保存野外、训练与另一种野兽的独立抽样结果"),
+        Queue.Num() == 3 && Queue[0].TableId == 7101 && Queue[0].Material == Material &&
+        Queue[1].TableId == 7001 && Queue[1].Material == GH::Inventory::Metal &&
+        Queue[0].DrawId != Queue[1].DrawId && Queue[2].TableId == 7102 && Queue[2].Amount == 2 &&
+        (Queue[2].Material == GH::Inventory::IronOre || Queue[2].Material == GH::Inventory::CopperOre));
+    const int32 Before = Loot.Revision;
+    Hunter->Journal.PendingLoot = MAX_int32;
+    TestTrue(TEXT("待领计数溢出时保留全部奖励和日志版本"),
+        !Hunt(6102, 3) && Queue.Num() == 3 && Loot.LootMaterial == Material && Loot.Revision == Before);
+    Hunter->RefreshLoot(Hunter->Journal);
+    TestTrue(TEXT("失败不占用新遭遇，旧遭遇依然不能重发"),
+        !Hunt(6101, 1) && !Hunt(6102, 2) && Hunt(6102, 3) && Loot.PendingLoot == 4);
     return true;
 }
 #endif

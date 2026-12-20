@@ -277,6 +277,7 @@ void AGHGalaxyGameState::OnRep_Chart()
                 }
                 if (QuestCatalog.Version && (Id == EGHParam::QuestTarget || Id == EGHParam::QuestReward ||
                     Id == EGHParam::TrainHealth || Id == EGHParam::CounterPower || Id == EGHParam::TrainDown ||
+                    Id == EGHParam::WildHealth || Id == EGHParam::WildPower || Id == EGHParam::WildDown ||
                     Id == EGHParam::LootOne || Id == EGHParam::LootTwo || Id == EGHParam::LootThree) &&
                     QuestCatalog.CaptureValues(GetWorld()))
                 {

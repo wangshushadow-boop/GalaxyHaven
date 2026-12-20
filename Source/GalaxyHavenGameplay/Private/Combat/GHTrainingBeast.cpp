@@ -55,7 +55,8 @@ AGHTrainingBeast* AGHTrainingBeast::SpawnNear(AGHPlanetCharacter& Character, int
     if (!Character.HasAuthority()) return nullptr;
     UWorld* World = Character.GetWorld();
     const auto* Game = World->GetGameState<AGHGalaxyGameState>();
-    if (!Game || !Game->GetQuestCatalog().FindMonster(Id)) return nullptr;
+    const auto* Spec = Game ? Game->GetQuestCatalog().FindMonster(Id) : nullptr;
+    if (!Spec || Spec->bWild) return nullptr;
     const FVector Start = Character.GetActorLocation();
     const FVector Up = (Start - GH::Planet::HomeCenter).GetSafeNormal();
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(TrainingLanding), true, &Character);
@@ -100,7 +101,7 @@ bool AGHTrainingBeast::ChangeMonster(int32 Id)
         HitPoints != LifeHealth || !Participants.IsEmpty()) return false;
     const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
     const auto* Next = Game ? Game->GetQuestCatalog().FindMonster(Id) : nullptr;
-    if (!Next) return false;
+    if (!Next || Next->bWild) return false;
 
     // 近战已绑定遭遇代次，箭矢按飞行轨迹即时求交。营地射手的箭落定后才能换目标。
     for (const auto* Arrow : TActorRange<AGHArrow>(GetWorld()))
@@ -126,7 +127,7 @@ void AGHTrainingBeast::BeginPlay()
         return;
     }
     const auto* Monster = Definition();
-    if (!Monster)
+    if (!Monster || Monster->bWild)
     {
         Destroy();
         return;

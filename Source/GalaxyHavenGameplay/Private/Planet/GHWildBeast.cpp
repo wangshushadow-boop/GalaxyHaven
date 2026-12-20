@@ -2,6 +2,7 @@
 #include "Debug/GHDebug.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCharacter.h"
 #include <gametools/combat/strike.hpp>
@@ -10,7 +11,6 @@ AGHWildBeast::FOnAppeared AGHWildBeast::Appeared;
 
 AGHWildBeast::AGHWildBeast()
 {
-    HitPoints = MaxHealth;
     // H1 只有 10～20 只，允许从星球远景看到背面转过来的野怪。
     bAlwaysRelevant = true;
     SetNetUpdateFrequency(10.f);
@@ -21,16 +21,37 @@ void AGHWildBeast::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME_CONDITION(AGHWildBeast, Number, COND_InitialOnly);
+    DOREPLIFETIME_CONDITION(AGHWildBeast, DefinitionId, COND_InitialOnly);
     DOREPLIFETIME(AGHWildBeast, CurrentPhase);
     DOREPLIFETIME(AGHWildBeast, StaggerUntil);
     DOREPLIFETIME(AGHWildBeast, Focus);
     DOREPLIFETIME(AGHWildBeast, LifeHealth);
 }
 
+const FGHMonsterDefinition* AGHWildBeast::Definition() const
+{
+    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    const auto* Species = State ? State->GetQuestCatalog().FindMonster(DefinitionId) : nullptr;
+    return Species && Species->bWild ? Species : nullptr;
+}
+
 void AGHWildBeast::BeginPlay()
 {
     Super::BeginPlay();
-    if (HasAuthority()) HitPoints = LifeHealth = int32(GH::Debug::Read(GetWorld(), EGHParam::WildHealth));
+    if (HasAuthority())
+    {
+        // 单独放入世界的野兽也使用目录中的第一种，无须在构造函数中维护默认属性。
+        const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+        if (!DefinitionId && State && !State->GetQuestCatalog().WildMonsterIds.IsEmpty())
+            DefinitionId = State->GetQuestCatalog().WildMonsterIds[0];
+        const auto* Species = Definition();
+        if (!Species)
+        {
+            Destroy();
+            return;
+        }
+        HitPoints = LifeHealth = Species->Health;
+    }
     if (GetNetMode() == NM_Client) Appeared.Broadcast(*this);
 }
 
@@ -72,10 +93,12 @@ void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* Player)
     case EGHWildPhase::Windup:
         PhaseDuration = GH::Debug::Read(GetWorld(), EGHParam::WildWindup) / 1000.;
         AttackRange = GH::Debug::Read(GetWorld(), EGHParam::WildBite);
-        AttackPower = int32(GH::Debug::Read(GetWorld(), EGHParam::WildPower));
+        if (const auto* Species = Definition()) AttackPower = Species->Power;
         break;
     case EGHWildPhase::Recover: PhaseDuration = GH::Debug::Read(GetWorld(), EGHParam::WildRecover) / 1000.; break;
-    case EGHWildPhase::Down: PhaseDuration = GH::Debug::Read(GetWorld(), EGHParam::WildDown) / 1000.; break;
+    case EGHWildPhase::Down:
+        if (const auto* Species = Definition()) PhaseDuration = Species->RespawnMs / 1000.;
+        break;
     default: PhaseDuration = 0.; break;
     }
     Focus = Player;
@@ -96,9 +119,14 @@ void AGHWildBeast::HitByArrow(AGHPlanetCharacter& Character, const gametools::co
 void AGHWildBeast::CommitHit(AGHPlanetCharacter& Character, int32 Remaining, bool bRanged)
 {
     const int32 Applied = HitPoints - Remaining;
-    if (Applied <= 0) return;
+    if (!HasAuthority() || Remaining < 0 || Applied <= 0) return;
     HitPoints = Remaining;
-    if (!HitPoints) SetPhase(EGHWildPhase::Down);
+    if (!HitPoints)
+    {
+        SetPhase(EGHWildPhase::Down);
+        // 只有从正生命降到零的那次服务端命中产生一次击败事件。
+        Defeated.ExecuteIfBound(*this, Character);
+    }
     else
     {
         // 预警和收招保留已经锁定的目标。远程开战后，近战补刀也会推迟回血。

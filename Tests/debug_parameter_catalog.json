@@ -1390,7 +1390,8 @@
       "definition": "GHWorldParams.inl",
       "scenario": "Wildlife",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Planet/GHWildBeast.cpp"
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
     {
@@ -1425,11 +1426,12 @@
       "label": "野兽复活",
       "domain": "Wildlife",
       "unit": "ms",
-      "policy": "下阶段",
+      "policy": "下次倒地",
       "definition": "GHWorldParams.inl",
       "scenario": "Wildlife",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Planet/GHWildBeast.cpp"
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
     {
@@ -1442,8 +1444,8 @@
       "definition": "GHWorldParams.inl",
       "scenario": "Wildlife",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Planet/GHWildBeast.cpp",
-        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
     {

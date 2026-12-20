@@ -5,6 +5,7 @@
 #include "Engine/GameViewportClient.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
+#include "Inventory/GHMaterials.h"
 #include "Journey/GHJourney.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -48,7 +49,8 @@ namespace GH::WildCombatTests
             auto* Local = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
             auto* Journal = PC ? PC->FindComponentByClass<UGHJourney>() : nullptr;
             if (!Local || !Journal || World->GetNetMode() != NM_Client) return false;
-            if (Journal->State().Camp || Journal->State().PendingLoot) return Fail(TEXT("意外触发营地或奖励"));
+            const auto& State = Journal->State();
+            if (State.Camp || State.PendingLoot > 1 || State.QuestProgress) return Fail(TEXT("意外触发营地、任务或重复奖励"));
             if (!Seen.IsValid())
                 for (auto* Beast : TActorRange<AGHWildBeast>(World))
                     if (Beast->GetNumber() == 1) Seen = Beast;
@@ -108,8 +110,13 @@ namespace GH::WildCombatTests
                 if (Beast->Health() || Beast->Phase() != P::Down) return Fail(TEXT("倒地状态回退"));
                 return false;
             }
-            if (Now - DownAt < 11. || Beast->Encounter() != 2 || Beast->Health() != AGHWildBeast::MaxHealth)
+            if (Now - DownAt < 11. || Beast->Encounter() != 2 || Beast->MonsterId() != 6101 ||
+                Beast->HealthLimit() != 80 || Beast->Health() != Beast->HealthLimit())
                 return Fail(TEXT("刷新时间、代次或生命值错误"));
+            if (State.PendingLoot != int32(bFighter) || (bFighter && (State.LootTableId != 7101 ||
+                State.LootVersion <= 0 || State.LootAmount != 1 ||
+                (State.LootMaterial != Inventory::Wood && State.LootMaterial != Inventory::Stone))))
+                return Fail(TEXT("野兽掉落与击杀者或掉落表不符"));
             if (bFighter && !bStale)
             {
                 auto Old = Journal->LastRequest();

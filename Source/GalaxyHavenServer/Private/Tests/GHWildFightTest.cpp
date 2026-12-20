@@ -31,14 +31,21 @@ bool FGHWildFightTest::RunTest(const FString&)
     auto* Player = World->SpawnActor<AGHPlanetCharacter>(Origin, FRotator::ZeroRotator);
     auto* Stage = World->SpawnActor<AActor>();
     auto* Beast = World->SpawnActor<AGHWildBeast>(Origin + FVector(750,0,-5), FRotator(0,180,0));
-    auto* Other = World->SpawnActor<AGHWildBeast>(Origin + FVector(0,200,0), FRotator::ZeroRotator);
+    const FTransform OtherPose(Origin + FVector(0,200,0));
+    auto* Other = World->SpawnActorDeferred<AGHWildBeast>(AGHWildBeast::StaticClass(), OtherPose);
     ON_SCOPE_EXIT
     {
         for (AActor* Actor : TArray<AActor*>{Player, Controller, Beast, Other, Stage})
             if (IsValid(Actor)) Actor->Destroy();
     };
     if (!TestTrue(TEXT("创建测试场景"), Controller && Player && Stage && Beast && Other)) return false;
+    Other->DefinitionId = 6102;
+    Other->FinishSpawning(OtherPose);
     Controller->Possess(Player);
+    Other->SetPhase(P::Windup, Player);
+    TestTrue(TEXT("两种野兽分别锁定生命与伤害"), Beast->MonsterId() == 6101 && Beast->HealthLimit() == 80 &&
+        Other->HealthLimit() == 120 && Other->BitePower() == 16);
+    Other->SetPhase(P::Roam);
     const auto Box = [Stage](FVector Point, FVector Extent)
     {
         auto* Shape = NewObject<UBoxComponent>(Stage);
@@ -76,7 +83,7 @@ bool FGHWildFightTest::RunTest(const FString&)
     Beast->PhaseStart -= 1.;
     Tick();
     TestTrue(TEXT("预警后挡墙阻止双向伤害"), Player->Health() == 100 && Blocked(102) &&
-        Beast->Health() == AGHWildBeast::MaxHealth);
+        Beast->Health() == Beast->HealthLimit() && Beast->BitePower() == 12);
     Beast->PhaseStart -= 2.;
     Tick();
     for (int32 I = 0; I < 15; ++I) Tick();
@@ -93,10 +100,10 @@ bool FGHWildFightTest::RunTest(const FString&)
     Tick();
     TestTrue(TEXT("一次扑咬只扣一次血"), Hp < 100 && Player->Health() == Hp && Beast->Phase() == P::Recover);
     TestTrue(TEXT("同代次不能换目标松键"), Moves.Press(1, Beast) && !Moves.Release(1, 1, Other) &&
-        !Moves.AuthorityFrame().PressId && Other->Health() == AGHWildBeast::MaxHealth);
+        !Moves.AuthorityFrame().PressId && Other->Health() == Other->HealthLimit());
     TestTrue(TEXT("松键时目标已离开范围"), Moves.Press(2,Beast));
     Player->SetActorLocation(Origin - FVector(2000,0,0));
-    TestTrue(TEXT("越界松键不结算伤害"), !Moves.Release(2,1,Beast) && Beast->Health() == AGHWildBeast::MaxHealth);
+    TestTrue(TEXT("越界松键不结算伤害"), !Moves.Release(2,1,Beast) && Beast->Health() == Beast->HealthLimit());
     Tick();
     TestTrue(TEXT("拉远后立即失去目标"), Beast->Phase() == P::Return && !Beast->Target());
 
@@ -192,6 +199,8 @@ bool FGHWildFightTest::RunTest(const FString&)
     TestFalse(TEXT("致死移除未完成的击退"),Beast->StaggerEnd()>0.);
     TestTrue(TEXT("击杀后旧射手和定时状态不带入下轮"), Beast->Phase() == P::Down && !Beast->Target() &&
         !Beast->ProvokedUntil && !Beast->HealAfter);
+    Other->CommitHit(*Player, 0, false);
+    TestTrue(TEXT("分别采用各自怪物行的刷新时间"), Other->PhaseDuration == 18. && Beast->PhaseDuration == 12.);
     return true;
 }
 #endif

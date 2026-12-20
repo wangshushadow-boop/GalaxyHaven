@@ -20,6 +20,7 @@
 | 墙体重量、承载、耐久、抗爆 | [WallMaterials.csv](Building/WallMaterials.csv) | 按 `Surface` 共用物理参数。基础木墙和木门框使用 `Wood` |
 | 技能学习价格、位移速度和时长 | [Skills.csv](Combat/Skills.csv) | [Effects.csv](Combat/Effects.csv) 控制施放消耗和冷却 |
 | 委托目标、击败次数、交单奖励 | [Quests.csv](World/Quests.csv) | [Monsters.csv](World/Monsters.csv) 控制目标的生命、反击和刷新 |
+| 野外物种、生命、伤害和复活时间 | [Monsters.csv](World/Monsters.csv) | `Behavior=Wild`，用 `TableId` 指定掉落组 |
 | 击败怪物后掉什么、掉多少、概率多大 | [LootEntries.csv](World/LootEntries.csv) | [LootTables.csv](World/LootTables.csv) 定义掉落组，怪物通过 `TableId` 选择一组 |
 
 <a id="import"></a>
@@ -363,21 +364,26 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 
 ### [Quests.csv](World/Quests.csv)　接什么委托、怎样完成、交单给多少星币
 
-- `Behavior` 当前支持 `Defeat`，即击败指定怪物。`MonsterId` 指向 Monsters 中的 `Id`。
+- `Behavior` 当前支持 `Defeat`，即击败指定怪物。`MonsterId` 只能指向 Monsters 中的 `Training` 目标。
 - `Target` 是完成所需的击败次数，范围 1–100。`Reward` 是交单时发放的星币，范围 1–1000000。玩家接单时会保存目标和报酬。
 - 「矿道守卫」要求击败 1 只铁背兽，交单获得 160 星币。改成击败 2 只就把 `Target` 改为 `2`。若要调整击败时得到的矿石，去改 LootEntries。
 
-### [Monsters.csv](World/Monsters.csv)　委托目标的战斗数值和刷新
+### [Monsters.csv](World/Monsters.csv)　训练兽与野外生物的战斗数值和刷新
 
 | 字段 | 含义 | 铁背兽 `6003` 的例子 |
 |---|---|---|
-| `Behavior` | 现有营地训练兽行为 | `Training` |
+| `Behavior` | 营地召唤填 `Training`，野外游荡填 `Wild` | `Training` |
 | `Health` | 生命上限，1–100000 | `180` |
-| `Power` | 反击力，0–10000 | `16` |
+| `Power` | 训练反击力 0–10000，野外撕咬伤害 0–1000 | `16` |
 | `RespawnMs` | 倒地后再次刷新的等待时间，100–300000 毫秒 | `12000`，即 12 秒 |
 | `TableId` | 引用 LootTables 中的掉落组 | `7003` |
 
-这张表配置营地委托中的召唤目标。野外游荡怪物有独立逻辑。若两种怪物使用相同的 `TableId`，调整该组明细会同时改变两者的掉落。
+保留训练兽 `6001` 和至少一种 `Wild`。添加野外变体时可复制岩背狼，改行名、编号、显示名、战斗数值和掉落组。服务端生成种群时从野外定义中选取物种。增加定义不会直接提高每个区域的数量上限。
+
+- 荒原狼 `6101` 默认生命 80，伤害 12，倒地 12 秒后刷新。F10 可调，分别在下次出生、下次预警、下次倒地时锁定。组 `7101` 掉落 1 份木材或石材。
+- 岩背狼 `6102` 直接填 `120,16,18000`，调整荒原狼的键不影响它。组 `7102` 掉落 2 份铁矿或铜矿。
+
+击杀野兽的玩家可在营地领取个人掉落，其他玩家不会收到同一份奖励。野外击杀不推进营地委托。若两种怪物使用相同的 `TableId`，调整该组明细会同时改变两者的掉落。
 
 **按建造需求选择委托**。按 **J** 接取对应的委托后召唤目标。下表列出每次击败的候选掉落，一次只抽取一种。星币在完成目标并交单后发放。
 
@@ -432,6 +438,7 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 | 建厂和改墙 | FacilityCosts 和 WallCosts 的 `Quantity` | `Crafting.MillWood`、`Building.StoneWallCost` |
 | 疾步学习和施放 | Skills 的学习价格，Effects 的消耗和冷却 | `Journey.LearnPrice`、`Dash.Cost`、`Dash.CooldownMs` |
 | 委托和训练兽 | Quests 的目标和奖励，Monsters 的生命值 | `Quest.QuestTarget`、`Quest.QuestReward`、`Training.MaxHealth` |
+| 野兽 | Monsters 的生命、撕咬伤害和复活时间 | `Wildlife.MaxHealth`、`Wildlife.BitePower`、`Wildlife.RespawnMs` |
 | 训练兽金属掉落 | LootEntries 的 `Weight` | `Loot.LootOne`、`Loot.LootTwo`、`Loot.LootThree` |
 
 ### 数量能否放进背包

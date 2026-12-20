@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Combat/GHBeast.h"
-#include "Settings/GHRuleDefaults.h"
+#include "Journey/GHQuestCatalog.h"
 #include "GHWildBeast.generated.h"
 
 struct FGHMeleeControl;
@@ -17,7 +17,8 @@ class GALAXYHAVENGAMEPLAY_API AGHWildBeast final : public AGHBeast
     GENERATED_BODY()
 public:
     static constexpr double BodyHeight = 85.;
-    static constexpr int32 MaxHealth = GH::Defaults::WildHealth;
+    const FGHMonsterDefinition* Definition() const;
+    int32 MonsterId() const { return DefinitionId; }
     int32 HealthLimit() const { return LifeHealth; }
     void TryApplyMeleeReaction(const AGHPlanetCharacter& Attacker, const FGHMeleeControl& Rules);
     double StaggerEnd() const { return StaggerUntil; }
@@ -40,6 +41,8 @@ private:
     virtual void HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
     virtual void HitByArrow(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
     void CommitHit(AGHPlanetCharacter& Character, int32 Remaining, bool bRanged);
+    DECLARE_DELEGATE_TwoParams(FOnDefeated, AGHWildBeast&, AGHPlanetCharacter&);
+    FOnDefeated Defeated;
     void SetPhase(EGHWildPhase Next, AGHPlanetCharacter* Player = nullptr);
     UPROPERTY(Replicated) EGHWildPhase CurrentPhase = EGHWildPhase::Roam;
     UPROPERTY(Replicated) TObjectPtr<AGHPlanetCharacter> Focus;
@@ -61,8 +64,9 @@ private:
     double PhaseStart = 0.;
     double PhaseDuration = 0.;
     double AttackRange = 0.;
-    int32 AttackPower = GH::Defaults::WildPower;
-    UPROPERTY(Replicated) int32 LifeHealth = MaxHealth;
+    int32 AttackPower = 0;
+    UPROPERTY(Replicated) int32 LifeHealth = 0;
+    UPROPERTY(Replicated) int32 DefinitionId = 0;
     UPROPERTY(Replicated)
     uint8 Number = 0;
 };

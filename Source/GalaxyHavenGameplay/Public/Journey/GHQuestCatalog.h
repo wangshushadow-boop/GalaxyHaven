@@ -22,6 +22,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHMonsterDefinition
     GENERATED_BODY()
     UPROPERTY() int32 Id = 0;
     UPROPERTY() FString Label;
+    UPROPERTY() bool bWild = false;
     UPROPERTY() int32 Health = 0;
     UPROPERTY() int32 Power = 0;
     UPROPERTY() int32 RespawnMs = 0;
@@ -55,6 +56,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHQuestCatalog
     UPROPERTY() TArray<FGHMonsterDefinition> Monsters;
     // 仅专服解析和持有抽样数据，客户端只接收已确定的个人奖励。
     TArray<FGHLootTable> Tables;
+    // 专服按定义编号排序生成种群，客户端从每只野兽的复制编号查公开定义。
+    TArray<int32> WildMonsterIds;
     const FGHQuestDefinition* Find(int32 Id) const;
     const FGHMonsterDefinition* FindMonster(int32 Id) const;
     const FGHLootTable* FindTable(int32 Id) const;

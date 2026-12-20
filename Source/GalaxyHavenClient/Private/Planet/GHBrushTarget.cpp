@@ -121,11 +121,14 @@ void SGHPlanetView::DrawWildlife(const FGeometry& Geo, FSlateWindowElementList& 
             Beast == Locked ? TEXT("已锁定") :
             Beast == Selected && bRanged ? TEXT("射击目标") :
             Beast == Selected ? (GH::Planet::CanMelee(Walker->HeldItem()) ? TEXT("左键攻击") : TEXT("X 收起工具")) :
-            bThreat ? TEXT("追击中") : TEXT("野怪");
-        const FString Info = FString::Printf(TEXT("%s   %d/%d"), Label, Beast->Health(), Beast->HealthLimit());
-        const float Half = bWarn && bThreat ? 89.f : 60.f;
+            bThreat ? TEXT("追击中") : TEXT("");
+        const auto* Species = Beast->Definition();
+        const FString Info = FString::Printf(TEXT("%s %s   %d/%d"), Species ? *Species->Label : TEXT("野怪"),
+            Label, Beast->Health(), Beast->HealthLimit());
+        const float Half = FMath::Max(60.f, Info.Len() * 6.f + 8.f);
         Box(-Half, -23, Half * 2, 25, Ink.CopyWithNewOpacity(.84f));
-        if (Beast->Health()) Box(-Half, -1, 2 * Half * Beast->Health() / Beast->HealthLimit(), 3, Color);
+        if (Beast->Health() && Beast->HealthLimit() > 0)
+            Box(-Half, -1, 2 * Half * Beast->Health() / Beast->HealthLimit(), 3, Color);
         FSlateDrawElement::MakeText(Out, Layer+1, Geo.ToPaintGeometry(FVector2f(Half*2,20),
             FSlateLayoutTransform(Center + FVector2f(7 - Half,-22))), Info,
             FCoreStyle::GetDefaultFontStyle("Bold",10), ESlateDrawEffect::None, Color);

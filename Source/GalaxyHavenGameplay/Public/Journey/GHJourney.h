@@ -190,6 +190,7 @@ public:
 private:
     friend class FGHJourneyService;
     friend class FGHOrderLossTest;
+    friend class FGHQuestRewardsTest;
     friend class FGHProductionPoseTest;
     int32 SendIntent(EGHAction Action, int32 DefinitionId, int32 PressId, AGHBeast* Target);
     UPROPERTY(Replicated) FGHJournal Journal;
@@ -205,6 +206,7 @@ private:
     TArray<FCached> Receipts;
     int32 Highest = 0;
     int32 LastDefeat = 0;
+    int32 LastWildDefeat = 0;
     struct FDrop { uint64 DrawId; int32 TableId; int32 TableVersion; int32 Material; int32 Amount; };
     TArray<FDrop> Drops;
     void RefreshLoot(FGHJournal& State) const;

@@ -11,8 +11,9 @@ public:
 
 private:
     friend class FGHQuestRewardsTest;
+    friend class UGHWildlife;
     static bool GrantDefeat(UGHJourney& Session, const struct FGHQuestCatalog& Catalog,
-        int32 MonsterId, int32 Encounter, int32 PlayerId, uint64 Seed);
+        int32 MonsterId, int32 Encounter, int32 PlayerId, uint64 Seed, bool bWild = false);
     static EGHResult Commit(UGHJourney& Session, class UGHInventoryComponent& Inventory,
         const GH::Journey::Server::FContext& Context, GH::Journey::Server::FChange& Change);
 };
