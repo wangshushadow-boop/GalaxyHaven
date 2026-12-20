@@ -581,7 +581,7 @@ python Scripts/workspace.py data --check
 | [Recipes.csv](GameData/Economy/Recipes.csv) | `FireBrick,2097,20,On,Work,8091,烧制砖块,Brick,2,2000,仅在砖坊接单` |
 | [RecipeInputs.csv](GameData/Economy/RecipeInputs.csv) | `FireBrick_Wood,2097,Wood,1,每单消耗一份木材` 和 `FireBrick_Metal,2097,Metal,1,每单消耗一份金属` 各一行 |
 
-- **改建墙体**　按 **B** 选「墙壁」和「改石墙」，点「换料」切换 11 种方案。预览显示质量、承载、每格耐久、抗爆减伤和费用。服务端核对编号、版本和库存，同一面墙只扣成功者的料。蓝图保留墙体材质，补建仍按默认 9001 的 `Building.StoneWallCost` 计价。
+- **改建墙体**　按 **B** 选「墙壁」和「改石墙」，点「换料」切换 11 种方案。预览显示质量、承载、每格耐久、抗爆减伤和费用。服务端核对编号、版本和库存，同一面墙只扣成功者的料。蓝图保留墙体方案和材质，按本次新增墙体逐项汇总[实际用料](GameData/README.md#building)。报价过期后请重新预览。
 - **建厂生产**　在空地基附近按 **J**，花 2 木材建砖坊。`Facility` 复用锯木厂的地基、工作范围和单机位，每次立即放置一座。工单 2097 只能在砖坊开工，扣 1 木材和 1 金属，2 秒后领 2 砖块。建造与工单可用[已有材料](Source/GalaxyHavenGameplay/Public/Inventory/GHMaterials.h)，每种投入只列一次，每单支持一种产物。
 - **取件和退款**　开工前按扣料后的库存检查成品容量。加工中失去地基，在营地退还全部投入。完工后失去地基，在营地领取成品。取件时按实际库存再检查容量，放不下则整单保留。晚加入者只看到公开的设施和保护状态，工单明细只发给本人。
 

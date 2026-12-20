@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "BuildingNetworkChecks.h"
 #include "Building/GHBlueprintComponent.h"
+#include "Building/GHWallCatalog.h"
 #include "Building/GHBlueprintLibrary.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/Engine.h"
@@ -102,7 +103,7 @@ namespace GH::Building::BlueprintNetwork
         double Done = 0.;
         int32 Player = 0, Rev = 0, Step = 0, Walk = 0;
         int32 InitialStone = INDEX_NONE, HarvestStone = 0, Registration = 0, Operation = 0, Job = 0;
-        bool bRace = false, bWon = false;
+        bool bRace = false, bWon = false, bCheckedPrice = false;
         FGHBuildRequest Saved;
         FGHBuildReply Expected;
         FBlueprintEntry Entry;
@@ -281,9 +282,9 @@ namespace GH::Building::BlueprintNetwork
             FGHBuildRequest Request;
             const auto Result = Preview(Plan, Request, bMirror);
             if (Result != EPlacement::Ready || Request.Action != EGHBuildAction::Blueprint ||
-                Request.BlueprintId != Handle || Plan.Added.Num() != Count || Plan.Stone != Cost)
+                Request.BlueprintId != Handle || Plan.Added.Num() != Count || Plan.Cost.Required(GH::Inventory::Stone) != Cost)
                 return Fail(*FString::Printf(TEXT("整批预览失败，结果=%d 编号=%d 件数=%d 费用=%d"),
-                    int32(Result), Plan.Problem, Plan.Added.Num(), Plan.Stone));
+                    int32(Result), Plan.Problem, Plan.Added.Num(), Plan.Cost.Required(GH::Inventory::Stone)));
             return Send(Request, 1, 1);
         }
 
@@ -304,9 +305,9 @@ namespace GH::Building::BlueprintNetwork
             if (!Site.IsValid()) Site = Book->Sites()[0].Id;
             const auto Result = Book->Preview(Eye(), Local->GetActorForwardVector(), 0, false, false, 0, Site, Plan, Saved);
             if (Result != EPlacement::Ready || Saved.Action != EGHBuildAction::Rebuild ||
-                Saved.BlueprintId != Site || Plan.Added.Num() != Count || Plan.Stone != Cost)
+                Saved.BlueprintId != Site || Plan.Added.Num() != Count || Plan.Cost.Required(GH::Inventory::Stone) != Cost)
                 return Fail(*FString::Printf(TEXT("原址预览失败，结果=%d 编号=%d 件数=%d 费用=%d"),
-                    int32(Result), Plan.Problem, Plan.Added.Num(), Plan.Stone));
+                    int32(Result), Plan.Problem, Plan.Added.Num(), Plan.Cost.Required(GH::Inventory::Stone)));
             return Send(Saved, Rev + 1, Root);
         }
 
@@ -479,6 +480,7 @@ namespace GH::Building::BlueprintNetwork
             auto& Door = Expensive.Parts[7];
             Door.bDoorFrame = false;
             Door.bStone = true;
+            Door.WallDefinitionId = DefaultStoneWall;
             Door.Cells.Reset();
             Door.WallId = 0;
             ++Step;
@@ -489,8 +491,8 @@ namespace GH::Building::BlueprintNetwork
             FBlueprintPlan Plan;
             FGHBuildRequest Request;
             const auto Result = Preview(Plan, Request);
-            if (Result != EPlacement::Shortage || Plan.Stone != 3 || Request.BlueprintId != Handle)
-                return Fail(*FString::Printf(TEXT("缺一份石材未拒绝，结果=%d 费用=%d"), int32(Result), Plan.Stone));
+            if (Result != EPlacement::Shortage || Plan.Cost.Required(GH::Inventory::Stone) != 3 || Request.BlueprintId != Handle)
+                return Fail(*FString::Printf(TEXT("缺一份石材未拒绝，结果=%d 费用=%d"), int32(Result), Plan.Cost.Required(GH::Inventory::Stone)));
             ++Step;
             return Send(Request, 0, 0, EPlacement::Shortage);
         }
@@ -503,7 +505,7 @@ namespace GH::Building::BlueprintNetwork
         if (Step == 3)
         {
             FBlueprintPlan Plan;
-            if (Preview(Plan, Saved) != EPlacement::Ready || Plan.Stone != 2)
+            if (Preview(Plan, Saved) != EPlacement::Ready || Plan.Cost.Required(GH::Inventory::Stone) != 2)
                 return Fail(TEXT("两份石材不能建双墙前哨"));
             UE_LOG(LogTemp, Display, TEXT("NetworkBlueprintRace target=%s turns=%d"), *Saved.ExpectedFloor.ToString(), int32(Saved.Turns));
             auto Fake = Saved;
@@ -593,8 +595,29 @@ namespace GH::Building::BlueprintNetwork
         if (!Rev)
         {
             if (!bWriter) return false;
-            if (!Handle.IsValid()) return Register(BlueprintPreset(1));
-            return Build(13, 2, true);
+            if (!Handle.IsValid())
+            {
+                auto Mixed = BlueprintPreset(1);
+                Mixed.Parts[5].Surface = EGHWallSurface::Steel;
+                Mixed.Parts[5].WallDefinitionId = 9009;
+                Mixed.Parts[6].Surface = EGHWallSurface::Gabion;
+                Mixed.Parts[6].WallDefinitionId = 9011;
+                return Register(Mixed);
+            }
+            FBlueprintPlan Plan;
+            FGHBuildRequest Request;
+            if (Preview(Plan, Request, true) != EPlacement::Ready || Plan.Added.Num() != 13 ||
+                Request.BlueprintId != Handle || Request.Action != EGHBuildAction::Blueprint ||
+                Request.WallCatalogVersion != State->GetWallCatalog().Version ||
+                Plan.Cost.Required(Inventory::Stone) != 2 || Plan.Cost.Required(Inventory::Metal) != 3 ||
+                Plan.Cost.Required(Inventory::IronOre) != 1) return Fail(TEXT("混合蓝图缺少完整报价"));
+            if (!bCheckedPrice)
+            {
+                bCheckedPrice = true;
+                Request.WallCatalogVersion ^= 1;
+                return Send(Request, 0, 0, EPlacement::Stale);
+            }
+            return Send(Request, 1, 1);
         }
         if (Rev != 1 || Parts.Num() != 13 || !Parts[7].bDoorFrame || Parts[7].Slot != 2 || Parts[6].Slot != 3 ||
             Parts[8].Kind != EPart::StairDeck || Parts[9].Kind != EPart::Stairs || !Parts[9].bLeftStairs ||
@@ -603,6 +626,14 @@ namespace GH::Building::BlueprintNetwork
         for (const auto& Part : Parts)
             if (!Part.Fixed() || !Part.Body.IsValid()) return Fail(TEXT("整批提交缺少静态构件"));
         if (bWriter && (Spent() != 2 || Book->Sites().Num() != 1)) return false;
+        if (Parts[5].WallDefinitionId != 9009 || Parts[6].WallDefinitionId != 9011 ||
+            Parts[5].Surface != EGHWallSurface::Steel || Parts[6].Surface != EGHWallSurface::Gabion ||
+            Bag->MaterialLimit - Bag->Quantity(Inventory::Metal) != (bWriter ? 3 : 0) ||
+            Bag->MaterialLimit - Bag->Quantity(Inventory::IronOre) != (bWriter ? 1 : 0))
+            return Fail(TEXT("混合蓝图材质、方案或实际扣料错误"));
+        if (bWriter && (Book->Sites()[0].Built.Num() != 13 ||
+            Book->Sites()[0].Built[5].WallDefinitionId != 9009 || Book->Sites()[0].Built[6].WallDefinitionId != 9011))
+            return Fail(TEXT("原址缺少加固配方"));
         if (!Step)
         {
             const auto& Floor = Parts[0].Floor;

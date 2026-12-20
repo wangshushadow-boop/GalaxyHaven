@@ -1,6 +1,9 @@
 #pragma once
 
 #include "Building/GHBuildRequest.h"
+#include "Inventory/GHMaterials.h"
+
+struct FGHWallCatalog;
 
 namespace GH::Building
 {
@@ -18,11 +21,20 @@ namespace GH::Building
         TArray<FPiece> Built;
     };
 
+    struct GALAXYHAVENGAMEPLAY_API FBlueprintCost
+    {
+        Inventory::FAmounts Changes{}; // 直接给背包的负增量
+        int32 Version = 0; // 无加固墙时无需报价
+        int32 Required(int32 Item) const { return -Changes[Item]; }
+        // 返回已匹配的方案编号。未知方案、歧义旧材质或超量时返回零，不改变清单。
+        int32 AddWall(const FGHWallCatalog& Catalog, const FPiece& Wall);
+    };
+
     struct FBlueprintPlan
     {
         TArray<FPiece> Built;
         TArray<FPiece> Added;
-        int32 Stone = 0;
+        FBlueprintCost Cost;
         int32 Problem = 0; // 有问题的局部编号
     };
 
@@ -32,7 +44,7 @@ namespace GH::Building
         const TArray<int32>& Ids, int32 BaseId, FBlueprintDesign& Out, TArray<FPiece>& Built);
     GALAXYHAVENGAMEPLAY_API EPlacement ValidateBlueprint(const FBlueprintDesign& Design);
     // Anchor 是已选位地基。吸附时用 Quarters 旋转内部布局。原址模式只读取 Site。
-    GALAXYHAVENGAMEPLAY_API EPlacement PlanBlueprint(const UWorld& World, const TArray<FPiece>& Parts,
+    GALAXYHAVENGAMEPLAY_API EPlacement PlanBlueprint(const UWorld& World, const FGHWallCatalog& Walls, const TArray<FPiece>& Parts,
         const FBlueprintDesign& Design, const FPiece& Anchor, int32 Quarters, bool bMirror,
         const FBuildSite* Site, FBlueprintPlan& Out);
     GALAXYHAVENGAMEPLAY_API bool EncodeBlueprint(const FBlueprintDesign& Design, TArray<uint8>& Data);

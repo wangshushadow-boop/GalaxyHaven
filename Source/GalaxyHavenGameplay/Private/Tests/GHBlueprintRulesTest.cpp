@@ -1,6 +1,7 @@
 #include "Building/GHBlueprintInternal.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Building/GHWallCatalog.h"
 #include "Components/BoxComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -15,6 +16,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBlueprintRulesTest, "GalaxyHaven.GameTools.B
 bool FGHBlueprintRulesTest::RunTest(const FString&)
 {
     using namespace GH::Building;
+    FGHWallCatalog Walls;
+    if (!TestTrue(TEXT("读取蓝图权威配方"), LoadWallCatalog(Walls, nullptr).IsEmpty())) return false;
     const auto Deck = BlueprintPreset(0);
     const auto Hut = BlueprintPreset(1);
     if (!TestTrue(TEXT("双柱平台"), Deck.Parts.Num() == 4 && ValidateBlueprint(Deck) == EPlacement::Ready) ||
@@ -75,12 +78,50 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
     {
         auto Colored = Hut;
         Colored.Parts[5].Surface = EGHWallSurface::RedBrick;
+        Colored.Parts[5].WallDefinitionId = 9002;
         Colored.Parts[6].Surface = EGHWallSurface::Gabion;
+        Colored.Parts[6].WallDefinitionId = 9011;
         TArray<uint8> Encoded;
         FBlueprintDesign Loaded;
         TestTrue(TEXT("材质蓝图等长往返"), EncodeBlueprint(Colored, Encoded) && Encoded.Num() == Bytes.Num() &&
             DecodeBlueprint(Encoded, Loaded) && Loaded.Parts.Num() == 13 &&
-            Loaded.Parts[5].Surface == EGHWallSurface::RedBrick && Loaded.Parts[6].Surface == EGHWallSurface::Gabion);
+            Loaded.Parts[5].Surface == EGHWallSurface::RedBrick && Loaded.Parts[6].Surface == EGHWallSurface::Gabion &&
+            Loaded.Parts[5].WallDefinitionId == 9002 && Loaded.Parts[6].WallDefinitionId == 9011);
+        FBlueprintCost Bill;
+        TestTrue(TEXT("不同加固墙按各自配方累计"), Bill.AddWall(Walls, Colored.Parts[5]) == 9002 &&
+            Bill.AddWall(Walls, Colored.Parts[6]) == 9011 && Bill.Version == Walls.Version &&
+            Bill.Required(GH::Inventory::Brick) == 2 && Bill.Required(GH::Inventory::Metal) == 1 &&
+            Bill.Required(GH::Inventory::Stone) == 2);
+        auto InvalidWall = Colored.Parts[5];
+        InvalidWall.WallDefinitionId = 9011;
+        const auto Before = Bill.Changes;
+        TestTrue(TEXT("配方和材质不匹配不能借价"), !Bill.AddWall(Walls, InvalidWall) && Bill.Changes == Before);
+        InvalidWall.WallDefinitionId = MAX_int32;
+        TestTrue(TEXT("不存在的方案不能按材质选价"), !Bill.AddWall(Walls, InvalidWall) && Bill.Changes == Before);
+
+        auto Old = Hut;
+        Old.Parts[5].WallDefinitionId = Old.Parts[6].WallDefinitionId = 0;
+        FBlueprintCost Legacy;
+        TestTrue(TEXT("第一版石墙按默认石墙收费"), EncodeBlueprint(Old, Encoded) && Encoded[0] == 1 &&
+            DecodeBlueprint(Encoded, Loaded) && Legacy.AddWall(Walls, Loaded.Parts[5]) == DefaultStoneWall);
+        Old.Parts[5].Surface = EGHWallSurface::Steel;
+        TestTrue(TEXT("第二版钢板墙按唯一方案收费"), EncodeBlueprint(Old, Encoded) && Encoded[0] == 2 &&
+            DecodeBlueprint(Encoded, Loaded) && Legacy.AddWall(Walls, Loaded.Parts[5]) == 9009 &&
+            Legacy.Required(GH::Inventory::Metal) == 2 && Legacy.Required(GH::Inventory::IronOre) == 1);
+        auto Duplicate = Walls;
+        auto Alternative = Old.Parts[5];
+        Alternative.WallDefinitionId = 9900;
+        auto& Added = Duplicate.Entries.AddDefaulted_GetRef();
+        Added.Id = Alternative.WallDefinitionId;
+        Added.Surface = Alternative.Surface;
+        Added.Costs.Init(0, GH::Inventory::ResourceCount);
+        Added.Costs[GH::Inventory::IronOre] = 3;
+        Duplicate.CaptureValues(nullptr);
+        FBlueprintCost Alternate;
+        TestTrue(TEXT("换价后不能混入旧账单"), !Legacy.AddWall(Duplicate, Alternative));
+        TestTrue(TEXT("旧表面有歧义拒绝，第三版按具体编号收费"),
+            !Alternate.AddWall(Duplicate, Old.Parts[5]) && Alternate.AddWall(Duplicate, Alternative) == 9900 &&
+            Alternate.Required(GH::Inventory::IronOre) == 3 && !Alternate.Required(GH::Inventory::Metal));
         Colored.Parts[5].WallDamage.Add({0, 1});
         TestFalse(TEXT("手工模板不能夹带运行时伤痕"), EncodeBlueprint(Colored, Encoded));
         Colored.Parts[5].WallDamage.Reset();
@@ -310,7 +351,7 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
             for (int32 I = -Warmup; I < Samples; ++I)
             {
                 const double Start = FPlatformTime::Seconds();
-                const auto Status = PlanBlueprint(*Scene, {}, Design, Identity, 0, false, nullptr, Result);
+                const auto Status = PlanBlueprint(*Scene, Walls, {}, Design, Identity, 0, false, nullptr, Result);
                 const double Us = (FPlatformTime::Seconds() - Start) * 1e6;
                 if (Status != ExpectedResult || (Status == EPlacement::Occupied &&
                     (Result.Problem != 64 || !Result.Added.IsEmpty())))

@@ -1,5 +1,6 @@
 #include "Building/GHBlueprintInternal.h"
 #include "Building/GHBuildGeometry.h"
+#include "Building/GHWallCatalog.h"
 
 namespace GH::Building::Blueprint
 {
@@ -17,7 +18,7 @@ namespace GH::Building::Blueprint
 
     static bool Shape(const FPiece& P)
     {
-        if (!ValidSurface(P.Surface, P.bStone)) return false;
+        if (!ValidSurface(P.Surface, P.bStone) || P.WallDefinitionId < 0 || (!P.bStone && P.WallDefinitionId)) return false;
         if (P.Kind > EPart::Decor || P.Kind == EPart::Fence || P.Kind == EPart::Block ||
             (P.bLeftStairs && P.Kind != EPart::Stairs) || P.Level > 1 || P.Rotation >= 24 ||
             (P.Level && (IsRoot(P.Kind) || IsDeck(P.Kind) || P.Kind == EPart::Stairs))) return false;
@@ -103,6 +104,7 @@ namespace GH::Building::Blueprint
         P.bDoorFrame = Source.bDoorFrame;
         P.bStone = Source.bStone;
         P.Surface = Source.Surface;
+        P.WallDefinitionId = Source.WallDefinitionId;
         if (Source.bDoorFrame || !Wall::IsWhole(Source.Cells))
         {
             P.Cells = Source.Cells;
@@ -138,8 +140,12 @@ namespace GH::Building
             return Result;
         }
         for (int32 Slot = 1; Slot < 4; ++Slot) Add(EPart::Post, Slot);
-        Add(EPart::Wall, 0).bStone = true;
-        Add(EPart::Wall, 1).bStone = true;
+        for (int32 Slot = 0; Slot < 2; ++Slot)
+        {
+            auto& WallPart = Add(EPart::Wall, Slot);
+            WallPart.bStone = true;
+            WallPart.WallDefinitionId = DefaultStoneWall;
+        }
         auto& Door = Add(EPart::Wall, 2);
         Door.bDoorFrame = true;
         Door.WallId = Door.Id;

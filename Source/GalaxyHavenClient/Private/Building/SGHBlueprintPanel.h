@@ -11,6 +11,7 @@ class SScrollBox;
 class UGHBlueprintComponent;
 class AGHGalaxyGameState;
 class AGHPlanetCharacter;
+struct FGHInventorySnapshot;
 
 namespace GH::Building
 {
@@ -54,6 +55,8 @@ namespace GH::Building
         TSharedRef<SWidget> Toolbar();
         FReply SelectTab(ETab Next);
         FReply Remove(FGuid Id);
+        int32 PriceVersion = 0;
+        static FString CostText(const FBlueprintCost& Cost, const FGHInventorySnapshot* Bag = nullptr);
         FString Summary(const TArray<FPiece>& Parts) const;
 
         // 草稿只保存现场快照和成员选择。撤销、换基准均不触碰世界。

@@ -1,5 +1,6 @@
 #include "Building/GHBlueprintInternal.h"
 #include "Building/GHBuildGeometry.h"
+#include "Building/GHWallCatalog.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #if WITH_DEV_AUTOMATION_TESTS
@@ -54,7 +55,7 @@ namespace GH::Building::Blueprint
         return P.Kind == Old.Kind && P.FloorId == Old.FloorId && P.HostId == Old.HostId &&
             P.Floor.Equals(Old.Floor, .01) && P.Level == Old.Level && P.Slot == Old.Slot &&
             P.Rotation == Old.Rotation && P.Offset == Old.Offset && P.bStone == Old.bStone &&
-            P.Surface == Old.Surface &&
+            P.Surface == Old.Surface && P.WallDefinitionId == Old.WallDefinitionId &&
             P.bDoorFrame == Old.bDoorFrame && P.bLeftStairs == Old.bLeftStairs &&
             (P.Cells == Old.Cells || (Wall::IsWhole(P.Cells) && Wall::IsWhole(Old.Cells)));
     }
@@ -322,7 +323,42 @@ namespace GH::Building::Blueprint
 
 namespace GH::Building
 {
-    EPlacement PlanBlueprint(const UWorld& World, const TArray<FPiece>& Parts,
+    int32 FBlueprintCost::AddWall(const FGHWallCatalog& Catalog, const FPiece& Wall)
+    {
+        if (!Catalog.Version || (Version && Version != Catalog.Version) ||
+            !Wall.bStone || Wall.Kind != EPart::Wall || Wall.bDoorFrame) return 0;
+        const FGHWallDefinition* Entry = nullptr;
+        if (Wall.WallDefinitionId)
+            Entry = Catalog.Find(Wall.WallDefinitionId);
+        else if (Wall.Surface == EGHWallSurface::Stone)
+            Entry = Catalog.Find(DefaultStoneWall);
+        else
+        {
+            // 旧蓝图仅有外观。多个配方可用同一外观，不可猜测价格。
+            for (const auto& Candidate : Catalog.Entries)
+                if (Candidate.Surface == Wall.Surface)
+                {
+                    if (Entry) return 0;
+                    Entry = &Candidate;
+                }
+        }
+        if (!Entry || Entry->Surface != Wall.Surface || Entry->Costs.Num() != Inventory::ResourceCount) return 0;
+        auto Next = Changes;
+        bool bCharged = false;
+        for (int32 I = 0; I < Inventory::ResourceCount; ++I)
+        {
+            const int32 Amount = Entry->Costs[I];
+            if (Amount < 0 || Amount > MAX_int32 + Next[I]) return 0;
+            Next[I] -= Amount;
+            bCharged |= Amount > 0;
+        }
+        if (!bCharged) return 0;
+        Changes = Next;
+        Version = Catalog.Version;
+        return Entry->Id;
+    }
+
+    EPlacement PlanBlueprint(const UWorld& World, const FGHWallCatalog& Walls, const TArray<FPiece>& Parts,
         const FBlueprintDesign& Design, const FPiece& Anchor, int32 Quarters, bool bMirror,
         const FBuildSite* Site, FBlueprintPlan& Out)
     {
@@ -358,8 +394,7 @@ namespace GH::Building
             if (I >= MaxParts || Affected.Num() > MaxRoots) return Reject(EPlacement::Limit, P.Id);
         }
         const auto Settings = Tuning(World);
-        const int32 Price = int32(GH::Debug::Read(&World, EGHParam::StoneWallCost));
-        int64 Stone = 0;
+        FBlueprintCost Cost;
         int32 NewIndex = 0;
         for (int32 I = 0; I < Out.Built.Num(); ++I)
         {
@@ -371,8 +406,12 @@ namespace GH::Building
                 const auto Status = Blueprint::CheckSpace(World, Parts, P, Settings, Site ? P.bSnappedRoot : I > 0);
                 if (Status != EPlacement::Ready) return Reject(Status, P.Id);
             }
-            if (P.bStone) Stone += Price;
-            if (Stone < 0 || Stone > MAX_int32) return Reject(EPlacement::Limit, P.Id);
+            if (P.bStone)
+            {
+                const int32 Id = Cost.AddWall(Walls, P);
+                if (!Id) return Reject(EPlacement::Stale, P.Id);
+                P.WallDefinitionId = Id;
+            }
             Out.Added[NewIndex++] = P;
         }
         TArray<FPiece> Existing;
@@ -381,7 +420,7 @@ namespace GH::Building
         int32 Rejected = 0;
         const auto Check = Blueprint::CheckBatch(Existing, Out.Added, Settings, LoadRules(World), Rejected);
         if (Check != EPlacement::Ready) return Reject(Check, Rejected);
-        Out.Stone = int32(Stone);
+        Out.Cost = Cost;
 #if WITH_DEV_AUTOMATION_TESTS
         if (Start > 0.)
         {

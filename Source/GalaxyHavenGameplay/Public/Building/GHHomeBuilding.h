@@ -112,6 +112,7 @@ namespace GH::Building
         bool bLeftStairs = false;
         bool bStone = false;
         EGHWallSurface Surface = EGHWallSurface::Stone;
+        int32 WallDefinitionId = 0; // 对应 Walls.Id。材质相同的加固方案也可能有不同用料。
         bool bDoorFrame = false;
         TArray<uint8> Cells;
         TArray<FGHWallDamage> WallDamage;

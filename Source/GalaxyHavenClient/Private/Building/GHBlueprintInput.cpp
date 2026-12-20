@@ -217,7 +217,8 @@ namespace GH::Building
             Preview.Clear();
             return;
         }
-        if (Mode == EMode::Browse && Tab == ETab::Sites && UpdateSiteVersions(Component->Sites()))
+        if ((Mode == EMode::Browse && Tab == ETab::Sites && UpdateSiteVersions(Component->Sites())) ||
+            (!Aiming() && PriceVersion != Scene->GetWallCatalog().Version))
         {
             ConfirmDelete.Invalidate();
             Refresh();
@@ -272,6 +273,7 @@ namespace GH::Building
         return Shown.Action == Request.Action && Shown.BlueprintId == Request.BlueprintId &&
             Shown.SiteRevision == Request.SiteRevision && Shown.Revision == Request.Revision &&
             Shown.TerrainRevision == Request.TerrainRevision && Shown.PlacementRevision == Request.PlacementRevision &&
+            Shown.WallCatalogVersion == Request.WallCatalogVersion &&
             Shown.InventoryRevision == Request.InventoryRevision && Shown.Turns == Request.Turns &&
             Shown.bMirror == Request.bMirror && Shown.bFreeGround == Request.bFreeGround &&
             Shown.LiftSteps == Request.LiftSteps && Shown.TargetId == Request.TargetId &&
@@ -288,10 +290,12 @@ namespace GH::Building
         Lift = FMath::Min(Lift, Settings.MaxLiftSteps);
         const auto Check = Service()->Preview(Eye, Direction, Turns, bMirror, bFree, Lift, Site, Plan, Request);
         const auto* Bag = View->Player->FindComponentByClass<UGHInventoryComponent>();
-        const int32 Stone = Bag ? Bag->GetSnapshot().Quantity(Inventory::Stone) : 0;
         const bool bReady = Check == EPlacement::Ready;
         FString Problem;
-        int32 Missing = 0, Injured = 0, StoneWalls = 0;
+        int32 Missing = 0, Injured = 0;
+        // 遮挡等原因可能让规划中止，此时按冻结记录的缺件估算，不能用全图费用替代。
+        FBlueprintCost Cost = Plan.Cost;
+        bool bPriced = true;
         const auto* Record = Service()->Sites().FindByPredicate([this](const auto& Value){ return Value.Id == Site; });
         const auto& Parts = Record && Record->Built.Num() > Plan.Built.Num() ? Record->Built : Plan.Built;
         for (int32 I = 0; I < Parts.Num(); ++I)
@@ -304,7 +308,7 @@ namespace GH::Building
             if (!Kept)
             {
                 ++Missing;
-                if (Part.bStone) ++StoneWalls;
+                if (Part.bStone && !Plan.Cost.Version && !Cost.AddWall(Scene.GetWallCatalog(), Part)) bPriced = false;
             }
             if (bInjured) ++Injured;
             const bool bProblem = Plan.Problem == I + 1;
@@ -329,9 +333,9 @@ namespace GH::Building
                     Lift*Settings.LiftStepCm);
             Hint += TEXT("   ·   滚轮旋转");
         }
-        // 失败计划不保留可提交的增量。按冻结设计中的缺件显示清障后的预计石材。
-        const int32 Cost = bReady ? Plan.Stone : StoneWalls * int32(Debug::Read(Scene.GetWorld(), EGHParam::StoneWallCost));
-        Hint += FString::Printf(TEXT("   ·   石材 %d / %d\n%s%s"), Stone, Cost, *Problem,
+        const FString Price = !bPriced || Parts.IsEmpty() ? TEXT("暂无墙体报价") :
+            CostText(Cost, Bag ? &Bag->GetSnapshot() : nullptr);
+        Hint += FString::Printf(TEXT("   ·   %s\n%s%s"), *Price, *Problem,
             bReady ? TEXT("左键确认整批施工") : *PlacementMessage(Check).ToString());
 
         // 点击时重新求解。场景与私有版本变化后先展示新结果，不能收取上次预览未显示的费用。

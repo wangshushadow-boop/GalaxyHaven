@@ -70,7 +70,8 @@ namespace GH::Building
 
         bool ValidRecord(const FGHPlacedPart& Part)
         {
-            if (!ValidSurface(Part.Surface, Part.bStone)) return false;
+            if (!ValidSurface(Part.Surface, Part.bStone) ||
+                (Part.bStone ? Part.WallDefinitionId <= 0 : Part.WallDefinitionId != 0)) return false;
             if (Part.bLeftStairs && Part.Kind != uint8(EPart::Stairs)) return false;
             if ((Part.bStone || Part.bDoorFrame) && (Part.Kind != uint8(EPart::Wall) ||
                 (Part.bDoorFrame && (Part.bStone || !Part.WallId)))) return false;
@@ -134,7 +135,7 @@ namespace GH::Building
             // 编号在同一场景内不复用。整墙首次编辑时可成为自己的原墙，后续不再改归属。
             if (Part.Revision < Old.Revision || Part.FloorId != Old.FloorId || Part.Kind != Old.Kind ||
                 Part.bLeftStairs != Old.bLeftStairs || Part.bStone != Old.bStone || Part.bDoorFrame != Old.bDoorFrame ||
-                Part.Surface != Old.Surface ||
+                Part.Surface != Old.Surface || Part.WallDefinitionId != Old.WallDefinitionId ||
                 Part.Slot != Old.Slot || Part.Level != Old.Level || Part.HostId != Old.HostId ||
                 Part.Rotation != Old.Rotation || Part.Offset != Old.Offset ||
                 !Part.Floor.Equals(Old.Floor) || Part.FoundationDepth != Old.FoundationDepth ||
@@ -213,7 +214,7 @@ namespace GH::Building
                     if (!Root || Parts[*Root].WallId != Part.WallId || Parts[*Root].Slot != Part.Slot ||
                         Parts[*Root].FloorId != Part.FloorId || Parts[*Root].HostId != Part.HostId ||
                         Parts[*Root].bStone != Part.bStone || Parts[*Root].bDoorFrame != Part.bDoorFrame ||
-                        Parts[*Root].Surface != Part.Surface ||
+                        Parts[*Root].Surface != Part.Surface || Parts[*Root].WallDefinitionId != Part.WallDefinitionId ||
                         Parts[*Root].Rotation != Part.Rotation) return false;
                 }
                 if (Part.GroupId)

@@ -367,9 +367,6 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
-        "GalaxyHavenClient/Private/Building/GHBlueprintInput.cpp",
-        "GalaxyHavenClient/Private/Building/SGHBlueprintPanel.cpp",
-        "GalaxyHavenGameplay/Private/Building/GHBlueprintPlan.cpp",
         "GalaxyHavenGameplay/Private/Building/GHWallCatalog.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]

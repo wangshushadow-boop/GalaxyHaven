@@ -33,10 +33,10 @@ bool FGHWallReplacementTest::RunTest(const FString&)
     FWallEdit Edit;
     const TArray<FPiece> Model{Base, Wood, Beam};
     if (!TestTrue(TEXT("保留翻面墙下的地基与上方的梁"),
-        PlanWallReplacement(Model,2,false,New,&Edit,{},EGHWallSurface::Copper) == EPlacement::Ready &&
+        PlanWallReplacement(Model,2,false,New,&Edit,{},EGHWallSurface::Copper,9008) == EPlacement::Ready &&
         New.Surface == EGHWallSurface::Copper &&
         Edit.Pending.Num() == 4 && Edit.Pending[1].bRemoved && Edit.Pending[2].Id == Beam.Id &&
-        Edit.Pending[3].Surface == New.Surface &&
+        Edit.Pending[3].Surface == New.Surface && Edit.Pending[3].WallDefinitionId == 9008 &&
         New.Id == 4 && New.bStone && !New.bDoorFrame && New.Pose().Equals(Wood.Pose()) &&
         New.MassKg() == 690. && New.Supports(Beam) && Base.Supports(New) &&
         Edit.Changed == TArray<int32>{1,3} && Model[1].Fixed())) return false;
@@ -46,7 +46,7 @@ bool FGHWallReplacementTest::RunTest(const FString&)
     TestTrue(TEXT("加固墙开门洞继承材质，按实心格比例计重"),
         PlanWall(Edit.Pending,4,FVector::ZeroVector,FVector::ZeroVector,Wall::EStroke::Cut,
             Mask,&Cut,INDEX_NONE,Wall::EOpening::Door) == EPlacement::Ready && Cut.Pending[3].bStone &&
-        Cut.Pending[3].Surface == EGHWallSurface::Copper &&
+        Cut.Pending[3].Surface == EGHWallSurface::Copper && Cut.Pending[3].WallDefinitionId == 9008 &&
         FMath::IsNearlyEqual(Cut.Pending[3].MassKg(),690. * 144 / 221));
     TestTrue(TEXT("已替换的旧号和石墙均不可再升"),
         PlanWallReplacement(Edit.Pending,2,false,New) == EPlacement::Stale &&

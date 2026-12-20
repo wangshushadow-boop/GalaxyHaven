@@ -106,6 +106,7 @@ struct FGHBuildRequest
     UPROPERTY()
     int32 WallDefinitionId = 0;
 
+    // 加固、蓝图放置与原址补建共用该报价版本。无需加固墙时填零。
     UPROPERTY()
     int32 WallCatalogVersion = 0;
 

@@ -1,6 +1,6 @@
 #include "Building/SGHBlueprintPanel.h"
 #include "Building/GHBlueprintComponent.h"
-#include "Debug/GHDebug.h"
+#include "Inventory/GHInventoryComponent.h"
 #include "Galaxy/GHChartStyle.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
@@ -37,7 +37,7 @@ namespace GH::Building
             switch (Piece.Kind)
             {
             case EPart::Foundation: return TEXT("地基");
-            case EPart::Wall: return Piece.bDoorFrame ? TEXT("门框") : Piece.bStone ? TEXT("石墙") : TEXT("木墙");
+            case EPart::Wall: return Piece.bDoorFrame ? TEXT("门框") : Piece.bStone ? TEXT("加固墙") : TEXT("木墙");
             case EPart::Beam: return TEXT("横梁");
             case EPart::Post: return TEXT("立柱");
             case EPart::Roof: return TEXT("屋顶");
@@ -154,6 +154,8 @@ namespace GH::Building
     {
         using namespace GH::ChartStyle;
         TitleBox.Reset();
+        const auto* Scene = State();
+        PriceVersion = Scene ? Scene->GetWallCatalog().Version : 0;
         SetVisibility(EVisibility::SelfHitTestInvisible);
         const auto Content = Mode == EMode::Browse ? Browse() : Mode == EMode::Edit ? Editor() : Toolbar();
         ChildSlot.HAlign(Aiming() ? HAlign_Center : HAlign_Left).VAlign(Aiming() ? VAlign_Bottom : VAlign_Center)
@@ -185,17 +187,34 @@ namespace GH::Building
         ];
     }
 
+    FString SBlueprintPanel::CostText(const FBlueprintCost& Cost, const FGHInventorySnapshot* Bag)
+    {
+        if (!Cost.Version) return TEXT("无需建材");
+        FString Text;
+        for (int32 I = 0; I < Inventory::ResourceCount; ++I)
+        {
+            if (!Cost.Required(I)) continue;
+            if (!Text.IsEmpty()) Text += TEXT("   ");
+            Text += Inventory::MaterialName(I);
+            Text += Bag ? FString::Printf(TEXT(" %d / %d"), Bag->Quantity(I), Cost.Required(I)) :
+                FString::Printf(TEXT(" %d"), Cost.Required(I));
+        }
+        return Text;
+    }
+
     FString SBlueprintPanel::Summary(const TArray<FPiece>& Parts) const
     {
-        int32 Floors = 0, Count = 0, Stone = 0;
+        const auto* Scene = State();
+        FBlueprintCost Cost;
+        int32 Floors = 0, Count = 0;
         for (const auto& Part : Parts)
         {
             if (Part.Kind == EPart::Foundation) ++Count;
-            if (Part.bStone && !Part.bDoorFrame) ++Stone;
+            if (Part.bStone && (!Scene || !Cost.AddWall(Scene->GetWallCatalog(), Part)))
+                return TEXT("墙体方案不可用，请检查材质及配方");
             Floors = FMath::Max(Floors, Part.Level || IsDeck(Part.Kind) ? 2 : 1);
         }
-        const int32 Cost = Stone * int32(Debug::Read(View->Player->GetWorld(), EGHParam::StoneWallCost));
-        return FString::Printf(TEXT("%d m²   ·   %d 层   ·   %d 件   ·   石材 %d"), Count*16, Floors, Parts.Num(), Cost);
+        return FString::Printf(TEXT("%d m²   ·   %d 层   ·   %d 件   ·   %s"), Count*16, Floors, Parts.Num(), *CostText(Cost));
     }
 
     FReply SBlueprintPanel::SelectTab(ETab Next)

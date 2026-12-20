@@ -286,6 +286,7 @@ namespace GH::Building
                 const auto& Part = Pieces[I];
                 if (Part.Slot != Original.Slot || Part.FloorId != Original.FloorId ||
                     Part.bStone != Original.bStone || Part.Surface != Original.Surface ||
+                    Part.WallDefinitionId != Original.WallDefinitionId ||
                     !ValidSurface(Part.Surface, Part.bStone) || !Part.Floor.Equals(Original.Floor) ||
                     !MergeCells(Part, Before, Damage)) return EPlacement::Invalid;
             }

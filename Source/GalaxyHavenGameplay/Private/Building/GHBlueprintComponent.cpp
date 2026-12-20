@@ -42,8 +42,9 @@ namespace
         {
             uint8 Kind = uint8(P.Kind);
             Ar << P.Id << P.FloorId << Kind << P.Floor << P.FoundationDepth << P.bSnappedRoot << P.Slot << P.Level << P.Rotation
-               << P.HostId << P.Offset << P.WallId << P.bStone << P.bDoorFrame << P.bLeftStairs << P.Surface;
-            if (Ar.IsError() || Kind > uint8(EPart::Decor) || !ValidSurface(P.Surface, P.bStone)) return false;
+               << P.HostId << P.Offset << P.WallId << P.bStone << P.bDoorFrame << P.bLeftStairs << P.Surface << P.WallDefinitionId;
+            if (Ar.IsError() || Kind > uint8(EPart::Decor) || !ValidSurface(P.Surface, P.bStone) ||
+                (P.bStone ? P.WallDefinitionId <= 0 : P.WallDefinitionId != 0)) return false;
             P.Kind = EPart(Kind);
             bool bMask = !P.Cells.IsEmpty();
             Ar << bMask;

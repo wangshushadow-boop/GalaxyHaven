@@ -26,7 +26,7 @@ public:
             Request.Aim.ContainsNaN() || !Request.Aim.IsNormalized()) return EPlacement::Invalid;
         const bool bBatch = Request.Action == EGHBuildAction::Blueprint || Request.Action == EGHBuildAction::Rebuild;
         if (Request.Action > EGHBuildAction::Rebuild ||
-            (Request.Action != EGHBuildAction::Reinforce && (Request.WallDefinitionId || Request.WallCatalogVersion)) ||
+            (Request.Action != EGHBuildAction::Reinforce && (Request.WallDefinitionId || (!bBatch && Request.WallCatalogVersion))) ||
             (!bBatch && (Request.BlueprintId.IsValid() || Request.bMirror || Request.SiteRevision)) ||
             (Request.Action != EGHBuildAction::StrikeJoint && (Request.LowerId || Request.JointIndex)) ||
             (Request.Opening && Request.Action != EGHBuildAction::Cut) ||

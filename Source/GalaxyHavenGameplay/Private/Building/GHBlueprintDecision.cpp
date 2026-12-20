@@ -70,13 +70,6 @@ namespace
         }
         return EPlacement::Ready;
     }
-
-    GH::Inventory::FAmounts Cost(int32 Stone)
-    {
-        GH::Inventory::FAmounts Amounts{};
-        Amounts[GH::Inventory::Stone] = -Stone;
-        return Amounts;
-    }
 }
 
 void UGHBlueprintComponent::Accept(int32 Serial, const TArray<uint8>& Bytes)
@@ -92,12 +85,16 @@ void UGHBlueprintComponent::Accept(int32 Serial, const TArray<uint8>& Bytes)
     FBlueprintDesign Design;
     if (Length <= 0 || !DecodeBlueprint(TArray<uint8>(Bytes.GetData(),Length),Design))
         return Reject(EPlacement::Invalid);
+    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (!State) return Reject(EPlacement::Stale);
+    FBlueprintCost Cost;
+    for (const auto& Part : Design.Parts)
+        if (Part.bStone && !Cost.AddWall(State->GetWallCatalog(), Part)) return Reject(EPlacement::Invalid);
     if (Count)
     {
         auto* PC = Cast<APlayerController>(GetOwner());
         auto* Pawn = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
-        const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (!Pawn || !State || !State->GetHomeScene() || !State->GetHomeScene()->IsReady() ||
+        if (!Pawn || !State->GetHomeScene() || !State->GetHomeScene()->IsReady() ||
             State->GetBuildRevision()!=Revision || State->GetTerrainRevision()!=Terrain)
             return Reject(EPlacement::Stale);
         Reader.Seek(Length);
@@ -173,15 +170,16 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye, FVector Aim, int32 Turns,
     }
     Request.InventoryRevision = Bag->GetSnapshot().Revision;
     const int32 Quarters = Request.TargetId ? Turns % 4 : 0;
-    const auto Result = PlanBlueprint(*GetWorld(), State->GetHomePieces(), Current, Anchor,
+    const auto Result = PlanBlueprint(*GetWorld(), State->GetWallCatalog(), State->GetHomePieces(), Current, Anchor,
         Quarters, Request.bMirror, Site, Out);
     if (Result != EPlacement::Ready) return Result;
     const auto Range = CheckReach(*Pawn, State->GetHomePieces(), Out.Built, Out.Added, Request.Eye, Site != nullptr);
     if (Range != EPlacement::Ready) return Range;
-    if (Out.Stone)
+    Request.WallCatalogVersion = Out.Cost.Version;
+    if (Out.Cost.Version)
     {
         auto Snapshot = Bag->GetSnapshot();
-        if (!Snapshot.PlanMaterials(Cost(Out.Stone))) return EPlacement::Shortage;
+        if (!Snapshot.PlanMaterials(Out.Cost.Changes)) return EPlacement::Shortage;
     }
     return EPlacement::Ready;
 }
@@ -201,6 +199,8 @@ EPlacement UGHBlueprintComponent::Decide(const FGHBuildRequest& Request, int32& 
     FGHBuildRequest Actual;
     const auto Decision = Preview(Request.Eye, Request.Aim, Request.Turns, Request.bMirror,
         Request.bFreeGround, Request.LiftSteps, bRebuild ? Request.BlueprintId : FGuid(), Plan, Actual);
+    if (Request.WallCatalogVersion != Actual.WallCatalogVersion &&
+        (Decision == EPlacement::Ready || Decision == EPlacement::Shortage)) return EPlacement::Stale;
     if (Decision != EPlacement::Ready) return Decision;
     if (!Actual.Hit.Equals(Request.Hit,1.) || !Actual.ExpectedFloor.Equals(Request.ExpectedFloor,1.))
         return EPlacement::Stale;
@@ -217,12 +217,12 @@ EPlacement UGHBlueprintComponent::Decide(const FGHBuildRequest& Request, int32& 
     const auto Charge = [&]()
     {
         FText Error;
-        return !Plan.Stone || Bag->ApplyMaterials(Cost(Plan.Stone), Actual.InventoryRevision, Error);
+        return !Plan.Cost.Version || Bag->ApplyMaterials(Plan.Cost.Changes, Actual.InventoryRevision, Error);
     };
     if (!State->GetHomeScene()->CommitBlueprint(Plan.Added, Charge)) return EPlacement::Stale;
     PieceId = Site.Built[0].Id;
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven blueprint committed root=%d added=%d kept=%d stone=%d rev=%d inventory=%d siteRev=%d"),
-        PieceId, Plan.Added.Num(), Site.Built.Num()-Plan.Added.Num(), Plan.Stone,
+        PieceId, Plan.Added.Num(), Site.Built.Num()-Plan.Added.Num(), Plan.Cost.Required(GH::Inventory::Stone),
         State->GetBuildRevision(), Bag->GetSnapshot().Revision, Site.Revision);
     SaveSite(MoveTemp(Site));
     return EPlacement::Ready;

@@ -23,7 +23,11 @@ static void TraceBuildingState(const TArray<FGHPlacedPart>& Parts, int32 Revisio
         {
             const uint8 Variant = Part.bStone ? 1 : Part.bLeftStairs ? 3 : 2;
             CRC = FCrc::MemCrc32(&Variant, sizeof(Variant), CRC);
-            if (Part.bStone) CRC = FCrc::MemCrc32(&Part.Surface, sizeof(Part.Surface), CRC);
+            if (Part.bStone)
+            {
+                CRC = FCrc::MemCrc32(&Part.Surface, sizeof(Part.Surface), CRC);
+                CRC = FCrc::MemCrc32(&Part.WallDefinitionId, sizeof(Part.WallDefinitionId), CRC);
+            }
         }
         // 根变换的方向基不受四元数等价符号影响。毫米和十万分之一单位向量足以检出错层和错向。
         const auto Origin = Part.Floor.GetLocation() * 10.;
@@ -88,6 +92,7 @@ void AGHGalaxyGameState::PublishPieces(TConstArrayView<int32> Indices)
         Record.bLeftStairs = Part.bLeftStairs;
         Record.bStone = Part.bStone;
         Record.Surface = Part.Surface;
+        Record.WallDefinitionId = Part.WallDefinitionId;
         Record.bDoorFrame = Part.bDoorFrame;
         Record.Cells = Part.Cells;
         Record.WallDamage = Part.WallDamage;
@@ -158,6 +163,7 @@ GH::Building::EApply AGHGalaxyGameState::ReceiveBuildings(int32 Base, int32 Revi
         Part.bLeftStairs = Record.bLeftStairs;
         Part.bStone = Record.bStone;
         Part.Surface = Record.Surface;
+        Part.WallDefinitionId = Record.WallDefinitionId;
         Part.bDoorFrame = Record.bDoorFrame;
         Part.Cells = Record.Cells;
         Part.WallDamage = Record.WallDamage;

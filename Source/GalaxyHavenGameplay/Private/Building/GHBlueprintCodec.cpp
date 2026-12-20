@@ -9,16 +9,21 @@ namespace GH::Building
     {
         constexpr EPart Types[] = {EPart::Foundation, EPart::Wall, EPart::Post, EPart::Beam,
             EPart::Roof, EPart::Deck, EPart::StairDeck, EPart::Stairs, EPart::Decor};
-        constexpr uint16 SurfaceFormat = 2;
+        constexpr uint16 SurfaceFormat = 2, RecipeFormat = 3;
 
         bool SerializeDesign(FArchive& Ar, TArray<FPiece>& Items)
         {
-            // 旧蓝图没有表面信息。仅有新材质时才启用第二版，仍使用相同的构件字节数。
-            uint16 Version = Ar.IsSaving() && Items.ContainsByPredicate([](const FPiece& P)
-                { return P.Surface != EGHWallSurface::Stone; }) ? SurfaceFormat : 1;
+            // 原样保存无配方编号的旧模板。第三版仅为加固墙写入配方，不保存价格。
+            uint16 Version = 1;
+            if (Ar.IsSaving())
+                for (const auto& P : Items)
+                {
+                    if (P.WallDefinitionId) { Version = RecipeFormat; break; }
+                    if (P.Surface != EGHWallSurface::Stone) Version = SurfaceFormat;
+                }
             uint8 Count = uint8(Items.Num());
             Ar << Version << Count;
-            if (Ar.IsError() || (Version != 1 && Version != SurfaceFormat) || !Count || Count > 64) return false;
+            if (Ar.IsError() || (Version < 1 || Version > RecipeFormat) || !Count || Count > 64) return false;
             if (Ar.IsLoading()) Items.SetNum(Count);
             for (int32 I = 0; I < Count; ++I)
             {
@@ -50,6 +55,11 @@ namespace GH::Building
                     P.Surface = EGHWallSurface(Flags >> 4);
                     P.bDoorFrame = (Flags & 2) != 0;
                     P.bLeftStairs = (Flags & 4) != 0;
+                }
+                if (Version == RecipeFormat && P.bStone)
+                {
+                    Ar << P.WallDefinitionId;
+                    if (Ar.IsError() || P.WallDefinitionId <= 0) return false;
                 }
                 if (Flags & 8)
                 {

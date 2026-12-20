@@ -87,6 +87,9 @@ struct FGHPlacedPart
     EGHWallSurface Surface = EGHWallSurface::Stone;
 
     UPROPERTY()
+    int32 WallDefinitionId = 0;
+
+    UPROPERTY()
     bool bLeftStairs = false;
 
     UPROPERTY()

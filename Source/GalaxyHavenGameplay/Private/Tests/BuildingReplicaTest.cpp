@@ -82,9 +82,14 @@ bool FGHBuildingReplicaTest::RunTest(const FString&)
     {
         auto Stone = Make(20,2,EPart::Wall);
         Stone.bStone = true;
+        Reject(TEXT("加固墙缺少方案编号"), INDEX_NONE,2,{Floor,Stone});
+        Stone.WallDefinitionId = 9001;
         TestTrue(TEXT("石墙随完整快照恢复"), ApplyRecords(Current,Revision,INDEX_NONE,2,{Floor,Stone}) ==
             EApply::Applied && Current.Last().bStone);
         Stone.Revision = 3;
+        Stone.WallDefinitionId = 9002;
+        Reject(TEXT("同一墙号不可更换方案"), 2,3,{Stone});
+        Stone.WallDefinitionId = 0;
         Stone.bStone = false;
         Reject(TEXT("禁止沿用石墙编号降级"), 2,3,{Stone});
         Stone.bDoorFrame = true;

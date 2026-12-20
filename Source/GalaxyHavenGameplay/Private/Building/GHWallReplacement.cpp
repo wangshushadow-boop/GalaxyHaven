@@ -78,9 +78,9 @@ namespace GH::Building
     }
 
     EPlacement PlanWallReplacement(const TArray<FPiece>& Pieces, int32 TargetId, bool bDoor,
-        FPiece& Preview, FWallEdit* Edit, FLoadRules Rules, EGHWallSurface Surface)
+        FPiece& Preview, FWallEdit* Edit, FLoadRules Rules, EGHWallSurface Surface, int32 DefinitionId)
     {
-        if (!ValidSurface(Surface, !bDoor)) return EPlacement::Invalid;
+        if (!ValidSurface(Surface, !bDoor) || (!bDoor && DefinitionId <= 0)) return EPlacement::Invalid;
         const auto* Old = Pieces.FindByPredicate([TargetId](const FPiece& P) { return P.Id == TargetId; });
         if (!Old || !Old->Fixed()) return EPlacement::Stale;
         if (Old->Kind != EPart::Wall || Old->bStone || Old->bDoorFrame || !Wall::IsWhole(Old->Cells))
@@ -99,6 +99,7 @@ namespace GH::Building
         Preview.WallDamage.Reset();
         Preview.bStone = !bDoor;
         Preview.Surface = Surface;
+        Preview.WallDefinitionId = bDoor ? 0 : DefinitionId;
         Preview.bDoorFrame = bDoor;
         if (bDoor)
         {
@@ -164,7 +165,8 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewReplacement(FVector Eye, FVe
     if (!bDoor && !Definition) return EPlacement::Invalid;
     FWallEdit Staged;
     const auto Result = PlanWallReplacement(State->HomePieces, Request.TargetId, bDoor, Preview,
-        Edit ? &Staged : nullptr, LoadRules(*GetWorld()), Definition ? Definition->Surface : EGHWallSurface::Stone);
+        Edit ? &Staged : nullptr, LoadRules(*GetWorld()), Definition ? Definition->Surface : EGHWallSurface::Stone,
+        Definition ? Definition->Id : 0);
     if (Result != EPlacement::Ready) return Result;
     if (Definition)
     {
