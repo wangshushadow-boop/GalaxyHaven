@@ -29,9 +29,11 @@ namespace
             if (!Skills.Version || Intent.CatalogVersion != Skills.Version) return EGHResult::Stale;
             return Skills.Find(Intent.DefinitionId) ? EGHResult::Success : EGHResult::Invalid;
         }
-        const int32 Fixed = DefaultId(Intent.Action);
-        if (!Fixed && Intent.Action != A::Trade && Intent.Action != A::StartRecipe &&
-            Intent.Action != A::CraftRecipe)
+        // 建厂的默认编号只在客户端快捷入口补齐，专服始终核对显式选中的设施。
+        const bool bSelectable = Intent.Action == A::Trade || Intent.Action == A::StartRecipe ||
+            Intent.Action == A::CraftRecipe || Intent.Action == A::BuildMill;
+        const int32 Fixed = bSelectable ? 0 : DefaultId(Intent.Action);
+        if (!Fixed && !bSelectable)
             return Intent.DefinitionId || Intent.CatalogVersion ? EGHResult::Invalid : EGHResult::Success;
         if (Fixed && !Intent.DefinitionId) Intent.DefinitionId = Fixed;
         if (Intent.DefinitionId <= 0 || (Fixed && Fixed != Intent.DefinitionId))
@@ -110,7 +112,7 @@ EGHResult FGHJourneyService::Commit(UGHJourney& Session, UGHInventoryComponent& 
     {
         auto* Mill = World->SpawnActor<AGHFieldStation>(Floor->Floor.GetLocation(), Floor->Floor.Rotator());
         if (!Mill) return EGHResult::Blocked;
-        Mill->SetMillFloor(Floor->Id);
+        Mill->SetMillFloor(Floor->Id, Intent.DefinitionId);
         Mill->Operator = &Session;
         Next.Mill = Mill;
     }

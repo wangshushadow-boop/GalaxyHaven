@@ -1,0 +1,2 @@
+8091|20|On|Facility|Foundation|砖坊|Mill|1|-|Wood=2
+2097|20|On|Work|8091|烧制砖块|Brick|2|2000|Wood=1,Metal=1

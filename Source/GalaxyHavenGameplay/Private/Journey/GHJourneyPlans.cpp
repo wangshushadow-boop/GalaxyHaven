@@ -18,6 +18,13 @@ namespace GH::Journey
     using P = EGHParam;
     static int32 Value(const UWorld* World, P Id) { return int32(Debug::Read(World,Id)); }
 
+    bool OrderFits(const FGHJournal& Order, int32 Item, int32 Limit)
+    {
+        const bool bRefund = Order.Order == EGHOrder::Running || Order.Order == EGHOrder::Refund;
+        const bool bProduct = Order.Order == EGHOrder::Running || Order.Order == EGHOrder::Ready;
+        return (!bRefund || Order.Consumed(Item) <= Limit) && (!bProduct || Order.Produced(Item) <= Limit);
+    }
+
     FString Validate(TConstArrayView<double> Values, P First, UWorld* World)
     {
         if (First >= P::LootOne && First <= P::LootThree)
@@ -39,25 +46,18 @@ namespace GH::Journey
         for (auto It = World->GetPlayerControllerIterator(); It; ++It)
         {
             if (!It->IsValid()) continue;
-            if (const auto* Component = It->Get()->FindComponentByClass<UGHInventoryComponent>())
+            const auto* Component = It->Get()->FindComponentByClass<UGHInventoryComponent>();
+            const auto* Session = It->Get()->FindComponentByClass<UGHJourney>();
+            const auto* Stock = Component ? &Component->GetSnapshot() : nullptr;
+            if (Stock && Stock->Revision == MAX_int32) return TEXT("库存版本已用尽");
+            for (int32 Item = 0; Item < ResourceCount; ++Item)
             {
-                const auto& Stock = Component->GetSnapshot();
-                if (Stock.Revision == MAX_int32) return TEXT("库存版本已用尽");
-                for (int32 Item=0; Item<ResourceCount; ++Item)
-                {
-                    if (Stock.bFreeTerrain && Item >= Soil && Item <= CopperOre) continue;
-                    const double Limit = Values[uint16(Item == Wood ? P::WoodLimit : P::MaterialLimit)];
-                    if (Stock.Quantity(Item) > Limit || Stock.Quantity(Item,false) > Limit)
-                        return TEXT("新上限低于现有背包或箱子数量，请先整理物品");
-                }
-            }
-            if (const auto* Session = It->Get()->FindComponentByClass<UGHJourney>())
-            {
-                const auto& State = Session->State();
-                if ((State.Order == EGHOrder::Running || State.Order == EGHOrder::Refund) &&
-                    State.OrderWood > Values[uint16(P::WoodLimit)]) return TEXT("容量无法容纳待退款木材");
-                if ((State.Order == EGHOrder::Running || State.Order == EGHOrder::Ready) &&
-                    State.OrderPlanks > Values[uint16(P::MaterialLimit)]) return TEXT("容量无法容纳工单成品");
+                if (Stock && Stock->bFreeTerrain && Item >= Soil && Item <= CopperOre) continue;
+                const int32 Limit = int32(Values[uint16(Item == Wood ? P::WoodLimit : P::MaterialLimit)]);
+                if (Stock && (Stock->Quantity(Item) > Limit || Stock->Quantity(Item, false) > Limit))
+                    return TEXT("新上限低于现有背包或箱子数量，请先整理物品");
+                if (Session && !OrderFits(Session->State(), Item, Limit))
+                    return TEXT("容量无法容纳待退原料或工单成品");
             }
         }
         return {};
@@ -86,8 +86,7 @@ namespace GH::Journey
         }
         default: return RulesVersion;
         }
-        if (World->GetNetMode() == NM_Client && Action != EGHAction::BuildMill &&
-            (Id == P::BuyMetalPrice || Id == P::OrderWood))
+        if (World->GetNetMode() == NM_Client)
         {
             const auto* Game = World->GetGameState<AGHGalaxyGameState>();
             if (!Game) return RulesVersion;
@@ -98,7 +97,7 @@ namespace GH::Journey
         return Debug::Enabled() && Store ? int64(RulesVersion) + Store->Revision(Id) : RulesVersion;
     }
 
-    // 仅给已发布的六条命令保留映射。新内容通过通用行为和定义号访问。
+    // 旧命令保留默认编号。新内容通过通用行为和定义号访问。
     int32 DefaultId(EGHAction Action)
     {
         switch (Action)
@@ -109,6 +108,7 @@ namespace GH::Journey
         case EGHAction::BuyMetal: return 1004;
         case EGHAction::Start: return 2001;
         case EGHAction::Craft: return 2002;
+        case EGHAction::BuildMill: return 8001;
         default: return 0;
         }
     }
@@ -122,7 +122,7 @@ namespace GH::Journey
     const FGHJourneyDefinition* ResolveDefinition(EGHAction Action, int32 Id, const FGHJourneyCatalog& Entries)
     {
         using K = EGHJourneyKind;
-        const int32 Legacy = DefaultId(Action);
+        const int32 Legacy = Action == EGHAction::BuildMill ? 0 : DefaultId(Action);
         if (Legacy && Id && Id != Legacy) return nullptr;
         const auto* Line = Entries.Find(Legacy ? Legacy : Id);
         if (!Line) return nullptr;
@@ -133,7 +133,10 @@ namespace GH::Journey
         case EGHAction::SellWood: return Line->Kind == K::Sell && Line->Item == Wood ? Line : nullptr;
         case EGHAction::BuyBrick: return Line->Kind == K::Buy && Line->Item == Brick ? Line : nullptr;
         case EGHAction::BuyMetal: return Line->Kind == K::Buy && Line->Item == Metal ? Line : nullptr;
-        case EGHAction::StartRecipe: case EGHAction::Start: return Line->Kind == K::Work ? Line : nullptr;
+        case EGHAction::Start: return Line->Kind == K::Work && !Line->FacilityId && Line->Item == Plank &&
+            Line->Inputs.Num() == 1 && Line->Inputs[0].Item == Wood ? Line : nullptr;
+        case EGHAction::StartRecipe: return Line->Kind == K::Work ? Line : nullptr;
+        case EGHAction::BuildMill: return Line->Kind == K::Facility ? Line : nullptr;
         case EGHAction::CraftRecipe: case EGHAction::Craft: return Line->Kind == K::Craft ? Line : nullptr;
         default: return nullptr;
         }
@@ -193,33 +196,76 @@ namespace GH::Journey
         return Recipe(Game ? Game->GetJourneyCatalog().Find(Id) : nullptr, Bag, Products, DurationMs, World);
     }
 
-    EGHResult Recipe(const FGHJourneyDefinition* Line, FGHInventorySnapshot& Bag, int32& Products, int32& DurationMs, const UWorld* World)
+    EGHResult Recipe(const FGHJourneyDefinition* Line, FGHInventorySnapshot& Bag, int32& Products, int32& DurationMs,
+        const UWorld* World, FGHJournal* Order)
     {
         using namespace crafting;
         if (!Line || Bag.Bag.Num() != ResourceCount || Line->Inputs.Num() > ResourceCount) return EGHResult::Invalid;
         const bool bEquipment = Line->Kind == EGHJourneyKind::Craft;
-        if (!bEquipment && Line->Kind != EGHJourneyKind::Work) return EGHResult::Invalid;
+        const bool bWork = Line->Kind == EGHJourneyKind::Work;
+        if (!bEquipment && !bWork && Line->Kind != EGHJourneyKind::Facility) return EGHResult::Invalid;
+        if (bWork && Line->Item >= ResourceCount) return EGHResult::Invalid;
         if (bEquipment && Bag.Layout.Has(Pack::EEntry::SurveyPack)) return EGHResult::Already;
-        // 最后一项只表示独立产物，实例由格位布局创建。
+        // 最后一项代表独立产物。勘探背包由格位布局创建，设施由专服提交时放置。
         Ingredient Inputs[ResourceCount]{};
         int32 Size = 0;
         for (const auto& Input : Line->Inputs)
             Inputs[Size++] = {Input.Item, Input.Quantity.Get(World)};
         const int32 Quantity = Line->Quantity.Get(World);
-        if (!bEquipment && Quantity > Bag.Limit(Plank)) return EGHResult::NoRoom;
-        const Ingredient Result[]{{Line->Item, Quantity}};
+        const Ingredient Result[]{{bWork ? uint32(Line->Item) : uint32(ResourceCount), Quantity}};
         int32 Counts[ResourceCount + 1]{};
         for (int32 I = 0; I < ResourceCount; ++I) Counts[I] = Bag.Bag[I];
         RecipeLine Lines[ResourceCount + 1]{};
         const auto Plan = plan_recipe({Inputs, size_t(Size)}, Result, 1, Counts, Lines);
         if (Plan.status == RecipeStatus::InsufficientMaterials) return EGHResult::Missing;
         if (Plan.status != RecipeStatus::Success) return EGHResult::Invalid;
+        // 同一材料可同时出现在两端。先独立检查全额投入，再按扣料后的余量检查成品容量。
+        if (bWork && Quantity > Bag.Limit(Line->Item) - (Counts[Line->Item] - Lines[Line->Item].consume))
+            return EGHResult::NoRoom;
         FAmounts Changes{};
         for (int32 I = 0; I < ResourceCount; ++I) Changes[I] = -Lines[I].consume;
         if (!Bag.PlanMaterials(Changes, bEquipment)) return EGHResult::NoRoom;
         Products = Lines[Result[0].index].produce;
         DurationMs = Line->DurationMs.Get(World);
+        if (Order)
+        {
+            Order->OrderInputs.SetNumUninitialized(ResourceCount);
+            Order->OrderOutputs.SetNumUninitialized(ResourceCount);
+            for (int32 I = 0; I < ResourceCount; ++I)
+            {
+                Order->OrderInputs[I] = Lines[I].consume;
+                Order->OrderOutputs[I] = Lines[I].produce;
+            }
+        }
         return EGHResult::Success;
+    }
+
+    EGHResult StartOrder(const FGHJourneyDefinition* Line, int32 FacilityId, FGHInventorySnapshot& Bag,
+        FGHJournal& Order, const UWorld* World)
+    {
+        if (!Line || Line->Kind != EGHJourneyKind::Work || (Line->FacilityId && Line->FacilityId != FacilityId))
+            return EGHResult::Invalid;
+        int32 Products = 0;
+        const auto Result = Recipe(Line, Bag, Products, Order.OrderDurationMs, World, &Order);
+        if (Result != EGHResult::Success) return Result;
+        Order.OrderDefinitionId = Line->Id;
+        Order.OrderFacilityId = FacilityId;
+        return EGHResult::Success;
+    }
+
+    EGHResult CollectOrder(const FGHJournal& Order, FGHInventorySnapshot& Bag)
+    {
+        // 领取时只认开工快照。整笔原料或成品必须一次入包，失败保留工单供重试。
+        if (Order.Order != EGHOrder::Ready && Order.Order != EGHOrder::Refund) return EGHResult::NotReady;
+        const auto& Amounts = Order.Order == EGHOrder::Ready ? Order.OrderOutputs : Order.OrderInputs;
+        if (Amounts.Num() != ResourceCount) return EGHResult::Invalid;
+        FAmounts Delta{};
+        for (int32 I = 0; I < ResourceCount; ++I)
+        {
+            if (Amounts[I] < 0) return EGHResult::Invalid;
+            Delta[I] = Amounts[I];
+        }
+        return Bag.PlanMaterials(Delta) ? EGHResult::Success : EGHResult::NoRoom;
     }
 
     EGHResult Harvest(bool bWood, int32 Remaining, FGHInventorySnapshot& Bag, int32& After, const UWorld* World)

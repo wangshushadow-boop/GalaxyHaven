@@ -91,14 +91,14 @@ namespace GH::Camp
         if (Id || Journey::DefaultId(Command))
         {
             const auto* Entry = Journey::ResolveDefinition(Command, Id, World);
-            return Entry ? FText::FromString(Entry->Label) : INVTEXT("目录已更新");
+            if (!Entry) return INVTEXT("目录已更新");
+            return FText::FromString(Command == A::BuildMill ? TEXT("建造") + Entry->Label : Entry->Label);
         }
         switch (Command)
         {
         case A::Open: return INVTEXT("连接营地");
         case A::Harvest: return FText::Format(INVTEXT("采木 ×{0}"),V(EGHParam::WoodYield));
         case A::Mine: return FText::Format(INVTEXT("采金属 ×{0}"),V(EGHParam::MetalYield));
-        case A::BuildMill: return FText::Format(INVTEXT("建锯木厂  ·  {0} 木材"),V(EGHParam::MillWood));
         case A::Collect: return INVTEXT("领取工单");
         case A::Wear: return INVTEXT("穿戴");
         case A::Remove: return INVTEXT("卸下");
@@ -165,6 +165,18 @@ namespace GH::Camp
         return FString::Printf(TEXT("%.1f m"),FVector::Dist(Character.GetActorLocation(),Station.GetActorLocation()) / 100.);
     }
 
+    static FString OrderMaterials(TConstArrayView<int32> Amounts)
+    {
+        FString Items;
+        for (int32 Item = 0; Item < Amounts.Num(); ++Item)
+        {
+            if (!Amounts[Item]) continue;
+            if (!Items.IsEmpty()) Items += TEXT(" + ");
+            Items += FString::Printf(TEXT("%s ×%d"), Inventory::MaterialName(Item), Amounts[Item]);
+        }
+        return Items;
+    }
+
     static FString OrderText(const UGHJourney& Journal)
     {
         const auto& State = Journal.State();
@@ -174,10 +186,10 @@ namespace GH::Camp
         {
             const auto* Game = Journal.GetWorld()->GetGameState();
             const double Left = Game ? State.EndTime - Game->GetServerWorldTimeSeconds() : 0.;
-            return FString::Printf(TEXT("加工中  %.1f s"),FMath::Max(0.,Left));
+            return FString::Printf(TEXT("%s  加工中  %.1f 秒"), *OrderMaterials(State.OrderOutputs), FMath::Max(0., Left));
         }
-        case EGHOrder::Ready: return FString::Printf(TEXT("木板 ×%d 待领"),State.OrderPlanks);
-        case EGHOrder::Refund: return FString::Printf(TEXT("锯木厂已毁，待退木材 ×%d"),State.OrderWood);
+        case EGHOrder::Ready: return OrderMaterials(State.OrderOutputs) + TEXT(" 待领");
+        case EGHOrder::Refund: return TEXT("设施已毁，待退 ") + OrderMaterials(State.OrderInputs);
         case EGHOrder::Collected: return TEXT("已领取");
         default: return TEXT("可开工");
         }
@@ -252,9 +264,15 @@ namespace GH::Camp
             if (!Inputs.IsEmpty()) Inputs += TEXT(" + ");
             Inputs += FString::Printf(TEXT("%d %s"), Cost.Quantity.Get(World), GH::Inventory::MaterialName(Cost.Item));
         }
+        if (Entry.Kind == EGHJourneyKind::Facility)
+            return FText::FromString(TEXT("建造") + Entry.Label + TEXT("   ·   ") + Inputs);
         if (Entry.Kind == EGHJourneyKind::Work)
-            return FText::FromString(FString::Printf(TEXT("%s   %s → %d 木板   %g 秒"),
-                *Entry.Label, *Inputs, Entry.Quantity.Get(World), Entry.DurationMs.Get(World) / 1000.));
+        {
+            const auto* Required = Entry.FacilityId ? Journey::ResolveDefinition(A::BuildMill, Entry.FacilityId, World) : nullptr;
+            const FString Title = Required ? Entry.Label + TEXT("   ·   需") + Required->Label + TEXT("\n") : Entry.Label + TEXT("   ");
+            return FText::FromString(FString::Printf(TEXT("%s%s → %d %s   %g 秒"),
+                *Title, *Inputs, Entry.Quantity.Get(World), Inventory::MaterialName(Entry.Item), Entry.DurationMs.Get(World) / 1000.));
+        }
         return FText::FromString(Entry.Label + TEXT("   ") + Inputs);
     }
 
@@ -415,9 +433,17 @@ namespace GH::Camp
                     List->AddSlot()[Row.ToSharedRef()];
                 }
                 ++Count;
-                const auto Valid = [Owner = Journal, Op = Command, Revision = Version, Price = Quote]
+                const auto Valid = [Owner = Journal, Op = Command, Revision = Version, Price = Quote, Required = Entry.FacilityId]
                 {
                     if (!Owner.IsValid() || Owner->LastRequest().Id > Owner->Last().Id) return false;
+                    if (Op == A::StartRecipe || Op == A::BuildMill)
+                    {
+                        const auto& Progress = Owner->State();
+                        if (Progress.Order != EGHOrder::Idle && Progress.Order != EGHOrder::Collected) return false;
+                        const auto* Station = Progress.Mill.Get();
+                        if (Op == A::BuildMill && IsValid(Station)) return false;
+                        if (Required && (!IsValid(Station) || Station->FacilityId != Required)) return false;
+                    }
                     const auto* State = Owner->GetWorld()->GetGameState<AGHGalaxyGameState>();
                     return State && State->GetJourneyCatalog().Version == Revision &&
                         Journey::QuoteVersion(Op, Owner->GetWorld()) == Price;
@@ -428,12 +454,16 @@ namespace GH::Camp
                     SNew(SButton).Tag(DefinitionTag(Entry.Id)).IsFocusable(false).HAlign(HAlign_Center)
                     .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4, 5))
                     .ButtonColorAndOpacity(Trade ? Ink : Cyan).ForegroundColor(Trade ? Light : Ink)
-                    .Text(Text).ToolTipText(Text).IsEnabled_Lambda(Valid)
+                    .ToolTipText(Text).IsEnabled_Lambda(Valid)
                     .OnClicked_Lambda([Owner = Journal, Op = Command, Id = Entry.Id, Valid]
                     {
                         if (Valid()) Owner->SendDefinition(Op, Id);
                         return FReply::Handled();
                     })
+                    [
+                        SNew(STextBlock).TextStyle(Action()).Text(Text).Justification(ETextJustify::Center)
+                        .WrapTextAt(Trade ? 152.f : 326.f)
+                    ]
                 ];
             }
             if (!Count)
@@ -559,6 +589,14 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
         return SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",12)).ColorAndOpacity(Color)
             .Text_Lambda(Text);
     };
+    const auto StationText = [this,Journal]
+    {
+        if (!Journal.IsValid() || !Walker.IsValid()) return FText::GetEmpty();
+        const auto* Mill = Journal->State().Mill.Get();
+        const auto* Entry = IsValid(Mill) ? GH::Journey::ResolveDefinition(A::BuildMill, Mill->FacilityId, Journal->GetWorld()) : nullptr;
+        const FString Station = Entry ? Entry->Label + TEXT("  ") + Distance(*Walker.Get(),*Mill) : FString(TEXT("公共营地"));
+        return FText::FromString(Station + TEXT("    ·    ") + OrderText(*Journal.Get()));
+    };
     auto Resources = SNew(SVerticalBox)
         + SVerticalBox::Slot().VAlign(VAlign_Center)
         [
@@ -572,13 +610,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
         + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Harvest,A::Mine,A::Open})]
         + SVerticalBox::Slot().VAlign(VAlign_Center)
         [
-            Line([this,Journal]{
-                if (!Journal.IsValid() || !Walker.IsValid()) return FText::GetEmpty();
-                const auto* Mill = Journal->State().Mill.Get();
-                const FString Station = IsValid(Mill) ? TEXT("自建锯木厂  ") + Distance(*Walker.Get(),*Mill) :
-                    FString(TEXT("营地试用"));
-                return FText::FromString(Station + TEXT("    ·    ") + OrderText(*Journal.Get()));
-            },Gold)
+            SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",12)).ColorAndOpacity(Gold)
+            .Text_Lambda(StationText).ToolTipText_Lambda(StationText).OverflowPolicy(ETextOverflowPolicy::Ellipsis)
         ]
         + SVerticalBox::Slot().AutoHeight()[SNew(SCampEntries, Journal, A::StartRecipe)]
         + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Collect})];
@@ -637,10 +670,9 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
         ]
         + SVerticalBox::Slot().AutoHeight()[SNew(SCampEntries, Journal, A::CraftRecipe)]
         + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Wear,A::Remove})]
-        + SVerticalBox::Slot().VAlign(VAlign_Center)
-        [Line([Journal]{return Journal.IsValid() ? FText::Format(INVTEXT("靠近自建空地基，消耗 {0} 木材建造锯木厂"),
-            int32(GH::Debug::Read(Journal->GetWorld(),EGHParam::MillWood))) : FText::GetEmpty();},Muted)]
-        + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::BuildMill})];
+        + SVerticalBox::Slot().AutoHeight()
+        [Line([]{return INVTEXT("靠近空地基建造设施，每人限一座");},Muted)]
+        + SVerticalBox::Slot()[SNew(SCampEntries, Journal, A::BuildMill)];
 
     auto Shop = SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight()[SNew(SCampEntries, Journal, A::Trade)]

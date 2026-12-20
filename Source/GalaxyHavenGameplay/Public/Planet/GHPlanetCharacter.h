@@ -10,6 +10,7 @@
 #include "Mount/GHMountComponent.h"
 #include "Building/GHBlockTypes.h"
 #include "Building/GHBuildRequest.h"
+#include "Building/GHWallCatalog.h"
 #include "Building/GHWinch.h"
 #include "GHPlanetCharacter.generated.h"
 
@@ -97,7 +98,8 @@ public:
     GH::Building::EPlacement PreviewBlast(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request, TArray<int32>* Targets = nullptr) const;
     GH::Building::EPlacement PreviewReplacement(FVector Eye, FVector Aim, bool bDoor,
-        GH::Building::FPiece& Preview, FGHBuildRequest& Request, GH::Building::FWallEdit* Edit = nullptr) const;
+        GH::Building::FPiece& Preview, FGHBuildRequest& Request, int32 WallDefinitionId = GH::Building::DefaultStoneWall,
+        GH::Building::FWallEdit* Edit = nullptr) const;
     GH::Building::EPlacement PreviewWall(FVector Eye, FVector Aim, FVector EndAim, EGHBuildAction Action,
         GH::Building::FPiece& Plan, FGHBuildRequest& Request, GH::Building::FWallEdit* Edit = nullptr,
         GH::Building::Wall::EOpening Opening = GH::Building::Wall::EOpening::Free) const;

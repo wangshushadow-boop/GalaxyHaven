@@ -33,7 +33,7 @@ enum class EGHOrder : uint8 { Idle, Running, Ready, Refund, Collected };
 UENUM()
 enum class EGHQuest : uint8 { Available, Active, Ready, Claimed };
 
-// 同一地表的公共营地与个人锯木厂。库存、钱包和掉落不在公共 Actor 上。
+// 同一地表的公共营地与个人设施。库存、工单明细和掉落不在公共 Actor 上。
 UCLASS()
 class GALAXYHAVENGAMEPLAY_API AGHFieldStation : public AActor
 {
@@ -49,9 +49,10 @@ public:
     UPROPERTY(Replicated) int32 Metal = 3;
     UPROPERTY(ReplicatedUsing=RefreshDisplay) int32 Revision = 1;
     UPROPERTY(ReplicatedUsing=RefreshWorkArea) int32 FloorId = 0;
+    UPROPERTY(Replicated) int32 FacilityId = 0;
     static constexpr double WorkHeight = 65.;
     static FVector WorkExtent() { return FVector(70,55,60); }
-    void SetMillFloor(int32 Id);
+    void SetMillFloor(int32 Id, int32 DefinitionId);
     UPROPERTY(Replicated) TObjectPtr<AGHTrainingBeast> Beast;
     bool IsOperating() const { return OperatingSince >= 0.; }
     double OperationStart() const { return OperatingSince; }
@@ -103,8 +104,12 @@ struct GALAXYHAVENGAMEPLAY_API FGHJournal
     UPROPERTY() EGHOrder Order = EGHOrder::Idle;
     UPROPERTY() int32 OrderId = 0;
     UPROPERTY() int32 OrderDefinitionId = 0;
-    UPROPERTY() int32 OrderWood = 0;
-    UPROPERTY() int32 OrderPlanks = 0;
+    // 开工时按库存材料索引锁定投入和产出。失去设施后仍按原工单结算。
+    UPROPERTY() int32 OrderFacilityId = 0;
+    UPROPERTY() TArray<int32> OrderInputs;
+    UPROPERTY() TArray<int32> OrderOutputs;
+    int32 Consumed(int32 Item) const { return OrderInputs.IsValidIndex(Item) ? OrderInputs[Item] : 0; }
+    int32 Produced(int32 Item) const { return OrderOutputs.IsValidIndex(Item) ? OrderOutputs[Item] : 0; }
     UPROPERTY() int32 OrderDurationMs = 0;
     UPROPERTY() double EndTime = 0;
     UPROPERTY() int32 PendingLoot = 0;

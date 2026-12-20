@@ -515,13 +515,32 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 .Entries=2091|20|On|Work|Mill|批量锯木|Plank|2|2000|Wood=3
 ```
 
-- 前六项依次为唯一正整数 ID、显示顺序、开关（`On` 或 `Off`）、操作、站点和名称。同一站点顺序相同时按 ID 排列。保留原六个 ID 供旧操作使用。
+- 前六项依次为唯一正整数 ID、显示顺序、开关（`On` 或 `Off`）、操作、站点和名称。同一站点顺序相同时按 ID 排列。原六个 ID 和锯木厂 8001 保留各自的用途。
 - `Buy` 与 `Sell` 在 `Camp` 交易，后三项为材料、每次数量和单价。例中出售 2 金属得到 20 星币，再买 1 木板剩 13 星币。
-- `Work` 在 `Mill` 加工，后四项为产物、产量、时长（毫秒）和用料。例中扣 3 木材，2 秒后领 2 木板。`Craft` 在 `Portable` 即时制作，时长填 `-`。当前支持木材加工木板和制作勘探背包。新物品种类、其他加工方式需要补执行代码。
-- 数值可按现有六行使用对应的 F10 参数键。专服把当前数值和报价版本一起下发，未开启调试的客户端也使用专服报价。开工时保存实际投入、产出与时长，后续调参只影响新单。
+- `Work` 的后四项为产物、产量、时长（毫秒）和用料。站点 `Mill` 允许在公共营地或个人设施加工，填写设施编号可限定工位。例中扣 3 木材，2 秒后领 2 木板。`Craft` 在 `Portable` 即时制作勘探背包，时长填 `-`。
+- 数值可按现有配置使用对应的 F10 参数键。专服把当前数值和报价版本一起下发，未开启调试的客户端也使用专服报价。开工时保存实际投入、产出与时长，后续调参只影响新单。
 - 若日志报告重复 ID、固定编号用途改变、未知材料、站点或数值键错误，按字段修复整批配置再重启。首次加载失败时交易和制作不可用，移动与战斗仍可使用。
 
-使用仓库默认配置运行 `python Tests/verify_journey.py Server Catalog CatalogReject CatalogLateJoin JourneyIsolation`。脚本仅给目录联机用例的专服加 `-GHJourneyCatalogTest`，从 [测试数据](Tests/JourneyCatalog.txt) 追加上述两项。客户端不需要安装测试数据。普通专服仍提供六项默认内容。
+使用仓库默认配置运行 `python Tests/verify_journey.py Server Catalog CatalogReject CatalogLateJoin JourneyIsolation`。脚本仅给目录联机用例的专服加 `-GHJourneyCatalogTest`，从 [测试数据](Tests/JourneyCatalog.txt) 追加上述两项。客户端不需要安装测试数据。普通专服的营地目录包含七项默认内容。
+
+#### 增加墙体用料和生产设施
+
+在 [DefaultGame.ini](Config/DefaultGame.ini) 对应的配置段内追加以下条目，重启专服。保留原有行，每个段名只出现一次。
+
+```ini
+[/Script/GalaxyHavenGameplay.GHWallSettings]
+.Entries=9091|On|StoneWall|砖石墙|Stone=3,Brick=2
+
+[/Script/GalaxyHavenGameplay.GHJourneySettings]
+.Entries=8091|20|On|Facility|Foundation|砖坊|Mill|1|-|Wood=2
+.Entries=2097|20|On|Work|8091|烧制砖块|Brick|2|2000|Wood=1,Metal=1
+```
+
+- **改建墙体**　按 **B** 选「墙壁」和「改石墙」。有多个配方时点「换料」切换，预览显示当前费用。砖石墙消耗 3 石材、2 砖块，沿用石墙几何、支撑和碰撞。服务端核对编号、版本和库存，同一面墙只扣成功者的料。蓝图保存建成的石墙，补建仍按默认 9001 的 `Building.StoneWallCost` 计价。
+- **建厂生产**　在空地基附近按 **J**，花 2 木材建砖坊。`Facility` 复用锯木厂的地基、工作范围和单机位，`Mill|1|-` 表示立即放置一座。工单 2097 只能在砖坊开工，扣 1 木材和 1 金属，2 秒后领 2 砖块。建造与工单可用[已有材料](Source/GalaxyHavenGameplay/Public/Inventory/GHMaterials.h)，每种投入只列一次，每单支持一种产物。
+- **取件和退款**　开工前按扣料后的库存检查成品容量。加工中失去地基，在营地退还全部投入。完工后失去地基，在营地领取成品。取件时按实际库存再检查容量，放不下则整单保留。晚加入者只看到公开的设施和保护状态，工单明细只发给本人。
+
+使用仓库默认配置运行 `python Tests/verify_journey.py --quick FacilityServer WallReplace WallVariant FacilityVariant Mill BlueprintMill CatalogLateJoin`。仅对应的测试专服会从 [WallVariant.txt](Tests/WallVariant.txt) 或 [FacilityVariant.txt](Tests/FacilityVariant.txt) 追加示例，手工添加后应先移除示例再跑脚本，避免重复 ID。`BlueprintMill` 同时运行开工中和已完工两条拆厂、补建路径。
 
 #### 增加狩猎委托、怪物和掉落表
 

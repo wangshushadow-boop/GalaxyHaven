@@ -22,6 +22,9 @@ namespace GH::Journey
     GALAXYHAVENGAMEPLAY_API TOptional<FPrice> Price(int32 Id, const UWorld* World);
     GALAXYHAVENGAMEPLAY_API EGHResult Exchange(int32 Id, FGHInventorySnapshot& Bag, int64& Balance, const UWorld* World);
     GALAXYHAVENGAMEPLAY_API EGHResult Recipe(int32 Id, FGHInventorySnapshot& Bag, int32& Products, int32& DurationMs, const UWorld* World);
+    GALAXYHAVENGAMEPLAY_API EGHResult StartOrder(const FGHJourneyDefinition* Line, int32 FacilityId,
+        FGHInventorySnapshot& Bag, FGHJournal& Order, const UWorld* World);
+    GALAXYHAVENGAMEPLAY_API EGHResult CollectOrder(const FGHJournal& Order, FGHInventorySnapshot& Bag);
     GALAXYHAVENGAMEPLAY_API TOptional<FPrice> Price(EGHAction Action, const UWorld* World=nullptr);
     GALAXYHAVENGAMEPLAY_API EGHResult Harvest(bool bWood, int32 Remaining, FGHInventorySnapshot& Bag, int32& After, const UWorld* World=nullptr);
     GALAXYHAVENGAMEPLAY_API EGHResult AcceptQuest(FGHJournal& State, const FGHQuestDefinition* Offer);

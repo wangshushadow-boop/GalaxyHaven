@@ -43,7 +43,15 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Invalid(TEXT("9001|1|On|Buy|Camp|测试|Wood|1|9223372036854775807"), TEXT("UnitPrice"));
     Invalid(TEXT("9001|1|On|Buy|Mill|测试|Wood|1|2"), TEXT("Station"));
     Invalid(TEXT("9001|1|On|Skip|Camp|测试|Wood|1|2"), TEXT("Kind"));
-    Invalid(TEXT("9001|1|On|Work|Mill|测试|Plank|2|1000|Metal=1"), TEXT("Inputs"));
+    Invalid(TEXT("9001|1|On|Work|Mill|测试|Plank|2|1000|Metal=Crafting.OrderWood"), TEXT("Inputs"));
+    Invalid(TEXT("9001|1|On|Work|Mill|测试|Brick|Crafting.OrderPlanks|1000|Metal=1"), TEXT("Quantity"));
+    Invalid(TEXT("9001|1|On|Work|Mill|测试|SurveyPack|2|1000|Wood=1"), TEXT("Item"));
+    Invalid(TEXT("9001|1|On|Work|1001|测试|Plank|1|1000|Wood=1"), TEXT("Station"));
+    Invalid(TEXT("9001|1|On|Work|9999|测试|Plank|1|1000|Wood=1"), TEXT("Station"));
+    Invalid(TEXT("9001|1|On|Facility|Camp|测试|Mill|1|-|Wood=1"), TEXT("Station"));
+    Invalid(TEXT("9001|1|On|Facility|Foundation|测试|Other|1|-|Wood=1"), TEXT("Item"));
+    Invalid(TEXT("9001|1|On|Facility|Foundation|测试|Mill|1|-|Metal=Crafting.MillWood"), TEXT("Inputs"));
+    Invalid(TEXT("9001|1|On|Facility|Foundation|测试|Mill|1|-|Wood=1,Wood=1"), TEXT("Inputs"));
     Invalid(TEXT("9001|1|On|Work|Mill|测试|Plank|2|1000|Wood=1,Wood=1"), TEXT("Inputs"));
     Invalid(TEXT("9001|1|On|Work|Mill|测试|Plank|2|1000|"), TEXT("Inputs"));
     Invalid(TEXT("9001|1|On|Work|Mill|测试|Plank|2|1|Wood=2"), TEXT("DurationMs"));
@@ -64,6 +72,8 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Reassigned(A::BuyMetal, TEXT("On|Buy|Camp|买入金属|Wood|1|Economy.BuyMetalPrice"));
     Reassigned(A::Start, TEXT("On|Craft|Portable|测试|SurveyPack|1|-|Metal=1"));
     Reassigned(A::Craft, TEXT("On|Work|Mill|测试|Plank|1|1000|Wood=2"));
+    Reassigned(A::Start, TEXT("On|Work|Mill|测试|Brick|1|1000|Wood=2"));
+    Reassigned(A::BuildMill, TEXT("On|Work|Mill|测试|Plank|1|1000|Wood=2"));
     Rows.Add(TEXT("9001|1|Off|Buy|Camp|测试|Wood|1|7"));
     TestTrue(TEXT("未启用的项目不可选"), BuildCatalog(Rows, Catalog).IsEmpty() && !Catalog.Find(9001));
 
@@ -112,6 +122,56 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     TestTrue(TEXT("重复制作拒绝"), Recipe(Catalog.Find(DefaultId(A::Craft)), Bag, Products, Duration, World) == EGHResult::Already);
     TestTrue(TEXT("拒绝后库存和布局保持不变"), Bag.Revision == Before.Revision && Bag.Layout.Version == Before.Layout.Version &&
         Bag.Bag == Before.Bag && Bag.Layout.NextInstance == Before.Layout.NextInstance);
+
+    Rows.Add(TEXT("2097|20|On|Work|8091|烧制砖块|Brick|2|2000|Wood=1,Metal=2"));
+    Rows.Add(TEXT("8091|20|Off|Facility|Foundation|砖坊|Mill|1|-|Wood=2,Metal=1"));
+    TestTrue(TEXT("启用的工单不可引用停用设施"), BuildCatalog(Rows, Catalog).Contains(TEXT("Station")) &&
+        Catalog.Version == Version);
+    Rows.Last().ReplaceInline(TEXT("|Off|"), TEXT("|On|"));
+    Rows.Add(TEXT("2098|21|On|Work|Mill|处理木料|Wood|3|1000|Wood=2"));
+    TestTrue(TEXT("工单可前向引用新设施"), BuildCatalog(Rows, Catalog).IsEmpty() && Catalog.Version != Version);
+    TestFalse(TEXT("设施请求不可冒用工单编号"), !!ResolveDefinition(A::BuildMill, 2097, Catalog));
+    TestFalse(TEXT("设施请求不可省略编号"), !!ResolveDefinition(A::BuildMill, 0, Catalog));
+    Bag = Stock;
+    TestTrue(TEXT("默认锯木厂费用与调参一致"), Recipe(ResolveDefinition(A::BuildMill, 8001, Catalog), Bag,
+        Products, Duration, World) == EGHResult::Success && !Bag.Quantity(Wood) && Bag.Quantity(Metal) == 2);
+    Bag = Stock;
+    TestTrue(TEXT("设施材料合并扣费"), Recipe(ResolveDefinition(A::BuildMill, 8091, Catalog), Bag, Products, Duration,
+        World) == EGHResult::Success && Bag.Quantity(Wood) == 2 && Bag.Quantity(Metal) == 1 && Bag.Revision == 2);
+    FGHJournal Order;
+    const auto* Work = Catalog.Find(2097);
+    TestTrue(TEXT("营地和其他设施不能办理专用工单"), StartOrder(Work, 0, Bag, Order, World) == EGHResult::Invalid &&
+        StartOrder(Work, 8001, Bag, Order, World) == EGHResult::Invalid);
+    TestTrue(TEXT("缺一项原料不扣费、不建单"), StartOrder(Work, 8091, Bag, Order, World) == EGHResult::Missing &&
+        Bag.Quantity(Wood) == 2 && Bag.Revision == 2 && Order.OrderInputs.IsEmpty());
+    Bag = Stock;
+    TestTrue(TEXT("多材料扣费与产物同时封存"), StartOrder(Work, 8091, Bag, Order, World) == EGHResult::Success &&
+        Bag.Quantity(Wood) == 3 && Bag.Quantity(Metal) == 0 && Bag.Quantity(Brick) == 0 &&
+        Order.Consumed(Wood) == 1 && Order.Consumed(Metal) == 2 && Order.Produced(Brick) == 2 &&
+        Order.OrderFacilityId == 8091 && Order.OrderDefinitionId == 2097 && Order.OrderDurationMs == 2000);
+    Order.Order = EGHOrder::Running;
+    TestTrue(TEXT("加工期间同时保护原料和成品容量"), !OrderFits(Order, Metal, 1) &&
+        !OrderFits(Order, Brick, 1) && OrderFits(Order, Brick, 2));
+    Order.Order = EGHOrder::Refund;
+    Bag.MaterialLimit = 1;
+    TestTrue(TEXT("退款容量不足时一项也不入包"), OrderFits(Order, Brick, 1) && !OrderFits(Order, Metal, 1) &&
+        CollectOrder(Order, Bag) == EGHResult::NoRoom && Bag.Quantity(Wood) == 3 && !Bag.Quantity(Metal) && Bag.Revision == 2);
+    Bag.MaterialLimit = 2;
+    auto Returned = Bag;
+    TestTrue(TEXT("恢复容量后整单退款"), CollectOrder(Order, Returned) == EGHResult::Success && Returned.Bag == Stock.Bag);
+    Order.Order = EGHOrder::Ready;
+    TestTrue(TEXT("完工时只保护成品并按快照入包"), OrderFits(Order, Metal, 1) && !OrderFits(Order, Brick, 1) &&
+        CollectOrder(Order, Bag) == EGHResult::Success && Bag.Quantity(Brick) == 2 && Bag.Quantity(Metal) == 0);
+    Bag = Stock;
+    Bag.WoodLimit = 4;
+    TestTrue(TEXT("同料加工按扣费后容量检查，超限不扣费"), StartOrder(Catalog.Find(2098), 0, Bag, Order, World)
+        == EGHResult::NoRoom && Bag.Bag == Stock.Bag && Order.OrderDefinitionId == 2097);
+    Bag.WoodLimit = 5;
+    TestTrue(TEXT("同料加工先扣全量投入，不提前净额结算"), StartOrder(Catalog.Find(2098), 0, Bag, Order, World)
+        == EGHResult::Success && Bag.Quantity(Wood) == 2 && Order.Consumed(Wood) == 2 && Order.Produced(Wood) == 3 &&
+        !Order.Consumed(Metal) && !Order.Produced(Brick));
+    Order.Order = EGHOrder::Ready;
+    TestTrue(TEXT("同料加工领取全部产量"), CollectOrder(Order, Bag) == EGHResult::Success && Bag.Quantity(Wood) == 5);
     World->DestroyWorld(false);
     return true;
 }

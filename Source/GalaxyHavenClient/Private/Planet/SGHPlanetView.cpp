@@ -1160,12 +1160,19 @@ int32 SGHPlanetView::SubmitPlacement(const FGHBuildRequest& Request)
     return PendingPlacement;
 }
 
+const FGHWallCatalog* SGHPlanetView::WallOptions() const
+{
+    const auto* State = Walker.IsValid() ? Walker->GetWorld()->GetGameState<AGHGalaxyGameState>() : nullptr;
+    return State && State->GetWallCatalog().Version ? &State->GetWallCatalog() : nullptr;
+}
+
 bool SGHPlanetView::SamePlacement(const FGHBuildRequest& Shown, const FGHBuildRequest& Current)
 {
     // 允许准星在同一吸附槽内移动。独立地基的位置公差与专服落点复核一致。
     return Shown.Action == Current.Action && Shown.Kind == Current.Kind &&
         Shown.Revision == Current.Revision && Shown.TerrainRevision == Current.TerrainRevision &&
         Shown.PlacementRevision == Current.PlacementRevision && Shown.InventoryRevision == Current.InventoryRevision &&
+        Shown.WallDefinitionId == Current.WallDefinitionId && Shown.WallCatalogVersion == Current.WallCatalogVersion &&
         Shown.TargetId == Current.TargetId && Shown.Slot == Current.Slot && Shown.HostId == Current.HostId &&
         Shown.Level == Current.Level && Shown.Offset == Current.Offset && Shown.Turns == Current.Turns &&
         Shown.ExpectedRotation == Current.ExpectedRotation && Shown.bFreeGround == Current.bFreeGround &&
@@ -1529,17 +1536,31 @@ void SGHPlanetView::AimBuilding(FVector Eye, FVector Aim, FVector2D Position)
     if (ActionMode == EGHBuildAction::Reinforce || ActionMode == EGHBuildAction::DoorFrame)
     {
         const bool bDoor = ActionMode == EGHBuildAction::DoorFrame;
-        const auto Result = Walker->PreviewReplacement(Eye, Aim, bDoor, Plan, Request);
-        if (Result != EPlacement::Ready)
+        const auto Result = Walker->PreviewReplacement(Eye, Aim, bDoor, Plan, Request, WallDefinitionId);
+        if (Result != EPlacement::Ready && Result != EPlacement::Shortage)
         {
             BrushHint = Result == EPlacement::Miss ? PlacementMessage(EPlacement::NeedWholeWall) : PlacementMessage(Result);
             return ClearBuildPreview();
         }
+        if (bDoor) BrushHint = LOCTEXT("DoorHint","改为门框  ·  不承托上方横梁");
+        else
+        {
+            const auto* Catalog = WallOptions();
+            const auto* Definition = Catalog ? Catalog->Find(Request.WallDefinitionId) : nullptr;
+            if (!Definition) return ClearBuildPreview();
+            FString Quote = Definition->Label;
+            for (int32 Item = 0; Item < Definition->Costs.Num(); ++Item)
+                if (Definition->Costs[Item])
+                    Quote.Appendf(TEXT("  ·  %s ×%d"), GH::Inventory::MaterialName(Item), Definition->Costs[Item]);
+            BrushHint = FText::FromString(Quote);
+            if (Result == EPlacement::Shortage)
+            {
+                BrushHint = FText::Format(LOCTEXT("WallShortage","{0}  ·  {1}"), BrushHint, PlacementMessage(Result));
+                return ClearBuildPreview();
+            }
+        }
         BuildPreview = Request;
         PreviewPoint = Position;
-        BrushHint = bDoor ? LOCTEXT("DoorHint","改为门框  ·  不承托上方横梁") :
-            FText::Format(LOCTEXT("StoneHint","改为石墙  ·  消耗石材 {0} 份"),
-                int32(GH::Debug::Read(Walker->GetWorld(), EGHParam::StoneWallCost)));
         Buildings.ShowPreview(*Camera.Get(), TerrainMaterial.Get(), Plan, EOutline::Ready);
         return;
     }
@@ -1796,7 +1817,7 @@ void SGHPlanetView::AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* S
     {
         // 试射按点击当时的光标和相机重新取点。建造仍须复核已经显示的预览。
         if (bShot) AimBrush(Position, false);
-        else if (ActionMode == EGHBuildAction::Place && !HeldPlacement)
+        else if ((ActionMode == EGHBuildAction::Place && !HeldPlacement) || ActionMode == EGHBuildAction::Reinforce)
         {
             const auto Shown = BuildPreview;
             AimBrush(Position, false);

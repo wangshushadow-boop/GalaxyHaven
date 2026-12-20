@@ -194,8 +194,8 @@ namespace GH::CatalogTests
                     if (J.Balance != 13 || Bag.Quantity(Plank) != 1) return Fail(TEXT("新增商品扣费或入包错误"));
                     return Click(*Session, 2091);
                 case 6:
-                    if (J.OrderDefinitionId != 2091 || J.OrderDurationMs != 2000 || J.OrderWood != 3 ||
-                        J.OrderPlanks != 2 || InitialWood != 3 || Bag.Quantity(Wood) != 0)
+                    if (J.OrderDefinitionId != 2091 || J.OrderDurationMs != 2000 || J.Consumed(Wood) != 3 ||
+                        J.Produced(Plank) != 2 || InitialWood != 3 || Bag.Quantity(Wood) != 0)
                         return Fail(TEXT("批量配方未按定义扣料或封存产量"));
                     if (J.Order != EGHOrder::Ready) return false;
                     return Wait(Session->Send(A::Collect));

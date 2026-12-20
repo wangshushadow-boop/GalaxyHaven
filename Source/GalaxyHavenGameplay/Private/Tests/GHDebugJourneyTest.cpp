@@ -48,6 +48,18 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
         Bag.Revision = 1;
         FGHJourneyCatalog Catalog;
         TestTrue(TEXT("加载测试世界目录"), BuildCatalog(GetDefault<UGHJourneySettings>()->Entries, Catalog).IsEmpty());
+        Catalog.CaptureValues(World);
+        const auto* Mill = Catalog.Find(DefaultId(A::BuildMill));
+        const auto OldQuote = QuoteVersion(A::BuildMill, World);
+        const int32 Revision = Catalog.RecipeRevision;
+        TestTrue(TEXT("设置下一座锯木厂的费用"), Apply({{P::MillWood,3}}));
+        Catalog.CaptureValues(World);
+        TestTrue(TEXT("建厂费用与开工报价使用同一版本"),
+            Mill && Mill->Inputs.Num() == 1 && Mill->Inputs[0].Item == Wood &&
+            Mill->Inputs[0].Quantity.Constant == (bLive ? 3 : 4) &&
+            Catalog.RecipeRevision == Revision + 1 &&
+            QuoteVersion(A::BuildMill, World) == QuoteVersion(A::StartRecipe, World) &&
+            (OldQuote != QuoteVersion(A::BuildMill, World)) == bLive);
         int64 Balance = 100;
         TestTrue(TEXT("只扣当前报价"),Exchange(ResolveDefinition(A::BuyMetal, 0, Catalog), Bag, Balance, World) == EGHResult::Success &&
             Balance == (bLive ? 82 : 85) && Bag.Quantity(Metal) == 1);

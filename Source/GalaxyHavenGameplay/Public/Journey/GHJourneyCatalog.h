@@ -6,7 +6,7 @@
 
 // 专服解析配置一次。复制给客户端的是经过校验的公开条目，不含任何库存或个人状态。
 UENUM()
-enum class EGHJourneyKind : uint8 { Buy, Sell, Work, Craft };
+enum class EGHJourneyKind : uint8 { Buy, Sell, Work, Craft, Facility };
 
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHJourneyNumber
@@ -34,6 +34,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHJourneyDefinition
     UPROPERTY() int32 SortOrder = 0;
     UPROPERTY() FString Label;
     UPROPERTY() EGHJourneyKind Kind = EGHJourneyKind::Buy;
+    // 仅工单使用。0 表示原有通用工位，正数限定为对应的个人设施。
+    UPROPERTY() int32 FacilityId = 0;
     UPROPERTY() uint8 Item = 0;
     UPROPERTY() FGHJourneyNumber Quantity;
     UPROPERTY() FGHJourneyNumber UnitPrice;

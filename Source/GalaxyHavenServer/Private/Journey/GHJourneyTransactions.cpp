@@ -67,7 +67,6 @@ namespace GH::Journey::Server
         auto& Next = Change.Next;
         const auto* World = C.Player.GetWorld();
         const bool bWorking = J.Order == EGHOrder::Running || J.Order == EGHOrder::Ready || J.Order == EGHOrder::Refund;
-        FAmounts Delta{};
         if (Intent.Action == A::BuildMill)
         {
             if (J.Mill) return R::Already;
@@ -75,8 +74,8 @@ namespace GH::Journey::Server
             if (Intent.Building != C.State.GetBuildRevision()) return R::Stale;
             Change.Floor = AvailableFloor(C.Player, C.State);
             if (!Change.Floor) return R::NoFloor;
-            Delta[Wood] = -int32(GH::Debug::Read(World,EGHParam::MillWood));
-            return Bag.PlanMaterials(Delta) ? R::Success : R::Missing;
+            int32 Products = 0, DurationMs = 0;
+            return Recipe(Intent.DefinitionId, Bag, Products, DurationMs, World);
         }
 
         const bool bCollect = Intent.Action == A::Collect;
@@ -88,23 +87,18 @@ namespace GH::Journey::Server
 
         if (bCollect)
         {
-            // 只领取开工时封存的产物或原料。失去支撑后仍从营地按原值取回。
-            if (J.Order == EGHOrder::Ready) Delta[Plank] = J.OrderPlanks;
-            else if (J.Order == EGHOrder::Refund) Delta[Wood] = J.OrderWood;
-            else return R::NotReady;
-            if (!Bag.PlanMaterials(Delta)) return R::NoRoom;
+            const auto Status = CollectOrder(J, Bag);
+            if (Status != R::Success) return Status;
             Next.Order = EGHOrder::Collected;
             Next.EndTime = 0;
             return R::Success;
         }
 
         if (bWorking || J.OrderId == MAX_int32) return R::Busy;
-        const int32 Before = Bag.Quantity(Wood);
-        const auto Status = Recipe(Intent.DefinitionId, Bag, Next.OrderPlanks, Next.OrderDurationMs, World);
+        const auto* Work = C.State.GetJourneyCatalog().Find(Intent.DefinitionId);
+        const auto Status = StartOrder(Work, Station->FacilityId, Bag, Next, World);
         if (Status != R::Success) return Status;
         Next.Order = EGHOrder::Running;
-        Next.OrderDefinitionId = Intent.DefinitionId;
-        Next.OrderWood = Before - Bag.Quantity(Wood);
         Next.EndTime = C.State.GetServerWorldTimeSeconds() + Next.OrderDurationMs / 1000.;
         ++Next.OrderId;
         return R::Success;

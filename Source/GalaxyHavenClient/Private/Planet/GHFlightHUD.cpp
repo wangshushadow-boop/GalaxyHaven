@@ -238,6 +238,35 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
             .OnClicked_Lambda([this] { return RotatePart(1,true); })
         ]
         + SHorizontalBox::Slot().AutoWidth()[WallButton(EGHBuildAction::Reinforce,"Reinforce",INVTEXT("改石墙"))]
+        + SHorizontalBox::Slot().AutoWidth()
+        [
+            SNew(SButton).Tag(TEXT("WallMaterial")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(6,10))
+            .Visibility_Lambda([this]
+            {
+                const auto* Catalog = ActionMode == EGHBuildAction::Reinforce ? WallOptions() : nullptr;
+                return Catalog && Catalog->Entries.Num() > 1 ? EVisibility::Visible : EVisibility::Collapsed;
+            })
+            .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Gold)
+            .Text_Lambda([this]
+            {
+                const auto* Catalog = WallOptions();
+                const auto* Entry = Catalog ? Catalog->Find(WallDefinitionId) : nullptr;
+                return Entry ? FText::Format(INVTEXT("换料 · {0}"), FText::FromString(Entry->Label)) : INVTEXT("换料");
+            })
+            .OnClicked_Lambda([this]
+            {
+                const auto* Catalog = WallOptions();
+                if (Catalog && Catalog->Entries.Num() > 1)
+                {
+                    const auto& Entries = Catalog->Entries;
+                    const int32 Current = Entries.IndexOfByPredicate([this](const FGHWallDefinition& Entry)
+                        { return Entry.Id == WallDefinitionId; });
+                    WallDefinitionId = Entries[(Current + 1) % Entries.Num()].Id;
+                    ClearBuildPreview();
+                }
+                return FReply::Handled();
+            })
+        ]
         + SHorizontalBox::Slot().AutoWidth()[WallButton(EGHBuildAction::DoorFrame,"DoorFrame",INVTEXT("改门框"))]
         + SHorizontalBox::Slot().AutoWidth()
         [

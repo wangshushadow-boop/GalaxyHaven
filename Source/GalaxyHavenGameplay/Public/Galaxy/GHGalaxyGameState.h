@@ -7,6 +7,7 @@
 #include "Journey/GHJourneyCatalog.h"
 #include "Journey/GHQuestCatalog.h"
 #include "Abilities/GHSkillCatalog.h"
+#include "Building/GHWallCatalog.h"
 #include "GHGalaxyGameState.generated.h"
 
 class AGHHomeScene;
@@ -186,6 +187,7 @@ public:
     const FGHGalaxyChart& GetChart() const { return Chart; }
     const FGHJourneyCatalog& GetJourneyCatalog() const { return JourneyCatalog; }
     const FGHSkillCatalog& GetSkillCatalog() const { return SkillCatalog; }
+    const FGHWallCatalog& GetWallCatalog() const { return WallCatalog; }
     const FGHQuestCatalog& GetQuestCatalog() const { return QuestCatalog; }
     int32 GetItemCatalogVersion() const { return ItemCatalogVersion; }
     const TOptional<FGHChartPlanet>& GetLocalHome() const { return LocalHome; }
@@ -301,6 +303,8 @@ private:
     FGHJourneyCatalog JourneyCatalog;
     UPROPERTY(Replicated)
     FGHSkillCatalog SkillCatalog;
+    UPROPERTY(Replicated)
+    FGHWallCatalog WallCatalog;
     UPROPERTY(Replicated)
     FGHQuestCatalog QuestCatalog;
     // 两端以同一份物品和资源配置解释背包编号。版本不同不得预测或提交换装。

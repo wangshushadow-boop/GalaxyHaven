@@ -31,6 +31,7 @@
 namespace GH::Camp
 {
     bool ClickQuest(const TSharedRef<SWidget>& Root, int32 Id);
+    bool ClickDefinition(const TSharedRef<SWidget>& Root, int32 Id);
 }
 
 namespace GH::JourneyTests
@@ -38,7 +39,7 @@ namespace GH::JourneyTests
     using Action = EGHAction;
     using Result = EGHResult;
     using Item = Pack::EEntry;
-    enum class ECase { CraftAndWear, HarvestRace, FightAndLoot, QuestTradeSkill, QuestVariant, TransactionReplay, Mill, Actions };
+    enum class ECase { CraftAndWear, HarvestRace, FightAndLoot, QuestTradeSkill, QuestVariant, TransactionReplay, Mill, FacilityVariant, Actions };
     enum class EExpect { Success, Refusal, Full, Replay, Conflict, ResourceRace, Stale, Blocked, NotReady, Busy };
 
     // 两个客户端各自运行。用公开点位版本和怪物生命同步，只读取自己的背包和委托。
@@ -250,7 +251,7 @@ namespace GH::JourneyTests
             {
                 if (Reply.Id != Pending || Reply.Action != Request.Action ||
                     (Expected == EExpect::Replay && !Reply.bReplay && Reply.Result == Result::Success)) return false;
-                if (Scenario == ECase::QuestVariant &&
+                if ((Scenario == ECase::QuestVariant || Scenario == ECase::FacilityVariant) &&
                     (Reply.DefinitionId != Request.DefinitionId || Reply.CatalogVersion != Request.CatalogVersion)) return false;
                 if (!Accepts(Reply))
                     return Fail(*FString::Printf(TEXT("裁决不符 操作=%d 预期=%d 实际=%d 重放=%d"),
@@ -258,7 +259,8 @@ namespace GH::JourneyTests
                 if (State.Revision < Reply.Revision || Bag.Revision < Reply.Inventory || Bag.Layout.Version < Reply.Layout)
                     return false;
                 if ((Expected == EExpect::Refusal || Expected == EExpect::Full ||
-                    Expected == EExpect::Blocked || Expected == EExpect::NotReady || Expected == EExpect::Busy) &&
+                    Expected == EExpect::Blocked || Expected == EExpect::NotReady || Expected == EExpect::Busy ||
+                    (Scenario == ECase::FacilityVariant && Expected == EExpect::Conflict)) &&
                     (Request.Inventory != Bag.Revision || Request.Layout != Bag.Layout.Version || Request.Journal != State.Revision))
                     return Fail(TEXT("拒绝后背包或日志版本变化"));
                 Pending = 0;
@@ -266,6 +268,13 @@ namespace GH::JourneyTests
             if (Step == 0)
             {
                 if (!Local->GetCharacterMovement()->IsMovingOnGround()) return false;
+                if (Scenario == ECase::FacilityVariant)
+                {
+                    // 第一端独自建厂并完成工单，第二端收到启动信号后才进场。
+                    bFirst = !FParse::Param(FCommandLine::Get(), TEXT("GHJourneyObserver"));
+                    InitialWood = Bag.Quantity(Inventory::Wood);
+                    return Send(*Journey, Action::Open, 1);
+                }
                 for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
                 {
                     if (Other->GetLocalRole() != ROLE_SimulatedProxy || !Other->GetPlayerState()) continue;
@@ -302,12 +311,53 @@ namespace GH::JourneyTests
             case ECase::HarvestRace: return Race(*Journey, Bag);
             case ECase::TransactionReplay: return Replay(*Journey, Bag);
             case ECase::Mill: return Mill(*Journey, Bag, *Local);
+            case ECase::FacilityVariant: return FacilityVariant(*Journey, Bag, *Local);
             case ECase::Actions: return Actions(*Journey, Bag, *Local, Now);
             case ECase::QuestVariant:
             case ECase::FightAndLoot:
             case ECase::QuestTradeSkill: return Encounter(*Journey, *PackComponent, *Local, Now);
             }
             return Fail(TEXT("测试编号无效"));
+        }
+
+        static void ToggleCamp()
+        {
+            auto& Slate = FSlateApplication::Get();
+            const FKeyEvent Key(EKeys::J, FModifierKeysState(), 0, false, 0, 0);
+            Slate.ProcessKeyDownEvent(Key);
+            Slate.ProcessKeyUpEvent(Key);
+        }
+
+        bool PlaceFloor(AGHPlanetCharacter& Local, AGHPlanetCharacter* Other = nullptr)
+        {
+            using namespace GH::Building;
+            const FVector Mid = Other ? (Local.GetActorLocation() + Other->GetActorLocation()) * .5 : Local.GetActorLocation();
+            const FVector Up = (Mid - Planet::HomeCenter).GetSafeNormal();
+            const FVector Across = Other ? Up.Cross(Other->GetActorLocation() - Local.GetActorLocation()).GetSafeNormal() :
+                Local.GetActorForwardVector();
+            for (double Range : {450., 400., 500., 360.})
+            for (int32 Angle = 0; Angle < 360; Angle += 15)
+            {
+                const FVector Eye = Mid + Across.RotateAngleAxis(Angle, Up) * Range + Up * 250;
+                FPiece Preview;
+                FGHBuildRequest Build;
+                if (Local.PreviewBuild(Eye, -Up, EPart::Foundation, 0, Preview, Build) != EPlacement::Ready) continue;
+                const FVector Center = Preview.Floor.GetLocation();
+                // 地基会随坡面最高采样点抬高，参与建厂的玩家都必须能看到建成后的台面。
+                const auto CanSeeTop = [&](const AGHPlanetCharacter& Walker)
+                {
+                    const FVector From = Walker.GetActorLocation() + Walker.GetActorUpVector() * 50;
+                    return FVector::Dist(Center, Walker.GetActorLocation()) <= 590 &&
+                        Preview.Floor.InverseTransformPosition(From).Z > 10 &&
+                        !Local.GetWorld()->LineTraceTestByChannel(From, Center, ECC_Visibility,
+                            FCollisionQueryParams(SCENE_QUERY_STAT(MillTest), true, &Walker));
+                };
+                if (!CanSeeTop(Local) || (Other && !CanSeeTop(*Other))) continue;
+                BuildOperation = Local.SubmitBuild(Build);
+                ++Step;
+                return false;
+            }
+            return Fail(TEXT("未找到空地"));
         }
 
         bool Mill(UGHJourney& Journey, const FGHInventorySnapshot& Bag, AGHPlanetCharacter& Local)
@@ -338,37 +388,9 @@ namespace GH::JourneyTests
                 return Send(Journey, Action::Harvest, 2);
             case 2:
             {
-                AGHPlanetCharacter* Other = nullptr;
                 for (auto* Peer : TActorRange<AGHPlanetCharacter>(World))
-                    if (Peer != &Local && Peer->GetLocalRole() == ROLE_SimulatedProxy) Other = Peer;
-                if (!Other) return false;
-                const FVector Mid = (Local.GetActorLocation() + Other->GetActorLocation()) * .5;
-                const FVector Up = (Mid - Planet::HomeCenter).GetSafeNormal();
-                const FVector Across = Up.Cross(Other->GetActorLocation() - Local.GetActorLocation()).GetSafeNormal();
-                for (double Range : {450., 400., 500., 360.})
-                for (int32 Angle = 0; Angle < 360; Angle += 15)
-                {
-                    const FVector Eye = Mid + Across.RotateAngleAxis(Angle, Up) * Range + Up * 250;
-                    FPiece Preview;
-                    FGHBuildRequest Build;
-                    if (Local.PreviewBuild(Eye, -Up, EPart::Foundation, 0, Preview, Build) != EPlacement::Ready) continue;
-                    const FVector Center = Preview.Floor.GetLocation();
-                    if (FVector::Dist(Center, Local.GetActorLocation()) > 590 ||
-                        FVector::Dist(Center, Other->GetActorLocation()) > 590) continue;
-                    // 地基会随坡面最高采样点抬高，两人都必须能看到建成后的台面。
-                    const auto CanSeeTop = [&](const AGHPlanetCharacter& Walker)
-                    {
-                        const FVector From = Walker.GetActorLocation() + Walker.GetActorUpVector() * 50;
-                        return Preview.Floor.InverseTransformPosition(From).Z > 10 &&
-                            !World->LineTraceTestByChannel(From, Center, ECC_Visibility,
-                                FCollisionQueryParams(SCENE_QUERY_STAT(MillTest), true, &Walker));
-                    };
-                    if (!CanSeeTop(Local) || !CanSeeTop(*Other)) continue;
-                    BuildOperation = Local.SubmitBuild(Build);
-                    Step = 3;
-                    return false;
-                }
-                return Fail(TEXT("未找到空地"));
+                    if (Peer != &Local && Peer->GetLocalRole() == ROLE_SimulatedProxy) return PlaceFloor(Local, Peer);
+                return false;
             }
             case 3:
                 if (Local.GetBuildReply().Operation != BuildOperation) return false;
@@ -377,7 +399,8 @@ namespace GH::JourneyTests
                 return Send(Journey, Action::BuildMill, 4);
             case 4:
                 if (!IsValid(State.Mill)) return false;
-                if (State.Mill->FloorId != Pieces[0].Id || Bag.Quantity(Inventory::Wood) != InitialWood - 3)
+                if (State.Mill->FloorId != Pieces[0].Id || State.Mill->FacilityId != 8001 ||
+                    Bag.Quantity(Inventory::Wood) != InitialWood - 3)
                     return Fail(TEXT("锯木厂归属或成本错误"));
                 return Send(Journey, Action::Start, 5);
             case 5:
@@ -406,6 +429,120 @@ namespace GH::JourneyTests
                 return Finish(State, Bag);
             }
             return Fail(TEXT("未知建厂步骤"));
+        }
+
+        // 专服额外配置砖坊。先尝试在营地违规开工，再通过真实面板建造和下单。
+        bool FacilityVariant(UGHJourney& Session, const FGHInventorySnapshot& Bag, AGHPlanetCharacter& Local)
+        {
+            using namespace GH::Inventory;
+            auto* World = Local.GetWorld();
+            const auto* Game = World->GetGameState<AGHGalaxyGameState>();
+            if (!Game || !Game->IsBuildingReady() || !Game->GetJourneyCatalog().Version) return false;
+            const auto& Catalog = Game->GetJourneyCatalog();
+            const auto* Facility = Journey::ResolveDefinition(Action::BuildMill, 8091, World);
+            const auto* Work = Journey::ResolveDefinition(Action::StartRecipe, 2097, World);
+            if (!Facility || Facility->Label != TEXT("砖坊") || Facility->Inputs.Num() != 1 ||
+                Facility->Inputs[0].Item != Wood || Facility->Inputs[0].Quantity.Get(World) != 2 ||
+                !Work || Work->FacilityId != 8091 || Work->Item != Brick || Work->Quantity.Get(World) != 2 ||
+                Work->DurationMs.Get(World) != 2000 || Work->Inputs.Num() != 2)
+                return Fail(TEXT("客户端未收到砖坊费用、专用配方或产物"));
+            const auto& State = Session.State();
+            const auto& Pieces = Game->GetHomePieces();
+            if (!bFirst)
+            {
+                if (State.Mill || State.Order != EGHOrder::Idle || State.OrderId || State.OrderDefinitionId ||
+                    State.OrderFacilityId || State.Consumed(Wood) || State.Consumed(Metal) || State.Produced(Brick) ||
+                    Bag.Quantity(Metal) || Bag.Quantity(Brick))
+                    return Fail(TEXT("晚加入者收到他人的设施归属、工单或物资"));
+                if (Pieces.IsEmpty()) return false;
+                AGHFieldStation* Station = nullptr;
+                for (auto* Actor : TActorRange<AGHFieldStation>(World))
+                    if (Actor->FloorId == Pieces[0].Id) Station = Actor;
+                if (!Station || !Station->HasSupport()) return false;
+                if (Station->FacilityId != 8091) return Fail(TEXT("晚加入者设施编号不符"));
+                const bool bProtected = AGHFieldStation::InUse(*World, Station->FloorId);
+                if (Step == 1)
+                {
+                    // 采木通知第一端已看到未领取保护。先等矿脉刷新，避免旧版采集请求。
+                    if (!bProtected || State.Camp->Metal != 3) return false;
+                    return Send(Session, Action::Harvest, 2);
+                }
+                if (bProtected) return false;
+                if (Bag.Quantity(Wood) != InitialWood + 1) return Fail(TEXT("晚加入者采木库存不符"));
+            }
+            else
+            {
+                switch (Step)
+                {
+                case 1: return Send(Session, Action::Mine, 2);
+                case 2:
+                    Pending = Session.SendDefinition(Action::StartRecipe, 2097);
+                    Request = Session.LastRequest();
+                    Expected = EExpect::Conflict;
+                    Step = 3;
+                    return Pending ? false : Fail(TEXT("未提交错站开工请求"));
+                case 3:
+                    if (State.OrderId || Bag.Quantity(Wood) != InitialWood || Bag.Quantity(Metal) != 3)
+                        return Fail(TEXT("错站开工仍扣料或生成工单"));
+                    return PlaceFloor(Local);
+                case 4:
+                    if (Local.GetBuildReply().Operation != BuildOperation) return false;
+                    if (Local.GetBuildReply().Result != Building::EPlacement::Ready) return Fail(TEXT("砖坊地基放置失败"));
+                    if (Pieces.IsEmpty()) return false;
+                    ToggleCamp();
+                    ++Step;
+                    return false;
+                case 5:
+                case 6:
+                {
+                    const bool bBuild = Step == 5;
+                    if (!bBuild)
+                    {
+                        if (!IsValid(State.Mill)) return false;
+                        if (State.Mill->FloorId != Pieces[0].Id || State.Mill->FacilityId != Facility->Id ||
+                            Bag.Quantity(Wood) != InitialWood - 2 || Bag.Quantity(Metal) != 3)
+                            return Fail(TEXT("砖坊编号、归属或建造费用不符"));
+                    }
+                    const int32 Id = bBuild ? Facility->Id : Work->Id;
+                    const auto Op = bBuild ? Action::BuildMill : Action::StartRecipe;
+                    const auto View = FSlateApplication::Get().GetGameViewport();
+                    if (!View) return false;
+                    if (bBuild && Camp::ClickDefinition(View.ToSharedRef(), Work->Id))
+                        return Fail(TEXT("未建造砖坊就能点击专用配方"));
+                    const int32 Before = Session.LastRequest().Id;
+                    if (!Camp::ClickDefinition(View.ToSharedRef(), Id)) return false;
+                    Request = Session.LastRequest();
+                    if (Request.Id != Before + 1 || Request.Action != Op || Request.DefinitionId != Id ||
+                        Request.CatalogVersion != Catalog.Version || Request.PriceVersion != Journey::QuoteVersion(Op, World))
+                        return Fail(TEXT("面板未提交对应的设施、工单或报价版本"));
+                    Pending = Request.Id;
+                    Expected = EExpect::Success;
+                    ++Step;
+                    return false;
+                }
+                case 7:
+                    if (State.OrderId != 1 || State.OrderDefinitionId != 2097 || State.OrderFacilityId != 8091 ||
+                        State.OrderDurationMs != 2000 || State.Consumed(Wood) != 1 || State.Consumed(Metal) != 1 ||
+                        State.Produced(Brick) != 2 || State.Produced(Plank) || Bag.Quantity(Wood) != InitialWood - 3 ||
+                        Bag.Quantity(Metal) != 2 || Bag.Quantity(Brick))
+                        return Fail(TEXT("砖坊工单投入、产出或耗时快照错误"));
+                    if (State.Order != EGHOrder::Ready || !AGHFieldStation::InUse(*World, Pieces[0].Id)) return false;
+                    UE_LOG(LogTemp, Display, TEXT("NetworkFacilityVariant ready"));
+                    ++Step;
+                    return false;
+                case 8:
+                    if (State.Camp->Wood) return false;
+                    return Send(Session, Action::Collect, 9);
+                case 9: return Send(Session, Action::Collect, 10, EExpect::NotReady);
+                default:
+                    if (State.Order != EGHOrder::Collected || Bag.Quantity(Wood) != InitialWood - 3 ||
+                        Bag.Quantity(Metal) != 2 || Bag.Quantity(Brick) != 2 || Bag.Quantity(Plank))
+                        return Fail(TEXT("砖坊产物丢失或重复领取"));
+                }
+            }
+            UE_LOG(LogTemp, Display, TEXT("NetworkFacilityVariant OK first=%d facility=8091 recipe=2097 brick=%d version=%d"),
+                bFirst, Bag.Quantity(Brick), Catalog.Version);
+            return true;
         }
 
         bool Craft(UGHJourney& Journey, UGHInventoryComponent& PackComponent)
@@ -830,13 +967,6 @@ namespace GH::JourneyTests
             if (!Game || !Game->GetQuestCatalog().Version) return false;
             const auto& Catalog = Game->GetQuestCatalog();
             const auto& State = Journey.State();
-            const auto Toggle = []
-            {
-                auto& Slate = FSlateApplication::Get();
-                const FKeyEvent Key(EKeys::J, FModifierKeysState(), 0, false, 0, 0);
-                Slate.ProcessKeyDownEvent(Key);
-                Slate.ProcessKeyUpEvent(Key);
-            };
             switch (Step)
             {
             case 1:
@@ -848,7 +978,7 @@ namespace GH::JourneyTests
                     Monster->Health != 80 || Monster->Power != 5 || Monster->RespawnMs != 8000 ||
                     Monster->TableId != 7091 || Catalog.FindTable(7091))
                     return Fail(TEXT("委托、目标同步不符或客户端收到私有掉落表"));
-                Toggle();
+                ToggleCamp();
                 Step = 22;
                 return false;
             }
@@ -864,7 +994,7 @@ namespace GH::JourneyTests
                 Pending = Request.Id;
                 Expected = EExpect::Success;
                 Step = 23;
-                Toggle();
+                ToggleCamp();
                 return false;
             }
             case 23:
@@ -1072,6 +1202,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHCraftAndWearTest, "GalaxyHaven.Network.Craft
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHMillTest, "GalaxyHaven.Network.Mill",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFacilityVariantTest, "GalaxyHaven.Network.FacilityVariant",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHHarvestRaceTest, "GalaxyHaven.Network.HarvestRace",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFightAndLootTest, "GalaxyHaven.Network.FightAndLoot",
@@ -1091,6 +1223,11 @@ bool FGHActionsTest::RunTest(const FString&)
 bool FGHMillTest::RunTest(const FString&)
 {
     return GH::JourneyTests::Begin(*this, TEXT("Mill"), GH::JourneyTests::ECase::Mill);
+}
+
+bool FGHFacilityVariantTest::RunTest(const FString&)
+{
+    return GH::JourneyTests::Begin(*this, TEXT("FacilityVariant"), GH::JourneyTests::ECase::FacilityVariant);
 }
 
 bool FGHCraftAndWearTest::RunTest(const FString&)

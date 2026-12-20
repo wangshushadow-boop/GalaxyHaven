@@ -88,11 +88,13 @@ namespace GH::Journey
                     [Index](const FGHJourneyIngredient& Input){ return Input.Item == Index; })) return false;
                 auto& Input = Entry.Inputs.AddDefaulted_GetRef();
                 Input.Item = Index;
-                if (Entry.Kind == K::Work)
-                {
-                    if (Index != Wood || !Number(Amount, Input.Quantity, 2048, {P::OrderWood})) return false;
-                }
-                else if (!Number(Amount, Input.Quantity, 2048, {P::GearPlank, P::GearMetal})) return false;
+                P Key = P::Count;
+                if (Entry.Kind == K::Work && Index == Wood) Key = P::OrderWood;
+                if (Entry.Kind == K::Facility && Index == Wood) Key = P::MillWood;
+                if (Entry.Kind == K::Craft && Index == Plank) Key = P::GearPlank;
+                if (Entry.Kind == K::Craft && Index == Metal) Key = P::GearMetal;
+                if (Key == P::Count ? !Integer(Amount, 1, 2048, Input.Quantity.Constant)
+                                    : !Number(Amount, Input.Quantity, 2048, {Key})) return false;
             }
             return true;
         }
@@ -107,17 +109,23 @@ namespace GH::Journey
             else if (V[3] == TEXT("Sell")) Entry.Kind = K::Sell;
             else if (V[3] == TEXT("Work")) Entry.Kind = K::Work;
             else if (V[3] == TEXT("Craft")) Entry.Kind = K::Craft;
+            else if (V[3] == TEXT("Facility")) Entry.Kind = K::Facility;
             else return TEXT("Kind");
-            // 每种行为只允许一个站点，联机时由已验证的行为确定请求路径。
             const bool Work = Entry.Kind == K::Work;
             const bool Craft = Entry.Kind == K::Craft;
-            if (V[4] != (Work ? TEXT("Mill") : Craft ? TEXT("Portable") : TEXT("Camp"))) return TEXT("Station");
+            const bool Facility = Entry.Kind == K::Facility;
+            if (Work)
+            {
+                if (V[4] != TEXT("Mill") && !Integer(V[4], 1, MAX_int32, Entry.FacilityId)) return TEXT("Station");
+            }
+            else if (V[4] != (Facility ? TEXT("Foundation") : Craft ? TEXT("Portable") : TEXT("Camp")))
+                return TEXT("Station");
             if (V[5].IsEmpty() || V[5].Len() > 32) return TEXT("Label");
             Entry.Label = V[5];
             Entry.Item = MaterialIndex(V[6]);
-            if (Craft ? V[6] != TEXT("SurveyPack") : Entry.Item >= ResourceCount) return TEXT("Item");
-            if (Work && Entry.Item != Plank) return TEXT("Item");
-            if (!Work && !Craft)
+            if (Facility ? V[6] != TEXT("Mill") : Craft ? V[6] != TEXT("SurveyPack") : Entry.Item >= ResourceCount)
+                return TEXT("Item");
+            if (Entry.Kind == K::Buy || Entry.Kind == K::Sell)
             {
                 if (V.Num() != 9) return TEXT("Fields");
                 const bool Sell = Entry.Kind == K::Sell;
@@ -127,8 +135,9 @@ namespace GH::Journey
                          : !Number(V[8], Entry.UnitPrice, 100000, {P::BuyBrickPrice, P::BuyMetalPrice})) return TEXT("UnitPrice");
                 return nullptr;
             }
-            if (Work ? !Number(V[7], Entry.Quantity, 2048, {P::OrderPlanks})
-                     : !Number(V[7], Entry.Quantity, 1, {})) return TEXT("Quantity");
+            if (Work && Entry.Item == Plank ? !Number(V[7], Entry.Quantity, 2048, {P::OrderPlanks})
+                                            : !Integer(V[7], 1, Work ? 2048 : 1, Entry.Quantity.Constant))
+                return TEXT("Quantity");
             if (Work ? !Number(V[8], Entry.DurationMs, 600000, {P::OrderDurationMs}, 10)
                      : V[8] != TEXT("-")) return TEXT("DurationMs");
             if (V.Num() != 10 || !Ingredients(V[9], Entry)) return TEXT("Inputs");
@@ -140,7 +149,8 @@ namespace GH::Journey
     {
         if (Rows.IsEmpty() || Rows.Num() > 64) return TEXT("GHJourneySettings.Entries 需有 1 至 64 条");
         FGHJourneyCatalog Candidate;
-        TSet<int32> Seen;
+        TMap<int32, int32> Source;
+        TSet<int32> Disabled;
         TArray<FString> Canonical;
         for (int32 I = 0; I < Rows.Num(); ++I)
         {
@@ -149,19 +159,29 @@ namespace GH::Journey
             for (auto& Field : Fields) Field.TrimStartAndEndInline();
             auto& Entry = Candidate.Entries.AddDefaulted_GetRef();
             const TCHAR* Error = Catalog::Parse(Fields, Entry);
-            if (!Error && Seen.Contains(Entry.Id)) Error = TEXT("Id 重复");
+            if (!Error && Source.Contains(Entry.Id)) Error = TEXT("Id 重复");
             // 固定编号可停用、改名和调价，但不能换用途。沿用旧指令的身份校验。
             using A = EGHAction;
-            for (A Action : {A::SellMetal, A::SellWood, A::BuyBrick, A::BuyMetal, A::Start, A::Craft})
+            for (A Action : {A::SellMetal, A::SellWood, A::BuyBrick, A::BuyMetal, A::Start, A::Craft, A::BuildMill})
                 if (!Error && Entry.Id == DefaultId(Action) && !ResolveDefinition(Action, Entry.Id, Candidate))
                     Error = TEXT("Kind/Item 与固定编号不符");
             if (Error)
                 return FString::Printf(TEXT("GHJourneySettings.Entries[%d] Id=%s 字段 %s 无效"),
                     I, Fields.IsEmpty() ? TEXT("?") : *Fields[0], Error);
-            Seen.Add(Entry.Id);
-            if (Fields[2] == TEXT("Off")) Candidate.Entries.Pop(EAllowShrinking::No);
+            Source.Add(Entry.Id, I);
+            if (Fields[2] == TEXT("Off")) Disabled.Add(Entry.Id);
             else Canonical.Add(FString::Join(Fields, TEXT("|")));
         }
+        // 支持前向引用。停用工单也需引用真实设施，启用工单不可指向已停用设施。
+        for (const auto& Entry : Candidate.Entries)
+        {
+            if (!Entry.FacilityId) continue;
+            if (!ResolveDefinition(EGHAction::BuildMill, Entry.FacilityId, Candidate) ||
+                (!Disabled.Contains(Entry.Id) && Disabled.Contains(Entry.FacilityId)))
+                return FString::Printf(TEXT("GHJourneySettings.Entries[%d] Id=%d 字段 Station=%d 设施无效或已停用"),
+                    Source[Entry.Id], Entry.Id, Entry.FacilityId);
+        }
+        Candidate.Entries.RemoveAll([&Disabled](const auto& Entry){ return Disabled.Contains(Entry.Id); });
         Candidate.Entries.Sort([](const FGHJourneyDefinition& A, const FGHJourneyDefinition& B)
         {
             return A.SortOrder != B.SortOrder ? A.SortOrder < B.SortOrder : A.Id < B.Id;
@@ -178,13 +198,19 @@ namespace GH::Journey
     {
         const auto& Rows = GetDefault<UGHJourneySettings>()->Entries;
 #if WITH_DEV_AUTOMATION_TESTS
-        if (IsRunningDedicatedServer() && FParse::Param(FCommandLine::Get(), TEXT("GHJourneyCatalogTest")))
+        if (IsRunningDedicatedServer())
         {
-            TArray<FString> Extra;
-            if (!FFileHelper::LoadFileToStringArray(Extra, *(FPaths::ProjectDir() / TEXT("Tests/JourneyCatalog.txt"))))
-                return TEXT("GHJourneySettings 测试配置 Tests/JourneyCatalog.txt 读取失败");
             TArray<FString> Combined = Rows;
-            Combined.Append(Extra);
+            struct FFixture { const TCHAR* Flag; const TCHAR* Path; };
+            for (const FFixture& Data : {FFixture{TEXT("GHJourneyCatalogTest"), TEXT("Tests/JourneyCatalog.txt")},
+                                        FFixture{TEXT("GHFacilityVariantTest"), TEXT("Tests/FacilityVariant.txt")}})
+            {
+                if (!FParse::Param(FCommandLine::Get(), Data.Flag)) continue;
+                TArray<FString> Extra;
+                if (!FFileHelper::LoadFileToStringArray(Extra, *(FPaths::ProjectDir() / Data.Path)))
+                    return FString::Printf(TEXT("GHJourneySettings 测试配置 %s 读取失败"), Data.Path);
+                Combined.Append(Extra);
+            }
             return BuildCatalog(Combined, Out);
         }
 #endif

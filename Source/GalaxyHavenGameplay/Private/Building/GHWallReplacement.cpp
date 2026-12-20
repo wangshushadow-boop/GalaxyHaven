@@ -1,6 +1,6 @@
 #include "Building/GHWallReplacement.h"
 #include "Building/GHBuildGeometry.h"
-#include "Debug/GHDebug.h"
+#include "Building/GHWallCatalog.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/Controller.h"
@@ -140,7 +140,7 @@ namespace GH::Building
 }
 
 GH::Building::EPlacement AGHPlanetCharacter::PreviewReplacement(FVector Eye, FVector Aim, bool bDoor,
-    GH::Building::FPiece& Preview, FGHBuildRequest& Request, GH::Building::FWallEdit* Edit) const
+    GH::Building::FPiece& Preview, FGHBuildRequest& Request, int32 WallDefinitionId, GH::Building::FWallEdit* Edit) const
 {
     using namespace GH::Building;
     // 与拆除共用距离、角色视线、真实命中和版本检查。
@@ -160,11 +160,18 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewReplacement(FVector Eye, FVe
     if (Result != EPlacement::Ready) return Result;
     if (!bDoor)
     {
+        const auto& Catalog = State->GetWallCatalog();
+        if (!Catalog.Version) return EPlacement::Stale;
+        const auto* Definition = Catalog.Find(WallDefinitionId);
+        if (!Definition) return EPlacement::Invalid;
+        if (Definition->Costs.Num() != GH::Inventory::ResourceCount) return EPlacement::Stale;
         const auto* Bag = GetController()->FindComponentByClass<UGHInventoryComponent>();
         if (!Bag) return EPlacement::Stale;
+        Request.WallDefinitionId = Definition->Id;
+        Request.WallCatalogVersion = Catalog.Version;
         Request.InventoryRevision = Bag->GetSnapshot().Revision;
-        const int32 Cost = int32(GH::Debug::Read(GetWorld(), EGHParam::StoneWallCost));
-        if (Bag->GetSnapshot().Quantity(GH::Inventory::Stone) < Cost) return EPlacement::Shortage;
+        for (int32 Item = 0; Item < GH::Inventory::ResourceCount; ++Item)
+            if (Bag->GetSnapshot().Quantity(Item) < Definition->Costs[Item]) return EPlacement::Shortage;
     }
     if (Edit) *Edit = MoveTemp(Staged);
     return EPlacement::Ready;
@@ -179,10 +186,13 @@ GH::Building::EPlacement AGHPlanetCharacter::DecideReplacement(const FGHBuildReq
         !Request.ExpectedFloor.IsZero() || Request.WinchSerial || Request.BlockMaterial || Request.BlockTool ||
         Request.StartCell != INDEX_NONE || Request.EndCell != INDEX_NONE) return EPlacement::Invalid;
 
+    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (!State || (!bDoor && Request.WallCatalogVersion != State->GetWallCatalog().Version))
+        return EPlacement::Stale;
     FGHBuildRequest Actual;
     FPiece Preview;
     FWallEdit Edit;
-    const auto Result = PreviewReplacement(Request.Eye, Request.Aim, bDoor, Preview, Actual, &Edit);
+    const auto Result = PreviewReplacement(Request.Eye, Request.Aim, bDoor, Preview, Actual, Request.WallDefinitionId, &Edit);
     if (Result != EPlacement::Ready) return Result;
     if (Actual.TargetId != Request.TargetId || Actual.Slot != Request.Slot ||
         Actual.InventoryRevision != Request.InventoryRevision || !Actual.Hit.Equals(Request.Hit, 1.))
@@ -191,16 +201,18 @@ GH::Building::EPlacement AGHPlanetCharacter::DecideReplacement(const FGHBuildReq
     const auto Charge = [&]()
     {
         if (bDoor) return true;
+        const auto* Definition = State->GetWallCatalog().Find(Actual.WallDefinitionId);
+        if (!Definition) return false;
         auto* Bag = GetController()->FindComponentByClass<UGHInventoryComponent>();
         GH::Inventory::FAmounts Cost{};
-        Cost[GH::Inventory::Stone] = -int32(GH::Debug::Read(GetWorld(), EGHParam::StoneWallCost));
+        for (int32 Item = 0; Item < GH::Inventory::ResourceCount; ++Item)
+            Cost[Item] = -Definition->Costs[Item];
         FText Error;
         return Bag && Bag->ApplyMaterials(Cost, Actual.InventoryRevision, Error);
     };
-    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State->ResolveSupports(Edit.Pending, MoveTemp(Edit.Changed), {}, nullptr, Charge)) return EPlacement::Stale;
     PieceId = Preview.Id;
-    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven wall replaced old=%d new=%d door=%d rev=%d"),
-        Actual.TargetId, PieceId, bDoor, State->GetBuildRevision());
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven wall replaced old=%d new=%d door=%d rev=%d wall=%d catalog=%d"),
+        Actual.TargetId, PieceId, bDoor, State->GetBuildRevision(), Actual.WallDefinitionId, Actual.WallCatalogVersion);
     return EPlacement::Ready;
 }

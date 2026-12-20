@@ -102,6 +102,13 @@ struct FGHBuildRequest
     UPROPERTY()
     int32 InventoryRevision = 0;
 
+    // 加固只提交所选配方与看到的版本，材料种类、数量由专服查表。
+    UPROPERTY()
+    int32 WallDefinitionId = 0;
+
+    UPROPERTY()
+    int32 WallCatalogVersion = 0;
+
     UPROPERTY()
     FGuid BlueprintId;
 

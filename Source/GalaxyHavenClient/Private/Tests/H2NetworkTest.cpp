@@ -54,6 +54,7 @@ namespace GH::Building::SiegeTest
     {
         FAutomationTestBase& Test;
         const bool bSiege;
+        const bool bVariant;
         const TCHAR* Name;
         const double Start = FPlatformTime::Seconds();
         double Done = 0., Next = 0.;
@@ -61,15 +62,17 @@ namespace GH::Building::SiegeTest
         bool bA = false, bRace = false, bWon = false;
         FGHBuildReply Expected;
         FGHBuildRequest Saved, Shell;
-        int32 Operation = 0, ShellOperation = 0;
+        int32 Operation = 0, ShellOperation = 0, WallChecks = 0;
         TWeakObjectPtr<UGHBuildingBox> Beam;
         AGHGalaxyGameState* State = nullptr;
         AGHPlanetCharacter* Local = nullptr;
         AGHPlanetCharacter* Peer = nullptr;
         const FGHInventorySnapshot* Bag = nullptr;
+        TArray<int32> BeforeReplacement;
 
-        FRun(FAutomationTestBase& InTest, bool bInSiege)
-            : Test(InTest), bSiege(bInSiege), Name(bSiege ? TEXT("BlockSiege") : TEXT("WallReplace")) {}
+        FRun(FAutomationTestBase& InTest, bool bInSiege, bool bInVariant)
+            : Test(InTest), bSiege(bInSiege), bVariant(bInVariant),
+              Name(bSiege ? TEXT("BlockSiege") : bVariant ? TEXT("WallVariant") : TEXT("WallReplace")) {}
 
         bool Fail(const TCHAR* Reason) const
         {
@@ -83,8 +86,9 @@ namespace GH::Building::SiegeTest
 
         bool Finish()
         {
-            UE_LOG(LogTemp, Display, TEXT("Network%s OK player=%d revision=%d stone=%d walk=%d won=%d"),
-                Name, Player, Rev, Bag->Quantity(Inventory::Stone), Walk, int32(bWon));
+            UE_LOG(LogTemp, Display, TEXT("Network%s OK player=%d revision=%d stone=%d walk=%d won=%d wall=%d catalog=%d brick=%d"),
+                Name, Player, Rev, Bag->Quantity(Inventory::Stone), Walk, int32(bWon),
+                Saved.WallDefinitionId, Saved.WallCatalogVersion, Bag->Quantity(Inventory::Brick));
             Done = FPlatformTime::Seconds();
             return false;
         }
@@ -182,9 +186,18 @@ namespace GH::Building::SiegeTest
         if (Step == 0 && !Saved.TargetId)
         {
             const FVector Aim = (Parts[1].Pose().GetLocation() - Eye).GetSafeNormal();
+            const int32 Id = bVariant ? 9091 : DefaultStoneWall;
+            const auto& Catalog = State->GetWallCatalog();
+            const auto* Wall = Catalog.Find(Id);
+            BeforeReplacement = Bag->Bag;
+            if (!Catalog.Version || !Wall || Wall->Costs.Num() != Inventory::ResourceCount ||
+                BeforeReplacement.Num() != Inventory::ResourceCount ||
+                Wall->Costs[Inventory::Stone] != (bVariant ? 3 : 1) || Wall->Costs[Inventory::Brick] != (bVariant ? 2 : 0))
+                return Fail(TEXT("专服加固配方或费用未同步"));
             if (Rev != 3 || !Parts[1].Supports(Parts[2]) || !NetworkChecks::StaticScene(*State, 3) ||
                 Local->PreviewReplacement(Eye, Aim, true, Preview, Request) != EPlacement::NeedSupport ||
-                Local->PreviewReplacement(Eye, Aim, false, Preview, Saved) != EPlacement::Ready ||
+                Local->PreviewReplacement(Eye, Aim, false, Preview, Saved, Id) != EPlacement::Ready ||
+                Saved.WallDefinitionId != Id || Saved.WallCatalogVersion != Catalog.Version ||
                 Saved.TargetId != 2 || Preview.Id != 4 || !Preview.bStone || Preview.Rotation != 12)
                 return Fail(TEXT("必保顶梁或翻面石墙预览错误"));
             // 故意提交客户端已判定不可行的门框请求，专服必须独立拒绝。
@@ -194,13 +207,34 @@ namespace GH::Building::SiegeTest
         if (Step == 0)
         {
             Request = Saved;
+            if (bVariant)
+            {
+                switch (++WallChecks)
+                {
+                case 1:
+                    Request.WallDefinitionId = -1;
+                    return Send(Request, 3, 0, EPlacement::Invalid);
+                case 2:
+                {
+                    Request.WallCatalogVersion ^= 1;
+                    const bool Failed = Send(Request, 3, 0, EPlacement::Stale);
+                    Operation = Expected.Operation;
+                    return Failed;
+                }
+                case 3:
+                    // 同一编号与旧版报价，只更换选中的材料配方。
+                    Request.WallCatalogVersion ^= 1;
+                    Request.WallDefinitionId = DefaultStoneWall;
+                    return Send(Request, 3, 0, EPlacement::Invalid, Operation);
+                }
+            }
             ++Request.InventoryRevision;
             Step = 1;
             return Send(Request, 3, 0, EPlacement::Stale);
         }
         if (Step == 1)
         {
-            if (Bag->Quantity(Inventory::Stone) != Bag->MaterialLimit) return Fail(TEXT("拒绝时扣料"));
+            if (Bag->Bag != BeforeReplacement) return Fail(TEXT("拒绝时扣料"));
             Local->Equip(EGHHeldItem::Pickaxe);
             Step = 2;
         }
@@ -218,7 +252,10 @@ namespace GH::Building::SiegeTest
             !Parts[3].bStone || Parts[3].Rotation != 12 || !Parts[3].Pose().Equals(Parts[1].Pose(), .1) ||
             !Parts[3].Supports(Parts[2]) || !Beam.IsValid() || Beam != Parts[2].Body)
             return Fail(TEXT("石墙错位、横梁脱落或旧碰撞未释放"));
-        if (Bag->Quantity(Inventory::Stone) != Bag->MaterialLimit - int32(bWon)) return false;
+        const auto* Quote = State->GetWallCatalog().Find(Saved.WallDefinitionId);
+        if (!Quote || State->GetWallCatalog().Version != Saved.WallCatalogVersion) return Fail(TEXT("加固报价意外改变"));
+        for (int32 Item = 0; Item < Inventory::ResourceCount; ++Item)
+            if (Bag->Quantity(Item) != BeforeReplacement[Item] - (bWon ? Quote->Costs[Item] : 0)) return false;
         if (Step == 3)
         {
             Step = 4;
@@ -460,9 +497,9 @@ namespace GH::Building::SiegeTest
         return Send(Saved, 8, 1);
     }
 
-    static bool StartTest(FAutomationTestBase& Test, bool bSiege)
+    static bool StartTest(FAutomationTestBase& Test, bool bSiege, bool bVariant = false)
     {
-        const auto Run = MakeShared<FRun>(Test, bSiege);
+        const auto Run = MakeShared<FRun>(Test, bSiege, bVariant);
         ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Run] { return Run->Tick(); }));
         return true;
     }
@@ -472,7 +509,10 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBlockSiegeNetworkTest, "GalaxyHaven.Network.
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHWallReplaceNetworkTest, "GalaxyHaven.Network.WallReplace",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHWallVariantNetworkTest, "GalaxyHaven.Network.WallVariant",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 
 bool FGHBlockSiegeNetworkTest::RunTest(const FString&) { return GH::Building::SiegeTest::StartTest(*this,true); }
 bool FGHWallReplaceNetworkTest::RunTest(const FString&) { return GH::Building::SiegeTest::StartTest(*this,false); }
+bool FGHWallVariantNetworkTest::RunTest(const FString&) { return GH::Building::SiegeTest::StartTest(*this,false,true); }
 #endif

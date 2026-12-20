@@ -369,9 +369,9 @@
       "consumers": [
         "GalaxyHavenClient/Private/Building/GHBlueprintInput.cpp",
         "GalaxyHavenClient/Private/Building/SGHBlueprintPanel.cpp",
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp",
         "GalaxyHavenGameplay/Private/Building/GHBlueprintPlan.cpp",
-        "GalaxyHavenGameplay/Private/Building/GHWallReplacement.cpp"
+        "GalaxyHavenGameplay/Private/Building/GHWallCatalog.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
     {
@@ -2510,8 +2510,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "Mill",
       "consumers": [
-        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
-        "GalaxyHavenServer/Private/Journey/GHJourneyTransactions.cpp"
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp"
       ]
     },
     {

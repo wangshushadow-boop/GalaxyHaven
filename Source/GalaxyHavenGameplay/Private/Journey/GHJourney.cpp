@@ -296,9 +296,10 @@ AGHFieldStation::AGHFieldStation()
     PrimaryActorTick.TickInterval = .25f;
 }
 
-void AGHFieldStation::SetMillFloor(int32 Id)
+void AGHFieldStation::SetMillFloor(int32 Id, int32 DefinitionId)
 {
-    check(HasAuthority() && Id > 0 && !FloorId);
+    check(HasAuthority() && Id > 0 && DefinitionId > 0 && !FloorId);
+    FacilityId = DefinitionId;
     FloorId = Id;
     RefreshWorkArea();
 }
@@ -327,6 +328,7 @@ void AGHFieldStation::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
     DOREPLIFETIME(AGHFieldStation, Revision);
     DOREPLIFETIME(AGHFieldStation, OperatingSince);
     DOREPLIFETIME(AGHFieldStation, FloorId);
+    DOREPLIFETIME(AGHFieldStation, FacilityId);
     DOREPLIFETIME(AGHFieldStation, bMillInUse);
     DOREPLIFETIME(AGHFieldStation, Beast);
 }

@@ -20,7 +20,7 @@ JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "Me
 PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "Hotbar", "BlockBridge", "BlockRepair", "Wildlife")
 SINGLE_BUILDER = {"BlueprintLibrary", "PlacementInput", "ContinuousPlacement", "DragWall"}
 FREE_BUILD = {"SiteRebuild": 5, "SnapPlacement": 5, "FreePlacement": 7, "MultiLevel": 15, "PlacementReplay": 13}
-SIEGE = {"WallReplace": 6, "BlockSiege": 8}
+SIEGE = {"WallReplace": 6, "WallVariant": 6, "BlockSiege": 8}
 # 每条记录按公开版本、根编号、新增数、保留数、石材数、原址修订号核对。
 BLUEPRINT_COMMITS = {
     "BlueprintCapture": [(10, 1, 1, 7, 0, 2)],
@@ -45,7 +45,7 @@ BUILDING = {**FREE_BUILD, **SIEGE, **BLUEPRINT, "ContinuousPlacement": 2, "DragW
 BUILDING_CRC = {"Platform": "4eb1348c", "Building": "8bea51cd", "Collapse": "a476f928", "Footing": "2b04572e",
                 "LateJoin": "a476f928", "Wall": "7fb36a1a", "Blast": "81aa731b", "WinchAnchor": "422fa50c"}
 BUILDING_SERVER = ("Server.HomeScene", "Chart.Structure", *("GameTools." + name for name in (
-    "BlueprintRules", "BlueprintLoad", "BlockGeometry", "BlockGrid", "BlockIntegration", "BlockMaterial", "BlockReplica", "BlockScale", "BlockShell", "WallReplacement",
+    "BlueprintRules", "BlueprintLoad", "BlockGeometry", "BlockGrid", "BlockIntegration", "BlockMaterial", "BlockReplica", "BlockScale", "BlockShell", "WallReplacement", "WallCatalog",
     "Building", "BuildingPages", "BuildingReplica", "BuildingPostJoint", "FreeBuilding", "Collapse", "Blast", "Impact",
     "GridReplica", "GridSupport", "Wall", "WallOpenings", "WallStroke", "WallSupport", "Winch")))
 SERVER = ("Inventory.Layout", "Inventory.SurveyPack", "Server.Philox", "Server.TrainingFight", "Server.OrderLoss",
@@ -93,6 +93,7 @@ def verify_building(session, case):
     collapse_groups = 0
     final_revision = BUILDING[case]
     fixed_roots = 0
+    wall_version = None
     builders = set()
     recovered = 0
     for actor in actors:
@@ -202,12 +203,24 @@ def verify_building(session, case):
                     print(actor, "缺少独立玩家的改建或炮击终态")
                     return False
                 builders.add(ready[1])
-                if case == "WallReplace":
-                    winner = re.search(r"NetworkWallReplace OK .* won=([01])\b", data)
+                if case in ("WallReplace", "WallVariant"):
+                    winner = re.search(rf"Network{case} OK .* won=([01])\b", data)
                     if not winner:
                         return False
                     winners.append(winner[1])
+                    if case == "WallVariant" and not re.search(
+                            rf"NetworkWallVariant OK .* wall=9091 catalog={wall_version} brick=\d+\b", data):
+                        print(actor, "墙体变体或报价版本与专服不一致")
+                        return False
                 elif not re.search(r"NetworkBlockSiege OK .* walk=3\b", data):
+                    return False
+            elif case == "WallVariant":
+                published = re.search(r"Wall catalog version=([1-9]\d*) entries=2\b", data)
+                if not published:
+                    return False
+                wall_version = published[1]
+                if len(re.findall(rf"wall replaced old=2 new=4 door=0 rev=4 wall=9091 catalog={wall_version}\b", data)) != 1:
+                    print("专服未按变体报价唯一提交墙体")
                     return False
             elif case == "BlockSiege":
                 shots = re.findall(r"GalaxyHaven shell floor=1 cell=6450 radius=80\.00 damage=50 hits=37 removed=37 scars=0 rev=7\b", data)
@@ -272,7 +285,7 @@ def verify_building(session, case):
         return False
     if winners:
         print("同版竞争结果", winners, flush=True)
-    if case in ("Joint", "SnapPlacement", "WallReplace", "BlueprintRace") and sorted(winners) != ["0", "1"]:
+    if case in ("Joint", "SnapPlacement", "WallReplace", "WallVariant", "BlueprintRace") and sorted(winners) != ["0", "1"]:
         return False
     return case not in ("Joint", "PlacementReplay", "BlueprintRecovery") or recovered == 1
 
@@ -415,6 +428,7 @@ def verify_peers(session, case):
             peers.append(found.groups())
         return peers[0] == peers[1][::-1] and peers[0][0] != peers[0][1]
     roles = {
+        "FacilityVariant": (r"NetworkFacilityVariant OK first=(\d) facility=8091 recipe=2097 brick=(\d+)\b", [("0", "0"), ("1", "2")]),
         "QuestVariant": (r"NetworkQuestVariant OK first=(\d) hits=2 quest=5091 monster=6091 table=7091 brick=2 balance=137\b", ["0", "1"]),
         "SkillVariant": (r"NetworkSkillVariant OK driver=(\d) balance=(\d+) skill=3091", [("0", "0"), ("1", "11")]),
         "ItemVariant": (r"NetworkItemVariant OK driver=(\d) entry=128 window=110-165", ["0", "1"]),
@@ -521,13 +535,22 @@ def verify_peers(session, case):
             elif not re.search(rf"NetworkItemVariant OK .* version={serial}\b", data):
                 print(actor, "物品版本与专服不一致")
                 return False
-        if case in ("Catalog", "CatalogReject"):
+        if case in ("Catalog", "CatalogReject", "FacilityVariant"):
             if actor == "Server":
-                published = re.search(r"Journey catalog version=(\d+) entries=8\b", data)
+                published = re.search(r"Journey catalog version=([1-9]\d*) entries=9\b", data)
                 if not published:
                     print("专服未发布测试目录")
                     return False
                 serial = published[1]
+                if case == "FacilityVariant":
+                    decisions = re.findall(rf"Journey id=\d+ action=(\d+) owner=\S+ result=(\d+) replay=0 "
+                                           rf".* definition=(2097|8091) catalog={serial}\b", data)
+                    if decisions != [("28", "1", "2097"), ("8", "0", "8091"), ("28", "0", "2097")]:
+                        print("错站拒绝、设施建造或开工裁决不符", decisions)
+                        return False
+                    if len(re.findall(r"Journey ready owner=\S+ order=1 revision=\d+ definition=2097\b", data)) != 1:
+                        print("砖坊完工次数错误")
+                        return False
                 if case == "Catalog" and not all(re.search(
                         rf"Journey id=\d+ .* result=0 replay=0 .* definition={item} catalog={serial}\b", data)
                         for item in (1091, 2091)):
@@ -634,12 +657,12 @@ DEBUG_CASES = ("DebugSave", "HitDebug", "DebugAnimation", "DebugAnimationJoin", 
 def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traffic=False, quick=False):
     args = (port, lag_ms, variance_ms, max_fps, build_traffic, quick)
     if case in ("Catalog", "CatalogLateJoin"):
-        # 普通服保留两端本地默认值。晚加入场景先限制容量，让第二次领取必然满包。
+        # 晚加入场景须容纳默认三份掉落，第二单开工后通过交易占用一份容量。
         tuning = secrets.token_hex(16).upper()
         path = ROOT / "Saved/Automation" / tuning / "DefaultTuning.ini"
         path.parent.mkdir(parents=True)
         path.write_bytes(b"[Tuning]\nEconomy.BuyMetalPrice=19\nCrafting.OrderPlanks=3\nInventory.WoodLimit=3\n"
-                         if case == "Catalog" else b"[Tuning]\nInventory.MaterialLimit=2\n")
+                         if case == "Catalog" else b"[Tuning]\nInventory.MaterialLimit=3\n")
         return run_session(editor, case, *args, tuning=tuning)
     if case == "PlayerSettings":
         profile = secrets.token_hex(16).upper()
@@ -709,6 +732,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                     "ContactServer": ("Server.MeleeContact",),
                     "ItemServer": ("Inventory.ItemCatalog", "Server.MeleeContact"),
                     "SkillServer": ("Skills.Catalog", "Server.JourneyRoutes", "Server.TrainingFight"),
+                    "FacilityServer": ("GameTools.WallCatalog", "GameTools.WallReplacement", "Journey.CatalogRules",
+                                       "Server.OrderLoss", "Server.JourneyRoutes", "Debug.JourneyRules", "Server.ProductionPose"),
                     "QuestServer": ("Quests.Catalog", "Server.QuestRewards", "Debug.JourneyRules",
                                     "Server.TrainingFight", "Server.Philox", "Server.JourneyRoutes", "Journey.CatalogRules"),
                     "WildServer": ("Server.WildFight",),
@@ -748,7 +773,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                 args.append("-LogCmds=LogGHMelee Verbose")
         if case == "HitRace" and name == "Client2":
             args.append("-GHHitLateJoin")
-        if case in ("Catalog", "CatalogReject", "SkillVariant") and name == "Client2":
+        if case in ("Catalog", "CatalogReject", "SkillVariant", "FacilityVariant") and name == "Client2":
             args.append("-GHJourneyObserver")
         if case == "PoseFallback" and name == "Client2":
             args.append("-GHNoPoseClips")
@@ -782,7 +807,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             if variance_ms:
                 args.append(f"-PktLagVariance={variance_ms}")
         env = None
-        if ticket or case == "QuestServer":
+        if ticket or case in ("QuestServer", "FacilityServer"):
             extra, env = workspace.debug_launch(name, ticket if name != "Client2" else second)
             args.extend(extra)
             if name == "Server":
@@ -819,6 +844,10 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             flags.append("-GHQuestVariantTest")
         if case in ("Catalog", "CatalogReject", "CatalogLateJoin"):
             flags.append("-GHJourneyCatalogTest")
+        if case == "FacilityVariant":
+            flags.extend(["-GHFacilityVariantTest", "-GHJourneyTest", "-GHWildPeace"])
+        if case == "WallVariant":
+            flags.append("-GHWallVariantTest")
         if case in JOURNEY or case in ("CatalogLateJoin", "SkillVariant", "QuestVariant"):
             flags.append("-GHJourneyTest")
         if case == "ArcheryInterrupt":
@@ -891,11 +920,16 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                                 "-windowed", "-RenderOffscreen", *display,
                                 f"-GameUserSettingsIni={session / client}.ini", f"-ExecCmds={limit}{automation} ^{test}$")
                 tests.append((path, test))
-                if case in ("LateJoin", "PlacementReplay", "BlueprintRecovery", "Wildlife", "DebugLateJoin", "DebugAnimationJoin", "HitRace", "CatalogLateJoin") and client == "Client1":
+                if case in ("LateJoin", "PlacementReplay", "BlueprintRecovery", "Wildlife", "DebugLateJoin", "DebugAnimationJoin",
+                            "HitRace", "CatalogLateJoin", "FacilityVariant") and client == "Client1":
                     deadline = time.monotonic() + 130
                     while time.monotonic() < deadline:
-                        if path.exists() and f"Network{case} ready" in path.read_text(encoding="utf-8", errors="replace"):
+                        progress = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+                        if f"Network{case} ready" in progress:
                             break
+                        if "No automation tests matched" in progress or "Test Completed. Result={Fail" in progress:
+                            print(client, case, "准备晚加入现场失败")
+                            return False
                         if any(p.poll() is not None for p in processes):
                             return False
                         time.sleep(.5)
@@ -999,6 +1033,11 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                        for name in clients) and "GHDebug grant" not in log.read_text(encoding="utf-8", errors="replace")
         if ticket:
             server_log = log.read_text(encoding="utf-8", errors="replace")
+            if case == "CatalogLateJoin":
+                pickups = re.findall(r"Journey id=\d+ action=4 owner=\S+ result=(\d+) replay=0\b", server_log)
+                if "目录加载失败" in server_log or pickups != ["0", "4", "0"]:
+                    print("目录或满包重领验证失败", pickups)
+                    return False
             tickets = [ticket, second] if second else [ticket]
             if server_log.count("GHDebug grant session=") != len(tickets) or any(t in server_log for t in tickets):
                 return False
@@ -1072,7 +1111,7 @@ if __name__ == "__main__":
         print("快速回归", *cases, flush=True)
     for case in cases:
         if case not in (*scenarios, *DEBUG_CASES, *BUILDING, "ItemServer", "ItemVariant", "SkillServer", "SkillVariant",
-                        "QuestServer", "QuestVariant",
+                        "QuestServer", "QuestVariant", "FacilityServer", "FacilityVariant",
                         "BuildingServer", "HomeReopen", "BlueprintLibrary", "DebugBlueprint"):
             parser.error(f"未知测试 {case}")
         # 蓝图参数与单件建造共用同一组授权、版本和双端回归。

@@ -224,7 +224,7 @@ namespace GH::PoseTests
                 return Replay(Journey,5);
             case 5:
                 if (Result != R::Success || Hands.GestureId() != Activated ||
-                    Bag.Quantity(Inventory::Wood) != Wood + int32(bWon) - J.OrderWood)
+                    Bag.Quantity(Inventory::Wood) != Wood + int32(bWon) - J.Consumed(Inventory::Wood))
                     return Fail(TEXT("开工重放导致重复扣料或手势"));
                 return Send(Journey,A::Collect,6);
             case 6:

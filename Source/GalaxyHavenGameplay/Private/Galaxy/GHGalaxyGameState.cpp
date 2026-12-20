@@ -15,6 +15,7 @@ void AGHGalaxyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
     DOREPLIFETIME(AGHGalaxyGameState, Chart);
     DOREPLIFETIME(AGHGalaxyGameState, JourneyCatalog);
     DOREPLIFETIME(AGHGalaxyGameState, SkillCatalog);
+    DOREPLIFETIME(AGHGalaxyGameState, WallCatalog);
     DOREPLIFETIME(AGHGalaxyGameState, QuestCatalog);
     DOREPLIFETIME(AGHGalaxyGameState, ItemCatalogVersion);
 }
@@ -56,6 +57,15 @@ void AGHGalaxyGameState::PublishChart()
     else
     {
         UE_LOG(LogTemp, Display, TEXT("Skill catalog version=%d entries=%d"), SkillCatalog.Version, SkillCatalog.Entries.Num());
+    }
+    const FString WallError = GH::Building::LoadWallCatalog(WallCatalog, GetWorld());
+    if (!WallError.IsEmpty())
+    {
+        UE_LOG(LogTemp, Error, TEXT("墙体目录加载失败 %s"), *WallError);
+    }
+    else
+    {
+        UE_LOG(LogTemp, Display, TEXT("Wall catalog version=%d entries=%d"), WallCatalog.Version, WallCatalog.Entries.Num());
     }
     const FString CatalogError = GH::Journey::LoadCatalog(JourneyCatalog);
     if (!CatalogError.IsEmpty())
@@ -235,6 +245,8 @@ void AGHGalaxyGameState::OnRep_Chart()
                 {
                     ForceNetUpdate();
                 }
+                if (WallCatalog.Version && Id == EGHParam::StoneWallCost && WallCatalog.CaptureValues(GetWorld()))
+                    ForceNetUpdate();
                 if (JourneyCatalog.Version && (JourneyCatalog.TradeRevision != Store->Revision(EGHParam::BuyMetalPrice) ||
                     JourneyCatalog.RecipeRevision != Store->Revision(EGHParam::OrderWood)))
                 {

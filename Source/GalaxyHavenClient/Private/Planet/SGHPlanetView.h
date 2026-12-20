@@ -5,6 +5,7 @@
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHHomeTerrain.h"
 #include "Building/GHBuildRequest.h"
+#include "Building/GHWallCatalog.h"
 #include "Building/GHBlockTypes.h"
 #include "Planet/GHExplorerSuit.h"
 #include "Building/GHBuildingView.h"
@@ -246,6 +247,8 @@ private:
     GH::Building::EPart Part = GH::Building::EPart::Foundation;
     bool bBuilding = false;
     EGHBuildAction ActionMode = EGHBuildAction::Place;
+    int32 WallDefinitionId = GH::Building::DefaultStoneWall;
+    const FGHWallCatalog* WallOptions() const;
     uint8 JointIndex = 0;
     using FTerrainBrush = GH::Planet::FTerrainBrush;
     FTerrainBrush Brushes[3] = {GH::Planet::ETool::Dig, GH::Planet::ETool::Fill, GH::Planet::ETool::Tunnel};
