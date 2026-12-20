@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Building/GHWallSurface.h"
 
 namespace GH::Building::Wall
 {
@@ -52,5 +53,7 @@ namespace GH::Building::Wall
 
     // 球心使用原墙局部坐标。闭球与实心格的实际盒体相交即命中。
     bool BlastCell(int32 Index, FVector Center, double LimitSquared);
-    bool Blast(const TArray<uint8>& Before, FVector Center, double Radius, TArray<TArray<uint8>>& Components);
+    bool InBrush(int32 Index, FVector From, FVector To);
+    bool Blast(const TArray<uint8>& Before, FVector Center, double Radius, const FWallMaterial& Profile,
+        TArray<uint16>& Damage, bool& bCut, TArray<TArray<uint8>>& Components);
 }

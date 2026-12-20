@@ -83,6 +83,9 @@ struct FGHPlacedPart
     bool bStone = false;
 
     UPROPERTY()
+    EGHWallSurface Surface = EGHWallSurface::Stone;
+
+    UPROPERTY()
     bool bLeftStairs = false;
 
     UPROPERTY()
@@ -91,6 +94,9 @@ struct FGHPlacedPart
     // 完整格表只留在本地。网络传输最终块值，归属由本条 Id、WallId 和 GroupId 指定。
     UPROPERTY(NotReplicated)
     TArray<uint8> Cells;
+
+    UPROPERTY()
+    TArray<FGHWallDamage> WallDamage;
 
     UPROPERTY()
     TArray<FGHWallBlock> Blocks;
@@ -166,6 +172,9 @@ struct FGHGalaxyChart
 
     UPROPERTY()
     int32 GeneratorVersion = 0;
+
+    UPROPERTY()
+    uint32 WallMaterialHash = 0;
 
     // 随星图下发，预览和权威结算始终使用同一半径。
     UPROPERTY()

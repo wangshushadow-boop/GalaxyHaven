@@ -58,6 +58,7 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
 
     auto World = Built.Added;
     World[1].JointDamageA = 29;
+    World[5].WallDamage.Add({0, 1});
     World[0].Contacts = 0x1fe;
     TArray<int32> Ids;
     for (const auto& P : World) Ids.Add(P.Id);
@@ -68,9 +69,24 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
     TArray<uint8> Expected, Bytes;
     if (!TestTrue(TEXT("乱序及世界姿态不改变模板"), CaptureBlueprint(World, Ids, 72, Captured, Original) ==
         EPlacement::Ready && EncodeBlueprint(Hut, Expected) && EncodeBlueprint(Captured, Bytes) &&
-        Expected == Bytes && Original[1].Id == 73 && !Captured.Parts[1].JointDamageA)) return false;
+        Expected == Bytes && Original[1].Id == 73 && !Captured.Parts[1].JointDamageA && Captured.Parts[5].WallDamage.IsEmpty())) return false;
     FBlueprintDesign Decoded;
     TestTrue(TEXT("规范编解码"), DecodeBlueprint(Bytes, Decoded) && Decoded.Parts.Num() == 13);
+    {
+        auto Colored = Hut;
+        Colored.Parts[5].Surface = EGHWallSurface::RedBrick;
+        Colored.Parts[6].Surface = EGHWallSurface::Gabion;
+        TArray<uint8> Encoded;
+        FBlueprintDesign Loaded;
+        TestTrue(TEXT("材质蓝图等长往返"), EncodeBlueprint(Colored, Encoded) && Encoded.Num() == Bytes.Num() &&
+            DecodeBlueprint(Encoded, Loaded) && Loaded.Parts.Num() == 13 &&
+            Loaded.Parts[5].Surface == EGHWallSurface::RedBrick && Loaded.Parts[6].Surface == EGHWallSurface::Gabion);
+        Colored.Parts[5].WallDamage.Add({0, 1});
+        TestFalse(TEXT("手工模板不能夹带运行时伤痕"), EncodeBlueprint(Colored, Encoded));
+        Colored.Parts[5].WallDamage.Reset();
+        Colored.Parts[0].Surface = EGHWallSurface::Copper;
+        TestFalse(TEXT("地基不能携带墙面材质"), EncodeBlueprint(Colored, Encoded));
+    }
     Bytes.Pop();
     TestTrue(TEXT("截断不覆盖"), !DecodeBlueprint(Bytes, Decoded) && Decoded.Parts.Num() == 13);
     Ids.Remove(80);

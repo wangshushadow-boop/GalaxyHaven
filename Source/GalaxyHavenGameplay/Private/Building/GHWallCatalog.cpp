@@ -14,13 +14,14 @@ const FGHWallDefinition* FGHWallCatalog::Find(int32 Id) const
 bool FGHWallCatalog::CaptureValues(const UWorld* World)
 {
     if (Entries.IsEmpty()) return false;
-    uint32 Hash = 0;
+    uint32 Hash = MaterialHash;
     for (auto& Entry : Entries)
     {
         if (Entry.bUseStonePrice)
             Entry.Costs[GH::Inventory::Stone] = int32(GH::Debug::Read(World, EGHParam::StoneWallCost));
         Hash = FCrc::MemCrc32(&Entry.Id, sizeof(Entry.Id), Hash);
         Hash = FCrc::StrCrc32(*Entry.Label, Hash);
+        Hash = FCrc::MemCrc32(&Entry.Surface, sizeof(Entry.Surface), Hash);
         Hash = FCrc::MemCrc32(Entry.Costs.GetData(), Entry.Costs.Num() * sizeof(int32), Hash);
     }
     const int32 Previous = Version;
@@ -30,6 +31,62 @@ bool FGHWallCatalog::CaptureValues(const UWorld* World)
 
 namespace GH::Building
 {
+    static FString IndexMaterials(const TArray<FGHWallMaterialRow>& Rows, TArray<FWallMaterial>& Out)
+    {
+        Out.SetNumZeroed(int32(EGHWallSurface::Count));
+        for (const auto& Row : Rows)
+        {
+            const int32 I = int32(Row.Surface);
+            const TCHAR* Error = nullptr;
+            if (!Out.IsValidIndex(I) || Out[I].MassKg) Error = TEXT("Surface 未知或重复");
+            else if (Row.MassKg <= 0 || Row.MassKg > 100000) Error = TEXT("MassKg 需要 1 至 100000");
+            else if (Row.CapacityKN <= 0 || Row.CapacityKN > 10000) Error = TEXT("CapacityKN 需要 1 至 10000");
+            else if (Row.MaxHP <= 0 || Row.MaxHP > MAX_uint16) Error = TEXT("MaxHP 需要 1 至 65535");
+            else if (Row.BlastReduction < 0 || Row.BlastReduction >= WallBlastPower)
+                Error = TEXT("BlastReduction 必须非负且小于标准爆破威力");
+            if (Error) return FString::Printf(TEXT("WallMaterials SurfaceId=%d 字段 %s"), I, Error);
+            Out[I] = { Row.MassKg, Row.CapacityKN, Row.MaxHP, Row.BlastReduction };
+        }
+        for (int32 I = 0; I < Out.Num(); ++I)
+            if (!Out[I].MassKg) return FString::Printf(TEXT("WallMaterials 缺少 SurfaceId=%d"), I);
+        return {};
+    }
+
+    // 运行时仅首次使用时加载。导入命令和候选目录走独立校验，不会污染本进程的物理规则。
+    static const TArray<FWallMaterial>& LocalMaterials()
+    {
+        static const TArray<FWallMaterial> Profiles = []
+        {
+            TArray<FGHWallMaterialRow> Rows;
+            TArray<FWallMaterial> Indexed;
+            FString Error = Data::Read(TEXT("Building/WallMaterials"), Rows);
+            if (Error.IsEmpty()) Error = IndexMaterials(Rows, Indexed);
+            if (!Error.IsEmpty())
+            {
+                UE_LOG(LogTemp, Error, TEXT("墙材物理参数加载失败 %s"), *Error);
+                Indexed.Reset();
+            }
+            return Indexed;
+        }();
+        return Profiles;
+    }
+
+    static uint32 MaterialHash(const TArray<FWallMaterial>& Profiles)
+    {
+        return FCrc::MemCrc32(Profiles.GetData(), Profiles.Num() * sizeof(FWallMaterial));
+    }
+
+    bool WallMaterialsMatch(uint32 Expected)
+    {
+        const auto& Profiles = LocalMaterials();
+        return !Profiles.IsEmpty() && MaterialHash(Profiles) == Expected;
+    }
+
+    const FWallMaterial& WallMaterial(EGHWallSurface Surface)
+    {
+        return LocalMaterials()[int32(Surface)];
+    }
+
     static bool PositiveWallNumber(const FString& Text, int32 Maximum, int32& Out)
     {
         int64 Value = 0;
@@ -48,6 +105,9 @@ namespace GH::Building
         using namespace GH::Inventory;
         if (Rows.Walls.IsEmpty() || Rows.Walls.Num() > 64) return TEXT("Walls 需有 1 至 64 条");
         FGHWallCatalog Candidate;
+        TArray<FWallMaterial> Profiles;
+        if (auto Error = IndexMaterials(Rows.Materials, Profiles); !Error.IsEmpty()) return Error;
+        Candidate.MaterialHash = MaterialHash(Profiles);
         TMap<int32, int32> Index;
         TSet<int32> Disabled;
         for (const auto& Row : Rows.Walls)
@@ -56,6 +116,7 @@ namespace GH::Building
             if (Row.Id <= 0 || Index.Contains(Row.Id)) Error = TEXT("Id 非正或重复");
             else if (Row.Enabled != TEXT("On") && Row.Enabled != TEXT("Off")) Error = TEXT("Enabled 需要 On 或 Off");
             else if (Row.Behavior != TEXT("StoneWall")) Error = TEXT("Behavior 仅允许 StoneWall");
+            else if (!ValidSurface(Row.Surface, true)) Error = TEXT("Surface 未知的墙面材质");
             else if (Row.Label.TrimStartAndEnd().IsEmpty() || Row.Label.Len() > 32) Error = TEXT("Label 长度越界");
             if (Error) return FString::Printf(TEXT("Walls Id=%d 字段 %s"), Row.Id, Error);
 
@@ -64,6 +125,7 @@ namespace GH::Building
             auto& Entry = Candidate.Entries.AddDefaulted_GetRef();
             Entry.Id = Row.Id;
             Entry.Label = Row.Label;
+            Entry.Surface = Row.Surface;
             Entry.Costs.Init(0, ResourceCount);
         }
         for (const auto& Cost : Rows.Costs)
@@ -103,6 +165,7 @@ namespace GH::Building
 
     FString FWallRows::Read()
     {
+        if (auto Error = Data::Read(TEXT("Building/WallMaterials"), Materials); !Error.IsEmpty()) return Error;
         bool bVariant = false;
 #if WITH_DEV_AUTOMATION_TESTS
         bVariant = IsRunningDedicatedServer() && FParse::Param(FCommandLine::Get(), TEXT("GHWallVariantTest"));

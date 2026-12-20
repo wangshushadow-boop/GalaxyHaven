@@ -168,7 +168,7 @@ namespace GH::Building::SiegeTest
 
     bool FRun::Replace(const TArray<FPiece>& Parts)
     {
-        if (Rev > 6 || Parts.Num() != Rev) return Fail(TEXT("新旧墙未按编号一进一出"));
+        if (Rev > (bVariant ? 8 : 6) || Parts.Num() != FMath::Min(Rev, 6)) return Fail(TEXT("新旧墙未按编号一进一出"));
         const auto& Floor = Parts[0].Floor;
         const FVector From = Floor.TransformPosition(FVector(60, 30, 195));
         const FVector Down = -Floor.GetUnitAxis(EAxis::Z);
@@ -198,6 +198,7 @@ namespace GH::Building::SiegeTest
                 Local->PreviewReplacement(Eye, Aim, true, Preview, Request) != EPlacement::NeedSupport ||
                 Local->PreviewReplacement(Eye, Aim, false, Preview, Saved, Id) != EPlacement::Ready ||
                 Saved.WallDefinitionId != Id || Saved.WallCatalogVersion != Catalog.Version ||
+                Preview.Surface != Wall->Surface ||
                 Saved.TargetId != 2 || Preview.Id != 4 || !Preview.bStone || Preview.Rotation != 12)
                 return Fail(TEXT("必保顶梁或翻面石墙预览错误"));
             // 故意提交客户端已判定不可行的门框请求，专服必须独立拒绝。
@@ -249,8 +250,9 @@ namespace GH::Building::SiegeTest
             return Failed;
         }
         if (Rev < 4 || !Parts[1].bRemoved || Parts[1].Body.IsValid() || !Parts[3].Fixed() ||
+            Parts[3].Surface != (bVariant ? EGHWallSurface::Mosaic : EGHWallSurface::Stone) ||
             !Parts[3].bStone || Parts[3].Rotation != 12 || !Parts[3].Pose().Equals(Parts[1].Pose(), .1) ||
-            !Parts[3].Supports(Parts[2]) || !Beam.IsValid() || Beam != Parts[2].Body)
+            (Rev < 8 && (!Parts[3].Supports(Parts[2]) || !Beam.IsValid() || Beam != Parts[2].Body)))
             return Fail(TEXT("石墙错位、横梁脱落或旧碰撞未释放"));
         const auto* Quote = State->GetWallCatalog().Find(Saved.WallDefinitionId);
         if (!Quote || State->GetWallCatalog().Version != Saved.WallCatalogVersion) return Fail(TEXT("加固报价意外改变"));
@@ -297,6 +299,45 @@ namespace GH::Building::SiegeTest
             if (bBlocked != (Height > 0.) || (bBlocked && !Door.Owns(Cast<UGHBuildingBox>(Hit.GetComponent()))))
                 return Fail(TEXT("门洞或过梁实际阻挡不符"));
         }
+        if (!bVariant) return Finish();
+
+        const auto& Target = Parts[3];
+        const int32 Mid = Wall::OriginalRows / 2 * Wall::Columns + Wall::Columns / 2;
+        const auto& Profile = Target.WallProfile();
+        if (Rev == 7)
+        {
+            const auto* Hit = Target.WallDamage.FindByPredicate([&](const auto& H){ return H.Cell == Mid; });
+            if (!Hit || Hit->Damage != WallBlastPower - Profile.BlastReduction ||
+                !Target.Cells.IsEmpty() || Target.MassKg() != Profile.MassKg || !Target.Body.IsValid())
+                return Fail(TEXT("第一次命中后应保留完整墙面，中央格累计减伤后的损伤"));
+            if (Step == 5)
+            {
+                UE_LOG(LogTemp, Display, TEXT("NetworkWallVariant damage=%d mass=%.1f rev=7"), Hit->Damage, Target.MassKg());
+                Step = 6;
+                if (!bA) Local->Equip(EGHHeldItem::Pickaxe);
+            }
+            if (Peer->HeldItem() != EGHHeldItem::Pickaxe) return false;
+        }
+        if (Rev < 8)
+        {
+            if (!bA) return false;
+            // 瞄准中央偏上 8 厘米，让 110 厘米爆破球覆盖墙顶梁座，仍不直接命中横梁。
+            const FVector Aim = (Target.Pose().TransformPosition(FVector(0,0,8)) - Eye).GetSafeNormal();
+            if (Local->PreviewBlast(Eye, Aim, Preview, Request) != EPlacement::Ready || Request.TargetId != 4)
+                return Fail(TEXT("无法继续瞄准加固墙中心"));
+            return Send(Request, Rev + 1, 4);
+        }
+        if (Step != 6 || !Target.Cells.IsValidIndex(Mid) || Target.Cells[Mid] || Target.MassKg() >= Profile.MassKg ||
+            Target.WallDamage.ContainsByPredicate([&](const auto& H){ return H.Cell == Mid; }))
+            return Fail(TEXT("第二次命中后中央格未击穿或重量未降低"));
+        if (Wall::Top(Target.Cells) || Target.Supports(Parts[2]) || Parts[2].GroupId != 3 || Parts[2].bRemoved)
+            return Fail(TEXT("击穿墙顶梁座后，横梁应脱落为独立残件"));
+        UE_LOG(LogTemp, Display, TEXT("NetworkWallVariant breach mass=%.1f beamGroup=%d rev=8"),
+            Target.MassKg(), Parts[2].GroupId);
+        FHitResult Hole;
+        if (Local->GetWorld()->LineTraceSingleByObjectType(Hole, Target.Pose().TransformPosition(FVector(-40,0,0)),
+            Target.Pose().TransformPosition(FVector(40,0,0)), FCollisionObjectQueryParams(ECC_WorldDynamic)))
+            return Fail(TEXT("击穿后中央仍有碰撞"));
         return Finish();
     }
 

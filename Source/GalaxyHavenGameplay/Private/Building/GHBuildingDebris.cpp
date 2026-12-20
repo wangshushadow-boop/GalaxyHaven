@@ -19,8 +19,10 @@ GH::Building::FPiece FGHDebrisMember::Piece() const
     Part.WallId = WallId;
     Part.bLeftStairs = bLeftStairs;
     Part.bStone = bStone;
+    Part.Surface = Surface;
     Part.bDoorFrame = bDoorFrame;
     Part.Cells = Cells;
+    Part.WallDamage = WallDamage;
     Part.FoundationDepth = FoundationDepth;
     return Part;
 }
@@ -75,8 +77,10 @@ void AGHBuildingDebris::Prepare(const TArray<GH::Building::FPiece>& Parts, TCons
         Member.WallId = Part.WallId;
         Member.bLeftStairs = Part.bLeftStairs;
         Member.bStone = Part.bStone;
+        Member.Surface = Part.Surface;
         Member.bDoorFrame = Part.bDoorFrame;
         Member.Cells = Part.Cells;
+        Member.WallDamage = Part.WallDamage;
         Member.FoundationDepth = Part.FoundationDepth;
         Member.Relative = Part.Pose().GetRelativeTransform(Origin);
     }
@@ -110,7 +114,9 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
             uint8(Part->Kind) != Member.Kind || Part->Slot != Member.Slot || Part->Level != Member.Level ||
             Part->Rotation != Member.Rotation || Part->HostId != Member.HostId || Part->Offset != Member.Offset ||
             Part->bLeftStairs != Member.bLeftStairs || Part->bStone != Member.bStone || Part->bDoorFrame != Member.bDoorFrame ||
-            Part->WallId != Member.WallId || (bActive && Part->Cells != Member.Cells))
+            Part->Surface != Member.Surface ||
+            Part->WallId != Member.WallId || (bActive && (Part->Cells != Member.Cells ||
+                Part->WallDamage != Member.WallDamage)))
         {
             if (bActive)
             {
@@ -123,6 +129,7 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
             return;
         }
         if (!bActive && (Member.WallId || Part->Kind == GH::Building::EPart::Block)) Member.Cells = Part->Cells;
+        if (!bActive) Member.WallDamage = Part->WallDamage;
     }
     Scene.Debris.Add(GroupId, this);
     if (bActive) return;

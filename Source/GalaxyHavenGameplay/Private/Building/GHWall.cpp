@@ -1,4 +1,5 @@
 #include "Building/GHWall.h"
+#include "Building/GHMaterialDamage.h"
 #include <gametools/voxel/components.hpp>
 #include <gametools/voxel/edit.hpp>
 
@@ -226,6 +227,14 @@ namespace GH::Building::Wall
         return true;
     }
 
+    bool InBrush(int32 Index, FVector From, FVector To)
+    {
+        constexpr double Radius = 55.;
+        From.X = To.X = 0.;
+        const FVector Point = CellCenter(Index);
+        return FVector::DistSquared(Point, FMath::ClosestPointOnSegment(Point, From, To)) <= Radius * Radius;
+    }
+
     bool Edit(const TArray<uint8>& Before, FVector From, FVector To, EStroke Stroke,
         TArray<uint8>& Changed, TArray<TArray<uint8>>& Components, EOpening Opening)
     {
@@ -241,14 +250,10 @@ namespace GH::Building::Wall
         }
         else if (Stroke == EStroke::Cut || Stroke == EStroke::Patch)
         {
-            constexpr double Radius = 55.;
-            From.X = To.X = 0.;
             for (int32 I = 0; I < Count; ++I)
             {
                 if (Materials[I] == Material || (Stroke == EStroke::Patch && !Original(I))) continue;
-                const FVector Point = CellCenter(I);
-                const FVector Nearest = FMath::ClosestPointOnSegment(Point, From, To);
-                if (FVector::DistSquared(Point, Nearest) <= Radius * Radius)
+                if (InBrush(I, From, To))
                     Writes.push_back({{I % Columns, I / Columns, 0}, Material});
             }
         }
@@ -274,15 +279,24 @@ namespace GH::Building::Wall
         return FBox::BuildAABB(CellCenter(Index), Half).ComputeSquaredDistanceToPoint(Center) <= LimitSquared;
     }
 
-    bool Blast(const TArray<uint8>& Before, FVector Center, double Radius, TArray<TArray<uint8>>& Components)
+    bool Blast(const TArray<uint8>& Before, FVector Center, double Radius, const FWallMaterial& Profile,
+        TArray<uint16>& Damage, bool& bCut, TArray<TArray<uint8>>& Components)
     {
         FMaterials Materials;
         const double Limit = Radius * Radius;
         if (Center.ContainsNaN() || Radius <= 0 || !FMath::IsFinite(Limit) || !Read(Before, Materials)) return false;
+        if (Damage.IsEmpty()) Damage.Init(0, Count);
         std::vector<V::CellEdit> Writes;
+        bool bHit = false;
         for (int32 I = 0; I < Count; ++I)
-            if (Materials[I] && BlastCell(I, Center, Limit))
-                Writes.push_back({{I % Columns, I / Columns, 0}, 0});
-        return Apply(Before, Materials, Writes, EStroke::Cut, nullptr, Components);
+        {
+            if (!Materials[I] || !BlastCell(I, Center, Limit)) continue;
+            bHit = true;
+            const int32 HP = ApplyMaterialDamage(Profile.MaxHP - Damage[I], WallBlastPower, Profile.BlastReduction);
+            Damage[I] = HP ? uint16(Profile.MaxHP - HP) : 0;
+            if (!HP) Writes.push_back({{I % Columns, I / Columns, 0}, 0});
+        }
+        bCut = !Writes.empty();
+        return bCut ? Apply(Before, Materials, Writes, EStroke::Cut, nullptr, Components) : bHit;
     }
 }

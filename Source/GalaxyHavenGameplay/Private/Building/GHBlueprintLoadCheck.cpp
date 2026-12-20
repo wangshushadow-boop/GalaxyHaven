@@ -57,7 +57,7 @@ namespace GH::Building
                         KN = Load::BearingKN * FMath::CountBits(uint32(Upper->Contacts));
                         if (Upper->Contacts) Anchors.push_back({Id, 0});
                     }
-                    if (Kind == EPart::Wall) KN = Load::WallKN * (Upper->bStone ? Load::StoneFactor : 1.);
+                    if (Kind == EPart::Wall) KN = Upper->WallProfile().CapacityKN;
                     if (Kind == EPart::Beam) KN = Load::BeamKN;
                     if (Kind == EPart::Post) KN = Load::PostKN;
                     const double Weight = Upper->MassKg()*Load::WeightKN*1000.;

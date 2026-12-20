@@ -27,6 +27,8 @@ namespace GH::Building
         void HidePreview();
 
     private:
+        UMaterialInterface* SurfaceMaterial(const FPiece& Piece, UMaterialInterface* DefaultMaterial);
+        TWeakObjectPtr<UMaterialInstanceDynamic> WallMaterials[uint8(EGHWallSurface::Count)];
         void EnsurePreview(AActor& Scene, UMaterialInterface* Material);
         void ShowMarker(AActor& Scene, UMaterialInterface* Material, EOutline Style, const FTransform& Pose);
         FVector PreviewExtent = FVector::ZeroVector;

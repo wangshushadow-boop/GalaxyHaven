@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/BoxComponent.h"
 #include "Building/GHWall.h"
+#include "Building/GHWallSurface.h"
 #include "Settings/GHRuleDefaults.h"
 #include "GHHomeBuilding.generated.h"
 
@@ -110,8 +111,15 @@ namespace GH::Building
         // 改建分配新 ID，后续开洞、破裂和脱落沿用原墙类型。
         bool bLeftStairs = false;
         bool bStone = false;
+        EGHWallSurface Surface = EGHWallSurface::Stone;
         bool bDoorFrame = false;
         TArray<uint8> Cells;
+        TArray<FGHWallDamage> WallDamage;
+
+        const FWallMaterial& WallProfile() const
+        {
+            return WallMaterial(bStone ? Surface : EGHWallSurface::Wood);
+        }
         int32 OriginalId() const { return WallId ? WallId : Id; }
         bool Owns(const UGHBuildingBox* Box) const;
         TArray<Wall::FBoxPart> CollisionBoxes() const;

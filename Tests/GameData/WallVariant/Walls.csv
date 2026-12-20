@@ -1,2 +1,2 @@
-Name,Id,Enabled,Behavior,Label,Comment
-BrickWall,9091,On,StoneWall,砖石墙,用两种材料加固墙体，核对多人竞建时的扣料
+Name,Id,Enabled,Behavior,Label,Surface,Comment
+BrickWall,9091,On,StoneWall,砖石墙,Mosaic,用两种材料加固墙体，核对多人竞建时的扣料和拼花表面

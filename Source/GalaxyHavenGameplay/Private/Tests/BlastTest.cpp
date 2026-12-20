@@ -73,6 +73,43 @@ bool FGHBlastTest::RunTest(const FString&)
         Edit.Pending[4].bRemoved && Edit.Pending[5].bRemoved && !Edit.Pending[6].bRemoved);
 
     const TArray<FPiece> Single{Floor,WallPiece};
+    // 同格叠伤，补墙只清除刷子范围内的损伤。完整实心墙在击穿前不分片、不减重。
+    {
+        auto Armored = Single;
+        Armored[1].bStone = true;
+        Armored[1].Surface = EGHWallSurface::Steel;
+        const auto& Profile = Armored[1].WallProfile();
+        const int32 Loss = WallBlastPower - Profile.BlastReduction;
+        const int32 Hits = FMath::DivideAndRoundUp(Profile.MaxHP, Loss);
+        const int32 Mid = Wall::OriginalRows / 2 * Wall::Columns + Wall::Columns / 2;
+        const FVector Offset = Wall::CellCenter(Mid + 5);
+        FWallEdit Strike;
+        if (!TestTrue(TEXT("钢墙单格不直接击穿"), Hits > 1 &&
+            PlanBlast(Armored,Center,1.,Strike) == EPlacement::Ready &&
+            Armored[1].WallDamage.IsEmpty() && Strike.Pending[1].WallDamage.Num() == 1)) return false;
+        Armored = MoveTemp(Strike.Pending);
+        if (!TestTrue(TEXT("另一格独立受损"), PlanBlast(Armored,Center + Offset,1.,Strike) == EPlacement::Ready &&
+            Strike.Pending[1].WallDamage.Num() == 2)) return false;
+        FPiece Brush;
+        FWallEdit Repair;
+        if (!TestTrue(TEXT("修补未击穿的格子，保留远处伤痕"), PlanWall(Strike.Pending,20,Offset,Offset,
+            Wall::EStroke::Patch,Brush,&Repair) == EPlacement::Ready && Repair.Pending[1].WallDamage.Num() == 1 &&
+            Repair.Pending[1].WallDamage[0].Cell == Mid && !Repair.Pending[1].WallId)) return false;
+        Armored = MoveTemp(Repair.Pending);
+        for (int32 Hit = 1; Hit < Hits; ++Hit)
+        {
+            const auto& Target = Armored[1];
+            if (!TestTrue(TEXT("按材质减伤累计且未击穿时重量不变"), Target.WallDamage.Num() == 1 &&
+                Target.WallDamage[0].Damage == Loss * Hit && Target.Cells.IsEmpty() &&
+                Target.MassKg() == Profile.MassKg && PlanBlast(Armored,Center,1.,Strike) == EPlacement::Ready)) return false;
+            Armored = MoveTemp(Strike.Pending);
+        }
+        TestTrue(TEXT("达到阈值仅击穿命中的一格，质量按剩余格数计算"), Armored[1].WallDamage.IsEmpty() &&
+            Armored[1].Cells.IsValidIndex(Mid) && !Armored[1].Cells[Mid] &&
+            FMath::IsNearlyEqual(Armored[1].MassKg(), Profile.MassKg * 220. / 221.));
+        TestTrue(TEXT("补洞后新格恢复满耐久"), PlanWall(Armored,20,{}, {},Wall::EStroke::Patch,Brush,&Repair) ==
+            EPlacement::Ready && Repair.Pending[1].WallDamage.IsEmpty() && Repair.Pending[1].MassKg() == Profile.MassKg);
+    }
     TestTrue(TEXT("球心距墙面恰好等于半径时只删中央一格"),
         PlanBlast(Single,Center + FVector(110 + Wall::Thickness / 2,0,0),110.,Edit) == EPlacement::Ready &&
         Edit.Changed == TArray<int32>{1} && FMath::IsNearlyEqual(Edit.Pending[1].MassKg(),560. * 220. / 221.));

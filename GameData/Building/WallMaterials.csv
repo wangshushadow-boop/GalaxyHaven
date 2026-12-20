@@ -1,0 +1,13 @@
+Name,Surface,MassKg,CapacityKN,MaxHP,BlastReduction,Comment
+Wood,Wood,560,36,100,0,基础木墙和木门框，标准爆破一次击穿
+Stone,Stone,840,54,200,25,石墙，沿用原有重量和承载，三击穿透
+RedBrick,RedBrick,750,46,150,15,红砖墙，较轻的砌体，两击穿透
+IronBrick,IronBrick,980,64,270,30,包铁砖墙，金属包边分散冲击，四击穿透
+Timber,Timber,480,33,85,5,榫接木板墙，轻便但抗爆较弱，一击穿透
+Earth,Earth,930,42,130,10,夯土墙，自重大且容易剥落，两击穿透
+TimberFrame,TimberFrame,620,40,120,10,木骨灰泥墙，木骨承力，两击穿透
+Slate,Slate,890,56,220,20,青板岩墙，重型砌体，三击穿透
+Copper,Copper,690,45,170,20,包铜木墙，薄金属面护木芯，三击穿透
+Steel,Steel,1180,78,360,40,铆接钢板墙，重型防线，六击穿透
+Mosaic,Mosaic,790,47,160,15,釉面拼花墙，轻型防护，两击穿透
+Gabion,Gabion,1100,60,280,35,石笼墙，碎石与网笼吸收冲击，五击穿透

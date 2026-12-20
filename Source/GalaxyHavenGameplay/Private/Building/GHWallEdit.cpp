@@ -3,7 +3,7 @@
 
 namespace GH::Building
 {
-    static bool MergeCells(const FPiece& Part, TArray<uint8>& Before)
+    static bool MergeCells(const FPiece& Part, TArray<uint8>& Before, TArray<uint16>& Damage)
     {
         if (!Part.Cells.IsEmpty() && Part.Cells.Num() != Wall::Count) return false;
         for (int32 Cell = 0; Cell < Wall::Count; ++Cell)
@@ -12,13 +12,45 @@ namespace GH::Building
             if (Value > 1 || (Value && Before[Cell])) return false;
             Before[Cell] |= Value;
         }
+        if (Part.WallDamage.IsEmpty()) return true;
+        if (Damage.IsEmpty()) Damage.Init(0, Wall::Count);
+        for (const auto& Hit : Part.WallDamage)
+        {
+            if (Hit.Cell >= Wall::Count || Damage[Hit.Cell] || !Hit.Damage || Hit.Damage >= Part.WallProfile().MaxHP ||
+                !(Part.Cells.IsEmpty() ? Wall::Original(Hit.Cell) : Part.Cells[Hit.Cell])) return false;
+            Damage[Hit.Cell] = Hit.Damage;
+        }
         return true;
+    }
+
+    // 稀疏记录属于当前实心片段。切掉的格子丢弃伤痕，补回时自动满耐久。
+    static void AssignDamage(FPiece& Part, const TArray<uint16>& Damage)
+    {
+        Part.WallDamage.Reset();
+        for (int32 I = 0; I < Damage.Num(); ++I)
+        {
+            if (!Damage[I] || !(Part.Cells.IsEmpty() ? Wall::Original(I) : Part.Cells[I])) continue;
+            auto& Hit = Part.WallDamage.AddDefaulted_GetRef();
+            Hit.Cell = uint16(I);
+            Hit.Damage = Damage[I];
+        }
+    }
+
+    // 仅耐久变化时保留原编号、整墙表示和碰撞，不运行连通片分配。
+    static void UpdateDamage(const TArray<FPiece>& Pieces, const TArray<int32>& Sources,
+        const TArray<uint16>& Damage, FWallEdit& Next)
+    {
+        for (int32 I : Sources)
+        {
+            AssignDamage(Next.Pending[I], Damage);
+            if (Next.Pending[I].WallDamage != Pieces[I].WallDamage) Next.Changed.Add(I);
+        }
     }
 
     // 单墙施工和多墙爆破共用编号分配、片段归属与断边迁移。原件始终来自只读数组。
     static EPlacement SplitWall(const TArray<FPiece>& Pieces, const FPiece& Original, int32 WallId,
         const TArray<int32>& Sources, const TSet<int32>& WallParts, TArray<TArray<uint8>>& Islands,
-        int32& LastId, FWallEdit& Next)
+        const TArray<uint16>& Damage, int32& LastId, FWallEdit& Next)
     {
         auto& Pending = Next.Pending;
         for (int32 Index : Sources) Pending[Index].bRemoved = true;
@@ -50,10 +82,12 @@ namespace GH::Building
             Part.bRemoved = false;
             Part.WallId = WallId;
             Part.Cells = MoveTemp(Cells);
+            AssignDamage(Part, Damage);
             if (Wall::Top(Part.Cells)) NewTop = Part.Id;
         }
         for (int32 Index : Sources)
-            if (Pending[Index].bRemoved || Pending[Index].Cells != Pieces[Index].Cells)
+            if (Pending[Index].bRemoved || Pending[Index].Cells != Pieces[Index].Cells ||
+                Pending[Index].WallDamage != Pieces[Index].WallDamage)
                 Next.Changed.Add(Index);
 
         // 断边跟随当前顶格。顶格不存在时暂记在原墙编号上。
@@ -87,6 +121,7 @@ namespace GH::Building
         // 只合并仍在原地的片段。已经掉落的材料只由动态组持有。
         TArray<int32> Sources;
         TArray<uint8> Before;
+        TArray<uint16> Damage;
         Before.Init(0, Wall::Count);
         int32 LastId = 0;
         // 梁上的断边可能仍指向已掉落或已清理的顶片。保留同一原墙的编号集合，
@@ -115,7 +150,7 @@ namespace GH::Building
             if (Part.Kind != EPart::Wall || Part.OriginalId() != WallId) continue;
             WallParts.Add(Part.Id);
             if (!Part.Fixed()) continue;
-            if (!MergeCells(Part, Before)) return EPlacement::Invalid;
+            if (!MergeCells(Part, Before, Damage)) return EPlacement::Invalid;
             Sources.Add(I);
         }
         if (bCreate)
@@ -128,13 +163,35 @@ namespace GH::Building
         const auto& Original = bCreate ? First : Pieces[Sources[0]];
         Preview = Original;
         Preview.Cells.Reset();
+        Preview.WallDamage.Reset();
         TArray<TArray<uint8>> Islands;
-        if (!Wall::Edit(Before, From, To, Stroke, Preview.Cells, Islands, Opening)) return EPlacement::Miss;
+        const bool bReshape = Wall::Edit(Before, From, To, Stroke, Preview.Cells, Islands, Opening);
+        if (Stroke == Wall::EStroke::Patch && Opening == Wall::EOpening::Free && !Damage.IsEmpty() &&
+            Wall::InBounds(From) && Wall::InBounds(To))
+        {
+            for (int32 I = 0; I < Wall::Count; ++I)
+            {
+                const bool bMissing = !bReshape && !Before[I] && Wall::Original(I);
+                if ((!Damage[I] && !bMissing) || !Wall::InBrush(I, From, To)) continue;
+                // 如补洞被拒绝，不得单独提交同一笔中的修复。
+                if (!Before[I]) return EPlacement::Miss;
+                if (Preview.Cells.IsEmpty()) Preview.Cells.Init(0, Wall::Count);
+                Preview.Cells[I] = 1;
+                Damage[I] = 0;
+            }
+        }
+        if (!bReshape && Preview.Cells.IsEmpty()) return EPlacement::Miss;
         if (!Wall::Adds(Stroke) && !Edit) return EPlacement::Ready;
 
         FWallEdit Next;
         Next.Pending = Pieces;
-        const auto Result = SplitWall(Pieces, Original, WallId, Sources, WallParts, Islands, LastId, Next);
+        if (!bReshape)
+        {
+            UpdateDamage(Pieces, Sources, Damage, Next);
+            if (Edit) *Edit = MoveTemp(Next);
+            return EPlacement::Ready;
+        }
+        const auto Result = SplitWall(Pieces, Original, WallId, Sources, WallParts, Islands, Damage, LastId, Next);
         if (Result != EPlacement::Ready) return Result;
         if (Wall::Adds(Stroke) && !DetachedGroups(Next.Pending, Original.FloorId, {}, Rules).IsEmpty())
             return EPlacement::Overload;
@@ -222,19 +279,28 @@ namespace GH::Building
             const auto& Target = Pair.Value;
             const auto& Original = Pieces[Target.Sources[0]];
             TArray<uint8> Before;
+            TArray<uint16> Damage;
             Before.Init(0, Wall::Count);
             for (int32 I : Target.Sources)
             {
                 const auto& Part = Pieces[I];
                 if (Part.Slot != Original.Slot || Part.FloorId != Original.FloorId ||
-                    !Part.Floor.Equals(Original.Floor) || !MergeCells(Part, Before)) return EPlacement::Invalid;
+                    Part.bStone != Original.bStone || Part.Surface != Original.Surface ||
+                    !ValidSurface(Part.Surface, Part.bStone) || !Part.Floor.Equals(Original.Floor) ||
+                    !MergeCells(Part, Before, Damage)) return EPlacement::Invalid;
             }
             TArray<TArray<uint8>> Islands;
             const FVector Local = Original.Pose().InverseTransformPosition(Center);
-            if (!Wall::Blast(Before, Local, Radius, Islands)) continue;
+            bool bCut = false;
+            if (!Wall::Blast(Before, Local, Radius, Original.WallProfile(), Damage, bCut, Islands)) continue;
             if (Next.Pending.IsEmpty()) Next.Pending = Pieces;
+            if (!bCut)
+            {
+                UpdateDamage(Pieces, Target.Sources, Damage, Next);
+                continue;
+            }
             const auto Result = SplitWall(Pieces, Original, Pair.Key, Target.Sources, Target.WallParts,
-                Islands, LastId, Next);
+                Islands, Damage, LastId, Next);
             if (Result != EPlacement::Ready) return Result;
         }
         if (Next.Changed.IsEmpty()) return EPlacement::Miss;

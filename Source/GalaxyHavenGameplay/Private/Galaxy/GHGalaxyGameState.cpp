@@ -107,7 +107,7 @@ void AGHGalaxyGameState::PublishChart()
     HomeError = FText::GetEmpty();
     LocalHome.Reset();
     HomeTerrain.Reset();
-    if (!Map)
+    if (!Map || !WallError.IsEmpty())
     {
         Chart.bFailed = true;
         return;
@@ -174,6 +174,7 @@ void AGHGalaxyGameState::PublishChart()
         if (FParse::Value(FCommandLine::Get(), TEXT("GHDebugDiameter="), Diameter) && Diameter >= 180 && Diameter <= 240)
             Chart.Home.DiameterM = Diameter;
     }
+    Chart.WallMaterialHash = WallCatalog.MaterialHash;
     Chart.GeneratorVersion = GH::Planet::FHomeTerrain::GeneratorVersion;
     OnRep_Chart();
     ForceNetUpdate();
@@ -186,6 +187,13 @@ void AGHGalaxyGameState::OnRep_Chart()
         Chart.Home.DiameterM <= 0 || Chart.Home.Id.IsEmpty())
     {
         HomeError = NSLOCTEXT("GHPlanet", "Version", "星球生成参数不兼容，请更新客户端。");
+        return;
+    }
+    // 开场先比对物理规则，防止客户端用另一套耐久上限反复拒绝建筑快照。
+    if (!GH::Building::WallMaterialsMatch(Chart.WallMaterialHash))
+    {
+        HomeError = NSLOCTEXT("GHBuilding", "WallMaterialsMismatch", "墙材配置与服务器不一致，请同步 WallMaterials 数据表并重启。");
+        UE_LOG(LogTemp, Error, TEXT("%s"), *HomeError.ToString());
         return;
     }
 #if WITH_DEV_AUTOMATION_TESTS

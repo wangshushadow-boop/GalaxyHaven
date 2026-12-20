@@ -292,6 +292,7 @@ namespace GH::Data
         Registry.Add<FGHFacilityRow>(TEXT("Building/Facilities"));
         Registry.Add<FGHMaterialCostRow>(TEXT("Building/FacilityCosts"));
         Registry.Add<FGHWallRow>(TEXT("Building/Walls"));
+        Registry.Add<FGHWallMaterialRow>(TEXT("Building/WallMaterials"));
         Registry.Add<FGHMaterialCostRow>(TEXT("Building/WallCosts"));
     }
 

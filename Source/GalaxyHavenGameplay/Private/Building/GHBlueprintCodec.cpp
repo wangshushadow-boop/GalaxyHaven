@@ -9,14 +9,16 @@ namespace GH::Building
     {
         constexpr EPart Types[] = {EPart::Foundation, EPart::Wall, EPart::Post, EPart::Beam,
             EPart::Roof, EPart::Deck, EPart::StairDeck, EPart::Stairs, EPart::Decor};
-        constexpr uint16 Format = 1;
+        constexpr uint16 SurfaceFormat = 2;
 
         bool SerializeDesign(FArchive& Ar, TArray<FPiece>& Items)
         {
-            uint16 Version = Format;
+            // 旧蓝图没有表面信息。仅有新材质时才启用第二版，仍使用相同的构件字节数。
+            uint16 Version = Ar.IsSaving() && Items.ContainsByPredicate([](const FPiece& P)
+                { return P.Surface != EGHWallSurface::Stone; }) ? SurfaceFormat : 1;
             uint8 Count = uint8(Items.Num());
             Ar << Version << Count;
-            if (Ar.IsError() || Version != Format || !Count || Count > 64) return false;
+            if (Ar.IsError() || (Version != 1 && Version != SurfaceFormat) || !Count || Count > 64) return false;
             if (Ar.IsLoading()) Items.SetNum(Count);
             for (int32 I = 0; I < Count; ++I)
             {
@@ -26,12 +28,12 @@ namespace GH::Building
                     while (Type < UE_ARRAY_COUNT(Types) && Types[Type] != P.Kind) ++Type;
                 uint8 Root = uint8(P.FloorId), Host = uint8(P.HostId), Slot = uint8(P.Slot);
                 uint8 Flags = uint8(P.bStone) | (uint8(P.bDoorFrame)<<1) | (uint8(P.bLeftStairs)<<2) |
-                    (P.Cells.IsEmpty() ? 0 : 8);
+                    (P.Cells.IsEmpty() ? 0 : 8) | (uint8(P.Surface) << 4);
                 const auto Location = P.Floor.GetLocation();
                 int8 X = int8(Location.X / 400.), Y = int8(Location.Y / 400.);
                 int16 U = int16(P.Offset.X), V = int16(P.Offset.Y);
                 Ar << Type << Root << Host << Slot << P.Level << P.Rotation << X << Y << U << V << Flags;
-                if (Ar.IsError() || Type >= UE_ARRAY_COUNT(Types) || Flags > 15 || !Root || Root > Count ||
+                if (Ar.IsError() || Type >= UE_ARRAY_COUNT(Types) || (Version == 1 && Flags > 15) || !Root || Root > Count ||
                     Host > I || Slot >= 8 || P.Level > 1 || P.Rotation >= 24 ||
                     X < -1 || X > 1 || Y < -1 || Y > 1 || U < -200 || U > 200 || V < -200 || V > 200)
                     return false;
@@ -45,6 +47,7 @@ namespace GH::Building
                     P.Offset = FIntPoint(U,V);
                     P.Floor.SetTranslation(FVector(X*400,Y*400,0));
                     P.bStone = (Flags & 1) != 0;
+                    P.Surface = EGHWallSurface(Flags >> 4);
                     P.bDoorFrame = (Flags & 2) != 0;
                     P.bLeftStairs = (Flags & 4) != 0;
                 }

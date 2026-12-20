@@ -17,6 +17,7 @@ namespace GH::Building::Blueprint
 
     static bool Shape(const FPiece& P)
     {
+        if (!ValidSurface(P.Surface, P.bStone)) return false;
         if (P.Kind > EPart::Decor || P.Kind == EPart::Fence || P.Kind == EPart::Block ||
             (P.bLeftStairs && P.Kind != EPart::Stairs) || P.Level > 1 || P.Rotation >= 24 ||
             (P.Level && (IsRoot(P.Kind) || IsDeck(P.Kind) || P.Kind == EPart::Stairs))) return false;
@@ -101,6 +102,7 @@ namespace GH::Building::Blueprint
         P.bLeftStairs = Source.bLeftStairs;
         P.bDoorFrame = Source.bDoorFrame;
         P.bStone = Source.bStone;
+        P.Surface = Source.Surface;
         if (Source.bDoorFrame || !Wall::IsWhole(Source.Cells))
         {
             P.Cells = Source.Cells;
@@ -162,7 +164,7 @@ namespace GH::Building
             const auto& P = Parts[I];
             if (P.Id != I + 1 || P.FloorId < 1 || P.FloorId > P.Id || P.HostId < 0 || P.HostId >= P.Id ||
                 !P.Fixed() || P.Body.IsValid() || P.GuideId || P.GuideAxis != INDEX_NONE ||
-                !P.BrokenSupports.IsEmpty() || P.JointDamageA || P.JointDamageB ||
+                !P.BrokenSupports.IsEmpty() || P.JointDamageA || P.JointDamageB || !P.WallDamage.IsEmpty() ||
                 P.Contacts != FPiece{}.Contacts || P.FoundationDepth != FPiece{}.FoundationDepth ||
                 !Blueprint::Shape(P)) return EPlacement::Invalid;
             if (P.Kind == EPart::Foundation)

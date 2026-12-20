@@ -43,6 +43,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHDebrisMember
     bool bStone = false;
 
     UPROPERTY()
+    EGHWallSurface Surface = EGHWallSurface::Stone;
+
+    UPROPERTY()
     bool bLeftStairs = false;
 
     UPROPERTY()
@@ -51,6 +54,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHDebrisMember
     // 格表随建造版本分块传输。两条复制通道会合时，从已确认片段恢复。
     UPROPERTY(NotReplicated)
     TArray<uint8> Cells;
+    TArray<FGHWallDamage> WallDamage;
 
     // 构件局部原点相对于整组刚体的姿态，组合碰撞和客户端模型共用。
     UPROPERTY()

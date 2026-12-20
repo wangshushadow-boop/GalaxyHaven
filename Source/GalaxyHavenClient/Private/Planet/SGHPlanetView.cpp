@@ -1555,6 +1555,9 @@ void SGHPlanetView::AimBuilding(FVector Eye, FVector Aim, FVector2D Position)
             const auto* Definition = Catalog ? Catalog->Find(Request.WallDefinitionId) : nullptr;
             if (!Definition) return ClearBuildPreview();
             FString Quote = Definition->Label;
+            const auto& Profile = Plan.WallProfile();
+            Quote.Appendf(TEXT("  %d kg  承载 %d kN  每格 %d  抗爆 -%d"),
+                Profile.MassKg, Profile.CapacityKN, Profile.MaxHP, Profile.BlastReduction);
             for (int32 Item = 0; Item < Definition->Costs.Num(); ++Item)
                 if (Definition->Costs[Item])
                     Quote.Appendf(TEXT("  ·  %s ×%d"), GH::Inventory::MaterialName(Item), Definition->Costs[Item]);

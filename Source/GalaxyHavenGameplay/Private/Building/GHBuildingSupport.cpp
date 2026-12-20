@@ -21,7 +21,7 @@ namespace GH::Building
         case EPart::Roof: return 1200;
         case EPart::Beam: return 240;
         case EPart::Post: return 220;
-        case EPart::Wall: return Load::WallKg * (bStone ? Load::StoneFactor : 1.) * Wall::Fraction(Cells);
+        case EPart::Wall: return WallProfile().MassKg * Wall::Fraction(Cells);
         case EPart::Foundation: return 1600 + FoundationDepth * 8;
         case EPart::Deck: return Load::DeckKg;
         case EPart::StairDeck: return Load::StairDeckKg;
@@ -208,7 +208,7 @@ namespace GH::Building
                 if (Kind == EPart::Block) bStable &= Node.Weight <= Node.Capacity * Scale;
                 if (Kind == EPart::Post) bStable &= Node.Weight <= Load::PostKN * Scale;
                 if (Kind == EPart::Wall)
-                    bStable &= Node.Weight <= Load::WallKN * (Node.Part->bStone ? Load::StoneFactor : 1.) * Scale;
+                    bStable &= Node.Weight <= Node.Part->WallProfile().CapacityKN * Scale;
                 if (Kind == EPart::Beam) bStable &= Node.Weight <= Load::BeamKN * Scale;
                 if (Below.Num() == 1 && (Kind == EPart::Roof || Kind == EPart::Beam))
                 {

@@ -1,4 +1,12 @@
-Name,Id,Enabled,Behavior,Label,Comment
-StoneWall,9001,On,StoneWall,石墙,消耗石材加固已有墙体
-RedBrickWall,9002,On,StoneWall,红砖墙,用砖块加固现有墙体，沿用石墙的结构规则
-IronBrickWall,9003,On,StoneWall,包铁砖墙,用金属和砖块加固现有墙体，沿用石墙的结构规则
+Name,Id,Enabled,Behavior,Label,Surface,Comment
+StoneWall,9001,On,StoneWall,石墙,Stone,消耗石材加固已有墙体
+RedBrickWall,9002,On,StoneWall,红砖墙,RedBrick,用砖块加固现有墙体，比石墙更轻
+IronBrickWall,9003,On,StoneWall,包铁砖墙,IronBrick,用金属和砖块加固现有墙体，承载和抗爆高于石墙
+TimberWall,9004,On,StoneWall,榫接木板墙,Timber,横向铺设木板，板缝错开并保留木纹
+EarthWall,9005,On,StoneWall,夯土墙,Earth,以木材支模，用泥土分层夯实
+TimberFrameWall,9006,On,StoneWall,木骨灰泥墙,TimberFrame,深色木框与斜撑之间填入浅色灰泥
+SlateWall,9007,On,StoneWall,青板岩墙,Slate,薄石板分层错砌，泥土用于填缝
+CopperWall,9008,On,StoneWall,包铜木墙,Copper,木板作底，铜包面保留铜绿和竖向接缝
+SteelWall,9009,On,StoneWall,铆接钢板墙,Steel,冷灰钢板按矩形分块，四角铆接
+MosaicWall,9010,On,StoneWall,釉面拼花墙,Mosaic,用铜矿配制釉色，砖块铺成菱形花纹
+GabionWall,9011,On,StoneWall,石笼墙,Gabion,金属网内填碎石，外露菱形网格

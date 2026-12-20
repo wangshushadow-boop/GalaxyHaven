@@ -21,7 +21,7 @@ JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "Me
 PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "Hotbar", "BlockBridge", "BlockRepair", "Wildlife")
 SINGLE_BUILDER = {"BlueprintLibrary", "PlacementInput", "ContinuousPlacement", "DragWall"}
 FREE_BUILD = {"SiteRebuild": 5, "SnapPlacement": 5, "FreePlacement": 7, "MultiLevel": 15, "PlacementReplay": 13}
-SIEGE = {"WallReplace": 6, "WallVariant": 6, "BlockSiege": 8}
+SIEGE = {"WallReplace": 6, "WallVariant": 8, "BlockSiege": 8}
 # 每条记录按公开版本、根编号、新增数、保留数、石材数、原址修订号核对。
 BLUEPRINT_COMMITS = {
     "BlueprintCapture": [(10, 1, 1, 7, 0, 2)],
@@ -753,7 +753,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                     "ContactServer": ("Server.MeleeContact",),
                     "ItemServer": ("Inventory.ItemCatalog", "Server.MeleeContact"),
                     "SkillServer": ("Skills.Catalog", "Server.JourneyRoutes", "Server.TrainingFight"),
-                    "FacilityServer": ("Data.Tables", "GameTools.WallCatalog", "GameTools.WallReplacement", "Journey.CatalogRules",
+                    "FacilityServer": ("Data.Tables", "GameTools.WallCatalog", "GameTools.WallReplacement",
+                                       "GameTools.Blast", "GameTools.BlockMaterial", "GameTools.BlueprintRules", "Journey.CatalogRules",
                                        "Server.OrderLoss", "Server.JourneyRoutes", "Debug.JourneyRules", "Server.ProductionPose"),
                     "QuestServer": ("Quests.Catalog", "Server.QuestRewards", "Debug.JourneyRules",
                                     "Server.TrainingFight", "Server.Philox", "Server.JourneyRoutes", "Journey.CatalogRules"),

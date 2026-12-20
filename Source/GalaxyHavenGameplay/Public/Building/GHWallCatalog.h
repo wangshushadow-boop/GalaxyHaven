@@ -1,15 +1,17 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Building/GHWallSurface.h"
 #include "GHWallCatalog.generated.h"
 
-// 加固配方只影响扣料。建成后仍为同一种石墙，槽位、承重和蓝图格式不变。
+// 同一 Surface 同时索引墙面外观和物理参数，配方决定扣料。
 USTRUCT()
 struct FGHWallDefinition
 {
     GENERATED_BODY()
     UPROPERTY() int32 Id = 0;
     UPROPERTY() FString Label;
+    UPROPERTY() EGHWallSurface Surface = EGHWallSurface::Stone;
     UPROPERTY() TArray<int32> Costs;
     UPROPERTY(NotReplicated) bool bUseStonePrice = false;
 };
@@ -19,6 +21,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHWallCatalog
 {
     GENERATED_BODY()
     UPROPERTY() int32 Version = 0;
+    UPROPERTY(NotReplicated) uint32 MaterialHash = 0;
     UPROPERTY() TArray<FGHWallDefinition> Entries;
     const FGHWallDefinition* Find(int32 Id) const;
     bool CaptureValues(const UWorld* World);
@@ -26,6 +29,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHWallCatalog
 
 namespace GH::Building
 {
+    bool WallMaterialsMatch(uint32 Expected);
     inline constexpr int32 DefaultStoneWall = 9001;
     FString LoadWallCatalog(FGHWallCatalog& Out, const UWorld* World);
 }

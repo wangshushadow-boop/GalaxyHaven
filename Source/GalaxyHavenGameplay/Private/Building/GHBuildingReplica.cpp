@@ -70,6 +70,7 @@ namespace GH::Building
 
         bool ValidRecord(const FGHPlacedPart& Part)
         {
+            if (!ValidSurface(Part.Surface, Part.bStone)) return false;
             if (Part.bLeftStairs && Part.Kind != uint8(EPart::Stairs)) return false;
             if ((Part.bStone || Part.bDoorFrame) && (Part.Kind != uint8(EPart::Wall) ||
                 (Part.bDoorFrame && (Part.bStone || !Part.WallId)))) return false;
@@ -110,6 +111,18 @@ namespace GH::Building
                 if (Part.Kind != uint8(EPart::Wall) || Part.WallId <= 0 || Part.WallId > Part.Id ||
                     Part.Cells.IsEmpty() || !Wall::Valid(Part.Cells)) return false;
             }
+            if (!Part.WallDamage.IsEmpty())
+            {
+                if (Kind != EPart::Wall || Part.WallDamage.Num() > Wall::Count) return false;
+                const auto& Profile = WallMaterial(Part.bStone ? Part.Surface : EGHWallSurface::Wood);
+                int32 Last = INDEX_NONE;
+                for (const auto& Hit : Part.WallDamage)
+                {
+                    if (Hit.Cell <= Last || Hit.Cell >= Wall::Count || !WasSolid(&Part, Hit.Cell) ||
+                        !Hit.Damage || Hit.Damage >= Profile.MaxHP) return false;
+                    Last = Hit.Cell;
+                }
+            }
             return Part.Id > 0 && Part.FloorId > 0 && (!bBase || Part.FloorId == Part.Id) &&
                 Part.GroupId >= 0 && Part.GroupId <= Part.Id && !(Part.bRemoved && Part.GroupId) &&
                 Part.Contacts <= 0x1ff && Part.Floor.IsValid() && FMath::IsFinite(Part.FoundationDepth) &&
@@ -121,6 +134,7 @@ namespace GH::Building
             // 编号在同一场景内不复用。整墙首次编辑时可成为自己的原墙，后续不再改归属。
             if (Part.Revision < Old.Revision || Part.FloorId != Old.FloorId || Part.Kind != Old.Kind ||
                 Part.bLeftStairs != Old.bLeftStairs || Part.bStone != Old.bStone || Part.bDoorFrame != Old.bDoorFrame ||
+                Part.Surface != Old.Surface ||
                 Part.Slot != Old.Slot || Part.Level != Old.Level || Part.HostId != Old.HostId ||
                 Part.Rotation != Old.Rotation || Part.Offset != Old.Offset ||
                 !Part.Floor.Equals(Old.Floor) || Part.FoundationDepth != Old.FoundationDepth ||
@@ -133,7 +147,8 @@ namespace GH::Building
             return Part.Revision != Old.Revision || (Part.bRemoved == Old.bRemoved &&
                 Part.GroupId == Old.GroupId && Part.WallId == Old.WallId && Part.Contacts == Old.Contacts &&
                 Part.JointDamageA == Old.JointDamageA && Part.JointDamageB == Old.JointDamageB &&
-                Part.Cells == Old.Cells && Part.BrokenSupports == Old.BrokenSupports);
+                Part.Cells == Old.Cells && Part.WallDamage == Old.WallDamage &&
+                Part.BrokenSupports == Old.BrokenSupports);
         }
 
         bool ValidReferences(const TArray<FGHPlacedPart>& Parts, const TMap<int32, int32>& Indices)
@@ -198,6 +213,7 @@ namespace GH::Building
                     if (!Root || Parts[*Root].WallId != Part.WallId || Parts[*Root].Slot != Part.Slot ||
                         Parts[*Root].FloorId != Part.FloorId || Parts[*Root].HostId != Part.HostId ||
                         Parts[*Root].bStone != Part.bStone || Parts[*Root].bDoorFrame != Part.bDoorFrame ||
+                        Parts[*Root].Surface != Part.Surface ||
                         Parts[*Root].Rotation != Part.Rotation) return false;
                 }
                 if (Part.GroupId)

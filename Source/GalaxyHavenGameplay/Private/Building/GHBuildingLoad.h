@@ -6,8 +6,7 @@ namespace GH::Building
     namespace Load
     {
         constexpr double WeightKN = .0098;
-        constexpr double WallKg = 560., StoneFactor = 1.5;
-        constexpr double PostKN = 16., BeamKN = 20., WallKN = 36.;
+        constexpr double PostKN = 16., BeamKN = 20.;
         constexpr double MomentKNm = 18., BearingKN = 25.;
         constexpr double MarginCm = 10.;
         constexpr double DeckKg = 800., StairDeckKg = 550., StairsKg = 350.;

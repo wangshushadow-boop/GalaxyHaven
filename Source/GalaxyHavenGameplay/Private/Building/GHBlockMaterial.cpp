@@ -1,4 +1,5 @@
 #include "Building/GHBlockMaterial.h"
+#include "Building/GHMaterialDamage.h"
 #include "Debug/GHDebug.h"
 
 namespace GH::Building::Block
@@ -46,8 +47,7 @@ namespace GH::Building::Block
     int32 RemainingHP(uint8 Material, int32 HP, int32 Damage, const UWorld* World)
     {
         if (HP <= 0 || HP > MaxHP(Material, World) || Damage < 0) return -1;
-        const int64 Loss = FMath::Max<int64>(0, int64(Damage) - DamageReduction(Material));
-        return Loss >= HP ? 0 : HP - int32(Loss);
+        return ApplyMaterialDamage(HP, Damage, DamageReduction(Material));
     }
 
     bool PlanCost(ETool Tool, TConstArrayView<FChange> Changes, Inventory::FAmounts& Out)

@@ -23,6 +23,7 @@ static void TraceBuildingState(const TArray<FGHPlacedPart>& Parts, int32 Revisio
         {
             const uint8 Variant = Part.bStone ? 1 : Part.bLeftStairs ? 3 : 2;
             CRC = FCrc::MemCrc32(&Variant, sizeof(Variant), CRC);
+            if (Part.bStone) CRC = FCrc::MemCrc32(&Part.Surface, sizeof(Part.Surface), CRC);
         }
         // 根变换的方向基不受四元数等价符号影响。毫米和十万分之一单位向量足以检出错层和错向。
         const auto Origin = Part.Floor.GetLocation() * 10.;
@@ -42,6 +43,11 @@ static void TraceBuildingState(const TArray<FGHPlacedPart>& Parts, int32 Revisio
             CRC = FCrc::MemCrc32(Damage, sizeof(Damage), CRC);
         }
         if (!Part.Cells.IsEmpty()) CRC = FCrc::MemCrc32(Part.Cells.GetData(), Part.Cells.Num(), CRC);
+        for (const auto& Hit : Part.WallDamage)
+        {
+            const uint16 Pair[] = {Hit.Cell, Hit.Damage};
+            CRC = FCrc::MemCrc32(Pair, sizeof(Pair), CRC);
+        }
         for (const int32 Lower : Part.BrokenSupports) CRC = FCrc::MemCrc32(&Lower, sizeof(Lower), CRC);
     }
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building state rev=%d parts=%d crc=%08x pose=%08x"), Revision, Parts.Num(), CRC, PoseCRC);
@@ -81,8 +87,10 @@ void AGHGalaxyGameState::PublishPieces(TConstArrayView<int32> Indices)
         Record.WallId = Part.WallId;
         Record.bLeftStairs = Part.bLeftStairs;
         Record.bStone = Part.bStone;
+        Record.Surface = Part.Surface;
         Record.bDoorFrame = Part.bDoorFrame;
         Record.Cells = Part.Cells;
+        Record.WallDamage = Part.WallDamage;
         Record.BrokenSupports = Part.BrokenSupports;
         Record.JointDamageA = Part.JointDamageA;
         Record.JointDamageB = Part.JointDamageB;
@@ -149,8 +157,10 @@ GH::Building::EApply AGHGalaxyGameState::ReceiveBuildings(int32 Base, int32 Revi
         Part.WallId = Record.WallId;
         Part.bLeftStairs = Record.bLeftStairs;
         Part.bStone = Record.bStone;
+        Part.Surface = Record.Surface;
         Part.bDoorFrame = Record.bDoorFrame;
         Part.Cells = Record.Cells;
+        Part.WallDamage = Record.WallDamage;
         Part.BrokenSupports = Record.BrokenSupports;
         Part.JointDamageA = Record.JointDamageA;
         Part.JointDamageB = Record.JointDamageB;
@@ -161,6 +171,7 @@ GH::Building::EApply AGHGalaxyGameState::ReceiveBuildings(int32 Base, int32 Revi
             Previous.Level == Part.Level && Previous.Rotation == Part.Rotation &&
             Previous.HostId == Part.HostId && Previous.Offset == Part.Offset &&
             Previous.Floor.Equals(Part.Floor) && Previous.FoundationDepth == Part.FoundationDepth &&
+            Previous.WallDamage == Part.WallDamage &&
             (Previous.Cells == Part.Cells || (Part.Kind == EPart::Block && Scene && Scene->IsReady())))
         {
             if (Previous.Cells == Part.Cells) Part.Body = Previous.Body;
@@ -211,8 +222,9 @@ GH::Building::EPage GH::Building::FInbox::Append(const FGHBuildingPage& Page)
     int32 Words = 0;
     for (const auto& Record : Page.Records)
     {
-        if (Record.BlockWords.Num() > Block::MaxWords) return EPage::Invalid;
-        Words += Record.BlockWords.Num();
+        if (Record.BlockWords.Num() > Block::MaxWords || Record.WallDamage.Num() > Wall::Count)
+            return EPage::Invalid;
+        Words += Record.BlockWords.Num() + Record.WallDamage.Num();
     }
     if (Words > 2048) return EPage::Invalid;
     Records.Append(Page.Records);
@@ -286,11 +298,12 @@ void UGHBuildingSync::SendPage()
     Page.Revision = Delivery.Revision;
     Page.Offset = Offset;
     Page.Total = Outgoing.Num();
-    // 限制三维材料增量每页至 8 KiB，并保留原有记录数上限。
+    // 每条墙格伤痕和一个积木材料字均为 32 位，共用每页 8 KiB 数据预算。
     int32 Count = 0, Words = 0;
     while (Count < Limit && Offset+Count < Page.Total)
     {
-        Words += Outgoing[Offset+Count].BlockWords.Num();
+        const auto& Record = Outgoing[Offset+Count];
+        Words += Record.BlockWords.Num() + Record.WallDamage.Num();
         if (Words > 2048) break;
         ++Count;
     }

@@ -18,7 +18,7 @@ namespace GH::Building
 
     // 按面写入顶点色，沿用家园的无光照材质。预览只绘制边框，保留瞄准视野。
     static void AppendBuildingQuad(FDynamicMesh3& Mesh, bool bPreview, FVector P, FVector E, int32 Axis,
-        int32 Sign, FColor Tint, const FTransform* Frame)
+        int32 Sign, FColor Tint, const FTransform* Frame, bool bWallUV = false)
     {
         if (!Mesh.HasAttributes())
         {
@@ -26,6 +26,7 @@ namespace GH::Building
             Mesh.Attributes()->EnablePrimaryColors();
         }
         auto* Colors = Mesh.Attributes()->PrimaryColors();
+        auto* UV = bWallUV ? Mesh.Attributes()->PrimaryUV() : nullptr;
         const int32 A = (Axis + 1) % 3, B = (Axis + 2) % 3;
         FVector Face = P, U(0), V(0);
         Face[Axis] += Sign * E[Axis];
@@ -38,9 +39,17 @@ namespace GH::Building
         {
             Mesh.AppendVertex(Frame ? Frame->TransformPosition(Corner) : Corner);
             Colors->AppendElement(FVector4f(Color.R, Color.G, Color.B, 1));
+            // 以整墙左下角为原点，单位为厘米。切口、补片和运动中的残件都沿用原墙坐标。
+            if (UV)
+                UV->AppendElement(FVector2f(float(Axis == 1 ? Corner.X : Corner.Y + Wall::OriginalWidth * .5),
+                    float(Axis == 2 ? Corner.X : Corner.Z + Wall::OriginalRows * Wall::CellHeight * .5)));
         }
         for (const auto& T : {FIndex3i(I,I+1,I+2), FIndex3i(I,I+2,I+3)})
-            Colors->SetTriangle(Mesh.AppendTriangle(T), T);
+        {
+            const int32 Triangle = Mesh.AppendTriangle(T);
+            Colors->SetTriangle(Triangle, T);
+            if (UV) UV->SetTriangle(Triangle, T);
+        }
     }
 
     static FDynamicMesh3 MakeMesh(const FPiece& Part, TOptional<EOutline> Preview, const AGHBuildingDebris* Group = nullptr, bool bGrid = false)
@@ -48,7 +57,7 @@ namespace GH::Building
         FDynamicMesh3 Mesh;
         const auto Quad = [&](FVector P, FVector E, int32 Axis, int32 Sign, FColor Tint, const FTransform* Frame)
         {
-            AppendBuildingQuad(Mesh, Preview.IsSet(), P, E, Axis, Sign, Tint, Frame);
+            AppendBuildingQuad(Mesh, Preview.IsSet(), P, E, Axis, Sign, Tint, Frame, Part.bStone && !Preview.IsSet());
         };
         const auto BlockQuad = [&](FVector P, FVector E, int32 Axis, int32 Sign, FColor Tint, int32)
         {
@@ -214,25 +223,40 @@ namespace GH::Building
         const FVector E = Part.Extent();
         const FColor Metal(51,72,90), Edge(105,130,143), Ivory(228,230,218);
         const FColor Orange(252,143,52), Light(112,255,221), Glass(30,79,95);
-        if (Part.Kind == EPart::Wall && !Part.Cells.IsEmpty())
+        if (Part.bStone && Part.Cells.IsEmpty() && Part.WallDamage.IsEmpty())
+        {
+            // 砖缝、木纹、包边都由墙面材质绘制，整墙只需一个盒子。
+            Box(FVector::ZeroVector, E, FColor::White);
+            return Mesh;
+        }
+        if (Part.Kind == EPart::Wall && (!Part.Cells.IsEmpty() || !Part.WallDamage.IsEmpty()))
         {
             // 单格厚的墙片沿局部 Y/Z 展开。只生成正反面和外露的侧面，门洞内没有封口或内部重叠面。
             using namespace Wall;
             const FVector Half(Thickness * .5, CellWidth * .5, CellHeight * .5);
-            for (int32 I = 0; I < Part.Cells.Num(); ++I)
+            const auto Solid = [&](int32 I) { return Part.Cells.IsEmpty() ? Original(I) : Part.Cells[I] != 0; };
+            int32 Scar = 0;
+            for (int32 I = 0; I < Count; ++I)
             {
-                if (!Part.Cells[I]) continue;
+                if (!Solid(I)) continue;
                 const int32 Y = I % Columns, Z = I / Columns;
                 const FVector P = CellCenter(I);
-                const FColor Tint = Part.bStone ? ((Y + Z/2) % 2 ? Edge : FColor(145,158,166)) :
+                FColor Tint = Part.bStone ? FColor::White :
                     (Y == 13 || Y == 19) ? Metal : P.Z > 30 && P.Z < 90 ? Glass : Ivory;
+                if (Part.WallDamage.IsValidIndex(Scar) && Part.WallDamage[Scar].Cell == I)
+                {
+                    const float Wear = float(Part.WallDamage[Scar++].Damage) / Part.WallProfile().MaxHP;
+                    const float Shade = 1.f - .8f * Wear;
+                    Tint = FColor(uint8(Tint.R * Shade), uint8(Tint.G * Shade), uint8(Tint.B * Shade));
+                }
+                const FColor CutEdge = Part.bStone ? Tint : Edge;
                 for (int32 S : {-1,1})
                 {
                     Quad(P, Half, 0, S, Tint, nullptr);
-                    if (Y + S < 0 || Y + S >= Columns || !Part.Cells[I + S])
-                        Quad(P, Half, 1, S, Edge, nullptr);
-                    if (Z + S < 0 || Z + S >= Rows || !Part.Cells[I + S * Columns])
-                        Quad(P, Half, 2, S, Edge, nullptr);
+                    if (Y + S < 0 || Y + S >= Columns || !Solid(I + S))
+                        Quad(P, Half, 1, S, CutEdge, nullptr);
+                    if (Z + S < 0 || Z + S >= Rows || !Solid(I + S * Columns))
+                        Quad(P, Half, 2, S, CutEdge, nullptr);
                 }
             }
             return Mesh;
@@ -314,18 +338,6 @@ namespace GH::Building
             break;
         }
         case EPart::Wall:
-            if (Part.bStone)
-            {
-                for (int32 Row = 0; Row < 8; ++Row)
-                for (int32 Col = 0; Col < 6; ++Col)
-                {
-                    const double Y = (Col - 2.5) * E.Y / 3.;
-                    const double Z = (Row - 3.5) * E.Z / 4.;
-                    Box(FVector(0,Y,Z), FVector(E.X,E.Y/6.-.6,E.Z/8.-.6),
-                        (Col + Row) % 2 ? Edge : FColor(145,158,166));
-                }
-                break;
-            }
             for (int32 S : {-1,1})
             for (int32 I = -1; I <= 1; ++I)
             {
@@ -365,6 +377,19 @@ namespace GH::Building
         return Visual;
     }
 
+    UMaterialInterface* FBuildingView::SurfaceMaterial(const FPiece& Piece, UMaterialInterface* DefaultMaterial)
+    {
+        if (!Piece.bStone || !ValidSurface(Piece.Surface, true)) return DefaultMaterial;
+        auto& Cached = WallMaterials[uint8(Piece.Surface)];
+        if (auto* Instance = Cached.Get()) return Instance;
+        auto* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/GalaxyHaven/Building/M_GHWallSurface.M_GHWallSurface"));
+        if (!Base) return DefaultMaterial;
+        auto* Instance = UMaterialInstanceDynamic::Create(Base, GetTransientPackage());
+        Instance->SetScalarParameterValue(TEXT("FinishIndex"), float(uint8(Piece.Surface)));
+        Cached = Instance;
+        return Instance;
+    }
+
     void FBuildingView::AddVisual(UGHBuildingBox& Box, const FPiece& Piece, UMaterialInterface* Material)
     {
         if (Piece.Body.Get() != &Box) return;
@@ -380,7 +405,7 @@ namespace GH::Building
         }
         const auto Attach = [&](FDynamicMesh3&& Mesh, int32 ChunkIndex)
         {
-            auto* Visual = MakeVisual(*Box.GetOwner(), Material);
+            auto* Visual = MakeVisual(*Box.GetOwner(), SurfaceMaterial(Piece, Material));
             Visual->ComponentTags.Add(VisualTag);
             if (ChunkIndex >= 0) Visual->ComponentTags.Add(Block::VisualTag(ChunkIndex));
             Visual->SetupAttachment(&Box);
@@ -411,11 +436,12 @@ namespace GH::Building
             if (Child && Child->ComponentHasTag(VisualTag)) return;
         for (const auto& Member : Group.GetMembers())
         {
-            auto* Visual = MakeVisual(Group, Material);
+            const FPiece Piece = Member.Piece();
+            auto* Visual = MakeVisual(Group, SurfaceMaterial(Piece, Material));
             Visual->ComponentTags.Add(VisualTag);
             Visual->SetupAttachment(Root);
             Visual->SetRelativeTransform(Member.Relative);
-            Visual->SetMesh(MakeMesh(Member.Piece(), {}));
+            Visual->SetMesh(MakeMesh(Piece, {}));
             Visual->RegisterComponent();
         }
     }

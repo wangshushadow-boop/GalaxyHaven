@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/DataTable.h"
+#include "Building/GHWallSurface.h"
 #include "GHJourneyRows.generated.h"
 
 struct FGHJourneyCatalog;
@@ -53,6 +54,18 @@ struct FGHFacilityRow : public FTableRowBase
 };
 
 USTRUCT()
+struct FGHWallMaterialRow : public FTableRowBase
+{
+    GENERATED_BODY()
+    UPROPERTY() EGHWallSurface Surface = EGHWallSurface::Count;
+    UPROPERTY() int32 MassKg = 0;
+    UPROPERTY() int32 CapacityKN = 0;
+    UPROPERTY() int32 MaxHP = 0;
+    UPROPERTY() int32 BlastReduction = 0;
+    UPROPERTY(VisibleAnywhere) FString Comment;
+};
+
+USTRUCT()
 struct FGHWallRow : public FTableRowBase
 {
     GENERATED_BODY()
@@ -60,6 +73,7 @@ struct FGHWallRow : public FTableRowBase
     UPROPERTY() FString Enabled;
     UPROPERTY() FString Behavior;
     UPROPERTY() FString Label;
+    UPROPERTY() EGHWallSurface Surface = EGHWallSurface::Stone;
     UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
@@ -94,6 +108,7 @@ namespace GH::Building
     struct FWallRows
     {
         TArray<FGHWallRow> Walls;
+        TArray<FGHWallMaterialRow> Materials;
         TArray<FGHMaterialCostRow> Costs;
         FString Read();
     };

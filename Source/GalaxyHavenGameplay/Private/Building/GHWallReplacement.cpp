@@ -78,8 +78,9 @@ namespace GH::Building
     }
 
     EPlacement PlanWallReplacement(const TArray<FPiece>& Pieces, int32 TargetId, bool bDoor,
-        FPiece& Preview, FWallEdit* Edit, FLoadRules Rules)
+        FPiece& Preview, FWallEdit* Edit, FLoadRules Rules, EGHWallSurface Surface)
     {
+        if (!ValidSurface(Surface, !bDoor)) return EPlacement::Invalid;
         const auto* Old = Pieces.FindByPredicate([TargetId](const FPiece& P) { return P.Id == TargetId; });
         if (!Old || !Old->Fixed()) return EPlacement::Stale;
         if (Old->Kind != EPart::Wall || Old->bStone || Old->bDoorFrame || !Wall::IsWhole(Old->Cells))
@@ -95,7 +96,9 @@ namespace GH::Building
         // 新墙拥有新编号，不能把旧墙的编辑归属交给新件。
         Preview.WallId = 0;
         Preview.Cells.Reset();
+        Preview.WallDamage.Reset();
         Preview.bStone = !bDoor;
+        Preview.Surface = Surface;
         Preview.bDoorFrame = bDoor;
         if (bDoor)
         {
@@ -154,16 +157,17 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewReplacement(FVector Eye, FVe
     }
     Request.Action = bDoor ? EGHBuildAction::DoorFrame : EGHBuildAction::Reinforce;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    // 预览和服务端提交都从当前目录取材质，客户端只提交方案编号。
+    const auto& Catalog = State->GetWallCatalog();
+    if (!bDoor && !Catalog.Version) return EPlacement::Stale;
+    const auto* Definition = bDoor ? nullptr : Catalog.Find(WallDefinitionId);
+    if (!bDoor && !Definition) return EPlacement::Invalid;
     FWallEdit Staged;
     const auto Result = PlanWallReplacement(State->HomePieces, Request.TargetId, bDoor, Preview,
-        Edit ? &Staged : nullptr, LoadRules(*GetWorld()));
+        Edit ? &Staged : nullptr, LoadRules(*GetWorld()), Definition ? Definition->Surface : EGHWallSurface::Stone);
     if (Result != EPlacement::Ready) return Result;
-    if (!bDoor)
+    if (Definition)
     {
-        const auto& Catalog = State->GetWallCatalog();
-        if (!Catalog.Version) return EPlacement::Stale;
-        const auto* Definition = Catalog.Find(WallDefinitionId);
-        if (!Definition) return EPlacement::Invalid;
         if (Definition->Costs.Num() != GH::Inventory::ResourceCount) return EPlacement::Stale;
         const auto* Bag = GetController()->FindComponentByClass<UGHInventoryComponent>();
         if (!Bag) return EPlacement::Stale;

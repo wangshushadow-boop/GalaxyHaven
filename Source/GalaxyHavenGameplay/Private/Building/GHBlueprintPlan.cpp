@@ -54,6 +54,7 @@ namespace GH::Building::Blueprint
         return P.Kind == Old.Kind && P.FloorId == Old.FloorId && P.HostId == Old.HostId &&
             P.Floor.Equals(Old.Floor, .01) && P.Level == Old.Level && P.Slot == Old.Slot &&
             P.Rotation == Old.Rotation && P.Offset == Old.Offset && P.bStone == Old.bStone &&
+            P.Surface == Old.Surface &&
             P.bDoorFrame == Old.bDoorFrame && P.bLeftStairs == Old.bLeftStairs &&
             (P.Cells == Old.Cells || (Wall::IsWhole(P.Cells) && Wall::IsWhole(Old.Cells)));
     }
