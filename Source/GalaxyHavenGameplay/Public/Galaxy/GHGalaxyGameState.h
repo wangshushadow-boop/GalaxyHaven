@@ -5,6 +5,7 @@
 #include "Building/GHHomeBuilding.h"
 #include "Building/GHBuildingImpact.h"
 #include "Journey/GHJourneyCatalog.h"
+#include "Abilities/GHSkillCatalog.h"
 #include "GHGalaxyGameState.generated.h"
 
 class AGHHomeScene;
@@ -183,6 +184,7 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     const FGHGalaxyChart& GetChart() const { return Chart; }
     const FGHJourneyCatalog& GetJourneyCatalog() const { return JourneyCatalog; }
+    const FGHSkillCatalog& GetSkillCatalog() const { return SkillCatalog; }
     int32 GetItemCatalogVersion() const { return ItemCatalogVersion; }
     const TOptional<FGHChartPlanet>& GetLocalHome() const { return LocalHome; }
     TSharedPtr<const GH::Planet::FHomeTerrain> GetHomeTerrain() const { return HomeTerrain; }
@@ -295,6 +297,8 @@ private:
     FGHGalaxyChart Chart;
     UPROPERTY(Replicated)
     FGHJourneyCatalog JourneyCatalog;
+    UPROPERTY(Replicated)
+    FGHSkillCatalog SkillCatalog;
     // 两端以同一份物品和资源配置解释背包编号。版本不同不得预测或提交换装。
     UPROPERTY(Replicated)
     int32 ItemCatalogVersion = 0;

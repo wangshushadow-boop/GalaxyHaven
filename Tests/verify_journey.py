@@ -415,6 +415,7 @@ def verify_peers(session, case):
             peers.append(found.groups())
         return peers[0] == peers[1][::-1] and peers[0][0] != peers[0][1]
     roles = {
+        "SkillVariant": (r"NetworkSkillVariant OK driver=(\d) balance=(\d+) skill=3091", [("0", "0"), ("1", "11")]),
         "ItemVariant": (r"NetworkItemVariant OK driver=(\d) entry=128 window=110-165", ["0", "1"]),
         "JourneyIsolation": (r"NetworkJourneyIsolation OK driver=(\d) hp=60 order=(\d)", [("0", "0"), ("1", "1")]),
         "Catalog": (r"NetworkCatalog OK driver=(\d) balance=(\d+) planks=(\d+)", [("0", "0", "0"), ("1", "13", "3")]),
@@ -462,6 +463,23 @@ def verify_peers(session, case):
             print(actor, "缺少地表校验值")
             return False
         scenes.append(scene[1])
+        if case == "SkillVariant":
+            if actor == "Server":
+                published = re.search(r"Skill catalog version=([1-9]\d*) entries=3\b", data)
+                if not published:
+                    print("专服未发布默认技能和两条测试技能")
+                    return False
+                serial = published[1]
+                # 18 学习、19 施放。回执可以重放，成功提交只有两次学习、一次轻步。
+                accepted = re.findall(
+                    rf"Journey id=\d+ action=(18|19) owner=\S+ result=0 replay=(\d) .*? definition=(\d+) catalog={serial}\b", data)
+                if accepted != [("18", "0", "3091"), ("18", "1", "3091"), ("18", "0", "3092"),
+                                ("19", "0", "3091"), ("19", "1", "3091")]:
+                    print("技能学习、施放或回执重放不符", accepted)
+                    return False
+            elif not re.search(rf"NetworkSkillVariant OK .* version={serial}\b", data):
+                print(actor, "技能版本与专服不一致")
+                return False
         if case == "ItemVariant":
             if actor == "Server":
                 published = re.search(r"Item catalog version=([1-9]\d*)", data)
@@ -663,6 +681,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
     server_tests = {"DebugServer": ("Debug.Contract", "Server.DebugAuthority", "Debug.Movement", "Debug.CombatRules", "Debug.JourneyRules", "Debug.Structure", "Debug.World", "Server.TrainingFight"), "Server": SERVER, "TrainingServer": ("Server.TrainingFight",),
                     "ContactServer": ("Server.MeleeContact",),
                     "ItemServer": ("Inventory.ItemCatalog", "Server.MeleeContact"),
+                    "SkillServer": ("Skills.Catalog", "Server.JourneyRoutes", "Server.TrainingFight"),
                     "WildServer": ("Server.WildFight",),
                     "BuildingServer": BUILDING_SERVER}.get(case)
 
@@ -700,7 +719,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                 args.append("-LogCmds=LogGHMelee Verbose")
         if case == "HitRace" and name == "Client2":
             args.append("-GHHitLateJoin")
-        if case in ("Catalog", "CatalogReject") and name == "Client2":
+        if case in ("Catalog", "CatalogReject", "SkillVariant") and name == "Client2":
             args.append("-GHJourneyObserver")
         if case == "PoseFallback" and name == "Client2":
             args.append("-GHNoPoseClips")
@@ -765,9 +784,11 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         if case == "SnapPlacement":
             # 只改专用服参数，客户端必须收到与本地默认值不同的档宽和上限。
             flags.append("-ini:Game:[/Script/GalaxyHavenGameplay.GHGalaxyGameState]:BuildSettings=(LiftStepCm=18,MaxLiftSteps=4)")
+        if case in ("SkillServer", "SkillVariant"):
+            flags.append("-GHSkillVariantTest")
         if case in ("Catalog", "CatalogReject", "CatalogLateJoin"):
             flags.append("-GHJourneyCatalogTest")
-        if case in JOURNEY or case == "CatalogLateJoin":
+        if case in JOURNEY or case in ("CatalogLateJoin", "SkillVariant"):
             flags.append("-GHJourneyTest")
         if case == "ArcheryInterrupt":
             flags.append(f"-ExecCmds={automation} ^GalaxyHaven.Server.Archery$")
@@ -781,13 +802,13 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             flags.append("-GHWildCombatTest")
         elif case in ("AirCombo", "HitFeedback", "HitDebug", "HitRace", "MeleeInput", "MeleeCancel", "Actions", "PoseMix", "ArcheryInput", "ArcheryParty", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt"):
             flags.append("-GHArcheryRange")
-        elif case in JOURNEY or case in ("WorkPose", "ToolPose", "PoseFallback", "Wildlife",
+        elif case in JOURNEY or case in ("SkillVariant", "WorkPose", "ToolPose", "PoseFallback", "Wildlife",
                                          "PlayerSettings", "Hotbar", "PlacementInput", "DragWall"):
             # 伤害断言、纯游荡轨迹和持续操作界面的用例需要隔离随机袭击。
             flags.append("-GHWildPeace")
         if case == "Wildlife":
             flags.append("-GHTraceWildlife")
-        if case in ("TrainingServer", "Guard", "MultiHit", "HitDebug"):
+        if case in ("TrainingServer", "SkillServer", "Guard", "MultiHit", "HitDebug"):
             flags.append("-GHCombatTraining")
         if case in ("BlueprintMill", "BlueprintMillReady"):
             flags.extend(["-GHJourneyTest", "-GHBuildPageSize=1", "-GHWildPeace", "-GHBlueprintMill"])
@@ -1019,7 +1040,7 @@ if __name__ == "__main__":
     if args.quick:
         print("快速回归", *cases, flush=True)
     for case in cases:
-        if case not in (*scenarios, *DEBUG_CASES, *BUILDING, "ItemServer", "ItemVariant",
+        if case not in (*scenarios, *DEBUG_CASES, *BUILDING, "ItemServer", "ItemVariant", "SkillServer", "SkillVariant",
                         "BuildingServer", "HomeReopen", "BlueprintLibrary", "DebugBlueprint"):
             parser.error(f"未知测试 {case}")
         # 蓝图参数与单件建造共用同一组授权、版本和双端回归。

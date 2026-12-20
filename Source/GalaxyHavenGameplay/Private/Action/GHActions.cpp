@@ -1,5 +1,6 @@
 #include "Action/GHActions.h"
 #include "Abilities/GHAbilities.h"
+#include "Abilities/GHSkillCatalog.h"
 #include "AbilitySystemComponent.h"
 #include "Combat/GHBeast.h"
 #include "Debug/GHDebug.h"
@@ -64,7 +65,8 @@ namespace GH::Actions
         case M::Strike: return {Id,0,10,DurationMs ? DurationMs : 450,0,Stop,0,Follow};
         case M::Charge: return {Id,0,15,DurationMs ? DurationMs : TimeoutMs,0,Stop};
         case M::Heavy: return {Id,0,20,DurationMs ? DurationMs : 650,0,Stop,0,Release};
-        case M::Dash: return {Id,0,30,DurationMs ? DurationMs : 250,0,Stop,0,Evade};
+        // 准入查询仅需正时长，已启动的疾步一律取动作帧的技能时长。
+        case M::Dash: return {Id,0,30,DurationMs ? DurationMs : 1,0,Stop,0,Evade};
         case M::Roll: case M::Slide: return {Id,0,40,1,0,Stop,0,Evade};
         case M::Mount: return {Id,0,1,1,0,Stop};
         case M::Dismount: return {Id,0,1,1,Riding,Fallen | Traversing};
@@ -77,6 +79,7 @@ namespace GH::Actions
 
     static void ClearStrike(FGHActionFrame& Frame)
     {
+        Frame.SkillId = 0;
         Frame.Tier = 0;
         Frame.SwordWind = 0;
         Frame.WeaponEntry = 0;
@@ -319,7 +322,7 @@ int32 UGHActions::Power(bool bHeavy) const
     return Rules.Power(Time - GH::Actions::Effective(Visible(), Time).StartedMs);
 }
 
-FGHActionFrame UGHActions::Next(EGHMotion Move) const
+FGHActionFrame UGHActions::Next(EGHMotion Move, const FGHSkillDefinition* Skill) const
 {
     FGHActionFrame Frame;
     Frame.Motion = Move;
@@ -329,7 +332,11 @@ FGHActionFrame UGHActions::Next(EGHMotion Move) const
     Frame.Instance = Frame.Serial;
     if (Move == EGHMotion::Strike || Move == EGHMotion::Heavy)
         Frame.OriginPress = bExecutingQueued ? Before.QueuedId : Before.PressId;
-    if (Move == EGHMotion::Dash) Frame.DurationMs = int32(GH::Debug::Read(GetWorld(),EGHParam::DashDurationMs));
+    if (Move == EGHMotion::Dash && Skill)
+    {
+        Frame.SkillId = Skill->Id;
+        Frame.DurationMs = Skill->DurationMs;
+    }
     if (Move == EGHMotion::Strike || Move == EGHMotion::Heavy || Move == EGHMotion::Charge)
     {
         const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
@@ -384,6 +391,9 @@ void UGHActions::Publish(const FGHActionFrame& Frame)
 {
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     const int32 Serial = Authoritative.Serial;
+    // 打断只停止剩余位移，已提交的消耗和冷却仍归 GAS 管理。
+    if (Authoritative.Motion == EGHMotion::Dash && Frame.Motion != EGHMotion::Dash)
+        Pawn.GetCharacterMovement()->RemoveRootMotionSource(GH::Skills::DashRootMotion);
     Authoritative = Frame;
     if (Serial < MAX_int32) Authoritative.Serial = Serial + 1;
     if (Swing.Serial) Swing = {};
@@ -417,17 +427,17 @@ void UGHActions::ServerSwordGuard_Implementation(bool bRaised, int32 ExpectedLif
     Pawn.Hands().StopUse();
 }
 
-void UGHActions::Commit(EGHMotion Move)
+void UGHActions::Commit(EGHMotion Move, const FGHSkillDefinition* Skill)
 {
     auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (!Pawn->HasAuthority()) return;
+    if (!Pawn->HasAuthority() || (Move == EGHMotion::Dash && !Skill)) return;
     // 普通出手只经 TryStartMelee，其他动作不能绕过按压编号和目标授权。
     if (Move == EGHMotion::Strike || Move == EGHMotion::Heavy) return;
     if (Move == EGHMotion::Dash && Swing.Serial) AdvanceSwing();
     if (Move == EGHMotion::Idle) CancelMelee(EGHMissReason::Interrupted);
     else if (Active.Instance) AdvanceMelee(Now(), true);
     if (Move == EGHMotion::Charge) PressRules = GH::Actions::ReadPress(*Pawn);
-    Publish(Next(Move));
+    Publish(Next(Move,Skill));
     Pawn->Hands().StopUse();
 }
 
@@ -577,7 +587,7 @@ void UGHActions::OnRep_Action()
     if (Current() != EGHMotion::Idle) CastChecked<AGHPlanetCharacter>(GetOwner())->Hands().StopUse();
 }
 
-void UGHActions::Predict(EGHAction Command, int32 Request, int32 PressId)
+void UGHActions::Predict(EGHAction Command, int32 Request, int32 PressId, int32 SkillId)
 {
     using A = EGHAction;
     using M = EGHMotion;
@@ -629,11 +639,15 @@ void UGHActions::Predict(EGHAction Command, int32 Request, int32 PressId)
         DropTap(Predicted);
         break;
     case A::Dash:
+    {
         if (!Allows(M::Dash)) return;
         // 正在蓄力时保留原按压直到疾步获准，避免拒绝回执前松键或失焦丢失编号。
         if (Frame.PressId) return;
-        Predicted = Next(M::Dash);
+        const auto* Skill = GH::Skills::Resolve(GetWorld(),SkillId ? SkillId : GH::Skills::DefaultDash);
+        if (!Skill) return;
+        Predicted = Next(M::Dash,Skill);
         break;
+    }
     default: return;
     }
     PredictionId = Request;

@@ -1,4 +1,5 @@
 #include "Abilities/GHAbilities.h"
+#include "Abilities/GHSkillCatalog.h"
 #include "AbilitySystemComponent.h"
 #include "Debug/GHDebug.h"
 #include "Debug/GHDebugVitals.h"
@@ -30,12 +31,22 @@ bool GH::Debug::Refill(AGHPlanetCharacter& Character, bool bHealth)
     return true;
 }
 
-static int32 DashCostFor(const AGHPlanetCharacter& Character)
+// 每个已学编号占一个 GAS 输入槽。按句柄激活，避免同类技能命中第一条授予记录。
+static FGameplayAbilitySpecHandle FindDash(const UAbilitySystemComponent& System, int32 SkillId)
 {
-    const auto& Moves = Character.Actions();
-    return GH::Debug::Enabled() && Moves.InfiniteStaminaLife == Moves.Life() ? 0 :
-        int32(GH::Debug::Read(Character.GetWorld(),EGHParam::DashCost));
+    for (const auto& Spec : System.GetActivatableAbilities())
+        if (Spec.InputID == SkillId && Spec.Ability == GetDefault<UGHDashAbility>() && !Spec.PendingRemove)
+            return Spec.Handle;
+    return {};
 }
+
+// 仅在同步激活期间有效。资格复核、效果、根运动和权威动作都读本次快照。
+struct FGHDashCast
+{
+    FGameplayAbilitySpecHandle Handle;
+    FGHSkillDefinition Skill;
+    bool bCommitted = false;
+};
 
 void UGHVitals::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
@@ -67,7 +78,9 @@ UGHDashCost::UGHDashCost()
 UGHDashCooldown::UGHDashCooldown()
 {
     DurationPolicy = EGameplayEffectDurationType::HasDuration;
-    DurationMagnitude = FScalableFloat(2.f);
+    FSetByCallerFloat Duration;
+    Duration.DataTag = TAG_GHDashCooldown;
+    DurationMagnitude = Duration;
     auto* Tags = CreateDefaultSubobject<UTargetTagsGameplayEffectComponent>(TEXT("CooldownTags"));
     GEComponents.Add(Tags);
     FInheritedTagContainer Granted;
@@ -85,28 +98,39 @@ UGHDashAbility::UGHDashAbility()
     CooldownGameplayEffectClass = UGHDashCooldown::StaticClass();
 }
 
+bool UGHDashAbility::CheckCooldown(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,
+    FGameplayTagContainer* Tags) const
+{
+    const auto* Character = Info ? Cast<AGHPlanetCharacter>(Info->AvatarActor.Get()) : nullptr;
+    const auto* Pending = Character ? Character->PendingDash : nullptr;
+    // 通用标签表示存在疾步冷却，不能据此锁住另一个技能。
+    return Pending && Pending->Handle == Handle && !Character->DashCooldownMs(Pending->Skill.Id);
+}
+
 bool UGHDashAbility::CheckCost(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,
     FGameplayTagContainer* Tags) const
 {
     const auto* Character = Info ? Cast<AGHPlanetCharacter>(Info->AvatarActor.Get()) : nullptr;
-    return Character && Character->Stamina() >= DashCostFor(*Character);
+    const auto* Pending = Character ? Character->PendingDash : nullptr;
+    return Pending && Pending->Handle == Handle && Character->Stamina() >= Pending->Skill.Cost;
 }
 
 void UGHDashAbility::ApplyCost(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,
     FGameplayAbilityActivationInfo Activation) const
 {
-    const float Cost = float(DashCostFor(*CastChecked<AGHPlanetCharacter>(Info->AvatarActor.Get())));
+    const auto& Skill = CastChecked<AGHPlanetCharacter>(Info->AvatarActor.Get())->PendingDash->Skill;
     auto Effect = MakeOutgoingGameplayEffectSpec(Handle,Info,Activation,CostGameplayEffectClass);
-    Effect.Data->SetSetByCallerMagnitude(TAG_GHDashCost,-Cost);
+    Effect.Data->SetSetByCallerMagnitude(TAG_GHDashCost,-float(Skill.Cost));
     ApplyGameplayEffectSpecToOwner(Handle,Info,Activation,Effect);
 }
 
 void UGHDashAbility::ApplyCooldown(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,
     FGameplayAbilityActivationInfo Activation) const
 {
-    const float Duration = float(GH::Debug::Read(Info->AvatarActor->GetWorld(),EGHParam::DashCooldownMs) / 1000.);
-    auto Effect = MakeOutgoingGameplayEffectSpec(Handle,Info,Activation,CooldownGameplayEffectClass);
-    Effect.Data->SetDuration(Duration,true);
+    const auto& Skill = CastChecked<AGHPlanetCharacter>(Info->AvatarActor.Get())->PendingDash->Skill;
+    // SetByCaller 数值不会复制。此效果不按等级缩放，使用可复制的 Level 保存目录已校验的整数编号。
+    auto Effect = MakeOutgoingGameplayEffectSpec(Handle,Info,Activation,CooldownGameplayEffectClass,float(Skill.Id));
+    Effect.Data->SetSetByCallerMagnitude(TAG_GHDashCooldown,Skill.CooldownMs / 1000.f);
     ApplyGameplayEffectSpecToOwner(Handle,Info,Activation,Effect);
 }
 
@@ -114,18 +138,21 @@ void UGHDashAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle, co
     const FGameplayAbilityActivationInfo Activation, const FGameplayEventData* Trigger)
 {
     auto* Character = Cast<AGHPlanetCharacter>(Info->AvatarActor.Get());
-    const bool bCommitted = Character && CommitAbility(Handle, Info, Activation);
+    auto* Pending = Character ? Character->PendingDash : nullptr;
+    const bool bCommitted = Pending && !Pending->bCommitted && Pending->Handle == Handle &&
+        CommitAbility(Handle, Info, Activation);
     if (bCommitted)
     {
+        Pending->bCommitted = true;
         auto* Move = Character->GetCharacterMovement();
         const FVector Forward = FVector::VectorPlaneProject(Character->GetActorForwardVector(),
             Move->GetGravityDirection()).GetSafeNormal();
         // 使用角色移动组件的根运动与碰撞校正，不能穿墙或沿世界 Z 轴冲离球面。
         auto Dash = MakeShared<FRootMotionSource_ConstantForce>();
-        Dash->InstanceName = TEXT("GHDash");
+        Dash->InstanceName = GH::Skills::DashRootMotion;
         Dash->Priority = 500;
-        Dash->Duration = float(GH::Debug::Read(Character->GetWorld(),EGHParam::DashDurationMs) / 1000.);
-        Dash->Force = Forward * GH::Debug::Read(Character->GetWorld(),EGHParam::DashSpeed);
+        Dash->Duration = Pending->Skill.DurationMs / 1000.f;
+        Dash->Force = Forward * Pending->Skill.Speed;
         Dash->AccumulateMode = ERootMotionAccumulateMode::Override;
         Dash->FinishVelocityParams.Mode = ERootMotionFinishVelocityMode::SetVelocity;
         Move->ApplyRootMotionSource(Dash);
@@ -144,7 +171,8 @@ void AGHPlanetCharacter::PossessedBy(AController* NewController)
     Abilities->InitAbilityActorInfo(this, this);
     // 旅程进度归控制器。替换角色时只恢复已学技能，不重复扣费。
     const auto* Journey = NewController->FindComponentByClass<UGHJourney>();
-    if (Journey && Journey->State().bLearned && !KnowsDash()) LearnDash();
+    if (Journey)
+        for (const int32 Id : Journey->State().LearnedSkills) LearnDash(Id);
 }
 
 void AGHPlanetCharacter::OnRep_Controller()
@@ -163,42 +191,51 @@ int32 AGHPlanetCharacter::Stamina() const
     return FMath::RoundToInt(Vitals->Stamina.GetCurrentValue());
 }
 
-bool AGHPlanetCharacter::KnowsDash() const
+bool AGHPlanetCharacter::KnowsDash(int32 SkillId) const
 {
-    return Abilities->FindAbilitySpecFromClass(UGHDashAbility::StaticClass()) != nullptr;
+    return FindDash(*Abilities,SkillId).IsValid();
 }
 
-bool AGHPlanetCharacter::LearnDash()
+bool AGHPlanetCharacter::LearnDash(int32 SkillId)
 {
-    if (!HasAuthority() || KnowsDash() || !IsPlayerControlled() || Health() <= 0) return false;
-    return Abilities->GiveAbility(FGameplayAbilitySpec(UGHDashAbility::StaticClass())).IsValid();
+    if (!HasAuthority() || !IsPlayerControlled() || Health() <= 0 || KnowsDash(SkillId) ||
+        !GH::Skills::Resolve(GetWorld(),SkillId)) return false;
+    return Abilities->GiveAbility(FGameplayAbilitySpec(UGHDashAbility::StaticClass(),1,SkillId)).IsValid();
 }
 
-int64 AGHPlanetCharacter::DashCooldownMs() const
+int64 AGHPlanetCharacter::DashCooldownMs(int32 SkillId) const
 {
     // HUD 每帧查询，只读现有冷却效果，避免构造包含施法者的临时数组。
     for (const FActiveGameplayEffect& Effect : &Abilities->GetActiveGameplayEffects())
     {
-        if (Effect.Spec.Def != GetDefault<UGHDashCooldown>()) continue;
+        if (Effect.Spec.Def != GetDefault<UGHDashCooldown>() || int32(Effect.Spec.GetLevel()) != SkillId) continue;
         const double Remaining = Effect.GetTimeRemaining(GetWorld()->GetTimeSeconds());
-        return Remaining > 0. ? FMath::CeilToInt64(Remaining * 1000.) : 0;
+        if (Remaining > 0.) return FMath::CeilToInt64(Remaining * 1000.);
     }
     return 0;
 }
 
-bool AGHPlanetCharacter::TryDash()
+bool AGHPlanetCharacter::TryDash(int32 SkillId, bool* bInsufficientStamina)
 {
-    if (!HasAuthority() || !IsPlayerControlled()) return false;
+    if (bInsufficientStamina) *bInsufficientStamina = false;
+    if (!HasAuthority() || !IsPlayerControlled() || PendingDash) return false;
+    const auto* Definition = GH::Skills::Resolve(GetWorld(),SkillId);
+    if (!Definition) return false;
+    FGHDashCast Attempt{FindDash(*Abilities,SkillId),*Definition};
+    if (GH::Debug::Enabled() && Actions().InfiniteStaminaLife == Actions().Life()) Attempt.Skill.Cost = 0;
     const bool bBlocked = !Actions().Allows(EGHMotion::Dash) ||
         !GetCharacterMovement()->IsMovingOnGround() || bIsCrouched;
     using namespace gametools::skill;
-    const int32 Cost = DashCostFor(*this);
-    const auto Eligibility = check_cast(KnowsDash(), bBlocked, Stamina(), Cost, DashCooldownMs());
-    if (Eligibility.status != CastStatus::Success ||
-        !Abilities->TryActivateAbilityByClass(UGHDashAbility::StaticClass(), false)) return false;
+    const auto Eligibility = check_cast(Attempt.Handle.IsValid(), bBlocked, Stamina(), Attempt.Skill.Cost,
+        DashCooldownMs(SkillId));
+    if (bInsufficientStamina) *bInsufficientStamina = Eligibility.status == CastStatus::InsufficientResource;
+    if (Eligibility.status != CastStatus::Success) return false;
+
+    TGuardValue<FGHDashCast*> Guard(PendingDash,&Attempt);
+    if (!Abilities->TryActivateAbility(Attempt.Handle, false) || !Attempt.bCommitted) return false;
 
     // 成本和冷却已由 GAS 在 CommitAbility 中一起提交，恢复从最后一次疾步开始计时。
-    Actions().Commit(EGHMotion::Dash);
+    Actions().Commit(EGHMotion::Dash,&Attempt.Skill);
     StartStaminaRecovery();
     ForceNetUpdate();
     return true;

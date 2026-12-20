@@ -63,7 +63,11 @@ namespace GH::Journey
         case EGHAction::BuyBrick: case EGHAction::BuyMetal: Id = P::BuyMetalPrice; break;
         case EGHAction::StartRecipe: case EGHAction::CraftRecipe:
         case EGHAction::Craft: case EGHAction::BuildMill: case EGHAction::Start: Id = P::OrderWood; break;
-        case EGHAction::Learn: Id = P::LearnPrice; break;
+        case EGHAction::Learn:
+        {
+            const auto* Game = World->GetGameState<AGHGalaxyGameState>();
+            return Game ? int64(RulesVersion) + Game->GetSkillCatalog().Version : RulesVersion;
+        }
         case EGHAction::Accept: Id = P::QuestReward; break;
         default: return RulesVersion;
         }
@@ -244,12 +248,14 @@ namespace GH::Journey
         return EGHResult::Success;
     }
 
-    EGHResult Learn(FGHJournal& State, const UWorld* World)
+    EGHResult Learn(FGHJournal& State, int32 SkillId, const UWorld* World)
     {
-        const auto Plan = skill::check_learn(State.bLearned, true, Value(World,P::LearnPrice), State.Balance);
+        const auto* Skill = GH::Skills::Resolve(World, SkillId);
+        if (!Skill) return EGHResult::Invalid;
+        const auto Plan = skill::check_learn(State.KnowsSkill(SkillId), true, Skill->LearnPrice, State.Balance);
         if (Plan.status == skill::LearnStatus::AlreadyKnown) return EGHResult::Already;
         if (Plan.status != skill::LearnStatus::Success || !Adjust(State.Balance, -Plan.debit)) return EGHResult::Funds;
-        State.bLearned = true;
+        State.LearnedSkills.Add(SkillId);
         return EGHResult::Success;
     }
 

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "AbilitySystemInterface.h"
+#include "Abilities/GHSkillCatalog.h"
 #include "Planet/GHHomeTerrain.h"
 #include "Planet/GHEquipment.h"
 #include "Action/GHActions.h"
@@ -37,6 +38,7 @@ struct FGHTraversalState
 class AGHGalaxyGameState;
 class AGHBeast;
 class UGHVitals;
+struct FGHDashCast;
 namespace GH::Building { struct FImpact; struct FBlockPlan; }
 namespace GH::Planet
 {
@@ -56,10 +58,10 @@ public:
     virtual void OnRep_Controller() override;
     int32 Health() const;
     int32 Stamina() const;
-    bool KnowsDash() const;
-    int64 DashCooldownMs() const;
-    bool LearnDash();
-    bool TryDash();
+    bool KnowsDash(int32 SkillId = GH::Skills::DefaultDash) const;
+    int64 DashCooldownMs(int32 SkillId = GH::Skills::DefaultDash) const;
+    bool LearnDash(int32 SkillId = GH::Skills::DefaultDash);
+    bool TryDash(int32 SkillId = GH::Skills::DefaultDash, bool* bInsufficientStamina = nullptr);
     UGHActions& Actions() const { return *ActionState; }
     UGHMountComponent& Mount() const { return *Vehicle; }
     void CancelActions();
@@ -128,6 +130,8 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
+    friend class UGHDashAbility;
+    FGHDashCast* PendingDash = nullptr;
     friend class AGHTrainingBeast;
     friend struct FGHDebugCommands;
     friend class UGHWildlife;

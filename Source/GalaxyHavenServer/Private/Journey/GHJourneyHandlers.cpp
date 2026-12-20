@@ -139,8 +139,11 @@ namespace GH::Journey::Server
             return Player.Actions().Allows(EGHMotion::Dismount) && Player.Mount().TryDismount() ? R::Success : R::Blocked;
         if (C.Intent.Action == A::Dash)
         {
-            if (!C.Journal.bLearned) return R::NotReady;
-            return Player.TryDash() ? R::Success : R::Cooldown;
+            if (C.Intent.Fighter != &Player || C.Intent.Life != Player.Actions().Life()) return R::Stale;
+            if (!C.Journal.KnowsSkill(C.Intent.DefinitionId)) return R::NotReady;
+            bool bExhausted = false;
+            if (Player.TryDash(C.Intent.DefinitionId, &bExhausted)) return R::Success;
+            return bExhausted ? R::Exhausted : R::Cooldown;
         }
         const auto* Camp = C.Journal.Camp.Get();
         if (!IsValid(Camp)) return R::NotReady;

@@ -1,6 +1,7 @@
 #include "Journey/GHJourney.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Abilities/GHSkillCatalog.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Action/GHActions.h"
 #include "Animation/GHPoseTypes.h"
@@ -906,7 +907,7 @@ namespace GH::JourneyTests
             case 17:
                 return Send(Journey, Action::Learn, 18, EExpect::Refusal);
             case 18:
-                if (!State.bLearned || State.Balance != 84) return Fail(TEXT("疾步未授予或重复收费"));
+                if (!State.KnowsSkill(GH::Skills::DefaultDash) || State.Balance != 84) return Fail(TEXT("疾步未授予或重复收费"));
                 if (!Local.KnowsDash()) return false;
                 return Send(Journey, Action::Dash, 19);
             case 19:

@@ -14,6 +14,7 @@ void AGHGalaxyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AGHGalaxyGameState, Chart);
     DOREPLIFETIME(AGHGalaxyGameState, JourneyCatalog);
+    DOREPLIFETIME(AGHGalaxyGameState, SkillCatalog);
     DOREPLIFETIME(AGHGalaxyGameState, ItemCatalogVersion);
 }
 
@@ -36,6 +37,15 @@ void AGHGalaxyGameState::PublishChart()
     ItemCatalogVersion = GH::Pack::ItemCatalogVersion();
     UE_LOG(LogTemp, Display, TEXT("Item catalog version=%d"), ItemCatalogVersion);
     // 新世界启动时装载一次。目录不可用时保留星球、移动与战斗。
+    const FString SkillError = GH::Skills::LoadCatalog(SkillCatalog, GetWorld());
+    if (!SkillError.IsEmpty())
+    {
+        UE_LOG(LogTemp, Error, TEXT("技能目录加载失败 %s"), *SkillError);
+    }
+    else
+    {
+        UE_LOG(LogTemp, Display, TEXT("Skill catalog version=%d entries=%d"), SkillCatalog.Version, SkillCatalog.Entries.Num());
+    }
     const FString CatalogError = GH::Journey::LoadCatalog(JourneyCatalog);
     if (!CatalogError.IsEmpty())
     {
@@ -201,6 +211,12 @@ void AGHGalaxyGameState::OnRep_Chart()
             // 权威物理在后续仿真步直接使用配置字段，避免在每次物理接触时查表。
             Store->Changed.AddWeakLambda(this, [this, Store](EGHParam Id)
             {
+                if (SkillCatalog.Version && (Id == EGHParam::LearnPrice || Id == EGHParam::DashCost ||
+                    Id == EGHParam::DashCooldownMs || Id == EGHParam::DashDurationMs || Id == EGHParam::DashSpeed) &&
+                    SkillCatalog.CaptureValues(GetWorld()))
+                {
+                    ForceNetUpdate();
+                }
                 if (JourneyCatalog.Version && (JourneyCatalog.TradeRevision != Store->Revision(EGHParam::BuyMetalPrice) ||
                     JourneyCatalog.RecipeRevision != Store->Revision(EGHParam::OrderWood)))
                 {

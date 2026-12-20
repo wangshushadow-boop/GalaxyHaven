@@ -23,7 +23,7 @@ namespace GH::Journey
     GALAXYHAVENGAMEPLAY_API TOptional<FPrice> Price(EGHAction Action, const UWorld* World=nullptr);
     GALAXYHAVENGAMEPLAY_API EGHResult Harvest(bool bWood, int32 Remaining, FGHInventorySnapshot& Bag, int32& After, const UWorld* World=nullptr);
     GALAXYHAVENGAMEPLAY_API EGHResult Advance(EGHAction Action, FGHJournal& State, const UWorld* World=nullptr);
-    GALAXYHAVENGAMEPLAY_API EGHResult Learn(FGHJournal& State, const UWorld* World=nullptr);
+    GALAXYHAVENGAMEPLAY_API EGHResult Learn(FGHJournal& State, int32 SkillId, const UWorld* World);
     GALAXYHAVENGAMEPLAY_API int32 Drop(uint32 Ticket, const UWorld* World=nullptr);
     GALAXYHAVENGAMEPLAY_API uint32 TotalWeight(const UWorld* World=nullptr);
 }

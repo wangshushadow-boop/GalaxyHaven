@@ -11,6 +11,7 @@ class AGHTrainingBeast;
 class AGHBeast;
 class UGHJourney;
 class UGHDebugTuning;
+struct FGHSkillDefinition;
 enum class EGHParam : uint16;
 enum class EGHAction : uint8;
 
@@ -87,6 +88,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHActionFrame
 {
     GENERATED_BODY()
     UPROPERTY() EGHMotion Motion = EGHMotion::Idle;
+    UPROPERTY() int32 SkillId = 0;
     UPROPERTY() uint8 Combo = 0;
     UPROPERTY() int32 Serial = 0;
     // 帧版本会随输入缓存更新。启动序号与来源按压只在真正换招时写入。
@@ -164,11 +166,11 @@ public:
     bool CancelPress(int32 Id);
     void OnHeldChange();
     void CancelLocalMelee();
-    void Commit(EGHMotion Move);
+    void Commit(EGHMotion Move, const FGHSkillDefinition* Skill = nullptr);
     void Clear();
 
     // 本地表现预测不改写服务器帧、体力、伤害或库存。
-    void Predict(EGHAction Command, int32 Request, int32 PressId);
+    void Predict(EGHAction Command, int32 Request, int32 PressId, int32 SkillId = 0);
     void Resolve(int32 Request, const FGHActionFrame& Frame);
     bool IsPredicting() const { return PredictionId > 0; }
     void Input(EGHMotion Move);
@@ -244,6 +246,6 @@ private:
 
     int64 Now() const;
     const FGHActionFrame& Visible() const;
-    FGHActionFrame Next(EGHMotion Move) const;
+    FGHActionFrame Next(EGHMotion Move, const FGHSkillDefinition* Skill = nullptr) const;
     void Dispatch(EGHMotion Move);
 };

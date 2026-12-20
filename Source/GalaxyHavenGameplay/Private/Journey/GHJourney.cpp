@@ -29,7 +29,15 @@ void UGHJourney::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifeti
 
 int32 UGHJourney::Send(EGHAction Action, int32 PressId, AGHBeast* Target)
 {
+    if (Action == EGHAction::Learn || Action == EGHAction::Dash)
+        return SendSkill(Action, GH::Skills::DefaultDash);
     return SendIntent(Action, GH::Journey::DefaultId(Action), PressId, Target);
+}
+
+int32 UGHJourney::SendSkill(EGHAction Action, int32 SkillId)
+{
+    if ((Action != EGHAction::Learn && Action != EGHAction::Dash) || SkillId <= 0) return 0;
+    return SendIntent(Action, SkillId, 0, nullptr);
 }
 
 int32 UGHJourney::SendDefinition(EGHAction Action, int32 DefinitionId)
@@ -43,7 +51,9 @@ int32 UGHJourney::SendIntent(EGHAction Action, int32 DefinitionId, int32 PressId
     const auto* StateActor = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!StateActor || Sent.Id == MAX_int32 || GetNetMode() != NM_Client) return 0;
     const auto& Catalog = StateActor->GetJourneyCatalog();
-    if (DefinitionId && !Catalog.Find(DefinitionId)) return 0;
+    const bool bSkill = Action == EGHAction::Learn || Action == EGHAction::Dash;
+    const auto& Skills = StateActor->GetSkillCatalog();
+    if (bSkill ? !Skills.Find(DefinitionId) : (DefinitionId && !Catalog.Find(DefinitionId))) return 0;
     const auto* Inventory = GetOwner()->FindComponentByClass<UGHInventoryComponent>();
     const int32 NextId = Sent.Id + 1;
     // 不复用上一条请求中的目标、目录或按压编号。动作在库存未同步时仍可发送。
@@ -52,7 +62,7 @@ int32 UGHJourney::SendIntent(EGHAction Action, int32 DefinitionId, int32 PressId
     Sent.Action = Action;
     Sent.PriceVersion = GH::Journey::QuoteVersion(Action,GetWorld());
     Sent.DefinitionId = DefinitionId;
-    Sent.CatalogVersion = DefinitionId ? Catalog.Version : 0;
+    Sent.CatalogVersion = bSkill ? Skills.Version : (DefinitionId ? Catalog.Version : 0);
     Sent.Journal = Journal.Revision;
     Sent.OrderId = Journal.OrderId;
     Sent.OrderStage = Journal.Order;
@@ -76,10 +86,10 @@ int32 UGHJourney::SendIntent(EGHAction Action, int32 DefinitionId, int32 PressId
             ChargeTarget.Reset();
             ChargeEncounter = ChargeLife = 0;
         }
-        if (Action == EGHAction::Guard || Action == EGHAction::MultiHit)
+        if (Action == EGHAction::Dash || Action == EGHAction::Guard || Action == EGHAction::MultiHit)
         {
             Sent.Fighter = Pawn;
-            Sent.TrainingTarget = Sent.Encounter ? Journal.Camp->Beast.Get() : nullptr;
+            if (Action != EGHAction::Dash && Sent.Encounter) Sent.TrainingTarget = Journal.Camp->Beast.Get();
             Sent.Life = Pawn->Actions().Life();
         }
         if (Action == EGHAction::Charge)
@@ -100,7 +110,7 @@ int32 UGHJourney::SendIntent(EGHAction Action, int32 DefinitionId, int32 PressId
         }
         if (Action == EGHAction::ReleaseCharge || Action == EGHAction::CancelCharge)
             Sent.ChargeId = PressId ? PressId : ChargeRequest;
-        Pawn->Actions().Predict(Action, Sent.Id, Sent.ChargeId);
+        Pawn->Actions().Predict(Action, Sent.Id, Sent.ChargeId, Action == EGHAction::Dash ? DefinitionId : 0);
     }
     ServerAct(Sent);
     return Sent.Id;

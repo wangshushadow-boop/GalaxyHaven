@@ -19,6 +19,13 @@ namespace
     {
         using namespace GH::Journey;
         using A = EGHAction;
+        if (Intent.Action == A::Learn || Intent.Action == A::Dash)
+        {
+            const auto& Skills = State.GetSkillCatalog();
+            if (Intent.DefinitionId <= 0) return EGHResult::Invalid;
+            if (!Skills.Version || Intent.CatalogVersion != Skills.Version) return EGHResult::Stale;
+            return Skills.Find(Intent.DefinitionId) ? EGHResult::Success : EGHResult::Invalid;
+        }
         const int32 Fixed = DefaultId(Intent.Action);
         if (!Fixed && Intent.Action != A::Trade && Intent.Action != A::StartRecipe &&
             Intent.Action != A::CraftRecipe)
@@ -91,7 +98,7 @@ EGHResult FGHJourneyService::Commit(UGHJourney& Session, UGHInventoryComponent& 
     const bool bStart = Action == A::Start || Action == A::StartRecipe;
 
     // 学习只修改日志和 GAS。成功授予后不再有可能失败的库存写入。
-    if (Action == A::Learn && (Change.Bag.IsSet() || !Player.LearnDash())) return EGHResult::Blocked;
+    if (Action == A::Learn && (Change.Bag.IsSet() || !Player.LearnDash(Intent.DefinitionId))) return EGHResult::Blocked;
     if (const auto* Floor = Change.Floor)
     {
         auto* Mill = World->SpawnActor<AGHFieldStation>(Floor->Floor.GetLocation(), Floor->Floor.Rotator());

@@ -523,6 +523,22 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 
 使用仓库默认配置运行 `python Tests/verify_journey.py Server Catalog CatalogReject CatalogLateJoin JourneyIsolation`。脚本仅给目录联机用例的专服加 `-GHJourneyCatalogTest`，从 [测试数据](Tests/JourneyCatalog.txt) 追加上述两项。客户端不需要安装测试数据。普通专服仍提供六项默认内容。
 
+#### 增加同类技能和效果
+
+在 [DefaultGame.ini](Config/DefaultGame.ini) 的 `[/Script/GalaxyHavenGameplay.GHSkillSettings]` 段追加以下三行并重启专服。按 **J** 在营地学习轻步，站在地面时可从面板施放。**L** 仍绑定默认疾步（3001）。
+
+```ini
+.Entries=Effect|4091|StaminaCost|15
+.Entries=Effect|4092|Cooldown|3000
+.Entries=Skill|3091|On|Dash|轻步|7|4091|4092|200|1200
+```
+
+- 轻步的学习费用为 7 星币。技能行最后四项依次为体力消耗效果 ID、冷却效果 ID、动作时长（毫秒）和速度（厘米/秒）。本例每次消耗 15 体力，冷却 3 秒，以 1200 厘米/秒移动 200 毫秒。技能可共用效果定义，学习和冷却按技能 ID 分开计算。
+- 保留 3001 这一行，可用 `Off` 停用。技能和效果的正整数 ID 不能重复。技能 ID 最大为 16777216，保证 GAS 冷却效果使用的浮点等级能精确表示编号。整个目录最多 192 行，含至多 64 项技能。当前只支持 `Dash` 行为、`StaminaCost` 和 `Cooldown` 两种效果。专服拒绝错误类型、引用或越界数值，日志会标明错误行和字段。
+- 默认配置引用 F10 中的 `Journey.LearnPrice`、`Dash.Cost`、`Dash.CooldownMs`、`Dash.DurationMs` 和 `Dash.SpeedCmS`。每项也可直接填写常量。专服下发数值和版本，调参只影响后续操作，已提交的消耗和冷却在动作打断后保留。
+
+使用仓库默认配置运行 `python Tests/verify_journey.py --quick SkillServer SkillVariant QuestTradeSkill MeleeCancel`。前两项仅给专服开启 `-GHSkillVariantTest`，从 [测试配置](Tests/SkillVariant.txt) 加载轻步和体力不足时无法施放的过载步。运行前请移除手动追加的同编号示例。
+
 ### 动作与训练兽
 
 动作规则参考 gamekit 的 Action 模块，由 GameTools 的 `GameTools::Action` 提供纯 C++20 接口。GalaxyHaven 中 P0 统一动作准入与打断，P1 管理时间窗口、输入缓存、客户端预测与服务端校正，P2 接入连击、蓄力、骑乘和训练兽 AI。技能消耗与冷却继续由 GAS 管理。

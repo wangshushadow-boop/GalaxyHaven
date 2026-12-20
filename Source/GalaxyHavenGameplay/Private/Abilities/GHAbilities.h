@@ -5,6 +5,11 @@
 #include "GameplayEffect.h"
 #include "GHAbilities.generated.h"
 
+namespace GH::Skills
+{
+    inline const FName DashRootMotion(TEXT("GHDash"));
+}
+
 // 当前生命和体力只通过能力组件修改。初始化、扣费和复制共用该属性集。
 UCLASS()
 class UGHVitals final : public UAttributeSet
@@ -49,6 +54,8 @@ class UGHDashAbility final : public UGameplayAbility
     GENERATED_BODY()
 public:
     UGHDashAbility();
+    virtual bool CheckCooldown(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,
+        FGameplayTagContainer* Tags = nullptr) const override;
     virtual bool CheckCost(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,
         FGameplayTagContainer* Tags = nullptr) const override;
     virtual void ApplyCost(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,

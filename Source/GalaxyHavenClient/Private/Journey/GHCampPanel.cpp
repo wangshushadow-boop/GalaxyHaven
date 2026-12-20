@@ -1,4 +1,5 @@
 #include "Planet/SGHPlanetView.h"
+#include "Abilities/GHSkillCatalog.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -32,17 +33,19 @@ namespace GH::Camp
         case EGHResult::Missing: return TEXT("缺少所需物品或技能");
         case EGHResult::Busy: return TEXT("请先完成并领取现有工单");
         case EGHResult::NotReady:
-            if (Command == A::Dash) return TEXT("请先在营地学习疾步");
+            if (Command == A::Dash) return TEXT("请先在营地学习此技能");
             if (Command == A::Collect) return TEXT("暂无已完成的工单");
             if (Command == A::Loot) return TEXT("暂无可领取的战利品");
             return TEXT("尚未满足条件");
         case EGHResult::Depleted: return TEXT("资源已采完，等待刷新");
         case EGHResult::Funds: return TEXT("星币不足");
         case EGHResult::Already:
+            if (Command == A::Learn) return TEXT("已学会此技能");
             if (Command == A::Hunt) return TEXT("训练兽已在场");
             if (Command == A::Remove) return TEXT("尚未穿戴勘探背包");
             return TEXT("已拥有或已领取");
-        case EGHResult::Cooldown: return TEXT("请等待冷却结束并恢复足够体力");
+        case EGHResult::Cooldown: return TEXT("请等待冷却或当前动作结束");
+        case EGHResult::Exhausted: return TEXT("体力不足");
         case EGHResult::NoTarget: return Command == A::Hunt ? TEXT("附近没有合适的空地") : TEXT("没有可攻击的目标");
         case EGHResult::NoFloor: return Command == A::Open ? TEXT("请移至平坦空地重新连接") : TEXT("请靠近空地基并确保能看到台面");
         case EGHResult::Blocked:
@@ -61,6 +64,12 @@ namespace GH::Camp
     {
         const auto* World = Journal.GetWorld();
         const auto V = [World](EGHParam Id){ return int32(Debug::Read(World,Id)); };
+        if (Command == A::Learn || Command == A::Dash)
+        {
+            const auto* Skill = Skills::Resolve(World, Id);
+            if (!Skill) return INVTEXT("技能目录已更新");
+            return FText::FromString((Command == A::Learn ? TEXT("学习") : TEXT("施放")) + Skill->Label);
+        }
         if (Id || Journey::DefaultId(Command))
         {
             const auto* Entry = Journey::ResolveDefinition(Command, Id, World);
@@ -83,8 +92,6 @@ namespace GH::Camp
         case A::TurnIn: return FText::Format(INVTEXT("交单  +{0} 星币"),
             Journal.State().Quest == EGHQuest::Available ? V(EGHParam::QuestReward) : Journal.State().QuestReward);
         case A::Loot: return INVTEXT("领取战利品");
-        case A::Learn: return FText::Format(INVTEXT("学习疾步  ·  {0} 星币"),V(EGHParam::LearnPrice));
-        case A::Dash: return INVTEXT("L   疾步");
         case A::Charge: return INVTEXT("蓄力");
         case A::ReleaseCharge: return INVTEXT("近战出手");
         case A::CancelCharge: return INVTEXT("取消蓄力");
@@ -113,13 +120,22 @@ namespace GH::Camp
         }
     }
 
-    static FText Vitals(const AGHPlanetCharacter& Character, bool bLearned, bool bCompact = false)
+    static FString SkillStatus(const AGHPlanetCharacter& Character, const FGHJournal& Journal, const FGHSkillDefinition& Skill)
     {
-        const auto Ms = bLearned ? Character.DashCooldownMs() : 0;
-        const FString Dash = !bLearned ? TEXT("未学") : Ms > 0 ? FString::Printf(TEXT("%.1f s"),Ms / 1000.) :
-            Character.Stamina() < Debug::Read(Character.GetWorld(),EGHParam::DashCost) ? TEXT("体力不足") : TEXT("就绪");
-        if (bCompact) return bLearned ? FText::FromString(TEXT("疾步 ") + Dash) : FText::GetEmpty();
-        return FText::FromString(FString::Printf(TEXT("生命 %d/%d    体力 %d/%d    疾步 %s"),
+        if (!Journal.KnowsSkill(Skill.Id)) return TEXT("未学");
+        const auto Ms = Character.DashCooldownMs(Skill.Id);
+        if (Ms > 0) return FString::Printf(TEXT("%.1f 秒"), Ms / 1000.);
+        return Character.Stamina() < Skill.Cost ? TEXT("体力不足") : TEXT("就绪");
+    }
+
+    static FText Vitals(const AGHPlanetCharacter& Character, const FGHJournal& Journal, bool bCompact = false)
+    {
+        FString Dash;
+        if (const auto* Skill = Skills::Resolve(Character.GetWorld(), Skills::DefaultDash))
+            if (!bCompact || Journal.KnowsSkill(Skill->Id))
+                Dash = Skill->Label + TEXT(" ") + SkillStatus(Character, Journal, *Skill);
+        if (bCompact) return FText::FromString(Dash);
+        return FText::FromString(FString::Printf(TEXT("生命 %d/%d    体力 %d/%d    %s"),
             Character.Health(),int32(Debug::Read(Character.GetWorld(),EGHParam::HealthLimit)),
             Character.Stamina(),int32(Debug::Read(Character.GetWorld(),EGHParam::StaminaLimit)),*Dash));
     }
@@ -227,6 +243,50 @@ namespace GH::Camp
         return FName(*FString::Printf(TEXT("CampDefinition%d"), Id));
     }
 
+    static FName SkillTag(A Command, int32 Id)
+    {
+        const TCHAR* Prefix = Command == A::Learn ? TEXT("CampLearn") : TEXT("CampDash");
+        return Id == Skills::DefaultDash ? FName(Prefix) : FName(*FString::Printf(TEXT("%s%d"), Prefix, Id));
+    }
+
+    static TSharedRef<SWidget> SkillRow(TWeakObjectPtr<UGHJourney> Owner, const FGHSkillDefinition& Skill, int32 Version)
+    {
+        auto Row = SNew(SHorizontalBox);
+        for (A Op : {A::Learn, A::Dash})
+        {
+            const auto Valid = [Owner, Version]
+            {
+                if (!Owner.IsValid() || Owner->LastRequest().Id > Owner->Last().Id) return false;
+                const auto* State = Owner->GetWorld()->GetGameState<AGHGalaxyGameState>();
+                return State && State->GetSkillCatalog().Version == Version;
+            };
+            Row->AddSlot().Padding(3, 2)
+            [
+                SNew(SButton).Tag(SkillTag(Op, Skill.Id)).IsFocusable(false).HAlign(HAlign_Center)
+                .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4, 3))
+                .ButtonColorAndOpacity(Ink).ForegroundColor(Light).IsEnabled_Lambda(Valid)
+                .Text_Lambda([Owner, Op, Skill]
+                {
+                    if (!Owner.IsValid()) return FText::GetEmpty();
+                    if (Op == A::Learn)
+                        return FText::FromString(FString::Printf(TEXT("%s%s\n%d 星币"),
+                            Owner->State().KnowsSkill(Skill.Id) ? TEXT("已学") : TEXT("学习"), *Skill.Label, Skill.LearnPrice));
+                    const auto* PC = Cast<APlayerController>(Owner->GetOwner());
+                    const auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
+                    const FString Status = Pawn ? SkillStatus(*Pawn, Owner->State(), Skill) : FString();
+                    return FText::FromString(FString::Printf(TEXT("%s施放  %s\n%d 体力  冷却 %g 秒"),
+                        Skill.Id == Skills::DefaultDash ? TEXT("L  ") : TEXT(""), *Status, Skill.Cost, Skill.CooldownMs / 1000.));
+                })
+                .OnClicked_Lambda([Owner, Op, Id = Skill.Id, Valid]
+                {
+                    if (Valid()) Owner->SendSkill(Op, Id);
+                    return FReply::Handled();
+                })
+            ];
+        }
+        return Row;
+    }
+
     // 只在公开目录或当前报价版本变化时重建可见按钮。点击不接受尚未显示的新报价。
     class SCampEntries final : public SCompoundWidget
     {
@@ -253,8 +313,9 @@ namespace GH::Camp
         {
             const auto* World = Journal.IsValid() ? Journal->GetWorld() : nullptr;
             const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-            const int32 Current = Game ? Game->GetJourneyCatalog().Version : 0;
-            const int64 CurrentQuote = Journey::QuoteVersion(Command, World);
+            const bool bSkills = Command == A::Learn;
+            const int32 Current = !Game ? 0 : bSkills ? Game->GetSkillCatalog().Version : Game->GetJourneyCatalog().Version;
+            const int64 CurrentQuote = bSkills ? 0 : Journey::QuoteVersion(Command, World);
             if (Current == Version && CurrentQuote == Quote) return;
             Version = Current;
             Quote = CurrentQuote;
@@ -264,6 +325,15 @@ namespace GH::Camp
                 return;
             }
             auto List = SNew(SScrollBox);
+            if (bSkills)
+            {
+                for (const auto& Skill : Game->GetSkillCatalog().Entries)
+                    List->AddSlot()[SkillRow(Journal, Skill, Version)];
+                if (Game->GetSkillCatalog().Entries.IsEmpty())
+                    List->AddSlot()[SNew(STextBlock).ColorAndOpacity(Muted).Text(INVTEXT("暂无可用技能"))];
+                ChildSlot[List];
+                return;
+            }
             TSharedPtr<SHorizontalBox> Row;
             int32 Count = 0;
             const bool Trade = Command == A::Trade;
@@ -307,9 +377,9 @@ namespace GH::Camp
     };
 
 #if WITH_DEV_AUTOMATION_TESTS
-    bool ClickDefinition(const TSharedRef<SWidget>& Root, int32 Id)
+    static bool ClickButton(const TSharedRef<SWidget>& Root, FName Tag)
     {
-        if (Root->GetTag() == DefinitionTag(Id) && Root->GetType() == TEXT("SButton"))
+        if (Root->GetTag() == Tag && Root->GetType() == TEXT("SButton"))
         {
             if (!Root->IsEnabled()) return false;
             StaticCastSharedRef<SButton>(Root)->SimulateClick();
@@ -317,8 +387,18 @@ namespace GH::Camp
         }
         auto* Children = Root->GetChildren();
         for (int32 I = 0; I < Children->Num(); ++I)
-            if (ClickDefinition(Children->GetChildAt(I), Id)) return true;
+            if (ClickButton(Children->GetChildAt(I), Tag)) return true;
         return false;
+    }
+
+    bool ClickDefinition(const TSharedRef<SWidget>& Root, int32 Id)
+    {
+        return ClickButton(Root, DefinitionTag(Id));
+    }
+
+    bool ClickSkill(const TSharedRef<SWidget>& Root, A Op, int32 Id)
+    {
+        return ClickButton(Root, SkillTag(Op, Id));
     }
 #endif
 }
@@ -347,7 +427,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                 .ShadowColorAndOpacity(Ink).ShadowOffset(FVector2D(1,1)).Font(FCoreStyle::GetDefaultFontStyle("Bold",11))
                 .Text_Lambda([this,Journal]{
                     return Walker.IsValid() && Journal.IsValid() ?
-                        GH::Camp::Vitals(*Walker.Get(),Journal->State().bLearned,true) : FText::GetEmpty();
+                        GH::Camp::Vitals(*Walker.Get(),Journal->State(),true) : FText::GetEmpty();
                 })
             ]
         ]
@@ -369,7 +449,11 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                     IsValid(State.Camp) ? TEXT("H  骑乘") : TEXT("连接营地后可召唤独轮车");
                 if (IsValid(Beast))
                 {
-                    if (!Bow) Hint += TEXT("    L  疾步");
+                    if (!Bow)
+                    {
+                        if (const auto* Skill = GH::Skills::Resolve(Walker->GetWorld(), GH::Skills::DefaultDash))
+                            Hint += TEXT("    L  ") + Skill->Label;
+                    }
                     else if (BowTarget.Get() == Beast) Hint += TEXT("    已瞄准训练兽");
                     const TCHAR* Tell = Beast->Phase() == EGHBeastPhase::Windup ?
                         (Riding ? TEXT("    即将反击！") : TEXT("    即将反击！按 Ctrl 翻滚")) :
@@ -483,14 +567,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
 
     auto Shop = SNew(SVerticalBox)
         + SVerticalBox::Slot().AutoHeight()[SNew(SCampEntries, Journal, A::Trade)]
-        + SVerticalBox::Slot().VAlign(VAlign_Center)
-        [Line([Journal]
-        {
-            const auto* World = Journal.IsValid() ? Journal->GetWorld() : nullptr;
-            return FText::FromString(FString::Printf(TEXT("疾步消耗 %d 体力    ·    冷却 %g 秒"),
-                int32(GH::Debug::Read(World,EGHParam::DashCost)), GH::Debug::Read(World,EGHParam::DashCooldownMs) / 1000.));
-        },Muted)]
-        + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Learn,A::Dash})];
+        + SVerticalBox::Slot()[SNew(SCampEntries, Journal, A::Learn)];
 
     return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor(Ink.CopyWithNewOpacity(.52f)).Padding(16).Cursor(EMouseCursor::Default)
@@ -550,7 +627,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                             [
                                 Line([this,Journal]{
                                     return Walker.IsValid() && Journal.IsValid() ?
-                                        Vitals(*Walker.Get(),Journal->State().bLearned) : FText::GetEmpty();
+                                        Vitals(*Walker.Get(),Journal->State()) : FText::GetEmpty();
                                 })
                             ]
                         ]

@@ -9,8 +9,10 @@
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/RootMotionSource.h"
 #include "Journey/GHJourney.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
 #include "Misc/ScopeExit.h"
 #include "TimerManager.h"
 #include "Planet/GHHomeScene.h"
@@ -294,23 +296,60 @@ bool FGHTrainingTest::RunTest(const FString&)
     TestTrue(TEXT("受击后进入预警"), Until(Phase::Windup));
     Advance(7);
     TestTrue(TEXT("预警阶段不提前结算"), Beast->Phase() == Phase::Windup && Walker->Health() == 100);
+    TestTrue(TEXT("未知编号不授予也不回退到默认技能"), !Walker->LearnDash(0) && !Walker->TryDash(0) &&
+        !Walker->KnowsDash(0) && Walker->Stamina() == 100);
     TestTrue(TEXT("未学拒绝，学习只授予一次"), !Walker->TryDash() && Walker->LearnDash() &&
         !Walker->LearnDash() && Walker->KnowsDash());
     Player->UnPossess();
     Player->Possess(Walker);
     Walker->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
     TestTrue(TEXT("重绑不丢能力或重复扣费"), Walker->KnowsDash() && Walker->TryDash() &&
+        Frame.SkillId == GH::Skills::DefaultDash && Frame.DurationMs == 250 &&
         Walker->Stamina() == 75 && Walker->DashCooldownMs() > 0 && !Walker->TryDash() && Walker->Stamina() == 75);
     TestTrue(TEXT("疾步期间免伤但计入一次出招"), Until(Phase::Strike) && Beast->Counterattacks() == 1 &&
         Walker->Health() == 100);
-    Walker->Actions().Clear();
+    const bool bVariants = FParse::Param(FCommandLine::Get(), TEXT("GHSkillVariantTest"));
+    constexpr int32 Quick = 3091, Overload = 3092;
+    if (bVariants)
+    {
+        TestTrue(TEXT("同类技能分别授予，已学技能不能重复授予"), !Walker->KnowsDash(Quick) &&
+            Walker->LearnDash(Quick) && Walker->KnowsDash(Quick) && !Walker->LearnDash(Quick) &&
+            Walker->LearnDash(Overload) && Walker->KnowsDash());
+        TestTrue(TEXT("疾步动作未结束时禁止另一技能插入且不扣费"), !Walker->TryDash(Quick) &&
+            Walker->Stamina() == 75 && !Walker->DashCooldownMs(Quick) && Frame.SkillId == GH::Skills::DefaultDash);
+    }
+    Moves.Clear();
+    bool bExhausted = false;
+    if (bVariants)
+    {
+        if (!TestTrue(TEXT("技能测试预先进入蓄力"), PressFor(81,800) && Moves.Current() == M::Charge)) return false;
+        TestTrue(TEXT("资源不足不打断蓄力、不收费、不触发冷却"), !Walker->TryDash(Overload,&bExhausted) &&
+            bExhausted && Moves.Current() == M::Charge && Walker->Stamina() == 75 && !Walker->DashCooldownMs(Overload));
+        if (!TestTrue(TEXT("轻步可在疾步冷却中打断蓄力，迟到松手无效"), Walker->TryDash(Quick,&bExhausted) &&
+            !bExhausted && Frame.Motion == M::Dash && Frame.SkillId == Quick && Frame.DurationMs == 200 &&
+            !Frame.PressId && !Release(81) && Walker->Stamina() == 60)) return false;
+        TestTrue(TEXT("两个已提交的冷却独立，未提交的技能无冷却"),
+            FMath::Abs(Walker->DashCooldownMs() - 2000) <= 1 && FMath::Abs(Walker->DashCooldownMs(Quick) - 3000) <= 1 &&
+            !Walker->DashCooldownMs(Overload));
+        // 整段测试不推进世界，刚施放的根运动仍在添加队列中。
+        const auto& Sources = Movement->CurrentRootMotion.PendingAddRootMotionSources;
+        if (!TestTrue(TEXT("轻步创建恒力根运动"), !Sources.IsEmpty() && Sources.Last().IsValid() &&
+            Sources.Last()->GetScriptStruct() == FRootMotionSource_ConstantForce::StaticStruct())) return false;
+        const auto Dash = StaticCastSharedPtr<FRootMotionSource_ConstantForce>(Sources.Last());
+        TestTrue(TEXT("轻步位移使用本次配置速度和动作时长"), FMath::IsNearlyEqual(Dash->Force.Size(),1200.) &&
+            FMath::IsNearlyEqual(Dash->Duration,Frame.DurationMs / 1000.f));
+        Moves.Clear();
+        TestTrue(TEXT("打断移除根运动，不返还消耗或重置冷却，再次施放不重复扣费"),
+            Dash->Status.HasFlag(ERootMotionSourceStatusFlags::MarkedForRemoval) && !Frame.SkillId &&
+            !Walker->TryDash(Quick,&bExhausted) && !bExhausted && Walker->Stamina() == 60 && Walker->DashCooldownMs(Quick) > 0);
+    }
     auto* System = Walker->GetAbilitySystemComponent();
     FGameplayEffectQuery Cooldown;
     Cooldown.EffectDefinition = UGHDashCooldown::StaticClass();
     System->RemoveActiveEffects(Cooldown);
     System->SetNumericAttributeBase(UGHVitals::GetStaminaAttribute(), 24);
-    TestTrue(TEXT("差一个体力时既不扣费也不触发冷却"), !Walker->TryDash() && Walker->Stamina() == 24 &&
-        Walker->DashCooldownMs() == 0);
+    TestTrue(TEXT("差一个体力时既不扣费也不触发冷却"), !Walker->TryDash(GH::Skills::DefaultDash,&bExhausted) &&
+        bExhausted && Walker->Stamina() == 24 && Walker->DashCooldownMs() == 0);
     TestTrue(TEXT("出招后进入硬直并再次预警"), Until(Phase::Recover) && Until(Phase::Windup));
     auto& Step = CastChecked<UGHPlanetMovement>(Walker->GetCharacterMovement())->Step;
     Step.Start(EGHTraversal::Roll, FGHMoveRules{});

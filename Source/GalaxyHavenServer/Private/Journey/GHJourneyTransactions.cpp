@@ -185,7 +185,7 @@ namespace GH::Journey::Server
         case ERoute::Production: return PlanProduction(C, Change);
         case ERoute::Equipment: return PlanEquipment(C, Change.Bag.GetValue());
         case ERoute::Progress: return PlanProgress(C, Change);
-        case ERoute::Learning: return Learn(Change.Next, World);
+        case ERoute::Learning: return Learn(Change.Next, Intent.DefinitionId, World);
         case ERoute::Trade: return Exchange(Intent.DefinitionId, Change.Bag.GetValue(), Change.Next.Balance, World);
         default: return R::Invalid;
         }

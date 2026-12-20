@@ -24,7 +24,7 @@ UENUM()
 enum class EGHResult : uint8
 {
     Success, Invalid, Stale, TooFar, NoRoom, Missing, Busy, NotReady, Depleted, Funds,
-    Already, Cooldown, NoTarget, NoFloor, Blocked
+    Already, Cooldown, NoTarget, NoFloor, Blocked, Exhausted
 };
 
 UENUM()
@@ -104,7 +104,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHJournal
     UPROPERTY() double EndTime = 0;
     UPROPERTY() int32 PendingLoot = 0;
     UPROPERTY() int32 LootMetal = 0;
-    UPROPERTY() bool bLearned = false;
+    UPROPERTY() TArray<int32> LearnedSkills;
+    bool KnowsSkill(int32 Id) const { return LearnedSkills.Contains(Id); }
     UPROPERTY() TObjectPtr<AGHFieldStation> Camp;
     UPROPERTY() TObjectPtr<AGHFieldStation> Mill;
 };
@@ -167,6 +168,7 @@ public:
     const FGHReceipt& Last() const { return Reply; }
     int32 Send(EGHAction Action, int32 PressId = 0, AGHBeast* Target = nullptr);
     int32 SendDefinition(EGHAction Action, int32 DefinitionId);
+    int32 SendSkill(EGHAction Action, int32 SkillId);
     const FGHJourneyRequest& LastRequest() const { return Sent; }
     UFUNCTION(Server, Reliable) void ServerAct(FGHJourneyRequest Request);
     static FGHJourneyAuthority Authority;
