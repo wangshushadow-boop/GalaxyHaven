@@ -32,15 +32,15 @@ GH_PARAM(GuardCost, TEXT("Combat.Guard.StaminaCost"), TEXT("格挡体力"), TEXT
 GH_PARAM(GuardReductionBp, TEXT("Combat.Guard.ReductionBp"), TEXT("格挡减免"), TEXT("Combat"), TEXT("基点"), 5000, 0, 10000, 1, true, TEXT("下一招"))
 GH_PARAM(InitialPoise, TEXT("Combat.Guard.InitialPoise"), TEXT("初始韧性"), TEXT("Combat"), TEXT("点"), 6, 0, 10000, 1, true, TEXT("下一招"))
 GH_PARAM(PoiseDamage, TEXT("Combat.Guard.PoiseDamage"), TEXT("削韧"), TEXT("Combat"), TEXT("点"), 6, 0, 10000, 1, true, TEXT("下一招"))
-GH_PARAM(CounterPower, TEXT("Combat.CounterPower"), TEXT("训练兽反击力"), TEXT("Combat"), TEXT("点"), 12, 0, 10000, 1, true, TEXT("下一招"))
+GH_PARAM(CounterPower, TEXT("Combat.CounterPower"), TEXT("训练兽反击力"), TEXT("Combat"), TEXT("点"), GH_CSV, 0, 10000, 1, true, TEXT("下一招"))
 GH_PARAM(ArmorDefense, TEXT("Combat.ArmorDefense"), TEXT("护甲防御"), TEXT("Combat"), TEXT("点"), 2, 0, 100, 1, true, TEXT("下一招"))
 
 GH_PARAM(TrainingRangeCm, TEXT("Combat.TrainingRangeCm"), TEXT("训练兽互动距离"), TEXT("Combat"), TEXT("cm"), 1500, 1, 10000, 1, false, TEXT("下次判距"))
 
-GH_PARAM(DashCost, TEXT("Dash.Cost"), TEXT("疾步消耗"), TEXT("Dash"), TEXT("点"), 25, 0, 10000, 1, true, TEXT("下次疾步"))
-GH_PARAM(DashCooldownMs, TEXT("Dash.CooldownMs"), TEXT("疾步冷却"), TEXT("Dash"), TEXT("ms"), 2000, 1, 60000, 1, true, TEXT("下次疾步"))
-GH_PARAM(DashDurationMs, TEXT("Dash.DurationMs"), TEXT("疾步时长"), TEXT("Dash"), TEXT("ms"), 250, 1, 5000, 1, true, TEXT("下次疾步"))
-GH_PARAM(DashSpeed, TEXT("Dash.SpeedCmS"), TEXT("疾步速度"), TEXT("Dash"), TEXT("cm/s"), 1600, 1, 10000, 1, false, TEXT("下次疾步"))
+GH_PARAM(DashCost, TEXT("Dash.Cost"), TEXT("疾步消耗"), TEXT("Dash"), TEXT("点"), GH_CSV, 0, 10000, 1, true, TEXT("下次疾步"))
+GH_PARAM(DashCooldownMs, TEXT("Dash.CooldownMs"), TEXT("疾步冷却"), TEXT("Dash"), TEXT("ms"), GH_CSV, 1, 60000, 1, true, TEXT("下次疾步"))
+GH_PARAM(DashDurationMs, TEXT("Dash.DurationMs"), TEXT("疾步时长"), TEXT("Dash"), TEXT("ms"), GH_CSV, 1, 5000, 1, true, TEXT("下次疾步"))
+GH_PARAM(DashSpeed, TEXT("Dash.SpeedCmS"), TEXT("疾步速度"), TEXT("Dash"), TEXT("cm/s"), GH_CSV, 1, 10000, 1, false, TEXT("下次疾步"))
 
 GH_PARAM(RecoveryStartMs, TEXT("Vitals.RecoveryStartMs"), TEXT("体力恢复延时"), TEXT("Vitals"), TEXT("ms"), 2000, 0, 60000, 1, true, TEXT("下次恢复"))
 GH_PARAM(RecoveryStepMs, TEXT("Vitals.RecoveryStepMs"), TEXT("体力恢复间隔"), TEXT("Vitals"), TEXT("ms"), 1000, 50, 60000, 1, true, TEXT("下次恢复"))

@@ -13,6 +13,15 @@ bool FGHDebugContractTest::RunTest(const FString&)
     if (TestNotNull(TEXT("每个调试世界有独立数据"), Store))
     {
         FGHDebugBatch Batch;
+        for (const auto& D : GH::Debug::Definitions())
+        {
+            if (!D.Business()) continue;
+            const double Base = GH::Debug::Read(nullptr, D.Id);
+            TestTrue(D.Key, Store->Baseline(D.Id) == Base && Store->Get(D.Id) == Base &&
+                !GH::Debug::Persistent(D.Id) && !D.Local());
+            Store->SetBaseline(D.Id, Base + 1.);
+            TestEqual(TEXT("场景不得覆盖业务基线"), Store->Baseline(D.Id), Base);
+        }
         Batch.Changes = {{P::BaseFov,100}};
         Batch.Base = Store->Revision(P::BaseFov);
         TestTrue(TEXT("本机视野"),Store->Apply(Batch,true).Ok());

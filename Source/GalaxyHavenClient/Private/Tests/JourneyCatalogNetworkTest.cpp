@@ -1,6 +1,7 @@
 #include "Journey/GHJourneyPlans.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Debug/GHDebug.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "EngineUtils.h"
@@ -153,11 +154,12 @@ namespace GH::CatalogTests
                     return Fail(TEXT("没有收到服务端独有的商品和配方"));
                 if (!bReject)
                 {
-                    // 无调试权限且客户端没有服务器的默认调参文件，仍必须看到相同的价格和产量。
+                    // 专服测试 INI 故意保留冲突的旧键。无调试权限的客户端仍应看到 CSV 基线。
                     const auto MetalPrice = Journey::Price(Journey::DefaultId(A::BuyMetal), World);
                     const auto* Basic = Catalog.Find(Journey::DefaultId(A::Start));
-                    if (!MetalPrice || MetalPrice->Coins != -19 || !Basic || Basic->Quantity.Get(World) != 3)
-                        return Fail(TEXT("面板预览未使用专服的初始调参值"));
+                    if (!MetalPrice || MetalPrice->Coins != -GH::Debug::Read(nullptr, EGHParam::BuyMetalPrice) ||
+                        !Basic || Basic->Quantity.Get(World) != GH::Debug::Read(nullptr, EGHParam::OrderPlanks))
+                        return Fail(TEXT("旧 INI 覆盖了 CSV 业务基线"));
                 }
                 InitialWood = Bag.Quantity(Wood);
                 return Wait(Session->Send(A::Open));

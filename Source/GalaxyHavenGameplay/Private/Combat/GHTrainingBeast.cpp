@@ -45,7 +45,6 @@ AGHTrainingBeast::FOnAppeared AGHTrainingBeast::Appeared;
 
 AGHTrainingBeast::AGHTrainingBeast()
 {
-    HitPoints = MaxHealth;
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.bStartWithTickEnabled = false;
     PrimaryActorTick.TickInterval = .1f;
@@ -357,7 +356,7 @@ void AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast)
     const auto* Wild = Cast<AGHWildBeast>(&Beast);
     const auto* Monster = Training && !Training->Warning ? Training->Definition() : nullptr;
     const int32 Power = Wild ? Wild->BitePower() : Monster ? Monster->Power : Rules.CounterPower;
-    const int32 GearDefense = bPractice && Rules.ArmorDefense >= 0 ? Rules.ArmorDefense : UGHTrainingRules::BaseArmorDefense;
+    const int32 GearDefense = bPractice && Rules.ArmorDefense >= 0 ? Rules.ArmorDefense : GH::Defaults::ArmorDefense;
     const bool bArmor = (Hands().Worn() & (1u << 1)) != 0;
     const Modifier Gear[]{{ModifierKind::Flat, bArmor ? GearDefense : 0}};
     const auto Armor = evaluate(0, Gear, 0, 100);

@@ -2,6 +2,7 @@
 
 #if WITH_EDITOR
 #include "Data/GHDataTables.h"
+#include "Data/GHBusinessDefaults.h"
 #include "HAL/FileManager.h"
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
@@ -12,6 +13,7 @@ namespace GH::Data
     static FString ReadSources(FCandidates& Tables)
     {
         FRegistry Registry;
+        RegisterBusiness(Registry);
         RegisterItems(Registry);
         RegisterJourney(Registry);
         RegisterProgression(Registry);

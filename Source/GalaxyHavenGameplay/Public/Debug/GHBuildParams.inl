@@ -24,7 +24,7 @@ GH_PARAM(BlueprintMaxParts, TEXT("Building.BlueprintMaxParts"), TEXT("蓝图件�
 GH_PARAM(BlueprintMaxRoots, TEXT("Building.BlueprintMaxRoots"), TEXT("蓝图地基上限"), TEXT("Placement"), TEXT("块"), 4, 1, 4, 1, true, TEXT("下次选位"))
 GH_PARAM(BlueprintRefresh, TEXT("Building.BlueprintRefresh"), TEXT("蓝图复查间隔"), TEXT("BuildInput"), TEXT("s"), 0.08, 0.01, 0.5, 0.01, false, TEXT("本机"))
 GH_PARAM(BlueprintRounds, TEXT("Building.BlueprintRounds"), TEXT("分载对照轮数（0 关闭）"), TEXT("Placement"), TEXT("轮"), 0, 0, 64, 1, true, TEXT("下次选位"))
-GH_PARAM(StoneWallCost, TEXT("Building.StoneWallCost"), TEXT("改建石墙用石"), TEXT("Placement"), TEXT("份"), 1, 1, 100, 1, true, TEXT("下次选位"))
+GH_PARAM(StoneWallCost, TEXT("Building.StoneWallCost"), TEXT("改建石墙用石"), TEXT("Placement"), TEXT("份"), GH_CSV, 1, 100, 1, true, TEXT("下次选位"))
 GH_PARAM(ShellRadiusCm, TEXT("Building.ShellRadiusCm"), TEXT("积木炮击半径"), TEXT("Placement"), TEXT("cm"), 80, 0, 200, 1, true, TEXT("下次选位"))
 GH_PARAM(ShellDamage, TEXT("Building.ShellDamage"), TEXT("积木炮击威力"), TEXT("Placement"), TEXT("点"), 50, 1, 1000, 1, true, TEXT("下次选位"))
 GH_PARAM(ShellInterval, TEXT("Building.ShellInterval"), TEXT("积木炮击间隔"), TEXT("Placement"), TEXT("s"), 0.5, 0.02, 10, 0.01, false, TEXT("下次选位"))

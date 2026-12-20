@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Settings/GHRuleDefaults.h"
 #include "GHTrainingRules.generated.h"
 
 USTRUCT()
@@ -8,13 +9,13 @@ struct FGHGuardRules
 {
     GENERATED_BODY()
 
-    UPROPERTY() int32 DurationMs = 600;
-    UPROPERTY() int32 ParryMs = 100;
-    UPROPERTY() double HalfAngle = 60.;
-    UPROPERTY() int32 StaminaCost = 10;
-    UPROPERTY() int32 ReductionBp = 5000;
-    UPROPERTY() int32 InitialPoise = 6;
-    UPROPERTY() int32 PoiseDamage = 6;
+    UPROPERTY() int32 DurationMs = GH::Defaults::GuardDurationMs;
+    UPROPERTY() int32 ParryMs = GH::Defaults::ParryMs;
+    UPROPERTY() double HalfAngle = GH::Defaults::GuardHalfAngle;
+    UPROPERTY() int32 StaminaCost = GH::Defaults::GuardCost;
+    UPROPERTY() int32 ReductionBp = GH::Defaults::GuardReductionBp;
+    UPROPERTY() int32 InitialPoise = GH::Defaults::InitialPoise;
+    UPROPERTY() int32 PoiseDamage = GH::Defaults::PoiseDamage;
 
     bool Valid() const;
     bool Covers(FVector Up, FVector Forward, FVector Incoming) const;
@@ -25,11 +26,11 @@ struct FGHMultiHitRules
 {
     GENERATED_BODY()
 
-    UPROPERTY() int32 DurationMs = 300;
-    UPROPERTY() int32 EvadeFromMs = 180;
-    UPROPERTY() FIntPoint First = FIntPoint(100, 160);
-    UPROPERTY() FIntPoint Second = FIntPoint(240, 280);
-    UPROPERTY() int32 Power = 20;
+    UPROPERTY() int32 DurationMs = GH::Defaults::MultiHitDurationMs;
+    UPROPERTY() int32 EvadeFromMs = GH::Defaults::MultiHitEvadeMs;
+    UPROPERTY() FIntPoint First = FIntPoint(GH::Defaults::FirstStartMs, GH::Defaults::FirstEndMs);
+    UPROPERTY() FIntPoint Second = FIntPoint(GH::Defaults::SecondStartMs, GH::Defaults::SecondEndMs);
+    UPROPERTY() int32 Power = GH::Defaults::Power;
 
     bool Valid() const;
 };
@@ -40,17 +41,14 @@ class GALAXYHAVENGAMEPLAY_API UGHTrainingRules : public UObject
 {
     GENERATED_BODY()
 public:
-    static constexpr int32 BaseCounterPower = 12;
-    static constexpr int32 BaseArmorDefense = 2;
-    UPROPERTY(Config) int32 CounterPower = BaseCounterPower;
-    UPROPERTY(Config) int32 ArmorDefense = BaseArmorDefense;
+    UPROPERTY(Config) int32 ArmorDefense = GH::Defaults::ArmorDefense;
     UPROPERTY(Config) FGHGuardRules Guard;
     UPROPERTY(Config) FGHMultiHitRules MultiHit;
 
     static bool PracticeEnabled();
 };
 
-// 先复制当前练习服基线，再应用本世界的调试覆盖。进行中的动作独占这份快照。
+// 动作启动时复制当前世界生效值，反击力在预警时按怪物定义锁定。
 struct FGHTrainingSnapshot
 {
     FGHGuardRules Guard;

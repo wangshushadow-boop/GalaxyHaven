@@ -62,8 +62,6 @@ struct FGHBeastTask : public FStateTreeTaskBase
 
     UPROPERTY(EditAnywhere, Category = "AI")
     EGHBeastPhase Phase = EGHBeastPhase::Idle;
-    UPROPERTY(EditAnywhere, Category = "AI", meta = (ClampMin = "0", Units = "s"))
-    float Duration = 0.f;
 };
 
 UENUM()

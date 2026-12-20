@@ -55,6 +55,12 @@ namespace GH::Debug
     {
         return FString::Printf(TEXT("%.10g"),Value);
     }
+
+    static const TCHAR* SourceLabel(const FDef& D)
+    {
+        if (D.Business()) return TEXT("业务 CSV");
+        return Persistent(D.Id) ? TEXT("项目设置") : TEXT("仅本局");
+    }
 }
 
 void SGHDebugPanel::Construct(const FArguments&, UGHDebugComponent* Service, const FString& InstanceName,
@@ -87,7 +93,7 @@ void SGHDebugPanel::Construct(const FArguments&, UGHDebugComponent* Service, con
                 10, FLinearColor::White) ]
         ];
     }
-    Message = TEXT("参数自动生效。首端可将已确认的改动保存为项目默认值。");
+    Message = TEXT("调参自动生效。首端可保存项目设置。业务 CSV 的修改仅在本局生效。");
     Parameters =
         SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor(FLinearColor(.018f,.027f,.042f)).Padding(13)
@@ -98,7 +104,7 @@ void SGHDebugPanel::Construct(const FArguments&, UGHDebugComponent* Service, con
                 SNew(SHorizontalBox)
                 + SHorizontalBox::Slot().FillWidth(1)
                 [
-                    SNew(SEditableTextBox).HintText(INVTEXT("搜索中文名、稳定键、分类或生效时机"))
+                    SNew(SEditableTextBox).HintText(INVTEXT("搜索中文名、稳定键、分类、来源或生效时机"))
                     .Text(FText::FromString(Search))
                     .OnTextChanged_Lambda([this](const FText& Text){
                         Search = Text.ToString();
@@ -124,7 +130,7 @@ void SGHDebugPanel::Construct(const FArguments&, UGHDebugComponent* Service, con
                 + SHorizontalBox::Slot().AutoWidth().Padding(6,0,0,0)
                 [
                     SNew(SButton).Tag(TEXT("SaveConfig")).Text(INVTEXT("保存配置"))
-                    .ToolTipText(INVTEXT("首端将已确认的参数写入 Config/DefaultTuning.ini。网络模拟、帧率限制及命中回看仅本局有效。"))
+                    .ToolTipText(INVTEXT("首端将已确认的项目设置写入 Config/DefaultTuning.ini。\n业务 CSV、网络模拟、帧率限制及命中回看仅本局有效。"))
                     .ButtonColorAndOpacity(FLinearColor(.07f,.39f,.51f))
                     .IsEnabled_Lambda([this]{ return Component.IsValid() && Component->CanWrite() && !bSavePending; })
                     .OnClicked_Lambda([this]{ SaveConfig(); return FReply::Handled(); })
@@ -283,7 +289,8 @@ bool SGHDebugPanel::Matches(const GH::Debug::FDef& D) const
         !(Category==TEXT("★") && Favorites.Contains(D.Key)) &&
         !(Category==TEXT("最近修改") && Recent.Contains(D.Key))) return false;
     return Search.IsEmpty() || FString(D.Key).Contains(Search) || FString(D.Label).Contains(Search) ||
-        GH::Debug::GroupLabel(D.Domain).Contains(Search) || FString(D.Policy).Contains(Search);
+        GH::Debug::GroupLabel(D.Domain).Contains(Search) || FString(D.Policy).Contains(Search) ||
+        FString(GH::Debug::SourceLabel(D)).Contains(Search);
 }
 
 void SGHDebugPanel::RefreshRows()
@@ -331,11 +338,16 @@ TSharedRef<SWidget> SGHDebugPanel::MakeRow(EGHParam Id)
 {
     using namespace GH::Debug;
     const auto D = Def(Id);
-    const auto Tooltip = FString::Printf(TEXT("%s  ·  %s\n%s  %s – %s %s   步长 %s   代码默认 %s\n%s，%s"),
-        D.Key, D.Domain, D.Integer ? TEXT("整数") : TEXT("数值"), *Number(D.Min), *Number(D.Max), D.Unit,
-        *Number(D.Step), *Number(D.Default), D.Local() ? TEXT("本机") : TEXT("全服"), D.Policy);
     return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-        .BorderBackgroundColor(FLinearColor(.04f,.062f,.09f)).Padding(8,6).ToolTipText(FText::FromString(Tooltip))
+        .BorderBackgroundColor(FLinearColor(.04f,.062f,.09f)).Padding(8,6)
+        .ToolTipText_Lambda([this,D]
+        {
+            if (!Tuning.IsValid()) return FText::GetEmpty();
+            const auto* Origin = D.Business() ? TEXT("GameData/Tuning/Business.csv，调参仅本局有效") : SourceLabel(D);
+            return FText::FromString(FString::Printf(TEXT("%s  ·  %s\n%s  %s – %s %s   步长 %s\n%s   本局基线 %s\n%s，%s"),
+                D.Key, D.Domain, D.Integer ? TEXT("整数") : TEXT("数值"), *Number(D.Min), *Number(D.Max), D.Unit,
+                *Number(D.Step), Origin, *Number(Tuning->Baseline(D.Id)), D.Local() ? TEXT("本机") : TEXT("全服"), D.Policy));
+        })
         .Visibility_Lambda([this,Id]
         {
             return !bChangedOnly || (Tuning.IsValid() && Tuning->Get(Id) != Tuning->SavedDefault(Id)) ||
@@ -367,11 +379,11 @@ TSharedRef<SWidget> SGHDebugPanel::MakeRow(EGHParam Id)
                     {
                         if (!Tuning.IsValid()) return FText::GetEmpty();
                         if (!FCString::Strcmp(D.Policy,TEXT("新世界")))
-                            return FText::FromString(FString::Printf(TEXT("本局 %s    下次开服 %s    v%d"),
-                                *Number(Tuning->Baseline(D.Id)),*Number(Tuning->Get(D.Id)),Tuning->Revision(D.Id)));
-                        return FText::FromString(FString::Printf(TEXT("%s %s   默认 %s   %s  v%d"),
+                            return FText::FromString(FString::Printf(TEXT("%s   本局 %s    下次开服 %s    v%d"),
+                                SourceLabel(D),*Number(Tuning->Baseline(D.Id)),*Number(Tuning->Get(D.Id)),Tuning->Revision(D.Id)));
+                        return FText::FromString(FString::Printf(TEXT("%s %s   %s %s   %s  v%d"),
                             Tuning->Get(D.Id) != Tuning->SavedDefault(D.Id) ? TEXT("已改") : TEXT("本局"),
-                            *Number(Tuning->Get(D.Id)),*Number(Tuning->SavedDefault(D.Id)),D.Policy,Tuning->Revision(D.Id)));
+                            *Number(Tuning->Get(D.Id)),SourceLabel(D),*Number(Tuning->SavedDefault(D.Id)),D.Policy,Tuning->Revision(D.Id)));
                     })
                 ]
             ]
@@ -430,7 +442,7 @@ TSharedRef<SWidget> SGHDebugPanel::MakeRow(EGHParam Id)
 
 double SGHDebugPanel::Value(EGHParam Id) const
 {
-    if (!Tuning.IsValid()) return GH::Debug::Def(Id).Default;
+    if (!Tuning.IsValid()) return GH::Debug::Read(nullptr,Id);
     if (Drag == Id && Latest.IsSet()) return Latest.GetValue();
     for (const auto& Change : Draft)
         if (Change.Id() == Id) return Change.Reset ? Tuning->Baseline(Id) : Change.Value;
@@ -513,8 +525,14 @@ void SGHDebugPanel::SaveConfig()
         if (Error.IsEmpty()) Error = TEXT("还有未生效的修改，请先修正");
         return;
     }
+    const bool bHasChanges = GH::Debug::Definitions().ContainsByPredicate([this](const auto& D)
+    {
+        return GH::Debug::Persistent(D.Id) && Tuning->Get(D.Id) != Tuning->SavedDefault(D.Id);
+    });
     Error = Component->SaveDefaults();
-    if (Error.IsEmpty()) Message = TEXT("已保存至 Config/DefaultTuning.ini。新世界参数下次开服生效。");
+    if (Error.IsEmpty()) Message = bHasChanges
+        ? TEXT("项目设置已保存至 Config/DefaultTuning.ini。新世界参数下次开服生效。业务 CSV 调参仅本局有效。")
+        : TEXT("没有需要保存的项目设置。业务 CSV 调参仅本局有效。");
 }
 
 void SGHDebugPanel::Discard()

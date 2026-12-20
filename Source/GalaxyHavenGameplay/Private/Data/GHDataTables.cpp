@@ -1,4 +1,6 @@
 #include "Data/GHDataTables.h"
+#include "Data/GHBusinessDefaults.h"
+#include "Debug/GHDebug.h"
 
 #if WITH_EDITOR || WITH_DEV_AUTOMATION_TESTS
 #include "DataTableUtils.h"
@@ -17,10 +19,38 @@ namespace GH::Data
 #if WITH_EDITOR
     // 仅在导入命令同步校验期间替换读源，绝不混用旧资产与本批候选表。
     static const FCandidates* Pending = nullptr;
+    static const TArray<double>* PendingDefaults = nullptr;
+#endif
 
+    static FString ReadDefaults(TArray<double>& Out)
+    {
+        Out.Reserve(Debug::Definitions().Num());
+        for (const auto& Def : Debug::Definitions()) Out.Add(Def.Setting.Get(0.));
+        return ReadBusinessDefaults(Out);
+    }
+
+    const TArray<double>& ParameterDefaults()
+    {
+#if WITH_EDITOR
+        if (PendingDefaults) return *PendingDefaults;
+#endif
+        static const TArray<double> Defaults = []
+        {
+            TArray<double> Values;
+            if (const FString Error = ReadDefaults(Values); !Error.IsEmpty())
+                UE_LOG(LogTemp, Fatal, TEXT("业务默认值无效，请重新导入 CSV。%s"), *Error);
+            return Values;
+        }();
+        return Defaults;
+    }
+
+#if WITH_EDITOR
     FString ValidateCandidates(const FCandidates& Tables)
     {
         TGuardValue<const FCandidates*> Guard(Pending, &Tables);
+        TArray<double> Defaults;
+        if (FString Error = ReadDefaults(Defaults); !Error.IsEmpty()) return Error;
+        TGuardValue<const TArray<double>*> DefaultGuard(PendingDefaults, &Defaults);
         if (FString Error = ValidateItems(); !Error.IsEmpty()) return Error;
         if (FString Error = ValidateProgression(); !Error.IsEmpty()) return Error;
         return ValidateJourney();

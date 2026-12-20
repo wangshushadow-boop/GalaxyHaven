@@ -19,7 +19,6 @@ class GALAXYHAVENGAMEPLAY_API AGHTrainingBeast : public AGHBeast
     GENERATED_BODY()
 
 public:
-    static constexpr int32 MaxHealth = 120;
     int32 HealthLimit() const { return LifeHealth; }
     AGHTrainingBeast();
     static AGHTrainingBeast* SpawnNear(AGHPlanetCharacter& Character, int32 Id = GH::Quests::DefaultMonster);
@@ -40,7 +39,8 @@ public:
 
 private:
     UPROPERTY(Replicated) int32 DefinitionId = GH::Quests::DefaultMonster;
-    UPROPERTY(Replicated) int32 LifeHealth = MaxHealth;
+    // 首次生成及复活由服务端按怪物目录填入，再与本次生命一起同步。
+    UPROPERTY(Replicated) int32 LifeHealth = 0;
     friend class AGHPlanetCharacter;
     friend class FGHTrainingTest;
     friend struct FGHDebugCommands;

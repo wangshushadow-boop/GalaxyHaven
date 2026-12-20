@@ -1059,9 +1059,13 @@ namespace GH::JourneyTests
                 return false;
             case 3:
                 if (!IsValid(Beast)) return false;
-                if (Beast->MonsterId() != (bVariant ? 6091 : Quests::DefaultMonster) ||
-                    Beast->HealthLimit() != (bVariant ? 80 : AGHTrainingBeast::MaxHealth))
-                    return Fail(TEXT("召唤目标与委托定义不符"));
+                {
+                    const auto* Game = Local.GetWorld()->GetGameState<AGHGalaxyGameState>();
+                    const int32 MonsterId = bVariant ? 6091 : Quests::DefaultMonster;
+                    const auto* Spec = Game ? Game->GetQuestCatalog().FindMonster(MonsterId) : nullptr;
+                    if (!Spec || Beast->MonsterId() != MonsterId || Beast->HealthLimit() != Spec->Health)
+                        return Fail(TEXT("召唤目标与委托定义不符"));
+                }
                 if (Beast->Health())
                 {
                     if (!bCoop && !bFirst) return false;

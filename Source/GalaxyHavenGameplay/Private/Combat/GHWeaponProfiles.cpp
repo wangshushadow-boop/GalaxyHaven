@@ -22,7 +22,7 @@ namespace GH::Melee
     // 配置加载校验基线，F10 成组调整时复核全部偏移对应的实际接触窗口。
     static bool FitsWindows(double Offset, TConstArrayView<double> Values)
     {
-        const auto V = [&](P Key) { return Values.IsEmpty() ? Debug::Def(Key).Default : Values[uint16(Key)]; };
+        const auto V = [&](P Key) { return Values.IsEmpty() ? Debug::Read(nullptr, Key) : Values[uint16(Key)]; };
         const auto Fits = [&](P Begin, P End, P Stop)
         {
             return V(Begin) + Offset > 0. && V(Begin) < V(End) && V(End) + Offset <= V(Stop);
@@ -51,9 +51,14 @@ namespace GH::Melee
             if (!ParseField(Row.ReachCm, P::SwordReachCm, Profile.ReachCm) ||
                 !ParseField(Row.HalfAngleDeg, P::SwordHalfAngleDeg, Profile.HalfAngleDeg) ||
                 !ParseField(Row.OffsetMs, P::SwordOffsetMs, Profile.OffsetMs) ||
-                !FitsWindows(Profile.OffsetMs.Get(Debug::Def(P::SwordOffsetMs).Default), {}))
+                !FitsWindows(Profile.OffsetMs.Get(Debug::Read(nullptr, P::SwordOffsetMs)), {}))
                 return FString::Printf(TEXT("Items/Weapons Key=%s 的距离、半角或窗口无效"), *Row.Key);
-            Hashes.Add(Data::ItemFieldsHash({*Row.Key, *Row.ReachCm, *Row.HalfAngleDeg, *Row.OffsetMs}));
+            // 同一键的数值变化也需更新武器版本，避免旧客户端按另一套扇区预判。
+            const double Base[] = {Profile.ReachCm.Get(Debug::Read(nullptr, P::SwordReachCm)),
+                Profile.HalfAngleDeg.Get(Debug::Read(nullptr, P::SwordHalfAngleDeg)),
+                Profile.OffsetMs.Get(Debug::Read(nullptr, P::SwordOffsetMs))};
+            Hashes.Add(Data::ItemFieldsHash({*Row.Key, *Row.ReachCm, *Row.HalfAngleDeg, *Row.OffsetMs},
+                FCrc::MemCrc32(Base, sizeof(Base))));
         }
         Candidate.Version = Data::ItemTableVersion(Hashes);
         Out = MoveTemp(Candidate);

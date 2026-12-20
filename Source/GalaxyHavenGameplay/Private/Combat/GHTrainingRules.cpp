@@ -13,13 +13,9 @@ namespace GH::Melee
 {
     using P = EGHParam;
 
-    template<class F>
-    static void VisitTraining(FGHTrainingSnapshot& Rules, F&& Field)
+    template<class G, class S, class F>
+    static void VisitTraining(G& Guard, S& Swing, F&& Field)
     {
-        auto& Guard = Rules.Guard;
-        auto& Swing = Rules.MultiHit;
-        Field(P::CounterPower,Rules.CounterPower);
-        Field(P::ArmorDefense,Rules.ArmorDefense);
         Field(P::GuardDurationMs,Guard.DurationMs);
         Field(P::ParryMs,Guard.ParryMs);
         Field(P::GuardHalfAngle,Guard.HalfAngle);
@@ -38,8 +34,10 @@ namespace GH::Melee
 
     void SetBaselines(UGHDebugTuning& Store)
     {
-        FGHTrainingSnapshot Rules(nullptr);
-        VisitTraining(Rules,[&](P Id, double Value){ Store.SetBaseline(Id,Value); });
+        // 仅接入可由 UE 配置的练习规则。反击力属于怪物业务表，禁止用类默认值覆盖。
+        const auto& Config = *GetDefault<UGHTrainingRules>();
+        Store.SetBaseline(P::ArmorDefense, Config.ArmorDefense);
+        VisitTraining(Config.Guard, Config.MultiHit, [&](P Id, double Value){ Store.SetBaseline(Id,Value); });
     }
 
     FString Validate(TConstArrayView<double> Values, P First, UWorld* World)
@@ -61,10 +59,11 @@ namespace GH::Melee
         }
         if (First == P::Power || (First >= P::MultiHitDurationMs && First <= P::ArmorDefense))
         {
-            FGHTrainingSnapshot Rules(nullptr);
-            VisitTraining(Rules,[&](P Id, auto& Field){ Field = std::remove_reference_t<decltype(Field)>(V(Id)); });
-            if (!Rules.Guard.Valid()) return TEXT("招架时间不得超过举盾时长");
-            if (!Rules.MultiHit.Valid()) return TEXT("双段窗口须按序、非空、不重叠，闪避和攻击须在总时长内");
+            FGHGuardRules Guard;
+            FGHMultiHitRules Swing;
+            VisitTraining(Guard, Swing, [&](P Id, auto& Field){ Field = std::remove_reference_t<decltype(Field)>(V(Id)); });
+            if (!Guard.Valid()) return TEXT("招架时间不得超过举盾时长");
+            if (!Swing.Valid()) return TEXT("双段窗口须按序、非空、不重叠，闪避和攻击须在总时长内");
         }
         if (World && (First == P::HealthLimit || First == P::StaminaLimit))
         {
@@ -78,17 +77,20 @@ namespace GH::Melee
 
 FGHTrainingSnapshot::FGHTrainingSnapshot(const UWorld* World)
 {
+    CounterPower = int32(GH::Debug::Read(World, EGHParam::CounterPower));
+    if (const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr)
+    {
+        ArmorDefense = int32(Store->Get(EGHParam::ArmorDefense));
+        GH::Melee::VisitTraining(Guard, MultiHit, [&](EGHParam Id, auto& Field)
+        {
+            Field = std::remove_reference_t<decltype(Field)>(Store->Get(Id));
+        });
+        return;
+    }
     const auto& Config = *GetDefault<UGHTrainingRules>();
     Guard = Config.Guard;
     MultiHit = Config.MultiHit;
-    CounterPower = Config.CounterPower;
     ArmorDefense = Config.ArmorDefense;
-    if (!World || !GH::Debug::Tuned(World)) return;
-    if (const auto* Store = World->GetSubsystem<UGHDebugTuning>())
-        GH::Melee::VisitTraining(*this,[&](EGHParam Id, auto& Field)
-        {
-            if (Store->Customized(Id)) Field = std::remove_reference_t<decltype(Field)>(Store->Get(Id));
-        });
 }
 
 bool UGHTrainingRules::PracticeEnabled()

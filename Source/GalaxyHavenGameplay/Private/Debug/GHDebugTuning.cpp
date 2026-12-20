@@ -1,5 +1,6 @@
 #include "Debug/GHDebug.h"
 #include "Action/GHActions.h"
+#include "Data/GHDataTables.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Journey/GHJourneyPlans.h"
@@ -8,9 +9,11 @@
 namespace GH::Debug
 {
     static constexpr FDef Table[] = {
+#define GH_CSV NullOpt
 #define GH_PARAM(Id, ...) {P::Id, __VA_ARGS__},
 #include "Debug/GHParams.inl"
 #undef GH_PARAM
+#undef GH_CSV
     };
     static_assert(UE_ARRAY_COUNT(Table) == uint16(P::Count));
 
@@ -50,14 +53,15 @@ namespace GH::Debug
     {
         if (World)
             if (const auto* Store = World->GetSubsystem<UGHDebugTuning>()) return Store->Get(Id);
-        return Def(Id).Default;
+        const FDef& Item = Def(Id);
+        return Item.Business() ? Data::ParameterDefaults()[uint16(Id)] : Item.Setting.GetValue();
     }
 }
 
 void UGHDebugTuning::Initialize(FSubsystemCollectionBase& Collection)
 {
     Super::Initialize(Collection);
-    for (const auto& Item : GH::Debug::Definitions()) Defaults.Add(Item.Default);
+    Defaults = GH::Data::ParameterDefaults();
     Values = Defaults;
     Revisions.Init(0, Values.Num());
     Overridden.Init(false, Values.Num());
@@ -71,7 +75,7 @@ void UGHDebugTuning::Initialize(FSubsystemCollectionBase& Collection)
 
 void UGHDebugTuning::SetBaseline(EGHParam Id, double Value)
 {
-    if (Id >= EGHParam::Count || !FMath::IsFinite(Value)) return;
+    if (Id >= EGHParam::Count || GH::Debug::Def(Id).Business() || !FMath::IsFinite(Value)) return;
     const int32 Index = uint16(Id);
     Defaults[Index] = Value;
     if (!Overridden[Index] && Values[Index] != Value)

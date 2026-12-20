@@ -18,7 +18,8 @@ namespace GH::Options
         EId Id;
         EPage Page;
         const TCHAR *Key, *Label, *English;
-        double Min, Max, Step, Initial;
+        double Min, Max, Step;
+        TOptional<double> Initial;
         EGHParam Source;
         const TCHAR* Choices = nullptr;
         const TCHAR* EnglishChoices = nullptr;

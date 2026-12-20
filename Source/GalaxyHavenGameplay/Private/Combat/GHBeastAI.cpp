@@ -31,15 +31,15 @@ EStateTreeRunStatus FGHBeastTask::EnterState(FStateTreeExecutionContext& Context
     auto* Beast = CastChecked<AGHTrainingBeast>(NotNullGet(Context.GetOwner()));
     auto& Data = Context.GetInstanceData(*this);
     Data.Elapsed = 0.f;
-    Data.ActiveDuration = Duration;
-    // 编译后的任务由全体训练兽共享。只在进入阶段时读取覆盖值并保存在实例中。
+    Data.ActiveDuration = 0.f;
+    // 编译后的任务由全体训练兽共享。只在进入阶段时读取当前参数并保存在实例中。
     if (Phase == EGHBeastPhase::Down)
     {
         const auto* Monster = Beast->Definition();
         if (!Monster) return EStateTreeRunStatus::Failed;
         Data.ActiveDuration = float(Monster->RespawnMs / 1000.);
     }
-    else if (GH::Debug::Tuned(Beast->GetWorld()))
+    else
     {
         EGHParam Key = EGHParam::Count;
         switch (Phase)
@@ -49,9 +49,8 @@ EStateTreeRunStatus FGHBeastTask::EnterState(FStateTreeExecutionContext& Context
         case EGHBeastPhase::Recover: Key = EGHParam::TrainRecover; break;
         default: break;
         }
-        auto* Store = Beast->GetWorld()->GetSubsystem<UGHDebugTuning>();
-        if (Store && Key != EGHParam::Count && Store->Customized(Key))
-            Data.ActiveDuration = float(Store->Get(Key) / 1000.);
+        if (Key != EGHParam::Count)
+            Data.ActiveDuration = float(GH::Debug::Read(Beast->GetWorld(), Key) / 1000.);
     }
     Beast->CurrentPhase = Phase;
     // 反击绑定预警开始时的参与者。预警后加入战斗的玩家有下一轮完整的闪避时间。

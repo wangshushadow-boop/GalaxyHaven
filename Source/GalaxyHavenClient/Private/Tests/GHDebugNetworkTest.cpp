@@ -81,6 +81,8 @@ namespace GH::DebugTests
                 auto* Camera = Cast<ACameraActor>(PC->GetViewTarget());
                 if (!Camera) return false;
                 if (Debug::Enabled() || (Service && Service->SessionId())) return Fail(TEXT("重启时仍启用调参"));
+                if (Debug::Read(World,P::BuyMetalPrice)!=Debug::Read(nullptr,P::BuyMetalPrice))
+                    return Fail(TEXT("重启后金属买价没有采用业务表默认值"));
                 const auto Settings = Tuning(*World);
                 if (TurnDegrees(*World,EPart::Foundation)!=45 || TurnDegrees(*World,EPart::Decor)!=60 ||
                     Settings.SnapEnterCm!=18 || Settings.SnapExitCm!=22 || State->GetChart().Home.DiameterM!=210 ||
@@ -135,10 +137,16 @@ namespace GH::DebugTests
                 const auto Panel = Sub->GetPanel();
                 const auto Save = Panel ? SaveButton(Panel.ToSharedRef()) : nullptr;
                 if (!Save || (Phase==1 && Save->IsEnabled()!=bWriter)) return Fail(TEXT("保存按钮权限不符"));
+                // 选取可变的 CSV 价格，避免测试固化具体的业务默认值。
+                const auto& Price = Debug::Def(P::BuyMetalPrice);
+                const double Original = Debug::Read(nullptr,Price.Id);
+                const double NewPrice = Original < Price.Max ? Original + 1 : Original - 1;
+                if (!Price.Business() || Debug::Persistent(Price.Id) || Store->Baseline(Price.Id)!=Original ||
+                    Store->SavedDefault(Price.Id)!=Original) return Fail(TEXT("CSV 价格基线被项目设置覆盖"));
                 if (!bWriter)
                 {
                     if (Service->SaveDefaults().IsEmpty()) return Fail(TEXT("观察端可以写入仓库"));
-                    if (Store->Get(P::NewDiameter)!=210) return false;
+                    if (Store->Get(P::NewDiameter)!=210 || Store->Revision(Price.Id)<2) return false;
                     if (Store->Get(P::BaseFov)!=90) return Fail(TEXT("本局本机值污染观察端"));
                 }
                 else if (Phase==1)
@@ -175,15 +183,35 @@ namespace GH::DebugTests
                 else if (Phase==4)
                 {
                     if (Store->Get(P::SnapEnter)!=18) return false;
+                    Panel->Edit(Price.Id,NewPrice);
+                    ++Phase;
+                    return false;
+                }
+                else if (Phase==5)
+                {
+                    if (Store->Get(Price.Id)!=NewPrice) return false;
+                    const auto Quote = Journey::Price(EGHAction::BuyMetal,World);
+                    if (!Quote || Quote->Coins!=-int32(NewPrice)) return false;
                     Panel->Edit(P::NewDiameter,210);
                     Save->SimulateClick();
                     ++Phase;
                     return false;
                 }
-                else
+                else if (Phase==6)
                 {
                     if (Store->Get(P::NewDiameter)!=210) return false;
-                    if (!Panel->Feedback().Contains(TEXT("已保存"))) return Fail(*Panel->Feedback());
+                    if (!Panel->Feedback().Contains(TEXT("已保存")) || !Panel->Feedback().Contains(TEXT("CSV")))
+                        return Fail(*Panel->Feedback());
+                    FString Config;
+                    if (!FFileHelper::LoadFileToString(Config,*Path) || Config.Contains(Price.Key) ||
+                        Store->Get(Price.Id)!=NewPrice) return Fail(TEXT("保存项目设置时写入或丢失了本局 CSV 调参"));
+                    Panel->Edit(Price.Id,0,true);
+                    ++Phase;
+                    return false;
+                }
+                else
+                {
+                    if (Store->Revision(Price.Id)<2) return false;
                     Panel->Edit(P::BaseFov,96);
                     Panel->Edit(P::BaseFov,0,true);
                     if (Store->Get(P::BaseFov)!=103) return Fail(TEXT("恢复未采用刚保存的默认值"));
@@ -199,6 +227,9 @@ namespace GH::DebugTests
                         After != External) return Fail(TEXT("覆盖了外部修改"));
                     if (!FFileHelper::SaveStringToFile(SavedText,*Path,Utf8)) return Fail(TEXT("无法还原隔离配置"));
                 }
+                if (Store->Get(Price.Id)!=Original || Store->HasOverride(Price.Id))
+                    return Fail(TEXT("恢复后未同步 CSV 原值或仍残留覆盖标记"));
+                UE_LOG(LogTemp,Display,TEXT("DebugSave CSV key=%s default=%.0f reset=1 writer=%d"), Price.Key, Original, bWriter);
                 if (Building::TurnDegrees(*World,Building::EPart::Foundation)!=45 ||
                     Building::Tuning(*World).SnapEnterCm!=18 || Building::Tuning(*World).SnapExitCm!=22 ||
                     State->GetChart().Home.DiameterM!=200) return Fail(TEXT("本次选位或下局参数生效时机错误"));

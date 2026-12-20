@@ -78,6 +78,9 @@ bool FGHSettingsTest::RunTest(const FString&)
             {
                 TestTrue(TEXT("新玩家无覆盖"),!Settings->Modified(D.Id));
                 TestTrue(TEXT("注册项默认值有效"),D.Min<=Settings->Get(D.Id) && Settings->Get(D.Id)<=D.Max);
+                if (D.Source!=EGHParam::Count)
+                    TestTrue(TEXT("绑定的偏好仅继承本机调参值"),!D.Initial.IsSet() &&
+                        GH::Debug::Def(D.Source).Local() && Settings->Get(D.Id)==GH::Debug::Read(World,D.Source));
                 TestFalse(TEXT("拒绝越界值"),Settings->Set(D.Id,D.Max+D.Step));
             }
             SendWalkKey(EKeys::W,true);

@@ -1,5 +1,6 @@
 """逐例重启专用服和两个独立图形客户端，验证动作、营地、背包和建造。"""
 import argparse
+import csv
 import math
 import os
 from pathlib import Path
@@ -78,6 +79,18 @@ def root_impacts(data):
             data.count("GalaxyHaven support rev=2 floors=1 changes=3 groups=1") != 1):
         return None
     return revision, 4 - len(detached)
+
+
+def catalog_size(fixture, *tables):
+    """按正式表和当次附加的测试表计算启用行数，增加游戏内容后仍能核对目录完整性。"""
+    count = 0
+    for table in tables:
+        source = ROOT / "GameData" / f"{table}.csv"
+        extra = ROOT / "Tests" / "GameData" / fixture / source.name
+        for path in (source, extra) if extra.exists() else (source,):
+            with path.open(encoding="utf-8-sig", newline="") as stream:
+                count += sum(row.get("Enabled", "On") == "On" for row in csv.DictReader(stream))
+    return count
 
 
 def verify_building(session, case):
@@ -215,7 +228,8 @@ def verify_building(session, case):
                 elif not re.search(r"NetworkBlockSiege OK .* walk=3\b", data):
                     return False
             elif case == "WallVariant":
-                published = re.search(r"Wall catalog version=([1-9]\d*) entries=2\b", data)
+                walls = catalog_size(case, "Building/Walls")
+                published = re.search(rf"Wall catalog version=([1-9]\d*) entries={walls}\b", data)
                 if not published:
                     return False
                 wall_version = published[1]
@@ -480,9 +494,12 @@ def verify_peers(session, case):
         scenes.append(scene[1])
         if case == "QuestVariant":
             if actor == "Server":
-                published = re.search(r"Quest catalog version=([1-9]\d*) quests=2 monsters=2 tables=2\b", data)
+                quests = catalog_size(case, "World/Quests")
+                monsters = catalog_size(case, "World/Monsters")
+                tables = catalog_size(case, "World/LootTables")
+                published = re.search(rf"Quest catalog version=([1-9]\d*) quests={quests} monsters={monsters} tables={tables}\b", data)
                 if not published:
-                    print("未发布两组委托、怪物和掉落表")
+                    print("专服委托、怪物或掉落表条数不符")
                     return False
                 serial = published[1]
                 grants = re.findall(r"Quest defeat player=(\d+) encounter=(\d+) monster=6091 table=7091 "
@@ -506,9 +523,10 @@ def verify_peers(session, case):
                 return False
         if case == "SkillVariant":
             if actor == "Server":
-                published = re.search(r"Skill catalog version=([1-9]\d*) entries=3\b", data)
+                skills = catalog_size(case, "Combat/Skills")
+                published = re.search(rf"Skill catalog version=([1-9]\d*) entries={skills}\b", data)
                 if not published:
-                    print("专服未发布默认技能和两条测试技能")
+                    print("专服技能条数不符")
                     return False
                 serial = published[1]
                 # 18 学习、19 施放。回执可以重放，成功提交只有两次学习、一次轻步。
@@ -537,7 +555,9 @@ def verify_peers(session, case):
                 return False
         if case in ("Catalog", "CatalogReject", "FacilityVariant"):
             if actor == "Server":
-                published = re.search(r"Journey catalog version=([1-9]\d*) entries=9\b", data)
+                fixture = case if case == "FacilityVariant" else "JourneyCatalog"
+                entries = catalog_size(fixture, "Economy/Shops", "Economy/Recipes", "Building/Facilities")
+                published = re.search(rf"Journey catalog version=([1-9]\d*) entries={entries}\b", data)
                 if not published:
                     print("专服未发布测试目录")
                     return False
@@ -661,6 +681,7 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
         tuning = secrets.token_hex(16).upper()
         path = ROOT / "Saved/Automation" / tuning / "DefaultTuning.ini"
         path.parent.mkdir(parents=True)
+        # 刻意保留两个旧业务键，验证它们不能覆盖 CSV，同文件中的合法设置依旧生效。
         path.write_bytes(b"[Tuning]\nEconomy.BuyMetalPrice=19\nCrafting.OrderPlanks=3\nInventory.WoodLimit=3\n"
                          if case == "Catalog" else b"[Tuning]\nInventory.MaterialLimit=3\n")
         return run_session(editor, case, *args, tuning=tuning)
@@ -728,7 +749,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
     processes = []
     ticket = secrets.token_hex(32) if case in DEBUG_CASES and case != "DebugDisabled" else None
     second = secrets.token_hex(32) if case == "DebugRace" else None
-    server_tests = {"DebugServer": ("Debug.Contract", "Server.DebugAuthority", "Debug.Movement", "Debug.CombatRules", "Debug.JourneyRules", "Debug.Structure", "Debug.World", "Server.TrainingFight"), "Server": SERVER, "TrainingServer": ("Server.TrainingFight",),
+    server_tests = {"DebugServer": ("Data.Tables", "Data.BusinessDefaults", "Debug.Contract", "Server.DebugAuthority", "Debug.Movement", "Debug.CombatRules", "Debug.JourneyRules", "Debug.Structure", "Debug.World", "Server.TrainingFight"), "Server": SERVER, "TrainingServer": ("Server.TrainingFight",),
                     "ContactServer": ("Server.MeleeContact",),
                     "ItemServer": ("Inventory.ItemCatalog", "Server.MeleeContact"),
                     "SkillServer": ("Skills.Catalog", "Server.JourneyRoutes", "Server.TrainingFight"),

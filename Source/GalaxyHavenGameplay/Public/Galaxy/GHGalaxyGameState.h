@@ -8,6 +8,7 @@
 #include "Journey/GHQuestCatalog.h"
 #include "Abilities/GHSkillCatalog.h"
 #include "Building/GHWallCatalog.h"
+#include "Settings/GHRuleDefaults.h"
 #include "GHGalaxyGameState.generated.h"
 
 class AGHHomeScene;
@@ -168,7 +169,7 @@ struct FGHGalaxyChart
 
     // 随星图下发，预览和权威结算始终使用同一半径。
     UPROPERTY()
-    double BlastRadius = 110.;
+    double BlastRadius = GH::Defaults::BlastRadius;
 
     UPROPERTY()
     FGHBuildTuning Placement;
@@ -257,23 +258,23 @@ private:
     FGHBuildTuning BuildSettings;
 
     UPROPERTY(Config)
-    double BlastRadiusCm = 110.;
+    double BlastRadiusCm = GH::Defaults::BlastRadius;
     UPROPERTY(Config)
-    double BlastSpeed = 40.;
+    double BlastSpeed = GH::Defaults::BlastSpeed;
     UPROPERTY(Config)
-    double ImpactSpeed = 900.;
+    double ImpactSpeed = GH::Defaults::ImpactSpeed;
     UPROPERTY(Config)
-    double WinchSpeed = 220.;
+    double WinchSpeed = GH::Defaults::WinchSpeed;
     UPROPERTY(Config)
-    double WinchMaxForce = 1600000.;
+    double WinchMaxForce = GH::Defaults::WinchMaxForce;
     UPROPERTY(Config)
-    double RockImpactSpeed = 350.;
+    double RockImpactSpeed = GH::Defaults::RockImpactSpeed;
     UPROPERTY(Config)
-    double FoundationImpactSpeed = 650.;
+    double FoundationImpactSpeed = GH::Defaults::FoundationImpactSpeed;
     UPROPERTY(Config)
-    double MaxImpulseSpeed = 900.;
+    double MaxImpulseSpeed = GH::Defaults::MaxImpulseSpeed;
     UPROPERTY(Config)
-    int32 ImpactTargetsPerStep = 8;
+    int32 ImpactTargetsPerStep = GH::Defaults::ImpactTargetsPerStep;
 
     bool Dismantle(const GH::Building::FPiece& Target);
     bool ResolveSupports(TArray<GH::Building::FPiece>& Pending, TArray<int32> Changed,

@@ -33,7 +33,7 @@ namespace GH::Actions
         Rules.Life = Pawn.Actions().Life();
         // 正式运行也读取同一份参数表的默认值。按压期间沿用本次快照。
         const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
-        const auto V = [&](P Id){ return int32(Store ? Store->Get(Id) : Debug::Def(Id).Default); };
+        const auto V = [&](P Id){ return int32(Store ? Store->Get(Id) : Debug::Read(nullptr, Id)); };
         Rules.Timing.LightMs = V(P::LightMs);
         Rules.Timing.HeavyMs = V(P::HeavyMs);
         Rules.Timing.FullMs = V(P::FullMs);
@@ -62,12 +62,12 @@ namespace GH::Actions
         {
         case M::Guard: return {Id,0,10,DurationMs ? DurationMs : GetDefault<UGHTrainingRules>()->Guard.DurationMs,0,Stop};
         case M::MultiHit: return {Id,0,10,DurationMs ? DurationMs : GetDefault<UGHTrainingRules>()->MultiHit.DurationMs,0,Stop};
-        case M::Strike: return {Id,0,10,DurationMs ? DurationMs : 450,0,Stop,0,Follow};
+        case M::Strike: return {Id,0,10,DurationMs ? DurationMs : Defaults::StrikeMs,0,Stop,0,Follow};
         case M::Charge: return {Id,0,15,DurationMs ? DurationMs : TimeoutMs,0,Stop};
-        case M::Heavy: return {Id,0,20,DurationMs ? DurationMs : 650,0,Stop,0,Release};
+        case M::Heavy: return {Id,0,20,DurationMs ? DurationMs : Defaults::HeavyDurationMs,0,Stop,0,Release};
         // 准入查询仅需正时长，已启动的疾步一律取动作帧的技能时长。
-        case M::Dash: return {Id,0,30,DurationMs ? DurationMs : 1,0,Stop,0,Evade};
-        case M::Roll: case M::Slide: return {Id,0,40,1,0,Stop,0,Evade};
+        case M::Dash: return {Id,0,Defaults::DashPriority,DurationMs ? DurationMs : 1,0,Stop,0,Evade};
+        case M::Roll: case M::Slide: return {Id,0,Defaults::EvadePriority,1,0,Stop,0,Evade};
         case M::Mount: return {Id,0,1,1,0,Stop};
         case M::Dismount: return {Id,0,1,1,Riding,Fallen | Traversing};
         case M::Jump: return {Id,0,1,1,0,Stop};

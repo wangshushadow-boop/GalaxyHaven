@@ -1,4 +1,5 @@
 #include "Planet/GHPlanetMovement.h"
+#include "Settings/GHRuleDefaults.h"
 #include "Planet/GHHomeScene.h"
 #include "Building/GHHomeBuilding.h"
 #include "Engine/World.h"
@@ -62,13 +63,10 @@ namespace
 FGHMoveRules::FGHMoveRules(const UGHDebugTuning* Source, float Override)
     : SprintOverride(Override)
 {
-    const auto Read = [Source](EGHParam Id)
-    {
-        return float(Source ? Source->Get(Id) : GH::Debug::Def(Id).Default);
-    };
     Revision = Source ? Source->Revision(EGHParam::Sprint) : 0;
-    Sprint = SprintOverride > 0.f ? SprintOverride : Read(EGHParam::Sprint);
-#define GH_PARAM(Id, ...) Id = Read(EGHParam::Id);
+    Sprint = SprintOverride > 0.f ? SprintOverride :
+        (Source ? float(Source->Get(EGHParam::Sprint)) : float(GH::Defaults::Sprint));
+#define GH_PARAM(Id, ...) Id = Source ? float(Source->Get(EGHParam::Id)) : float(GH::Defaults::Id);
 #include "Debug/GHMoveParams.inl"
 #undef GH_PARAM
 }

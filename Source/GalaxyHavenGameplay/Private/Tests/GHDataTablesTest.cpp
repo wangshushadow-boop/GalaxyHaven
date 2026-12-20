@@ -1,4 +1,5 @@
 #include "Data/GHDataTables.h"
+#include "Data/GHBusinessDefaults.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Data/GHProgressionRows.h"
@@ -12,6 +13,7 @@ bool FGHDataTablesTest::RunTest(const FString&)
 {
     using namespace GH::Data;
     FRegistry Registry;
+    RegisterBusiness(Registry);
     RegisterItems(Registry);
     RegisterJourney(Registry);
     RegisterProgression(Registry);
@@ -27,6 +29,19 @@ bool FGHDataTablesTest::RunTest(const FString&)
     for (const auto& Entry : Registry.Types)
         Batch.Add(Entry.Key, TStrongObjectPtr<UDataTable>(FindTable(*Entry.Key)));
     TestTrue(TEXT("整批正式数据通过校验"), ValidateCandidates(Batch).IsEmpty());
+    // 只改候选基线，引用键的掉落明细保持原样。确认不会混入旧资产，也不会发布被拒绝的值。
+    auto& Business = Batch[TEXT("Tuning/Business")];
+    auto* Original = Business.Get();
+    auto* ZeroLoot = DuplicateObject<UDataTable>(Original, GetTransientPackage());
+    for (const auto& Pair : ZeroLoot->GetRowMap())
+    {
+        auto* Row = ZeroLoot->FindRow<FGHBusinessDefaultRow>(Pair.Key, TEXT("B9"));
+        if (Row && Row->Key.StartsWith(TEXT("Loot."))) Row->Value = TEXT("0");
+    }
+    Business.Reset(ZeroLoot);
+    TestTrue(TEXT("拒绝候选权重全零"), ValidateCandidates(Batch).Contains(TEXT("TotalWeight")));
+    Business.Reset(Original);
+    TestTrue(TEXT("拒绝后基线保持原值"), ValidateCandidates(Batch).IsEmpty());
     auto* Invalid = NewObject<UDataTable>();
     TestTrue(TEXT("候选表可独立解析"),
         ParseCSV(TEXT("Name,Id,Comment\nNoReference,7777,"), FGHLootTableRow::StaticStruct(), *Invalid).IsEmpty());

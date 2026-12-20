@@ -1,5 +1,6 @@
 """从实际注册表生成调参索引。运行不带参数的脚本检查遗漏或失效的条目。"""
 import argparse
+import csv
 import json
 from pathlib import Path
 import re
@@ -30,15 +31,20 @@ LIMITS = [
 ]
 
 
-def definitions(path):
+def definitions(path, business):
     for line in path.read_text(encoding="utf-8").splitlines():
         include = re.fullmatch(r'#include "Debug/(\w+\.inl)"', line)
         if include:
-            yield from definitions(TABLES / include[1])
+            yield from definitions(TABLES / include[1], business)
         if line.startswith("GH_PARAM("):
             fields = [f.strip() for f in re.sub(r'TEXT\("([^"]*)"\)', r"\1", line[9:-1]).split(",")]
             assert len(fields) == 11, line
             ident, key, label, domain, unit, default, low, high, step, integer, policy = fields
+            if default == "GH_CSV":
+                assert key in business, f"缺少业务默认值 {key}"
+                default = business.pop(key)
+                if integer == "true":
+                    assert re.fullmatch(r"-?\d+", default), key
             assert float(low) <= float(default) <= float(high) and float(step) > 0, line
             assert integer in ("true", "false")
             yield dict(id=ident, key=key, label=label, domain=domain, unit=unit, policy=policy,
@@ -53,7 +59,14 @@ def definitions(path):
 
 
 def generate():
-    rows = list(definitions(TABLES / "GHParams.inl"))
+    business = {}
+    with (ROOT / "GameData/Tuning/Business.csv").open(encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            key = row["Key"]
+            assert key not in business, f"重复业务键 {key}"
+            business[key] = row["Value"]
+    rows = list(definitions(TABLES / "GHParams.inl", business))
+    assert not business, f"未绑定或重复定义的业务默认值 {list(business)}"
     for field in ("id", "key"):
         assert len({r[field] for r in rows}) == len(rows), f"{field} 重复"
     sources = {}

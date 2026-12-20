@@ -25,21 +25,20 @@ int32 UGHBuildTrainingTreeCommandlet::Main(const FString&)
 
     auto& Root = Data->AddSubTree(TEXT("TrainingBeast"));
     auto& Alive = Root.AddChildState(TEXT("Alive"));
-    const auto Add = [](UStateTreeState& Parent, FName Name, EGHBeastPhase Phase, float Duration = 0.f)
+    const auto Add = [](UStateTreeState& Parent, FName Name, EGHBeastPhase Phase)
         -> UStateTreeState&
     {
         auto& State = Parent.AddChildState(Name);
         auto& Task = State.AddTask<FGHBeastTask>().GetNode();
         Task.Phase = Phase;
-        Task.Duration = Duration;
         return State;
     };
     auto& Idle = Add(Alive, TEXT("Idle"), EGHBeastPhase::Idle);
     auto& Alert = Add(Alive, TEXT("Alert"), EGHBeastPhase::Alert);
-    auto& Windup = Add(Alive, TEXT("Windup"), EGHBeastPhase::Windup, .9f);
-    auto& Strike = Add(Alive, TEXT("Strike"), EGHBeastPhase::Strike, .2f);
-    auto& Recover = Add(Alive, TEXT("Recover"), EGHBeastPhase::Recover, 1.4f);
-    auto& Down = Add(Root, TEXT("Down"), EGHBeastPhase::Down, 8.f);
+    auto& Windup = Add(Alive, TEXT("Windup"), EGHBeastPhase::Windup);
+    auto& Strike = Add(Alive, TEXT("Strike"), EGHBeastPhase::Strike);
+    auto& Recover = Add(Alive, TEXT("Recover"), EGHBeastPhase::Recover);
+    auto& Down = Add(Root, TEXT("Down"), EGHBeastPhase::Down);
 
     const auto When = [](UStateTreeState& From, EGHBeastSignal Signal, UStateTreeState& To)
     {

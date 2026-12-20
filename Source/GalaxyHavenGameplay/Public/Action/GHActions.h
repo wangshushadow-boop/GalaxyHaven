@@ -4,6 +4,7 @@
 #include "Components/ActorComponent.h"
 #include "Combat/GHTrainingRules.h"
 #include "Combat/GHMeleeContact.h"
+#include "Settings/GHRuleDefaults.h"
 #include "GHActions.generated.h"
 
 class AGHPlanetCharacter;
@@ -17,8 +18,9 @@ enum class EGHAction : uint8;
 
 namespace GH::Melee
 {
-    constexpr int64 LightMs = 200, HeavyMs = 600, FullMs = 1200, TimeoutMs = 3500;
-    constexpr int64 BufferMs = 220;
+    constexpr int64 LightMs = Defaults::LightMs, HeavyMs = Defaults::HeavyMs;
+    constexpr int64 FullMs = Defaults::FullMs, TimeoutMs = Defaults::TimeoutMs;
+    constexpr int64 BufferMs = Defaults::BufferMs;
     constexpr uint8 SwordSteps = 4;
     constexpr uint8 LightSteps(bool bSword) { return bSword ? SwordSteps : 3; }
     enum class EStage : uint8 { Tap, Light, Heavy, Full, Expired };
@@ -34,7 +36,7 @@ namespace GH::Melee
 
     constexpr int32 Power(int64 Age)
     {
-        return 30 + int32(FMath::Clamp<int64>(Age, 0, FullMs) / 40);
+        return Defaults::ChargePower + int32(FMath::Clamp<int64>(Age, 0, FullMs) / Defaults::ChargeStepMs);
     }
 }
 
@@ -60,11 +62,12 @@ struct FGHPressRules
     FGHChargeTiming Timing;
     FGHMeleeRules Melee;
     int32 Life = 0;
-    int32 BufferMs = 220;
-    int32 StrikeMs = 450, StrikeEvadeMs = 180, ComboOpenMs = 300, ComboCloseMs = 580;
-    int32 HeavyDurationMs = 650, HeavyEvadeMs = 360;
-    int32 Damage[3]{20,25,35};
-    int32 ChargePower = 30, ChargeStepMs = 40;
+    int32 BufferMs = GH::Defaults::BufferMs;
+    int32 StrikeMs = GH::Defaults::StrikeMs, StrikeEvadeMs = GH::Defaults::StrikeEvadeMs;
+    int32 ComboOpenMs = GH::Defaults::ComboOpenMs, ComboCloseMs = GH::Defaults::ComboCloseMs;
+    int32 HeavyDurationMs = GH::Defaults::HeavyDurationMs, HeavyEvadeMs = GH::Defaults::HeavyEvadeMs;
+    int32 Damage[3]{GH::Defaults::FirstPower, GH::Defaults::SecondPower, GH::Defaults::ThirdPower};
+    int32 ChargePower = GH::Defaults::ChargePower, ChargeStepMs = GH::Defaults::ChargeStepMs;
     int32 TapPower(uint8 Step) const
     {
         // 沿用首击、中段、终结三档数值。剑的两次中段共用第二档。
@@ -109,8 +112,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHActionFrame
     // 练习动作按服务端启动快照计时，客户端不读取本地调参值。
     UPROPERTY() int32 DurationMs = 0;
     UPROPERTY() int32 EvadeFromMs = 0;
-    UPROPERTY() int32 ComboOpenMs = 300;
-    UPROPERTY() int32 ComboCloseMs = 580;
+    UPROPERTY() int32 ComboOpenMs = GH::Defaults::ComboOpenMs;
+    UPROPERTY() int32 ComboCloseMs = GH::Defaults::ComboCloseMs;
     // 剑重击松手时已完成的起手比例，后续按压不能改变本刀的播放起点。
     UPROPERTY() uint8 SwordWind = 0;
     UPROPERTY() FGHChargeTiming Timing;

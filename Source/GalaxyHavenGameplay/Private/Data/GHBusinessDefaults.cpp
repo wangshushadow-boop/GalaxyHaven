@@ -1,0 +1,68 @@
+#include "Data/GHBusinessDefaults.h"
+#include "Data/GHDataTables.h"
+#include "Debug/GHDebug.h"
+#include <charconv>
+
+namespace GH::Data
+{
+    static constexpr const TCHAR* BusinessPath = TEXT("Tuning/Business");
+
+    void RegisterBusiness(FRegistry& Registry)
+    {
+        Registry.Add<FGHBusinessDefaultRow>(BusinessPath);
+    }
+
+    static bool ParseBusinessValue(const FString& Text, const Debug::FDef& Def, double& Out)
+    {
+        if (Text.IsEmpty()) return false;
+        const auto Number = StringCast<ANSICHAR>(*Text);
+        const auto* End = Number.Get() + Number.Length();
+        if (Def.Integer)
+        {
+            int32 Integer = 0;
+            const auto Result = std::from_chars(Number.Get(), End, Integer);
+            if (Result.ec != std::errc{} || Result.ptr != End) return false;
+            Out = Integer;
+        }
+        else
+        {
+            const auto Result = std::from_chars(Number.Get(), End, Out, std::chars_format::fixed);
+            if (Result.ec != std::errc{} || Result.ptr != End || !FMath::IsFinite(Out)) return false;
+        }
+        return Out >= Def.Min && Out <= Def.Max;
+    }
+
+    FString BuildBusinessDefaults(TConstArrayView<FGHBusinessDefaultRow> Rows, TArray<double>& InOut)
+    {
+        const auto Definitions = Debug::Definitions();
+        if (InOut.Num() != Definitions.Num()) return TEXT("Tuning/Business 参数数组长度与注册表不符");
+
+        TArray<double> Candidate = InOut;
+        TBitArray<> Seen(false, Definitions.Num());
+        for (const auto& Row : Rows)
+        {
+            const auto* Def = Debug::Find(Row.Key);
+            if (!Def || !Def->Business())
+                return FString::Printf(TEXT("%s Key=%s 未注册为 CSV 业务参数"), BusinessPath, *Row.Key);
+            const int32 Index = uint16(Def->Id);
+            if (Seen[Index]) return FString::Printf(TEXT("%s Key=%s 重复"), BusinessPath, *Row.Key);
+            if (!ParseBusinessValue(Row.Value, *Def, Candidate[Index]))
+                return FString::Printf(TEXT("%s Key=%s Value=%s 需要 [%g, %g] 内的%s"),
+                    BusinessPath, *Row.Key, *Row.Value, Def->Min, Def->Max, Def->Integer ? TEXT("整数") : TEXT("数值"));
+            Seen[Index] = true;
+        }
+        for (const auto& Def : Definitions)
+            if (Def.Business() && !Seen[uint16(Def.Id)])
+                return FString::Printf(TEXT("%s 缺少 Key=%s"), BusinessPath, Def.Key);
+
+        InOut = MoveTemp(Candidate);
+        return {};
+    }
+
+    FString ReadBusinessDefaults(TArray<double>& InOut)
+    {
+        TArray<FGHBusinessDefaultRow> Rows;
+        if (auto Error = Read(BusinessPath, Rows); !Error.IsEmpty()) return Error;
+        return BuildBusinessDefaults(Rows, InOut);
+    }
+}

@@ -30,7 +30,7 @@ bool FGHMeleeRules::Read(const UWorld* World, GH::Pack::EEntry Entry)
         if (!Profile) return false;
     }
     const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
-    const auto V = [&](P Id) { return Store ? Store->Get(Id) : GH::Debug::Def(Id).Default; };
+    const auto V = [&](P Id) { return Store ? Store->Get(Id) : GH::Debug::Read(nullptr, Id); };
     Shape.Revision = Store ? Store->Revision(P::TapContactBeginMs) : 0;
     Shape.WeaponEntry = uint8(Entry);
     Shape.bSword = Profile != nullptr;

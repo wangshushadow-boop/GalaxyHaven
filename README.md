@@ -82,7 +82,7 @@ python Scripts/workspace.py run multiplayer --seed 2026 --debug-window
 ~~~
 
 1. 在「参数」页按中文名或稳定键搜索。拖动滑块或切换开关自动生效，输入数字后按回车或移开焦点。全服参数由专服确认后同步。例如用地基旋转步长 45°、吸附进入 14 cm 和退出 20 cm 试建。关联范围无效时按提示修正或放弃无效修改。已开始的攻击、翻滚和工单保留原参数。
-2. 首端点 **保存配置**，将已确认的修改写到 [Config/DefaultTuning.ini](Config/DefaultTuning.ini)，作为下次启动的默认值。新世界参数在下次开服时生效。无需启用调试工具即可读取。关闭面板保留本局修改，退出游戏丢弃未保存值。保存只改工作区文件，网络模拟、帧率限制、命中回看、角色指令和面板布局不会写入。第二端可查看共享参数和调整自己的本机表现。
+2. 首端点 **保存配置**，仅将可保存的项目设置写到 [Config/DefaultTuning.ini](Config/DefaultTuning.ini)，下次启动即生效。业务 CSV、网络模拟、帧率限制和命中回看只在本局调试。关闭面板保留本局修改，退出游戏丢弃未保存值。业务数值要长期生效，请改 [Business.csv](GameData/Tuning/Business.csv) 并重新导入。第二端可查看共享参数和调整自己的本机表现。
 3. 在「指令」页核对玩家、生命代次和作用范围。撤销参数不会撤销发放物品、拆除或传送。在「监控」页查看速度、动作、网络校正与曲线，离开页面或关闭窗口会停止采样与绘制。可在「快捷键」页改键。工具打开且游戏获得焦点时，**F6 / F7** 微调收藏首项。
 
 运行 `python Tests/verify_journey.py DebugSave --max-fps 60`，验证一服双端打开窗口、自动调参、保存和关闭调试后的重启。测试使用独立的临时配置。
@@ -206,7 +206,7 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 - 按键支持主键、备用键、鼠标和组合键。点击键位开始录入，退格清空，Esc 取消。冲突时可以替换或取消。同一键在不同场景下的共享动作一起改绑。设置了 Ctrl 组合键后，单按 Ctrl 在松开时翻滚，触发组合键时不会翻滚。默认 **P** 在自由指针和环视间切换。
 - 吸附默认按住 **Alt** 开启，也可改成按住关闭、一直开启或一直关闭。地基和墙的个人旋转步长须为专服步长的整数倍，否则实际操作回退到专服步长。开启拆除确认后，须在 2.5 秒内再次点击同一目标。积木单格续建可自动匹配命中邻格的材质，库存不足时仍尝试手选材质。
 - 个人覆盖值保存在 `Saved/Config/<平台>/PlayerSettings-Client1.ini`。本机联机启动器给第二个客户端传入 `-GHSecondPlayer`，使用 `PlayerSettings-Client2.ini`。未覆盖的调参项跟随项目默认配置和当前调试值。F10 开发调参和仓库默认值仍然独立管理。
-- 开发时在 `Source/GalaxyHavenClient/Private/Settings/GHOptions.inl` 注册选项，使用稳定名称、分页、双语文案、范围、步长、缺省值及可选调参来源，界面和持久化共用注册表。消费处读取本地玩家子系统的 `Get` 或 `On`。动作在 `GHPlayerSettings.cpp` 的 `Actions()` 登记。
+- 开发时在 `Source/GalaxyHavenClient/Private/Settings/GHOptions.inl` 注册选项，界面和持久化共用注册表。第八列与第九列只允许一个默认值来源。独立偏好填数值和 `Count`，跟随调参的偏好填 `NullOpt` 和来源参数。消费处读取本地玩家子系统的 `Get` 或 `On`。动作在 `GHPlayerSettings.cpp` 的 `Actions()` 登记。
 - 运行 `python Tests/verify_journey.py PlayerSettings` 验证一服双端并重新启动。自动化使用独立的临时配置，不触碰玩家存档。
 
 ### 角色动作与现场调参
@@ -519,6 +519,7 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 | [Building](GameData/Building/) | Facilities、Walls | FacilityCosts、WallCosts 的 `OwnerId` 分别指向设施、墙体 |
 | [Combat](GameData/Combat/) | Skills、Effects | `CostId` 和 `CooldownId` 各自指向对应类型的效果 |
 | [World](GameData/World/) | Quests、Monsters、LootTables | `MonsterId` 指向怪物，怪物和 LootEntries 通过 `TableId` 关联掉落表 |
+| [Tuning](GameData/Tuning/) | Business | 用 `Key` 关联业务表里的 F10 键，`Value` 保存唯一的业务默认值 |
 
 首次开发或修改 C++ 行结构后，先构建 GalaxyHavenEditor。日常改表从项目根目录执行以下命令。
 
@@ -529,7 +530,22 @@ python Scripts/workspace.py data --check
 
 导入器用 UE 原生 CSV 导入接口生成候选表，整批校验通过后仅写入有变化的资产。`--check` 只读核对 CSV 与已有资产，缺表、列名错误、重复行名、无效引用或资产过期都会导致命令失败。详见 `Saved/Logs/GHImportData.log`。将 CSV 与 [生成的 DataTable](Content/GalaxyHaven/DataTables/) 一同提交，避免手工编辑生成资产。新增同类条目无需编译 C++，导入后重启专服并让客户端重新连接。修改物品、攻击或外观表时重启三端。已打包游戏需要重新烘焙发布。
 
-[DefaultGame.ini](Config/DefaultGame.ini) 继续保存项目和建造基础参数。运行时通过 [F10 调参](#独立调试窗口) 修改绑定的数值，首端保存到 [DefaultTuning.ini](Config/DefaultTuning.ini)。改成固定数值的字段不再跟随该调参键。下文变体使用 [Tests/GameData](Tests/GameData/) 下的独立样例。手工试用时把各文件的数据行追加到正式同名表，保留一份表头，再导入。运行自动化前恢复默认数据并重新导入，避免重复编号。
+### 业务默认值与手感调参
+
+| 想改的内容 | 默认值放在哪里 | 按 F10 的效果 |
+|---|---|---|
+| 单条业务记录的固定数值 | 对应业务 CSV 的数字列 | 该单元格固定，其他键的调参不影响它 |
+| 可调的业务数值 | 业务列引用稳定键，数值只写在 [Tuning/Business.csv](GameData/Tuning/Business.csv) | 由服务端确认，重置回该键的表值，退出后恢复 |
+| 移动、镜头、输入、动作窗口和建造手感 | [参数声明](Source/GalaxyHavenGameplay/Public/Debug/GHParams.inl) 和从中初始化的 UE 设置结构 | 依作用域即时应用或下次动作生效。首端可显式保存允许持久化的项目设置 |
+| 世界启动选项、引擎和网络设置 | 引擎 INI 或启动参数 | 只开放明确登记的调试项，网络模拟等不持久化 |
+
+例如要永久调整训练兽生命，保留 `Monsters.csv` 的 `Training.MaxHealth`，只改 `Business.csv` 对应行的 `Value`，再执行上面的导入命令并重启。要让单个新怪独立使用 180 点生命，在它的 `Health` 列填 `180`。同一字段引用相同键的多行会一起变化。调参后，已经生成的怪物、进行中的动作、已接受的任务和已开工的订单沿用各自锁定的数值。
+
+既有工程升级时，请检查 [DefaultTuning.ini](Config/DefaultTuning.ini)。旧业务键会记录提示并跳过，同一文件中的合法设置仍会读取。要保留旧的业务数值，请人工确认后将它们迁入 Business 表，避免旧版调参文件静默改变平衡。[DefaultGame.ini](Config/DefaultGame.ini) 中仅在确有需要时填写不同于注册默认值的场景启动配置。
+
+新增 F10 业务键时，在 `GH*Params.inl` 中用 `GH_CSV` 标记来源，声明范围、单位、作用域和生效时机，在 Business 表添加同名键和数值，在消费者的字段校验中允许该键。全局手感键直接在注册项填写初值。F10 根据注册项生成控件。单纯新增 CSV 列不会授予联网写入权限。修改行结构或参数声明后要编译 Editor，修改表值只需导入。可用 `python Tests/check_debug_catalog.py` 检查注册表。
+
+下文变体使用 [Tests/GameData](Tests/GameData/) 下的独立样例。手工试用时把各文件的数据行追加到正式同名表，保留一份表头，再导入。运行自动化前恢复默认数据并重新导入，避免重复编号。
 
 #### 增加营地商品和配方
 

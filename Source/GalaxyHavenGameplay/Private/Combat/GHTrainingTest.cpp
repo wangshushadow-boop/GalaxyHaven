@@ -104,7 +104,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     const auto ResetMelee = [&]
     {
         Moves.Clear();
-        Beast->HitPoints = AGHTrainingBeast::MaxHealth;
+        Beast->HitPoints = Beast->HealthLimit();
         Beast->Participants.Reset();
     };
     int32 PressGeneration = 0;
@@ -509,14 +509,16 @@ bool FGHTrainingTest::RunTest(const FString&)
         TestTrue(TEXT("远离现场后在途箭击杀无奖励特权"), Defeats == 1 && !Awards &&
             Distant->Phase() == Phase::Down && Distant->Participants.IsEmpty());
     }
-    auto& Tuning = *GetMutableDefault<UGHTrainingRules>();
+    auto* Tuning = World->GetSubsystem<UGHDebugTuning>();
+    if (!TestNotNull(TEXT("当前世界的训练参数"), Tuning)) return false;
     if (!UGHTrainingRules::PracticeEnabled())
     {
         const int32 Before = Frame.Serial;
         TestTrue(TEXT("未开练习时拒绝新动作"), !Moves.StartTraining(M::Guard, *Beast) &&
             !Moves.StartTraining(M::MultiHit, *Beast) && Frame.Serial == Before);
-        TGuardValue<int32> PowerOverride(Tuning.CounterPower, 100);
-        TGuardValue<int32> ArmorOverride(Tuning.ArmorDefense, 0);
+        const double Armor = Tuning->Baseline(EGHParam::ArmorDefense);
+        ON_SCOPE_EXIT { Tuning->SetBaseline(EGHParam::ArmorDefense, Armor); };
+        Tuning->SetBaseline(EGHParam::ArmorDefense, 0);
         Walker->Hands().SetWorn(1u << 1, false);
         const int32 Energy = Walker->Stamina();
         Walker->ReceiveCounterattack(*Beast);
@@ -560,14 +562,18 @@ bool FGHTrainingTest::RunTest(const FString&)
     ResetPlayer();
     {
         const int32 Before = Frame.Serial;
-        TGuardValue<int32> InvalidCost(Tuning.Guard.StaminaCost, -1);
+        const double Cost = Tuning->Baseline(EGHParam::GuardCost);
+        ON_SCOPE_EXIT { Tuning->SetBaseline(EGHParam::GuardCost, Cost); };
+        Tuning->SetBaseline(EGHParam::GuardCost, -1);
         TestTrue(TEXT("非法配置不占动作"), !Moves.StartTraining(M::Guard, *Beast) && Frame.Serial == Before);
         Counter();
         TestTrue(TEXT("非法格挡配置不能免掉普通反击"), Walker->Health() == 90 && Walker->Stamina() == 10);
     }
     ResetPlayer();
     {
-        TGuardValue<int32> Discount(Tuning.Guard.StaminaCost, 3);
+        const double Cost = Tuning->Baseline(EGHParam::GuardCost);
+        ON_SCOPE_EXIT { Tuning->SetBaseline(EGHParam::GuardCost, Cost); };
+        Tuning->SetBaseline(EGHParam::GuardCost, 3);
         TestTrue(TEXT("按调整后的成本起手"), Moves.StartTraining(M::Guard, *Beast));
     }
     Frame.StartedMs = Time - 100;
@@ -757,7 +763,9 @@ bool FGHTrainingTest::RunTest(const FString&)
     SwingTo(500);
     TestTrue(TEXT("单个长帧跨过两段"), Beast->Health() == 80 && Beast->Participants.Num() == 1);
     {
-        TGuardValue<int32> ExtraPower(Tuning.MultiHit.Power, 25);
+        const double Power = Tuning->Baseline(EGHParam::Power);
+        ON_SCOPE_EXIT { Tuning->SetBaseline(EGHParam::Power, Power); };
+        Tuning->SetBaseline(EGHParam::Power, 25);
         TestTrue(TEXT("调整双段威力后起手"), StartSwing());
     }
     SwingTo(300);

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/BoxComponent.h"
 #include "Building/GHWall.h"
+#include "Settings/GHRuleDefaults.h"
 #include "GHHomeBuilding.generated.h"
 
 class UGHBuildingBox;
@@ -14,31 +15,31 @@ struct GALAXYHAVENGAMEPLAY_API FGHBuildTuning
     GENERATED_BODY()
 
     UPROPERTY()
-    int32 LiftStepCm = 20;
+    int32 LiftStepCm = GH::Defaults::LiftStep;
 
     UPROPERTY()
-    int32 MaxLiftSteps = 5;
+    int32 MaxLiftSteps = GH::Defaults::MaxLift;
 
     UPROPERTY()
-    double FreeDepthCm = 240.;
+    double FreeDepthCm = GH::Defaults::FreeDepth;
 
     UPROPERTY()
-    double SnapDepthCm = 400.;
+    double SnapDepthCm = GH::Defaults::SnapDepth;
 
     UPROPERTY()
-    double MinGroundDot = .85;
+    double MinGroundDot = GH::Defaults::MinDot;
 
     UPROPERTY()
-    double ContactSkinCm = .5;
+    double ContactSkinCm = GH::Defaults::Skin;
 
     UPROPERTY()
-    double DecorInsetCm = 2.;
+    double DecorInsetCm = GH::Defaults::Inset;
 
     UPROPERTY()
-    double SnapEnterCm = 10.;
+    double SnapEnterCm = GH::Defaults::SnapEnter;
 
     UPROPERTY()
-    double SnapExitCm = 15.;
+    double SnapExitCm = GH::Defaults::SnapExit;
 
     void Normalize();
 };
@@ -53,7 +54,8 @@ namespace GH::Building
     {
         double Scale;
         double DeckMarginCm;
-        FLoadRules(double InScale = 1., double InMargin = 40.) : Scale(InScale), DeckMarginCm(InMargin) {}
+        FLoadRules(double InScale = Defaults::CapacityScale, double InMargin = Defaults::DeckMargin)
+            : Scale(InScale), DeckMarginCm(InMargin) {}
     };
 
     GALAXYHAVENGAMEPLAY_API FLoadRules LoadRules(const UWorld& World);

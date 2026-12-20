@@ -105,6 +105,8 @@ namespace GH::Debug
                     Row->SetNumberField(TEXT("step"),D.Step);
                     Row->SetBoolField(TEXT("integer"),D.Integer);
                     Row->SetBoolField(TEXT("local"),D.Local());
+                    Row->SetBoolField(TEXT("business"),D.Business());
+                    Row->SetBoolField(TEXT("persistent"),Persistent(D.Id));
                     Row->SetNumberField(TEXT("baseline"),Store->Baseline(D.Id));
                     Row->SetNumberField(TEXT("value"),Store->Get(D.Id));
                     Row->SetNumberField(TEXT("revision"),Store->Revision(D.Id));

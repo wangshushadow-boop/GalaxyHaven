@@ -16,9 +16,12 @@ namespace GH::Debug
         const TCHAR* Label;
         const TCHAR* Domain;
         const TCHAR* Unit;
-        double Default, Min, Max, Step;
+        // 业务键无内建数值，统一从 DataTable 取得基线。
+        TOptional<double> Setting;
+        double Min, Max, Step;
         bool Integer;
         const TCHAR* Policy;
+        bool Business() const { return !Setting.IsSet(); }
         bool Local() const { return FCString::Strcmp(Policy, TEXT("本机")) == 0; }
     };
     GALAXYHAVENGAMEPLAY_API TConstArrayView<FDef> Definitions();
@@ -89,6 +92,10 @@ class GALAXYHAVENGAMEPLAY_API UGHDebugTuning : public UWorldSubsystem
 {
     GENERATED_BODY()
 public:
+    virtual bool DoesSupportWorldType(EWorldType::Type Type) const override
+    {
+        return Type == EWorldType::Game || Type == EWorldType::PIE || Type == EWorldType::GamePreview;
+    }
     virtual void Initialize(FSubsystemCollectionBase& Collection) override;
     double Get(EGHParam Id) const { return Values[uint16(Id)]; }
     double Baseline(EGHParam Id) const { return Defaults[uint16(Id)]; }

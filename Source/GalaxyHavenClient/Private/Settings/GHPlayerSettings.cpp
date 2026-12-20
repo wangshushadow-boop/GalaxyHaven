@@ -19,6 +19,12 @@ namespace GH::Options
 #undef GH_OPTION
     };
     static_assert(UE_ARRAY_COUNT(Items)==int32(EId::Count));
+    static_assert([]
+    {
+        for (const auto& D : Items)
+            if (D.Initial.IsSet() != (D.Source == EGHParam::Count)) return false;
+        return true;
+    }(), "Each player option needs exactly one default source");
     TConstArrayView<FOption> Registry() { return Items; }
 
     TConstArrayView<FAction> Actions()
@@ -168,7 +174,7 @@ double UGHPlayerSettings::Get(GH::Options::EId Id) const
 {
     const auto& D = GH::Options::Registry()[int32(Id)];
     if (Overrides[int32(Id)].IsSet()) return Overrides[int32(Id)].GetValue();
-    if (D.Source==EGHParam::Count) return D.Initial;
+    if (D.Initial.IsSet()) return D.Initial.GetValue();
     return GH::Debug::Read(GetWorld(),D.Source);
 }
 

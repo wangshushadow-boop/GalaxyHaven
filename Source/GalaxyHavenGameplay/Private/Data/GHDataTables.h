@@ -27,6 +27,8 @@ namespace GH::Data
     FString ValidateItems();
     FString ValidateJourney();
     FString ValidateProgression();
+    // 正式表只解析一次，编辑器导入期间改用本批候选基线。
+    const TArray<double>& ParameterDefaults();
 
     FString PackageName(const FString& Path);
     UDataTable* FindTable(const TCHAR* Path);

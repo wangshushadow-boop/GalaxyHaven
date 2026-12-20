@@ -10,7 +10,8 @@ namespace GH::Debug
 {
     bool Persistent(P Id)
     {
-        return Id != P::FrameCap && Id != P::NetDelay && Id != P::NetVariance &&
+        return Id < P::Count && !Def(Id).Business() &&
+            Id != P::FrameCap && Id != P::NetDelay && Id != P::NetVariance &&
             Id != P::NetLoss && Id != P::InspectShot;
     }
 
@@ -42,6 +43,11 @@ FString UGHDebugTuning::LoadProject()
         FString Key, Text;
         if (!Lines[I].Split(TEXT("="), &Key, &Text)) return FString::Printf(TEXT("第 %d 行格式错误"), I+1);
         const auto* D = Find(Key.TrimStartAndEnd());
+        if (D && D->Business())
+        {
+            UE_LOG(LogTemp, Warning, TEXT("DefaultTuning.ini 忽略旧业务键 %s，默认值来自 Tuning/Business.csv"), D->Key);
+            continue;
+        }
         if (!D || !Persistent(D->Id) || Seen[uint16(D->Id)]) return TEXT("未知、临时或重复的参数 ") + Key;
         Text.TrimStartAndEndInline();
         const auto Number = StringCast<ANSICHAR>(*Text);
@@ -92,6 +98,7 @@ FString UGHDebugTuning::SaveProject()
     TArray<FString> Entries;
     for (const auto& D : Definitions())
     {
+        if (!Persistent(D.Id)) continue;
         const double* Value = Next.Find(D.Id);
         if (!Value) Value = Project.Find(D.Id);
         if (!Value) continue;

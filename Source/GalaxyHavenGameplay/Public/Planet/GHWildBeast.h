@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Combat/GHBeast.h"
+#include "Settings/GHRuleDefaults.h"
 #include "GHWildBeast.generated.h"
 
 struct FGHMeleeControl;
@@ -17,7 +18,7 @@ class GALAXYHAVENGAMEPLAY_API AGHWildBeast final : public AGHBeast
 public:
     static constexpr double BodyHeight = 85.;
     static constexpr double MeleeRange = 350.;
-    static constexpr int32 MaxHealth = 80;
+    static constexpr int32 MaxHealth = GH::Defaults::WildHealth;
     int32 HealthLimit() const { return LifeHealth; }
     void TryApplyMeleeReaction(const AGHPlanetCharacter& Attacker, const FGHMeleeControl& Rules);
     double StaggerEnd() const { return StaggerUntil; }
@@ -60,7 +61,7 @@ private:
     double PhaseStart = 0.;
     double PhaseDuration = 0.;
     double AttackRange = 0.;
-    int32 AttackPower = 12;
+    int32 AttackPower = GH::Defaults::WildPower;
     UPROPERTY(Replicated) int32 LifeHealth = MaxHealth;
     UPROPERTY(Replicated)
     uint8 Number = 0;
