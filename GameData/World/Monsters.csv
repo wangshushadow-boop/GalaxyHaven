@@ -2,3 +2,9 @@ Name,Id,Behavior,Label,Health,Power,RespawnMs,TableId,Comment
 Monster_6001,6001,Training,训练兽,Training.MaxHealth,Combat.CounterPower,Training.RespawnMs,7001,林地清障的狩猎目标，击败后按配置计时刷新
 Monster_6002,6002,Training,掘土兽,80,7,6000,7002,窑场驱兽的目标，掉落烧砖和建造材料
 Monster_6003,6003,Training,铁背兽,180,16,12000,7003,矿道守卫的目标，反击较强并掉落矿物
+Monster_6004,6004,Training,啃木獾,60,5,5000,7004,锯木场附近的初级目标，反击较弱
+Monster_6005,6005,Training,砂脊蜥,95,9,6500,7005,筛石场的委托目标，掉落砂土和碎石
+Monster_6006,6006,Training,斑铜甲虫,130,14,8500,7006,铜矿相关委托的目标，可获得包铜和制釉原料
+Monster_6007,6007,Training,窑火蜥,145,17,9000,7007,砖窑委托的目标，掉落砖坯和燃料
+Monster_6008,6008,Training,岩甲犀,220,18,12000,7008,板岩采场的耐打目标，主要掉落石材
+Monster_6009,6009,Training,熔铁巨兽,280,22,15000,7009,熔炉委托的高生命目标，掉落铁矿或金属

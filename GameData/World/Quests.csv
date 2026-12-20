@@ -2,3 +2,9 @@ Name,Id,Enabled,Behavior,Label,MonsterId,Target,Reward,Comment
 Quest_5001,5001,On,Defeat,林地清障,6001,Quest.QuestTarget,Quest.QuestReward,击败指定数量的训练兽后交单领取星币
 Quest_5002,5002,On,Defeat,窑场驱兽,6002,2,120,击败两只掘土兽后交单领取星币
 Quest_5003,5003,On,Defeat,矿道守卫,6003,1,160,击败一只铁背兽后交单领取星币
+Quest_5004,5004,On,Defeat,守住木料堆,6004,2,85,击败两只啃木獾，收回木材和板料
+Quest_5005,5005,On,Defeat,清理筛石场,6005,2,135,击败两只砂脊蜥后交单
+Quest_5006,5006,On,Defeat,铜脉除虫,6006,2,190,击败两只斑铜甲虫，收集包铜和拼花用料
+Quest_5007,5007,On,Defeat,窑口巡防,6007,1,125,击败一只窑火蜥，保护烧砖工位
+Quest_5008,5008,On,Defeat,打通采石道,6008,1,205,击败一只岩甲犀后交单
+Quest_5009,5009,On,Defeat,保卫熔炉,6009,1,260,击败一只熔铁巨兽，交单领取星币
