@@ -133,6 +133,22 @@ def check_tools_install(path, install, manifest, revision):
                          f"安装目录 {install}\n" + "\n".join(missing))
 
 
+def install_tools(build, install, host):
+    # GameTools 强制刷新安装文件。仅当 UE 消费的文件内容完全相同时保留旧时间戳，
+    # 避免 UBT 因重复安装而重新编译 Gameplay 或重新链接。
+    archive = "GameTools.lib" if host.name == "Win64" else "libGameTools.a"
+    files = [install / "lib" / archive, *(install / "include/gametools").rglob("*")]
+    previous = {file: (file.stat().st_mtime_ns, hashlib.sha256(file.read_bytes()).digest())
+                for file in files if file.is_file() and not file.is_symlink()}
+    run("cmake", "--install", build, "--config", TOOLS_CONFIG, "--prefix", install)
+    for file, (mtime, digest) in previous.items():
+        if not file.is_file() or file.is_symlink():
+            continue
+        current = file.stat()
+        if current.st_mtime_ns != mtime and hashlib.sha256(file.read_bytes()).digest() == digest:
+            os.utime(file, ns=(current.st_atime_ns, mtime))
+
+
 def build_tools(path, host, unreal, revision):
     options = host.cmake_options(unreal)
     # CMake 只在首次配置时读取部分环境参数。按源码、SDK 参数和环境隔离缓存。
@@ -157,7 +173,7 @@ def build_tools(path, host, unreal, revision):
                    "-DGAMETOOLS_BUILD_RESOURCE=ON", "-DGAMETOOLS_BUILD_SKILL=ON",
                    "-DGAMETOOLS_BUILD_QUEST=ON", "-DGAMETOOLS_BUILD_ECONOMY=ON",
                    "-DGAMETOOLS_BUILD_LOOT=ON", "-DGAMETOOLS_BUILD_ACTION=ON")
-    run("cmake", "--install", build, "--config", TOOLS_CONFIG, "--prefix", install)
+    install_tools(build, install, host)
     check_tools_install(path, install, build / "install_manifest.txt", revision)
     # 让 CMake 的缓存也指向这次安装的聚合库，提前验证 UE 用到的接口。
     build_and_test(ROOT / "Tests", build / "GameTests", f"-DGAMETOOLS_INSTALL={install}",

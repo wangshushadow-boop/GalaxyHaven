@@ -584,6 +584,10 @@ MultiHit=(Power=25)
 
 在游戏根目录编译 editor 后，使用 `python Tests/verify_journey.py` 逐项启动独立专用服和离屏双客户端。Linux 使用 `python3`，图形用例需要可用的图形环境。可在命令后指定选项名，如 `Server CraftAndWear Mill`。日志在 `Saved/Logs/P01-<名称>-*/`。运行前把 `UE_ROOT` 指向引擎根目录，避免和其他正在运行的 UE 构建争用工具链。
 
+**日常快速回归**　直接运行 `python Tests/verify_journey.py --quick`，依次检查 `Server`、`JourneyIsolation`、`Catalog` 和 `TransactionReplay`。指定场景时只跑所列场景，例如 `python Tests/verify_journey.py --quick Catalog CatalogReject`。快速模式在 UE 自动化就绪后立即查找执行进程，保留每场独立启动、原有断言和超时。正式验收沿用原命令和完整场景清单。
+
+只改游戏 C++ 时，在原工作树执行 `python Scripts/workspace.py build editor`。脚本仍会安装和校验 GameTools，内容相同的聚合库和头文件保留原修改时间，减少 UE 重编译。仅改测试脚本且已有可用的 Editor 产物时可直接运行回归。
+
 | 选项 | 核对内容 |
 | --- | --- |
 | Server | 背包布局、装备、Philox 官方向量、GAS 战斗和锯木厂失去支撑 |

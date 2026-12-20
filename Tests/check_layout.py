@@ -233,6 +233,26 @@ class WorkspaceTest(unittest.TestCase):
             workspace.build_tools(ROOT, workspace.Linux, ROOT, "a" * 40)
         run.assert_not_called()
 
+    def test_reinstall_preserves_only_identical_inputs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            install = Path(temp)
+            archive = install / "lib/GameTools.lib"
+            header = install / "include/gametools/example.hpp"
+            for file in (archive, header):
+                file.parent.mkdir(parents=True)
+                file.write_bytes(b"old")
+                os.utime(file, (1000000000, 1000000000))
+
+            def reinstall(*args):
+                archive.write_bytes(b"old")
+                header.write_bytes(b"new")
+
+            with patch.object(workspace, "run", side_effect=reinstall):
+                workspace.install_tools(install / "build", install, workspace.Win64)
+            self.assertEqual(archive.stat().st_mtime, 1000000000)
+            self.assertNotEqual(header.stat().st_mtime, 1000000000)
+            self.assertEqual(header.read_bytes(), b"new")
+
     @patch.object(workspace, "check_tools_install")
     @patch.object(workspace, "run")
     def test_tools_cache(self, run, check):

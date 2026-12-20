@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Scripts"))
 import workspace
 
+QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
 JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
            "Actions", "Mount", "BeastAI", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
 PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "Hotbar", "BlockBridge", "BlockRepair", "Wildlife")
@@ -570,8 +571,8 @@ DEBUG_CASES = ("DebugSave", "HitDebug", "DebugAnimation", "DebugAnimationJoin", 
                "DebugCombat", "DebugMovement", "DebugSprint", "DebugInspect", "DebugPreset", "DebugDomains", "DebugCommands", "DebugReplay", "CatalogLateJoin")
 
 
-def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traffic=False):
-    args = (port, lag_ms, variance_ms, max_fps, build_traffic)
+def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traffic=False, quick=False):
+    args = (port, lag_ms, variance_ms, max_fps, build_traffic, quick)
     if case in ("Catalog", "CatalogLateJoin"):
         # 普通服保留两端本地默认值。晚加入场景先限制容量，让第二次领取必然满包。
         tuning = secrets.token_hex(16).upper()
@@ -626,8 +627,8 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
                     folder.rmdir()
 
 
-def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic, profiles=None, saved=None, tuning=None,
-                settings=None, reload_settings=False):
+def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic, quick=False,
+                profiles=None, saved=None, tuning=None, settings=None, reload_settings=False):
     if case == "DebugWorld":
         from verify_debug_bridge import verify_world
         return verify_world(editor, port)
@@ -639,6 +640,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         return verify(editor, port)
     session = Path(tempfile.mkdtemp(dir=workspace.log_directory(), prefix=f"P01-{case}-"))
     print(session, flush=True)
+    # UE 5.9 要求 Now 独立成句。放在 RunTests 后面会跳过该条测试命令。
+    automation = "Automation Now;RunTests" if quick else "Automation RunTests"
     processes = []
     ticket = secrets.token_hex(32) if case in DEBUG_CASES and case != "DebugDisabled" else None
     second = secrets.token_hex(32) if case == "DebugRace" else None
@@ -749,11 +752,11 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         if case in JOURNEY or case == "CatalogLateJoin":
             flags.append("-GHJourneyTest")
         if case == "ArcheryInterrupt":
-            flags.append("-ExecCmds=Automation RunTests ^GalaxyHaven.Server.Archery$")
+            flags.append(f"-ExecCmds={automation} ^GalaxyHaven.Server.Archery$")
         if case == "ArcheryParty":
             flags.append("-GHArcheryParty")
         if case == "ArcheryQuiver":
-            flags.append("-ExecCmds=Automation RunTests ^GalaxyHaven.Server.ArcheryQuiver$")
+            flags.append(f"-ExecCmds={automation} ^GalaxyHaven.Server.ArcheryQuiver$")
         if case == "WildArchery":
             flags.append("-GHWildArchery")
         elif case in ("WildCombat", "HitControl"):
@@ -778,11 +781,11 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             flags.extend(["-GHBlockTestStone", "-GHBuildPageSize=1"])
         if case == "HomeReopen":
             flags.extend(["-GHKeepReopenedHome", "-GHBuildPageSize=2",
-                          "-ExecCmds=Automation RunTests ^GalaxyHaven.Server.HomeScene$"])
+                          f"-ExecCmds={automation} ^GalaxyHaven.Server.HomeScene$"])
         if case in ("FieldPack", "Hotbar", "PlayerSettings"):
             flags.append("-GHFullBag")
         if server_tests:
-            flags.append("-ExecCmds=Automation RunTests " + "+".join("^GalaxyHaven." + t + "$" for t in server_tests))
+            flags.append(f"-ExecCmds={automation} " + "+".join("^GalaxyHaven." + t + "$" for t in server_tests))
         server, log = start("Server", "/Engine/Maps/Entry?GalaxySeed=2026", "-server", "-nullrhi",
                             f"-port={port}", "-MULTIHOME=127.0.0.1", *flags)
         address = workspace.wait_for_server(server, log)
@@ -816,7 +819,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                                ["-ResX=1920", "-ResY=1080", "-GHDebugTools"])
                 _, path = start(client, address, "-game", "-d3d11" if sys.platform == "win32" else "-vulkan",
                                 "-windowed", "-RenderOffscreen", *display,
-                                f"-GameUserSettingsIni={session / client}.ini", f"-ExecCmds={limit}Automation RunTests ^{test}$")
+                                f"-GameUserSettingsIni={session / client}.ini", f"-ExecCmds={limit}{automation} ^{test}$")
                 tests.append((path, test))
                 if case in ("LateJoin", "PlacementReplay", "BlueprintRecovery", "Wildlife", "DebugLateJoin", "DebugAnimationJoin", "HitRace", "CatalogLateJoin") and client == "Client1":
                     deadline = time.monotonic() + 130
@@ -979,6 +982,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("cases", nargs="*")
+    parser.add_argument("--quick", action="store_true",
+                        help="自动化就绪后立即查找执行进程，未指定用例时只跑 " + " ".join(QUICK_CASES))
     parser.add_argument("--port", type=int, default=8441)
     parser.add_argument("--lag-ms", type=int, default=0, help="专服与每个客户端分别增加的发包延迟（毫秒）")
     parser.add_argument("--variance-ms", type=int, default=0, help="发包延迟的上下浮动量（毫秒）")
@@ -992,11 +997,15 @@ if __name__ == "__main__":
     binary = root / "Engine/Binaries" / host.name / host.editor
     scenarios = ("Server", "ContactServer", "TrainingServer", "WildServer", "WildCombat", *JOURNEY, *PREVIOUS)
     failed = []
-    for case in args.cases or scenarios:
+    cases = args.cases or (QUICK_CASES if args.quick else scenarios)
+    if args.quick:
+        print("快速回归", *cases, flush=True)
+    for case in cases:
         if case not in (*scenarios, *DEBUG_CASES, *BUILDING, "BuildingServer", "HomeReopen", "BlueprintLibrary", "DebugBlueprint"):
             parser.error(f"未知测试 {case}")
         # 蓝图参数与单件建造共用同一组授权、版本和双端回归。
-        if not run_case(binary, "DebugPlacement" if case == "DebugBlueprint" else case, args.port, args.lag_ms, args.variance_ms, args.max_fps, args.build_traffic):
+        if not run_case(binary, "DebugPlacement" if case == "DebugBlueprint" else case, args.port,
+                        args.lag_ms, args.variance_ms, args.max_fps, args.build_traffic, args.quick):
             failed.append(case)
     print("失败用例", failed)
     sys.exit(bool(failed))
