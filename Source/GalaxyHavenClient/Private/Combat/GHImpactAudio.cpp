@@ -82,7 +82,7 @@ void UGHImpactRouter::Sound(EAudio Kind, FVector Point, int32 Grade, bool bOwner
                     Wave += (.36f*FMath::Sin(1320.f*Phase)+.21f*FMath::Sin(2243.f*Phase))*FMath::Exp(-15.f*Time);
                     if (Cue==EAudio::Break) Wave += .65f*Low*FMath::Sin(123.f*Time)*FMath::Exp(-8.f*Time);
                 }
-                else if (Cue==EAudio::Slice || Cue==EAudio::Arrow)
+                else if (Cue==EAudio::Slice || Cue==EAudio::Ranged)
                 {
                     const float Hz = Cue==EAudio::Slice ? 830.f : 1550.f;
                     Wave += (.46f*(Air-Low)+.18f*FMath::Sin(Phase*Hz))*FMath::Exp(-29.f*Time);
@@ -95,7 +95,7 @@ void UGHImpactRouter::Sound(EAudio Kind, FVector Point, int32 Grade, bool bOwner
         return Data;
     };
     static const TArray<int16> Bank[]{Render(EAudio::Swing),Render(EAudio::Slash),Render(EAudio::Punch),
-        Render(EAudio::Slice),Render(EAudio::Block),Render(EAudio::Break),Render(EAudio::Arrow)};
+        Render(EAudio::Slice),Render(EAudio::Block),Render(EAudio::Break),Render(EAudio::Ranged)};
     if (!bOwner && !Falloff)
     {
         Falloff = NewObject<USoundAttenuation>(this);

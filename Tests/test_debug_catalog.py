@@ -44,6 +44,20 @@ class DebugCatalogTest(unittest.TestCase):
         with patch.object(catalog, "ROOT", self.root), self.assertRaisesRegex(AssertionError, "重复"):
             catalog.business_defaults()
 
+    def test_ranged_placeholders_are_limited_to_the_weapon_type(self):
+        folder = self.root / "GameData/Items"
+        folder.mkdir()
+        rows = folder / "RangedWeapons.csv"
+        with patch.object(catalog, "ROOT", self.root), patch.object(
+                catalog, "BUSINESS_FIELDS", {"Items/RangedWeapons": ("Damage", "ReloadMs", "Wood")}):
+            header = "ItemId,Damage,ReloadMs,Wood\n"
+            rows.write_text(header + "41,Bow.Power,-,1\n142,18,2200,-\n", encoding="utf-8")
+            catalog.check_references({"Bow.Power": "20"})
+            for bad in ("41,20,-,-", "142,18,-,-", "142,-,2200,-"):
+                rows.write_text(header + bad + "\n", encoding="utf-8")
+                with self.assertRaisesRegex(AssertionError, "RangedWeapons.csv"):
+                    catalog.check_references({})
+
     def test_business_formats_and_range(self):
         for key, value in (("Training.MaxHealth", "1.5"), ("Training.MaxHealth", "-1"),
                            ("Dash.SpeedCmS", "1e3"), ("Dash.SpeedCmS", "nan")):

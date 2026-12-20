@@ -1,6 +1,7 @@
 #include "Planet/GHEquipment.h"
 #include "Combat/GHArrow.h"
 #include "Combat/GHBeast.h"
+#include "Combat/GHRangedWeapons.h"
 #include "Debug/GHDebug.h"
 #include "GameFramework/Controller.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -9,45 +10,28 @@
 
 namespace
 {
-    struct FGun
-    {
-        int32 Capacity, Damage;
-        float Fire, Reload;
-    };
-
-    constexpr FGun Guns[] = {
-        {24, 18, 16.f/30.f, 2.2f},
-        {12, 22, 20.f/30.f, 2.f},
-        { 8, 32, 20.f/30.f, 2.f}
-    };
+    constexpr int32 GunCount = int32(GH::Pack::EEntry::LongPistol) - int32(GH::Pack::EEntry::Rifle) + 1;
 
     int32 GunIndex(const FGHHandState& State)
     {
         const int32 Index = int32(State.Entry) - int32(GH::Pack::EEntry::Rifle);
-        return State.Item == EGHHeldItem::Firearm && Index >= 0 && Index < UE_ARRAY_COUNT(Guns)
+        return State.Item == EGHHeldItem::Firearm && Index >= 0 && Index < GunCount
             ? Index : INDEX_NONE;
     }
 }
 
 int32 UGHEquipmentComponent::MagazineSize() const
 {
-    const int32 Index = GunIndex(State);
-    return Index == INDEX_NONE ? 0 : Guns[Index].Capacity;
+    if (GunIndex(State) == INDEX_NONE) return 0;
+    const auto* Gun = GH::Pack::FindRanged(GH::Pack::EEntry(State.Entry));
+    return Gun ? int32(GH::Debug::Read(GetWorld(), Gun->Capacity)) : 0;
 }
 
 int32 UGHEquipmentComponent::Rounds() const
 {
-    static_assert(UE_ARRAY_COUNT(Spent) == UE_ARRAY_COUNT(Guns));
+    static_assert(UE_ARRAY_COUNT(Spent) == GunCount);
     const int32 Index = GunIndex(State);
-    return Index == INDEX_NONE ? 0 : FMath::Max(0, Guns[Index].Capacity - Spent[Index]);
-}
-
-float UGHEquipmentComponent::GunDuration() const
-{
-    const int32 Index = GunIndex(State);
-    if (Index == INDEX_NONE) return 0.f;
-    const auto& Gun = Guns[Index];
-    return State.bReload ? Gun.Reload : Gun.Fire;
+    return Index == INDEX_NONE ? 0 : FMath::Max(0, MagazineSize() - Spent[Index]);
 }
 
 bool UGHEquipmentComponent::Reloading() const
@@ -76,6 +60,8 @@ void UGHEquipmentComponent::StartFirearm(FVector Direction, bool bReload)
     LocalStart = GetWorld()->GetTimeSeconds();
     State.Started = float(LocalStart);
     State.bReload = bReload;
+    const auto& Gun = *GH::Pack::FindRanged(GH::Pack::EEntry(State.Entry));
+    State.GunSeconds = float(GH::Debug::Read(GetWorld(), bReload ? Gun.ReloadMs : Gun.IntervalMs) * .001);
     State.Target = BowOrigin() + Direction*1000.;
     ActiveCue.Gesture = EGHWorkGesture::None;
     if (!bReload) NextFire = LocalStart + GunDuration();
@@ -122,9 +108,11 @@ void UGHEquipmentComponent::ServerFirearm_Implementation(uint8 Entry, int32 Life
     const FVector Origin = BowOrigin();
     const FVector Ray = Direction.GetSafeNormal();
     double Distance;
-    auto* Beast = GH::Archery::Trace(*Pawn,Origin,Ray,GH::Debug::Read(GetWorld(),EGHParam::BowRange),
-        GH::Debug::Read(GetWorld(),EGHParam::BowRadius),Distance);
-    if (Beast) Beast->RangedHit(*Pawn,Origin + Ray*Distance,Guns[Index].Damage,GunShots,EGHImpactSource::Firearm);
+    const auto& Gun = *GH::Pack::FindRanged(GH::Pack::EEntry(Entry));
+    auto* Beast = GH::Archery::Trace(*Pawn,Origin,Ray,GH::Debug::Read(GetWorld(),Gun.RangeCm),
+        GH::Debug::Read(GetWorld(),Gun.RadiusCm),Distance);
+    if (Beast) Beast->RangedHit(*Pawn,Origin + Ray*Distance,int32(GH::Debug::Read(GetWorld(),Gun.Damage)),
+        GunShots,EGHImpactSource::Firearm);
 }
 
 void UGHEquipmentComponent::FinishReload(uint8 Entry, int32 Life)

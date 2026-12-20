@@ -383,13 +383,16 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
 
     AActor* Target = bIncoming ? static_cast<AActor*>(&Pawn) : static_cast<AActor*>(Beast);
     const FVector Point = Target->GetActorTransform().TransformPosition(E.LocalPoint);
-    if (bLocal && bRangedHit)
+    if (bLocal && E.Source==EGHImpactSource::Arrow)
     {
         bArrow = true; // 本机箭声由原准星提示统一触发
     }
     else
+    {
+        if (bLocal && E.Source==EGHImpactSource::Firearm) bFirearm = true;
         Sound(bGuard ? (E.Outcome==O::GuardBroken ? EAudio::Break : EAudio::Block) :
-            bRangedHit ? EAudio::Arrow : E.bSword ? EAudio::Slice : EAudio::Punch,Point,Grade,bLocal);
+            bRangedHit ? EAudio::Ranged : E.bSword ? EAudio::Slice : EAudio::Punch,Point,Grade,bLocal);
+    }
     if (bLocal && bFresh && Camera && Camera->bEnabled && ComfortScale()>0 && PlayerShake(GetWorld())>0)
     {
         Camera->Start = Now;

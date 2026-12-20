@@ -2688,6 +2688,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "PackActions",
       "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp",
         "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
@@ -3031,7 +3032,7 @@
       "scenario": "Archery",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
       ]
     },
     {
@@ -3045,7 +3046,7 @@
       "scenario": "Archery",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
       ]
     },
     {
@@ -3059,7 +3060,7 @@
       "scenario": "Archery",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
       ]
     },
     {
@@ -3073,7 +3074,7 @@
       "scenario": "Archery",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
       ]
     },
     {
@@ -3087,7 +3088,7 @@
       "scenario": "Archery",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
       ]
     },
     {
@@ -3101,7 +3102,7 @@
       "scenario": "Archery",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
       ]
     },
     {
@@ -3115,8 +3116,7 @@
       "scenario": "Archery",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHFirearm.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
       ]
     },
     {
@@ -3129,8 +3129,7 @@
       "definition": "GHArcheryParams.inl",
       "scenario": "Archery",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHFirearm.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
       ]
     },
     {
@@ -3143,7 +3142,7 @@
       "definition": "GHArcheryParams.inl",
       "scenario": "Archery",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
       ]
     },
     {
@@ -3195,7 +3194,7 @@
       "definition": "GHArcheryParams.inl",
       "scenario": "Archery",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
       ]
     },
     {
@@ -3208,7 +3207,7 @@
       "definition": "GHArcheryParams.inl",
       "scenario": "Archery",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
       ]
     },
     {
@@ -3319,7 +3318,7 @@
       "definition": "GHArcheryParams.inl",
       "scenario": "Archery",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
       ]
     },
     {
@@ -3346,7 +3345,7 @@
       "scenario": "Archery",
       "consumers": [
         "GalaxyHavenClient/Private/Planet/GHFlightHUD.cpp",
-        "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
       ]
     },
@@ -3431,7 +3430,6 @@
       "scenario": "Archery",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenClient/Private/Planet/GHFlightHUD.cpp",
         "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
       ]
     },
@@ -4336,6 +4334,331 @@
       "scenario": "HitDebug",
       "consumers": [
         "GalaxyHavenClient/Private/Combat/GHImpactRouter.cpp"
+      ]
+    },
+    {
+      "id": "RifleDamage",
+      "key": "Rifle.Damage",
+      "label": "脉冲步枪单发伤害",
+      "domain": "Firearms",
+      "unit": "点",
+      "policy": "开火时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "RifleIntervalMs",
+      "key": "Rifle.IntervalMs",
+      "label": "脉冲步枪射击间隔",
+      "domain": "Firearms",
+      "unit": "ms",
+      "policy": "开火时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "RifleCapacity",
+      "key": "Rifle.Capacity",
+      "label": "脉冲步枪弹匣容量",
+      "domain": "Firearms",
+      "unit": "发",
+      "policy": "实时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "RifleReloadMs",
+      "key": "Rifle.ReloadMs",
+      "label": "脉冲步枪换弹时间",
+      "domain": "Firearms",
+      "unit": "ms",
+      "policy": "开始换弹时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "RifleRangeCm",
+      "key": "Rifle.RangeCm",
+      "label": "脉冲步枪最大射程",
+      "domain": "Firearms",
+      "unit": "cm",
+      "policy": "瞄准和开火时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "RifleRadiusCm",
+      "key": "Rifle.RadiusCm",
+      "label": "脉冲步枪兽体命中半径",
+      "domain": "Firearms",
+      "unit": "cm",
+      "policy": "瞄准和开火时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "RifleHeightCm",
+      "key": "Rifle.HeightCm",
+      "label": "脉冲步枪发射点抬高",
+      "domain": "Firearms",
+      "unit": "cm",
+      "policy": "瞄准和开火时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "RifleBackToleranceDeg",
+      "key": "Rifle.BackToleranceDeg",
+      "label": "脉冲步枪步射后向容差",
+      "domain": "Firearms",
+      "unit": "度",
+      "policy": "实时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "PistolDamage",
+      "key": "Pistol.Damage",
+      "label": "科幻手枪单发伤害",
+      "domain": "Firearms",
+      "unit": "点",
+      "policy": "开火时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "PistolIntervalMs",
+      "key": "Pistol.IntervalMs",
+      "label": "科幻手枪射击间隔",
+      "domain": "Firearms",
+      "unit": "ms",
+      "policy": "开火时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "PistolCapacity",
+      "key": "Pistol.Capacity",
+      "label": "科幻手枪弹匣容量",
+      "domain": "Firearms",
+      "unit": "发",
+      "policy": "实时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "PistolReloadMs",
+      "key": "Pistol.ReloadMs",
+      "label": "科幻手枪换弹时间",
+      "domain": "Firearms",
+      "unit": "ms",
+      "policy": "开始换弹时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "PistolRangeCm",
+      "key": "Pistol.RangeCm",
+      "label": "科幻手枪最大射程",
+      "domain": "Firearms",
+      "unit": "cm",
+      "policy": "瞄准和开火时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "PistolRadiusCm",
+      "key": "Pistol.RadiusCm",
+      "label": "科幻手枪兽体命中半径",
+      "domain": "Firearms",
+      "unit": "cm",
+      "policy": "瞄准和开火时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "PistolHeightCm",
+      "key": "Pistol.HeightCm",
+      "label": "科幻手枪发射点抬高",
+      "domain": "Firearms",
+      "unit": "cm",
+      "policy": "瞄准和开火时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "PistolBackToleranceDeg",
+      "key": "Pistol.BackToleranceDeg",
+      "label": "科幻手枪步射后向容差",
+      "domain": "Firearms",
+      "unit": "度",
+      "policy": "实时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "LongPistolDamage",
+      "key": "LongPistol.Damage",
+      "label": "长管手枪单发伤害",
+      "domain": "Firearms",
+      "unit": "点",
+      "policy": "开火时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "LongPistolIntervalMs",
+      "key": "LongPistol.IntervalMs",
+      "label": "长管手枪射击间隔",
+      "domain": "Firearms",
+      "unit": "ms",
+      "policy": "开火时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "LongPistolCapacity",
+      "key": "LongPistol.Capacity",
+      "label": "长管手枪弹匣容量",
+      "domain": "Firearms",
+      "unit": "发",
+      "policy": "实时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "LongPistolReloadMs",
+      "key": "LongPistol.ReloadMs",
+      "label": "长管手枪换弹时间",
+      "domain": "Firearms",
+      "unit": "ms",
+      "policy": "开始换弹时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "LongPistolRangeCm",
+      "key": "LongPistol.RangeCm",
+      "label": "长管手枪最大射程",
+      "domain": "Firearms",
+      "unit": "cm",
+      "policy": "瞄准和开火时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "LongPistolRadiusCm",
+      "key": "LongPistol.RadiusCm",
+      "label": "长管手枪兽体命中半径",
+      "domain": "Firearms",
+      "unit": "cm",
+      "policy": "瞄准和开火时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "LongPistolHeightCm",
+      "key": "LongPistol.HeightCm",
+      "label": "长管手枪发射点抬高",
+      "domain": "Firearms",
+      "unit": "cm",
+      "policy": "瞄准和开火时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "LongPistolBackToleranceDeg",
+      "key": "LongPistol.BackToleranceDeg",
+      "label": "长管手枪步射后向容差",
+      "domain": "Firearms",
+      "unit": "度",
+      "policy": "实时",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "Firearms",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "FirearmHitMs",
+      "key": "Firearms.HitMs",
+      "label": "枪击准星反馈时长",
+      "domain": "Presentation",
+      "unit": "ms",
+      "policy": "本机",
+      "definition": "GHFirearmParams.inl",
+      "scenario": "DebugLocal",
+      "consumers": [
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
       ]
     }
   ],

@@ -514,7 +514,7 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 
 | 目录 | 主表 | 关联方式 |
 |---|---|---|
-| [Items](GameData/Items/) | Items、Weapons、WeaponVisuals | 物品的 `Attack` 和 `Visual` 对应攻击和外观的 `Key` |
+| [Items](GameData/Items/) | Items、Weapons、WeaponVisuals、RangedWeapons | 远程武器用 `ItemId` 对应物品编号。 物品的 `Attack` 和 `Visual` 对应攻击和外观的 `Key` |
 | [Economy](GameData/Economy/) | Shops、Recipes | RecipeInputs 的 `OwnerId` 指向配方。`Station` 可填写个人设施编号 |
 | [Building](GameData/Building/) | Facilities、Walls、WallMaterials | FacilityCosts、WallCosts 的 `OwnerId` 分别指向设施、墙体。Walls 用 `Surface` 关联物理参数 |
 | [Combat](GameData/Combat/) | Skills、Effects | `CostId` 和 `CooldownId` 各自指向对应类型的效果 |
@@ -751,7 +751,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 | 脉冲步枪、科幻手枪、长管手枪 | 背包「装备」页单击装备，可拖到快捷栏。左键单发，右键瞄准，消耗子弹后按 **R** 换弹。分别装填 24、12、8 发，备弹不限。原试射枪保留积木试射与炮击功能 |
 | 长弓 **U** | 轻点左键点射，按住拉弓，松开射击。近景按住右键举弓过肩瞄准，松开左键后可保持瞄准。手持栏显示余箭和蓄力进度，**X** 收弓取消 |
 
-**枪械与弹匣**　余弹按角色和枪型独立记录。换枪再切回时保留原来的余量，枪支转手时弹匣状态不随物品转移。枪械射程和兽体命中半径与长弓共用 `Bow.Range` 和 `Bow.Radius`。初始发放和各枪型参数见[枪械配置](GameData/README.md#firearms)。
+**枪械与弹匣**　余弹按角色和枪型独立记录。换枪再切回时保留原来的余量，枪支转手时弹匣状态不随物品转移。每件武器独立绑定伤害、射击间隔、装填和命中参数。用 F10 试调 `Rifle.RangeCm` 只影响步枪。初始发放和各枪型参数见[枪械配置](GameData/README.md#firearms)。
 
 **枪械动作**　在本机已准备好平级 GHAnimBrowser 的 Quinn 骨架、Lyra 动作和索引后，设置 `UE_ROOT` 并运行 `python Scripts/prepare_firearms.py`。脚本按枪型烘焙持枪、瞄准、开火和换弹，写入浏览器并同步至游戏本地的 `Content/Characters/Mannequins/Anims/Firearms`。此目录与其他本地角色动画一样不进 Git。运行 `python Tests/verify_journey.py Firearms` 可用专服和两个客户端验证背包换枪、命中、换弹及恢复试射枪。
 

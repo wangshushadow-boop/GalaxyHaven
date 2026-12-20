@@ -21,6 +21,8 @@ BUSINESS_FIELDS = {
     "Economy/Recipes": ("Quantity", "DurationMs"),
     "Economy/Shops": ("Quantity", "UnitPrice"),
     "Items/Weapons": ("ReachCm", "HalfAngleDeg", "OffsetMs"),
+    "Items/RangedWeapons": ("Damage", "IntervalMs", "Capacity", "ReloadMs", "RangeCm", "RadiusCm",
+                            "HeightCm", "BackToleranceDeg", "Bonus", "DrawMs", "HoldMs", "SpeedCmS", "Bundle", "Wood"),
     "World/LootEntries": ("Weight",),
     "World/Monsters": ("Health", "Power", "RespawnMs"),
     "World/Quests": ("Target", "Reward"),
@@ -31,6 +33,7 @@ DECIMAL = re.compile(r"-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)")
 # 关联回归入口。命中源码位置只证明存在消费点，实测范围另见验证记录。
 SCENARIOS = {
     "Archery": "Archery",
+    "Firearms": "Firearms",
     "Camera": "DebugLocal", "BuildInput": "ContinuousPlacement", "Placement": "DebugPlacement",
     "Movement": "DebugSprint", "Mount": "Mount", "Melee": "Actions", "Combat": "DebugCombat",
     "Building": "BlockRepair", "Physics": "Impact", "World": "DebugDomains", "Audio": "Actions",
@@ -71,6 +74,11 @@ def check_references(business):
                     value = row[field] or ""
                     if table == "Economy/Recipes" and field == "DurationMs" and value == "-" and row["Kind"] == "Craft":
                         continue
+                    if table == "Items/RangedWeapons" and value == "-":
+                        if (row["ItemId"] == "41" and field == "ReloadMs") or (
+                                row["ItemId"] in ("142", "143", "144") and
+                                field in ("Bonus", "DrawMs", "HoldMs", "SpeedCmS", "Bundle", "Wood")):
+                            continue
                     if DECIMAL.fullmatch(value):
                         continue
                     assert value in business, (

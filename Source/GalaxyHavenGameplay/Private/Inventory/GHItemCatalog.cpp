@@ -104,6 +104,7 @@ namespace GH::Pack
     {
         if (FString Error = Data::Read(TEXT("Items/Items"), Rows.Items, Fixture); !Error.IsEmpty()) return Error;
         if (FString Error = Data::Read(TEXT("Items/Weapons"), Rows.Weapons); !Error.IsEmpty()) return Error;
+        if (FString Error = Data::Read(TEXT("Items/RangedWeapons"), Rows.Ranged); !Error.IsEmpty()) return Error;
         return Data::Read(TEXT("Items/WeaponVisuals"), Rows.Visuals);
     }
 
@@ -130,6 +131,7 @@ namespace GH::Pack
                 HashCombine(Row.Id, Row.bStarter)));
         }
         if (Fixed != Items::FixedCount) return TEXT("Items/Items 缺少固定编号");
+        if (FString Error = BuildRangedProfiles(Rows.Ranged, Candidate); !Error.IsEmpty()) return Error;
         Candidate.Items.KeySort([](EEntry A, EEntry B){ return A < B; });
         Candidate.Version = Data::ItemTableVersion(Hashes, Candidate.Version);
         Out = MoveTemp(Candidate);
@@ -200,6 +202,7 @@ namespace GH::Data
     {
         Registry.Add<FGHItemRow>(TEXT("Items/Items"));
         Registry.Add<FGHWeaponRow>(TEXT("Items/Weapons"));
+        Registry.Add<FGHRangedWeaponRow>(TEXT("Items/RangedWeapons"));
         Registry.Add<FGHWeaponVisualRow>(TEXT("Items/WeaponVisuals"));
     }
 

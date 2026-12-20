@@ -173,7 +173,7 @@ private:
     void CancelBowInput();
     enum class EBowSound { Draw, Release, Hit };
     void BowSound(EBowSound Cue) const;
-    float ArrowFlash = 0.f;
+    float RangedFlash = 0.f, RangedFlashDuration = 0.f;
     void CancelMelee();
     void UpdateMelee();
     void NotifyMelee(const FText& Notice);

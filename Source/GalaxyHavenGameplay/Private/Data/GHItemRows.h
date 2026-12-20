@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Combat/GHWeaponProfiles.h"
+#include "Combat/GHRangedWeapons.h"
 #include "Engine/DataTable.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Inventory/GHItemProfiles.h"
@@ -31,6 +32,29 @@ struct FGHWeaponRow : public FTableRowBase
     UPROPERTY() FString ReachCm;
     UPROPERTY() FString HalfAngleDeg;
     UPROPERTY() FString OffsetMs;
+    UPROPERTY(VisibleAnywhere) FString Comment;
+};
+
+// 每项引用本武器专有的业务键，不适用于该行为的列填 -。
+USTRUCT()
+struct FGHRangedWeaponRow : public FTableRowBase
+{
+    GENERATED_BODY()
+    UPROPERTY() int32 ItemId = INDEX_NONE;
+    UPROPERTY() FString Damage;
+    UPROPERTY() FString IntervalMs;
+    UPROPERTY() FString Capacity;
+    UPROPERTY() FString ReloadMs;
+    UPROPERTY() FString RangeCm;
+    UPROPERTY() FString RadiusCm;
+    UPROPERTY() FString HeightCm;
+    UPROPERTY() FString BackToleranceDeg;
+    UPROPERTY() FString Bonus;
+    UPROPERTY() FString DrawMs;
+    UPROPERTY() FString HoldMs;
+    UPROPERTY() FString SpeedCmS;
+    UPROPERTY() FString Bundle;
+    UPROPERTY() FString Wood;
     UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
@@ -79,19 +103,22 @@ namespace GH::Pack
     {
         TArray<FGHItemRow> Items;
         TArray<FGHWeaponRow> Weapons;
+        TArray<FGHRangedWeaponRow> Ranged;
         TArray<FGHWeaponVisualRow> Visuals;
     };
 
-    // 三张表一起校验、发布，导入检查与游戏启动均从同一批候选行解析引用。
+    // 物品、近战、远程与外观一起校验、发布，不与旧目录混读。
     struct FItemCatalog
     {
         TMap<EEntry, FItemDefinition> Items;
         Melee::FWeaponProfiles Weapons;
+        TMap<EEntry, FRangedProfile> Ranged;
         TMap<FName, FWeaponVisual> Visuals;
         int32 Version = 0;
     };
     FString LoadItemRows(FItemRows& Rows, const TCHAR* Fixture = nullptr);
     FString BuildItemCatalog(const FItemRows& Rows, FItemCatalog& Out);
     FString BuildWeaponVisuals(TConstArrayView<FGHWeaponVisualRow> Rows, FItemCatalog& Candidate);
+    FString BuildRangedProfiles(TConstArrayView<FGHRangedWeaponRow> Rows, FItemCatalog& Candidate);
     const FItemCatalog& ItemCatalog();
 }

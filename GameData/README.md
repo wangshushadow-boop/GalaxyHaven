@@ -1,6 +1,6 @@
 # GalaxyHaven 游戏配置手册
 
-这里的 18 张 UTF-8 CSV 是正式玩法配置的编辑入口。每张 CSV 对应一个同名的 [UE DataTable 资产](../Content/GalaxyHaven/DataTables/)。修改 CSV 后执行批量导入，游戏启动时读取生成的资产。直接在 UE 里改资产，下次导入可能会覆盖手工修改。
+这里的 19 张 UTF-8 CSV 是正式玩法配置的编辑入口。每张 CSV 对应一个同名的 [UE DataTable 资产](../Content/GalaxyHaven/DataTables/)。修改 CSV 后执行批量导入，游戏启动时读取生成的资产。直接在 UE 里改资产，下次导入可能会覆盖手工修改。
 
 [导入与生效](#import) · [填写规则](#rules) · [物品和武器](#items) · [交易和生产](#economy) · [建筑和设施](#building) · [技能和效果](#combat) · [委托和掉落](#world) · [F10 调参](#tuning) · [常见问题](#errors)
 
@@ -11,6 +11,7 @@
 | 调整 F10 业务键的长期默认值 | [Business.csv](Tuning/Business.csv) | 用业务字段中的完整键名查找 `Key`，只改 `Value`。参看[调参规则](#tuning) |
 | 初始装备、物品名称、穿戴位置 | [Items.csv](Items/Items.csv) | 剑的攻击和外观分别通过 `Attack`、`Visual` 关联 |
 | 三把枪的名称和初始发放 | [Items.csv](Items/Items.csv) 中的 `142–144` | [枪械参数](#firearms)说明弹匣、伤害和射程的来源 |
+| 长弓和三把枪的伤害、射击间隔与射程 | [RangedWeapons.csv](Items/RangedWeapons.csv) | 对照武器行中的键，在 [Business.csv](Tuning/Business.csv) 改值 |
 | 剑的攻击距离、角度、命中时机 | [Weapons.csv](Items/Weapons.csv) | [WeaponVisuals.csv](Items/WeaponVisuals.csv) 控制手持模型、贴图和缩放 |
 | 营地商品、每次交易的数量和单价 | [Shops.csv](Economy/Shops.csv) | 交易用材料英文名，见[材料对照表](#materials) |
 | 每次生产什么、要等多久 | [Recipes.csv](Economy/Recipes.csv) | [RecipeInputs.csv](Economy/RecipeInputs.csv) 决定每单扣哪些材料 |
@@ -133,7 +134,7 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 自行增加手持变体时，使用 `Hand` 槽和 `Sword` 行为。新增穿戴件可复用已有穿戴槽，扩容背包槽 `Pack` 有专门的制作和回收规则。初始背包最多发放 6 件变体，巡林短剑 `140` 和下列三把枪已占用 4 个名额。矿卫重剑 `141` 默认关闭初始发放，若要让玩家在开局时拿到它，可把该行的 `bStarter` 改为 `true`。
 
 <a id="firearms"></a>
-### 枪械　调整发放与查看战斗参数
+### [RangedWeapons.csv](Items/RangedWeapons.csv)　长弓和枪械的战斗参数
 
 枪械行保留 `Slot=Hand` 和 `Hand=Firearm`，`Attack` 与 `Visual` 均填 `-`。只改名称或初始发放时，编辑 `Label` 或 `bStarter` 后重新导入即可。枪型与编号固定，复制一行换新编号还需要在代码中接入新枪型。
 
@@ -143,7 +144,17 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 | `143` | 科幻手枪 | 12 | 22 | 2 秒 |
 | `144` | 长管手枪 | 8 | 32 | 2 秒 |
 
-弹匣容量、伤害、射击间隔和换弹耗时由 [GHFirearm.cpp](../Source/GalaxyHavenGameplay/Private/Combat/GHFirearm.cpp) 中的 `Guns` 定义，修改后需要重新编译。射程和兽体命中半径与长弓共用 F10 的 `Bow.Range` 和 `Bow.Radius`，调整时会同时影响两类武器。
+`ItemId` 对应 Items 中的长弓 `41` 和三把枪 `142–144`，每件恰好一行。这张表的参数列只接受本武器对应的稳定键，不适用的列保留 `-`。改数值时到 Business 表查同名 `Key`，改 `Value` 后重新导入。比如只想提高步枪伤害，把 `Rifle.Damage` 从 18 改成 22，手枪和弓的数值保持不变。
+
+| 字段 | 含义 |
+|---|---|
+| `Damage`、`IntervalMs`、`Capacity` | 单发基础伤害、两次射击的最短间隔（毫秒）、弹匣或箭袋容量。间隔越小射速越快 |
+| `RangeCm`、`RadiusCm`、`HeightCm`、`BackToleranceDeg` | 射程、兽体命中半径、发射点高度（厘米）及步射后向容差（度） |
+| `ReloadMs` | 枪械换弹时间（毫秒） |
+| `Bonus`、`DrawMs`、`HoldMs`、`SpeedCmS` | 长弓蓄力加成、蓄满时间、持弓时限（毫秒）和箭速（厘米每秒） |
+| `Bundle`、`Wood` | 一次制箭的支数和耗木量 |
+
+在 F10 搜索 `Bow`、`Rifle`、`Pistol` 或 `LongPistol` 试调。已开始的射击和换弹保持原定时长。枪械命中准星时长用本机的 `Firearms.HitMs`，弓箭用 `Bow.HitMs`。
 
 弹匣余量按角色和枪型分别记录。切换武器后再切回会保留余量，枪支转手时弹匣状态不随物品转移。备弹不限，消耗子弹后按 **R** 换弹。`BlockGun` 是用于积木试射与炮击的独立工具。
 
@@ -414,6 +425,7 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 
 | 要调整的内容 | 对应字段 | 调参键示例 |
 |---|---|---|
+| 长弓和枪械 | RangedWeapons 的伤害、间隔和容量等 | `Bow.Power`、`Rifle.IntervalMs`、`Pistol.Capacity` |
 | 骑士长剑判定 | Weapons 的距离、半角、偏移 | `Melee.SwordReachCm`、`Melee.SwordHalfAngleDeg`、`Melee.SwordOffsetMs` |
 | 营地买入金属和砖块 | Shops 的 `UnitPrice` | `Economy.BuyMetalPrice`、`Economy.BuyBrickPrice` |
 | 锯木原料、产量和工时 | RecipeInputs 的木材用量，Recipes 的产量和时长 | `Crafting.OrderWood`、`Crafting.OrderPlanks`、`Crafting.OrderDurationMs` |

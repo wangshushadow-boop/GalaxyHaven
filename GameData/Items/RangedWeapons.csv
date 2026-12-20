@@ -1,0 +1,5 @@
+Name,ItemId,Damage,IntervalMs,Capacity,ReloadMs,RangeCm,RadiusCm,HeightCm,BackToleranceDeg,Bonus,DrawMs,HoldMs,SpeedCmS,Bundle,Wood,Comment
+LongBow,41,Bow.Power,Bow.IntervalMs,Bow.Quiver,-,Bow.Range,Bow.Radius,Bow.Height,Bow.BackTolerance,Bow.Bonus,Bow.DrawMs,Bow.HoldMs,Bow.Speed,Bow.Bundle,Bow.Wood,长弓射击参数和箭袋配方，蓄力与飞行按拉弦时快照
+Rifle,142,Rifle.Damage,Rifle.IntervalMs,Rifle.Capacity,Rifle.ReloadMs,Rifle.RangeCm,Rifle.RadiusCm,Rifle.HeightCm,Rifle.BackToleranceDeg,-,-,-,-,-,-,脉冲步枪的独立命中和弹匣规则，换枪保留已用弹数
+Pistol,143,Pistol.Damage,Pistol.IntervalMs,Pistol.Capacity,Pistol.ReloadMs,Pistol.RangeCm,Pistol.RadiusCm,Pistol.HeightCm,Pistol.BackToleranceDeg,-,-,-,-,-,-,科幻手枪的独立命中和弹匣规则，换枪保留已用弹数
+LongPistol,144,LongPistol.Damage,LongPistol.IntervalMs,LongPistol.Capacity,LongPistol.ReloadMs,LongPistol.RangeCm,LongPistol.RadiusCm,LongPistol.HeightCm,LongPistol.BackToleranceDeg,-,-,-,-,-,-,长管手枪的独立命中和弹匣规则，换枪保留已用弹数

@@ -225,14 +225,18 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
                 else Walker->Hands().PreviewBow(Direction, float(AimAlpha), Point);
                 if (bBowHeld) Walker->Hands().AimBow(Direction);
             }
-            ArrowFlash = FMath::Max(0.f, ArrowFlash - DeltaSeconds);
+            RangedFlash = FMath::Max(0.f, RangedFlash - DeltaSeconds);
             if (auto* FX = Walker->GetWorld()->GetSubsystem<UGHImpactRouter>())
             {
                 FX->AllowCamera(IsMouseLook() && !bAiming && !bBuilding && !bBowHeld && HasKeyboardFocus());
-                if (FX->TakeArrow())
+                // 箭可能在换枪后才命中，以服务端回执区分来源，锁定本次提示的时长。
+                const bool bArrowHit = FX->TakeArrow();
+                const bool bFirearmHit = FX->TakeFirearm();
+                if (bArrowHit) BowSound(EBowSound::Hit);
+                if (bArrowHit || bFirearmHit)
                 {
-                    ArrowFlash = float(GH::Debug::Read(Walker->GetWorld(), EGHParam::BowHitMs) * .001);
-                    BowSound(EBowSound::Hit);
+                    const auto Id = bFirearmHit ? EGHParam::FirearmHitMs : EGHParam::BowHitMs;
+                    RangedFlash = RangedFlashDuration = float(GH::Debug::Read(Walker->GetWorld(),Id) * .001);
                 }
                 if (FX->TakeTooFar()) NotifyMelee(INVTEXT("靠近后出招"));
             }

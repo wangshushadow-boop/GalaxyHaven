@@ -1,6 +1,7 @@
 #include "Planet/GHEquipment.h"
 #include "Combat/GHArrow.h"
 #include "Combat/GHBeast.h"
+#include "Combat/GHRangedWeapons.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "GameFramework/Controller.h"
@@ -86,16 +87,24 @@ FText UGHEquipmentComponent::BowNotice() const
 
 FVector UGHEquipmentComponent::BowOrigin() const
 {
-    const double Height = DrawingBow() ? BowRules.Height : GH::Debug::Read(GetWorld(),EGHParam::BowHeight);
+    const auto* Profile = GH::Pack::FindRanged(GH::Pack::EEntry(State.Entry));
+    const double Height = DrawingBow() ? BowRules.Height : Profile ? GH::Debug::Read(GetWorld(),Profile->HeightCm) : 0.;
     return GetOwner()->GetActorLocation()+GetOwner()->GetActorUpVector()*Height;
 }
 
 FVector UGHEquipmentComponent::SightDirection(FVector Eye, FVector Aim, AGHBeast** OutHit, FVector* OutPoint) const
 {
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    const auto* Profile = GH::Pack::FindRanged(GH::Pack::EEntry(State.Entry));
+    if (!Profile)
+    {
+        if (OutHit) *OutHit = nullptr;
+        if (OutPoint) *OutPoint = Eye;
+        return FVector::ZeroVector;
+    }
     const FVector Origin = BowOrigin();
-    const double Range = DrawingBow() ? BowRules.Range : GH::Debug::Read(GetWorld(),EGHParam::BowRange);
-    const double Radius = DrawingBow() ? BowRules.Radius : GH::Debug::Read(GetWorld(),EGHParam::BowRadius);
+    const double Range = DrawingBow() ? BowRules.Range : GH::Debug::Read(GetWorld(),Profile->RangeCm);
+    const double Radius = DrawingBow() ? BowRules.Radius : GH::Debug::Read(GetWorld(),Profile->RadiusCm);
     // 镜头可能在玩家背后数米，从与出箭点齐平的准星射线开始，排除身后目标。
     const FVector Start = Eye + Aim*FMath::Max(0.,(Origin-Eye).Dot(Aim));
     double Distance;
@@ -146,8 +155,9 @@ bool UGHEquipmentComponent::AllowsShot(FVector Direction) const
     const FVector Up = Pawn.GetActorUpVector();
     FVector Front = FVector::VectorPlaneProject(Pawn.GetControlRotation().Vector(),Up).GetSafeNormal();
     if (Front.IsNearlyZero()) Front = FVector::VectorPlaneProject(Pawn.GetActorForwardVector(),Up).GetSafeNormal();
-    return !Front.IsNearlyZero() && Direction.Dot(Front) >=
-        -FMath::Sin(FMath::DegreesToRadians(GH::Debug::Read(GetWorld(),EGHParam::BowBackTolerance)));
+    const auto* Profile = GH::Pack::FindRanged(GH::Pack::EEntry(State.Entry));
+    return Profile && !Front.IsNearlyZero() && Direction.Dot(Front) >=
+        -FMath::Sin(FMath::DegreesToRadians(GH::Debug::Read(GetWorld(),Profile->BackToleranceDeg)));
 }
 
 float UGHEquipmentComponent::BowCharge() const
@@ -176,17 +186,18 @@ void UGHEquipmentComponent::StartDraw(int32 Request, FVector Direction)
     using P = EGHParam;
     const auto Read = [this](P Id){ return GH::Debug::Read(GetWorld(),Id); };
     // 本次松弦沿用按下时的快照。座位许可、生命和障碍始终使用最新状态。
-    Bow.Duration = float(Read(P::BowDrawMs)*.001);
-    BowRules.Power = int32(Read(P::BowPower));
-    BowRules.Bonus = int32(Read(P::BowBonus));
-    BowRules.Speed = float(Read(P::BowSpeed));
-    BowRules.Range = float(Read(P::BowRange));
-    BowRules.Radius = float(Read(P::BowRadius));
-    BowRules.Height = float(Read(P::BowHeight));
-    BowRules.Interval = Read(P::BowIntervalMs)*.001;
+    const auto& Profile = *GH::Pack::FindRanged(GH::Pack::EEntry::Bow);
+    Bow.Duration = float(Read(Profile.DrawMs)*.001);
+    BowRules.Power = int32(Read(Profile.Damage));
+    BowRules.Bonus = int32(Read(Profile.Bonus));
+    BowRules.Speed = float(Read(Profile.SpeedCmS));
+    BowRules.Range = float(Read(Profile.RangeCm));
+    BowRules.Radius = float(Read(Profile.RadiusCm));
+    BowRules.Height = float(Read(Profile.HeightCm));
+    BowRules.Interval = Read(Profile.IntervalMs)*.001;
     BowRules.AimPeriod = 1./Read(P::BowAimHz);
     BowRules.StaySeconds = float(Read(P::BowStayMs)*.001);
-    BowRules.Timeout = Bow.Duration+Read(P::BowHoldMs)*.001;
+    BowRules.Timeout = Bow.Duration+Read(Profile.HoldMs)*.001;
     UE_LOG(LogGHArchery,Verbose,TEXT("draw id=%d seat=%d input=%.3f start=%.3f interval=%.3f"),
         Request,DrawSeat,GH::Archery::InputTime(Pawn),Bow.Start,BowRules.Interval);
     if (Pawn.HasAuthority())

@@ -14,16 +14,34 @@ bool FGHItemCatalogTest::RunTest(const FString&)
 {
     using namespace GH::Pack;
     FItemRows Rows;
-    if (!TestTrue(TEXT("从原生数据表读取物品、攻击和外观"), LoadItemRows(Rows).IsEmpty())) return false;
+    if (!TestTrue(TEXT("从原生数据表读取物品、近战、远程和外观"), LoadItemRows(Rows).IsEmpty())) return false;
     FItemCatalog Catalog;
     if (!TestTrue(TEXT("默认物品目录有效"), BuildItemCatalog(Rows, Catalog).IsEmpty() && Catalog.Version))
         return false;
     const int32 Original = Catalog.Version;
     Rows.Items.Swap(0, Rows.Items.Num()-1);
     Rows.Weapons.Swap(0, Rows.Weapons.Num()-1);
+    Rows.Ranged.Swap(0, Rows.Ranged.Num()-1);
     Rows.Visuals.Swap(0, Rows.Visuals.Num()-1);
-    TestTrue(TEXT("三张表重排行不改变版本"), BuildItemCatalog(Rows, Catalog).IsEmpty() && Original == Catalog.Version);
+    TestTrue(TEXT("四张表重排行不改变版本"), BuildItemCatalog(Rows, Catalog).IsEmpty() && Original == Catalog.Version);
+    const int32 Rifle = Rows.Ranged.IndexOfByPredicate([](const auto& Row){return Row.ItemId == int32(EEntry::Rifle);});
+    if (!TestTrue(TEXT("步枪有独立的远程定义"), Rifle != INDEX_NONE)) return false;
     auto Changed = Rows;
+    Changed.Ranged[Rifle].Comment = TEXT("不参与战斗");
+    TestTrue(TEXT("远程注释不改版本"), BuildItemCatalog(Changed, Catalog).IsEmpty() && Original == Catalog.Version);
+    Changed.Ranged[Rifle].RangeCm = TEXT("Bow.Range");
+    TestTrue(TEXT("拒绝步枪借用长弓射程并保留旧目录"), BuildItemCatalog(Changed, Catalog).Contains(TEXT("RangeCm")) &&
+        Original == Catalog.Version && Catalog.Ranged.FindChecked(EEntry::Rifle).RangeCm == EGHParam::RifleRangeCm);
+    Changed = Rows;
+    Changed.Ranged[Rifle].Bonus = TEXT("Bow.Bonus");
+    TestTrue(TEXT("枪械不能使用蓄力加成"), BuildItemCatalog(Changed, Catalog).Contains(TEXT("Bonus")));
+    Changed = Rows;
+    Changed.Ranged[Rifle].ItemId = int32(EEntry::Bow);
+    TestTrue(TEXT("同一物品不能绑定多组远程参数"), !BuildItemCatalog(Changed, Catalog).IsEmpty());
+    Changed.Ranged.RemoveAt(Rifle);
+    TestTrue(TEXT("缺失步枪时不能发布半张表"), !BuildItemCatalog(Changed, Catalog).IsEmpty() &&
+        Catalog.Ranged.Num() == 4 && Original == Catalog.Version);
+    Changed = Rows;
     Changed.Visuals[0].Scale = .66f;
     TestTrue(TEXT("仅外观变化也会更新版本"), BuildItemCatalog(Changed, Catalog).IsEmpty() && Original != Catalog.Version);
     Changed = Rows;

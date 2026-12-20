@@ -1,4 +1,5 @@
 #include "Inventory/GHInventoryComponent.h"
+#include "Combat/GHRangedWeapons.h"
 #include "Inventory/WoodTransfer.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -99,7 +100,8 @@ void UGHInventoryComponent::BeginPlay()
     Super::BeginPlay();
     if (GetOwner()->HasAuthority() && Snapshot.Revision == 0)
     {
-        Arrows = int32(GH::Debug::Read(GetWorld(),EGHParam::BowQuiver));
+        if (const auto* Bow = GH::Pack::FindRanged(GH::Pack::EEntry::Bow))
+            Arrows = int32(GH::Debug::Read(GetWorld(),Bow->Capacity));
         Snapshot.Bag.Init(0, ResourceCount);
         Snapshot.Chest.Init(0, ResourceCount);
         RefreshLimits(EGHParam::WoodLimit);
@@ -154,17 +156,18 @@ bool UGHInventoryComponent::SpendArrow()
 void UGHInventoryComponent::ServerMakeArrows_Implementation(int32 ExpectedRevision)
 {
     const auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
-    const int32 Limit = int32(GH::Debug::Read(GetWorld(),EGHParam::BowQuiver));
-    if (!Pawn || Pawn->HeldItem() != EGHHeldItem::Bow) return;
+    const auto* Bow = GH::Pack::FindRanged(GH::Pack::EEntry::Bow);
+    if (!Bow || !Pawn || Pawn->HeldItem() != EGHHeldItem::Bow) return;
+    const int32 Limit = int32(GH::Debug::Read(GetWorld(),Bow->Capacity));
     if (!Pawn->Actions().Allows(EGHMotion::Interact))
         return ClientRefill(INVTEXT("请在步行且未拉弓时制箭"));
     if (ExpectedRevision != Snapshot.Revision) return ClientRefill(INVTEXT("背包已变化，请重新制箭"));
     if (Arrows >= Limit) return ClientRefill(INVTEXT("箭袋已满"));
     GH::Inventory::FAmounts Cost{};
-    Cost[GH::Inventory::Wood] = -int32(GH::Debug::Read(GetWorld(),EGHParam::BowWood));
+    Cost[GH::Inventory::Wood] = -int32(GH::Debug::Read(GetWorld(),Bow->Wood));
     FText Error;
     if (!ApplyMaterials(Cost,ExpectedRevision,Error)) return ClientRefill(INVTEXT("制箭失败，请检查木材和背包"));
-    const int32 Added = FMath::Min(Limit-Arrows,int32(GH::Debug::Read(GetWorld(),EGHParam::BowBundle)));
+    const int32 Added = FMath::Min(Limit-Arrows,int32(GH::Debug::Read(GetWorld(),Bow->Bundle)));
     SetArrows(Arrows+Added);
     ClientRefill(FText::Format(INVTEXT("已补充 {0} 支箭"),FText::AsNumber(Added)));
 }

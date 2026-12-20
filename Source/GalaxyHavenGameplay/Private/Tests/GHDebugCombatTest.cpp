@@ -1,7 +1,10 @@
 #include "Action/GHActions.h"
+#include "Combat/GHRangedWeapons.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
+#include "GameFramework/Actor.h"
 #include "Misc/AutomationTest.h"
+#include "Planet/GHEquipment.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHDebugCombatTest, "GalaxyHaven.Debug.CombatRules",
@@ -32,6 +35,44 @@ bool FGHDebugCombatTest::RunTest(const FString&)
         TestEqual(TEXT("骑射半角立即生效"),Store->Get(P::BowYaw),60.);
         TestTrue(TEXT("恢复骑射半角"),Apply({{P::BowYaw,0,true},{P::BowPitch,0,true}}).Ok());
         TestEqual(TEXT("恢复骑射基线"),Store->Get(P::BowYaw),Store->Baseline(P::BowYaw));
+
+        using GH::Pack::EEntry;
+        const auto* Rifle = GH::Pack::FindRanged(EEntry::Rifle);
+        const auto* Pistol = GH::Pack::FindRanged(EEntry::Pistol);
+        const auto* LongPistol = GH::Pack::FindRanged(EEntry::LongPistol);
+        const auto* Bow = GH::Pack::FindRanged(EEntry::Bow);
+        auto* Owner = World->SpawnActor<AActor>();
+        if (TestTrue(TEXT("武器目录与测试角色齐备"), Rifle && Pistol && LongPistol && Bow && Owner))
+        {
+            auto* Equipment = NewObject<UGHEquipmentComponent>(Owner);
+            Equipment->RegisterComponent();
+            Equipment->State.Entry = uint8(EEntry::Rifle);
+            Equipment->State.Item = EGHHeldItem::Firearm;
+            const int32 GunVersion = Store->Revision(Rifle->Capacity);
+            TestFalse(TEXT("容量超过耗弹计数上限时拒绝"),Apply({{Rifle->Capacity,256}}).Ok());
+            TestEqual(TEXT("拒绝不升枪械版本"),Store->Revision(Rifle->Capacity),GunVersion);
+            Equipment->Spent[0] = 3;
+            TestTrue(TEXT("缩容至已用量以下仍保留耗弹数"),Apply({{Rifle->Capacity,2}}).Ok() &&
+                Equipment->Rounds() == 0 && Apply({{Rifle->Capacity,255}}).Ok() && Equipment->Rounds() == 252);
+            TestTrue(TEXT("只调步枪的命中参数"),Apply({{Rifle->RangeCm,2700},{Rifle->RadiusCm,38},{Rifle->HeightCm,24}}).Ok() &&
+                Equipment->BowOrigin().Equals(Owner->GetActorLocation()+Owner->GetActorUpVector()*24.) &&
+                Store->Get(Bow->RangeCm) == GH::Debug::Read(nullptr,Bow->RangeCm) &&
+                Store->Get(Pistol->RadiusCm) == GH::Debug::Read(nullptr,Pistol->RadiusCm) &&
+                Store->Get(LongPistol->HeightCm) == GH::Debug::Read(nullptr,LongPistol->HeightCm));
+            Equipment->StartFirearm(FVector::ForwardVector,false);
+            const float Interval = Equipment->GunDuration();
+            TestEqual(TEXT("无世界读取同一射速基线"),Interval,float(GH::Debug::Read(nullptr,Rifle->IntervalMs)*.001));
+            TestTrue(TEXT("修改步枪射速和伤害"),Apply({{Rifle->IntervalMs,250},{Rifle->Damage,37}}).Ok());
+            TestEqual(TEXT("当前射击保持原时间间隔"),Equipment->GunDuration(),Interval);
+            Equipment->StartFirearm(FVector::ForwardVector,false);
+            TestEqual(TEXT("下次开火采用新间隔"),Equipment->GunDuration(),.25f);
+            Equipment->StartFirearm(FVector::ForwardVector,true);
+            const float Reload = Equipment->GunDuration();
+            TestTrue(TEXT("修改步枪装填时间"),Apply({{Rifle->ReloadMs,4100}}).Ok());
+            TestEqual(TEXT("在途装填保持原时长"),Equipment->GunDuration(),Reload);
+            Equipment->StartFirearm(FVector::ForwardVector,true);
+            TestEqual(TEXT("下次装填采用新时长"),Equipment->GunDuration(),4.1f);
+        }
 
         const int32 Before = Store->Revision(P::FullMs);
         TestFalse(TEXT("只改末尾追加的近战键也校验"),Apply({{P::TapContactEndMs,90}}).Ok());

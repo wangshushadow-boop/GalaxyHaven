@@ -49,6 +49,7 @@ public:
     void AllowCamera(bool bAllow);
     FText CycleComfort();
     bool TakeArrow() { return std::exchange(bArrow,false); }
+    bool TakeFirearm() { return std::exchange(bFirearm,false); }
     bool TakeTooFar() { return std::exchange(bTooFar,false); }
     FString Summary() const;
     const FGHImpactStats& Stats() const { return Counts; }
@@ -58,7 +59,7 @@ private:
     friend class FGHHitRaceTest;
     friend struct GH::HitFeedbackTests::FRun;
 #endif
-    enum class EAudio : uint8 { Swing, Slash, Punch, Slice, Block, Break, Arrow };
+    enum class EAudio : uint8 { Swing, Slash, Punch, Slice, Block, Break, Ranged };
     struct FVoice
     {
         TWeakObjectPtr<UAudioComponent> Component;
@@ -140,7 +141,7 @@ private:
     float ClosestGap(const FSample& Sample, int32& Offset) const;
     bool Matches(const FSample& Sample, const FContact& Contact) const;
     FGHImpactStats Counts;
-    bool bArrow = false, bTooFar = false;
+    bool bArrow = false, bFirearm = false, bTooFar = false;
     int32 Comfort = 0;
     int64 LastSeq = 0, LastAge = 0;
     int32 LastDamage = 0;

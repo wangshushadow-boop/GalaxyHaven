@@ -62,6 +62,8 @@ struct FGHHandState
     UPROPERTY()
     float Started = -1.f;
     UPROPERTY() bool bReload = false;
+    // 开火或装填时锁定时长。观战端按同一时长播放，不受中途调参影响。
+    UPROPERTY() float GunSeconds = 0.f;
     UPROPERTY() FVector_NetQuantizeNormal GunSight = FVector::ZeroVector;
     // 最新一次换装、用工具或打断时，已经失效的手势序号上界。
     UPROPERTY()
@@ -158,6 +160,7 @@ public:
 
 private:
     friend class FGHArcheryTest;
+    friend class FGHDebugCombatTest;
     friend struct GH::FirearmTest::FRun;
     friend class AGHArrow;
     friend class UGHInventoryComponent;
@@ -200,7 +203,7 @@ private:
     double NextFire = 0., NextSight = 0.;
     uint32 GunRequest = 0;
     int32 GunShots = 0;
-    float GunDuration() const;
+    float GunDuration() const { return State.GunSeconds; }
     bool CanUseFirearm(uint8 Entry, int32 Life) const;
     bool AllowsShot(FVector Direction) const;
     void StartFirearm(FVector Direction, bool bReload);

@@ -828,11 +828,10 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
     if (!BrushHit && ((IsMouseLook() && (bRanged || bWorkPointer)) || HasFreeAimPoint()))
     {
         const FVector2f Aim(LocalPointer(AimPoint()));
-        // 目标高亮只代表准星预览，白色斜角只来自服务端实际造成伤害的箭。
-        if (ArrowFlash > 0 && GH::Planet::IsRanged(Walker->HeldItem()))
+        // 目标高亮是准星预览，白色斜角来自服务端确认的远程命中。
+        if (RangedFlash > 0 && GH::Planet::IsRanged(Walker->HeldItem()))
         {
-            const float Duration = float(GH::Debug::Read(Walker->GetWorld(),EGHParam::BowHitMs)*.001);
-            const float Alpha = FMath::Min(1.f,ArrowFlash/Duration);
+            const float Alpha = RangedFlash/RangedFlashDuration;
             for (const FVector2f D : {FVector2f(1,1),FVector2f(1,-1),FVector2f(-1,1),FVector2f(-1,-1)})
                 Stroke({Aim+D*4,Aim+D*10},FLinearColor::White.CopyWithNewOpacity(Alpha),2.f);
         }
