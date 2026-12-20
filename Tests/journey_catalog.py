@@ -1,0 +1,117 @@
+"""核对专服发布的业务目录、交易记录和双端使用的版本。"""
+import csv
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSION_ERRORS = {
+    "QuestVariant": "委托版本与专服不一致",
+    "SkillVariant": "技能版本与专服不一致",
+    "ItemVariant": "物品版本与专服不一致",
+    "Catalog": "两端目录版本不一致",
+    "CatalogReject": "两端目录版本不一致",
+    "FacilityVariant": "两端目录版本不一致",
+}
+
+
+def catalog_size(fixture, *tables):
+    """按正式表和当次附加的测试表计算启用行数，增加游戏内容后仍能核对目录完整性。"""
+    count = 0
+    for table in tables:
+        source = ROOT / "GameData" / f"{table}.csv"
+        extra = ROOT / "Tests" / "GameData" / fixture / source.name
+        for path in (source, extra) if extra.exists() else (source,):
+            with path.open(encoding="utf-8-sig", newline="") as stream:
+                count += sum(row.get("Enabled", "On") == "On" for row in csv.DictReader(stream))
+    return count
+
+
+def published_version(case, data):
+    """只在条数和专服裁决都符合预期时，返回客户端应使用的版本。"""
+    if case == "QuestVariant":
+        quests = catalog_size(case, "World/Quests")
+        monsters = catalog_size(case, "World/Monsters")
+        tables = catalog_size(case, "World/LootTables")
+        published = re.search(rf"Quest catalog version=([1-9]\d*) quests={quests} monsters={monsters} tables={tables}\b", data)
+        if not published:
+            print("专服委托、怪物或掉落表条数不符")
+            return None
+        serial = published[1]
+        grants = re.findall(r"Quest defeat player=(\d+) encounter=(\d+) monster=6091 table=7091 "
+                            r"version=(\d+) quest=5091 progress=1 pending=1\b", data)
+        if (len(grants) != 2 or grants[0][0] == grants[1][0] or grants[0][1:] != grants[1][1:]
+                or data.count("Quest defeat player=") != 2):
+            print("同场贡献者或个人掉落次数不符", grants)
+            return None
+        # 每人接单、交单各一次，战利品依次经历满包、入包、重复领取拒绝。
+        events = re.findall(r"Journey id=\d+ action=(9|12|13) owner=(\S+) result=(\d+) replay=0\b", data)
+        owners = {owner for _, owner, _ in events}
+        if len(owners) != 2:
+            return None
+        for owner in owners:
+            awards = [(op, result) for op, who, result in events if who == owner and (op == "13" or result == "0")]
+            if awards != [("9", "0"), ("13", "4"), ("13", "0"), ("13", "7"), ("12", "0")]:
+                print("专服委托或领取次数不符", owner, awards)
+                return None
+        return serial
+    if case == "SkillVariant":
+        skills = catalog_size(case, "Combat/Skills")
+        published = re.search(rf"Skill catalog version=([1-9]\d*) entries={skills}\b", data)
+        if not published:
+            print("专服技能条数不符")
+            return None
+        serial = published[1]
+        # 18 学习、19 施放。回执可以重放，成功提交只有两次学习、一次轻步。
+        accepted = re.findall(
+            rf"Journey id=\d+ action=(18|19) owner=\S+ result=0 replay=(\d) .*? definition=(\d+) catalog={serial}\b", data)
+        if accepted != [("18", "0", "3091"), ("18", "1", "3091"), ("18", "0", "3092"),
+                        ("19", "0", "3091"), ("19", "1", "3091")]:
+            print("技能学习、施放或回执重放不符", accepted)
+            return None
+        return serial
+    if case == "ItemVariant":
+        published = re.search(r"Item catalog version=([1-9]\d*)", data)
+        if not published:
+            print("物品目录未发布")
+            return None
+        serial = published[1]
+        equipped = re.findall(rf"Equipment authority entry=(128|40) version={serial} accepted=1\b", data)
+        if equipped != ["128", "40", "128"]:
+            print("同类武器换装顺序或版本不符", equipped)
+            return None
+        return serial
+    if case in ("Catalog", "CatalogReject", "FacilityVariant"):
+        fixture = case if case == "FacilityVariant" else "JourneyCatalog"
+        entries = catalog_size(fixture, "Economy/Shops", "Economy/Recipes", "Building/Facilities")
+        if case == "Catalog":
+            entries += 64
+        published = re.search(rf"Journey catalog version=([1-9]\d*) entries={entries}\b", data)
+        if not published:
+            print("专服未发布测试目录")
+            return None
+        serial = published[1]
+        if case == "FacilityVariant":
+            decisions = re.findall(rf"Journey id=\d+ action=(\d+) owner=\S+ result=(\d+) replay=0 "
+                                   rf".* definition=(2097|8091) catalog={serial}\b", data)
+            if decisions != [("28", "1", "2097"), ("8", "0", "8091"), ("28", "0", "2097")]:
+                print("错站拒绝、设施建造或开工裁决不符", decisions)
+                return None
+            if len(re.findall(r"Journey ready owner=\S+ order=1 revision=\d+ definition=2097\b", data)) != 1:
+                print("砖坊完工次数错误")
+                return None
+        if case == "Catalog" and not all(re.search(
+                rf"Journey id=\d+ .* result=0 replay=0 .* definition={item} catalog={serial}\b", data)
+                for item in (1091, 2091)):
+            print("专服缺少新增条目提交记录")
+            return None
+        return serial
+
+
+def verify_version(case, actor, data, serial):
+    if not re.search(rf"Network{case} OK .* version={serial}\b", data):
+        print(actor, VERSION_ERRORS[case])
+        return False
+    if case == "Catalog" and not re.search(r"Catalog pagination pagesTurned=[1-9]\d*", data):
+        print(actor, "未通过分页访问末页商品")
+        return False
+    return True

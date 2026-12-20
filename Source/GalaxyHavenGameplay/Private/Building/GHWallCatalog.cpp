@@ -1,4 +1,5 @@
 #include "Building/GHWallCatalog.h"
+#include "Data/GHCatalogInteger.h"
 #include "Data/GHCatalogLimits.h"
 #include "Data/GHDataTables.h"
 #include "Data/GHJourneyRows.h"
@@ -90,15 +91,8 @@ namespace GH::Building
 
     static bool PositiveWallNumber(const FString& Text, int32 Maximum, int32& Out)
     {
-        int64 Value = 0;
-        for (TCHAR Digit : Text)
-        {
-            if (Digit < '0' || Digit > '9') return false;
-            Value = Value * 10 + (Digit - '0');
-            if (Value > Maximum) return false;
-        }
-        Out = int32(Value);
-        return Value > 0;
+        if (Text.IsEmpty()) Out = 0; // 墙材空值仍按零写入并拒绝。
+        return Data::ParseInteger(Text, 1, Maximum, Out);
     }
 
     FString BuildWallCatalog(const FWallRows& Rows, FGHWallCatalog& Out, const UWorld* World)

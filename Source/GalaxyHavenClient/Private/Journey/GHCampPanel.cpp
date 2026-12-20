@@ -1,4 +1,5 @@
 #include "Planet/SGHPlanetView.h"
+#include "Journey/GHCampActions.h"
 #include "Abilities/GHSkillCatalog.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Debug/GHDebug.h"
@@ -232,12 +233,7 @@ namespace GH::Camp
                 .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4,7))
                 .ButtonColorAndOpacity(Ink).ForegroundColor(Light)
                 .Text_Lambda([Journal,Command]{return Journal.IsValid() ? Label(Command,*Journal.Get()) : FText::GetEmpty();})
-                .IsEnabled_Lambda([Journal,Command]{
-                    if (!Journal.IsValid() || Journal->LastRequest().Id > Journal->Last().Id) return false;
-                    if (Command != A::Guard && Command != A::MultiHit) return true;
-                    const auto* Camp = Journal->State().Camp.Get();
-                    return IsValid(Camp) && IsValid(Camp->Beast) && Camp->Beast->Health() > 0;
-                })
+                .IsEnabled_Lambda([Journal,Command]{ return CanCommand(Journal, Command); })
                 .OnClicked_Lambda([Journal,Command]{
                     if (Journal.IsValid()) Journal->Send(Command);
                     return FReply::Handled();
@@ -288,22 +284,23 @@ namespace GH::Camp
         return Id == Skills::DefaultDash ? FName(Prefix) : FName(*FString::Printf(TEXT("%s%d"), Prefix, Id));
     }
 
+    static FReply ClickEntry(FEntryAction Entry)
+    {
+        Entry.Submit();
+        return FReply::Handled();
+    }
+
     static TSharedRef<SWidget> SkillRow(TWeakObjectPtr<UGHJourney> Owner, const FGHSkillDefinition& Skill, int32 Version)
     {
         auto Row = SNew(SHorizontalBox);
         for (A Op : {A::Learn, A::Dash})
         {
-            const auto Valid = [Owner, Version]
-            {
-                if (!Owner.IsValid() || Owner->LastRequest().Id > Owner->Last().Id) return false;
-                const auto* State = Owner->GetWorld()->GetGameState<AGHGalaxyGameState>();
-                return State && State->GetSkillCatalog().Version == Version;
-            };
+            const FEntryAction Entry{Owner, Op, Skill.Id, Version};
             Row->AddSlot().Padding(3, 2)
             [
                 SNew(SButton).Tag(SkillTag(Op, Skill.Id)).IsFocusable(false).HAlign(HAlign_Center)
                 .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4, 3))
-                .ButtonColorAndOpacity(Ink).ForegroundColor(Light).IsEnabled_Lambda(Valid)
+                .ButtonColorAndOpacity(Ink).ForegroundColor(Light).IsEnabled_Lambda([Entry]{ return Entry.Enabled(); })
                 .Text_Lambda([Owner, Op, Skill]
                 {
                     if (!Owner.IsValid()) return FText::GetEmpty();
@@ -316,11 +313,7 @@ namespace GH::Camp
                     return FText::FromString(FString::Printf(TEXT("%s施放  %s\n%d 体力  冷却 %g 秒"),
                         Skill.Id == Skills::DefaultDash ? TEXT("L  ") : TEXT(""), *Status, Skill.Cost, Skill.CooldownMs / 1000.));
                 })
-                .OnClicked_Lambda([Owner, Op, Id = Skill.Id, Valid]
-                {
-                    if (Valid()) Owner->SendSkill(Op, Id);
-                    return FReply::Handled();
-                })
+                .OnClicked_Static(&ClickEntry, Entry)
             ];
         }
         return Row;
@@ -333,14 +326,7 @@ namespace GH::Camp
 
     static TSharedRef<SWidget> QuestRow(TWeakObjectPtr<UGHJourney> Owner, const FGHQuestDefinition& Quest, int32 Version)
     {
-        const auto Valid = [Owner, Id = Quest.Id, Version]
-        {
-            if (!Owner.IsValid() || Owner->LastRequest().Id > Owner->Last().Id) return false;
-            const auto* Game = Owner->GetWorld()->GetGameState<AGHGalaxyGameState>();
-            const auto& State = Owner->State();
-            return Game && Game->GetQuestCatalog().Version == Version &&
-                (State.Quest == EGHQuest::Available || State.Quest == EGHQuest::Claimed) && !State.ClaimedQuests.Contains(Id);
-        };
+        const FEntryAction Entry{Owner, A::Accept, Quest.Id, Version};
         const FString Target = MonsterName(Owner->GetWorld(), Quest.MonsterId);
         const FText Offer = FText::FromString(FString::Printf(TEXT("接取%s   ·   %s ×%d   +%d 星币"),
             *Quest.Label, *Target, Quest.Target, Quest.Reward));
@@ -355,13 +341,9 @@ namespace GH::Camp
         };
         return SNew(SButton).Tag(QuestTag(Quest.Id)).IsFocusable(false).HAlign(HAlign_Center)
             .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4, 4))
-            .ButtonColorAndOpacity(Ink).ForegroundColor(Light).IsEnabled_Lambda(Valid)
+            .ButtonColorAndOpacity(Ink).ForegroundColor(Light).IsEnabled_Lambda([Entry]{ return Entry.Enabled(); })
             .Text_Lambda(Caption).ToolTipText_Lambda(Caption)
-            .OnClicked_Lambda([Owner, Id = Quest.Id, Valid]
-            {
-                if (Valid()) Owner->SendQuest(Id);
-                return FReply::Handled();
-            });
+            .OnClicked_Static(&ClickEntry, Entry);
     }
 
     static FName PageTag(A Command, int32 Step)
@@ -434,14 +416,29 @@ namespace GH::Camp
             ];
         }
 
+        TSharedRef<SWidget> DefinitionButton(const FGHJourneyDefinition& Entry, const UWorld* World) const
+        {
+            const FEntryAction Choice{Journal, Command, Entry.Id, Version, Quote, Entry.FacilityId};
+            const auto Text = DefinitionText(Entry, World);
+            const bool Trade = Command == A::Trade;
+            return SNew(SButton).Tag(DefinitionTag(Entry.Id)).IsFocusable(false).HAlign(HAlign_Center)
+                .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4, 5))
+                .ButtonColorAndOpacity(Trade ? Ink : Cyan).ForegroundColor(Trade ? Light : Ink)
+                .ToolTipText(Text).IsEnabled_Lambda([Choice]{ return Choice.Enabled(); })
+                .OnClicked_Static(&ClickEntry, Choice)
+                [
+                    SNew(STextBlock).TextStyle(Action()).Text(Text).Justification(ETextJustify::Center)
+                    .WrapTextAt(Trade ? 152.f : 326.f)
+                ];
+        }
+
         void Refresh()
         {
             const auto* World = Journal.IsValid() ? Journal->GetWorld() : nullptr;
             const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
             const bool bSkills = Command == A::Learn;
             const bool bQuests = Command == A::Accept;
-            const int32 Current = !Game ? 0 : bSkills ? Game->GetSkillCatalog().Version :
-                bQuests ? Game->GetQuestCatalog().Version : Game->GetJourneyCatalog().Version;
+            const int32 Current = CatalogVersion(Command, Game);
             const int64 CurrentQuote = bSkills || bQuests ? 0 : Journey::QuoteVersion(Command, World);
             if (Current == Version && CurrentQuote == Quote) return;
             Version = Current;
@@ -457,28 +454,19 @@ namespace GH::Camp
                 Page = FMath::Clamp(Page, 0, FMath::Max(0, Count - 1) / PageSize);
                 return Page * PageSize;
             };
+            const auto SingleColumn = [&](const auto& Entries, auto BuildRow, FMargin Padding, FText Empty)
+            {
+                const int32 Begin = First(Entries.Num());
+                for (int32 I = Begin; I < FMath::Min(Begin + PageSize, Entries.Num()); ++I)
+                    List->AddSlot().Padding(Padding)[BuildRow(Journal, Entries[I], Version)];
+                if (Entries.IsEmpty())
+                    List->AddSlot()[SNew(STextBlock).ColorAndOpacity(Muted).Text(Empty)];
+                Display(List, Entries.Num());
+            };
             if (bQuests)
-            {
-                const auto& Entries = Game->GetQuestCatalog().Entries;
-                const int32 Begin = First(Entries.Num());
-                for (int32 I = Begin; I < FMath::Min(Begin + PageSize, Entries.Num()); ++I)
-                    List->AddSlot().Padding(3, 1)[QuestRow(Journal, Entries[I], Version)];
-                if (Entries.IsEmpty())
-                    List->AddSlot()[SNew(STextBlock).ColorAndOpacity(Muted).Text(INVTEXT("暂无可接委托"))];
-                Display(List, Entries.Num());
-                return;
-            }
+                return SingleColumn(Game->GetQuestCatalog().Entries, QuestRow, FMargin(3, 1), INVTEXT("暂无可接委托"));
             if (bSkills)
-            {
-                const auto& Entries = Game->GetSkillCatalog().Entries;
-                const int32 Begin = First(Entries.Num());
-                for (int32 I = Begin; I < FMath::Min(Begin + PageSize, Entries.Num()); ++I)
-                    List->AddSlot()[SkillRow(Journal, Entries[I], Version)];
-                if (Entries.IsEmpty())
-                    List->AddSlot()[SNew(STextBlock).ColorAndOpacity(Muted).Text(INVTEXT("暂无可用技能"))];
-                Display(List, Entries.Num());
-                return;
-            }
+                return SingleColumn(Game->GetSkillCatalog().Entries, SkillRow, FMargin(0), INVTEXT("暂无可用技能"));
             TArray<const FGHJourneyDefinition*> Entries;
             for (const auto& Entry : Game->GetJourneyCatalog().Entries)
                 if (Journey::MatchesAction(Command, Entry)) Entries.Add(&Entry);
@@ -493,38 +481,7 @@ namespace GH::Camp
                     Row = SNew(SHorizontalBox);
                     List->AddSlot()[Row.ToSharedRef()];
                 }
-                const auto Valid = [Owner = Journal, Op = Command, Revision = Version, Price = Quote, Required = Entry.FacilityId]
-                {
-                    if (!Owner.IsValid() || Owner->LastRequest().Id > Owner->Last().Id) return false;
-                    if (Op == A::StartRecipe || Op == A::BuildMill)
-                    {
-                        const auto& Progress = Owner->State();
-                        if (Progress.Order != EGHOrder::Idle && Progress.Order != EGHOrder::Collected) return false;
-                        const auto* Station = Progress.Mill.Get();
-                        if (Op == A::BuildMill && IsValid(Station)) return false;
-                        if (Required && (!IsValid(Station) || Station->FacilityId != Required)) return false;
-                    }
-                    const auto* State = Owner->GetWorld()->GetGameState<AGHGalaxyGameState>();
-                    return State && State->GetJourneyCatalog().Version == Revision &&
-                        Journey::QuoteVersion(Op, Owner->GetWorld()) == Price;
-                };
-                const auto Text = DefinitionText(Entry, World);
-                Row->AddSlot().Padding(3, 2)
-                [
-                    SNew(SButton).Tag(DefinitionTag(Entry.Id)).IsFocusable(false).HAlign(HAlign_Center)
-                    .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4, 5))
-                    .ButtonColorAndOpacity(Trade ? Ink : Cyan).ForegroundColor(Trade ? Light : Ink)
-                    .ToolTipText(Text).IsEnabled_Lambda(Valid)
-                    .OnClicked_Lambda([Owner = Journal, Op = Command, Id = Entry.Id, Valid]
-                    {
-                        if (Valid()) Owner->SendDefinition(Op, Id);
-                        return FReply::Handled();
-                    })
-                    [
-                        SNew(STextBlock).TextStyle(Action()).Text(Text).Justification(ETextJustify::Center)
-                        .WrapTextAt(Trade ? 152.f : 326.f)
-                    ]
-                ];
+                Row->AddSlot().Padding(3, 2)[DefinitionButton(Entry, World)];
             }
             if (Entries.IsEmpty())
             {

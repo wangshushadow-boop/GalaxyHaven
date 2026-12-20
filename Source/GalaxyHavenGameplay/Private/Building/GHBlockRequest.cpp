@@ -1,4 +1,5 @@
 #include "Planet/GHPlanetCharacter.h"
+#include "Building/GHBuildPreview.h"
 #include "Debug/GHDebug.h"
 #include "Building/GHBlockGrid.h"
 #include "Building/GHBlockGridInternal.h"
@@ -260,7 +261,6 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
 {
     using namespace GH::Building;
     using namespace GH::Building::Block;
-    using GH::Planet::EBrushResult;
     Preview = {};
     Request = {};
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
@@ -272,11 +272,10 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
     const auto Resolve = [&](FVector Direction, FIntVector& Cell, bool bFirst)
     {
         FHitResult Hit;
-        const auto Ray = TraceSite(Eye, Direction, Hit);
-        if (Ray == EBrushResult::Blocked) return EPlacement::Blocked;
-        if (Ray == EBrushResult::TooFar) return EPlacement::TooFar;
+        const auto Ray = PlacementFromTrace(TraceSite(Eye, Direction, Hit));
+        if (Ray != EPlacement::Ready) return Ray;
         const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
-        if (Ray != EBrushResult::Ready || Hit.bStartPenetrating || !Box ||
+        if (Hit.bStartPenetrating || !Box ||
             !State->HomePieces.IsValidIndex(Box->PieceIndex)) return EPlacement::Miss;
         const auto& P = State->HomePieces[Box->PieceIndex];
         if (!P.Fixed() || !P.Owns(Box) || (!bFirst && P.FloorId != Out.FloorId)) return EPlacement::Stale;
@@ -329,9 +328,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
     Request.Eye = Eye;
     Request.Aim = Aim;
     Request.EndAim = EndAim;
-    Request.Revision = State->BuildRevision;
-    Request.TerrainRevision = State->TerrainRevision;
-    Request.PlacementRevision = GH::Building::PlacementVersion(*GetWorld());
+    CapturePlacementVersions(Request, *State, *GetWorld());
     if (Tool == ETool::Shell)
     {
         const double Radius = GH::Debug::Read(GetWorld(),EGHParam::ShellRadiusCm);

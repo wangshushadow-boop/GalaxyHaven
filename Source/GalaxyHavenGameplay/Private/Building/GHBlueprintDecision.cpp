@@ -1,4 +1,5 @@
 #include "Building/GHBlueprintComponent.h"
+#include "Building/GHBuildPreview.h"
 #include "Building/GHBlueprintLoadCheck.h"
 #include "Building/GHBuildGeometry.h"
 #include "Building/GHBlueprintInternal.h"
@@ -153,9 +154,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye, FVector Aim, int32 Turns,
         Request.Action = EGHBuildAction::Rebuild;
         Request.BlueprintId = SiteId;
         Request.SiteRevision = Site->Revision;
-        Request.Revision = State->GetBuildRevision();
-        Request.TerrainRevision = State->GetTerrainRevision();
-        Request.PlacementRevision = PlacementVersion(*GetWorld());
+        CapturePlacementVersions(Request, *State, *GetWorld());
         Request.ExpectedFloor = Site->Built[0].Floor.GetLocation();
     }
     else

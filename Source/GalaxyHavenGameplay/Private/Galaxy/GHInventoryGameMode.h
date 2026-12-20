@@ -15,14 +15,15 @@ public:
     virtual void ReceivedPlayer() override;
 
 private:
+    // 本机地表生成完毕后只上报一次初始校验值。
+    bool bConfirmed = false;
     void WaitForSurface(AGameStateBase* GameState);
     void ConfirmSurface();
-    bool bConfirmed = false;
-    bool bRequestedLanding = false;
 
+    // 专服先核对同一星球的初始地表，再按地形、建筑、落地的顺序推进。
+    bool bRequestedLanding = false;
     UFUNCTION(Server, Reliable)
     void ServerSurfaceReady(int32 Version, uint32 Seed, uint32 CRC);
-
     void FinishLanding(uint32 CRC);
     void BeginBuildingSync();
     void LandOnSurface();

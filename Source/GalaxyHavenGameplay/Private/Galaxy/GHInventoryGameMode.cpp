@@ -1,25 +1,13 @@
-#include "Inventory/GHInventoryGameMode.h"
-#include "Debug/GHDebug.h"
-#include "Building/GHBuildingSync.h"
+#include "Galaxy/GHInventoryGameMode.h"
 #include "Building/GHBlueprintComponent.h"
+#include "Building/GHBuildingSync.h"
+#include "Debug/GHDebug.h"
+#include "Engine/World.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHJourney.h"
-#include "Galaxy/GHGalaxyGameState.h"
-#include "Engine/World.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHTerrainSync.h"
-
-AGHInventoryPlayerController::AGHInventoryPlayerController()
-{
-#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
-    CreateDefaultSubobject<UGHDebugComponent>(TEXT("DebugTools"));
-#endif
-    TerrainSync = CreateDefaultSubobject<UGHTerrainSync>(TEXT("TerrainSync"));
-    BuildingSync = CreateDefaultSubobject<UGHBuildingSync>(TEXT("BuildingSync"));
-    CreateDefaultSubobject<UGHBlueprintComponent>(TEXT("Blueprints"));
-    CreateDefaultSubobject<UGHInventoryComponent>(TEXT("Inventory"));
-    CreateDefaultSubobject<UGHJourney>(TEXT("Journey"));
-}
 
 AGHInventoryGameMode::AGHInventoryGameMode()
 {
@@ -38,6 +26,18 @@ void AGHInventoryGameMode::HandleStartingNewPlayer_Implementation(APlayerControl
     Super::HandleStartingNewPlayer_Implementation(NewPlayer);
 }
 
+AGHInventoryPlayerController::AGHInventoryPlayerController()
+{
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+    CreateDefaultSubobject<UGHDebugComponent>(TEXT("DebugTools"));
+#endif
+    TerrainSync = CreateDefaultSubobject<UGHTerrainSync>(TEXT("TerrainSync"));
+    BuildingSync = CreateDefaultSubobject<UGHBuildingSync>(TEXT("BuildingSync"));
+    CreateDefaultSubobject<UGHBlueprintComponent>(TEXT("Blueprints"));
+    CreateDefaultSubobject<UGHInventoryComponent>(TEXT("Inventory"));
+    CreateDefaultSubobject<UGHJourney>(TEXT("Journey"));
+}
+
 void AGHInventoryPlayerController::ReceivedPlayer()
 {
     Super::ReceivedPlayer();
@@ -50,9 +50,9 @@ void AGHInventoryPlayerController::WaitForSurface(AGameStateBase* GameState)
 {
     // 控制器、星图和地表碰撞可以按任意顺序就绪。
     auto* State = Cast<AGHGalaxyGameState>(GameState);
-    if (!State || bConfirmed) return;
-    if (State->GetHomeScene() && State->GetHomeScene()->IsReady()) ConfirmSurface();
-    else State->OnHomeGenerationFinished.AddUObject(this, &ThisClass::ConfirmSurface);
+    if (!State) return;
+    ConfirmSurface();
+    if (!bConfirmed) State->OnHomeGenerationFinished.AddUObject(this, &ThisClass::ConfirmSurface);
 }
 
 void AGHInventoryPlayerController::ConfirmSurface()
@@ -87,10 +87,11 @@ void AGHInventoryPlayerController::FinishLanding(uint32 CRC)
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (State) State->OnHomeGenerationFinished.RemoveAll(this);
     auto* Scene = State ? State->GetHomeScene() : nullptr;
-    if (!Scene || !Scene->IsReady() || Scene->GetSurfaceCRC() != CRC)
+    const bool bReady = Scene && Scene->IsReady();
+    const uint32 ServerCRC = Scene ? Scene->GetSurfaceCRC() : 0;
+    if (!bReady || ServerCRC != CRC)
     {
-        UE_LOG(LogTemp, Warning, TEXT("GalaxyHaven terrain mismatch: client=%08x server=%08x"),
-            CRC, Scene ? Scene->GetSurfaceCRC() : 0);
+        UE_LOG(LogTemp, Warning, TEXT("GalaxyHaven terrain mismatch: client=%08x server=%08x"), CRC, ServerCRC);
         ClientLandingFailed(NSLOCTEXT("GHPlanet", "Mismatch", "地表生成结果不一致，请检查游戏版本。"));
         return;
     }
@@ -99,6 +100,7 @@ void AGHInventoryPlayerController::FinishLanding(uint32 CRC)
 
 void AGHInventoryPlayerController::BeginBuildingSync()
 {
+    // 建筑同步收到客户端对地形和建筑当前版本的共同确认后，才会触发落地。
     BuildingSync->BeginSync(FSimpleDelegate::CreateUObject(this, &ThisClass::LandOnSurface));
 }
 

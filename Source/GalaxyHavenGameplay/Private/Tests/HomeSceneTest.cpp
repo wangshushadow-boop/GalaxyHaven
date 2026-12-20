@@ -4,7 +4,7 @@
 #include "Algo/Count.h"
 #include "Building/GHBuildingDebris.h"
 #include "Engine/Engine.h"
-#include "Inventory/GHInventoryGameMode.h"
+#include "Galaxy/GHInventoryGameMode.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"

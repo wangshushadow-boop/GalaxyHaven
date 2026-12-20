@@ -49,13 +49,15 @@ void SGHPlanetView::SendSwordGuard()
 {
     auto& Moves = Walker->Actions();
     // 松开左键和举剑走不同的可靠通道。等出刀回执，避免格挡先到专服吞掉本次攻击。
-    if (bReleaseMelee || Moves.IsPredicting()) return;
+    if (Melee.PendingRelease() || Moves.IsPredicting()) return;
     const auto Frame = Moves.View().Frame;
     const bool bAttacking = Frame.bSword && (Frame.Motion == EGHMotion::Strike || Frame.Motion == EGHMotion::Heavy);
     // 长按左键还在蓄力时，保留右键意图，松手出刀后再交给专服。
-    if (!bAttacking && MeleeId) return;
-    if (!bAttacking && (bMeleeHeld || !Moves.Allows(EGHMotion::Guard)))
-        return SetSwordGuard(false);
+    if (!bAttacking)
+    {
+        if (Melee.HasRequest()) return;
+        if (Melee.IsHeld() || !Moves.Allows(EGHMotion::Guard)) return SetSwordGuard(false);
+    }
     bGuardSent = true;
     Moves.ServerSwordGuard(true,GuardLife);
     if (!bAttacking) Walker->SetAiming(true);

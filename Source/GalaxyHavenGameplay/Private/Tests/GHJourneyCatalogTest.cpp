@@ -1,6 +1,7 @@
 #include "Journey/GHJourneyRules.h"
 #include "Data/GHDataTables.h"
 #include "Data/GHJourneyRows.h"
+#include "Data/GHCatalogInteger.h"
 #include "Data/GHCatalogLimits.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
@@ -14,6 +15,18 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     using namespace GH::Inventory;
     using namespace GH::Journey;
     using A = EGHAction;
+
+    {
+        using GH::Data::ParseInteger;
+        int32 Value = -1;
+        for (const TCHAR* Bad : {TEXT(""), TEXT("+1"), TEXT("-1"), TEXT(" 1"), TEXT("1 "), TEXT("1.0"), TEXT("2147483648")})
+            TestTrue(*FString::Printf(TEXT("整数格式错误或溢出时保留原值 [%s]"), Bad),
+                !ParseInteger(Bad, 0, MAX_int32, Value) && Value == -1);
+        TestTrue(TEXT("超过字段上限不写入"), !ParseInteger(TEXT("11"), 1, 10, Value) && Value == -1);
+        TestTrue(TEXT("低于字段下限仍写入解析值"), !ParseInteger(TEXT("09"), 10, 20, Value) && Value == 9);
+        TestTrue(TEXT("允许零值和前导零"), ParseInteger(TEXT("000"), 0, 0, Value) && Value == 0);
+        TestTrue(TEXT("允许最大整数"), ParseInteger(TEXT("02147483647"), 1, MAX_int32, Value) && Value == MAX_int32);
+    }
 
     FGHJourneyCatalog Catalog;
     FCatalogRows Rows;
@@ -72,6 +85,7 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Invalid(TEXT("Item"), [](auto& R){ R.Shops[0].Item = TEXT("BadItem"); });
     Invalid(TEXT("UnitPrice"), [](auto& R){ R.Shops[0].UnitPrice = TEXT("Crafting.OrderWood"); });
     Invalid(TEXT("Quantity"), [](auto& R){ R.Shops[0].Quantity = TEXT("0"); });
+    Invalid(TEXT("Quantity"), [](auto& R){ R.Shops[0].Quantity.Reset(); R.Shops[0].UnitPrice.Reset(); });
     Invalid(TEXT("UnitPrice"), [](auto& R){ R.Shops[0].UnitPrice = TEXT("9223372036854775807"); });
     Invalid(TEXT("Station"), [](auto& R){ R.Shops[0].Station = TEXT("Mill"); });
     Invalid(TEXT("Kind"), [](auto& R){ R.Shops[0].Kind = TEXT("Skip"); });
@@ -126,6 +140,7 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Invalid(TEXT("Station"), [&](auto& R){ WorkRow(R).Station = TEXT("1001"); });
     Invalid(TEXT("Station"), [&](auto& R){ WorkRow(R).Station = TEXT("9999"); });
     Invalid(TEXT("DurationMs"), [&](auto& R){ WorkRow(R).DurationMs = TEXT("1"); });
+    Invalid(TEXT("DurationMs"), [&](auto& R){ WorkRow(R).DurationMs = TEXT("crafting.orderdurationms"); });
     Invalid(TEXT("Quantity"), [&](auto& R){ Craft(R).Quantity = TEXT("2"); });
     Invalid(TEXT("Kind/Item"), [&](auto& R){ WorkRow(R).Product = TEXT("Brick"); WorkRow(R).Quantity = TEXT("1"); });
     Invalid(TEXT("Kind/Item"), [&](auto& R){ WorkRow(R).Station = TEXT("8001"); });

@@ -2,6 +2,7 @@
 #include "Building/GHWallCatalog.h"
 #include "Data/GHDataTables.h"
 #include "Data/GHJourneyRows.h"
+#include "Data/GHCatalogInteger.h"
 #include "Data/GHCatalogLimits.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -43,25 +44,11 @@ namespace GH::Journey
         using P = EGHParam;
         using K = EGHJourneyKind;
 
-        static bool Integer(const FString& Text, int32 Minimum, int32 Maximum, int32& Out)
-        {
-            if (Text.IsEmpty()) return false;
-            int64 Value = 0;
-            for (const TCHAR Digit : Text)
-            {
-                if (Digit < '0' || Digit > '9') return false;
-                Value = Value * 10 + Digit - '0';
-                if (Value > Maximum) return false;
-            }
-            Out = int32(Value);
-            return Value >= Minimum;
-        }
-
         // 按字段限定可用键。专服保存校验过的索引，报价时无需解析文本。
         static bool Number(const FString& Text, FGHJourneyNumber& Out, int32 Maximum,
                            std::initializer_list<P> Allowed, int32 Minimum = 1)
         {
-            if (Integer(Text, Minimum, Maximum, Out.Constant)) return true;
+            if (Data::ParseInteger(Text, Minimum, Maximum, Out.Constant)) return true;
             for (P Id : Allowed)
             {
                 const auto& Def = Debug::Def(Id);
@@ -100,14 +87,14 @@ namespace GH::Journey
             const bool Work = Entry.Kind == K::Work;
             if (Work)
             {
-                if (Row.Station != TEXT("Mill") && !Integer(Row.Station, 1, MAX_int32, Entry.FacilityId))
+                if (Row.Station != TEXT("Mill") && !Data::ParseInteger(Row.Station, 1, MAX_int32, Entry.FacilityId))
                     return TEXT("Station");
             }
             else if (Row.Station != TEXT("Portable")) return TEXT("Station");
             Entry.Item = MaterialIndex(Row.Product);
             if (Work ? Entry.Item >= ResourceCount : Row.Product != TEXT("SurveyPack")) return TEXT("Product");
             if (Work && Entry.Item == Plank ? !Number(Row.Quantity, Entry.Quantity, 2048, {P::OrderPlanks})
-                                            : !Integer(Row.Quantity, 1, Work ? 2048 : 1, Entry.Quantity.Constant))
+                                            : !Data::ParseInteger(Row.Quantity, 1, Work ? 2048 : 1, Entry.Quantity.Constant))
                 return TEXT("Quantity");
             if (Work ? !Number(Row.DurationMs, Entry.DurationMs, 600000, {P::OrderDurationMs}, 10)
                      : Row.DurationMs != TEXT("-")) return TEXT("DurationMs");
@@ -137,7 +124,7 @@ namespace GH::Journey
             if (Entry.Kind == K::Facility && Index == Wood) Key = P::MillWood;
             if (Entry.Kind == K::Craft && Index == Plank) Key = P::GearPlank;
             if (Entry.Kind == K::Craft && Index == Metal) Key = P::GearMetal;
-            if (Key == P::Count ? !Integer(Row.Quantity, 1, 2048, Input.Quantity.Constant)
+            if (Key == P::Count ? !Data::ParseInteger(Row.Quantity, 1, 2048, Input.Quantity.Constant)
                                 : !Number(Row.Quantity, Input.Quantity, 2048, {Key})) return TEXT("Quantity");
             return nullptr;
         }

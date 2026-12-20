@@ -1,0 +1,161 @@
+#include "Action/GHActions.h"
+#include "Action/GHActionRules.h"
+#include "Abilities/GHSkillCatalog.h"
+#include "Debug/GHDebug.h"
+#include "Engine/World.h"
+#include "Journey/GHJourney.h"
+#include "Planet/GHPlanetCharacter.h"
+
+void UGHActions::OnRep_Action()
+{
+    if (Current() != EGHMotion::Idle) CastChecked<AGHPlanetCharacter>(GetOwner())->Hands().StopUse();
+}
+
+void UGHActions::Predict(EGHAction Command, int32 Request, int32 PressId, int32 SkillId)
+{
+    using A = EGHAction;
+    using M = EGHMotion;
+    using namespace GH::Actions;
+    const auto Frame = Visible();
+    // 旧松手/取消仍交给专服拒绝，不能提前抹掉新的本地按压。
+    if (Command == A::ReleaseCharge && Frame.PressId != PressId) return;
+    if (Command == A::CancelCharge && (!PressId || PendingPress(Frame) != PressId)) return;
+    const int64 Time = Now();
+    switch (Command)
+    {
+    case A::Charge:
+        Predicted = Frame;
+        if (!CapturePress(Predicted, *CastChecked<AGHPlanetCharacter>(GetOwner()), Request, Time)) return;
+        break;
+    case A::ReleaseCharge:
+    {
+        if (!Frame.PressId) return;
+        const FMeleeRelease Shot{Frame, PressRules, Time};
+        UE_LOG(LogGHMelee, Verbose, TEXT("Melee client id=%d ms=%lld stage=%d"),
+            Frame.PressId, Shot.HeldMs, int32(Shot.Tier));
+        if (Shot.YieldsToQueue())
+        {
+            Predicted = Frame;
+            DropPress(Predicted);
+            break;
+        }
+        const auto Plan = PlanMelee(Shot, true);
+        if (Plan == EMeleePlan::Start) Predicted = NextMelee(Shot);
+        else if (Plan == EMeleePlan::Queue) Predicted = Shot.Queue();
+        else
+        {
+            Predicted = Frame;
+            DropInputs(Predicted);
+        }
+        break;
+    }
+    case A::CancelCharge:
+        Predicted = Frame;
+        DropInputs(Predicted);
+        break;
+    case A::Dash:
+    {
+        if (!Allows(M::Dash)) return;
+        // 正在蓄力时保留原按压直到疾步获准，避免拒绝回执前松键或失焦丢失编号。
+        if (Frame.PressId) return;
+        const auto* Skill = GH::Skills::Resolve(GetWorld(),SkillId ? SkillId : GH::Skills::DefaultDash);
+        if (!Skill) return;
+        Predicted = Next(M::Dash,Skill);
+        break;
+    }
+    default: return;
+    }
+    PredictionId = Request;
+}
+
+void UGHActions::Resolve(int32 Request, const FGHActionFrame& Frame)
+{
+    // 回执和角色属性分属不同通道。旧回执不能覆盖更晚的预测或服务器帧。
+    if (Frame.Serial > Confirmed.Serial) Confirmed = Frame;
+    if (PredictionId == Request)
+    {
+        UE_LOG(LogGHMelee, Verbose, TEXT("resolve request=%d predicted=%d/%d server=%d/%d origin=%d queued=%d"),
+            Request, int32(Predicted.Motion), Predicted.Combo, int32(Frame.Motion), Frame.Combo,
+            Frame.OriginPress, Frame.QueuedId);
+        PredictionId = 0;
+    }
+}
+
+void UGHActions::CancelLocalMelee()
+{
+    auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    if (GetNetMode() != NM_Client || !Pawn.IsLocallyControlled()) return;
+    const int32 Id = GH::Actions::PendingPress(Visible());
+    if (!Id) return;
+    if (auto* Session = GH::Actions::Journal(Pawn)) Session->Send(EGHAction::CancelCharge, Id);
+}
+
+bool UGHActions::HasBuffer() const
+{
+    const auto& Frame = Visible();
+    if (Buffered.Move != EGHMotion::Idle || Frame.bGuardQueued) return true;
+    if (!Frame.QueuedId) return false;
+    const int64 Time = Now();
+    return Time < Frame.ExpiresMs && !GH::Actions::ChargeReplacesQueue(Frame, Time);
+}
+
+void UGHActions::ClearBuffer()
+{
+    Buffered = {};
+    RefreshTickEnabled();
+}
+
+void UGHActions::Dispatch(EGHMotion Move)
+{
+    auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
+    if (Move == EGHMotion::Roll) Pawn->RequestRoll(true);
+    else if (auto* Session = GH::Actions::Journal(*Pawn))
+        Session->Send(EGHAction::Dash);
+}
+
+void UGHActions::Input(EGHMotion Move)
+{
+    using M = EGHMotion;
+    using namespace gametools::action;
+    auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
+    if (GetNetMode() != NM_Client || !Pawn->IsLocallyControlled() ||
+        (Move != M::Dash && Move != M::Roll)) return;
+    const int64 Time = Now();
+    const auto Result = GH::Actions::Check(*Pawn,Visible(),Time,Move,true);
+    if (Result.accepted())
+    {
+        ClearBuffer();
+        Dispatch(Move);
+        return;
+    }
+    if (Result.status != Status::Buffered || Current() == M::Charge) return;
+    const int64 Local = FMath::FloorToInt64(GetWorld()->GetTimeSeconds()*1000.);
+    const auto PriorityId = Move == M::Roll ? EGHParam::EvadePriority : EGHParam::DashPriority;
+    const int32 Priority = int32(GH::Debug::Read(GetWorld(), PriorityId));
+    Slot Slots[1]{};
+    Slots[0].pending = {uint32(Buffered.Move), Buffered.Priority, Buffered.ExpiresMs};
+    if (!GH::Actions::Journal(*Pawn)) return;
+    const int64 WindowMs = int64(GH::Debug::Read(GetWorld(), EGHParam::BufferMs));
+    if (offer(Slots, 0, {uint32(Move), Priority, Local + WindowMs}, Local) != Status::Success) return;
+    Buffered = {Move, Priority, Slots[0].pending.expires_ms};
+    RefreshTickEnabled();
+}
+
+void UGHActions::TickBuffer()
+{
+    using namespace gametools::action;
+    auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    auto* Session = GH::Actions::Journal(Pawn);
+    const int64 Local = FMath::FloorToInt64(GetWorld()->GetTimeSeconds()*1000.);
+    Slot Slots[1]{};
+    Slots[0].pending = {uint32(Buffered.Move), Buffered.Priority, Buffered.ExpiresMs};
+    if (!Session || !Pawn.IsLocallyControlled() || peek(Slots, 0, Local).status != Status::Success)
+    {
+        ClearBuffer();
+        return;
+    }
+    if (PredictionId || !Allows(Buffered.Move)) return;
+    const auto Intent = Buffered.Move;
+    ClearBuffer();
+    Dispatch(Intent);
+}

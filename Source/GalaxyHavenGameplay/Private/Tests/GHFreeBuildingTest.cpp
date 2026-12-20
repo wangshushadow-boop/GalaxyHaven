@@ -1,7 +1,9 @@
 #include "Building/GHBuildGeometry.h"
+#include "Building/GHBuildPreview.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHBlueprintInternal.h"
+#include "Planet/GHPlanetCharacter.h"
 #include "Components/BoxComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -16,6 +18,14 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFreeBuildingTest, "GalaxyHaven.GameTools.Fre
 bool FGHFreeBuildingTest::RunTest(const FString&)
 {
     using namespace GH::Building;
+    using GH::Planet::EBrushResult;
+    TestTrue(TEXT("普通建造、积木和绞盘共用射线拒绝原因"),
+        PlacementFromTrace(EBrushResult::Ready) == EPlacement::Ready &&
+        PlacementFromTrace(EBrushResult::Blocked) == EPlacement::Blocked &&
+        PlacementFromTrace(EBrushResult::TooFar) == EPlacement::TooFar &&
+        PlacementFromTrace(EBrushResult::Miss) == EPlacement::Miss &&
+        PlacementFromTrace(EBrushResult::Overlap) == EPlacement::Miss);
+
     using FGroups = TArray<TArray<int32>>;
     FPiece Base;
     Base.Id = Base.FloorId = 1;

@@ -709,6 +709,10 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
             Run->Next = Now + .12;
             return false;
         }
+        // 地形回执可能先于上一次挥动结束。等手持动作空闲，再验证下一次点击的落点。
+        float UsePhase;
+        FVector UseTarget;
+        if (Local->Hands().GetUse(UsePhase, UseTarget)) return false;
         const FVector Target = Site(Local, Run->Step);
         FVector2D Pixel, Size;
         GEngine->GameViewport->GetViewportSize(Size);
@@ -755,8 +759,6 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
             Hit.GetComponent()->GetMaterial(0) == View->GroundMaterial.Get() &&
             Param("StartCm").Equals(Hit.ImpactPoint,1.) && Param("EndCm").Equals(End,1.) &&
             View->GroundMaterial->K2_GetScalarParameterValue("BrushRadius") == Brush.RadiusCm())) return true;
-        float UsePhase;
-        FVector UseTarget;
         if (!TestTrue(TEXT("点击施工位置"), PointAtHome(Pixel / Size, true)) ||
             !TestTrue(TEXT("手持动作与预览复用命中点"),Local->Hands().GetUse(UsePhase, UseTarget) &&
                 UseTarget.Equals(Hit.ImpactPoint,1.)) ||

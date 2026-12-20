@@ -976,7 +976,7 @@ namespace GH::JourneyTests
                 Step = 16;
                 return false;
             case 16:
-                if (Motion != M::Charge || Phase < .38f) return false;
+                if (Motion != M::Charge || Phase < 1.f) return false;
                 if (Moves.ChargePercent() != 100 || !Mouse(false)) return Fail(TEXT("满蓄未释放"));
                 Step = 17;
                 return false;
@@ -991,7 +991,8 @@ namespace GH::JourneyTests
                 ++Hits;
                 return Resend(Journey, Request, 19, EExpect::Replay);
             case 19:
-                return Send(Journey, Action::ReleaseCharge, 20, EExpect::Refusal);
+                // 剑击按压不绑定目标，重复松手会因没有有效按压而拒绝。空手先校验已倒下的训练兽。
+                return Send(Journey, Action::ReleaseCharge, 20, bSwordCombo ? EExpect::NotReady : EExpect::Refusal);
             case 20:
                 if (SeenDamage != Hits || State.PendingLoot != 1 || Moves.IsPredicting())
                     return Fail(TEXT("重击重复结算或预测残留"));

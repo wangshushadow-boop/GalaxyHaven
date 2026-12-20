@@ -143,10 +143,13 @@ bool FGHTrainingTest::RunTest(const FString&)
         ResetMelee();
         if (!TestTrue(TEXT("按下成功"), PressFor(8, Age))) return false;
         const bool bCharged = Tier != EStage::Tap;
+        float Phase = -1.f;
+        const auto Motion = Moves.Current(&Phase);
         TestTrue(FString::Printf(TEXT("按住 %lld 毫秒不自动出招"), Age),
             Frame.Timing.Stage(Age) == Tier && GH::Melee::Stage(Age) == Tier &&
             (!bCharged || (GH::Melee::Power(Age) == Damage && Moves.Power(true) == Damage)) &&
-            (Moves.Current() == M::Charge) == bCharged &&
+            Motion == (bCharged ? M::Charge : M::Idle) &&
+            FMath::IsNearlyEqual(Phase, bCharged ? FMath::Min(1.f, float(Age) / Frame.Timing.FullMs) : 0.f) &&
             Beast->Health() == 120 && Moves.HeldMs() == Age);
         TestTrue(FString::Printf(TEXT("松开 %lld 毫秒只结算一次"), Age),
             Release(8) && !Release(8) && !Frame.PressId && !Frame.QueuedId &&
@@ -207,12 +210,20 @@ bool FGHTrainingTest::RunTest(const FString&)
     if (!TestTrue(TEXT("准备过期预输入"), QueueAt(80))) return false;
     Frame.StartedMs -= 220;
     Frame.ExpiresMs -= 220;
+    TestFalse(TEXT("缓存到期当帧在执行前已不可见"), Moves.HasBuffer());
     Moves.TickMelee();
     TestTrue(TEXT("缓存到期优先于补发"), !Frame.QueuedId && Frame.OriginPress == 1 && Beast->Health() == 100);
+    if (!TestTrue(TEXT("旧轻点排队期间再次按下"), QueueAt(100) && PressFor(3, 199))) return false;
+    TestTrue(TEXT("仅取消旧缓存时保留新按压及其时钟"), Moves.HasBuffer() && Moves.CancelPress(2) &&
+        !Moves.HasBuffer() && !Frame.QueuedId && !Frame.ExpiresMs && Frame.PressId == 3 && Moves.HeldMs() == 199);
+    if (!TestTrue(TEXT("准备同时取消按压与缓存"), QueueAt(100) && PressFor(3, 199))) return false;
+    TestTrue(TEXT("取消最新按压时一并撤销旧缓存"), Moves.CancelPress(3) &&
+        !Frame.PressId && !Frame.PressedMs && !Frame.QueuedId && !Frame.ExpiresMs && !Moves.HasBuffer());
     if (!TestTrue(TEXT("等待连段窗口时再次按下"), QueueAt(100) && PressFor(3, 50))) return false;
     TestTrue(TEXT("同一时刻新轻点先于更新抵达，仍只执行较早的轻点"), Release(3) && !Frame.PressId &&
         !Frame.QueuedId && Frame.OriginPress == 2 && Beast->Health() == 75);
     if (!TestTrue(TEXT("缓存后按住满二百毫秒"), QueueAt(100) && PressFor(3, 200))) return false;
+    TestFalse(TEXT("达到轻蓄门槛后旧轻点在执行前已不可见"), Moves.HasBuffer());
     Moves.TickMelee();
     TestTrue(TEXT("新长按替换旧轻点，收招前松手只排队"), !Frame.QueuedId && Release(3) &&
         !Frame.PressId && Frame.QueuedId == 3 && Frame.Combo == 1 && Beast->Health() == 100);

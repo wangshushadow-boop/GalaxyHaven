@@ -1,4 +1,5 @@
 #include "Journey/GHQuestCatalog.h"
+#include "Data/GHCatalogInteger.h"
 #include "Data/GHCatalogLimits.h"
 #include "Debug/GHDebug.h"
 #include "Inventory/GHMaterials.h"
@@ -41,20 +42,6 @@ namespace GH::Quests::Catalog
     using P = EGHParam;
     enum EBinding : uint8 { Target = 1, Reward = 2, Health = 4, Power = 8, Respawn = 16 };
 
-    static bool Integer(const FString& Text, int32& Out, int32 Min = 1, int32 Max = MAX_int32)
-    {
-        if (Text.IsEmpty()) return false;
-        int64 Value = 0;
-        for (TCHAR Digit : Text)
-        {
-            if (Digit < '0' || Digit > '9') return false;
-            Value = Value * 10 + Digit - '0';
-            if (Value > Max) return false;
-        }
-        Out = int32(Value);
-        return Value >= Min;
-    }
-
     static bool Number(const FString& Text, P Key, EBinding Bit, int32& Value, uint8& Bindings)
     {
         const auto& Def = Debug::Def(Key);
@@ -63,7 +50,7 @@ namespace GH::Quests::Catalog
             Bindings |= Bit;
             return true;
         }
-        return Integer(Text, Value, int32(Def.Min), int32(Def.Max));
+        return Data::ParseInteger(Text, int32(Def.Min), int32(Def.Max), Value);
     }
 
     static const TCHAR* ParseQuest(const FGHQuestRow& Row, FGHQuestDefinition& Quest)
@@ -104,7 +91,7 @@ namespace GH::Quests::Catalog
             Row.Amount > Debug::Read(World, Limit)) return TEXT("Amount");
         Entry.Amount = Row.Amount;
         int32 Value;
-        if (!Integer(Row.Weight, Value, 0, int32(Debug::Def(P::LootOne).Max)))
+        if (!Data::ParseInteger(Row.Weight, 0, int32(Debug::Def(P::LootOne).Max), Value))
         {
             const auto* Def = Debug::Find(Row.Weight);
             if (!Def || (Def->Id != P::LootOne && Def->Id != P::LootTwo && Def->Id != P::LootThree))

@@ -11,7 +11,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp"
+        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp"
       ]
     },
     {
@@ -24,7 +24,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp"
+        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp"
       ]
     },
     {
@@ -37,7 +37,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp"
+        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp"
       ]
     },
     {
@@ -50,7 +50,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp"
+        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp"
       ]
     },
     {
@@ -63,7 +63,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp"
+        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp"
       ]
     },
     {
@@ -76,7 +76,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp"
+        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp"
       ]
     },
     {
@@ -89,7 +89,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -103,7 +103,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -117,7 +117,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -131,7 +131,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -145,7 +145,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -159,7 +159,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -173,7 +173,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -213,8 +213,8 @@
       "definition": "GHBuildParams.inl",
       "scenario": "ContinuousPlacement",
       "consumers": [
+        "GalaxyHavenClient/Private/Building/GHBuildTool.cpp",
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp",
         "GalaxyHavenClient/Private/Settings/GHOptions.inl"
       ]
     },
@@ -230,8 +230,8 @@
       "consumers": [
         "GalaxyHavenClient/Private/Building/GHBlueprintEditor.cpp",
         "GalaxyHavenClient/Private/Building/GHBlueprintInput.cpp",
-        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Building/GHBuildTool.cpp",
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp"
       ]
     },
     {
@@ -244,8 +244,8 @@
       "definition": "GHBuildParams.inl",
       "scenario": "ContinuousPlacement",
       "consumers": [
-        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Building/GHBuildTool.cpp",
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp"
       ]
     },
     {
@@ -258,8 +258,8 @@
       "definition": "GHBuildParams.inl",
       "scenario": "ContinuousPlacement",
       "consumers": [
-        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Building/GHBuildTool.cpp",
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp"
       ]
     },
     {
@@ -274,7 +274,7 @@
       "consumers": [
         "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp",
         "GalaxyHavenGameplay/Private/Building/GHBlueprintDecision.cpp",
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBuildPreview.cpp",
         "GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp"
       ]
     },
@@ -541,7 +541,7 @@
       "scenario": "DebugLocal",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Planet/GHPlanetCamera.cpp"
       ]
     },
     {
@@ -555,7 +555,7 @@
       "scenario": "DebugLocal",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Planet/GHPlanetCamera.cpp"
       ]
     },
     {
@@ -568,7 +568,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugLocal",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Planet/GHPlanetCamera.cpp"
       ]
     },
     {
@@ -581,7 +581,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugLocal",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Planet/GHPlanetCamera.cpp"
       ]
     },
     {
@@ -620,7 +620,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugServer",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp"
+        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp"
       ]
     },
     {
@@ -633,7 +633,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugServer",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp"
+        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp"
       ]
     },
     {
@@ -687,7 +687,7 @@
       "definition": "GHParams.inl",
       "scenario": "DebugLocal",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Planet/GHPlanetCamera.cpp"
       ]
     },
     {
@@ -726,7 +726,7 @@
       "definition": "GHParams.inl",
       "scenario": "DebugLocal",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Planet/GHPlanetCamera.cpp"
       ]
     },
     {
@@ -740,7 +740,7 @@
       "scenario": "DebugLocal",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Planet/GHPlanetCamera.cpp"
       ]
     },
     {
@@ -755,7 +755,7 @@
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp",
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
         "GalaxyHavenServer/Private/Debug/GHDebugAuthority.cpp"
       ]
@@ -772,7 +772,7 @@
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp",
-        "GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
         "GalaxyHavenServer/Private/Debug/GHDebugAuthority.cpp"
       ]
@@ -829,7 +829,7 @@
       "definition": "GHParams.inl",
       "scenario": "DebugLocal",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Planet/GHPlanetCamera.cpp"
       ]
     },
     {
@@ -842,7 +842,7 @@
       "definition": "GHParams.inl",
       "scenario": "DebugLocal",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Planet/GHPlanetCamera.cpp"
       ]
     },
     {
@@ -881,7 +881,7 @@
       "definition": "GHParams.inl",
       "scenario": "DebugLocal",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Planet/GHPlanetCamera.cpp"
       ]
     },
     {
@@ -1685,6 +1685,7 @@
       "definition": "GHWorldParams.inl",
       "scenario": "Terrain",
       "consumers": [
+        "GalaxyHavenClient/Private/Planet/GHBrushTarget.cpp",
         "GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp"
       ]
     },
@@ -1725,7 +1726,7 @@
       "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
@@ -1740,7 +1741,7 @@
       "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
@@ -1755,7 +1756,7 @@
       "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
@@ -1770,7 +1771,7 @@
       "scenario": "MeleeCancel",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
@@ -1785,7 +1786,8 @@
       "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
+        "GalaxyHavenGameplay/Private/Action/GHActionPrediction.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp"
       ]
     },
     {
@@ -1799,7 +1801,7 @@
       "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
@@ -1814,7 +1816,7 @@
       "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
@@ -1829,7 +1831,7 @@
       "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHWeaponProfiles.cpp"
       ]
@@ -1845,7 +1847,7 @@
       "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
@@ -1860,7 +1862,7 @@
       "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHWeaponProfiles.cpp"
       ]
@@ -1876,7 +1878,7 @@
       "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
@@ -1891,7 +1893,7 @@
       "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp"
       ]
     },
     {
@@ -1905,7 +1907,7 @@
       "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp"
       ]
     },
     {
@@ -1919,7 +1921,7 @@
       "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp"
       ]
     },
     {
@@ -1933,7 +1935,7 @@
       "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp"
       ]
     },
     {
@@ -1947,7 +1949,7 @@
       "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp"
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp"
       ]
     },
     {
@@ -1960,7 +1962,7 @@
       "definition": "GHCombatParams.inl",
       "scenario": "MeleeInput",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActionPrediction.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
@@ -1974,7 +1976,7 @@
       "definition": "GHCombatParams.inl",
       "scenario": "MeleeInput",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
+        "GalaxyHavenGameplay/Private/Action/GHActionPrediction.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
@@ -1988,7 +1990,7 @@
       "definition": "GHCombatParams.inl",
       "scenario": "MeleeCancel",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Planet/GHCombatInput.cpp"
       ]
     },
     {
@@ -3289,6 +3291,7 @@
       "scenario": "Archery",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHBow.cpp",
         "GalaxyHavenGameplay/Private/Planet/GHEquipment.cpp"
       ]
     },
@@ -3354,7 +3357,7 @@
       "definition": "GHArcheryParams.inl",
       "scenario": "Archery",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/GHFlightHUD.cpp",
+        "GalaxyHavenClient/Private/Planet/GHFlightHints.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
       ]
@@ -3440,7 +3443,7 @@
       "scenario": "Archery",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Planet/GHCombatInput.cpp"
       ]
     },
     {
@@ -4668,7 +4671,7 @@
       "definition": "GHFirearmParams.inl",
       "scenario": "DebugLocal",
       "consumers": [
-        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
+        "GalaxyHavenClient/Private/Planet/GHCombatInput.cpp"
       ]
     }
   ],

@@ -49,6 +49,65 @@ namespace GH::Planet
         EMode Mode = EMode::Idle;
     };
 
+    // 请求可能提前失效，物理按键仍须等到松开。反过来，松开后也可能还在等同帧的闪避输入。
+    class FMeleeInput
+    {
+    public:
+        bool IsHeld() const { return bHeld; }
+        bool HasRequest() const { return RequestId != 0; }
+        bool PendingRelease() const { return HasRequest() && !bHeld; }
+
+        void Press(TFunctionRef<int32()> Send)
+        {
+            bHeld = true;
+            RequestId = Send();
+        }
+
+        bool Release()
+        {
+            if (!bHeld) return false;
+            bHeld = false;
+            return true;
+        }
+
+        bool QueueDash()
+        {
+            if (!HasRequest()) return false;
+            bDash = true;
+            return true;
+        }
+
+        bool Reconcile(int32 VisibleId, int64 HeldMs)
+        {
+            if (HasRequest() && VisibleId == RequestId && HeldMs >= 0) return true;
+            RequestId = 0;
+            bDash = false;
+            return false;
+        }
+
+        // 让移动先处理翻滚和滑铲。可以发包后，疾步与松键依次走同一可靠通道。
+        void Flush(TFunctionRef<void()> Dash, TFunctionRef<void(int32)> ReleaseCharge)
+        {
+            if (bDash)
+            {
+                bDash = false;
+                Dash();
+            }
+            if (PendingRelease())
+            {
+                ReleaseCharge(RequestId);
+                RequestId = 0;
+            }
+        }
+
+        void Reset() { *this = {}; }
+
+    private:
+        int32 RequestId = 0;
+        bool bHeld = false;
+        bool bDash = false;
+    };
+
     enum class EInputLoss { OpenBag, BagCapture, WorldCapture, Focus };
 
     struct FAttackInput

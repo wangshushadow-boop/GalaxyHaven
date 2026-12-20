@@ -131,6 +131,16 @@ struct FGHBuildRequest
 
     UPROPERTY()
     int32 EndCell = INDEX_NONE;
+
+    bool IsBlueprintAction() const
+    {
+        return Action == EGHBuildAction::Blueprint || Action == EGHBuildAction::Rebuild;
+    }
+
+    bool IsRemoval() const
+    {
+        return Action == EGHBuildAction::Dismantle || Action == EGHBuildAction::Clear;
+    }
 };
 
 struct FGHBuildReply

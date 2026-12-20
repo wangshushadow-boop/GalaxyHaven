@@ -53,6 +53,17 @@ class LayoutTest(unittest.TestCase):
             self.assertIn("TargetType." + kind + ";", rules)
             self.assertEqual(set(re.findall(r'"(GalaxyHaven\w*)"', rules)), expected)
 
+    def test_module_dependencies(self):
+        gameplay = "GalaxyHavenGameplay"
+        expected = {gameplay: set(), "GalaxyHavenClient": {gameplay}, "GalaxyHavenServer": {gameplay}}
+        for name, required in expected.items():
+            with self.subTest(module=name):
+                rules = (SOURCE / name / f"{name}.Build.cs").read_text(encoding="utf-8")
+                rules = re.sub(r"//[^\n]*|/\*.*?\*/", "", rules, flags=re.S)
+                calls = re.findall(r"\b(?:Public|Private)DependencyModuleNames\.Add(?:Range)?\s*\(([^)]*)\)", rules)
+                dependencies = set(re.findall(r'"(\w+)"', "\n".join(calls)))
+                self.assertEqual(dependencies & expected.keys(), required)
+
     def test_dependencies(self):
         config = json.loads((ROOT / "dependencies.yaml").read_text())
         self.assertRegex(config["gametools"]["revision"], r"^[a-f0-9]{40}$")

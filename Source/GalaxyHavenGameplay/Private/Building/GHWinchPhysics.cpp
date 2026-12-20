@@ -1,4 +1,5 @@
 #include "Planet/GHPlanetCharacter.h"
+#include "Building/GHBuildPreview.h"
 #include "Building/GHBuildingDebris.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -82,7 +83,6 @@ int32 AGHPlanetCharacter::GetWinchPoints(FVector& A, FVector& B) const
 EPlacement AGHPlanetCharacter::PreviewWinch(FVector Eye, FVector Aim, FGHBuildRequest& Request,
     FGHWinchPoint* Point) const
 {
-    using GH::Planet::EBrushResult;
     Request = {};
     if (Winch.B.Id) return EPlacement::Occupied;
     const auto* World = GetWorld();
@@ -90,10 +90,8 @@ EPlacement AGHPlanetCharacter::PreviewWinch(FVector Eye, FVector Aim, FGHBuildRe
     if (!State || !State->IsBuildingReady() || !State->HomeTerrain || State->GetTerrainRevision() < 0)
         return EPlacement::Stale;
     FHitResult Hit;
-    const auto Ray = TraceSite(Eye, Aim, Hit);
-    if (Ray == EBrushResult::TooFar) return EPlacement::TooFar;
-    if (Ray == EBrushResult::Blocked) return EPlacement::Blocked;
-    if (Ray != EBrushResult::Ready) return EPlacement::Miss;
+    const auto Ray = PlacementFromTrace(TraceSite(Eye, Aim, Hit));
+    if (Ray != EPlacement::Ready) return Ray;
     FGHWinchPoint Anchor;
     const auto Capture = [&](const FPiece& Part, const FTransform& Pose)
     {

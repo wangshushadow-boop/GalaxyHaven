@@ -49,6 +49,47 @@ bool FGHSettingsTest::RunTest(const FString&)
         FAttackInput{}.CancelBow(EInputLoss::WorldCapture));
     TestTrue(TEXT("失焦清空所有攻击"), Released.CancelMelee(EInputLoss::Focus) && Released.CancelBow(EInputLoss::Focus));
 
+    GH::Planet::FMeleeInput Melee;
+    Melee.Press([] { return 0; });
+    TestTrue(TEXT("未取得请求号仍接收一次物理松键，不补发攻击"), Melee.IsHeld() && !Melee.HasRequest() &&
+        Melee.Release() && !Melee.Release() && !Melee.PendingRelease() && !Melee.QueueDash());
+    Melee.Press([] { return 17; });
+    TestTrue(TEXT("请求失效时撤掉疾步，保留物理按住直到松键"), Melee.QueueDash() && !Melee.Reconcile(18, 20) &&
+        Melee.IsHeld() && !Melee.HasRequest() && Melee.Release() && !Melee.PendingRelease());
+
+    // 按发送顺序记录，0 表示疾步，正数表示松键时使用的按压编号。
+    TArray<int32> Sent;
+    const auto Flush = [&]
+    {
+        Melee.Flush([&] { Sent.Add(0); }, [&](int32 Id) { Sent.Add(Id); });
+    };
+    Melee.Press([] { return 19; });
+    TestTrue(TEXT("松键后等待移动裁决，开包保留这次松键"), Melee.Release() && Melee.PendingRelease() &&
+        !FAttackInput{Melee.IsHeld(), false, false}.CancelMelee(EInputLoss::OpenBag) && Melee.Reconcile(19, 0));
+    Flush();
+    TestTrue(TEXT("旧请求的疾步不会跟随下一次松键"), Sent == TArray<int32>{19});
+    Sent.Reset();
+    Melee.Press([] { return 20; });
+    TestTrue(TEXT("同帧先松手再按疾步，仍按同一编号等待"), Melee.Release() && Melee.QueueDash() &&
+        Melee.Reconcile(20, 200) && Melee.PendingRelease());
+    Flush();
+    Flush();
+    TestTrue(TEXT("疾步先于攻击，各自只发送一次"), Sent == TArray<int32>{0, 20} && !Melee.HasRequest());
+    Melee.Press([] { return 21; });
+    Melee.QueueDash();
+    Melee.Reset();
+    Flush();
+    TestTrue(TEXT("取消后不保留按压、疾步或松键"), !Melee.IsHeld() && !Melee.Release() &&
+        !Melee.HasRequest() && Sent.Num() == 2);
+    Sent.Reset();
+    Melee.Press([] { return 22; });
+    Melee.QueueDash();
+    Flush();
+    TestTrue(TEXT("先发疾步仍保留按压，动作已结束时不补发迟到松键"), Melee.IsHeld() && Melee.HasRequest() &&
+        Melee.Release() && !Melee.Reconcile(22, -1) && !Melee.PendingRelease());
+    Flush();
+    TestTrue(TEXT("疾步没有重复发送"), Sent == TArray<int32>{0});
+
     struct FRun
     {
         double Deadline = FPlatformTime::Seconds()+45;

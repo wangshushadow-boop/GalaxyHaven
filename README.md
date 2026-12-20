@@ -197,7 +197,7 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 
 右上角“全景”仍可进入独立观察模式，点击“继续行走”回到同一角色。近景跟随时从肩部向镜头做球形扫掠，遇到墙面或地形会收近镜头，解除遮挡后平滑拉远。环视和光标模式保持同一肩侧视点，开关背包时不会横移。贴近人物时会隐藏自身模型，拉远后恢复。拉远观察不扩大施工权限。
 
-[地表角色](Source/GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp)沿用 UE 的角色预测、服务端校正和模拟代理复制。[移动组件](Source/GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp)在服务端和自主代理的每个移动步按位置更新重力，快跑、瞄准、翻滚和蹲伏意图随移动指令发送。服务端与本地预测都根据地面和速度计算滑铲。翻滚约 0.46 秒，滑铲约 0.62 秒，共享 0.9 秒起动间隔。翻滚进度 12% 至 82% 期间和疾步期间能躲避训练兽的反击，滑铲不免伤。其他玩家的角色接收 UE 复制的重力方向。[客户端](Source/GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp)处理输入、相机和模型。
+[地表角色](Source/GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp)沿用 UE 的角色预测、服务端校正和模拟代理复制。[移动组件](Source/GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp)在服务端和自主代理的每个移动步按位置更新重力，快跑、瞄准、翻滚和蹲伏意图随移动指令发送。服务端与本地预测都根据地面和速度计算滑铲。翻滚约 0.46 秒，滑铲约 0.62 秒，共享 0.9 秒起动间隔。翻滚进度 12% 至 82% 期间和疾步期间能躲避训练兽的反击，滑铲不免伤。其他玩家的角色接收 UE 复制的重力方向。[地表视图](Source/GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp)协调角色移动、输入与模型更新。[相机](Source/GalaxyHavenClient/Private/Planet/GHPlanetCamera.cpp)负责降落和跟随，[地表取点](Source/GalaxyHavenClient/Private/Planet/GHSurfaceTarget.cpp)为钻探、填土和[建造预览](Source/GalaxyHavenClient/Private/Building/GHBuildToolPreview.cpp)提供目标。
 
 [角色外观](Source/GalaxyHavenClient/Private/Planet/GHExplorerSuit.cpp)使用 UE 第三人称模板的 Quinn 和 ABP_Unarmed。构建编辑器或游戏时，`Scripts/workspace.py` 从本地 UE 的 `Templates/TemplateResources/High/Characters` 准备角色资源。生成的 `Content/Characters/Mannequins` 不提交 Git。新工作树先执行 `python Scripts/workspace.py build editor`。
 
@@ -363,7 +363,7 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 专用服复查瞄准射线、交互距离、地形与建筑版本、立柱与承载件（地基或楼板）的 ID 及端点。每次有效损伤都要更新耐久显示，因此都会发布一个建筑版本。两人从同一版本出手仅首笔生效。原操作号和原参数返回缓存回执，同号改参会被拒绝。两侧损伤随增量和快照同步，重建只使用新编号。旧的整对断边仍然能一次断开整组柱脚。客户端和服务端需要使用同一版协议。
 
-[建造请求](Source/GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp)沿用玩家角色的可靠通道。角色保留最近 64 次操作的原始回执，更旧的操作号不能再次提交。[服务端](Source/GalaxyHavenServer/Private/GalaxyHavenServerModule.cpp)重新检查角色、地形与建筑版本、射线、目标 ID、位置和槽位。成功才更新建筑版本。[共享场景](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSync.cpp)按复制记录建立静态碰撞，[客户端](Source/GalaxyHavenClient/Private/Building/GHBuildingView.cpp)为每个静态构件或独立墙片挂接一份模型。
+[建造请求](Source/GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp)沿用玩家角色的可靠通道。角色保留最近 64 次操作的原始回执，更旧的操作号不能再次提交。[服务端](Source/GalaxyHavenServer/Private/Building/GHBuildAuthority.cpp)重新检查角色、地形与建筑版本、射线、目标 ID、位置和槽位。成功才更新建筑版本。[共享场景](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSync.cpp)按复制记录建立静态碰撞，[客户端](Source/GalaxyHavenClient/Private/Building/GHBuildingView.cpp)为每个静态构件或独立墙片挂接一份模型。
 
 **拆除与坍塌**　两根对角柱可以支撑屋顶。拆掉其中一根时，主动拆掉的柱子直接移除，剩余单柱的弯矩超限，屋顶会掉落。挖空偏载地基的一侧也能让整组失稳。选择拆除工具瞄准残件，可以清理整组。补建前须让出实际空间，补建会分配新 ID。拆除和坍塌不结算材料。
 
@@ -373,13 +373,13 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 **从地基起墙**　点选「墙格」，瞄准地基顶面距边缘 40 厘米以内的位置，单击起一格或沿边横拖。也可从已有墙面向外拖，沿途格子逐面相连。框填和框擦取对角两格围成的矩形，包含边界。预览只标出实际变化格。填入的部分必须接到地基或原墙并通过静载检查。若有一格被角色、残件或其他物体占用，整笔拒绝。可以先立一根墙柱，横向连铺顶排，再在另一端补柱，观察框擦左柱中段后顶排是否仍有支撑。
 
-[射线检查](Source/GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp)锁定一面墙。预设开洞由双端按形状和同一瞄准点重算。自由切割、补墙按距拖动线段 55 厘米以内的格心选格，「补墙」只修原墙。「墙格」可以在原来的 17×13 格基础上向左、向右和向上各延伸 8 格，可编辑范围为 33×21 格、厚一格。每格宽约 19.76 厘米、高和厚各 20 厘米。底行只有位于地基以内的中间 19 格可以直接承重，原墙顶部中心格接梁。
+[射线检查](Source/GalaxyHavenGameplay/Private/Building/GHBuildPreview.cpp)锁定一面墙。预设开洞由双端按形状和同一瞄准点重算。自由切割、补墙按距拖动线段 55 厘米以内的格心选格，「补墙」只修原墙。「墙格」可以在原来的 17×13 格基础上向左、向右和向上各延伸 8 格，可编辑范围为 33×21 格、厚一格。每格宽约 19.76 厘米、高和厚各 20 厘米。底行只有位于地基以内的中间 19 格可以直接承重，原墙顶部中心格接梁。
 
 [墙体编辑](Source/GalaxyHavenGameplay/Private/Building/GHWall.cpp)调用 GameTools Voxel 批量编辑并按六面邻接划分片段。[分片与接头](Source/GalaxyHavenGameplay/Private/Building/GHWallEdit.cpp)保留原墙编号，每个独立片段分别受力。质量按格数相对原墙 221 格计算。已断的梁接头在墙片脱落或清理后仍保持断开。切掉的材料直接消失，脱落片随服务器刚体移动。静态和动态碰撞都由实心矩形拼合，客户端只绘制外露面。
 
 切墙、补洞、连铺、框填和框擦都逐格复核实际变化的格心。任一格心距角色超过 12 米，或相机、角色任一视线受阻，整笔拒绝。切补还要检查扫掠中心线。地形分批同步期间暂停选择新绞盘挂点，已挂绳仍可收放和解除。
 
-**晚加入与缺失更新恢复**　[玩家控制器](Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryGameMode.cpp)在地形首次追平后启动[建筑同步](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSync.cpp)。服务端按当前版本冻结快照，每页最多 64 条，每名玩家同时只有一页待确认。收到完整快照后，[客户端](Source/GalaxyHavenGameplay/Private/Building/GHBuildingReplica.cpp)按稳定 ID 合并记录，核对地基、残件、槽位及断边引用，保留已删编号。墙片的原墙编号和材料表随版本同步，快照同时校验连通性和同槽片段有无重叠。姿态和形状没变的静态件复用已有碰撞和模型。
+**晚加入与缺失更新恢复**　[玩家控制器](Source/GalaxyHavenGameplay/Private/Galaxy/GHInventoryGameMode.cpp)在地形首次追平后启动[建筑同步](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSync.cpp)。服务端按当前版本冻结快照，每页最多 64 条，每名玩家同时只有一页待确认。收到完整快照后，[客户端](Source/GalaxyHavenGameplay/Private/Building/GHBuildingReplica.cpp)按稳定 ID 合并记录，核对地基、残件、槽位及断边引用，保留已删编号。墙片的原墙编号和材料表随版本同步，快照同时校验连通性和同槽片段有无重叠。姿态和形状没变的静态件复用已有碰撞和模型。
 
 同一世界的 GameState 管理一个会话。快照与增量都不能复活已删 ID、改换构件类型、地基、姿态或槽位。整墙第一次编辑可用自身编号作为原墙编号。只允许空服卸载家园，有在线玩家时保留当前场景。重开时保留地形改动、建筑版本和残件组，恢复刚体姿态、线速度、角速度及休眠状态。新玩家先核对初始地形 CRC，再追平编辑。重建世界才开始新会话，目前没有跨进程存档。
 
@@ -621,7 +621,7 @@ Skill_3091,3091,On,Dash,轻步,7,4091,4092,200,1200,低消耗短距离位移
 
 动作规则参考 gamekit 的 Action 模块，由 GameTools 的 `GameTools::Action` 提供纯 C++20 接口。GalaxyHaven 中 P0 统一动作准入与打断，P1 管理时间窗口、输入缓存、客户端预测与服务端校正，P2 接入连击、蓄力、骑乘和训练兽 AI。技能消耗与冷却继续由 GAS 管理。
 
-[角色动作组件](Source/GalaxyHavenGameplay/Private/Action/GHActions.cpp)使用 GameTools 的动作组、标签、优先级和取消窗口。全身动作会限制工具、交互和换装。攻击、蓄力、重击、疾步先在本地显示姿态，回执和公开动作帧按序号校正。伤害、战利品、体力、冷却和疾步位移由专用服确认。翻滚、滑铲和骑乘移动沿用角色移动组件。死亡或失去控制权时清理动作和骑乘。
+[角色动作组件](Source/GalaxyHavenGameplay/Private/Action/GHActions.cpp)管理状态复制与每帧调度。[客户端预测](Source/GalaxyHavenGameplay/Private/Action/GHActionPrediction.cpp)与[服务端执行](Source/GalaxyHavenGameplay/Private/Action/GHActionAuthority.cpp)共用[动作规则](Source/GalaxyHavenGameplay/Private/Action/GHActionRules.cpp)，调用 GameTools 的动作组、标签、优先级和取消窗口。全身动作会限制工具、交互和换装。攻击、蓄力、重击、疾步先在本地显示姿态，回执和公开动作帧按序号校正。伤害、战利品、体力、冷却和疾步位移由专用服确认。翻滚、滑铲和骑乘移动沿用角色移动组件。死亡或失去控制权时清理动作和骑乘。
 
 | 玩法 | 服务端规则 |
 | --- | --- |
@@ -716,6 +716,8 @@ python Tests/verify_journey.py HitRace
 ```
 
 用 `python Tests/verify_journey.py WildServer Wildlife WildCombat` 复测野怪，用 `python Tests/verify_journey.py WildCombat --lag-ms 50 --variance-ms 10` 复测延迟下的交战。开发自动化中，`Wildlife` 暂停索敌以便单独检查游荡，`WildCombat` 等两端落地后在附近放出一只主动索敌的野怪，其他野怪继续游荡。正常联机时所有野怪都能主动索敌。
+
+[联机回归入口](Tests/verify_journey.py)负责进程启动与清理。用例完成后，[双端验收](Tests/journey_peers.py)核对角色和回执，[目录检查](Tests/journey_catalog.py)核对版本与成交记录，[建造检查](Tests/journey_building.py)核对版本序列和蓝图恢复。[日志工具](Tests/journey_logs.py)负责读取记录、统计流量和检查调试会话。运行 `python -B Tests/test_journey_results.py` 可在不启动 UE 的情况下复测日志判据。
 
 动作、骑乘、训练兽和移动用例还会比较三端的地表校验值，核对两个客户端分工。用 `python Tests/verify_journey.py Actions --lag-ms 50` 模拟每端发包延迟 50 毫秒。脚本会检查三个进程的日志以确认 UE 已启用延迟模拟。用 `python Tests/verify_journey.py Actions --max-fps 60 --lag-ms 30 --variance-ms 10` 将客户端帧率上限设为 60，同时给双端和专用服增加 30 毫秒发包延迟及上下 10 毫秒浮动。省略两个延迟参数可复测稳定网络。
 
@@ -863,7 +865,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 
 `build tools` 会从正式与测试源码收集引用，核对本次安装清单和磁盘文件。若发现缺失，按日志核对锁定提交、实际提交与安装目录。即使旧文件仍在磁盘，也必须由本次安装提供。CTest 的 `GalaxyHaven.GameTools.InstalledAPI` 还会链接并调用战斗、建造、支撑和体素接口。
 
-[依赖锁](dependencies.yaml) 固定到 [GameTools `07154f5`](https://github.com/wangshushadow-boop/GameTools/commit/07154f53ace98ff484518ad7efa32a37686df2b1)，可从远端分支 [`codex/framework-rules`](https://github.com/wangshushadow-boop/GameTools/tree/codex/framework-rules) 取得。首次运行 `python Scripts/workspace.py setup` 时，若平级目录没有 GameTools，脚本会克隆仓库并检出锁定提交。已有工作树会保留原来的提交和改动。
+[依赖锁](dependencies.yaml) 固定到 [GameTools `315b353`](https://github.com/wangshushadow-boop/GameTools/commit/315b353ab36e82fdea3e41ace8c578675c2c1067)，可从远端分支 [`codex/framework-rules`](https://github.com/wangshushadow-boop/GameTools/tree/codex/framework-rules) 取得。首次运行 `python Scripts/workspace.py setup` 时，若平级目录没有 GameTools，脚本会克隆仓库并检出锁定提交。已有工作树会保留原来的提交和改动。
 
 要在保留已有工作树的同时复现锁定构建，请将 `GAMETOOLS_ROOT` 指向一个新目录，再运行 `python Scripts/workspace.py setup`、`python Scripts/workspace.py build tools --locked` 和 `python Scripts/workspace.py build all --locked`。锁定模式要求 GameTools 的提交号与依赖文件一致且工作树干净。
 

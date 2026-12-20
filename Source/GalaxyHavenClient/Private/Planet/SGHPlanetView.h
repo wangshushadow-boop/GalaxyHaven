@@ -15,6 +15,7 @@
 
 namespace GH::Building { class SBlueprintPanel; }
 namespace GH::Building::FreeBuildTest { struct FRun; }
+namespace GH::Planet { enum class EBrushResult; }
 
 namespace GH::Pack { class FHotbar; class SHotbar; }
 class SGHSettingsMenu;
@@ -102,6 +103,17 @@ private:
     friend class FGHArrivalTest;
     friend class FGHTraversalTest;
     TSharedRef<SWidget> BuildHUD(const FGHChartPlanet& Home, TSharedPtr<GH::Pack::FHotbar> Bindings);
+    TSharedRef<SWidget> BuildOpeningBar();
+    TSharedRef<SWidget> BuildBlockBar();
+    TSharedRef<SWidget> BuildPartBar();
+    TSharedRef<SWidget> BuildVitals(bool bHealth);
+    FText HeldItemLabel() const;
+    FText HeldItemHint() const;
+    FText BowHint() const;
+    FText SurfaceStatus() const;
+    FText BuildFeedback() const;
+    FLinearColor BuildFeedbackColor() const;
+    FLinearColor StrokeColor() const;
     TSharedRef<SWidget> BuildCampPanel();
     TSharedRef<SWidget> BuildCampShortcut();
     FReply ToggleCamp();
@@ -140,6 +152,8 @@ private:
         int32 TargetId = 0;
         int32 HostId = 0;
         int32 Level = 0;
+        bool ChangedAnchor(const GH::Building::FPiece& Plan) const;
+        bool Track(const GH::Building::FPiece& Plan, const FGHBuildRequest& Request, bool bFree);
         void ReleaseSnap()
         {
             GuideId = TargetId = FloorId = HostId = Level = 0;
@@ -147,6 +161,7 @@ private:
         }
     };
     FPlacementInput Placement, DragPlacement;
+    FPlacementInput& ActivePlacement() { return bPulling ? DragPlacement : Placement; }
     void AdjustPlacement(GH::Building::EPart Kind, int32 Step, bool bRotate, bool bLift);
     static int32 SlotCount(GH::Building::EPart Kind);
     static bool FreePlacement(GH::Building::EPart Kind);
@@ -163,12 +178,11 @@ private:
     void SetCombatTarget(AGHBeast* Target);
     bool CycleCombatTarget();
     void UpdateCombatFocus();
+    void UpdateCombatInput();
+    void UpdateAimFeedback(float DeltaSeconds);
     FVector CombatForward() const;
-    int32 MeleeId = 0;
-    bool bMeleeHeld = false;
-    bool bReleaseMelee = false;
+    GH::Planet::FMeleeInput Melee;
     FDelegateHandle ReleaseTick;
-    bool bMeleeDash = false;
     uint64 SlideInputFrame = MAX_uint64;
     FText MeleeNotice;
     double MeleeNoticeUntil = 0.;
@@ -214,12 +228,17 @@ private:
     // 指针事件使用桌面坐标，OnPaint 的几何原点在窗口内。先经桌面几何转回控件局部坐标。
     FVector2f LocalPointer(FVector2D Point) const { return FVector2f(GetTickSpaceGeometry().AbsoluteToLocal(Point)); }
     void RotateView(FVector2D Delta);
+    void UpdateSceneCamera(const FGeometry& Geometry);
     void UpdateCamera();
     FReply ZoomCamera(double Delta);
     FReply ToggleLanding();
     void FollowCharacter(double DeltaSeconds = 0);
+    void UpdateWalking(float DeltaSeconds);
+    void ApplyWalkInput();
+    void UpdateBuildFeedback(float DeltaSeconds);
     void ClearWalkInput();
     void AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* Start = nullptr);
+    void PreviewTarget(FVector2D Position, bool bShot, FGHBuildRequest* Start = nullptr);
     FReply SelectPart(GH::Building::EPart Kind);
     void SetBuildAction(EGHBuildAction Action);
     FReply SelectAction(EGHBuildAction Action);
@@ -260,8 +279,14 @@ private:
     GH::Building::FPlacementSequence Placements;
     void ContinuePlacement();
     int32 SubmitPlacement(const FGHBuildRequest& Request);
+    static void ConfigureBuildTools(UWorld& World);
     void ClearBuildPreview();
     void AimBuilding(FVector Eye, FVector Aim, FVector2D Position);
+    void AimWinch(FVector Eye, FVector Aim);
+    void AimJoint(FVector Eye, FVector Aim);
+    void AimReplacement(FVector Eye, FVector Aim);
+    void AimBlast(FVector Eye, FVector Aim);
+    void AimPart(FVector Eye, FVector Aim);
     GH::Building::FBuildingView Buildings;
     TOptional<FGHBuildRequest> BuildPreview;
     TOptional<FGHBuildRequest> StrokeStart;
@@ -277,6 +302,7 @@ private:
     bool bDrillHeld = false;
     double NextDrill = 0.;
     bool HasTerrainTool() const;
+    GH::Planet::EBrushResult TraceTerrain(FVector& Eye, FVector Aim, const FTerrainBrush& Settings, FHitResult& Hit) const;
     void AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTerrainBrush Settings);
     struct FBrushTarget
     {
@@ -316,6 +342,7 @@ private:
     static constexpr double DefaultDistance = 400;
     static constexpr double DefaultElevation = -10;
     double Elevation = DefaultElevation;
+    static constexpr double NearCameraCm = 850.;
     double CameraDistance = DefaultDistance;
     double CurrentDistance = DefaultDistance;
     bool bWalking = false;

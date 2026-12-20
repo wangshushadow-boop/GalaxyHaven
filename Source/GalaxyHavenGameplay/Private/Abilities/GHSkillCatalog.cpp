@@ -1,4 +1,5 @@
 #include "Abilities/GHSkillCatalog.h"
+#include "Data/GHCatalogInteger.h"
 #include "Data/GHCatalogLimits.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -21,16 +22,7 @@ namespace GH::Skills::Catalog
 
     static bool ParseConstant(const FString& Text, int32& Out)
     {
-        if (Text.IsEmpty()) return false;
-        int64 Value = 0;
-        for (TCHAR Digit : Text)
-        {
-            if (Digit < '0' || Digit > '9') return false;
-            Value = Value * 10 + Digit - '0';
-            if (Value > MAX_int32) return false;
-        }
-        Out = int32(Value);
-        return true;
+        return Data::ParseInteger(Text, 0, MAX_int32, Out);
     }
 
     static bool ParseConstant(const FString& Text, double& Out)

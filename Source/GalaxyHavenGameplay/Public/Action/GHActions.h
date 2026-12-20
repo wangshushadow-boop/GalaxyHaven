@@ -238,11 +238,18 @@ private:
     FGHActionFrame Predicted;
     int32 PredictionId = 0;
     TWeakObjectPtr<AGHBeast> PressBeast;
-    TWeakObjectPtr<AGHBeast> QueuedBeast;
     int32 PressEncounter = 0;
-    int32 QueuedEncounter = 0;
-    int32 QueuedHeldMs = 0;
-    FGHPressRules PressRules, QueuedRules;
+    FGHPressRules PressRules;
+    bool CapturePress(FGHActionFrame& Frame, const AGHPlanetCharacter& Pawn, int32 Id, int64 Time);
+    // 仅 Authoritative.QueuedId 有效时读取，后一次按压不能改写这份松手快照。
+    struct FQueuedMelee
+    {
+        FGHPressRules Rules;
+        int32 HeldMs = 0;
+        int32 Encounter = 0;
+        TWeakObjectPtr<AGHBeast> Beast;
+    };
+    FQueuedMelee Queued;
     // 只在本次判定内借用帧和规则。缓存以松手时长复原按下时刻，接招窗口仍按执行时刻计算。
     struct FMeleeRelease
     {
@@ -252,6 +259,7 @@ private:
         int64 HeldMs = Time - Before.PressedMs;
         GH::Melee::EStage Tier = Before.Timing.Stage(HeldMs);
         EGHMotion Move = Tier == GH::Melee::EStage::Tap ? EGHMotion::Strike : EGHMotion::Heavy;
+        FGHActionFrame Queue() const;
         bool YieldsToQueue() const
         {
             return Move == EGHMotion::Strike && Before.QueuedId && Time < Before.ExpiresMs;
@@ -278,12 +286,20 @@ private:
     bool TryStartMelee(AGHBeast* Beast, const FMeleeRelease& Shot);
     void AdvanceMelee(int64 Time, bool bInterrupt = false);
     void CancelMelee(EGHMissReason Reason);
+    bool HasMeleeWork() const;
     void RefreshTickEnabled();
     void TickMelee();
     void AdvanceMeleeInputs(int64 Time);
-    EGHMotion Buffered = EGHMotion::Idle;
-    int64 Expires = 0;
-    int32 BufferedPriority = 0;
+    bool TryQueuedMelee(const AGHPlanetCharacter& Pawn, FGHActionFrame& Frame, AGHBeast* Beast, int64 Time);
+    // 本机翻滚和疾步共用一个输入位，时限按本地世界时间计算。
+    struct FBufferedEvade
+    {
+        EGHMotion Move = EGHMotion::Idle;
+        int32 Priority = 0;
+        int64 ExpiresMs = 0;
+    };
+    FBufferedEvade Buffered;
+    void TickBuffer();
 
     int64 Now() const;
     const FGHActionFrame& Visible() const;
