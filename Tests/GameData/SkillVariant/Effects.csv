@@ -1,4 +1,4 @@
-Name,Id,Kind,Value
-Effect_4091,4091,StaminaCost,15
-Effect_4092,4092,Cooldown,3000
-Effect_4093,4093,StaminaCost,101
+Name,Id,Kind,Value,Comment
+Effect_4091,4091,StaminaCost,15,轻步每次消耗十五点体力
+Effect_4092,4092,Cooldown,3000,轻步和过载步共用的冷却时长
+Effect_4093,4093,StaminaCost,101,消耗超过默认体力上限，用于验证施放失败

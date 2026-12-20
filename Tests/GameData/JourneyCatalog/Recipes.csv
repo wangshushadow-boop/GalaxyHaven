@@ -1,2 +1,2 @@
-Name,Id,SortOrder,Enabled,Kind,Station,Label,Product,Quantity,DurationMs
-SawBatch,2091,20,On,Work,Mill,批量锯木,Plank,2,2000
+Name,Id,SortOrder,Enabled,Kind,Station,Label,Product,Quantity,DurationMs,Comment
+SawBatch,2091,20,On,Work,Mill,批量锯木,Plank,2,2000,验证同一锯木厂可选择不同的木板配方

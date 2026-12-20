@@ -15,6 +15,7 @@ struct FGHEffectRow : public FTableRowBase
     UPROPERTY(EditAnywhere) int32 Id = 0;
     UPROPERTY(EditAnywhere) FString Kind;
     UPROPERTY(EditAnywhere) FString Value;
+    UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
 USTRUCT()
@@ -30,6 +31,7 @@ struct FGHSkillRow : public FTableRowBase
     UPROPERTY(EditAnywhere) int32 CooldownId = 0;
     UPROPERTY(EditAnywhere) FString DurationMs;
     UPROPERTY(EditAnywhere) FString Speed;
+    UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
 USTRUCT()
@@ -43,6 +45,7 @@ struct FGHQuestRow : public FTableRowBase
     UPROPERTY(EditAnywhere) int32 MonsterId = 0;
     UPROPERTY(EditAnywhere) FString Target;
     UPROPERTY(EditAnywhere) FString Reward;
+    UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
 USTRUCT()
@@ -56,6 +59,7 @@ struct FGHMonsterRow : public FTableRowBase
     UPROPERTY(EditAnywhere) FString Power;
     UPROPERTY(EditAnywhere) FString RespawnMs;
     UPROPERTY(EditAnywhere) int32 TableId = 0;
+    UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
 USTRUCT()
@@ -63,6 +67,7 @@ struct FGHLootTableRow : public FTableRowBase
 {
     GENERATED_BODY()
     UPROPERTY(EditAnywhere) int32 Id = 0;
+    UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
 USTRUCT()
@@ -74,6 +79,7 @@ struct FGHLootEntryRow : public FTableRowBase
     UPROPERTY(EditAnywhere) FString Material;
     UPROPERTY(EditAnywhere) int32 Amount = 0;
     UPROPERTY(EditAnywhere) FString Weight;
+    UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
 namespace GH::Skills

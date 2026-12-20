@@ -1,2 +1,2 @@
-Name,Id,Enabled,Behavior,Label,MonsterId,Target,Reward
-Quest_5001,5001,On,Defeat,林地清障,6001,Quest.QuestTarget,Quest.QuestReward
+Name,Id,Enabled,Behavior,Label,MonsterId,Target,Reward,Comment
+Quest_5001,5001,On,Defeat,林地清障,6001,Quest.QuestTarget,Quest.QuestReward,击败指定数量的训练兽后交单领取星币

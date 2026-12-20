@@ -1,2 +1,2 @@
-Name,Id,SortOrder,Enabled,Station,Label,Behavior
-Brickworks,8091,20,On,Foundation,砖坊,Mill
+Name,Id,SortOrder,Enabled,Station,Label,Behavior,Comment
+Brickworks,8091,20,On,Foundation,砖坊,Mill,在地基上建造砖坊，验证设施专属工单

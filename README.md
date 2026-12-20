@@ -510,6 +510,8 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 
 物品、武器、商店、配方、设施、墙体、技能、任务和掉落的正式定义统一放在 [GameData](GameData/)。用 Excel、WPS 或文本编辑器修改 UTF-8 CSV。首列 `Name` 为本表唯一行名，业务引用使用 `Id` 或表中指定的键。保留表头，数值列填十进制数，无引用的字段按示例填 `-`。表内调参键只允许对应字段已注册的 F10 参数。
 
+最后一列 `Comment` 用于填写中文备注。保留此列表头，内容可以留空，手写 CSV 时空备注仍需保留行末逗号。备注含英文逗号时用英文双引号包住整段。备注会保存在 DataTable 资产中，修改后同样需要导入。备注不参与玩法计算、目录版本或网络同步。
+
 | 目录 | 主表 | 关联方式 |
 |---|---|---|
 | [Items](GameData/Items/) | Items、Weapons、WeaponVisuals | 物品的 `Attack` 和 `Visual` 对应攻击和外观的 `Key` |

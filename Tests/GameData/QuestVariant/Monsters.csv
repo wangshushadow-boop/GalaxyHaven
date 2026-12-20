@@ -1,2 +1,2 @@
-Name,Id,Behavior,Label,Health,Power,RespawnMs,TableId
-Monster_6091,6091,Training,巡猎兽,80,5,8000,7091
+Name,Id,Behavior,Label,Health,Power,RespawnMs,TableId,Comment
+Monster_6091,6091,Training,巡猎兽,80,5,8000,7091,巡猎专属目标，使用独立的砖块掉落表

@@ -49,6 +49,9 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
     TestTrue(TEXT("按编号前向引用效果，停用条目不发布"), Version > 0 && Version != BaseVersion &&
         Catalog.Entries.Num() == 2 && !Catalog.Find(3092) && Light && Light->Cost == 15 &&
         Light->CooldownMs == 3000 && Light->LearnPrice == 7 && Light->DurationMs == 200 && Light->Speed == 1200.5);
+    Rows.Skills[1].Comment = TEXT("只改技能说明");
+    Rows.Effects[0].Comment = TEXT("只改效果说明");
+    TestTrue(TEXT("备注不影响技能目录版本"), BuildCatalog(Rows, Catalog).IsEmpty() && Catalog.Version == Version);
     Rows.Skills.Swap(0, 2);
     Rows.Effects.Swap(0, 1);
     TestTrue(TEXT("行顺序不影响版本"), BuildCatalog(Rows, Catalog).IsEmpty() && Catalog.Version == Version);

@@ -1,2 +1,2 @@
-Name,OwnerId,Material,Quantity
-SawBatch_Wood,2091,Wood,3
+Name,OwnerId,Material,Quantity,Comment
+SawBatch_Wood,2091,Wood,3,批量锯木一次消耗三份木材

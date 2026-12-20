@@ -1,2 +1,2 @@
-Name,OwnerId,Material,Quantity
-Sawmill_Wood,8001,Wood,Crafting.MillWood
+Name,OwnerId,Material,Quantity,Comment
+Sawmill_Wood,8001,Wood,Crafting.MillWood,建造一座锯木厂所需的木材

@@ -20,6 +20,7 @@ struct FGHShopRow : public FTableRowBase
     UPROPERTY() FString Item;
     UPROPERTY() FString Quantity;
     UPROPERTY() FString UnitPrice;
+    UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
 USTRUCT()
@@ -35,6 +36,7 @@ struct FGHRecipeRow : public FTableRowBase
     UPROPERTY() FString Product;
     UPROPERTY() FString Quantity;
     UPROPERTY() FString DurationMs;
+    UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
 USTRUCT()
@@ -47,6 +49,7 @@ struct FGHFacilityRow : public FTableRowBase
     UPROPERTY() FString Station;
     UPROPERTY() FString Label;
     UPROPERTY() FString Behavior;
+    UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
 USTRUCT()
@@ -57,6 +60,7 @@ struct FGHWallRow : public FTableRowBase
     UPROPERTY() FString Enabled;
     UPROPERTY() FString Behavior;
     UPROPERTY() FString Label;
+    UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
 // 三张明细表使用同一行结构，OwnerId 仅可引用各自的主表。
@@ -67,6 +71,7 @@ struct FGHMaterialCostRow : public FTableRowBase
     UPROPERTY() int32 OwnerId = 0;
     UPROPERTY() FString Material;
     UPROPERTY() FString Quantity;
+    UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
 namespace GH::Journey

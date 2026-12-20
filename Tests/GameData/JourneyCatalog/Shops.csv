@@ -1,2 +1,2 @@
-Name,Id,SortOrder,Enabled,Kind,Station,Label,Item,Quantity,UnitPrice
-BuyPlank,1091,50,On,Buy,Camp,买入木板,Plank,1,7
+Name,Id,SortOrder,Enabled,Kind,Station,Label,Item,Quantity,UnitPrice,Comment
+BuyPlank,1091,50,On,Buy,Camp,买入木板,Plank,1,7,在营地直接买木板，验证新增商品

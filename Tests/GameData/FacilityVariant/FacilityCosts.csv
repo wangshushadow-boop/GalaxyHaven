@@ -1,2 +1,2 @@
-Name,OwnerId,Material,Quantity
-Brickworks_Wood,8091,Wood,2
+Name,OwnerId,Material,Quantity,Comment
+Brickworks_Wood,8091,Wood,2,建造砖坊时扣除两份木材

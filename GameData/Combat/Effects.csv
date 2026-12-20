@@ -1,3 +1,3 @@
-Name,Id,Kind,Value
-Effect_4001,4001,StaminaCost,Dash.Cost
-Effect_4002,4002,Cooldown,Dash.CooldownMs
+Name,Id,Kind,Value,Comment
+Effect_4001,4001,StaminaCost,Dash.Cost,每次施放疾步扣除的体力
+Effect_4002,4002,Cooldown,Dash.CooldownMs,两次疾步之间的冷却时间，单位为毫秒

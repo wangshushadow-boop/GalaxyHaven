@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Data/GHProgressionRows.h"
 #include "Misc/AutomationTest.h"
+#include "UObject/UnrealType.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHDataTablesTest, "GalaxyHaven.Data.Tables",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -18,6 +19,7 @@ bool FGHDataTablesTest::RunTest(const FString&)
     {
         const UDataTable* Asset = FindTable(*Entry.Key);
         TestTrue(*Entry.Key, Asset && Asset->GetRowStruct() == Entry.Value && !Asset->GetRowMap().IsEmpty());
+        TestNotNull(Entry.Key + TEXT(" 具备字符串备注列"), FindFProperty<FStrProperty>(Entry.Value, TEXT("Comment")));
     }
 #if WITH_EDITOR
     // 在候选表中替换掉落表编号，确认整批校验确实看见失效的引用，退出后仍能访问正式表。
@@ -27,21 +29,29 @@ bool FGHDataTablesTest::RunTest(const FString&)
     TestTrue(TEXT("整批正式数据通过校验"), ValidateCandidates(Batch).IsEmpty());
     auto* Invalid = NewObject<UDataTable>();
     TestTrue(TEXT("候选表可独立解析"),
-        ParseCSV(TEXT("Name,Id\nNoReference,7777"), FGHLootTableRow::StaticStruct(), *Invalid).IsEmpty());
+        ParseCSV(TEXT("Name,Id,Comment\nNoReference,7777,"), FGHLootTableRow::StaticStruct(), *Invalid).IsEmpty());
     Batch[TEXT("World/LootTables")].Reset(Invalid);
     TestFalse(TEXT("拒绝跨表引用失效的候选批次"), ValidateCandidates(Batch).IsEmpty());
     TestTrue(TEXT("拒绝后正式目录仍然有效"), ValidateProgression().IsEmpty());
 #endif
-    auto Parse = [](const TCHAR* Text)
+    auto* Parsed = NewObject<UDataTable>();
+    if (!TestTrue(TEXT("备注支持中文、逗号和空值"),
+        ParseCSV(TEXT("Name,Id,Comment\nLoot,7001,\"训练兽,金属掉落\"\nBlank,7002,"),
+            FGHLootTableRow::StaticStruct(), *Parsed).IsEmpty())) return false;
+    const auto* Loot = Parsed->FindRow<FGHLootTableRow>(TEXT("Loot"), TEXT("备注"), false);
+    const auto* Blank = Parsed->FindRow<FGHLootTableRow>(TEXT("Blank"), TEXT("备注"), false);
+    TestTrue(TEXT("保留备注原文"), Loot && Loot->Id == 7001 && Loot->Comment == TEXT("训练兽,金属掉落"));
+    TestTrue(TEXT("空备注保留为空字符串"), Blank && Blank->Id == 7002 && Blank->Comment.IsEmpty());
+    TestFalse(TEXT("业务字符串仍然必填"),
+        ParseCSV(TEXT("Name,Id,Kind,Value,Comment\nCost,4001,,42,消耗"),
+            FGHEffectRow::StaticStruct(), *NewObject<UDataTable>()).IsEmpty());
+    for (const TCHAR* Text : {
+        TEXT("Name,Id,Comment\nLoot,7001,\nloot,7002,"), TEXT("Name,Id,Comment\nLoot,2147483648,"),
+        TEXT("Name,Id,Comment\nLoot,70x,"), TEXT("Name,Id,Comment\nLoot,,备注"), TEXT("Name,Id,Comment\nLoot,1,备注,2"),
+        TEXT("Wrong,Id,Comment\nLoot,7001,"), TEXT("Name,Index,Comment\nLoot,7001,"), TEXT("Name,Id,Id,Comment\nLoot,1,2,"),
+        TEXT("Name,Id\nLoot,7001"), TEXT("Name,Id,Comment\nLoot,7001")})
     {
-        return ParseCSV(Text, FGHLootTableRow::StaticStruct(), *NewObject<UDataTable>());
-    };
-    TestTrue(TEXT("CSV 正常行"), Parse(TEXT("Name,Id\nLoot,7001")).IsEmpty());
-    for (const TCHAR* Text : {TEXT("Name,Id\nLoot,7001\nloot,7002"), TEXT("Name,Id\nLoot,2147483648"),
-        TEXT("Name,Id\nLoot,70x"), TEXT("Name,Id\nLoot,"), TEXT("Name,Id\nLoot,1,2"),
-        TEXT("Wrong,Id\nLoot,7001"), TEXT("Name,Index\nLoot,7001"), TEXT("Name,Id,Id\nLoot,1,2")})
-    {
-        TestFalse(Text, Parse(Text).IsEmpty());
+        TestFalse(Text, ParseCSV(Text, FGHLootTableRow::StaticStruct(), *NewObject<UDataTable>()).IsEmpty());
     }
     return true;
 }

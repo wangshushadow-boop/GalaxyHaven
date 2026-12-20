@@ -68,6 +68,7 @@ namespace GH::Data
             for (int32 J = 0; J < Cells.Num(); ++J)
             {
                 const FString Value(Cells[J]);
+                if (Value.IsEmpty() && J > 0 && Columns[J]->GetFName() == TEXT("Comment")) continue;
                 bool Valid = !Value.IsEmpty() && Value == Value.TrimStartAndEnd();
                 if (!J)
                     Valid &= Value.Len() < NAME_SIZE && !FName(*Value).IsNone() &&

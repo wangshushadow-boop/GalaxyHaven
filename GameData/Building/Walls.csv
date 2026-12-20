@@ -1,2 +1,2 @@
-Name,Id,Enabled,Behavior,Label
-StoneWall,9001,On,StoneWall,石墙
+Name,Id,Enabled,Behavior,Label,Comment
+StoneWall,9001,On,StoneWall,石墙,消耗石材加固已有墙体

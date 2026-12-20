@@ -1,3 +1,3 @@
-Name,OwnerId,Material,Quantity
-FireBrick_Wood,2097,Wood,1
-FireBrick_Metal,2097,Metal,1
+Name,OwnerId,Material,Quantity,Comment
+FireBrick_Wood,2097,Wood,1,开始烧砖时扣除木材
+FireBrick_Metal,2097,Metal,1,开始烧砖时同时扣除金属

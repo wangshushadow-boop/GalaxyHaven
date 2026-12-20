@@ -1,5 +1,5 @@
-Name,Id,SortOrder,Enabled,Kind,Station,Label,Item,Quantity,UnitPrice
-SellWood,1002,10,On,Sell,Camp,出售木材,Wood,Economy.SellWoodCount,Economy.SellWoodPrice
-SellMetal,1001,20,On,Sell,Camp,出售金属,Metal,Economy.SellMetalCount,Economy.SellMetalPrice
-BuyBrick,1003,30,On,Buy,Camp,买入砖块,Brick,1,Economy.BuyBrickPrice
-BuyMetal,1004,40,On,Buy,Camp,买入金属,Metal,1,Economy.BuyMetalPrice
+Name,Id,SortOrder,Enabled,Kind,Station,Label,Item,Quantity,UnitPrice,Comment
+SellWood,1002,10,On,Sell,Camp,出售木材,Wood,Economy.SellWoodCount,Economy.SellWoodPrice,在营地按批出售木材换取星币
+SellMetal,1001,20,On,Sell,Camp,出售金属,Metal,Economy.SellMetalCount,Economy.SellMetalPrice,在营地按批出售金属换取星币
+BuyBrick,1003,30,On,Buy,Camp,买入砖块,Brick,1,Economy.BuyBrickPrice,在营地花费星币购买一份砖块
+BuyMetal,1004,40,On,Buy,Camp,买入金属,Metal,1,Economy.BuyMetalPrice,在营地补购制作勘探背包所需的金属

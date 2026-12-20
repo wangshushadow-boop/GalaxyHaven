@@ -19,6 +19,7 @@ struct FGHItemRow : public FTableRowBase
     UPROPERTY() FString Attack;
     UPROPERTY() FString Visual;
     UPROPERTY() bool bStarter = false;
+    UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
 // 三项数值分别接受常量或对应的 F10 参数键。
@@ -30,6 +31,7 @@ struct FGHWeaponRow : public FTableRowBase
     UPROPERTY() FString ReachCm;
     UPROPERTY() FString HalfAngleDeg;
     UPROPERTY() FString OffsetMs;
+    UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
 USTRUCT()
@@ -41,6 +43,7 @@ struct FGHWeaponVisualRow : public FTableRowBase
     UPROPERTY() FString Mesh;
     UPROPERTY() FString Texture;
     UPROPERTY() float Scale = 1.f;
+    UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
 namespace GH::Data

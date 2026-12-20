@@ -1,2 +1,2 @@
-Name,TableId,SortOrder,Material,Amount,Weight
-Loot_7091_1,7091,1,Brick,2,1
+Name,TableId,SortOrder,Material,Amount,Weight,Comment
+Loot_7091_1,7091,1,Brick,2,1,巡猎兽固定掉落两份砖块

@@ -1,2 +1,2 @@
-Name,Id,Enabled,Behavior,Label,MonsterId,Target,Reward
-Quest_5091,5091,On,Defeat,巡猎,6091,1,137
+Name,Id,Enabled,Behavior,Label,MonsterId,Target,Reward,Comment
+Quest_5091,5091,On,Defeat,巡猎,6091,1,137,击败一只巡猎兽并交单，核对星币奖励

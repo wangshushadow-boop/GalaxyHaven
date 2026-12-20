@@ -1,2 +1,2 @@
-Name,OwnerId,Material,Quantity
-StoneWall_Stone,9001,Stone,Building.StoneWallCost
+Name,OwnerId,Material,Quantity,Comment
+StoneWall_Stone,9001,Stone,Building.StoneWallCost,将一面墙加固为石墙所需的石材
