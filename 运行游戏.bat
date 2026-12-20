@@ -3,6 +3,7 @@ setlocal DisableDelayedExpansion
 chcp 65001 >nul
 title GalaxyHaven
 echo.
+echo   本机全物品测试，按 Tab 查看背包
 echo   [1]  启动一个客户端
 echo   [2]  启动两个客户端，连接同一颗星球
 echo.
@@ -24,7 +25,7 @@ if not defined UE_ROOT (
 set "PYTHONUTF8=1"
 for %%P in (python3.14.exe py.exe python.exe) do (
     if exist "%%~$PATH:P" (
-        "%%~$PATH:P" "%~dp0Scripts\workspace.py" run play --build-if-needed --clients %clients% --seed 2026
+        "%%~$PATH:P" "%~dp0Scripts\workspace.py" run play --build-if-needed --all-items --clients %clients% --seed 2026
         if errorlevel 1 goto failed
         exit /b 0
     )

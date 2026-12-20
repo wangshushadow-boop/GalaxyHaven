@@ -156,6 +156,7 @@ void AGHTrainingBeast::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     if (!Brain) return;
+    if (Health() && GetWorld()->GetTimeSeconds() < StaggerUntil) return;
     FStateTreeExecutionContext Context(*this, *Brain->Tree, Brain->Data);
     if (Context.Tick(DeltaSeconds) != EStateTreeRunStatus::Running)
     {
@@ -213,6 +214,14 @@ void AGHTrainingBeast::HitBy(AGHPlanetCharacter& Character, const gametools::com
 void AGHTrainingBeast::HitByArrow(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit)
 {
     ApplyHit(Character, Hit, true);
+}
+
+void AGHTrainingBeast::ApplyRangedReaction(FVector Direction, uint8 Tier)
+{
+    // 训练兽固定在营地，只暂停反击节奏，不移动训练点。
+    const double Now = GetWorld()->GetTimeSeconds();
+    if (StaggerUntil > 0. && Now < StaggerUntil + .35) return;
+    StaggerUntil = Now + (Tier == 2 ? .36 : Tier == 1 ? .21 : .14);
 }
 
 void AGHTrainingBeast::ApplyHit(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit, bool bArrow)
@@ -341,6 +350,7 @@ void AGHTrainingBeast::Respawn()
     const auto* Monster = Definition();
     if (!Monster) return;
     ++Generation;
+    StaggerUntil = 0.;
     HitPoints = LifeHealth = Monster->Health;
     ForceNetUpdate();
 }

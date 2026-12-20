@@ -117,42 +117,21 @@ namespace GH::Pack
 
     void SHotbar::Drop(EEntry Item)
     {
-        if (bAllowed && Bindings->Bind(Target,Item))
-        {
-            Version = INDEX_NONE;
-            Refresh(Current);
-        }
-        else Pack->Message = Target == INDEX_NONE ? INVTEXT("请拖到快捷格内") :
+        if (bAllowed && BindSlot(Target,Item)) return;
+        Pack->Message = Target == INDEX_NONE ? INVTEXT("请拖到快捷格内") :
             INVTEXT("无法绑定，仅限手持物品、构件和建造工具");
     }
 
-    TSharedRef<SWidget> SHotbar::DragLayer()
+    bool SHotbar::BindSlot(int32 Index, EEntry Item)
     {
-        const auto Layer = SNew(SOverlay).Visibility(EVisibility::HitTestInvisible)
-            + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top)
-            [SAssignNew(DragIcon,SBox)];
-        LayerRoot = Layer;
-        return Layer;
-    }
-
-    void SHotbar::ShowDrag(FVector2D Point, EEntry Item)
-    {
-        if (DragItem != Item)
-        {
-            DragItem = Item;
-            if (Item == EEntry::Empty) DragIcon->SetContent(SNullWidget::NullWidget);
-            else DragIcon->SetContent(Pack->Art(Item,49));
-        }
-        if (Item != EEntry::Empty)
-        {
-            const auto P = LayerRoot->GetCachedGeometry().AbsoluteToLocal(Point);
-            DragIcon->SetRenderTransform(FSlateRenderTransform(FVector2f(P) - FVector2f(29,86)));
-        }
+        if (!FHotbar::Available(Item,Pack->Layout()) || !Bindings->Bind(Index,Item)) return false;
+        Version = INDEX_NONE;
+        Refresh(Current);
+        return true;
     }
 
     void SHotbar::ClearTarget()
     {
-        ShowDrag(FVector2D::ZeroVector,EEntry::Empty);
         Target = INDEX_NONE;
         bAllowed = bOverBar = false;
     }

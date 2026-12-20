@@ -23,7 +23,7 @@ namespace GH::Melee
     constexpr int64 BufferMs = Defaults::BufferMs;
     constexpr uint8 SwordSteps = 4;
     constexpr uint8 LightSteps(bool bSword) { return bSword ? SwordSteps : 3; }
-    enum class EStage : uint8 { Tap, Light, Heavy, Full, Expired };
+    enum class EStage : uint8 { Tap, Light, Heavy, Full };
 
     void SetBaselines(UGHDebugTuning& Store);
     FString Validate(TConstArrayView<double> Values, EGHParam First, UWorld* World);
@@ -31,7 +31,7 @@ namespace GH::Melee
     constexpr EStage Stage(int64 Age)
     {
         return Age < LightMs ? EStage::Tap : Age < HeavyMs ? EStage::Light :
-               Age < FullMs ? EStage::Heavy : Age < TimeoutMs ? EStage::Full : EStage::Expired;
+               Age < FullMs ? EStage::Heavy : EStage::Full;
     }
 
     constexpr int32 Power(int64 Age)
@@ -48,12 +48,13 @@ struct GALAXYHAVENGAMEPLAY_API FGHChargeTiming
     UPROPERTY() int32 LightMs = GH::Melee::LightMs;
     UPROPERTY() int32 HeavyMs = GH::Melee::HeavyMs;
     UPROPERTY() int32 FullMs = GH::Melee::FullMs;
+    // 仅用于无按压编号的定时动作和调试曲线，玩家按住时满蓄封顶。
     UPROPERTY() int32 TimeoutMs = GH::Melee::TimeoutMs;
     GH::Melee::EStage Stage(int64 Age) const
     {
         using GH::Melee::EStage;
         return Age < LightMs ? EStage::Tap : Age < HeavyMs ? EStage::Light :
-            Age < FullMs ? EStage::Heavy : Age < TimeoutMs ? EStage::Full : EStage::Expired;
+            Age < FullMs ? EStage::Heavy : EStage::Full;
     }
 };
 

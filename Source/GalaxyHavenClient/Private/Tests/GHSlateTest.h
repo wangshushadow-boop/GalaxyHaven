@@ -28,7 +28,7 @@ namespace GH::SlateTests
             FSlateApplication::Get().GetGameViewport().ToSharedRef(), TEXT("SGHPlanetView")));
     }
 
-    inline bool ClickButton(FName Tag)
+    inline bool ClickButton(FName Tag, FKey MouseButton = EKeys::LeftMouseButton)
     {
         auto& Slate = FSlateApplication::Get();
         if (const auto View = PlanetView(); View && View->IsMouseLook())
@@ -45,16 +45,25 @@ namespace GH::SlateTests
         const auto P = Geo.LocalToAbsolute(Geo.GetLocalSize() * .5f);
         auto Path = Slate.LocateWindowUnderMouse(P, {Window.ToSharedRef()});
         if (!Path.ContainsWidget(Button.Get())) return false;
-        const auto Left = EKeys::LeftMouseButton;
         const auto Event = [&](TSet<FKey> Keys)
         {
-            return FPointerEvent(FSlateApplication::CursorPointerIndex, P, P, Keys, Left, 0, FModifierKeysState());
+            return FPointerEvent(FSlateApplication::CursorPointerIndex, P, P, Keys, MouseButton, 0, FModifierKeysState());
         };
         Slate.RoutePointerMoveEvent(Path, Event({}), false);
         if (!Button->IsHovered()) return false;
-        Slate.RoutePointerDownEvent(Path, Event({Left}));
+        Slate.RoutePointerDownEvent(Path, Event({MouseButton}));
         Slate.RoutePointerUpEvent(Path, Event({}));
         return true;
+    }
+
+    // 右键打开物品菜单，下一帧命中网格更新后再点主操作。调用方保持在当前步骤直到完成。
+    inline bool UsePackItem(FName Tag)
+    {
+        const auto View = PlanetView();
+        if (!View) return false;
+        if (FindWidget(View.ToSharedRef(), "BagUse")) return ClickButton("BagUse");
+        ClickButton(Tag,EKeys::RightMouseButton);
+        return false;
     }
 
     inline void SendWalkKey(FKey Key, bool bPressed)

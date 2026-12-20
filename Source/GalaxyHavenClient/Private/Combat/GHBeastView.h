@@ -20,7 +20,8 @@ public:
     virtual void Tick(float DeltaTime) override;
     virtual bool IsTickable() const override { return !Models.IsEmpty(); }
     virtual TStatId GetStatId() const override;
-    void React(AGHBeast& Beast, FVector Normal, float Strength, bool bLift, float Hold, float Duration, float Late);
+    void React(AGHBeast& Beast, FVector Normal, float Strength, bool bLift, float Hold, float Duration, float Late,
+        bool bRanged);
 
 private:
     struct FModel
@@ -33,6 +34,7 @@ private:
         int32 Encounter = 0;
         FVector Away = FVector::ZeroVector;
         float Angle = 0, Lift = 0, Hold = 0, Duration = 0;
+        bool bRanged = false;
         double Start = 0;
         double Reaction(double Now, int32 Current, bool bDown, double& Height) const;
         double BiteStart = -100.;

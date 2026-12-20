@@ -1,5 +1,6 @@
 #include "Animation/GHCombatPose.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHToolPose.h"
 #include "Engine/World.h"
 #include "Animation/GHAnimLibrary.h"
 #include "Animation/AnimInstance.h"
@@ -16,8 +17,8 @@ namespace GH::Animation
             return Length > 0.f ? FMath::SmoothStep(0.f,Length,Age) : 1.f;
         }
 
-        // 两条原片各按剑尖穿过正前方的帧切成四刀。蓄力只走到预备帧，松手后再接触。
-        float SwordTime(const FGHActionFrame& Frame, uint8 Step, float Phase, float Peak, float Wind)
+        // 仅在出刀后采样连招。每一刀的剑尖通过正前方时对齐命中窗口。
+        float SwordTime(const FGHActionFrame& Frame, float Phase, float Peak)
         {
             struct FCut { float First, Ready, Hit, Last; };
             static constexpr FCut Light[] = {
@@ -27,13 +28,11 @@ namespace GH::Animation
                 {0,10,14.4f,21}, {21,29,34,42}, {42,50,53.7f,60}, {60,73,78.5f,130}
             };
             static_assert(UE_ARRAY_COUNT(Light) == GH::Melee::SwordSteps && UE_ARRAY_COUNT(Heavy) == GH::Melee::SwordSteps);
-            const bool bLight = Frame.Motion == EGHMotion::Strike || Frame.Motion == EGHMotion::Idle;
-            const int32 Index = FMath::Clamp(int32(Step),1,int32(GH::Melee::SwordSteps))-1;
+            const bool bLight = Frame.Motion == EGHMotion::Strike;
+            const int32 Index = FMath::Clamp(int32(Frame.Combo),1,int32(GH::Melee::SwordSteps))-1;
             const FCut& Cut = bLight ? Light[Index] : Heavy[Index];
             const float End = bLight ? Light[GH::Melee::SwordSteps-1].Last : Heavy[GH::Melee::SwordSteps-1].Last;
-            const float Start = bLight ? FMath::Lerp(Cut.First,Cut.Hit,Wind) :
-                FMath::Lerp(Cut.First,Cut.Ready,Frame.SwordWind/255.f);
-            if (Frame.Motion == EGHMotion::Charge || Frame.Motion == EGHMotion::Idle) return Start / End;
+            const float Start = FMath::Lerp(Cut.First,Cut.Ready,Frame.SwordWind/255.f);
             const float Contact = FMath::Clamp(Peak,.01f,.99f);
             if (Phase < Contact) return FMath::Lerp(Start,Cut.Hit,Phase/Contact) / End;
             // 末刀有较长的回正段，先留出接触窗让剑刃完整切过，再加快收招。
@@ -50,7 +49,7 @@ namespace GH::Animation
         return Phase < Peak ? Contact * Phase / Peak : Contact + (1 - Contact) * (Phase - Peak) / (1 - Peak);
     }
 
-    // 把起招切向运到当前球面切平面。只旋转上身骨链，收招中放回步态朝向。
+    // 把起招切向运到当前球面切平面。整身围绕骨盆转向，收招中放回移动朝向。
     FQuat FCombatPose::Facing(const USkeletalMeshComponent& Mesh, const FGHActionFrame& Frame, float Phase)
     {
         if (Frame.EndMs<=0 || Frame.DurationMs<=Frame.EndMs || Frame.StrikeDirection.IsNearlyZero() ||
@@ -86,17 +85,18 @@ namespace GH::Animation
             return S;
         }
 
-        // 按住从轻击预备进入蓄力仍是同一次输入，只混合姿势，不重启动作时钟。
-        const bool bPrepare = Frame.Motion == EGHMotion::Idle;
-        S.Motion = bPrepare ? EGHMotion::Charge : Frame.Motion;
+        // 持剑从按下到松手只有一个蓄力动作，跨过长按门槛或接招截止都不换姿态。
+        S.Motion = Frame.Motion == EGHMotion::Idle ? EGHMotion::Charge : Frame.Motion;
         const bool bWind = S.Motion == EGHMotion::Charge;
-        S.Step = bPrepare ? View.PrepareCombo : Frame.Combo;
+        const bool bSwordHold = bWind && Input.Item == EGHHeldItem::Sword;
+        const bool bPrepare = Frame.Motion == EGHMotion::Idle && !bSwordHold;
+        S.Step = bSwordHold ? 0 : bPrepare ? View.PrepareCombo : Frame.Combo;
         const int32 Key = Frame.OriginPress ? Frame.OriginPress : Frame.Instance;
         const int64 Started = bWind && Frame.PressId ? Frame.PressedMs : Frame.StartedMs;
-        const int32 Length = FMath::Max(0,bWind && Frame.PressId ? Frame.Timing.TimeoutMs : Frame.DurationMs);
+        const int32 Length = bWind && Frame.PressId ? MAX_int32 : FMath::Max(0,Frame.DurationMs);
         const float Now = float(bWind && View.HeldMs >= 0 ? View.HeldMs : View.AgeMs);
         bNewAction = Origin != Key || S.Motion != LastMotion || (!bWind && Combo != S.Step);
-        bNewBlend = bNewAction || bPrepare != bPreparing || (bPrepare && Combo != S.Step);
+        bNewBlend = bNewAction || bPrepare != bPreparing || Combo != S.Step;
         if (bNewBlend)
         {
             bFromLast = LastMotion != EGHMotion::Idle;
@@ -106,6 +106,11 @@ namespace GH::Animation
             if (LastMotion != EGHMotion::Charge || Origin != Key || !bContinue) WindFraction = 0.f;
             BlendStart = bFromLast ? FMath::Max(0.f,Now-Step) : 0.f;
             BlendMs = Read(EGHParam::AnimStrikeBlendMs);
+            // 从上一招的实际收势进入下一次蓄力，不重置已积累的按压时间。
+            if (bWind && !bPrepare && bFromLast && BlendMs > 0.f)
+                BlendMs = FMath::Max(BlendMs, bNewAction || bPreparing ? 95.f : 145.f);
+            if (S.Motion == EGHMotion::Heavy && bFromLast && BlendMs > 0.f)
+                BlendMs = FMath::Max(BlendMs,95.f);
             Peak = Read(EGHParam::AnimStrikePeak);
             Release = 0;
             GuardMs = Read(EGHParam::AnimGuardRaiseMs);
@@ -156,6 +161,7 @@ namespace GH::Animation
         const float Out = Fade(Length - Age,Blend);
         if (S.Motion == EGHMotion::Guard)
         {
+            if (Frame.bSword) S.Clip = TEXT("KnightSword");
             const float Up = Frame.ParryMs > 0 ? FMath::Min(GuardMs,float(Frame.ParryMs)) : GuardMs;
             S.Weight = Fade(Age,FMath::Min(Up,Length * .5f));
             S.Guard = Out;
@@ -165,12 +171,13 @@ namespace GH::Animation
         {
             S.bLeft = S.Step == 2;
             S.bThird = S.Step == 3;
-            // 第三段原片是踢技，不能只取上身。收尾复用右拳，缩短它的起手。
+            // 第三段收尾复用右拳，缩短它的起手。
             S.Clip = S.bLeft ? TEXT("Strike2") : TEXT("Strike1");
         }
         if (bWind)
         {
             S.Coil = .15f + .85f * Fade(Age,float(Frame.Timing.HeavyMs));
+            S.Phase = FMath::Min(1.f,Age / Frame.Timing.FullMs);
             if (bPrepare)
             {
                 const float T = FMath::Clamp(Age / FMath::Max(1.f,float(Frame.Timing.LightMs)),0.f,1.f);
@@ -178,14 +185,24 @@ namespace GH::Animation
             }
             else
             {
-                WindFraction = .5f * Fade(Age,float(Frame.Timing.HeavyMs));
+                const float Hold = FMath::Max(0.f,Age-Frame.Timing.LightMs);
+                S.Breath = Fade(Hold,320.f) * FMath::Sin(Hold * (2.f*UE_PI / 1650.f));
+                if (bSwordHold)
+                {
+                    S.Clip = TEXT("SwordCharge");
+                    S.Coil = .2f * Fade(Age,float(Frame.Timing.LightMs)) + .8f * Fade(Hold,200.f);
+                    WindFraction = 0.f;
+                    return S;
+                }
+                S.Coil += .025f * S.Breath;
+                WindFraction = (.5f + .025f*S.Breath) * Fade(Age,float(Frame.Timing.HeavyMs));
                 S.Clip = TEXT("Heavy");
             }
             return S;
         }
         if (S.Motion == EGHMotion::MultiHit)
         {
-            // 两个峰各自对准本次启动快照，打断后由选择器撤销整个上身层。
+            // 两个峰各自对准本次启动快照，打断后由选择器撤销整套动作。
             const float Middle = (Frame.First.Y + Frame.Second.X) * .5f;
             S.bLeft = Age >= Middle;
             const FIntPoint Window = S.bLeft ? Frame.Second : Frame.First;
@@ -204,7 +221,8 @@ namespace GH::Animation
             S.Reach = Fade(S.Phase,Peak) * Fade(1.f - S.Phase,1.f - Peak);
         }
         S.Reach *= Read(EGHParam::StrikeReach);
-        S.Out = Out;
+        // 已按下下一招时直接从本刀的收势过渡，避免先回待机再抬手。
+        S.Out = Frame.PressId && (S.Motion == EGHMotion::Strike || S.Motion == EGHMotion::Heavy) ? 1.f : Out;
         return S;
     }
 
@@ -271,13 +289,19 @@ namespace GH::Animation
     {
         const bool bActive = Plan.Upper == EUpper::Combat;
         const auto& Frame = Input.Action.Frame;
+        const bool bMelee = bActive && Frame.Motion != EGHMotion::Dash;
         const bool bStrike = bActive && (Frame.Motion==EGHMotion::Strike || Frame.Motion==EGHMotion::Heavy);
         FGHImpactPose Impact;
         if (auto* Pawn = Cast<AGHPlanetCharacter>(Mesh.GetOwner()))
             if (auto* Router = Mesh.GetWorld()->GetSubsystem<UGHImpactRouter>())
                 Impact = Router->Pose(*Pawn,Input.Action,bStrike);
         if (Plan.Base!=EBase::Travel) Impact = {};
-        if (!Impact.ReactionClip.IsNone() && Library.Has(Impact.ReactionClip))
+        if (bMelee)
+        {
+            // 近战期间保留命中停顿，避免局部受击层把腰肩从整套动作中拉开。
+            Impact.Back = Impact.Side = 0.f;
+        }
+        else if (!Impact.ReactionClip.IsNone() && Library.Has(Impact.ReactionClip))
         {
             // 受击在武器握姿求解之后叠加，避免手臂被重新固定。缺片仍可用原来的后仰。
             Trace.ReactionClip = Impact.ReactionClip;
@@ -296,15 +320,17 @@ namespace GH::Animation
             return;
         }
         const auto& Required = Anim->GetRequiredBones();
-        // 站定挥剑时原片带动骨盆和双腿，换刀也要一起过渡。移动时腿部仍由步态驱动。
-        const bool bWithLegs = Input.Item == EGHHeldItem::Sword && Input.bLegs && Input.Speed < 100.f;
-        if (Skeleton.Get() != Asset || BonesSerial != Required.GetSerialNumber() || bFullBody != bWithLegs)
-            Cache(*Asset,Required,bWithLegs);
+        // 近战从骨盆开始缓存，移动和站定共用同一套骨链。
+        if (Skeleton.Get() != Asset || BonesSerial != Required.GetSerialNumber() || bFullBody != bMelee)
+            Cache(*Asset,Required,bMelee);
         if (Links.IsEmpty())
         {
             Trace.Reason = TEXT("MissingSpine");
             return;
         }
+        const bool bSwordStance = Input.Item == EGHHeldItem::Sword &&
+            (S.Motion == EGHMotion::Charge || (S.Motion == EGHMotion::Guard && Frame.bSword));
+        float StanceWeight = 0.f;
         if (bActive)
         {
             bFromLast = bFromLast && S.Weight < 1.f;
@@ -315,30 +341,38 @@ namespace GH::Animation
             Trace.Phase = S.Phase;
             Trace.CorrectionMs = Age - float(Input.Action.AgeMs);
             const float Weight = bFromLast ? S.Out : Trace.Weight;
-            const bool bSword = Input.Item == EGHHeldItem::Sword &&
-                ((bStrike && Frame.bSword) || S.Motion == EGHMotion::Charge);
-            if (bSword) S.Clip = bPreparing || Frame.Motion == EGHMotion::Strike ? TEXT("SwordRegular") : TEXT("SwordHeavy");
+            const bool bSword = Input.Item == EGHHeldItem::Sword && bStrike && Frame.bSword;
+            if ((bSwordStance || bSword) && Weight < 1.f)
+                GH::Planet::FToolPose::ReadySword(Asset->GetRefSkeleton(),Pose);
+            if (bSword) S.Clip = Frame.Motion == EGHMotion::Strike ? TEXT("SwordRegular") : TEXT("SwordHeavy");
             const float Contact = Library.Contact(S.Clip);
-            float Time = bSword ? SwordTime(Frame,S.Step,S.Phase,Peak,WindFraction) : ClipTime(S.Phase,Peak,Contact);
+            float Time = bSword ? SwordTime(Frame,S.Phase,Peak) : ClipTime(S.Phase,Peak,Contact);
             if (Input.Item == EGHHeldItem::Empty && Contact > 0.f)
             {
                 const float Ready = Contact * FMath::Max(WindFraction,S.bThird ? .25f : 0.f);
                 if (S.Motion == EGHMotion::Charge) Time = Ready;
                 else if (Time < Contact) Time = FMath::Lerp(Ready,Contact,Time / Contact);
             }
-            const float Legs = bSword && Input.bLegs ? 1.f-FMath::SmoothStep(0.f,100.f,Input.Speed) : 0.f;
-            if (!S.Clip.IsNone() && Library.Blend(Mesh,Pose,S.Clip,Time,Weight,Legs,FQuat::Identity,
-                bSword ? EClipMode::Weapon : EClipMode::Local))
+            if (bSwordStance)
+            {
+                StanceWeight = Weight;
+                Trace.bSwordSequence = true;
+                Trace.Weight = Weight;
+                Trace.Clip = S.Clip;
+            }
+            else if (!S.Clip.IsNone() && Library.Blend(Mesh,Pose,S.Clip,Time,Weight,1.f,FQuat::Identity,EClipMode::FullBody))
             {
                 Trace.bSwordSequence = bSword;
                 if (bSword) Trace.Weight = Weight;
                 Trace.Clip = S.Clip;
-                S.Reach = S.Coil = 0;
+                S.Reach = 0;
+                S.Coil = 0.f;
             }
             else
             {
                 Trace.Clip = TEXT("ProceduralCombat");
                 if (!S.Clip.IsNone()) Trace.Reason = TEXT("MissingCombatClip");
+                if (bMelee) StanceWeight = Weight;
                 S.Reach *= Weight;
                 S.Coil *= Weight;
                 S.Guard *= Weight;
@@ -352,6 +386,9 @@ namespace GH::Animation
             const auto& Link = Links[I];
             Pose[Link.Index] = Pose[Link.Index].GetRelativeTransform(Pose[Link.Parent]);
         }
+        if (StanceWeight > 0.f)
+            ApplyStance(Asset->GetRefSkeleton(),Pose,StanceWeight,S,bSwordStance);
+        if (bSwordStance) S.Coil = S.Guard = 0.f;
         for (auto& Link : Links)
         {
             auto& Bone = Pose[Link.Index];
@@ -370,12 +407,13 @@ namespace GH::Animation
                 Bone = Link.Last;
             }
             Bone = Bone * Parent;
-            if (Link.Joint == EJoint::Spine)
+            if (bStrike && Link.Index == Links[0].Index)
+                Bone.SetRotation((Facing(Mesh,Frame,S.Phase)*Bone.GetRotation()).GetNormalized());
+            else if (Link.Joint == EJoint::Spine && (Reaction != 0.f || Impact.Side != 0.f))
             {
-                const FQuat Face = bStrike ? Facing(Mesh,Frame,S.Phase) : FQuat::Identity;
                 const FQuat Back(FVector::ForwardVector,FMath::DegreesToRadians(30.f*Reaction));
                 const FQuat Side(FVector::RightVector,FMath::DegreesToRadians(30.f*Impact.Side));
-                Bone.SetRotation((Back*Side*Face*Bone.GetRotation()).GetNormalized());
+                Bone.SetRotation((Back*Side*Bone.GetRotation()).GetNormalized());
             }
         }
     }

@@ -41,7 +41,7 @@ public:
     // 地表视图只在左键拖动和环视时捕获鼠标。以 Slate 当前捕获为准。
     bool IsMouseLook() const { return bWalking && !bBagOpen && !bCampOpen && !bPressed && !bToolOrbit && HasMouseCapture(); }
     FReply PressEntry(GH::Pack::EEntry Entry, const FPointerEvent& Mouse);
-    FReply ToggleBag(GH::Pack::EPage Page = GH::Pack::EPage::All);
+    FReply ToggleBag(GH::Pack::EPage Page = GH::Pack::EPage::Resume);
     FText PackNotice() const { return BagNotice; }
     GH::Pack::EEntry HeldEntry() const;
     virtual void Tick(const FGeometry& Geometry, double CurrentTime, float DeltaTime) override;
@@ -113,7 +113,7 @@ private:
     TSharedPtr<SWidget> PointerIcon, LinkIcon;
     FReply LeaveHome();
     FReply UseHotbar(int32 Slot);
-    FReply UseEntry(GH::Pack::EEntry Entry);
+    FReply UseEntry(GH::Pack::EEntry Entry, bool bKeepBagOpen = false);
     FReply CancelEntry();
     FReply DropEntry(FVector2D Point);
     void AimEntry(FVector2D Point);
@@ -173,6 +173,7 @@ private:
         int32 Seat;
         bool bLook;
         TOptional<FVector> ReleasedAim;
+        int32 Request = 0;
     };
     TOptional<FQueuedBow> QueuedBow;
     void UpdateQueuedBow();
@@ -211,6 +212,7 @@ private:
     void AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* Start = nullptr);
     FReply ToggleBuilding();
     FReply SelectPart(GH::Building::EPart Kind);
+    void SetBuildAction(EGHBuildAction Action);
     FReply SelectAction(EGHBuildAction Action);
     FReply ControlWinch(EGHBuildAction Action);
     FReply ToggleBlockMode();

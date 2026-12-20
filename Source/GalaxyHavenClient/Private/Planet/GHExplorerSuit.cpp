@@ -1,4 +1,5 @@
 #include "Planet/GHExplorerSuit.h"
+#include "Planet/GHGunRecoil.h"
 #include "Planet/GHWorkPose.h"
 #include "Animation/GHPoseProfile.h"
 #include "Animation/GHAnimLibrary.h"
@@ -111,12 +112,13 @@ namespace GH::Planet
                     }
                     else Trace.Reason = TEXT("GunClip");
                 };
-                // 只在腰部以上转向，双手、枪和枪托一起转动。后坐偏转保留原片的相对运动。
+                // 绕腰部抬枪，肩膀和双臂一起后收，保留原片两手相对枪身的握点。
                 const FVector Direction = Fire ? (Input.Target-Hands.BowOrigin()).GetSafeNormal() : Sight;
                 const FVector Local = Body.GetComponentTransform().InverseTransformVectorNoScale(Direction);
                 const double Yaw = FMath::Clamp(FMath::Atan2(-Local.X,Local.Y),-1.2,1.2);
                 const double Pitch = FMath::Clamp(FMath::Asin(Local.Z),-1.05,1.05);
-                const FQuat Aim = FQuat(FVector::UpVector,Yaw) * FQuat(FVector::ForwardVector,Pitch);
+                const double Kick = Fire ? FMath::DegreesToRadians(GunRecoil(Entry,Input.ToolPhase).PitchDeg) : 0.;
+                const FQuat Aim = FQuat(FVector::UpVector,Yaw) * FQuat(FVector::ForwardVector,Pitch+Kick);
                 Play(Clips.Ready,1.f,FQuat::Identity,true);
                 if (Raise>.001f) Play(Clips.Aim,Raise,FQuat::Slerp(FQuat::Identity,Aim,Raise),true);
                 if (Input.bUsing)
@@ -155,7 +157,7 @@ namespace GH::Planet
                 Input.GestureDuration = Hands.GestureDuration();
                 if (Input.Gesture != EGHWorkGesture::None && !Input.bUsing)
                     Input.Target = Hands.GestureTarget();
-                if (Input.Item == EGHHeldItem::Sword || (Input.Gesture != EGHWorkGesture::None && !Input.bUsing))
+                if (Input.Gesture != EGHWorkGesture::None && !Input.bUsing)
                 {
                     Input.Speed = Pawn->GetVelocity().Size();
                     Input.bLegs = !Pawn->bIsCrouched && Pawn->GetCharacterMovement()->IsMovingOnGround();

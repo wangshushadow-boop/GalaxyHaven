@@ -1,4 +1,5 @@
 #include "Planet/SGHPlanetView.h"
+#include "Planet/GHGunRecoil.h"
 #include "Settings/SGHSettingsMenu.h"
 #include "Engine/LocalPlayer.h"
 #include "Widgets/SOverlay.h"
@@ -512,6 +513,7 @@ FReply SGHPlanetView::ToggleBag(GH::Pack::EPage Page)
         ClearWalkInput();
         ClearBrush();
     }
+    else if (auto Pack = PackWidget.Pin()) Pack->ResetDrag();
     BagNotice = FText::GetEmpty();
     bBagOpen = !bBagOpen;
     return MouseLook(!bBagOpen && bResumeLook);
@@ -542,6 +544,16 @@ void SGHPlanetView::CancelBowInput()
 void SGHPlanetView::ReleaseArrow(FVector Direction)
 {
     auto& Hands = Walker->Hands();
+    if (!Hands.DrawingBow()) return;
+    if (Hands.BowDrawWait() > 0.)
+    {
+        // 已松手的点射仍要完成本次起拉，不能套用到换装后新开的弓上。
+        Hands.AimBow(Direction);
+        if (!Hands.DrawingBow()) return;
+        QueuedBow = FQueuedBow{Walker->Actions().Life(),Walker->Mount().SeatRevision(),IsMouseLook(),
+            Direction,Hands.BowRequest()};
+        return;
+    }
     Hands.ReleaseBow(Direction);
     if (Hands.BowCooldown() > 0.) BowSound(EBowSound::Release);
 }
@@ -554,14 +566,27 @@ void SGHPlanetView::UpdateQueuedBow()
         Walker->Mount().SeatRevision() != QueuedBow->Seat || IsMouseLook() != QueuedBow->bLook)
         return CancelBowInput();
     auto& Hands = Walker->Hands();
+    if (QueuedBow->Request)
+    {
+        if (QueuedBow->Request != Hands.BowRequest())
+        {
+            QueuedBow.Reset();
+            return;
+        }
+        if (Hands.BowDrawWait() > 0.) return;
+        const FVector Direction = *QueuedBow->ReleasedAim;
+        QueuedBow.Reset();
+        ReleaseArrow(Direction);
+        return;
+    }
     if (Hands.BowCooldown() > 0.) return;
     const auto ReleasedAim = QueuedBow->ReleasedAim;
     QueuedBow.Reset();
     // 点射沿用松手时的方向，仍按住则从冷却结束时起算拉弓时间。
     const FVector Direction = ReleasedAim ? *ReleasedAim : BowAim();
     if (!Hands.BeginBow(Direction)) return CancelBowInput();
+    BowSound(EBowSound::Draw);
     if (ReleasedAim) ReleaseArrow(Direction);
-    else BowSound(EBowSound::Draw);
 }
 
 void SGHPlanetView::CancelMelee()
@@ -590,8 +615,7 @@ void SGHPlanetView::UpdateMelee()
     const auto View = Walker->Actions().View();
     if (View.Frame.PressId != MeleeId || View.HeldMs < 0)
     {
-        // 超时、切换装备、拒绝或疾步已结束这次按压。保留物理归属直到松键。
-        if (View.Frame.PressId == MeleeId) NotifyMelee(INVTEXT("按住时间过长，请重新按下左键"));
+        // 切换装备、拒绝或疾步已结束这次按压。保留物理归属直到松键。
         MeleeId = 0;
         bReleaseMelee = bMeleeDash = false;
         return;
@@ -656,8 +680,7 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
         }
         if (Walker->HeldItem() == EGHHeldItem::Bow)
         {
-            if (bBowHeld) return FReply::Handled();
-            QueuedBow.Reset();
+            if (bBowHeld || QueuedBow) return FReply::Handled();
             auto& Hands = Walker->Hands();
             if (Hands.BowCooldown() > 0.)
                 QueuedBow = FQueuedBow{Walker->Actions().Life(),Walker->Mount().SeatRevision(),IsMouseLook(),{}};
@@ -1090,7 +1113,15 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
     }
     ArmFraction = CurrentDistance > 850 ? 1. : FMath::Min(Limit,FMath::FInterpTo(ArmFraction,1.,DeltaSeconds,Tune(EGHParam::CameraRecover)));
     const FVector CameraPoint = FMath::Lerp(Target,Desired,ArmFraction);
-    Camera->SetActorLocationAndRotation(CameraPoint,Look);
+    // 每次实际开枪就抬镜，包括未命中。只偏转本帧视线，不累加到鼠标俯仰或相机臂。
+    double Kick = 0.;
+    if (IsMouseLook() && HasKeyboardFocus() && !bBuilding && !bBagOpen && !bCampOpen)
+    {
+        Kick = GH::Planet::GunRecoil(Walker->Hands()).CameraDeg * (1. - .35*AimAlpha) * Preferences->Get(Setting::Shake);
+        if (Kick > 0.)
+            if (const auto* FX = Walker->GetWorld()->GetSubsystem<UGHImpactRouter>()) Kick *= FX->ComfortScale();
+    }
+    Camera->SetActorLocationAndRotation(CameraPoint,Look * FRotator(Kick,0.,0.).Quaternion());
     Camera->GetCameraComponent()->SetFieldOfView(float(FMath::Max(1.,Preferences->Get(Setting::Fov) - Tune(EGHParam::AimFov)*AimAlpha)));
     // 贴墙拉近时连同手中模型一起隐藏。保留收起工具时各组件自身的可见性。
     const bool bClose = ArmFraction * Distance <= 75;
@@ -1109,7 +1140,7 @@ FReply SGHPlanetView::SelectPart(GH::Building::EPart Kind)
     return SelectAction(EGHBuildAction::Place);
 }
 
-FReply SGHPlanetView::SelectAction(EGHBuildAction Action)
+void SGHPlanetView::SetBuildAction(EGHBuildAction Action)
 {
     // 左键未松开时切换工具，不能用旧点击提交新工具下一帧的预览。
     if (bPressed) bDragging = true;
@@ -1121,11 +1152,16 @@ FReply SGHPlanetView::SelectAction(EGHBuildAction Action)
     ConfirmTarget.Reset();
     ActionMode = Action;
     ClearBrush();
-    if (Walker.IsValid() && (bBuilding || bBagOpen)) Walker->Equip(EGHHeldItem::Empty);
+    if (Walker.IsValid() && bBuilding) Walker->Equip(EGHHeldItem::Empty);
     ClearBuildPreview();
+}
+
+FReply SGHPlanetView::SelectAction(EGHBuildAction Action)
+{
+    if (bBagOpen) bBuilding = true;
+    SetBuildAction(Action);
     if (bBagOpen)
     {
-        bBuilding = true;
         bBagOpen = false;
         return MouseLook(bResumeLook);
     }
@@ -1366,6 +1402,15 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     }
     if (bWalking && (Key == EKeys::I || Key == EKeys::Tab || (bBagOpen && Key == EKeys::Escape)))
         return Event.IsRepeat() ? FReply::Handled() : ToggleBag();
+    // 浏览背包时仍使用同一套快捷栏绑定。拖动、弹窗等独占输入由各自的入口拦截。
+    if (bNetworkPlayer && bWalking && Hotbar)
+    {
+        static const FKey Digits[] = {EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,
+            EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine,EKeys::Zero};
+        static_assert(UE_ARRAY_COUNT(Digits) == GH::Pack::FHotbar::Count);
+        const int32 Slot = MakeArrayView(Digits).IndexOfByKey(Key);
+        if (Slot != INDEX_NONE) return Event.IsRepeat() ? FReply::Handled() : UseHotbar(Slot);
+    }
     if (bBagOpen)
     {
         if (Event.IsRepeat()) return FReply::Handled();
@@ -1402,15 +1447,6 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     if (Key == EKeys::M && !Event.IsRepeat()) return LeaveHome();
     if (Key == EKeys::Home && !bWalking && !Event.IsRepeat()) return ToggleLanding();
     if (!bWalking || !Walker.IsValid()) return FReply::Unhandled();
-    // 先由背包、营地和蓝图处理按键。地表无论手持什么，数字都只查当前快捷栏。
-    if (bNetworkPlayer && Hotbar)
-    {
-        static const FKey Digits[] = {EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,
-            EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine,EKeys::Zero};
-        static_assert(UE_ARRAY_COUNT(Digits) == GH::Pack::FHotbar::Count);
-        const int32 Slot = MakeArrayView(Digits).IndexOfByKey(Key);
-        if (Slot != INDEX_NONE) return Event.IsRepeat() ? FReply::Handled() : UseHotbar(Slot);
-    }
     if (Key == EKeys::P && !Event.IsRepeat()) return MouseLook(!IsMouseLook());
     if (Key == EKeys::V)
     {

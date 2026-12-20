@@ -6,6 +6,7 @@
 #include "Engine/Texture2D.h"
 
 class SBorder;
+class SBox;
 class SUniformGridPanel;
 class SGHMovableWindow;
 class UTexture2D;
@@ -25,16 +26,17 @@ namespace GH::Pack
         virtual void OnMouseCaptureLost(const FCaptureLostEvent&) override { if (!bCarrying) ResetDrag(); }
         virtual FReply OnKeyDown(const FGeometry&,const FKeyEvent&) override;
         virtual bool SupportsKeyboardFocus() const override { return true; }
-        virtual int32 OnPaint(const FPaintArgs&,const FGeometry&,const FSlateRect&,FSlateWindowElementList&,
-            int32,const FWidgetStyle&,bool) const override;
+        TSharedRef<SWidget> DragLayer();
+        void ShowDrag(FVector2D Point, EEntry Item);
 
-        void Open(EPage Page = EPage::All);
+        void Open(EPage Page = EPage::Resume);
         bool MovePointer(FVector2D Position);
         FReply Finish(FVector2D Position);
         void ResetDrag();
         bool Wheel(double Delta);
         bool DismissSplit();
         bool IsChestOpen() const { return bChest; }
+        bool BlocksHotbar() const { return bChest || bMenu || bCarrying || bPartial || Source != INDEX_NONE; }
         bool DragValid() const { return Version == Layout().Version; }
     private:
         friend class SHotbar;
@@ -42,26 +44,49 @@ namespace GH::Pack
         TSharedRef<SWidget> BuildWindow();
         virtual FReply OnMouseWheel(const FGeometry&, const FPointerEvent&) override;
         TSharedRef<SWidget> ChestWindow();
-        TSharedRef<SWidget> Actions();
-        FReply Exchange(bool bDiscard);
         FReply Activate(int32 Index);
-        FReply ConfirmDiscard();
-        TSharedPtr<SButton> DropZone, DiscardZone;
+        FReply OpenMenu(EEntry Item, int32 Index, const FPointerEvent& Mouse);
+        TSharedRef<SWidget> ItemMenu(bool bConfirm);
+        TSharedRef<SWidget> BindingMenu();
+        TSharedRef<SWidget> ItemInfo(EEntry Item, int32 Index);
+        void UpdateHover();
+        void ShowPopup(TSharedRef<SWidget> Content, FVector2D Anchor, bool bInteractive);
+        void HidePopup();
+        FReply ClosePopup();
+        FReply UseMenuItem();
+        FReply SplitStack();
+        FReply DropItem(bool bDiscard, bool bConfirm);
+        bool ValidMenu() const;
+        TSharedPtr<SBox> Popup;
+        TSharedPtr<SWidget> DragRoot;
+        TSharedPtr<SBox> DragIcon;
+        EEntry DragItem = EEntry::Empty;
         TSharedPtr<SWidget> Suit;
-        int32 DiscardIndex = INDEX_NONE;
-        int32 DiscardCount = 0;
+        TMap<EEntry,TSharedPtr<SBorder>> Templates;
+        TWeakPtr<SBorder> HoveredTile;
+        double HoverSince = 0;
+        bool bMenu = false;
+        EEntry MenuItem = EEntry::Empty;
+        int32 MenuAmount = 1;
+        FVector2D MenuAnchor = FVector2D::ZeroVector;
+        FText LastNotice;
+        double NoticeUntil = 0;
         TSharedRef<SWidget> BuildIcon(EEntry Item);
         TSharedRef<SWidget> MakeTile(int32 Index);
         TSharedRef<SWidget> Art(EEntry Item, float Size);
         void FillGrid();
+        void SelectSlot(int32 Index, EEntry Template = EEntry::Empty);
+        void RestoreSelection();
         bool Matches(EEntry Item) const;
+        bool IsTileVisible(int32 Index) const;
         int32 Hit(FVector2D Point) const;
         FReply Begin(int32 Index, const FPointerEvent& Mouse);
         FReply Close();
         FReply Move(int32 From, int32 To, int32 Amount, int32 Version);
         EEntry Held() const;
+        int32 HeldSlot() const;
         const FGHBagLayout& Layout() const;
-        FText Hint() const;
+        FText Notice() const;
 
         TWeakObjectPtr<UGHInventoryComponent> Bag;
         SGHPlanetView* View = nullptr;
@@ -71,9 +96,11 @@ namespace GH::Pack
         TSharedPtr<SGHMovableWindow> Window;
         TSharedPtr<SUniformGridPanel> Grid;
         TSharedPtr<SVerticalBox> Left, Right;
-        TSharedPtr<SWidget> Hand;
+        TSharedPtr<SBorder> Hand;
+        EEntry HandPreview = EEntry::Empty;
         TSharedPtr<SBorder> Tiles[Total];
         EPage Tab = EPage::All;
+        TSharedPtr<FPackMemory> Memory;
         int32 Version = -1;
         int32 Selected = INDEX_NONE;
         FText Message;

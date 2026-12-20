@@ -197,19 +197,25 @@ class WorkspaceTest(unittest.TestCase):
                 with self.subTest(mode=mode, auto_open=auto_open):
                     popen.reset_mock()
                     self.check_single_client(mode, popen, auto_open)
+        popen.reset_mock()
+        self.check_single_client("play", popen, False, all_items=True)
 
-    def check_single_client(self, mode, popen, auto_open):
+    def check_single_client(self, mode, popen, auto_open, all_items=False):
         server, client = Mock(), Mock()
         server.poll.return_value = None
         client.wait.return_value = 0
         popen.side_effect = [server, client]
         options = ["--debug-window", "--training"] if auto_open else []
+        if all_items:
+            options.append("--all-items")
         with tempfile.TemporaryDirectory() as directory, patch.object(workspace, "ROOT", Path(directory)), \
              patch.object(sys, "argv", ["workspace.py", "run", mode, "--seed", "2026", *options]):
             (Path(directory) / "dependencies.yaml").write_bytes((ROOT / "dependencies.yaml").read_bytes())
             workspace.main()
         host, player = [call.args[0] for call in popen.call_args_list]
         self.assertEqual("-GHFullBag" in host, mode == "building")
+        self.assertEqual("-GHAllItems" in host, all_items)
+        self.assertNotIn("-GHAllItems", player)
         self.assertIn("/Engine/Maps/Entry?GalaxySeed=2026", host)
         for command in (host, player):
             self.assertIn("-GHDebugTools", command)

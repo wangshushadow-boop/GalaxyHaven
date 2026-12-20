@@ -160,11 +160,13 @@ double UGHBeastView::FModel::Reaction(double Now, int32 Current, bool bDown, dou
     if (bDown || Encounter!=Current || Duration<=0) return 0.;
     const double T = FMath::Clamp((Now-Start-Hold)/Duration,0.,1.);
     Height = Lift*4.*T*(1.-T);
+    // 远程命中先明显偏身，再带一点反向回摆。起势由命中回执触发，不依赖移动同步。
+    if (bRanged) return (1.-FMath::SmoothStep(0.,.72,T)) - .12*FMath::Sin(UE_PI*FMath::Clamp((T-.52)/.48,0.,1.));
     return FMath::Square(1.-T);
 }
 
 void UGHBeastView::React(AGHBeast& Beast, FVector Normal, float Strength, bool bLift,
-    float Hold, float Duration, float Late)
+    float Hold, float Duration, float Late, bool bRanged)
 {
     const double Now = GetWorld()->GetTimeSeconds();
     for (auto& Model : Models)
@@ -175,6 +177,8 @@ void UGHBeastView::React(AGHBeast& Beast, FVector Normal, float Strength, bool b
         const float Limit = float(GH::Debug::Read(GetWorld(),EGHParam::FlinchDeg));
         Model.Angle = FMath::Min(Limit,FMath::Max(Limit*Strength,float(Model.Angle*Previous)));
         Model.Away = -Beast.GetActorQuat().UnrotateVector(Normal).GetSafeNormal2D();
+        if (bRanged && Model.Away.IsNearlyZero()) Model.Away.X = -1.;
+        Model.bRanged = bRanged;
         Model.Lift = bLift && Model.Wild.IsValid() ? float(GH::Debug::Read(GetWorld(),EGHParam::LiftCm)) : 0.f;
         Model.Encounter = Beast.Encounter();
         Model.Start = Now-Late;
@@ -197,7 +201,7 @@ void UGHBeastView::AnimateWild(FModel& Model, float DeltaTime)
     Pose.Blend(Old, Target, 1. - FMath::Exp(-10. * DeltaTime));
     Model.Pivot->SetWorldTransform(Pose);
     // 按实际显示的行程摆腿，停步时四脚归位。对角腿同相。
-    const double Travel = FVector::Distance(Old.GetLocation(), Pose.GetLocation());
+    const double Travel = FVector::VectorPlaneProject(Pose.GetLocation()-Old.GetLocation(), Model.Wild->GetActorUpVector()).Size();
     const double Weight = FMath::Clamp(Travel / FMath::Max(DeltaTime * 90., .001), 0., 1.);
     Model.Gait += Travel * UE_TWO_PI / 115.;
     const double Now = GetWorld()->GetTimeSeconds();
@@ -208,7 +212,7 @@ void UGHBeastView::AnimateWild(FModel& Model, float DeltaTime)
     const double Bite = FMath::Sin(UE_PI * FMath::Clamp((Now - Model.BiteStart) / .32, 0., 1.));
     double Lift;
     const double Flinch = Model.Angle * Model.Reaction(Now,Model.Wild->Encounter(),bDown,Lift);
-    const FVector Lean = Model.Away*Flinch*.6;
+    const FVector Lean = Model.Away*Flinch*(Model.bRanged ? 1.05 : .6);
     const double Crouch = Model.bWindingUp ? 1. : 0.;
     const double Bounce = Weight * 2.5 * FMath::Abs(FMath::Sin(Model.Gait)) - Crouch * 13.;
     const double Lunge = 24. * Bite - 6. * Crouch;
@@ -217,7 +221,8 @@ void UGHBeastView::AnimateWild(FModel& Model, float DeltaTime)
     Model.Body->SetRelativeScale3D(FVector(1., 1., bDown ? .53 : 1. - .12 * Crouch));
     Model.Head->SetRelativeLocation(bDown ? FVector(42,0,-40) : FVector(42 + Lunge * 1.6, 0, 14 + Bounce * 1.4 + Lift)+Lean*1.4);
     Model.Head->SetRelativeRotation(bDown ? FRotator(-22.,0.,42.) :
-        FRotator(Flinch - 24.*Crouch + 12.*Bite,0.,Model.Away.Y*Flinch));
+        FRotator((Model.bRanged ? -Model.Away.X : 1.)*Flinch - 24.*Crouch + 12.*Bite,
+            Model.bRanged ? Model.Away.Y*Flinch : 0.,Model.Away.Y*Flinch));
     for (int32 I = 0; I < 4; ++I)
     {
         const double Side = (I == 0 || I == 3) ? 1. : -1.;
@@ -253,14 +258,16 @@ void UGHBeastView::Tick(float DeltaTime)
         const double Lift = Phase == EGHBeastPhase::Alert ? 7. : 0.;
         double Ignore;
         const double Flinch = Model.Angle * Model.Reaction(Now,Model.Beast->Encounter(),bDown,Ignore);
-        const FVector Lean = Model.Away*Flinch*.65;
+        const FVector Lean = Model.Away*Flinch*(Model.bRanged ? 1.2 : .65);
         const double Recoil = bDown ? 0. : FMath::Sin(UE_PI*T);
         Model.Body->SetRelativeRotation(FRotator(-Model.Away.X*Flinch,0.,Model.Away.Y*Flinch));
         const double Breath = 1.5 * FMath::Sin(3. * Now);
         Model.Body->SetRelativeScale3D(FVector(1.,1.,bDown ? .54 : 1. + Breath*.012 - .17*Crouch));
         Model.Body->SetRelativeLocation(FVector(4.*Recoil-7.*Crouch,0.,bDown ? -39. : -14.*Crouch)+Lean);
         Model.Head->SetRelativeLocation(FVector(42.+13.*Recoil-9.*Crouch,0.,bDown ? -44. : 14.+Breath+Lift-25.*Crouch)+Lean*1.4);
-        Model.Head->SetRelativeRotation(FRotator(bDown ? -25. : Lift-10.*Recoil-18.*Crouch+Flinch,0.,bDown ? 35. : Model.Away.Y*Flinch));
+        Model.Head->SetRelativeRotation(FRotator(bDown ? -25. : Lift-10.*Recoil-18.*Crouch+
+            (Model.bRanged ? -Model.Away.X : 1.)*Flinch,Model.bRanged ? Model.Away.Y*Flinch : 0.,
+            bDown ? 35. : Model.Away.Y*Flinch));
         Model.Warning->SetVisibility(bWindup);
         if (bWindup) Model.Warning->SetRelativeScale3D(FVector(1. + .17*FMath::Sin(20.*Now)));
     }

@@ -138,29 +138,30 @@ bool FGHTrainingTest::RunTest(const FString&)
     for (const auto& [Age, Tier, Damage] : TArray<FSample>{
         {0,EStage::Tap,20}, {199,EStage::Tap,20}, {200,EStage::Light,35}, {599,EStage::Light,44},
         {600,EStage::Heavy,45}, {800,EStage::Heavy,50}, {1199,EStage::Heavy,59},
-        {1200,EStage::Full,60}, {3499,EStage::Full,60}, {3500,EStage::Expired,0}})
+        {1200,EStage::Full,60}, {3499,EStage::Full,60}, {3500,EStage::Full,60}, {10000,EStage::Full,60}})
     {
         ResetMelee();
         if (!TestTrue(TEXT("按下成功"), PressFor(8, Age))) return false;
-        const bool bCharged = Tier != EStage::Tap && Tier != EStage::Expired;
+        const bool bCharged = Tier != EStage::Tap;
         TestTrue(FString::Printf(TEXT("按住 %lld 毫秒不自动出招"), Age),
             Frame.Timing.Stage(Age) == Tier && (Moves.Current() == M::Charge) == bCharged &&
-            Beast->Health() == 120 && (Age < 3500 || Moves.HeldMs() == -1));
+            Beast->Health() == 120 && Moves.HeldMs() == Age);
         TestTrue(FString::Printf(TEXT("松开 %lld 毫秒只结算一次"), Age),
-            Release(8) == (Damage > 0) && !Release(8) && !Frame.PressId && !Frame.QueuedId &&
-            Beast->Health() == 120 - Damage && Moves.Current() ==
-                (bCharged ? M::Heavy : Damage ? M::Strike : M::Idle));
+            Release(8) && !Release(8) && !Frame.PressId && !Frame.QueuedId &&
+            Beast->Health() == 120 - Damage && Moves.Current() == (bCharged ? M::Heavy : M::Strike));
     }
 
     ResetMelee();
     const float WalkSpeed = Movement->GetMaxSpeed();
-    if (!TestTrue(TEXT("按住至超时前"), PressFor(1, 3499))) return false;
+    if (!TestTrue(TEXT("按住至满蓄后"), PressFor(1, 3499))) return false;
     Moves.TickMelee();
     TestTrue(TEXT("满蓄限速且不自动出手"), Frame.PressId == 1 && Beast->Health() == 120 &&
         FMath::IsNearlyEqual(Movement->GetMaxSpeed(), WalkSpeed * .5f));
     --Frame.PressedMs;
     Moves.TickMelee();
-    TestTrue(TEXT("超时恢复移速，迟到松键无效，允许全新按压"), !Frame.PressId && !Release(1) &&
+    TestTrue(TEXT("持续按住保持满蓄，主动取消后恢复移速，迟到松键无效"),
+        Frame.PressId == 1 && Moves.Current() == M::Charge && Moves.ChargePercent() == 100 &&
+        Moves.CancelPress(1) && !Release(1) &&
         Movement->GetMaxSpeed() == WalkSpeed && Tap(2) && Beast->Health() == 100);
 
     for (const int32 Gap : {579,580})

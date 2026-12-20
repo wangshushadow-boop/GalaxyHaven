@@ -402,9 +402,9 @@ def verify_peers(session, case):
         authority = (session / "Server.log").read_text(encoding="utf-8", errors="replace")
         released = re.findall(r"Melee server id=(\d+) ms=(\d+) stage=(\d+)", authority)
         if case == "MeleeCancel":
-            expired = re.findall(r"Melee stop id=\d+ timeout=1 ms=(\d+)", authority)
-            if released or len(expired) != 1 or int(expired[0]) < 3500:
-                print("取消场景出招或未到超时", released, expired)
+            cancelled = re.findall(r"Melee cancel id=\d+ ms=(\d+)", authority)
+            if released or not any(int(ms) >= 3500 for ms in cancelled):
+                print("取消场景出招或未保持满蓄至主动取消", released, cancelled)
                 return False
         else:
             predicted = []
@@ -442,6 +442,7 @@ def verify_peers(session, case):
             peers.append(found.groups())
         return peers[0] == peers[1][::-1] and peers[0][0] != peers[0][1]
     roles = {
+        "AllItems": (r"NetworkAllItems OK capacity=(\d+)", ["35", "35"]),
         "FacilityVariant": (r"NetworkFacilityVariant OK first=(\d) facility=8091 recipe=2097 brick=(\d+)\b", [("0", "0"), ("1", "2")]),
         "QuestVariant": (r"NetworkQuestVariant OK first=(\d) hits=2 quest=5091 monster=6091 table=7091 brick=2 balance=137\b", ["0", "1"]),
         "SkillVariant": (r"NetworkSkillVariant OK driver=(\d) balance=(\d+) skill=3091", [("0", "0"), ("1", "11")]),
@@ -923,6 +924,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                           f"-ExecCmds={automation} ^GalaxyHaven.Server.HomeScene$"])
         if case in ("FieldPack", "Hotbar", "PlayerSettings"):
             flags.append("-GHFullBag")
+        if case == "AllItems":
+            flags.extend(["-GHAllItems", "-GHWildPeace"])
         if server_tests:
             flags.append(f"-ExecCmds={automation} " + "+".join("^GalaxyHaven." + t + "$" for t in server_tests))
         server, log = start("Server", "/Engine/Maps/Entry?GalaxySeed=2026", "-server", "-nullrhi",
@@ -1154,7 +1157,7 @@ if __name__ == "__main__":
     if args.quick:
         print("快速回归", *cases, flush=True)
     for case in cases:
-        if case not in (*scenarios, *DEBUG_CASES, *BUILDING, "ItemServer", "ItemVariant", "SkillServer", "SkillVariant",
+        if case not in (*scenarios, *DEBUG_CASES, *BUILDING, "ItemServer", "ItemVariant", "AllItems", "SkillServer", "SkillVariant",
                         "QuestServer", "QuestVariant", "FacilityServer", "FacilityVariant",
                         "BuildingServer", "HomeReopen", "BlueprintLibrary", "DebugBlueprint", "SharedRules"):
             parser.error(f"未知测试 {case}")

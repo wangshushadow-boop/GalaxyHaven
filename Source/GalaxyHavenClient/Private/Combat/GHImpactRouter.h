@@ -43,10 +43,12 @@ public:
     virtual TStatId GetStatId() const override;
 
     FGHImpactPose Pose(AGHPlanetCharacter& Pawn, const FGHActionView& View, bool bStrike);
+    static constexpr int32 ChargeFlashMs = 220;
     void Blade(AGHPlanetCharacter& Pawn, const FGHActionView& View, FVector Base, FVector Tip);
     void TraceContact(AGHPlanetCharacter& Pawn, const FGHActionView& View, FVector Start, FVector End);
     void Draw(APlayerController& Player, const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     void AllowCamera(bool bAllow);
+    float ComfortScale() const;
     FText CycleComfort();
     bool TakeArrow() { return std::exchange(bArrow,false); }
     bool TakeFirearm() { return std::exchange(bFirearm,false); }
@@ -88,6 +90,7 @@ private:
         FVector LocalPoint = FVector::ZeroVector, Normal = FVector::ZeroVector;
         FVector Slash = FVector::ZeroVector;
         bool bIncoming = false, bSword = false, bGuard = false, bDowned = false, bHeavy = false;
+        EGHImpactSource Source = EGHImpactSource::Melee;
         double Start = 0;
         float Burst = 0, Number = 0, Rise = 0, Size = 0;
         FString Label;
@@ -99,6 +102,7 @@ private:
         double At, Duration;
         FVector Base, Tip;
         bool bHeavy, bFinisher;
+        int32 ChargePress = 0;
     };
     struct FPending
     {
@@ -146,7 +150,6 @@ private:
     int32 LastDamage = 0;
 
     float Value(EGHParam Id) const;
-    float ComfortScale() const;
     void Receive(AGHPlanetCharacter& Pawn, const FGHImpactEvent& Event);
     void Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& Event, FSource& Source);
     void Sound(EAudio Kind, FVector Point, int32 Grade, bool bOwner);

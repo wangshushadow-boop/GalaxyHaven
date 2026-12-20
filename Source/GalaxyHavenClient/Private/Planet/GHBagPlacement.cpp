@@ -76,9 +76,9 @@ void SGHPlanetView::UpdateEntryDrag(FVector2D Point)
             bPulling = false;
         }
         else bPulling |= bOutside;
-        Hotbar->ShowDrag(Point, bMoved && !bPulling ? *PressedEntry : GH::Pack::EEntry::Empty);
     }
     else bPulling |= bOutside;
+    Pack->ShowDrag(Point, bMoved && !bPulling ? *PressedEntry : GH::Pack::EEntry::Empty);
 }
 
 FReply SGHPlanetView::CancelEntry()
@@ -96,7 +96,7 @@ FReply SGHPlanetView::UseHotbar(int32 Slot)
     if (bBagOpen)
     {
         const auto Pack = PackWidget.Pin();
-        if (!Pack || Pack->IsChestOpen() || Pack->DismissSplit()) return FReply::Handled();
+        if (!Pack || Pack->BlocksHotbar()) return FReply::Handled();
     }
     const EEntry Entry = Hotbar->At(Slot);
     const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
@@ -110,10 +110,10 @@ FReply SGHPlanetView::UseHotbar(int32 Slot)
              !Walker->Actions().Allows(EGHMotion::Tool)) return FReply::Handled();
 
     if (!IsHandItem(Entry) && !PartFor(Entry)) bBuilding = true;
-    return UseEntry(Entry);
+    return UseEntry(Entry,bBagOpen);
 }
 
-FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry)
+FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry, bool bKeepBagOpen)
 {
     using GH::Pack::EEntry;
     const bool bLook = bBagOpen ? bResumeLook : IsMouseLook();
@@ -122,20 +122,32 @@ FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry)
     {
         // 点选与快捷键共用构件入口。选件只切换预览，放置仍由左键确认。
         const bool bKeep = ActiveEntry() == Entry;
-        bBagOpen = false;
         bBuilding = true;
-        if (!bKeep) SelectPart(*Kind);
+        if (!bKeep)
+        {
+            Part = *Kind;
+            Placement = {};
+            SetBuildAction(EGHBuildAction::Place);
+        }
+        if (bKeepBagOpen) return FReply::Handled();
+        bBagOpen = false;
         return MouseLook(bLook);
     }
+    const auto Tool = [this,bKeepBagOpen](EGHBuildAction Action)
+    {
+        if (!bKeepBagOpen) return SelectAction(Action);
+        SetBuildAction(Action);
+        return FReply::Handled();
+    };
     switch (Entry)
     {
-    case EEntry::Dismantle: return SelectAction(EGHBuildAction::Dismantle);
-    case EEntry::Cut: return SelectAction(EGHBuildAction::Cut);
-    case EEntry::Patch: return SelectAction(EGHBuildAction::Patch);
-    case EEntry::Grid: return SelectAction(EGHBuildAction::Line);
-    case EEntry::Blast: return SelectAction(EGHBuildAction::Blast);
-    case EEntry::Winch: return SelectAction(EGHBuildAction::Winch);
-    case EEntry::Block: return SelectAction(EGHBuildAction::Block);
+    case EEntry::Dismantle: return Tool(EGHBuildAction::Dismantle);
+    case EEntry::Cut: return Tool(EGHBuildAction::Cut);
+    case EEntry::Patch: return Tool(EGHBuildAction::Patch);
+    case EEntry::Grid: return Tool(EGHBuildAction::Line);
+    case EEntry::Blast: return Tool(EGHBuildAction::Blast);
+    case EEntry::Winch: return Tool(EGHBuildAction::Winch);
+    case EEntry::Block: return Tool(EGHBuildAction::Block);
     case EEntry::Wood:
     case EEntry::Stone:
     case EEntry::Iron:
@@ -147,10 +159,12 @@ FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry)
     if (Entry == EEntry::Soil) Entry = EEntry::Fill;
     const auto Hand = GH::Pack::HandItem(Entry);
     if (!Walker.IsValid() || (Entry != EEntry::Empty && Hand == EGHHeldItem::Empty)) return CancelEntry();
-    bBuilding = bBagOpen = false;
-    bShell = false;
-    SelectPart(Part);
+    bBuilding = bShell = false;
+    Placement = {};
+    SetBuildAction(EGHBuildAction::Place);
     Walker->EquipEntry(uint8(Entry));
+    if (bKeepBagOpen) return FReply::Handled();
+    bBagOpen = false;
     // 武器用准星攻击，即使从自由光标打开背包也能直接出招。
     return MouseLook(bLook || Hand == EGHHeldItem::Sword || GH::Planet::IsRanged(Hand));
 }
@@ -235,8 +249,6 @@ FReply SGHPlanetView::DropEntry(FVector2D Point)
     {
         if (Hotbar) Hotbar->ClearTarget();
         PressedEntry.Reset();
-        if (GH::Pack::CatalogTemplate(Entry))
-            return Distance <= 8 ? UseEntry(Entry) : CancelEntry();
         return Pack->Finish(Point);
     }
     if (!GH::Pack::Draggable(Entry) || Distance <= 8) return CancelEntry();

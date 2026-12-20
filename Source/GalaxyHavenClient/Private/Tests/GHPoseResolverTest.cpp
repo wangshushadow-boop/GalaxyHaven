@@ -10,7 +10,7 @@ bool FGHPoseResolverTest::RunTest(const FString&)
     using namespace GH::Animation;
     constexpr GH::Melee::EStage Stages[] = {
         GH::Melee::EStage::Tap, GH::Melee::EStage::Light, GH::Melee::EStage::Heavy,
-        GH::Melee::EStage::Full, GH::Melee::EStage::Expired};
+        GH::Melee::EStage::Full, GH::Melee::EStage::Full};
     const FGHChargeTiming Timing;
     int32 Index = 0;
     for (const int32 Boundary : {199,599,1199,3499})

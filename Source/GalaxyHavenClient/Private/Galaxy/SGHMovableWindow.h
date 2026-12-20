@@ -11,12 +11,14 @@ public:
         SLATE_DEFAULT_SLOT(FArguments, Content)
         SLATE_ARGUMENT(float, TitleHeight)
         SLATE_ARGUMENT(bool, Right)
+        SLATE_ARGUMENT(TSharedPtr<FVector2D>, SavedOffset)
     SLATE_END_ARGS()
 
     void Construct(const FArguments& Args)
     {
         Title = Args._TitleHeight;
         bRight = Args._Right;
+        SavedOffset = Args._SavedOffset;
         Body = Args._Content.Widget;
         SetVisibility(EVisibility::SelfHitTestInvisible);
         ChildSlot.Padding(8,32)
@@ -26,6 +28,11 @@ public:
             .Visibility(EVisibility::SelfHitTestInvisible)
             [Body.ToSharedRef()]
         ];
+        if (SavedOffset)
+        {
+            Offset = *SavedOffset;
+            ScaleBox->SetRenderTransform(FSlateRenderTransform(FVector2f(Offset)));
+        }
     }
 
     bool Contains(FVector2D Screen) const { return Body->GetCachedGeometry().IsUnderLocation(Screen); }
@@ -71,9 +78,11 @@ private:
         Next = Next.ComponentMax(-Base).ComponentMin(Free - Base);
         if (Offset.Equals(Next,.01)) return;
         Offset = Next;
+        if (SavedOffset) *SavedOffset = Offset;
         ScaleBox->SetRenderTransform(FSlateRenderTransform(FVector2f(Offset)));
     }
     TSharedPtr<SScaleBox> ScaleBox;
+    TSharedPtr<FVector2D> SavedOffset;
     TSharedPtr<SWidget> Body;
     FVector2D Grab = FVector2D::ZeroVector;
     FVector2D Offset = FVector2D::ZeroVector;

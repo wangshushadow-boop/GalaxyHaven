@@ -7,6 +7,9 @@
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
 #include <gametools/inventory/batch.hpp>
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Data/GHItemRows.h"
+#endif
 
 namespace GH::Inventory
 {
@@ -102,6 +105,7 @@ void UGHInventoryComponent::BeginPlay()
     {
         if (const auto* Bow = GH::Pack::FindRanged(GH::Pack::EEntry::Bow))
             Arrows = int32(GH::Debug::Read(GetWorld(),Bow->Capacity));
+        Ammo = 999; // 暂时给每个新背包一份充足的通用备弹，切枪和重生不补发。
         Snapshot.Bag.Init(0, ResourceCount);
         Snapshot.Chest.Init(0, ResourceCount);
         RefreshLimits(EGHParam::WoodLimit);
@@ -109,8 +113,15 @@ void UGHInventoryComponent::BeginPlay()
             Store->Changed.AddUObject(this,&UGHInventoryComponent::RefreshLimits);
         Snapshot.Bag[Wood] = FMath::Min(InitialBag,Snapshot.WoodLimit);
 #if WITH_DEV_AUTOMATION_TESTS
-        // 测试服只在玩家首次获得库存时填满背包，后续建造仍按实际用量扣料。
-        if (GetOwner()->GetNetMode() == NM_DedicatedServer && FParse::Param(FCommandLine::Get(),TEXT("GHFullBag")))
+        const bool bAllItems = GetOwner()->GetNetMode() == NM_DedicatedServer &&
+            FParse::Param(FCommandLine::Get(),TEXT("GHAllItems"));
+        if (bAllItems)
+        {
+            // 测试开局保留采集和购买的空间，后续仍按正常上限结算。
+            for (uint8 Item = 0; Item < ResourceCount; ++Item)
+                Snapshot.Bag[Item] = FMath::Max(1, Snapshot.Limit(Item) / 2);
+        }
+        else if (GetOwner()->GetNetMode() == NM_DedicatedServer && FParse::Param(FCommandLine::Get(),TEXT("GHFullBag")))
         {
             Snapshot.bFreeTerrain = true;
             for (int32 Item = 0; Item < ResourceCount; ++Item)
@@ -123,6 +134,26 @@ void UGHInventoryComponent::BeginPlay()
             Snapshot.Bag[Soil] = FMath::Min(40,Snapshot.MaterialLimit);
 #endif
         Snapshot.Layout.Initialize(Snapshot.Bag);
+#if WITH_DEV_AUTOMATION_TESTS
+        if (bAllItems)
+        {
+            // 保留初始穿戴和快捷栏，只补目录中尚未获得的装备。旧镐已合入钻机。
+            using namespace GH::Pack;
+            auto& Layout = Snapshot.Layout;
+            for (const auto& Pair : ItemCatalog().Items)
+            {
+                const EEntry Entry = Pair.Key;
+                if (Entry == EEntry::Dig || GH::Pack::MaterialIndex(Entry) != ResourceCount || Layout.Has(Entry)) continue;
+                const int32 Slot = Layout.FreeSlot();
+                if (Slot == INDEX_NONE)
+                {
+                    UE_LOG(LogTemp, Warning, TEXT("全物品测试背包已满，未放入 %s 及后续物品"), *Pair.Value.Label);
+                    break;
+                }
+                Layout.Slots[Slot] = FGHBagSlot(Entry, 1, Layout.NextInstance++);
+            }
+        }
+#endif
         Snapshot.Revision = 1;
     }
 }
@@ -131,6 +162,7 @@ void UGHInventoryComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME_CONDITION(UGHInventoryComponent, Arrows, COND_OwnerOnly);
+    DOREPLIFETIME_CONDITION(UGHInventoryComponent, Ammo, COND_OwnerOnly);
     DOREPLIFETIME_CONDITION(UGHInventoryComponent, Snapshot, COND_OwnerOnly);
     DOREPLIFETIME_CONDITION(UGHInventoryComponent, Storage, COND_OwnerOnly);
 }
@@ -144,6 +176,15 @@ void UGHInventoryComponent::SetArrows(int32 Count)
         Pawn->ForceNetUpdate();
     }
     GetOwner()->ForceNetUpdate();
+}
+
+int32 UGHInventoryComponent::TakeAmmo(int32 Requested)
+{
+    if (!GetOwner()->HasAuthority() || Requested <= 0 || Ammo <= 0) return 0;
+    const int32 Taken = FMath::Min(Requested,Ammo);
+    Ammo -= Taken;
+    GetOwner()->ForceNetUpdate();
+    return Taken;
 }
 
 bool UGHInventoryComponent::SpendArrow()

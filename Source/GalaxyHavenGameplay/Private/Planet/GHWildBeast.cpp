@@ -151,6 +151,22 @@ void AGHWildBeast::CommitHit(AGHPlanetCharacter& Character, int32 Remaining, boo
 
 void AGHWildBeast::TryApplyMeleeReaction(const AGHPlanetCharacter& Attacker, const FGHMeleeControl& Rules)
 {
+    ApplyControl(GetActorLocation() - Attacker.GetActorLocation(),Rules);
+}
+
+void AGHWildBeast::ApplyRangedReaction(FVector Direction, uint8 Tier)
+{
+    // 普通命中短暂停步，连续第三击、满弓和长管手枪可打断扑咬。与近战共用防连控和碰撞检测。
+    static constexpr FGHMeleeControl Hits[] = {
+        {140,  0, 260, 12, false},
+        {210, 14, 260, 12, false},
+        {360, 72, 650, 12, true}
+    };
+    ApplyControl(Direction,Hits[Tier]);
+}
+
+void AGHWildBeast::ApplyControl(FVector Direction, const FGHMeleeControl& Rules)
+{
     if (!HasAuthority() || !Health() || Rules.StaggerMs <= 0 || Rules.PushStepCm <= 0 ||
         CurrentPhase == EGHWildPhase::Return || CurrentPhase == EGHWildPhase::Down) return;
     const double Now = GetWorld()->GetTimeSeconds();
@@ -159,7 +175,7 @@ void AGHWildBeast::TryApplyMeleeReaction(const AGHPlanetCharacter& Attacker, con
     if (bWindup && !Rules.bInterrupt) return;
     if (bWindup) SetPhase(EGHWildPhase::Chase, Target());
     StaggerUntil = Now + Rules.StaggerMs * .001;
-    Push.Direction = (GetActorLocation() - Attacker.GetActorLocation()).GetSafeNormal();
+    Push.Direction = Direction.GetSafeNormal();
     Push.Encounter = Encounter();
     Push.Started = Now;
     Push.GuardUntil = StaggerUntil + Rules.ControlGuardMs * .001;

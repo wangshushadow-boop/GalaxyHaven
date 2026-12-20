@@ -49,7 +49,11 @@ namespace GH::Animation
         const auto Charge = At(1200,false);
         TestTrue(TEXT("先预备轻拳，达到长按阈值才混入重拳"), Raise.Clip == TEXT("Strike1") &&
             Charge.Clip == TEXT("Heavy") && Charge.Weight < 1.f && Pose.bFromLast && !Pose.bNewAction);
-        TestFalse(TEXT("蓄力到期不继续抬手"), At(4500).Coil > 0);
+        const auto Full = At(4500);
+        const auto Hold = At(4800);
+        TestTrue(TEXT("满蓄后继续呼吸，按住不出招"), Full.Motion == EGHMotion::Charge &&
+            Hold.Motion == EGHMotion::Charge && Full.Phase == 1.f && Hold.Phase == 1.f &&
+            !FMath::IsNearlyEqual(Full.Breath,Hold.Breath) && !Pose.bNewAction);
         Frame.PressId = 10;
         Frame.PressedMs = 5000;
         At(5100,true);
@@ -116,11 +120,39 @@ namespace GH::Animation
             return Pose.Sample(Input,Resolve(Input),nullptr,Impact).Phase;
         };
         const float Stopped = Freeze(110);
-        TestEqual(TEXT("命中只停上身"),Freeze(150),Stopped);
+        TestEqual(TEXT("命中暂停整套近战动作"),Freeze(150),Stopped);
         TestTrue(TEXT("停顿结束单调追赶"),Freeze(180)>Stopped && Freeze(449)>.99f);
         ++Frame.Instance;
         Frame.Combo = 2;
         TestTrue(TEXT("接段不继承停顿"),FMath::IsNearlyEqual(At(15).Phase,15.f/450.f));
+
+        Input.Item = EGHHeldItem::Sword;
+        Frame = {};
+        Frame.PressId = 20;
+        Frame.PressedMs = 1000;
+        const auto StartHold = At(1199);
+        const auto SwordHold = At(1200);
+        TestTrue(TEXT("持剑越过长按门槛不切片"), StartHold.Clip == TEXT("SwordCharge") &&
+            SwordHold.Clip == StartHold.Clip && !Pose.bNewBlend);
+        Input.Action = UGHActions::Describe(Frame,1500);
+        constexpr uint8 HoldSteps[] = {2,3,4,1};
+        for (uint8 Step : HoldSteps)
+        {
+            Input.Action.Frame.Combo = Step;
+            const auto Stance = Pose.Sample(Input,Resolve(Input),nullptr);
+            TestTrue(TEXT("换段和过窗不重启持剑蓄力"), Stance.Clip == StartHold.Clip &&
+                Stance.Step == 0 && !Pose.bNewBlend && Stance.Coil == 1.f);
+        }
+        Frame = {};
+        Frame.Motion = EGHMotion::Heavy;
+        Frame.bSword = true;
+        Frame.Combo = 4;
+        Frame.OriginPress = 20;
+        Frame.StartedMs = 1500;
+        Frame.DurationMs = 600;
+        const auto Cut = At(1510);
+        TestTrue(TEXT("松手从蓄力接回对应刀数"), Cut.Motion == EGHMotion::Heavy &&
+            Cut.Step == 4 && Pose.bFromLast && Cut.Weight < 1.f);
         return true;
     }
 }

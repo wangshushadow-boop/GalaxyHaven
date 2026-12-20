@@ -135,7 +135,7 @@ namespace GH::Debug
                 }
                 Model.Summary=FString::Printf(TEXT("首击 / 中段 / 末击 %.0f / %.0f / %.0f 点（剑有两次中段）\n")
                     TEXT("轻击接段 [%.0f, %.0f) ms　缓存 %.0f ms\n")
-                    TEXT("轻蓄 %d ms  %d 点　重击 %d ms  %d 点　满蓄 %d ms  %d 点　超时 %d ms"),
+                    TEXT("轻蓄 %d ms  %d 点　重击 %d ms  %d 点　满蓄 %d ms  %d 点　按住保持（曲线至 %d ms）"),
                     V(P::FirstPower),V(P::SecondPower),V(P::ThirdPower),V(P::ComboOpenMs),V(P::ComboCloseMs),V(P::BufferMs),
                     T.LightMs,Rules.Power(T.LightMs),T.HeavyMs,Rules.Power(T.HeavyMs),T.FullMs,Maximum,T.TimeoutMs);
                 Model.Summary+=Times+FString::Printf(TEXT("\n触及表面    拳 %.0f cm    剑 %.0f cm"),

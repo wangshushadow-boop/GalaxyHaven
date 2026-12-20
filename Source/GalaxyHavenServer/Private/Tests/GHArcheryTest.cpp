@@ -35,6 +35,7 @@ bool FGHArcheryTest::RunTest(const FString&)
         TArray<TWeakObjectPtr<AActor>> Temporary;
         TWeakObjectPtr<AGHArrow> Arrow;
         int32 Step = 0;
+        bool bReleased = false;
         double Started = FPlatformTime::Seconds();
         double Ready = 0.;
         ~FRun()
@@ -141,15 +142,27 @@ bool FGHArcheryTest::RunTest(const FString&)
                 Run->Arrow.Reset();
                 ++Run->Step;
             }
-            if (!Gear.ArrowReady()) return false;
             const int32 Id = Run->Step*2+4;
-            if (!TestTrue(TEXT("骑射按下"),Begin(Id))) return true;
-            if (Run->Step < 2)
+            if (!Run->bReleased)
             {
-                const float Beyond = Gear.BowRules.Range + Gear.BowRules.Radius + 20.f;
-                Target->SetActorLocation(Gear.BowOrigin()+Aim*(Run->Step==0 ? 800.f : Beyond));
-                Gear.ServerEndBow_Implementation(Id,true,Aim);
-                Gear.ServerEndBow_Implementation(Id,true,Aim);
+                if (!Gear.ArrowReady()) return false;
+                if (!TestTrue(TEXT("骑射按下"),Begin(Id))) return true;
+                if (Run->Step < 2)
+                {
+                    const float Beyond = Gear.BowRules.Range + Gear.BowRules.Radius + 20.f;
+                    Target->SetActorLocation(Gear.BowOrigin()+Aim*(Run->Step==0 ? 800.f : Beyond));
+                    Gear.ServerEndBow_Implementation(Id,true,Aim);
+                    Gear.ServerEndBow_Implementation(Id,true,Aim);
+                    TestTrue(TEXT("同帧松手仍需起拉，不能提前扣箭"),Gear.DrawingBow() &&
+                        Gear.BowShots()==Run->Step && Bag->ArrowCount()==Stock-Run->Step);
+                    Run->bReleased = true;
+                    return false;
+                }
+            }
+            if (Run->bReleased)
+            {
+                if (Gear.DrawingBow()) return false;
+                Run->bReleased = false;
                 TestTrue(TEXT("重复释放只消耗一支箭"),Gear.BowShots()==Run->Step+1 && Bag->ArrowCount()==Stock-(Run->Step+1));
                 Gear.ServerBeginBow_Implementation(Id+1,Pawn->Actions().Life(),Vehicle.SeatRevision(),Aim);
                 TestFalse(TEXT("射击间隔内不能立即再次开弓"),Gear.DrawingBow());

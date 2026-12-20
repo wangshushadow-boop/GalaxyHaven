@@ -88,19 +88,23 @@ namespace GH::Actions
         Frame.StrikeUp = Frame.StrikeDirection = FVector::ZeroVector;
     }
 
-    // 重击用下一次按下的时间判断是否接招，玩家可以在接上后继续蓄力。
-    static bool LinkHeavy(const FGHActionFrame& Frame)
+    // 按下只开始准备，重击与轻击一样在实际出手时复核接招截止时间。
+    static bool LinkHeavy(const FGHActionFrame& Frame, int64 Time)
     {
         return Frame.Motion == M::Heavy && Frame.bSword && Frame.Combo > 0 &&
             Frame.Combo < SwordSteps && Frame.PressId && Frame.PressedMs >= Frame.StartedMs &&
-            Frame.PressedMs - Frame.StartedMs < Frame.ComboCloseMs;
+            Time - Frame.StartedMs < Frame.ComboCloseMs;
     }
 
     static uint8 SwordWind(const FGHActionFrame& Frame, int64 Time)
     {
         int64 Start = Frame.PressedMs + Frame.Timing.LightMs;
         if (Frame.Motion == M::Strike || Frame.Motion == M::Heavy)
-            Start = FMath::Max(Start, Frame.StartedMs + (LinkHeavy(Frame) ? Frame.ComboOpenMs : Frame.DurationMs));
+        {
+            // 跨过接招截止只改变出招段数，抬剑进度仍从最初让出动作的位置算起。
+            const int32 Ready = LinkHeavy(Frame,Frame.PressedMs) ? Frame.ComboOpenMs : Frame.DurationMs;
+            Start = FMath::Max(Start,Frame.StartedMs+Ready);
+        }
         return uint8(FMath::Clamp<int64>(Time - Start,0,160) * 255 / 160);
     }
 
@@ -109,17 +113,18 @@ namespace GH::Actions
     {
         if (!Frame.PressId) return Frame;
         const auto StageNow = Frame.Timing.Stage(Time - Frame.PressedMs);
-        const bool bChain = LinkHeavy(Frame);
+        const bool bChain = LinkHeavy(Frame,Time);
         const int64 Ready = bChain ? Frame.ComboOpenMs : Rule(Frame.Motion, Frame.DurationMs).duration_ms;
-        if (StageNow != EStage::Tap && StageNow != EStage::Expired && Time - Frame.StartedMs >= Ready)
+        if (StageNow != EStage::Tap && Time - Frame.StartedMs >= Ready)
         {
             const uint8 Wind = SwordWind(Frame,Time);
             ClearStrike(Frame);
             Frame.SwordWind = Wind;
             Frame.Motion = M::Charge;
             Frame.StartedMs = Frame.PressedMs;
-            Frame.DurationMs = Frame.Timing.TimeoutMs;
-            Frame.Combo = bChain ? Frame.Combo + 1 : 0;
+            // 与持续格挡相同，等待松手或明确的打断事件，蓄力上限只限制伤害。
+            Frame.DurationMs = MAX_int32;
+            Frame.Combo = bChain ? Frame.Combo + 1 : 1;
         }
         return Frame;
     }
@@ -128,6 +133,14 @@ namespace GH::Actions
     {
         Frame.PressId = 0;
         Frame.PressedMs = 0;
+    }
+
+    static float PhaseAt(const FGHActionFrame& Frame, int64 Age, int64 Duration)
+    {
+        if (Age >= Duration) return 0.f;
+        if (Frame.Motion == M::Charge && Frame.PressId)
+            return FMath::Min(1.f,float(Age) / Frame.Timing.FullMs);
+        return float(Age) / float(Duration);
     }
 
     static void DropQueue(FGHActionFrame& Frame)
@@ -143,7 +156,7 @@ namespace GH::Actions
         if (Frame.Motion == M::Strike || Frame.Motion == M::Heavy)
         {
             const bool bChain = Move == M::Strike ?
-                Frame.Motion == M::Strike && Frame.Combo < LightSteps(Frame.bSword) : LinkHeavy(Frame);
+                Frame.Motion == M::Strike && Frame.Combo < LightSteps(Frame.bSword) : LinkHeavy(Frame,Time);
             Ready = FMath::Max(Time,Frame.StartedMs + (bChain ? Frame.ComboOpenMs : Frame.DurationMs));
         }
         Frame.QueuedId = Frame.PressId;
@@ -259,7 +272,7 @@ EGHMotion UGHActions::Current(float* Phase) const
     const auto State = GH::Actions::Effective(Visible(), Time);
     const int64 Age = FMath::Max<int64>(0, Time - State.StartedMs);
     const int64 Length = GH::Actions::Rule(State.Motion, State.DurationMs).duration_ms;
-    if (Phase) *Phase = Age < Length ? float(Age) / float(Length) : 0.f;
+    if (Phase) *Phase = GH::Actions::PhaseAt(State,Age,Length);
     return Age < Length ? State.Motion : EGHMotion::Idle;
 }
 
@@ -269,16 +282,10 @@ FGHActionView UGHActions::Describe(const FGHActionFrame& Frame, int64 Time)
     Result.Frame = GH::Actions::Effective(Frame, Time);
     auto& Move = Result.Frame;
     Result.AgeMs = FMath::Max<int64>(0, Time - Move.StartedMs);
-    if (Frame.PressId)
-    {
-        const int64 Age = FMath::Max<int64>(0, Time - Frame.PressedMs);
-        if (Age < Frame.Timing.TimeoutMs) Result.HeldMs = Age;
-    }
+    if (Frame.PressId) Result.HeldMs = FMath::Max<int64>(0, Time - Frame.PressedMs);
     const int64 Length = GH::Actions::Rule(Move.Motion, Move.DurationMs).duration_ms;
-    if (Result.AgeMs < Length)
-        Result.Phase = float(Result.AgeMs) / float(Length);
-    else
-        Move.Motion = EGHMotion::Idle;
+    Result.Phase = GH::Actions::PhaseAt(Move,Result.AgeMs,Length);
+    if (Result.AgeMs >= Length) Move.Motion = EGHMotion::Idle;
     if (Move.Motion == EGHMotion::Idle) GH::Actions::ClearStrike(Move);
     if (Move.Motion == EGHMotion::Idle && Result.HeldMs >= 0)
         Result.AgeMs = Result.HeldMs;
@@ -290,13 +297,13 @@ FGHActionView UGHActions::Describe(const FGHActionFrame& Frame, int64 Time)
 FGHActionView UGHActions::View() const
 {
     const auto& Frame = Visible();
-    auto Result = Describe(Frame, Now());
+    const int64 Time = Now();
+    auto Result = Describe(Frame, Time);
     if (Result.Frame.Motion == EGHMotion::Idle && Result.HeldMs >= 0)
     {
         // 预备姿势按本次按下和当前武器选段。真正出手时再检查接续窗口。
         const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-        const int64 Start = FMath::Max(Frame.PressedMs,Frame.StartedMs+Frame.DurationMs);
-        Result.PrepareCombo = GH::Actions::NextCombo(Frame,Start,Pawn.Hands().HeldEntry());
+        Result.PrepareCombo = GH::Actions::NextCombo(Frame,Time,Pawn.Hands().HeldEntry());
     }
     Result.Life = LifeId;
     Result.bPredicted = IsPredicting();
@@ -342,8 +349,7 @@ int64 UGHActions::HeldMs() const
 {
     const auto& State = Visible();
     if (!State.PressId) return -1;
-    const int64 Age = FMath::Max<int64>(0, Now() - State.PressedMs);
-    return Age < State.Timing.TimeoutMs ? Age : -1;
+    return FMath::Max<int64>(0, Now() - State.PressedMs);
 }
 
 int32 UGHActions::ChargePercent() const
@@ -395,7 +401,8 @@ FGHActionFrame UGHActions::Next(EGHMotion Move, const FGHSkillDefinition* Skill)
             Frame.EvadeFromMs = Rules.HeavyEvadeMs;
             if (Rules.Melee.Shape.bSword)
             {
-                Frame.Combo = Before.WeaponEntry == Frame.WeaponEntry && GH::Actions::LinkHeavy(Before) ? Before.Combo + 1 : 1;
+                Frame.Combo = Before.WeaponEntry == Frame.WeaponEntry && GH::Actions::LinkHeavy(Before,Frame.StartedMs) ?
+                    Before.Combo + 1 : 1;
                 Frame.SwordWind = GH::Actions::SwordWind(Before,Frame.StartedMs);
                 Frame.ComboCloseMs = Frame.DurationMs + Rules.ComboCloseMs - Rules.StrikeMs;
             }
@@ -510,7 +517,8 @@ bool UGHActions::CancelPress(int32 Id)
     if (Frame.PressId == Id) GH::Actions::DropPress(Frame);
     else if (Frame.QueuedId != Id) return false;
     GH::Actions::DropQueue(Frame);
-    UE_LOG(LogGHMelee, Verbose, TEXT("Melee cancel id=%d"), Id);
+    UE_LOG(LogGHMelee, Verbose, TEXT("Melee cancel id=%d ms=%lld"), Id,
+        Authoritative.PressId == Id ? Now() - Authoritative.PressedMs : 0LL);
     Publish(Frame);
     return true;
 }
@@ -526,7 +534,7 @@ bool UGHActions::Release(int32 Id, int32 Encounter, AGHBeast* Beast)
     const int64 Age = Time - Authoritative.PressedMs;
     const auto Tier = Authoritative.Timing.Stage(Age);
     UE_LOG(LogGHMelee, Verbose, TEXT("Melee server id=%d ms=%lld stage=%d"), Id, Age, int32(Tier));
-    if (Tier != EStage::Expired && PressBeast.Get() == Beast && Encounter == PressEncounter &&
+    if (PressBeast.Get() == Beast && Encounter == PressEncounter &&
         PressRules.Life == LifeId && PressRules.Melee.Shape.Matches(Pawn) &&
         (Beast ? Beast->Encounter() == Encounter && Beast->Health() && Beast->CanReach(Pawn) : Encounter == 0))
     {
@@ -586,10 +594,10 @@ void UGHActions::TickMelee()
         return Target->Health() ? Target->Encounter() : INDEX_NONE;
     };
     const int32 Encounter = Live(PressBeast.Get(), PressRules);
-    if (Frame.PressId && (Encounter != PressEncounter || Time - Frame.PressedMs >= Frame.Timing.TimeoutMs))
+    if (Frame.PressId && Encounter != PressEncounter)
     {
-        UE_LOG(LogGHMelee, Verbose, TEXT("Melee stop id=%d timeout=%d ms=%lld encounter=%d"), Frame.PressId,
-            Time - Frame.PressedMs >= Frame.Timing.TimeoutMs, Time - Frame.PressedMs, Encounter);
+        UE_LOG(LogGHMelee, Verbose, TEXT("Melee stop id=%d ms=%lld encounter=%d"), Frame.PressId,
+            Time - Frame.PressedMs, Encounter);
         DropPress(Frame);
     }
     if (Frame.QueuedId)
@@ -661,13 +669,13 @@ void UGHActions::Predict(EGHAction Command, int32 Request, int32 PressId, int32 
             Predicted = Frame;
             DropPress(Predicted);
         }
-        else if (Tier != EStage::Expired && Allows(Move)) Predicted = Next(Move);
+        else if (Allows(Move)) Predicted = Next(Move);
         else
         {
             Predicted = Frame;
             DropQueue(Predicted);
             const auto Motion = Current();
-            if (Tier != EStage::Expired && PressRules.BufferMs > 0 &&
+            if (PressRules.BufferMs > 0 &&
                 (Tier == EStage::Tap || Motion == M::Strike || Motion == M::Heavy))
                 QueueRelease(Predicted,Move,Time,PressRules.BufferMs);
             else DropPress(Predicted);

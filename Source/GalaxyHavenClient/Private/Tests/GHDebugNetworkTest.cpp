@@ -493,7 +493,7 @@ namespace GH::DebugTests
                         }
                         if (Phase==6)
                         {
-                            if (!SlateTests::ClickButton(TEXT("PackChest"))) return false;
+                            if (!SlateTests::UsePackItem(TEXT("PackChest"))) return false;
                             ++Phase;
                             return false;
                         }

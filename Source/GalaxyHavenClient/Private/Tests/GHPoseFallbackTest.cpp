@@ -64,9 +64,9 @@ bool FGHPoseFallbackTest::RunTest(const FString&)
         }
 
         TArray<FTransform> Pose = Original;
-        const auto CheckLayers = [&]
+        const auto CheckPose = [&]
         {
-            TestTrue(TEXT("上身覆盖保留根和腿"), Pose[0].Equals(Original[0]) && Pose[Foot].Equals(Original[Foot]));
+            TestTrue(TEXT("动作不改变根骨骼"), Pose[0].Equals(Original[0]));
             TestTrue(TEXT("手部有真实位移"), FVector::Dist(Pose[Hand].GetLocation(),Original[Hand].GetLocation()) > 1.);
         };
         FPoseInput Input;
@@ -83,14 +83,22 @@ bool FGHPoseFallbackTest::RunTest(const FString&)
         FCombatPose Combat;
         Combat.Apply(Mesh,Pose,Input,Resolve(Input),Library,Trace);
         TestTrue(TEXT("按本机真实可用性选片"), (Trace.Clip == TEXT("Strike1")) == bStrike);
-        CheckLayers();
+        CheckPose();
+        const FTransform StrikeFoot = Pose[Foot];
+        Pose = Original;
+        Pose[Foot].AddToTranslation(FVector(0,0,20));
+        Input.Speed = 500.f;
+        Trace = {};
+        Combat.Apply(Mesh,Pose,Input,Resolve(Input),Library,Trace);
+        TestTrue(TEXT("跑动中出拳的脚步只由近战动作决定"), Pose[Foot].Equals(StrikeFoot,.01));
+        Input.Speed = 0.f;
         Pose = Original;
         Library.Disable(TEXT("Strike1"));
         TestTrue(TEXT("单段禁用不影响挥镐"), Library.Has(TEXT("Mine")) == bMine);
         Trace = {};
         Combat.Apply(Mesh,Pose,Input,Resolve(Input),Library,Trace);
         TestTrue(TEXT("缺片走程序拳"), Trace.Clip == TEXT("ProceduralCombat") && Trace.Reason == TEXT("MissingCombatClip"));
-        CheckLayers();
+        CheckPose();
         Pose = Original;
         Pose.Pop();
         const auto Short = Pose;
@@ -113,7 +121,8 @@ bool FGHPoseFallbackTest::RunTest(const FString&)
             Trace = {};
             Work.Apply(Mesh,Pose,Input,Resolve(Input),Library,Trace);
             Tool.Apply(Mesh,Pose,Input,Trace);
-            CheckLayers();
+            CheckPose();
+            TestTrue(TEXT("工具动作保留步态"), Pose[Foot].Equals(Original[Foot]));
         };
         ApplyTool();
         TestTrue(TEXT("可用挥镐正常混合"), (Trace.Clip == TEXT("Mine")) == bMine);

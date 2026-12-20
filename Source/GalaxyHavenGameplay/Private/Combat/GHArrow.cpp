@@ -105,5 +105,5 @@ void AGHArrow::Tick(float DeltaSeconds)
     SetActorTickEnabled(false);
     ForceNetUpdate();
     SetLifeSpan(StaySeconds);
-    if (Beast) Beast->RangedHit(*Pawn,GetActorLocation(),Power,ShotId,EGHImpactSource::Arrow);
+    if (Beast) Beast->RangedHit(*Pawn,GetActorLocation(),Power,ShotId,EGHImpactSource::Arrow,Direction,bFullDraw);
 }

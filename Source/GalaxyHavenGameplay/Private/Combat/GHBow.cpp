@@ -14,6 +14,9 @@ DEFINE_LOG_CATEGORY_STATIC(LogGHArchery,Log,All);
 
 namespace GH::Archery
 {
+    // 点射也要走完举弓和起拉。满蓄时长不变，默认 320 毫秒后才可松弦。
+    constexpr double QuickDraw = .4;
+
     static UGHInventoryComponent* Quiver(const AGHPlanetCharacter& Pawn)
     {
         auto* PC = Pawn.GetController();
@@ -72,6 +75,12 @@ double UGHEquipmentComponent::BowRemaining() const
 double UGHEquipmentComponent::BowCooldown() const
 {
     return FMath::Max(0.,NextShot-GH::Archery::InputTime(*GetOwner()));
+}
+
+double UGHEquipmentComponent::BowDrawWait() const
+{
+    if (!DrawingBow()) return 0.;
+    return FMath::Max(0.,Bow.Start + Bow.Duration * GH::Archery::QuickDraw - GH::Archery::InputTime(*GetOwner()));
 }
 
 void UGHEquipmentComponent::NotifyBow(const FText& Message)
@@ -297,7 +306,8 @@ void UGHEquipmentComponent::ReleaseBow(FVector Direction)
     Bow.Strength = BowCharge();
     Bow.Direction = Direction;
     ReleasedAt = GH::Archery::InputTime(*GetOwner());
-    NextShot = ReleasedAt+BowRules.Interval;
+    const double Recovery = GH::Debug::Read(GetWorld(), EGHParam::BowRecoveryMs) * .001;
+    NextShot = ReleasedAt + FMath::Max(BowRules.Interval, Recovery);
     const int32 Request = Bow.Request;
     UE_LOG(LogGHArchery,Verbose,TEXT("release id=%d ready=%.3f"),Request,NextShot);
     Bow.Request = 0;
@@ -327,7 +337,10 @@ bool UGHEquipmentComponent::Shoot(FVector Direction)
     Arrow->Speed = BowRules.Speed;
     Arrow->Radius = BowRules.Radius;
     Arrow->StaySeconds = BowRules.StaySeconds;
-    Arrow->Power = BowRules.Power + FMath::RoundToInt(BowRules.Bonus*Bow.Strength);
+    // 必要的起拉时间不额外增加点射威力。
+    const float Charge = float(FMath::Max(0., (Bow.Strength - GH::Archery::QuickDraw) / (1. - GH::Archery::QuickDraw)));
+    Arrow->Power = BowRules.Power + FMath::RoundToInt(BowRules.Bonus * Charge);
+    Arrow->bFullDraw = Bow.Strength >= 1.f;
     Arrow->ShotId = Shots + 1;
     Arrow->ShooterLife = DrawLife;
     Arrow->Fired = GetWorld()->GetTimeSeconds();
@@ -347,9 +360,8 @@ void UGHEquipmentComponent::ServerEndBow_Implementation(int32 Request, bool bSho
     GetWorld()->GetTimerManager().ClearTimer(DrawWatch);
     if (!bShoot) return CancelBow();
     if (const auto Block = DrawBlock(Direction); Block != EGHBowBlock::None) return CancelBow(Block);
-    // 专服允许提前一个采样周期收到开弓。两条可靠消息同帧到达时，
-    // 等待剩余冷却后再复核这次松弦，仍由 Shoot 限制射速并扣箭。
-    if (const double Wait = BowCooldown(); Wait > 0.)
+    // 起拉从上一箭冷却结束后计时。两条消息同帧到达也必须完成起拉，再复核状态和扣箭。
+    if (const double Wait = BowDrawWait(); Wait > 0.)
     {
         const auto Fire = FTimerDelegate::CreateUObject(this,&UGHEquipmentComponent::ServerEndBow_Implementation,
             Request,true,Direction);

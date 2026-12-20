@@ -38,6 +38,7 @@ void UGHInventoryPanel::PlayerControllerChanged(APlayerController* NewPlayerCont
         return;
     }
 
+    Memory = MakeShared<GH::Pack::FPackMemory>();
     Viewport = Client;
     const auto InventoryView = SNew(SBox);
     const auto Galaxy = SNew(SGHGalaxyMap, NewPlayerController);
@@ -129,6 +130,7 @@ void UGHInventoryPanel::RemovePanel()
         Viewport->RemoveViewportWidgetForPlayer(GetLocalPlayer(), Panel.ToSharedRef());
     }
     Panel.Reset();
+    Memory.Reset();
     Viewport.Reset();
 }
 

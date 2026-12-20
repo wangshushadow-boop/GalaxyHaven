@@ -5,9 +5,13 @@
 #include "Galaxy/SGHMovableWindow.h"
 #include "Planet/SGHPlanetView.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Rendering/DrawElements.h"
+#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/SNullWidget.h"
+#include "Widgets/SOverlay.h"
+#include "Widgets/Text/STextBlock.h"
 
 namespace GH::Pack
 {
@@ -34,12 +38,49 @@ namespace GH::Pack
         return Pawn ? EEntry(Pawn->Hands().HeldEntry()) : EEntry::Empty;
     }
 
+    int32 SFieldPack::HeldSlot() const
+    {
+        const EEntry Entry = Held();
+        if (Entry == EEntry::Empty) return INDEX_NONE;
+        return Layout().Slots.IndexOfByPredicate([Entry](const FGHBagSlot& Cell)
+        {
+            return Cell.Count > 0 && Cell.Item() == Entry;
+        });
+    }
+
+    void SFieldPack::SelectSlot(int32 Index, EEntry Template)
+    {
+        Selected = Index;
+        if (bChest) return;
+        Memory->Tab = Tab;
+        Memory->Index = Index;
+        const auto& Slots = Layout().Slots;
+        Memory->Item = Slots.IsValidIndex(Index) ? Slots[Index].Item() : Template;
+        Memory->Instance = Slots.IsValidIndex(Index) ? Slots[Index].InstanceId : 0;
+    }
+
+    void SFieldPack::RestoreSelection()
+    {
+        // 整理或穿戴会改变格号。装备按实例找回，材料优先保留原堆，再找同类剩余堆。
+        Selected = Memory->Index;
+        if (Selected == INDEX_NONE) return;
+        const auto& Slots = Layout().Slots;
+        const auto Same = [this](const FGHBagSlot& Cell)
+        {
+            return Cell.Count > 0 && Cell.Item() == Memory->Item && Cell.InstanceId == Memory->Instance;
+        };
+        if (!Slots.IsValidIndex(Selected) || !Same(Slots[Selected]))
+            SelectSlot(Slots.IndexOfByPredicate(Same));
+    }
+
     void SFieldPack::Open(EPage Page)
     {
         ResetDrag();
-        Selected = INDEX_NONE;
+        NoticeUntil = 0;
+        LastNotice = FText::GetEmpty();
         bChest = Page == EPage::Chest;
-        Tab = bChest ? EPage::All : Page;
+        Tab = bChest || Page == EPage::Resume ? Memory->Tab : Page;
+        if (Tab != Memory->Tab) SelectSlot(INDEX_NONE);
         Message = FText::GetEmpty();
         FillGrid();
     }
@@ -57,17 +98,36 @@ namespace GH::Pack
         {
             if (View && View->PressedEntry) View->AbortEntryDrag();
             ResetDrag();
-            Selected = INDEX_NONE;
             FillGrid();
         }
         if (bChest && (!Bag.IsValid() || !Bag->CanAccessChest())) bChest = false;
+        if (HandPreview != Held())
+        {
+            HandPreview = Held();
+            if (HoveredTile.Pin() == Hand || (bMenu && IsHandItem(MenuItem))) HidePopup();
+        }
+        if (bCarrying && Layout().Slots.IsValidIndex(Source))
+            ShowDrag(FSlateApplication::Get().GetCursorPos(),Layout().Slots[Source].Item());
+        const FText Current = Notice();
+        if (!Current.EqualTo(LastNotice))
+        {
+            LastNotice = Current;
+            NoticeUntil = Current.IsEmpty() ? 0. : FPlatformTime::Seconds() + 2.8;
+        }
+        UpdateHover();
+    }
+
+    bool SFieldPack::IsTileVisible(int32 Index) const
+    {
+        // 打开箱子后下方网格被隐藏，已穿戴背包也在该网格内。
+        return Tiles[Index] && (!bChest || (IsWearSlot(Index) && Index != WearSlot(EEntry::Pack)));
     }
 
     int32 SFieldPack::Hit(FVector2D Point) const
     {
         for (int32 I = 0; I < Total; ++I)
         {
-            if (!Tiles[I] || (bChest && !IsWearSlot(I))) continue;
+            if (!IsTileVisible(I)) continue;
             if (Tiles[I]->GetCachedGeometry().IsUnderLocation(Point)) return I;
         }
         return INDEX_NONE;
@@ -75,7 +135,8 @@ namespace GH::Pack
 
     void SFieldPack::ResetDrag()
     {
-        DiscardIndex = INDEX_NONE;
+        HidePopup();
+        ShowDrag(FVector2D::ZeroVector,EEntry::Empty);
         Source = Hover = INDEX_NONE;
         bPartial = bCarrying = false;
         Amount = 0;
@@ -83,7 +144,7 @@ namespace GH::Pack
 
     bool SFieldPack::DismissSplit()
     {
-        if (!bCarrying && DiscardIndex == INDEX_NONE) return false;
+        if (!bCarrying && !bMenu) return false;
         ResetDrag();
         return true;
     }
@@ -93,13 +154,13 @@ namespace GH::Pack
         const bool bRight = Mouse.GetEffectingButton() == EKeys::RightMouseButton;
         if (bRight && DismissSplit()) return FReply::Handled();
         if (!bRight && Mouse.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Unhandled();
-        DiscardIndex = INDEX_NONE;
-        if (Version != Layout().Version || !Layout().Slots.IsValidIndex(Index) || (bChest && !IsWearSlot(Index))) return FReply::Handled();
+        HidePopup();
+        if (Version != Layout().Version || !Layout().Slots.IsValidIndex(Index) || (bChest && !IsTileVisible(Index))) return FReply::Handled();
         const auto& Cell = Layout().Slots[Index];
         Message = FText::GetEmpty();
         if (View) View->BagNotice = FText::GetEmpty();
         if (Bag.IsValid()) Bag->DropFeedback = FText::GetEmpty();
-        if (bRight) return Cell.Count ? Activate(Index) : FReply::Handled();
+        if (bRight) return Cell.Count ? OpenMenu(Cell.Item(),Index,Mouse) : FReply::Handled();
         if (bCarrying)
         {
             if (Source == Index)
@@ -118,7 +179,11 @@ namespace GH::Pack
             Message = INVTEXT("请选择空格或同类材料");
             return FReply::Handled();
         }
-        if (!Cell.Count) return FReply::Handled();
+        if (!Cell.Count)
+        {
+            SelectSlot(INDEX_NONE);
+            return FReply::Handled();
+        }
         Source = Index;
         Start = Pointer = Mouse.GetScreenSpacePosition();
         bPartial = Cell.Count > 1 && (Mouse.IsShiftDown() || Mouse.IsControlDown());
@@ -166,30 +231,21 @@ namespace GH::Pack
             return Release;
         }
         const int32 From = Source, To = Hit(Position), Count = Amount;
-        if (View && !bChest)
-        {
-            if (DropZone->GetCachedGeometry().IsUnderLocation(Position)) return Exchange(false);
-            if (DiscardZone->GetCachedGeometry().IsUnderLocation(Position)) return Exchange(true);
-        }
         const auto Item = Layout().Slots[From].Item();
-        const bool bClick = (Position-Start).SizeSquared() <= 64 && From == To;
-        if (bClick) Selected = From;
-        if (bPartial && bClick)
+        // 单击只选择。越过拖动阈值后，松手才允许换位、穿戴或使用。
+        if ((Position-Start).SizeSquared() <= 64)
         {
-            bCarrying = true;
+            if (From == To) SelectSlot(From);
+            if (bPartial && From == To) bCarrying = true;
+            else ResetDrag();
             return Release;
         }
         ResetDrag();
-        if (!bClick)
-        {
-            if (To != INDEX_NONE && To != From) return Move(From,To,Count,Version);
-            if (View && Count == Layout().Slots[From].Count && (Suit->GetCachedGeometry().IsUnderLocation(Position) ||
-                (Hand->GetCachedGeometry().IsUnderLocation(Position) && IsHandItem(Item))))
-                return Activate(From);
-            return Release;
-        }
-        if (MaterialIndex(Item) != Inventory::ResourceCount) return Release;
-        return Activate(From);
+        if (To != INDEX_NONE && To != From) return Move(From,To,Count,Version);
+        if (View && Count == Layout().Slots[From].Count && (Suit->GetCachedGeometry().IsUnderLocation(Position) ||
+            (IsHandItem(Item) && Hand->GetCachedGeometry().IsUnderLocation(Position))))
+            return Activate(From);
+        return Release;
     }
 
     FReply SFieldPack::Activate(int32 From)
@@ -215,52 +271,15 @@ namespace GH::Pack
             else if (Bag->HasChest()) Message = INVTEXT("请靠近已建造的私人箱子");
             else
             {
-                Selected = From;
+                SelectSlot(From);
                 const int32 Cost = Bag->ChestCost();
                 if (Bag->GetSnapshot().Quantity(Inventory::Wood) >= Cost)
                     Bag->ServerBuildChest(Bag->GetSnapshot().Revision,Cost);
+                else Message = FText::Format(INVTEXT("建造箱子需要 {0} 份木材"),Cost);
             }
             return Release;
         }
         return View->UseEntry(Item);
-    }
-
-    FReply SFieldPack::Exchange(bool bDiscard)
-    {
-        const int32 From = Source == INDEX_NONE ? Selected : Source;
-        const auto Reply = FReply::Handled().ReleaseMouseCapture();
-        if (!View || bChest || Version != Layout().Version || !Layout().Slots.IsValidIndex(From))
-        {
-            Message = INVTEXT("请先选择物品");
-            return Reply;
-        }
-        const auto& Cell = Layout().Slots[From];
-        const int32 N = Source == INDEX_NONE ? Cell.Count : Amount;
-        ResetDrag();
-        if (IsWearSlot(From) || Cell.Item() == Held()) Message = INVTEXT("请先卸下装备或按 X 收起工具");
-        else if (!CanDrop(Cell.Item())) Message = INVTEXT("建造配方不能丢弃");
-        else if (bDiscard && MaterialIndex(Cell.Item()) == Inventory::ResourceCount) Message = INVTEXT("工具和装备可丢下，不能永久废弃");
-        else if (bDiscard)
-        {
-            DiscardIndex = From;
-            DiscardCount = N;
-        }
-        else
-        {
-            Bag->ServerDrop(From,N,Version,false);
-            Selected = INDEX_NONE;
-            Message = FText::GetEmpty();
-        }
-        return Reply;
-    }
-
-    FReply SFieldPack::ConfirmDiscard()
-    {
-        if (Bag.IsValid() && Version == Layout().Version && DiscardIndex != INDEX_NONE)
-            Bag->ServerDrop(DiscardIndex,DiscardCount,Version,true);
-        ResetDrag();
-        Selected = INDEX_NONE;
-        return FReply::Handled();
     }
 
     void SFieldPack::Adjust(double Delta)
@@ -286,6 +305,8 @@ namespace GH::Pack
     {
         if (!HasMouseCapture() && !bCarrying) return FReply::Unhandled();
         MovePointer(Mouse.GetScreenSpacePosition());
+        if (!View && !bCarrying && Layout().Slots.IsValidIndex(Source))
+            ShowDrag(Pointer,(Pointer-Start).SizeSquared() > 64 ? Layout().Slots[Source].Item() : EEntry::Empty);
         return FReply::Handled();
     }
 
@@ -302,22 +323,41 @@ namespace GH::Pack
         return FReply::Unhandled();
     }
 
-    int32 SFieldPack::OnPaint(const FPaintArgs& Args,const FGeometry& Geo,const FSlateRect& Clip,
-        FSlateWindowElementList& Out,int32 Layer,const FWidgetStyle& Style,bool Enabled) const
+    TSharedRef<SWidget> SFieldPack::DragLayer()
     {
-        Layer = SCompoundWidget::OnPaint(Args,Geo,Clip,Out,Layer,Style,Enabled);
-        if (Layout().Slots.IsValidIndex(Source) && (bPartial || (!View && (Start-Pointer).SizeSquared() > 64)))
-        {
-            const auto Item = Layout().Slots[Source].Item();
-            const FString Value = FString::Printf(TEXT("%s  × %d"),*Label(Item).ToString(),Amount);
-            FVector2f P = Geo.AbsoluteToLocal(Pointer) + FVector2f(14,16);
-            P.X = FMath::Min(P.X,Geo.GetLocalSize().X-154);
-            P.Y = FMath::Min(P.Y,Geo.GetLocalSize().Y-36);
-            FSlateDrawElement::MakeBox(Out,++Layer,Geo.ToPaintGeometry(FVector2f(152,33),FSlateLayoutTransform(P)),
-                ChartStyle::Frame());
-            FSlateDrawElement::MakeText(Out,++Layer,Geo.ToPaintGeometry(FVector2f(148,30),FSlateLayoutTransform(P+FVector2f(9,6))),
-                Value,FCoreStyle::GetDefaultFontStyle("Bold",12),ESlateDrawEffect::None,ChartStyle::Gold);
-        }
+        const auto Layer = SNew(SOverlay).Visibility(EVisibility::HitTestInvisible)
+            + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
+            [SAssignNew(DragIcon,SBox).Tag("BagDragIcon")];
+        DragRoot = Layer;
         return Layer;
+    }
+
+    void SFieldPack::ShowDrag(FVector2D Point, EEntry Item)
+    {
+        if (!DragIcon) return;
+        if (DragItem != Item)
+        {
+            DragItem = Item;
+            if (Item == EEntry::Empty) DragIcon->SetContent(SNullWidget::NullWidget);
+            else
+            {
+                auto Visual = SNew(SOverlay);
+                Visual->AddSlot().HAlign(HAlign_Center).VAlign(VAlign_Center)[Art(Item,49.f)];
+                if (bPartial)
+                    Visual->AddSlot().HAlign(HAlign_Right).VAlign(VAlign_Bottom)
+                    [
+                        SNew(SBorder).BorderImage(ChartStyle::Frame()).Padding(4,0)
+                        [SNew(STextBlock).ColorAndOpacity(ChartStyle::Gold)
+                            .Font(FCoreStyle::GetDefaultFontStyle("Bold",11))
+                            .Text_Lambda([this]{ return FText::AsNumber(Amount); })]
+                    ];
+                DragIcon->SetContent(Visual);
+            }
+        }
+        if (Item == EEntry::Empty) return;
+        // 图标由 Slate 居中排版，从拖动层中心平移到鼠标，不依赖图标尺寸或窗口缩放。
+        const auto& Geo = DragRoot->GetCachedGeometry();
+        const FVector2f Local(Geo.AbsoluteToLocal(Point));
+        DragIcon->SetRenderTransform(FSlateRenderTransform(Local - FVector2f(Geo.GetLocalSize()) * .5f));
     }
 }

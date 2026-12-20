@@ -113,6 +113,7 @@ bool UGHWildlife::Clear(const FVector& Point, const AGHWildBeast* Self, double S
 bool UGHWildlife::Place(FWalker& Walker, int32 Index, const APawn* Near)
 {
     auto* Beast = Walker.Beast.Get();
+    if (Beast && Beast->Health() > 0) return false;
     auto& World = *GetWorld();
     for (int32 Attempt = 0; Attempt < 32; ++Attempt)
     {
@@ -120,7 +121,7 @@ bool UGHWildlife::Place(FWalker& Walker, int32 Index, const APawn* Near)
         // 首批两只优先出现在首位玩家附近。周围没有空地时继续在全球采样。
         if (Beast)
         {
-            // 复活或被困时只在原领地找支撑。原点被占用时逐步扩大搜索范围。
+            // 只有死亡复活时才在原领地重新选点。
             Up = (Walker.Home - HomeCenter + Up * (Attempt * 40.)).GetSafeNormal();
         }
 #if WITH_DEV_AUTOMATION_TESTS
@@ -189,16 +190,14 @@ bool UGHWildlife::Place(FWalker& Walker, int32 Index, const APawn* Near)
         }
         else
         {
+            const auto* Species = Beast->Definition();
+            if (!Species) return false;
             Beast->SetActorLocationAndRotation(Point, Facing);
-            if (!Beast->Health())
-            {
-                const auto* Species = Beast->Definition();
-                if (!Species) return false;
-                ++Beast->Generation;
-                Beast->LifeHealth = Species->Health;
-            }
+            ++Beast->Generation;
+            Beast->LifeHealth = Species->Health;
             Beast->SetPhase(Phase::Roam);
         }
+        Walker.FallSpeed = 0.;
         Walker.LostSteps = 0;
         Walker.Steps = Random.RandRange(30, 75);
         Walker.Speed = PatrolSpeed(&World, Random);
@@ -307,14 +306,11 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
     auto& Beast = *Walker.Beast.Get();
     const double Now = GetWorld()->GetTimeSeconds();
     const double Age = Now - Beast.PhaseStart;
-    const auto Restore = [&]
-    {
-        if (Now >= Walker.RetryAt && !Place(Walker, Beast.GetNumber() - 1, nullptr))
-            Walker.RetryAt = Now + 1.;
-    };
     if (Beast.Phase() == Phase::Down)
     {
-        if (Age >= Beast.PhaseDuration && Beast.Encounter() < MAX_int32) Restore();
+        if (Age >= Beast.PhaseDuration && Beast.Encounter() < MAX_int32 &&
+            Now >= Walker.RetryAt && !Place(Walker, Beast.GetNumber() - 1, nullptr))
+            Walker.RetryAt = Now + 1.;
         return;
     }
 
@@ -322,12 +318,29 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
     const FVector Start = Beast.GetActorLocation();
     const double Floor = FVector::Distance(HomeCenter, Start) - Height;
     FVector Here;
-    if (!Ground(*GetWorld(), (Start - HomeCenter).GetSafeNormal(), Floor + 30., Floor - 30., Here))
+    const FVector Up = (Start - HomeCenter).GetSafeNormal();
+    if (!Ground(*GetWorld(), Up, Floor + 30., Floor - 30., Here))
     {
         if (Beast.Phase() != Phase::Return) Beast.SetPhase(Phase::Return);
-        Restore();
+        // 只沿当地重力向下找第一层地面。陡壁、坑底和无法行走的位置都不能触发换点。
+        FHitResult Below;
+        if (Floor > 0. && GetWorld()->LineTraceSingleByObjectType(Below, HomeCenter + Up * (Floor + 30.), HomeCenter,
+            FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(WildFall), true)))
+        {
+            const double Gap = Below.Distance - 30.;
+            if (!Below.bStartPenetrating && Gap > .1)
+            {
+                const double Gravity = FMath::Abs(GetWorld()->GetGravityZ());
+                const double Drop = (Walker.FallSpeed + .5 * Gravity * StepSeconds) * StepSeconds;
+                Walker.FallSpeed = Drop >= Gap ? 0. : Walker.FallSpeed + Gravity * StepSeconds;
+                Beast.SetActorLocation(Start - Up * FMath::Min(Gap, Drop));
+                return;
+            }
+        }
+        Walker.FallSpeed = 0.;
         return;
     }
+    Walker.FallSpeed = 0.;
     if (!Here.Equals(Start, .1)) Beast.SetActorLocation(Here);
     const double FromHome = FVector::Distance(Here, Walker.Home);
     if (Beast.Phase() == Phase::Return)
@@ -338,7 +351,6 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
             Walker.Turn = Random.FRandRange(-90.f, 90.f);
             Beast.SetPhase(Phase::Roam);
         }
-        else if (Age > 12.) Restore();
         else Approach(Walker, Walker.Home, GH::Debug::Read(GetWorld(), EGHParam::WildReturn) * StepSeconds);
         return;
     }

@@ -126,6 +126,8 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 
 ### [Items.csv](Items/Items.csv)　物品身份、装备位置和初始发放
 
+**测试时注意**　双击 [运行游戏.bat](../运行游戏.bat) 默认启用 `--all-items`，会补发矿卫重剑、勘探背包等可用物品。验证 `bStarter` 时请在项目根目录运行 `python Scripts/workspace.py run play --seed 2026`，使用正常开局。
+
 每行定义一种物品。先在这里找物品的 `Id` 和 `Label`，再根据需要调整以下字段。
 
 | 字段 | 含义 |

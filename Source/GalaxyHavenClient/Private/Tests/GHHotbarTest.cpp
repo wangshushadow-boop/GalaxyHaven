@@ -208,11 +208,18 @@ bool FGHHotbarTest::RunTest(const FString&)
             if (!TestTrue(TEXT("开包即显示角色预览"),!Center("SSuitPreview").IsZero())) return true;
             for (int32 I = 0; I < Wearables; ++I)
             {
-                const FName Tag(*FString::Printf(TEXT("WearSlot%d"),I));
+                const FName Tag = Cells + I == WearSlot(EEntry::Pack)
+                    ? FName(TEXT("BagHand")) : FName(*FString::Printf(TEXT("WearSlot%d"),I));
                 const auto Tile = FindWidget(View.ToSharedRef(),Tag);
                 if (!TestTrue(TEXT("八个装备位无需展开即可操作"),Tile && Path(Center(Tag)).ContainsWidget(Tile.Get())))
                     return true;
             }
+            Key(EKeys::Three);
+            if (!TestTrue(TEXT("开包数字键选构件，不施工、不捕获鼠标"), View->bBagOpen &&
+                View->ActiveEntry() == EEntry::Foundation && !View->HasMouseCapture() && !View->BuildPreview)) return true;
+            Key(EKeys::Five);
+            if (!TestTrue(TEXT("开包数字键切换手持物品，保留光标"), View->bBagOpen &&
+                View->HeldEntry() == EEntry::Fill && !View->bBuilding && !View->HasMouseCapture())) return true;
             Key(EKeys::Tab);
             Key(EKeys::Seven);
             Key(EKeys::One);
@@ -261,6 +268,8 @@ bool FGHHotbarTest::RunTest(const FString&)
         case 4:
             if (!View->PressedEntry)
             {
+                if (!TestTrue(TEXT("重新开包仍在建造分类"), !Center("Deck").IsZero() &&
+                    !FindWidget(View.ToSharedRef(),"PackSword"))) return true;
                 if (!Down("Dismantle") || !Up(Center("Hotbar9")) ||
                     !TestTrue(TEXT("拆除工具拖入数字格"),Bar->At(7) == EEntry::Empty && Bar->At(8) == EEntry::Dismantle) ||
                     !Down("Dismantle") || !Up(Target) || !TestTrue(TEXT("拆除移回第八格"),Bar->At(7) == EEntry::Dismantle))
@@ -287,8 +296,11 @@ bool FGHHotbarTest::RunTest(const FString&)
             GH::PoseTests::CaptureFrame(TEXT("HotbarHover"),true);
             break;
         case 5:
+            if (!TestTrue(TEXT("缩放界面后拖动图标中心仍跟随鼠标"),
+                FVector2D::Distance(Center("BagDragIcon"),Run->Last) < 2.)) return true;
             if (!Up(Target) || !TestTrue(TEXT("写入第八格"),Bar->At(7) == Expected)) return true;
             GH::PoseTests::CaptureFrame(TEXT("HotbarBound"),true);
+            if (!TestTrue(TEXT("返回全部物品后拖动材料"),ClickButton("BagTab0"))) return true;
             break;
         case 6:
             if (!Down("PackResource4")) return true;

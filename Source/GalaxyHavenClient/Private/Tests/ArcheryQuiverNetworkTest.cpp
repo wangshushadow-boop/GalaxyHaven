@@ -138,6 +138,7 @@ namespace GH::QuiverTests
                     return false;
                 }
                 case EStep::Shoot:
+                    if (Hands.BowDrawWait() > 0.) return false;
                     if (!PointerLeft({.58,.45},false) || Hands.DrawingBow() || SlateTests::PlanetView()->HasMouseCapture() ||
                         !Tap(EKeys::P)) return Fail(TEXT("自由光标松弦或恢复环视失败"));
                     Step = EStep::Empty;

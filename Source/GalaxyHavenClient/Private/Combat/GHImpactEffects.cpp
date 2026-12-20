@@ -13,14 +13,14 @@
 
 namespace
 {
-    // 将同一帧的剑光、刀痕和碎光合成一批渐变三角形。顶点使用视口局部坐标，适配 DPI。
-    struct FSwordLight
+    // 将同一帧的剑光、刀痕和远程命中火花合成一批渐变三角形。顶点使用视口局部坐标，适配 DPI。
+    struct FImpactLight
     {
         const FGeometry& Geo;
         TArray<FSlateVertex> Vertices;
         TArray<SlateIndex> Indices;
 
-        explicit FSwordLight(const FGeometry& InGeo) : Geo(InGeo) {}
+        explicit FImpactLight(const FGeometry& InGeo) : Geo(InGeo) {}
 
         void Point(FVector2f P, FColor Tint, float Alpha)
         {
@@ -113,10 +113,26 @@ namespace
 
 void UGHImpactRouter::Blade(AGHPlanetCharacter& Pawn, const FGHActionView& View, FVector Base, FVector Tip)
 {
+    const double Now = GetWorld()->GetTimeSeconds();
+    if (View.Frame.Motion == EGHMotion::Charge)
+    {
+        // 一次按压只保留一条随剑身移动的闪光，不把它计入挥砍轨迹和接触检测。
+        if (auto* Light = Blades.FindByPredicate([&](const FBlade& B) {
+            return B.Pawn.Get()==&Pawn && B.Life==View.Life && B.ChargePress==View.Frame.PressId;
+        }))
+        {
+            Light->Base = Base;
+            Light->Tip = Tip;
+            return;
+        }
+        const double Start = Now - .001*(View.HeldMs-View.Frame.Timing.FullMs);
+        Blades.Add(FBlade{&Pawn,View.Life,View.Frame.Instance,Start,.001*ChargeFlashMs,Base,Tip,
+            false,false,View.Frame.PressId});
+        return;
+    }
     if (GH::Debug::Enabled()) TraceContact(Pawn,View,Base,Tip);
     const double Duration = .001*Value(EGHParam::TrailMs);
     if (Duration<=0) return;
-    const double Now = GetWorld()->GetTimeSeconds();
     if (Blades.Num()>=64) Blades.RemoveAt(0,1,EAllowShrinking::No);
     Blades.Add(FBlade{&Pawn,View.Life,View.Frame.Instance,Now,Duration,Base,Tip,
         View.Frame.Motion==EGHMotion::Heavy,View.Frame.Combo==GH::Melee::SwordSteps});
@@ -204,9 +220,9 @@ void UGHImpactRouter::Draw(APlayerController& Player, const FGeometry& Geo, FSla
         }
     }
 
-    FSwordLight Light(Geo);
+    FImpactLight Light(Geo);
     // 每把剑单独接带。远端跳帧、切招、卸装或传送期间不能跨帧拉出长线。
-    if (Flash>0 && Value(EGHParam::TrailMs)>0)
+    if (Flash>0)
     {
         struct FEdge { FVector2f Base, Tip; float Life, Scale; };
         struct FStrip
@@ -235,6 +251,19 @@ void UGHImpactRouter::Draw(APlayerController& Player, const FGeometry& Geo, FSla
         for (const auto& B : Blades)
         {
             if (!B.Pawn.IsValid() || Now-B.At>=B.Duration || B.Life!=B.Pawn->Actions().Life()) continue;
+            if (B.ChargePress)
+            {
+                FVector2f A,Z;
+                if (!Visible((B.Base+B.Tip)*.5,B.Pawn.Get()) || !Project(B.Base,A) || !Project(B.Tip,Z)) continue;
+                const float T = FMath::Clamp(float((Now-B.At)/B.Duration),0.f,1.f);
+                const float Alpha = Flash*FMath::Sin(UE_PI*T);
+                const FVector2f Axis = (Z-A).GetSafeNormal();
+                const float Scale = FMath::Clamp((Z-A).Size()/115.f,.25f,1.6f);
+                Light.Glint((A+Z)*.5f,Axis,(Z-A).Size()*.62f,13.f*Scale,FColor(255,169,50),Alpha);
+                Light.Glint((A+Z)*.5f,Axis,(Z-A).Size()*.55f,4.f*Scale,FColor::White,Alpha);
+                Light.Glint(A+(Z-A)*(.2f+.75f*T),FVector2f(-Axis.Y,Axis.X),20.f*Scale,3.f*Scale,FColor::White,Alpha);
+                continue;
+            }
             auto* Strip = Strips.FindByPredicate([&](const FStrip& S){return S.Last->Pawn==B.Pawn;});
             if (!Strip)
             {
@@ -303,6 +332,26 @@ void UGHImpactRouter::Draw(APlayerController& Player, const FGeometry& Geo, FSla
                 const float Cut = Project(Point+50.*Cue.Slash,End) && (End-Center).SizeSquared()>1.f ?
                     FMath::Atan2(End.Y-Center.Y,End.X-Center.X) : Angle;
                 Light.Impact(Center,Cut,Size,T,Flash,Cue.bHeavy,Cue.Grade);
+            }
+            else if (Cue.Source == EGHImpactSource::Firearm || Cue.Source == EGHImpactSource::Arrow)
+            {
+                // 弹着点是白芯蓝光，箭头带出短促的暖色碎屑。按回执固定每束方向，避免逐帧闪烁。
+                const bool bBullet = Cue.Source == EGHImpactSource::Firearm;
+                const FColor Glow = bBullet ? FColor(62,218,255) : FColor(255,165,54);
+                const float Span = Size * (Cue.Grade==2 ? 50.f : 36.f);
+                const float Travel = 1.f-FMath::Square(1.f-T);
+                Light.Glint(Center,{1,0},Span,Span*.8f,Glow,Fade*(1.f-T));
+                Light.Glint(Center,{0,1},Span*.52f,Span*.24f,FColor::White,Fade*(1.f-T));
+                const int32 Count = (bBullet ? 9 : 6) + 2*Cue.Grade;
+                for (int32 I=0; I<Count; ++I)
+                {
+                    const float A = Cue.Lane*.6f + I*2.4f;
+                    const FVector2f Axis2D(FMath::Cos(A),FMath::Sin(A));
+                    const float Length = Span*(.6f+.23f*(I%4));
+                    const FVector2f Spark = Center + Axis2D*(Length*Travel) + FVector2f(0,T*T*Span*.35f);
+                    Light.Glint(Spark,Axis2D,Length*(1.f-T)*.55f,Size*4.f,Glow,Fade);
+                    Light.Glint(Spark,Axis2D,Length*(1.f-T)*.35f,Size*1.8f,FColor::White,Fade);
+                }
             }
             else
             {

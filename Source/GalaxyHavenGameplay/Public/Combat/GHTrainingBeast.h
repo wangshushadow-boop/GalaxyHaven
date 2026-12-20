@@ -49,6 +49,8 @@ private:
     friend class UGHActions;
     virtual void HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
     virtual void HitByArrow(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
+    virtual void ApplyRangedReaction(FVector Direction, uint8 Tier) override;
+    double StaggerUntil = 0.;
     void ApplyHit(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit, bool bArrow);
     void SensePlayers();
     const FGHMonsterDefinition* Definition() const;

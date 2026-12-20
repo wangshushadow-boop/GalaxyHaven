@@ -24,6 +24,7 @@ private:
         TWeakObjectPtr<AGHWildBeast> Beast;
         FVector Home = FVector::ZeroVector;
         double RetryAt = 0.;
+        double FallSpeed = 0.;
         int32 LostSteps = 0;
         int32 Steps = 0;
         double Speed = 0.;

@@ -46,18 +46,25 @@ bool AGHPlanetCharacter::CommitMelee(AGHBeast& Target, int32 Power, FGHImpactEve
 }
 
 void AGHBeast::RangedHit(AGHPlanetCharacter& Pawn, FVector Point,
-    int32 Power, int32 ShotId, EGHImpactSource Source)
+    int32 Power, int32 ShotId, EGHImpactSource Source, FVector Direction, bool bHeavy)
 {
     if (!HasAuthority() || !Health()) return;
     using namespace gametools::combat;
     const DamagePart Parts[]{{Power}};
     const auto Result = resolve_strike({Parts},{Health()});
-    if (Result.status == HitStatus::Success)
-    {
-        auto Event = FGHImpactEvent::Contact(Pawn, *this, Source, Point, Point - GetActorLocation());
-        Event.Instance = ShotId;
-        Event.Damage(Result);
-        HitByArrow(Pawn,Result);
-        if (Result.applied > 0) Pawn.Actions().PublishImpact(Event);
-    }
+    if (Result.status != HitStatus::Success || Result.applied <= 0) return;
+
+    // 以实际弹道计算受力方向。箭离弦后即使射手绕到背面或换枪，也不改变这一击。
+    auto Event = FGHImpactEvent::Contact(Pawn, *this, Source, Point, -Direction);
+    Event.Instance = ShotId;
+    Event.Damage(Result);
+    const double Now = GetWorld()->GetTimeSeconds();
+    if (RangedEncounter != Encounter() || Now > RangedChainUntil) RangedChain = 0;
+    RangedEncounter = Encounter();
+    RangedChainUntil = Now + 1.25;
+    Event.Tier = bHeavy ? 2 : RangedChain;
+    RangedChain = Event.Tier == 2 ? 0 : Event.Tier + 1;
+    HitByArrow(Pawn,Result);
+    if (!Result.downed_now) ApplyRangedReaction(Direction,Event.Tier);
+    Pawn.Actions().PublishImpact(Event);
 }

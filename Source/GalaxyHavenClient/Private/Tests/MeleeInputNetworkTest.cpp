@@ -340,8 +340,8 @@ bool FGHAirComboTest::RunTest(const FString&)
                 return false;
             if (Sword && Run->bHolding)
             {
-                // 第二次按住跨过上一刀接招截止时间，仍以按下时锁定的段数出招。
-                if (Moves.HeldMs() < (Run->HeavySent == 1 ? 720 : 310)) return false;
+                // 每一刀都在接招窗口内松手，跨窗重置由固定时钟用例覆盖。
+                if (Moves.HeldMs() < 310) return false;
                 if (!TestTrue(TEXT("松开长按"),GH::ArcheryInput::Mouse(EKeys::LeftMouseButton,false))) return true;
                 ++Run->HeavySent;
                 Run->bHolding = false;

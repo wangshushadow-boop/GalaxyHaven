@@ -127,7 +127,37 @@ namespace GH::Planet
                 const FQuat LowerSwing = FQuat::FindBetweenVectors(UpperSwing.RotateVector(LowerAxis),Dir*D-Elbow);
                 LowerRot = LowerSwing * UpperSwing * Pose[Lower].GetRotation();
             }
+
+            void Apply(const FReferenceSkeleton& Bones, TArray<FTransform>& Pose, FQuat Rotation) const
+            {
+                const TArray<FTransform,TInlineAllocator<192>> Base(Pose);
+                for (int32 I = Upper; I < Pose.Num(); ++I)
+                {
+                    const int32 Parent = Bones.GetParentIndex(I);
+                    if (I != Upper && Parent < Upper) continue;
+                    if (I != Upper) Pose[I] = Base[I].GetRelativeTransform(Base[Parent])*Pose[Parent];
+                    if (I == Upper) Pose[I].SetRotation(UpperRot);
+                    if (I == Lower) Pose[I].SetRotation(LowerRot);
+                    if (I == Hand) Pose[I].SetRotation(Rotation);
+                }
+            }
         };
+    }
+
+    // 待机持剑是全身过渡的起点或终点。出刀后不再单独混合右臂。
+    void FToolPose::ReadySword(const FReferenceSkeleton& Bones, TArray<FTransform>& Pose)
+    {
+        const int32 ChestIndex = Bones.FindBoneIndex(TEXT("spine_05"));
+        FArm Right{Bones.FindBoneIndex(TEXT("upperarm_r")),Bones.FindBoneIndex(TEXT("lowerarm_r")),
+            Bones.FindBoneIndex(TEXT("hand_r"))};
+        if (ChestIndex <= 0 || Right.Upper <= 0 || Right.Lower <= 0 || Right.Hand <= 0) return;
+        const FVector Goal = Pose[ChestIndex].GetLocation()+FVector(-25,22,-28);
+        Right.Solve(Pose,Pose[Right.Upper],Goal,FVector(-1,0,-.85));
+        const FVector LocalWrist = Pose[Right.Hand].GetRelativeTransform(Pose[Right.Lower]).GetLocation();
+        const FVector Axis(-FMath::Sin(.94),FMath::Cos(.94),.67);
+        const auto Blade = FRotationMatrix::MakeFromZX(-Axis,-Right.LowerRot.RotateVector(LocalWrist)).ToQuat();
+        const auto Grip = FExplorerSuit::Grip(EGHHeldItem::Sword).GetRotation();
+        Right.Apply(Bones,Pose,Blade*Grip.Inverse());
     }
 
     void FToolPose::Weapon(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose,
@@ -147,13 +177,19 @@ namespace GH::Planet
             return;
         }
         const auto& Bones = Mesh.GetSkeletalMeshAsset()->GetRefSkeleton();
+        if (!Bow && Trace.bSwordSequence)
+        {
+            AimAngles.Reset();
+            CloseGrip(Bones,Pose,false,HandR,Tips);
+            return;
+        }
         const FVector Center = Pose[Chest].GetLocation();
         const auto& Frame = Input.Action.Frame;
         const bool Strike = !Bow && (Frame.Motion == EGHMotion::Strike || Frame.Motion == EGHMotion::Heavy);
         const FQuat AttackFacing = Strike ? Animation::FCombatPose::Facing(Mesh,Frame,Trace.Phase) : FQuat::Identity;
         const FVector Up = FVector::UpVector, Front = AttackFacing.GetAxisY(), Side = -AttackFacing.GetAxisX();
         float T = Strike ? Trace.Phase : Bow && Input.bUsing ? Input.ToolPhase : 0.f;
-        if (Strike && !Trace.bSwordSequence && Frame.BeginMs>0 && Frame.DurationMs>Frame.BeginMs)
+        if (Strike && Frame.BeginMs>0 && Frame.DurationMs>Frame.BeginMs)
         {
             if (LastSwing!=Frame.OriginPress || LastCombo!=Frame.Combo)
             {
@@ -171,61 +207,38 @@ namespace GH::Planet
         {
             FArm Chain = Left ? FArm{UpperL,LowerL,HandL} : FArm{UpperR,LowerR,HandR};
             Chain.Solve(Pose,Pose[Chain.Upper],Goal,Pole);
-            if (Trace.bSwordSequence)
-            {
-                // 起收剑时把原片混回持剑姿势，避免最后一帧从空手步态突然跳回握剑。
-                Chain.UpperRot = FQuat::Slerp(Chain.UpperRot,Pose[Chain.Upper].GetRotation(),Trace.Weight);
-                Chain.LowerRot = FQuat::Slerp(Chain.LowerRot,Pose[Chain.Lower].GetRotation(),Trace.Weight);
-                Rotation = FQuat::Slerp(Rotation,Pose[Chain.Hand].GetRotation(),Trace.Weight);
-            }
-            const TArray<FTransform,TInlineAllocator<192>> Base(Pose);
-            for (int32 I = Chain.Upper; I < Pose.Num(); ++I)
-            {
-                const int32 Parent = Bones.GetParentIndex(I);
-                if (I != Chain.Upper && Parent < Chain.Upper) continue;
-                if (I != Chain.Upper) Pose[I] = Base[I].GetRelativeTransform(Base[Parent])*Pose[Parent];
-                if (I == Chain.Upper) Pose[I].SetRotation(Chain.UpperRot);
-                if (I == Chain.Lower) Pose[I].SetRotation(Chain.LowerRot);
-                if (I == Chain.Hand) Pose[I].SetRotation(Rotation);
-            }
+            Chain.Apply(Bones,Pose,Rotation);
         };
         if (!Bow)
         {
             AimAngles.Reset();
-            // 原片完全混入后，握剑手只走原片轨迹。
-            if (!Trace.bSwordSequence || Trace.Weight < 1.f)
+            if (!Strike)
             {
-                const bool Light = !Trace.bSwordSequence && Frame.Motion == EGHMotion::Strike;
+                ReadySword(Bones,Pose);
+                Trace.Clip = TEXT("KnightSword");
+            }
+            else
+            {
+                const bool Light = Frame.Motion == EGHMotion::Strike;
                 const double Raise = Light ? Ease(0,.14f)*(1.-Ease(.14f,.42f)) : 0.;
                 const double Cut = Light ? Ease(.12f,.45f)*(1.-Ease(.5f,1.f)) : 0.;
                 const double Across = Frame.Combo == 2 ? -1. : 1.;
                 const double Angle = .94*(1.-FMath::Max(Raise,Cut)) + Across*(.98*Raise-1.20*Cut);
-                const double Guard = Frame.Motion == EGHMotion::Guard && Frame.bSword ? Trace.Weight : 0.;
-                // 护手抬到胸前，剑尖斜向左上，左臂沿用战斗姿态的防御动作。
-                const FVector SwingAxis = (Front*FMath::Cos(Angle) + Side*FMath::Sin(Angle) +
+                const FVector Axis = (Front*FMath::Cos(Angle) + Side*FMath::Sin(Angle) +
                     Up*(.67+Raise*1.06-Cut*1.05)).GetSafeNormal();
-                const FVector Axis = FMath::Lerp(SwingAxis,Front*.24-Side*.82+Up*.52,Guard).GetSafeNormal();
                 FQuat BladeRotation = FRotationMatrix::MakeFromZY(-Axis,Up).ToQuat();
                 FVector Goal = Center+Front*(22.+17.*Cut)+Side*(25.+Across*(15.*Raise-36.*Cut))+Up*(-28.+51.*Raise+16.*Cut);
-                Goal = FMath::Lerp(Goal,Center+Front*39.+Side*22.-Up*7.,Guard);
-                const bool Heavy = !Trace.bSwordSequence && Frame.Motion == EGHMotion::Heavy;
-                const bool Winding = !Trace.bSwordSequence && Frame.Motion == EGHMotion::Charge;
-                if (!Heavy)
-                    SwordLift = Winding ? FMath::SmoothStep(0.,140.,double(Input.Action.HeldMs-Frame.Timing.LightMs)) : 0.;
-                if (Winding || Heavy)
+                if (Frame.Motion == EGHMotion::Heavy)
                 {
-                    double Lift = SwordLift, Drop = 0., Follow = 0.;
-                    if (Heavy)
-                    {
-                        // 刚过长按门槛就松手时，先接着上帧抬剑，再在命中窗口起点劈到正前方。
-                        const double Age = Trace.Phase * Frame.DurationMs;
-                        const double Contact = Frame.BeginMs, End = Frame.EndMs;
-                        const double Ready = Contact*.42*(1.-SwordLift);
-                        if (Ready > 0.) Lift = FMath::Lerp(SwordLift,1.,FMath::SmoothStep(0.,Ready,Age));
-                        Drop = FMath::SmoothStep(Ready,Contact,Age);
-                        Follow = FMath::SmoothStep(Contact,End,Age);
-                        Lift *= 1. - FMath::SmoothStep(End,double(Frame.DurationMs),Age);
-                    }
+                    // 仅在重击原片缺失时按本次出招快照生成挥剑轨迹。
+                    const double Age = Trace.Phase * Frame.DurationMs;
+                    const double Contact = Frame.BeginMs, End = Frame.EndMs;
+                    const double Wind = Frame.SwordWind / 255.;
+                    const double Ready = Contact*.42*(1.-Wind);
+                    const double RaiseSword = Ready > 0. ? FMath::Lerp(Wind,1.,FMath::SmoothStep(0.,Ready,Age)) : 1.;
+                    const double Drop = FMath::SmoothStep(Ready,Contact,Age);
+                    const double Follow = FMath::SmoothStep(Contact,End,Age);
+                    const double Lift = RaiseSword * (1. - FMath::SmoothStep(End,double(Frame.DurationMs),Age));
                     const double Arc = 2.1*(1.-Drop) - .78*Follow;
                     const FVector Chop = Front*FMath::Cos(Arc) + Up*FMath::Sin(Arc);
                     const FVector Hand = Center+Front*(12.+43.*Drop-15.*Follow)+Side*(26.-16.*Drop)+Up*(46.-42.*Drop-26.*Follow);
@@ -243,11 +256,7 @@ namespace GH::Planet
                     Goal += Front*(Remaining*4.*Cut*(1.-Cut));
                 }
                 Arm(false,Goal,BladeRotation*Grip.GetRotation().Inverse(),Side-Up*.85);
-                if (!Trace.bSwordSequence)
-                {
-                    Trace.Clip = TEXT("KnightSword");
-                    if (!Strike) Trace.Phase = T;
-                }
+                Trace.Clip = TEXT("KnightSword");
             }
             CloseGrip(Bones,Pose,false,HandR,Tips);
             return;
@@ -347,11 +356,19 @@ namespace GH::Planet
         const Animation::FPoseInput& Input, const Animation::FPoseTrace& Trace) const
     {
         const auto& Frame = Input.Action.Frame;
-        if (!bReady || !Pose.IsValidIndex(HandR) || Trace.Plan.Upper != Animation::EUpper::Combat ||
-            (Frame.Motion != EGHMotion::Strike && Frame.Motion != EGHMotion::Heavy)) return;
-        // 等握姿混入后再记录，避免把抬手切换的第一帧画成反向剑光。
-        const float Age = Trace.Phase * Frame.DurationMs;
-        if (Age < FMath::Max(25,Frame.BeginMs-110) || Age > Frame.EndMs+65) return;
+        if (!bReady || !Pose.IsValidIndex(HandR) || Trace.Plan.Upper != Animation::EUpper::Combat) return;
+        if (Frame.Motion == EGHMotion::Charge)
+        {
+            const int64 FullAge = Input.Action.HeldMs - Frame.Timing.FullMs;
+            if (!Frame.PressId || FullAge < 0 || FullAge >= UGHImpactRouter::ChargeFlashMs) return;
+        }
+        else
+        {
+            if (Frame.Motion != EGHMotion::Strike && Frame.Motion != EGHMotion::Heavy) return;
+            // 等握姿混入后再记录，避免把抬手切换的第一帧画成反向剑光。
+            const float Age = Trace.Phase * Frame.DurationMs;
+            if (Age < FMath::Max(25,Frame.BeginMs-110) || Age > Frame.EndMs+65) return;
+        }
         auto* Pawn = CastChecked<AGHPlanetCharacter>(Mesh.GetOwner());
         if (auto* FX = Mesh.GetWorld()->GetSubsystem<UGHImpactRouter>())
         {

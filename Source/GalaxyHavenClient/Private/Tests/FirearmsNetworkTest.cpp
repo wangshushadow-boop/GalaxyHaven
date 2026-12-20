@@ -28,11 +28,12 @@ namespace GH::FirearmTest
         FAutomationTestBase& Test;
         explicit FRun(FAutomationTestBase& InTest) : Test(InTest) {}
         TWeakObjectPtr<AGHPlanetCharacter> Partner;
-        enum class EStep { Meet, Camp, Summon, Bag, Select, Raise, Aim, Fire, Fired, BeginReload, Interrupted, Reload, Next, Done };
+        enum class EStep { Meet, Camp, Summon, Bag, Select, Raise, Aim, Fire, Fired, BeginReload, Interrupted, EmptyGun, Reload, Next, Done };
         EStep Step = EStep::Meet;
         double Start = FPlatformTime::Seconds(), Wait = 0.;
         bool bDriver = false;
-        int32 Index = 0, Seen = 0, Shots = 0, Reloads = 0;
+        int32 Index = 0, Seen = 0, Shots = 0, Reloads = 0, InitialAmmo = 0;
+        int32 UsedAmmo = 0;
 
         TSet<FName> Played;
 
@@ -72,6 +73,8 @@ namespace GH::FirearmTest
                     if (Other->GetLocalRole()!=ROLE_SimulatedProxy || !Other->GetPlayerState()) continue;
                     bDriver = Local->GetPlayerState()->GetPlayerId() < Other->GetPlayerState()->GetPlayerId();
                     Partner = Other;
+                    InitialAmmo = Bag->AmmoCount();
+                    if (InitialAmmo < 3) return Fail(TEXT("初始背包缺少通用备弹"));
                     for (auto Item : {EEntry::Gun,EEntry::Rifle,EEntry::Pistol,EEntry::LongPistol})
                         if (!Bag->GetSnapshot().Layout.Has(Item)) return Fail(TEXT("缺少初始枪械"));
                     if (!Tap(EKeys::J)) return Fail(TEXT("营地未打开"));
@@ -115,6 +118,7 @@ namespace GH::FirearmTest
             if (Hands.HeldItem()==EGHHeldItem::BlockGun)
             {
                 if ((Model && Model->IsVisible()) || Seen!=7 || Shots!=7 || Reloads!=7 ||
+                    Bag->AmmoCount()!=InitialAmmo-UsedAmmo ||
                     Beast->Health()!=48 || Bag->ArrowCount()!=30) return Fail(TEXT("切回试射枪后结果不一致"));
                 if (bDriver)
                     for (const auto* Name : Names)
@@ -138,8 +142,9 @@ namespace GH::FirearmTest
                 Step = EStep::Select;
                 break;
             case EStep::Select:
-                if (!SlateTests::ClickButton(FName(*FString::Printf(TEXT("PackEntry%d"),int32(EEntry::Rifle)+Index))) ||
-                    Hands.HeldEntry()!=uint8(EEntry::Rifle)+Index) return Fail(TEXT("背包换枪失败"));
+                if (!SlateTests::UsePackItem(FName(*FString::Printf(TEXT("PackEntry%d"),int32(EEntry::Rifle)+Index))))
+                    return false;
+                if (Hands.HeldEntry()!=uint8(EEntry::Rifle)+Index) return Fail(TEXT("背包换枪失败"));
                 Step = EStep::Raise;
                 Wait = Now+.25;
                 break;
@@ -216,6 +221,12 @@ namespace GH::FirearmTest
                     if (!Tap(EKeys::P)) return Fail(TEXT("恢复环视失败"));
                 }
                 else Mouse(EKeys::RightMouseButton,false);
+                if (Index == 2)
+                {
+                    // 最后一把枪向天打空，不按 R，双方都应看到换弹片段。
+                    Step = EStep::EmptyGun;
+                    break;
+                }
                 if (!Tap(EKeys::R) || !Hands.Reloading()) return Fail(TEXT("换弹未开始"));
                 Hands.UseFirearm(Local->GetActorForwardVector());
                 if (Index == 0)
@@ -231,16 +242,34 @@ namespace GH::FirearmTest
                 Step = EStep::Reload;
                 break;
             case EStep::Interrupted:
+                if (Bag->AmmoCount()!=InitialAmmo) return Fail(TEXT("换枪打断装填仍扣了备弹"));
                 if (Hands.HeldEntry()!=uint8(EEntry::Rifle) || Hands.Reloading() ||
                     Hands.Rounds()!=Hands.MagazineSize()-1) return Fail(TEXT("已取消的装填补满了弹匣"));
                 if (!Tap(EKeys::R) || !Hands.Reloading()) return Fail(TEXT("取消后无法重新装填"));
                 Step = EStep::Reload;
                 break;
+            case EStep::EmptyGun:
+                if (Bag->AmmoCount()!=InitialAmmo-UsedAmmo) return Fail(TEXT("换弹结束前提前扣除备弹"));
+                if (Hands.Reloading())
+                {
+                    if (Hands.Rounds()!=0) return Fail(TEXT("非空弹匣触发自动换弹"));
+                    Step = EStep::Reload;
+                }
+                else if (Hands.Rounds()>0)
+                {
+                    Hands.UseFirearm(Local->GetActorUpVector());
+                    Wait = Now+Hands.GunDuration()+.1;
+                }
+                break;
             case EStep::Reload:
-                if (Hands.Rounds()!=Hands.MagazineSize() || Hands.Reloading()) return false;
+            {
+                const int32 Expected = UsedAmmo+(Index==2 ? Hands.MagazineSize() : 1);
+                if (Hands.Rounds()!=Hands.MagazineSize() || Hands.Reloading() || Bag->AmmoCount()!=InitialAmmo-Expected) return false;
+                UsedAmmo = Expected;
                 Step = EStep::Next;
                 Wait = Now+.2;
                 break;
+            }
             case EStep::Next:
                 if (++Index<3) Step = EStep::Summon;
                 else

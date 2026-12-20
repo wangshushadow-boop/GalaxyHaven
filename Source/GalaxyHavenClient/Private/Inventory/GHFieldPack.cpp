@@ -1,4 +1,6 @@
 #include "Inventory/GHFieldPack.h"
+#include "Inventory/GHInventoryPanel.h"
+#include "Engine/LocalPlayer.h"
 #include "Inventory/GHHandSlots.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Inventory/SGHFieldPack.h"
@@ -17,8 +19,10 @@
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/Layout/SWidgetSwitcher.h"
 #include "Widgets/SBoxPanel.h"
+#include "Widgets/SNullWidget.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
 
@@ -147,6 +151,11 @@ namespace GH::Pack
     {
         Bag = Inventory;
         View = Surface;
+        const auto* PC = Bag.IsValid() ? Cast<APlayerController>(Bag->GetOwner()) : nullptr;
+        if (auto* OwnerPanel = ULocalPlayer::GetSubsystem<UGHInventoryPanel>(PC ? PC->GetLocalPlayer() : nullptr))
+            Memory = OwnerPanel->PackMemory();
+        if (!Memory) Memory = MakeShared<FPackMemory>();
+        Tab = Memory->Tab;
         OnClose = Args._OnClose;
         if (View) View->PackWidget = SharedThis(this);
         // 两个入口共用图集，只采样无文字的美术区域。物品、数量和装备均由实时快照绘制。
@@ -172,7 +181,31 @@ namespace GH::Pack
         for (int32 I = 0; I < 3; ++I) Region(int32(EEntry::Fill)+I,257+137.2f*I,975,109,84);
         for (int32 I = 0; I < 4; ++I) Region(int32(EEntry::Foundation)+I,394+137.2f*I,1080,109,84);
         Region(int32(EEntry::Roof),117,1187,109,84);
-        ChildSlot[SAssignNew(Window,SGHMovableWindow).TitleHeight(43).Right(View != nullptr)[BuildWindow()]];
+        ChildSlot
+        [
+            SNew(SOverlay)
+            + SOverlay::Slot()[SAssignNew(Window,SGHMovableWindow).TitleHeight(43).Right(View != nullptr)
+                .SavedOffset(View ? Memory->FieldOffset : nullptr)[BuildWindow()]]
+            + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(0,8)
+            [
+                SNew(SBorder).BorderImage(Shell()).Padding(14,6)
+                .Visibility_Lambda([this] {
+                    return !bMenu && FPlatformTime::Seconds() < NoticeUntil
+                        ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+                })
+                [SNew(STextBlock).Text_Lambda([this]{ return LastNotice; }).ColorAndOpacity(Gold)
+                    .Font(FCoreStyle::GetDefaultFontStyle("Bold",11)).WrapTextAt(370)]
+            ]
+            + SOverlay::Slot()
+            [
+                SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("NoBrush"))
+                .Visibility_Lambda([this]{ return bMenu ? EVisibility::Visible : EVisibility::Collapsed; })
+                .OnMouseButtonDown_Lambda([this](const FGeometry&,const FPointerEvent&){ return ClosePopup(); })
+            ]
+            + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top)
+            [SAssignNew(Popup,SBox).Visibility(EVisibility::Collapsed)]
+            + SOverlay::Slot()[View ? SNullWidget::NullWidget : DragLayer()]
+        ];
         FillGrid();
     }
 
@@ -203,6 +236,7 @@ namespace GH::Pack
     TSharedRef<SWidget> SFieldPack::MakeTile(int32 Index)
     {
         const bool bWear = IsWearSlot(Index);
+        const bool bWornPack = Index == WearSlot(EEntry::Pack);
         const auto Cell = Layout().Slots[Index];
         const auto Item = bWear && !Cell.Count ? EEntry(int32(EEntry::Helmet)+Index-Cells) : Cell.Item();
         const auto Material = MaterialIndex(Item);
@@ -225,12 +259,15 @@ namespace GH::Pack
             Content->AddSlot()[BuildIcon(Item)];
         else if (Cell.Count || bWear)
         {
-            Content->AddSlot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(0,0,0,bWear ? 16 : 0)
+            Content->AddSlot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(0,0,0,bWear && !bWornPack ? 16 : 0)
             [
                 SNew(SBox).RenderOpacity(Cell.Count ? 1.f : .19f)
                 [Art(Item,bWear ? 39.f : (bMaterial ? 36.f : 40.f))]
             ];
-            if (bWear)
+            if (bWornPack)
+                Content->AddSlot().HAlign(HAlign_Right).VAlign(VAlign_Bottom)
+                [SNew(SBorder).BorderImage(Frame()).Padding(3,0)[Caption(TEXT("已穿戴"),9,Cyan)]];
+            else if (bWear)
                 Content->AddSlot().HAlign(HAlign_Center).VAlign(VAlign_Bottom)
                 [Caption(*Label(Item).ToString(),11,Cell.Count ? Light : Muted)];
             if (bMaterial)
@@ -248,10 +285,10 @@ namespace GH::Pack
             Content->SetRenderOpacity(.52f);
         auto Tile = SAssignNew(Tiles[Index],SBorder).Tag(FName(*TileTag)).Padding(2)
             .Cursor(EMouseCursor::Hand)
-            .BorderImage_Lambda([this,Index,Item,Cell]
+            .BorderImage_Lambda([this,Index]
             {
                 const bool bFocus = Tiles[Index] && Tiles[Index]->IsHovered();
-                return Card(bFocus || Source == Index || Selected == Index || Hover == Index || (Cell.Count && Item == Held()));
+                return Card(bFocus || Source == Index || Selected == Index || Hover == Index);
             })
             .OnMouseButtonDown_Lambda([this,Index](const FGeometry&,const FPointerEvent& Mouse){ return Begin(Index,Mouse); })
             [Content];
@@ -274,14 +311,19 @@ namespace GH::Pack
     void SFieldPack::FillGrid()
     {
         Version = Layout().Version;
+        HidePopup();
+        Templates.Reset();
         Grid->ClearChildren();
         Left->ClearChildren();
         Right->ClearChildren();
         for (auto& Tile : Tiles) Tile.Reset();
         if (Layout().Slots.Num() != Total) return;
+        RestoreSelection();
+        // 手持格只映射当前武器或工具，背包仍使用原有的穿戴槽和扩容规则。
+        const int32 PackIndex = WearSlot(EEntry::Pack);
         for (int32 I = 0; I < Wearables; ++I)
             (I < 4 ? Left : Right)->AddSlot().FillHeight(1).Padding(0,3)
-            [MakeTile(Cells+I)];
+            [Cells+I == PackIndex ? StaticCastSharedRef<SWidget>(Hand.ToSharedRef()) : MakeTile(Cells+I)];
         int32 N = 0;
         const auto Add = [&](int32 I)
         {
@@ -291,6 +333,7 @@ namespace GH::Pack
         const int32 Capacity = Layout().Capacity();
         for (int32 I = 0; I < Capacity; ++I)
             if (Matches(Layout().Slots[BagSlot(I)].Item())) Add(BagSlot(I));
+        if (Tab == EPage::Equipment && Layout().Slots[PackIndex].Count) Add(PackIndex);
         if (Tab == EPage::Building && View)
         {
             Grid->AddSlot(N%6,N/6)
@@ -304,15 +347,18 @@ namespace GH::Pack
             for (const auto& Choice : Parts)
             {
                 if (!Choice.Tag) continue;
+                auto& Tile = Templates.Add(Choice.Item);
                 Grid->AddSlot(N%6,N/6)
                 [
-                    SNew(SBorder).Tag(FName(Choice.Tag)).Cursor(EMouseCursor::Hand).Padding(1)
-                    .BorderImage_Lambda([this,Item=Choice.Item] { return Card(View->PressedEntry == Item); })
-                    .ToolTipText(INVTEXT("单击选择，拖到快捷栏绑定，或拖到场景放置一次"))
+                    SAssignNew(Tile,SBorder).Tag(FName(Choice.Tag)).Cursor(EMouseCursor::Hand).Padding(1)
+                    .BorderImage_Lambda([this,Item=Choice.Item] {
+                        return Card(View->PressedEntry == Item || Memory->Item == Item);
+                    })
                     .OnMouseButtonDown_Lambda([this,Item=Choice.Item](const FGeometry&,const FPointerEvent& Mouse)
                     {
                         if (DismissSplit()) return FReply::Handled();
-                        if (Mouse.GetEffectingButton() == EKeys::RightMouseButton) return View->UseEntry(Item);
+                        if (Mouse.GetEffectingButton() == EKeys::RightMouseButton) return OpenMenu(Item,INDEX_NONE,Mouse);
+                        if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton) SelectSlot(INDEX_NONE,Item);
                         return View->PressEntry(Item,Mouse);
                     })
                     [BuildIcon(Choice.Item)]
@@ -331,56 +377,15 @@ namespace GH::Pack
         }
     }
 
-    FText SFieldPack::Hint() const
+    FText SFieldPack::Notice() const
     {
         if (View && View->Hotbar && View->Hotbar->IsTarget())
-            return View->Hotbar->CanDropHere() ? INVTEXT("松开绑定到快捷栏") :
-                INVTEXT("×  无法绑定，请选择手持物品、构件或建造工具");
+            return View->Hotbar->CanDropHere() ? INVTEXT("松开绑定到快捷栏") : INVTEXT("该物品无法绑定快捷栏");
+        if (bChest) return Bag.IsValid() ? Bag->GetTransferFeedback() : FText::GetEmpty();
         if (Bag.IsValid() && !Bag->DropFeedback.IsEmpty()) return Bag->DropFeedback;
         if (!Message.IsEmpty()) return Message;
-        if (View && !View->PackNotice().IsEmpty()) return View->PackNotice();
-        if (bCarrying && Source != INDEX_NONE) return INVTEXT("点空格放下    ·    滚轮微调    ·    右键取消");
-        if (bChest) return Bag.IsValid() ? Bag->GetTransferFeedback() : FText::GetEmpty();
-        if (bPartial) return INVTEXT("滚轮微调数量    ·    空格放下    ·    右键取消");
-        if (Source != INDEX_NONE) return INVTEXT("拖到格子换位    ·    同类叠加    ·    右键取消");
-        int32 Index = Selected;
-        for (int32 I = 0; I < Total; ++I)
-            if (Tiles[I] && Tiles[I]->IsHovered()) { Index = I; break; }
-        if (!View) return INVTEXT("拖动换位    Shift 取半    Ctrl 取一    地表使用");
-        if (Index == INDEX_NONE && Tab != EPage::Building) return INVTEXT("仅限手持物品、构件和建造工具");
-        if (Tab == EPage::Building && Selected == INDEX_NONE && Index == INDEX_NONE)
-            return INVTEXT("左键选构件   ·   滚轮转向   ·   再点左键放置");
-        if (!Layout().Slots.IsValidIndex(Index)) return INVTEXT("右键使用    Shift 取半    Ctrl 取一    X 收起");
-        const auto& Slot = Layout().Slots[Index];
-        if (!Slot.Count) return INVTEXT("右键使用    Shift 取半    Ctrl 取一    X 收起");
-        const auto Item = Slot.Item();
-        if (Item == EEntry::Dismantle) return INVTEXT("单击拆除或拖到快捷栏    ·    Y 敲击柱脚接头");
-        if (Item == EEntry::Chest)
-        {
-            if (Bag->HasChest()) return INVTEXT("私人箱子    靠近后按 E 打开");
-            const int32 Cost = Bag->ChestCost();
-            const FText Wood = Label(EEntry::Wood);
-            if (Bag->GetSnapshot().Quantity(Inventory::Wood) < Cost)
-                return FText::Format(INVTEXT("建造箱子需要 {0} 份{1}"),Cost,Wood);
-            if (!Bag->GetTransferFeedback().IsEmpty())
-                return FText::Format(INVTEXT("{0} 份{1}    {2}"),Cost,Wood,Bag->GetTransferFeedback());
-            return FText::Format(INVTEXT("私人箱子    单击消耗 {0} {1}，在身旁建造"),Cost,Wood);
-        }
-        if (HandItem(Item) == EGHHeldItem::Sword)
-            return FText::Format(INVTEXT("{0}    {1}装备，轻点左键连击，长按松开重劈，右键防御，X 收起"),
-                Label(Item), Item == EEntry::Sword ? INVTEXT("单击或 K ") : INVTEXT("单击"));
-        if (HandItem(Item) == EGHHeldItem::Firearm)
-            return FText::Format(INVTEXT("{0}    ·    单击装备    左键开火    右键瞄准    R 换弹"), Label(Item));
-        if (Item == EEntry::Bow)
-            return FText::Format(INVTEXT("{0}    单击或 U 装备，右键瞄准，按住左键拉弓，松手发射，步行时 R 制箭"),Label(Item));
-        if (Item == EEntry::SurveyPack)
-            return FText::Format(INVTEXT("{0}    ·    增加 {1} 格    ·    {2}"), Label(Item), BonusCells,
-                IsWearSlot(Index) ? INVTEXT("单击卸下") : INVTEXT("单击穿戴"));
-        const TCHAR* Help = IsWearSlot(Index) ? TEXT("单击卸下") : WearSlot(Item) != INDEX_NONE ? TEXT("单击穿戴") :
-            MaterialIndex(Item) != Inventory::ResourceCount && Item > EEntry::Copper ? TEXT("加工材料   Shift 取半   Ctrl 取一") :
-            Item < EEntry::Foundation ? TEXT("右键使用   Shift 取半   Ctrl 取一") :
-            PartFor(Item).IsSet() ? TEXT("左键选中后点地放置   拖出放一件") : TEXT("单击使用");
-        return FText::FromString(FString::Printf(TEXT("%s    ·    %s"),*Label(Item).ToString(),Help));
+        if (bCarrying) return INVTEXT("点击空格或同类材料放下，滚轮调整数量，右键取消");
+        return View ? View->PackNotice() : FText::GetEmpty();
     }
 
     TSharedRef<SWidget> SFieldPack::ChestWindow()
@@ -426,52 +431,6 @@ namespace GH::Pack
         return Rows;
     }
 
-    TSharedRef<SWidget> SFieldPack::Actions()
-    {
-        const auto Zone = [this](bool bDiscard)
-        {
-            return SNew(SButton).Tag(bDiscard ? TEXT("BagDiscard") : TEXT("BagDrop"))
-                .IsFocusable(false).ButtonStyle(Button()).TextStyle(Action()).HAlign(HAlign_Center)
-                .ButtonColorAndOpacity(Panel).ForegroundColor(bDiscard ? Alert : Cyan)
-                .Text(bDiscard ? INVTEXT("废弃") : INVTEXT("丢下"))
-                .OnClicked_Lambda([this,bDiscard]{ return Exchange(bDiscard); });
-        };
-        DropZone = Zone(false);
-        DiscardZone = Zone(true);
-        return SNew(SBox).HeightOverride(33).Padding(0,3,0,0)
-            .Visibility_Lambda([this]{ return View && !bChest ? EVisibility::Visible : EVisibility::Collapsed; })
-            [
-                SNew(SWidgetSwitcher).WidgetIndex_Lambda([this]{ return DiscardIndex == INDEX_NONE ? 0 : 1; })
-                + SWidgetSwitcher::Slot()
-                [
-                    SNew(SHorizontalBox)
-                    + SHorizontalBox::Slot().Padding(2,0,4,0)[DropZone.ToSharedRef()]
-                    + SHorizontalBox::Slot().Padding(4,0,2,0)[DiscardZone.ToSharedRef()]
-                ]
-                + SWidgetSwitcher::Slot()
-                [
-                    SNew(SHorizontalBox)
-                    + SHorizontalBox::Slot().VAlign(VAlign_Center)
-                    [
-                        SNew(STextBlock).ColorAndOpacity(Alert).Font(FCoreStyle::GetDefaultFontStyle("Bold",11))
-                        .Text_Lambda([this]{
-                            if (!Layout().Slots.IsValidIndex(DiscardIndex)) return FText::GetEmpty();
-                            return FText::Format(INVTEXT("永久废弃 {0} × {1}？"),Label(Layout().Slots[DiscardIndex].Item()),
-                                FText::AsNumber(DiscardCount));
-                        })
-                    ]
-                    + SHorizontalBox::Slot().AutoWidth().Padding(4,0)
-                    [SNew(SButton).Tag("ConfirmDiscard").IsFocusable(false).ButtonStyle(Button()).TextStyle(Action())
-                        .ContentPadding(FMargin(12,1)).ButtonColorAndOpacity(Alert).ForegroundColor(Ink)
-                        .Text(INVTEXT("确定")).OnClicked(this,&SFieldPack::ConfirmDiscard)]
-                    + SHorizontalBox::Slot().AutoWidth()
-                    [SNew(SButton).Tag("CancelDiscard").IsFocusable(false).ButtonStyle(Button()).TextStyle(Action())
-                        .ContentPadding(FMargin(12,1)).ButtonColorAndOpacity(Panel).ForegroundColor(Light)
-                        .Text(INVTEXT("取消")).OnClicked_Lambda([this]{ ResetDrag(); return FReply::Handled(); })]
-                ]
-            ];
-    }
-
     TSharedRef<SWidget> SFieldPack::BuildWindow()
     {
         auto Tabs = SNew(SHorizontalBox);
@@ -484,9 +443,12 @@ namespace GH::Pack
                 .Tag(FName(*FString::Printf(TEXT("BagTab%d"),I)))
                 .HAlign(HAlign_Fill).VAlign(VAlign_Fill).ContentPadding(0)
                 .OnClicked_Lambda([this,I]{
-                    Tab = EPage(I);
                     ResetDrag();
-                    Selected=INDEX_NONE;
+                    if (Tab != EPage(I))
+                    {
+                        Tab = EPage(I);
+                        SelectSlot(INDEX_NONE);
+                    }
                     Message=FText::GetEmpty();
                     if (View) View->BagNotice=FText::GetEmpty();
                     FillGrid();
@@ -517,25 +479,28 @@ namespace GH::Pack
         ];
         SAssignNew(Left,SVerticalBox);
         SAssignNew(Right,SVerticalBox);
-        Hand = SNew(SButton).Tag("PackEmpty").IsFocusable(false).ButtonStyle(FCoreStyle::Get(),"NoBorder")
-            .ContentPadding(0).OnClicked_Lambda([this] {
-                auto* PC = Bag.IsValid() ? Cast<APlayerController>(Bag->GetOwner()) : nullptr;
-                if (auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr) Pawn->Equip(EGHHeldItem::Empty);
+        SAssignNew(Hand,SBorder).Tag("BagHand").Padding(2).Cursor(EMouseCursor::Hand)
+            .BorderImage_Lambda([this] {
+                return Card(Hand->IsHovered() || (Layout().Slots.IsValidIndex(Source) &&
+                    IsHandItem(Layout().Slots[Source].Item()) && Hand->GetCachedGeometry().IsUnderLocation(Pointer)));
+            })
+            .OnMouseButtonDown_Lambda([this](const FGeometry&,const FPointerEvent& Mouse) {
+                if (DismissSplit() || !DragValid() || bChest) return FReply::Handled();
+                const int32 Index = HeldSlot();
+                if (Index != INDEX_NONE && Mouse.GetEffectingButton() == EKeys::RightMouseButton)
+                    return Begin(Index,Mouse);
+                if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton) SelectSlot(Index);
                 return FReply::Handled();
             })
             [
-                SNew(SBorder).BorderImage(Shell()).Padding(16,1)
+                SNew(SOverlay)
+                + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(0,0,0,16)
+                [SNew(SItemArt,TAttribute<EEntry>::CreateLambda([this]{ return Held(); }),39.f)]
+                + SOverlay::Slot().VAlign(VAlign_Bottom)
                 [
-                    SNew(SHorizontalBox)
-                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-                    [SNew(SItemArt,TAttribute<EEntry>::CreateLambda([this]{ return Held(); }),29.f)]
-                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(7,0)
-                    [SNew(STextBlock).ColorAndOpacity(Light).Font(FCoreStyle::GetDefaultFontStyle("Bold",12))
-                        .Text_Lambda([this]{
-                            const auto* PC = Bag.IsValid() ? Cast<APlayerController>(Bag->GetOwner()) : nullptr;
-                            if (!PC || !PC->GetPawn<AGHPlanetCharacter>()) return INVTEXT("角色示意图");
-                            return FText::Format(INVTEXT("手持   ·   {0}"),Label(Held()));
-                        })]
+                    SNew(SScaleBox).StretchDirection(EStretchDirection::DownOnly).HAlign(HAlign_Center)
+                    [SNew(STextBlock).ColorAndOpacity(Light).Font(FCoreStyle::GetDefaultFontStyle("Bold",11))
+                        .Text_Lambda([this]{ return Held() == EEntry::Empty ? INVTEXT("手持") : Label(Held()); })]
                 ]
             ];
         Suit = SNew(SWidgetSwitcher)
@@ -546,7 +511,7 @@ namespace GH::Pack
             + SWidgetSwitcher::Slot()[SNew(SSuitPreview,Bag)]
             + SWidgetSwitcher::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
             [SNew(SBox).WidthOverride(196).HeightOverride(288)[SNew(SImage).Image(&Icons[Icons.Num()-2])]];
-        return SNew(SBox).Tag("BagWindow").WidthOverride(480).HeightOverride(805)
+        return SNew(SBox).Tag("BagWindow").WidthOverride(480).HeightOverride(743)
         [
             SNew(SBorder).BorderImage(Shell()).Padding(14,3)
             [
@@ -567,6 +532,13 @@ namespace GH::Pack
                                     return Layout().SurveyEquipped() ? FText::Format(INVTEXT("随身背包    ·    {0} 格"), Layout().Capacity()) : INVTEXT("随身背包");
                                 })]
                         ]
+                        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,10,0)
+                        [
+                            SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",11)).ColorAndOpacity(Cyan)
+                            .Text_Lambda([this]{
+                                return !bChest && Bag.IsValid() ? FText::Format(INVTEXT("通用子弹  × {0}"),Bag->AmmoCount()) : FText::GetEmpty();
+                            })
+                        ]
                         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
                         [
                             SNew(SButton).Tag("CloseMaterials").ButtonStyle(Button()).TextStyle(Action())
@@ -583,7 +555,6 @@ namespace GH::Pack
                     + SHorizontalBox::Slot()[Suit.ToSharedRef()]
                     + SHorizontalBox::Slot().AutoWidth()[SNew(SBox).WidthOverride(81)[Right.ToSharedRef()]]
                 ]
-                + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0,1,0,7)[Hand.ToSharedRef()]
                 + SVerticalBox::Slot().AutoHeight()[Divider()]
                 + SVerticalBox::Slot().AutoHeight()
                 [
@@ -605,18 +576,6 @@ namespace GH::Pack
                             [Caption(TEXT("材料        背包 / 箱内"),12,Cyan)]
                             + SVerticalBox::Slot().Padding(0,0,0,8)[ChestWindow()]
                         ]
-                    ]
-                ]
-                + SVerticalBox::Slot().AutoHeight()[Divider()]
-                + SVerticalBox::Slot().AutoHeight()[Actions()]
-                + SVerticalBox::Slot().AutoHeight()
-                [
-                    SNew(SBox).HeightOverride(30).VAlign(VAlign_Center).HAlign(HAlign_Center)
-                    [
-                        SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",11))
-                        .ColorAndOpacity_Lambda([this] {return FSlateColor(bPartial || !Message.IsEmpty() ||
-                            (View && !View->PackNotice().IsEmpty()) ? Gold : Light);})
-                        .Text(this,&SFieldPack::Hint)
                     ]
                 ]
             ]

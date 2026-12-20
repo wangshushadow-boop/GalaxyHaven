@@ -18,6 +18,18 @@ namespace
         return State.Item == EGHHeldItem::Firearm && Index >= 0 && Index < GunCount
             ? Index : INDEX_NONE;
     }
+
+    UGHInventoryComponent* AmmoBag(const AGHPlanetCharacter& Pawn)
+    {
+        const auto* PC = Pawn.GetController();
+        return PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+    }
+
+    bool HasAmmo(const AGHPlanetCharacter& Pawn)
+    {
+        const auto* Bag = AmmoBag(Pawn);
+        return Bag && Bag->AmmoCount() > 0;
+    }
 }
 
 int32 UGHEquipmentComponent::MagazineSize() const
@@ -47,7 +59,10 @@ void UGHEquipmentComponent::UseFirearm(FVector Direction, bool bReload)
         GunRequest==uint32(MAX_int32) || Pawn->Health()<=0 ||
         Reloading() || !Pawn->Actions().Allows(EGHMotion::Tool) || bCarrying ||
         Pawn->GetTraversal()!=EGHTraversal::None || Pawn->Mount().IsMounted()) return;
-    if (bReload ? Rounds()==MagazineSize() : (!Rounds() || !Direction.IsNormalized())) return;
+    // 翻滚等动作可能取消自动装填，空匣再次按开火也能接回换弹。
+    const int32 Remaining = Rounds();
+    if (!Remaining) bReload = true;
+    if (bReload ? (Remaining==MagazineSize() || !HasAmmo(*Pawn)) : !Direction.IsNormalized()) return;
     const double Now = GetWorld()->GetTimeSeconds();
     if (Now < NextFire) return;
     // 本机只预测动作，弹匣和伤害等待服务端回执。
@@ -75,8 +90,7 @@ void UGHEquipmentComponent::StartFirearm(FVector Direction, bool bReload)
 bool UGHEquipmentComponent::CanUseFirearm(uint8 Entry, int32 Life) const
 {
     const auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
-    const auto* PC = Pawn->GetController();
-    const auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+    const auto* Bag = AmmoBag(*Pawn);
     return GunIndex(State)!=INDEX_NONE && State.Entry==Entry && Pawn->IsPlayerControlled() &&
         Bag && Bag->GetSnapshot().Layout.Has(GH::Pack::EEntry(Entry)) && Life==Pawn->Actions().Life() &&
         Pawn->Health()>0 && Pawn->GetTraversal()==EGHTraversal::None && IsValid(&Pawn->Mount()) &&
@@ -89,22 +103,23 @@ void UGHEquipmentComponent::ServerFirearm_Implementation(uint8 Entry, int32 Life
     // 开火与装填共用可靠通道。拒绝过的请求也不能等冷却结束后再次执行。
     if (Request<=GunRequest || Request>uint32(MAX_int32)) return;
     GunRequest = Request;
-    if (!CanUseFirearm(Entry,Life) || GetWorld()->GetTimeSeconds()<NextFire ||
-        GetWorld()->GetTimerManager().IsTimerActive(ReloadTimer) ||
-        (bReload ? Rounds()==MagazineSize() : (!Rounds() || !AllowsShot(Direction))))
-        return ClientRejectFirearm(Request);
-
     auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
-    StartFirearm(bReload ? Pawn->GetActorForwardVector() : Direction.GetSafeNormal(),bReload);
-    if (bReload)
+    // 自动换弹回执到达前的重复按键不能打断已开始的换弹动作。
+    if (State.bReload && Entry == State.Entry && Life == Pawn->Actions().Life())
     {
-        const auto Callback = FTimerDelegate::CreateUObject(this,&UGHEquipmentComponent::FinishReload,Entry,Life);
-        GetWorld()->GetTimerManager().SetTimer(ReloadTimer,Callback,GunDuration(),false);
+        ClientAutoReload(Entry,Life,State.Started,State.GunSeconds);
         return;
     }
+    if (!CanUseFirearm(Entry,Life) || GetWorld()->GetTimeSeconds()<NextFire ||
+        (bReload ? (Rounds()==MagazineSize() || !HasAmmo(*Pawn)) : (!Rounds() || !AllowsShot(Direction))))
+        return ClientRejectFirearm(Request);
+
+    if (bReload) return StartReload(Entry,Life);
+    StartFirearm(Direction.GetSafeNormal(),false);
     const int32 Index = GunIndex(State);
     ++Spent[Index];
     ++GunShots;
+    QueueAutoReload();
     const FVector Origin = BowOrigin();
     const FVector Ray = Direction.GetSafeNormal();
     double Distance;
@@ -112,13 +127,58 @@ void UGHEquipmentComponent::ServerFirearm_Implementation(uint8 Entry, int32 Life
     auto* Beast = GH::Archery::Trace(*Pawn,Origin,Ray,GH::Debug::Read(GetWorld(),Gun.RangeCm),
         GH::Debug::Read(GetWorld(),Gun.RadiusCm),Distance);
     if (Beast) Beast->RangedHit(*Pawn,Origin + Ray*Distance,int32(GH::Debug::Read(GetWorld(),Gun.Damage)),
-        GunShots,EGHImpactSource::Firearm);
+        GunShots,EGHImpactSource::Firearm,Ray,GH::Pack::EEntry(Entry)==GH::Pack::EEntry::LongPistol);
+}
+
+void UGHEquipmentComponent::QueueAutoReload()
+{
+    // 最后一枪先播完后坐和回正。切枪时 StopUse 清除这个计时器，再次装备空枪会重新排队。
+    auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
+    if (Rounds() || !HasAmmo(*Pawn)) return;
+    const auto Callback = FTimerDelegate::CreateUObject(this,&UGHEquipmentComponent::AutoReload,State.Entry,Pawn->Actions().Life());
+    const float Delay = FMath::Max(.01f,float(NextFire - GetWorld()->GetTimeSeconds()));
+    GetWorld()->GetTimerManager().SetTimer(ReloadTimer,Callback,Delay,false);
+}
+
+void UGHEquipmentComponent::AutoReload(uint8 Entry, int32 Life)
+{
+    const auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
+    if (State.bReload || !CanUseFirearm(Entry,Life) || Rounds() || !HasAmmo(*Pawn)) return;
+    StartReload(Entry,Life);
+    // 持枪者平时预测动作，装备状态只复制给旁观者，自动换弹需单独通知持枪者。
+    ClientAutoReload(Entry,Life,State.Started,State.GunSeconds);
+}
+
+void UGHEquipmentComponent::StartReload(uint8 Entry, int32 Life)
+{
+    StartFirearm(GetOwner()->GetActorForwardVector(),true);
+    const auto Callback = FTimerDelegate::CreateUObject(this,&UGHEquipmentComponent::FinishReload,Entry,Life);
+    GetWorld()->GetTimerManager().SetTimer(ReloadTimer,Callback,GunDuration(),false);
+}
+
+void UGHEquipmentComponent::ClientAutoReload_Implementation(uint8 Entry, int32 Life, float Started, float Duration)
+{
+    const auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
+    if (State.Entry!=Entry || Pawn->Actions().Life()!=Life || Pawn->Health()<=0) return;
+    const FGHHandState Previous = State;
+    State.bReload = true;
+    State.Started = Started;
+    State.GunSeconds = Duration;
+    ActiveCue.Gesture = EGHWorkGesture::None;
+    OnRep_State(Previous);
 }
 
 void UGHEquipmentComponent::FinishReload(uint8 Entry, int32 Life)
 {
     if (!State.bReload || State.Entry!=Entry) return;
-    if (CanUseFirearm(Entry,Life)) Spent[GunIndex(State)] = 0;
+    // 动作结束才扣备弹。按缺口装填，剩余不足一匣时只装实际取到的数量。
+    if (CanUseFirearm(Entry,Life))
+    {
+        auto* Bag = AmmoBag(*CastChecked<AGHPlanetCharacter>(GetOwner()));
+        const int32 Capacity = MagazineSize();
+        const int32 Missing = Capacity - Rounds();
+        Spent[GunIndex(State)] = uint8(Missing - Bag->TakeAmmo(Missing));
+    }
     State.bReload = false;
     State.Started = -1.f;
     LocalStart = -1.;

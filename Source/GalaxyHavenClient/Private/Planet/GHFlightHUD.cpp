@@ -1,4 +1,5 @@
 #include "Planet/SGHPlanetView.h"
+#include "Planet/GHGunRecoil.h"
 #include "Building/SGHBlueprintPanel.h"
 #include "Building/GHWinch.h"
 #include "Galaxy/GHChartStyle.h"
@@ -369,7 +370,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
             SNew(SButton).Tag(TEXT("OpenMaterials")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(12,10))
             .Visibility_Lambda([this] { return bWalking ? EVisibility::Visible : EVisibility::Collapsed; })
             .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Cyan)
-            .Text_Lambda([this]{return FText::Format(INVTEXT("{0}  背包"),Preferences->Label(EKeys::Tab));}).OnClicked(this,&SGHPlanetView::ToggleBag,GH::Pack::EPage::All)
+            .Text_Lambda([this]{return FText::Format(INVTEXT("{0}  背包"),Preferences->Label(EKeys::Tab));}).OnClicked(this,&SGHPlanetView::ToggleBag,GH::Pack::EPage::Resume)
         ]
         + SHorizontalBox::Slot().AutoWidth().Padding(0,0,7,0)
         [
@@ -607,8 +608,11 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                             if (Walker.IsValid() && Walker->HeldItem() == EGHHeldItem::Firearm)
                             {
                                 const auto& Gun = Walker->Hands();
-                                const TCHAR* Hint = Gun.Reloading() ? TEXT("换弹中") : Gun.Rounds() ?
-                                    TEXT("左键开火    右键瞄准    R 换弹    X 收起") : TEXT("弹匣已空    R 换弹");
+                                const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+                                const bool bAmmo = Bag && Bag->AmmoCount() > 0;
+                                const TCHAR* Hint = Gun.Reloading() ? TEXT("换弹中") : !Gun.Rounds() ?
+                                    (bAmmo ? TEXT("准备换弹") : TEXT("弹药耗尽")) :
+                                    (bAmmo ? TEXT("左键开火    右键瞄准    R 换弹    X 收起") : TEXT("无备弹    X 收起"));
                                 return FText::FromString(FString::Printf(TEXT("%d / %d    %s"),Gun.Rounds(),Gun.MagazineSize(),Hint));
                             }
                             switch (HeldEntry())
@@ -624,8 +628,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                                 const int32 Count = Bag->ArrowCount();
                                 const FText Notice = Hands.BowNotice();
                                 if (QueuedBow && Count)
-                                    return FText::FromString(FString::Printf(TEXT("箭 %d    %.1f 秒后%s"),Count,
-                                        Hands.BowCooldown(),bBowHeld ? TEXT("拉弓") : TEXT("发射")));
+                                    return FText::FromString(FString::Printf(TEXT("箭 %d    %s"),Count,
+                                        QueuedBow->Request ? TEXT("拉弓中") : TEXT("准备下一箭")));
                                 if (Hands.DrawingBow())
                                     return FText::FromString(FString::Printf(TEXT("箭 %d    蓄力 %d%%    剩 %.1f 秒    %s"),
                                         Count,FMath::RoundToInt(Hands.BowCharge()*100),Hands.BowRemaining(),
@@ -770,7 +774,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
             ]
             + SVerticalBox::Slot().FillHeight(.04f)[SNew(SSpacer).Visibility_Lambda(BarVisibility)]
         ]
-        + SOverlay::Slot()[Hotbar->DragLayer()]
+        + SOverlay::Slot()[Pack->DragLayer()]
         + SOverlay::Slot()[BuildCampPanel()]
         + SOverlay::Slot()[SAssignNew(Blueprints, GH::Building::SBlueprintPanel, this)]
         + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(0,100,0,0)
@@ -846,10 +850,11 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
         const auto Tint = bOutsideBowSeat ? Alert : BowTarget.IsValid() ? Gold : Color ? GH::Options::Swatch(Color) :
             bRanged ? FLinearColor::White : Light;
         // 中心留空隙观察落点，举枪时等比例收拢，深色衬边保证亮背景上的对比度。
-        const float Gap = Scale*(bRanged ? FMath::Lerp(7.f,4.5f,float(AimAlpha)) : 4.f);
+        const float Spread = GH::Planet::GunRecoil(Walker->Hands()).Spread * (1.f-.35f*float(AimAlpha));
+        const float Gap = Scale*(bRanged ? FMath::Lerp(7.f,4.5f,float(AimAlpha))+Spread : 4.f);
         const float End = Gap + Scale*(bRanged ? 6.f : 5.f);
         const auto Accent = bRanged && !Color && !bOutsideBowSeat && !BowTarget.IsValid() ? Cyan : Tint;
-        if (Style==2)
+        if (Style==2 || (Style==1 && Spread>.1f))
         {
             TArray<FVector2f> Circle;
             for (int32 I=0; I<=32; ++I)

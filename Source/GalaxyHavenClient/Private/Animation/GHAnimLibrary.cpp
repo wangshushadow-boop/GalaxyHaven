@@ -266,7 +266,8 @@ namespace GH::Animation
             if (I <= 0) continue;
             if (Mode == EClipMode::Weapon && I == Pelvis)
                 WeaponHip = Pose[0].GetRotation() * PairKeys.Read(Index).GetRotation();
-            const float Alpha = Upper[I] ? Weight : Weight * Legs;
+            // 全身动作的骨盆、腿和上身始终同相位、同权重，不使用原片的分层设置。
+            const float Alpha = (Mode == EClipMode::FullBody || Upper[I]) ? Weight : Weight * Legs;
             if (Alpha <= 0.f) continue;
             const int32 Parent = Bones.GetParentIndex(I);
             FTransform Mixed;

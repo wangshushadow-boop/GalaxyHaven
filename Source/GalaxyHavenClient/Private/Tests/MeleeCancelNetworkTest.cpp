@@ -20,7 +20,7 @@
 
 namespace GH::MeleeCancel
 {
-    enum class EStep { Meet, Camp, Ready, Press, Bag, Close, Swap, Tool, Focus, Expire, Up, Dash, Reject, Roll, Verify, Finish };
+    enum class EStep { Meet, Camp, Ready, Press, Bag, Close, Swap, Tool, Focus, Hold, Up, Dash, Reject, Roll, Verify, Finish };
 
     struct FRun
     {
@@ -29,7 +29,7 @@ namespace GH::MeleeCancel
         MeleeTests::FApproach Approach;
         TWeakObjectPtr<AGHPlanetCharacter> Partner;
         EStep Step = EStep::Meet;
-        bool bDriver = false, bFull = false, bRoll = false, bWarning = false;
+        bool bDriver = false, bFull = false, bRoll = false;
         double Started = FPlatformTime::Seconds(), Next = 0.;
         int32 Seen = 0, LastPress = 0, Request = 0, ReplyId = 0;
         int64 Longest = 0;
@@ -123,7 +123,7 @@ namespace GH::MeleeCancel
                         return Fail(TEXT("左键未开始新的蓄力"));
                     Request = Sent.Id;
                     Step = Seen==0 ? EStep::Bag : Seen==1 ? EStep::Swap : Seen==2 ? EStep::Focus :
-                        Seen==3 ? EStep::Expire : EStep::Dash;
+                        Seen==3 ? EStep::Hold : EStep::Dash;
                     return false;
                 case EStep::Bag:
                     if (Frame.PressId!=Request || Moves.HeldMs()<500) return false;
@@ -181,19 +181,15 @@ namespace GH::MeleeCancel
                         Step = EStep::Up;
                         return false;
                     }
-                case EStep::Expire:
+                case EStep::Hold:
                     Longest = FMath::Max(Longest,Moves.HeldMs());
-                    if (!bWarning && Longest>=Moves.ChargeTiming().TimeoutMs-400)
-                    {
-                        PoseTests::CaptureFrame(TEXT("MeleeTimeout"),true);
-                        bWarning = true;
-                    }
-                    if (LastPress!=Request || !bRestored) return false;
-                    // 截图可能跨过最后几帧，超时毫秒数由联机脚本读取专服时钟核对。
-                    if (!bFull || !bWarning)
-                        return Fail(TEXT("满蓄前或超时前提前结束"));
-                    Next = Now+.35;
-                    Step = EStep::Up;
+                    if (LastPress!=Request) return false;
+                    if (Frame.PressId!=Request || Motion!=EGHMotion::Charge)
+                        return Fail(TEXT("持续按住时蓄力被自动取消"));
+                    if (Longest<4000) return false;
+                    if (Moves.ChargePercent()!=100) return Fail(TEXT("超过四秒未保持满蓄"));
+                    PoseTests::CaptureFrame(TEXT("MeleeHold"),true);
+                    Step = EStep::Bag;
                     return false;
                 case EStep::Up:
                     {

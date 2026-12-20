@@ -40,6 +40,8 @@ private:
     virtual void BeginPlay() override;
     virtual void HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
     virtual void HitByArrow(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
+    virtual void ApplyRangedReaction(FVector Direction, uint8 Tier) override;
+    void ApplyControl(FVector Direction, const FGHMeleeControl& Rules);
     void CommitHit(AGHPlanetCharacter& Character, int32 Remaining, bool bRanged);
     DECLARE_DELEGATE_TwoParams(FOnDefeated, AGHWildBeast&, AGHPlanetCharacter&);
     FOnDefeated Defeated;

@@ -93,7 +93,7 @@ bool FGHDebugCombatTest::RunTest(const FString&)
         TestTrue(TEXT("按调整后的边界分档"),Timing.Stage(249) == EStage::Tap &&
             Timing.Stage(250) == EStage::Light && Timing.Stage(699) == EStage::Light &&
             Timing.Stage(700) == EStage::Heavy && Timing.Stage(1499) == EStage::Heavy &&
-            Timing.Stage(1500) == EStage::Full && Timing.Stage(3500) == EStage::Expired);
+            Timing.Stage(1500) == EStage::Full && Timing.Stage(3500) == EStage::Full);
         TestFalse(TEXT("窗口交叠拒绝"),Apply({{P::Power,25},{P::FirstEndMs,241}}).Ok());
         TestFalse(TEXT("招架超出举盾时长"),Apply({{P::ParryMs,601}}).Ok());
         const FGHTrainingSnapshot Swing(World);

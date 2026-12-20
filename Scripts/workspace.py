@@ -395,6 +395,7 @@ def main():
     launch.add_argument("--debug-replay", type=Path, help="从 JSONL 记录重放参数")
     launch.add_argument("--debug-window", action="store_true", help="首端启动时自动打开调参窗口，默认按 F10 打开")
     launch.add_argument("--training", action="store_true", help="本机专服启用战斗训练场")
+    launch.add_argument("--all-items", action="store_true", help="本机测试服开局发放全部可用物品")
     launch.add_argument("--clients", type=int, choices=(1, 2), help="本机游戏窗口数量，默认 1 个")
     launch.add_argument("--address", default="127.0.0.1:7777", help="客户端连接地址")
     launch.add_argument("--seed", type=seed_value, help="服务端的银河种子")
@@ -426,7 +427,11 @@ def main():
         args.debug_window |= extra_debug
         if (args.debug_window or args.training) and args.mode not in ("play", "building", "multiplayer"):
             parser.error("--debug-window 和 --training 仅适用于本机联调")
-        training = ["-GHCombatTraining"] if args.training else []
+        if args.all_items and args.mode not in ("play", "multiplayer"):
+            parser.error("--all-items 仅适用于 run play 或 run multiplayer")
+        server_flags = ["-GHCombatTraining"] if args.training else []
+        if args.all_items:
+            server_flags.append("-GHAllItems")
         if args.clients is not None and args.mode != "play":
             parser.error("--clients 仅用于 run play")
         if args.seed and args.mode not in ("play", "server", "multiplayer", "building"):
@@ -451,12 +456,12 @@ def main():
             server = [entry, "-server", "-nullrhi", "-port=7777", "-nosplash"]
             if args.mode == "building":
                 server.append("-GHFullBag")
-            run_multiplayer(editor, server + training, play_clients=args.clients or 1, debug_window=args.debug_window)
+            run_multiplayer(editor, server + server_flags, play_clients=args.clients or 1, debug_window=args.debug_window)
         elif args.mode == "multiplayer":
             if args.debug_world:
                 import debug_tools
                 modes["server"].extend(debug_tools.world_args(ROOT, args.debug_world))
-            run_multiplayer(editor, modes["server"] + training, debug_window=args.debug_window,
+            run_multiplayer(editor, modes["server"] + server_flags, debug_window=args.debug_window,
                             debug_web=args.debug_web, replay=args.debug_replay, record=args.debug_record)
         else:
             run(editor, PROJECT, *modes[args.mode])

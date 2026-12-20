@@ -4,6 +4,7 @@
 #include "Combat/GHImpactRouter.h"
 
 struct FBoneContainer;
+struct FReferenceSkeleton;
 class USkeletalMesh;
 class USkeletalMeshComponent;
 
@@ -26,6 +27,7 @@ namespace GH::Animation
             FName Clip;
             uint8 Step = 0;
             float Phase = 0, Weight = 0, Out = 1, Reach = 0, Coil = 0, Guard = 0, Reaction = 0;
+            float Breath = 0;
             bool bLeft = false, bThird = false;
         };
         FSample Sample(const FPoseInput& Input, const FPosePlan& Plan, const UWorld* World, FGHImpactPose Impact = {});
@@ -55,6 +57,8 @@ namespace GH::Animation
         bool bFullBody = false;
         TArray<FBone,TInlineAllocator<192>> Links;
         void Cache(USkeletalMesh& Asset, const FBoneContainer& Required, bool bWithLegs);
+        void ApplyStance(const FReferenceSkeleton& Bones, TArray<FTransform>& Local, float Weight,
+            const FSample& S, bool bSwordStance) const;
         static void Rotate(FTransform& Transform, EJoint Joint, const FSample& S);
     };
 }

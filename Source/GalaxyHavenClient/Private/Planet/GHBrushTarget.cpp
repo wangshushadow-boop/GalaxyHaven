@@ -78,22 +78,26 @@ void SGHPlanetView::DrawWildlife(const FGeometry& Geo, FSlateWindowElementList& 
     const auto* Locked = LockedTarget.Get();
     const auto* Selected = Locked ? Cast<AGHWildBeast>(Locked) :
         bRanged ? Cast<AGHWildBeast>(BowTarget.Get()) : AGHWildBeast::Nearest(*Walker.Get());
-    // 锁定标记跟随实际目标。持弓时移到头顶，留出准星及落点。
-    if (Locked)
+    constexpr double LabelHeightCm = 135.;
+    // 只标记 Q 锁定的目标。野怪的双箭头紧贴血条下沿，训练兽没有血条，直接指向头顶。
+    if (Locked && Locked->Health() > 0 && Locked->Encounter() == LockedEncounter)
     {
         FVector2D Pixel;
-        const FVector Point = Locked->GetActorLocation() + Locked->GetActorUpVector() * (bRanged ? 90. : 25.);
+        const bool bHasLabel = Selected != nullptr;
+        const FVector Point = Locked->GetActorLocation() + Locked->GetActorUpVector() * (bHasLabel ? LabelHeightCm : 90.);
         if (Player->ProjectWorldLocationToScreen(Point,Pixel))
         {
-            const FVector2f At(Pixel.X * Geo.GetLocalSize().X / Width, Pixel.Y * Geo.GetLocalSize().Y / Height);
-            const auto Diamond = [&](FLinearColor Tint, float Thickness)
+            FVector2f Tip(Pixel.X * Geo.GetLocalSize().X / Width, Pixel.Y * Geo.GetLocalSize().Y / Height);
+            // 近身时头顶可能超出画面，将标识留在罗盘下方。
+            Tip.Y = FMath::Max(108.f, Tip.Y + (bHasLabel ? 28.f : 0.f));
+            const auto Chevron = [&](FVector2f Bottom, FLinearColor Tint)
             {
-                const FVector2f X(9,0), Y(0,11);
-                FSlateDrawElement::MakeLines(Out,Layer+2,Geo.ToPaintGeometry(),
-                    TArray<FVector2f>{At-Y,At+X,At+Y,At-X,At-Y},ESlateDrawEffect::None,Tint,true,Thickness);
+                TArray<FVector2f> Points{Bottom + FVector2f(-14,-9), Bottom, Bottom + FVector2f(14,-9)};
+                FSlateDrawElement::MakeLines(Out,Layer+3,Geo.ToPaintGeometry(),Points,ESlateDrawEffect::None,Ink,true,8.f);
+                FSlateDrawElement::MakeLines(Out,Layer+4,Geo.ToPaintGeometry(),MoveTemp(Points),ESlateDrawEffect::None,Tint,true,4.f);
             };
-            Diamond(Ink,4.f);
-            Diamond(Cyan,2.f);
+            Chevron(Tip - FVector2f(0,10), Light);
+            Chevron(Tip, Cyan);
         }
     }
     for (auto* Beast : TActorRange<AGHWildBeast>(Player->GetWorld()))
@@ -102,7 +106,7 @@ void SGHPlanetView::DrawWildlife(const FGeometry& Geo, FSlateWindowElementList& 
         // 保留近处威胁的标签，远处仅显示实际出箭射线首先碰到的野兽。
         if (Beast != Selected && FVector::DistSquared(P, Walker->GetActorLocation()) > FMath::Square(1600.)) continue;
         FVector2D Pixel;
-        if (!Player->ProjectWorldLocationToScreen(P + Beast->GetActorUpVector() * 135., Pixel) ||
+        if (!Player->ProjectWorldLocationToScreen(P + Beast->GetActorUpVector() * LabelHeightCm, Pixel) ||
             Player->GetWorld()->LineTraceTestByChannel(Camera->GetActorLocation(), P, ECC_Visibility,
                 FCollisionQueryParams(SCENE_QUERY_STAT(WildLabel), true, Walker.Get()))) continue;
         const FVector2f Center(Pixel.X * Geo.GetLocalSize().X / Width, Pixel.Y * Geo.GetLocalSize().Y / Height);

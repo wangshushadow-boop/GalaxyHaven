@@ -131,6 +131,7 @@ public:
     bool ArrowReady() const;
     double BowRemaining() const;
     double BowCooldown() const;
+    double BowDrawWait() const;
     FText BowNotice() const;
     void NotifyBow(const FText& Message);
     FVector BowOrigin() const;
@@ -207,7 +208,12 @@ private:
     bool CanUseFirearm(uint8 Entry, int32 Life) const;
     bool AllowsShot(FVector Direction) const;
     void StartFirearm(FVector Direction, bool bReload);
+    void QueueAutoReload();
+    void AutoReload(uint8 Entry, int32 Life);
+    void StartReload(uint8 Entry, int32 Life);
     void FinishReload(uint8 Entry, int32 Life);
+    UFUNCTION(Client, Reliable)
+    void ClientAutoReload(uint8 Entry, int32 Life, float Started, float Duration);
     UFUNCTION(Server, Reliable)
     void ServerFirearm(uint8 Entry, int32 Life, uint32 Request, bool bReload, FVector_NetQuantizeNormal Direction);
     UFUNCTION(Client, Reliable)

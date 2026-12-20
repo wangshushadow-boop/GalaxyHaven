@@ -218,6 +218,25 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     TestTrue(TEXT("武器变化废弃原攻击且不改变背包"), Training->Health() == 120 &&
         !Moves.Active.Instance && Moves.ImpactSequence == 8 && Bag->GetSnapshot().Revision == InventoryRevision);
 
+    for (const int32 Gap : {779,780,5000})
+    {
+        Moves.Clear();
+        if (!TestTrue(TEXT("空挥重击首刀按下"), Left->Hands().SetHeld(EGHHeldItem::Sword) &&
+            Moves.Press(50,nullptr))) return false;
+        auto& Blade = Moves.Authoritative;
+        Blade.PressedMs = Time - 310;
+        if (!TestTrue(TEXT("空挥重击首刀松开"), Moves.Release(50,0,nullptr) && Blade.Combo == 1)) return false;
+        Blade.StartedMs = Time - Gap;
+        if (!TestTrue(TEXT("接招按下"), Moves.Press(51,nullptr))) return false;
+        Blade.PressedMs = Blade.StartedMs + 200;
+        const uint8 Step = Gap < Blade.ComboCloseMs ? 2 : 1;
+        TestTrue(TEXT("松手过窗回到重击首刀，蓄力预览和实际出招一致"),
+            Moves.View().Frame.Combo == Step && Moves.Release(51,0,nullptr) &&
+            Blade.Motion == EGHMotion::Heavy && Blade.Combo == Step && !Moves.Release(51,0,nullptr));
+        Moves.Clear();
+        Left->Hands().SetHeld(EGHHeldItem::Empty);
+    }
+
     if (FParse::Param(FCommandLine::Get(), TEXT("GHItemVariantTest")))
     {
         constexpr uint8 Variant = 128;

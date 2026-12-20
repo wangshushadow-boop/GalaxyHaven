@@ -79,6 +79,7 @@ bool UGHEquipmentComponent::SetHeldEntry(uint8 Entry)
     StopUse();
     State.Item = Item;
     State.Entry = Entry;
+    if (GetOwner()->HasAuthority() && Item == EGHHeldItem::Firearm) QueueAutoReload();
     if (GetOwner()->HasAuthority()) GetOwner()->ForceNetUpdate();
     else Changed.ExecuteIfBound(*CastChecked<AGHPlanetCharacter>(GetOwner()));
     return true;

@@ -85,7 +85,7 @@ namespace
             }
             if (!ReadyFrame)
             {
-                if (ClickButton(Tag)) ReadyFrame = GFrameCounter + 3;
+                if (UsePackItem(Tag)) ReadyFrame = GFrameCounter + 3;
                 return true;
             }
             return GFrameCounter < ReadyFrame;
@@ -544,9 +544,13 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                 if (Stock.Quantity(Item) > Stock.Quantity(Run->Stored)) Run->Stored = Item;
             if (!Run->bSelected)
             {
-                if (!TestTrue(TEXT("点击新采集的材料格"), ClickButton(FName(*FString::Printf(TEXT("PackResource%d"),Run->Stored))))) return true;
-                if (!TestTrue(TEXT("未建造时没有随身箱子"),!Bag->HasChest() && !Bag->PreviewTransfer(Run->Stored,true) &&
-                    Stock.Quantity(Wood,false) == 0 && ClickButton(TEXT("PackChest")))) return true;
+                if (!FindWidget(PlanetView().ToSharedRef(),"BagUse"))
+                {
+                    if (!TestTrue(TEXT("点击新采集的材料格"), ClickButton(FName(*FString::Printf(TEXT("PackResource%d"),Run->Stored))))) return true;
+                    if (!TestTrue(TEXT("未建造时没有随身箱子"),!Bag->HasChest() && !Bag->PreviewTransfer(Run->Stored,true) &&
+                        Stock.Quantity(Wood,false) == 0)) return true;
+                }
+                if (!UsePackItem("PackChest")) return false;
                 Run->bSelected = true;
                 Run->Next = Now + .15;
                 return false;
@@ -706,8 +710,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                 SendWalkKey(EKeys::Tab,true);
                 SendWalkKey(EKeys::Tab,false);
             }
-            else if (!TestTrue(TEXT("从背包装备地形工具"),
-                ClickButton(ExpectedTool == ETool::Fill ? TEXT("PackFill") : TEXT("PackTunnel")))) return true;
+            else if (!UsePackItem(ExpectedTool == ETool::Fill ? TEXT("PackFill") : TEXT("PackTunnel"))) return false;
             Run->Next = Now + .12;
             return false;
         }
@@ -2075,7 +2078,7 @@ bool FGHWallDragTest::RunTest(const FString&)
         case 2:
             if (!Run->PreviewFrame)
             {
-                if (!TestTrue(TEXT("在建造页点选开洞"), ClickButton(TEXT("CutWall")))) return true;
+                if (!UsePackItem("CutWall")) return false;
                 // 开包时相机冻结。关包后先让跟随视角、投影和 Slate 命中网格同时更新。
                 Run->PreviewFrame = GFrameCounter + 3;
                 return false;
@@ -2213,7 +2216,8 @@ bool FGHBuildingInputTest::RunTest(const FString&)
                     const auto Item = FindWidget(View.ToSharedRef(), Tag);
                     if (!TestTrue(Tag, Item && Item->GetCachedGeometry().GetLocalSize().X > 0)) return true;
                 }
-                if (!TestTrue(TEXT("选择楼梯口板"),ClickButton(TEXT("StairDeck")) &&
+                if (!UsePackItem("StairDeck")) return false;
+                if (!TestTrue(TEXT("选择楼梯口板"),
                     View->Part == EPart::StairDeck && View->bBuilding && !View->bBagOpen &&
                     View->HasKeyboardFocus() && View->IsMouseLook())) return true;
                 Key(EKeys::R);
@@ -2237,7 +2241,8 @@ bool FGHBuildingInputTest::RunTest(const FString&)
                 if (!TestTrue(TEXT("Tab 打开全部物品，数字键不会换掉已有构件"), View->bBagOpen &&
                     View->Part == EPart::StairDeck && FindWidget(View.ToSharedRef(), TEXT("PackTunnel")) &&
                     !FindWidget(View.ToSharedRef(), TEXT("StairDeck")))) return true;
-                if (!TestTrue(TEXT("单击地基后恢复中心准星"), ClickButton(TEXT("Foundation")) &&
+                if (!UsePackItem("Foundation")) return false;
+                if (!TestTrue(TEXT("预览地基后恢复中心准星"),
                     View->IsMouseLook() && View->Part == EPart::Foundation)) return true;
                 ++Run->CatalogStep;
                 Run->Next = Now + .2;
@@ -2251,7 +2256,8 @@ bool FGHBuildingInputTest::RunTest(const FString&)
                 Run->Next = Now + .2;
                 return false;
             }
-            if (!TestTrue(TEXT("鼠标换件后保留自由光标，不立即施工"), ClickButton(TEXT("Foundation")) &&
+            if (!UsePackItem("Foundation")) return false;
+            if (!TestTrue(TEXT("鼠标换件后保留自由光标，不立即施工"),
                 !View->bBagOpen && View->bBuilding && !View->IsMouseLook() && View->Part == EPart::Foundation &&
                 State->GetBuildRevision() == Run->InitialRevision && Reply.Operation == Run->InitialOperation)) return true;
             const auto Wheel = [&](float Step)
@@ -2669,8 +2675,8 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
         }
         if (Run->Step == 1)
         {
-            if (!TestTrue(TEXT("可用鼠标选择地基并恢复中心准星"),
-                ClickButton(TEXT("Foundation")) && View->IsMouseLook())) return true;
+            if (!UsePackItem("Foundation")) return false;
+            if (!TestTrue(TEXT("可用鼠标选择地基并恢复中心准星"),View->IsMouseLook())) return true;
             Key(EKeys::P);
             const FModifierKeysState Shift(true,false,false,false,false,false,false,false,false);
             View->OnMouseWheel(Geo, FPointerEvent(0, FVector2D::ZeroVector, FVector2D::ZeroVector,
@@ -2843,8 +2849,8 @@ bool FGHFieldPackTest::RunTest(const FString&)
         {
             if (View->bBagOpen)
             {
-                if (!TestTrue(TEXT("从装备栏拿出钻机"),ClickButton("PackTunnel") &&
-                    Pawn->HeldItem() == EGHHeldItem::Drill)) return true;
+                if (!UsePackItem("PackTunnel")) return false;
+                if (!TestTrue(TEXT("从背包拿出钻机"),Pawn->HeldItem() == EGHHeldItem::Drill)) return true;
                 Run->Next = Now + .2;
                 return false;
             }
@@ -2974,7 +2980,8 @@ bool FGHFieldPackTest::RunTest(const FString&)
         }
         else if (Run->Step == 13)
         {
-            if (!TestTrue(TEXT("换枪不进入建造模式"),ClickButton("PackGun") && View->IsShooting())) return true;
+            if (!UsePackItem("PackGun")) return false;
+            if (!TestTrue(TEXT("换枪不进入建造模式"),View->IsShooting())) return true;
             Key(EKeys::R);
             TestTrue(TEXT("试射枪切到炮击"), View->bShell && !View->BuildPreview);
             Key(EKeys::R);
@@ -3111,81 +3118,109 @@ bool FGHPackActionsTest::RunTest(const FString&)
         case 4:
             if (Layout.Slots[29].Count) return false;
             TestTrue(TEXT("同类堆恢复"),Layout.Slots[0].Count==5 && Stock.Revision==1);
-            TestTrue(TEXT("右键卸下头盔"),Gesture("WearSlot0",FVector2D::ZeroVector,false,false,true));
+            TestTrue(TEXT("右键打开头盔菜单"),Gesture("WearSlot0",FVector2D::ZeroVector,false,false,true));
             break;
         case 5:
+            if (!TestTrue(TEXT("已穿戴装备只能卸下"),Layout.Worn()==255 && Center("BagDrop").IsZero() &&
+                Center("BagDiscard").IsZero() && ClickButton("BagUse"))) return true;
+            break;
+        case 6:
             if (Pawn->Hands().Worn() != 254 || Layout.Worn() != 254) return false;
             TestTrue(TEXT("拖回对应装备位"),Gesture("Helmet",Center("WearSlot0")));
             break;
-        case 6:
-            if (Pawn->Hands().Worn() != 255 || Layout.Worn() != 255) return false;
-            TestTrue(TEXT("Ctrl 单取"),Gesture("PackResource0",FVector2D::ZeroVector,false,true));
-            break;
         case 7:
-            TestTrue(TEXT("丢到地面"),ClickButton("BagDrop"));
+            if (Pawn->Hands().Worn() != 255 || Layout.Worn() != 255) return false;
+            TestTrue(TEXT("右键打开木材菜单"),Gesture("PackResource0",FVector2D::ZeroVector,false,false,true));
             break;
         case 8:
+            if (!TestTrue(TEXT("木材可拆分，默认丢下一份"),!Center("BagSplit").IsZero() && ClickButton("BagDrop"))) return true;
+            break;
+        case 9:
             if (Stock.Quantity(0)!=4 || !Bag->NearestItem()) return false;
             TestTrue(TEXT("包裹只带有一份木材"),Bag->NearestItem()->Contents.Count==1);
             Key(EKeys::Tab);
             Key(EKeys::F);
             break;
-        case 9:
+        case 10:
             if (Stock.Quantity(0)!=5) return false;
             Key(EKeys::Tab);
             break;
-        case 10:
-            TestTrue(TEXT("向废弃区拖动一份"),Gesture("PackResource0",Center("BagDiscard"),false,true));
-            break;
         case 11:
+            TestTrue(TEXT("再次打开材料菜单"),Gesture("PackResource0",FVector2D::ZeroVector,false,false,true));
+            break;
+        case 12:
+            if (!TestTrue(TEXT("请求废弃一份"),ClickButton("BagDiscard"))) return true;
+            break;
+        case 13:
             TestTrue(TEXT("取消废弃"),ClickButton("CancelDiscard"));
             TestTrue(TEXT("没有扣除"),Stock.Quantity(0)==5);
             break;
-        case 12:
-            // 等待 Slate 在下一帧重新排列操作栏，再用新命中区域发起第二次拖动。
-            if (!TestTrue(TEXT("再次拖入"),!Center("BagDiscard").IsZero() &&
-                Gesture("PackResource0",Center("BagDiscard"),false,true))) return true;
-            break;
-        case 13:
-            if (!TestTrue(TEXT("确认废弃"),ClickButton("ConfirmDiscard"))) return true;
-            break;
         case 14:
-            if (Stock.Quantity(0)!=4) return false;
-            if (!TestTrue(TEXT("全部页点选长弓"),Gesture("PackBow",FVector2D::ZeroVector) &&
-                Pawn->HeldItem()==EGHHeldItem::Bow)) return true;
+            TestTrue(TEXT("取消确认后重新打开菜单"),Gesture("PackResource0",FVector2D::ZeroVector,false,false,true));
             break;
         case 15:
+            if (!TestTrue(TEXT("再次请求废弃"),ClickButton("BagDiscard"))) return true;
+            break;
+        case 16:
+            if (!TestTrue(TEXT("确认废弃"),ClickButton("ConfirmDiscard"))) return true;
+            break;
+        case 17:
+        {
+            if (Stock.Quantity(0)!=4) return false;
+            const auto Before = Pawn->HeldItem();
+            if (!TestTrue(TEXT("单击长弓只选中，手持物品不变"),Gesture("PackBow",FVector2D::ZeroVector) &&
+                Pawn->HeldItem()==Before && !Center("BagHand").IsZero())) return true;
+            TestTrue(TEXT("右键打开长弓菜单"),Gesture("PackBow",FVector2D::ZeroVector,false,false,true));
+            break;
+        }
+        case 18:
+            if (!TestTrue(TEXT("通过菜单装备长弓"),ClickButton("BagUse") && Pawn->HeldItem()==EGHHeldItem::Bow)) return true;
             if (!TestTrue(TEXT("从自由光标选弓后可直接瞄准"),View->IsMouseLook())) return true;
             Key(EKeys::Tab);
             break;
-        case 16:
+        case 19:
             if (!TestTrue(TEXT("切到装备页"),ClickButton("BagTab3"))) return true;
             break;
-        case 17:
+        case 20:
             if (!TestTrue(TEXT("装备页只显示穿戴件与武器"),!FindWidget(View.ToSharedRef(),"PackTunnel") &&
                 !Center("PackBow").IsZero() && !Center("PackSword").IsZero())) return true;
-            if (!TestTrue(TEXT("持弓时直接换剑"),Gesture("PackSword",FVector2D::ZeroVector) &&
+            if (!TestTrue(TEXT("持弓时点选剑仍然持弓"),Gesture("PackSword",FVector2D::ZeroVector) &&
+                Pawn->HeldItem()==EGHHeldItem::Bow)) return true;
+            if (!TestTrue(TEXT("将剑拖到手持格换装"),!Center("BagHand").IsZero() && Gesture("PackSword",Center("BagHand")) &&
                 Pawn->HeldItem()==EGHHeldItem::Sword)) return true;
             break;
-        case 18:
+        case 21:
             if (!TestTrue(TEXT("换剑后可直接攻击"),View->IsMouseLook())) return true;
             Key(EKeys::Tab);
             break;
-        case 19:
+        case 22:
             if (!TestTrue(TEXT("切到工具页"),ClickButton("BagTab2"))) return true;
             break;
-        case 20:
-            if (!TestTrue(TEXT("持剑时右键换弓"),Gesture("PackBow",FVector2D::ZeroVector,false,false,true) &&
-                Pawn->HeldItem()==EGHHeldItem::Bow)) return true;
+        case 23:
+            TestTrue(TEXT("持剑时右键打开弓的操作菜单"),Gesture("PackBow",FVector2D::ZeroVector,false,false,true));
             break;
-        case 21:
+        case 24:
+            if (!TestTrue(TEXT("选装备后换弓"),Pawn->HeldItem()==EGHHeldItem::Sword && !Center("BagBind").IsZero() &&
+                Center("BagDiscard").IsZero() && ClickButton("BagUse") && Pawn->HeldItem()==EGHHeldItem::Bow)) return true;
+            break;
+        case 25:
             Key(EKeys::X);
             TestTrue(TEXT("收起后弓剑仍在背包"),Pawn->HeldItem()==EGHHeldItem::Empty &&
                 Layout.Has(EEntry::Sword) && Layout.Has(EEntry::Bow));
             Key(EKeys::Tab);
             break;
-        case 22:
-            TestTrue(TEXT("右键使用钻机"),Gesture("PackTunnel",FVector2D::ZeroVector,false,false,true));
+        case 26:
+            TestTrue(TEXT("右键打开钻机菜单"),Gesture("PackTunnel",FVector2D::ZeroVector,false,false,true));
+            break;
+        case 27:
+            Key(EKeys::Escape);
+            break;
+        case 28:
+            if (!TestTrue(TEXT("Esc 只关闭菜单"),Center("BagUse").IsZero() &&
+                Gesture("PackTunnel",FVector2D::ZeroVector,false,false,true))) return true;
+            break;
+        case 29:
+            TestTrue(TEXT("从菜单装备钻机"),ClickButton("BagUse"));
             TestTrue(TEXT("持钻机并关闭背包"),Pawn->HeldItem()==EGHHeldItem::Drill);
             return true;
         }
@@ -3284,7 +3319,8 @@ bool FGHBrushTargetTest::RunTest(const FString&)
         }
         else if (Run->Step == 4)
         {
-            if (!TestTrue(TEXT("从背包拿钻机"),ClickButton("PackTunnel") && HasModel() &&
+            if (!UsePackItem("PackTunnel")) return false;
+            if (!TestTrue(TEXT("从背包拿钻机"),HasModel() &&
                 Pawn->GetBrushFeedback().IsEmpty())) return true;
         }
         else if (Run->Step == 5)
@@ -3463,7 +3499,8 @@ bool FGHBrushTargetTest::RunTest(const FString&)
         }
         else if (Run->Step == 15)
         {
-            if (!TestTrue(TEXT("装备试射枪"),ClickButton("PackGun") && View->IsShooting() && HasModel())) return true;
+            if (!UsePackItem("PackGun")) return false;
+            if (!TestTrue(TEXT("装备试射枪"),View->IsShooting() && HasModel())) return true;
         }
         else if (Run->Step == 16)
         {
@@ -3583,7 +3620,7 @@ bool FGHWorkPoseTest::RunTest(const FString&)
             ++Run->Step;
             break;
         case 3:
-            if (!TestTrue(TEXT("鼠标点选地基进入搬运预览"), ClickButton(TEXT("Foundation")))) return true;
+            if (!UsePackItem("Foundation")) return false;
             Run->Next = Now + .8;
             ++Run->Step;
             break;

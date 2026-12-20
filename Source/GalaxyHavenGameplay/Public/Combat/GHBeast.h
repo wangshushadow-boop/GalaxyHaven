@@ -15,7 +15,8 @@ class GALAXYHAVENGAMEPLAY_API AGHBeast : public AActor
     GENERATED_BODY()
 public:
     AGHBeast();
-    void RangedHit(AGHPlanetCharacter& Pawn, FVector Point, int32 Power, int32 ShotId, EGHImpactSource Source);
+    void RangedHit(AGHPlanetCharacter& Pawn, FVector Point, int32 Power, int32 ShotId, EGHImpactSource Source,
+        FVector Direction, bool bHeavy);
     int32 Health() const { return HitPoints; }
     int32 Encounter() const { return Generation; }
     virtual bool CanReceiveArrow(const AGHPlanetCharacter&) const { return true; }
@@ -26,6 +27,7 @@ public:
 protected:
     friend class AGHPlanetCharacter;
     friend class AGHArrow;
+    virtual void ApplyRangedReaction(FVector Direction, uint8 Tier) PURE_VIRTUAL(AGHBeast::ApplyRangedReaction, );
     virtual void HitByArrow(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit)
     {
         HitBy(Character,Hit);
@@ -34,4 +36,9 @@ protected:
         PURE_VIRTUAL(AGHBeast::HitBy, );
     UPROPERTY(Replicated) int32 HitPoints = 0;
     UPROPERTY(Replicated) int32 Generation = 1;
+
+private:
+    double RangedChainUntil = 0.;
+    int32 RangedEncounter = 0;
+    uint8 RangedChain = 0;
 };

@@ -290,9 +290,11 @@ void UGHImpactRouter::Tick(float DeltaTime)
     },EAllowShrinking::No);
     Blades.RemoveAll([Now](const FBlade& B)
     {
-        return Now-B.At>=B.Duration || !B.Pawn.IsValid() || B.Pawn->Actions().Life()!=B.Life ||
-            B.Pawn->HeldItem()!=EGHHeldItem::Sword || B.Pawn->GetTraversal()!=EGHTraversal::None ||
-            B.Pawn->Actions().View().Frame.Instance!=B.Instance;
+        if (Now-B.At>=B.Duration || !B.Pawn.IsValid() || B.Pawn->Actions().Life()!=B.Life ||
+            B.Pawn->HeldItem()!=EGHHeldItem::Sword || B.Pawn->GetTraversal()!=EGHTraversal::None) return true;
+        const auto& Frame = B.Pawn->Actions().View().Frame;
+        return B.ChargePress ? Frame.PressId!=B.ChargePress || Frame.Motion!=EGHMotion::Charge :
+            Frame.Instance!=B.Instance;
     });
     if (Camera && Camera->Duration > 0 && PlayerShake(GetWorld())==0) Camera->Duration = 0;
     if (!Voices.IsEmpty()) UpdateVoices();
@@ -337,9 +339,11 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
     const bool bFresh = LastAge <= Value(P::FreshMs);
     const float Stop = bFresh ? Value(Grade==2 ? P::StrongStopMs : Grade==1 ? P::MidStopMs : P::WeakStopMs) : 0.f;
     const float Hold = Stop*.001f*Value(P::VictimStopScale);
-    const float Late = bFresh ? 0.f : LastAge*.001f;
-    const float React = Value(P::AnimReactMs)*.001f;
-    const float Strength = .55f+.225f*Grade;
+    // 远程回执稍晚到达时保留命中闪光与受击起势，不补播过期镜震。
+    const bool bShowContact = bFresh || (bRangedHit && LastAge <= 250);
+    const float Late = bShowContact ? 0.f : LastAge*.001f;
+    const float React = Value(P::AnimReactMs)*.001f * (bRangedHit ? 1.35f+.2f*E.Tier : 1.f);
+    const float Strength = bRangedHit ? .84f+.08f*E.Tier : .55f+.225f*Grade;
     if (!bIncoming)
     {
         ++Counts.Hits;
@@ -355,7 +359,7 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
         if (!E.bDowned && Late<React)
             if (auto* Models = GetWorld()->GetSubsystem<UGHBeastView>())
             {
-                Models->React(*Beast,E.Normal,Strength,Grade==2,Hold,React,Late);
+                Models->React(*Beast,E.Normal,Strength,Grade==2,Hold,React,Late,bRangedHit);
                 ++Counts.Reactions;
             }
     }
@@ -407,7 +411,7 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
         }
     }
 
-    const float Burst = bFresh ? Value(P::BurstMs)*.001f : 0.f;
+    const float Burst = bShowContact ? Value(P::BurstMs)*.001f : 0.f;
     const auto* Options = UGHPlayerSettings::For(GetWorld());
     const float Number = bLocal && (!Options || Options->On(GH::Options::EId::Damage)) && (E.Applied>0 || bGuard) ? Value(P::NumberMs)*.001f : 0.f;
     if (Burst<=0 && Number<=Late) return;
@@ -424,6 +428,7 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
     Cue.Lane = int32(E.EventSeq%3)-1;
     Cue.Grade = Grade;
     Cue.Normal = E.Normal;
+    Cue.Source = E.Source;
     Cue.LocalPoint = E.LocalPoint;
     Cue.bIncoming = bIncoming;
     Cue.bSword = E.bSword;
@@ -437,7 +442,7 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
         for (int32 I=Blades.Num()-1; I>=0; --I)
         {
             const auto& B = Blades[I];
-            if (B.Pawn.Get()!=&Pawn || B.Life!=E.Life || B.Instance!=E.Instance) continue;
+            if (B.ChargePress || B.Pawn.Get()!=&Pawn || B.Life!=E.Life || B.Instance!=E.Instance) continue;
             if (Next && FVector::DistSquared(Next->Tip,B.Tip)>16.)
             {
                 Cue.Slash = (Next->Tip-B.Tip).GetSafeNormal();
@@ -451,6 +456,7 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
     Cue.Start = Now-Late;
     Cue.Burst = Burst;
     if (E.bSword) Cue.Burst *= Cue.bHeavy ? 1.8f : 1.5f;
+    if (bRangedHit) Cue.Burst *= Grade == 2 ? 1.8f : 1.4f;
     Cue.Number = Number;
     Cue.Size = Strength*Value(P::EffectScale);
     Cue.Rise = Value(P::NumberRiseCm);

@@ -127,7 +127,10 @@ bool FGHWildFightTest::RunTest(const FString&)
     Tick();
     TestEqual(TEXT("等待期间不回血"), Beast->Health(), 40);
     Beast->SetPhase(P::Return);
-    Beast->RangedHit(*Player, Beast->GetActorLocation(), 20, 1, EGHImpactSource::Firearm);
+    Beast->RangedHit(*Player, Beast->GetActorLocation(), 20, 1, EGHImpactSource::Firearm,
+        (Beast->GetActorLocation()-Player->GetActorLocation()).GetSafeNormal(), false);
+    TestTrue(TEXT("单次中枪后短暂硬直"), Beast->StaggerEnd() > Now);
+    AI->AdvancePush(Walker, Beast->StaggerEnd());
     Tick();
     TestTrue(TEXT("回程中枪重新追击并重算等待"), Beast->Phase() == P::Chase && Beast->Target() == Player &&
         Beast->Health() == 20 && Beast->HealAfter && *Beast->HealAfter == Now + 12.);
@@ -199,6 +202,17 @@ bool FGHWildFightTest::RunTest(const FString&)
     TestFalse(TEXT("致死移除未完成的击退"),Beast->StaggerEnd()>0.);
     TestTrue(TEXT("击杀后旧射手和定时状态不带入下轮"), Beast->Phase() == P::Down && !Beast->Target() &&
         !Beast->ProvokedUntil && !Beast->HealAfter);
+    UGHWildlife::FWalker Pit;
+    Pit.Beast = Other;
+    Pit.Home = Origin + FVector(0,0,395);
+    Other->SetActorLocation(Pit.Home);
+    AI->Simulate(Pit,Players);
+    TestTrue(TEXT("失去支撑后逐步下落"), Other->GetActorLocation().Z < Pit.Home.Z &&
+        Other->GetActorLocation().Z > Origin.Z && Other->Phase()==P::Return);
+    Other->PhaseStart -= 15.;
+    for (int32 I=0; I<20; ++I) AI->Simulate(Pit,Players);
+    TestTrue(TEXT("回程超时仍在坑底，活体不能换点"), Other->GetActorLocation().Equals(Origin-FVector(0,0,5),.1) &&
+        !AI->Place(Pit,0,nullptr));
     Other->CommitHit(*Player, 0, false);
     TestTrue(TEXT("分别采用各自怪物行的刷新时间"), Other->PhaseDuration == 18. && Beast->PhaseDuration == 12.);
     return true;
