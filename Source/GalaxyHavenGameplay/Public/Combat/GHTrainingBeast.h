@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Combat/GHBeast.h"
 #include "Combat/GHTrainingRules.h"
+#include "Journey/GHQuestCatalog.h"
 #include "GHTrainingBeast.generated.h"
 
 class AGHPlanetCharacter;
@@ -21,7 +22,9 @@ public:
     static constexpr int32 MaxHealth = 120;
     int32 HealthLimit() const { return LifeHealth; }
     AGHTrainingBeast();
-    static AGHTrainingBeast* SpawnNear(AGHPlanetCharacter& Character);
+    static AGHTrainingBeast* SpawnNear(AGHPlanetCharacter& Character, int32 Id = GH::Quests::DefaultMonster);
+    int32 MonsterId() const { return DefinitionId; }
+    bool ChangeMonster(int32 Id);
     EGHBeastPhase Phase() const { return CurrentPhase; }
     virtual bool CanReach(const AGHPlanetCharacter& Character) const override;
     virtual bool CanReceiveArrow(const AGHPlanetCharacter& Shooter) const override;
@@ -36,6 +39,7 @@ public:
     static FOnAppeared Appeared;
 
 private:
+    UPROPERTY(Replicated) int32 DefinitionId = GH::Quests::DefaultMonster;
     UPROPERTY(Replicated) int32 LifeHealth = MaxHealth;
     friend class AGHPlanetCharacter;
     friend class FGHTrainingTest;
@@ -47,6 +51,7 @@ private:
     virtual void HitByArrow(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
     void ApplyHit(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit, bool bArrow);
     void SensePlayers();
+    const FGHMonsterDefinition* Definition() const;
     void StartWarning();
     TOptional<FGHTrainingSnapshot> Warning;
     void Retaliate();

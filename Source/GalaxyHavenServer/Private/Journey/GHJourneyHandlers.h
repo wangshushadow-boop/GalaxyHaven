@@ -22,7 +22,6 @@ namespace GH::Journey::Server
         const FGHJourneyRequest& Intent;
         const FGHJournal& Journal;
         bool bAtMill;
-        int32 NextDrop;
     };
 
     struct FChange

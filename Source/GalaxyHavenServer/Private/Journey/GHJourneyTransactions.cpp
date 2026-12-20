@@ -127,14 +127,15 @@ namespace GH::Journey::Server
     static R PlanProgress(const FContext& C, FChange& Change)
     {
         auto& Next = Change.Next;
-        if (C.Intent.Action != A::Loot)
-            return Advance(C.Intent.Action, Next, C.Player.GetWorld());
-        if (Next.PendingLoot <= 0 || Next.LootMetal <= 0) return R::NotReady;
+        if (C.Intent.Action == A::Accept)
+            return AcceptQuest(Next, C.State.GetQuestCatalog().Find(C.Intent.DefinitionId));
+        if (C.Intent.Action == A::TurnIn) return TurnIn(Next);
+        if (C.Intent.Action != A::Loot || Next.PendingLoot <= 0 || Next.LootAmount <= 0 ||
+            Next.LootMaterial < 0 || Next.LootMaterial >= ResourceCount) return R::NotReady;
         FAmounts Delta{};
-        Delta[Metal] = Next.LootMetal;
+        Delta[Next.LootMaterial] = Next.LootAmount;
         if (!Change.Bag->PlanMaterials(Delta)) return R::NoRoom;
-        --Next.PendingLoot;
-        Next.LootMetal = C.NextDrop;
+        // 背包提交成功后才移除队首，满包时原材料、数量和抽取版本均不变。
         return R::Success;
     }
 

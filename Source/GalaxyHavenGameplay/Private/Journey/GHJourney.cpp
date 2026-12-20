@@ -29,9 +29,15 @@ void UGHJourney::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifeti
 
 int32 UGHJourney::Send(EGHAction Action, int32 PressId, AGHBeast* Target)
 {
+    if (Action == EGHAction::Accept) return SendQuest(GH::Quests::DefaultQuest);
     if (Action == EGHAction::Learn || Action == EGHAction::Dash)
         return SendSkill(Action, GH::Skills::DefaultDash);
     return SendIntent(Action, GH::Journey::DefaultId(Action), PressId, Target);
+}
+
+int32 UGHJourney::SendQuest(int32 QuestId)
+{
+    return SendIntent(EGHAction::Accept, QuestId, 0, nullptr);
 }
 
 int32 UGHJourney::SendSkill(EGHAction Action, int32 SkillId)
@@ -50,10 +56,25 @@ int32 UGHJourney::SendIntent(EGHAction Action, int32 DefinitionId, int32 PressId
 {
     const auto* StateActor = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!StateActor || Sent.Id == MAX_int32 || GetNetMode() != NM_Client) return 0;
-    const auto& Catalog = StateActor->GetJourneyCatalog();
-    const bool bSkill = Action == EGHAction::Learn || Action == EGHAction::Dash;
-    const auto& Skills = StateActor->GetSkillCatalog();
-    if (bSkill ? !Skills.Find(DefinitionId) : (DefinitionId && !Catalog.Find(DefinitionId))) return 0;
+    int32 CatalogVersion = 0;
+    if (Action == EGHAction::Accept)
+    {
+        const auto& Quests = StateActor->GetQuestCatalog();
+        if (!Quests.Find(DefinitionId)) return 0;
+        CatalogVersion = Quests.Version;
+    }
+    else if (Action == EGHAction::Learn || Action == EGHAction::Dash)
+    {
+        const auto& Skills = StateActor->GetSkillCatalog();
+        if (!Skills.Find(DefinitionId)) return 0;
+        CatalogVersion = Skills.Version;
+    }
+    else if (DefinitionId)
+    {
+        const auto& Catalog = StateActor->GetJourneyCatalog();
+        if (!Catalog.Find(DefinitionId)) return 0;
+        CatalogVersion = Catalog.Version;
+    }
     const auto* Inventory = GetOwner()->FindComponentByClass<UGHInventoryComponent>();
     const int32 NextId = Sent.Id + 1;
     // 不复用上一条请求中的目标、目录或按压编号。动作在库存未同步时仍可发送。
@@ -62,7 +83,7 @@ int32 UGHJourney::SendIntent(EGHAction Action, int32 DefinitionId, int32 PressId
     Sent.Action = Action;
     Sent.PriceVersion = GH::Journey::QuoteVersion(Action,GetWorld());
     Sent.DefinitionId = DefinitionId;
-    Sent.CatalogVersion = bSkill ? Skills.Version : (DefinitionId ? Catalog.Version : 0);
+    Sent.CatalogVersion = CatalogVersion;
     Sent.Journal = Journal.Revision;
     Sent.OrderId = Journal.OrderId;
     Sent.OrderStage = Journal.Order;
@@ -165,6 +186,17 @@ void UGHJourney::ClientReceipt_Implementation(FGHReceipt Receipt)
     if (Receipt.Id >= FirstPawnRequest && PredictingPawn.IsValid() && PredictingPawn->GetController() == GetOwner())
         PredictingPawn->Actions().Resolve(Receipt.Id, Receipt.Motion);
     Reply = Receipt;
+}
+
+void UGHJourney::RefreshLoot(FGHJournal& State) const
+{
+    // 队列只留在专服，拥有者只收下一份可领结果。领取不再访问当前掉落表。
+    const FDrop* Head = Drops.IsEmpty() ? nullptr : &Drops[0];
+    State.PendingLoot = Drops.Num();
+    State.LootMaterial = Head ? Head->Material : INDEX_NONE;
+    State.LootAmount = Head ? Head->Amount : 0;
+    State.LootTableId = Head ? Head->TableId : 0;
+    State.LootVersion = Head ? Head->TableVersion : 0;
 }
 
 void UGHJourney::SetOperating(bool bRunning)

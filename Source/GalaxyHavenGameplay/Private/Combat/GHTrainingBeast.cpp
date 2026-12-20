@@ -1,12 +1,15 @@
 #include "Combat/GHTrainingBeast.h"
 #include "Abilities/GHAbilities.h"
 #include "AbilitySystemComponent.h"
+#include "Combat/GHArrow.h"
 #include "Combat/GHBeastAI.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SceneComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
@@ -48,10 +51,12 @@ AGHTrainingBeast::AGHTrainingBeast()
     PrimaryActorTick.TickInterval = .1f;
 }
 
-AGHTrainingBeast* AGHTrainingBeast::SpawnNear(AGHPlanetCharacter& Character)
+AGHTrainingBeast* AGHTrainingBeast::SpawnNear(AGHPlanetCharacter& Character, int32 Id)
 {
     if (!Character.HasAuthority()) return nullptr;
     UWorld* World = Character.GetWorld();
+    const auto* Game = World->GetGameState<AGHGalaxyGameState>();
+    if (!Game || !Game->GetQuestCatalog().FindMonster(Id)) return nullptr;
     const FVector Start = Character.GetActorLocation();
     const FVector Up = (Start - GH::Planet::HomeCenter).GetSafeNormal();
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(TrainingLanding), true, &Character);
@@ -73,9 +78,44 @@ AGHTrainingBeast* AGHTrainingBeast::SpawnNear(AGHPlanetCharacter& Character)
         const FVector Position = Ground.ImpactPoint + Normal * 85.;
         if (World->LineTraceTestByChannel(Start + Up * 50., Position, ECC_Visibility, Query)) continue;
         const FRotator Facing = FRotationMatrix::MakeFromZX(Normal, Start - Position).Rotator();
-        return World->SpawnActor<AGHTrainingBeast>(Position, Facing);
+        const FTransform Transform(Facing, Position);
+        auto* Beast = World->SpawnActorDeferred<AGHTrainingBeast>(StaticClass(), Transform);
+        if (!Beast) return nullptr;
+        Beast->DefinitionId = Id;
+        Beast->FinishSpawning(Transform);
+        return IsValid(Beast) ? Beast : nullptr;
     }
     return nullptr;
+}
+
+const FGHMonsterDefinition* AGHTrainingBeast::Definition() const
+{
+    const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    return Game ? Game->GetQuestCatalog().FindMonster(DefinitionId) : nullptr;
+}
+
+bool AGHTrainingBeast::ChangeMonster(int32 Id)
+{
+    if (!HasAuthority() || !Brain || Id == DefinitionId || Generation == MAX_int32 ||
+        (CurrentPhase != EGHBeastPhase::Idle && CurrentPhase != EGHBeastPhase::Alert) ||
+        HitPoints != LifeHealth || !Participants.IsEmpty()) return false;
+    const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    const auto* Next = Game ? Game->GetQuestCatalog().FindMonster(Id) : nullptr;
+    if (!Next) return false;
+
+    // 近战已绑定遭遇代次，箭矢按飞行轨迹即时求交。营地射手的箭落定后才能换目标。
+    for (const auto* Arrow : TActorRange<AGHArrow>(GetWorld()))
+    {
+        if (Arrow->Stopped()) continue;
+        const auto* Shooter = Cast<AGHPlanetCharacter>(Arrow->GetInstigator());
+        if (Shooter && CanReceiveArrow(*Shooter)) return false;
+    }
+    DefinitionId = Id;
+    ++Generation;
+    HitPoints = LifeHealth = Next->Health;
+    Warning.Reset();
+    ForceNetUpdate();
+    return true;
 }
 
 void AGHTrainingBeast::BeginPlay()
@@ -86,7 +126,13 @@ void AGHTrainingBeast::BeginPlay()
         Appeared.Broadcast(*this);
         return;
     }
-    HitPoints = LifeHealth = int32(GH::Debug::Read(GetWorld(), EGHParam::TrainHealth));
+    const auto* Monster = Definition();
+    if (!Monster)
+    {
+        Destroy();
+        return;
+    }
+    HitPoints = LifeHealth = Monster->Health;
     const FString Path = FString(GH::Combat::TrainingTree) + TEXT(".ST_TrainingBeast");
     UStateTree* Tree = LoadObject<UStateTree>(nullptr, *Path);
     if (!Tree || !Tree->IsReadyToRun() || !Cast<UGHBeastSchema>(Tree->GetSchema()))
@@ -132,6 +178,7 @@ void AGHTrainingBeast::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AGHTrainingBeast, CurrentPhase);
+    DOREPLIFETIME(AGHTrainingBeast, DefinitionId);
     DOREPLIFETIME(AGHTrainingBeast, LifeHealth);
     DOREPLIFETIME(AGHTrainingBeast, VolleyCount);
 }
@@ -256,7 +303,13 @@ void AGHTrainingBeast::StartWarning()
 {
     Warned = Targets;
     // 预警时锁定攻防系数。是否穿着护甲、实际方向和动作仍在接触时复核。
-    Warning.Emplace(GetWorld());
+    const auto* Monster = Definition();
+    if (!Monster)
+    {
+        Warned.Reset();
+        return;
+    }
+    Warning.Emplace(GetWorld()).CounterPower = Monster->Power;
 }
 
 void AGHTrainingBeast::Retaliate()
@@ -285,8 +338,10 @@ void AGHTrainingBeast::Retaliate()
 void AGHTrainingBeast::Respawn()
 {
     if (Generation == MAX_int32) return;
+    const auto* Monster = Definition();
+    if (!Monster) return;
     ++Generation;
-    HitPoints = LifeHealth = int32(GH::Debug::Read(GetWorld(), EGHParam::TrainHealth));
+    HitPoints = LifeHealth = Monster->Health;
     ForceNetUpdate();
 }
 
@@ -298,12 +353,11 @@ void AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast)
     if (GH::Debug::Enabled() && Actions().InvincibleLife == Actions().Life()) return;
     const auto* Training = Cast<AGHTrainingBeast>(&Beast);
     const bool bPractice = Training && UGHTrainingRules::PracticeEnabled();
-    const auto Rules = bPractice && Training->Warning ? Training->Warning.GetValue() : FGHTrainingSnapshot(GetWorld());
-    const bool bTuned = bPractice && Rules.CounterPower >= 0 && Rules.ArmorDefense >= 0;
+    const auto Rules = Training && Training->Warning ? Training->Warning.GetValue() : FGHTrainingSnapshot(GetWorld());
     const auto* Wild = Cast<AGHWildBeast>(&Beast);
-    const int32 Power = bTuned ? Rules.CounterPower :
-        Wild ? Wild->BitePower() : UGHTrainingRules::BaseCounterPower;
-    const int32 GearDefense = bTuned ? Rules.ArmorDefense : UGHTrainingRules::BaseArmorDefense;
+    const auto* Monster = Training && !Training->Warning ? Training->Definition() : nullptr;
+    const int32 Power = Wild ? Wild->BitePower() : Monster ? Monster->Power : Rules.CounterPower;
+    const int32 GearDefense = bPractice && Rules.ArmorDefense >= 0 ? Rules.ArmorDefense : UGHTrainingRules::BaseArmorDefense;
     const bool bArmor = (Hands().Worn() & (1u << 1)) != 0;
     const Modifier Gear[]{{ModifierKind::Flat, bArmor ? GearDefense : 0}};
     const auto Armor = evaluate(0, Gear, 0, 100);

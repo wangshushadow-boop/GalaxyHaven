@@ -1,7 +1,9 @@
 #include "Planet/GHPlanetCharacter.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Combat/GHArrow.h"
 #include "Combat/GHTrainingBeast.h"
+#include "Debug/GHDebug.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "EngineUtils.h"
@@ -29,6 +31,9 @@ namespace GH::ArcheryParty
         EStep Step = EStep::Meet;
         bool bFirst = false, bSawDraw = false, bCaptured = false;
         int32 Pending = 0, Shots = 0, Loot = 0;
+        int32 AwaitingHitAtHp = 0;
+        int32 Sidesteps = 0;
+        double Released = 0.;
         FVector Stand;
         double Started = FPlatformTime::Seconds(), Pressed = 0., Focused = 0.;
 
@@ -121,7 +126,7 @@ namespace GH::ArcheryParty
             {
                 const FVector Right = Local->GetActorUpVector().Cross(Target-Stand).GetSafeNormal();
                 const double Lateral = Right.Dot(Local->GetActorLocation()-Stand);
-                if (Lateral < 190.) return false;
+                if (Lateral < (Sidesteps ? 65. : 190.)) return false;
                 Key(EKeys::D,false);
                 const double Range = FVector::Distance(Local->GetActorLocation(), Target);
                 UE_LOG(LogTemp, Display, TEXT("ArcheryParty first=%d range_cm=%.1f lateral_cm=%.1f"), bFirst, Range, Lateral);
@@ -141,6 +146,10 @@ namespace GH::ArcheryParty
             const auto& Hands = Local->Hands();
             bSawDraw |= Peer->Hands().DrawingBow() && Peer->Hands().BowCharge() > .3f;
             const int32 Hp = Beast->Health();
+            // 未命中时双方都在等待生命变化，无需耗尽整场超时。
+            if (AwaitingHitAtHp && Hp < AwaitingHitAtHp) AwaitingHitAtHp = 0;
+            if (AwaitingHitAtHp && Now - Released > 5.)
+                return Fail(*FString::Printf(TEXT("松弦后目标生命未下降 hp=%d 弹药=%d"), Hp, Bag->ArrowCount()));
             if (!Hp)
             {
                 if (!State.PendingLoot || Hands.BowShots() + Peer->Hands().BowShots() < 3 ||
@@ -148,15 +157,29 @@ namespace GH::ArcheryParty
                 if (!bSawDraw || Local->Health() >= 100 || Peer->Health() >= 100 ||
                     Shots != (bFirst ? 2 : 1) || Hands.BowShots() != Shots || Peer->Hands().BowShots() != 3 - Shots ||
                     Bag->ArrowCount() != 30 - Shots || State.PendingLoot != 1 || State.Quest != EGHQuest::Ready ||
-                    State.QuestProgress != 1 || State.LootMetal < 1 || State.LootMetal > 3)
+                    State.QuestProgress != 1 || State.LootMaterial != Inventory::Metal ||
+                    State.LootAmount < 1 || State.LootAmount > 3)
                     return Fail(TEXT("协同射击、反击、弹药或奖励不一致"));
-                Loot = State.LootMetal;
+                Loot = State.LootAmount;
                 Mouse(EKeys::RightMouseButton, false);
                 return Send(*Journal, EGHAction::Loot, EStep::Loot);
             }
 
             // 以双方都能看到的生命作为轮次屏障。甲、乙、甲各射一箭，第三箭前必须都受过反击。
-            const bool OnTarget = Aim(*PC, Target);
+            const bool OnTarget = Aim(*PC, Target, 6.);
+            // 准星对准时弓口仍可能被摊位或坡面遮挡。用客户端的出箭方向预检，仍由专服结算实箭。
+            const auto ClearShot = [&]
+            {
+                double Distance;
+                const FVector Origin = Hands.BowOrigin();
+                const FVector Direction = Hands.BowPoseDirection().GetSafeNormal();
+                const auto* Hit = GH::Archery::Trace(*Local, Origin, Direction,
+                    GH::Debug::Read(World, EGHParam::BowRange), GH::Debug::Read(World, EGHParam::BowRadius), Distance);
+                if (Hit == Beast) return true;
+                UE_LOG(LogTemp, Display, TEXT("ArcheryParty blocked first=%d range=%.1f stop=%.1f miss=%.1f"),
+                    bFirst, FVector::Dist(Origin, Target), Distance, (Target-Origin).Cross(Direction).Size());
+                return false;
+            };
             if (Hp != 120 && Hp != 80 && Hp != 40) return Fail(TEXT("满蓄未按四十点结算"));
             if (Pressed)
             {
@@ -167,9 +190,12 @@ namespace GH::ArcheryParty
                     bCaptured = true;
                 }
                 if (Now - Pressed < 1.1 || !OnTarget || Hands.BowCharge() < 1.f) return false;
+                if (!ClearShot()) return Fail(TEXT("松弦前出箭路径被遮挡"));
                 UE_LOG(LogTemp, Display, TEXT("ArcheryParty release first=%d target_hp=%d counters=%d"),
                     bFirst, Hp, Beast->Counterattacks());
                 if (!Mouse(EKeys::LeftMouseButton, false) || Hands.DrawingBow()) return Fail(TEXT("松弦失败"));
+                AwaitingHitAtHp = Hp;
+                Released = Now;
                 ++Shots;
                 Pressed = 0.;
                 return false;
@@ -181,6 +207,14 @@ namespace GH::ArcheryParty
             else if (!Focused) Focused = Now;
             else if (Now - Focused > .25)
             {
+                if (!ClearShot())
+                {
+                    if (++Sidesteps > 4 || !Key(EKeys::D,true)) return Fail(TEXT("横移后仍无法取得射界"));
+                    Stand = Local->GetActorLocation();
+                    Step = EStep::Stop;
+                    Focused = 0.;
+                    return false;
+                }
                 if (!Mouse(EKeys::LeftMouseButton, true) || !Hands.DrawingBow()) return Fail(TEXT("左键拉弓失败"));
                 Pressed = Now;
                 Focused = 0.;

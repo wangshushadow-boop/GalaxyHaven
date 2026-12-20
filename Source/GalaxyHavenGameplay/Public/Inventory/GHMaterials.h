@@ -28,5 +28,18 @@ namespace GH::Inventory
     };
     static_assert(UE_ARRAY_COUNT(Resources) == ResourceCount);
 
+    // 交易、配方和掉落使用相同的配置名，未知材料不能作为库存下标。
+    inline uint8 MaterialIndex(const FString& Name)
+    {
+        static constexpr const TCHAR* Keys[] = {
+            TEXT("Wood"), TEXT("Soil"), TEXT("Stone"), TEXT("IronOre"), TEXT("CopperOre"),
+            TEXT("Plank"), TEXT("Metal"), TEXT("Brick")
+        };
+        static_assert(UE_ARRAY_COUNT(Keys) == ResourceCount);
+        for (uint8 I = 0; I < ResourceCount; ++I)
+            if (Name.Equals(Keys[I], ESearchCase::CaseSensitive)) return I;
+        return ResourceCount;
+    }
+
     GALAXYHAVENGAMEPLAY_API const TCHAR* MaterialName(int32 Index);
 }

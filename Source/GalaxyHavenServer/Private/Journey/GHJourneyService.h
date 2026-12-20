@@ -10,6 +10,9 @@ public:
     static void Defeated(AGHTrainingBeast& Beast, const TArray<class AGHPlanetCharacter*>& Players);
 
 private:
+    friend class FGHQuestRewardsTest;
+    static bool GrantDefeat(UGHJourney& Session, const struct FGHQuestCatalog& Catalog,
+        int32 MonsterId, int32 Encounter, int32 PlayerId, uint64 Seed);
     static EGHResult Commit(UGHJourney& Session, class UGHInventoryComponent& Inventory,
         const GH::Journey::Server::FContext& Context, GH::Journey::Server::FChange& Change);
 };

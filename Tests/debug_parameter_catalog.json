@@ -1536,7 +1536,8 @@
       "definition": "GHWorldParams.inl",
       "scenario": "TrainingServer",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Combat/GHBeastAI.cpp"
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
     {
@@ -1549,7 +1550,8 @@
       "definition": "GHWorldParams.inl",
       "scenario": "TrainingServer",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp"
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
     {
@@ -2175,7 +2177,9 @@
       "definition": "GHCombatParams.inl",
       "scenario": "DebugCombat",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
     {
@@ -2561,8 +2565,8 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "QuestTradeSkill",
       "consumers": [
-        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
     {
@@ -2575,8 +2579,8 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "QuestTradeSkill",
       "consumers": [
-        "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
     {
@@ -2634,8 +2638,9 @@
       "scenario": "FightAndLoot",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp",
-        "GalaxyHavenServer/Private/Journey/GHJourneyService.cpp"
+        "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
     {
@@ -2649,7 +2654,9 @@
       "scenario": "FightAndLoot",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
     {
@@ -2663,7 +2670,9 @@
       "scenario": "FightAndLoot",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
     {
@@ -2677,7 +2686,8 @@
       "scenario": "PackActions",
       "consumers": [
         "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
     {
@@ -2691,7 +2701,8 @@
       "scenario": "PackActions",
       "consumers": [
         "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
+        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
     {

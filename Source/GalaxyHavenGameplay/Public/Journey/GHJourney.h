@@ -92,9 +92,14 @@ struct GALAXYHAVENGAMEPLAY_API FGHJournal
     UPROPERTY(NotReplicated) int32 FacilityChanged = 1;
     UPROPERTY() int64 Balance = 0;
     UPROPERTY() EGHQuest Quest = EGHQuest::Available;
-    UPROPERTY() int32 QuestTarget = 1;
+    // 每人同时跟踪一份委托。接单时锁定目标和报酬，已交单编号在本局内保留。
+    UPROPERTY() int32 QuestId = 0;
+    UPROPERTY() int32 QuestMonsterId = 0;
+    UPROPERTY() FString QuestLabel;
+    UPROPERTY() int32 QuestTarget = 0;
     UPROPERTY() int32 QuestProgress = 0;
-    UPROPERTY() int32 QuestReward = 100;
+    UPROPERTY() int32 QuestReward = 0;
+    UPROPERTY() TArray<int32> ClaimedQuests;
     UPROPERTY() EGHOrder Order = EGHOrder::Idle;
     UPROPERTY() int32 OrderId = 0;
     UPROPERTY() int32 OrderDefinitionId = 0;
@@ -103,7 +108,10 @@ struct GALAXYHAVENGAMEPLAY_API FGHJournal
     UPROPERTY() int32 OrderDurationMs = 0;
     UPROPERTY() double EndTime = 0;
     UPROPERTY() int32 PendingLoot = 0;
-    UPROPERTY() int32 LootMetal = 0;
+    UPROPERTY() int32 LootMaterial = INDEX_NONE;
+    UPROPERTY() int32 LootAmount = 0;
+    UPROPERTY() int32 LootTableId = 0;
+    UPROPERTY() int32 LootVersion = 0;
     UPROPERTY() TArray<int32> LearnedSkills;
     bool KnowsSkill(int32 Id) const { return LearnedSkills.Contains(Id); }
     UPROPERTY() TObjectPtr<AGHFieldStation> Camp;
@@ -169,6 +177,7 @@ public:
     int32 Send(EGHAction Action, int32 PressId = 0, AGHBeast* Target = nullptr);
     int32 SendDefinition(EGHAction Action, int32 DefinitionId);
     int32 SendSkill(EGHAction Action, int32 SkillId);
+    int32 SendQuest(int32 QuestId);
     const FGHJourneyRequest& LastRequest() const { return Sent; }
     UFUNCTION(Server, Reliable) void ServerAct(FGHJourneyRequest Request);
     static FGHJourneyAuthority Authority;
@@ -191,8 +200,9 @@ private:
     TArray<FCached> Receipts;
     int32 Highest = 0;
     int32 LastDefeat = 0;
-    struct FDrop { uint64 DrawId; int32 Amount; int32 TableVersion; };
+    struct FDrop { uint64 DrawId; int32 TableId; int32 TableVersion; int32 Material; int32 Amount; };
     TArray<FDrop> Drops;
+    void RefreshLoot(FGHJournal& State) const;
     FTimerHandle OrderTimer;
     bool bAtMill = false;
     UFUNCTION(Client, Reliable) void ClientReceipt(FGHReceipt Receipt);

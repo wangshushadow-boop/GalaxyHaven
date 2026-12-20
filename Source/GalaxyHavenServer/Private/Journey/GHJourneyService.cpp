@@ -1,15 +1,11 @@
 #include "Journey/GHJourneyService.h"
 #include "Journey/GHJourneyHandlers.h"
 #include "Journey/GHJourneyPlans.h"
-#include "Combat/GHTrainingBeast.h"
-#include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
-#include "GameFramework/PlayerState.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Rewards/GHRewardDraw.h"
 #include "TimerManager.h"
 
 namespace
@@ -19,6 +15,13 @@ namespace
     {
         using namespace GH::Journey;
         using A = EGHAction;
+        if (Intent.Action == A::Accept)
+        {
+            const auto& Quests = State.GetQuestCatalog();
+            if (Intent.DefinitionId <= 0) return EGHResult::Invalid;
+            if (!Quests.Version || Intent.CatalogVersion != Quests.Version) return EGHResult::Stale;
+            return Quests.Find(Intent.DefinitionId) ? EGHResult::Success : EGHResult::Invalid;
+        }
         if (Intent.Action == A::Learn || Intent.Action == A::Dash)
         {
             const auto& Skills = State.GetSkillCatalog();
@@ -60,8 +63,7 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
         const auto Entry = CheckDefinition(Intent, *State);
         if (Entry != EGHResult::Success) return Entry;
     }
-    const FContext Context{*Player, *State, Intent, Session.Journal, Session.bAtMill,
-        Session.Drops.Num() > 1 ? Session.Drops[1].Amount : 0};
+    const FContext Context{*Player, *State, Intent, Session.Journal, Session.bAtMill};
     if (!IsTransaction(Kind))
     {
         AGHFieldStation* Opened = nullptr;
@@ -75,9 +77,14 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
         return Result;
     }
 
-    if (Intent.Action == EGHAction::Loot &&
-        (Session.Drops.IsEmpty() || Session.Drops.Num() != Session.Journal.PendingLoot ||
-         Session.Drops[0].Amount != Session.Journal.LootMetal)) return EGHResult::NotReady;
+    if (Intent.Action == EGHAction::Loot)
+    {
+        const auto& J = Session.Journal;
+        if (Session.Drops.IsEmpty() || Session.Drops.Num() != J.PendingLoot) return EGHResult::NotReady;
+        const auto& Head = Session.Drops[0];
+        if (Head.TableId != J.LootTableId || Head.TableVersion != J.LootVersion ||
+            Head.Material != J.LootMaterial || Head.Amount != J.LootAmount) return EGHResult::NotReady;
+    }
     auto* Inventory = PC->FindComponentByClass<UGHInventoryComponent>();
     if (!Inventory) return EGHResult::Invalid;
     FChange Change;
@@ -117,7 +124,11 @@ EGHResult FGHJourneyService::Commit(UGHJourney& Session, UGHInventoryComponent& 
         return EGHResult::Stale;
     }
     if (Action == A::Harvest || Action == A::Mine) Next.Camp->Take(Action == A::Harvest, Change.Remaining);
-    if (Action == A::Loot) Session.Drops.RemoveAt(0);
+    if (Action == A::Loot)
+    {
+        Session.Drops.RemoveAt(0);
+        Session.RefreshLoot(Next);
+    }
     ++Next.Revision;
     if (Next.Balance != Session.Journal.Balance) Next.WalletChanged = Next.Revision;
     if (Next.Quest != Session.Journal.Quest) Next.QuestChanged = Next.Revision;
@@ -164,38 +175,4 @@ EGHResult FGHJourneyService::Commit(UGHJourney& Session, UGHInventoryComponent& 
     default: break;
     }
     return EGHResult::Success;
-}
-
-void FGHJourneyService::Defeated(AGHTrainingBeast& Beast, const TArray<AGHPlanetCharacter*>& Players)
-{
-    using namespace GH::Journey;
-    for (const auto* Player : Players)
-    {
-        auto* PC = Player->GetController();
-        auto* Session = PC ? PC->FindComponentByClass<UGHJourney>() : nullptr;
-        if (!Session || Session->LastDefeat >= Beast.Encounter()) continue;
-        auto& J = Session->Journal;
-        auto* Camp = J.Camp.Get();
-        const auto* Identity = Player->GetPlayerState();
-        if (!IsValid(Camp) || Camp->Beast != &Beast || J.Revision == MAX_int32 ||
-            !Identity || J.PendingLoot == MAX_int32) continue;
-        // 营地只维护一只训练兽。一次遭遇每人抽一次，交换出手、遍历或领取顺序不影响个人结果。
-        const uint64 DrawId = GH::Rewards::MakeDrawId(Beast.Encounter(), Identity->GetPlayerId());
-        const auto* World = Beast.GetWorld();
-        const auto Ticket = GH::Rewards::Ticket(Camp->SessionSeed, DrawId, 1, TotalWeight(World));
-        if (!Ticket) continue;
-        const int32 Amount = Drop(*Ticket,World);
-        if (!Amount) continue;
-        Session->LastDefeat = Beast.Encounter();
-        const auto* Tuning = World->GetSubsystem<UGHDebugTuning>();
-        Session->Drops.Add(UGHJourney::FDrop{DrawId, Amount, Tuning ? Tuning->Revision(EGHParam::LootOne) : 0});
-        J.PendingLoot = Session->Drops.Num();
-        J.LootMetal = Session->Drops[0].Amount;
-        // 同一营地接受委托即加入该场公开狩猎，只接收训练兽确认的有效参与者。
-        ++J.Revision;
-        J.LootChanged = J.Revision;
-        if (J.Quest == EGHQuest::Active && Advance(EGHAction::Attack, J,World) == EGHResult::Success)
-            J.QuestChanged = J.Revision;
-        PC->ForceNetUpdate();
-    }
 }

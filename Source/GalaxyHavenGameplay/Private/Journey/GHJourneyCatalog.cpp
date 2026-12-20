@@ -73,18 +73,6 @@ namespace GH::Journey
             return false;
         }
 
-        static uint8 Item(const FString& Name)
-        {
-            static constexpr const TCHAR* Keys[] = {
-                TEXT("Wood"), TEXT("Soil"), TEXT("Stone"), TEXT("IronOre"), TEXT("CopperOre"),
-                TEXT("Plank"), TEXT("Metal"), TEXT("Brick")
-            };
-            static_assert(UE_ARRAY_COUNT(Keys) == ResourceCount);
-            for (uint8 I = 0; I < ResourceCount; ++I)
-                if (Name.Equals(Keys[I], ESearchCase::CaseSensitive)) return I;
-            return ResourceCount;
-        }
-
         static bool Ingredients(const FString& Text, FGHJourneyDefinition& Entry)
         {
             TArray<FString> Parts;
@@ -94,7 +82,7 @@ namespace GH::Journey
             {
                 FString Name, Amount;
                 if (!Part.Split(TEXT("="), &Name, &Amount)) return false;
-                const uint8 Index = Item(Name);
+                const uint8 Index = MaterialIndex(Name);
                 // 同一种材料只允许一行。数量按 2048 封顶，防止重复累加和越界。
                 if (Index >= ResourceCount || Entry.Inputs.ContainsByPredicate(
                     [Index](const FGHJourneyIngredient& Input){ return Input.Item == Index; })) return false;
@@ -126,7 +114,7 @@ namespace GH::Journey
             if (V[4] != (Work ? TEXT("Mill") : Craft ? TEXT("Portable") : TEXT("Camp"))) return TEXT("Station");
             if (V[5].IsEmpty() || V[5].Len() > 32) return TEXT("Label");
             Entry.Label = V[5];
-            Entry.Item = Item(V[6]);
+            Entry.Item = MaterialIndex(V[6]);
             if (Craft ? V[6] != TEXT("SurveyPack") : Entry.Item >= ResourceCount) return TEXT("Item");
             if (Work && Entry.Item != Plank) return TEXT("Item");
             if (!Work && !Craft)

@@ -1,4 +1,5 @@
 #include "Journey/GHJourneyRules.h"
+#include "Journey/GHQuestCatalog.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
@@ -34,7 +35,12 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
         TestEqual(TEXT("调价不影响松键"),QuoteVersion(A::ReleaseCharge,World),Release);
         const bool bLive = GH::Debug::Enabled();
         TestTrue(TEXT("旧报价随生效版本失效"),(Quote != QuoteVersion(A::BuyMetal,World)) == bLive);
-        TestEqual(TEXT("下次掉落"),Drop(0,World), bLive ? 3 : 1);
+        FGHQuestCatalog Offers;
+        TestTrue(TEXT("加载调参后的委托和掉落表"), GH::Quests::BuildCatalog(
+            GetDefault<UGHQuestSettings>()->Entries, Offers, World).IsEmpty());
+        const auto* Table = Offers.FindTable(7001);
+        const auto* Item = Table ? Table->Draw(0) : nullptr;
+        TestTrue(TEXT("下次掉落"), Item && Item->Material == Metal && Item->Amount == 3);
         FGHInventorySnapshot Bag;
         Bag.Bag.Init(0,ResourceCount);
         Bag.Chest.Init(0,ResourceCount);
@@ -46,14 +52,19 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
         TestTrue(TEXT("只扣当前报价"),Exchange(ResolveDefinition(A::BuyMetal, 0, Catalog), Bag, Balance, World) == EGHResult::Success &&
             Balance == (bLive ? 82 : 85) && Bag.Quantity(Metal) == 1);
         FGHJournal State;
-        TestTrue(TEXT("接单"),Advance(A::Accept,State,World) == EGHResult::Success);
-        TestTrue(TEXT("修改下一单"),Apply({{P::QuestReward,1},{P::QuestTarget,3}}));
-        TestTrue(TEXT("第一场"),Advance(A::Attack,State,World) == EGHResult::Success);
-        if (bLive)
-            TestTrue(TEXT("目标沿用接单时的两场"),State.Quest == EGHQuest::Active &&
-                Advance(A::Attack,State,World) == EGHResult::Success);
-        TestTrue(TEXT("交单只发原奖励"),Advance(A::TurnIn,State,World) == EGHResult::Success &&
-            State.Balance == (bLive ? 125 : 100));
+        TestTrue(TEXT("接单"), AcceptQuest(State, Offers.Find(5001)) == EGHResult::Success);
+        TestTrue(TEXT("修改下一单"), Apply({{P::QuestReward,1},{P::QuestTarget,3}}) && Offers.CaptureValues(World));
+        FGHJournal Next;
+        TestTrue(TEXT("新接单使用新值"), AcceptQuest(Next, Offers.Find(5001)) == EGHResult::Success &&
+            Next.QuestReward == 1 && Next.QuestTarget == 3);
+        TestTrue(TEXT("非目标怪物不计进度"), !CreditDefeat(State, 6091) && State.QuestProgress == 0);
+        TestTrue(TEXT("第一场"), CreditDefeat(State, 6001) && State.Quest == EGHQuest::Active &&
+            TurnIn(State) == EGHResult::NotReady && State.Balance == 0);
+        TestTrue(TEXT("旧单沿用原目标"), CreditDefeat(State, 6001) && State.Quest == EGHQuest::Ready &&
+            !CreditDefeat(State, 6001) && State.QuestProgress == 2);
+        TestTrue(TEXT("交单只发原奖励一次"), TurnIn(State) == EGHResult::Success &&
+            TurnIn(State) == EGHResult::Already && State.Balance == 125 &&
+            AcceptQuest(State, Offers.Find(5001)) == EGHResult::Already);
     }
     World->DestroyWorld(false);
     return true;

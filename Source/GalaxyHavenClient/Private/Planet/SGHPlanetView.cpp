@@ -383,7 +383,7 @@ FVector2D SGHPlanetView::AimPoint() const
     if (!IsMouseLook() || StrokeStart) return LastPoint;
     // 长弓的绘制、预览和松弦共用偏上的瞄准点，其他工具仍走视口中心。
     const bool bBow = Walker.IsValid() && Walker->HeldItem() == EGHHeldItem::Bow;
-    const FVector2f Anchor(.5f,bBow ? .45f : .5f);
+    const FVector2f Anchor(.5f,bBow ? BowReticleY : .5f);
     return FVector2D(Geo.LocalToAbsolute(FVector2f(Geo.GetLocalSize()) * Anchor));
 }
 

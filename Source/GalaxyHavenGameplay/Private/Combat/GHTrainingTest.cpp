@@ -396,6 +396,32 @@ bool FGHTrainingTest::RunTest(const FString&)
     Advance(3);
     TestTrue(TEXT("状态树刷新并清空仇恨"), Beast->Encounter() == 2 && Beast->Health() == 120 &&
         Beast->Participants.IsEmpty() && Beast->Phase() == Phase::Alert);
+    if (FParse::Param(FCommandLine::Get(), TEXT("GHQuestVariantTest")))
+    {
+        constexpr int32 Variant = 6091;
+        constexpr int32 Original = GH::Quests::DefaultMonster;
+        TestTrue(TEXT("无效编号和重复召唤不更换遭遇"), !AGHTrainingBeast::SpawnNear(*Walker, 0) &&
+            !Beast->ChangeMonster(0) && !Beast->ChangeMonster(Original) &&
+            Beast->MonsterId() == Original && Beast->Encounter() == 2 && Beast->Health() == 120);
+        if (!TestTrue(TEXT("空闲时换成巡猎兽，旧按压不能命中新代次"), PressFor(22, 200) &&
+            Beast->ChangeMonster(Variant) && Beast->MonsterId() == Variant && Beast->Encounter() == 3 &&
+            Beast->HealthLimit() == 80 && !Release(22) && Beast->Health() == 80 && !Frame.PressId)) return false;
+        if (!TestTrue(TEXT("受击后不能抢占现场或清空贡献"), Tap(23) && !Beast->ChangeMonster(Original) &&
+            Beast->Participants.Num() == 1 && Beast->Health() == 60 && Beast->Encounter() == 3)) return false;
+        Moves.Clear();
+        TestTrue(TEXT("反击按巡猎兽预警时的威力结算"), Until(Phase::Windup) &&
+            Beast->Warning && Beast->Warning->CounterPower == 5 && Until(Phase::Strike) && Walker->Health() == 95);
+        if (!TestTrue(TEXT("倒地期间不能切换怪物提前刷新"), PressFor(24, 1200) && Release(24) &&
+            Beast->Phase() == Phase::Down && !Beast->ChangeMonster(Original) && Beast->Encounter() == 3)) return false;
+        Moves.Clear();
+        Advance(79);
+        TestTrue(TEXT("巡猎兽倒地阶段保留怪物编号"), Beast->Health() == 0 && Beast->MonsterId() == Variant);
+        Advance(3);
+        if (!TestTrue(TEXT("重生仍用原模板，换回默认目标继续递增代次"), Beast->Health() == 80 &&
+            Beast->Encounter() == 4 && Beast->Participants.IsEmpty() && Beast->ChangeMonster(Original) &&
+            Beast->Health() == 120 && Beast->Encounter() == 5)) return false;
+        System->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), 100);
+    }
     {
         // 临时目标只测命中后的归属和反击。实际箭矢飞行与委托进度由双端 ArcheryParty 验证。
         auto* Distant = World->SpawnActor<AGHTrainingBeast>(Position + FVector(2000,0,0), FRotator::ZeroRotator);

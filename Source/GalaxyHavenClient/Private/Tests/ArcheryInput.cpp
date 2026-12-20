@@ -2,10 +2,10 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Camera/CameraActor.h"
-#include "Debug/GHDebug.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Pawn.h"
+#include "Planet/SGHPlanetView.h"
 
 namespace GH::ArcheryInput
 {
@@ -55,11 +55,23 @@ namespace GH::ArcheryInput
         const APawn* Pawn = PC.GetPawn();
         if (!Camera || !Pawn || !FSlateApplication::Get().GetPressedMouseButtons().Contains(EKeys::RightMouseButton))
             return false;
-        const FVector Eye = Camera->GetActorLocation(), Ray = Camera->GetActorForwardVector();
+        // 长弓准星高于视口中心。按松弦使用的屏幕位置反投影，远处目标才不会从箭下穿过。
+        int32 Width, Height;
+        PC.GetViewportSize(Width, Height);
+        FVector Eye, Ray;
+        if (Width <= 0 || Height <= 0 ||
+            !PC.DeprojectScreenPositionToWorld(Width * .5f, Height * SGHPlanetView::BowReticleY, Eye, Ray))
+            return false;
         const FVector Offset = Target-Eye;
         if (Offset.Dot(Ray)>0. && Offset.Cross(Ray).Size() <= ToleranceCm) return true;
 
-        // 镜头绕肩部旋转，按当地水平面分解准星误差。每次只修正本帧看到的偏差，下一帧再读镜头。
+        // 反投影读取玩家相机缓存。若本帧刚转过镜头，用实时姿态估计下一帧残差，
+        // 不对同一偏差连续发两次鼠标位移。上方的命中判断仍只看实际准星射线。
+        FVector CachedEye;
+        FRotator CachedLook;
+        PC.GetPlayerViewPoint(CachedEye, CachedLook);
+        Ray = Camera->GetActorQuat().RotateVector(CachedLook.UnrotateVector(Ray));
+        Eye = Camera->GetActorLocation();
         const FVector Up = Pawn->GetActorUpVector();
         const FVector Right = Up.Cross(Ray).GetSafeNormal();
         const FVector Forward = Right.Cross(Up);
@@ -68,9 +80,15 @@ namespace GH::ArcheryInput
         const double Yaw = FMath::Atan2(To.Dot(Right),To.Dot(Forward));
         const double Pitch = FMath::Atan2(To.Dot(Up),FVector::VectorPlaneProject(To,Up).Size()) -
             FMath::Asin(Ray.Dot(Up));
-        const auto Read = [&PC](EGHParam Id){ return GH::Debug::Read(PC.GetWorld(),Id); };
-        const double Gain = Read(EGHParam::Sensitivity)*Read(EGHParam::AimSensitivity);
-        Move({Yaw/(.006*Gain), -Pitch/(.005*Gain*Read(EGHParam::VerticalSensitivity))});
+        using Setting = GH::Options::EId;
+        const auto* Settings = UGHPlayerSettings::For(PC.GetWorld());
+        if (!Settings) return false;
+        const double Gain = Settings->Get(Setting::Sensitivity) * Settings->Get(Setting::AimSensitivity);
+        const double X = Yaw / (.006 * Gain);
+        const double Y = -Pitch / (.005 * Gain * Settings->Get(Setting::Vertical));
+        Move({Settings->On(Setting::InvertX) ? -X : X, Settings->On(Setting::InvertY) ? -Y : Y});
+        if (GFrameCounter % 120 == 0)
+            UE_LOG(LogTemp, Display, TEXT("Archery aim range=%.1f yaw=%.4f pitch=%.4f"), Offset.Size(), Yaw, Pitch);
         return false;
     }
 }

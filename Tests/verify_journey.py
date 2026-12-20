@@ -415,6 +415,7 @@ def verify_peers(session, case):
             peers.append(found.groups())
         return peers[0] == peers[1][::-1] and peers[0][0] != peers[0][1]
     roles = {
+        "QuestVariant": (r"NetworkQuestVariant OK first=(\d) hits=2 quest=5091 monster=6091 table=7091 brick=2 balance=137\b", ["0", "1"]),
         "SkillVariant": (r"NetworkSkillVariant OK driver=(\d) balance=(\d+) skill=3091", [("0", "0"), ("1", "11")]),
         "ItemVariant": (r"NetworkItemVariant OK driver=(\d) entry=128 window=110-165", ["0", "1"]),
         "JourneyIsolation": (r"NetworkJourneyIsolation OK driver=(\d) hp=60 order=(\d)", [("0", "0"), ("1", "1")]),
@@ -463,6 +464,32 @@ def verify_peers(session, case):
             print(actor, "缺少地表校验值")
             return False
         scenes.append(scene[1])
+        if case == "QuestVariant":
+            if actor == "Server":
+                published = re.search(r"Quest catalog version=([1-9]\d*) quests=2 monsters=2 tables=2\b", data)
+                if not published:
+                    print("未发布两组委托、怪物和掉落表")
+                    return False
+                serial = published[1]
+                grants = re.findall(r"Quest defeat player=(\d+) encounter=(\d+) monster=6091 table=7091 "
+                                    r"version=(\d+) quest=5091 progress=1 pending=1\b", data)
+                if (len(grants) != 2 or grants[0][0] == grants[1][0] or grants[0][1:] != grants[1][1:]
+                        or data.count("Quest defeat player=") != 2):
+                    print("同场贡献者或个人掉落次数不符", grants)
+                    return False
+                # 每人接单、交单各一次，战利品依次经历满包、入包、重复领取拒绝。
+                events = re.findall(r"Journey id=\d+ action=(9|12|13) owner=(\S+) result=(\d+) replay=0\b", data)
+                owners = {owner for _, owner, _ in events}
+                if len(owners) != 2:
+                    return False
+                for owner in owners:
+                    awards = [(op, result) for op, who, result in events if who == owner and (op == "13" or result == "0")]
+                    if awards != [("9", "0"), ("13", "4"), ("13", "0"), ("13", "7"), ("12", "0")]:
+                        print("专服委托或领取次数不符", owner, awards)
+                        return False
+            elif not re.search(rf"NetworkQuestVariant OK .* version={serial}\b", data):
+                print(actor, "委托版本与专服不一致")
+                return False
         if case == "SkillVariant":
             if actor == "Server":
                 published = re.search(r"Skill catalog version=([1-9]\d*) entries=3\b", data)
@@ -682,6 +709,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                     "ContactServer": ("Server.MeleeContact",),
                     "ItemServer": ("Inventory.ItemCatalog", "Server.MeleeContact"),
                     "SkillServer": ("Skills.Catalog", "Server.JourneyRoutes", "Server.TrainingFight"),
+                    "QuestServer": ("Quests.Catalog", "Server.QuestRewards", "Debug.JourneyRules",
+                                    "Server.TrainingFight", "Server.Philox", "Server.JourneyRoutes", "Journey.CatalogRules"),
                     "WildServer": ("Server.WildFight",),
                     "BuildingServer": BUILDING_SERVER}.get(case)
 
@@ -753,7 +782,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             if variance_ms:
                 args.append(f"-PktLagVariance={variance_ms}")
         env = None
-        if ticket:
+        if ticket or case == "QuestServer":
             extra, env = workspace.debug_launch(name, ticket if name != "Client2" else second)
             args.extend(extra)
             if name == "Server":
@@ -786,9 +815,11 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             flags.append("-ini:Game:[/Script/GalaxyHavenGameplay.GHGalaxyGameState]:BuildSettings=(LiftStepCm=18,MaxLiftSteps=4)")
         if case in ("SkillServer", "SkillVariant"):
             flags.append("-GHSkillVariantTest")
+        if case in ("QuestServer", "QuestVariant"):
+            flags.append("-GHQuestVariantTest")
         if case in ("Catalog", "CatalogReject", "CatalogLateJoin"):
             flags.append("-GHJourneyCatalogTest")
-        if case in JOURNEY or case in ("CatalogLateJoin", "SkillVariant"):
+        if case in JOURNEY or case in ("CatalogLateJoin", "SkillVariant", "QuestVariant"):
             flags.append("-GHJourneyTest")
         if case == "ArcheryInterrupt":
             flags.append(f"-ExecCmds={automation} ^GalaxyHaven.Server.Archery$")
@@ -802,7 +833,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             flags.append("-GHWildCombatTest")
         elif case in ("AirCombo", "HitFeedback", "HitDebug", "HitRace", "MeleeInput", "MeleeCancel", "Actions", "PoseMix", "ArcheryInput", "ArcheryParty", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt"):
             flags.append("-GHArcheryRange")
-        elif case in JOURNEY or case in ("SkillVariant", "WorkPose", "ToolPose", "PoseFallback", "Wildlife",
+        elif case in JOURNEY or case in ("SkillVariant", "QuestVariant", "WorkPose", "ToolPose", "PoseFallback", "Wildlife",
                                          "PlayerSettings", "Hotbar", "PlacementInput", "DragWall"):
             # 伤害断言、纯游荡轨迹和持续操作界面的用例需要隔离随机袭击。
             flags.append("-GHWildPeace")
@@ -1041,6 +1072,7 @@ if __name__ == "__main__":
         print("快速回归", *cases, flush=True)
     for case in cases:
         if case not in (*scenarios, *DEBUG_CASES, *BUILDING, "ItemServer", "ItemVariant", "SkillServer", "SkillVariant",
+                        "QuestServer", "QuestVariant",
                         "BuildingServer", "HomeReopen", "BlueprintLibrary", "DebugBlueprint"):
             parser.error(f"未知测试 {case}")
         # 蓝图参数与单件建造共用同一组授权、版本和双端回归。

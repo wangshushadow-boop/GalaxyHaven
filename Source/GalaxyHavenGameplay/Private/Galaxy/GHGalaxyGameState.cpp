@@ -15,6 +15,7 @@ void AGHGalaxyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
     DOREPLIFETIME(AGHGalaxyGameState, Chart);
     DOREPLIFETIME(AGHGalaxyGameState, JourneyCatalog);
     DOREPLIFETIME(AGHGalaxyGameState, SkillCatalog);
+    DOREPLIFETIME(AGHGalaxyGameState, QuestCatalog);
     DOREPLIFETIME(AGHGalaxyGameState, ItemCatalogVersion);
 }
 
@@ -37,6 +38,16 @@ void AGHGalaxyGameState::PublishChart()
     ItemCatalogVersion = GH::Pack::ItemCatalogVersion();
     UE_LOG(LogTemp, Display, TEXT("Item catalog version=%d"), ItemCatalogVersion);
     // 新世界启动时装载一次。目录不可用时保留星球、移动与战斗。
+    const FString QuestError = GH::Quests::LoadCatalog(QuestCatalog, GetWorld());
+    if (!QuestError.IsEmpty())
+    {
+        UE_LOG(LogTemp, Error, TEXT("委托目录加载失败 %s"), *QuestError);
+    }
+    else
+    {
+        UE_LOG(LogTemp, Display, TEXT("Quest catalog version=%d quests=%d monsters=%d tables=%d"),
+            QuestCatalog.Version, QuestCatalog.Entries.Num(), QuestCatalog.Monsters.Num(), QuestCatalog.Tables.Num());
+    }
     const FString SkillError = GH::Skills::LoadCatalog(SkillCatalog, GetWorld());
     if (!SkillError.IsEmpty())
     {
@@ -211,6 +222,13 @@ void AGHGalaxyGameState::OnRep_Chart()
             // 权威物理在后续仿真步直接使用配置字段，避免在每次物理接触时查表。
             Store->Changed.AddWeakLambda(this, [this, Store](EGHParam Id)
             {
+                if (QuestCatalog.Version && (Id == EGHParam::QuestTarget || Id == EGHParam::QuestReward ||
+                    Id == EGHParam::TrainHealth || Id == EGHParam::CounterPower || Id == EGHParam::TrainDown ||
+                    Id == EGHParam::LootOne || Id == EGHParam::LootTwo || Id == EGHParam::LootThree) &&
+                    QuestCatalog.CaptureValues(GetWorld()))
+                {
+                    ForceNetUpdate();
+                }
                 if (SkillCatalog.Version && (Id == EGHParam::LearnPrice || Id == EGHParam::DashCost ||
                     Id == EGHParam::DashCooldownMs || Id == EGHParam::DashDurationMs || Id == EGHParam::DashSpeed) &&
                     SkillCatalog.CaptureValues(GetWorld()))

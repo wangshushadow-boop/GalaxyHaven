@@ -6,7 +6,6 @@
 #include "GameFramework/PlayerController.h"
 #include <gametools/crafting/recipe.hpp>
 #include <gametools/economy/trade.hpp>
-#include <gametools/loot/draw.hpp>
 #include <gametools/quest/progress.hpp>
 #include <gametools/resource/harvest.hpp>
 #include <gametools/skill/eligibility.hpp>
@@ -21,10 +20,22 @@ namespace GH::Journey
 
     FString Validate(TConstArrayView<double> Values, P First, UWorld* World)
     {
-        if (First >= P::LootOne && First <= P::LootThree &&
-            Values[uint16(P::LootOne)] + Values[uint16(P::LootTwo)] + Values[uint16(P::LootThree)] == 0)
-            return TEXT("至少一项掉落权重须大于零");
+        if (First >= P::LootOne && First <= P::LootThree)
+        {
+            const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+            if (Values[uint16(P::LootOne)] + Values[uint16(P::LootTwo)] + Values[uint16(P::LootThree)] == 0 ||
+                (Game && !Game->GetQuestCatalog().AllowsWeights(Values)))
+                return TEXT("每张掉落表至少一项权重须大于零");
+        }
         if (!World || (First != P::WoodLimit && First != P::MaterialLimit)) return {};
+        // 战利品必须整份入包。禁止把容量下调到连空包也无法领取的值。
+        if (const auto* Game = World->GetGameState<AGHGalaxyGameState>())
+        {
+            for (const auto& Table : Game->GetQuestCatalog().Tables)
+                for (const auto& Entry : Table.Entries)
+                    if (Entry.Amount > Values[uint16(Entry.Material == Wood ? P::WoodLimit : P::MaterialLimit)])
+                        return TEXT("新上限无法容纳单份战利品");
+        }
         for (auto It = World->GetPlayerControllerIterator(); It; ++It)
         {
             if (!It->IsValid()) continue;
@@ -68,7 +79,11 @@ namespace GH::Journey
             const auto* Game = World->GetGameState<AGHGalaxyGameState>();
             return Game ? int64(RulesVersion) + Game->GetSkillCatalog().Version : RulesVersion;
         }
-        case EGHAction::Accept: Id = P::QuestReward; break;
+        case EGHAction::Accept:
+        {
+            const auto* Game = World->GetGameState<AGHGalaxyGameState>();
+            return Game ? int64(RulesVersion) + Game->GetQuestCatalog().Version : RulesVersion;
+        }
         default: return RulesVersion;
         }
         if (World->GetNetMode() == NM_Client && Action != EGHAction::BuildMill &&
@@ -221,29 +236,44 @@ namespace GH::Journey
         return EGHResult::Success;
     }
 
-    EGHResult Advance(EGHAction Action, FGHJournal& State, const UWorld* World)
+    EGHResult AcceptQuest(FGHJournal& State, const FGHQuestDefinition* Offer)
     {
         using namespace quest;
-        const int32 Target = Action == EGHAction::Accept ? Value(World,P::QuestTarget) : State.QuestTarget;
-        const QuestState Before{Stage(State.Quest), State.Quest >= EGHQuest::Ready ? State.QuestTarget : State.QuestProgress};
-        QuestEvent Event{};
-        switch (Action)
-        {
-        case EGHAction::Accept: Event.kind = EventKind::Accept; break;
-        case EGHAction::TurnIn: Event.kind = EventKind::Claim; break;
-        case EGHAction::Attack: Event = {EventKind::Progress, 1}; break;
-        default: return EGHResult::Invalid;
-        }
-        const auto Plan = advance(Target, Before, Event);
-        if (Plan.status != QuestStatus::Success || Plan.next == Before)
-            return State.Quest == EGHQuest::Claimed ? EGHResult::Already : EGHResult::NotReady;
-        if (Plan.claim_requested && !Adjust(State.Balance, State.QuestReward)) return EGHResult::Funds;
-        if (Action == EGHAction::Accept)
-        {
-            State.QuestTarget = Target;
-            State.QuestReward = Value(World,P::QuestReward);
-        }
+        if (!Offer) return EGHResult::Invalid;
+        if (State.ClaimedQuests.Contains(Offer->Id)) return EGHResult::Already;
+        if (State.Quest == EGHQuest::Active || State.Quest == EGHQuest::Ready)
+            return State.QuestId == Offer->Id ? EGHResult::Already : EGHResult::Busy;
+        const auto Plan = advance(Offer->Target, {}, {EventKind::Accept});
+        if (Plan.status != QuestStatus::Success) return EGHResult::Invalid;
+        State.QuestId = Offer->Id;
+        State.QuestLabel = Offer->Label;
+        State.QuestMonsterId = Offer->MonsterId;
+        State.QuestTarget = Offer->Target;
+        State.QuestReward = Offer->Reward;
         State.QuestProgress = Plan.next.current;
+        State.Quest = EGHQuest(Plan.next.stage);
+        return EGHResult::Success;
+    }
+
+    bool CreditDefeat(FGHJournal& State, int32 MonsterId)
+    {
+        using namespace quest;
+        if (State.Quest != EGHQuest::Active || State.QuestMonsterId != MonsterId) return false;
+        const auto Plan = advance(State.QuestTarget, {Stage::Active, State.QuestProgress}, {EventKind::Progress, 1});
+        if (Plan.status != QuestStatus::Success) return false;
+        State.QuestProgress = Plan.next.current;
+        State.Quest = EGHQuest(Plan.next.stage);
+        return true;
+    }
+
+    EGHResult TurnIn(FGHJournal& State)
+    {
+        using namespace quest;
+        if (State.Quest == EGHQuest::Claimed) return EGHResult::Already;
+        const auto Plan = advance(State.QuestTarget, {Stage(State.Quest), State.QuestProgress}, {EventKind::Claim});
+        if (!Plan.claim_requested) return EGHResult::NotReady;
+        if (!Adjust(State.Balance, State.QuestReward)) return EGHResult::Funds;
+        State.ClaimedQuests.Add(State.QuestId);
         State.Quest = EGHQuest(Plan.next.stage);
         return EGHResult::Success;
     }
@@ -259,14 +289,4 @@ namespace GH::Journey
         return EGHResult::Success;
     }
 
-    static std::array<uint32,3> Weights(const UWorld* World)
-    {
-        return {uint32(Value(World,P::LootOne)),uint32(Value(World,P::LootTwo)),uint32(Value(World,P::LootThree))};
-    }
-    uint32 TotalWeight(const UWorld* World) { return loot::total_weight(Weights(World)).total; }
-    int32 Drop(uint32 Ticket, const UWorld* World)
-    {
-        const auto Result = loot::select_entry(Weights(World), Ticket);
-        return Result.status == loot::LootStatus::Success ? int32(Result.index) + 1 : 0;
-    }
 }

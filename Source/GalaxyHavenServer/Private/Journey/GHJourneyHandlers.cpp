@@ -75,8 +75,16 @@ namespace GH::Journey::Server
         if (!IsValid(Camp)) return R::NotReady;
         if (!C.Player.Actions().Allows(EGHMotion::Interact)) return R::Blocked;
         if (!Camp->InReach(C.Player)) return R::TooFar;
-        if (IsValid(Camp->Beast)) return R::Already;
-        Camp->Beast = AGHTrainingBeast::SpawnNear(C.Player);
+        if (C.Intent.Journal < C.Journal.QuestChanged || C.Intent.Journal > C.Journal.Revision) return R::Stale;
+        const bool bHunting = C.Journal.Quest == EGHQuest::Active;
+        const int32 MonsterId = bHunting ? C.Journal.QuestMonsterId : GH::Quests::DefaultMonster;
+        if (IsValid(Camp->Beast))
+        {
+            if (!bHunting || Camp->Beast->MonsterId() == MonsterId) return R::Already;
+            if (C.Intent.Encounter != Camp->Beast->Encounter()) return R::Stale;
+            return Camp->Beast->ChangeMonster(MonsterId) ? R::Success : R::Busy;
+        }
+        Camp->Beast = AGHTrainingBeast::SpawnNear(C.Player, MonsterId);
         Camp->ForceNetUpdate();
         return Camp->Beast ? R::Success : R::NoTarget;
     }

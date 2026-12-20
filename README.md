@@ -523,6 +523,24 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 
 使用仓库默认配置运行 `python Tests/verify_journey.py Server Catalog CatalogReject CatalogLateJoin JourneyIsolation`。脚本仅给目录联机用例的专服加 `-GHJourneyCatalogTest`，从 [测试数据](Tests/JourneyCatalog.txt) 追加上述两项。客户端不需要安装测试数据。普通专服仍提供六项默认内容。
 
+#### 增加狩猎委托、怪物和掉落表
+
+在 [DefaultGame.ini](Config/DefaultGame.ini) 的 `[/Script/GalaxyHavenGameplay.GHQuestSettings]` 段末追加以下三行并重启专服。按 **J** 接取「巡猎」，召唤巡猎兽。两名玩家若各命中两次普通攻击并在击败时仍有贡献资格，就能各领 2 份砖块并交单获得 137 星币。
+
+```ini
+.Entries=Quest|5091|On|Defeat|巡猎|6091|1|137
+.Entries=Monster|6091|Training|巡猎兽|80|5|8000|7091
+.Entries=Loot|7091|Brick=2:1
+```
+
+- `Quest` 行依次填写编号、开关、目标类型、名称、怪物编号、击败次数和星币奖励。当前支持 `Defeat`。同一玩家一次跟踪一份委托，交单后可接下一份，同一编号本局只领奖一次。已接单的怪物编号、目标次数和报酬沿用接单时的值。
+- `Monster` 行依次填写编号、行为、名称、生命上限、反击力、复活毫秒数和掉落表编号。当前复用 `Training` 行为。营地同时只保留一只训练兽。接到不同目标的委托后，可在原目标未受伤、无人参战且没有在途箭矢时重新召唤。切换会更新遭遇编号，旧攻击不能命中新目标。野外游荡怪物仍独立于营地委托和战利品。
+- `Loot` 行填写编号和若干个 `材料键=数量:整数权重`，用逗号分隔。如 `Metal=1:6,Metal=2:3,Metal=3:1` 分别有 60%、30%、10% 的概率抽到 1、2、3 份金属。材料键沿用[库存材料表](Source/GalaxyHavenGameplay/Public/Inventory/GHMaterials.h)。每张表至少有一项正权重。专服按遭遇和玩家抽取，只向本人同步待领结果。背包满时整理后再领，队列保留原材料、数量和表版本。
+- 保留默认委托 5001 和训练兽 6001，可用 `Off` 停用委托。三类编号必须为互不重复的正整数。最多 192 行，委托和怪物各不超过 64 条，每张掉落表最多 32 项。加载时允许先写引用，再写定义。错误配置会在日志标出失败位置，整批校验成功后才发布。
+- 默认定义使用原 F10 参数键，也可填常量。调参后，目标和奖励在下次接单时生效，生命在下次出生时生效，反击力在预警时确定，复活时间在倒地时确定，掉落权重在下次击败时生效。
+
+保留仓库默认配置，运行 `python Tests/verify_journey.py --quick QuestServer QuestVariant FightAndLoot QuestTradeSkill`。前两项仅给专服加 `-GHQuestVariantTest` 并追加[巡猎测试配置](Tests/QuestVariant.txt)，请避免与手动添加的示例重复。弓箭贡献与领奖可单独运行 `python Tests/verify_journey.py --quick ArcheryParty --max-fps 60`。
+
 #### 增加同类技能和效果
 
 在 [DefaultGame.ini](Config/DefaultGame.ini) 的 `[/Script/GalaxyHavenGameplay.GHSkillSettings]` 段追加以下三行并重启专服。按 **J** 在营地学习轻步，站在地面时可从面板施放。**L** 仍绑定默认疾步（3001）。

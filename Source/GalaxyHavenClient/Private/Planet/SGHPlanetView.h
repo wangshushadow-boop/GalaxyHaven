@@ -36,6 +36,7 @@ public:
 
     void Construct(const FArguments& Args, APlayerController* Controller, const FGHChartPlanet& Home);
     virtual ~SGHPlanetView() override;
+    static constexpr float BowReticleY = .45f;
     // 地表视图只在左键拖动和环视时捕获鼠标。以 Slate 当前捕获为准。
     bool IsMouseLook() const { return bWalking && !bBagOpen && !bCampOpen && !bPressed && !bToolOrbit && HasMouseCapture(); }
     FReply PressEntry(GH::Pack::EEntry Entry, const FPointerEvent& Mouse);
