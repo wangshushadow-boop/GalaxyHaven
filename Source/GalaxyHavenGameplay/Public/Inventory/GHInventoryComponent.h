@@ -46,6 +46,13 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
         return Items.IsValidIndex(Item) ? Items[Item] : 0;
     }
 
+    bool CanReceiveMaterial(uint8 Item) const
+    {
+        if (!Bag.IsValidIndex(Item)) return false;
+        const int32 Current = Bag[Item];
+        return Current < Limit(Item) && (Current > 0 || Layout.FreeSlot() != INDEX_NONE);
+    }
+
     // 只更改调用方持有的候选副本。多项变化共用一次版本递增。
     bool PlanMaterials(const GH::Inventory::FAmounts& Deltas, bool bCraftSurveyPack = false);
     bool PlanSurveyPack(bool bEquip);

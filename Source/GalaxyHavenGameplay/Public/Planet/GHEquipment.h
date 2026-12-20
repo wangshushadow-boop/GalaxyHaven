@@ -103,6 +103,8 @@ public:
     bool CanEquip(EGHHeldItem Item) const;
 
     void UseFirearm(FVector Direction, bool bReload = false);
+    DECLARE_MULTICAST_DELEGATE_ThreeParams(FOnSurfaceHit, AGHPlanetCharacter&, FVector, FVector);
+    static FOnSurfaceHit SurfaceHit;
     int32 MagazineSize() const;
     int32 Rounds() const;
     bool Reloading() const;
@@ -216,6 +218,8 @@ private:
     void ClientAutoReload(uint8 Entry, int32 Life, float Started, float Duration);
     UFUNCTION(Server, Reliable)
     void ServerFirearm(uint8 Entry, int32 Life, uint32 Request, bool bReload, FVector_NetQuantizeNormal Direction);
+    UFUNCTION(NetMulticast, Unreliable)
+    void MulticastSurfaceHit(AActor* Moving, FVector_NetQuantize10 Point, FVector_NetQuantizeNormal Normal);
     UFUNCTION(Client, Reliable)
     void ClientRejectFirearm(uint32 Request);
     UFUNCTION(Server, Unreliable)
@@ -246,14 +250,12 @@ private:
 
 namespace GH::Planet
 {
-    inline TOptional<ETool> TerrainTool(EGHHeldItem Item, ETool DrillMode = ETool::Dig)
+    inline TOptional<ETool> TerrainTool(EGHHeldItem Item)
     {
         switch (Item)
         {
         case EGHHeldItem::Shovel: return ETool::Fill;
-        case EGHHeldItem::Drill:
-            if (DrillMode == ETool::Dig || DrillMode == ETool::Tunnel) return DrillMode;
-            return {};
+        case EGHHeldItem::Drill: return ETool::Dig;
         default: return {};
         }
     }

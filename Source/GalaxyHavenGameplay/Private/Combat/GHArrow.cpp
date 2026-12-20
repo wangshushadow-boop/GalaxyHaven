@@ -10,7 +10,7 @@
 AGHArrow::FOnAppeared AGHArrow::Appeared;
 
 AGHBeast* GH::Archery::Trace(const AGHPlanetCharacter& Shooter, FVector Start,
-    FVector Direction, double Length, double Radius, double& Distance)
+    FVector Direction, double Length, double Radius, double& Distance, FHitResult* Surface)
 {
     auto* World = Shooter.GetWorld();
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(BowSight),true,&Shooter);
@@ -35,6 +35,8 @@ AGHBeast* GH::Archery::Trace(const AGHPlanetCharacter& Shooter, FVector Start,
         First = Beast;
         Distance = Hit;
     }
+    // 只有第一接触面是环境时才返回它，避免打中怪物后又在背后的墙上留下弹孔。
+    if (Surface) *Surface = Blocked && !First ? Wall : FHitResult{};
     return First;
 }
 

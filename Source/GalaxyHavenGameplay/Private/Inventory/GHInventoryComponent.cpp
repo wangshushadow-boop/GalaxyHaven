@@ -33,16 +33,15 @@ bool FGHInventorySnapshot::PlanMaterials(const GH::Inventory::FAmounts& Deltas, 
     using namespace GH::Pack;
     if (Revision <= 0 || Revision == MAX_int32 || (!bCraftSurveyPack && Deltas == GH::Inventory::FAmounts{}))
         return false;
-    if (bCraftSurveyPack && (Layout.Has(EEntry::SurveyPack) || !Layout.NextInstance ||
-        Layout.NextInstance == MAX_uint64)) return false;
+    if (bCraftSurveyPack && Layout.Has(EEntry::SurveyPack)) return false;
     TArray<int32> NewBag;
     if (GH::Inventory::CheckAmounts(*this,Deltas,NewBag) != gametools::inventory::BatchStatus::Success) return false;
     auto NewLayout = Layout;
-    if (!NewLayout.Reconcile(NewBag,false)) return false;
+    if (!NewLayout.Reconcile(NewBag)) return false;
     if (bCraftSurveyPack)
     {
         const int32 Into = NewLayout.FreeSlot();
-        if (Into == INDEX_NONE) return false;
+        if (Into == INDEX_NONE || !NewLayout.NextInstance || NewLayout.NextInstance == MAX_uint64) return false;
         NewLayout.Slots[Into] = FGHBagSlot(EEntry::SurveyPack,1,NewLayout.NextInstance++);
     }
     Layout = MoveTemp(NewLayout);
@@ -143,7 +142,8 @@ void UGHInventoryComponent::BeginPlay()
             for (const auto& Pair : ItemCatalog().Items)
             {
                 const EEntry Entry = Pair.Key;
-                if (Entry == EEntry::Dig || GH::Pack::MaterialIndex(Entry) != ResourceCount || Layout.Has(Entry)) continue;
+                if (Entry == EEntry::Dig || Entry == EEntry::Dismantle ||
+                    GH::Pack::MaterialIndex(Entry) != ResourceCount || Layout.Has(Entry)) continue;
                 const int32 Slot = Layout.FreeSlot();
                 if (Slot == INDEX_NONE)
                 {
@@ -294,6 +294,7 @@ int32 UGHInventoryComponent::PreviewTransfer(uint8 Item, bool bToChest) const
 {
     using namespace GH::Inventory;
     if (Item >= ResourceCount || !Snapshot.Revision || !CanAccessChest()) return 0;
+    if (!bToChest && !Snapshot.CanReceiveMaterial(Item)) return 0;
     const int32 Limit = TransferLimit(GetWorld(),Item);
     return Preview(Snapshot.Quantity(Item, bToChest), Snapshot.Quantity(Item, !bToChest),
         Limit, Snapshot.Limit(Item), Limit);
@@ -348,11 +349,16 @@ bool UGHInventoryComponent::ApplyMaterials(const GH::Inventory::FAmounts& Amount
     if (Amounts == FAmounts{}) return true;
     TArray<int32> NewBag;
     const auto Result = CheckAmounts(Snapshot,Amounts,NewBag);
-    if (Result != BatchStatus::Success || !Snapshot.Layout.Reconcile(NewBag))
+    if (Result != BatchStatus::Success)
     {
         Error = Result == BatchStatus::InsufficientSource ?
             NSLOCTEXT("GHInventory", "Short", "材料不足，请先采集或从箱子取出") :
             NSLOCTEXT("GHInventory", "Full", "背包容量不足，可在自己建造的箱子旁按 E 存放");
+        return false;
+    }
+    if (!Snapshot.Layout.Reconcile(NewBag))
+    {
+        Error = INVTEXT("背包没有空格，请手动合并材料或腾出格子");
         return false;
     }
     Snapshot.Bag = MoveTemp(NewBag);

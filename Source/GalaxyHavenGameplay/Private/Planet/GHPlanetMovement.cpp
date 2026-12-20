@@ -8,6 +8,23 @@
 
 namespace
 {
+    // 根位移不直接驱动胶囊。按出刀阶段限制玩家输入产生的步幅，原地挥击不会自动冲向目标。
+    float SwordStepScale(const FGHActionView& Action)
+    {
+        const auto& F = Action.Frame;
+        const float Age = float(Action.AgeMs);
+        const float Hit = FMath::Max(1.f,float(F.BeginMs));
+        const float End = FMath::Max(Hit+1.f,float(F.EndMs));
+        const float Drive = FMath::SmoothStep(0.f,Hit,Age)*(1.f-FMath::SmoothStep(Hit,End+55.f,Age));
+        const float Recover = F.PressId || F.QueuedId ? 0.f :
+            FMath::SmoothStep(End,FMath::Max(End+1.f,float(F.DurationMs)),Age);
+        const bool Heavy = F.Motion == EGHMotion::Heavy;
+        // 轻击第二刀基本站定反切，其余刀向前踏步。重击蓄势、落剑时压低速度。
+        const float Reach = Heavy ? .48f : F.Combo == 2 ? .24f : .51f;
+        const float Settle = Heavy ? .13f : .20f;
+        return FMath::Lerp(Settle,Reach,Drive) + Recover*(.65f-Settle);
+    }
+
     class FPlanetMove final : public FSavedMove_Character
     {
     public:
@@ -74,6 +91,7 @@ FGHMoveRules::FGHMoveRules(const UGHDebugTuning* Source, float Override)
 void FGHTravelStep::Start(EGHTraversal Type, const FGHMoveRules& Rules, float Stamp, float Delta)
 {
     Action = Type;
+    BackRollDegrees = 0;
     MoveTime = Stamp;
     FirstDelta = Delta;
     Elapsed = 0;
@@ -91,6 +109,7 @@ void FGHTravelStep::Confirm(const FGHTraversalState& State)
     Duration = State.Duration;
     BaseSpeed = State.BaseSpeed;
     Curve = State.Curve;
+    BackRollDegrees = State.BackRollDegrees;
     Cooldown = FMath::Max(0.f, State.Cooldown - FMath::Max(0.f, Elapsed - FirstDelta));
     if (Elapsed >= Duration) Action = EGHTraversal::None;
     else if (State.Action != EGHTraversal::None) Action = State.Action;
@@ -266,11 +285,22 @@ float UGHPlanetMovement::GetMaxSpeed() const
         const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
         if (Pawn && Pawn->Mount().IsMounted()) return Pawn->Mount().SpeedLimit();
         if (Step.Action != EGHTraversal::None) return Step.Limit();
-        if (Pawn && Pawn->Actions().Current() == EGHMotion::Charge)
+        const bool Sword = Pawn && Pawn->HeldItem() == EGHHeldItem::Sword;
+        const auto Motion = Pawn ? Pawn->Actions().Current() : EGHMotion::Idle;
+        if (Sword && IsMovingOnGround())
+        {
+            // 校正重放沿用这个移动步记录的限速，避免拿当前刀的相位重演上一刀。
+            if (const auto* Replay = GetCurrentReplayedSavedMove()) return Replay->MaxSpeed;
+            if (Motion == EGHMotion::Strike || Motion == EGHMotion::Heavy)
+            {
+                const auto Action = Pawn->Actions().View();
+                if (Action.Frame.bSword) return FMath::Min(Super::GetMaxSpeed(),MaxWalkSpeed*SwordStepScale(Action));
+            }
+        }
+        if (Motion == EGHMotion::Charge)
             return FMath::Min(Super::GetMaxSpeed(), MaxWalkSpeed * Rules().MoveCharge);
         if (IsCrouching()) return MaxWalkSpeedCrouched;
-        if (bAiming || (Pawn && Pawn->HeldItem() == EGHHeldItem::Sword &&
-            Pawn->Actions().Current() == EGHMotion::Guard)) return Rules().MoveAim;
+        if (bAiming || (Sword && Motion == EGHMotion::Guard)) return Rules().MoveAim;
         if (bSprinting) return Rules().Sprint;
     }
     return Super::GetMaxSpeed();
@@ -338,6 +368,16 @@ void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
             else if (const auto* Replay = GetCurrentReplayedSavedMove()) Stamp = Replay->TimeStamp;
             else if (HasPredictionData_Client()) Stamp = GetPredictionData_Client_Character()->CurrentTimeStamp;
             Step.Start(bSlide ? EGHTraversal::Slide : EGHTraversal::Roll, Rules(), Stamp, DeltaSeconds);
+            Step.Direction = bSlide ? Velocity : Acceleration;
+            if (Step.Direction.IsNearlyZero()) Step.Direction = CharacterOwner->GetControlRotation().Vector();
+            const FVector Up = -GetGravityDirection();
+            const FVector Front = FVector::VectorPlaneProject(Rider->GetActorForwardVector(),Up).GetSafeNormal();
+            Step.Direction = FVector::VectorPlaneProject(Step.Direction,Up).GetSafeNormal(UE_SMALL_NUMBER,Front);
+            // 只在起步时判定后方扇区，斜后滚也不让胶囊追着位移方向转身。
+            const double Along = Front.Dot(Step.Direction);
+            if (!bSlide && Along < -.5)
+                Step.BackRollDegrees = int16(FMath::RoundToInt(FMath::RadiansToDegrees(
+                    FMath::Atan2(Up.Cross(Front).Dot(Step.Direction),Along))));
             if (Rider->HasAuthority())
             {
                 auto& State = Rider->Traversal;
@@ -347,12 +387,9 @@ void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
                 State.Cooldown = Step.Cooldown;
                 State.BaseSpeed = Step.BaseSpeed;
                 State.Curve = Step.Curve;
+                State.BackRollDegrees = Step.BackRollDegrees;
             }
             else if (Rider->bClientUpdating) Step.Confirm(Rider->Traversal);
-            Step.Direction = bSlide ? Velocity : Acceleration;
-            if (Step.Direction.IsNearlyZero()) Step.Direction = CharacterOwner->GetControlRotation().Vector();
-            Step.Direction = FVector::VectorPlaneProject(Step.Direction, GetGravityDirection()).GetSafeNormal();
-            if (Step.Direction.IsNearlyZero()) Step.Direction = CharacterOwner->GetActorForwardVector();
             if (!CharacterOwner->bClientUpdating) Rider->Hands().StopUse();
         }
     }
@@ -376,7 +413,7 @@ void UGHPlanetMovement::CalcVelocity(float Delta, float Friction, bool bFluid, f
 
 FRotator UGHPlanetMovement::ComputeOrientToMovementRotation(const FRotator& Current, float Delta, FRotator& DeltaRot) const
 {
-    if (Step.Action != EGHTraversal::None) return Step.Direction.Rotation();
+    if (Step.Action != EGHTraversal::None) return Step.BackRollDegrees ? Current : Step.Direction.Rotation();
     const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
     if (Pawn)
     {

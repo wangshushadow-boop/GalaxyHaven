@@ -40,7 +40,14 @@ struct FGHMeleeContact
 
 namespace GH::Melee
 {
-    // 每次按下只选一次。没有目标也可出招，本段不会中途补选。
+    // 剑击仍以原片对齐的接触起点为准，按每段剑路分别调整扫过的时间和范围。
+    struct FSwordCut
+    {
+        int32 FollowMs;
+        double ExtraReachCm, ExtraAngleDeg;
+    };
+    FSwordCut SwordCut(bool Heavy, uint8 Combo);
+    // 空手按下时选定目标，剑击只在完全挥空时用它定位未命中原因。
     GALAXYHAVENGAMEPLAY_API AGHBeast* SelectTarget(const AGHPlanetCharacter& Pawn, AGHTrainingBeast* Training);
     FVector Facing(const AGHPlanetCharacter& Pawn, const FVector& Up);
     FGHMeleeContact Probe(const FGHMeleeShape& Shape, const FVector& Center, const FVector& Up,

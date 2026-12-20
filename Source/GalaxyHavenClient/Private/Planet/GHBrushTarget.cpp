@@ -6,6 +6,8 @@
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "Debug/GHDebug.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Rendering/DrawElements.h"
 
@@ -41,15 +43,23 @@ void SGHPlanetView::UpdateBrushMaterial()
 void SGHPlanetView::SubmitBrush()
 {
     if (!Walker.IsValid() || !BrushHit || !bCanBrush || Walker->GetTraversal() != EGHTraversal::None) return;
-    const auto Mode = GH::Planet::TerrainTool(Walker->HeldItem(),DrillMode);
+    const auto Mode = GH::Planet::TerrainTool(Walker->HeldItem());
     const auto& Target = *BrushHit;
-    if (!Mode || *Mode != Target.Brush.Tool) return;
-    // 松开时只提交预览那一条射线，服务端若发现原表面已经移动则拒绝。
+    using GH::Planet::ETool;
+    if (!Mode || (*Mode != Target.Brush.Tool && !(*Mode == ETool::Dig && Target.Brush.Tool == ETool::Tunnel))) return;
+    if (*Mode == ETool::Dig)
+    {
+        if (!bDrillHeld || Target.MovingTarget.IsStale()) return;
+        NextDrill = FPlatformTime::Seconds() + FMath::Max(.02,
+            GH::Debug::Read(Walker->GetWorld(),EGHParam::TerrainInterval) / 1000.);
+    }
+    // 只提交本次预览射线和工具档位。地表切削方向由服务端根据实际法线复算。
     LastClick = Target.ImpactPoint;
     ClickUntil = FPlatformTime::Seconds() + .18;
     Walker->Hands().StartUse(Target.ImpactPoint);
-    Walker->ServerEditTerrain(uint8(Target.Brush.Tool),Target.Eye,Target.Aim,Target.ImpactPoint,
-        Target.InventoryRevision,Target.Brush.HalfMeters,Target.Brush.Revision);
+    Walker->ServerEditTerrain(uint8(*Mode),Target.Eye,Target.Aim,Target.ImpactPoint,
+        Target.InventoryRevision,Brushes[uint8(*Mode)].HalfMeters,Target.Brush.Revision,
+        Target.TargetPiece,Target.MovingTarget.Get(),Target.BuildVersion);
 }
 
 int32 SGHPlanetView::OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const FSlateRect& Clip,
@@ -184,6 +194,7 @@ void SGHPlanetView::DrawTarget(const FGeometry& Geo, FSlateWindowElementList& Ou
         const double Range = FVector::Dist(Walker->GetActorLocation(),BrushHit->ImpactPoint);
         if (!bValid) Text = Range > Brush.RangeCm ?
             FString::Printf(TEXT("超出 %.1f 米"), Brush.RangeCm / 100.) : FString(TEXT("无法施工"));
+        else if (!BrushHit->bTerrain) Text = BrushHint.ToString();
         else Text = bFill ? TEXT("填充") : Brush.Tool == ETool::Tunnel ? TEXT("开凿") : TEXT("挖掘");
         if (BrushHit->Material < ResourceCount)
         {
@@ -192,8 +203,22 @@ void SGHPlanetView::DrawTarget(const FGeometry& Geo, FSlateWindowElementList& Ou
         }
         // 斜坡上的轮廓通常横向展开，给落点和地形边界留出观察空间。
         const double Depth = FVector::Dist(Camera->GetActorLocation(),BrushHit->ImpactPoint);
-        Offset = FMath::Clamp(float(.5 * Size.X * Brush.RadiusCm() / FMath::Max(1.,Depth)),42.f,125.f);
-        Detail = FString::Printf(TEXT("半径 %.1f m   距离 %.1f m"),Brush.RadiusM(),Range/100.);
+        const double Radius = BrushHit->TargetPiece > 0 ? Brush.CuttingRadiusCm() : Brush.RadiusCm();
+        const double Fov = FMath::DegreesToRadians(Camera->GetCameraComponent()->FieldOfView);
+        const float Pixels = float(.5 * Size.X * Radius / FMath::Max(1.,Depth * FMath::Tan(.5 * Fov)));
+        if (bValid && !BrushHit->bTerrain && Preferences->On(GH::Options::EId::Highlight))
+        {
+            TArray<FVector2f> Ring;
+            for (int32 I = 0; I <= 48; ++I)
+            {
+                const float Angle = I * UE_TWO_PI / 48.f;
+                Ring.Add(Center + FVector2f(FMath::Cos(Angle),FMath::Sin(Angle)) * Pixels);
+            }
+            FSlateDrawElement::MakeLines(Out,Layer,Geo.ToPaintGeometry(),Ring,ESlateDrawEffect::None,
+                Color.CopyWithNewOpacity(.8f),true,1.5f);
+        }
+        Offset = FMath::Clamp(Pixels,42.f,125.f);
+        Detail = FString::Printf(TEXT("半径 %.1f m   距离 %.1f m"),Radius/100.,Range/100.);
     }
     const float Width = bPulling ? 126.f : 174.f;
     const float Height = bPulling ? 25.f : 46.f;

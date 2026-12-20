@@ -24,6 +24,7 @@ GH::Building::FPiece FGHDebrisMember::Piece() const
     Part.bDoorFrame = bDoorFrame;
     Part.Cells = Cells;
     Part.WallDamage = WallDamage;
+    Part.Drill = Drill;
     Part.FoundationDepth = FoundationDepth;
     return Part;
 }
@@ -83,6 +84,7 @@ void AGHBuildingDebris::Prepare(const TArray<GH::Building::FPiece>& Parts, TCons
         Member.bDoorFrame = Part.bDoorFrame;
         Member.Cells = Part.Cells;
         Member.WallDamage = Part.WallDamage;
+        Member.Drill = Part.Drill;
         Member.FoundationDepth = Part.FoundationDepth;
         Member.Relative = Part.Pose().GetRelativeTransform(Origin);
     }
@@ -109,6 +111,7 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
     const auto& Pieces = Scene.State->GetHomePieces();
     const int32 GroupId = GetGroupId();
     auto& Body = *CastChecked<UDynamicMeshComponent>(GetRootComponent());
+    bool bReshape = false;
     for (auto& Member : Members)
     {
         const auto* Part = Pieces.FindByPredicate([&](const auto& P) { return P.Id == Member.Id; });
@@ -132,9 +135,14 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
         }
         if (!bActive && (Member.WallId || Part->Kind == GH::Building::EPart::Block)) Member.Cells = Part->Cells;
         if (!bActive) Member.WallDamage = Part->WallDamage;
+        if (Member.Drill != Part->Drill)
+        {
+            Member.Drill = Part->Drill;
+            bReshape = true;
+        }
     }
     Scene.Debris.Add(GroupId, this);
-    if (bActive) return;
+    if (bActive && !bReshape) return;
 
     double Mass = 0;
     FKAggregateGeom Collision;
@@ -153,6 +161,8 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
         }
         Mass += Part.MassKg();
     }
+    const FVector Velocity = bActive ? Body.GetPhysicsLinearVelocity() : FVector::ZeroVector;
+    const FVector Spin = bActive ? Body.GetPhysicsAngularVelocityInRadians() : FVector::ZeroVector;
     Body.SetSimpleCollisionShapes(Collision, true);
     Body.SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
     SetActorHiddenInGame(false);
@@ -160,6 +170,11 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
     Body.SetMaxDepenetrationVelocity(NAME_None, 150);
     Body.SetSimulatePhysics(true);
     Body.SetUseCCD(true);
+    if (bActive && HasAuthority())
+    {
+        Body.SetPhysicsLinearVelocity(Velocity);
+        Body.SetPhysicsAngularVelocityInRadians(Spin);
+    }
     bActive = true;
     if (HasAuthority()) Body.WakeAllRigidBodies();
     else OnRep_ReplicatedMovement();

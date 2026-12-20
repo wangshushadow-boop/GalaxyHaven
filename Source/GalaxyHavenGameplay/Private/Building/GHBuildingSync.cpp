@@ -47,6 +47,15 @@ static void TraceBuildingState(const TArray<FGHPlacedPart>& Parts, int32 Revisio
             CRC = FCrc::MemCrc32(Damage, sizeof(Damage), CRC);
         }
         if (!Part.Cells.IsEmpty()) CRC = FCrc::MemCrc32(Part.Cells.GetData(), Part.Cells.Num(), CRC);
+        if (Part.Drill.Edited())
+        {
+            CRC = FCrc::MemCrc32(&Part.Drill.Remaining,sizeof(float),CRC);
+            for (const auto& Box : Part.Drill.Boxes)
+            {
+                CRC = FCrc::MemCrc32(&Box.Min,sizeof(FVector),CRC);
+                CRC = FCrc::MemCrc32(&Box.Max,sizeof(FVector),CRC);
+            }
+        }
         for (const auto& Hit : Part.WallDamage)
         {
             const uint16 Pair[] = {Hit.Cell, Hit.Damage};
@@ -96,6 +105,7 @@ void AGHGalaxyGameState::PublishPieces(TConstArrayView<int32> Indices)
         Record.bDoorFrame = Part.bDoorFrame;
         Record.Cells = Part.Cells;
         Record.WallDamage = Part.WallDamage;
+        Record.Drill = Part.Drill;
         Record.BrokenSupports = Part.BrokenSupports;
         Record.JointDamageA = Part.JointDamageA;
         Record.JointDamageB = Part.JointDamageB;
@@ -167,6 +177,7 @@ GH::Building::EApply AGHGalaxyGameState::ReceiveBuildings(int32 Base, int32 Revi
         Part.bDoorFrame = Record.bDoorFrame;
         Part.Cells = Record.Cells;
         Part.WallDamage = Record.WallDamage;
+        Part.Drill = Record.Drill;
         Part.BrokenSupports = Record.BrokenSupports;
         Part.JointDamageA = Record.JointDamageA;
         Part.JointDamageB = Record.JointDamageB;
@@ -177,7 +188,7 @@ GH::Building::EApply AGHGalaxyGameState::ReceiveBuildings(int32 Base, int32 Revi
             Previous.Level == Part.Level && Previous.Rotation == Part.Rotation &&
             Previous.HostId == Part.HostId && Previous.Offset == Part.Offset &&
             Previous.Floor.Equals(Part.Floor) && Previous.FoundationDepth == Part.FoundationDepth &&
-            Previous.WallDamage == Part.WallDamage &&
+            Previous.WallDamage == Part.WallDamage && Previous.Drill == Part.Drill &&
             (Previous.Cells == Part.Cells || (Part.Kind == EPart::Block && Scene && Scene->IsReady())))
         {
             if (Previous.Cells == Part.Cells) Part.Body = Previous.Body;
@@ -228,11 +239,12 @@ GH::Building::EPage GH::Building::FInbox::Append(const FGHBuildingPage& Page)
     int32 Words = 0;
     for (const auto& Record : Page.Records)
     {
-        if (Record.BlockWords.Num() > Block::MaxWords || Record.WallDamage.Num() > Wall::Count)
+        if (Record.BlockWords.Num() > Block::MaxWords || Record.WallDamage.Num() > Wall::Count ||
+            !Record.Drill.Valid())
             return EPage::Invalid;
-        Words += Record.BlockWords.Num() + Record.WallDamage.Num();
+        Words += Record.BlockWords.Num() + Record.WallDamage.Num() + 13 * Record.Drill.Boxes.Num();
     }
-    if (Words > 2048) return EPage::Invalid;
+    if (Words > 2048 && (Page.Records.Num() != 1 || !Page.Records[0].Drill.Edited())) return EPage::Invalid;
     Records.Append(Page.Records);
     return Records.Num() == Total ? EPage::Complete : EPage::More;
 }
@@ -304,13 +316,13 @@ void UGHBuildingSync::SendPage()
     Page.Revision = Delivery.Revision;
     Page.Offset = Offset;
     Page.Total = Outgoing.Num();
-    // 每条墙格伤痕和一个积木材料字均为 32 位，共用每页 8 KiB 数据预算。
+    // 每个切削盒按两个双精度向量加有效位计费。超出常规预算的单个残件独占一页。
     int32 Count = 0, Words = 0;
     while (Count < Limit && Offset+Count < Page.Total)
     {
         const auto& Record = Outgoing[Offset+Count];
-        Words += Record.BlockWords.Num() + Record.WallDamage.Num();
-        if (Words > 2048) break;
+        Words += Record.BlockWords.Num() + Record.WallDamage.Num() + 13 * Record.Drill.Boxes.Num();
+        if (Words > 2048 && Count > 0) break;
         ++Count;
     }
     if (Count) Page.Records.Append(Outgoing.GetData() + Offset, Count);

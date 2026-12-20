@@ -3,13 +3,13 @@
 
 class USkeletalMesh;
 class USkeletalMeshComponent;
-struct FReferenceSkeleton;
 
 namespace GH::Planet
 {
     struct FToolPose
     {
-        static void ReadySword(const FReferenceSkeleton& Bones, TArray<FTransform>& Pose);
+        void PrepareSword(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose,
+            const Animation::FPoseInput& Input, const Animation::FPosePlan& Plan);
         void Apply(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose,
             const Animation::FPoseInput& Input, Animation::FPoseTrace& Trace);
         void TraceBlade(USkeletalMeshComponent& Mesh, const TArray<FTransform>& Pose,
@@ -21,6 +21,8 @@ namespace GH::Planet
         bool bReady = false;
         float IK = -1, SwordPeak = 0;
         int32 LastSwing = -1, LastCombo = -1;
+        int32 SwordLife = INDEX_NONE;
+        double Stride = 0.;
         int32 LeftTips[4]{};
         TOptional<FVector2D> AimAngles;
         void Weapon(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose,

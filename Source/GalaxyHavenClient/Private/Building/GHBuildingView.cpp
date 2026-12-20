@@ -174,7 +174,7 @@ namespace GH::Building
                 for (const auto& Bounds : Piece.CollisionBoxes())
                     OutlineBox(Bounds.Center, Bounds.Extent, Frame, Piece.Kind == EPart::Block ? .75 : 2.);
             };
-            // 清理一次会移除整组。按成员局部姿态拼成一个线框，运动时只更新组变换。
+            // 按成员剩余的局部形状拼成线框，运动时只更新组变换。
             if (Group)
             {
                 for (const auto& Member : Group->GetMembers())
@@ -183,7 +183,7 @@ namespace GH::Building
             else
             {
                 Outline(Part, nullptr);
-                if (Part.Kind != EPart::Block && !Part.Body.IsValid() && Part.Cells.IsEmpty())
+                if (Part.Kind != EPart::Block && !Part.Body.IsValid() && Part.Cells.IsEmpty() && !Part.Drill.Edited())
                 {
                     // 箭头随局部 X 转向。楼梯的两跑相反，标记落在入口踏步上。
                     const FVector Size = Part.Extent();
@@ -223,6 +223,13 @@ namespace GH::Building
         const FVector E = Part.Extent();
         const FColor Metal(51,72,90), Edge(105,130,143), Ivory(228,230,218);
         const FColor Orange(252,143,52), Light(112,255,221), Glass(30,79,95);
+        if (Part.Drill.Edited())
+        {
+            // 局部切除后直接使用与碰撞相同的实体，避免装饰面封住孔洞。
+            for (const auto& Bounds : Part.Drill.Boxes)
+                Box(Bounds.GetCenter(),Bounds.GetExtent(), Part.bStone ? FColor::White : Edge);
+            return Mesh;
+        }
         if (Part.bStone && Part.Cells.IsEmpty() && Part.WallDamage.IsEmpty())
         {
             // 砖缝、木纹、包边都由墙面材质绘制，整墙只需一个盒子。
@@ -432,10 +439,12 @@ namespace GH::Building
         if (!Group.IsActiveGroup()) return;
         static const FName VisualTag(TEXT("HomeDebrisVisual"));
         auto* Root = Group.GetRootComponent();
-        for (const USceneComponent* Child : Root->GetAttachChildren())
-            if (Child && Child->ComponentHasTag(VisualTag)) return;
+        const auto Children = Root->GetAttachChildren();
+        for (USceneComponent* Child : Children)
+            if (Child && Child->ComponentHasTag(VisualTag)) Child->DestroyComponent();
         for (const auto& Member : Group.GetMembers())
         {
+            if (Member.Drill.Remaining <= 0.f) continue;
             const FPiece Piece = Member.Piece();
             auto* Visual = MakeVisual(Group, SurfaceMaterial(Piece, Material));
             Visual->ComponentTags.Add(VisualTag);

@@ -43,6 +43,9 @@ namespace GH::Animation
         float BlendMs = 0, Peak = 0, GuardMs = 0, CorrectionMs = 0;
         float Age = 0, PreviousTime = 0, Offset = 0, CorrectLeft = 0, CorrectDuration = 0;
         float WindFraction = 0, BlendStart = 0;
+        float ReturnLeft = 0.f;
+        double StepPhase = 0.;
+        FVector Stride = FVector::ZeroVector;
         bool bFromLast = false, bNewAction = false, bNewBlend = false, bPreparing = false;
 
         enum class EJoint : uint8 { Other, Spine, Neck, UpperL, UpperR, LowerL, LowerR };

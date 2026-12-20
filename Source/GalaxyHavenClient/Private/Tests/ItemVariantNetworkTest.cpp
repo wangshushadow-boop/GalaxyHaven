@@ -60,7 +60,7 @@ namespace GH::ItemVariantTest
         static bool IsStrike(const FGHActionFrame& Frame)
         {
             return Frame.Motion == EGHMotion::Strike && Frame.bSword && Frame.WeaponEntry == Practice &&
-                Frame.Combo == 1 && Frame.BeginMs == 110 && Frame.EndMs == 165;
+                Frame.Combo == 1 && Frame.BeginMs == 110 && Frame.EndMs == 230;
         }
 
         // 观察端用不同工具确认已看到每次手持变化，避免依赖两条网络通道的到达顺序。

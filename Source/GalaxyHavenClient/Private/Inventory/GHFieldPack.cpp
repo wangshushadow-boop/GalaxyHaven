@@ -233,7 +233,7 @@ namespace GH::Pack
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[Caption(*Label(Item).ToString(),10,Cyan)];
     }
 
-    TSharedRef<SWidget> SFieldPack::MakeTile(int32 Index)
+    TSharedRef<SWidget> SFieldPack::MakeTile(int32 Index, int32 Position)
     {
         const bool bWear = IsWearSlot(Index);
         const bool bWornPack = Index == WearSlot(EEntry::Pack);
@@ -241,7 +241,7 @@ namespace GH::Pack
         const auto Item = bWear && !Cell.Count ? EEntry(int32(EEntry::Helmet)+Index-Cells) : Cell.Item();
         const auto Material = MaterialIndex(Item);
         const bool bMaterial = Material != Inventory::ResourceCount;
-        FString TileTag = FString::Printf(TEXT("BagCell%d"),Index);
+        FString TileTag = FString::Printf(TEXT("BagCell%d"),Position == INDEX_NONE ? Index : Position);
         if (bWear) TileTag = FString::Printf(TEXT("WearSlot%d"),Index-Cells);
         else if (bMaterial)
         {
@@ -281,8 +281,6 @@ namespace GH::Pack
                     })
                 ];
         }
-        if (View && !bWear && Cell.Count && !FHotbar::Accepts(Item))
-            Content->SetRenderOpacity(.52f);
         auto Tile = SAssignNew(Tiles[Index],SBorder).Tag(FName(*TileTag)).Padding(2)
             .Cursor(EMouseCursor::Hand)
             .BorderImage_Lambda([this,Index]
@@ -291,21 +289,110 @@ namespace GH::Pack
                 return Card(bFocus || Source == Index || Selected == Index || Hover == Index);
             })
             .OnMouseButtonDown_Lambda([this,Index](const FGeometry&,const FPointerEvent& Mouse){ return Begin(Index,Mouse); })
+            .OnMouseDoubleClick_Lambda([this,Index,Entry=Cell.Item()](const FGeometry&,const FPointerEvent& Mouse) {
+                return DoubleClick(Index,Entry,Mouse);
+            })
             [Content];
         return Tile;
     }
 
-    bool SFieldPack::Matches(EEntry Item) const
+    EPage Category(EEntry Item)
     {
-        switch (Tab)
+        if (MaterialIndex(Item) != Inventory::ResourceCount) return EPage::Materials;
+        if (WearSlot(Item) != INDEX_NONE) return EPage::Equipment;
+        switch (HandItem(Item))
         {
-        case EPage::Materials: return MaterialIndex(Item) != Inventory::ResourceCount;
-        case EPage::Tools: return IsHandItem(Item);
-        case EPage::Equipment: return WearSlot(Item) != INDEX_NONE || HandItem(Item) == EGHHeldItem::Sword ||
-            HandItem(Item) == EGHHeldItem::Firearm || Item == EEntry::Bow;
-        case EPage::Building: return (Item >= EEntry::Foundation && Item <= EEntry::Block) || Item == EEntry::Chest;
-        default: return true;
+        case EGHHeldItem::Sword:
+        case EGHHeldItem::Bow:
+        case EGHHeldItem::Firearm: return EPage::Equipment;
+        case EGHHeldItem::Empty: break;
+        default: return EPage::Tools;
         }
+        if ((Item >= EEntry::Foundation && Item <= EEntry::Block) || Item == EEntry::Chest || CatalogTemplate(Item))
+            return EPage::Building;
+        return EPage::All;
+    }
+
+    void FCategoryLayout::Refresh(EPage Page, const FGHBagLayout& Bag)
+    {
+        if (Version == Bag.Version) return;
+        const int32 Capacity = Bag.Capacity();
+        TArray<FPageSlot> Next, Added;
+        Next.SetNum(Capacity);
+        // 先恢复仍然存在的物品，再给新增物品或扩容失效的物品找空格。不压缩中间的空位。
+        for (int32 I = 0; I < Capacity; ++I)
+        {
+            const int32 Index = BagSlot(I);
+            const auto& Cell = Bag.Slots[Index];
+            if (!Cell.Count || Category(Cell.Item()) != Page) continue;
+            const FPageSlot Entry{Cell.Item(),Cell.InstanceId,Index};
+            const int32 Pos = Positions.IndexOfByPredicate([&](const FPageSlot& Old) {
+                return Old.Item == Entry.Item && Old.Instance == Entry.Instance;
+            });
+            if (Next.IsValidIndex(Pos) && Next[Pos].Index == INDEX_NONE) Next[Pos] = Entry;
+            else Added.Add(Entry);
+        }
+        int32 NewItem = 0;
+        for (auto& Position : Next)
+        {
+            if (NewItem == Added.Num()) break;
+            if (Position.Index == INDEX_NONE) Position = Added[NewItem++];
+        }
+        Positions = MoveTemp(Next);
+        Version = Bag.Version;
+    }
+
+    bool FCategoryLayout::Relocate(int32 From, int32 To, int32 Blank)
+    {
+        const auto Find = [this](int32 Index) {
+            return Positions.IndexOfByPredicate([Index](const FPageSlot& Slot) { return Slot.Index == Index; });
+        };
+        const int32 Start = Find(From);
+        const int32 End = To == INDEX_NONE ? Blank : Find(To);
+        if (From == INDEX_NONE || !Positions.IsValidIndex(Start) || !Positions.IsValidIndex(End) || Positions[End].Index != To)
+            return false;
+        Positions.Swap(Start,End);
+        return true;
+    }
+
+    void FCategoryLayout::Sort()
+    {
+        Positions.StableSort([](const FPageSlot& A, const FPageSlot& B) {
+            if (A.Index == INDEX_NONE || B.Index == INDEX_NONE) return B.Index == INDEX_NONE && A.Index != INDEX_NONE;
+            return A.Item < B.Item;
+        });
+    }
+
+    TSharedRef<SWidget> SFieldPack::MakeBlank(int32 Position)
+    {
+        // 分类空格没有真实库存下标，不能显示其他物品的菜单或接收其双击。
+        return SAssignNew(Blanks[Position],SBorder).Tag(FName(*FString::Printf(TEXT("BagCell%d"),Position)))
+            .Padding(2).Cursor(EMouseCursor::Hand)
+            .BorderImage_Lambda([this,Position] {
+                if (!Blanks.IsValidIndex(Position)) return Card(false);
+                const auto& Tile = Blanks[Position];
+                return Card(Tile && (Tile->IsHovered() || (Source != INDEX_NONE &&
+                    Tile->GetCachedGeometry().IsUnderLocation(Pointer))));
+            })
+            .OnMouseButtonDown_Lambda([this,Position](const FGeometry&,const FPointerEvent& Mouse) {
+                if (Mouse.GetEffectingButton() == EKeys::RightMouseButton)
+                {
+                    DismissSplit();
+                    return FReply::Handled();
+                }
+                if (Mouse.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Unhandled();
+                if (!DragValid() || bChest || !Blanks.IsValidIndex(Position) || !Blanks[Position])
+                    return FReply::Handled();
+                if (bCarrying)
+                {
+                    const auto Reply = Move(Source,INDEX_NONE,Amount,Version,Position);
+                    ResetDrag();
+                    return Reply;
+                }
+                HidePopup();
+                SelectSlot(INDEX_NONE);
+                return FReply::Handled();
+            });
     }
 
     void SFieldPack::FillGrid()
@@ -314,6 +401,8 @@ namespace GH::Pack
         HidePopup();
         Templates.Reset();
         Grid->ClearChildren();
+        TemplateGrid->ClearChildren();
+        Blanks.Reset();
         Left->ClearChildren();
         Right->ClearChildren();
         for (auto& Tile : Tiles) Tile.Reset();
@@ -324,31 +413,42 @@ namespace GH::Pack
         for (int32 I = 0; I < Wearables; ++I)
             (I < 4 ? Left : Right)->AddSlot().FillHeight(1).Padding(0,3)
             [Cells+I == PackIndex ? StaticCastSharedRef<SWidget>(Hand.ToSharedRef()) : MakeTile(Cells+I)];
-        int32 N = 0;
-        const auto Add = [&](int32 I)
-        {
-            Grid->AddSlot(N%6,N/6)[MakeTile(I)];
-            ++N;
-        };
+        constexpr int32 Columns = 6;
         const int32 Capacity = Layout().Capacity();
-        for (int32 I = 0; I < Capacity; ++I)
-            if (Matches(Layout().Slots[BagSlot(I)].Item())) Add(BagSlot(I));
-        if (Tab == EPage::Equipment && Layout().Slots[PackIndex].Count) Add(PackIndex);
+        if (Tab == EPage::All)
+        {
+            for (int32 I = 0; I < Capacity; ++I)
+                Grid->AddSlot(I % Columns,I / Columns)[MakeTile(BagSlot(I))];
+        }
+        else
+        {
+            auto& Page = Memory->Pages[int32(Tab)];
+            Page.Refresh(Tab,Layout());
+            Blanks.SetNum(Capacity);
+            for (int32 I = 0; I < Capacity; ++I)
+            {
+                const int32 Index = Page.Positions[I].Index;
+                Grid->AddSlot(I % Columns,I / Columns)[Index == INDEX_NONE ? MakeBlank(I) : MakeTile(Index,I)];
+            }
+        }
+        if (Tab == EPage::Equipment && Layout().Slots[PackIndex].Count)
+            Grid->AddSlot(Capacity % Columns,Capacity / Columns)[MakeTile(PackIndex)];
         if (Tab == EPage::Building && View)
         {
-            Grid->AddSlot(N%6,N/6)
+            // 蓝图和建造模板单独成行，不占用可拖放的背包格。
+            int32 Column = 0;
+            TemplateGrid->AddSlot(Column++,0)
             [
                 SNew(SButton).Tag("BlueprintOpen").IsFocusable(false).ButtonStyle(Button()).TextStyle(Action())
                 .ButtonColorAndOpacity(Cyan).ForegroundColor(Ink).Text(INVTEXT("蓝图"))
                 .ToolTipText(INVTEXT("记录、保存建筑或按本局原址重建"))
                 .OnClicked_Lambda([this] { return DismissSplit() ? FReply::Handled() : View->OpenBlueprints(); })
             ];
-            ++N;
             for (const auto& Choice : Parts)
             {
                 if (!Choice.Tag) continue;
                 auto& Tile = Templates.Add(Choice.Item);
-                Grid->AddSlot(N%6,N/6)
+                TemplateGrid->AddSlot(Column++,0)
                 [
                     SAssignNew(Tile,SBorder).Tag(FName(Choice.Tag)).Cursor(EMouseCursor::Hand).Padding(1)
                     .BorderImage_Lambda([this,Item=Choice.Item] {
@@ -361,19 +461,12 @@ namespace GH::Pack
                         if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton) SelectSlot(INDEX_NONE,Item);
                         return View->PressEntry(Item,Mouse);
                     })
+                    .OnMouseDoubleClick_Lambda([this,Item=Choice.Item](const FGeometry&,const FPointerEvent& Mouse) {
+                        return DoubleClick(INDEX_NONE,Item,Mouse);
+                    })
                     [BuildIcon(Choice.Item)]
                 ];
-                ++N;
             }
-        }
-        // 分类只筛选视图，空格仍对应同一组真实格子，绝不移动被隐藏的物品。
-        if (Tab != EPage::All)
-            for (int32 I = 0; I < Capacity && N < Capacity; ++I)
-                if (!Layout().Slots[BagSlot(I)].Count) Add(BagSlot(I));
-        while (N < Capacity)
-        {
-            Grid->AddSlot(N%6,N/6)[SNew(SBorder).BorderImage(Card()).RenderOpacity(.24f)];
-            ++N;
         }
     }
 
@@ -473,7 +566,13 @@ namespace GH::Pack
             .ButtonColorAndOpacity(Panel).ForegroundColor(Cyan).TextStyle(Action()).Text(INVTEXT("整理"))
             .OnClicked_Lambda([this]{
                 ResetDrag();
-                if (Bag.IsValid()) Bag->ServerSort(Version);
+                if (!Bag.IsValid() || !DragValid()) return FReply::Handled();
+                if (Tab == EPage::All) Bag->ServerSort(Version);
+                else
+                {
+                    Memory->Pages[int32(Tab)].Sort();
+                    FillGrid();
+                }
                 return FReply::Handled();
             })
         ];
@@ -491,6 +590,9 @@ namespace GH::Pack
                     return Begin(Index,Mouse);
                 if (Mouse.GetEffectingButton() == EKeys::LeftMouseButton) SelectSlot(Index);
                 return FReply::Handled();
+            })
+            .OnMouseDoubleClick_Lambda([this](const FGeometry&,const FPointerEvent& Mouse) {
+                return bChest ? FReply::Handled() : DoubleClick(HeldSlot(),Held(),Mouse);
             })
             [
                 SNew(SOverlay)
@@ -554,6 +656,13 @@ namespace GH::Pack
                     + SHorizontalBox::Slot().AutoWidth()[SNew(SBox).WidthOverride(81)[Left.ToSharedRef()]]
                     + SHorizontalBox::Slot()[Suit.ToSharedRef()]
                     + SHorizontalBox::Slot().AutoWidth()[SNew(SBox).WidthOverride(81)[Right.ToSharedRef()]]
+                ]
+                + SVerticalBox::Slot().AutoHeight()
+                [
+                    SNew(SBox).HeightOverride(50).Visibility_Lambda([this] {
+                        return !bChest && View && Tab == EPage::Building ? EVisibility::Visible : EVisibility::Collapsed;
+                    })
+                    [SAssignNew(TemplateGrid,SUniformGridPanel).SlotPadding(FMargin(2.5f))]
                 ]
                 + SVerticalBox::Slot().AutoHeight()[Divider()]
                 + SVerticalBox::Slot().AutoHeight()

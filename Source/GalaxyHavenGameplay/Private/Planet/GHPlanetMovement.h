@@ -9,6 +9,7 @@ struct FGHTravelStep
 {
     EGHTraversal Action = EGHTraversal::None;
     FVector Direction = FVector::ZeroVector;
+    int16 BackRollDegrees = 0;
     float Elapsed = 0;
     float Cooldown = 0;
     float Duration = 0;

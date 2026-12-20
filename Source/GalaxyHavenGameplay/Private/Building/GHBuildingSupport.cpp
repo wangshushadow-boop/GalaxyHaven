@@ -10,6 +10,12 @@ namespace GH::Building
 {
     double FPiece::MassKg() const
     {
+        if (Drill.Edited())
+        {
+            auto Original = *this;
+            Original.Drill = {};
+            return Original.MassKg() * Drill.Remaining;
+        }
         switch (Kind)
         {
         case EPart::Block:
@@ -34,6 +40,24 @@ namespace GH::Building
 
     // 同一根不能跨层借支撑。上层通过实际安装板传力，楼梯和摆件不向外供力。
     bool FPiece::Supports(const FPiece& Upper) const
+    {
+        if (!HasSupportJoint(Upper)) return false;
+        if (!Drill.Edited() && !Upper.Drill.Edited()) return true;
+        // 断开的梁柱仍保留可见余料，但两端不再作为一根完整的承重件传力。
+        if ((Kind == EPart::Post || Kind == EPart::Beam) && !Drill.Connected()) return false;
+        const auto Relative = Upper.Pose().GetRelativeTransform(Pose());
+        const auto LowerBoxes = CollisionBoxes();
+        for (const auto& Box : Upper.CollisionBoxes())
+        {
+            const FBox Area = FBox::BuildAABB(Box.Center,Box.Extent).TransformBy(Relative).ExpandBy(.5);
+            if (LowerBoxes.ContainsByPredicate([&](const auto& Lower) {
+                return Area.Intersect(FBox::BuildAABB(Lower.Center,Lower.Extent));
+            })) return true;
+        }
+        return false;
+    }
+
+    bool FPiece::HasSupportJoint(const FPiece& Upper) const
     {
         if (FloorId != Upper.FloorId || Id == Upper.Id || Upper.BrokenSupports.Contains(Id)) return false;
         const bool SameSurface = Level == Upper.Level && HostId == Upper.HostId;
@@ -158,7 +182,23 @@ namespace GH::Building
                     }
                     continue;
                 }
-                if (!Node.Part->Cells.IsEmpty())
+                if (Node.Part->Drill.Edited())
+                {
+                    FVector Moment = FVector::ZeroVector;
+                    double Volume = 0.;
+                    for (const auto& Box : Node.Part->Drill.Boxes)
+                    {
+                        Moment += Box.GetCenter() * Box.GetVolume();
+                        Volume += Box.GetVolume();
+                    }
+                    if (Volume > 0.)
+                    {
+                        const FVector Offset = Node.Part->Floor.InverseTransformVector(
+                            Node.Part->Pose().TransformVector(Moment / Volume));
+                        Center += FVector2D(Offset.X,Offset.Y);
+                    }
+                }
+                else if (!Node.Part->Cells.IsEmpty())
                 {
                     const FVector Offset = Node.Part->Floor.InverseTransformVector(
                         Node.Part->Pose().TransformVector(Wall::Centroid(Node.Part->Cells)));
@@ -206,10 +246,10 @@ namespace GH::Building
                         {Points.GetData(), size_t(Points.Num())}, {LoadPoint.X, LoadPoint.Y}, Rules.DeckMarginCm);
                 }
                 if (Kind == EPart::Block) bStable &= Node.Weight <= Node.Capacity * Scale;
-                if (Kind == EPart::Post) bStable &= Node.Weight <= Load::PostKN * Scale;
+                if (Kind == EPart::Post) bStable &= Node.Weight <= Load::PostKN * Scale * Node.Part->Drill.Remaining;
                 if (Kind == EPart::Wall)
                     bStable &= Node.Weight <= Node.Part->WallProfile().CapacityKN * Scale;
-                if (Kind == EPart::Beam) bStable &= Node.Weight <= Load::BeamKN * Scale;
+                if (Kind == EPart::Beam) bStable &= Node.Weight <= Load::BeamKN * Scale * Node.Part->Drill.Remaining;
                 if (Below.Num() == 1 && (Kind == EPart::Roof || Kind == EPart::Beam))
                 {
                     const double Torque = (Node.FirstMoment - Below[0]->Center * Node.Weight).Size() / 100;

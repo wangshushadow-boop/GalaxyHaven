@@ -17,7 +17,7 @@ AGHGroundItem* UGHInventoryComponent::NearestItem() const
         const auto& Slot = Item->Contents;
         const auto Material = GH::Pack::MaterialIndex(Slot.Item());
         if (Material != GH::Inventory::ResourceCount ?
-            Snapshot.Quantity(Material) >= Snapshot.Limit(Material) :
+            !Snapshot.CanReceiveMaterial(Material) :
             (Snapshot.Layout.Has(Slot.Item()) || Snapshot.Layout.FreeSlot() == INDEX_NONE)) continue;
         Found = Item;
         Best = D;

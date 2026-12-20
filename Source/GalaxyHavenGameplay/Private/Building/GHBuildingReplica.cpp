@@ -83,6 +83,8 @@ namespace GH::Building
                     Part.JointDamageB == JointHealth) return false;
             }
             const auto Kind = EPart(Part.Kind);
+            if (!Part.Drill.Valid() || (!Part.bRemoved && !Part.GroupId && Part.Drill.Edited() &&
+                (Kind == EPart::Wall || Kind == EPart::Block || Part.Drill.Boxes.IsEmpty()))) return false;
             const bool bBase = IsRoot(Kind);
             const bool bEdge = Kind == EPart::Wall || Kind == EPart::Beam;
             const int32 Slots = Kind == EPart::Post ? 8 : (bEdge ? 4 : 1);
@@ -148,7 +150,7 @@ namespace GH::Building
             return Part.Revision != Old.Revision || (Part.bRemoved == Old.bRemoved &&
                 Part.GroupId == Old.GroupId && Part.WallId == Old.WallId && Part.Contacts == Old.Contacts &&
                 Part.JointDamageA == Old.JointDamageA && Part.JointDamageB == Old.JointDamageB &&
-                Part.Cells == Old.Cells && Part.WallDamage == Old.WallDamage &&
+                Part.Cells == Old.Cells && Part.WallDamage == Old.WallDamage && Part.Drill == Old.Drill &&
                 Part.BrokenSupports == Old.BrokenSupports);
         }
 

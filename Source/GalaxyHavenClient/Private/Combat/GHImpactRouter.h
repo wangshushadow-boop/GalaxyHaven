@@ -8,12 +8,16 @@
 namespace GH::HitFeedbackTests { struct FRun; }
 class AGHPlanetCharacter;
 class UAudioComponent;
+class UDynamicMeshComponent;
+class UPrimitiveComponent;
+class UMaterialInterface;
 class USoundAttenuation;
 class FSlateWindowElementList;
 class FGHImpactCamera;
 struct FGeometry;
 struct FGHActionView;
 enum class EGHParam : uint16;
+enum class EGHShotSurface : uint8 { Rock, Soil, Metal, Wood };
 
 struct FGHImpactStats
 {
@@ -61,7 +65,21 @@ private:
     friend class FGHHitRaceTest;
     friend struct GH::HitFeedbackTests::FRun;
 #endif
-    enum class EAudio : uint8 { Swing, Slash, Punch, Slice, Block, Break, Ranged };
+    enum class EAudio : uint8 { Swing, Slash, Punch, Slice, Block, Break, Ranged, Rock, Soil, Metal, Wood };
+    struct FMark
+    {
+        TWeakObjectPtr<UDynamicMeshComponent> Mesh;
+        TWeakObjectPtr<UPrimitiveComponent> Parent;
+        EGHShotSurface Surface;
+        FVector Point, Normal;
+        double At;
+    };
+    TArray<FMark> Marks;
+    UPROPERTY(Transient) TObjectPtr<UMaterialInterface> MarkMaterial;
+    int32 TerrainRevision = INDEX_NONE;
+    void HitSurface(AGHPlanetCharacter& Pawn, FVector Point, FVector Normal);
+    void UpdateMarks(double Now);
+    void ClearMarks();
     struct FVoice
     {
         TWeakObjectPtr<UAudioComponent> Component;

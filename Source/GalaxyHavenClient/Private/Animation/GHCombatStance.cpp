@@ -16,7 +16,9 @@ namespace GH::Animation
         const bool Guard = bSwordStance && S.Motion == EGHMotion::Guard;
         const double Draw = bSwordStance ? S.Coil : 0.;
         const double Breath = bSwordStance ? S.Breath : 0.;
-        const double HipTurn = .08 + .17*Draw;
+        const double Travel = Stride.Size();
+        const double Support = FMath::Sin(StepPhase)*Travel;
+        const double HipTurn = .08 + .17*Draw + .085*Support;
         const double TorsoTurn = .25*Draw;
         const double Lean = .045 + .09*Draw;
         const FVector Up = FVector::UpVector;
@@ -27,15 +29,25 @@ namespace GH::Animation
             {Bones.FindBoneIndex(TEXT("thigh_r")),Bones.FindBoneIndex(TEXT("calf_r")),
                 Bones.FindBoneIndex(TEXT("foot_r")),{-17,-14,0},{-.42,1,0}},
             {Bones.FindBoneIndex(TEXT("upperarm_l")),Bones.FindBoneIndex(TEXT("lowerarm_l")),
-                Bones.FindBoneIndex(TEXT("hand_l")),{19,25+19*Draw,-23+17*Draw},{.7,-.25,-1}},
+                Bones.FindBoneIndex(TEXT("hand_l")),{24-5*Draw,10+34*Draw,-39+33*Draw},{.7,-.25,-1}},
             {Bones.FindBoneIndex(TEXT("upperarm_r")),Bones.FindBoneIndex(TEXT("lowerarm_r")),
-                Bones.FindBoneIndex(TEXT("hand_r")),{-25-18*Draw,22-28*Draw,-28+34*Draw+Breath},{-.8,-.95,-1}}
+                Bones.FindBoneIndex(TEXT("hand_r")),{-34-9*Draw,5-11*Draw,-43+49*Draw+Breath},{-.8,-.95,-1}}
         };
         if (Guard)
         {
             // 护手举到胸前，左手收在剑身后方。
             Limbs[2].Target = FVector(14,26,-4);
             Limbs[3].Target = FVector(-22,39,-7);
+        }
+        // 蓄力和格挡共用小步移动。支撑脚后蹬，另一脚抬起向前，髋部同步转移重心。
+        if (Travel > .001)
+        {
+            const double Across = FMath::Cos(StepPhase);
+            const FVector Step(Stride.X*Across*10.,Stride.Y*Across*25.-10.*Travel,0.);
+            Limbs[0].Target += Step;
+            Limbs[1].Target -= Step;
+            Limbs[0].Target.Z = 13.*FMath::Square(FMath::Min(0.,Support));
+            Limbs[1].Target.Z = 13.*FMath::Square(FMath::Max(0.,Support));
         }
         const int32 Count = bSwordStance && Chest > 0 ? 4 : 2;
         for (int32 K = 0; K < Count; ++K)
@@ -50,7 +62,7 @@ namespace GH::Animation
             if (K < 2)
             {
                 const FTransform Foot = Ref[Limb.End] * Ref[Limb.Middle] * Ref[Limb.First] * Ref[Pelvis];
-                Limb.Target.Z = Foot.GetLocation().Z;
+                Limb.Target.Z += Foot.GetLocation().Z;
                 Limb.EndTurn = FQuat(Up,K == 0 ? -.08 : .32) * Foot.GetRotation();
             }
         }
@@ -66,7 +78,8 @@ namespace GH::Animation
             Bone = Ref[I] * Parent;
             if (I == Pelvis)
             {
-                Bone.AddToTranslation(FVector(-2.*Draw,-3.*Draw,-4.-3.*Draw+.45*Breath));
+                Bone.AddToTranslation(FVector(-2.*Draw+2.4*Support,-3.*Draw,
+                    -4.-3.*Draw+.45*Breath-2.*Travel+1.6*Support*Support));
                 Bone.SetRotation(FQuat(Up,HipTurn)*Bone.GetRotation());
             }
             else if (Link.Joint == EJoint::Spine || I == Chest)
@@ -91,8 +104,8 @@ namespace GH::Animation
                 else if (I == Limb.End && K < 2) Bone.SetRotation(Limb.EndTurn);
                 else if (I == Limb.End && K == 3)
                 {
-                    // 顺着前臂握剑，剑尖从右前方提向右后方。
-                    const FVector Axis = Guard ? FVector(.82,.24,.52) : FVector(-.8,.59-1.28*Draw,.67+.32*Draw);
+                    // 从髋外沿右侧提剑，手臂不穿过胸口或背包。
+                    const FVector Axis = Guard ? FVector(.82,.24,.52) : FVector(-.8,-.64,-.32+1.31*Draw);
                     const FVector Forearm = Bone.GetLocation()-Parent.GetLocation();
                     const auto Blade = FRotationMatrix::MakeFromZX(-Axis,-Forearm).ToQuat();
                     const auto Grip = GH::Planet::FExplorerSuit::Grip(EGHHeldItem::Sword).GetRotation();

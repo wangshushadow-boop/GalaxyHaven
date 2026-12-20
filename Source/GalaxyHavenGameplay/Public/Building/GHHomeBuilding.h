@@ -9,6 +9,21 @@
 
 class UGHBuildingBox;
 
+// 未切削时沿用原始构件，首刀后只传剩余的局部实体。动态组允许单个成员被完全清空。
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHDrillShape
+{
+    GENERATED_BODY()
+
+    static constexpr int32 MaxBoxes = 128;
+    UPROPERTY() TArray<FBox> Boxes;
+    UPROPERTY() float Remaining = 1.f;
+    bool operator==(const FGHDrillShape&) const = default;
+    bool Edited() const { return Remaining < 1.f; }
+    bool Valid() const;
+    bool Connected() const;
+};
+
 // 由服务端随星球参数同步。配置在创建家园前归一化，规则和预览读取同一份值。
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHBuildTuning
@@ -116,6 +131,9 @@ namespace GH::Building
         bool bDoorFrame = false;
         TArray<uint8> Cells;
         TArray<FGHWallDamage> WallDamage;
+        FGHDrillShape Drill;
+        bool CutLocal(FVector Point, double Radius);
+        bool HasFooting(int32 Index) const;
 
         const FWallMaterial& WallProfile() const
         {
@@ -139,6 +157,7 @@ namespace GH::Building
         TWeakObjectPtr<UGHBuildingBox> Body;
         bool Fixed() const { return !bRemoved && !GroupId && !Motion; }
         bool Supports(const FPiece& Upper) const;
+        bool HasSupportJoint(const FPiece& Upper) const;
         double MassKg() const;
         FVector Extent() const;
         FTransform Pose() const;
@@ -177,7 +196,7 @@ namespace GH::Building
 
     // 世界坐标和半径均用厘米。命中后整批暂存，由服务端统一复核支撑、移交并提交。
     GALAXYHAVENGAMEPLAY_API EPlacement PlanBlast(const TArray<FPiece>& Pieces, FVector Center,
-        double Radius, FWallEdit& Edit);
+        double Radius, FWallEdit& Edit, int32 OnlyWallId = 0);
 
     // 仅对主动拆除生效。接头、爆破和蓝图采集仍可选中同一构件。
     GALAXYHAVENGAMEPLAY_API EPlacement CheckDismantle(UWorld& World, const FPiece& Target);

@@ -5,6 +5,7 @@
 #include "Settings/GHRuleDefaults.h"
 
 class FastNoiseLite;
+struct FHitResult;
 class AGHFallenRock;
 class FGHSupportTest;
 
@@ -32,6 +33,9 @@ namespace GH::Planet
         double StrengthPa = DefaultStrengthPa;
         int32 Harvest = Defaults::TerrainYield;
         GALAXYHAVENGAMEPLAY_API void Tune(const UWorld* World);
+        // 地形沿法线判断是地面还是洞壁。只改变切削方向，沿用同一档半径。
+        GALAXYHAVENGAMEPLAY_API void FitSurface(const FHitResult& Hit, FVector Aim);
+        double CuttingRadiusCm() const { return FMath::Clamp(RadiusCm() * .4, 20., 100.); }
 
         static constexpr uint8 DefaultSteps(ETool InTool) { return InTool == ETool::Tunnel ? 4 : 3; }
         constexpr FTerrainBrush(ETool InTool) : FTerrainBrush(InTool, DefaultSteps(InTool)) {}
@@ -108,6 +112,7 @@ namespace GH::Planet
         TArray<FIntVector> MarkChunks(const TSet<FIntVector>& Points);
         void Collapse(const TArray<FIntVector>& Cut, double StrengthPa = FTerrainBrush::DefaultStrengthPa);
         friend class ::FGHSupportTest;
+        friend class ::AGHFallenRock;
         TArray<TSharedRef<const FFallenRock>> Fallen;
         double NoiseAt(FVector P, double Scale) const;
         double NaturalDensity(FVector P) const;

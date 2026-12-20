@@ -123,6 +123,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHActionFrame
     UPROPERTY() int64 PressedMs = 0;
     UPROPERTY() int32 QueuedId = 0;
     UPROPERTY() int64 ExpiresMs = 0;
+    // 只属于当前这一刀，松开右键或换招即失效。真正举剑时才开启防御和招架。
+    UPROPERTY() bool bGuardQueued = false;
 
     // 角色沿球面移动时，脚下朝向、姿态和命中检测沿用同一条起招方向。
     FVector StrikeForward(const FVector& Up) const
@@ -205,6 +207,8 @@ private:
     int32 Poise = INDEX_NONE;
     FGHGuardRules Guard;
     int64 NextSwordParryMs = 0;
+    void RaiseSwordGuard();
+    void CancelQueuedGuard();
 
     // 同一招共用角色、生命代次和动作序号。每个目标独立记录已结算的段。
     struct FSwingTarget
@@ -243,6 +247,8 @@ private:
         int32 Instance = 0, Life = 0, Encounter = 0, Power = 0;
         int64 ProgressMs = 0;
         TWeakObjectPtr<AGHBeast> Target;
+        // 同一刀可跨多个移动步命中不同的兽，已结算的实体不会因离开再进入而重复受伤。
+        TArray<TWeakObjectPtr<AGHBeast>, TInlineAllocator<4>> HitBeasts;
         FGHMeleeShape Shape;
         FGHMeleeControl Control;
     };

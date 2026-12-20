@@ -11,7 +11,7 @@ namespace GH::Archery
 {
     // 在整条线段上取第一个有效接触点。客户端用于校正肩后视差，专服独立逐段结算。
     GALAXYHAVENGAMEPLAY_API AGHBeast* Trace(const AGHPlanetCharacter& Shooter, FVector Start,
-        FVector Direction, double Length, double Radius, double& Distance);
+        FVector Direction, double Length, double Radius, double& Distance, FHitResult* Surface = nullptr);
 }
 
 // 专服推进直线箭，客户端从初始快照外推。命中或到达射程后仅复制终点，不逐帧传坐标。

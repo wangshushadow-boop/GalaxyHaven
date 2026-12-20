@@ -2,6 +2,8 @@
 #include "Abilities/GHAbilities.h"
 #include "AbilitySystemComponent.h"
 #include "Planet/GHHomeScene.h"
+#include "Planet/GHFallenRock.h"
+#include "Building/GHBuildingDebris.h"
 #include "Planet/GHPlanetMovement.h"
 #include "Planet/GHCharacterMesh.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -110,6 +112,23 @@ EGHTraversal AGHPlanetCharacter::GetTraversal(float* Phase) const
     return Step.Action;
 }
 
+bool AGHPlanetCharacter::GetBackRoll(float Phase, float& Yaw, float& Progress) const
+{
+    const auto Read = [&](const auto& Move)
+    {
+        if (Move.Action != EGHTraversal::Roll || !Move.BackRollDegrees) return false;
+        Yaw = FMath::DegreesToRadians(FMath::UnwindDegrees(float(Move.BackRollDegrees)-180.f));
+        // 对移动步的正弦速度曲线积分，按走过的路程安排收腿、过肩和落脚。
+        const float Arc = Move.Curve / UE_PI;
+        const float Total = Move.BaseSpeed + 2.f*Arc;
+        Progress = Total > UE_SMALL_NUMBER ?
+            (Move.BaseSpeed*Phase + Arc*(1.f-FMath::Cos(UE_PI*Phase))) / Total : Phase;
+        return true;
+    };
+    if (GetLocalRole() == ROLE_SimulatedProxy) return Read(Traversal);
+    return Read(CastChecked<UGHPlanetMovement>(GetCharacterMovement())->Step);
+}
+
 AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, FVector Origin, double RadiusCm)
 {
     auto* World = Player.GetWorld();
@@ -194,13 +213,17 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
     const double Reach = GH::Debug::Read(World, bTerrain ? EGHParam::TerrainReach : EGHParam::Reach);
     if (bShortProbe && EyeDistanceSq > FMath::Square(Reach + ProbeLength))
         return EBrushResult::Miss;
-    const FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeBrush), true, this);
+    // 地表用三角面作为简单碰撞，活动岩块与残件用组合盒。射线和遮挡检查必须一致。
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeBrush), !bTerrain, this);
     if (!World->LineTraceSingleByChannel(Hit, Eye, Eye + Aim * (bShortProbe ? ProbeLength : 3000.), ECC_Visibility, Query)) return EBrushResult::Miss;
     const FVector Target = Hit.ImpactPoint;
     const FVector Body = GetActorLocation();
     if (FVector::DistSquared(Target, Body) > FMath::Square(Reach)) return EBrushResult::TooFar;
     // 第三人称相机可以绕过矮墙，角色仍只能修改自己看得到的表面。
     const FVector From = Body + GetActorUpVector() * 50;
+    // 镜头与肩膀可能看到同一块碎石的不同面，避免目标本身挡住第二条射线。
+    if (bTerrain && (Cast<AGHFallenRock>(Hit.GetActor()) || Cast<AGHBuildingDebris>(Hit.GetActor())))
+        Query.AddIgnoredActor(Hit.GetActor());
     if (World->LineTraceTestByChannel(From, Target + (From - Target).GetSafeNormal() * 5, ECC_Visibility, Query))
         return EBrushResult::Blocked;
     return EBrushResult::Ready;
@@ -212,7 +235,7 @@ GH::Building::EPlacement AGHPlanetCharacter::Dismantle(FVector Eye, FVector Aim,
     FGHBuildRequest Request;
     const auto Result = PreviewDismantle(Eye, Aim, Plan, Request);
     if (!bCommit || Result != EPlacement::Ready) return Result;
-    if (!HasAuthority()) return SubmitBuild(Request) ? EPlacement::Ready : EPlacement::Invalid;
+    if (!HasAuthority()) return EPlacement::Invalid;
     int32 Id = 0;
     return BuildAuthority.IsBound() ? BuildAuthority.Execute(*this, Request, Id) : EPlacement::Invalid;
 }
@@ -224,6 +247,20 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceBrush(GH::Planet::FTerrainBrus
     if (!Brush.IsValid()) return EBrushResult::Miss;
     const auto Result = TraceSite(Eye, Aim, Hit, true);
     if (Result != EBrushResult::Ready) return Result;
+    if (Brush.Tool == ETool::Dig)
+    {
+        if (Cast<AGHFallenRock>(Hit.GetActor())) return EBrushResult::Ready;
+        if (const auto* Group = Cast<AGHBuildingDebris>(Hit.GetActor()))
+            return Group->IsActiveGroup() ? EBrushResult::Ready : EBrushResult::Miss;
+        if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent()))
+        {
+            const auto& Parts = GetWorld()->GetGameState<AGHGalaxyGameState>()->GetHomePieces();
+            if (!Parts.IsValidIndex(Box->PieceIndex)) return EBrushResult::Miss;
+            const auto& Part = Parts[Box->PieceIndex];
+            return Part.Fixed() && Part.Owns(Box) && GH::Building::CheckDismantle(*GetWorld(),Part) ==
+                GH::Building::EPlacement::Ready ? EBrushResult::Ready : EBrushResult::Blocked;
+        }
+    }
     if (!Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) return EBrushResult::Miss;
 
     // 填土时为胶囊和插值误差留出空间，防止角色被埋进新网格。
@@ -287,10 +324,9 @@ void AGHPlanetCharacter::ClientRestoreHands_Implementation(uint8 Entry, uint16 R
 
 void AGHPlanetCharacter::ServerEditTerrain_Implementation(uint8 Tool, FVector_NetQuantize10 Eye,
     FVector_NetQuantizeNormal Aim, FVector_NetQuantize10 ExpectedHit, int32 InventoryRevision, uint8 RadiusSteps,
-    int32 TuningRevision)
+    int32 TuningRevision, int32 TargetPiece, AActor* MovingTarget, int32 BuildVersion)
 {
-    // 模式随本次施工请求提交，装备决定允许的操作，切换模式不重置施工间隔。
-    const auto Active = GH::Planet::TerrainTool(HeldItem(),GH::Planet::ETool(Tool));
+    const auto Active = GH::Planet::TerrainTool(HeldItem());
     if (!Actions().Allows(EGHMotion::Tool))
     {
         ClientBrushResult(false, INVTEXT("请先停止当前动作或下车"));
@@ -316,6 +352,19 @@ void AGHPlanetCharacter::ServerEditTerrain_Implementation(uint8 Tool, FVector_Ne
     const double Now = GetWorld()->GetTimeSeconds();
     if (Now < NextEditTime) return;
     NextEditTime = Now + GH::Debug::Read(GetWorld(), EGHParam::TerrainInterval) / 1000.;
+    if (TargetPiece || MovingTarget || BuildVersion)
+    {
+        FHitResult Hit;
+        FText Feedback;
+        const bool bApplied = HeldItem() == EGHHeldItem::Drill && !ExpectedHit.ContainsNaN() &&
+            TraceBrush(Brush,Eye,Aim,Hit) == GH::Planet::EBrushResult::Ready &&
+            FVector::DistSquared(ExpectedHit,Hit.ImpactPoint) <= FMath::Square(MovingTarget ? 60. : 2.) &&
+            DrillObject(Hit,TargetPiece,MovingTarget,BuildVersion,Brush,Feedback);
+        if (bApplied) Equipment->StartUse(Hit.ImpactPoint);
+        else if (Feedback.IsEmpty()) Feedback = INVTEXT("目标已变化，请重新瞄准");
+        ClientBrushResult(bApplied,Feedback);
+        return;
+    }
     auto* Inventory = GetController() ? GetController()->FindComponentByClass<UGHInventoryComponent>() : nullptr;
     if (!Inventory || (Brush.Tool != GH::Planet::ETool::Fill && !Inventory->GetSnapshot().bFreeTerrain &&
         (InventoryRevision <= 0 || Inventory->GetSnapshot().Revision != InventoryRevision)))
@@ -349,13 +398,14 @@ TArray<FIntVector> AGHPlanetCharacter::EditTerrain(GH::Planet::FTerrainBrush Bru
     if (!HasAuthority() || !Actions().Allows(EGHMotion::Tool)) return {};
     Brush.Tune(GetWorld());
     FHitResult Hit;
-    const auto Tool = Brush.Tool;
     const auto Result = TraceBrush(Brush, Eye, Aim, Hit);
-    if (Result != GH::Planet::EBrushResult::Ready)
+    if (Result != GH::Planet::EBrushResult::Ready || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")))
     {
-        UE_LOG(LogTemp, Verbose, TEXT("GalaxyHaven terrain rejected tool=%d result=%d"), int32(Tool), int32(Result));
+        UE_LOG(LogTemp, Verbose, TEXT("GalaxyHaven terrain rejected tool=%d result=%d"), int32(Brush.Tool), int32(Result));
         return {};
     }
+    if (ExpectedHit || HeldItem() == EGHHeldItem::Drill) Brush.FitSurface(Hit,Aim);
+    const auto Tool = Brush.Tool;
     // 服务端仍独立求交。只容许射线网络量化带来的小误差，避免斜坡上滑到别的面。
     if (ExpectedHit && (ExpectedHit->ContainsNaN() || FVector::DistSquared(*ExpectedHit, Hit.ImpactPoint) > FMath::Square(2.)))
     {

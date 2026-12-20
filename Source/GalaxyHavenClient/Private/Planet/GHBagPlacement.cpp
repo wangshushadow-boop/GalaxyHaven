@@ -116,7 +116,9 @@ FReply SGHPlanetView::UseHotbar(int32 Slot)
 FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry, bool bKeepBagOpen)
 {
     using GH::Pack::EEntry;
-    const bool bLook = bBagOpen ? bResumeLook : IsMouseLook();
+    if (Entry == EEntry::Dismantle) Entry = EEntry::Tunnel;
+    bDrillHeld = false;
+    const bool bLook = UsesLookCamera();
     if (bBowHeld || QueuedBow) CancelBowInput();
     if (const auto Kind = GH::Pack::PartFor(Entry))
     {
@@ -141,7 +143,6 @@ FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry, bool bKeepBagOpen)
     };
     switch (Entry)
     {
-    case EEntry::Dismantle: return Tool(EGHBuildAction::Dismantle);
     case EEntry::Cut: return Tool(EGHBuildAction::Cut);
     case EEntry::Patch: return Tool(EGHBuildAction::Patch);
     case EEntry::Grid: return Tool(EGHBuildAction::Line);
@@ -156,16 +157,19 @@ FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry, bool bKeepBagOpen)
         return SelectBlockTool(GH::Building::Block::ETool::Place);
     default: break;
     }
-    if (Entry == EEntry::Soil) Entry = EEntry::Fill;
+    // 直接切换手持物时保留背包。使用泥土仍需回到场景进行填充。
+    const bool bUseSoil = Entry == EEntry::Soil;
+    if (bUseSoil) Entry = EEntry::Fill;
     const auto Hand = GH::Pack::HandItem(Entry);
     if (!Walker.IsValid() || (Entry != EEntry::Empty && Hand == EGHHeldItem::Empty)) return CancelEntry();
     bBuilding = bShell = false;
     Placement = {};
     SetBuildAction(EGHBuildAction::Place);
     Walker->EquipEntry(uint8(Entry));
-    if (bKeepBagOpen) return FReply::Handled();
+    if (bKeepBagOpen || (bBagOpen && !bUseSoil))
+        return FReply::Handled().ReleaseMouseCapture();
     bBagOpen = false;
-    // 武器用准星攻击，即使从自由光标打开背包也能直接出招。
+    // 在场景中切换武器时恢复准星。
     return MouseLook(bLook || Hand == EGHHeldItem::Sword || GH::Planet::IsRanged(Hand));
 }
 
@@ -188,7 +192,6 @@ GH::Pack::EEntry SGHPlanetView::ActiveEntry() const
     switch (ActionMode)
     {
     case EGHBuildAction::Place: return GH::Pack::EntryFor(Part);
-    case EGHBuildAction::Dismantle: return EEntry::Dismantle;
     case EGHBuildAction::Cut: return EEntry::Cut;
     case EGHBuildAction::Patch: return EEntry::Patch;
     case EGHBuildAction::Blast: return EEntry::Blast;

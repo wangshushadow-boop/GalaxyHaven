@@ -69,18 +69,18 @@ private:
     UGHPlayerSettings* Preferences = nullptr;
     TSharedPtr<SGHSettingsMenu> Menu;
     bool bMenuLook=false, bInitialCursor=false, bRunLocked=false, bSprintLocked=false;
-    double LastForward=-1, ConfirmUntil=0;
-    TOptional<FGHBuildRequest> ConfirmTarget;
+    double LastForward=-1;
     TMap<FKey,FKey> PressedActions;
     FReply ResumeGame();
     FReply Dispatch(FKey Physical, const FInputEvent& Event, bool bDown, const FPointerEvent* Mouse=nullptr);
     FReply KeyDown(const FKeyEvent& Event);
-    FReply KeyUp(const FKeyEvent& Event);
+    FReply KeyUp(FKey Key);
+    void ReleasePointerBindings();
+    bool HandleMovementKey(const FKeyEvent& Event);
     FReply PointerDown(const FPointerEvent& Mouse);
     FReply PointerUp(const FPointerEvent& Mouse);
     bool SnapHeld() const { return Preferences->Snapping(HeldKeys.Contains(EKeys::LeftAlt)); }
     int32 TurnStep(GH::Building::EPart Kind) const;
-    bool ConfirmRemoval(const FGHBuildRequest& Request);
     bool AimRay(FVector2D Position, FVector& Eye, FVector& Aim) const;
     friend class GH::Pack::SFieldPack;
     TWeakPtr<GH::Pack::SFieldPack> PackWidget;
@@ -93,6 +93,7 @@ private:
     friend class FGHBuildingInputTest;
     friend struct GH::Building::FreeBuildTest::FRun;
     friend class FGHFieldPackTest;
+    friend class FGHPackActionsTest;
     friend class FGHHotbarTest;
     friend class FGHBrushTargetTest;
     friend class FGHBuildTest;
@@ -152,8 +153,11 @@ private:
     TWeakObjectPtr<AGHBeast> LockedTarget;
     int32 LockedEncounter = 0;
     int32 GuardLife = 0;
+    uint8 GuardEntry = 0;
+    bool bGuardSent = false;
     bool bGuardConfirmed = false;
     void SetSwordGuard(bool bRaised);
+    void SendSwordGuard();
     void SetCombatTarget(AGHBeast* Target);
     bool CycleCombatTarget();
     void UpdateCombatFocus();
@@ -190,6 +194,8 @@ private:
     void NotifyMelee(const FText& Notice);
     void DrawWildlife(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     bool bResumeLook = false;
+    // 背包临时释放鼠标，镜头和已松键的动作仍沿用打开前的视角。
+    bool UsesLookCamera() const { return bBagOpen ? bResumeLook : IsMouseLook(); }
     bool bAiming = false;
     double AimAlpha = 0;
     double RangedAlpha = 0;
@@ -199,6 +205,8 @@ private:
     bool IsWorldPoint(FVector2D Position) const;
     bool HasFreeAimPoint() const;
     void SetAim(bool bEnable);
+    void ResetPointerInput();
+    FReply SetViewCapture(bool bEnable);
     FReply MouseLook(bool bEnable);
     FVector2D AimPoint() const;
     // 指针事件使用桌面坐标，OnPaint 的几何原点在窗口内。先经桌面几何转回控件局部坐标。
@@ -210,7 +218,6 @@ private:
     void FollowCharacter(double DeltaSeconds = 0);
     void ClearWalkInput();
     void AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* Start = nullptr);
-    FReply ToggleBuilding();
     FReply SelectPart(GH::Building::EPart Kind);
     void SetBuildAction(EGHBuildAction Action);
     FReply SelectAction(EGHBuildAction Action);
@@ -269,8 +276,9 @@ private:
     const FGHWallCatalog* WallOptions() const;
     uint8 JointIndex = 0;
     using FTerrainBrush = GH::Planet::FTerrainBrush;
-    FTerrainBrush Brushes[3] = {GH::Planet::ETool::Dig, GH::Planet::ETool::Fill, GH::Planet::ETool::Tunnel};
-    GH::Planet::ETool DrillMode = GH::Planet::ETool::Dig;
+    FTerrainBrush Brushes[2] = {GH::Planet::ETool::Dig, GH::Planet::ETool::Fill};
+    bool bDrillHeld = false;
+    double NextDrill = 0.;
     bool bToolOrbit = false;
     bool HasTerrainTool() const;
     void AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTerrainBrush Settings);
@@ -282,6 +290,9 @@ private:
         bool bTerrain;
         uint8 Material;
         int32 InventoryRevision;
+        int32 TargetPiece = 0;
+        int32 BuildVersion = 0;
+        TWeakObjectPtr<AActor> MovingTarget = nullptr;
     };
     void ClearBrush();
     void UpdateBrushMaterial();

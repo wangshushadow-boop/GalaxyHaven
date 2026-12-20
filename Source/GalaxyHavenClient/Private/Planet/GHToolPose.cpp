@@ -144,18 +144,60 @@ namespace GH::Planet
         };
     }
 
-    // 待机持剑是全身过渡的起点或终点。出刀后不再单独混合右臂。
-    void FToolPose::ReadySword(const FReferenceSkeleton& Bones, TArray<FTransform>& Pose)
+    // 先摆好持剑站姿或步态，出刀时由整套全身动画接管，不在攻击片上叠加摆臂。
+    void FToolPose::PrepareSword(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose,
+        const Animation::FPoseInput& Input, const Animation::FPosePlan& Plan)
     {
+        const bool Carry = Input.Item == EGHHeldItem::Sword && Input.Base == Animation::EBase::Travel &&
+            Plan.Upper != Animation::EUpper::Gesture;
+        if (!Carry || SwordLife != Input.Action.Life)
+        {
+            SwordLife = Input.Action.Life;
+            Stride = 0.;
+        }
+        if (!Carry) return;
+        const auto& Bones = Mesh.GetSkeletalMeshAsset()->GetRefSkeleton();
         const int32 ChestIndex = Bones.FindBoneIndex(TEXT("spine_05"));
+        const int32 Ribcage = Bones.FindBoneIndex(TEXT("spine_03"));
+        const int32 LeftFoot = Bones.FindBoneIndex(TEXT("foot_l"));
+        const int32 RightFoot = Bones.FindBoneIndex(TEXT("foot_r"));
         FArm Right{Bones.FindBoneIndex(TEXT("upperarm_r")),Bones.FindBoneIndex(TEXT("lowerarm_r")),
             Bones.FindBoneIndex(TEXT("hand_r"))};
-        if (ChestIndex <= 0 || Right.Upper <= 0 || Right.Lower <= 0 || Right.Hand <= 0) return;
-        const FVector Goal = Pose[ChestIndex].GetLocation()+FVector(-25,22,-28);
-        Right.Solve(Pose,Pose[Right.Upper],Goal,FVector(-1,0,-.85));
-        const FVector LocalWrist = Pose[Right.Hand].GetRelativeTransform(Pose[Right.Lower]).GetLocation();
-        const FVector Axis(-FMath::Sin(.94),FMath::Cos(.94),.67);
-        const auto Blade = FRotationMatrix::MakeFromZX(-Axis,-Right.LowerRot.RotateVector(LocalWrist)).ToQuat();
+        if (Pose.Num() != Bones.GetNum() || Ribcage <= 0 || ChestIndex <= 0 ||
+            Right.Upper <= 0 || Right.Lower <= 0 || Right.Hand <= 0) return;
+
+        Stride = FMath::FInterpTo(Stride,double(Input.Speed),Input.Delta,12.);
+        const double Walk = FMath::SmoothStep(12.,200.,Stride);
+        const double Run = FMath::SmoothStep(340.,640.,Stride);
+        // 待机沿用空手动画的肩、肘和腕位置。呼吸只带动胸廓和双臂，脚底与骨盆保持原位。
+        if (Walk < 1. && Input.bLegs)
+        {
+            const double Breath = FMath::Sin(Mesh.GetWorld()->GetTimeSeconds() * (2.*UE_PI/4.)) * (1.-Walk);
+            const FVector Rise(0,.16*Breath,.38*Breath);
+            for (int32 I = Ribcage; I < Pose.Num(); ++I)
+                if (I == Ribcage || Bones.BoneIsChildOf(I,Ribcage)) Pose[I].AddToTranslation(Rise);
+        }
+
+        Right.UpperRot = Pose[Right.Upper].GetRotation();
+        Right.LowerRot = Pose[Right.Lower].GetRotation();
+        double Swing = 0.;
+        if (Walk > 0.)
+        {
+            // 仅移动时让持剑臂随步伐后收，停步时平滑恢复原来的自然垂臂。
+            if (LeftFoot > 0 && RightFoot > 0)
+                Swing = FMath::Clamp((Pose[LeftFoot].GetLocation().Y-Pose[RightFoot].GetLocation().Y)/72.,-1.,1.);
+            const FVector Low(-32.-4.*Run,-4.-10.*Run+Swing*(7.+5.*Run),-45.+7.*Run);
+            Right.Solve(Pose,Pose[Right.Upper],Pose[ChestIndex].GetLocation()+Low,FVector(-.55,-1.,-.42));
+            Right.UpperRot = FQuat::Slerp(Pose[Right.Upper].GetRotation(),Right.UpperRot,Walk);
+            Right.LowerRot = FQuat::Slerp(Pose[Right.Lower].GetRotation(),Right.LowerRot,Walk);
+        }
+
+        // +Y 朝前，-X 为角色右侧。剑尖垂向右腿外侧，随步速略微抬起，贴地时再由接触修正让开。
+        const double Outward = FMath::DegreesToRadians(16.+11.*Walk+8.*Run-4.*Swing*Walk);
+        const double Down = FMath::DegreesToRadians(57.-9.*Walk-8.*Run-3.*Swing*Walk);
+        const FVector Heading(-FMath::Sin(Outward),FMath::Cos(Outward),0.);
+        const FVector Axis = Heading*FMath::Cos(Down)-FVector::UpVector*FMath::Sin(Down);
+        const auto Blade = FRotationMatrix::MakeFromZX(-Axis,FVector::UpVector).ToQuat();
         const auto Grip = FExplorerSuit::Grip(EGHHeldItem::Sword).GetRotation();
         Right.Apply(Bones,Pose,Blade*Grip.Inverse());
     }
@@ -167,8 +209,22 @@ namespace GH::Planet
         auto* Arrow = Bow ? Mesh.GetOwner()->FindComponentByTag<UMeshComponent>(TEXT("NockedArrow")) : nullptr;
         auto* Upper = Bow ? Mesh.GetOwner()->FindComponentByTag<UDynamicMeshComponent>(TEXT("UpperString")) : nullptr;
         auto* Lower = Bow ? Mesh.GetOwner()->FindComponentByTag<UDynamicMeshComponent>(TEXT("LowerString")) : nullptr;
-        if ((Input.Base != Animation::EBase::Travel && !(Bow && Input.Base == Animation::EBase::Mounted)) ||
-            Trace.Plan.Upper == Animation::EUpper::Gesture)
+        const bool Active = (Input.Base == Animation::EBase::Travel || (Bow && Input.Base == Animation::EBase::Mounted)) &&
+            Trace.Plan.Upper != Animation::EUpper::Gesture;
+        const auto& Frame = Input.Action.Frame;
+        const bool Strike = !Bow && (Frame.Motion == EGHMotion::Strike || Frame.Motion == EGHMotion::Heavy);
+        if (!Bow)
+        {
+            // 剑身沿模型 -Z，刃口在 ±Y。只绕剑柄转动模型，避免把手腕也拧转 90 度。
+            // 随战斗姿势的权重还原原片握法，缺片时的程序挥剑直接使用原握法。
+            if (auto* Sword = Mesh.GetOwner()->FindComponentByTag<UMeshComponent>(TEXT("KnightSword")))
+            {
+                const double Carry = Active && (!Strike || Trace.bSwordSequence) ? 1.-Trace.Weight : 0.;
+                const FQuat Roll(FVector::UpVector,.5*UE_PI*Carry);
+                Sword->SetRelativeRotation(FExplorerSuit::Grip(EGHHeldItem::Sword).GetRotation()*Roll);
+            }
+        }
+        if (!Active)
         {
             if (Arrow) Arrow->SetVisibility(false);
             if (Upper) Upper->SetVisibility(false);
@@ -184,8 +240,6 @@ namespace GH::Planet
             return;
         }
         const FVector Center = Pose[Chest].GetLocation();
-        const auto& Frame = Input.Action.Frame;
-        const bool Strike = !Bow && (Frame.Motion == EGHMotion::Strike || Frame.Motion == EGHMotion::Heavy);
         const FQuat AttackFacing = Strike ? Animation::FCombatPose::Facing(Mesh,Frame,Trace.Phase) : FQuat::Identity;
         const FVector Up = FVector::UpVector, Front = AttackFacing.GetAxisY(), Side = -AttackFacing.GetAxisX();
         float T = Strike ? Trace.Phase : Bow && Input.bUsing ? Input.ToolPhase : 0.f;
@@ -214,7 +268,6 @@ namespace GH::Planet
             AimAngles.Reset();
             if (!Strike)
             {
-                ReadySword(Bones,Pose);
                 Trace.Clip = TEXT("KnightSword");
             }
             else

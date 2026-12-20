@@ -20,6 +20,14 @@ namespace GH::Building
     TArray<Wall::FBoxPart> FPiece::CollisionBoxes() const
     {
         using namespace Geometry;
+        if (Drill.Edited())
+        {
+            TArray<Wall::FBoxPart> Remainder;
+            Remainder.Reserve(Drill.Boxes.Num());
+            for (const FBox& Box : Drill.Boxes)
+                Remainder.Add(Wall::FBoxPart{Box.GetCenter(),Box.GetExtent()});
+            return Remainder;
+        }
         if (Kind == EPart::Block) return Block::Boxes(Cells);
         if (!Cells.IsEmpty()) return Wall::Boxes(Cells);
         if (Kind != EPart::Stairs && Kind != EPart::StairDeck) return {{FVector::ZeroVector, Extent()}};

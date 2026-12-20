@@ -9,6 +9,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/GameStateBase.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHEquipment.h"
 #include "SceneView.h"
 #include "SceneViewExtension.h"
 
@@ -44,11 +45,14 @@ void UGHImpactRouter::Initialize(FSubsystemCollectionBase& Collection)
 {
     Super::Initialize(Collection);
     UGHActions::Impact.AddUObject(this,&UGHImpactRouter::Receive);
+    UGHEquipmentComponent::SurfaceHit.AddUObject(this,&UGHImpactRouter::HitSurface);
 }
 
 void UGHImpactRouter::Deinitialize()
 {
     UGHActions::Impact.RemoveAll(this);
+    UGHEquipmentComponent::SurfaceHit.RemoveAll(this);
+    ClearMarks();
     Camera.Reset();
     Sources.Reset();
     Cues.Reset();
@@ -67,7 +71,8 @@ TStatId UGHImpactRouter::GetStatId() const
 
 bool UGHImpactRouter::IsTickable() const
 {
-    return !Sources.IsEmpty() || !Pending.IsEmpty() || !Cues.IsEmpty() || !Blades.IsEmpty() || !Voices.IsEmpty();
+    return !Sources.IsEmpty() || !Pending.IsEmpty() || !Cues.IsEmpty() || !Blades.IsEmpty() ||
+        !Voices.IsEmpty() || !Marks.IsEmpty();
 }
 
 float UGHImpactRouter::Value(EGHParam Id) const
@@ -268,6 +273,7 @@ void UGHImpactRouter::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
     const double Now = GetWorld()->GetTimeSeconds();
+    if (!Marks.IsEmpty()) UpdateMarks(Now);
     for (int32 I = Pending.Num()-1; I>=0; --I)
     {
         auto& Wait = Pending[I];

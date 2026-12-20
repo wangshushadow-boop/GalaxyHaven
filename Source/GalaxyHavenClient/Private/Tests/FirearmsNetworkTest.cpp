@@ -142,14 +142,14 @@ namespace GH::FirearmTest
                 Step = EStep::Select;
                 break;
             case EStep::Select:
-                if (!SlateTests::UsePackItem(FName(*FString::Printf(TEXT("PackEntry%d"),int32(EEntry::Rifle)+Index))))
+                if (!SlateTests::EquipAndClosePack(FName(*FString::Printf(TEXT("PackEntry%d"),int32(EEntry::Rifle)+Index))))
                     return false;
                 if (Hands.HeldEntry()!=uint8(EEntry::Rifle)+Index) return Fail(TEXT("背包换枪失败"));
                 Step = EStep::Raise;
                 Wait = Now+.25;
                 break;
             case EStep::Raise:
-                if (!SlateTests::PlanetView()->IsMouseLook()) return Fail(TEXT("换枪后未恢复环视"));
+                if (!SlateTests::PlanetView()->IsMouseLook()) return Fail(TEXT("手动关包后未恢复环视"));
                 // 首枪直接左键，验证从未按下右键也能命中。
                 if (Index == 0)
                 {

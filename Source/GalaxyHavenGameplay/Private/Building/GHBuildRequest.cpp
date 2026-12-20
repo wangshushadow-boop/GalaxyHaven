@@ -496,7 +496,10 @@ void AGHPlanetCharacter::ServerBuild_Implementation(const FGHBuildRequest& Reque
     {
         LastProcessedBuild = Operation;
         Reply.Action = Request.Action;
-        if (BuildAuthority.IsBound()) Reply.Result = BuildAuthority.Execute(*this, Request, Reply.PieceId);
+        // 旧拆除请求仅供内部选取和管理工具使用，玩家不能绕开钻机整件删除。
+        if (Request.Action == EGHBuildAction::Dismantle || Request.Action == EGHBuildAction::Clear)
+            Reply.Result = GH::Building::EPlacement::Invalid;
+        else if (BuildAuthority.IsBound()) Reply.Result = BuildAuthority.Execute(*this, Request, Reply.PieceId);
         Reply.Revision = State ? State->GetBuildRevision() : 0;
         if (Reply.Result == GH::Building::EPlacement::Ready && Reply.Action == EGHBuildAction::Block &&
             GH::Building::Block::IsShot(GH::Building::Block::ETool(Request.BlockTool))) Equipment->StartUse(Request.Hit);

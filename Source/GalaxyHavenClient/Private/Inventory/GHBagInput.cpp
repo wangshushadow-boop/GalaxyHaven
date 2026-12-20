@@ -87,8 +87,8 @@ namespace GH::Pack
 
     FReply SFieldPack::Close()
     {
-        ResetDrag();
         if (View) return View->ToggleBag();
+        ResetDrag();
         return OnClose.IsBound() ? OnClose.Execute() : FReply::Handled();
     }
 
@@ -131,6 +131,14 @@ namespace GH::Pack
             if (Tiles[I]->GetCachedGeometry().IsUnderLocation(Point)) return I;
         }
         return INDEX_NONE;
+    }
+
+    int32 SFieldPack::BlankAt(FVector2D Point) const
+    {
+        if (bChest) return INDEX_NONE;
+        return Blanks.IndexOfByPredicate([Point](const TSharedPtr<SBorder>& Tile) {
+            return Tile && Tile->GetCachedGeometry().IsUnderLocation(Point);
+        });
     }
 
     void SFieldPack::ResetDrag()
@@ -192,6 +200,35 @@ namespace GH::Pack
             FReply::Handled().SetUserFocus(SharedThis(this)).CaptureMouse(SharedThis(this));
     }
 
+    bool SFieldPack::ValidSelection(EEntry Item, int32 Count) const
+    {
+        if (!Bag.IsValid() || !DragValid() || Count <= 0) return false;
+        if (Selected == INDEX_NONE)
+            return View && Tab == EPage::Building && CatalogTemplate(Item) && Memory->Item == Item;
+        if (!Layout().Slots.IsValidIndex(Selected)) return false;
+        const auto& Slot = Layout().Slots[Selected];
+        return Slot.Item() == Item && Slot.Count >= Count;
+    }
+
+    FReply SFieldPack::DoubleClick(int32 Index, EEntry Item, const FPointerEvent& Mouse)
+    {
+        if (Mouse.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Unhandled();
+        // Slate 将第二次按下派发为双击。拆分时仍按普通点击处理，不能触发使用。
+        if (bCarrying || Mouse.IsShiftDown() || Mouse.IsControlDown())
+            return Index != INDEX_NONE ? Begin(Index,Mouse) : FReply::Handled();
+        if (bMenu || Source != INDEX_NONE || Selected != Index || !ValidSelection(Item,1))
+            return FReply::Handled();
+        return UseSelected(Item);
+    }
+
+    FReply SFieldPack::UseSelected(EEntry Item)
+    {
+        HidePopup();
+        if (View && Item == Held()) return View->UseEntry(EEntry::Empty);
+        if (View && CatalogTemplate(Item)) return View->UseEntry(Item);
+        return Activate(Selected);
+    }
+
     bool SFieldPack::MovePointer(FVector2D Position)
     {
         Pointer = Position;
@@ -204,22 +241,67 @@ namespace GH::Pack
             (Pointer-Start).SizeSquared() > 64 && !Window->Contains(Position);
     }
 
-    FReply SFieldPack::Move(int32 From, int32 To, int32 Count, int32 Expected)
+    FReply SFieldPack::Move(int32 From, int32 To, int32 Count, int32 Expected, int32 Blank)
     {
-        if (To == INDEX_NONE) Message = INVTEXT("没有空位，请先整理背包");
-        else if (Bag.IsValid() && Layout().Version == Expected)
+        const auto Release = FReply::Handled().ReleaseMouseCapture();
+        if (!Bag.IsValid() || !Layout().Slots.IsValidIndex(From) || Layout().Version != Expected) return Release;
+        const auto& A = Layout().Slots[From];
+        if (Tab != EPage::All && !bChest && (Blank != INDEX_NONE || Layout().IsBagSlot(To)))
         {
-            const auto& A = Layout().Slots[From];
-            const auto& B = Layout().Slots[To];
-            if ((IsWearSlot(To) && WearSlot(A.Item()) != To) || (IsWearSlot(From) && B.Count))
-                Message = INVTEXT("请放到空格或对应装备位");
-            else if (Count < A.Count && B.Count && A.Type != B.Type)
-                Message = INVTEXT("请选择空格或同类材料");
-            else if ((IsWearSlot(From) || IsWearSlot(To)) && !FGHBagLayout(Layout()).Move(From,To,Count,Expected))
-                Message = INVTEXT("卸装后空间不足，请先腾出背包格");
-            else Bag->ServerMove(From,To,Count,Expected);
+            auto& Page = Memory->Pages[int32(Tab)];
+            if (Page.Version != Expected || (Blank != INDEX_NONE &&
+                (!Page.Positions.IsValidIndex(Blank) || Page.Positions[Blank].Index != INDEX_NONE))) return Release;
+
+            // 整堆在分类内自由换位，不交换其他页的物品。同种材料叠放仍需服务端合并。
+            if (!IsWearSlot(From) && Count == A.Count &&
+                (Blank != INDEX_NONE || (Layout().Slots[To].Count && Layout().Slots[To].Type != A.Type)))
+            {
+                if (Page.Relocate(From,To,Blank)) FillGrid();
+                return Release;
+            }
+            if (Blank != INDEX_NONE)
+            {
+                if (Category(A.Item()) != Tab)
+                {
+                    Message = INVTEXT("请在全部或装备页卸下装备");
+                    return Release;
+                }
+                // 拆堆或卸装会新增背包占用。只向服务端请求真实空位，绝不覆盖其他分类。
+                To = Layout().FreeSlot();
+            }
         }
-        return FReply::Handled().ReleaseMouseCapture();
+        if (!Layout().Slots.IsValidIndex(To))
+        {
+            Message = INVTEXT("背包已满，请先腾出一个实际空位");
+            return Release;
+        }
+        const auto& B = Layout().Slots[To];
+        if ((IsWearSlot(To) && WearSlot(A.Item()) != To) || (IsWearSlot(From) && B.Count))
+        {
+            Message = INVTEXT("请放到空格或对应装备位");
+            return Release;
+        }
+        if (Count < A.Count && B.Count && A.Type != B.Type)
+        {
+            Message = INVTEXT("请选择空格或同类材料");
+            return Release;
+        }
+        if (Blank != INDEX_NONE || IsWearSlot(From) || IsWearSlot(To))
+        {
+            auto Preview = Layout();
+            if (!Preview.Move(From,To,Count,Expected))
+            {
+                Message = INVTEXT("背包空间不足或目标位置不可用");
+                return Release;
+            }
+            if (Blank != INDEX_NONE)
+            {
+                // 只预留显示位置，收到带相同实例号的库存快照后才绘制新物品。
+                Memory->Pages[int32(Tab)].Positions[Blank] = {A.Item(),Preview.Slots[To].InstanceId,INDEX_NONE};
+            }
+        }
+        Bag->ServerMove(From,To,Count,Expected);
+        return Release;
     }
 
     FReply SFieldPack::Finish(FVector2D Position)
@@ -242,6 +324,8 @@ namespace GH::Pack
         }
         ResetDrag();
         if (To != INDEX_NONE && To != From) return Move(From,To,Count,Version);
+        if (const int32 Blank = BlankAt(Position); Blank != INDEX_NONE)
+            return Move(From,INDEX_NONE,Count,Version,Blank);
         if (View && Count == Layout().Slots[From].Count && (Suit->GetCachedGeometry().IsUnderLocation(Position) ||
             (IsHandItem(Item) && Hand->GetCachedGeometry().IsUnderLocation(Position))))
             return Activate(From);

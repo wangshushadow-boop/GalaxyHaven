@@ -15,20 +15,16 @@ int32 SGHPlanetView::TurnStep(GH::Building::EPart Kind) const
     return Kind==EPart::Foundation || Kind==EPart::Wall ? Preferences->Rotation(Kind==EPart::Wall,Step) : Step;
 }
 
-bool SGHPlanetView::ConfirmRemoval(const FGHBuildRequest& Request)
+// 背包直接接收指针事件，开包前的鼠标绑定不会再经由 Dispatch 收到松键。
+void SGHPlanetView::ReleasePointerBindings()
 {
-    if (!Preferences->On(GH::Options::EId::Confirm)) return true;
-    const auto Now=FPlatformTime::Seconds();
-    if (ConfirmTarget && ConfirmTarget->TargetId==Request.TargetId && ConfirmTarget->GroupId==Request.GroupId &&
-        ConfirmTarget->Revision==Request.Revision && Now<=ConfirmUntil)
+    for (auto It = PressedActions.CreateIterator(); It; ++It)
     {
-        ConfirmTarget.Reset();
-        return true;
+        const FKey Key = It.Value();
+        if (!It.Key().IsMouseButton() && !Key.IsMouseButton()) continue;
+        It.RemoveCurrent();
+        if (!Key.IsMouseButton() && !PressedActions.FindKey(Key)) KeyUp(Key);
     }
-    ConfirmTarget=Request;
-    ConfirmUntil=Now+2.5;
-    BrushHint=INVTEXT("再次点击确认拆除");
-    return false;
 }
 
 // 按下时记录逻辑键，先松组合键中的修饰键也能正确结束原来的动作。
@@ -37,6 +33,8 @@ FReply SGHPlanetView::Dispatch(FKey Physical,const FInputEvent& Event,bool bDown
     if (Menu->Active()) return FReply::Handled();
     const auto& Mods = Event.GetModifierKeys();
     FKey Key = Preferences->Resolve(Physical,Mods);
+    // 键盘映射的攻击或瞄准不能模拟背包点击。已按下的移动键仍按原映射松开。
+    if (bBagOpen && Key.IsMouseButton() && !PressedActions.Contains(Physical)) return FReply::Handled();
     // 注册了 Ctrl 组合键时，单击 Ctrl 在松手时翻滚。命中组合键则不再同时翻滚。
     // 未使用 Ctrl 组合键的玩家仍在按下时立即翻滚。
     if (Physical==EKeys::LeftControl || Physical==EKeys::RightControl)
@@ -81,8 +79,8 @@ FReply SGHPlanetView::Dispatch(FKey Physical,const FInputEvent& Event,bool bDown
         const FPointerEvent Pointer(0,Point,Point,Buttons,Key,0,Event.GetModifierKeys());
         return bDown ? PointerDown(Pointer) : PointerUp(Pointer);
     }
-    const FKeyEvent Input(Key,Event.GetModifierKeys(),Event.GetUserIndex(),Event.IsRepeat(),0,0);
-    return bDown ? KeyDown(Input) : KeyUp(Input);
+    if (!bDown) return KeyUp(Key);
+    return KeyDown(FKeyEvent(Key,Event.GetModifierKeys(),Event.GetUserIndex(),Event.IsRepeat(),0,0));
 }
 
 FReply SGHPlanetView::OnKeyDown(const FGeometry&,const FKeyEvent& Event)

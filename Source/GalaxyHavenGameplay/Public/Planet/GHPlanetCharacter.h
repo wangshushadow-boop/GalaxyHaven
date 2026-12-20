@@ -29,6 +29,8 @@ struct FGHTraversalState
     UPROPERTY() float Cooldown = 0.f;
     UPROPERTY() float BaseSpeed = 0.f;
     UPROPERTY() float Curve = 0.f;
+    // 后滚时记录起步方向相对于角色正面的夹角，正向翻滚和滑铲为零。
+    UPROPERTY() int16 BackRollDegrees = 0;
     float Phase(double ServerTime) const
     {
         return Action != EGHTraversal::None && Duration > 0.f ?
@@ -79,10 +81,12 @@ public:
     float RollCooldown() const;
     float GetTraversalDuration() const;
     EGHTraversal GetTraversal(float* Phase = nullptr) const;
+    bool GetBackRoll(float Phase, float& Yaw, float& Progress) const;
     GH::Planet::EBrushResult TraceBrush(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim, FHitResult& Hit) const;
     UFUNCTION(Server, Reliable)
     void ServerEditTerrain(uint8 Tool, FVector_NetQuantize10 Eye, FVector_NetQuantizeNormal Aim,
-        FVector_NetQuantize10 ExpectedHit, int32 InventoryRevision, uint8 RadiusSteps, int32 TuningRevision=0);
+        FVector_NetQuantize10 ExpectedHit, int32 InventoryRevision, uint8 RadiusSteps, int32 TuningRevision=0,
+        int32 TargetPiece=0, AActor* MovingTarget=nullptr, int32 BuildVersion=0);
 
     FText GetBrushFeedback() const;
     bool WasBrushRejected() const { return bRejected; }
@@ -217,6 +221,11 @@ private:
     void ClientBrushResult(bool bSuccess, const FText& Message);
 
     double NextEditTime = 0;
+    bool DrillObject(const FHitResult& Hit, int32 TargetPiece, AActor* MovingTarget, int32 BuildVersion,
+        const GH::Planet::FTerrainBrush& Brush, FText& Feedback);
+    bool DrillBlocks(const GH::Building::FPiece& Piece, FVector Point, double Radius);
+    GH::Building::EPlacement DamageBlocks(const GH::Building::FPiece& Preview, int32 Power,
+        GH::Building::FBlockPlan& Plan);
     double FeedbackUntil = 0;
     bool bRejected = false;
     FText BrushFeedback;

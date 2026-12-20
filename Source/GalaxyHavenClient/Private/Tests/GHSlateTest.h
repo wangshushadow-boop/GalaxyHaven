@@ -73,4 +73,13 @@ namespace GH::SlateTests
         else FSlateApplication::Get().ProcessKeyUpEvent(Event);
     }
 
+    // 需要在场景中操作的用例，换装后主动关包。
+    inline bool EquipAndClosePack(FName Tag)
+    {
+        if (!UsePackItem(Tag)) return false;
+        SendWalkKey(EKeys::Tab,true);
+        SendWalkKey(EKeys::Tab,false);
+        return true;
+    }
+
 }

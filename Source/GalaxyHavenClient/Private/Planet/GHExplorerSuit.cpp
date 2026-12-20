@@ -6,6 +6,7 @@
 #include "Animation/GHCombatPose.h"
 #include "Mount/GHMountComponent.h"
 #include "Planet/GHToolPose.h"
+#include "Planet/GHSwordContact.h"
 #include "Debug/GHDebug.h"
 #include "Mount/GHMountView.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -83,6 +84,7 @@ namespace GH::Planet
             GH::Animation::FCombatPose Combat;
             FWorkPose Work;
             FToolPose Tool;
+            FSwordContact SwordContact;
 
             float Raise = 0.f;
 
@@ -155,11 +157,12 @@ namespace GH::Planet
                 Input.Gesture = Hands.GetGesture(Input.GestureAge);
                 Input.GestureId = Hands.GestureId();
                 Input.GestureDuration = Hands.GestureDuration();
-                if (Input.Gesture != EGHWorkGesture::None && !Input.bUsing)
-                    Input.Target = Hands.GestureTarget();
-                if (Input.Gesture != EGHWorkGesture::None && !Input.bUsing)
+                const bool Gesture = Input.Gesture != EGHWorkGesture::None && !Input.bUsing;
+                if (Gesture) Input.Target = Hands.GestureTarget();
+                if (Gesture || Input.Item == EGHHeldItem::Sword)
                 {
-                    Input.Speed = Pawn->GetVelocity().Size();
+                    Input.Speed = Gesture ? Pawn->GetVelocity().Size() :
+                        FVector::VectorPlaneProject(Pawn->GetVelocity(),Body.GetUpVector()).Size();
                     Input.bLegs = !Pawn->bIsCrouched && Pawn->GetCharacterMovement()->IsMovingOnGround();
                 }
 
@@ -174,6 +177,7 @@ namespace GH::Planet
                     AdjustTravelPose(Body,Pose);
                 Work.Apply(Body,Pose,Input,Plan,Library,Trace);
                 if (Plan.Base == EBase::Roll && Trace.Clip.IsNone()) AdjustTravelPose(Body,Pose);
+                Tool.PrepareSword(Body,Pose,Input,Plan);
                 Combat.Apply(Body,Pose,Input,Plan,Library,Trace);
                 if (Input.Item == EGHHeldItem::Firearm)
                 {
@@ -185,6 +189,8 @@ namespace GH::Planet
                 if (!Trace.ReactionClip.IsNone() && !Library.Blend(Body,Pose,Trace.ReactionClip,
                     Trace.ReactionPhase,Trace.ReactionWeight,0.f,FQuat::Identity,EClipMode::Reaction))
                     Trace.ReactionClip = NAME_None;
+                // 受击和挥剑均已求值，剑光也要跟随最终修正后的刃口。
+                SwordContact.Apply(Body,Pose,Input,Plan);
                 if (Input.Item == EGHHeldItem::Sword) Tool.TraceBlade(Body,Pose,Input,Trace);
                 if (GH::Debug::Enabled() && Input.Item==EGHHeldItem::Empty && Input.Action.Frame.BeginMs>0 &&
                     (Input.Action.Frame.Motion==EGHMotion::Strike || Input.Action.Frame.Motion==EGHMotion::Heavy))

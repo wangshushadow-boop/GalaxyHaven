@@ -6,7 +6,9 @@
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/Controller.h"
 #include "Inventory/GHItemCatalog.h"
+#include "Journey/GHJourney.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHPlanetMovement.h"
@@ -84,6 +86,20 @@ FGHMeleeControl FGHMeleeRules::Control(uint8 Tier, uint8 Combo) const
 
 namespace GH::Melee
 {
+    FSwordCut SwordCut(bool Heavy, uint8 Combo)
+    {
+        // 对应两套原片的四段动作。横扫多留侧向空间，前劈多留纵向距离。
+        static constexpr FSwordCut LightCuts[] = {
+            {65,0.,0.}, {80,0.,10.}, {70,10.,5.}, {95,10.,15.}
+        };
+        static constexpr FSwordCut HeavyCuts[] = {
+            {75,10.,5.}, {90,5.,15.}, {80,10.,10.}, {105,20.,0.}
+        };
+        static_assert(UE_ARRAY_COUNT(LightCuts)==SwordSteps && UE_ARRAY_COUNT(HeavyCuts)==SwordSteps);
+        const int32 Index = FMath::Clamp(int32(Combo),1,int32(SwordSteps))-1;
+        return Heavy ? HeavyCuts[Index] : LightCuts[Index];
+    }
+
     FVector Facing(const AGHPlanetCharacter& Pawn, const FVector& Up)
     {
         if (!Up.IsNormalized()) return FVector::ZeroVector;
@@ -142,13 +158,24 @@ namespace GH::Melee
         Result.DistanceCm = float(Distance);
         Result.AngleDeg = float(FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(Cos, -1., 1.))));
         Result.Normal = (-Offset).GetSafeNormal(UE_SMALL_NUMBER, -Forward);
-        Result.Point = Target + Result.Normal * Radius;
+        // 贴身重叠时将接触点截到出手原点，避免把射线延伸到玩家背后。
+        Result.Point = Target + Result.Normal * (Shape.bSword ? FMath::Min(Radius,Offset.Size()) : Radius);
         // 斜坡上可能同时超距和超高。先提示玩家靠近，进入水平范围后再诊断高差。
         if (Distance > Shape.ReachCm + Radius) Result.Reason = EGHMissReason::Range;
         else if (FMath::Abs(H) > Shape.HeightToleranceCm) Result.Reason = EGHMissReason::Height;
-        else if (Cos + UE_DOUBLE_SMALL_NUMBER < FMath::Cos(FMath::DegreesToRadians(Shape.HalfAngleDeg)))
-            Result.Reason = EGHMissReason::Angle;
-        else Result.Reason = EGHMissReason::None;
+        else
+        {
+            double Angle = Shape.HalfAngleDeg;
+            if (Shape.bSword)
+            {
+                // 按兽体近缘到人物的距离逐渐放宽，贴身允许扫到两侧，不打正后方。
+                const double Gap = Distance-Radius;
+                const double Close = 1.-FMath::SmoothStep(50.,110.,Gap);
+                Angle = FMath::Lerp(Angle,100.,Close);
+            }
+            Result.Reason = Cos + UE_DOUBLE_SMALL_NUMBER < FMath::Cos(FMath::DegreesToRadians(Angle)) ?
+                EGHMissReason::Angle : EGHMissReason::None;
+        }
         return Result;
     }
 
@@ -164,9 +191,10 @@ namespace GH::Melee
         if (Result.Reason != EGHMissReason::None) return Result;
         FCollisionQueryParams Params(SCENE_QUERY_STAT(MeleeContact), true, &Pawn);
         Params.AddIgnoredActor(&Beast);
-        // CanReach 检查眼睛到兽中心的可见性，再检查出手原点到实际接触点。
+        // 剑击再从出手原点查到兽心，防止扩大贴身扇区后打穿薄墙。
+        const FVector End = Shape.bSword ? Beast.GetActorLocation() : Result.Point;
         if (!Beast.CanReach(Pawn) || Pawn.GetWorld()->LineTraceTestByChannel(
-            Center + Up * Shape.OriginHeightCm, Result.Point, ECC_Visibility, Params))
+            Center + Up * Shape.OriginHeightCm, End, ECC_Visibility, Params))
             Result.Reason = EGHMissReason::Blocked;
         return Result;
     }
@@ -184,16 +212,22 @@ bool UGHActions::TryStartMelee(AGHBeast* Beast, EGHMotion Move)
     if (!Frame.OriginPress || Frame.BeginMs <= 0 || Frame.BeginMs >= Frame.EndMs || Frame.EndMs > Frame.DurationMs ||
         !Frame.StrikeDirection.IsNormalized() || !Frame.StrikeUp.IsNormalized()) return false;
 
-    // 空挥同样发布出招、朝向和连段窗口，只给有目标的攻击安排接触检测。
-    if (Beast)
+    // 剑击即使起手时前方无人，也要给后续进入剑路的敌人保留整个接触窗。
+    if (Beast || Frame.bSword)
     {
         Active.Instance = Frame.Instance;
         Active.Life = LifeId;
-        Active.Encounter = Beast->Encounter();
+        Active.Encounter = Beast ? Beast->Encounter() : 0;
         Active.Target = Beast;
         const int64 Held = bExecutingQueued ? QueuedHeldMs : Frame.StartedMs - Authoritative.PressedMs;
         Active.Power = bHeavy ? Rules.Power(Held) : Rules.TapPower(Frame.Combo);
         Active.Shape = Rules.Melee.Shape;
+        if (Frame.bSword)
+        {
+            const auto Cut = GH::Melee::SwordCut(bHeavy,Frame.Combo);
+            Active.Shape.ReachCm += Cut.ExtraReachCm;
+            Active.Shape.HalfAngleDeg = FMath::Min(85.,Active.Shape.HalfAngleDeg+Cut.ExtraAngleDeg);
+        }
         Active.Control = Rules.Melee.Control(Frame.Tier, Frame.Combo);
     }
     Publish(Frame);
@@ -204,6 +238,12 @@ bool UGHActions::TryStartMelee(AGHBeast* Beast, EGHMotion Move)
 void UGHActions::CancelMelee(EGHMissReason Reason)
 {
     if (!Active.Instance) return;
+    if (Active.Shape.bSword && (!Active.Target.IsValid() || !Active.HitBeasts.IsEmpty()))
+    {
+        Active = {};
+        RefreshTickEnabled();
+        return;
+    }
     FGHImpactEvent Event;
     Event.Life = Active.Life;
     Event.Instance = Active.Instance;
@@ -231,8 +271,8 @@ void UGHActions::AdvanceMelee(int64 Time, bool bInterrupt)
     const auto& Frame = Authoritative;
     if (Active.Instance != Frame.Instance || LifeId != Active.Life || !Pawn.IsPlayerControlled() ||
         Pawn.Health() <= 0 || Pawn.Mount().IsMounted() || Pawn.GetTraversal() != EGHTraversal::None ||
-        !Active.Shape.Matches(Pawn) ||
-        !Beast || Beast->GetWorld() != GetWorld() || !Beast->Health() || Beast->Encounter() != Active.Encounter)
+        !Active.Shape.Matches(Pawn) || (!Active.Shape.bSword &&
+        (!Beast || Beast->GetWorld() != GetWorld() || !Beast->Health() || Beast->Encounter() != Active.Encounter)))
     {
         CancelMelee(EGHMissReason::Invalid);
         return;
@@ -248,31 +288,90 @@ void UGHActions::AdvanceMelee(int64 Time, bool bInterrupt)
         return;
     }
     Active.ProgressMs = End;
-    if (Result.count)
+    if (!Result.count)
     {
-        const auto Contact = GH::Melee::Query(Pawn, *Beast, Frame, Active.Shape);
-        if (Contact.Reason == EGHMissReason::None || End >= Frame.EndMs)
+        if (bInterrupt) CancelMelee(EGHMissReason::Interrupted);
+        return;
+    }
+
+    const int32 Instance = Active.Instance;
+    const auto ResolveContact = [&](AGHBeast& Target, const FGHMeleeContact& Contact)
+    {
+        auto Event = FGHImpactEvent::Contact(Pawn,Target,EGHImpactSource::Melee,Contact.Point,Contact.Normal);
+        Event.RuleRevision = Active.Shape.Revision;
+        Event.DistanceCm = Contact.DistanceCm;
+        Event.HeightCm = Contact.HeightCm;
+        Event.AngleDeg = Contact.AngleDeg;
+        Event.Reason = Contact.Reason;
+        const int32 Power = Active.Power;
+        const auto Control = Active.Control;
+        // 击败广播可重入 Clear。先登记本刀已命中的实体，提交过程中只使用本地快照。
+        if (Active.Shape.bSword && Contact.Reason == EGHMissReason::None)
+            Active.HitBeasts.Add(&Target);
+        else
         {
-            // 封存后再写生命，避免击败广播重入时重新处理本次切片或清空下一招。
-            const auto Strike = Active;
             Active = {};
             RefreshTickEnabled();
-            TGuardValue<bool> Committing(bCommittingMelee, true);
-            auto Event = FGHImpactEvent::Contact(Pawn, *Beast, EGHImpactSource::Melee, Contact.Point, Contact.Normal);
-            Event.RuleRevision = Strike.Shape.Revision;
-            Event.DistanceCm = Contact.DistanceCm;
-            Event.HeightCm = Contact.HeightCm;
-            Event.AngleDeg = Contact.AngleDeg;
-            Event.Reason = Contact.Reason;
-            if (Contact.Reason != EGHMissReason::None) Event.Outcome = EGHImpactOutcome::Miss;
-            else if (!Pawn.CommitMelee(*Beast, Strike.Power, Event, Strike.Control))
-            {
-                Event.Outcome = EGHImpactOutcome::Cancelled;
-                Event.Reason = EGHMissReason::Invalid;
-            }
-            PublishImpact(Event);
-            return;
         }
+        TGuardValue<bool> Committing(bCommittingMelee, true);
+        if (Contact.Reason != EGHMissReason::None) Event.Outcome = EGHImpactOutcome::Miss;
+        else if (!Pawn.CommitMelee(Target,Power,Event,Control))
+        {
+            Event.Outcome = EGHImpactOutcome::Cancelled;
+            Event.Reason = EGHMissReason::Invalid;
+        }
+        PublishImpact(Event);
+    };
+
+    if (!Active.Shape.bSword)
+    {
+        const auto Contact = GH::Melee::Query(Pawn,*Beast,Frame,Active.Shape);
+        if (Contact.Reason == EGHMissReason::None || End >= Frame.EndMs) ResolveContact(*Beast,Contact);
+        else if (bInterrupt) CancelMelee(EGHMissReason::Interrupted);
+        return;
     }
-    if (bInterrupt) CancelMelee(EGHMissReason::Interrupted);
+
+    // 兽没有服务端碰撞体。只在有效窗内遍历野怪，先按距离粗筛，再逐个验证剑路和遮挡。
+    const auto Sweep = [&](AGHBeast& Target, double Radius)
+    {
+        if (!Target.Health() || Active.HitBeasts.Contains(&Target)) return;
+        const auto& Shape = Active.Shape;
+        const double MaxHeight = FMath::Abs(Shape.OriginHeightCm)+Shape.HeightToleranceCm;
+        if (FVector::DistSquared(Pawn.GetActorLocation(),Target.GetActorLocation()) >
+            FMath::Square(Shape.ReachCm+Radius)+FMath::Square(MaxHeight)) return;
+        const auto Contact = GH::Melee::Query(Pawn,Target,Frame,Shape);
+        if (Contact.Reason == EGHMissReason::None) ResolveContact(Target,Contact);
+    };
+    for (auto* Wild : TActorRange<AGHWildBeast>(GetWorld()))
+    {
+        Sweep(*Wild,Active.Shape.WildRadiusCm);
+        if (Active.Instance != Instance) return;
+    }
+    // 训练兽只取当前玩家营地的对象，不接受客户端提交的额外受击名单。
+    const auto* Controller = Pawn.GetController();
+    const auto* Journal = Controller ? Controller->FindComponentByClass<UGHJourney>() : nullptr;
+    const auto* Camp = Journal ? Journal->State().Camp.Get() : nullptr;
+    auto* Training = IsValid(Camp) ? Camp->Beast.Get() : nullptr;
+    if (IsValid(Training)) Sweep(*Training,Active.Shape.TrainingRadiusCm);
+    if (Active.Instance != Instance) return;
+
+    if (End >= Frame.EndMs)
+    {
+        // 整刀都未命中时最多反馈一次，避免同时显示命中与距离不足。
+        if (Active.HitBeasts.IsEmpty())
+        {
+            if (auto* Miss = GH::Melee::SelectTarget(Pawn,Training))
+            {
+                const auto Contact = GH::Melee::Query(Pawn,*Miss,Frame,Active.Shape);
+                if (Contact.Reason != EGHMissReason::None)
+                {
+                    ResolveContact(*Miss,Contact);
+                    return;
+                }
+            }
+        }
+        Active = {};
+        RefreshTickEnabled();
+    }
+    else if (bInterrupt) CancelMelee(EGHMissReason::Interrupted);
 }

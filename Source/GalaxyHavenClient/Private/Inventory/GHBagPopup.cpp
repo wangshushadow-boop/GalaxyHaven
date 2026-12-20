@@ -57,7 +57,7 @@ namespace GH::Pack
             case EGHHeldItem::Bow: return INVTEXT("右键瞄准，按住左键蓄力，松开发射。步行时按 R 制箭。");
             default: break;
             }
-            if (PartFor(Item).IsSet()) return INVTEXT("右键选择预览放置，滚轮旋转，左键放置。也可以拖到场景中放置一次。");
+            if (PartFor(Item).IsSet()) return INVTEXT("双击进入放置预览，滚轮旋转，左键放置。也可以拖到场景中放置一次。");
             switch (Item)
             {
             case EEntry::Wood: return INVTEXT("用于搭建木结构、建造私人箱子，也可在锯木厂加工成木板。");
@@ -69,10 +69,9 @@ namespace GH::Pack
             case EEntry::Metal: return INVTEXT("制作勘探背包的原料，可在营地交易。");
             case EEntry::Brick: return INVTEXT("用于建造生产设施和加固墙体。");
             case EEntry::Fill: return INVTEXT("瞄准地形后按左键填土，修补地坑或整平地面。");
-            case EEntry::Tunnel: return INVTEXT("用于挖掘地形和开凿隧道，采集沿途矿物。");
+            case EEntry::Tunnel: return INVTEXT("自动挖掘地形、破碎落石或局部拆除建筑。长按左键连续作业，松开即停，Shift + 滚轮调整范围。");
             case EEntry::Gun: return INVTEXT("瞄准静态积木试射，检查积木的受损和破坏效果。");
             case EEntry::Chest: return INVTEXT("在身旁建造私人箱子，靠近后按 E 存取材料。");
-            case EEntry::Dismantle: return INVTEXT("选择后瞄准构件进行拆除。按 Y 敲击柱脚接头。");
             case EEntry::Cut: return INVTEXT("在现有墙体上选区开洞，留出门窗位置。");
             case EEntry::Patch: return INVTEXT("选中墙体缺口，修补损坏的墙格。");
             case EEntry::Grid: return INVTEXT("在墙面上选择要操作的格子。");
@@ -221,23 +220,33 @@ namespace GH::Pack
             SNew(STextBlock).Text(Detail::Description(Item)).WrapTextAt(256).LineHeightPercentage(1.18f)
                 .ColorAndOpacity(Light).Font(FCoreStyle::GetDefaultFontStyle("Regular",11))
         ];
+        FText Hint = INVTEXT("右键查看操作");
+        if (const TCHAR* Primary = PrimaryAction(Item,Index))
+            Hint = FText::Format(INVTEXT("双击{0}  ·  右键查看操作"),FText::FromString(Primary));
+        else if (!View && MaterialIndex(Item) == Inventory::ResourceCount)
+            Hint = INVTEXT("返回地表后使用");
         Rows->AddSlot().AutoHeight()
-        [
-            SNew(SBorder).BorderImage(Frame()).Padding(9,5)
-            [Text(!View && !bWorn && MaterialIndex(Item)==Inventory::ResourceCount && WearSlot(Item)==INDEX_NONE ?
-                INVTEXT("返回地表后使用") : INVTEXT("右键  ·  查看操作"),10,Cyan,true)]
-        ];
+        [SNew(SBorder).BorderImage(Frame()).Padding(9,5)[Text(Hint,10,Cyan,true)]];
         return SNew(SBox).Tag("BagItemInfo").WidthOverride(288)
             [SNew(SBorder).BorderImage(Detail::Surface(false)).Padding(15,13)[Rows]];
     }
 
+    const TCHAR* SFieldPack::PrimaryAction(EEntry Item, int32 Index) const
+    {
+        if (WearSlot(Item) != INDEX_NONE) return IsWearSlot(Index) ? TEXT("卸下") : TEXT("穿戴");
+        if (!View) return nullptr;
+        if (Item == Held()) return TEXT("收起");
+        if (IsHandItem(Item)) return TEXT("装备");
+        if (Item == EEntry::Chest) return Bag->HasChest() ? TEXT("打开箱子") : TEXT("建造箱子");
+        if (PartFor(Item).IsSet()) return TEXT("预览放置");
+        if (Item == EEntry::Soil) return TEXT("使用填土铲");
+        if (MaterialIndex(Item) != Inventory::ResourceCount) return Item <= EEntry::Copper ? TEXT("铺设积木") : nullptr;
+        return TEXT("使用");
+    }
+
     bool SFieldPack::ValidMenu() const
     {
-        if (!bMenu || !Bag.IsValid() || !DragValid()) return false;
-        if (Selected == INDEX_NONE) return Tab == EPage::Building && CatalogTemplate(MenuItem);
-        if (!Layout().Slots.IsValidIndex(Selected)) return false;
-        const auto& Slot = Layout().Slots[Selected];
-        return Slot.Item() == MenuItem && MenuAmount > 0 && MenuAmount <= Slot.Count;
+        return bMenu && ValidSelection(MenuItem,MenuAmount);
     }
 
     FReply SFieldPack::OpenMenu(EEntry Item, int32 Index, const FPointerEvent& Mouse)
@@ -255,12 +264,7 @@ namespace GH::Pack
 
     FReply SFieldPack::UseMenuItem()
     {
-        if (!ValidMenu()) return ClosePopup();
-        const EEntry Item = MenuItem;
-        HidePopup();
-        if (View && Item == Held()) return View->UseEntry(EEntry::Empty);
-        if (View && CatalogTemplate(Item)) return View->UseEntry(Item);
-        return Activate(Selected);
+        return ValidMenu() ? UseSelected(MenuItem) : ClosePopup();
     }
 
     FReply SFieldPack::SplitStack()
@@ -323,18 +327,7 @@ namespace GH::Pack
         }
         else
         {
-            const TCHAR* Primary = nullptr;
-            if (WearSlot(MenuItem) != INDEX_NONE) Primary = bWorn ? TEXT("卸下") : TEXT("穿戴");
-            else if (View)
-            {
-                if (bHeld) Primary = TEXT("收起");
-                else if (IsHandItem(MenuItem)) Primary = TEXT("装备");
-                else if (MenuItem == EEntry::Chest) Primary = Bag->HasChest() ? TEXT("打开箱子") : TEXT("建造箱子");
-                else if (PartFor(MenuItem).IsSet()) Primary = TEXT("预览放置");
-                else if (MenuItem == EEntry::Soil) Primary = TEXT("使用填土铲");
-                else if (bMaterial && MenuItem <= EEntry::Copper) Primary = TEXT("铺设积木");
-                else if (!bMaterial) Primary = TEXT("使用");
-            }
+            const TCHAR* Primary = PrimaryAction(MenuItem,Selected);
             if (Primary) Add("BagUse",Primary,Cyan,FOnClicked::CreateSP(this,&SFieldPack::UseMenuItem));
             if (View && View->Hotbar && !bChest && FHotbar::Accepts(MenuItem))
             {

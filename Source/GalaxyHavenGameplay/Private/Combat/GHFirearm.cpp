@@ -2,11 +2,14 @@
 #include "Combat/GHArrow.h"
 #include "Combat/GHBeast.h"
 #include "Combat/GHRangedWeapons.h"
+#include "Components/SceneComponent.h"
 #include "Debug/GHDebug.h"
 #include "GameFramework/Controller.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "TimerManager.h"
+
+UGHEquipmentComponent::FOnSurfaceHit UGHEquipmentComponent::SurfaceHit;
 
 namespace
 {
@@ -123,11 +126,34 @@ void UGHEquipmentComponent::ServerFirearm_Implementation(uint8 Entry, int32 Life
     const FVector Origin = BowOrigin();
     const FVector Ray = Direction.GetSafeNormal();
     double Distance;
+    FHitResult Surface;
     const auto& Gun = *GH::Pack::FindRanged(GH::Pack::EEntry(Entry));
     auto* Beast = GH::Archery::Trace(*Pawn,Origin,Ray,GH::Debug::Read(GetWorld(),Gun.RangeCm),
-        GH::Debug::Read(GetWorld(),Gun.RadiusCm),Distance);
+        GH::Debug::Read(GetWorld(),Gun.RadiusCm),Distance,&Surface);
     if (Beast) Beast->RangedHit(*Pawn,Origin + Ray*Distance,int32(GH::Debug::Read(GetWorld(),Gun.Damage)),
         GunShots,EGHImpactSource::Firearm,Ray,GH::Pack::EEntry(Entry)==GH::Pack::EEntry::LongPistol);
+    else if (Surface.IsValidBlockingHit() && !Cast<APawn>(Surface.GetActor()))
+    {
+        // 地形与静态建筑两端各自生成。运动刚体使用局部坐标，避免到包时弹孔留在空中。
+        auto* Body = Surface.GetActor();
+        if (Body && Body->GetIsReplicated() && Body->GetRootComponent() &&
+            Body->GetRootComponent()->GetMobility() == EComponentMobility::Movable)
+        {
+            const auto& Pose = Body->GetActorTransform();
+            MulticastSurfaceHit(Body,Pose.InverseTransformPosition(Surface.ImpactPoint),
+                Pose.InverseTransformVectorNoScale(Surface.ImpactNormal));
+        }
+        else MulticastSurfaceHit(nullptr,Surface.ImpactPoint,Surface.ImpactNormal);
+    }
+}
+
+void UGHEquipmentComponent::MulticastSurfaceHit_Implementation(AActor* Moving, FVector_NetQuantize10 Point,
+    FVector_NetQuantizeNormal Normal)
+{
+    if (GetNetMode()!=NM_Client) return;
+    const FTransform Pose = Moving ? Moving->GetActorTransform() : FTransform::Identity;
+    SurfaceHit.Broadcast(*CastChecked<AGHPlanetCharacter>(GetOwner()),Pose.TransformPosition(Point),
+        Pose.TransformVectorNoScale(Normal).GetSafeNormal());
 }
 
 void UGHEquipmentComponent::QueueAutoReload()

@@ -50,6 +50,8 @@ bool FGHSurveyBagTest::RunTest(const FString&)
     TestTrue(TEXT("初始不可操作扩展格"), Bag.Capacity() == Cells &&
         !Bag.Move(Find(EEntry::Soil),BagSlot(Cells),1,Bag.Version));
     if (!TestTrue(TEXT("拆分至满基础格"),Fill())) return false;
+    TestTrue(TEXT("满格只允许接收已有且未达上限的材料"),Stock.CanReceiveMaterial(Soil) &&
+        !Stock.CanReceiveMaterial(Plank) && !Stock.CanReceiveMaterial(ResourceCount));
     FAmounts Grant{};
     Grant[Plank] = 1;
     auto Before = Stock;

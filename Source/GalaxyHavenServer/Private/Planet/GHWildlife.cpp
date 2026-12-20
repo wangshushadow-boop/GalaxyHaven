@@ -27,12 +27,12 @@ namespace
     }
 
     // 沿当地径向投影。只认有碰撞的地表，不把屋顶、角色或坠落的岩块当作地面。
-    bool Ground(UWorld& World, const FVector& Up, double Start, double End, FVector& Point)
+    bool Ground(UWorld& World, const FVector& Up, double Start, double End, FVector& Point, double MinUp = .88)
     {
         FHitResult Hit;
         if (!World.LineTraceSingleByObjectType(Hit, HomeCenter + Up * Start, HomeCenter + Up * End,
             FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(WildGround), true)) ||
-            !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) || Hit.ImpactNormal.Dot(Up) < .88) return false;
+            !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) || Hit.ImpactNormal.Dot(Up) < MinUp) return false;
         Point = Hit.ImpactPoint + Up * Height;
         return true;
     }
@@ -314,14 +314,16 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
         return;
     }
 
-    // 预警和收招期间也要检查支撑，地面消失时中止本轮攻击。
+    // 脚下有向上的地表就能站定战斗。出生和迈步仍使用原来的坡度限制。
     const FVector Start = Beast.GetActorLocation();
     const double Floor = FVector::Distance(HomeCenter, Start) - Height;
     FVector Here;
     const FVector Up = (Start - HomeCenter).GetSafeNormal();
-    if (!Ground(*GetWorld(), Up, Floor + 30., Floor - 30., Here))
+    if (!Ground(*GetWorld(), Up, Floor + 30., Floor - 30., Here, UE_KINDA_SMALL_NUMBER))
     {
+        // 真正失去支撑时取消本轮扑咬，落地后再重新索敌和预警。
         if (Beast.Phase() != Phase::Return) Beast.SetPhase(Phase::Return);
+        Walker.LostSteps = 0;
         // 只沿当地重力向下找第一层地面。陡壁、坑底和无法行走的位置都不能触发换点。
         FHitResult Below;
         if (Floor > 0. && GetWorld()->LineTraceSingleByObjectType(Below, HomeCenter + Up * (Floor + 30.), HomeCenter,
@@ -343,6 +345,35 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
     Walker.FallSpeed = 0.;
     if (!Here.Equals(Start, .1)) Beast.SetActorLocation(Here);
     const double FromHome = FVector::Distance(Here, Walker.Home);
+    const double Leash = GH::Debug::Read(GetWorld(), EGHParam::WildLeash);
+    const double BiteRange = GH::Debug::Read(GetWorld(), EGHParam::WildBite);
+    const auto InTerritory = [&](const FVector& Point)
+    {
+        return FromHome <= Leash && FVector::DistSquared(Walker.Home, Point) <= Leash * Leash;
+    };
+    // 回巢与游荡共用感知。掉进深坑后即使超出领地，也能在原地自卫。
+    const auto FindVisible = [&](double Range)
+    {
+        AGHPlanetCharacter* Best = nullptr;
+        for (auto* Player : Players)
+        {
+            const FVector Point = Player->GetActorLocation();
+            const double Limit = InTerritory(Point) ? Range : FMath::Min(Range, BiteRange);
+            if (!Beast.HasSight(*Player, Limit)) continue;
+            Best = Player;
+            Range = FVector::Distance(Here, Point);
+        }
+        return Best;
+    };
+    if (Beast.Phase() == Phase::Roam || Beast.Phase() == Phase::Return)
+    {
+        if (auto* Best = FindVisible(GH::Debug::Read(GetWorld(), EGHParam::WildDetection)))
+        {
+            Walker.LostSteps = 0;
+            Beast.SetPhase(Phase::Chase, Best);
+            return;
+        }
+    }
     if (Beast.Phase() == Phase::Return)
     {
         if (FromHome < 160.)
@@ -356,16 +387,7 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
     }
     if (Beast.Phase() == Phase::Roam)
     {
-        AGHPlanetCharacter* Best = nullptr;
-        double Range = GH::Debug::Read(GetWorld(), EGHParam::WildDetection);
-        for (auto* Player : Players)
-        {
-            if (!Beast.HasSight(*Player, Range)) continue;
-            Best = Player;
-            Range = FVector::Distance(Here, Player->GetActorLocation());
-        }
-        if (Best) Beast.SetPhase(Phase::Chase, Best);
-        else if (FromHome > GH::Debug::Read(GetWorld(), EGHParam::WildPatrol)) Beast.SetPhase(Phase::Return);
+        if (FromHome > GH::Debug::Read(GetWorld(), EGHParam::WildPatrol)) Beast.SetPhase(Phase::Return);
         else
         {
             // 回巢后只在游荡时每秒恢复上限的 5%，追击和回程花掉的时间不补算。
@@ -382,14 +404,16 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
     }
 
     auto* Target = Beast.Target();
-    const double Leash = GH::Debug::Read(GetWorld(), EGHParam::WildLeash);
     const bool Provoked = Now < Beast.ProvokedUntil;
     double LoseRange = GH::Debug::Read(GetWorld(), EGHParam::WildLose);
     if (Provoked) LoseRange = FMath::Max(LoseRange, GH::Debug::Read(GetWorld(), EGHParam::WildProvokedRange));
-    if (!IsValid(Target) || !Target->IsPlayerControlled() || Target->Health() <= 0 ||
-        Target->Actions().Life() != Beast.FocusLife || FromHome > Leash ||
-        FVector::Distance(Here, Target->GetActorLocation()) > LoseRange ||
-        (!Provoked && FVector::Distance(Walker.Home, Target->GetActorLocation()) > Leash))
+    const bool ValidTarget = IsValid(Target) && Target->IsPlayerControlled() && Target->Health() > 0 &&
+        Target->Actions().Life() == Beast.FocusLife;
+    const bool LocalTarget = ValidTarget && InTerritory(Target->GetActorLocation());
+    const bool CanPursue = LocalTarget || (Provoked && FromHome <= Leash);
+    // 领地外只允许近身自卫。已启动的预警和收招照常结束，避免跨过边界就重置攻击间隔。
+    const double KeepRange = !CanPursue && Beast.Phase() == Phase::Chase ? FMath::Min(LoseRange, BiteRange) : LoseRange;
+    if (!ValidTarget || FVector::DistSquared(Here, Target->GetActorLocation()) > KeepRange * KeepRange)
     {
         Walker.LostSteps = 0;
         Beast.SetPhase(Phase::Return);
@@ -421,7 +445,7 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
         if (Age >= Beast.PhaseDuration) Beast.SetPhase(Phase::Chase, Target);
         return;
     }
-    if (bVisible && ToPlayer.SizeSquared() <= FMath::Square(GH::Debug::Read(GetWorld(), EGHParam::WildBite)))
+    if (bVisible && ToPlayer.SizeSquared() <= FMath::Square(BiteRange))
     {
         Walker.LostSteps = 0;
         Beast.SetActorRotation(FRotationMatrix::MakeFromZX(Beast.GetActorUpVector(), ToPlayer).ToQuat());
@@ -430,14 +454,26 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
     }
     // 中箭后短暂失去视线时只向最后一次已知位置靠近，持续遮挡仍按原时限脱战。
     if (bVisible) Beast.LastKnown = Target->GetActorLocation();
-    const bool Advanced = (bVisible || Provoked) &&
+    const bool Advanced = CanPursue && (bVisible || Provoked) &&
         Approach(Walker, Beast.LastKnown, GH::Debug::Read(GetWorld(), EGHParam::WildChase) * StepSeconds);
 #if WITH_DEV_AUTOMATION_TESTS
     if (bArcheryTest)
         UE_LOG(LogTemp, Display, TEXT("WildArchery chase hp=%d range=%.1f home=%.1f sight=%d advance=%d lost=%d"),
             Beast.Health(), ToPlayer.Size(), FromHome, bVisible, Advanced, Walker.LostSteps);
 #endif
-    if (bVisible && Advanced)
+    // 受阻不等于丢失目标。转向可见玩家，近身的其他玩家也能触发下一轮预警。
+    if (!Advanced && Players.Num() > 1)
+    {
+        if (auto* Near = FindVisible(BiteRange))
+        {
+            Walker.LostSteps = 0;
+            Beast.SetPhase(Phase::Chase, Near);
+            return;
+        }
+    }
+    if (!Advanced && bVisible)
+        Beast.SetActorRotation(FRotationMatrix::MakeFromZX(Beast.GetActorUpVector(), ToPlayer).ToQuat());
+    if (bVisible && (Advanced || LocalTarget))
         Walker.LostSteps = 0;
     else if (++Walker.LostSteps >= 15)
     {

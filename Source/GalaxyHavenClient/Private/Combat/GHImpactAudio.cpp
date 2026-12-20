@@ -73,6 +73,22 @@ void UGHImpactRouter::Sound(EAudio Kind, FVector Point, int32 Grade, bool bOwner
                 const float Body = FMath::Sin(UE_PI*Time/Seconds);
                 Wave = Body*Body*(Low*1.5f+.18f*FMath::Sin(Phase*(95.f+740.f*Time)));
             }
+            else if (Cue==EAudio::Metal)
+            {
+                Wave = .56f*(Air-Low)*FMath::Exp(-92.f*Time) +
+                    (.33f*FMath::Sin(2710.f*Phase)+.24f*FMath::Sin(4183.f*Phase))*FMath::Exp(-23.f*Time);
+            }
+            else if (Cue==EAudio::Wood)
+            {
+                Wave = (.52f*FMath::Sin(394.f*Phase)+.28f*FMath::Sin(928.f*Phase))*FMath::Exp(-44.f*Time)
+                    + .6f*Air*FMath::Exp(-135.f*Time);
+            }
+            else if (Cue==EAudio::Rock || Cue==EAudio::Soil)
+            {
+                const bool Hard = Cue==EAudio::Rock;
+                Wave = (.28f*FMath::Sin(Phase*(Hard ? 235.f : 96.f)) + Low)*FMath::Exp(-32.f*Time);
+                if (Hard) Wave += .63f*Air*(.65f+.35f*FMath::Cos(Phase*76.f))*FMath::Exp(-41.f*Time);
+            }
             else
             {
                 Wave = .7f*FMath::Exp(-24.f*Time)*FMath::Sin(Phase*(125.f-240.f*Time))
@@ -95,7 +111,8 @@ void UGHImpactRouter::Sound(EAudio Kind, FVector Point, int32 Grade, bool bOwner
         return Data;
     };
     static const TArray<int16> Bank[]{Render(EAudio::Swing),Render(EAudio::Slash),Render(EAudio::Punch),
-        Render(EAudio::Slice),Render(EAudio::Block),Render(EAudio::Break),Render(EAudio::Ranged)};
+        Render(EAudio::Slice),Render(EAudio::Block),Render(EAudio::Break),Render(EAudio::Ranged),
+        Render(EAudio::Rock),Render(EAudio::Soil),Render(EAudio::Metal),Render(EAudio::Wood)};
     if (!bOwner && !Falloff)
     {
         Falloff = NewObject<USoundAttenuation>(this);

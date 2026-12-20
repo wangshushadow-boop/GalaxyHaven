@@ -25,7 +25,7 @@ namespace GH::SlateTests
             EEntry(140), EEntry::Rifle, EEntry::Pistol, EEntry::LongPistol,
             EEntry::Foundation, EEntry::Wall, EEntry::Post, EEntry::Beam, EEntry::Roof,
             EEntry::Deck, EEntry::StairDeck, EEntry::Stairs, EEntry::Fence, EEntry::Decor,
-            EEntry::Dismantle, EEntry::Cut, EEntry::Patch, EEntry::Grid, EEntry::Blast, EEntry::Winch, EEntry::Block
+            EEntry::Cut, EEntry::Patch, EEntry::Grid, EEntry::Blast, EEntry::Winch, EEntry::Block
         };
         FHotbar Bar;
         Bar.Initialize({});
@@ -200,7 +200,7 @@ bool FGHHotbarTest::RunTest(const FString&)
         case 0:
             if (GH::Debug::Enabled()) World->GetSubsystem<UGHDebugTuning>()->SetBaseline(EGHParam::HudScale,1.25);
             CheckBindings(*this,Stock.Layout);
-            if (!TestTrue(TEXT("初始第八格为拆除"),Stock.bFreeTerrain && Bar->At(7) == EEntry::Dismantle)) return true;
+            if (!TestTrue(TEXT("初始第八格为开洞"),Stock.bFreeTerrain && Bar->At(7) == EEntry::Cut)) return true;
             if (View->IsMouseLook()) Key(EKeys::P);
             Key(EKeys::Tab);
             break;
@@ -256,11 +256,11 @@ bool FGHHotbarTest::RunTest(const FString&)
             Click(Center("Hotbar4"),Left);
             if (!TestTrue(TEXT("鼠标切墙"),View->ActiveEntry() == EEntry::Wall)) return true;
             Click(Target,Left);
-            if (!TestTrue(TEXT("鼠标切拆除"),View->ActiveEntry() == EEntry::Dismantle)) return true;
+            if (!TestTrue(TEXT("鼠标切开洞"),View->ActiveEntry() == EEntry::Cut)) return true;
             Key(EKeys::Three);
             Key(EKeys::Eight);
             Click(Ground,EKeys::RightMouseButton);
-            if (!TestTrue(TEXT("数字键切拆除后右键仍为拆除"),View->ActiveEntry() == EEntry::Dismantle)) return true;
+            if (!TestTrue(TEXT("数字键切开洞后右键仍为开洞"),View->ActiveEntry() == EEntry::Cut)) return true;
             Key(EKeys::Seven);
             Key(EKeys::Tab);
         }
@@ -268,13 +268,14 @@ bool FGHHotbarTest::RunTest(const FString&)
         case 4:
             if (!View->PressedEntry)
             {
-                if (!TestTrue(TEXT("重新开包仍在建造分类"), !Center("Deck").IsZero() &&
-                    !FindWidget(View.ToSharedRef(),"PackSword"))) return true;
-                if (!Down("Dismantle") || !Up(Center("Hotbar9")) ||
-                    !TestTrue(TEXT("拆除工具拖入数字格"),Bar->At(7) == EEntry::Empty && Bar->At(8) == EEntry::Dismantle) ||
-                    !Down("Dismantle") || !Up(Target) || !TestTrue(TEXT("拆除移回第八格"),Bar->At(7) == EEntry::Dismantle))
+                const auto Sword = FindWidget(View.ToSharedRef(),"PackSword");
+                if (!TestTrue(TEXT("重新开包仍在建造分类且隐藏武器、工具和原料"), !Center("Deck").IsZero() &&
+                    !Sword && Center("PackTunnel").IsZero() && Center("PackResource0").IsZero())) return true;
+                if (!Down("CutWall") || !Up(Center("Hotbar9")) ||
+                    !TestTrue(TEXT("开洞工具拖入数字格"),Bar->At(7) == EEntry::Empty && Bar->At(8) == EEntry::Cut) ||
+                    !Down("CutWall") || !Up(Target) || !TestTrue(TEXT("开洞移回第八格"),Bar->At(7) == EEntry::Cut))
                     return true;
-                UE_LOG(LogTemp,Display,TEXT("Hotbar mouse switch, sticky selection and dismantle binding OK"));
+                UE_LOG(LogTemp,Display,TEXT("Hotbar mouse switch, sticky selection and wall opening binding OK"));
                 if (!Down(bFirst ? "Beam" : "Roof")) return true;
                 Move(Ground);
                 Run->Next = Now + .18;

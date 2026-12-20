@@ -30,7 +30,6 @@
 #include "Debug/Inspect/GHDebugPlacement.h"
 #include "EngineUtils.h"
 #include "Engine/GameViewportClient.h"
-#include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
@@ -41,6 +40,7 @@
 #include "Misc/ScopeExit.h"
 #include "Rendering/DrawElements.h"
 #include "Widgets/SViewport.h"
+#include "Widgets/SWindow.h"
 
 #define LOCTEXT_NAMESPACE "GHPlanet"
 
@@ -82,6 +82,10 @@ void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Control
 {
     Player = Controller;
     Preferences = Controller->GetLocalPlayer()->GetSubsystem<UGHPlayerSettings>();
+    // 切出游戏窗口时 Slate 可能保留控件焦点，切回后不能沿用未收到松键的输入。
+    if (const auto* Viewport = Controller->GetWorld()->GetGameViewport())
+        if (auto Window = Viewport->GetWindow())
+            Window->GetOnWindowDeactivatedEvent().AddSP(this, &SGHPlanetView::ClearWalkInput);
     if (auto* Store = Controller->GetWorld()->GetSubsystem<UGHDebugTuning>())
     {
         BindBuildInput(*Store, EGHParam::BuildRepeat, BuildRepeatSeconds);
@@ -201,16 +205,19 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
     {
         Suit.UpdateShadow(*Walker.Get());
         using GH::Pack::EEntry;
-        const bool bDragMaterial = bPulling && PressedEntry && *PressedEntry != EEntry::Soil &&
+        const bool bDragMaterial = PressedEntry && *PressedEntry != EEntry::Soil &&
             GH::Pack::Draggable(*PressedEntry);
         const bool bPlaceMode = ActionMode == EGHBuildAction::Place ||
             (ActionMode == EGHBuildAction::Block && BlockTool <= GH::Building::Block::ETool::Fill);
-        Walker->Hands().PreviewCarry(bWalking && !bCampOpen && (bBagOpen ? bDragMaterial : bBuilding && bPlaceMode));
+        Walker->Hands().PreviewCarry(bWalking && !bCampOpen && (bPulling ? bDragMaterial : bBuilding && bPlaceMode));
         if (bWalking)
         {
             // 拖动施工期间固定透视投影，两条射线共用按下时的视点。
-            const bool bHoldingBrush = bPressed && !bBuilding && !bDragging && BrushHit.IsSet();
-            if (!StrokeStart && (!bBagOpen || bPulling) && !bHoldingBrush) FollowCharacter(DeltaSeconds);
+            if (bDrillHeld && (!HasMouseCapture() || !HasKeyboardFocus() || bBuilding ||
+                Walker->HeldItem() != EGHHeldItem::Drill || Walker->GetTraversal() != EGHTraversal::None))
+                bDrillHeld = false;
+            const bool bHoldingBrush = bPressed && !bDrillHeld && !bBuilding && !bDragging && BrushHit.IsSet();
+            if (!StrokeStart && !bHoldingBrush) FollowCharacter(DeltaSeconds);
             // 相机更新后只采样一次，瞄准同步、准星和目标标签共享结果。按下和松开仍即时采样。
             if (GH::Planet::IsRanged(Walker->HeldItem()) && ((IsMouseLook() && !bBuilding) || HasFreeAimPoint()))
             {
@@ -267,31 +274,27 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
                 NextPickupScan = FPlatformTime::Seconds() + .2;
                 if (auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>()) NearbyItem = Bag->NearestItem();
             }
+            // 背包只接管指针。移动与相机继续更新，场景操作仅允许主动拖出的物品预览。
+            const bool bTraversing = Walker->GetTraversal() != EGHTraversal::None;
             if (bBagOpen)
             {
                 if (bPulling) AimEntry(LastPoint);
-                return;
             }
-            if (Walker->GetTraversal() != EGHTraversal::None)
-            {
-                SetAim(false);
-                HeldPlacement = 0;
-                ClearBuildPreview();
-                ClearBrush();
-                return;
-            }
-            if (!BlueprintActive() && Walker->Actions().Allows(EGHMotion::Tool))
+            else if (!bTraversing && !BlueprintActive() && Walker->Actions().Allows(EGHMotion::Tool))
             {
                 if (!bHoldingBrush && (HasKeyboardFocus() || !HasTerrainTool())) AimBrush(AimPoint(), false);
+                if (bDrillHeld && FPlatformTime::Seconds() >= NextDrill) SubmitBrush();
                 if (HeldPlacement) ContinuePlacement();
             }
             else
             {
+                if (bTraversing) SetAim(false);
                 HeldPlacement = 0;
                 StrokeStart.Reset();
                 ClearBuildPreview();
                 ClearBrush();
             }
+            if (bTraversing) return;
             const auto Held = [this](FKey Key, FKey Arrow) { return HeldKeys.Contains(Key) || HeldKeys.Contains(Arrow); };
             const double Forward = (bRunLocked || Held(EKeys::W,EKeys::Up)) - Held(EKeys::S,EKeys::Down);
             const double Right = Held(EKeys::D,EKeys::Right) - Held(EKeys::A,EKeys::Left);
@@ -388,7 +391,7 @@ void SGHPlanetView::UpdateCamera()
 
 bool SGHPlanetView::HasTerrainTool() const
 {
-    return bWalking && !bBuilding && Walker.IsValid() && GH::Planet::TerrainTool(Walker->HeldItem(),DrillMode).IsSet();
+    return bWalking && !bBuilding && Walker.IsValid() && GH::Planet::TerrainTool(Walker->HeldItem()).IsSet();
 }
 
 FVector2D SGHPlanetView::AimPoint() const
@@ -403,7 +406,7 @@ FVector2D SGHPlanetView::AimPoint() const
 
 bool SGHPlanetView::HasAimWeapon() const
 {
-    if (!Walker.IsValid() || bBuilding || bBagOpen || bCampOpen || BlueprintActive()) return false;
+    if (!Walker.IsValid() || bBuilding || bCampOpen || BlueprintActive()) return false;
     // 只有明确支持过肩瞄准的武器才启用变焦、瞄准灵敏度和射击准星。
     const auto Item = Walker->HeldItem();
     return GH::Planet::IsRanged(Item) || Item == EGHHeldItem::BlockGun;
@@ -420,7 +423,7 @@ bool SGHPlanetView::IsWorldPoint(FVector2D Position) const
 
 bool SGHPlanetView::HasFreeAimPoint() const
 {
-    return HasAimWeapon() && !Menu->Active() && !IsMouseLook() && (IsHovered() || HasMouseCapture()) &&
+    return !bBagOpen && HasAimWeapon() && !Menu->Active() && !IsMouseLook() && (IsHovered() || HasMouseCapture()) &&
         IsWorldPoint(LastPoint);
 }
 
@@ -437,7 +440,7 @@ void SGHPlanetView::SetAim(bool bEnable)
     if (Walker.IsValid())
     {
         // 防御和锁定仍可面向目标侧移，镜头不进入瞄准状态。
-        Walker->SetAiming(bAiming || GuardLife || LockedTarget.IsValid());
+        Walker->SetAiming(bAiming || bGuardConfirmed || LockedTarget.IsValid());
         if (!bAiming)
         {
             Walker->Hands().PreviewBow(FVector::ZeroVector, 0.f);
@@ -446,9 +449,20 @@ void SGHPlanetView::SetAim(bool bEnable)
     }
 }
 
+void SGHPlanetView::ResetPointerInput()
+{
+    bDrillHeld = false;
+    SetSwordGuard(false);
+    bToolOrbit = false;
+    SetAim(false);
+    bDragging = bPressed = false;
+    HeldPlacement = 0;
+    StrokeStart.Reset();
+    ClearBuildPreview();
+}
+
 FReply SGHPlanetView::MouseLook(bool bEnable)
 {
-    SetSwordGuard(false);
     if (!bEnable || bBuilding || (bBowHeld && bPressed))
     {
         if (LockedEncounter) SetCombatTarget(nullptr);
@@ -457,14 +471,15 @@ FReply SGHPlanetView::MouseLook(bool bEnable)
     }
     const bool bUnlock = !bEnable && !bBagOpen && (IsMouseLook() || bToolOrbit);
     if (bUnlock) LastPoint = AimPoint();
-    bToolOrbit = false;
-    SetAim(false);
-    bDragging = bPressed = false;
-    HeldPlacement = 0;
-    StrokeStart.Reset();
-    ClearBuildPreview();
-    auto Reply = FReply::Handled().SetUserFocus(SharedThis(this));
+    ResetPointerInput();
+    auto Reply = SetViewCapture(bEnable);
     if (bUnlock && !FApp::IsUnattended()) Reply.SetMousePos(LastPoint.IntPoint());
+    return Reply;
+}
+
+FReply SGHPlanetView::SetViewCapture(bool bEnable)
+{
+    auto Reply = FReply::Handled().SetUserFocus(SharedThis(this));
     if (!bEnable) return Reply.ReleaseMouseCapture().ReleaseMouseLock();
     // 后台自动化仅在 Slate 内捕获，避免锁定开发者的系统光标。
     if (FApp::IsUnattended()) return Reply.CaptureMouse(SharedThis(this));
@@ -481,7 +496,6 @@ FReply SGHPlanetView::ToggleCamp()
         if (!IsValid(Journey->State().Camp)) Journey->Send(EGHAction::Open);
         bResumeLook = IsMouseLook();
         ClearWalkInput();
-        ClearBrush();
     }
     bCampOpen = !bCampOpen;
     return MouseLook(!bCampOpen && bResumeLook);
@@ -509,14 +523,18 @@ FReply SGHPlanetView::ToggleBag(GH::Pack::EPage Page)
     if (!bBagOpen)
     {
         bResumeLook = IsMouseLook();
-        if (auto Pack = PackWidget.Pin()) Pack->Open(Page);
-        ClearWalkInput();
+        ReleasePointerBindings();
+        // 只取消尚未松手的操作，已松键的攻击由原动作流程结算。
+        if (bMeleeHeld) CancelMelee();
+        if (bBowHeld) CancelBowInput();
+        ResetPointerInput();
         ClearBrush();
+        if (auto Pack = PackWidget.Pin()) Pack->Open(Page);
     }
     else if (auto Pack = PackWidget.Pin()) Pack->ResetDrag();
     BagNotice = FText::GetEmpty();
     bBagOpen = !bBagOpen;
-    return MouseLook(!bBagOpen && bResumeLook);
+    return SetViewCapture(!bBagOpen && bResumeLook);
 }
 
 FReply SGHPlanetView::LeaveHome()
@@ -550,7 +568,7 @@ void SGHPlanetView::ReleaseArrow(FVector Direction)
         // 已松手的点射仍要完成本次起拉，不能套用到换装后新开的弓上。
         Hands.AimBow(Direction);
         if (!Hands.DrawingBow()) return;
-        QueuedBow = FQueuedBow{Walker->Actions().Life(),Walker->Mount().SeatRevision(),IsMouseLook(),
+        QueuedBow = FQueuedBow{Walker->Actions().Life(),Walker->Mount().SeatRevision(),UsesLookCamera(),
             Direction,Hands.BowRequest()};
         return;
     }
@@ -563,7 +581,7 @@ void SGHPlanetView::UpdateQueuedBow()
     // 只保留下一箭。切换装备、上下车、翻滚或失焦后不能补射。
     if (!HasAimWeapon() || Walker->HeldItem() != EGHHeldItem::Bow || Walker->Health() <= 0 ||
         Walker->GetTraversal() != EGHTraversal::None || Walker->Actions().Life() != QueuedBow->Life ||
-        Walker->Mount().SeatRevision() != QueuedBow->Seat || IsMouseLook() != QueuedBow->bLook)
+        Walker->Mount().SeatRevision() != QueuedBow->Seat || UsesLookCamera() != QueuedBow->bLook)
         return CancelBowInput();
     auto& Hands = Walker->Hands();
     if (QueuedBow->Request)
@@ -605,7 +623,7 @@ void SGHPlanetView::NotifyMelee(const FText& Notice)
 
 void SGHPlanetView::UpdateMelee()
 {
-    if (!Walker.IsValid() || !Player.IsValid() || !IsMouseLook() || bBuilding ||
+    if (!Walker.IsValid() || !Player.IsValid() || !UsesLookCamera() || bBuilding ||
         !GH::Planet::CanMelee(Walker->HeldItem()) ||
         !Walker->IsLocallyControlled() || Walker->Health() <= 0)
     {
@@ -642,9 +660,15 @@ void SGHPlanetView::UpdateMelee()
 FReply SGHPlanetView::OnMouseButtonDoubleClick(const FGeometry& Geo, const FPointerEvent& Mouse)
 {
     if (BlueprintActive()) return FReply::Handled();
-    if (bBuilding || (CanAttackWithPointer() &&
-        Preferences->Resolve(Mouse.GetEffectingButton(),Mouse.GetModifierKeys()) == EKeys::LeftMouseButton))
+    if (bBuilding || (HasTerrainTool() && Walker->HeldItem() == EGHHeldItem::Drill))
         return OnMouseButtonDown(Geo, Mouse);
+    if (CanAttackWithPointer())
+    {
+        // 收招前松开又迅速按住右键时，Slate 可能将第二次按下派发为双击。
+        const auto Key = Preferences->Resolve(Mouse.GetEffectingButton(),Mouse.GetModifierKeys());
+        if (Key == EKeys::LeftMouseButton || (Key == EKeys::RightMouseButton && Walker->HeldItem() == EGHHeldItem::Sword))
+            return OnMouseButtonDown(Geo, Mouse);
+    }
     return SCompoundWidget::OnMouseButtonDoubleClick(Geo, Mouse);
 }
 
@@ -701,10 +725,15 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
         bMeleeHeld = true;
         MeleeNoticeUntil = 0.;
         auto* Journal = Player->FindComponentByClass<UGHJourney>();
-        if (Journal)
+        if (Journal && Walker->HeldItem() == EGHHeldItem::Sword)
+        {
+            // 锁定只控制出刀朝向。剑击由专服在挥剑时找目标，按下和松开之间不绑定某一只兽。
+            MeleeId = Journal->Send(EGHAction::Charge, 0, nullptr);
+        }
+        else if (Journal)
         {
             const auto* Camp = Journal->State().Camp.Get();
-            // 锁定距离大于可攻击距离。够不到时照常空挥，不改打旁边的兽。
+            // 空手沿用单目标。锁定距离大于可攻击距离，够不到时照常空挥。
             AGHBeast* Target = LockedTarget.Get();
             if (!LockedEncounter)
                 Target = GH::Melee::SelectTarget(*Walker.Get(), IsValid(Camp) ? Camp->Beast.Get() : nullptr);
@@ -718,7 +747,8 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
         Mouse.GetEffectingButton() == EKeys::LeftMouseButton) return FReply::Handled();
     if (bWalking && Mouse.GetEffectingButton() == EKeys::RightMouseButton)
     {
-        // 右键只中断当前笔划或临时转镜。退出建造由显式换装处理。
+        // 钻机作业只由左键控制，右键不打断连续作业。
+        if (bDrillHeld) return FReply::Handled();
         if (bBuilding && StrokeStart) return MouseLook(IsMouseLook());
         if (StrokeStart || bPressed || ((bBuilding || bBlueprintOrbit) && IsMouseLook())) return FReply::Handled();
         if ((bBuilding || bBlueprintOrbit || HasTerrainTool()) && !IsMouseLook())
@@ -739,6 +769,21 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
     }
     if (bToolOrbit) return FReply::Handled();
     if (Mouse.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Unhandled();
+    if (HasTerrainTool() && Walker->HeldItem() == EGHHeldItem::Drill)
+    {
+        const bool bLook = IsMouseLook();
+        if (!bLook)
+        {
+            PressPoint = LastPoint = Mouse.GetScreenSpacePosition();
+            bPressed = true;
+            bDragging = false;
+        }
+        bDrillHeld = true;
+        AimBrush(AimPoint(),false);
+        SubmitBrush();
+        if (bLook) return FReply::Handled();
+        return FReply::Handled().SetUserFocus(SharedThis(this)).CaptureMouse(SharedThis(this));
+    }
     if (bWalking && ((IsWallTool() && !IsOpening()) || IsBlockDrag()))
     {
         const bool bLook = IsMouseLook();
@@ -775,6 +820,13 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
 
 FReply SGHPlanetView::PointerUp(const FPointerEvent& Mouse)
 {
+    if (bDrillHeld && Mouse.GetEffectingButton() == EKeys::LeftMouseButton)
+    {
+        bDrillHeld = false;
+        if (!bPressed) return FReply::Handled();
+        bPressed = bDragging = false;
+        return FReply::Handled().ReleaseMouseCapture();
+    }
     if (BlueprintActive() && !bToolOrbit) return FReply::Handled();
     if (Mouse.GetEffectingButton() == EKeys::RightMouseButton && GuardLife)
     {
@@ -857,20 +909,23 @@ FReply SGHPlanetView::PointerUp(const FPointerEvent& Mouse)
 
 void SGHPlanetView::OnMouseCaptureLost(const FCaptureLostEvent&)
 {
-    SetSwordGuard(false);
+    // 开包和格子拖放也会归还鼠标捕获，不代表角色丢失了键盘焦点。
+    if (bBagOpen)
+    {
+        if (PressedEntry)
+        {
+            ResetEntryDrag();
+            ClearBuildPreview();
+            ClearBrush();
+        }
+        return;
+    }
     if (LockedEncounter) SetCombatTarget(nullptr);
-    // 自由光标点射正常松键也会归还捕获。已经松手的缓存由失焦或切换状态取消。
     if (!QueuedBow || QueuedBow->bLook || !QueuedBow->ReleasedAim) CancelBowInput();
     CancelMelee();
-    if (PressedEntry) ResetEntryDrag();
-    bToolOrbit = false;
     // 正常解锁、右键转镜结束和单击松开都要保留高亮。失焦由 OnFocusLost 清除。
-    if (!HasTerrainTool() || bBagOpen || !HasKeyboardFocus()) ClearBrush();
-    SetAim(false);
-    bDragging = bPressed = false;
-    HeldPlacement = 0;
-    StrokeStart.Reset();
-    ClearBuildPreview();
+    if (!HasTerrainTool() || !HasKeyboardFocus()) ClearBrush();
+    ResetPointerInput();
 }
 
 void SGHPlanetView::RotateView(FVector2D Delta)
@@ -929,6 +984,11 @@ FReply SGHPlanetView::OnMouseMove(const FGeometry&, const FPointerEvent& Mouse)
         LastPoint = Mouse.GetScreenSpacePosition();
         return FReply::Unhandled();
     }
+    if (bDrillHeld)
+    {
+        LastPoint = Mouse.GetScreenSpacePosition();
+        return FReply::Handled();
+    }
     bDragging |= (Mouse.GetScreenSpacePosition() - PressPoint).SizeSquared() > 16;
     if (HasTerrainTool())
     {
@@ -978,9 +1038,9 @@ FReply SGHPlanetView::OnMouseWheel(const FGeometry&, const FPointerEvent& Mouse)
     {
         if (HasTerrainTool() && Mouse.IsShiftDown())
         {
-            if (!bPressed && Mouse.GetWheelDelta() != 0)
+            if ((!bPressed || bDrillHeld) && Mouse.GetWheelDelta() != 0)
             {
-                const auto Tool = GH::Planet::TerrainTool(Walker->HeldItem(),DrillMode).GetValue();
+                const auto Tool = GH::Planet::TerrainTool(Walker->HeldItem()).GetValue();
                 auto& Brush = Brushes[uint8(Tool)];
                 const int32 Step = Mouse.GetWheelDelta() > 0 ? 1 : -1;
                 Brush.HalfMeters = uint8(FMath::Clamp<int32>(Brush.HalfMeters+Step,FTerrainBrush::MinSteps,Brush.MaxSteps()));
@@ -1032,7 +1092,6 @@ FReply SGHPlanetView::ToggleLanding()
     ClearWalkInput();
     bWalking = !bWalking;
     Walker->GetMesh()->SetHiddenInGame(false,true);
-    ClearBrush();
     if (!bWalking)
     {
         const auto Orbit = (Walker->GetActorLocation() - HomeCenter).Rotation();
@@ -1069,7 +1128,7 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
 
     // 环视时持弓或枪切到右肩上方，给弓身和拉弦肘留出空间。贴身视角逐渐收回偏移。
     // 肩位和高度与右键变焦分开，瞄准时只沿原视线推近，避免近处目标横移。
-    const double RangedView = IsMouseLook() && HasAimWeapon() ? FMath::SmoothStep(100.,230.,CurrentDistance) : 0.;
+    const double RangedView = UsesLookCamera() && HasAimWeapon() ? FMath::SmoothStep(100.,230.,CurrentDistance) : 0.;
     RangedAlpha = FMath::FInterpTo(RangedAlpha,RangedView,DeltaSeconds,AimSpeed);
     const double AimDistance = Tune(EGHParam::CameraArm) + 40.*RangedAlpha;
     const double Distance = FMath::Lerp(CurrentDistance,FMath::Min(CurrentDistance,AimDistance),AimAlpha);
@@ -1092,7 +1151,7 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
     const FQuat Look = Frame * FRotator(Elevation,0,0).Quaternion();
     // 施工机位只随环视生效，退出后恢复普通机位，仍可用鼠标选点。
     double Lift = 0.;
-    if (IsMouseLook() && (bBuilding || HasTerrainTool()))
+    if (UsesLookCamera() && (bBuilding || HasTerrainTool()))
     {
         // 常用俯角下维持稳定的等效肩高，避免抬头时相机同时下沉、落点在坡上几乎不动。
         // 沿镜头上方偏移，贴身、仰视和俯视脚下时平滑收回。
@@ -1115,7 +1174,7 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
     const FVector CameraPoint = FMath::Lerp(Target,Desired,ArmFraction);
     // 每次实际开枪就抬镜，包括未命中。只偏转本帧视线，不累加到鼠标俯仰或相机臂。
     double Kick = 0.;
-    if (IsMouseLook() && HasKeyboardFocus() && !bBuilding && !bBagOpen && !bCampOpen)
+    if (IsMouseLook() && HasKeyboardFocus() && !bBuilding)
     {
         Kick = GH::Planet::GunRecoil(Walker->Hands()).CameraDeg * (1. - .35*AimAlpha) * Preferences->Get(Setting::Shake);
         if (Kick > 0.)
@@ -1126,11 +1185,6 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
     // 贴墙拉近时连同手中模型一起隐藏。保留收起工具时各组件自身的可见性。
     const bool bClose = ArmFraction * Distance <= 75;
     if (Walker->GetMesh()->bHiddenInGame != bClose) Walker->GetMesh()->SetHiddenInGame(bClose,true);
-}
-
-FReply SGHPlanetView::ToggleBuilding()
-{
-    return ToggleBag(GH::Pack::EPage::Building);
 }
 
 FReply SGHPlanetView::SelectPart(GH::Building::EPart Kind)
@@ -1149,7 +1203,6 @@ void SGHPlanetView::SetBuildAction(EGHBuildAction Action)
     PendingShot = 0;
     HitFlash = 0;
     Placement.ReleaseSnap();
-    ConfirmTarget.Reset();
     ActionMode = Action;
     ClearBrush();
     if (Walker.IsValid() && bBuilding) Walker->Equip(EGHHeldItem::Empty);
@@ -1328,6 +1381,65 @@ void SGHPlanetView::ClearBuildPreview()
     Buildings.HidePreview();
 }
 
+bool SGHPlanetView::HandleMovementKey(const FKeyEvent& Event)
+{
+    const auto Key = Event.GetKey();
+    if (Key == EKeys::LeftShift || Key == EKeys::RightShift)
+    {
+        HeldKeys.Add(Key);
+        if (!Event.IsRepeat() && Preferences->On(Setting::SprintToggle)) bSprintLocked=!bSprintLocked;
+        Walker->SetSprinting(bSprintLocked || !Preferences->On(Setting::SprintToggle) || bRunLocked);
+        return true;
+    }
+    if (Key == EKeys::C && !bBagOpen && bBuilding && ActionMode == EGHBuildAction::Block)
+        return false;
+    if ((Key == EKeys::C || Key == EKeys::SpaceBar) && Walker->GetCharacterMovement()->IsFlying())
+    {
+        HeldKeys.Add(Key);
+        return true;
+    }
+    if (Key == EKeys::C)
+    {
+        if (!Event.IsRepeat() && !StrokeStart && Walker->GetTraversal() == EGHTraversal::None && !Walker->Mount().IsMounted())
+        {
+            if (Walker->GetCharacterMovement()->bWantsToCrouch) Walker->UnCrouch();
+            else if (Walker->GetCharacterMovement()->IsMovingOnGround())
+            {
+                SlideInputFrame = GFrameCounter;
+                Walker->Crouch();
+            }
+        }
+        return true;
+    }
+    if (Key == EKeys::SpaceBar)
+    {
+        if (!Walker->Actions().Allows(EGHMotion::Jump)) return true;
+        if (Walker->bIsCrouched)
+        {
+            Walker->UnCrouch();
+            return true;
+        }
+        if (!Event.IsRepeat() && Walker->GetCharacterMovement()->IsMovingOnGround()) Walker->Jump();
+        return true;
+    }
+    if (Key == EKeys::W || Key == EKeys::A || Key == EKeys::S || Key == EKeys::D ||
+        Key == EKeys::Up || Key == EKeys::Down || Key == EKeys::Left || Key == EKeys::Right)
+    {
+        if (!Event.IsRepeat() && (Key==EKeys::W || Key==EKeys::S))
+        {
+            const auto Now=FPlatformTime::Seconds();
+            bRunLocked=Key==EKeys::W && Preferences->On(Setting::AutoRun) && !bRunLocked && Now-LastForward<.32;
+            LastForward=Key==EKeys::W && !bRunLocked ? Now : -1.;
+            Walker->SetSprinting(bRunLocked || bSprintLocked ||
+                (!Preferences->On(Setting::SprintToggle) &&
+                 (HeldKeys.Contains(EKeys::LeftShift) || HeldKeys.Contains(EKeys::RightShift))));
+        }
+        HeldKeys.Add(Key);
+        return true;
+    }
+    return false;
+}
+
 FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
 {
     const auto Key = Event.GetKey();
@@ -1344,6 +1456,17 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
         HeldKeys.Add(Key);
         if (!Event.IsRepeat() && (bBuilding || bPulling)) ClearBuildPreview();
         return FReply::Handled();
+    }
+    // 移动键在背包和拖放期间仍交给角色，Ctrl 留给物品拆分。
+    if (bWalking && Walker.IsValid())
+    {
+        if (!bCampOpen && HandleMovementKey(Event)) return FReply::Handled();
+        if (bNetworkPlayer && Key == EKeys::L && !Event.IsRepeat())
+        {
+            if (MeleeId) bMeleeDash = true;
+            else Walker->Actions().Input(EGHMotion::Dash);
+            return FReply::Handled();
+        }
     }
     if (PressedEntry)
     {
@@ -1365,15 +1488,10 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
         {
             return UseEntry(Key == EKeys::K ? GH::Pack::EEntry::Sword : GH::Pack::EEntry::Bow);
         }
-        if ((Key == EKeys::L || Key == EKeys::H) && Walker.IsValid())
+        if (Key == EKeys::H && Walker.IsValid())
         {
             if (auto* Journey = Player->FindComponentByClass<UGHJourney>())
-            {
-                if (Key == EKeys::H)
-                    Journey->Send(Walker->Mount().IsMounted() ? EGHAction::Dismount : EGHAction::Mount);
-                else if (MeleeId) bMeleeDash = true;
-                else Walker->Actions().Input(EGHMotion::Dash);
-            }
+                Journey->Send(Walker->Mount().IsMounted() ? EGHAction::Dismount : EGHAction::Mount);
             return FReply::Handled();
         }
     }
@@ -1462,30 +1580,13 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
         Elevation = DefaultElevation;
         return FReply::Handled();
     }
-    if (Key == EKeys::LeftShift || Key == EKeys::RightShift)
-    {
-        HeldKeys.Add(Key);
-        if (!Event.IsRepeat() && Preferences->On(Setting::SprintToggle)) bSprintLocked=!bSprintLocked;
-        Walker->SetSprinting(bSprintLocked || !Preferences->On(Setting::SprintToggle) || bRunLocked);
-        return FReply::Handled();
-    }
-    if (bNetworkPlayer && Key == EKeys::B && !Event.IsRepeat()) return ToggleBuilding();
+    if (bNetworkPlayer && Key == EKeys::B && !Event.IsRepeat()) return ToggleBag(GH::Pack::EPage::Building);
     if (!bBuilding && Key == EKeys::X && !Event.IsRepeat())
     {
         Walker->Equip(EGHHeldItem::Empty);
         ClearBrush();
         PendingShot = 0;
         return MouseLook(IsMouseLook());
-    }
-    if (Key == EKeys::R && !bBuilding && Walker->HeldItem() == EGHHeldItem::Drill && !Event.IsRepeat())
-    {
-        using GH::Planet::ETool;
-        DrillMode = DrillMode == ETool::Dig ? ETool::Tunnel : ETool::Dig;
-        // 切换时作废按下时的旧预览，避免松手后按另一种形状施工。
-        if (bPressed) bDragging = true;
-        ClearBrush();
-        AimBrush(AimPoint(),false);
-        return FReply::Handled();
     }
     if (Key == EKeys::R && !bBuilding && Walker->HeldItem() == EGHHeldItem::Firearm && !Event.IsRepeat())
     {
@@ -1526,24 +1627,6 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
         }
         if (Key == EKeys::R && CanRotate()) return RotatePart();
     }
-    if ((Key == EKeys::C || Key == EKeys::SpaceBar) && Walker->GetCharacterMovement()->IsFlying())
-    {
-        HeldKeys.Add(Key);
-        return FReply::Handled();
-    }
-    if (Key == EKeys::C)
-    {
-        if (!Event.IsRepeat() && !StrokeStart && Walker->GetTraversal() == EGHTraversal::None && !Walker->Mount().IsMounted())
-        {
-            if (Walker->GetCharacterMovement()->bWantsToCrouch) Walker->UnCrouch();
-            else if (Walker->GetCharacterMovement()->IsMovingOnGround())
-            {
-                SlideInputFrame = GFrameCounter;
-                Walker->Crouch();
-            }
-        }
-        return FReply::Handled();
-    }
     if (Key == EKeys::LeftControl || Key == EKeys::RightControl)
     {
         if (bBuilding) return FReply::Handled();
@@ -1562,45 +1645,20 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
         }
         return FReply::Handled();
     }
-    if (Key == EKeys::SpaceBar)
-    {
-        if (!Walker->Actions().Allows(EGHMotion::Jump)) return FReply::Handled();
-        if (Walker->bIsCrouched)
-        {
-            Walker->UnCrouch();
-            return FReply::Handled();
-        }
-        if (!Event.IsRepeat() && Walker->GetCharacterMovement()->IsMovingOnGround()) Walker->Jump();
-        return FReply::Handled();
-    }
-    if (Key == EKeys::W || Key == EKeys::A || Key == EKeys::S || Key == EKeys::D ||
-        Key == EKeys::Up || Key == EKeys::Down || Key == EKeys::Left || Key == EKeys::Right)
-    {
-        if (!Event.IsRepeat() && (Key==EKeys::W || Key==EKeys::S))
-        {
-            const auto Now=FPlatformTime::Seconds();
-            bRunLocked=Key==EKeys::W && Preferences->On(Setting::AutoRun) && !bRunLocked && Now-LastForward<.32;
-            LastForward=Key==EKeys::W && !bRunLocked ? Now : -1.;
-            Walker->SetSprinting(bRunLocked || bSprintLocked ||
-                (!Preferences->On(Setting::SprintToggle) && HeldKeys.Contains(EKeys::LeftShift)));
-        }
-        HeldKeys.Add(Key);
-        return FReply::Handled();
-    }
     return FReply::Unhandled();
 }
 
-FReply SGHPlanetView::KeyUp(const FKeyEvent& Event)
+FReply SGHPlanetView::KeyUp(FKey Key)
 {
-    if (bWalking && Event.GetKey() == EKeys::Escape) return FReply::Handled();
-    if (bWalking && Walker.IsValid() && Event.GetKey() == EKeys::SpaceBar)
+    if (bWalking && Key == EKeys::Escape) return FReply::Handled();
+    if (bWalking && Walker.IsValid() && Key == EKeys::SpaceBar)
     {
         HeldKeys.Remove(EKeys::SpaceBar);
         Walker->StopJumping();
         return FReply::Handled();
     }
-    if (!HeldKeys.Remove(Event.GetKey())) return FReply::Unhandled();
-    if ((bBuilding || bPulling) && (Event.GetKey() == EKeys::LeftAlt || Event.GetKey() == EKeys::RightAlt))
+    if (!HeldKeys.Remove(Key)) return FReply::Unhandled();
+    if ((bBuilding || bPulling) && (Key == EKeys::LeftAlt || Key == EKeys::RightAlt))
         ClearBuildPreview();
     if (Walker.IsValid() && !bRunLocked && !bSprintLocked && !HeldKeys.Contains(EKeys::LeftShift) && !HeldKeys.Contains(EKeys::RightShift))
         Walker->SetSprinting(false);
@@ -1728,46 +1786,6 @@ void SGHPlanetView::AimBuilding(FVector Eye, FVector Aim, FVector2D Position)
             Radius, Targets.Num(), FText::FromString(Affected));
         Buildings.ShowBlast(*Camera.Get(), TerrainMaterial.Get(),
             FTransform(Plan.Pose().GetRotation(), Request.Hit, FVector(Radius)));
-        return;
-    }
-    if (ActionMode == EGHBuildAction::Dismantle)
-    {
-        auto Result = Walker->PreviewDismantle(Eye, Aim, Plan, Request);
-        if (Result == EPlacement::Ready) Result = CheckDismantle(*Walker->GetWorld(), Plan);
-        if (Result != EPlacement::Ready)
-        {
-            BrushHint = Result == EPlacement::Miss ? LOCTEXT("AimRemoval","瞄准要拆除的构件或要整组清理的残件")
-                                                   : PlacementMessage(Result);
-            return ClearBuildPreview();
-        }
-        const auto* Group = Request.GroupId && Scene.IsValid() ? Scene->FindDebris(Request.GroupId) : nullptr;
-        if (Request.GroupId && (!Group || !Group->IsActiveGroup()))
-        {
-            BrushHint = PlacementMessage(EPlacement::Stale);
-            return ClearBuildPreview();
-        }
-        // 命中残件时红框和提示覆盖整组，点击只提交预览时的目标 ID。
-        if (Group)
-            BrushHint = FText::Format(LOCTEXT("RemoveGroup","左键清理残件组 #{0} 的全部 {1} 件"),
-                Request.GroupId, Group->GetMembers().Num());
-        else
-        {
-            const auto* World = Walker->GetWorld();
-            const auto* State = World->GetGameState<AGHGalaxyGameState>();
-            const auto Falling = DetachedGroups(State->GetHomePieces(), Plan.FloorId, {}, LoadRules(*World), Plan.Id);
-            int32 Count = 0;
-            for (const auto& Members : Falling) Count += Members.Num();
-            BrushHint = Count ? FText::Format(LOCTEXT("RemoveFall","拆除 #{0}  ·  预计脱落 {1} 组，共 {2} 件"),
-                Request.TargetId, Falling.Num(), Count) :
-                FText::Format(LOCTEXT("RemoveSingle","左键拆除构件 #{0}"), Request.TargetId);
-        }
-        BuildPreview = Request;
-        PreviewPoint = Position;
-        if (ConfirmTarget && (ConfirmTarget->TargetId!=Request.TargetId || ConfirmTarget->GroupId!=Request.GroupId ||
-            ConfirmTarget->Revision!=Request.Revision || FPlatformTime::Seconds()>ConfirmUntil)) ConfirmTarget.Reset();
-        if (ConfirmTarget) BrushHint=INVTEXT("再次点击确认拆除");
-        if (Preferences->On(Setting::Highlight)) Buildings.ShowPreview(*Camera.Get(), TerrainMaterial.Get(), Plan, EOutline::Blocked, Group);
-        else Buildings.HidePreview();
         return;
     }
     auto& Input = bPulling ? DragPlacement : Placement;
@@ -1967,7 +1985,6 @@ void SGHPlanetView::AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* S
         }
         if (Walker.IsValid() && BuildPreview.IsSet() && (Position - PreviewPoint).SizeSquared() <= 16)
         {
-            if (!bShot && ActionMode==EGHBuildAction::Dismantle && !ConfirmRemoval(*BuildPreview)) return;
             const int32 Operation = ActionMode == EGHBuildAction::Place && !bShot ?
                 SubmitPlacement(*BuildPreview) : Walker->SubmitBuild(*BuildPreview);
             if (bShot) PendingShot = Operation;
@@ -1985,7 +2002,7 @@ void SGHPlanetView::AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* S
     }
     if (!Player.IsValid() || !Walker.IsValid() || (bDragging && !HasTerrainTool())) return ClearBuildPreview();
     const bool bSoil = bBagOpen && PressedEntry && *PressedEntry == GH::Pack::EEntry::Soil;
-    const auto Active = bSoil ? TOptional<ETool>(ETool::Fill) : TerrainTool(Walker->HeldItem(),DrillMode);
+    const auto Active = bSoil ? TOptional<ETool>(ETool::Fill) : TerrainTool(Walker->HeldItem());
     if (!bBuilding && !bShot && !Active) return ClearBuildPreview();
     // 悬停在右上角菜单时不把准星和地表高亮画到按钮后面。
     if (!IsMouseLook() && !bPulling && !StrokeStart)
@@ -2042,7 +2059,7 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
     {
         // 用实际镜头找到最前方的面。远景只回传该面之前的短射线，避免大坐标在网络量化后偏离。
         const double Length = CameraRange + 200.*(Terrain->Radius() + FHomeTerrain::MaxRelief);
-        const FCollisionQueryParams Query(SCENE_QUERY_STAT(TerrainPointer),true,Walker.Get());
+        const FCollisionQueryParams Query(SCENE_QUERY_STAT(TerrainPointer),false,Walker.Get());
         if (Walker->GetWorld()->LineTraceSingleByChannel(Hit,Eye,Eye+Aim*Length,ECC_Visibility,Query))
         {
             if (FVector::DistSquared(Hit.ImpactPoint,Body) > FMath::Square(Settings.RangeCm))
@@ -2057,6 +2074,7 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
     if (Hit.bBlockingHit)
     {
         const bool bSurface = Hit.GetComponent() && Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"));
+        if (bSurface) Settings.FitSurface(Hit,Aim);
         const uint8 Resource = bSurface ? Terrain->SurfaceMaterial((Hit.ImpactPoint-HomeCenter)/100.,Hit.ImpactNormal)
                                         : uint8(GH::Inventory::ResourceCount);
         BrushHit = FBrushTarget{Eye,Aim,Hit.ImpactPoint,Position,Settings,bSurface,Resource,0};
@@ -2065,12 +2083,41 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
     switch (Result)
     {
     case EBrushResult::Miss:
-        BrushHint = Hit.bBlockingHit ? LOCTEXT("NotGround","请指向地表") : LOCTEXT("NoHit","未对准地面");
+        BrushHint = Tool == ETool::Dig ? INVTEXT("请瞄准地形、落石或建筑") :
+            Hit.bBlockingHit ? LOCTEXT("NotGround","请指向地表") : LOCTEXT("NoHit","未对准地面");
         return;
     case EBrushResult::TooFar: BrushHint = FText::Format(LOCTEXT("TooFar", "请靠近目标，施工距离为 {0} 米"), FText::AsNumber(Settings.RangeCm / 100.)); return;
     case EBrushResult::Overlap: BrushHint = LOCTEXT("Overlap", "填土会覆盖角色、岩块或建筑，请调整位置"); return;
     case EBrushResult::Blocked: BrushHint = LOCTEXT("Blocked", "前方有遮挡，请调整位置"); return;
     case EBrushResult::Ready: break;
+    }
+    if (!BrushHit) { bCanBrush = false; return; }
+    if (!BrushHit->bTerrain)
+    {
+        if (auto* Rock = Cast<AGHFallenRock>(Hit.GetActor()))
+        {
+            BrushHit->TargetPiece = INDEX_NONE;
+            BrushHit->MovingTarget = Rock;
+            BrushHint = INVTEXT("破碎岩块");
+            return;
+        }
+        const auto* State = Walker->GetWorld()->GetGameState<AGHGalaxyGameState>();
+        if (!State || !State->IsBuildingReady()) { bCanBrush = false; return; }
+        BrushHit->BuildVersion = State->GetBuildRevision();
+        if (auto* Group = Cast<AGHBuildingDebris>(Hit.GetActor()))
+        {
+            BrushHit->TargetPiece = Group->GetGroupId();
+            BrushHit->MovingTarget = Group;
+            BrushHint = INVTEXT("切削建筑残件");
+        }
+        else if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
+            Box && State->GetHomePieces().IsValidIndex(Box->PieceIndex))
+        {
+            BrushHit->TargetPiece = State->GetHomePieces()[Box->PieceIndex].Id;
+            BrushHint = INVTEXT("局部拆除");
+        }
+        else bCanBrush = false;
+        return;
     }
     const auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>();
     const bool bFree = Bag && Bag->GetSnapshot().bFreeTerrain;
@@ -2088,7 +2135,7 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
     {
         const auto Item = BrushHit->Material;
         FString Hint = Item < ResourceCount ? GH::Inventory::MaterialName(Item) : TEXT("");
-        if (Tool == ETool::Tunnel) Hint += FString::Printf(TEXT("   ·   沿瞄准方向开凿 %g 米"),Settings.LengthM);
+        if (Settings.Tool == ETool::Tunnel) Hint += FString::Printf(TEXT("   ·   沿瞄准方向开凿 %g 米"),Settings.LengthM);
         if (bFree) Hint += TEXT("   ·   采集无上限");
         BrushHint = FText::FromString(Hint);
     }
@@ -2096,24 +2143,17 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
 
 void SGHPlanetView::ClearWalkInput()
 {
-    SetSwordGuard(false);
+    ResetPointerInput();
     if (LockedEncounter) SetCombatTarget(nullptr);
     CancelBowInput();
     CancelMelee();
     if (Walker.IsValid()) Walker->Actions().ClearBuffer();
-    bToolOrbit = false;
     if (PressedEntry) ResetEntryDrag();
     ClearBrush();
-    StrokeStart.Reset();
-    HeldPlacement = 0;
-    ClearBuildPreview();
-    SetAim(false);
     HeldKeys.Reset();
     PressedActions.Reset();
     bRunLocked=bSprintLocked=false;
     LastForward=-1.;
-    ConfirmTarget.Reset();
-    bPressed = bDragging = false;
     if (Walker.IsValid())
     {
         Walker->StopJumping();

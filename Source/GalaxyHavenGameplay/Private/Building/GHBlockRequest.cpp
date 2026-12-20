@@ -331,6 +331,54 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
     return EPlacement::Ready;
 }
 
+bool AGHPlanetCharacter::DrillBlocks(const GH::Building::FPiece& Piece, FVector Point, double Radius)
+{
+    using namespace GH::Building;
+    using namespace GH::Building::Block;
+    const FVector Local = Piece.Pose().InverseTransformPosition(Point);
+    FPiece Preview;
+    Preview.Floor = Piece.Floor;
+    Preview.FloorId = Piece.FloorId;
+    for (int32 I = 0; I < Piece.Cells.Num(); I += 2)
+    {
+        const int32 Key = KeyAt(Piece.Cells,I);
+        const FBox Cell = FBox::BuildAABB(Center(Coord(Key)),FVector(Size * .5));
+        if (Cell.ComputeSquaredDistanceToPoint(Local) <= Radius * Radius)
+            Append(Preview.Cells,Key,MatAt(Piece.Cells,I));
+    }
+    FBlockPlan Plan;
+    Plan.FloorId = Piece.FloorId;
+    return !Preview.Cells.IsEmpty() && DamageBlocks(Preview,WallBlastPower,Plan) == EPlacement::Ready;
+}
+
+GH::Building::EPlacement AGHPlanetCharacter::DamageBlocks(const GH::Building::FPiece& Preview,
+    int32 Power, GH::Building::FBlockPlan& Plan)
+{
+    using namespace GH::Building;
+    using namespace GH::Building::Block;
+    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    const int32 FloorId = Plan.FloorId;
+    TMap<int32,int32> Scars;
+    if (const auto* Old = State->BlockDamage.Find(FloorId)) Scars = *Old;
+    const auto Fire = [&](TConstArrayView<uint8> Before, TArray<TArray<uint8>>& Components)
+    {
+        return PlanShell(Before,Preview.Cells,Power,Scars,Plan.Changes,Components,GetWorld());
+    };
+    if (!Partition(State->HomePieces,Preview,Plan,Fire)) return EPlacement::Invalid;
+
+    // 先准备所有残件，再移交伤痕。ResolveSupports 随静态格清理已脱落片段的伤痕。
+    const auto CommitScars = [&]()
+    {
+        if (Scars.IsEmpty()) State->BlockDamage.Remove(FloorId);
+        else State->BlockDamage.FindOrAdd(FloorId) = MoveTemp(Scars);
+        return true;
+    };
+    if (Plan.Changes.IsEmpty()) CommitScars();
+    else if (!State->ResolveSupports(Plan.Edit.Pending,MoveTemp(Plan.Edit.Changed),{},nullptr,
+        CommitScars,Plan.LocalToWorld)) return EPlacement::Stale;
+    return EPlacement::Ready;
+}
+
 GH::Building::EPlacement AGHPlanetCharacter::DecideBlock(const FGHBuildRequest& Request, int32& PieceId)
 {
     using namespace GH::Building;
@@ -357,24 +405,8 @@ GH::Building::EPlacement AGHPlanetCharacter::DecideBlock(const FGHBuildRequest& 
     if (Tool == ETool::Shell)
     {
         const int32 Power = int32(GH::Debug::Read(GetWorld(),EGHParam::ShellDamage));
-        TMap<int32,int32> Scars;
-        if (const auto* Old = State->BlockDamage.Find(FloorId)) Scars = *Old;
-        const auto Fire = [&](TConstArrayView<uint8> Before, TArray<TArray<uint8>>& Components)
-        {
-            return PlanShell(Before,Preview.Cells,Power,Scars,Plan.Changes,Components,GetWorld());
-        };
-        if (!Partition(State->HomePieces,Preview,Plan,Fire)) return EPlacement::Invalid;
-
-        // 先准备所有残件，再移交伤痕。ResolveSupports 随静态格清理已脱落片段的伤痕。
-        const auto CommitScars = [&]()
-        {
-            if (Scars.IsEmpty()) State->BlockDamage.Remove(FloorId);
-            else State->BlockDamage.FindOrAdd(FloorId) = MoveTemp(Scars);
-            return true;
-        };
-        if (Plan.Changes.IsEmpty()) CommitScars();
-        else if (!State->ResolveSupports(Plan.Edit.Pending,MoveTemp(Plan.Edit.Changed),{},nullptr,
-            CommitScars,Plan.LocalToWorld)) return EPlacement::Stale;
+        const auto DamageResult = DamageBlocks(Preview,Power,Plan);
+        if (DamageResult != EPlacement::Ready) return DamageResult;
 
         NextBlockShot = Now + GH::Debug::Read(GetWorld(),EGHParam::ShellInterval);
         PieceId = Actual.TargetId;

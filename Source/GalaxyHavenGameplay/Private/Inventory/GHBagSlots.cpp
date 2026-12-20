@@ -77,17 +77,20 @@ void FGHBagLayout::Initialize(const TArray<int32>& Totals)
     NextInstance = (uint64(Seed.A & 0x7fffffff) << 32) + Seed.B + 1;
     InitializeEquipment(*this);
     int32 At = FirstBuildSlot;
-    for (int32 I = int32(EEntry::Foundation); I <= int32(EEntry::Block); ++I) Slots[At++] = FGHBagSlot(EEntry(I));
+    // 旧拆除工具已并入钻机。保留后续物品的初始槽号，空位可自由使用。
+    for (int32 I = int32(EEntry::Foundation); I <= int32(EEntry::Block); ++I, ++At)
+        if (EEntry(I) != EEntry::Dismantle) Slots[At] = FGHBagSlot(EEntry(I));
     Slots[At++] = FGHBagSlot(EEntry::Chest);
     Reconcile(Totals);
 }
 
-bool FGHBagLayout::Reconcile(const TArray<int32>& Totals, bool bMergeStacks)
+bool FGHBagLayout::Reconcile(const TArray<int32>& Totals)
 {
     using namespace GH::Pack;
     if (Version == MAX_int32 || Slots.Num() != Total || Totals.Num() > GH::Inventory::ResourceCount) return false;
     // 先在副本中扣完所有材料，腾出的格子可以容纳同笔入库的产物。
     auto Next = Slots;
+    uint64 NextId = NextInstance;
     const int32 Limit = Capacity();
     GH::Inventory::FAmounts Left{};
     GH::Inventory::FAmounts First;
@@ -108,36 +111,21 @@ bool FGHBagLayout::Reconcile(const TArray<int32>& Totals, bool bMergeStacks)
         if (!Slot.Count) Slot = {};
         else if (First[Material] == INDEX_NONE) First[Material] = Index;
     }
-    for (int32 I = 0; I < Totals.Num(); ++I)
-    {
-        if (Left[I] && First[I] != INDEX_NONE)
-        {
-            Next[First[I]].Count += Left[I];
-            Left[I] = 0;
-        }
-    }
+    // 已有材料原地补充，新材料只使用空格。保留玩家拆开的堆，直到主动合并或整理。
     for (int32 I = 0; I < Totals.Num(); ++I)
     {
         if (!Left[I]) continue;
-        int32 Index = FindFree(Next,Limit);
-        // 采矿沿用合并重复堆让位的规则。工单领取时保持玩家拆分的格位。
-        if (Index == INDEX_NONE && bMergeStacks)
+        if (First[I] != INDEX_NONE)
         {
-            for (int32 J = 0; J < Limit; ++J)
-            {
-                const int32 Here = BagSlot(J);
-                const auto Material = MaterialIndex(Next[Here].Item());
-                if (Material == GH::Inventory::ResourceCount || First[Material] == INDEX_NONE ||
-                    Here == First[Material]) continue;
-                Next[First[Material]].Count += Next[Here].Count;
-                Index = Here;
-                break;
-            }
+            Next[First[I]].Count += Left[I];
+            continue;
         }
-        if (Index == INDEX_NONE) return false;
-        Next[Index] = FGHBagSlot(MaterialEntries[I],Left[I]);
+        const int32 Index = FindFree(Next,Limit);
+        if (Index == INDEX_NONE || !NextId || NextId == MAX_uint64) return false;
+        Next[Index] = FGHBagSlot(MaterialEntries[I],Left[I],NextId++);
     }
     Slots = MoveTemp(Next);
+    NextInstance = NextId;
     ++Version;
     return true;
 }
@@ -171,7 +159,8 @@ bool FGHBagLayout::Move(int32 From, int32 To, int32 Amount, int32 ExpectedVersio
         }
         Slots = MoveTemp(Next);
     }
-    else if (MaterialIndex(A.Item()) == GH::Inventory::ResourceCount || (B.Count && A.Type != B.Type))
+    else if (MaterialIndex(A.Item()) == GH::Inventory::ResourceCount || (B.Count && A.Type != B.Type) ||
+        (!B.Count && Amount == A.Count))
     {
         if (Amount != A.Count) return false;
         Swap(A,B);
@@ -179,6 +168,12 @@ bool FGHBagLayout::Move(int32 From, int32 To, int32 Amount, int32 ExpectedVersio
     else
     {
         if (Amount > MAX_int32 - B.Count) return false;
+        // 分类布局按堆跟踪物品。整堆移动保留编号，合并保留目标编号，只有拆出新堆才分配。
+        if (!B.Count)
+        {
+            if (!NextInstance || NextInstance == MAX_uint64) return false;
+            B.InstanceId = NextInstance++;
+        }
         B.Type = A.Type;
         B.Count += Amount;
         A.Count -= Amount;

@@ -57,7 +57,8 @@ bool FGHWildFightTest::RunTest(const FString&)
         Shape->RegisterComponent();
         return Shape;
     };
-    Box(Origin - FVector(0,0,100), FVector(3000,3000,10))->ComponentTags.Add(TEXT("HomeSurface"));
+    auto* Floor = Box(Origin - FVector(0,0,100), FVector(3000,3000,10));
+    Floor->ComponentTags.Add(TEXT("HomeSurface"));
     auto* Wall = Box(Origin + FVector(100,0,0), FVector(8,150,140));
     UGHWildlife::FWalker Walker;
     Walker.Beast = Beast;
@@ -205,14 +206,54 @@ bool FGHWildFightTest::RunTest(const FString&)
     UGHWildlife::FWalker Pit;
     Pit.Beast = Other;
     Pit.Home = Origin + FVector(0,0,395);
-    Other->SetActorLocation(Pit.Home);
-    AI->Simulate(Pit,Players);
-    TestTrue(TEXT("失去支撑后逐步下落"), Other->GetActorLocation().Z < Pit.Home.Z &&
-        Other->GetActorLocation().Z > Origin.Z && Other->Phase()==P::Return);
+    Other->SetActorLocationAndRotation(Pit.Home, FRotator(0,180,0));
+    const auto PitTick = [&] { AI->Simulate(Pit, Players); };
+    Player->SetActorLocation(Pit.Home + FVector(140,0,0));
+    Other->SetPhase(P::Windup, Player);
+    Other->PhaseStart -= 1.;
+    const auto BeforeFall = Player->Health();
+    PitTick();
+    TestTrue(TEXT("失去支撑后逐步下落并取消扑咬"), Other->GetActorLocation().Z < Pit.Home.Z &&
+        Other->GetActorLocation().Z > Origin.Z && Other->Phase() == P::Return && Player->Health() == BeforeFall);
+    Player->SetActorLocation(Origin + FVector(1800,0,0));
     Other->PhaseStart -= 15.;
-    for (int32 I=0; I<20; ++I) AI->Simulate(Pit,Players);
-    TestTrue(TEXT("回程超时仍在坑底，活体不能换点"), Other->GetActorLocation().Equals(Origin-FVector(0,0,5),.1) &&
-        !AI->Place(Pit,0,nullptr));
+    for (int32 I = 0; I < 20; ++I) PitTick();
+    const FVector Bottom = Origin - FVector(0,0,5);
+    TestTrue(TEXT("回程超时仍在坑底，活体不能换点"), Other->GetActorLocation().Equals(Bottom,.1) &&
+        Other->Phase() == P::Return && !AI->Place(Pit,0,nullptr));
+
+    // 将坑底绕 X 轴倾斜 40 度，中心高度不变。脚下有支撑，周围各方向都不可迈步。
+    Floor->SetWorldLocationAndRotation(Origin - FVector(0,0,90. + 10./FMath::Cos(FMath::DegreesToRadians(40.))),
+        FRotator(0,0,40));
+    Player->SetActorLocation(Origin + FVector(450,0,0));
+    auto* Cover = Box(Origin + FVector(80,0,0), FVector(5,60,120));
+    PitTick();
+    TestTrue(TEXT("坑壁遮挡时不会穿墙索敌"), Other->Phase() == P::Return && !Other->Target());
+    Cover->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    for (int32 I = 0; I < 20; ++I) PitTick();
+    TestTrue(TEXT("回巢受阻仍可索敌，走不动时转向玩家并保持仇恨"), Other->Phase() == P::Chase &&
+        Other->Target() == Player && Other->GetActorLocation().Equals(Bottom,.1) &&
+        Other->GetActorForwardVector().X > .99 && Player->Health() == BeforeFall);
+    Player->SetActorLocation(Origin + FVector(160,0,0));
+    PitTick();
+    TestTrue(TEXT("近身后重新预警"), Other->Phase() == P::Windup && Player->Health() == BeforeFall);
+    Other->PhaseStart -= 1.;
+    PitTick();
+    const auto AfterBite = Player->Health();
+    PitTick();
+    TestTrue(TEXT("陡坡上原地扑咬只结算一次"), AfterBite < BeforeFall && Player->Health() == AfterBite &&
+        Other->Phase() == P::Recover && Other->GetActorLocation().Equals(Bottom,.1));
+    Pit.Home = Bottom + FVector(0,0,3000);
+    Player->SetActorLocation(Origin + FVector(450,0,0));
+    Other->PhaseStart -= 2.;
+    PitTick();
+    PitTick();
+    TestTrue(TEXT("深坑超出领地后不追击远处玩家"), Other->Phase() == P::Return && !Other->Target());
+    Player->SetActorLocation(Origin + FVector(160,0,0));
+    PitTick();
+    PitTick();
+    TestTrue(TEXT("深坑内仍能原地自卫"), Other->Phase() == P::Windup && Other->Target() == Player &&
+        Other->GetActorLocation().Equals(Bottom,.1));
     Other->CommitHit(*Player, 0, false);
     TestTrue(TEXT("分别采用各自怪物行的刷新时间"), Other->PhaseDuration == 18. && Beast->PhaseDuration == 12.);
     return true;

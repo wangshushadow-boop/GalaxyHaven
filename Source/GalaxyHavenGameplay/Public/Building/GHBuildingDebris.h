@@ -58,6 +58,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHDebrisMember
     UPROPERTY(NotReplicated)
     TArray<uint8> Cells;
     TArray<FGHWallDamage> WallDamage;
+    FGHDrillShape Drill;
 
     // 构件局部原点相对于整组刚体的姿态，组合碰撞和客户端模型共用。
     UPROPERTY()

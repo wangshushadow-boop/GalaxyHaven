@@ -1,5 +1,7 @@
 #include "Planet/GHHomeTerrain.h"
+#include "Planet/GHHomeScene.h"
 #include "Debug/GHDebug.h"
+#include "Engine/HitResult.h"
 #include "Engine/World.h"
 
 THIRD_PARTY_INCLUDES_START
@@ -25,6 +27,17 @@ namespace GH::Planet
         LengthM = Store->Get(P::TerrainDepth);
         StrengthPa = Store->Get(P::TerrainStrength) * 1.e6;
         Harvest = int32(Store->Get(P::TerrainYield));
+    }
+
+    void FTerrainBrush::FitSurface(const FHitResult& Hit, FVector Aim)
+    {
+        if (Tool != ETool::Dig) return;
+        const FVector Up = (Hit.ImpactPoint - HomeCenter).GetSafeNormal();
+        if (Hit.ImpactNormal.Dot(Up) >= .6 || Aim.Dot(Hit.ImpactNormal) > -.45) return;
+        const double Radius = RadiusCm();
+        Tool = ETool::Tunnel;
+        BaseRadiusCm = Radius;
+        HalfMeters = DefaultSteps(Tool);
     }
 
     FHomeTerrain::FHomeTerrain(uint32 Seed, int32 DiameterM)

@@ -49,6 +49,7 @@ public:
 private:
     friend class AGHGalaxyGameState;
     friend class AGHBuildingDebris;
+    friend class AGHFallenRock;
     friend class UGHBuildingBox;
     GH::Building::FImpactQueue Impacts;
     friend class AGHPlanetCharacter;

@@ -219,7 +219,7 @@ namespace GH::Building
         return false;
     }
 
-    EPlacement PlanBlast(const TArray<FPiece>& Pieces, FVector Center, double Radius, FWallEdit& Edit)
+    EPlacement PlanBlast(const TArray<FPiece>& Pieces, FVector Center, double Radius, FWallEdit& Edit, int32 OnlyWallId)
     {
         const double Limit = Radius * Radius;
         if (Center.ContainsNaN() || Radius <= 0 || !FMath::IsFinite(Limit)) return EPlacement::Invalid;
@@ -242,6 +242,7 @@ namespace GH::Building
             Ids.Add(Part.Id);
             LastId = FMath::Max(LastId, Part.Id);
             if (!Part.Fixed() || Part.Kind == EPart::Foundation) continue;
+            if (OnlyWallId && (Part.Kind != EPart::Wall || Part.OriginalId() != OnlyWallId)) continue;
             // 积木伤害由专用命中工具结算。旧爆破只处理原有构件。
             if (Part.Kind == EPart::Block) continue;
             if (!Part.Floor.IsValid() || Part.Kind > EPart::Decor) return EPlacement::Invalid;

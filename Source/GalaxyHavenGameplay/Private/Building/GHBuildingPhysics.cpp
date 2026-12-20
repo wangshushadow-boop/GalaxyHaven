@@ -132,7 +132,8 @@ bool AGHGalaxyGameState::ResolveSupports(TArray<FPiece>& Pending, TArray<int32> 
         if (!LocalToWorld.IsEmpty()) Index = LocalToWorld[Index];
         const int32 I = Index;
         if (I == HomePieces.Num()) HomePieces.AddDefaulted();
-        if (auto* Box = HomePieces[I].Body.Get(); Box && HomePieces[I].Cells != Next.Cells)
+        if (auto* Box = HomePieces[I].Body.Get(); Box &&
+            (HomePieces[I].Cells != Next.Cells || HomePieces[I].Drill != Next.Drill))
         {
             if (Next.Fixed() && Next.Kind == EPart::Block) Scene->RefreshBlock(HomePieces[I], Next);
             else
@@ -213,14 +214,19 @@ void AGHGalaxyGameState::RefreshFootings(FVector Center, const TArray<FIntVector
     TArray<FPiece> Pending;
     for (const auto& Part : HomePieces)
     {
-        if (!Part.Fixed() || !Part.Body.IsValid() || !IsRoot(Part.Kind) ||
-            (!Retry.Contains(Part.Id) && !Touched(Part.Body->Bounds.GetBox().ExpandBy(15)))) continue;
+        if (!Part.Fixed() || !Part.Body.IsValid() || !IsRoot(Part.Kind)) continue;
+        // 主碰撞盒在切削后只覆盖一块余料。地形变更仍应检查整个基座的支点。
+        const FBox Bounds = Part.Drill.Edited()
+            ? FBox::BuildAABB(FVector::ZeroVector,Part.Extent()).TransformBy(Part.Pose())
+            : Part.Body->Bounds.GetBox();
+        if (!Retry.Contains(Part.Id) && !Touched(Bounds.ExpandBy(15))) continue;
 
         // 地形已完成碰撞更新。支点只接受静态岩土，落石和已倒下的构件不能成为永久锚点。
         const FVector Up = Part.Floor.GetUnitAxis(EAxis::Z);
         uint16 Contacts = 0;
         for (int32 I = 0; I < 9; ++I)
         {
+            if (!Part.HasFooting(I)) continue;
             const FVector P = Part.Floor.TransformPosition(Part.Footing(I));
             FHitResult Hit;
             if (GetWorld()->LineTraceSingleByObjectType(Hit, P + Up * 10, P - Up * (Part.FoundationDepth + 5),

@@ -47,6 +47,7 @@ namespace GH::Planet
 
         if (Plan.Base == EBase::Roll)
         {
+            if (BackRoll(Mesh,Pose,Input.TravelPhase,Trace)) return;
             Sample(TEXT("Roll"),Input.TravelPhase,Envelope(Input.TravelPhase,
                 Library.BlendIn(TEXT("Roll")),Library.BlendOut(TEXT("Roll"))),1.f);
             return;

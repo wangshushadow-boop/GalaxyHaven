@@ -6,6 +6,7 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHHomeScene.h"
 #include "Rendering/DrawElements.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Rendering/SlateRenderer.h"
@@ -75,6 +76,18 @@ namespace
                 Indices.Append({SlateIndex(I),SlateIndex(I+1+J),SlateIndex(I+1+(J+1)%4)});
         }
 
+        void Chip(FVector2f Center, FVector2f Axis, float Length, float Width, FColor Color, float Alpha)
+        {
+            const FVector2f Side(-Axis.Y*Width,Axis.X*Width);
+            const int32 I = Vertices.Num();
+            Point(Center-Axis*Length,Color,Alpha);
+            Point(Center+Side,Color,Alpha);
+            Point(Center+Axis*Length,Color,Alpha);
+            Point(Center-Side,FColor(Color.R/2,Color.G/2,Color.B/2),Alpha);
+            Indices.Append({SlateIndex(I),SlateIndex(I+1),SlateIndex(I+2),
+                SlateIndex(I),SlateIndex(I+2),SlateIndex(I+3)});
+        }
+
         void Impact(FVector2f Center, float Angle, float Size, float T, float Flash, bool bHeavy, int32 Grade)
         {
             const FVector2f Along(FMath::Cos(Angle),FMath::Sin(Angle));
@@ -142,11 +155,12 @@ void UGHImpactRouter::Draw(APlayerController& Player, const FGeometry& Geo, FSla
 {
     GH::Hit::FSample Sample(TEXT("Draw"));
     const auto* Debug = SelectedSample();
-    if (!Debug && Cues.IsEmpty() && Blades.IsEmpty()) return;
+    const double Now = GetWorld()->GetTimeSeconds();
+    constexpr float ChipLife = .38f;
+    if (!Debug && Cues.IsEmpty() && Blades.IsEmpty() && (Marks.IsEmpty() || Now-Marks.Last().At>=ChipLife)) return;
     int32 W, H;
     Player.GetViewportSize(W,H);
     if (W<=0 || H<=0) return;
-    const double Now = GetWorld()->GetTimeSeconds();
     FVector Eye;
     FRotator View;
     Player.GetPlayerViewPoint(Eye,View);
@@ -303,6 +317,64 @@ void UGHImpactRouter::Draw(APlayerController& Player, const FGeometry& Geo, FSla
             }
         }
         for (const auto& Strip : Strips) DrawStrip(Strip);
+    }
+
+    // 弹孔留在世界中，短时飞屑与命中闪光共用一批顶点。飞散方向取表面法线，重力指向星心。
+    for (int32 Index=Marks.Num()-1; Index>=0; --Index)
+    {
+        const auto& Mark = Marks[Index];
+        const float Age = float(Now-Mark.At);
+        if (Age>=ChipLife) break;
+        const bool Metal = Mark.Surface==EGHShotSurface::Metal, Wood = Mark.Surface==EGHShotSurface::Wood;
+        const bool Soil = Mark.Surface==EGHShotSurface::Soil;
+        const float Life = Metal ? .23f : ChipLife;
+        if (Age<0.f || Age>=Life) continue;
+        const FVector Origin = Mark.Point+Mark.Normal*1.5;
+        FVector2f Center;
+        if (!Visible(Origin,Player.GetPawn()) || !Project(Origin,Center)) continue;
+        const float Scale = FMath::Clamp(720.f/float(FMath::Max(1.,FVector::Distance(Origin,Eye))),.35f,1.7f);
+        const float T = Age/Life;
+        const float Fade = 1.f-T;
+        const FVector Up = (Origin-GH::Planet::HomeCenter).GetSafeNormal();
+        FVector U,V;
+        Mark.Normal.FindBestAxisVectors(U,V);
+        const FColor Tint = Metal ? FColor(255,173,54) : Wood ? FColor(214,154,85) :
+            Soil ? FColor(171,131,84) : FColor(174,166,145);
+        if (Metal)
+            Light.Glint(Center,{1,0},Scale*26.f,Scale*17.f,FColor(255,223,153),Flash*Fade*Fade);
+        else if (!Wood)
+        {
+            const float Radius = Scale*(9.f+26.f*T);
+            for (int32 I=0; I<4; ++I)
+            {
+                FVector2f Dust;
+                const FVector Drift = Mark.Normal*(4.+15.*T) + Up*(T*21.) +
+                    (U*FMath::Cos(1.6*I)+V*FMath::Sin(1.6*I))*(T*18.);
+                if (Project(Origin+Drift,Dust))
+                    Light.Glint(Dust,{1,0},Radius,Radius*.87f,Tint,(Soil ? .48f : .3f)*Fade);
+            }
+        }
+        FRandomStream Scatter(int32(GetTypeHash(Mark.Point)));
+        for (int32 I=0; I<(Metal ? 10 : 7); ++I)
+        {
+            const double A = I*2.4+Scatter.FRandRange(-.32f,.32f);
+            const FVector Along = U*FMath::Cos(A)+V*FMath::Sin(A);
+            const FVector Velocity = (Along*Scatter.FRandRange(65.f,180.f) +
+                Mark.Normal*Scatter.FRandRange(65.f,165.f))*(Metal ? 1.85 : 1.);
+            const FVector Offset = Velocity*Age-Up*(490.*Age*Age);
+            if (Offset.Dot(Mark.Normal)<0.) continue;
+            FVector2f Chip, Tail;
+            if (!Project(Origin+Offset,Chip) ||
+                !Project(Origin+Offset-(Velocity-Up*(980.*Age))*.02,Tail)) continue;
+            const FVector2f Axis = (Chip-Tail).GetSafeNormal();
+            if (Metal)
+            {
+                const float Length = Scale*(6.f+I%3*4.f)*Fade;
+                Light.Glint(Chip,Axis,Length,3.1f*Scale,Tint,Flash*Fade);
+                Light.Glint(Chip,Axis,Length*.72f,1.25f*Scale,FColor::White,Flash*Fade);
+            }
+            else Light.Chip(Chip,Axis,Scale*(Wood ? 6.f : 2.8f),Scale*(Wood ? 1.25f : 2.f),Tint,Fade);
+        }
     }
 
     for (const auto& Cue : Cues)

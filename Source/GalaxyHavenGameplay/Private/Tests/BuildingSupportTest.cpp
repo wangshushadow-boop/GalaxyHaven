@@ -3,6 +3,46 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHDrillShapeTest, "GalaxyHaven.Chart.StructureDrill",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
+    EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHDrillShapeTest::RunTest(const FString&)
+{
+    using namespace GH::Building;
+    FPiece Floor;
+    Floor.FloorId = Floor.Id = 1;
+    const FVector Top(0,0,Floor.Extent().Z);
+    const double Mass = Floor.MassKg();
+    TestFalse(TEXT("未命中不能改形"),Floor.CutLocal(Top + FVector(1000,0,0),60.));
+    TestTrue(TEXT("完整地基仍使用原碰撞"),!Floor.Drill.Edited() && Floor.CollisionBoxes().Num() == 1);
+    TestTrue(TEXT("首刀只去掉地基上表面"),Floor.CutLocal(Top,60.) && Floor.Drill.Valid() &&
+        Floor.Drill.Connected() && Floor.HasFooting(4) && Floor.MassKg() < Mass);
+    const auto Last = Floor.Drill;
+    TestFalse(TEXT("重复切削同一空区无效"),Floor.CutLocal(Top,60.));
+    TestTrue(TEXT("空刀不改变形状"),Floor.Drill == Last);
+    TestTrue(TEXT("沿命中点继续钻穿，仅中部支点失效"),Floor.CutLocal(FVector(0,0,-10),60.) &&
+        !Floor.HasFooting(4) && Floor.Contacts == (0x1ff ^ (1<<4)) && Floor.MassKg() > 0.);
+    for (const auto& Box : Floor.Drill.Boxes)
+        TestFalse(TEXT("剩余碰撞不得挡住洞口"),Box.IsInsideOrOn(FVector::ZeroVector));
+
+    FPiece Post, Roof;
+    Post.Id = 2;
+    Roof.Id = 3;
+    Post.FloorId = Roof.FloorId = 1;
+    Post.Kind = EPart::Post;
+    Roof.Kind = EPart::Roof;
+    TestTrue(TEXT("完整立柱可承重"),Post.Supports(Roof));
+    TestTrue(TEXT("柱身截断后仅保留两段，不能隔空承重"),
+        Post.CutLocal(FVector(Post.Extent().X,0,0),80.) && Post.CollisionBoxes().Num() == 2 &&
+        !Post.Drill.Connected() && !Post.Supports(Roof));
+    FPiece Decor;
+    Decor.Kind = EPart::Decor;
+    TestTrue(TEXT("最大档也不能整件删除摆件"),Decor.CutLocal(FVector(0,0,Decor.Extent().Z),100.) &&
+        Decor.Drill.Edited() && Decor.Drill.Remaining > 0.f);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBuildingSupportTest, "GalaxyHaven.Chart.Structure",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)

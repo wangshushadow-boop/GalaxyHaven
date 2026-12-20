@@ -84,7 +84,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHBagLayout
     uint64 NextInstance = 1;
 
     void Initialize(const TArray<int32>& Totals);
-    bool Reconcile(const TArray<int32>& Totals, bool bMergeStacks = true);
+    bool Reconcile(const TArray<int32>& Totals);
     bool Move(int32 From, int32 To, int32 Amount, int32 ExpectedVersion);
     bool Sort(int32 ExpectedVersion);
     uint8 Worn() const;

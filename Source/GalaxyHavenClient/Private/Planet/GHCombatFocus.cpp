@@ -27,20 +27,38 @@ namespace
 void SGHPlanetView::SetSwordGuard(bool bRaised)
 {
     if (bRaised == (GuardLife != 0)) return;
-    bGuardConfirmed = false;
-    if (!Walker.IsValid())
+    if (bRaised)
     {
-        GuardLife = 0;
+        if (!Walker.IsValid() || !CanLockOn(*Walker.Get()) || Walker->HeldItem() != EGHHeldItem::Sword ||
+            Walker->GetTraversal() != EGHTraversal::None) return;
+        GuardLife = Walker->Actions().Life();
+        GuardEntry = Walker->Hands().HeldEntry();
+        SendSwordGuard();
         return;
     }
-    auto& Moves = Walker->Actions();
-    if (bRaised && (Walker->HeldItem() != EGHHeldItem::Sword || bMeleeHeld || MeleeId ||
-        !Moves.Allows(EGHMotion::Guard))) return;
+    if (Walker.IsValid() && bGuardSent)
+    {
+        Walker->Actions().ServerSwordGuard(false,GuardLife);
+        Walker->SetAiming(bAiming || LockedTarget.IsValid());
+    }
+    GuardLife = 0;
+    bGuardSent = bGuardConfirmed = false;
+}
 
-    const int32 Life = bRaised ? Moves.Life() : GuardLife;
-    GuardLife = bRaised ? Life : 0;
-    Moves.ServerSwordGuard(bRaised,Life);
-    Walker->SetAiming(bAiming || GuardLife || LockedTarget.IsValid());
+void SGHPlanetView::SendSwordGuard()
+{
+    auto& Moves = Walker->Actions();
+    // 松开左键和举剑走不同的可靠通道。等出刀回执，避免格挡先到专服吞掉本次攻击。
+    if (bReleaseMelee || Moves.IsPredicting()) return;
+    const auto Frame = Moves.View().Frame;
+    const bool bAttacking = Frame.bSword && (Frame.Motion == EGHMotion::Strike || Frame.Motion == EGHMotion::Heavy);
+    // 长按左键还在蓄力时，保留右键意图，松手出刀后再交给专服。
+    if (!bAttacking && MeleeId) return;
+    if (!bAttacking && (bMeleeHeld || !Moves.Allows(EGHMotion::Guard)))
+        return SetSwordGuard(false);
+    bGuardSent = true;
+    Moves.ServerSwordGuard(true,GuardLife);
+    if (!bAttacking) Walker->SetAiming(true);
 }
 
 void SGHPlanetView::SetCombatTarget(AGHBeast* Target)
@@ -49,7 +67,7 @@ void SGHPlanetView::SetCombatTarget(AGHBeast* Target)
     LockedEncounter = Target ? Target->Encounter() : 0;
     if (!Walker.IsValid()) return;
     // 只借用移动组件已有的朝向同步和侧移，不触发右键变焦。
-    Walker->SetAiming(bAiming || GuardLife || Target != nullptr);
+    Walker->SetAiming(bAiming || bGuardConfirmed || Target != nullptr);
     if (Player.IsValid()) Player->SetControlRotation(CombatForward().Rotation());
 }
 
@@ -104,17 +122,22 @@ bool SGHPlanetView::CycleCombatTarget()
 void SGHPlanetView::UpdateCombatFocus()
 {
     if (!GuardLife && !LockedEncounter) return;
-    const bool bCombat = Walker.IsValid() && IsMouseLook() && !bBuilding && !BlueprintActive() &&
+    const bool bCombat = Walker.IsValid() && UsesLookCamera() && !bBuilding && !BlueprintActive() &&
         CanLockOn(*Walker.Get());
     if (GuardLife)
     {
         // 等专服确认首次举剑。破防或疾步打断之后，即使右键未松开也恢复普通输入。
-        const bool bGuarding = bCombat && Walker->Actions().Current() == EGHMotion::Guard;
-        if (!bCombat || Walker->HeldItem() != EGHHeldItem::Sword ||
+        const auto Motion = bCombat ? Walker->Actions().Current() : EGHMotion::Idle;
+        if (!bCombat || Walker->Hands().HeldEntry() != GuardEntry || Motion == EGHMotion::Dash ||
             GuardLife != Walker->Actions().Life() || Walker->GetTraversal() != EGHTraversal::None ||
-            (bGuardConfirmed && !bGuarding))
+            (bGuardConfirmed && Motion != EGHMotion::Guard))
             SetSwordGuard(false);
-        else if (bGuarding) bGuardConfirmed = true;
+        else if (!bGuardSent) SendSwordGuard();
+        else if (!bGuardConfirmed && Motion == EGHMotion::Guard)
+        {
+            bGuardConfirmed = true;
+            Walker->SetAiming(true);
+        }
     }
 
     const auto* Beast = LockedTarget.Get();

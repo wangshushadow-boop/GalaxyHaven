@@ -170,7 +170,6 @@ bool FGHSettingsTest::RunTest(const FString&)
             Settings->Set(EId::BaseTurn,3);
             Settings->Set(EId::WallTurn,2);
             Settings->Set(EId::Opacity,.5);
-            Settings->Set(EId::Confirm,1);
             if (!Page(4)) return false;
             break;
         case 10:
@@ -220,12 +219,6 @@ bool FGHSettingsTest::RunTest(const FString&)
             TestEqual(TEXT("按个人步长反向转动实际地基"),int32(View->Placement.Turns),
                 (24-View->TurnStep(GH::Building::EPart::Foundation)/15)%24);
             Settings->Reset(EId::Reverse);
-            FGHBuildRequest Request;
-            Request.TargetId=9;
-            TestFalse(TEXT("第一次拆除待确认"),View->ConfirmRemoval(Request));
-            Request.TargetId=10;
-            TestFalse(TEXT("换目标后重新确认"),View->ConfirmRemoval(Request));
-            TestTrue(TEXT("第二次同目标允许提交"),View->ConfirmRemoval(Request));
             if (View->IsMouseLook()) Tap(EKeys::Escape);
             Tap(EKeys::Escape);
             break;

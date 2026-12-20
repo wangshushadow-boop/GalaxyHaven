@@ -419,6 +419,13 @@ FGHActionFrame UGHActions::Next(EGHMotion Move, const FGHSkillDefinition* Skill)
         const FIntPoint Contact = Rules.Melee.Window(Frame.Tier, Frame.Combo);
         Frame.BeginMs = Contact.X;
         Frame.EndMs = Contact.Y;
+        if (Frame.bSword)
+        {
+            const auto Cut = GH::Melee::SwordCut(Move == EGHMotion::Heavy,Frame.Combo);
+            // 扩大判定时段不能挤占下一刀的接招时间，也不改变重击原本的接招起点。
+            const int32 Limit = Move == EGHMotion::Strike ? Frame.ComboOpenMs : FMath::Max(Frame.EndMs,Frame.EvadeFromMs);
+            Frame.EndMs = FMath::Min(Frame.EndMs + Cut.FollowMs,Limit);
+        }
         if (Frame.bSword && Move == EGHMotion::Heavy)
             Frame.ComboOpenMs = FMath::Max(Frame.EndMs,Frame.EvadeFromMs);
         Frame.StrikeUp = (Pawn.GetActorLocation() - GH::Planet::HomeCenter).GetSafeNormal();
@@ -429,7 +436,8 @@ FGHActionFrame UGHActions::Next(EGHMotion Move, const FGHSkillDefinition* Skill)
 
 void UGHActions::RefreshTickEnabled()
 {
-    const bool bServerWork = Swing.Serial || Active.Instance || Authoritative.PressId || Authoritative.QueuedId;
+    const bool bServerWork = Swing.Serial || Active.Instance || Authoritative.PressId || Authoritative.QueuedId ||
+        Authoritative.bGuardQueued;
     SetComponentTickEnabled(GetOwner()->HasAuthority() ? bServerWork : Buffered != EGHMotion::Idle);
 }
 
@@ -449,13 +457,45 @@ void UGHActions::Publish(const FGHActionFrame& Frame)
 
 void UGHActions::ServerSwordGuard_Implementation(bool bRaised, int32 ExpectedLife)
 {
-    auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     if (ExpectedLife != LifeId) return;
     if (!bRaised)
     {
+        CancelQueuedGuard();
         if (Authoritative.Motion == EGHMotion::Guard && Authoritative.bSword) Commit(EGHMotion::Idle);
         return;
     }
+    const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    if (Authoritative.bGuardQueued || !Pawn.IsPlayerControlled() || Pawn.Health() <= 0 ||
+        Pawn.HeldItem() != EGHHeldItem::Sword || Pawn.Mount().IsMounted() ||
+        Pawn.GetTraversal() != EGHTraversal::None) return;
+
+    // 挥剑判定结束后仍要等本刀完整收招才能格挡。
+    if (Authoritative.bSword && (Authoritative.Motion == EGHMotion::Strike || Authoritative.Motion == EGHMotion::Heavy) &&
+        (Active.Instance || Now() - Authoritative.StartedMs < Authoritative.DurationMs))
+    {
+        if (Authoritative.WeaponEntry != Pawn.Hands().HeldEntry()) return;
+        auto Frame = Authoritative;
+        // 防御优先于尚未出手的下一刀，不改变本刀的实例、命中窗口或朝向。
+        GH::Actions::DropPress(Frame);
+        GH::Actions::DropQueue(Frame);
+        Frame.bGuardQueued = true;
+        Publish(Frame);
+        return;
+    }
+    RaiseSwordGuard();
+}
+
+void UGHActions::CancelQueuedGuard()
+{
+    if (!Authoritative.bGuardQueued) return;
+    auto Frame = Authoritative;
+    Frame.bGuardQueued = false;
+    Publish(Frame);
+}
+
+void UGHActions::RaiseSwordGuard()
+{
+    auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     if (!Pawn.IsPlayerControlled() || Pawn.HeldItem() != EGHHeldItem::Sword || Active.Instance ||
         Authoritative.PressId || Authoritative.QueuedId || !Allows(EGHMotion::Guard)) return;
 
@@ -494,8 +534,9 @@ bool UGHActions::Press(int32 Id, AGHBeast* Beast)
     if (!Pawn.HasAuthority() || Id <= 0 || (Beast && !Beast->Health()) || HeldMs() >= 0 ||
         !GH::Planet::CanMelee(Pawn.HeldItem()) || Authoritative.Serial == MAX_int32) return false;
     const int64 Time = Now();
-    // 不允许新的按压缓存替换仍在结算中的练习动作序号。
-    if (Swing.Serial || (Authoritative.Motion == M::Guard && Current() == M::Guard)) return false;
+    // 练习动作结算和持剑等待格挡期间都不接受下一次攻击按压。
+    if (Swing.Serial || Authoritative.bGuardQueued || (Authoritative.Motion == M::Guard && Current() == M::Guard))
+        return false;
     const auto Result = Check(Pawn, Authoritative, Time, M::Charge, true);
     if (!Result.accepted() && Result.status != Status::Buffered) return false;
     auto Frame = Authoritative;
@@ -580,6 +621,14 @@ void UGHActions::TickMelee()
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     const int64 Time = Now();
     if (Active.Instance) AdvanceMelee(Time);
+    if (Authoritative.bGuardQueued)
+    {
+        // 先结算跨帧的最后一次接触，再在收招当帧按当前角色状态复核格挡。
+        if (Time - Authoritative.StartedMs < Authoritative.DurationMs) return;
+        if (Authoritative.WeaponEntry == Pawn.Hands().HeldEntry()) RaiseSwordGuard();
+        CancelQueuedGuard();
+        return;
+    }
     if (!Authoritative.PressId && !Authoritative.QueuedId) return;
     const auto* Session = Journal(Pawn);
     auto Frame = Authoritative;
@@ -710,6 +759,7 @@ void UGHActions::OnHeldChange()
         return;
     }
     // 当场注销接触检测。即使同一帧内又切回原剑，旧攻击也不会恢复。
+    CancelQueuedGuard();
     CancelMelee(EGHMissReason::Invalid);
     if (Authoritative.Motion == EGHMotion::Guard && Authoritative.bSword)
         Commit(EGHMotion::Idle);
@@ -730,7 +780,7 @@ void UGHActions::CancelLocalMelee()
 bool UGHActions::HasBuffer() const
 {
     const auto& Frame = Visible();
-    return Buffered != EGHMotion::Idle || (Frame.QueuedId && Now() < Frame.ExpiresMs &&
+    return Buffered != EGHMotion::Idle || Frame.bGuardQueued || (Frame.QueuedId && Now() < Frame.ExpiresMs &&
         (!Frame.PressId || Now() - Frame.PressedMs < Frame.Timing.LightMs));
 }
 
@@ -806,7 +856,7 @@ void UGHActions::TickComponent(float Delta, ELevelTick Type, FActorComponentTick
     if (GetOwner()->HasAuthority())
     {
         if (Swing.Serial) AdvanceSwing();
-        if (Active.Instance || Authoritative.PressId || Authoritative.QueuedId) TickMelee();
+        if (Active.Instance || Authoritative.PressId || Authoritative.QueuedId || Authoritative.bGuardQueued) TickMelee();
         return;
     }
     using namespace GH::Actions;

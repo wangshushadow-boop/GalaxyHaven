@@ -50,6 +50,75 @@ void AGHFallenRock::OnRep_Cells()
     BuildShape();
 }
 
+bool AGHFallenRock::Chip(AGHHomeScene& Scene, GH::Planet::FHomeTerrain& Terrain, FVector Point, double Radius)
+{
+    using namespace GH::Planet;
+    if (!HasAuthority() || !Rock || Radius <= 0. || Point.ContainsNaN()) return false;
+    const int32 Index = Scene.Rocks.IndexOfByPredicate([this](const auto& Actor){ return Actor.Get() == this; });
+    if (Index == INDEX_NONE || !Terrain.Fallen.IsValidIndex(Index) || &Terrain.Fallen[Index].Get() != Rock.Get() ||
+        Scene.Rocks.Num() != Terrain.Fallen.Num()) return false;
+
+    const FTransform Pose = GetActorTransform();
+    const FVector Local = Pose.InverseTransformPosition(Point);
+    TSet<FIntVector> Left;
+    for (const auto& Cell : Rock->Cells)
+    {
+        const FVector Center = FVector(Cell - Rock->Origin) * 100.;
+        if (FBox::BuildAABB(Center,FVector(50.)).ComputeSquaredDistanceToPoint(Local) > Radius * Radius)
+            Left.Add(Cell);
+    }
+    if (Left.Num() == Rock->Cells.Num()) return false;
+
+    // 剩余岩块按六邻域重新分组。沿用初始形状复制协议，重建刚体时保留当前姿态和速度。
+    auto* Body = CastChecked<UPrimitiveComponent>(GetRootComponent());
+    TArray<TSharedRef<FFallenRock>> Parts;
+    TArray<AGHFallenRock*> Spawned;
+    for (const auto& Seed : Rock->Cells)
+    {
+        if (!Left.Remove(Seed)) continue;
+        auto Part = MakeShared<FFallenRock>();
+        Part->Origin = Seed;
+        Part->Cells.Add(Seed);
+        for (int32 I = 0; I < Part->Cells.Num(); ++I)
+        {
+            const FIntVector Cell = Part->Cells[I];
+            for (int32 Axis = 0; Axis < 3; ++Axis)
+            for (int32 Sign : {-1,1})
+            {
+                auto Neighbor = Cell;
+                Neighbor[Axis] += Sign;
+                if (!Left.Remove(Neighbor)) continue;
+                Part->Cells.Add(Neighbor);
+                Part->Origin = Part->Origin.ComponentMin(Neighbor);
+            }
+        }
+        const FVector Origin = Pose.TransformPosition(FVector(Part->Origin - Rock->Origin) * 100.);
+        Part->Pose = FTransform(Pose.GetRotation(),Origin);
+        Part->Velocity = Body->GetPhysicsLinearVelocityAtPoint(Origin);
+        Part->AngularVelocity = Body->GetPhysicsAngularVelocityInRadians();
+        auto* Actor = GetWorld()->SpawnActor<AGHFallenRock>();
+        if (!Actor)
+        {
+            for (auto* Pending : Spawned) Pending->Destroy();
+            return false;
+        }
+        Spawned.Add(Actor);
+        Parts.Add(Part);
+    }
+    // 两份索引同时替换，重新进入家园也不会复活旧碎块。坍塌物不重复结算采矿产出。
+    Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Scene.Rocks.RemoveAt(Index);
+    Terrain.Fallen.RemoveAt(Index);
+    for (int32 I = 0; I < Parts.Num(); ++I)
+    {
+        Terrain.Fallen.Add(Parts[I]);
+        Scene.Rocks.Add(Spawned[I]);
+        Spawned[I]->Start(Parts[I]);
+    }
+    Destroy();
+    return true;
+}
+
 void AGHFallenRock::BuildShape()
 {
     auto& Shape = *CastChecked<UDynamicMeshComponent>(GetRootComponent());

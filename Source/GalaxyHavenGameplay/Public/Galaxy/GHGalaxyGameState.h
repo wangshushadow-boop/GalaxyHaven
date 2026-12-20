@@ -103,6 +103,9 @@ struct FGHPlacedPart
     TArray<FGHWallDamage> WallDamage;
 
     UPROPERTY()
+    FGHDrillShape Drill;
+
+    UPROPERTY()
     TArray<FGHWallBlock> Blocks;
 
     UPROPERTY()
