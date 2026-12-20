@@ -1,10 +1,8 @@
 #include "Inventory/GHItemCatalog.h"
+#include "Data/GHDataTables.h"
+#include "Data/GHItemRows.h"
 #include "Inventory/GHHandSlots.h"
-#include "Inventory/GHItemProfiles.h"
 #include "Misc/CommandLine.h"
-#include "Misc/Crc.h"
-#include "Misc/FileHelper.h"
-#include "Misc/Paths.h"
 
 const TCHAR* GH::Inventory::MaterialName(int32 Index)
 {
@@ -33,22 +31,14 @@ namespace GH::Pack
             return !Out.IsNone();
         }
 
-        static const TCHAR* Parse(const TArray<FString>& V, FItemDefinition& Item)
+        static const TCHAR* Parse(const FGHItemRow& Row, const FItemCatalog& Profiles, FItemDefinition& Item)
         {
-            if (V.Num() != 7) return TEXT("Fields");
-            if (V[0].IsEmpty() || V[0].Len() > 3) return TEXT("Id");
-            int32 Id = 0;
-            for (TCHAR Digit : V[0])
-            {
-                if (Digit < '0' || Digit > '9') return TEXT("Id");
-                Id = 10 * Id + Digit - '0';
-            }
-            if (Id > LastVariantId) return TEXT("Id");
+            const int32 Id = Row.Id;
+            if (Id < 0 || Id > LastVariantId) return TEXT("Id");
             Item.Entry = EEntry(Id);
-            if (V[1].IsEmpty() || V[1].Len() > 32) return TEXT("Label");
-            Item.Label = V[1];
-            if (V[6] != TEXT("On") && V[6] != TEXT("Off")) return TEXT("Starter");
-            Item.bStarter = V[6] == TEXT("On");
+            if (Row.Label.IsEmpty() || Row.Label.Len() > 32) return TEXT("Label");
+            Item.Label = Row.Label;
+            Item.bStarter = Row.bStarter;
 
             // 旧编号与槽位绑定，不能通过配置把材料改成武器或把头盔装在其他部位。
             constexpr const TCHAR* Hands[] = {
@@ -62,21 +52,21 @@ namespace GH::Pack
             const TCHAR* RequiredSlot = TEXT("Bag");
             if (MaterialIndex(Item.Entry) != Inventory::ResourceCount)
             {
-                if (Item.bStarter) return TEXT("Starter");
+                if (Item.bStarter) return TEXT("bStarter");
             }
             else if ((Item.Entry >= EEntry::Helmet && Item.Entry <= EEntry::Boots) || Item.Entry == EEntry::SurveyPack)
             {
                 const bool bSurvey = Item.Entry == EEntry::SurveyPack;
-                if (bSurvey && Item.bStarter) return TEXT("Starter");
+                if (bSurvey && Item.bStarter) return TEXT("bStarter");
                 const int32 Index = int32(bSurvey ? EEntry::Pack : Item.Entry) - int32(EEntry::Helmet);
                 RequiredSlot = Slots[Index];
                 Item.Slot = Cells + Index;
             }
-            else if (Id >= FirstVariantId && V[2] != TEXT("Hand"))
+            else if (Id >= FirstVariantId && Row.Slot != TEXT("Hand"))
             {
                 // 同类穿戴件复用基础外观。背包槽涉及扩容与回收，只能由原配方生成。
                 for (int32 I = 0; I < Wearables; ++I)
-                    if (I != int32(EEntry::Pack) - int32(EEntry::Helmet) && V[2] == Slots[I])
+                    if (I != int32(EEntry::Pack) - int32(EEntry::Helmet) && Row.Slot == Slots[I])
                         Item.Slot = Cells + I;
                 if (Item.Slot == INDEX_NONE) return TEXT("Slot");
                 RequiredSlot = Slots[Item.Slot-Cells];
@@ -89,82 +79,84 @@ namespace GH::Pack
                 if (Id >= FirstVariantId) Item.Hand = EGHHeldItem::Sword;
                 if (Item.Hand == EGHHeldItem::Empty) return TEXT("Id");
             }
-            if (V[2] != RequiredSlot) return TEXT("Slot");
-            if (V[3] != Hands[int32(Item.Hand)]) return TEXT("Hand");
-            if (!Key(V[4], Item.Attack) || !Key(V[5], Item.Visual) ||
-                !ValidItemProfiles(Item.Hand, Item.Attack, Item.Visual)) return TEXT("Attack/Visual");
-            return nullptr;
-        }
-
-        static FItemCatalog Load()
-        {
-            TArray<FString> Rows = GetDefault<UGHItemSettings>()->Entries;
-#if WITH_DEV_AUTOMATION_TESTS
-            if (FParse::Param(FCommandLine::Get(), TEXT("GHItemVariantTest")))
+            if (Row.Slot != RequiredSlot) return TEXT("Slot");
+            if (Row.Hand != Hands[int32(Item.Hand)]) return TEXT("Hand");
+            if (!Key(Row.Attack, Item.Attack)) return TEXT("Attack");
+            if (!Key(Row.Visual, Item.Visual)) return TEXT("Visual");
+            if (Item.Hand == EGHHeldItem::Sword ? !Profiles.Weapons.Rows.Contains(Item.Attack) : !Item.Attack.IsNone())
+                return TEXT("Attack");
+            if (Item.Hand == EGHHeldItem::Sword || Item.Hand == EGHHeldItem::Bow)
             {
-                TArray<FString> Extra;
-                if (!FFileHelper::LoadFileToStringArray(Extra, *(FPaths::ProjectDir() / TEXT("Tests/ItemVariant.txt"))))
-                {
-                    UE_LOG(LogTemp, Error, TEXT("物品测试配置 Tests/ItemVariant.txt 读取失败"));
-                    return {};
-                }
-                Rows.Append(Extra);
+                const auto* Model = Profiles.Visuals.Find(Item.Visual);
+                if (!Model || Model->Hand != Item.Hand) return TEXT("Visual");
             }
-#endif
-            FItemCatalog Catalog;
-            const FString Error = BuildItemCatalog(Rows, Catalog);
-            if (!Error.IsEmpty()) UE_LOG(LogTemp, Error, TEXT("物品目录加载失败 %s"), *Error);
-            return Catalog;
-        }
-
-        static const FItemCatalog& Get()
-        {
-            static const FItemCatalog Catalog = Load();
-            return Catalog;
+            else if (!Item.Visual.IsNone()) return TEXT("Visual");
+            return nullptr;
         }
     }
 
-    FString BuildItemCatalog(TConstArrayView<FString> Rows, FItemCatalog& Out)
+    FString LoadItemRows(FItemRows& Rows, const TCHAR* Fixture)
     {
-        if (Rows.Num() > Items::FixedCount + Items::LastVariantId - Items::FirstVariantId + 1)
-            return TEXT("GHItemSettings.Entries 条目过多");
+        if (FString Error = Data::Read(TEXT("Items/Items"), Rows.Items, Fixture); !Error.IsEmpty()) return Error;
+        if (FString Error = Data::Read(TEXT("Items/Weapons"), Rows.Weapons); !Error.IsEmpty()) return Error;
+        return Data::Read(TEXT("Items/WeaponVisuals"), Rows.Visuals);
+    }
+
+    FString BuildItemCatalog(const FItemRows& Rows, FItemCatalog& Out)
+    {
+        if (Rows.Items.Num() > Items::FixedCount + Items::LastVariantId - Items::FirstVariantId + 1)
+            return TEXT("Items/Items 条目过多");
         FItemCatalog Candidate;
-        TArray<FString> Canonical;
+        if (FString Error = Melee::BuildWeaponProfiles(Rows.Weapons, Candidate.Weapons); !Error.IsEmpty()) return Error;
+        if (FString Error = BuildWeaponVisuals(Rows.Visuals, Candidate); !Error.IsEmpty()) return Error;
+        TArray<uint32> Hashes;
         int32 Fixed = 0, Starters = 0;
-        for (int32 I = 0; I < Rows.Num(); ++I)
+        for (const auto& Row : Rows.Items)
         {
-            TArray<FString> Fields;
-            Rows[I].ParseIntoArray(Fields, TEXT("|"), false);
-            for (auto& Field : Fields) Field.TrimStartAndEndInline();
             FItemDefinition Item;
-            const TCHAR* Error = Items::Parse(Fields, Item);
+            const TCHAR* Error = Items::Parse(Row, Candidate, Item);
             if (!Error && Candidate.Items.Contains(Item.Entry)) Error = TEXT("Id 重复");
             if (int32(Item.Entry) < Items::FirstVariantId) ++Fixed;
             else if (!Error && Item.bStarter && ++Starters > Items::MaxStarterVariants)
-                Error = TEXT("Starter 初始背包容量不足");
-            if (Error)
-                return FString::Printf(TEXT("GHItemSettings.Entries[%d] Id=%s 字段 %s 无效"),
-                    I, Fields.IsEmpty() ? TEXT("?") : *Fields[0], Error);
+                Error = TEXT("bStarter 初始背包容量不足");
+            if (Error) return FString::Printf(TEXT("Items/Items Id=%d 字段 %s 无效"), Row.Id, Error);
             Candidate.Items.Add(Item.Entry, MoveTemp(Item));
-            Canonical.Add(FString::Join(Fields, TEXT("|")));
+            Hashes.Add(Data::ItemFieldsHash({*Row.Label, *Row.Slot, *Row.Hand, *Row.Attack, *Row.Visual},
+                HashCombine(Row.Id, Row.bStarter)));
         }
-        if (Fixed != Items::FixedCount) return TEXT("GHItemSettings.Entries 缺少固定编号");
+        if (Fixed != Items::FixedCount) return TEXT("Items/Items 缺少固定编号");
         Candidate.Items.KeySort([](EEntry A, EEntry B){ return A < B; });
-        Canonical.Sort();
-        Candidate.Version = int32(FCrc::StrCrc32(*FString::Join(Canonical, TEXT("\n")), ItemProfilesHash()) & MAX_int32);
-        if (!Candidate.Version) Candidate.Version = 1;
+        Candidate.Version = Data::ItemTableVersion(Hashes, Candidate.Version);
         Out = MoveTemp(Candidate);
         return {};
     }
 
+    const FItemCatalog& ItemCatalog()
+    {
+        static const FItemCatalog Catalog = []
+        {
+            const TCHAR* Fixture = nullptr;
+#if WITH_DEV_AUTOMATION_TESTS
+            if (FParse::Param(FCommandLine::Get(), TEXT("GHItemVariantTest"))) Fixture = TEXT("ItemVariant/Items");
+#endif
+            FItemCatalog Result;
+            FItemRows Rows;
+            FString Error = LoadItemRows(Rows, Fixture);
+            if (Error.IsEmpty()) Error = BuildItemCatalog(Rows, Result);
+            if (!Error.IsEmpty()) UE_LOG(LogTemp, Error, TEXT("物品目录加载失败 %s"), *Error);
+            return Result;
+        }();
+        return Catalog;
+    }
+
     const FItemDefinition* FindItem(EEntry Entry)
     {
-        return Items::Get().Items.Find(Entry);
+        return ItemCatalog().Items.Find(Entry);
     }
 
     int32 ItemCatalogVersion()
     {
-        return Items::Get().Version;
+        return ItemCatalog().Version;
     }
 
     int32 WearSlot(EEntry Entry)
@@ -183,7 +175,7 @@ namespace GH::Pack
     void InitializeEquipment(FGHBagLayout& Bag)
     {
         int32 NextVariant = Items::FirstVariantSlot;
-        for (const auto& Pair : Items::Get().Items)
+        for (const auto& Pair : ItemCatalog().Items)
         {
             const auto& Item = Pair.Value;
             if (!Item.bStarter) continue;
@@ -194,5 +186,23 @@ namespace GH::Pack
             else
                 Bag.Slots[FirstToolSlot + int32(Item.Hand) - 1] = FGHBagSlot(Item.Entry);
         }
+    }
+}
+
+namespace GH::Data
+{
+    void RegisterItems(FRegistry& Registry)
+    {
+        Registry.Add<FGHItemRow>(TEXT("Items/Items"));
+        Registry.Add<FGHWeaponRow>(TEXT("Items/Weapons"));
+        Registry.Add<FGHWeaponVisualRow>(TEXT("Items/WeaponVisuals"));
+    }
+
+    FString ValidateItems()
+    {
+        Pack::FItemRows Rows;
+        if (FString Error = Pack::LoadItemRows(Rows); !Error.IsEmpty()) return Error;
+        Pack::FItemCatalog Candidate;
+        return Pack::BuildItemCatalog(Rows, Candidate);
     }
 }

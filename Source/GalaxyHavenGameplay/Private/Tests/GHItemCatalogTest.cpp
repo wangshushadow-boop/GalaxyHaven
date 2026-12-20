@@ -2,6 +2,7 @@
 #include "Inventory/GHHandSlots.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Data/GHItemRows.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 
@@ -12,13 +13,24 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHItemCatalogTest, "GalaxyHaven.Inventory.Item
 bool FGHItemCatalogTest::RunTest(const FString&)
 {
     using namespace GH::Pack;
-    TArray<FString> Rows = GetDefault<UGHItemSettings>()->Entries;
+    FItemRows Rows;
+    if (!TestTrue(TEXT("从原生数据表读取物品、攻击和外观"), LoadItemRows(Rows).IsEmpty())) return false;
     FItemCatalog Catalog;
     if (!TestTrue(TEXT("默认物品目录有效"), BuildItemCatalog(Rows, Catalog).IsEmpty() && Catalog.Version))
         return false;
     const int32 Original = Catalog.Version;
-    Rows.Swap(0, Rows.Num()-1);
-    TestTrue(TEXT("调整行顺序不改变版本"), BuildItemCatalog(Rows, Catalog).IsEmpty() && Original == Catalog.Version);
+    Rows.Items.Swap(0, Rows.Items.Num()-1);
+    Rows.Weapons.Swap(0, Rows.Weapons.Num()-1);
+    Rows.Visuals.Swap(0, Rows.Visuals.Num()-1);
+    TestTrue(TEXT("三张表重排行不改变版本"), BuildItemCatalog(Rows, Catalog).IsEmpty() && Original == Catalog.Version);
+    auto Changed = Rows;
+    Changed.Visuals[0].Scale = .66f;
+    TestTrue(TEXT("仅外观变化也会更新版本"), BuildItemCatalog(Changed, Catalog).IsEmpty() && Original != Catalog.Version);
+    Changed = Rows;
+    Changed.Weapons[0].ReachCm = TEXT("169");
+    TestTrue(TEXT("仅攻击变化也会更新版本"), BuildItemCatalog(Changed, Catalog).IsEmpty() && Original != Catalog.Version);
+    if (!TestTrue(TEXT("重新载入默认表和独立变体"), LoadItemRows(Rows, TEXT("ItemVariant/Items")).IsEmpty()))
+        return false;
     const auto* Metal = FindItem(EEntry::Metal);
     TestTrue(TEXT("材料显示采用目录名，越界不读数组"), Metal && Metal->Label == GH::Inventory::MaterialName(GH::Inventory::Metal) &&
         !*GH::Inventory::MaterialName(-1) && !*GH::Inventory::MaterialName(GH::Inventory::ResourceCount));
@@ -29,9 +41,6 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     TestTrue(TEXT("未注册的编号不允许手持或穿戴"), !IsHandItem(EEntry(255)) &&
         HandItem(EEntry(255)) == EGHHeldItem::Empty && WearSlot(EEntry(255)) == INDEX_NONE);
 
-    const FString Variant = TEXT("128|练习长剑|Hand|Sword|PracticeSword|PracticeSword|On");
-    Rows.Add(Variant);
-    Rows.Add(TEXT("129|练习头盔|Helmet|-|-|-|On"));
     if (!TestTrue(TEXT("新增同类武器改变版本"), BuildItemCatalog(Rows, Catalog).IsEmpty() &&
         Catalog.Version && Original != Catalog.Version)) return false;
     const auto CheckVariant = [&Catalog]()
@@ -44,32 +53,70 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     const auto* Helmet = Catalog.Items.Find(EEntry(129));
     TestTrue(TEXT("穿戴变体复用头盔槽"), Helmet && Helmet->Slot == Cells);
     const int32 Version = Catalog.Version;
-    const auto Reject = [&](const TCHAR* Reason, const FString& Bad)
+    const auto Reject = [&](const TCHAR* Reason, const FGHItemRow& Bad)
     {
-        Rows.Add(Bad);
+        Rows.Items.Add(Bad);
         const FString Error = BuildItemCatalog(Rows, Catalog);
-        Rows.Pop();
-        TestTrue(Reason, !Error.IsEmpty() && Version == Catalog.Version && Catalog.Items.Num() == Rows.Num() && CheckVariant());
+        Rows.Items.Pop();
+        TestTrue(Reason, !Error.IsEmpty() && Version == Catalog.Version &&
+            Catalog.Items.Num() == Rows.Items.Num() && CheckVariant());
     };
-    Reject(TEXT("拒绝重复编号"), Variant);
-    Reject(TEXT("拒绝建造保留编号"), TEXT("5|短剑|Hand|Sword|KnightSword|KnightSword|On"));
-    Reject(TEXT("拒绝编号越界"), TEXT("192|短剑|Hand|Sword|KnightSword|KnightSword|On"));
-    Reject(TEXT("拒绝武器装入头盔槽"), TEXT("130|短剑|Helmet|Sword|KnightSword|KnightSword|On"));
-    Reject(TEXT("拒绝未知攻击"), TEXT("130|短剑|Hand|Sword|Missing|KnightSword|On"));
-    Reject(TEXT("拒绝未知外观"), TEXT("130|短剑|Hand|Sword|KnightSword|Missing|On"));
-    Reject(TEXT("拒绝未实现行为"), TEXT("130|短剑|Hand|Spear|KnightSword|KnightSword|On"));
-    Reject(TEXT("不允许变体占用扩容专属背槽"), TEXT("130|试验背包|Pack|-|-|-|On"));
-    Reject(TEXT("拒绝未注册穿戴槽"), TEXT("130|练习装备|Other|-|-|-|On"));
-    Rows.Add(TEXT("130|练习护甲|Armor|-|-|-|On"));
-    Rows.Add(TEXT("131|练习靴|Boots|-|-|-|On"));
+    const auto* Variant = Rows.Items.FindByPredicate([](const FGHItemRow& Row) { return Row.Id == 128; });
+    if (!TestNotNull(TEXT("测试 CSV 包含练习剑"), Variant)) return false;
+    FGHItemRow Sword = *Variant;
+    Reject(TEXT("拒绝重复编号"), Sword);
+    Sword.Id = 5;
+    Reject(TEXT("拒绝建造保留编号"), Sword);
+    Sword.Id = 192;
+    Reject(TEXT("拒绝编号越界"), Sword);
+    Sword.Id = 130;
+    Sword.Slot = TEXT("Helmet");
+    Reject(TEXT("拒绝武器装入头盔槽"), Sword);
+    Sword.Slot = TEXT("Hand");
+    Sword.Attack = TEXT("Missing");
+    Reject(TEXT("拒绝未知攻击"), Sword);
+    Sword.Attack = TEXT("KnightSword");
+    Sword.Visual = TEXT("Missing");
+    Reject(TEXT("拒绝未知外观"), Sword);
+    Sword.Visual = TEXT("KnightSword");
+    Sword.Hand = TEXT("Spear");
+    Reject(TEXT("拒绝未实现行为"), Sword);
+    auto Armor = Sword;
+    Armor.Hand = Armor.Visual = Armor.Attack = TEXT("-");
+    Armor.Slot = TEXT("Pack");
+    Reject(TEXT("不允许变体占用扩容专属背槽"), Armor);
+    Armor.Slot = TEXT("Other");
+    Reject(TEXT("拒绝未注册穿戴槽"), Armor);
+    Armor.Slot = TEXT("Armor");
+    Armor.Label = TEXT("练习护甲");
+    Rows.Items.Add(Armor);
+    auto Boots = Armor;
+    Boots.Id = 131;
+    Boots.Slot = TEXT("Boots");
+    Boots.Label = TEXT("练习靴");
+    Rows.Items.Add(Boots);
     TestTrue(TEXT("初始发放不能挤占预留材料格"), !BuildItemCatalog(Rows, Catalog).IsEmpty() && Version == Catalog.Version);
-    Rows.RemoveAt(Rows.Num()-2, 2);
-    Rows.Add(TEXT("191|练习护甲|Armor|-|-|-|Off"));
+    Rows.Items.RemoveAt(Rows.Items.Num()-2, 2);
+    Armor.Id = 191;
+    Armor.bStarter = false;
+    Rows.Items.Add(Armor);
     FItemCatalog Extra;
     TestTrue(TEXT("末尾编号可复用其他槽位且不初始发放"), BuildItemCatalog(Rows, Extra).IsEmpty() &&
         Extra.Items.Contains(EEntry(191)) && Extra.Items[EEntry(191)].Slot == Cells+1 && !Extra.Items[EEntry(191)].bStarter);
-    Rows.Pop();
-    Rows.RemoveAt(0);
+    Rows.Items.Pop();
+    // 交叉引用必须查本批候选行，即使已缓存的运行时表中存在同名攻击或外观。
+    Changed = Rows;
+    Changed.Weapons.RemoveAll([](const auto& Row) { return Row.Key == TEXT("PracticeSword"); });
+    TestTrue(TEXT("缺失变体攻击时保留上版"), BuildItemCatalog(Changed, Catalog).Contains(TEXT("Attack")) &&
+        Catalog.Version == Version && CheckVariant());
+    Changed = Rows;
+    Changed.Visuals[0].Scale = 0.f;
+    TestTrue(TEXT("外观比例越界时保留上版"), BuildItemCatalog(Changed, Catalog).Contains(TEXT("WeaponVisuals")) &&
+        Catalog.Version == Version && CheckVariant());
+    Changed = Rows;
+    Changed.Visuals[0].Mesh = TEXT("../InvalidMesh");
+    TestTrue(TEXT("拒绝错误模型名"), !BuildItemCatalog(Changed, Catalog).IsEmpty() && Catalog.Version == Version);
+    Rows.Items.RemoveAll([](const FGHItemRow& Row) { return Row.Id == 0; });
     TestTrue(TEXT("缺失必要条目不发布半张表"), !BuildItemCatalog(Rows, Catalog).IsEmpty() && Version == Catalog.Version);
 
     FGHBagLayout Bag;

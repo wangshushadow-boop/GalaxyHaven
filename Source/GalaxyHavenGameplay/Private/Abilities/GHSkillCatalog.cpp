@@ -4,8 +4,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Crc.h"
-#include "Misc/FileHelper.h"
-#include "Misc/Paths.h"
+#include "Data/GHProgressionRows.h"
 
 namespace GH::Skills::Catalog
 {
@@ -53,45 +52,41 @@ namespace GH::Skills::Catalog
         return ParseConstant(Text, Value) && Value >= Def.Min && Value <= Def.Max;
     }
 
-    static const TCHAR* ParseEffect(const TArray<FString>& Fields, FEffect& Effect)
+    static const TCHAR* ParseEffect(const FGHEffectRow& Row, FEffect& Effect)
     {
-        if (Fields.Num() != 4) return TEXT("Fields");
-        if (Fields[2] == TEXT("StaminaCost")) Effect.Kind = Cost;
-        else if (Fields[2] == TEXT("Cooldown")) Effect.Kind = Cooldown;
+        if (Row.Kind == TEXT("StaminaCost")) Effect.Kind = Cost;
+        else if (Row.Kind == TEXT("Cooldown")) Effect.Kind = Cooldown;
         else return TEXT("Kind");
         const P Key = Effect.Kind == Cost ? P::DashCost : P::DashCooldownMs;
-        if (!Number(Fields[3], Key, Effect.Kind, Effect.Value, Effect.Bindings)) return TEXT("Value");
+        if (!Number(Row.Value, Key, Effect.Kind, Effect.Value, Effect.Bindings)) return TEXT("Value");
         return nullptr;
     }
 
-    static const TCHAR* ParseSkill(const TArray<FString>& Fields, const TMap<int32, FEffect>& Effects, FGHSkillDefinition& Skill)
+    static const TCHAR* ParseSkill(const FGHSkillRow& Row, const TMap<int32, FEffect>& Effects, FGHSkillDefinition& Skill)
     {
-        if (Fields.Num() != 10) return TEXT("Fields");
-        if (Fields[2] != TEXT("On") && Fields[2] != TEXT("Off")) return TEXT("Enabled");
-        if (Fields[3] != TEXT("Dash")) return TEXT("Behavior");
-        if (Fields[4].IsEmpty() || Fields[4].Len() > 32) return TEXT("Label");
-        Skill.Label = Fields[4];
-        if (!Number(Fields[5], P::LearnPrice, Price, Skill.LearnPrice, Skill.Bindings)) return TEXT("LearnPrice");
-        const auto ResolveEffect = [&](const FString& Text, EBinding Kind, int32& Value)
+        if (Row.Enabled != TEXT("On") && Row.Enabled != TEXT("Off")) return TEXT("Enabled");
+        if (Row.Behavior != TEXT("Dash")) return TEXT("Behavior");
+        if (Row.Label.TrimStartAndEnd().IsEmpty() || Row.Label.Len() > 32) return TEXT("Label");
+        Skill.Label = Row.Label;
+        if (!Number(Row.LearnPrice, P::LearnPrice, Price, Skill.LearnPrice, Skill.Bindings)) return TEXT("LearnPrice");
+        const auto ResolveEffect = [&](int32 Id, EBinding Kind, int32& Value)
         {
-            int32 Id;
-            const auto* Effect = ParseConstant(Text, Id) ? Effects.Find(Id) : nullptr;
+            const auto* Effect = Effects.Find(Id);
             if (!Effect || Effect->Kind != Kind) return false;
             Value = Effect->Value;
             Skill.Bindings |= Effect->Bindings;
             return true;
         };
-        if (!ResolveEffect(Fields[6], Cost, Skill.Cost)) return TEXT("CostId");
-        if (!ResolveEffect(Fields[7], Cooldown, Skill.CooldownMs)) return TEXT("CooldownId");
-        if (!Number(Fields[8], P::DashDurationMs, Duration, Skill.DurationMs, Skill.Bindings)) return TEXT("DurationMs");
-        if (!Number(Fields[9], P::DashSpeed, Speed, Skill.Speed, Skill.Bindings)) return TEXT("Speed");
+        if (!ResolveEffect(Row.CostId, Cost, Skill.Cost)) return TEXT("CostId");
+        if (!ResolveEffect(Row.CooldownId, Cooldown, Skill.CooldownMs)) return TEXT("CooldownId");
+        if (!Number(Row.DurationMs, P::DashDurationMs, Duration, Skill.DurationMs, Skill.Bindings)) return TEXT("DurationMs");
+        if (!Number(Row.Speed, P::DashSpeed, Speed, Skill.Speed, Skill.Bindings)) return TEXT("Speed");
         return nullptr;
     }
 
-    static FString Error(int32 Index, const TArray<FString>& Fields, const TCHAR* Field)
+    static FString Error(const TCHAR* Table, int32 Id, const TCHAR* Field)
     {
-        return FString::Printf(TEXT("GHSkillSettings.Entries[%d] Id=%s 字段 %s 无效"),
-            Index, Fields.IsValidIndex(1) ? *Fields[1] : TEXT("?"), Field);
+        return FString::Printf(TEXT("Combat/%s.csv Id=%d 字段 %s 无效"), Table, Id, Field);
     }
 }
 
@@ -131,48 +126,35 @@ namespace GH::Skills
         return State ? State->GetSkillCatalog().Find(Id) : nullptr;
     }
 
-    FString BuildCatalog(TConstArrayView<FString> Rows, FGHSkillCatalog& Out, const UWorld* World)
+    FString BuildCatalog(const FSkillRows& Rows, FGHSkillCatalog& Out, const UWorld* World)
     {
-        if (Rows.IsEmpty() || Rows.Num() > 192) return TEXT("GHSkillSettings.Entries 需有 1 至 192 条");
-        struct FPendingSkill { int32 Index, Id; TArray<FString> Fields; };
-        TArray<FPendingSkill> Skills;
+        if (Rows.Skills.Num() > 64 || Rows.Skills.Num() + Rows.Effects.Num() > 192)
+            return TEXT("Combat/Skills.csv 最多 64 条，与 Effects.csv 合计最多 192 条");
         TMap<int32, Catalog::FEffect> Effects;
         TSet<int32> Seen;
-        for (int32 I = 0; I < Rows.Num(); ++I)
+        for (const auto& Row : Rows.Effects)
         {
-            TArray<FString> Fields;
-            Rows[I].ParseIntoArray(Fields, TEXT("|"), false);
-            for (auto& Field : Fields) Field.TrimStartAndEndInline();
-            int32 Id;
-            if (Fields.Num() < 2 || !Catalog::ParseConstant(Fields[1], Id) || Id <= 0)
-                return Catalog::Error(I, Fields, TEXT("Id"));
-            if (Seen.Contains(Id)) return Catalog::Error(I, Fields, TEXT("Id 重复"));
-            Seen.Add(Id);
-            if (Fields[0] == TEXT("Effect"))
-            {
-                if (Id == DefaultDash) return Catalog::Error(I, Fields, TEXT("Id 为疾步保留"));
-                if (const TCHAR* Reason = Catalog::ParseEffect(Fields, Effects.Add(Id)))
-                    return Catalog::Error(I, Fields, Reason);
-            }
-            else if (Fields[0] == TEXT("Skill"))
-            {
-                // 冷却效果以 GAS 的浮点等级携带技能编号，限定为能连续精确表示的整数。
-                if (Id > (1 << 24)) return Catalog::Error(I, Fields, TEXT("Id"));
-                if (Skills.Num() >= 64) return Catalog::Error(I, Fields, TEXT("技能超过 64 条"));
-                Skills.Add(FPendingSkill{I, Id, MoveTemp(Fields)});
-            }
-            else return Catalog::Error(I, Fields, TEXT("Type"));
+            if (Row.Id <= 0) return Catalog::Error(TEXT("Effects"), Row.Id, TEXT("Id"));
+            if (Row.Id == DefaultDash) return Catalog::Error(TEXT("Effects"), Row.Id, TEXT("Id 为疾步保留"));
+            if (Seen.Contains(Row.Id)) return Catalog::Error(TEXT("Effects"), Row.Id, TEXT("Id 重复"));
+            Seen.Add(Row.Id);
+            if (const TCHAR* Reason = Catalog::ParseEffect(Row, Effects.Add(Row.Id)))
+                return Catalog::Error(TEXT("Effects"), Row.Id, Reason);
         }
         FGHSkillCatalog Candidate;
-        for (const auto& Row : Skills)
+        for (const auto& Row : Rows.Skills)
         {
+            // 冷却效果以 GAS 的浮点等级携带技能编号，限定为能连续精确表示的整数。
+            if (Row.Id <= 0 || Row.Id > (1 << 24)) return Catalog::Error(TEXT("Skills"), Row.Id, TEXT("Id"));
+            if (Seen.Contains(Row.Id)) return Catalog::Error(TEXT("Skills"), Row.Id, TEXT("Id 重复"));
+            Seen.Add(Row.Id);
             FGHSkillDefinition Skill;
             Skill.Id = Row.Id;
-            if (const TCHAR* Reason = Catalog::ParseSkill(Row.Fields, Effects, Skill))
-                return Catalog::Error(Row.Index, Row.Fields, Reason);
-            if (Row.Fields[2] == TEXT("On")) Candidate.Entries.Add(MoveTemp(Skill));
+            if (const TCHAR* Reason = Catalog::ParseSkill(Row, Effects, Skill))
+                return Catalog::Error(TEXT("Skills"), Row.Id, Reason);
+            if (Row.Enabled == TEXT("On")) Candidate.Entries.Add(MoveTemp(Skill));
         }
-        if (!Seen.Contains(DefaultDash)) return TEXT("GHSkillSettings.Entries 缺少固定技能 Id=3001");
+        if (!Seen.Contains(DefaultDash)) return TEXT("Combat/Skills.csv 缺少固定技能 Id=3001");
         Candidate.Entries.Sort([](const FGHSkillDefinition& A, const FGHSkillDefinition& B){ return A.Id < B.Id; });
         Candidate.Version = 1; // 全部停用时仍是一份有效的空目录。
         Candidate.CaptureValues(World);
@@ -182,18 +164,12 @@ namespace GH::Skills
 
     FString LoadCatalog(FGHSkillCatalog& Out, const UWorld* World)
     {
-        const auto& Rows = GetDefault<UGHSkillSettings>()->Entries;
+        bool bVariant = false;
 #if WITH_DEV_AUTOMATION_TESTS
-        if (IsRunningDedicatedServer() && FParse::Param(FCommandLine::Get(), TEXT("GHSkillVariantTest")))
-        {
-            TArray<FString> Extra;
-            if (!FFileHelper::LoadFileToStringArray(Extra, *(FPaths::ProjectDir() / TEXT("Tests/SkillVariant.txt"))))
-                return TEXT("GHSkillSettings 测试配置 Tests/SkillVariant.txt 读取失败");
-            TArray<FString> Combined = Rows;
-            Combined.Append(Extra);
-            return BuildCatalog(Combined, Out, World);
-        }
+        bVariant = IsRunningDedicatedServer() && FParse::Param(FCommandLine::Get(), TEXT("GHSkillVariantTest"));
 #endif
+        FSkillRows Rows;
+        if (auto Error = Rows.Read(bVariant); !Error.IsEmpty()) return Error;
         return BuildCatalog(Rows, Out, World);
     }
 }

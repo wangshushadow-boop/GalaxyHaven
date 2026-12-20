@@ -1,4 +1,6 @@
 #include "Journey/GHJourneyRules.h"
+#include "Data/GHDataTables.h"
+#include "Data/GHJourneyRows.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
 
@@ -13,9 +15,13 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     using A = EGHAction;
 
     FGHJourneyCatalog Catalog;
-    auto Rows = GetDefault<UGHJourneySettings>()->Entries;
-    const FString Error = BuildCatalog(Rows, Catalog);
-    if (!Error.IsEmpty())
+    FCatalogRows Rows;
+    if (auto Error = Rows.Read(); !Error.IsEmpty())
+    {
+        AddError(Error);
+        return false;
+    }
+    if (auto Error = BuildCatalog(Rows, Catalog); !Error.IsEmpty())
     {
         AddError(Error);
         return false;
@@ -23,59 +29,85 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     TestTrue(TEXT("目录版本有效"), Catalog.Version > 0);
     const int32 Version = Catalog.Version;
     const int32 Count = Catalog.Entries.Num();
-    if (Rows.Num() < 2) return false;
-    Rows.Swap(0, 1);
+    if (!TestTrue(TEXT("主表和用料表均有数据"), Rows.Shops.Num() >= 2 && Rows.Recipes.Num() >= 2 &&
+        !Rows.Facilities.IsEmpty() && Rows.RecipeInputs.Num() >= 2 && !Rows.FacilityCosts.IsEmpty())) return false;
+    Rows.Shops.Swap(0, 1);
+    Rows.RecipeInputs.Swap(0, 1);
     TestTrue(TEXT("重排不改变定义和版本"), BuildCatalog(Rows, Catalog).IsEmpty() &&
         Catalog.Version == Version && Catalog.Find(DefaultId(A::Start)) != nullptr);
-    const auto Invalid = [this, &Rows, &Catalog, Version, Count](const TCHAR* Extra, const TCHAR* Field)
+    const auto Invalid = [this, &Rows, &Catalog, Version, Count](const TCHAR* Field, auto Change)
     {
         auto Copy = Rows;
-        Copy.Add(Extra);
+        Change(Copy);
         const FString Reason = BuildCatalog(Copy, Catalog);
-        TestTrue(*FString::Printf(TEXT("配置错误定位到 %s，保留已发布目录 %s"), Field, Extra),
-            Reason.Contains(Field) && Reason.Contains(TEXT("GHJourneySettings")) &&
+        TestTrue(*FString::Printf(TEXT("配置错误定位到 %s，保留已发布目录，实际诊断 %s"), Field, *Reason),
+            Reason.Contains(Field) && Reason.Contains(TEXT("Id=")) &&
             Catalog.Version == Version && Catalog.Entries.Num() == Count && !Catalog.Find(9001));
     };
-    Invalid(*Rows[0], TEXT("Id"));
-    Invalid(TEXT("9001|1|On|Buy|Camp|测试|BadItem|1|7"), TEXT("Item"));
-    Invalid(TEXT("9001|1|On|Buy|Camp|测试|Wood|1|Crafting.OrderWood"), TEXT("UnitPrice"));
-    Invalid(TEXT("9001|1|On|Sell|Camp|测试|Wood|0|7"), TEXT("Quantity"));
-    Invalid(TEXT("9001|1|On|Buy|Camp|测试|Wood|1|9223372036854775807"), TEXT("UnitPrice"));
-    Invalid(TEXT("9001|1|On|Buy|Mill|测试|Wood|1|2"), TEXT("Station"));
-    Invalid(TEXT("9001|1|On|Skip|Camp|测试|Wood|1|2"), TEXT("Kind"));
-    Invalid(TEXT("9001|1|On|Work|Mill|测试|Plank|2|1000|Metal=Crafting.OrderWood"), TEXT("Inputs"));
-    Invalid(TEXT("9001|1|On|Work|Mill|测试|Brick|Crafting.OrderPlanks|1000|Metal=1"), TEXT("Quantity"));
-    Invalid(TEXT("9001|1|On|Work|Mill|测试|SurveyPack|2|1000|Wood=1"), TEXT("Item"));
-    Invalid(TEXT("9001|1|On|Work|1001|测试|Plank|1|1000|Wood=1"), TEXT("Station"));
-    Invalid(TEXT("9001|1|On|Work|9999|测试|Plank|1|1000|Wood=1"), TEXT("Station"));
-    Invalid(TEXT("9001|1|On|Facility|Camp|测试|Mill|1|-|Wood=1"), TEXT("Station"));
-    Invalid(TEXT("9001|1|On|Facility|Foundation|测试|Other|1|-|Wood=1"), TEXT("Item"));
-    Invalid(TEXT("9001|1|On|Facility|Foundation|测试|Mill|1|-|Metal=Crafting.MillWood"), TEXT("Inputs"));
-    Invalid(TEXT("9001|1|On|Facility|Foundation|测试|Mill|1|-|Wood=1,Wood=1"), TEXT("Inputs"));
-    Invalid(TEXT("9001|1|On|Work|Mill|测试|Plank|2|1000|Wood=1,Wood=1"), TEXT("Inputs"));
-    Invalid(TEXT("9001|1|On|Work|Mill|测试|Plank|2|1000|"), TEXT("Inputs"));
-    Invalid(TEXT("9001|1|On|Work|Mill|测试|Plank|2|1|Wood=2"), TEXT("DurationMs"));
-    Invalid(TEXT("9001|1|On|Craft|Portable|测试|SurveyPack|2|-|Metal=1"), TEXT("Quantity"));
-    // 每次只解析一行，避免重复编号检查掩盖固定条目的身份错误。
-    const auto Reassigned = [this, &Catalog, Version, Count](A Action, const TCHAR* Fields)
+    Invalid(TEXT("Id 非正或重复"), [](auto& R){ R.Shops[0].Id = R.Shops[1].Id; });
+    Invalid(TEXT("Id 非正或重复"), [](auto& R){ R.Facilities[0].Id = R.Shops[1].Id; });
+    Invalid(TEXT("Item"), [](auto& R){ R.Shops[0].Item = TEXT("BadItem"); });
+    Invalid(TEXT("UnitPrice"), [](auto& R){ R.Shops[0].UnitPrice = TEXT("Crafting.OrderWood"); });
+    Invalid(TEXT("Quantity"), [](auto& R){ R.Shops[0].Quantity = TEXT("0"); });
+    Invalid(TEXT("UnitPrice"), [](auto& R){ R.Shops[0].UnitPrice = TEXT("9223372036854775807"); });
+    Invalid(TEXT("Station"), [](auto& R){ R.Shops[0].Station = TEXT("Mill"); });
+    Invalid(TEXT("Kind"), [](auto& R){ R.Shops[0].Kind = TEXT("Skip"); });
+    Invalid(TEXT("Enabled"), [](auto& R){ R.Recipes[0].Enabled = TEXT("?"); });
+    Invalid(TEXT("Behavior"), [](auto& R){ R.Facilities[0].Behavior = TEXT("Other"); });
+    Invalid(TEXT("Station"), [](auto& R){ R.Facilities[0].Station = TEXT("Camp"); });
+    Invalid(TEXT("Quantity"), [](auto& R){ R.FacilityCosts[0].Material = TEXT("Metal"); });
+    Invalid(TEXT("Material 重复"), [](auto& R){ R.FacilityCosts.Add(FGHMaterialCostRow(R.FacilityCosts[0])); });
+    Invalid(TEXT("Material 重复"), [](auto& R){ R.RecipeInputs.Add(FGHMaterialCostRow(R.RecipeInputs[0])); });
+    Invalid(TEXT("OwnerId 未定义"), [](auto& R){ R.RecipeInputs[0].OwnerId = 9999; });
+    Invalid(TEXT("OwnerId 未定义"), [](auto& R){ R.FacilityCosts[0].OwnerId = R.Recipes[0].Id; });
+    Invalid(TEXT("缺少材料"), [](auto& R){ R.RecipeInputs.Reset(); });
+    Invalid(TEXT("缺少材料"), [](auto& R){ R.FacilityCosts.Reset(); });
+    Invalid(TEXT("Material 未知"), [](auto& R){ R.RecipeInputs[0].Material = TEXT("Missing"); });
+
+    // 直接在行副本上修改，不依赖 DataTable 的遍历次序。
+    const auto WorkRow = [](auto& R) -> FGHRecipeRow&
     {
-        const int32 Id = DefaultId(Action);
-        const FString Row = FString::Printf(TEXT("%d|1|%s"), Id, Fields);
-        const FString Reason = BuildCatalog(MakeArrayView(&Row, 1), Catalog);
-        TestTrue(*FString::Printf(TEXT("拒绝改用固定编号 %d，保留旧条目"), Id),
-            Reason.Contains(FString::Printf(TEXT("Id=%d"), Id)) && Reason.Contains(TEXT("Kind/Item")) &&
-            Catalog.Version == Version && Catalog.Entries.Num() == Count && ResolveDefinition(Action, Id, Catalog));
+        return *R.Recipes.FindByPredicate([](const auto& Row){ return Row.Id == 2001; });
     };
-    Reassigned(A::SellMetal, TEXT("On|Buy|Camp|出售金属|Metal|1|10"));
-    Reassigned(A::SellWood, TEXT("Off|Sell|Camp|出售木材|Metal|2|2"));
-    Reassigned(A::BuyBrick, TEXT("On|Sell|Camp|买入砖块|Brick|1|10"));
-    Reassigned(A::BuyMetal, TEXT("On|Buy|Camp|买入金属|Wood|1|Economy.BuyMetalPrice"));
-    Reassigned(A::Start, TEXT("On|Craft|Portable|测试|SurveyPack|1|-|Metal=1"));
-    Reassigned(A::Craft, TEXT("On|Work|Mill|测试|Plank|1|1000|Wood=2"));
-    Reassigned(A::Start, TEXT("On|Work|Mill|测试|Brick|1|1000|Wood=2"));
-    Reassigned(A::BuildMill, TEXT("On|Work|Mill|测试|Plank|1|1000|Wood=2"));
-    Rows.Add(TEXT("9001|1|Off|Buy|Camp|测试|Wood|1|7"));
-    TestTrue(TEXT("未启用的项目不可选"), BuildCatalog(Rows, Catalog).IsEmpty() && !Catalog.Find(9001));
+    const auto Craft = [](auto& R) -> FGHRecipeRow&
+    {
+        return *R.Recipes.FindByPredicate([](const auto& Row){ return Row.Id == 2002; });
+    };
+    if (!TestTrue(TEXT("默认生产和制作指令存在"), Catalog.Find(2001) && Catalog.Find(2002))) return false;
+    Invalid(TEXT("Product"), [&](auto& R){ WorkRow(R).Product = TEXT("SurveyPack"); });
+    Invalid(TEXT("Quantity"), [&](auto& R){ WorkRow(R).Product = TEXT("Brick"); });
+    Invalid(TEXT("Station"), [&](auto& R){ WorkRow(R).Station = TEXT("1001"); });
+    Invalid(TEXT("Station"), [&](auto& R){ WorkRow(R).Station = TEXT("9999"); });
+    Invalid(TEXT("DurationMs"), [&](auto& R){ WorkRow(R).DurationMs = TEXT("1"); });
+    Invalid(TEXT("Quantity"), [&](auto& R){ Craft(R).Quantity = TEXT("2"); });
+    Invalid(TEXT("Kind/Item"), [&](auto& R){ WorkRow(R).Product = TEXT("Brick"); WorkRow(R).Quantity = TEXT("1"); });
+    Invalid(TEXT("Kind/Item"), [&](auto& R){ WorkRow(R).Station = TEXT("8001"); });
+    Invalid(TEXT("Kind/Item"), [&](auto& R)
+    {
+        const int32 Id = WorkRow(R).Id;
+        WorkRow(R).Id = 8001;
+        R.Facilities[0].Id = 9001;
+        R.FacilityCosts[0].OwnerId = 9001;
+        for (auto& Cost : R.RecipeInputs)
+            if (Cost.OwnerId == Id) Cost.OwnerId = 8001;
+    });
+    for (const auto& Offer : Rows.Shops)
+    {
+        if (Offer.Id < 1001 || Offer.Id > 1004) continue;
+        Invalid(TEXT("Kind/Item"), [&](auto& R)
+        {
+            auto& Row = *R.Shops.FindByPredicate([&](const auto& Other){ return Other.Id == Offer.Id; });
+            Row.Enabled = TEXT("Off");
+            Row.Kind = Row.Kind == TEXT("Buy") ? TEXT("Sell") : TEXT("Buy");
+            Row.Quantity = Row.UnitPrice = TEXT("1");
+        });
+    }
+    auto Extra = Rows.Shops[0];
+    Extra.Id = 9001;
+    Extra.Enabled = TEXT("Off");
+    Rows.Shops.Add(Extra);
+    TestTrue(TEXT("未启用的项目不可选也不改变报价"), BuildCatalog(Rows, Catalog).IsEmpty() &&
+        !Catalog.Find(9001) && Catalog.Version == Version);
 
     auto* World = UWorld::CreateWorld(EWorldType::Game, false);
     FGHInventorySnapshot Stock;
@@ -123,12 +155,32 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     TestTrue(TEXT("拒绝后库存和布局保持不变"), Bag.Revision == Before.Revision && Bag.Layout.Version == Before.Layout.Version &&
         Bag.Bag == Before.Bag && Bag.Layout.NextInstance == Before.Layout.NextInstance);
 
-    Rows.Add(TEXT("2097|20|On|Work|8091|烧制砖块|Brick|2|2000|Wood=1,Metal=2"));
-    Rows.Add(TEXT("8091|20|Off|Facility|Foundation|砖坊|Mill|1|-|Wood=2,Metal=1"));
+    // 使用和双端用例相同的 CSV 再增加一项建造成本和一个同料加工工单。
+    using GH::Data::AppendFixture;
+    if (!TestTrue(TEXT("导入专用工单和设施 CSV"),
+        AppendFixture(TEXT("FacilityVariant/Recipes"), Rows.Recipes).IsEmpty() &&
+        AppendFixture(TEXT("FacilityVariant/RecipeInputs"), Rows.RecipeInputs).IsEmpty() &&
+        AppendFixture(TEXT("FacilityVariant/Facilities"), Rows.Facilities).IsEmpty() &&
+        AppendFixture(TEXT("FacilityVariant/FacilityCosts"), Rows.FacilityCosts).IsEmpty())) return false;
+    Rows.Facilities.Last().Enabled = TEXT("Off");
     TestTrue(TEXT("启用的工单不可引用停用设施"), BuildCatalog(Rows, Catalog).Contains(TEXT("Station")) &&
         Catalog.Version == Version);
-    Rows.Last().ReplaceInline(TEXT("|Off|"), TEXT("|On|"));
-    Rows.Add(TEXT("2098|21|On|Work|Mill|处理木料|Wood|3|1000|Wood=2"));
+    Rows.Facilities.Last().Enabled = TEXT("On");
+    for (auto& Cost : Rows.RecipeInputs)
+        if (Cost.OwnerId == 2097 && Cost.Material == TEXT("Metal")) Cost.Quantity = TEXT("2");
+    auto& MetalCost = Rows.FacilityCosts.AddDefaulted_GetRef();
+    MetalCost.OwnerId = 8091;
+    MetalCost.Material = TEXT("Metal");
+    MetalCost.Quantity = TEXT("1");
+    auto SameItem = WorkRow(Rows);
+    SameItem.Id = 2098;
+    SameItem.Product = TEXT("Wood");
+    SameItem.Quantity = TEXT("3");
+    Rows.Recipes.Add(SameItem);
+    auto& WoodCost = Rows.RecipeInputs.AddDefaulted_GetRef();
+    WoodCost.OwnerId = 2098;
+    WoodCost.Material = TEXT("Wood");
+    WoodCost.Quantity = TEXT("2");
     TestTrue(TEXT("工单可前向引用新设施"), BuildCatalog(Rows, Catalog).IsEmpty() && Catalog.Version != Version);
     TestFalse(TEXT("设施请求不可冒用工单编号"), !!ResolveDefinition(A::BuildMill, 2097, Catalog));
     TestFalse(TEXT("设施请求不可省略编号"), !!ResolveDefinition(A::BuildMill, 0, Catalog));

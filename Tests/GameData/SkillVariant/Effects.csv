@@ -1,0 +1,4 @@
+Name,Id,Kind,Value
+Effect_4091,4091,StaminaCost,15
+Effect_4092,4092,Cooldown,3000
+Effect_4093,4093,StaminaCost,101

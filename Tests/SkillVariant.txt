@@ -1,5 +1,0 @@
-Effect|4091|StaminaCost|15
-Effect|4092|Cooldown|3000
-Effect|4093|StaminaCost|101
-Skill|3091|On|Dash|轻步|7|4091|4092|200|1200
-Skill|3092|On|Dash|过载步|2|4093|4092|200|1200

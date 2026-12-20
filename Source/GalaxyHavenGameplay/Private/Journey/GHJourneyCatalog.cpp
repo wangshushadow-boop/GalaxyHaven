@@ -1,12 +1,13 @@
 #include "Journey/GHJourneyCatalog.h"
+#include "Building/GHWallCatalog.h"
+#include "Data/GHDataTables.h"
+#include "Data/GHJourneyRows.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Inventory/GHMaterials.h"
 #include "Journey/GHJourneyRules.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Crc.h"
-#include "Misc/FileHelper.h"
-#include "Misc/Paths.h"
 
 int32 FGHJourneyNumber::Get(const UWorld* World) const
 {
@@ -73,147 +74,232 @@ namespace GH::Journey
             return false;
         }
 
-        static bool Ingredients(const FString& Text, FGHJourneyDefinition& Entry)
+        static const TCHAR* Parse(const FGHShopRow& Row, FGHJourneyDefinition& Entry)
         {
-            TArray<FString> Parts;
-            Text.ParseIntoArray(Parts, TEXT(","), false);
-            if (Parts.IsEmpty() || Parts.Num() > ResourceCount) return false;
-            for (const FString& Part : Parts)
-            {
-                FString Name, Amount;
-                if (!Part.Split(TEXT("="), &Name, &Amount)) return false;
-                const uint8 Index = MaterialIndex(Name);
-                // 同一种材料只允许一行。数量按 2048 封顶，防止重复累加和越界。
-                if (Index >= ResourceCount || Entry.Inputs.ContainsByPredicate(
-                    [Index](const FGHJourneyIngredient& Input){ return Input.Item == Index; })) return false;
-                auto& Input = Entry.Inputs.AddDefaulted_GetRef();
-                Input.Item = Index;
-                P Key = P::Count;
-                if (Entry.Kind == K::Work && Index == Wood) Key = P::OrderWood;
-                if (Entry.Kind == K::Facility && Index == Wood) Key = P::MillWood;
-                if (Entry.Kind == K::Craft && Index == Plank) Key = P::GearPlank;
-                if (Entry.Kind == K::Craft && Index == Metal) Key = P::GearMetal;
-                if (Key == P::Count ? !Integer(Amount, 1, 2048, Input.Quantity.Constant)
-                                    : !Number(Amount, Input.Quantity, 2048, {Key})) return false;
-            }
-            return true;
+            if (Row.Kind == TEXT("Sell")) Entry.Kind = K::Sell;
+            else if (Row.Kind == TEXT("Buy")) Entry.Kind = K::Buy;
+            else return TEXT("Kind");
+            if (Row.Station != TEXT("Camp")) return TEXT("Station");
+            Entry.Item = MaterialIndex(Row.Item);
+            if (Entry.Item >= ResourceCount) return TEXT("Item");
+            const bool Sell = Entry.Kind == K::Sell;
+            if (Sell ? !Number(Row.Quantity, Entry.Quantity, 2048, {P::SellMetalCount, P::SellWoodCount})
+                     : !Number(Row.Quantity, Entry.Quantity, 2048, {})) return TEXT("Quantity");
+            if (Sell ? !Number(Row.UnitPrice, Entry.UnitPrice, 100000, {P::SellMetalPrice, P::SellWoodPrice})
+                     : !Number(Row.UnitPrice, Entry.UnitPrice, 100000, {P::BuyBrickPrice, P::BuyMetalPrice}))
+                return TEXT("UnitPrice");
+            return nullptr;
         }
 
-        static const TCHAR* Parse(const TArray<FString>& V, FGHJourneyDefinition& Entry)
+        static const TCHAR* Parse(const FGHRecipeRow& Row, FGHJourneyDefinition& Entry)
         {
-            if (V.Num() < 9 || V.Num() > 10) return TEXT("Fields");
-            if (!Integer(V[0], 1, MAX_int32, Entry.Id)) return TEXT("Id");
-            if (!Integer(V[1], 0, MAX_int32, Entry.SortOrder)) return TEXT("SortOrder");
-            if (V[2] != TEXT("On") && V[2] != TEXT("Off")) return TEXT("Enabled");
-            if (V[3] == TEXT("Buy")) Entry.Kind = K::Buy;
-            else if (V[3] == TEXT("Sell")) Entry.Kind = K::Sell;
-            else if (V[3] == TEXT("Work")) Entry.Kind = K::Work;
-            else if (V[3] == TEXT("Craft")) Entry.Kind = K::Craft;
-            else if (V[3] == TEXT("Facility")) Entry.Kind = K::Facility;
+            if (Row.Kind == TEXT("Work")) Entry.Kind = K::Work;
+            else if (Row.Kind == TEXT("Craft")) Entry.Kind = K::Craft;
             else return TEXT("Kind");
             const bool Work = Entry.Kind == K::Work;
-            const bool Craft = Entry.Kind == K::Craft;
-            const bool Facility = Entry.Kind == K::Facility;
             if (Work)
             {
-                if (V[4] != TEXT("Mill") && !Integer(V[4], 1, MAX_int32, Entry.FacilityId)) return TEXT("Station");
+                if (Row.Station != TEXT("Mill") && !Integer(Row.Station, 1, MAX_int32, Entry.FacilityId))
+                    return TEXT("Station");
             }
-            else if (V[4] != (Facility ? TEXT("Foundation") : Craft ? TEXT("Portable") : TEXT("Camp")))
-                return TEXT("Station");
-            if (V[5].IsEmpty() || V[5].Len() > 32) return TEXT("Label");
-            Entry.Label = V[5];
-            Entry.Item = MaterialIndex(V[6]);
-            if (Facility ? V[6] != TEXT("Mill") : Craft ? V[6] != TEXT("SurveyPack") : Entry.Item >= ResourceCount)
-                return TEXT("Item");
-            if (Entry.Kind == K::Buy || Entry.Kind == K::Sell)
-            {
-                if (V.Num() != 9) return TEXT("Fields");
-                const bool Sell = Entry.Kind == K::Sell;
-                if (Sell ? !Number(V[7], Entry.Quantity, 2048, {P::SellMetalCount, P::SellWoodCount})
-                         : !Number(V[7], Entry.Quantity, 2048, {})) return TEXT("Quantity");
-                if (Sell ? !Number(V[8], Entry.UnitPrice, 100000, {P::SellMetalPrice, P::SellWoodPrice})
-                         : !Number(V[8], Entry.UnitPrice, 100000, {P::BuyBrickPrice, P::BuyMetalPrice})) return TEXT("UnitPrice");
-                return nullptr;
-            }
-            if (Work && Entry.Item == Plank ? !Number(V[7], Entry.Quantity, 2048, {P::OrderPlanks})
-                                            : !Integer(V[7], 1, Work ? 2048 : 1, Entry.Quantity.Constant))
+            else if (Row.Station != TEXT("Portable")) return TEXT("Station");
+            Entry.Item = MaterialIndex(Row.Product);
+            if (Work ? Entry.Item >= ResourceCount : Row.Product != TEXT("SurveyPack")) return TEXT("Product");
+            if (Work && Entry.Item == Plank ? !Number(Row.Quantity, Entry.Quantity, 2048, {P::OrderPlanks})
+                                            : !Integer(Row.Quantity, 1, Work ? 2048 : 1, Entry.Quantity.Constant))
                 return TEXT("Quantity");
-            if (Work ? !Number(V[8], Entry.DurationMs, 600000, {P::OrderDurationMs}, 10)
-                     : V[8] != TEXT("-")) return TEXT("DurationMs");
-            if (V.Num() != 10 || !Ingredients(V[9], Entry)) return TEXT("Inputs");
+            if (Work ? !Number(Row.DurationMs, Entry.DurationMs, 600000, {P::OrderDurationMs}, 10)
+                     : Row.DurationMs != TEXT("-")) return TEXT("DurationMs");
             return nullptr;
+        }
+
+        static const TCHAR* Parse(const FGHFacilityRow& Row, FGHJourneyDefinition& Entry)
+        {
+            if (Row.Station != TEXT("Foundation")) return TEXT("Station");
+            if (Row.Behavior != TEXT("Mill")) return TEXT("Behavior");
+            Entry.Kind = K::Facility;
+            Entry.Item = ResourceCount;
+            Entry.Quantity.Constant = 1;
+            return nullptr;
+        }
+
+        static const TCHAR* AddInput(const FGHMaterialCostRow& Row, FGHJourneyDefinition& Entry)
+        {
+            const uint8 Index = MaterialIndex(Row.Material);
+            if (Index >= ResourceCount) return TEXT("Material 未知");
+            if (Entry.Inputs.ContainsByPredicate([Index](const auto& Input){ return Input.Item == Index; }))
+                return TEXT("Material 重复");
+            auto& Input = Entry.Inputs.AddDefaulted_GetRef();
+            Input.Item = Index;
+            P Key = P::Count;
+            if (Entry.Kind == K::Work && Index == Wood) Key = P::OrderWood;
+            if (Entry.Kind == K::Facility && Index == Wood) Key = P::MillWood;
+            if (Entry.Kind == K::Craft && Index == Plank) Key = P::GearPlank;
+            if (Entry.Kind == K::Craft && Index == Metal) Key = P::GearMetal;
+            if (Key == P::Count ? !Integer(Row.Quantity, 1, 2048, Input.Quantity.Constant)
+                                : !Number(Row.Quantity, Input.Quantity, 2048, {Key})) return TEXT("Quantity");
+            return nullptr;
+        }
+
+        // 对已排序的生效条目和调参绑定求版本。行名、源文件顺序、F10 本局报价均不参与。
+        static int32 Version(const TArray<FGHJourneyDefinition>& Entries)
+        {
+            uint32 Hash = 0;
+            const auto Add = [&Hash](int32 Value) { Hash = FCrc::MemCrc32(&Value, sizeof(Value), Hash); };
+            const auto AddNumber = [&Add](const FGHJourneyNumber& Value)
+            {
+                Add(Value.Constant);
+                Add(Value.Parameter);
+            };
+            for (const auto& Entry : Entries)
+            {
+                Add(Entry.Id);
+                Add(Entry.SortOrder);
+                Add(int32(Entry.Kind));
+                Add(Entry.FacilityId);
+                Add(Entry.Item);
+                Add(Entry.Label.Len());
+                Hash = FCrc::StrCrc32(*Entry.Label, Hash);
+                AddNumber(Entry.Quantity);
+                AddNumber(Entry.UnitPrice);
+                AddNumber(Entry.DurationMs);
+                Add(Entry.Inputs.Num());
+                for (const auto& Input : Entry.Inputs)
+                {
+                    Add(Input.Item);
+                    AddNumber(Input.Quantity);
+                }
+            }
+            return FMath::Max(1, int32(Hash & MAX_int32));
         }
     }
 
-    FString BuildCatalog(TConstArrayView<FString> Rows, FGHJourneyCatalog& Out)
+    FString BuildCatalog(const FCatalogRows& Rows, FGHJourneyCatalog& Out)
     {
-        if (Rows.IsEmpty() || Rows.Num() > 64) return TEXT("GHJourneySettings.Entries 需有 1 至 64 条");
+        using K = EGHJourneyKind;
+        const int32 Count = Rows.Shops.Num() + Rows.Recipes.Num() + Rows.Facilities.Num();
+        if (Count < 1 || Count > 64) return TEXT("Shops、Recipes 和 Facilities 总共需有 1 至 64 条");
         FGHJourneyCatalog Candidate;
         TMap<int32, int32> Source;
         TSet<int32> Disabled;
-        TArray<FString> Canonical;
-        for (int32 I = 0; I < Rows.Num(); ++I)
+        const auto AddRows = [&](const auto& Lines, const TCHAR* Table) -> FString
         {
-            TArray<FString> Fields;
-            Rows[I].ParseIntoArray(Fields, TEXT("|"), false);
-            for (auto& Field : Fields) Field.TrimStartAndEndInline();
-            auto& Entry = Candidate.Entries.AddDefaulted_GetRef();
-            const TCHAR* Error = Catalog::Parse(Fields, Entry);
-            if (!Error && Source.Contains(Entry.Id)) Error = TEXT("Id 重复");
-            // 固定编号可停用、改名和调价，但不能换用途。沿用旧指令的身份校验。
+            for (const auto& Row : Lines)
+            {
+                auto& Entry = Candidate.Entries.AddDefaulted_GetRef();
+                Entry.Id = Row.Id;
+                Entry.SortOrder = Row.SortOrder;
+                Entry.Label = Row.Label;
+                const TCHAR* Error = nullptr;
+                if (Entry.Id <= 0 || Source.Contains(Entry.Id)) Error = TEXT("Id 非正或重复");
+                else if (Entry.SortOrder < 0) Error = TEXT("SortOrder");
+                else if (Row.Enabled != TEXT("On") && Row.Enabled != TEXT("Off")) Error = TEXT("Enabled");
+                else if (Entry.Label.TrimStartAndEnd().IsEmpty() || Entry.Label.Len() > 32) Error = TEXT("Label");
+                else Error = Catalog::Parse(Row, Entry);
+                if (Error) return FString::Printf(TEXT("%s Id=%d 字段 %s 无效"), Table, Entry.Id, Error);
+                Source.Add(Entry.Id, Candidate.Entries.Num() - 1);
+                if (Row.Enabled == TEXT("Off")) Disabled.Add(Entry.Id);
+            }
+            return {};
+        };
+        if (auto Error = AddRows(Rows.Shops, TEXT("Shops")); !Error.IsEmpty()) return Error;
+        if (auto Error = AddRows(Rows.Recipes, TEXT("Recipes")); !Error.IsEmpty()) return Error;
+        if (auto Error = AddRows(Rows.Facilities, TEXT("Facilities")); !Error.IsEmpty()) return Error;
+
+        const auto AddCosts = [&](const TArray<FGHMaterialCostRow>& Costs, bool bFacilities) -> FString
+        {
+            for (const auto& Cost : Costs)
+            {
+                const int32* Index = Source.Find(Cost.OwnerId);
+                auto* Entry = Index ? &Candidate.Entries[*Index] : nullptr;
+                const bool Match = Entry && (bFacilities ? Entry->Kind == K::Facility :
+                    Entry->Kind == K::Work || Entry->Kind == K::Craft);
+                const TCHAR* Error = Match ? Catalog::AddInput(Cost, *Entry) : TEXT("OwnerId 未定义或指向错误主表");
+                if (Error)
+                    return FString::Printf(TEXT("%s OwnerId=%d Material=%s 字段 %s 无效"),
+                        bFacilities ? TEXT("FacilityCosts") : TEXT("RecipeInputs"), Cost.OwnerId, *Cost.Material, Error);
+            }
+            return {};
+        };
+        if (auto Error = AddCosts(Rows.RecipeInputs, false); !Error.IsEmpty()) return Error;
+        if (auto Error = AddCosts(Rows.FacilityCosts, true); !Error.IsEmpty()) return Error;
+        for (auto& Entry : Candidate.Entries)
+        {
+            if (Entry.Inputs.IsEmpty() && Entry.Kind != K::Buy && Entry.Kind != K::Sell)
+                return FString::Printf(TEXT("%s OwnerId=%d 缺少材料"),
+                    Entry.Kind == K::Facility ? TEXT("FacilityCosts") : TEXT("RecipeInputs"), Entry.Id);
+            Entry.Inputs.Sort([](const auto& L, const auto& R){ return L.Item < R.Item; });
+
+            // 主表、投入、设施引用全部到齐后，再核对固定编号与专用工位。
             using A = EGHAction;
+            if (Entry.FacilityId && (!ResolveDefinition(A::BuildMill, Entry.FacilityId, Candidate) ||
+                (!Disabled.Contains(Entry.Id) && Disabled.Contains(Entry.FacilityId))))
+                return FString::Printf(TEXT("Recipes Id=%d 字段 Station=%d 设施无效或已停用"), Entry.Id, Entry.FacilityId);
             for (A Action : {A::SellMetal, A::SellWood, A::BuyBrick, A::BuyMetal, A::Start, A::Craft, A::BuildMill})
-                if (!Error && Entry.Id == DefaultId(Action) && !ResolveDefinition(Action, Entry.Id, Candidate))
-                    Error = TEXT("Kind/Item 与固定编号不符");
-            if (Error)
-                return FString::Printf(TEXT("GHJourneySettings.Entries[%d] Id=%s 字段 %s 无效"),
-                    I, Fields.IsEmpty() ? TEXT("?") : *Fields[0], Error);
-            Source.Add(Entry.Id, I);
-            if (Fields[2] == TEXT("Off")) Disabled.Add(Entry.Id);
-            else Canonical.Add(FString::Join(Fields, TEXT("|")));
-        }
-        // 支持前向引用。停用工单也需引用真实设施，启用工单不可指向已停用设施。
-        for (const auto& Entry : Candidate.Entries)
-        {
-            if (!Entry.FacilityId) continue;
-            if (!ResolveDefinition(EGHAction::BuildMill, Entry.FacilityId, Candidate) ||
-                (!Disabled.Contains(Entry.Id) && Disabled.Contains(Entry.FacilityId)))
-                return FString::Printf(TEXT("GHJourneySettings.Entries[%d] Id=%d 字段 Station=%d 设施无效或已停用"),
-                    Source[Entry.Id], Entry.Id, Entry.FacilityId);
+                if (Entry.Id == DefaultId(Action) && !ResolveDefinition(Action, Entry.Id, Candidate))
+                    return FString::Printf(TEXT("Shops/Recipes/Facilities Id=%d 字段 Kind/Item 与固定编号不符"), Entry.Id);
         }
         Candidate.Entries.RemoveAll([&Disabled](const auto& Entry){ return Disabled.Contains(Entry.Id); });
         Candidate.Entries.Sort([](const FGHJourneyDefinition& A, const FGHJourneyDefinition& B)
         {
             return A.SortOrder != B.SortOrder ? A.SortOrder < B.SortOrder : A.Id < B.Id;
         });
-        // 仅用于识别过期目录。配置文件换行或重排不影响当前版本。
-        Canonical.Sort();
-        Candidate.Version = int32(FCrc::StrCrc32(*FString::Join(Canonical, TEXT("\n"))) & MAX_int32);
-        if (Candidate.Version == 0) Candidate.Version = 1;
+        Candidate.Version = Catalog::Version(Candidate.Entries);
         Out = MoveTemp(Candidate);
+        return {};
+    }
+
+    FString FCatalogRows::Read()
+    {
+        if (auto Error = Data::Read(TEXT("Economy/Shops"), Shops); !Error.IsEmpty()) return Error;
+        if (auto Error = Data::Read(TEXT("Economy/Recipes"), Recipes); !Error.IsEmpty()) return Error;
+        if (auto Error = Data::Read(TEXT("Economy/RecipeInputs"), RecipeInputs); !Error.IsEmpty()) return Error;
+        if (auto Error = Data::Read(TEXT("Building/Facilities"), Facilities); !Error.IsEmpty()) return Error;
+        if (auto Error = Data::Read(TEXT("Building/FacilityCosts"), FacilityCosts); !Error.IsEmpty()) return Error;
+#if WITH_DEV_AUTOMATION_TESTS
+        if (IsRunningDedicatedServer() && FParse::Param(FCommandLine::Get(), TEXT("GHJourneyCatalogTest")))
+        {
+            if (auto Error = Data::AppendFixture(TEXT("JourneyCatalog/Shops"), Shops); !Error.IsEmpty()) return Error;
+            if (auto Error = Data::AppendFixture(TEXT("JourneyCatalog/Recipes"), Recipes); !Error.IsEmpty()) return Error;
+            if (auto Error = Data::AppendFixture(TEXT("JourneyCatalog/RecipeInputs"), RecipeInputs); !Error.IsEmpty()) return Error;
+        }
+        if (IsRunningDedicatedServer() && FParse::Param(FCommandLine::Get(), TEXT("GHFacilityVariantTest")))
+        {
+            if (auto Error = Data::AppendFixture(TEXT("FacilityVariant/Facilities"), Facilities); !Error.IsEmpty()) return Error;
+            if (auto Error = Data::AppendFixture(TEXT("FacilityVariant/FacilityCosts"), FacilityCosts); !Error.IsEmpty()) return Error;
+            if (auto Error = Data::AppendFixture(TEXT("FacilityVariant/Recipes"), Recipes); !Error.IsEmpty()) return Error;
+            if (auto Error = Data::AppendFixture(TEXT("FacilityVariant/RecipeInputs"), RecipeInputs); !Error.IsEmpty()) return Error;
+        }
+#endif
         return {};
     }
 
     FString LoadCatalog(FGHJourneyCatalog& Out)
     {
-        const auto& Rows = GetDefault<UGHJourneySettings>()->Entries;
-#if WITH_DEV_AUTOMATION_TESTS
-        if (IsRunningDedicatedServer())
-        {
-            TArray<FString> Combined = Rows;
-            struct FFixture { const TCHAR* Flag; const TCHAR* Path; };
-            for (const FFixture& Data : {FFixture{TEXT("GHJourneyCatalogTest"), TEXT("Tests/JourneyCatalog.txt")},
-                                        FFixture{TEXT("GHFacilityVariantTest"), TEXT("Tests/FacilityVariant.txt")}})
-            {
-                if (!FParse::Param(FCommandLine::Get(), Data.Flag)) continue;
-                TArray<FString> Extra;
-                if (!FFileHelper::LoadFileToStringArray(Extra, *(FPaths::ProjectDir() / Data.Path)))
-                    return FString::Printf(TEXT("GHJourneySettings 测试配置 %s 读取失败"), Data.Path);
-                Combined.Append(Extra);
-            }
-            return BuildCatalog(Combined, Out);
-        }
-#endif
+        FCatalogRows Rows;
+        if (auto Error = Rows.Read(); !Error.IsEmpty()) return Error;
         return BuildCatalog(Rows, Out);
+    }
+}
+
+namespace GH::Data
+{
+    void RegisterJourney(FRegistry& Registry)
+    {
+        Registry.Add<FGHShopRow>(TEXT("Economy/Shops"));
+        Registry.Add<FGHRecipeRow>(TEXT("Economy/Recipes"));
+        Registry.Add<FGHMaterialCostRow>(TEXT("Economy/RecipeInputs"));
+        Registry.Add<FGHFacilityRow>(TEXT("Building/Facilities"));
+        Registry.Add<FGHMaterialCostRow>(TEXT("Building/FacilityCosts"));
+        Registry.Add<FGHWallRow>(TEXT("Building/Walls"));
+        Registry.Add<FGHMaterialCostRow>(TEXT("Building/WallCosts"));
+    }
+
+    FString ValidateJourney()
+    {
+        FGHJourneyCatalog JourneyCatalog;
+        if (auto Error = Journey::LoadCatalog(JourneyCatalog); !Error.IsEmpty()) return Error;
+        FGHWallCatalog WallCatalog;
+        return Building::LoadWallCatalog(WallCatalog, nullptr);
     }
 }

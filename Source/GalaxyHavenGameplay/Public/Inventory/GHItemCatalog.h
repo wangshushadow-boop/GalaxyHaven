@@ -2,15 +2,6 @@
 
 #include "Inventory/GHBagSlots.h"
 #include "Planet/GHEquipment.h"
-#include "GHItemCatalog.generated.h"
-
-UCLASS(Config=Game)
-class UGHItemSettings final : public UObject
-{
-    GENERATED_BODY()
-public:
-    UPROPERTY(Config) TArray<FString> Entries;
-};
 
 namespace GH::Pack
 {
@@ -33,11 +24,5 @@ namespace GH::Pack
     GALAXYHAVENGAMEPLAY_API const FItemDefinition* FindItem(EEntry Entry);
     GALAXYHAVENGAMEPLAY_API int32 ItemCatalogVersion();
 
-    struct FItemCatalog
-    {
-        TMap<EEntry, FItemDefinition> Items;
-        int32 Version = 0;
-    };
-    FString BuildItemCatalog(TConstArrayView<FString> Rows, FItemCatalog& Out);
     void InitializeEquipment(FGHBagLayout& Bag);
 }

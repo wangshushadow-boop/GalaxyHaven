@@ -3,8 +3,7 @@
 #include "Inventory/GHMaterials.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Crc.h"
-#include "Misc/FileHelper.h"
-#include "Misc/Paths.h"
+#include "Data/GHProgressionRows.h"
 #include <gametools/loot/draw.hpp>
 
 uint32 FGHLootTable::TotalWeight() const
@@ -66,61 +65,61 @@ namespace GH::Quests::Catalog
         return Integer(Text, Value, int32(Def.Min), int32(Def.Max));
     }
 
-    static const TCHAR* ParseQuest(const TArray<FString>& Row, FGHQuestDefinition& Quest)
+    static const TCHAR* ParseQuest(const FGHQuestRow& Row, FGHQuestDefinition& Quest)
     {
-        if (Row.Num() != 8) return TEXT("Fields");
-        if (Row[2] != TEXT("On") && Row[2] != TEXT("Off")) return TEXT("Enabled");
-        if (Row[3] != TEXT("Defeat")) return TEXT("Behavior");
-        if (Row[4].IsEmpty() || Row[4].Len() > 32) return TEXT("Label");
-        Quest.Label = Row[4];
-        if (!Integer(Row[5], Quest.MonsterId)) return TEXT("MonsterId");
-        if (!Number(Row[6], P::QuestTarget, Target, Quest.Target, Quest.Bindings)) return TEXT("Target");
-        if (!Number(Row[7], P::QuestReward, Reward, Quest.Reward, Quest.Bindings)) return TEXT("Reward");
+        if (Row.Enabled != TEXT("On") && Row.Enabled != TEXT("Off")) return TEXT("Enabled");
+        if (Row.Behavior != TEXT("Defeat")) return TEXT("Behavior");
+        if (Row.Label.TrimStartAndEnd().IsEmpty() || Row.Label.Len() > 32) return TEXT("Label");
+        Quest.Label = Row.Label;
+        Quest.MonsterId = Row.MonsterId;
+        if (!Number(Row.Target, P::QuestTarget, Target, Quest.Target, Quest.Bindings)) return TEXT("Target");
+        if (!Number(Row.Reward, P::QuestReward, Reward, Quest.Reward, Quest.Bindings)) return TEXT("Reward");
         return nullptr;
     }
 
-    static const TCHAR* ParseMonster(const TArray<FString>& Row, FGHMonsterDefinition& Monster)
+    static const TCHAR* ParseMonster(const FGHMonsterRow& Row, FGHMonsterDefinition& Monster)
     {
-        if (Row.Num() != 8) return TEXT("Fields");
-        if (Row[2] != TEXT("Training")) return TEXT("Behavior");
-        if (Row[3].IsEmpty() || Row[3].Len() > 32) return TEXT("Label");
-        Monster.Label = Row[3];
-        if (!Number(Row[4], P::TrainHealth, Health, Monster.Health, Monster.Bindings)) return TEXT("Health");
-        if (!Number(Row[5], P::CounterPower, Power, Monster.Power, Monster.Bindings)) return TEXT("Power");
-        if (!Number(Row[6], P::TrainDown, Respawn, Monster.RespawnMs, Monster.Bindings)) return TEXT("RespawnMs");
-        if (!Integer(Row[7], Monster.TableId)) return TEXT("TableId");
+        if (Row.Behavior != TEXT("Training")) return TEXT("Behavior");
+        if (Row.Label.TrimStartAndEnd().IsEmpty() || Row.Label.Len() > 32) return TEXT("Label");
+        Monster.Label = Row.Label;
+        Monster.TableId = Row.TableId;
+        if (!Number(Row.Health, P::TrainHealth, Health, Monster.Health, Monster.Bindings)) return TEXT("Health");
+        if (!Number(Row.Power, P::CounterPower, Power, Monster.Power, Monster.Bindings)) return TEXT("Power");
+        if (!Number(Row.RespawnMs, P::TrainDown, Respawn, Monster.RespawnMs, Monster.Bindings)) return TEXT("RespawnMs");
         return nullptr;
     }
 
-    static const TCHAR* ParseTable(const TArray<FString>& Row, FGHLootTable& Table, const UWorld* World)
+    static const TCHAR* ParseEntry(const FGHLootEntryRow& Row, FGHLootTable& Table, const UWorld* World)
     {
-        if (Row.Num() != 3) return TEXT("Fields");
-        TArray<FString> Parts;
-        Row[2].ParseIntoArray(Parts, TEXT(","), false);
-        if (Parts.IsEmpty() || Parts.Num() > 32) return TEXT("Entries");
-        for (const auto& Part : Parts)
+        auto& Entry = Table.Entries.AddDefaulted_GetRef();
+        Entry.Material = Inventory::MaterialIndex(Row.Material);
+        if (Entry.Material < 0 || Entry.Material >= Inventory::ResourceCount) return TEXT("Material");
+        const P Limit = Entry.Material == Inventory::Wood ? P::WoodLimit : P::MaterialLimit;
+        if (Row.Amount <= 0 || Row.Amount > Inventory::Resources[Entry.Material].Capacity ||
+            Row.Amount > Debug::Read(World, Limit)) return TEXT("Amount");
+        Entry.Amount = Row.Amount;
+        int32 Value;
+        if (!Integer(Row.Weight, Value, 0, int32(Debug::Def(P::LootOne).Max)))
         {
-            FString Key, Amount, Weight, Tail;
-            if (!Part.Split(TEXT("="), &Key, &Tail) || !Tail.Split(TEXT(":"), &Amount, &Weight))
-                return TEXT("Material=Amount:Weight");
-            auto& Entry = Table.Entries.AddDefaulted_GetRef();
-            Entry.Material = Inventory::MaterialIndex(Key);
-            if (Entry.Material < 0 || Entry.Material >= Inventory::ResourceCount) return TEXT("Material");
-            const P Limit = Entry.Material == Inventory::Wood ? P::WoodLimit : P::MaterialLimit;
-            if (!Integer(Amount, Entry.Amount, 1, Inventory::Resources[Entry.Material].Capacity) ||
-                Entry.Amount > Debug::Read(World, Limit)) return TEXT("Amount");
-            int32 Value;
-            if (!Integer(Weight, Value, 0, int32(Debug::Def(P::LootOne).Max)))
-            {
-                const auto* Def = Debug::Find(Weight);
-                if (!Def || (Def->Id != P::LootOne && Def->Id != P::LootTwo && Def->Id != P::LootThree))
-                    return TEXT("Weight");
-                Entry.WeightKey = Def->Id;
-                Value = int32(Debug::Read(World, Def->Id));
-            }
-            Table.Weights.Add(uint32(Value));
+            const auto* Def = Debug::Find(Row.Weight);
+            if (!Def || (Def->Id != P::LootOne && Def->Id != P::LootTwo && Def->Id != P::LootThree))
+                return TEXT("Weight");
+            Entry.WeightKey = Def->Id;
+            Value = int32(Debug::Read(World, Def->Id));
         }
-        return Table.TotalWeight() ? nullptr : TEXT("TotalWeight");
+        Table.Weights.Add(uint32(Value));
+        return nullptr;
+    }
+
+    static FString Error(const TCHAR* Table, int32 Id, const TCHAR* Field)
+    {
+        return FString::Printf(TEXT("World/%s.csv Id=%d 字段 %s 无效"), Table, Id, Field);
+    }
+
+    static FString EntryError(const FGHLootEntryRow& Row, const TCHAR* Field)
+    {
+        return FString::Printf(TEXT("World/LootEntries.csv TableId=%d SortOrder=%d 字段 %s 无效"),
+            Row.TableId, Row.SortOrder, Field);
     }
 
     // 同一张表可以只绑定部分权重。全局三项之和为正时，仍须逐表排除全零候选。
@@ -202,59 +201,74 @@ bool FGHQuestCatalog::CaptureValues(const UWorld* World)
 
 namespace GH::Quests
 {
-    FString BuildCatalog(TConstArrayView<FString> Rows, FGHQuestCatalog& Out, const UWorld* World)
+    FString BuildCatalog(const FQuestRows& Rows, FGHQuestCatalog& Out, const UWorld* World)
     {
-        if (Rows.IsEmpty() || Rows.Num() > 192) return TEXT("GHQuestSettings.Entries 需有 1 至 192 条");
+        if (Rows.Quests.Num() > 64 || Rows.Monsters.Num() > 64 ||
+            Rows.Quests.Num() + Rows.Monsters.Num() + Rows.Tables.Num() > 192)
+            return TEXT("World/Quests.csv 与 Monsters.csv 各最多 64 条，含 LootTables.csv 合计最多 192 条");
         FGHQuestCatalog Candidate;
-        TMap<int32, int32> Source;
+        TSet<int32> Seen;
         TSet<int32> Disabled;
-        const auto Error = [](int32 I, const FString& Id, const TCHAR* Field)
+        for (const auto& Row : Rows.Quests)
         {
-            return FString::Printf(TEXT("GHQuestSettings.Entries[%d] Id=%s 字段 %s 无效"), I, *Id, Field);
-        };
-        for (int32 I = 0; I < Rows.Num(); ++I)
+            if (Row.Id <= 0) return Catalog::Error(TEXT("Quests"), Row.Id, TEXT("Id"));
+            if (Seen.Contains(Row.Id)) return Catalog::Error(TEXT("Quests"), Row.Id, TEXT("Id 重复"));
+            Seen.Add(Row.Id);
+            auto& Quest = Candidate.Entries.AddDefaulted_GetRef();
+            Quest.Id = Row.Id;
+            if (const TCHAR* Reason = Catalog::ParseQuest(Row, Quest)) return Catalog::Error(TEXT("Quests"), Row.Id, Reason);
+            if (Row.Enabled == TEXT("Off")) Disabled.Add(Row.Id);
+        }
+        for (const auto& Row : Rows.Monsters)
         {
-            TArray<FString> Row;
-            Rows[I].ParseIntoArray(Row, TEXT("|"), false);
-            for (auto& Field : Row) Field.TrimStartAndEndInline();
-            int32 Id;
-            if (Row.Num() < 2 || !Catalog::Integer(Row[1], Id))
-                return Error(I, Row.IsValidIndex(1) ? Row[1] : FString(TEXT("?")), TEXT("Id"));
-            if (Source.Contains(Id)) return Error(I, Row[1], TEXT("Id 重复"));
-            Source.Add(Id, I);
-            if (Row[0] == TEXT("Quest"))
-            {
-                if (Candidate.Entries.Num() >= 64) return Error(I, Row[1], TEXT("委托超过 64 条"));
-                auto& Quest = Candidate.Entries.AddDefaulted_GetRef();
-                Quest.Id = Id;
-                if (const TCHAR* Reason = Catalog::ParseQuest(Row, Quest)) return Error(I, Row[1], Reason);
-                if (Row[2] == TEXT("Off")) Disabled.Add(Id);
-            }
-            else if (Row[0] == TEXT("Monster"))
-            {
-                if (Candidate.Monsters.Num() >= 64) return Error(I, Row[1], TEXT("怪物超过 64 条"));
-                auto& Monster = Candidate.Monsters.AddDefaulted_GetRef();
-                Monster.Id = Id;
-                if (const TCHAR* Reason = Catalog::ParseMonster(Row, Monster)) return Error(I, Row[1], Reason);
-            }
-            else if (Row[0] == TEXT("Loot"))
-            {
-                auto& Table = Candidate.Tables.AddDefaulted_GetRef();
-                Table.Id = Id;
-                if (const TCHAR* Reason = Catalog::ParseTable(Row, Table, World)) return Error(I, Row[1], Reason);
-            }
-            else return Error(I, Row[1], TEXT("Type"));
+            if (Row.Id <= 0) return Catalog::Error(TEXT("Monsters"), Row.Id, TEXT("Id"));
+            if (Seen.Contains(Row.Id)) return Catalog::Error(TEXT("Monsters"), Row.Id, TEXT("Id 重复"));
+            Seen.Add(Row.Id);
+            auto& Monster = Candidate.Monsters.AddDefaulted_GetRef();
+            Monster.Id = Row.Id;
+            if (const TCHAR* Reason = Catalog::ParseMonster(Row, Monster)) return Catalog::Error(TEXT("Monsters"), Row.Id, Reason);
         }
 
-        // 支持前向引用。停用的行也要校验，整批通过后才替换旧目录。
+        // 抽样票号依赖明细顺序。只按同表内的唯一正序号分配，不能依赖 DataTable 的遍历顺序。
+        TMap<int32, TArray<const FGHLootEntryRow*>> Grouped;
+        for (const auto& Row : Rows.Tables)
+        {
+            if (Row.Id <= 0) return Catalog::Error(TEXT("LootTables"), Row.Id, TEXT("Id"));
+            if (Seen.Contains(Row.Id)) return Catalog::Error(TEXT("LootTables"), Row.Id, TEXT("Id 重复"));
+            Seen.Add(Row.Id);
+            Grouped.Add(Row.Id);
+        }
+        for (const auto& Row : Rows.Entries)
+        {
+            auto* Group = Grouped.Find(Row.TableId);
+            if (!Group) return Catalog::EntryError(Row, TEXT("TableId"));
+            if (Group->Num() >= 32) return Catalog::EntryError(Row, TEXT("Entries 超过 32 项"));
+            Group->Add(&Row);
+        }
+        for (auto& Group : Grouped)
+        {
+            auto& Table = Candidate.Tables.AddDefaulted_GetRef();
+            Table.Id = Group.Key;
+            if (Group.Value.IsEmpty()) return Catalog::Error(TEXT("LootTables"), Table.Id, TEXT("Entries"));
+            Group.Value.Sort([](const FGHLootEntryRow& A, const FGHLootEntryRow& B){ return A.SortOrder < B.SortOrder; });
+            int32 Last = 0;
+            for (const auto* Entry : Group.Value)
+            {
+                if (Entry->SortOrder <= Last) return Catalog::EntryError(*Entry, TEXT("SortOrder"));
+                Last = Entry->SortOrder;
+                if (const TCHAR* Reason = Catalog::ParseEntry(*Entry, Table, World))
+                    return Catalog::EntryError(*Entry, Reason);
+            }
+            if (!Table.TotalWeight()) return Catalog::Error(TEXT("LootTables"), Table.Id, TEXT("TotalWeight"));
+        }
+
+        // 停用的行也要校验，整批通过后才替换旧目录。
         for (const auto& Quest : Candidate.Entries)
-            if (!Candidate.FindMonster(Quest.MonsterId))
-                return Error(Source[Quest.Id], FString::FromInt(Quest.Id), TEXT("MonsterId"));
+            if (!Candidate.FindMonster(Quest.MonsterId)) return Catalog::Error(TEXT("Quests"), Quest.Id, TEXT("MonsterId"));
         for (const auto& Monster : Candidate.Monsters)
-            if (!Candidate.FindTable(Monster.TableId))
-                return Error(Source[Monster.Id], FString::FromInt(Monster.Id), TEXT("TableId"));
-        if (!Candidate.Find(DefaultQuest)) return TEXT("GHQuestSettings.Entries 缺少默认委托 Id=5001");
-        if (!Candidate.FindMonster(DefaultMonster)) return TEXT("GHQuestSettings.Entries 缺少默认训练兽 Id=6001");
+            if (!Candidate.FindTable(Monster.TableId)) return Catalog::Error(TEXT("Monsters"), Monster.Id, TEXT("TableId"));
+        if (!Candidate.Find(DefaultQuest)) return TEXT("World/Quests.csv 缺少默认委托 Id=5001");
+        if (!Candidate.FindMonster(DefaultMonster)) return TEXT("World/Monsters.csv 缺少默认训练兽 Id=6001");
         Candidate.Entries.RemoveAll([&Disabled](const auto& Quest){ return Disabled.Contains(Quest.Id); });
         const auto ById = [](const auto& A, const auto& B){ return A.Id < B.Id; };
         Candidate.Entries.Sort(ById);
@@ -267,18 +281,12 @@ namespace GH::Quests
 
     FString LoadCatalog(FGHQuestCatalog& Out, const UWorld* World)
     {
-        const auto& Rows = GetDefault<UGHQuestSettings>()->Entries;
+        bool bVariant = false;
 #if WITH_DEV_AUTOMATION_TESTS
-        if (IsRunningDedicatedServer() && FParse::Param(FCommandLine::Get(), TEXT("GHQuestVariantTest")))
-        {
-            TArray<FString> Extra;
-            if (!FFileHelper::LoadFileToStringArray(Extra, *(FPaths::ProjectDir() / TEXT("Tests/QuestVariant.txt"))))
-                return TEXT("GHQuestSettings 测试配置 Tests/QuestVariant.txt 读取失败");
-            TArray<FString> Combined = Rows;
-            Combined.Append(Extra);
-            return BuildCatalog(Combined, Out, World);
-        }
+        bVariant = IsRunningDedicatedServer() && FParse::Param(FCommandLine::Get(), TEXT("GHQuestVariantTest"));
 #endif
+        FQuestRows Rows;
+        if (auto Error = Rows.Read(bVariant); !Error.IsEmpty()) return Error;
         return BuildCatalog(Rows, Out, World);
     }
 }

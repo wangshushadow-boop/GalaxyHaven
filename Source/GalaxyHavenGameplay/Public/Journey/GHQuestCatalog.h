@@ -62,18 +62,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHQuestCatalog
     bool CaptureValues(const UWorld* World);
 };
 
-UCLASS(Config=Game)
-class UGHQuestSettings final : public UObject
-{
-    GENERATED_BODY()
-public:
-    UPROPERTY(Config) TArray<FString> Entries;
-};
-
 namespace GH::Quests
 {
     inline constexpr int32 DefaultQuest = 5001;
     inline constexpr int32 DefaultMonster = 6001;
     GALAXYHAVENGAMEPLAY_API FString LoadCatalog(FGHQuestCatalog& Out, const UWorld* World);
-    FString BuildCatalog(TConstArrayView<FString> Rows, FGHQuestCatalog& Out, const UWorld* World = nullptr);
 }

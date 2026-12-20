@@ -1,0 +1,2 @@
+Name,Id,Behavior,Label,Health,Power,RespawnMs,TableId
+Monster_6001,6001,Training,训练兽,Training.MaxHealth,Combat.CounterPower,Training.RespawnMs,7001

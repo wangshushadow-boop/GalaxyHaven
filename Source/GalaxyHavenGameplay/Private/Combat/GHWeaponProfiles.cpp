@@ -1,7 +1,7 @@
 #include "Combat/GHWeaponProfiles.h"
 #include "Algo/AllOf.h"
+#include "Data/GHItemRows.h"
 #include "Debug/GHDebug.h"
-#include "Misc/Crc.h"
 
 namespace GH::Melee
 {
@@ -34,43 +34,35 @@ namespace GH::Melee
             Fits(P::FullContactBeginMs,P::FullContactEndMs,P::HeavyDurationMs);
     }
 
-    FString BuildWeaponProfiles(TConstArrayView<FString> Rows, FWeaponProfiles& Out)
+    FString BuildWeaponProfiles(TConstArrayView<FGHWeaponRow> Rows, FWeaponProfiles& Out)
     {
-        if (Rows.IsEmpty() || Rows.Num() > 128) return TEXT("GHWeaponSettings.Profiles 需有 1 至 128 条");
+        if (Rows.IsEmpty() || Rows.Num() > 128) return TEXT("Items/Weapons 需有 1 至 128 条");
         FWeaponProfiles Candidate;
-        for (int32 Index = 0; Index < Rows.Num(); ++Index)
+        TArray<uint32> Hashes;
+        for (const auto& Row : Rows)
         {
-            TArray<FString> Fields;
-            Rows[Index].ParseIntoArray(Fields, TEXT("|"), false);
-            if (Fields.Num() != 4 || Fields[0].IsEmpty() || Fields[0].Len() > 64 ||
-                !Algo::AllOf(Fields[0], [](TCHAR C) { return FChar::IsAlnum(C) || C == TEXT('_'); }))
-                return FString::Printf(TEXT("GHWeaponSettings.Profiles[%d] 名称或列数无效"), Index);
-            const FName Name(*Fields[0]);
+            if (Row.Key.IsEmpty() || Row.Key.Len() > 64 ||
+                !Algo::AllOf(Row.Key, [](TCHAR C) { return FChar::IsAlnum(C) || C == TEXT('_'); }))
+                return FString::Printf(TEXT("Items/Weapons Key=%s 需为有效攻击键"), *Row.Key);
+            const FName Name(*Row.Key);
             if (Name.IsNone() || Candidate.Rows.Contains(Name))
-                return FString::Printf(TEXT("GHWeaponSettings.Profiles[%d] 名称 %s 无效或重复"), Index, *Fields[0]);
+                return FString::Printf(TEXT("Items/Weapons Key=%s 无效或重复"), *Row.Key);
             auto& Profile = Candidate.Rows.Add(Name);
-            if (!ParseField(Fields[1], P::SwordReachCm, Profile.ReachCm) ||
-                !ParseField(Fields[2], P::SwordHalfAngleDeg, Profile.HalfAngleDeg) ||
-                !ParseField(Fields[3], P::SwordOffsetMs, Profile.OffsetMs) ||
+            if (!ParseField(Row.ReachCm, P::SwordReachCm, Profile.ReachCm) ||
+                !ParseField(Row.HalfAngleDeg, P::SwordHalfAngleDeg, Profile.HalfAngleDeg) ||
+                !ParseField(Row.OffsetMs, P::SwordOffsetMs, Profile.OffsetMs) ||
                 !FitsWindows(Profile.OffsetMs.Get(Debug::Def(P::SwordOffsetMs).Default), {}))
-                return FString::Printf(TEXT("GHWeaponSettings.Profiles[%d] %s 的距离、半角或窗口无效"), Index, *Fields[0]);
+                return FString::Printf(TEXT("Items/Weapons Key=%s 的距离、半角或窗口无效"), *Row.Key);
+            Hashes.Add(Data::ItemFieldsHash({*Row.Key, *Row.ReachCm, *Row.HalfAngleDeg, *Row.OffsetMs}));
         }
-        Candidate.Version = int32(FCrc::StrCrc32(*FString::Join(Rows, TEXT("\n"))) & MAX_int32);
-        if (!Candidate.Version) Candidate.Version = 1;
+        Candidate.Version = Data::ItemTableVersion(Hashes);
         Out = MoveTemp(Candidate);
         return {};
     }
 
     static const FWeaponProfiles& Weapons()
     {
-        static const FWeaponProfiles Table = []
-        {
-            FWeaponProfiles Result;
-            const auto Error = BuildWeaponProfiles(GetDefault<UGHWeaponSettings>()->Profiles, Result);
-            if (!Error.IsEmpty()) UE_LOG(LogTemp, Error, TEXT("攻击配置加载失败 %s"), *Error);
-            return Result;
-        }();
-        return Table;
+        return Pack::ItemCatalog().Weapons;
     }
 
     const FWeaponProfile* FindWeaponProfile(FName Name)

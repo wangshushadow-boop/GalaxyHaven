@@ -1,0 +1,101 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Engine/DataTable.h"
+#include "GHProgressionRows.generated.h"
+
+struct FGHSkillCatalog;
+struct FGHQuestCatalog;
+
+// 可调数值同时允许常量与本字段的 F10 键。关联编号在导入时即为整数。
+USTRUCT()
+struct FGHEffectRow : public FTableRowBase
+{
+    GENERATED_BODY()
+    UPROPERTY(EditAnywhere) int32 Id = 0;
+    UPROPERTY(EditAnywhere) FString Kind;
+    UPROPERTY(EditAnywhere) FString Value;
+};
+
+USTRUCT()
+struct FGHSkillRow : public FTableRowBase
+{
+    GENERATED_BODY()
+    UPROPERTY(EditAnywhere) int32 Id = 0;
+    UPROPERTY(EditAnywhere) FString Enabled;
+    UPROPERTY(EditAnywhere) FString Behavior;
+    UPROPERTY(EditAnywhere) FString Label;
+    UPROPERTY(EditAnywhere) FString LearnPrice;
+    UPROPERTY(EditAnywhere) int32 CostId = 0;
+    UPROPERTY(EditAnywhere) int32 CooldownId = 0;
+    UPROPERTY(EditAnywhere) FString DurationMs;
+    UPROPERTY(EditAnywhere) FString Speed;
+};
+
+USTRUCT()
+struct FGHQuestRow : public FTableRowBase
+{
+    GENERATED_BODY()
+    UPROPERTY(EditAnywhere) int32 Id = 0;
+    UPROPERTY(EditAnywhere) FString Enabled;
+    UPROPERTY(EditAnywhere) FString Behavior;
+    UPROPERTY(EditAnywhere) FString Label;
+    UPROPERTY(EditAnywhere) int32 MonsterId = 0;
+    UPROPERTY(EditAnywhere) FString Target;
+    UPROPERTY(EditAnywhere) FString Reward;
+};
+
+USTRUCT()
+struct FGHMonsterRow : public FTableRowBase
+{
+    GENERATED_BODY()
+    UPROPERTY(EditAnywhere) int32 Id = 0;
+    UPROPERTY(EditAnywhere) FString Behavior;
+    UPROPERTY(EditAnywhere) FString Label;
+    UPROPERTY(EditAnywhere) FString Health;
+    UPROPERTY(EditAnywhere) FString Power;
+    UPROPERTY(EditAnywhere) FString RespawnMs;
+    UPROPERTY(EditAnywhere) int32 TableId = 0;
+};
+
+USTRUCT()
+struct FGHLootTableRow : public FTableRowBase
+{
+    GENERATED_BODY()
+    UPROPERTY(EditAnywhere) int32 Id = 0;
+};
+
+USTRUCT()
+struct FGHLootEntryRow : public FTableRowBase
+{
+    GENERATED_BODY()
+    UPROPERTY(EditAnywhere) int32 TableId = 0;
+    UPROPERTY(EditAnywhere) int32 SortOrder = 0;
+    UPROPERTY(EditAnywhere) FString Material;
+    UPROPERTY(EditAnywhere) int32 Amount = 0;
+    UPROPERTY(EditAnywhere) FString Weight;
+};
+
+namespace GH::Skills
+{
+    struct FSkillRows
+    {
+        TArray<FGHEffectRow> Effects;
+        TArray<FGHSkillRow> Skills;
+        FString Read(bool bVariant = false);
+    };
+    FString BuildCatalog(const FSkillRows& Rows, FGHSkillCatalog& Out, const UWorld* World = nullptr);
+}
+
+namespace GH::Quests
+{
+    struct FQuestRows
+    {
+        TArray<FGHQuestRow> Quests;
+        TArray<FGHMonsterRow> Monsters;
+        TArray<FGHLootTableRow> Tables;
+        TArray<FGHLootEntryRow> Entries;
+        FString Read(bool bVariant = false);
+    };
+    FString BuildCatalog(const FQuestRows& Rows, FGHQuestCatalog& Out, const UWorld* World = nullptr);
+}

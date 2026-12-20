@@ -1,4 +1,5 @@
 #include "Abilities/GHSkillCatalog.h"
+#include "Data/GHProgressionRows.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
@@ -11,7 +12,12 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
 {
     using namespace GH::Skills;
     FGHSkillCatalog Catalog;
-    auto Rows = GetDefault<UGHSkillSettings>()->Entries;
+    FSkillRows Rows;
+    if (const auto Error = Rows.Read(); !Error.IsEmpty())
+    {
+        AddError(Error);
+        return false;
+    }
     if (const FString Error = BuildCatalog(Rows, Catalog); !Error.IsEmpty())
     {
         AddError(Error);
@@ -22,10 +28,17 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
         Dash->LearnPrice == 10 && Dash->Cost == 25 && Dash->CooldownMs == 2000 &&
         Dash->DurationMs == 250 && Dash->Speed == 1600);
     const int32 BaseVersion = Catalog.Version;
-    Rows.Add(TEXT("Skill|3091|On|Dash|轻步|7|4091|4092|200|1200.5"));
-    Rows.Add(TEXT("Effect|4091|StaminaCost|15"));
-    Rows.Add(TEXT("Effect|4092|Cooldown|3000"));
-    Rows.Add(TEXT("Skill|3092|Off|Dash|停用|0|4091|4092|1|10000"));
+    if (const auto Error = Rows.Read(true); !Error.IsEmpty())
+    {
+        AddError(Error);
+        return false;
+    }
+    if (!TestTrue(TEXT("默认表和变体合并"), Rows.Skills.Num() == 3 && Rows.Effects.Num() == 5)) return false;
+    const auto ById = [](const auto& A, const auto& B){ return A.Id < B.Id; };
+    Rows.Skills.Sort(ById);
+    Rows.Effects.Sort(ById);
+    Rows.Skills[1].Speed = TEXT("1200.5");
+    Rows.Skills[2].Enabled = TEXT("Off");
     if (const FString Error = BuildCatalog(Rows, Catalog); !Error.IsEmpty())
     {
         AddError(Error);
@@ -36,36 +49,38 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
     TestTrue(TEXT("按编号前向引用效果，停用条目不发布"), Version > 0 && Version != BaseVersion &&
         Catalog.Entries.Num() == 2 && !Catalog.Find(3092) && Light && Light->Cost == 15 &&
         Light->CooldownMs == 3000 && Light->LearnPrice == 7 && Light->DurationMs == 200 && Light->Speed == 1200.5);
-    Rows.Swap(0, Rows.Num() - 1);
+    Rows.Skills.Swap(0, 2);
+    Rows.Effects.Swap(0, 1);
     TestTrue(TEXT("行顺序不影响版本"), BuildCatalog(Rows, Catalog).IsEmpty() && Catalog.Version == Version);
 
-    const auto Invalid = [this, &Rows, &Catalog, Version](const TCHAR* Row, const TCHAR* Field)
+    const auto Invalid = [this, &Rows, &Catalog, Version](const TCHAR* Field, auto Mutate)
     {
-        auto Copy = Rows;
-        const int32 Index = Copy.Add(Row);
-        const FString Reason = BuildCatalog(Copy, Catalog);
+        auto Bad = Rows;
+        Mutate(Bad);
+        const FString Reason = BuildCatalog(Bad, Catalog);
         const auto* Prev = Catalog.Find(3091);
-        TestTrue(*FString::Printf(TEXT("拒绝错误配置并保留已发布目录 %s"), Row),
-            Reason.Contains(FString::Printf(TEXT("GHSkillSettings.Entries[%d] Id="), Index)) &&
-            Reason.Contains(Field) && Catalog.Version == Version && Catalog.Entries.Num() == 2 && Prev && Prev->Cost == 15);
+        TestTrue(*FString::Printf(TEXT("拒绝错误配置并保留已发布目录 %s"), Field),
+            Reason.Contains(TEXT(".csv Id=")) && Reason.Contains(Field) && Catalog.Version == Version &&
+            Catalog.Entries.Num() == 2 && Prev && Prev->Cost == 15);
     };
-    Invalid(TEXT("Effect|4091|StaminaCost|20"), TEXT("重复"));
-    Invalid(TEXT("Effect|0|Cooldown|10"), TEXT("字段 Id"));
-    Invalid(TEXT("Effect|2147483648|Cooldown|10"), TEXT("字段 Id"));
-    Invalid(TEXT("Effect|4093|Other|20"), TEXT("Kind"));
-    Invalid(TEXT("Effect|4093|StaminaCost|Dash.CooldownMs"), TEXT("Value"));
-    Invalid(TEXT("Effect|4093|StaminaCost|10001"), TEXT("Value"));
-    Invalid(TEXT("Effect|4093|Cooldown|0"), TEXT("Value"));
-    Invalid(TEXT("Skill|3092|On|Dash|重复|0|4091|4092|1|1"), TEXT("重复"));
-    Invalid(TEXT("Skill|16777217|On|Dash|测试|2|4091|4092|1|1"), TEXT("字段 Id"));
-    Invalid(TEXT("Skill|3093|Yes|Dash|测试|2|4091|4092|1|1"), TEXT("Enabled"));
-    Invalid(TEXT("Skill|3093|On|Jump|测试|2|4091|4092|1|1"), TEXT("Behavior"));
-    Invalid(TEXT("Skill|3093|On|Dash|测试|Dash.Cost|4091|4092|1|1"), TEXT("LearnPrice"));
-    Invalid(TEXT("Skill|3093|On|Dash|测试|1.5|4091|4092|1|1"), TEXT("LearnPrice"));
-    Invalid(TEXT("Skill|3093|On|Dash|测试|2|4092|4091|1|1"), TEXT("CostId"));
-    Invalid(TEXT("Skill|3093|Off|Dash|测试|2|4091|9999|1|1"), TEXT("CooldownId"));
-    Invalid(TEXT("Skill|3093|On|Dash|测试|2|4091|4092|5001|1"), TEXT("DurationMs"));
-    Invalid(TEXT("Skill|3093|On|Dash|测试|2|4091|4092|1|NaN"), TEXT("Speed"));
+    Invalid(TEXT("重复"), [](auto& Bad){ Bad.Effects[2].Id = Bad.Effects[1].Id; });
+    Invalid(TEXT("字段 Id"), [](auto& Bad){ Bad.Effects[2].Id = 0; });
+    Invalid(TEXT("字段 Id"), [](auto& Bad){ Bad.Effects[2].Id = MIN_int32; });
+    Invalid(TEXT("Kind"), [](auto& Bad){ Bad.Effects[2].Kind = TEXT("Other"); });
+    Invalid(TEXT("Value"), [](auto& Bad){ Bad.Effects[2].Value = TEXT("Dash.CooldownMs"); });
+    Invalid(TEXT("Value"), [](auto& Bad){ Bad.Effects[2].Value = TEXT("10001"); });
+    Invalid(TEXT("Value"), [](auto& Bad){ Bad.Effects[3].Value = TEXT("0"); });
+    Invalid(TEXT("重复"), [](auto& Bad){ Bad.Skills[1].Id = Bad.Skills[0].Id; });
+    Invalid(TEXT("重复"), [](auto& Bad){ Bad.Skills[1].Id = Bad.Effects[0].Id; });
+    Invalid(TEXT("字段 Id"), [](auto& Bad){ Bad.Skills[1].Id = 16777217; });
+    Invalid(TEXT("Enabled"), [](auto& Bad){ Bad.Skills[1].Enabled = TEXT("Yes"); });
+    Invalid(TEXT("Behavior"), [](auto& Bad){ Bad.Skills[1].Behavior = TEXT("Jump"); });
+    Invalid(TEXT("LearnPrice"), [](auto& Bad){ Bad.Skills[1].LearnPrice = TEXT("Dash.Cost"); });
+    Invalid(TEXT("LearnPrice"), [](auto& Bad){ Bad.Skills[1].LearnPrice = TEXT("1.5"); });
+    Invalid(TEXT("CostId"), [](auto& Bad){ Bad.Skills[1].CostId = 4092; });
+    Invalid(TEXT("CooldownId"), [](auto& Bad){ Bad.Skills[0].CooldownId = 9999; });
+    Invalid(TEXT("DurationMs"), [](auto& Bad){ Bad.Skills[1].DurationMs = TEXT("5001"); });
+    Invalid(TEXT("Speed"), [](auto& Bad){ Bad.Skills[1].Speed = TEXT("NaN"); });
 
     auto* World = UWorld::CreateWorld(EWorldType::Game, false);
     auto* Store = World->GetSubsystem<UGHDebugTuning>();
@@ -96,10 +111,11 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
         TestTrue(TEXT("恢复原值后版本一致"), Catalog.CaptureValues(nullptr) && Catalog.Version == Version);
     }
     World->DestroyWorld(false);
-    TArray<FString> Disabled = {TEXT("Effect|1|StaminaCost|0"), TEXT("Effect|2|Cooldown|1")};
+    auto Disabled = Rows;
+    Disabled.Skills.Reset();
     TestTrue(TEXT("缺少固定疾步时保留旧目录"), BuildCatalog(Disabled, Catalog).Contains(TEXT("Id=3001")) &&
         Catalog.Version == Version);
-    Disabled.Add(TEXT("Skill|3001|Off|Dash|疾步|0|1|2|1|1"));
+    Disabled.Skills.Add_GetRef(Rows.Skills.Last()).Enabled = TEXT("Off");
     TestTrue(TEXT("显式停用疾步后不可查找"), BuildCatalog(Disabled, Catalog).IsEmpty() && Catalog.Version > 0 &&
         Catalog.Entries.IsEmpty() && !Catalog.Find(DefaultDash));
     return true;

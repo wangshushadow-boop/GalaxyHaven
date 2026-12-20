@@ -1,0 +1,3 @@
+Name,Id,Kind,Value
+Effect_4001,4001,StaminaCost,Dash.Cost
+Effect_4002,4002,Cooldown,Dash.CooldownMs

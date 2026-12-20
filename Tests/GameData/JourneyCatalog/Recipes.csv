@@ -1,0 +1,2 @@
+Name,Id,SortOrder,Enabled,Kind,Station,Label,Product,Quantity,DurationMs
+SawBatch,2091,20,On,Work,Mill,批量锯木,Plank,2,2000

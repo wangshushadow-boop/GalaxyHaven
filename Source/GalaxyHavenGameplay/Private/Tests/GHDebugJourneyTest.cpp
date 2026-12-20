@@ -36,8 +36,7 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
         const bool bLive = GH::Debug::Enabled();
         TestTrue(TEXT("旧报价随生效版本失效"),(Quote != QuoteVersion(A::BuyMetal,World)) == bLive);
         FGHQuestCatalog Offers;
-        TestTrue(TEXT("加载调参后的委托和掉落表"), GH::Quests::BuildCatalog(
-            GetDefault<UGHQuestSettings>()->Entries, Offers, World).IsEmpty());
+        TestTrue(TEXT("加载调参后的委托和掉落表"), GH::Quests::LoadCatalog(Offers, World).IsEmpty());
         const auto* Table = Offers.FindTable(7001);
         const auto* Item = Table ? Table->Draw(0) : nullptr;
         TestTrue(TEXT("下次掉落"), Item && Item->Material == Metal && Item->Amount == 3);
@@ -47,7 +46,7 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
         Bag.Layout.Initialize(Bag.Bag);
         Bag.Revision = 1;
         FGHJourneyCatalog Catalog;
-        TestTrue(TEXT("加载测试世界目录"), BuildCatalog(GetDefault<UGHJourneySettings>()->Entries, Catalog).IsEmpty());
+        TestTrue(TEXT("加载测试世界目录"), GH::Journey::LoadCatalog(Catalog).IsEmpty());
         Catalog.CaptureValues(World);
         const auto* Mill = Catalog.Find(DefaultId(A::BuildMill));
         const auto OldQuote = QuoteVersion(A::BuildMill, World);

@@ -24,17 +24,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHWallCatalog
     bool CaptureValues(const UWorld* World);
 };
 
-UCLASS(Config=Game)
-class UGHWallSettings final : public UObject
-{
-    GENERATED_BODY()
-public:
-    UPROPERTY(Config) TArray<FString> Entries;
-};
-
 namespace GH::Building
 {
     inline constexpr int32 DefaultStoneWall = 9001;
-    FString BuildWallCatalog(TConstArrayView<FString> Rows, FGHWallCatalog& Out, const UWorld* World = nullptr);
     FString LoadWallCatalog(FGHWallCatalog& Out, const UWorld* World);
 }

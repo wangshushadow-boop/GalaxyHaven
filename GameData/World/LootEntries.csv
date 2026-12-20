@@ -1,0 +1,4 @@
+Name,TableId,SortOrder,Material,Amount,Weight
+Loot_7001_1,7001,1,Metal,1,Loot.LootOne
+Loot_7001_2,7001,2,Metal,2,Loot.LootTwo
+Loot_7001_3,7001,3,Metal,3,Loot.LootThree

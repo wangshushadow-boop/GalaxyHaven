@@ -1,0 +1,3 @@
+Name,Id,Label,Slot,Hand,Attack,Visual,bStarter
+Item_128,128,练习长剑,Hand,Sword,PracticeSword,PracticeSword,true
+Item_129,129,练习头盔,Helmet,-,-,-,true

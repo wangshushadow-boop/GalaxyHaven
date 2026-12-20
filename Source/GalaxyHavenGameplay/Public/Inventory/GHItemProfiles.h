@@ -2,15 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "Planet/GHEquipment.h"
-#include "GHItemProfiles.generated.h"
-
-UCLASS(Config=Game)
-class UGHWeaponVisualSettings final : public UObject
-{
-    GENERATED_BODY()
-public:
-    UPROPERTY(Config) TArray<FString> Visuals;
-};
 
 namespace GH::Pack
 {
@@ -25,6 +16,4 @@ namespace GH::Pack
     };
 
     GALAXYHAVENGAMEPLAY_API const FWeaponVisual* FindWeaponVisual(FName Key);
-    bool ValidItemProfiles(EGHHeldItem Hand, FName Attack, FName Visual);
-    uint32 ItemProfilesHash();
 }

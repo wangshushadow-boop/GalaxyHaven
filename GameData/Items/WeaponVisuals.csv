@@ -1,0 +1,4 @@
+Name,Key,Hand,Mesh,Texture,Scale
+Visual_KnightSword,KnightSword,Sword,SM_Knightly_Sword_A,T_Knightly_Sword_A_M_Knightly_Sword,1
+Visual_PracticeSword,PracticeSword,Sword,SM_Knightly_Sword_A,T_Knightly_Sword_A_M_Knightly_Sword,0.82
+Visual_LongBow,LongBow,Bow,SM_Bow_C,T_Bow_C,1

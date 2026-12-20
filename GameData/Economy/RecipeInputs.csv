@@ -1,0 +1,4 @@
+Name,OwnerId,Material,Quantity
+SawPlank_Wood,2001,Wood,Crafting.OrderWood
+SurveyPack_Plank,2002,Plank,Crafting.GearPlank
+SurveyPack_Metal,2002,Metal,Crafting.GearMetal

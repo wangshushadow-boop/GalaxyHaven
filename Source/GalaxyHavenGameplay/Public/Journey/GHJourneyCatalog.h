@@ -55,17 +55,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHJourneyCatalog
     const FGHJourneyDefinition* Find(int32 Id) const;
 };
 
-UCLASS(Config=Game)
-class UGHJourneySettings final : public UObject
-{
-    GENERATED_BODY()
-public:
-    UPROPERTY(Config) TArray<FString> Entries;
-};
-
 namespace GH::Journey
 {
     // 返回非空诊断时 Out 保持不变。新目录只在新世界启动时载入。
     GALAXYHAVENGAMEPLAY_API FString LoadCatalog(FGHJourneyCatalog& Out);
-    FString BuildCatalog(TConstArrayView<FString> Rows, FGHJourneyCatalog& Out);
 }

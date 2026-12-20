@@ -1,0 +1,2 @@
+Name,Id,Enabled,Behavior,Label,LearnPrice,CostId,CooldownId,DurationMs,Speed
+Skill_3001,3001,On,Dash,疾步,Journey.LearnPrice,4001,4002,Dash.DurationMs,Dash.SpeedCmS

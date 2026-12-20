@@ -1,0 +1,2 @@
+Name,Id,SortOrder,Enabled,Kind,Station,Label,Item,Quantity,UnitPrice
+BuyPlank,1091,50,On,Buy,Camp,买入木板,Plank,1,7

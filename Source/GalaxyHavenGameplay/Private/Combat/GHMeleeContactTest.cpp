@@ -4,6 +4,7 @@
 #include "Combat/GHTrainingBeast.h"
 #include "Combat/GHWeaponProfiles.h"
 #include "Components/BoxComponent.h"
+#include "Data/GHItemRows.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -33,18 +34,35 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     using GH::Pack::EEntry;
     using R = EGHMissReason;
     FWeaponProfiles Profiles;
-    const auto Build = [&](TArray<FString> Rows) { return BuildWeaponProfiles(Rows, Profiles); };
+    const auto MakeRow = [](const TCHAR* Key, const TCHAR* Reach, const TCHAR* Angle, const TCHAR* Offset)
+    {
+        FGHWeaponRow Row;
+        Row.Key = Key;
+        Row.ReachCm = Reach;
+        Row.HalfAngleDeg = Angle;
+        Row.OffsetMs = Offset;
+        return Row;
+    };
+    const auto Build = [&](TArray<FGHWeaponRow> Rows) { return BuildWeaponProfiles(Rows, Profiles); };
+    const auto Short = MakeRow(TEXT("Short"), TEXT("30"), TEXT("5"), TEXT("-80"));
+    const auto Long = MakeRow(TEXT("Long"), TEXT("280"), TEXT("85"), TEXT("130"));
+    const auto Standard = MakeRow(TEXT("Standard"), TEXT("Melee.SwordReachCm"), TEXT("Melee.SwordHalfAngleDeg"),
+        TEXT("Melee.SwordOffsetMs"));
     if (!TestTrue(TEXT("攻击几何和接触偏移接受边界值及对应调参键"),
-        Build({TEXT("Short|30|5|-80"), TEXT("Long|280|85|130"),
-            TEXT("Standard|Melee.SwordReachCm|Melee.SwordHalfAngleDeg|Melee.SwordOffsetMs")}).IsEmpty()))
+        Build({Short, Long, Standard}).IsEmpty()))
         return false;
     const int32 Version = Profiles.Version;
-    for (const TCHAR* Invalid : {TEXT("Short|160|36|20"), TEXT("Other|Melee.FistReachCm|55|10"),
-        TEXT("Other|281|55|10"), TEXT("Other|160|-1|10"), TEXT("Other|160|55|0.5"),
-        TEXT("Other|160|55|131"), TEXT("Other|160|55|"), TEXT("Other|160|55|5|")})
+    for (const auto& Invalid : {Short,
+        MakeRow(TEXT("Other"), TEXT("Melee.FistReachCm"), TEXT("55"), TEXT("10")),
+        MakeRow(TEXT("Other"), TEXT("281"), TEXT("55"), TEXT("10")),
+        MakeRow(TEXT("Other"), TEXT("160"), TEXT("-1"), TEXT("10")),
+        MakeRow(TEXT("Other"), TEXT("160"), TEXT("55"), TEXT("0.5")),
+        MakeRow(TEXT("Other"), TEXT("160"), TEXT("55"), TEXT("131")),
+        MakeRow(TEXT("Other"), TEXT("160"), TEXT("55"), TEXT("")),
+        MakeRow(TEXT("Other"), TEXT("160"), TEXT("55"), TEXT("5ms"))})
     {
         TestTrue(TEXT("重复、越界和错误参数绑定不覆盖有效攻击表"),
-            !Build({TEXT("Short|150|40|20"), Invalid}).IsEmpty() &&
+            !Build({Short, Invalid}).IsEmpty() &&
             Profiles.Version == Version && Profiles.Rows.Num() == 3);
     }
     FGHMeleeRules Fist, Sword;

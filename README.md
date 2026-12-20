@@ -506,75 +506,82 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 
 [服务端裁决](Source/GalaxyHavenServer/Private/Journey/GHJourneyService.cpp)按玩家缓存最近 32 次操作结果，重放原请求不会再次扣料。采集点、设施与训练兽状态公开，钱包、工单和个人奖励只发给本人。重复请求、对同一工单再次领取、超出回执窗口分别检查。当前不含跨进程存档、旅途切服、购星、玩家市场或离线生产。
 
-#### 增加营地商品和配方
+#### CSV 配置与 DataTable 导入
 
-在 [DefaultGame.ini](Config/DefaultGame.ini) 的 `[/Script/GalaxyHavenGameplay.GHJourneySettings]` 段末尾追加以下两行，重启专服。客户端从当前世界获取目录，按 **J** 可以看到新按钮。不要同时启用下方的测试配置，否则会产生重复编号。
+物品、武器、商店、配方、设施、墙体、技能、任务和掉落的正式定义统一放在 [GameData](GameData/)。用 Excel、WPS 或文本编辑器修改 UTF-8 CSV。首列 `Name` 为本表唯一行名，业务引用使用 `Id` 或表中指定的键。保留表头，数值列填十进制数，无引用的字段按示例填 `-`。表内调参键只允许对应字段已注册的 F10 参数。
 
-```ini
-.Entries=1091|50|On|Buy|Camp|买入木板|Plank|1|7
-.Entries=2091|20|On|Work|Mill|批量锯木|Plank|2|2000|Wood=3
+| 目录 | 主表 | 关联方式 |
+|---|---|---|
+| [Items](GameData/Items/) | Items、Weapons、WeaponVisuals | 物品的 `Attack` 和 `Visual` 对应攻击和外观的 `Key` |
+| [Economy](GameData/Economy/) | Shops、Recipes | RecipeInputs 的 `OwnerId` 指向配方。`Station` 可填写个人设施编号 |
+| [Building](GameData/Building/) | Facilities、Walls | FacilityCosts、WallCosts 的 `OwnerId` 分别指向设施、墙体 |
+| [Combat](GameData/Combat/) | Skills、Effects | `CostId` 和 `CooldownId` 各自指向对应类型的效果 |
+| [World](GameData/World/) | Quests、Monsters、LootTables | `MonsterId` 指向怪物，怪物和 LootEntries 通过 `TableId` 关联掉落表 |
+
+首次开发或修改 C++ 行结构后，先构建 GalaxyHavenEditor。日常改表从项目根目录执行以下命令。
+
+```powershell
+python Scripts/workspace.py data
+python Scripts/workspace.py data --check
 ```
 
-- 前六项依次为唯一正整数 ID、显示顺序、开关（`On` 或 `Off`）、操作、站点和名称。同一站点顺序相同时按 ID 排列。原六个 ID 和锯木厂 8001 保留各自的用途。
-- `Buy` 与 `Sell` 在 `Camp` 交易，后三项为材料、每次数量和单价。例中出售 2 金属得到 20 星币，再买 1 木板剩 13 星币。
-- `Work` 的后四项为产物、产量、时长（毫秒）和用料。站点 `Mill` 允许在公共营地或个人设施加工，填写设施编号可限定工位。例中扣 3 木材，2 秒后领 2 木板。`Craft` 在 `Portable` 即时制作勘探背包，时长填 `-`。
-- 数值可按现有配置使用对应的 F10 参数键。专服把当前数值和报价版本一起下发，未开启调试的客户端也使用专服报价。开工时保存实际投入、产出与时长，后续调参只影响新单。
-- 若日志报告重复 ID、固定编号用途改变、未知材料、站点或数值键错误，按字段修复整批配置再重启。首次加载失败时交易和制作不可用，移动与战斗仍可使用。
+导入器用 UE 原生 CSV 导入接口生成候选表，整批校验通过后仅写入有变化的资产。`--check` 只读核对 CSV 与已有资产，缺表、列名错误、重复行名、无效引用或资产过期都会导致命令失败。详见 `Saved/Logs/GHImportData.log`。将 CSV 与 [生成的 DataTable](Content/GalaxyHaven/DataTables/) 一同提交，避免手工编辑生成资产。新增同类条目无需编译 C++，导入后重启专服并让客户端重新连接。修改物品、攻击或外观表时重启三端。已打包游戏需要重新烘焙发布。
 
-使用仓库默认配置运行 `python Tests/verify_journey.py Server Catalog CatalogReject CatalogLateJoin JourneyIsolation`。脚本仅给目录联机用例的专服加 `-GHJourneyCatalogTest`，从 [测试数据](Tests/JourneyCatalog.txt) 追加上述两项。客户端不需要安装测试数据。普通专服的营地目录包含七项默认内容。
+[DefaultGame.ini](Config/DefaultGame.ini) 继续保存项目和建造基础参数。运行时通过 [F10 调参](#独立调试窗口) 修改绑定的数值，首端保存到 [DefaultTuning.ini](Config/DefaultTuning.ini)。改成固定数值的字段不再跟随该调参键。下文变体使用 [Tests/GameData](Tests/GameData/) 下的独立样例。手工试用时把各文件的数据行追加到正式同名表，保留一份表头，再导入。运行自动化前恢复默认数据并重新导入，避免重复编号。
+
+#### 增加营地商品和配方
+
+以[批量锯木样例](Tests/GameData/JourneyCatalog/)为例，在 [Shops.csv](GameData/Economy/Shops.csv) 加入商品 1091，在 [Recipes.csv](GameData/Economy/Recipes.csv) 加入配方 2091，再在 [RecipeInputs.csv](GameData/Economy/RecipeInputs.csv) 加入 `OwnerId=2091` 的 3 木材投入。按 **J** 打开营地查看新按钮。
+
+- 商品、配方和设施共用唯一正整数 ID，`SortOrder` 决定显示顺序，同序按 ID 排列。`Enabled` 使用 `On` 或 `Off`。保留原六个 ID 和锯木厂 8001 的用途。
+- `Buy` 与 `Sell` 在 `Camp` 交易。例中出售 2 金属得到 20 星币，再买 1 木板剩 13 星币。
+- `Work` 配置产物、产量和毫秒时长。`Mill` 允许在公共营地或个人设施加工，填写设施编号可限定工位。例中扣 3 木材，2 秒后领 2 木板。`Craft` 在 `Portable` 即时制作勘探背包，时长填 `-`。
+- 数值可按现有配置使用对应的 F10 参数键。专服把当前数值和报价版本一起下发，未开启调试的客户端也使用专服报价。开工时保存实际投入、产出与时长，后续调参只影响新单。
+
+使用仓库默认配置运行 `python Tests/verify_journey.py --quick Server Catalog CatalogReject CatalogLateJoin JourneyIsolation`。专服用 `-GHJourneyCatalogTest` 追加示例。普通专服的营地目录包含七项默认内容。
 
 #### 增加墙体用料和生产设施
 
-在 [DefaultGame.ini](Config/DefaultGame.ini) 对应的配置段内追加以下条目，重启专服。保留原有行，每个段名只出现一次。
+[砖石墙样例](Tests/GameData/WallVariant/)在 Walls 定义加固方式，在 WallCosts 以两行列出用料。保留默认 9001 的石材调参键。[砖坊样例](Tests/GameData/FacilityVariant/)在以下四张表追加数据，使用同一设施和配方编号贯穿各表。
 
-```ini
-[/Script/GalaxyHavenGameplay.GHWallSettings]
-.Entries=9091|On|StoneWall|砖石墙|Stone=3,Brick=2
-
-[/Script/GalaxyHavenGameplay.GHJourneySettings]
-.Entries=8091|20|On|Facility|Foundation|砖坊|Mill|1|-|Wood=2
-.Entries=2097|20|On|Work|8091|烧制砖块|Brick|2|2000|Wood=1,Metal=1
-```
+| 文件 | 追加的数据行 |
+|---|---|
+| [Facilities.csv](GameData/Building/Facilities.csv) | `Brickworks,8091,20,On,Foundation,砖坊,Mill` |
+| [FacilityCosts.csv](GameData/Building/FacilityCosts.csv) | `Brickworks_Wood,8091,Wood,2` |
+| [Recipes.csv](GameData/Economy/Recipes.csv) | `FireBrick,2097,20,On,Work,8091,烧制砖块,Brick,2,2000` |
+| [RecipeInputs.csv](GameData/Economy/RecipeInputs.csv) | `FireBrick_Wood,2097,Wood,1` 和 `FireBrick_Metal,2097,Metal,1` 各一行 |
 
 - **改建墙体**　按 **B** 选「墙壁」和「改石墙」。有多个配方时点「换料」切换，预览显示当前费用。砖石墙消耗 3 石材、2 砖块，沿用石墙几何、支撑和碰撞。服务端核对编号、版本和库存，同一面墙只扣成功者的料。蓝图保存建成的石墙，补建仍按默认 9001 的 `Building.StoneWallCost` 计价。
-- **建厂生产**　在空地基附近按 **J**，花 2 木材建砖坊。`Facility` 复用锯木厂的地基、工作范围和单机位，`Mill|1|-` 表示立即放置一座。工单 2097 只能在砖坊开工，扣 1 木材和 1 金属，2 秒后领 2 砖块。建造与工单可用[已有材料](Source/GalaxyHavenGameplay/Public/Inventory/GHMaterials.h)，每种投入只列一次，每单支持一种产物。
+- **建厂生产**　在空地基附近按 **J**，花 2 木材建砖坊。`Facility` 复用锯木厂的地基、工作范围和单机位，每次立即放置一座。工单 2097 只能在砖坊开工，扣 1 木材和 1 金属，2 秒后领 2 砖块。建造与工单可用[已有材料](Source/GalaxyHavenGameplay/Public/Inventory/GHMaterials.h)，每种投入只列一次，每单支持一种产物。
 - **取件和退款**　开工前按扣料后的库存检查成品容量。加工中失去地基，在营地退还全部投入。完工后失去地基，在营地领取成品。取件时按实际库存再检查容量，放不下则整单保留。晚加入者只看到公开的设施和保护状态，工单明细只发给本人。
 
-使用仓库默认配置运行 `python Tests/verify_journey.py --quick FacilityServer WallReplace WallVariant FacilityVariant Mill BlueprintMill CatalogLateJoin`。仅对应的测试专服会从 [WallVariant.txt](Tests/WallVariant.txt) 或 [FacilityVariant.txt](Tests/FacilityVariant.txt) 追加示例，手工添加后应先移除示例再跑脚本，避免重复 ID。`BlueprintMill` 同时运行开工中和已完工两条拆厂、补建路径。
+使用默认配置运行 `python Tests/verify_journey.py --quick FacilityServer WallReplace WallVariant FacilityVariant Mill BlueprintMill CatalogLateJoin`。`BlueprintMill` 同时运行开工中和已完工两条拆厂、补建路径。
 
 #### 增加狩猎委托、怪物和掉落表
 
-在 [DefaultGame.ini](Config/DefaultGame.ini) 的 `[/Script/GalaxyHavenGameplay.GHQuestSettings]` 段末追加以下三行并重启专服。按 **J** 接取「巡猎」，召唤巡猎兽。两名玩家若各命中两次普通攻击并在击败时仍有贡献资格，就能各领 2 份砖块并交单获得 137 星币。
+按[巡猎测试配置](Tests/GameData/QuestVariant/)分别向 Quests、Monsters、LootTables、LootEntries 加入对应行。按 **J** 接取「巡猎」，召唤巡猎兽。两名玩家若各命中两次普通攻击并在击败时仍有贡献资格，就能各领 2 份砖块并交单获得 137 星币。
 
-```ini
-.Entries=Quest|5091|On|Defeat|巡猎|6091|1|137
-.Entries=Monster|6091|Training|巡猎兽|80|5|8000|7091
-.Entries=Loot|7091|Brick=2:1
-```
-
-- `Quest` 行依次填写编号、开关、目标类型、名称、怪物编号、击败次数和星币奖励。当前支持 `Defeat`。同一玩家一次跟踪一份委托，交单后可接下一份，同一编号本局只领奖一次。已接单的怪物编号、目标次数和报酬沿用接单时的值。
-- `Monster` 行依次填写编号、行为、名称、生命上限、反击力、复活毫秒数和掉落表编号。当前复用 `Training` 行为。营地同时只保留一只训练兽。接到不同目标的委托后，可在原目标未受伤、无人参战且没有在途箭矢时重新召唤。切换会更新遭遇编号，旧攻击不能命中新目标。野外游荡怪物仍独立于营地委托和战利品。
-- `Loot` 行填写编号和若干个 `材料键=数量:整数权重`，用逗号分隔。如 `Metal=1:6,Metal=2:3,Metal=3:1` 分别有 60%、30%、10% 的概率抽到 1、2、3 份金属。材料键沿用[库存材料表](Source/GalaxyHavenGameplay/Public/Inventory/GHMaterials.h)。每张表至少有一项正权重。专服按遭遇和玩家抽取，只向本人同步待领结果。背包满时整理后再领，队列保留原材料、数量和表版本。
+- `Quests` 在行名后填写编号、开关、目标类型、名称、怪物编号、击败次数和星币奖励。当前支持 `Defeat`。同一玩家一次跟踪一份委托，交单后可接下一份，同一编号本局只领奖一次。已接单的怪物编号、目标次数和报酬沿用接单时的值。
+- `Monsters` 在行名后填写编号、行为、名称、生命上限、反击力、复活毫秒数和掉落表编号。当前复用 `Training` 行为。营地同时只保留一只训练兽。接到不同目标的委托后，可在原目标未受伤、无人参战且没有在途箭矢时重新召唤。切换会更新遭遇编号，旧攻击不能命中新目标。野外游荡怪物仍独立于营地委托和战利品。
+- `LootTables` 定义编号。`LootEntries` 每行指定表编号、顺序、材料、数量和整数权重。每张表至少一项权重大于零，按 `SortOrder` 分配票号。例如三行分别配置 1、2、3 份金属，权重设为 6、3、1 时对应概率为 60%、30%、10%。专服抽样后只向本人同步待领结果。满包时队列保留原材料、数量和表版本。
 - 保留默认委托 5001 和训练兽 6001，可用 `Off` 停用委托。三类编号必须为互不重复的正整数。最多 192 行，委托和怪物各不超过 64 条，每张掉落表最多 32 项。加载时允许先写引用，再写定义。错误配置会在日志标出失败位置，整批校验成功后才发布。
 - 默认定义使用原 F10 参数键，也可填常量。调参后，目标和奖励在下次接单时生效，生命在下次出生时生效，反击力在预警时确定，复活时间在倒地时确定，掉落权重在下次击败时生效。
 
-保留仓库默认配置，运行 `python Tests/verify_journey.py --quick QuestServer QuestVariant FightAndLoot QuestTradeSkill`。前两项仅给专服加 `-GHQuestVariantTest` 并追加[巡猎测试配置](Tests/QuestVariant.txt)，请避免与手动添加的示例重复。弓箭贡献与领奖可单独运行 `python Tests/verify_journey.py --quick ArcheryParty --max-fps 60`。
+保留仓库默认配置，运行 `python Tests/verify_journey.py --quick QuestServer QuestVariant FightAndLoot QuestTradeSkill`。前两项仅给专服加 `-GHQuestVariantTest` 并追加[巡猎测试配置](Tests/GameData/QuestVariant/)，请避免与手动添加的示例重复。弓箭贡献与领奖可单独运行 `python Tests/verify_journey.py --quick ArcheryParty --max-fps 60`。
 
 #### 增加同类技能和效果
 
-在 [DefaultGame.ini](Config/DefaultGame.ini) 的 `[/Script/GalaxyHavenGameplay.GHSkillSettings]` 段追加以下三行并重启专服。按 **J** 在营地学习轻步，站在地面时可从面板施放。**L** 仍绑定默认疾步（3001）。
+在 [Effects.csv](GameData/Combat/Effects.csv) 中加入 `Effect_4091,4091,StaminaCost,15` 和 `Effect_4092,4092,Cooldown,3000` 两行。在 [Skills.csv](GameData/Combat/Skills.csv) 加入以下技能。按 **J** 在营地学习轻步，站在地面时可从面板施放。**L** 仍绑定默认疾步（3001）。
 
-```ini
-.Entries=Effect|4091|StaminaCost|15
-.Entries=Effect|4092|Cooldown|3000
-.Entries=Skill|3091|On|Dash|轻步|7|4091|4092|200|1200
+```csv
+Skill_3091,3091,On,Dash,轻步,7,4091,4092,200,1200
 ```
 
 - 轻步的学习费用为 7 星币。技能行最后四项依次为体力消耗效果 ID、冷却效果 ID、动作时长（毫秒）和速度（厘米/秒）。本例每次消耗 15 体力，冷却 3 秒，以 1200 厘米/秒移动 200 毫秒。技能可共用效果定义，学习和冷却按技能 ID 分开计算。
 - 保留 3001 这一行，可用 `Off` 停用。技能和效果的正整数 ID 不能重复。技能 ID 最大为 16777216，保证 GAS 冷却效果使用的浮点等级能精确表示编号。整个目录最多 192 行，含至多 64 项技能。当前只支持 `Dash` 行为、`StaminaCost` 和 `Cooldown` 两种效果。专服拒绝错误类型、引用或越界数值，日志会标明错误行和字段。
 - 默认配置引用 F10 中的 `Journey.LearnPrice`、`Dash.Cost`、`Dash.CooldownMs`、`Dash.DurationMs` 和 `Dash.SpeedCmS`。每项也可直接填写常量。专服下发数值和版本，调参只影响后续操作，已提交的消耗和冷却在动作打断后保留。
 
-使用仓库默认配置运行 `python Tests/verify_journey.py --quick SkillServer SkillVariant QuestTradeSkill MeleeCancel`。前两项仅给专服开启 `-GHSkillVariantTest`，从 [测试配置](Tests/SkillVariant.txt) 加载轻步和体力不足时无法施放的过载步。运行前请移除手动追加的同编号示例。
+使用仓库默认配置运行 `python Tests/verify_journey.py --quick SkillServer SkillVariant QuestTradeSkill MeleeCancel`。前两项仅给专服开启 `-GHSkillVariantTest`，从 [测试配置](Tests/GameData/SkillVariant/) 加载轻步和体力不足时无法施放的过载步。运行前请移除手动追加的同编号示例。
 
 ### 动作与训练兽
 
@@ -682,26 +689,26 @@ python Tests/verify_journey.py HitRace
 
 ### 增加同类武器和穿戴装备
 
-[DefaultGame.ini](Config/DefaultGame.ini) 中的三张表分别定义物品、攻击和手持外观。专服和客户端使用相同的文件，修改后重启三端。目录版本包含三张表。手持请求只带物品编号、版本和请求序号，专服重新检查版本、持有状态和动作资格。
+[物品配置](GameData/Items/)中的三张表分别定义物品、攻击和手持外观，导入后重启三端。目录版本包含三张表。手持请求只带物品编号、版本和请求序号，专服重新检查版本、持有状态和动作资格。
 
-| 配置段 | 一行的字段顺序 | 使用位置 |
+| 文件 | 行名后的字段 | 使用位置 |
 | --- | --- | --- |
-| `GHItemSettings.Entries` | 编号、显示名、槽位、手持行为、攻击键、外观键、是否初始发放 | 背包、快捷栏、穿戴、换装、材料名称 |
-| `GHWeaponSettings.Profiles` | 攻击键、距离（厘米）、半角（度）、接触窗口偏移（毫秒） | 专服判定和本地预测。可使用原剑对应的 F10 参数键，或填写数值 |
-| `GHWeaponVisualSettings.Visuals` | 外观键、手持行为、模型名、贴图前缀、握持比例 | 客户端从 `/Game/MRPGT/StaticMeshes/Weapons` 和 `/Game/MRPGT/Textures` 加载。比例只影响外观和剑光 |
+| `Items.csv` | 编号、显示名、槽位、手持行为、攻击键、外观键、是否初始发放 | 背包、快捷栏、穿戴、换装、材料名称 |
+| `Weapons.csv` | 攻击键、距离（厘米）、半角（度）、接触窗口偏移（毫秒） | 专服判定和本地预测。可使用原剑对应的 F10 参数键，或填写数值 |
+| `WeaponVisuals.csv` | 外观键、手持行为、模型名、贴图前缀、握持比例 | 客户端从 `/Game/MRPGT/StaticMeshes/Weapons` 和 `/Game/MRPGT/Textures` 加载。比例只影响外观和剑光 |
 
-例如，在 `[/Script/GalaxyHavenGameplay.GHItemSettings]` 内追加以下两行，就可以使用预设的练习剑和头盔。分隔符为 `|`，无引用的字段填 `-`。
+例如，在 [Items.csv](GameData/Items/Items.csv) 内追加以下两行即可使用预设的练习剑和头盔。无引用的字段填 `-`。
 
-```ini
-.Entries=128|练习长剑|Hand|Sword|PracticeSword|PracticeSword|On
-.Entries=129|练习头盔|Helmet|-|-|-|On
+```csv
+Item_128,128,练习长剑,Hand,Sword,PracticeSword,PracticeSword,true
+Item_129,129,练习头盔,Helmet,-,-,-,true
 ```
 
 落地后打开背包点选练习长剑，按 **K** 切回骑士长剑。两把剑共用挥砍动作。练习剑的触及距离为 150 厘米，半角为 40°，接触窗口向后偏移 20 毫秒。按下时记录实际装备与攻击参数，换装会取消旧按压和未结算的攻击。已经开始的攻击不会改用新武器的距离。穿戴变体沿用对应部位的角色外观，背包中用名称和图标颜色区分。
 
-- 保留原 23 个物品编号。新增编号用 128–191，可选 `Hand` 配 `Sword`，或选 `Helmet`、`Armor`、`Gloves`、`Guards`、`Pendant`、`Shield`、`Boots`。背包扩容仍由勘探背包处理。初始背包最多额外发放三件变体，`Off` 只关闭初始发放。
+- 保留原 23 个物品编号。新增编号用 128–191，可选 `Hand` 配 `Sword`，或选 `Helmet`、`Armor`、`Gloves`、`Guards`、`Pendant`、`Shield`、`Boots`。背包扩容仍由勘探背包处理。初始背包最多额外发放三件变体，`bStarter=false` 只关闭初始发放。
 - 目录加载拒绝重复编号、未知攻击和外观、槽位与行为不匹配、超出容量的初始发放。模型和贴图需要在客户端已有对应资源。新增动作类型、新材料索引和新扩容规则仍需要代码。
-- 仓库默认不发放上述两件物品。`python Tests/verify_journey.py --quick ItemServer ItemVariant` 会通过 `-GHItemVariantTest` 追加 [独立测试条目](Tests/ItemVariant.txt)。运行时请保留默认物品表，避免重复编号。`ItemServer` 验证目录、装备槽与近战快照，`ItemVariant` 验证一服双端换装、迟到输入和实际出手窗口。
+- 仓库默认不发放上述两件物品。`python Tests/verify_journey.py --quick ItemServer ItemVariant` 会通过 `-GHItemVariantTest` 追加 [独立测试条目](Tests/GameData/ItemVariant/Items.csv)。运行时请保留默认物品表，避免重复编号。`ItemServer` 验证目录、装备槽与近战快照，`ItemVariant` 验证一服双端换装、迟到输入和实际出手窗口。
 
 ### 长剑和弓箭
 

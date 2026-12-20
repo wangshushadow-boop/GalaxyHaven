@@ -1,0 +1,3 @@
+Name,Id,Enabled,Behavior,Label,LearnPrice,CostId,CooldownId,DurationMs,Speed
+Skill_3091,3091,On,Dash,轻步,7,4091,4092,200,1200
+Skill_3092,3092,On,Dash,过载步,2,4093,4092,200,1200

@@ -1,0 +1,3 @@
+Name,Key,ReachCm,HalfAngleDeg,OffsetMs
+Weapon_KnightSword,KnightSword,Melee.SwordReachCm,Melee.SwordHalfAngleDeg,Melee.SwordOffsetMs
+Weapon_PracticeSword,PracticeSword,150,40,20

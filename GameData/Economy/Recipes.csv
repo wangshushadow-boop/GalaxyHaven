@@ -1,0 +1,3 @@
+Name,Id,SortOrder,Enabled,Kind,Station,Label,Product,Quantity,DurationMs
+SawPlank,2001,10,On,Work,Mill,加工木板,Plank,Crafting.OrderPlanks,Crafting.OrderDurationMs
+CraftSurveyPack,2002,10,On,Craft,Portable,制作勘探背包,SurveyPack,1,-

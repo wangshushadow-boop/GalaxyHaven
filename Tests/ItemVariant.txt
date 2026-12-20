@@ -1,2 +1,0 @@
-128|练习长剑|Hand|Sword|PracticeSword|PracticeSword|On
-129|练习头盔|Helmet|-|-|-|On

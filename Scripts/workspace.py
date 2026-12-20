@@ -378,6 +378,8 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     setup = commands.add_parser("setup")
     build = commands.add_parser("build")
+    data = commands.add_parser("data", help="从 GameData 的 CSV 批量生成 UE DataTable")
+    data.add_argument("--check", action="store_true", help="只校验 CSV、业务引用和已提交资产的一致性")
     galaxy = commands.add_parser("galaxy", help="生成 JSON 星表和 SVG 预览")
     galaxy.add_argument("--seed", type=seed_value, default="2026", help="世界种子，0～4294967295")
     galaxy.add_argument("--homes", choices=list("01234"), default="0", help="预览家园数，默认只显示公共星图")
@@ -400,6 +402,20 @@ def main():
     # 使用 YAML 1.2 的 JSON 子集，保持 Python 标准库即可读取。
     config = json.loads((ROOT / "dependencies.yaml").read_text(encoding="utf-8"))
     unreal = resolve(config["unreal"], "UE_ROOT")
+    if args.action == "data":
+        for source in sorted((ROOT / "GameData").rglob("*.csv")):
+            try:
+                source.read_text(encoding="utf-8-sig")
+            except UnicodeDecodeError as exc:
+                raise ValueError(f"{source} 需要保存为 UTF-8") from exc
+        binary = "UnrealEditor-Cmd.exe" if host is Win64 else host.editor
+        editor = engine(unreal, config["unreal"]) / "Binaries" / host.name / binary
+        if not editor.is_file():
+            raise ValueError("请先编译 UnrealEditor 和 GalaxyHavenEditor")
+        run(editor, PROJECT, "-run=GHImportData", "-unattended", "-nosplash", "-nosound", "-nullrhi",
+            "-NoLiveCoding", "-NoPause", "-stdout", "-UTF8Output", "-log=GHImportData.log",
+            *(["-CheckOnly"] if args.check else []))
+        return
     if args.action == "run":
         extra_debug = bool(args.debug_web or args.debug_world or args.debug_replay or args.debug_record)
         if extra_debug and args.mode != "multiplayer":

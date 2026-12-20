@@ -1,6 +1,7 @@
 #include "Journey/GHQuestCatalog.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Data/GHProgressionRows.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Inventory/GHMaterials.h"
@@ -14,7 +15,12 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     using namespace GH::Quests;
     using namespace GH::Inventory;
     using P = EGHParam;
-    auto Rows = GetDefault<UGHQuestSettings>()->Entries;
+    FQuestRows Rows;
+    if (const auto Error = Rows.Read(); !Error.IsEmpty())
+    {
+        AddError(Error);
+        return false;
+    }
     FGHQuestCatalog Catalog;
     if (const auto Error = BuildCatalog(Rows, Catalog); !Error.IsEmpty())
     {
@@ -36,19 +42,41 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     }
     TestNull(TEXT("票号越界不发奖"), Table->Draw(10));
     const int32 DefaultVersion = Catalog.Version;
-    Rows.Add(TEXT("Quest|5091|On|Defeat|巡猎|6091|1|137"));
-    Rows.Add(TEXT("Quest|5092|Off|Defeat|试炼|6091|2|211"));
-    Rows.Add(TEXT("Monster|6091|Training|巡猎兽|80|5|8000|7091"));
-    Rows.Add(TEXT("Loot|7091|Wood=3:0,Brick=2:1"));
+    if (const auto Error = Rows.Read(true); !Error.IsEmpty())
+    {
+        AddError(Error);
+        return false;
+    }
+    if (!TestTrue(TEXT("变体表合并"), Rows.Quests.Num() == 2 && Rows.Monsters.Num() == 2 &&
+        Rows.Tables.Num() == 2 && Rows.Entries.Num() == 4)) return false;
+    auto Disabled = Rows.Quests.Last();
+    Disabled.Id = 5092;
+    Disabled.Enabled = TEXT("Off");
+    Rows.Quests.Add(Disabled);
+    auto& Zero = Rows.Entries.AddDefaulted_GetRef();
+    Zero.TableId = 7091;
+    Zero.SortOrder = 2;
+    Zero.Material = TEXT("Wood");
+    Zero.Amount = 3;
+    Zero.Weight = TEXT("0");
     // 只有一个动态权重，调参时必须校验这个子集。
-    Rows.Add(TEXT("Loot|7092|Stone=1:Loot.LootOne"));
+    Rows.Tables.AddDefaulted_GetRef().Id = 7092;
+    auto& Bound = Rows.Entries.AddDefaulted_GetRef();
+    Bound.TableId = 7092;
+    Bound.SortOrder = 1;
+    Bound.Material = TEXT("Stone");
+    Bound.Amount = 1;
+    Bound.Weight = TEXT("Loot.LootOne");
     if (const auto Error = BuildCatalog(Rows, Catalog); !Error.IsEmpty())
     {
         AddError(Error);
         return false;
     }
     const int32 Version = Catalog.Version;
-    Rows.Swap(0, Rows.Num() - 1);
+    Rows.Quests.Swap(0, 1);
+    Rows.Tables.Swap(0, 1);
+    Rows.Monsters.Swap(0, 1);
+    Rows.Entries.Swap(0, 2);
     if (!TestTrue(TEXT("按编号解析前向引用，换行顺序不影响版本"),
         Version != DefaultVersion && BuildCatalog(Rows, Catalog).IsEmpty() && Catalog.Version == Version &&
         Catalog.Find(DefaultQuest) && Catalog.FindMonster(DefaultMonster) && Catalog.FindTable(7001))) return false;
@@ -59,34 +87,38 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
         Extra && Extra->MonsterId == 6091 && Monster && Monster->TableId == 7091 &&
         Fixed && Fixed->Draw(0) && Fixed->Draw(0)->Material == Brick && Fixed->Draw(0)->Amount == 2)) return false;
 
-    const auto Invalid = [this, &Rows, &Catalog, Version](const TCHAR* Row, const TCHAR* Field)
+    const auto Invalid = [this, &Rows, &Catalog, Version](const TCHAR* Field, auto Mutate)
     {
         auto Bad = Rows;
-        const int32 Index = Bad.Add(Row);
+        Mutate(Bad);
         const FString Error = BuildCatalog(Bad, Catalog);
-        TestTrue(*FString::Printf(TEXT("拒绝错误配置并保留旧目录 %s"), Row),
-            Error.Contains(FString::Printf(TEXT("GHQuestSettings.Entries[%d] Id="), Index)) && Error.Contains(Field) &&
+        TestTrue(*FString::Printf(TEXT("拒绝错误配置并保留旧目录 %s"), Field),
+            Error.Contains(TEXT("World/")) && Error.Contains(TEXT(".csv ")) && Error.Contains(Field) &&
             Catalog.Version == Version && Catalog.Entries.Num() == 2 && Catalog.Find(5091) && Catalog.FindTable(7091));
     };
-    Invalid(TEXT("Loot|0|Metal=1:1"), TEXT("Id"));
-    Invalid(TEXT("Loot|2147483648|Metal=1:1"), TEXT("Id"));
-    Invalid(TEXT("Loot|5092|Metal=1:1"), TEXT("重复"));
-    Invalid(TEXT("Quest|5093|Yes|Defeat|测试|6001|1|7"), TEXT("Enabled"));
-    Invalid(TEXT("Quest|5093|On|Talk|测试|6001|1|7"), TEXT("Behavior"));
-    Invalid(TEXT("Quest|5093|Off|Defeat|测试|9999|1|7"), TEXT("MonsterId"));
-    Invalid(TEXT("Quest|5093|On|Defeat|测试|7001|1|7"), TEXT("MonsterId"));
-    Invalid(TEXT("Quest|5093|On|Defeat|测试|6001|0|7"), TEXT("Target"));
-    Invalid(TEXT("Quest|5093|On|Defeat|测试|6001|1|Quest.QuestTarget"), TEXT("Reward"));
-    Invalid(TEXT("Monster|6092|Wild|测试|30|2|500|7001"), TEXT("Behavior"));
-    Invalid(TEXT("Monster|6092|Training|测试|0|2|500|7001"), TEXT("Health"));
-    Invalid(TEXT("Monster|6092|Training|测试|30|1.5|500|7001"), TEXT("Power"));
-    Invalid(TEXT("Monster|6092|Training|测试|30|2|99|7001"), TEXT("RespawnMs"));
-    Invalid(TEXT("Monster|6092|Training|测试|30|2|500|5091"), TEXT("TableId"));
-    Invalid(TEXT("Loot|7093|Bow=1:1"), TEXT("Material"));
-    Invalid(TEXT("Loot|7093|Wood=11:1"), TEXT("Amount"));
-    Invalid(TEXT("Loot|7093|Brick=1:Quest.QuestTarget"), TEXT("Weight"));
-    Invalid(TEXT("Loot|7093|Stone=1:100001"), TEXT("Weight"));
-    Invalid(TEXT("Loot|7093|Metal=1:0,Metal=2:0"), TEXT("TotalWeight"));
+    Invalid(TEXT("字段 Id"), [](auto& Bad){ Bad.Tables.Last().Id = 0; });
+    Invalid(TEXT("字段 Id"), [](auto& Bad){ Bad.Tables.Last().Id = MIN_int32; });
+    Invalid(TEXT("重复"), [](auto& Bad){ Bad.Tables.Last().Id = 5092; });
+    Invalid(TEXT("Enabled"), [](auto& Bad){ Bad.Quests[0].Enabled = TEXT("Yes"); });
+    Invalid(TEXT("Behavior"), [](auto& Bad){ Bad.Quests[0].Behavior = TEXT("Talk"); });
+    Invalid(TEXT("MonsterId"), [](auto& Bad){ Bad.Quests.Last().MonsterId = 9999; });
+    Invalid(TEXT("MonsterId"), [](auto& Bad){ Bad.Quests[0].MonsterId = 7001; });
+    Invalid(TEXT("Target"), [](auto& Bad){ Bad.Quests[0].Target = TEXT("0"); });
+    Invalid(TEXT("Reward"), [](auto& Bad){ Bad.Quests[0].Reward = TEXT("Quest.QuestTarget"); });
+    Invalid(TEXT("Behavior"), [](auto& Bad){ Bad.Monsters[0].Behavior = TEXT("Wild"); });
+    Invalid(TEXT("Health"), [](auto& Bad){ Bad.Monsters[0].Health = TEXT("0"); });
+    Invalid(TEXT("Power"), [](auto& Bad){ Bad.Monsters[0].Power = TEXT("1.5"); });
+    Invalid(TEXT("RespawnMs"), [](auto& Bad){ Bad.Monsters[0].RespawnMs = TEXT("99"); });
+    Invalid(TEXT("TableId"), [](auto& Bad){ Bad.Monsters[0].TableId = 5091; });
+    Invalid(TEXT("TableId"), [](auto& Bad){ Bad.Entries.Last().TableId = 9999; });
+    Invalid(TEXT("Entries"), [](auto& Bad){ Bad.Entries.Pop(); });
+    Invalid(TEXT("SortOrder"), [](auto& Bad){ Bad.Entries.Last().SortOrder = 0; });
+    Invalid(TEXT("SortOrder"), [](auto& Bad){ Bad.Entries[0].SortOrder = Bad.Entries[1].SortOrder; });
+    Invalid(TEXT("Material"), [](auto& Bad){ Bad.Entries.Last().Material = TEXT("Bow"); });
+    Invalid(TEXT("Amount"), [](auto& Bad){ Bad.Entries[4].Amount = 11; });
+    Invalid(TEXT("Weight"), [](auto& Bad){ Bad.Entries.Last().Weight = TEXT("Quest.QuestTarget"); });
+    Invalid(TEXT("Weight"), [](auto& Bad){ Bad.Entries.Last().Weight = TEXT("100001"); });
+    Invalid(TEXT("TotalWeight"), [](auto& Bad){ Bad.Entries[3].Weight = TEXT("0"); });
     if (HasAnyErrors()) return false;
 
     auto* World = UWorld::CreateWorld(EWorldType::Game, false);

@@ -1,0 +1,2 @@
+Name,Id,Enabled,Behavior,Label,MonsterId,Target,Reward
+Quest_5001,5001,On,Defeat,林地清障,6001,Quest.QuestTarget,Quest.QuestReward
