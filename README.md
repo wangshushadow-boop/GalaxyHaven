@@ -177,14 +177,14 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 | WASD 或方向键 | 相对镜头在球面上移动，角色朝行进方向转身 |
 | Shift / 空格 | 按住 Shift 快跑，按空格跳跃 |
 | 移动鼠标 | 水平自由环视，俯仰限在向下 78° 至向上 70°，保持当地上方朝上 |
-| 按住右键 / 左键 | 近景持弓或试射枪时，默认按住右键进入过肩瞄准，侧移或倒退时面向准星方向，松开恢复。可在设置中改为点击切换。建造中自由光标按住右键可转镜，拖动施工时右键只取消这一笔，保留所选工具。左键使用手持物。空手轻击三连。持剑连续短按接轻击，连续长按松开接重击，各四刀。无目标也能接招 |
+| 按住右键 / 左键 | 近景持弓、枪械或试射枪时，默认按住右键进入过肩瞄准，侧移或倒退时面向准星方向，松开恢复。可在设置中改为点击切换。建造中自由光标按住右键可转镜，拖动施工时右键只取消这一笔，保留所选工具。左键使用手持物。空手轻击三连。持剑连续短按接轻击，连续长按松开接重击，各四刀。无目标也能接招 |
 | Ctrl | 站立着地时沿移动方向翻滚，无方向输入时向镜头前方翻滚。建造时禁用翻滚，可用 Ctrl + 滚轮缩放镜头，按住 Alt 开启对齐吸附 |
 | C | 站立与蹲伏切换。冲刺达到速度后按 C 滑铲，结束保持蹲姿。蹲下时按空格尝试站起。积木栏内 C 保留为切换材质 |
 | 滚轮 | 平滑拉近拉远，远处焦点逐渐转向球心。建造时滚轮改为旋转、换位或切换墙体工具，Ctrl + 滚轮可缩放镜头 |
 | Shift + 滚轮 | 选中地基时调高度。手持地形工具时，向上扩大半径、向下缩小，默认每档 0.5 米。三种工具在本次地表会话内分别记忆 |
 | V / Home | 在同一场景内切到整星距离，或回到跟随角色的默认距离与俯角 |
 | Esc | 打开游戏菜单，选择「设置」调整个人偏好。背包、营地、拖动和锁定目标时优先退出当前操作。联机世界继续运行 |
-| P | 切换环视和光标模式。可以点右上角“恢复环视”。自由光标下手持地形工具时，按住右键临时转动镜头，松开回到光标操作。空手时右键恢复环视，持弓或试射枪时还可进入瞄准 |
+| P | 切换环视和光标模式。可以点右上角“恢复环视”。自由光标下手持地形工具时，按住右键临时转动镜头，松开回到光标操作。持枪或长弓时可直接向光标处射击，右键恢复环视并进入近景瞄准 |
 | Tab 或 I | 打开背包「全部」页，查看材料，选择装备或构件。再按 Tab、I 或 Esc 返回地表 |
 | B | 打开背包「建造」页，鼠标点选构件后再点击场景放置。建造中按 B 收起 |
 | E / F | 在自己的箱子旁开箱 / 拾取附近可收纳的物品 |
@@ -387,7 +387,7 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 **墙格同步**　每个 8×8 块用 64 位表示该片段内的实心格。快照和新片只发非空块，增量只发变化块的最终值，清空时也要发送零值。片段编号、原墙编号、组号和删除标记与格表一起校验。丢块或校验不符时保留上一版本并请求快照。残件从已确认的建筑记录取形状，等待静态碰撞撤下后激活。
 
-**爆破与撞击**　按 B 打开建造页，单击「爆破」。服务器重新检查视线、距离、真实命中与版本。默认半径 110 厘米，球内及边界上的墙格按格心移除，柱、梁和屋顶按构件中心整件移除，地基保留。球可以覆盖多面墙，按原墙合并同一批编辑和分片，全部成功后才增加一次建筑版本。没有命中可破坏材料时版本不变。建造工具不消耗物品。
+**爆破与撞击**　按 B 打开建造页，单击「爆破」。服务器重新检查视线、距离、真实命中与版本。默认半径 110 厘米，与爆破球相交的实心墙格分别扣除 100 点基础伤害减去材质的抗爆值。重复命中同一位置时，基础木墙一击、石墙三击、铆接钢板墙六击穿透。受损格变暗，仍保留碰撞和质量。「补墙」可修复刷子范围内的伤痕。击穿后按剩余实心格重算质量和支撑，柱、梁和屋顶仍按整件移除，地基保留。球可以覆盖多面墙，全部成功后才增加一次建筑版本，没有命中可破坏材料时版本不变。详见[墙体参数和配置方法](GameData/README.md#building)。
 
 脱落组受径向推力和星球重力作用。服务器收到残件或落石的物理碰撞后，将同一目标的多次接触合并，保留最大单次法向冲量。达到阈值才进入队列，在下一次物理模拟前统一断开受击构件的下方支撑，地基受击则撤销接地点。每次仅处理配置数量的目标，剩余目标按先后顺序保留。期间已拆除、掉落或换过碰撞盒的旧目标不会错误伤及新件。
 
@@ -499,7 +499,7 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 
 首次在共享星球落地后按 **J**。专用服在首位连接者身旁的天然地表设置公共营地，同一世界的其他玩家连接同一处。营地操作需在 7.5 米内且无遮挡，随身装配与换装可离开营地。个人进度仅在当前会话生效。
 
-1. **采集与制作**　采金属得到 3 份，采木得到 1 份。点位耗尽后约 5 秒恢复，只有采集成功者入包。未建厂时可试用营地的锯木设施，开工扣 2 木，约 3 秒后领 1 木板。满包时产物保留，整理后再领。用 1 木板和 1 金属制作勘探背包。穿上后可用 32 格，卸下时需腾出足够空间放回旧物品。
+1. **采集与制作**　采金属得到 3 份，采木得到 1 份。点位耗尽后约 5 秒恢复，只有采集成功者入包。未建厂时可试用营地的锯木设施，开工扣 2 木，约 3 秒后领 1 木板。满包时产物保留，整理后再领。用 1 木板和 1 金属制作勘探背包。基础背包有 33 格，穿上后可用 35 格，卸下时需腾出足够空间放回旧物品。
 2. **自建锯木厂**　通过原有建造操作放置一块空地基。站在 6 米内能看见台面的位置，花 4 木材建厂，每人限一座，每块地基限一座。后续开工和领取在该机器旁进行。有未完成或未领取的工单时无法主动拆地基。地基意外失去支撑后，在营地领回原料或已完成的成品。
 3. **狩猎与交单**　先接单，再召唤训练兽，关闭营地面板并按 **X** 收起工具。环视模式下，按 **W** 靠近、对准后轻点**左键**普攻。15 米是训练兽的警戒和近战准入范围。独立普攻造成 20 点伤害，连击和蓄力见下表。训练兽有 120 点生命，击败约 8 秒后刷新。接取同一营地委托的玩家组成公开狩猎队。实际命中并在击败时仍在场的参与者各自获得进度和个人战利品。战利品每次为 1 至 3 份金属，背包满时保留原结果。交单获得 100 星币，每人一次。旁观者不会获得奖励。
 4. **交易与技能**　卖 2 金属得 20 星币，卖 2 木得 4 星币。买 1 砖需 10 星币，买 1 金属需 15 星币。花 10 星币学习疾步，站立在地面时按 **L**，每次消耗 25 体力、冷却 2 秒。专用服通过 GAS 判定和施加消耗，角色移动组件处理位移与碰撞。
@@ -516,7 +516,7 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 |---|---|---|
 | [Items](GameData/Items/) | Items、Weapons、WeaponVisuals | 物品的 `Attack` 和 `Visual` 对应攻击和外观的 `Key` |
 | [Economy](GameData/Economy/) | Shops、Recipes | RecipeInputs 的 `OwnerId` 指向配方。`Station` 可填写个人设施编号 |
-| [Building](GameData/Building/) | Facilities、Walls | FacilityCosts、WallCosts 的 `OwnerId` 分别指向设施、墙体 |
+| [Building](GameData/Building/) | Facilities、Walls、WallMaterials | FacilityCosts、WallCosts 的 `OwnerId` 分别指向设施、墙体。Walls 用 `Surface` 关联物理参数 |
 | [Combat](GameData/Combat/) | Skills、Effects | `CostId` 和 `CooldownId` 各自指向对应类型的效果 |
 | [World](GameData/World/) | Quests、Monsters、LootTables | `MonsterId` 指向怪物，怪物和 LootEntries 通过 `TableId` 关联掉落表 |
 | [Tuning](GameData/Tuning/) | Business | 用 `Key` 关联业务表里的 F10 键，`Value` 保存唯一的业务默认值 |
@@ -528,7 +528,7 @@ python Scripts/workspace.py data
 python Scripts/workspace.py data --check
 ```
 
-导入器用 UE 原生 CSV 导入接口生成候选表，整批校验通过后仅写入有变化的资产。`--check` 只读核对 CSV 与已有资产，缺表、列名错误、重复行名、无效引用或资产过期都会导致命令失败。详见 `Saved/Logs/GHImportData.log`。将 CSV 与 [生成的 DataTable](Content/GalaxyHaven/DataTables/) 一同提交，避免手工编辑生成资产。新增同类条目无需编译 C++，导入后重启专服并让客户端重新连接。修改物品、攻击或外观表时重启三端。已打包游戏需要重新烘焙发布。
+导入器用 UE 原生 CSV 导入接口生成候选表，整批校验通过后仅写入有变化的资产。`--check` 只读核对 CSV 与已有资产，缺表、列名错误、重复行名、无效引用或资产过期都会导致命令失败。详见 `Saved/Logs/GHImportData.log`。将 CSV 与 [生成的 DataTable](Content/GalaxyHaven/DataTables/) 一同提交，避免手工编辑生成资产。新增同类条目无需编译 C++，导入后重启专服并让客户端重新连接。修改物品、攻击、外观或墙材物理参数表时，请让三端使用更新后的资产并重启。开局时墙材参数版本不一致会阻止进入家园。已打包游戏需要重新烘焙发布。
 
 ### 业务默认值与手感调参
 
@@ -566,7 +566,7 @@ python Scripts/workspace.py data --check
 - `Work` 配置产物、产量和毫秒时长。`Mill` 允许在公共营地或个人设施加工，填写设施编号可限定工位。例中扣 3 木材，2 秒后领 2 木板。`Craft` 在 `Portable` 即时制作勘探背包，时长填 `-`。
 - 数值可按现有配置使用对应的 F10 参数键。专服把当前数值和报价版本一起下发，未开启调试的客户端也使用专服报价。开工时保存实际投入、产出与时长，后续调参只影响新单。
 
-使用仓库默认配置运行 `python Tests/verify_journey.py --quick Server Catalog CatalogReject CatalogLateJoin JourneyIsolation`。专服用 `-GHJourneyCatalogTest` 追加示例。普通专服的营地目录包含七项默认内容。
+使用仓库默认配置运行 `python Tests/verify_journey.py --quick Server Catalog CatalogReject CatalogLateJoin JourneyIsolation`。专服用 `-GHJourneyCatalogTest` 追加示例。当前正式营地目录包含 11 项商品、12 项配方和 6 种生产设施。可在[配置手册](GameData/README.md#building)中按设施编号查找建造费用和专用工单。
 
 #### 增加墙体用料和生产设施
 
@@ -574,12 +574,12 @@ python Scripts/workspace.py data --check
 
 | 文件 | 追加的数据行 |
 |---|---|
-| [Facilities.csv](GameData/Building/Facilities.csv) | `Brickworks,8091,20,On,Foundation,砖坊,Mill` |
-| [FacilityCosts.csv](GameData/Building/FacilityCosts.csv) | `Brickworks_Wood,8091,Wood,2` |
-| [Recipes.csv](GameData/Economy/Recipes.csv) | `FireBrick,2097,20,On,Work,8091,烧制砖块,Brick,2,2000` |
-| [RecipeInputs.csv](GameData/Economy/RecipeInputs.csv) | `FireBrick_Wood,2097,Wood,1` 和 `FireBrick_Metal,2097,Metal,1` 各一行 |
+| [Facilities.csv](GameData/Building/Facilities.csv) | `Brickworks,8091,20,On,Foundation,砖坊,Mill,在地基上建造砖坊` |
+| [FacilityCosts.csv](GameData/Building/FacilityCosts.csv) | `Brickworks_Wood,8091,Wood,2,建造砖坊消耗两份木材` |
+| [Recipes.csv](GameData/Economy/Recipes.csv) | `FireBrick,2097,20,On,Work,8091,烧制砖块,Brick,2,2000,仅在砖坊接单` |
+| [RecipeInputs.csv](GameData/Economy/RecipeInputs.csv) | `FireBrick_Wood,2097,Wood,1,每单消耗一份木材` 和 `FireBrick_Metal,2097,Metal,1,每单消耗一份金属` 各一行 |
 
-- **改建墙体**　按 **B** 选「墙壁」和「改石墙」。有多个配方时点「换料」切换，预览显示当前费用。砖石墙消耗 3 石材、2 砖块，沿用石墙几何、支撑和碰撞。服务端核对编号、版本和库存，同一面墙只扣成功者的料。蓝图保存建成的石墙，补建仍按默认 9001 的 `Building.StoneWallCost` 计价。
+- **改建墙体**　按 **B** 选「墙壁」和「改石墙」，点「换料」切换 11 种方案。预览显示质量、承载、每格耐久、抗爆减伤和费用。服务端核对编号、版本和库存，同一面墙只扣成功者的料。蓝图保留墙体材质，补建仍按默认 9001 的 `Building.StoneWallCost` 计价。
 - **建厂生产**　在空地基附近按 **J**，花 2 木材建砖坊。`Facility` 复用锯木厂的地基、工作范围和单机位，每次立即放置一座。工单 2097 只能在砖坊开工，扣 1 木材和 1 金属，2 秒后领 2 砖块。建造与工单可用[已有材料](Source/GalaxyHavenGameplay/Public/Inventory/GHMaterials.h)，每种投入只列一次，每单支持一种产物。
 - **取件和退款**　开工前按扣料后的库存检查成品容量。加工中失去地基，在营地退还全部投入。完工后失去地基，在营地领取成品。取件时按实际库存再检查容量，放不下则整单保留。晚加入者只看到公开的设施和保护状态，工单明细只发给本人。
 
@@ -599,13 +599,13 @@ python Scripts/workspace.py data --check
 
 #### 增加同类技能和效果
 
-在 [Effects.csv](GameData/Combat/Effects.csv) 中加入 `Effect_4091,4091,StaminaCost,15` 和 `Effect_4092,4092,Cooldown,3000` 两行。在 [Skills.csv](GameData/Combat/Skills.csv) 加入以下技能。按 **J** 在营地学习轻步，站在地面时可从面板施放。**L** 仍绑定默认疾步（3001）。
+在 [Effects.csv](GameData/Combat/Effects.csv) 中加入 `Effect_4091,4091,StaminaCost,15,轻步消耗十五点体力` 和 `Effect_4092,4092,Cooldown,3000,轻步冷却三秒` 两行。在 [Skills.csv](GameData/Combat/Skills.csv) 加入以下技能。按 **J** 在营地学习轻步，站在地面时可从面板施放。**L** 仍绑定默认疾步（3001）。
 
 ```csv
-Skill_3091,3091,On,Dash,轻步,7,4091,4092,200,1200
+Skill_3091,3091,On,Dash,轻步,7,4091,4092,200,1200,低消耗短距离位移
 ```
 
-- 轻步的学习费用为 7 星币。技能行最后四项依次为体力消耗效果 ID、冷却效果 ID、动作时长（毫秒）和速度（厘米/秒）。本例每次消耗 15 体力，冷却 3 秒，以 1200 厘米/秒移动 200 毫秒。技能可共用效果定义，学习和冷却按技能 ID 分开计算。
+- 轻步的学习费用为 7 星币。学习费用与备注之间的四项依次为体力消耗效果 ID、冷却效果 ID、动作时长（毫秒）和速度（厘米/秒）。本例每次消耗 15 体力，冷却 3 秒，以 1200 厘米/秒移动 200 毫秒。技能可共用效果定义，学习和冷却按技能 ID 分开计算。
 - 保留 3001 这一行，可用 `Off` 停用。技能和效果的正整数 ID 不能重复。技能 ID 最大为 16777216，保证 GAS 冷却效果使用的浮点等级能精确表示编号。整个目录最多 192 行，含至多 64 项技能。当前只支持 `Dash` 行为、`StaminaCost` 和 `Cooldown` 两种效果。专服拒绝错误类型、引用或越界数值，日志会标明错误行和字段。
 - 默认配置引用 F10 中的 `Journey.LearnPrice`、`Dash.Cost`、`Dash.CooldownMs`、`Dash.DurationMs` 和 `Dash.SpeedCmS`。每项也可直接填写常量。专服下发数值和版本，调参只影响后续操作，已提交的消耗和冷却在动作打断后保留。
 
@@ -728,13 +728,14 @@ python Tests/verify_journey.py HitRace
 例如，在 [Items.csv](GameData/Items/Items.csv) 内追加以下两行即可使用预设的练习剑和头盔。无引用的字段填 `-`。
 
 ```csv
-Item_128,128,练习长剑,Hand,Sword,PracticeSword,PracticeSword,true
-Item_129,129,练习头盔,Helmet,-,-,-,true
+Item_128,128,练习长剑,Hand,Sword,PracticeSword,PracticeSword,true,练习近战攻击
+Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 ```
 
 落地后打开背包点选练习长剑，按 **K** 切回骑士长剑。两把剑共用挥砍动作。练习剑的触及距离为 150 厘米，半角为 40°，接触窗口向后偏移 20 毫秒。按下时记录实际装备与攻击参数，换装会取消旧按压和未结算的攻击。已经开始的攻击不会改用新武器的距离。穿戴变体沿用对应部位的角色外观，背包中用名称和图标颜色区分。
 
-- 保留原 23 个物品编号。新增编号用 128–191，可选 `Hand` 配 `Sword`，或选 `Helmet`、`Armor`、`Gloves`、`Guards`、`Pendant`、`Shield`、`Boots`。背包扩容仍由勘探背包处理。初始背包最多额外发放三件变体，`bStarter=false` 只关闭初始发放。
+- 保留原 23 个物品编号。新增变体从 128–191 中选未占用的编号，跳过枪械专用的 142–144。可选 `Hand` 配 `Sword`，或选 `Helmet`、`Armor`、`Gloves`、`Guards`、`Pendant`、`Shield`、`Boots`。背包扩容仍由勘探背包处理。
+- 初始背包最多发放 6 件变体。巡林短剑和三把枪共占 4 个名额，另外 2 个可用于上述样例。`bStarter=false` 只关闭初始发放。
 - 目录加载拒绝重复编号、未知攻击和外观、槽位与行为不匹配、超出容量的初始发放。模型和贴图需要在客户端已有对应资源。新增动作类型、新材料索引和新扩容规则仍需要代码。
 - 仓库默认不发放上述两件物品。`python Tests/verify_journey.py --quick ItemServer ItemVariant` 会通过 `-GHItemVariantTest` 追加 [独立测试条目](Tests/GameData/ItemVariant/Items.csv)。运行时请保留默认物品表，避免重复编号。`ItemServer` 验证目录、装备槽与近战快照，`ItemVariant` 验证一服双端换装、迟到输入和实际出手窗口。
 
@@ -745,13 +746,18 @@ Item_129,129,练习头盔,Helmet,-,-,-,true
 | 装备 | 在地表操作 |
 | --- | --- |
 | 骑士长剑 **K** | 短按左键使用 Sword_Regular_Combo，长按后松开使用 Sword_Heavy_Combo。每次一刀，各四刀，空挥也能接招。按住右键防御 |
-| 长弓 **U** | 环视时轻点左键点射，按住拉弓，松开射击。近景按住右键举弓过肩瞄准，松开左键后可保持瞄准。手持栏显示余箭和蓄力进度，**X** 收弓取消 |
+| 脉冲步枪、科幻手枪、长管手枪 | 背包「装备」页单击装备，可拖到快捷栏。左键单发，右键瞄准，消耗子弹后按 **R** 换弹。分别装填 24、12、8 发，备弹不限。原试射枪保留积木试射与炮击功能 |
+| 长弓 **U** | 轻点左键点射，按住拉弓，松开射击。近景按住右键举弓过肩瞄准，松开左键后可保持瞄准。手持栏显示余箭和蓄力进度，**X** 收弓取消 |
+
+**枪械与弹匣**　余弹按角色和枪型独立记录。换枪再切回时保留原来的余量，枪支转手时弹匣状态不随物品转移。枪械射程和兽体命中半径与长弓共用 `Bow.Range` 和 `Bow.Radius`。初始发放和各枪型参数见[枪械配置](GameData/README.md#firearms)。
+
+**枪械动作**　在本机已准备好平级 GHAnimBrowser 的 Quinn 骨架、Lyra 动作和索引后，设置 `UE_ROOT` 并运行 `python Scripts/prepare_firearms.py`。脚本按枪型烘焙持枪、瞄准、开火和换弹，写入浏览器并同步至游戏本地的 `Content/Characters/Mannequins/Anims/Firearms`。此目录与其他本地角色动画一样不进 Git。运行 `python Tests/verify_journey.py Firearms` 可用专服和两个客户端验证背包换枪、命中、换弹及恢复试射枪。
 
 **步射与补箭**　站立、移动或蹲伏时均可开弓。每人初始 30 支箭，专服确认发射后扣 1 支，射空也消耗。按 **P** 退出环视、换装、翻滚、失焦或按 **F** 拾取可用物品时取消拉弓，不扣箭。拉弓期间不播放迟到的采集手势。下车后手持长弓、未拉弓时按 **R**，每次用 1 份木材补最多 10 支，补到 30 支为止。箭数仅本人可见。队友能看到搭箭、空弦和补箭后的变化。手持栏显示剩余拉弓时间、射击冷却和制箭结果。准星金色代表当前瞄准目标，白色斜角表示专服已确认箭伤。
 
 **骑射**　按 **J** 连接营地，关闭面板后在营地旁按 **H** 上车。可带弓上车，也可上车后按 **U**。默认相对车头左右各 75°、相对当地水平面上下各 55°。转弯越界、上下车都会取消正在进行的拉弓，重新对准后再按左键。座位必须在 [DefaultGame.ini](Config/DefaultGame.ini) 声明 `bHandsFree=True` 和 `SeatWeapon=Bow`，未配置的座位不能骑射。
 
-**瞄准**　环视时准星固定在视口中心。长弓和试射枪按住右键时沿视线推近镜头。箭从角色出箭点飞向准星指向的表面，瞄到兽体边缘时保留该落点。肩侧镜头能看见目标、出箭点却被墙挡住时，箭会停在墙上。
+**直接射击与瞄准**　长弓和枪械无需按右键。环视时按左键向屏幕中央偏上的准星射击。按 **P** 释放光标后，可直接点选场景开枪，或按住左键拖动准星、松手放箭。拉弓时切换光标模式或在快捷栏、营地按钮、右上角导航栏上松手会取消射击。近景按住右键可推近镜头。射击仍受角色与目标之间的遮挡限制，肩侧镜头能看到目标、出箭点却被墙挡住时，箭会停在墙上。
 
 **命中与调参**　[箭矢](Source/GalaxyHavenGameplay/Private/Combat/GHArrow.cpp)沿直线飞行，专服逐段检查遮挡和兽体，只伤害首个命中的训练兽或野怪。在调试窗口「参数」页搜索 [`Bow.`](Source/GalaxyHavenGameplay/Public/Debug/GHArcheryParams.inl)，按下列生效时机分组应用。
 
@@ -763,7 +769,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true
 | 专服，射击规则 | `Bow.AimHz` 控制方向更新频率，`Bow.CheckMs` 控制拉弓复核周期，`Bow.StayMs` 控制停箭时长。步射后向容差 `Bow.BackTolerance` 实时生效 |
 | 本机表现 | 瞄准跟随速度、握弓前移与抬高、拉弦距离和松弦回落时长。用 `Bow.Raise`、`Bow.Snap`、`Bow.Open`、`Bow.Turn`、`Bow.Reach` 微调举弓、回弹、开肩、胸椎转角和伸展。用 `Bow.HitMs` 调整命中准星时长，用 `Bow.Volume` 调整拉弓、松弦和命中音量 |
 
-**野怪远射**　普通索敌仍按原有距离。中箭后默认维持 4 秒追击，最远感知 45 米，野怪本身仍受领地限制。回巢后距最近一次有效箭伤至少 6 秒才能回满生命。对应参数见 [Wildlife.ProvokedRangeCm、ProvokedMs、HealDelayMs](Source/GalaxyHavenGameplay/Public/Debug/GHWildArcheryParams.inl)。
+**野怪远射**　普通索敌仍按原有距离。中箭或中枪后默认维持 4 秒追击，最远感知 45 米，追击受领地限制。野怪回巢后继续巡逻，距最后一次受伤至少 12 秒才开始回血，游荡时每秒恢复生命上限的 5%（默认 4 点，向下取整，至少 1 点）。恢复期间再次受伤会重新计时。纯近战仍在回巢时回满。对应参数见 [Wildlife.ProvokedRangeCm、ProvokedMs、HealDelayMs](Source/GalaxyHavenGameplay/Public/Debug/GHWildArcheryParams.inl)。
 
 **营地协同**　可在调试面板用 `Training.SpawnDistanceCm` 设置下次召唤距离，默认 450 厘米，最远 4500 厘米，实际落点仍要通过地表与视线检查。训练兽只向有有效贡献的射手发起远程反击。默认在 48 米内感知射手，在 46 米内且无遮挡时预警并反击。遮挡会取消本轮威胁。射手每次命中保留 15 秒贡献，击败时按同一生命代次、存活和 50 米奖励范围结算，补刀者也须满足条件。近战仍按原有互动范围判定。参数见 [Training.AggroCm、CounterCm、RewardCm、ContributionMs](Source/GalaxyHavenGameplay/Public/Debug/GHTrainingArcheryParams.inl)。
 
@@ -779,7 +785,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true
 
 ### 背包与私人箱子
 
-地表按 **Tab** 或 **I** 打开[随身背包](Source/GalaxyHavenClient/Private/Inventory/GHFieldPack.cpp)。背包上方常驻角色预览和八个穿戴位，下方是 6 列 5 行的物品格。地表背包默认靠右，在快捷栏上方等比缩放。拖动标题栏可移动背包、箱子界面或星球详情。星图和地表共用同一份背包。穿戴件同步外观。穿上护甲可减免训练兽的 2 点反击伤害。勘探背包替换普通背包后增加 2 格，穿戴位地址保持不变。
+地表按 **Tab** 或 **I** 打开[随身背包](Source/GalaxyHavenClient/Private/Inventory/GHFieldPack.cpp)。背包上方常驻角色预览和八个穿戴位，下方的 33 个基础物品格按每行 6 格排列。地表背包默认靠右，在快捷栏上方等比缩放。拖动标题栏可移动背包、箱子界面或星球详情。星图和地表共用同一份背包。穿戴件同步外观。穿上护甲可减免训练兽的 2 点反击伤害。勘探背包替换普通背包后增加 2 格，穿戴位地址保持不变。
 
 地表底部的[十格快捷栏](Source/GalaxyHavenClient/Private/Inventory/GHHotbar.cpp)可混放已拥有的手持物、成品构件和建造工具，建造页里的楼梯等构件也可拖入。拖到已有物品的格子会替换绑定，同一物品换格会清空原绑定。绑定只记录在当前客户端，整理、切页和往返星图时保留，断线后不保存。金色表示当前手持物或正在预览的构件。物品暂时离开背包后图标变暗，重新获得后恢复。
 
