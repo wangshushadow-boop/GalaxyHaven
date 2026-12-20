@@ -40,7 +40,7 @@ namespace GH::Animation
             float In, Out;
             bool bAllowLegs;
             bool bLoop;
-            TSharedPtr<const FClipSamples> Samples;
+            TSharedPtr<FClipSamples> Samples;
         };
         TMap<FName,FClip> Clips;
         TWeakObjectPtr<USkeletalMesh> CachedMesh;

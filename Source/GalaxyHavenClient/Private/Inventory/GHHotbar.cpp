@@ -4,6 +4,7 @@ namespace GH::Pack
 {
     bool FHotbar::Accepts(EEntry Item)
     {
+        if (Item == EEntry::Dig) return false;
         // 积木原料可以拖到场景施工，但不能作为成品构件绑定。
         return IsHandItem(Item) || PartFor(Item).IsSet() || (Item >= EEntry::Dismantle && Item <= EEntry::Block);
     }
@@ -16,7 +17,7 @@ namespace GH::Pack
     void FHotbar::Initialize(const FGHBagLayout& Layout)
     {
         if (bInitialized || Layout.Slots.Num() != Total) return;
-        constexpr EEntry Defaults[] = { EEntry::Dig, EEntry::Gun, EEntry::Foundation, EEntry::Wall,
+        constexpr EEntry Defaults[] = { EEntry::Empty, EEntry::Gun, EEntry::Foundation, EEntry::Wall,
             EEntry::Fill, EEntry::Post, EEntry::Tunnel, EEntry::Dismantle };
         for (int32 I = 0; I < UE_ARRAY_COUNT(Defaults); ++I)
             if (Available(Defaults[I], Layout)) Entries[I] = Defaults[I];

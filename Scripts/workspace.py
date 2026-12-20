@@ -272,10 +272,10 @@ def prepare_mannequin(unreal):
                 shutil.copyfile(asset, target)
 
 
-def build_target(root, host, name):
+def build_target(root, host, name, *options):
     script = root / "Build/BatchFiles" / host.build_script
     run(*host.launcher, script, name, host.name, "Development", f"-Project={PROJECT}",
-        "-WaitMutex", *host.build_options)
+        "-WaitMutex", *host.build_options, *options)
 
 
 def wait_for_server(server, log, timeout=120):
@@ -388,6 +388,7 @@ def main():
     build.add_argument("target", nargs="?", default="all", choices=["tools", "all", *TARGETS])
     launch = commands.add_parser("run")
     launch.add_argument("mode", choices=["play", "editor", "client", "server", "multiplayer", "building"])
+    launch.add_argument("--build-if-needed", action="store_true", help="启动前检查并增量编译游戏模块")
     launch.add_argument("--debug-web", action="store_true", help="额外开启本机 Web 调参页")
     launch.add_argument("--debug-world", help="从指定预设名提取种子和直径，新建测试世界")
     launch.add_argument("--debug-record", action="store_true", help="录制首端已确认的参数修改")
@@ -430,9 +431,18 @@ def main():
             parser.error("--clients 仅用于 run play")
         if args.seed and args.mode not in ("play", "server", "multiplayer", "building"):
             parser.error("只有服务端可以指定银河种子")
-        editor = engine(unreal, config["unreal"]) / "Binaries" / host.name / host.editor
+        root = engine(unreal, config["unreal"])
+        editor = root / "Binaries" / host.name / host.editor
         if not editor.is_file():
             raise ValueError("请先编译 UnrealEditor 和 GalaxyHavenEditor")
+        if args.build_if_needed:
+            # 本机专服和客户端共用 Editor 目标。由 UBT 检查依赖，失败时 run 会抛错并阻止启动。
+            print("正在检查游戏代码，有改动时自动增量编译……", flush=True)
+            project = json.loads(PROJECT.read_text(encoding="utf-8-sig"))
+            modules = [f"-Module={item['Name']}" for item in project["Modules"]
+                       if "Editor" in item.get("TargetAllowList", ["Editor"])]
+            build_target(root, host, TARGETS["editor"], "-NoHotReloadFromIDE", "-NoEngineChanges", *modules)
+            print("游戏模块已就绪，正在启动……", flush=True)
         entry = "/Engine/Maps/Entry" + (f"?GalaxySeed={args.seed}" if args.seed else "")
         modes = {"editor": [],
                  "server": [entry, "-server", "-log", "-port=7777"],

@@ -359,7 +359,7 @@ namespace GH::Building::BlueprintNetwork
         {
             if (!bWriter)
             {
-                if (Peer->HeldItem() != EGHHeldItem::Pickaxe) return false;
+                if (Peer->HeldItem() != EGHHeldItem::Sword) return false;
                 if (!FBlueprintLibrary().List().IsEmpty()) return Fail(TEXT("乙读到了甲的档位"));
                 return Remove(Parts[7]);
             }
@@ -406,7 +406,7 @@ namespace GH::Building::BlueprintNetwork
             }
             if (Step == 6 && Book->Sites().Num() == 1)
             {
-                Local->Equip(EGHHeldItem::Pickaxe);
+                Local->Equip(EGHHeldItem::Sword);
                 Step = 2;
             }
             return false;
@@ -515,7 +515,7 @@ namespace GH::Building::BlueprintNetwork
         }
         if (Step == 4)
         {
-            Local->Equip(EGHHeldItem::Pickaxe);
+            Local->Equip(EGHHeldItem::Sword);
             ++Step;
         }
         if (Step == 5)
@@ -565,8 +565,8 @@ namespace GH::Building::BlueprintNetwork
         }
         if (!bWriter && Walk == 0)
         {
-            if (Peer->HeldItem() == EGHHeldItem::Pickaxe && Standing(*Peer, Deck) &&
-                Local->HeldItem() != EGHHeldItem::Pickaxe) Local->Equip(EGHHeldItem::Pickaxe);
+            if (Peer->HeldItem() == EGHHeldItem::Sword && Standing(*Peer, Deck) &&
+                Local->HeldItem() != EGHHeldItem::Sword) Local->Equip(EGHHeldItem::Sword);
             if (Peer->HeldItem() != EGHHeldItem::Shovel) return false;
         }
         if (Walk == 12) return true;
@@ -580,7 +580,7 @@ namespace GH::Building::BlueprintNetwork
         if (Walk == 5)
         {
             if (!Standing(*Local, Deck)) return false;
-            const auto Ready = bWriter ? EGHHeldItem::Pickaxe : EGHHeldItem::Drill;
+            const auto Ready = bWriter ? EGHHeldItem::Sword : EGHHeldItem::Drill;
             if (Local->HeldItem() != Ready) Local->Equip(Ready);
             if (Peer->HeldItem() != Ready) return false;
         }
@@ -692,7 +692,7 @@ namespace GH::Building::BlueprintNetwork
                     UE_LOG(LogTemp, Display, TEXT("NetworkBlueprintRecovery ready"));
                     ++Step;
                 }
-                if (Peer && Peer->HeldItem() == EGHHeldItem::Pickaxe) return Remove(Parts[2]);
+                if (Peer && Peer->HeldItem() == EGHHeldItem::Sword) return Remove(Parts[2]);
             }
             if (Rev == 4) return Repair(1, 1, 1);
             if (Rev != 5 || Spent() != 3 || Book->Sites()[0].Revision != 3) return false;
@@ -704,7 +704,7 @@ namespace GH::Building::BlueprintNetwork
                 State->GetBuildRecoveryCount()) return Fail(TEXT("晚加入缺少首轮补建结果"));
             Original = Parts[0].Body;
             State->SkipNextBuildDeltaForTest(true);
-            Local->Equip(EGHHeldItem::Pickaxe);
+            Local->Equip(EGHHeldItem::Sword);
             ++Step;
             return false;
         }
@@ -807,13 +807,13 @@ namespace GH::Building::BlueprintNetwork
             Broken[2].JointDamageA = Broken[2].JointDamageB = 100;
             Prediction = DetachedGroups(Broken, 1);
             if (Prediction.IsEmpty()) return Fail(TEXT("未预测到断柱连锁"));
-            Local->Equip(EGHHeldItem::Pickaxe);
+            Local->Equip(EGHHeldItem::Sword);
         }
         if (Rev < 5)
         {
             if (!Post.Fixed() || !Parts[3].Fixed() || !NetworkChecks::StaticScene(*State, 4))
                 return Fail(TEXT("一孔仍完好却提前脱落"));
-            if (!bWriter || Peer->HeldItem() != EGHHeldItem::Pickaxe) return false;
+            if (!bWriter || Peer->HeldItem() != EGHHeldItem::Sword) return false;
             FPiece Target;
             FGHBuildRequest Request;
             if (Local->PreviewJoint(Eye(), (Post.Pose().GetLocation()-Eye()).GetSafeNormal(), uint8(Hits/2),
@@ -921,18 +921,18 @@ namespace GH::Building::BlueprintNetwork
             {
                 if (!Step)
                 {
-                    Local->Equip(EGHHeldItem::Pickaxe);
+                    Local->Equip(EGHHeldItem::Sword);
                     ++Step;
                 }
                 return false;
             }
-            if (Step || Peer->HeldItem() != EGHHeldItem::Pickaxe) return false;
+            if (Step || Peer->HeldItem() != EGHHeldItem::Sword) return false;
             const FVector From = Floor.TransformPosition(FVector(-235,0,130));
             const FVector Aim = -Floor.GetUnitAxis(EAxis::Z);
             FHitResult Hit;
             if (Local->TraceBrush(FTerrainBrush(ETool::Dig,5), From, Aim, Hit) != EBrushResult::Ready)
                 return Fail(TEXT("无法挖掘前缘"));
-            Local->Equip(EGHHeldItem::Pickaxe);
+            Local->Equip(EGHHeldItem::Drill);
             // 施工和挖土是两笔不同的账。用相同地形独立计算本次挖掘的石材收入。
             FTerrainBrush Brush(ETool::Dig, 5);
             Brush.Tune(Local->GetWorld());

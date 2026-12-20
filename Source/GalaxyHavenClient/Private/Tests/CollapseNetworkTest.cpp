@@ -28,7 +28,7 @@ namespace GH::Building::CollapseTest
         const FVector Aim = -Floor.GetUnitAxis(EAxis::Z);
         FHitResult Hit;
         if (Player.TraceBrush(Planet::FTerrainBrush(Planet::ETool::Dig,5), Eye, Aim, Hit) != Planet::EBrushResult::Ready) return false;
-        Player.Equip(EGHHeldItem::Pickaxe);
+        Player.Equip(EGHHeldItem::Drill);
         Player.ServerEditTerrain(uint8(Planet::ETool::Dig), Eye, Aim, Hit.ImpactPoint, Bag->GetSnapshot().Revision, 5);
         return true;
     }

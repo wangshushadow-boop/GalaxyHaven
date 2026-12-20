@@ -9,7 +9,7 @@
 
 namespace GH::MeleeTests
 {
-    // 仅通过地表视图的 W、S 和鼠标转向接近目标。等待制动、控制朝向及移动复制稳定后才出招。
+    // 仅通过地表视图的 W、S 和鼠标转向接近目标。等待制动、身体朝向及移动复制稳定后才出招。
     struct FApproach
     {
         FKey Held;
@@ -37,6 +37,9 @@ namespace GH::MeleeTests
             Yaw = FMath::Atan2(Goal.Dot(Up.Cross(Facing)),Goal.Dot(Facing));
             const double Speed = FVector::VectorPlaneProject(Local.GetVelocity(),Up).Size();
             const double Offset = Distance - Range;
+            // 后退调整距离后要迈步转回目标，单独转动镜头不会改变近战方向。
+            const bool bTurn = GH::Planet::CanMelee(Local.HeldItem()) &&
+                Local.GetActorForwardVector().Dot(Delta.GetSafeNormal()) < .95;
             if (FMath::Abs(Yaw) > .05)
             {
                 const double Gain = GH::Debug::Read(Local.GetWorld(),EGHParam::Sensitivity);
@@ -53,12 +56,12 @@ namespace GH::MeleeTests
                 const bool bNudge = Frame>.022 && Remaining<40. && Speed>8. && Speed<250.;
                 if (bNudge || Remaining<=Speed*FMath::Max(.04,2.*Frame) || FMath::Abs(Yaw)>.7) Stop();
             }
-            else if (Speed < 8. && FMath::Abs(Offset)>Tolerance && FMath::Abs(Yaw) < .12)
+            else if (Speed < 8. && (FMath::Abs(Offset)>Tolerance || bTurn) && FMath::Abs(Yaw) < .12)
             {
-                const FKey Key = Offset>0. ? EKeys::W : EKeys::S;
+                const FKey Key = Offset >= -Tolerance ? EKeys::W : EKeys::S;
                 if (ArcheryInput::Key(Key,true)) Held = Key;
             }
-            if (Held.IsValid() || Speed > 8. || FMath::Abs(Offset)>Tolerance || FMath::Abs(Yaw) > .05)
+            if (Held.IsValid() || Speed > 8. || bTurn || FMath::Abs(Offset)>Tolerance || FMath::Abs(Yaw) > .05)
             {
                 Settled = 0.;
                 return false;

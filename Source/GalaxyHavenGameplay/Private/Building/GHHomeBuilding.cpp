@@ -102,6 +102,10 @@ namespace GH::Building
             if (!P.Fixed()) continue;
             if (bBase)
             {
+                // 方形地基原地转九十度仍占同一位置，不能仅比较旋转后的变换。
+                if (P.Kind == EPart::Foundation && Out.Kind == EPart::Foundation &&
+                    FVector::DistSquared(P.Floor.GetLocation(),Out.Floor.GetLocation()) <= 1.)
+                    return EPlacement::Occupied;
                 if (IsRoot(P.Kind) && P.Floor.Equals(Out.Floor, .01)) return EPlacement::Occupied;
                 continue;
             }

@@ -289,7 +289,8 @@ void AGHPlanetCharacter::ServerEditTerrain_Implementation(uint8 Tool, FVector_Ne
     FVector_NetQuantizeNormal Aim, FVector_NetQuantize10 ExpectedHit, int32 InventoryRevision, uint8 RadiusSteps,
     int32 TuningRevision)
 {
-    const auto Active = GH::Planet::TerrainTool(HeldItem());
+    // 模式随本次施工请求提交，装备决定允许的操作，切换模式不重置施工间隔。
+    const auto Active = GH::Planet::TerrainTool(HeldItem(),GH::Planet::ETool(Tool));
     if (!Actions().Allows(EGHMotion::Tool))
     {
         ClientBrushResult(false, INVTEXT("请先停止当前动作或下车"));

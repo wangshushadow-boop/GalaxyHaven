@@ -346,11 +346,11 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
         if (bLocal) ++Counts.LocalHits;
         if (Stop>0 && !bRangedHit && E.EventSeq>Source.Sequence)
         {
-            Source.StopMs = Stop;
             Source.Press = E.OriginPress;
             Source.Instance = E.Instance;
             Source.Sequence = E.EventSeq;
-            Source.StopUntil = Now+Value(P::FreshMs)*.001;
+            // 从实际命中时刻计时，回执在路上和等待网格更新的时间不再重复顿帧。
+            Source.StopUntil = Now + (Stop-float(LastAge))*.001;
         }
         if (!E.bDowned && Late<React)
             if (auto* Models = GetWorld()->GetSubsystem<UGHBeastView>())
@@ -486,12 +486,12 @@ FGHImpactPose UGHImpactRouter::Pose(AGHPlanetCharacter& Pawn, const FGHActionVie
     }
     if (!Source || Source->Life!=View.Life) return PoseData;
     const double Now = GetWorld()->GetTimeSeconds();
-    if (bStrike && Source->Sequence && Now<=Source->StopUntil &&
+    if (bStrike && Source->Sequence && Now<Source->StopUntil &&
         (!Source->Press || Source->Press==View.Frame.OriginPress) &&
         (Source->Instance==View.Frame.Instance || (View.bPredicted && Source->Press)))
     {
         PoseData.Sequence = Source->Sequence;
-        PoseData.StopMs = Source->StopMs;
+        PoseData.StopMs = float((Source->StopUntil-Now)*1000.);
     }
     const float Elapsed = Now-Source->ReactionAt;
     if (Source->Duration>0 && Elapsed<Source->Duration+Source->Hold)

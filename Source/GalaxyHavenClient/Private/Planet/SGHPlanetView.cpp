@@ -153,9 +153,7 @@ void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Control
         if (!bWalking) return EMouseCursor::GrabHand;
         if (bCampOpen || (BlueprintActive() && !Blueprints->Aiming())) return EMouseCursor::Default;
         if (bBagOpen) return bPulling ? EMouseCursor::None : EMouseCursor::Default;
-        if (IsMouseLook() || bToolOrbit || BrushHit) return EMouseCursor::None;
-        // 隐藏射击准星时仍保留自由指针，方便操作快捷栏。
-        return HasFreeAimPoint() && Preferences->Get(Setting::Reticle) != 3 ? EMouseCursor::None : EMouseCursor::Default;
+        return IsMouseLook() || bToolOrbit ? EMouseCursor::None : EMouseCursor::Default;
     }));
     bAutoLand = Args._AutoLand;
     ReturnToChart = Args._OnReturn;
@@ -190,8 +188,9 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
     if (MeleeId) UpdateMelee();
     BowTarget.Reset();
     bOutsideBowSeat = false;
-    if (bBowHeld && (!HasAimWeapon() || !Walker->Hands().DrawingBow() || !HasMouseCapture()))
+    if (bBowHeld && (!HasAimWeapon() || (!QueuedBow && !Walker->Hands().DrawingBow()) || !HasMouseCapture()))
         CancelBowInput();
+    if (QueuedBow) UpdateQueuedBow();
     // 联机接管角色时，延迟到达的视角切换可能把本地相机换回角色。
     if (bNetworkPlayer && Camera.IsValid() && Player.IsValid() && Player->GetViewTarget() != Camera.Get())
         Player->SetViewTarget(Camera.Get());
@@ -388,7 +387,7 @@ void SGHPlanetView::UpdateCamera()
 
 bool SGHPlanetView::HasTerrainTool() const
 {
-    return bWalking && !bBuilding && Walker.IsValid() && GH::Planet::TerrainTool(Walker->HeldItem()).IsSet();
+    return bWalking && !bBuilding && Walker.IsValid() && GH::Planet::TerrainTool(Walker->HeldItem(),DrillMode).IsSet();
 }
 
 FVector2D SGHPlanetView::AimPoint() const
@@ -455,7 +454,8 @@ FReply SGHPlanetView::MouseLook(bool bEnable)
         CancelMelee();
         CancelBowInput();
     }
-    const bool bUnlock = !bEnable && !bBagOpen && IsMouseLook();
+    const bool bUnlock = !bEnable && !bBagOpen && (IsMouseLook() || bToolOrbit);
+    if (bUnlock) LastPoint = AimPoint();
     bToolOrbit = false;
     SetAim(false);
     bDragging = bPressed = false;
@@ -463,12 +463,7 @@ FReply SGHPlanetView::MouseLook(bool bEnable)
     StrokeStart.Reset();
     ClearBuildPreview();
     auto Reply = FReply::Handled().SetUserFocus(SharedThis(this));
-    if (bUnlock)
-    {
-        // 自由光标从刚才的准星开始，不等第一条鼠标移动事件，也不复用上次点击背包的位置。
-        LastPoint = AimPoint();
-        if (!FApp::IsUnattended()) Reply.SetMousePos(LastPoint.IntPoint());
-    }
+    if (bUnlock && !FApp::IsUnattended()) Reply.SetMousePos(LastPoint.IntPoint());
     if (!bEnable) return Reply.ReleaseMouseCapture().ReleaseMouseLock();
     // 后台自动化仅在 Slate 内捕获，避免锁定开发者的系统光标。
     if (FApp::IsUnattended()) return Reply.CaptureMouse(SharedThis(this));
@@ -539,8 +534,34 @@ FVector SGHPlanetView::BowAim(AGHBeast** OutHit, FVector* OutPoint) const
 
 void SGHPlanetView::CancelBowInput()
 {
+    QueuedBow.Reset();
     bBowHeld = false;
     if (Walker.IsValid()) Walker->Hands().CancelBow();
+}
+
+void SGHPlanetView::ReleaseArrow(FVector Direction)
+{
+    auto& Hands = Walker->Hands();
+    Hands.ReleaseBow(Direction);
+    if (Hands.BowCooldown() > 0.) BowSound(EBowSound::Release);
+}
+
+void SGHPlanetView::UpdateQueuedBow()
+{
+    // 只保留下一箭。切换装备、上下车、翻滚或失焦后不能补射。
+    if (!HasAimWeapon() || Walker->HeldItem() != EGHHeldItem::Bow || Walker->Health() <= 0 ||
+        Walker->GetTraversal() != EGHTraversal::None || Walker->Actions().Life() != QueuedBow->Life ||
+        Walker->Mount().SeatRevision() != QueuedBow->Seat || IsMouseLook() != QueuedBow->bLook)
+        return CancelBowInput();
+    auto& Hands = Walker->Hands();
+    if (Hands.BowCooldown() > 0.) return;
+    const auto ReleasedAim = QueuedBow->ReleasedAim;
+    QueuedBow.Reset();
+    // 点射沿用松手时的方向，仍按住则从冷却结束时起算拉弓时间。
+    const FVector Direction = ReleasedAim ? *ReleasedAim : BowAim();
+    if (!Hands.BeginBow(Direction)) return CancelBowInput();
+    if (ReleasedAim) ReleaseArrow(Direction);
+    else BowSound(EBowSound::Draw);
 }
 
 void SGHPlanetView::CancelMelee()
@@ -635,16 +656,20 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
         }
         if (Walker->HeldItem() == EGHHeldItem::Bow)
         {
-            if (!bBowHeld && Walker->Hands().BeginBow(BowAim()))
-            {
-                bBowHeld = true;
+            if (bBowHeld) return FReply::Handled();
+            QueuedBow.Reset();
+            auto& Hands = Walker->Hands();
+            if (Hands.BowCooldown() > 0.)
+                QueuedBow = FQueuedBow{Walker->Actions().Life(),Walker->Mount().SeatRevision(),IsMouseLook(),{}};
+            else if (Hands.BeginBow(BowAim()))
                 BowSound(EBowSound::Draw);
-                if (!IsMouseLook())
-                {
-                    // 自由光标拉弓只捕获松键和拖动，保持镜头不动。
-                    bPressed = true;
-                    return FReply::Handled().SetUserFocus(SharedThis(this)).CaptureMouse(SharedThis(this));
-                }
+            else return FReply::Handled();
+            bBowHeld = true;
+            if (!IsMouseLook())
+            {
+                // 自由光标拉弓只捕获松键和拖动，保持镜头不动。
+                bPressed = true;
+                return FReply::Handled().SetUserFocus(SharedThis(this)).CaptureMouse(SharedThis(this));
             }
             return FReply::Handled();
         }
@@ -740,9 +765,8 @@ FReply SGHPlanetView::PointerUp(const FPointerEvent& Mouse)
         bBowHeld = false;
         if (HasAimWeapon() && HasMouseCapture() && (bLook || IsWorldPoint(LastPoint)))
         {
-            auto& Hands = Walker->Hands();
-            Hands.ReleaseBow(BowAim());
-            if (Hands.BowCooldown() > 0.) BowSound(EBowSound::Release);
+            if (QueuedBow) QueuedBow->ReleasedAim = BowAim();
+            else ReleaseArrow(BowAim());
         }
         else CancelBowInput();
         bPressed = false;
@@ -812,7 +836,8 @@ void SGHPlanetView::OnMouseCaptureLost(const FCaptureLostEvent&)
 {
     SetSwordGuard(false);
     if (LockedEncounter) SetCombatTarget(nullptr);
-    CancelBowInput();
+    // 自由光标点射正常松键也会归还捕获。已经松手的缓存由失焦或切换状态取消。
+    if (!QueuedBow || QueuedBow->bLook || !QueuedBow->ReleasedAim) CancelBowInput();
     CancelMelee();
     if (PressedEntry) ResetEntryDrag();
     bToolOrbit = false;
@@ -932,7 +957,7 @@ FReply SGHPlanetView::OnMouseWheel(const FGeometry&, const FPointerEvent& Mouse)
         {
             if (!bPressed && Mouse.GetWheelDelta() != 0)
             {
-                const auto Tool = GH::Planet::TerrainTool(Walker->HeldItem()).GetValue();
+                const auto Tool = GH::Planet::TerrainTool(Walker->HeldItem(),DrillMode).GetValue();
                 auto& Brush = Brushes[uint8(Tool)];
                 const int32 Step = Mouse.GetWheelDelta() > 0 ? 1 : -1;
                 Brush.HalfMeters = uint8(FMath::Clamp<int32>(Brush.HalfMeters+Step,FTerrainBrush::MinSteps,Brush.MaxSteps()));
@@ -1019,9 +1044,9 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
     const double AimSpeed = Tune(EGHParam::AimInterp);
     AimAlpha = FMath::FInterpTo(AimAlpha,bAiming ? 1. : 0.,DeltaSeconds,AimSpeed);
 
-    // 装备弓或枪时就切到右肩上方，给弓身和拉弦肘留出空间。贴身视角逐渐收回偏移。
+    // 环视时持弓或枪切到右肩上方，给弓身和拉弦肘留出空间。贴身视角逐渐收回偏移。
     // 肩位和高度与右键变焦分开，瞄准时只沿原视线推近，避免近处目标横移。
-    const double RangedView = HasAimWeapon() ? FMath::SmoothStep(100.,230.,CurrentDistance) : 0.;
+    const double RangedView = IsMouseLook() && HasAimWeapon() ? FMath::SmoothStep(100.,230.,CurrentDistance) : 0.;
     RangedAlpha = FMath::FInterpTo(RangedAlpha,RangedView,DeltaSeconds,AimSpeed);
     const double AimDistance = Tune(EGHParam::CameraArm) + 40.*RangedAlpha;
     const double Distance = FMath::Lerp(CurrentDistance,FMath::Min(CurrentDistance,AimDistance),AimAlpha);
@@ -1042,11 +1067,9 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
     }
     const FQuat Frame = FRotationMatrix::MakeFromXZ(Heading, Up).ToQuat();
     const FQuat Look = Frame * FRotator(Elevation,0,0).Quaternion();
-    // 锁定施工时抬高机位。释放光标保留当前构图，直接用背包拖放则沿用原视角。
-    if (!bBuilding && !HasTerrainTool()) bWorkView = false;
-    else if (IsMouseLook()) bWorkView = true;
+    // 施工机位只随环视生效，退出后恢复普通机位，仍可用鼠标选点。
     double Lift = 0.;
-    if (bWorkView)
+    if (IsMouseLook() && (bBuilding || HasTerrainTool()))
     {
         // 常用俯角下维持稳定的等效肩高，避免抬头时相机同时下沉、落点在坡上几乎不动。
         // 沿镜头上方偏移，贴身、仰视和俯视脚下时平滑收回。
@@ -1272,6 +1295,9 @@ void SGHPlanetView::ClearBuildPreview()
 FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
 {
     const auto Key = Event.GetKey();
+    // 优先释放环视或临时转镜，避免同一次 Esc 又返回蓝图上级或打开菜单。
+    if (Key == EKeys::Escape && (IsMouseLook() || bToolOrbit))
+        return Event.IsRepeat() ? FReply::Handled() : MouseLook(false);
     if (BlueprintActive())
     {
         FReply Reply = Blueprints->Key(Event);
@@ -1398,7 +1424,6 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     {
         CameraDistance = DefaultDistance;
         Elevation = DefaultElevation;
-        bWorkView = false;
         return FReply::Handled();
     }
     if (Key == EKeys::LeftShift || Key == EKeys::RightShift)
@@ -1415,6 +1440,16 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
         ClearBrush();
         PendingShot = 0;
         return MouseLook(IsMouseLook());
+    }
+    if (Key == EKeys::R && !bBuilding && Walker->HeldItem() == EGHHeldItem::Drill && !Event.IsRepeat())
+    {
+        using GH::Planet::ETool;
+        DrillMode = DrillMode == ETool::Dig ? ETool::Tunnel : ETool::Dig;
+        // 切换时作废按下时的旧预览，避免松手后按另一种形状施工。
+        if (bPressed) bDragging = true;
+        ClearBrush();
+        AimBrush(AimPoint(),false);
+        return FReply::Handled();
     }
     if (Key == EKeys::R && !bBuilding && Walker->HeldItem() == EGHHeldItem::Firearm && !Event.IsRepeat())
     {
@@ -1914,7 +1949,7 @@ void SGHPlanetView::AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* S
     }
     if (!Player.IsValid() || !Walker.IsValid() || (bDragging && !HasTerrainTool())) return ClearBuildPreview();
     const bool bSoil = bBagOpen && PressedEntry && *PressedEntry == GH::Pack::EEntry::Soil;
-    const auto Active = bSoil ? TOptional<ETool>(ETool::Fill) : TerrainTool(Walker->HeldItem());
+    const auto Active = bSoil ? TOptional<ETool>(ETool::Fill) : TerrainTool(Walker->HeldItem(),DrillMode);
     if (!bBuilding && !bShot && !Active) return ClearBuildPreview();
     // 悬停在右上角菜单时不把准星和地表高亮画到按钮后面。
     if (!IsMouseLook() && !bPulling && !StrokeStart)
@@ -2017,7 +2052,7 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
     {
         const auto Item = BrushHit->Material;
         FString Hint = Item < ResourceCount ? GH::Inventory::MaterialName(Item) : TEXT("");
-        if (Tool == ETool::Tunnel) Hint += TEXT("   ·   沿瞄准方向开凿 5 米");
+        if (Tool == ETool::Tunnel) Hint += FString::Printf(TEXT("   ·   沿瞄准方向开凿 %g 米"),Settings.LengthM);
         if (bFree) Hint += TEXT("   ·   采集无上限");
         BrushHint = FText::FromString(Hint);
     }

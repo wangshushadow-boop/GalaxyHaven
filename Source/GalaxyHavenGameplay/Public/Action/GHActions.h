@@ -122,6 +122,13 @@ struct GALAXYHAVENGAMEPLAY_API FGHActionFrame
     UPROPERTY() int64 PressedMs = 0;
     UPROPERTY() int32 QueuedId = 0;
     UPROPERTY() int64 ExpiresMs = 0;
+
+    // 角色沿球面移动时，脚下朝向、姿态和命中检测沿用同一条起招方向。
+    FVector StrikeForward(const FVector& Up) const
+    {
+        const FQuat Transport = FQuat::FindBetweenNormals(StrikeUp.GetSafeNormal(), Up);
+        return FVector::VectorPlaneProject(Transport.RotateVector(StrikeDirection), Up).GetSafeNormal();
+    }
 };
 
 // 同一时刻的可见动作。只给表现和监控读取，不能用来提交判定。
@@ -131,6 +138,7 @@ struct FGHActionView
     int32 Life = 0;
     int64 AgeMs = 0;
     int64 HeldMs = -1;
+    uint8 PrepareCombo = 1;
     float Phase = 0;
     bool bPredicted = false;
 };
@@ -224,6 +232,7 @@ private:
     TWeakObjectPtr<AGHBeast> QueuedBeast;
     int32 PressEncounter = 0;
     int32 QueuedEncounter = 0;
+    int32 QueuedHeldMs = 0;
     FGHPressRules PressRules, QueuedRules;
     bool bExecutingQueued = false;
     void Publish(const FGHActionFrame& Frame);
@@ -249,6 +258,7 @@ private:
 
     int64 Now() const;
     const FGHActionFrame& Visible() const;
+    FGHActionFrame QueuedPress(int64 Time) const;
     FGHActionFrame Next(EGHMotion Move, const FGHSkillDefinition* Skill = nullptr) const;
     void Dispatch(EGHMotion Move);
 };

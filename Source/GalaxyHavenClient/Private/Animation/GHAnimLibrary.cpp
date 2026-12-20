@@ -74,14 +74,13 @@ namespace GH::Animation
         return Data ? Data->Peak : -1.f;
     }
 
-    // UE 编辑器的 GetBonePose 每次解压都会创建读锁。按原片帧率预采样，角色仅共享
-    // 同一序列、网格和必需骨链的局部变换。最后一个角色释放引用后缓存自行失效。
+    // 只解压当前插值需要的原片帧，避免首击集中解压整套动作。相同序列、网格和骨链共享缓存。
     struct FClipSamples
     {
         TWeakObjectPtr<UAnimSequence> Source;
         TWeakObjectPtr<USkeletalMesh> Mesh;
         TArray<FBoneIndexType> Indices;
-        TArray<FTransform> Keys;
+        TArray<TArray<FTransform>> Keys;
         int32 Frames = 0;
 
         void Extract(UAnimSequence& Sequence, const FBoneContainer& Required, double Phase,
@@ -98,7 +97,7 @@ namespace GH::Animation
             Out.Append(Local.GetBones());
         }
 
-        static TSharedPtr<const FClipSamples> Find(UAnimSequence& Sequence, USkeletalMesh& Asset,
+        static TSharedPtr<FClipSamples> Find(UAnimSequence& Sequence, USkeletalMesh& Asset,
             const FBoneContainer& Required)
         {
             check(IsInGameThread());
@@ -110,7 +109,7 @@ namespace GH::Animation
                 return nullptr;
             }
 #endif
-            static TArray<TWeakPtr<const FClipSamples>> Pool;
+            static TArray<TWeakPtr<FClipSamples>> Pool;
             Pool.RemoveAllSwap([](const auto& Weak) { return !Weak.IsValid(); });
             for (const auto& Weak : Pool)
             {
@@ -126,20 +125,38 @@ namespace GH::Animation
             Data->Mesh = &Asset;
             Data->Indices = Required.GetBoneIndicesArray();
             Data->Frames = Count - 1;
-            Data->Keys.Reserve(Count * Data->Indices.Num());
-            for (int32 I = 0; I < Count; ++I)
-                Data->Extract(Sequence,Required,double(I)/FMath::Max(1,Count-1),Data->Keys);
+            Data->Keys.SetNum(Count);
             Pool.Add(Data);
             return Data;
         }
 
-        FTransform Read(int32 Bone, double Frame) const
+        const TArray<FTransform>& Key(int32 Index, const FBoneContainer& Required)
+        {
+            check(IsInGameThread());
+            auto& Bones = Keys[Index];
+            if (Bones.IsEmpty()) Extract(*Source.Get(),Required,double(Index)/FMath::Max(1,Frames),Bones);
+            return Bones;
+        }
+
+        struct FPair
+        {
+            const TArray<FTransform>& A;
+            const TArray<FTransform>& B;
+            double Alpha;
+
+            FTransform Read(int32 Bone) const
+            {
+                FTransform Result;
+                Result.Blend(A[Bone],B[Bone],Alpha);
+                return Result;
+            }
+        };
+
+        FPair Sample(double Frame, const FBoneContainer& Required)
         {
             const int32 A = FMath::FloorToInt(Frame);
-            const int32 B = FMath::Min(A+1,Frames);
-            FTransform Result;
-            Result.Blend(Keys[A*Indices.Num()+Bone],Keys[B*Indices.Num()+Bone],Frame-A);
-            return Result;
+            const int32 B = FMath::CeilToInt(Frame);
+            return {Key(A,Required),Key(B,Required),Frame-A};
         }
     };
 
@@ -186,16 +203,17 @@ namespace GH::Animation
             const auto& Clip = Pair.Value;
             const auto* Other = Peer.Clips.Find(Pair.Key);
             if (!Clip.Samples || !Other || Other->Samples != Clip.Samples) return false;
-            const auto& Samples = *Clip.Samples;
-            Bytes += Samples.Keys.GetAllocatedSize();
+            auto& Samples = *Clip.Samples;
+            const auto& Required = Mesh.GetAnimInstance()->GetRequiredBones();
             TArray<FTransform> Direct;
             for (const double Phase : {0.,.125,.37,.6,.875,1.})
             {
                 Direct.Reset();
-                Samples.Extract(*Clip.Sequence,Mesh.GetAnimInstance()->GetRequiredBones(),Phase,Direct);
+                Samples.Extract(*Clip.Sequence,Required,Phase,Direct);
+                const auto PairKeys = Samples.Sample(Phase*Samples.Frames,Required);
                 for (int32 I = 0; I < Direct.Num(); ++I)
                 {
-                    const auto Bone = Samples.Read(I,Phase*Samples.Frames);
+                    const auto Bone = PairKeys.Read(I);
                     const double Delta = FVector::Dist(Direct[I].GetLocation(),Bone.GetLocation());
                     const double Angle = FMath::RadiansToDegrees(Direct[I].GetRotation().AngularDistance(Bone.GetRotation()));
                     if ((Delta > .05 && Delta > Position) || (Angle > .2 && Angle > Degrees))
@@ -206,6 +224,8 @@ namespace GH::Animation
                     ++Checked;
                 }
             }
+            Bytes += Samples.Keys.GetAllocatedSize();
+            for (const auto& Bones : Samples.Keys) Bytes += Bones.GetAllocatedSize();
         }
         UE_LOG(LogTemp,Display,TEXT("PoseSamples clips=%d bones=%d bytes=%lld max_cm=%.6f max_deg=%.6f"),
             Clips.Num(),Checked,Bytes,Position,Degrees);
@@ -229,9 +249,10 @@ namespace GH::Animation
             Data->Samples = FClipSamples::Find(*Data->Sequence,*Asset,Required);
         if (Spine == INDEX_NONE || !Data->Samples || !FMath::IsFinite(Phase)) return false;
         if (Weight <= 0.f) return true;
-        const auto& Samples = *Data->Samples;
+        auto& Samples = *Data->Samples;
         const float Time = Data->bLoop ? Phase-FMath::FloorToFloat(Phase) : FMath::Clamp(Phase,0.f,1.f);
-        const double Frame = double(Time)*Samples.Frames;
+        const auto PairKeys = Samples.Sample(double(Time)*Samples.Frames,Required);
+        const auto* Rest = Mode == EClipMode::Reaction ? &Samples.Key(0,Required) : nullptr;
         // 先保留原始组件空间，再沿骨链在局部空间混合。根骨骼不参与。
         Base.Reset(Pose.Num());
         Base.Append(Pose);
@@ -244,23 +265,23 @@ namespace GH::Animation
             const int32 I = Samples.Indices[Index];
             if (I <= 0) continue;
             if (Mode == EClipMode::Weapon && I == Pelvis)
-                WeaponHip = Pose[0].GetRotation() * Samples.Read(Index,Frame).GetRotation();
+                WeaponHip = Pose[0].GetRotation() * PairKeys.Read(Index).GetRotation();
             const float Alpha = Upper[I] ? Weight : Weight * Legs;
             if (Alpha <= 0.f) continue;
             const int32 Parent = Bones.GetParentIndex(I);
             FTransform Mixed;
             const auto Local = Base[I].GetRelativeTransform(Base[Parent]);
-            auto Target = Samples.Read(Index,Frame);
+            auto Target = PairKeys.Read(Index);
             if (Mode == EClipMode::Weapon && I == Spine)
             {
                 // 移动时腿部归步态控制，把原片骨盆转向补到腰部，保留原片的持械方向。
                 const FQuat Turn = Pose[Parent].GetRotation().Inverse() * WeaponHip;
                 Target.SetRotation((Turn * Target.GetRotation()).GetNormalized());
             }
-            else if (Mode == EClipMode::Reaction)
+            else if (Rest)
             {
                 // 受击只叠加相对于原片起始姿势的旋转，保留当前步态、持械和骨长。
-                const FQuat Delta = Target.GetRotation() * Samples.Keys[Index].GetRotation().Inverse();
+                const FQuat Delta = Target.GetRotation() * (*Rest)[Index].GetRotation().Inverse();
                 Target = Local;
                 Target.SetRotation((Delta * Local.GetRotation()).GetNormalized());
             }

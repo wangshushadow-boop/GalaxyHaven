@@ -167,6 +167,16 @@ private:
     FText MeleeNotice;
     double MeleeNoticeUntil = 0.;
     bool bBowHeld = false;
+    struct FQueuedBow
+    {
+        int32 Life;
+        int32 Seat;
+        bool bLook;
+        TOptional<FVector> ReleasedAim;
+    };
+    TOptional<FQueuedBow> QueuedBow;
+    void UpdateQueuedBow();
+    void ReleaseArrow(FVector Direction);
     TWeakObjectPtr<AGHBeast> BowTarget;
     bool bOutsideBowSeat = false;
     FVector BowAim(AGHBeast** OutHit = nullptr, FVector* OutPoint = nullptr) const;
@@ -258,8 +268,8 @@ private:
     uint8 JointIndex = 0;
     using FTerrainBrush = GH::Planet::FTerrainBrush;
     FTerrainBrush Brushes[3] = {GH::Planet::ETool::Dig, GH::Planet::ETool::Fill, GH::Planet::ETool::Tunnel};
+    GH::Planet::ETool DrillMode = GH::Planet::ETool::Dig;
     bool bToolOrbit = false;
-    bool bWorkView = false;
     bool HasTerrainTool() const;
     void AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTerrainBrush Settings);
     struct FBrushTarget

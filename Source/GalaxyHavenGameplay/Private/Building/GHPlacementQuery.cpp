@@ -9,8 +9,16 @@ namespace GH::Building
 {
     namespace
     {
+        // 斜视时地面的命中点可能偏到下一格。吸附和原址补建以射线穿过顶面的位置为准。
+        FVector TopPoint(const FPiece& Base, const FHitResult& Hit, FVector Ground)
+        {
+            if (!Hit.bBlockingHit || Ground.Z >= 0.) return Ground;
+            const FVector Eye = Base.Floor.InverseTransformPosition(Hit.TraceStart);
+            return Eye.Z > 0. ? FMath::Lerp(Eye,Ground,Eye.Z / (Eye.Z - Ground.Z)) : Ground;
+        }
+
         // 命中空地时也沿用相邻地基的局部网格。仅看外圈八格，不跨空格吸附。
-        static int32 SnapGround(const TArray<FPiece>& Pieces, FVector Point, FTransform& Floor, double MaxSnapDepth)
+        static int32 SnapGround(const TArray<FPiece>& Pieces, const FHitResult& Hit, FTransform& Floor, double MaxSnapDepth)
         {
             using Geometry::Half;
             constexpr double FoundationSide = 2 * Half;
@@ -19,16 +27,19 @@ namespace GH::Building
             for (const auto& Part : Pieces)
             {
                 if (Part.Kind != EPart::Foundation || !Part.Fixed()) continue;
-                const FVector Local = Part.Floor.InverseTransformPosition(Point);
-                if (FMath::Abs(Local.Z) > MaxSnapDepth ||
-                    FMath::Max(FMath::Abs(Local.X), FMath::Abs(Local.Y)) > FoundationSide + Half) continue;
+                const FVector Ground = Part.Floor.InverseTransformPosition(Hit.ImpactPoint);
+                if (FMath::Abs(Ground.Z) > MaxSnapDepth) continue;
+                const FVector Top = TopPoint(Part,Hit,Ground);
+                const double Edge = FMath::Max(FMath::Abs(Top.X),FMath::Abs(Top.Y));
+                const FVector Local = Edge >= Half && Edge <= FoundationSide + Half ? Top : Ground;
+                if (FMath::Max(FMath::Abs(Local.X), FMath::Abs(Local.Y)) > FoundationSide + Half) continue;
                 const auto Step = [](double D)
                 {
                     return FMath::Abs(D) < Half ? 0. : FMath::Sign(D) * 2 * Half;
                 };
                 const FVector Offset(Step(Local.X), Step(Local.Y), 0);
                 if (Offset.IsZero()) continue;
-                const double Distance = FVector::DistSquared(Local, Offset);
+                const double Distance = FVector::DistSquared2D(Local, Offset) + FMath::Square(Ground.Z);
                 // 补齐拐角时多个基座能给出同一落点。忽略浮点尾差，双方以较小编号决胜。
                 if (FMath::IsNearlyEqual(Distance, Best, .01) ? Part.Id >= Anchor : Distance > Best) continue;
                 Best = Distance;
@@ -48,18 +59,8 @@ namespace GH::Building
                 if (!P.bRemoved || P.Kind != EPart::Foundation) continue;
                 const FVector Ground = P.Floor.InverseTransformPosition(Hit.ImpactPoint);
                 if (FMath::Abs(Ground.Z) > Depth) continue;
-                // 斜视坡地时，穿过原顶面的射线可能落在地基外。优先用原顶面的交点，
-                // 光标直接指向下方泥土时也允许按地面落点找回旧址。
-                FVector Point = Ground;
-                if (Hit.bBlockingHit && Ground.Z < 0.)
-                {
-                    const FVector Eye = P.Floor.InverseTransformPosition(Hit.TraceStart);
-                    if (Eye.Z > 0.)
-                    {
-                        const FVector Top = FMath::Lerp(Eye,Ground,Eye.Z / (Eye.Z - Ground.Z));
-                        if (FMath::Max(FMath::Abs(Top.X),FMath::Abs(Top.Y)) <= Geometry::Half) Point = Top;
-                    }
-                }
+                const FVector Top = TopPoint(P,Hit,Ground);
+                const FVector Point = FMath::Max(FMath::Abs(Top.X),FMath::Abs(Top.Y)) <= Geometry::Half ? Top : Ground;
                 if (FMath::Max(FMath::Abs(Point.X),FMath::Abs(Point.Y)) > Geometry::Half) continue;
                 const double D = Point.SizeSquared();
                 if (!Best || D < Distance - .01 || (FMath::IsNearlyEqual(D,Distance,.01) && P.Id > Best->Id))
@@ -99,6 +100,8 @@ namespace GH::Building
             const FVector Up = Piece.Floor.GetUnitAxis(EAxis::Z);
             Piece.bSnappedRoot = bSnap;
             const double MaxDepth = bSnap ? T.SnapDepthCm : T.FreeDepthCm;
+            // 新拼接的地基可随局部小隆起抬升，原址和蓝图仍严格保留已确认的高度。
+            const double MaxRise = bSnap && !bFixedTop && !bRebuild ? 10. : 0.;
             double Highest = -DBL_MAX, Lowest = DBL_MAX;
             Piece.Contacts = 0;
             for (int32 I = 0; I < 9; ++I)
@@ -114,7 +117,7 @@ namespace GH::Building
                     return false;
                 }
                 const double H = (Hit.ImpactPoint - P).Dot(Up);
-                if ((bSnap || bFixedTop) && H > .01)
+                if ((bSnap || bFixedTop) && H > MaxRise + .01)
                 {
                     if (Hint) *Hint = FText::Format(INVTEXT("支点 {0}/9 高于地基顶面，请先整平"), I+1);
                     return false;
@@ -130,7 +133,7 @@ namespace GH::Building
                 Lowest = FMath::Min(Lowest, H);
             }
 
-            const double Rise = bSnap || bFixedTop ? 0 : Highest + 12 + LiftSteps * T.LiftStepCm;
+            const double Rise = bSnap || bFixedTop ? FMath::Clamp(Highest,0.,MaxRise) : Highest + 12 + LiftSteps * T.LiftStepCm;
             if (!Piece.Contacts || Highest > Rise + .01 || Rise - Lowest > MaxDepth) return false;
             Piece.FoundationDepth = FMath::Max(Piece.FoundationDepth, Rise - Lowest + 5);
             Piece.Floor.AddToTranslation(Up * Rise);
@@ -288,6 +291,13 @@ namespace GH::Building
 
     bool Geometry::AllowsSeam(const FPiece& A, const FPiece& B, double InsetCm)
     {
+        // 只放行两块地基之间的局部交叠。同一落点换方向或调高仍不能叠造。
+        if (A.Kind == EPart::Foundation && B.Kind == EPart::Foundation)
+        {
+            const FVector Delta = B.Floor.GetLocation() - A.Floor.GetLocation();
+            return FVector::VectorPlaneProject(Delta,A.Floor.GetUnitAxis(EAxis::Z)).SizeSquared() > 1. &&
+                FVector::VectorPlaneProject(Delta,B.Floor.GetUnitAxis(EAxis::Z)).SizeSquared() > 1.;
+        }
         if (A.Kind == EPart::Fence && B.Kind == EPart::Fence) return FenceSeam(A,B);
         if (A.FloorId != B.FloorId || A.Level != B.Level || A.HostId != B.HostId) return false;
         if (A.Kind == EPart::Decor || B.Kind == EPart::Decor)
@@ -327,7 +337,8 @@ namespace GH::Building
         Out.Rotation = uint8(Kind == EPart::Decor ? Turns : Rotation);
         FVector Local = FVector::ZeroVector;
         bool bRebuild = false;
-        if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent()))
+        const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
+        if (Box)
         {
             if (!Pieces.IsValidIndex(Box->PieceIndex)) return EPlacement::Miss;
             const auto& Host = Pieces[Box->PieceIndex];
@@ -344,9 +355,21 @@ namespace GH::Building
             else if (Host.Kind == EPart::Fence) return EPlacement::NeedFloor;
             else if (Kind == EPart::Foundation)
             {
-                if (bFreeGround) return EPlacement::Blocked;
-                const FVector Offset = Turn(FVector(2 * Half,0,0), NearestEdge(Local));
-                Out.Floor.AddToTranslation(Out.Floor.TransformVector(Offset));
+                if (bFreeGround)
+                {
+                    // 从现有板面点选局部覆盖，仍按独立地基探地，不能把旧板当承重点。
+                    if (Host.Kind != EPart::Foundation) return EPlacement::Blocked;
+                    TargetId = Out.FloorId = 0;
+                }
+                else
+                {
+                    // 贴边接一格，同时贴近两条边时直接对齐斜对面的缺角。
+                    const bool bCorner = Host.Kind == EPart::Foundation &&
+                        FMath::Min(FMath::Abs(Local.X),FMath::Abs(Local.Y)) >= Half - T.SnapEnterCm;
+                    const FVector Offset = bCorner ? FVector(FMath::Sign(Local.X),FMath::Sign(Local.Y),0) * (2 * Half) :
+                        Turn(FVector(2 * Half,0,0), NearestEdge(Local));
+                    Out.Floor.AddToTranslation(Out.Floor.TransformVector(Offset));
+                }
             }
             else if (Kind == EPart::Stairs)
             {
@@ -388,18 +411,18 @@ namespace GH::Building
                     Out.Floor = Old->Floor;
                     bRebuild = true;
                 }
-                else TargetId = SnapGround(Pieces, Hit.ImpactPoint, Out.Floor, T.SnapDepthCm);
+                else TargetId = SnapGround(Pieces, Hit, Out.Floor, T.SnapDepthCm);
             }
-            if (!TargetId)
-            {
-                const FVector Up = (Hit.ImpactPoint - Center).GetSafeNormal();
-                if (Up.IsNearlyZero() || Up.Dot(Hit.ImpactNormal) < T.MinGroundDot) return EPlacement::Uneven;
-                const auto North = FRotationMatrix::MakeFromZX(Up,
-                    FMath::Abs(Up.Z) < .99 ? FVector::UpVector : FVector::ForwardVector).ToQuat();
-                const FQuat Direction = FQuat(Up, Turns * UE_PI / 12) * North;
-                Out.Floor = Kind == EPart::Fence ? FenceAt(Hit.ImpactPoint, Direction) :
-                    FTransform(Direction, Hit.ImpactPoint);
-            }
+        }
+        if (!TargetId)
+        {
+            const FVector Up = (Hit.ImpactPoint - Center).GetSafeNormal();
+            if (Up.IsNearlyZero() || (!Box && Up.Dot(Hit.ImpactNormal) < T.MinGroundDot)) return EPlacement::Uneven;
+            const auto North = FRotationMatrix::MakeFromZX(Up,
+                FMath::Abs(Up.Z) < .99 ? FVector::UpVector : FVector::ForwardVector).ToQuat();
+            const FQuat Direction = FQuat(Up, Turns * UE_PI / 12) * North;
+            Out.Floor = Kind == EPart::Fence ? FenceAt(Hit.ImpactPoint, Direction) :
+                FTransform(Direction, Hit.ImpactPoint);
         }
 
         const bool bSnap = Kind == EPart::Foundation && TargetId != 0;
@@ -413,6 +436,8 @@ namespace GH::Building
         const auto Structure = PlanStructure(Pieces, Local, Turns, Out, PreferredSlot, LoadRules(World));
         if (Structure != EPlacement::Ready)
         {
+            if (Hint && Kind == EPart::Foundation && Structure == EPlacement::Occupied)
+                *Hint = INVTEXT("这里已有地基，请将中心移开");
             if (Hint && bRebuild && (Structure == EPlacement::Overload || Structure == EPlacement::NeedSupport))
                 *Hint = INVTEXT("原址支撑不足，请回填地基下方");
             return Structure;

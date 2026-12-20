@@ -66,6 +66,14 @@ bool FGHFreeBuildingTest::RunTest(const FString&)
     TestTrue(TEXT("墙翻面保留手选边"), PlanStructure(Model,FVector::ZeroVector,0,Wall,0) == EPlacement::Ready &&
         Wall.Slot == 0 && Wall.Pose().GetUnitAxis(EAxis::X).Equals(-Base.Floor.GetUnitAxis(EAxis::X),.001));
 
+    FPiece Overlap = At(EPart::Foundation);
+    Overlap.Floor.SetRotation(Base.Floor.GetRotation() * FQuat(FVector::UpVector,UE_HALF_PI));
+    TestTrue(TEXT("原地旋转仍拒绝重复地基"), !Geometry::AllowsSeam(Base,Overlap,2.) &&
+        PlanStructure(Model,FVector::ZeroVector,0,Overlap) == EPlacement::Occupied);
+    Overlap.Floor.AddToTranslation(Base.Floor.GetUnitAxis(EAxis::X) * 250.);
+    TestTrue(TEXT("局部重叠只对地基生效"), Geometry::AllowsSeam(Base,Overlap,2.) &&
+        Geometry::AllowsSeam(Overlap,Base,2.) && !Geometry::AllowsSeam(Wall,Overlap,2.));
+
     FPiece Item = At(EPart::Decor);
     Item.Offset = FIntPoint(157,10);
     TestTrue(TEXT("贴墙允许深度与建造顺序无关"), Geometry::AllowsSeam(Wall,Item,2.) &&
@@ -180,6 +188,17 @@ bool FGHFreeBuildingTest::RunTest(const FString&)
                 Platform.Floor.GetLocation().Equals(Up * 12.);
         };
         TestTrue(TEXT("平地可首次建造、拼接和锁定顶面重建"), CheckGround(EPlacement::Ready));
+        FPiece Raised;
+        int32 Anchor = 0;
+        Pads[8]->SetWorldLocation(Neighbor.Footing(8) + Up * 17.);
+        TestTrue(TEXT("局部隆起十厘米可随坡抬升，邻块不变"),
+            Plan(*GroundWorld,PlanetCenter,Existing,Hit,EPart::Foundation,0,false,0,Raised,Anchor) == EPlacement::Ready &&
+            Anchor == Neighbor.Id && Raised.Floor.GetLocation().Equals(Up * 22.,.01) &&
+            Existing[0].Floor.Equals(Neighbor.Floor));
+        Pads[8]->SetWorldLocation(Neighbor.Footing(8) + Up * 18.);
+        TestTrue(TEXT("超过十厘米仍拒绝拼接"),
+            Plan(*GroundWorld,PlanetCenter,Existing,Hit,EPart::Foundation,0,false,0,Raised,Anchor) == EPlacement::Uneven);
+        Pads[8]->SetWorldLocation(Neighbor.Footing(8) - Up * 5.);
         auto EdgeHit = Hit;
         EdgeHit.ImpactPoint = FVector(-160,0,0);
         FPiece WallPreview;

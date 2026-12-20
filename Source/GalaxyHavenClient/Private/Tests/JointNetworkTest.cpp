@@ -159,7 +159,7 @@ bool FGHJointNetworkTest::RunTest(const FString&)
                 if (Rev != 2) return Fail(TEXT("未取得同一版本的预览"));
                 Run->Original = Post.Body;
                 Run->Race = Intent;
-                Local->Equip(EGHHeldItem::Pickaxe);
+                Local->Equip(EGHHeldItem::Sword);
             }
             if (Other->HeldItem() == EGHHeldItem::Empty) return false;
             return Send(Run->Race, EPlacement::Ready, ECheck::Race);
@@ -185,11 +185,11 @@ bool FGHJointNetworkTest::RunTest(const FString&)
             }
             if (!bA)
             {
-                if (Local->HeldItem() == EGHHeldItem::Pickaxe)
+                if (Local->HeldItem() == EGHHeldItem::Sword)
                     Local->Equip(Run->bWon ? EGHHeldItem::Shovel : EGHHeldItem::Drill);
                 return false;
             }
-            if (Other->HeldItem() == EGHHeldItem::Pickaxe) return false;
+            if (Other->HeldItem() == EGHHeldItem::Sword) return false;
             if (Other->HeldItem() != (Run->bWon ? EGHHeldItem::Drill : EGHHeldItem::Shovel))
                 return Fail(TEXT("两端竞争未得到一胜一败"));
             // 甲丢弃断边增量，强制经分页快照恢复。乙直接接收同一笔增量。

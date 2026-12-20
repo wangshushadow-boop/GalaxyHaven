@@ -21,7 +21,7 @@ namespace GH::SlateTests
     {
         using namespace Pack;
         constexpr EEntry Allowed[] = {
-            EEntry::Dig, EEntry::Gun, EEntry::Fill, EEntry::Tunnel, EEntry::Sword, EEntry::Bow,
+            EEntry::Gun, EEntry::Fill, EEntry::Tunnel, EEntry::Sword, EEntry::Bow,
             EEntry(140), EEntry::Rifle, EEntry::Pistol, EEntry::LongPistol,
             EEntry::Foundation, EEntry::Wall, EEntry::Post, EEntry::Beam, EEntry::Roof,
             EEntry::Deck, EEntry::StairDeck, EEntry::Stairs, EEntry::Fence, EEntry::Decor,
@@ -42,13 +42,15 @@ namespace GH::SlateTests
             else
                 Test.TestFalse(TEXT("原料、穿戴和未知条目拒绝"), Bar.Bind(0,Item));
         }
-        Test.TestFalse(TEXT("负下标拒绝"),Bar.Bind(-1,EEntry::Dig));
-        Test.TestFalse(TEXT("越界拒绝"),Bar.Bind(10,EEntry::Dig));
+        Test.TestTrue(TEXT("只发放一台钻机，原镐位空出"),!Stock.Has(EEntry::Dig) &&
+            Bar.At(0) == EEntry::Empty && Bar.At(6) == EEntry::Tunnel);
+        Test.TestFalse(TEXT("负下标拒绝"),Bar.Bind(-1,EEntry::Tunnel));
+        Test.TestFalse(TEXT("越界拒绝"),Bar.Bind(10,EEntry::Tunnel));
         for (int32 I = 0; I < FHotbar::Count; ++I)
             Test.TestTrue(TEXT("拒绝不修改任意槽"),Initial.At(I) == Bar.At(I));
-        Test.TestTrue(TEXT("同物幂等，移位清原格"),Bar.Bind(0,EEntry::Dig) && Bar.Bind(9,EEntry::Dig) &&
-            Bar.At(9) == EEntry::Dig && Bar.At(0) == EEntry::Empty);
-        Test.TestTrue(TEXT("覆盖保留原库存"),Bar.Bind(9,EEntry::Beam) && Stock.Has(EEntry::Dig));
+        Test.TestTrue(TEXT("同物幂等，移位清原格"),Bar.Bind(6,EEntry::Tunnel) && Bar.Bind(9,EEntry::Tunnel) &&
+            Bar.At(9) == EEntry::Tunnel && Bar.At(6) == EEntry::Empty);
+        Test.TestTrue(TEXT("覆盖保留原库存"),Bar.Bind(9,EEntry::Beam) && Stock.Has(EEntry::Tunnel));
         FGHBagLayout Missing = Stock;
         for (auto& Slot : Missing.Slots)
             if (Slot.Item() == EEntry::Gun) Slot = {};
@@ -124,8 +126,8 @@ bool FGHHotbarTest::RunTest(const FString&)
             TestTrue(TEXT("按 8 直接预览本机绑定的构件"),Previewing(Run->Bound));
             Key(EKeys::Nine);
             TestTrue(TEXT("按 9 切到目录中的楼板"),Previewing(EEntry::Deck));
-            Key(EKeys::One);
-            TestTrue(TEXT("按 1 收起构件并持镐"),!View->bBuilding && !View->BuildPreview && View->HeldEntry() == EEntry::Dig);
+            Key(EKeys::Seven);
+            TestTrue(TEXT("按 7 收起构件并持钻机"),!View->bBuilding && !View->BuildPreview && View->HeldEntry() == EEntry::Tunnel);
             Key(EKeys::Two);
             TestTrue(TEXT("按 2 持枪"),View->HeldEntry() == EEntry::Gun);
             Key(EKeys::Five);
@@ -135,7 +137,7 @@ bool FGHHotbarTest::RunTest(const FString&)
             Key(EKeys::Three);
             Key(EKeys::R);
             Key(EKeys::Three);
-            FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(EKeys::One,FModifierKeysState(),0,true,0,0));
+            FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(EKeys::Seven,FModifierKeysState(),0,true,0,0));
             TestTrue(TEXT("持工具直切地基，重复选择与键盘自动重复均保留旋转"),
                 Previewing(EEntry::Foundation) && View->Placement.Turns == 1);
             Key(EKeys::Zero);
@@ -212,14 +214,15 @@ bool FGHHotbarTest::RunTest(const FString&)
                     return true;
             }
             Key(EKeys::Tab);
+            Key(EKeys::Seven);
             Key(EKeys::One);
             Key(EKeys::Nine);
             Key(EKeys::Zero);
-            if (!TestTrue(TEXT("关包按 1 取镐，空槽保留手中物品"),!View->bBagOpen &&
-                View->HeldEntry() == EEntry::Dig && !View->bBuilding)) return true;
+            if (!TestTrue(TEXT("关包按 7 取钻机，空槽保留手中物品"),!View->bBagOpen &&
+                View->HeldEntry() == EEntry::Tunnel && !View->bBuilding)) return true;
             break;
         case 2:
-            if (Peer->HeldItem() != EGHHeldItem::Pickaxe || Pawn->HeldItem() != EGHHeldItem::Pickaxe) return false;
+            if (Peer->HeldItem() != EGHHeldItem::Drill || Pawn->HeldItem() != EGHHeldItem::Drill) return false;
             GH::PoseTests::CaptureFrame(TEXT("Hotbar"),true);
             Run->Version = Stock.Layout.Version;
             Run->Revision = Stock.Revision;
@@ -251,7 +254,7 @@ bool FGHHotbarTest::RunTest(const FString&)
             Key(EKeys::Eight);
             Click(Ground,EKeys::RightMouseButton);
             if (!TestTrue(TEXT("数字键切拆除后右键仍为拆除"),View->ActiveEntry() == EEntry::Dismantle)) return true;
-            Key(EKeys::One);
+            Key(EKeys::Seven);
             Key(EKeys::Tab);
         }
             break;
@@ -270,7 +273,7 @@ bool FGHHotbarTest::RunTest(const FString&)
             }
             Key(EKeys::Two);
             if (!TestTrue(TEXT("拖到场景预览时数字键不能换装"),View->bPulling && View->PressedEntry == Expected &&
-                View->HeldEntry() == EEntry::Dig)) return true;
+                View->HeldEntry() == EEntry::Tunnel)) return true;
             Move(Target);
             if (!TestTrue(TEXT("回栏时清理场景预览"),Bar->CanDropHere() && !View->bPulling && !View->BuildPreview)) return true;
             {
@@ -337,7 +340,7 @@ bool FGHHotbarTest::RunTest(const FString&)
             if (!TestTrue(TEXT("两端绑定隔离，未误操作场景或角色"),!View->bBagOpen &&
                 Bar->At(7) == Expected && Bar->At(9) == EEntry::Bow && Bar->At(8) == EEntry::Deck &&
                 Stock.Bag == Run->Totals && !State->GetBuildRevision() && !State->GetTerrainRevision() &&
-                Pawn->HeldItem() == EGHHeldItem::Pickaxe && Peer->HeldItem() == EGHHeldItem::Pickaxe)) return true;
+                Pawn->HeldItem() == EGHHeldItem::Drill && Peer->HeldItem() == EGHHeldItem::Drill)) return true;
             Run->Bound = Expected;
             Key(EKeys::M);
             break;

@@ -185,7 +185,8 @@ namespace GH::Pack
         for (const auto& Pair : ItemCatalog().Items)
         {
             const auto& Item = Pair.Value;
-            if (!Item.bStarter) continue;
+            // 保留旧镐的固定编号和槽位布局，普通挖掘已合并到钻机，不再发放镐。
+            if (!Item.bStarter || Item.Entry == EEntry::Dig) continue;
             if (int32(Item.Entry) >= Items::FirstVariantId)
                 Bag.Slots[NextVariant++] = FGHBagSlot(Item.Entry, 1, Bag.NextInstance++);
             else if (Item.Slot != INDEX_NONE)

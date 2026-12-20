@@ -9,6 +9,7 @@
 #include "Inventory/GHItemCatalog.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHPlanetMovement.h"
 #include "Planet/GHWildBeast.h"
 #include <gametools/combat/hit_window.hpp>
 
@@ -85,10 +86,15 @@ namespace GH::Melee
 {
     FVector Facing(const AGHPlanetCharacter& Pawn, const FVector& Up)
     {
-        const FVector View = Pawn.GetControlRotation().Vector();
-        if (View.ContainsNaN() || !Up.IsNormalized()) return FVector::ZeroVector;
-        const FVector Aim = FVector::VectorPlaneProject(View, Up).GetSafeNormal();
-        return Aim.IsNearlyZero() ? FVector::VectorPlaneProject(Pawn.GetActorForwardVector(), Up).GetSafeNormal() : Aim;
+        if (!Up.IsNormalized()) return FVector::ZeroVector;
+        // 近战自由出手跟随身体。索敌时移动组件同步的控制朝向才指向锁定目标。
+        const auto* Movement = CastChecked<UGHPlanetMovement>(Pawn.GetCharacterMovement());
+        if (Movement->bAiming)
+        {
+            const FVector Aim = FVector::VectorPlaneProject(Pawn.GetControlRotation().Vector(), Up).GetSafeNormal();
+            if (Aim.IsNormalized()) return Aim;
+        }
+        return FVector::VectorPlaneProject(Pawn.GetActorForwardVector(), Up).GetSafeNormal();
     }
 
     AGHBeast* SelectTarget(const AGHPlanetCharacter& Pawn, AGHTrainingBeast* Training)
@@ -152,8 +158,7 @@ namespace GH::Melee
         const FVector Center = Pawn.GetActorLocation();
         const FVector Up = (Center - Planet::HomeCenter).GetSafeNormal();
         if (!Up.IsNormalized()) return {};
-        const FQuat Transport = FQuat::FindBetweenNormals(Frame.StrikeUp, Up);
-        const FVector Forward = FVector::VectorPlaneProject(Transport.RotateVector(Frame.StrikeDirection), Up).GetSafeNormal();
+        const FVector Forward = Frame.StrikeForward(Up);
         const double Radius = Beast.IsA<AGHWildBeast>() ? Shape.WildRadiusCm : Shape.TrainingRadiusCm;
         auto Result = Probe(Shape, Center, Up, Forward, Beast.GetActorLocation(), Radius);
         if (Result.Reason != EGHMissReason::None) return Result;
@@ -186,7 +191,8 @@ bool UGHActions::TryStartMelee(AGHBeast* Beast, EGHMotion Move)
         Active.Life = LifeId;
         Active.Encounter = Beast->Encounter();
         Active.Target = Beast;
-        Active.Power = bHeavy ? Rules.Power(Frame.StartedMs - Authoritative.PressedMs) : Rules.TapPower(Frame.Combo);
+        const int64 Held = bExecutingQueued ? QueuedHeldMs : Frame.StartedMs - Authoritative.PressedMs;
+        Active.Power = bHeavy ? Rules.Power(Held) : Rules.TapPower(Frame.Combo);
         Active.Shape = Rules.Melee.Shape;
         Active.Control = Rules.Melee.Control(Frame.Tier, Frame.Combo);
     }

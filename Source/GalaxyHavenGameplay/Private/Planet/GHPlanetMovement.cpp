@@ -378,12 +378,20 @@ FRotator UGHPlanetMovement::ComputeOrientToMovementRotation(const FRotator& Curr
 {
     if (Step.Action != EGHTraversal::None) return Step.Direction.Rotation();
     const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
-    // 不按右键拉弓时也要转身，否则倒退会让上身独自承担接近半圈的偏转。
     if (Pawn)
     {
-        const auto Motion = Pawn->Actions().Current();
-        if (Motion == EGHMotion::Charge || (Motion == EGHMotion::Guard && Pawn->HeldItem() == EGHHeldItem::Sword) ||
-            ((bAiming || Pawn->Hands().DrawingBow() || Pawn->HeldItem()==EGHHeldItem::Firearm) && !Pawn->Mount().IsMounted()))
+        const auto Item = Pawn->HeldItem();
+        if (GH::Planet::CanMelee(Item))
+        {
+            const auto Action = Pawn->Actions().View();
+            const auto Motion = Action.Frame.Motion;
+            // 起手和蓄力沿用正常移动转向，每段出手到接触结束保持该段的方向。
+            if ((Motion == EGHMotion::Strike || Motion == EGHMotion::Heavy) &&
+                Action.AgeMs <= Action.Frame.EndMs && !Action.Frame.StrikeDirection.IsNearlyZero())
+                return Action.Frame.StrikeForward(-GetGravityDirection()).Rotation();
+            if (Motion == EGHMotion::Guard && Item == EGHHeldItem::Sword) return Pawn->GetControlRotation();
+        }
+        if ((bAiming || Pawn->Hands().DrawingBow() || Item == EGHHeldItem::Firearm) && !Pawn->Mount().IsMounted())
             return Pawn->GetControlRotation();
     }
     return Super::ComputeOrientToMovementRotation(Current,Delta,DeltaRot);

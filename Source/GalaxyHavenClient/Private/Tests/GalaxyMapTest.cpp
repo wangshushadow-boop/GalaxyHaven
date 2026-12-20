@@ -379,12 +379,12 @@ bool FGHTraversalTest::RunTest(const FString&)
             View->FollowCharacter(.016);
             Wall->DestroyComponent();
             if (View->ArmFraction >= .55) return Fail(TEXT("墙面未挡住镜头"));
-            for (const auto Item : {EGHHeldItem::Empty, EGHHeldItem::Pickaxe})
+            for (const auto Item : {EGHHeldItem::Empty, EGHHeldItem::Drill})
             {
                 Local->Equip(Item);
-                if (Local->HeldItem() != Item) return Fail(TEXT("未能切换空手或镐"));
+                if (Local->HeldItem() != Item) return Fail(TEXT("未能切换空手或钻机"));
                 View->OnMouseButtonDown(Geo,FPointerEvent(0,Point,Point,{Right},Right,0,FModifierKeysState()));
-                if (View->bAiming) return Fail(TEXT("空手或持镐时右键误入瞄准"));
+                if (View->bAiming) return Fail(TEXT("空手或持钻机时右键误入瞄准"));
                 View->OnMouseButtonUp(Geo,FPointerEvent(0,Point,Point,{},Right,0,FModifierKeysState()));
             }
             Local->Equip(EGHHeldItem::BlockGun);
@@ -689,17 +689,25 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
             return false;
         }
         const ETool Tools[] = {ETool::Tunnel, ETool::Dig, ETool::Fill};
-        const FName Buttons[] = {TEXT("PackTunnel"), TEXT("PackDig"), TEXT("PackFill")};
         const auto View = PlanetView();
-        const auto Active = TerrainTool(Local->HeldItem());
-        if (!Active || *Active != Tools[Run->Step])
+        const ETool ExpectedTool = Tools[Run->Step];
+        const auto Active = TerrainTool(Local->HeldItem(),View->DrillMode);
+        if (!Active || *Active != ExpectedTool)
         {
-            if (!View->bBagOpen)
+            if (Local->HeldItem() == EGHHeldItem::Drill && ExpectedTool != ETool::Fill)
+            {
+                SendWalkKey(EKeys::R,true);
+                SendWalkKey(EKeys::R,false);
+                if (!TestTrue(TEXT("切换钻机模式不换装"),View->DrillMode == ExpectedTool &&
+                    Local->HeldItem() == EGHHeldItem::Drill)) return true;
+            }
+            else if (!View->bBagOpen)
             {
                 SendWalkKey(EKeys::Tab,true);
                 SendWalkKey(EKeys::Tab,false);
             }
-            else if (!TestTrue(TEXT("从背包装备地形工具"),ClickButton(Buttons[Run->Step]))) return true;
+            else if (!TestTrue(TEXT("从背包装备地形工具"),
+                ClickButton(ExpectedTool == ETool::Fill ? TEXT("PackFill") : TEXT("PackTunnel")))) return true;
             Run->Next = Now + .12;
             return false;
         }
@@ -848,8 +856,8 @@ bool FGHArrivalTest::RunTest(const FString&)
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.f));
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]
     {
-        SendWalkKey(EKeys::P,true);
-        SendWalkKey(EKeys::P,false);
+        SendWalkKey(EKeys::Escape,true);
+        SendWalkKey(EKeys::Escape,false);
         auto View = PlanetView();
         TestTrue(TEXT("Home 回到地表，Esc 释放鼠标"), View && FMath::Abs(View->CurrentDistance - 400) < 2 &&
             !View->IsMouseLook() && !View->HasMouseCapture());
@@ -2225,9 +2233,9 @@ bool FGHBuildingInputTest::RunTest(const FString&)
             }
             if (Run->CatalogStep == 1)
             {
-                Key(EKeys::One);
+                Key(EKeys::Seven);
                 if (!TestTrue(TEXT("Tab 打开全部物品，数字键不会换掉已有构件"), View->bBagOpen &&
-                    View->Part == EPart::StairDeck && FindWidget(View.ToSharedRef(), TEXT("PackDig")) &&
+                    View->Part == EPart::StairDeck && FindWidget(View.ToSharedRef(), TEXT("PackTunnel")) &&
                     !FindWidget(View.ToSharedRef(), TEXT("StairDeck")))) return true;
                 if (!TestTrue(TEXT("单击地基后恢复中心准星"), ClickButton(TEXT("Foundation")) &&
                     View->IsMouseLook() && View->Part == EPart::Foundation)) return true;
@@ -2496,8 +2504,8 @@ bool FGHBuildingInputTest::RunTest(const FString&)
         {
             TestTrue(TEXT("右键转镜后保留构件工具"), !View->IsMouseLook() &&
                 View->bBuilding && Pawn->HeldItem() == EGHHeldItem::Empty && !FindWidget(View.ToSharedRef(),"Dig"));
-            Key(EKeys::One);
-            TestTrue(TEXT("主动换镐后隐藏预览，其他构件未提交"), !View->bBuilding && !View->BuildPreview &&
+            Key(EKeys::Seven);
+            TestTrue(TEXT("主动换钻机后隐藏预览，其他构件未提交"), !View->bBuilding && !View->BuildPreview &&
                 Parts.Num() == Run->InitialCount + 1 && State->GetBuildRevision() == Run->InitialRevision + 2);
             Key(EKeys::P);
             Key(EKeys::Three);
@@ -2835,8 +2843,8 @@ bool FGHFieldPackTest::RunTest(const FString&)
         {
             if (View->bBagOpen)
             {
-                if (!TestTrue(TEXT("从装备栏拿出挖掘镐"),ClickButton("PackDig") &&
-                    Pawn->HeldItem() == EGHHeldItem::Pickaxe)) return true;
+                if (!TestTrue(TEXT("从装备栏拿出钻机"),ClickButton("PackTunnel") &&
+                    Pawn->HeldItem() == EGHHeldItem::Drill)) return true;
                 Run->Next = Now + .2;
                 return false;
             }
@@ -3154,7 +3162,7 @@ bool FGHPackActionsTest::RunTest(const FString&)
             if (!TestTrue(TEXT("切到装备页"),ClickButton("BagTab3"))) return true;
             break;
         case 17:
-            if (!TestTrue(TEXT("装备页只显示穿戴件与武器"),!FindWidget(View.ToSharedRef(),"PackDig") &&
+            if (!TestTrue(TEXT("装备页只显示穿戴件与武器"),!FindWidget(View.ToSharedRef(),"PackTunnel") &&
                 !Center("PackBow").IsZero() && !Center("PackSword").IsZero())) return true;
             if (!TestTrue(TEXT("持弓时直接换剑"),Gesture("PackSword",FVector2D::ZeroVector) &&
                 Pawn->HeldItem()==EGHHeldItem::Sword)) return true;
@@ -3177,8 +3185,8 @@ bool FGHPackActionsTest::RunTest(const FString&)
             Key(EKeys::Tab);
             break;
         case 22:
-            TestTrue(TEXT("右键使用挖掘镐"),Gesture("PackDig",FVector2D::ZeroVector,false,false,true));
-            TestTrue(TEXT("持镐并关闭背包"),Pawn->HeldItem()==EGHHeldItem::Pickaxe);
+            TestTrue(TEXT("右键使用钻机"),Gesture("PackTunnel",FVector2D::ZeroVector,false,false,true));
+            TestTrue(TEXT("持钻机并关闭背包"),Pawn->HeldItem()==EGHHeldItem::Drill);
             return true;
         }
         Run->Next = Now+.24;
@@ -3271,17 +3279,17 @@ bool FGHBrushTargetTest::RunTest(const FString&)
         else if (Run->Step == 3)
         {
             if (!Pawn->WasBrushRejected()) return false;
-            if (!TestTrue(TEXT("专服拒绝空手冒用镐头，地形未变"), !State->GetTerrainRevision())) return true;
+            if (!TestTrue(TEXT("专服拒绝空手冒用钻机，地形未变"), !State->GetTerrainRevision())) return true;
             Key(EKeys::Tab);
         }
         else if (Run->Step == 4)
         {
-            if (!TestTrue(TEXT("从背包拿镐"),ClickButton("PackDig") && HasModel() &&
+            if (!TestTrue(TEXT("从背包拿钻机"),ClickButton("PackTunnel") && HasModel() &&
                 Pawn->GetBrushFeedback().IsEmpty())) return true;
         }
         else if (Run->Step == 5)
         {
-            if (!TestTrue(TEXT("镐默认半径 1.5 米"),Hover(Run->Point) && Radius() == 150)) return true;
+            if (!TestTrue(TEXT("钻机默认半径 1.5 米"),Hover(Run->Point) && Radius() == 150)) return true;
             const double Zoom = View->CameraDistance;
             for (int I=0; I<5; ++I) Wheel(1,true);
             if (!TestTrue(TEXT("Shift 滚轮上限 3 米，镜头不动"),Radius() == 300 && Zoom == View->CameraDistance)) return true;
@@ -3331,7 +3339,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
             if (FScreenshotRequest::IsScreenshotRequested()) return false;
             Run->Frames = 0;
             Run->Locked = View->BrushHit->ImpactPoint;
-            Key(EKeys::P);
+            Key(EKeys::Escape);
         }
         else if (Run->Step == 7)
         {
@@ -3341,8 +3349,9 @@ bool FGHBrushTargetTest::RunTest(const FString&)
             View->Tick(Geo,Now,0.f);
             if (!TestTrue(TEXT("解锁后静止悬停不覆盖准星"),!View->IsMouseLook() &&
                 View->AimPoint().Equals(Geo.LocalToAbsolute(Geo.GetLocalSize()*.5f),1.))) return true;
-            if (!TestTrue(TEXT("解锁后不移动鼠标仍保持原命中点"),View->bCanBrush && View->BrushHit &&
-                Run->Locked.Equals(View->BrushHit->ImpactPoint,1.) && Radius() == 150)) return true;
+            if (!TestTrue(TEXT("Esc 归还光标并恢复普通机位，钻机预览随新射线更新"),
+                !View->HasMouseCapture() && View->GetCursor() == EMouseCursor::Default && View->bCanBrush &&
+                View->BrushHit && !Run->Locked.Equals(View->BrushHit->ImpactPoint,1.) && Radius() == 150)) return true;
             Wheel(-6,false);
             if (!TestTrue(TEXT("普通滚轮拉远镜头，不改半径"),View->CameraDistance > 900 && Radius() == 150)) return true;
             Run->Next = Now + .65;
@@ -3463,7 +3472,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
         }
         else
         {
-            TestTrue(TEXT("X 收起装备，只有装备镐时挖过一次"),
+            TestTrue(TEXT("X 收起装备，只有装备钻机时挖过一次"),
                 Pawn->HeldItem() == EGHHeldItem::Empty && !HasModel() && State->GetTerrainRevision() == 1);
             return true;
         }
@@ -3653,8 +3662,8 @@ bool FGHToolPoseTest::RunTest(const FString&)
             const FVector Focus = Pawn->GetActorLocation() + Up*17 + Run->Facing*18;
             const FVector Offset = Pawn->GetActorRightVector()*322 + Run->Facing*122 + Up*24;
             Camera->SetActorLocationAndRotation(Focus+Offset,FRotationMatrix::MakeFromXZ(-Offset,Up).ToQuat());
-            Run->Item = 1;
-            Pawn->Equip(EGHHeldItem::Pickaxe);
+            Run->Item = int32(EGHHeldItem::Shovel);
+            Pawn->Equip(EGHHeldItem::Shovel);
             Run->Next = Now + .35;
             return false;
         }

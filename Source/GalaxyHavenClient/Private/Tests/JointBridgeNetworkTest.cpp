@@ -122,9 +122,9 @@ bool FGHJointBridgeNetworkTest::RunTest(const FString&)
                 Run->Released = Rev;
                 UE_LOG(LogTemp, Display, TEXT("NetworkJointBridge released player=%d revision=%d group=%d members=%d static=%d"),
                     Player, Rev, Id, Count, Fixed);
-                if (!bTurn) Local->Equip(EGHHeldItem::Pickaxe);
+                if (!bTurn) Local->Equip(EGHHeldItem::Sword);
             }
-            if (!bTurn || Other->HeldItem() != EGHHeldItem::Pickaxe) return false;
+            if (!bTurn || Other->HeldItem() != EGHHeldItem::Sword) return false;
             for (const auto& Member : Group->GetMembers())
             {
                 const auto Pose = Member.Relative * Group->GetActorTransform();

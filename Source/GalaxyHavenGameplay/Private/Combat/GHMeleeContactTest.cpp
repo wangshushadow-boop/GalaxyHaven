@@ -126,6 +126,14 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     Second->SetControlRotation(FRotator(0., 180., 0.));
     auto& Moves = Left->Actions();
     auto& Peer = Right->Actions();
+    First->SetControlRotation(FRotator(0.,180.,0.));
+    TestTrue(TEXT("自由视角反向观察，空手仍往身体正前方出拳"),
+        GH::Melee::Facing(*Left,FVector::UpVector).Equals(FVector::ForwardVector));
+    Left->SetAiming(true);
+    TestTrue(TEXT("索敌后跟随同步的目标朝向"),
+        GH::Melee::Facing(*Left,FVector::UpVector).Equals(-FVector::ForwardVector));
+    Left->SetAiming(false);
+    First->SetControlRotation(FRotator::ZeroRotator);
     // 空挥不能在松键时偷换目标，即使一只存活的兽就在面前，也不安排伤害检测。
     TestTrue(TEXT("空挥不能补选身前野怪"), Moves.Press(30, nullptr) &&
         !Moves.Release(30, Beast->Encounter(), Beast) && Moves.HeldMs() < 0);
@@ -200,9 +208,12 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     Bag->RegisterComponent();
     const int32 InventoryRevision = Bag->GetSnapshot().Revision;
     Moves.Clear();
+    First->SetControlRotation(FRotator(0.,180.,0.));
     if (!TestTrue(TEXT("真实背包已装剑"), Left->Hands().SetHeld(EGHHeldItem::Sword) &&
         Moves.Press(9, Training) && Moves.Release(9, Training->Encounter(), Training) &&
-        Moves.AuthorityFrame().bSword && Left->Hands().SetHeld(EGHHeldItem::Empty))) return false;
+        Moves.AuthorityFrame().bSword && Moves.AuthorityFrame().StrikeDirection.Equals(Left->GetActorForwardVector()) &&
+        Left->Hands().SetHeld(EGHHeldItem::Empty))) return false;
+    First->SetControlRotation(FRotator::ZeroRotator);
     Moves.AdvanceMelee(Time + 200);
     TestTrue(TEXT("武器变化废弃原攻击且不改变背包"), Training->Health() == 120 &&
         !Moves.Active.Instance && Moves.ImpactSequence == 8 && Bag->GetSnapshot().Revision == InventoryRevision);

@@ -109,7 +109,6 @@ FReply SGHPlanetView::UseHotbar(int32 Slot)
     else if (ActiveEntry() == Entry ||
              !Walker->Actions().Allows(EGHMotion::Tool)) return FReply::Handled();
 
-    if (bBowHeld) CancelBowInput();
     if (!IsHandItem(Entry) && !PartFor(Entry)) bBuilding = true;
     return UseEntry(Entry);
 }
@@ -118,6 +117,7 @@ FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry)
 {
     using GH::Pack::EEntry;
     const bool bLook = bBagOpen ? bResumeLook : IsMouseLook();
+    if (bBowHeld || QueuedBow) CancelBowInput();
     if (const auto Kind = GH::Pack::PartFor(Entry))
     {
         // 点选与快捷键共用构件入口。选件只切换预览，放置仍由左键确认。

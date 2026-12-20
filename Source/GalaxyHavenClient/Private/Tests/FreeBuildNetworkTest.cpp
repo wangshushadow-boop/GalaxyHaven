@@ -354,7 +354,7 @@ namespace GH::Building::FreeBuildTest
             {
                 if (Rev != 1 || Local->PreviewBuild(From, Down, EPart::Post, 2, Plan, Saved, false, 0, 6) != EPlacement::Ready ||
                     Plan.Slot != 2 || Plan.Rotation != 6) return Fail(TEXT("无法在同一角原地转柱"));
-                Local->Equip(EGHHeldItem::Pickaxe);
+                Local->Equip(EGHHeldItem::Sword);
             }
             if (Peer->HeldItem() == EGHHeldItem::Empty) return false;
             bRace = true;
@@ -388,11 +388,11 @@ namespace GH::Building::FreeBuildTest
             }
             if (!bFirst)
             {
-                if (Local->HeldItem() == EGHHeldItem::Pickaxe)
+                if (Local->HeldItem() == EGHHeldItem::Sword)
                     Local->Equip(bWon ? EGHHeldItem::Shovel : EGHHeldItem::Drill);
                 return false;
             }
-            if (Peer->HeldItem() == EGHHeldItem::Pickaxe) return false;
+            if (Peer->HeldItem() == EGHHeldItem::Sword) return false;
             if (Peer->HeldItem() != (bWon ? EGHHeldItem::Drill : EGHHeldItem::Shovel))
                 return Fail(TEXT("两端没有一胜一败"));
             return Send(Request, 3);
@@ -442,7 +442,7 @@ namespace GH::Building::FreeBuildTest
         // 从第一段靠近操作者的一侧下挖，球刷边界止于第二段起点之前。
         constexpr uint8 Size = 4;
         if (Player.TraceBrush(FTerrainBrush(ETool::Dig, Size), Eye, Aim, Hit) != EBrushResult::Ready) return false;
-        Player.Equip(EGHHeldItem::Pickaxe);
+        Player.Equip(EGHHeldItem::Drill);
         Player.ServerEditTerrain(uint8(ETool::Dig), Eye, Aim, Hit.ImpactPoint, Bag->GetSnapshot().Revision, Size);
         return true;
     }
@@ -463,10 +463,10 @@ namespace GH::Building::FreeBuildTest
         {
             if (!bFirst)
             {
-                if (Peer->HeldItem() == EGHHeldItem::Pickaxe)
+                if (Peer->HeldItem() == EGHHeldItem::Sword)
                 {
                     if (Approach(*Local, Floor, -60, 116) && Standing(*Local, Parts[0]) &&
-                        Local->HeldItem() != EGHHeldItem::Pickaxe) Local->Equip(EGHHeldItem::Pickaxe);
+                        Local->HeldItem() != EGHHeldItem::Sword) Local->Equip(EGHHeldItem::Sword);
                 }
                 else if (Peer->HeldItem() == EGHHeldItem::Shovel && Approach(*Local, Floor, -330, 110) &&
                     Local->HeldItem() != EGHHeldItem::Shovel) Local->Equip(EGHHeldItem::Shovel);
@@ -476,12 +476,12 @@ namespace GH::Building::FreeBuildTest
             {
                 if (Decor(-60,70,1) != EPlacement::Ready) return Fail(TEXT("摆件预览失败"));
                 Saved = Request;
-                Local->Equip(EGHHeldItem::Pickaxe);
+                Local->Equip(EGHHeldItem::Sword);
                 Step = 1;
             }
             if (Step == 1)
             {
-                if (Peer->HeldItem() != EGHHeldItem::Pickaxe || !Standing(*Peer, Parts[0])) return false;
+                if (Peer->HeldItem() != EGHHeldItem::Sword || !Standing(*Peer, Parts[0])) return false;
                 Step = 2;
                 return Send(Saved, 0, EPlacement::Occupied);
             }
@@ -575,8 +575,8 @@ namespace GH::Building::FreeBuildTest
         }
         if (!bFirst && Walk == 0)
         {
-            if (Peer->HeldItem() == EGHHeldItem::Pickaxe && Standing(*Peer, Deck) &&
-                Local->HeldItem() != EGHHeldItem::Pickaxe) Local->Equip(EGHHeldItem::Pickaxe);
+            if (Peer->HeldItem() == EGHHeldItem::Sword && Standing(*Peer, Deck) &&
+                Local->HeldItem() != EGHHeldItem::Sword) Local->Equip(EGHHeldItem::Sword);
             if (Peer->HeldItem() != EGHHeldItem::Shovel) return false;
         }
         if (Walk == 10) return false;
@@ -590,7 +590,7 @@ namespace GH::Building::FreeBuildTest
         if (Walk == 4)
         {
             if (!Standing(*Local, Deck)) return false;
-            const auto Ready = bFirst ? EGHHeldItem::Pickaxe : EGHHeldItem::Drill;
+            const auto Ready = bFirst ? EGHHeldItem::Sword : EGHHeldItem::Drill;
             if (Local->HeldItem() != Ready) Local->Equip(Ready);
             if (Peer->HeldItem() != Ready) return false;
         }
@@ -708,13 +708,13 @@ namespace GH::Building::FreeBuildTest
                         UE_LOG(LogTemp, Display, TEXT("NetworkPlacementReplay ready revision=9 damage=50,0"));
                         Step = 1;
                     }
-                    if (!Peer || Peer->HeldItem() != EGHHeldItem::Pickaxe) return false;
+                    if (!Peer || Peer->HeldItem() != EGHHeldItem::Sword) return false;
                 }
                 else if (!Step)
                 {
                     if (Initial != 9 || State->GetBuildRecoveryCount()) return Fail(TEXT("晚加入未取得完整快照"));
                     Original = Parts[5].Body;
-                    Local->Equip(EGHHeldItem::Pickaxe);
+                    Local->Equip(EGHHeldItem::Sword);
                     Step = 1;
                 }
             }

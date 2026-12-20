@@ -347,7 +347,15 @@ void UGHEquipmentComponent::ServerEndBow_Implementation(int32 Request, bool bSho
     GetWorld()->GetTimerManager().ClearTimer(DrawWatch);
     if (!bShoot) return CancelBow();
     if (const auto Block = DrawBlock(Direction); Block != EGHBowBlock::None) return CancelBow(Block);
-    if (BowCooldown() > 0.) return CancelBow(EGHBowBlock::Cooldown);
+    // 专服允许提前一个采样周期收到开弓。两条可靠消息同帧到达时，
+    // 等待剩余冷却后再复核这次松弦，仍由 Shoot 限制射速并扣箭。
+    if (const double Wait = BowCooldown(); Wait > 0.)
+    {
+        const auto Fire = FTimerDelegate::CreateUObject(this,&UGHEquipmentComponent::ServerEndBow_Implementation,
+            Request,true,Direction);
+        GetWorld()->GetTimerManager().SetTimer(DrawWatch,Fire,float(Wait),false);
+        return;
+    }
     if (!Shoot(Direction.GetSafeNormal())) return CancelBow(EGHBowBlock::Busy);
     Bow.Request = 0;
     GetOwner()->ForceNetUpdate();

@@ -83,6 +83,13 @@ bool FGHSettingsTest::RunTest(const FString&)
                         GH::Debug::Def(D.Source).Local() && Settings->Get(D.Id)==GH::Debug::Read(World,D.Source));
                 TestFalse(TEXT("拒绝越界值"),Settings->Set(D.Id,D.Max+D.Step));
             }
+            if (View->IsMouseLook())
+            {
+                Tap(EKeys::Escape);
+                TestTrue(TEXT("首次 Esc 退出环视，不打开菜单"),!View->IsMouseLook() &&
+                    !View->HasMouseCapture() && !View->Menu->Active());
+                Run->bLook = false;
+            }
             SendWalkKey(EKeys::W,true);
             Tap(EKeys::Escape);
             SendWalkKey(EKeys::W,false);
@@ -219,6 +226,7 @@ bool FGHSettingsTest::RunTest(const FString&)
             Request.TargetId=10;
             TestFalse(TEXT("换目标后重新确认"),View->ConfirmRemoval(Request));
             TestTrue(TEXT("第二次同目标允许提交"),View->ConfirmRemoval(Request));
+            if (View->IsMouseLook()) Tap(EKeys::Escape);
             Tap(EKeys::Escape);
             break;
         }

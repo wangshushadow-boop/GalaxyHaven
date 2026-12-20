@@ -24,6 +24,7 @@ namespace GH::Animation
         {
             EGHMotion Motion = EGHMotion::Idle;
             FName Clip;
+            uint8 Step = 0;
             float Phase = 0, Weight = 0, Out = 1, Reach = 0, Coil = 0, Guard = 0, Reaction = 0;
             bool bLeft = false, bThird = false;
         };
@@ -38,8 +39,9 @@ namespace GH::Animation
         uint8 Combo = 0;
         int64 Start = 0;
         float BlendMs = 0, Peak = 0, GuardMs = 0, CorrectionMs = 0;
-        float Age = 0, PreviousTime = 0, Offset = 0, CorrectLeft = 0;
-        bool bFromLast = false, bNewAction = false;
+        float Age = 0, PreviousTime = 0, Offset = 0, CorrectLeft = 0, CorrectDuration = 0;
+        float WindFraction = 0, BlendStart = 0;
+        bool bFromLast = false, bNewAction = false, bNewBlend = false, bPreparing = false;
 
         enum class EJoint : uint8 { Other, Spine, Neck, UpperL, UpperR, LowerL, LowerR };
         struct FBone
@@ -50,8 +52,9 @@ namespace GH::Animation
         };
         TWeakObjectPtr<USkeletalMesh> Skeleton;
         uint16 BonesSerial = 0;
-        TArray<FBone,TInlineAllocator<192>> Upper;
-        void Cache(USkeletalMesh& Asset, const FBoneContainer& Required);
+        bool bFullBody = false;
+        TArray<FBone,TInlineAllocator<192>> Links;
+        void Cache(USkeletalMesh& Asset, const FBoneContainer& Required, bool bWithLegs);
         static void Rotate(FTransform& Transform, EJoint Joint, const FSample& S);
     };
 }

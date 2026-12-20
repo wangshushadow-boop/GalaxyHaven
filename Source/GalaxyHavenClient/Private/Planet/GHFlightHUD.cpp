@@ -568,9 +568,12 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                     {
                         const FText Name = GH::Pack::Label(HeldEntry());
                         if (!HasTerrainTool()) return Name;
-                        const auto Tool = GH::Planet::TerrainTool(Walker->HeldItem()).GetValue();
+                        const auto Tool = GH::Planet::TerrainTool(Walker->HeldItem(),DrillMode).GetValue();
                         auto Brush = Brushes[uint8(Tool)];
                         if (Walker.IsValid()) Brush.Tune(Walker->GetWorld());
+                        if (Walker->HeldItem() == EGHHeldItem::Drill)
+                            return FText::FromString(FString::Printf(TEXT("钻机 · %s   半径 %.1f m"),
+                                Tool == GH::Planet::ETool::Dig ? TEXT("普通挖掘") : TEXT("隧道钻进"), Brush.RadiusM()));
                         return FText::FromString(FString::Printf(TEXT("%s   半径 %.1f m"),*Name.ToString(),Brush.RadiusM()));
                     })]
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
@@ -610,9 +613,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                             }
                             switch (HeldEntry())
                             {
-                            case EEntry::Dig: return INVTEXT("左键 挖掘    X 收起");
                             case EEntry::Fill: return INVTEXT("左键 填充    X 收起");
-                            case EEntry::Tunnel: return INVTEXT("左键 开凿    X 收起");
+                            case EEntry::Tunnel: return INVTEXT("左键 施工    R 切换模式    X 收起");
                             case EEntry::Bow:
                             {
                                 const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
@@ -621,6 +623,9 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                                 const auto& Seat = Walker->Mount();
                                 const int32 Count = Bag->ArrowCount();
                                 const FText Notice = Hands.BowNotice();
+                                if (QueuedBow && Count)
+                                    return FText::FromString(FString::Printf(TEXT("箭 %d    %.1f 秒后%s"),Count,
+                                        Hands.BowCooldown(),bBowHeld ? TEXT("拉弓") : TEXT("发射")));
                                 if (Hands.DrawingBow())
                                     return FText::FromString(FString::Printf(TEXT("箭 %d    蓄力 %d%%    剩 %.1f 秒    %s"),
                                         Count,FMath::RoundToInt(Hands.BowCharge()*100),Hands.BowRemaining(),
@@ -825,7 +830,7 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
     }
     const bool bRanged = HasAimWeapon();
     const bool bWorkPointer = HasTerrainTool() || ((bBuilding || BlueprintActive()) && CurrentDistance <= 850);
-    if (!BrushHit && ((IsMouseLook() && (bRanged || bWorkPointer)) || HasFreeAimPoint()))
+    if (!BrushHit && IsMouseLook() && (bRanged || bWorkPointer))
     {
         const FVector2f Aim(LocalPointer(AimPoint()));
         // 目标高亮是准星预览，白色斜角来自服务端确认的远程命中。

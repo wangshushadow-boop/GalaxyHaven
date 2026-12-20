@@ -236,7 +236,7 @@ namespace GH::Building::SiegeTest
         if (Step == 1)
         {
             if (Bag->Bag != BeforeReplacement) return Fail(TEXT("拒绝时扣料"));
-            Local->Equip(EGHHeldItem::Pickaxe);
+            Local->Equip(EGHHeldItem::Sword);
             Step = 2;
         }
         if (Step == 2)
@@ -271,7 +271,7 @@ namespace GH::Building::SiegeTest
                 Local->Equip(bWon ? EGHHeldItem::Shovel : EGHHeldItem::Drill);
                 Step = 5;
             }
-            if (!bA || Peer->HeldItem() == EGHHeldItem::Pickaxe) return false;
+            if (!bA || Peer->HeldItem() == EGHHeldItem::Sword) return false;
             if (Peer->HeldItem() != (bWon ? EGHHeldItem::Drill : EGHHeldItem::Shovel))
                 return Fail(TEXT("没有恰好一人获胜"));
             if (Local->PreviewBuild(From, Down, EPart::Wall, 1, Preview, Request) != EPlacement::Ready ||
@@ -314,9 +314,9 @@ namespace GH::Building::SiegeTest
             {
                 UE_LOG(LogTemp, Display, TEXT("NetworkWallVariant damage=%d mass=%.1f rev=7"), Hit->Damage, Target.MassKg());
                 Step = 6;
-                if (!bA) Local->Equip(EGHHeldItem::Pickaxe);
+                if (!bA) Local->Equip(EGHHeldItem::Sword);
             }
-            if (Peer->HeldItem() != EGHHeldItem::Pickaxe) return false;
+            if (Peer->HeldItem() != EGHHeldItem::Sword) return false;
         }
         if (Rev < 8)
         {
@@ -420,7 +420,7 @@ namespace GH::Building::SiegeTest
                 if (!Saved.TargetId)
                 {
                     if (!Plan(Block::ETool::Repair,Saved)) return Fail(TEXT("乙未能瞄准待抢修石格"));
-                    Local->Equip(EGHHeldItem::Pickaxe);
+                    Local->Equip(EGHHeldItem::Sword);
                 }
                 return false;
             }
@@ -432,7 +432,7 @@ namespace GH::Building::SiegeTest
                 Next = FPlatformTime::Seconds() + 1.;
                 return Send(Request, 6, 2);
             }
-            if (Peer->HeldItem() != EGHHeldItem::Pickaxe) return false;
+            if (Peer->HeldItem() != EGHHeldItem::Sword) return false;
             if (!Plan(Block::ETool::Repair,Saved) || !Plan(Block::ETool::Shell,Shell) || Preview.Cells.Num() != 74)
                 return Fail(TEXT("旧伤修复或跨块炮击范围预览错误"));
             // 同帧在同一可靠通道提交三笔，最后一次抢修必须看到过期版本。
@@ -469,7 +469,7 @@ namespace GH::Building::SiegeTest
                 const FVector Down = -Floor.GetUnitAxis(EAxis::Z);
                 if (Local->PreviewBlock(Eye,Down,Down,Block::ETool::Place,Block::Stone,Preview,Saved) != EPlacement::Ready ||
                     Saved.StartCell != Block::Index({0,0,0})) return Fail(TEXT("未取得缺口内的补洞预览"));
-                Local->Equip(EGHHeldItem::Pickaxe);
+                Local->Equip(EGHHeldItem::Sword);
                 Step = 5;
             }
         }
@@ -499,7 +499,7 @@ namespace GH::Building::SiegeTest
             Step = 7;
         }
         if (bA && (Other.X < 90 || Other.Y > -80)) return false;
-        if (!bA && Step == 1 && Peer->HeldItem() != EGHHeldItem::Pickaxe) return false;
+        if (!bA && Step == 1 && Peer->HeldItem() != EGHHeldItem::Sword) return false;
         if (!bA && Step == 2 && Peer->HeldItem() != EGHHeldItem::Drill) return false;
 
         if (Walk < 3)

@@ -240,13 +240,14 @@ private:
 
 namespace GH::Planet
 {
-    inline TOptional<ETool> TerrainTool(EGHHeldItem Item)
+    inline TOptional<ETool> TerrainTool(EGHHeldItem Item, ETool DrillMode = ETool::Dig)
     {
         switch (Item)
         {
-        case EGHHeldItem::Pickaxe: return ETool::Dig;
         case EGHHeldItem::Shovel: return ETool::Fill;
-        case EGHHeldItem::Drill: return ETool::Tunnel;
+        case EGHHeldItem::Drill:
+            if (DrillMode == ETool::Dig || DrillMode == ETool::Tunnel) return DrillMode;
+            return {};
         default: return {};
         }
     }

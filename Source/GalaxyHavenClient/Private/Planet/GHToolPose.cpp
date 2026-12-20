@@ -171,6 +171,13 @@ namespace GH::Planet
         {
             FArm Chain = Left ? FArm{UpperL,LowerL,HandL} : FArm{UpperR,LowerR,HandR};
             Chain.Solve(Pose,Pose[Chain.Upper],Goal,Pole);
+            if (Trace.bSwordSequence)
+            {
+                // 起收剑时把原片混回持剑姿势，避免最后一帧从空手步态突然跳回握剑。
+                Chain.UpperRot = FQuat::Slerp(Chain.UpperRot,Pose[Chain.Upper].GetRotation(),Trace.Weight);
+                Chain.LowerRot = FQuat::Slerp(Chain.LowerRot,Pose[Chain.Lower].GetRotation(),Trace.Weight);
+                Rotation = FQuat::Slerp(Rotation,Pose[Chain.Hand].GetRotation(),Trace.Weight);
+            }
             const TArray<FTransform,TInlineAllocator<192>> Base(Pose);
             for (int32 I = Chain.Upper; I < Pose.Num(); ++I)
             {
@@ -185,10 +192,10 @@ namespace GH::Planet
         if (!Bow)
         {
             AimAngles.Reset();
-            // 原片已经给出握剑手的完整轨迹，只有持剑待机、防御和缺片时需要解算手臂。
-            if (!Trace.bSwordSequence)
+            // 原片完全混入后，握剑手只走原片轨迹。
+            if (!Trace.bSwordSequence || Trace.Weight < 1.f)
             {
-                const bool Light = Frame.Motion == EGHMotion::Strike;
+                const bool Light = !Trace.bSwordSequence && Frame.Motion == EGHMotion::Strike;
                 const double Raise = Light ? Ease(0,.14f)*(1.-Ease(.14f,.42f)) : 0.;
                 const double Cut = Light ? Ease(.12f,.45f)*(1.-Ease(.5f,1.f)) : 0.;
                 const double Across = Frame.Combo == 2 ? -1. : 1.;
@@ -201,8 +208,8 @@ namespace GH::Planet
                 FQuat BladeRotation = FRotationMatrix::MakeFromZY(-Axis,Up).ToQuat();
                 FVector Goal = Center+Front*(22.+17.*Cut)+Side*(25.+Across*(15.*Raise-36.*Cut))+Up*(-28.+51.*Raise+16.*Cut);
                 Goal = FMath::Lerp(Goal,Center+Front*39.+Side*22.-Up*7.,Guard);
-                const bool Heavy = Frame.Motion == EGHMotion::Heavy;
-                const bool Winding = Frame.Motion == EGHMotion::Charge;
+                const bool Heavy = !Trace.bSwordSequence && Frame.Motion == EGHMotion::Heavy;
+                const bool Winding = !Trace.bSwordSequence && Frame.Motion == EGHMotion::Charge;
                 if (!Heavy)
                     SwordLift = Winding ? FMath::SmoothStep(0.,140.,double(Input.Action.HeldMs-Frame.Timing.LightMs)) : 0.;
                 if (Winding || Heavy)
@@ -236,8 +243,11 @@ namespace GH::Planet
                     Goal += Front*(Remaining*4.*Cut*(1.-Cut));
                 }
                 Arm(false,Goal,BladeRotation*Grip.GetRotation().Inverse(),Side-Up*.85);
-                Trace.Clip = TEXT("KnightSword");
-                if (!Strike) Trace.Phase = T;
+                if (!Trace.bSwordSequence)
+                {
+                    Trace.Clip = TEXT("KnightSword");
+                    if (!Strike) Trace.Phase = T;
+                }
             }
             CloseGrip(Bones,Pose,false,HandR,Tips);
             return;

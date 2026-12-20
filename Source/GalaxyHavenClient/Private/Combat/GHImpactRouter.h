@@ -75,7 +75,6 @@ private:
 
         int32 Swing = 0, Press = 0, Instance = 0;
         int64 Sequence = 0;
-        float StopMs = 0;
         double StopUntil = 0, ReactionAt = 0;
         float Duration = 0, Hold = 0;
         FVector2f Reaction = FVector2f::ZeroVector;

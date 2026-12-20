@@ -41,7 +41,7 @@ void SGHPlanetView::UpdateBrushMaterial()
 void SGHPlanetView::SubmitBrush()
 {
     if (!Walker.IsValid() || !BrushHit || !bCanBrush || Walker->GetTraversal() != EGHTraversal::None) return;
-    const auto Mode = GH::Planet::TerrainTool(Walker->HeldItem());
+    const auto Mode = GH::Planet::TerrainTool(Walker->HeldItem(),DrillMode);
     const auto& Target = *BrushHit;
     if (!Mode || *Mode != Target.Brush.Tool) return;
     // 松开时只提交预览那一条射线，服务端若发现原表面已经移动则拒绝。
@@ -151,14 +151,15 @@ void SGHPlanetView::DrawTarget(const FGeometry& Geo, FSlateWindowElementList& Ou
         FSlateDrawElement::MakeLines(Out,Layer,Geo.ToPaintGeometry(),Points,ESlateDrawEffect::None,Ink,true,Width+2.8f);
         FSlateDrawElement::MakeLines(Out,Layer+1,Geo.ToPaintGeometry(),Points,ESlateDrawEffect::None,Tint,true,Width);
     };
-    if (bValid)
+    const bool bDrawReticle = IsMouseLook() || bToolOrbit || bPulling;
+    if (bDrawReticle && bValid)
     {
         const float Gap = 7.f + 5.f * float(FMath::Clamp((ClickUntil - FPlatformTime::Seconds())/.18,0.,1.));
         for (FVector2f Axis : {FVector2f(1,0),FVector2f(-1,0),FVector2f(0,1),FVector2f(0,-1)})
             Stroke(Axis * Gap, Axis * (Gap + 6.f),Color,2.3f);
         Stroke(FVector2f(-2.5,0),FVector2f(2.5,0),FLinearColor::White,5);
     }
-    else
+    else if (bDrawReticle)
     {
         Stroke(FVector2f(-5,5),FVector2f(5,-5),Alert,2.5f);
         Stroke(FVector2f(-5,-5),FVector2f(5,5),Alert,2.5f);

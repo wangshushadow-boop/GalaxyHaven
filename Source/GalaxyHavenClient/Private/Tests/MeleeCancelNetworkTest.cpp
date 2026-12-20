@@ -142,7 +142,7 @@ namespace GH::MeleeCancel
                     return false;
                 case EStep::Swap:
                     if (Frame.PressId!=Request || Moves.HeldMs()<500) return false;
-                    if (!Tap(EKeys::One) || Local->HeldItem()!=EGHHeldItem::Pickaxe ||
+                    if (!Tap(EKeys::Seven) || Local->HeldItem()!=EGHHeldItem::Drill ||
                         Sent.Action!=EGHAction::CancelCharge || Sent.ChargeId!=Request)
                         return Fail(TEXT("切换地形工具未取消按压"));
                     Next = Now+.35;
@@ -151,7 +151,7 @@ namespace GH::MeleeCancel
                 case EStep::Tool:
                     if (Now<Next || !bRestored) return false;
                     // 两次按住中途都改变左键用途，松键不能触发新的用途。
-                    if (Local->HeldItem()!=EGHHeldItem::Pickaxe || !Mouse(EKeys::LeftMouseButton,false) ||
+                    if (Local->HeldItem()!=EGHHeldItem::Drill || !Mouse(EKeys::LeftMouseButton,false) ||
                         !Mouse(EKeys::LeftMouseButton,true) || !Tap(EKeys::X) || Local->HeldItem()!=EGHHeldItem::Empty ||
                         !Mouse(EKeys::LeftMouseButton,false) || Sent.Id!=Reply.Id || Moves.HeldMs()>=0)
                         return Fail(TEXT("持键收起地形工具后松键误触发攻击"));

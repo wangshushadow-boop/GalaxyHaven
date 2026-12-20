@@ -36,6 +36,9 @@ namespace GH::Animation
         At(120);
         TestFalse(TEXT("入队不换招"), Pose.bNewAction);
         TestTrue(TEXT("有限时间内回到真实相位"), FMath::IsNearlyEqual(At(200).Phase,160.f/450.f));
+        Frame.StartedMs += 120;
+        const float Delayed = At(210).Phase;
+        TestTrue(TEXT("较晚回执仍持续播放"), At(220).Phase > Delayed);
         TestEqual(TEXT("有标记时对齐接触点"), Pose.ClipTime(.3f,.3f,.6f),.6f);
         TestEqual(TEXT("无标记时线性采样"), Pose.ClipTime(.3f,.3f,-1.f),.3f);
 
@@ -44,14 +47,28 @@ namespace GH::Animation
         Frame.PressedMs = 1000;
         const auto Raise = At(1199,true);
         const auto Charge = At(1200,false);
-        TestTrue(TEXT("轻点转蓄力不重抬手"), Raise.Coil > 0 && Charge.Coil >= Raise.Coil && !Pose.bNewAction);
+        TestTrue(TEXT("先预备轻拳，达到长按阈值才混入重拳"), Raise.Clip == TEXT("Strike1") &&
+            Charge.Clip == TEXT("Heavy") && Charge.Weight < 1.f && Pose.bFromLast && !Pose.bNewAction);
         TestFalse(TEXT("蓄力到期不继续抬手"), At(4500).Coil > 0);
+        Frame.PressId = 10;
+        Frame.PressedMs = 5000;
+        At(5100,true);
+        const float Ready = Pose.WindFraction;
+        Frame = {};
+        Frame.OriginPress = 10;
+        Frame.Motion = EGHMotion::Strike;
+        Frame.Combo = 1;
+        Frame.StartedMs = 5100;
+        Frame.DurationMs = 450;
+        At(5110,true);
+        TestTrue(TEXT("短按松开从已抬起的手继续出拳"), Ready > 0.f && Pose.WindFraction == Ready);
         Frame = {};
         Frame.Motion = EGHMotion::Strike;
         Frame.Combo = 3;
         Frame.DurationMs = 450;
         const auto Third = At(100);
-        TestTrue(TEXT("第三段缺片保留右拳和大转体"), Third.bThird && !Third.bLeft && Third.Reach > 0);
+        TestTrue(TEXT("第三段收尾使用右拳原片"), Third.bThird && !Third.bLeft &&
+            Third.Clip == TEXT("Strike1") && Third.Reach > 0);
 
         Frame = {};
         Frame.Motion = EGHMotion::Guard;
