@@ -13,6 +13,7 @@
 void AGHGalaxyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(AGHGalaxyGameState, GameplayRules);
     DOREPLIFETIME(AGHGalaxyGameState, Chart);
     DOREPLIFETIME(AGHGalaxyGameState, JourneyCatalog);
     DOREPLIFETIME(AGHGalaxyGameState, SkillCatalog);
@@ -23,7 +24,7 @@ void AGHGalaxyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 
 double AGHGalaxyGameState::GetBlastRadius() const
 {
-    if (GH::Debug::Enabled() && GetWorld())
+    if (GetWorld())
         if (const auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>(); Store && Store->HasOverride(EGHParam::BlastRadius))
             return Store->Get(EGHParam::BlastRadius);
     return Chart.BlastRadius;
@@ -180,9 +181,35 @@ void AGHGalaxyGameState::PublishChart()
     ForceNetUpdate();
 }
 
+void AGHGalaxyGameState::OnRep_GameplayRules()
+{
+    // 初始星图和参数可按任意顺序到达。后续变更只刷新参数，不能重建地形。
+    if (!HomeTerrain.IsValid())
+    {
+        OnRep_Chart();
+        return;
+    }
+    if (!GetWorld()->GetSubsystem<UGHDebugTuning>()->Receive(GameplayRules))
+    {
+        HomeError = NSLOCTEXT("GHPlanet", "RulesMismatch", "玩法参数版本不兼容，请更新客户端。");
+        UE_LOG(LogTemp, Error, TEXT("%s"), *HomeError.ToString());
+    }
+}
+
 void AGHGalaxyGameState::OnRep_Chart()
 {
-    if (Chart.bFailed || Chart.Planets.IsEmpty()) return;
+    if (HomeTerrain.IsValid() || Chart.bFailed || Chart.Planets.IsEmpty()) return;
+    if (!HasAuthority())
+    {
+        if (GameplayRules.Values.IsEmpty()) return;
+        auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>();
+        if (!Store || !Store->Receive(GameplayRules))
+        {
+            HomeError = NSLOCTEXT("GHPlanet", "RulesMismatch", "玩法参数版本不兼容，请更新客户端。");
+            UE_LOG(LogTemp, Error, TEXT("%s"), *HomeError.ToString());
+            return;
+        }
+    }
     if (Chart.GeneratorVersion != GH::Planet::FHomeTerrain::GeneratorVersion ||
         Chart.Home.DiameterM <= 0 || Chart.Home.Id.IsEmpty())
     {
@@ -238,9 +265,16 @@ void AGHGalaxyGameState::OnRep_Chart()
             Store->SetBaseline(EGHParam::MaxImpulseSpeed, MaxImpulseSpeed);
             ImpactTargetsPerStep = Store->Configured(EGHParam::ImpactTargetsPerStep, ImpactTargetsPerStep);
             Store->SetBaseline(EGHParam::ImpactTargetsPerStep, ImpactTargetsPerStep);
+            GameplayRules = Store->Snapshot(0);
             // 权威物理在后续仿真步直接使用配置字段，避免在每次物理接触时查表。
             Store->Changed.AddWeakLambda(this, [this, Store](EGHParam Id)
             {
+                // 整批修改已提交，按领域版本只刷新一次。UE 对复制属性发送变化部分。
+                if (!GH::Debug::Def(Id).Local() && GameplayRules.Revisions[uint16(Id)] != Store->Revision(Id))
+                {
+                    GameplayRules = Store->Snapshot(0);
+                    ForceNetUpdate();
+                }
                 if (QuestCatalog.Version && (Id == EGHParam::QuestTarget || Id == EGHParam::QuestReward ||
                     Id == EGHParam::TrainHealth || Id == EGHParam::CounterPower || Id == EGHParam::TrainDown ||
                     Id == EGHParam::LootOne || Id == EGHParam::LootTwo || Id == EGHParam::LootThree) &&

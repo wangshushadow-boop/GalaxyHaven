@@ -33,7 +33,8 @@ void FGHBuildTuning::Normalize()
 
 int32 GH::Building::PlacementVersion(const UWorld& World)
 {
-    return GH::Debug::Enabled() ? World.GetSubsystem<UGHDebugTuning>()->Revision(EGHParam::SnapEnter) : 0;
+    const auto* Store = World.GetSubsystem<UGHDebugTuning>();
+    return Store ? Store->Revision(EGHParam::SnapEnter) : 0;
 }
 
 double GH::Building::CapacityScale(const UWorld& World)

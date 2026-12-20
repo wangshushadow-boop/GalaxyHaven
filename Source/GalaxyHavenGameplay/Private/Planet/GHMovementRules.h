@@ -6,6 +6,7 @@
 struct FGHMoveRules
 {
     explicit FGHMoveRules(const UGHDebugTuning* Source = nullptr, float Override = 0.f);
+    bool operator==(const FGHMoveRules&) const = default;
     int32 Revision = 0;
     float SprintOverride;
     float Sprint;

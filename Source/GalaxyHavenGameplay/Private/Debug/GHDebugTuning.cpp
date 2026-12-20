@@ -5,6 +5,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Misc/CommandLine.h"
+#include "Misc/Crc.h"
 
 namespace GH::Debug
 {
@@ -42,11 +43,21 @@ namespace GH::Debug
 #endif
     }
 
-    bool Tuned(const UWorld* World)
+    static uint32 Schema()
     {
-        if (Enabled()) return true;
-        const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
-        return Store && Store->HasProjectValues();
+        // 允许各端本地默认值不同，拒绝把同一编号套在另一项或另一个作用域上。
+        static const uint32 Version = []
+        {
+            uint32 Hash = 0;
+            for (const auto& Item : Definitions())
+            {
+                const FString Field = FString::Printf(TEXT("%s/%s/%d/%d/%d;"),
+                    Item.Key, Item.Domain, Item.Local(), Item.Integer, Item.Business());
+                Hash = FCrc::StrCrc32(*Field, Hash);
+            }
+            return Hash;
+        }();
+        return Version;
     }
 
     double Read(const UWorld* World, P Id)
@@ -197,6 +208,7 @@ FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, boo
 FGHDebugSnapshot UGHDebugTuning::Snapshot(int32 Session) const
 {
     FGHDebugSnapshot State;
+    State.Schema = GH::Debug::Schema();
     State.Session = Session;
     State.Baselines.SetNumZeroed(Values.Num());
     State.Revisions.SetNumZeroed(Values.Num());
@@ -211,18 +223,20 @@ FGHDebugSnapshot UGHDebugTuning::Snapshot(int32 Session) const
     return State;
 }
 
-void UGHDebugTuning::Receive(const FGHDebugSnapshot& State)
+bool UGHDebugTuning::Receive(const FGHDebugSnapshot& State)
 {
-    if (State.Revisions.Num() != Values.Num() || State.Baselines.Num() != Values.Num()) return;
+    if (State.Schema != GH::Debug::Schema() || State.Revisions.Num() != Values.Num() ||
+        State.Baselines.Num() != Values.Num()) return false;
     TBitArray<> Seen(false, Values.Num());
     for (const auto& Entry : State.Values)
     {
         if (Entry.Id() >= EGHParam::Count || Seen[Entry.Index] || GH::Debug::Def(Entry.Id()).Local() ||
-            !FMath::IsFinite(Entry.Value) || !FMath::IsFinite(State.Baselines[Entry.Index])) return;
+            State.Revisions[Entry.Index] < 0 || !FMath::IsFinite(Entry.Value) ||
+            !FMath::IsFinite(State.Baselines[Entry.Index])) return false;
         Seen[Entry.Index] = true;
     }
     for (const auto& Item : GH::Debug::Definitions())
-        if (!Item.Local() && !Seen[uint16(Item.Id)]) return;
+        if (!Item.Local() && !Seen[uint16(Item.Id)]) return false;
 
     // 回执与全量同步的顺序不固定。先写入所有较新的领域，再通知观察者。
     TArray<EGHParam> Dirty;
@@ -238,6 +252,7 @@ void UGHDebugTuning::Receive(const FGHDebugSnapshot& State)
         Overridden[Index] = !Entry.Reset;
     }
     for (const auto Id : Dirty) Changed.Broadcast(Id);
+    return true;
 }
 
 bool UGHDebugTuning::ReceivePatch(int32 Version, TConstArrayView<FGHDebugChange> Changes)

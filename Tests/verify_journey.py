@@ -779,7 +779,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             if reload_settings:
                 args.append("-GHReloadSettings")
         if tuning and (case != "Catalog" or name == "Server"):
-            args.append("-GHTestTuning=" + tuning)
+            args.append("-GHTestTuning=" + (tuning[name] if isinstance(tuning, dict) else tuning))
         if profiles and name in profiles:
             args.append("-GHBlueprintProfile=" + profiles[name])
             if name == "Client1":
@@ -1035,6 +1035,10 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             return "GalaxyHaven support mismatch" not in log.read_text(encoding="utf-8", errors="replace")
         if build_traffic and case in BUILDING and not report_page_bytes(session / "Server.log"):
             return False
+        if case == "SharedRules":
+            return all(f"NetworkSharedRules OK walk=615 cost=3 fov={fov}" in
+                       (session / f"{client}.log").read_text(encoding="utf-8", errors="replace")
+                       for client, fov in (("Client1", 97), ("Client2", 101)))
         if case == "TuningRestart":
             scenes = set()
             for name in ("Server", *clients):
@@ -1135,7 +1139,7 @@ if __name__ == "__main__":
     for case in cases:
         if case not in (*scenarios, *DEBUG_CASES, *BUILDING, "ItemServer", "ItemVariant", "SkillServer", "SkillVariant",
                         "QuestServer", "QuestVariant", "FacilityServer", "FacilityVariant",
-                        "BuildingServer", "HomeReopen", "BlueprintLibrary", "DebugBlueprint"):
+                        "BuildingServer", "HomeReopen", "BlueprintLibrary", "DebugBlueprint", "SharedRules"):
             parser.error(f"未知测试 {case}")
         # 蓝图参数与单件建造共用同一组授权、版本和双端回归。
         if not run_case(binary, "DebugPlacement" if case == "DebugBlueprint" else case, args.port,

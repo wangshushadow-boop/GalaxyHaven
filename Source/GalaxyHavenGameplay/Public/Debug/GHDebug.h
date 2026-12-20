@@ -28,7 +28,6 @@ namespace GH::Debug
     GALAXYHAVENGAMEPLAY_API const FDef* Find(const FString& Key);
     GALAXYHAVENGAMEPLAY_API const FDef& Def(P Id);
     GALAXYHAVENGAMEPLAY_API bool Enabled();
-    GALAXYHAVENGAMEPLAY_API bool Tuned(const UWorld* World);
     GALAXYHAVENGAMEPLAY_API bool Persistent(P Id);
     GALAXYHAVENGAMEPLAY_API double Read(const UWorld* World, P Id);
 }
@@ -80,6 +79,8 @@ USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHDebugSnapshot
 {
     GENERATED_BODY()
+    // 顺序编号只在同一套参数定义内有意义。普通联机快照的 Session 始终为零。
+    UPROPERTY() uint32 Schema = 0;
     UPROPERTY() int32 Session = 0;
     UPROPERTY() TArray<FGHDebugChange> Values;
     UPROPERTY() TArray<int32> Revisions;
@@ -101,7 +102,6 @@ public:
     double Baseline(EGHParam Id) const { return Defaults[uint16(Id)]; }
     int32 Revision(EGHParam Id) const { return Revisions[uint16(Id)]; }
     bool HasOverride(EGHParam Id) const { return Overridden[uint16(Id)]; }
-    bool HasProjectValues() const { return !Project.IsEmpty(); }
     template<class T> T Configured(EGHParam Id, T Fallback) const
     {
         const auto* Value = Project.Find(Id);
@@ -115,7 +115,7 @@ public:
     void SetBaseline(EGHParam Id, double Value);
     FGHDebugReply Apply(const FGHDebugBatch& Batch, bool bLocal, bool bPreview=false);
     FGHDebugSnapshot Snapshot(int32 Session) const;
-    void Receive(const FGHDebugSnapshot& State);
+    bool Receive(const FGHDebugSnapshot& State);
     bool ReceivePatch(int32 Version, TConstArrayView<FGHDebugChange> Changes);
     DECLARE_MULTICAST_DELEGATE_OneParam(FChanged, EGHParam);
     FChanged Changed;

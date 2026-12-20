@@ -144,7 +144,6 @@ void UGHPlanetMovement::UseSnapshot(const TSharedPtr<const FGHMoveRules>& NewRul
 void UGHPlanetMovement::BeginPlay()
 {
     Super::BeginPlay();
-    if (!GH::Debug::Tuned(GetWorld())) return;
     if (auto* Tuning = GetWorld()->GetSubsystem<UGHDebugTuning>())
     {
         RefreshRules();
@@ -161,17 +160,19 @@ void UGHPlanetMovement::EndPlay(const EEndPlayReason::Type Reason)
 
 void UGHPlanetMovement::OnTuned(EGHParam Id)
 {
-    RefreshRules();
+    if (!FCString::Strcmp(GH::Debug::Def(Id).Domain, GH::Debug::Def(EGHParam::Sprint).Domain))
+        RefreshRules();
 }
 
 void UGHPlanetMovement::RefreshRules()
 {
-    if (!GH::Debug::Tuned(GetWorld())) return;
     auto* Tuning = GetWorld()->GetSubsystem<UGHDebugTuning>();
     const auto* Rider = Cast<AGHPlanetCharacter>(CharacterOwner);
     const float Override = Rider ? Rider->DebugSprint() : 0.f;
-    if (!Tuning || (Active && Tuning->Revision(EGHParam::Sprint) == Active->Revision &&
-        Active->SprintOverride == Override)) return;
+    if (!Tuning) return;
+    // 初次连接时两端版本都可能是 0，但客户端已有的本地基线可能不同。
+    const FGHMoveRules Next(Tuning, Override);
+    if (Active && *Active == Next) return;
 
     // 专服按照已经核准的移动时间划分在途旧步。客户端不发送版本，不能选择旧规则。
     if (Active && CharacterOwner && CharacterOwner->HasAuthority() && HasPredictionData_Server())
@@ -191,7 +192,7 @@ void UGHPlanetMovement::RefreshRules()
         else if (RTT > 0 && (Previous.IsEmpty() || Previous.Last().Until < Until))
             Previous.Add(FPrevious{Until, Active});
     }
-    UseSnapshot(MakeShared<FGHMoveRules>(Tuning, Override));
+    UseSnapshot(MakeShared<FGHMoveRules>(Next));
     if (!CharacterOwner) return;
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven movement tuning role=%d revision=%d sprint=%.1f roll=%.0f corrections=%d peakCm=%.2f"),
         int32(CharacterOwner->GetLocalRole()), Rules().Revision, Rules().Sprint, Rules().MoveRollMs, Corrections, PeakErrorCm);

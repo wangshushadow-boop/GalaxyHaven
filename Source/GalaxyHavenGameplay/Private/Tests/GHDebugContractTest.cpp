@@ -61,6 +61,23 @@ bool FGHDebugContractTest::RunTest(const FString&)
         TestTrue(TEXT("晚到批次无效"),Store->ReceivePatch(1,Batch.Changes));
         TestEqual(TEXT("保留新版"),Store->Get(P::SnapExit),13.);
         TestEqual(TEXT("同域版本"),Store->Revision(P::FreeDepth),2);
+        auto Published = Store->Snapshot(0);
+        Store->SetBaseline(P::BaseFov, 97.);
+        Store->SetBaseline(P::MoveWalk, 640.);
+        auto Wrong = Published;
+        Wrong.Schema ^= 1u;
+        TestFalse(TEXT("拒绝不同参数定义"), Store->Receive(Wrong));
+        TestEqual(TEXT("整批拒绝不改值"), Store->Get(P::MoveWalk), 640.);
+        Wrong = Published;
+        Wrong.Values.Pop();
+        TestFalse(TEXT("拒绝不完整的玩法配置"), Store->Receive(Wrong));
+        const TArray<FGHDebugChange> Newer{{P::SnapExit, 16}};
+        TestTrue(TEXT("收到更高域版本"), Store->ReceivePatch(3, Newer));
+        TestTrue(TEXT("允许其他域采用普通局基线"), Store->Receive(Published));
+        TestEqual(TEXT("移动基线采用服务端"), Store->Get(P::MoveWalk), Published.Baselines[uint16(P::MoveWalk)]);
+        TestEqual(TEXT("保留本机视野基线"), Store->Baseline(P::BaseFov), 97.);
+        TestEqual(TEXT("保留本机视野覆盖"), Store->Get(P::BaseFov), 100.);
+        TestEqual(TEXT("迟到快照不回退更新"), Store->Get(P::SnapExit), 16.);
     }
     World->DestroyWorld(false);
     return true;

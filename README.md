@@ -543,6 +543,8 @@ python Scripts/workspace.py data --check
 
 既有工程升级时，请检查 [DefaultTuning.ini](Config/DefaultTuning.ini)。旧业务键会记录提示并跳过，同一文件中的合法设置仍会读取。要保留旧的业务数值，请人工确认后将它们迁入 Business 表，避免旧版调参文件静默改变平衡。[DefaultGame.ini](Config/DefaultGame.ini) 中仅在确有需要时填写不同于注册默认值的场景启动配置。
 
+普通联机也同步专服的玩法参数。客户端在进入家园前核对参数编号、名称和作用域，按服务端基线预测移动和费用。调参入口仍需单独授权，本机视野、输入和玩家偏好各自保留。运行 `python3.14 Tests/verify_journey.py --quick SharedRules` 可用三份不同的临时设置核对普通联机两端的移动速度、箱子费用和视野。
+
 #### 扩展配置与验证
 
 1. 新增物品、怪物时，可在可调列填独立数值或该列允许的业务键。`Comment` 可为空，备注中的键不算业务引用。

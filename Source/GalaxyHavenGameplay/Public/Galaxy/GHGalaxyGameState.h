@@ -8,6 +8,7 @@
 #include "Journey/GHQuestCatalog.h"
 #include "Abilities/GHSkillCatalog.h"
 #include "Building/GHWallCatalog.h"
+#include "Debug/GHDebug.h"
 #include "Settings/GHRuleDefaults.h"
 #include "GHGalaxyGameState.generated.h"
 
@@ -306,6 +307,13 @@ private:
 
     UFUNCTION()
     void OnRep_Chart();
+
+    UFUNCTION()
+    void OnRep_GameplayRules();
+
+    // 与调试组件的授权和回执分离。普通玩家也要用专服的数值做预测。
+    UPROPERTY(ReplicatedUsing=OnRep_GameplayRules)
+    FGHDebugSnapshot GameplayRules;
 
     UPROPERTY(ReplicatedUsing=OnRep_Chart)
     FGHGalaxyChart Chart;

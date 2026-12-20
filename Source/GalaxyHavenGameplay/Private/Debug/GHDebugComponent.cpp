@@ -80,7 +80,7 @@ void UGHDebugComponent::ServerHello_Implementation(const FString& Ticket)
 void UGHDebugComponent::ClientSnapshot_Implementation(const FGHDebugSnapshot& State, bool bWritable)
 {
     if (!GH::Debug::Enabled() || (Session && State.Session != Session) || !Tuning()) return;
-    Tuning()->Receive(State);
+    if (!Tuning()->Receive(State)) return;
     bWriter = bWritable;
     Session = State.Session;
 }
