@@ -637,7 +637,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
     if case == "DebugReplay":
         from verify_debug_bridge import verify
         return verify(editor, port)
-    session = Path(tempfile.mkdtemp(dir=ROOT / "Saved/Logs", prefix=f"P01-{case}-"))
+    session = Path(tempfile.mkdtemp(dir=workspace.log_directory(), prefix=f"P01-{case}-"))
     print(session, flush=True)
     processes = []
     ticket = secrets.token_hex(32) if case in DEBUG_CASES and case != "DebugDisabled" else None

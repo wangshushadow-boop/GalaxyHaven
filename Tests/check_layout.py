@@ -18,6 +18,15 @@ import workspace
 
 
 class LayoutTest(unittest.TestCase):
+    def test_log_directory_on_fresh_checkout(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(workspace, "ROOT", Path(temp)):
+            logs = Path(temp) / "Saved/Logs"
+            self.assertFalse(logs.exists())
+            self.assertEqual(workspace.log_directory(), logs)
+            previous = logs / "previous.log"
+            previous.touch()
+            self.assertTrue((workspace.log_directory() / previous.name).is_file())
+
     def test_modules(self):
         project = json.loads((ROOT / "GalaxyHaven.uproject").read_text())
         modules = {m["Name"]: m for m in project["Modules"]}

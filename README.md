@@ -594,7 +594,7 @@ MultiHit=(Power=25)
 | HitFeedback | 两人轮流通过地表键鼠输入测试拳剑范围、移动、挥空、实扣和观察端反馈 |
 | HitControl | 轻击保留野怪预警，重击打断与后退，双端核对伤害和恢复 |
 | HitDebug | 专服调参权限、按住时热改、下一击生效与本机表现隔离 |
-| HitRace | 第一人命中后第二人加入，核对生命与历史事件，再注入重复、迟到和错代结果 |
+| HitRace | 第一人命中后第二人加入，核对生命与历史事件，再注入重复、迟到和错代结果。还会采样四个方向的受击动画，需先完成下方的素材准备 |
 | AirCombo | 未连接营地、无目标时，双端检查空手三连、持剑轻重各四连的顺序及原片采样 |
 | MeleeInput | 一服双端经 Slate 轻点三连、提前轻点入队、第三击收招转满蓄，按住 Shift 侧移，核对双方段数、实际速度、移速恢复和训练兽生命 |
 | MeleeCancel | 按住左键开背包、换工具、失焦、超时、疾步被拒及同帧松键翻滚，检查无误伤、无延迟攻击 |
@@ -607,6 +607,15 @@ MultiHit=(Power=25)
 | TrainingServer | 开启练习后复测举盾边界、调参快照、双目标去重、失控、打断和生命换代 |
 | Guard、MultiHit | 专用服与双端的动作序号、格挡报告、个人体力可见性、两段扣血和同号回执重放 |
 | PackActions、Terrain、FieldPack、BlockBridge、BlockRepair | 原有背包、地形、建造与破坏回归 |
+
+**新工作树运行 HitRace**　四段受击动画由本机烘焙，Git 和 `build all --locked` 均不提供这些片段。缺片时游戏可显示程序受击，`HitRace` 仍会严格核对原片采样和脚步姿态。构建 Editor 后，在游戏仓库的平级 `data/BasicMultiplayerMeleeComb` 准备已授权的源工程，再从游戏根目录执行以下命令。第二条命令应显示四个方向的目标均为 `True`。
+
+```powershell
+python Scripts/prepare_work_animations.py --only HitFront HitBack HitLeft HitRight
+python Scripts/prepare_work_animations.py --check --only HitFront HitBack HitLeft HitRight
+python Tests/test_animation_catalog.py
+python Tests/verify_journey.py HitRace
+```
 
 用 `python Tests/verify_journey.py WildServer Wildlife WildCombat` 复测野怪，用 `python Tests/verify_journey.py WildCombat --lag-ms 50 --variance-ms 10` 复测延迟下的交战。开发自动化中，`Wildlife` 暂停索敌以便单独检查游荡，`WildCombat` 等两端落地后在附近放出一只主动索敌的野怪，其他野怪继续游荡。正常联机时所有野怪都能主动索敌。
 

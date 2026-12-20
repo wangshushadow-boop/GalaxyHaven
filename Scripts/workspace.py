@@ -289,10 +289,15 @@ def debug_launch(name, ticket, *, auto_open=False):
     return args, env
 
 
-def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=False, debug_web=False, replay=None, record=False):
+def log_directory():
+    # 新检出的工程尚未启动过 UE，联机脚本要先准备好各场景的日志父目录。
     logs = ROOT / "Saved/Logs"
     logs.mkdir(parents=True, exist_ok=True)
-    session = Path(tempfile.mkdtemp(prefix="NetDebug-", dir=logs))
+    return logs
+
+
+def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=False, debug_web=False, replay=None, record=False):
+    session = Path(tempfile.mkdtemp(prefix="NetDebug-", dir=log_directory()))
     print("本次联调日志", session, flush=True)
     processes = []
 

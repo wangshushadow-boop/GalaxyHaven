@@ -23,7 +23,7 @@ import workspace
 
 @contextmanager
 def live(editor, port, record=False, visible=False, world=None, observer=None):
-    folder = Path(tempfile.mkdtemp(dir=ROOT / "Saved/Logs", prefix="DebugBridge-"))
+    folder = Path(tempfile.mkdtemp(dir=workspace.log_directory(), prefix="DebugBridge-"))
     print(folder, flush=True)
     token, bridge = secrets.token_hex(32), secrets.token_hex(16)
     connection = debug_tools.Bridge(ROOT / "Saved/DebugTools/Bridge" / bridge)
@@ -87,7 +87,7 @@ def test_world():
     """只为本次进程创建预设，不覆盖已有同名文件。"""
     folder = ROOT / "Saved/DebugTools/Presets"
     folder.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=ROOT / "Saved/Logs", prefix="GHSeed-") as temp:
+    with tempfile.TemporaryDirectory(dir=workspace.log_directory(), prefix="GHSeed-") as temp:
         name = Path(temp).name
         path = folder / (name + ".json")
         values = {"World.TerrainSeed": 20261219, "World.DiameterM": 204}
