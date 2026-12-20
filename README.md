@@ -727,7 +727,9 @@ MultiHit=(Power=25)
 
 `build tools` 会从正式与测试源码收集引用，核对本次安装清单和磁盘文件。若发现缺失，按日志核对锁定提交、实际提交与安装目录。即使旧文件仍在磁盘，也必须由本次安装提供。CTest 的 `GalaxyHaven.GameTools.InstalledAPI` 还会链接并调用战斗、建造、支撑和体素接口。
 
-[依赖锁](dependencies.yaml) 中的 `f1b69f8` 缺少以上四个模块中游戏引用的 12 个头文件。当前开发可使用包含 `aa47647` 的配套本地副本。正式发布需先确认配套提交可从声明的远端取得，更新锁并指定对应的干净检出作为 `GAMETOOLS_ROOT`，依次执行 `python Scripts/workspace.py build tools --locked` 和 `python Scripts/workspace.py build all --locked`。
+[依赖锁](dependencies.yaml) 固定到 [GameTools `aa47647`](https://github.com/wangshushadow-boop/GameTools/commit/aa476471edc40c4c048dde6eedc62ffd9b928db9)，可从远端分支 [`codex/framework-rules`](https://github.com/wangshushadow-boop/GameTools/tree/codex/framework-rules) 取得。首次运行 `python Scripts/workspace.py setup` 时，若平级目录没有 GameTools，脚本会克隆仓库并检出锁定提交。已有工作树会保留原来的提交和改动。
+
+要在保留已有工作树的同时复现锁定构建，请将 `GAMETOOLS_ROOT` 指向一个新目录，再运行 `python Scripts/workspace.py setup`、`python Scripts/workspace.py build tools --locked` 和 `python Scripts/workspace.py build all --locked`。锁定模式要求 GameTools 的提交号与依赖文件一致且工作树干净。
 
 ### 空间数据转换
 
