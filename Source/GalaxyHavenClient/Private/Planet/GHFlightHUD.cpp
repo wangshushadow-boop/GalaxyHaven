@@ -636,7 +636,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                                     Seat.IsMounted() ? TEXT("按住左键拉弓    右键瞄准") : TEXT("左键拉弓    右键瞄准    Q 索敌");
                                 const int32 Cost = int32(GH::Debug::Read(Walker->GetWorld(),EGHParam::BowWood));
                                 const FString Refill = Seat.IsMounted() ? TEXT("下车制箭") :
-                                    FString::Printf(TEXT("R 制箭（%d 木材）"),Cost);
+                                    FString::Printf(TEXT("R 制箭（%d %s）"), Cost, *GH::Pack::Label(EEntry::Wood).ToString());
                                 return FText::FromString(FString::Printf(TEXT("箭 %d    %s    %s"),Count,Hint,*Refill));
                             }
                             case EEntry::Gun: return bShell ? INVTEXT("左键 炮击积木    R 换单发    X 收起") :

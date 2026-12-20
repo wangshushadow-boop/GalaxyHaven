@@ -208,12 +208,19 @@ bool UGHInventoryComponent::CanAccessChest() const
     return Pawn && Pawn->Actions().Allows(EGHMotion::Interact) && Storage->InReach(*Pawn);
 }
 
-void UGHInventoryComponent::ServerBuildChest_Implementation(int32 ExpectedRevision)
+int32 UGHInventoryComponent::ChestCost() const
+{
+    return int32(GH::Debug::Read(GetWorld(),EGHParam::ChestCost));
+}
+
+void UGHInventoryComponent::ServerBuildChest_Implementation(int32 ExpectedRevision, int32 ExpectedWoodCost)
 {
     using namespace GH::Inventory;
     auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
-    const int32 WoodCost = int32(GH::Debug::Read(GetWorld(),EGHParam::ChestCost));
-    if (!HasChest() && Pawn && Snapshot.Revision == ExpectedRevision && Snapshot.Quantity(Wood) >= WoodCost)
+    // 调参可能只改变费用而不改变库存版本。仅按专服复核过的本次报价建造。
+    const int32 WoodCost = ChestCost();
+    if (!HasChest() && Pawn && Snapshot.Revision == ExpectedRevision &&
+        WoodCost == ExpectedWoodCost && Snapshot.Quantity(Wood) >= WoodCost)
     {
         Storage = AGHStorageChest::Build(*Pawn);
         if (HasChest())
@@ -236,7 +243,7 @@ void UGHInventoryComponent::ServerBuildChest_Implementation(int32 ExpectedRevisi
 void UGHInventoryComponent::ClientChestResult_Implementation(bool bBuilt)
 {
     TransferFeedback = bBuilt ? INVTEXT("箱子已建好，靠近后按 E 打开") :
-        FText::Format(INVTEXT("需要 {0} 份木材和附近的平整空地"),int32(GH::Debug::Read(GetWorld(),EGHParam::ChestCost)));
+        INVTEXT("建造失败，请核对最新费用和附近的平整空地");
 }
 
 int32 UGHInventoryComponent::PreviewTransfer(uint8 Item, bool bToChest) const

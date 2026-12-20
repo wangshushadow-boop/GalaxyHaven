@@ -206,15 +206,20 @@ namespace GH::Pack
         }
         if (Item == EEntry::Soil && !Layout().Has(EEntry::Fill))
         {
-            Message = INVTEXT("请先拾取填土铲");
+            Message = FText::Format(INVTEXT("请先拾取{0}"),Label(EEntry::Fill));
             return Release;
         }
         if (Item == EEntry::Chest)
         {
             if (Bag->CanAccessChest()) bChest = true;
             else if (Bag->HasChest()) Message = INVTEXT("请靠近已建造的私人箱子");
-            else if (Bag->GetSnapshot().Quantity(0) < 2) Message = INVTEXT("建造箱子需要 2 份木材");
-            else Bag->ServerBuildChest(Bag->GetSnapshot().Revision);
+            else
+            {
+                Selected = From;
+                const int32 Cost = Bag->ChestCost();
+                if (Bag->GetSnapshot().Quantity(Inventory::Wood) >= Cost)
+                    Bag->ServerBuildChest(Bag->GetSnapshot().Revision,Cost);
+            }
             return Release;
         }
         return View->UseEntry(Item);

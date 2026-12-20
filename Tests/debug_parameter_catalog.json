@@ -2753,7 +2753,6 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "PackActions",
       "consumers": [
-        "GalaxyHavenClient/Private/Inventory/GHFieldPack.cpp",
         "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp"
       ]
     },

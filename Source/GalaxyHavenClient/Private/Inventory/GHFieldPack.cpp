@@ -1,7 +1,6 @@
 #include "Inventory/GHFieldPack.h"
 #include "Inventory/GHHandSlots.h"
 #include "Inventory/GHItemCatalog.h"
-#include "Debug/GHDebug.h"
 #include "Inventory/SGHFieldPack.h"
 #include "Inventory/SGHHotbar.h"
 #include "Inventory/SGHSuitPreview.h"
@@ -358,10 +357,14 @@ namespace GH::Pack
         if (Item == EEntry::Dismantle) return INVTEXT("单击拆除或拖到快捷栏    ·    Y 敲击柱脚接头");
         if (Item == EEntry::Chest)
         {
-            if (!Bag->GetTransferFeedback().IsEmpty()) return Bag->GetTransferFeedback();
-            return Bag->HasChest() ? INVTEXT("私人箱子    靠近后按 E 打开") :
-                FText::Format(INVTEXT("私人箱子    单击消耗 {0} 木材，在身旁建造"),
-                    int32(GH::Debug::Read(Bag->GetWorld(),EGHParam::ChestCost)));
+            if (Bag->HasChest()) return INVTEXT("私人箱子    靠近后按 E 打开");
+            const int32 Cost = Bag->ChestCost();
+            const FText Wood = Label(EEntry::Wood);
+            if (Bag->GetSnapshot().Quantity(Inventory::Wood) < Cost)
+                return FText::Format(INVTEXT("建造箱子需要 {0} 份{1}"),Cost,Wood);
+            if (!Bag->GetTransferFeedback().IsEmpty())
+                return FText::Format(INVTEXT("{0} 份{1}    {2}"),Cost,Wood,Bag->GetTransferFeedback());
+            return FText::Format(INVTEXT("私人箱子    单击消耗 {0} {1}，在身旁建造"),Cost,Wood);
         }
         if (HandItem(Item) == EGHHeldItem::Sword)
             return FText::Format(INVTEXT("{0}    {1}装备，轻点左键连击，长按松开重劈，右键防御，X 收起"),

@@ -17,11 +17,13 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Planet/GHHomeTerrain.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHHomeScene.h"
 #include "Building/GHBlueprintComponent.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHSlateTest.h"
 #include "Widgets/SWindow.h"
 #include "Widgets/Input/SButton.h"
 #include "Misc/FileHelper.h"
@@ -427,8 +429,67 @@ namespace GH::DebugTests
                     return Fail(TEXT("生效值或版本错误"));
                 if (Id==P::BuyMetalPrice)
                 {
+                    if (State->GetJourneyCatalog().TradeRevision < Store->Revision(Id)) return false;
                     const auto Quote = Journey::Price(EGHAction::BuyMetal,World);
                     if (!Quote || Quote->Coins!=-18) return Fail(TEXT("金属报价没有切换"));
+                    // 只留一份木材，验证非默认费用下的真实背包点击和专服扣料。
+                    auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
+                    if (!Bag || !Bag->GetSnapshot().Revision || !Pawn->GetPlayerState()) return false;
+                    const auto& Stock = Bag->GetSnapshot();
+                    const int32 Wood = Stock.Quantity(Inventory::Wood);
+                    if (bWriter)
+                    {
+                        if (!Service->Last().Ok()) return Fail(*Service->Last().Detail);
+                        if (Phase==2)
+                        {
+                            ++Phase;
+                            if (Wood!=1)
+                            {
+                                Request = Service->Command(TEXT("GiveWood"),Pawn->GetPlayerState()->GetPlayerId(),
+                                    Pawn->Actions().Life(),1-Wood);
+                                return false;
+                            }
+                        }
+                        if (Phase==3)
+                        {
+                            if (Wood!=1) return false;
+                            Request = Service->Submit({{P::ChestCost,1}});
+                            ++Phase;
+                            return false;
+                        }
+                        if (Phase==4)
+                        {
+                            if (Bag->ChestCost()!=1) return Fail(TEXT("箱子没有采用一份木材的新报价"));
+                            Bag->ServerBuildChest(Stock.Revision,3);
+                            ++Phase;
+                            return false;
+                        }
+                        if (Phase==5)
+                        {
+                            if (Bag->GetTransferFeedback().IsEmpty() || !SlateTests::PlanetView()) return false;
+                            if (Bag->HasChest() || Wood!=1) return Fail(TEXT("过期报价不应建箱或扣料"));
+                            SlateTests::SendWalkKey(EKeys::I,true);
+                            SlateTests::SendWalkKey(EKeys::I,false);
+                            ++Phase;
+                            return false;
+                        }
+                        if (Phase==6)
+                        {
+                            if (!SlateTests::ClickButton(TEXT("PackChest"))) return false;
+                            ++Phase;
+                            return false;
+                        }
+                        if (Phase==7)
+                        {
+                            if (!Bag->HasChest() || Wood) return false;
+                            Request = Service->Submit({{P::ChestCost,3}});
+                            ++Phase;
+                            return false;
+                        }
+                    }
+                    if (!Store->Revision(P::ChestCost) || Bag->ChestCost()!=3) return false;
+                    if (Bag->HasChest()!=bWriter) return Fail(TEXT("私人箱子归属错误"));
+                    UE_LOG(LogTemp,Display,TEXT("DebugDomains chest cost=%d built=%d wood=%d"),Bag->ChestCost(),bWriter,Wood);
                 }
                 if (Id==P::SnapEnter)
                 {

@@ -7,6 +7,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
+#include "Inventory/GHFieldPack.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Journey/GHQuestCatalog.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -47,7 +48,7 @@ namespace GH::Camp
             if (Command == A::Learn) return TEXT("已学会此技能");
             if (Command == A::Hunt) return TEXT("目标已在场");
             if (Command == A::Accept) return TEXT("此委托已接取或已领赏");
-            if (Command == A::Remove) return TEXT("尚未穿戴勘探背包");
+            if (Command == A::Remove) return TEXT("尚未穿戴扩容背包");
             return TEXT("已拥有或已领取");
         case EGHResult::Cooldown: return TEXT("请等待冷却或当前动作结束");
         case EGHResult::Exhausted: return TEXT("体力不足");
@@ -97,8 +98,8 @@ namespace GH::Camp
         switch (Command)
         {
         case A::Open: return INVTEXT("连接营地");
-        case A::Harvest: return FText::Format(INVTEXT("采木 ×{0}"),V(EGHParam::WoodYield));
-        case A::Mine: return FText::Format(INVTEXT("采金属 ×{0}"),V(EGHParam::MetalYield));
+        case A::Harvest: return FText::Format(INVTEXT("采{0} ×{1}"),Pack::Label(Pack::EEntry::Wood),V(EGHParam::WoodYield));
+        case A::Mine: return FText::Format(INVTEXT("采{0} ×{1}"),Pack::Label(Pack::EEntry::Metal),V(EGHParam::MetalYield));
         case A::Collect: return INVTEXT("领取工单");
         case A::Wear: return INVTEXT("穿戴");
         case A::Remove: return INVTEXT("卸下");
@@ -604,8 +605,10 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
             Line([Journal]{
                 const auto* Camp = Journal.IsValid() ? Journal->State().Camp.Get() : nullptr;
                 if (!IsValid(Camp)) return INVTEXT("请连接公共营地");
-                return FText::Format(INVTEXT("木材  {0}     金属  {1}     下次耗尽 {2} 秒后刷新"),
-                    Camp->Wood,Camp->Metal,GH::Debug::Read(Camp->GetWorld(),EGHParam::ResourceCooldownMs)/1000.);
+                return FText::Format(INVTEXT("{0}  {1}     {2}  {3}     下次耗尽 {4} 秒后刷新"),
+                    GH::Pack::Label(GH::Pack::EEntry::Wood),Camp->Wood,
+                    GH::Pack::Label(GH::Pack::EEntry::Metal),Camp->Metal,
+                    GH::Debug::Read(Camp->GetWorld(),EGHParam::ResourceCooldownMs)/1000.);
             })
         ]
         + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Harvest,A::Mine,A::Open})]
@@ -664,9 +667,11 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
             Line([Bag]{
                 if (!Bag.IsValid()) return FText::GetEmpty();
                 const auto& Layout = Bag->GetSnapshot().Layout;
-                if (Layout.SurveyEquipped()) return FText::Format(INVTEXT("勘探背包已穿戴    ·    {0} 格"), Layout.Capacity());
-                if (Layout.Has(GH::Pack::EEntry::SurveyPack)) return INVTEXT("勘探背包在背包内    ·    穿戴后增加 2 格");
-                return INVTEXT("穿戴勘探背包增加 2 格");
+                const FText Pack = GH::Pack::Label(GH::Pack::EEntry::SurveyPack);
+                if (Layout.SurveyEquipped()) return FText::Format(INVTEXT("{0}已穿戴    ·    {1} 格"), Pack, Layout.Capacity());
+                if (Layout.Has(GH::Pack::EEntry::SurveyPack))
+                    return FText::Format(INVTEXT("{0}在背包内    ·    穿戴后增加 {1} 格"), Pack, GH::Pack::BonusCells);
+                return FText::Format(INVTEXT("穿戴{0}增加 {1} 格"), Pack, GH::Pack::BonusCells);
             })
         ]
         + SVerticalBox::Slot().AutoHeight()[SNew(SCampEntries, Journal, A::CraftRecipe)]
@@ -729,8 +734,9 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                                     if (!Bag.IsValid()) return FText::GetEmpty();
                                     using namespace GH::Inventory;
                                     const auto& Stock = Bag->GetSnapshot();
-                                    return FText::FromString(FString::Printf(TEXT("木材  %d     金属  %d     木板  %d     砖块  %d"),
-                                        Stock.Quantity(Wood),Stock.Quantity(Metal),Stock.Quantity(Plank),Stock.Quantity(Brick)));
+                                    return FText::FromString(FString::Printf(TEXT("%s  %d     %s  %d     %s  %d     %s  %d"),
+                                        MaterialName(Wood),Stock.Quantity(Wood),MaterialName(Metal),Stock.Quantity(Metal),
+                                        MaterialName(Plank),Stock.Quantity(Plank),MaterialName(Brick),Stock.Quantity(Brick)));
                                 })
                             ]
                             + SHorizontalBox::Slot().AutoWidth()

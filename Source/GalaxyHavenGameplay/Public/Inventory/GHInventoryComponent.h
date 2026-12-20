@@ -74,8 +74,9 @@ public:
     void ServerMakeArrows(int32 ExpectedRevision);
     bool HasChest() const { return IsValid(Storage); }
     bool CanAccessChest() const;
+    int32 ChestCost() const;
     UFUNCTION(Server, Reliable)
-    void ServerBuildChest(int32 ExpectedRevision);
+    void ServerBuildChest(int32 ExpectedRevision, int32 ExpectedWoodCost);
     UFUNCTION(Server, Reliable)
     void ServerMove(int32 From, int32 To, int32 Amount, int32 LayoutVersion);
     UFUNCTION(Server, Reliable)
