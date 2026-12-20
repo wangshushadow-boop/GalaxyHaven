@@ -678,13 +678,23 @@ DEBUG_CASES = ("DebugSave", "HitDebug", "DebugAnimation", "DebugAnimationJoin", 
 def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traffic=False, quick=False):
     args = (port, lag_ms, variance_ms, max_fps, build_traffic, quick)
     if case in ("Catalog", "CatalogLateJoin"):
-        # 晚加入场景须容纳默认三份掉落，第二单开工后通过交易占用一份容量。
+        # 容量覆盖最大单笔用料 4。晚加入后通过交易占用空间，验证第二单的领取边界。
         tuning = secrets.token_hex(16).upper()
         path = ROOT / "Saved/Automation" / tuning / "DefaultTuning.ini"
         path.parent.mkdir(parents=True)
         # 刻意保留两个旧业务键，验证它们不能覆盖 CSV，同文件中的合法设置依旧生效。
-        path.write_bytes(b"[Tuning]\nEconomy.BuyMetalPrice=19\nCrafting.OrderPlanks=3\nInventory.WoodLimit=3\n"
-                         if case == "Catalog" else b"[Tuning]\nInventory.MaterialLimit=3\n")
+        path.write_bytes(b"[Tuning]\nEconomy.BuyMetalPrice=19\nCrafting.OrderPlanks=3\nInventory.WoodLimit=4\n"
+                         if case == "Catalog" else b"[Tuning]\nInventory.MaterialLimit=4\n")
+        return run_session(editor, case, *args, tuning=tuning)
+    if case == "SharedRules":
+        # 三个进程各用独立设置，关闭 F10。两个客户端的移动、建造费均故意与专服不同。
+        tuning = {}
+        for name, walk, cost, fov in (("Server", 615, 3, 91), ("Client1", 510, 1, 97), ("Client2", 555, 2, 101)):
+            tuning[name] = secrets.token_hex(16).upper()
+            path = ROOT / "Saved/Automation" / tuning[name] / "DefaultTuning.ini"
+            path.parent.mkdir(parents=True)
+            path.write_text(f"[Tuning]\nMovement.WalkSpeedCmS={walk}\nInventory.ChestCost={cost}\n"
+                            f"Camera.BaseFovDeg={fov}\n", encoding="utf-8")
         return run_session(editor, case, *args, tuning=tuning)
     if case == "PlayerSettings":
         profile = secrets.token_hex(16).upper()

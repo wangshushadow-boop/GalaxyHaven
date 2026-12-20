@@ -126,9 +126,8 @@ FString UGHDebugTuning::ValidateRules(TConstArrayView<double> Candidate, const T
     {
         const auto Id = P(It.GetIndex());
         if (auto Error = GH::Melee::Validate(Candidate, Id, World); !Error.IsEmpty()) return Error;
-        if (auto Error = GH::Journey::Validate(Candidate, Id, World); !Error.IsEmpty()) return Error;
     }
-    return {};
+    return GH::Journey::Validate(Candidate, Seen, World);
 }
 
 FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, bool bPreview)

@@ -17,7 +17,7 @@ namespace GH::CatalogLateJoin
     using A = EGHAction;
     using R = EGHResult;
     using P = EGHParam;
-    enum class EStep { Open, Begin, Tune, TuneRecipe, Sync, WaitPeer, FirstPickup, Mine, Sell, Buy, SecondOrder,
+    enum class EStep { Open, Begin, Tune, TuneRecipe, RejectRecipe, Sync, WaitPeer, FirstPickup, Mine, Sell, Buy, SecondOrder,
                        Full, Expand, SecondPickup, OldPrice, NewPrice };
 
     struct FRun
@@ -107,7 +107,19 @@ namespace GH::CatalogLateJoin
                 // 交易与工单分属两个调参领域，分别确认后再放行晚加入客户端。
                 if (Service->Last().Request != Edit) return false;
                 if (Service->Last().Status != TEXT("Applied")) return Fail(*Service->Last().Status);
-                Edit = Service->Submit({{P::OrderPlanks,2}});
+                Edit = Service->Submit({{P::OrderWood,3},{P::OrderPlanks,5}});
+                if (!Edit) return Fail(TEXT("超限配方提交失败"));
+                Step = EStep::RejectRecipe;
+                return false;
+            }
+            if (Step == EStep::RejectRecipe)
+            {
+                const auto& Refusal = Service->Last();
+                if (Refusal.Request != Edit) return false;
+                if (Refusal.Status != TEXT("Invalid") || !Refusal.Detail.Contains(TEXT("Recipes.Quantity")) ||
+                    Refusal.Revision != 0 || Catalog.RecipeRevision != 0 || Recipe->Quantity.Get(World) != 1)
+                    return Fail(TEXT("超限配方未整批拒绝或影响了旧报价"));
+                Edit = Service->Submit({{P::OrderPlanks,3}});
                 if (!Edit) return Fail(TEXT("配方调参提交失败"));
                 Step = EStep::Sync;
                 return false;
@@ -122,7 +134,7 @@ namespace GH::CatalogLateJoin
             // 调参回执与公开目录分别复制。等到两者都到达，再核对显示值和提交版本。
             if (Catalog.TradeRevision != Store->Revision(P::BuyMetalPrice) ||
                 Catalog.RecipeRevision != Store->Revision(P::OrderPlanks)) return false;
-            if (Price->Coins != -18 || Recipe->Quantity.Get(World) != 2 ||
+            if (Price->Coins != -18 || Recipe->Quantity.Get(World) != 3 ||
                 Journey::QuoteVersion(A::Trade, World) != Journey::RulesVersion + 1 ||
                 Journey::QuoteVersion(A::StartRecipe, World) != Journey::RulesVersion + 1 ||
                 Journey::QuoteVersion(A::BuildMill, World) != Journey::RulesVersion + 1)
@@ -171,7 +183,7 @@ namespace GH::CatalogLateJoin
                 // 第二单开工时恰好能装下。加工期间交易买入一块木板，让实际领取空间不足。
                 if (Step == EStep::Mine)
                 {
-                    if (J.OrderId != 2 || Bag.MaterialLimit != 3 || Bag.Quantity(Inventory::Plank) != InitialPlanks + 1)
+                    if (J.OrderId != 2 || Bag.MaterialLimit != 4 || Bag.Quantity(Inventory::Plank) != InitialPlanks + 1)
                         return Fail(TEXT("第二单开工时库存错误"));
                     Pending = Session->Send(A::Mine);
                     Step = EStep::Sell;
@@ -193,7 +205,7 @@ namespace GH::CatalogLateJoin
                 if (Step == EStep::WaitPeer || Step == EStep::SecondOrder)
                 {
                     const int32 Order = Step == EStep::WaitPeer ? 1 : 2;
-                    if (J.OrderId != Order || J.Produced(Inventory::Plank) != Order || J.OrderDefinitionId != RecipeId)
+                    if (J.OrderId != Order || J.Produced(Inventory::Plank) != (Order == 1 ? 1 : 3) || J.OrderDefinitionId != RecipeId)
                         return Fail(TEXT("新旧工单产量或编号错误"));
                     if (Game->PlayerArray.Num() < 2 || J.Order != EGHOrder::Ready) return false;
                     Pending = Session->Send(A::Collect);
@@ -203,11 +215,11 @@ namespace GH::CatalogLateJoin
                 if (Step == EStep::Full)
                 {
                     const auto& Request = Session->LastRequest();
-                    if (J.Order != EGHOrder::Ready || J.OrderId != 2 || J.Produced(Inventory::Plank) != 2 ||
+                    if (J.Order != EGHOrder::Ready || J.OrderId != 2 || J.Produced(Inventory::Plank) != 3 ||
                         Bag.Quantity(Inventory::Plank) != InitialPlanks + 2 || Request.Inventory != Bag.Revision ||
                         Request.Layout != Bag.Layout.Version || Request.Journal != J.Revision)
                         return Fail(TEXT("满包拒绝后工单或物品变化"));
-                    Edit = Service->Submit({{P::MaterialLimit,4}});
+                    Edit = Service->Submit({{P::MaterialLimit,5}});
                     if (!Edit) return Fail(TEXT("扩容调参提交失败"));
                     Step = EStep::Expand;
                     return false;
@@ -216,13 +228,13 @@ namespace GH::CatalogLateJoin
                 {
                     if (Service->Last().Request != Edit) return false;
                     if (Service->Last().Status != TEXT("Applied")) return Fail(*Service->Last().Status);
-                    if (Bag.MaterialLimit != 4) return false;
+                    if (Bag.MaterialLimit != 5) return false;
                     Pending = Session->Send(A::Collect);
                     Step = EStep::SecondPickup;
                     return false;
                 }
                 const bool bFirst = Step == EStep::FirstPickup;
-                if (J.Order != EGHOrder::Collected || Bag.Quantity(Inventory::Plank) != InitialPlanks + (bFirst ? 1 : 4) ||
+                if (J.Order != EGHOrder::Collected || Bag.Quantity(Inventory::Plank) != InitialPlanks + (bFirst ? 1 : 5) ||
                     Bag.Quantity(Inventory::Wood) != InitialWood - (bFirst ? 2 : 4))
                     return Fail(TEXT("领取数量或开工扣料错误"));
                 if (bFirst)

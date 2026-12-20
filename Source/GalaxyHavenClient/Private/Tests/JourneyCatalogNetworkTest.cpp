@@ -197,7 +197,7 @@ namespace GH::CatalogTests
                     return Click(*Session, 2091);
                 case 6:
                     if (J.OrderDefinitionId != 2091 || J.OrderDurationMs != 2000 || J.Consumed(Wood) != 3 ||
-                        J.Produced(Plank) != 2 || InitialWood != 3 || Bag.Quantity(Wood) != 0)
+                        J.Produced(Plank) != 2 || InitialWood != 4 || Bag.Quantity(Wood) != 1)
                         return Fail(TEXT("批量配方未按定义扣料或封存产量"));
                     if (J.Order != EGHOrder::Ready) return false;
                     return Wait(Session->Send(A::Collect));

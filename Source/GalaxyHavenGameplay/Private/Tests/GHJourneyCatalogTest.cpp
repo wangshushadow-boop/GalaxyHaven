@@ -63,6 +63,30 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Invalid(TEXT("缺少材料"), [](auto& R){ R.RecipeInputs.Reset(); });
     Invalid(TEXT("缺少材料"), [](auto& R){ R.FacilityCosts.Reset(); });
     Invalid(TEXT("Material 未知"), [](auto& R){ R.RecipeInputs[0].Material = TEXT("Missing"); });
+    Invalid(TEXT("Shops.Quantity"), [](auto& R)
+    {
+        auto Offer = R.Shops[0];
+        Offer.Id = 9001;
+        Offer.Item = TEXT("Wood");
+        Offer.Quantity = TEXT("11");
+        Offer.UnitPrice = TEXT("1");
+        R.Shops.Add(Offer);
+    });
+    Invalid(TEXT("RecipeInputs.Quantity"), [](auto& R)
+    {
+        for (auto& Cost : R.RecipeInputs)
+            if (Cost.Material == TEXT("Wood")) Cost.Quantity = TEXT("11");
+    });
+    Invalid(TEXT("FacilityCosts.Quantity"), [](auto& R)
+    {
+        for (auto& Cost : R.FacilityCosts)
+            if (Cost.Material == TEXT("Wood")) Cost.Quantity = TEXT("11");
+    });
+    Invalid(TEXT("Recipes.Quantity"), [](auto& R)
+    {
+        for (auto& Recipe : R.Recipes)
+            if (Recipe.Product == TEXT("Wood")) Recipe.Quantity = TEXT("11");
+    });
 
     // 直接在行副本上修改，不依赖 DataTable 的遍历次序。
     const auto WorkRow = [](auto& R) -> FGHRecipeRow&

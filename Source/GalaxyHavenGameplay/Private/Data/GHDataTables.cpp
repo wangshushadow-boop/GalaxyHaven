@@ -53,7 +53,8 @@ namespace GH::Data
         TGuardValue<const TArray<double>*> DefaultGuard(PendingDefaults, &Defaults);
         if (FString Error = ValidateItems(); !Error.IsEmpty()) return Error;
         if (FString Error = ValidateProgression(); !Error.IsEmpty()) return Error;
-        return ValidateJourney();
+        if (FString Error = ValidateJourney(); !Error.IsEmpty()) return Error;
+        return ValidateStoredCapacity();
     }
 #endif
 

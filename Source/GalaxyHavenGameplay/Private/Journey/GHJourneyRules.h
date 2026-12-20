@@ -10,4 +10,5 @@ namespace GH::Journey
     EGHResult Recipe(const FGHJourneyDefinition* Line, FGHInventorySnapshot& Bag, int32& Products, int32& DurationMs,
         const UWorld* World, FGHJournal* Order = nullptr);
     bool OrderFits(const FGHJournal& Order, int32 Item, int32 Limit);
+    FString CheckQuantities(const FGHJourneyCatalog& Catalog, TConstArrayView<double> Values);
 }

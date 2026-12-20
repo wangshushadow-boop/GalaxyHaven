@@ -239,6 +239,8 @@ namespace GH::Journey
                 if (Entry.Id == DefaultId(Action) && !ResolveDefinition(Action, Entry.Id, Candidate))
                     return FString::Printf(TEXT("Shops/Recipes/Facilities Id=%d 字段 Kind/Item 与固定编号不符"), Entry.Id);
         }
+        // 导入时连停用行也检查。数量键必须按本次 CSV 基线解析，不能取到上次发布的值。
+        if (auto Error = CheckQuantities(Candidate, Data::ParameterDefaults()); !Error.IsEmpty()) return Error;
         Candidate.Entries.RemoveAll([&Disabled](const auto& Entry){ return Disabled.Contains(Entry.Id); });
         Candidate.Entries.Sort([](const FGHJourneyDefinition& A, const FGHJourneyDefinition& B)
         {

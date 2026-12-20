@@ -25,24 +25,103 @@ namespace GH::Journey
         return (!bRefund || Order.Consumed(Item) <= Limit) && (!bProduct || Order.Produced(Item) <= Limit);
     }
 
-    FString Validate(TConstArrayView<double> Values, P First, UWorld* World)
+    static FString CheckAmount(TConstArrayView<double> Values, int32 Item, int32 Amount, const TCHAR* Table, int32 Id)
     {
-        if (First >= P::LootOne && First <= P::LootThree)
+        const P Key = Item == Wood ? P::WoodLimit : P::MaterialLimit;
+        const int32 Limit = int32(Values[uint16(Key)]);
+        if (Amount <= Limit) return {};
+        return FString::Printf(TEXT("%s Id=%d 的%s数量 %d 超过 %s=%d"),
+            Table, Id, Resources[Item].Name, Amount, Debug::Def(Key).Key, Limit);
+    }
+
+    FString CheckQuantities(const FGHJourneyCatalog& Catalog, TConstArrayView<double> Values)
+    {
+        // 对同料工单也分别校验全额投入和产出，净额无法判定能否开工和领取。
+        const auto Quantity = [Values](const FGHJourneyNumber& N)
         {
-            const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+            return N.Parameter < uint16(P::Count) ? int32(Values[N.Parameter]) : N.Constant;
+        };
+        using K = EGHJourneyKind;
+        for (const auto& Entry : Catalog.Entries)
+        {
+            if (Entry.Item < ResourceCount)
+            {
+                const auto* Field = Entry.Kind == K::Work ? TEXT("Recipes.Quantity") : TEXT("Shops.Quantity");
+                auto Error = CheckAmount(Values, Entry.Item, Quantity(Entry.Quantity), Field, Entry.Id);
+                if (!Error.IsEmpty()) return Error;
+            }
+            const auto* InputField = Entry.Kind == K::Facility ? TEXT("FacilityCosts.Quantity") : TEXT("RecipeInputs.Quantity");
+            for (const auto& Input : Entry.Inputs)
+            {
+                auto Error = CheckAmount(Values, Input.Item, Quantity(Input.Quantity), InputField, Entry.Id);
+                if (!Error.IsEmpty()) return Error;
+            }
+        }
+        return {};
+    }
+
+    FString Validate(TConstArrayView<double> Values, const TBitArray<>& Seen, UWorld* World)
+    {
+        const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+        const auto Changed = [&Seen](P Id){ return Seen[uint16(Id)]; };
+        const auto Amount = [Values](P Id){ return int32(Values[uint16(Id)]); };
+        if (Changed(P::LootOne) || Changed(P::LootTwo) || Changed(P::LootThree))
+        {
             if (Values[uint16(P::LootOne)] + Values[uint16(P::LootTwo)] + Values[uint16(P::LootThree)] == 0 ||
                 (Game && !Game->GetQuestCatalog().AllowsWeights(Values)))
                 return TEXT("每张掉落表至少一项权重须大于零");
         }
-        if (!World || (First != P::WoodLimit && First != P::MaterialLimit)) return {};
-        // 战利品必须整份入包。禁止把容量下调到连空包也无法领取的值。
-        if (const auto* Game = World->GetGameState<AGHGalaxyGameState>())
+        const bool bLimits = Changed(P::WoodLimit) || Changed(P::MaterialLimit);
+        for (P Key : {P::ChestCost, P::BowWood, P::WoodYield, P::MetalYield})
         {
-            for (const auto& Table : Game->GetQuestCatalog().Tables)
-                for (const auto& Entry : Table.Entries)
-                    if (Entry.Amount > Values[uint16(Entry.Material == Wood ? P::WoodLimit : P::MaterialLimit)])
-                        return TEXT("新上限无法容纳单份战利品");
+            const P Limit = Key == P::MetalYield ? P::MaterialLimit : P::WoodLimit;
+            if ((bLimits || Changed(Key)) && Amount(Key) > Amount(Limit))
+                return FString::Printf(TEXT("%s=%d 超过 %s=%d"),
+                    Debug::Def(Key).Key, Amount(Key), Debug::Def(Limit).Key, Amount(Limit));
         }
+
+        // 运行中只读取本局目录。导入、启动和显式保存时还没有本局目录，从当前批次的表构造。
+        if (bLimits || Changed(P::SellMetalCount) || Changed(P::SellWoodCount) || Changed(P::OrderWood) ||
+            Changed(P::OrderPlanks) || Changed(P::GearMetal) || Changed(P::GearPlank) || Changed(P::MillWood))
+        {
+            FGHJourneyCatalog Loaded;
+            if (!Game)
+                if (auto Error = LoadCatalog(Loaded); !Error.IsEmpty()) return Error;
+            if (auto Error = CheckQuantities(Game ? Game->GetJourneyCatalog() : Loaded, Values); !Error.IsEmpty())
+                return Error;
+        }
+        if (bLimits || Changed(P::StoneWallCost))
+        {
+            FGHWallCatalog Loaded;
+            if (!Game)
+                if (auto Error = Building::LoadWallCatalog(Loaded, nullptr); !Error.IsEmpty()) return Error;
+            const auto& Walls = Game ? Game->GetWallCatalog() : Loaded;
+            for (const auto& Wall : Walls.Entries)
+                for (int32 Item = 0; Item < Wall.Costs.Num(); ++Item)
+                {
+                    const int32 Cost = Item == Stone && Wall.bUseStonePrice ? Amount(P::StoneWallCost) : Wall.Costs[Item];
+                    auto Error = CheckAmount(Values, Item, Cost, TEXT("WallCosts.Quantity"), Wall.Id);
+                    if (!Error.IsEmpty()) return Error;
+                }
+        }
+        if (!bLimits) return {};
+#if WITH_SERVER_CODE
+        // 掉落明细不进入客户端包。专服须保证最小空包也能整份领取。
+        if (!World || World->GetNetMode() != NM_Client)
+        {
+            FGHQuestCatalog Loaded;
+            if (!Game)
+                if (auto Error = Quests::LoadCatalog(Loaded, nullptr); !Error.IsEmpty()) return Error;
+            const auto& QuestsCatalog = Game ? Game->GetQuestCatalog() : Loaded;
+            for (const auto& Table : QuestsCatalog.Tables)
+                for (const auto& Entry : Table.Entries)
+                {
+                    auto Error = CheckAmount(Values, Entry.Material, Entry.Amount, TEXT("LootEntries.Amount"), Table.Id);
+                    if (!Error.IsEmpty()) return Error;
+                }
+        }
+#endif
+        if (!World) return {};
         for (auto It = World->GetPlayerControllerIterator(); It; ++It)
         {
             if (!It->IsValid()) continue;

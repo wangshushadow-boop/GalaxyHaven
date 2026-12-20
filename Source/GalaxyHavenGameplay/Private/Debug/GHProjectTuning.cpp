@@ -1,5 +1,7 @@
 #include "Debug/GHDebug.h"
+#include "Data/GHDataTables.h"
 #include "HAL/FileManager.h"
+#include "Journey/GHJourneyPlans.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -29,15 +31,12 @@ namespace GH::Debug
     }
 }
 
-FString UGHDebugTuning::LoadProject()
+static FString ParseProjectTuning(const FString& SourceText, TArray<double>& Candidate, TBitArray<>& Seen)
 {
     using namespace GH::Debug;
-    if (!FFileHelper::LoadFileToString(SourceText, *ProjectFile())) return TEXT("无法读取默认配置");
     TArray<FString> Lines;
     SourceText.ParseIntoArrayLines(Lines, true);
     if (Lines.IsEmpty() || Lines[0].TrimStartAndEnd() != TEXT("[Tuning]")) return TEXT("缺少 [Tuning]");
-    TArray<double> Candidate = Defaults;
-    TBitArray<> Seen(false, Defaults.Num());
     for (int32 I = 1; I < Lines.Num(); ++I)
     {
         FString Key, Text;
@@ -59,6 +58,33 @@ FString UGHDebugTuning::LoadProject()
         Seen[uint16(D->Id)] = true;
         Candidate[uint16(D->Id)] = Value;
     }
+    return {};
+}
+
+FString GH::Data::ValidateProjectCapacity(const FString& Settings)
+{
+    // 保存时会话内临时调低的单价或用料不随 INI 落盘。按下次启动的 CSV 重新核对。
+    TArray<double> Candidate = ParameterDefaults();
+    TBitArray<> Seen(false, Candidate.Num());
+    if (auto Error = ParseProjectTuning(Settings, Candidate, Seen); !Error.IsEmpty()) return Error;
+    return Journey::Validate(Candidate, Seen, nullptr);
+}
+
+FString GH::Data::ValidateStoredCapacity()
+{
+    FString Settings;
+    if (!FFileHelper::LoadFileToString(Settings, *Debug::ProjectFile())) return TEXT("无法读取 DefaultTuning.ini");
+    auto Error = ValidateProjectCapacity(Settings);
+    return Error.IsEmpty() ? FString() : TEXT("DefaultTuning.ini ") + Error;
+}
+
+FString UGHDebugTuning::LoadProject()
+{
+    using namespace GH::Debug;
+    if (!FFileHelper::LoadFileToString(SourceText, *ProjectFile())) return TEXT("无法读取默认配置");
+    TArray<double> Candidate = Defaults;
+    TBitArray<> Seen(false, Defaults.Num());
+    if (auto Error = ParseProjectTuning(SourceText, Candidate, Seen); !Error.IsEmpty()) return Error;
     if (auto Error = ValidateRules(Candidate, Seen, nullptr); !Error.IsEmpty()) return Error;
     for (TConstSetBitIterator<> It(Seen); It; ++It)
         Project.Add(P(It.GetIndex()), Candidate[It.GetIndex()]);
@@ -111,6 +137,7 @@ FString UGHDebugTuning::SaveProject()
     const FString Content = TEXT("[Tuning]\n") + FString::Join(Entries, TEXT(""));
     if (Content != Current)
     {
+        if (auto Error = GH::Data::ValidateProjectCapacity(Content); !Error.IsEmpty()) return Error;
         const FString Temp = Path + TEXT(".") + FGuid::NewGuid().ToString() + TEXT(".tmp");
         const bool bWritten = FFileHelper::SaveStringToFile(Content, *Temp, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
         // IFileManager::Move 在替换前会先删除旧文件。同目录 rename 失败时保留原文件。

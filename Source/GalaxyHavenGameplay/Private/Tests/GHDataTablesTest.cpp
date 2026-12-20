@@ -40,6 +40,16 @@ bool FGHDataTablesTest::RunTest(const FString&)
     }
     Business.Reset(ZeroLoot);
     TestTrue(TEXT("拒绝候选权重全零"), ValidateCandidates(Batch).Contains(TEXT("TotalWeight")));
+    auto* Costly = DuplicateObject<UDataTable>(Original, GetTransientPackage());
+    for (const auto& Pair : Costly->GetRowMap())
+    {
+        auto* Row = Costly->FindRow<FGHBusinessDefaultRow>(Pair.Key, TEXT("B10"));
+        if (Row && Row->Key == TEXT("Crafting.OrderWood")) Row->Value = TEXT("11");
+    }
+    Business.Reset(Costly);
+    const auto TooMuch = ValidateCandidates(Batch);
+    TestTrue(TEXT("按本批业务键解析木材投入，超出容量拒绝整批"),
+        TooMuch.Contains(TEXT("RecipeInputs.Quantity")) && TooMuch.Contains(TEXT("Inventory.WoodLimit")));
     Business.Reset(Original);
     TestTrue(TEXT("拒绝后基线保持原值"), ValidateCandidates(Batch).IsEmpty());
     auto* Invalid = NewObject<UDataTable>();
@@ -49,6 +59,13 @@ bool FGHDataTablesTest::RunTest(const FString&)
     TestFalse(TEXT("拒绝跨表引用失效的候选批次"), ValidateCandidates(Batch).IsEmpty());
     TestTrue(TEXT("拒绝后正式目录仍然有效"), ValidateProgression().IsEmpty());
 #endif
+    TestTrue(TEXT("项目上限等于最大单笔用料时可以启动"),
+        ValidateProjectCapacity(TEXT("[Tuning]\nInventory.WoodLimit=4\nInventory.MaterialLimit=4\n")).IsEmpty());
+    TestTrue(TEXT("项目容量不能小于 CSV 的木材用料"),
+        ValidateProjectCapacity(TEXT("[Tuning]\nInventory.WoodLimit=3\n")).Contains(TEXT("Inventory.WoodLimit")));
+    TestTrue(TEXT("持久化时核对新箱子费用与容量的组合"),
+        ValidateProjectCapacity(TEXT("[Tuning]\nInventory.ChestCost=5\nInventory.WoodLimit=4\n"))
+            .Contains(TEXT("Inventory.ChestCost")));
     auto* Parsed = NewObject<UDataTable>();
     if (!TestTrue(TEXT("备注支持中文、逗号和空值"),
         ParseCSV(TEXT("Name,Id,Comment\nLoot,7001,\"训练兽,金属掉落\"\nBlank,7002,"),

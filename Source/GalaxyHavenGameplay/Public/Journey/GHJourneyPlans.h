@@ -15,7 +15,7 @@ namespace GH::Journey
         int32 Quantity;
         int64 Coins;
     };
-    FString Validate(TConstArrayView<double> Values, EGHParam First, UWorld* World);
+    FString Validate(TConstArrayView<double> Values, const TBitArray<>& Seen, UWorld* World);
     GALAXYHAVENGAMEPLAY_API int64 QuoteVersion(EGHAction Action, const UWorld* World);
     GALAXYHAVENGAMEPLAY_API int32 DefaultId(EGHAction Action);
     GALAXYHAVENGAMEPLAY_API const FGHJourneyDefinition* ResolveDefinition(EGHAction Action, int32 Id, const UWorld* World);

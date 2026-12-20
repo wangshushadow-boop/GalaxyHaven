@@ -27,6 +27,8 @@ namespace GH::Data
     FString ValidateItems();
     FString ValidateJourney();
     FString ValidateProgression();
+    FString ValidateProjectCapacity(const FString& Settings);
+    FString ValidateStoredCapacity();
     // 正式表只解析一次，编辑器导入期间改用本批候选基线。
     const TArray<double>& ParameterDefaults();
 

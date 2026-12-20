@@ -422,6 +422,12 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 | 委托和训练兽 | Quests 的目标和奖励，Monsters 的生命值 | `Quest.QuestTarget`、`Quest.QuestReward`、`Training.MaxHealth` |
 | 训练兽金属掉落 | LootEntries 的 `Weight` | `Loot.LootOne`、`Loot.LootTwo`、`Loot.LootThree` |
 
+### 数量能否放进背包
+
+检查一笔交易、一次采集、制箭、造箱、一座设施、一面墙、一份掉落或一个工单的各项数量。木材使用 `Inventory.WoodLimit`，其余材料使用 `Inventory.MaterialLimit`。同一材料既是原料又是产品时，分别检查投入与产出。整笔数量可以等于上限。比如木材上限为 10 时，单次锯木用料改为 11 会被拒绝。
+
+导入时检查表内初值和项目中保存的容量。F10 调数量和调容量都会复核整批候选值，降低上限还要保证现有库存、工单退款和成品可容纳。保存项目设置时会按 CSV 默认用量再次检查，避免重启清除临时调价后出现无法执行的配方。
+
 ### [Business.csv](Tuning/Business.csv)　可调业务参数的唯一数值来源
 
 `Name` 是表内唯一行名，`Key` 对应上表稳定键，`Value` 是默认数值，`Comment` 可留空。原业务行保留键名。每个键只登记一行，按登记的整数或小数格式填写，单位不写入 `Value`。导入时校验漏项、重名、越界、错误类型和跨表约束。
