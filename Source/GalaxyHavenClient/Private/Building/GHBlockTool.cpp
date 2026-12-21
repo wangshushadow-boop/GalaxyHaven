@@ -2,6 +2,7 @@
 #include "Building/GHBlockMaterial.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "Debug/GHDebug.h"
 #include "Camera/CameraActor.h"
 #include "Materials/MaterialInterface.h"
@@ -11,7 +12,9 @@
 
 FReply SGHPlanetView::ToggleBlockMode()
 {
-    return ActionMode == EGHBuildAction::Block ? SelectPart(Part) : SelectAction(EGHBuildAction::Block);
+    if (ActionMode != EGHBuildAction::Block) return SelectAction(EGHBuildAction::Block);
+    if (Part == GH::Building::EPart::Module) return SelectAction(EGHBuildAction::Place);
+    return SelectPart(Part);
 }
 
 FReply SGHPlanetView::SelectBlockTool(GH::Building::Block::ETool Mode)
@@ -24,6 +27,7 @@ FReply SGHPlanetView::SwitchBlockMaterial()
 {
     using namespace GH::Building::Block;
     BlockMaterial = BlockMaterial == Copper ? Wood : BlockMaterial + 1;
+    if (bPinnedBlockMaterial) return UseEntry(GH::Pack::EntryForBlock(BlockMaterial));
     return SelectAction(EGHBuildAction::Block);
 }
 
@@ -31,21 +35,24 @@ bool SGHPlanetView::IsBlockDrag() const
 {
     using GH::Building::Block::ETool;
     return ActionMode == EGHBuildAction::Block &&
-        (BlockTool == ETool::Line || BlockTool == ETool::Fill || BlockTool == ETool::Erase);
+        (BlockTool == ETool::Place || BlockTool == ETool::Line || BlockTool == ETool::Fill || BlockTool == ETool::Erase);
 }
 
 void SGHPlanetView::AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBuildRequest* Start)
 {
     using namespace GH::Building;
     using Block::ETool;
-    const ETool Mode = IsShooting() ? (bShell ? ETool::Shell : ETool::Shoot) : BlockTool;
+    const bool bRepeat = StrokeStart && BlockTool == ETool::Place && FBuildGesture::Moved(PressPoint, Position,
+        GH::Debug::Read(Player->GetWorld(), EGHParam::BuildPixels), Preferences->Get(GH::Options::EId::Scale));
+    const ETool Mode = IsShooting() ? (bShell ? ETool::Shell : ETool::Shoot) : bRepeat ? ETool::Line : BlockTool;
     PreviewPoint = Position;
     FPiece Plan;
     FGHBuildRequest Request;
     auto Result = Walker->PreviewBlock(StrokeStart ? StrokeStart->Eye : Eye, StrokeStart ? StrokeStart->Aim : Aim,
-        Aim, Mode, BlockMaterial, Plan, Request);
-    // 仅对单格续建取样。拖放指定材料、替换和批量铺设保留玩家手选的材料。
-    if (Mode == ETool::Place && !PressedEntry && Preferences->On(GH::Options::EId::Match) &&
+        Mode == ETool::Place && StrokeStart ? StrokeStart->Aim : Aim, Mode,
+        StrokeStart ? StrokeStart->BlockMaterial : BlockMaterial, Plan, Request);
+    // 仅通用单放工具自动匹配。拖放、快捷栏与中键取样均保留指定材料，即使库存不足。
+    if (Mode == ETool::Place && !StrokeStart && !PressedEntry && !bPinnedBlockMaterial && Preferences->On(GH::Options::EId::Match) &&
         Request.TargetId && Request.StartCell != INDEX_NONE)
     {
         const auto* State = Walker->GetWorld()->GetGameState<AGHGalaxyGameState>();
@@ -137,7 +144,7 @@ void SGHPlanetView::AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBu
     PreviewPoint = Position;
     if (Mode == ETool::Shell)
         BrushHint = FText::Format(LOCTEXT("Shell","炮击 {0} 格  ·  半径 {1} cm  ·  基础伤害 {2} 点"),
-            Plan.Cells.Num()/2, int32(GH::Debug::Read(Walker->GetWorld(), EGHParam::ShellRadiusCm)),
+            Plan.Cells.Num()/Block::Stride, int32(GH::Debug::Read(Walker->GetWorld(), EGHParam::ShellRadiusCm)),
             int32(GH::Debug::Read(Walker->GetWorld(), EGHParam::ShellDamage)));
     else if (Mode == ETool::Shoot)
         BrushHint = LOCTEXT("SingleShot","左键单发试射，击穿后可瞄准后方");
@@ -145,10 +152,10 @@ void SGHPlanetView::AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBu
         BrushHint = FText::Format(LOCTEXT("Repair","左键修复，消耗 1 份{0}"),
             FText::FromString(GH::Inventory::MaterialName(Block::Resource(Block::MatAt(Plan.Cells, 0)))));
     else if (Mode == ETool::Erase)
-        BrushHint = FText::Format(LOCTEXT("Erase","拆除 {0} 格  ·  不返还材料"), Plan.Cells.Num()/2);
+        BrushHint = FText::Format(LOCTEXT("Erase","拆除 {0} 格  ·  不返还材料"), Plan.Cells.Num()/Block::Stride);
     else
         BrushHint = FText::Format(LOCTEXT("Cost","{0} {1}  ·  {2}"),
-            FText::FromString(GH::Inventory::MaterialName(Block::Resource(Request.BlockMaterial))), Plan.Cells.Num()/2,
+            FText::FromString(GH::Inventory::MaterialName(Block::Resource(Request.BlockMaterial))), Plan.Cells.Num()/Block::Stride,
             Mode == ETool::Line ? LOCTEXT("Line","沿轴拖动，松开铺设") :
             Mode == ETool::Fill ? LOCTEXT("Fill","拖到对角，松开填充") :
             Mode == ETool::Replace ? LOCTEXT("Replace","替换材质，旧料不返还") : LOCTEXT("Place","左键放置"));

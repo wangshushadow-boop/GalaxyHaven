@@ -47,6 +47,9 @@ namespace GH::Pack
     TOptional<Building::EPart> PartFor(EEntry Item);
     EEntry EntryFor(Building::EPart Part);
     bool CatalogTemplate(EEntry Item);
+    uint8 MaterialForEntry(EEntry Item);
+    EEntry EntryForBlock(uint8 Material);
+    EEntry EntryForModule(uint8 Material);
     bool Draggable(EEntry Item);
     FText Label(EEntry Item);
     TSharedRef<SWidget> MakePack(TWeakObjectPtr<UGHInventoryComponent> Inventory, SGHPlanetView* View = nullptr);

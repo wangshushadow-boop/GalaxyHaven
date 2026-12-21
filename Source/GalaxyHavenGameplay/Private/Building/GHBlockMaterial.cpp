@@ -52,15 +52,15 @@ namespace GH::Building::Block
 
     bool PlanCost(ETool Tool, TConstArrayView<FChange> Changes, Inventory::FAmounts& Out)
     {
-        if (Tool > ETool::Shell || Changes.Num() > Count ||
+        if (Tool > ETool::Shell || Changes.Num() > MaxCells ||
             (Tool == ETool::Repair && Changes.Num() != 1)) return false;
         Inventory::FAmounts Cost{};
-        // 同一格不能在一笔中结算两次。每格最多扣一份，总量受 Count 限制。
-        int32 Last = INDEX_NONE;
+        // 同一格不能在一笔中结算两次。每格最多扣一份，总量受单次工作量限制。
+        int64 Last = MIN_int64;
         for (const FChange& Change : Changes)
         {
             const auto [I, Before, After] = Change;
-            if (I <= Last || I >= Count || Before > Copper || After > Copper) return false;
+            if (I <= Last || !ValidIndex(I) || Before > Copper || After > Copper) return false;
             Last = I;
 
             if (Tool == ETool::Erase || IsShot(Tool))

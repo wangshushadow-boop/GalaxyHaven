@@ -37,8 +37,8 @@ bool FGHWallSupportTest::RunTest(const FString&)
         Sides[0].Supports(Sides[1]) && Sides[0].Supports(Sides[2]) && DetachedGroups(Sides,10).IsEmpty() &&
         House[1].Cells.IsEmpty() && !House[1].WallId && House[1].Fixed());
     TestTrue(TEXT("两侧余量与实际切除量合计等于整墙质量"),
-        Gap.Num() == Wall::Count && FMath::IsNearlyEqual(Wall::Fraction(Gap) * Wall::OriginalCount, 65.) &&
-        FMath::IsNearlyEqual(Sides[1].MassKg(), 560. * 78. / Wall::OriginalCount) &&
+        Gap.Num() == Wall::Count && FMath::IsNearlyEqual(Wall::Fraction(Gap) * Wall::OriginalCount, 78.) &&
+        FMath::IsNearlyEqual(Sides[1].MassKg(), 560. * 91. / Wall::OriginalCount) &&
         FMath::IsNearlyEqual(Sides[1].MassKg() + Sides[2].MassKg() + Preview.MassKg(), House[1].MassKg()));
     auto Candidate = Make(0, EPart::Wall);
     TestTrue(TEXT("同槽多片仍拒绝重复放整墙"),
@@ -111,7 +111,7 @@ bool FGHWallSupportTest::RunTest(const FString&)
     Released[1].bRemoved = true;
     FWallEdit NewWall, Extended;
     const int32 JointCell = 12 * Wall::Columns + Wall::Columns / 2;
-    const FVector Cap = Wall::CellCenter(JointCell), Extra = Wall::CellCenter(JointCell + 1);
+    const FVector Cap = Wall::CellCenter(JointCell), Extra = Wall::CellCenter(JointCell - 1);
     TestTrue(TEXT("原槽重建和延伸不继承上一面墙的断边"),
         PlanWall(Released,10,Bottom,Cap,Wall::EStroke::Line,Preview,&NewWall,0) == EPlacement::Ready &&
         PlanWall(NewWall.Pending,42,Extra,Extra,Wall::EStroke::Line,Preview,&Extended) == EPlacement::Ready &&
@@ -183,7 +183,7 @@ bool FGHWallSupportTest::RunTest(const FString&)
     Reject(TEXT("与同墙静态分片重叠不提交"), [&](auto& P) { P.Cells = First; });
     Reject(TEXT("已经相连的两片不可重复记录"), [](auto& P)
     {
-        for (int32 I = 14; I <= 18; ++I) P.Cells[I] = 1;
+        for (int32 I = 15; I <= 20; ++I) P.Cells[I] = 1;
     });
     Reject(TEXT("擅自更换原墙编号不提交"), [](auto& P) { P.WallId = P.Id; });
     Reject(TEXT("与原墙槽位不一致不提交"), [](auto& P) { P.Slot = 1; });

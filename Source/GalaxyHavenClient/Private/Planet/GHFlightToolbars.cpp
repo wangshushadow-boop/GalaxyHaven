@@ -1,4 +1,5 @@
 #include "Planet/SGHPlanetView.h"
+#include "Building/GHBuildText.h"
 #include "Building/GHBlockMaterial.h"
 #include "Building/GHWinch.h"
 #include "Galaxy/GHChartStyle.h"
@@ -63,12 +64,12 @@ TSharedRef<SWidget> SGHPlanetView::BuildBlockBar()
                     Bag ? Bag->GetSnapshot().Quantity(Item) : 0,Preferences->Label(EKeys::C));
             })
         ]
-        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Place, "BlockPlace", LOCTEXT("BlockPlace","单放"))]
-        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Line, "BlockLine", LOCTEXT("BlockLine","拉线"))]
-        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Fill, "BlockFill", LOCTEXT("BlockFill","框填"))]
-        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Erase, "BlockErase", LOCTEXT("BlockErase","框擦"))]
-        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Replace, "BlockReplace", LOCTEXT("BlockReplace","换料"))]
-        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Repair, "BlockRepair", LOCTEXT("BlockRepair","修复"))];
+        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Place, "BlockPlace", GH::Building::BuildText::Label(TEXT("单放"),TEXT("Place")))]
+        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Line, "BlockLine", GH::Building::BuildText::Label(TEXT("拉线"),TEXT("Line")))]
+        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Fill, "BlockFill", GH::Building::BuildText::Label(TEXT("框填"),TEXT("Fill")))]
+        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Erase, "BlockErase", GH::Building::BuildText::Label(TEXT("框擦"),TEXT("Erase")))]
+        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Replace, "BlockReplace", GH::Building::BuildText::Label(TEXT("换料"),TEXT("Replace")))]
+        + SHorizontalBox::Slot().AutoWidth()[BlockButton(EBlockTool::Repair, "BlockRepair", GH::Building::BuildText::Label(TEXT("修复"),TEXT("Repair")))];
 }
 
 TSharedRef<SWidget> SGHPlanetView::BuildPartBar()
@@ -91,7 +92,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildPartBar()
         [
             SNew(SButton).Tag(TEXT("ChooseBuildItem")).ButtonStyle(Button()).TextStyle(Action())
             .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Cyan).ContentPadding(FMargin(9,10))
-            .Text_Lambda([this] { return FText::Format(LOCTEXT("ChooseBuildItem","{0}  ·  换件"), ActiveTool()); })
+            .Text_Lambda([this] { return FText::Format(GH::Building::BuildText::Label(TEXT("{0}  ·  换件"),TEXT("{0}  ·  Change")), ActiveTool()); })
             .OnClicked(this,&SGHPlanetView::ToggleBag,GH::Pack::EPage::Building)
         ]
         + SHorizontalBox::Slot().AutoWidth()
@@ -110,11 +111,14 @@ TSharedRef<SWidget> SGHPlanetView::BuildPartBar()
                     Action = Walker.IsValid() && Walker->GetWinch().bReeling ? INVTEXT("暂停") : INVTEXT("收绳");
                 else if (ActionMode == EGHBuildAction::StrikeJoint)
                     Action = JointIndex ? INVTEXT("切到 A") : INVTEXT("切到 B");
+                else if (Construction.HasRecipe())
+                    Action = FText::Format(INVTEXT("朝向 {0}°"),Construction.Turns * (Part == EPart::Foundation ? 15 : 90));
                 else if (ActionMode == EGHBuildAction::Cut) Action = INVTEXT("换形状");
+                else if (Part == EPart::Stairs) Action = INVTEXT("换边");
                 else if (IsGridTool()) Action = GridModeName();
                 else if ((Part == EPart::Wall || Part == EPart::Foundation) && Walker.IsValid())
                     Action = FText::Format(INVTEXT("转 {0}°"), TurnStep(Part));
-                else Action = SlotCount(Part) ? INVTEXT("换位") : INVTEXT("旋转");
+                else Action = SlotCount(Part) ? INVTEXT("换位") : GH::Building::BuildText::Label(TEXT("旋转"),TEXT("Rotate"));
                 return FText::Format(INVTEXT("{0} {1}"),Preferences->Label(EKeys::R),Action);
             })
             .OnClicked_Lambda([this] { return ActionMode == EGHBuildAction::Winch ?
@@ -130,6 +134,32 @@ TSharedRef<SWidget> SGHPlanetView::BuildPartBar()
                 FText::Format(INVTEXT("转向 {0}°"), TurnStep(Part)) : INVTEXT("翻面"); })
             .OnClicked_Lambda([this] { return RotatePart(1,true); })
         ]
+        + SHorizontalBox::Slot().AutoWidth()
+        [
+            SNew(SButton).Tag("MaterialSwap").ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(6,10))
+            .Visibility_Lambda([this] { return Part == EPart::Module &&
+                (ActionMode == EGHBuildAction::Place || ActionMode == EGHBuildAction::MaterialSwap) ?
+                    EVisibility::Visible : EVisibility::Collapsed; })
+            .IsFocusable(false).ButtonColorAndOpacity(Ink).ForegroundColor(Cyan)
+            .Text_Lambda([this] { return ActionMode == EGHBuildAction::MaterialSwap ?
+                GH::Building::BuildText::Label(TEXT("返回拼装"),TEXT("Resume building")) : GH::Building::BuildText::Label(TEXT("原位换料"),TEXT("Replace material")); })
+            .OnClicked_Lambda([this] { return SelectAction(ActionMode == EGHBuildAction::MaterialSwap ?
+                EGHBuildAction::Place : EGHBuildAction::MaterialSwap); })
+        ]
+        + SHorizontalBox::Slot().AutoWidth()
+        [
+            SNew(SButton).Tag("ModuleMaterial").ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(6,10))
+            .Visibility_Lambda([this] { return ActionMode == EGHBuildAction::MaterialSwap ?
+                EVisibility::Visible : EVisibility::Collapsed; })
+            .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Gold)
+            .Text_Lambda([this] { return FText::Format(GH::Building::BuildText::Label(TEXT("换成 {0}"),TEXT("Use {0}")),GH::Building::BuildText::Material(PartSpec.Material)); })
+            .OnClicked_Lambda([this]
+            {
+                PartSpec.Material = uint8(PartSpec.Material % 9 + 1);
+                ClearBuildPreview();
+                return FReply::Handled().SetUserFocus(SharedThis(this));
+            })
+        ]
         + SHorizontalBox::Slot().AutoWidth()[WallButton(EGHBuildAction::Reinforce,"Reinforce",INVTEXT("改石墙"))]
         + SHorizontalBox::Slot().AutoWidth()
         [
@@ -144,7 +174,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildPartBar()
             {
                 const auto* Catalog = WallOptions();
                 const auto* Entry = Catalog ? Catalog->Find(WallDefinitionId) : nullptr;
-                return Entry ? FText::Format(INVTEXT("换料 · {0}"), FText::FromString(Entry->Label)) : INVTEXT("换料");
+                return Entry ? FText::Format(INVTEXT("换料 · {0}"), FText::FromString(Entry->Label)) : GH::Building::BuildText::Label(TEXT("换料"),TEXT("Replace"));
             })
             .OnClicked_Lambda([this]
             {

@@ -1,7 +1,10 @@
 #include "Planet/GHPlanetCharacter.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Algo/Count.h"
 #include "BuildingNetworkChecks.h"
+#include "Building/GHBlockTypes.h"
+#include "Building/GHBlueprintComponent.h"
 #include "Tests/GHSlateTest.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/Engine.h"
@@ -16,7 +19,8 @@
 
 namespace GH::Building::FreeBuildTest
 {
-    enum class EScene { Snap, Free, Levels, Replay, Rebuild };
+    enum class EScene { Snap, Free, Levels, Replay, Rebuild, ThreeStorey, House, OpenHeight, CoBuildHouse, SpiralSteps };
+    struct FStop { double X, Y; int32 Below; };
 
     // 从两名角色落点挑选一处斜向地基。入口的实测高差须允许角色直接走上去。
     static bool FindEntrance(AGHPlanetCharacter& Player, AGHPlanetCharacter* Peer, FGHBuildRequest& Request)
@@ -157,7 +161,7 @@ namespace GH::Building::FreeBuildTest
                 if (!State || State->GetBuildRevision() != Rev) return Fail(TEXT("完成后出现额外提交"));
                 return Now - Done > 2.;
             }
-            if (Now - Start > 100.) return Fail(TEXT("等待超时"));
+            if (Now - Start > (Scene == EScene::OpenHeight ? 230. : 100.)) return Fail(TEXT("等待超时"));
             if (!Local || !Local->GetPlayerState() || World->GetNetMode() != NM_Client || !State ||
                 !State->IsBuildingReady() || !State->GetHomeScene() || !State->GetHomeScene()->IsReady()) return false;
             Peer = nullptr;
@@ -195,6 +199,7 @@ namespace GH::Building::FreeBuildTest
                 Operation = 0;
             }
             if (Rev < ExpectedRev) return false;
+            if (Scene == EScene::House) return House(State->GetHomePieces());
             if (Rev == 0)
             {
                 if (!bFirst) return false;
@@ -208,6 +213,10 @@ namespace GH::Building::FreeBuildTest
                 return Fail(TEXT("首块地基缺失"));
             if (Scene == EScene::Snap) return Snap(Parts);
             if (Scene == EScene::Free) return Free(Parts);
+            if (Scene == EScene::ThreeStorey) return ThreeStorey(Parts);
+            if (Scene == EScene::OpenHeight) return OpenHeight(Parts);
+            if (Scene == EScene::CoBuildHouse) return CoBuildHouse(Parts);
+            if (Scene == EScene::SpiralSteps) return Spiral(Parts);
             return Storeys(Parts);
         }
 
@@ -226,6 +235,12 @@ namespace GH::Building::FreeBuildTest
         bool Rebuild(const TArray<FPiece>& Parts);
         bool Snap(const TArray<FPiece>& Parts);
         bool Free(const TArray<FPiece>& Parts);
+        bool ThreeStorey(const TArray<FPiece>& Parts);
+        bool OpenHeight(const TArray<FPiece>& Parts);
+        bool CoBuildHouse(const TArray<FPiece>& Parts);
+        bool Spiral(const TArray<FPiece>& Parts);
+        bool House(const TArray<FPiece>& Parts);
+        bool Trip(const TArray<FPiece>& Parts,TConstArrayView<FStop> Route,int32 Top);
         bool Storeys(const TArray<FPiece>& Parts);
         bool Traverse(const TArray<FPiece>& Parts);
         bool Released(const TArray<FPiece>& Parts);
@@ -312,8 +327,18 @@ namespace GH::Building::FreeBuildTest
                 return Fail(TEXT("远景无法投影旧址"));
             const FVector2D P = Geo.LocalToAbsolute(Pixel / Size * FVector2D(Geo.GetLocalSize()));
             View->AimBrush(P,false);
+            if (!View->SnapHeld() || !View->BuildPreview || View->BuildPreview->TargetId != 1 ||
+                View->BuildPreview->bFreeGround) return Fail(TEXT("默认吸附未找到原址"));
+            SendWalkKey(EKeys::LeftAlt,true);
+            View->AimBrush(P,false);
+            if (View->SnapHeld() || !View->BuildPreview || !View->BuildPreview->bFreeGround)
+                return Fail(TEXT("按住 Alt 未切回自由放置"));
+            SendWalkKey(EKeys::LeftAlt,false);
+            // 另测玩家选择的反向偏好，保留对同一射线、同一原址的交叉验证。
+            View->Preferences->Set(GH::Options::EId::Snap,0,false);
+            View->AimBrush(P,false);
             if (!View->BuildPreview || !View->BuildPreview->bFreeGround || View->BuildPreview->TargetId)
-                return Fail(*FString::Printf(TEXT("远景未默认自由放置 %s"),*View->BrushHint.ToString()));
+                return Fail(*FString::Printf(TEXT("远景未按设置自由放置 %s"),*View->BrushHint.ToString()));
             const FVector FreeHit = Floor.InverseTransformPosition(View->BuildPreview->Hit);
             SendWalkKey(EKeys::LeftAlt,true);
             if (!View->SnapHeld()) return Fail(TEXT("未收到 Alt 键按下事件"));
@@ -332,9 +357,14 @@ namespace GH::Building::FreeBuildTest
             SendWalkKey(EKeys::LeftAlt,true);
             View->AimBrush(P,false);
             const auto Button = EKeys::LeftMouseButton;
-            View->OnMouseButtonDown(Geo,FPointerEvent(0,P,P,{Button},Button,0,FModifierKeysState()));
-            Operation = View->Placements.Held();
-            View->OnMouseButtonUp(Geo,FPointerEvent(0,P,P,{},Button,0,FModifierKeysState()));
+            auto& Slate = FSlateApplication::Get();
+            const auto Window = Slate.FindWidgetWindow(View.ToSharedRef());
+            if (!Window) return Fail(TEXT("补建窗口不存在"));
+            auto Path = Slate.LocateWindowUnderMouse(P,{Window.ToSharedRef()});
+            Slate.RoutePointerDownEvent(Path,FPointerEvent(FSlateApplication::CursorPointerIndex,P,P,{Button},Button,0,FModifierKeysState()));
+            if (View->Placements.Pending()) return Fail(TEXT("按下时不能施工"));
+            Slate.RoutePointerUpEvent(Path,FPointerEvent(FSlateApplication::CursorPointerIndex,P,P,{},Button,0,FModifierKeysState()));
+            Operation = View->Placements.Pending();
             SendWalkKey(EKeys::LeftAlt,false);
             if (!Operation || !View->bBuilding || View->Part != EPart::Foundation) return Fail(TEXT("原址补建点击未生效"));
             Action = EGHBuildAction::Place;
@@ -372,11 +402,11 @@ namespace GH::Building::FreeBuildTest
         }
         if (Rev > 5 || Parts.Num() != (Rev == 2 ? 2 : 3)) return Fail(TEXT("抢建产生多余构件"));
         const auto& Post = Parts[1];
-        // 角 2 对应 (-184,-184)，再右转 90° 后局部 A 指向地基 +Y，B 指向 -Y。
+        // 角 2 对应 (-180,-180)，再右转 90° 后局部 A 指向地基 +Y，B 指向 -Y。
         const auto Feet = Post.Pose().GetRelativeTransform(Base.Floor);
         if (Post.Id != 2 || !Post.Fixed() || Post.Slot != 2 || Post.Rotation != 6 || !Base.Supports(Post) ||
-            !Feet.TransformPosition(FVector(-8,0,-145)).Equals(FVector(-184,-176,0), .05) ||
-            !Feet.TransformPosition(FVector(8,0,-145)).Equals(FVector(-184,-192,0), .05) ||
+            !Feet.TransformPosition(FVector(-8,0,-150)).Equals(FVector(-180,-172,0), .05) ||
+            !Feet.TransformPosition(FVector(8,0,-150)).Equals(FVector(-180,-188,0), .05) ||
             Post.JointDamageA != FMath::Max(0, Rev-3)*50 || Post.JointDamageB != 0)
             return Fail(TEXT("柱脚位置或伤势换边"));
         if (Rev == 2)
@@ -569,6 +599,384 @@ namespace GH::Building::FreeBuildTest
         return false;
     }
 
+    bool FRun::ThreeStorey(const TArray<FPiece>& Parts)
+    {
+        const FTransform& Floor = Parts[0].Floor;
+        if (Rev < 1 || Rev > 3 || Parts.Num() != 1 + (Rev-1)*6) return Fail(TEXT("梯间未整批发布"));
+        const auto Build = [&](int32 Level)
+        {
+            // 第二笔从二楼实际落脚面起建，视线不穿过楼板。
+            const FVector Point = Floor.TransformPosition(FVector(Level ? -136. : 0.,-50.,320.*Level));
+            const FVector Aim = (Point - Eye()).GetSafeNormal();
+            FGHBuildRequest Request;
+            TArray<FPiece> Preview;
+            FText Hint;
+            const auto Status = Local->PreviewBatch(Eye(),Aim,Aim,EGHBuildRecipe::Stairwell,EPart::StairDeck,0,
+                Level,Preview,Request,&Hint);
+            if (Status != EPlacement::Ready || Request.Level != Level || Preview.Num() != 6 ||
+                Request.TargetId != (Level ? 6 : 1) || Preview[0].Id != Parts.Num()+1)
+                return Fail(*FString::Printf(TEXT("第 %d 层组合梯间失败，结果=%d 目标=%d 件数=%d %s"),
+                    Level+1,int32(Status),Request.TargetId,Preview.Num(),*Hint.ToString()));
+            return Send(Request,Preview[0].Id);
+        };
+        if (Rev == 1) return bFirst ? Build(0) : false;
+        if (Step != Rev)
+        {
+            for (int32 Level = 0; Level < Rev-1; ++Level)
+            {
+                const int32 First = 1 + Level*6;
+                const int32 Host = Level ? 6 : 0;
+                const auto& Plate = Parts[First+4];
+                const auto& Stairs = Parts[First+5];
+                for (int32 I = 0; I < 4; ++I)
+                {
+                    const auto& Post = Parts[First+I];
+                    if (Post.Kind != EPart::Post || Post.Level != Level || Post.Slot != I || Post.HostId != Host ||
+                        !Parts[Level ? 5 : 0].Supports(Post) || !Post.Supports(Plate))
+                        return Fail(TEXT("角柱接头越层或错位"));
+                }
+                if (Plate.Kind != EPart::StairDeck || Plate.Level != Level || Plate.HostId != Host ||
+                    Stairs.Kind != EPart::Stairs || Stairs.Level != Level || !Plate.Supports(Stairs) ||
+                    !FMath::IsNearlyEqual(Floor.InverseTransformPosition(Plate.Pose().GetLocation()).Z,
+                        310. + 320.*Level, .05))
+                    return Fail(TEXT("梯口、层高或宿主不一致"));
+            }
+            if (!NetworkChecks::StaticScene(*State,Parts.Num())) return Fail(TEXT("梯间实体或模型不同步"));
+            Step = Rev;
+        }
+
+        // Below 是必须实际踩到的构件下标，屋外路点不要求建筑支撑。
+        const FStop Route[] = {
+            {-285,-54,-1}, {-143,-54,0}, {116,-54,6}, {116,54,6}, {-143,54,5},
+            {-143,-54,5}, {116,-54,12}, {116,54,12}, {-143,54,11},
+            {116,54,12}, {116,-54,12}, {-143,-54,5}, {-143,54,5},
+            {116,54,6}, {116,-54,6}, {-143,-54,0}, {-285,-54,-1}, {-335,bFirst ? 210. : -140.,-1}
+        };
+        if (Walk == 4 && Rev == 2)
+        {
+            if (!Approach(*Local,Floor,Route[Walk].X,Route[Walk].Y) || !Standing(*Local,Parts[5])) return false;
+            return Build(1);
+        }
+        return Trip(Parts,Route,8);
+    }
+
+    // 各层梯间都由普通玩家实际抵达安装面后提交。每个补强点用一米和两米竖杆各一根。
+    bool FRun::OpenHeight(const TArray<FPiece>& Parts)
+    {
+        constexpr int32 Extra[] = {6,4,2,1,0,0,0};
+        constexpr int32 Flights = UE_ARRAY_COUNT(Extra);
+        const auto& Floor = Parts[0].Floor;
+        TArray<FStop, TInlineAllocator<64>> Route;
+        Route.Add(FStop{-285,-54,-1});
+        Route.Add(FStop{-143,-54,0});
+        int32 First = 1;
+        int32 Before = 1;
+        for (int32 L = 0; L < Flights; ++L)
+        {
+            const int32 Count = 2 * Extra[L];
+            const int32 Plate = First + Count + 4;
+            if (Rev >= Before && Rev <= Before + Count)
+            {
+                if (Parts.Num() != First + Rev - Before) return Fail(TEXT("补强提交与版本不一致"));
+                if (bFirst && Walk == Route.Num() - 1)
+                {
+                    if (!Approach(*Local,Floor,-143.,-54.) || !Standing(*Local,Parts[Route.Last().Below]))
+                        return false;
+                    FGHBuildRequest Request;
+                    if (Rev < Before + Count)
+                    {
+                        const auto* Bag = Local->GetController()->FindComponentByClass<UGHInventoryComponent>();
+                        if (!Bag || Bag->GetSnapshot().Revision < Local->GetBuildReply().InventoryRevision) return false;
+                        const int32 Stage = Rev - Before;
+                        const int32 Pin = Stage / 2;
+                        const int32 X = -70 + 60 * (Pin/2), Y = Pin % 2 ? 150 : -150;
+                        const int32 BaseZ = 320 * L;
+                        const bool bCap = Stage % 2 != 0;
+                        const FVector P = Floor.TransformPosition(FVector(X,Y,BaseZ + (bCap ? 100 : 0)));
+                        FGHPartSpec Spec;
+                        Spec.Shape = bCap ? EGHShape::Rod2 : EGHShape::Rod1;
+                        Spec.Material = Block::Stone;
+                        FPiece Plan;
+                        const auto Status = Local->PreviewBuild(Eye(),(P-Eye()).GetSafeNormal(),EPart::Module,0,
+                            Plan,Request,false,0,0,INDEX_NONE,0,nullptr,AutoLevel,Spec);
+                        if (Status != EPlacement::Ready || Plan.LocalCm != FIntVector(X,Y,BaseZ+(bCap ? 200 : 50)))
+                            return Fail(*FString::Printf(TEXT("补强点 %d 选位失败，结果=%d 局部=%s"),
+                                Pin,int32(Status),*Plan.LocalCm.ToString()));
+                        return Send(Request,Parts.Num()+1);
+                    }
+                    const FVector P = Floor.TransformPosition(FVector(-136.,-50.,320.*L));
+                    const auto Aim = (P-Eye()).GetSafeNormal();
+                    TArray<FPiece> Preview;
+                    FText Hint;
+                    const auto Status = Local->PreviewBatch(Eye(),Aim,Aim,EGHBuildRecipe::Stairwell,
+                        EPart::StairDeck,0,L,Preview,Request,&Hint);
+                    if (Status != EPlacement::Ready || Request.Level != L || Preview.Num() != 6 ||
+                        Request.TargetId != Parts[Route.Last().Below].Id)
+                        return Fail(*FString::Printf(TEXT("高塔梯间 %d 选位失败，结果=%d %s"),
+                            L+1,int32(Status),*Hint.ToString()));
+                    return Send(Request,Parts.Num()+1);
+                }
+            }
+            else if (Rev > Before + Count && Step < Before + Count + 1)
+            {
+                if (!Parts.IsValidIndex(Plate + 1) || Parts[Plate].Kind != EPart::StairDeck ||
+                    Parts[Plate].Level != L || !Parts[Plate].Supports(Parts[Plate+1]))
+                    return Fail(TEXT("梯段跨层或宿主错误"));
+                for (int32 I = 0; I < Count; I += 2)
+                {
+                    const auto& Rod = Parts[First + I];
+                    const auto& Cap = Parts[First + I + 1];
+                    if (Rod.Spec.Shape != EGHShape::Rod1 || Cap.Spec.Shape != EGHShape::Rod2 ||
+                        !Rod.Supports(Cap) || !Cap.Supports(Parts[Plate]))
+                        return Fail(TEXT("补强杆传力丢失"));
+                }
+                if (!NetworkChecks::StaticScene(*State,Parts.Num())) return Fail(TEXT("高塔碰撞或模型不同步"));
+                Step = Before + Count + 1;
+            }
+            Route.Add(FStop{116,-54,Plate+1});
+            Route.Add(FStop{116,54,Plate+1});
+            Route.Add(FStop{-143,54,Plate});
+            if (L + 1 < Flights) Route.Add(FStop{-143,-54,Plate});
+            First = Plate + 2;
+            Before += Count + 1;
+        }
+        const int32 Top = Route.Num() - 1;
+        for (int32 I = Top-1; I >= 0; --I) Route.Add(FStop(Route[I]));
+        Route.Add(FStop{-335,bFirst ? 210. : -140.,-1});
+        return Trip(Parts,Route,Top);
+    }
+
+    // 甲落地基，乙搭首段。甲沿楼梯逐层施工、钻穿三楼侧墙，乙现场登楼补洞。
+    // 双方均经过真实请求、碰撞、走位和版本同步。三层同槽的射线只允许穿过应有的孔。
+    bool FRun::CoBuildHouse(const TArray<FPiece>& Parts)
+    {
+        constexpr int32 Counts[] = {0,1,7,8,9,9,15,16,16,20,21,22,22,22};
+        if (Rev < 1 || Rev >= int32(UE_ARRAY_COUNT(Counts)) || Parts.Num() != Counts[Rev])
+            return Fail(TEXT("协作提交的版本与件数不符"));
+        const auto& Floor = Parts[0].Floor;
+        const auto Point = [&](int32 Level, double X, double Y, double Z)
+        {
+            return Floor.TransformPosition(FVector(X,Y,Level*320.+Z));
+        };
+        const auto Solid = [&](int32 Level, double X)
+        {
+            return Local->GetWorld()->LineTraceTestByChannel(Point(Level,X,-167.,130.),Point(Level,X,-213.,130.),
+                ECC_Visibility,FCollisionQueryParams(SCENE_QUERY_STAT(CoBuildHole),false,Local));
+        };
+        if (Step != Rev)
+        {
+            if (!NetworkChecks::StaticScene(*State,Parts.Num())) return Fail(TEXT("协作模型或碰撞不同步"));
+            if ((Rev >= 5 && (Solid(0,0.) || !Solid(0,-110.))) ||
+                (Rev >= 8 && (Solid(1,0.) || !Solid(1,-110.))) ||
+                (Rev >= 11 && (Solid(2,-110.) != (Rev != 12) || !Solid(2,100.))))
+                return Fail(TEXT("门、窗或钻孔在错误的层面发生变化"));
+            if (Rev >= 12)
+                UE_LOG(LogTemp,Display,TEXT("NetworkCoBuildHouse checked player=%d rev=%d lower=solid top=%s"),
+                    Player,Rev,Rev == 12 ? TEXT("open") : TEXT("patched"));
+            Step = Rev;
+        }
+
+        const FStop Route[] = {
+            {-285,-54,-1}, {-143,-54,0}, {116,-54,6}, {116,54,6}, {-143,54,5},
+            {-143,-54,5}, {116,-54,14}, {116,54,14}, {-143,54,13},
+            {116,54,14}, {116,-54,14}, {-143,-54,5}, {-143,54,5},
+            {116,54,6}, {116,-54,6}, {-143,-54,0}, {-285,-54,-1}, {-335,bFirst ? 210. : -140.,-1}
+        };
+        const int32 Landing = Rev < 5 ? 1 : Rev < 8 ? 4 : 8;
+        if (Rev == 1 && bFirst) return false;
+        if (Rev > 1 && (Rev == 13 || Walk != Landing || bFirst != (Rev < 12)))
+            return Trip(Parts,Route,8);
+        if (Rev > 1 && (!Approach(*Local,Floor,Route[Walk].X,Route[Walk].Y) ||
+            !Standing(*Local,Parts[Route[Walk].Below]))) return false;
+
+        const int32 Level = Rev < 5 ? 0 : Rev < 8 ? 1 : 2;
+        const auto Aim = [&](double X,double Y,double Z) { return (Point(Level,X,Y,Z)-Eye()).GetSafeNormal(); };
+        FGHBuildRequest Request;
+        auto Submit = [&](int32 Id)
+        {
+            UE_LOG(LogTemp,Display,TEXT("NetworkCoBuildHouse built player=%d step=%d"),Player,Rev+1);
+            return Send(Request,Id);
+        };
+        if (Rev == 11)
+        {
+            const auto* Bag = Local->GetController()->FindComponentByClass<UGHInventoryComponent>();
+            if (!Bag || Bag->GetSnapshot().Revision < Local->GetBuildReply().InventoryRevision) return false;
+            Local->Equip(EGHHeldItem::Drill);
+            Planet::FTerrainBrush Brush(Planet::ETool::Dig,Planet::FTerrainBrush::MinSteps);
+            Brush.Tune(Local->GetWorld());
+            FHitResult Hit;
+            const auto Direction = Aim(-110.,-190.,130.);
+            if (Local->TraceBrush(Brush,Eye(),Direction,Hit) != Planet::EBrushResult::Ready ||
+                !Parts[21].Owns(Cast<UGHBuildingBox>(Hit.GetComponent())))
+                return Fail(TEXT("钻机未命中三楼侧墙"));
+            Local->ServerEditTerrain(uint8(Brush.Tool),Eye(),Direction,Hit.ImpactPoint,Bag->GetSnapshot().Revision,
+                Brush.HalfMeters,Brush.Revision,Parts[21].Id,nullptr,Rev);
+            ExpectedRev = Rev+1;
+            return false;
+        }
+        if (Rev == 4 || Rev == 7 || Rev == 12)
+        {
+            const bool bRepair = Rev == 12;
+            const auto Direction = Aim(bRepair ? -110. : 0.,-190.,130.);
+            const auto Shape = bRepair ? Wall::EOpening::Free : Rev == 4 ? Wall::EOpening::Door : Wall::EOpening::Window;
+            FPiece Preview;
+            const auto Result = Local->PreviewWall(Eye(),Direction,Direction,bRepair ? EGHBuildAction::Patch :
+                EGHBuildAction::Cut,Preview,Request,nullptr,Shape);
+            if (Result != EPlacement::Ready || Request.TargetId != Parts.Last().Id)
+                return Fail(*FString::Printf(TEXT("门窗或补建预览失败，结果=%d 目标=%d"),int32(Result),Request.TargetId));
+            return Submit(Parts.Last().Id);
+        }
+        const auto Place = [&](EGHBuildRecipe Recipe, EPart Kind, int32 Turns)
+        {
+            const auto Direction = Rev == 1 ? Aim(0.,-50.,0.) : Aim(-136.,-50.,0.);
+            TArray<FPiece> Preview;
+            FText Hint;
+            const auto Status = Local->PreviewBatch(Eye(),Direction,Direction,Recipe,Kind,Turns,
+                Level,Preview,Request,&Hint);
+            if (Status != EPlacement::Ready || Preview.Num()+Parts.Num() != Counts[Rev+1] || Request.Level != Level)
+                return Fail(*FString::Printf(TEXT("协作施工失败，结果=%d 件数=%d %s"),
+                    int32(Status),Preview.Num(),*Hint.ToString()));
+            return Submit(Parts.Num()+1);
+        };
+        switch (Rev)
+        {
+        case 1:
+        case 5: return Place(EGHBuildRecipe::Stairwell,EPart::StairDeck,0);
+        case 2: return Place(EGHBuildRecipe::Line,EPart::Post,5);
+        case 3:
+        case 6:
+        case 10: return Place(EGHBuildRecipe::Line,EPart::Wall,3);
+        case 8: return Place(EGHBuildRecipe::Frame,EPart::Post,0);
+        case 9: return Place(EGHBuildRecipe::Rectangle,EPart::Roof,0);
+        default: return Fail(TEXT("未知协作施工阶段"));
+        }
+    }
+
+    bool FRun::Spiral(const TArray<FPiece>& Parts)
+    {
+        const auto& Floor = Parts[0].Floor;
+        if (Rev == 1)
+        {
+            if (!bFirst) return false;
+            auto* Library = Local->GetController()->FindComponentByClass<UGHBlueprintComponent>();
+            if (!Library) return Fail(TEXT("没有设计组件"));
+            if (!Step)
+            {
+                Step = Library->Register(BlueprintPreset(7));
+                return Step ? false : Fail(TEXT("未提交旋转梯设计"));
+            }
+            if (Library->Completed() != Step) return false;
+            if (Library->Result() != EPlacement::Ready) return Fail(TEXT("旋转梯登记失败"));
+            const auto Direction = (Floor.TransformPosition(FVector(-100,-50,0))-Eye()).GetSafeNormal();
+            FConstructionPlan Plan;
+            FGHBuildRequest Request;
+            const auto Status = Library->Preview(Eye(),Direction,0,false,false,0,{},Plan,Request);
+            if (Status != EPlacement::Ready || Plan.Added.Num() != 36 || Request.TargetId != 1)
+                return Fail(*FString::Printf(TEXT("旋转梯选位失败，结果=%d 目标=%d 构件=%d"),
+                    int32(Status),Request.TargetId,Plan.Problem));
+            Step = 0;
+            return Send(Request,2);
+        }
+        if (!Step)
+        {
+            if (Rev != 2 || !NetworkChecks::StaticScene(*State,37)) return Fail(TEXT("旋转梯复制不完整"));
+            for (int32 Index : {11,23,36})
+                if (!Parts.IsValidIndex(Index) || Parts[Index].Spec.Shape != EGHShape::Landing)
+                    return Fail(TEXT("缺少转向平台"));
+            Step = Rev;
+        }
+        const FStop Route[] = {
+            {-285,-150,-1}, {-150,-150,0}, {150,-150,11}, {150,150,23}, {-150,150,36},
+            {150,150,23}, {150,-150,11}, {-150,-150,0}, {-285,-150,-1}, {-335,bFirst ? 210. : -140.,-1}
+        };
+        return Trip(Parts,Route,4);
+    }
+
+    bool FRun::House(const TArray<FPiece>& Parts)
+    {
+        if (Rev != 77 || Parts.IsEmpty()) return Fail(TEXT("未收到完整住宅快照"));
+        const auto& Floor = Parts[0].Floor;
+        const auto Find = [&](int32 X,int32 Y,EPart Kind,int32 L = 0)
+        {
+            const auto Site = Floor.TransformPosition(FVector(400.*X,400.*Y,0.));
+            return Parts.IndexOfByPredicate([&](const FPiece& P)
+            {
+                return P.Fixed() && P.Kind == Kind && P.Level == L && P.Floor.GetLocation().Equals(Site,.1);
+            });
+        };
+        const int32 Entry = Find(0,-1,EPart::Foundation);
+        const int32 West = Find(-1,0,EPart::Foundation);
+        const int32 Run1 = Find(-1,0,EPart::Stairs);
+        const int32 Rise1 = Find(-1,0,EPart::StairDeck);
+        const int32 Bridge = Find(0,0,EPart::Deck);
+        const int32 Run2 = Find(0,0,EPart::Stairs,1);
+        const int32 Rise2 = Find(0,0,EPart::StairDeck,1);
+        const double Lane = bFirst ? -110. : 110.;
+        if (!Step)
+        {
+            if (Entry < 0 || West < 0 || Run1 < 0 || Rise1 < 0 || Bridge < 0 || Run2 < 0 || Rise2 < 0 ||
+                Parts[Run1].Rotation != 12 || Parts[Run2].Rotation ||
+                !Parts[Rise1].Supports(Parts[Run1]) || !Parts[Rise2].Supports(Parts[Run2]))
+                return Fail(TEXT("错格梯间或平台缺失"));
+            const auto Here = Floor.InverseTransformPosition(Local->GetActorLocation());
+            if (!Here.Equals(FVector(Lane,-480.,92.),12.) || !Standing(*Local,Parts[Entry])) return false;
+            if (!NetworkChecks::StaticScene(*State,191)) return Fail(TEXT("住宅碰撞或模型不同步"));
+            ++Step;
+        }
+        // 首层西侧梯向西上行，二楼跨过地基分界，转入中心格的东向梯。
+        const FStop Route[] = {
+            {Lane,-420,Entry}, {Lane,-108,0}, {-110,54,0}, {-263,54,West},
+            {-516,54,Run1}, {-516,-54,Run1}, {-263,-54,Rise1}, {-143,-54,Bridge},
+            {116,-54,Run2}, {116,54,Run2}, {-143,54,Rise2},
+            {116,54,Run2}, {116,-54,Run2}, {-143,-54,Bridge}, {-263,-54,Rise1},
+            {-516,-54,Run1}, {-516,54,Run1}, {-263,54,West}, {-110,54,0},
+            {Lane,-108,0}, {Lane,-480,Entry}
+        };
+        return Trip(Parts,Route,10);
+    }
+
+    // 甲到达三楼，乙确认远端着地后应答。甲回到起点再由乙完整往返。
+    bool FRun::Trip(const TArray<FPiece>& Parts,TConstArrayView<FStop> Route,int32 Top)
+    {
+        const auto& Floor = Parts[0].Floor;
+        const auto Observe = [&](EGHHeldItem Signal)
+        {
+            if (!Probe && Parts.IsValidIndex(Route[Top].Below) && Peer->HeldItem() == Signal &&
+                Standing(*Peer,Parts[Route[Top].Below]))
+            {
+                Probe = 1;
+                Local->Equip(Signal);
+            }
+            const auto Other = Floor.InverseTransformPosition(Peer->GetActorLocation());
+            return Probe && Peer->HeldItem() == EGHHeldItem::Shovel &&
+                (Scene == EScene::House ? Other.Y < -410. : Other.X < -260.);
+        };
+        if (!bFirst && Walk == 0 && !Observe(EGHHeldItem::Sword)) return false;
+        if (Walk == Route.Num())
+        {
+            if (bFirst && !Observe(EGHHeldItem::Drill)) return false;
+            if (!bFirst && Local->HeldItem() != EGHHeldItem::Shovel) return false;
+            const auto* Levels = Scene == EScene::OpenHeight ? TEXT("1..8..1 remote=8") :
+                Scene == EScene::SpiralSteps ? TEXT("1,2,1 remote=2") : TEXT("1,2,3,2,1 remote=3");
+            UE_LOG(LogTemp,Display,TEXT("Network%s trip player=%d levels=%s pieces=%d"),
+                Name,Player,Levels,int32(Algo::CountIf(Parts,[](const FPiece& P) { return P.Fixed(); })));
+            return Finish();
+        }
+        const FStop& Stop = Route[Walk];
+        if (!Approach(*Local,Floor,Stop.X,Stop.Y)) return false;
+        if (Stop.Below >= 0 && !Standing(*Local,Parts[Stop.Below])) return false;
+        if (Walk == Top)
+        {
+            const auto Signal = bFirst ? EGHHeldItem::Sword : EGHHeldItem::Drill;
+            if (Local->HeldItem() != Signal) Local->Equip(Signal);
+            if (Peer->HeldItem() != Signal) return false;
+        }
+        UE_LOG(LogTemp,Display,TEXT("Network%s walk player=%d step=%d position=%s"),
+            Name,Player,Walk,*Floor.InverseTransformPosition(Local->GetActorLocation()).ToString());
+        if (++Walk == Route.Num()) Local->Equip(EGHHeldItem::Shovel);
+        return false;
+    }
+
     bool FRun::Traverse(const TArray<FPiece>& Parts)
     {
         // 首先甲上楼，乙看到甲在洞口板站稳才回信。甲下楼让开后，乙走同一路线，甲检查乙的落脚面。
@@ -681,8 +1089,9 @@ namespace GH::Building::FreeBuildTest
             if (!bFirst) return false;
             const bool bStairs = Rev == 6;
             const FVector End = Floor.TransformPosition(FVector(-200,0,303));
-            if (bStairs && Local->PreviewBuild(Eye(), (End-Eye()).GetSafeNormal(), EPart::Deck, 0,
-                Preview, Request) != EPlacement::Occupied) return Fail(TEXT("开口板已经占用顶面却能重复放整板"));
+            if (bStairs && (Local->PreviewBuild(Eye(), (End-Eye()).GetSafeNormal(), EPart::Deck, 0,
+                Preview, Request) != EPlacement::NeedSupport || Preview.Level != 1 || Preview.HostId != 6))
+                return Fail(TEXT("从开口板继续加层应提示缺少二楼支点"));
             const auto Result = Local->PreviewBuild(Eye(), (End-Eye()).GetSafeNormal(),
                 bStairs ? EPart::Stairs : EPart::Post, 0, Preview, Request, false, 0, bStairs ? 0 : 6, bStairs ? INDEX_NONE : 2);
             if (Result != EPlacement::Ready || Request.TargetId != 6 || Preview.HostId != 6 ||
@@ -693,7 +1102,7 @@ namespace GH::Building::FreeBuildTest
         }
         if (Parts.Num() < 8 || Parts[7].HostId != 6 || Parts[7].FloorId != 1 ||
             Parts[7].Level != 1 || Parts[7].Slot != Parts[4].Slot || Parts[7].Rotation != 6 ||
-            !Floor.InverseTransformPosition(Parts[7].Pose().GetLocation()).Equals(FVector(-184,-184,461), .05))
+            !Floor.InverseTransformPosition(Parts[7].Pose().GetLocation()).Equals(FVector(-180,-180,470), .05))
             return Fail(TEXT("上柱装错楼层或角位"));
         const auto& Lower = Parts[4];
         const auto& Upper = Parts[7];
@@ -794,6 +1203,37 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFreePlacementNetworkTest, "GalaxyHaven.Netwo
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHMultiLevelNetworkTest, "GalaxyHaven.Network.MultiLevel",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHOpenHeightNetworkTest, "GalaxyHaven.Network.OpenHeight",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHOpenHeightNetworkTest::RunTest(const FString&)
+{
+    using namespace GH::Building::FreeBuildTest;
+    return Start(*this, EScene::OpenHeight, TEXT("OpenHeight"));
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHCoBuildHouseNetworkTest, "GalaxyHaven.Network.CoBuildHouse",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHCoBuildHouseNetworkTest::RunTest(const FString&)
+{
+    using namespace GH::Building::FreeBuildTest;
+    return Start(*this, EScene::CoBuildHouse, TEXT("CoBuildHouse"));
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHSpiralStepsNetworkTest, "GalaxyHaven.Network.SpiralSteps",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHSpiralStepsNetworkTest::RunTest(const FString&)
+{
+    using namespace GH::Building::FreeBuildTest;
+    return Start(*this, EScene::SpiralSteps, TEXT("SpiralSteps"));
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHThreeStoreyNetworkTest, "GalaxyHaven.Network.ThreeStorey",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHThreeStoreyHouseNetworkTest, "GalaxyHaven.Network.ThreeStoreyHouse",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHPlacementReplayNetworkTest, "GalaxyHaven.Network.PlacementReplay",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 
@@ -813,6 +1253,18 @@ bool FGHMultiLevelNetworkTest::RunTest(const FString&)
 {
     using namespace GH::Building::FreeBuildTest;
     return Start(*this, EScene::Levels, TEXT("MultiLevel"));
+}
+
+bool FGHThreeStoreyNetworkTest::RunTest(const FString&)
+{
+    using namespace GH::Building::FreeBuildTest;
+    return Start(*this, EScene::ThreeStorey, TEXT("ThreeStorey"));
+}
+
+bool FGHThreeStoreyHouseNetworkTest::RunTest(const FString&)
+{
+    using namespace GH::Building::FreeBuildTest;
+    return Start(*this, EScene::House, TEXT("ThreeStoreyHouse"));
 }
 
 bool FGHPlacementReplayNetworkTest::RunTest(const FString&)

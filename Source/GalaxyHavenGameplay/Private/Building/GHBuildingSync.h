@@ -25,6 +25,13 @@ struct FGHBuildingPage
     UPROPERTY()
     int32 Total = 0;
 
+    // 大积木片独占连续多页。Offset 始终指向未安装的构件，分片以字为单位。
+    UPROPERTY()
+    int32 WordOffset = 0;
+
+    UPROPERTY()
+    int32 WordTotal = 0;
+
     UPROPERTY()
     TArray<FGHPlacedPart> Records;
 };
@@ -32,6 +39,10 @@ struct FGHBuildingPage
 namespace GH::Building
 {
     constexpr int32 PageSize = 64;
+    constexpr int32 PageWords = 2048;
+    // 使用每个玩家独享的待发副本，构造分片后恢复原始字表。
+    void FillBuildingPage(FGHBuildingPage& Page, TArrayView<FGHPlacedPart> Outgoing,
+        int32 Limit, int32& Offset, int32& WordOffset);
     // 客户端每次确认后只接下一笔，超出历史范围时重新固定快照基线。
     int32 NextBase(int32 Confirmed, int32 Latest, int32 Capacity);
     enum class EPage { More, Complete, Invalid };
@@ -41,6 +52,10 @@ namespace GH::Building
         int32 Revision = INDEX_NONE;
         int32 Total = 0;
         TArray<FGHPlacedPart> Records;
+        TArray<uint32> BlockWords;
+        int32 BlockId = 0;
+        int32 WordTotal = 0;
+        uint32 BlockCRC = 0;
 
         EPage Append(const FGHBuildingPage& Page);
     };
@@ -87,6 +102,7 @@ private:
     TArray<FGHPlacedPart> Outgoing;
     GH::Building::FDelivery Delivery;
     int32 Offset = 0;
+    int32 WordOffset = 0;
     uint32 Sequence = 0;
     bool bSending = false;
 

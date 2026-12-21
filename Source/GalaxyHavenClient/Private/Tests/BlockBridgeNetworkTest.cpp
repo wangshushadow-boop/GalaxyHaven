@@ -91,7 +91,7 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair, bool bFullBa
             const int32 Phase = R.Drill.Step(Rev);
             const auto& Parts = State->GetHomePieces();
             const auto& Floor = Parts[0].Floor;
-            const int32 Left = Block::Index({-1,0,2});
+            const int64 Left = Block::Index({-1,0,2});
             const auto Send = [&](const FGHBuildRequest& Intent, int32 Revision, EPlacement Expected = EPlacement::Ready)
             {
                 Local->Equip(Intent.BlockTool == uint8(Block::ETool::Shoot) ? EGHHeldItem::BlockGun : EGHHeldItem::Empty);
@@ -125,7 +125,7 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair, bool bFullBa
                     if (P.GroupId || P.Body.IsValid() || !P.Cells.IsEmpty()) return Fail(TEXT("已清除的积木仍有形状"));
                     continue;
                 }
-                if (!P.Fixed() || !P.Body.IsValid() || P.Cells.Num() != 2 || Block::Find(P.Cells,Left) != Block::Wood)
+                if (!P.Fixed() || !P.Body.IsValid() || P.Cells.Num() != Block::Stride || Block::Find(P.Cells,Left) != Block::Wood)
                     return Fail(TEXT("重建的左墩格号或材质不符"));
                 ++Active;
             }
@@ -200,8 +200,8 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair, bool bFullBa
         if (!bA && Run->Checked == INDEX_NONE && Rev == 1) Run->Checked = 0;
         const bool bStone = bRepair && Rev >= 5;
         if (Stage > 6 || State->GetBuildRecoveryCount() != int32(bStone && bA)) return Fail(TEXT("意外提交或恢复"));
-        const int32 Left = Block::Index({-1,0,2}), Right = Block::Index({1,0,2});
-        const int32 Deck = Block::Index({-1,1,2});
+        const int64 Left = Block::Index({-1,0,2}), Right = Block::Index({1,0,2});
+        const int64 Deck = Block::Index({-1,1,2});
         if (Rev != Run->Checked)
         {
             if (Rev != Run->Checked + 1) return Fail(TEXT("遗漏版本"));
@@ -234,9 +234,9 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair, bool bFullBa
                     Run->LeftMesh = LeftVisual;
                     Run->OriginalBox = P.Body;
                 }
-                for (int32 I = 0; I < P.Cells.Num(); I += 2)
+                for (int32 I = 0; I < P.Cells.Num(); I += Block::Stride)
                 {
-                    const int32 Key = Block::KeyAt(P.Cells, I);
+                    const int64 Key = Block::KeyAt(P.Cells, I);
                     const bool bPier = (Key == Left && Stage >= 2 && Stage <= 4) || (Key == Right && Stage >= 3 && Stage <= 5);
                     const uint8 Material = bStone && Key == Right ? Block::Stone : Block::Wood;
                     if (Block::MatAt(P.Cells, I) != Material || (!bPier && !(Stage >= 4 && Key >= Deck && Key <= Deck + 2)))
@@ -273,7 +273,7 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair, bool bFullBa
             {
                 if (!Group->IsActiveGroup()) continue;
                 const auto& Members = Group->GetMembers();
-                if (++Active > 1 || Members.Num() != 1 || Members[0].Cells.Num() != 6 ||
+                if (++Active > 1 || Members.Num() != 1 || Members[0].Cells.Num() != 3 * Block::Stride ||
                     !Parts.ContainsByPredicate([&](const FPiece& P)
                     {
                         return P.Kind == EPart::Block && P.Id == Members[0].Id &&
@@ -327,7 +327,7 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair, bool bFullBa
             const auto Result = Local->PreviewBlock(Eye, Aim(bRight), Aim(bLine || bRight), Tool, Material, Plan, Request);
             if (Result != EPlacement::Ready || Request.StartCell != (bLine ? Deck : bRight ? Right : Left) ||
                 Request.EndCell != (bLine ? Deck+2 : Request.StartCell))
-                return Fail(*FString::Printf(TEXT("预览或命中格错误 result=%d cells=%d,%d"), int32(Result), Request.StartCell, Request.EndCell));
+                return Fail(*FString::Printf(TEXT("预览或命中格错误 result=%d cells=%lld,%lld"), int32(Result), Request.StartCell, Request.EndCell));
             if (bRepair && Tool == Block::ETool::Repair)
             {
                 // 分别检查木墩、石墩。修复前后几何版本相同，旧查询不得覆盖最新回执。
@@ -337,7 +337,7 @@ static bool RunBlockBridge(FAutomationTestBase& Test, bool bRepair, bool bFullBa
                 const int32 Damage = int32(GH::Debug::Read(World, EGHParam::ShotDamage));
                 const int32 ExpectedHP = Run->bRepaired ? Full : Block::RemainingHP(Material, Full, Damage, World);
                 if (Maximum != Full || HP != ExpectedHP) return Fail(TEXT("查询耐久与实际材料或修复结果不符"));
-                UE_LOG(LogTemp, Display, TEXT("NetworkBlockRepair health=%d/%d cell=%d rev=%d"),
+                UE_LOG(LogTemp, Display, TEXT("NetworkBlockRepair health=%d/%d cell=%lld rev=%d"),
                     HP, Maximum, Request.StartCell, Rev);
                 // 完好时界面会阻止提交，此处仍发送一次以验证服务器拒绝且不扣料。
             }

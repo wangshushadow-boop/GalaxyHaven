@@ -37,7 +37,7 @@ bool FGHWinchTest::RunTest(const FString&)
     FGHWinchPoint Right, Top, Hole;
     if (!TestTrue(TEXT("整墙记录原编号和实际命中位置，不吸附到格心"),
         MakeWinchPoint(Panel,RightHit,X,Right) && Right.Id == 20 && Right.WallId == 20 &&
-        Right.GroupId == 0 && Right.Cell == 11 * Wall::Columns + 20 && Right.Local == RightHit &&
+        Right.GroupId == 0 && Right.Cell == 11 * Wall::Columns + 22 && Right.Local == RightHit &&
         MakeWinchPoint(Panel,TopHit,X,Top) && MakeWinchPoint(Panel,Middle,X,Hole))) return false;
     FGHWinchPoint Edge;
     auto CutFirst = Panel;
@@ -48,8 +48,8 @@ bool FGHWinchTest::RunTest(const FString&)
         !HasWinchMaterial(CutFirst, Right) && HasWinchMaterial(CutFirst, Top) && HasWinchMaterial(Panel, Right));
     TestTrue(TEXT("沿法线内退判定侧边、顶面与正面角点归属"),
         MakeWinchPoint(Panel,FVector(0,-200,0),-Y,Edge) && Edge.Cell == 6 * Wall::Columns + 8 &&
-        MakeWinchPoint(Panel,FVector(0,0,130),Z,Edge) && Edge.Cell == 12 * Wall::Columns + 16 &&
-        MakeWinchPoint(Panel,FVector(10,200,130),X,Edge) && Edge.Cell == 12 * Wall::Columns + 24);
+        MakeWinchPoint(Panel,FVector(0,0,130),Z,Edge) && Edge.Cell == 12 * Wall::Columns + 18 &&
+        MakeWinchPoint(Panel,FVector(10,200,130),X,Edge) && Edge.Cell == 13 * Wall::Columns + 27);
     const auto RejectHit = [&](const TCHAR* Label, const FPiece& Part, FVector Local, FVector Normal)
     {
         auto Saved = Right;
@@ -61,6 +61,16 @@ bool FGHWinchTest::RunTest(const FString&)
         const auto Before = Point;
         TestTrue(Label, !RemapWinchPoint(Pieces,Point,Changed) && Same(Before,Point));
     };
+    FGHWinchPoint Cap;
+    TestTrue(TEXT("无梁墙顶可挂单端"), MakeWinchPoint(Panel,FVector(10,10,160),X,Cap));
+    auto WithBeam = House;
+    auto Beam = Panel;
+    Beam.Kind = EPart::Beam;
+    Beam.Id = 21;
+    WithBeam.Add(Beam);
+    Wall::RefreshCovers(WithBeam);
+    RejectMove(TEXT("新梁接管封边后不继承旧墙挂点"), WithBeam,Cap,{2});
+
     RejectHit(TEXT("超出墙厚不能绑定"), Panel,FVector(11,0,0),X);
     RejectHit(TEXT("空的延伸格不能绑定"), Panel,FVector(10,210,0),X);
     RejectHit(TEXT("拒绝反向侧面法线"), Panel,FVector(0,200,0),-Y);
@@ -88,7 +98,7 @@ bool FGHWinchTest::RunTest(const FString&)
     RejectMove(TEXT("挂点格被切掉必须释放"), Split.Pending,Hole,Split.Changed);
     RejectHit(TEXT("已挖空区域不能新建挂点"), Split.Pending[1],Middle,X);
     TestTrue(TEXT("洞内侧面归属右片第一列"), MakeWinchPoint(Split.Pending[2],
-        FVector(0,2.5 * Wall::CellWidth,0),-Y,Edge) && Edge.Cell == 6 * Wall::Columns + 19);
+        FVector(0,3. * Wall::CellWidth,0),-Y,Edge) && Edge.Cell == 6 * Wall::Columns + 21);
     TestTrue(TEXT("挂点随右侧新片迁移，原墙编号和局部坐标不变"),
         RemapWinchPoint(Split.Pending,Right,Split.Changed) && Right.Id == 21 &&
         Right.GroupId == 0 && Right.WallId == 20 && Right.Local == RightHit);
@@ -119,6 +129,12 @@ bool FGHWinchTest::RunTest(const FString&)
         PlanWall(Restored.Pending,20,TopHit,TopHit,Wall::EStroke::Cut,Preview,&Recuts) == EPlacement::Ready))
         return false;
     RejectMove(TEXT("新挂点不得吸回同格旧动态片"), Recuts.Pending,Fresh,Recuts.Changed);
+    auto Drilled = Restored.Pending;
+    Drilled[3].Drill.Remaining = .5f;
+    Drilled[3].Drill.Boxes.Add(FBox::BuildAABB(FVector(0,100,100),FVector(10,50,20)));
+    RejectHit(TEXT("原格仍属于残墙，钻空位置不能重新挂绳"), Drilled[3],TopHit,X);
+    RejectMove(TEXT("残墙上的挂点被钻空时立即释放"), Drilled,Dynamic,{3});
+    TestFalse(TEXT("客户端同步隐藏已钻空的挂点"), HasWinchMaterial(Drilled[3],Dynamic));
     auto Cleared = Restored.Pending;
     Cleared[3].GroupId = 21;
     RejectMove(TEXT("原成员换组仍应释放"), Cleared,Dynamic,{3});

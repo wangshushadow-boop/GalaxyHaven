@@ -130,7 +130,7 @@ namespace GH::DebugTests
                 const auto Settings = Tuning(*World);
                 if (TurnDegrees(*World,EPart::Foundation)!=45 || TurnDegrees(*World,EPart::Decor)!=60 ||
                     Settings.SnapEnterCm!=18 || Settings.SnapExitCm!=22 || State->GetChart().Home.DiameterM!=210 ||
-                    Debug::Read(World,P::BuildRepeat)!=.35) return Fail(TEXT("重启后未读取保存的本机和专服配置"));
+                    Debug::Read(World,P::BuildPixels)!=7.) return Fail(TEXT("重启后未读取保存的本机和专服配置"));
                 if (Camera->GetCameraComponent()->FieldOfView != 103.f) return false;
                 if (!CheckSources(Test,*PC,*State)) return Fail(TEXT("关闭调试后基线与玩法不一致"));
                 UE_LOG(LogTemp,Display,TEXT("NetworkTuningRestart OK turn=45 snap=18/22 diameter=210 fov=103"));
@@ -208,9 +208,9 @@ namespace GH::DebugTests
                 else if (Phase==1)
                 {
                     Panel->Edit(P::BaseFov,103);
-                    Panel->EditRelated(P::BuildRepeat,.35);
+                    Panel->EditRelated(P::BuildPixels,7.);
                     Panel->Edit(P::InspectShot,1);
-                    if (Store->Get(P::BaseFov)!=103 || Store->Get(P::BuildRepeat)!=.35)
+                    if (Store->Get(P::BaseFov)!=103 || Store->Get(P::BuildPixels)!=7.)
                         return Fail(TEXT("本地参数没有即时生效"));
                     Panel->BeginDrag(P::FoundationTurn);
                     for (int32 N : {30,60,90,45}) Panel->Edit(P::FoundationTurn,N);
@@ -415,7 +415,7 @@ namespace GH::DebugTests
                             {
                                 const FVector Eye = Pawn->GetActorLocation() + Up*150. +
                                     Pawn->GetActorForwardVector().RotateAngleAxis(15.*I, Up)*480.;
-                                Building::FBlueprintPlan Plan;
+                                Building::FConstructionPlan Plan;
                                 if (Book->Preview(Eye, -Up, 0, false, true, 0, {}, Plan, BeforeEdit) ==
                                     Building::EPlacement::Ready) break;
                                 if (I == 23) return Fail(TEXT("调参前没有可用蓝图落点"));

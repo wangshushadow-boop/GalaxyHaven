@@ -160,7 +160,7 @@ def server_flags(case, automation, server_tests, build_traffic):
     elif case in ("AirCombo", "HitFeedback", "HitDebug", "HitRace", "MeleeInput", "MeleeCancel", "Actions", "PoseMix", "ArcheryInput", "Firearms", "ArcheryParty", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt"):
         flags.append("-GHArcheryRange")
     elif case in JOURNEY or case in ("SkillVariant", "QuestVariant", "WorkPose", "ToolPose", "PoseFallback", "Wildlife",
-                                     "PlayerSettings", "Hotbar", "PlacementInput", "DragWall"):
+                                     "PlayerSettings", "Hotbar", "PlacementInput", "DragWall", "BatchPlacement", "ThreeStorey"):
         # 伤害断言、纯游荡轨迹和持续操作界面的用例需要隔离随机袭击。
         flags.append("-GHWildPeace")
     if case == "Wildlife":
@@ -173,8 +173,13 @@ def server_flags(case, automation, server_tests, build_traffic):
         flags.extend(["-GHBlockTestStone", "-GHBuildPageSize=1", "-GHWildPeace"])
     elif case in SIEGE or case in BLUEPRINT:
         flags.extend(["-GHFullBag", "-GHBuildPageSize=1", "-GHWildPeace"])
+    if case in ("OpenHeight", "ModuleFit", "AssemblyRecovery", "CoBuildHouse", "SpiralSteps"):
+        flags.extend(["-GHFullBag", "-GHWildPeace"])
     if case == "BlockRepair":
         flags.extend(["-GHBlockTestStone", "-GHBuildPageSize=1"])
+    if case == "ThreeStoreyHouse":
+        flags.extend(["-GHKeepHouse", "-GHWildPeace", "-GHBuildPageSize=16",
+                      f"-ExecCmds={automation} ^GalaxyHaven.Server.HouseScene$"])
     if case == "HomeReopen":
         flags.extend(["-GHKeepReopenedHome", "-GHBuildPageSize=2",
                       f"-ExecCmds={automation} ^GalaxyHaven.Server.HomeScene$"])
@@ -189,7 +194,8 @@ def server_flags(case, automation, server_tests, build_traffic):
 
 def wait_for_tests(tests, processes):
     """仅在每一个预期的自动化测试都明确成功时返回成功。"""
-    deadline = time.monotonic() + 190
+    deadline = time.monotonic() + (300 if any(name.endswith((".OpenHeight", ".CoBuildHouse")) for _, name in tests) else 190)
+    failed = False
     while tests and time.monotonic() < deadline:
         for path, name in tests.copy():
             data = read_log(path) if path.exists() else ""
@@ -197,7 +203,10 @@ def wait_for_tests(tests, processes):
             if match:
                 print(path.name, name, match[1], flush=True)
                 if match[1] != "Success":
-                    return False
+                    # 同一专服的独立规则测试继续收集失败，联机双方依赖对端，失败后直接退出。
+                    if len(processes) != 1:
+                        return False
+                    failed = True
                 tests.remove((path, name))
             elif "No automation tests matched" in data:
                 return False
@@ -207,7 +216,7 @@ def wait_for_tests(tests, processes):
     if tests:
         print("超时", tests)
         return False
-    return True
+    return not failed
 
 
 def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic, quick=False,
@@ -319,16 +328,22 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         server, log = start("Server", "/Engine/Maps/Entry?GalaxySeed=2026", "-server", "-nullrhi",
                             f"-port={port}", "-MULTIHOME=127.0.0.1", *flags)
         address = workspace.wait_for_server(server, log)
-        if case == "HomeReopen":
+        if case in ("HomeReopen", "ThreeStoreyHouse"):
             deadline = time.monotonic() + 130
             while time.monotonic() < deadline and server.poll() is None:
                 data = read_log(log)
-                if "ServerReopen ready" in data and re.search(
+                # 住宅测试等两人入场后才结束，需先等建成标志再启动客户端。
+                if case == "ThreeStoreyHouse":
+                    if "ServerHouseScene OK" in data:
+                        break
+                    if re.search(r"Result=\{Fail\}.*Path=\{GalaxyHaven.Server.HouseScene\}", data):
+                        return False
+                elif "ServerReopen ready" in data and re.search(
                         r"Result=\{Success\}.*Path=\{GalaxyHaven.Server.HomeScene\}", data):
                     break
                 time.sleep(.5)
             else:
-                print("重开家园现场未准备好")
+                print(case, "专服现场未准备好")
                 return False
         clients = ()
         if server_tests:
@@ -337,12 +352,18 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             test = "GalaxyHaven.Network." + case
             server_case = {"ArcheryInterrupt": "Archery", "ArcheryQuiver": "ArcheryQuiver"}.get(case)
             tests = [(log, "GalaxyHaven.Server." + server_case)] if server_case else []
+            if case == "ThreeStoreyHouse":
+                tests.append((log, "GalaxyHaven.Server.HouseScene"))
             if case in STRUCTURE_LOSSES:
                 tests.append((log, "GalaxyHaven.Server.StructureLoss"))
             clients = ("Client1",) if case in SINGLE_BUILDER else ("Client1", "Client2")
             limit = f"t.MaxFPS {max_fps}," if max_fps else ""
             for client in clients:
                 display = ["-ResX=1000", "-ResY=720"]
+                if case == "ModuleFit":
+                    if os.environ.get("GH_TEST_WIDE") == "1":
+                        display = ["-ResX=1920", "-ResY=1080", "-culture=en"]
+                    display.append(f"-GHBuildFrames={session / 'ModuleFit'}")
                 if case in ("Traversal", "Terrain", "ArcheryInput"):
                     # 窗口移动、界面缩放都不应改变屏幕准星和鼠标射线的对应关系。
                     display = (["-ResX=1280", "-ResY=720"] if client == "Client1" else

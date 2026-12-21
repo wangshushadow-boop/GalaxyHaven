@@ -57,9 +57,11 @@ private:
     friend class UGHBlueprintComponent;
     UGHBuildingBox* MakeStaticBox(const FTransform& Pose, const GH::Building::Wall::FBoxPart& Shape,
         UGHBuildingBox* Parent, bool bEnabled);
-    bool CommitBlueprint(TArray<GH::Building::FPiece>& Added, TFunctionRef<bool()> Charge);
+    bool CommitConstruction(TArray<GH::Building::FPiece>& Added, TFunctionRef<bool()> Charge,
+        TConstArrayView<int32> Retired = {});
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FGHHomeSceneTest;
+    friend class FGHHouseSceneTest;
     int32 FailBlueprintPart = INDEX_NONE;
 #endif
     friend class UGHTerrainSync;
@@ -68,10 +70,10 @@ private:
     void Start(AGHGalaxyGameState& OwnerState);
     void InstallChunks(TArray<GH::Planet::FChunkMesh>&& Built);
     void RefreshTerrain(const TArray<FIntVector>& Dirty);
-    void SyncBuildings();
+    void SyncBuildings(int32 FirstStaged = MAX_int32);
     void RemoveBuilding(UGHBuildingBox& Box);
     void RefreshBlock(const GH::Building::FPiece& Old, GH::Building::FPiece& Next);
-    TMap<int32,uint8> ChangedBoxes;
+    TMap<int32,TSet<int32>> ChangedBoxes;
     void SyncDebris();
     bool RestoreDebris();
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;

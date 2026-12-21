@@ -155,7 +155,7 @@ namespace GH::MeleeCancel
                         !Mouse(EKeys::LeftMouseButton,true) || !Tap(EKeys::X) || Local->HeldItem()!=EGHHeldItem::Empty ||
                         !Mouse(EKeys::LeftMouseButton,false) || Sent.Id!=Reply.Id || Moves.HeldMs()>=0)
                         return Fail(TEXT("持键收起地形工具后松键误触发攻击"));
-                    // B 会打开建造背包并释放鼠标。改为建造按下后直接换剑，松键仍属于原按压。
+                    // 建造按下后直接换剑，松键仍属于原按压。
                     if (!Tap(EKeys::Three) || !Mouse(EKeys::LeftMouseButton,true) ||
                         !Tap(EKeys::K) || Local->HeldItem()!=EGHHeldItem::Sword ||
                         !Mouse(EKeys::LeftMouseButton,false) || Sent.Id!=Reply.Id || Moves.HeldMs()>=0)

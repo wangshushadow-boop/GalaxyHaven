@@ -28,7 +28,7 @@ namespace GH::Building::BlastTest
     {
         const auto& Parts = State.GetHomePieces();
         if (Parts.Num() != (Rev == 5 ? 3 : 2)) return false;
-        // 4 米墙第二发之后，顶行第 19 列仍在两球之外，却与下方断开。
+        // 4 米墙第二发之后，顶行第 21 列仍在两球之外，却与下方断开。
         if (Rev == 5 && (Parts[2].Id != 3 || Parts[2].GroupId != 3 || Parts[2].WallId != 2 ||
             Parts[2].Body.IsValid() || Parts[2].Cells.Num() != Wall::Count)) return false;
         const auto& Base = Parts[0];
@@ -44,6 +44,7 @@ namespace GH::Building::BlastTest
         TArray<FHitResult> Hits;
         TSet<const UGHBuildingBox*> Affected;
         Solid = 0;
+        int32 Covered = 0;
         for (int32 I = 0; I < Wall::Count; ++I)
         {
             // 按原始整墙和两次球心独立计算，不能用服务器下发的上一版材料当作答案。
@@ -59,7 +60,7 @@ namespace GH::Building::BlastTest
                 bKeep &= !AffectedBy(Shot);
             if (Rev == 5)
             {
-                const bool bDetached = I == 12 * Wall::Columns + 19;
+                const bool bDetached = I == 12 * Wall::Columns + 21;
                 if (Parts[2].Cells[I] != uint8(bDetached) || (bDetached && !bKeep)) return false;
                 bKeep &= !bDetached;
             }
@@ -67,17 +68,20 @@ namespace GH::Building::BlastTest
             const FVector C = Pose.TransformPosition(Cell);
             State.GetWorld()->LineTraceMultiByObjectType(Hits, C + Offset, C - Offset,
                 FCollisionObjectQueryParams(ECC_WorldDynamic), Query);
-            if (Hits.Num() != int32(bKeep)) return false;
-            if (!bKeep) continue;
+            const int32 Row = I / Wall::Columns;
+            const bool bSeal = (Row == 13 || Row == 14) && P.Cells[12 * Wall::Columns + I % Wall::Columns];
+            if (Hits.Num() != int32(bKeep || bSeal)) return false;
+            if (!bKeep && !bSeal) continue;
+            ++Covered;
             const auto* Box = Cast<UGHBuildingBox>(Hits[0].GetComponent());
             if (!Box || Box->PieceIndex != 1 || Box->GetCollisionResponseToChannel(ECC_Pawn) != ECR_Block ||
                 !FMath::IsNearlyEqual(double(Hits[0].Distance), 20., .2)) return false;
-            ++Solid;
+            if (bKeep) ++Solid;
             if (Rev < 5 && AffectedBy(Rev - 3)) Affected.Add(Box);
         }
         // 球内各格的真实碰撞必须来自同一构件的多个盒，避免只测到单盒爆破。
         Boxes = Affected.Num();
-        return (Rev == 5 || Boxes > 1) && WallTest::HasModel(*P.Body.Get(), TEXT("HomeBuildingVisual"), Pose, Solid);
+        return (Rev == 5 || Boxes > 1) && WallTest::HasModel(*P.Body.Get(), TEXT("HomeBuildingVisual"), Pose, Covered);
     }
 }
 

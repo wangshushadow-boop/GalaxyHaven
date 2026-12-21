@@ -23,6 +23,11 @@ namespace GH::Building
 
         bool InsideSolid(const FPiece& Part, FVector Local)
         {
+            if (Part.Drill.Edited())
+                return Part.Drill.Boxes.ContainsByPredicate([&](const FBox& Box)
+                {
+                    return InsideBox(Local - Box.GetCenter(), Box.GetExtent());
+                });
             if (Part.Kind != EPart::StairDeck && Part.Kind != EPart::Stairs) return InsideBox(Local, Part.Extent());
             return Part.CollisionBoxes().ContainsByPredicate([&](const auto& Box)
             {
@@ -38,6 +43,7 @@ namespace GH::Building
 
         bool OwnsCell(const FPiece& Part, int32 Cell)
         {
+            if (Wall::OwnsCover(Part.Cells, Part.WallCover, Cell)) return true;
             if (Part.Cells.IsEmpty()) return !Part.WallId && Wall::Original(Cell);
             return Part.Cells.Num() == Wall::Count && Part.Cells[Cell] == 1;
         }
@@ -72,6 +78,7 @@ namespace GH::Building
     bool HasWinchMaterial(const FPiece& Part, const FGHWinchPoint& Point)
     {
         return Part.Id == Point.Id && Part.GroupId == Point.GroupId && !Part.bRemoved &&
+            (!Part.Drill.Edited() || InsideSolid(Part,Point.Local)) &&
             (Part.Kind != EPart::Wall || (Point.WallId == Part.OriginalId() && Point.Cell >= 0 &&
                 Point.Cell < Wall::Count && OwnsCell(Part, Point.Cell)));
     }
@@ -87,6 +94,7 @@ namespace GH::Building
         Result.Local = Local;
         if (Part.Kind == EPart::Wall)
         {
+            if (Part.Drill.Edited() && (!InsideSolid(Part,Local) || !InsideSolid(Part,Probe))) return false;
             Result.WallId = Part.OriginalId();
             if (Result.WallId <= 0 || Result.WallId > Part.Id) return false;
             Result.Cell = AnchorCell(Part,Probe);
@@ -113,7 +121,7 @@ namespace GH::Building
         }
         if (Point.WallId <= 0 || Point.WallId != Old.OriginalId() || Point.Cell < 0 ||
             Point.Cell >= Wall::Count || !InsideCell(Point.Local,Point.Cell)) return false;
-        if (CanAnchor(Old) && OwnsCell(Old,Point.Cell))
+        if (CanAnchor(Old) && OwnsCell(Old,Point.Cell) && (!Old.Drill.Edited() || InsideSolid(Old,Point.Local)))
         {
             Point.GroupId = Old.GroupId;
             return true;
@@ -128,7 +136,7 @@ namespace GH::Building
                 Part.FloorId != Old.FloorId || Part.Slot != Old.Slot) continue;
             // 旧动态片可以与后来补回的静态材料占同一格。它不能接收本次被切掉的挂点。
             if (Part.GroupId && !Changed.Contains(I)) continue;
-            if (!OwnsCell(Part,Point.Cell)) continue;
+            if (!OwnsCell(Part,Point.Cell) || (Part.Drill.Edited() && !InsideSolid(Part,Point.Local))) continue;
             if (Owner) return false;
             Owner = &Part;
         }

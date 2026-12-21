@@ -54,7 +54,7 @@ bool FGHBlockMaterialTest::RunTest(const FString&)
         Cost[GH::Inventory::Wood] == -1 && Cost[GH::Inventory::Stone] == 0);
     const auto Good = Cost;
     TestTrue(TEXT("拒绝越界、重复、非法换料和假修复，费用输出不变"),
-        !PlanCost(ETool::Fill, {{1,0,Wood}, {Count,0,Stone}}, Cost) &&
+        !PlanCost(ETool::Fill, {{1,0,Wood}, {SectionCells,0,Stone}}, Cost) &&
         !PlanCost(ETool::Line, {{1,0,Wood}, {1,0,Wood}}, Cost) &&
         !PlanCost(ETool::Replace, {{1,0,Stone}}, Cost) &&
         !PlanCost(ETool::Place, {{1,Wood,Stone}}, Cost) &&
@@ -78,44 +78,48 @@ bool FGHBlockReplicaTest::RunTest(const FString&)
     TArray<uint32> Data;
     Pack({}, {}, Data);
     TestTrue(TEXT("空快照"), Data.IsEmpty() && Unpack({}, Data, Current) && Current.IsEmpty());
+    const int64 Far = SectionStart(4096) + SectionCells - 1;
     Append(Before, 0, Wood);
     Append(Before, 7, Stone);
     Append(Before, 8, Wood);
-    Append(Before, Count - 1, Stone);
+    Append(Before, Far, Stone);
     Pack({}, Before, Data);
-    if (!TestTrue(TEXT("首末格、跨字与空段"),
-        Data.Num() == 3 && Data[0] == (1u + 2u * 78125u) && Data[1] == ((1u << 20) | 1u) &&
+    if (!TestTrue(TEXT("两段间无填充，段内格号与材料独立"),
+        Data == TArray<uint32>{0,3,8192,16384 + 7,8192 + 8,4096,1,16384 + 6399} &&
         Unpack({}, Data, Current) && Current == Before)) return false;
     Append(Next, 0, Wood);
     Append(Next, 7, Wood);
-    Append(Next, Count - 1, Stone);
+    Append(Next, Far, Stone);
     Pack(Before, Next, Data);
-    if (!TestTrue(TEXT("换料与中间整字清空，末字沿用基线"),
-        Data.Num() == 2 && Data[0] == (1u + 78125u) && Data[1] == (1u << 20) &&
+    if (!TestTrue(TEXT("换料与清格，末段沿用基线"),
+        Data == TArray<uint32>{0,2,8192 + 7,8} &&
         Unpack(Current, Data, Current) && Current == Next)) return false;
     Pack(Next, Next, Data);
     TestTrue(TEXT("同形不发，原地解码无需另存基线"),
         Data.IsEmpty() && Unpack(Current, Data, Current) && Current == Next);
     Pack(Next, {}, Data);
-    TestTrue(TEXT("清空整个片段"), Data.Num() == 2 &&
+    TestTrue(TEXT("删除末格时两个空段均有显式差量"), Data == TArray<uint32>{0,0,4096,0} &&
         Unpack(Current, Data, Current) && Current.IsEmpty());
 
     Current = Next;
     TArray<uint32> Oversized;
     Oversized.Init(0u, MaxWords + 1);
-    TestTrue(TEXT("重复、乱序、越界、非法材质、超限和奇数字节基线均回滚"),
+    TestTrue(TEXT("重复、乱序、越界、非法材质、超限和不完整基线均回滚"),
         !Unpack(Before, {1u, 1u}, Current) &&
-        !Unpack(Before, {1u << 20, 1u}, Current) &&
-        !Unpack(Before, {uint32(MaxWords) << 20}, Current) &&
-        !Unpack(Before, {1u, (1u << 20) | 390625u}, Current) &&
+        !Unpack(Before, {0x7fffffffu,1,8192}, Current) && !Unpack(Before, {0x80000000u,1,8192}, Current) &&
+        !Unpack(Before, {uint32(SectionLimit),1,8192}, Current) &&
+        !Unpack(Before, {uint32(-SectionLimit-1),1,8192}, Current) &&
+        !Unpack(Before, {0,0,0,0}, Current) && !Unpack(Before, {4096,0,0,0}, Current) &&
+        !Unpack(Before, {0,1,8192 + 6400}, Current) && !Unpack(Before,{0,2,7,7},Current) &&
+        !Unpack(Before, {0,1,8192 * 5}, Current) && !Unpack(Before, {0,0x80000001u,1}, Current) &&
         !Unpack(Before, Oversized, Current) && !Unpack({1}, {}, Current) && Current == Next);
     TArray<uint8> Full;
-    for (int32 I = 0; I < Count; ++I) Append(Full, I, 1 + I % 4);
+    for (int32 I = 0; I < SectionCells; ++I) Append(Full, SectionStart(-1) + I, 1 + I % 4);
     Pack({}, Full, Data);
-    TestTrue(TEXT("交替填充满地基到达上限并完整恢复"),
-        Data.Num() == MaxWords && Unpack({}, Data, Current) && Current == Full);
+    TestTrue(TEXT("负段交替填充整段恢复"),
+        Data.Num() == 1602 && Unpack({}, Data, Current) && Current == Full);
     Pack(Full, {}, Data);
-    TestTrue(TEXT("清空末字和所有中间字"), Data.Num() == MaxWords &&
+    TestTrue(TEXT("完整负段清空仅发头部"), Data.Num() == 2 &&
         Unpack(Full, Data, Current) && Current.IsEmpty());
     return true;
 }

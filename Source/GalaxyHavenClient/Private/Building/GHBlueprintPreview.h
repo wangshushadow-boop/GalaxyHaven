@@ -13,6 +13,7 @@ namespace GH::Building
         void Clear();
         void Add(const FPiece& Piece, FLinearColor Tint);
         void MarkOrigin(const FTransform& Floor);
+        void MarkStairs(const FPiece& Stairs);
         void Show(AActor& Camera);
 
     private:

@@ -88,8 +88,37 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
         Changed.ExpectedFloor.X += 2.;
         TestFalse(TEXT("落点改变重新确认"), Panel->MatchesPreview(Changed));
         Changed = Request;
+        Changed.PartitionDigest++;
+        TestFalse(TEXT("分区变化须重新确认"), Panel->MatchesPreview(Changed));
+        Changed = Request;
         Changed.InventoryRevision++;
         TestFalse(TEXT("库存改变重新确认"), Panel->MatchesPreview(Changed));
+
+        Panel->Locked = Request;
+        auto Repeated = Request;
+        Repeated.EndOffset = FIntPoint(-2,0);
+        ++Repeated.PartitionDigest;
+        TestFalse(TEXT("单组预览不能直接放出三组"),Panel->MatchesPreview(Repeated));
+        Panel->Candidate = Repeated;
+        TestTrue(TEXT("首组基准未变，反向拖动可确认最后预览的三组"),Panel->MatchesPreview(Repeated));
+        Changed = Repeated;
+        Changed.EndOffset.X = 2;
+        TestFalse(TEXT("相同组数但方向相反须重新确认"),Panel->MatchesPreview(Changed));
+        Changed = Repeated;
+        Changed.InventoryRevision++;
+        Panel->Candidate = Changed;
+        TestFalse(TEXT("握住期间库存变动，即使末帧报价一致也须重新按下"),Panel->MatchesPreview(Changed));
+        Changed = Repeated;
+        Changed.Revision++;
+        Panel->Candidate = Changed;
+        TestFalse(TEXT("他人抢先施工不能改用新版本"),Panel->MatchesPreview(Changed));
+        Changed = Repeated;
+        Changed.HostId++;
+        Panel->Candidate = Changed;
+        TestFalse(TEXT("起点被抢占时不能跳到旁边的宿主"),Panel->MatchesPreview(Changed));
+        Panel->CancelPress();
+        Panel->Candidate = Request;
+        TestTrue(TEXT("取消后可重新单击确认一组"),!Panel->Locked && Panel->MatchesPreview(Request));
 
         TArray<FBuildSite> Records;
         Records.SetNum(2);
@@ -131,13 +160,19 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
     if (!TestTrue(TEXT("保存中文名"), Library.Save(A, TEXT("前哨"), Platform, Error))) return false;
     if (!TestTrue(TEXT("同名另存"), Library.Save(B, A.Name, A.Design, Error))) return false;
     TestTrue(TEXT("独立身份和一致内容"), A.Id != B.Id && A.Digest == B.Digest);
+    FBlueprintEntry Loaded;
+    TestTrue(TEXT("快捷栏按身份、修订、摘要读取组合"), Library.Read(A.Id,A.Revision,A.Digest,Loaded) &&
+        Loaded.Name == A.Name && Loaded.Design.Parts.Num() == A.Design.Parts.Num());
+    TestFalse(TEXT("摘要不符拒绝"), Library.Read(A.Id,A.Revision,A.Digest ^ 1u,Loaded));
     const auto Stale = A;
     TestTrue(TEXT("改名"), Library.Save(A, TEXT("前哨二号"), A.Design, Error));
     TestTrue(TEXT("名称不影响摘要"), A.Id == Stale.Id && Stale.Digest == A.Digest);
+    TestTrue(TEXT("只改名保留快捷格，加载最新名称"), Library.Read(Stale.Id,Stale.Revision,Stale.Digest,Loaded) && Loaded.Name == A.Name);
     auto Other = Stale;
     TestFalse(TEXT("旧窗口写入"), Library.Save(Other, TEXT("冲突"), Platform, Error));
     TestFalse(TEXT("旧窗口删除"), Library.Remove(Other, Error));
     TestTrue(TEXT("替换设计"), Library.Save(A, A.Name, BlueprintPreset(1), Error));
+    TestFalse(TEXT("覆盖设计使旧快捷格失效"), Library.Read(Stale.Id,Stale.Revision,Stale.Digest,Loaded));
     TestTrue(TEXT("覆盖更新修订"), A.Id == Stale.Id && A.Digest != B.Digest && A.Revision > Stale.Revision);
     TestTrue(TEXT("独立档位"), FBlueprintLibrary(FGuid::NewGuid().ToString()).List().IsEmpty());
 
@@ -170,7 +205,7 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
         return Bad && !Bad->Error.IsEmpty() && Good && Good->Error.IsEmpty() && Good->Digest == B.Digest;
     };
     TestTrue(TEXT("半截文件独立标记"), Damaged(Json.Left(Json.Len() / 2)));
-    TestTrue(TEXT("超限文件"), Damaged(FString::ChrN(65537, TEXT('x'))));
+    TestTrue(TEXT("超限文件"), Damaged(FString::ChrN(256*1024+1, TEXT('x'))));
     TestTrue(TEXT("重复键"), Damaged(TEXT("{\"version\":1,") + Json.Mid(1)));
     FString Future = Json;
     const int32 VersionPos = Future.Find(TEXT("1"), ESearchCase::CaseSensitive, ESearchDir::FromStart, Future.Find(TEXT("\"version\"")));
@@ -182,6 +217,7 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
     for (const auto& Item : Library.List())
         TestTrue(TEXT("逐一移除，不影响其他条目"), Library.Remove(Item, Error));
     TestTrue(TEXT("所有条目已移除"), Library.List().IsEmpty());
+    TestFalse(TEXT("删除后快捷格不能继续取出"), Library.Read(B.Id,B.Revision,B.Digest,Loaded));
     // 联机脚本提供独立的测试档位。直接运行文件测试时不触碰玩家的本机蓝图库。
     if (!FParse::Param(FCommandLine::Get(), TEXT("GHBlueprintWriter"))) return true;
     FString Slot;
@@ -220,44 +256,47 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
             if (!View->IsMouseLook()) LibraryTest::Press(EKeys::P);
             if (!View->IsMouseLook()) return false;
             Run->Revision = Scene->GetBuildRevision();
-            LibraryTest::Press(EKeys::B);
+            LibraryTest::Press(EKeys::Tab);
             break;
         case 1:
+            if (!LibraryTest::Click(RootWidget, "BagTab4")) return false;
+            break;
+        case 2:
             if (!LibraryTest::Click(RootWidget, "BlueprintOpen")) return false;
             if (!TestTrue(TEXT("蓝图入口释放光标"), Panel->Mode == EMode::Browse && !View->IsMouseLook())) return true;
             break;
-        case 2:
+        case 3:
             if (!LibraryTest::Click(RootWidget, "BlueprintCustomize")) return false;
             if (!TestTrue(TEXT("预设定制"), Panel->Mode == EMode::Edit && Panel->Selected.Ids.Num() == 4)) return true;
             break;
-        case 3:
+        case 4:
             if (!LibraryTest::Click(RootWidget, "BlueprintName")) return false;
-            LibraryTest::Press(EKeys::B);
+            LibraryTest::Press(EKeys::I);
             LibraryTest::Press(EKeys::R);
             if (!TestTrue(TEXT("命名框不触发退出或旋转"), Panel->Mode == EMode::Edit && !Panel->Turns)) return true;
             Panel->TitleBox->SetText(INVTEXT("联机面板测试"));
             break;
-        case 4:
+        case 5:
             if (!LibraryTest::Click(RootWidget, "BlueprintSave")) return false;
             if (!TestTrue(TEXT("实际保存并回到我的蓝图"), Panel->Mode == EMode::Browse &&
                 Panel->Entries.Num() == 1 && Panel->Entries[0].Name == TEXT("联机面板测试"))) return true;
             break;
-        case 5:
+        case 6:
             if (!LibraryTest::Click(RootWidget, "BlueprintPlace")) return false;
             if (!TestTrue(TEXT("预设副本进入整体预览"), Panel->Mode == EMode::Place)) return true;
             break;
-        case 6:
+        case 7:
             if (Panel->Registering) return false;
             if (!TestTrue(TEXT("登记设计并捕获准星"), Panel->Service()->Handle().IsValid() && View->IsMouseLook())) return true;
             LibraryTest::Press(EKeys::R);
             LibraryTest::Press(EKeys::P);
             if (!TestTrue(TEXT("单次旋转和释放光标"), Panel->Turns == 1 && !View->IsMouseLook())) return true;
             break;
-        case 7:
+        case 8:
             if (!LibraryTest::Click(RootWidget, "BlueprintMirror")) return false;
             if (!TestTrue(TEXT("镜像按钮"), Panel->bMirror)) return true;
             break;
-        case 8:
+        case 9:
         {
             // 只模拟已查询过的超时，测试不向服务端发送虚构的施工号。
             auto* PC = Cast<APlayerController>(Panel->Service()->GetOwner());
@@ -275,10 +314,56 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
             Panel->Poll();
             TestTrue(TEXT("原角色失效不重放旧请求"), !Panel->Operation && !Panel->bRetried);
             LibraryTest::Press(EKeys::B);
-            TestTrue(TEXT("退出释放预览，恢复进入前视角，不改变建筑"), !Panel->Active() &&
-                View->IsMouseLook() && Scene->GetBuildRevision() == Run->Revision && !Panel->Operation);
-            return true;
+            if (!TestTrue(TEXT("B 不退出蓝图预览"), Panel->Mode == EMode::Place)) return true;
+            LibraryTest::Press(EKeys::Escape);
+            if (!TestTrue(TEXT("取消预览回到蓝图库"), Panel->Mode == EMode::Browse && !Panel->Candidate)) return true;
+            LibraryTest::Press(EKeys::Escape);
+            if (!TestTrue(TEXT("从蓝图库返回背包"), !Panel->Active() && !View->IsMouseLook())) return true;
+            LibraryTest::Press(EKeys::Tab);
+            if (!TestTrue(TEXT("退出释放预览，恢复进入前视角，不改变建筑"), !Panel->Active() &&
+                View->IsMouseLook() && Scene->GetBuildRevision() == Run->Revision && !Panel->Operation)) return true;
+            LibraryTest::Press(EKeys::Tab);
+            break;
         }
+        case 10:
+            if (!LibraryTest::Click(RootWidget, "BagTab4")) return false;
+            break;
+        case 11:
+            if (!LibraryTest::Click(RootWidget, "MyDesigns")) return false;
+            break;
+        case 12:
+        {
+            const auto Window = Slate.FindWidgetWindow(View.ToSharedRef());
+            const auto Source = LibraryTest::Find(RootWidget,"BagDesign0");
+            const auto SlotButton = LibraryTest::Find(RootWidget,"Hotbar1");
+            if (!Window || !Source || !SlotButton) return false;
+            const auto Center = [](const FGeometry& Geo)
+            { return FVector2D(Geo.LocalToAbsolute(Geo.GetLocalSize()*.5f)); };
+            const auto From = Center(Source->GetCachedGeometry()), To = Center(SlotButton->GetCachedGeometry());
+            const auto Left = EKeys::LeftMouseButton;
+            const auto Cursor = FSlateApplication::CursorPointerIndex;
+            auto Path = Slate.LocateWindowUnderMouse(From,{Window.ToSharedRef()});
+            if (!Path.ContainsWidget(Source.Get())) return false;
+            Slate.RoutePointerDownEvent(Path,FPointerEvent(Cursor,From,From,{Left},Left,0,{}));
+            if (!TestTrue(TEXT("从背包拖动组合"),View->HasMouseCapture())) return true;
+            auto Target = Slate.LocateWindowUnderMouse(To,{Window.ToSharedRef()});
+            Slate.RoutePointerMoveEvent(Target,FPointerEvent(Cursor,To,From,{Left},EKeys::Invalid,0,{}),false);
+            Slate.RoutePointerUpEvent(Target,FPointerEvent(Cursor,To,To,{},Left,0,{}));
+            if (!TestTrue(TEXT("拖到快捷格不登记、不施工"),!View->HasMouseCapture() && !Panel->Registering &&
+                !Panel->Active() && !Panel->Operation && Scene->GetBuildRevision() == Run->Revision)) return true;
+            LibraryTest::Press(EKeys::One);
+            if (!TestTrue(TEXT("开包选中不施工"), !Panel->Registering && !Panel->Active())) return true;
+            LibraryTest::Press(EKeys::Tab);
+            break;
+        }
+        case 13:
+            if (Panel->Registering) return false;
+            if (!TestTrue(TEXT("合上背包后加载快捷组合"),Panel->Quick() && Panel->Service()->Handle().IsValid() &&
+                Panel->Service()->Sites().IsEmpty() && Scene->GetBuildRevision() == Run->Revision)) return true;
+            LibraryTest::Press(EKeys::Three);
+            TestTrue(TEXT("数字格切走，私人组合不新增原址"),!Panel->Active() && !Panel->Operation &&
+                Panel->Service()->Sites().IsEmpty() && Scene->GetBuildRevision() == Run->Revision);
+            return true;
         }
         ++Run->Step;
         Run->Next = Now + .15;

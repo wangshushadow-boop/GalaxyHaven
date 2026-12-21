@@ -12,6 +12,8 @@ import workspace
 
 
 CASES = ("Impact", "WeakHit", "MissHit")
+# 独立核算木质墙格质量。WallMaterials.csv 中整墙 560 kg，4 m × 2.6 m，格宽和格高均为 20 cm。
+WOOD_CELL_KG = 560 / (20 * 13)
 # 自动化失败时控制器会重放部分 LogTemp 消息。只提取原始游戏日志，保留真正的重复记录。
 GAME_LOG = re.compile(r"^(?:\[[^\]\r\n]*\])*LogTemp: Display: (.+)$", re.MULTILINE)
 COMPLETED = re.compile(r"LogAutomationController: (?:Display|Error): Test Completed\. "
@@ -39,13 +41,13 @@ def check_logs(case, server, first, second):
     if miss:
         # 用与报告相同的高速释放改变轨迹。没有日志本身不能证明反例确实执行过。
         release = re.findall(r"GalaxyHaven release group=3 impulse=\S+ applied=(\d+\.\d+) limit=(\d+\.\d+)", authority)
-        if hits or len(release) != 1 or any(abs(float(x) - 560 * 95 / 221 * 7500) > 1 for x in release[0]):
+        if hits or len(release) != 1 or any(abs(float(x) - WOOD_CELL_KG * 95 * 7500) > 1 for x in release[0]):
             raise ValueError("反例需要高速释放组 3 且没有符合条件的 3→2 接触")
     else:
         if not hits:
             raise ValueError("服务端缺少 3→2 有效接触")
-        # 短墙质量为整墙 560 kg 的 8/221，服务端日志保留一位小数。
-        limit = 560 * 8 / 221 * (900 if strong else 100000)
+        # 短墙包含 8 格，服务端日志保留一位小数。
+        limit = WOOD_CELL_KG * 8 * (900 if strong else 100000)
         for impulse, threshold, queued, rev in hits:
             if (rev != "5" or abs(float(threshold) - limit) > .05 or float(impulse) <= 1000 or
                     (float(impulse) >= float(threshold)) != strong or int(queued) != int(strong)):
@@ -112,7 +114,7 @@ def run_case(editor, case, port):
 
     def launch(name, *args):
         path = session / f"{name}.log"
-        command = [editor, workspace.PROJECT, *args, "-unattended", "-nosplash", "-nosound", "-NoLiveCoding",
+        command = [editor, workspace.PROJECT, *args, "-Multiprocess", "-unattended", "-nosplash", "-nosound", "-NoLiveCoding",
                    "-NoPause", "-GHTraceBuildSync", f"-abslog={path}",
                    "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"]
         process = subprocess.Popen(command, cwd=workspace.ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,

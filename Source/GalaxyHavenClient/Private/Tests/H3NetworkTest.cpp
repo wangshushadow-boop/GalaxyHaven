@@ -269,7 +269,7 @@ namespace GH::Building::BlueprintNetwork
             return Registration ? false : Fail(TEXT("登记请求未发出"));
         }
 
-        EPlacement Preview(FBlueprintPlan& Plan, FGHBuildRequest& Request, bool bMirror = false)
+        EPlacement Preview(FConstructionPlan& Plan, FGHBuildRequest& Request, bool bMirror = false)
         {
             FGHBuildRequest Anchor;
             if (!FindEntrance(*Local, Peer, Anchor, Scene == EScene::Race, bWriter)) return EPlacement::Miss;
@@ -278,7 +278,7 @@ namespace GH::Building::BlueprintNetwork
 
         bool Build(int32 Count, int32 Cost, bool bMirror = false)
         {
-            FBlueprintPlan Plan;
+            FConstructionPlan Plan;
             FGHBuildRequest Request;
             const auto Result = Preview(Plan, Request, bMirror);
             if (Result != EPlacement::Ready || Request.Action != EGHBuildAction::Blueprint ||
@@ -310,7 +310,7 @@ namespace GH::Building::BlueprintNetwork
 
         bool Repair(int32 Count, int32 Cost, int32 Root)
         {
-            FBlueprintPlan Plan;
+            FConstructionPlan Plan;
             if (Book->Sites().Num() != 1) return Fail(TEXT("没有唯一可用的原址"));
             if (!Site.IsValid()) Site = Book->Sites()[0].Id;
             const auto Result = Book->Preview(Eye(), Local->GetActorForwardVector(), 0, false, false, 0, Site, Plan, Saved);
@@ -449,7 +449,7 @@ namespace GH::Building::BlueprintNetwork
         {
             if (!bWriter) return false;
             if (!Handle.IsValid()) return Register(Entry.Design);
-            FBlueprintPlan Plan;
+            FConstructionPlan Plan;
             if (!Step && Preview(Plan, Saved) != EPlacement::Ready) return Fail(TEXT("读档后的设计无法预览"));
             if (Step < 2)
             {
@@ -498,7 +498,7 @@ namespace GH::Building::BlueprintNetwork
         }
         if (Step == 1)
         {
-            FBlueprintPlan Plan;
+            FConstructionPlan Plan;
             FGHBuildRequest Request;
             const auto Result = Preview(Plan, Request);
             if (Result != EPlacement::Shortage || Plan.Cost.Required(GH::Inventory::Stone) != 3 || Request.BlueprintId != Handle)
@@ -514,7 +514,7 @@ namespace GH::Building::BlueprintNetwork
         }
         if (Step == 3)
         {
-            FBlueprintPlan Plan;
+            FConstructionPlan Plan;
             if (Preview(Plan, Saved) != EPlacement::Ready || Plan.Cost.Required(GH::Inventory::Stone) != 2)
                 return Fail(TEXT("两份石材不能建双墙前哨"));
             UE_LOG(LogTemp, Display, TEXT("NetworkBlueprintRace target=%s turns=%d"), *Saved.ExpectedFloor.ToString(), int32(Saved.Turns));
@@ -614,7 +614,7 @@ namespace GH::Building::BlueprintNetwork
                 Mixed.Parts[6].WallDefinitionId = 9011;
                 return Register(Mixed);
             }
-            FBlueprintPlan Plan;
+            FConstructionPlan Plan;
             FGHBuildRequest Request;
             if (Preview(Plan, Request, true) != EPlacement::Ready || Plan.Added.Num() != 13 ||
                 Request.BlueprintId != Handle || Request.Action != EGHBuildAction::Blueprint ||
@@ -774,7 +774,7 @@ namespace GH::Building::BlueprintNetwork
             }
             if (Step == 1)
             {
-                FBlueprintPlan Plan;
+                FConstructionPlan Plan;
                 FGHBuildRequest Request;
                 if (Book->Preview(Eye(), Local->GetActorForwardVector(), 0, false, false, 0, Site, Plan, Request) !=
                     EPlacement::NoChange || !Plan.Added.IsEmpty()) return Fail(TEXT("无差异重复施工"));
@@ -902,7 +902,7 @@ namespace GH::Building::BlueprintNetwork
                 const int32 Turns = (24+FMath::RoundToInt(FMath::Atan2(LocalFront.Y,LocalFront.X)*12/UE_PI)) % 24;
                 for (int32 Lift : {0, 1, 3, 5})
                 {
-                    FBlueprintPlan Plan;
+                    FConstructionPlan Plan;
                     if (Book->Preview(From,-Up,Turns,false,true,Lift,{},Plan,Request) != EPlacement::Ready) continue;
                     const auto& Floor = Plan.Added[0].Floor;
                     FHitResult Hit;
@@ -990,6 +990,7 @@ namespace GH::Building::BlueprintNetwork
             {
                 auto Design = Outpost(false);
                 Design.Parts[1].bStone = false;
+                Design.Parts[1].WallDefinitionId = 0;
                 return Register(Design);
             }
             return Build(2, 0);

@@ -11,6 +11,7 @@ FReply SGHPlanetView::ResumeGame()
 int32 SGHPlanetView::TurnStep(GH::Building::EPart Kind) const
 {
     using namespace GH::Building;
+    if (Kind == EPart::Module) return 90;
     const int32 Step=TurnDegrees(*Walker->GetWorld(),Kind);
     return Kind==EPart::Foundation || Kind==EPart::Wall ? Preferences->Rotation(Kind==EPart::Wall,Step) : Step;
 }

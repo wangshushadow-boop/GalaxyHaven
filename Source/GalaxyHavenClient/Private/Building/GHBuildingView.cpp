@@ -129,8 +129,8 @@ namespace GH::Building
                 Box(FVector::ZeroVector, FVector(.035), Amber);
                 return Mesh;
             }
-            const FColor Tint = *Preview == EOutline::IntactBlock ? FColor(72,192,255) :
-                *Preview == EOutline::DamagedBlock ? FColor(255,237,92) :
+            const FColor Tint = *Preview == EOutline::IntactBlock || *Preview == EOutline::Base ? FColor(72,192,255) :
+                *Preview == EOutline::DamagedBlock || *Preview == EOutline::NearLoad ? FColor(255,237,92) :
                 *Preview == EOutline::FragileBlock ? FColor(255,128,35) :
                 *Preview == EOutline::Ready ? FColor(87,255,186) :
                 *Preview == EOutline::Cut ? FColor(255,183,54) : FColor(255,91,65);
@@ -183,7 +183,7 @@ namespace GH::Building
             else
             {
                 Outline(Part, nullptr);
-                if (Part.Kind != EPart::Block && !Part.Body.IsValid() && Part.Cells.IsEmpty() && !Part.Drill.Edited())
+                if (Part.Kind != EPart::Module && Part.Kind != EPart::Block && !Part.Body.IsValid() && Part.Cells.IsEmpty() && !Part.Drill.Edited())
                 {
                     // 箭头随局部 X 转向。楼梯的两跑相反，标记落在入口踏步上。
                     const FVector Size = Part.Extent();
@@ -202,7 +202,8 @@ namespace GH::Building
                         const auto Boxes = Part.CollisionBoxes();
                         const auto& Entry = Boxes[0];
                         Start = Entry.Center + FVector(0,0,Entry.Extent.Z + 5);
-                        if (Part.Kind == EPart::StairDeck) Start.Y = (Boxes[2].Center.Y + Boxes[2].Extent.Y) * .5;
+                        if (Part.Kind == EPart::StairDeck)
+                            Start.Y = (Part.bLeftStairs ? -.5 : .5) * (Boxes[2].Center.Y + Boxes[2].Extent.Y);
                     }
                     const FColor Arrow(255,199,84);
                     Box(Start, FVector(20,2,1.5), Arrow);
@@ -220,6 +221,16 @@ namespace GH::Building
             return Mesh;
         }
 
+        if (Part.Kind == EPart::Module)
+        {
+            const FColor Palette[] = {FColor::White, FColor(174,112,67), FColor(157,161,169),
+                FColor(97,122,146), FColor(190,104,70), FColor(209,168,112), FColor(138,157,169),
+                FColor(164,78,57), FColor(142,214,223), FColor(79,110,140)};
+            const FColor Tint = Palette[FMath::Min<int32>(Part.Spec.Material, UE_ARRAY_COUNT(Palette)-1)];
+            for (const auto& Bounds : Part.CollisionBoxes())
+                Box(Bounds.Center, Bounds.Extent, Part.Spec.Finish ? FLinearColor::FromSRGBColor(Tint).Desaturate(.6f).ToFColor(true) : Tint);
+            return Mesh;
+        }
         const FVector E = Part.Extent();
         const FColor Metal(51,72,90), Edge(105,130,143), Ivory(228,230,218);
         const FColor Orange(252,143,52), Light(112,255,221), Glass(30,79,95);
@@ -229,6 +240,12 @@ namespace GH::Building
             for (const auto& Bounds : Part.Drill.Boxes)
                 Box(Bounds.GetCenter(),Bounds.GetExtent(), Part.bStone ? FColor::White : Edge);
             return Mesh;
+        }
+        if (Part.Kind == EPart::Wall)
+        {
+            // 封边由共享规则按有效顶格和邻件生成，破口与已安装梁柱不能再覆盖。
+            for (const auto& Cover : Wall::CoverBoxes(Part.Cells, Part.WallCover))
+                Box(Cover.Center, Cover.Extent, Part.bStone ? FColor::White : Edge);
         }
         if (Part.bStone && Part.Cells.IsEmpty() && Part.WallDamage.IsEmpty())
         {
@@ -249,7 +266,7 @@ namespace GH::Building
                 const int32 Y = I % Columns, Z = I / Columns;
                 const FVector P = CellCenter(I);
                 FColor Tint = Part.bStone ? FColor::White :
-                    (Y == 13 || Y == 19) ? Metal : P.Z > 30 && P.Z < 90 ? Glass : Ivory;
+                    (Y == Columns / 2 - 4 || Y == Columns / 2 + 3) ? Metal : P.Z > 30 && P.Z < 90 ? Glass : Ivory;
                 if (Part.WallDamage.IsValidIndex(Scar) && Part.WallDamage[Scar].Cell == I)
                 {
                     const float Wear = float(Part.WallDamage[Scar++].Damage) / Part.WallProfile().MaxHP;
@@ -270,28 +287,32 @@ namespace GH::Building
         }
         if (IsDeck(Part.Kind) || Part.Kind == EPart::Stairs)
         {
-            // 整板、开口板和楼梯复用实际支撑形状。静态与残件都不会封住洞口。
+            // 五个侧底面和顶面的分色条严格共边。饰面不抬高踏步，也不缩小承载实体。
             const bool bSteps = Part.Kind == EPart::Stairs;
             for (const auto& Bounds : Part.CollisionBoxes())
             {
-                const FVector P = Bounds.Center;
-                const FVector Size = Bounds.Extent;
-                Box(P, Size - FVector(.3), Metal);
-                const FVector Top = P + FVector(0,0,Size.Z - .6);
-                Box(Top, FVector(Size.X - .6, Size.Y - .6, .6), bSteps ? Edge : Ivory);
-                if (bSteps)
+                const FVector P = Bounds.Center, Size = Bounds.Extent;
+                for (int32 Axis : {0,1})
+                    for (int32 S : {-1,1}) Quad(P,Size,Axis,S,Metal,nullptr);
+                Quad(P,Size,2,-1,Metal,nullptr);
+                const int32 Span = bSteps ? 0 : 1;
+                const double Band = FMath::Min(3., Size[Span] * .25);
+                FVector Center = Size, Strip = Size;
+                Center[Span] -= Band;
+                Strip[Span] = Band * .5;
+                Quad(P,Center,2,1,bSteps ? Edge : Ivory,nullptr);
+                for (int32 S : {-1,1})
                 {
-                    const double Side = P.Y > 0 ? 1. : -1.;
-                    Box(Top + FVector(Side*(Size.X - 2),0,.6), FVector(1.8,Size.Y - 1,.4), Orange);
+                    FVector Offset(0.);
+                    Offset[Span] = S * (Size[Span] - Band * .5);
+                    Quad(P+Offset,Strip,2,1,bSteps ? Orange : Edge,nullptr);
                 }
-                else
-                    for (int32 S : {-1,1})
-                        Box(Top + FVector(0,S*(Size.Y-4),.6), FVector(Size.X-1,2,.4), Edge);
             }
             return Mesh;
         }
-        if (Part.Kind != EPart::Block)
-            Box(FVector(0), E - (Part.Kind == EPart::Wall ? FVector(1,0,0) : FVector(1)), Metal);
+        if (Part.Kind == EPart::Wall) Box(FVector::ZeroVector, E - FVector(1,0,0), Metal);
+        if (Part.Kind == EPart::Fence || Part.Kind == EPart::Decor)
+            Box(FVector::ZeroVector, E - FVector(1), Metal);
         switch (Part.Kind)
         {
         case EPart::Block:
@@ -321,25 +342,34 @@ namespace GH::Building
         case EPart::Foundation:
         case EPart::Roof:
         {
+            // 将顶面分成共边的饰板与细缝。每格都在碰撞顶面上，九块板不再叠加到内缩的盒子上。
             const bool bRoof = Part.Kind == EPart::Roof;
-            // 地板按整块宽度等分，跨地基的板缝和内部板缝同宽，底板覆盖四角。
-            const double Pitch = bRoof ? 122. : 2 * E.X / 3;
-            const double Half = Pitch * .5 - 1;
-            if (!bRoof) Box(FVector(0,0,E.Z-1), FVector(E.X,E.Y,.5), Metal);
+            Quad(FVector::ZeroVector,E,2,-1,Metal,nullptr);
+            for (int32 Axis : {0,1})
+                for (int32 S : {-1,1}) Quad(FVector::ZeroVector,E,Axis,S,Metal,nullptr);
+            const auto Top = [&](double X, double Y, double HalfX, double HalfY, FColor Color)
+            {
+                Quad(FVector(X,Y,E.Z),FVector(HalfX,HalfY,0),2,1,Color,nullptr);
+            };
+            constexpr double Rim = 16.;
+            const double Radius = E.X - (bRoof ? Rim : 0.);
+            if (bRoof)
+                for (int32 S : {-1,1})
+                {
+                    Top(S*(Radius+Rim/2),0,Rim/2,E.Y,Edge);
+                    Top(0,S*(Radius+Rim/2),Radius,Rim/2,Edge);
+                }
+            const double Pitch = Radius * 2. / 3.;
+            const double Half = Pitch / 2.;
             for (int32 X = -1; X <= 1; ++X)
             for (int32 Y = -1; Y <= 1; ++Y)
-                Box(FVector(Pitch*X,Pitch*Y,E.Z-1), FVector(Half,Half,1), bRoof ? Edge : Ivory);
-            for (int32 S : {-1,1})
             {
-                if (bRoof)
+                const double U = X*Pitch, V = Y*Pitch;
+                Top(U,V,Half-1.,Half-1.,bRoof ? Edge : Ivory);
+                for (int32 S : {-1,1})
                 {
-                    Box(FVector(0,S*192,E.Z-5), FVector(199,8,5), Edge);
-                    Box(FVector(S*192,0,E.Z-5), FVector(8,184,5), Edge);
-                }
-                for (int32 R : {-1,1})
-                {
-                    Box(FVector(S*199,R*145,0), FVector(1,33,3), Orange);
-                    Box(FVector(R*145,S*199,0), FVector(33,1,3), Orange);
+                    Top(U + S*(Half-.5),V,.5,Half,Metal);
+                    Top(U,V + S*(Half-.5),Half-1.,.5,Metal);
                 }
             }
             break;
@@ -348,30 +378,39 @@ namespace GH::Building
             for (int32 S : {-1,1})
             for (int32 I = -1; I <= 1; ++I)
             {
+                // 端部第二格只可能由角柱遮挡。仅中间两格遮挡时是边中柱，整跨梁不作为柱处理。
+                // 外饰板与柱面重合时向底衬内收 1 毫米，保留板下搭接、墙体端面与全部封边。
+                constexpr int32 N = Wall::OriginalColumns;
+                const uint64 Covered = Part.WallCover;
+                const bool bPost = I ? (Covered & (uint64(1) << (I < 0 ? 1 : N-2))) != 0 :
+                    ((Covered >> (N/2-2)) & 15u) == 6u;
+                const bool bOutside = S == (Part.Rotation ? -1 : 1);
+                const double Lip = bOutside && bPost ? .9 : 1.;
                 const double X = S * (E.X - 1);
-                Box(FVector(X,I*(E.Y/1.5),-46), FVector(1,E.Y/3.-2,69), Ivory);
-                Box(FVector(X,I*(E.Y/1.5),60), FVector(1,E.Y/3.-2,28), Glass);
-                Box(FVector(X,I*(E.Y/1.5),107), FVector(1,E.Y/3.-2,12), Ivory);
-                Box(FVector(X,I*(E.Y/1.5),28), FVector(1,E.Y/3.-2,2), Light);
+                Box(FVector(X,I*(E.Y/1.5),-46), FVector(Lip,E.Y/3.-2,69), Ivory);
+                Box(FVector(X,I*(E.Y/1.5),60), FVector(Lip,E.Y/3.-2,28), Glass);
+                Box(FVector(X,I*(E.Y/1.5),107), FVector(Lip,E.Y/3.-2,12), Ivory);
+                Box(FVector(X,I*(E.Y/1.5),28), FVector(Lip,E.Y/3.-2,2), Light);
             }
             break;
         case EPart::Post:
-            Box(FVector(0), FVector(E.X,E.Y,E.Z-36), Ivory);
-            for (int32 S : {-1,1})
-            {
-                Box(FVector(0,0,S*(E.Z-25)), FVector(E.X,E.Y,7), Orange);
-                Box(FVector(0,0,S*(E.Z-8)), FVector(E.X,E.Y,6), Edge);
-            }
-            break;
         case EPart::Beam:
+        {
+            // 按高度分带，避开原先内缩一厘米造成的柱脚、梁底缝隙。
+            const bool bPost = Part.Kind == EPart::Post;
+            const double Band = bPost ? 11. : 5.;
+            Box(FVector::ZeroVector, FVector(E.X,E.Y,E.Z-Band), bPost ? Ivory : Metal);
             for (int32 S : {-1,1})
-            {
-                Box(FVector(0,0,S*(E.Z-3)), FVector(E.X,E.Y,3), Orange);
-                Box(FVector(S*(E.X-1),0,0), FVector(1,42,2), Light);
-            }
+                Box(FVector(0,0,S*(E.Z-Band*.5)), FVector(E.X,E.Y,Band*.5), bPost ? Edge : Orange);
             break;
         }
+        }
         return Mesh;
+    }
+
+    FDynamicMesh3 FBuildingView::BodyMesh(const FPiece& Piece)
+    {
+        return MakeMesh(Piece, {});
     }
 
     static UDynamicMeshComponent* MakeVisual(AActor& Scene, UMaterialInterface* Material)
@@ -402,36 +441,40 @@ namespace GH::Building
         if (Piece.Body.Get() != &Box) return;
         // 返回地表时碰撞盒可能已带有上一视图生成的模型。
         static const FName VisualTag(TEXT("HomeBuildingVisual"));
-        uint8 Missing = 255;
+        TSet<int32> Missing;
+        if (Piece.Kind == EPart::Block)
+            for (int32 I = 0; I < Piece.Cells.Num(); I += Block::Stride)
+                Missing.Add(Block::Chunk(Block::Coord(Block::KeyAt(Piece.Cells,I))));
         for (const USceneComponent* Child : Box.GetAttachChildren())
         {
             if (!Child || !Child->ComponentHasTag(VisualTag)) continue;
             if (Piece.Kind != EPart::Block) return;
-            for (int32 I = 0; I < 8; ++I)
-                if (Child->ComponentHasTag(Block::VisualTag(I))) Missing &= ~(1 << I);
+            for (auto It = Missing.CreateIterator(); It; ++It)
+                if (Child->ComponentHasTag(Block::VisualTag(*It))) It.RemoveCurrent();
         }
         const auto Attach = [&](FDynamicMesh3&& Mesh, int32 ChunkIndex)
         {
             auto* Visual = MakeVisual(*Box.GetOwner(), SurfaceMaterial(Piece, Material));
             Visual->ComponentTags.Add(VisualTag);
-            if (ChunkIndex >= 0) Visual->ComponentTags.Add(Block::VisualTag(ChunkIndex));
+            if (Piece.Kind == EPart::Block) Visual->ComponentTags.Add(Block::VisualTag(ChunkIndex));
             Visual->SetupAttachment(&Box);
             // 主碰撞盒可能只覆盖构件的一部分。模型仍使用整墙或地基坐标系。
             Visual->SetRelativeTransform(Piece.Pose().GetRelativeTransform(Box.GetComponentTransform()));
             Visual->SetMesh(MoveTemp(Mesh));
             Visual->RegisterComponent();
         };
-        if (Piece.Kind != EPart::Block) return Attach(MakeMesh(Piece, {}), INDEX_NONE);
+        if (Piece.Kind != EPart::Block) return Attach(BodyMesh(Piece), INDEX_NONE);
 
         // 只解码一次连通片，将外露面直接写入各自的块。保留未受影响的模型组件。
-        TUniquePtr<FDynamicMesh3> Meshes[8];
+        if (Missing.IsEmpty()) return;
+        TMap<int32,TUniquePtr<FDynamicMesh3>> Meshes;
         Block::DrawMesh(Piece.Cells, false, [&](FVector P, FVector E, int32 Axis, int32 Sign, FColor Tint, int32 I)
         {
-            if (!Meshes[I]) Meshes[I] = MakeUnique<FDynamicMesh3>();
-            AppendBuildingQuad(*Meshes[I], false, P, E, Axis, Sign, Tint, nullptr);
-        }, Missing);
-        for (int32 I = 0; I < 8; ++I)
-            if (Meshes[I]) Attach(MoveTemp(*Meshes[I]), I);
+            auto& Mesh = Meshes.FindOrAdd(I);
+            if (!Mesh) Mesh = MakeUnique<FDynamicMesh3>();
+            AppendBuildingQuad(*Mesh, false, P, E, Axis, Sign, Tint, nullptr);
+        }, &Missing);
+        for (auto& Entry : Meshes) Attach(MoveTemp(*Entry.Value), Entry.Key);
     }
 
     void FBuildingView::AddDebris(AGHBuildingDebris& Group, UMaterialInterface* Material)
@@ -450,7 +493,7 @@ namespace GH::Building
             Visual->ComponentTags.Add(VisualTag);
             Visual->SetupAttachment(Root);
             Visual->SetRelativeTransform(Member.Relative);
-            Visual->SetMesh(MakeMesh(Piece, {}));
+            Visual->SetMesh(BodyMesh(Piece));
             Visual->RegisterComponent();
         }
     }
@@ -493,6 +536,12 @@ namespace GH::Building
         Preview->SetVisibility(true);
     }
 
+    void FBuildingView::ShowConnection(AActor& Scene, UMaterialInterface* Material, FVector Point, bool bIntact)
+    {
+        ShowMarker(Scene, Material, bIntact ? EOutline::Joint : EOutline::BrokenJoint,
+            FTransform(FQuat::Identity, Point, FVector(10.)));
+    }
+
     void FBuildingView::ShowJoint(AActor& Scene, UMaterialInterface* Material, const FPiece& Post, uint8 Index)
     {
         const auto Pose = Post.Pose();
@@ -519,15 +568,20 @@ namespace GH::Building
         const bool bNew = !Preview.IsValid();
         EnsurePreview(Scene, Material);
         if (bNew || bPreviewGrid != bGrid || PreviewGroupId != GroupId || Style != PreviewStyle ||
-            (!Group && (PreviewKind != Piece.Kind || PreviewExtent != Piece.Extent() ||
-                bPreviewPlaced != Piece.Body.IsValid() || PreviewCells != Piece.Cells)))
+            (!Group && (PreviewKind != Piece.Kind || PreviewSpec != Piece.Spec || PreviewExtent != Piece.Extent() ||
+                bPreviewPlaced != Piece.Body.IsValid() || PreviewCells != Piece.Cells ||
+                PreviewWallCover != Piece.WallCover || bPreviewLeft != Piece.bLeftStairs || PreviewCut != Piece.Drill)))
         {
             bPreviewGrid = bGrid;
             PreviewGroupId = GroupId;
             PreviewKind = Piece.Kind;
+            PreviewSpec = Piece.Spec;
             bPreviewPlaced = Piece.Body.IsValid();
             PreviewExtent = Piece.Extent();
             PreviewCells = Piece.Cells;
+            PreviewWallCover = Piece.WallCover;
+            PreviewCut = Piece.Drill;
+            bPreviewLeft = Piece.bLeftStairs;
             PreviewStyle = Style;
             Preview->SetMesh(MakeMesh(Piece, Style, Group, bGrid));
         }

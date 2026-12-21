@@ -142,16 +142,19 @@ static bool RunImpact(FAutomationTestBase& Test, bool bBreak)
         Panel.Slot = Rev == 1 ? 3 : 2;
         const FTransform Pose = Panel.Pose();
         const auto Cell = [](int32 Col, int32 Row) { return Wall::CellCenter(Row * Wall::Columns + Col); };
+        constexpr int32 Middle = Wall::Columns / 2;
+        // 短墙占据西南角一格。起笔向内偏 5 cm，避开两条边的等距线，整笔仍在首格内。
+        constexpr int32 Corner = Wall::ChunkSize;
         if (Rev == 4)
         {
             if (Parts.Num() != 3 || Count(Parts[2]) != 106 || Count(Parts[1]) != 8) return Fail(TEXT("挑墙形状不符"));
             // 在第 5 行略偏下引爆，正好清掉底部 11 格，避免残余墙脚成为第三个撞击目标。
-            const FVector Eye = Pose.TransformPosition(FVector(140,0,-25));
+            const FVector Eye = Pose.TransformPosition(FVector(140,Cell(Middle,0).Y,-25));
             return Send(Local->PreviewBlast(Eye,-Pose.GetUnitAxis(EAxis::X),Plan,Request));
         }
-        const int32 Col = Rev == 1 ? 7 : 16;
-        const FVector A = Rev == 3 ? Cell(15,16) : Cell(Col,0) - FVector(0,0,10);
-        const FVector B = Rev == 3 ? Cell(32,20) : Cell(Col,Rev == 1 ? 7 : 15);
+        const int32 Col = Rev == 1 ? Corner : Middle;
+        const FVector A = Rev == 3 ? Cell(Middle-1,16) : Cell(Col,0) + FVector(0,Rev == 1 ? 5 : 0,-10);
+        const FVector B = Rev == 3 ? Cell(Middle+16,20) : Cell(Col,Rev == 1 ? 7 : 15);
         const auto Eye = Pose.TransformPosition(A + FVector(130,0,Rev == 3 ? 0 : 90));
         const auto Aim = [&](FVector P) { return (Pose.TransformPosition(P) - Eye).GetSafeNormal(); };
         return Send(Local->PreviewWall(Eye,Aim(A),Aim(B),Rev == 3 ? EGHBuildAction::Fill : EGHBuildAction::Line,Plan,Request));

@@ -4,17 +4,12 @@
 
 namespace GH::Building::Blueprint
 {
+    FBlueprintDesign Example(int32 Index);
     bool VisibleRoot(const FPiece& Root, const TArray<FPiece>& Added, bool bRebuild,
         TFunctionRef<bool(FVector)> Visible);
     EPlacement ValidateLayout(const FBlueprintDesign& Design);
     bool SameMember(const FPiece& P, const FPiece& Old);
     FPiece GeometryOnly(const FPiece& Source);
     EPlacement Expand(const TArray<FPiece>& Parts, const FBlueprintDesign& Design, const FPiece& Anchor,
-        int32 Quarters, bool bMirror, const FBuildSite* Site, FBlueprintPlan& Out);
-    EPlacement CheckSpace(const UWorld& World, const TArray<FPiece>& Pieces, FPiece& Part,
-        const FGHBuildTuning& Settings, bool bSnap);
-
-    // Existing 只取受影响根的在场静态件。新增件已经持有本次暂定 ID。
-    EPlacement CheckBatch(const TArray<FPiece>& Existing, const TArray<FPiece>& Added,
-        const FGHBuildTuning& Settings, FLoadRules Rules, int32& Rejected);
+        int32 Quarters, bool bMirror, const FBuildSite* Site, FConstructionPlan& Out);
 }

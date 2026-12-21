@@ -1,4 +1,6 @@
 #include "Inventory/GHFieldPack.h"
+#include "Building/GHBuildText.h"
+#include "Building/GHBlockMaterial.h"
 #include "Inventory/GHInventoryPanel.h"
 #include "Engine/LocalPlayer.h"
 #include "Inventory/GHHandSlots.h"
@@ -78,9 +80,39 @@ namespace GH::Pack
         return Choice && Choice->Tag;
     }
 
+    EEntry EntryForBlock(uint8 Material)
+    {
+        const auto Resource = Building::Block::Resource(Material);
+        return Resource == Inventory::ResourceCount ? EEntry::Empty : MaterialEntries[Resource];
+    }
+
+    EEntry EntryForModule(uint8 Material)
+    {
+        switch (Material)
+        {
+        case 5: return EEntry::Plank;
+        case 6:
+        case 9: return EEntry::Metal;
+        case 7: return EEntry::Brick;
+        case 8: return EEntry::Stone;
+        default: return EntryForBlock(Material);
+        }
+    }
+
+    // 积木材质号、背包条目和库存下标不同。复用施工计价的材料表，泥土仍交给地形工具。
+    uint8 MaterialForEntry(EEntry Item)
+    {
+        for (uint8 M = Building::Block::Wood; M <= Building::Block::Copper; ++M)
+            if (EntryForBlock(M) == Item) return M;
+        if (Item == EEntry::Plank) return 5;
+        if (Item == EEntry::Metal) return 6;
+        if (Item == EEntry::Brick) return 7;
+        return 0;
+    }
+
     bool Draggable(EEntry Item)
     {
-        return Item <= EEntry::Copper || FindPart(Item);
+        return Item == EEntry::Soil || MaterialForEntry(Item) || FindPart(Item);
     }
 
     struct FSlotInfo
@@ -108,6 +140,33 @@ namespace GH::Pack
 
     FText Label(EEntry Entry)
     {
+        if (Building::BuildText::English())
+        {
+            const auto Resource = MaterialIndex(Entry);
+            if (Resource != Inventory::ResourceCount)
+                return FText::FromString(Building::BuildText::Ingredient(Resource));
+            if (Entry >= EEntry::Foundation && Entry <= EEntry::Boots)
+            {
+                static const TCHAR* Names[] = {
+                    TEXT("Base"),TEXT("Wall"),TEXT("Post"),TEXT("Beam"),TEXT("Roof"),TEXT("Remove"),
+                    TEXT("Cut"),TEXT("Patch"),TEXT("Grid"),TEXT("Blast"),TEXT("Winch"),TEXT("Block"),
+                    TEXT("Pick"),TEXT("Shovel"),TEXT("Drill"),TEXT("Gun"),TEXT("Empty"),TEXT("Chest"),
+                    TEXT("Helmet"),TEXT("Armor"),TEXT("Gloves"),TEXT("Guards"),TEXT("Pendant"),TEXT("Pack"),
+                    TEXT("Shield"),TEXT("Boots")
+                };
+                static_assert(UE_ARRAY_COUNT(Names) == UE_ARRAY_COUNT(Slots));
+                return FText::FromString(Names[int32(Entry)-int32(EEntry::Foundation)]);
+            }
+            switch (Entry)
+            {
+            case EEntry::Deck: return INVTEXT("Floor");
+            case EEntry::StairDeck: return INVTEXT("Opening");
+            case EEntry::Stairs: return INVTEXT("Stairs");
+            case EEntry::Fence: return INVTEXT("Fence");
+            case EEntry::Decor: return INVTEXT("Decor");
+            default: break;
+            }
+        }
         if (const auto* Definition = FindItem(Entry))
             return FText::FromString(Definition->Label);
         if (const auto* Choice = FindPart(Entry); Choice && Choice->Name)
@@ -264,6 +323,8 @@ namespace GH::Pack
                 SNew(SBox).RenderOpacity(Cell.Count ? 1.f : .19f)
                 [Art(Item,bWear ? 39.f : (bMaterial ? 36.f : 40.f))]
             ];
+            if (View && !bChest && MaterialForEntry(Item))
+                Content->AddSlot().HAlign(HAlign_Left).VAlign(VAlign_Top)[ShapeButton(Item,Index)];
             if (bWornPack)
                 Content->AddSlot().HAlign(HAlign_Right).VAlign(VAlign_Bottom)
                 [SNew(SBorder).BorderImage(Frame()).Padding(3,0)[Caption(TEXT("已穿戴"),9,Cyan)]];
@@ -440,9 +501,16 @@ namespace GH::Pack
             TemplateGrid->AddSlot(Column++,0)
             [
                 SNew(SButton).Tag("BlueprintOpen").IsFocusable(false).ButtonStyle(Button()).TextStyle(Action())
-                .ButtonColorAndOpacity(Cyan).ForegroundColor(Ink).Text(INVTEXT("蓝图"))
-                .ToolTipText(INVTEXT("记录、保存建筑或按本局原址重建"))
+                .ButtonColorAndOpacity(Cyan).ForegroundColor(Ink).Text(Building::BuildText::Label(TEXT("蓝图"),TEXT("Plans")))
+                .ToolTipText(Building::BuildText::Label(TEXT("记录、保存建筑或按本局原址重建"),TEXT("Save designs or rebuild at their original sites")))
                 .OnClicked_Lambda([this] { return DismissSplit() ? FReply::Handled() : View->OpenBlueprints(); })
+            ];
+            TemplateGrid->AddSlot(Column++,0)
+            [
+                SNew(SButton).Tag("MyDesigns").IsFocusable(false).ButtonStyle(Button()).TextStyle(Action())
+                .ButtonColorAndOpacity(Gold).ForegroundColor(Ink).Text(Building::BuildText::Label(TEXT("组合"),TEXT("Sets")))
+                .ToolTipText(Building::BuildText::Label(TEXT("拖放私人设计或绑定快捷栏"),TEXT("Drag a private design into the world or hotbar")))
+                .OnClicked(this,&SFieldPack::ShowDesigns)
             ];
             for (const auto& Choice : Parts)
             {
@@ -473,12 +541,19 @@ namespace GH::Pack
     FText SFieldPack::Notice() const
     {
         if (View && View->Hotbar && View->Hotbar->IsTarget())
-            return View->Hotbar->CanDropHere() ? INVTEXT("松开绑定到快捷栏") : INVTEXT("该物品无法绑定快捷栏");
+            return View->Hotbar->CanDropHere() ? Building::BuildText::Label(TEXT("松开绑定到快捷栏"),TEXT("Release to bind")) : Building::BuildText::Label(TEXT("该物品无法绑定快捷栏"),TEXT("Cannot bind this item"));
         if (bChest) return Bag.IsValid() ? Bag->GetTransferFeedback() : FText::GetEmpty();
         if (Bag.IsValid() && !Bag->DropFeedback.IsEmpty()) return Bag->DropFeedback;
         if (!Message.IsEmpty()) return Message;
         if (bCarrying) return INVTEXT("点击空格或同类材料放下，滚轮调整数量，右键取消");
-        return View ? View->PackNotice() : FText::GetEmpty();
+        if (!View || !View->PackNotice().IsEmpty()) return View ? View->PackNotice() : FText::GetEmpty();
+        if (Tab == EPage::Materials || Tab == EPage::All)
+            return Building::BuildText::Label(TEXT("点材料左上角选形状  ·  拖到场景放置，拖到数字格绑定"),
+                TEXT("Choose a shape on the material tile. Drag into the world or hotbar."));
+        if (Tab == EPage::Building)
+            return Building::BuildText::Label(TEXT("双击构件预览  ·  拖出放置一次  ·  蓝图里保存的组合也能拖放"),
+                TEXT("Double-click to preview. Drag a part or saved set to place once."));
+        return FText::GetEmpty();
     }
 
     TSharedRef<SWidget> SFieldPack::ChestWindow()
@@ -514,7 +589,7 @@ namespace GH::Pack
                         if (!Bag.IsValid()) return FText::GetEmpty();
                         const auto& Stock = Bag->GetSnapshot();
                         return FText::FromString(FString::Printf(TEXT("%s    %d   /   %d"),
-                            Inventory::MaterialName(I),Stock.Quantity(I),Stock.Quantity(I,false)));
+                            Building::BuildText::Ingredient(I),Stock.Quantity(I),Stock.Quantity(I,false)));
                     })
                 ]
                 + SHorizontalBox::Slot().Padding(3,2)[Transfer(true)]
@@ -527,7 +602,8 @@ namespace GH::Pack
     TSharedRef<SWidget> SFieldPack::BuildWindow()
     {
         auto Tabs = SNew(SHorizontalBox);
-        const TCHAR* Names[] = {TEXT("全部"),TEXT("材料"),TEXT("工具"),TEXT("装备"),TEXT("建造")};
+        static const TCHAR* Names[] = {TEXT("全部"),TEXT("材料"),TEXT("工具"),TEXT("装备"),TEXT("建造")};
+        static const TCHAR* English[] = {TEXT("All"),TEXT("Materials"),TEXT("Tools"),TEXT("Gear"),TEXT("Build")};
         for (int32 I = 0; I < UE_ARRAY_COUNT(Names); ++I)
         {
             Tabs->AddSlot()
@@ -552,7 +628,7 @@ namespace GH::Pack
                 [
                     SNew(SVerticalBox)
                     + SVerticalBox::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
-                    [SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",13)).Text(FText::FromString(Names[I]))
+                    [SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",13)).Text_Lambda([I]{ return Building::BuildText::Label(Names[I],English[I]); })
                         .ColorAndOpacity_Lambda([this,I]{ return FSlateColor(Tab == EPage(I) ? Cyan : Light); })]
                     + SVerticalBox::Slot().AutoHeight().Padding(4,0)
                     [SNew(SBox).HeightOverride(3)[SNew(SImage).Image(FCoreStyle::Get().GetBrush("WhiteBrush"))
@@ -563,7 +639,7 @@ namespace GH::Pack
         Tabs->AddSlot().Padding(9,4,0,4)
         [
             SNew(SButton).Tag("BagSort").HAlign(HAlign_Center).IsFocusable(false).ButtonStyle(Button())
-            .ButtonColorAndOpacity(Panel).ForegroundColor(Cyan).TextStyle(Action()).Text(INVTEXT("整理"))
+            .ButtonColorAndOpacity(Panel).ForegroundColor(Cyan).TextStyle(Action()).Text(Building::BuildText::Label(TEXT("整理"),TEXT("Sort")))
             .OnClicked_Lambda([this]{
                 ResetDrag();
                 if (!Bag.IsValid() || !DragValid()) return FReply::Handled();
@@ -602,7 +678,7 @@ namespace GH::Pack
                 [
                     SNew(SScaleBox).StretchDirection(EStretchDirection::DownOnly).HAlign(HAlign_Center)
                     [SNew(STextBlock).ColorAndOpacity(Light).Font(FCoreStyle::GetDefaultFontStyle("Bold",11))
-                        .Text_Lambda([this]{ return Held() == EEntry::Empty ? INVTEXT("手持") : Label(Held()); })]
+                        .Text_Lambda([this]{ return Held() == EEntry::Empty ? Building::BuildText::Label(TEXT("手持"),TEXT("Hand")) : Label(Held()); })]
                 ]
             ];
         Suit = SNew(SWidgetSwitcher)
@@ -630,22 +706,22 @@ namespace GH::Pack
                             SNew(SBox).Tag("BagTitle").Cursor(EMouseCursor::CardinalCross)
                             [SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",17)).ColorAndOpacity(Light)
                                 .Text_Lambda([this]{
-                                    if (bChest) return INVTEXT("私人箱子");
-                                    return Layout().SurveyEquipped() ? FText::Format(INVTEXT("随身背包    ·    {0} 格"), Layout().Capacity()) : INVTEXT("随身背包");
+                                    if (bChest) return Building::BuildText::Label(TEXT("私人箱子"),TEXT("Chest"));
+                                    return Layout().SurveyEquipped() ? FText::Format(Building::BuildText::Label(TEXT("随身背包    ·    {0} 格"),TEXT("Backpack  ·  {0} slots")), Layout().Capacity()) : Building::BuildText::Label(TEXT("随身背包"),TEXT("Backpack"));
                                 })]
                         ]
                         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,10,0)
                         [
                             SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",11)).ColorAndOpacity(Cyan)
                             .Text_Lambda([this]{
-                                return !bChest && Bag.IsValid() ? FText::Format(INVTEXT("通用子弹  × {0}"),Bag->AmmoCount()) : FText::GetEmpty();
+                                return !bChest && Bag.IsValid() ? FText::Format(Building::BuildText::Label(TEXT("通用子弹  × {0}"),TEXT("Ammo  × {0}")),Bag->AmmoCount()) : FText::GetEmpty();
                             })
                         ]
                         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
                         [
                             SNew(SButton).Tag("CloseMaterials").ButtonStyle(Button()).TextStyle(Action())
                                 .IsFocusable(false).ForegroundColor(Cyan).ButtonColorAndOpacity(Panel)
-                                .Text(INVTEXT("Esc  关闭")).ContentPadding(FMargin(10,3)).OnClicked(this,&SFieldPack::Close)
+                                .Text(Building::BuildText::Label(TEXT("Esc  关闭"),TEXT("Esc  Close"))).ContentPadding(FMargin(10,3)).OnClicked(this,&SFieldPack::Close)
                         ]
                     ]
                 ]

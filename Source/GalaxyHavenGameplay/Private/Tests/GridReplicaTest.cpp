@@ -55,6 +55,33 @@ bool FGHGridReplicaTest::RunTest(const FString&)
         return true;
     };
     auto Bad = Next;
+    Bad.WallCoverCuts = 1;
+    TestTrue(TEXT("未重新计算摘要的封边缺口被拒绝"), Reject(Bad));
+    Bad = Panel;
+    Bad.WallCoverCuts = uint64(1) << 8;
+    PackWall(Bad,&Current[1]);
+    TestTrue(TEXT("缺口不可占用上扩实格"), Reject(Bad));
+    Bad = Panel;
+    Bad.WallCoverCuts = uint64(1) << 40;
+    PackWall(Bad,&Current[1]);
+    TestTrue(TEXT("缺口不能溢出顶部两行"), Reject(Bad));
+    {
+        auto Breach = Current[1];
+        Breach.Revision = 3;
+        Breach.Cells[13 * Wall::Columns + 16] = 0;
+        Breach.WallCoverCuts = uint64(1) << 8;
+        auto Delta = Breach;
+        PackWall(Delta,&Current[1]);
+        PackWall(Breach);
+        auto Live = Current;
+        TArray<FGHPlacedPart> Joined;
+        int32 LiveRevision = 2, JoinedRevision = INDEX_NONE;
+        TestTrue(TEXT("钻穿上扩格后增量与晚加入快照保留同一段缺口"),
+            ApplyRecords(Live,LiveRevision,2,3,{Delta}) == EApply::Applied &&
+            ApplyRecords(Joined,JoinedRevision,INDEX_NONE,3,{Floor,Breach}) == EApply::Applied &&
+            Live[1].WallCoverCuts == Breach.WallCoverCuts && Joined[1].WallCoverCuts == Breach.WallCoverCuts);
+    }
+    Bad = Next;
     Bad.Blocks.RemoveAt(1);
     TestTrue(TEXT("漏掉有变化的块需要补快照，不能部分提交"), Reject(Bad));
     Bad = Next;

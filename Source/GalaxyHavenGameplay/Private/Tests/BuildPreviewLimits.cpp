@@ -92,7 +92,7 @@ void TestBuildPreviewLimits(FAutomationTestBase& Test, AGHPlanetCharacter& Walke
         const auto AtRange = [&](double Distance)
         {
             const double X = FMath::Sqrt(FMath::Square(Distance) - FMath::Square(500. - Local.Z));
-            Walker.SetActorLocation(Pose.TransformPosition(FVector(X, 0, 500)), false, nullptr,
+            Walker.SetActorLocation(Pose.TransformPosition(FVector(X, Local.Y, 500)), false, nullptr,
                 ETeleportType::TeleportPhysics);
         };
         AtRange(1199.);

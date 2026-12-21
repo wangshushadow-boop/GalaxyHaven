@@ -21,6 +21,7 @@ namespace GH::Building
         FBlueprintLibrary();
         explicit FBlueprintLibrary(const FString& Profile);
         TArray<FBlueprintEntry> List() const;
+        bool Read(FGuid Id, int32 Revision, uint32 Digest, FBlueprintEntry& Entry) const;
         // 空 Entry 创建新副本，已有 Entry 必须匹配磁盘版本。失败不改调用方草稿。
         bool Save(FBlueprintEntry& Entry, const FString& Name, const FBlueprintDesign& Design, FString& Error) const;
         bool Remove(const FBlueprintEntry& Entry, FString& Error) const;

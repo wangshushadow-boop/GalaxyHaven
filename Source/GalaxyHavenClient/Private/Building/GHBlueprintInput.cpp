@@ -1,4 +1,5 @@
 #include "Building/SGHBlueprintPanel.h"
+#include "Building/GHBuildText.h"
 #include "Building/GHBlueprintComponent.h"
 #include "Camera/CameraActor.h"
 #include "Debug/GHDebug.h"
@@ -16,8 +17,10 @@ namespace GH::Building
         const FKey K = Event.GetKey();
         if (TitleBox && (TitleBox->HasKeyboardFocus() || TitleBox->HasFocusedDescendants()))
             return K == EKeys::Escape ? FReply::Handled().SetUserFocus(View->AsShared()) : FReply::Handled();
-        if (!Event.IsRepeat() && K == EKeys::B) return Exit();
         if (K == EKeys::Escape) return Event.IsRepeat() ? FReply::Handled() : Back();
+        if (Quick() && (K == EKeys::One || K == EKeys::Two || K == EKeys::Three || K == EKeys::Four ||
+            K == EKeys::Five || K == EKeys::Six || K == EKeys::Seven || K == EKeys::Eight ||
+            K == EKeys::Nine || K == EKeys::Zero)) return FReply::Unhandled();
         if (!Aiming()) return FReply::Handled();
         if (K == EKeys::P && !Event.IsRepeat()) return View->MouseLook(!View->IsMouseLook());
         if (K == EKeys::R && !Event.IsRepeat()) return Adjust(1, false);
@@ -43,7 +46,7 @@ namespace GH::Building
 
     FReply SBlueprintPanel::Adjust(int32 Step, bool bLift)
     {
-        if (Mode != EMode::Place || Site.IsValid() || Operation || !View->Walker.IsValid()) return FReply::Handled();
+        if (bPressed || (Mode != EMode::Place && !bPreparing) || Site.IsValid() || Operation || !View->Walker.IsValid()) return FReply::Handled();
         if (bLift)
         {
             if (!Candidate || !Candidate->TargetId)
@@ -57,12 +60,38 @@ namespace GH::Building
     FReply SBlueprintPanel::Press(const FPointerEvent& Mouse)
     {
         if (Mouse.GetEffectingButton() == EKeys::RightMouseButton) return Back();
-        if (Aiming() && Mouse.GetEffectingButton() == EKeys::LeftMouseButton)
+        if (!Aiming() || bPressed || Mouse.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Handled();
+        const bool bLook = View->IsMouseLook();
+        View->PressPoint = View->LastPoint = bLook ? View->AimPoint() : FVector2D(Mouse.GetScreenSpacePosition());
+        if (ChildSlot.GetWidget()->GetCachedGeometry().IsUnderLocation(View->PressPoint)) return FReply::Handled();
+        if (Mode == EMode::Place)
         {
-            if (!View->IsMouseLook()) View->LastPoint = Mouse.GetScreenSpacePosition();
-            Aim(true);
+            if (Operation || Registering || !bCandidateReady || !Candidate) return FReply::Handled();
+            // 按下时重新确认当前光标对应的宿主，不能锁定刷新间隔内的旧预览。
+            const auto Shown = *Candidate;
+            Aim(false);
+            if (!MatchesPreview(Shown)) return FReply::Handled();
+            Locked = Candidate;
+            NextUpdate = 0;
         }
-        return FReply::Handled().SetUserFocus(View->AsShared());
+        bPressed = true;
+        return bLook ? FReply::Handled() : View->CapturePress();
+    }
+
+    FReply SBlueprintPanel::Release(const FPointerEvent& Mouse)
+    {
+        if (!bPressed || Mouse.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Handled();
+        const bool bLook = View->IsMouseLook();
+        if (!bLook) View->LastPoint = Mouse.GetScreenSpacePosition();
+        if (View->HasMouseCapture() && View->HasKeyboardFocus())
+        {
+            if (Selecting() && FBuildGesture::Moved(View->PressPoint, View->LastPoint, 4., View->Preferences->Get(Options::EId::Scale)))
+                SelectBox(View->PressPoint, View->LastPoint);
+            else if (Mode == EMode::Capture || Locked) Aim(true);
+        }
+        CancelPress();
+        View->PointerState.Reset();
+        return bLook ? FReply::Handled() : FReply::Handled().ReleaseMouseCapture();
     }
 
     FReply SBlueprintPanel::Place(FBlueprintEntry Entry)
@@ -146,7 +175,7 @@ namespace GH::Building
                 else if (Bag && Scene && Scene->IsBuildingReady() && Scene->GetBuildRevision() >= Reply.Revision &&
                     Bag->GetSnapshot().Revision >= Reply.InventoryRevision)
                 {
-                    Notice = Reply.Action == EGHBuildAction::Rebuild ? TEXT("已补齐缺件，原有损伤保留") : TEXT("整批建成，已记录新址");
+                    Notice = Reply.Action == EGHBuildAction::Rebuild ? TEXT("已补齐缺件，原有损伤保留") : TEXT("本次施工已完成");
                     FinishPlacement();
                 }
                 else Notice = TEXT("已收到回执，等待建筑和库存同步");
@@ -249,8 +278,9 @@ namespace GH::Building
             Preview.Clear();
             return;
         }
-        if (Mode == EMode::Place && (Registering || Operation)) return;
-        const FVector2D Point = View->AimPoint();
+        if (Mode == EMode::Place && (Registering || Operation || (bQuick &&
+            (Service()->Completed() != QuickSerial || Service()->Result() != EPlacement::Ready)))) return;
+        const FVector2D Point = bPressed ? View->LastPoint : View->AimPoint();
         if (!View->IsMouseLook() && ChildSlot.GetWidget()->GetCachedGeometry().IsUnderLocation(Point)) return;
         FVector Eye, Direction;
         if (!View->AimRay(Point, Eye, Direction))
@@ -264,12 +294,11 @@ namespace GH::Building
         else UpdatePlacement(*Scene, Eye, Direction, bClick);
     }
 
-    bool SBlueprintPanel::MatchesPreview(const FGHBuildRequest& Request) const
+    static bool SameAssemblyAnchor(const FGHBuildRequest& Shown, const FGHBuildRequest& Request)
     {
-        if (!bCandidateReady || !Candidate || !Candidate->ExpectedFloor.Equals(Request.ExpectedFloor, 1.)) return false;
-        // 准星可在同一吸附槽内移动。比较实际落点、槽位、朝向和全部版本，提交仍用预览时的射线。
-        const auto& Shown = *Candidate;
-        return Shown.Action == Request.Action && Shown.BlueprintId == Request.BlueprintId &&
+        // 数量与分区摘要随拖动变化，不参与按下时的基准比较。
+        return Shown.ExpectedFloor.Equals(Request.ExpectedFloor,1.) &&
+            Shown.Action == Request.Action && Shown.BlueprintId == Request.BlueprintId &&
             Shown.SiteRevision == Request.SiteRevision && Shown.Revision == Request.Revision &&
             Shown.TerrainRevision == Request.TerrainRevision && Shown.PlacementRevision == Request.PlacementRevision &&
             Shown.WallCatalogVersion == Request.WallCatalogVersion &&
@@ -277,23 +306,44 @@ namespace GH::Building
             Shown.bMirror == Request.bMirror && Shown.bFreeGround == Request.bFreeGround &&
             Shown.LiftSteps == Request.LiftSteps && Shown.TargetId == Request.TargetId &&
             Shown.ExpectedRotation == Request.ExpectedRotation && Shown.HostId == Request.HostId &&
-            Shown.Slot == Request.Slot && Shown.Offset == Request.Offset && Shown.Level == Request.Level;
+            Shown.Slot == Request.Slot && Shown.Offset == Request.Offset && Shown.Level == Request.Level &&
+            Shown.LinkId == Request.LinkId && Shown.LocalCm == Request.LocalCm;
+    }
+
+    bool SBlueprintPanel::MatchesPreview(const FGHBuildRequest& Request) const
+    {
+        // 终点必须与最后一次已显示且可施工的报价相同。基准还须与起按时一致。
+        return bCandidateReady && Candidate && SameAssemblyAnchor(*Candidate, Request) &&
+            Candidate->PartitionDigest == Request.PartitionDigest && Candidate->EndOffset == Request.EndOffset &&
+            (!Locked || SameAssemblyAnchor(*Locked, Request));
     }
 
     void SBlueprintPanel::UpdatePlacement(const AGHGalaxyGameState& Scene, FVector Eye, FVector Direction, bool bClick)
     {
-        FBlueprintPlan Plan;
+        FConstructionPlan Plan;
         FGHBuildRequest Request;
         const bool bFree = !Site.IsValid() && !View->SnapHeld();
         const auto Settings = Tuning(*Scene.GetWorld());
         Lift = FMath::Min(Lift, Settings.MaxLiftSteps);
-        const auto Check = Service()->Preview(Eye, Direction, Turns, bMirror, bFree, Lift, Site, Plan, Request);
+        const bool bLocked = Locked && bPressed && !bPreparing && !Site.IsValid();
+        FVector EndAim = FVector::ZeroVector;
+        if (bLocked)
+        {
+            if (FBuildGesture::Moved(View->PressPoint, View->LastPoint,
+                Debug::Read(Scene.GetWorld(),EGHParam::BuildPixels), View->Preferences->Get(Options::EId::Scale)))
+                EndAim = Direction;
+            Eye = Locked->Eye;
+            Direction = Locked->Aim;
+        }
+        auto Check = Service()->Preview(Eye, Direction, Turns, bMirror, bFree, Lift, Site, Plan, Request, EndAim);
+        if (Locked && Check == EPlacement::Ready && !SameAssemblyAnchor(*Locked, Request))
+            Check = EPlacement::Stale;
         const auto* Bag = View->Player->FindComponentByClass<UGHInventoryComponent>();
         const bool bReady = Check == EPlacement::Ready;
         FString Problem;
         int32 Missing = 0, Injured = 0;
         // 遮挡等原因可能让规划中止，此时按冻结记录的缺件估算，不能用全图费用替代。
-        FBlueprintCost Cost = Plan.Cost;
+        FConstructionCost Cost = Plan.Cost;
         bool bPriced = true;
         const auto* Record = Service()->Sites().FindByPredicate([this](const auto& Value){ return Value.Id == Site; });
         const auto& Parts = Record && Record->Built.Num() > Plan.Built.Num() ? Record->Built : Plan.Built;
@@ -307,13 +357,18 @@ namespace GH::Building
             if (!Kept)
             {
                 ++Missing;
-                if (Part.bStone && !Plan.Cost.Version && !Cost.AddWall(Scene.GetWallCatalog(), Part)) bPriced = false;
+                if (!Plan.Deferred && !Plan.Cost.HasCharge())
+                {
+                    if (Part.bStone && !Cost.AddWall(Scene.GetWallCatalog(), Part)) bPriced = false;
+                    if (Part.Kind == EPart::Module && !Cost.AddModule(Part.Spec)) bPriced = false;
+                }
             }
             if (bInjured) ++Injured;
             const bool bProblem = Plan.Problem == I + 1;
             if (bProblem) Problem = FString::Printf(TEXT("第 %d 层  #%d  槽 %d   ·   "), Part.Level + 1, I+1, Part.Slot);
             const bool bBlocked = bProblem || (!Plan.Problem && !Kept && !bReady);
-            const FLinearColor Tint = bBlocked ? FLinearColor::Red : bInjured ? FLinearColor(FColor(255,140,24)) :
+            const bool bLater = Plan.Deferred > 0 && Part.Id < 0;
+            const FLinearColor Tint = bLater ? FLinearColor(.12f,.55f,1.f) : bBlocked ? FLinearColor::Red : bInjured ? FLinearColor(FColor(255,140,24)) :
                 Kept ? FLinearColor(.5f,.5f,.5f) : FLinearColor::Green;
             Preview.Add(Part, Tint);
         }
@@ -327,15 +382,25 @@ namespace GH::Building
         }
         else
         {
-            Hint = Request.TargetId ? FString::Printf(TEXT("吸附 %d°   ·   松开 Alt 取消吸附"), (Turns%4)*90) :
-                FString::Printf(TEXT("独立 %d°   ·   抬高 %d cm   ·   Alt 吸附   ·   Shift + 滚轮调高"), Turns*15,
-                    Lift*Settings.LiftStepCm);
-            Hint += TEXT("   ·   滚轮旋转");
+            Hint = Request.TargetId ? FString::Printf(TEXT("吸附 %d°"), (Turns%4)*90) :
+                FString::Printf(TEXT("独立 %d°   ·   抬高 %d cm"), Turns*15, Lift*Settings.LiftStepCm);
+            Hint += FString::Printf(TEXT("   ·   %s   ·   滚轮旋转"), *BuildText::Snap(*View->Preferences).ToString());
+            if (!EndAim.IsZero() && Check == EPlacement::Ready)
+            {
+                const int32 Width = FMath::Abs(Request.EndOffset.X)+1, Depth = FMath::Abs(Request.EndOffset.Y)+1;
+                Hint += FString::Printf(TEXT("   ·   %d × %d，共 %d 组"), Width, Depth, Width*Depth);
+            }
         }
-        const FString Price = !bPriced || Parts.IsEmpty() ? TEXT("暂无墙体报价") :
+        if (Plan.Deferred)
+            Hint += FString::Printf(TEXT("   ·   绿色本次 %d 件，蓝色剩余 %d 件。确认后从原址继续"),
+                Plan.Added.Num(), Plan.Deferred);
+        const FString Price = !bPriced || Parts.IsEmpty() ? TEXT("暂无材料报价") :
             CostText(Cost, Bag ? &Bag->GetSnapshot() : nullptr);
-        Hint += FString::Printf(TEXT("   ·   %s\n%s%s"), *Price, *Problem,
-            bReady ? TEXT("左键确认整批施工") : *PlacementMessage(Check).ToString());
+        const FString Action = bReady ? TEXT("松开确认本次施工") :
+            !EndAim.IsZero() && Check == EPlacement::Invalid ?
+                TEXT("只有不含地基、全由拼装零件组成的组合可以拖动重复，请单击放置一组") :
+                BuildText::Reason(Check).ToString();
+        Hint += FString::Printf(TEXT("   ·   %s\n%s%s"), *Price, *Problem, *Action);
 
         // 点击时重新求解。场景与私有版本变化后先展示新结果，不能收取上次预览未显示的费用。
         const bool bConfirm = bClick && bReady && !Operation && !View->Placements.Pending();

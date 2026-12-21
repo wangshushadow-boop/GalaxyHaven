@@ -18,6 +18,28 @@ namespace GH::Building
             Boxes.Add({Pose.TransformPosition(Box.Center), Box.Extent + FVector(.6), Pose.GetRotation(), Tint});
     }
 
+    void FBlueprintPreview::MarkStairs(const FPiece& Stairs)
+    {
+        // 箭头跟随首、末级的实际位置和朝向，镜像时入口与出口自然换边。
+        const auto Steps = Stairs.CollisionBoxes();
+        if (Steps.Num() < 2 || Stairs.Drill.Edited()) return;
+        const auto Pose = Stairs.Pose();
+        for (int32 I : {0,1})
+        {
+            const auto& Step = Steps[I];
+            const FVector Base = Step.Center + FVector(0,0,Step.Extent.Z + 8.);
+            const double Sign = I ? -1. : 1.;
+            const auto Color = I ? FLinearColor(1.f,.75f,.1f) : FLinearColor::White;
+            Boxes.Add({Pose.TransformPosition(Base), FVector(22,1.5,1), Pose.GetRotation(), Color});
+            for (double Side : {-1.,1.})
+            {
+                const FVector Tip = Base + FVector(Sign * 15., Side * 6., 0.);
+                Boxes.Add({Pose.TransformPosition(Tip), FVector(10,1.5,1),
+                    Pose.GetRotation() * FQuat(FVector::UpVector, -Sign * Side * .72), Color});
+            }
+        }
+    }
+
     void FBlueprintPreview::MarkOrigin(const FTransform& Floor)
     {
         Boxes.Add({Floor.TransformPosition(FVector(0,0,32)), FVector(4,4,32), Floor.GetRotation(), FLinearColor::Yellow});

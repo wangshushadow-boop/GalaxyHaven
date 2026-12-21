@@ -231,15 +231,15 @@ void AGHHomeScene::RefreshBlock(const GH::Building::FPiece& Old, GH::Building::F
     auto* Root = Old.Body.Get();
     Next.Body.Reset();
     if (!Root) return;
-    uint8 Collision = 0;
-    const uint8 Visuals = B::DirtyChunks(Old.Cells,Next.Cells,&Collision);
+    TSet<int32> Collision;
+    const auto Visuals = B::DirtyChunks(Old.Cells,Next.Cells,&Collision);
     const auto Changed = [&](const UGHBuildingBox& Box)
     {
         // 取盒中心定位块。合并盒不会跨块，中心不会落在块界上。
         const FVector C = Next.Floor.InverseTransformPosition(Box.GetComponentLocation());
         const FIntVector P(FMath::FloorToInt(C.Y/B::Size), FMath::FloorToInt(C.Z/B::Size),
             FMath::FloorToInt(-C.X/B::Size));
-        return (Collision & (1 << B::Chunk(P))) != 0;
+        return Collision.Contains(B::Chunk(P));
     };
     const auto Attachments = Root->GetAttachChildren();
     UGHBuildingBox* Keep = Changed(*Root) ? nullptr : Root;
@@ -252,8 +252,8 @@ void AGHHomeScene::RefreshBlock(const GH::Building::FPiece& Old, GH::Building::F
         }
         else
         {
-            for (int32 I = 0; I < 8; ++I)
-                if ((Visuals & (1 << I)) && Child->ComponentHasTag(B::VisualTag(I)))
+            for (int32 I : Visuals)
+                if (Child->ComponentHasTag(B::VisualTag(I)))
                 {
                     Child->DestroyComponent();
                     break;
@@ -274,7 +274,7 @@ void AGHHomeScene::RefreshBlock(const GH::Building::FPiece& Old, GH::Building::F
         Root->DestroyComponent();
     }
     Next.Body = Keep;
-    ChangedBoxes.Add(Next.Id,Collision);
+    ChangedBoxes.Add(Next.Id,MoveTemp(Collision));
 }
 
 UGHBuildingBox* AGHHomeScene::MakeStaticBox(const FTransform& Pose, const GH::Building::Wall::FBoxPart& Shape,
@@ -293,9 +293,17 @@ UGHBuildingBox* AGHHomeScene::MakeStaticBox(const FTransform& Pose, const GH::Bu
     return Box;
 }
 
-bool AGHHomeScene::CommitBlueprint(TArray<GH::Building::FPiece>& Added, TFunctionRef<bool()> Charge)
+bool AGHHomeScene::CommitConstruction(TArray<GH::Building::FPiece>& Added, TFunctionRef<bool()> Charge,
+    TConstArrayView<int32> Retired)
 {
     if (!State.IsValid() || !State->HasAuthority() || !IsReady() || Added.IsEmpty()) return false;
+    int32 Previous = INDEX_NONE;
+    for (int32 Index : Retired)
+    {
+        if (Index <= Previous || !State->HomePieces.IsValidIndex(Index) || !State->HomePieces[Index].Fixed())
+            return false;
+        Previous = Index;
+    }
     // 注册阶段关闭碰撞和回调，尚不占用世界编号。付款前任何失败都只需释放临时组件。
     TArray<UGHBuildingBox*> Boxes;
     TArray<int32> Ends;
@@ -325,6 +333,14 @@ bool AGHHomeScene::CommitBlueprint(TArray<GH::Building::FPiece>& Added, TFunctio
     if (!Charge()) return Abort();
 
     TArray<int32> Indices;
+    for (int32 Index : Retired)
+    {
+        auto& Old = State->HomePieces[Index];
+        Old.bRemoved = true;
+        if (auto* Body = Old.Body.Get()) RemoveBuilding(*Body);
+        Old.Body.Reset();
+        Indices.Add(Index);
+    }
     int32 NextBox = 0;
     for (int32 I = 0; I < Added.Num(); ++I)
     {
@@ -336,18 +352,22 @@ bool AGHHomeScene::CommitBlueprint(TArray<GH::Building::FPiece>& Added, TFunctio
             Boxes[NextBox]->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
         }
     }
+    // 发布时要按本次梁柱接管后的实体复查挂点。已准备的组件也只通知一次。
+    SyncBuildings(State->HomePieces.Num() - Added.Num());
     State->PublishPieces(Indices);
-    for (int32 Index : Indices)
-    {
-        const auto& Part = State->HomePieces[Index];
-        OnBuildingAdded.Broadcast(*Part.Body.Get(), Part);
-    }
-    SyncBuildings();
     return true;
 }
 
-void AGHHomeScene::SyncBuildings()
+void AGHHomeScene::SyncBuildings(int32 FirstStaged)
 {
+    TArray<int32> Dirty;
+    GH::Building::Wall::RefreshCovers(State->HomePieces, &Dirty);
+    for (int32 Index : Dirty)
+    {
+        auto& WallPart = State->HomePieces[Index];
+        if (auto* Root = WallPart.Body.Get()) RemoveBuilding(*Root);
+        WallPart.Body.Reset();
+    }
     const auto& Parts = State->GetHomePieces();
     for (int32 I = 0; I < Parts.Num(); ++I)
     {
@@ -362,12 +382,16 @@ void AGHHomeScene::SyncBuildings()
                 for (USceneComponent* Child : Existing->GetAttachChildren())
                     if (auto* Box = Cast<UGHBuildingBox>(Child)) Box->PieceIndex = I;
             }
-            if (!Mask) continue;
+            if (!Mask)
+            {
+                if (I >= FirstStaged && Part.Fixed()) OnBuildingAdded.Broadcast(*Existing, Part);
+                continue;
+            }
         }
         if (!Part.Fixed()) continue;
         // 同片的盒共用构件下标。第一只盒负责挂接整片模型及其余碰撞。
         const FTransform Pose = Part.Pose();
-        const auto Shapes = Mask ? GH::Building::Block::Boxes(Part.Cells,*Mask) : Part.CollisionBoxes();
+        const auto Shapes = Mask ? GH::Building::Block::Boxes(Part.Cells,Mask) : Part.CollisionBoxes();
         for (const auto& Shape : Shapes)
         {
             MakeStaticBox(Pose, Shape, Part.Body.Get(), true)->Bind(I);

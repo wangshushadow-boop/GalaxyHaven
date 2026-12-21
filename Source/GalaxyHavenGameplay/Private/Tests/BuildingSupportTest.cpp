@@ -137,7 +137,7 @@ bool FGHBuildingRulesTest::RunTest(const FString&)
     Pieces.Add(Out);
     TestTrue(TEXT("同一位置不可重复放地基"), PlanPart(EPart::Foundation) == EPlacement::Occupied);
     TestTrue(TEXT("屋顶不可悬空"), PlanPart(EPart::Roof) == EPlacement::NeedSupport);
-    const FVector Corner(-184,184,0);
+    const FVector Corner(-180,180,0);
     TestTrue(TEXT("角上等距选小编号墙"), PlanPart(EPart::Wall, 0, Corner) == EPlacement::Ready && Out.Slot == 1);
     Pieces.Add(Out);
     TestTrue(TEXT("同点横梁仍吸附到墙上"), PlanPart(EPart::Beam, 0, Corner) == EPlacement::Ready && Out.Slot == 1);

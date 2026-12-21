@@ -51,7 +51,7 @@ struct FGHPlacedPart
     uint8 Slot = 0;
 
     UPROPERTY()
-    uint8 Level = 0;
+    int32 Level = 0;
 
     UPROPERTY()
     uint8 Rotation = 0;
@@ -60,10 +60,22 @@ struct FGHPlacedPart
     int32 HostId = 0;
 
     UPROPERTY()
+    int32 LinkId = 0;
+
+    UPROPERTY()
+    FGHPartSpec Spec;
+
+    UPROPERTY()
+    FIntVector LocalCm = FIntVector::ZeroValue;
+
+    UPROPERTY()
     FIntPoint Offset = FIntPoint::ZeroValue;
 
     UPROPERTY()
     FTransform Floor;
+
+    UPROPERTY()
+    FIntPoint GridCell = FIntPoint::ZeroValue;
 
     UPROPERTY()
     double FoundationDepth = 0;
@@ -101,6 +113,9 @@ struct FGHPlacedPart
 
     UPROPERTY()
     TArray<FGHWallDamage> WallDamage;
+
+    UPROPERTY()
+    uint64 WallCoverCuts = 0;
 
     UPROPERTY()
     FGHDrillShape Drill;
@@ -243,7 +258,7 @@ private:
     void PublishPieces(TConstArrayView<int32> Indices);
     int32 BuildRevision = 0;
     // 只存静态受损格。外层键为地基 ID，片段拆分、合并不改变格号。
-    TMap<int32, TMap<int32, int32>> BlockDamage;
+    TMap<int32, TMap<int64, int32>> BlockDamage;
     int32 TerrainRevision = 0;
 
     // 服务端和客户端分别维护已提交的记录。网络只通过所属控制器发送快照或连续增量。
@@ -299,6 +314,7 @@ private:
         TFunctionRef<bool()> CommitCost = [] { return true; }, TConstArrayView<int32> LocalToWorld = {});
     friend class FGHHomeTest;
     friend class FGHHomeSceneTest;
+    friend class FGHHouseSceneTest;
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FGHStructureLossTest;
     bool bFailDebrisSpawn = false;

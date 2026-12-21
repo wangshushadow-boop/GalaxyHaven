@@ -4,8 +4,8 @@ import re
 from journey_catalog import catalog_size
 from journey_logs import read_log
 
-SINGLE_BUILDER = {"BlueprintLibrary", "PlacementInput", "ContinuousPlacement", "DragWall"}
-FREE_BUILD = {"SiteRebuild": 5, "SnapPlacement": 5, "FreePlacement": 7, "MultiLevel": 15, "PlacementReplay": 13}
+SINGLE_BUILDER = {"ModuleFit", "BlueprintLibrary", "PlacementInput", "ContinuousPlacement", "DragWall", "BatchPlacement"}
+FREE_BUILD = {"SiteRebuild": 5, "SnapPlacement": 5, "FreePlacement": 7, "MultiLevel": 15, "ThreeStorey": 3, "OpenHeight": 34, "CoBuildHouse": 13, "SpiralSteps": 2, "ThreeStoreyHouse": 77, "PlacementReplay": 13}
 # 仅为同步和重建场景准备单次结构损失。专服按版本、构件、残件组依次执行。
 STRUCTURE_LOSSES = {
     "Collapse": "4-3-0+5-4-4", "LateJoin": "4-3-0+5-4-4", "Tow": "4-2-2",
@@ -32,12 +32,14 @@ BLUEPRINT_COMMITS = {
 BLUEPRINT = {"BlueprintCapture": 10, "BlueprintReload": 1, "BlueprintPlace": 1, "BlueprintRace": 1,
              "BlueprintRebuild": 8, "BlueprintRecovery": 5, "BlueprintCollapse": 5,
              "BlueprintImpact": 2, "BlueprintRoots": 2, "BlueprintRootImpact": None, "BlueprintMill": 4, "BlueprintMillReady": 4}
-BUILDING = {**FREE_BUILD, **SIEGE, **BLUEPRINT, "ContinuousPlacement": 2, "DragWall": 9, "Impact": 6, "Tow": 5, "Platform": 6, "Building": 6, "Collapse": 8, "Footing": 5, "LateJoin": 8, "Joint": 6,
+BUILDING = {**FREE_BUILD, **SIEGE, **BLUEPRINT, "ModuleFit": 4, "AssemblyRecovery": 4, "BatchPlacement": 1, "ContinuousPlacement": 2, "DragWall": 9, "Impact": 6, "Tow": 5, "Platform": 6, "Building": 6, "Collapse": 8, "Footing": 5, "LateJoin": 8, "Joint": 6,
             "PlacementInput": 6, "GridSupport": None, "JointBridge": None, "Wall": 5, "Blast": 5, "WinchAnchor": 5}
-# 种子 2026 的旧协议现场，未发生柱脚战损时应保持原有摘要。
-BUILDING_CRC = {"Platform": "4eb1348c", "Building": "8bea51cd", "Collapse": "a476f928", "Footing": "2b04572e",
-                "LateJoin": "a476f928", "Wall": "7fb36a1a", "Blast": "81aa731b", "WinchAnchor": "422fa50c"}
-BUILDING_SERVER = ("Server.HomeScene", "Chart.Structure", *("GameTools." + name for name in (
+# 种子 2026。36×21 墙域，横切留上下各 80 格，双发爆破留 85 + 1 格，绞盘沿第 16 列切断。
+# Platform 为四块完整地基和一面槽 2 的墙。第六版墙号 5，原墙 20×13，居中挖去 8×11 门洞。
+BUILDING_CRC = {"Platform": "99ca4857", "Building": "8bea51cd", "Collapse": "a476f928", "Footing": "2b04572e",
+                "LateJoin": "a476f928", "Wall": "36a935e9", "Blast": "e257e6a6", "WinchAnchor": "d7de43bf"}
+BUILDING_SERVER = ("Server.HomeScene", "Server.HouseScene", "Chart.Structure", *("GameTools." + name for name in (
+    "Construction", "PartFit", "CurvedTower", "AssemblyBounds", "MaterialSwap", "ThreeStoreyHouse", "MultiStorey", "StairClearance", "WallGrid20", "DrillSeams", "BlockSections",
     "BlueprintRules", "BlueprintLoad", "BlockGeometry", "BlockGrid", "BlockIntegration", "BlockMaterial", "BlockReplica", "BlockScale", "BlockShell", "WallReplacement", "WallCatalog",
     "Building", "BuildingPages", "BuildingReplica", "BuildingPostJoint", "FreeBuilding", "Collapse", "Blast", "Impact",
     "GridReplica", "GridSupport", "Wall", "WallOpenings", "WallStroke", "WallSupport", "Winch")))
@@ -124,6 +126,8 @@ def verify_building(session, case):
     fixed_roots = 0
     wall_version = None
     builders = set()
+    assembly_roles = {}
+    submissions = []
     recovered = 0
     for actor in actors:
         data = read_log(session / f"{actor}.log")
@@ -225,7 +229,7 @@ def verify_building(session, case):
         if case == "Blast" and actor != "Server":
             # 重放会再次检查同一版本，单独核对三次真正改变墙面的操作。
             retained = re.findall(r"NetworkBlast rev=(\d+) radius=\S+ solid=(\d+) nextBoxes=\d+ unchanged=0", data)
-            if retained != [("3", "220"), ("4", "119"), ("5", "73")]:
+            if retained != [("3", "259"), ("4", "142"), ("5", "85")]:
                 print(actor, "默认爆破留存格数异常", retained)
                 return False
         if case in SIEGE:
@@ -256,10 +260,73 @@ def verify_building(session, case):
                     print("专服未按变体报价唯一提交墙体")
                     return False
             elif case == "BlockSiege":
-                shots = re.findall(r"GalaxyHaven shell floor=1 cell=6450 radius=80\.00 damage=50 hits=37 removed=37 scars=0 rev=7\b", data)
+                shots = re.findall(r"GalaxyHaven shell floor=1 cell=1010 radius=80\.00 damage=50 hits=37 removed=37 scars=0 rev=7\b", data)
                 if len(shots) != 1:
                     print("炮击权威命中数或重放次数异常", len(shots))
                     return False
+        if case in ("ThreeStorey", "ThreeStoreyHouse"):
+            if actor == "Server":
+                if case == "ThreeStoreyHouse":
+                    if "ServerHouseScene OK active=191 walls=37 decks=18 roofs=9 stairs=2 rollback=2 rev=77" not in data:
+                        return False
+                else:
+                    submitted = re.findall(r"construction mode=6 level=(\d+) added=6 kept=0 retired=0 rev=(\d+)", data)
+                    if submitted != [("0", "2"), ("1", "3")]:
+                        print("梯间施工的层号、数量或版本错误", submitted)
+                        return False
+            else:
+                pieces, count = (191, 21) if case == "ThreeStoreyHouse" else (13, 18)
+                trip = re.search(rf"Network{case} trip player=(\d+) levels=1,2,3,2,1 remote=3 pieces={pieces}\b", data)
+                steps = re.findall(rf"Network{case} walk player=(\d+) step=(\d+) position=", data)
+                if (not trip or trip[1] in builders or steps != [(trip[1], str(i)) for i in range(count)] or
+                        not re.search(rf"Network{case} OK player={trip[1]} revision={final_revision}\b", data)):
+                    print(actor, "缺少独立玩家的三层往返证据", steps)
+                    return False
+                builders.add(trip[1])
+        if case == "AssemblyRecovery":
+            if actor == "Server":
+                commits = re.findall(r"blueprint committed root=2 added=(\d+) kept=(\d+) stone=(\d+) "
+                                     r"rev=(\d+) inventory=[1-9]\d* siteRev=(\d+)", data)
+                if commits != [("128", "0", "128", "2", "1"), ("1", "128", "1", "3", "2")]:
+                    return False
+            else:
+                outcome = re.search(r"NetworkAssemblyRecovery OK player=(\d+) builder=(\d) revision=4 parts=130 "
+                                    r"upload=5295 pages=2 siteRev=(\d+) recoveries=(\d+)", data)
+                if not outcome or outcome[1] in assembly_roles:
+                    return False
+                assembly_roles[outcome[1]] = outcome.groups()[1:]
+        if case == "CoBuildHouse" and actor != "Server":
+            trip = re.search(r"NetworkCoBuildHouse trip player=(\d+) levels=1,2,3,2,1 remote=3 pieces=22\b", data)
+            if not trip or trip[1] in builders:
+                return False
+            builders.add(trip[1])
+            steps = re.findall(r"NetworkCoBuildHouse walk player=(\d+) step=(\d+) position=", data)
+            if steps != [(trip[1], str(i)) for i in range(18)]:
+                return False
+            checks = re.findall(rf"NetworkCoBuildHouse checked player={trip[1]} rev=(\d+) lower=solid top=(\w+)", data)
+            if checks != [("12", "open"), ("13", "patched")]:
+                return False
+            submissions.append([int(i) for i in re.findall(rf"NetworkCoBuildHouse built player={trip[1]} step=(\d+)", data)])
+        if case == "ModuleFit" and actor != "Server":
+            if "NetworkModuleFit OK count=3 rev=4" not in data:
+                return False
+        if case == "SpiralSteps" and actor != "Server":
+            trip = re.search(r"NetworkSpiralSteps trip player=(\d+) levels=1,2,1 remote=2 pieces=37\b", data)
+            steps = re.findall(r"NetworkSpiralSteps walk player=(\d+) step=(\d+) position=", data)
+            if not trip or trip[1] in builders or steps != [(trip[1], str(i)) for i in range(10)]:
+                return False
+            builders.add(trip[1])
+        if case == "OpenHeight" and actor != "Server":
+            trip = re.search(r"NetworkOpenHeight trip player=(\d+) levels=1\.\.8\.\.1 remote=8 pieces=69\b", data)
+            steps = re.findall(r"NetworkOpenHeight walk player=(\d+) step=(\d+) position=", data)
+            if (not trip or trip[1] in builders or steps != [(trip[1], str(i)) for i in range(58)] or
+                    not re.search(rf"NetworkOpenHeight OK player={trip[1]} revision={final_revision}\b", data)):
+                print(actor, "缺少独立玩家的八层往返证据", steps)
+                return False
+            builders.add(trip[1])
+        if case == "BatchPlacement" and actor != "Server":
+            if "NetworkBatchPlacement OK added=2 rev=1 cancelled=3" not in data:
+                return False
         if case in FREE_BUILD and actor != "Server":
             if not re.search(rf"Network{case} OK player=\d+ revision={FREE_BUILD[case]}\b", data):
                 print(actor, "缺少自由建造终态", case)
@@ -296,6 +363,10 @@ def verify_building(session, case):
                     return False
                 winners.append(won[1])
                 recovered += data.count("NetworkJoint recovered=4 ignored=4 damage=100,0")
+    if case == "AssemblyRecovery" and sorted(assembly_roles.values()) != [("0", "0", "0"), ("1", "3", "1")]:
+        return False
+    if case == "CoBuildHouse" and sorted(submissions) != [[2, 13], list(range(3, 12))]:
+        return False
     if case == "JointBridge" and sorted(bridge_replays) != [5, ends[0] + 1]:
         print("两端重放版本与各自首次射击不匹配", bridge_replays)
         return False
@@ -311,6 +382,8 @@ def verify_building(session, case):
         return False
     for actor in actors[1:]:
         rows = expected
+        if case == "ThreeStoreyHouse":
+            rows = expected[-1:]  # 建成后才上线，客户端必须一次性装好最终快照。
         if actor == "Client2" and case == "LateJoin":
             rows = [row for row in expected if row[0] in (5, 7, 8)]
         if actor == "Client2" and case == "PlacementReplay":

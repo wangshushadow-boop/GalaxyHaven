@@ -232,7 +232,7 @@ namespace GH::Pack
     bool SFieldPack::MovePointer(FVector2D Position)
     {
         Pointer = Position;
-        if (View && View->PressedEntry && CatalogTemplate(*View->PressedEntry))
+        if (View && View->PressedEntry && (View->DragDesign.IsDesign() || CatalogTemplate(*View->PressedEntry)))
             return (Pointer - View->PressPoint).SizeSquared() > 64 && !Window->Contains(Position);
         if (Version != Layout().Version || !Layout().Slots.IsValidIndex(Source)) return false;
         Hover = Hit(Position);
@@ -339,7 +339,7 @@ namespace GH::Pack
         if (WearSlot(Item) != INDEX_NONE)
             return Move(From,IsWearSlot(From) ? Layout().FreeSlot() : WearSlot(Item),1,Version);
         if (!View) return Release;
-        if (MaterialIndex(Item) != Inventory::ResourceCount && Item > EEntry::Copper)
+        if (MaterialIndex(Item) != Inventory::ResourceCount && Item != EEntry::Soil && !MaterialForEntry(Item))
         {
             Message = INVTEXT("加工材料可用于制作、存放和交易");
             return Release;

@@ -18,6 +18,9 @@
 void TestBuildPreviewLimits(FAutomationTestBase& Test, AGHPlanetCharacter& Walker,
     AGHGalaxyGameState& State, int32& TerrainRevision);
 
+void TestBridgeStrike(FAutomationTestBase& Test, AGHPlanetCharacter& Walker, AGHGalaxyGameState& State,
+    bool& bFailDebris, TFunctionRef<bool(TArray<GH::Building::FPiece>&)> Commit);
+
 // 在本轮家园最后做施工，随后由 CloseHome 和 Restore 一并回收地基、墙体与记录。
 static void TestGridBuild(FAutomationTestBase& Test, AGHPlanetCharacter& Walker, AGHGalaxyGameState& State)
 {
@@ -54,26 +57,30 @@ static void TestGridBuild(FAutomationTestBase& Test, AGHPlanetCharacter& Walker,
     // 在距边缘 30 厘米处俯视横拖，两条射线都平行于墙，底行仍应连续。
     const auto Outward = (Edge - Parts.Last().Floor.GetLocation()).GetSafeNormal();
     const auto Tangent = Normal.Cross(Outward);
+    // 偶数列的边中点是公共格线。以正侧的格心起笔，避免碰撞射线舍入到相邻格。
+    Edge += Tangent * (Wall::CellWidth * .5);
     const FVector Above = Edge - Outward * 20 + Normal * 120;
     const FVector Across = Tangent * (2 * Wall::CellWidth);
     const auto Down = -Normal * 120;
-    if (!Test.TestTrue(TEXT("俯视沿同一边吸附五格，不能越入地基中心"),
-        Walker.PreviewWall(Above, Down - Across, Down + Across, EGHBuildAction::Line, Plan, Request) == EPlacement::Ready &&
-        Request.TargetId == FloorId && Algo::Count(Plan.Cells, uint8(1)) == 5 && Plan.Cells[14] && Plan.Cells[18] &&
+    const auto Drag = Walker.PreviewWall(Above, Down - Across, Down + Across, EGHBuildAction::Line, Plan, Request);
+    if (!Test.TestTrue(FString::Printf(TEXT("俯视沿同一边吸附五格，结果 %d，格数 %d"), int32(Drag),
+        int32(Algo::Count(Plan.Cells, uint8(1)))), Drag == EPlacement::Ready && Request.TargetId == FloorId &&
+        Algo::Count(Plan.Cells, uint8(1)) == 5 && Plan.Cells[16] && Plan.Cells[20])) return;
+    if (!Test.TestTrue(TEXT("俯视不能越入地基中心"),
         Walker.PreviewWall(Above, Down, Down - Outward * 30, EGHBuildAction::Line, Plan, Request) == EPlacement::Miss &&
         Parts.Num() == OldCount + 1)) return;
     if (!Test.TestTrue(TEXT("沿墙向上拖动仍以墙面为准"),
         Walker.PreviewWall(Above, Down, Outward * 20 - Normal * 50, EGHBuildAction::Line, Plan, Request) == EPlacement::Ready &&
-        Algo::Count(Plan.Cells, uint8(1)) == 4 && Plan.Cells[16 + 3 * Wall::Columns])) return;
+        Algo::Count(Plan.Cells, uint8(1)) == 4 && Plan.Cells[18 + 3 * Wall::Columns])) return;
 
-    // 从地基的空边缘向下点一格，再横向铺到五格，跨过第 15 与 16 列之间的块边界。
+    // 从地基的空边缘向下点一格，再横向铺到五格，覆盖中部五列。
     int32 WallId = 0;
     if (!Test.TestTrue(TEXT("空边起建，目标为地基，返回新墙编号"),
         Walker.PreviewWall(Edge + Normal * 120, -Normal, -Normal, EGHBuildAction::Line, Plan, Request) == EPlacement::Ready &&
         Request.TargetId == FloorId && Authority.Execute(Walker, Request, WallId) == EPlacement::Ready &&
         WallId > FloorId && Parts.Num() == OldCount + 2 && Parts.Last().Id == WallId &&
         Parts.Last().FloorId == FloorId && Parts.Last().Cells.Num() == Wall::Count &&
-        Parts.Last().Cells[16] == 1 && Algo::Count(Parts.Last().Cells, uint8(1)) == 1)) return;
+        Parts.Last().Cells[18] == 1 && Algo::Count(Parts.Last().Cells, uint8(1)) == 1)) return;
     const FTransform Pose = Parts.Last().Pose();
     const FVector Eye = Pose.TransformPosition(FVector(140, 0, 0));
     const auto Center = [&](int32 Col, int32 Row)
@@ -82,8 +89,8 @@ static void TestGridBuild(FAutomationTestBase& Test, AGHPlanetCharacter& Walker,
     };
     const auto Preview = [&](EGHBuildAction Action, int32 Bottom, int32 Top)
     {
-        return Walker.PreviewWall(Eye, (Center(14, Bottom) - Eye).GetSafeNormal(),
-            (Center(18, Top) - Eye).GetSafeNormal(), Action, Plan, Request);
+        return Walker.PreviewWall(Eye, (Center(16, Bottom) - Eye).GetSafeNormal(),
+            (Center(20, Top) - Eye).GetSafeNormal(), Action, Plan, Request);
     };
     const auto Matches = [&](int32 Rows)
     {
@@ -92,10 +99,10 @@ static void TestGridBuild(FAutomationTestBase& Test, AGHPlanetCharacter& Walker,
         if (!Part.Fixed() || Part.Id != WallId || Part.WallId != WallId ||
             Part.FloorId != FloorId || Part.Cells.Num() != Wall::Count) return false;
         for (int32 I = 0; I < Wall::Count; ++I)
-            if (Part.Cells[I] != uint8(I / Wall::Columns < Rows && FMath::Abs(I % Wall::Columns - 16) <= 2)) return false;
+            if (Part.Cells[I] != uint8(I / Wall::Columns < Rows && FMath::Abs(I % Wall::Columns - 18) <= 2)) return false;
         const auto* Box = Part.Body.Get();
         return Box && Box->IsRegistered() && Box->IsCollisionEnabled() &&
-            Box->GetComponentLocation().Equals((Center(16, 0) + Center(16, Rows - 1)) * .5, .01) &&
+            Box->GetComponentLocation().Equals((Center(18, 0) + Center(18, Rows - 1)) * .5, .01) &&
             Box->GetUnscaledBoxExtent().Equals(FVector(10, Wall::CellWidth * 2.5, Rows * 10), .01);
     };
     int32 Id = 0;
@@ -127,7 +134,7 @@ static void TestGridBuild(FAutomationTestBase& Test, AGHPlanetCharacter& Walker,
         // 只阻挡材料占位，不阻挡施工射线。即使断言提前返回，也要移除测试组件。
         auto* Block = NewObject<UBoxComponent>(State.GetHomeScene());
         ON_SCOPE_EXIT { Block->DestroyComponent(); };
-        Block->SetWorldTransform(FTransform(Pose.GetRotation(), Center(16, 2)));
+        Block->SetWorldTransform(FTransform(Pose.GetRotation(), Center(18, 2)));
         Block->InitBoxExtent(FVector(3));
         Block->SetCollisionObjectType(ECC_WorldDynamic);
         Block->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
@@ -136,11 +143,11 @@ static void TestGridBuild(FAutomationTestBase& Test, AGHPlanetCharacter& Walker,
         Block->SetGenerateOverlapEvents(false);
         Block->RegisterComponent();
         for (int32 Row = 1; Row <= 3; ++Row)
-        for (int32 Col = 14; Col <= 18; ++Col)
+        for (int32 Col = 16; Col <= 20; ++Col)
         {
             const bool bHit = World.OverlapAnyTestByObjectType(Center(Col, Row), Pose.GetRotation(),
                 FCollisionObjectQueryParams(ECC_WorldDynamic), FCollisionShape::MakeBox(FVector(9, 9, 9)));
-            if (!Test.TestTrue(TEXT("施工区仅正中央一格有阻挡"), bHit == (Row == 2 && Col == 16))) return;
+            if (!Test.TestTrue(TEXT("施工区仅正中央一格有阻挡"), bHit == (Row == 2 && Col == 18))) return;
         }
         Id = 0;
         if (!Test.TestTrue(TEXT("中央一格占位，十五格框填整笔拒绝，现场不变"),
@@ -314,15 +321,17 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 Scene->GetComponents(Before);
                 int32 Charges = 0;
                 const auto RejectCost = [&]() { ++Charges; return false; };
+                const int32 Retire[] = {0};
                 Scene->FailBlueprintPart = 1;
-                TestFalse(TEXT("最后一件准备失败"), Scene->CommitBlueprint(Batch, RejectCost));
+                TestFalse(TEXT("最后一件准备失败"), Scene->CommitConstruction(Batch, RejectCost, Retire));
                 TestEqual(TEXT("准备失败不扣料"), Charges, 0);
                 Scene->FailBlueprintPart = INDEX_NONE;
-                TestFalse(TEXT("支付拒绝不提交"), Scene->CommitBlueprint(Batch, RejectCost));
+                TestFalse(TEXT("支付拒绝不提交"), Scene->CommitConstruction(Batch, RejectCost, Retire));
                 TArray<UGHBuildingBox*> After;
                 Scene->GetComponents(After);
                 TestTrue(TEXT("清除预备组件，原件和版本不变"), Charges == 1 && Before.Num() == After.Num() &&
-                    State->HomePieces.Num() == 1 && State->HomePieces[0].Body == Part.Body && State->BuildRevision == 1);
+                    State->HomePieces.Num() == 1 && State->HomePieces[0].Fixed() &&
+                    State->HomePieces[0].Body == Part.Body && Part.Body.IsValid() && State->BuildRevision == 1);
                 FGHBuildRequest Remove;
                 if (!TestTrue(TEXT("拆件预览保留地基"), Walker->PreviewDismantle(Eye, Ray, Plan, Remove) ==
                     EPlacement::Ready && Plan.Fixed() && State->GetBuildRevision() == 1)) break;
@@ -511,7 +520,10 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             auto* Visitor = State->GetWorld()->SpawnActor<AGHInventoryPlayerController>();
             if (TestNotNull(TEXT("重开后加入控制器"), Visitor))
             {
-                TestNotNull(TEXT("重开后新玩家可以降落"), Reopened->Land(*Visitor));
+                auto* Walker = Reopened->Land(*Visitor);
+                if (TestNotNull(TEXT("重开后新玩家可以降落"), Walker))
+                    TestBridgeStrike(*this,*Walker,*State,State->bFailDebrisSpawn,
+                        [Reopened](auto& Parts){ return Reopened->CommitConstruction(Parts,[]{ return true; }); });
                 State->CloseHome();
                 Visitor->Destroy();
             }

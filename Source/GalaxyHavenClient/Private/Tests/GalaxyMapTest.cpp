@@ -73,6 +73,7 @@ namespace
     {
         int32 Step = INDEX_NONE;
         uint64 ReadyFrame = 0;
+        bool bSelected = false;
 
         bool Waiting(int32 Current, FName Tag)
         {
@@ -80,8 +81,15 @@ namespace
             {
                 Step = Current;
                 ReadyFrame = 0;
+                bSelected = false;
                 SendWalkKey(EKeys::Tab, true);
                 SendWalkKey(EKeys::Tab, false);
+                return true;
+            }
+            // Tab 恢复上次浏览的页签。切换分类后等待物品网格刷新。
+            if (!bSelected)
+            {
+                bSelected = ClickButton("BagTab4");
                 return true;
             }
             if (!ReadyFrame)
@@ -1085,9 +1093,16 @@ bool FGHBuildTest::RunTest(const FString&)
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.7f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([]
+    {
+        SendWalkKey(EKeys::Tab,true);
+        SendWalkKey(EKeys::Tab,false);
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.2f));
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]
     {
-        TestTrue(TEXT("打开建造栏"), ClickButton(TEXT("BuildMode")));
+        TestTrue(TEXT("从背包切换到建造分类"), ClickButton(TEXT("BagTab4")));
         return true;
     }));
     const auto Point = MakeShared<FVector2D>(FVector2D::ZeroVector);
@@ -1212,10 +1227,10 @@ bool FGHBuildTest::RunTest(const FString&)
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.4f));
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([] { CaptureHome(TEXT("BuildHouse")); return true; }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.3f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, PC]
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State, PC]
     {
-        SendWalkKey(EKeys::B,true);
-        SendWalkKey(EKeys::B,false);
+        SendWalkKey(EKeys::Tab,true);
+        SendWalkKey(EKeys::Tab,false);
         auto* Walker = Cast<AGHPlanetCharacter>(PC->GetPawn());
         if (!Walker || State->GetHomePieces().Num() != 11) return true;
         const auto Floor = State->GetHomePieces()[0].Floor;
@@ -1860,6 +1875,7 @@ bool FGHWallDragTest::RunTest(const FString&)
         if (Run->Step && !TestTrue(TEXT("每一步只发一次请求，服务端接受"), Reply.Operation == Run->Step &&
             Reply.Result == EPlacement::Ready && !Reply.bReplay)) return true;
         if (State->GetBuildRevision() < FMath::Min(9, Run->Step)) return false;
+        if (Run->Step == 2 && Run->Choice.Waiting(2, "CutWall")) return false;
         if (Run->Step == 3 && Run->Choice.Waiting(3, "PatchWall")) return false;
         if (Run->Step == 4 && Run->Choice.Waiting(4, "GridWall")) return false;
         if (Run->Step == 8 && Run->Choice.Waiting(8, "Blast")) return false;
@@ -1959,7 +1975,7 @@ bool FGHWallDragTest::RunTest(const FString&)
             if (!TestTrue(TEXT("X 解除后锚点与实绳消失，建筑版本保持"),
                 Reply.Action == EGHBuildAction::Release && !Winch.A.Id && !Winch.B.Id &&
                 (!Rope || !Rope->IsVisible()) && State->GetBuildRevision() == 9)) return true;
-            Key(EKeys::B);
+            Key(EKeys::Tab);
             UE_LOG(LogTemp, Display, TEXT("NetworkWinchInput OK points=2 released=1 rev=9"));
             return true;
         }
@@ -1994,7 +2010,6 @@ bool FGHWallDragTest::RunTest(const FString&)
                 View->OnMouseMove(View->GetCachedGeometry(),
                     FPointerEvent(0, Move, FVector2D::ZeroVector, TSet<FKey>{}, EKeys::Invalid, 0, FModifierKeysState()));
                 Key(EKeys::P);
-                Key(EKeys::B);
                 Run->Step = Pawn->SubmitBuild(Request);
                 return false;
             }
@@ -2016,7 +2031,7 @@ bool FGHWallDragTest::RunTest(const FString&)
             if (!TestTrue(TEXT("拖动命中整段且保持墙体编号"),
                 Reply.Action == (bCut ? EGHBuildAction::Cut : EGHBuildAction::Patch) &&
                 Reply.PieceId == WallPart.Id && WallPart.WallId == WallPart.Id &&
-                FMath::IsNearlyEqual(Wall::Fraction(WallPart.Cells) * Wall::OriginalCount, bCut ? 168. : 221.))) return true;
+                FMath::IsNearlyEqual(Wall::Fraction(WallPart.Cells) * Wall::OriginalCount, bCut ? 196. : 260.))) return true;
             if (bCut) CaptureHome(TEXT("NetworkWallDoor"));
         }
         // 在右边缘点建一格，跨过第 8 行块边界向上连铺，再框填两列，最终框擦还原。
@@ -2030,8 +2045,8 @@ bool FGHWallDragTest::RunTest(const FString&)
             for (int32 I = 0; I < Wall::Count; ++I)
             {
                 const int32 Col = I % Wall::Columns, Row = I / Wall::Columns;
-                const bool bLine = Run->Step < 8 && Col == 25 && Row >= 5 && Row <= (Run->Step == 5 ? 5 : 9);
-                const bool bFill = Run->Step == 7 && Col >= 26 && Col <= 27 && Row >= 6 && Row <= 8;
+                const bool bLine = Run->Step < 8 && Col == 28 && Row >= 5 && Row <= (Run->Step == 5 ? 5 : 9);
+                const bool bFill = Run->Step == 7 && Col >= 29 && Col <= 30 && Row >= 6 && Row <= 8;
                 const bool bSolid = WallPart.Cells.IsEmpty() ? Wall::Original(I) : WallPart.Cells[I] != 0;
                 if (bSolid != (Wall::Original(I) || bLine || bFill))
                 {
@@ -2044,7 +2059,7 @@ bool FGHWallDragTest::RunTest(const FString&)
                 const bool bFirst = !Run->BlastId;
                 if (bFirst)
                 {
-                    UE_LOG(LogTemp, Display, TEXT("NetworkWallDrag OK cut=53 patch=53 point=1 line=4 fill=6 erase=11 rev=8"));
+                    UE_LOG(LogTemp, Display, TEXT("NetworkWallDrag OK cut=64 patch=64 point=1 line=4 fill=6 erase=11 rev=8"));
                     Run->BlastId = WallPart.Id;
                     Run->BlastWall = WallPart.Pose();
                 }
@@ -2076,26 +2091,17 @@ bool FGHWallDragTest::RunTest(const FString&)
             if (Run->Step == 7) CaptureHome(TEXT("NetworkWallGrid"));
         }
         const auto Cell = [](int32 Col, int32 Row) { return Wall::CellCenter(Row * Wall::Columns + Col); };
-        FVector From(0,0,-110), To(0,0,34);
+        FVector From(0,0,-110), To(0,0,40);
         switch (Run->Step)
         {
         case 2:
-            if (!Run->PreviewFrame)
-            {
-                if (!UsePackItem("CutWall")) return false;
-                // 开包时相机冻结。关包后先让跟随视角、投影和 Slate 命中网格同时更新。
-                Run->PreviewFrame = GFrameCounter + 3;
-                return false;
-            }
-            if (GFrameCounter < Run->PreviewFrame) return false;
-            Run->PreviewFrame = 0;
             View->OnMouseWheel(View->GetCachedGeometry(), FPointerEvent(0, FVector2D::ZeroVector,
                 FVector2D::ZeroVector, TSet<FKey>{}, EKeys::MouseScrollDown, -1, FModifierKeysState()));
             break;
-        case 4: From = To = Cell(25,5); break;
-        case 5: From = Cell(25,5); To = Cell(25,9); break;
-        case 6: Key(EKeys::R); From = Cell(25,6); To = Cell(27,8); break;
-        case 7: Key(EKeys::R); From = Cell(25,5); To = Cell(27,9); break;
+        case 4: From = To = Cell(28,5); break;
+        case 5: From = Cell(28,5); To = Cell(28,9); break;
+        case 6: Key(EKeys::R); From = Cell(28,6); To = Cell(30,8); break;
+        case 7: Key(EKeys::R); From = Cell(28,5); To = Cell(30,9); break;
         }
         FVector2D Start, End;
         if (!TestTrue(TEXT("投影墙面两端"), PC->ProjectWorldLocationToScreen(
@@ -2136,7 +2142,7 @@ bool FGHBuildingInputTest::RunTest(const FString&)
         FVector LockedFloor;
         bool bCaptured = false;
         int32 SlotSearch = 0;
-        int32 CatalogStep = 0;
+        int32 CatalogStep = INDEX_NONE;
         FBagChoice Choice;
     };
     const auto Run = MakeShared<FRun>();
@@ -2202,11 +2208,17 @@ bool FGHBuildingInputTest::RunTest(const FString&)
             Run->InitialRevision = State->GetBuildRevision();
             Run->InitialOperation = Reply.Operation;
             if (!View->IsMouseLook()) Key(EKeys::P);
-            Key(EKeys::B);
-            if (!TestFalse(TEXT("从环视打开建造菜单释放光标"), View->IsMouseLook())) return true;
+            Key(EKeys::Tab);
+            if (!TestTrue(TEXT("从环视打开背包释放光标"), View->bBagOpen && !View->IsMouseLook())) return true;
         }
         else if (Run->Step == 1)
         {
+            if (Run->CatalogStep == INDEX_NONE)
+            {
+                if (!ClickButton("BagTab4")) return false;
+                Run->CatalogStep = 0;
+                return false;
+            }
             if (Run->CatalogStep == 0)
             {
                 // 右键菜单弹出后独占输入，数字键只在浏览列表时切换快捷栏。
@@ -2223,7 +2235,7 @@ bool FGHBuildingInputTest::RunTest(const FString&)
                             View->ActiveEntry() == GH::Pack::EEntry::Wall)) return true;
                     }
                 }
-                // B 直接显示建造分类，不需要先点击分类按钮。
+                // 通过建造分类浏览构件，数字键不应改变当前分类。
                 for (const auto* Tag : {TEXT("Deck"),TEXT("StairDeck"),TEXT("Stairs"),TEXT("Fence"),TEXT("Decor")})
                 {
                     const auto Item = FindWidget(View.ToSharedRef(), Tag);
@@ -2398,7 +2410,7 @@ bool FGHBuildingInputTest::RunTest(const FString&)
                 {
                     Key(EKeys::Three);
                     View->Tick(View->GetCachedGeometry(), Now, 0.f);
-                }) && View->Part == EPart::Foundation && !View->Placements.Held())) return true;
+                }) && View->Part == EPart::Foundation && !View->StrokeStart)) return true;
             }
             if (Run->Step == 4) Key(EKeys::Six);
         }
@@ -2524,7 +2536,7 @@ bool FGHBuildingInputTest::RunTest(const FString&)
             Slate.RoutePointerDownEvent(Path, Mouse(Left, {Left, Right}));
             Slate.RoutePointerUpEvent(Path, Mouse(Left, {Right}));
             TestTrue(TEXT("转镜期间单击左键不归还捕获、不施工"), View->PointerState.IsOrbiting() &&
-                View->HasMouseCapture() && !View->Placements.Held() && Reply.Operation == Run->InitialOperation + 1);
+                View->HasMouseCapture() && !View->StrokeStart && Reply.Operation == Run->InitialOperation + 1);
             Slate.RoutePointerUpEvent(Path, Mouse(Right, {}));
             if (!TestTrue(TEXT("松开右键才结束转镜"), !View->PointerState.IsOrbiting() && !View->HasMouseCapture())) return true;
         }
@@ -2630,7 +2642,7 @@ bool FGHBuildingInputTest::RunTest(const FString&)
             if (Run->Step == 32)
             {
                 if (!TestTrue(TEXT("已断接头不再提交，A 仍可预览"), AimJoint(0))) return true;
-                UE_LOG(LogTemp, Display, TEXT("NetworkBuildingInput keys=B,1-8,R,Y cursor=1 locked=1 dismantled=1 joint=B rev=%d"),
+                UE_LOG(LogTemp, Display, TEXT("NetworkBuildingInput keys=Tab,1-8,R,Y cursor=1 locked=1 dismantled=1 joint=B rev=%d"),
                     State->GetBuildRevision());
                 return true;
             }
@@ -2669,42 +2681,26 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
         Reply.Operation = 7;
         Reply.Result = EPlacement::Ready;
         Reply.Revision = 4;
-        const auto Begin = [&] { Sequence.Await(7, 15.); Sequence.Hold(First, 11.); };
-        Begin();
+        Sequence.Await(7, 15.);
         Sequence.Poll(Reply, 3, 10.);
-        TestTrue(TEXT("回执先到仍等场景"), Sequence.Pending() == 7 && !Sequence.Ready(Reply, Next, 11.));
+        TestTrue(TEXT("回执先到仍等场景"), Sequence.Pending() == 7);
         Sequence.Poll(Reply, 4, 10.);
-        TestTrue(TEXT("场景追平仍须等待间隔"), !Sequence.Pending() && !Sequence.Ready(Reply, Next, 10.99));
-        TestTrue(TEXT("到达间隔边界，旧预览仍不可用"), !Sequence.Ready(Reply, First, 11.) && Sequence.Ready(Reply, Next, 11.));
-        TestFalse(TEXT("只变版本不能在原槽连放"), Sequence.Moved(Next, 100.));
-        Next.ExpectedFloor.X = 200.;
-        Next.Aim = First.Aim;
-        TestFalse(TEXT("准星静止，命中新构件也不连放"), Sequence.Moved(Next, 100.));
-        Next.Aim = FVector::RightVector;
-        TestTrue(TEXT("地基移动恰好达到阈值才连放"), !Sequence.Moved(Next, 101.) && Sequence.Moved(Next, 100.));
-        Begin();
+        TestFalse(TEXT("场景追平立即放行"), Sequence.Pending() != 0);
+        Sequence.Await(7, 15.);
         --Reply.Operation;
-        Sequence.Poll(Reply, 4, 11.);
-        TestTrue(TEXT("场景先到，旧操作回执不解锁"), Sequence.Pending() == 7 && !Sequence.Ready(Reply, Next, 11.));
+        Sequence.Poll(Reply, 4, 10.);
+        TestTrue(TEXT("场景先到，旧操作回执不解锁"), Sequence.Pending() == 7);
         ++Reply.Operation;
         Sequence.Poll(Reply, 4, 15.);
-        TestTrue(TEXT("截止时收到匹配回执仍可续放"), Sequence.Ready(Reply, Next, 15.));
-        ++Reply.Operation;
-        TestTrue(TEXT("更新的回执终止上一操作连放"), !Sequence.Ready(Reply, Next, 15.) && !Sequence.Held());
-        --Reply.Operation;
-        Begin();
-        Sequence.Release();
-        TestTrue(TEXT("松手或切换工具只结束连放，仍等原回执"), !Sequence.Held() && Sequence.Pending() == 7);
-        Sequence.Poll(Reply, 4, 11.);
-        TestTrue(TEXT("松手后到达的回执不能续放"), !Sequence.Pending() && !Sequence.Ready(Reply, Next, 11.));
-        Begin();
+        TestTrue(TEXT("截止时收到匹配回执可放行"), !Sequence.Pending());
+        Sequence.Await(7, 15.);
         Reply.Result = EPlacement::Stale;
         Sequence.Poll(Reply, 3, 11.);
-        TestTrue(TEXT("拒绝结束本轮连放"), !Sequence.Ready(Reply, Next, 11.) && !Sequence.Held() && !Sequence.Pending());
-        Begin();
+        TestTrue(TEXT("拒绝终止等待"), !Sequence.Pending());
+        Sequence.Await(7, 15.);
         Reply.Result = EPlacement::Ready;
         Sequence.Poll(Reply, 3, 15.);
-        TestTrue(TEXT("场景等待超时结束本轮连放"), !Sequence.Held() && !Sequence.Pending());
+        TestTrue(TEXT("场景等待超时结束"), !Sequence.Pending());
         Sequence.Await(8, 20.);
         Sequence.Finish(7);
         TestTrue(TEXT("旧蓝图操作结束不清除新请求"), Sequence.Pending() == 8 && Sequence.Deadline() == 20.);
@@ -2713,6 +2709,7 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
     {
         double Start = FPlatformTime::Seconds(), Pressed = 0;
         int32 Step = 0;
+        FBagChoice Choice;
         int32 InventoryRevision = 0;
         TArray<int32> Materials;
         FVector2D Point = FVector2D::ZeroVector;
@@ -2724,7 +2721,7 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
         const double Now = FPlatformTime::Seconds();
         if (Now - Run->Start > 45)
         {
-            AddError(FString::Printf(TEXT("按住连放超时，步骤 %d"), Run->Step));
+            AddError(FString::Printf(TEXT("按下和松开施工超时，步骤 %d"), Run->Step));
             return true;
         }
         auto* World = GEngine->GameViewport->GetWorld();
@@ -2754,13 +2751,12 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
         if (!Run->Step)
         {
             if (!View->IsMouseLook()) Key(EKeys::P);
-            Key(EKeys::B);
             ++Run->Step;
             return false;
         }
         if (Run->Step == 1)
         {
-            if (!UsePackItem("Foundation")) return false;
+            if (Run->Choice.Waiting(1, "Foundation")) return false;
             if (!TestTrue(TEXT("可用鼠标选择地基并恢复中心准星"),View->IsMouseLook())) return true;
             Key(EKeys::P);
             const FModifierKeysState Shift(true,false,false,false,false,false,false,false,false);
@@ -2772,15 +2768,23 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
         const auto& Reply = Pawn->GetBuildReply();
         if (Run->Step == 3)
         {
-            SendWalkKey(EKeys::LeftAlt,true);
             // 离屏窗口也会收到桌面合成的悬停事件。整个按住阶段保持测试指针不动。
             if (!TestTrue(TEXT("保持准星在首次按下位置"),PointAtHome(Run->Point,false))) return true;
-            if (State->GetBuildRevision() < 1 || Now < Run->Pressed + .65) return false;
-            if (!TestTrue(TEXT("原地按住一轮只放一块，高度与 Shift + 滚轮预览一致"),
-                Reply.Operation == 1 && State->GetHomePieces().Num() == 1 &&
+            if (!TestTrue(TEXT("按住不施工"), !View->Placements.Pending() && View->StrokeStart &&
+                !Reply.Operation && !State->GetBuildRevision() && Stock.Revision == Run->InventoryRevision)) return true;
+            if (Now < Run->Pressed + .65) return false;
+            Press(false);
+            if (!TestTrue(TEXT("松开只发一笔"), View->Placements.Pending() == 1 && !View->StrokeStart)) return true;
+            ++Run->Step;
+            return false;
+        }
+        if (Run->Step == 4)
+        {
+            if (State->GetBuildRevision() < 1 || View->Placements.Pending()) return false;
+            if (!TestTrue(TEXT("首次单击与预览一致"), Reply.Operation == 1 && State->GetHomePieces().Num() == 1 &&
                 State->GetHomePieces()[0].Floor.Equals(Run->Floor.Floor,.01))) return true;
         }
-        if (Run->Step <= 3)
+        if (Run->Step <= 4)
         {
             FVector2D Size;
             GEngine->GameViewport->GetViewportSize(Size);
@@ -2793,7 +2797,7 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
                 FPiece Plan;
                 if (!PC->DeprojectScreenPositionToWorld(Point.X*Size.X,Point.Y*Size.Y,Eye,Aim) ||
                     Pawn->PreviewBuild(Eye,Aim,EPart::Foundation,0,Plan,Request,false,1) != EPlacement::Ready ||
-                    (Run->Step == 3 && FMath::Abs(X - Run->Point.X) < .15) || !PointAtHome(Point,false)) continue;
+                    (Run->Step == 4 && FMath::Abs(X - Run->Point.X) < .15) || !PointAtHome(Point,false)) continue;
                 Run->Point = Point;
                 Run->Floor = Plan;
                 View->Tick(Geo, Now, 0.f);
@@ -2804,6 +2808,13 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
                     Press(true);
                     Run->Pressed = Now;
                 }
+                else
+                {
+                    Press(true);
+                    if (!TestTrue(TEXT("移动到新目标按下不发请求"), !View->Placements.Pending() && Reply.Operation == 1))
+                        return true;
+                    Press(false);
+                }
                 ++Run->Step;
                 return false;
             }
@@ -2811,8 +2822,6 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
             return true;
         }
         if (State->GetBuildRevision() < 2 || Reply.Operation < 2) return false;
-        Press(false);
-        SendWalkKey(EKeys::LeftAlt,false);
         TestTrue(TEXT("移动准星后只放第二块，基础构件不扣料"), Reply.Operation == 2 && !Reply.bReplay &&
             Reply.Result == EPlacement::Ready && Reply.Revision == 2 && State->GetBuildRevision() == 2 &&
             State->GetHomePieces().Num() == 2 && State->GetHomePieces()[1].Floor.Equals(Run->Floor.Floor,.01) &&
@@ -2867,7 +2876,7 @@ bool FGHFieldPackTest::RunTest(const FString&)
             uint32 Mask = 0;
             for (const auto& Piece : State->GetHomePieces())
                 if (Piece.Fixed() && Piece.Kind == EPart::Block)
-                    for (int32 I = 0; I < Piece.Cells.Num(); I += 2)
+                    for (int32 I = 0; I < Piece.Cells.Num(); I += Block::Stride)
                         Mask |= 1u << Block::MatAt(Piece.Cells,I);
             return Mask == 0b11110;
         };
@@ -3082,7 +3091,7 @@ bool FGHFieldPackTest::RunTest(const FString&)
             for (const auto& Piece : State->GetHomePieces())
             {
                 if (!Piece.Fixed() || Piece.Kind != EPart::Block) continue;
-                for (int32 I = 0; I < Piece.Cells.Num(); I += 2)
+                for (int32 I = 0; I < Piece.Cells.Num(); I += Block::Stride)
                 {
                     const auto Cell = Block::Coord(Block::KeyAt(Piece.Cells,I));
                     FVector2D Pixel;
@@ -3666,6 +3675,7 @@ bool FGHWorkPoseTest::RunTest(const FString&)
         double Start = FPlatformTime::Seconds(), Next = 0;
         int32 Step = 0, Wood = 0;
         bool bPickup = false, bCarry = false, bPlace = false;
+        FBagChoice Choice;
         GH::PoseTests::FReadyPair Pair;
     };
     auto Run = MakeShared<FRun>();
@@ -3750,12 +3760,10 @@ bool FGHWorkPoseTest::RunTest(const FString&)
             break;
         case 2:
             if (!Run->bPickup || Age < 1.f || Stock.Quantity(GH::Inventory::Wood) != Run->Wood) break;
-            Key(EKeys::B);
-            Run->Next = Now + .2;
             ++Run->Step;
             break;
         case 3:
-            if (!UsePackItem("Foundation")) return false;
+            if (Run->Choice.Waiting(3, "Foundation")) return false;
             Run->Next = Now + .8;
             ++Run->Step;
             break;
@@ -3783,7 +3791,9 @@ bool FGHWorkPoseTest::RunTest(const FString&)
         case 5:
             if (!Run->bPlace || Age < .7f) break;
             TestTrue(TEXT("服务端确认放置"),Pawn->GetBuildReply().Result == EPlacement::Ready);
-            Key(EKeys::B);
+            // 开包本身保留建造预览，换到钻机后两端才结束搬运动作。
+            Key(EKeys::Tab);
+            Key(EKeys::Seven);
             Run->Next = Now + 1.;
             ++Run->Step;
             break;

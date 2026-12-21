@@ -44,7 +44,7 @@ bool FGHDebugStructureTest::RunTest(const FString&)
     Part.Id = 2;
     Part.FloorId = 1;
     Part.Kind = EPart::Block;
-    const int32 Cell = Block::Index({0,0,0});
+    const int64 Cell = Block::Index({0,0,0});
     Block::Append(Part.Cells, Cell, Block::Wood);
     const auto Original = Part.Cells;
     const int32 Revision = State->GetBuildRevision();

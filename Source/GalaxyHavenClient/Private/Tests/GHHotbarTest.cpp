@@ -21,6 +21,7 @@ namespace GH::SlateTests
     {
         using namespace Pack;
         constexpr EEntry Allowed[] = {
+            EEntry::Wood, EEntry::Stone, EEntry::Iron, EEntry::Copper,
             EEntry::Gun, EEntry::Fill, EEntry::Tunnel, EEntry::Sword, EEntry::Bow,
             EEntry(140), EEntry::Rifle, EEntry::Pistol, EEntry::LongPistol,
             EEntry::Foundation, EEntry::Wall, EEntry::Post, EEntry::Beam, EEntry::Roof,
@@ -36,11 +37,14 @@ namespace GH::SlateTests
         {
             const auto Item = EEntry(Id);
             if (MakeArrayView(Allowed).Contains(Item))
-                Test.TestTrue(TEXT("手持、成品和施工工具可绑定"), FHotbar::Accepts(Item) && FHotbar::Available(Item,Stock));
+                Test.TestTrue(TEXT("积木原料、手持、成品和施工工具可绑定"), FHotbar::Accepts(Item) && FHotbar::Available(Item,Stock));
+            else if (Item == EEntry::Plank || Item == EEntry::Metal || Item == EEntry::Brick)
+                Test.TestTrue(TEXT("加工原料可选规格，不能当积木"), FHotbar::Accepts(Item) &&
+                    Bar.Selection(Item).Spec.Shape == EGHShape::Tile1);
             else if (Item == EEntry(141))
                 Test.TestTrue(TEXT("未配发的矿卫重剑可绑定但不能取出"), FHotbar::Accepts(Item) && !FHotbar::Available(Item,Stock));
             else
-                Test.TestFalse(TEXT("原料、穿戴和未知条目拒绝"), Bar.Bind(0,Item));
+                Test.TestFalse(TEXT("泥土、穿戴和未知条目拒绝"), Bar.Bind(0,Item));
         }
         Test.TestTrue(TEXT("只发放一台钻机，原镐位空出"),!Stock.Has(EEntry::Dig) &&
             Bar.At(0) == EEntry::Empty && Bar.At(6) == EEntry::Tunnel);
@@ -57,6 +61,21 @@ namespace GH::SlateTests
         Bar.Initialize(Missing);
         Test.TestTrue(TEXT("刷新不重置，失去后恢复"),Bar.At(9) == EEntry::Beam &&
             Bar.At(1) == EEntry::Gun && !FHotbar::Available(Bar.At(1),Missing) && FHotbar::Available(Bar.At(1),Stock));
+        FGHPartSpec Spec;
+        Spec.Material = MaterialForEntry(EEntry::Wood);
+        Spec.Shape = EGHShape::ShortWall;
+        Test.TestTrue(TEXT("原材料可绑定短墙"),Bar.Choose(EEntry::Wood,Spec) && Bar.Bind(0,EEntry::Wood));
+        Spec.Shape = EGHShape::Rod1;
+        Test.TestTrue(TEXT("同种材料的杆不覆盖墙"),Bar.Choose(EEntry::Wood,Spec) && Bar.Bind(1,EEntry::Wood) &&
+            Bar.Get(0).Spec.Shape == EGHShape::ShortWall && Bar.Get(1).Spec.Shape == EGHShape::Rod1);
+        Spec.Finish = 1;
+        Test.TestTrue(TEXT("外观独立，重设材料形状不更改旧格"),Bar.Choose(EEntry::Wood,Spec) &&
+            Bar.Bind(9,EEntry::Wood) && Bar.Choose(EEntry::Wood,{}) && Bar.Get(9).Spec == Spec &&
+            !Bar.Get(1).Spec.Finish && Bar.Get(0).Spec.Shape == EGHShape::ShortWall);
+        Test.TestFalse(TEXT("材料不符拒绝"),Bar.Choose(EEntry::Stone,Spec));
+        for (auto& Slot : Missing.Slots)
+            if (Slot.Item() == EEntry::Wood) Slot = {};
+        Test.TestFalse(TEXT("原料耗尽保留形状但不能取出"),Bar.Get(9).Usable(Missing));
         FHotbar NewPlayer;
         NewPlayer.Initialize(Missing);
         Test.TestTrue(TEXT("另一玩家缺枪且无绑定"),NewPlayer.At(1) == EEntry::Empty && NewPlayer.At(9) == EEntry::Empty);
@@ -98,7 +117,7 @@ bool FGHHotbarTest::RunTest(const FString&)
         auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
         auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
         const auto View = PlanetView();
-        if (Run->Step == 12)
+        if (Run->Step == 14)
         {
             if (!TestTrue(TEXT("返回星图后重进地表"),!View && ClickButton("EnterHome"))) return true;
             Run->Next = Now + .3;
@@ -109,7 +128,7 @@ bool FGHHotbarTest::RunTest(const FString&)
             !Pawn->GetPlayerState() || !Pawn->GetCharacterMovement()->IsMovingOnGround() ||
             !Bag->GetSnapshot().Revision) return false;
         const auto Key = [](FKey K){ SendWalkKey(K,true); SendWalkKey(K,false); };
-        if (Run->Step == 13)
+        if (Run->Step == 15)
         {
             if (!View->bWalking || !View->HasKeyboardFocus()) return false;
             TestTrue(TEXT("星图往返保留同一玩家的绑定"),View->Hotbar->At(7) == Run->Bound &&
@@ -220,6 +239,7 @@ bool FGHHotbarTest::RunTest(const FString&)
             Key(EKeys::Five);
             if (!TestTrue(TEXT("开包数字键切换手持物品，保留光标"), View->bBagOpen &&
                 View->HeldEntry() == EEntry::Fill && !View->bBuilding && !View->HasMouseCapture())) return true;
+            if (!TestTrue(TEXT("从背包进入建造分类"),ClickButton("BagTab4"))) return true;
             Key(EKeys::Tab);
             Key(EKeys::Seven);
             Key(EKeys::One);
@@ -249,9 +269,12 @@ bool FGHHotbarTest::RunTest(const FString&)
             Click(Center("Hotbar3"),Left);
             Click(Ground,EKeys::RightMouseButton);
             Key(EKeys::Nine);
+            Key(EKeys::I);
+            if (!TestTrue(TEXT("I 打开背包"),View->bBagOpen)) return true;
             Key(EKeys::B);
-            Key(EKeys::B);
-            if (!TestTrue(TEXT("重复点击、右键、空格与开关建造目录均保持旋转"),
+            if (!TestTrue(TEXT("B 不关包"),View->bBagOpen)) return true;
+            Key(EKeys::Tab);
+            if (!TestTrue(TEXT("重复点击、右键、空格与开关背包均保持旋转"),
                 View->ActiveEntry() == EEntry::Foundation && View->Placement.Turns == 1 && !View->bBagOpen)) return true;
             Click(Center("Hotbar4"),Left);
             if (!TestTrue(TEXT("鼠标切墙"),View->ActiveEntry() == EEntry::Wall)) return true;
@@ -304,13 +327,14 @@ bool FGHHotbarTest::RunTest(const FString&)
             if (!TestTrue(TEXT("返回全部物品后拖动材料"),ClickButton("BagTab0"))) return true;
             break;
         case 6:
-            if (!Down("PackResource4")) return true;
+            if (!Down("PackResource1")) return true;
             Move(Ground);
             Move(Target);
-            if (!TestTrue(TEXT("铜矿禁止绑定"),Bar->IsTarget() && !Bar->CanDropHere())) return true;
+            if (!TestTrue(TEXT("泥土禁止绑定"),Bar->IsTarget() && !Bar->CanDropHere())) return true;
             GH::PoseTests::CaptureFrame(TEXT("HotbarDenied"),true);
             break;
         case 7:
+        {
             if (!Up(Target) || !TestTrue(TEXT("拒绝不覆盖"),Bar->At(7) == Expected)) return true;
             // 不发移动消息，模拟同帧快速拖动和改绑。
             if (!Down("PackSword") || !Up(Center("Hotbar0")) || Bar->At(9) != EEntry::Sword)
@@ -328,14 +352,98 @@ bool FGHHotbarTest::RunTest(const FString&)
             Move(Ground);
             if (!Up((Target + Center("Hotbar9")) * .5)) return true;
             TestTrue(TEXT("间隙不绑定也不施工"),Bar->At(8) == EEntry::Empty && Bar->At(2) == EEntry::Foundation);
+
+            // 四个独立数字格，避免同一种材质重复选中掩盖切换失败。
+            struct FMaterialSlot { EEntry Item; uint8 Material; int32 Number; FKey Digit; };
+            const FMaterialSlot Materials[] = {
+                {EEntry::Wood, GH::Building::Block::Wood, 1, EKeys::One},
+                {EEntry::Stone, GH::Building::Block::Stone, 4, EKeys::Four},
+                {EEntry::Iron, GH::Building::Block::Iron, 6, EKeys::Six},
+                {EEntry::Copper, GH::Building::Block::Copper, 9, EKeys::Nine}
+            };
+            const int32 Operation = Pawn->GetBuildReply().Operation;
+            for (const auto& M : Materials)
+            {
+                if (!Down(FName(*FString::Printf(TEXT("PackResource%d"), int32(MaterialIndex(M.Item)))))) return true;
+                const auto Cell = Center(FName(*FString::Printf(TEXT("Hotbar%d"), M.Number)));
+                Move(Cell);
+                if (!TestTrue(TEXT("积木原料允许拖入"),Bar->CanDropHere()) || !Up(Cell) ||
+                    !TestTrue(TEXT("快捷栏记录原料"),Bar->At(M.Number - 1) == M.Item)) return true;
+            }
+            const auto CheckMaterials = [&](bool bOpen)
+            {
+                for (const auto& M : Materials)
+                {
+                    Key(M.Digit);
+                    if (!TestTrue(*FString::Printf(TEXT("%s包按 %d 只切换积木材质"), bOpen ? TEXT("开") : TEXT("关"), M.Number),
+                        View->bBagOpen == bOpen && View->bBuilding && View->ActionMode == EGHBuildAction::Block &&
+                        View->BlockTool == GH::Building::Block::ETool::Place && View->BlockMaterial == M.Material &&
+                        View->ActiveEntry() == M.Item && (!bOpen || (!View->HasMouseCapture() && !View->BuildPreview)) &&
+                        Pawn->GetBuildReply().Operation == Operation && !State->GetBuildRevision() &&
+                        !State->GetTerrainRevision() && Stock.Revision == Run->Revision &&
+                        Stock.Layout.Version == Run->Version && Stock.Bag == Run->Totals)) return false;
+                }
+                return true;
+            };
+            if (!CheckMaterials(true)) return true;
+            Key(EKeys::Tab);
+            if (!CheckMaterials(false)) return true;
+            Key(EKeys::Tab);
+            break;
+        }
+        case 8:
+        {
+            // 重新开包后等 Slate 发布最新命中网格，再从材料格拖同材异形。
+            FGHPartSpec Spec;
+            Spec.Material = GH::Building::Block::Wood;
+            Spec.Shape = EGHShape::ShortWall;
+            if (!TestTrue(TEXT("选择短墙"),Bar->Choose(EEntry::Wood,Spec)) || !Down("PackResource0") || !Up(Center("Hotbar1"))) return true;
+            Spec.Shape = EGHShape::Rod1;
+            if (!TestTrue(TEXT("选择竖杆"),Bar->Choose(EEntry::Wood,Spec)) || !Down("PackResource0") || !Up(Center("Hotbar4"))) return true;
+            Bar->Choose(EEntry::Wood,{});
+            const auto ShapeSelected = [&](EGHShape Shape,bool bOpen)
+            {
+                return View->Part == GH::Building::EPart::Module && View->PartSpec.Shape == Shape &&
+                    View->PartSpec.Material == GH::Building::Block::Wood && View->bBagOpen == bOpen &&
+                    View->ActionMode == EGHBuildAction::Place && !View->Placements.Pending() &&
+                    !State->GetBuildRevision() && Stock.Bag == Run->Totals;
+            };
+            Key(EKeys::One);
+            if (!TestTrue(TEXT("开包选木墙不会施工"),ShapeSelected(EGHShape::ShortWall,true))) return true;
+            Key(EKeys::Four);
+            if (!TestTrue(TEXT("选同材竖杆不复用木墙"),ShapeSelected(EGHShape::Rod1,true))) return true;
+            Key(EKeys::Tab);
+            const auto Rotate = [&]
+            {
+                View->OnMouseWheel(Geo,FPointerEvent(Cursor,Ground,Ground,{},EKeys::MouseScrollUp,1,{}));
+            };
+            const auto Price = GH::Building::Module::Cost(View->PartSpec);
+            Rotate();
+            if (!TestTrue(TEXT("滚轮竖杆转横杆，长度和费用不变"),ShapeSelected(EGHShape::Bar1,false) &&
+                !View->Placement.Turns && Price == GH::Building::Module::Cost(View->PartSpec))) return true;
+            Rotate();
+            if (!TestTrue(TEXT("横杆换轴"),ShapeSelected(EGHShape::Bar1,false) && View->Placement.Turns == 1)) return true;
+            Rotate();
+            if (!TestTrue(TEXT("三次滚轮回竖杆，快捷格保留原始选择"),ShapeSelected(EGHShape::Rod1,false) &&
+                !View->Placement.Turns && Bar->Get(3).Spec.Shape == EGHShape::Rod1)) return true;
+            Key(EKeys::One);
+            if (!TestTrue(TEXT("关包切回木墙"),ShapeSelected(EGHShape::ShortWall,false))) return true;
+            View->RotatePart();
+            if (!TestTrue(TEXT("组合零件滚轮旋转一档不改材料"), View->Placement.Turns == 1 &&
+                ShapeSelected(EGHShape::ShortWall,false))) return true;
+            Key(EKeys::Seven);
+            Key(EKeys::Tab);
+            break;
+        }
+        case 9:
             if (!TestTrue(TEXT("打开构件目录"),ClickButton("BagTab4"))) return true;
             break;
-        case 8:
+        case 10:
             if (!Down("Deck") || !Up(Center("Hotbar9"))) return true;
             TestTrue(TEXT("目录项直接绑定"),Bar->At(8) == EEntry::Deck);
             if (!TestTrue(TEXT("回到全部"),ClickButton("BagTab0"))) return true;
             break;
-        case 9:
+        case 11:
             if (!TestTrue(TEXT("绑定前后库存和版本不变"),Stock.Revision == Run->Revision &&
                 Stock.Layout.Version == Run->Version && Stock.Bag == Run->Totals)) return true;
             if (!Down("Wall")) return true;
@@ -343,13 +451,13 @@ bool FGHHotbarTest::RunTest(const FString&)
             // 真实服务端整理让布局失效，隐藏中的背包不会执行自身 Tick。
             Bag->ServerSort(Run->Version);
             break;
-        case 10:
+        case 12:
             if (Stock.Layout.Version == Run->Version || View->PressedEntry) return false;
             if (!TestTrue(TEXT("排序中止过期拖动"),View->bBagOpen && !View->bPulling && !View->HasMouseCapture())) return true;
             if (!Up(Target)) return true;
             Key(EKeys::Tab);
             break;
-        case 11:
+        case 13:
             if (!TestTrue(TEXT("两端绑定隔离，未误操作场景或角色"),!View->bBagOpen &&
                 Bar->At(7) == Expected && Bar->At(9) == EEntry::Bow && Bar->At(8) == EEntry::Deck &&
                 Stock.Bag == Run->Totals && !State->GetBuildRevision() && !State->GetTerrainRevision() &&

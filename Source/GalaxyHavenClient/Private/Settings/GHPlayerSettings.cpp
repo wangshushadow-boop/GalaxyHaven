@@ -42,7 +42,6 @@ namespace GH::Options
             {EKeys::P,TEXT("环视 / 自由指针"),TEXT("Mouse mode")},
             {EKeys::LeftMouseButton,TEXT("使用 / 攻击 / 放置"),TEXT("Use / attack / place")},
             {EKeys::RightMouseButton,TEXT("瞄准 / 防御 / 转镜"),TEXT("Aim / guard / orbit")},
-            {EKeys::B,TEXT("建造目录"),TEXT("Build menu")},
             {EKeys::R,TEXT("旋转 / 工具模式"),TEXT("Rotate / tool mode")},
             {EKeys::LeftAlt,TEXT("吸附对齐"),TEXT("Snap"),EKeys::RightAlt},
             {EKeys::G,TEXT("积木模式"),TEXT("Block mode")},
@@ -66,6 +65,7 @@ namespace GH::Options
             GH_SLOT(One,1) GH_SLOT(Two,2) GH_SLOT(Three,3) GH_SLOT(Four,4) GH_SLOT(Five,5)
             GH_SLOT(Six,6) GH_SLOT(Seven,7) GH_SLOT(Eight,8) GH_SLOT(Nine,9) GH_SLOT(Zero,0)
 #undef GH_SLOT
+            {EKeys::MiddleMouseButton,TEXT("取样构件"),TEXT("Sample piece")},
         };
         return Table;
     }
@@ -117,6 +117,11 @@ void UGHPlayerSettings::Initialize(FSubsystemCollectionBase& Collection)
     Super::Initialize(Collection);
     Overrides.SetNum(int32(GH::Options::EId::Count));
     DefaultKeys();
+    // 新档使用设置页的默认界面语言，命令行明确指定语言时优先沿用启动参数。
+    FString Culture;
+    if (FParse::Value(FCommandLine::Get(),TEXT("culture="),Culture) && Culture.StartsWith(TEXT("en")))
+        Overrides[int32(GH::Options::EId::Language)] = 1.;
+    ApplyLanguage();
     // 本机启动器的 GameUserSettingsIni 每局都在新的日志目录，偏好需要稳定的独立档位。
     FString Name = FParse::Param(FCommandLine::Get(),TEXT("GHSecondPlayer")) ? TEXT("Client2") : TEXT("Client1");
     Path = FPaths::ProjectSavedDir()/TEXT("Config")/FPlatformProperties::IniPlatformName()/
@@ -154,12 +159,13 @@ void UGHPlayerSettings::Initialize(FSubsystemCollectionBase& Collection)
         const FInputChord C(FKey(FName(*Key)),M&1,M&2,M&4,M&8);
         if (GH::Options::Allowed(C)) Candidate[I]=C;
     }
+    // 玩家自定义键优先于新动作的默认键。局部冲突只清空被占用的槽。
     for (int32 I=0; I<Candidate.Num(); ++I)
-        if (Candidate[I].Key.IsValid() && Candidate.IndexOfByKey(Candidate[I])!=I)
-        {
-            Candidate = Bindings;
-            break;
-        }
+    {
+        if (!Candidate[I].Key.IsValid()) continue;
+        const int32 First = Candidate.IndexOfByKey(Candidate[I]);
+        if (First != I) Candidate[Candidate[First] == Bindings[First] ? First : I] = FInputChord();
+    }
     Bindings = MoveTemp(Candidate);
     if (Modified(GH::Options::EId::Language)) ApplyLanguage();
 }
@@ -295,8 +301,9 @@ FText UGHPlayerSettings::Label(FKey Logical) const
     if (C.Key==EKeys::LeftAlt) return INVTEXT("Alt");
     if (C.Key==EKeys::LeftShift) return INVTEXT("Shift");
     if (C.Key==EKeys::LeftControl) return INVTEXT("Ctrl");
-    if (C.Key==EKeys::LeftMouseButton && !C.HasAnyModifierKeys()) return INVTEXT("左键");
-    if (C.Key==EKeys::RightMouseButton && !C.HasAnyModifierKeys()) return INVTEXT("右键");
+    if (C.Key==EKeys::MiddleMouseButton && !C.HasAnyModifierKeys()) return English() ? INVTEXT("MMB") : INVTEXT("中键");
+    if (C.Key==EKeys::LeftMouseButton && !C.HasAnyModifierKeys()) return English() ? INVTEXT("LMB") : INVTEXT("左键");
+    if (C.Key==EKeys::RightMouseButton && !C.HasAnyModifierKeys()) return English() ? INVTEXT("RMB") : INVTEXT("右键");
     return C.GetInputText(false);
 }
 
@@ -304,26 +311,6 @@ FText UGHPlayerSettings::Hint(const FText& Text,bool bAlways) const
 {
     if (!bAlways && !On(GH::Options::EId::Hints)) return FText::GetEmpty();
     FString Original=Text.ToString();
-    if (Original.Contains(TEXT("Alt")))
-    {
-        const int32 Mode = int32(Get(GH::Options::EId::Snap));
-        if (Mode==1)
-        {
-            Original.ReplaceInline(TEXT("松开 Alt"),TEXT("按下 Alt"));
-            Original.ReplaceInline(TEXT("按住 Alt"),TEXT("松开 Alt"));
-            Original.ReplaceInline(TEXT("Alt 边缘吸附"),TEXT("按住 Alt 关闭吸附"));
-            Original.ReplaceInline(TEXT("·   Alt 吸附"),TEXT("·   松开 Alt 吸附"));
-        }
-        else if (Mode>=2)
-        {
-            Original.ReplaceInline(TEXT("松开 Alt 自由放置"),TEXT("始终吸附"));
-            Original.ReplaceInline(TEXT("松开 Alt 取消吸附"),TEXT("始终吸附"));
-            Original.ReplaceInline(TEXT("请按住 Alt 对齐相邻构件或已拆地基原址"),TEXT("吸附已关闭，可在建造设置中开启后对齐或原址补建"));
-            Original.ReplaceInline(TEXT("按住 Alt 吸附或原址补建"),Mode==2 ? TEXT("自动吸附或原址补建") : TEXT("吸附已关闭"));
-            Original.ReplaceInline(TEXT("按住 Alt "),Mode==2 ? TEXT("自动") : TEXT("已关闭"));
-            Original.ReplaceInline(TEXT("Alt "),Mode==2 ? TEXT("自动") : TEXT("已关闭"));
-        }
-    }
     FString Out;
     for (int32 I=0; I<Original.Len();)
     {
@@ -337,6 +324,7 @@ FText UGHPlayerSettings::Hint(const FText& Text,bool bAlways) const
             else if (Token==TEXT("Shift")) Out+=Label(EKeys::LeftShift).ToString();
             else if (Token==TEXT("Ctrl")) Out+=Label(EKeys::LeftControl).ToString();
             else if ((Token==TEXT("A") || Token==TEXT("B")) && Original.StartsWith(TEXT("接头 "))) Out+=Token;
+            else if (Token==TEXT("F") && Begin>0 && FChar::IsDigit(Original[Begin-1])) Out+=Token;
             else if (Token.Len()==1 || Token==TEXT("Tab") || Token==TEXT("Home"))
             {
                 const FKey Key{FName(*Token)};
@@ -345,6 +333,7 @@ FText UGHPlayerSettings::Hint(const FText& Text,bool bAlways) const
             else Out+=Token;
         }
         else if (Original[I]==TEXT('左') && Original[I+1]==TEXT('键')) { Out+=Label(EKeys::LeftMouseButton).ToString(); I+=2; }
+        else if (Original[I]==TEXT('中') && Original[I+1]==TEXT('键')) { Out+=Label(EKeys::MiddleMouseButton).ToString(); I+=2; }
         else if (Original[I]==TEXT('右') && Original[I+1]==TEXT('键')) { Out+=Label(EKeys::RightMouseButton).ToString(); I+=2; }
         else Out+=Original[I++];
     }

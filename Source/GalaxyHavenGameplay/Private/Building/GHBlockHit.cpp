@@ -15,14 +15,14 @@ namespace GH::Building::Block
     bool PickCell(TConstArrayView<uint8> Cells, FVector Local, FVector LocalNormal,
         FVector BoxCenter, FVector BoxExtent, FIntVector& Out)
     {
-        if (Cells.IsEmpty() || (Cells.Num() & 1) || Cells.Num() > 2 * Count ||
+        if (Cells.IsEmpty() || (Cells.Num() % Stride) || Cells.Num() > Stride * MaxCells ||
             Local.ContainsNaN() || LocalNormal.ContainsNaN() || BoxCenter.ContainsNaN() ||
             BoxExtent.ContainsNaN() || BoxExtent.GetMin() <= 0 ||
             !FMath::IsFinite(LocalNormal.SizeSquared()) || !LocalNormal.Normalize()) return false;
 
         // 先约束到整块地基的可编辑范围，避免异常远点转换整数时溢出。
-        constexpr double HalfWidth = Width * Size * .5, HalfHeight = Height * Size * .5;
-        if (!InsideBlockBox(Local - FVector(0,0,HalfHeight), FVector(HalfWidth,HalfWidth,HalfHeight)))
+        constexpr double HalfWidth = Width * Size * .5, HalfHeight = SectionLimit * Side * Size;
+        if (!InsideBlockBox(Local, FVector(HalfWidth,HalfWidth,HalfHeight)))
             return false;
 
         const FVector Offset = Local - BoxCenter;

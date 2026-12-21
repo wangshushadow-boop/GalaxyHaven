@@ -155,10 +155,10 @@ namespace GH::Debug
         }
         else if (Domain==TEXT("BuildInput"))
         {
-            Model.Title=TEXT("连放输入  ·  本机手感");
-            Model.Keys={P::BuildRepeat,P::BuildReply,P::BuildPixels,P::BuildGround};
-            Model.Summary=FString::Printf(TEXT("每秒最多 %.2f 次　回执超时 %.2f s　光标 %.1f px　地面 %.1f cm"),
-                1./V(P::BuildRepeat),V(P::BuildReply),V(P::BuildPixels),V(P::BuildGround));
+            Model.Title=TEXT("施工手势  ·  本机手感");
+            Model.Keys={P::BuildReply,P::BuildPixels};
+            Model.Summary=FString::Printf(TEXT("回执超时 %.2f s　拖动阈值 %.1f px"),
+                V(P::BuildReply),V(P::BuildPixels));
         }
         if (!Model.Valid) Model.Summary=TEXT("关联值不符合规则，请核对时段顺序、阈值或总权重。");
         return Model;

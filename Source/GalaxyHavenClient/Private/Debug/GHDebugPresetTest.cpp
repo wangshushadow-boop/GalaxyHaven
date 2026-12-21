@@ -69,17 +69,17 @@ bool FGHDebugPresetTest::RunTest(const FString&)
                 TestFalse(TEXT("交叉窗口不画有效时轴"),Related(TEXT("Combat"),[&](P Id){
                     return Id==P::SecondStartMs ? 110. : Read(Id);
                 }).Valid);
-                const int32 BuildRevision=Store->Revision(P::BuildRepeat);
-                const double OriginalRepeat=Store->Get(P::BuildRepeat);
-                Panel->EditRelated(P::BuildRepeat,.35);
-                TestEqual(TEXT("关联项修改即时生效"),Store->Get(P::BuildRepeat),.35);
+                const int32 BuildRevision=Store->Revision(P::BuildPixels);
+                const double OriginalPixels=Store->Get(P::BuildPixels);
+                Panel->EditRelated(P::BuildPixels,7.);
+                TestEqual(TEXT("关联项修改即时生效"),Store->Get(P::BuildPixels),7.);
                 Panel->EditRelated(P::BuildReply,-1.);
                 TestEqual(TEXT("越界项不提交"),Store->Revision(P::BuildReply),BuildRevision+1);
                 Panel->EditRelated(P::BuildReply,6.);
                 TestEqual(TEXT("修正后自动生效"),Store->Get(P::BuildReply),6.);
                 Panel->Undo();
                 Panel->Undo();
-                TestEqual(TEXT("撤销回到本局配置"),Store->Get(P::BuildRepeat),OriginalRepeat);
+                TestEqual(TEXT("撤销回到本局配置"),Store->Get(P::BuildPixels),OriginalPixels);
                 Panel->BeginDrag(P::BaseFov);
                 for (int32 I=91; I<=100; ++I) Panel->Edit(P::BaseFov,I);
                 Panel->EndDrag();

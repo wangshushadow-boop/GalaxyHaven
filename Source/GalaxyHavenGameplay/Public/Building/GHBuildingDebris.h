@@ -22,13 +22,22 @@ struct GALAXYHAVENGAMEPLAY_API FGHDebrisMember
     uint8 Slot = 0;
 
     UPROPERTY()
-    uint8 Level = 0;
+    int32 Level = 0;
 
     UPROPERTY()
     uint8 Rotation = 0;
 
     UPROPERTY()
     int32 HostId = 0;
+
+    UPROPERTY()
+    int32 LinkId = 0;
+
+    UPROPERTY()
+    FGHPartSpec Spec;
+
+    UPROPERTY()
+    FIntVector LocalCm = FIntVector::ZeroValue;
 
     UPROPERTY()
     FIntPoint Offset = FIntPoint::ZeroValue;
@@ -38,6 +47,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHDebrisMember
 
     UPROPERTY()
     int32 WallId = 0;
+
+    UPROPERTY()
+    uint64 WallCover = 0;
 
     UPROPERTY()
     bool bStone = false;
@@ -58,6 +70,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHDebrisMember
     UPROPERTY(NotReplicated)
     TArray<uint8> Cells;
     TArray<FGHWallDamage> WallDamage;
+    uint64 WallCoverCuts = 0;
     FGHDrillShape Drill;
 
     // 构件局部原点相对于整组刚体的姿态，组合碰撞和客户端模型共用。

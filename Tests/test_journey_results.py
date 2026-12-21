@@ -2,10 +2,12 @@
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+import struct
 import tempfile
 import unittest
+import zlib
 
-from journey_building import verify_blueprint
+from journey_building import BUILDING_CRC, verify_blueprint, verify_building
 from journey_peers import verify_results
 
 
@@ -24,6 +26,21 @@ class JourneyResultsTest(unittest.TestCase):
     def check(self, case):
         with redirect_stdout(StringIO()):
             return verify_results(self.session, case, ("Client1", "Client2"))
+
+    def test_platform_door_geometry(self):
+        # 从四块地基和居中门洞推算离散摘要。即使三端同时把门洞向右移一格，也必须报错。
+        base = 0
+        for part in range(1, 5):
+            base = zlib.crc32(struct.pack("<11i", part, part, part, 0, 0, 511, 0, 0, 0, 0, 0), base)
+        wall = zlib.crc32(struct.pack("<11i", 5, 1, 6, 1, 2, 511, 0, 0, 0, 5, 36 * 21), base)
+
+        def digest(left):
+            mask = bytes(int(8 <= x < 28 and y < 13 and not (left <= x < left + 8 and y < 11))
+                         for y in range(21) for x in range(36))
+            return f"{zlib.crc32(mask, wall):08x}"
+
+        self.assertEqual(digest(14), BUILDING_CRC["Platform"])
+        self.assertNotEqual(digest(15), BUILDING_CRC["Platform"])
 
     def test_roles_and_surface_must_both_match(self):
         self.write("Server", SCENE)
@@ -53,6 +70,111 @@ class JourneyResultsTest(unittest.TestCase):
         self.assertTrue(self.check("TransactionReplay"))
         self.write("Server", records.replace("inventory=3", "inventory=4", 1))
         self.assertFalse(self.check("TransactionReplay"))
+
+    def test_house_visitors_need_complete_trips_and_final_snapshot(self):
+        common = SCENE + "GalaxyHaven placement tuning sample\n"
+        states = [f"building state rev={i} parts=201 crc=a pose=b\n" for i in range(1, 78)]
+        self.write("Server", common + "".join(states) +
+                   "ServerHouseScene OK active=191 walls=37 decks=18 roofs=9 stairs=2 rollback=2 rev=77\n")
+
+        def visit(player):
+            return common + states[-1] + "".join(
+                f"NetworkThreeStoreyHouse walk player={player} step={i} position=x\n" for i in range(21)
+            ) + f"NetworkThreeStoreyHouse trip player={player} levels=1,2,3,2,1 remote=3 pieces=191\n" \
+                f"NetworkThreeStoreyHouse OK player={player} revision=77\n"
+
+        self.write("Client1", visit(256))
+        other = visit(257)
+        with redirect_stdout(StringIO()):
+            self.write("Client2", other)
+            self.assertTrue(verify_building(self.session, "ThreeStoreyHouse"))
+            for invalid in (visit(256), other.replace("step=17", "step=16"),
+                            other.replace("pose=b", "pose=c"), states[0] + other):
+                self.write("Client2", invalid)
+                self.assertFalse(verify_building(self.session, "ThreeStoreyHouse"))
+
+    def test_spiral_requires_all_landings(self):
+        states = SCENE + "GalaxyHaven placement tuning sample\n"
+        states += "building state rev=1 parts=1 crc=a pose=b\nbuilding state rev=2 parts=37 crc=c pose=d\n"
+        self.write("Server", states)
+        for player in (1, 2):
+            trip = "".join(f"NetworkSpiralSteps walk player={player} step={i} position=x\n" for i in range(10))
+            trip += f"NetworkSpiralSteps trip player={player} levels=1,2,1 remote=2 pieces=37\n"
+            trip += f"NetworkSpiralSteps OK player={player} revision=2\n"
+            self.write(f"Client{player}", states + trip)
+        with redirect_stdout(StringIO()):
+            self.assertTrue(verify_building(self.session, "SpiralSteps"))
+            self.write("Client2", states + trip.replace("step=8", "step=7"))
+            self.assertFalse(verify_building(self.session, "SpiralSteps"))
+
+    def test_assembly_recovery_checks_billing_and_privacy(self):
+        states = SCENE + "GalaxyHaven placement tuning sample\n"
+        states += "".join(f"building state rev={i} parts={n} crc=a pose=b\n"
+                          for i, n in enumerate((1, 129, 130, 130), 1))
+        bill = "blueprint committed root=2 added=128 kept=0 stone=128 rev=2 inventory=3 siteRev=1\n"
+        bill += "blueprint committed root=2 added=1 kept=128 stone=1 rev=3 inventory=4 siteRev=2\n"
+        self.write("Server", states + bill)
+        report = "NetworkAssemblyRecovery OK player={} builder={} revision=4 parts=130 upload=5295 pages=2 siteRev={} recoveries={}"
+        self.write("Client1", states + report.format(256, 1, 3, 1))
+        with redirect_stdout(StringIO()):
+            self.write("Client2", states + report.format(257, 0, 0, 0))
+            self.assertTrue(verify_building(self.session, "AssemblyRecovery"))
+            self.write("Client2", states + report.format(257, 0, 3, 0))
+            self.assertFalse(verify_building(self.session, "AssemblyRecovery"))
+            self.write("Client2", states + report.format(257, 0, 0, 0))
+            self.write("Server", states + bill.replace("stone=1 ", "stone=2 "))
+            self.assertFalse(verify_building(self.session, "AssemblyRecovery"))
+
+    def test_co_build_requires_both_players(self):
+        states = SCENE + "GalaxyHaven placement tuning sample\n"
+        states += "".join(f"building state rev={i} parts=22 crc=a pose=b\n" for i in range(1,14))
+        self.write("Server", states)
+
+        def trip(player, jobs):
+            prefix = "NetworkCoBuildHouse "
+            return (states + "".join(f"{prefix}walk player={player} step={i} position=x\n" for i in range(18)) +
+                    "".join(f"{prefix}built player={player} step={i}\n" for i in jobs) +
+                    f"{prefix}checked player={player} rev=12 lower=solid top=open\n" +
+                    f"{prefix}checked player={player} rev=13 lower=solid top=patched\n" +
+                    f"{prefix}trip player={player} levels=1,2,3,2,1 remote=3 pieces=22\n" +
+                    f"{prefix}OK player={player} revision=13\n")
+
+        with redirect_stdout(StringIO()):
+            self.write("Client1", trip(256, range(3,12)))
+            self.write("Client2", trip(257, (2,13)))
+            self.assertTrue(verify_building(self.session, "CoBuildHouse"))
+            self.write("Client2", trip(257, ()))
+            self.assertFalse(verify_building(self.session, "CoBuildHouse"))
+
+    def test_module_fit_needs_swap_and_complete_versions(self):
+        states = SCENE + "GalaxyHaven placement tuning sample\n"
+        states += "".join(f"building state rev={i} parts={min(i,3)} crc=a pose=b\n" for i in range(1,5))
+        self.write("Server", states)
+        with redirect_stdout(StringIO()):
+            self.write("Client1", states + "NetworkModuleFit OK count=3 rev=4")
+            self.assertTrue(verify_building(self.session, "ModuleFit"))
+            self.write("Client1", states)
+            self.assertFalse(verify_building(self.session, "ModuleFit"))
+
+    def test_open_height_requires_two_real_trips(self):
+        common = SCENE + "GalaxyHaven placement tuning sample\n"
+        common += "".join(f"building state rev={i} parts=69 crc=a pose=b\n" for i in range(1, 35))
+        self.write("Server", common)
+
+        def visit(player):
+            return common + "".join(
+                f"NetworkOpenHeight walk player={player} step={i} position=x\n" for i in range(58)
+            ) + f"NetworkOpenHeight trip player={player} levels=1..8..1 remote=8 pieces=69\n" + (
+                f"NetworkOpenHeight OK player={player} revision=34\n")
+
+        self.write("Client1", visit(256))
+        with redirect_stdout(StringIO()):
+            self.write("Client2", visit(257))
+            self.assertTrue(verify_building(self.session, "OpenHeight"))
+            for invalid in (visit(256), visit(257).replace("step=57", "step=56"),
+                            visit(257).replace("remote=8", "remote=7")):
+                self.write("Client2", invalid)
+                self.assertFalse(verify_building(self.session, "OpenHeight"))
 
     def test_blueprint_handle_stays_private(self):
         handle, site = "a" * 32, "b" * 32

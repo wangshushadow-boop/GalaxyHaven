@@ -2,7 +2,7 @@
 #include "Building/GHBuildPreview.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "Building/GHBlueprintInternal.h"
+#include "Building/GHBuildValidation.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Components/BoxComponent.h"
 #include "Engine/World.h"
@@ -48,8 +48,8 @@ bool FGHFreeBuildingTest::RunTest(const FString&)
         const FQuat Q = FQuat(FVector::RightVector,1.9) * FQuat(FVector::UpVector,Angle * UE_PI / 12);
         Base.Floor = FTransform(Q,FVector(1500,0,95500));
         Model = {Base};
-        const FVector Centers[] = {{184,184,0},{-184,184,0},{-184,-184,0},{184,-184,0},
-            {184,0,0},{0,184,0},{-184,0,0},{0,-184,0}};
+        const FVector Centers[] = {{180,180,0},{-180,180,0},{-180,-180,0},{180,-180,0},
+            {180,0,0},{0,180,0},{-180,0,0},{0,-180,0}};
         const FVector Offset[] = {{8,0,0},{0,8,0},{-8,0,0},{0,-8,0}};
         for (int32 Slot = 0; Slot < 8; ++Slot)
         for (int32 Step = 0; Step < 4; ++Step)
@@ -57,9 +57,9 @@ bool FGHFreeBuildingTest::RunTest(const FString&)
             FPiece Post = At(EPart::Post, uint8(Step * 6));
             if (!TestTrue(TEXT("转向不改变角位或边柱的双孔位置"),
                 PlanStructure(Model, Centers[Slot], 0, Post) == EPlacement::Ready && Post.Slot == Slot &&
-                Post.Pose().TransformPosition(FVector(-8,0,-145)).Equals(
+                Post.Pose().TransformPosition(FVector(-8,0,-150)).Equals(
                     Base.Floor.TransformPosition(Centers[Slot] - Offset[(Slot + Step)%4]),.001) &&
-                Post.Pose().TransformPosition(FVector(8,0,-145)).Equals(
+                Post.Pose().TransformPosition(FVector(8,0,-150)).Equals(
                     Base.Floor.TransformPosition(Centers[Slot] + Offset[(Slot + Step)%4]),.001) &&
                 StrikePostJoint(Post,Base,0) == EPlacement::Ready && Post.JointDamageA == 50 &&
                 Post.JointDamageB == 0)) return false;
@@ -121,7 +121,7 @@ bool FGHFreeBuildingTest::RunTest(const FString&)
         Add(At(EPart::StairDeck,6)))) return false;
     TestTrue(TEXT("开口板与整板互斥"), PlanStructure(Model,FVector::ZeroVector,0,Deck) == EPlacement::Occupied);
     FPiece Stair = At(EPart::Stairs,0,6);
-    TestTrue(TEXT("楼梯方向必须匹配开口"), PlanStructure(Model,FVector::ZeroVector,0,Stair) == EPlacement::NeedSupport);
+    TestTrue(TEXT("楼梯方向必须匹配开口"), PlanStructure(Model,FVector::ZeroVector,0,Stair) == EPlacement::NeedOpening);
     Item = At(EPart::Decor,0,6);
     TestTrue(TEXT("摆件不可悬在洞口"), PlanStructure(Model,FVector::ZeroVector,0,Item) == EPlacement::NeedSupport);
     Bad = At(EPart::Post,0,1);
@@ -133,9 +133,9 @@ bool FGHFreeBuildingTest::RunTest(const FString&)
     const auto PlateBoxes = Model[5].CollisionBoxes();
     const auto Steps = Model[6].CollisionBoxes();
     TestTrue(TEXT("真实洞口与末级高度"), PlateBoxes.Num() == 4 && Steps.Num() == 17 &&
-        FMath::IsNearlyEqual(Steps[1].Center.Z + Steps[1].Extent.Z,158.));
+        FMath::IsNearlyEqual(Steps[1].Center.Z + Steps[1].Extent.Z,160.));
     for (const auto& Box : PlateBoxes)
-        TestTrue(TEXT("洞内无整板碰撞"), Box.Center.X + Box.Extent.X <= -96 || Box.Center.X - Box.Extent.X >= 168 ||
+        TestTrue(TEXT("洞内无整板碰撞"), Box.Center.X + Box.Extent.X <= -96 || Box.Center.X - Box.Extent.X >= 160 ||
             FMath::Abs(Box.Center.Y) - Box.Extent.Y >= 108);
 
     auto Damaged = Model;
@@ -194,20 +194,22 @@ bool FGHFreeBuildingTest::RunTest(const FString&)
             if (Plan(*GroundWorld, PlanetCenter, Existing, Hit, EPart::Foundation, 0, false, 0, Platform, Target)
                 != Expected || Target != Neighbor.Id) return false;
             Platform.Floor = FTransform(Up * 12.);
-            return Blueprint::CheckSpace(*GroundWorld, Existing, Platform, Tuning(*GroundWorld), true) == Expected &&
+            return Validation::CheckSpace(*GroundWorld, Existing, Platform, Tuning(*GroundWorld), true) == Expected &&
                 Platform.Floor.GetLocation().Equals(Up * 12.);
         };
         TestTrue(TEXT("平地可首次建造、拼接和锁定顶面重建"), CheckGround(EPlacement::Ready));
         FPiece Raised;
         int32 Anchor = 0;
-        Pads[8]->SetWorldLocation(Neighbor.Footing(8) + Up * 17.);
-        TestTrue(TEXT("局部隆起十厘米可随坡抬升，邻块不变"),
-            Plan(*GroundWorld,PlanetCenter,Existing,Hit,EPart::Foundation,0,false,0,Raised,Anchor) == EPlacement::Ready &&
-            Anchor == Neighbor.Id && Raised.Floor.GetLocation().Equals(Up * 22.,.01) &&
-            Existing[0].Floor.Equals(Neighbor.Floor));
-        Pads[8]->SetWorldLocation(Neighbor.Footing(8) + Up * 18.);
-        TestTrue(TEXT("超过十厘米仍拒绝拼接"),
-            Plan(*GroundWorld,PlanetCenter,Existing,Hit,EPart::Foundation,0,false,0,Raised,Anchor) == EPlacement::Uneven);
+        for (int32 Height : {5,10,11})
+        {
+            Pads[8]->SetWorldLocation(Neighbor.Footing(8) + Up * (7. + Height));
+            FText Hint;
+            TestTrue(TEXT("超出标高时保留预览顶面并指出实际冲突支点"),
+                Plan(*GroundWorld,PlanetCenter,Existing,Hit,EPart::Foundation,0,false,0,Raised,Anchor,
+                    0,INDEX_NONE,0,&Hint) == EPlacement::Uneven &&
+                Anchor == Neighbor.Id && Raised.Floor.GetLocation().Equals(Up * 12.,.01) &&
+                Hint.ToString().Contains(TEXT("9/9")) && Existing[0].Floor.Equals(Neighbor.Floor));
+        }
         Pads[8]->SetWorldLocation(Neighbor.Footing(8) - Up * 5.);
         auto EdgeHit = Hit;
         EdgeHit.ImpactPoint = FVector(-160,0,0);
@@ -217,7 +219,7 @@ bool FGHFreeBuildingTest::RunTest(const FString&)
         {
             return Plan(*GroundWorld,PlanetCenter,Existing,EdgeHit,EPart::Wall,0,bFree,0,WallPreview,WallHost);
         };
-        TestTrue(TEXT("墙边辅助吸附需要 Alt，四十厘米处仍可对齐"), AimEdge(true) == EPlacement::NeedFloor &&
+        TestTrue(TEXT("墙边辅助吸附开启时，四十厘米处仍可对齐"), AimEdge(true) == EPlacement::NeedFloor &&
             AimEdge(false) == EPlacement::Ready && WallHost == Neighbor.Id && WallPreview.Slot == 0 &&
             WallPreview.Floor.Equals(Neighbor.Floor));
         EdgeHit.ImpactPoint.X += 1.;
@@ -278,7 +280,7 @@ bool FGHFreeBuildingTest::RunTest(const FString&)
             Measure(*Scene,TEXT("PlanStructure"),[&](const auto& P)
             {
                 FPiece Candidate = At(EPart::Post,6);
-                return PlanStructure(P,FVector(184,0,0),0,Candidate) == EPlacement::Ready;
+                return PlanStructure(P,FVector(180,0,0),0,Candidate) == EPlacement::Ready;
             });
             Measure(*Scene,TEXT("Failures"),[&](const auto& P) { return Failures(P,Base.Floor).IsEmpty(); });
             Measure(*Scene,TEXT("DetachedGroups"),[](const auto& P) { return DetachedGroups(P,1).IsEmpty(); });

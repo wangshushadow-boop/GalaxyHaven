@@ -24,7 +24,7 @@ bool FGHBlastTest::RunTest(const FString&)
     };
     const auto Floor = Make(10,EPart::Foundation);
     const auto WallPiece = Make(20,EPart::Wall);
-    const FVector Center = WallPiece.Pose().GetLocation();
+    const FVector Center = WallPiece.Pose().TransformPosition(FVector(0,10,0));
     FWallEdit Edit;
     const auto Reject = [&](const TCHAR* Label, const TArray<FPiece>& Parts, FVector Point, double Radius,
         EPlacement Expected = EPlacement::Invalid)
@@ -88,7 +88,7 @@ bool FGHBlastTest::RunTest(const FString&)
             PlanBlast(Armored,Center,1.,Strike) == EPlacement::Ready &&
             Armored[1].WallDamage.IsEmpty() && Strike.Pending[1].WallDamage.Num() == 1)) return false;
         Armored = MoveTemp(Strike.Pending);
-        if (!TestTrue(TEXT("另一格独立受损"), PlanBlast(Armored,Center + Offset,1.,Strike) == EPlacement::Ready &&
+        if (!TestTrue(TEXT("另一格独立受损"), PlanBlast(Armored,WallPiece.Pose().TransformPosition(Offset),1.,Strike) == EPlacement::Ready &&
             Strike.Pending[1].WallDamage.Num() == 2)) return false;
         FPiece Brush;
         FWallEdit Repair;
@@ -106,13 +106,13 @@ bool FGHBlastTest::RunTest(const FString&)
         }
         TestTrue(TEXT("达到阈值仅击穿命中的一格，质量按剩余格数计算"), Armored[1].WallDamage.IsEmpty() &&
             Armored[1].Cells.IsValidIndex(Mid) && !Armored[1].Cells[Mid] &&
-            FMath::IsNearlyEqual(Armored[1].MassKg(), Profile.MassKg * 220. / 221.));
+            FMath::IsNearlyEqual(Armored[1].MassKg(), Profile.MassKg * 259. / 260.));
         TestTrue(TEXT("补洞后新格恢复满耐久"), PlanWall(Armored,20,{}, {},Wall::EStroke::Patch,Brush,&Repair) ==
             EPlacement::Ready && Repair.Pending[1].WallDamage.IsEmpty() && Repair.Pending[1].MassKg() == Profile.MassKg);
     }
     TestTrue(TEXT("球心距墙面恰好等于半径时只删中央一格"),
         PlanBlast(Single,Center + FVector(110 + Wall::Thickness / 2,0,0),110.,Edit) == EPlacement::Ready &&
-        Edit.Changed == TArray<int32>{1} && FMath::IsNearlyEqual(Edit.Pending[1].MassKg(),560. * 220. / 221.));
+        Edit.Changed == TArray<int32>{1} && FMath::IsNearlyEqual(Edit.Pending[1].MassKg(),560. * 259. / 260.));
     Reject(TEXT("不能把球投影成无限深的圆柱"), Single,Center + FVector(110.001 + Wall::Thickness / 2,0,0),110.,EPlacement::Miss);
     for (EPart Kind : {EPart::Post, EPart::Beam, EPart::Roof, EPart::Deck})
     {
@@ -139,14 +139,18 @@ bool FGHBlastTest::RunTest(const FString&)
     Reject(TEXT("非有限球心"), Single,Bad,110.);
     Reject(TEXT("重复构件编号拒绝整批"), {Floor,WallPiece,WallPiece},Center,110.);
 
-    // 同一面墙的两条独立窄柱分别占第 12 和 16 列。球心对准右柱中点，一次产生两个新顶片。
+    // 同一面墙的两片独立窄柱分别占第 13 列和 17–18 列。球心对准右柱第 18 列，一次产生两个新顶片。
     TArray<FPiece> Strips{Floor,WallPiece,Make(21,EPart::Wall),Make(30,EPart::Beam),
         Make(40,EPart::Post),Make(80,EPart::Wall)};
     for (int32 I : {1,2})
     {
         Strips[I].WallId = 20;
         Strips[I].Cells.Init(0, Wall::Count);
-        for (int32 Row = 0; Row <= 12; ++Row) Strips[I].Cells[Row * Wall::Columns + 8 + I * 4] = 1;
+        for (int32 Row = 0; Row <= 12; ++Row)
+        {
+            Strips[I].Cells[Row * Wall::Columns + (I == 1 ? 13 : 17)] = 1;
+            if (I == 2) Strips[I].Cells[Row * Wall::Columns + 18] = 1;
+        }
     }
     Strips[3].BrokenSupports.Add(21);
     Strips[5].WallId = 20;
@@ -162,8 +166,8 @@ bool FGHBlastTest::RunTest(const FString&)
     {
         const auto& Lower = Edit.Pending[I];
         const auto& Upper = Edit.Pending[I+5];
-        // 左柱最近面距球心 3.5 格，半弦长约 47 厘米，中央五行被切除。
-        const double Mass = 560. * (I == 1 ? 4. : 1.) / Wall::OriginalCount;
+        // 左柱最近面距球心 90 厘米，半弦长约 30.4 厘米，中央五行被切除。
+        const double Mass = 560. * (I == 1 ? 4. : 2.) / Wall::OriginalCount;
         TestTrue(TEXT("两侧按实际切除量保留上下材料和质量"),
             Floor.Supports(Lower) && !Floor.Supports(Upper) &&
             FMath::IsNearlyEqual(Lower.MassKg(),Mass) && FMath::IsNearlyEqual(Upper.MassKg(),Mass));

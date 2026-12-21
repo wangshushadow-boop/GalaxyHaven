@@ -46,6 +46,58 @@ bool FGHBuildingReplicaTest::RunTest(const FString&)
         Revision == 0 && Current.IsEmpty());
     TestTrue(TEXT("首件从版本零开始"), ApplyRecords(Current,Revision,0,1,{Floor}) == EApply::Applied &&
         Revision == 1 && Current.Num() == 1);
+    {
+        auto A = Make(20,2,EPart::Module);
+        A.Spec.Shape = EGHShape::Rod1;
+        A.Spec.Material = 1;
+        A.HostId = 10;
+        A.LocalCm = FIntVector(-30,0,50);
+        auto B = A;
+        B.Id = 30;
+        B.LocalCm.X = 30;
+        auto Bar = A;
+        Bar.Id = 40;
+        Bar.Spec.Shape = EGHShape::Bar1;
+        Bar.HostId = A.Id;
+        Bar.LinkId = B.Id;
+        Bar.LocalCm = FIntVector(0,0,110);
+        auto Lost = A;
+        Lost.Revision = 3;
+        Lost.GroupId = A.Id;
+        auto Fake = Bar;
+        Fake.LinkId = 0;
+        Reject(TEXT("单端模块不能失去主支座"),INDEX_NONE,3,{Floor,Lost,B,Fake});
+        Fake.LinkId = 25;
+        Reject(TEXT("副支座必须真实存在"),INDEX_NONE,3,{Floor,Lost,B,Fake});
+        Fake = Bar;
+        Fake.BrokenSupports.Add(B.Id);
+        Reject(TEXT("副接头已断不能恢复静态"),INDEX_NONE,3,{Floor,Lost,B,Fake});
+        Fake = Bar;
+        Fake.Drill.Remaining = .5f;
+        Fake.Drill.Boxes.Emplace(FVector(-50,-10,-10),FVector(0,10,10));
+        Reject(TEXT("已钻去副接点不能按原尺寸传力"),INDEX_NONE,3,{Floor,Lost,B,Fake});
+        Fake = B;
+        Fake.LocalCm.X = 60;
+        Reject(TEXT("副支座只共边不算接触"),INDEX_NONE,3,{Floor,Lost,Fake,Bar});
+        Fake = B;
+        Fake.GroupId = B.Id;
+        Reject(TEXT("已脱落的副支座不能传力"),INDEX_NONE,3,{Floor,Lost,Fake,Bar});
+        Fake.GroupId = 0;
+        Fake.bRemoved = true;
+        Reject(TEXT("已拆除的副支座不能传力"),INDEX_NONE,3,{Floor,Lost,Fake,Bar});
+        TestTrue(TEXT("主支座脱落增量保留双接点模块"),
+            ApplyRecords(Current,Revision,INDEX_NONE,2,{Floor,A,B,Bar}) == EApply::Applied &&
+            ApplyRecords(Current,Revision,2,3,{Lost}) == EApply::Applied &&
+            Current.Last().HostId == A.Id && Current.Last().LinkId == B.Id && !Current.Last().GroupId);
+        Lost.Revision = 4;
+        Lost.GroupId = 0;
+        Lost.bRemoved = true;
+        TestTrue(TEXT("清场后乱序快照也可用完整副接点恢复"),
+            ApplyRecords(Current,Revision,INDEX_NONE,4,{Bar,Lost,Floor,B}) == EApply::Applied &&
+            Current[1].bRemoved && Current.Last().Id == Bar.Id && !Current.Last().bRemoved);
+        Current = {Floor};
+        Revision = 1;
+    }
     const auto Post = Make(20,2,EPart::Post);
     // 一对柱与地基的两条边在初始快照、增量、补发快照和脱落中保持独立。
     {

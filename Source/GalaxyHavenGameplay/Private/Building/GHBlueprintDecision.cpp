@@ -3,6 +3,9 @@
 #include "Building/GHBlueprintLoadCheck.h"
 #include "Building/GHBuildGeometry.h"
 #include "Building/GHBlueprintInternal.h"
+#include "Building/GHBlueprintTransfer.h"
+#include "Building/GHAssemblyPartition.h"
+#include "Building/GHAssemblyRepeat.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -59,6 +62,22 @@ namespace
                 if (const auto* Box = Cast<UGHBuildingBox>(Child)) Query.AddIgnoredComponent(Box);
         }
         const FVector From = Pawn.GetActorLocation() + Pawn.GetActorUpVector()*50.;
+        // 无根组合没有新地基可供抽查。按成员的实体位置逐一复核射程与视线。
+        if (!Built.ContainsByPredicate([](const FPiece& P){ return IsRoot(P.Kind); }))
+        {
+            for (const auto& P : Added)
+            {
+                const FTransform Pose = P.Pose();
+                const auto Visible = [&](const Wall::FBoxPart& Box)
+                {
+                    const FVector To = Pose.TransformPosition(Box.Center);
+                    return FVector::DistSquared(Pawn.GetActorLocation(),To) <= Range &&
+                        !World->LineTraceTestByChannel(From, To, ECC_Visibility, Query) &&
+                        (Eye.IsZero() || !World->LineTraceTestByChannel(Eye, To, ECC_Visibility, Query));
+                };
+                if (!P.CollisionBoxes().ContainsByPredicate(Visible)) return EPlacement::Blocked;
+            }
+        }
         for (const auto& P : Built)
         {
             if (!IsRoot(P.Kind) || !Roots.Contains(P.Id)) continue;
@@ -76,23 +95,30 @@ namespace
 void UGHBlueprintComponent::Accept(int32 Serial, const TArray<uint8>& Bytes)
 {
     const auto Reject = [&](EPlacement Error){ ClientRegistered(Serial,uint8(Error),FGuid()); };
-    if (Bytes.Num() <= 16) return Reject(EPlacement::Invalid);
+    if (Bytes.Num() <= 17 || Bytes.Num() > Blueprint::MaxUpload) return Reject(EPlacement::Invalid);
     FMemoryReader Reader(Bytes);
-    Reader.Seek(Bytes.Num()-16);
+    Reader.Seek(Bytes.Num()-17);
     int32 Count = 0, Base = 0, Revision = 0, Terrain = 0;
-    Reader << Count << Base << Revision << Terrain;
-    if (Count < 0 || Count > 64 || (Count == 0) != (Base == 0)) return Reject(EPlacement::Invalid);
-    const int32 Length = Bytes.Num()-16-Count*4;
+    uint8 Record = 0;
+    Reader << Count << Base << Revision << Terrain << Record;
+    if (Reader.IsError() || Record > 1 || Count < 0 || Count > MaxDesignParts || (Count == 0) != (Base == 0))
+        return Reject(EPlacement::Invalid);
+    const int32 Length = Bytes.Num()-17-Count*4;
     FBlueprintDesign Design;
     if (Length <= 0 || !DecodeBlueprint(TArray<uint8>(Bytes.GetData(),Length),Design))
         return Reject(EPlacement::Invalid);
+    if (!Record && Design.Parts.Num() > Construction::MaxPieces) return Reject(EPlacement::Limit);
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State) return Reject(EPlacement::Stale);
-    FBlueprintCost Cost;
+    FConstructionCost Cost;
     for (const auto& Part : Design.Parts)
+    {
         if (Part.bStone && !Cost.AddWall(State->GetWallCatalog(), Part)) return Reject(EPlacement::Invalid);
+        if (Part.Kind == EPart::Module && !Cost.AddModule(Part.Spec)) return Reject(EPlacement::Invalid);
+    }
     if (Count)
     {
+        if (Count != Design.Parts.Num()) return Reject(EPlacement::Invalid);
         auto* PC = Cast<APlayerController>(GetOwner());
         auto* Pawn = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
         if (!Pawn || !State->GetHomeScene() || !State->GetHomeScene()->IsReady() ||
@@ -124,15 +150,18 @@ void UGHBlueprintComponent::Accept(int32 Serial, const TArray<uint8>& Bytes)
             if (Records.Num() >= MaxSites) return Reject(EPlacement::Limit);
             Site.Id = FGuid::NewGuid();
         }
-        SaveSite(MoveTemp(Site));
+        TArray<uint8> SiteBytes;
+        if (!Blueprint::PrepareSite(Site,SiteBytes)) return Reject(EPlacement::Limit);
+        SaveSite(MoveTemp(Site), SiteBytes);
     }
+    bRecord = Record != 0;
     Current = MoveTemp(Design);
     Key = FGuid::NewGuid();
     ClientRegistered(Serial,uint8(EPlacement::Ready),Key);
 }
 
 EPlacement UGHBlueprintComponent::Preview(FVector Eye, FVector Aim, int32 Turns, bool bMirror, bool bFree, int32 Lift,
-    FGuid SiteId, FBlueprintPlan& Out, FGHBuildRequest& Request) const
+    FGuid SiteId, FConstructionPlan& Out, FGHBuildRequest& Request, FVector EndAim) const
 {
     Out = {};
     Request = {};
@@ -159,23 +188,88 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye, FVector Aim, int32 Turns,
     }
     else
     {
-        if (!Key.IsValid()) return EPlacement::Stale;
-        if (Records.Num() >= MaxSites) return EPlacement::Limit;
-        const auto Placement = Pawn->PreviewBuild(Eye, Aim, EPart::Foundation, Turns, Anchor, Request, bFree, Lift);
-        if (Placement != EPlacement::Ready) return Placement;
+        if (!Key.IsValid() || Current.Parts.IsEmpty()) return EPlacement::Stale;
+        if (bRecord && Records.Num() >= MaxSites) return EPlacement::Limit;
+        if (Current.Parts[0].Kind == EPart::Foundation)
+        {
+            const auto Placement = Pawn->PreviewBuild(Eye, Aim, EPart::Foundation, Turns, Anchor, Request, bFree, Lift);
+            if (Placement != EPlacement::Ready) return Placement;
+        }
+        else
+        {
+            if (Turns < 0 || Turns >= 24 || !Aim.IsNormalized()) return EPlacement::Invalid;
+            FHitResult Hit;
+            const auto Ray = PlacementFromTrace(Pawn->TraceSite(Eye,Aim,Hit));
+            if (Ray != EPlacement::Ready) return Ray;
+            const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
+            if (Hit.bStartPenetrating || !Box || !State->GetHomePieces().IsValidIndex(Box->PieceIndex))
+                return EPlacement::NeedSupport;
+            const FPiece& Host = State->GetHomePieces()[Box->PieceIndex];
+            if (!Host.Fixed() || !Host.Owns(Box)) return EPlacement::Stale;
+            Anchor = Host;
+            Request.Eye = Eye;
+            Request.Aim = Aim;
+            Request.TargetId = Host.Id;
+            Request.Hit = Hit.ImpactPoint;
+            Request.ExpectedFloor = Host.Floor.GetLocation();
+            Request.Turns = uint8(Turns % 4);
+            CapturePlacementVersions(Request,*State,*GetWorld());
+        }
         Request.Action = EGHBuildAction::Blueprint;
         Request.BlueprintId = Key;
         Request.bMirror = bMirror;
     }
     Request.InventoryRevision = Bag->GetSnapshot().Revision;
     const int32 Quarters = Request.TargetId ? Turns % 4 : 0;
-    const auto Result = PlanBlueprint(*GetWorld(), State->GetWallCatalog(), State->GetHomePieces(), Current, Anchor,
-        Quarters, Request.bMirror, Site, Out);
-    if (Result != EPlacement::Ready) return Result;
-    const auto Range = CheckReach(*Pawn, State->GetHomePieces(), Out.Built, Out.Added, Request.Eye, Site != nullptr);
-    if (Range != EPlacement::Ready) return Range;
+    // 起点、终点同视角复算，重复仅展开已登记的本地设计，不接受客户端传入成员或总价。
+    FBlueprintDesign Row;
+    const auto* Design = &Current;
+    if (!EndAim.IsZero())
+    {
+        if (Site || EndAim.ContainsNaN() || !EndAim.IsNormalized()) return EPlacement::Invalid;
+        const auto Repeat = Blueprint::RepeatAssembly(Current, Anchor, Quarters, bMirror, Eye, Aim,
+            EndAim, Request.EndOffset, Row);
+        if (Repeat != EPlacement::Ready) return Repeat;
+        Request.EndAim = EndAim;
+        Design = &Row;
+    }
+    const bool bPartition = (Site ? Site->Built.Num() : Design->Parts.Num()) > Construction::MaxPieces;
+    TFunction<bool(const FPiece&)> Accessible;
+    bool bBlocked = false;
+    if (bPartition)
+    {
+        const FVector From = Pawn->GetActorLocation() + Pawn->GetActorUpVector()*50.;
+        const double ReachSq = FMath::Square(GH::Debug::Read(GetWorld(), EGHParam::Reach));
+        // 已确认的分区在本次仍是遮挡，不得穿过另一间房的墙施工。
+        Accessible = [&,From,ReachSq](const FPiece& P)
+        {
+            const FTransform Pose = P.Pose();
+            if (FVector::DistSquared(Pawn->GetActorLocation(),Pose.GetLocation()) > ReachSq) return false;
+            FCollisionQueryParams Query(SCENE_QUERY_STAT(AssemblyPartition), true, Pawn);
+            const auto Visible = [&](FVector To)
+            {
+                return FVector::DistSquared(Pawn->GetActorLocation(),To) <= ReachSq &&
+                    !GetWorld()->LineTraceTestByChannel(From, To, ECC_Visibility, Query) &&
+                    (Site || !GetWorld()->LineTraceTestByChannel(Request.Eye, To, ECC_Visibility, Query));
+            };
+            if (IsRoot(P.Kind) && Visible(P.Floor.TransformPosition(FVector(0,0,8)))) return true;
+            for (const auto& Box : P.CollisionBoxes())
+                if (Visible(Pose.TransformPosition(Box.Center))) return true;
+            bBlocked = true;
+            return false;
+        };
+    }
+    const auto Result = PlanBlueprint(*GetWorld(), State->GetWallCatalog(), State->GetHomePieces(), *Design, Anchor,
+        Quarters, Request.bMirror, Site, Out, MoveTemp(Accessible));
+    if (Result != EPlacement::Ready) return bBlocked && Result == EPlacement::TooFar ? EPlacement::Blocked : Result;
+    if (bPartition) Request.PartitionDigest = Blueprint::PartitionDigest(Out);
+    else
+    {
+        const auto Range = CheckReach(*Pawn, State->GetHomePieces(), Out.Built, Out.Added, Request.Eye, Site != nullptr);
+        if (Range != EPlacement::Ready) return Range;
+    }
     Request.WallCatalogVersion = Out.Cost.Version;
-    if (Out.Cost.Version)
+    if (Out.Cost.HasCharge())
     {
         auto Snapshot = Bag->GetSnapshot();
         if (!Snapshot.PlanMaterials(Out.Cost.Changes)) return EPlacement::Shortage;
@@ -194,14 +288,14 @@ EPlacement UGHBlueprintComponent::Decide(const FGHBuildRequest& Request, int32& 
     if (bRebuild && !Records.ContainsByPredicate([&](const FBuildSite& S)
         { return S.Id == Request.BlueprintId && S.Revision == Request.SiteRevision; })) return EPlacement::Stale;
 
-    FBlueprintPlan Plan;
+    FConstructionPlan Plan;
     FGHBuildRequest Actual;
     const auto Decision = Preview(Request.Eye, Request.Aim, Request.Turns, Request.bMirror,
-        Request.bFreeGround, Request.LiftSteps, bRebuild ? Request.BlueprintId : FGuid(), Plan, Actual);
+        Request.bFreeGround, Request.LiftSteps, bRebuild ? Request.BlueprintId : FGuid(), Plan, Actual, Request.EndAim);
     if (Request.WallCatalogVersion != Actual.WallCatalogVersion &&
         (Decision == EPlacement::Ready || Decision == EPlacement::Shortage)) return EPlacement::Stale;
     if (Decision != EPlacement::Ready) return Decision;
-    if (!Actual.Hit.Equals(Request.Hit,1.) || !Actual.ExpectedFloor.Equals(Request.ExpectedFloor,1.))
+    if (Request.PartitionDigest != Actual.PartitionDigest || !Actual.Hit.Equals(Request.Hit,1.) || !Actual.ExpectedFloor.Equals(Request.ExpectedFloor,1.))
         return EPlacement::Stale;
     Actual.Hit = Request.Hit;
     Actual.ExpectedFloor = Request.ExpectedFloor;
@@ -209,20 +303,29 @@ EPlacement UGHBlueprintComponent::Decide(const FGHBuildRequest& Request, int32& 
 
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     CheckBlueprintLoad(*GetWorld(), State->GetHomePieces(), Plan.Added);
+    if (Plan.Built.IsEmpty()) return EPlacement::Invalid;
+    const int32 FirstAdded = Plan.Added[0].Id;
+    const bool bSave = bRebuild || bRecord;
     FBuildSite Site;
-    Site.Id = bRebuild ? Request.BlueprintId : FGuid::NewGuid();
-    Site.Revision = Actual.SiteRevision + 1;
+    TArray<uint8> SiteBytes;
     Site.Built = MoveTemp(Plan.Built);
+    if (bSave)
+    {
+        Site.Id = bRebuild ? Request.BlueprintId : FGuid::NewGuid();
+        Site.Revision = Actual.SiteRevision + 1;
+        if (!Blueprint::PrepareSite(Site,SiteBytes)) return EPlacement::Limit;
+    }
     const auto Charge = [&]()
     {
         FText Error;
-        return !Plan.Cost.Version || Bag->ApplyMaterials(Plan.Cost.Changes, Actual.InventoryRevision, Error);
+        return !Plan.Cost.HasCharge() || Bag->ApplyMaterials(Plan.Cost.Changes, Actual.InventoryRevision, Error);
     };
-    if (!State->GetHomeScene()->CommitBlueprint(Plan.Added, Charge)) return EPlacement::Stale;
-    PieceId = Site.Built[0].Id;
+    if (!State->GetHomeScene()->CommitConstruction(Plan.Added, Charge)) return EPlacement::Stale;
+    PieceId = Site.Built[0].Id > 0 ? Site.Built[0].Id : FirstAdded;
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven blueprint committed root=%d added=%d kept=%d stone=%d rev=%d inventory=%d siteRev=%d"),
-        PieceId, Plan.Added.Num(), Site.Built.Num()-Plan.Added.Num(), Plan.Cost.Required(GH::Inventory::Stone),
-        State->GetBuildRevision(), Bag->GetSnapshot().Revision, Site.Revision);
-    SaveSite(MoveTemp(Site));
+        PieceId, Plan.Added.Num(), Site.Built.Num()-Plan.Added.Num()-Plan.Deferred, Plan.Cost.Required(GH::Inventory::Stone),
+        State->GetBuildRevision(), Bag->GetSnapshot().Revision, bSave ? Site.Revision : 0);
+    if (bSave) SaveSite(MoveTemp(Site), SiteBytes);
+    else LastSite.Invalidate();
     return EPlacement::Ready;
 }

@@ -1,7 +1,9 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Building/GHBuildPreview.h"
+#include "Building/GHBuildGeometry.h"
 #include "Debug/GHDebug.h"
 #include "Building/GHBlockGrid.h"
+#include "Building/GHBlockGeometry.h"
 #include "Building/GHBlockGridInternal.h"
 #include "Building/GHBlockMaterial.h"
 #include "Building/GHBlockShellProbe.h"
@@ -20,12 +22,21 @@ namespace GH::Building
         TArray<Block::FChange> Changes;
         // 仅服务端在同一笔炮击的选格和分片间传递可修改的材料表。
         TArray<uint32> ShellMaterials;
+        Block::FSectionLayout Layout;
         int32 FloorId = 0;
         uint8 HitMaterial = 0;
     };
 
     namespace Block
     {
+        static bool ActiveLayout(const TArray<FPiece>& Parts, int32 FloorId, FSectionLayout& Layout)
+        {
+            for (const auto& P : Parts)
+                if (P.Fixed() && P.FloorId == FloorId && P.Kind == EPart::Block && !Layout.Include(P.Cells))
+                    return false;
+            return Layout.Prepare();
+        }
+
         // 复用发生重叠的旧片编号。删除后的编号留作历史记录，不交给后来的新片。
         template<typename T>
         static bool Partition(const TArray<FPiece>& Parts, const FPiece& Preview, FBlockPlan& Plan,
@@ -33,10 +44,12 @@ namespace GH::Building
         {
             auto& Edit = Plan.Edit;
             TArray<int32> Owner;
-            Owner.Init(INDEX_NONE,Count);
+            auto& Layout = Plan.Layout;
+            if (Materials.IsEmpty() && !ActiveLayout(Parts,Preview.FloorId,Layout)) return false;
+            Owner.Init(INDEX_NONE,Layout.Num());
             TArray<int32> Sources;
             const bool bSelected = !Materials.IsEmpty();
-            if (!bSelected) Materials.AddZeroed(Count);
+            if (!bSelected) Materials.AddZeroed(Layout.Num());
             for (int32 I = 0; I < Parts.Num(); ++I)
             {
                 const auto& P = Parts[I];
@@ -45,11 +58,11 @@ namespace GH::Building
                 Plan.LocalToWorld.Add(I);
                 if (P.Kind != EPart::Block) continue;
                 Sources.Add(Source);
-                if (P.Cells.Num() & 1) return false;
-                for (int32 J = 0; J < P.Cells.Num(); J += 2)
+                if (P.Cells.Num() % Stride) return false;
+                for (int32 J = 0; J < P.Cells.Num(); J += Stride)
                 {
-                    const int32 Key = KeyAt(P.Cells,J);
-                    if (Key >= Count || Owner[Key] != INDEX_NONE) return false;
+                    const int32 Key = Layout.Offset(KeyAt(P.Cells,J));
+                    if (!Owner.IsValidIndex(Key) || !IsSolidMaterial(MatAt(P.Cells,J)) || Owner[Key] != INDEX_NONE) return false;
                     Owner[Key] = Source;
                     if (!bSelected) Materials[Key] = MatAt(P.Cells,J);
                 }
@@ -72,9 +85,10 @@ namespace GH::Building
             {
                 int32 Best = INDEX_NONE, Most = 0;
                 TMap<int32,int32,TInlineSetAllocator<4>> Overlaps;
-                for (int32 J = 0; J < Cells.Num(); J += 2)
+                for (int32 J = 0; J < Cells.Num(); J += Stride)
                 {
-                    const int32 S = Owner[KeyAt(Cells,J)];
+                    const int32 Key = Layout.Offset(KeyAt(Cells,J));
+                    const int32 S = Owner.IsValidIndex(Key) ? Owner[Key] : INDEX_NONE;
                     if (S == INDEX_NONE || Reused[S]) continue;
                     const int32 N = ++Overlaps.FindOrAdd(S);
                     if (N > Most || (N == Most && S < Best)) { Most = N; Best = S; }
@@ -115,8 +129,8 @@ namespace GH::Building
             return Partition(Parts,Preview,Plan,Materials,[&](TArray<TArray<uint8>>& Components)
             {
                 TArray<uint8> Before;
-                for (int32 I = 0; I < Count; ++I)
-                    if (Materials[I]) Append(Before,I,Materials[I]);
+                for (int32 I = 0; I < Materials.Num(); ++I)
+                    if (Materials[I]) Append(Before,Plan.Layout.KeyAtOffset(I),Materials[I]);
 #if WITH_DEV_AUTOMATION_TESTS
                 if (ShellTest::Capture) ShellTest::Capture->Sparse = Before.GetAllocatedSize();
 #endif
@@ -127,27 +141,31 @@ namespace GH::Building
         // 预览和服务端从命中格出发复算范围。只查看同一地基的静态积木，客户端不持有伤痕。
         template<typename T>
         static bool SelectShell(const TArray<FPiece>& Parts, FPiece& Preview, FIntVector Origin, double Radius,
-            TArray<T>& Materials)
+            FSectionLayout& Layout, TArray<T>& Materials)
         {
-            TArray<int32> Area;
+            TArray<int64> Area;
             if (!ShellArea(Origin,Radius,Area)) return false;
-            Materials.AddZeroed(Count);
+            if (!ActiveLayout(Parts,Preview.FloorId,Layout)) return false;
+            Materials.AddZeroed(Layout.Num());
             for (const auto& Part : Parts)
             {
                 if (!Part.Fixed() || Part.FloorId != Preview.FloorId || Part.Kind != EPart::Block) continue;
-                if (Part.Cells.Num() & 1) return false;
+                if (Part.Cells.Num() % Stride) return false;
                 // 先验证完整地基。命中区外的重复格也会影响伤痕和后续分片。
                 int32 Last = INDEX_NONE;
-                for (int32 J = 0; J < Part.Cells.Num(); J += 2)
+                for (int32 J = 0; J < Part.Cells.Num(); J += Stride)
                 {
-                    const int32 Key = KeyAt(Part.Cells,J);
-                    if (Key <= Last || Key >= Count || Materials[Key]) return false;
+                    const int32 Key = Layout.Offset(KeyAt(Part.Cells,J));
+                    if (Key <= Last || Key >= Materials.Num() || !IsSolidMaterial(MatAt(Part.Cells,J)) || Materials[Key]) return false;
                     Materials[Key] = MatAt(Part.Cells,J);
                     Last = Key;
                 }
             }
-            for (const int32 I : Area)
-                if (Materials[I]) Append(Preview.Cells,I,uint8(Materials[I]));
+            for (const int64 I : Area)
+            {
+                const int32 Slot = Layout.Offset(I);
+                if (Slot != INDEX_NONE && Materials[Slot]) Append(Preview.Cells,I,uint8(Materials[Slot]));
+            }
 #if WITH_DEV_AUTOMATION_TESTS
             if (ShellTest::Capture) ShellTest::Capture->Selection = Materials.GetAllocatedSize();
 #endif
@@ -155,20 +173,20 @@ namespace GH::Building
         }
 
         static bool PartitionDamage(const TArray<FPiece>& Parts, const FPiece& Preview, FBlockPlan& Plan,
-            int32 Power, TMap<int32,int32>& Scars, const UWorld* World)
+            int32 Power, TMap<int64,int32>& Scars, const UWorld* World)
         {
             // 炮击已选格，钻机则由 Partition 在建立归属表时一并填充材料。
             auto Materials = MoveTemp(Plan.ShellMaterials);
             return Partition(Parts,Preview,Plan,Materials,[&](TArray<TArray<uint8>>& Components)
             {
-                return PlanDenseShell({Materials.GetData(),size_t(Materials.Num())},Preview.Cells,
+                return PlanSectionShell(Plan.Layout,{Materials.GetData(),size_t(Materials.Num())},Preview.Cells,
                     Power,Scars,Plan.Changes,Components,World);
             });
         }
 
 #if WITH_DEV_AUTOMATION_TESTS
         bool ShellTest::PlanShot(const TArray<FPiece>& Parts, FIntVector Origin, double Radius, int32 Power,
-            const TMap<int32,int32>& Previous, FResult& Out)
+            const TMap<int64,int32>& Previous, FResult& Out)
         {
             FPiece Preview;
             Preview.Kind = EPart::Block;
@@ -176,7 +194,7 @@ namespace GH::Building
             Preview.Floor = Parts[0].Floor;
             FBlockPlan Plan;
             Plan.FloorId = Preview.FloorId;
-            if (!SelectShell(Parts,Preview,Origin,Radius,Plan.ShellMaterials)) return false;
+            if (!SelectShell(Parts,Preview,Origin,Radius,Plan.Layout,Plan.ShellMaterials)) return false;
             auto Scars = Previous;
             if (!PartitionDamage(Parts,Preview,Plan,Power,Scars,nullptr)) return false;
             Out = {MoveTemp(Preview.Cells), MoveTemp(Scars), MoveTemp(Plan.Changes),
@@ -238,7 +256,7 @@ void AGHPlanetCharacter::ServerInspectBlock_Implementation(uint32 Serial, FVecto
 }
 
 void AGHPlanetCharacter::ClientBlockHealth_Implementation(uint32 Serial, int32 Revision, int32 Target,
-    int32 Cell, int32 HP, int32 Maximum)
+    int64 Cell, int32 HP, int32 Maximum)
 {
     auto& Seen = Inspection;
     if (Serial <= Seen.Accepted || Seen.Revision != Revision || Seen.Target != Target || Seen.Cell != Cell) return;
@@ -281,8 +299,12 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
         if (!P.Fixed() || !P.Owns(Box) || (!bFirst && P.FloorId != Out.FloorId)) return EPlacement::Stale;
         const FVector Point = P.Floor.InverseTransformPosition(Hit.ImpactPoint);
         const FVector Normal = P.Floor.InverseTransformVectorNoScale(Hit.ImpactNormal);
-        if (P.Kind == EPart::Foundation && bAdd && Normal.Z > .99)
-            Cell = FIntVector(FMath::FloorToInt(Point.Y / Size),0,FMath::FloorToInt(-Point.X / Size));
+        if ((P.Kind == EPart::Foundation || IsDeck(P.Kind)) && bAdd && Normal.Z > .99)
+        {
+            const int32 Y = IsDeck(P.Kind) ? (P.Level + 1) * Side : 0;
+            Cell = FIntVector(FMath::FloorToInt(Point.Y / Size),Y,FMath::FloorToInt(-Point.X / Size));
+            if (FMath::Abs(Point.Z - Y*Size) > .1 || !TouchBase(P,Cell)) return EPlacement::NeedFloor;
+        }
         else if (P.Kind == EPart::Block)
         {
             if (!PickCell(P.Cells, Point, Normal, P.Floor.InverseTransformPosition(Box->GetComponentLocation()),
@@ -334,8 +356,8 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
         const double Radius = GH::Debug::Read(GetWorld(),EGHParam::ShellRadiusCm);
         TArray<uint8> PreviewMaterials;
         const bool bSelected = HasAuthority() ?
-            SelectShell(State->HomePieces,Preview,Stroke.From,Radius,Out.ShellMaterials) :
-            SelectShell(State->HomePieces,Preview,Stroke.From,Radius,PreviewMaterials);
+            SelectShell(State->HomePieces,Preview,Stroke.From,Radius,Out.Layout,Out.ShellMaterials) :
+            SelectShell(State->HomePieces,Preview,Stroke.From,Radius,Out.Layout,PreviewMaterials);
         return bSelected ? EPlacement::Ready : EPlacement::Invalid;
     }
     const auto* Bag = Tool == ETool::Shoot || Tool == ETool::Erase ? nullptr :
@@ -361,6 +383,9 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
         FCollisionQueryParams Sight(SCENE_QUERY_STAT(BlockEdit), true, this);
         for (const auto& Change : Out.Changes)
             Append(Preview.Cells,Change.Index,Change.After ? Change.After : Change.Before);
+        if (bAdd)
+            for (const auto& Part : Out.Edit.Pending)
+                if (Part.Fixed() && !Geometry::StairClearance(Preview,Part)) return EPlacement::Clearance;
         for (const auto& Change : Out.Changes)
         {
             const FVector Point = Preview.Floor.TransformPosition(Center(Coord(Change.Index)));
@@ -400,9 +425,9 @@ bool AGHPlanetCharacter::DrillBlocks(const GH::Building::FPiece& Piece, FVector 
     FPiece Preview;
     Preview.Floor = Piece.Floor;
     Preview.FloorId = Piece.FloorId;
-    for (int32 I = 0; I < Piece.Cells.Num(); I += 2)
+    for (int32 I = 0; I < Piece.Cells.Num(); I += Stride)
     {
-        const int32 Key = KeyAt(Piece.Cells,I);
+        const int64 Key = KeyAt(Piece.Cells,I);
         const FBox Cell = FBox::BuildAABB(Center(Coord(Key)),FVector(Size * .5));
         if (Cell.ComputeSquaredDistanceToPoint(Local) <= Radius * Radius)
             Append(Preview.Cells,Key,MatAt(Piece.Cells,I));
@@ -419,7 +444,7 @@ GH::Building::EPlacement AGHPlanetCharacter::DamageBlocks(const GH::Building::FP
     using namespace GH::Building::Block;
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     const int32 FloorId = Plan.FloorId;
-    TMap<int32,int32> Scars;
+    TMap<int64,int32> Scars;
     if (const auto* Old = State->BlockDamage.Find(FloorId)) Scars = *Old;
     if (!PartitionDamage(State->HomePieces,Preview,Plan,Power,Scars,GetWorld())) return EPlacement::Invalid;
 
@@ -457,7 +482,7 @@ GH::Building::EPlacement AGHPlanetCharacter::DecideBlock(const FGHBuildRequest& 
         Actual.StartCell != Request.StartCell || Actual.EndCell != Request.EndCell ||
         Actual.InventoryRevision != Request.InventoryRevision) return EPlacement::Stale;
 
-    const int32 Cell = Actual.StartCell;
+    const int64 Cell = Actual.StartCell;
     const int32 FloorId = Plan.FloorId;
     if (Tool == ETool::Shell)
     {
@@ -468,8 +493,8 @@ GH::Building::EPlacement AGHPlanetCharacter::DecideBlock(const FGHBuildRequest& 
         NextBlockShot = Now + GH::Debug::Read(GetWorld(),EGHParam::ShellInterval);
         PieceId = Actual.TargetId;
         const auto* Remaining = State->BlockDamage.Find(FloorId);
-        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven shell floor=%d cell=%d radius=%.2f damage=%d hits=%d removed=%d scars=%d rev=%d"),
-            FloorId,Cell,GH::Debug::Read(GetWorld(),EGHParam::ShellRadiusCm),Power,Preview.Cells.Num()/2,
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven shell floor=%d cell=%lld radius=%.2f damage=%d hits=%d removed=%d scars=%d rev=%d"),
+            FloorId,Cell,GH::Debug::Read(GetWorld(),EGHParam::ShellRadiusCm),Power,Preview.Cells.Num()/Stride,
             Plan.Changes.Num(),Remaining ? Remaining->Num() : 0,State->GetBuildRevision());
         return EPlacement::Ready;
     }

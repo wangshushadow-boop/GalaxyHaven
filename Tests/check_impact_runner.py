@@ -16,9 +16,9 @@ def logs(case="WeakHit"):
     revision = 6 if strong else 5
     states = "".join(f"LogTemp: Display: GalaxyHaven building state rev={r} parts={min(r, 3)} crc={r:08x}\n"
                      for r in range(1, revision + 1))
-    peak = "impulse=159433.7 threshold=" + ("18244.3 queued=1" if strong else "2027149.3 queued=0")
+    peak = "impulse=159433.7 threshold=" + ("15507.7 queued=1" if strong else "1723076.9 queued=0")
     if miss:
-        server = states + "LogTemp: Display: GalaxyHaven release group=3 impulse=1805430.0 applied=1805430.0 limit=1805430.0\n"
+        server = states + "LogTemp: Display: GalaxyHaven release group=3 impulse=1534615.4 applied=1534615.4 limit=1534615.4\n"
     else:
         server = states + f"LogTemp: Display: GalaxyHaven impact source=3 target=2 {peak} rev=5\n"
         if strong:
@@ -45,23 +45,29 @@ class ImpactRunnerTest(unittest.TestCase):
             with self.subTest(case=case):
                 runner.check_logs(case, *logs(case))
 
+    def test_reject_wrong_mass_even_when_clients_agree(self):
+        for case, threshold in (("Impact", "15507.7"), ("WeakHit", "1723076.9"), ("MissHit", "1534615.4")):
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                bad = (text.replace(threshold, str(float(threshold) + 10)) for text in logs(case))
+                runner.check_logs(case, *bad)
+
     def test_count_and_peak_are_per_target(self):
         server, a, b = logs()
-        server += "LogTemp: Display: GalaxyHaven impact source=3 target=2 impulse=1001.0 threshold=2027149.3 queued=0 rev=5\n"
+        server += "LogTemp: Display: GalaxyHaven impact source=3 target=2 impulse=1001.0 threshold=1723076.9 queued=0 rev=5\n"
         server += "LogTemp: Display: GalaxyHaven impact source=3 target=1 impulse=300000.0 threshold=1956831.6 queued=0 rev=5\n"
         self.assertIn("接触 2 次", runner.check_logs("WeakHit", server, a, b))
 
     def test_weak_requires_actual_eligible_hit(self):
         server, a, b = logs()
         for old, new in (("source=3", "source=9"), ("target=2", "target=1"), ("159433.7", "1000.0"),
-                         ("159433.7", "2027149.3"), ("2027149.3", "3000000.0"), ("queued=0", "queued=1"),
+                         ("159433.7", "1723076.9"), ("1723076.9", "3000000.0"), ("queued=0", "queued=1"),
                          ("queued=0 rev=5", "queued=0 rev=4"), ("queued=0 rev=5", "queued=0")):
             with self.subTest(old=old, new=new), self.assertRaises(ValueError):
                 runner.check_logs("WeakHit", server.replace(old, new), a, b)
 
     def test_strong_requires_queued_hit_and_fracture(self):
         server, a, b = logs("Impact")
-        for old, new in (("queued=1", "queued=0"), ("159433.7", "18244.2"), ("impact step", "no step")):
+        for old, new in (("queued=1", "queued=0"), ("159433.7", "15507.6"), ("impact step", "no step")):
             with self.subTest(old=old), self.assertRaises(ValueError):
                 runner.check_logs("Impact", server.replace(old, new), a, b)
 
@@ -84,7 +90,7 @@ class ImpactRunnerTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             runner.check_logs("WeakHit", server, false_a, false_b)
         with self.assertRaises(ValueError):
-            runner.check_logs("MissHit", server.replace("1805430.0", "9629.0"), a, b)
+            runner.check_logs("MissHit", server.replace("1534615.4", "9629.0"), a, b)
         with self.assertRaises(ValueError):
             runner.check_logs("MissHit", server + logs()[0].splitlines()[-1], a, b)
 
@@ -113,6 +119,10 @@ class ImpactRunnerTest(unittest.TestCase):
             runner.run_case("Editor", "MissHit", 9000)
         command = launch.call_args_list[0].args[0]
         self.assertIn("-port=9000", command)
+        self.assertIn("-MULTIHOME=127.0.0.1", command)
+        for call in launch.call_args_list:
+            self.assertIn("-Multiprocess", call.args[0])
+            self.assertEqual(call.kwargs["creationflags"], getattr(runner.subprocess, "CREATE_NO_WINDOW", 0))
         config = next(arg for arg in command if str(arg).startswith("-ini:Game:"))
         self.assertIn("ImpactSpeed=100000", config)
         self.assertIn("BlastSpeed=7500", config)

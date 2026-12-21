@@ -1,5 +1,8 @@
 #include "Planet/SGHPlanetView.h"
+#include "Building/GHBuildText.h"
 #include "Building/GHWinch.h"
+#include "Building/GHPartShape.h"
+#include "GameFramework/PlayerController.h"
 #include "Camera/CameraActor.h"
 #include "Debug/GHDebug.h"
 #include "Debug/Inspect/GHDebugPlacement.h"
@@ -14,6 +17,7 @@
 void SGHPlanetView::ClearBuildPreview()
 {
     BuildPreview.Reset();
+    Construction.Outlines.Clear();
     Buildings.HidePreview();
 }
 
@@ -25,6 +29,7 @@ void SGHPlanetView::AimBuilding(FVector Eye, FVector Aim, FVector2D Position)
     {
     case EGHBuildAction::Winch: AimWinch(Eye, Aim); break;
     case EGHBuildAction::StrikeJoint: AimJoint(Eye, Aim); break;
+    case EGHBuildAction::MaterialSwap: AimMaterialSwap(Eye, Aim); break;
     case EGHBuildAction::Reinforce:
     case EGHBuildAction::DoorFrame: AimReplacement(Eye, Aim); break;
     case EGHBuildAction::Blast: AimBlast(Eye, Aim); break;
@@ -71,19 +76,51 @@ void SGHPlanetView::AimJoint(FVector Eye, FVector Aim)
     using namespace GH::Building;
     FPiece Plan;
     FGHBuildRequest Request;
-    const auto Result = Walker->PreviewJoint(Eye, Aim, JointIndex, Plan, Request);
+    FVector Marker = FVector::ZeroVector;
+    const auto Result = Walker->PreviewJoint(Eye, Aim, JointIndex, Plan, Request, &Marker);
     if (Result != EPlacement::Ready && Result != EPlacement::BrokenJoint)
     {
-        BrushHint = Result == EPlacement::Miss ? LOCTEXT("AimPost","瞄准立柱，查看柱脚接头") : PlacementMessage(Result);
+        BrushHint = Result == EPlacement::Miss ? LOCTEXT("AimPost","瞄准立柱、跨缝板或拼装件，查看接头") : PlacementMessage(Result);
         return Buildings.HidePreview();
     }
     const bool bReady = Result == EPlacement::Ready;
     // 已断接头仍可查看，切换前不能再次提交。
     if (bReady) BuildPreview = Request;
+    if (Plan.Kind != EPart::Post)
+    {
+        BrushHint = FText::Format(LOCTEXT("SupportJoint","接头 {0}  ·  支撑件 #{1}  ·  {2}"),
+            Request.JointIndex ? INVTEXT("B") : INVTEXT("A"), Request.LowerId,
+            bReady ? LOCTEXT("SeverSupport","左键断开连接") : PlacementMessage(Result));
+        Buildings.ShowConnection(*Camera.Get(), TerrainMaterial.Get(), Marker, bReady);
+        return;
+    }
     BrushHint = FText::Format(LOCTEXT("JointStatus","接头 {0}  ·  耐久 {1}/{2}  ·  {3}"),
         JointIndex ? INVTEXT("B") : INVTEXT("A"), JointHealth - Plan.JointDamage(JointIndex), int32(JointHealth),
         bReady ? LOCTEXT("StrikeJoint","左键敲击") : PlacementMessage(Result));
     Buildings.ShowJoint(*Camera.Get(), TerrainMaterial.Get(), Plan, JointIndex);
+}
+
+void SGHPlanetView::AimMaterialSwap(FVector Eye, FVector Aim)
+{
+    using namespace GH::Building;
+    FPiece Plan;
+    FGHBuildRequest Request;
+    const auto Result = Walker->PreviewMaterialSwap(Eye,Aim,PartSpec.Material,Plan,Request);
+    if (Result != EPlacement::Ready && Result != EPlacement::Shortage)
+    {
+        if (Result == EPlacement::NoChange)
+            BrushHint = BuildText::Label(TEXT("已是这种材料，请选择其他材料"),TEXT("Same material. Choose a different one"));
+        else BrushHint = Result == EPlacement::Invalid || Result == EPlacement::Miss ?
+            BuildText::Label(TEXT("瞄准要换料的组合零件"),TEXT("Aim at a piece to change its material")) : BuildText::Reason(Result);
+        return Buildings.HidePreview();
+    }
+    const auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>();
+    BrushHint = FText::Format(GH::Building::BuildText::Label(TEXT("保留外形与切口  ·  换成 {0}  ·  {1}"),TEXT("Keep shape and cuts  ·  Use {0}  ·  {1}")),
+        BuildText::Material(PartSpec.Material), GH::Pack::ModulePrice(Plan.Spec,1,
+            Bag ? &Bag->GetSnapshot().Layout : nullptr));
+    if (Result == EPlacement::Ready) BuildPreview = Request;
+    Buildings.ShowPreview(*Camera.Get(), TerrainMaterial.Get(), Plan,
+        BuildPreview ? EOutline::Ready : EOutline::Blocked);
 }
 
 void SGHPlanetView::AimReplacement(FVector Eye, FVector Aim)
@@ -156,14 +193,15 @@ void SGHPlanetView::AimBlast(FVector Eye, FVector Aim)
 
 bool SGHPlanetView::FPlacementInput::ChangedAnchor(const GH::Building::FPiece& Plan) const
 {
-    return PreferredSlot != INDEX_NONE && (FloorId != Plan.FloorId || HostId != Plan.HostId || Level != Plan.Level);
+    // 从接点按钮预选时尚无宿主，首次命中后才开始约束基面。
+    return PreferredSlot != INDEX_NONE && FloorId && (FloorId != Plan.FloorId || HostId != Plan.HostId || Level != Plan.Level);
 }
 
 bool SGHPlanetView::FPlacementInput::Track(const GH::Building::FPiece& Plan, const FGHBuildRequest& Request, bool bFree)
 {
     if (Plan.Floor.Equals(FTransform::Identity))
     {
-        ReleaseSnap();
+        if (FloorId || PreferredSlot == INDEX_NONE) ReleaseSnap();
         return false;
     }
     TargetId = Request.TargetId;
@@ -188,7 +226,8 @@ void SGHPlanetView::AimPart(FVector Eye, FVector Aim)
     const auto Preview = [&]
     {
         return Walker->PreviewBuild(Eye, Aim, Part, Input.Turns, Plan, Request, bFree, Input.LiftSteps,
-            Input.Rotation, Input.PreferredSlot, Input.GuideId, &Detail);
+            Input.Rotation, Input.PreferredSlot, Input.GuideId, &Detail,
+            AutoLevel, Part == EPart::Module ? PartSpec : FGHPartSpec{});
     };
     auto Result = Preview();
     // 离开手选目标后回到自动选点。相同目标上的占位冲突仍保留红框，不能换到另一边。
@@ -198,58 +237,120 @@ void SGHPlanetView::AimPart(FVector Eye, FVector Aim)
         Result = Preview();
     }
     const bool bHasPose = Input.Track(Plan, Request, bFree);
+    if (!bPulling)
+    {
+        Construction.FocusId = bHasPose ? Plan.FloorId : 0;
+        Construction.FocusLevel = Plan.Level;
+    }
     if (bHasPose && GH::Debug::Enabled())
         GH::Debug::ObservePlacement(*Walker->GetWorld(), Input.GuideId, Plan.Pose().GetLocation());
 
     if (Result == EPlacement::Ready)
     {
         BuildPreview = Request;
-        if (Part == EPart::Foundation)
+        if (Part == EPart::Module)
         {
-            BrushHint = !Detail.IsEmpty() ? Detail : Request.TargetId ?
-                LOCTEXT("SnapHint","已对齐地基  ·  松开 Alt 自由放置  ·  Ctrl + 滚轮缩放") :
-                FText::Format(LOCTEXT("FloorHint","{0}°  ·  按住 Alt 吸附或原址补建  ·  Shift + 滚轮调高 +{1} 厘米  ·  Ctrl + 滚轮缩放"),
-                    Input.Turns * 15, Input.LiftSteps * Tuning(*Walker->GetWorld()).LiftStepCm);
+            const auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>();
+            const auto* Definition = Module::Find(PartSpec.Shape);
+            BrushHint = FText::Format(INVTEXT("{0} · {1}  ·  {2}°  ·  {3}"),
+                BuildText::Material(PartSpec.Material),Definition ? BuildText::Shape(*Definition) : FText::GetEmpty(),
+                Plan.Rotation * 15, GH::Pack::ModulePrice(PartSpec,1,Bag ? &Bag->GetSnapshot().Layout : nullptr));
+        }
+        else if (Part == EPart::Foundation)
+        {
+            if (!Detail.IsEmpty() && !BuildText::English()) BrushHint = Detail;
+            else if (Request.TargetId)
+                BrushHint = FText::Format(BuildText::Label(TEXT("已对齐地基  ·  {0}"),TEXT("Aligned  ·  {0}")),
+                    BuildText::Snap(*Preferences));
+            else
+                BrushHint = FText::Format(BuildText::Label(TEXT("{0}°  ·  {1}  ·  {2} + 滚轮调高 +{3} 厘米"),
+                    TEXT("{0}°  ·  {1}  ·  {2} + wheel to lift +{3} cm")),
+                    Input.Turns * 15, BuildText::Snap(*Preferences), Preferences->Label(EKeys::LeftShift),
+                    Input.LiftSteps * Tuning(*Walker->GetWorld()).LiftStepCm);
         }
         else if (Part == EPart::Wall)
-            BrushHint = FText::Format(LOCTEXT("WallEdge","第 {0} 层  ·  边 {1}/4  ·  相对朝向 {2}°  ·  R / 滚轮转 {3}°  ·  Alt 边缘吸附"),
-                int32(Plan.Level) + 1, Plan.Slot + 1, Plan.Slot * 90, TurnStep(Part));
+            BrushHint = FText::Format(BuildText::Label(TEXT("第 {0} 层  ·  边 {1}/4  ·  {2}°  ·  滚轮转 {3}°  ·  {4}"),
+                TEXT("Level {0}  ·  Edge {1}/4  ·  {2}°  ·  Wheel to rotate {3}°  ·  {4}")),
+                Plan.Level + 1, Plan.Slot + 1, Plan.Slot * 90, TurnStep(Part), BuildText::Snap(*Preferences));
         else if (const int32 Count = SlotCount(Part))
-            BrushHint = FText::Format(LOCTEXT("SnapSlot","第 {0} 层  ·  {1} {2}/{3}  ·  Shift + 滚轮原地转向 {4}°"),
-                int32(Plan.Level) + 1, Part == EPart::Post ? (Plan.Slot < 4 ? INVTEXT("角柱") : INVTEXT("边中柱")) :
-                    INVTEXT("接点"), Plan.Slot % Count + 1, Count, Input.Rotation * 15);
+        {
+            const auto Anchor = Part != EPart::Post ? BuildText::Label(TEXT("接点"),TEXT("Joint")) :
+                Plan.Slot < 4 ? BuildText::Label(TEXT("角柱"),TEXT("Corner")) : BuildText::Label(TEXT("边中柱"),TEXT("Midpoint"));
+            BrushHint = FText::Format(BuildText::Label(TEXT("第 {0} 层  ·  {1} {2}/{3}  ·  {4} + 滚轮原地转向 {5}°"),
+                TEXT("Level {0}  ·  {1} {2}/{3}  ·  {4} + wheel to rotate {5}°")),
+                Plan.Level + 1, Anchor, Plan.Slot % Count + 1, Count, Preferences->Label(EKeys::LeftShift), Input.Rotation * 15);
+        }
         else if (Part == EPart::Stairs)
-            BrushHint = LOCTEXT("StairsHint","已对齐楼梯口  ·  方向由开口固定");
-        else if (Part == EPart::Fence)
-            BrushHint = FText::Format(LOCTEXT("FenceHint","{0}  ·  滚轮转向 {1}°  ·  按住 Alt 吸附"),
-                Request.TargetId ? INVTEXT("已接到墙端") : INVTEXT("自由放置"), Input.Turns * 15);
-        else if (Part == EPart::Decor)
-            BrushHint = FText::Format(LOCTEXT("DecorHint","第 {0} 层  ·  {1}  ·  {2}°  ·  按住 Alt 对齐"),
-                int32(Plan.Level) + 1, Plan.GuideId ? INVTEXT("轴线对齐") : INVTEXT("自由放置"), Input.Turns * 15);
+            BrushHint = FText::Format(BuildText::Label(TEXT("{0}起步  ·  {1} 换边  ·  白色入口，金色出口"),
+                TEXT("{0} entry  ·  {1} to flip  ·  White entrance, gold exit")),
+                Plan.bLeftStairs ? BuildText::Label(TEXT("左侧"),TEXT("Left")) : BuildText::Label(TEXT("右侧"),TEXT("Right")),
+                Preferences->Label(EKeys::R));
+        else if (Part == EPart::Fence || Part == EPart::Decor)
+            BrushHint = FText::Format(INVTEXT("{0}  ·  {1}°  ·  {2}"),
+                Request.TargetId || Plan.GuideId ? BuildText::Label(TEXT("已对齐"),TEXT("Aligned")) :
+                    BuildText::Label(TEXT("自由放置"),TEXT("Free placement")), Input.Turns * 15, BuildText::Snap(*Preferences));
         else
-            BrushHint = FText::Format(LOCTEXT("CoverHint","第 {0} 层顶面  ·  滚轮转向 {1}°  ·  {2}"),
-                int32(Plan.Level) + 1, Input.Rotation * 15, Part == EPart::StairDeck ?
-                    INVTEXT("按箭头选择上楼方向") : INVTEXT("覆盖整块地基"));
+            BrushHint = FText::Format(BuildText::Label(TEXT("第 {0} 层顶面  ·  {1}°  ·  {2}"),
+                TEXT("Above level {0}  ·  {1}°  ·  {2}")),Plan.Level + 1, Input.Rotation * 15,
+                Part == EPart::StairDeck ? BuildText::Label(TEXT("按箭头选择上楼方向"),TEXT("Arrow points upstairs")) :
+                    BuildText::Label(TEXT("覆盖整块地基"),TEXT("Full tile")));
     }
     else
     {
-        if (!Detail.IsEmpty()) BrushHint = Detail;
+        if (Part == EPart::Module && Result == EPlacement::Shortage)
+        {
+            const auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>();
+            BrushHint = GH::Pack::ModulePrice(PartSpec,1,Bag ? &Bag->GetSnapshot().Layout : nullptr);
+        }
+        else if (Part == EPart::Module && Result == EPlacement::NeedFloor)
+            BrushHint = BuildText::Label(TEXT("从背包拖出地基，铺好后再接上这件"),
+                TEXT("Drag a foundation from the backpack, then attach this piece"));
+        else if (BuildText::English()) BrushHint = BuildText::Reason(Result);
+        else if (!Detail.IsEmpty()) BrushHint = Detail;
         else if (Result == EPlacement::Uneven && Part == EPart::Foundation && Request.TargetId)
-            BrushHint = LOCTEXT("UnevenSnap","相邻地面高差过大  ·  换一侧拼接，或用 Shift + 滚轮调高首块地基");
+            BrushHint = FText::Format(INVTEXT("相邻地面高差过大  ·  换一侧，或用 {0} + 滚轮调高首块地基"),Preferences->Label(EKeys::LeftShift));
         else if (bFree && ((Part == EPart::Foundation && (Result == EPlacement::Occupied || Result == EPlacement::Blocked)) ||
             (Part == EPart::Wall && Result == EPlacement::NeedFloor) || (Part == EPart::Fence && Result == EPlacement::Blocked)))
-            BrushHint = INVTEXT("请按住 Alt 对齐相邻构件或已拆地基原址");
+            BrushHint = FText::Format(INVTEXT("需要对齐相邻构件或原址  ·  {0}"), BuildText::Snap(*Preferences));
         else if (Part == EPart::Stairs && (Result == EPlacement::NeedFloor || Result == EPlacement::NeedSupport))
             BrushHint = LOCTEXT("NeedStairDeck","请先建造楼梯口板，再瞄准开口边缘");
         else if (bHasPose && SlotCount(Part))
-            BrushHint = FText::Format(LOCTEXT("BlockedSlot","接点 {0}/{1}  ·  {2}  ·  R 换位"),
-                Plan.Slot % SlotCount(Part) + 1, SlotCount(Part), PlacementMessage(Result));
+            BrushHint = FText::Format(INVTEXT("接点 {0}/{1}  ·  {2}  ·  {3} 换位"),
+                Plan.Slot % SlotCount(Part) + 1, SlotCount(Part), PlacementMessage(Result),Preferences->Label(EKeys::R));
         else BrushHint = PlacementMessage(Result);
     }
 
-    if (!bHasPose) return Buildings.HidePreview();
-    Buildings.ShowPreview(*Camera.Get(), TerrainMaterial.Get(), Plan,
-        Result == EPlacement::Ready ? EOutline::Ready : EOutline::Blocked);
+    if (!bHasPose)
+    {
+        Construction.Outlines.Clear();
+        return Buildings.HidePreview();
+    }
+    const bool bReady = Result == EPlacement::Ready;
+    const bool bNearLimit = Plan.LoadRatio >= .85;
+    const bool bCanBrace = Plan.SuggestedSlot != INDEX_NONE;
+    const EOutline Style = !bReady ? EOutline::Blocked : Part == EPart::Foundation ? EOutline::Base :
+        bNearLimit ? EOutline::NearLoad : EOutline::Ready;
+    Buildings.ShowPreview(*Camera.Get(), TerrainMaterial.Get(), Plan, Style);
+    if (bReady && Plan.LoadRatio >= 0.)
+    {
+        FString Label = BrushHint.ToString();
+        Label.Appendf(TEXT("  ·  %s %d%%"), bNearLimit ? TEXT("接近承载上限") : TEXT("最大负载"),
+            int32(FMath::RoundToInt(Plan.LoadRatio*100.)));
+        BrushHint = FText::FromString(Label);
+    }
+    if (bCanBrace)
+    {
+        FPiece Post;
+        Post.Kind = EPart::Post;
+        Post.Floor = Plan.Floor;
+        Post.Level = Plan.SuggestedLevel;
+        Post.Slot = Plan.SuggestedSlot;
+        Construction.Outlines.Add(Post, FLinearColor(1.f,.36f,.03f));
+        BrushHint = FText::Format(BuildText::Label(TEXT("{0}  ·  可在 {1}F 橙框处补柱"),
+            TEXT("{0}  ·  Add a post at the orange outline on level {1}")), BrushHint, Post.Level+1);
+    }
+    if (Part == EPart::Stairs) Construction.Outlines.MarkStairs(Plan);
+    Construction.Outlines.Show(*Camera.Get());
     if (Preferences->On(GH::Options::EId::Guides) && Plan.GuideId && !bFree)
     {
         const auto* State = Walker->GetWorld()->GetGameState<AGHGalaxyGameState>();
@@ -272,6 +373,7 @@ void SGHPlanetView::AimWall(FVector Eye, FVector Aim, FGHBuildRequest* Start)
     BuildPreview.Reset();
     // 从空闲地基起墙时，同一个地基 ID 下还要锁住按下时的那条边。
     if (StrokeStart && Request.TargetId && (StrokeStart->TargetId != Request.TargetId || StrokeStart->Slot != Request.Slot ||
+        StrokeStart->HostId != Request.HostId || StrokeStart->Level != Request.Level ||
         StrokeStart->PlacementRevision != Request.PlacementRevision ||
         StrokeStart->Revision != Request.Revision || StrokeStart->TerrainRevision != Request.TerrainRevision))
     {

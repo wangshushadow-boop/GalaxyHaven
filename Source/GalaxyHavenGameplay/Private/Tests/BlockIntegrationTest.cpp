@@ -66,7 +66,7 @@ bool FGHBlockIntegrationTest::RunTest(const FString&)
     if (!TestTrue(TEXT("跨分块铺三格桥面，合为一片"),
         B::PlanEdit(Posts,{B::ETool::Line,B::Wood,{-1,1,2},{1,1,2}},Changes,Components) &&
         B::PlanCost(B::ETool::Line,Changes,Cost) && Cost[GH::Inventory::Wood] == -3 &&
-        Components.Num() == 1 && Components[0].Num() == 10)) return false;
+        Components.Num() == 1 && Components[0].Num() == 5 * B::Stride)) return false;
     Bridge.Cells = Components[0];
     Other.Cells.Reset();
     Other.bRemoved = true;
@@ -104,7 +104,7 @@ bool FGHBlockIntegrationTest::RunTest(const FString&)
     Bridge.Cells = Components[0];
     const auto Stone = Wire(Bridge,3,&Current[1]);
     if (!TestTrue(TEXT("换料只传一字，未改变占位但质量和材质必须更新"),
-        Supported() && Bridge.MassKg() == 32. && Stone.BlockWords.Num() == 1 && Reject(1,3,{Stone}) &&
+        Supported() && Bridge.MassKg() == 32. && Stone.BlockWords.Num() == 3 && Reject(1,3,{Stone}) &&
         ApplyRecords(Current,Version,2,3,{Stone}) == EApply::Applied && Current[1].Cells == Bridge.Cells &&
         ApplyRecords(Current,Version,2,3,{Stone}) == EApply::Ignored)) return false;
 

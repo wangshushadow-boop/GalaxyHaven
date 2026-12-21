@@ -1,5 +1,6 @@
 #include "Building/GHHomeBuilding.h"
 #include "Building/GHBlueprintLoadCheck.h"
+#include "Building/GHBuildingLoad.h"
 #include "Building/GHBlockTypes.h"
 #include "Building/GHBuildingDebris.h"
 #include "Engine/World.h"
@@ -70,14 +71,45 @@ bool AGHGalaxyGameState::ResolveSupports(TArray<FPiece>& Pending, TArray<int32> 
     auto* Scene = GetHomeScene();
     if (!HasAuthority() || !Scene || !Scene->IsReady() || Changed.IsEmpty() || BuildRevision == MAX_int32)
         return false;
-    TArray<int32> Floors;
-    for (int32 Index : Changed) Floors.AddUnique(Pending[Index].FloorId);
+    // 断边会把原本连通的多根结构分成两侧。先合并编辑前后的影响域，再以新结构分别复核。
+    TSet<int32> Roots;
+    for (int32 Index : Changed) Roots.Add(Pending[Index].FloorId);
+    Load::ExpandFloors(Roots, HomePieces, Pending);
+    auto Floors = Roots.Array();
+    Floors.Sort();
+
+    // 积木只暂存所属地基。跨根时补入影响域中的其他静态件，提交仍映射到原世界下标。
+    TArray<int32> ExpandedIndices;
+    if (!LocalToWorld.IsEmpty() && Floors.Num() > 1)
+    {
+        const int32 SourceFloorId = Pending[Changed[0]].FloorId;
+        ExpandedIndices.Append(LocalToWorld.GetData(), LocalToWorld.Num());
+        for (int32 I = 0; I < HomePieces.Num(); ++I)
+        {
+            const auto& Part = HomePieces[I];
+            if (Part.Fixed() && Part.FloorId != SourceFloorId && Roots.Contains(Part.FloorId))
+            {
+                ExpandedIndices.Add(I);
+                Pending.Add(Part);
+            }
+        }
+        LocalToWorld = ExpandedIndices;
+    }
 
     // 暂存新组，全部创建成功后再移交碰撞。主动删除项不参与分组。
     TArray<AGHBuildingDebris*> Spawned;
     const auto Rules = LoadRules(*GetWorld());
+    TSet<int32> Visited;
+    TArray<TArray<int32>> Groups;
     for (int32 FloorId : Floors)
-    for (const auto& Group : DetachedGroups(Pending, FloorId, {}, Rules))
+    {
+        if (Visited.Contains(FloorId)) continue;
+        TSet<int32> Domain{FloorId};
+        Load::ExpandFloors(Domain, Pending);
+        Visited.Append(Domain);
+        Groups.Append(DetachedGroups(Pending, FloorId, {}, Rules));
+    }
+    for (const auto& Group : Groups)
     {
         TArray<int32> Indices;
         for (int32 Id : Group)
@@ -110,7 +142,7 @@ bool AGHGalaxyGameState::ResolveSupports(TArray<FPiece>& Pending, TArray<int32> 
         return false;
     }
     Changed.Sort();
-    // 积木只暂存同一地基的静态件。旧路径的 Pending 仍保持原索引。
+    // 先按本地下标顺序提交已有件和新片，最后对外只发布世界下标。
     for (int32& Index : Changed)
     {
         auto& Next = Pending[Index];
@@ -129,18 +161,19 @@ bool AGHGalaxyGameState::ResolveSupports(TArray<FPiece>& Pending, TArray<int32> 
         }
         HomePieces[I] = MoveTemp(Next);
     }
+    if (!ExpandedIndices.IsEmpty()) Changed.Sort();
     // 部分地基失稳或被拆除也会移交积木。只保留仍在同一地基的静态受损格。
     for (int32 FloorId : Floors)
     {
         auto* Damage = BlockDamage.Find(FloorId);
         if (!Damage) continue;
-        TBitArray<> Static(false,Block::Count);
+        TSet<int64> Static;
         for (const auto& Part : HomePieces)
             if (Part.Fixed() && Part.Kind == EPart::Block && Part.FloorId == FloorId)
-                for (int32 I = 0; I < Part.Cells.Num(); I += 2)
-                    Static[Block::KeyAt(Part.Cells,I)] = true;
+                for (int32 I = 0; I < Part.Cells.Num(); I += Block::Stride)
+                    Static.Add(Block::KeyAt(Part.Cells,I));
         for (auto It = Damage->CreateIterator(); It; ++It)
-            if (!Static[It.Key()]) It.RemoveCurrent();
+            if (!Static.Contains(It.Key())) It.RemoveCurrent();
         if (Damage->IsEmpty()) BlockDamage.Remove(FloorId);
     }
     Scene->SyncBuildings();

@@ -145,8 +145,13 @@ FText SGHPlanetView::BuildFeedback() const
     const bool bFailure = bBuilding && (Feedback.IsEmpty() ? !BuildPreview : Walker->WasBrushRejected());
     if (bFailure && !Preferences->On(GH::Options::EId::Errors)) return FText::GetEmpty();
 
-    const FText Tip = Preferences->Hint(BrushHint, bFailure);
+    const bool bPiece = bBuilding && (ActionMode == EGHBuildAction::Place || ActionMode == EGHBuildAction::MaterialSwap);
+    const FText Tip = bPiece ? (bFailure || Preferences->On(GH::Options::EId::Hints) ? BrushHint : FText::GetEmpty()) :
+        Preferences->Hint(BrushHint, bFailure);
     if (Feedback.IsEmpty() || StrokeStart || bPulling) return Tip;
+    // 成功回执不遮住下一件价格，错误也仅在产生它的工具中显示。
+    if (bPiece && (Walker->GetBuildReply().Action != ActionMode ||
+        (!Walker->WasBrushRejected() && !Tip.IsEmpty()))) return Tip;
     // 爆破和敲击接头只展示当前工具的回执。
     if ((ActionMode == EGHBuildAction::Blast || ActionMode == EGHBuildAction::StrikeJoint) &&
         Walker->GetBuildReply().Action != ActionMode)

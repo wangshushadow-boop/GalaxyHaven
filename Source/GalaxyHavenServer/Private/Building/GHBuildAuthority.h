@@ -17,6 +17,7 @@ private:
     FGHBuildAuthority(AGHPlanetCharacter& InPlayer, AGHGalaxyGameState& InState, const FGHBuildRequest& InRequest)
         : Player(InPlayer), State(InState), Request(InRequest) {}
 
+    EPlacement SwapMaterial(int32& PieceId) const;
     EPlacement StrikeJoint(int32& PieceId) const;
     EPlacement Blast(int32& PieceId) const;
     EPlacement EditWall(int32& PieceId) const;

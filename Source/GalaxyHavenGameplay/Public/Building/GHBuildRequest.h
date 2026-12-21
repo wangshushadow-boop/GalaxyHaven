@@ -5,7 +5,10 @@
 #include "GHBuildRequest.generated.h"
 
 UENUM()
-enum class EGHBuildAction : uint8 { Place, Dismantle, Clear, Cut, Patch, Line, Fill, Erase, Blast, Winch, Reel, Release, Block, StrikeJoint, Reinforce, DoorFrame, Blueprint, Rebuild };
+enum class EGHBuildAction : uint8 { Place, Dismantle, Clear, Cut, Patch, Line, Fill, Erase, Blast, Winch, Reel, Release, Block, StrikeJoint, Reinforce, DoorFrame, Blueprint, Rebuild, MaterialSwap };
+
+UENUM()
+enum class EGHBuildRecipe : uint8 { Single, Line, Rectangle, Perimeter, Pair, Frame, Stairwell, Braced };
 
 // 只描述射线、构件选择和预览所见。命中与槽号供复核，不能指定新构件的姿态和 ID。
 USTRUCT()
@@ -46,13 +49,22 @@ struct FGHBuildRequest
     uint8 ExpectedRotation = 0;
 
     UPROPERTY()
-    uint8 Level = 0;
+    int32 Level = 0;
 
     UPROPERTY()
     uint8 Rotation = 0;
 
     UPROPERTY()
     int32 HostId = 0;
+
+    UPROPERTY()
+    int32 LinkId = 0;
+
+    UPROPERTY()
+    FGHPartSpec Spec;
+
+    UPROPERTY()
+    FIntVector LocalCm = FIntVector::ZeroValue;
 
     UPROPERTY()
     FIntPoint Offset = FIntPoint::ZeroValue;
@@ -72,6 +84,15 @@ struct FGHBuildRequest
 
     UPROPERTY()
     EGHBuildAction Action = EGHBuildAction::Place;
+
+    UPROPERTY()
+    EGHBuildRecipe Recipe = EGHBuildRecipe::Single;
+
+    UPROPERTY()
+    FIntPoint EndOffset = FIntPoint::ZeroValue;
+
+    UPROPERTY()
+    int32 PreferredLevel = GH::Building::AutoLevel;
 
     // 柱脚命中只提交端点选择。上件沿用 TargetId，下件及命中位置由专用服复核。
     UPROPERTY()
@@ -120,6 +141,9 @@ struct FGHBuildRequest
     int32 SiteRevision = 0;
 
     UPROPERTY()
+    uint32 PartitionDigest = 0;
+
+    UPROPERTY()
     uint8 BlockTool = 0;
 
     UPROPERTY()
@@ -127,10 +151,10 @@ struct FGHBuildRequest
 
     // 仅用于对照预览，权威格号由服务端射线重新计算。
     UPROPERTY()
-    int32 StartCell = INDEX_NONE;
+    int64 StartCell = INDEX_NONE;
 
     UPROPERTY()
-    int32 EndCell = INDEX_NONE;
+    int64 EndCell = INDEX_NONE;
 
     bool IsBlueprintAction() const
     {

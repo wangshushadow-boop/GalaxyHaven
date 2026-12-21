@@ -24,6 +24,26 @@ struct GALAXYHAVENGAMEPLAY_API FGHDrillShape
     bool Connected() const;
 };
 
+// 尺寸和轮廓取自共享目录。材质索引独立于背包物品位置。
+UENUM()
+enum class EGHShape : uint8
+{
+    None, Tile1, Tile2, HalfPlate, Plate4, ShortWall, Wall2, Wall4, Parapet,
+    Rod1, Rod2, Rod4, Bar1, Bar2, Bar4, Brace, Triangle, Ramp, Step, Landing,
+    ArcWall, ArcPlate, Cone, OuterWall, OuterPlate, OuterCone, Window, Rail, Ridge
+};
+
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHPartSpec
+{
+    GENERATED_BODY()
+    UPROPERTY() EGHShape Shape = EGHShape::None;
+    UPROPERTY() uint8 Material = 0;
+    UPROPERTY() uint8 Finish = 0;
+
+    bool operator==(const FGHPartSpec&) const = default;
+};
+
 // 由服务端随星球参数同步。配置在创建家园前归一化，规则和预览读取同一份值。
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHBuildTuning
@@ -76,18 +96,34 @@ namespace GH::Building
 
     GALAXYHAVENGAMEPLAY_API FLoadRules LoadRules(const UWorld& World);
 
+    // 仅用作未指定目标的哨兵。有效范围由厘米坐标及上端点的可表示范围决定。
+    inline constexpr int32 AutoLevel = MIN_int32;
+    inline constexpr double StoreyCm = 320.;
     inline constexpr uint8 JointHealth = 100;
     inline constexpr double PostJointOffset = 8.;
 
     // 建造射线保留近场一段，覆盖最大施工半径并给命中点留出余量。
     inline constexpr double ViewRadiusCm = 1300.;
 
-    enum class EPart : uint8 { Foundation, Wall, Post, Beam, Roof, Block, Deck, StairDeck, Stairs, Fence, Decor };
+    enum class EPart : uint8 { Foundation, Wall, Post, Beam, Roof, Block, Deck, StairDeck, Stairs, Fence, Decor, Module };
 
     GALAXYHAVENGAMEPLAY_API int32 TurnDegrees(const UWorld& World, EPart Kind);
 
     inline bool IsRoot(EPart Kind) { return Kind == EPart::Foundation || Kind == EPart::Fence; }
     inline bool IsDeck(EPart Kind) { return Kind == EPart::Deck || Kind == EPart::StairDeck; }
+
+    inline bool ValidLevel(EPart Kind, int32 Level)
+    {
+        if (IsRoot(Kind) || Kind == EPart::Block) return Level == 0;
+        constexpr int64 Pitch = int64(StoreyCm);
+        return int64(Level) * Pitch >= MIN_int32 && (int64(Level) + 1) * Pitch <= MAX_int32;
+    }
+
+    inline bool ValidHost(EPart Kind, int32 Level, EPart Host, int32 HostLevel)
+    {
+        if (Kind == EPart::Stairs) return Host == EPart::StairDeck && HostLevel == Level;
+        return IsDeck(Host) && int64(HostLevel) + 1 == Level;
+    }
 
     struct FMotion
     {
@@ -105,11 +141,20 @@ namespace GH::Building
         int32 FloorId = 0;
         EPart Kind = EPart::Foundation;
         FTransform Floor = FTransform::Identity;
+        // 地基的共同坐标系只负责定位。承载和接地仍按各自 FloorId 处理。
+        FTransform GridOrigin = FTransform::Identity;
+        FIntPoint GridCell = FIntPoint::ZeroValue;
         int32 Slot = 0;
+        double LoadRatio = -1.; // 预览中本根最大载荷与容量比。
+        int32 SuggestedSlot = INDEX_NONE;
+        int32 SuggestedLevel = AutoLevel;
         // 结构件以槽为基准，局部旋转每档 15 度。自由落点按根局部厘米量化。
-        uint8 Level = 0;
+        int32 Level = 0;
         uint8 Rotation = 0;
         int32 HostId = 0;
+        int32 LinkId = 0; // 实际相接的第二个承载端。
+        FGHPartSpec Spec;
+        FIntVector LocalCm = FIntVector::ZeroValue; // 参数件中心，以所属基准为原点。
         FIntPoint Offset = FIntPoint::ZeroValue;
         int32 GuideId = 0; // 仅选位时保留，不能为建筑提供支撑。
         int32 GuideAxis = INDEX_NONE; // 对齐约束的局部轴，仅用于绘制辅助线。
@@ -123,6 +168,8 @@ namespace GH::Building
         int32 GroupId = 0;
         // 整墙首次编辑前不分配格子。分片各有结构 ID，WallId 始终指向原墙。
         int32 WallId = 0;
+        uint64 WallCoverCuts = 0; // 上扩实格被去除后的局部缺口，随所属顶格迁移。
+        uint64 WallCover = 0; // 从同层梁柱推导的墙顶遮挡，不作为蓝图设计存储。
         // 改建分配新 ID，后续开洞、破裂和脱落沿用原墙类型。
         bool bLeftStairs = false;
         bool bStone = false;
@@ -179,7 +226,7 @@ namespace GH::Building
     GALAXYHAVENGAMEPLAY_API TArray<TArray<int32>> DetachedGroups(const TArray<FPiece>& Pieces, int32 FloorId,
         TConstArrayView<uint64> Broken = {}, FLoadRules Rules = {}, int32 RemoveId = 0);
 
-    enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Uneven, Occupied, Overload, Stale, Invalid, Shortage, Undamaged, Cooldown, BrokenJoint, NeedPost, NeedWholeWall, NoChange, Limit, Conflict, MillInUse };
+    enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Uneven, Occupied, Overload, Stale, Invalid, Shortage, Undamaged, Cooldown, BrokenJoint, NeedPost, NeedWholeWall, NoChange, Limit, Conflict, MillInUse, NeedOpening, Clearance };
 
     GALAXYHAVENGAMEPLAY_API EPlacement StrikePostJoint(FPiece& Post, const FPiece& Floor, uint8 Index);
 
@@ -210,12 +257,12 @@ namespace GH::Building
 
     // 已确认地表并给定地基坐标系。在地板投影上吸附，复核槽位、接头和承重。
     EPlacement PlanStructure(const TArray<FPiece>& Pieces, FVector Local, int32 Turns, FPiece& Out,
-        int32 PreferredSlot = INDEX_NONE, FLoadRules Rules = {});
+        int32 PreferredSlot = INDEX_NONE, FLoadRules Rules = {}, FText* Hint = nullptr);
 
     GALAXYHAVENGAMEPLAY_API EPlacement Plan(const UWorld& World, FVector Center, const TArray<FPiece>& Pieces,
         const FHitResult& Hit, EPart Kind, int32 Turns, bool bFreeGround, int32 LiftSteps,
         FPiece& Out, int32& TargetId, int32 Rotation = 0, int32 PreferredSlot = INDEX_NONE, int32 GuideId = 0,
-        FText* Hint = nullptr);
+        FText* Hint = nullptr, int32 PreferredLevel = AutoLevel);
 }
 
 // 由碰撞直接定位家园中的构件，预览不参与射线与物理查询。

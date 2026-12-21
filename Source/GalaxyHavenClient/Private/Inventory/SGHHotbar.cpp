@@ -1,7 +1,9 @@
 #include "Inventory/SGHHotbar.h"
+#include "Building/GHBuildText.h"
 #include "Settings/GHPlayerSettings.h"
 #include "Widgets/Layout/SScaleBox.h"
 #include "Inventory/SGHFieldPack.h"
+#include "Building/GHBlueprintLibrary.h"
 #include "Galaxy/GHChartStyle.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -16,6 +18,7 @@ namespace GH::Pack
     void SHotbar::Construct(const FArguments& Args, TSharedRef<FHotbar> Model, TSharedRef<SFieldPack> Backpack)
     {
         Bindings = Model;
+        ReloadDesigns();
         Pack = Backpack;
         const auto Row = SNew(SHorizontalBox);
         for (int32 I = 0; I < FHotbar::Count; ++I)
@@ -28,7 +31,7 @@ namespace GH::Pack
                     SAssignNew(Cells[I],SBorder).Padding(3).Tag(FName(*FString::Printf(TEXT("Hotbar%d"),Key)))
                     .BorderImage(this,&SHotbar::Background,I)
                     .Cursor(EMouseCursor::Hand)
-                    .ToolTipText_Lambda([this,I] { return At(I) == EEntry::Empty ? FText::GetEmpty() : Label(At(I)); })
+                    .ToolTipText_Lambda([this,I] { return Describe(I); })
                     .OnMouseButtonDown_Lambda([Use=Args._OnUse,I](const FGeometry&,const FPointerEvent& Mouse) {
                         return Mouse.GetEffectingButton() == EKeys::LeftMouseButton && Use.IsBound() ?
                             Use.Execute(I) : FReply::Handled();
@@ -75,30 +78,103 @@ namespace GH::Pack
         static const FSlateRoundedBoxBrush Hovered(FLinearColor(FColor(12,71,82)),6.f,Cyan,3.f);
         static const FSlateRoundedBoxBrush Invalid(Panel,6.f,Alert,2.f);
         if (Target == Index) return bAllowed ? &Hovered : &Invalid;
-        if (Current != EEntry::Empty && Current == At(Index)) return &Active;
+        if (ActiveDesign.IsDesign() ? ActiveDesign == Get(Index) :
+            Current.Item != EEntry::Empty && Current == Get(Index)) return &Active;
         return Cells[Index] && Cells[Index]->IsHovered() ? &Hovered : &Normal;
     }
 
-    void SHotbar::Refresh(EEntry Active)
+    void SHotbar::ReloadDesigns()
     {
-        Current = Active;
+        DesignNames.Reset();
+        DesignKeys.Reset();
+        for (const auto& Entry : Building::FBlueprintLibrary().List())
+        {
+            if (!Entry.Error.IsEmpty()) continue;
+            auto& Key = DesignKeys.AddDefaulted_GetRef();
+            Key.Design = Entry.Id;
+            Key.Revision = Entry.Revision;
+            Key.Digest = Entry.Digest;
+            DesignNames.Add(Entry.Id,Entry.Name);
+        }
+        Version = INDEX_NONE;
+    }
+
+    FText SHotbar::Describe(int32 Index) const
+    {
+        const auto Choice = Get(Index);
+        if (Choice.Spec.Shape != EGHShape::None)
+            return FText::Format(INVTEXT("{0}\n{1}"),Choice.Name(),ModulePrice(Choice.Spec,1,&Pack->Layout()));
+        if (!Choice.IsDesign()) return Choice.Name();
+        return DesignKeys.Contains(Choice) ? FText::FromString(DesignNames.FindRef(Choice.Design)) :
+            INVTEXT("设计已失效，请重新绑定");
+    }
+
+    bool SHotbar::BindDesign(const FBinding& Choice)
+    {
+        if (!bAllowed || !DesignKeys.Contains(Choice) || !Bindings->Bind(Target,Choice)) return false;
+        Version = INDEX_NONE;
+        Refresh(Current.Item, Current.Spec);
+        return true;
+    }
+
+    void SHotbar::Refresh(EEntry Active, FGHPartSpec Spec)
+    {
+        Current.Item = Active;
+        Current.Spec = Spec;
         const auto& Layout = Pack->Layout();
-        if (Version == Layout.Version || Layout.Slots.Num() != Total) return;
+        const bool bNowEnglish = Building::BuildText::English();
+        if ((Version == Layout.Version && bEnglish == bNowEnglish) || Layout.Slots.Num() != Total) return;
+        bEnglish = bNowEnglish;
         Bindings->Initialize(Layout);
         Version = Layout.Version;
         for (int32 I = 0; I < FHotbar::Count; ++I)
         {
             const EEntry Item = At(I);
-            if (Item == EEntry::Empty) Icons[I]->SetContent(SNullWidget::NullWidget);
+            if (Get(I).IsDesign())
+            {
+                const bool bValid = DesignKeys.Contains(Get(I));
+                Icons[I]->SetContent(
+                    SNew(SBox).WidthOverride(63).HeightOverride(44)
+                    [
+                        SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",10))
+                        .ColorAndOpacity(bValid ? Cyan : Muted).Text(bValid ? Describe(I) : INVTEXT("已失效"))
+                        .AutoWrapText(true).Justification(ETextJustify::Center)
+                        .OverflowPolicy(ETextOverflowPolicy::Ellipsis)
+                    ]);
+                Icons[I]->SetRenderOpacity(bValid ? 1.f : .5f);
+            }
+            else if (Item == EEntry::Empty) Icons[I]->SetContent(SNullWidget::NullWidget);
             else
             {
-                Icons[I]->SetContent(Pack->Art(Item,51));
-                Icons[I]->SetRenderOpacity(FHotbar::Available(Item,Layout) ? 1.f : .32f);
+                const auto Choice = Get(I);
+                if (const auto* Def = Building::Module::Find(Choice.Spec.Shape))
+                {
+                    const auto Shape = Building::BuildText::Shape(*Def);
+                    const auto Name = Choice.Spec.Material < 8 ? Shape :
+                        FText::Format(INVTEXT("{0} {1}"),Building::BuildText::Material(Choice.Spec.Material),Shape);
+                    Icons[I]->SetContent(
+                        SNew(SVerticalBox)
+                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[Pack->Art(Item,32)]
+                        + SVerticalBox::Slot().AutoHeight()
+                        [
+                            SNew(SBox).WidthOverride(63).HeightOverride(19)
+                            [
+                                SNew(SScaleBox).StretchDirection(EStretchDirection::DownOnly)
+                                [
+                                    SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",10))
+                                    .ColorAndOpacity(Light)
+                                    .Text(Choice.Spec.Finish ? FText::Format(INVTEXT("{0}*"), Name) : Name)
+                                ]
+                            ]
+                        ]);
+                }
+                else Icons[I]->SetContent(Pack->Art(Item,51));
+                Icons[I]->SetRenderOpacity(Choice.Usable(Layout) ? 1.f : .32f);
             }
         }
     }
 
-    bool SHotbar::PointAt(FVector2D Point, EEntry Item)
+    bool SHotbar::PointAt(FVector2D Point, EEntry Item, bool bDesign)
     {
         Target = INDEX_NONE;
         bAllowed = false;
@@ -109,7 +185,7 @@ namespace GH::Pack
         {
             if (!Cells[I]->GetCachedGeometry().IsUnderLocation(Point)) continue;
             Target = I;
-            bAllowed = Pack->CanBind(Item);
+            bAllowed = bDesign || Pack->CanBind(Item);
             break;
         }
         return true;
@@ -119,14 +195,14 @@ namespace GH::Pack
     {
         if (bAllowed && BindSlot(Target,Item)) return;
         Pack->Message = Target == INDEX_NONE ? INVTEXT("请拖到快捷格内") :
-            INVTEXT("无法绑定，仅限手持物品、构件和建造工具");
+            INVTEXT("无法绑定，仅限手持物品、构件、积木材料和建造工具");
     }
 
     bool SHotbar::BindSlot(int32 Index, EEntry Item)
     {
         if (!FHotbar::Available(Item,Pack->Layout()) || !Bindings->Bind(Index,Item)) return false;
         Version = INDEX_NONE;
-        Refresh(Current);
+        Refresh(Current.Item, Current.Spec);
         return true;
     }
 

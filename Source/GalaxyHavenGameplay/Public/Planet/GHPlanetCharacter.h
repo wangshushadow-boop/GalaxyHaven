@@ -9,7 +9,7 @@
 #include "Action/GHActions.h"
 #include "Mount/GHMountComponent.h"
 #include "Building/GHBlockTypes.h"
-#include "Building/GHBuildRequest.h"
+#include "Building/GHConstruction.h"
 #include "Building/GHWallCatalog.h"
 #include "Building/GHWinch.h"
 #include "GHPlanetCharacter.generated.h"
@@ -94,13 +94,21 @@ public:
         const FVector* ExpectedHit = nullptr, FText* Feedback = nullptr);
     GH::Building::EPlacement PreviewBuild(FVector Eye, FVector Aim, GH::Building::EPart Part, int32 Turns,
         GH::Building::FPiece& Plan, FGHBuildRequest& Request, bool bFreeGround = false, int32 LiftSteps = 0,
-        int32 Rotation = 0, int32 PreferredSlot = INDEX_NONE, int32 GuideId = 0, FText* Hint = nullptr) const;
+        int32 Rotation = 0, int32 PreferredSlot = INDEX_NONE, int32 GuideId = 0, FText* Hint = nullptr, int32 PreferredLevel = GH::Building::AutoLevel, FGHPartSpec Spec = {}) const;
+    GH::Building::EPlacement PlanBatch(FVector Eye, FVector Aim, FVector EndAim, EGHBuildRecipe Mode,
+        GH::Building::EPart Part, int32 Turns, int32 PreferredLevel, GH::Building::FConstructionPlan& Plan,
+        FGHBuildRequest& Request, FText* Hint = nullptr, int32 LiftSteps = 0, FGHPartSpec Spec = {}) const;
+    GH::Building::EPlacement PreviewBatch(FVector Eye, FVector Aim, FVector EndAim, EGHBuildRecipe Mode,
+        GH::Building::EPart Part, int32 Turns, int32 PreferredLevel, TArray<GH::Building::FPiece>& Plan,
+        FGHBuildRequest& Request, FText* Hint = nullptr, int32 LiftSteps = 0, FGHPartSpec Spec = {}) const;
     GH::Building::EPlacement PreviewDismantle(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request) const;
     GH::Building::EPlacement PreviewJoint(FVector Eye, FVector Aim, uint8 JointIndex,
-        GH::Building::FPiece& Plan, FGHBuildRequest& Request) const;
+        GH::Building::FPiece& Plan, FGHBuildRequest& Request, FVector* Marker = nullptr) const;
     GH::Building::EPlacement PreviewBlast(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request, TArray<int32>* Targets = nullptr) const;
+    GH::Building::EPlacement PreviewMaterialSwap(FVector Eye, FVector Aim, uint8 Material,
+        GH::Building::FPiece& Preview, FGHBuildRequest& Request, GH::Building::FConstructionCost* Quote = nullptr) const;
     GH::Building::EPlacement PreviewReplacement(FVector Eye, FVector Aim, bool bDoor,
         GH::Building::FPiece& Preview, FGHBuildRequest& Request, int32 WallDefinitionId = GH::Building::DefaultStoneWall,
         GH::Building::FWallEdit* Edit = nullptr) const;
@@ -177,18 +185,21 @@ private:
     void OnRep_Traversal();
 
     friend class FGHBuildAuthority;
+    friend class UGHBlueprintComponent;
     GH::Building::EPlacement DecideReplacement(const FGHBuildRequest& Request, int32& PieceId);
     GH::Building::EPlacement DecideBlock(const FGHBuildRequest& Request, int32& PieceId);
     double NextBlockShot = 0;
     UFUNCTION(Server, Unreliable)
     void ServerInspectBlock(uint32 Serial, FVector Eye, FVector Aim);
     UFUNCTION(Client, Unreliable)
-    void ClientBlockHealth(uint32 Serial, int32 Revision, int32 Target, int32 Cell, int32 HP, int32 Maximum);
+    void ClientBlockHealth(uint32 Serial, int32 Revision, int32 Target, int64 Cell, int32 HP, int32 Maximum);
     double NextBlockInspect = 0;
     struct FBlockInspection
     {
         uint32 Sent = 0, Accepted = 0;
-        int32 Revision = INDEX_NONE, Target = 0, Cell = INDEX_NONE, Operation = 0;
+        int32 Revision = INDEX_NONE, Target = 0;
+        int64 Cell = INDEX_NONE;
+        int32 Operation = 0;
         int32 HP = 0, Maximum = 0;
         double Updated = 0;
     } Inspection;

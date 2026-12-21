@@ -1,5 +1,6 @@
 #include "Building/GHWallReplacement.h"
 #include "Building/GHBuildGeometry.h"
+#include "Building/GHBuildingLoad.h"
 #include "Building/GHWallCatalog.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -26,27 +27,32 @@ namespace GH::Building
 
         EPlacement CheckReplacement(const TArray<FPiece>& Pieces, const FPiece& Old, const FPiece& Next)
         {
-            const auto SlotOf = [](const FPiece& P) { return Geometry::SlotKey(P.FloorId, P.Level, P.Kind, P.Slot, P.Offset); };
-            const B::SlotId Before = SlotOf(Old), After = SlotOf(Next);
+            Geometry::FSlotTable Slots;
+            Slots.Add(Geometry::SlotKey(Next));
+            TSet<Geometry::FSlotKey> Occupied;
             B::Socket Local[] = {WallSocket(Old, false), WallSocket(Old, true)};
             const B::Socket Fresh[] = {WallSocket(Next, false), WallSocket(Next, true)};
             std::vector<B::SlotId> Taken;
             std::vector<B::Socket> Neighbors;
             std::vector<B::IncidentJoint> Links;
             std::vector<B::JointRemap> Remap;
-            uint32 WallSlots = 0;
             for (const auto& P : Pieces)
             {
-                if (!P.Fixed() || P.FloorId != Old.FloorId || P.Kind == EPart::Block) continue;
-                if (P.Kind == EPart::Wall)
+                if (!P.Fixed()) continue;
+                // 墙面附件绑定原编号。换墙只迁移标准梁座，不能把附件误判成顶梁，或让换件割断宿主。
+                if (P.Kind == EPart::Module && (P.HostId == Old.Id || P.LinkId == Old.Id))
+                    return EPlacement::NeedSupport;
+                if (P.FloorId != Old.FloorId || P.Kind == EPart::Block) continue;
+                if (P.Kind == EPart::Wall && (P.Slot < 0 || P.Slot >= 4)) return EPlacement::Invalid;
+                const auto Key = Geometry::SlotKey(P);
+                if (Occupied.Contains(Key))
                 {
                     // 其他墙的多个片段共享一槽。目标是未切整墙，同槽不允许还有别的墙片。
-                    const uint32 Bit = 1u << (P.Level * 4 + P.Slot);
-                    if ((WallSlots & Bit) && SlotOf(P) == Before) return EPlacement::Occupied;
-                    if (WallSlots & Bit) continue;
-                    WallSlots |= Bit;
+                    if (P.Kind != EPart::Wall || Key == Geometry::SlotKey(Old)) return EPlacement::Occupied;
+                    continue;
                 }
-                Taken.push_back(SlotOf(P));
+                Occupied.Add(Key);
+                Slots.Add(Key);
                 const bool bTop = Old.Supports(P);
                 if (!bTop && !P.Supports(Old)) continue;
                 if (!P.Floor.Equals(Old.Floor, .01)) return EPlacement::Invalid;
@@ -64,6 +70,9 @@ namespace GH::Building
                     Remap.push_back({Id, bTop ? JointId(P, Next) : JointId(Next, P), Fresh[bTop ? 1 : 0].key});
             }
             if (!Local[0].used) return EPlacement::NeedSupport;
+            Slots.Seal();
+            const B::SlotId Before = Slots.Id(Geometry::SlotKey(Old)), After = Slots.Id(Geometry::SlotKey(Next));
+            for (const auto& Key : Occupied) Taken.push_back(Slots.Id(Key));
             const B::PartSnapshot Current{{uint64(Old.Id), {&Before,1}, Local}, Neighbors, Links};
             const B::PlacedPart Replacement{uint64(Next.Id), {&After,1}, {Fresh, Next.bDoorFrame ? 1u : 2u}};
             const auto Change = B::plan_replacement(Current, Replacement, Remap, Taken);
@@ -85,7 +94,7 @@ namespace GH::Building
         if (!Old || !Old->Fixed()) return EPlacement::Stale;
         if (Old->Kind != EPart::Wall || Old->bStone || Old->bDoorFrame || !Wall::IsWhole(Old->Cells))
             return EPlacement::NeedWholeWall;
-        if (Old->Id <= 0 || Old->Slot < 0 || Old->Slot > 3 || Old->Level > 1) return EPlacement::Invalid;
+        if (Old->Id <= 0 || Old->Slot < 0 || Old->Slot > 3 || !ValidLevel(Old->Kind, Old->Level)) return EPlacement::Invalid;
         int32 LastId = 0;
         for (const auto& P : Pieces) LastId = FMath::Max(LastId, P.Id);
         if (LastId == MAX_int32) return EPlacement::Invalid;
@@ -97,6 +106,8 @@ namespace GH::Building
         Preview.WallId = 0;
         Preview.Cells.Reset();
         Preview.WallDamage.Reset();
+        Preview.WallCoverCuts = 0;
+        Preview.WallCover = Wall::CoverMask(Pieces, Preview);
         Preview.bStone = !bDoor;
         Preview.Surface = Surface;
         Preview.WallDefinitionId = bDoor ? 0 : DefinitionId;
@@ -113,12 +124,16 @@ namespace GH::Building
         const auto Check = CheckReplacement(Pieces, *Old, Preview);
         if (Check != EPlacement::Ready) return Check;
 
-        // 改建不增加占用体积。预览只暂存本根静态件，提交时保留世界下标供原子更新。
+        // 改建不增加占用体积。预览复核跨根结构，提交时保留世界下标供原子更新。
         FWallEdit Staged;
         if (Edit) Staged.Pending = Pieces;
         else
+        {
+            TSet<int32> Domain{Old->FloorId};
+            Load::ExpandFloors(Domain, Pieces);
             for (const auto& P : Pieces)
-                if (P.Fixed() && P.FloorId == Old->FloorId) Staged.Pending.Add(P);
+                if (P.Fixed() && Domain.Contains(P.FloorId)) Staged.Pending.Add(P);
+        }
         for (int32 I = 0; I < Staged.Pending.Num(); ++I)
         {
             auto& P = Staged.Pending[I];

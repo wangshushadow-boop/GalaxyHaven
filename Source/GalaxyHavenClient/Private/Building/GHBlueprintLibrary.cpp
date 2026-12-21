@@ -14,7 +14,8 @@ namespace GH::Building
 {
     namespace
     {
-        constexpr int32 FileLimit = 64 * 1024;
+        constexpr int32 FileLimit = 256 * 1024;
+        static_assert((MaxDesignBytes + 2) / 3 * 4 + 1024 <= FileLimit);
         constexpr int32 EntryLimit = 32;
 
         bool ValidTitle(const FString& Name)
@@ -138,6 +139,12 @@ namespace GH::Building
             if (Entries.Num() == EntryLimit) break;
         }
         return Entries;
+    }
+
+    bool FBlueprintLibrary::Read(FGuid Id, int32 Revision, uint32 Digest, FBlueprintEntry& Entry) const
+    {
+        return !Directory.IsEmpty() && Id.IsValid() && ReadEntry(File(Id),Id,Entry) &&
+            Entry.Revision == Revision && Entry.Digest == Digest;
     }
 
     bool FBlueprintLibrary::Matches(const FBlueprintEntry& Entry) const

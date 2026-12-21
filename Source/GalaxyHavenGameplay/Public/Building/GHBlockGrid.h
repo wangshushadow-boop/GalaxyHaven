@@ -15,12 +15,12 @@ namespace GH::Building::Block
         TArray<FChange>& Changes, TArray<TArray<uint8>>& Components);
 
     // 以命中格心为球心，返回同地基内的候选格号，按格号升序，含半径边界。
-    GALAXYHAVENGAMEPLAY_API bool ShellArea(FIntVector Origin, double RadiusCm, TArray<int32>& Indices);
+    GALAXYHAVENGAMEPLAY_API bool ShellArea(FIntVector Origin, double RadiusCm, TArray<int64>& Indices);
 
     // Hits 为本次命中的实心格。Scars 按格号记录剩余耐久，调用方只传入本次暂存副本。
     // 仅产生伤痕时 Changes 和 Components 均为空。拒绝时三个输出保持不变。
     GALAXYHAVENGAMEPLAY_API bool PlanShell(TConstArrayView<uint8> Before, TConstArrayView<uint8> Hits,
-        int32 Power, TMap<int32,int32>& Scars, TArray<FChange>& Changes, TArray<TArray<uint8>>& Components,
+        int32 Power, TMap<int64,int32>& Scars, TArray<FChange>& Changes, TArray<TArray<uint8>>& Components,
         const UWorld* World = nullptr);
 
     // 命中点、命中盒中心及半尺寸均以地基顶面中心为原点，使用 UE 局部厘米。

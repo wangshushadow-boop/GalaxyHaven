@@ -204,21 +204,6 @@
       ]
     },
     {
-      "id": "BuildRepeat",
-      "key": "Building.RepeatSeconds",
-      "label": "连放间隔",
-      "domain": "BuildInput",
-      "unit": "s",
-      "policy": "本机",
-      "definition": "GHBuildParams.inl",
-      "scenario": "ContinuousPlacement",
-      "consumers": [
-        "GalaxyHavenClient/Private/Building/GHBuildTool.cpp",
-        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenClient/Private/Settings/GHOptions.inl"
-      ]
-    },
-    {
       "id": "BuildReply",
       "key": "Building.ReplySeconds",
       "label": "回执超时",
@@ -240,20 +225,6 @@
       "label": "移动阈值",
       "domain": "BuildInput",
       "unit": "px",
-      "policy": "本机",
-      "definition": "GHBuildParams.inl",
-      "scenario": "ContinuousPlacement",
-      "consumers": [
-        "GalaxyHavenClient/Private/Building/GHBuildTool.cpp",
-        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp"
-      ]
-    },
-    {
-      "id": "BuildGround",
-      "key": "Building.GroundMoveCm",
-      "label": "地面阈值",
-      "domain": "BuildInput",
-      "unit": "cm",
       "policy": "本机",
       "definition": "GHBuildParams.inl",
       "scenario": "ContinuousPlacement",

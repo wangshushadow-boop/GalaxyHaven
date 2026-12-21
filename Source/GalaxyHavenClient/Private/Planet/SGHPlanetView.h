@@ -5,12 +5,14 @@
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHHomeTerrain.h"
 #include "Building/GHPlacementSequence.h"
+#include "Building/GHConstructionTool.h"
 #include "Building/GHWallCatalog.h"
 #include "Building/GHBlockTypes.h"
 #include "Planet/GHExplorerSuit.h"
 #include "Planet/GHPlanetInput.h"
 #include "Building/GHBuildingView.h"
 #include "Inventory/GHFieldPack.h"
+#include "Inventory/GHHotbar.h"
 #include "Settings/GHPlayerSettings.h"
 
 namespace GH::Building { class SBlueprintPanel; }
@@ -94,6 +96,9 @@ private:
     friend class FGHHomeTest;
     friend class FGHNetworkTerrainTest;
     friend class FGHBuildingInputTest;
+    friend class FGHBatchPlacementTest;
+    friend class FGHModuleFitTest;
+    friend class FGHContinuousPlacementTest;
     friend struct GH::Building::FreeBuildTest::FRun;
     friend class FGHFieldPackTest;
     friend class FGHPackActionsTest;
@@ -106,6 +111,7 @@ private:
     TSharedRef<SWidget> BuildOpeningBar();
     TSharedRef<SWidget> BuildBlockBar();
     TSharedRef<SWidget> BuildPartBar();
+    TSharedRef<SWidget> BuildConstructionBar();
     TSharedRef<SWidget> BuildVitals(bool bHealth);
     FText HeldItemLabel() const;
     FText HeldItemHint() const;
@@ -123,12 +129,17 @@ private:
     FDelegateHandle SpawnHandle;
     void DressExplorer(AActor* Actor);
     FSimpleDelegate ReturnToChart;
-    TWeakPtr<SWidget> NavigationBar;
+    TWeakPtr<SWidget> NavigationBar, ConstructionBar;
     TSharedPtr<SWidget> CampButton;
     TSharedPtr<SWidget> PointerIcon, LinkIcon;
     FReply LeaveHome();
     FReply UseHotbar(int32 Slot);
-    FReply UseEntry(GH::Pack::EEntry Entry, bool bKeepBagOpen = false);
+    FReply UseEntry(GH::Pack::EEntry Entry, bool bKeepBagOpen = false, TOptional<FGHPartSpec> Fixed = {});
+    FGHPartSpec PartSpec, DragSpec;
+    GH::Pack::FBinding DragDesign, SelectedDesign;
+    FReply UseDesign(const GH::Pack::FBinding& Choice);
+    FReply DropDesign(FVector2D Point);
+
     FReply CancelEntry();
     FReply DropEntry(FVector2D Point);
     void AimEntry(FVector2D Point);
@@ -250,6 +261,7 @@ private:
     void AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBuildRequest* Start);
     GH::Building::Block::ETool BlockTool = GH::Building::Block::ETool::Place;
     uint8 BlockMaterial = GH::Building::Block::Wood;
+    bool bPinnedBlockMaterial = false;
     bool bShell = false;
     int32 PendingShot = 0;
     float HitFlash = 0;
@@ -267,7 +279,7 @@ private:
     bool CanRotate() const
     {
         return ActionMode == EGHBuildAction::Cut || ActionMode == EGHBuildAction::StrikeJoint || IsGridTool() ||
-            (ActionMode == EGHBuildAction::Place && Part != GH::Building::EPart::Stairs);
+            ActionMode == EGHBuildAction::Place;
     }
     FText GridModeName() const;
     void AimWall(FVector Eye, FVector Aim, FGHBuildRequest* Start);
@@ -276,8 +288,12 @@ private:
     bool IsOpening() const { return ActionMode == EGHBuildAction::Cut && Opening != EOpening::Free; }
     FReply SelectOpening(EOpening Shape);
     FReply RotatePart(int32 Step = 1, bool bRotate = false, bool bLift = false);
+    GH::Building::FConstructionTool Construction;
+    FReply SelectConstruction(EGHBuildRecipe Mode, GH::Building::EPart Kind);
+    FReply SampleConstruction();
+    void AimBatch(FVector Eye, FVector Aim, FGHBuildRequest* Start);
+    void UpdateSection();
     GH::Building::FPlacementSequence Placements;
-    void ContinuePlacement();
     int32 SubmitPlacement(const FGHBuildRequest& Request);
     static void ConfigureBuildTools(UWorld& World);
     void ClearBuildPreview();
@@ -285,6 +301,7 @@ private:
     void AimWinch(FVector Eye, FVector Aim);
     void AimJoint(FVector Eye, FVector Aim);
     void AimReplacement(FVector Eye, FVector Aim);
+    void AimMaterialSwap(FVector Eye, FVector Aim);
     void AimBlast(FVector Eye, FVector Aim);
     void AimPart(FVector Eye, FVector Aim);
     GH::Building::FBuildingView Buildings;

@@ -16,7 +16,7 @@ namespace GH::Building::Block::ShellTest
     struct FResult
     {
         TArray<uint8> Hits;
-        TMap<int32,int32> Scars;
+        TMap<int64,int32> Scars;
         TArray<FChange> Changes;
         FWallEdit Edit;
         TArray<int32> LocalToWorld;
@@ -24,6 +24,6 @@ namespace GH::Building::Block::ShellTest
 
     // 首件为已经命中的地基。只计划本次炮击，不接触世界、物理或复制通道。
     bool PlanShot(const TArray<FPiece>& Parts, FIntVector Origin, double Radius, int32 Power,
-        const TMap<int32,int32>& Previous, FResult& Out);
+        const TMap<int64,int32>& Previous, FResult& Out);
 }
 #endif

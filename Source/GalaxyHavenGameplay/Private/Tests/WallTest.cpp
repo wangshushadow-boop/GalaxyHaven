@@ -32,7 +32,7 @@ bool FGHWallTest::RunTest(const FString&)
         }
         for (int32 I = 0; I < Count; ++I)
         {
-            const double Y = (I % Columns - 16) * CellWidth;
+            const double Y = (I % Columns - 17.5) * CellWidth;
             const double Z = (I / Columns + .5) * CellHeight - 130.;
             int32 Hits = 0;
             for (const auto& Box : Parts)
@@ -61,13 +61,13 @@ bool FGHWallTest::RunTest(const FString&)
     const auto Door = Parts[0];
     const auto Hole = Changed;
     TestTrue(TEXT("门洞从底边到肩高贯通，保留墙脚和梁接头"), Base(Door) && Top(Door) &&
-        FMath::IsNearlyEqual(Fraction(Hole), 53. / OriginalCount) &&
-        FMath::IsNearlyEqual(Fraction(Door), 168. / OriginalCount) && Covered(Door) && Covered(Hole));
+        FMath::IsNearlyEqual(Fraction(Hole), 64. / OriginalCount) &&
+        FMath::IsNearlyEqual(Fraction(Door), 196. / OriginalCount) && Covered(Door) && Covered(Hole));
     bool bClear = true;
     for (int32 Row = 0; Row < 10; ++Row)
-        for (int32 Col = 14; Col <= 18; ++Col)
+        for (int32 Col = 15; Col <= 20; ++Col)
             if (Door[Row * Columns + Col] || !Hole[Row * Columns + Col]) bClear = false;
-    TestTrue(TEXT("门内至少五列十行无阻挡"), bClear);
+    TestTrue(TEXT("门内至少六列十行无阻挡"), bClear);
     Reject(TEXT("重复挖洞没有变化"), Door, Foot, Head, EStroke::Cut);
     Reject(TEXT("完整墙不再填充"), {}, Foot, Head, EStroke::Patch);
     TestTrue(TEXT("反向从墙另一侧补洞只填入缺失格"),
@@ -82,11 +82,11 @@ bool FGHWallTest::RunTest(const FString&)
     TestTrue(TEXT("下片连地基，上片保留顶接头，形心与切除量正确"),
         Base(Parts[0]) && !Top(Parts[0]) && !Base(Parts[1]) && Top(Parts[1]) &&
         Centroid(Parts[0]).Equals(FVector(0,0,-90)) && Centroid(Parts[1]).Equals(FVector(0,0,90)) &&
-        FMath::IsNearlyEqual(Fraction(Changed), 85. / OriginalCount) && Boxes(Parts[0]).Num() == 1 && Boxes(Parts[1]).Num() == 1 &&
+        FMath::IsNearlyEqual(Fraction(Changed), 100. / OriginalCount) && Boxes(Parts[0]).Num() == 1 && Boxes(Parts[1]).Num() == 1 &&
         Covered(Parts[0]) && Covered(Parts[1]));
     if (!TestTrue(TEXT("横切门洞剩下两脚和一片顶部，重复穿过空格不计变化"),
         Edit(Door, Left, Right, EStroke::Cut, Changed, Parts) && Parts.Num() == 3 &&
-        FMath::IsNearlyEqual(Fraction(Changed), 60. / OriginalCount) && Covered(Changed))) return false;
+        FMath::IsNearlyEqual(Fraction(Changed), 70. / OriginalCount) && Covered(Changed))) return false;
     auto Sum = Changed;
     for (const auto& Part : Parts)
     {
@@ -111,12 +111,12 @@ bool FGHWallTest::RunTest(const FString&)
         Edit(Sides, Bottom, Ceiling, EStroke::Patch, Changed, Parts) && Changed == Gap &&
         Parts.Num() == 1 && Valid(Parts[0]) && Fraction(Parts[0]) == 1.);
     TestTrue(TEXT("可在同墙多片并集上横切"), Edit(Sides, Left, Right, EStroke::Cut, Changed, Parts) &&
-        Parts.Num() == 4 && FMath::IsNearlyEqual(Fraction(Changed), 60. / OriginalCount));
+        Parts.Num() == 4 && FMath::IsNearlyEqual(Fraction(Changed), 70. / OriginalCount));
 
     TArray<uint8> BottomCell;
     BottomCell.Init(0, Count);
     BottomCell[Columns / 2] = 1;
-    const FVector Edge(0,0,-65), Outside(0,0,-64.999);
+    const FVector Edge(0,10,-65), Outside(0,10,-64.999);
     TestTrue(TEXT("单点恰好相距五十五厘米也命中底边一格"),
         Edit(BottomCell, Edge, Edge, EStroke::Cut, Changed, Parts) && Changed == BottomCell && Parts.IsEmpty());
     Reject(TEXT("略超半径不命中"), BottomCell, Outside, Outside, EStroke::Cut);
@@ -153,13 +153,15 @@ bool FGHWallStrokeTest::RunTest(const FString&)
     Blank.Init(0, Count);
     auto Initial = Blank;
     for (int32 Row = 0; Row <= 12; ++Row)
-        for (int32 Col = 8; Col <= 24; ++Col)
+        for (int32 Col = 8; Col <= 27; ++Col)
             Initial[Row * Columns + Col] = 1;
     bool bOriginal = !Original(-1) && !Original(Count);
     for (int32 I = 0; I < Count; ++I) bOriginal &= Original(I) == (Initial[I] != 0);
-    TestTrue(TEXT("扩展范围沿用原墙原点、尺寸和质量"), bOriginal && Count == 693 && OriginalCount == 221 &&
+    TestTrue(TEXT("扩展范围沿用原墙原点、尺寸和质量"), bOriginal && Count == 756 && OriginalCount == 260 &&
         ChunkSize == 8 && Valid(Initial) && Base(Initial) && Top(Initial) && Fraction(Initial) == 1. &&
-        At(16,6).IsZero() && At(32,20).Equals(FVector(0,16 * CellWidth,280)) &&
+        At(17,6).Equals(FVector(0,-10,0)) && At(18,6).Equals(FVector(0,10,0)) &&
+        At(8,6).Equals(FVector(0,-190,0)) && At(27,6).Equals(FVector(0,190,0)) &&
+        At(35,20).Equals(FVector(0,350,280)) &&
         Centroid(Initial).IsNearlyZero() && Boxes(Initial).Num() == 1);
     TestTrue(TEXT("只有铺设、填充和补墙新增材料"), Adds(EStroke::Line) && Adds(EStroke::Fill) &&
         Adds(EStroke::Patch) && !Adds(EStroke::Cut) && !Adds(EStroke::Erase));
@@ -190,14 +192,14 @@ bool FGHWallStrokeTest::RunTest(const FString&)
         Edit(Blank,End,Start,EStroke::Line,Changed,Parts) && Changed == Stair && Parts.Num() == 1 && Parts[0] == Stair);
     Reject(TEXT("拖过同一条线不重复计量"), Stair, Start, End, EStroke::Line);
     Reject(TEXT("左侧地基外点建拒绝"), Blank, At(6,0), At(6,0), EStroke::Line);
-    Reject(TEXT("右侧地基外框选拒绝"), Blank, At(26,0), At(32,3), EStroke::Fill);
+    Reject(TEXT("右侧地基外框选拒绝"), Blank, At(28,0), At(35,3), EStroke::Fill);
     Reject(TEXT("离开地基的首笔框选拒绝"), Blank, At(7,1), At(25,2), EStroke::Fill);
     Reject(TEXT("空白地基不能用补墙起笔"), Blank, At(16,0), At(16,0), EStroke::Patch);
-    Reject(TEXT("角接触不能从旧墙延伸"), {}, At(25,13), At(25,13), EStroke::Line);
+    Reject(TEXT("角接触不能从旧墙延伸"), {}, At(28,13), At(28,13), EStroke::Line);
     Reject(TEXT("非法操作不产生局部变化"), {}, Start, End, EStroke(255));
-    const FVector Offset = At(24,0) + FVector(20,CellWidth * .49,9.9);
+    const FVector Offset = At(27,0) + FVector(20,CellWidth * .49,9.9);
     if (!TestTrue(TEXT("点建量化到地基最右一格，允许从有厚度的表面起笔"),
-        Edit(Blank,Offset,Offset,EStroke::Line,Changed,Parts) && Parts.Num() == 1 && Changed[24] &&
+        Edit(Blank,Offset,Offset,EStroke::Line,Changed,Parts) && Parts.Num() == 1 && Changed[27] &&
         FMath::IsNearlyEqual(Fraction(Changed),1. / OriginalCount))) return false;
     const auto RightFoot = Parts[0];
     TestTrue(TEXT("可从另一处地基向上加独立支撑"),
@@ -207,12 +209,12 @@ bool FGHWallStrokeTest::RunTest(const FString&)
 
     // 右侧延伸穿过第 24、32 列的分块边界，重合的墙顶不计入新增量。
     if (!TestTrue(TEXT("从旧墙向右连续铺设至包络末列"),
-        Edit({},At(23,12),At(32,12),EStroke::Line,Changed,Parts) && Parts.Num() == 1 &&
+        Edit({},At(23,12),At(35,12),EStroke::Line,Changed,Parts) && Parts.Num() == 1 &&
         FMath::IsNearlyEqual(Fraction(Changed),8. / OriginalCount) && !Changed[12 * Columns + 24] &&
-        FMath::IsNearlyEqual(Fraction(Parts[0]),229. / OriginalCount))) return false;
+        FMath::IsNearlyEqual(Fraction(Parts[0]),268. / OriginalCount))) return false;
     const auto Extended = Parts[0];
     auto Steps = Initial;
-    for (int32 Col = 25; Col <= 32; ++Col)
+    for (int32 Col = 28; Col <= 35; ++Col)
     {
         const FVector Point = At(Col,12);
         if (!TestTrue(TEXT("从支撑端逐格点建，每步只增一格"),
@@ -222,7 +224,7 @@ bool FGHWallStrokeTest::RunTest(const FString&)
     }
     TestTrue(TEXT("跨块拖建与依次点建得到相同格表"), Steps == Extended);
     TestTrue(TEXT("切墙工具可删延伸格"),
-        Edit(Extended,At(32,12),At(32,12),EStroke::Cut,Changed,Parts) &&
+        Edit(Extended,At(35,12),At(35,12),EStroke::Cut,Changed,Parts) &&
         FMath::IsNearlyEqual(Fraction(Changed),3. / OriginalCount));
     Reject(TEXT("补墙扫过满墙边缘也不填扩展格"), {}, At(24,12), At(24,12), EStroke::Patch);
 
@@ -272,20 +274,20 @@ bool FGHOpeningTest::RunTest(const FString&)
         {
             const int32 Row = I / Columns - Bottom;
             const int32 Width = Row >= 0 && Row < int32(Widths.size()) ? Widths.begin()[Row] : 0;
-            const bool bHole = 2 * FMath::Abs(I % Columns - Columns / 2) < Width;
+            const bool bHole = FMath::Abs(2 * (I % Columns) + 1 - Columns) < Width;
             if (!TestTrue(TEXT("每一行左右对称，实际碰撞材料与预览互补"),
                 bool(Changed[I]) == bHole && bool(Parts[0][I]) == (Original(I) && !bHole))) return;
         }
     };
-    Check(EOpening::Door, FVector(0,0,90), 0, {7,7,7,7,7,7,7,7,7,7,7});
-    Check(EOpening::Arch, FVector(0,0,-90), 0, {7,7,7,7,7,7,7,7,7,7,5,3});
-    Check(EOpening::Round, FVector::ZeroVector, 3, {3,5,7,7,7,5,3});
-    Check(EOpening::Window, FVector(0,0,120), 7, {7,7,7,7,7});
+    Check(EOpening::Door, FVector(0,0,90), 0, {8,8,8,8,8,8,8,8,8,8,8});
+    Check(EOpening::Arch, FVector(0,0,-90), 0, {8,8,8,8,8,8,8,8,8,8,6,4});
+    Check(EOpening::Round, FVector::ZeroVector, 2, {4,6,8,8,8,8,6,4});
+    Check(EOpening::Window, FVector(0,0,120), 7, {8,8,8,8,8});
     const FVector Edge(0,160,-120);
     if (!TestTrue(TEXT("边角方窗整体内移且不截断"),
         Edit({}, Edge, Edge, EStroke::Cut, Changed, Parts, EOpening::Window) && Parts.Num() == 1 &&
-        Boxes(Changed).Num() == 1 && Boxes(Changed)[0].Extent.Equals(FVector(10,CellWidth * 3.5,50)) &&
-        Centroid(Changed).Equals(FVector(0,4 * CellWidth,-60)))) return false;
+        Boxes(Changed).Num() == 1 && Boxes(Changed)[0].Extent.Equals(FVector(10,CellWidth * 4,50)) &&
+        Centroid(Changed).Equals(FVector(0,5 * CellWidth,-60)))) return false;
     const auto Before = Parts;
     const auto Mask = Changed;
     TestTrue(TEXT("缺料、错误工具、拖动和未知形状不能产生残缺洞口，拒绝时输出不变"),

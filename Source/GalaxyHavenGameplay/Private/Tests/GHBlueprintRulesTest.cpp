@@ -1,4 +1,5 @@
 #include "Building/GHBlueprintInternal.h"
+#include "Building/GHBuildValidation.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHWallCatalog.h"
@@ -42,10 +43,10 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
         HighPost.HostId = 4;
         HighPost.Level = 1;
         HighPost.Slot = 5;
-        // 220 kg 上柱距支撑线 184 cm，合力偏移约 39.69 cm。
-        TestTrue(TEXT("计入上层重量和偏载容差"), DetachedGroups(Parts, 1, {}, {1., 40.}).IsEmpty() &&
-            !DetachedGroups(Parts, 1, {}, {1., 39.}).IsEmpty() &&
-            !Failures(Parts, Parts[0].Floor, nullptr, {1., 39.}).IsEmpty());
+        // 220 kg 上柱距支撑线 180 cm，合力偏移约 38.82 cm。
+        TestTrue(TEXT("计入上层重量和偏载容差"), DetachedGroups(Parts, 1, {}, {1., 39.}).IsEmpty() &&
+            !DetachedGroups(Parts, 1, {}, {1., 38.}).IsEmpty() &&
+            !Failures(Parts, Parts[0].Floor, nullptr, {1., 38.}).IsEmpty());
     }
 
     FPiece Anchor;
@@ -54,7 +55,7 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
     FPiece Previous;
     Previous.Id = 71;
     Previous.bRemoved = true;
-    FBlueprintPlan Built;
+    FConstructionPlan Built;
     if (!TestTrue(TEXT("历史号之后分配"), Blueprint::Expand({Previous}, Hut, Anchor, 0, false, nullptr, Built) ==
         EPlacement::Ready && Built.Added.Num() == 13 && Built.Added[0].Id == 72 &&
         Built.Added[0].FoundationDepth == 81. && Built.Added[9].HostId == 80)) return false;
@@ -87,7 +88,7 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
             DecodeBlueprint(Encoded, Loaded) && Loaded.Parts.Num() == 13 &&
             Loaded.Parts[5].Surface == EGHWallSurface::RedBrick && Loaded.Parts[6].Surface == EGHWallSurface::Gabion &&
             Loaded.Parts[5].WallDefinitionId == 9002 && Loaded.Parts[6].WallDefinitionId == 9011);
-        FBlueprintCost Bill;
+        FConstructionCost Bill;
         TestTrue(TEXT("不同加固墙按各自配方累计"), Bill.AddWall(Walls, Colored.Parts[5]) == 9002 &&
             Bill.AddWall(Walls, Colored.Parts[6]) == 9011 && Bill.Version == Walls.Version &&
             Bill.Required(GH::Inventory::Brick) == 2 && Bill.Required(GH::Inventory::Metal) == 1 &&
@@ -99,29 +100,19 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
         InvalidWall.WallDefinitionId = MAX_int32;
         TestTrue(TEXT("不存在的方案不能按材质选价"), !Bill.AddWall(Walls, InvalidWall) && Bill.Changes == Before);
 
-        auto Old = Hut;
-        Old.Parts[5].WallDefinitionId = Old.Parts[6].WallDefinitionId = 0;
-        FBlueprintCost Legacy;
-        TestTrue(TEXT("第一版石墙按默认石墙收费"), EncodeBlueprint(Old, Encoded) && Encoded[0] == 1 &&
-            DecodeBlueprint(Encoded, Loaded) && Legacy.AddWall(Walls, Loaded.Parts[5]) == DefaultStoneWall);
-        Old.Parts[5].Surface = EGHWallSurface::Steel;
-        TestTrue(TEXT("第二版钢板墙按唯一方案收费"), EncodeBlueprint(Old, Encoded) && Encoded[0] == 2 &&
-            DecodeBlueprint(Encoded, Loaded) && Legacy.AddWall(Walls, Loaded.Parts[5]) == 9009 &&
-            Legacy.Required(GH::Inventory::Metal) == 2 && Legacy.Required(GH::Inventory::IronOre) == 1);
-        auto Duplicate = Walls;
-        auto Alternative = Old.Parts[5];
-        Alternative.WallDefinitionId = 9900;
-        auto& Added = Duplicate.Entries.AddDefaulted_GetRef();
-        Added.Id = Alternative.WallDefinitionId;
-        Added.Surface = Alternative.Surface;
-        Added.Costs.Init(0, GH::Inventory::ResourceCount);
-        Added.Costs[GH::Inventory::IronOre] = 3;
-        Duplicate.CaptureValues(nullptr);
-        FBlueprintCost Alternate;
-        TestTrue(TEXT("换价后不能混入旧账单"), !Legacy.AddWall(Duplicate, Alternative));
-        TestTrue(TEXT("旧表面有歧义拒绝，第三版按具体编号收费"),
-            !Alternate.AddWall(Duplicate, Old.Parts[5]) && Alternate.AddWall(Duplicate, Alternative) == 9900 &&
-            Alternate.Required(GH::Inventory::IronOre) == 3 && !Alternate.Required(GH::Inventory::Metal));
+        auto WithoutRecipe = Hut;
+        WithoutRecipe.Parts[5].WallDefinitionId = 0;
+        TestFalse(TEXT("缺少配方不能按外观猜价"), EncodeBlueprint(WithoutRecipe, Encoded));
+        TestTrue(TEXT("缺少配方不变更报价"), !Bill.AddWall(Walls, WithoutRecipe.Parts[5]) && Bill.Changes == Before);
+        for (uint8 Version : {1, 2, 3, 4, 6})
+        {
+            auto Unsupported = Bytes;
+            Unsupported[0] = Version;
+            TestFalse(TEXT("拒绝不同网格或未知版本"), DecodeBlueprint(Unsupported, Loaded));
+        }
+        auto Repriced = Walls;
+        ++Repriced.Version;
+        TestFalse(TEXT("换价后不能混入旧账单"), Bill.AddWall(Repriced, Colored.Parts[5]) != 0);
         Colored.Parts[5].WallDamage.Add({0, 1});
         TestFalse(TEXT("手工模板不能夹带运行时伤痕"), EncodeBlueprint(Colored, Encoded));
         Colored.Parts[5].WallDamage.Reset();
@@ -165,10 +156,10 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
     Item.Id = 14;
     Item.Kind = EPart::Decor;
     Item.FloorId = 1;
-    TestTrue(TEXT("摆件侵入楼梯实心盒"), ValidateBlueprint(Invalid) == EPlacement::Occupied);
+    TestTrue(TEXT("摆件侵入梯段通行净空"), ValidateBlueprint(Invalid) == EPlacement::Clearance);
     Item.Level = 1;
     Item.HostId = 9;
-    TestTrue(TEXT("摆件不能落在梯口"), ValidateBlueprint(Invalid) == EPlacement::NeedSupport);
+    TestTrue(TEXT("摆件不能落在梯口"), ValidateBlueprint(Invalid) == EPlacement::Clearance);
 
     FBlueprintDesign Square;
     for (int32 I = 0; I < 4; ++I)
@@ -184,7 +175,7 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
     Square.Parts[3].Floor.AddToTranslation(FVector(0, 0, 1));
     TestTrue(TEXT("不同高度"), CaptureBlueprint(Square.Parts, {1, 2, 3, 4}, 1, Captured, Original) == EPlacement::Uneven);
 
-    FBlueprintPlan Changed;
+    FConstructionPlan Changed;
     FPiece Identity;
     if (!TestTrue(TEXT("镜像再转九十度"), Blueprint::Expand({}, Hut, Identity, 1, true, nullptr, Changed) ==
         EPlacement::Ready && Changed.Built[1].Slot == 0 && Changed.Built[1].Rotation == 6 &&
@@ -280,8 +271,8 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
     auto Survivors = World;
     Survivors.RemoveAt(5);
     int32 Rejected = 0;
-    TestTrue(TEXT("补墙接入现有地基"), Blueprint::CheckBatch(Survivors, Changed.Added, {}, 1., Rejected) == EPlacement::Ready);
-    TestTrue(TEXT("调低承载拒绝整批"), Blueprint::CheckBatch(Survivors, Changed.Added, {}, .01, Rejected) ==
+    TestTrue(TEXT("补墙接入现有地基"), Validation::CheckBatch(Survivors, Changed.Added, {}, 1., Rejected) == EPlacement::Ready);
+    TestTrue(TEXT("调低承载拒绝整批"), Validation::CheckBatch(Survivors, Changed.Added, {}, .01, Rejected) ==
         EPlacement::Overload && Rejected > 0);
     World.Add(Changed.Added[0]);
     TestTrue(TEXT("同槽同外观不同 ID"), Blueprint::Expand(World, {}, Identity, 0, false, &Site, Changed) ==
@@ -327,14 +318,14 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
         Decor.Kind = EPart::Decor;
         Decor.FloorId = 1;
         Decor.HostId = Level ? 4 : 0;
-        Decor.Level = uint8(Level);
+        Decor.Level = Level;
         Decor.Offset = FIntPoint(X, Y);
     }
-    if (!TestTrue(TEXT("64 件蓝图满额往返"), Dense.Parts.Num() == 64 && EncodeBlueprint(Dense, Bytes) &&
+    if (!TestTrue(TEXT("64 件蓝图往返"), Dense.Parts.Num() == 64 && EncodeBlueprint(Dense, Bytes) &&
         DecodeBlueprint(Bytes, Decoded) && Decoded.Parts.Num() == 64)) return false;
     Invalid = Dense;
-    Invalid.Parts.AddDefaulted();
-    TestTrue(TEXT("第 65 件立即拒绝"), ValidateBlueprint(Invalid) == EPlacement::Limit);
+    Invalid.Parts.SetNum(MaxDesignParts + 1);
+    TestTrue(TEXT("超过设计容量立即拒绝"), ValidateBlueprint(Invalid) == EPlacement::Limit);
 
     if (FParse::Param(FCommandLine::Get(), TEXT("GHBlueprintLoad")))
     {
@@ -347,7 +338,7 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
             constexpr int32 Warmup = 16, Samples = 101;
             TArray<double> Times;
             Times.Reserve(Samples);
-            FBlueprintPlan Result;
+            FConstructionPlan Result;
             for (int32 I = -Warmup; I < Samples; ++I)
             {
                 const double Start = FPlatformTime::Seconds();

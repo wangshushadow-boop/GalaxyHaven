@@ -47,7 +47,7 @@ bool FGHWallReplacementTest::RunTest(const FString&)
         PlanWall(Edit.Pending,4,FVector::ZeroVector,FVector::ZeroVector,Wall::EStroke::Cut,
             Mask,&Cut,INDEX_NONE,Wall::EOpening::Door) == EPlacement::Ready && Cut.Pending[3].bStone &&
         Cut.Pending[3].Surface == EGHWallSurface::Copper && Cut.Pending[3].WallDefinitionId == 9008 &&
-        FMath::IsNearlyEqual(Cut.Pending[3].MassKg(),690. * 144 / 221));
+        FMath::IsNearlyEqual(Cut.Pending[3].MassKg(),690. * 172 / 260));
     TestTrue(TEXT("已替换的旧号和石墙均不可再升"),
         PlanWallReplacement(Edit.Pending,2,false,New) == EPlacement::Stale &&
         PlanWallReplacement(Edit.Pending,4,false,New) == EPlacement::NeedWholeWall);
@@ -59,7 +59,7 @@ bool FGHWallReplacementTest::RunTest(const FString&)
     TestTrue(TEXT("门框复用居中门洞，后续也不提供梁座"),
         PlanWallReplacement(Bare,2,true,New,&Edit) == EPlacement::Ready &&
         New.bDoorFrame && !New.bStone && New.WallId == 3 && New.Id == 3 &&
-        Algo::Count(New.Cells,uint8(1)) == 144 && !New.Supports(Part(4,EPart::Beam)) && Base.Supports(New));
+        Algo::Count(New.Cells,uint8(1)) == 172 && !New.Supports(Part(4,EPart::Beam)) && Base.Supports(New));
     Bare[1].WallId = 2;
     Bare[1].Cells = New.Cells;
     TestTrue(TEXT("切割墙不可整件替换"),
@@ -70,7 +70,7 @@ bool FGHWallReplacementTest::RunTest(const FString&)
         !New.WallId && New.Cells.IsEmpty() && New.bStone && Edit.Pending[1].bRemoved && Bare[1].WallId == 2);
     TestTrue(TEXT("补满木墙改门框，新门框使用自身编号"),
         PlanWallReplacement(Bare,2,true,New) == EPlacement::Ready && New.bDoorFrame && New.WallId == 3 &&
-        Algo::Count(New.Cells,uint8(1)) == 144);
+        Algo::Count(New.Cells,uint8(1)) == 172);
     Bare[1].bDoorFrame = true;
     TestTrue(TEXT("补满门框不能改为石墙"), PlanWallReplacement(Bare,2,false,New) == EPlacement::NeedWholeWall);
     Bare[1].bDoorFrame = false;

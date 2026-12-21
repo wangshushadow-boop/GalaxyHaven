@@ -13,7 +13,8 @@ class GALAXYHAVENGAMEPLAY_API UGHBlueprintComponent : public UActorComponent
 public:
     UGHBlueprintComponent();
     // 返回请求号，0 表示未提交。带现场成员时同时申请原址记录。
-    int32 Register(const GH::Building::FBlueprintDesign& Design, const TArray<int32>& Ids = {}, int32 BaseId = 0);
+    int32 Register(const GH::Building::FBlueprintDesign& Design, const TArray<int32>& Ids = {}, int32 BaseId = 0,
+        bool bRecordSite = true);
     int32 Completed() const { return Last; }
     GH::Building::EPlacement Result() const { return Status; }
     FGuid Handle() const { return Key; }
@@ -21,25 +22,38 @@ public:
     void Forget(FGuid SiteId);
     FGuid LastSite;
 
+    GH::Building::EPlacement PrepareRemount(const GH::Building::FConstructionPlan& Plan,
+        TArray<GH::Building::FSiteUpdate>& Updates) const;
+    void PublishRemount(TArray<GH::Building::FSiteUpdate>& Updates);
+
     // SiteId 为空时预览登记的设计，否则预览该原址，使用 SubmitBuild 确认。
     GH::Building::EPlacement Preview(FVector Eye, FVector Aim, int32 Turns, bool bMirror, bool bFree, int32 Lift,
-        FGuid SiteId, GH::Building::FBlueprintPlan& Out, FGHBuildRequest& Request) const;
+        FGuid SiteId, GH::Building::FConstructionPlan& Out, FGHBuildRequest& Request,
+        FVector EndAim = FVector::ZeroVector) const;
     GH::Building::EPlacement Decide(const FGHBuildRequest& Request, int32& PieceId);
 private:
     UFUNCTION(Server, Reliable)
-    void ServerPart(int32 Serial, int32 Total, int32 Offset, const TArray<uint8>& Bytes);
+    void ServerPart(int32 Serial, int32 Total, uint32 Digest, int32 Offset, const TArray<uint8>& Bytes);
     UFUNCTION(Client, Reliable)
     void ClientRegistered(int32 Serial, uint8 Code, FGuid Id);
     UFUNCTION(Client, Reliable)
-    void ClientSite(FGuid Id, int32 Revision, const TArray<uint8>& Bytes);
+    void ClientSite(FGuid Id, int32 Revision, int32 Total, uint32 Digest, int32 Offset, const TArray<uint8>& Bytes);
     UFUNCTION(Server, Reliable)
     void ServerForget(FGuid Id);
 
-    void SaveSite(GH::Building::FBuildSite Site);
+    void SaveSite(GH::Building::FBuildSite Site, const TArray<uint8>& Bytes);
     void Accept(int32 Serial, const TArray<uint8>& Bytes);
     static constexpr int32 MaxSites = 16;
     int32 Incoming = 0;
     int32 Size = 0;
+    uint32 UploadDigest = 0;
+    bool bWaitingRecord = false;
+    bool bRecord = false;
+    FGuid ReceivingSite;
+    int32 ReceivingRevision = 0;
+    int32 ReceivingSize = 0;
+    uint32 ReceivingDigest = 0;
+    TArray<uint8> Download;
     double Deadline = 0.;
     double Window = 0.;
     int32 Attempts = 0;

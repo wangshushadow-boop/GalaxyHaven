@@ -152,7 +152,7 @@ bool FGHGridSupportNetworkTest::RunTest(const FString&)
             return Submit(Result,Expected);
         };
         using Action = EGHBuildAction;
-        if (Phase == 1) return Edit(Action::Line,Cell(8,0) - FVector(0,0,10),Cell(8,16));
+        if (Phase == 1) return Edit(Action::Line,Cell(8,0) + FVector(0,4,-10),Cell(8,16));
         if (Phase == 2) return Edit(Action::Line,Cell(8,16),Cell(24,16));
         if (Phase == 3) return Edit(Action::Erase,Cell(8,1),Cell(24,16));
         if (Phase < 36)
@@ -161,14 +161,14 @@ bool FGHGridSupportNetworkTest::RunTest(const FString&)
             const FVector Next = Step <= 16 ? Cell(8,Step) : Cell(8 + Step - 16,16);
             return Edit(Action::Line,Next,Next);
         }
-        // 边中柱横向占据 [-16,16] 厘米，高 290 厘米。斜线先跨列再跨行，
-        // 两个端点格均空，只有中间的 (15,14) 格与柱顶重叠。
+        // 边中柱横向占据 [-20,20] 厘米，高 300 厘米。斜线先跨列再跨行，
+        // 两个端点格均空，只有中间的 (17,14) 格与柱顶重叠。
         if (Phase == 36)
             return Submit(Local->PreviewBuild(Floor.TransformPosition(FVector(60,30,195)),
                 -Floor.GetUnitAxis(EAxis::Z),EPart::Post,0,Plan,Request,false,0,0,6));
-        if (Phase == 37) return Edit(Action::Line,Cell(14,14),Cell(15,15),EPlacement::Occupied);
-        if (Phase == 38) return Edit(Action::Line,Cell(14,14),Cell(15,15));
-        if (Phase == 39) return Edit(Action::Erase,Cell(14,14),Cell(15,15));
+        if (Phase == 37) return Edit(Action::Line,Cell(16,14),Cell(17,15),EPlacement::Occupied);
+        if (Phase == 38) return Edit(Action::Line,Cell(16,14),Cell(17,15));
+        if (Phase == 39) return Edit(Action::Erase,Cell(16,14),Cell(17,15));
         if (Phase == 40) return Edit(Action::Line,Cell(24,16),Cell(24,0));
         if (Phase == 42) return Edit(Action::Line,Cell(8,7),Cell(8,7));
         if (Phase == 43) return Edit(Action::Erase,Cell(24,15),Cell(24,0));

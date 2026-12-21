@@ -1,42 +1,50 @@
 #include "Building/GHBlockGeometry.h"
+#include "Building/GHBuildGeometry.h"
 
 namespace GH::Building::Block
 {
     namespace
     {
-        bool Decode(TConstArrayView<uint8> Cells, TArray<uint8>& Grid, bool bOccupancyOnly = false)
+        // 逐段复用同一缓冲，空段不会进入遍历。跨段的邻格用完整格表复核。
+        template<typename F>
+        void VisitSections(TConstArrayView<uint8> Cells, bool bOccupancyOnly, F Visit)
         {
-            if (Cells.IsEmpty() || Cells.Num() % 2 || Cells.Num() > 2 * Count) return false;
-            Grid.Init(0, Count);
-            for (int32 Offset = 0; Offset < Cells.Num(); Offset += 2)
+            if (!ValidEncoding(Cells)) return;
+            TArray<uint8> Grid;
+            for (int32 Start = 0; Start < Cells.Num();)
             {
-                const int32 I = KeyAt(Cells, Offset);
-                const uint8 Material = MatAt(Cells, Offset);
-                if (I >= Count || Grid[I]) return false;
-                Grid[I] = bOccupancyOnly ? 1 : Material;
+                Grid.Init(0, SectionCells);
+                const int32 Number = SectionOf(KeyAt(Cells,Start));
+                int32 End = Start;
+                while (End < Cells.Num() && SectionOf(KeyAt(Cells,End)) == Number)
+                {
+                    Grid[LocalIndex(KeyAt(Cells,End))] = bOccupancyOnly ? 1 : MatAt(Cells,End);
+                    End += Stride;
+                }
+                Visit(Grid,Number,Start,End);
+                Start = End;
             }
-            return true;
         }
 
         // 从未取走的格开始依次沿 X、Y、Z 扩展，整行或整层都匹配才接纳。
         // 提取外露面时锁住法线轴。下一格若恰好是 16 的倍数，留给下一块处理。
-        Wall::FBoxPart Take(uint8* Grid, FIntVector First, int32 LockedAxis)
+        Wall::FBoxPart Take(uint8* Grid, int64 Base, FIntVector First, int32 LockedAxis)
         {
             FIntVector Last = First;
-            const uint8 Value = Grid[Index(First)];
+            const uint8 Value = Grid[Index(First) - Base];
             if (LockedAxis != 0)
-                while (Last.X + 1 < Width / 2 && (Last.X + 1) % Side && Grid[Index(Last)+1] == Value)
+                while (Last.X + 1 < Width / 2 && (Last.X + 1) % Side && Grid[Index(Last) - Base + 1] == Value)
                     ++Last.X;
 
             const auto RowMatches = [&](int32 Y, int32 Z)
             {
-                const int32 Start = Index({First.X, Y, Z});
+                const int32 Start = LocalIndex(Index({First.X, Y, Z}));
                 for (int32 I = 0; I <= Last.X - First.X; ++I)
                     if (Grid[Start + I] != Value) return false;
                 return true;
             };
             if (LockedAxis != 1)
-                while (Last.Y + 1 < Height && (Last.Y + 1) % Side && RowMatches(Last.Y + 1, First.Z))
+                while ((Last.Y + 1) % Side && RowMatches(Last.Y + 1, First.Z))
                     ++Last.Y;
 
             if (LockedAxis != 2)
@@ -50,99 +58,127 @@ namespace GH::Building::Block
 
             for (int32 Z = First.Z; Z <= Last.Z; ++Z)
             for (int32 Y = First.Y; Y <= Last.Y; ++Y)
-                FMemory::Memzero(Grid + Index({First.X, Y, Z}), Last.X - First.X + 1);
+                FMemory::Memzero(Grid + (Index({First.X, Y, Z}) - Base), Last.X - First.X + 1);
 
             const FVector A = Center(First), B = Center(Last);
             return {(A+B) * .5, ((A-B).GetAbs() + FVector(Size)) * .5};
         }
     }
 
-    FName VisualTag(int32 ChunkIndex)
+    bool TouchBase(const FPiece& Base, FIntVector Cell)
     {
-        static const FName Tags[] = {
-            TEXT("HomeBlock0"), TEXT("HomeBlock1"), TEXT("HomeBlock2"), TEXT("HomeBlock3"),
-            TEXT("HomeBlock4"), TEXT("HomeBlock5"), TEXT("HomeBlock6"), TEXT("HomeBlock7")
-        };
-        return ChunkIndex >= 0 && ChunkIndex < 8 ? Tags[ChunkIndex] : NAME_None;
+        static_assert(Side * Size == Geometry::Storey);
+        if (!Contains(Cell) || Cell.Y % Side || !Base.Fixed()) return false;
+        if (Base.Kind == EPart::Foundation ? Cell.Y != 0 : !IsDeck(Base.Kind) || int64(Base.Level) + 1 != Cell.Y / Side)
+            return false;
+        if (!Base.Drill.Edited() && Base.Kind != EPart::StairDeck) return true;
+        const auto Contact = Geometry::Turn(Center(Cell), 4 - Base.Rotation/6);
+        // 支点为格底中心。承重和快照逐格复核，不为每个接触点重建整块楼板的碰撞数组。
+        if (!Base.Drill.Edited())
+            return Contact.X < Geometry::Entry || Contact.X > Geometry::Exit ||
+                FMath::Abs(Contact.Y) > Geometry::RunWidth;
+        const double Surface = Base.Extent().Z;
+        return Base.Drill.Boxes.ContainsByPredicate([&](const FBox& Box)
+        {
+            return FMath::Abs(Box.Max.Z - Surface) < .01 &&
+                Contact.X >= Box.Min.X && Contact.X <= Box.Max.X &&
+                Contact.Y >= Box.Min.Y && Contact.Y <= Box.Max.Y;
+        });
     }
 
-    uint8 DirtyChunks(TConstArrayView<uint8> Before, TConstArrayView<uint8> After, uint8* CollisionMask)
+    FName VisualTag(int32 ChunkIndex)
     {
-        uint8 Visual = 0, Collision = 0;
-        if (Before.Num() % 2 || After.Num() % 2)
+        // 共用同一 FName 基名，实例序号错开负段，避免把每个高度写成全局新名字。
+        return FName(TEXT("HomeBlock"),ChunkIndex + 4 * SectionLimit + 1);
+    }
+
+    TSet<int32> DirtyChunks(TConstArrayView<uint8> Before, TConstArrayView<uint8> After,
+        TSet<int32>* CollisionMask)
+    {
+        TSet<int32> Visual, Collision;
+        if (!ValidEncoding(Before) || !ValidEncoding(After))
         {
-            if (CollisionMask) *CollisionMask = 255;
-            return 255;
+            if (CollisionMask) CollisionMask->Reset();
+            return Visual;
         }
         int32 A = 0, B = 0;
         while (A < Before.Num() || B < After.Num())
         {
-            const int32 Old = A < Before.Num() ? KeyAt(Before,A) : MAX_int32;
-            const int32 New = B < After.Num() ? KeyAt(After,B) : MAX_int32;
+            const int64 Old = A < Before.Num() ? KeyAt(Before,A) : MAX_int64;
+            const int64 New = B < After.Num() ? KeyAt(After,B) : MAX_int64;
             const bool bSame = Old == New && MatAt(Before,A) == MatAt(After,B);
-            if (Old <= New) A += 2;
-            if (New <= Old) B += 2;
+            if (Old <= New) A += Stride;
+            if (New <= Old) B += Stride;
             if (bSame) continue;
             const FIntVector P = Coord(FMath::Min(Old,New));
             const int32 C = Chunk(P);
-            Visual |= 1 << C;
+            Visual.Add(C);
             if (Old == New) continue;
-            Collision |= 1 << C;
-            // 跨分界面只翻转对应轴的位，不包含共享棱或角的对角块。
-            if (P.X == -1 || P.X == 0) Visual |= 1 << (C ^ 1);
-            if (P.Y == Side-1 || P.Y == Side) Visual |= 1 << (C ^ 2);
-            if (P.Z == -1 || P.Z == 0) Visual |= 1 << (C ^ 4);
+            Collision.Add(C);
+            if (P.X == -1 || P.X == 0) Visual.Add(C ^ 1);
+            if (P.Z == -1 || P.Z == 0) Visual.Add(C ^ 2);
+            if (P.Y % Side == 0) Visual.Add(C - 4);
+            if ((P.Y + 1) % Side == 0) Visual.Add(C + 4);
         }
-        if (CollisionMask) *CollisionMask = Collision;
+        if (CollisionMask) *CollisionMask = MoveTemp(Collision);
         return Visual;
     }
 
-    TArray<Wall::FBoxPart> Boxes(TConstArrayView<uint8> Cells, uint8 Mask)
+    TArray<Wall::FBoxPart> Boxes(TConstArrayView<uint8> Cells, const TSet<int32>* Mask)
     {
         TArray<Wall::FBoxPart> Result;
-        TArray<uint8> Grid;
-        if (!Mask || !Decode(Cells, Grid, true)) return Result;
-        for (int32 Offset = 0; Offset < Cells.Num(); Offset += 2)
+        if (Mask && Mask->IsEmpty()) return Result;
+        VisitSections(Cells,true,[&](TArray<uint8>& Grid, int32 Number, int32 Start, int32 End)
         {
-            const int32 I = KeyAt(Cells, Offset);
-            if (!Grid[I]) continue;
-            const FIntVector P = Coord(I);
-            if (Mask & (1 << Chunk(P))) Result.Add(Take(Grid.GetData(), P, INDEX_NONE));
-        }
+            for (int32 Offset = Start; Offset < End; Offset += Stride)
+            {
+                const int64 I = KeyAt(Cells, Offset);
+                if (!Grid[LocalIndex(I)]) continue;
+                const FIntVector P = Coord(I);
+                if (!Mask || Mask->Contains(Chunk(P)))
+                    Result.Add(Take(Grid.GetData(), SectionStart(Number), P, INDEX_NONE));
+            }
+        });
         return Result;
     }
 
-    void VisitFaces(TConstArrayView<uint8> Cells, FFaceVisitor Visit, uint8 ChunkMask)
+    void VisitFaces(TConstArrayView<uint8> Cells, FFaceVisitor Visit, const TSet<int32>* ChunkMask)
     {
-        TArray<uint8> Grid, Mask;
-        if (!ChunkMask || !Decode(Cells, Grid)) return;
-        // 保留未刷新块的材料用于剔除内面，只遍历待生成的实心格。
+        if (ChunkMask && ChunkMask->IsEmpty()) return;
         TArray<int32> Selected;
-        Selected.Reserve(Cells.Num() / 2);
-        for (int32 Offset = 0; Offset < Cells.Num(); Offset += 2)
+        TArray<uint8> Mask;
+        Mask.Init(0,SectionCells);
+        VisitSections(Cells,false,[&](const TArray<uint8>& Grid, int32 Number, int32 Start, int32 End)
         {
-            const int32 I = KeyAt(Cells, Offset);
-            if (ChunkMask & (1 << Chunk(Coord(I)))) Selected.Add(I);
-        }
-        if (Selected.IsEmpty()) return;
-        Mask.Init(0, Count);
-        for (int32 Axis = 0; Axis < 3; ++Axis)
-        for (int32 Sign : {-1,1})
-        {
-            // 先按完整片段剔除内面，再把本方向的外露面合并。每轮取完后 Mask 重新全空。
-            for (int32 I : Selected)
+            Selected.Reset((End - Start) / Stride);
+            for (int32 Offset = Start; Offset < End; Offset += Stride)
             {
-                FIntVector Neighbour = Coord(I);
-                Neighbour[Axis] += Sign;
-                if (!Contains(Neighbour) || !Grid[Index(Neighbour)]) Mask[I] = Grid[I];
+                const int64 Key = KeyAt(Cells,Offset);
+                if (!ChunkMask || ChunkMask->Contains(Chunk(Coord(Key)))) Selected.Add(LocalIndex(Key));
             }
-            for (int32 I : Selected)
+            const int64 Base = SectionStart(Number);
+            for (int32 Axis = 0; Axis < 3; ++Axis)
+            for (int32 Sign : {-1,1})
             {
-                if (!Mask[I]) continue;
-                const FIntVector P = Coord(I);
-                const auto Bounds = Take(Mask.GetData(), P, Axis);
-                Visit(Bounds, (Axis+1)%3, Axis == 2 ? -Sign : Sign, Grid[I], Chunk(P));
+                for (int32 I : Selected)
+                {
+                    FIntVector Neighbour = Coord(Base + I);
+                    Neighbour[Axis] += Sign;
+                    if (Contains(Neighbour))
+                    {
+                        const int64 Adjacent = Index(Neighbour);
+                        if (SectionOf(Adjacent) == Number ? Grid[LocalIndex(Adjacent)] : Find(Cells,Adjacent)) continue;
+                    }
+                    Mask[I] = Grid[I];
+                }
+                for (int32 I : Selected)
+                {
+                    if (!Mask[I]) continue;
+                    const FIntVector P = Coord(Base + I);
+                    const auto Bounds = Take(Mask.GetData(), Base, P, Axis);
+                    Visit(Bounds, (Axis+1)%3, Axis == 2 ? -Sign : Sign, Grid[I], Chunk(P));
+                }
             }
-        }
+        });
     }
 }

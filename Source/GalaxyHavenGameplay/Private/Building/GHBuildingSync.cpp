@@ -34,12 +34,20 @@ static void TraceBuildingState(const TArray<FGHPlacedPart>& Parts, int32 Revisio
         const auto X = Part.Floor.GetUnitAxis(EAxis::X) * 100000.;
         const auto Z = Part.Floor.GetUnitAxis(EAxis::Z) * 100000.;
         const int64 Pose[] = {Part.Id, Part.FloorId, Part.HostId, Part.Level, Part.Kind, Part.Slot,
-            Part.Rotation, Part.Offset.X, Part.Offset.Y, Part.JointDamageA, Part.JointDamageB,
+            Part.Rotation, Part.Offset.X, Part.Offset.Y, Part.GridCell.X, Part.GridCell.Y,
+            Part.JointDamageA, Part.JointDamageB,
             FMath::RoundToInt64(Origin.X), FMath::RoundToInt64(Origin.Y), FMath::RoundToInt64(Origin.Z),
             FMath::RoundToInt64(X.X), FMath::RoundToInt64(X.Y), FMath::RoundToInt64(X.Z),
             FMath::RoundToInt64(Z.X), FMath::RoundToInt64(Z.Y), FMath::RoundToInt64(Z.Z),
             FMath::RoundToInt64(Part.FoundationDepth * 10.)};
         PoseCRC = FCrc::MemCrc32(Pose, sizeof(Pose), PoseCRC);
+        if (Part.LinkId || Part.Spec.Shape != EGHShape::None)
+        {
+            const int32 Shape[] = {Part.LinkId, int32(Part.Spec.Shape), Part.Spec.Material, Part.Spec.Finish,
+                Part.LocalCm.X, Part.LocalCm.Y, Part.LocalCm.Z};
+            PoseCRC = FCrc::MemCrc32(Shape, sizeof(Shape), PoseCRC);
+            CRC = FCrc::MemCrc32(Shape, sizeof(Shape), CRC);
+        }
         // 完好构件保留原有摘要，受损后两侧按固定顺序参与三端校验。
         if (Part.JointDamageA || Part.JointDamageB)
         {
@@ -56,6 +64,7 @@ static void TraceBuildingState(const TArray<FGHPlacedPart>& Parts, int32 Revisio
                 CRC = FCrc::MemCrc32(&Box.Max,sizeof(FVector),CRC);
             }
         }
+        if (Part.WallCoverCuts) CRC = FCrc::MemCrc32(&Part.WallCoverCuts,sizeof(uint64),CRC);
         for (const auto& Hit : Part.WallDamage)
         {
             const uint16 Pair[] = {Hit.Cell, Hit.Damage};
@@ -91,8 +100,12 @@ void AGHGalaxyGameState::PublishPieces(TConstArrayView<int32> Indices)
         Record.Rotation = Part.Rotation;
         Record.Level = Part.Level;
         Record.HostId = Part.HostId;
+        Record.LinkId = Part.LinkId;
+        Record.Spec = Part.Spec;
+        Record.LocalCm = Part.LocalCm;
         Record.Offset = Part.Offset;
         Record.Floor = Part.Floor;
+        Record.GridCell = Part.GridCell;
         Record.FoundationDepth = Part.FoundationDepth;
         Record.Contacts = Part.Contacts;
         Record.bRemoved = Part.bRemoved;
@@ -105,6 +118,7 @@ void AGHGalaxyGameState::PublishPieces(TConstArrayView<int32> Indices)
         Record.bDoorFrame = Part.bDoorFrame;
         Record.Cells = Part.Cells;
         Record.WallDamage = Part.WallDamage;
+        Record.WallCoverCuts = Part.WallCoverCuts;
         Record.Drill = Part.Drill;
         Record.BrokenSupports = Part.BrokenSupports;
         Record.JointDamageA = Part.JointDamageA;
@@ -163,8 +177,16 @@ GH::Building::EApply AGHGalaxyGameState::ReceiveBuildings(int32 Base, int32 Revi
         Part.Rotation = Record.Rotation;
         Part.Level = Record.Level;
         Part.HostId = Record.HostId;
+        Part.LinkId = Record.LinkId;
+        Part.Spec = Record.Spec;
+        Part.LocalCm = Record.LocalCm;
         Part.Offset = Record.Offset;
         Part.Floor = Record.Floor;
+        Part.GridCell = Record.GridCell;
+        Part.GridOrigin = Part.Floor;
+        if (Part.Kind == EPart::Foundation)
+            Part.GridOrigin.SetLocation(Part.Floor.TransformPosition(
+                FVector(-double(Part.GridCell.X), -double(Part.GridCell.Y), 0.) * Wall::OriginalWidth));
         Part.FoundationDepth = Record.FoundationDepth;
         Part.Contacts = Record.Contacts;
         Part.bRemoved = Record.bRemoved;
@@ -177,6 +199,8 @@ GH::Building::EApply AGHGalaxyGameState::ReceiveBuildings(int32 Base, int32 Revi
         Part.bDoorFrame = Record.bDoorFrame;
         Part.Cells = Record.Cells;
         Part.WallDamage = Record.WallDamage;
+        Part.WallCoverCuts = Record.WallCoverCuts;
+        Part.WallCover = Part.WallCoverCuts;
         Part.Drill = Record.Drill;
         Part.BrokenSupports = Record.BrokenSupports;
         Part.JointDamageA = Record.JointDamageA;
@@ -186,12 +210,18 @@ GH::Building::EApply AGHGalaxyGameState::ReceiveBuildings(int32 Base, int32 Revi
         const auto& Previous = HomePieces[Old];
         if (Previous.Fixed() && Part.Fixed() && Previous.Kind == Part.Kind && Previous.Slot == Part.Slot &&
             Previous.Level == Part.Level && Previous.Rotation == Part.Rotation &&
+            Previous.Spec == Part.Spec && Previous.LinkId == Part.LinkId && Previous.LocalCm == Part.LocalCm &&
             Previous.HostId == Part.HostId && Previous.Offset == Part.Offset &&
             Previous.Floor.Equals(Part.Floor) && Previous.FoundationDepth == Part.FoundationDepth &&
+            Previous.WallCoverCuts == Part.WallCoverCuts &&
             Previous.WallDamage == Part.WallDamage && Previous.Drill == Part.Drill &&
             (Previous.Cells == Part.Cells || (Part.Kind == EPart::Block && Scene && Scene->IsReady())))
         {
-            if (Previous.Cells == Part.Cells) Part.Body = Previous.Body;
+            if (Previous.Cells == Part.Cells)
+            {
+                Part.Body = Previous.Body;
+                Part.WallCover = Previous.WallCover;
+            }
             else Scene->RefreshBlock(Previous,Part);
             ++Old;
         }
@@ -224,28 +254,95 @@ int32 GH::Building::NextBase(int32 Confirmed, int32 Latest, int32 Capacity)
     return Confirmed < 0 || Latest - Confirmed > Capacity ? INDEX_NONE : Confirmed;
 }
 
+static int32 BuildingWords(const FGHPlacedPart& P)
+{
+    return P.BlockWords.Num() + P.WallDamage.Num() + (P.WallCoverCuts ? 2 : 0) + 13 * P.Drill.Boxes.Num();
+}
+
+void GH::Building::FillBuildingPage(FGHBuildingPage& Page, TArrayView<FGHPlacedPart> Outgoing,
+    int32 Limit, int32& Offset, int32& WordOffset)
+{
+    Page.Offset = Offset;
+    Page.Total = Outgoing.Num();
+    int32 Words = 0;
+    while (Offset < Page.Total && Page.Records.Num() < Limit)
+    {
+        auto& Record = Outgoing[Offset];
+        Words += BuildingWords(Record);
+        if (Words > PageWords)
+        {
+            if (!Page.Records.IsEmpty()) break;
+            if (!Record.BlockWords.IsEmpty())
+            {
+                // UE 对每个网络数组使用有限长度，整段可以跨页，收齐前只在本地暂存。
+                const int32 Room = PageWords - (Words - Record.BlockWords.Num());
+                Page.WordTotal = Record.BlockWords.Num();
+                Page.WordOffset = WordOffset;
+                const int32 N = FMath::Min(Room, Page.WordTotal - WordOffset);
+                // Outgoing 是每个控制器独享的快照，与历史和其他连接不共享数组。只复制页头和本页数据。
+                auto Payload = MoveTemp(Record.BlockWords);
+                auto& Fragment = Page.Records.Add_GetRef(Record);
+                Record.BlockWords = MoveTemp(Payload);
+                Fragment.BlockWords.Append(Record.BlockWords.GetData() + WordOffset, N);
+                WordOffset += N;
+                if (WordOffset == Page.WordTotal)
+                {
+                    ++Offset;
+                    WordOffset = 0;
+                }
+                break;
+            }
+        }
+        Page.Records.Add(Record);
+        ++Offset;
+    }
+}
+
 GH::Building::EPage GH::Building::FInbox::Append(const FGHBuildingPage& Page)
 {
     if (Page.Offset < 0 || Page.Offset != Records.Num() || Page.Total < Page.Offset ||
         Page.Records.Num() > PageSize || Page.Records.Num() > Page.Total - Page.Offset ||
-        (Page.Records.IsEmpty() && Page.Total != 0)) return EPage::Invalid;
-    if (!Page.Offset)
+        (Page.Records.IsEmpty() && Page.Total != 0) || Page.WordOffset != BlockWords.Num())
+        return EPage::Invalid;
+    const bool bFirst = !Page.Offset && BlockWords.IsEmpty();
+    if (!bFirst && (Page.Base != Base || Page.Revision != Revision || Page.Total != Total))
+        return EPage::Invalid;
+    int32 Words = 0;
+    for (const auto& Record : Page.Records)
+    {
+        if (Record.BlockWords.Num() > Block::MaxWords || Record.WallDamage.Num() > Wall::Count ||
+            !Record.Drill.Valid()) return EPage::Invalid;
+        Words += BuildingWords(Record);
+    }
+    if (Words > PageWords && (Page.Records.Num() != 1 || !Page.Records[0].Drill.Edited() ||
+        !Page.Records[0].BlockWords.IsEmpty())) return EPage::Invalid;
+    if (Page.WordTotal || !BlockWords.IsEmpty())
+    {
+        if (Page.Records.Num() != 1 || Page.WordTotal <= Page.WordOffset ||
+            Page.WordTotal > Block::MaxWords) return EPage::Invalid;
+        const auto& Record = Page.Records[0];
+        if (EPart(Record.Kind) != EPart::Block || Record.BlockWords.IsEmpty() ||
+            Record.BlockWords.Num() > Page.WordTotal - Page.WordOffset ||
+            (!BlockWords.IsEmpty() && (Record.Id != BlockId || Page.WordTotal != WordTotal ||
+                Record.ShapeCRC != BlockCRC))) return EPage::Invalid;
+        BlockId = Record.Id;
+        BlockCRC = Record.ShapeCRC;
+        WordTotal = Page.WordTotal;
+        BlockWords.Append(Record.BlockWords);
+    }
+    if (bFirst)
     {
         Base = Page.Base;
         Revision = Page.Revision;
         Total = Page.Total;
     }
-    if (Page.Base != Base || Page.Revision != Revision || Page.Total != Total) return EPage::Invalid;
-    int32 Words = 0;
-    for (const auto& Record : Page.Records)
+    if (Page.WordTotal)
     {
-        if (Record.BlockWords.Num() > Block::MaxWords || Record.WallDamage.Num() > Wall::Count ||
-            !Record.Drill.Valid())
-            return EPage::Invalid;
-        Words += Record.BlockWords.Num() + Record.WallDamage.Num() + 13 * Record.Drill.Boxes.Num();
+        if (BlockWords.Num() < WordTotal) return EPage::More;
+        auto& Record = Records.Add_GetRef(Page.Records[0]);
+        Record.BlockWords = MoveTemp(BlockWords);
     }
-    if (Words > 2048 && (Page.Records.Num() != 1 || !Page.Records[0].Drill.Edited())) return EPage::Invalid;
-    Records.Append(Page.Records);
+    else Records.Append(Page.Records);
     return Records.Num() == Total ? EPage::Complete : EPage::More;
 }
 
@@ -297,7 +394,7 @@ void UGHBuildingSync::SendNext()
         ++Delivery.Revision;
         Outgoing = State->BuildHistory[Delivery.Revision % State->HistorySize];
     }
-    Offset = 0;
+    Offset = WordOffset = 0;
     bSending = true;
     SendPage();
 }
@@ -314,21 +411,9 @@ void UGHBuildingSync::SendPage()
     Page.Sequence = ++Sequence;
     Page.Base = Delivery.Base;
     Page.Revision = Delivery.Revision;
-    Page.Offset = Offset;
-    Page.Total = Outgoing.Num();
-    // 每个切削盒按两个双精度向量加有效位计费。超出常规预算的单个残件独占一页。
-    int32 Count = 0, Words = 0;
-    while (Count < Limit && Offset+Count < Page.Total)
-    {
-        const auto& Record = Outgoing[Offset+Count];
-        Words += Record.BlockWords.Num() + Record.WallDamage.Num() + 13 * Record.Drill.Boxes.Num();
-        if (Words > 2048 && Count > 0) break;
-        ++Count;
-    }
-    if (Count) Page.Records.Append(Outgoing.GetData() + Offset, Count);
-    Offset += Count;
+    GH::Building::FillBuildingPage(Page, Outgoing, Limit, Offset, WordOffset);
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building page player=%s seq=%u base=%d rev=%d offset=%d count=%d total=%d"),
-        *GetOwner()->GetName(), Sequence, Page.Base, Page.Revision, Page.Offset, Count, Page.Total);
+        *GetOwner()->GetName(), Sequence, Page.Base, Page.Revision, Page.Offset, Page.Records.Num(), Page.Total);
     ClientPage(Page);
 }
 

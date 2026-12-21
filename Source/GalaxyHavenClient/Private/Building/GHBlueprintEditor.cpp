@@ -3,6 +3,9 @@
 #include "Camera/CameraActor.h"
 #include "Debug/GHDebug.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "GameFramework/PlayerController.h"
+#include "Engine/GameViewportClient.h"
+#include "Widgets/SViewport.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/SGHPlanetView.h"
 
@@ -11,6 +14,7 @@ namespace GH::Building
     FReply SBlueprintPanel::Record()
     {
         Roots.Reset();
+        bSaveSite = false;
         Source.Reset();
         Selected = {};
         Edited = {};
@@ -26,6 +30,7 @@ namespace GH::Building
     FReply SBlueprintPanel::Customize(FBlueprintEntry Entry)
     {
         SourceRevision = INDEX_NONE;
+        bSaveSite = false;
         Edited = MoveTemp(Entry);
         Title = Edited.Name;
         Source = Edited.Design.Parts;
@@ -78,6 +83,48 @@ namespace GH::Building
         Notice.Reset();
     }
 
+    void SBlueprintPanel::SelectBox(FVector2D A, FVector2D B)
+    {
+        const auto* Scene = State();
+        if (!Scene || !Scene->IsBuildingReady() || !View->Player.IsValid()) return;
+        auto* Client = View->Player->GetWorld()->GetGameViewport();
+        if (!Client || !Client->GetGameViewportWidget()) return;
+        const auto& Geo = Client->GetGameViewportWidget()->GetCachedGeometry();
+        FVector2D Size;
+        Client->GetViewportSize(Size);
+        if (Size.X <= 0 || Size.Y <= 0) return;
+        const FBox2D Area(A.ComponentMin(B),A.ComponentMax(B));
+        TArray<FPiece> Picked;
+        for (const auto& Piece : Scene->GetHomePieces())
+        {
+            if (!Piece.Fixed() || Piece.Kind == EPart::Block || Piece.Kind == EPart::Fence) continue;
+            FVector2D Pixel;
+            if (!View->Player->ProjectWorldLocationToScreen(Piece.Pose().GetLocation(),Pixel)) continue;
+            const FVector2D Screen = Geo.LocalToAbsolute(Pixel * FVector2D(Geo.GetLocalSize()) / Size);
+            if (!Area.IsInsideOrOn(Screen)) continue;
+            if (Picked.Num() == MaxDesignParts)
+            {
+                Notice = TEXT("选区超出组合容量，请缩小范围");
+                return;
+            }
+            Picked.Add(Piece);
+        }
+        if (Picked.IsEmpty())
+        {
+            Notice = TEXT("未框到可记录的构件");
+            return;
+        }
+        Roots.Reset();
+        Source = MoveTemp(Picked);
+        SourceRevision = Scene->GetBuildRevision();
+        TerrainRevision = Scene->GetTerrainRevision();
+        Selected = {};
+        for (const auto& Part : Source) Selected.Ids.Add(Part.Id);
+        Selected.Base = Source[0].Id;
+        Undo.Reset();
+        Notice = TEXT("已框选，请编辑选区并指定拼接基准");
+    }
+
     FReply SBlueprintPanel::ToggleMember(int32 Id, bool bBase)
     {
         FSelection Next = Selected;
@@ -85,37 +132,13 @@ namespace GH::Building
         if (bBase) Next.Base = Id;
         else if (Next.Ids.Remove(Id))
         {
-            FString Children;
-            for (const auto& Part : Source)
-            {
-                if ((Part.FloorId == Id || Part.HostId == Id) && Next.Ids.Remove(Part.Id))
-                    Children += FString::Printf(TEXT(" #%d"), Part.Id);
-            }
-            if (!Children.IsEmpty() && ConfirmOmit != Id)
-            {
-                ConfirmOmit = Id;
-                Notice = FString::Printf(TEXT("取消 #%d 将一并移除以下构件%s 。再次点击确认，或点击撤销。"), Id, *Children);
-                return FReply::Handled();
-            }
-            if (Id == Next.Base)
-            {
-                Next.Base = 0;
-                for (const auto& Part : Source)
-                    if (Part.Kind == EPart::Foundation && Next.Ids.Contains(Part.Id)) { Next.Base = Part.Id; break; }
-            }
+            if (Id == Next.Base) Next.Base = Next.Ids.IsEmpty() ? 0 : Next.Ids[0];
         }
         else
         {
             Next.Ids.Add(Id);
-            for (const auto& Part : Source)
-                if (Part.Id == Id)
-                {
-                    Next.Ids.AddUnique(Part.FloorId);
-                    if (Part.HostId) Next.Ids.AddUnique(Part.HostId);
-                    if (!Next.Base) Next.Base = Part.FloorId;
-                }
+            if (!Next.Base) Next.Base = Id;
         }
-        ConfirmOmit = 0;
         Undo = MoveTemp(Selected);
         Selected = MoveTemp(Next);
         Refresh();
@@ -126,9 +149,9 @@ namespace GH::Building
     {
         FBlueprintDesign Design;
         const auto Check = ReadDraft(Design);
-        if (Check != EPlacement::Ready || ConfirmOmit)
+        if (Check != EPlacement::Ready)
         {
-            Notice = ConfirmOmit ? TEXT("请先确认或撤销关联移除") : PlacementMessage(Check).ToString();
+            Notice = PlacementMessage(Check).ToString();
             return FReply::Handled();
         }
         if (!bCopy && Edited.Id.IsValid() && ConfirmOverwrite != Edited.Id)
@@ -141,7 +164,7 @@ namespace GH::Building
         FBlueprintEntry Item = bCopy ? FBlueprintEntry{} : Edited;
         if (!Library.Save(Item, Title, Design, Notice)) return FReply::Handled();
         Notice = TEXT("已保存到我的蓝图");
-        if (SourceRevision != INDEX_NONE)
+        if (SourceRevision != INDEX_NONE && bSaveSite)
         {
             const auto* Scene = State();
             auto* Component = Service();
@@ -211,8 +234,8 @@ namespace GH::Building
         }
         // 放开准星后，光标移向工具栏时仍指向最后瞄准的原址。
         if (bValid || View->IsMouseLook() || bClick) MatchSites(Service()->Sites(), bValid ? Part.Id : 0);
-        Hint = Source.IsEmpty() ? TEXT("瞄准构件，左键选取整座地基及上下层") :
-            Summary(Source) + TEXT("   ·   左键增减地基，切换为自由指针后编辑选区");
+        Hint = Source.IsEmpty() ? TEXT("单击选整座地基，拖框选取局部构件") :
+            Summary(Source) + TEXT("   ·   单击增减地基，拖动重选局部构件");
         if (Source.IsEmpty()) Hint += TEXT("   ·   独立墙、积木、绞盘、设施和动态物体不记录");
         if (SourceRevision != INDEX_NONE && (Scene.GetBuildRevision() != SourceRevision ||
             Scene.GetTerrainRevision() != TerrainRevision))

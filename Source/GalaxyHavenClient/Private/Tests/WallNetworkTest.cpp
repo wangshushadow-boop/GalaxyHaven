@@ -52,8 +52,8 @@ namespace GH::Building::WallTest
     // 横切移除中央五排。预期值独立于编辑、连通片和碰撞生成函数。
     bool Door(int32 Row, int32 Column)
     {
-        const int32 D = FMath::Abs(Column - 16);
-        return (Row < 10 && D <= 2) || (Row == 10 && D <= 1);
+        const int32 D = FMath::Abs(2 * Column - 35);
+        return (Row < 10 && D <= 5) || (Row == 10 && D <= 3);
     }
 
     // 基准只描述每个版本的最终材料分布。G5 在原墙上方跨第 15/16 列和第 15/16 行扩建，
@@ -61,7 +61,7 @@ namespace GH::Building::WallTest
     bool Solid(bool bGrid, int32 Rev, int32 I)
     {
         const int32 Row = I / Wall::Columns, Col = I % Wall::Columns;
-        if (Row < 13 && Col >= 8 && Col <= 24)
+        if (Row < 13 && Col >= 8 && Col <= 27)
         {
             if (Rev == (bGrid ? 6 : 3)) return !Door(Row, Col);
             return bGrid || Rev != 5 || Row < 4;
@@ -113,8 +113,10 @@ namespace GH::Building::WallTest
             // 对每个格心查询实际场景。移交给物理刚体的上段不能还留有静态盒。
             const FVector C = Pose.TransformPosition(Wall::CellCenter(I));
             State.GetWorld()->LineTraceMultiByObjectType(Hits, C + Offset, C - Offset, FCollisionObjectQueryParams(ECC_WorldDynamic), Query);
-            if (Hits.Num() != int32(bSolid)) return false;
-            if (!bSolid) continue;
+            const int32 Row = I / Wall::Columns, Col = I % Wall::Columns;
+            const bool bSeal = (Row == 13 || Row == 14) && Solid(bGrid, Rev, 12 * Wall::Columns + Col);
+            if (Hits.Num() != int32(bSolid || bSeal)) return false;
+            if (!bSolid && !bSeal) continue;
             const auto* Box = Cast<UGHBuildingBox>(Hits[0].GetComponent());
             if (!Box || Box->PieceIndex != 1 || Box->GetCollisionResponseToChannel(ECC_Pawn) != ECR_Block ||
                 !FMath::IsNearlyEqual(double(Hits[0].Distance), 20., .2)) return false;
@@ -130,7 +132,7 @@ namespace GH::Building::WallTest
             Part.Kind != EPart::Wall || Part.GroupId != 3 || Part.Fixed() || Part.Body.IsValid() ||
             Part.bRemoved || Part.Cells.Num() != Wall::Count || Group.GetGroupId() != 3 ||
             Group.GetMembers().Num() != 1 || !Body || !Body->IsSimulatingPhysics() || !Body->IsCollisionEnabled() ||
-            Body->GetSimpleCollisionShapes().BoxElems.Num() != 1) return false;
+            Body->GetSimpleCollisionShapes().BoxElems.Num() != 2) return false;
         for (int32 I = 0; I < Wall::Count; ++I)
             if (Part.Cells[I] != uint8(Wall::Original(I) && I / Wall::Columns >= 9)) return false;
         const auto& Member = Group.GetMembers()[0];
@@ -140,7 +142,7 @@ namespace GH::Building::WallTest
             Box.Center.Equals(Member.Relative.TransformPosition(FVector(0, 0, 90)), .01) &&
             Box.Rotation.Quaternion().Equals(Member.Relative.GetRotation(), .001) &&
             FVector(Box.X, Box.Y, Box.Z).Equals(FVector(20, 400, 80), .01) &&
-            HasModel(*Body, TEXT("HomeDebrisVisual"), Member.Relative * Group.GetActorTransform(), 68);
+            HasModel(*Body, TEXT("HomeDebrisVisual"), Member.Relative * Group.GetActorTransform(), 120);
     }
 }
 
@@ -297,7 +299,7 @@ static bool RunNetworkWall(FAutomationTestBase& Test, bool bGrid)
             UE_LOG(LogTemp, Display, TEXT("%s static rev=%d checked=%d solid=%d"), Log, Rev, Wall::Count, Solid);
             if (bGrid && Rev == Open)
             {
-                UE_LOG(LogTemp, Display, TEXT("NetworkGridBuild %s rev=6 wall=2 extended=24 door=53"),
+                UE_LOG(LogTemp, Display, TEXT("NetworkGridBuild %s rev=6 wall=2 extended=24 door=64"),
                     bA ? TEXT("ready") : TEXT("snapshot"));
             }
             Run->Checked = Rev;
@@ -306,7 +308,7 @@ static bool RunNetworkWall(FAutomationTestBase& Test, bool bGrid)
         if (bGrid && Rev == 2) return Edit(EGHBuildAction::Line, Cell(10, 13), Cell(22, 13));
         if (bGrid && Rev == 3) return Edit(EGHBuildAction::Fill, Cell(11, 14), Cell(21, 16));
         if (bGrid && Rev == 4) return Edit(EGHBuildAction::Erase, Cell(21, 16), Cell(11, 15));
-        const FVector Bottom(0, 0, -110), Top(0, 0, 34);
+        const FVector Bottom(0, 0, -110), Top(0, 0, 40);
         if (Rev == Open - 1) return Edit(EGHBuildAction::Cut, Bottom, Top);
         if (!bPair) return false;
         auto* Walker = bA ? Other : Local;
@@ -325,7 +327,7 @@ static bool RunNetworkWall(FAutomationTestBase& Test, bool bGrid)
         {
             const auto Close = [&](EPlacement Expected)
             {
-                return bGrid ? Edit(EGHBuildAction::Fill, Cell(14, 0), Cell(18, 10), Expected) :
+                return bGrid ? Edit(EGHBuildAction::Fill, Cell(15, 0), Cell(20, 10), Expected) :
                     Edit(EGHBuildAction::Patch, Bottom, Top, Expected);
             };
             if (!Run->bOutside)
@@ -383,7 +385,7 @@ static bool RunNetworkWall(FAutomationTestBase& Test, bool bGrid)
         const double Drop = FVector::Dist((Group->GetMembers()[0].Relative * Group->GetActorTransform()).GetLocation(),
             Pose.GetLocation());
         if (!Group->GetReplicatedMovement().bRepPhysics || Drop < 8) return false;
-        UE_LOG(LogTemp, Display, TEXT("NetworkWall OK player=%d rev=5 retained=68 cut=85 detached=68 group=3 boxes=1 movement=%.1f"),
+        UE_LOG(LogTemp, Display, TEXT("NetworkWall OK player=%d rev=5 retained=80 cut=100 detached=80 group=3 boxes=2 movement=%.1f"),
             Id, Drop);
         Run->Done = Now;
         return false;

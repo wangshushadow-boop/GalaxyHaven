@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Building/GHBlueprintLibrary.h"
+#include "Inventory/GHHotbar.h"
 #include "Building/GHBlueprintPreview.h"
 #include "Widgets/SCompoundWidget.h"
 
@@ -28,6 +29,15 @@ namespace GH::Building
         void Update();
         FReply Key(const FKeyEvent& Event);
         FReply Press(const FPointerEvent& Mouse);
+        FReply Release(const FPointerEvent& Mouse);
+        void CancelPress() { bPressed = false; Locked.Reset(); }
+        bool Selecting() const { return bPressed && Mode == EMode::Capture; }
+        bool Held() const { return bPressed; }
+        bool Quick() const { return bQuick && Mode == EMode::Place; }
+        bool Prepare(const Pack::FBinding& Choice);
+        FReply Equip();
+        bool AimBag(FVector2D Point, bool bConfirm);
+        void CancelBag();
         FReply Wheel(const FPointerEvent& Mouse);
 
     private:
@@ -56,7 +66,7 @@ namespace GH::Building
         FReply SelectTab(ETab Next);
         FReply Remove(FGuid Id);
         int32 PriceVersion = 0;
-        static FString CostText(const FBlueprintCost& Cost, const FGHInventorySnapshot* Bag = nullptr);
+        static FString CostText(const FConstructionCost& Cost, const FGHInventorySnapshot* Bag = nullptr);
         FString Summary(const TArray<FPiece>& Parts) const;
 
         // 草稿只保存现场快照和成员选择。撤销、换基准均不触碰世界。
@@ -76,7 +86,12 @@ namespace GH::Building
         TArray<FGuid> MatchingSites;
         void MatchSites(const TArray<FBuildSite>& Records, int32 PartId);
         FReply CycleSite();
-        int32 ConfirmOmit = 0;
+        bool bPressed = false;
+        bool bQuick = false, bPreparing = false;
+        int32 QuickSerial = 0;
+        bool bSaveSite = false;
+        TOptional<FGHBuildRequest> Locked;
+        void SelectBox(FVector2D A, FVector2D B);
         FBlueprintEntry Edited;
         FString Title;
         bool bChooseTarget = false;

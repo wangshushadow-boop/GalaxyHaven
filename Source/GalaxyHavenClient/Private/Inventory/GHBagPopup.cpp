@@ -1,4 +1,5 @@
 #include "Inventory/SGHFieldPack.h"
+#include "Building/GHBuildText.h"
 #include "Inventory/SGHHotbar.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/Layout/SUniformGridPanel.h"
@@ -199,9 +200,18 @@ namespace GH::Pack
         if (const auto Material = MaterialIndex(Item); Material != Inventory::ResourceCount)
         {
             const auto& Stock = Bag->GetSnapshot();
-            Stat(TEXT("当前堆叠"), FText::AsNumber(Layout().Slots[Index].Count));
-            Stat(TEXT("背包库存"), Stock.Limit(Material) == MAX_int32 ? FText::AsNumber(Stock.Quantity(Material)) :
+            Stat(Building::BuildText::English() ? TEXT("Stack") : TEXT("当前堆叠"), FText::AsNumber(Layout().Slots[Index].Count));
+            Stat(Building::BuildText::English() ? TEXT("Stock") : TEXT("背包库存"), Stock.Limit(Material) == MAX_int32 ? FText::AsNumber(Stock.Quantity(Material)) :
                 FText::Format(INVTEXT("{0} / {1}"),Stock.Quantity(Material),Stock.Limit(Material)));
+            if (View && View->Hotbar && MaterialForEntry(Item))
+            {
+                const auto Choice = View->Hotbar->Selection(Item);
+                const auto Name = Choice.Spec.Shape == EGHShape::None ?
+                    Building::BuildText::Label(TEXT("单格积木"),TEXT("Block")) : Choice.Name();
+                Stat(Building::BuildText::English() ? TEXT("Shape") : TEXT("当前形状"), Name);
+                if (Choice.Spec.Shape != EGHShape::None)
+                    Stat(Building::BuildText::English() ? TEXT("Cost") : TEXT("每件"),ModulePrice(Choice.Spec,1));
+            }
         }
         else if (WearSlot(Item) != INDEX_NONE) Stat(TEXT("穿戴状态"), bWorn ? INVTEXT("已穿戴") : INVTEXT("未穿戴"));
         else if (IsHandItem(Item))
@@ -225,6 +235,8 @@ namespace GH::Pack
             Hint = FText::Format(INVTEXT("双击{0}  ·  右键查看操作"),FText::FromString(Primary));
         else if (!View && MaterialIndex(Item) == Inventory::ResourceCount)
             Hint = INVTEXT("返回地表后使用");
+        if (View && MaterialForEntry(Item))
+            Hint = Building::BuildText::Label(TEXT("左上角选形状，拖出放置或绑定"),TEXT("Choose a shape, then drag to place or bind"));
         Rows->AddSlot().AutoHeight()
         [SNew(SBorder).BorderImage(Frame()).Padding(9,5)[Text(Hint,10,Cyan,true)]];
         return SNew(SBox).Tag("BagItemInfo").WidthOverride(288)
@@ -240,7 +252,7 @@ namespace GH::Pack
         if (Item == EEntry::Chest) return Bag->HasChest() ? TEXT("打开箱子") : TEXT("建造箱子");
         if (PartFor(Item).IsSet()) return TEXT("预览放置");
         if (Item == EEntry::Soil) return TEXT("使用填土铲");
-        if (MaterialIndex(Item) != Inventory::ResourceCount) return Item <= EEntry::Copper ? TEXT("铺设积木") : nullptr;
+        if (MaterialIndex(Item) != Inventory::ResourceCount) return MaterialForEntry(Item) ? TEXT("预览放置") : nullptr;
         return TEXT("使用");
     }
 
@@ -337,6 +349,12 @@ namespace GH::Pack
                     return FReply::Handled();
                 }));
             }
+            if (View && !bChest && MaterialForEntry(MenuItem))
+                Add("ChooseShape",TEXT("选择形状"),Cyan,FOnClicked::CreateLambda([this] {
+                    if (!ValidMenu()) return ClosePopup();
+                    ShowPopup(ShapeMenu(MenuItem),MenuAnchor,true);
+                    return FReply::Handled();
+                }));
             if (bMaterial && Count > 1)
             {
                 Rows->AddSlot().AutoHeight().Padding(5,6,5,4)
@@ -397,7 +415,7 @@ namespace GH::Pack
                     .ButtonColorAndOpacity(Panel).ContentPadding(FMargin(3,5))
                     .OnClicked_Lambda([this,I] {
                         if (ValidMenu() && View->Hotbar && View->Hotbar->BindSlot(I,MenuItem))
-                            Message = FText::Format(INVTEXT("{0} 已绑定到第 {1} 格"),Label(MenuItem),I+1);
+                            Message = FText::Format(INVTEXT("{0} 已绑定到第 {1} 格"),View->Hotbar->Get(I).Name(),I+1);
                         return ClosePopup();
                     })[Icon]
             ];

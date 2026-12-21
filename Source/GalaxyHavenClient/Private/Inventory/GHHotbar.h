@@ -1,24 +1,44 @@
 #pragma once
 
 #include "Inventory/GHFieldPack.h"
+#include "Building/GHPartShape.h"
 
 namespace GH::Pack
 {
-    // 只引用物品类型，不持有库存、装备实例或背包格号。生命周期跟随本地星图。
+    // 快捷格只持有可复核的选择。叠放数量、场景身份与设计内容均由各自的数据源管理。
+    struct FBinding
+    {
+        EEntry Item = EEntry::Empty;
+        FGHPartSpec Spec;
+        FGuid Design;
+        int32 Revision = 0;
+        uint32 Digest = 0;
+
+        bool operator==(const FBinding&) const = default;
+        bool IsDesign() const { return Design.IsValid(); }
+        FText Name() const;
+        bool Usable(const FGHBagLayout& Layout) const;
+    };
+
+    FText ModulePrice(const FGHPartSpec& Spec, int32 Pieces, const FGHBagLayout* Layout = nullptr);
+
     class FHotbar
     {
     public:
         static constexpr int32 Count = 10;
-
-        FHotbar() { for (auto& Entry : Entries) Entry = EEntry::Empty; }
         static bool Accepts(EEntry Item);
         static bool Available(EEntry Item, const FGHBagLayout& Layout);
         void Initialize(const FGHBagLayout& Layout);
-        bool Bind(int32 Index, EEntry Item);
-        EEntry At(int32 Index) const { return Index >= 0 && Index < Count ? Entries[Index] : EEntry::Empty; }
+        bool Bind(int32 Index, const FBinding& Choice);
+        bool Bind(int32 Index, EEntry Item) { return Bind(Index,Selection(Item)); }
+        FBinding Get(int32 Index) const { return Index >= 0 && Index < Count ? Entries[Index] : FBinding{}; }
+        EEntry At(int32 Index) const { return Get(Index).Item; }
+        FBinding Selection(EEntry Item) const;
+        bool Choose(EEntry Item, FGHPartSpec Spec);
 
     private:
-        EEntry Entries[Count];
+        FBinding Entries[Count];
+        TMap<EEntry, FGHPartSpec> Shapes;
         bool bInitialized = false;
     };
 }

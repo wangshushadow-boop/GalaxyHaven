@@ -1,19 +1,20 @@
 #pragma once
 
-#include "Building/GHHomeBuilding.h"
+#include "Building/GHBuildSpace.h"
 
 // 尺寸同时决定网络姿态和端点网格。运行时可调的选位容差使用 Tuning(World)。
 namespace GH::Building::Geometry
 {
     inline constexpr double Half = Wall::OriginalWidth / 2;
-    inline constexpr double Inset = 16.;
+    inline constexpr double Inset = 20.;
     inline constexpr double Seat = Half - Inset;
     inline constexpr double WallSeat = Half - Wall::Thickness / 2;
     inline constexpr double WallHeight = Wall::CellHeight * Wall::OriginalRows;
-    inline constexpr double BeamHeight = 30.;
+    inline constexpr double BeamHeight = 40.;
     inline constexpr double PostHeight = WallHeight + BeamHeight;
-    inline constexpr double PlateThickness = 26.;
+    inline constexpr double PlateThickness = 20.;
     inline constexpr double Storey = PostHeight + PlateThickness;
+    static_assert(Storey == StoreyCm);
     inline constexpr double FenceHalf = 150.;
     inline constexpr double FenceWidth = 24.;
     inline constexpr double FenceHeight = 200.;
@@ -23,6 +24,8 @@ namespace GH::Building::Geometry
     inline constexpr double Exit = Half - 2 * Inset;
     inline constexpr double RunWidth = 108.;
     inline constexpr int32 Steps = 8;
+    inline constexpr double Tread = (Landing - Entry) / Steps;
+    inline constexpr double Rise = Storey / (Steps * 2);
 
     // 在地基局部坐标中按四分之一圈旋转，避免三角函数误差打破等距关系。
     inline FVector Turn(FVector Local, int32 Turns)
@@ -37,15 +40,9 @@ namespace GH::Building::Geometry
     // 整墙沿外边贴齐，角柱与相邻墙的端部共用接缝。
     inline FVector WallPin(int32 Slot) { return Turn(FVector(WallSeat,0,0),Slot); }
 
-    // 整板、开口板和屋顶互斥。自由件用居中坐标加偏置，局部 X、Y 各保留九位。
-    inline uint64 SlotKey(int32 FloorId, uint8 Level, EPart Kind, int32 Slot, FIntPoint Offset)
-    {
-        if (IsDeck(Kind)) Kind = EPart::Roof;
-        const uint64 Position = Kind == EPart::Decor ?
-            (uint64(Offset.X + int32(Half)) << 9) | uint64(Offset.Y + int32(Half)) : uint64(Slot);
-        return (uint64(FloorId) << 32) | (uint64(Level) << 31) | (uint64(Kind) << 24) | Position;
-    }
-
+    bool SetGrid(FPiece& Root, const FPiece& Anchor, FIntPoint Step);
+    bool StairClearance(const FPiece& A, const FPiece& B, FText* Hint = nullptr);
+    bool FootIntact(const FPiece& Post, const FPiece& Base, uint8 Index);
     bool BlastHits(const FPiece& Part, FVector Center, double Radius);
     bool AllowsSeam(const FPiece& A, const FPiece& B, double InsetCm);
     bool MatchesFoot(const FPiece& Post, const FPiece& Base, bool bGenerate);

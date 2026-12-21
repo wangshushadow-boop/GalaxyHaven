@@ -1,4 +1,5 @@
 #include "Planet/SGHPlanetView.h"
+#include "Building/GHBuildText.h"
 #include "Planet/GHGunRecoil.h"
 #include "Building/SGHBlueprintPanel.h"
 #include "Galaxy/GHChartStyle.h"
@@ -195,7 +196,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildVitals(bool bHealth)
         [
             SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",13))
             .ColorAndOpacity(Light).ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(Ink)
-            .Text(bHealth ? INVTEXT("生命") : INVTEXT("体力"))
+            .Text(bHealth ? GH::Building::BuildText::Label(TEXT("生命"),TEXT("HP")) : GH::Building::BuildText::Label(TEXT("体力"),TEXT("STA")))
         ]
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(9,0)
         [
@@ -222,6 +223,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
     const auto Openings = BuildOpeningBar();
     const auto BlockBar = BuildBlockBar();
     const auto BuildBar = BuildPartBar();
+    const auto Tools = BuildConstructionBar();
+    ConstructionBar = Tools;
 
     const auto Location = SNew(SBorder).BorderImage(Frame()).Padding(FMargin(13,8,20,8)).ForegroundColor(Cyan)
         .Visibility(EVisibility::HitTestInvisible)
@@ -239,7 +242,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                 + SVerticalBox::Slot().AutoHeight().Padding(0,2,0,0)
                 [
                     SNew(STextBlock).ColorAndOpacity(Cyan).Font(FCoreStyle::GetDefaultFontStyle("Bold",10))
-                    .Text(FText::FromString(FString::Printf(TEXT("%s    /    直径 %d m"), *Home.Id, Home.DiameterM)))
+                    .Text(FText::FromString(FString::Printf(TEXT("%s    /    %s %d m"), *Home.Id, GH::Building::BuildText::English() ? TEXT("Diameter") : TEXT("直径"), Home.DiameterM)))
                 ]
             ]
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Top).Padding(12,0,0,0)
@@ -251,7 +254,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
             SNew(SButton).Tag(TEXT("ResumeLook")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(14,10))
             .Visibility_Lambda([this] { return bWalking && !IsMouseLook() && !bBagOpen ? EVisibility::Visible : EVisibility::Collapsed; })
             .IsFocusable(false).ForegroundColor(Ink).ButtonColorAndOpacity(Cyan)
-            .Text(LOCTEXT("ResumeLook","恢复环视"))
+            .Text(GH::Building::BuildText::Label(TEXT("恢复环视"),TEXT("Look")))
             .OnClicked_Lambda([this] { return MouseLook(true); })
         ]
         + SHorizontalBox::Slot().AutoWidth().Padding(0,0,7,0)
@@ -259,7 +262,11 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
             SNew(SButton).Tag(TEXT("OpenMaterials")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(12,10))
             .Visibility_Lambda([this] { return bWalking ? EVisibility::Visible : EVisibility::Collapsed; })
             .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Cyan)
-            .Text_Lambda([this]{return FText::Format(INVTEXT("{0}  背包"),Preferences->Label(EKeys::Tab));}).OnClicked(this,&SGHPlanetView::ToggleBag,GH::Pack::EPage::Resume)
+            .Text_Lambda([this]
+            {
+                return FText::Format(GH::Building::BuildText::Label(TEXT("{0}  背包"),TEXT("{0}  Bag")),Preferences->Label(EKeys::Tab));
+            })
+            .OnClicked(this,&SGHPlanetView::ToggleBag,GH::Pack::EPage::Resume)
         ]
         + SHorizontalBox::Slot().AutoWidth().Padding(0,0,7,0)
         [
@@ -269,8 +276,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
             [
                 IconLabel(ESymbol::View, TAttribute<FText>::CreateLambda([this]
                 {
-                    if (bWalking) return LOCTEXT("Orbit","全景");
-                    return Walker.IsValid() ? LOCTEXT("Resume","继续行走") : LOCTEXT("Land","降落地表");
+                    if (bWalking) return GH::Building::BuildText::Label(TEXT("全景"),TEXT("Orbit"));
+                    return Walker.IsValid() ? GH::Building::BuildText::Label(TEXT("继续行走"),TEXT("Walk")) : GH::Building::BuildText::Label(TEXT("降落地表"),TEXT("Land"));
                 }))
             ]
         ]
@@ -278,7 +285,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
         [
             SNew(SButton).Tag(TEXT("LeaveHome")).ButtonStyle(Button()).ContentPadding(FMargin(14,10))
             .ButtonColorAndOpacity(Panel).ForegroundColor(Cyan)
-            .OnClicked(this,&SGHPlanetView::LeaveHome)[IconLabel(ESymbol::Chart, LOCTEXT("Chart","星图"))]
+            .OnClicked(this,&SGHPlanetView::LeaveHome)[IconLabel(ESymbol::Chart, GH::Building::BuildText::Label(TEXT("星图"),TEXT("Map")))]
         ];
 
     Navigation->SetVisibility(TAttribute<EVisibility>::CreateLambda([this] { return BlueprintActive() ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible; }));
@@ -295,27 +302,6 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                 [Openings]
             ]
             + SHorizontalBox::Slot().AutoWidth()[BlockBar]
-            + SHorizontalBox::Slot().AutoWidth().Padding(7,0,0,0)
-            [
-                SNew(SButton).Tag(TEXT("BuildMode")).ButtonStyle(Button()).ContentPadding(FMargin(10,9))
-                .ButtonColorAndOpacity(Ink).ForegroundColor(Gold).IsFocusable(false)
-                .Visibility(bNetworkPlayer ? EVisibility::Visible : EVisibility::Collapsed)
-                .OnClicked(this,&SGHPlanetView::ToggleBag,GH::Pack::EPage::Building)
-                [
-                    SNew(SHorizontalBox)
-                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-                    [
-                        SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(Gold)
-                        .Padding(FMargin(6,1))
-                        [SNew(STextBlock).Text_Lambda([this]{return Preferences->Label(EKeys::B);}).Font(FCoreStyle::GetDefaultFontStyle("Bold",12)).ColorAndOpacity(Ink)]
-                    ]
-                    + SHorizontalBox::Slot().AutoWidth().Padding(9,0,0,0).VAlign(VAlign_Center)
-                    [
-                        SNew(STextBlock).ColorAndOpacity(Gold).Font(FCoreStyle::GetDefaultFontStyle("Bold",13))
-                        .Text(INVTEXT("选件"))
-                    ]
-                ]
-            ]
         ];
     const auto Orbit = SNew(SHorizontalBox)
         .Visibility_Lambda([this] { return !bWalking && Camera.IsValid() ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
@@ -352,7 +338,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
     const auto BarWidth = [this] { return float(.63 * Preferences->Get(HUDOption::BarSize)); };
     const auto SideWidth = [BarWidth] { return (1.f-BarWidth())*.5f; };
     const auto BarVisibility = [this] {
-        return bNetworkPlayer && bWalking && Walker.IsValid() && !bCampOpen && !BlueprintActive()
+        return bNetworkPlayer && bWalking && Walker.IsValid() && !bCampOpen && (!BlueprintActive() || Blueprints->Quick())
             ? (IsMouseLook() || PressedEntry ? EVisibility::HitTestInvisible : EVisibility::SelfHitTestInvisible)
             : EVisibility::Collapsed;
     };
@@ -450,7 +436,23 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                         SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",12))
                         .ColorAndOpacity_Lambda([this]() -> FSlateColor { return BuildFeedbackColor(); })
                         .Visibility(EVisibility::HitTestInvisible).ShadowColorAndOpacity(Ink).ShadowOffset(FVector2D(1,1))
+                        .WrapTextAt_Lambda([this]
+                        {
+                            return float(GetCachedGeometry().GetLocalSize().X * .90 / Preferences->Get(HUDOption::Scale));
+                        }).Justification(ETextJustify::Center)
                         .Text_Lambda([this] { return BuildFeedback(); })
+                    ]
+                    + SVerticalBox::Slot().AutoHeight().Padding(18,0,18,4)
+                    [
+                        SNew(SScaleBox).HAlign(HAlign_Center).Stretch(EStretch::ScaleToFitX)
+                        .Visibility_Lambda([this]
+                        {
+                            if (!bWalking || !bBuilding || bCampOpen ||
+                                ActionMode != EGHBuildAction::Place)
+                                return EVisibility::Collapsed;
+                            return IsMouseLook() || StrokeStart ? EVisibility::HitTestInvisible : EVisibility::SelfHitTestInvisible;
+                        })
+                        .StretchDirection(EStretchDirection::DownOnly)[Tools]
                     ]
                     + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[Orbit]
                     + SVerticalBox::Slot().AutoHeight().Padding(0,10,0,0)
@@ -498,13 +500,15 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
         + SOverlay::Slot()[Pack->DragLayer()]
         + SOverlay::Slot()[BuildCampPanel()]
         + SOverlay::Slot()[SAssignNew(Blueprints, GH::Building::SBlueprintPanel, this)]
-        + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(0,100,0,0)
+        + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(20,0,20,132)
         [
             SNew(SBorder).BorderImage(Frame()).Padding(16,8)
             .Visibility_Lambda([this] { return bPulling ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
             [
                 SNew(STextBlock).ColorAndOpacity(Light).Font(FCoreStyle::GetDefaultFontStyle("Bold",12))
-                .Text_Lambda([this] { return FText::Format(LOCTEXT("DropHint","{0}     ·     右键取消"),BrushHint); })
+                .AutoWrapText(true).Justification(ETextJustify::Center)
+                .Text_Lambda([this] { return FText::Format(GH::Building::BuildText::Label(TEXT("{0}  ·  {1} 取消"),
+                    TEXT("{0}  ·  {1} Cancel")),BrushHint,Preferences->Label(EKeys::RightMouseButton)); })
             ]
         ];
     return SNew(SDPIScaler).DPIScale_Lambda([this]
@@ -535,7 +539,13 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
     {
         FSlateDrawElement::MakeLines(Out, Layer+1, Geo.ToPaintGeometry(), MoveTemp(P), ESlateDrawEffect::None, Color, true, Width);
     };
+    if (BlueprintActive() && Blueprints->Selecting())
+    {
+        const FVector2f A(LocalPointer(PressPoint)), B(LocalPointer(LastPoint));
+        Stroke({A,FVector2f(B.X,A.Y),B,FVector2f(A.X,B.Y),A},Cyan,1.5f);
+    }
     if (StrokeStart && ActionMode != EGHBuildAction::Fill && ActionMode != EGHBuildAction::Erase &&
+        (ActionMode != EGHBuildAction::Place || (BuildPreview && BuildPreview->Recipe == EGHBuildRecipe::Line)) &&
         (ActionMode != EGHBuildAction::Block || BlockTool == GH::Building::Block::ETool::Line))
     {
         const FVector2f Start(LocalPointer(PressPoint)), End(LocalPointer(LastPoint));

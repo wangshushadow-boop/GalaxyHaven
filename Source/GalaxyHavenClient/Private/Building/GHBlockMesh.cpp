@@ -3,7 +3,7 @@
 
 namespace GH::Building::Block
 {
-    void DrawMesh(TConstArrayView<uint8> Cells, bool bPreview, FDrawQuad Draw, uint8 Mask)
+    void DrawMesh(TConstArrayView<uint8> Cells, bool bPreview, FDrawQuad Draw, const TSet<int32>* Mask)
     {
         VisitFaces(Cells, [&](const Wall::FBoxPart& Bounds, int32 Axis, int32 Sign, uint8 Material, int32 ChunkIndex)
         {

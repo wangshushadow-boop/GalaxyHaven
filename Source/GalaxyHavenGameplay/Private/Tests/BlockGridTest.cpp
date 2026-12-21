@@ -45,9 +45,15 @@ bool FGHBlockGridTest::RunTest(const FString&)
     Reject(TEXT("拒绝 513 格"), {ETool::Fill,B::Wood,{-10,0,-10},{8,8,-8}});
     auto Duplicate = Piers;
     B::Append(Duplicate, B::Index(Right), B::Stone);
-    const TArray<uint8> BadIndex{255,127}, Odd{1};
-    TestTrue(TEXT("实心格的四种两位编码均可用，外部编号零不能放置"),
-        B::Valid({1,192}) && B::Valid({1,0}) && B::Find({1,0},1) == B::Copper &&
+    const TArray<uint8> BadIndex{255,255,B::Wood}, Odd{1};
+    TArray<uint8> Single;
+    B::Append(Single,1,B::Iron);
+    auto Invalid = Single;
+    Invalid.Last() = 0;
+    auto Unknown = Single;
+    Unknown.Last() = 5;
+    TestTrue(TEXT("格号和材质编码独立，拒绝空值或未知材质"),
+        B::Valid(Single) && !B::Valid(Invalid) && !B::Valid(Unknown) && B::Find(Single,1) == B::Iron &&
         !B::PlanEdit({}, {ETool::Place,0,Left,Left}, Changes,Pieces));
     TestTrue(TEXT("损坏的片段、空片与重复格不能进入提交"),
         !B::Valid(Duplicate) && !B::Valid(BadIndex) && !B::Valid(Odd) &&
@@ -72,17 +78,17 @@ bool FGHBlockGridTest::RunTest(const FString&)
 
     if (!TestTrue(TEXT("左墩移除，仍有四格跨块连通"),
         B::PlanEdit(Bridge,{ETool::Erase,0,Left,Left},Changes,Pieces) && Pieces.Num() == 1 &&
-        Pieces[0].Num() == 8 && B::Find(Pieces[0],B::Index(Right)) == B::Stone)) return false;
+        Pieces[0].Num() == 4 * B::Stride && B::Find(Pieces[0],B::Index(Right)) == B::Stone)) return false;
     const auto SinglePier = Pieces[0];
     TestTrue(TEXT("右墩移除，三格桥面保留为单一脱落候选"),
         B::PlanEdit(SinglePier,{ETool::Erase,0,Right,Right},Changes,Pieces) &&
-        Pieces.Num() == 1 && Pieces[0].Num() == 6 && B::Valid(Pieces[0]));
+        Pieces.Num() == 1 && Pieces[0].Num() == 3 * B::Stride && B::Valid(Pieces[0]));
     TestTrue(TEXT("中间断面分成两片"), B::PlanEdit(Bridge,{ETool::Erase,0,{0,1,2},{0,1,2}},Changes,Pieces) &&
         Pieces.Num() == 2 && B::Find(Pieces[0],B::Index(Left)) && B::Find(Pieces[1],B::Index(Right)));
     const FIntVector A(-4,12,-4), Z(3,19,3);
     if (!TestTrue(TEXT("512 格跨越八块，仍为完整单片"),
         B::PlanEdit({}, {ETool::Fill,B::Stone,A,Z}, Changes,Pieces) && Changes.Num() == 512 &&
-        Pieces.Num() == 1 && Pieces[0].Num() == 1024 && B::Valid(Pieces[0]))) return false;
+        Pieces.Num() == 1 && Pieces[0].Num() == 512 * B::Stride && B::Valid(Pieces[0]))) return false;
     const auto Solid = Pieces[0];
     TestTrue(TEXT("全清不留空片"), B::PlanEdit(Solid,{ETool::Erase,0,Z,A},Changes,Pieces) &&
         Changes.Num() == 512 && Pieces.IsEmpty());

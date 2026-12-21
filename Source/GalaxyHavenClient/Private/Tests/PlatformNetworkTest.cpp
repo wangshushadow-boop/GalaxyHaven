@@ -126,7 +126,7 @@ bool FGHPlatformTest::RunTest(const FString&)
             for (int32 I = 0; I < Wall::Count; ++I)
             {
                 if (!Wall::Original(I)) continue;
-                const bool bHole = I / Wall::Columns < 11 && FMath::Abs(I % Wall::Columns - Wall::Columns / 2) <= 3;
+                const bool bHole = I / Wall::Columns < 11 && FMath::Abs(2 * (I % Wall::Columns) + 1 - Wall::Columns) < 8;
                 const FVector C = Pose.TransformPosition(Wall::CellCenter(I));
                 const FVector D = Pose.GetUnitAxis(EAxis::X) * 30;
                 if (!TestTrue(TEXT("门洞从底行开始，墙格和实际碰撞一致"), bool(Parts[4].Cells[I]) != bHole &&
@@ -160,7 +160,7 @@ bool FGHPlatformTest::RunTest(const FString&)
             const FVector Aim = -Pose.GetUnitAxis(EAxis::X);
             if (!TestTrue(TEXT("预览落地门洞"), Local->PreviewWall(Pose.TransformPosition(FVector(100,0,0)),
                 Aim,Aim,EGHBuildAction::Cut,Preview,Request,nullptr,Wall::EOpening::Door) == EPlacement::Ready &&
-                FMath::IsNearlyEqual(Wall::Fraction(Preview.Cells) * Wall::OriginalCount,77.))) return true;
+                FMath::IsNearlyEqual(Wall::Fraction(Preview.Cells) * Wall::OriginalCount,88.))) return true;
             if (!Run->bInvalidSent)
             {
                 Request.Opening = 255;

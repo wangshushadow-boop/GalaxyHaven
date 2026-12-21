@@ -12,6 +12,26 @@
 
 namespace
 {
+    void RotateModule(FGHPartSpec& Spec, int32& Turns, int32 Step)
+    {
+        // 同长方杆只有三个不同轴向。竖放、沿本地 X 横放、沿本地 Y 横放。
+        using S = EGHShape;
+        struct FRod { S Vertical; S Horizontal; };
+        static constexpr FRod Rods[] = {
+            {S::Rod1,S::Bar1}, {S::Rod2,S::Bar2}, {S::Rod4,S::Bar4}
+        };
+        for (const auto& Rod : Rods)
+        {
+            if (Spec.Shape != Rod.Vertical && Spec.Shape != Rod.Horizontal) continue;
+            const int32 Axis = Spec.Shape == Rod.Vertical ? 0 : 1 + Turns % 2;
+            const int32 Next = (Axis + Step + 3) % 3;
+            Spec.Shape = Next ? Rod.Horizontal : Rod.Vertical;
+            Turns = Next == 2 ? 1 : 0;
+            return;
+        }
+        Turns = (Turns + Step + 4) % 4;
+    }
+
     void BindBuildInput(UGHDebugTuning& Store, EGHParam Id, TAutoConsoleVariable<float>& Variable)
     {
         // 控制台只提供显式的本机覆盖。保留声明的 double 精度，避免把 0.28f 误判成用户修改。
@@ -29,31 +49,25 @@ namespace
         Refresh(Variable.AsVariable());
     }
 
-    // 仅影响本地发起下一笔施工的节奏。权威范围和高度使用家园下发的配置。
-    TAutoConsoleVariable<float> BuildRepeatSeconds(TEXT("gh.Build.RepeatSeconds"), float(GH::Defaults::BuildRepeat),
-        TEXT("连续放置最小间隔（秒）"));
     TAutoConsoleVariable<float> BuildReplySeconds(TEXT("gh.Build.ReplySeconds"), float(GH::Defaults::BuildReply),
-        TEXT("超时后停止连续施工并释放输入（秒）"));
+        TEXT("施工回执等待上限（秒）"));
     TAutoConsoleVariable<float> BuildMovePixels(TEXT("gh.Build.MovePixels"), float(GH::Defaults::BuildPixels),
-        TEXT("自由光标连放最小移动量（像素）"));
-    TAutoConsoleVariable<float> BuildGroundMoveCm(TEXT("gh.Build.GroundMoveCm"), float(GH::Defaults::BuildGround),
-        TEXT("地基连放最小命中点间距（厘米）"));
+        TEXT("拖动选区阈值（像素）"));
 }
 
 void SGHPlanetView::ConfigureBuildTools(UWorld& World)
 {
     if (auto* Store = World.GetSubsystem<UGHDebugTuning>())
     {
-        BindBuildInput(*Store, EGHParam::BuildRepeat, BuildRepeatSeconds);
         BindBuildInput(*Store, EGHParam::BuildReply, BuildReplySeconds);
         BindBuildInput(*Store, EGHParam::BuildPixels, BuildMovePixels);
-        BindBuildInput(*Store, EGHParam::BuildGround, BuildGroundMoveCm);
     }
 }
 
 FReply SGHPlanetView::SelectPart(GH::Building::EPart Kind)
 {
     Part = Kind;
+    PartSpec = {};
     Placement = {};
     return SelectAction(EGHBuildAction::Place);
 }
@@ -63,11 +77,13 @@ void SGHPlanetView::SetBuildAction(EGHBuildAction Action)
     // 左键未松开时切换工具，不能用旧点击提交新工具下一帧的预览。
     PointerState.CancelClick();
     StrokeStart.Reset();
-    Placements.Release();
+    Construction.Mode = EGHBuildRecipe::Single;
+    Construction.FocusId = 0;
     PendingShot = 0;
     HitFlash = 0;
     Placement.ReleaseSnap();
     ActionMode = Action;
+    bPinnedBlockMaterial = false;
     ClearBrush();
     if (Walker.IsValid() && bBuilding) Walker->Equip(EGHHeldItem::Empty);
     ClearBuildPreview();
@@ -126,11 +142,21 @@ bool SGHPlanetView::FreePlacement(GH::Building::EPart Kind)
 void SGHPlanetView::AdjustPlacement(GH::Building::EPart Kind, int32 Step, bool bRotate, bool bLift)
 {
     using namespace GH::Building;
-    if (!Walker.IsValid() || Kind == EPart::Stairs) return;
+    if (!Walker.IsValid()) return;
     auto& Input = ActivePlacement();
+    if (Kind == EPart::Stairs)
+    {
+        Input.Turns = 1 - (Input.Turns % 2);
+        return ClearBuildPreview();
+    }
     const int32 Count = SlotCount(Kind);
     const int32 Degrees = TurnStep(Kind);
     if (!bLift && Preferences->On(GH::Options::EId::Reverse)) Step=-Step;
+    if (Kind == EPart::Module)
+    {
+        RotateModule(bPulling ? DragSpec : PartSpec,Input.Turns,Step);
+        return ClearBuildPreview();
+    }
     if (bLift)
     {
         if (Kind != EPart::Foundation || Input.TargetId) return;
@@ -165,6 +191,23 @@ void SGHPlanetView::AdjustPlacement(GH::Building::EPart Kind, int32 Step, bool b
 
 FReply SGHPlanetView::RotatePart(int32 Step, bool bRotate, bool bLift)
 {
+    if (StrokeStart) return FReply::Handled();
+    if (Construction.HasRecipe())
+    {
+        const bool bFoundation = Part == GH::Building::EPart::Foundation;
+        if (bLift && bFoundation)
+        {
+            Placement.TargetId = BuildPreview ? BuildPreview->TargetId : 0;
+            AdjustPlacement(Part, Step, false, true);
+            return FReply::Handled();
+        }
+        const int32 Count = bFoundation ? 24 : 4;
+        const int32 Increment = bFoundation && Walker.IsValid() ? TurnStep(Part) / 15 : 1;
+        if (Preferences->On(GH::Options::EId::Reverse)) Step = -Step;
+        Construction.Turns = (Construction.Turns + Step * Increment + Count) % Count;
+        ClearBuildPreview();
+        return FReply::Handled().SetUserFocus(SharedThis(this));
+    }
     if (ActionMode == EGHBuildAction::StrikeJoint)
     {
         JointIndex = 1 - JointIndex;
@@ -181,7 +224,7 @@ FReply SGHPlanetView::RotatePart(int32 Step, bool bRotate, bool bLift)
         const int32 Index = ActionMode == EGHBuildAction::Line ? 0 : ActionMode == EGHBuildAction::Fill ? 1 : 2;
         return SelectAction(Modes[(Index + Step + 3) % 3]);
     }
-    if (!Placements.Held()) AdjustPlacement(Part, Step, bRotate, bLift);
+    AdjustPlacement(Part, Step, bRotate, bLift);
     return FReply::Handled().SetUserFocus(SharedThis(this));
 }
 
@@ -198,18 +241,6 @@ const FGHWallCatalog* SGHPlanetView::WallOptions() const
 {
     const auto* State = Walker.IsValid() ? Walker->GetWorld()->GetGameState<AGHGalaxyGameState>() : nullptr;
     return State && State->GetWallCatalog().Version ? &State->GetWallCatalog() : nullptr;
-}
-
-void SGHPlanetView::ContinuePlacement()
-{
-    if (!Placements.Ready(Walker->GetBuildReply(), BuildPreview, FPlatformTime::Seconds())) return;
-    const auto Point = AimPoint();
-    // 自由光标也必须主动移到新位置，避免相机自动避障时误触。
-    if (PointerState.IsPressed() && (Point - PressPoint).SizeSquared() <=
-        FMath::Square(GH::Debug::Read(Player->GetWorld(), EGHParam::BuildPixels))) return;
-    const double GroundDistance = Part == GH::Building::EPart::Foundation ?
-        GH::Debug::Read(Player->GetWorld(), EGHParam::BuildGround) : 0.;
-    if (Placements.Moved(*BuildPreview, GroundDistance)) AimBrush(Point, true);
 }
 
 #undef LOCTEXT_NAMESPACE

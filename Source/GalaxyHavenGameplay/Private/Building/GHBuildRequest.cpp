@@ -13,6 +13,8 @@ FText GH::Building::PlacementMessage(EPlacement Result)
     {
     case EPlacement::Ready: return NSLOCTEXT("GHBuilding", "Built", "已建造");
     case EPlacement::NoChange: return NSLOCTEXT("GHBuilding", "NoChange", "原址构件完整，无需重建");
+    case EPlacement::NeedOpening: return NSLOCTEXT("GHBuilding", "NeedOpening", "楼梯需要同层同向的开口板");
+    case EPlacement::Clearance: return NSLOCTEXT("GHBuilding", "Clearance", "楼梯出入口或头顶空间被占用");
     case EPlacement::MillInUse: return NSLOCTEXT("GHBuilding", "MillInUse", "锯木厂工单尚未领取，暂时无法拆除地基");
     case EPlacement::Conflict: return NSLOCTEXT("GHBuilding", "Conflict", "现场已改变，请检查冲突构件");
     case EPlacement::Limit: return NSLOCTEXT("GHBuilding", "Limit", "蓝图或原址记录超过上限");
@@ -28,7 +30,7 @@ FText GH::Building::PlacementMessage(EPlacement Result)
     case EPlacement::Undamaged: return NSLOCTEXT("GHBuilding", "Undamaged", "积木完好，无需修复");
     case EPlacement::Cooldown: return NSLOCTEXT("GHBuilding", "Cooldown", "请稍后再试射");
     case EPlacement::NeedWholeWall: return NSLOCTEXT("GHBuilding", "NeedWholeWall", "请瞄准完整木墙，先补齐缺口或移除延伸部分");
-    case EPlacement::NeedPost: return NSLOCTEXT("GHBuilding", "NeedPost", "请瞄准仍固定在地基上的立柱");
+    case EPlacement::NeedPost: return NSLOCTEXT("GHBuilding", "NeedPost", "请瞄准固定的立柱、跨缝板或拼装件");
     case EPlacement::BrokenJoint: return NSLOCTEXT("GHBuilding", "BrokenJoint", "该接头已断开，请切换接头");
     case EPlacement::Stale: return NSLOCTEXT("GHBuilding", "Stale", "现场已变化，请重新瞄准");
     default: return NSLOCTEXT("GHBuilding", "Invalid", "无效的建造请求");
@@ -49,6 +51,7 @@ namespace
         case EGHBuildAction::Dismantle: return NSLOCTEXT("GHBuilding", "Removed", "已拆除");
         case EGHBuildAction::Clear: return NSLOCTEXT("GHBuilding", "Cleared", "已清理残件");
         case EGHBuildAction::StrikeJoint: return NSLOCTEXT("GHBuilding", "JointHit", "已命中接头");
+        case EGHBuildAction::MaterialSwap: return INVTEXT("材料已更换");
         case EGHBuildAction::Reinforce:
         case EGHBuildAction::DoorFrame: return NSLOCTEXT("GHBuilding", "Replaced", "墙体改建完成");
         case EGHBuildAction::Blast: return NSLOCTEXT("GHBuilding", "Blasted", "已爆破");
@@ -117,11 +120,11 @@ void AGHPlanetCharacter::ServerBuild_Implementation(const FGHBuildRequest& Reque
         if (Reply.Result == GH::Building::EPlacement::Ready && Reply.Action == EGHBuildAction::Block &&
             GH::Building::Block::IsShot(GH::Building::Block::ETool(Request.BlockTool))) Equipment->StartUse(Request.Hit);
         const bool bBatch = Request.IsBlueprintAction();
-        if (bBatch && GetController())
+        if ((bBatch || Request.Action == EGHBuildAction::MaterialSwap || Request.Spec.Shape != EGHShape::None) && GetController())
         {
             if (const auto* Bag = GetController()->FindComponentByClass<UGHInventoryComponent>())
                 Reply.InventoryRevision = Bag->GetSnapshot().Revision;
-            if (Reply.Result == GH::Building::EPlacement::Ready)
+            if (bBatch && Reply.Result == GH::Building::EPlacement::Ready)
                 Reply.SiteId = GetController()->FindComponentByClass<UGHBlueprintComponent>()->LastSite;
         }
         // 仅在首次成功提交实体构件或新积木后播放，重放和拒绝不产生动作。

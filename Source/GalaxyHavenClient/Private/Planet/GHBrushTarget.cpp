@@ -1,5 +1,6 @@
 #include "Planet/SGHPlanetView.h"
 #include "Combat/GHImpactRouter.h"
+#include "Building/GHBuildText.h"
 #include "Galaxy/GHChartStyle.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
@@ -153,7 +154,8 @@ void SGHPlanetView::DrawTarget(const FGeometry& Geo, FSlateWindowElementList& Ou
 {
     using namespace GH::ChartStyle;
     using GH::Planet::ETool;
-    if (!Walker.IsValid() || (!BrushHit && !bPulling)) return;
+    // 组合的颜色和分区提示由蓝图预览负责，不套用单件的红叉。
+    if (!Walker.IsValid() || (!BrushHit && !bPulling) || (bPulling && DragDesign.IsDesign())) return;
     // 准星直接使用反投影时的鼠标坐标，不从切面轮廓的屏幕包围盒推算中心。
     const FVector2f Center(LocalPointer(BrushHit ? BrushHit->Pointer : AimPoint()));
     const bool bValid = BrushHit ? bCanBrush : BuildPreview.IsSet();
@@ -184,8 +186,10 @@ void SGHPlanetView::DrawTarget(const FGeometry& Geo, FSlateWindowElementList& Ou
     FString Text, Detail;
     if (bPulling)
     {
-        Text = GH::Pack::Label(*PressedEntry).ToString();
-        Text += bValid ? TEXT("  松开放置") : TEXT("  无法放置");
+        const auto* Def = GH::Building::Module::Find(DragSpec.Shape);
+        Text = Def ? GH::Building::BuildText::Shape(*Def).ToString() : GH::Pack::Label(*PressedEntry).ToString();
+        Text += bValid ? GH::Building::BuildText::Label(TEXT("  松开放置"),TEXT("  Release")).ToString() :
+            GH::Building::BuildText::Label(TEXT("  无法放置"),TEXT("  Blocked")).ToString();
     }
     else
     {

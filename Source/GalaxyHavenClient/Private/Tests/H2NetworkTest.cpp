@@ -288,7 +288,7 @@ namespace GH::Building::SiegeTest
         }
         const auto& Door = Parts[5];
         if (!Parts[4].bRemoved || Parts[4].Body.IsValid() || !Door.Fixed() || !Door.Body.IsValid() ||
-            !Door.bDoorFrame || Door.bStone || Door.OriginalId() != 6 || Algo::Count(Door.Cells, uint8(1)) != 144)
+            !Door.bDoorFrame || Door.bStone || Door.OriginalId() != 6 || Algo::Count(Door.Cells, uint8(1)) != 172)
             return Fail(TEXT("门框形状、身份或材料错误"));
         for (double Height : {-40., 120.})
         {
@@ -352,7 +352,7 @@ namespace GH::Building::SiegeTest
         {
             if (P.bRemoved || P.Id == 1) continue;
             if (!P.Fixed() || P.Kind != EPart::Block || P.FloorId != 1 || !P.Body.IsValid()) return false;
-            Count += P.Cells.Num() / 2;
+            Count += P.Cells.Num() / Block::Stride;
         }
         const int32 ExpectedCount = Revision >= 7 ? 18 + int32(Revision == 8) : 11 * Rows;
         if (Count != ExpectedCount) return false;
@@ -400,7 +400,7 @@ namespace GH::Building::SiegeTest
             };
             const auto Result = Local->PreviewBlock(Eye, Ray(-90), Ray(110), Block::ETool::Line, Block::Stone, Preview, Request);
             if (Result != EPlacement::Ready || Request.StartCell != Block::Index({-5,Row,0}) ||
-                Request.EndCell != Block::Index({5,Row,0}) || Preview.Cells.Num() != 22)
+                Request.EndCell != Block::Index({5,Row,0}) || Preview.Cells.Num() != 11 * Block::Stride)
                 return Fail(*FString::Printf(TEXT("铺石墙第 %d 排预览错误 %d"), Row, int32(Result)));
             return Send(Request, Rev + 1, Request.TargetId);
         }
@@ -433,7 +433,7 @@ namespace GH::Building::SiegeTest
                 return Send(Request, 6, 2);
             }
             if (Peer->HeldItem() != EGHHeldItem::Sword) return false;
-            if (!Plan(Block::ETool::Repair,Saved) || !Plan(Block::ETool::Shell,Shell) || Preview.Cells.Num() != 74)
+            if (!Plan(Block::ETool::Repair,Saved) || !Plan(Block::ETool::Shell,Shell) || Preview.Cells.Num() != 37 * Block::Stride)
                 return Fail(TEXT("旧伤修复或跨块炮击范围预览错误"));
             // 同帧在同一可靠通道提交三笔，最后一次抢修必须看到过期版本。
             // 依次重放前两笔，核对其各自的历史回执、版本与实际扣料。

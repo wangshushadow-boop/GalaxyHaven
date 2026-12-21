@@ -1,5 +1,7 @@
 #include "Building/GHHomeBuilding.h"
 #include "Building/GHBuildGeometry.h"
+#include "Building/GHBuildSockets.h"
+#include "Building/GHBuildingLoad.h"
 #include "GameToolsSpace.h"
 #include <gametools/building/placement.hpp>
 #include <gametools/destruction/damage.hpp>
@@ -14,7 +16,7 @@ namespace GH::Building
             return EPlacement::Invalid;
         if (!Post.Fixed() || Post.Kind != EPart::Post) return EPlacement::NeedPost;
         if (!Floor.Fixed() || !Geometry::MatchesFoot(Post, Floor, false)) return EPlacement::Stale;
-        if (Post.BrokenSupports.Contains(Floor.Id) || Post.JointDamage(Index) == JointHealth)
+        if (Post.BrokenSupports.Contains(Floor.Id) || !Geometry::FootIntact(Post,Floor,Index))
             return EPlacement::BrokenJoint;
 
         const D::TargetKey Key{D::TargetKind::Joint, PostJointId(Post, Floor, Index)};
@@ -27,16 +29,6 @@ namespace GH::Building
         return EPlacement::Ready;
     }
 
-    int32 NearestEdge(FVector Local)
-    {
-        // 与墙的 B1 选择一致。处在角上时优先编号较小的边。
-        const double Distances[] = {Local.X, Local.Y, -Local.X, -Local.Y};
-        int32 Edge = 0;
-        for (int32 I = 1; I < 4; ++I)
-            if (Distances[I] > Distances[Edge]) Edge = I;
-        return Edge;
-    }
-
     static gametools::building::LocalPoint FloorPoint(FVector Local)
     {
         Local.Z = 0;
@@ -44,57 +36,37 @@ namespace GH::Building
         return {P.x, P.y, P.z};
     }
 
-    static uint64 SlotId(const FPiece& Piece)
-    {
-        return Geometry::SlotKey(Piece.FloorId, Piece.Level, Piece.Kind, Piece.Slot, Piece.Offset);
-    }
-
-    // 先确定用户指向的接点，再检查该姿态能否放置。占位、失稳和朝向错误都不切换到别处。
-    static int32 PlacementSlot(EPart Kind, FVector Local, int32 Turns, int32 PreferredSlot)
-    {
-        const bool bPost = Kind == EPart::Post;
-        const bool bEdge = Kind == EPart::Wall || Kind == EPart::Beam;
-        if (PreferredSlot != INDEX_NONE)
-        {
-            const int32 Count = bPost ? 8 : bEdge ? 4 : 0;
-            return PreferredSlot >= 0 && PreferredSlot < Count ? PreferredSlot : INDEX_NONE;
-        }
-        if (!bPost) return bEdge ? (NearestEdge(Local) + Turns) % 4 : 0;
-
-        // 瞄准边缘中央的柱座时选择边柱，其余区域仍可直接选择四角。
-        const int32 Edge = NearestEdge(Local);
-        if (FVector::DistSquared2D(Local, Geometry::Pin(Edge+4)) <= FMath::Square(Geometry::Inset * 2))
-            return 4 + (Edge + Turns) % 4;
-        int32 Corner = 0;
-        double Best = DBL_MAX;
-        for (int32 I = 0; I < 4; ++I)
-        {
-            const double D = FVector::DistSquared2D(Local, Geometry::Pin(I));
-            if (D >= Best - .01) continue;
-            Corner = I;
-            Best = D;
-        }
-        return (Corner + Turns) % 4;
-    }
-
     EPlacement PlanStructure(const TArray<FPiece>& Pieces, FVector Local, int32 Turns, FPiece& Out,
-        int32 PreferredSlot, FLoadRules Rules)
+        int32 PreferredSlot, FLoadRules Rules, FText* Hint)
     {
         namespace B = gametools::building;
         namespace D = gametools::destruction;
-        if (Turns < 0 || Turns >= 24 || Out.Rotation >= 24 || Out.Level > 1 ||
+        Out.LoadRatio = -1.;
+        Out.SuggestedSlot = INDEX_NONE;
+        Out.SuggestedLevel = AutoLevel;
+        if (Turns < 0 || Turns >= 24 || Out.Rotation >= 24 ||
             (Out.Kind != EPart::Decor && Out.Rotation % 6) ||
             ((Out.Kind == EPart::Wall || Out.Kind == EPart::Beam) && Out.Rotation % 12) ||
             (IsRoot(Out.Kind) && (Out.Level || Out.Rotation || Out.HostId)) ||
-            ((IsDeck(Out.Kind) || Out.Kind == EPart::Stairs) && Out.Level) ||
             Out.Kind > EPart::Decor || Out.Kind == EPart::Block) return EPlacement::Invalid;
-        Out.Slot = PlacementSlot(Out.Kind, Local, Turns, PreferredSlot);
+        if (!ValidLevel(Out.Kind, Out.Level)) return EPlacement::Invalid;
+        if (Out.Kind == EPart::Decor && (Out.Offset.X < -Geometry::Half || Out.Offset.X > Geometry::Half ||
+            Out.Offset.Y < -Geometry::Half || Out.Offset.Y > Geometry::Half)) return EPlacement::NeedSupport;
+        if (Out.LinkId)
+        {
+            if (Out.Kind != EPart::Deck || Out.LinkId < 0 || Out.Slot < 0 || Out.Slot >= 4 ||
+                PreferredSlot != INDEX_NONE) return EPlacement::Invalid;
+        }
+        else Out.Slot = Sockets::PlacementSlot(Out.Kind, Local, Turns, PreferredSlot);
         if (Out.Slot == INDEX_NONE) return EPlacement::Invalid;
 
         const bool bBase = IsRoot(Out.Kind);
+        bool bHasSurface = bBase;
+        TSet<int32> Domain{Out.FloorId};
+        if (!bBase) Load::ExpandFloors(Domain, Pieces, MakeArrayView(&Out, 1));
         TArray<const FPiece*, TInlineAllocator<16>> Parts;
-        std::vector<B::SlotId> Occupied;
-        uint32 WallSlots = 0;
+        Geometry::FSlotTable Slots;
+        TSet<Geometry::FSlotKey> Taken;
         int32 LastId = 0;
         for (const auto& P : Pieces)
         {
@@ -109,23 +81,44 @@ namespace GH::Building
                 if (IsRoot(P.Kind) && P.Floor.Equals(Out.Floor, .01)) return EPlacement::Occupied;
                 continue;
             }
-            if (P.FloorId != Out.FloorId || P.Kind == EPart::Block) continue;
+            if (!Domain.Contains(P.FloorId)) continue;
+            if (!Geometry::StairClearance(Out,P,Hint)) return EPlacement::Clearance;
+            if (P.Kind == EPart::Block) continue;
             Parts.Add(&P);
+            if (P.FloorId != Out.FloorId) continue;
+            if (Out.Kind == EPart::Stairs)
+                bHasSurface |= !P.LinkId && P.Id == Out.HostId && ValidHost(Out.Kind,Out.Level,P.Kind,P.Level) &&
+                    P.Rotation == Out.Rotation;
+            else if (Out.Level)
+                bHasSurface |= !P.LinkId && P.Id == Out.HostId && ValidHost(Out.Kind,Out.Level,P.Kind,P.Level);
+            else bHasSurface |= P.Kind == EPart::Foundation && !Out.HostId && P.Id == Out.FloorId;
             // 切成多片的墙各自受力，共用同一层的一个墙槽。
-            if (P.Kind == EPart::Wall)
-            {
-                const uint32 Bit = 1u << (P.Level * 4 + P.Slot);
-                if (WallSlots & Bit) continue;
-                WallSlots |= Bit;
-            }
-            Occupied.push_back(SlotId(P));
+            if (P.Kind == EPart::Wall && (P.Slot < 0 || P.Slot >= 4)) return EPlacement::Invalid;
+            const auto Key = Geometry::SlotKey(P);
+            if (Taken.Contains(Key) && P.Kind != EPart::Wall) return EPlacement::Invalid;
+            Taken.Add(Key);
+            Slots.Add(Key);
         }
         if (LastId == MAX_int32) return EPlacement::Invalid;
         Out.Id = LastId + 1;
         if (bBase) Out.FloorId = Out.Id;
+        if (Out.Kind == EPart::Foundation && Out.GridCell == FIntPoint::ZeroValue) Out.GridOrigin = Out.Floor;
         if (Out.FloorId <= 0) return EPlacement::NeedFloor;
+        if (!bHasSurface)
+        {
+            if (Out.Kind == EPart::Stairs) return EPlacement::NeedOpening;
+            if (Hint) *Hint = FText::Format(INVTEXT("第 {0} 层缺少对应承载面，请先铺设{1}"),
+                Out.Level + 1, Out.Level ? INVTEXT("楼板") : INVTEXT("地基"));
+            return EPlacement::NeedSupport;
+        }
+        if (Out.Kind == EPart::Wall) Out.WallCover = Wall::CoverMask(Pieces, Out);
 
-        const B::SlotId Slot = SlotId(Out);
+        Slots.Add(Geometry::SlotKey(Out));
+        Slots.Seal();
+        std::vector<B::SlotId> Occupied;
+        Occupied.reserve(Taken.Num());
+        for (const auto& Key : Taken) Occupied.push_back(Slots.Id(Key));
+        const B::SlotId Slot = Slots.Id(Geometry::SlotKey(Out));
         std::vector<B::Contact> Contacts;
         for (const auto* Lower : Parts)
         {
@@ -135,7 +128,8 @@ namespace GH::Building
             {
                 if (!Geometry::MatchesFoot(Out, *Lower, true)) return EPlacement::NeedSupport;
                 for (uint8 J = 0; J < 2; ++J)
-                    Contacts.push_back({PostJointId(Out, *Lower, J), uint64(Lower->Id), Type, Type, true});
+                    if (Geometry::FootIntact(Out,*Lower,J))
+                        Contacts.push_back({PostJointId(Out, *Lower, J), uint64(Lower->Id), Type, Type, true});
             }
             else Contacts.push_back({JointId(Out, *Lower), uint64(Lower->Id), Type, Type, true});
         }
@@ -148,7 +142,11 @@ namespace GH::Building
         const B::Candidate Choice{Slot, Point, Out.Rotation, {&Slot,1}, Contacts, bBase};
         const auto Placement = B::plan_placement(Request, {&Choice,1}, Occupied);
         if (Placement.status == B::PlacementStatus::Occupied) return EPlacement::Occupied;
-        if (Placement.status == B::PlacementStatus::Unsupported) return EPlacement::NeedSupport;
+        if (Placement.status == B::PlacementStatus::Unsupported)
+        {
+            if (Hint && Out.Kind == EPart::Post) *Hint = INVTEXT("柱脚处没有完整接头，请检查承载面缺口");
+            return EPlacement::NeedSupport;
+        }
         if (Placement.status == B::PlacementStatus::NoCandidate) return EPlacement::Miss;
         if (Placement.status != B::PlacementStatus::Success) return EPlacement::Invalid;
 
@@ -173,7 +171,7 @@ namespace GH::Building
                 if (Upper->Kind == EPart::Post)
                 {
                     for (uint8 J = 0; J < 2; ++J)
-                        if (Upper->JointDamage(J) < JointHealth) Add(PostJointId(*Upper, *Lower, J));
+                        if (Geometry::FootIntact(*Upper,*Lower,J)) Add(PostJointId(*Upper, *Lower, J));
                 }
                 else Add(JointId(*Upper, *Lower));
             }
@@ -181,6 +179,12 @@ namespace GH::Building
         const auto Graph = D::analyze_stability(Nodes, Anchors, Links);
         if (Graph.status != D::StabilityStatus::Success) return EPlacement::Invalid;
         if (!Graph.detached_groups.empty()) return EPlacement::NeedSupport;
-        return Failures(Pieces, Out.Floor, &Out, Rules).IsEmpty() ? EPlacement::Ready : EPlacement::Overload;
+        Load::FReport Report;
+        const auto Failed = Load::Check(Pieces, Out.Floor, &Out, Rules, &Report);
+        Out.LoadRatio = Report.Ratio;
+        if (Failed.IsEmpty()) return EPlacement::Ready;
+        if (Hint && !Report.Detail.IsEmpty()) *Hint = Report.Detail;
+        Out.SuggestedLevel = Report.Level;
+        return EPlacement::Overload;
     }
 }

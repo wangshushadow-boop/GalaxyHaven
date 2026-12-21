@@ -1,6 +1,7 @@
 #include "Planet/SGHPlanetView.h"
 #include "Building/GHBuildingDebris.h"
 #include "Engine/GameViewportClient.h"
+#include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
@@ -66,7 +67,7 @@ void SGHPlanetView::AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* S
     ON_SCOPE_EXIT { UpdateBrushMaterial(); };
     // 试射按点击当时的光标和相机重新取点。建造仍须复核已经显示的预览。
     if (bShot) PreviewTarget(Position, true);
-    else if ((ActionMode == EGHBuildAction::Place && !Placements.Held()) || ActionMode == EGHBuildAction::Reinforce)
+    else if (ActionMode == EGHBuildAction::Place || ActionMode == EGHBuildAction::Reinforce)
     {
         const auto Shown = BuildPreview;
         PreviewTarget(Position, false);
@@ -83,13 +84,7 @@ void SGHPlanetView::AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* S
         const bool bPlace = ActionMode == EGHBuildAction::Place && !bShot;
         const int32 Operation = bPlace ? SubmitPlacement(*BuildPreview) : Walker->SubmitBuild(*BuildPreview);
         if (bShot) PendingShot = Operation;
-        else if (Operation && bPlace)
-        {
-            Placement.ReleaseSnap();
-            PressPoint = Position;
-            if (Preferences->On(GH::Options::EId::Continuous))
-                Placements.Hold(*BuildPreview, FPlatformTime::Seconds() + Preferences->Get(GH::Options::EId::Interval));
-        }
+        else if (Operation && bPlace) Placement.ReleaseSnap();
     }
     ClearBuildPreview();
 }
@@ -98,17 +93,12 @@ void SGHPlanetView::PreviewTarget(FVector2D Position, bool bShot, FGHBuildReques
 {
     using namespace GH::Planet;
     ON_SCOPE_EXIT { UpdateBrushMaterial(); };
-    if (!Player.IsValid() || !Walker.IsValid() || (PointerState.IsDragging() && !HasTerrainTool())) return ClearBuildPreview();
+    if (!Player.IsValid() || !Walker.IsValid() || (PointerState.IsDragging() && !StrokeStart && !HasTerrainTool())) return ClearBuildPreview();
     const bool bSoil = bBagOpen && PressedEntry && *PressedEntry == GH::Pack::EEntry::Soil;
     const auto Active = bSoil ? TOptional<ETool>(ETool::Fill) : TerrainTool(Walker->HeldItem());
     if (!bBuilding && !bShot && !Active) return ClearBuildPreview();
-    // 悬停在右上角菜单时不把准星和地表高亮画到按钮后面。
-    if (!IsMouseLook() && !bPulling && !StrokeStart)
-    {
-        const auto Bar = NavigationBar.Pin();
-        if ((Bar && Bar->GetCachedGeometry().IsUnderLocation(Position)) ||
-            (Hotbar && Hotbar->GetCachedGeometry().IsUnderLocation(Position))) return ClearBuildPreview();
-    }
+    // 从世界开始的拖选可跨过工具栏。悬停按钮时不在按钮后取新目标。
+    if (!IsMouseLook() && !bPulling && !StrokeStart && !IsWorldPoint(Position)) return ClearBuildPreview();
     if (CurrentDistance > NearCameraCm && bShot)
     {
         BrushHint = LOCTEXT("ReturnToShot","拉近镜头后射击");
@@ -121,13 +111,14 @@ void SGHPlanetView::PreviewTarget(FVector2D Position, bool bShot, FGHBuildReques
         return ClearBuildPreview();
     }
     // 远景拖动的两条射线原点不同。按真实命中点折回按下时的视点，保持同一笔的起点。
-    if (StrokeStart && CurrentDistance > NearCameraCm && !Eye.Equals(StrokeStart->Eye, 1.))
+    const auto& Anchor = StrokeStart;
+    if (Anchor && CurrentDistance > NearCameraCm && !Eye.Equals(Anchor->Eye, 1.))
     {
         FHitResult End;
         const bool bHit = Walker->GetWorld()->LineTraceSingleByChannel(End, Eye, Eye + Aim * 3000., ECC_Visibility,
             FCollisionQueryParams(SCENE_QUERY_STAT(BuildDrag),true,Walker.Get()));
-        const FVector Target = bHit ? End.ImpactPoint : Eye + Aim * (StrokeStart->Hit - Eye).Dot(Aim);
-        Aim = (Target - StrokeStart->Eye).GetSafeNormal();
+        const FVector Target = bHit ? End.ImpactPoint : Eye + Aim * (Anchor->Hit - Eye).Dot(Aim);
+        Aim = (Target - Anchor->Eye).GetSafeNormal();
     }
     if (!bShot && !bBuilding)
     {
@@ -135,6 +126,58 @@ void SGHPlanetView::PreviewTarget(FVector2D Position, bool bShot, FGHBuildReques
         return;
     }
     if (bShot || ActionMode == EGHBuildAction::Block) return AimBlock(Eye, Aim, Position, Start);
+    if (ActionMode == EGHBuildAction::MaterialSwap)
+    {
+        AimBuilding(Eye,Aim,Position);
+        if (Start && BuildPreview) *Start = *BuildPreview;
+        if (Anchor && BuildPreview && !GH::Building::FPlacementSequence::SamePlacement(*Anchor,*BuildPreview))
+            ClearBuildPreview();
+        return;
+    }
+    if (ActionMode == EGHBuildAction::Place)
+    {
+        using namespace GH::Building;
+        const bool bDrag = Anchor && FBuildGesture::Moved(PressPoint, Position,
+            GH::Debug::Read(Player->GetWorld(), EGHParam::BuildPixels), Preferences->Get(GH::Options::EId::Scale));
+        if (Construction.HasRecipe() || (bDrag && FBuildGesture::Drag(Part) != EGHBuildRecipe::Single))
+        {
+            PreviewPoint = Position;
+            return AimBatch(Eye, Anchor && !bDrag ? Anchor->Aim : Aim, Start);
+        }
+        if (bDrag)
+        {
+            BrushHint = INVTEXT("该构件没有可重复的连接，请单击放置");
+            return ClearBuildPreview();
+        }
+        if (Anchor)
+        {
+            AimBuilding(Anchor->Eye, Anchor->Aim, PressPoint);
+            if (BuildPreview && !FPlacementSequence::SamePlacement(*Anchor, *BuildPreview))
+            {
+                BrushHint = PlacementMessage(EPlacement::Stale);
+                ClearBuildPreview();
+            }
+            return;
+        }
+        AimBuilding(Eye, Aim, Position);
+        if (Start)
+        {
+            if (BuildPreview) *Start = *BuildPreview;
+            else if (Part != EPart::Module && FBuildGesture::Drag(Part) != EGHBuildRecipe::Single)
+            {
+                // 已有地基也可作为拖动起点。先核对占用，不给单击提供替代请求。
+                TArray<FPiece> Existing;
+                FGHBuildRequest Origin;
+                const auto Recipe = FBuildGesture::Drag(Part);
+                const int32 Turns = Part == EPart::Foundation ? Placement.Turns :
+                    SlotCount(Part) ? Placement.LastSlot : Placement.Rotation/6;
+                if (Walker->PreviewBatch(Eye,Aim,Aim,Recipe,Part,Turns,AutoLevel,
+                    Existing,Origin,nullptr,Part == EPart::Foundation ? Placement.LiftSteps : 0) == EPlacement::NoChange)
+                    *Start = Origin;
+            }
+        }
+        return;
+    }
     if (IsWallTool())
     {
         PreviewPoint = Position;

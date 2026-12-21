@@ -1,4 +1,5 @@
 #include "Building/GHBuildPreview.h"
+#include "Building/GHModulePlacement.h"
 #include "Building/GHBuildGeometry.h"
 #include "Building/GHBuildingDebris.h"
 #include "Debug/GHDebug.h"
@@ -32,13 +33,13 @@ namespace GH::Building
 
 GH::Building::EPlacement AGHPlanetCharacter::PreviewBuild(FVector Eye, FVector Aim, GH::Building::EPart Part,
     int32 Turns, GH::Building::FPiece& Plan, FGHBuildRequest& Request, bool bFreeGround, int32 LiftSteps,
-    int32 Rotation, int32 PreferredSlot, int32 GuideId, FText* Hint) const
+    int32 Rotation, int32 PreferredSlot, int32 GuideId, FText* Hint, int32 PreferredLevel, FGHPartSpec Spec) const
 {
     using namespace GH::Building;
     Request = {};
     Plan = {};
     if (Hint) *Hint = FText::GetEmpty();
-    if (Part > EPart::Decor || Part == EPart::Block || Turns < 0 || Turns >= 24 ||
+    if (Part > EPart::Module || Part == EPart::Block || (Part != EPart::Module && Spec != FGHPartSpec{}) || Turns < 0 || Turns >= 24 ||
         Rotation < 0 || Rotation >= 24 || PreferredSlot < INDEX_NONE || PreferredSlot > 7 || GuideId < 0 ||
         LiftSteps < 0 || LiftSteps > Tuning(*GetWorld()).MaxLiftSteps) return EPlacement::Invalid;
     FHitResult Hit;
@@ -55,19 +56,34 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewBuild(FVector Eye, FVector A
     CapturePlacementVersions(Request, *State, *GetWorld());
     Request.bFreeGround = bFreeGround;
     Request.LiftSteps = uint8(LiftSteps);
-    const auto Result = GH::Building::Plan(*GetWorld(), GH::Planet::HomeCenter, State->HomePieces,
-        Hit, Part, Turns, bFreeGround, LiftSteps, Plan, Request.TargetId, Rotation, PreferredSlot, GuideId, Hint);
+    if (Part == EPart::Module && (bFreeGround || LiftSteps || PreferredSlot != INDEX_NONE ||
+        PreferredLevel != AutoLevel || GuideId)) return EPlacement::Invalid;
+    const auto Result = Part == EPart::Module ?
+        Module::Preview(*this, State->HomePieces, Hit, Spec, Turns, Plan, Request) :
+        GH::Building::Plan(*GetWorld(), GH::Planet::HomeCenter, State->HomePieces,
+        Hit, Part, Turns, bFreeGround, LiftSteps, Plan, Request.TargetId, Rotation, PreferredSlot, GuideId, Hint, PreferredLevel);
     Request.Rotation = uint8(Rotation);
     Request.PreferredSlot = PreferredSlot;
+    Request.PreferredLevel = PreferredLevel;
     Request.GuideId = GuideId;
     Request.ExpectedRotation = Plan.Rotation;
     Request.Level = Plan.Level;
     Request.HostId = Plan.HostId;
+    Request.LinkId = Plan.LinkId;
+    Request.Spec = Plan.Spec;
+    Request.LocalCm = Plan.LocalCm;
     Request.Offset = Plan.Offset;
     Request.Slot = Plan.Slot;
     if (Result != EPlacement::Ready) return Result;
     if (FVector::DistSquared(Plan.Pose().GetLocation(), GetActorLocation()) > FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::Reach)))
         return EPlacement::TooFar;
+    if (PreferredLevel != AutoLevel && !IsRoot(Part))
+    {
+        const auto From = GetActorLocation() + GetActorUpVector() * 50.;
+        const auto To = Plan.Pose().GetLocation();
+        if (GetWorld()->LineTraceTestByChannel(From, To + (From-To).GetSafeNormal()*2., ECC_Visibility,
+            FCollisionQueryParams(SCENE_QUERY_STAT(BuildLevel),true,this))) return EPlacement::Blocked;
+    }
     Request.ExpectedFloor = Plan.Floor.GetLocation();
     return EPlacement::Ready;
 }
@@ -112,25 +128,17 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewDismantle(FVector Eye, FVect
 }
 
 GH::Building::EPlacement AGHPlanetCharacter::PreviewJoint(FVector Eye, FVector Aim, uint8 JointIndex,
-    GH::Building::FPiece& Plan, FGHBuildRequest& Request) const
+    GH::Building::FPiece& Plan, FGHBuildRequest& Request, FVector* Marker) const
 {
     using namespace GH::Building;
-    // 射线选择柱件，玩家在同一柱脚的两个接头中选一侧。已断接头仍可查看。
     const auto Result = PreviewDismantle(Eye, Aim, Plan, Request);
     if (Result != EPlacement::Ready) return Result;
-    if (Request.Action != EGHBuildAction::Dismantle || Plan.Kind != EPart::Post)
-    {
-        Request = {};
-        Plan = {};
-        return EPlacement::NeedPost;
-    }
-    Request.Action = EGHBuildAction::StrikeJoint;
-    Request.LowerId = Plan.HostId ? Plan.HostId : Plan.FloorId;
-    Request.JointIndex = JointIndex;
+    if (Request.Action != EGHBuildAction::Dismantle) return EPlacement::NeedPost;
     if (JointIndex >= 2) return EPlacement::Invalid;
-    if (Plan.BrokenSupports.Contains(Request.LowerId) || Plan.JointDamage(JointIndex) >= JointHealth)
-        return EPlacement::BrokenJoint;
-    return EPlacement::Ready;
+    Request.Action = EGHBuildAction::StrikeJoint;
+    Request.JointIndex = Plan.Kind == EPart::Module && !Plan.LinkId ? 0 : JointIndex;
+    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    return SelectJoint(State->GetHomePieces(), Plan, Request.JointIndex, Request.LowerId, Marker);
 }
 
 GH::Building::EPlacement AGHPlanetCharacter::PreviewBlast(FVector Eye, FVector Aim,
@@ -230,7 +238,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewWall(FVector Eye, FVector Ai
     FPiece NewWall;
     const auto Foot = [](const FPiece& WallPiece, FVector Point)
     {
-        constexpr double Limit = Wall::BaseRadius * Wall::CellWidth;
+        constexpr double Limit = (Wall::OriginalWidth - Wall::CellWidth) * .5;
         const double Y = WallPiece.Pose().InverseTransformPosition(Point).Y;
         return FVector(0, FMath::Clamp(Y, -Limit, Limit), Wall::CellCenter(0).Z);
     };
@@ -244,7 +252,8 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewWall(FVector Eye, FVector Ai
             NewWall.Kind = EPart::Wall;
             NewWall.FloorId = Direct->FloorId;
             NewWall.HostId = IsDeck(Direct->Kind) ? Direct->Id : 0;
-            NewWall.Level = NewWall.HostId ? 1 : 0;
+            NewWall.Level = NewWall.HostId ? Direct->Level + 1 : 0;
+            if (!ValidLevel(NewWall.Kind, NewWall.Level)) return EPlacement::Invalid;
             NewWall.Floor = Direct->Floor;
             NewWall.Slot = NearestEdge(P);
             Target = State->HomePieces.FindByPredicate([&](const FPiece& Part)
@@ -317,7 +326,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewWall(FVector Eye, FVector Ai
         Objects.AddObjectTypesToQuery(ECC_WorldStatic);
         const auto& Settings = Tuning(*World);
         TArray<FOverlapResult> Overlaps;
-        for (const auto& Shape : Wall::Boxes(Plan.Cells))
+        for (const auto& Shape : Wall::Boxes(Plan.Cells, Plan.WallCover))
         {
             Overlaps.Reset();
             World->OverlapMultiByObjectType(Overlaps, Pose.TransformPosition(Shape.Center), Pose.GetRotation(),

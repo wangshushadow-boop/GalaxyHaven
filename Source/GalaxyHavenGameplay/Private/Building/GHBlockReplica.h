@@ -4,12 +4,12 @@
 
 namespace GH::Building::Block
 {
-    // 每个字高 12 位是字编号，低 20 位用五进制保存 8 格（空、木、石、铁矿、铜矿）。
-    constexpr int32 CellsPerWord = 8;
-    constexpr int32 MaxWords = Count / CellsPerWord;
-    static_assert(Count % CellsPerWord == 0 && MaxWords <= 4096);
+    // 单段头为带符号段号、载荷字数。零长度明确删除整段。
+    // 少量变化发送有序的段内格号和材料，密铺则整段每字四格，空格编码为零。
+    constexpr int32 DenseWords = SectionCells / 4;
+    constexpr int32 MaxWords = 2 * MaxCells * 3; // 最坏为前后快照每格独占一段
+    static_assert(SectionCells % 4 == 0);
 
-    // Before 为空即生成完整快照。清空的字显式发送零材料。解码出错时保留原输出。
     void Pack(TConstArrayView<uint8> Before, TConstArrayView<uint8> After, TArray<uint32>& Data);
     bool Unpack(TConstArrayView<uint8> Before, TConstArrayView<uint32> Data, TArray<uint8>& After);
 }

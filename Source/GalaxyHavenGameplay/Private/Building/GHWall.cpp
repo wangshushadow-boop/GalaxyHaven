@@ -19,19 +19,19 @@ namespace GH::Building::Wall
     bool Original(int32 Index)
     {
         return Index >= 0 && Index < OriginalRows * Columns &&
-            FMath::Abs(Index % Columns - Columns / 2) <= OriginalColumns / 2;
+            Index % Columns >= ChunkSize && Index % Columns < ChunkSize + OriginalColumns;
     }
 
     FVector CellCenter(int32 Index)
     {
-        return FVector(0., (Index % Columns - Columns / 2) * CellWidth,
+        return FVector(0., (Index % Columns + .5 - Columns * .5) * CellWidth,
             (Index / Columns - OriginalRows / 2) * CellHeight);
     }
 
     static bool OnFoundation(int32 Index)
     {
         // 底行必须整格落在宽 400 厘米的地基上。
-        return Index >= Columns / 2 - BaseRadius && Index <= Columns / 2 + BaseRadius;
+        return Index >= ChunkSize && Index < ChunkSize + OriginalColumns;
     }
 
     static bool Read(const TArray<uint8>& Cells, FMaterials& Materials)
@@ -79,7 +79,8 @@ namespace GH::Building::Wall
 
     bool Top(const TArray<uint8>& Cells)
     {
-        return Cells.IsEmpty() || (Cells.Num() == Count && Cells[(OriginalRows - 1) * Columns + Columns / 2]);
+        constexpr int32 Right = (OriginalRows - 1) * Columns + Columns / 2;
+        return Cells.IsEmpty() || (Cells.Num() == Count && Cells[Right - 1] && Cells[Right]);
     }
 
     double Fraction(const TArray<uint8>& Cells)
@@ -145,8 +146,8 @@ namespace GH::Building::Wall
     {
         // 内部公共边归向正方向的一格，最外边界仍属于末格。
         return FIntPoint(
-            FMath::Clamp(FMath::FloorToInt(Point.Y / CellWidth + Columns * .5), 0, Columns - 1),
-            FMath::Clamp(FMath::FloorToInt(Point.Z / CellHeight + OriginalRows * .5), 0, Rows - 1));
+            FMath::Clamp(FMath::FloorToInt(Point.Y / CellWidth + Columns * .5 + UE_SMALL_NUMBER), 0, Columns - 1),
+            FMath::Clamp(FMath::FloorToInt(Point.Z / CellHeight + OriginalRows * .5 + UE_SMALL_NUMBER), 0, Rows - 1));
     }
 
     static void Line(FIntPoint A, FIntPoint B, std::vector<V::CellEdit>& Writes)
@@ -205,38 +206,50 @@ namespace GH::Building::Wall
     }
 
     // 门洞从底行起算。窗洞跟随准星，靠边时整体平移，保留至少一格边框。
-    static bool Stamp(const FMaterials& Materials, FIntPoint Aim, EOpening Opening, std::vector<V::CellEdit>& Writes)
+    static bool Stamp(const FMaterials& Materials, FVector Point, EOpening Opening, std::vector<V::CellEdit>& Writes)
     {
+        const auto Aim = Quantize(Point);
         if (!Original(Aim.Y * Columns + Aim.X)) return false;
-        constexpr int32 Radius = 3;
+        // 偶数列的洞口以格线为中轴，瞄准半格时向外取整，确保镜像等价。
+        constexpr int32 HalfWidth = 4;
         const bool bDoor = Opening == EOpening::Door || Opening == EOpening::Arch;
-        const int32 HalfHeight = Opening == EOpening::Round ? Radius : 2;
-        const int32 Mid = FMath::Clamp(Aim.X, ChunkSize + Radius + 1, Columns - ChunkSize - Radius - 2);
-        const int32 Bottom = bDoor ? 0 : FMath::Clamp(Aim.Y - HalfHeight, 1, OriginalRows - 2 * HalfHeight - 2);
-        const int32 Height = bDoor ? (Opening == EOpening::Arch ? 12 : 11) : 2 * HalfHeight + 1;
+        const bool bRound = Opening == EOpening::Round;
+        const int32 Offset = FMath::RoundToInt(FMath::Abs(Point.Y) / CellWidth);
+        const int32 Mid = FMath::Clamp(Columns / 2 + (Point.Y < 0 ? -Offset : Offset),
+            ChunkSize + HalfWidth + 1, Columns - ChunkSize - HalfWidth - 1);
+        const int32 Height = bDoor ? (Opening == EOpening::Arch ? 12 : 11) : (bRound ? 8 : 5);
+        const int32 Bottom = bDoor ? 0 : FMath::Clamp(Aim.Y - Height / 2, 1, OriginalRows - Height - 1);
         for (int32 Y = 0; Y < Height; ++Y)
-        for (int32 X = -Radius; X <= Radius; ++X)
+        for (int32 X = -HalfWidth; X < HalfWidth; ++X)
         {
-            // 以格心到圆心的距离判定。拱门仅裁掉上面两角。
-            const int32 DY = bDoor ? FMath::Max(0, Y - (Height - Radius - 1)) : Y - Radius;
-            if ((Opening == EOpening::Round || Opening == EOpening::Arch) &&
-                4 * (X * X + DY * DY) > (2 * Radius + 1) * (2 * Radius + 1)) continue;
+            const int32 DX = X * 2 + 1;
+            const int32 DY = bDoor ? FMath::Max(0, 2 * (Y - Height + HalfWidth) + 1) : 2 * Y + 1 - Height;
+            if ((bRound || Opening == EOpening::Arch) &&
+                DX * DX + DY * DY > 4 * HalfWidth * HalfWidth) continue;
             if (!Materials[(Bottom + Y) * Columns + Mid + X]) return false;
             Writes.push_back({{Mid + X, Bottom + Y, 0}, 0});
         }
         return true;
     }
 
-    bool InBrush(int32 Index, FVector From, FVector To)
+    bool InBrush(const TArray<uint8>& Before, uint64 Mask, int32 Index, FVector From, FVector To)
     {
-        constexpr double Radius = 55.;
         From.X = To.X = 0.;
-        const FVector Point = CellCenter(Index);
-        return FVector::DistSquared(Point, FMath::ClosestPointOnSegment(Point, From, To)) <= Radius * Radius;
+        const auto Hit = [&](int32 Cell)
+        {
+            constexpr double Radius = 55.;
+            const FVector Point = CellCenter(Cell);
+            return FVector::DistSquared(Point, FMath::ClosestPointOnSegment(Point, From, To)) <= Radius * Radius;
+        };
+        if (Hit(Index)) return true;
+        if (Index / Columns == OriginalRows - 1)
+            for (int32 J = 1; J <= CoverRows; ++J)
+                if (OwnsCover(Before, Mask, Index + J * Columns) && Hit(Index + J * Columns)) return true;
+        return false;
     }
 
     bool Edit(const TArray<uint8>& Before, FVector From, FVector To, EStroke Stroke,
-        TArray<uint8>& Changed, TArray<TArray<uint8>>& Components, EOpening Opening)
+        TArray<uint8>& Changed, TArray<TArray<uint8>>& Components, EOpening Opening, uint64 Mask)
     {
         FMaterials Materials;
         if (!InBounds(From) || !InBounds(To) || !Read(Before, Materials)) return false;
@@ -246,14 +259,14 @@ namespace GH::Building::Wall
         if (Opening != EOpening::Free)
         {
             if (Opening > EOpening::Arch || Stroke != EStroke::Cut || !From.Equals(To, UE_SMALL_NUMBER) ||
-                !Stamp(Materials, Quantize(From), Opening, Writes)) return false;
+                !Stamp(Materials, From, Opening, Writes)) return false;
         }
         else if (Stroke == EStroke::Cut || Stroke == EStroke::Patch)
         {
             for (int32 I = 0; I < Count; ++I)
             {
                 if (Materials[I] == Material || (Stroke == EStroke::Patch && !Original(I))) continue;
-                if (InBrush(I, From, To))
+                if (InBrush(Before, Mask, I, From, To))
                     Writes.push_back({{I % Columns, I / Columns, 0}, Material});
             }
         }
@@ -267,6 +280,17 @@ namespace GH::Building::Wall
             for (int32 Row = A.Y; Row <= B.Y; ++Row)
                 for (int32 Col = A.X; Col <= B.X; ++Col)
                     Writes.push_back({{Col, Row, 0}, Material});
+            // 框选只碰到封边时，擦除所属顶格一次。若已选中顶格，原本的写入已包含它。
+            if (Stroke == EStroke::Erase && A.Y >= OriginalRows)
+            {
+                for (int32 Col = A.X; Col <= B.X; ++Col)
+                for (int32 Row = A.Y; Row <= B.Y && Row < OriginalRows + CoverRows; ++Row)
+                {
+                    if (!OwnsCover(Before, Mask, Row * Columns + Col)) continue;
+                    Writes.push_back({{Col, OriginalRows-1, 0}, 0});
+                    break;
+                }
+            }
         }
         else return false;
 
@@ -280,17 +304,24 @@ namespace GH::Building::Wall
     }
 
     bool Blast(const TArray<uint8>& Before, FVector Center, double Radius, const FWallMaterial& Profile,
-        TArray<uint16>& Damage, bool& bCut, TArray<TArray<uint8>>& Components)
+        TArray<uint16>& Damage, bool& bCut, TArray<TArray<uint8>>& Components, uint64 Mask)
     {
         FMaterials Materials;
         const double Limit = Radius * Radius;
         if (Center.ContainsNaN() || Radius <= 0 || !FMath::IsFinite(Limit) || !Read(Before, Materials)) return false;
         if (Damage.IsEmpty()) Damage.Init(0, Count);
+        if (Damage.Num() != Count) return false;
         std::vector<V::CellEdit> Writes;
         bool bHit = false;
         for (int32 I = 0; I < Count; ++I)
         {
-            if (!Materials[I] || !BlastCell(I, Center, Limit)) continue;
+            if (!Materials[I]) continue;
+            bool bInside = BlastCell(I, Center, Limit);
+            // 封边只将伤害转交给所属顶格。同一发命中格和封边只结算一次。
+            if (!bInside && I / Columns == OriginalRows - 1)
+                for (int32 J = 1; J <= CoverRows && !bInside; ++J)
+                    bInside = OwnsCover(Before, Mask, I + J * Columns) && BlastCell(I + J * Columns, Center, Limit);
+            if (!bInside) continue;
             bHit = true;
             const int32 HP = ApplyMaterialDamage(Profile.MaxHP - Damage[I], WallBlastPower, Profile.BlastReduction);
             Damage[I] = HP ? uint16(Profile.MaxHP - HP) : 0;

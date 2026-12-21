@@ -68,7 +68,7 @@ namespace GH::Building::NetworkChecks
         TInlineComponentArray<UDynamicMeshComponent*> Models;
         State.GetHomeScene()->GetComponents(Boxes);
         State.GetHomeScene()->GetComponents(Models);
-        int32 Fixed = 0, Visible = 0;
+        int32 Fixed = 0, Visible = 0, Attached = 0;
         for (const auto* M : Models)
             if (M->IsRegistered() && M->ComponentHasTag(TEXT("HomeBuildingVisual"))) ++Visible;
         for (const auto& Part : State.GetHomePieces())
@@ -76,33 +76,48 @@ namespace GH::Building::NetworkChecks
             if (Part.Fixed())
             {
                 const auto* Box = Part.Body.Get();
-                if (!Box || !Box->IsRegistered() || !Box->IsCollisionEnabled() || Part.GroupId ||
-                    !Box->GetComponentTransform().Equals(Part.Pose(), .1) ||
-                    !Box->GetUnscaledBoxExtent().Equals(Part.Extent(), .1) ||
-                    !Models.ContainsByPredicate([Box](const UDynamicMeshComponent* M)
+                if (!Box || !Box->IsRegistered() || !Box->IsCollisionEnabled() || Part.GroupId) return false;
+                const auto Pose = Part.Pose();
+                // 逐盒消去已匹配的真实碰撞。封边、开口和梯段允许多盒，主盒原点可以偏离模型中心。
+                for (const auto& Shape : Part.CollisionBoxes())
+                {
+                    const auto Index = Boxes.IndexOfByPredicate([&](const UGHBuildingBox* B)
                     {
-                        return M->GetAttachParent() == Box && M->ComponentHasTag(TEXT("HomeBuildingVisual")) &&
-                            M->IsRegistered() && !M->IsCollisionEnabled();
-                    })) return false;
+                        return Part.Owns(B) && B->IsRegistered() && B->IsCollisionEnabled() &&
+                            B->GetComponentLocation().Equals(Pose.TransformPosition(Shape.Center), .1) &&
+                            B->GetComponentQuat().Equals(Pose.GetRotation(), .001) &&
+                            B->GetUnscaledBoxExtent().Equals(Shape.Extent, .1);
+                    });
+                    if (Index == INDEX_NONE) return false;
+                    Boxes.RemoveAtSwap(Index);
+                }
+                int32 Count = 0;
+                for (const auto* M : Models)
+                    if (M->GetAttachParent() == Box && M->ComponentHasTag(TEXT("HomeBuildingVisual")) &&
+                        M->IsRegistered() && !M->IsCollisionEnabled() && M->GetComponentTransform().Equals(Pose,.1))
+                        ++Count;
+                if (!Count || (Part.Kind != EPart::Block && Count != 1)) return false;
+                Attached += Count;
                 ++Fixed;
             }
             else if (Part.Body.IsValid()) return false;
         }
-        return Fixed == Expected && Visible == Expected && Boxes.Num() == Expected;
+        return Fixed == Expected && Visible == Attached && Boxes.IsEmpty();
     }
 
     inline bool Shape(const AGHBuildingDebris& Group, const TArray<FPiece>& Pieces, int32 Count, double& Movement)
     {
         const auto* Body = Cast<UDynamicMeshComponent>(Group.GetRootComponent());
         if (!Body || !Body->IsCollisionEnabled() || !Body->IsSimulatingPhysics() || Group.HasAuthority() ||
-            Group.GetMembers().Num() != Count || Body->GetSimpleCollisionShapes().BoxElems.Num() != Count)
+            Group.GetMembers().Num() != Count)
             return false;
         TInlineComponentArray<UDynamicMeshComponent*> Models;
         Group.GetComponents(Models);
         int32 Visible = 0;
         for (const auto* M : Models)
             if (M->IsRegistered() && M->ComponentHasTag(TEXT("HomeDebrisVisual")) && !M->IsCollisionEnabled()) ++Visible;
-        if (Visible != Count) return false;
+        const auto& Shapes = Body->GetSimpleCollisionShapes().BoxElems;
+        int32 ShapeIndex = 0;
         TSet<int32> Seen;
         FTransform Original;
         for (const auto& Member : Group.GetMembers())
@@ -113,21 +128,27 @@ namespace GH::Building::NetworkChecks
                 !FMath::IsNearlyEqual(Part->FoundationDepth, Member.FoundationDepth, .01)) return false;
             // 还原脱落瞬间的整组坐标系，每个成员都必须回到原先的模型中心和朝向。
             if (Seen.IsEmpty()) Original = Member.Relative.Inverse() * Part->Pose();
-            const auto& Box = Body->GetSimpleCollisionShapes().BoxElems[Seen.Num()];
-            if (!Box.Center.Equals(Member.Relative.GetLocation(), .01) ||
-                !Box.Rotation.Quaternion().Equals(Member.Relative.GetRotation(), .001) ||
-                !FVector(Box.X, Box.Y, Box.Z).Equals(Part->Extent() * 2, .01)) return false;
-            if (!(Member.Relative * Original).Equals(Part->Pose(), .01) ||
-                !Models.ContainsByPredicate([&](const UDynamicMeshComponent* M)
+            if (!(Member.Relative * Original).Equals(Part->Pose(), .01)) return false;
+            for (const auto& ShapePart : Member.Piece().CollisionBoxes())
+            {
+                if (!Shapes.IsValidIndex(ShapeIndex)) return false;
+                const auto& Box = Shapes[ShapeIndex++];
+                if (!Box.Center.Equals(Member.Relative.TransformPosition(ShapePart.Center), .01) ||
+                    !Box.Rotation.Quaternion().Equals(Member.Relative.GetRotation(), .001) ||
+                    !FVector(Box.X, Box.Y, Box.Z).Equals(ShapePart.Extent * 2, .01)) return false;
+            }
+            const bool bShown = Models.ContainsByPredicate([&](const UDynamicMeshComponent* M)
                 {
-                    return M->ComponentHasTag(TEXT("HomeDebrisVisual")) &&
+                    return M->IsRegistered() && M->ComponentHasTag(TEXT("HomeDebrisVisual")) &&
                         M->GetRelativeTransform().Equals(Member.Relative, .01);
-                })) return false;
+                });
+            if (bShown != (Member.Drill.Remaining > 0.f)) return false;
+            if (bShown) --Visible;
             const auto Now = Member.Relative * Group.GetActorTransform();
             Movement = FMath::Max(Movement, FVector::Dist(Part->Pose().GetLocation(), Now.GetLocation()));
             Seen.Add(Member.Id);
         }
-        return true;
+        return !Visible && ShapeIndex == Shapes.Num();
     }
 
     inline bool AimRoof(AGHPlanetCharacter& Player, const AGHBuildingDebris& Group, FGHBuildRequest& Request)

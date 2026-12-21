@@ -43,7 +43,7 @@ namespace GH::Debug
             {TEXT("Inventory"),TEXT("背包")}, {TEXT("Journey"),TEXT("营地")},
             {TEXT("Resources"),TEXT("资源")}, {TEXT("TerrainTool"),TEXT("地形工具")},
             {TEXT("TerrainUI"),TEXT("施工反馈")}, {TEXT("Audio"),TEXT("音量")},
-            {TEXT("BuildInput"),TEXT("连放输入")}, {TEXT("Crafting"),TEXT("生产")},
+            {TEXT("BuildInput"),TEXT("施工手势")}, {TEXT("Crafting"),TEXT("生产")},
             {TEXT("Dash"),TEXT("疾步")}, {TEXT("Harvest"),TEXT("采集")},
             {TEXT("Loot"),TEXT("掉落")}, {TEXT("Melee"),TEXT("近战")}, {TEXT("Archery"),TEXT("弓箭")},
             {TEXT("Firearms"),TEXT("枪械")},

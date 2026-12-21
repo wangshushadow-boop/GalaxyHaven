@@ -53,6 +53,9 @@ namespace GH::Pack
         FReply OpenMenu(EEntry Item, int32 Index, const FPointerEvent& Mouse);
         TSharedRef<SWidget> ItemMenu(bool bConfirm);
         TSharedRef<SWidget> BindingMenu();
+        TSharedRef<SWidget> ShapeButton(EEntry Item, int32 Index);
+        TSharedRef<SWidget> ShapeMenu(EEntry Item);
+        FReply ShowDesigns();
         TSharedRef<SWidget> ItemInfo(EEntry Item, int32 Index);
         void UpdateHover();
         void ShowPopup(TSharedRef<SWidget> Content, FVector2D Anchor, bool bInteractive);

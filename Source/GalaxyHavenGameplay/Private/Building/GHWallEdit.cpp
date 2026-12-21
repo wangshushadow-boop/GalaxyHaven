@@ -3,7 +3,7 @@
 
 namespace GH::Building
 {
-    static bool MergeCells(const FPiece& Part, TArray<uint8>& Before, TArray<uint16>& Damage)
+    static bool MergeCells(const FPiece& Part, TArray<uint8>& Before, TArray<uint16>& Damage, uint64& Cuts)
     {
         if (!Part.Cells.IsEmpty() && Part.Cells.Num() != Wall::Count) return false;
         for (int32 Cell = 0; Cell < Wall::Count; ++Cell)
@@ -12,6 +12,7 @@ namespace GH::Building
             if (Value > 1 || (Value && Before[Cell])) return false;
             Before[Cell] |= Value;
         }
+        Cuts |= Part.WallCoverCuts;
         if (Part.WallDamage.IsEmpty()) return true;
         if (Damage.IsEmpty()) Damage.Init(0, Wall::Count);
         for (const auto& Hit : Part.WallDamage)
@@ -53,7 +54,14 @@ namespace GH::Building
         const TArray<uint16>& Damage, int32& LastId, FWallEdit& Next)
     {
         auto& Pending = Next.Pending;
-        for (int32 Index : Sources) Pending[Index].bRemoved = true;
+        // 保留上扩实格被钻掉、擦除或脱离后的缺口。补回实格或失去所属顶格时清除。
+        uint64 Reserved = 0;
+        for (int32 Index : Sources)
+        {
+            const auto& Part = Pieces[Index];
+            Reserved |= Part.WallCoverCuts | Wall::RealCover(Part.Cells);
+            Pending[Index].bRemoved = true;
+        }
 
         // 延伸到地基外的底格不受力。分裂时落地一侧优先继承旧 ID，同类按最小格号排序。
         Islands.StableSort([](const auto& A, const auto& B) { return Wall::Base(A) && !Wall::Base(B); });
@@ -82,11 +90,14 @@ namespace GH::Building
             Part.bRemoved = false;
             Part.WallId = WallId;
             Part.Cells = MoveTemp(Cells);
+            Part.WallCoverCuts = Reserved ? Reserved & Wall::CuttableCover(Part.Cells) : 0;
+            Part.WallCover |= Part.WallCoverCuts;
             AssignDamage(Part, Damage);
             if (Wall::Top(Part.Cells)) NewTop = Part.Id;
         }
         for (int32 Index : Sources)
             if (Pending[Index].bRemoved || Pending[Index].Cells != Pieces[Index].Cells ||
+                Pending[Index].WallCoverCuts != Pieces[Index].WallCoverCuts ||
                 Pending[Index].WallDamage != Pieces[Index].WallDamage)
                 Next.Changed.Add(Index);
 
@@ -122,6 +133,7 @@ namespace GH::Building
         TArray<int32> Sources;
         TArray<uint8> Before;
         TArray<uint16> Damage;
+        uint64 Cuts = 0;
         Before.Init(0, Wall::Count);
         int32 LastId = 0;
         // 梁上的断边可能仍指向已掉落或已清理的顶片。保留同一原墙的编号集合，
@@ -142,7 +154,8 @@ namespace GH::Building
                     First.Floor = Part.Floor;
                     First.FloorId = Part.FloorId;
                     First.HostId = IsDeck(Part.Kind) ? Part.Id : 0;
-                    First.Level = First.HostId ? 1 : 0;
+                    First.Level = First.HostId ? Part.Level + 1 : 0;
+                    if (!ValidLevel(EPart::Wall,First.Level)) return EPlacement::Invalid;
                     First.Slot = NewSlot;
                 }
                 continue;
@@ -150,7 +163,7 @@ namespace GH::Building
             if (Part.Kind != EPart::Wall || Part.OriginalId() != WallId) continue;
             WallParts.Add(Part.Id);
             if (!Part.Fixed()) continue;
-            if (!MergeCells(Part, Before, Damage)) return EPlacement::Invalid;
+            if (!MergeCells(Part, Before, Damage, Cuts)) return EPlacement::Invalid;
             Sources.Add(I);
         }
         if (bCreate)
@@ -162,17 +175,19 @@ namespace GH::Building
         else if (Sources.IsEmpty()) return EPlacement::Miss;
         const auto& Original = bCreate ? First : Pieces[Sources[0]];
         Preview = Original;
+        Preview.WallCoverCuts = Cuts;
+        Preview.WallCover = Wall::CoverMask(Pieces, Preview);
         Preview.Cells.Reset();
         Preview.WallDamage.Reset();
         TArray<TArray<uint8>> Islands;
-        const bool bReshape = Wall::Edit(Before, From, To, Stroke, Preview.Cells, Islands, Opening);
+        const bool bReshape = Wall::Edit(Before, From, To, Stroke, Preview.Cells, Islands, Opening, Preview.WallCover);
         if (Stroke == Wall::EStroke::Patch && Opening == Wall::EOpening::Free && !Damage.IsEmpty() &&
             Wall::InBounds(From) && Wall::InBounds(To))
         {
             for (int32 I = 0; I < Wall::Count; ++I)
             {
                 const bool bMissing = !bReshape && !Before[I] && Wall::Original(I);
-                if ((!Damage[I] && !bMissing) || !Wall::InBrush(I, From, To)) continue;
+                if ((!Damage[I] && !bMissing) || !Wall::InBrush(Before, Preview.WallCover, I, From, To)) continue;
                 // 如补洞被拒绝，不得单独提交同一笔中的修复。
                 if (!Before[I]) return EPlacement::Miss;
                 if (Preview.Cells.IsEmpty()) Preview.Cells.Init(0, Wall::Count);
@@ -182,6 +197,9 @@ namespace GH::Building
         }
         if (!bReshape && Preview.Cells.IsEmpty()) return EPlacement::Miss;
         if (!Wall::Adds(Stroke) && !Edit) return EPlacement::Ready;
+        if (bReshape && Wall::Adds(Stroke))
+            for (const auto& Part : Pieces)
+                if (Part.Fixed() && !Geometry::StairClearance(Preview,Part)) return EPlacement::Clearance;
 
         FWallEdit Next;
         Next.Pending = Pieces;
@@ -205,15 +223,6 @@ namespace GH::Building
         if (!Part.Fixed() || Part.Kind == EPart::Foundation || Part.Kind == EPart::Block) return false;
         const FVector Local = Part.Pose().InverseTransformPosition(Center);
         const double Limit = Radius * Radius;
-        if (Part.Kind == EPart::Wall && !Part.Cells.IsEmpty())
-        {
-            if (Part.Cells.Num() != Wall::Count || FMath::Abs(Local.X) > Radius + Wall::Thickness * .5) return false;
-            for (int32 I = 0; I < Wall::Count; ++I)
-                if (Part.Cells[I] && Wall::BlastCell(I, Local, Limit)) return true;
-            return false;
-        }
-        if (Part.Kind != EPart::Stairs && Part.Kind != EPart::StairDeck)
-            return FBox::BuildAABB(FVector::ZeroVector, Part.Extent()).ComputeSquaredDistanceToPoint(Local) <= Limit;
         for (const auto& Shape : Part.CollisionBoxes())
             if (FBox::BuildAABB(Shape.Center, Shape.Extent).ComputeSquaredDistanceToPoint(Local) <= Limit) return true;
         return false;
@@ -245,7 +254,7 @@ namespace GH::Building
             if (OnlyWallId && (Part.Kind != EPart::Wall || Part.OriginalId() != OnlyWallId)) continue;
             // 积木伤害由专用命中工具结算。旧爆破只处理原有构件。
             if (Part.Kind == EPart::Block) continue;
-            if (!Part.Floor.IsValid() || Part.Kind > EPart::Decor) return EPlacement::Invalid;
+            if (!Part.Floor.IsValid() || Part.Kind > EPart::Module) return EPlacement::Invalid;
             const FTransform Pose = Part.Pose();
             if (Part.Kind != EPart::Wall)
             {
@@ -281,20 +290,22 @@ namespace GH::Building
             const auto& Original = Pieces[Target.Sources[0]];
             TArray<uint8> Before;
             TArray<uint16> Damage;
+            uint64 Cuts = 0;
             Before.Init(0, Wall::Count);
             for (int32 I : Target.Sources)
             {
                 const auto& Part = Pieces[I];
-                if (Part.Slot != Original.Slot || Part.FloorId != Original.FloorId ||
+                if (Part.Slot != Original.Slot || Part.FloorId != Original.FloorId || Part.Level != Original.Level ||
+                    Part.HostId != Original.HostId || Part.Rotation != Original.Rotation ||
                     Part.bStone != Original.bStone || Part.Surface != Original.Surface ||
                     Part.WallDefinitionId != Original.WallDefinitionId ||
                     !ValidSurface(Part.Surface, Part.bStone) || !Part.Floor.Equals(Original.Floor) ||
-                    !MergeCells(Part, Before, Damage)) return EPlacement::Invalid;
+                    !MergeCells(Part, Before, Damage, Cuts)) return EPlacement::Invalid;
             }
             TArray<TArray<uint8>> Islands;
             const FVector Local = Original.Pose().InverseTransformPosition(Center);
             bool bCut = false;
-            if (!Wall::Blast(Before, Local, Radius, Original.WallProfile(), Damage, bCut, Islands)) continue;
+            if (!Wall::Blast(Before, Local, Radius, Original.WallProfile(), Damage, bCut, Islands, Original.WallCover | Cuts)) continue;
             if (Next.Pending.IsEmpty()) Next.Pending = Pieces;
             if (!bCut)
             {

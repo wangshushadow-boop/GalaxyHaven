@@ -117,7 +117,7 @@ bool FGHSettingsTest::RunTest(const FString&)
         auto& Slate = FSlateApplication::Get();
         const auto Tap = [](FKey Key) { SendWalkKey(Key,true); SendWalkKey(Key,false); };
         const auto Page = [](int32 Index) { return ClickButton(FName(*FString::Printf(TEXT("SettingsPage%d"),Index))); };
-        const FKey Forward = Run->bSecond ? EKeys::N : EKeys::Z;
+        const FKey Forward = Run->bSecond ? EKeys::N : EKeys::NumPadOne;
         const int32 Fov = Run->bSecond ? 106 : 83;
         const FModifierKeysState Ctrl(false,false,true,false,false,false,false,false,false);
         const auto CheckValues = [&] {
@@ -135,6 +135,10 @@ bool FGHSettingsTest::RunTest(const FString&)
         case 0:
             if (!View->HasKeyboardFocus()) return false;
             Run->bLook = View->IsMouseLook();
+            TestTrue(TEXT("背包默认使用 Tab 和 I，B 未绑定"),Settings->Resolve(EKeys::Tab,{})==EKeys::Tab &&
+                Settings->Resolve(EKeys::I,{})==EKeys::Tab && !Settings->Resolve(EKeys::B,{}).IsValid());
+            Tap(EKeys::B);
+            TestTrue(TEXT("B 不打开建造目录或改变视角"),!View->bBagOpen && View->IsMouseLook()==Run->bLook);
             if (Run->bReload)
             {
                 CheckValues();
@@ -161,7 +165,7 @@ bool FGHSettingsTest::RunTest(const FString&)
             Tap(EKeys::Escape);
             SendWalkKey(EKeys::W,false);
             TestTrue(TEXT("Esc 中断本地移动，释放光标"),View->Menu->Active() && View->HeldKeys.IsEmpty() && !View->HasMouseCapture());
-            Tap(EKeys::B);
+            Tap(EKeys::Tab);
             TestFalse(TEXT("菜单不穿透"),View->bBagOpen);
             break;
         case 1:
@@ -213,7 +217,8 @@ bool FGHSettingsTest::RunTest(const FString&)
             if (!ClickButton("Bind0")) return false;
             Tap(Forward);
             if (!ClickButton("Bind1")) return false;
-            const auto MouseKey = EKeys::MiddleMouseButton;
+            TestTrue(TEXT("中键为取样，另绑鼠标侧键"),Settings->Resolve(EKeys::MiddleMouseButton,{}) == EKeys::MiddleMouseButton);
+            const auto MouseKey = EKeys::ThumbMouseButton;
             const FPointerEvent Button(0,FVector2D::ZeroVector,FVector2D::ZeroVector,{MouseKey},MouseKey,0,{});
             View->Menu->OnPreviewMouseButtonDown(View->Menu->GetCachedGeometry(),Button);
             TestTrue(TEXT("鼠标也能绑定"),Settings->Resolve(MouseKey,{})==EKeys::W);
@@ -242,6 +247,9 @@ bool FGHSettingsTest::RunTest(const FString&)
         }
         case 9:
             if (!TestTrue(TEXT("建造控件"),FindWidget(View.ToSharedRef(),"Snap").IsValid())) return true;
+            TestTrue(TEXT("新档默认吸附，按住临时关闭"), Settings->Snapping(false) && !Settings->Snapping(true));
+            Settings->Set(EId::Snap,0);
+            TestTrue(TEXT("按住开启模式仍可选"), !Settings->Snapping(false) && Settings->Snapping(true));
             Settings->Set(EId::Snap,2);
             TestTrue(TEXT("始终吸附"),Settings->Snapping(false) && Settings->Snapping(true));
             Settings->Set(EId::Snap,3);
