@@ -98,6 +98,38 @@ bool FGHBuildingReplicaTest::RunTest(const FString&)
         Current = {Floor};
         Revision = 1;
     }
+    {
+        auto A = Make(1,1,EPart::Module);
+        A.FloorId = A.Id;
+        A.Spec.Material = 1;
+        A.Spec.Shape = EGHShape::Tile1;
+        A.LocalCm.Z = 10;
+        auto B = A;
+        B.FloorId = B.Id = 2;
+        B.Floor.SetLocation(FVector(100.,0.,0.));
+        auto Bridge = A;
+        Bridge.Id = 3;
+        Bridge.HostId = A.Id;
+        Bridge.LinkId = B.Id;
+        Bridge.LocalCm = FIntVector(50,0,30);
+        auto Child = Bridge;
+        Child.Id = 4;
+        Child.HostId = Bridge.Id;
+        Child.LinkId = 0;
+        Child.LocalCm.Z += 20;
+        TArray<FGHPlacedPart> Live;
+        int32 Serial = INDEX_NONE;
+        TestTrue(TEXT("带子件的跨根组合"),ApplyRecords(Live,Serial,INDEX_NONE,1,{Child,A,Bridge,B}) == EApply::Applied);
+        A.bRemoved = true;
+        A.Revision = 2;
+        TestTrue(TEXT("首个落地件被拆，允许剩余承载链和完整快照"),
+            ApplyRecords(Live,Serial,1,2,{A}) == EApply::Applied &&
+            ApplyRecords(Live,Serial,INDEX_NONE,3,{Child,Bridge,B,A}) == EApply::Applied);
+        B.bRemoved = true;
+        B.Revision = 4;
+        TestTrue(TEXT("失去两端不能保留静态件"),
+            ApplyRecords(Live,Serial,3,4,{B}) == EApply::NeedSnapshot && Serial == 3 && !Live[1].bRemoved);
+    }
     const auto Post = Make(20,2,EPart::Post);
     // 一对柱与地基的两条边在初始快照、增量、补发快照和脱落中保持独立。
     {

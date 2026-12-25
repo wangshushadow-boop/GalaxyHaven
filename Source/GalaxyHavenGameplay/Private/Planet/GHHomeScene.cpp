@@ -294,15 +294,30 @@ UGHBuildingBox* AGHHomeScene::MakeStaticBox(const FTransform& Pose, const GH::Bu
 }
 
 bool AGHHomeScene::CommitConstruction(TArray<GH::Building::FPiece>& Added, TFunctionRef<bool()> Charge,
-    TConstArrayView<int32> Retired)
+    TConstArrayView<int32> Retired, TConstArrayView<GH::Building::FPiece> Regrouped)
 {
-    if (!State.IsValid() || !State->HasAuthority() || !IsReady() || Added.IsEmpty()) return false;
+    if (!State.IsValid() || !State->HasAuthority() || !IsReady() ||
+        (Added.IsEmpty() && Retired.IsEmpty() && Regrouped.IsEmpty())) return false;
     int32 Previous = INDEX_NONE;
     for (int32 Index : Retired)
     {
         if (Index <= Previous || !State->HomePieces.IsValidIndex(Index) || !State->HomePieces[Index].Fixed())
             return false;
         Previous = Index;
+    }
+    TArray<int32> Indices;
+    if (!Regrouped.IsEmpty())
+    {
+        TMap<int32,int32> Fixed;
+        for (int32 I = 0; I < State->HomePieces.Num(); ++I)
+            if (State->HomePieces[I].Fixed()) Fixed.Add(State->HomePieces[I].Id,I);
+        for (int32 Index : Retired) Fixed.Remove(State->HomePieces[Index].Id);
+        for (const auto& P : Regrouped)
+        {
+            int32 Index;
+            if (!Fixed.RemoveAndCopyValue(P.Id,Index)) return false;
+            Indices.Add(Index);
+        }
     }
     // 注册阶段关闭碰撞和回调，尚不占用世界编号。付款前任何失败都只需释放临时组件。
     TArray<UGHBuildingBox*> Boxes;
@@ -332,7 +347,8 @@ bool AGHHomeScene::CommitConstruction(TArray<GH::Building::FPiece>& Added, TFunc
     }
     if (!Charge()) return Abort();
 
-    TArray<int32> Indices;
+    for (int32 I = 0; I < Regrouped.Num(); ++I)
+        State->HomePieces[Indices[I]].AssemblyPath = Regrouped[I].AssemblyPath;
     for (int32 Index : Retired)
     {
         auto& Old = State->HomePieces[Index];

@@ -160,7 +160,7 @@ namespace GH::Building
         for (const auto* Upper : Parts)
         {
             Nodes.push_back({uint64(Upper->Id)});
-            if (IsRoot(Upper->Kind) && Upper->Contacts) Anchors.push_back({uint64(Upper->Id),0});
+            if ((IsRoot(Upper->Kind) || Upper->GroundModule()) && Upper->Contacts) Anchors.push_back({uint64(Upper->Id),0});
             for (const auto* Lower : Parts)
             {
                 if (!Lower->Supports(*Upper)) continue;

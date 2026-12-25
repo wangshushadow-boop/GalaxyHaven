@@ -514,9 +514,10 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
         const auto Shown = BuildPreview;
         const auto ShownAt = PreviewPoint;
         AimBrush(PressPoint, false, &Start);
-        if (bPlace)
+        const bool bCube = Start.Action == EGHBuildAction::Place && Start.Spec.Shape == EGHShape::Cube;
+        if (bPlace || bCube)
         {
-            if (!Start.Aim.IsNormalized() || (ActionMode == EGHBuildAction::Place ? Start.ExpectedFloor.IsZero() : !Start.TargetId)) return FReply::Handled();
+            if (Placements.Pending() || !Start.Aim.IsNormalized() || (Start.Action == EGHBuildAction::Place ? Start.ExpectedFloor.IsZero() : !Start.TargetId)) return FReply::Handled();
             // 同一指针位置下，预览到按下之间的版本或接点变化须重新确认。
             if (Shown && ShownAt.Equals(PressPoint,1.) &&
                 !GH::Building::FPlacementSequence::SamePlacement(*Shown, Start)) return FReply::Handled();
@@ -617,7 +618,7 @@ FReply SGHPlanetView::PointerUp(const FPointerEvent& Mouse)
         AimBrush(End, false);
         if (HasMouseCapture() && Walker.IsValid() && BuildPreview)
         {
-            if (ActionMode == EGHBuildAction::Place || ActionMode == EGHBuildAction::MaterialSwap)
+            if (BuildPreview->Action == EGHBuildAction::Place || BuildPreview->Action == EGHBuildAction::MaterialSwap)
             {
                 // 不把松开一帧的跳变、迟到的库存、他人抢占后的新位置当成玩家同意。
                 if (Shown && GH::Building::FPlacementSequence::SamePlacement(*Shown, *BuildPreview))

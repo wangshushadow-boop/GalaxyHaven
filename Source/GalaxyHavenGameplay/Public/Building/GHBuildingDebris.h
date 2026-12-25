@@ -34,6 +34,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHDebrisMember
     int32 LinkId = 0;
 
     UPROPERTY()
+    TArray<int32> ExtraSupports;
+
+    UPROPERTY()
     FGHPartSpec Spec;
 
     UPROPERTY()

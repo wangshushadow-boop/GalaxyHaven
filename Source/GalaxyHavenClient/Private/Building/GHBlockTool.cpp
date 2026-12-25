@@ -46,11 +46,35 @@ void SGHPlanetView::AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBu
         GH::Debug::Read(Player->GetWorld(), EGHParam::BuildPixels), Preferences->Get(GH::Options::EId::Scale));
     const ETool Mode = IsShooting() ? (bShell ? ETool::Shell : ETool::Shoot) : bRepeat ? ETool::Line : BlockTool;
     PreviewPoint = Position;
+    // 优先保留已命中的积木格。只有单格原料在射线上找不到格子时才贴面放置同材方块。
+    // 已按下则沿用起点的路径，拖动不能切换施工类型或把库存不足变成另一笔申请。
+    const bool bHeldCube = StrokeStart && StrokeStart->Action == EGHBuildAction::Place;
     FPiece Plan;
     FGHBuildRequest Request;
-    auto Result = Walker->PreviewBlock(StrokeStart ? StrokeStart->Eye : Eye, StrokeStart ? StrokeStart->Aim : Aim,
-        Mode == ETool::Place && StrokeStart ? StrokeStart->Aim : Aim, Mode,
-        StrokeStart ? StrokeStart->BlockMaterial : BlockMaterial, Plan, Request);
+    auto Result = bHeldCube ? EPlacement::Ready :
+        Walker->PreviewBlock(StrokeStart ? StrokeStart->Eye : Eye, StrokeStart ? StrokeStart->Aim : Aim,
+            Mode == ETool::Place && StrokeStart ? StrokeStart->Aim : Aim, Mode,
+            StrokeStart ? StrokeStart->BlockMaterial : BlockMaterial, Plan, Request);
+    const bool bMaterial = PressedEntry ? Block::IsSolidMaterial(GH::Pack::MaterialForEntry(*PressedEntry)) : bPinnedBlockMaterial;
+    if (bHeldCube || (bMaterial && Mode == ETool::Place && !StrokeStart && !Request.TargetId &&
+        (Result == EPlacement::Miss || Result == EPlacement::NeedFloor)))
+    {
+        FGHPartSpec Cube;
+        Cube.Shape = EGHShape::Cube;
+        Cube.Material = bHeldCube ? StrokeStart->Spec.Material : BlockMaterial;
+        // 不能继承上个地基工具的抬高量、旋角和手选接点。
+        TGuardValue<FPlacementInput> InputGuard(ActivePlacement(),FPlacementInput{});
+        TGuardValue<EPart> PartGuard(Part,EPart::Module);
+        TGuardValue<FGHPartSpec> SpecGuard(PartSpec,Cube);
+        TGuardValue<EGHBuildAction> ActionGuard(ActionMode,EGHBuildAction::Place);
+        TGuardValue<EGHBuildRecipe> RecipeGuard(Construction.Mode,EGHBuildRecipe::Single);
+        if (bRepeat) return AimBatch(Eye,Aim,Start);
+        AimBuilding(StrokeStart ? StrokeStart->Eye : Eye,StrokeStart ? StrokeStart->Aim : Aim,Position);
+        if (Start && BuildPreview) *Start = *BuildPreview;
+        if (StrokeStart && BuildPreview && !FPlacementSequence::SamePlacement(*StrokeStart,*BuildPreview))
+            ClearBuildPreview();
+        return;
+    }
     // 仅通用单放工具自动匹配。拖放、快捷栏与中键取样均保留指定材料，即使库存不足。
     if (Mode == ETool::Place && !StrokeStart && !PressedEntry && !bPinnedBlockMaterial && Preferences->On(GH::Options::EId::Match) &&
         Request.TargetId && Request.StartCell != INDEX_NONE)

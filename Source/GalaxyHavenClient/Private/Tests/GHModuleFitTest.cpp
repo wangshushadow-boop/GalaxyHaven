@@ -105,6 +105,9 @@ bool FGHModuleFitTest::RunTest(const FString&)
         const auto& Geo = View->GetCachedGeometry();
         const auto Screen = [&](double X,double Y){ return FVector2D(Geo.LocalToAbsolute(
             FVector2D(X,Y)*FVector2D(Geo.GetLocalSize()))); };
+        FGHPartSpec Cube;
+        Cube.Shape = EGHShape::Cube;
+        Cube.Material = Block::Wood;
         // 用真实射线挑选朝上可见的面，宿主命中同时检验复制后的可碰撞实体。
         const auto Locate = [&](int32 Host)
         {
@@ -123,23 +126,34 @@ bool FGHModuleFitTest::RunTest(const FString&)
                         Plan.Floor.InverseTransformPosition(Pawn->GetActorLocation()+Pawn->GetActorUpVector()*50).Z < 80)
                         continue;
                 }
-                else if (Pawn->PreviewBuild(Eye,Aim,EPart::Module,0,Plan,Preview,false,0,0,INDEX_NONE,0,
-                    nullptr,AutoLevel,Run->Spec) != EPlacement::Ready || Plan.HostId != Host ||
-                    Plan.LocalCm.Z <= Parts.Last().LocalCm.Z) continue;
+                else
+                {
+                    // 用独立的方块试放结果挑选旧地基旁的裸地，实际拖放仍走默认单格原料入口。
+                    const bool bGround = Host == INDEX_NONE;
+                    if (Pawn->PreviewBuild(Eye,Aim,EPart::Module,0,Plan,Preview,false,0,0,INDEX_NONE,0,
+                        nullptr,AutoLevel,bGround ? Cube : Run->Spec) != EPlacement::Ready) continue;
+                    if (bGround)
+                    {
+                        if (!Plan.GroundModule() || Plan.Floor.InverseTransformPosition(Eye).Z < 100 ||
+                            FVector::Distance(Plan.Floor.GetLocation(),Parts[0].Floor.GetLocation()) > 480.) continue;
+                    }
+                    else if (Plan.HostId != Host || Plan.LocalCm.Z <= Parts.Last().LocalCm.Z) continue;
+                }
                 Run->Point = Point;
                 return true;
             }
             return false;
         };
-        const auto Charged = [&](int32 Placed, bool bSwapped)
+        const auto Charged = [&](int32 Placed, bool bSwapped, int32 Cubes = 0)
         {
             auto Stone = Run->Spec;
             Stone.Material = Block::Stone;
-            GH::Inventory::FAmounts WoodPrice{}, StonePrice{};
+            GH::Inventory::FAmounts WoodPrice{}, StonePrice{}, CubePrice{};
+            Module::GetIngredients(Cube,CubePrice);
             Module::GetIngredients(Run->Spec,WoodPrice);
             Module::GetIngredients(Stone,StonePrice);
             for (int32 I = 0; I < GH::Inventory::ResourceCount; ++I)
-                if (Stock.Quantity(I) != Run->Amounts[I]-Placed*WoodPrice[I]-int32(bSwapped)*StonePrice[I])
+                if (Stock.Quantity(I) != Run->Amounts[I]-Placed*WoodPrice[I]-int32(bSwapped)*StonePrice[I]-Cubes*CubePrice[I])
                     return false;
             return true;
         };
@@ -260,7 +274,70 @@ bool FGHModuleFitTest::RunTest(const FString&)
             if (!TestTrue(TEXT("切换到另一个角，中心键恢复自动选点"),ClickButton("BuildAnchor3") &&
                 View->Placement.PreferredSlot == 3 && ClickButton("BuildAnchor8") &&
                 View->Placement.PreferredSlot == INDEX_NONE && State->GetBuildRevision() == 4 && Charged(2,true))) return true;
-            UE_LOG(LogTemp,Display,TEXT("NetworkModuleFit OK count=3 rev=4"));
+            Key(EKeys::Tab);
+            break;
+        case 15:
+        {
+            const int32 Index = Stock.Layout.Slots.IndexOfByPredicate([](const FGHBagSlot& Slot)
+            { return Slot.Item() == EEntry::Wood && Slot.Count; });
+            if (!TestTrue(TEXT("再次展开木材形状"),ClickButton(*FString::Printf(TEXT("Shape%d"),Index)))) return true;
+            break;
+        }
+        case 16:
+            if (!TestTrue(TEXT("恢复默认单格原料"),ClickButton("PartShape0") &&
+                View->Hotbar->Selection(EEntry::Wood).Spec.Shape == EGHShape::None)) return true;
+            break;
+        case 17:
+        {
+            const auto Wood = Center("PackResource0");
+            Press(Wood,Left,true);
+            Press(Center("Hotbar1"),Left,false);
+            if (!TestTrue(TEXT("绑定原料，不强制指定形状"),View->Hotbar->At(0) == EEntry::Wood &&
+                View->Hotbar->Get(0).Spec.Shape == EGHShape::None)) return true;
+            Press(Wood,Left,true);
+            Move(Screen(.01,.5),true);
+            if (!TestTrue(TEXT("旧地基旁有可用裸地"),Locate(INDEX_NONE))) return true;
+            Move(Run->Point,true);
+            View->Tick(Geo,Now,0.f);
+            if (!TestTrue(TEXT("拖放预览贴地，不跳到旧地基、不扣料"),View->bPulling && View->BuildPreview &&
+                View->BuildPreview->Action == EGHBuildAction::Place && View->BuildPreview->Spec == Cube &&
+                !View->BuildPreview->TargetId && !View->BuildPreview->HostId && !View->BuildPreview->LiftSteps &&
+                Charged(2,true))) return true;
+            break;
+        }
+        case 18:
+            Press(Run->Point,Left,false);
+            if (!TestTrue(TEXT("背包原料松手施工"),!View->bBagOpen && View->Placements.Pending())) return true;
+            break;
+        case 19:
+        {
+            if (!TestTrue(TEXT("背包原料成为独立落地方块"),Parts.Num() == 4 && Parts[3].GroundModule() &&
+                Parts[3].Fixed() && Parts[3].Spec == Cube && State->GetBuildRevision() == 5)) return true;
+            if (!Charged(2,true,1)) return false;
+            Key(EKeys::Four);
+            Key(EKeys::One);
+            FVector2D Pixels = FVector2D::ZeroVector, Point = FVector2D::ZeroVector;
+            GEngine->GameViewport->GetViewportSize(Pixels);
+            const FVector Top = Parts[3].Pose().TransformPosition(FVector(0,0,Parts[3].Extent().Z));
+            if (!TestTrue(TEXT("快捷格切回原料并定位方块顶面"),View->ActiveEntry() == EEntry::Wood &&
+                Pixels.X > 0 && Pixels.Y > 0 && PC->ProjectWorldLocationToScreen(Top,Point))) return true;
+            Run->Point = Screen(Point.X/Pixels.X,Point.Y/Pixels.Y);
+            Move(Run->Point,false);
+            View->Tick(Geo,Now,0.f);
+            if (!TestTrue(TEXT("快捷格同材方块预览自动贴面"),View->BuildPreview && View->BuildPreview->Spec == Cube &&
+                View->BuildPreview->HostId == Parts[3].Id && Charged(2,true,1))) return true;
+            break;
+        }
+        case 20:
+            Click(Left);
+            if (!TestTrue(TEXT("快捷格点击接上第二块"),View->Placements.Pending() != 0)) return true;
+            break;
+        case 21:
+            if (!TestTrue(TEXT("两方块无缝相接，沿用同一落地根"),Parts.Num() == 5 && Parts[4].Fixed() &&
+                Parts[4].Spec == Cube && Parts[4].HostId == Parts[3].Id && Parts[4].FloorId == Parts[3].Id &&
+                Parts[4].LocalCm-Parts[3].LocalCm == FIntVector(0,0,20) && State->GetBuildRevision() == 6)) return true;
+            if (!Charged(2,true,2)) return false;
+            UE_LOG(LogTemp,Display,TEXT("NetworkModuleFit OK count=5 rev=6 ground=bag attached=hotbar"));
             return true;
         }
         Run->Next = Now+.16;

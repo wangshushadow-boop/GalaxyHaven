@@ -1,4 +1,5 @@
 #include "Building/GHPartShape.h"
+#include "Building/GHModulePlacement.h"
 
 namespace GH::Building::Module
 {
@@ -32,7 +33,8 @@ namespace GH::Building::Module
             {EGHShape::OuterCone, INVTEXT("锥顶 R4"), {400,400,200}},
             {EGHShape::Window, INVTEXT("窗框"), {200,20,160}},
             {EGHShape::Rail, INVTEXT("护栏"), {200,20,100}},
-            {EGHShape::Ridge, INVTEXT("屋脊"), {200,40,20}}
+            {EGHShape::Ridge, INVTEXT("屋脊"), {200,40,20}},
+            {EGHShape::Cube, INVTEXT("方块 20 cm"), {20,20,20}}
         };
         return MakeArrayView(List);
     }
@@ -154,9 +156,15 @@ namespace GH::Building::Module
 
     bool Contact(const FPiece& Lower, const FPiece& Upper, FVector& Local, int32& Direction)
     {
-        if (Upper.Kind != EPart::Module || (Upper.HostId != Lower.Id && Upper.LinkId != Lower.Id) ||
+        return Upper.ReferencesSupport(Lower.Id) && ContactFace(Lower,Upper,Local,Direction);
+    }
+
+    bool ContactFace(const FPiece& Lower, const FPiece& Upper, FVector& Local, int32& Direction)
+    {
+        if (Upper.Kind != EPart::Module ||
+            ((Lower.Kind == EPart::Post || Lower.Kind == EPart::Beam) && Lower.Drill.Edited() && !Lower.Drill.Connected()) ||
             Lower.Kind == EPart::Stairs || Lower.Kind == EPart::Decor || Lower.Kind == EPart::Block ||
-            Lower.Spec.Shape == EGHShape::Rail || Lower.Spec.Shape == EGHShape::Window) return false;
+            Lower.Kind == EPart::Fence) return false;
         const auto BasePose = Lower.Pose().GetRelativeTransform(Upper.Floor);
         const auto Relative = Upper.Pose().GetRelativeTransform(Lower.Pose());
         // 只有与新件网格正交的实体能提供安装面，斜置盒的包围体不能充当支座。

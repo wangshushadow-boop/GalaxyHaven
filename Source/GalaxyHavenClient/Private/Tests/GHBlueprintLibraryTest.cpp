@@ -120,6 +120,33 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
         Panel->Candidate = Request;
         TestTrue(TEXT("取消后可重新单击确认一组"),!Panel->Locked && Panel->MatchesPreview(Request));
 
+        // 无根模板没有可供现场采集的地基和宿主。编辑的完整副本须直接保留局部坐标和分组。
+        Panel->Source = BlueprintPreset(2);
+        Panel->Source.Groups = {{0,{1}}, {1,{2}}};
+        Panel->Selected.Ids = {1,2};
+        Panel->Selected.Base = 1;
+        FBlueprintDesign Copy;
+        if (!TestTrue(TEXT("无根模板可完整进入编辑"), Panel->ReadDraft(Copy) == EPlacement::Ready &&
+            Copy.Groups == Panel->Source.Groups && Copy.Parts.Num() == 2 &&
+            Copy.Parts[1].LocalCm == Panel->Source.Parts[1].LocalCm)) return false;
+        Copy.Groups.Reset();
+        TestEqual(TEXT("修改副本不污染模板"),Panel->Source.Groups.Num(),2);
+        Panel->Source = {};
+        auto& Bridge = Panel->Source.Parts.AddDefaulted_GetRef();
+        Bridge.Kind = EPart::Deck;
+        Bridge.Id = Bridge.Slot = 1;
+        Panel->Source.Sockets = {{1,1,false,FIntVector::ZeroValue},{1,2,true,FIntVector(0,40,0)}};
+        Panel->Selected.Ids = {1};
+        if (!TestTrue(TEXT("无根桥面编辑保留两端与柱距"),Panel->ReadDraft(Copy) == EPlacement::Ready &&
+            Copy.Sockets == Panel->Source.Sockets)) return false;
+        Panel->TrackPorts(Copy);
+        TestTrue(TEXT("桥面识别近柱主端"),Panel->bBridgeSeat && Panel->PlacementPorts == 2);
+        Panel->RefitSerial = 17;
+        Panel->Adjust(1,false);
+        Panel->Adjust(1,true);
+        TestTrue(TEXT("原位改造禁止旋转抬高"), !Panel->Turns && !Panel->Lift);
+        Panel->RefitSerial = 0;
+
         TArray<FBuildSite> Records;
         Records.SetNum(2);
         for (auto& Record : Records)
@@ -270,33 +297,66 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
             if (!TestTrue(TEXT("预设定制"), Panel->Mode == EMode::Edit && Panel->Selected.Ids.Num() == 4)) return true;
             break;
         case 4:
+            if (!LibraryTest::Click(RootWidget, "AssemblyEdit")) return false;
+            if (!TestTrue(TEXT("复制成独立草稿"), Panel->AssemblyDraft.IsSet())) return true;
+            break;
+        case 5:
+            if (!LibraryTest::Click(RootWidget, "AssemblyPart2")) return false;
+            break;
+        case 6:
+            if (!LibraryTest::Click(RootWidget, "AssemblyPart3")) return false;
+            break;
+        case 7:
+            if (!LibraryTest::Click(RootWidget, "AssemblyGroup")) return false;
+            if (!TestTrue(TEXT("两根支柱合为一个子组"), Panel->AssemblyDraft->Design.Groups.Num() == 1 &&
+                Panel->AssemblyDraft->Marked.Num() == 2)) return true;
+            break;
+        case 8:
+            if (!LibraryTest::Click(RootWidget, "AssemblyPart4")) return false;
+            break;
+        case 9:
+            if (!LibraryTest::Click(RootWidget, "AssemblyGroup")) return false;
+            if (!TestTrue(TEXT("子组与其他件嵌套不改来源"), Panel->AssemblyDraft->Design.Groups.Num() == 2 &&
+                Panel->AssemblyDraft->Design.Groups[1].Parent == 1 && Panel->Source.Groups.IsEmpty())) return true;
+            break;
+        case 10:
+            if (!LibraryTest::Click(RootWidget, "AssemblyUngroup")) return false;
+            if (!TestTrue(TEXT("解散父组保留子组"), Panel->AssemblyDraft->Design.Groups.Num() == 1)) return true;
+            break;
+        case 11:
+            if (!LibraryTest::Click(RootWidget, "AssemblyUndo")) return false;
+            if (!TestTrue(TEXT("撤销恢复嵌套和原零件"), Panel->AssemblyDraft->Design.Groups.Num() == 2 &&
+                Panel->AssemblyDraft->Design.Parts.Num() == 4 && Scene->GetBuildRevision() == Run->Revision)) return true;
+            break;
+        case 12:
             if (!LibraryTest::Click(RootWidget, "BlueprintName")) return false;
             LibraryTest::Press(EKeys::I);
             LibraryTest::Press(EKeys::R);
             if (!TestTrue(TEXT("命名框不触发退出或旋转"), Panel->Mode == EMode::Edit && !Panel->Turns)) return true;
             Panel->TitleBox->SetText(INVTEXT("联机面板测试"));
             break;
-        case 5:
+        case 13:
             if (!LibraryTest::Click(RootWidget, "BlueprintSave")) return false;
             if (!TestTrue(TEXT("实际保存并回到我的蓝图"), Panel->Mode == EMode::Browse &&
-                Panel->Entries.Num() == 1 && Panel->Entries[0].Name == TEXT("联机面板测试"))) return true;
+                Panel->Entries.Num() == 1 && Panel->Entries[0].Name == TEXT("联机面板测试") &&
+                Panel->Entries[0].Design.Groups.Num() == 2 && Panel->Entries[0].Design.Groups[1].Parent == 1)) return true;
             break;
-        case 6:
+        case 14:
             if (!LibraryTest::Click(RootWidget, "BlueprintPlace")) return false;
             if (!TestTrue(TEXT("预设副本进入整体预览"), Panel->Mode == EMode::Place)) return true;
             break;
-        case 7:
+        case 15:
             if (Panel->Registering) return false;
             if (!TestTrue(TEXT("登记设计并捕获准星"), Panel->Service()->Handle().IsValid() && View->IsMouseLook())) return true;
             LibraryTest::Press(EKeys::R);
             LibraryTest::Press(EKeys::P);
             if (!TestTrue(TEXT("单次旋转和释放光标"), Panel->Turns == 1 && !View->IsMouseLook())) return true;
             break;
-        case 8:
+        case 16:
             if (!LibraryTest::Click(RootWidget, "BlueprintMirror")) return false;
             if (!TestTrue(TEXT("镜像按钮"), Panel->bMirror)) return true;
             break;
-        case 9:
+        case 17:
         {
             // 只模拟已查询过的超时，测试不向服务端发送虚构的施工号。
             auto* PC = Cast<APlayerController>(Panel->Service()->GetOwner());
@@ -325,13 +385,13 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
             LibraryTest::Press(EKeys::Tab);
             break;
         }
-        case 10:
+        case 18:
             if (!LibraryTest::Click(RootWidget, "BagTab4")) return false;
             break;
-        case 11:
+        case 19:
             if (!LibraryTest::Click(RootWidget, "MyDesigns")) return false;
             break;
-        case 12:
+        case 20:
         {
             const auto Window = Slate.FindWidgetWindow(View.ToSharedRef());
             const auto Source = LibraryTest::Find(RootWidget,"BagDesign0");
@@ -356,7 +416,7 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
             LibraryTest::Press(EKeys::Tab);
             break;
         }
-        case 13:
+        case 21:
             if (Panel->Registering) return false;
             if (!TestTrue(TEXT("合上背包后加载快捷组合"),Panel->Quick() && Panel->Service()->Handle().IsValid() &&
                 Panel->Service()->Sites().IsEmpty() && Scene->GetBuildRevision() == Run->Revision)) return true;

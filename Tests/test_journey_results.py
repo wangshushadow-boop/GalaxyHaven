@@ -107,6 +107,33 @@ class JourneyResultsTest(unittest.TestCase):
             self.write("Client2", states + trip.replace("step=8", "step=7"))
             self.assertFalse(verify_building(self.session, "SpiralSteps"))
 
+    def test_assembly_refit_checks_local_billing_and_remote_groups(self):
+        states = SCENE + "GalaxyHaven placement tuning sample\n"
+        states += "".join(f"building state rev={i} parts={i} crc=a pose=b\n" for i in (1, 2, 3))
+        self.write("Server", states)
+        report = "NetworkAssemblyRefit OK player={} builder={} revision=3 active=2 retired=1 wood={} stone={} layers=2"
+        self.write("Client1", states + report.format(256, 1, 2, 1))
+        with redirect_stdout(StringIO()):
+            self.write("Client2", states + report.format(257, 0, 0, 0))
+            self.assertTrue(verify_building(self.session, "AssemblyRefit"))
+            for invalid in (report.format(256, 0, 0, 0), report.format(257, 0, 0, 1),
+                            report.format(257, 0, 0, 0).replace("layers=2", "layers=1")):
+                self.write("Client2", states + invalid)
+                self.assertFalse(verify_building(self.session, "AssemblyRefit"))
+
+    def test_three_supports_check_break_order_and_roles(self):
+        states = SCENE + "GalaxyHaven placement tuning sample\n"
+        states += "".join(f"building state rev={i} parts={min(5, i)} crc=a pose=b\n" for i in range(1, 8))
+        self.write("Server", states)
+        report = "NetworkMultiSupport OK player={} builder={} revision=7 parts=5 contacts=3 cuts=2,1 remaining=4 wood={}"
+        wheel = "NetworkMultiSupport wheel player=256 indices=0,1,2,0,2 selected=3\n"
+        self.write("Client1", states + wheel + report.format(256, 1, 5))
+        with redirect_stdout(StringIO()):
+            self.write("Client2", states + report.format(257, 0, 0))
+            self.assertTrue(verify_building(self.session, "MultiSupport"))
+            self.write("Client2", states + report.format(257, 0, 0).replace("cuts=2,1", "cuts=1,0"))
+            self.assertFalse(verify_building(self.session, "MultiSupport"))
+
     def test_assembly_recovery_checks_billing_and_privacy(self):
         states = SCENE + "GalaxyHaven placement tuning sample\n"
         states += "".join(f"building state rev={i} parts={n} crc=a pose=b\n"
@@ -114,11 +141,16 @@ class JourneyResultsTest(unittest.TestCase):
         bill = "blueprint committed root=2 added=128 kept=0 stone=128 rev=2 inventory=3 siteRev=1\n"
         bill += "blueprint committed root=2 added=1 kept=128 stone=1 rev=3 inventory=4 siteRev=2\n"
         self.write("Server", states + bill)
-        report = "NetworkAssemblyRecovery OK player={} builder={} revision=4 parts=130 upload=5295 pages=2 siteRev={} recoveries={}"
-        self.write("Client1", states + report.format(256, 1, 3, 1))
+        report = "NetworkAssemblyRecovery OK player={} builder={} revision=4 parts=130 upload=7139 pages=2 siteRev={} recoveries={}"
+        window = "NetworkAssemblyWindow OK player=256 members=1024 depth=320 bytes=58900 pages=15 cancellations=1\n"
+        advance = "NetworkAssemblyAdvance OK player=256 confirms=1 batches=2 revision=3\n"
+        self.write("Client1", states + window + advance + report.format(256, 1, 3, 1))
         with redirect_stdout(StringIO()):
             self.write("Client2", states + report.format(257, 0, 0, 0))
             self.assertTrue(verify_building(self.session, "AssemblyRecovery"))
+            self.write("Client1", states + window + report.format(256, 1, 3, 1))
+            self.assertFalse(verify_building(self.session, "AssemblyRecovery"))
+            self.write("Client1", states + window + advance + report.format(256, 1, 3, 1))
             self.write("Client2", states + report.format(257, 0, 3, 0))
             self.assertFalse(verify_building(self.session, "AssemblyRecovery"))
             self.write("Client2", states + report.format(257, 0, 0, 0))
@@ -146,12 +178,14 @@ class JourneyResultsTest(unittest.TestCase):
             self.write("Client2", trip(257, ()))
             self.assertFalse(verify_building(self.session, "CoBuildHouse"))
 
-    def test_module_fit_needs_swap_and_complete_versions(self):
+    def test_module_fit_needs_swap_ground_and_attached_hotbar(self):
         states = SCENE + "GalaxyHaven placement tuning sample\n"
-        states += "".join(f"building state rev={i} parts={min(i,3)} crc=a pose=b\n" for i in range(1,5))
+        states += "".join(f"building state rev={i} parts={i-int(i>3)} crc=a pose=b\n" for i in range(1,7))
         self.write("Server", states)
         with redirect_stdout(StringIO()):
-            self.write("Client1", states + "NetworkModuleFit OK count=3 rev=4")
+            self.write("Client1", states + "NetworkModuleFit OK count=5 rev=6")
+            self.assertFalse(verify_building(self.session, "ModuleFit"))
+            self.write("Client1", states + "NetworkModuleFit OK count=5 rev=6 ground=bag attached=hotbar")
             self.assertTrue(verify_building(self.session, "ModuleFit"))
             self.write("Client1", states)
             self.assertFalse(verify_building(self.session, "ModuleFit"))

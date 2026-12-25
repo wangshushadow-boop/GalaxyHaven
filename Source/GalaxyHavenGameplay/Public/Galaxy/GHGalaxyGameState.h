@@ -63,6 +63,9 @@ struct FGHPlacedPart
     int32 LinkId = 0;
 
     UPROPERTY()
+    TArray<int32> ExtraSupports;
+
+    UPROPERTY()
     FGHPartSpec Spec;
 
     UPROPERTY()
@@ -132,6 +135,9 @@ struct FGHPlacedPart
 
     UPROPERTY()
     TArray<int32> BrokenSupports;
+
+    UPROPERTY()
+    TArray<int32> AssemblyPath;
 
     UPROPERTY()
     uint8 JointDamageA = 0;

@@ -58,7 +58,7 @@ private:
     UGHBuildingBox* MakeStaticBox(const FTransform& Pose, const GH::Building::Wall::FBoxPart& Shape,
         UGHBuildingBox* Parent, bool bEnabled);
     bool CommitConstruction(TArray<GH::Building::FPiece>& Added, TFunctionRef<bool()> Charge,
-        TConstArrayView<int32> Retired = {});
+        TConstArrayView<int32> Retired = {}, TConstArrayView<GH::Building::FPiece> Regrouped = {});
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FGHHomeSceneTest;
     friend class FGHHouseSceneTest;

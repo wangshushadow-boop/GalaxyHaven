@@ -1,5 +1,8 @@
 #include "Building/GHBuildValidation.h"
 #include "Building/GHBuildingLoad.h"
+#include "Building/GHShapeBounds.h"
+#include "Building/GHModulePlacement.h"
+#include "Building/GHSupportIndex.h"
 #include "Building/GHPartShape.h"
 #include <gametools/building/batch.hpp>
 #include <gametools/destruction/stability.hpp>
@@ -75,6 +78,92 @@ namespace GH::Building::Validation
         return Overlaps(FShape(A), FShape(B), Skin);
     }
 
+    static bool NeedsClearance(const FPiece& P)
+    {
+        return P.Kind == EPart::Stairs || (P.Kind == EPart::Module &&
+            (P.Spec.Shape == EGHShape::Step || P.Spec.Shape == EGHShape::Landing));
+    }
+
+    // 楼梯及踏步的净空超出实体。按整层保守扩张，精确通道仍由 StairClearance 判断。
+    static FBox Region(const FPiece& P, const FShape& Shape)
+    {
+        if (!NeedsClearance(P)) return Shape.Bounds;
+        return Shape.Bounds.ExpandBy(P.Kind == EPart::Stairs ? Geometry::Storey*2 : Geometry::Storey);
+    }
+
+    static FShapeBounds IndexShapes(TConstArrayView<FPiece> Parts, TArray<FShape>& Shapes, bool bClearance)
+    {
+        TArray<FBox> Bounds;
+        Bounds.Reserve(Parts.Num());
+        Shapes.Reserve(Parts.Num());
+        for (const auto& P : Parts)
+        {
+            const auto& Shape = Shapes.Emplace_GetRef(P);
+            Bounds.Add(bClearance ? Region(P,Shape) : Shape.Bounds);
+        }
+        return FShapeBounds(MoveTemp(Bounds));
+    }
+
+    bool ModuleOverlap(TConstArrayView<FPiece> Existing, TConstArrayView<FPiece> Added, double Skin)
+    {
+        if (Added.IsEmpty()) return false;
+        TArray<FShape> Shapes;
+        const auto Index = IndexShapes(Added,Shapes,false);
+        FShapeBounds::FHits Hits;
+        if (!Existing.IsEmpty())
+        {
+            for (const auto& P : Existing)
+            {
+                const FShape Other(P);
+                Index.Find(Other.Bounds,Hits);
+                for (int32 J : Hits)
+                    if ((P.Kind == EPart::Module || Added[J].Kind == EPart::Module) &&
+                        Overlaps(Other,Shapes[J],Skin)) return true;
+            }
+            return false;
+        }
+        for (int32 I = 0; I < Added.Num(); ++I)
+        {
+            Index.Find(Index[I],Hits,I);
+            for (int32 J : Hits)
+                if ((Added[I].Kind == EPart::Module || Added[J].Kind == EPart::Module) &&
+                    Overlaps(Shapes[I],Shapes[J],Skin)) return true;
+        }
+        return false;
+    }
+
+    static EPlacement CheckGeometry(TConstArrayView<FPiece> Existing, TConstArrayView<FPiece> Added,
+        const FGHBuildTuning& Settings, int32& Rejected)
+    {
+        TArray<FShape> Shapes;
+        const auto Index = IndexShapes(Added,Shapes,true);
+        const bool bStairs = Added.ContainsByPredicate(NeedsClearance);
+        FShapeBounds::FHits Hits;
+        for (const auto& P : Existing)
+        {
+            if (!bStairs && !NeedsClearance(P)) continue;
+            Index.Find(Region(P,FShape(P)),Hits);
+            for (int32 I : Hits)
+                if (!Geometry::StairClearance(P,Added[I]))
+                {
+                    Rejected = Added[I].Id;
+                    return EPlacement::Clearance;
+                }
+        }
+        for (int32 I = 0; I < Added.Num(); ++I)
+        {
+            Rejected = Added[I].Id;
+            Index.Find(Index[I],Hits,I);
+            for (int32 J : Hits)
+            {
+                if (!Geometry::StairClearance(Added[I],Added[J])) return EPlacement::Clearance;
+                if (!Geometry::AllowsSeam(Added[I], Added[J], Settings.DecorInsetCm) &&
+                    Overlaps(Shapes[I], Shapes[J], Settings.ContactSkinCm)) return EPlacement::Occupied;
+            }
+        }
+        return EPlacement::Ready;
+    }
+
     // 配对由实际安装面决定。板底沿柱头或梁座定位，梯子从开口边接入。
     static Batch::GridPoint Contact(const FPiece& Upper, const FPiece& Lower, uint8 Foot, int32& Direction)
     {
@@ -87,7 +176,7 @@ namespace GH::Building::Validation
             P = Upper.Floor.InverseTransformPosition(Lower.Pose().TransformPosition(FVector(0,0,PostHeight/2)));
         else if (Upper.Kind == EPart::Module)
         {
-            verify(Module::Contact(Lower, Upper, P, Direction));
+            verify(Module::ContactFace(Lower, Upper, P, Direction));
         }
         else if (Upper.Kind == EPart::Post)
             P += Pin(Upper.Slot) + Turn(FVector(Foot ? PostJointOffset : -PostJointOffset, 0., 0.),
@@ -127,21 +216,8 @@ namespace GH::Building::Validation
         const FGHBuildTuning& Settings, FLoadRules Rules, int32& Rejected)
     {
         if (Added.IsEmpty()) return EPlacement::NoChange;
-        TArray<FShape> Shapes;
-        Shapes.Reserve(Added.Num());
-        for (int32 I = 0; I < Added.Num(); ++I)
-        {
-            Rejected = Added[I].Id;
-            for (const auto& Previous : Existing)
-                if (!Geometry::StairClearance(Previous,Added[I])) return EPlacement::Clearance;
-            Shapes.Emplace(Added[I]);
-            for (int32 J = 0; J < I; ++J)
-            {
-                if (!Geometry::StairClearance(Added[I],Added[J])) return EPlacement::Clearance;
-                if (!Geometry::AllowsSeam(Added[I], Added[J], Settings.DecorInsetCm) &&
-                    Overlaps(Shapes[I], Shapes[J], Settings.ContactSkinCm)) return EPlacement::Occupied;
-            }
-        }
+        const auto Space = CheckGeometry(Existing,Added,Settings,Rejected);
+        if (Space != EPlacement::Ready) return Space;
 
         TArray<FPiece> Model = Existing;
         Model.Append(Added);
@@ -153,8 +229,13 @@ namespace GH::Building::Validation
         std::vector<Graph::StabilityEdge> Edges;
         std::vector<Graph::Anchor> Anchors;
         Geometry::FSlotTable Slots;
-        for (const auto& P : Model)
+        FSupportIndex SupportIndex;
+        for (int32 I = 0; I < Model.Num(); ++I)
+        {
+            const auto& P = Model[I];
+            SupportIndex.Add(P,I);
             if (P.Kind != EPart::Block) Slots.Add(Key(P));
+        }
         Slots.Seal();
         TSet<Geometry::FSlotKey> Occupied;
         for (const auto& P : Existing)
@@ -168,7 +249,7 @@ namespace GH::Building::Validation
             Rejected = P.Id;
             if (Occupied.Contains(Key(P))) return EPlacement::Occupied;
             Occupied.Add(Key(P));
-            BatchParts.push_back({uint64(P.Id), {Slots.Id(Key(P))}, {}, IsRoot(P.Kind) && P.Contacts != 0});
+            BatchParts.push_back({uint64(P.Id), {Slots.Id(Key(P))}, {}, (IsRoot(P.Kind) || P.GroundModule()) && P.Contacts != 0});
         }
         TArray<TSet<uint64>> Used;
         Used.SetNum(Existing.Num());
@@ -176,13 +257,11 @@ namespace GH::Building::Validation
         {
             const auto& Upper = Model[I];
             Nodes.push_back({uint64(Upper.Id)});
-            if (IsRoot(Upper.Kind) && Upper.Contacts) Anchors.push_back({uint64(Upper.Id), 0});
-            int32 Supports = 0;
-            for (int32 J = 0; J < Model.Num(); ++J)
+            if ((IsRoot(Upper.Kind) || Upper.GroundModule()) && Upper.Contacts) Anchors.push_back({uint64(Upper.Id), 0});
+            const auto Matches = SupportIndex.Gather(Upper);
+            for (int32 J : Matches)
             {
                 const auto& Lower = Model[J];
-                if (!Lower.Supports(Upper)) continue;
-                ++Supports;
                 const bool bPost = Upper.Kind == EPart::Post;
                 if (bPost && !Geometry::MatchesFoot(Upper, Lower, false))
                 {
@@ -223,8 +302,11 @@ namespace GH::Building::Validation
                     if (!bOld) Joints.push_back({Id, A, B});
                 }
             }
-            // 新件声明双端连接时，两侧都必须有独立的完好接触。旧件战损后是否保留由承载图裁定。
-            if (I >= Existing.Num() && Upper.LinkId && Supports != 2)
+            // 新件声明的每个接头都必须唯一且真实贴合。旧件战损后按剩余连接计算。
+            const bool bModule = Upper.Kind == EPart::Module;
+            if (I >= Existing.Num() &&
+                (bModule ? (Matches.Num() != Upper.SupportCount() || (Upper.GroundModule() && Upper.SupportCount())) :
+                    (!Upper.ExtraSupports.IsEmpty() || (Upper.LinkId && Matches.Num() != 2))))
             {
                 Rejected = Upper.Id;
                 return EPlacement::NeedSupport;
@@ -245,21 +327,7 @@ namespace GH::Building::Validation
             Rejected = int32(Stability.detached_groups.front().front());
             return EPlacement::NeedSupport;
         }
-        TSet<int32> Visited;
-        for (const auto& P : Model)
-        {
-            if (!IsRoot(P.Kind) || Visited.Contains(P.Id)) continue;
-            TSet<int32> Domain{P.Id};
-            Load::ExpandFloors(Domain, Model);
-            Visited.Append(Domain);
-            const auto Detached = DetachedGroups(Model, P.Id, {}, Rules);
-            if (!Detached.IsEmpty())
-            {
-                Rejected = Detached[0][0];
-                return EPlacement::Overload;
-            }
-        }
-        Rejected = 0;
-        return EPlacement::Ready;
+        Rejected = FirstUnstable(Model,Rules);
+        return Rejected ? EPlacement::Overload : EPlacement::Ready;
     }
 }

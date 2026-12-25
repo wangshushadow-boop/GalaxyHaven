@@ -29,31 +29,43 @@ namespace GH::Building
         constexpr EPart Types[] = {EPart::Foundation, EPart::Wall, EPart::Post, EPart::Beam,
             EPart::Roof, EPart::Deck, EPart::StairDeck, EPart::Stairs, EPart::Decor, EPart::Module};
 
-        bool SerializeDesign(FArchive& Ar, TArray<FPiece>& Items)
+        bool SerializeDesign(FArchive& Ar, FBlueprintDesign& Design)
         {
+            auto& Items = Design.Parts;
             uint16 Version = Blueprint::Format, Catalog = Blueprint::Catalog;
-            uint16 Count = uint16(Items.Num());
+            int32 Count = Items.Num();
             Ar << Version << Catalog << Count;
             if (Ar.IsError() || Version != Blueprint::Format || Catalog != Blueprint::Catalog ||
-                !Count || Count > MaxDesignParts) return false;
+                Count <= 0 || Count > MaxDesignParts ||
+                !Blueprint::HasBytes(Ar,int64(Count)*32+8)) return false;
             if (Ar.IsLoading()) Items.SetNum(Count);
+            int32 Supports = MaxSupportEntries;
             for (int32 I = 0; I < Count; ++I)
             {
                 auto& P = Items[I];
                 uint8 Type = 0;
                 if (Ar.IsSaving())
                     while (Type < UE_ARRAY_COUNT(Types) && Types[Type] != P.Kind) ++Type;
-                uint16 Root = uint16(P.FloorId), Host = uint16(P.HostId), Link = uint16(P.LinkId);
+                int32 Root = P.FloorId, Host = P.HostId, Link = P.LinkId;
                 uint8 Slot = uint8(P.Slot);
                 uint8 Flags = uint8(P.bStone) | (uint8(P.bDoorFrame)<<1) | (uint8(P.bLeftStairs)<<2) |
                     (P.Cells.IsEmpty() ? 0 : 8) | (uint8(P.Surface) << 4);
                 const auto Location = P.Floor.GetLocation();
                 int32 X = FMath::RoundToInt(Location.X / 400.), Y = FMath::RoundToInt(Location.Y / 400.);
+                int32 Z = FMath::RoundToInt(Location.Z);
+                if (P.Kind == EPart::Module)
+                {
+                    X = FMath::RoundToInt(Location.X);
+                    Y = FMath::RoundToInt(Location.Y);
+                }
                 int16 U = int16(P.Offset.X), V = int16(P.Offset.Y);
                 Ar << Type << Root << Host << Link << Slot << P.Level << P.Rotation << X << Y << U << V << Flags;
-                if (Ar.IsError() || Type >= UE_ARRAY_COUNT(Types) || Root > Count || Link > I ||
-                    Host > I || Slot >= 8 || !ValidLevel(Types[Type], P.Level) || P.Rotation >= 24 ||
-                    FMath::Abs(int64(X)) > MAX_int32 / 400 || FMath::Abs(int64(Y)) > MAX_int32 / 400 || U < -200 || U > 200 || V < -200 || V > 200)
+                if (Ar.IsError() || Type >= UE_ARRAY_COUNT(Types)) return false;
+                const bool bModule = Types[Type] == EPart::Module;
+                if (bModule) Ar << Z;
+                if (Ar.IsError() || Root < 0 || Root > I+1 || Link < 0 || Link > I ||
+                    Host < 0 || Host > I || Slot >= 8 || !ValidLevel(Types[Type], P.Level) || P.Rotation >= 24 ||
+                    (!bModule && (FMath::Abs(int64(X)) > MAX_int32 / 400 || FMath::Abs(int64(Y)) > MAX_int32 / 400)) || U < -200 || U > 200 || V < -200 || V > 200)
                     return false;
                 if (Ar.IsLoading())
                 {
@@ -64,7 +76,7 @@ namespace GH::Building
                     P.LinkId = Link;
                     P.Slot = Slot;
                     P.Offset = FIntPoint(U,V);
-                    P.Floor.SetTranslation(FVector(X*400,Y*400,0));
+                    P.Floor.SetTranslation(bModule ? FVector(X,Y,Z) : FVector(X*400,Y*400,0));
                     P.bStone = (Flags & 1) != 0;
                     P.Surface = EGHWallSurface(Flags >> 4);
                     P.bDoorFrame = (Flags & 2) != 0;
@@ -73,7 +85,11 @@ namespace GH::Building
                 if (P.Kind == EPart::Module)
                 {
                     Ar << P.Spec.Shape << P.Spec.Material << P.Spec.Finish << P.LocalCm;
-                    if (Ar.IsError() || P.Level || Module::Cost(P.Spec) <= 0) return false;
+                    // 0 表示这一项由外接端口补齐，内部接点只能指向已出现的成员。
+                    if (Ar.IsError() || P.Level || Module::Cost(P.Spec) <= 0 ||
+                        !Blueprint::ArchiveIds(Ar,P.ExtraSupports,Supports)) return false;
+                    for (int32 Id : P.ExtraSupports)
+                        if (Id < 0 || Id > I) return false;
                 }
                 if (P.bStone)
                 {
@@ -86,6 +102,34 @@ namespace GH::Building
                     if (Ar.IsLoading()) P.WallId = P.Id;
                 }
             }
+            // 先限制所有可变长字段再分配。层级与端口只持有设计内编号。
+            int32 Groups = Design.Groups.Num(), Sockets = Design.Sockets.Num();
+            Ar << Groups << Sockets;
+            if (Ar.IsError() || Groups < 0 || Groups > MaxDesignGroups || Sockets < 0 ||
+                Sockets > MaxDesignSockets || !Blueprint::HasBytes(Ar,int64(Groups)*8+int64(Sockets)*24))
+                return false;
+            if (Ar.IsLoading())
+            {
+                Design.Groups.SetNum(Groups);
+                Design.Sockets.SetNum(Sockets);
+            }
+            int32 Remaining = Count;
+            for (int32 I = 0; I < Groups; ++I)
+            {
+                auto& G = Design.Groups[I];
+                Ar << G.Parent;
+                if (Ar.IsError() || G.Parent < 0 || G.Parent > I ||
+                    !Blueprint::ArchiveIds(Ar,G.Members,Remaining)) return false;
+                for (int32 Id : G.Members)
+                    if (Id <= 0 || Id > Count) return false;
+            }
+            for (auto& Socket : Design.Sockets)
+            {
+                Ar << Socket.Member << Socket.Port << Socket.Endpoint << Socket.TopCm;
+                if (Ar.IsError() || Socket.Member <= 0 || Socket.Member > Count ||
+                    Socket.Port <= 0 || Socket.Port > Sockets || Socket.Endpoint < 0 ||
+                    Socket.Endpoint > Items[Socket.Member-1].ExtraSupports.Num()+1) return false;
+            }
             return !Ar.IsError();
         }
     }
@@ -93,10 +137,10 @@ namespace GH::Building
     bool EncodeBlueprint(const FBlueprintDesign& Design, TArray<uint8>& Data)
     {
         if (Design.Parts.Num() > MaxDesignParts || ValidateBlueprint(Design) != EPlacement::Ready) return false;
-        auto Parts = Design.Parts;
+        auto Copy = Design;
         TArray<uint8> Bytes;
         FMemoryWriter Writer(Bytes);
-        if (!SerializeDesign(Writer,Parts) || Bytes.Num() > MaxDesignBytes) return false;
+        if (!SerializeDesign(Writer,Copy) || Bytes.Num() > MaxDesignBytes) return false;
         Data = MoveTemp(Bytes);
         return true;
     }
@@ -106,7 +150,7 @@ namespace GH::Building
         if (Data.IsEmpty() || Data.Num() > MaxDesignBytes) return false;
         FMemoryReader Reader(Data);
         FBlueprintDesign Result;
-        if (!SerializeDesign(Reader,Result.Parts) || Reader.Tell() != Data.Num() ||
+        if (!SerializeDesign(Reader,Result) || Reader.Tell() != Data.Num() ||
             ValidateBlueprint(Result) != EPlacement::Ready) return false;
         Design = MoveTemp(Result);
         return true;

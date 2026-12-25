@@ -24,9 +24,9 @@ namespace GH::Building::BuildText
             TEXT("Post 1 m"), TEXT("Post 2 m"), TEXT("Post 4 m"), TEXT("Bar 1 m"), TEXT("Bar 2 m"), TEXT("Bar 4 m"),
             TEXT("Brace 3 × 2 m"), TEXT("Triangle"), TEXT("Ramp"), TEXT("Step"), TEXT("Landing"),
             TEXT("Arc wall R2"), TEXT("Sector R2"), TEXT("Cone R2"), TEXT("Arc wall R4"), TEXT("Sector R4"),
-            TEXT("Cone R4"), TEXT("Window"), TEXT("Rail"), TEXT("Ridge")
+            TEXT("Cone R4"), TEXT("Window"), TEXT("Rail"), TEXT("Ridge"), TEXT("Cube 20 cm")
         };
-        static_assert(UE_ARRAY_COUNT(Names) == int32(EGHShape::Ridge)+1);
+        static_assert(UE_ARRAY_COUNT(Names) == int32(EGHShape::Cube)+1);
         return uint8(Def.Shape) < UE_ARRAY_COUNT(Names) ? FText::FromString(Names[uint8(Def.Shape)]) : Def.Label;
     }
 

@@ -1,12 +1,23 @@
 #include "Building/GHAssemblyPartition.h"
 #include "Misc/Crc.h"
+#include "Building/GHSupportIndex.h"
 
 namespace GH::Building::Blueprint
 {
+    bool NeedsPartition(TConstArrayView<FPiece> Parts, int32 PieceBudget, int32 RootBudget)
+    {
+        if (Parts.Num() > PieceBudget) return true;
+        for (const auto& P : Parts)
+            if (P.Kind == EPart::Foundation && --RootBudget < 0) return true;
+        return false;
+    }
+
     static void Remap(FPiece& P, const TMap<int32,int32>& Ids)
     {
         for (int32* Id : {&P.Id, &P.FloorId, &P.HostId, &P.LinkId, &P.WallId})
             if (const int32* Next = Ids.Find(*Id)) *Id = *Next;
+        for (int32& Id : P.ExtraSupports)
+            if (const int32* Next = Ids.Find(Id)) Id = *Next;
     }
 
     EPlacement SelectPartition(FConstructionPlan& Plan, int32 PieceBudget, int32 RootBudget,
@@ -14,8 +25,17 @@ namespace GH::Building::Blueprint
     {
         if (Plan.Added.IsEmpty()) return EPlacement::NoChange;
         if (PieceBudget < 1 || RootBudget < 1 || Plan.Built.Num() > MaxDesignParts) return EPlacement::Limit;
-        TSet<int32> Missing, Roots;
-        for (const auto& P : Plan.Added) Missing.Add(P.Id);
+        TSet<int32> Missing, Roots, Ground;
+        for (const auto& P : Plan.Built)
+            if (P.GroundModule()) Ground.Add(P.Id);
+        FSupportIndex Supports;
+        const bool bNeedsIndex = Plan.Added.ContainsByPredicate([](const FPiece& P)
+            { return P.Kind == EPart::Beam || IsDeck(P.Kind) || P.Kind == EPart::Roof; });
+        for (int32 I = 0; I < Plan.Added.Num(); ++I)
+        {
+            Missing.Add(Plan.Added[I].Id);
+            if (bNeedsIndex) Supports.Add(Plan.Added[I],I);
+        }
         TMap<int32,int32> Next;
         TArray<FPiece> Selected;
         const int32 First = Plan.Added[0].Id;
@@ -24,16 +44,17 @@ namespace GH::Building::Blueprint
             const auto& P = Plan.Built[I];
             if (!Missing.Contains(P.Id)) continue;
             bool bReady = Selected.Num() < PieceBudget &&
-                (Roots.Num() < RootBudget || Roots.Contains(P.FloorId)) &&
+                (Ground.Contains(P.FloorId) || Roots.Num() < RootBudget || Roots.Contains(P.FloorId)) &&
                 (P.Id == P.FloorId || !Missing.Contains(P.FloorId)) &&
-                !Missing.Contains(P.HostId) && !Missing.Contains(P.LinkId);
+                !Missing.Contains(P.HostId) && !Missing.Contains(P.LinkId) &&
+                !P.ExtraSupports.ContainsByPredicate([&](int32 Id){ return Missing.Contains(Id); });
             // 跨在多根柱、梁上的构件在全部候选支点齐备后才尝试。最终仍做独立的整区结构验算。
             if (bReady && (P.Kind == EPart::Beam || IsDeck(P.Kind) || P.Kind == EPart::Roof))
-                bReady = !Plan.Added.ContainsByPredicate([&](const FPiece& Lower)
-                    { return Missing.Contains(Lower.Id) && Lower.Supports(P); });
+                bReady = !Supports.Gather(P).ContainsByPredicate([&](int32 Index)
+                    { return Missing.Contains(Plan.Added[Index].Id); });
             if (bReady && Accessible(P))
             {
-                Roots.Add(P.FloorId);
+                if (!Ground.Contains(P.FloorId)) Roots.Add(P.FloorId);
                 Missing.Remove(P.Id);
                 Next.Add(P.Id,First + Selected.Num());
                 Selected.Add(P);

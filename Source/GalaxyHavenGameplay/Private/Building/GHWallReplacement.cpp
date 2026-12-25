@@ -40,7 +40,7 @@ namespace GH::Building
             {
                 if (!P.Fixed()) continue;
                 // 墙面附件绑定原编号。换墙只迁移标准梁座，不能把附件误判成顶梁，或让换件割断宿主。
-                if (P.Kind == EPart::Module && (P.HostId == Old.Id || P.LinkId == Old.Id))
+                if (P.Kind == EPart::Module && P.ReferencesSupport(Old.Id))
                     return EPlacement::NeedSupport;
                 if (P.FloorId != Old.FloorId || P.Kind == EPart::Block) continue;
                 if (P.Kind == EPart::Wall && (P.Slot < 0 || P.Slot >= 4)) return EPlacement::Invalid;

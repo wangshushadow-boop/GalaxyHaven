@@ -1,5 +1,6 @@
 #include "Building/GHBuildGeometry.h"
 #include "Building/GHBuildValidation.h"
+#include "Building/GHModuleGround.h"
 #include "Building/GHBuildSockets.h"
 #include "Building/GHBuildingLoad.h"
 #include "Engine/OverlapResult.h"
@@ -257,7 +258,7 @@ namespace GH::Building
         }
 
         bool ClearSpace(const UWorld& World, const TArray<FPiece>& Pieces, const FPiece& Out,
-            const FGHBuildTuning& T, FText* Hint = nullptr, int32 IgnoreId = 0)
+            const FGHBuildTuning& T, FText* Hint = nullptr, int32 IgnoreId = 0, TConstArrayView<int32> Retired = {})
         {
             FCollisionObjectQueryParams Objects;
             Objects.AddObjectTypesToQuery(ECC_Pawn);
@@ -274,11 +275,12 @@ namespace GH::Building
                     Objects, FCollisionShape::MakeBox(Shape.Extent - FVector(T.ContactSkinCm)));
                 for (const auto& Match : Matches)
                 {
+                    if (Out.GroundModule() && Match.GetComponent() && Match.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) continue;
                     const auto* Box = Cast<UGHBuildingBox>(Match.GetComponent());
                     if (Box && Pieces.IsValidIndex(Box->PieceIndex))
                     {
                         const auto& Other = Pieces[Box->PieceIndex];
-                        if (Other.Fixed() && Other.Owns(Box) && ((IgnoreId > 0 && Other.Id == IgnoreId) ||
+                        if (Other.Fixed() && Other.Owns(Box) && (Retired.Contains(Box->PieceIndex) || (IgnoreId > 0 && Other.Id == IgnoreId) ||
                             Geometry::AllowsSeam(Out,Other,T.DecorInsetCm))) continue;
                         if (Hint) *Hint = FText::Format(INVTEXT("与构件 #{0} 重叠"), Other.Id);
                     }
@@ -345,8 +347,13 @@ namespace GH::Building
     }
 
     EPlacement Validation::CheckSpace(const UWorld& World, const TArray<FPiece>& Pieces, FPiece& Part,
-        const FGHBuildTuning& Settings, bool bSnap, int32 IgnoreId)
+        const FGHBuildTuning& Settings, bool bSnap, int32 IgnoreId, TConstArrayView<int32> Retired)
     {
+        if (Part.GroundModule())
+        {
+            const auto Result = Module::CheckGround(World,Part);
+            if (Result != EPlacement::Ready) return Result;
+        }
         // 多根套用基准高度，重建沿用该地基首次确认的顶面。只更新实际深度，禁止再次抬高。
         if (Part.Kind == EPart::Foundation)
         {
@@ -354,7 +361,7 @@ namespace GH::Building
             if (!FitGround(World, Part, bSnap, 0, Settings, true, RemovedFoundationAt(Pieces, Part.Floor)))
                 return EPlacement::Uneven;
         }
-        return ClearSpace(World, Pieces, Part, Settings, nullptr, IgnoreId) ? EPlacement::Ready : EPlacement::Occupied;
+        return ClearSpace(World, Pieces, Part, Settings, nullptr, IgnoreId, Retired) ? EPlacement::Ready : EPlacement::Occupied;
     }
 
     bool Geometry::AllowsSeam(const FPiece& A, const FPiece& B, double InsetCm)

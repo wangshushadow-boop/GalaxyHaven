@@ -22,6 +22,7 @@ namespace GH::Building
         const bool bLarge = Entry.Design.Parts.Num() > Construction::MaxPieces;
         QuickSerial = Component->Register(Entry.Design, {}, 0, bLarge);
         if (!QuickSerial) return false;
+        TrackPorts(Entry.Design);
         Registering = QuickSerial;
         Deadline = FPlatformTime::Seconds() + Debug::Read(Component->GetWorld(), EGHParam::BuildReply);
         Site.Invalidate();

@@ -5,18 +5,20 @@
 
 namespace GH::Building
 {
-    EPlacement SelectJoint(TConstArrayView<FPiece> Parts, const FPiece& Upper, uint8 Index,
+    EPlacement SelectJoint(TConstArrayView<FPiece> Parts, const FPiece& Upper, int32 Index,
         int32& LowerId, FVector* Marker)
     {
         LowerId = 0;
-        if (Index >= 2 || !Upper.Fixed()) return EPlacement::Invalid;
+        if (Index < 0 || !Upper.Fixed()) return EPlacement::Invalid;
+        if (Upper.GroundModule()) return EPlacement::NeedPost;
+        if (Index >= (Upper.Kind == EPart::Module ? Upper.SupportCount() : 2)) return EPlacement::Invalid;
         const bool bBridge = Upper.Kind == EPart::Deck && Upper.LinkId > 0;
         const bool bPost = Upper.Kind == EPart::Post;
         if (!bPost && !bBridge && Upper.Kind != EPart::Module) return EPlacement::NeedPost;
 
         // 桥的近柱由柱座确定，远柱和普通模块的接点以稳定编号指定，断后不顺移。
         const int32 Target = bPost ? (Upper.HostId ? Upper.HostId : Upper.FloorId) :
-            (Index ? Upper.LinkId : Upper.HostId);
+            Upper.SupportAt(Index);
         const auto* Lower = Parts.FindByPredicate([&](const FPiece& P)
         {
             if (!P.Fixed()) return false;
@@ -28,7 +30,7 @@ namespace GH::Building
         if (bPost)
         {
             auto Trial = Upper;
-            return StrikePostJoint(Trial,*Lower,Index);
+            return StrikePostJoint(Trial,*Lower,uint8(Index));
         }
         if (bBridge)
         {

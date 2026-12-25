@@ -70,6 +70,8 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewBuild(FVector Eye, FVector A
     Request.Level = Plan.Level;
     Request.HostId = Plan.HostId;
     Request.LinkId = Plan.LinkId;
+    if (!Plan.ExtraSupports.IsEmpty())
+        Request.SupportDigest = FCrc::MemCrc32(Plan.ExtraSupports.GetData(),Plan.ExtraSupports.Num()*sizeof(int32));
     Request.Spec = Plan.Spec;
     Request.LocalCm = Plan.LocalCm;
     Request.Offset = Plan.Offset;
@@ -127,14 +129,14 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewDismantle(FVector Eye, FVect
     return EPlacement::Ready;
 }
 
-GH::Building::EPlacement AGHPlanetCharacter::PreviewJoint(FVector Eye, FVector Aim, uint8 JointIndex,
+GH::Building::EPlacement AGHPlanetCharacter::PreviewJoint(FVector Eye, FVector Aim, int32 JointIndex,
     GH::Building::FPiece& Plan, FGHBuildRequest& Request, FVector* Marker) const
 {
     using namespace GH::Building;
     const auto Result = PreviewDismantle(Eye, Aim, Plan, Request);
     if (Result != EPlacement::Ready) return Result;
     if (Request.Action != EGHBuildAction::Dismantle) return EPlacement::NeedPost;
-    if (JointIndex >= 2) return EPlacement::Invalid;
+    if (JointIndex < 0) return EPlacement::Invalid;
     Request.Action = EGHBuildAction::StrikeJoint;
     Request.JointIndex = Plan.Kind == EPart::Module && !Plan.LinkId ? 0 : JointIndex;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();

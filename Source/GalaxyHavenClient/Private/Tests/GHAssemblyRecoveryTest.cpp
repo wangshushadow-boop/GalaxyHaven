@@ -2,6 +2,8 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHBlockTypes.h"
+#include "Building/SGHBlueprintPanel.h"
+#include "Tests/GHSlateTest.h"
 #include "BuildingNetworkChecks.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -25,12 +27,14 @@ bool FGHAssemblyRecoveryTest::RunTest(const FString&)
         double Sent = 0., PreviewUs = 0., UploadStart = 0.;
         int32 Pending = 0, Expected = 0, Checked = INDEX_NONE, Registration = 0;
         int32 Wood = 0, Stone = 0, InventoryVersion = 0, Bytes = 0;
+        int32 LargeRegistration = 0, LargeBytes = 0, FirstOperation = 0;
+        TWeakPtr<SBlueprintPanel> Panel;
         FBlueprintDesign Design;
         FGuid Site;
         TWeakObjectPtr<UGHBuildingBox> OldBody;
     };
     const auto Run = MakeShared<FRun>();
-    // 每层 4 × 16 根横杆，第三层的第一根必须在玩家第二次确认后才出现。
+    // 每层 4 × 16 根横杆，第三层的第一根必须由第一次确认后的自动续建提交。
     for (int32 I = 0; I < 129; ++I)
     {
         auto& P = Run->Design.Parts.AddDefaulted_GetRef();
@@ -41,8 +45,10 @@ bool FGHAssemblyRecoveryTest::RunTest(const FString&)
         P.HostId = I < 64 ? 0 : P.Id - 64;
         P.LocalCm = FIntVector((I%4)*100 - 150, ((I/4)%16)*20 - 150, (I/64)*20 + 10);
     }
+    // 一个子组跨过分区边界。末件在再次确认、换料和丢包恢复后仍归属于原组。
+    Run->Design.Groups = {{0,{1}}, {1,{65,129}}};
     TArray<uint8> Encoded;
-    if (!TestTrue(TEXT("设计跨页"),EncodeBlueprint(Run->Design,Encoded) && Encoded.Num() == 5295)) return false;
+    if (!TestTrue(TEXT("设计跨页"),EncodeBlueprint(Run->Design,Encoded) && Encoded.Num() == 7139)) return false;
     Run->Bytes = Encoded.Num();
 
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this,Run]
@@ -111,7 +117,7 @@ bool FGHAssemblyRecoveryTest::RunTest(const FString&)
                 const auto& Site = Book->Sites()[0];
                 if (Rev == 2) Run->Site = Site.Id;
                 if (Book->Sites().Num() != 1 || !Run->Site.IsValid() || Run->Site != Site.Id ||
-                    Site.Built.Num() != 129 || Site.Built.Last().Id != (Rev == 2 ? -129 : 130) ||
+                    Site.Built.Num() != 129 || Site.Built.Last().AssemblyPath != TArray<int32>{2,1,2} || Site.Built.Last().Id != (Rev == 2 ? -129 : 130) ||
                     Site.Built.Last().Spec.Material != (Rev == 4 ? Block::Wood : Block::Stone))
                     return Fail(TEXT("私有原址未保留待建编号或换料结果"));
             }
@@ -119,6 +125,9 @@ bool FGHAssemblyRecoveryTest::RunTest(const FString&)
             {
                 const auto& P = Parts[I];
                 const auto& Saved = Run->Design.Parts[I-1];
+                const TArray<int32> Path = I == 1 ? TArray<int32>{2,1} :
+                    (I == 65 || I == 129) ? TArray<int32>{2,1,2} : TArray<int32>{2};
+                if (P.AssemblyPath != Path) return Fail(TEXT("嵌套组在分区或恢复后错位"),I);
                 if (P.Id != I+1 || P.FloorId != 1 || P.HostId != Saved.HostId+1 || P.Kind != EPart::Module ||
                     P.Spec.Shape != Saved.Spec.Shape || P.LocalCm != Saved.LocalCm ||
                     P.Spec.Material != (Rev == 4 && I == 129 ? Block::Wood : Block::Stone))
@@ -127,6 +136,11 @@ bool FGHAssemblyRecoveryTest::RunTest(const FString&)
             if (bBuilder && Rev)
                 UE_LOG(LogTemp,Display,TEXT("AssemblyRoundTrip revision=%d parts=%d preview_us=%.3f applied_ms=%.3f"),
                     Rev,Count,Run->PreviewUs,(Now-Run->Sent)*1000.);
+            if (bBuilder && Rev == 2)
+            {
+                Run->Sent = Now;
+                Run->PreviewUs = 0.;
+            }
             if (Rev == 3) Run->OldBody = Parts.Last().Body;
             if (Rev == 4)
             {
@@ -152,35 +166,100 @@ bool FGHAssemblyRecoveryTest::RunTest(const FString&)
         FGHBuildRequest Request;
         if (Rev == 0)
         {
+            // 首次故意只送一个窗口就取消。随后的完整登记跨过多个确认窗口，不能产生施工或库存副作用。
+            if (!Run->LargeRegistration)
+            {
+                FBlueprintDesign Large;
+                for (int32 I = 0; I < 1024; ++I)
+                {
+                    auto& P = Large.Parts.AddDefaulted_GetRef();
+                    P.Kind = EPart::Module;
+                    P.Spec.Shape = EGHShape::Tile1;
+                    P.Spec.Material = Block::Wood;
+                    P.Id = I+1;
+                    P.HostId = I;
+                    P.LocalCm = FIntVector(100*I,0,10);
+                }
+                for (int32 I = 0; I < 320; ++I) Large.Groups.Add(FAssemblyGroup{I,{}});
+                Large.Groups.Last().Members.Add(Large.Parts.Num());
+                TArray<uint8> Payload;
+                if (!EncodeBlueprint(Large,Payload) || Payload.Num() != 58900)
+                    return Fail(TEXT("大设计序列化错误"),Payload.Num());
+                Run->LargeBytes = Payload.Num();
+                const int32 Canceled = Book->Register(Large);
+                if (!Canceled || !Book->UploadActive(Canceled)) return Fail(TEXT("大设计首个窗口未发送"));
+                Book->CancelUpload(Canceled);
+                if (Book->UploadActive(Canceled) || Book->Handle().IsValid() || Book->Completed() != Canceled)
+                    return Fail(TEXT("取消大设计后仍有活动请求"));
+                Run->LargeRegistration = Book->Register(Large);
+                return Run->LargeRegistration > Canceled ? false : Fail(TEXT("中断后未能重新登记"));
+            }
+            if (Book->Completed() != Run->LargeRegistration) return false;
+            if (Book->Result() != EPlacement::Ready || !Book->Handle().IsValid() || !Book->Sites().IsEmpty() ||
+                Stock.Revision != Run->InventoryVersion || !Parts.IsEmpty())
+                return Fail(TEXT("多窗口登记失败或提前施工"),int32(Book->Result()));
+            UE_LOG(LogTemp,Display,TEXT("NetworkAssemblyWindow OK player=%d members=1024 depth=320 bytes=%d pages=15 cancellations=1"),
+                Player,Run->LargeBytes);
+            PreviewStart = FPlatformTime::Seconds();
             if (!NetworkChecks::FindSite(*Pawn,Other,false,Request)) return Fail(TEXT("找不到地基"));
         }
         else
         {
             const auto& Floor = Parts[0].Floor;
             const FVector Up = Floor.GetUnitAxis(EAxis::Z);
-            if (Rev == 1 || Rev == 2)
+            if (Rev == 1)
             {
                 if (!Run->Registration)
                 {
+                    if (!FSlateApplication::Get().GetGameViewport()) return false;
+                    const auto View = GH::SlateTests::PlanetView();
+                    if (!View || !View->Blueprints || View->Walker.Get() != Pawn) return false;
+                    Run->Panel = View->Blueprints;
+                    FBlueprintEntry Entry;
+                    Entry.Name = TEXT("自动续建");
+                    Entry.Design = Run->Design;
                     Run->UploadStart = FPlatformTime::Seconds();
-                    Run->Registration = Book->Register(Run->Design);
+                    View->Blueprints->Place(MoveTemp(Entry));
+                    Run->Registration = View->Blueprints->Registering;
                     return Run->Registration ? false : Fail(TEXT("跨页登记未提交"));
                 }
-                if (Book->Completed() != Run->Registration) return false;
-                if (Book->Result() != EPlacement::Ready || !Book->Handle().IsValid() || SiteRev != Rev-1 ||
-                    Stock.Revision != Run->InventoryVersion+Rev-1) return Fail(TEXT("登记产生副作用"),int32(Book->Result()));
-                if (Rev == 1)
-                    UE_LOG(LogTemp,Display,TEXT("AssemblyRoundTrip registration_ms=%.3f"),(Now-Run->UploadStart)*1000.);
+                const auto Panel = Run->Panel.Pin();
+                if (!Panel) return Fail(TEXT("蓝图面板意外关闭"));
+                if (Run->FirstOperation || Panel->Registering || Book->Completed() != Run->Registration) return false;
+                if (Book->Result() != EPlacement::Ready || !Book->Handle().IsValid() || SiteRev ||
+                    Stock.Revision != Run->InventoryVersion) return Fail(TEXT("登记产生副作用"),int32(Book->Result()));
+                UE_LOG(LogTemp,Display,TEXT("AssemblyRoundTrip registration_ms=%.3f"),(Now-Run->UploadStart)*1000.);
                 FConstructionPlan Plan;
                 PreviewStart = FPlatformTime::Seconds();
-                const auto Preview = Book->Preview(Floor.GetLocation()+Up*220.,-Up,0,false,false,0,Run->Site,Plan,Request);
+                const auto Eye = Floor.GetLocation()+Up*220.;
+                const auto Preview = Book->Preview(Eye,-Up,0,false,false,0,{},Plan,Request);
                 if (Preview != EPlacement::Ready) return Fail(TEXT("分区预览失败"),int32(Preview));
-                if (Plan.Added.Num() != (Rev == 1 ? 128 : 1) || Plan.Deferred != 2-Rev ||
-                    Plan.Cost.Required(GH::Inventory::Stone) != Plan.Added.Num() || !Request.PartitionDigest)
+                if (Plan.Added.Num() != 128 || Plan.Deferred != 1 ||
+                    Plan.Cost.Required(GH::Inventory::Stone) != 128 || !Request.PartitionDigest)
                     return Fail(TEXT("分区数量或报价错误"),Plan.Added.Num());
+                // 先展示再确认，仅调用一次确认入口。后续由实际视图逐帧轮询并续建。
+                Panel->UpdatePlacement(*State,Eye,-Up,false);
+                Run->Sent = FPlatformTime::Seconds();
+                Run->PreviewUs = (Run->Sent-PreviewStart)*1.e6;
+                Panel->UpdatePlacement(*State,Eye,-Up,true);
+                Run->FirstOperation = Panel->Operation;
+                if (!Run->FirstOperation || Panel->Remaining != 1 ||
+                    Panel->Submitted.PartitionDigest != Request.PartitionDigest)
+                    return Fail(TEXT("首批未由面板确认"));
+                return false;
             }
-            else
+            if (Rev == 2) return false;
             {
+                const auto Panel = Run->Panel.Pin();
+                if (!Panel) return Fail(TEXT("自动续建面板丢失"));
+                if (Panel->Operation) return false;
+                const auto& Reply = Pawn->GetBuildReply();
+                if (Reply.Operation <= Run->FirstOperation || Reply.Action != EGHBuildAction::Rebuild ||
+                    Reply.Result != EPlacement::Ready || Reply.Revision != 3 || Panel->Remaining ||
+                    Panel->Submitted.BlueprintId != Run->Site || Panel->Submitted.SiteRevision != 1)
+                    return Fail(TEXT("末批未按原址自动续建"),Reply.Operation);
+                Panel->Close();
+                UE_LOG(LogTemp,Display,TEXT("NetworkAssemblyAdvance OK player=%d confirms=1 batches=2 revision=3"),Player);
                 FPiece Updated;
                 const auto Preview = Pawn->PreviewMaterialSwap(Parts.Last().Pose().GetLocation()+Up*220.,-Up,
                     Block::Wood,Updated,Request);

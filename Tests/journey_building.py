@@ -32,14 +32,14 @@ BLUEPRINT_COMMITS = {
 BLUEPRINT = {"BlueprintCapture": 10, "BlueprintReload": 1, "BlueprintPlace": 1, "BlueprintRace": 1,
              "BlueprintRebuild": 8, "BlueprintRecovery": 5, "BlueprintCollapse": 5,
              "BlueprintImpact": 2, "BlueprintRoots": 2, "BlueprintRootImpact": None, "BlueprintMill": 4, "BlueprintMillReady": 4}
-BUILDING = {**FREE_BUILD, **SIEGE, **BLUEPRINT, "ModuleFit": 4, "AssemblyRecovery": 4, "BatchPlacement": 1, "ContinuousPlacement": 2, "DragWall": 9, "Impact": 6, "Tow": 5, "Platform": 6, "Building": 6, "Collapse": 8, "Footing": 5, "LateJoin": 8, "Joint": 6,
+BUILDING = {**FREE_BUILD, **SIEGE, **BLUEPRINT, "ModuleFit": 6, "AssemblyRecovery": 4, "AssemblyRefit": 3, "MultiSupport": 7, "BatchPlacement": 1, "ContinuousPlacement": 2, "DragWall": 9, "Impact": 6, "Tow": 5, "Platform": 6, "Building": 6, "Collapse": 8, "Footing": 5, "LateJoin": 8, "Joint": 6,
             "PlacementInput": 6, "GridSupport": None, "JointBridge": None, "Wall": 5, "Blast": 5, "WinchAnchor": 5}
 # 种子 2026。36×21 墙域，横切留上下各 80 格，双发爆破留 85 + 1 格，绞盘沿第 16 列切断。
 # Platform 为四块完整地基和一面槽 2 的墙。第六版墙号 5，原墙 20×13，居中挖去 8×11 门洞。
 BUILDING_CRC = {"Platform": "99ca4857", "Building": "8bea51cd", "Collapse": "a476f928", "Footing": "2b04572e",
                 "LateJoin": "a476f928", "Wall": "36a935e9", "Blast": "e257e6a6", "WinchAnchor": "d7de43bf"}
 BUILDING_SERVER = ("Server.HomeScene", "Server.HouseScene", "Chart.Structure", *("GameTools." + name for name in (
-    "Construction", "PartFit", "CurvedTower", "AssemblyBounds", "MaterialSwap", "ThreeStoreyHouse", "MultiStorey", "StairClearance", "WallGrid20", "DrillSeams", "BlockSections",
+    "Construction", "AssemblyGroups", "AssemblySockets", "AssemblyEdit", "AssemblyRefit", "ModuleGround", "SupportGraph", "PartFit", "CurvedTower", "AssemblyBounds", "MaterialSwap", "ThreeStoreyHouse", "MultiStorey", "StairClearance", "WallGrid20", "DrillSeams", "BlockSections",
     "BlueprintRules", "BlueprintLoad", "BlockGeometry", "BlockGrid", "BlockIntegration", "BlockMaterial", "BlockReplica", "BlockScale", "BlockShell", "WallReplacement", "WallCatalog",
     "Building", "BuildingPages", "BuildingReplica", "BuildingPostJoint", "FreeBuilding", "Collapse", "Blast", "Impact",
     "GridReplica", "GridSupport", "Wall", "WallOpenings", "WallStroke", "WallSupport", "Winch")))
@@ -283,6 +283,21 @@ def verify_building(session, case):
                     print(actor, "缺少独立玩家的三层往返证据", steps)
                     return False
                 builders.add(trip[1])
+        if case == "MultiSupport" and actor != "Server":
+            outcome = re.search(r"NetworkMultiSupport OK player=(\d+) builder=(\d) revision=7 parts=5 "
+                                r"contacts=3 cuts=2,1 remaining=4 wood=(\d+)\b", data)
+            if not outcome or outcome[1] in assembly_roles:
+                return False
+            wheel = re.findall(r"NetworkMultiSupport wheel player=(\d+) indices=0,1,2,0,2 selected=3\b", data)
+            if wheel != ([outcome[1]] if outcome[2] == "1" else []):
+                return False
+            assembly_roles[outcome[1]] = outcome.groups()[1:]
+        if case == "AssemblyRefit" and actor != "Server":
+            outcome = re.search(r"NetworkAssemblyRefit OK player=(\d+) builder=(\d) revision=3 active=2 retired=1 "
+                                r"wood=(\d+) stone=(\d+) layers=2\b", data)
+            if not outcome or outcome[1] in assembly_roles:
+                return False
+            assembly_roles[outcome[1]] = outcome.groups()[1:]
         if case == "AssemblyRecovery":
             if actor == "Server":
                 commits = re.findall(r"blueprint committed root=2 added=(\d+) kept=(\d+) stone=(\d+) "
@@ -291,10 +306,15 @@ def verify_building(session, case):
                     return False
             else:
                 outcome = re.search(r"NetworkAssemblyRecovery OK player=(\d+) builder=(\d) revision=4 parts=130 "
-                                    r"upload=5295 pages=2 siteRev=(\d+) recoveries=(\d+)", data)
+                                    r"upload=7139 pages=2 siteRev=(\d+) recoveries=(\d+)", data)
                 if not outcome or outcome[1] in assembly_roles:
                     return False
                 assembly_roles[outcome[1]] = outcome.groups()[1:]
+                window = re.findall(r"NetworkAssemblyWindow OK player=(\d+) members=1024 depth=320 "
+                                    r"bytes=58900 pages=15 cancellations=1\b", data)
+                automatic = re.findall(r"NetworkAssemblyAdvance OK player=(\d+) confirms=1 batches=2 revision=3\b", data)
+                if window != ([outcome[1]] if outcome[2] == "1" else []) or automatic != window:
+                    return False
         if case == "CoBuildHouse" and actor != "Server":
             trip = re.search(r"NetworkCoBuildHouse trip player=(\d+) levels=1,2,3,2,1 remote=3 pieces=22\b", data)
             if not trip or trip[1] in builders:
@@ -308,7 +328,7 @@ def verify_building(session, case):
                 return False
             submissions.append([int(i) for i in re.findall(rf"NetworkCoBuildHouse built player={trip[1]} step=(\d+)", data)])
         if case == "ModuleFit" and actor != "Server":
-            if "NetworkModuleFit OK count=3 rev=4" not in data:
+            if "NetworkModuleFit OK count=5 rev=6 ground=bag attached=hotbar" not in data:
                 return False
         if case == "SpiralSteps" and actor != "Server":
             trip = re.search(r"NetworkSpiralSteps trip player=(\d+) levels=1,2,1 remote=2 pieces=37\b", data)
@@ -363,6 +383,10 @@ def verify_building(session, case):
                     return False
                 winners.append(won[1])
                 recovered += data.count("NetworkJoint recovered=4 ignored=4 damage=100,0")
+    if case == "MultiSupport" and sorted(assembly_roles.values()) != [("0", "0"), ("1", "5")]:
+        return False
+    if case == "AssemblyRefit" and sorted(assembly_roles.values()) != [("0", "0", "0"), ("1", "2", "1")]:
+        return False
     if case == "AssemblyRecovery" and sorted(assembly_roles.values()) != [("0", "0", "0"), ("1", "3", "1")]:
         return False
     if case == "CoBuildHouse" and sorted(submissions) != [[2, 13], list(range(3, 12))]:

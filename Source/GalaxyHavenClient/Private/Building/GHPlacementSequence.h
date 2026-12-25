@@ -51,7 +51,7 @@ namespace GH::Building
         static bool SameSite(const FGHBuildRequest& A, const FGHBuildRequest& B)
         {
             return A.Recipe == B.Recipe && A.EndOffset == B.EndOffset &&
-                A.Spec == B.Spec && A.LocalCm == B.LocalCm && A.LinkId == B.LinkId &&
+                A.Spec == B.Spec && A.LocalCm == B.LocalCm && A.LinkId == B.LinkId && A.SupportDigest == B.SupportDigest &&
                 A.Kind == B.Kind && A.Level == B.Level && A.HostId == B.HostId && A.Slot == B.Slot &&
                 A.Offset == B.Offset && A.ExpectedRotation == B.ExpectedRotation && A.ExpectedFloor.Equals(B.ExpectedFloor, 1.);
         }

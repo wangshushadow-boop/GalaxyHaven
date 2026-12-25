@@ -1,4 +1,5 @@
 #include "Building/GHHomeBuilding.h"
+#include "Building/GHModuleGround.h"
 #include "Building/GHBlueprintLoadCheck.h"
 #include "Building/GHBuildingLoad.h"
 #include "Building/GHBlockTypes.h"
@@ -232,24 +233,32 @@ void AGHGalaxyGameState::RefreshFootings(FVector Center, const TArray<FIntVector
     TArray<FPiece> Pending;
     for (const auto& Part : HomePieces)
     {
-        if (!Part.Fixed() || !Part.Body.IsValid() || !IsRoot(Part.Kind)) continue;
+        if (!Part.Fixed() || !Part.Body.IsValid() || (!IsRoot(Part.Kind) && !Part.GroundModule())) continue;
         // 主碰撞盒在切削后只覆盖一块余料。地形变更仍应检查整个基座的支点。
-        const FBox Bounds = Part.Drill.Edited()
+        const FBox Bounds = Part.Drill.Edited() || Part.GroundModule()
             ? FBox::BuildAABB(FVector::ZeroVector,Part.Extent()).TransformBy(Part.Pose())
             : Part.Body->Bounds.GetBox();
-        if (!Retry.Contains(Part.Id) && !Touched(Bounds.ExpandBy(15))) continue;
+        if (!Retry.Contains(Part.Id) && !Touched(Bounds.ExpandBy(Part.GroundModule() ? 35 : 15))) continue;
 
         // 地形已完成碰撞更新。支点只接受静态岩土，落石和已倒下的构件不能成为永久锚点。
         const FVector Up = Part.Floor.GetUnitAxis(EAxis::Z);
         uint16 Contacts = 0;
-        for (int32 I = 0; I < 9; ++I)
+        if (Part.GroundModule())
         {
-            if (!Part.HasFooting(I)) continue;
-            const FVector P = Part.Floor.TransformPosition(Part.Footing(I));
-            FHitResult Hit;
-            if (GetWorld()->LineTraceSingleByObjectType(Hit, P + Up * 10, P - Up * (Part.FoundationDepth + 5),
-                FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(HomeSupport),true)) &&
-                Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) Contacts |= 1 << I;
+            bool bBuried;
+            Contacts = Module::GroundContacts(*GetWorld(),Part,bBuried);
+        }
+        else
+        {
+            for (int32 I = 0; I < 9; ++I)
+            {
+                if (!Part.HasFooting(I)) continue;
+                const FVector P = Part.Floor.TransformPosition(Part.Footing(I));
+                FHitResult Hit;
+                if (GetWorld()->LineTraceSingleByObjectType(Hit, P + Up * 10, P - Up * (Part.FoundationDepth + 5),
+                    FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(HomeSupport),true)) &&
+                    Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) Contacts |= 1 << I;
+            }
         }
         if (Part.Contacts == Contacts) continue;
         if (Pending.IsEmpty()) Pending = HomePieces;
@@ -316,7 +325,7 @@ void UGHBuildingBox::Impact(UPrimitiveComponent*, AActor* OtherActor, UPrimitive
     if (!State.HomePieces.IsValidIndex(PieceIndex)) return;
     const auto& Target = State.HomePieces[PieceIndex];
     if (!Target.Owns(this)) return;
-    const double Speed = IsRoot(Target.Kind) ? State.FoundationImpactSpeed :
+    const double Speed = (IsRoot(Target.Kind) || Target.GroundModule()) ? State.FoundationImpactSpeed :
         Group ? State.ImpactSpeed : State.RockImpactSpeed;
     const bool bQueued = Scene->Impacts.Enqueue(Target, PieceIndex, Impulse, Speed);
     if (bQueued) Scene->SetActorTickEnabled(true);

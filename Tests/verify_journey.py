@@ -173,7 +173,7 @@ def server_flags(case, automation, server_tests, build_traffic):
         flags.extend(["-GHBlockTestStone", "-GHBuildPageSize=1", "-GHWildPeace"])
     elif case in SIEGE or case in BLUEPRINT:
         flags.extend(["-GHFullBag", "-GHBuildPageSize=1", "-GHWildPeace"])
-    if case in ("OpenHeight", "ModuleFit", "AssemblyRecovery", "CoBuildHouse", "SpiralSteps"):
+    if case in ("OpenHeight", "ModuleFit", "AssemblyRecovery", "AssemblyRefit", "MultiSupport", "CoBuildHouse", "SpiralSteps"):
         flags.extend(["-GHFullBag", "-GHWildPeace"])
     if case == "BlockRepair":
         flags.extend(["-GHBlockTestStone", "-GHBuildPageSize=1"])

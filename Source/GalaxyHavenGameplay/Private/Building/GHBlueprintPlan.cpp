@@ -1,5 +1,7 @@
 #include "Building/GHBlueprintInternal.h"
 #include "Building/GHAssemblyPartition.h"
+#include "Building/GHAssemblySockets.h"
+#include "Building/GHBuildSockets.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHBuildingLoad.h"
 #include "Building/GHBuildGeometry.h"
@@ -13,7 +15,7 @@
 namespace GH::Building::Blueprint
 {
     // 整批共享基准根坐标轴。先镜像局部 Y，再按网格旋转，绝不通过负缩放改变碰撞。
-    static void Orient(FPiece& Part, const FTransform& Base, int32 Quarters, bool bMirror)
+    void Orient(FPiece& Part, const FTransform& Base, int32 Quarters, bool bMirror)
     {
         const auto Turn = [=](FVector V)
         {
@@ -65,7 +67,8 @@ namespace GH::Building::Blueprint
     bool SameMember(const FPiece& P, const FPiece& Old)
     {
         return P.Kind == Old.Kind && P.FloorId == Old.FloorId && P.HostId == Old.HostId &&
-            P.LinkId == Old.LinkId && P.Spec == Old.Spec && P.LocalCm == Old.LocalCm &&
+            P.LinkId == Old.LinkId && P.ExtraSupports == Old.ExtraSupports &&
+            P.Spec == Old.Spec && P.LocalCm == Old.LocalCm &&
             P.Floor.Equals(Old.Floor, .01) && P.Level == Old.Level && P.Slot == Old.Slot &&
             P.Rotation == Old.Rotation && P.Offset == Old.Offset && P.bStone == Old.bStone &&
             P.Surface == Old.Surface && P.WallDefinitionId == Old.WallDefinitionId &&
@@ -84,21 +87,33 @@ namespace GH::Building::Blueprint
 
         const bool bAttach = !Source[0].FloorId && !Site;
         if (bAttach && (!Anchor.Fixed() || Anchor.Id <= 0 || Anchor.FloorId <= 0)) return EPlacement::NeedFloor;
-        const int32 Surface = Anchor.Kind == EPart::Foundation ? 0 : Anchor.Id;
-        const int32 Level = Anchor.Level + int32(IsDeck(Anchor.Kind));
-        const FVector Lift = Anchor.Floor.InverseTransformPosition(Anchor.Pose().GetLocation()) + FVector(0,0,Anchor.Extent().Z);
+        FMountTargets Targets;
+        if (bAttach)
+        {
+            const auto Match = Targets.Match(Parts,Design,Anchor,Quarters,bMirror);
+            if (Match != EPlacement::Ready) return Match;
+        }
         int32 Last = 0;
         TMap<int32, const FPiece*> Fixed;
         TMap<Geometry::FSlotKey, int32> Taken;
+        TMultiMap<FInt64Vector,const FPiece*> RootCells;
+        const auto Cell = [](FVector Point)
+        {
+            return FInt64Vector(FMath::RoundToInt64(Point.X),FMath::RoundToInt64(Point.Y),
+                FMath::RoundToInt64(Point.Z));
+        };
         for (const auto& P : Parts)
         {
             Last = FMath::Max(Last, P.Id);
             if (!Site || !P.Fixed() || P.Kind == EPart::Block) continue;
             Fixed.Add(P.Id, &P);
             ++Taken.FindOrAdd(Validation::Key(P));
+            if (IsRoot(P.Kind)) RootCells.Add(Cell(P.Floor.GetLocation()),&P);
         }
 
-        TMap<int32, int32> Ids;
+        TMap<int32, int32> Rows;
+        Rows.Reserve(Source.Num());
+        Out.Built.Reserve(Source.Num());
         TArray<FPiece> Added;
         for (const auto& Saved : Source)
         {
@@ -111,42 +126,36 @@ namespace GH::Building::Blueprint
                 if (Last == MAX_int32) return EPlacement::Limit;
                 P.Id = ++Last;
             }
-            Ids.Add(Saved.Id, P.Id);
+            Rows.Add(Saved.Id,Out.Built.Num()-1);
             // 无根原址的外接点必须还是原现场件；同槽新件没有原编号，不能接管。
             const auto Resolve = [&](int32 Id)
             {
-                if (const auto* Local = Ids.Find(Id)) return *Local;
+                if (const auto* Local = Rows.Find(Id)) return Out.Built[*Local].Id;
                 return Site && Fixed.Contains(Id) ? Id : 0;
             };
-            P.FloorId = bAttach ? Anchor.FloorId : Resolve(Saved.FloorId);
-            P.HostId = Resolve(Saved.HostId);
-            P.LinkId = Resolve(Saved.LinkId);
-            if (Saved.LinkId && !P.LinkId) return EPlacement::NeedSupport;
-            if (bAttach && !Saved.HostId)
+            if (bAttach)
             {
-                if (P.Kind != EPart::Module && (Anchor.LinkId || (!IsDeck(Anchor.Kind) && Anchor.Kind != EPart::Foundation)))
-                    return EPlacement::NeedFloor;
-                P.HostId = P.Kind == EPart::Module ? Anchor.Id : Surface;
+                const auto Status = Targets.Connect(Saved,Anchor,Quarters,bMirror,
+                    MakeArrayView(Out.Built.GetData(),Out.Built.Num()-1),P);
+                if (Status != EPlacement::Ready) return Status;
             }
+            else
+            {
+                P.FloorId = Resolve(Saved.FloorId);
+                P.HostId = Resolve(Saved.HostId);
+                P.LinkId = Resolve(Saved.LinkId);
+                if ((Saved.LinkId && !P.LinkId) || (Saved.HostId && !P.HostId)) return EPlacement::NeedSupport;
+                for (int32& Lower : P.ExtraSupports)
+                {
+                    Lower = Resolve(Lower);
+                    if (!Lower) return EPlacement::NeedSupport;
+                }
+            }
+            if (!P.FloorId) return EPlacement::Invalid;
             if (P.WallId) P.WallId = P.Id;
-            if (!P.FloorId || (Saved.HostId && !P.HostId)) return EPlacement::Invalid;
             if (!Site)
             {
-                Orient(P, Anchor.Floor, Quarters, bMirror);
-                if (bAttach)
-                {
-                    if (P.Kind == EPart::Module)
-                    {
-                        const FVector Local = FVector(P.LocalCm) + Lift;
-                        if (Local.GetMin() < MIN_int32+1024 || Local.GetMax() > MAX_int32-1024) return EPlacement::Limit;
-                        P.LocalCm = FIntVector(FMath::RoundToInt(Local.X), FMath::RoundToInt(Local.Y), FMath::RoundToInt(Local.Z));
-                    }
-                    else
-                    {
-                        P.Level += Level;
-                        if (!ValidLevel(P.Kind,P.Level)) return EPlacement::Limit;
-                    }
-                }
+                if (!bAttach) Orient(P, Anchor.Floor, Quarters, bMirror);
                 if (P.Kind == EPart::Foundation)
                 {
                     const auto Local = Anchor.Floor.InverseTransformPosition(P.Floor.GetLocation());
@@ -162,6 +171,14 @@ namespace GH::Building::Blueprint
             }
             else
             {
+                if (const int32* NearId = Site->BridgeSeats.Find(Out.Problem))
+                {
+                    // 桥的外部近端没有写在 HostId 中，不能让同槽重建的新柱接管原址。
+                    const auto* Internal = Rows.Find(*NearId);
+                    const auto* Near = Internal ? &Out.Built[*Internal] : Fixed.FindRef(*NearId);
+                    if (!Near || Near->FloorId != P.FloorId || !Sockets::BridgeSeat(*Near,P))
+                        return EPlacement::NeedSupport;
+                }
                 P.bSnappedRoot = Saved.bSnappedRoot;
                 P.GridCell = Saved.GridCell;
                 P.GridOrigin = Saved.Floor;
@@ -176,10 +193,20 @@ namespace GH::Building::Blueprint
                     continue;
                 }
                 if (Taken.Contains(Validation::Key(P))) return EPlacement::Conflict;
-                if (IsRoot(P.Kind) && Parts.ContainsByPredicate([&](const FPiece& Other)
+                if (IsRoot(P.Kind) && !RootCells.IsEmpty())
                 {
-                    return Other.Fixed() && IsRoot(Other.Kind) && P.Floor.Equals(Other.Floor, .01);
-                })) return EPlacement::Conflict;
+                    // 逐厘米索引现场根，容差跨格时同时查相邻格，最终仍复核完整姿态。
+                    const FVector Origin = P.Floor.GetLocation();
+                    const auto Min = Cell(Origin-FVector(.01)), Max = Cell(Origin+FVector(.01));
+                    for (int64 X = Min.X; X <= Max.X; ++X)
+                    for (int64 Y = Min.Y; Y <= Max.Y; ++Y)
+                    for (int64 Z = Min.Z; Z <= Max.Z; ++Z)
+                    {
+                        const FInt64Vector Key(X,Y,Z);
+                        for (auto It = RootCells.CreateConstKeyIterator(Key); It; ++It)
+                            if (P.Floor.Equals(It.Value()->Floor,.01)) return EPlacement::Conflict;
+                    }
+                }
             }
             Added.Add(P);
         }
@@ -240,17 +267,20 @@ namespace GH::Building
         // 上限只约束本次新增件和涉及的地基，调低上限后仍允许对大型站址做小修补。
         const int32 MaxParts = int32(GH::Debug::Read(&World, EGHParam::BlueprintMaxParts));
         const int32 MaxRoots = int32(GH::Debug::Read(&World, EGHParam::BlueprintMaxRoots));
-        if (Out.Built.Num() > Construction::MaxPieces && Accessible)
+        if (Accessible && Blueprint::NeedsPartition(Out.Built,MaxParts,MaxRoots))
         {
             const auto Result = Blueprint::SelectPartition(Out,MaxParts,MaxRoots,Accessible);
             if (Result != EPlacement::Ready) return Result;
         }
+        Blueprint::ApplyGroups(Design,Site,Out);
         TSet<int32> Affected;
+        int32 Foundations = 0;
         for (int32 I = 0; I < Out.Added.Num(); ++I)
         {
             const auto& P = Out.Added[I];
             Affected.Add(P.FloorId);
-            if (I >= MaxParts || Affected.Num() > MaxRoots) return Reject(EPlacement::Limit, P.Id);
+            if (P.Kind == EPart::Foundation) ++Foundations;
+            if (I >= MaxParts || Foundations > MaxRoots) return Reject(EPlacement::Limit,P.Id);
         }
         if (!Out.Deferred) Wall::RefreshCovers(Out.Built);
         else

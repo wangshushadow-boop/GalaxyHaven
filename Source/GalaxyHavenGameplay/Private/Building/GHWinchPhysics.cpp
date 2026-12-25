@@ -277,11 +277,11 @@ bool AGHPlanetCharacter::StepWinch(const AGHGalaxyGameState& State, double Secon
         // 将持续拉力折算成 0.4 秒的等效接头载荷。只共用 G6 断边与分组，不再给新组额外撞击冲量。
         // 超出本步预算的牵引由下步重算，松绳后不会留下待结算的拉力。
         const auto& Part = *End.Part;
-        const double Speed = IsRoot(Part.Kind) ? State.FoundationImpactSpeed : State.ImpactSpeed;
+        const double Speed = (IsRoot(Part.Kind) || Part.GroundModule()) ? State.FoundationImpactSpeed : State.ImpactSpeed;
         if (Speed <= 0 || !FMath::IsFinite(Speed) || Force * .4 < Part.MassKg() * Speed) return;
 #if WITH_DEV_AUTOMATION_TESTS
         // 两端刚拉紧时确定性地放入同一物理步的撞击。仍由正式分支去重并结算。
-        if (GetNetMode() == NM_DedicatedServer && !IsRoot(Part.Kind) && Batch.IsEmpty() &&
+        if (GetNetMode() == NM_DedicatedServer && !(IsRoot(Part.Kind) || Part.GroundModule()) && Batch.IsEmpty() &&
             FParse::Param(FCommandLine::Get(), TEXT("GHBlueprintImpact")))
         {
             FImpactQueue Queue;

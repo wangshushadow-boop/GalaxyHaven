@@ -77,7 +77,13 @@ void SGHPlanetView::AimJoint(FVector Eye, FVector Aim)
     FPiece Plan;
     FGHBuildRequest Request;
     FVector Marker = FVector::ZeroVector;
-    const auto Result = Walker->PreviewJoint(Eye, Aim, JointIndex, Plan, Request, &Marker);
+    auto Result = Walker->PreviewJoint(Eye, Aim, JointIndex, Plan, Request, &Marker);
+    JointCount = Plan.Kind == EPart::Module ? FMath::Max(1,Plan.SupportCount()) : 2;
+    if (JointIndex >= JointCount)
+    {
+        JointIndex = 0;
+        Result = Walker->PreviewJoint(Eye, Aim, JointIndex, Plan, Request, &Marker);
+    }
     if (Result != EPlacement::Ready && Result != EPlacement::BrokenJoint)
     {
         BrushHint = Result == EPlacement::Miss ? LOCTEXT("AimPost","瞄准立柱、跨缝板或拼装件，查看接头") : PlacementMessage(Result);
@@ -89,15 +95,16 @@ void SGHPlanetView::AimJoint(FVector Eye, FVector Aim)
     if (Plan.Kind != EPart::Post)
     {
         BrushHint = FText::Format(LOCTEXT("SupportJoint","接头 {0}  ·  支撑件 #{1}  ·  {2}"),
-            Request.JointIndex ? INVTEXT("B") : INVTEXT("A"), Request.LowerId,
+            JointCount > 2 ? FText::Format(INVTEXT("{0}/{1}"),Request.JointIndex+1,JointCount) :
+                (Request.JointIndex ? INVTEXT("B") : INVTEXT("A")), Request.LowerId,
             bReady ? LOCTEXT("SeverSupport","左键断开连接") : PlacementMessage(Result));
         Buildings.ShowConnection(*Camera.Get(), TerrainMaterial.Get(), Marker, bReady);
         return;
     }
     BrushHint = FText::Format(LOCTEXT("JointStatus","接头 {0}  ·  耐久 {1}/{2}  ·  {3}"),
-        JointIndex ? INVTEXT("B") : INVTEXT("A"), JointHealth - Plan.JointDamage(JointIndex), int32(JointHealth),
+        JointIndex ? INVTEXT("B") : INVTEXT("A"), JointHealth - Plan.JointDamage(uint8(JointIndex)), int32(JointHealth),
         bReady ? LOCTEXT("StrikeJoint","左键敲击") : PlacementMessage(Result));
-    Buildings.ShowJoint(*Camera.Get(), TerrainMaterial.Get(), Plan, JointIndex);
+    Buildings.ShowJoint(*Camera.Get(), TerrainMaterial.Get(), Plan, uint8(JointIndex));
 }
 
 void SGHPlanetView::AimMaterialSwap(FVector Eye, FVector Aim)
@@ -302,9 +309,9 @@ void SGHPlanetView::AimPart(FVector Eye, FVector Aim)
             const auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>();
             BrushHint = GH::Pack::ModulePrice(PartSpec,1,Bag ? &Bag->GetSnapshot().Layout : nullptr);
         }
-        else if (Part == EPart::Module && Result == EPlacement::NeedFloor)
-            BrushHint = BuildText::Label(TEXT("从背包拖出地基，铺好后再接上这件"),
-                TEXT("Drag a foundation from the backpack, then attach this piece"));
+        else if (Part == EPart::Module && (Result == EPlacement::NeedFloor || Result == EPlacement::Miss))
+            BrushHint = BuildText::Label(TEXT("瞄准平稳的地面或已有构件的实心面"),
+                TEXT("Aim at level ground or a solid face on a placed part"));
         else if (BuildText::English()) BrushHint = BuildText::Reason(Result);
         else if (!Detail.IsEmpty()) BrushHint = Detail;
         else if (Result == EPlacement::Uneven && Part == EPart::Foundation && Request.TargetId)

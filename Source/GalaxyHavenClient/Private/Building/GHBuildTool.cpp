@@ -210,7 +210,7 @@ FReply SGHPlanetView::RotatePart(int32 Step, bool bRotate, bool bLift)
     }
     if (ActionMode == EGHBuildAction::StrikeJoint)
     {
-        JointIndex = 1 - JointIndex;
+        JointIndex = (JointIndex + Step + JointCount) % JointCount;
         return SelectAction(ActionMode);
     }
     if (ActionMode == EGHBuildAction::Cut)

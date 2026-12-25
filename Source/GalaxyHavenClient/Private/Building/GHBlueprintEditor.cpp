@@ -1,5 +1,7 @@
 #include "Building/SGHBlueprintPanel.h"
 #include "Building/GHBlueprintComponent.h"
+#include "Building/GHAssemblyEdit.h"
+#include "Building/GHBuildText.h"
 #include "Camera/CameraActor.h"
 #include "Debug/GHDebug.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -15,7 +17,8 @@ namespace GH::Building
     {
         Roots.Reset();
         bSaveSite = false;
-        Source.Reset();
+        Source = {};
+        MemberPage = 0;
         Selected = {};
         Edited = {};
         Undo.Reset();
@@ -33,19 +36,40 @@ namespace GH::Building
         bSaveSite = false;
         Edited = MoveTemp(Entry);
         Title = Edited.Name;
-        Source = Edited.Design.Parts;
+        Source = Edited.Design;
+        MemberPage = 0;
         Selected = {};
         Selected.Base = 1;
         Undo.Reset();
-        for (const auto& Part : Source) Selected.Ids.Add(Part.Id);
-        Notice = TEXT("可改名、取消构件或另存副本。增建请先在现场施工，再重新记录。");
+        for (const auto& Part : Source.Parts) Selected.Ids.Add(Part.Id);
+        Notice = BuildText::Label(TEXT("勾选要保留的零件，点「组合编辑」可整组移动、替换或加入其他设计。"),
+            TEXT("Keep the parts you want, then edit groups to move, replace or insert a design.")).ToString();
         return Switch(EMode::Edit);
     }
 
     EPlacement SBlueprintPanel::ReadDraft(FBlueprintDesign& Design) const
     {
+        if (AssemblyDraft)
+        {
+            Design = AssemblyDraft->Design;
+            return EPlacement::Ready;
+        }
+        if (SourceRevision == INDEX_NONE)
+        {
+            if (Selected.Base == 1 && Selected.Ids.Num() == Source.Parts.Num())
+            {
+                Design = Source;
+                return ValidateBlueprint(Design);
+            }
+            return Assembly::Subset(Source, Selected.Ids, Selected.Base, Design);
+        }
+        // 框外的桥墩、梁柱等宿主也参与采集。版本改变后禁止混用新旧两份接头数据。
+        const auto* Scene = State();
+        const bool bCurrent = Scene && Scene->IsBuildingReady() &&
+            Scene->GetBuildRevision() == SourceRevision && Scene->GetTerrainRevision() == TerrainRevision;
         TArray<FPiece> Original;
-        return CaptureBlueprint(Source, Selected.Ids, Selected.Base, Design, Original);
+        return CaptureBlueprint(bCurrent ? Scene->GetHomePieces() : Source.Parts,
+            Selected.Ids, Selected.Base, Design, Original);
     }
 
     void SBlueprintPanel::SelectRoot(int32 Root)
@@ -63,21 +87,22 @@ namespace GH::Building
             const auto Check = CaptureBlueprint(Scene->GetHomePieces(), Next, Next[0], Grid, Built);
             if (Check != EPlacement::Ready)
             {
-                Notice = TEXT("请选择同向、同高、四邻接的地基   ·   ") + PlacementMessage(Check).ToString();
+                Notice = TEXT("请检查落地构件的朝向和连接   ·   ") + PlacementMessage(Check).ToString();
                 return;
             }
         }
         Roots = MoveTemp(Next);
         SourceRevision = Scene->GetBuildRevision();
         TerrainRevision = Scene->GetTerrainRevision();
-        Source.Reset();
+        Source = {};
+        MemberPage = 0;
         Selected = {};
         Undo.Reset();
         if (Roots.Num()) Selected.Base = Roots[0];
         for (const auto& Part : Scene->GetHomePieces())
             if (Part.Fixed() && Roots.Contains(Part.FloorId))
             {
-                Source.Add(Part);
+                Source.Parts.Add(Part);
                 Selected.Ids.Add(Part.Id);
             }
         Notice.Reset();
@@ -115,12 +140,15 @@ namespace GH::Building
             return;
         }
         Roots.Reset();
-        Source = MoveTemp(Picked);
+        Source.Parts = MoveTemp(Picked);
         SourceRevision = Scene->GetBuildRevision();
         TerrainRevision = Scene->GetTerrainRevision();
+        MemberPage = 0;
         Selected = {};
-        for (const auto& Part : Source) Selected.Ids.Add(Part.Id);
-        Selected.Base = Source[0].Id;
+        for (const auto& Part : Source.Parts) Selected.Ids.Add(Part.Id);
+        const auto* Root = Source.Parts.FindByPredicate([](const FPiece& P)
+            { return P.Kind == EPart::Foundation || P.GroundModule(); });
+        Selected.Base = Root ? Root->Id : Source.Parts[0].Id;
         Undo.Reset();
         Notice = TEXT("已框选，请编辑选区并指定拼接基准");
     }
@@ -164,7 +192,7 @@ namespace GH::Building
         FBlueprintEntry Item = bCopy ? FBlueprintEntry{} : Edited;
         if (!Library.Save(Item, Title, Design, Notice)) return FReply::Handled();
         Notice = TEXT("已保存到我的蓝图");
-        if (SourceRevision != INDEX_NONE && bSaveSite)
+        if (SourceRevision != INDEX_NONE && bSaveSite && !AssemblyDraft)
         {
             const auto* Scene = State();
             auto* Component = Service();
@@ -184,11 +212,13 @@ namespace GH::Building
 
     void SBlueprintPanel::Highlight(const AGHGalaxyGameState& Scene, int32 Hover)
     {
+        const TSet<int32> Marked(Selected.Ids);
         for (const auto& Part : Scene.GetHomePieces())
         {
             if (!Part.Fixed()) continue;
-            if (Part.Id == Selected.Base) Preview.MarkOrigin(Part.Floor);
-            if (Selected.Ids.Contains(Part.Id)) Preview.Add(Part, FLinearColor::Green);
+            if (Part.Id == Selected.Base)
+                Preview.MarkOrigin(Part.Kind == EPart::Module || Part.LinkId ? Part.Pose() : Part.Floor);
+            if (Marked.Contains(Part.Id)) Preview.Add(Part, FLinearColor::Green);
             else if (Hover && Part.FloorId == Hover) Preview.Add(Part, FLinearColor::Yellow);
         }
         Preview.Show(*View->Camera.Get());
@@ -230,13 +260,13 @@ namespace GH::Building
         {
             if (bValid) SelectRoot(Part.FloorId);
             else Notice = Check == EPlacement::Ready || Check == EPlacement::Invalid ?
-                TEXT("仅记录静态地基及其结构，独立防御墙、积木和残件不支持") : PlacementMessage(Check).ToString();
+                TEXT("仅记录静态落地结构，独立防御墙、积木和残件不支持") : PlacementMessage(Check).ToString();
         }
         // 放开准星后，光标移向工具栏时仍指向最后瞄准的原址。
         if (bValid || View->IsMouseLook() || bClick) MatchSites(Service()->Sites(), bValid ? Part.Id : 0);
-        Hint = Source.IsEmpty() ? TEXT("单击选整座地基，拖框选取局部构件") :
-            Summary(Source) + TEXT("   ·   单击增减地基，拖动重选局部构件");
-        if (Source.IsEmpty()) Hint += TEXT("   ·   独立墙、积木、绞盘、设施和动态物体不记录");
+        Hint = Source.Parts.IsEmpty() ? TEXT("单击选取整组落地结构，拖框选取局部构件") :
+            Summary(Source.Parts) + TEXT("   ·   单击增减落地结构，拖动重选局部构件");
+        if (Source.Parts.IsEmpty()) Hint += TEXT("   ·   独立墙、积木、绞盘、设施和动态物体不记录");
         if (SourceRevision != INDEX_NONE && (Scene.GetBuildRevision() != SourceRevision ||
             Scene.GetTerrainRevision() != TerrainRevision))
         {

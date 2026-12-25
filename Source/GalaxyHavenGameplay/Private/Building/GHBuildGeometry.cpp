@@ -1,4 +1,5 @@
 #include "Building/GHBuildGeometry.h"
+#include "Building/GHModuleGround.h"
 #include "Building/GHBlockGeometry.h"
 #include "Building/GHPartShape.h"
 #include <gametools/building/snap.hpp>
@@ -13,6 +14,7 @@ namespace GH::Building
     FVector FPiece::Footing(int32 Index) const
     {
         using namespace Geometry;
+        if (GroundModule()) return Module::Footing(*this,Index);
         const double X = Kind == EPart::Fence ? FenceHalf - 8 : Half - 8;
         const double Y = Kind == EPart::Fence ? FenceWidth / 2 - 2 : Half - 8;
         return FVector((Index/3-1)*X, (Index%3-1)*Y, 0.);

@@ -14,9 +14,26 @@ namespace GH::Building
 {
     namespace
     {
-        constexpr int32 FileLimit = 256 * 1024;
-        static_assert((MaxDesignBytes + 2) / 3 * 4 + 1024 <= FileLimit);
+        // 设计为 Base64，另留标题和 JSON 元数据空间。
+        constexpr int32 FileLimit = (MaxDesignBytes + 2) / 3 * 4 + 1024;
         constexpr int32 EntryLimit = 32;
+
+        // 新建条目检查容量只需读取文件名，避免在持有目录锁时逐份解码并验证整座建筑。
+        TArray<FGuid> EntryIds(const FString& Folder)
+        {
+            TArray<FString> Names;
+            IFileManager::Get().FindFiles(Names, *(Folder / TEXT("*.json")), true, false);
+            Names.Sort();
+            TArray<FGuid> Ids;
+            for (const FString& Name : Names)
+            {
+                FGuid Id;
+                if (!FGuid::ParseExact(FPaths::GetBaseFilename(Name), EGuidFormats::Digits, Id) || !Id.IsValid()) continue;
+                Ids.Add(Id);
+                if (Ids.Num() == EntryLimit) break;
+            }
+            return Ids;
+        }
 
         bool ValidTitle(const FString& Name)
         {
@@ -122,13 +139,8 @@ namespace GH::Building
     {
         TArray<FBlueprintEntry> Entries;
         if (Directory.IsEmpty()) return Entries;
-        TArray<FString> Names;
-        IFileManager::Get().FindFiles(Names, *(Directory / TEXT("*.json")), true, false);
-        Names.Sort();
-        for (const FString& Filename : Names)
+        for (FGuid Id : EntryIds(Directory))
         {
-            FGuid Id;
-            if (!FGuid::ParseExact(FPaths::GetBaseFilename(Filename), EGuidFormats::Digits, Id) || !Id.IsValid()) continue;
             FBlueprintEntry& Item = Entries.AddDefaulted_GetRef();
             if (!ReadEntry(File(Id), Id, Item))
             {
@@ -136,7 +148,6 @@ namespace GH::Building
                 Item.Name = Id.ToString().Left(8);
                 Item.Error = TEXT("文件损坏或版本不支持");
             }
-            if (Entries.Num() == EntryLimit) break;
         }
         return Entries;
     }
@@ -170,7 +181,7 @@ namespace GH::Building
         Error = TEXT("蓝图库正被使用或条目已更改，请刷新后重试");
         if (!Lock.IsValid() || (Entry.Id.IsValid() && !Matches(Entry))) return false;
         Error = TEXT("蓝图库已满，请移除旧蓝图后重试");
-        if (!Entry.Id.IsValid() && List().Num() >= EntryLimit) return false;
+        if (!Entry.Id.IsValid() && EntryIds(Directory).Num() >= EntryLimit) return false;
 
         const FGuid Id = Entry.Id.IsValid() ? Entry.Id : FGuid::NewGuid();
         const uint32 Digest = FCrc::MemCrc32(Data.GetData(), Data.Num());

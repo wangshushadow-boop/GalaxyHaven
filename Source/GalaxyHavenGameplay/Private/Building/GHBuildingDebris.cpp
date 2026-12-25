@@ -16,6 +16,7 @@ GH::Building::FPiece FGHDebrisMember::Piece() const
     Part.Level = Level;
     Part.HostId = HostId;
     Part.LinkId = LinkId;
+    Part.ExtraSupports = ExtraSupports;
     Part.Spec = Spec;
     Part.LocalCm = LocalCm;
     Part.Offset = Offset;
@@ -81,6 +82,7 @@ void AGHBuildingDebris::Prepare(const TArray<GH::Building::FPiece>& Parts, TCons
         Member.Level = Part.Level;
         Member.HostId = Part.HostId;
         Member.LinkId = Part.LinkId;
+        Member.ExtraSupports = Part.ExtraSupports;
         Member.Spec = Part.Spec;
         Member.LocalCm = Part.LocalCm;
         Member.Offset = Part.Offset;
@@ -128,7 +130,7 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
         if (!Part || Part->GroupId != GroupId || Part->bRemoved || Part->Body.IsValid() ||
             uint8(Part->Kind) != Member.Kind || Part->Slot != Member.Slot || Part->Level != Member.Level ||
             Part->Rotation != Member.Rotation || Part->HostId != Member.HostId || Part->Offset != Member.Offset ||
-            Part->LinkId != Member.LinkId || Part->Spec != Member.Spec || Part->LocalCm != Member.LocalCm ||
+            Part->LinkId != Member.LinkId || Part->ExtraSupports != Member.ExtraSupports || Part->Spec != Member.Spec || Part->LocalCm != Member.LocalCm ||
             Part->bLeftStairs != Member.bLeftStairs || Part->bStone != Member.bStone || Part->bDoorFrame != Member.bDoorFrame ||
             Part->Surface != Member.Surface || Part->WallDefinitionId != Member.WallDefinitionId ||
             Part->WallId != Member.WallId || (bActive && (Part->Cells != Member.Cells ||

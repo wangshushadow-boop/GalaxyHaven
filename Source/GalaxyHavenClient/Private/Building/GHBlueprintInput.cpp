@@ -46,10 +46,10 @@ namespace GH::Building
 
     FReply SBlueprintPanel::Adjust(int32 Step, bool bLift)
     {
-        if (bPressed || (Mode != EMode::Place && !bPreparing) || Site.IsValid() || Operation || !View->Walker.IsValid()) return FReply::Handled();
+        if (bPressed || RefitSerial || (Mode != EMode::Place && !bPreparing) || Site.IsValid() || Operation || !View->Walker.IsValid()) return FReply::Handled();
         if (bLift)
         {
-            if (!Candidate || !Candidate->TargetId)
+            if (!PlacementPorts && !bGroundDesign && (!Candidate || !Candidate->TargetId))
                 Lift = FMath::Clamp(Lift + Step, 0, Tuning(*View->Walker->GetWorld()).MaxLiftSteps);
         }
         else Turns = (Turns + (View->Preferences->On(GH::Options::EId::Reverse) ? -Step : Step) + 24) % 24;
@@ -94,6 +94,20 @@ namespace GH::Building
         return bLook ? FReply::Handled() : FReply::Handled().ReleaseMouseCapture();
     }
 
+    void SBlueprintPanel::TrackPorts(const FBlueprintDesign& Design)
+    {
+        // 单宿主模板允许省略端口表。只有独立地基可抬高，地面件和外接件都锁定接触面。
+        PlacementPorts = !Design.Parts.IsEmpty() && !Design.Parts[0].FloorId ? 1 : 0;
+        bGroundDesign = !Design.Parts.IsEmpty() && Design.Parts[0].GroundModule();
+        bBridgeSeat = false;
+        for (const auto& Socket : Design.Sockets)
+        {
+            PlacementPorts = FMath::Max(PlacementPorts,Socket.Port);
+            if (Socket.Port == 1 && Design.Parts.IsValidIndex(Socket.Member-1) &&
+                Design.Parts[Socket.Member-1].Kind == EPart::Deck) bBridgeSeat = true;
+        }
+    }
+
     FReply SBlueprintPanel::Place(FBlueprintEntry Entry)
     {
         auto* Component = Service();
@@ -110,6 +124,7 @@ namespace GH::Building
         }
         Deadline = FPlatformTime::Seconds() + Debug::Read(Component->GetWorld(), EGHParam::BuildReply);
         Site.Invalidate();
+        TrackPorts(Entry.Design);
         bRecording = bMirror = false;
         Turns = Lift = 0;
         Notice = TEXT("正在登记「") + Entry.Name + TEXT("」");
@@ -133,7 +148,7 @@ namespace GH::Building
     void SBlueprintPanel::FinishPlacement()
     {
         if (Operation && SubmittedBy == View->Walker) View->Placements.Finish(Operation);
-        Operation = 0;
+        Operation = Remaining = 0;
         SubmittedBy.Reset();
         Candidate.Reset();
     }
@@ -175,8 +190,13 @@ namespace GH::Building
                 else if (Bag && Scene && Scene->IsBuildingReady() && Scene->GetBuildRevision() >= Reply.Revision &&
                     Bag->GetSnapshot().Revision >= Reply.InventoryRevision)
                 {
-                    Notice = Reply.Action == EGHBuildAction::Rebuild ? TEXT("已补齐缺件，原有损伤保留") : TEXT("本次施工已完成");
-                    FinishPlacement();
+                    if (Remaining && Mode == EMode::Place && Component && Reply.SiteId.IsValid())
+                        AdvancePartition(Reply,*Scene);
+                    else
+                    {
+                        Notice = Reply.Action == EGHBuildAction::Rebuild ? TEXT("已补齐缺件，原有损伤保留") : TEXT("本次施工已完成");
+                        FinishPlacement();
+                    }
                 }
                 else Notice = TEXT("已收到回执，等待建筑和库存同步");
             }
@@ -189,6 +209,8 @@ namespace GH::Building
         if (FPlatformTime::Seconds() < Deadline) return;
         if (Registering)
         {
+            if (Component && Component->UploadActive(Registering)) return;
+            if (auto* Book = Service()) Book->CancelUpload(Registering);
             Registering = 0;
             Notice = bRecording ? TEXT("蓝图已保存，原址登记超时，请核对本局原址") :
                 TEXT("登记超时，请返回后重新选择蓝图");
@@ -278,6 +300,8 @@ namespace GH::Building
             Preview.Clear();
             return;
         }
+        if (Mode == EMode::Place && RefitSerial &&
+            (bRefitSent || Service()->Completed() != RefitSerial || Service()->Result() != EPlacement::Ready)) return;
         if (Mode == EMode::Place && (Registering || Operation || (bQuick &&
             (Service()->Completed() != QuickSerial || Service()->Result() != EPlacement::Ready)))) return;
         const FVector2D Point = bPressed ? View->LastPoint : View->AimPoint();
@@ -307,7 +331,7 @@ namespace GH::Building
             Shown.LiftSteps == Request.LiftSteps && Shown.TargetId == Request.TargetId &&
             Shown.ExpectedRotation == Request.ExpectedRotation && Shown.HostId == Request.HostId &&
             Shown.Slot == Request.Slot && Shown.Offset == Request.Offset && Shown.Level == Request.Level &&
-            Shown.LinkId == Request.LinkId && Shown.LocalCm == Request.LocalCm;
+            Shown.LinkId == Request.LinkId && Shown.SupportDigest == Request.SupportDigest && Shown.LocalCm == Request.LocalCm;
     }
 
     bool SBlueprintPanel::MatchesPreview(const FGHBuildRequest& Request) const
@@ -322,10 +346,10 @@ namespace GH::Building
     {
         FConstructionPlan Plan;
         FGHBuildRequest Request;
-        const bool bFree = !Site.IsValid() && !View->SnapHeld();
+        const bool bFree = !RefitSerial && !Site.IsValid() && !PlacementPorts && !bGroundDesign && !View->SnapHeld();
         const auto Settings = Tuning(*Scene.GetWorld());
         Lift = FMath::Min(Lift, Settings.MaxLiftSteps);
-        const bool bLocked = Locked && bPressed && !bPreparing && !Site.IsValid();
+        const bool bLocked = Locked && bPressed && !bPreparing && !Site.IsValid() && !RefitSerial;
         FVector EndAim = FVector::ZeroVector;
         if (bLocked)
         {
@@ -338,6 +362,9 @@ namespace GH::Building
         auto Check = Service()->Preview(Eye, Direction, Turns, bMirror, bFree, Lift, Site, Plan, Request, EndAim);
         if (Locked && Check == EPlacement::Ready && !SameAssemblyAnchor(*Locked, Request))
             Check = EPlacement::Stale;
+        if (RefitSerial && (SourceRevision != Scene.GetBuildRevision() ||
+            TerrainRevision != Scene.GetTerrainRevision() ||
+            (Check == EPlacement::Ready && Request.TargetId != Selected.Base))) Check = EPlacement::Stale;
         const auto* Bag = View->Player->FindComponentByClass<UGHInventoryComponent>();
         const bool bReady = Check == EPlacement::Ready;
         FString Problem;
@@ -347,17 +374,21 @@ namespace GH::Building
         bool bPriced = true;
         const auto* Record = Service()->Sites().FindByPredicate([this](const auto& Value){ return Value.Id == Site; });
         const auto& Parts = Record && Record->Built.Num() > Plan.Built.Num() ? Record->Built : Plan.Built;
+        TMap<int32,const FPiece*> Fixed;
+        if (Record || RefitSerial)
+            for (const auto& P : Scene.GetHomePieces())
+                if (P.Fixed()) Fixed.Add(P.Id,&P);
+        if (Plan.Deferred) Cost = {};
         for (int32 I = 0; I < Parts.Num(); ++I)
         {
             const auto& Part = Parts[I];
-            const FPiece* Kept = Record ? Scene.GetHomePieces().FindByPredicate([&](const auto& P)
-                { return P.Fixed() && P.Id == Part.Id; }) : nullptr;
+            const FPiece* Kept = Fixed.FindRef(Part.Id);
             const bool bInjured = Kept && (Kept->JointDamageA || Kept->JointDamageB || !Kept->BrokenSupports.IsEmpty() ||
                 (Kept->Kind == EPart::Foundation && Kept->Contacts != FPiece{}.Contacts));
             if (!Kept)
             {
                 ++Missing;
-                if (!Plan.Deferred && !Plan.Cost.HasCharge())
+                if (!RefitSerial && (Plan.Deferred || !Plan.Cost.HasCharge()))
                 {
                     if (Part.bStone && !Cost.AddWall(Scene.GetWallCatalog(), Part)) bPriced = false;
                     if (Part.Kind == EPart::Module && !Cost.AddModule(Part.Spec)) bPriced = false;
@@ -370,11 +401,25 @@ namespace GH::Building
             const bool bLater = Plan.Deferred > 0 && Part.Id < 0;
             const FLinearColor Tint = bLater ? FLinearColor(.12f,.55f,1.f) : bBlocked ? FLinearColor::Red : bInjured ? FLinearColor(FColor(255,140,24)) :
                 Kept ? FLinearColor(.5f,.5f,.5f) : FLinearColor::Green;
-            Preview.Add(Part, Tint);
+            // 首区以外只显示近处的预告，避免为整幅大型蓝图逐帧建立渲染实例。
+            if (!Plan.Deferred || (!Kept && (!bLater || I < 2*Construction::MaxPieces)))
+                Preview.Add(Part, Tint);
         }
-        if (!Parts.IsEmpty()) Preview.MarkOrigin(Parts[0].Floor);
+        if (RefitSerial)
+        {
+            for (int32 Index : Plan.Retired)
+                if (Scene.GetHomePieces().IsValidIndex(Index))
+                    Preview.Add(Scene.GetHomePieces()[Index],FLinearColor::Red);
+        }
+        else if (!Parts.IsEmpty()) Preview.MarkOrigin(Parts[0].Floor);
         Preview.Show(*View->Camera.Get());
-        if (Record)
+        if (RefitSerial)
+        {
+            Hint = BuildText::English() ?
+                FString::Printf(TEXT("On site   ·   Remove %d (red)   ·   Add %d (green)"),Plan.Retired.Num(),Plan.Added.Num()) :
+                FString::Printf(TEXT("原位改造   ·   红色拆除 %d 件   ·   绿色新增 %d 件"),Plan.Retired.Num(),Plan.Added.Num());
+        }
+        else if (Record)
         {
             const double Range = FVector::Distance(View->Walker->GetActorLocation(), Request.ExpectedFloor);
             Hint = FString::Printf(TEXT("原址锁定  %.1f m   ·   绿 缺 %d   灰 留 %d   橙 伤 %d   红 冲突"),
@@ -382,9 +427,21 @@ namespace GH::Building
         }
         else
         {
-            Hint = Request.TargetId ? FString::Printf(TEXT("吸附 %d°"), (Turns%4)*90) :
-                FString::Printf(TEXT("独立 %d°   ·   抬高 %d cm"), Turns*15, Lift*Settings.LiftStepCm);
-            Hint += FString::Printf(TEXT("   ·   %s   ·   滚轮旋转"), *BuildText::Snap(*View->Preferences).ToString());
+            if (bGroundDesign)
+                Hint = BuildText::Label(TEXT("贴地"),TEXT("Ground")).ToString() + FString::Printf(TEXT(" %d°"),Turns*15);
+            else if (PlacementPorts || Request.TargetId)
+                Hint = BuildText::Label(TEXT("吸附"),TEXT("Attached")).ToString() + FString::Printf(TEXT(" %d°"),(Turns%4)*90);
+            else
+                Hint = FString::Printf(TEXT("独立 %d°   ·   抬高 %d cm"), Turns*15, Lift*Settings.LiftStepCm);
+            if (!bGroundDesign && !PlacementPorts) Hint += TEXT("   ·   ") + BuildText::Snap(*View->Preferences).ToString();
+            Hint += BuildText::Label(TEXT("   ·   滚轮旋转"),TEXT("   ·   Wheel to rotate")).ToString();
+            if (PlacementPorts > 1)
+            {
+                Hint += bBridgeSeat ? BuildText::Label(TEXT("   ·   瞄准近端边柱，远端柱需对齐"),
+                    TEXT("   ·   Aim at the near post and align the far post")).ToString() :
+                    BuildText::Label(TEXT("   ·   瞄准主支座，所有外接点都要对齐"),
+                    TEXT("   ·   Aim at the primary support and match all attachments")).ToString();
+            }
             if (!EndAim.IsZero() && Check == EPlacement::Ready)
             {
                 const int32 Width = FMath::Abs(Request.EndOffset.X)+1, Depth = FMath::Abs(Request.EndOffset.Y)+1;
@@ -392,11 +449,11 @@ namespace GH::Building
             }
         }
         if (Plan.Deferred)
-            Hint += FString::Printf(TEXT("   ·   绿色本次 %d 件，蓝色剩余 %d 件。确认后从原址继续"),
+            Hint += FString::Printf(TEXT("   ·   首批 %d 件，余 %d 件自动续建，右键暂停。下方为剩余总用料"),
                 Plan.Added.Num(), Plan.Deferred);
-        const FString Price = !bPriced || Parts.IsEmpty() ? TEXT("暂无材料报价") :
-            CostText(Cost, Bag ? &Bag->GetSnapshot() : nullptr);
-        const FString Action = bReady ? TEXT("松开确认本次施工") :
+        const FString Price = !bPriced || Parts.IsEmpty() ? BuildText::Label(
+            TEXT("暂无材料报价"),TEXT("No material estimate")).ToString() : CostText(Cost, Bag ? &Bag->GetSnapshot() : nullptr);
+        const FString Action = bReady ? BuildText::Label(TEXT("松开确认本次施工"),TEXT("Release to confirm")).ToString() :
             !EndAim.IsZero() && Check == EPlacement::Invalid ?
                 TEXT("只有不含地基、全由拼装零件组成的组合可以拖动重复，请单击放置一组") :
                 BuildText::Reason(Check).ToString();
@@ -414,6 +471,8 @@ namespace GH::Building
         Operation = View->SubmitPlacement(*Candidate);
         if (Operation)
         {
+            Remaining = Plan.Deferred;
+            if (RefitSerial) bRefitSent = true;
             Submitted = *Candidate;
             SubmittedBy = View->Walker;
             bRetried = false;

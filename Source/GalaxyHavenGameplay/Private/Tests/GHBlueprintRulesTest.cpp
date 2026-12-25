@@ -2,6 +2,7 @@
 #include "Building/GHBuildValidation.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Building/GHBlueprintTransfer.h"
 #include "Building/GHWallCatalog.h"
 #include "Components/BoxComponent.h"
 #include "Engine/World.h"
@@ -104,10 +105,12 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
         WithoutRecipe.Parts[5].WallDefinitionId = 0;
         TestFalse(TEXT("缺少配方不能按外观猜价"), EncodeBlueprint(WithoutRecipe, Encoded));
         TestTrue(TEXT("缺少配方不变更报价"), !Bill.AddWall(Walls, WithoutRecipe.Parts[5]) && Bill.Changes == Before);
-        for (uint8 Version : {1, 2, 3, 4, 6})
+        for (int32 Version = 0; Version <= Blueprint::Format + 1; ++Version)
         {
+            if (Version == Blueprint::Format) continue;
             auto Unsupported = Bytes;
-            Unsupported[0] = Version;
+            Unsupported[0] = uint8(Version);
+            Unsupported[1] = uint8(Version >> 8);
             TestFalse(TEXT("拒绝不同网格或未知版本"), DecodeBlueprint(Unsupported, Loaded));
         }
         auto Repriced = Walls;

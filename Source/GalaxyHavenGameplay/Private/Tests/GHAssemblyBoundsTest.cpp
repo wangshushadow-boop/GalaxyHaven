@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHAssemblyRepeat.h"
+#include "Building/GHAssemblyGroups.h"
 #include "Building/GHBlueprintInternal.h"
 #include "Building/GHBlueprintTransfer.h"
 #include "Building/GHWallCatalog.h"
@@ -19,7 +20,9 @@ bool FGHAssemblyBoundsTest::RunTest(const FString&)
     using namespace GH::Building::Blueprint;
     FBlueprintDesign Design, ReadBack;
     TArray<uint8> Data;
-    for (int32 N : {191,255,256,512})
+    constexpr int32 Members = 1024;
+    constexpr int32 Steps = Members / Construction::MaxPieces;
+    for (int32 N : {191,255,256,512,513,Members})
     {
         for (int32 I = Design.Parts.Num(); I < N; ++I)
         {
@@ -37,10 +40,37 @@ bool FGHAssemblyBoundsTest::RunTest(const FString&)
             ReadBack.Parts.Last().HostId == N-1 && ReadBack.Parts.Last().Spec == Design.Parts.Last().Spec &&
             ReadBack.Parts.Last().LocalCm == FIntVector((N-1)*100,0,10))) return false;
     }
-    const auto Saved = Data;
-    Design.Parts.AddDefaulted();
-    TestTrue(TEXT("第 513 件拒绝且保留旧设计"), !EncodeBlueprint(Design,Data) && Data == Saved);
-    Design.Parts.Pop();
+    // 单个成员走过超过 16 位的父链。输入小、嵌套很深，读取时不能递归或给每组复制完整路径。
+    {
+        FBlueprintDesign Deep;
+        Deep.Parts.Add(Design.Parts[0]);
+        for (int32 I = 0; I <= MAX_uint16; ++I) Deep.Groups.Add(FAssemblyGroup{I,{}});
+        Deep.Groups.Last().Members.Add(1);
+        TArray<uint8> Bytes;
+        FBlueprintDesign Restored;
+        if (!TestTrue(TEXT("深层组合突破原容量和组号范围"),
+            EncodeBlueprint(Deep,Bytes) && Bytes.Num() > 128*1024 && DecodeBlueprint(Bytes,Restored) &&
+            Restored.Groups == Deep.Groups)) return false;
+        FBuildSite DeepSite;
+        DeepSite.Id = FGuid::NewGuid();
+        DeepSite.Built = Restored.Parts;
+        DeepSite.Built[0].FloorId = DeepSite.Built[0].Id;
+        AssignGroups(Restored,1,DeepSite.Built);
+        TArray<uint8> LargeSite;
+        if (!TestTrue(TEXT("超过旧站点字节和路径长度时仍能完整回读"),
+            PrepareSite(DeepSite,LargeSite) && LargeSite.Num() > 192*1024 &&
+            DeepSite.Built[0].AssemblyPath.Num() == Deep.Groups.Num()+1 &&
+            DeepSite.Built[0].AssemblyPath.Last() == Deep.Groups.Num())) return false;
+        const auto Saved = Bytes;
+        Deep.Groups.Last().Parent = Deep.Groups.Num();
+        TestTrue(TEXT("深层自引用拒绝，已保存字节不变"),!EncodeBlueprint(Deep,Bytes) && Bytes == Saved);
+    }
+    for (int32 I = 0; I < 320; ++I) Design.Groups.Add(FAssemblyGroup{I,{}});
+    Design.Groups.Last().Members.Add(Members);
+    if (!TestTrue(TEXT("动态层级与长链成员共同往返"),
+        EncodeBlueprint(Design,Data) && DecodeBlueprint(Data,ReadBack) && ReadBack.Groups == Design.Groups))
+        return false;
+    const int32 DesignSize = Data.Num();
     Design.Parts[1].HostId = 2;
     TestFalse(TEXT("自依附拒绝"),EncodeBlueprint(Design,Data));
     Design.Parts[1].HostId = 3;
@@ -50,15 +80,28 @@ bool FGHAssemblyBoundsTest::RunTest(const FString&)
     Corrupt[2] ^= 1;
     TestFalse(TEXT("目录不匹配拒绝"), DecodeBlueprint(Corrupt,ReadBack));
     Corrupt = Data;
+    Corrupt[0] = 6;
+    TestFalse(TEXT("拒绝旧 V6 设计"),DecodeBlueprint(Corrupt,ReadBack));
+    Corrupt = Data;
+    // V7 头部是两个 uint16 和一个 int32。分配成员前必须核对剩余字节。
+    Corrupt.SetNum(8);
+    TestFalse(TEXT("内容不足不能按头部分配"),DecodeBlueprint(Corrupt,ReadBack));
+    Corrupt = Data;
+    FMemory::Memset(Corrupt.GetData()+4,0x7f,sizeof(int32));
+    TestFalse(TEXT("伪造超大件数拒绝"),DecodeBlueprint(Corrupt,ReadBack));
+    Corrupt = Data;
+    FMemory::Memset(Corrupt.GetData()+8+51,0xff,sizeof(int32));
+    TestFalse(TEXT("伪造负额外连接数拒绝"),DecodeBlueprint(Corrupt,ReadBack));
+    Corrupt = Data;
     Corrupt.Pop();
-    TestTrue(TEXT("末件截断保留原输出"),!DecodeBlueprint(Corrupt,ReadBack) && ReadBack.Parts.Num() == 512);
+    TestTrue(TEXT("末件截断保留原输出"),!DecodeBlueprint(Corrupt,ReadBack) && ReadBack.Parts.Num() == Members);
 
     FPiece Root;
     Root.Id = Root.FloorId = 72;
     FConstructionPlan Plan;
     TArray<FPiece> World{Root};
     if (!TestTrue(TEXT("无根件挂入已有地基"), Expand(World,Design,Root,0,false,nullptr,Plan) == EPlacement::Ready &&
-        Plan.Added.Num() == 512 && Plan.Added[0].HostId == 72)) return false;
+        Plan.Added.Num() == Members && Plan.Added[0].HostId == 72)) return false;
     // 单独测量展开与首区挑选，排除射线、承重求解、网络与渲染。
     {
         TArray<double> Samples;
@@ -77,7 +120,7 @@ bool FGHAssemblyBoundsTest::RunTest(const FString&)
             if (I >= 0) Samples.Add(Us);
         }
         Samples.Sort();
-        UE_LOG(LogTemp,Display,TEXT("AssemblyPartition members=512 selected=128 warmup=32 samples=501 p50_us=%.3f p95_us=%.3f"),
+        UE_LOG(LogTemp,Display,TEXT("AssemblyPartition members=1024 selected=128 warmup=32 samples=501 p50_us=%.3f p95_us=%.3f"),
             Samples[250],Samples[475]);
     }
     auto Blocked = Plan;
@@ -86,22 +129,24 @@ bool FGHAssemblyBoundsTest::RunTest(const FString&)
         Blocked.Added.IsEmpty());
     FBuildSite Site;
     Site.Id = FGuid::NewGuid();
-    for (int32 Step = 0; Step < 4; ++Step)
+    for (int32 Step = 0; Step < Steps; ++Step)
     {
-        if (!TestTrue(TEXT("每次独立确认 128 件，不生成下一笔请求"),
+        if (!TestTrue(TEXT("分区只取本次预算内的新增件"),
             SelectPartition(Plan,128,64,[](const FPiece&){ return true; }) == EPlacement::Ready &&
-            Plan.Added.Num() == 128 && Plan.Deferred == 384 - Step*128 &&
+            Plan.Added.Num() == 128 && Plan.Deferred == Members-(Step+1)*128 &&
             Plan.Added[0].Id == 73 + Step*128 && Plan.Added[0].HostId == 72 + Step*128)) return false;
+        ApplyGroups(Design,Step ? &Site : nullptr,Plan);
         Site.Built = Plan.Built;
         Site.Revision = Step+1;
         if (!TestTrue(TEXT("待建编号存入私人原址，完整回读后才可发布"),
             PrepareSite(Site,Data) && Data.Num() > 32768 && Data.Num() <= MaxSiteBytes &&
-            Site.Built.Last().Id == (Step == 3 ? 584 : -512))) return false;
+            Site.Built.Last().Id == (Step == Steps-1 ? 72+Members : -Members) &&
+            Site.Built.Last().AssemblyPath.Num() == 321 && Site.Built.Last().AssemblyPath.Last() == 320)) return false;
 
         World.Append(Plan.Added);
         const auto Next = Expand(World,{},Root,0,false,&Site,Plan);
-        if (!TestTrue(TEXT("继续原址时已确认成员不重复收费"), Next == (Step == 3 ? EPlacement::NoChange : EPlacement::Ready)
-            && Plan.Added.Num() == 384-Step*128)) return false;
+        if (!TestTrue(TEXT("继续原址时已确认成员不重复收费"), Next == (Step == Steps-1 ? EPlacement::NoChange : EPlacement::Ready)
+            && Plan.Added.Num() == Members-(Step+1)*128)) return false;
     }
     TArray<uint8> Buffer;
     const uint32 Digest = FCrc::MemCrc32(Data.GetData(),Data.Num());
@@ -153,6 +198,22 @@ bool FGHAssemblyBoundsTest::RunTest(const FString&)
         Updates.Num() == 1 && Updates[0].Site.Built[0].Kind == EPart::StairDeck &&
         Updates[0].Site.Built[0].Id == 4 && Updates[0].Site.Built[1].HostId == 4 &&
         Updates[0].Site.Built[1].Id == 5 && Station.Built[0].Id == 2 && Station.Revision == 1);
+    FBuildSite Attached;
+    Attached.Id = FGuid::NewGuid();
+    auto Span = Design.Parts[0];
+    Span.Id = 11;
+    Span.FloorId = 1;
+    Span.HostId = 2;
+    Span.LinkId = 8;
+    Span.ExtraSupports = {3,9};
+    Attached.Built = {Span};
+    TestTrue(TEXT("重挂时额外接点与主端一起更新，不改原址草稿"),
+        PrepareUpdates({Attached},{Plate,Post},Replacement,Updates) == EPlacement::Ready &&
+        Updates.Num() == 1 && Updates[0].Site.Built[0].HostId == 4 &&
+        Updates[0].Site.Built[0].ExtraSupports == TArray<int32>{5,9} &&
+        Attached.Built[0].ExtraSupports == TArray<int32>{3,9});
+    Attached.Built[0].ExtraSupports = {8,9};
+    TestFalse(TEXT("原址重复连接同一件拒绝"), PrepareSite(Attached,Buffer));
     Station.Revision = MAX_int32;
     TestTrue(TEXT("原址修订耗尽时拒绝施工，已预备映射不变"),
         PrepareUpdates({Station},{Plate,Post},Replacement,Updates) == EPlacement::Limit &&
@@ -271,14 +332,15 @@ bool FGHAssemblyBoundsTest::RunTest(const FString&)
         Tile.Id = 17;
         Tile.LocalCm.Y += 100;
         Strip.Parts.Add(Tile);
-        TestTrue(TEXT("八份共 136 件超单笔上限"),Repeat(Strip,700,0) == EPlacement::Limit);
+        TestTrue(TEXT("八份 136 件只生成设计，后续分区施工"),Repeat(Strip,700,0) == EPlacement::Ready &&
+            End == FIntPoint(7,0) && Line.Parts.Num() == 136);
         Strip.Parts.SetNum(1);
         Strip.Parts[0].LocalCm.X = MAX_int32-1024;
         TestTrue(TEXT("坐标越界拒绝且保留上次成功的结果"),
-            Repeat(Strip,100,0) == EPlacement::Limit && End == FIntPoint(7,0) && Line.Parts.Num() == 128);
+            Repeat(Strip,100,0) == EPlacement::Limit && End == FIntPoint(7,0) && Line.Parts.Num() == 136);
     }
-    UE_LOG(LogTemp,Display,TEXT("AssemblyBounds members=512 bytes=%d siteBytes=%d pages=%d"),
-        Saved.Num(),Data.Num(),FMath::DivideAndRoundUp(Data.Num(),PageBytes));
+    UE_LOG(LogTemp,Display,TEXT("AssemblyBounds members=1024 bytes=%d siteBytes=%d pages=%d"),
+        DesignSize,Data.Num(),FMath::DivideAndRoundUp(Data.Num(),PageBytes));
     return true;
 }
 #endif

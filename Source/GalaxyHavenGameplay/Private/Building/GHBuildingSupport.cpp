@@ -1,7 +1,10 @@
 #include "Building/GHBuildingLoad.h"
+#include "Building/GHSupportIndex.h"
+#include "Building/GHBuildValidation.h"
 #include "Building/GHHomeBuilding.h"
 #include "Building/GHBuildGeometry.h"
 #include "Building/GHPartShape.h"
+#include "Building/GHModuleGround.h"
 #include "Building/GHBuildSockets.h"
 #include "Building/GHBlockMaterial.h"
 #include "Building/GHBlockGeometry.h"
@@ -11,48 +14,61 @@
 
 namespace GH::Building
 {
-    // 先按稳定编号收集引用端，再以无向邻接求影响域。真正的传力方向、接触与损伤稍后逐边复核。
-    // 将已断的端点也纳入影响域，拆除或切断时才不会漏掉另一侧。
-    void Load::ExpandFloors(TSet<int32>& Roots, TConstArrayView<FPiece> Pieces, TConstArrayView<FPiece> Added)
+    // 一次建图可复用到多个独立承重域。已经断开的接头也计入影响范围，
+    // 以便拆除或战损同时复核两侧，实际传力另行检查接触和损伤。
+    class FFloorConnections
     {
-        TMultiMap<int32, int32> Endpoints;
-        const auto Collect = [&](TConstArrayView<FPiece> Parts)
+    public:
+        FFloorConnections(TConstArrayView<FPiece> Pieces, TConstArrayView<FPiece> Added = {})
         {
-            for (const auto& P : Parts)
+            TMap<int32,int32> Owners;
+            for (const auto& P : Pieces) Owners.Add(P.Id,P.FloorId);
+            for (const auto& P : Added) Owners.Add(P.Id,P.FloorId);
+            const auto Collect = [&](TConstArrayView<FPiece> Parts)
             {
-                if (!P.Fixed()) continue;
-                if (P.LinkId > 0) Endpoints.Add(P.LinkId, P.FloorId);
-                if (P.Kind == EPart::Module && P.HostId > 0) Endpoints.Add(P.HostId, P.FloorId);
-            }
-        };
-        Collect(Pieces);
-        Collect(Added);
-        if (Endpoints.IsEmpty()) return;
+                for (const auto& P : Parts)
+                {
+                    if (!P.Fixed()) continue;
+                    const auto Link = [&](int32 Id)
+                    {
+                        const auto* Root = Owners.Find(Id);
+                        if (!Root || *Root == P.FloorId) return;
+                        Edges.Add(P.FloorId,*Root);
+                        Edges.Add(*Root,P.FloorId);
+                    };
+                    if (P.LinkId > 0) Link(P.LinkId);
+                    if (P.Kind != EPart::Module) continue;
+                    if (P.HostId > 0) Link(P.HostId);
+                    for (int32 Id : P.ExtraSupports) Link(Id);
+                }
+            };
+            Collect(Pieces);
+            Collect(Added);
+        }
 
-        TMultiMap<int32, int32> Edges;
-        const auto Resolve = [&](TConstArrayView<FPiece> Parts)
+        void Expand(TSet<int32>& Roots) const
         {
-            for (const auto& P : Parts)
-            for (auto It = Endpoints.CreateConstKeyIterator(P.Id); It; ++It)
+            if (Edges.IsEmpty()) return;
+            auto Queue = Roots.Array();
+            for (int32 I = 0; I < Queue.Num(); ++I)
             {
-                if (P.FloorId == It.Value()) continue;
-                Edges.Add(It.Value(), P.FloorId);
-                Edges.Add(P.FloorId, It.Value());
-            }
-        };
-        Resolve(Pieces);
-        Resolve(Added);
-        auto Queue = Roots.Array();
-        for (int32 I = 0; I < Queue.Num(); ++I)
-        {
-            const int32 Floor = Queue[I];
-            for (auto It = Edges.CreateConstKeyIterator(Floor); It; ++It)
-            {
-                bool bSeen;
-                Roots.Add(It.Value(), &bSeen);
-                if (!bSeen) Queue.Add(It.Value());
+                const int32 Floor = Queue[I];
+                for (auto It = Edges.CreateConstKeyIterator(Floor); It; ++It)
+                {
+                    bool bSeen;
+                    Roots.Add(It.Value(), &bSeen);
+                    if (!bSeen) Queue.Add(It.Value());
+                }
             }
         }
+
+    private:
+        TMultiMap<int32,int32> Edges;
+    };
+
+    void Load::ExpandFloors(TSet<int32>& Roots, TConstArrayView<FPiece> Pieces, TConstArrayView<FPiece> Added)
+    {
+        FFloorConnections(Pieces,Added).Expand(Roots);
     }
 
     double FPiece::MassKg() const
@@ -158,22 +174,30 @@ namespace GH::Building
             bool bFailed = false;
             double Capacity = 0;
             int32 Above = 0;
-            TArray<int32,TInlineAllocator<4>> Supports{};
+            FSupportIndex::FIndices Supports{};
         };
 
         // 整墙按原有 14 件预留，切出多个独立片段时允许扩容。
         using FNodes = TArray<FNode, TInlineAllocator<14>>;
-        using FCuts = TArray<uint64, TInlineAllocator<28>>;
+        using FCuts = TSet<uint64>;
 
         bool Intact(const FPiece& Post, const FPiece& Base, uint8 Index, const FCuts& Cuts)
         {
             return Geometry::FootIntact(Post,Base,Index) && !Cuts.Contains(PostJointId(Post, Base, Index));
         }
 
-        // 静载仍按支点而非端点数量分力。旧的整对断边优先于两个柱脚的局部耐久。
+        // 静载重分配只改变断边和失稳标志，候选和实际接面在整次求解内共享。
+        FSupportIndex IndexSupports(FNodes& Nodes)
+        {
+            FSupportIndex Index;
+            for (int32 I = 0; I < Nodes.Num(); ++I) Index.Add(*Nodes[I].Part,I);
+            for (auto& Node : Nodes) Node.Supports = Index.Gather(*Node.Part);
+            return Index;
+        }
+
         bool Connected(const FNode& Upper, const FNode& Lower, const FCuts& Cuts)
         {
-            if (!Lower.Part->Supports(*Upper.Part) || Cuts.Contains(JointId(*Upper.Part, *Lower.Part))) return false;
+            if (Cuts.Contains(JointId(*Upper.Part, *Lower.Part))) return false;
             return Upper.Part->Kind != EPart::Post || Intact(*Upper.Part, *Lower.Part, 0, Cuts) ||
                 Intact(*Upper.Part, *Lower.Part, 1, Cuts);
         }
@@ -240,7 +264,6 @@ namespace GH::Building
             for (auto& Node : Nodes)
             {
                 Node.Above = 0;
-                Node.Supports.Reset();
                 Node.Weight = Node.Part->MassKg() * Load::WeightKN;
                 const FVector Local = Frame.InverseTransformPosition(Node.Part->Pose().GetLocation());
                 Node.Center = FVector2D(Local.X, Local.Y);
@@ -261,7 +284,14 @@ namespace GH::Building
                     }
                     continue;
                 }
-                if (Node.Part->Drill.Edited())
+                // 地面件的自重由实际底面承担。斜撑、坡板不能以空悬处的包围盒中心为支点。
+                if (Node.Part->GroundModule() && !Node.Part->Drill.Edited())
+                {
+                    const auto LocalBase = Frame.InverseTransformPosition(
+                        Node.Part->Floor.TransformPosition(Module::BearingCenter(*Node.Part)));
+                    Center = FVector2D(LocalBase.X,LocalBase.Y);
+                }
+                else if (Node.Part->Drill.Edited())
                 {
                     FVector Moment = FVector::ZeroVector;
                     double Volume = 0.;
@@ -290,13 +320,8 @@ namespace GH::Building
             for (auto& Upper : Nodes)
             {
                 if (Upper.bFailed) continue;
-                for (int32 I = 0; I < Nodes.Num(); ++I)
-                {
-                    auto& Lower = Nodes[I];
-                    if (Lower.bFailed || !Connected(Upper, Lower, Cuts)) continue;
-                    Upper.Supports.Add(I);
-                    ++Lower.Above;
-                }
+                for (int32 I : Upper.Supports)
+                    if (!Nodes[I].bFailed && Connected(Upper,Nodes[I],Cuts)) ++Nodes[I].Above;
             }
             TArray<int32,TInlineAllocator<16>> Order;
             for (int32 I = 0; I < Nodes.Num(); ++I)
@@ -309,11 +334,13 @@ namespace GH::Building
                 TArray<FNode*,TInlineAllocator<8>> Below;
                 for (int32 I : Node.Supports)
                 {
+                    if (Nodes[I].bFailed || !Connected(Node,Nodes[I],Cuts)) continue;
                     Below.Add(&Nodes[I]);
                     if (!--Nodes[I].Above) Order.Add(I);
                 }
 
-                bool bStable = IsRoot(Kind) ? BearsLoad(Node, Scale, Frame) : !Below.IsEmpty();
+                const bool bBase = IsRoot(Kind) || Node.Part->GroundModule();
+                bool bStable = bBase ? BearsLoad(Node, Scale, Frame) : !Below.IsEmpty();
                 const bool bExplain = Report && !Report->PartId;
                 double Torque = 0.;
                 if (IsDeck(Kind))
@@ -340,7 +367,9 @@ namespace GH::Building
                 }
                 if (Kind == EPart::Module)
                 {
-                    Node.Capacity = Module::CapacityKN(*Node.Part);
+                    // 贴地自重直接传给岩土，额外叠放的构件仍需满足材料承载及剩余接地面积。
+                    const double Capacity = Module::CapacityKN(*Node.Part);
+                    Node.Capacity = bBase ? FMath::Min(Node.Capacity,Capacity + Node.Part->MassKg()*Load::WeightKN) : Capacity;
                     if (Node.Capacity > 0.) bStable &= Node.Weight <= Node.Capacity * Scale;
                 }
                 if (Kind == EPart::Post) Node.Capacity = Load::PostKN * Node.Part->Drill.Remaining;
@@ -363,14 +392,14 @@ namespace GH::Building
                         Report->Level = Node.Part->Level;
                         const auto Message = [&]() -> FString
                         {
-                            if (!IsRoot(Kind) && Below.IsEmpty()) return TEXT("没有完好的支撑接头");
+                            if (!bBase && Below.IsEmpty()) return TEXT("没有完好的支撑接头");
                             if (IsDeck(Kind) && Below.Num() < 2) return TEXT("楼板需要至少两个不同支点");
                             if (IsDeck(Kind))
                                 return FString::Printf(TEXT("楼板偏载 %.2f cm，允许 %.2f cm，支点 %d 个"),
                                     OffsetCm(Node.FirstMoment / Node.Weight, Below),Rules.DeckMarginCm,Below.Num());
                             if (Torque > Load::MomentKNm * Scale)
                                 return FString::Printf(TEXT("悬挑弯矩 %.2f / %.2f kN·m"), Torque,Load::MomentKNm * Scale);
-                            if (IsRoot(Kind) && Node.Weight <= Limit) return TEXT("地基支点不足或重心越界，请回填地面");
+                            if (bBase && Node.Weight <= Limit) return TEXT("地基支点不足或重心越界，请回填地面");
                             const TCHAR* Name = IsRoot(Kind) ? TEXT("地基") : Kind == EPart::Post ? TEXT("立柱") :
                                 Kind == EPart::Beam ? TEXT("横梁") : Kind == EPart::Wall ? TEXT("墙体") :
                                 Kind == EPart::Module ? TEXT("拼装件") : TEXT("积木");
@@ -390,7 +419,7 @@ namespace GH::Building
                 const double Share = Node.Weight / Below.Num();
                 FVector2D Moment = Node.FirstMoment / Below.Num();
                 // 跨根分力作用在各自的接点，偏载余矩均摊，保证总力和总力矩都不变。
-                const bool bLinked = Node.Part->LinkId > 0;
+                const bool bLinked = Node.Part->LinkId > 0 || !Node.Part->ExtraSupports.IsEmpty();
                 if (bLinked)
                 {
                     FVector2D Mean = FVector2D::ZeroVector;
@@ -436,6 +465,7 @@ namespace GH::Building
         if (Candidate) Nodes.Add(FNode{Candidate, Pieces.Num(), FVector2D::ZeroVector});
         Nodes.Sort([](const FNode& A, const FNode& B) { return A.Part->Id < B.Part->Id; });
 
+        IndexSupports(Nodes);
         FCuts Cuts;
         TArray<int32> Failed;
         while (ApplyLoads(Nodes, Cuts, Rules, &Failed, Report)) {}
@@ -471,6 +501,7 @@ namespace GH::Building
         namespace D = gametools::destruction;
         FCuts Cuts;
         for (uint64 Id : Broken) Cuts.Add(Id);
+        const auto Index = IndexSupports(Nodes);
         std::vector<D::NodeId> Ids, Anchors;
         std::vector<D::Connection> Links;
         for (const FNode& Node : Nodes) Ids.push_back(Node.Part->Id);
@@ -481,17 +512,18 @@ namespace GH::Building
             for (const FNode& Upper : Nodes)
             {
                 const auto& Part = *Upper.Part;
-                if (!Upper.bFailed && IsRoot(Part.Kind) && Part.Contacts)
+                if (!Upper.bFailed && (IsRoot(Part.Kind) || Part.GroundModule()) && Part.Contacts)
                     Anchors.push_back(Part.Id);
                 // 失稳构件不能通过上层反向悬挂。两端都脱落时，仍保留未断裂的内部接头。
-                for (const FNode& Lower : Nodes)
+                for (int32 I : Upper.Supports)
                 {
+                    const FNode& Lower = Nodes[I];
                     if (Upper.bFailed != Lower.bFailed || !Connected(Upper, Lower, Cuts)) continue;
                     const auto Add = [&](uint64 Id) { Links.push_back({Id, uint64(Part.Id), uint64(Lower.Part->Id)}); };
                     if (bDirected && Part.Kind == EPart::Post)
                     {
-                        for (uint8 I = 0; I < 2; ++I)
-                            if (Intact(Part, *Lower.Part, I, Cuts)) Add(PostJointId(Part, *Lower.Part, I));
+                        for (uint8 Foot = 0; Foot < 2; ++Foot)
+                            if (Intact(Part, *Lower.Part, Foot, Cuts)) Add(PostJointId(Part, *Lower.Part, Foot));
                     }
                     else Add(JointId(Part, *Lower.Part));
                 }
@@ -506,9 +538,9 @@ namespace GH::Building
             for (const auto& Group : Graph.detached_groups)
             for (auto Id : Group)
             {
-                auto* Node = Nodes.FindByPredicate([Id](const FNode& N) { return uint64(N.Part->Id) == Id; });
-                bChanged |= !Node->bFailed;
-                Node->bFailed = true;
+                auto& Node = Nodes[Index.Find(int32(Id))];
+                bChanged |= !Node.bFailed;
+                Node.bFailed = true;
             }
             // 先排除失去锚点的构件，再对仍连通部分传力。每次重算至少多一个失效构件。
             if (ApplyLoads(Nodes, Cuts, Rules) || bChanged) continue;
@@ -551,6 +583,41 @@ namespace GH::Building
         }
 #endif
         return SolveGroups(Nodes, Broken, true, Rules, Invalid);
+    }
+
+    int32 Validation::FirstUnstable(TConstArrayView<FPiece> Parts, FLoadRules Rules)
+    {
+        // 每个独立域均使用自己的坐标系。单个落地件直接查承载，避免为每块独立铺地构造一张图。
+        const FFloorConnections Connections(Parts);
+        TMultiMap<int32,int32> ByRoot;
+        for (int32 I = 0; I < Parts.Num(); ++I)
+            if (Parts[I].Fixed()) ByRoot.Add(Parts[I].FloorId,I);
+        TSet<int32> Checked;
+        FNodes Nodes;
+        for (const auto& P : Parts)
+        {
+            if (!P.Fixed() || Checked.Contains(P.FloorId)) continue;
+            TSet<int32> Roots{P.FloorId};
+            Connections.Expand(Roots);
+            Nodes.Reset();
+            for (int32 Root : Roots)
+            {
+                Checked.Add(Root);
+                for (auto It = ByRoot.CreateConstKeyIterator(Root); It; ++It)
+                    AddNode(Nodes,Parts[It.Value()]);
+            }
+            if (Nodes.Num() == 1 && (IsRoot(P.Kind) || P.GroundModule()))
+            {
+                FCuts Cuts;
+                if (ApplyLoads(Nodes,Cuts,Rules)) return P.Id;
+                continue;
+            }
+            bool bInvalid = false;
+            const auto Detached = EvaluateGroups(Nodes,{},Rules,&bInvalid);
+            if (bInvalid) return P.Id;
+            if (!Detached.IsEmpty()) return Detached[0][0];
+        }
+        return 0;
     }
 
     TArray<TArray<int32>> DetachedGroups(const TArray<FPiece>& Pieces, int32 FloorId, TConstArrayView<uint64> Broken,
@@ -598,12 +665,13 @@ FString AGHGalaxyGameState::CheckBuildRules(TOptional<GH::Building::FLoadRules> 
         }
     }
     if (Unmatched) return TEXT("受损记录与静态积木不一致，无法调整耐久");
+    const FFloorConnections Connections(HomePieces);
     TSet<int32> Visited;
     for (auto& Floor : Floors)
     {
         if (Visited.Contains(Floor.Key)) continue;
         TSet<int32> Roots{Floor.Key};
-        Load::ExpandFloors(Roots, HomePieces);
+        Connections.Expand(Roots);
         for (const auto Root : Roots)
         {
             Visited.Add(Root);

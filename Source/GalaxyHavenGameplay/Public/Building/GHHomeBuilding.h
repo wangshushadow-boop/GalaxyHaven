@@ -30,7 +30,7 @@ enum class EGHShape : uint8
 {
     None, Tile1, Tile2, HalfPlate, Plate4, ShortWall, Wall2, Wall4, Parapet,
     Rod1, Rod2, Rod4, Bar1, Bar2, Bar4, Brace, Triangle, Ramp, Step, Landing,
-    ArcWall, ArcPlate, Cone, OuterWall, OuterPlate, OuterCone, Window, Rail, Ridge
+    ArcWall, ArcPlate, Cone, OuterWall, OuterPlate, OuterCone, Window, Rail, Ridge, Cube
 };
 
 USTRUCT()
@@ -152,7 +152,23 @@ namespace GH::Building
         int32 Level = 0;
         uint8 Rotation = 0;
         int32 HostId = 0;
-        int32 LinkId = 0; // 实际相接的第二个承载端。
+        int32 LinkId = 0; // 第一个副端，也用于传统跨缝板的远柱。
+        TArray<int32> ExtraSupports; // 其余实体接点。断开保留编号，避免已有接点顺移。
+
+        int32 SupportCount() const
+        {
+            return !ExtraSupports.IsEmpty() ? ExtraSupports.Num()+2 : LinkId ? 2 : int32(HostId != 0);
+        }
+        int32 SupportAt(int32 Index) const
+        {
+            if (Index == 0) return HostId;
+            if (Index == 1) return LinkId;
+            return Index >= 2 && ExtraSupports.IsValidIndex(Index-2) ? ExtraSupports[Index-2] : 0;
+        }
+        bool ReferencesSupport(int32 Lower) const
+        {
+            return Lower > 0 && (Lower == HostId || Lower == LinkId || ExtraSupports.Contains(Lower));
+        }
         FGHPartSpec Spec;
         FIntVector LocalCm = FIntVector::ZeroValue; // 参数件中心，以所属基准为原点。
         FIntPoint Offset = FIntPoint::ZeroValue;
@@ -191,6 +207,8 @@ namespace GH::Building
         TArray<Wall::FBoxPart> CollisionBoxes() const;
         // 整对断开沿用下层件编号。柱脚两侧独立累计损伤，编号随柱件保留到清理。
         TArray<int32> BrokenSupports;
+        // 现场实例号和逐级组号。仅用于选组和再采集，不产生支撑关系。
+        TArray<int32> AssemblyPath;
         uint8 JointDamageA = 0;
         uint8 JointDamageB = 0;
         uint8 JointDamage(uint8 Index) const
@@ -202,6 +220,7 @@ namespace GH::Building
         // 服务端关闭家园时仅在每组最小 ID 上暂存运动，重开后交回物理场景。
         TSharedPtr<FMotion> Motion;
         TWeakObjectPtr<UGHBuildingBox> Body;
+        bool GroundModule() const { return Kind == EPart::Module && Id > 0 && Id == FloorId && !HostId; }
         bool Fixed() const { return !bRemoved && !GroupId && !Motion; }
         bool Supports(const FPiece& Upper) const;
         bool HasSupportJoint(const FPiece& Upper) const;

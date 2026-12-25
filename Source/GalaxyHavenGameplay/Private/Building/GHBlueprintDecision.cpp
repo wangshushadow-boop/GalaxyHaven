@@ -6,6 +6,9 @@
 #include "Building/GHBlueprintTransfer.h"
 #include "Building/GHAssemblyPartition.h"
 #include "Building/GHAssemblyRepeat.h"
+#include "Building/GHAssemblyGroups.h"
+#include "Building/GHAssemblyRefit.h"
+#include "Building/GHModuleGround.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -53,10 +56,12 @@ namespace
         }
         // 原址允许朝向自己保留的结构施工。未选中的遮挡、残件、别人的建筑仍会挡住射线。
         FCollisionQueryParams Query(SCENE_QUERY_STAT(Blueprint), true, &Pawn);
+        TSet<int32> BuiltIds;
+        for (const auto& P : Built) BuiltIds.Add(P.Id);
         for (const auto& P : Parts)
         {
             if (!P.Fixed() || !P.Body.IsValid() || !Roots.Contains(P.FloorId) ||
-                !Built.ContainsByPredicate([&](const FPiece& M){ return M.Id == P.Id; })) continue;
+                !BuiltIds.Contains(P.Id)) continue;
             Query.AddIgnoredComponent(P.Body.Get());
             for (USceneComponent* Child : P.Body->GetAttachChildren())
                 if (const auto* Box = Cast<UGHBuildingBox>(Child)) Query.AddIgnoredComponent(Box);
@@ -101,13 +106,16 @@ void UGHBlueprintComponent::Accept(int32 Serial, const TArray<uint8>& Bytes)
     int32 Count = 0, Base = 0, Revision = 0, Terrain = 0;
     uint8 Record = 0;
     Reader << Count << Base << Revision << Terrain << Record;
-    if (Reader.IsError() || Record > 1 || Count < 0 || Count > MaxDesignParts || (Count == 0) != (Base == 0))
+    if (Reader.IsError() || Record > 2 || (Record == 2 && !Count) || Count < 0 || Count > MaxDesignParts || (Count == 0) != (Base == 0))
         return Reject(EPlacement::Invalid);
     const int32 Length = Bytes.Num()-17-Count*4;
     FBlueprintDesign Design;
     if (Length <= 0 || !DecodeBlueprint(TArray<uint8>(Bytes.GetData(),Length),Design))
         return Reject(EPlacement::Invalid);
-    if (!Record && Design.Parts.Num() > Construction::MaxPieces) return Reject(EPlacement::Limit);
+    if (!Record && Count) return Reject(EPlacement::Invalid);
+    if (!Record && Blueprint::NeedsPartition(Design.Parts,
+        int32(GH::Debug::Read(GetWorld(),EGHParam::BlueprintMaxParts)),
+        int32(GH::Debug::Read(GetWorld(),EGHParam::BlueprintMaxRoots)))) Record = 1;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State) return Reject(EPlacement::Stale);
     FConstructionCost Cost;
@@ -116,7 +124,20 @@ void UGHBlueprintComponent::Accept(int32 Serial, const TArray<uint8>& Bytes)
         if (Part.bStone && !Cost.AddWall(State->GetWallCatalog(), Part)) return Reject(EPlacement::Invalid);
         if (Part.Kind == EPart::Module && !Cost.AddModule(Part.Spec)) return Reject(EPlacement::Invalid);
     }
-    if (Count)
+    FRefitSource Source;
+    if (Record == 2)
+    {
+        if (State->GetBuildRevision() != Revision || State->GetTerrainRevision() != Terrain)
+            return Reject(EPlacement::Stale);
+        Reader.Seek(Length);
+        Source = {{},Base,Revision,Terrain};
+        for (int32 I = 0; I < Count; ++I) Reader << Source.Ids.AddDefaulted_GetRef();
+        FBlueprintDesign Actual;
+        TArray<FPiece> Original;
+        const auto Check = CaptureBlueprint(State->GetHomePieces(),Source.Ids,Base,Actual,Original);
+        if (Check != EPlacement::Ready) return Reject(Check);
+    }
+    else if (Count)
     {
         if (Count != Design.Parts.Num()) return Reject(EPlacement::Invalid);
         auto* PC = Cast<APlayerController>(GetOwner());
@@ -136,12 +157,17 @@ void UGHBlueprintComponent::Accept(int32 Serial, const TArray<uint8>& Bytes)
         const auto Reach = CheckReach(*Pawn, State->GetHomePieces(), Site.Built, Site.Built, FVector::ZeroVector);
         if (Reach != EPlacement::Ready) return Reject(Reach);
         // 只接收从真实原件重算出的形状，重复记录同一组成员不占新名额。
+        TMap<int32,const FPiece*> Selected;
+        for (const auto& P : Site.Built) Selected.Add(P.Id,&P);
         const auto* Known = Records.FindByPredicate([&](const FBuildSite& Previous)
         {
             if (Previous.Built.Num()!=Count) return false;
-            for (const FPiece& Member : Site.Built)
-                if (!Previous.Built.ContainsByPredicate([&](const FPiece& Old)
-                    { return Member.Id == Old.Id && Blueprint::SameMember(Member, Old); })) return false;
+            for (const FPiece& Old : Previous.Built)
+            {
+                const auto* Member = Selected.FindRef(Old.Id);
+                if (!Member || !Blueprint::SameMember(*Member,Old) ||
+                    Member->AssemblyPath != Old.AssemblyPath) return false;
+            }
             return true;
         });
         if (Known) Site = *Known;
@@ -151,10 +177,12 @@ void UGHBlueprintComponent::Accept(int32 Serial, const TArray<uint8>& Bytes)
             Site.Id = FGuid::NewGuid();
         }
         TArray<uint8> SiteBytes;
+        if (!Blueprint::LockBridgeSeats(Site,State->GetHomePieces())) return Reject(EPlacement::NeedSupport);
         if (!Blueprint::PrepareSite(Site,SiteBytes)) return Reject(EPlacement::Limit);
         SaveSite(MoveTemp(Site), SiteBytes);
     }
-    bRecord = Record != 0;
+    Refit = MoveTemp(Source);
+    bRecord = Record == 1;
     Current = MoveTemp(Design);
     Key = FGuid::NewGuid();
     ClientRegistered(Serial,uint8(EPlacement::Ready),Key);
@@ -172,6 +200,34 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye, FVector Aim, int32 Turns,
     if (!Pawn || !Bag || !State || !State->IsBuildingReady() ||
         !State->GetHomeScene() || !State->GetHomeScene()->IsReady()) return EPlacement::Stale;
 
+    if (!SiteId.IsValid() && !Refit.Ids.IsEmpty())
+    {
+        if (!Key.IsValid() || Refit.Revision != State->GetBuildRevision() || Refit.Terrain != State->GetTerrainRevision())
+            return EPlacement::Stale;
+        if (Turns || Lift || bFree || bMirror || !EndAim.IsZero()) return EPlacement::Invalid;
+        const auto& Parts = State->GetHomePieces();
+        const auto Check = Blueprint::PlanRefit(*GetWorld(),Parts,Current,Refit.Ids,Refit.Base,Refit.Revision,Out);
+        if (Check != EPlacement::Ready) return Check;
+        TArray<FPiece> Original;
+        const TSet<int32> Selected(Refit.Ids);
+        for (const auto& P : Parts)
+            if (Selected.Contains(P.Id)) Original.Add(P);
+        // 改造锁定原现场，不能借任意镜头位置绕开距离与遮挡。
+        TArray<FPiece> Affected = Original;
+        Affected.Append(Out.Added);
+        const auto Range = CheckReach(*Pawn,Parts,Original,Affected,FVector::ZeroVector,true);
+        if (Range != EPlacement::Ready) return Range;
+        Request.Aim = FVector::UpVector;
+        Request.TargetId = Refit.Base;
+        Request.Action = EGHBuildAction::Blueprint;
+        Request.BlueprintId = Key;
+        Request.ExpectedFloor = Out.Built[0].Floor.GetLocation();
+        Request.InventoryRevision = Bag->GetSnapshot().Revision;
+        CapturePlacementVersions(Request,*State,*GetWorld());
+        auto Snapshot = Bag->GetSnapshot();
+        return !Out.Cost.HasCharge() || Snapshot.PlanMaterials(Out.Cost.Changes)
+            ? EPlacement::Ready : EPlacement::Shortage;
+    }
     FPiece Anchor;
     const FBuildSite* Site = nullptr;
     if (SiteId.IsValid())
@@ -190,7 +246,24 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye, FVector Aim, int32 Turns,
     {
         if (!Key.IsValid() || Current.Parts.IsEmpty()) return EPlacement::Stale;
         if (bRecord && Records.Num() >= MaxSites) return EPlacement::Limit;
-        if (Current.Parts[0].Kind == EPart::Foundation)
+        if (Current.Parts[0].GroundModule())
+        {
+            if (Turns < 0 || Turns >= 24 || !Aim.IsNormalized() || Lift) return EPlacement::Invalid;
+            FHitResult Hit;
+            const auto Ray = PlacementFromTrace(Pawn->TraceSite(Eye,Aim,Hit));
+            if (Ray != EPlacement::Ready) return Ray;
+            Anchor = Current.Parts[0];
+            const auto Placement = Module::Ground(*GetWorld(),Hit,0,Anchor);
+            if (Placement != EPlacement::Ready) return Placement;
+            Anchor.Floor.SetRotation(Anchor.Floor.GetRotation()*FQuat(FVector::UpVector,Turns*UE_PI/12.));
+            Request.Eye = Eye;
+            Request.Aim = Aim;
+            Request.Hit = Hit.ImpactPoint;
+            Request.Turns = uint8(Turns);
+            Request.ExpectedFloor = Anchor.Floor.GetLocation();
+            CapturePlacementVersions(Request,*State,*GetWorld());
+        }
+        else if (Current.Parts[0].Kind == EPart::Foundation)
         {
             const auto Placement = Pawn->PreviewBuild(Eye, Aim, EPart::Foundation, Turns, Anchor, Request, bFree, Lift);
             if (Placement != EPlacement::Ready) return Placement;
@@ -233,7 +306,9 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye, FVector Aim, int32 Turns,
         Request.EndAim = EndAim;
         Design = &Row;
     }
-    const bool bPartition = (Site ? Site->Built.Num() : Design->Parts.Num()) > Construction::MaxPieces;
+    const bool bPartition = Blueprint::NeedsPartition(Site ? Site->Built : Design->Parts,
+        int32(GH::Debug::Read(GetWorld(),EGHParam::BlueprintMaxParts)),
+        int32(GH::Debug::Read(GetWorld(),EGHParam::BlueprintMaxRoots)));
     TFunction<bool(const FPiece&)> Accessible;
     bool bBlocked = false;
     if (bPartition)
@@ -262,7 +337,11 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye, FVector Aim, int32 Turns,
     const auto Result = PlanBlueprint(*GetWorld(), State->GetWallCatalog(), State->GetHomePieces(), *Design, Anchor,
         Quarters, Request.bMirror, Site, Out, MoveTemp(Accessible));
     if (Result != EPlacement::Ready) return bBlocked && Result == EPlacement::TooFar ? EPlacement::Blocked : Result;
-    if (bPartition) Request.PartitionDigest = Blueprint::PartitionDigest(Out);
+    if (bPartition)
+    {
+        if (!Site && Out.Deferred && Records.Num() >= MaxSites) return EPlacement::Limit;
+        Request.PartitionDigest = Blueprint::PartitionDigest(Out);
+    }
     else
     {
         const auto Range = CheckReach(*Pawn, State->GetHomePieces(), Out.Built, Out.Added, Request.Eye, Site != nullptr);
@@ -302,10 +381,43 @@ EPlacement UGHBlueprintComponent::Decide(const FGHBuildRequest& Request, int32& 
     if (!FGHBuildRequest::StaticStruct()->CompareScriptStruct(&Actual, &Request, 0)) return EPlacement::Invalid;
 
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (!bRebuild && !Refit.Ids.IsEmpty())
+    {
+        // 原址记录只在精确覆盖同一选择时跟随改造。部分重叠的历史站点不从新编号认领零件。
+        const TSet<int32> Selected(Refit.Ids);
+        const auto* Existing = Records.FindByPredicate([&](const FBuildSite& R)
+        {
+            return R.Built.Num() == Refit.Ids.Num() && !R.Built.ContainsByPredicate(
+                [&](const auto& P){ return !Selected.Contains(P.Id); });
+        });
+        FBuildSite Updated;
+        TArray<uint8> Bytes;
+        if (Existing)
+        {
+            if (Existing->Revision == MAX_int32) return EPlacement::Limit;
+            Updated.Id = Existing->Id;
+            Updated.Revision = Existing->Revision+1;
+            Updated.Built = Plan.Built;
+            if (!Blueprint::LockBridgeSeats(Updated,State->GetHomePieces()) ||
+                !Blueprint::PrepareSite(Updated,Bytes)) return EPlacement::Conflict;
+        }
+        const auto Pay = [&]()
+        {
+            FText Error;
+            return !Plan.Cost.HasCharge() || Bag->ApplyMaterials(Plan.Cost.Changes,Actual.InventoryRevision,Error);
+        };
+        if (!State->GetHomeScene()->CommitConstruction(Plan.Added,Pay,Plan.Retired,Plan.Kept))
+            return EPlacement::Stale;
+        PieceId = Plan.Built[0].Id;
+        if (Existing) SaveSite(MoveTemp(Updated),Bytes);
+        else LastSite.Invalidate();
+        return EPlacement::Ready;
+    }
     CheckBlueprintLoad(*GetWorld(), State->GetHomePieces(), Plan.Added);
     if (Plan.Built.IsEmpty()) return EPlacement::Invalid;
     const int32 FirstAdded = Plan.Added[0].Id;
-    const bool bSave = bRebuild || bRecord;
+    const bool bSave = bRebuild || bRecord || Plan.Deferred > 0;
+    if (bSave && !bRebuild && Records.Num() >= MaxSites) return EPlacement::Limit;
     FBuildSite Site;
     TArray<uint8> SiteBytes;
     Site.Built = MoveTemp(Plan.Built);
@@ -313,6 +425,7 @@ EPlacement UGHBlueprintComponent::Decide(const FGHBuildRequest& Request, int32& 
     {
         Site.Id = bRebuild ? Request.BlueprintId : FGuid::NewGuid();
         Site.Revision = Actual.SiteRevision + 1;
+        if (!Blueprint::LockBridgeSeats(Site,State->GetHomePieces())) return EPlacement::NeedSupport;
         if (!Blueprint::PrepareSite(Site,SiteBytes)) return EPlacement::Limit;
     }
     const auto Charge = [&]()

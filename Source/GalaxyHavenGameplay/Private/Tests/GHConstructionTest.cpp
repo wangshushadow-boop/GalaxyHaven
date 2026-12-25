@@ -152,7 +152,7 @@ bool FGHThreeStoreyHouseTest::RunTest(const FString&)
     Parts[0].Drill.Remaining = .99f;
     Parts[0].Drill.Boxes.Add(FBox::BuildAABB(FVector::ZeroVector,FVector(10)));
     if (!TestTrue(TEXT("三层设计往返"),CaptureBlueprint(Parts,Selected,1,Design,Original) == EPlacement::Ready &&
-        EncodeBlueprint(Design,Bytes) && Bytes[0] == 5 && DecodeBlueprint(Bytes,Decoded) &&
+        EncodeBlueprint(Design,Bytes) && Bytes[0] == 7 && DecodeBlueprint(Bytes,Decoded) &&
         Decoded.Parts.Num() == Selected.Num() && Decoded.Parts.Last().Level == 2 &&
         !Decoded.Parts[0].Drill.Edited() && Parts[0].Drill.Edited())) return false;
     Decoded.Parts.Last().HostId = 1;

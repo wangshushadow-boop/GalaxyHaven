@@ -1,11 +1,14 @@
 #pragma once
 
+struct FGHBuildReply;
+
 #include "Building/GHBlueprintLibrary.h"
 #include "Inventory/GHHotbar.h"
 #include "Building/GHBlueprintPreview.h"
 #include "Widgets/SCompoundWidget.h"
 
 class FGHBlueprintLibraryTest;
+class FGHAssemblyRecoveryTest;
 class SGHPlanetView;
 class SEditableTextBox;
 class SScrollBox;
@@ -42,6 +45,7 @@ namespace GH::Building
 
     private:
         friend class ::FGHBlueprintLibraryTest;
+        friend class ::FGHAssemblyRecoveryTest;
         enum class EMode { Closed, Browse, Capture, Edit, Place };
         enum class ETab { Presets, Personal, Sites };
         SGHPlanetView* View = nullptr;
@@ -68,17 +72,49 @@ namespace GH::Building
         int32 PriceVersion = 0;
         static FString CostText(const FConstructionCost& Cost, const FGHInventorySnapshot* Bag = nullptr);
         FString Summary(const TArray<FPiece>& Parts) const;
+        static FString PieceLabel(const FPiece& Part, const FBlueprintDesign& Design);
 
-        // 草稿只保存现场快照和成员选择。撤销、换基准均不触碰世界。
+        // 原始选区在组合编辑期间保持冻结。原位改造要用现场编号复核整组选区。
+        struct FAssemblyDraft
+        {
+            FBlueprintDesign Design;
+            TOptional<FBlueprintDesign> Undo;
+            TArray<int32> Marked;
+            int32 Page = 0;
+            int32 Group = 0;
+            int32 Projection = 0;
+            enum class EPicker { None, Replace, Insert };
+            EPicker Picker = EPicker::None;
+        };
+        TOptional<FAssemblyDraft> AssemblyDraft;
+        enum class EGroupEdit { Group, Ungroup, Move, Remove, Replace, Insert, Undo };
+        FReply OpenAssembly();
+        FReply PickGroup(int32 Id, bool bAdd);
+        FReply EditGroup(EGroupEdit Edit, FIntVector Delta = FIntVector::ZeroValue, int32 TurnsBy = 0,
+            const FBlueprintDesign* Child = nullptr);
+        FReply PickDesign(FAssemblyDraft::EPicker Picker);
+        FReply ExportGroup();
+        FReply Refit();
+        TSharedRef<SWidget> AssemblyEditor();
+        int32 RefitSerial = 0;
+        bool bRefitSent = false;
+        void TrackPorts(const FBlueprintDesign& Design);
+        int32 PlacementPorts = 0;
+        bool bBridgeSeat = false, bGroundDesign = false;
+
+        // 保留勾选与编辑前的快照，另存副本或退出均不修改现场。
         struct FSelection
         {
             TArray<int32> Ids;
             int32 Base = 0;
         };
         FSelection Selected;
+        int32 MemberPage = 0;
+        static constexpr int32 RowsPerPage = 96;
+        int32 PageStart(const TSharedRef<SScrollBox>& Rows,int32 Count,bool bGroups);
         TOptional<FSelection> Undo;
         TArray<int32> Roots;
-        TArray<FPiece> Source;
+        FBlueprintDesign Source;
         int32 SourceRevision = INDEX_NONE;
         int32 TerrainRevision = INDEX_NONE;
         TArray<TPair<FGuid, int32>> SiteVersions;
@@ -113,6 +149,9 @@ namespace GH::Building
         TWeakObjectPtr<AGHPlanetCharacter> SubmittedBy;
         bool bRetried = false;
         void FinishPlacement();
+        // 只自动接续同一份已确认的原址。关闭面板或现场发生变化会中断。
+        int32 Remaining = 0;
+        void AdvancePartition(const FGHBuildReply& Reply, const AGHGalaxyGameState& Scene);
         double Deadline = 0;
         FGuid Site;
         FGuid TargetSite;

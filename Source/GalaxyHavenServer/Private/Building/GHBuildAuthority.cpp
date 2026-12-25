@@ -33,7 +33,7 @@ EPlacement FGHBuildAuthority::Decide(AGHPlanetCharacter& Player, const FGHBuildR
     const bool bBlueprint = Request.IsBlueprintAction();
     const bool bSelection = Request.Action == EGHBuildAction::Place && Request.Recipe != EGHBuildRecipe::Single;
     if ((Request.Action != EGHBuildAction::Place && Request.Action != EGHBuildAction::MaterialSwap &&
-        (Request.Spec != FGHPartSpec{} || Request.LinkId ||
+        (Request.Spec != FGHPartSpec{} || Request.LinkId || Request.SupportDigest ||
         Request.LocalCm != FIntVector::ZeroValue)) ||
         (!bSelection && Request.Recipe != EGHBuildRecipe::Single) ||
         (!bSelection && Request.Action != EGHBuildAction::Blueprint && Request.EndOffset != FIntPoint::ZeroValue) ||
@@ -90,7 +90,7 @@ EPlacement FGHBuildAuthority::StrikeJoint(int32& PieceId) const
 {
     FPiece Plan;
     FGHBuildRequest Actual;
-    if (Request.JointIndex >= 2 || Request.LowerId <= 0 || Request.GroupId || Request.Turns ||
+    if (Request.JointIndex < 0 || Request.LowerId <= 0 || Request.GroupId || Request.Turns ||
         !Request.EndAim.IsZero()) return EPlacement::Invalid;
     const auto Result = Player.PreviewJoint(Request.Eye, Request.Aim, Request.JointIndex, Plan, Actual);
     if (Result != EPlacement::Ready) return Result;
@@ -117,7 +117,7 @@ EPlacement FGHBuildAuthority::StrikeJoint(int32& PieceId) const
         LocalToWorld.Add(I);
     }
     if (Upper == INDEX_NONE || Lower == INDEX_NONE) return EPlacement::Stale;
-    const auto Damage = StrikePostJoint(Pending[Upper], Pending[Lower], Actual.JointIndex);
+    const auto Damage = StrikePostJoint(Pending[Upper], Pending[Lower], uint8(Actual.JointIndex));
     if (Damage != EPlacement::Ready) return Damage;
     const int32 Index = LocalToWorld[Upper];
     if (!State.ResolveSupports(Pending, {Upper}, {}, nullptr, [] { return true; }, LocalToWorld))
@@ -209,7 +209,7 @@ EPlacement FGHBuildAuthority::Place(AGHHomeScene& Scene, int32& PieceId) const
             EPart(Request.Kind), Request.Turns, Request.PreferredLevel, Plan, Actual, nullptr, Request.LiftSteps, Request.Spec);
     if (Result != EPlacement::Ready) return Result;
     if (!SameBuildHit(Actual, Request) || Actual.EndOffset != Request.EndOffset ||
-        Actual.HostId != Request.HostId || Actual.LinkId != Request.LinkId || Actual.LocalCm != Request.LocalCm ||
+        Actual.HostId != Request.HostId || Actual.LinkId != Request.LinkId || Actual.SupportDigest != Request.SupportDigest || Actual.LocalCm != Request.LocalCm ||
         Actual.Level != Request.Level || Actual.Offset != Request.Offset || Actual.InventoryRevision != Request.InventoryRevision ||
         Actual.ExpectedRotation != Request.ExpectedRotation || !Actual.ExpectedFloor.Equals(Request.ExpectedFloor, 1.))
         return EPlacement::Stale;

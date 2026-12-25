@@ -25,7 +25,7 @@ struct FGHBuildingPage
     UPROPERTY()
     int32 Total = 0;
 
-    // 大积木片独占连续多页。Offset 始终指向未安装的构件，分片以字为单位。
+    // 大积木片或长路径、接点表独占连续多页。Offset 指向尚未收齐的构件。
     UPROPERTY()
     int32 WordOffset = 0;
 
@@ -53,6 +53,7 @@ namespace GH::Building
         int32 Total = 0;
         TArray<FGHPlacedPart> Records;
         TArray<uint32> BlockWords;
+        TArray<int32> Path, Supports, Broken;
         int32 BlockId = 0;
         int32 WordTotal = 0;
         uint32 BlockCRC = 0;

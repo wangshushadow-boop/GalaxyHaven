@@ -98,6 +98,8 @@ private:
     friend class FGHBuildingInputTest;
     friend class FGHBatchPlacementTest;
     friend class FGHModuleFitTest;
+    friend class FGHMultiSupportNetworkTest;
+    friend class FGHAssemblyRecoveryTest;
     friend class FGHContinuousPlacementTest;
     friend struct GH::Building::FreeBuildTest::FRun;
     friend class FGHFieldPackTest;
@@ -313,7 +315,8 @@ private:
     EGHBuildAction ActionMode = EGHBuildAction::Place;
     int32 WallDefinitionId = GH::Building::DefaultStoneWall;
     const FGHWallCatalog* WallOptions() const;
-    uint8 JointIndex = 0;
+    int32 JointIndex = 0;
+    int32 JointCount = 2;
     using FTerrainBrush = GH::Planet::FTerrainBrush;
     FTerrainBrush Brushes[2] = {GH::Planet::ETool::Dig, GH::Planet::ETool::Fill};
     bool bDrillHeld = false;

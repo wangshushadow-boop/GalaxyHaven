@@ -1,4 +1,5 @@
 #include "Building/GHBuildingReplica.h"
+#include "Building/GHAssemblyGroups.h"
 #include "Building/GHBuildGeometry.h"
 #include "Misc/Crc.h"
 #include "Building/GHBlockGrid.h"
@@ -73,6 +74,7 @@ namespace GH::Building
 
         bool ValidRecord(const FGHPlacedPart& Part)
         {
+            if (!Blueprint::ValidPath(Part.AssemblyPath)) return false;
             if (!ValidSurface(Part.Surface, Part.bStone) ||
                 (Part.bStone ? Part.WallDefinitionId <= 0 : Part.WallDefinitionId != 0)) return false;
             if (Part.bLeftStairs && Part.Kind != uint8(EPart::Stairs)) return false;
@@ -89,11 +91,28 @@ namespace GH::Building
             if (!Part.Drill.Valid() || (!Part.bRemoved && !Part.GroupId && Part.Drill.Edited() &&
                 (Kind == EPart::Wall || Kind == EPart::Block || Part.Drill.Boxes.IsEmpty()))) return false;
             const bool bBase = IsRoot(Kind);
+            const bool bGround = Kind == EPart::Module && Part.FloorId == Part.Id;
+            if (bGround)
+            {
+                const auto* Def = Module::Find(Part.Spec.Shape);
+                if (!Def || Part.HostId || Part.LinkId || Part.LocalCm != FIntVector(0,0,Def->Size.Z/2)) return false;
+            }
             const bool bEdge = Kind == EPart::Wall || Kind == EPart::Beam;
             const bool bBridge = Part.LinkId && Kind == EPart::Deck;
             if (Part.LinkId < 0 || Part.LinkId >= Part.Id || (Part.LinkId && !bBridge && Kind != EPart::Module)) return false;
+            if (!Part.ExtraSupports.IsEmpty())
+            {
+                if (Kind != EPart::Module || bGround || !Part.LinkId) return false;
+                TSet<int32> Used{Part.HostId,Part.LinkId};
+                for (const int32 Lower : Part.ExtraSupports)
+                {
+                    if (Lower <= 0 || Lower >= Part.Id || Used.Contains(Lower)) return false;
+                    Used.Add(Lower);
+                }
+            }
             if (Kind == EPart::Module)
             {
+                if (Part.HostId && Part.HostId == Part.LinkId) return false;
                 if (!Module::Cost(Part.Spec) || Part.Level || Part.LocalCm.GetMin() < MIN_int32+1024 ||
                     Part.LocalCm.GetMax() > MAX_int32-1024) return false;
             }
@@ -101,7 +120,7 @@ namespace GH::Building
             const int32 Slots = Kind == EPart::Post ? 8 : (bEdge || bBridge ? 4 : 1);
             if (Kind > EPart::Module || Part.Slot >= Slots || !ValidLevel(Kind, Part.Level) ||
                 !Part.Floor.GetScale3D().Equals(FVector::OneVector) || Part.Rotation >= 24) return false;
-            if (Part.Level || Kind == EPart::Stairs || Kind == EPart::Module)
+            if (Part.Level || Kind == EPart::Stairs || (Kind == EPart::Module && !bGround))
             {
                 if (Part.HostId <= 0 || Part.HostId >= Part.Id) return false;
             }
@@ -151,7 +170,7 @@ namespace GH::Building
                 Part.bLeftStairs != Old.bLeftStairs || Part.bStone != Old.bStone || Part.bDoorFrame != Old.bDoorFrame ||
                 Part.Surface != Old.Surface || Part.WallDefinitionId != Old.WallDefinitionId ||
                 ((Old.bRemoved || Old.GroupId) && Part.Spec.Material != Old.Spec.Material) ||
-                Part.LinkId != Old.LinkId || Part.LocalCm != Old.LocalCm || Part.Spec.Shape != Old.Spec.Shape || Part.Spec.Finish != Old.Spec.Finish ||
+                Part.LinkId != Old.LinkId || Part.ExtraSupports != Old.ExtraSupports || Part.LocalCm != Old.LocalCm || Part.Spec.Shape != Old.Spec.Shape || Part.Spec.Finish != Old.Spec.Finish ||
                 Part.Slot != Old.Slot || Part.Level != Old.Level || Part.HostId != Old.HostId ||
                 Part.Rotation != Old.Rotation || Part.Offset != Old.Offset || Part.GridCell != Old.GridCell ||
                 !Part.Floor.Equals(Old.Floor) || Part.FoundationDepth != Old.FoundationDepth ||
@@ -166,20 +185,24 @@ namespace GH::Building
                 Part.JointDamageA == Old.JointDamageA && Part.JointDamageB == Old.JointDamageB &&
                 Part.Cells == Old.Cells && Part.WallCoverCuts == Old.WallCoverCuts &&
                 Part.WallDamage == Old.WallDamage && Part.Drill == Old.Drill &&
-                Part.BrokenSupports == Old.BrokenSupports);
+                Part.AssemblyPath == Old.AssemblyPath && Part.BrokenSupports == Old.BrokenSupports);
         }
 
         // 主宿主退役不改原有的安装编号。只有真实的第二接点仍能传力，模块才可留在静态场景。
-        bool HasSecondSupport(const FGHPlacedPart& Part, const FGHPlacedPart& Support)
+        bool HasModuleSupport(const FGHPlacedPart& Part, const FGHPlacedPart& Support)
         {
-            if (Support.bRemoved || Support.GroupId || Support.Drill.Edited() ||
-                Support.WallCoverCuts || !Wall::IsWhole(Support.Cells) ||
-                Part.BrokenSupports.Contains(Support.Id)) return false;
+            if (Support.bRemoved || Support.GroupId || Part.BrokenSupports.Contains(Support.Id)) return false;
 
             FPiece Lower;
             Lower.Id = Support.Id;
             Lower.Kind = EPart(Support.Kind);
             Lower.Floor = Support.Floor;
+            Lower.FloorId = Support.FloorId;
+            Lower.HostId = Support.HostId;
+            Lower.Drill = Support.Drill;
+            Lower.WallCoverCuts = Support.WallCoverCuts;
+            Lower.Cells = Support.Cells;
+            Lower.bDoorFrame = Support.bDoorFrame;
             Lower.Level = Support.Level;
             Lower.Slot = Support.Slot;
             Lower.Rotation = Support.Rotation;
@@ -192,12 +215,13 @@ namespace GH::Building
             Upper.Id = Part.Id;
             Upper.HostId = Part.HostId;
             Upper.LinkId = Part.LinkId;
+            Upper.ExtraSupports = Part.ExtraSupports;
             Upper.Floor = Part.Floor;
             Upper.Spec = Part.Spec;
             Upper.LocalCm = Part.LocalCm;
             Upper.Rotation = Part.Rotation;
             Upper.Drill = Part.Drill;
-            return Module::Supports(Lower,Upper);
+            return Lower.Supports(Upper);
         }
 
         bool ValidReferences(const TArray<FGHPlacedPart>& Parts, const TMap<int32, int32>& Indices)
@@ -233,11 +257,24 @@ namespace GH::Building
                 const auto Kind = EPart(Part.Kind);
                 const bool bFixed = !Part.bRemoved && !Part.GroupId;
                 const auto RootKind = Kind == EPart::Fence ? EPart::Fence : EPart::Foundation;
-                if (!Base || EPart(Parts[*Base].Kind) != RootKind ||
+                if (!Base) return false;
+                const auto& BasePart = Parts[*Base];
+                const bool bGroundRoot = Kind == EPart::Module && EPart(BasePart.Kind) == EPart::Module &&
+                    BasePart.FloorId == BasePart.Id && !BasePart.HostId;
+                if ((!bGroundRoot && EPart(BasePart.Kind) != RootKind) ||
                     !Parts[*Base].Floor.Equals(Part.Floor)) return false;
                 const FGHPlacedPart* Surface = &Parts[*Base];
                 const auto* Link = Part.LinkId ? Indices.Find(Part.LinkId) : nullptr;
                 if (Part.LinkId && !Link) return false;
+                for (const int32 Id : Part.ExtraSupports)
+                    if (!Indices.Contains(Id)) return false;
+                const auto HasAlternate = [&]()
+                {
+                    if (Link && HasModuleSupport(Part,Parts[*Link])) return true;
+                    for (const int32 Id : Part.ExtraSupports)
+                        if (HasModuleSupport(Part,Parts[Indices.FindChecked(Id)])) return true;
+                    return false;
+                };
                 if (Part.HostId)
                 {
                     const auto* Host = Indices.Find(Part.HostId);
@@ -246,7 +283,7 @@ namespace GH::Building
                     Surface = &Plate;
                     if ((Kind != EPart::Module && (Plate.LinkId || !ValidHost(Kind, Part.Level, EPart(Plate.Kind), Plate.Level))) || Plate.FloorId != Part.FloorId ||
                         (bFixed && (Plate.bRemoved || Plate.GroupId) &&
-                            (Kind != EPart::Module || !Link || !HasSecondSupport(Part,Parts[*Link]))) ||
+                            (Kind != EPart::Module || !HasAlternate())) ||
                         (Kind == EPart::Stairs && (Plate.Kind != uint8(EPart::StairDeck) ||
                             Part.Rotation != Plate.Rotation))) return false;
                 }
@@ -299,7 +336,12 @@ namespace GH::Building
                 }
                 else if (!Part.bRemoved)
                 {
-                    if (Parts[*Base].bRemoved || Parts[*Base].GroupId) return false;
+                    // 跨根拼装件仍沿用原坐标系。失去该根时沿编号递减的接头检查，
+                    // 每个保留件都必须有至少一处真实接触，不能只因旧坐标系还在就悬空。
+                    if ((BasePart.bRemoved || BasePart.GroupId) &&
+                        (Kind != EPart::Module ||
+                            (!HasModuleSupport(Part,*Surface) && (!HasAlternate()))))
+                        return false;
                     // 顶面共用一个位置。自由摆件按面内厘米坐标占位，分片墙仍按原墙共享。
                     const auto Slot = Geometry::SlotKey(Part.FloorId, Part.Level, Kind, Part.Slot, Part.Offset, Part.LinkId, Part.LocalCm, Part.Rotation);
                     if (Part.Kind != uint8(EPart::Block) && Occupied.Contains(Slot) && (!Part.WallId || Walls.FindRef(Slot) != Part.WallId)) return false;
@@ -327,7 +369,7 @@ namespace GH::Building
                 for (int32 Lower : Part.BrokenSupports)
                 {
                     const auto* Support = Indices.Find(Lower);
-                    if (!Support || Lower == Part.Id || (Parts[*Support].FloorId != Part.FloorId && Lower != Part.LinkId) ||
+                    if (!Support || Lower == Part.Id || (Parts[*Support].FloorId != Part.FloorId && Lower != Part.LinkId && !Part.ExtraSupports.Contains(Lower)) ||
                         Broken.Contains(Lower)) return false;
                     Broken.Add(Lower);
                 }

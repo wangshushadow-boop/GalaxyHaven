@@ -136,7 +136,7 @@ namespace GH::Pack
                 })
             ];
         }
-        Add(GH::Building::BuildText::Label(TEXT("板与积木"),TEXT("Plates and blocks")), {S::None,S::Tile1,S::Tile2,S::HalfPlate,S::Plate4,S::Triangle});
+        Add(GH::Building::BuildText::Label(TEXT("板与积木"),TEXT("Plates and blocks")), {S::None,S::Cube,S::Tile1,S::Tile2,S::HalfPlate,S::Plate4,S::Triangle});
         Add(GH::Building::BuildText::Label(TEXT("墙与开口"),TEXT("Walls and openings")), {S::ShortWall,S::Wall2,S::Wall4,S::Parapet,S::Window,S::Rail});
         Add(GH::Building::BuildText::Label(TEXT("杆与支撑"),TEXT("Bars and supports")), {S::Rod1,S::Rod2,S::Rod4,S::Bar1,S::Bar2,S::Bar4,S::Brace});
         Add(GH::Building::BuildText::Label(TEXT("台阶与坡面"),TEXT("Steps and ramps")), {S::Step,S::Landing,S::Ramp,S::Ridge});

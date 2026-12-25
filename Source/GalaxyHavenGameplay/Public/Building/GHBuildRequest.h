@@ -60,6 +60,10 @@ struct FGHBuildRequest
     UPROPERTY()
     int32 LinkId = 0;
 
+    // 仅用于核对预览。正式连接始终由专服按现场重算。
+    UPROPERTY()
+    uint32 SupportDigest = 0;
+
     UPROPERTY()
     FGHPartSpec Spec;
 
@@ -99,7 +103,7 @@ struct FGHBuildRequest
     int32 LowerId = 0;
 
     UPROPERTY()
-    uint8 JointIndex = 0;
+    int32 JointIndex = 0;
 
     UPROPERTY()
     int32 GroupId = 0;

@@ -103,7 +103,7 @@ public:
         FGHBuildRequest& Request, FText* Hint = nullptr, int32 LiftSteps = 0, FGHPartSpec Spec = {}) const;
     GH::Building::EPlacement PreviewDismantle(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request) const;
-    GH::Building::EPlacement PreviewJoint(FVector Eye, FVector Aim, uint8 JointIndex,
+    GH::Building::EPlacement PreviewJoint(FVector Eye, FVector Aim, int32 JointIndex,
         GH::Building::FPiece& Plan, FGHBuildRequest& Request, FVector* Marker = nullptr) const;
     GH::Building::EPlacement PreviewBlast(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request, TArray<int32>* Targets = nullptr) const;

@@ -1,5 +1,6 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Building/GHBuildingDebris.h"
+#include "Building/GHBuildGeometry.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHFallenRock.h"
@@ -45,6 +46,7 @@ bool GH::Building::FPiece::HasFooting(int32 Index) const
 {
     if (!Drill.Edited()) return true;
     FVector Base = Footing(Index);
+    if (GroundModule()) Base = Geometry::Turn(Base,4-Rotation/6);
     Base.Z = -Extent().Z;
     return Drill.Boxes.ContainsByPredicate([Base](const FBox& Box) { return Box.ExpandBy(.5).IsInside(Base); });
 }
@@ -114,7 +116,7 @@ bool GH::Building::FPiece::CutLocal(FVector Point, double Radius)
     Next.Remaining = FMath::Min(.99999994f,float(Drill.Remaining * After / Before));
     if (!Next.Valid()) return false;
     Drill = MoveTemp(Next);
-    if (Kind == EPart::Foundation || Kind == EPart::Fence)
+    if (Kind == EPart::Foundation || Kind == EPart::Fence || GroundModule())
         for (int32 I = 0; I < 9; ++I)
             if (!HasFooting(I)) Contacts &= ~(1 << I);
     return true;

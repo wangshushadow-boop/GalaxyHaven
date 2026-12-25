@@ -1,4 +1,5 @@
 #include "Building/GHModulePlacement.h"
+#include "Building/GHModuleGround.h"
 #include "Building/GHBlockMaterial.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHConstructionInternal.h"
@@ -46,6 +47,42 @@ namespace GH::Building::Module
         return Supports(Host,Part) ? EPlacement::Ready : EPlacement::NeedSupport;
     }
 
+    // 主面由射线锁定，所有其他实心接面按下方优先、编号次序排列。输入顺序不影响接头序号。
+    void AutoLink(TConstArrayView<FPiece> Parts, FPiece& Part, TConstArrayView<FPiece> Pending)
+    {
+        if (Part.Kind != EPart::Module || !Part.HostId) return;
+        const auto Center = Part.Pose().GetLocation();
+        const double Radius = Part.Extent().Size();
+        TArray<int32,TInlineAllocator<8>> Ids;
+        const auto Collect = [&](TConstArrayView<FPiece> Candidates)
+        {
+            for (const auto& P : Candidates)
+            {
+                if (!P.Fixed() || P.Id <= 0 || P.Id == Part.HostId || P.Id >= Part.Id ||
+                    P.Kind == EPart::Block || P.Kind == EPart::Stairs || P.Kind == EPart::Decor ||
+                    P.Kind == EPart::Fence || Part.BrokenSupports.Contains(P.Id)) continue;
+                if (FVector::DistSquared(Center,P.Pose().GetLocation()) >
+                    FMath::Square(Radius+P.Extent().Size()+.1)) continue;
+                int32 Direction;
+                FVector Local;
+                if (ContactFace(P,Part,Local,Direction))
+                    Ids.Add(Direction == 3 ? -P.Id : P.Id);
+            }
+        };
+        Collect(Parts);
+        Collect(Pending);
+        Ids.Sort([](int32 A, int32 B){ return A < 0 && B < 0 ? A > B : A < B; });
+        Part.LinkId = 0;
+        Part.ExtraSupports.Reset();
+        for (const int32 Key : Ids)
+        {
+            const int32 Id = FMath::Abs(Key);
+            if (!Part.LinkId) Part.LinkId = Id;
+            else if (Id != Part.LinkId && (Part.ExtraSupports.IsEmpty() || Id != Part.ExtraSupports.Last()))
+                Part.ExtraSupports.Add(Id);
+        }
+    }
+
     EPlacement Repeat(const TArray<FPiece>& Parts, const FPiece& Origin, FVector Eye, FVector Aim,
         FIntPoint& End, FConstructionPlan& Plan)
     {
@@ -67,7 +104,7 @@ namespace GH::Building::Module
             Origin.Id > MAX_int32 - Width*Depth) return EPlacement::Limit;
 
         const auto* Host = Parts.FindByPredicate([&](const FPiece& P){ return P.Id == Origin.HostId; });
-        if (!Host) return EPlacement::Stale;
+        if (!Host && !Origin.GroundModule()) return EPlacement::Stale;
         FConstructionPlan Pending;
         for (int32 J = 0; J < Depth; ++J)
         for (int32 I = 0; I < Width; ++I)
@@ -80,13 +117,28 @@ namespace GH::Building::Module
                 Pose.TransformVectorNoScale(bVertical ? FVector(0,0,X*Size.Z) : FVector(X*Size.X,Y*Size.Y,0)));
             if (Local.GetMin() < MIN_int32+1024 || Local.GetMax() > MAX_int32-1024) return EPlacement::Limit;
             P.LocalCm = FIntVector(FMath::RoundToInt(Local.X),FMath::RoundToInt(Local.Y),FMath::RoundToInt(Local.Z));
-            if (!Supports(*Host,P))
+            if (!I && !J)
+            {
+                if (!Pending.Cost.AddModule(P.Spec)) return EPlacement::Invalid;
+                Pending.Added.Add(MoveTemp(P));
+                continue;
+            }
+            P.LinkId = 0;
+            P.ExtraSupports.Reset();
+            if (Origin.GroundModule() && !bVertical)
+            {
+                P.Floor.SetLocation(P.Floor.TransformPosition(FVector(P.LocalCm-Origin.LocalCm)));
+                P.FloorId = P.Id;
+                P.LocalCm = Origin.LocalCm;
+            }
+            else if (!Host || !Supports(*Host,P))
             {
                 const int32 Prev = Pending.Added.Num() - (I ? 1 : Width);
                 if (Prev < 0) return EPlacement::NeedSupport;
                 P.HostId = Pending.Added[Prev].Id;
                 if (!Supports(Pending.Added[Prev],P)) return EPlacement::NeedSupport;
             }
+            AutoLink(Parts,P,Pending.Added);
             if (!Pending.Cost.AddModule(P.Spec)) return EPlacement::Invalid;
             Pending.Added.Add(MoveTemp(P));
         }
@@ -98,16 +150,29 @@ namespace GH::Building::Module
         FGHPartSpec Spec, int32 Turns, FPiece& Part, FGHBuildRequest& Request)
     {
         const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
-        if (!Box || !Parts.IsValidIndex(Box->PieceIndex)) return EPlacement::NeedFloor;
-        const auto& Host = Parts[Box->PieceIndex];
-        if (!Host.Owns(Box)) return EPlacement::Stale;
-        if (Parts.Last().Id >= MAX_int32) return EPlacement::Limit;
-        Request.TargetId = Host.Id;
-        Part.Id = Parts.Last().Id+1;
-        Part.Spec = Spec;
-        auto Result = Fit(Host,Hit.ImpactPoint,Hit.ImpactNormal,Turns,Part);
-        if (Result != EPlacement::Ready) return Result;
+        const int32 Last = Parts.IsEmpty() ? 0 : Parts.Last().Id;
+        if (Last >= MAX_int32) return EPlacement::Limit;
         const auto& World = *Pawn.GetWorld();
+        Part.Id = Last+1;
+        Part.Kind = EPart::Module;
+        Part.Spec = Spec;
+        if (!Cost(Spec)) return EPlacement::Invalid;
+        EPlacement Result;
+        if (Box)
+        {
+            if (!Parts.IsValidIndex(Box->PieceIndex)) return EPlacement::Stale;
+            const auto& Host = Parts[Box->PieceIndex];
+            if (!Host.Owns(Box)) return EPlacement::Stale;
+            Request.TargetId = Host.Id;
+            Result = Fit(Host,Hit.ImpactPoint,Hit.ImpactNormal,Turns,Part);
+            if (Result == EPlacement::Ready) AutoLink(Parts,Part);
+        }
+        else
+        {
+            Result = Ground(World,Hit,Turns,Part);
+            if (Result == EPlacement::Ready) AlignGround(Parts,Part);
+        }
+        if (Result != EPlacement::Ready) return Result;
         const auto Settings = Tuning(World);
         Result = Validation::CheckSpace(World,Parts,Part,Settings,false);
         if (Result != EPlacement::Ready) return Result;
