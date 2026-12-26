@@ -146,7 +146,7 @@ namespace GH::Building
             {
                 Item.Id = Id;
                 Item.Name = Id.ToString().Left(8);
-                Item.Error = TEXT("文件损坏或版本不支持");
+                Item.Error = TEXT("文件损坏或版本不支持，只读保留");
             }
         }
         return Entries;
@@ -154,17 +154,19 @@ namespace GH::Building
 
     bool FBlueprintLibrary::Read(FGuid Id, int32 Revision, uint32 Digest, FBlueprintEntry& Entry) const
     {
-        return !Directory.IsEmpty() && Id.IsValid() && ReadEntry(File(Id),Id,Entry) &&
-            Entry.Revision == Revision && Entry.Digest == Digest;
+        // 快捷格可能仍指向被替换前的内容。身份、修订和摘要全部匹配才切换当前草稿。
+        FBlueprintEntry Current;
+        if (Directory.IsEmpty() || !Id.IsValid() || !ReadEntry(File(Id),Id,Current) ||
+            Current.Revision != Revision || Current.Digest != Digest) return false;
+        Entry = MoveTemp(Current);
+        return true;
     }
 
     bool FBlueprintLibrary::Matches(const FBlueprintEntry& Entry) const
     {
-        if (!Entry.Id.IsValid()) return false;
+        if (!Entry.Id.IsValid() || !Entry.Error.IsEmpty()) return false;
         FBlueprintEntry Current;
-        if (!ReadEntry(File(Entry.Id), Entry.Id, Current))
-            return !Entry.Error.IsEmpty() && IFileManager::Get().FileExists(*File(Entry.Id));
-        return Entry.Error.IsEmpty() && Current.Name == Entry.Name &&
+        return ReadEntry(File(Entry.Id), Entry.Id, Current) && Current.Name == Entry.Name &&
             Current.Revision == Entry.Revision && Current.Digest == Entry.Digest;
     }
 
@@ -173,14 +175,19 @@ namespace GH::Building
         Error = TEXT("档位无效或名称不符合要求，请输入 1 至 32 个字符");
         const FString Title = Name.TrimStartAndEnd();
         if (Directory.IsEmpty() || !ValidTitle(Title)) return false;
-        Error = TEXT("设计无效或版本不支持，请重新采集");
+        if (!Entry.Error.IsEmpty())
+        {
+            Error = Entry.Error;
+            return false;
+        }
+        Error = TEXT("组合无效或规格超限，请检查成员、切口和位置");
         TArray<uint8> Data;
         if (!EncodeBlueprint(Design, Data) ||
-            Entry.Revision < 0 || Entry.Revision == MAX_int32 || !Entry.Error.IsEmpty()) return false;
+            Entry.Revision < 0 || Entry.Revision == MAX_int32) return false;
         FSystemWideCriticalSection Lock(TEXT("GalaxyHavenBlueprints_") + FPaths::GetCleanFilename(Directory));
-        Error = TEXT("蓝图库正被使用或条目已更改，请刷新后重试");
+        Error = TEXT("组合库正被使用或条目已更改，请刷新后重试");
         if (!Lock.IsValid() || (Entry.Id.IsValid() && !Matches(Entry))) return false;
-        Error = TEXT("蓝图库已满，请移除旧蓝图后重试");
+        Error = TEXT("组合库已满，请移除不需要的组合后重试");
         if (!Entry.Id.IsValid() && EntryIds(Directory).Num() >= EntryLimit) return false;
 
         const FGuid Id = Entry.Id.IsValid() ? Entry.Id : FGuid::NewGuid();
@@ -218,6 +225,11 @@ namespace GH::Building
 
     bool FBlueprintLibrary::Remove(const FBlueprintEntry& Entry, FString& Error) const
     {
+        if (!Entry.Error.IsEmpty())
+        {
+            Error = Entry.Error;
+            return false;
+        }
         FSystemWideCriticalSection Lock(TEXT("GalaxyHavenBlueprints_") + FPaths::GetCleanFilename(Directory));
         Error = TEXT("移除失败，请刷新列表或检查目录权限");
         if (!Lock.IsValid() || Directory.IsEmpty() || !Matches(Entry) ||

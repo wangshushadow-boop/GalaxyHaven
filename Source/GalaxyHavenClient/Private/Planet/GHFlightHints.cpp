@@ -1,4 +1,5 @@
 #include "Planet/SGHPlanetView.h"
+#include "Building/GHBuildText.h"
 #include "Camera/CameraActor.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -64,8 +65,8 @@ FText SGHPlanetView::HeldItemHint() const
     case EEntry::Fill: return INVTEXT("左键 填充    X 收起");
     case EEntry::Tunnel: return INVTEXT("左键作业    长按连续    Shift + 滚轮调范围    X 收起");
     case EEntry::Bow: return BowHint();
-    case EEntry::Gun: return bShell ? INVTEXT("左键 炮击积木    R 换单发    X 收起") :
-        INVTEXT("左键 试射积木    R 换炮击    X 收起");
+    case EEntry::Gun: return bShell ? INVTEXT("左键 炮击零件    R 换单发    X 收起") :
+        INVTEXT("左键 试射零件    R 换炮击    X 收起");
     default: return INVTEXT("Tab 选择装备");
     }
 }
@@ -120,20 +121,23 @@ FText SGHPlanetView::SurfaceStatus() const
 FLinearColor SGHPlanetView::StrokeColor() const
 {
     using namespace GH::ChartStyle;
-    return !BuildPreview ? Alert : RemovesCells() ? Gold : Cyan;
+    return !BuildPreview ? Alert : IsDestructive() ? Gold : Cyan;
 }
 
 FLinearColor SGHPlanetView::BuildFeedbackColor() const
 {
     using namespace GH::ChartStyle;
+    if (Placements.Pending()) return Gold;
+    if (FPlatformTime::Seconds() < SelectionNoticeUntil) return Alert;
     if (ActionMode == EGHBuildAction::StrikeJoint && Walker.IsValid() &&
         Walker->GetBuildReply().Action == ActionMode && Walker->WasBrushRejected() &&
         !Walker->GetBrushFeedback().IsEmpty()) return Alert;
     if (ActionMode == EGHBuildAction::Blast || ActionMode == EGHBuildAction::StrikeJoint)
         return BuildPreview.IsSet() ? Gold : Alert;
+    if (bBuilding && BuildPreview && Construction.bRisk) return Gold;
     if (StrokeStart) return StrokeColor();
     if (Walker.IsValid() && !Walker->GetBrushFeedback().IsEmpty())
-        return Walker->WasBrushRejected() ? Alert : Light;
+        return Walker->WasBrushRejected() || (bBuilding && !BuildPreview.IsSet()) ? Alert : Light;
     if (ActionMode == EGHBuildAction::Winch) return Cyan;
     return bBuilding && !BuildPreview.IsSet() ? Alert : Light;
 }
@@ -141,24 +145,36 @@ FLinearColor SGHPlanetView::BuildFeedbackColor() const
 FText SGHPlanetView::BuildFeedback() const
 {
     if (!bWalking || !Walker.IsValid()) return FText::GetEmpty();
+    if (Placements.Pending())
+        return GH::Building::BuildText::Label(TEXT("等待建造确认，正在同步现场与库存"),TEXT("Pending · syncing the scene and inventory"));
+    // 确认前的用料、返料和风险属于本笔报价，不随操作帮助一起隐藏。
+    if (bBuilding && (Construction.Frozen || (BuildPreview && Construction.bRisk))) return BrushHint;
+    if (FPlatformTime::Seconds() < SelectionNoticeUntil) return SelectionNotice;
     const FText Feedback = Walker->GetBrushFeedback();
-    const bool bFailure = bBuilding && (Feedback.IsEmpty() ? !BuildPreview : Walker->WasBrushRejected());
+    const bool bFailure = bBuilding && (!BuildPreview || (!Feedback.IsEmpty() && Walker->WasBrushRejected()));
     if (bFailure && !Preferences->On(GH::Options::EId::Errors)) return FText::GetEmpty();
 
-    const bool bPiece = bBuilding && (ActionMode == EGHBuildAction::Place || ActionMode == EGHBuildAction::MaterialSwap);
+    const bool bPiece = bBuilding && ActionMode == EGHBuildAction::Place;
     const FText Tip = bPiece ? (bFailure || Preferences->On(GH::Options::EId::Hints) ? BrushHint : FText::GetEmpty()) :
         Preferences->Hint(BrushHint, bFailure);
     if (Feedback.IsEmpty() || StrokeStart || bPulling) return Tip;
-    // 成功回执不遮住下一件价格，错误也仅在产生它的工具中显示。
-    if (bPiece && (Walker->GetBuildReply().Action != ActionMode ||
-        (!Walker->WasBrushRejected() && !Tip.IsEmpty()))) return Tip;
+    // 回执和下一件预览分别标示，避免把下一件的接面数误当作已提交结果。
+    if (bPiece)
+    {
+        using namespace GH::Building;
+        const auto& Reply = Walker->GetBuildReply();
+        if (Reply.Action != ActionMode || !Reply.Operation) return Tip;
+        if (Walker->WasBrushRejected()) return BuildText::Reason(Reply.Result);
+        return Tip.IsEmpty() ? BuildText::Label(TEXT("已放置"),TEXT("Placed")) :
+            FText::Format(BuildText::Label(TEXT("已放置    ·    下一件  {0}"),TEXT("Placed    ·    Next  {0}")),Tip);
+    }
     // 爆破和敲击接头只展示当前工具的回执。
     if ((ActionMode == EGHBuildAction::Blast || ActionMode == EGHBuildAction::StrikeJoint) &&
         Walker->GetBuildReply().Action != ActionMode)
         return Tip;
     if (Tip.IsEmpty()) return Feedback;
     if (ActionMode == EGHBuildAction::Winch || ActionMode == EGHBuildAction::StrikeJoint ||
-        ActionMode == EGHBuildAction::Reinforce || ActionMode == EGHBuildAction::DoorFrame || IsShooting())
+        ActionMode == EGHBuildAction::Shorten || ActionMode == EGHBuildAction::Dismantle || IsShooting())
         return FText::Format(LOCTEXT("ToolNotice","{0}   ·   {1}"), Feedback, Tip);
     if (ActionMode == EGHBuildAction::Blast && BuildPreview)
         return FText::Format(LOCTEXT("RemovalNotice","{0}   ·   {1}"), Feedback, Tip);

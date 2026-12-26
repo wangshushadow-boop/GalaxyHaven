@@ -2,6 +2,8 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Abilities/GHSkillCatalog.h"
+#include "Building/GHPartShape.h"
+#include "Building/GHBlueprintComponent.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Journey/GHQuestCatalog.h"
 #include "Action/GHActions.h"
@@ -21,6 +23,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHStock.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
@@ -71,6 +74,12 @@ namespace GH::JourneyTests
         uint64 SurveyId = 0;
         bool bWon = false;
         int32 BuildOperation = 0;
+        FGHBuildReply Placed;
+        int32 PlatformUpload = 0;
+        int32 RefitUpload = 0;
+        int32 RefitOperation = 0;
+        FGHBuildRequest RefitRequest;
+        TArray<int32> MillSupports;
         TWeakObjectPtr<AGHPlanetCharacter> Partner;
         FVector LocalStart = FVector::ZeroVector;
         FVector RemoteStart = FVector::ZeroVector;
@@ -331,6 +340,26 @@ namespace GH::JourneyTests
         bool PlaceFloor(AGHPlanetCharacter& Local, AGHPlanetCharacter* Other = nullptr)
         {
             using namespace GH::Building;
+            auto* Book = Local.GetController()->FindComponentByClass<UGHBlueprintComponent>();
+            if (!Book) return Fail(TEXT("缺少组合组件"));
+            if (!PlatformUpload)
+            {
+                FBlueprintDesign Design;
+                for (int32 Y : {0,-20,20,-40,40,-60,60})
+                {
+                    auto& P = Design.Parts.AddDefaulted_GetRef();
+                    P.Kind = EPart::Module;
+                    P.Id = Design.Parts.Num();
+                    P.LocalCm = FIntVector(0,Y,10);
+                    P.Spec.Material = 1;
+                    P.Spec.Shape = EGHShape::Rod2;
+                    P.Rotation = 2;
+                }
+                PlatformUpload = Book->Register(Design);
+                return PlatformUpload ? false : Fail(TEXT("台面设计登记未发送"));
+            }
+            if (Book->Completed() != PlatformUpload) return false;
+            if (Book->Result() != EPlacement::Ready) return Fail(TEXT("台面设计登记失败"));
             const FVector Mid = Other ? (Local.GetActorLocation() + Other->GetActorLocation()) * .5 : Local.GetActorLocation();
             const FVector Up = (Mid - Planet::HomeCenter).GetSafeNormal();
             const FVector Across = Other ? Up.Cross(Other->GetActorLocation() - Local.GetActorLocation()).GetSafeNormal() :
@@ -339,17 +368,22 @@ namespace GH::JourneyTests
             for (int32 Angle = 0; Angle < 360; Angle += 15)
             {
                 const FVector Eye = Mid + Across.RotateAngleAxis(Angle, Up) * Range + Up * 250;
-                FPiece Preview;
+                FConstructionPlan Plan;
                 FGHBuildRequest Build;
-                if (Local.PreviewBuild(Eye, -Up, EPart::Foundation, 0, Preview, Build) != EPlacement::Ready) continue;
-                const FVector Center = Preview.Floor.GetLocation();
-                // 地基会随坡面最高采样点抬高，参与建厂的玩家都必须能看到建成后的台面。
+                if (Book->Preview(Eye,-Up,0,false,Plan,Build) != EPlacement::Ready ||
+                    Plan.Added.Num() != 7 || Plan.Cost.Required(Stock::Index(1,EGHShape::Rod2)) != 7) continue;
+                const auto Mount = AGHFieldStation::MillPose(Plan.Added[0]);
+                TArray<int32> Supports;
+                if (!Mount || !AGHFieldStation::MillSupport(*Mount,Plan.Added,Supports) || Supports.Num() != 7)
+                    continue;
+                const FVector Center = Mount->GetLocation();
+                // 参与建厂的玩家都必须能看到建成后的台面，射线终点稍离开实体表面。
                 const auto CanSeeTop = [&](const AGHPlanetCharacter& Walker)
                 {
                     const FVector From = Walker.GetActorLocation() + Walker.GetActorUpVector() * 50;
                     return FVector::Dist(Center, Walker.GetActorLocation()) <= 590 &&
-                        Preview.Floor.InverseTransformPosition(From).Z > 10 &&
-                        !Local.GetWorld()->LineTraceTestByChannel(From, Center, ECC_Visibility,
+                        Mount->InverseTransformPosition(From).Z > 10 &&
+                        !Local.GetWorld()->LineTraceTestByChannel(From, Center + Mount->GetUnitAxis(EAxis::Z), ECC_Visibility,
                             FCollisionQueryParams(SCENE_QUERY_STAT(MillTest), true, &Walker));
                 };
                 if (!CanSeeTop(Local) || (Other && !CanSeeTop(*Other))) continue;
@@ -370,7 +404,7 @@ namespace GH::JourneyTests
             const auto& Pieces = Galaxy->GetHomePieces();
             if (!bFirst)
             {
-                // 在同一地基上重复申请，不能扣掉第二人的木材。
+                // 在同一台面上重复申请，不能扣掉第二人的木材。
                 if (Step == 1)
                 {
                     for (auto* Station : TActorRange<AGHFieldStation>(World))
@@ -378,32 +412,57 @@ namespace GH::JourneyTests
                             return Send(Journey, Action::BuildMill, 2, EExpect::Refusal);
                     return false;
                 }
-                if (Bag.Quantity(Inventory::Wood) != InitialWood || State.Mill)
+                if (Bag.Quantity(Inventory::Wood) != InitialWood || Bag.StockCount(1,EGHShape::Rod2) != 7 || State.Mill)
                     return Fail(TEXT("重复建厂扣料"));
                 return Finish(State, Bag);
             }
-            const auto& Placed = Local.GetBuildReply();
+            if (Step == 9)
+            {
+                const auto& Removed = Local.GetBuildReply();
+                if (Removed.Operation != BuildOperation) return false;
+                if (Removed.Result != EPlacement::Ready) return Fail(TEXT("领取后拆除台面仍被拒绝"));
+                if (Galaxy->GetBuildRevision() < Removed.Revision || Bag.Revision < Removed.InventoryRevision ||
+                    IsValid(State.Mill)) return false;
+                int32 Lost = 0;
+                for (const auto& P : Pieces) Lost += int32(P.bRemoved);
+                if (Removed.Revision != Placed.Revision+1 || Pieces.Num() != 7 || Lost != 1 ||
+                    State.Order != EGHOrder::Collected || Bag.Quantity(Inventory::Plank) != 1 ||
+                    Bag.Quantity(Inventory::Wood) != InitialWood+5 || Bag.StockCount(1,EGHShape::Rod2))
+                    return Fail(TEXT("失去支撑后工厂、成品或拆除返料不符"));
+                UE_LOG(LogTemp,Display,TEXT("NetworkMill collected=1 released=%d removed=1 wood_return=10 plank=1"),
+                    MillSupports.Num());
+                return Finish(State,Bag);
+            }
+            if (Step == 3) Placed = Local.GetBuildReply();
             if (Step >= 3)
             {
-                if (Placed.Operation != BuildOperation || Galaxy->GetBuildRevision() < Placed.Revision) return false;
+                if (Placed.Operation != BuildOperation || Galaxy->GetBuildRevision() < Placed.Revision ||
+                    Bag.Revision < Placed.InventoryRevision) return false;
                 if (Placed.Result != EPlacement::Ready || Galaxy->GetBuildRevision() != Placed.Revision ||
-                    Pieces.Num() != 1 || Pieces[0].Id != Placed.PieceId || !Pieces[0].Fixed() || Pieces[0].Drill.Edited())
-                    return Fail(TEXT("地基未建成或遭到钻切"));
+                    Pieces.Num() != 7 || Pieces[0].Id != Placed.PieceId ||
+                    Pieces.ContainsByPredicate([](const FPiece& P){
+                        return !P.GroundModule() || P.Spec.Shape != EGHShape::Rod2 || P.Spec.Material != 1 ||
+                            !P.Fixed() || P.Drill.Edited();
+                    }))
+                    return Fail(TEXT("台面未建成或遭到钻切"));
             }
             if (Step >= 5 && Step <= 7)
             {
                 // 钻机回执和工单复制走不同通道。期间只允许原工单自然完工一次。
                 const auto& Start = Journey.Last();
                 const bool bReady = State.Order == EGHOrder::Ready;
-                if (!IsValid(State.Mill) || State.Mill->FloorId != Placed.PieceId ||
+                if (!IsValid(State.Mill) || !State.Mill->HasSupport() ||
                     (!bReady && State.Order != EGHOrder::Running) || State.Revision != Start.Revision + int32(bReady) ||
                     State.OrderId != Request.OrderId + 1 || State.OrderDefinitionId != Request.DefinitionId ||
                     State.OrderFacilityId != 8001 || State.Consumed(Inventory::Wood) != 2 || State.Produced(Inventory::Plank) != 1 ||
                     Bag.Revision != Start.Inventory || Bag.Layout.Version != Start.Layout ||
                     Bag.Quantity(Inventory::Wood) != InitialWood - 5 || Bag.Quantity(Inventory::Plank))
                     return Fail(TEXT("钻切前后锯木厂、工单或库存变化"));
-                if (!AGHFieldStation::InUse(*World, Placed.PieceId))
-                    return Step == 5 ? false : Fail(TEXT("领取前地基保护消失"));
+                // 开工回执与设施保护标记分属不同对象，先等中央承重杆的标记到达。
+                if (Step == 5 && !AGHFieldStation::InUse(*World,Placed.PieceId)) return false;
+                for (const auto& Part : Pieces)
+                    if ((CheckDismantle(*World,Part) == EPlacement::MillInUse) != MillSupports.Contains(Part.Id))
+                        return Fail(TEXT("工单保护范围与真实台面足迹不一致"));
             }
             switch (Step)
             {
@@ -411,39 +470,109 @@ namespace GH::JourneyTests
                 return Send(Journey, Action::Harvest, 2);
             case 2:
             {
+                if (Bag.StockCount(1,EGHShape::Rod2) != 7) return Fail(TEXT("台面施工前应有七根两米方材"));
                 for (auto* Peer : TActorRange<AGHPlanetCharacter>(World))
                     if (Peer != &Local && Peer->GetLocalRole() == ROLE_SimulatedProxy) return PlaceFloor(Local, Peer);
                 return false;
             }
             case 4:
+            {
                 if (!IsValid(State.Mill)) return false;
-                if (State.Mill->FloorId != Pieces[0].Id || State.Mill->FacilityId != 8001 ||
+                if (!State.Mill->HasSupport()) return false;
+                if (State.Mill->FacilityId != 8001 ||
+                    FMath::Abs(Pieces[0].Floor.InverseTransformPosition(State.Mill->GetActorLocation()).Z-20.) > 1. ||
                     Bag.Quantity(Inventory::Wood) != InitialWood - 3)
                     return Fail(TEXT("锯木厂归属或成本错误"));
+                // 服务端可以把设施居中或横移半格。由实际安装位置反算足迹，消除 Actor 复制的位置量化。
+                auto Mount = AGHFieldStation::MillPose(Pieces[0]);
+                if (!Mount) return Fail(TEXT("中央木方缺少顶面"));
+                const double Shift = Mount->InverseTransformPosition(State.Mill->GetActorLocation()).Y;
+                Mount->AddToTranslation(Mount->GetUnitAxis(EAxis::Y)*FMath::GridSnap(Shift,10.));
+                if (!AGHFieldStation::MillSupport(*Mount,Pieces,MillSupports) ||
+                    !MillSupports.Contains(Placed.PieceId) || (MillSupports.Num()!=6 && MillSupports.Num()!=7))
+                    return Fail(TEXT("无法从已建锯木厂还原承重成员"));
+                UE_LOG(LogTemp, Display, TEXT("NetworkMill module floor=%d top=20 rods=7->0"), Pieces[0].Id);
                 return Send(Journey, Action::Start, 5);
+            }
             case 3:
             case 5:
             {
                 const auto& Part = Pieces[0];
+                auto* Book = Local.GetController()->FindComponentByClass<UGHBlueprintComponent>();
+                if (!Book) return Fail(TEXT("缺少现场改造组件"));
                 const FVector Up = Part.Floor.GetUnitAxis(EAxis::Z);
                 const FVector Eye = Part.Floor.GetLocation() + Up * 150;
                 Planet::FTerrainBrush Brush(Planet::ETool::Dig, 6);
                 Brush.Tune(World);
                 FHitResult Hit;
                 const auto Trace = Local.TraceBrush(Brush, Eye, -Up, Hit);
-                if (!Part.Owns(Cast<UGHBuildingBox>(Hit.GetComponent()))) return Fail(TEXT("钻机未命中同一地基"));
+                if (!Part.Owns(Cast<UGHBuildingBox>(Hit.GetComponent()))) return Fail(TEXT("钻机未命中同一台面"));
                 if (Step == 3)
                 {
+                    if (Bag.StockCount(1,EGHShape::Rod2) != 0 || Bag.Revision != Placed.InventoryRevision)
+                        return Fail(TEXT("台面应一次扣完七根方材"));
                     if (Trace != Planet::EBrushResult::Ready || CheckDismantle(*World, Part) != EPlacement::Ready)
-                        return Fail(TEXT("未建厂就禁止钻切地基"));
+                        return Fail(TEXT("未建厂就禁止钻切台面"));
+                    // 先登记并报价真实改造，确认替换平台木方的唯一阻碍是后来开工的设施。
+                    if (!RefitUpload)
+                    {
+                        FBlueprintDesign Draft;
+                        TArray<FPiece> Selected;
+                        if (Bag.StockCount(2,EGHShape::Rod2) != 1 || !Part.GroundModule() || !Part.Contacts)
+                            return Fail(TEXT("改造前缺少两米石材或目标未接地"));
+                        const auto From = Local.GetActorLocation()+Local.GetActorUpVector()*50.;
+                        FCollisionQueryParams Query(SCENE_QUERY_STAT(MillRefit),true,&Local);
+                        if (Part.Body.IsValid()) Query.AddIgnoredComponent(Part.Body.Get());
+                        const auto Center = Part.Pose().GetLocation();
+                        UE_LOG(LogTemp,Display,TEXT("NetworkMill refit wood=%d stone=%d anchor=%d contacts=%d center_blocked=%d top_blocked=%d"),
+                            Bag.StockCount(1,EGHShape::Rod2),Bag.StockCount(2,EGHShape::Rod2),Part.FloorId,Part.Contacts,
+                            int32(World->LineTraceTestByChannel(From,Center,ECC_Visibility,Query)),
+                            int32(World->LineTraceTestByChannel(From,Center+Up*10.,ECC_Visibility,Query)));
+                        if (CaptureBlueprint(Pieces,{Part.Id},Part.Id,Draft,Selected) != EPlacement::Ready)
+                            return Fail(TEXT("采集锯木厂台面木方失败"));
+                        Draft.Parts[0].Spec.Material = 2;
+                        RefitUpload = Book->RegisterRefit(Draft,{Part.Id},Part.Id);
+                        return RefitUpload ? false : Fail(TEXT("原地换材登记失败"));
+                    }
+                    if (Book->Completed() != RefitUpload) return false;
+                    FConstructionPlan Plan;
+                    const auto Status = Book->Preview(Eye,-Up,0,false,Plan,RefitRequest);
+                    if (Book->Result() != EPlacement::Ready || Status != EPlacement::Ready ||
+                        Plan.Retired != TArray<int32>{0} || Plan.Added.Num() != 1 ||
+                        Plan.Added[0].Id == Part.Id || Plan.Cost.Required(Stock::Index(2,EGHShape::Rod2)) != 1)
+                        return Fail(*FString::Printf(TEXT("开工前中央木方换料失败 登记=%d 预览=%d 移除=%d 新增=%d 石料=%d 报价=%d"),
+                            int32(Book->Result()),int32(Status),Plan.Retired.Num(),Plan.Added.Num(),
+                            Bag.StockCount(2,EGHShape::Rod2),Plan.Cost.Required(Stock::Index(2,EGHShape::Rod2))));
                     return Send(Journey, Action::BuildMill, 4);
                 }
                 if (Trace != Planet::EBrushResult::Blocked || CheckDismantle(*World, Part) != EPlacement::MillInUse)
-                    return Fail(TEXT("本地预览未保护工单地基"));
-                FPiece Preview;
+                    return Fail(TEXT("本地预览未保护工单台面"));
                 FGHBuildRequest Build;
-                if (Local.PreviewBuild(Eye, -Up, EPart::Decor, 0, Preview, Build, true)
-                    != EPlacement::Occupied) return Fail(TEXT("摆件不得占用锯木厂的操作区"));
+                FPiece Preview;
+                FGHPartSpec Spec;
+                Spec.Material = 2;
+                Spec.Shape = EGHShape::Rod2;
+                if (Local.PreviewBuild(Eye, -Up, Spec, 0, Preview, Build) == EPlacement::Ready)
+                    return Fail(TEXT("新增方材不得占用锯木厂的操作区"));
+                if (!RefitOperation)
+                {
+                    FConstructionPlan Plan;
+                    if (Book->Preview(Eye,-Up,0,false,Plan,Build) != EPlacement::MillInUse ||
+                        !Plan.Retired.IsEmpty() || !Plan.Added.IsEmpty())
+                        return Fail(TEXT("加工期间不能替换台面方材"));
+                    // 施工和开工已改变库存，使用当前版本以排除旧报价拒绝。
+                    RefitRequest.InventoryRevision = Bag.Revision;
+                    RefitOperation = Local.SubmitBuild(RefitRequest);
+                    return RefitOperation ? false : Fail(TEXT("未能验证专服改造保护"));
+                }
+                const auto& Rejected = Local.GetBuildReply();
+                if (Rejected.Operation != RefitOperation) return false;
+                if (Rejected.Result != EPlacement::MillInUse || Rejected.Action != EGHBuildAction::Blueprint ||
+                    Rejected.Revision != Placed.Revision || Rejected.PieceId ||
+                    Rejected.InventoryRevision != Bag.Revision || Bag.StockCount(2,EGHShape::Rod2) != 1)
+                    return Fail(*FString::Printf(TEXT("专服改造拒绝或库存状态不符，结果 %d"),int32(Rejected.Result)));
+                UE_LOG(LogTemp,Display,TEXT("NetworkMill refit protected=1 floor=%d rev=%d inventory=%d"),
+                    Part.Id,Placed.Revision,Bag.Revision);
                 // 即使客户端已拦截，仍发送同一命中，核对专服独立判定的拒绝原因。
                 Local.Equip(EGHHeldItem::Drill);
                 if (Local.HeldItem() != EGHHeldItem::Drill) return Fail(TEXT("未能装备钻机"));
@@ -454,7 +583,7 @@ namespace GH::JourneyTests
             }
             case 6:
                 if (!Local.WasBrushRejected()) return false;
-                if (Local.GetBrushFeedback().ToString() != TEXT("请先移走地基上的生产设施"))
+                if (Local.GetBrushFeedback().ToString() != TEXT("请先完成支撑上的生产工单"))
                     return Fail(*FString::Printf(TEXT("钻切未触达设施保护，反馈为 %s"), *Local.GetBrushFeedback().ToString()));
                 UE_LOG(LogTemp, Display, TEXT("NetworkMill drill protected=1 floor=%d rev=%d order=%d inventory=%d"),
                     Placed.PieceId, Placed.Revision, State.OrderId, Bag.Revision);
@@ -464,9 +593,30 @@ namespace GH::JourneyTests
                 if (State.Order != EGHOrder::Ready) return false;
                 return Send(Journey, Action::Collect, 8);
             case 8:
+            {
                 if (Bag.Quantity(Inventory::Plank) != 1 || Bag.Quantity(Inventory::Wood) != InitialWood - 5)
-                    return Fail(TEXT("地基工单产出错误"));
-                return Finish(State, Bag);
+                    return Fail(TEXT("台面工单产出错误"));
+                for (const auto& Part : Pieces)
+                    if (CheckDismantle(*World,Part) != EPlacement::Ready) return false;
+                // 实际拆掉一根支撑，让服务端根据剩余覆盖撤销设施，已领成品仍留在背包。
+                FGHBuildRequest Intent, Actual;
+                Intent.Action = EGHBuildAction::Dismantle;
+                Intent.Eye = Local.GetActorLocation()+Local.GetActorUpVector()*50.;
+                for (const auto& Part : Pieces)
+                {
+                    if (!MillSupports.Contains(Part.Id)) continue;
+                    const auto Top = Part.Pose().GetLocation()+Part.Floor.GetUnitAxis(EAxis::Z)*9.9;
+                    Intent.Aim = (Top-Intent.Eye).GetSafeNormal();
+                    FConstructionPlan Plan;
+                    if (Local.PreviewStock(Intent,Plan,Actual) != EPlacement::Ready || Plan.Retired.Num()!=1 ||
+                        !Pieces.IsValidIndex(Plan.Retired[0]) || !MillSupports.Contains(Pieces[Plan.Retired[0]].Id) ||
+                        Plan.Cost.Returns[Inventory::Wood] != 10*Stock::UnitsPerItem) continue;
+                    BuildOperation = Local.SubmitBuild(Actual);
+                    Step = 9;
+                    return BuildOperation ? false : Fail(TEXT("领取后未能发送拆除请求"));
+                }
+                return Fail(TEXT("领取后没有可拆除的台面支撑"));
+            }
             }
             return Fail(TEXT("未知建厂步骤"));
         }
@@ -497,7 +647,7 @@ namespace GH::JourneyTests
                 if (Pieces.IsEmpty()) return false;
                 AGHFieldStation* Station = nullptr;
                 for (auto* Actor : TActorRange<AGHFieldStation>(World))
-                    if (Actor->FloorId == Pieces[0].Id) Station = Actor;
+                    if (Actor->FloorId && Actor->FacilityId == 8091) Station = Actor;
                 if (!Station || !Station->HasSupport()) return false;
                 if (Station->FacilityId != 8091) return Fail(TEXT("晚加入者设施编号不符"));
                 const bool bProtected = AGHFieldStation::InUse(*World, Station->FloorId);
@@ -527,8 +677,10 @@ namespace GH::JourneyTests
                     return PlaceFloor(Local);
                 case 4:
                     if (Local.GetBuildReply().Operation != BuildOperation) return false;
-                    if (Local.GetBuildReply().Result != Building::EPlacement::Ready) return Fail(TEXT("砖坊地基放置失败"));
-                    if (Pieces.IsEmpty()) return false;
+                    if (Local.GetBuildReply().Result != Building::EPlacement::Ready) return Fail(TEXT("砖坊台面放置失败"));
+                    if (Pieces.IsEmpty() || Bag.Revision < Local.GetBuildReply().InventoryRevision) return false;
+                    if (Pieces.Num() != 7 || !Pieces[0].GroundModule() || Bag.StockCount(1,EGHShape::Rod2))
+                        return Fail(TEXT("砖坊台面应扣除七根落地方材"));
                     ToggleCamp();
                     ++Step;
                     return false;
@@ -539,7 +691,8 @@ namespace GH::JourneyTests
                     if (!bBuild)
                     {
                         if (!IsValid(State.Mill)) return false;
-                        if (State.Mill->FloorId != Pieces[0].Id || State.Mill->FacilityId != Facility->Id ||
+                        if (!State.Mill->HasSupport()) return false;
+                        if (State.Mill->FacilityId != Facility->Id ||
                             Bag.Quantity(Wood) != InitialWood - 2 || Bag.Quantity(Metal) != 3)
                             return Fail(TEXT("砖坊编号、归属或建造费用不符"));
                     }

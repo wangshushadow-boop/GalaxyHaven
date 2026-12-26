@@ -312,6 +312,17 @@ def log_directory():
     return logs
 
 
+def choose_clients():
+    print("\n本机全物品测试，按 B 建造，按 J 进入营地工作台，按 Tab 查看背包")
+    print("[1] 启动一个客户端")
+    print("[2] 启动两个客户端，连接同一颗星球")
+    while True:
+        answer = input("请选择客户端数量，直接回车默认 1 个：").strip() or "1"
+        if answer in ("1", "2"):
+            return int(answer)
+        print("请输入 1 或 2。")
+
+
 def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=False, debug_web=False, replay=None, record=False):
     session = Path(tempfile.mkdtemp(prefix="NetDebug-", dir=log_directory()))
     print("本次联调日志", session, flush=True)
@@ -396,7 +407,7 @@ def main():
     launch.add_argument("--debug-window", action="store_true", help="首端启动时自动打开调参窗口，默认按 F10 打开")
     launch.add_argument("--training", action="store_true", help="本机专服启用战斗训练场")
     launch.add_argument("--all-items", action="store_true", help="本机测试服开局发放全部可用物品")
-    launch.add_argument("--clients", type=int, choices=(1, 2), help="本机游戏窗口数量，默认 1 个")
+    launch.add_argument("--clients", choices=("1", "2", "ask"), help="本机游戏窗口数量，默认 1 个，ask 在启动前询问")
     launch.add_argument("--address", default="127.0.0.1:7777", help="客户端连接地址")
     launch.add_argument("--seed", type=seed_value, help="服务端的银河种子")
     args = parser.parse_args()
@@ -447,7 +458,7 @@ def main():
             modules = [f"-Module={item['Name']}" for item in project["Modules"]
                        if "Editor" in item.get("TargetAllowList", ["Editor"])]
             build_target(root, host, TARGETS["editor"], "-NoHotReloadFromIDE", "-NoEngineChanges", *modules)
-            print("游戏模块已就绪，正在启动……", flush=True)
+            print("游戏模块已就绪。", flush=True)
         entry = "/Engine/Maps/Entry" + (f"?GalaxySeed={args.seed}" if args.seed else "")
         modes = {"editor": [],
                  "server": [entry, "-server", "-log", "-port=7777"],
@@ -456,7 +467,8 @@ def main():
             server = [entry, "-server", "-nullrhi", "-port=7777", "-nosplash"]
             if args.mode == "building":
                 server.append("-GHFullBag")
-            run_multiplayer(editor, server + server_flags, play_clients=args.clients or 1, debug_window=args.debug_window)
+            clients = choose_clients() if args.clients == "ask" else int(args.clients or 1)
+            run_multiplayer(editor, server + server_flags, play_clients=clients, debug_window=args.debug_window)
         elif args.mode == "multiplayer":
             if args.debug_world:
                 import debug_tools

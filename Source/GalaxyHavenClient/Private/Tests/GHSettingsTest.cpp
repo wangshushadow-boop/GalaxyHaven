@@ -6,6 +6,7 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Components/DynamicMeshComponent.h"
+#include "Components/LineBatchComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -125,20 +126,28 @@ bool FGHSettingsTest::RunTest(const FString&)
             TestTrue(TEXT("主键"),Settings->Resolve(Forward,{})==EKeys::W && !Settings->Resolve(EKeys::W,{}).IsValid());
             TestTrue(TEXT("备用键"),Settings->Resolve(EKeys::O,Ctrl)==EKeys::W);
             TestTrue(TEXT("动态提示"),Settings->Hint(INVTEXT("W 前进")).ToString().StartsWith(Settings->Label(EKeys::W).ToString()));
+            for (const TCHAR* Suffix : {TEXT("靠左"), TEXT("装填中"), TEXT("靠右")})
+                TestEqual(TEXT("提示末字不能被当作鼠标按键"),Settings->Hint(FText::FromString(Suffix),true).ToString(),FString(Suffix));
             TestTrue(TEXT("独立 HUD 偏好"),Settings->On(EId::FPS)==Run->bSecond);
-            TestTrue(TEXT("建造偏好"),Settings->Snapping(false) && !Settings->Snapping(true) &&
-                Settings->Rotation(true,90)==180 && Settings->Rotation(false,15)==45 && Settings->Rotation(false,30)==30);
+            TestTrue(TEXT("移除旧模式快捷键，保留蹲伏与旋转"),
+                !Settings->Resolve(EKeys::G,{}).IsValid() && Settings->Resolve(EKeys::C,{}) == EKeys::C &&
+                Settings->Resolve(EKeys::R,{}) == EKeys::R);
+            TestTrue(TEXT("建造偏好与重置键独立保存"), Settings->On(EId::Grid) && !Settings->On(EId::Guides) &&
+                Settings->Get(EId::Opacity)==.5 && Settings->Resolve(EKeys::RightAlt,{})==EKeys::LeftAlt);
             TestFalse(TEXT("个人配置写入成功"),Settings->Failed());
         };
+        const auto BuildKey = Run->bReload ? EKeys::NumPadEight : EKeys::B;
         switch (Run->Step)
         {
         case 0:
             if (!View->HasKeyboardFocus()) return false;
             Run->bLook = View->IsMouseLook();
-            TestTrue(TEXT("背包默认使用 Tab 和 I，B 未绑定"),Settings->Resolve(EKeys::Tab,{})==EKeys::Tab &&
-                Settings->Resolve(EKeys::I,{})==EKeys::Tab && !Settings->Resolve(EKeys::B,{}).IsValid());
-            Tap(EKeys::B);
-            TestTrue(TEXT("B 不打开建造目录或改变视角"),!View->bBagOpen && View->IsMouseLook()==Run->bLook);
+            TestTrue(TEXT("建造和背包分开绑定"),Settings->Resolve(EKeys::Tab,{})==EKeys::Tab &&
+                Settings->Resolve(EKeys::I,{})==EKeys::Tab && Settings->Resolve(BuildKey,{})==EKeys::B);
+            Tap(BuildKey);
+            TestTrue(TEXT("按键打开独立建造目录"),!View->bBagOpen && View->BlueprintActive());
+            Tap(BuildKey);
+            TestTrue(TEXT("关闭后恢复镜头"),!View->BlueprintActive() && View->IsMouseLook()==Run->bLook);
             if (Run->bReload)
             {
                 CheckValues();
@@ -241,22 +250,18 @@ bool FGHSettingsTest::RunTest(const FString&)
             Slate.ProcessKeyUpEvent(Chord);
             TestTrue(TEXT("恢复按键页后可录入新组合键"),Settings->Resolve(EKeys::S,{})==EKeys::S &&
                 Settings->Resolve(EKeys::O,Ctrl)==EKeys::W);
+            TestTrue(TEXT("建造独立改键"),Settings->Bind(Settings->Conflict(FInputChord(EKeys::B)),FInputChord(EKeys::NumPadEight)));
             TestFalse(TEXT("保留调试键"),Settings->Bind(1,FInputChord(EKeys::F10)));
             if (!Page(3)) return false;
             break;
         }
         case 9:
-            if (!TestTrue(TEXT("建造控件"),FindWidget(View.ToSharedRef(),"Snap").IsValid())) return true;
-            TestTrue(TEXT("新档默认吸附，按住临时关闭"), Settings->Snapping(false) && !Settings->Snapping(true));
-            Settings->Set(EId::Snap,0);
-            TestTrue(TEXT("按住开启模式仍可选"), !Settings->Snapping(false) && Settings->Snapping(true));
-            Settings->Set(EId::Snap,2);
-            TestTrue(TEXT("始终吸附"),Settings->Snapping(false) && Settings->Snapping(true));
-            Settings->Set(EId::Snap,3);
-            TestFalse(TEXT("禁止吸附"),Settings->Snapping(false) || Settings->Snapping(true));
-            Settings->Set(EId::Snap,1);
-            Settings->Set(EId::BaseTurn,3);
-            Settings->Set(EId::WallTurn,2);
+            if (!TestTrue(TEXT("仅保留统一拼装选项，旧吸附与分件步长已退役"),
+                FindWidget(View.ToSharedRef(),"Reverse").IsValid() &&
+                !FindWidget(View.ToSharedRef(),"Snap") && !FindWidget(View.ToSharedRef(),"WallTurn") &&
+                !FindWidget(View.ToSharedRef(),"BaseTurn"))) return true;
+            TestTrue(TEXT("新档开启拼装网格和接面标记"),Settings->On(EId::Grid) && Settings->On(EId::Guides));
+            Settings->Set(EId::Guides,0);
             Settings->Set(EId::Opacity,.5);
             if (!Page(4)) return false;
             break;
@@ -284,10 +289,18 @@ bool FGHSettingsTest::RunTest(const FString&)
             TestTrue(TEXT("修饰键松开后，重复事件仍沿用按下时的移动绑定"),View->HeldKeys.Contains(EKeys::W));
             SendWalkKey(EKeys::O,false);
             TestTrue(TEXT("先松 Ctrl 也能停止移动"),View->HeldKeys.IsEmpty());
-            SendWalkKey(EKeys::RightAlt,true);
-            TestFalse(TEXT("按住备用吸附键关闭"),View->SnapHeld());
-            SendWalkKey(EKeys::RightAlt,false);
-            TestTrue(TEXT("松开重新吸附"),View->SnapHeld());
+            Tap(EKeys::Three);
+            SendWalkKey(EKeys::Z,true);
+            TestTrue(TEXT("按住解除吸附"),View->Placement.Free() && !View->Placement.bFree);
+            SendWalkKey(EKeys::Z,false);
+            TestFalse(TEXT("松开恢复吸附"),View->Placement.Free());
+            View->AlignBuild(GH::Building::EAlignmentCommand::Right);
+            View->AlignBuild(GH::Building::EAlignmentCommand::Down);
+            TestTrue(TEXT("方材使用 20 cm 错位步进"),View->PartSpec.Shape == EGHShape::None &&
+                View->Placement.FaceOffset == FIntPoint(1,-1));
+            Tap(EKeys::RightAlt);
+            TestTrue(TEXT("备用键复位朝向和错位，保留规格"),View->Placement.FaceOffset == FIntPoint::ZeroValue &&
+                View->PartSpec.Shape == EGHShape::None && !View->Placements.Pending());
             SendWalkKey(Forward,true);
             SendWalkKey(EKeys::LeftShift,true);
             Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::LeftControl,Ctrl,0,false,0,0));
@@ -300,28 +313,40 @@ bool FGHSettingsTest::RunTest(const FString&)
             TestFalse(TEXT("清理前按下的 Ctrl 在恢复后松开不会触发翻滚"),View->Walker->HasPendingRoll());
             // 对实际预览组件验材质、网格和缓存失效，避免只验证配置文件。
             auto Show = [&] {
-                View->Buildings.ShowPreview(*View->Camera.Get(),View->TerrainMaterial.Get(),{},GH::Building::EOutline::Ready);
+                GH::Building::FPiece Plate;
+                Plate.Kind = GH::Building::EPart::Module;
+                Plate.Id = Plate.FloorId = 1;
+                Plate.Spec = View->PartSpec;
+                Plate.Spec.Shape = EGHShape::Rod4;
+                Plate.LocalCm = FIntVector(0,0,10);
+                View->Buildings.ShowPreview(*View->Camera.Get(),View->TerrainMaterial.Get(),Plate,GH::Building::EOutline::Ready);
+                View->Construction.Outlines.MarkSurface(Plate,{},Settings->On(EId::Grid),Settings->On(EId::Guides));
+                View->Construction.Outlines.Show(*View->Camera.Get());
             };
             Show();
             auto* Mesh = View->Camera->FindComponentByTag<UDynamicMeshComponent>(TEXT("HomeBuildingPreview"));
             auto* Material = Mesh ? Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(0)) : nullptr;
             if (!TestTrue(TEXT("半透明材质生效"),Material && Material->K2_GetScalarParameterValue("PreviewOpacity")==.5f)) return true;
-            const int32 WithGrid=Mesh->GetMesh()->TriangleCount();
+            auto* Grid = View->Camera->FindComponentByClass<ULineBatchComponent>();
+            if (!TestTrue(TEXT("四米杆共 19 处内部刻度，每处四条边"),Grid && Grid->BatchedLines.Num() == 19*4))
+                return true;
             Settings->Set(EId::Grid,0);
             Settings->Reset(EId::Opacity);
             Show();
-            TestTrue(TEXT("关闭地基网格并还原材质"),Mesh->GetMesh()->TriangleCount()<WithGrid &&
+            TestTrue(TEXT("关闭面内网格并还原材质"),Grid->BatchedLines.IsEmpty() &&
                 Mesh->GetMaterial(0)==View->TerrainMaterial.Get());
             Settings->Reset(EId::Grid);
             Settings->Set(EId::Opacity,.5);
             View->Buildings.HidePreview();
             View->Placement.Turns=0;
             Settings->Set(EId::Reverse,1);
-            View->AdjustPlacement(GH::Building::EPart::Foundation,1,false,false);
-            TestEqual(TEXT("按个人步长反向转动实际地基"),int32(View->Placement.Turns),
-                (24-View->TurnStep(GH::Building::EPart::Foundation)/15)%24);
+            Tap(EKeys::R);
+            TestEqual(TEXT("反向旋转木方一个四分之一圈"),View->Placement.Turns,3);
+            Tap(EKeys::Four);
+            Tap(EKeys::R);
+            TestTrue(TEXT("石方也使用相同四向旋转"),View->PartSpec.Material == 2 && View->Placement.Turns == 3);
             Settings->Reset(EId::Reverse);
-            if (View->IsMouseLook()) Tap(EKeys::Escape);
+            if (View->bBuilding) Tap(EKeys::Escape);
             Tap(EKeys::Escape);
             break;
         }

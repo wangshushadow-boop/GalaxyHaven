@@ -12,14 +12,14 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "Scripts"), str(ROOT / "Tests")]
 import workspace
-from journey_building import BLUEPRINT, BUILDING, BUILDING_SERVER, SIEGE, SINGLE_BUILDER, STRUCTURE_LOSSES
+from journey_building import BUILDING, BUILDING_SERVER, SINGLE_BUILDER
 from journey_logs import read_log
 from journey_peers import verify_results
 
 QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
 JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
            "Actions", "Mount", "BeastAI", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
-PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "Hotbar", "BlockBridge", "BlockRepair", "Wildlife")
+PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "Hotbar", "Wildlife")
 SERVER = ("Inventory.Layout", "Inventory.SurveyPack", "Server.Philox", "Server.TrainingFight", "Server.OrderLoss",
           "Server.ProductionPose", "Server.JourneyRoutes", "Journey.CatalogRules")
 
@@ -37,7 +37,7 @@ SERVER_CASES = {
     "ContactServer": ("Server.MeleeContact",),
     "ItemServer": ("Inventory.ItemCatalog", "Server.MeleeContact"),
     "SkillServer": ("Skills.Catalog", "Server.JourneyRoutes", "Server.TrainingFight"),
-    "FacilityServer": ("Data.Tables", "GameTools.WallCatalog", "GameTools.WallReplacement",
+    "FacilityServer": ("Data.Tables",
                        "GameTools.Blast", "GameTools.BlockMaterial", "GameTools.BlueprintRules", "Journey.CatalogRules",
                        "Server.OrderLoss", "Server.JourneyRoutes", "Debug.JourneyRules", "Server.ProductionPose"),
     "QuestServer": ("Quests.Catalog", "Server.QuestRewards", "Debug.JourneyRules",
@@ -78,31 +78,38 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
         tuning = secrets.token_hex(16).upper()
         path = ROOT / "Saved/Automation" / tuning / "DefaultTuning.ini"
         path.parent.mkdir(parents=True)
-        path.write_bytes(b"[Tuning]\nBuilding.DecorTurnDeg=60\n")
+        path.write_bytes(b"[Tuning]\nBuilding.FreeDepthCm=260\n")
         if not run_session(editor, case, *args, tuning=tuning):
             return False
-        expected = ["[Tuning]", "Building.DecorTurnDeg=60", "Building.FoundationTurnDeg=45",
-                    "Building.RepeatSeconds=0.35", "Building.SnapEnterCm=18", "Building.SnapExitCm=22",
+        expected = ["[Tuning]", "Building.FreeDepthCm=260", "Building.MovePixels=7",
+                    "Building.SnapDepthCm=450", "Building.SnapEnterCm=18", "Building.SnapExitCm=22",
                     "Camera.BaseFovDeg=103", "World.DiameterM=210"]
         if path.read_text(encoding="utf-8").splitlines() != expected:
             print("写入配置不符", path, path.read_text(encoding="utf-8"))
             return False
         print("已验证配置，关闭调试工具重启一服双端", path, flush=True)
         return run_session(editor, "TuningRestart", *args, tuning=tuning)
-    if case not in BLUEPRINT and case != "BlueprintLibrary":
+    if case not in BUILDING and case != "BlueprintLibrary":
         return run_session(editor, case, *args)
     # 每轮独立的测试档位。重开用例在全部进程退出后沿用两名玩家各自的目录。
     profiles = {name: secrets.token_hex(16).upper() for name in ("Client1", "Client2")}
     base = ROOT / "Saved/Building/Blueprints"
     if any((base / slot).exists() for slot in profiles.values()):
         raise RuntimeError("蓝图测试档位已存在")
-    saved = []
     try:
-        if case == "BlueprintReload" and not run_session(editor, "BlueprintCapture", *args, profiles, saved):
-            return False
-        if case == "BlueprintMill" and not run_session(editor, "BlueprintMillReady", *args, profiles, saved):
-            return False
-        return run_session(editor, case, *args, profiles, saved)
+        if case == "StockHouseCraft":
+            # 仅本轮缩短整屋所需的采集等待。库存仍从普通开局经采集和工作台生成。
+            tuning = secrets.token_hex(16).upper()
+            path = ROOT / "Saved/Automation" / tuning / "DefaultTuning.ini"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"[Tuning]\nHarvest.WoodYield=400\nHarvest.ResourceCooldownMs=500\n")
+            try:
+                return run_session(editor, case, *args, profiles, tuning=tuning)
+            finally:
+                path.unlink(missing_ok=True)
+                if not any(path.parent.iterdir()):
+                    path.parent.rmdir()
+        return run_session(editor, case, *args, profiles)
     finally:
         # 只移除本轮自动化在新档位生成的文件。
         for slot in profiles.values():
@@ -116,23 +123,8 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
 
 def server_flags(case, automation, server_tests, build_traffic):
     flags = []
-    if case in STRUCTURE_LOSSES:
-        flags.extend([f"-GHLosses={STRUCTURE_LOSSES[case]}", f"-ExecCmds={automation} ^GalaxyHaven.Server.StructureLoss$"])
     if build_traffic and case in BUILDING:
         flags.append("-LogCmds=LogNetTraffic Log")
-    if case in ("LateJoin", "Joint", "JointBridge", "PlacementReplay"):
-        flags.append("-GHBuildPageSize=1")
-    if case == "BlueprintRoots":
-        flags.append("-GHFailFootingOnce")
-        # 先单独测地形撤锚。BlueprintRootImpact 另用正常阈值测下一步残件砸落。
-        flags.append("-ini:Game:[/Script/GalaxyHavenGameplay.GHGalaxyGameState]:FoundationImpactSpeed=10000")
-    if case == "BlueprintImpact":
-        flags.append("-GHBlueprintImpact")
-    if case == "BuildingServer":
-        flags.append("-GHProfilePlacement")
-    if case == "SnapPlacement":
-        # 只改专用服参数，客户端必须收到与本地默认值不同的档宽和上限。
-        flags.append("-ini:Game:[/Script/GalaxyHavenGameplay.GHGalaxyGameState]:BuildSettings=(LiftStepCm=18,MaxLiftSteps=4)")
     if case in ("SkillServer", "SkillVariant"):
         flags.append("-GHSkillVariantTest")
     if case in ("QuestServer", "QuestVariant"):
@@ -143,8 +135,6 @@ def server_flags(case, automation, server_tests, build_traffic):
         flags.append("-GHExpandedCatalog")
     if case == "FacilityVariant":
         flags.extend(["-GHFacilityVariantTest", "-GHJourneyTest", "-GHWildPeace"])
-    if case == "WallVariant":
-        flags.append("-GHWallVariantTest")
     if case in JOURNEY or case in ("CatalogLateJoin", "SkillVariant", "QuestVariant"):
         flags.append("-GHJourneyTest")
     if case == "ArcheryInterrupt":
@@ -160,26 +150,25 @@ def server_flags(case, automation, server_tests, build_traffic):
     elif case in ("AirCombo", "HitFeedback", "HitDebug", "HitRace", "MeleeInput", "MeleeCancel", "Actions", "PoseMix", "ArcheryInput", "Firearms", "ArcheryParty", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt"):
         flags.append("-GHArcheryRange")
     elif case in JOURNEY or case in ("SkillVariant", "QuestVariant", "WorkPose", "ToolPose", "PoseFallback", "Wildlife",
-                                     "PlayerSettings", "Hotbar", "PlacementInput", "DragWall", "BatchPlacement", "ThreeStorey"):
-        # 伤害断言、纯游荡轨迹和持续操作界面的用例需要隔离随机袭击。
+                                     "PlayerSettings", "Hotbar"):
+        # 伤害断言、纯游荡轨迹、晚加入等待和持续操作界面的用例需要隔离随机袭击。
         flags.append("-GHWildPeace")
     if case == "Wildlife":
         flags.append("-GHTraceWildlife")
     if case in ("TrainingServer", "SkillServer", "Guard", "MultiHit", "HitDebug"):
         flags.append("-GHCombatTraining")
-    if case in ("BlueprintMill", "BlueprintMillReady"):
-        flags.extend(["-GHJourneyTest", "-GHBuildPageSize=1", "-GHWildPeace", "-GHBlueprintMill"])
-    elif case == "BlueprintRace":
-        flags.extend(["-GHBlockTestStone", "-GHBuildPageSize=1", "-GHWildPeace"])
-    elif case in SIEGE or case in BLUEPRINT:
-        flags.extend(["-GHFullBag", "-GHBuildPageSize=1", "-GHWildPeace"])
-    if case in ("OpenHeight", "ModuleFit", "AssemblyRecovery", "AssemblyRefit", "MultiSupport", "CoBuildHouse", "SpiralSteps"):
+    if case in BUILDING:
+        flags.append("-GHWildPeace")
+        if case in ("StockEdit", "StockFall", "StockHouseFull"):
+            flags.append("-GHAllItems")
+        elif case not in ("StockHouse", "StockHouseCraft"):
+            flags.append("-GHFullBag")
+        if case=="StockFall":
+            flags.append("-ini:Game:[/Script/GalaxyHavenGameplay.GHGalaxyGameState]:ImpactSpeed=300")
+        if case in ("UnifiedRace", "StockEdit"):
+            flags.append("-GHBuildPageSize=1")
+    if case in ("WorkPose", "DebugPlacement"):
         flags.extend(["-GHFullBag", "-GHWildPeace"])
-    if case == "BlockRepair":
-        flags.extend(["-GHBlockTestStone", "-GHBuildPageSize=1"])
-    if case == "ThreeStoreyHouse":
-        flags.extend(["-GHKeepHouse", "-GHWildPeace", "-GHBuildPageSize=16",
-                      f"-ExecCmds={automation} ^GalaxyHaven.Server.HouseScene$"])
     if case == "HomeReopen":
         flags.extend(["-GHKeepReopenedHome", "-GHBuildPageSize=2",
                       f"-ExecCmds={automation} ^GalaxyHaven.Server.HomeScene$"])
@@ -187,6 +176,8 @@ def server_flags(case, automation, server_tests, build_traffic):
         flags.append("-GHFullBag")
     if case == "AllItems":
         flags.extend(["-GHAllItems", "-GHWildPeace"])
+    if case in ("Mill", "FacilityVariant"):
+        flags.append("-GHPlatformStock")
     if server_tests:
         flags.append(f"-ExecCmds={automation} " + "+".join("^GalaxyHaven." + t + "$" for t in server_tests))
     return flags
@@ -194,7 +185,7 @@ def server_flags(case, automation, server_tests, build_traffic):
 
 def wait_for_tests(tests, processes):
     """仅在每一个预期的自动化测试都明确成功时返回成功。"""
-    deadline = time.monotonic() + (300 if any(name.endswith((".OpenHeight", ".CoBuildHouse")) for _, name in tests) else 190)
+    deadline = time.monotonic() + 190
     failed = False
     while tests and time.monotonic() < deadline:
         for path, name in tests.copy():
@@ -220,7 +211,7 @@ def wait_for_tests(tests, processes):
 
 
 def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic, quick=False,
-                profiles=None, saved=None, tuning=None, settings=None, reload_settings=False):
+                profiles=None, tuning=None, settings=None, reload_settings=False):
     if case == "DebugWorld":
         from verify_debug_bridge import verify_world
         return verify_world(editor, port)
@@ -247,8 +238,6 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         # 在同时编译其他目标的开发机上，独立客户端不必争用 UBT 的平台探测锁。
         if os.environ.get("GH_TEST_MULTIPROCESS") == "1":
             args.append("-Multiprocess")
-        if case in STRUCTURE_LOSSES:
-            args.append(f"-GHLossSession={session}")
         if case in ("ItemServer", "ItemVariant"):
             args.append("-GHItemVariantTest")
         if settings and name.startswith("Client"):
@@ -261,11 +250,6 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             args.append("-GHTestTuning=" + (tuning[name] if isinstance(tuning, dict) else tuning))
         if profiles and name in profiles:
             args.append("-GHBlueprintProfile=" + profiles[name])
-            if name == "Client1":
-                args.append("-GHBlueprintWriter")
-                if case == "BlueprintReload":
-                    args.extend(["-GHPreviousBlueprint=" + saved[0], "-GHPreviousSite=" + saved[1],
-                                 "-GHPreviousDigest=" + saved[2]])
         if case in ("Archery", "ArcheryInterrupt", "ArcheryParty", "ArcheryInput", "WildArchery", "ArcheryQuiver"):
             args.append("-LogCmds=LogGHArchery Verbose")
         if case in ("MeleeInput", "MeleeCancel", "Actions", "TrainingServer", "ContactServer", "HitControl", "HitFeedback", "HitDebug", "HitRace"):
@@ -290,11 +274,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             args.append("-GHProfilePose")
         if case in ("DebugDisabled", "DebugInspect", "DebugLocal", "DebugPlacement"):
             args.append("-LogCmds=LogNetTraffic Log")
-        if case in BUILDING or case in ("BuildingServer", "BlockBridge", "BlockRepair"):
+        if case in BUILDING or case == "BuildingServer":
             args.append("-GHTraceBuildSync")
-        if case in ("BuildingServer", "BlueprintPlace", "BlueprintCollapse"):
-            args.append("-GHBlueprintLoad")
-        # 仅在明确请求的战斗实测中启用声音和实际包丢失，其他场景沿用原有启动方式。
         if case == "HitFeedback" and os.environ.get("GH_HIT_SOAK") == "1":
             args.append("-GHHitSoak")
         if case in ("HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel"):
@@ -328,17 +309,11 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         server, log = start("Server", "/Engine/Maps/Entry?GalaxySeed=2026", "-server", "-nullrhi",
                             f"-port={port}", "-MULTIHOME=127.0.0.1", *flags)
         address = workspace.wait_for_server(server, log)
-        if case in ("HomeReopen", "ThreeStoreyHouse"):
+        if case == "HomeReopen":
             deadline = time.monotonic() + 130
             while time.monotonic() < deadline and server.poll() is None:
                 data = read_log(log)
-                # 住宅测试等两人入场后才结束，需先等建成标志再启动客户端。
-                if case == "ThreeStoreyHouse":
-                    if "ServerHouseScene OK" in data:
-                        break
-                    if re.search(r"Result=\{Fail\}.*Path=\{GalaxyHaven.Server.HouseScene\}", data):
-                        return False
-                elif "ServerReopen ready" in data and re.search(
+                if "ServerReopen ready" in data and re.search(
                         r"Result=\{Success\}.*Path=\{GalaxyHaven.Server.HomeScene\}", data):
                     break
                 time.sleep(.5)
@@ -352,18 +327,16 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             test = "GalaxyHaven.Network." + case
             server_case = {"ArcheryInterrupt": "Archery", "ArcheryQuiver": "ArcheryQuiver"}.get(case)
             tests = [(log, "GalaxyHaven.Server." + server_case)] if server_case else []
-            if case == "ThreeStoreyHouse":
-                tests.append((log, "GalaxyHaven.Server.HouseScene"))
-            if case in STRUCTURE_LOSSES:
-                tests.append((log, "GalaxyHaven.Server.StructureLoss"))
             clients = ("Client1",) if case in SINGLE_BUILDER else ("Client1", "Client2")
             limit = f"t.MaxFPS {max_fps}," if max_fps else ""
             for client in clients:
                 display = ["-ResX=1000", "-ResY=720"]
-                if case == "ModuleFit":
+                if case in ("StockHouseFull", "StockHouseCraft", "UnifiedGUI"):
                     if os.environ.get("GH_TEST_WIDE") == "1":
                         display = ["-ResX=1920", "-ResY=1080", "-culture=en"]
-                    display.append(f"-GHBuildFrames={session / 'ModuleFit'}")
+                    elif case == "UnifiedGUI":
+                        display = ["-ResX=900", "-ResY=600"]  # 与运行游戏.bat 的双端窗口一致
+                    display.append(f"-GHBuildFrames={session / case}")
                 if case in ("Traversal", "Terrain", "ArcheryInput"):
                     # 窗口移动、界面缩放都不应改变屏幕准星和鼠标射线的对应关系。
                     display = (["-ResX=1280", "-ResY=720"] if client == "Client1" else
@@ -375,8 +348,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                                 "-windowed", "-RenderOffscreen", *display,
                                 f"-GameUserSettingsIni={session / client}.ini", f"-ExecCmds={limit}{automation} ^{test}$")
                 tests.append((path, test))
-                if case in ("LateJoin", "PlacementReplay", "BlueprintRecovery", "Wildlife", "DebugLateJoin", "DebugAnimationJoin",
-                            "HitRace", "CatalogLateJoin", "FacilityVariant") and client == "Client1":
+                if (case in ("Wildlife", "DebugLateJoin", "DebugAnimationJoin",
+                            "HitRace", "CatalogLateJoin", "FacilityVariant")) and client == "Client1":
                     deadline = time.monotonic() + 130
                     while time.monotonic() < deadline:
                         progress = read_log(path) if path.exists() else ""
@@ -411,7 +384,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                     return False
             print(f"专用服和客户端均已启用发包延迟 {lag_ms} 毫秒", flush=True)
         return verify_results(session, case, clients, ticket=ticket, second=second,
-                              saved=saved, build_traffic=build_traffic)
+                              build_traffic=build_traffic)
     finally:
         for process in reversed(processes):
             if process.poll() is None:
@@ -443,10 +416,10 @@ if __name__ == "__main__":
     for case in cases:
         if case not in (*scenarios, *DEBUG_CASES, *BUILDING, "ItemServer", "ItemVariant", "AllItems", "SkillServer", "SkillVariant",
                         "QuestServer", "QuestVariant", "FacilityServer", "FacilityVariant",
-                        "BuildingServer", "HomeReopen", "BlueprintLibrary", "DebugBlueprint", "SharedRules"):
+                        "BuildingServer", "HomeReopen", "BlueprintLibrary", "SharedRules"):
             parser.error(f"未知测试 {case}")
         # 蓝图参数与单件建造共用同一组授权、版本和双端回归。
-        if not run_case(binary, "DebugPlacement" if case == "DebugBlueprint" else case, args.port,
+        if not run_case(binary, case, args.port,
                         args.lag_ms, args.variance_ms, args.max_fps, args.build_traffic, args.quick):
             failed.append(case)
     print("失败用例", failed)

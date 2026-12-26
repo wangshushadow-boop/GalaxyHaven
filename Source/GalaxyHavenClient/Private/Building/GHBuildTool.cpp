@@ -2,6 +2,8 @@
 #include "HAL/IConsoleManager.h"
 #include "Settings/GHRuleDefaults.h"
 #include "Building/GHWinch.h"
+#include "Building/GHPartShape.h"
+#include "Building/SGHBlueprintPanel.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -12,26 +14,6 @@
 
 namespace
 {
-    void RotateModule(FGHPartSpec& Spec, int32& Turns, int32 Step)
-    {
-        // 同长方杆只有三个不同轴向。竖放、沿本地 X 横放、沿本地 Y 横放。
-        using S = EGHShape;
-        struct FRod { S Vertical; S Horizontal; };
-        static constexpr FRod Rods[] = {
-            {S::Rod1,S::Bar1}, {S::Rod2,S::Bar2}, {S::Rod4,S::Bar4}
-        };
-        for (const auto& Rod : Rods)
-        {
-            if (Spec.Shape != Rod.Vertical && Spec.Shape != Rod.Horizontal) continue;
-            const int32 Axis = Spec.Shape == Rod.Vertical ? 0 : 1 + Turns % 2;
-            const int32 Next = (Axis + Step + 3) % 3;
-            Spec.Shape = Next ? Rod.Horizontal : Rod.Vertical;
-            Turns = Next == 2 ? 1 : 0;
-            return;
-        }
-        Turns = (Turns + Step + 4) % 4;
-    }
-
     void BindBuildInput(UGHDebugTuning& Store, EGHParam Id, TAutoConsoleVariable<float>& Variable)
     {
         // 控制台只提供显式的本机覆盖。保留声明的 double 精度，避免把 0.28f 误判成用户修改。
@@ -40,9 +22,13 @@ namespace
             const auto& Def = GH::Debug::Def(Id);
             const double Initial = Def.Setting.GetValue();
             const float Value = CVar->GetFloat();
-            const double Local = !FMath::IsFinite(Value) || Value == float(Initial)
-                ? Initial : FMath::Clamp(double(Value), Def.Min, Def.Max);
-            Store.SetBaseline(Id, Store.Configured(Id, Local));
+            const bool bExplicit = (CVar->GetFlags() & ECVF_SetByMask) != ECVF_SetByConstructor;
+            if (!bExplicit || !FMath::IsFinite(Value))
+            {
+                Store.SetBaseline(Id, Store.Configured(Id, Initial));
+                return;
+            }
+            Store.SetBaseline(Id, Value == float(Initial) ? Initial : FMath::Clamp(double(Value), Def.Min, Def.Max));
         };
         auto& Changed = Variable->OnChangedDelegate();
         if (!Changed.IsBoundToObject(&Store)) Changed.AddWeakLambda(&Store, Refresh);
@@ -55,6 +41,46 @@ namespace
         TEXT("拖动选区阈值（像素）"));
 }
 
+namespace GH::Building
+{
+    // 选轴固定在建筑坐标系。把增量转回预设姿态的局部空间，换轴时无需分解欧拉角。
+    static FQuat Preset(int32 Turns)
+    {
+        return Module::Orientation(uint8(Turns % 4 * 6 + Turns / 4));
+    }
+
+    static FVector RotationAxis(int32 Axis)
+    {
+        FVector Unit = FVector::ZeroVector;
+        Unit[Axis] = 1.;
+        return Unit;
+    }
+
+    void FBuildAlignment::RotateDegrees(int32 Degrees)
+    {
+        if (Axis == 2 && Degrees % 90 == 0)
+        {
+            Turns = Turns / 4 * 4 + (Turns % 4 + Degrees / 90 % 4 + 4) % 4;
+            return;
+        }
+        const FVector Local = Preset(Turns).UnrotateVector(RotationAxis(Axis));
+        Twist = (FQuat(Local, FMath::DegreesToRadians(double(Degrees))) * Twist).GetNormalized();
+    }
+
+    double FBuildAlignment::AngleDegrees() const
+    {
+        const FQuat Offset = Preset(Turns) * VisibleTwist() * Module::Orientation(uint8(Turns / 4)).Inverse();
+        return FRotator::NormalizeAxis(FMath::RadiansToDegrees(Offset.GetTwistAngle(RotationAxis(Axis))));
+    }
+
+    double FBuildAlignment::TiltDegrees() const
+    {
+        // 方材长轴为自身 Z 轴。取与建筑竖直方向的锐角，调换两端不改变倾角。
+        const double Vertical = (Preset(Turns) * VisibleTwist()).GetAxisZ().Z;
+        return FMath::RadiansToDegrees(FMath::Acos(FMath::Min(1.,FMath::Abs(Vertical))));
+    }
+}
+
 void SGHPlanetView::ConfigureBuildTools(UWorld& World)
 {
     if (auto* Store = World.GetSubsystem<UGHDebugTuning>())
@@ -64,26 +90,19 @@ void SGHPlanetView::ConfigureBuildTools(UWorld& World)
     }
 }
 
-FReply SGHPlanetView::SelectPart(GH::Building::EPart Kind)
-{
-    Part = Kind;
-    PartSpec = {};
-    Placement = {};
-    return SelectAction(EGHBuildAction::Place);
-}
-
 void SGHPlanetView::SetBuildAction(EGHBuildAction Action)
 {
     // 左键未松开时切换工具，不能用旧点击提交新工具下一帧的预览。
     PointerState.CancelClick();
+    BuildRotation.Reset();
     StrokeStart.Reset();
-    Construction.Mode = EGHBuildRecipe::Single;
-    Construction.FocusId = 0;
+    Construction.FocusPoint.Reset();
+    Construction.ResetIntent();
     PendingShot = 0;
     HitFlash = 0;
-    Placement.ReleaseSnap();
     ActionMode = Action;
-    bPinnedBlockMaterial = false;
+    if (Action == EGHBuildAction::Place) Placement.Axis = GH::Building::FBuildAlignment::StockAxis;
+    SurfacePoint.Reset();
     ClearBrush();
     if (Walker.IsValid() && bBuilding) Walker->Equip(EGHHeldItem::Empty);
     ClearBuildPreview();
@@ -91,7 +110,7 @@ void SGHPlanetView::SetBuildAction(EGHBuildAction Action)
 
 FReply SGHPlanetView::SelectAction(EGHBuildAction Action)
 {
-    if (bBagOpen) bBuilding = true;
+    bBuilding = true;
     SetBuildAction(Action);
     if (bBagOpen)
     {
@@ -112,119 +131,94 @@ FReply SGHPlanetView::ControlWinch(EGHBuildAction Action)
     return SelectAction(ActionMode);
 }
 
-FText SGHPlanetView::GridModeName() const
+GH::Building::FBuildAlignment* SGHPlanetView::RotationTarget()
 {
-    if (ActionMode == EGHBuildAction::Fill) return LOCTEXT("GridFill","框填");
-    if (ActionMode == EGHBuildAction::Erase) return LOCTEXT("GridErase","框擦");
-    return LOCTEXT("GridLine","连铺");
+    if (!bWalking || !Walker.IsValid() || bBagOpen || bCampOpen || PointerState.IsOrbiting()) return nullptr;
+    if (BlueprintActive()) return Blueprints->RotationTarget();
+    return bBuilding && ActionMode == EGHBuildAction::Place && Placement.Pattern != EGHBuildPattern::Span &&
+        !StrokeStart && !Construction.Frozen && !PointerState.IsPressed() ? &Placement : nullptr;
 }
 
-FReply SGHPlanetView::SelectOpening(EOpening Shape)
+bool SGHPlanetView::HandleRotationKey(const FKeyEvent& Event)
 {
-    Opening = Shape;
-    return SelectAction(EGHBuildAction::Cut);
-}
-
-int32 SGHPlanetView::SlotCount(GH::Building::EPart Kind)
-{
-    using GH::Building::EPart;
-    // 角柱与边中柱分别在四个同类位置间换位，任意角位都能转两次选对角。
-    if (Kind == EPart::Post || Kind == EPart::Wall || Kind == EPart::Beam) return 4;
-    return 0;
-}
-
-bool SGHPlanetView::FreePlacement(GH::Building::EPart Kind)
-{
-    using GH::Building::EPart;
-    return Kind == EPart::Foundation || Kind == EPart::Fence || Kind == EPart::Decor;
-}
-
-void SGHPlanetView::AdjustPlacement(GH::Building::EPart Kind, int32 Step, bool bRotate, bool bLift)
-{
-    using namespace GH::Building;
-    if (!Walker.IsValid()) return;
-    auto& Input = ActivePlacement();
-    if (Kind == EPart::Stairs)
+    const FKey Key = Event.GetKey();
+    if (Key == EKeys::R)
     {
-        Input.Turns = 1 - (Input.Turns % 2);
-        return ClearBuildPreview();
-    }
-    const int32 Count = SlotCount(Kind);
-    const int32 Degrees = TurnStep(Kind);
-    if (!bLift && Preferences->On(GH::Options::EId::Reverse)) Step=-Step;
-    if (Kind == EPart::Module)
-    {
-        RotateModule(bPulling ? DragSpec : PartSpec,Input.Turns,Step);
-        return ClearBuildPreview();
-    }
-    if (bLift)
-    {
-        if (Kind != EPart::Foundation || Input.TargetId) return;
-        Input.LiftSteps = FMath::Clamp(Input.LiftSteps + Step, 0, Tuning(*Walker->GetWorld()).MaxLiftSteps);
-    }
-    else if (FreePlacement(Kind))
-    {
-        if (Kind == EPart::Foundation && Input.TargetId) return;
-        Input.Turns = (Input.Turns + Step * (Degrees / 15) + 24) % 24;
-    }
-    else if (Count && (!bRotate || Kind == EPart::Wall))
-    {
-        if (Kind == EPart::Wall) Step *= Degrees / 90;
-        // 同一帧的多次滚轮事件也须从刚选的接点继续切换。
-        const int32 Slot = Input.PreferredSlot != INDEX_NONE ? Input.PreferredSlot : Input.LastSlot;
-        if (Slot == INDEX_NONE)
+        if (BuildRotation) return true;
+        if (!RotationTarget()) return false;
+        if (!Event.IsRepeat())
         {
-            if (Kind == EPart::Wall) Input.Turns = (Input.Turns + Step + 4) % 4;
-            return;
+            BuildRotation = FBuildRotation{AimPoint(), FPlatformTime::Seconds() + .3};
+            if (BlueprintActive()) Blueprints->RefreshRotation();
         }
-        const int32 First = Slot / Count * Count;
-        Input.PreferredSlot = First + (Slot + Step + Count) % Count;
+        return true;
     }
+    if (!BuildRotation) return false;
+    if (Key == EKeys::LeftShift || Key == EKeys::RightShift)
+    {
+        BuildRotation->TapUntil = 0.;
+        return true;
+    }
+    const int32 Axis = Key == EKeys::X ? 0 : Key == EKeys::Y ? 1 : Key == EKeys::Z ? 2 : INDEX_NONE;
+    if (Axis == INDEX_NONE) return false;
+    if (!Event.IsRepeat())
+    {
+        BuildRotation->TapUntil = 0.;
+        if (auto* Target = RotationTarget()) Target->Axis = Axis;
+        if (BlueprintActive()) Blueprints->RefreshRotation();
+    }
+    return true;
+}
+
+void SGHPlanetView::RotateBuild(int32 Degrees)
+{
+    auto* Target = RotationTarget();
+    if (!Target || !Degrees) return;
+    if (BuildRotation) BuildRotation->TapUntil = 0.;
+    // 红框也有实际朝向。只在转动时接管，单独选轴不打断自动拼接。
+    if (Target == &Placement)
+    {
+        Placement.Twist = Placement.VisibleTwist();
+        Placement.PreviewTwist.Reset();
+        Placement.bManualRotation = true;
+    }
+    Target->RotateDegrees(Preferences->On(GH::Options::EId::Reverse) ? -Degrees : Degrees);
+    if (BlueprintActive()) Blueprints->RefreshRotation();
     else
     {
-        const int32 Increment = Degrees / 15;
-        if (Count && Input.PreferredSlot == INDEX_NONE) Input.PreferredSlot = Input.LastSlot;
-        Input.Rotation = (Input.Rotation + Step * Increment + 24) % 24;
+        Construction.Outlines.Invalidate();
+        BuildPreview.Reset();
     }
-    ClearBuildPreview();
 }
 
-FReply SGHPlanetView::RotatePart(int32 Step, bool bRotate, bool bLift)
+FReply SGHPlanetView::AlignBuild(GH::Building::EAlignmentCommand Command)
 {
-    if (StrokeStart) return FReply::Handled();
-    if (Construction.HasRecipe())
+    if (StrokeStart || Construction.Frozen || (!bPulling && ActionMode != EGHBuildAction::Place)) return FReply::Handled();
+    using namespace GH::Building;
+    const auto Previous = Preset(Placement.Turns);
+    Placement.Adjust(Command, FBuildAlignment::StockAxis);
+    if (Command == EAlignmentCommand::Axis || Command == EAlignmentCommand::Flip)
     {
-        const bool bFoundation = Part == GH::Building::EPart::Foundation;
-        if (bLift && bFoundation)
-        {
-            Placement.TargetId = BuildPreview ? BuildPreview->TargetId : 0;
-            AdjustPlacement(Part, Step, false, true);
-            return FReply::Handled();
-        }
-        const int32 Count = bFoundation ? 24 : 4;
-        const int32 Increment = bFoundation && Walker.IsValid() ? TurnStep(Part) / 15 : 1;
-        if (Preferences->On(GH::Options::EId::Reverse)) Step = -Step;
-        Construction.Turns = (Construction.Turns + Step * Increment + Count) % Count;
-        ClearBuildPreview();
-        return FReply::Handled().SetUserFocus(SharedThis(this));
+        // 在当前可见方材的局部坐标中换向，水平或斜接的方材也能正确调换两端。
+        const auto Delta = Previous.Inverse()*Preset(Placement.Turns);
+        Placement.Twist = (Delta.Inverse()*Placement.VisibleTwist()*Delta).GetNormalized();
+        Placement.bManualRotation = true;
     }
+    ClearBuildPreview();
+    if (bPulling) AimEntry(LastPoint);
+    else if (SurfacePoint) AimBrush(*SurfacePoint,false);
+    return FReply::Handled().SetUserFocus(SharedThis(this));
+}
+
+FReply SGHPlanetView::RotatePart(int32 Step)
+{
+    if (StrokeStart || Construction.Frozen) return FReply::Handled();
     if (ActionMode == EGHBuildAction::StrikeJoint)
     {
         JointIndex = (JointIndex + Step + JointCount) % JointCount;
         return SelectAction(ActionMode);
     }
-    if (ActionMode == EGHBuildAction::Cut)
-    {
-        constexpr int32 Count = int32(EOpening::Arch) + 1;
-        return SelectOpening(EOpening((int32(Opening) + Step + Count) % Count));
-    }
-    if (IsGridTool())
-    {
-        constexpr EGHBuildAction Modes[] = {EGHBuildAction::Line, EGHBuildAction::Fill, EGHBuildAction::Erase};
-        const int32 Index = ActionMode == EGHBuildAction::Line ? 0 : ActionMode == EGHBuildAction::Fill ? 1 : 2;
-        return SelectAction(Modes[(Index + Step + 3) % 3]);
-    }
-    AdjustPlacement(Part, Step, bRotate, bLift);
+    RotateBuild(Step * 90);
     return FReply::Handled().SetUserFocus(SharedThis(this));
 }
 
@@ -235,12 +229,6 @@ int32 SGHPlanetView::SubmitPlacement(const FGHBuildRequest& Request)
     if (Operation)
         Placements.Await(Operation, FPlatformTime::Seconds() + GH::Debug::Read(Player->GetWorld(), EGHParam::BuildReply));
     return Operation;
-}
-
-const FGHWallCatalog* SGHPlanetView::WallOptions() const
-{
-    const auto* State = Walker.IsValid() ? Walker->GetWorld()->GetGameState<AGHGalaxyGameState>() : nullptr;
-    return State && State->GetWallCatalog().Version ? &State->GetWallCatalog() : nullptr;
 }
 
 #undef LOCTEXT_NAMESPACE

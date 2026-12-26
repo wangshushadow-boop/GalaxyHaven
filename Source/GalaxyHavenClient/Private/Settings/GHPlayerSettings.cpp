@@ -38,17 +38,19 @@ namespace GH::Options
             {EKeys::SpaceBar,TEXT("跳跃"),TEXT("Jump")},
             {EKeys::LeftShift,TEXT("快跑"),TEXT("Sprint"),EKeys::RightShift},
             {EKeys::LeftControl,TEXT("翻滚"),TEXT("Roll"),EKeys::RightControl},
-            {EKeys::C,TEXT("蹲下 / 切换材质"),TEXT("Crouch / material")},
+            {EKeys::C,TEXT("蹲下"),TEXT("Crouch")},
             {EKeys::P,TEXT("环视 / 自由指针"),TEXT("Mouse mode")},
             {EKeys::LeftMouseButton,TEXT("使用 / 攻击 / 放置"),TEXT("Use / attack / place")},
             {EKeys::RightMouseButton,TEXT("瞄准 / 防御 / 转镜"),TEXT("Aim / guard / orbit")},
             {EKeys::R,TEXT("旋转 / 工具模式"),TEXT("Rotate / tool mode")},
-            {EKeys::LeftAlt,TEXT("吸附对齐"),TEXT("Snap"),EKeys::RightAlt},
-            {EKeys::G,TEXT("积木模式"),TEXT("Block mode")},
+            {EKeys::LeftAlt,TEXT("复位朝向与对齐"),TEXT("Reset orientation and alignment"),EKeys::RightAlt},
             {EKeys::T,TEXT("绞盘"),TEXT("Winch")},
             {EKeys::Y,TEXT("敲击接头"),TEXT("Strike joint")},
             {EKeys::X,TEXT("收起 / 解除"),TEXT("Stow / release")},
             {EKeys::Tab,TEXT("背包"),TEXT("Backpack"),EKeys::I},
+            {EKeys::Z,TEXT("按住暂时解除吸附"),TEXT("Hold to disable snapping")},
+            {EKeys::B,TEXT("建造"),TEXT("Build")},
+            {EKeys::Enter,TEXT("确认建造"),TEXT("Confirm build")},
             {EKeys::M,TEXT("星图"),TEXT("Star chart")},
             {EKeys::J,TEXT("营地"),TEXT("Camp")},
             {EKeys::F,TEXT("拾取"),TEXT("Pick up")},
@@ -315,6 +317,7 @@ FText UGHPlayerSettings::Hint(const FText& Text,bool bAlways) const
     for (int32 I=0; I<Original.Len();)
     {
         const int32 Begin=I;
+        const bool bMouseKey = I+1 < Original.Len() && Original[I+1]==TEXT('键');
         if (Original[I]>=TEXT('A') && Original[I]<=TEXT('Z'))
         {
             while (I<Original.Len() && FChar::IsAlpha(Original[I]) && Original[I]<128) ++I;
@@ -332,28 +335,10 @@ FText UGHPlayerSettings::Hint(const FText& Text,bool bAlways) const
             }
             else Out+=Token;
         }
-        else if (Original[I]==TEXT('左') && Original[I+1]==TEXT('键')) { Out+=Label(EKeys::LeftMouseButton).ToString(); I+=2; }
-        else if (Original[I]==TEXT('中') && Original[I+1]==TEXT('键')) { Out+=Label(EKeys::MiddleMouseButton).ToString(); I+=2; }
-        else if (Original[I]==TEXT('右') && Original[I+1]==TEXT('键')) { Out+=Label(EKeys::RightMouseButton).ToString(); I+=2; }
+        else if (bMouseKey && Original[I]==TEXT('左')) { Out+=Label(EKeys::LeftMouseButton).ToString(); I+=2; }
+        else if (bMouseKey && Original[I]==TEXT('中')) { Out+=Label(EKeys::MiddleMouseButton).ToString(); I+=2; }
+        else if (bMouseKey && Original[I]==TEXT('右')) { Out+=Label(EKeys::RightMouseButton).ToString(); I+=2; }
         else Out+=Original[I++];
     }
     return FText::FromString(Out);
-}
-
-int32 UGHPlayerSettings::Rotation(bool bWall,int32 ServerStep) const
-{
-    static const int32 Base[]={0,15,30,45,90}, Wall[]={0,90,180};
-    const int32 Wanted=bWall ? Wall[int32(Get(GH::Options::EId::WallTurn))] : Base[int32(Get(GH::Options::EId::BaseTurn))];
-    return Wanted && ServerStep>0 && Wanted%ServerStep==0 ? Wanted : ServerStep;
-}
-
-bool UGHPlayerSettings::Snapping(bool bHeld) const
-{
-    switch (int32(Get(GH::Options::EId::Snap)))
-    {
-    case 0: return bHeld;
-    case 1: return !bHeld;
-    case 2: return true;
-    default: return false;
-    }
 }

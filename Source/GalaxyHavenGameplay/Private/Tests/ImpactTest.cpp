@@ -1,6 +1,7 @@
 #include "Building/GHBuildingImpact.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Building/GHPartShape.h"
 #include "Misc/AutomationTest.h"
 #include "UObject/UObjectGlobals.h"
 #include <limits>
@@ -13,19 +14,26 @@ bool FGHImpactTest::RunTest(const FString&)
 {
     using namespace GH::Building;
     using FGroups = TArray<TArray<int32>>;
-    const auto Make = [](int32 Id, EPart Kind, int32 Slot = 0)
+    const auto Make = [](int32 Id, EGHShape Shape, int32 X, int32 Z, uint8 Rotation, int32 HostId, int32 LinkId = 0)
     {
         FPiece Part;
         Part.Id = Id;
         Part.FloorId = 10;
-        Part.Kind = Kind;
-        Part.Slot = Slot;
+        Part.Contacts = Id == 10;
+        Part.Kind = EPart::Module;
+        Part.Spec.Shape = Shape;
+        Part.Spec.Material = 1;
+        Part.LocalCm = FIntVector(X,0,Z);
+        Part.Rotation = Rotation;
+        Part.HostId = HostId;
+        Part.LinkId = LinkId;
         // 主碰撞盒只用于核对命中时的身份，无需注册到世界。
         Part.Body = NewObject<UGHBuildingBox>();
         return Part;
     };
-    const TArray<FPiece> House{Make(10,EPart::Foundation), Make(20,EPart::Post),
-        Make(30,EPart::Post,2), Make(40,EPart::Roof), Make(50,EPart::Wall,1)};
+    const TArray<FPiece> House{Make(10,EGHShape::Rod4,0,10,2,0), Make(20,EGHShape::Rod1,-40,70,0,10),
+        Make(30,EGHShape::Rod1,40,70,0,10), Make(40,EGHShape::Rod2,0,130,2,20,30),
+        Make(50,EGHShape::Rod1,-160,70,0,10)};
     constexpr double Speed = 350.;
     const double Limit = House[1].MassKg() * Speed;
     const FVector Exact(Limit,0,0), Largest(0,0,-2 * Limit);
@@ -55,7 +63,7 @@ bool FGHImpactTest::RunTest(const FString&)
         Hits.Num() == 2 && Hits[0].Id == 20 && Hits[0].Impulse == Largest &&
         Hits[1].Id == 30 && Hits[1].Impulse == -Exact && Queue.Num() == 2)) return false;
     const auto Old = Hits[0];
-    FWallEdit Batch;
+    FStructureEdit Batch;
     if (!TestTrue(TEXT("同一批断开双柱，屋顶只随两柱移交一次，原结构不变"),
         DetachedGroups(House,10).IsEmpty() && PlanImpacts(House,Hits,Batch) &&
         Batch.Changed == TArray<int32>{1,2} && Batch.Pending.Num() == House.Num() &&
@@ -63,24 +71,24 @@ bool FGHImpactTest::RunTest(const FString&)
         DetachedGroups(Batch.Pending,10) == FGroups{{20,30,40}} &&
         House[1].BrokenSupports.IsEmpty() && House[2].BrokenSupports.IsEmpty())) return false;
 
-    // 下一步才轮到屋顶和地基。屋顶已随第一批移交，只有仍固定的地基可被处理。
+    // 下一步才轮到屋顶和底杆。屋顶已随第一批移交，只有仍固定的底杆可被处理。
     for (int32 I : {1,2,3}) Batch.Pending[I].GroupId = 20;
     Queue.Take(2,Hits);
     if (!TestTrue(TEXT("超出预算的目标按先入先出留到下一步"),
         Hits.Num() == 2 && Hits[0].Id == 40 && Hits[1].Id == 10 && Queue.Num() == 0)) return false;
     const auto RoofHit = Hits[0];
-    FWallEdit Next;
-    TestTrue(TEXT("延迟命中跳过掉落屋顶，地基失去锚点后只释放余墙与地基"),
+    FStructureEdit Next;
+    TestTrue(TEXT("延迟命中跳过掉落屋顶，底杆失去锚点后只释放余侧杆与底杆"),
         PlanImpacts(Batch.Pending,Hits,Next) && Next.Changed == TArray<int32>{0} &&
         Next.Pending[0].Contacts == 0 && Next.Pending[3].BrokenSupports.IsEmpty() &&
-        DetachedGroups(Next.Pending,10) == FGroups{{10,50}} && Batch.Pending[0].Contacts == 0x1ff);
+        DetachedGroups(Next.Pending,10) == FGroups{{10,50}} && Batch.Pending[0].Contacts == 1);
     Queue.Take(2,Hits);
     TestTrue(TEXT("队列排完不会重复返回旧批次"), Hits.IsEmpty());
 
     // 即使调用方重复传入命中，已有断边也不能被重复记录。
     auto Damaged = House;
     Damaged[3].BrokenSupports.Add(20);
-    FWallEdit Roof;
+    FStructureEdit Roof;
     if (!TestTrue(TEXT("屋顶已断一侧，重复受击只补记另一侧"),
         PlanImpacts(Damaged,{RoofHit,RoofHit},Roof) && Roof.Changed == TArray<int32>{3} &&
         Roof.Pending[3].BrokenSupports == TArray<int32>{20,30} &&
@@ -106,32 +114,30 @@ bool FGHImpactTest::RunTest(const FString&)
     Stale.Body.Reset();
     Reject(TEXT("碰撞盒已失效不提交"), House,Stale);
 
-    // 墙改形后仍用原编号，但主盒和质量均已变化。新盒的较小冲量不得被旧盒的大冲量覆盖。
+    // 侧杆改形后仍用原编号，但主盒和质量均已变化。新盒的较小冲量不得被旧盒的大冲量覆盖。
     const FVector Heavy(House[4].MassKg()*Speed,0,0);
-    if (!TestTrue(TEXT("完整墙的命中可排队"), Queue.Enqueue(House[4],4,Heavy,Speed))) return false;
+    if (!TestTrue(TEXT("完整侧杆的命中可排队"), Queue.Enqueue(House[4],4,Heavy,Speed))) return false;
     Queue.Take(1,Hits);
-    if (!TestTrue(TEXT("获得改形前的墙命中"), Hits.Num() == 1)) return false;
+    if (!TestTrue(TEXT("获得改形前的侧杆命中"), Hits.Num() == 1)) return false;
     auto Shaped = House;
     Shaped[4].Body = NewObject<UGHBuildingBox>();
-    Shaped[4].WallId = 50;
-    Shaped[4].Cells.Init(0,Wall::Count);
-    Shaped[4].Cells[Wall::Columns / 2] = 1;
-    Reject(TEXT("同编号墙片改形换盒后旧冲量失效"), Shaped,Hits[0]);
+    if (!TestTrue(TEXT("原地截短至二十厘米"),Module::Shorten(Shaped[4],false,20.))) return false;
+    Reject(TEXT("同编号方材改形换盒后旧冲量失效"), Shaped,Hits[0]);
     const FVector Light(0,0,Shaped[4].MassKg()*Speed*2);
     TestTrue(TEXT("换盒后按新质量重新计量，较小的新冲量替代旧记录"),
         Queue.Enqueue(House[4],4,Heavy,Speed) && Queue.Enqueue(Shaped[4],4,Light,Speed) && Queue.Num() == 1);
     Queue.Take(1,Hits);
-    FWallEdit WallHit;
-    TestTrue(TEXT("新墙只断一次地基接头"), Hits.Num() == 1 && Hits[0].Body == Shaped[4].Body &&
+    FStructureEdit WallHit;
+    TestTrue(TEXT("新侧杆只断一次底杆接头"), Hits.Num() == 1 && Hits[0].Body == Shaped[4].Body &&
         Hits[0].Impulse == Light && PlanImpacts(Shaped,Hits,WallHit) && WallHit.Changed == TArray<int32>{4} &&
         WallHit.Pending[4].BrokenSupports == TArray<int32>{10} && DetachedGroups(WallHit.Pending,10) == FGroups{{50}});
 
     auto TwoWalls = House;
-    TwoWalls.Add(Make(60,EPart::Wall,2));
+    TwoWalls.Add(Make(60,EGHShape::Rod1,160,70,0,10));
     Queue.Enqueue(TwoWalls[4],4,Heavy,Speed);
     Queue.Enqueue(TwoWalls[5],5,-Heavy,Speed);
     Queue.Take(2,Hits);
-    FWallEdit Both;
+    FStructureEdit Both;
     TestTrue(TEXT("同一步两处独立失稳，一份待提交变更产生两个独立残件组"),
         PlanImpacts(TwoWalls,Hits,Both) && Both.Changed == TArray<int32>{4,5} &&
         DetachedGroups(Both.Pending,10) == FGroups{{50},{60}} && DetachedGroups(TwoWalls,10).IsEmpty());

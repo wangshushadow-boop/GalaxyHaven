@@ -27,7 +27,7 @@ GH_PARAM(LootOne, TEXT("Loot.LootOne"), TEXT("掉落一份权重"), TEXT("Loot")
 GH_PARAM(LootTwo, TEXT("Loot.LootTwo"), TEXT("掉落两份权重"), TEXT("Loot"), TEXT("票"), GH_CSV, 0, 100000, 1, true, TEXT("下次击败"))
 GH_PARAM(LootThree, TEXT("Loot.LootThree"), TEXT("掉落三份权重"), TEXT("Loot"), TEXT("票"), GH_CSV, 0, 100000, 1, true, TEXT("下次击败"))
 
-GH_PARAM(WoodLimit, TEXT("Inventory.WoodLimit"), TEXT("木材持有上限"), TEXT("Inventory"), TEXT("份"), 10, 1, 100000, 1, true, TEXT("重算容量"))
+GH_PARAM(WoodLimit, TEXT("Inventory.WoodLimit"), TEXT("木材持有上限"), TEXT("Inventory"), TEXT("份"), 1000, 1, 100000, 1, true, TEXT("重算容量"))
 GH_PARAM(MaterialLimit, TEXT("Inventory.MaterialLimit"), TEXT("其他材料持有上限"), TEXT("Inventory"), TEXT("份"), 2048, 1, 100000, 1, true, TEXT("重算容量"))
 
 GH_PARAM(WoodTransfer, TEXT("Inventory.WoodTransfer"), TEXT("木材转移上限"), TEXT("Inventory"), TEXT("份"), 3, 1, 100000, 1, true, TEXT("下次交互"))

@@ -137,94 +137,17 @@ namespace GH::Pack
                 Stroke(Warm,{{26,42},{38,42}},3);
                 Stroke(Warm,{{32,36},{32,48}},3);
                 break;
-            case EEntry::Foundation:
-                Slab(32,26,28,17);
-                Stroke(Blue,{{18,20},{46,32}},2);
-                Stroke(Blue,{{18,32},{46,20}},2);
-                break;
-            case EEntry::Wall:
-                Face(Blue,{{9,17},{17,21},{17,58},{9,53}});
-                Face(Snow,{{17,21},{55,7},{55,43},{17,58}});
-                Face(Aqua,{{9,17},{46,4},{55,7},{17,21}});
-                Stroke(Blue,{{28,18},{28,53}});
-                Stroke(Blue,{{43,12},{43,47}});
-                break;
-            case EEntry::Post:
-                Slab(32,44,16,6);
-                Slab(32,17,11,29);
-                Slab(32,12,16,6);
-                break;
-            case EEntry::Beam:
-                Face(Blue,{{5,32},{17,37},{17,55},{5,49}});
-                Face(Snow,{{5,32},{47,10},{59,16},{17,37}});
-                Face(Dark,{{17,37},{59,16},{59,33},{17,55}});
-                Stroke(Aqua,{{17,45},{59,24}},4);
-                break;
-            case EEntry::Deck:
-            case EEntry::StairDeck:
-                Slab(32,29,29,8);
-                if (Item == EEntry::StairDeck)
-                {
-                    Face(Dark,{{15,29},{32,21},{49,29},{32,37}});
-                    Stroke(Warm,{{15,29},{32,21},{49,29}},3);
-                }
-                else
-                {
-                    Stroke(Blue,{{13,25},{42,37}},2);
-                    Stroke(Blue,{{23,21},{52,33}},2);
-                }
-                break;
-            case EEntry::Stairs:
-                for (int32 I = 3; I >= 0; --I)
-                {
-                    const float X = 6 + 11.f*I, Y = 43 - 10.f*I;
-                    Face(Blue,{{X,Y},{X+12,Y},{X+12,55},{X,55}});
-                    Face(Snow,{{X,Y},{X+7,Y-5},{X+19,Y-5},{X+12,Y}});
-                    Stroke(Warm,{{X,Y},{X+12,Y}},2);
-                }
-                break;
-            case EEntry::Fence:
-                Face(Dark,{{6,18},{58,18},{58,51},{6,51}});
-                for (float X : {9.f,24.f,40.f,55.f}) Stroke(Blue,{{X,16},{X,53}},7);
-                Stroke(Warm,{{5,15},{59,15}},5);
-                Stroke(Snow,{{8,26},{56,26}},4);
-                break;
-            case EEntry::Decor:
-                Slab(32,43,22,7);
-                Slab(32,26,18,16);
-                Stroke(Aqua,{{19,36},{26,39}},4);
-                Stroke(Warm,{{22,18},{32,22},{42,18}},4);
-                break;
-            case EEntry::Roof:
-                Slab(32,35,27,6);
-                Face(Blue,{{5,35},{26,10},{33,47}});
-                Face(Aqua,{{26,10},{59,35},{33,47}});
-                Stroke(Snow,{{5,35},{26,10},{59,35}},3);
-                break;
-            case EEntry::Block:
-                Slab(32,21,24,24);
-                break;
-            case EEntry::Grid:
-                for (int K = 10; K <= 55; K += 15)
-                {
-                    Stroke(Aqua,{{10,float(K)},{55,float(K)}});
-                    Stroke(Snow,{{float(K),10},{float(K),55}});
-                }
-                break;
-            case EEntry::Cut:
-                Stroke(Warm,{{13,55},{13,25},{18,15},{27,10},{37,10},{46,15},{51,25},{51,55}},6);
-                Stroke(Snow,{{5,55},{22,55}}); Stroke(Snow,{{42,55},{59,55}});
-                break;
-            case EEntry::Patch:
-                Stroke(Aqua,{{12,10},{52,10},{52,54},{12,54},{12,10}},4);
-                Stroke(Snow,{{32,20},{32,44}},6); Stroke(Snow,{{20,32},{44,32}},6);
+            case EEntry::Stock:
+                Stroke(Blue,{{9,36},{45,15},{55,21},{19,42},{9,36}},6);
+                Stroke(Aqua,{{9,36},{9,46},{19,52},{55,31},{55,21}},4);
+                Stroke(Snow,{{19,42},{19,52}});
                 break;
             case EEntry::Blast:
                 Stroke(Red,{{8,19},{23,23},{30,5},{39,23},{56,17},{48,34},{58,48},{39,46},{31,60},
                     {22,46},{6,49},{15,33},{8,19}},4);
                 Stroke(Warm,{{23,33},{41,33}},5);
                 break;
-            case EEntry::Dismantle:
+            case EEntry::Trim:
                 Stroke(Warm,{{14,54},{40,19}},8);
                 Stroke(Red,{{23,9},{53,31}},13);
                 break;

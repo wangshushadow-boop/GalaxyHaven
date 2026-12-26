@@ -1,201 +1,225 @@
 #include "Building/GHModuleGround.h"
-#include "Building/GHBuildValidation.h"
-#include "Building/GHPartShape.h"
+#include "Building/GHBuildingGrid.h"
+#include "Building/GHModulePlacement.h"
+#include "Building/GHStockSolid.h"
+#include "Engine/OverlapResult.h"
 #include "Engine/World.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "Planet/GHHomeTerrain.h"
 #include "Planet/GHHomeScene.h"
 
 namespace GH::Building::Module
 {
     namespace
     {
-        struct FFootprint
-        {
-            FVector Points[9];
-            FVector Center = FVector::ZeroVector;
-            double Reach = 0.;
-        };
+        // 仅给网格与碰撞计算留 1 mm 误差，悬空不能作为地锚。
+        constexpr double TerrainSkinCm = .1;
 
-        // 每种原型只计算一次。取实体底盒内的最远分散点，锥顶、弧墙和栏杆的空心处不设支点。
-        FFootprint MakeFootprint(const FPiece& Part)
+        // 地表碰撞是空心三角网格。没有碰到表面时，用同一地形场分辨空气和完全埋入的方材。
+        bool InsideTerrain(const UWorld& World, FVector Center)
         {
-            FFootprint Result;
-            TArray<FVector> Sample;
-            const double Height = Extent(Part).Z;
-            double Total = 0.;
-            FBox Bounds(ForceInit);
-            for (const auto& Box : Boxes(Part))
-            {
-                if (FMath::Abs(Box.Center.Z-Box.Extent.Z+Height) > .01) continue;
-                const FVector Middle(Box.Center.X,Box.Center.Y,0.);
-                const double Area = Box.Extent.X*Box.Extent.Y;
-                Result.Center += Middle*Area;
-                Total += Area;
-                for (int32 I = 0; I < 9; ++I)
-                {
-                    const auto Inset = [](double E) { return E-FMath::Min(4.,E*.25); };
-                    const auto Point = Middle+FVector((I/3-1)*Inset(Box.Extent.X),(I%3-1)*Inset(Box.Extent.Y),0.);
-                    Bounds += Point;
-                    Sample.Add(Point);
-                }
-            }
-            check(Total > 0. && Sample.Num() >= 9);
-            Result.Center /= Total;
-            Result.Reach = FMath::Clamp(Bounds.GetSize().GetMax()*.06,4.,24.);
-            TArray<double> Distance;
-            Distance.Init(DBL_MAX,Sample.Num());
-            FVector From = Result.Center;
-            for (auto& Point : Result.Points)
-            {
-                int32 Best = INDEX_NONE;
-                for (int32 I = 0; I < Sample.Num(); ++I)
-                {
-                    Distance[I] = FMath::Min(Distance[I],FVector::DistSquared(Sample[I],From));
-                    if (Best == INDEX_NONE || Distance[I] > Distance[Best]) Best = I;
-                }
-                Point = From = Sample[Best];
-                Distance[Best] = -1.; // 表面中心也可能是候选点，最后一轮不能重复取首个角点。
-            }
-            return Result;
+            const auto* State = World.GetGameState<AGHGalaxyGameState>();
+            if (!State) return false;
+            const auto Terrain = State->GetHomeTerrain();
+            if (!Terrain) return false;
+            const FVector P = (Center-Planet::HomeCenter)*.01;
+            if (P.Size() > Terrain->Radius()+Planet::FHomeTerrain::MaxRelief+2.) return false;
+            const FIntVector Base(FMath::FloorToInt(P.X),FMath::FloorToInt(P.Y),FMath::FloorToInt(P.Z));
+            const FVector T = P-FVector(Base);
+            double Density = 0.;
+            for (int32 Z = 0; Z <= 1; ++Z)
+            for (int32 Y = 0; Y <= 1; ++Y)
+            for (int32 X = 0; X <= 1; ++X)
+                Density += Terrain->Density(Base+FIntVector(X,Y,Z)) *
+                    (X ? T.X : 1.-T.X)*(Y ? T.Y : 1.-T.Y)*(Z ? T.Z : 1.-T.Z);
+            return Density < 0.;
         }
 
-        const FFootprint& Footprint(EGHShape Shape)
+        // 从底部开始找离光标最近的接触点。只沿仍可移动的局部轴修正嵌入量，
+        // 每轮至少贴到一面或完成修正，竖直岩壁和洞顶都不需要单独处理。
+        void SeatOnSurface(FPiece& Part, const FHitResult& Hit)
         {
-            static const auto Table = []
+            const FTransform Body = Part.Pose();
+            const FVector Half = Extent(Part);
+            const FVector Inward = Body.InverseTransformVectorNoScale(-Hit.ImpactNormal);
+            const double Radius = Inward.GetAbs().Dot(Half);
+            const double Limit = FMath::Min(HalfWidth,Radius*.5);
+            FVector Pin = Body.InverseTransformPosition(Part.Floor.GetLocation()).BoundToBox(-Half,Half);
+            for (int32 I = 0; I < 3; ++I)
             {
-                TMap<EGHShape,FFootprint> Shapes;
-                FPiece Prototype;
-                Prototype.Kind = EPart::Module;
-                for (const auto& D : Catalog())
-                {
-                    Prototype.Spec.Shape = D.Shape;
-                    Shapes.Add(D.Shape,MakeFootprint(Prototype));
-                }
-                return Shapes;
-            }();
-            return Table.FindChecked(Shape);
+                const double Excess = Radius-Limit-Inward.Dot(Pin);
+                if (Excess <= ContactToleranceCm) break;
+                FVector Move = Inward;
+                for (int32 Axis = 0; Axis < 3; ++Axis)
+                    if (Pin[Axis]*FMath::Sign(Move[Axis]) >= Half[Axis]) Move[Axis] = 0.;
+                if (Move.IsNearlyZero()) break;
+                Pin = (Pin+Move*(Excess/Move.SizeSquared())).BoundToBox(-Half,Half);
+            }
+            Part.Floor.AddToTranslation(Hit.ImpactPoint-Body.TransformPosition(Pin));
         }
+    }
+
+    FBox SolidBounds(const FPiece& Part)
+    {
+        return Solid::Bounds(Part.Spec).TransformBy(FTransform(Orientation(Part)));
+    }
+
+    int32 GroundHeight(const FPiece& Part)
+    {
+        return FMath::RoundToInt(-SolidBounds(Part).Min.Z);
     }
 
     FVector Footing(const FPiece& Part, int32 Index)
     {
-        return Geometry::Turn(Footprint(Part.Spec.Shape).Points[Index],Part.Rotation/6);
+        check(Index >= 0 && Index < 9);
+        const auto Rotation = Orientation(Part);
+        const FVector Down = Rotation.UnrotateVector(-FVector::UpVector);
+        const int32 Axis = FMath::Abs(Solid::PrimarySide(Down))-1;
+        FVector Local = FVector::ZeroVector;
+        Local[Axis] = FMath::Sign(Down[Axis]);
+        Local[(Axis+1)%3] = Index%3-1;
+        Local[(Axis+2)%3] = Index/3-1;
+        return FVector(Part.LocalCm)+Part.SubCm+Rotation.RotateVector(Local*Extent(Part));
     }
 
-    FVector BearingCenter(const FPiece& Part)
+    FQuat GravityFrame(FVector Point)
     {
-        return Geometry::Turn(Footprint(Part.Spec.Shape).Center,Part.Rotation/6);
+        const auto Up = (Point-Planet::HomeCenter).GetSafeNormal();
+        if (Up.IsNearlyZero()) return FQuat::Identity;
+        return FRotationMatrix::MakeFromZX(Up,
+            FMath::Abs(Up.Z) < .99 ? FVector::UpVector : FVector::ForwardVector).ToQuat();
     }
 
-    EPlacement Ground(const UWorld& World, const FHitResult& Hit, int32 Turns, FPiece& Part)
+    EPlacement Ground(const FHitResult& Hit, int32 Turns, FPiece& Part,
+        FQuat Twist, bool bFreeAlign)
     {
-        if (Part.Id <= 0 || Part.Kind != EPart::Module || !Cost(Part.Spec) || Turns < 0 || Turns >= 24 ||
-            Hit.ImpactPoint.ContainsNaN() || !Hit.ImpactNormal.IsNormalized()) return EPlacement::Invalid;
+        if (Part.Id <= 0 || Part.Kind != EPart::Module || !ValidSpec(Part.Spec) || Turns < 0 || Turns >= 24 ||
+            Hit.ImpactPoint.ContainsNaN() || !Hit.ImpactNormal.IsNormalized() ||
+            !Twist.IsNormalized()) return EPlacement::Invalid;
         if (!Hit.bBlockingHit || Hit.bStartPenetrating || !Hit.GetComponent() ||
             !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) return EPlacement::NeedFloor;
-        const auto Up = (Hit.ImpactPoint-Planet::HomeCenter).GetSafeNormal();
-        if (Up.IsNearlyZero() || Up.Dot(Hit.ImpactNormal) < Tuning(World).MinGroundDot) return EPlacement::Uneven;
-        // 先按当地重力筛掉陡坡，再贴合命中面。单用径向轴会让坡面上仅一排支点接地。
-        const FVector Surface = Hit.ImpactNormal;
-        const auto North = FRotationMatrix::MakeFromZX(Surface,
-            FMath::Abs(Surface.Z) < .99 ? FVector::UpVector : FVector::ForwardVector).ToQuat();
-        Part.Floor = FTransform(North,Hit.ImpactPoint);
+        if (Hit.ImpactPoint.Equals(Planet::HomeCenter)) return EPlacement::Invalid;
+        // 局部 Z 始终朝重力反方向。接触面只决定落点和拖建平面。
+        const auto Frame = GravityFrame(Hit.ImpactPoint);
+        Part.Floor = FTransform(Frame,Hit.ImpactPoint);
         Part.FloorId = Part.Id;
         Part.HostId = Part.LinkId = 0;
-        Part.Rotation = uint8(Turns % 4 * 6);
-        Part.LocalCm = FIntVector(0,0,FMath::RoundToInt(Extent(Part).Z));
+        Part.Rotation = EncodeRotation(Turns);
+        Part.Twist = Twist.GetNormalized();
+        Part.bSnappedRoot = !bFreeAlign;
+        const double HalfHeight = -SolidBounds(Part).Min.Z;
+        if (!SetCenter(Part,FVector(0.,0.,HalfHeight))) return EPlacement::Invalid;
+        Part.GuideAxis = FMath::Abs(Solid::PrimarySide(Frame.UnrotateVector(Hit.ImpactNormal)))-1;
+        SeatOnSurface(Part,Hit);
         return EPlacement::Ready;
     }
 
-    void AlignGround(TConstArrayView<FPiece> Parts, FPiece& Part)
+    // 组合成员共用坐标系，吸附使用每根方材自己的落地点。
+    FVector GroundOrigin(const FPiece& P)
+    {
+        FVector Local = FVector(P.LocalCm)+P.SubCm;
+        Local.Z += SolidBounds(P).Min.Z;
+        return P.Floor.TransformPosition(Local);
+    }
+
+    void AlignGround(TConstArrayView<FPiece> Parts, FPiece& Part, const FHitResult* Surface,
+        const FBuildingGrid* Index)
     {
         if (!Part.GroundModule()) return;
-        constexpr double Pitch = 20.;
         constexpr double Radius = 600.;
         const FVector Point = Part.Floor.GetLocation();
         const FVector Up = Part.Floor.GetUnitAxis(EAxis::Z);
-        TArray<const FPiece*,TInlineAllocator<16>> Nearby;
         const FPiece* Anchor = nullptr;
         double Best = Radius*Radius;
-        for (const auto& P : Parts)
+        FBuildingGrid::Visit(Index,Parts,FBox::BuildAABB(Point,FVector(Radius)),[&](const FPiece& P)
         {
-            if (!P.Fixed() || !P.GroundModule() || P.Id == Part.Id) continue;
-            const auto Delta = Point - P.Floor.GetLocation();
+            if (!P.GroundModule() || P.Id == Part.Id) return;
+            const auto Delta = Point-GroundOrigin(P);
             const double D = Delta.SizeSquared();
-            if (D > Radius*Radius) continue;
-            Nearby.Add(&P);
-            if (D > Best || (D == Best && Anchor && P.Id > Anchor->Id) ||
-                FMath::Abs(P.Floor.GetUnitAxis(EAxis::Z).Dot(Delta)) > 40. ||
-                Up.Dot(P.Floor.GetUnitAxis(EAxis::Z)) < .9986) continue;
+            if (D > Best || (Anchor && D == Best && P.Id > Anchor->Id)) return;
+            if (FMath::Abs(P.Floor.GetUnitAxis(EAxis::Z).Dot(Delta)) > 40. ||
+                Up.Dot(P.Floor.GetUnitAxis(EAxis::Z)) < .9986) return;
             Best = D;
             Anchor = &P;
-        }
+        });
         if (!Anchor) return;
 
-        // 按边缘对齐，宽度为 1 m 和 2 m 的板也能共边，不会留下半格的缝隙。
-        const auto Half = [](const FPiece& P)
+        // 同一建筑共用起点的重力基准，避免水平拼接时每根各自沿球面偏转。
+        const auto Frame = FTransform(Anchor->Floor.GetRotation(),GroundOrigin(*Anchor));
+        AlignHeading(*Anchor,Part);
+        FVector GridX = Frame.GetUnitAxis(EAxis::X);
+        const FVector Z = Frame.GetUnitAxis(EAxis::Z);
+        const FQuat Rotation = Anchor->Pose().GetRotation();
+        if (FMath::Abs(Rotation.GetAxisZ().Dot(Z)) < 1.e-6) GridX = Rotation.GetAxisZ();
+        else if (FMath::Abs(Rotation.GetAxisX().Dot(Z)) < 1.e-6) GridX = Rotation.GetAxisX();
+        const auto GridRotation = FRotationMatrix::MakeFromZX(Z,GridX).ToQuat();
+        const auto Grid = FTransform(GridRotation,Frame.GetLocation());
+        const auto InGrid = [&](const FPiece& P)
         {
-            auto E = P.Extent();
-            if (P.Rotation % 12) Swap(E.X,E.Y);
-            return E;
+            return Solid::Bounds(P.Spec).TransformBy(FTransform(GridRotation.Inverse()*Frame.GetRotation()*Orientation(P)));
         };
-        const FVector Offset = Half(Part)-Half(*Anchor);
-        const FVector Local = Anchor->Floor.InverseTransformPosition(Point);
-        const auto Snap = [](double V, double Bias) { return FMath::RoundToDouble((V-Bias)/Pitch)*Pitch+Bias; };
-        const FVector Center(Snap(Local.X,Offset.X),Snap(Local.Y,Offset.Y),FMath::Abs(Local.Z) <= 3. ? 0. : Local.Z);
-
-        // 先试最近格，若撞到已有实体，只在指针周围尝试一圈。最终占位和地形仍由正式校验确认。
-        Best = FMath::Square(Pitch*1.25);
-        FPiece Candidate = Part;
-        for (const int32 X : {0,-1,1})
-        for (const int32 Y : {0,-1,1})
-        {
-            const auto Next = Center + FVector(X*Pitch,Y*Pitch,0.);
-            const double D = (Next-Local).SizeSquared2D();
-            if (D >= Best) continue;
-            Candidate.Floor = FTransform(Anchor->Floor.GetRotation(),Anchor->Floor.TransformPosition(Next));
-            if (Nearby.ContainsByPredicate([&](const FPiece* Other) {
-                return Validation::Overlaps(*Other,Candidate,.01);
-            })) continue;
-            Part.Floor = Candidate.Floor;
-            if (!X && !Y) return;
-            Best = D;
-        }
+        const auto Bias = InGrid(*Anchor).Min-InGrid(Part).Min;
+        const auto Local = Grid.InverseTransformPosition(Point);
+        const auto Snap = [](double V, double Offset) { return FMath::RoundToDouble((V-Offset)/PitchCm)*PitchCm+Offset; };
+        FVector Center(Snap(Local.X,Bias.X),Snap(Local.Y,Bias.Y),0.);
+        Part.Floor = FTransform(Frame.GetRotation(),Grid.TransformPosition(Center));
+        const double HalfHeight = -SolidBounds(Part).Min.Z;
+        SetCenter(Part,FVector(0.,0.,HalfHeight));
+        // 已经贴合或有邻件承托时保持网格。其余位置沿命中面法线修正，竖直岩壁也不会除零。
+        const FVector Normal = Surface ? FVector(Surface->ImpactNormal) : Z;
+        const auto Body = Part.Pose();
+        const double RadiusOnNormal = Body.InverseTransformVectorNoScale(Normal).GetAbs().Dot(Extent(Part));
+        const double Depth = Surface ? RadiusOnNormal-(Body.GetLocation()-Surface->ImpactPoint).Dot(Normal) : Local.Z;
+        if (Depth >= -TerrainSkinCm && Depth <= FMath::Min(HalfWidth,RadiusOnNormal)) return;
+        FVector Contact;
+        int32 Direction;
+        if (Depth < 0. && ContactFace(*Anchor,Part,Contact,Direction)) return;
+        Part.Floor.AddToTranslation(Normal*Depth);
     }
 
-    uint16 GroundContacts(const UWorld& World, const FPiece& Part, bool& bBuried)
+    void OffsetOnSurface(FPiece& Part, FIntPoint Steps)
     {
-        bBuried = false;
-        const auto Up = Part.Floor.GetUnitAxis(EAxis::Z);
-        const double Reach = Footprint(Part.Spec.Shape).Reach;
-        const double MaxRise = FMath::Min(Reach,Extent(Part).Z);
-        const auto Settings = Tuning(World);
-        uint16 Mask = 0;
-        for (int32 I = 0; I < 9; ++I)
+        FVector Delta = FVector::ZeroVector;
+        Delta[Part.GuideAxis == 0 ? 1 : 0] = double(Steps.X)*PitchCm;
+        Delta[Part.GuideAxis == 2 ? 1 : 2] = double(Steps.Y)*PitchCm;
+        Part.Floor.AddToTranslation(Part.Floor.TransformVectorNoScale(Delta));
+    }
+
+    uint16 GroundContacts(const UWorld& World, const FPiece& Part)
+    {
+        // 任一剩余实体接触地形就能提供支撑。只认地形组件，不把其他静态物体当作岩壁。
+        const auto Body = Part.Pose();
+        TArray<FOverlapResult> Matches;
+        uint16 Count = 0;
+        for (const auto& Box : Part.CollisionBoxes())
         {
-            if (!Part.HasFooting(I)) continue;
-            const FVector P = Part.Floor.TransformPosition(Part.Footing(I));
-            FHitResult Hit;
-            if (!World.LineTraceSingleByObjectType(Hit,P+Up*(Reach+10.),P-Up*Reach,
-                FCollisionObjectQueryParams(ECC_WorldStatic),FCollisionQueryParams(SCENE_QUERY_STAT(ModuleGround),true)) ||
-                !Hit.GetComponent() || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) continue;
-            if (Hit.bStartPenetrating || Up.Dot(Hit.ImpactPoint-P) > MaxRise) bBuried = true;
-            const auto Vertical = (P-Planet::HomeCenter).GetSafeNormal();
-            if (Hit.bStartPenetrating || (Up.Dot(Hit.ImpactNormal) >= Settings.MinGroundDot &&
-                Vertical.Dot(Hit.ImpactNormal) >= Settings.MinGroundDot)) Mask |= 1 << I;
+            Matches.Reset();
+            World.OverlapMultiByObjectType(Matches,Body.TransformPosition(Box.Center),Body.GetRotation(),
+                FCollisionObjectQueryParams(ECC_WorldStatic),FCollisionShape::MakeBox(Box.Extent+FVector(TerrainSkinCm)),
+                FCollisionQueryParams(SCENE_QUERY_STAT(ModuleGround),true));
+            for (const auto& Match : Matches)
+            {
+                const auto* Component = Match.GetComponent();
+                if (!Component || !Component->ComponentHasTag(TEXT("HomeSurface"))) continue;
+                ++Count;
+                break;
+            }
         }
-        return Mask;
+        return Count;
     }
 
     EPlacement CheckGround(const UWorld& World, FPiece& Part)
     {
-        if (!Part.GroundModule() || !Cost(Part.Spec) || Part.Rotation >= 24 || Part.Rotation%6 ||
+        if (Part.Kind != EPart::Module || Part.Id <= 0 || Part.FloorId <= 0 ||
+            !ValidSpec(Part.Spec) || Part.Rotation >= 24 || !Part.Twist.IsNormalized() ||
             !Part.Floor.IsValid() || !Part.Floor.GetScale3D().Equals(FVector::OneVector) ||
-            Part.LocalCm != FIntVector(0,0,FMath::RoundToInt(Extent(Part).Z))) return EPlacement::Invalid;
-        bool bBuried;
-        const uint16 Mask = GroundContacts(World,Part,bBuried);
-        if (bBuried) return EPlacement::Uneven;
-        if (!Mask) return EPlacement::NeedSupport;
-        Part.Contacts = Mask;
-        return EPlacement::Ready;
+            Part.SubCm.ContainsNaN() || Part.SubCm.GetAbsMax() > .5+UE_DOUBLE_SMALL_NUMBER)
+            return EPlacement::Invalid;
+        // 每件重新取样，不能继承拖建起点或组合模板的地形接触状态。
+        Part.Contacts = GroundContacts(World,Part);
+        if (Part.Contacts) return EPlacement::Ready;
+        // 钻损后原中心可能已经中空，用剩余实体内部的点判断。
+        const auto Center = Part.Drill.Boxes.IsEmpty() ? FVector::ZeroVector : Part.Drill.Boxes[0].GetCenter();
+        return InsideTerrain(World,Part.Pose().TransformPosition(Center)) ? EPlacement::Buried : EPlacement::NeedSupport;
     }
 }

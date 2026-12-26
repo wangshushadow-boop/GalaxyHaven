@@ -22,38 +22,50 @@ namespace GH::Building
             if (PendingId == Operation) PendingId = 0;
         }
 
-        void Poll(const FGHBuildReply& Reply, int32 SceneRevision, double Now)
+        // 超时只允许查询原操作号，不能凭时间或无关操作解除确认锁。
+        bool Poll(const FGHBuildReply& Reply, int32 SceneRevision, int32 InventoryRevision, double Now)
         {
-            if (!PendingId) return;
-            // 成功回执和场景增量可能乱序。两者到齐后才放行下一件。
-            if (Reply.Operation == PendingId && Reply.Result == EPlacement::Ready && SceneRevision >= Reply.Revision)
+            if (!PendingId) return false;
+            const bool bCurrent = Reply.Operation == PendingId;
+            // 成功或过期都要等现场和库存同步。
+            const bool bSynced = SceneRevision >= Reply.Revision &&
+                (!Reply.InventoryRevision || InventoryRevision >= Reply.InventoryRevision);
+            if (bCurrent && (bSynced ||
+                (Reply.Result != EPlacement::Ready && Reply.Result != EPlacement::Stale)))
+            {
                 PendingId = 0;
-            else if (Reply.Operation > PendingId || (Reply.Operation == PendingId && Reply.Result != EPlacement::Ready) ||
-                Now >= ReplyDeadline)
-                PendingId = 0;
+                return false;
+            }
+            if (Now < ReplyDeadline) return false;
+            ReplyDeadline = Now + 2.;
+            return !bCurrent;
         }
 
         static bool SamePlacement(const FGHBuildRequest& Shown, const FGHBuildRequest& Current)
         {
             // 单击确认和拖放还须核对预览版本、报价与输入，允许准星在同一槽内移动。
             return Shown.Action == Current.Action && Shown.Revision == Current.Revision &&
-                Shown.PreferredLevel == Current.PreferredLevel && Shown.PreferredSlot == Current.PreferredSlot &&
-                Shown.Rotation == Current.Rotation &&
+                Shown.FaceOffset == Current.FaceOffset &&
                 Shown.TerrainRevision == Current.TerrainRevision && Shown.PlacementRevision == Current.PlacementRevision &&
-                Shown.InventoryRevision == Current.InventoryRevision && Shown.WallDefinitionId == Current.WallDefinitionId &&
-                Shown.WallCatalogVersion == Current.WallCatalogVersion && Shown.TargetId == Current.TargetId &&
-                Shown.Turns == Current.Turns && Shown.bFreeGround == Current.bFreeGround && Shown.LiftSteps == Current.LiftSteps &&
-                Shown.BlockTool == Current.BlockTool && Shown.BlockMaterial == Current.BlockMaterial &&
-                Shown.StartCell == Current.StartCell && Shown.EndCell == Current.EndCell && SameSite(Shown, Current);
+                Shown.InventoryRevision == Current.InventoryRevision &&
+                Shown.Twist.Equals(Current.Twist,1.e-6) && Shown.bFreeAlign == Current.bFreeAlign &&
+                Shown.bManualRotation == Current.bManualRotation &&
+                Shown.bAutoStock == Current.bAutoStock && Shown.bCutStart == Current.bCutStart &&
+                Shown.LengthCm == Current.LengthCm && Shown.Layers == Current.Layers &&
+                Shown.SeamsCm == Current.SeamsCm && Shown.SegmentMaterials == Current.SegmentMaterials &&
+                Shown.PartitionDigest == Current.PartitionDigest &&
+                Shown.TargetId == Current.TargetId &&
+                Shown.Turns == Current.Turns &&
+                Shown.BlockTool == Current.BlockTool && SameSite(Shown, Current);
         }
 
     private:
         static bool SameSite(const FGHBuildRequest& A, const FGHBuildRequest& B)
         {
-            return A.Recipe == B.Recipe && A.EndOffset == B.EndOffset &&
+            return A.Pattern == B.Pattern && A.EndOffset == B.EndOffset &&
                 A.Spec == B.Spec && A.LocalCm == B.LocalCm && A.LinkId == B.LinkId && A.SupportDigest == B.SupportDigest &&
-                A.Kind == B.Kind && A.Level == B.Level && A.HostId == B.HostId && A.Slot == B.Slot &&
-                A.Offset == B.Offset && A.ExpectedRotation == B.ExpectedRotation && A.ExpectedFloor.Equals(B.ExpectedFloor, 1.);
+                A.Kind == B.Kind && A.HostId == B.HostId &&
+                A.ExpectedFloor.Equals(B.ExpectedFloor, 1.);
         }
 
         int32 PendingId = 0;

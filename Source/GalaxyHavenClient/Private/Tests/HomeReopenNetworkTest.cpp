@@ -13,14 +13,14 @@
 
 namespace GH::Building::HomeReopenTest
 {
-    // 整墙的包围盒不能用来验证编辑过的底行。独立计算五个格子的合并盒和局部偏移。
-    bool Matches(const AGHBuildingDebris& Group, const FPiece& Floor, const FPiece& Panel)
+    // 两根标准方块的实体盒都应随同一个残件刚体运动，模型和碰撞必须匹配原始相对姿态。
+    bool Matches(const AGHBuildingDebris& Group, const FPiece& Base, const FPiece& Next)
     {
         const auto* Body = Cast<UDynamicMeshComponent>(Group.GetRootComponent());
         const auto& Members = Group.GetMembers();
         if (!Body || !Body->IsRegistered() || !Body->IsCollisionEnabled() || !Body->IsSimulatingPhysics() ||
-            Group.HasAuthority() || Group.GetGroupId() != Floor.Id || Members.Num() != 2 ||
-            Members[0].Id != Floor.Id || Members[1].Id != Panel.Id ||
+            Group.HasAuthority() || Group.GetGroupId() != Base.Id || Members.Num() != 2 ||
+            Members[0].Id != Base.Id || Members[1].Id != Next.Id ||
             Body->GetSimpleCollisionShapes().BoxElems.Num() != 2) return false;
         TInlineComponentArray<UDynamicMeshComponent*> Models;
         Group.GetComponents(Models);
@@ -31,17 +31,15 @@ namespace GH::Building::HomeReopenTest
         for (int32 I = 0; I < Members.Num(); ++I)
         {
             const auto& M = Members[I];
-            const auto& Part = I == 0 ? Floor : Panel;
-            if (M.Kind != uint8(Part.Kind) || M.Slot != Part.Slot || M.WallId != Part.WallId ||
-                M.Rotation != Part.Rotation || M.Level != Part.Level || M.HostId != Part.HostId || M.Offset != Part.Offset ||
-                M.Cells != Part.Cells || !FMath::IsNearlyEqual(M.FoundationDepth, Part.FoundationDepth, .01) ||
-                !(M.Relative * Floor.Pose()).Equals(Part.Pose(), .01)) return false;
+            const auto& Part = I == 0 ? Base : Next;
+            if (M.Kind != uint8(EPart::Module) || M.Spec != Part.Spec ||
+                M.Rotation != Part.Rotation || !M.Twist.Equals(Part.Twist) ||
+                M.LocalCm != Part.LocalCm || !M.SubCm.Equals(Part.SubCm,.001) ||
+                !(M.Relative * Base.Pose()).Equals(Part.Pose(), .01)) return false;
             const auto& Box = Body->GetSimpleCollisionShapes().BoxElems[I];
-            const FVector Center = I == 0 ? FVector::ZeroVector : Wall::CellCenter(Wall::Columns / 2);
-            const FVector Size = I == 0 ? Floor.Extent() * 2 : FVector(Wall::Thickness, 5 * Wall::CellWidth, Wall::CellHeight);
-            if (!Box.Center.Equals(M.Relative.TransformPosition(Center), .01) ||
+            if (!Box.Center.Equals(M.Relative.GetLocation(), .01) ||
                 !Box.Rotation.Quaternion().Equals(M.Relative.GetRotation(), .001) ||
-                !FVector(Box.X, Box.Y, Box.Z).Equals(Size, .01) ||
+                !FVector(Box.X, Box.Y, Box.Z).Equals(FVector(20.), .01) ||
                 !Models.ContainsByPredicate([&](const UDynamicMeshComponent* Model)
                 {
                     return Model->ComponentHasTag(TEXT("HomeDebrisVisual")) && Model->IsRegistered() &&
@@ -81,12 +79,12 @@ bool FGHHomeReopenNetworkTest::RunTest(const FString&)
         };
         // 专服 HomeScene 先填土再挖掘，每次成功都发布一个地形版本。
         constexpr int32 EditedTerrain = 2;
-        if (Rev > 11 || Terrain > EditedTerrain) return Fail(TEXT("出现额外编辑"));
+        if (Rev > 3 || Terrain > EditedTerrain) return Fail(TEXT("出现额外编辑"));
         if (Run->Done) return Now - Run->Done > 3;
         if (Now - Run->Start > 100) return Fail(TEXT("等待双端降落或恢复残件超时"));
         auto* Scene = State ? State->GetHomeScene() : nullptr;
         if (!Scene || !Scene->IsReady() || World->GetNetMode() != NM_Client || !State->IsBuildingReady() ||
-            Rev != 11 || Terrain != EditedTerrain || !State->GetHomeTerrain()) return false;
+            Rev != 3 || Terrain != EditedTerrain || !State->GetHomeTerrain()) return false;
         auto* PC = World->GetFirstPlayerController();
         auto* Local = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
         if (!Local || !Local->GetPlayerState()) return false;
@@ -105,24 +103,16 @@ bool FGHHomeReopenNetworkTest::RunTest(const FString&)
         if (Player == Peer) return Fail(TEXT("玩家编号重复"));
         const auto& Parts = State->GetHomePieces();
         const int32 Samples = State->GetHomeTerrain()->GetChanges().Num();
-        if (!Samples || Parts.Num() != 4 || !NetworkChecks::StaticScene(*State, 0))
+        if (!Samples || Parts.Num() != 2 || !NetworkChecks::StaticScene(*State, 0))
             return Fail(TEXT("缺失地形或建筑记录，或存在静态重影"));
-        const FPiece* Floor = nullptr;
-        const FPiece* Panel = nullptr;
-        for (const auto& Part : Parts)
-        {
-            if (Part.bRemoved) continue;
-            if (Part.Kind == EPart::Foundation && !Floor) Floor = &Part;
-            else if (Part.Kind == EPart::Wall && !Panel) Panel = &Part;
-            else return Fail(TEXT("活动成员多于地基和墙体"));
-        }
-        if (!Floor || !Panel || Floor->FloorId != Floor->Id || Floor->GroupId != Floor->Id ||
-            Panel->GroupId != Floor->Id || Panel->FloorId != Floor->Id || Panel->WallId != Panel->Id ||
-            !Panel->Floor.Equals(Floor->Floor, .01) || Panel->Cells.Num() != Wall::Count)
-            return Fail(TEXT("地基和墙体的编号或分组不符"));
-        for (int32 I = 0; I < Wall::Count; ++I)
-            if (Panel->Cells[I] != uint8(FMath::Abs(I - Wall::Columns / 2) <= 2))
-                return Fail(TEXT("底行五格与原墙不符"));
+        const auto& Base = Parts[0];
+        const auto& Next = Parts[1];
+        if (Base.Id != 1 || Next.Id != 2 ||
+            Parts.ContainsByPredicate([](const FPiece& P){
+                return P.Kind != EPart::Module || P.GroupId != 1 || P.bRemoved || P.Fixed() ||
+                    P.Spec.Shape != EGHShape::Cube || P.Spec.Material != 1;
+            }) || !FMath::IsNearlyEqual(FVector::Dist(Base.Pose().GetLocation(), Next.Pose().GetLocation()),20.,.01))
+            return Fail(TEXT("方块身份、接面或残件分组不符"));
         Run->Groups = 0;
         AGHBuildingDebris* Group = nullptr;
         for (auto* Actor : TActorRange<AGHBuildingDebris>(World))
@@ -132,11 +122,11 @@ bool FGHHomeReopenNetworkTest::RunTest(const FString&)
             Group = Actor;
         }
         if (!Group || !Group->GetReplicatedMovement().bRepPhysics) return false;
-        if (Run->Groups != 1 || Scene->FindDebris(Floor->Id) != Group ||
-            !HomeReopenTest::Matches(*Group, *Floor, *Panel))
+        if (Run->Groups != 1 || Scene->FindDebris(Base.Id) != Group ||
+            !HomeReopenTest::Matches(*Group, Base, Next))
             return Fail(TEXT("残件组、成员、模型或组合碰撞不符"));
-        UE_LOG(LogTemp, Display, TEXT("NetworkHomeReopen OK player=%d peer=%d rev=%d terrain=%d samples=%d surface=%08x records=%d group=%d floor=%d wall=%d cells=5 boxes=2 landed=2"),
-            Player, Peer, Rev, Terrain, Samples, Scene->GetSurfaceCRC(), Parts.Num(), Group->GetGroupId(), Floor->Id, Panel->Id);
+        UE_LOG(LogTemp, Display, TEXT("NetworkHomeReopen OK player=%d peer=%d rev=%d terrain=%d samples=%d surface=%08x records=%d group=%d base=%d next=%d cubes=2 boxes=2 landed=2"),
+            Player, Peer, Rev, Terrain, Samples, Scene->GetSurfaceCRC(), Parts.Num(), Group->GetGroupId(), Base.Id, Next.Id);
         Run->Done = Now;
         return false;
     }));

@@ -37,6 +37,7 @@ public:
 private:
     friend class UGHWildlife;
     friend class FGHWildFightTest;
+    friend class FGHArcheryTest;
     virtual void BeginPlay() override;
     virtual void HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
     virtual void HitByArrow(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;

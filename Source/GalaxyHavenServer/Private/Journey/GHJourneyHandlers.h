@@ -11,7 +11,7 @@ namespace GH::Journey::Server
     enum class ERoute : uint8
     {
         Invalid, Camp, Melee, Training, Movement,
-        Resource, Production, Equipment, Progress, Learning, Trade
+        Resource, Production, Equipment, Progress, Learning, Trade, StockCraft
     };
 
     // 处理器只借用已校验的世界与本次请求。私人队列和计时器只在服务中提交。
@@ -29,6 +29,8 @@ namespace GH::Journey::Server
         FGHJournal Next;
         TOptional<FGHInventorySnapshot> Bag;
         const GH::Building::FPiece* Floor = nullptr;
+        FTransform MillTransform;
+        TArray<int32> MillSupports;
         int32 Remaining = 0;
         bool bAtMill = false;
     };

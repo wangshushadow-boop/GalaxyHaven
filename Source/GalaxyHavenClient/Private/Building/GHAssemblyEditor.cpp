@@ -157,12 +157,6 @@ namespace GH::Building
         case EGroupEdit::Insert:
             if (Child) Result = Assembly::Append(Next,*Child,Target,Draft.Marked.Num() == 1 ? Draft.Marked[0] : 0);
             break;
-        case EGroupEdit::Undo:
-            if (!Draft.Undo) return FReply::Handled();
-            Next = MoveTemp(Draft.Undo.GetValue());
-            Target = 0;
-            Result = EPlacement::Ready;
-            break;
         }
         if (Result != EPlacement::Ready)
         {
@@ -172,7 +166,6 @@ namespace GH::Building
                 BuildText::Reason(Result).ToString();
             return FReply::Handled();
         }
-        Draft.Undo = MoveTemp(Draft.Design);
         Draft.Design = MoveTemp(Next);
         Draft.Picker = FAssemblyDraft::EPicker::None;
         Draft.Marked.Reset();
@@ -223,9 +216,8 @@ namespace GH::Building
             return FReply::Handled();
         }
         RefitSerial = Registering;
-        bRecording = bMirror = bRefitSent = false;
-        Turns = Lift = 0;
-        Site.Invalidate();
+        bMirror = bRefitSent = false;
+        Alignment = {};
         Notice = GroupText(TEXT("正在核对现场，预览后再确认。"),TEXT("Checking the site. Review the preview before confirming."));
         Deadline = FPlatformTime::Seconds() + Debug::Read(Component->GetWorld(), EGHParam::BuildReply);
         return Switch(EMode::Place);
@@ -242,8 +234,8 @@ namespace GH::Building
         {
             const bool bInsert = Draft.Picker == EPicker::Insert;
             Tree->AddSlot().Padding(0,2)[GroupButton(
-                bInsert ? GroupText(TEXT("选择要加入的蓝图   ·   返回"),TEXT("Choose a design to insert   ·   Back")) :
-                    GroupText(TEXT("选择替换当前子组的蓝图   ·   返回"),TEXT("Choose a replacement   ·   Back")),
+                bInsert ? GroupText(TEXT("选择要加入的组合   ·   返回"),TEXT("Choose a design to insert   ·   Back")) :
+                    GroupText(TEXT("选择替换当前子组的组合   ·   返回"),TEXT("Choose a replacement   ·   Back")),
                 [this]{ return PickDesign(EPicker::None); },Gold)];
             int32 Choices = 0;
             for (const auto& Entry : Entries)
@@ -264,7 +256,7 @@ namespace GH::Building
                     },Light,"AssemblyChoose")];
             }
             if (!Choices) Tree->AddSlot()[SNew(STextBlock).Text(BuildText::Label(
-                TEXT("先选一个子组另存到我的蓝图。"),TEXT("Save a subgroup to your library first.")))];
+                TEXT("先选一个子组另存到我的组合。"),TEXT("Save a subgroup to your library first.")))];
             return Tree;
         }
         if (const auto Previous = EditorList.Pin()) Tree->SetScrollOffset(Previous->GetScrollOffset());
@@ -339,11 +331,19 @@ namespace GH::Building
         auto Main = SNew(SHorizontalBox);
         Main->AddSlot()[GroupButton(GroupText(TEXT("组合"),TEXT("Group")) + FString::Printf(TEXT(" (%d)"),Draft.Marked.Num()),
             [this]{ return EditGroup(EGroupEdit::Group); },Cyan,"AssemblyGroup")];
-        Main->AddSlot().Padding(2,0)[GroupButton(GroupText(TEXT("加入蓝图"),TEXT("Insert")),
+        Main->AddSlot().Padding(2,0)[GroupButton(GroupText(TEXT("加入组合"),TEXT("Insert")),
             [this]{ return PickDesign(EPicker::Insert); },Light,"AssemblyInsert")];
-        Main->AddSlot()[GroupButton(GroupText(TEXT("撤销"),TEXT("Undo")),
-            [this]{ return EditGroup(EGroupEdit::Undo); },Draft.Undo ? Cyan : Muted,"AssemblyUndo")];
         Tools->AddSlot().Padding(0,1)[Main];
+        Tools->AddSlot().Padding(0,1)[GroupButton(GroupText(TEXT("整组移动或旋转"),TEXT("Move or rotate entire set")),[this]
+        {
+            auto& Current = *AssemblyDraft;
+            for (int32 I=0; I<Current.Design.Groups.Num(); ++I)
+                if (!Current.Design.Groups[I].Parent && Assembly::Members(Current.Design,I+1).Num() == Current.Design.Parts.Num())
+                    return PickGroup(I+1,false);
+            Current.Marked = Assembly::Members(Current.Design,0);
+            Current.Group = 0;
+            return EditGroup(EGroupEdit::Group);
+        },Light,"AssemblyEntire")];
         if (Draft.Group)
         {
             Tools->AddSlot().Padding(0,2)
@@ -376,7 +376,7 @@ namespace GH::Building
             ];
         }
         else Tools->AddSlot().Padding(0,3)[SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(Muted)
-            .Text(BuildText::Label(TEXT("单选一个支座再加入蓝图。点组名编辑，点 + / - 合选多个组。"),
+            .Text(BuildText::Label(TEXT("单选一根方材再加入组合。点组名编辑，点 + / - 合选多个组。"),
                 TEXT("Select one host to insert a design. Click a group to edit, or + / - to combine groups.")))];
         Tools->AddSlot().Padding(0,1)[GroupButton(
             (Draft.Projection == 0 ? GroupText(TEXT("俯视"),TEXT("Top")) : Draft.Projection == 1 ?

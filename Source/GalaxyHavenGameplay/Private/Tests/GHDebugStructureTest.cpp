@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Debug/GHDebug.h"
+#include "Data/GHDataTables.h"
 #include "Building/GHBlueprintTypes.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -15,6 +16,14 @@ bool FGHDebugStructureTest::RunTest(const FString&)
 {
     using namespace GH::Building;
     using P = EGHParam;
+    const FString Settings = TEXT("[Tuning]\nBuilding.FreeDepthCm=260\nBuilding.MovePixels=7\n");
+    TestTrue(TEXT("合法的建造设置可以载入"),
+        GH::Data::ValidateProjectCapacity(Settings + TEXT("Building.SnapDepthCm=450\n")).IsEmpty());
+    TestTrue(TEXT("分件转角与其他未知键一样拒绝整份设置"),
+        !GH::Data::ValidateProjectCapacity(Settings + TEXT("Building.DecorTurnDeg=60\n")).IsEmpty() &&
+        !GH::Data::ValidateProjectCapacity(Settings + TEXT("Building.Unknown=60\n")).IsEmpty());
+    TestTrue(TEXT("拒绝越界的探深"),
+        !GH::Data::ValidateProjectCapacity(Settings + TEXT("Building.SnapDepthCm=0\n")).IsEmpty());
     auto* World = UWorld::CreateWorld(EWorldType::Game, false);
     ON_SCOPE_EXIT { World->DestroyWorld(false); };
     auto* State = World->SpawnActor<AGHGalaxyGameState>();
@@ -28,32 +37,39 @@ bool FGHDebugStructureTest::RunTest(const FString&)
         Batch.Changes = MoveTemp(Changes);
         return Store->Apply(Batch, false, bPreview);
     };
-    TestTrue(TEXT("非整档角度整批拒绝，旧朝向和版本不受影响"),
-        !Apply({{P::FoundationTurn,45},{P::WallTurn,135}}).Ok() &&
-        !Apply({{P::FoundationTurn,20}}).Ok() &&
-        Store->Get(P::FoundationTurn) == 15. && Store->Get(P::WallTurn) == 90. &&
-        Store->Revision(P::SnapEnter) == 0);
-    TestTrue(TEXT("上下限合法，仅试算不修改步长"),
-        Apply({{P::FoundationTurn,180},{P::WallTurn,180},{P::DecorTurn,15}},true).Ok() &&
-        Store->Get(P::WallTurn) == 90. && Store->Revision(P::SnapEnter) == 0);
+    TestTrue(TEXT("非法接触容差与反向探深整批拒绝，不改变世界和版本"),
+        !Apply({{P::FreeDepth,440},{P::SnapDepth,410}}).Ok() &&
+        !Apply({{P::SnapDepth,450},{P::Skin,1.1}}).Ok() &&
+        Store->Get(P::FreeDepth) == 240. && Store->Get(P::SnapDepth) == 400. &&
+        Store->Get(P::Skin) == .5 && Store->Revision(P::SnapEnter) == 0);
+    TestTrue(TEXT("上下限合法，仅试算不修改容差与探深"),
+        Apply({{P::FreeDepth,40},{P::SnapDepth,800},{P::Skin,1}},true).Ok() &&
+        Store->Get(P::SnapDepth) == 400. && Store->Get(P::Skin) == .5 && Store->Revision(P::SnapEnter) == 0);
 
     auto& Pieces = State->HomePieces;
     Pieces.SetNum(2);
-    Pieces[0].Id = Pieces[0].FloorId = 1;
+    auto& Base = Pieces[0];
+    Base.Id = Base.FloorId = 1;
+    Base.Kind = EPart::Module;
+    Base.Spec.Shape = EGHShape::Cube;
+    Base.Spec.Material = 1;
+    Base.LocalCm.Z = 10;
+    Base.Contacts = 1;
     auto& Part = Pieces[1];
     Part.Id = 2;
-    Part.FloorId = 1;
-    Part.Kind = EPart::Block;
-    const int64 Cell = Block::Index({0,0,0});
-    Block::Append(Part.Cells, Cell, Block::Wood);
-    const auto Original = Part.Cells;
+    Part.FloorId = Part.HostId = 1;
+    Part.Kind = EPart::Module;
+    Part.Spec.Shape = EGHShape::Rod4;
+    Part.Spec.Material = 1;
+    Part.LocalCm.Z = 220;
+    const auto Original = Part.Spec;
     const int32 Revision = State->GetBuildRevision();
     TestTrue(TEXT("默认地基可承载"), DetachedGroups(Pieces,1).IsEmpty());
     const auto Unsafe = Apply({{P::CapacityScale,.01},{P::WoodMaxHP,40}});
     TestTrue(TEXT("拒绝使既有建筑坍塌的批次"), !Unsafe.Ok() && Unsafe.Detail.Contains(TEXT("失稳")));
     TestTrue(TEXT("拒绝后参数、版本和现场不变"), Store->Get(P::CapacityScale) == 1. &&
         Store->Get(P::WoodMaxHP) == 20. && !Store->Revision(P::SnapEnter) && Part.Fixed() &&
-        Part.Cells == Original && State->GetBuildRevision() == Revision);
+        Part.Spec == Original && State->GetBuildRevision() == Revision);
 
     TestTrue(TEXT("无损试算"), Apply({{P::CapacityScale,2},{P::WoodMaxHP,40}}, true).Ok());
     TestEqual(TEXT("试算不写"), Store->Get(P::CapacityScale), 1.);
@@ -66,45 +82,20 @@ bool FGHDebugStructureTest::RunTest(const FString&)
             Block::RemainingHP(Block::Wood, Block::MaxHP(Block::Wood,World), 12, World), 30);
         TestEqual(TEXT("纯规则保留默认耐久"), Block::MaxHP(Block::Wood), 20);
     }
-    State->BlockDamage.FindOrAdd(1).Add(Cell,30);
+    Part.ModuleDamage = 10;
     const auto Damaged = Apply({{P::WoodMaxHP,0,true},{P::CapacityScale,1.5}});
     TestTrue(TEXT("受损格阻止耐久复位，保留血量和同批承载"), !Damaged.Ok() &&
-        Damaged.Detail.Contains(TEXT("受损")) && Store->Revision(P::SnapEnter) == 1 &&
-        State->BlockDamage.FindChecked(1).FindChecked(Cell) == 30 && Store->Get(P::CapacityScale) == 2.);
+        Damaged.Detail.Contains(TEXT("损伤")) && Store->Revision(P::SnapEnter) == 1 &&
+        Part.ModuleDamage == 10 && Store->Get(P::CapacityScale) == 2.);
     TestTrue(TEXT("木材受损不阻止矿石调整"), Apply({{P::StoneMaxHP,45}}).Ok());
     if (GH::Debug::Enabled())
         TestEqual(TEXT("铜矿与石材共用新耐久"), Block::MaxHP(Block::Copper,World), 45);
-    State->BlockDamage.Reset();
-
-    // 只有底部一格传力。101 格木材约 3.96 kN，在 3 与 6 kN 两档容量之间。
-    for (int32 Y = 1; Y <= 25; ++Y)
-        for (int32 X = 0; X < 4; ++X)
-            Block::Append(Part.Cells, Block::Index({X,Y,0}), Block::Wood);
-    const double Scale = Store->Get(P::CapacityScale);
-    TestTrue(TEXT("试放与拆分对新承载一致"), Failures(Pieces,Part.Floor,nullptr,Scale).IsEmpty() &&
-        DetachedGroups(Pieces,1,{},Scale).IsEmpty());
-    TestTrue(TEXT("默认倍率下试放与拆分都认定超载"), !Failures(Pieces,Part.Floor).IsEmpty() &&
-        !DetachedGroups(Pieces,1).IsEmpty());
-    TestFalse(TEXT("恢复基线同样需要预检"), Apply({{P::CapacityScale,0,true}}).Ok());
-    Part.Cells = Original;
+    Part.ModuleDamage = 0;
     TestTrue(TEXT("解除风险后整体复位"),
         Apply({{P::CapacityScale,0,true},{P::WoodMaxHP,0,true},{P::StoneMaxHP,0,true}}).Ok());
     TestTrue(TEXT("复位不重建星图或建筑"), State->GetBuildRevision() == Revision && Part.Fixed() &&
-        Part.Cells == Original && Store->Get(P::CapacityScale) == 1. && Store->Get(P::WoodMaxHP) == 20. &&
+        Part.Spec == Original && Store->Get(P::CapacityScale) == 1. && Store->Get(P::WoodMaxHP) == 20. &&
         Store->Get(P::StoneMaxHP) == 30.);
-    Pieces = BlueprintPreset(0).Parts;
-    Pieces[1].Slot = 4;
-    Pieces[2].Slot = 6;
-    auto& Upper = Pieces.AddDefaulted_GetRef();
-    Upper.Id = 5;
-    Upper.Kind = EPart::Post;
-    Upper.Slot = 5;
-    Upper.Level = 1;
-    Upper.FloorId = 1;
-    Upper.HostId = 4;
-    TestTrue(TEXT("楼板偏载调整必须复核既有建筑"), !Apply({{P::DeckMargin, 39}}).Ok() &&
-        Store->Get(P::DeckMargin) == 40 && Apply({{P::DeckMargin, 45}}).Ok() &&
-        Store->Get(P::DeckMargin) == 45 && State->GetBuildRevision() == Revision);
     return true;
 }
 #endif

@@ -1,6 +1,7 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Combat/GHRangedWeapons.h"
 #include "Inventory/GHBagReconcile.h"
+#include "Inventory/GHStock.h"
 #include "Inventory/WoodTransfer.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -61,7 +62,14 @@ bool UGHInventoryComponent::CommitSnapshot(FGHInventorySnapshot&& Next, int32 Ex
     if (!GetOwner()->HasAuthority() || ExpectedRevision <= 0 || ExpectedRevision == MAX_int32 ||
         ExpectedLayoutVersion <= 0 || ExpectedLayoutVersion == MAX_int32 ||
         Snapshot.Revision != ExpectedRevision || Snapshot.Layout.Version != ExpectedLayoutVersion ||
-        Next.Revision != ExpectedRevision + 1 || Next.Layout.Version != ExpectedLayoutVersion + 1) return false;
+        Next.Revision != ExpectedRevision + 1) return false;
+    if (Next.Layout.Version == ExpectedLayoutVersion)
+    {
+        if (Next.Bag != Snapshot.Bag || Next.Chest != Snapshot.Chest ||
+            Next.Layout.NextInstance != Snapshot.Layout.NextInstance || Next.Layout.Slots != Snapshot.Layout.Slots ||
+            (Next.Stock == Snapshot.Stock && Next.Fractions == Snapshot.Fractions)) return false;
+    }
+    else if (Next.Layout.Version != ExpectedLayoutVersion + 1) return false;
     Snapshot = MoveTemp(Next);
     if (auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>())
         Pawn->Hands().SetWorn(Snapshot.Layout.Worn(),Snapshot.Layout.SurveyEquipped());
@@ -100,6 +108,8 @@ void UGHInventoryComponent::BeginPlay()
         Ammo = 999; // 暂时给每个新背包一份充足的通用备弹，切枪和重生不补发。
         Snapshot.Bag.Init(0, ResourceCount);
         Snapshot.Chest.Init(0, ResourceCount);
+        Snapshot.Stock.Init(0, GH::Stock::SlotCount);
+        Snapshot.Fractions.Init(0, ResourceCount);
         RefreshLimits(EGHParam::WoodLimit);
         if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>())
             Store->Changed.AddUObject(this,&UGHInventoryComponent::RefreshLimits);
@@ -109,21 +119,28 @@ void UGHInventoryComponent::BeginPlay()
             FParse::Param(FCommandLine::Get(),TEXT("GHAllItems"));
         if (bAllItems)
         {
+            Snapshot.Stock.Init(GH::Stock::Capacity, GH::Stock::SlotCount);
             // 测试开局保留采集和购买的空间，后续仍按正常上限结算。
             for (uint8 Item = 0; Item < ResourceCount; ++Item)
                 Snapshot.Bag[Item] = FMath::Max(1, Snapshot.Limit(Item) / 2);
         }
         else if (GetOwner()->GetNetMode() == NM_DedicatedServer && FParse::Param(FCommandLine::Get(),TEXT("GHFullBag")))
         {
+            Snapshot.Stock.Init(1024, GH::Stock::SlotCount);
             Snapshot.bFreeTerrain = true;
             for (int32 Item = 0; Item < ResourceCount; ++Item)
                 Snapshot.Bag[Item] = Item == Wood ? Snapshot.WoodLimit : Snapshot.MaterialLimit;
             UE_LOG(LogTemp,Display,TEXT("GalaxyHaven full bag player=%s items=%d wood=%d stone=%d"),
                 *GetOwner()->GetName(),Snapshot.Bag.Num(),Snapshot.Bag[Wood],Snapshot.Bag[Stone]);
         }
-        else if (FParse::Param(FCommandLine::Get(),TEXT("GHBlockTestStone"))) Snapshot.Bag[Stone] = 2;
         else if (GetOwner()->GetNetMode() == NM_DedicatedServer && FParse::Param(FCommandLine::Get(),TEXT("GHJourneyTest")))
             Snapshot.Bag[Soil] = FMath::Min(40,Snapshot.MaterialLimit);
+        if (GetOwner()->GetNetMode() == NM_DedicatedServer && FParse::Param(FCommandLine::Get(),TEXT("GHPlatformStock")))
+        {
+            // 生产联机夹具。七根并排铺台面，额外一根石材仅供现场换料报价。
+            Snapshot.Stock[GH::Stock::Index(1,EGHShape::Rod2)] = 7;
+            Snapshot.Stock[GH::Stock::Index(2,EGHShape::Rod2)] = 1;
+        }
 #endif
         Snapshot.Layout.Initialize(Snapshot.Bag);
 #if WITH_DEV_AUTOMATION_TESTS
@@ -135,7 +152,7 @@ void UGHInventoryComponent::BeginPlay()
             for (const auto& Pair : ItemCatalog().Items)
             {
                 const EEntry Entry = Pair.Key;
-                if (Entry == EEntry::Dig || Entry == EEntry::Dismantle ||
+                if (Entry == EEntry::Dig ||
                     GH::Pack::MaterialIndex(Entry) != ResourceCount || Layout.Has(Entry)) continue;
                 const int32 Slot = Layout.FreeSlot();
                 if (Slot == INDEX_NONE)

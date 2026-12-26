@@ -90,20 +90,6 @@ namespace GH::Journey
             if (auto Error = CheckQuantities(Game ? Game->GetJourneyCatalog() : Loaded, Values); !Error.IsEmpty())
                 return Error;
         }
-        if (bLimits || Changed(P::StoneWallCost))
-        {
-            FGHWallCatalog Loaded;
-            if (!Game)
-                if (auto Error = Building::LoadWallCatalog(Loaded, nullptr); !Error.IsEmpty()) return Error;
-            const auto& Walls = Game ? Game->GetWallCatalog() : Loaded;
-            for (const auto& Wall : Walls.Entries)
-                for (int32 Item = 0; Item < Wall.Costs.Num(); ++Item)
-                {
-                    const int32 Cost = Item == Stone && Wall.bUseStonePrice ? Amount(P::StoneWallCost) : Wall.Costs[Item];
-                    auto Error = CheckAmount(Values, Item, Cost, TEXT("WallCosts.Quantity"), Wall.Id);
-                    if (!Error.IsEmpty()) return Error;
-                }
-        }
         if (!bLimits) return {};
 #if WITH_SERVER_CODE
         // 掉落明细不进入客户端包。专服须保证最小空包也能整份领取。

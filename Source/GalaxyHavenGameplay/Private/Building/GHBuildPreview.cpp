@@ -1,10 +1,14 @@
 #include "Building/GHBuildPreview.h"
 #include "Building/GHModulePlacement.h"
+#include "Building/GHStockSolid.h"
+#include "Building/GHConstructionInternal.h"
+#include "Inventory/GHInventoryComponent.h"
 #include "Building/GHBuildGeometry.h"
 #include "Building/GHBuildingDebris.h"
 #include "Debug/GHDebug.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
+#include "GameFramework/Controller.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -31,73 +35,147 @@ namespace GH::Building
     }
 }
 
-GH::Building::EPlacement AGHPlanetCharacter::PreviewBuild(FVector Eye, FVector Aim, GH::Building::EPart Part,
-    int32 Turns, GH::Building::FPiece& Plan, FGHBuildRequest& Request, bool bFreeGround, int32 LiftSteps,
-    int32 Rotation, int32 PreferredSlot, int32 GuideId, FText* Hint, int32 PreferredLevel, FGHPartSpec Spec) const
+namespace
 {
     using namespace GH::Building;
-    Request = {};
-    Plan = {};
-    if (Hint) *Hint = FText::GetEmpty();
-    if (Part > EPart::Module || Part == EPart::Block || (Part != EPart::Module && Spec != FGHPartSpec{}) || Turns < 0 || Turns >= 24 ||
-        Rotation < 0 || Rotation >= 24 || PreferredSlot < INDEX_NONE || PreferredSlot > 7 || GuideId < 0 ||
-        LiftSteps < 0 || LiftSteps > Tuning(*GetWorld()).MaxLiftSteps) return EPlacement::Invalid;
-    FHitResult Hit;
-    const auto Ray = PlacementFromTrace(TraceSite(Eye, Aim, Hit));
-    if (Ray != EPlacement::Ready) return Ray;
-    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State || !State->HomeTerrain || !State->IsBuildingReady() || State->TerrainRevision < 0) return EPlacement::Stale;
 
-    Request.Eye = Eye;
-    Request.Aim = Aim;
-    Request.Hit = Hit.ImpactPoint;
-    Request.Kind = static_cast<uint8>(Part);
-    Request.Turns = static_cast<uint8>(Turns);
-    CapturePlacementVersions(Request, *State, *GetWorld());
-    Request.bFreeGround = bFreeGround;
-    Request.LiftSteps = uint8(LiftSteps);
-    if (Part == EPart::Module && (bFreeGround || LiftSteps || PreferredSlot != INDEX_NONE ||
-        PreferredLevel != AutoLevel || GuideId)) return EPlacement::Invalid;
-    const auto Result = Part == EPart::Module ?
-        Module::Preview(*this, State->HomePieces, Hit, Spec, Turns, Plan, Request) :
-        GH::Building::Plan(*GetWorld(), GH::Planet::HomeCenter, State->HomePieces,
-        Hit, Part, Turns, bFreeGround, LiftSteps, Plan, Request.TargetId, Rotation, PreferredSlot, GuideId, Hint, PreferredLevel);
-    Request.Rotation = uint8(Rotation);
-    Request.PreferredSlot = PreferredSlot;
-    Request.PreferredLevel = PreferredLevel;
-    Request.GuideId = GuideId;
-    Request.ExpectedRotation = Plan.Rotation;
-    Request.Level = Plan.Level;
-    Request.HostId = Plan.HostId;
-    Request.LinkId = Plan.LinkId;
-    if (!Plan.ExtraSupports.IsEmpty())
-        Request.SupportDigest = FCrc::MemCrc32(Plan.ExtraSupports.GetData(),Plan.ExtraSupports.Num()*sizeof(int32));
-    Request.Spec = Plan.Spec;
-    Request.LocalCm = Plan.LocalCm;
-    Request.Offset = Plan.Offset;
-    Request.Slot = Plan.Slot;
-    if (Result != EPlacement::Ready) return Result;
-    if (FVector::DistSquared(Plan.Pose().GetLocation(), GetActorLocation()) > FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::Reach)))
-        return EPlacement::TooFar;
-    if (PreferredLevel != AutoLevel && !IsRoot(Part))
+    // 不改变通用瞄准射线。只有建造会把靠近端头的侧面命中提升为端面中心。
+    bool SnapStockEnd(const FPiece& Host, FHitResult& Hit, double Range)
     {
-        const auto From = GetActorLocation() + GetActorUpVector() * 50.;
-        const auto To = Plan.Pose().GetLocation();
-        if (GetWorld()->LineTraceTestByChannel(From, To + (From-To).GetSafeNormal()*2., ECC_Visibility,
-            FCollisionQueryParams(SCENE_QUERY_STAT(BuildLevel),true,this))) return EPlacement::Blocked;
+        const auto Pose = Host.Pose();
+        const double Z = Pose.InverseTransformPosition(Hit.ImpactPoint).Z;
+        const double Half = Module::SpanCm(Host.Spec)*.5;
+        if (FMath::IsNearlyZero(Z) || FMath::Abs(Half-FMath::Abs(Z)) > Range+Module::ContactToleranceCm)
+            return false;
+        const double Sign = FMath::Sign(Z);
+        const FVector Tip(0.,0.,Sign*Half);
+        if (!Module::Solid::Contains(Host,Tip)) return false;
+        Hit.ImpactPoint = Pose.TransformPosition(Tip);
+        Hit.ImpactNormal = Pose.GetUnitAxis(EAxis::Z)*Sign;
+        return true;
     }
-    Request.ExpectedFloor = Plan.Floor.GetLocation();
-    return EPlacement::Ready;
+}
+
+GH::Building::EPlacement AGHPlanetCharacter::TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit,
+    bool bFreeAlign, bool bPreferEnd) const
+{
+    using namespace GH::Building;
+    const auto Ray = PlacementFromTrace(TraceSite(Eye,Aim,Hit,ESiteTrace::Construction));
+    const auto* World = GetWorld();
+    if (bFreeAlign || !World || Eye.ContainsNaN() || !Aim.IsNormalized() ||
+        FVector::DistSquared(Eye,GetActorLocation()) > FMath::Square(ViewRadiusCm)) return Ray;
+    const auto* State = World->GetGameState<AGHGalaxyGameState>();
+    if (!State || !State->IsBuildingReady()) return Ray;
+    const auto& Parts = State->GetHomePieces();
+    const double Range = Tuning(*World).SnapEnterCm;
+    if (Range <= 0. || Parts.IsEmpty()) return Ray;
+    const double ReachSq = FMath::Square(GH::Debug::Read(World,EGHParam::Reach));
+    const auto HostOf = [&](const UPrimitiveComponent* Component) -> const FPiece*
+    {
+        const auto* Box = Cast<UGHBuildingBox>(Component);
+        if (!Box || !Parts.IsValidIndex(Box->PieceIndex)) return nullptr;
+        const auto& Host = Parts[Box->PieceIndex];
+        return Host.Kind == EPart::Module && Host.Fixed() && Host.Owns(Box) ? &Host : nullptr;
+    };
+    // 直接指向的方材优先，不能被旁边另一根的端点抢走。
+    if (const auto* Host = HostOf(Hit.GetComponent()))
+    {
+        // 只在自动续接长杆时把侧面命中转为端头。方块的四个侧面都要能独立选中。
+        if ((!bPreferEnd || Module::SpanCm(Host->Spec) <= Module::PitchCm) &&
+            FMath::Abs(Host->Pose().GetUnitAxis(EAxis::Z).Dot(Hit.ImpactNormal)) < 1.-1.e-6)
+            return Ray;
+        if (SnapStockEnd(*Host,Hit,Range) && Ray == EPlacement::Ready &&
+            FVector::DistSquared(GetActorLocation(),Hit.ImpactPoint) > ReachSq) return EPlacement::TooFar;
+        return Ray;
+    }
+
+    // 略过端头时只查第一处遮挡之前的窄区域。候选必须落在方材截面向外延伸的短柱内。
+    const double Length = Hit.bBlockingHit ? Hit.Distance : 3000.;
+    if (Length <= 0.) return Ray;
+    const FVector Delta = Aim*Length;
+    const double Radius = Range+Module::ContactToleranceCm;
+    TArray<FOverlapResult> Nearby;
+    World->OverlapMultiByObjectType(Nearby,Eye+Delta*.5,FRotationMatrix::MakeFromZ(Aim).ToQuat(),
+        FCollisionObjectQueryParams(ECC_WorldDynamic),FCollisionShape::MakeBox(FVector(Radius,Radius,Length*.5)));
+    double Best = DBL_MAX;
+    int32 BestId = MAX_int32;
+    FHitResult BestHit;
+    auto Result = Ray;
+    for (const auto& Match : Nearby)
+    {
+        const auto* Host = HostOf(Match.GetComponent());
+        if (!Host) continue;
+        const auto Pose = Host->Pose();
+        const FVector LocalEye = Pose.InverseTransformPosition(Eye);
+        const FVector LocalDelta = Pose.InverseTransformVectorNoScale(Delta);
+        const double Half = Module::SpanCm(Host->Spec)*.5;
+        for (const double Sign : {-1.,1.})
+        {
+            const FVector Tip(0.,0.,Sign*Half);
+            const FVector Center = Tip+FVector(0.,0.,Sign*Range*.5);
+            const FVector Extent(Module::HalfWidth,Module::HalfWidth,Range*.5);
+            if (!FMath::LineBoxIntersection(FBox(Center-Extent,Center+Extent),LocalEye,LocalEye+LocalDelta,LocalDelta) ||
+                !Module::Solid::Contains(*Host,Tip)) continue;
+            const FVector ToTip = Pose.TransformPosition(Tip)-Eye;
+            const double Along = ToTip.Dot(Aim);
+            if (Along <= 0. || Along > Length) continue;
+            const double Score = (ToTip-Aim*Along).SizeSquared();
+            if (Score > Best || (Score == Best && Host->Id >= BestId)) continue;
+
+            // 端头补射也从相机出发，复核首个命中面和施工距离。
+            constexpr double Edge = Module::HalfWidth-.1;
+            const FVector Probe(FMath::Clamp(LocalEye.X,-Edge,Edge),FMath::Clamp(LocalEye.Y,-Edge,Edge),
+                Sign*(Half-FMath::Min(.1,Half*.5)));
+            FHitResult Verified;
+            const FVector ProbeAim = (Pose.TransformPosition(Probe)-Eye).GetSafeNormal();
+            auto Status = PlacementFromTrace(TraceSite(Eye,ProbeAim,Verified,ESiteTrace::Construction));
+            if (!Verified.bBlockingHit || HostOf(Verified.GetComponent()) != Host ||
+                !SnapStockEnd(*Host,Verified,Range) || !Verified.ImpactPoint.Equals(Eye+ToTip,.01)) continue;
+            if (Status == EPlacement::Ready && FVector::DistSquared(GetActorLocation(),Verified.ImpactPoint) > ReachSq)
+                Status = EPlacement::TooFar;
+            BestHit = Verified;
+            Result = Status;
+            Best = Score;
+            BestId = Host->Id;
+        }
+    }
+    if (BestId != MAX_int32) Hit = BestHit;
+    return Result;
+}
+
+GH::Building::EPlacement AGHPlanetCharacter::PreviewBuild(FVector Eye, FVector Aim, FGHPartSpec Spec,
+    int32 Turns, GH::Building::FPiece& Plan, FGHBuildRequest& Request, FText* Hint,
+    FIntPoint FaceOffset, GH::Building::FConstructionPlan* Accepted) const
+{
+    using namespace GH::Building;
+    if (Turns < 0 || Turns >= 24) return EPlacement::Invalid;
+    FGHBuildRequest Intent;
+    Intent.Eye = Eye;
+    Intent.Aim = Aim;
+    Intent.Spec = Spec;
+    Intent.Turns = uint8(Turns);
+    Intent.FaceOffset = FaceOffset;
+    FConstructionPlan Pending;
+    const auto Result = PreviewStock(Intent,Pending,Request,Hint);
+    Plan = !Pending.Added.IsEmpty() ? Pending.Added[0] : FPiece{};
+    if (Accepted) *Accepted = MoveTemp(Pending);
+    return Result;
 }
 
 GH::Building::EPlacement AGHPlanetCharacter::PreviewDismantle(FVector Eye, FVector Aim,
     GH::Building::FPiece& Plan, FGHBuildRequest& Request) const
 {
+    return PreviewTarget(Eye, Aim, Plan, Request, ESiteTrace::Construction);
+}
+
+GH::Building::EPlacement AGHPlanetCharacter::PreviewTarget(FVector Eye, FVector Aim,
+    GH::Building::FPiece& Plan, FGHBuildRequest& Request, ESiteTrace Mode) const
+{
     using namespace GH::Building;
     Request = {};
     Plan = {};
     FHitResult Hit;
-    const auto Ray = PlacementFromTrace(TraceSite(Eye, Aim, Hit));
+    const auto Ray = PlacementFromTrace(TraceSite(Eye, Aim, Hit, Mode));
     if (Ray != EPlacement::Ready) return Ray;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || !State->HomeTerrain || !State->IsBuildingReady() || State->TerrainRevision < 0) return EPlacement::Stale;
@@ -106,8 +184,6 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewDismantle(FVector Eye, FVect
         if (!State->HomePieces.IsValidIndex(Box->PieceIndex)) return EPlacement::Miss;
         const auto& Target = State->HomePieces[Box->PieceIndex];
         if (!Target.Fixed() || !Target.Owns(Box)) return EPlacement::Stale;
-        // 静态积木用逐格擦除工具，不能把整个连通片当作单件拆掉。
-        if (Target.Kind == EPart::Block) return EPlacement::Invalid;
         Plan = Target;
         Request.Action = EGHBuildAction::Dismantle;
     }
@@ -122,9 +198,11 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewDismantle(FVector Eye, FVect
     Request.Eye = Eye;
     Request.Aim = Aim;
     Request.Hit = Hit.ImpactPoint;
+    if (auto* OwnerPC = GetController())
+        if (auto* Bag = OwnerPC->FindComponentByClass<UGHInventoryComponent>())
+            Request.InventoryRevision = Bag->GetSnapshot().Revision;
     Request.TargetId = Plan.Id;
     Request.Kind = uint8(Plan.Kind);
-    Request.Slot = Plan.Slot;
     CapturePlacementVersions(Request, *State, *GetWorld());
     return EPlacement::Ready;
 }
@@ -133,12 +211,12 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewJoint(FVector Eye, FVector A
     GH::Building::FPiece& Plan, FGHBuildRequest& Request, FVector* Marker) const
 {
     using namespace GH::Building;
-    const auto Result = PreviewDismantle(Eye, Aim, Plan, Request);
+    const auto Result = PreviewTarget(Eye, Aim, Plan, Request, ESiteTrace::Tool);
     if (Result != EPlacement::Ready) return Result;
     if (Request.Action != EGHBuildAction::Dismantle) return EPlacement::NeedPost;
     if (JointIndex < 0) return EPlacement::Invalid;
     Request.Action = EGHBuildAction::StrikeJoint;
-    Request.JointIndex = Plan.Kind == EPart::Module && !Plan.LinkId ? 0 : JointIndex;
+    Request.JointIndex = JointIndex;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     return SelectJoint(State->GetHomePieces(), Plan, Request.JointIndex, Request.LowerId, Marker);
 }
@@ -148,8 +226,8 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewBlast(FVector Eye, FVector A
 {
     using namespace GH::Building;
     if (Targets) Targets->Reset();
-    // 与拆除共用真实表面、角色视线和距离判定。已脱落的残件不能作为引爆目标。
-    const auto Result = PreviewDismantle(Eye, Aim, Plan, Request);
+    // 爆破仍检查角色视线，已脱落的残件不能作为引爆目标。
+    const auto Result = PreviewTarget(Eye, Aim, Plan, Request, ESiteTrace::Tool);
     if (Result != EPlacement::Ready) return Result;
     if (Request.Action != EGHBuildAction::Dismantle)
     {
@@ -168,204 +246,4 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewBlast(FVector Eye, FVector A
         Targets->Add(Part.Id);
     }
     return Targets && !Targets->IsEmpty() ? EPlacement::Ready : EPlacement::NoChange;
-}
-
-GH::Building::EPlacement AGHPlanetCharacter::PreviewWall(FVector Eye, FVector Aim, FVector EndAim, EGHBuildAction Action,
-    GH::Building::FPiece& Plan, FGHBuildRequest& Request, GH::Building::FWallEdit* Edit,
-    GH::Building::Wall::EOpening Opening) const
-{
-    using namespace GH::Building;
-    Request = {};
-    Plan = {};
-    if (Opening > Wall::EOpening::Arch || (Opening != Wall::EOpening::Free &&
-        (Action != EGHBuildAction::Cut || !Aim.Equals(EndAim, UE_SMALL_NUMBER)))) return EPlacement::Invalid;
-    Request.Opening = uint8(Opening);
-    Wall::EStroke Stroke;
-    switch (Action)
-    {
-    case EGHBuildAction::Cut: Stroke = Wall::EStroke::Cut; break;
-    case EGHBuildAction::Patch: Stroke = Wall::EStroke::Patch; break;
-    case EGHBuildAction::Line: Stroke = Wall::EStroke::Line; break;
-    case EGHBuildAction::Fill: Stroke = Wall::EStroke::Fill; break;
-    case EGHBuildAction::Erase: Stroke = Wall::EStroke::Erase; break;
-    default: return EPlacement::Invalid;
-    }
-    const auto* World = GetWorld();
-    const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-    const auto* Scene = State ? State->GetHomeScene() : nullptr;
-    if (!Scene || !Scene->IsReady() || !State->IsBuildingReady() || !State->HomeTerrain ||
-        State->GetTerrainRevision() < 0) return EPlacement::Stale;
-    const FVector Body = GetActorLocation();
-    if ((!HasAuthority() && !IsLocallyControlled()) || !IsPlayerControlled() || Eye.ContainsNaN() ||
-        Aim.ContainsNaN() || EndAim.ContainsNaN() || !Aim.Normalize() || !EndAim.Normalize()) return EPlacement::Invalid;
-    if (FVector::DistSquared(Eye, Body) > FMath::Square(ViewRadiusCm)) return EPlacement::TooFar;
-
-    // 已开洞处没有碰撞，按墙的设计平面投影。起点锁定最近的墙，终点不能越到另一面。
-    const auto Project = [Eye](const FPiece& Part, FVector Ray, FVector& Local, double& Distance)
-    {
-        const FTransform Pose = Part.Pose();
-        const FVector Origin = Pose.InverseTransformPosition(Eye);
-        const FVector Direction = Pose.InverseTransformVector(Ray);
-        if (FMath::Abs(Direction.X) < UE_KINDA_SMALL_NUMBER) return false;
-        Distance = -Origin.X / Direction.X;
-        if (Distance <= 0 || Distance > 3000.) return false;
-        Local = Origin + Direction * Distance;
-        Local.X = 0;
-        return Wall::InBounds(Local);
-    };
-    FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeWall), true, this);
-    FHitResult Hit;
-    World->LineTraceSingleByChannel(Hit, Eye, Eye + Aim * 3000, ECC_Visibility, Query);
-    const auto* HitBox = Cast<UGHBuildingBox>(Hit.GetComponent());
-    const auto* Direct = HitBox && State->HomePieces.IsValidIndex(HitBox->PieceIndex) ?
-        &State->HomePieces[HitBox->PieceIndex] : nullptr;
-    if (Direct && (!Direct->Fixed() || !Direct->Owns(HitBox))) return EPlacement::Stale;
-    const FPiece* Target = nullptr;
-    FVector From = FVector::ZeroVector, To = FVector::ZeroVector;
-    double Best = DBL_MAX;
-    for (const auto& Part : State->HomePieces)
-    {
-        if (Part.Kind != EPart::Wall || !Part.Fixed() || !Part.Body.IsValid()) continue;
-        FVector Local;
-        double Distance;
-        if (!Project(Part, Aim, Local, Distance)) continue;
-        // 空的延伸区域不能遮住另一面实墙。
-        if (&Part != Direct && Distance >= Best) continue;
-        Best = Distance;
-        Target = &Part;
-        From = Local;
-        if (&Part == Direct) break;
-    }
-    // 从地基顶面向内 40 厘米范围可起第一笔。中心面不一定与起笔射线相交，先吸附到底行。
-    FPiece NewWall;
-    const auto Foot = [](const FPiece& WallPiece, FVector Point)
-    {
-        constexpr double Limit = (Wall::OriginalWidth - Wall::CellWidth) * .5;
-        const double Y = WallPiece.Pose().InverseTransformPosition(Point).Y;
-        return FVector(0, FMath::Clamp(Y, -Limit, Limit), Wall::CellCenter(0).Z);
-    };
-    if ((Action == EGHBuildAction::Line || Action == EGHBuildAction::Fill) &&
-        Direct && (Direct->Kind == EPart::Foundation || IsDeck(Direct->Kind)) &&
-        Hit.ImpactNormal.Dot(Direct->Floor.GetUnitAxis(EAxis::Z)) > .99)
-    {
-        const FVector P = Direct->Floor.InverseTransformPosition(Hit.ImpactPoint);
-        if (FMath::Max(FMath::Abs(P.X), FMath::Abs(P.Y)) >= 160.)
-        {
-            NewWall.Kind = EPart::Wall;
-            NewWall.FloorId = Direct->FloorId;
-            NewWall.HostId = IsDeck(Direct->Kind) ? Direct->Id : 0;
-            NewWall.Level = NewWall.HostId ? Direct->Level + 1 : 0;
-            if (!ValidLevel(NewWall.Kind, NewWall.Level)) return EPlacement::Invalid;
-            NewWall.Floor = Direct->Floor;
-            NewWall.Slot = NearestEdge(P);
-            Target = State->HomePieces.FindByPredicate([&](const FPiece& Part)
-            {
-                return Part.Fixed() && Part.Kind == EPart::Wall &&
-                    Part.FloorId == NewWall.FloorId && Part.HostId == NewWall.HostId && Part.Slot == NewWall.Slot;
-            });
-            if (!Target) Target = &NewWall;
-            From = Foot(*Target, Hit.ImpactPoint);
-        }
-    }
-    if (!Target) return EPlacement::Miss;
-    if (Aim.Equals(EndAim, UE_SMALL_NUMBER)) To = From;
-    else
-    {
-        double EndDistance;
-        if (!Project(*Target, EndAim, To, EndDistance))
-        {
-            // 俯视横拖时，射线可能平行于墙或穿过地基后才与墙相交。只允许在原边带内继续。
-            if (!NewWall.FloorId || !World->LineTraceSingleByChannel(Hit, Eye, Eye + EndAim * 3000,
-                ECC_Visibility, Query) || Hit.GetComponent() != HitBox ||
-                Hit.ImpactNormal.Dot(Direct->Floor.GetUnitAxis(EAxis::Z)) <= .99) return EPlacement::Miss;
-            const FVector P = Direct->Floor.InverseTransformPosition(Hit.ImpactPoint);
-            if (FMath::Max(FMath::Abs(P.X), FMath::Abs(P.Y)) < 160. || NearestEdge(P) != Target->Slot)
-                return EPlacement::Miss;
-            To = Foot(*Target, Hit.ImpactPoint);
-        }
-    }
-    const auto Pose = Target->Pose();
-    const FVector Start = Pose.TransformPosition(From);
-    const FVector End = Pose.TransformPosition(To);
-    if (FVector::DistSquared(Start, Body) > FMath::Square(GH::Debug::Read(World,EGHParam::Reach)) ||
-        FVector::DistSquared(End, Body) > FMath::Square(GH::Debug::Read(World,EGHParam::Reach))) return EPlacement::TooFar;
-    Request.Action = Action;
-    Request.Eye = Eye;
-    Request.Aim = Aim;
-    Request.EndAim = EndAim;
-    Request.Hit = Start;
-    Request.TargetId = Target == &NewWall ? Direct->Id : Target->OriginalId();
-    Request.Kind = uint8(EPart::Wall);
-    Request.Slot = Target->Slot;
-    CapturePlacementVersions(Request, *State, *GetWorld());
-    // 补墙预览按本地基静态件试算静载，保留原墙历史片段以追踪已断接头。
-    TArray<FPiece> FloorParts;
-    if (Wall::Adds(Stroke) && !Edit)
-        for (const auto& Part : State->HomePieces)
-            if (Part.FloorId == Target->FloorId && (Part.Fixed() || Part.WallId == Request.TargetId))
-                FloorParts.Add(Part);
-    const auto& Input = FloorParts.IsEmpty() ? State->HomePieces : FloorParts;
-    FWallEdit Pending;
-    const auto Result = PlanWall(Input, Request.TargetId, From, To, Stroke, Plan, Edit ? &Pending : nullptr,
-        Target == &NewWall ? NewWall.Slot : INDEX_NONE, Opening, LoadRules(*GetWorld()));
-    if (Result != EPlacement::Ready) return Result;
-
-    for (const auto& Part : State->HomePieces)
-    {
-        if (!Part.Fixed() || Part.Kind != EPart::Wall || Part.OriginalId() != Request.TargetId) continue;
-        auto* Box = Part.Body.Get();
-        if (!Box) return EPlacement::Stale;
-        Query.AddIgnoredComponent(Box);
-        for (USceneComponent* Child : Box->GetAttachChildren())
-            if (auto* Extra = Cast<UGHBuildingBox>(Child)) Query.AddIgnoredComponent(Extra);
-    }
-    if (Wall::Adds(Stroke))
-    {
-        // 仅测试新材料，含操作人自己。任何一个盒有冲突就拒绝整笔。
-        FCollisionObjectQueryParams Objects(ECC_Pawn);
-        Objects.AddObjectTypesToQuery(ECC_PhysicsBody);
-        Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
-        Objects.AddObjectTypesToQuery(ECC_WorldStatic);
-        const auto& Settings = Tuning(*World);
-        TArray<FOverlapResult> Overlaps;
-        for (const auto& Shape : Wall::Boxes(Plan.Cells, Plan.WallCover))
-        {
-            Overlaps.Reset();
-            World->OverlapMultiByObjectType(Overlaps, Pose.TransformPosition(Shape.Center), Pose.GetRotation(),
-                Objects, FCollisionShape::MakeBox(Shape.Extent - FVector(Settings.ContactSkinCm)));
-            for (const auto& Other : Overlaps)
-            {
-                const auto* Box = Cast<UGHBuildingBox>(Other.GetComponent());
-                if (!Box || !State->HomePieces.IsValidIndex(Box->PieceIndex)) return EPlacement::Occupied;
-                const auto& Existing = State->HomePieces[Box->PieceIndex];
-                if (!Existing.Fixed() || !Existing.Owns(Box)) return EPlacement::Occupied;
-                // 可忽略同一原墙的静态分片。角色仍需逐个检查，不复用已忽略操作人的视线查询。
-                if (Existing.Kind == EPart::Wall && Existing.OriginalId() == Request.TargetId) continue;
-                if (!Geometry::AllowsSeam(Plan, Existing, Settings.DecorInsetCm)) return EPlacement::Occupied;
-            }
-        }
-    }
-    const FVector Sight = Body + GetActorUpVector() * 50;
-    const auto Blocked = [&](const FVector& Point)
-    {
-        return World->LineTraceTestByChannel(Eye, Point, ECC_Visibility, Query) ||
-            World->LineTraceTestByChannel(Sight, Point, ECC_Visibility, Query);
-    };
-    // 切补的扫掠边缘、框选内部同样受 12 米和双视线约束，只复核实际变化的格心。
-    for (int32 I = 0; I < Plan.Cells.Num(); ++I)
-    {
-        if (!Plan.Cells[I]) continue;
-        const FVector Point = Pose.TransformPosition(Wall::CellCenter(I));
-        if (FVector::DistSquared(Point, Body) > FMath::Square(GH::Debug::Read(World,EGHParam::Reach))) return EPlacement::TooFar;
-        if (Blocked(Point)) return EPlacement::Blocked;
-    }
-    // 保留切补的中心线检查，跨越空洞时也不能穿过障碍物。
-    if (Action == EGHBuildAction::Cut || Action == EGHBuildAction::Patch)
-    {
-        const int32 Steps = FMath::Max(1, FMath::CeilToInt(FVector::Distance(Start, End) / Wall::CellHeight));
-        for (int32 I = 0; I <= Steps; ++I)
-            if (Blocked(FMath::Lerp(Start, End, double(I) / Steps))) return EPlacement::Blocked;
-    }
-    if (Edit) *Edit = MoveTemp(Pending);
-    return EPlacement::Ready;
 }

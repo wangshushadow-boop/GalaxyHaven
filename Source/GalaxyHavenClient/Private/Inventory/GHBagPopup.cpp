@@ -44,7 +44,8 @@ namespace GH::Pack
             case EGHHeldItem::Sword: return TEXT("近战武器");
             case EGHHeldItem::Bow: return TEXT("弓箭");
             case EGHHeldItem::Firearm: return TEXT("枪械");
-            case EGHHeldItem::Empty: return PartFor(Item).IsSet() ? TEXT("建筑构件") : TEXT("建造工具");
+            case EGHHeldItem::Empty:
+                return Building::BuildText::English() ? TEXT("Tool") : TEXT("工具");
             default: return TEXT("手持工具");
             }
         }
@@ -58,27 +59,23 @@ namespace GH::Pack
             case EGHHeldItem::Bow: return INVTEXT("右键瞄准，按住左键蓄力，松开发射。步行时按 R 制箭。");
             default: break;
             }
-            if (PartFor(Item).IsSet()) return INVTEXT("双击进入放置预览，滚轮旋转，左键放置。也可以拖到场景中放置一次。");
             switch (Item)
             {
-            case EEntry::Wood: return INVTEXT("用于搭建木结构、建造私人箱子，也可在锯木厂加工成木板。");
             case EEntry::Soil: return INVTEXT("使用填土铲回填地形，也可作为生产原料。");
-            case EEntry::Stone: return INVTEXT("可铺设石材积木，或用于加固墙体。");
+            case EEntry::Wood:
+            case EEntry::Stone:
             case EEntry::Iron:
-            case EEntry::Copper: return INVTEXT("可铺设矿石积木，也可送往营地加工。");
+            case EEntry::Copper:
             case EEntry::Plank:
-            case EEntry::Metal: return INVTEXT("制作勘探背包的原料，可在营地交易。");
-            case EEntry::Brick: return INVTEXT("用于建造生产设施和加固墙体。");
+            case EEntry::Metal:
+            case EEntry::Brick: return Building::BuildText::Label(TEXT("原料可在营地工作台加工成标准方材，存入随身建材仓。"),
+                TEXT("Process at the camp workbench to fill your stock inventory."));
             case EEntry::Fill: return INVTEXT("瞄准地形后按左键填土，修补地坑或整平地面。");
             case EEntry::Tunnel: return INVTEXT("自动挖掘地形、破碎落石或局部拆除建筑。长按左键连续作业，松开即停，Shift + 滚轮调整范围。");
-            case EEntry::Gun: return INVTEXT("瞄准静态积木试射，检查积木的受损和破坏效果。");
+            case EEntry::Gun: return INVTEXT("瞄准已放置的零件试射，查看耐久与破坏效果。");
             case EEntry::Chest: return INVTEXT("在身旁建造私人箱子，靠近后按 E 存取材料。");
-            case EEntry::Cut: return INVTEXT("在现有墙体上选区开洞，留出门窗位置。");
-            case EEntry::Patch: return INVTEXT("选中墙体缺口，修补损坏的墙格。");
-            case EEntry::Grid: return INVTEXT("在墙面上选择要操作的格子。");
-            case EEntry::Blast: return INVTEXT("选择爆破位置，对范围内的墙格造成伤害。");
-            case EEntry::Winch: return INVTEXT("连接绞盘，牵引脱落的墙体或建筑残件。");
-            case EEntry::Block: return INVTEXT("在地基上铺设积木，按 C 切换材质。");
+            case EEntry::Blast: return INVTEXT("选择爆破位置，对范围内的建筑造成伤害。");
+            case EEntry::Winch: return INVTEXT("连接绞盘，牵引建筑残件。");
             case EEntry::SurveyPack: return FText::Format(INVTEXT("穿戴后额外获得 {0} 个背包格。卸下前请留足空间。"),BonusCells);
             case EEntry::Pack: return INVTEXT("基础随身背包。换上勘探背包可以扩充容量。");
             case EEntry::Armor: return INVTEXT("穿戴后可减轻训练兽反击和野兽撕咬造成的伤害。");
@@ -152,9 +149,6 @@ namespace GH::Pack
                     Item = Layout().Slots[Index].Item();
                 }
             }
-            if (!Tile && !bChest)
-                for (const auto& Pair : Templates)
-                    if (Pair.Value->IsHovered()) { Tile = Pair.Value; Item = Pair.Key; break; }
         }
         if (Tile != HoveredTile.Pin())
         {
@@ -203,15 +197,6 @@ namespace GH::Pack
             Stat(Building::BuildText::English() ? TEXT("Stack") : TEXT("当前堆叠"), FText::AsNumber(Layout().Slots[Index].Count));
             Stat(Building::BuildText::English() ? TEXT("Stock") : TEXT("背包库存"), Stock.Limit(Material) == MAX_int32 ? FText::AsNumber(Stock.Quantity(Material)) :
                 FText::Format(INVTEXT("{0} / {1}"),Stock.Quantity(Material),Stock.Limit(Material)));
-            if (View && View->Hotbar && MaterialForEntry(Item))
-            {
-                const auto Choice = View->Hotbar->Selection(Item);
-                const auto Name = Choice.Spec.Shape == EGHShape::None ?
-                    Building::BuildText::Label(TEXT("单格积木"),TEXT("Block")) : Choice.Name();
-                Stat(Building::BuildText::English() ? TEXT("Shape") : TEXT("当前形状"), Name);
-                if (Choice.Spec.Shape != EGHShape::None)
-                    Stat(Building::BuildText::English() ? TEXT("Cost") : TEXT("每件"),ModulePrice(Choice.Spec,1));
-            }
         }
         else if (WearSlot(Item) != INDEX_NONE) Stat(TEXT("穿戴状态"), bWorn ? INVTEXT("已穿戴") : INVTEXT("未穿戴"));
         else if (IsHandItem(Item))
@@ -235,8 +220,6 @@ namespace GH::Pack
             Hint = FText::Format(INVTEXT("双击{0}  ·  右键查看操作"),FText::FromString(Primary));
         else if (!View && MaterialIndex(Item) == Inventory::ResourceCount)
             Hint = INVTEXT("返回地表后使用");
-        if (View && MaterialForEntry(Item))
-            Hint = Building::BuildText::Label(TEXT("左上角选形状，拖出放置或绑定"),TEXT("Choose a shape, then drag to place or bind"));
         Rows->AddSlot().AutoHeight()
         [SNew(SBorder).BorderImage(Frame()).Padding(9,5)[Text(Hint,10,Cyan,true)]];
         return SNew(SBox).Tag("BagItemInfo").WidthOverride(288)
@@ -250,9 +233,8 @@ namespace GH::Pack
         if (Item == Held()) return TEXT("收起");
         if (IsHandItem(Item)) return TEXT("装备");
         if (Item == EEntry::Chest) return Bag->HasChest() ? TEXT("打开箱子") : TEXT("建造箱子");
-        if (PartFor(Item).IsSet()) return TEXT("预览放置");
         if (Item == EEntry::Soil) return TEXT("使用填土铲");
-        if (MaterialIndex(Item) != Inventory::ResourceCount) return MaterialForEntry(Item) ? TEXT("预览放置") : nullptr;
+        if (MaterialIndex(Item) != Inventory::ResourceCount) return nullptr;
         return TEXT("使用");
     }
 
@@ -349,12 +331,6 @@ namespace GH::Pack
                     return FReply::Handled();
                 }));
             }
-            if (View && !bChest && MaterialForEntry(MenuItem))
-                Add("ChooseShape",TEXT("选择形状"),Cyan,FOnClicked::CreateLambda([this] {
-                    if (!ValidMenu()) return ClosePopup();
-                    ShowPopup(ShapeMenu(MenuItem),MenuAnchor,true);
-                    return FReply::Handled();
-                }));
             if (bMaterial && Count > 1)
             {
                 Rows->AddSlot().AutoHeight().Padding(5,6,5,4)

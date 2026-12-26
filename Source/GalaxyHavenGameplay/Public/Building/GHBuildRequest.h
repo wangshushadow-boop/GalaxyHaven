@@ -5,12 +5,18 @@
 #include "GHBuildRequest.generated.h"
 
 UENUM()
-enum class EGHBuildAction : uint8 { Place, Dismantle, Clear, Cut, Patch, Line, Fill, Erase, Blast, Winch, Reel, Release, Block, StrikeJoint, Reinforce, DoorFrame, Blueprint, Rebuild, MaterialSwap };
+enum class EGHBuildAction : uint8 { Place, Dismantle, Clear, Shorten, Blast, Winch, Reel, Release, Block, StrikeJoint, Blueprint };
 
 UENUM()
-enum class EGHBuildRecipe : uint8 { Single, Line, Rectangle, Perimeter, Pair, Frame, Stairwell, Braced };
+enum class EGHBuildPattern : uint8 { One, Line, Plane, Volume, Span };
 
-// 只描述射线、构件选择和预览所见。命中与槽号供复核，不能指定新构件的姿态和 ID。
+namespace GH::Building::Patterns
+{
+    inline constexpr auto One = EGHBuildPattern::One;
+    inline constexpr auto Plane = EGHBuildPattern::Plane;
+}
+
+// 只描述射线、构件选择和预览所见。命中与接面供复核，不能指定新构件的姿态和 ID。
 USTRUCT()
 struct FGHBuildRequest
 {
@@ -22,14 +28,14 @@ struct FGHBuildRequest
     UPROPERTY()
     FVector Aim = FVector::ZeroVector;
 
-    // 墙体编辑只提交同一视点的两条射线，由服务端重新求交和选格。
+    // 两点跨接使用同一视点的两条射线，由服务端重新求交。
     UPROPERTY()
     FVector EndAim = FVector::ZeroVector;
 
     UPROPERTY()
     FVector Hit = FVector::ZeroVector;
 
-    // 新地基的槽号总为零，另核对基准点，避免边界两侧选到不同方向。
+    // 复核基准点，避免边界两侧选到不同方向。
     UPROPERTY()
     FVector ExpectedFloor = FVector::ZeroVector;
 
@@ -38,21 +44,6 @@ struct FGHBuildRequest
 
     UPROPERTY()
     uint8 Turns = 0;
-
-    UPROPERTY()
-    int32 PreferredSlot = INDEX_NONE;
-
-    UPROPERTY()
-    int32 GuideId = 0;
-
-    UPROPERTY()
-    uint8 ExpectedRotation = 0;
-
-    UPROPERTY()
-    int32 Level = 0;
-
-    UPROPERTY()
-    uint8 Rotation = 0;
 
     UPROPERTY()
     int32 HostId = 0;
@@ -67,21 +58,28 @@ struct FGHBuildRequest
     UPROPERTY()
     FGHPartSpec Spec;
 
+    UPROPERTY() FQuat Twist = FQuat::Identity;
+    UPROPERTY() bool bFreeAlign = false;
+    // 手动转回零度也要保留玩家指定的朝向，不影响端点的位置吸附。
+    UPROPERTY() bool bManualRotation = false;
+    UPROPERTY() bool bAutoStock = false;
+    UPROPERTY() bool bCutStart = false;
+    UPROPERTY() int32 Layers = 1;
+    UPROPERTY() double LengthCm = 0.;
+    UPROPERTY() TArray<double> SeamsCm;
+    UPROPERTY() TArray<uint8> SegmentMaterials;
+
     UPROPERTY()
     FIntVector LocalCm = FIntVector::ZeroValue;
 
+    // 面内调整量按两条切轴记录步数。服务端独立求交并复算落点。
     UPROPERTY()
-    FIntPoint Offset = FIntPoint::ZeroValue;
+    FIntPoint FaceOffset = FIntPoint::ZeroValue;
 
-    UPROPERTY()
-    bool bFreeGround = false;
-
-    // 只调整独立地基。拼接时沿用既有顶面。
-    UPROPERTY()
-    uint8 LiftSteps = 0;
-
-    UPROPERTY()
-    uint8 Opening = 0;
+    bool ValidOffset() const
+    {
+        return FaceOffset.X >= -1024 && FaceOffset.X <= 1024 && FaceOffset.Y >= -1024 && FaceOffset.Y <= 1024;
+    }
 
     UPROPERTY()
     int32 TargetId = 0;
@@ -90,15 +88,12 @@ struct FGHBuildRequest
     EGHBuildAction Action = EGHBuildAction::Place;
 
     UPROPERTY()
-    EGHBuildRecipe Recipe = EGHBuildRecipe::Single;
+    EGHBuildPattern Pattern = EGHBuildPattern::One;
 
     UPROPERTY()
     FIntPoint EndOffset = FIntPoint::ZeroValue;
 
-    UPROPERTY()
-    int32 PreferredLevel = GH::Building::AutoLevel;
-
-    // 柱脚命中只提交端点选择。上件沿用 TargetId，下件及命中位置由专用服复核。
+    // 接头命中只提交接面选择。上件沿用 TargetId，下件及命中位置由专用服复核。
     UPROPERTY()
     int32 LowerId = 0;
 
@@ -107,9 +102,6 @@ struct FGHBuildRequest
 
     UPROPERTY()
     int32 GroupId = 0;
-
-    UPROPERTY()
-    int32 Slot = 0;
 
     UPROPERTY()
     int32 Revision = 0;
@@ -127,14 +119,6 @@ struct FGHBuildRequest
     UPROPERTY()
     int32 InventoryRevision = 0;
 
-    // 加固只提交所选配方与看到的版本，材料种类、数量由专服查表。
-    UPROPERTY()
-    int32 WallDefinitionId = 0;
-
-    // 加固、蓝图放置与原址补建共用该报价版本。无需加固墙时填零。
-    UPROPERTY()
-    int32 WallCatalogVersion = 0;
-
     UPROPERTY()
     FGuid BlueprintId;
 
@@ -142,27 +126,16 @@ struct FGHBuildRequest
     bool bMirror = false;
 
     UPROPERTY()
-    int32 SiteRevision = 0;
-
-    UPROPERTY()
     uint32 PartitionDigest = 0;
 
     UPROPERTY()
     uint8 BlockTool = 0;
 
-    UPROPERTY()
-    uint8 BlockMaterial = 0;
-
-    // 仅用于对照预览，权威格号由服务端射线重新计算。
-    UPROPERTY()
-    int64 StartCell = INDEX_NONE;
-
-    UPROPERTY()
-    int64 EndCell = INDEX_NONE;
+    bool operator==(const FGHBuildRequest&) const = default;
 
     bool IsBlueprintAction() const
     {
-        return Action == EGHBuildAction::Blueprint || Action == EGHBuildAction::Rebuild;
+        return Action == EGHBuildAction::Blueprint;
     }
 
     bool IsRemoval() const
@@ -180,5 +153,4 @@ struct FGHBuildReply
     bool bReplay = false;
     EGHBuildAction Action = EGHBuildAction::Place;
     int32 InventoryRevision = 0;
-    FGuid SiteId;
 };

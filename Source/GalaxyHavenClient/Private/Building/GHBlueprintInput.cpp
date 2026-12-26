@@ -15,18 +15,26 @@ namespace GH::Building
     FReply SBlueprintPanel::Key(const FKeyEvent& Event)
     {
         const FKey K = Event.GetKey();
-        if (TitleBox && (TitleBox->HasKeyboardFocus() || TitleBox->HasFocusedDescendants()))
+        if (Typing())
             return K == EKeys::Escape ? FReply::Handled().SetUserFocus(View->AsShared()) : FReply::Handled();
         if (K == EKeys::Escape) return Event.IsRepeat() ? FReply::Handled() : Back();
-        if (Quick() && (K == EKeys::One || K == EKeys::Two || K == EKeys::Three || K == EKeys::Four ||
+        if ((Quick() || Browsing()) && (K == EKeys::One || K == EKeys::Two || K == EKeys::Three || K == EKeys::Four ||
             K == EKeys::Five || K == EKeys::Six || K == EKeys::Seven || K == EKeys::Eight ||
             K == EKeys::Nine || K == EKeys::Zero)) return FReply::Unhandled();
         if (!Aiming()) return FReply::Handled();
-        if (K == EKeys::P && !Event.IsRepeat()) return View->MouseLook(!View->IsMouseLook());
-        if (K == EKeys::R && !Event.IsRepeat()) return Adjust(1, false);
-        if (K == EKeys::LeftAlt || K == EKeys::RightAlt)
+        if (K == EKeys::Enter && RefitSerial)
         {
-            View->HeldKeys.Add(K);
+            if (!Event.IsRepeat() && Candidate && bCandidateReady && !Operation && !bRefitSent) Aim(true);
+            return FReply::Handled();
+        }
+        if (K == EKeys::Enter && VolumeBase) return Event.IsRepeat() ? FReply::Handled() : ConfirmVolume();
+        if (K == EKeys::Z && !Event.IsRepeat()) { HoldFree(true); return FReply::Handled(); }
+        if (K == EKeys::P && !Event.IsRepeat()) return View->MouseLook(!View->IsMouseLook());
+        if ((K == EKeys::LeftAlt || K == EKeys::RightAlt) && !Event.IsRepeat() &&
+            !bPressed && !VolumeBase && !RefitSerial && !Operation && Mode == EMode::Place)
+        {
+            Alignment.Adjust(EAlignmentCommand::Auto);
+            Candidate.Reset();
             NextUpdate = 0;
             return FReply::Handled();
         }
@@ -38,29 +46,55 @@ namespace GH::Building
         return FReply::Handled();
     }
 
+    void SBlueprintPanel::HoldFree(bool bHeld)
+    {
+        if (Alignment.bOverride == bHeld) return;
+        Alignment.bOverride = bHeld;
+        if (Mode == EMode::Place && !VolumeBase && !bPressed && !RefitSerial)
+        {
+            Candidate.Reset();
+            NextUpdate = 0;
+        }
+    }
+
+    FReply SBlueprintPanel::AdjustLayers(int32 Step)
+    {
+        if (!VolumeBase || Operation) return FReply::Handled();
+        Alignment.Layers = FMath::Clamp(Alignment.Layers+Step,1,Construction::MaxSide);
+        Candidate.Reset();
+        Refresh();
+        Aim(false);
+        return FReply::Handled().SetUserFocus(View->AsShared());
+    }
+
+    FReply SBlueprintPanel::ConfirmVolume()
+    {
+        if (VolumeBase && !Operation && Candidate && bCandidateReady) Aim(true);
+        return FReply::Handled().SetUserFocus(View->AsShared());
+    }
+
     FReply SBlueprintPanel::Wheel(const FPointerEvent& Mouse)
     {
         if (!Mouse.GetWheelDelta()) return FReply::Handled();
-        return Adjust(Mouse.GetWheelDelta() > 0 ? 1 : -1, Mouse.IsShiftDown());
+        return Adjust(Mouse.GetWheelDelta() > 0 ? 1 : -1);
     }
 
-    FReply SBlueprintPanel::Adjust(int32 Step, bool bLift)
+    FBuildAlignment* SBlueprintPanel::RotationTarget()
     {
-        if (bPressed || RefitSerial || (Mode != EMode::Place && !bPreparing) || Site.IsValid() || Operation || !View->Walker.IsValid()) return FReply::Handled();
-        if (bLift)
-        {
-            if (!PlacementPorts && !bGroundDesign && (!Candidate || !Candidate->TargetId))
-                Lift = FMath::Clamp(Lift + Step, 0, Tuning(*View->Walker->GetWorld()).MaxLiftSteps);
-        }
-        else Turns = (Turns + (View->Preferences->On(GH::Options::EId::Reverse) ? -Step : Step) + 24) % 24;
-        NextUpdate = 0;
+        return Mode == EMode::Place && !bPressed && !VolumeBase && !RefitSerial && !Operation && !Typing()
+            ? &Alignment : nullptr;
+    }
+
+    FReply SBlueprintPanel::Adjust(int32 Step)
+    {
+        View->RotateBuild(Step * 90);
         return FReply::Handled();
     }
 
     FReply SBlueprintPanel::Press(const FPointerEvent& Mouse)
     {
         if (Mouse.GetEffectingButton() == EKeys::RightMouseButton) return Back();
-        if (!Aiming() || bPressed || Mouse.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Handled();
+        if (!Aiming() || bPressed || VolumeBase || RefitSerial || Mouse.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Handled();
         const bool bLook = View->IsMouseLook();
         View->PressPoint = View->LastPoint = bLook ? View->AimPoint() : FVector2D(Mouse.GetScreenSpacePosition());
         if (ChildSlot.GetWidget()->GetCachedGeometry().IsUnderLocation(View->PressPoint)) return FReply::Handled();
@@ -91,64 +125,19 @@ namespace GH::Building
         }
         CancelPress();
         View->PointerState.Reset();
+        if (VolumeBase) return View->MouseLook(false);
         return bLook ? FReply::Handled() : FReply::Handled().ReleaseMouseCapture();
     }
 
-    void SBlueprintPanel::TrackPorts(const FBlueprintDesign& Design)
+    void SBlueprintPanel::RememberSetSize(const FBlueprintDesign& Design)
     {
-        // 单宿主模板允许省略端口表。只有独立地基可抬高，地面件和外接件都锁定接触面。
-        PlacementPorts = !Design.Parts.IsEmpty() && !Design.Parts[0].FloorId ? 1 : 0;
-        bGroundDesign = !Design.Parts.IsEmpty() && Design.Parts[0].GroundModule();
-        bBridgeSeat = false;
-        for (const auto& Socket : Design.Sockets)
-        {
-            PlacementPorts = FMath::Max(PlacementPorts,Socket.Port);
-            if (Socket.Port == 1 && Design.Parts.IsValidIndex(Socket.Member-1) &&
-                Design.Parts[Socket.Member-1].Kind == EPart::Deck) bBridgeSeat = true;
-        }
-    }
-
-    FReply SBlueprintPanel::Place(FBlueprintEntry Entry)
-    {
-        auto* Component = Service();
-        if (Operation || Registering || !Component)
-        {
-            Notice = TEXT("请等待上一笔请求完成");
-            return FReply::Handled();
-        }
-        Registering = Component->Register(Entry.Design);
-        if (!Registering)
-        {
-            Notice = TEXT("无法登记此设计，请检查版本并刷新");
-            return FReply::Handled();
-        }
-        Deadline = FPlatformTime::Seconds() + Debug::Read(Component->GetWorld(), EGHParam::BuildReply);
-        Site.Invalidate();
-        TrackPorts(Entry.Design);
-        bRecording = bMirror = false;
-        Turns = Lift = 0;
-        Notice = TEXT("正在登记「") + Entry.Name + TEXT("」");
-        return Switch(EMode::Place);
-    }
-
-    FReply SBlueprintPanel::Rebuild(FGuid Id)
-    {
-        if (Operation || Registering || !Service())
-        {
-            Notice = TEXT("请等待上一笔请求完成");
-            return FReply::Handled();
-        }
-        Site = Id;
-        bMirror = false;
-        Turns = Lift = 0;
-        Notice.Reset();
-        return Switch(EMode::Place);
+        SetSize = Design.Parts.Num();
     }
 
     void SBlueprintPanel::FinishPlacement()
     {
         if (Operation && SubmittedBy == View->Walker) View->Placements.Finish(Operation);
-        Operation = Remaining = 0;
+        Operation = 0;
         SubmittedBy.Reset();
         Candidate.Reset();
     }
@@ -160,13 +149,9 @@ namespace GH::Building
         {
             const auto Result = Component->Result();
             Registering = 0;
-            if (bRecording)
-                Notice = Result == EPlacement::Ready ? TEXT("蓝图已保存，原址已登记") :
-                    TEXT("蓝图已保存，原址需重新核对   ·   ") + PlacementMessage(Result).ToString();
-            else
-                Notice = Result == EPlacement::Ready ? FString() :
-                    TEXT("登记失败，请返回后重试   ·   ") + PlacementMessage(Result).ToString();
-            bRecording = false;
+            Notice = Result == EPlacement::Ready ? FString() :
+                    BuildText::Label(TEXT("登记失败，请返回后重试   ·   "),TEXT("Registration failed. Go back and retry   ·   ")).ToString() +
+                        BuildText::Reason(Result).ToString();
             NextUpdate = 0;
         }
         if (Operation && (SubmittedBy != View->Walker ||
@@ -182,28 +167,26 @@ namespace GH::Building
             {
                 const auto* Bag = View->Player->FindComponentByClass<UGHInventoryComponent>();
                 const auto* Scene = State();
-                if (Reply.Result != EPlacement::Ready)
+                // UpdateBuildFeedback 已轮询同一操作号。过期时不能由面板越过尚未追平的库存或现场。
+                if (Reply.Result == EPlacement::Stale && View->Placements.Pending() == Operation)
                 {
-                    Notice = TEXT("施工失败   ·   ") + PlacementMessage(Reply.Result).ToString();
+                    Notice = BuildText::Label(TEXT("现场已变化，等待建筑和库存同步"),
+                        TEXT("Site changed. Syncing the building and inventory…")).ToString();
+                }
+                else if (Reply.Result != EPlacement::Ready)
+                {
+                    Notice = BuildText::Label(TEXT("施工失败   ·   "),TEXT("Rejected   ·   ")).ToString() +
+                        BuildText::Reason(Reply.Result).ToString();
                     FinishPlacement();
                 }
                 else if (Bag && Scene && Scene->IsBuildingReady() && Scene->GetBuildRevision() >= Reply.Revision &&
                     Bag->GetSnapshot().Revision >= Reply.InventoryRevision)
                 {
-                    if (Remaining && Mode == EMode::Place && Component && Reply.SiteId.IsValid())
-                        AdvancePartition(Reply,*Scene);
-                    else
-                    {
-                        Notice = Reply.Action == EGHBuildAction::Rebuild ? TEXT("已补齐缺件，原有损伤保留") : TEXT("本次施工已完成");
-                        FinishPlacement();
-                    }
+                    Notice = BuildText::Label(TEXT("本次施工已完成"),TEXT("Placement complete")).ToString();
+                    FinishPlacement();
                 }
-                else Notice = TEXT("已收到回执，等待建筑和库存同步");
-            }
-            else if (Reply.Operation > Operation)
-            {
-                Notice = TEXT("已有新回执，请先核对现场和原址列表");
-                FinishPlacement();
+                else Notice = BuildText::Label(TEXT("已收到回执，等待建筑和库存同步"),
+                    TEXT("Confirmed. Syncing the building and inventory…")).ToString();
             }
         }
         if (FPlatformTime::Seconds() < Deadline) return;
@@ -212,37 +195,10 @@ namespace GH::Building
             if (Component && Component->UploadActive(Registering)) return;
             if (auto* Book = Service()) Book->CancelUpload(Registering);
             Registering = 0;
-            Notice = bRecording ? TEXT("蓝图已保存，原址登记超时，请核对本局原址") :
-                TEXT("登记超时，请返回后重新选择蓝图");
-            bRecording = false;
+            Notice = BuildText::Label(TEXT("组合上传超时，请重新选择"),TEXT("Upload timed out. Select the design again.")).ToString();
         }
-        if (!Operation) return;
-        // 服务端按角色和操作号缓存回执。仅在尚未收到回执时，以原号查询一次。
-        if (!bRetried && View->Walker->GetBuildReply().Operation < Operation)
-        {
-            bRetried = true;
-            View->Walker->ServerBuild(Submitted, Operation);
-            Deadline = FPlatformTime::Seconds() +
-                FMath::Clamp(Debug::Read(View->Walker->GetWorld(), EGHParam::BuildReply), .5, 60.);
-            View->Placements.Await(Operation, Deadline);
-            Notice = TEXT("正在查询原施工回执");
-            return;
-        }
-        FinishPlacement();
-        Notice = TEXT("等待同步超时，请先核对现场和原址列表再施工");
-    }
-
-    bool SBlueprintPanel::UpdateSiteVersions(const TArray<FBuildSite>& Records)
-    {
-        bool bChanged = SiteVersions.Num() != Records.Num();
-        SiteVersions.SetNum(Records.Num());
-        for (int32 I = 0; I < Records.Num(); ++I)
-        {
-            auto& Version = SiteVersions[I];
-            bChanged = bChanged || Version.Key != Records[I].Id || Version.Value != Records[I].Revision;
-            Version = { Records[I].Id, Records[I].Revision };
-        }
-        return bChanged;
+        if (Operation && View->Walker->GetBuildReply().Operation != Operation)
+            Notice = BuildText::Label(TEXT("正在查询原施工回执"),TEXT("Checking the original request")).ToString();
     }
 
     void SBlueprintPanel::Update()
@@ -262,16 +218,10 @@ namespace GH::Building
         const auto* Scene = State();
         if (!Component || !Scene || !Scene->IsBuildingReady())
         {
-            Hint = TEXT("正在等待现场同步");
+            Hint = BuildText::Label(TEXT("正在等待现场同步"),TEXT("Syncing the site…")).ToString();
             Candidate.Reset();
             Preview.Clear();
             return;
-        }
-        if ((Mode == EMode::Browse && Tab == ETab::Sites && UpdateSiteVersions(Component->Sites())) ||
-            (!Aiming() && PriceVersion != Scene->GetWallCatalog().Version))
-        {
-            ConfirmDelete.Invalidate();
-            Refresh();
         }
         const double Now = FPlatformTime::Seconds();
         if (Now < NextUpdate) return;
@@ -284,7 +234,7 @@ namespace GH::Building
             else
             {
                 Preview.Clear();
-                Hint = TEXT("现场已变化，本草稿仍可保存到本机。请重新采集后登记原址");
+                Hint = TEXT("现场已变化，本草稿仍可保存到本机。请重新采集后编辑现场");
             }
         }
     }
@@ -304,14 +254,22 @@ namespace GH::Building
             (bRefitSent || Service()->Completed() != RefitSerial || Service()->Result() != EPlacement::Ready)) return;
         if (Mode == EMode::Place && (Registering || Operation || (bQuick &&
             (Service()->Completed() != QuickSerial || Service()->Result() != EPlacement::Ready)))) return;
-        const FVector2D Point = bPressed ? View->LastPoint : View->AimPoint();
-        if (!View->IsMouseLook() && ChildSlot.GetWidget()->GetCachedGeometry().IsUnderLocation(Point)) return;
+        if (RefitSerial) return UpdatePlacement(*Scene,FVector::ZeroVector,FVector::UpVector,bClick);
+        if (VolumeBase)
+            return UpdatePlacement(*Scene, VolumeBase->Eye, VolumeBase->Aim, bClick);
+        FVector2D Point = bPressed ? View->LastPoint : View->AimPoint();
+        if (!View->IsMouseLook() && !bPressed && ChildSlot.GetWidget()->GetCachedGeometry().IsUnderLocation(Point))
+        {
+            if (!SurfacePoint || Mode != EMode::Place) return;
+            Point = *SurfacePoint;
+        }
+        else if (!bPressed) SurfacePoint = Point;
         FVector Eye, Direction;
         if (!View->AimRay(Point, Eye, Direction))
         {
             Candidate.Reset();
             Preview.Clear();
-            Hint = TEXT("请瞄准角色附近的可见位置");
+            Hint = BuildText::Label(TEXT("请瞄准角色附近的可见位置"),TEXT("Aim at a visible surface nearby")).ToString();
             return;
         }
         if (Mode == EMode::Capture) UpdateCapture(*Scene, Eye, Direction, bClick);
@@ -323,14 +281,13 @@ namespace GH::Building
         // 数量与分区摘要随拖动变化，不参与按下时的基准比较。
         return Shown.ExpectedFloor.Equals(Request.ExpectedFloor,1.) &&
             Shown.Action == Request.Action && Shown.BlueprintId == Request.BlueprintId &&
-            Shown.SiteRevision == Request.SiteRevision && Shown.Revision == Request.Revision &&
+            Shown.Revision == Request.Revision &&
             Shown.TerrainRevision == Request.TerrainRevision && Shown.PlacementRevision == Request.PlacementRevision &&
-            Shown.WallCatalogVersion == Request.WallCatalogVersion &&
             Shown.InventoryRevision == Request.InventoryRevision && Shown.Turns == Request.Turns &&
-            Shown.bMirror == Request.bMirror && Shown.bFreeGround == Request.bFreeGround &&
-            Shown.LiftSteps == Request.LiftSteps && Shown.TargetId == Request.TargetId &&
-            Shown.ExpectedRotation == Request.ExpectedRotation && Shown.HostId == Request.HostId &&
-            Shown.Slot == Request.Slot && Shown.Offset == Request.Offset && Shown.Level == Request.Level &&
+            Shown.Twist.Equals(Request.Twist,1.e-6) && Shown.bFreeAlign == Request.bFreeAlign &&
+            Shown.FaceOffset == Request.FaceOffset && Shown.bMirror == Request.bMirror &&
+            Shown.TargetId == Request.TargetId &&
+            Shown.HostId == Request.HostId &&
             Shown.LinkId == Request.LinkId && Shown.SupportDigest == Request.SupportDigest && Shown.LocalCm == Request.LocalCm;
     }
 
@@ -339,27 +296,44 @@ namespace GH::Building
         // 终点必须与最后一次已显示且可施工的报价相同。基准还须与起按时一致。
         return bCandidateReady && Candidate && SameAssemblyAnchor(*Candidate, Request) &&
             Candidate->PartitionDigest == Request.PartitionDigest && Candidate->EndOffset == Request.EndOffset &&
+            Candidate->Layers == Request.Layers && Candidate->Pattern == Request.Pattern &&
             (!Locked || SameAssemblyAnchor(*Locked, Request));
     }
 
     void SBlueprintPanel::UpdatePlacement(const AGHGalaxyGameState& Scene, FVector Eye, FVector Direction, bool bClick)
     {
-        FConstructionPlan Plan;
-        FGHBuildRequest Request;
-        const bool bFree = !RefitSerial && !Site.IsValid() && !PlacementPorts && !bGroundDesign && !View->SnapHeld();
-        const auto Settings = Tuning(*Scene.GetWorld());
-        Lift = FMath::Min(Lift, Settings.MaxLiftSteps);
-        const bool bLocked = Locked && bPressed && !bPreparing && !Site.IsValid() && !RefitSerial;
-        FVector EndAim = FVector::ZeroVector;
+        const bool bLocked = Locked && bPressed && !RefitSerial;
+        FVector EndAim = VolumeBase ? VolumeBase->EndAim : FVector::ZeroVector;
         if (bLocked)
         {
             if (FBuildGesture::Moved(View->PressPoint, View->LastPoint,
                 Debug::Read(Scene.GetWorld(),EGHParam::BuildPixels), View->Preferences->Get(Options::EId::Scale)))
-                EndAim = Direction;
+                EndAim = View->DragEndAim(*Locked,Eye,Direction);
             Eye = Locked->Eye;
             Direction = Locked->Aim;
         }
-        auto Check = Service()->Preview(Eye, Direction, Turns, bMirror, bFree, Lift, Site, Plan, Request, EndAim);
+        FGHBuildRequest Intent;
+        Intent.Action = EGHBuildAction::Blueprint;
+        Intent.BlueprintId = Service()->Handle();
+        Intent.Eye = Eye;
+        Intent.Aim = Direction;
+        Intent.EndAim = EndAim;
+        Intent.Turns = uint8(Alignment.Turns);
+        Intent.bMirror = bMirror;
+        Intent.FaceOffset = Alignment.FaceOffset;
+        Intent.Twist = Alignment.Twist;
+        Intent.bFreeAlign = VolumeBase ? VolumeBase->bFreeAlign : bLocked ? Locked->bFreeAlign : Alignment.Free();
+        Intent.Pattern = Alignment.Pattern;
+        Intent.Layers = Alignment.Layers;
+        if (Preview.Reuse(View->bPassivePreview && !bClick && Candidate.IsSet(),*View->Walker.Get(),Intent,
+            View->BuildRotation ? Alignment.Axis : INDEX_NONE,bLocked || VolumeBase.IsSet(),RefitSerial)) return;
+
+        FConstructionPlan Plan;
+        FGHBuildRequest Request;
+        auto Check = Service()->Preview(Intent.Eye,Intent.Aim,Intent.Turns,Intent.bMirror,Plan,Request,Intent.EndAim,
+            Intent.FaceOffset,Intent.Twist,Intent.bFreeAlign,Intent.Pattern,Intent.Layers);
+        if (VolumeBase && Check == EPlacement::Ready && !SameAssemblyAnchor(*VolumeBase,Request))
+            Check = EPlacement::Stale;
         if (Locked && Check == EPlacement::Ready && !SameAssemblyAnchor(*Locked, Request))
             Check = EPlacement::Stale;
         if (RefitSerial && (SourceRevision != Scene.GetBuildRevision() ||
@@ -367,97 +341,58 @@ namespace GH::Building
             (Check == EPlacement::Ready && Request.TargetId != Selected.Base))) Check = EPlacement::Stale;
         const auto* Bag = View->Player->FindComponentByClass<UGHInventoryComponent>();
         const bool bReady = Check == EPlacement::Ready;
-        FString Problem;
-        int32 Missing = 0, Injured = 0;
-        // 遮挡等原因可能让规划中止，此时按冻结记录的缺件估算，不能用全图费用替代。
-        FConstructionCost Cost = Plan.Cost;
-        bool bPriced = true;
-        const auto* Record = Service()->Sites().FindByPredicate([this](const auto& Value){ return Value.Id == Site; });
-        const auto& Parts = Record && Record->Built.Num() > Plan.Built.Num() ? Record->Built : Plan.Built;
-        TMap<int32,const FPiece*> Fixed;
-        if (Record || RefitSerial)
-            for (const auto& P : Scene.GetHomePieces())
-                if (P.Fixed()) Fixed.Add(P.Id,&P);
-        if (Plan.Deferred) Cost = {};
-        for (int32 I = 0; I < Parts.Num(); ++I)
+        const auto Color = bReady ? FLinearColor::Green : FLinearColor::Red;
+        const auto& Parts = Plan.Built.IsEmpty() ? Plan.Added : Plan.Built;
+        for (const auto& Part : Parts) Preview.Add(Part,Color);
+        for (const auto& Part : Plan.Updated) Preview.Add(Part,Color);
+        for (const auto& Part : Plan.Skipped) Preview.Add(Part,FLinearColor::Red);
+        const int32 Total = Parts.Num() + Plan.Updated.Num();
+        bool bHasRed = (!bReady && Total > 0) || !Plan.Skipped.IsEmpty();
+        for (const int32 Index : Plan.Retired)
         {
-            const auto& Part = Parts[I];
-            const FPiece* Kept = Fixed.FindRef(Part.Id);
-            const bool bInjured = Kept && (Kept->JointDamageA || Kept->JointDamageB || !Kept->BrokenSupports.IsEmpty() ||
-                (Kept->Kind == EPart::Foundation && Kept->Contacts != FPiece{}.Contacts));
-            if (!Kept)
+            if (!Scene.GetHomePieces().IsValidIndex(Index)) continue;
+            Preview.Add(Scene.GetHomePieces()[Index],FLinearColor::Red);
+            bHasRed = true;
+        }
+        Preview.ReportPreview(bHasRed,RefitSerial ? TEXT("Refit") : TEXT("Blueprint"),Check,Plan,Request);
+        const auto& Shown = Parts.IsEmpty() ? Plan.Skipped : Parts;
+        if (!Shown.IsEmpty())
+        {
+            View->Construction.FocusPoint = Shown[0].Pose().GetLocation();
+            Preview.MarkSurface(Shown[0],Scene.GetHomePieces(),View->Preferences->On(Options::EId::Grid),
+                View->Preferences->On(Options::EId::Guides),Color);
+            if (View->BuildRotation)
             {
-                ++Missing;
-                if (!RefitSerial && (Plan.Deferred || !Plan.Cost.HasCharge()))
-                {
-                    if (Part.bStone && !Cost.AddWall(Scene.GetWallCatalog(), Part)) bPriced = false;
-                    if (Part.Kind == EPart::Module && !Cost.AddModule(Part.Spec)) bPriced = false;
-                }
+                const auto& Floor = Shown[0].Floor;
+                Preview.MarkAxes(Request.TargetId ? Request.Hit : Floor.GetLocation(), Floor.GetRotation(), Alignment.Axis);
             }
-            if (bInjured) ++Injured;
-            const bool bProblem = Plan.Problem == I + 1;
-            if (bProblem) Problem = FString::Printf(TEXT("第 %d 层  #%d  槽 %d   ·   "), Part.Level + 1, I+1, Part.Slot);
-            const bool bBlocked = bProblem || (!Plan.Problem && !Kept && !bReady);
-            const bool bLater = Plan.Deferred > 0 && Part.Id < 0;
-            const FLinearColor Tint = bLater ? FLinearColor(.12f,.55f,1.f) : bBlocked ? FLinearColor::Red : bInjured ? FLinearColor(FColor(255,140,24)) :
-                Kept ? FLinearColor(.5f,.5f,.5f) : FLinearColor::Green;
-            // 首区以外只显示近处的预告，避免为整幅大型蓝图逐帧建立渲染实例。
-            if (!Plan.Deferred || (!Kept && (!bLater || I < 2*Construction::MaxPieces)))
-                Preview.Add(Part, Tint);
         }
-        if (RefitSerial)
+        else View->Construction.FocusPoint.Reset();
+        Preview.Show(*View->Camera.Get(),true);
+        // 复用件计入完整组数，只有新增件参与报价和损耗计算。
+        const int32 Sets = RefitSerial || SetSize <= 0 ? 1 : (Plan.Added.Num() + Plan.ReusedCount) / SetSize;
+        Hint = FText::Format(BuildText::Label(TEXT("{0}    可放 {1} 组    跳过 {2}    缺料 {3}"),
+            TEXT("{0}    Ready {1} sets    Skipped {2}    Short {3}")),
+            Alignment.Description(), bReady ? Sets : 0,Plan.SkippedCount, Plan.Shortage).ToString();
+        if (bReady)
         {
-            for (int32 Index : Plan.Retired)
-                if (Scene.GetHomePieces().IsValidIndex(Index))
-                    Preview.Add(Scene.GetHomePieces()[Index],FLinearColor::Red);
-        }
-        else if (!Parts.IsEmpty()) Preview.MarkOrigin(Parts[0].Floor);
-        Preview.Show(*View->Camera.Get());
-        if (RefitSerial)
-        {
-            Hint = BuildText::English() ?
-                FString::Printf(TEXT("On site   ·   Remove %d (red)   ·   Add %d (green)"),Plan.Retired.Num(),Plan.Added.Num()) :
-                FString::Printf(TEXT("原位改造   ·   红色拆除 %d 件   ·   绿色新增 %d 件"),Plan.Retired.Num(),Plan.Added.Num());
-        }
-        else if (Record)
-        {
-            const double Range = FVector::Distance(View->Walker->GetActorLocation(), Request.ExpectedFloor);
-            Hint = FString::Printf(TEXT("原址锁定  %.1f m   ·   绿 缺 %d   灰 留 %d   橙 伤 %d   红 冲突"),
-                Range/100., Missing, Parts.Num()-Missing-Injured, Injured);
-        }
-        else
-        {
-            if (bGroundDesign)
-                Hint = BuildText::Label(TEXT("贴地"),TEXT("Ground")).ToString() + FString::Printf(TEXT(" %d°"),Turns*15);
-            else if (PlacementPorts || Request.TargetId)
-                Hint = BuildText::Label(TEXT("吸附"),TEXT("Attached")).ToString() + FString::Printf(TEXT(" %d°"),(Turns%4)*90);
+            if (Plan.ReusedCount > 0)
+                Hint += FText::Format(BuildText::Label(TEXT("   新增 {0} 根   复用 {1} 根"),
+                    TEXT("   New {0}   Reused {1}")),Plan.Added.Num(),Plan.ReusedCount).ToString();
             else
-                Hint = FString::Printf(TEXT("独立 %d°   ·   抬高 %d cm"), Turns*15, Lift*Settings.LiftStepCm);
-            if (!bGroundDesign && !PlacementPorts) Hint += TEXT("   ·   ") + BuildText::Snap(*View->Preferences).ToString();
-            Hint += BuildText::Label(TEXT("   ·   滚轮旋转"),TEXT("   ·   Wheel to rotate")).ToString();
-            if (PlacementPorts > 1)
-            {
-                Hint += bBridgeSeat ? BuildText::Label(TEXT("   ·   瞄准近端边柱，远端柱需对齐"),
-                    TEXT("   ·   Aim at the near post and align the far post")).ToString() :
-                    BuildText::Label(TEXT("   ·   瞄准主支座，所有外接点都要对齐"),
-                    TEXT("   ·   Aim at the primary support and match all attachments")).ToString();
-            }
-            if (!EndAim.IsZero() && Check == EPlacement::Ready)
-            {
-                const int32 Width = FMath::Abs(Request.EndOffset.X)+1, Depth = FMath::Abs(Request.EndOffset.Y)+1;
-                Hint += FString::Printf(TEXT("   ·   %d × %d，共 %d 组"), Width, Depth, Width*Depth);
-            }
+                Hint += FText::Format(BuildText::Label(TEXT("   共 {0} 根"),TEXT("   {0} pieces")),Total).ToString();
+            Hint += TEXT("   ·   ") + CostText(Plan.Cost,Bag ? &Bag->GetSnapshot() : nullptr);
+            double Length = 0.;
+            for (const auto& Part : Plan.Added) Length += Module::SpanCm(Part.Spec);
+            Hint += BuildText::Loss(Plan.Cost,Length);
+            if (Plan.SkipReasons.Contains(EPlacement::NoChange))
+                Hint += BuildText::Label(TEXT("   已跳过完全重合的组合"),TEXT("   Fully overlapping sets skipped")).ToString();
+            if (Plan.bRisk) Hint += BuildText::Label(TEXT("   拆改后可能坍塌"),TEXT("   Changes may cause collapse")).ToString();
         }
-        if (Plan.Deferred)
-            Hint += FString::Printf(TEXT("   ·   首批 %d 件，余 %d 件自动续建，右键暂停。下方为剩余总用料"),
-                Plan.Added.Num(), Plan.Deferred);
-        const FString Price = !bPriced || Parts.IsEmpty() ? BuildText::Label(
-            TEXT("暂无材料报价"),TEXT("No material estimate")).ToString() : CostText(Cost, Bag ? &Bag->GetSnapshot() : nullptr);
-        const FString Action = bReady ? BuildText::Label(TEXT("松开确认本次施工"),TEXT("Release to confirm")).ToString() :
-            !EndAim.IsZero() && Check == EPlacement::Invalid ?
-                TEXT("只有不含地基、全由拼装零件组成的组合可以拖动重复，请单击放置一组") :
-                BuildText::Reason(Check).ToString();
-        Hint += FString::Printf(TEXT("   ·   %s\n%s%s"), *Price, *Problem, *Action);
+        else if (Check == EPlacement::NoChange && !RefitSerial)
+            Hint += BuildText::Label(TEXT("   ·   组合已完全重合，无需重复放置"),
+                TEXT("   ·   All pieces are already in place")).ToString();
+        else Hint += TEXT("   ·   ") + BuildText::Reason(Check).ToString();
 
         // 点击时重新求解。场景与私有版本变化后先展示新结果，不能收取上次预览未显示的费用。
         const bool bConfirm = bClick && bReady && !Operation && !View->Placements.Pending();
@@ -465,20 +400,31 @@ namespace GH::Building
         {
             Candidate = Request;
             bCandidateReady = bReady;
-            if (bConfirm) Notice = TEXT("预览已更新，请再次确认");
+            if (bConfirm) Notice = BuildText::Label(TEXT("预览已更新，请再次确认"),TEXT("Preview changed. Confirm again.")).ToString();
+            return;
+        }
+        // 拖动锁定底面后才调整层数。再次点击确认仍需重算并核对最后一次显示的报价。
+        if (!VolumeBase && Request.Pattern == EGHBuildPattern::Volume && Request.EndAim.IsNormalized())
+        {
+            VolumeBase = Request;
+            Notice = BuildText::Label(TEXT("底面已锁定，调整层数后确认"),TEXT("Footprint locked. Adjust layers and confirm.")).ToString();
+            Refresh();
             return;
         }
         Operation = View->SubmitPlacement(*Candidate);
         if (Operation)
         {
-            Remaining = Plan.Deferred;
+            if (VolumeBase)
+            {
+                VolumeBase.Reset();
+                Alignment.Layers = 1;
+                Refresh();
+            }
             if (RefitSerial) bRefitSent = true;
-            Submitted = *Candidate;
             SubmittedBy = View->Walker;
-            bRetried = false;
             Candidate.Reset();
             Deadline = View->Placements.Deadline();
-            Notice = TEXT("已提交，等待服务端回执");
+            Notice = BuildText::Label(TEXT("已提交，等待服务端回执"),TEXT("Pending server confirmation")).ToString();
             Hint.Reset();
             Preview.Clear();
         }

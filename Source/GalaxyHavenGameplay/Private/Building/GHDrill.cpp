@@ -1,6 +1,8 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Building/GHBuildingDebris.h"
 #include "Building/GHBuildGeometry.h"
+#include "Building/GHModuleGround.h"
+#include "Building/GHStockSolid.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHFallenRock.h"
@@ -44,16 +46,13 @@ bool FGHDrillShape::Connected() const
 
 bool GH::Building::FPiece::HasFooting(int32 Index) const
 {
-    if (!Drill.Edited()) return true;
-    FVector Base = Footing(Index);
-    if (GroundModule()) Base = Geometry::Turn(Base,4-Rotation/6);
-    Base.Z = -Extent().Z;
-    return Drill.Boxes.ContainsByPredicate([Base](const FBox& Box) { return Box.ExpandBy(.5).IsInside(Base); });
+    return GroundModule() && Module::Solid::Contains(*this,Pose().InverseTransformPosition(
+        Floor.TransformPosition(Footing(Index))));
 }
 
 bool GH::Building::FPiece::CutLocal(FVector Point, double Radius)
 {
-    if (Point.ContainsNaN() || !FMath::IsFinite(Radius) || Radius <= 0) return false;
+    if (Kind != EPart::Module || Point.ContainsNaN() || !FMath::IsFinite(Radius) || Radius <= 0) return false;
     // 刀盒内接选区球，沿三个轴依次剥出不重叠的余料。首刀给小型完整构件留出余量。
     double Half = Radius / FMath::Sqrt(3.);
     if (!Drill.Edited() && Extent().GetMax() > 0) Half = FMath::Min(Half,Extent().GetMax() * .8);
@@ -65,17 +64,15 @@ bool GH::Building::FPiece::CutLocal(FVector Point, double Radius)
         Max[Axis] = 5. * FMath::FloorToDouble(Max[Axis] / 5.);
     }
     FGHDrillShape Next;
-    double Before = 0, After = 0;
     const auto Keep = [&](FVector A, FVector B)
     {
         if ((B - A).GetMin() < .1) return;
-        After += Next.Boxes.Emplace_GetRef(A,B).GetVolume();
+        Next.Boxes.Emplace(A,B);
     };
     bool bCut = false;
     for (const auto& Box : CollisionBoxes())
     {
         FVector A = Box.Center - Box.Extent, B = Box.Center + Box.Extent;
-        Before += FBox(A,B).GetVolume();
         const FVector Low = A.ComponentMax(Min), High = B.ComponentMin(Max);
         if ((High - Low).GetMin() <= UE_SMALL_NUMBER)
         {
@@ -95,7 +92,7 @@ bool GH::Building::FPiece::CutLocal(FVector Point, double Radius)
             B[Axis] = High[Axis];
         }
     }
-    if (!bCut || Before <= 0) return false;
+    if (!bCut) return false;
     // 合并刚好共面的相邻余料，不填回已钻出的孔洞。
     if (Next.Boxes.Num() <= FGHDrillShape::MaxBoxes * 2)
     for (int32 Axis = 0; Axis < 3; ++Axis)
@@ -113,12 +110,13 @@ bool GH::Building::FPiece::CutLocal(FVector Point, double Radius)
             Next.Boxes.RemoveAtSwap(J,1,EAllowShrinking::No);
         }
     }
-    Next.Remaining = FMath::Min(.99999994f,float(Drill.Remaining * After / Before));
-    if (!Next.Valid()) return false;
-    Drill = MoveTemp(Next);
-    if (Kind == EPart::Foundation || Kind == EPart::Fence || GroundModule())
-        for (int32 I = 0; I < 9; ++I)
-            if (!HasFooting(I)) Contacts &= ~(1 << I);
+    auto Candidate = *this;
+    Candidate.Drill = MoveTemp(Next);
+    if (!Module::Solid::RestrictDrill(Candidate) ||
+        Module::VolumeCm3(Candidate) >= Module::VolumeCm3(*this)-UE_DOUBLE_SMALL_NUMBER) return false;
+    Drill = MoveTemp(Candidate.Drill);
+    // 余料可能已经失去与地形接触的部分，交由现场重新采样。
+    Contacts = 0;
     return true;
 }
 
@@ -151,14 +149,11 @@ bool AGHPlanetCharacter::DrillObject(const FHitResult& Hit, int32 TargetPiece, A
         for (const auto& Member : Group->GetMembers())
         {
             const FVector P = Member.Relative.InverseTransformPosition(Local);
-            for (const auto& Box : Member.Piece().CollisionBoxes())
-            {
-                const double Distance = FBox::BuildAABB(Box.Center,Box.Extent).ComputeSquaredDistanceToPoint(P);
-                if (Distance >= Best) continue;
-                Best = Distance;
-                Id = Member.Id;
-                CutPoint = P;
-            }
+            const double Distance = Module::Solid::DistanceSquared(Member.Piece(),P);
+            if (Distance >= Best) continue;
+            Best = Distance;
+            Id = Member.Id;
+            CutPoint = P;
         }
         const int32 Index = Parts.IndexOfByPredicate([&](const FPiece& P)
             { return P.Id == Id && P.GroupId == TargetPiece && !P.bRemoved; });
@@ -169,8 +164,8 @@ bool AGHPlanetCharacter::DrillObject(const FHitResult& Hit, int32 TargetPiece, A
             { return P.GroupId == TargetPiece && P.Id != Id && P.Drill.Remaining > 0; }))
             return State->Dismantle(Parts[Index]);
         Parts[Index].Drill = MoveTemp(Next.Drill);
-        Scene->SyncBuildings();
         const int32 Changed[] = {Index};
+        Scene->SyncBuildings(Changed);
         State->PublishPieces(Changed);
         return true;
     }
@@ -182,33 +177,17 @@ bool AGHPlanetCharacter::DrillObject(const FHitResult& Hit, int32 TargetPiece, A
     if (!Part.Fixed() || Part.Id != TargetPiece || !Part.Owns(Box)) return false;
     if (CheckDismantle(*GetWorld(),Part) != EPlacement::Ready)
     {
-        Feedback = INVTEXT("请先移走地基上的生产设施");
+        Feedback = INVTEXT("请先完成支撑上的生产工单");
 #if WITH_DEV_AUTOMATION_TESTS
         UE_LOG(LogTemp, Display, TEXT("Drill blocked reason=MillInUse id=%d rev=%d"), Part.Id, BuildVersion);
-        // 蓝图测试在确认玩家钻切被拒后，经正常撞击队列撤锚，核对进行中和已完成的工单。
-        if (GetNetMode() == NM_DedicatedServer && FParse::Param(FCommandLine::Get(), TEXT("GHBlueprintMill")))
-        {
-            const double Speed = State->FoundationImpactSpeed;
-            const auto Impulse = Part.Floor.GetUnitAxis(EAxis::Z) * (-Part.MassKg() * (Speed + 1.));
-            if (Scene->Impacts.Enqueue(Part, Index, Impulse, Speed))
-            {
-                UE_LOG(LogTemp, Display, TEXT("NetworkBlueprintMill protected=%d queued=1"), Part.Id);
-                Scene->SetActorTickEnabled(true);
-            }
-        }
 #endif
         return false;
     }
-    if (Part.Kind == EPart::Wall)
-    {
-        FWallEdit Edit;
-        return PlanBlast(Parts,Point,Radius,Edit,Part.OriginalId()) == EPlacement::Ready &&
-            State->ResolveSupports(Edit.Pending,MoveTemp(Edit.Changed));
-    }
-    if (Part.Kind == EPart::Block) return DrillBlocks(Part,Point,Radius);
+    if (Part.Kind != EPart::Module) return false;
     auto Pending = Parts;
     auto& Next = Pending[Index];
     if (!Next.CutLocal(Part.Pose().InverseTransformPosition(Point),Radius)) return false;
     Next.bRemoved = Next.Drill.Remaining <= 0;
+    if (!Next.bRemoved) Next.Contacts = Module::GroundContacts(*GetWorld(),Next);
     return State->ResolveSupports(Pending,{Index});
 }

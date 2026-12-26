@@ -1,5 +1,5 @@
 #include "Combat/GHImpactRouter.h"
-#include "Building/GHBlockGrid.h"
+#include "Building/GHBlockTypes.h"
 #include "Building/GHBuildingDebris.h"
 #include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
@@ -15,34 +15,14 @@ namespace
     constexpr int32 MaxMarks = 48;
     constexpr double MarkLife = 30.;
 
-    EGHShotSurface PieceSurface(const GH::Building::FPiece& Piece, FVector Point, FVector Normal,
-        FVector Center, FVector Extent)
+    EGHShotSurface PieceSurface(const GH::Building::FPiece& Piece)
     {
         using namespace GH::Building;
         using S = EGHShotSurface;
-        if (Piece.Kind==EPart::Block)
-        {
-            FIntVector Cell;
-            if (Block::PickCell(Piece.Cells,Point,Normal,Center,Extent,Cell))
-            {
-                const uint8 Material = Block::Find(Piece.Cells,Block::Index(Cell));
-                if (Material==Block::Wood) return S::Wood;
-                if (Material==Block::Iron || Material==Block::Copper) return S::Metal;
-            }
-            return S::Rock;
-        }
-        if (Piece.Kind!=EPart::Wall) return S::Metal;
-        switch (Piece.bStone ? Piece.Surface : EGHWallSurface::Wood)
-        {
-        case EGHWallSurface::Timber:
-        case EGHWallSurface::TimberFrame:
-        case EGHWallSurface::Wood: return S::Wood;
-        case EGHWallSurface::IronBrick:
-        case EGHWallSurface::Steel:
-        case EGHWallSurface::Copper: return S::Metal;
-        case EGHWallSurface::Earth: return S::Soil;
-        default: return S::Rock;
-        }
+        if (Piece.Spec.Material == Block::Wood || Piece.Spec.Material == 5) return S::Wood;
+        if (Piece.Spec.Material == Block::Iron || Piece.Spec.Material == Block::Copper ||
+            Piece.Spec.Material == 6 || Piece.Spec.Material == 9) return S::Metal;
+        return S::Rock;
     }
 
     EGHShotSurface ShotSurface(const FHitResult& Hit, const AGHGalaxyGameState* State)
@@ -63,10 +43,7 @@ namespace
         if (const auto* Box = Cast<UGHBuildingBox>(Body); Box && State && State->GetHomePieces().IsValidIndex(Box->PieceIndex))
         {
             const auto& Piece = State->GetHomePieces()[Box->PieceIndex];
-            const auto& Floor = Piece.Floor;
-            return PieceSurface(Piece,Floor.InverseTransformPosition(Hit.ImpactPoint),
-                Floor.InverseTransformVectorNoScale(Hit.ImpactNormal),
-                Floor.InverseTransformPosition(Box->GetComponentLocation()),Box->GetUnscaledBoxExtent());
+            return PieceSurface(Piece);
         }
         // 脱落后整组共用一个碰撞体，需要在成员自己的局部空间辨认被打中的面。
         if (const auto* Group = Cast<AGHBuildingDebris>(Hit.GetActor()))
@@ -78,8 +55,7 @@ namespace
                 const auto Piece = Member.Piece();
                 for (const auto& Box : Piece.CollisionBoxes())
                     if (FBox::BuildAABB(Box.Center,Box.Extent).ComputeSquaredDistanceToPoint(Point)<.01)
-                        return PieceSurface(Piece,Point,Frame.InverseTransformVectorNoScale(Hit.ImpactNormal),
-                            Box.Center,Box.Extent);
+                        return PieceSurface(Piece);
             }
         }
         return Cast<AGHFallenRock>(Hit.GetActor()) ? S::Rock : S::Metal;

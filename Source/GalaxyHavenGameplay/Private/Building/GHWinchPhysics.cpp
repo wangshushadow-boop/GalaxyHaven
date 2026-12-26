@@ -32,12 +32,12 @@ namespace
         bool Resolve(const AGHGalaxyGameState& State, const FGHWinchPoint& Point)
         {
             Part = WinchPart(State.GetHomePieces(), Point.Id);
-            // 建筑增量和角色复制可能乱序到达。旧编号仍存在时，原格也必须还在该片上。
+            // 建筑增量和角色复制可能乱序到达，先核对挂点处是否仍有材料。
             if (!Part || !HasWinchMaterial(*Part, Point)) return false;
             if (!Point.GroupId)
             {
                 if (!Part->Fixed() || !Part->Body.IsValid()) return false;
-                Position = Part->Pose().TransformPosition(Point.Local);
+                Position = Part->Pose().TransformPosition(Point.LocalPoint(Part->Spec));
                 return true;
             }
             const auto* Scene = State.GetHomeScene();
@@ -47,7 +47,7 @@ namespace
             {
                 if (Member.Id != Point.Id) continue;
                 Body = Cast<UPrimitiveComponent>(Group->GetRootComponent());
-                Position = Group->GetActorTransform().TransformPosition(Member.Relative.TransformPosition(Point.Local));
+                Position = Group->GetActorTransform().TransformPosition(Member.Relative.TransformPosition(Point.LocalPoint(Part->Spec)));
                 return Body && Body->IsSimulatingPhysics();
             }
             return false;
@@ -136,7 +136,6 @@ EPlacement AGHPlanetCharacter::PreviewWinch(FVector Eye, FVector Aim, FGHBuildRe
     Request.TargetId = Target->Id;
     Request.GroupId = Target->GroupId;
     Request.Kind = uint8(Target->Kind);
-    Request.Slot = Target->Slot;
     Request.Revision = State->GetBuildRevision();
     Request.TerrainRevision = State->GetTerrainRevision();
     Request.WinchSerial = Winch.Serial;
@@ -176,7 +175,7 @@ EPlacement AGHPlanetCharacter::DecideWinch(const FGHBuildRequest& Request, int32
         const auto Status = PreviewWinch(Request.Eye, Request.Aim, Actual, &Point);
         if (Status != EPlacement::Ready) return Status;
         if (Actual.TargetId != Request.TargetId || Actual.GroupId != Request.GroupId ||
-            Actual.Kind != Request.Kind || Actual.Slot != Request.Slot ||
+            Actual.Kind != Request.Kind ||
             !Actual.Hit.Equals(Request.Hit, Actual.GroupId ? 15. : 1.)) return EPlacement::Stale;
         if (!Winch.A.Id) Winch.A = Point;
         else
@@ -277,22 +276,8 @@ bool AGHPlanetCharacter::StepWinch(const AGHGalaxyGameState& State, double Secon
         // 将持续拉力折算成 0.4 秒的等效接头载荷。只共用 G6 断边与分组，不再给新组额外撞击冲量。
         // 超出本步预算的牵引由下步重算，松绳后不会留下待结算的拉力。
         const auto& Part = *End.Part;
-        const double Speed = (IsRoot(Part.Kind) || Part.GroundModule()) ? State.FoundationImpactSpeed : State.ImpactSpeed;
+        const double Speed = Part.Contacts ? State.FoundationImpactSpeed : State.ImpactSpeed;
         if (Speed <= 0 || !FMath::IsFinite(Speed) || Force * .4 < Part.MassKg() * Speed) return;
-#if WITH_DEV_AUTOMATION_TESTS
-        // 两端刚拉紧时确定性地放入同一物理步的撞击。仍由正式分支去重并结算。
-        if (GetNetMode() == NM_DedicatedServer && !(IsRoot(Part.Kind) || Part.GroundModule()) && Batch.IsEmpty() &&
-            FParse::Param(FCommandLine::Get(), TEXT("GHBlueprintImpact")))
-        {
-            FImpactQueue Queue;
-            const auto Impulse = Direction * (Part.MassKg() * (Speed + 1.));
-            if (Queue.Enqueue(Part, Part.Body->PieceIndex, Impulse, Speed))
-            {
-                Queue.Take(Budget, Batch);
-                UE_LOG(LogTemp, Display, TEXT("NetworkBlueprintImpact concurrent=%d impulse=%.1f"), Part.Id, Impulse.Size());
-            }
-        }
-#endif
         if (Batch.Num() >= Budget || Batch.ContainsByPredicate([&](const auto& Hit) { return Hit.Id == Part.Id; })) return;
         Batch.Add(FImpact{Part.Body->PieceIndex, Part.Id, Part.Body, FVector::ZeroVector});
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven winch overload id=%d force=%.1f load=%.1f threshold=%.1f"),

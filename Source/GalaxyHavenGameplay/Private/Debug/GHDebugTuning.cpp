@@ -92,7 +92,13 @@ void UGHDebugTuning::SetBaseline(EGHParam Id, double Value)
 {
     if (Id >= EGHParam::Count || GH::Debug::Def(Id).Business() || !FMath::IsFinite(Value)) return;
     const int32 Index = uint16(Id);
-    if (Defaults[Index] != Value) FromProject[Index] = false;
+    if (Defaults[Index] != Value)
+    {
+        // 建造输入撤回控制台覆盖时，恢复本局加载的 INI 来源。共享参数仍以专服快照为准。
+        const bool bBuildInput = Id == EGHParam::BuildPixels || Id == EGHParam::BuildReply;
+        const double* Config = bBuildInput ? Project.Find(Id) : nullptr;
+        FromProject[Index] = Config && *Config == Value;
+    }
     Defaults[Index] = Value;
     if (!Overridden[Index] && Values[Index] != Value)
     {
@@ -104,9 +110,6 @@ void UGHDebugTuning::SetBaseline(EGHParam Id, double Value)
 FString UGHDebugTuning::ValidateRules(TConstArrayView<double> Candidate, const TBitArray<>& Seen, UWorld* World) const
 {
     using namespace GH::Debug;
-    for (P Id : {P::FoundationTurn, P::FenceTurn, P::DecorTurn, P::WallTurn, P::PostTurn, P::PlateTurn})
-        if (int32(Candidate[uint16(Id)]) % int32(Def(Id).Step))
-            return FString::Printf(TEXT("%s 必须按 %d° 递增"), Def(Id).Key, int32(Def(Id).Step));
     if (Candidate[uint16(P::SnapExit)] < Candidate[uint16(P::SnapEnter)])
         return TEXT("吸附退出距离不能小于进入距离");
     if (Candidate[uint16(P::SnapDepth)] < Candidate[uint16(P::FreeDepth)])
@@ -181,13 +184,13 @@ FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, boo
     }
     if (auto Error = ValidateRules(Candidate, Seen, GetWorld()); !Error.IsEmpty())
         return Reject(TEXT("Invalid"), MoveTemp(Error));
-    const bool bLoadChanged = Dirty.Contains(P::CapacityScale) || Dirty.Contains(P::DeckMargin);
+    const bool bLoadChanged = Dirty.Contains(P::CapacityScale);
     if (bLoadChanged || Dirty.Contains(P::WoodMaxHP) || Dirty.Contains(P::StoneMaxHP))
     {
         const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
         if (!State) return Reject(TEXT("Invalid"), TEXT("尚未取得建筑状态，无法复核"));
         TOptional<GH::Building::FLoadRules> Rules;
-        if (bLoadChanged) Rules.Emplace(Candidate[uint16(P::CapacityScale)], Candidate[uint16(P::DeckMargin)]);
+        if (bLoadChanged) Rules.Emplace(Candidate[uint16(P::CapacityScale)]);
         auto Error = State->CheckBuildRules(Rules, Dirty.Contains(P::WoodMaxHP), Dirty.Contains(P::StoneMaxHP));
         if (!Error.IsEmpty()) return Reject(TEXT("Invalid"), MoveTemp(Error));
     }

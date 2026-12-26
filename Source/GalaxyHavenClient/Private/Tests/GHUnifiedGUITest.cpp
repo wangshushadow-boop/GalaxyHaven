@@ -1,0 +1,466 @@
+#include "Tests/GHStockUITest.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Building/SGHBlueprintPanel.h"
+#include "Building/GHBlueprintComponent.h"
+#include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/SViewport.h"
+#include "Tests/AutomationCommon.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "EngineUtils.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "UnrealClient.h"
+
+bool FGHStockUITestRun::Start(FAutomationTestBase& Test,const TCHAR* Scenario)
+{
+    auto Run = MakeShared<FGHStockUITestRun>();
+    Run->Case = Scenario;
+    if (Run->Case == TEXT("UnifiedGUI")) FParse::Value(FCommandLine::Get(),TEXT("GHBuildFrames="),Run->Frames);
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Run,&Test]{ return Run->Tick(Test); }));
+    return true;
+}
+
+bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
+{
+    using namespace GH::Building;
+    using namespace GH::SlateTests;
+    const auto Fail = [&](const TCHAR* Why)
+    {
+        Test.AddError(FString::Printf(TEXT("%s 第 %d 步，%s"),*Case,Step,Why));
+        return true;
+    };
+    const double Now = FPlatformTime::Seconds();
+    if (Now-Begin > 125.) return Fail(TEXT("等待场景或交互回执超时"));
+    if (Now < Next || FScreenshotRequest::IsScreenshotRequested()) return false;
+    auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
+    auto* PC = World ? World->GetFirstPlayerController() : nullptr;
+    auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
+    auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+    const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+    const auto View = PlanetView();
+    if (!View || !View->bWalking || !View->Hotbar || !Pawn || !Pawn->GetPlayerState() || !Bag ||
+        !Bag->GetSnapshot().Revision || !State || !State->IsBuildingReady() ||
+        !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
+    const auto& Stock = Bag->GetSnapshot();
+    const auto& Parts = State->GetHomePieces();
+    const auto Rev = State->GetBuildRevision();
+    const bool bHouse = Case == TEXT("StockHouse");
+    const bool bGUI = Case == TEXT("UnifiedGUI");
+    const bool bBar = Case == TEXT("Hotbar");
+    const bool bPack = Case == TEXT("FieldPack");
+    const bool bBatch = Case == TEXT("BatchPlacement");
+    const bool bContinue = Case == TEXT("ContinuousPlacement");
+    // 只在开局分配角色。观察端完成检查后允许先退出，不让已确认的施工者重新等待队友。
+    if (!Step && (bHouse || bGUI || bBar))
+    {
+        AGHPlanetCharacter* Peer = nullptr;
+        for (auto* P : TActorRange<AGHPlanetCharacter>(World))
+            if (P->GetLocalRole() == ROLE_SimulatedProxy) Peer = P;
+        if (!Peer || !Peer->GetPlayerState()) return false;
+        if (Peer->GetPlayerState()->GetPlayerId() < Pawn->GetPlayerState()->GetPlayerId()) Player = 2;
+    }
+    const int32 Available = Stock.StockCount(1,EGHShape::Cube);
+    const bool bObserver = Player == 2 && !bBar && !bHouse;
+    const auto Key = [](FKey K){ SendWalkKey(K,true); SendWalkKey(K,false); };
+    auto& Slate = FSlateApplication::Get();
+    const auto Window = Slate.FindWidgetWindow(View.ToSharedRef());
+    if (!Window) return false;
+    const auto Left = EKeys::LeftMouseButton;
+    const auto Move = [&](FVector2D Point,bool Held)
+    {
+        auto Path = Slate.LocateWindowUnderMouse(Point,{Window.ToSharedRef()});
+        Slate.RoutePointerMoveEvent(Path,FPointerEvent(FSlateApplication::CursorPointerIndex,Point,
+            Held ? A : Point-FVector2D(1,0), Held ? TSet<FKey>{Left} : TSet<FKey>{},EKeys::Invalid,0,{}),false);
+    };
+    const auto Press = [&](FVector2D Point,bool Down)
+    {
+        auto Path = Slate.LocateWindowUnderMouse(Point,{Window.ToSharedRef()});
+        const FPointerEvent Event(FSlateApplication::CursorPointerIndex,Point,Point,
+            Down ? TSet<FKey>{Left} : TSet<FKey>{},Left,0,{});
+        if (Down) Slate.RoutePointerDownEvent(Path,Event);
+        else Slate.RoutePointerUpEvent(Path,Event);
+    };
+    const auto Center = [&](FName Name) -> FVector2D
+    {
+        const auto Widget = FindWidget(View.ToSharedRef(),Name);
+        if (!Widget) return FVector2D::ZeroVector;
+        const auto& Geo = Widget->GetCachedGeometry();
+        return Geo.LocalToAbsolute(Geo.GetLocalSize()*.5f);
+    };
+    const auto Capture = [&](const TCHAR* Phase)
+    {
+        if (!Frames.IsEmpty() && Player == 1) FScreenshotRequest::RequestScreenshot(Frames+TEXT("-")+Phase+TEXT(".png"),true,false);
+    };
+    const auto Advance = [&](int32 To)
+    {
+        Step = To;
+        Next = Now+.16;
+        return false;
+    };
+    switch (Step)
+    {
+    case 0:
+        if (!View->HasKeyboardFocus()) return false;
+        StockBefore = Available;
+        if (bObserver) return Advance(20);
+        if (bHouse)
+        {
+            if (Available || Stock.Quantity(GH::Inventory::Wood)!=5) return Fail(TEXT("普通开局应为 5 份木料且无成品"));
+            if (Player == 2 && !Rev) return false;
+            if (Rev != Player-1) return Fail(TEXT("普通开局的两人首笔顺序错误"));
+            Revision = Rev;
+            Existing = Parts.Num();
+            Key(EKeys::J);
+            return Advance(1);
+        }
+        Key(EKeys::B);
+        return Advance(4);
+    case 1:
+        if (!ClickButton("StockMax")) return false;
+        return Advance(2);
+    case 2:
+    {
+        const auto Craft = FindWidget(View.ToSharedRef(),"StockCraft");
+        if (!Craft || !Craft->IsEnabled() || !ClickButton("StockCraft")) return false;
+        return Advance(3);
+    }
+    case 3:
+        if (Available < 1) return false;
+        if (Available != 5 || Stock.Quantity(GH::Inventory::Wood) != 0)
+            return Fail(TEXT("营地加工数量与开局木料不符"));
+        StockBefore = Available;
+        Key(EKeys::B);
+        return Advance(4);
+    case 4:
+        if (!View->Blueprints->Browsing() || View->bBagOpen || View->bCampOpen ||
+            !FindWidget(View->Blueprints.ToSharedRef(),"BuildLength400")) return Fail(TEXT("B 未打开方材页"));
+        Capture(TEXT("stock"));
+        return Advance(5);
+    case 5:
+        if (!ClickButton("BuildSets")) return Fail(TEXT("我的组合页不可用"));
+        return Advance(6);
+    case 6:
+        if (!FindWidget(View->Blueprints.ToSharedRef(),"BlueprintRecord")) return Fail(TEXT("缺少框选保存入口"));
+        Key(EKeys::Tab);
+        return Advance(7);
+    case 7:
+        if (!View->bBagOpen || View->BlueprintActive() || FindWidget(View.ToSharedRef(),"BagTab4"))
+            return Fail(TEXT("背包与建造目录未分离"));
+        Key(EKeys::I);
+        if (View->bBagOpen) return Fail(TEXT("I 未关闭背包"));
+        if (bPack)
+        {
+            Key(EKeys::J);
+            if (!View->bCampOpen) return Fail(TEXT("未打开营地"));
+            Key(EKeys::Escape);
+            if (View->bCampOpen || Rev || Available != StockBefore) return Fail(TEXT("关闭面板时发生了施工"));
+            Key(EKeys::Tab);
+            return Advance(70);
+        }
+        Key(EKeys::B);
+        return Advance(8);
+    case 70:
+    {
+        const auto WindowBox = FindWidget(View.ToSharedRef(),"BagWindow");
+        if (!WindowBox || !FindWidget(View.ToSharedRef(),"PackResource0")) return Fail(TEXT("未找到木料格"));
+        const auto& Geo = View->GetCachedGeometry();
+        A = Center("PackResource0");
+        B = Geo.LocalToAbsolute(FVector2D(Geo.GetLocalSize())*FVector2D(.08,.44));
+        if (WindowBox->GetCachedGeometry().IsUnderLocation(B))
+            B = Geo.LocalToAbsolute(FVector2D(Geo.GetLocalSize())*FVector2D(.92,.44));
+        if (WindowBox->GetCachedGeometry().IsUnderLocation(B)) return Fail(TEXT("未找到背包外的拖放目标"));
+        Move(A,false);
+        Press(A,true);
+        if (!View->PressedEntry || *View->PressedEntry != GH::Pack::EEntry::Wood) return Fail(TEXT("未按住原料"));
+        Move(B,true);
+        if (View->bPulling || View->BuildPreview) return Fail(TEXT("拖原料直接生成施工预览"));
+        Press(B,false);
+        if (View->PressedEntry || View->Placements.Pending() || View->bBuilding || Rev || StockBefore != Available)
+            return Fail(TEXT("拖原料触发误施工"));
+        return Advance(71);
+    }
+    case 71:
+        A = Center("PackFill");
+        B = Center("Hotbar9");
+        Move(A,false);
+        Press(A,true);
+        Move(B,true);
+        Press(B,false);
+        if (View->Hotbar->Get(8).Item != GH::Pack::EEntry::Fill || !View->bBagOpen || Rev || StockBefore != Available)
+            return Fail(TEXT("工具快捷格绑定失败"));
+        Key(EKeys::I);
+        return Advance(21);
+    case 8:
+        if (bBar)
+        {
+            A = Center(Player == 1 ? "BuildLength100" : "BuildLength400");
+            B = Center("Hotbar8");
+            Move(A,false);
+            Press(A,true);
+            Move(B,true);
+            Press(B,false);
+            if (View->Hotbar->Get(7) != GH::Pack::FBinding::Stock(1,Player == 1 ? EGHShape::Rod1 : EGHShape::Rod4))
+                return Fail(TEXT("拖动到第八格未保留材质和规格"));
+            Key(EKeys::B);
+            Key(EKeys::Eight);
+            if (!View->bBuilding || View->PartSpec != View->Hotbar->Get(7).Spec || Rev || Available != StockBefore)
+                return Fail(TEXT("按 8 未仅切换到相应方材"));
+            UE_LOG(LogTemp,Display,TEXT("NetworkHotbar OK slot8=%s"),Player == 1 ? TEXT("Rod1") : TEXT("Rod4"));
+            return true;
+        }
+        if (!ClickButton("BuildLength20")) return Fail(TEXT("方材选择失败"));
+        if (!View->bBuilding || View->PartSpec.Shape != EGHShape::Cube || View->BlueprintActive())
+            return Fail(TEXT("选择方材后未回到场景"));
+        return Advance(9);
+    case 9:
+        if (bGUI)
+        {
+            if (!ClickButton("BuildSpan") || View->Placement.Pattern != EGHBuildPattern::Span)
+                return Fail(TEXT("两点搭接入口不可用"));
+            return Advance(30);
+        }
+        if (bBatch)
+        {
+            if (!ClickButton("BuildVolume") || View->Placement.Pattern != EGHBuildPattern::Volume)
+                return Fail(TEXT("立体拖建入口不可用"));
+            return Advance(10);
+        }
+        return Advance(36);
+    case 30:
+        if (!ClickButton("BuildFree") || !View->Placement.Free()) return Fail(TEXT("关闭吸附失败"));
+        Key(EKeys::LeftAlt);
+        if (View->Placement.Free()) return Fail(TEXT("重置吸附失败"));
+        if (!ClickButton("BuildPlane") || View->Placement.Pattern != EGHBuildPattern::Plane)
+            return Fail(TEXT("切回面拖建失败"));
+        return Advance(31);
+    case 31:
+        if (!ClickButton("BuildTrim") || View->ActionMode != EGHBuildAction::Shorten)
+            return Fail(TEXT("截短入口不可用"));
+        return Advance(32);
+    case 32:
+        if (!ClickButton("BuildRemove") || View->ActionMode != EGHBuildAction::Dismantle)
+            return Fail(TEXT("拆除入口不可用"));
+        if (Rev || Available != StockBefore || View->Placements.Pending()) return Fail(TEXT("切换工具发生误操作"));
+        Key(EKeys::B);
+        return Advance(33);
+    case 33:
+        if (!ClickButton("BuildLength20") || View->ActionMode != EGHBuildAction::Place)
+            return Fail(TEXT("无法结束拆除并重新选材"));
+        return Advance(36);
+    case 34:
+        if (!View->Construction.Frozen || View->Placements.Pending() || Rev || StockBefore != Available)
+            return Fail(TEXT("立体底面未锁定或提前扣费"));
+        if (!ClickButton("LayersPlus") || View->Placement.Layers != 2) return Fail(TEXT("无法将底面加至两层"));
+        return Advance(35);
+    case 35:
+        if (!View->BuildPreview || View->BuildPreview->Layers != 2 || View->Placements.Pending() || Rev)
+            return Fail(TEXT("加层后未重新报价"));
+        Key(EKeys::Escape);
+        if (View->Construction.Frozen || !View->bBuilding || Available != StockBefore)
+            return Fail(TEXT("取消立体拖建时误退出或误扣库存"));
+        return Advance(36);
+    case 36:
+        if (!ClickButton("BuildLine") || View->Placement.Pattern != EGHBuildPattern::Line)
+            return Fail(TEXT("线形控制无法点击"));
+        return Advance(10);
+    case 10:
+    {
+        if (View->IsMouseLook()) { Key(EKeys::P); return Advance(10); }
+        const auto& Geo = View->GetCachedGeometry();
+        const FVector2D Size(Geo.GetLocalSize());
+        for (double X : {.68,.32,.58,.42,.76,.24,.5})
+        for (int32 I=0; I<22; ++I)
+        {
+            A = Geo.LocalToAbsolute(Size*FVector2D(X,.28+I*.016));
+            if (!View->IsWorldPoint(A)) continue;
+            Move(A,false);
+            View->AimBrush(A,false);
+            if (!View->BuildPreview) continue;
+            B = A;
+            Qty = 1;
+            if (bBatch || bHouse)
+            {
+                const auto StartIntent = *View->BuildPreview;
+                for (double D : {.05,-.05,.09,-.09,.13,-.13,.17,-.17})
+                {
+                    const auto End = A+FVector2D(Size.X*D,0);
+                    FVector Eye,Aim;
+                    if (!View->IsWorldPoint(End) || !View->AimRay(End,Eye,Aim)) continue;
+                    auto Input = StartIntent;
+                    Input.Pattern = View->Placement.Pattern;
+                    Input.EndAim = View->DragEndAim(Input,Eye,Aim);
+                    FConstructionPlan Plan;
+                    FGHBuildRequest Actual;
+                    if (Pawn->PreviewStock(Input,Plan,Actual) == EPlacement::Ready && Plan.Added.Num()>1)
+                    {
+                        B = End;
+                        Qty = Plan.Added.Num();
+                        break;
+                    }
+                }
+                if (Qty < 2) continue;
+            }
+            Capture(TEXT("ready"));
+            return Advance(11);
+        }
+        return Fail(TEXT("未找到可达的施工射线"));
+    }
+    case 11:
+        Move(A,false);
+        View->AimBrush(A,false);
+        Press(A,true);
+        if (!View->StrokeStart) return Fail(TEXT("左键未锁定起点"));
+        if (Qty > 1) Move(B,true);
+        View->AimBrush(B,false);
+        if (!View->BuildPreview) return Fail(TEXT("拖动没有有效预览"));
+        if (bContinue && !Revision)
+        {
+            if (Rev || Available != StockBefore) return Fail(TEXT("按下即误提交"));
+            return Advance(12);
+        }
+        return Advance(13);
+    case 12:
+        if (Rev || Available != StockBefore || !View->StrokeStart) return Fail(TEXT("按住时发生自动施工"));
+        return Advance(13);
+    case 13:
+        Move(B,true);
+        View->AimBrush(B,false);
+        Press(B,false);
+        if (bBatch && View->Placement.Pattern == EGHBuildPattern::Volume) return Advance(34);
+        Paid += Qty;
+        ++Revision;
+        return Advance(14);
+    case 14:
+        if (View->Placements.Pending() || Rev < Revision) return false;
+        if (Rev != Revision || Available != StockBefore-Paid || Parts.Num() != Existing+Paid ||
+            Pawn->GetBuildReply().Result != EPlacement::Ready) return Fail(TEXT("放置与方材扣费未同步"));
+        if (bContinue && Revision == 1) return Advance(10);
+        return Advance(20);
+    case 20:
+        if (!Rev || Parts.IsEmpty() || (bHouse && Rev<2)) return false;
+        if (bHouse && (Rev!=2 || Paid<2 || StockBefore-Paid != Available || Parts.Num()<=Paid))
+            return Fail(TEXT("两人未分别完成拖建，或对方施工错误扣费"));
+        if (bObserver && (Available != StockBefore || Pawn->GetBuildReply().Operation)) return Fail(TEXT("观察端被扣费"));
+        for (const auto& Part : Parts)
+            if (!Part.Fixed() || Part.Kind != EPart::Module || Part.Spec.Shape != EGHShape::Cube || !Part.Body.IsValid())
+                return Fail(TEXT("复制的方材规格或碰撞错误"));
+        Capture(TEXT("placed"));
+        return Advance(bGUI && !bObserver ? 40 : 21);
+    case 40:
+    {
+        FString Profile;
+        FGuid Id;
+        if (!FParse::Value(FCommandLine::Get(),TEXT("GHBlueprintProfile="),Profile) ||
+            !FGuid::Parse(Profile,Id) || !Id.IsValid() || !FBlueprintLibrary().List().IsEmpty())
+            return Fail(TEXT("组合存盘测试要求独立空档位"));
+        Key(EKeys::B);
+        return Advance(41);
+    }
+    case 41:
+        if (!ClickButton("BuildSets")) return Fail(TEXT("切换组合失败"));
+        return Advance(42);
+    case 42:
+        if (!ClickButton("BlueprintRecord")) return Fail(TEXT("进入框选失败"));
+        return Advance(43);
+    case 43:
+    {
+        auto* Client = World->GetGameViewport();
+        FVector2D Pixel,Size;
+        if (!Client || !Client->GetGameViewportWidget() || Parts.Num()!=1 ||
+            !PC->ProjectWorldLocationToScreen(Parts[0].Pose().GetLocation(),Pixel))
+            return Fail(TEXT("无法投影目标方材"));
+        Client->GetViewportSize(Size);
+        const auto& Geo = Client->GetGameViewportWidget()->GetCachedGeometry();
+        const FVector2D Point = Geo.LocalToAbsolute(Pixel*FVector2D(Geo.GetLocalSize())/Size);
+        A = Point-FVector2D(16.,16.);
+        B = Point+FVector2D(16.,16.);
+        Move(A,false);
+        Press(A,true);
+        Move(B,true);
+        Press(B,false);
+        if (View->Blueprints->Held()) return Fail(TEXT("框选未释放"));
+        return Advance(44);
+    }
+    case 44:
+        if (!ClickButton("BlueprintCaptureEdit")) return Fail(TEXT("无法打开选区编辑器"));
+        return Advance(45);
+    case 45:
+    {
+        auto Name = StaticCastSharedPtr<SEditableTextBox>(FindWidget(View.ToSharedRef(),"BlueprintName"));
+        if (!Name || !ClickButton("BlueprintName") || !View->Blueprints->Typing())
+            return Fail(TEXT("组合名称输入框未获取焦点"));
+        // 分开发送按键和字符事件，检验重绑定逻辑不会截走输入法提交的文本。
+        Key(EKeys::B);
+        Slate.ProcessKeyCharEvent(FCharacterEvent(TEXT('b'),{},0u,false));
+        Key(EKeys::J);
+        Slate.ProcessKeyCharEvent(FCharacterEvent(TEXT('j'),{},0u,false));
+        Key(EKeys::Eight);
+        Slate.ProcessKeyCharEvent(FCharacterEvent(TEXT('8'),{},0u,false));
+        if (!Name->GetText().ToString().Contains(TEXT("bj8")) || !View->Blueprints->Typing() || View->bCampOpen || View->bBagOpen)
+            return Fail(TEXT("名称中的按键穿透到建造、营地或快捷格"));
+        return Advance(46);
+    }
+    case 46:
+        if (!ClickButton("BlueprintSave")) return Fail(TEXT("不能保存组合"));
+        return Advance(47);
+    case 47:
+    {
+        if (!View->Blueprints->Browsing() || !FindWidget(View.ToSharedRef(),"BuildSet0"))
+            return Fail(TEXT("组合保存后未回到个人库"));
+        A = Center("BuildSet0");
+        B = Center("Hotbar8");
+        Move(A,false);
+        Press(A,true);
+        Move(B,true);
+        Press(B,false);
+        const auto Choice = View->Hotbar->Get(7);
+        FBlueprintEntry Loaded;
+        if (!Choice.IsDesign() || !FBlueprintLibrary().Read(Choice.Design,Choice.Revision,Choice.Digest,Loaded) ||
+            Loaded.Design.Parts.Num()!=1 || !Loaded.Name.Contains(TEXT("bj8")))
+            return Fail(TEXT("组合快捷格或重读内容不符"));
+        Key(EKeys::B);
+        Key(EKeys::Eight);
+        if (!View->Blueprints->Quick()) return Fail(TEXT("按 8 未进入组合预览"));
+        return Advance(48);
+    }
+    case 48:
+    {
+        const auto* Library = PC->FindComponentByClass<UGHBlueprintComponent>();
+        if (!Library || !Library->Completed()) return false;
+        if (Library->Result()!=EPlacement::Ready) return Fail(TEXT("专服未接受个人组合"));
+        Key(EKeys::Escape);
+        if (View->BlueprintActive() || Rev != Revision || Available != StockBefore-Paid || View->Placements.Pending())
+            return Fail(TEXT("取消组合发生误提交"));
+        return Advance(21);
+    }
+    case 21:
+        if (bGUI) { UE_LOG(LogTemp,Display,TEXT("NetworkUnifiedGUI OK player=%d rev=%d paid=%d"),Player,Rev,Paid); }
+        else if (bHouse) { UE_LOG(LogTemp,Display,TEXT("NetworkStockHouse OK player=%d rev=%d parts=%d paid=%d crafted=5"),Player,Rev,Parts.Num(),Paid); }
+        else { UE_LOG(LogTemp,Display,TEXT("NetworkStockUI OK case=%s rev=%d"),*Case,Rev); }
+        return true;
+    }
+    return Fail(TEXT("未定义测试步骤"));
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHUnifiedGUITest, "GalaxyHaven.Network.UnifiedGUI",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHUnifiedGUITest::RunTest(const FString&)
+{
+    return FGHStockUITestRun::Start(*this,TEXT("UnifiedGUI"));
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHStockHouseTest, "GalaxyHaven.Network.StockHouse",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHStockHouseTest::RunTest(const FString&)
+{
+    return FGHStockUITestRun::Start(*this,TEXT("StockHouse"));
+}
+#endif

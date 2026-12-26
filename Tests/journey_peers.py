@@ -3,7 +3,7 @@ import math
 import os
 import re
 
-from journey_building import BUILDING, drill_revisions, verify_blueprint, verify_building
+from journey_building import BUILDING, verify_building
 from journey_catalog import VERSION_ERRORS, published_version, verify_version
 from journey_logs import read_log, report_hit_samples, report_hit_traffic, report_page_bytes, verify_debug
 
@@ -16,12 +16,10 @@ ROLES = {
     "JourneyIsolation": (r"NetworkJourneyIsolation OK driver=(\d) hp=60 order=(\d)", [("0", "0"), ("1", "1")]),
     "Catalog": (r"NetworkCatalog OK driver=(\d) balance=(\d+) planks=(\d+)", [("0", "0", "0"), ("1", "13", "3")]),
     "CatalogReject": (r"NetworkCatalogReject OK driver=(\d) rejected=11", ["0", "1"]),
-    "BlockBridge": (r"NetworkBlockBridge OK .* deck=3 groups=1 stone=\d+ shots=(\d+)\b", ["2", "2"]),
     # 两个桥墩在修复前各受一发，修复后木墩两发、石墩五发才会断开。
-    "BlockRepair": (r"NetworkBlockRepair OK .* deck=3 groups=1 stone=\d+ shots=(\d+)\b", ["3", "6"]),
     "WorkPose": (r"WorkPose (local|remote) OK", ["local", "remote"]),
     "PlayerSettings": (r"NetworkPlayerSettings OK fov=(\d+)", ["106", "83"]),
-    "Hotbar": (r"NetworkHotbar OK slot8=(Beam|Roof)", ["Beam", "Roof"]),
+    "Hotbar": (r"NetworkHotbar OK slot8=(Rod1|Rod4)", ["Rod1", "Rod4"]),
     "WeaponArt": (r"NetworkWeaponArt OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "5")]),
     "PoseMix": (r"NetworkPoseMix OK first=(\d) won=\d hits=(\d+)", [("0", "0"), ("1", "4")]),
     "PoseFallback": (r"NetworkPoseFallback (OK)", ["OK", "OK"]),
@@ -134,20 +132,19 @@ def verify_combat_input(session, case):
 
 def verify_peers(session, case):
     """确认两端承担不同角色，避免两端只走同一条分支也能通过。"""
-    if case == "BlockRepair":
-        ends = drill_revisions(session, case)
-        if not ends:
-            return False
-        rebuilt = ends[0] + 2
     if case == "Mill":
         authority = read_log(session / "Server.log")
         denials = re.findall(r"Drill blocked reason=MillInUse id=(\d+) rev=(\d+)\b", authority)
         protected = []
+        refits = []
+        released = 0
         for peer in ("Client1", "Client2"):
             data = read_log(session / f"{peer}.log")
+            released += len(re.findall(r"NetworkMill collected=1 released=[67] removed=1 wood_return=10 plank=1\b", data))
             protected.extend(re.findall(r"NetworkMill drill protected=1 floor=(\d+) rev=(\d+)\b", data))
-        if len(denials) != 1 or denials != protected:
-            print("工单保护未唯一命中同一地基版本", denials, protected)
+            refits.extend(re.findall(r"NetworkMill refit protected=1 floor=(\d+) rev=(\d+) inventory=[1-9]\d*\b", data))
+        if released != 1 or len(denials) != 1 or denials != protected or denials != refits:
+            print("台面改造和钻切保护、领货后拆除返料结果不符", denials, protected, refits)
             return False
     if case == "PoseFallback":
         for index, peer in enumerate(("Client1", "Client2")):
@@ -156,13 +153,15 @@ def verify_peers(session, case):
                 return False
     if case in ("MeleeInput", "MeleeCancel", "PoseMix", "WeaponArt") and not verify_combat_input(session, case):
         return False
+    if case == "BlueprintLibrary":
+        return "NetworkBlueprintLibrary OK" in read_log(session / "Client1.log")
     if case in BUILDING:
         return verify_building(session, case)
     if case == "Wildlife":
         return verify_wildlife(session)
     if case == "HomeReopen":
         server = read_log(session / "Server.log")
-        expected = re.search(r"ServerReopen ready (rev=11 terrain=2 samples=[1-9]\d* surface=\w+)", server)
+        expected = re.search(r"ServerReopen ready (rev=3 terrain=2 samples=[1-9]\d* surface=\w+)", server)
         if not expected:
             return False
         peers = []
@@ -178,8 +177,6 @@ def verify_peers(session, case):
     pattern, expected = ROLES[case]
     actual, scenes = [], []
     serial = None
-    final_build = None
-    repair_trace = None
     for actor in ("Server", "Client1", "Client2"):
         data = read_log(session / f"{actor}.log")
         scene = re.search(r"GalaxyHaven home ready: (radius=\d+m chunks=\d+ crc=\w+ mesh=\w+)", data)
@@ -205,22 +202,6 @@ def verify_peers(session, case):
             if len(events) != 2 or events[0][1] != "0" or events[1] != (events[0][0], "1", events[0][2]):
                 print("工单与松键交错顺序不符", events)
                 return False
-        if case in ("BlockBridge", "BlockRepair"):
-            states = re.findall(r"building state rev=(\d+) parts=(\d+) crc=(\w+) pose=(\w+)", data)
-            if not states or (final_build and states[-1] != final_build):
-                print(actor, "积木桥终态不同步", states[-1:], final_build)
-                return False
-            final_build = states[-1]
-            if case == "BlockRepair":
-                trace = [row for row in states if int(row[0])]
-                if actor == "Server":
-                    repair_trace = trace
-                    if [int(row[0]) for row in trace] != list(range(1, rebuilt + 1)):
-                        print("积木桥权威版本缺失")
-                        return False
-                elif trace != repair_trace or not re.search(rf"NetworkBlockRebuild OK player=\d+ rev={rebuilt}\b", data):
-                    print(actor, "未完成抢建、旧射击重放或逐版同步")
-                    return False
         if case == "WildCombat" and actor == "Server":
             bites = re.findall(r"Wild bite id=1 generation=1 hp=(\d+)", data)
             if not bites or int(bites[-1]) >= 100:
@@ -279,7 +260,7 @@ def verify_replay(log):
     return True
 
 
-def verify_results(session, case, clients, *, ticket=None, second=None, saved=None, build_traffic=False):
+def verify_results(session, case, clients, *, ticket=None, second=None, build_traffic=False):
     """自动化本身通过后，再核对业务日志。仅启动专服的用例没有客户端日志。"""
     log = session / "Server.log"
     if case == "ProductionPose":
@@ -316,8 +297,6 @@ def verify_results(session, case, clients, *, ticket=None, second=None, saved=No
                    for client, fov in (("Client1", 97), ("Client2", 101)))
     if ticket or case in ("TuningRestart", "DebugDisabled", "DebugServer"):
         return verify_debug(session, case, clients, ticket, second)
-    if case in ("BlueprintCapture", "BlueprintReload") and not verify_blueprint(session, case, saved):
-        return False
     if case == "HitFeedback" and os.environ.get("GH_HIT_TRAFFIC") == "1" and not report_hit_traffic(log):
         return False
     if case == "HitFeedback" and os.environ.get("GH_HIT_SOAK") == "1" and not report_hit_samples(session):

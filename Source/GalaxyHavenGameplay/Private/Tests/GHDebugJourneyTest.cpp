@@ -78,7 +78,7 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
             AcceptQuest(State, Offers.Find(5001)) == EGHResult::Already);
 
         const int32 Before = Store->Revision(P::OrderWood);
-        TestFalse(TEXT("木材超限拒绝整个配方批次"), Apply({{P::OrderWood,11},{P::OrderPlanks,2}}));
+        TestFalse(TEXT("木材超限拒绝整个配方批次"), Apply({{P::OrderWood,1001},{P::OrderPlanks,2}}));
         TestTrue(TEXT("拒绝后单耗、产量和报价版本不变"), Store->Get(P::OrderWood) == 2 &&
             Store->Get(P::OrderPlanks) == 1 && Store->Revision(P::OrderWood) == Before);
         TestTrue(TEXT("容量等于最大单笔原料时允许下调"), Apply({{P::WoodLimit,4},{P::MaterialLimit,4}}));
@@ -87,7 +87,6 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
         TestFalse(TEXT("箱子不能超过木材上限"), Apply({{P::ChestCost,5}}));
         TestFalse(TEXT("制箭不能超过木材上限"), Apply({{P::BowWood,5}}));
         TestFalse(TEXT("整批采集不能超过容量"), Apply({{P::MetalYield,5}}));
-        TestFalse(TEXT("墙材用量不能超过容量"), Apply({{P::StoneWallCost,5}}));
         TestFalse(TEXT("产量不能超过容量"), Apply({{P::OrderPlanks,5}}));
         TestTrue(TEXT("费率与容量相等允许调参"), Apply({{P::ChestCost,4}}));
         TestFalse(TEXT("反向下调容量也须复核既有费用"), Apply({{P::WoodLimit,3}}));

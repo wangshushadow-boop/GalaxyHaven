@@ -18,6 +18,7 @@ namespace GH::Journey::Server
         case A::Guard: case A::MultiHit: return ERoute::Training;
         case A::Dash: case A::Mount: case A::Dismount: return ERoute::Movement;
         case A::Harvest: case A::Mine: return ERoute::Resource;
+        case A::StockCraft: return ERoute::StockCraft;
         case A::Start: case A::StartRecipe: case A::Collect: case A::BuildMill: return ERoute::Production;
         case A::Craft: case A::CraftRecipe: case A::Wear: case A::Remove: return ERoute::Equipment;
         case A::Accept: case A::TurnIn: case A::Loot: return ERoute::Progress;
@@ -32,7 +33,7 @@ namespace GH::Journey::Server
     {
         switch (Kind)
         {
-        case ERoute::Resource: case ERoute::Production: case ERoute::Equipment:
+        case ERoute::StockCraft: case ERoute::Resource: case ERoute::Production: case ERoute::Equipment:
         case ERoute::Progress: case ERoute::Learning: case ERoute::Trade: return true;
         default: return false;
         }

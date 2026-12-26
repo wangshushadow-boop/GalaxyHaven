@@ -3,11 +3,13 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Camera/CameraActor.h"
 #include "Building/GHPlacementSequence.h"
+#include "Building/GHPartShape.h"
 #include "Building/GHWinch.h"
 #include "Galaxy/GHChartStyle.h"
 #include "Misc/Crc.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Tests/GHSlateTest.h"
+#include "Tests/GHStockUITest.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/PlayerState.h"
 #include "Components/CapsuleComponent.h"
@@ -68,39 +70,6 @@ namespace
 {
     using namespace GH::SlateTests;
 
-    // 未绑定的构件和施工命令从背包选取。关包后等待跟随相机、投影和命中网格同步。
-    struct FBagChoice
-    {
-        int32 Step = INDEX_NONE;
-        uint64 ReadyFrame = 0;
-        bool bSelected = false;
-
-        bool Waiting(int32 Current, FName Tag)
-        {
-            if (Step != Current)
-            {
-                Step = Current;
-                ReadyFrame = 0;
-                bSelected = false;
-                SendWalkKey(EKeys::Tab, true);
-                SendWalkKey(EKeys::Tab, false);
-                return true;
-            }
-            // Tab 恢复上次浏览的页签。切换分类后等待物品网格刷新。
-            if (!bSelected)
-            {
-                bSelected = ClickButton("BagTab4");
-                return true;
-            }
-            if (!ReadyFrame)
-            {
-                if (UsePackItem(Tag)) ReadyFrame = GFrameCounter + 3;
-                return true;
-            }
-            return GFrameCounter < ReadyFrame;
-        }
-    };
-
     TSharedPtr<SGHGalaxyCanvas> FindChart(const TSharedRef<SWidget>& Widget)
     {
         return StaticCastSharedPtr<SGHGalaxyCanvas>(FindWidget(Widget, TEXT("SGHGalaxyCanvas")));
@@ -145,8 +114,10 @@ namespace
             if (WhilePressed) WhilePressed();
             if (DragEnd)
             {
+                const auto Previous = Screen;
                 Screen = Geo.LocalToAbsolute(*DragEnd * FVector2D(Geo.GetLocalSize()));
-                Slate.RoutePointerMoveEvent(Path, Mouse({Left}), false);
+                Slate.RoutePointerMoveEvent(Path,FPointerEvent(FSlateApplication::CursorPointerIndex,Screen,
+                    Previous,{Left},EKeys::Invalid,0,FModifierKeysState()),false);
             }
             Slate.RoutePointerUpEvent(Path, Mouse({}));
         }
@@ -1056,442 +1027,6 @@ bool FGHChartMouseTest::RunTest(const FString&)
     return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBuildTest, "GalaxyHaven.Chart.Building",
-    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
-
-bool FGHBuildTest::RunTest(const FString&)
-{
-    using namespace GH::Building;
-    auto* World = GEngine->GameViewport->GetWorld();
-    if (World->GetNetMode() != NM_Standalone) return true;
-    auto* State = World->GetGameState<AGHGalaxyGameState>();
-    auto* PC = World->GetFirstPlayerController();
-    if (PlanetView() && !ClickButton(TEXT("LeaveHome"))) return false;
-    auto Chart = FindChart(FSlateApplication::Get().GetGameViewport().ToSharedRef());
-    if (!State || !PC || !Chart || !State->GetLocalHome()) return false;
-    Chart->SelectHome();
-    const auto Saved = State->HomeTerrain;
-    const auto Parts = MoveTemp(State->HomePieces);
-    const auto& Home = *State->GetLocalHome();
-    State->HomeTerrain = MakeShared<GH::Planet::FHomeTerrain>(*Home.HomeSeed, Home.DiameterM);
-    const auto Original = PC->GetViewTarget();
-    const auto WaitForHouse = [PC, Original, Start = FPlatformTime::Seconds()]
-    {
-        return PC->GetViewTarget() != Original || FPlatformTime::Seconds() - Start > 30;
-    };
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.4f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]
-    {
-        TestTrue(TEXT("进入测试家园"), ClickButton(TEXT("EnterHome")));
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForHouse));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.4f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]
-    {
-        TestTrue(TEXT("降落"), ClickButton(TEXT("Land")));
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.7f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([]
-    {
-        SendWalkKey(EKeys::Tab,true);
-        SendWalkKey(EKeys::Tab,false);
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.2f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]
-    {
-        TestTrue(TEXT("从背包切换到建造分类"), ClickButton(TEXT("BagTab4")));
-        return true;
-    }));
-    const auto Point = MakeShared<FVector2D>(FVector2D::ZeroVector);
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.3f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, PC, State, Point, Angle = 0, Next = 0.]() mutable
-    {
-        if (FPlatformTime::Seconds() < Next) return false;
-        auto* Walker = Cast<AGHPlanetCharacter>(PC->GetPawn());
-        if (!Walker || !ClickButton(TEXT("Foundation")))
-        {
-            AddError(TEXT("未能选择地基"));
-            return true;
-        }
-        FVector2D Pixels;
-        GEngine->GameViewport->GetViewportSize(Pixels);
-        FPiece Plan;
-        const FVector Body = Walker->GetActorLocation();
-        TestTrue(TEXT("禁止覆盖角色"), Walker->Build(Body, -Walker->GetActorUpVector(), EPart::Foundation,
-            0, Plan, true) != EPlacement::Ready && State->GetHomePieces().IsEmpty());
-        for (double X : {.67,.33,.58,.42,.76,.24,.5,.83,.17})
-        for (int32 Row = 0; Row < 26; ++Row)
-        {
-            const FVector2D P(X, .44 + .015 * ((Row+1)/2) * (Row%2 ? 1 : -1));
-            FVector Eye, Aim;
-            if (!PC->DeprojectScreenPositionToWorld(P.X*Pixels.X, P.Y*Pixels.Y, Eye, Aim)) continue;
-            const auto Preview = Walker->Build(Eye, Aim, EPart::Foundation, 1, Plan, false);
-            // 四角与屋顶也要在角色 12 米的施工范围内。
-            if (Preview != EPlacement::Ready || !FMath::IsWithinInclusive(FVector::Dist(Body, Plan.Floor.GetLocation()), 420., 830.) ||
-                (Plan.Floor.GetLocation()-Body).Dot(Walker->GetActorUpVector()) > 10) continue;
-            TestTrue(TEXT("没有地基不能悬空放墙"), Walker->Build(Eye, Aim, EPart::Wall, 0, Plan, true) == EPlacement::NeedFloor);
-            *Point = P;
-            SendWalkKey(EKeys::R, true);
-            SendWalkKey(EKeys::R, false);
-            PointAtHome(P, false);
-            return true;
-        }
-        // 着陆后可能正对山坡，转向其他方向寻找平地。
-        if (++Angle < 8)
-        {
-            const auto View = PlanetView();
-            View->Heading = View->Heading.RotateAngleAxis(45, Walker->GetActorUpVector());
-            View->Elevation = -28;
-            Next = FPlatformTime::Seconds() + .15;
-            return false;
-        }
-        AddError(TEXT("未找到可建造的地面"));
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.25f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]
-    {
-        TestTrue(TEXT("预览不修改建造数据"), State->GetHomePieces().IsEmpty());
-        CaptureHome(TEXT("BuildPreview"));
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.25f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, PC, State, Point]
-    {
-        auto* Walker = Cast<AGHPlanetCharacter>(PC->GetPawn());
-        if (!Walker || Point->IsZero()) return true;
-        const auto& Placed = State->GetHomePieces();
-        PointAtHome(*Point, true);
-        if (!TestEqual(TEXT("单击放置地基"), Placed.Num(), 1)) return true;
-        const auto Floor = Placed[0].Floor;
-        const auto Up = Floor.GetUnitAxis(EAxis::Z);
-        const auto Surface = HomeSurface(PC);
-        TestTrue(TEXT("地基朝向与当地径向一致"), Surface && Up.Dot((Floor.GetLocation() -
-            Surface->GetComponentLocation()).GetSafeNormal()) > .99999);
-        FVector2D Pixels, Screen;
-        GEngine->GameViewport->GetViewportSize(Pixels);
-        if (!PC->ProjectWorldLocationToScreen(Floor.TransformPosition(FVector(40,20,0)), Screen)) return true;
-        *Point = Screen / Pixels;
-        FVector Eye, Aim;
-        PC->DeprojectScreenPositionToWorld(Screen.X, Screen.Y, Eye, Aim);
-        FPiece Plan;
-        const auto Adjacent = Walker->Build(Eye,Aim,EPart::Foundation,0,Plan,false);
-        TestTrue(TEXT("邻接地基预览保持同一平面，间距四米"), Adjacent != EPlacement::Miss &&
-            FMath::IsNearlyEqual(FVector::Dist(Plan.Floor.GetLocation(), Floor.GetLocation()),400.,.1) &&
-            FMath::Abs(Up.Dot(Plan.Floor.GetLocation() - Floor.GetLocation())) < .1);
-        TestTrue(TEXT("屋顶需要支撑"), Walker->Build(Eye,Aim,EPart::Roof,0,Plan,true) == EPlacement::NeedSupport);
-        TestEqual(TEXT("拒绝后状态不变"), Placed.Num(), 1);
-        const auto Place = [&](FName Name, EPart Kind, int32 Slot)
-        {
-            if (!ClickButton(Name)) return false;
-            for (int32 I = 0; I < 4; ++I)
-            {
-                const auto Result = Walker->Build(Eye,Aim,Kind,I,Plan,false);
-                if (Result == EPlacement::Ready && Plan.Slot == Slot)
-                {
-                    const int32 Before = Placed.Num();
-                    PointAtHome(*Point, true);
-                    return Placed.Num() == Before + 1 && Placed.Last().Kind == Kind &&
-                        Placed.Last().Slot == Slot && Placed.Last().Floor.Equals(Floor,.01);
-                }
-                SendWalkKey(EKeys::R, true);
-                SendWalkKey(EKeys::R, false);
-            }
-            return false;
-        };
-        for (int32 Slot = 0; Slot < 4; ++Slot)
-            TestTrue(TEXT("放置四角立柱"), Place(TEXT("Post"),EPart::Post,Slot));
-        TestTrue(TEXT("重复放置被拒绝"), Walker->Build(Eye,Aim,EPart::Post,0,Plan,true) == EPlacement::Occupied);
-        const FVector Local = Floor.InverseTransformPosition(Walker->GetActorLocation());
-        const int32 Back = FMath::Abs(Local.X) > FMath::Abs(Local.Y) ? (Local.X<0 ? 0 : 2) : (Local.Y<0 ? 1 : 3);
-        TestTrue(TEXT("放置后墙"), Place(TEXT("Wall"),EPart::Wall,Back));
-        for (int32 Slot = 0; Slot < 4; ++Slot)
-            TestTrue(TEXT("放置四边横梁"), Place(TEXT("Beam"),EPart::Beam,Slot));
-        TestTrue(TEXT("放置屋顶"), Place(TEXT("Roof"),EPart::Roof,0));
-        TestEqual(TEXT("完整模块数量"), Placed.Num(), 11);
-        UE_LOG(LogTemp, Display, TEXT("Build test: placed=%d"), Placed.Num());
-        if (auto View = PlanetView())
-        {
-            const auto BodyUp = Walker->GetActorUpVector();
-            View->Heading = FVector::VectorPlaneProject(Floor.GetLocation() - Walker->GetActorLocation(),
-                BodyUp).GetSafeNormal().RotateAngleAxis(-10,BodyUp);
-            View->Elevation = -8;
-            View->CameraDistance = 740;
-            PointAtHome(FVector2D(.06,.3), false);
-        }
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.4f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([] { CaptureHome(TEXT("BuildHouse")); return true; }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.3f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([State, PC]
-    {
-        SendWalkKey(EKeys::Tab,true);
-        SendWalkKey(EKeys::Tab,false);
-        auto* Walker = Cast<AGHPlanetCharacter>(PC->GetPawn());
-        if (!Walker || State->GetHomePieces().Num() != 11) return true;
-        const auto Floor = State->GetHomePieces()[0].Floor;
-        Walker->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
-        Walker->SetActorLocationAndRotation(Floor.TransformPosition(FVector(0,0,125)), Floor.GetRotation(),
-            false, nullptr, ETeleportType::TeleportPhysics);
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.65f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, PC]
-    {
-        auto* Walker = Cast<AGHPlanetCharacter>(PC->GetPawn());
-        if (!Walker || State->GetHomePieces().Num() != 11) return true;
-        const auto* Move = Walker->GetCharacterMovement();
-        TestTrue(TEXT("角色可以站稳在地基上"), Move->IsMovingOnGround() &&
-            Cast<UGHBuildingBox>(Move->CurrentFloor.HitResult.GetComponent()) != nullptr);
-        if (!ClickButton(TEXT("Land"))) return true;
-        const auto& Wall = State->GetHomePieces()[5];
-        const auto Up = Wall.Floor.GetUnitAxis(EAxis::Z);
-        const auto Target = Wall.Floor.GetLocation() + Up * 130;
-        const auto Eye = Target + Wall.Pose().TransformVector(FVector(-850,470,350));
-        PC->GetViewTarget()->SetActorLocationAndRotation(Eye, FRotationMatrix::MakeFromXZ(Target - Eye, Up).Rotator());
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.3f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([] { CaptureHome(TEXT("BuildOverview")); return true; }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.3f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]
-    {
-        TestTrue(TEXT("建造后离开家园"), ClickButton(TEXT("LeaveHome")));
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.4f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]
-    {
-        TestTrue(TEXT("重进建筑场景"), ClickButton(TEXT("EnterHome")));
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForHouse));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.35f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, PC, State]
-    {
-        TInlineComponentArray<UGHBuildingBox*> Boxes(State->GetHomeScene());
-        TestEqual(TEXT("重建全部碰撞"), Boxes.Num(), 11);
-        if (State->GetHomePieces().Num() == 11)
-        {
-            const auto& Floor = State->GetHomePieces()[0].Floor;
-            FHitResult Hit;
-            TestTrue(TEXT("屋顶可挡住角色"), PC->GetWorld()->LineTraceSingleByChannel(Hit,
-                Floor.TransformPosition(FVector(0,0,450)),Floor.GetLocation(),ECC_Pawn) &&
-                Cast<UGHBuildingBox>(Hit.GetComponent()) && CastChecked<UGHBuildingBox>(Hit.GetComponent())->PieceIndex == 10);
-        }
-        TestTrue(TEXT("重进后降落"), ClickButton(TEXT("Land")));
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.4f));
-    // 先拆一根立柱，剩余支撑仍能承重。再移除其余支撑，验证真实碰撞和球形重力。
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, PC]
-    {
-        auto View = PlanetView();
-        auto* Walker = Cast<AGHPlanetCharacter>(PC->GetPawn());
-        const auto& House = State->GetHomePieces();
-        if (!View || !Walker || House.Num() != 11) return true;
-        const auto& Floor = House[0].Floor;
-        Walker->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
-        Walker->SetActorLocationAndRotation(Floor.TransformPosition(FVector(0,0,105)), Floor.GetRotation(),
-            false, nullptr, ETeleportType::TeleportPhysics);
-        const auto Post = House[1+(House[5].Slot+2)%4].Pose();
-        View->Heading = FVector::VectorPlaneProject(Post.GetLocation()-Floor.GetLocation(),
-            Floor.GetUnitAxis(EAxis::Z)).GetSafeNormal();
-        View->Elevation = 0;
-        View->CameraDistance = 230;
-        SendWalkKey(EKeys::Seven,true);
-        SendWalkKey(EKeys::Seven,false);
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.55f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, PC]
-    {
-        const auto& House = State->GetHomePieces();
-        if (House.Num() != 11) return true;
-        const auto* Pawn = Cast<AGHPlanetCharacter>(PC->GetPawn());
-        TestTrue(TEXT("选中钻机"), Pawn && Pawn->HeldItem() == EGHHeldItem::Drill);
-        FVector2D Screen, Pixels;
-        GEngine->GameViewport->GetViewportSize(Pixels);
-        const auto& Post = House[1+(House[5].Slot+2)%4];
-        if (PC->ProjectWorldLocationToScreen(Post.Pose().GetLocation(), Screen))
-            PointAtHome(Screen / Pixels, false);
-        TestTrue(TEXT("瞄准不拆除"), Post.Fixed());
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.16f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([] { CaptureHome(TEXT("BuildRemove")); return true; }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.25f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, PC]
-    {
-        const auto& House = State->GetHomePieces();
-        if (House.Num() != 11) return true;
-        const auto& Post = House[1+(House[5].Slot+2)%4];
-        FVector2D Screen, Pixels;
-        GEngine->GameViewport->GetViewportSize(Pixels);
-        if (PC->ProjectWorldLocationToScreen(Post.Pose().GetLocation(), Screen))
-            PointAtHome(Screen / Pixels, true);
-        TestTrue(TEXT("立柱仅命中处被切除，保留其余碰撞"), Post.Fixed() && Post.Body.IsValid() &&
-            Post.Drill.Edited() && Post.Drill.Remaining > 0.f);
-        TestTrue(TEXT("剩余支撑仍能承重"), House[10].Fixed() && House[10].Body.IsValid() &&
-            !House[10].Body->IsSimulatingPhysics());
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.3f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, PC]
-    {
-        const auto& House = State->GetHomePieces();
-        auto* Walker = Cast<AGHPlanetCharacter>(PC->GetPawn());
-        auto View = PlanetView();
-        if (!View || !Walker || House.Num() != 11) return true;
-        auto* Surface = HomeSurface(PC);
-        if (!TestNotNull(TEXT("拆除场景包含星球表面"), Surface)) return true;
-        const auto& Wall = House[5];
-        const auto Up = Wall.Floor.GetUnitAxis(EAxis::Z);
-        const FVector Eye = Walker->GetActorLocation() + Up * 50;
-        FPiece Selected;
-        TestTrue(TEXT("远端虚假视点无效"), Walker->Dismantle(Eye + Up * 3000,-Up,Selected,true) == EPlacement::Miss);
-        for (int32 I = 5; I >= 1; --I)
-        {
-            if (House[I].bRemoved) continue;
-            const auto Aim = (House[I].Body->GetComponentLocation() - Eye).GetSafeNormal();
-            TestTrue(TEXT("拆除剩余墙柱"), Walker->Dismantle(Eye,Aim,Selected,true) == EPlacement::Ready && House[I].bRemoved);
-        }
-        TestTrue(TEXT("屋顶转为刚体"), House[10].Motion.IsValid() && House[10].Body.IsValid() &&
-            House[10].Body->IsSimulatingPhysics());
-        TestTrue(TEXT("地基保持静态"), House[0].Fixed());
-        // 移开测试角色，观察失稳的梁和屋顶落到地板上。
-        Walker->SetActorLocation(Wall.Floor.TransformPosition(FVector(0,2000,600)),false,nullptr,ETeleportType::TeleportPhysics);
-        ClickButton(TEXT("Land"));
-        const auto Target = Wall.Floor.GetLocation() + Up * 130;
-        const auto Camera = Target + Wall.Pose().TransformVector(FVector(-850,470,350));
-        PC->GetViewTarget()->SetActorLocationAndRotation(Camera, FRotationMatrix::MakeFromXZ(Target - Camera, Up).Rotator());
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.45f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State]
-    {
-        const auto& House = State->GetHomePieces();
-        if (House.Num() != 11 || !House[10].Body.IsValid()) return true;
-        const auto Offset = House[10].Body->GetComponentLocation() - House[10].Pose().GetLocation();
-        const double Fall = -Offset.Dot(House[10].Floor.GetUnitAxis(EAxis::Z));
-        UE_LOG(LogTemp, Display, TEXT("Structure test: radial drop %.1f cm"), Fall);
-        TestTrue(TEXT("屋顶朝球心下落"), Fall > 45 && Fall < 190);
-        CaptureHome(TEXT("BuildFalling"));
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(1.7f));
-    const auto Fallen = MakeShared<FVector>(FVector::ZeroVector);
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Fallen]
-    {
-        const auto& House = State->GetHomePieces();
-        if (House.Num() != 11 || !House[10].Body.IsValid()) return true;
-        *Fallen = House[10].Body->GetComponentLocation();
-        const double Z = House[0].Floor.InverseTransformPosition(*Fallen).Z;
-        UE_LOG(LogTemp, Display, TEXT("Structure test: roof above floor %.1f cm"), Z);
-        TestTrue(TEXT("地板接住屋顶"), Z > 0 && Z < 150 && House[0].Fixed());
-        CaptureHome(TEXT("BuildLanded"));
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.25f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]
-    {
-        TestTrue(TEXT("坍塌后返回"), ClickButton(TEXT("LeaveHome")));
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.35f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]
-    {
-        TestTrue(TEXT("坍塌后重进"), ClickButton(TEXT("EnterHome")));
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(WaitForHouse));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Fallen, PC]
-    {
-        const auto& House = State->GetHomePieces();
-        TInlineComponentArray<UGHBuildingBox*> Remaining(State->GetHomeScene());
-        TestEqual(TEXT("已拆除的墙柱不会恢复"), Remaining.Num(),6);
-        if (House.Num() == 11)
-        {
-            TestTrue(TEXT("落地姿态保留"), House[10].Body.IsValid() &&
-                FVector::Dist(House[10].Body->GetComponentLocation(), *Fallen) < 60);
-            auto View = PlanetView();
-            auto* Surface = HomeSurface(PC);
-            if (!View || !Surface) return true;
-            // 从四个位置向下开凿，覆盖地基下方的九个支点。
-            const auto Center = Surface->GetComponentLocation();
-            const auto& Floor = House[0].Floor;
-            const auto Up = Floor.GetUnitAxis(EAxis::Z);
-            TSet<FIntVector> Dirty;
-            for (double X : {-130.,130.})
-            for (double Y : {-130.,130.})
-            {
-                const auto P = Floor.TransformPosition(FVector(X,Y,0));
-                Dirty.Append(State->HomeTerrain->Apply(GH::Planet::ETool::Tunnel,(P-Center)/100.,-Up));
-            }
-            State->GetHomeScene()->RefreshTerrain(Dirty.Array());
-            TestTrue(TEXT("开挖掏空地基，地基失去锚定"), House[0].Contacts == 0 &&
-                House[0].Motion.IsValid() && House[0].Body.IsValid() && House[0].Body->IsSimulatingPhysics());
-        }
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.6f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, PC]
-    {
-        const auto& House = State->GetHomePieces();
-        if (House.Num() == 11 && House[0].Body.IsValid())
-        {
-            const auto Drop = (House[0].Pose().GetLocation() - House[0].Body->GetComponentLocation()).Dot(
-                House[0].Floor.GetUnitAxis(EAxis::Z));
-            UE_LOG(LogTemp, Display, TEXT("Structure test: footing drop %.1f cm"), Drop);
-            TestTrue(TEXT("地基真实落入坑中"), Drop > 60);
-            // 独立的双柱试件，避开地面和之前的残件。用同质量的自由刚体横向撞击一根柱。
-            auto View = PlanetView();
-            auto* Surface = HomeSurface(PC);
-            if (!View || !Surface) return true;
-            auto Floor = House[0].Floor;
-            const auto Up = Floor.GetUnitAxis(EAxis::Z);
-            Floor.AddToTranslation(Up * 2500);
-            const auto Add = [State, Floor](EPart Kind, int32 Slot)
-            {
-                auto& Piece = State->HomePieces.AddDefaulted_GetRef();
-                Piece.Kind = Kind;
-                Piece.Slot = Slot;
-                Piece.Floor = Floor;
-            };
-            Add(EPart::Foundation,0);
-            Add(EPart::Post,0);
-            Add(EPart::Post,2);
-            Add(EPart::Roof,0);
-            Add(EPart::Post,0);
-            auto& Hammer = State->HomePieces.Last();
-            Hammer.Motion = MakeShared<FMotion>();
-            Hammer.Motion->Pose = Hammer.Pose();
-            const auto Axis = Floor.GetUnitAxis(EAxis::X);
-            Hammer.Motion->Pose.AddToTranslation(Axis * 250);
-            Hammer.Motion->Velocity = Axis * -1100;
-            State->GetHomeScene()->SyncBuildings();
-        }
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.55f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Saved, Parts]
-    {
-        const auto& House = State->GetHomePieces();
-        TestTrue(TEXT("刚体撞断立柱后，单柱承受不住屋顶，基座和另一根柱保持稳定"),
-            House.Num() == 16 && House[11].Fixed() && House[12].Motion && House[13].Fixed() && House[14].Motion);
-        TestTrue(TEXT("结束建筑测试"), ClickButton(TEXT("LeaveHome")));
-        State->HomeTerrain = Saved;
-        State->HomePieces = Parts;
-        return true;
-    }));
-    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.3f));
-    return true;
-}
-
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHHomeTest, "GalaxyHaven.Chart.Home",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 
@@ -1834,845 +1369,54 @@ bool FGHHomeTest::RunTest(const FString&)
     return true;
 }
 
-// 在一个新空服中放置朝向相机的墙。按下和松开在同一帧完成，检验快速拖动不漏格。
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHWallDragTest, "GalaxyHaven.Network.DragWall",
-    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
-
-bool FGHWallDragTest::RunTest(const FString&)
-{
-    using namespace GH::Building;
-    struct FRun
-    {
-        double Start = FPlatformTime::Seconds();
-        int32 Step = 0;
-        FBagChoice Choice;
-        FVector FloorAim = FVector::ZeroVector;
-        int32 Edge = 0;
-        int32 BlastId = 0;
-        uint64 PreviewFrame = 0;
-        bool bResultShot = false;
-        bool bRopeShot = false;
-        FTransform BlastWall = FTransform::Identity;
-    };
-    const auto Run = MakeShared<FRun>();
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Run]
-    {
-        if (FPlatformTime::Seconds() - Run->Start > 40)
-        {
-            AddError(FString::Printf(TEXT("墙体拖动输入超时，步骤 %d"), Run->Step));
-            return true;
-        }
-        auto* World = GEngine->GameViewport->GetWorld();
-        auto* PC = World ? World->GetFirstPlayerController() : nullptr;
-        auto* Pawn = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
-        const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        const auto View = PlanetView();
-        if (!Pawn || !State || World->GetNetMode() != NM_Client || !View || !View->HasKeyboardFocus() ||
-            !Cast<ACameraActor>(PC->GetViewTarget()) || !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
-        const auto& Parts = State->GetHomePieces();
-        const auto& Reply = Pawn->GetBuildReply();
-        if (Reply.Operation < Run->Step) return false;
-        if (Run->Step && !TestTrue(TEXT("每一步只发一次请求，服务端接受"), Reply.Operation == Run->Step &&
-            Reply.Result == EPlacement::Ready && !Reply.bReplay)) return true;
-        if (State->GetBuildRevision() < FMath::Min(9, Run->Step)) return false;
-        if (Run->Step == 2 && Run->Choice.Waiting(2, "CutWall")) return false;
-        if (Run->Step == 3 && Run->Choice.Waiting(3, "PatchWall")) return false;
-        if (Run->Step == 4 && Run->Choice.Waiting(4, "GridWall")) return false;
-        if (Run->Step == 8 && Run->Choice.Waiting(8, "Blast")) return false;
-        const auto Key = [](FKey K) { SendWalkKey(K, true); SendWalkKey(K, false); };
-        FVector2D Size;
-        GEngine->GameViewport->GetViewportSize(Size);
-        if (Run->Step == 9)
-        {
-            const FVector Center = Run->BlastWall.GetLocation();
-            const FVector Across = Run->BlastWall.GetUnitAxis(EAxis::X) * 20;
-            if (!TestTrue(TEXT("爆破回执确认原墙，墙心碰撞已移除"), State->GetBuildRevision() == 9 &&
-                Reply.Action == EGHBuildAction::Blast && Reply.PieceId == Run->BlastId &&
-                !World->LineTraceTestByChannel(Center - Across, Center + Across, ECC_Visibility))) return true;
-            if (!Run->PreviewFrame) Run->PreviewFrame = GFrameCounter + 3;
-            if (GFrameCounter < Run->PreviewFrame) return false;
-            if (!Run->bResultShot)
-            {
-                CaptureHome(TEXT("NetworkBlastResult"));
-                Run->bResultShot = true;
-            }
-            if (FScreenshotRequest::IsScreenshotRequested()) return false;
-            UE_LOG(LogTemp, Display, TEXT("NetworkBlastInput OK id=%d radius=%.1f rev=9"), Run->BlastId, State->GetBlastRadius());
-            Key(EKeys::T);
-        }
-        if (Run->Step >= 9)
-        {
-            // 绞盘操作沿用玩家的请求序号，不额外提交建筑版本。角色复制与操作回执可先后到达。
-            const auto& Winch = Pawn->GetWinch();
-            FVector A, B;
-            const int32 Count = Pawn->GetWinchPoints(A, B);
-            if (Count != (Run->Step == 12 ? 0 : Run->Step - 9)) return false;
-            const auto Refresh = [&] { View->Tick(View->GetCachedGeometry(), FPlatformTime::Seconds(), 0.f); };
-            const auto Visual = [&](FName Tag)
-            {
-                return PC->GetViewTarget()->FindComponentByTag<UDynamicMeshComponent>(Tag);
-            };
-            if (Run->Step <= 10)
-            {
-                // 在爆破后保留的墙边与地基朝向玩家的一面，分别选择能看到的命中点。
-                const bool bFirst = Run->Step == 9;
-                FVector2D Point;
-                FGHBuildRequest Pick;
-                for (double Y : {138., -138., 122., -122., 150., -150.})
-                {
-                    const FVector Offset = bFirst ? FVector(10,Y,55) : FVector(16,-Y,-140);
-                    FVector2D Pixel;
-                    FVector Eye, Aim;
-                    if (!PC->ProjectWorldLocationToScreen(Run->BlastWall.TransformPosition(Offset), Pixel) ||
-                        !PC->DeprojectScreenPositionToWorld(Pixel.X, Pixel.Y, Eye, Aim) ||
-                        Pawn->PreviewWinch(Eye, Aim, Pick) != EPlacement::Ready ||
-                        Pick.TargetId != (bFirst ? Run->BlastId : Parts[0].Id) || !PointAtHome(Pixel / Size, false)) continue;
-                    Point = Pixel / Size;
-                    break;
-                }
-                if (!TestTrue(TEXT("找到可见的绞盘锚点"), !Point.IsZero())) return true;
-                Refresh();
-                const auto* Marker = Visual(TEXT("HomeBuildingPreview"));
-                const auto* Guide = Visual(TEXT("HomeWinchPreview"));
-                if (!TestTrue(TEXT("锚点预览位置正确，选 B 时显示无碰撞引导线"),
-                    Marker && Marker->IsVisible() && !Marker->IsCollisionEnabled() &&
-                    Marker->GetComponentLocation().Equals(Pick.Hit, 1.) &&
-                    (bFirst || (Guide && Guide->IsVisible() && !Guide->IsCollisionEnabled() &&
-                    Guide->GetComponentLocation().Equals((A+Pick.Hit)*.5, 1.))))) return true;
-                if (!TestTrue(TEXT("左键确认绞盘锚点"), PointAtHome(Point, true))) return true;
-                ++Run->Step;
-                Run->PreviewFrame = 0;
-                return false;
-            }
-            Refresh();
-            const auto* Rope = Visual(TEXT("HomeWinchRope"));
-            if (Run->Step == 11)
-            {
-                if (!Run->PreviewFrame) Run->PreviewFrame = GFrameCounter + 3;
-                if (GFrameCounter < Run->PreviewFrame) return false;
-                const auto Reel = FindWidget(View.ToSharedRef(), TEXT("RotateBuild"));
-                const auto Release = FindWidget(View.ToSharedRef(), TEXT("ReleaseWinch"));
-                if (!TestTrue(TEXT("两点绑定后默认暂停，R 和 X 可用，实绳无碰撞"),
-                    Reply.Action == EGHBuildAction::Winch && !Winch.bReeling && Reel && Reel->IsEnabled() &&
-                    Release && Release->IsEnabled() && Rope && Rope->IsVisible() && !Rope->IsCollisionEnabled() &&
-                    Rope->GetComponentLocation().Equals((A+B)*.5, 1.) &&
-                    FMath::IsNearlyEqual(Rope->GetComponentTransform().GetScale3D().X * 2, FVector::Distance(A,B), 1.)))
-                    return true;
-                if (!Run->bRopeShot)
-                {
-                    CaptureHome(TEXT("NetworkWinchBound"));
-                    Run->bRopeShot = true;
-                }
-                if (FScreenshotRequest::IsScreenshotRequested()) return false;
-                Key(EKeys::Three);
-                Refresh();
-                if (!TestTrue(TEXT("换工具保留已绑定绳索"), Rope->IsVisible())) return true;
-                Key(EKeys::T);
-                Key(EKeys::X);
-                ++Run->Step;
-                return false;
-            }
-            if (!TestTrue(TEXT("X 解除后锚点与实绳消失，建筑版本保持"),
-                Reply.Action == EGHBuildAction::Release && !Winch.A.Id && !Winch.B.Id &&
-                (!Rope || !Rope->IsVisible()) && State->GetBuildRevision() == 9)) return true;
-            Key(EKeys::Tab);
-            UE_LOG(LogTemp, Display, TEXT("NetworkWinchInput OK points=2 released=1 rev=9"));
-            return true;
-        }
-        if (!TestTrue(TEXT("在独立空服按顺序执行"), State->GetBuildRevision() == Run->Step &&
-            Parts.Num() == FMath::Min(2, Run->Step))) return true;
-        FGHBuildRequest Request;
-        FPiece Plan;
-        if (!Run->Step)
-        {
-            // 初始视野正对陡坡。在周围寻找能看见地板和墙脚的位置，再转动相机。
-            const FVector Up = Pawn->GetActorUpVector();
-            const FVector Front = FVector::VectorPlaneProject(PC->GetViewTarget()->GetActorForwardVector(), Up).GetSafeNormal();
-            const FVector Sight = Pawn->GetActorLocation() + Up * 50;
-            for (int32 Angle = 0; Angle < 360; Angle += 15)
-            for (double Range : {480., 560., 650., 400.})
-            {
-                const FVector Eye = Sight + Front.RotateAngleAxis(Angle, Up) * Range + Up * 200;
-                if (Pawn->PreviewBuild(Eye, -Up, EPart::Foundation, 0, Plan, Request) != EPlacement::Ready) continue;
-                const FVector Local = Plan.Floor.InverseTransformPosition(Sight);
-                if (Local.Z < 40 || Local.Z > 220) continue;
-                Run->Edge = (4 + FMath::RoundToInt(FMath::Atan2(Local.Y, Local.X) / UE_HALF_PI)) % 4;
-                Plan.Kind = EPart::Wall;
-                Plan.Slot = Run->Edge;
-                Run->FloorAim = Plan.Pose().TransformPosition(FVector(0,0,-130));
-                if (World->LineTraceTestByChannel(Sight, Run->FloorAim, ECC_Visibility,
-                    FCollisionQueryParams(SCENE_QUERY_STAT(WallInput), true, Pawn)))
-                    continue;
-                const FVector Toward = Plan.Pose().GetLocation() - Sight;
-                const double Yaw = FMath::Atan2(Up.Dot(Front.Cross(Toward)), Front.Dot(Toward));
-                if (!View->IsMouseLook()) Key(EKeys::P);
-                const FVector2D Move(Yaw / .006, 0);
-                View->OnMouseMove(View->GetCachedGeometry(),
-                    FPointerEvent(0, Move, FVector2D::ZeroVector, TSet<FKey>{}, EKeys::Invalid, 0, FModifierKeysState()));
-                Key(EKeys::P);
-                Run->Step = Pawn->SubmitBuild(Request);
-                return false;
-            }
-            AddError(TEXT("周围没有合适的地基位置"));
-            return true;
-        }
-        if (Run->Step == 1)
-        {
-            const FVector Up = Parts[0].Floor.GetUnitAxis(EAxis::Z);
-            if (!TestTrue(TEXT("放置朝向相机的墙"), Pawn->PreviewBuild(Run->FloorAim + Up * 195,
-                -Up, EPart::Wall, 0, Plan, Request) == EPlacement::Ready && Plan.Slot == Run->Edge)) return true;
-            Run->Step = Pawn->SubmitBuild(Request);
-            return false;
-        }
-        const auto& WallPart = Parts[1];
-        if (Run->Step == 3 || Run->Step == 4)
-        {
-            const bool bCut = Run->Step == 3;
-            if (!TestTrue(TEXT("拖动命中整段且保持墙体编号"),
-                Reply.Action == (bCut ? EGHBuildAction::Cut : EGHBuildAction::Patch) &&
-                Reply.PieceId == WallPart.Id && WallPart.WallId == WallPart.Id &&
-                FMath::IsNearlyEqual(Wall::Fraction(WallPart.Cells) * Wall::OriginalCount, bCut ? 196. : 260.))) return true;
-            if (bCut) CaptureHome(TEXT("NetworkWallDoor"));
-        }
-        // 在右边缘点建一格，跨过第 8 行块边界向上连铺，再框填两列，最终框擦还原。
-        if (Run->Step >= 5)
-        {
-            const auto Action = Run->Step <= 6 ? EGHBuildAction::Line :
-                Run->Step == 7 ? EGHBuildAction::Fill : EGHBuildAction::Erase;
-            if (!TestTrue(TEXT("墙格编辑回执仍对应原墙"), Reply.Action == Action && Reply.PieceId == WallPart.Id &&
-                WallPart.WallId == WallPart.Id && WallPart.Body.IsValid() &&
-                (WallPart.Cells.IsEmpty() || WallPart.Cells.Num() == Wall::Count))) return true;
-            for (int32 I = 0; I < Wall::Count; ++I)
-            {
-                const int32 Col = I % Wall::Columns, Row = I / Wall::Columns;
-                const bool bLine = Run->Step < 8 && Col == 28 && Row >= 5 && Row <= (Run->Step == 5 ? 5 : 9);
-                const bool bFill = Run->Step == 7 && Col >= 29 && Col <= 30 && Row >= 6 && Row <= 8;
-                const bool bSolid = WallPart.Cells.IsEmpty() ? Wall::Original(I) : WallPart.Cells[I] != 0;
-                if (bSolid != (Wall::Original(I) || bLine || bFill))
-                {
-                    AddError(FString::Printf(TEXT("墙格输入步骤 %d，列 %d 行 %d 材料不符"), Run->Step, Col, Row));
-                    return true;
-                }
-            }
-            if (Run->Step == 8)
-            {
-                const bool bFirst = !Run->BlastId;
-                if (bFirst)
-                {
-                    UE_LOG(LogTemp, Display, TEXT("NetworkWallDrag OK cut=64 patch=64 point=1 line=4 fill=6 erase=11 rev=8"));
-                    Run->BlastId = WallPart.Id;
-                    Run->BlastWall = WallPart.Pose();
-                }
-                FVector2D Pixel;
-                FVector Eye, Aim;
-                if (!TestTrue(TEXT("选择爆破后瞄准已恢复的墙心"), PC->ProjectWorldLocationToScreen(
-                    Run->BlastWall.GetLocation(), Pixel) && PC->DeprojectScreenPositionToWorld(Pixel.X, Pixel.Y, Eye, Aim) &&
-                    Pawn->PreviewBlast(Eye, Aim, Plan, Request) == EPlacement::Ready &&
-                    Request.TargetId == Run->BlastId && PointAtHome(Pixel / Size, false))) return true;
-                View->Tick(View->GetCachedGeometry(), FPlatformTime::Seconds(), 0.f);
-                const auto* Sphere = PC->GetViewTarget()->FindComponentByTag<UDynamicMeshComponent>(TEXT("HomeBuildingPreview"));
-                if (!TestTrue(TEXT("爆破预览球心与半径准确，无碰撞且尚未提交"), Sphere && Sphere->IsVisible() &&
-                    !Sphere->IsCollisionEnabled() && Sphere->GetComponentLocation().Equals(Request.Hit, 1.) &&
-                    Sphere->GetComponentTransform().GetScale3D().Equals(FVector(State->GetBlastRadius()), .01) &&
-                    Reply.Operation == 8 && State->GetBuildRevision() == 8)) return true;
-                // 组件注册后要经过渲染线程才能出现在画面中，不能在同一帧请求截图。
-                if (bFirst) Run->PreviewFrame = GFrameCounter + 3;
-                if (GFrameCounter < Run->PreviewFrame) return false;
-                if (Run->PreviewFrame)
-                {
-                    CaptureHome(TEXT("NetworkBlastPreview"));
-                    Run->PreviewFrame = 0;
-                }
-                if (FScreenshotRequest::IsScreenshotRequested()) return false;
-                if (!TestTrue(TEXT("单击预览位置引爆"), PointAtHome(Pixel / Size, true))) return true;
-                ++Run->Step;
-                return false;
-            }
-            if (Run->Step == 7) CaptureHome(TEXT("NetworkWallGrid"));
-        }
-        const auto Cell = [](int32 Col, int32 Row) { return Wall::CellCenter(Row * Wall::Columns + Col); };
-        FVector From(0,0,-110), To(0,0,40);
-        switch (Run->Step)
-        {
-        case 2:
-            View->OnMouseWheel(View->GetCachedGeometry(), FPointerEvent(0, FVector2D::ZeroVector,
-                FVector2D::ZeroVector, TSet<FKey>{}, EKeys::MouseScrollDown, -1, FModifierKeysState()));
-            break;
-        case 4: From = To = Cell(28,5); break;
-        case 5: From = Cell(28,5); To = Cell(28,9); break;
-        case 6: Key(EKeys::R); From = Cell(28,6); To = Cell(30,8); break;
-        case 7: Key(EKeys::R); From = Cell(28,5); To = Cell(30,9); break;
-        }
-        FVector2D Start, End;
-        if (!TestTrue(TEXT("投影墙面两端"), PC->ProjectWorldLocationToScreen(
-            WallPart.Pose().TransformPosition(From), Start) && PC->ProjectWorldLocationToScreen(
-            WallPart.Pose().TransformPosition(To), End))) return true;
-        Start /= Size;
-        End /= Size;
-        bool bCaptured = false;
-        if (!TestTrue(TEXT("派发单击或拖动"), PointAtHome(Start, true, Run->Step == 4 ? nullptr : &End,
-            [&] { bCaptured = View->HasMouseCapture(); }))) return true;
-        if (!TestTrue(*FString::Printf(TEXT("墙面起点由地表捕获，步骤 %d，位置 %s"),Run->Step,*Start.ToString()), bCaptured))
-            return true;
-        ++Run->Step;
-        return false;
-    }));
-    return true;
-}
-
-// 单个图形客户端。用真实键鼠放置、拆除、切换柱脚接头并敲断一侧。
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBuildingInputTest, "GalaxyHaven.Network.PlacementInput",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 
 bool FGHBuildingInputTest::RunTest(const FString&)
 {
-    using namespace GH::Building;
-    const auto Key = [](FKey K) { SendWalkKey(K, true); SendWalkKey(K, false); };
-    struct FRun
-    {
-        double Start = FPlatformTime::Seconds();
-        double Next = 0;
-        int32 Step = 0;
-        FVector2D Point = FVector2D::ZeroVector;
-        FPiece Floor;
-        TWeakObjectPtr<USceneComponent> Model;
-        int32 InitialCount = 0;
-        int32 InitialRevision = 0;
-        int32 InitialOperation = 0;
-        FVector LockedFloor;
-        bool bCaptured = false;
-        int32 SlotSearch = 0;
-        int32 CatalogStep = INDEX_NONE;
-        FBagChoice Choice;
-    };
-    const auto Run = MakeShared<FRun>();
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Run, Key]
-    {
-        const double Now = FPlatformTime::Seconds();
-        if (Now - Run->Start > 45)
-        {
-            const auto Focus = FSlateApplication::Get().GetKeyboardFocusedWidget();
-            AddError(FString::Printf(TEXT("联机建造输入超时，步骤 %d，选件步骤 %d，当前焦点 %s"),
-                Run->Step, Run->CatalogStep, Focus ? *Focus->GetType().ToString() : TEXT("无")));
-            return true;
-        }
-        // 切到钻机时持续悬停，保证截图前的渲染帧已显示切削范围。
-        if (Now < Run->Next && Run->Step != 8) return false;
-        auto* World = GEngine->GameViewport->GetWorld();
-        auto* PC = World ? World->GetFirstPlayerController() : nullptr;
-        auto* Pawn = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
-        auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        const auto View = PlanetView();
-        if (!Pawn || !State || World->GetNetMode() != NM_Client || !View ||
-            !Cast<ACameraActor>(PC->GetViewTarget()) || !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
-        // 分类按钮和背包都是地表视图的子控件。选择模板后必须重新由地表接收按键。
-        if (!View->HasKeyboardFocus() && !(View->bBagOpen && View->HasFocusedDescendants())) return false;
-        const auto& Parts = State->GetHomePieces();
-        const auto& Reply = Pawn->GetBuildReply();
-        FName Choice;
-        switch (Run->Step)
-        {
-        case 6: Choice = "Beam"; break;
-        case 7: Choice = "Roof"; break;
-        case 8:
-            if (View->bBuilding) Key(EKeys::Seven);
-            if (Pawn->HeldItem() != EGHHeldItem::Drill) return false;
-            break;
-        case 10: case 12: Choice = "CutWall"; break;
-        case 11: case 13: Choice = "PatchWall"; break;
-        case 14: Choice = "GridWall"; break;
-        case 18: Choice = "Blast"; break;
-        }
-        if (!Choice.IsNone() && Run->Choice.Waiting(Run->Step, Choice)) return false;
-        // 离屏窗口仍会收到桌面光标的合成悬停。路由鼠标后在同一帧更新视图并读取实际组件。
-        if (Run->Step == 2 || (Run->Step >= 4 && Run->Step <= 8))
-        {
-            if (!TestTrue(TEXT("鼠标在建造视口内"), PointAtHome(Run->Point, false))) return true;
-            View->Tick(View->GetCachedGeometry(), Now, 0.f);
-        }
-        if (Now < Run->Next) return false;
-        const auto* Preview = PC->GetViewTarget()->FindComponentByTag<UDynamicMeshComponent>(TEXT("HomeBuildingPreview"));
-        const auto Shows = [Preview](const FPiece& Piece)
-        {
-            return Preview && Preview->IsVisible() && !Preview->IsCollisionEnabled() &&
-                Preview->GetComponentLocation().Equals(Piece.Pose().GetLocation(), 1.) &&
-                Preview->GetComponentQuat().Equals(Piece.Pose().GetRotation(), .002);
-        };
-        FVector2D Size;
-        GEngine->GameViewport->GetViewportSize(Size);
-        if (Run->Step == 0)
-        {
-            if (!TestTrue(TEXT("场内没有建筑或残件"), !Parts.ContainsByPredicate(
-                [](const FPiece& P) { return !P.bRemoved || P.GroupId != 0; }))) return true;
-            Run->InitialCount = Parts.Num();
-            Run->InitialRevision = State->GetBuildRevision();
-            Run->InitialOperation = Reply.Operation;
-            if (!View->IsMouseLook()) Key(EKeys::P);
-            Key(EKeys::Tab);
-            if (!TestTrue(TEXT("从环视打开背包释放光标"), View->bBagOpen && !View->IsMouseLook())) return true;
-        }
-        else if (Run->Step == 1)
-        {
-            if (Run->CatalogStep == INDEX_NONE)
-            {
-                if (!ClickButton("BagTab4")) return false;
-                Run->CatalogStep = 0;
-                return false;
-            }
-            if (Run->CatalogStep == 0)
-            {
-                // 右键菜单弹出后独占输入，数字键只在浏览列表时切换快捷栏。
-                if (!FindWidget(View.ToSharedRef(), "BagUse"))
-                {
-                    for (const FKey& Digit : {EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four, EKeys::Five,
-                        EKeys::Six, EKeys::Seven, EKeys::Eight, EKeys::Nine, EKeys::Zero})
-                    {
-                        Key(Digit);
-                        if (!TestTrue(TEXT("背包内数字键不关包、不捕获鼠标、不施工"), View->bBagOpen &&
-                            !View->HasMouseCapture() && !View->BuildPreview && Reply.Operation == Run->InitialOperation &&
-                            State->GetBuildRevision() == Run->InitialRevision)) return true;
-                        if (Digit == EKeys::Four && !TestTrue(TEXT("数字键 4 选中墙体"),
-                            View->ActiveEntry() == GH::Pack::EEntry::Wall)) return true;
-                    }
-                }
-                // 通过建造分类浏览构件，数字键不应改变当前分类。
-                for (const auto* Tag : {TEXT("Deck"),TEXT("StairDeck"),TEXT("Stairs"),TEXT("Fence"),TEXT("Decor")})
-                {
-                    const auto Item = FindWidget(View.ToSharedRef(), Tag);
-                    if (!TestTrue(Tag, Item && Item->GetCachedGeometry().GetLocalSize().X > 0)) return true;
-                }
-                if (!UsePackItem("StairDeck")) return false;
-                if (!TestTrue(TEXT("选择楼梯口板"),
-                    View->Part == EPart::StairDeck && View->bBuilding && !View->bBagOpen &&
-                    View->HasKeyboardFocus() && View->IsMouseLook())) return true;
-                Key(EKeys::R);
-                if (!TestTrue(TEXT("楼梯口原地转向，未发起施工"),View->Placement.Rotation == 6 &&
-                    Reply.Operation == Run->InitialOperation && State->GetBuildRevision() == Run->InitialRevision)) return true;
-                Key(EKeys::Tab);
-                ++Run->CatalogStep;
-                Run->Next = Now + .2;
-                return false;
-            }
-            for (const auto* Tag : {TEXT("CloseMaterials"), TEXT("Foundation"), TEXT("Wall"), TEXT("Post"),
-                TEXT("Beam"), TEXT("Roof"), TEXT("Block"), TEXT("CutWall"), TEXT("PatchWall"),
-                TEXT("GridWall"), TEXT("Blast"), TEXT("Winch")})
-            {
-                const auto Button = FindWidget(View.ToSharedRef(), Tag);
-                if (!TestTrue(Tag, Button && Button->GetCachedGeometry().GetLocalSize().X > 0)) return true;
-            }
-            if (Run->CatalogStep == 1)
-            {
-                Key(EKeys::Seven);
-                if (!TestTrue(TEXT("Tab 恢复建造页，数字键 7 切换钻机且保留光标"), View->bBagOpen &&
-                    !View->bBuilding && Pawn->HeldItem() == EGHHeldItem::Drill && !View->HasMouseCapture() &&
-                    !FindWidget(View.ToSharedRef(), TEXT("PackTunnel")) && FindWidget(View.ToSharedRef(), TEXT("StairDeck"))))
-                    return true;
-                if (!UsePackItem("Foundation")) return false;
-                if (!TestTrue(TEXT("预览地基后恢复中心准星"),
-                    View->IsMouseLook() && View->Part == EPart::Foundation)) return true;
-                ++Run->CatalogStep;
-                Run->Next = Now + .2;
-                return false;
-            }
-            if (Run->CatalogStep == 2)
-            {
-                if (!TestTrue(TEXT("从工具栏点换件，回到建造页"), ClickButton(TEXT("ChooseBuildItem")) &&
-                    View->bBagOpen && FindWidget(View.ToSharedRef(), TEXT("StairDeck")))) return true;
-                ++Run->CatalogStep;
-                Run->Next = Now + .2;
-                return false;
-            }
-            if (!UsePackItem("Foundation")) return false;
-            if (!TestTrue(TEXT("鼠标换件后保留自由光标，不立即施工"),
-                !View->bBagOpen && View->bBuilding && !View->IsMouseLook() && View->Part == EPart::Foundation &&
-                State->GetBuildRevision() == Run->InitialRevision && Reply.Operation == Run->InitialOperation)) return true;
-            const auto Wheel = [&](float Step)
-            {
-                View->OnMouseWheel(View->GetCachedGeometry(), FPointerEvent(0, FVector2D::ZeroVector,
-                    FVector2D::ZeroVector, TSet<FKey>{}, EKeys::MouseWheelAxis, Step, FModifierKeysState()));
-            };
-            Wheel(-1);
-            Wheel(1);
-            Wheel(1);
-            // 通过相机反投影寻找地板和四角都在施工范围内的像素。
-            for (double X : {.66, .34, .57, .43, .72, .28, .5})
-            {
-                for (int32 I = 0; I < 24; ++I)
-                {
-                    const FVector2D P(X, .31 + I * .018);
-                    FVector Eye, Aim;
-                    if (!PC->DeprojectScreenPositionToWorld(P.X * Size.X, P.Y * Size.Y, Eye, Aim)) continue;
-                    if (Pawn->Build(Eye, Aim, EPart::Foundation, 1, Run->Floor, false) == EPlacement::Ready &&
-                        FMath::IsWithinInclusive(FVector::Dist(Pawn->GetActorLocation(), Run->Floor.Floor.GetLocation()), 420., 820.) &&
-                        PointAtHome(P, false)) { Run->Point = P; break; }
-                }
-                if (!Run->Point.IsZero()) break;
-            }
-            if (!TestTrue(TEXT("找到可建造的屏幕位置"), !Run->Point.IsZero())) return true;
-        }
-        else if (Run->Step == 2)
-        {
-            if (!Shows(Run->Floor))
-            {
-                AddError(FString::Printf(TEXT("地基预览异常：鼠标锁定 %d，位置 %s，期望 %s，实际 %s，可见 %d，碰撞 %d"),
-                    View->IsMouseLook(), *Run->Point.ToString(), *Run->Floor.Pose().ToString(),
-                    Preview ? *Preview->GetComponentTransform().ToString() : TEXT("无"),
-                    Preview && Preview->IsVisible(), Preview && Preview->IsCollisionEnabled()));
-                return true;
-            }
-            if (!TestTrue(TEXT("旋转和预览尚未提交"), Parts.Num() == Run->InitialCount &&
-                State->GetBuildRevision() == Run->InitialRevision && Reply.Operation == Run->InitialOperation)) return true;
-            // 截图要等下一次绘制完成，避免同帧的左键提交先清掉预览。
-            if (!Run->bCaptured && FParse::Param(FCommandLine::Get(), TEXT("HomeScreenshots")))
-            {
-                Run->bCaptured = true;
-                CaptureHome(TEXT("NetworkBuildPreview"));
-                return false;
-            }
-            if (FScreenshotRequest::IsScreenshotRequested()) return false;
-            if (!TestTrue(TEXT("确认前有可施工请求"), View->BuildPreview.IsSet())) return true;
-            // 模拟预览后同帧更换落点。第一击只重绘，第二击才能提交。
-            View->BuildPreview->ExpectedFloor.X += 400.;
-            View->AimBrush(View->AimPoint(), true);
-            if (!TestTrue(TEXT("落点已变，先更新预览且不发请求"), !View->Placements.Pending() &&
-                View->BuildPreview && View->BuildPreview->ExpectedFloor.Equals(Run->Floor.Floor.GetLocation(), 1.))) return true;
-            if (!TestTrue(TEXT("点击已预览位置"), PointAtHome(Run->Point, true))) return true;
-        }
-        else if (Run->Step == 3)
-        {
-            if (Reply.Operation == Run->InitialOperation) return false;
-            if (!TestTrue(TEXT("收到一次放置成功回执"), Reply.Operation == Run->InitialOperation + 1 &&
-                Reply.Result == EPlacement::Ready && Reply.Action == EGHBuildAction::Place && !Reply.bReplay)) return true;
-            if (State->GetBuildRevision() == Run->InitialRevision) return false;
-            if (!TestTrue(TEXT("服务端放置的地基与预览一致"), Parts.Num() == Run->InitialCount + 1 &&
-                Parts.Last().Id == Reply.PieceId && Parts.Last().Body.IsValid() &&
-                Parts.Last().Floor.Equals(Run->Floor.Floor, .01))) return true;
-            Run->Floor = Parts.Last();
-            for (USceneComponent* Child : Run->Floor.Body->GetAttachChildren())
-                if (Child && Child->ComponentHasTag(TEXT("HomeBuildingVisual"))) Run->Model = Child;
-            if (!TestTrue(TEXT("地基外观已挂接"), Run->Model.IsValid())) return true;
-            CaptureHome(TEXT("NetworkBuildPlaced"));
-            Run->bCaptured = false;
-            FVector2D Pixel;
-            if (!TestTrue(TEXT("投影地基上的吸附目标"), PC->ProjectWorldLocationToScreen(
-                Run->Floor.Floor.TransformPosition(FVector(60, 30, 0)), Pixel))) return true;
-            Run->Point = Pixel / Size;
-            Key(EKeys::Four);
-            if (!TestTrue(TEXT("瞄准已复制的地基"), PointAtHome(Run->Point, false))) return true;
-        }
-        else if (Run->Step <= 7)
-        {
-            const EPart Kinds[] = {EPart::Wall, EPart::Post, EPart::Beam, EPart::Roof};
-            const int32 Index = Run->Step - 4;
-            const auto Rotate = FindWidget(View.ToSharedRef(), TEXT("RotateBuild"));
-            const auto Pixel = Run->Point * Size;
-            FVector Eye, Aim;
-            FPiece Part;
-            const auto Expected = Index < 2 ? EPlacement::Ready : EPlacement::NeedSupport;
-            if (!TestTrue(FString::Printf(TEXT("第 %d 步的构件模型与换位开关"), Run->Step),
-                Rotate && Rotate->GetVisibility().IsVisible() &&
-                PC->DeprojectScreenPositionToWorld(Pixel.X, Pixel.Y, Eye, Aim) &&
-                Pawn->Build(Eye, Aim, Kinds[Index], 0, Part, false) == Expected && Shows(Part))) return true;
-            if (!Index)
-            {
-                if (!TestTrue(TEXT("墙体工具栏可改石墙、门框并返回放置，选中不扣费"),
-                    ClickButton("Reinforce") && View->ActionMode == EGHBuildAction::Reinforce &&
-                    ClickButton("DoorFrame") && View->ActionMode == EGHBuildAction::DoorFrame &&
-                    ClickButton("DoorFrame") && View->ActionMode == EGHBuildAction::Place &&
-                    State->GetBuildRevision() == Run->InitialRevision + 1)) return true;
-                if (!PointAtHome(Run->Point, false)) return true;
-                View->Tick(View->GetCachedGeometry(), Now, 0.f);
-            }
-            if (Index < 2)
-            {
-                const auto& Geo = View->GetCachedGeometry();
-                const FModifierKeysState Shift(true,false,false,false,false,false,false,false,false);
-                View->OnMouseWheel(Geo, FPointerEvent(0, FVector2D::ZeroVector, FVector2D::ZeroVector,
-                    TSet<FKey>{}, EKeys::MouseWheelAxis, 1, Shift));
-                View->Tick(Geo, Now, 0.f);
-                if (!TestTrue(TEXT("Shift 滚轮让墙沿地基换边、立柱原地转向"),
-                    View->BuildPreview && View->BuildPreview->Slot == (Index ? Part.Slot : (Part.Slot + 1) % 4) &&
-                    View->BuildPreview->Rotation == (Index ? 6 : 0) &&
-                    Preview->GetComponentLocation().Equals(Part.Pose().GetLocation(), 1.) == (Index != 0) &&
-                    !Preview->GetComponentQuat().Equals(Part.Pose().GetRotation(), .002))) return true;
-                Key(EKeys::R);
-                View->Tick(Geo, Now, 0.f);
-                if (!TestTrue(TEXT("R 只切换接点，保留朝向，不发起施工"),
-                    View->Placement.PreferredSlot == (Part.Slot / 4) * 4 + (Part.Slot + (Index ? 1 : 2)) % 4 &&
-                    View->Placement.Rotation == (Index ? 6 : 0) &&
-                    Reply.Operation == Run->InitialOperation + 1 && State->GetBuildRevision() == Run->InitialRevision + 1))
-                    return true;
-            }
-            if (Run->Step == 7)
-            {
-                // 在地基上按住左键切到另一构件。旧点击松开时不能提交新预览。
-                if (!TestTrue(TEXT("按住左键切换到地基"), PointAtHome(Run->Point, true, nullptr, [&]
-                {
-                    Key(EKeys::Three);
-                    View->Tick(View->GetCachedGeometry(), Now, 0.f);
-                }) && View->Part == EPart::Foundation && !View->StrokeStart)) return true;
-            }
-            if (Run->Step == 4) Key(EKeys::Six);
-        }
-        else if (Run->Step == 8)
-        {
-            if (!TestTrue(TEXT("钻机自动瞄准原地基"), !View->bBuilding && View->bCanBrush &&
-                View->BrushHit && View->BrushHit->TargetPiece == Run->Floor.Id)) return true;
-            if (!TestTrue(TEXT("拆除预览保留原构件、碰撞和版本"), Run->Floor.Body.IsValid() &&
-                Run->Floor.Body->IsCollisionEnabled() && Run->Model.IsValid() &&
-                State->GetBuildRevision() == Run->InitialRevision + 1 && Reply.Operation == Run->InitialOperation + 1))
-                return true;
-            if (!Run->bCaptured && FParse::Param(FCommandLine::Get(), TEXT("HomeScreenshots")))
-            {
-                Run->bCaptured = true;
-                CaptureHome(TEXT("NetworkDismantlePreview"));
-                return false;
-            }
-            if (FScreenshotRequest::IsScreenshotRequested()) return false;
-            if (!TestTrue(TEXT("点击局部切削地基"), PointAtHome(Run->Point, true))) return true;
-        }
-        else if (Run->Step == 9)
-        {
-            if (State->GetBuildRevision() < Run->InitialRevision + 2) return false;
-            if (!TestTrue(TEXT("钻机走工具请求，地基保留未命中部分并重建碰撞"), Parts.Num() == Run->InitialCount + 1 &&
-                Parts.Last().Id == Run->Floor.Id && Parts.Last().Fixed() && Parts.Last().Body.IsValid() &&
-                Parts.Last().Drill.Edited() && Parts.Last().Drill.Remaining > 0.f &&
-                !Run->Floor.Body.IsValid() && !Run->Model.IsValid() && !View->bDrillHeld)) return true;
-        }
-        else if (Run->Step <= 13)
-        {
-            const bool bCut = Run->Step == 10 || Run->Step == 12;
-            const auto Rotate = FindWidget(View.ToSharedRef(), TEXT("RotateBuild"));
-            using namespace GH::ChartStyle;
-            if (!TestTrue(bCut ? TEXT("开洞显示形状切换") : TEXT("补墙隐藏形状切换"),
-                Rotate && Rotate->GetVisibility().IsVisible() == bCut &&
-                View->ActionMode == (bCut ? EGHBuildAction::Cut : EGHBuildAction::Patch) &&
-                (!Preview || !Preview->IsVisible()) && Reply.Operation == Run->InitialOperation + 1 &&
-                State->GetBuildRevision() == Run->InitialRevision + 2)) return true;
-            if (Run->Step == 10)
-            {
-                const auto Door = FindWidget(View.ToSharedRef(), TEXT("Door"));
-                if (!TestTrue(TEXT("默认门洞，能点选方窗"), Door &&
-                    Door->GetForegroundColor().GetSpecifiedColor().Equals(Ink) && ClickButton(TEXT("Window"))))
-                    return true;
-            }
-            else if (Run->Step == 12)
-            {
-                const auto Window = FindWidget(View.ToSharedRef(), TEXT("Window"));
-                if (!TestTrue(TEXT("重新选择开洞保留方窗"), Window &&
-                    Window->GetForegroundColor().GetSpecifiedColor().Equals(Ink))) return true;
-            }
-        }
-        else if (Run->Step <= 17)
-        {
-            using namespace GH::ChartStyle;
-            const EGHBuildAction GridModes[] = {EGHBuildAction::Line,EGHBuildAction::Fill,EGHBuildAction::Erase,EGHBuildAction::Line};
-            const auto Rotate = FindWidget(View.ToSharedRef(), TEXT("RotateBuild"));
-            if (!TestTrue(TEXT("墙格切换，R 循环至框擦时使用删除色"), Rotate && Rotate->IsEnabled() &&
-                View->ActionMode == GridModes[Run->Step - 14] &&
-                Rotate->GetForegroundColor().GetSpecifiedColor().Equals(Run->Step == 16 ? Gold : Cyan) &&
-                (!Preview || !Preview->IsVisible()) && Reply.Operation == Run->InitialOperation + 1 &&
-                State->GetBuildRevision() == Run->InitialRevision + 2)) return true;
-            if (Run->Step == 14)
-            {
-                if (!TestTrue(TEXT("点击 R 切换到框填"), ClickButton(TEXT("RotateBuild")))) return true;
-            }
-            else if (Run->Step < 17) Key(EKeys::R);
-        }
-        else if (Run->Step == 18)
-        {
-            const auto Rotate = FindWidget(View.ToSharedRef(), TEXT("RotateBuild"));
-            if (!TestTrue(TEXT("爆破选中，空场不产生预览或请求"), Rotate && !Rotate->GetVisibility().IsVisible() &&
-                View->ActionMode == EGHBuildAction::Blast &&
-                (!Preview || !Preview->IsVisible()) && Reply.Operation == Run->InitialOperation + 1 &&
-                State->GetBuildRevision() == Run->InitialRevision + 2)) return true;
-            Key(EKeys::T);
-        }
-        else if (Run->Step == 19)
-        {
-            const auto Reel = FindWidget(View.ToSharedRef(), TEXT("RotateBuild"));
-            const auto Release = FindWidget(View.ToSharedRef(), TEXT("ReleaseWinch"));
-            if (!TestTrue(TEXT("绞盘选中，空场不能收绳和解除"), Reel && Release &&
-                View->ActionMode == EGHBuildAction::Winch &&
-                !Reel->IsEnabled() && !Release->IsEnabled() && Release->GetCachedGeometry().GetLocalSize().X > 0 &&
-                Reply.Operation == Run->InitialOperation + 1)) return true;
-            Key(EKeys::G);
-        }
-        else if (Run->Step == 20)
-        {
-            const auto Place = FindWidget(View.ToSharedRef(), TEXT("BlockPlace"));
-            if (!TestTrue(TEXT("G 打开积木栏，默认单格放置"), Place &&
-                Place->GetCachedGeometry().GetLocalSize().X > 0 &&
-                Place->GetForegroundColor().GetSpecifiedColor().Equals(GH::ChartStyle::Ink))) return true;
-            Key(EKeys::C);
-            Key(EKeys::R);
-        }
-        else if (Run->Step == 21)
-        {
-            const auto Line = FindWidget(View.ToSharedRef(), TEXT("BlockLine"));
-            if (!TestTrue(TEXT("切换积木工具和材料"), Line &&
-                Line->GetForegroundColor().GetSpecifiedColor().Equals(GH::ChartStyle::Ink) &&
-                ClickButton(TEXT("BlockMaterial")) && ClickButton(TEXT("BlockRepair")))) return true;
-        }
-        else if (Run->Step == 22)
-        {
-            const auto Repair = FindWidget(View.ToSharedRef(), TEXT("BlockRepair"));
-            if (!TestTrue(TEXT("选中修复，空场不产生请求"), Repair &&
-                Repair->GetForegroundColor().GetSpecifiedColor().Equals(GH::ChartStyle::Ink) &&
-                Reply.Operation == Run->InitialOperation + 1 && ClickButton(TEXT("BackToParts")))) return true;
-            auto& Slate = FSlateApplication::Get();
-            const auto Window = Slate.FindWidgetWindow(View.ToSharedRef());
-            if (!TestTrue(TEXT("找到转镜窗口"), Window.IsValid())) return true;
-            const auto& Geo = View->GetCachedGeometry();
-            const FVector2D Point = Geo.LocalToAbsolute(Geo.GetLocalSize() * .5f);
-            auto Path = Slate.LocateWindowUnderMouse(Point, {Window.ToSharedRef()});
-            const auto Left = EKeys::LeftMouseButton, Right = EKeys::RightMouseButton;
-            const auto Mouse = [&](FKey Button, TSet<FKey> Held)
-            {
-                return FPointerEvent(FSlateApplication::CursorPointerIndex, Point, Point, Held, Button, 0, {});
-            };
-            Slate.RoutePointerDownEvent(Path, Mouse(Right, {Right}));
-            TestTrue(TEXT("按住右键临时转镜并捕获鼠标"), View->PointerState.IsOrbiting() && View->HasMouseCapture());
-            Slate.RoutePointerDownEvent(Path, Mouse(Left, {Left, Right}));
-            Slate.RoutePointerUpEvent(Path, Mouse(Left, {Right}));
-            TestTrue(TEXT("转镜期间单击左键不归还捕获、不施工"), View->PointerState.IsOrbiting() &&
-                View->HasMouseCapture() && !View->StrokeStart && Reply.Operation == Run->InitialOperation + 1);
-            Slate.RoutePointerUpEvent(Path, Mouse(Right, {}));
-            if (!TestTrue(TEXT("松开右键才结束转镜"), !View->PointerState.IsOrbiting() && !View->HasMouseCapture())) return true;
-        }
-        else if (Run->Step == 23)
-        {
-            TestTrue(TEXT("右键转镜后保留构件工具"), !View->IsMouseLook() &&
-                View->bBuilding && Pawn->HeldItem() == EGHHeldItem::Empty && !FindWidget(View.ToSharedRef(),"Dig"));
-            Key(EKeys::Seven);
-            TestTrue(TEXT("主动换钻机后隐藏预览，其他构件未提交"), !View->bBuilding && !View->BuildPreview &&
-                Parts.Num() == Run->InitialCount + 1 && State->GetBuildRevision() == Run->InitialRevision + 2);
-            Key(EKeys::P);
-            Key(EKeys::Three);
-        }
-        else if (Run->Step == 24)
-        {
-            if (!TestTrue(TEXT("环视时按 3 直接预览地基，未提交施工"), View->IsMouseLook() &&
-                View->bBuilding && !View->bBagOpen && View->Part == EPart::Foundation &&
-                Reply.Operation == Run->InitialOperation + 1 && State->GetBuildRevision() == Run->InitialRevision + 2)) return true;
-            View->Elevation = -20.;
-        }
-        else if (Run->Step == 25)
-        {
-            if (!View->BuildPreview)
-            {
-                View->RotateView(FVector2D(36,0));
-                Run->Next = Now + .15;
-                return false;
-            }
-            Run->LockedFloor = View->BuildPreview->ExpectedFloor;
-            // 传入偏离中心的鼠标位置，确认锁定模式按准星而非桌面光标放置。
-            if (!TestTrue(TEXT("锁定时左键按中心准星放置"),View->IsMouseLook() &&
-                View->PreviewPoint.Equals(View->AimPoint(),1.) && PointAtHome({.29,.68},true))) return true;
-        }
-        else if (Run->Step == 26)
-        {
-            if (Reply.Operation < Run->InitialOperation + 2 || State->GetBuildRevision() < Run->InitialRevision + 3) return false;
-            if (!TestTrue(TEXT("锁定时服务端落点与中心预览一致"), Reply.Result == EPlacement::Ready && View->IsMouseLook() &&
-                Parts.Last().Floor.GetLocation().Equals(Run->LockedFloor,1.))) return true;
-            Key(EKeys::Six);
-        }
-        else if (Run->Step == 27)
-        {
-            if (!View->BuildPreview && Run->SlotSearch++ < 3)
-            {
-                Key(EKeys::R);
-                Run->Next = Now + .15;
-                return false;
-            }
-            if (!TestTrue(TEXT("在新地基上点击立柱"), View->BuildPreview && View->BuildPreview->Kind == uint8(EPart::Post) &&
-                PointAtHome({.5,.5}, true))) return true;
-        }
-        else if (Run->Step == 28)
-        {
-            if (Reply.Operation < Run->InitialOperation + 3 || State->GetBuildRevision() < Run->InitialRevision + 4) return false;
-            if (!TestTrue(TEXT("立柱已复制"), Reply.Result == EPlacement::Ready && Parts.Last().Kind == EPart::Post &&
-                Parts.Last().Id == Reply.PieceId && Parts.Last().Body.IsValid())) return true;
-            Key(EKeys::P);
-            Key(EKeys::Y);
-        }
-        else
-        {
-            const int32 Hits = FMath::Min(2, Run->Step - 29);
-            const int32 Changes = 4 + Hits;
-            if (Reply.Operation < Run->InitialOperation + Changes - 1 || State->GetBuildRevision() < Run->InitialRevision + Changes)
-                return false;
-            const auto& Post = Parts.Last();
-            if (!TestTrue(TEXT("切换和无效点击不发请求，只有 B 受损，立柱仍固定"),
-                View->ActionMode == EGHBuildAction::StrikeJoint && Reply.Operation == Run->InitialOperation + Changes - 1 &&
-                State->GetBuildRevision() == Run->InitialRevision + Changes && Reply.Result == EPlacement::Ready &&
-                (!Hits || Reply.Action == EGHBuildAction::StrikeJoint) && Post.Id == Reply.PieceId && Post.Fixed() &&
-                Post.JointDamage(0) == 0 && Post.JointDamage(1) == Hits * 50)) return true;
-            // 按实际柱身投影路由鼠标。换接头只应移动无碰撞标记，不改变瞄准的立柱。
-            const auto AimJoint = [&](uint8 Index)
-            {
-                for (double Height : {0., -80., 80.})
-                {
-                    FVector2D Pixel;
-                    if (!PC->ProjectWorldLocationToScreen(Post.Pose().TransformPosition(FVector(0,0,Height)), Pixel) ||
-                        !PointAtHome(Pixel / Size, false)) continue;
-                    View->Tick(View->GetCachedGeometry(), Now, 0.f);
-                    if (!Preview || !Preview->IsVisible()) continue;
-                    Run->Point = Pixel / Size;
-                    const auto Local = Post.Pose().InverseTransformPosition(Preview->GetComponentLocation());
-                    const int32 Health = JointHealth - Post.JointDamage(Index);
-                    const auto& Pick = View->BuildPreview;
-                    return !Preview->IsCollisionEnabled() && FMath::IsNearlyEqual(Local.X, Index ? PostJointOffset : -PostJointOffset, .1) &&
-                        FMath::IsNearlyZero(Local.Y, .1) && FMath::Abs(Local.Z + Post.Extent().Z) < 16. &&
-                        View->BrushHint.ToString().Contains(FString::Printf(TEXT("%d/%d"), Health, int32(JointHealth))) &&
-                        (Health ? Pick && Pick->JointIndex == Index && Pick->TargetId == Post.Id && Pick->LowerId == Post.FloorId :
-                            !Pick && View->BrushHint.ToString().Contains(PlacementMessage(EPlacement::BrokenJoint).ToString()));
-                }
-                return false;
-            };
-            if (!Hits)
-            {
-                if (!TestTrue(TEXT("Y 进入柱脚模式并预览 A"), AimJoint(0))) return true;
-                Key(EKeys::R);
-                if (!TestTrue(TEXT("R 切到 B"), !View->BuildPreview && AimJoint(1))) return true;
-                View->OnMouseWheel(View->GetCachedGeometry(), FPointerEvent(0, FVector2D::ZeroVector,
-                    FVector2D::ZeroVector, TSet<FKey>{}, EKeys::MouseWheelAxis, -1.f, FModifierKeysState()));
-                if (!TestTrue(TEXT("滚轮切回 A，点击按钮切到 B"), AimJoint(0) && ClickButton(TEXT("RotateBuild")))) return true;
-            }
-            if (Run->Step == 32)
-            {
-                if (!TestTrue(TEXT("已断接头不再提交，A 仍可预览"), AimJoint(0))) return true;
-                UE_LOG(LogTemp, Display, TEXT("NetworkBuildingInput keys=Tab,1-8,R,Y cursor=1 locked=1 dismantled=1 joint=B rev=%d"),
-                    State->GetBuildRevision());
-                return true;
-            }
-            if (!TestTrue(TEXT("核对 B 的耐久并单击"), AimJoint(1) && PointAtHome(Run->Point, true))) return true;
-            if (Hits == 2) Key(EKeys::R);
-        }
-        ++Run->Step;
-        Run->Next = Now + .25;
-        return false;
-    }));
-    return true;
+    return FGHStockUITestRun::Start(*this,TEXT("PlacementInput"));
 }
 
-// 按住左键跨过服务器回执，静止时不加盖。主动移向第二处时才发第二笔请求。
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHContinuousPlacementTest, "GalaxyHaven.Network.ContinuousPlacement",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 
 bool FGHContinuousPlacementTest::RunTest(const FString&)
 {
     using namespace GH::Building;
-    // 固定时钟分别送入回执与场景版本，避免靠真实网络制造特定乱序。
+    // 固定时钟分别送入回执、场景与库存版本，避免靠真实网络制造特定乱序。
     {
         FGHBuildRequest First;
-        First.Kind = uint8(EPart::Foundation);
+        First.Kind = uint8(EPart::Module);
+        First.Spec.Material = 1;
+        First.Spec.Shape = EGHShape::Rod1;
         First.Revision = 3;
         First.Aim = FVector::ForwardVector;
         FGHBuildRequest Next = First;
         Next.Aim = FVector::RightVector;
         Next.Hit.X = 100.;
-        TestTrue(TEXT("初次确认允许同一吸附槽内移动"), FPlacementSequence::SamePlacement(First, Next));
+        TestTrue(TEXT("确认时允许准星在同一实际落点内移动"), FPlacementSequence::SamePlacement(First, Next));
+        Next.FaceOffset.X = 1;
+        TestFalse(TEXT("沿接面错位必须重新确认"), FPlacementSequence::SamePlacement(First, Next));
+        Next.FaceOffset.X = 0;
+        auto Span = First;
+        Span.Pattern = EGHBuildPattern::Span;
+        Span.SeamsCm = {400.};
+        Span.SegmentMaterials = {1,2};
+        auto Updated = Span;
+        Updated.SeamsCm[0] -= 20.;
+        TestFalse(TEXT("移动接缝需重新确认"),FPlacementSequence::SamePlacement(Span,Updated));
+        Updated = Span;
+        Updated.SegmentMaterials[1] = 1;
+        TestFalse(TEXT("单段改材需重新确认"),FPlacementSequence::SamePlacement(Span,Updated));
+        Updated = First;
+        Updated.Twist = FRotator(30.,0.,0.).Quaternion();
+        TestFalse(TEXT("连续旋转需重新确认"),FPlacementSequence::SamePlacement(First,Updated));
+        Updated = First;
+        Updated.Layers = 2;
+        TestFalse(TEXT("改变层高需重新确认"),FPlacementSequence::SamePlacement(First,Updated));
+        Updated = First;
+        Updated.bCutStart = true;
+        TestFalse(TEXT("调换保留端需重新确认"),FPlacementSequence::SamePlacement(First,Updated));
         ++Next.InventoryRevision;
         TestFalse(TEXT("库存版本变化需重新确认"), FPlacementSequence::SamePlacement(First, Next));
         ++Next.Revision;
@@ -2682,153 +1426,78 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
         Reply.Result = EPlacement::Ready;
         Reply.Revision = 4;
         Sequence.Await(7, 15.);
-        Sequence.Poll(Reply, 3, 10.);
+        Sequence.Poll(Reply, 3, 0, 10.);
         TestTrue(TEXT("回执先到仍等场景"), Sequence.Pending() == 7);
-        Sequence.Poll(Reply, 4, 10.);
+        Sequence.Poll(Reply, 4, 0, 10.);
         TestFalse(TEXT("场景追平立即放行"), Sequence.Pending() != 0);
         Sequence.Await(7, 15.);
         --Reply.Operation;
-        Sequence.Poll(Reply, 4, 10.);
+        Sequence.Poll(Reply, 4, 0, 10.);
         TestTrue(TEXT("场景先到，旧操作回执不解锁"), Sequence.Pending() == 7);
         ++Reply.Operation;
-        Sequence.Poll(Reply, 4, 15.);
+        Sequence.Poll(Reply, 4, 0, 15.);
         TestTrue(TEXT("截止时收到匹配回执可放行"), !Sequence.Pending());
         Sequence.Await(7, 15.);
         Reply.Result = EPlacement::Stale;
-        Sequence.Poll(Reply, 3, 11.);
-        TestTrue(TEXT("拒绝终止等待"), !Sequence.Pending());
+        Sequence.Poll(Reply, 3, 0, 11.);
+        TestTrue(TEXT("过期拒绝先同步现场"), Sequence.Pending() == 7);
+        Sequence.Poll(Reply, 4, 0, 12.);
+        TestTrue(TEXT("过期拒绝同步后等待用户重试"), !Sequence.Pending());
         Sequence.Await(7, 15.);
         Reply.Result = EPlacement::Ready;
-        Sequence.Poll(Reply, 3, 15.);
-        TestTrue(TEXT("场景等待超时结束"), !Sequence.Pending());
+        Sequence.Poll(Reply, 3, 0, 15.);
+        TestTrue(TEXT("已成功但场景尚未到达时仍锁定"), Sequence.Pending() == 7);
+        Reply.Operation = 8;
+        TestTrue(TEXT("新回执不能替代原操作，超时仅查询原号"),Sequence.Poll(Reply, 4, 0, 18.) && Sequence.Pending() == 7);
+        Reply.Operation = 7;
+        Sequence.Poll(Reply, 4, 0, 19.);
+        TestFalse(TEXT("查询后现场已追平，解除锁定"),Sequence.Pending() != 0);
         Sequence.Await(8, 20.);
         Sequence.Finish(7);
         TestTrue(TEXT("旧蓝图操作结束不清除新请求"), Sequence.Pending() == 8 && Sequence.Deadline() == 20.);
+
+        // 专服拒绝旧报价时，场景和背包可能分别先于回执到达。收到同号回执后不重发查询。
+        Reply.Operation = 8;
+        Reply.Action = EGHBuildAction::Blueprint;
+        Reply.Result = EPlacement::Stale;
+        Reply.InventoryRevision = 8;
+        TestTrue(TEXT("过期蓝图只追平现场不可解锁，超时也不重查已知结果"),
+            !Sequence.Poll(Reply,4,7,21.) && Sequence.Pending() == 8);
+        Sequence.Poll(Reply,4,9,22.);
+        TestFalse(TEXT("背包跳版仍可放行重新报价"), Sequence.Pending() != 0);
+        Sequence.Await(++Reply.Operation, 25.);
+        Sequence.Poll(Reply,3,8,23.);
+        TestTrue(TEXT("过期蓝图只追平库存不可解锁"), Sequence.Pending() == 9);
+        Sequence.Poll(Reply,4,8,24.);
+        TestFalse(TEXT("过期后双版本追平才允许重试"), Sequence.Pending() != 0);
+
+        Sequence.Await(++Reply.Operation, 28.);
+        Reply.bReplay = true;
+        Reply.Action = EGHBuildAction::Place;
+        Reply.InventoryRevision = 0;
+        Sequence.Poll(Reply,INDEX_NONE,INDEX_NONE,26.);
+        TestTrue(TEXT("未知号查询仍需等待有效现场"), Sequence.Pending() == 10);
+        Sequence.Poll(Reply,4,INDEX_NONE,27.);
+        TestFalse(TEXT("无库存版本的查询回执不会永远等待背包"), Sequence.Pending() != 0);
+
+        Sequence.Await(++Reply.Operation, 31.);
+        Reply.bReplay = false;
+        Reply.Result = EPlacement::Ready;
+        Reply.InventoryRevision = 8;
+        Sequence.Poll(Reply,4,7,29.);
+        TestTrue(TEXT("成功放置仍等材料复制"), Sequence.Pending() == 11);
+        Sequence.Poll(Reply,4,8,30.);
+        TestFalse(TEXT("普通放置双版本追平立即放行"), Sequence.Pending() != 0);
+        First.Pattern = EGHBuildPattern::Span;
+        First.SeamsCm = {100.};
+        Next = First;
+        Next.SeamsCm[0] = 120.;
+        TestFalse(TEXT("接缝变化必须重审"), FPlacementSequence::SamePlacement(First,Next));
+        Next = First;
+        Next.SegmentMaterials = {1,2};
+        TestFalse(TEXT("分段换料必须重审"), FPlacementSequence::SamePlacement(First,Next));
     }
-    struct FRun
-    {
-        double Start = FPlatformTime::Seconds(), Pressed = 0;
-        int32 Step = 0;
-        FBagChoice Choice;
-        int32 InventoryRevision = 0;
-        TArray<int32> Materials;
-        FVector2D Point = FVector2D::ZeroVector;
-        FPiece Floor;
-    };
-    const auto Run = MakeShared<FRun>();
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this,Run]
-    {
-        const double Now = FPlatformTime::Seconds();
-        if (Now - Run->Start > 45)
-        {
-            AddError(FString::Printf(TEXT("按下和松开施工超时，步骤 %d"), Run->Step));
-            return true;
-        }
-        auto* World = GEngine->GameViewport->GetWorld();
-        auto* PC = World ? World->GetFirstPlayerController() : nullptr;
-        auto* Pawn = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
-        auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        const auto View = PlanetView();
-        if (!Pawn || !State || World->GetNetMode() != NM_Client || !View || !View->HasKeyboardFocus() ||
-            !Pawn->GetCharacterMovement()->IsMovingOnGround() || !State->IsBuildingReady()) return false;
-        const auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
-        if (!Bag || !Bag->GetSnapshot().Revision) return false;
-        const auto& Stock = Bag->GetSnapshot();
-        const auto& Geo = View->GetCachedGeometry();
-        const auto Left = EKeys::LeftMouseButton;
-        const auto Key = [](FKey K) { SendWalkKey(K,true); SendWalkKey(K,false); };
-        const auto Press = [&](bool bDown)
-        {
-            auto& Slate = FSlateApplication::Get();
-            const auto P = Geo.LocalToAbsolute(Run->Point * FVector2D(Geo.GetLocalSize()));
-            const auto Window = Slate.FindWidgetWindow(View.ToSharedRef());
-            auto Path = Slate.LocateWindowUnderMouse(P, {Window.ToSharedRef()});
-            const FPointerEvent Event(FSlateApplication::CursorPointerIndex, P, P,
-                bDown ? TSet<FKey>{Left} : TSet<FKey>{}, Left, 0, FModifierKeysState());
-            if (bDown) Slate.RoutePointerDownEvent(Path,Event);
-            else Slate.RoutePointerUpEvent(Path,Event);
-        };
-        if (!Run->Step)
-        {
-            if (!View->IsMouseLook()) Key(EKeys::P);
-            ++Run->Step;
-            return false;
-        }
-        if (Run->Step == 1)
-        {
-            if (Run->Choice.Waiting(1, "Foundation")) return false;
-            if (!TestTrue(TEXT("可用鼠标选择地基并恢复中心准星"),View->IsMouseLook())) return true;
-            Key(EKeys::P);
-            const FModifierKeysState Shift(true,false,false,false,false,false,false,false,false);
-            View->OnMouseWheel(Geo, FPointerEvent(0, FVector2D::ZeroVector, FVector2D::ZeroVector,
-                TSet<FKey>{}, EKeys::MouseScrollUp, 1, Shift));
-            ++Run->Step;
-            return false;
-        }
-        const auto& Reply = Pawn->GetBuildReply();
-        if (Run->Step == 3)
-        {
-            // 离屏窗口也会收到桌面合成的悬停事件。整个按住阶段保持测试指针不动。
-            if (!TestTrue(TEXT("保持准星在首次按下位置"),PointAtHome(Run->Point,false))) return true;
-            if (!TestTrue(TEXT("按住不施工"), !View->Placements.Pending() && View->StrokeStart &&
-                !Reply.Operation && !State->GetBuildRevision() && Stock.Revision == Run->InventoryRevision)) return true;
-            if (Now < Run->Pressed + .65) return false;
-            Press(false);
-            if (!TestTrue(TEXT("松开只发一笔"), View->Placements.Pending() == 1 && !View->StrokeStart)) return true;
-            ++Run->Step;
-            return false;
-        }
-        if (Run->Step == 4)
-        {
-            if (State->GetBuildRevision() < 1 || View->Placements.Pending()) return false;
-            if (!TestTrue(TEXT("首次单击与预览一致"), Reply.Operation == 1 && State->GetHomePieces().Num() == 1 &&
-                State->GetHomePieces()[0].Floor.Equals(Run->Floor.Floor,.01))) return true;
-        }
-        if (Run->Step <= 4)
-        {
-            FVector2D Size;
-            GEngine->GameViewport->GetViewportSize(Size);
-            for (double X : {.68,.32,.58,.42,.76,.24,.5,.84,.16})
-            for (int32 I = 0; I < 26; ++I)
-            {
-                const FVector2D Point(X,.32 + I * .016);
-                FVector Eye, Aim;
-                FGHBuildRequest Request;
-                FPiece Plan;
-                if (!PC->DeprojectScreenPositionToWorld(Point.X*Size.X,Point.Y*Size.Y,Eye,Aim) ||
-                    Pawn->PreviewBuild(Eye,Aim,EPart::Foundation,0,Plan,Request,false,1) != EPlacement::Ready ||
-                    (Run->Step == 4 && FMath::Abs(X - Run->Point.X) < .15) || !PointAtHome(Point,false)) continue;
-                Run->Point = Point;
-                Run->Floor = Plan;
-                View->Tick(Geo, Now, 0.f);
-                if (Run->Step == 2)
-                {
-                    Run->InventoryRevision = Stock.Revision;
-                    Run->Materials = Stock.Bag;
-                    Press(true);
-                    Run->Pressed = Now;
-                }
-                else
-                {
-                    Press(true);
-                    if (!TestTrue(TEXT("移动到新目标按下不发请求"), !View->Placements.Pending() && Reply.Operation == 1))
-                        return true;
-                    Press(false);
-                }
-                ++Run->Step;
-                return false;
-            }
-            AddError(FString::Printf(TEXT("找不到第 %d 块地基位置"), Run->Step - 1));
-            return true;
-        }
-        if (State->GetBuildRevision() < 2 || Reply.Operation < 2) return false;
-        TestTrue(TEXT("移动准星后只放第二块，基础构件不扣料"), Reply.Operation == 2 && !Reply.bReplay &&
-            Reply.Result == EPlacement::Ready && Reply.Revision == 2 && State->GetBuildRevision() == 2 &&
-            State->GetHomePieces().Num() == 2 && State->GetHomePieces()[1].Floor.Equals(Run->Floor.Floor,.01) &&
-            Stock.Revision == Run->InventoryRevision && Stock.Bag == Run->Materials);
-        return true;
-    }));
-    return true;
+    return FGHStockUITestRun::Start(*this,TEXT("ContinuousPlacement"));
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFieldPackTest, "GalaxyHaven.Network.FieldPack",
@@ -2836,295 +1505,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFieldPackTest, "GalaxyHaven.Network.FieldPac
 
 bool FGHFieldPackTest::RunTest(const FString&)
 {
-    using namespace GH::Building;
-    struct FRun
-    {
-        double Begin = FPlatformTime::Seconds();
-        double Next = 0;
-        int32 Step = 0;
-        FVector2D Target = FVector2D::ZeroVector;
-        FPiece Floor;
-        int32 Revision = 0;
-        int32 Material = 0;
-        int32 Heading = 0;
-    };
-    const auto Run = MakeShared<FRun>();
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this,Run]
-    {
-        const double Now = FPlatformTime::Seconds();
-        if (Now - Run->Begin > 35)
-        {
-            AddError(FString::Printf(TEXT("背包拖放超时，步骤 %d"),Run->Step));
-            return true;
-        }
-        if (Run->Next > Now || FScreenshotRequest::IsScreenshotRequested()) return false;
-        auto* World = GEngine->GameViewport->GetWorld();
-        auto* PC = World ? World->GetFirstPlayerController() : nullptr;
-        auto* Pawn = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
-        auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-        const auto View = PlanetView();
-        if (!Pawn || !State || !Bag || !View || !View->HasKeyboardFocus() || !State->IsBuildingReady() ||
-            !Pawn->GetCharacterMovement()->IsMovingOnGround() || !Bag->GetSnapshot().Revision) return false;
-        const auto& Stock = Bag->GetSnapshot();
-        AGHPlanetCharacter* Other = nullptr;
-        for (auto* Remote : TActorRange<AGHPlanetCharacter>(World))
-            if (Remote->GetLocalRole() == ROLE_SimulatedProxy) Other = Remote;
-        if (!Other || !Other->GetPlayerState() || !Pawn->GetPlayerState()) return false;
-        const auto HasAllMaterials = [&]
-        {
-            uint32 Mask = 0;
-            for (const auto& Piece : State->GetHomePieces())
-                if (Piece.Fixed() && Piece.Kind == EPart::Block)
-                    for (int32 I = 0; I < Piece.Cells.Num(); I += Block::Stride)
-                        Mask |= 1u << Block::MatAt(Piece.Cells,I);
-            return Mask == 0b11110;
-        };
-        if (Pawn->GetPlayerState()->GetPlayerId() > Other->GetPlayerState()->GetPlayerId())
-        {
-            if (State->GetBuildRevision() < 5 || State->GetTerrainRevision() <= 0 ||
-                Other->HeldItem() != EGHHeldItem::BlockGun) return false;
-            float Phase;
-            FVector Aim;
-            if (!Other->Hands().GetUse(Phase,Aim)) return false;
-            UE_LOG(LogTemp,Display,TEXT("RemoteGun phase=%.2f target=%s"),Phase,*Aim.ToString());
-            const auto* Gun = Other->FindComponentByTag<UDynamicMeshComponent>(TEXT("HandTool"));
-            TestTrue(TEXT("旁观端收到手持枪模型，不影响射线或碰撞"), Gun && Gun->IsVisible() &&
-                Gun->GetAttachParent() == Other->GetMesh() && !Gun->IsCollisionEnabled());
-            TestTrue(TEXT("旁观端收到四种积木和回填，私人库存不变"),HasAllMaterials() && Stock.Revision == 1);
-            return true;
-        }
-        const auto Key = [](FKey K) { SendWalkKey(K,true); SendWalkKey(K,false); };
-        auto& Slate = FSlateApplication::Get();
-        const auto Window = Slate.FindWidgetWindow(View.ToSharedRef());
-        const auto& Geo = View->GetCachedGeometry();
-        FVector2D Size;
-        GEngine->GameViewport->GetViewportSize(Size);
-        // 从物品格路由到场景。拖动时背包会收起，松开和取消都必须由捕获的地表视图处理。
-        const auto Drag = [&](FName Tag, FVector2D Target, bool bCancel = false)
-        {
-            const auto Tile = FindWidget(View.ToSharedRef(),Tag);
-            if (!Tile || !Window) return false;
-            const auto& TileGeo = Tile->GetCachedGeometry();
-            const auto A = TileGeo.LocalToAbsolute(TileGeo.GetLocalSize() * .5f);
-            const auto B = Geo.LocalToAbsolute(Target * FVector2D(Geo.GetLocalSize()));
-            auto From = Slate.LocateWindowUnderMouse(A,{Window.ToSharedRef()});
-            if (!From.ContainsWidget(Tile.Get())) return false;
-            const uint32 Cursor = FSlateApplication::CursorPointerIndex;
-            const auto Left = EKeys::LeftMouseButton;
-            const auto Right = EKeys::RightMouseButton;
-            Slate.RoutePointerDownEvent(From,FPointerEvent(Cursor,A,A,{Left},Left,0,FModifierKeysState()));
-            // 先移出竖向背包，再指向包含原窗口区域的任意世界点。
-            const auto Exit = Geo.LocalToAbsolute(FVector2D(Geo.GetLocalSize()) * FVector2D(.04,.54));
-            auto Outside = Slate.LocateWindowUnderMouse(Exit,{Window.ToSharedRef()});
-            Slate.RoutePointerMoveEvent(Outside,FPointerEvent(Cursor,Exit,A,{Left},EKeys::Invalid,0,FModifierKeysState()),false);
-            auto To = Slate.LocateWindowUnderMouse(B,{Window.ToSharedRef()});
-            Slate.RoutePointerMoveEvent(To,FPointerEvent(Cursor,B,Exit,{Left},EKeys::Invalid,0,FModifierKeysState()),false);
-            if (!TestTrue(TEXT("拖出时隐藏背包并捕获指针"), View->bPulling && View->HasMouseCapture())) return false;
-            View->Tick(Geo,Now,0);
-            if (Run->Step == 6 && Tag == TEXT("Foundation") && View->BuildPreview)
-                ++View->BuildPreview->Turns;
-            if (bCancel)
-            {
-                if (!TestTrue(TEXT("取消前能看到有效的地基预览"),View->BuildPreview.IsSet())) return false;
-                // 同帧隐藏的背包仍可能留在命中网格中。和真实鼠标按下一样，交给捕获者。
-                Slate.ProcessMouseButtonDownEvent(nullptr,FPointerEvent(Cursor,B,B,{Left,Right},Right,0,FModifierKeysState()));
-                Slate.ProcessMouseButtonUpEvent(FPointerEvent(Cursor,B,B,{Left},Right,0,FModifierKeysState()));
-            }
-            Slate.RoutePointerUpEvent(To,FPointerEvent(Cursor,B,B,{},Left,0,FModifierKeysState()));
-            return !View->bPulling && !View->PressedEntry && !View->HasMouseCapture();
-        };
-
-        const uint8 Materials[] = {Block::Wood,Block::Stone,Block::Iron,Block::Copper};
-        const uint8 Items[] = {GH::Inventory::Wood,GH::Inventory::Stone,GH::Inventory::IronOre,GH::Inventory::CopperOre};
-        if (Run->Step == 0)
-        {
-            if (!TestTrue(TEXT("需要空场满材料测试服"),Stock.bFreeTerrain && !State->GetBuildRevision())) return true;
-            if (View->IsMouseLook()) Key(EKeys::P);
-            Key(EKeys::Tab);
-        }
-        else if (Run->Step == 1)
-        {
-            if (View->bBagOpen)
-            {
-                if (!EquipAndClosePack("PackTunnel")) return false;
-                if (!TestTrue(TEXT("从背包拿出钻机"),Pawn->HeldItem() == EGHHeldItem::Drill)) return true;
-                Run->Next = Now + .2;
-                return false;
-            }
-            for (double X : {.68,.32,.58,.42,.76,.24,.5,.84,.16})
-            {
-                for (int32 I = 0; I < 26; ++I)
-                {
-                    const FVector2D P(X,.32 + I * .016);
-                    FVector Eye,Aim;
-                    FGHBuildRequest Request;
-                    if (PC->DeprojectScreenPositionToWorld(P.X*Size.X,P.Y*Size.Y,Eye,Aim) &&
-                        Pawn->PreviewBuild(Eye,Aim,EPart::Foundation,0,Run->Floor,Request) == EPlacement::Ready &&
-                        Run->Floor.Floor.InverseTransformPosition(Eye).Z > 80 &&
-                        Run->Floor.Floor.InverseTransformPosition(Pawn->GetActorLocation() + Pawn->GetActorUpVector()*50).Z > 25 &&
-                        PointAtHome(P,false))
-                    {
-                        Run->Target = P;
-                        break;
-                    }
-                }
-                if (!Run->Target.IsZero()) break;
-            }
-            // 第二个玩家的落点可能占住首个视角下的缓坡。转动镜头寻找能从上方看见地基的空地。
-            if (Run->Target.IsZero() && Run->Heading < 12)
-            {
-                View->RotateView(FVector2D(UE_PI / (.006 * 6), Run->Heading++ == 0 ? 48 : 0));
-                Run->Next = Now + .15;
-                return false;
-            }
-            if (!TestFalse(TEXT("找到可见且无其他玩家的地基位置"), Run->Target.IsZero())) return true;
-            View->Tick(Geo,Now,0);
-            if (!TestTrue(TEXT("地形显示可开挖中心"),View->BrushHit && View->bCanBrush)) return true;
-            CaptureHome(TEXT("FieldPackDig"));
-        }
-        else if (Run->Step == 2) Key(EKeys::Tab);
-        else if (Run->Step == 3)
-        {
-            if (!TestTrue(TEXT("Tab 打开背包并选中石材"), View->bBagOpen && ClickButton(TEXT("PackResource2")))) return true;
-        }
-        else if (Run->Step == 4) CaptureHome(TEXT("FieldPackUI"));
-        else if (Run->Step == 5)
-        {
-            if (!TestTrue(TEXT("右键取消有效落点，回到背包"),Drag("Foundation",Run->Target,true) &&
-                View->bBagOpen && !View->BuildPreview)) return true;
-        }
-        else if (Run->Step == 6)
-        {
-            if (!TestTrue(TEXT("松开时朝向与预览不同，返回背包且无提交"), Drag("Foundation",Run->Target) &&
-                View->bBagOpen && !View->Placements.Pending() && !View->PackNotice().IsEmpty())) return true;
-            if (!TestTrue(TEXT("空场无法直接放墙并显示原因"),Drag("Wall",Run->Target) &&
-                View->bBagOpen && !View->PackNotice().IsEmpty())) return true;
-        }
-        else if (Run->Step == 7)
-        {
-            if (!TestTrue(TEXT("取消与非法松开无扣料无提交"),Stock.Revision == 1 && !Pawn->GetBuildReply().Operation &&
-                !State->GetBuildRevision())) return true;
-            if (!TestTrue(TEXT("松开地基后退出背包并保留光标"),Drag("Foundation",Run->Target) &&
-                !View->bBagOpen && View->bBuilding)) return true;
-        }
-        else if (Run->Step == 8)
-        {
-            if (!State->GetBuildRevision() || !Pawn->GetBuildReply().Operation) return false;
-            if (!TestTrue(TEXT("地基只放一块，位置与松开点相同"), State->GetHomePieces().Num() == 1 &&
-                State->GetHomePieces()[0].Floor.Equals(Run->Floor.Floor,.01))) return true;
-            Key(EKeys::Tab);
-        }
-        else if (Run->Step == 9)
-        {
-            // 地基可能部分埋在坡面里，取一个可见且可施工的格心，避开格线。
-            FVector2D Pixel;
-            bool bReady = false;
-            EPlacement Result = EPlacement::Miss;
-            for (int32 I = 0; I < 100 && !bReady; ++I)
-            {
-                const FVector Cell((I%10)*20-90,(I/10)*20-90,0);
-                FVector Eye, Aim;
-                FPiece Plan;
-                FGHBuildRequest Request;
-                if (!PC->ProjectWorldLocationToScreen(Run->Floor.Floor.TransformPosition(Cell),Pixel) ||
-                    !PC->DeprojectScreenPositionToWorld(Pixel.X,Pixel.Y,Eye,Aim)) continue;
-                Result = Pawn->PreviewBlock(Eye,Aim,Aim,Block::ETool::Place,Materials[Run->Material],Plan,Request);
-                bReady = Result == EPlacement::Ready;
-            }
-            const FName Tag(*FString::Printf(TEXT("PackResource%d"),Items[Run->Material]));
-            if (!bReady || !Drag(Tag,Pixel/Size) || View->bBagOpen)
-            {
-                AddError(FString::Printf(TEXT("拖动 %s 失败，预览 %d，提示 %s"),*Tag.ToString(),int32(Result),*View->PackNotice().ToString()));
-                return true;
-            }
-        }
-        else if (Run->Step == 10)
-        {
-            const int32 Expected = Run->Material + 2;
-            if (State->GetBuildRevision() < Expected || Stock.Revision < Expected) return false;
-            const uint8 Item = Items[Run->Material];
-            if (!TestTrue(TEXT("对应材料只扣一份"),Stock.Revision == Expected &&
-                Stock.Quantity(Item) == GH::Inventory::Resources[Item].Capacity - 1)) return true;
-            Run->Revision = State->GetTerrainRevision();
-            Key(EKeys::Tab);
-            if (++Run->Material < UE_ARRAY_COUNT(Materials)) Run->Step = 8;
-        }
-        else if (Run->Step == 11)
-        {
-            bool bReady = false;
-            for (int32 I = 0; I < 80 && !bReady; ++I)
-            {
-                const FVector2D P(.14 + .08 * (I % 10), .38 + .055 * (I / 10));
-                FVector Eye,Aim;
-                FHitResult Hit;
-                if (PC->DeprojectScreenPositionToWorld(P.X*Size.X,P.Y*Size.Y,Eye,Aim) &&
-                    Pawn->TraceBrush(GH::Planet::ETool::Fill,Eye,Aim,Hit) == GH::Planet::EBrushResult::Ready)
-                {
-                    bReady = Drag("PackResource1",P) && !View->bBagOpen && View->LastClick.Equals(Hit.ImpactPoint,1.);
-                    break;
-                }
-            }
-            if (!TestTrue(TEXT("泥土松开点与填充命中一致"),bReady)) return true;
-        }
-        else if (Run->Step == 12)
-        {
-            if (State->GetTerrainRevision() <= Run->Revision) return false;
-            if (!TestTrue(TEXT("拖土自动换铲，回填不扣料，地基和四种积木各建一次"),Stock.Revision == 5 &&
-                Pawn->HeldItem() == EGHHeldItem::Shovel && Pawn->GetBuildReply().Operation == 5 &&
-                !View->bBuilding && HasAllMaterials())) return true;
-            Run->Revision = State->GetTerrainRevision();
-            Key(EKeys::Tab);
-        }
-        else if (Run->Step == 13)
-        {
-            if (!EquipAndClosePack("PackGun")) return false;
-            if (!TestTrue(TEXT("换枪不进入建造模式"),View->IsShooting())) return true;
-            Key(EKeys::R);
-            TestTrue(TEXT("试射枪切到炮击"), View->bShell && !View->BuildPreview);
-            Key(EKeys::R);
-            TestFalse(TEXT("返回单发"), View->bShell);
-        }
-        else if (Run->Step == 14)
-        {
-            // 按复制回来的格心投影到屏幕，从真正的左键路径试射，不直接构造射击请求。
-            for (const auto& Piece : State->GetHomePieces())
-            {
-                if (!Piece.Fixed() || Piece.Kind != EPart::Block) continue;
-                for (int32 I = 0; I < Piece.Cells.Num(); I += Block::Stride)
-                {
-                    const auto Cell = Block::Coord(Block::KeyAt(Piece.Cells,I));
-                    FVector2D Pixel;
-                    if (!PC->ProjectWorldLocationToScreen(Piece.Floor.TransformPosition(Block::Center(Cell)),Pixel) ||
-                        !PointAtHome(Pixel/Size,false)) continue;
-                    View->Tick(Geo,Now,0);
-                    if (!View->BuildPreview || View->BuildPreview->BlockTool != uint8(Block::ETool::Shoot)) continue;
-                    // 模拟移动与点击落在同一帧，不能依赖 Tick 预先为本次点击生成射线。
-                    View->BuildPreview.Reset();
-                    if (!TestTrue(TEXT("试射枪左键即时取点，只提交积木射击"),
-                        !View->BrushHit && PointAtHome(Pixel/Size,true) && View->PendingShot == 6)) return true;
-                    ++Run->Step;
-                    return false;
-                }
-            }
-            AddError(TEXT("未找到可供试射的积木"));
-            return true;
-        }
-        else
-        {
-            const auto& Reply = Pawn->GetBuildReply();
-            if (Reply.Operation < 6) return false;
-            TestTrue(TEXT("专服确认试射，没有填土或扣建造材料"),
-                Reply.Operation == 6 && Reply.Result == EPlacement::Ready && Stock.Revision == 5 &&
-                State->GetTerrainRevision() == Run->Revision);
-            return true;
-        }
-        // 两个客户端的自动化发现时间可能不同，预留旁观端加入短动作断言的时间。
-        Run->Next = Now + (Run->Step == 0 ? 5. : .16);
-        ++Run->Step;
-        return false;
-    }));
-    return true;
+    return FGHStockUITestRun::Start(*this,TEXT("FieldPack"));
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHPackActionsTest, "GalaxyHaven.Network.PackActions",
@@ -3675,7 +2056,6 @@ bool FGHWorkPoseTest::RunTest(const FString&)
         double Start = FPlatformTime::Seconds(), Next = 0;
         int32 Step = 0, Wood = 0;
         bool bPickup = false, bCarry = false, bPlace = false;
-        FBagChoice Choice;
         GH::PoseTests::FReadyPair Pair;
     };
     auto Run = MakeShared<FRun>();
@@ -3763,7 +2143,7 @@ bool FGHWorkPoseTest::RunTest(const FString&)
             ++Run->Step;
             break;
         case 3:
-            if (Run->Choice.Waiting(3, "Foundation")) return false;
+            Key(EKeys::Three);
             Run->Next = Now + .8;
             ++Run->Step;
             break;
@@ -3775,11 +2155,13 @@ bool FGHWorkPoseTest::RunTest(const FString&)
             for (double X : {.68,.32,.58,.42,.76,.24,.5})
             for (int32 I = 0; I < 26; ++I)
             {
-                FVector Eye, Aim;
                 FGHBuildRequest Request;
-                FPiece Plan;
-                if (PC->DeprojectScreenPositionToWorld(X*Size.X,(.32 + I*.016)*Size.Y,Eye,Aim) &&
-                    Pawn->PreviewBuild(Eye,Aim,EPart::Foundation,0,Plan,Request,false,1) == EPlacement::Ready &&
+                FConstructionPlan Plan;
+                FGHBuildRequest Intent;
+                Intent.Spec.Material = 1;
+                Intent.Spec.Shape = EGHShape::Cube;
+                if (PC->DeprojectScreenPositionToWorld(X*Size.X,(.32 + I*.016)*Size.Y,Intent.Eye,Intent.Aim) &&
+                    Pawn->PreviewStock(Intent,Plan,Request) == EPlacement::Ready &&
                     Pawn->SubmitBuild(Request))
                 {
                     ++Run->Step;

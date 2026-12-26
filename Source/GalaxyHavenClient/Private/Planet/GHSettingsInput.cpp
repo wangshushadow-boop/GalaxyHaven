@@ -8,14 +8,6 @@ FReply SGHPlanetView::ResumeGame()
     return MouseLook(bWalking && (bCursor!=bInitialCursor ? !bCursor : bMenuLook));
 }
 
-int32 SGHPlanetView::TurnStep(GH::Building::EPart Kind) const
-{
-    using namespace GH::Building;
-    if (Kind == EPart::Module) return 90;
-    const int32 Step=TurnDegrees(*Walker->GetWorld(),Kind);
-    return Kind==EPart::Foundation || Kind==EPart::Wall ? Preferences->Rotation(Kind==EPart::Wall,Step) : Step;
-}
-
 // 背包直接接收指针事件，开包前的鼠标绑定不会再经由 Dispatch 收到松键。
 void GH::Planet::FInputBindings::ReleasePointer(TFunctionRef<void(FKey)> Release)
 {

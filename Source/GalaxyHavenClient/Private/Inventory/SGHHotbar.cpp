@@ -91,6 +91,7 @@ namespace GH::Pack
         {
             if (!Entry.Error.IsEmpty()) continue;
             auto& Key = DesignKeys.AddDefaulted_GetRef();
+            Key.Item = EEntry::Assembly;
             Key.Design = Entry.Id;
             Key.Revision = Entry.Revision;
             Key.Digest = Entry.Digest;
@@ -102,16 +103,14 @@ namespace GH::Pack
     FText SHotbar::Describe(int32 Index) const
     {
         const auto Choice = Get(Index);
-        if (Choice.Spec.Shape != EGHShape::None)
-            return FText::Format(INVTEXT("{0}\n{1}"),Choice.Name(),ModulePrice(Choice.Spec,1,&Pack->Layout()));
         if (!Choice.IsDesign()) return Choice.Name();
         return DesignKeys.Contains(Choice) ? FText::FromString(DesignNames.FindRef(Choice.Design)) :
             INVTEXT("设计已失效，请重新绑定");
     }
 
-    bool SHotbar::BindDesign(const FBinding& Choice)
+    bool SHotbar::BindChoice(const FBinding& Choice)
     {
-        if (!bAllowed || !DesignKeys.Contains(Choice) || !Bindings->Bind(Target,Choice)) return false;
+        if (!bAllowed || (!Choice.IsStock() && !DesignKeys.Contains(Choice)) || !Bindings->Bind(Target,Choice)) return false;
         Version = INDEX_NONE;
         Refresh(Current.Item, Current.Spec);
         return true;
@@ -147,11 +146,8 @@ namespace GH::Pack
             else
             {
                 const auto Choice = Get(I);
-                if (const auto* Def = Building::Module::Find(Choice.Spec.Shape))
+                if (Choice.IsStock())
                 {
-                    const auto Shape = Building::BuildText::Shape(*Def);
-                    const auto Name = Choice.Spec.Material < 8 ? Shape :
-                        FText::Format(INVTEXT("{0} {1}"),Building::BuildText::Material(Choice.Spec.Material),Shape);
                     Icons[I]->SetContent(
                         SNew(SVerticalBox)
                         + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[Pack->Art(Item,32)]
@@ -163,7 +159,7 @@ namespace GH::Pack
                                 [
                                     SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",10))
                                     .ColorAndOpacity(Light)
-                                    .Text(Choice.Spec.Finish ? FText::Format(INVTEXT("{0}*"), Name) : Name)
+                                    .Text(Choice.Name())
                                 ]
                             ]
                         ]);
@@ -174,7 +170,7 @@ namespace GH::Pack
         }
     }
 
-    bool SHotbar::PointAt(FVector2D Point, EEntry Item, bool bDesign)
+    bool SHotbar::PointAt(FVector2D Point, EEntry Item, bool bFromCatalog)
     {
         Target = INDEX_NONE;
         bAllowed = false;
@@ -185,7 +181,7 @@ namespace GH::Pack
         {
             if (!Cells[I]->GetCachedGeometry().IsUnderLocation(Point)) continue;
             Target = I;
-            bAllowed = bDesign || Pack->CanBind(Item);
+            bAllowed = bFromCatalog || Pack->CanBind(Item);
             break;
         }
         return true;
@@ -195,7 +191,7 @@ namespace GH::Pack
     {
         if (bAllowed && BindSlot(Target,Item)) return;
         Pack->Message = Target == INDEX_NONE ? INVTEXT("请拖到快捷格内") :
-            INVTEXT("无法绑定，仅限手持物品、构件、积木材料和建造工具");
+            INVTEXT("可绑定手持工具、武器，或从建造面板拖入方材和组合");
     }
 
     bool SHotbar::BindSlot(int32 Index, EEntry Item)

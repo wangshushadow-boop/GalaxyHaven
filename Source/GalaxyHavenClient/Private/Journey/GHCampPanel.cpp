@@ -9,6 +9,9 @@
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHFieldPack.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHStock.h"
+#include "Building/GHPartShape.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Journey/GHQuestCatalog.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -32,7 +35,7 @@ namespace GH::Camp
         case EGHResult::Success: return TEXT("已完成");
         case EGHResult::Stale: return TEXT("状态已更新，请重新确认");
         case EGHResult::TooFar: return TEXT("请靠近对应站点并避开遮挡");
-        case EGHResult::NoRoom: return TEXT("请先整理背包或腾出空间");
+        case EGHResult::NoRoom: return Command == A::StockCraft ? TEXT("随身建材仓已满") : TEXT("请先整理背包或腾出空间");
         case EGHResult::Missing: return TEXT("缺少所需物品或技能");
         case EGHResult::Busy:
             if (Command == A::Accept) return TEXT("请先完成当前委托");
@@ -54,7 +57,7 @@ namespace GH::Camp
         case EGHResult::Cooldown: return TEXT("请等待冷却或当前动作结束");
         case EGHResult::Exhausted: return TEXT("体力不足");
         case EGHResult::NoTarget: return Command == A::Hunt ? TEXT("附近没有合适的空地") : TEXT("没有可攻击的目标");
-        case EGHResult::NoFloor: return Command == A::Open ? TEXT("请移至平坦空地重新连接") : TEXT("请靠近空地基并确保能看到台面");
+        case EGHResult::NoFloor: return Command == A::Open ? TEXT("请移至平坦空地重新连接") : TEXT("请靠近有连续水平支撑面的平台，并确保能看到台面");
         case EGHResult::Blocked:
             if (Command == A::Mount) return TEXT("收起工具和绞盘，站在平地上再试");
             if (Command == A::Dismount) return TEXT("请在平地上下车");
@@ -99,6 +102,7 @@ namespace GH::Camp
         switch (Command)
         {
         case A::Open: return INVTEXT("连接营地");
+        case A::StockCraft: return INVTEXT("加工方材");
         case A::Harvest: return FText::Format(INVTEXT("采{0} ×{1}"),Pack::Label(Pack::EEntry::Wood),V(EGHParam::WoodYield));
         case A::Mine: return FText::Format(INVTEXT("采{0} ×{1}"),Pack::Label(Pack::EEntry::Metal),V(EGHParam::MetalYield));
         case A::Collect: return INVTEXT("领取工单");
@@ -241,6 +245,93 @@ namespace GH::Camp
             ];
         }
         return Row;
+    }
+
+    static TSharedRef<SWidget> StockBench(TWeakObjectPtr<UGHJourney> Journal, TWeakObjectPtr<UGHInventoryComponent> Bag)
+    {
+        struct FSelection
+        {
+            uint8 Material = 1;
+            EGHShape Shape = EGHShape::Cube;
+            int32 Count = 1;
+        };
+        const auto Pick = MakeShared<FSelection>();
+        const auto Maximum = [Bag,Pick]{
+            return Bag.IsValid() ? Bag->GetSnapshot().MaxStockCraft(Pick->Material, Pick->Shape) : 0;
+        };
+        const auto Step = [](FName Tag, FText Caption, TFunction<void()> Run){
+            return SNew(SButton).Tag(Tag).IsFocusable(false).ButtonStyle(Button()).TextStyle(Action())
+                .ButtonColorAndOpacity(Ink).ForegroundColor(Light).ContentPadding(FMargin(8,5))
+                .Text(Caption).OnClicked_Lambda([Run]{Run(); return FReply::Handled();});
+        };
+        auto Buttons = SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(3,0,9,0)
+            [
+                SNew(STextBlock).ColorAndOpacity(Cyan).Text(INVTEXT("方材工作台"))
+                    .Font(FCoreStyle::GetDefaultFontStyle("Bold",14))
+            ]
+            + SHorizontalBox::Slot().AutoWidth()
+            [
+                SNew(SButton).Tag("StockMaterial").IsFocusable(false).ButtonStyle(Button()).TextStyle(Action())
+                    .ButtonColorAndOpacity(Ink).ForegroundColor(Light).ContentPadding(FMargin(10,5))
+                    .ToolTipText(INVTEXT("切换材质"))
+                    .Text_Lambda([Pick]{ return FText::Format(INVTEXT("{0}  ›"), Building::Module::MaterialName(Pick->Material)); })
+                    .OnClicked_Lambda([Pick]{
+                        Pick->Material = Pick->Material % Stock::MaterialCount + 1;
+                        return FReply::Handled();
+                    })
+            ];
+        for (const auto& Def : Building::Module::Catalog())
+        {
+            const auto Shape = Def.Shape;
+            Buttons->AddSlot().Padding(2,0)
+            [
+                SNew(SButton).Tag(FName(*FString::Printf(TEXT("StockLength%d"),Def.Size.Z)))
+                    .IsFocusable(false).ButtonStyle(Button()).TextStyle(Action()).HAlign(HAlign_Center)
+                    .ButtonColorAndOpacity(Ink).ContentPadding(FMargin(2,5)).Text(Def.Label)
+                    .ForegroundColor_Lambda([Pick,Shape]{return FSlateColor(Pick->Shape == Shape ? Gold : Light);})
+                    .OnClicked_Lambda([Pick,Shape]{Pick->Shape = Shape; return FReply::Handled();})
+            ];
+        }
+        Buttons->AddSlot().AutoWidth()[Step("StockLess", INVTEXT("−"), [Pick]{Pick->Count = FMath::Max(1,Pick->Count-1);})];
+        Buttons->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(6,0)
+        [
+            SNew(STextBlock).ColorAndOpacity(Gold)
+            .Text_Lambda([Pick]{return FText::AsNumber(Pick->Count);})
+        ];
+        Buttons->AddSlot().AutoWidth()[Step("StockMore", INVTEXT("+"), [Pick]{Pick->Count = FMath::Min(Stock::Capacity,Pick->Count+1);})];
+        Buttons->AddSlot().AutoWidth()[Step("StockTen", INVTEXT("+10"), [Pick]{Pick->Count = FMath::Min(Stock::Capacity,Pick->Count+10);})];
+        Buttons->AddSlot().AutoWidth()[Step("StockMax", INVTEXT("最大"), [Pick,Maximum]{Pick->Count = FMath::Max(1,Maximum());})];
+        Buttons->AddSlot().AutoWidth().Padding(6,0,0,0)
+        [
+            SNew(SButton).Tag("StockCraft").IsFocusable(false).ButtonStyle(Button()).TextStyle(Action())
+            .ButtonColorAndOpacity(Cyan).ForegroundColor(Ink).ContentPadding(FMargin(12,5))
+            .Text(INVTEXT("批量加工"))
+            .IsEnabled_Lambda([Journal,Pick,Maximum,Bag]{
+                return CanCommand(Journal,A::StockCraft) && Pick->Count <= Maximum() &&
+                    Journal->Last().Inventory <= Bag->GetSnapshot().Revision;
+            })
+            .OnClicked_Lambda([Journal,Pick]{
+                if (CanCommand(Journal,A::StockCraft))
+                    Journal->SendStockCraft(Pick->Material,Pick->Shape,Pick->Count);
+                return FReply::Handled();
+            })
+        ];
+        return SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight()[Buttons]
+            + SVerticalBox::Slot().AutoHeight().Padding(4,3)
+            [
+                SNew(STextBlock).ColorAndOpacity(Light).Font(FCoreStyle::GetDefaultFontStyle("Regular",12))
+                .Text_Lambda([Bag,Pick,Maximum]{
+                    if (!Bag.IsValid()) return FText::GetEmpty();
+                    Inventory::FAmounts Cost{};
+                    Stock::GetIngredients(Pick->Material,Pick->Shape,Cost);
+                    for (auto& Amount : Cost) Amount *= Pick->Count;
+                    return FText::Format(INVTEXT("消耗 {0}     ·     最多可做 {1} 根     ·     随身建材仓现有 {2} 根"),
+                        FText::FromString(OrderMaterials(MakeArrayView(Cost.data(),int32(Cost.size())))),
+                        Maximum(),Bag->GetSnapshot().StockCount(Pick->Material,Pick->Shape));
+                })
+            ];
     }
 
     static FText DefinitionText(const FGHJourneyDefinition& Entry, const UWorld* World)
@@ -698,7 +789,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
         + SVerticalBox::Slot().AutoHeight()[SNew(SCampEntries, Journal, A::CraftRecipe)]
         + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Wear,A::Remove})]
         + SVerticalBox::Slot().AutoHeight()
-        [Line([]{return INVTEXT("靠近空地基建造设施，每人限一座");},Muted)]
+        [Line([]{return INVTEXT("在已接地的水平平台上建造设施，每人限一座");},Muted)]
         + SVerticalBox::Slot()[SNew(SCampEntries, Journal, A::BuildMill)];
 
     auto Shop = SNew(SVerticalBox)
@@ -711,7 +802,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
         [
             SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)
             [
-                SNew(SBox).WidthOverride(850).HeightOverride(585)
+                SNew(SBox).WidthOverride(850).HeightOverride(650)
                 [
                     SNew(SBorder).BorderImage(Frame()).Padding(18,12)
                     [
@@ -768,6 +859,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                                 })
                             ]
                         ]
+                        + SVerticalBox::Slot().AutoHeight().Padding(6,0,6,5)[StockBench(Journal,Bag)]
                         + SVerticalBox::Slot().FillHeight(1.18f)
                         [
                             SNew(SHorizontalBox)

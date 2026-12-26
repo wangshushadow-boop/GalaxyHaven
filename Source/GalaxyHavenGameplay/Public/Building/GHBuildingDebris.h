@@ -19,12 +19,6 @@ struct GALAXYHAVENGAMEPLAY_API FGHDebrisMember
     uint8 Kind = 0;
 
     UPROPERTY()
-    uint8 Slot = 0;
-
-    UPROPERTY()
-    int32 Level = 0;
-
-    UPROPERTY()
     uint8 Rotation = 0;
 
     UPROPERTY()
@@ -39,41 +33,13 @@ struct GALAXYHAVENGAMEPLAY_API FGHDebrisMember
     UPROPERTY()
     FGHPartSpec Spec;
 
+    UPROPERTY() FQuat Twist = FQuat::Identity;
+    UPROPERTY() FVector SubCm = FVector::ZeroVector;
+
     UPROPERTY()
     FIntVector LocalCm = FIntVector::ZeroValue;
 
-    UPROPERTY()
-    FIntPoint Offset = FIntPoint::ZeroValue;
-
-    UPROPERTY()
-    double FoundationDepth = 0;
-
-    UPROPERTY()
-    int32 WallId = 0;
-
-    UPROPERTY()
-    uint64 WallCover = 0;
-
-    UPROPERTY()
-    bool bStone = false;
-
-    UPROPERTY()
-    EGHWallSurface Surface = EGHWallSurface::Stone;
-
-    UPROPERTY()
-    int32 WallDefinitionId = 0;
-
-    UPROPERTY()
-    bool bLeftStairs = false;
-
-    UPROPERTY()
-    bool bDoorFrame = false;
-
-    // 格表随建造版本分块传输。两条复制通道会合时，从已确认片段恢复。
-    UPROPERTY(NotReplicated)
-    TArray<uint8> Cells;
-    TArray<FGHWallDamage> WallDamage;
-    uint64 WallCoverCuts = 0;
+    // 钻损通过方材增量同步，和动态组初始数据会合后再生成残件几何。
     FGHDrillShape Drill;
 
     // 构件局部原点相对于整组刚体的姿态，组合碰撞和客户端模型共用。
@@ -83,7 +49,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHDebrisMember
     GH::Building::FPiece Piece() const;
 };
 
-// 联机测试按目标保留权威接触峰值，避免后续撞到地基时覆盖短墙记录。
+// 联机测试按目标保留权威接触峰值，避免后续碰撞覆盖先前记录。
 USTRUCT()
 struct FGHImpactTrace
 {
@@ -105,6 +71,17 @@ struct FGHImpactTrace
     bool bQueued = false;
 };
 
+// 构件明细随建筑版本分页传输，刚体只需标识本次脱落的组。
+USTRUCT()
+struct FGHDebrisRelease
+{
+    GENERATED_BODY()
+
+    UPROPERTY() int32 GroupId = 0;
+    UPROPERTY() int32 MemberCount = 0;
+    UPROPERTY() int32 TerrainRevision = 0;
+};
+
 // 成员在释放时冻结，此后整组仅复制一个根刚体的运动。
 UCLASS()
 class GALAXYHAVENGAMEPLAY_API AGHBuildingDebris : public AActor
@@ -116,7 +93,7 @@ public:
     virtual void Tick(float DeltaSeconds) override;
     virtual void OnRep_ReplicatedMovement() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
-    int32 GetGroupId() const { return Members.IsEmpty() ? 0 : Members[0].Id; }
+    int32 GetGroupId() const { return Release.GroupId; }
     const TArray<FGHDebrisMember>& GetMembers() const { return Members; }
     bool IsActiveGroup() const { return bActive; }
 #if WITH_DEV_AUTOMATION_TESTS
@@ -132,17 +109,25 @@ private:
     void Prepare(const TArray<GH::Building::FPiece>& Parts, TConstArrayView<int32> Indices);
     void Reconcile(AGHHomeScene& Scene);
     UFUNCTION()
-    void OnRep_Members();
+    void OnRep_Release();
 
-    UPROPERTY(ReplicatedUsing=OnRep_Members)
+    UPROPERTY(ReplicatedUsing=OnRep_Release)
+    FGHDebrisRelease Release;
+
     TArray<FGHDebrisMember> Members;
-
-    UPROPERTY(ReplicatedUsing=OnRep_Members)
-    int32 ReleaseTerrainRevision = 0;
 
     friend class UGHBuildingBox;
     UPROPERTY(Replicated)
     TArray<FGHImpactTrace> ImpactTraces;
 
+    UFUNCTION()
+    void OnDebrisHit(UPrimitiveComponent* Body, AActor* OtherActor, UPrimitiveComponent* OtherBody,
+        FVector NormalImpulse, const FHitResult& Hit);
+    bool TrySplit(double ImpactSpeed, FVector LocalPoint);
+
+    static constexpr float MovingHz = 12.f;
+    static constexpr float SleepingHz = 1.f;
+    double PendingSpeed = 0.;
+    FVector PendingPoint = FVector::ZeroVector;
     bool bActive = false;
 };

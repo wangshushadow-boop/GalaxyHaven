@@ -1,6 +1,11 @@
 #include "Planet/GHHomeScene.h"
+#include "Algo/Unique.h"
+#include "Building/GHSupportIndex.h"
+#include "Building/GHAssemblyRefit.h"
+#include "Building/GHBuildValidation.h"
+#include "PhysicsEngine/BodySetup.h"
+#include "Building/GHPartShape.h"
 #include "Building/GHBuildingDebris.h"
-#include "Building/GHBlockGeometry.h"
 #include "Planet/GHHomeGeometry.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHFallenRock.h"
@@ -183,12 +188,8 @@ bool AGHHomeScene::RestoreDebris()
 {
     // 记录按 ID 递增追加，首项就是组根。沿用脱落时的成员相对变换，只恢复一次整组运动。
     auto& Parts = State->HomePieces;
-    TMap<int32, TArray<int32>> Groups;
-    for (int32 I = 0; I < Parts.Num(); ++I)
-        if (Parts[I].GroupId && !Parts[I].bRemoved) Groups.FindOrAdd(Parts[I].GroupId).Add(I);
-
     TArray<AGHBuildingDebris*> Created;
-    for (const auto& Pair : Groups)
+    for (const auto& Pair : DebrisIndices)
     {
         const auto& Root = Parts[Pair.Value[0]];
         if (Root.Id != Pair.Key || !Root.Motion) break;
@@ -208,12 +209,12 @@ bool AGHHomeScene::RestoreDebris()
         if (Root.Motion->bSleeping) Body->PutAllRigidBodiesToSleep();
         Created.Add(Group);
     }
-    if (Created.Num() != Groups.Num())
+    if (Created.Num() != DebrisIndices.Num())
     {
         for (auto* Group : Created) Group->Destroy();
         return false;
     }
-    for (const auto& Pair : Groups) Parts[Pair.Value[0]].Motion.Reset();
+    for (const auto& Pair : DebrisIndices) Parts[Pair.Value[0]].Motion.Reset();
     return true;
 }
 
@@ -224,171 +225,169 @@ void AGHHomeScene::RemoveBuilding(UGHBuildingBox& Box)
     Box.DestroyComponent();
 }
 
-// 仅在同一静态片改形时使用。先保留完整分块的盒与可见面，剩余的由 SyncBuildings 补建。
-void AGHHomeScene::RefreshBlock(const GH::Building::FPiece& Old, GH::Building::FPiece& Next)
+UGHBuildingBox* AGHHomeScene::MakeStockBody(const GH::Building::FPiece& Part)
 {
-    namespace B = GH::Building::Block;
-    auto* Root = Old.Body.Get();
-    Next.Body.Reset();
-    if (!Root) return;
-    TSet<int32> Collision;
-    const auto Visuals = B::DirtyChunks(Old.Cells,Next.Cells,&Collision);
-    const auto Changed = [&](const UGHBuildingBox& Box)
+    UGHBuildingBox* Root = nullptr;
+    const auto Pose = Part.Pose();
+    for (const auto& Shape : Part.CollisionBoxes())
     {
-        // 取盒中心定位块。合并盒不会跨块，中心不会落在块界上。
-        const FVector C = Next.Floor.InverseTransformPosition(Box.GetComponentLocation());
-        const FIntVector P(FMath::FloorToInt(C.Y/B::Size), FMath::FloorToInt(C.Z/B::Size),
-            FMath::FloorToInt(-C.X/B::Size));
-        return Collision.Contains(B::Chunk(P));
-    };
-    const auto Attachments = Root->GetAttachChildren();
-    UGHBuildingBox* Keep = Changed(*Root) ? nullptr : Root;
-    for (USceneComponent* Child : Attachments)
-    {
-        if (auto* Box = Cast<UGHBuildingBox>(Child))
+        auto* Box = NewObject<UGHBuildingBox>(this);
+        Box->SetMobility(EComponentMobility::Static);
+        if (Root) Box->SetupAttachment(Root);
+        else Root = Box;
+        Box->SetWorldTransform(FTransform(Pose.GetRotation(),Pose.TransformPosition(Shape.Center)));
+        Box->InitBoxExtent(Shape.Extent);
+        Box->SetCollisionObjectType(ECC_WorldDynamic);
+        // 只在暂存阶段忽略碰撞。整笔提交后仍由实体盒阻挡人物、射线和物理物体。
+        Box->SetCollisionResponseToAllChannels(ECR_Ignore);
+        Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+        Box->SetGenerateOverlapEvents(false);
+        Box->RegisterComponent();
+        const auto* Setup = Box->GetBodySetup();
+        if (!Box->IsRegistered() || !Setup || !Setup->AggGeom.GetElementCount() ||
+            !Box->GetBodyInstance() || !Box->GetBodyInstance()->IsValidBodyInstance())
         {
-            if (Changed(*Box)) Box->DestroyComponent();
-            else if (!Keep) Keep = Box;
-        }
-        else
-        {
-            for (int32 I : Visuals)
-                if (Child->ComponentHasTag(B::VisualTag(I)))
-                {
-                    Child->DestroyComponent();
-                    break;
-                }
+            RemoveBuilding(*Root);
+            return nullptr;
         }
     }
-    if (!Keep)
-    {
-        RemoveBuilding(*Root);
-        return;
-    }
-    if (Keep != Root)
-    {
-        Keep->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
-        const auto Retained = Root->GetAttachChildren();
-        for (USceneComponent* Child : Retained)
-            Child->AttachToComponent(Keep,FAttachmentTransformRules::KeepWorldTransform);
-        Root->DestroyComponent();
-    }
-    Next.Body = Keep;
-    ChangedBoxes.Add(Next.Id,MoveTemp(Collision));
-}
-
-UGHBuildingBox* AGHHomeScene::MakeStaticBox(const FTransform& Pose, const GH::Building::Wall::FBoxPart& Shape,
-    UGHBuildingBox* Parent, bool bEnabled)
-{
-    auto* Box = NewObject<UGHBuildingBox>(this);
-    Box->SetMobility(EComponentMobility::Static);
-    if (Parent) Box->SetupAttachment(Parent);
-    Box->SetWorldTransform(FTransform(Pose.GetRotation(), Pose.TransformPosition(Shape.Center)));
-    Box->InitBoxExtent(Shape.Extent);
-    Box->SetCollisionObjectType(ECC_WorldDynamic);
-    Box->SetCollisionResponseToAllChannels(ECR_Block);
-    Box->SetCollisionEnabled(bEnabled ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
-    Box->SetGenerateOverlapEvents(false);
-    Box->RegisterComponent();
-    return Box;
+    return Root;
 }
 
 bool AGHHomeScene::CommitConstruction(TArray<GH::Building::FPiece>& Added, TFunctionRef<bool()> Charge,
-    TConstArrayView<int32> Retired, TConstArrayView<GH::Building::FPiece> Regrouped)
+    TConstArrayView<int32> Retired, TConstArrayView<GH::Building::FPiece> Regrouped,
+    TConstArrayView<GH::Building::FPiece> Updates)
 {
     if (!State.IsValid() || !State->HasAuthority() || !IsReady() ||
-        (Added.IsEmpty() && Retired.IsEmpty() && Regrouped.IsEmpty())) return false;
+        (Added.IsEmpty() && Retired.IsEmpty() && Regrouped.IsEmpty() && Updates.IsEmpty())) return false;
     int32 Previous = INDEX_NONE;
     for (int32 Index : Retired)
     {
-        if (Index <= Previous || !State->HomePieces.IsValidIndex(Index) || !State->HomePieces[Index].Fixed())
+        if (Index <= Previous || !State->HomePieces.IsValidIndex(Index) || !State->HomePieces[Index].Fixed() ||
+            GH::Building::CheckDismantle(*GetWorld(),State->HomePieces[Index]) != GH::Building::EPlacement::Ready)
             return false;
         Previous = Index;
     }
-    TArray<int32> Indices;
-    if (!Regrouped.IsEmpty())
-    {
-        TMap<int32,int32> Fixed;
-        for (int32 I = 0; I < State->HomePieces.Num(); ++I)
-            if (State->HomePieces[I].Fixed()) Fixed.Add(State->HomePieces[I].Id,I);
-        for (int32 Index : Retired) Fixed.Remove(State->HomePieces[Index].Id);
-        for (const auto& P : Regrouped)
-        {
-            int32 Index;
-            if (!Fixed.RemoveAndCopyValue(P.Id,Index)) return false;
-            Indices.Add(Index);
-        }
-    }
-    // 注册阶段关闭碰撞和回调，尚不占用世界编号。付款前任何失败都只需释放临时组件。
-    TArray<UGHBuildingBox*> Boxes;
-    TArray<int32> Ends;
-    const auto Abort = [&]()
-    {
-        for (int32 I = Boxes.Num()-1; I >= 0; --I) Boxes[I]->DestroyComponent();
-        return false;
-    };
-    for (const auto& Part : Added)
-    {
-#if WITH_DEV_AUTOMATION_TESTS
-        if (Ends.Num() == FailBlueprintPart) return Abort();
-#endif
-        if (!Part.Fixed() || Part.Body.IsValid()) return Abort();
-        UGHBuildingBox* Root = nullptr;
-        const FTransform Pose = Part.Pose();
-        for (const auto& Shape : Part.CollisionBoxes())
-        {
-            auto* Box = MakeStaticBox(Pose, Shape, Root, false);
-            Boxes.Add(Box);
-            if (!Box->IsRegistered()) return Abort();
-            if (!Root) Root = Box;
-        }
-        if (!Root) return Abort();
-        Ends.Add(Boxes.Num());
-    }
-    if (!Charge()) return Abort();
-
-    for (int32 I = 0; I < Regrouped.Num(); ++I)
-        State->HomePieces[Indices[I]].AssemblyPath = Regrouped[I].AssemblyPath;
+    using namespace GH::Building;
+    // 在单一副本上同时检查撤下、新装和同 ID 修改。残件准备与扣款在 ResolveSupports 中只提交一次。
+    auto Model = State->HomePieces;
+    TArray<int32> Indices, ChangedIds, GeometryIndices;
+    TMap<int32,int32> Fixed;
+    if (Regrouped.Num() || Updates.Num())
+        for (int32 I = 0; I < Model.Num(); ++I)
+            if (Model[I].Fixed()) Fixed.Add(Model[I].Id,I);
     for (int32 Index : Retired)
     {
-        auto& Old = State->HomePieces[Index];
-        Old.bRemoved = true;
-        if (auto* Body = Old.Body.Get()) RemoveBuilding(*Body);
-        Old.Body.Reset();
+        auto& P = Model[Index];
+        P.bRemoved = true;
+        Fixed.Remove(P.Id);
+        Indices.Add(Index);
+        ChangedIds.Add(P.Id);
+    }
+    for (const auto& P : Regrouped)
+    {
+        int32 Index;
+        if (!Fixed.RemoveAndCopyValue(P.Id,Index)) return false;
+        Model[Index].AssemblyPath = P.AssemblyPath;
         Indices.Add(Index);
     }
-    int32 NextBox = 0;
-    for (int32 I = 0; I < Added.Num(); ++I)
+    bool bReanchored = false;
+    for (const auto& P : Updates)
     {
-        const int32 Index = State->HomePieces.Add(MoveTemp(Added[I]));
-        Indices.Add(Index);
-        for (; NextBox < Ends[I]; ++NextBox)
+        int32 Index;
+        if (!Fixed.RemoveAndCopyValue(P.Id,Index) || !P.Fixed() || !Validation::ValidPlacement(P)) return false;
+        auto& Old = Model[Index];
+        if (P.FloorId != Old.FloorId)
         {
-            Boxes[NextBox]->Bind(Index);
-            Boxes[NextBox]->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+            if (!GH::Building::Blueprint::MayReanchor(Old,P)) return false;
+            bReanchored = true;
+        }
+        else if (!P.Floor.Equals(Old.Floor)) return false;
+        if (P.Rotation != Old.Rotation ||
+            P.Spec.Shape != Old.Spec.Shape || P.Spec.Material != Old.Spec.Material ||
+            P.Spec.StartCm < Old.Spec.StartCm || Module::EndCm(P.Spec)>Module::EndCm(Old.Spec)) return false;
+        if (P.Spec != Old.Spec || !P.Pose().Equals(Old.Pose()) || P.Drill != Old.Drill)
+        {
+            if (CheckDismantle(*GetWorld(),Old) != EPlacement::Ready) return false;
+            GeometryIndices.Add(Index);
+        }
+        const auto Body = Old.Body;
+        Old = P;
+        Old.Body = Body;
+        Indices.Add(Index);
+        ChangedIds.Add(P.Id);
+    }
+    for (int32 I=0; I<Added.Num(); ++I)
+    {
+        const auto& P = Added[I];
+        if (!P.Fixed() || P.Body.IsValid() || !Validation::ValidPlacement(P) ||
+            (Model.Num() && P.Id<=Model.Last().Id)) return false;
+        GeometryIndices.Add(Model.Num());
+        Indices.Add(Model.Add(P));
+        ChangedIds.Add(P.Id);
+    }
+    if (bReanchored)
+    {
+        TMap<int32,const FPiece*> Roots;
+        for (const auto& P : Model)
+            if (P.GroundModule()) Roots.Add(P.Id,&P);
+        for (const auto& P : Model)
+        {
+            const auto* Root = Roots.Find(P.FloorId);
+            if (!Root || !(*Root)->Floor.Equals(P.Floor)) return false;
         }
     }
-    // 发布时要按本次梁柱接管后的实体复查挂点。已准备的组件也只通知一次。
-    SyncBuildings(State->HomePieces.Num() - Added.Num());
-    State->PublishPieces(Indices);
-    return true;
+    TArray<int32> Linked;
+    if (!RebuildContacts(Model,ChangedIds,Linked,!GeometryIndices.IsEmpty())) return false;
+    Indices.Append(Linked); // 与断裂、脱落的变更在提交前统一去重。
+    // 结构解算后只准备实际留在原位的件。失败时销毁本笔临时碰撞，原碰撞和库存保持不变。
+    TArray<UGHBuildingBox*> Staged;
+    const auto StageAndCharge = [&]()
+    {
+        for (const int32 Index : GeometryIndices)
+        {
+            auto& Part = Model[Index];
+            if (!Part.Fixed()) continue;
+#if WITH_DEV_AUTOMATION_TESTS
+            if (FailBlueprintPart >= 0 && Index-State->HomePieces.Num() == FailBlueprintPart) return false;
+#endif
+            auto* Box = MakeStockBody(Part);
+            if (!Box) return false;
+            Staged.Add(Box);
+            Part.Body = Box;
+        }
+        return Charge();
+    };
+    if (State->ResolveSupports(Model,MoveTemp(Indices),{},nullptr,StageAndCharge)) return true;
+    for (auto* Box : Staged) RemoveBuilding(*Box);
+    return false;
 }
 
-void AGHHomeScene::SyncBuildings(int32 FirstStaged)
+void AGHHomeScene::SyncBuildings(TConstArrayView<int32> Changed)
 {
-    TArray<int32> Dirty;
-    GH::Building::Wall::RefreshCovers(State->HomePieces, &Dirty);
-    for (int32 Index : Dirty)
-    {
-        auto& WallPart = State->HomePieces[Index];
-        if (auto* Root = WallPart.Body.Get()) RemoveBuilding(*Root);
-        WallPart.Body.Reset();
-    }
     const auto& Parts = State->GetHomePieces();
-    for (int32 I = 0; I < Parts.Num(); ++I)
+    const int32 Count = Changed.IsEmpty() ? Parts.Num() : Changed.Num();
+    for (int32 Slot = 0; Slot < Count; ++Slot)
     {
+        const int32 I = Changed.IsEmpty() ? Slot : Changed[Slot];
         const auto& Part = Parts[I];
-        const auto* Mask = ChangedBoxes.Find(Part.Id);
+        if (Part.Fixed() && Part.Kind == GH::Building::EPart::Module &&
+            (!Part.Body.IsValid() || Part.Body->PieceIndex == INDEX_NONE))
+        {
+            auto* Root = Part.Body.IsValid() ? Part.Body.Get() : MakeStockBody(Part);
+            if (!ensure(Root)) continue;
+            State->HomePieces[I].Body.Reset();
+            const auto Enable = [I](UGHBuildingBox* Box)
+            {
+                Box->SetCollisionResponseToAllChannels(ECR_Block);
+                Box->Bind(I);
+            };
+            Enable(Root);
+            for (USceneComponent* Child : Root->GetAttachChildren())
+                if (auto* Box = Cast<UGHBuildingBox>(Child)) Enable(Box);
+            OnBuildingAdded.Broadcast(*Root,Part);
+            continue;
+        }
         if (auto* Existing = Part.Body.Get())
         {
             if (!Part.Fixed()) RemoveBuilding(*Existing);
@@ -398,29 +397,45 @@ void AGHHomeScene::SyncBuildings(int32 FirstStaged)
                 for (USceneComponent* Child : Existing->GetAttachChildren())
                     if (auto* Box = Cast<UGHBuildingBox>(Child)) Box->PieceIndex = I;
             }
-            if (!Mask)
-            {
-                if (I >= FirstStaged && Part.Fixed()) OnBuildingAdded.Broadcast(*Existing, Part);
-                continue;
-            }
         }
-        if (!Part.Fixed()) continue;
-        // 同片的盒共用构件下标。第一只盒负责挂接整片模型及其余碰撞。
-        const FTransform Pose = Part.Pose();
-        const auto Shapes = Mask ? GH::Building::Block::Boxes(Part.Cells,Mask) : Part.CollisionBoxes();
-        for (const auto& Shape : Shapes)
-        {
-            MakeStaticBox(Pose, Shape, Part.Body.Get(), true)->Bind(I);
-        }
-        OnBuildingAdded.Broadcast(*Part.Body.Get(), Part);
     }
-    ChangedBoxes.Reset();
-    SyncDebris();
+    SyncDebris(Changed);
     for (auto* Pawn : TActorRange<AGHPlanetCharacter>(GetWorld()))
         Pawn->GetCharacterMovement()->bForceNextFloorCheck = true;
 }
 
-void AGHHomeScene::SyncDebris()
+void AGHHomeScene::SyncDebris(TConstArrayView<int32> Changed)
 {
-    for (auto* Group : TActorRange<AGHBuildingDebris>(GetWorld())) Group->Reconcile(*this);
+    const auto& Parts = State->GetHomePieces();
+    const bool bAll = Changed.IsEmpty();
+    if (bAll) DebrisIndices.Reset();
+    TSet<int32> Groups;
+    const int32 Count = bAll ? Parts.Num() : Changed.Num();
+    for (int32 Slot = 0; Slot < Count; ++Slot)
+    {
+        const int32 I = bAll ? Slot : Changed[Slot];
+        const auto& Part = Parts[I];
+        // 整组被拆走时组号已清零，仍可用原组首件的稳定编号撤下旧索引。
+        if (!bAll && DebrisIndices.Contains(Part.Id)) Groups.Add(Part.Id);
+        if (Part.GroupId && !Part.bRemoved && !Part.Body.IsValid())
+        {
+            DebrisIndices.FindOrAdd(Part.GroupId).Add(I);
+            if (!bAll) Groups.Add(Part.GroupId);
+        }
+    }
+    if (!bAll && Groups.IsEmpty()) return;
+    for (int32 Id : Groups)
+    {
+        auto& Members = DebrisIndices.FindChecked(Id);
+        Members.RemoveAll([&](int32 I) { return Parts[I].GroupId != Id || Parts[I].bRemoved; });
+        if (Members.IsEmpty()) DebrisIndices.Remove(Id);
+        else
+        {
+            Members.Sort();
+            Members.SetNum(Algo::Unique(Members), EAllowShrinking::No);
+        }
+    }
+    // 刚体和建筑版本可能先后到达，包含尚未激活的组。
+    for (auto* Group : TActorRange<AGHBuildingDebris>(GetWorld()))
+        if (bAll || Groups.Contains(Group->GetGroupId())) Group->Reconcile(*this);
 }

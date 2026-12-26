@@ -23,11 +23,10 @@ namespace GH::Pack
         void Refresh(EEntry Active, FGHPartSpec Spec = {});
         FBinding Get(int32 Index) const { return Bindings->Get(Index); }
         FBinding Selection(EEntry Item) const { return Bindings->Selection(Item); }
-        bool Choose(EEntry Item, FGHPartSpec Spec) { return Bindings->Choose(Item, Spec); }
-        bool PointAt(FVector2D Point, EEntry Item, bool bDesign = false);
+        bool PointAt(FVector2D Point, EEntry Item, bool bFromCatalog = false);
         void ReloadDesigns();
         FText DesignName(FGuid Id) const { return FText::FromString(DesignNames.FindRef(Id)); }
-        bool BindDesign(const FBinding& Choice);
+        bool BindChoice(const FBinding& Choice);
         FText Describe(int32 Index) const;
         const TArray<FBinding>& Designs() const { return DesignKeys; }
         void SetActiveDesign(FBinding Choice) { ActiveDesign = Choice; }

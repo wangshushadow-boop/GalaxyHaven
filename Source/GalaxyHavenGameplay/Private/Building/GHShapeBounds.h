@@ -51,6 +51,14 @@ namespace GH::Building::Validation
         }
 
         const FBox& operator[](int32 I) const { return Boxes[I]; }
+        FBox GetRegion() const { return Nodes.IsEmpty() ? FBox(ForceInit) : Nodes[0].Bounds; }
+
+#if WITH_DEV_AUTOMATION_TESTS
+        SIZE_T GetAllocatedSize() const
+        {
+            return Boxes.GetAllocatedSize()+Order.GetAllocatedSize()+Nodes.GetAllocatedSize();
+        }
+#endif
 
         void Find(const FBox& Region, FHits& Hits, int32 Before = MAX_int32) const
         {

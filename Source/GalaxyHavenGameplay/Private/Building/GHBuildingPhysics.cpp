@@ -1,8 +1,10 @@
 #include "Building/GHHomeBuilding.h"
+#include "Building/GHBuildPreview.h"
 #include "Building/GHModuleGround.h"
-#include "Building/GHBlueprintLoadCheck.h"
+#include "Algo/Unique.h"
+#include "Algo/BinarySearch.h"
 #include "Building/GHBuildingLoad.h"
-#include "Building/GHBlockTypes.h"
+#include "Building/GHSupportIndex.h"
 #include "Building/GHBuildingDebris.h"
 #include "Engine/World.h"
 #include "Debug/GHDebug.h"
@@ -16,12 +18,13 @@ using namespace GH::Building;
 
 EPlacement GH::Building::CheckDismantle(UWorld& World, const FPiece& Target)
 {
-    if (!Target.GroupId && Target.Kind == EPart::Foundation && AGHFieldStation::InUse(World, Target.Id))
+    if (!Target.GroupId &&
+        AGHFieldStation::InUse(World, Target.Id))
         return EPlacement::MillInUse;
     return EPlacement::Ready;
 }
 
-bool AGHGalaxyGameState::Dismantle(const FPiece& Target)
+bool AGHGalaxyGameState::Dismantle(const FPiece& Target, TFunctionRef<bool()> CommitCost)
 {
     auto* Scene = GetHomeScene();
     if (!HasAuthority() || !Scene || !Scene->IsReady()) return false;
@@ -29,18 +32,16 @@ bool AGHGalaxyGameState::Dismantle(const FPiece& Target)
     {
         auto* Group = Scene->FindDebris(Target.GroupId);
         if (!Group || !Group->IsActiveGroup()) return false;
-        TArray<int32> Changed;
-        for (int32 I = 0; I < HomePieces.Num(); ++I)
-            if (HomePieces[I].GroupId == Target.GroupId) Changed.Add(I);
-        if (Changed.Num() != Group->GetMembers().Num() || !Group->Destroy()) return false;
+        const auto Changed = Scene->DebrisIndices.FindRef(Target.GroupId);
+        if (Changed.Num() != Group->GetMembers().Num() || !CommitCost()) return false;
+        Group->Destroy();
         for (int32 I : Changed)
         {
             HomePieces[I].GroupId = 0;
             HomePieces[I].bRemoved = true;
-            if (HomePieces[I].Kind == EPart::Block) HomePieces[I].Cells.Empty();
         }
         PublishPieces(Changed);
-        Scene->SyncBuildings();
+        Scene->SyncBuildings(Changed);
         return true;
     }
 
@@ -51,75 +52,64 @@ bool AGHGalaxyGameState::Dismantle(const FPiece& Target)
         return false;
     auto Pending = HomePieces;
     Pending[Index].bRemoved = true;
-    return ResolveSupports(Pending, {Index});
+    TArray<int32> Changed;
+    RebuildContacts(Pending,MakeArrayView(&Target.Id,1),Changed);
+    Changed.AddUnique(Index);
+    return ResolveSupports(Pending,MoveTemp(Changed),{},nullptr,CommitCost);
 }
 
-bool AGHGalaxyGameState::BreakJoint(int32 UpperId, int32 LowerId)
+bool AGHGalaxyGameState::BreakJoint(int32 UpperId, int32 LowerId, int32 JointIndex)
 {
     if (!HasAuthority() || UpperId <= 0 || LowerId <= 0 || UpperId == LowerId) return false;
     const int32 Index = HomePieces.IndexOfByPredicate([&](const FPiece& P) { return P.Fixed() && P.Id == UpperId; });
     const auto* Lower = HomePieces.FindByPredicate([&](const FPiece& P) { return P.Fixed() && P.Id == LowerId; });
     if (Index == INDEX_NONE || !Lower || !Lower->Supports(HomePieces[Index])) return false;
+    TArray<FGHBrokenFace> Cut;
+    if (JointIndex != INDEX_NONE && HomePieces[Index].Kind == EPart::Module)
+    {
+        int32 Selected = 0;
+        if (SelectJoint(HomePieces, HomePieces[Index], JointIndex, Selected, nullptr, &Cut) != EPlacement::Ready ||
+            Selected != LowerId || Cut.Num() > FGHBrokenFace::MaxFaces - HomePieces[Index].BrokenFaces.Num())
+            return false;
+    }
     auto Pending = HomePieces;
-    Pending[Index].BrokenSupports.Add(LowerId);
+    if (Cut.IsEmpty()) Pending[Index].BrokenSupports.Add(LowerId);
+    else Pending[Index].BrokenFaces.Append(Cut);
     return ResolveSupports(Pending, {Index});
 }
 
 bool AGHGalaxyGameState::ResolveSupports(TArray<FPiece>& Pending, TArray<int32> Changed,
-    TConstArrayView<FImpact> Impacts, const FVector* BlastCenter, TFunctionRef<bool()> CommitCost,
-    TConstArrayView<int32> LocalToWorld)
+    TConstArrayView<FImpact> Impacts, const FVector* BlastCenter, TFunctionRef<bool()> CommitCost)
 {
     auto* Scene = GetHomeScene();
     if (!HasAuthority() || !Scene || !Scene->IsReady() || Changed.IsEmpty() || BuildRevision == MAX_int32)
         return false;
-    // 断边会把原本连通的多根结构分成两侧。先合并编辑前后的影响域，再以新结构分别复核。
+    // 同时覆盖编辑前后的接头。断开的各侧一起求解，没有接头的分量不会互相传力。
     TSet<int32> Roots;
-    for (int32 Index : Changed) Roots.Add(Pending[Index].FloorId);
-    Load::ExpandFloors(Roots, HomePieces, Pending);
-    auto Floors = Roots.Array();
-    Floors.Sort();
-
-    // 积木只暂存所属地基。跨根时补入影响域中的其他静态件，提交仍映射到原世界下标。
-    TArray<int32> ExpandedIndices;
-    if (!LocalToWorld.IsEmpty() && Floors.Num() > 1)
+    for (int32 Index : Changed)
     {
-        const int32 SourceFloorId = Pending[Changed[0]].FloorId;
-        ExpandedIndices.Append(LocalToWorld.GetData(), LocalToWorld.Num());
-        for (int32 I = 0; I < HomePieces.Num(); ++I)
-        {
-            const auto& Part = HomePieces[I];
-            if (Part.Fixed() && Part.FloorId != SourceFloorId && Roots.Contains(Part.FloorId))
-            {
-                ExpandedIndices.Add(I);
-                Pending.Add(Part);
-            }
-        }
-        LocalToWorld = ExpandedIndices;
+        Load::Include(Roots,Pending[Index],HomePieces);
+        if (HomePieces.IsValidIndex(Index)) Roots.Add(HomePieces[Index].FloorId);
     }
+    auto Members = Load::Members(Roots,HomePieces,GetBuildingGrid());
+    Members.Append(Changed);
+    Members.Sort();
+    Members.SetNum(Algo::Unique(Members),EAllowShrinking::No);
+    TArray<TArray<int32>> Groups;
+    if (!EvaluateStock(Pending,Members,LoadRules(*GetWorld()),Groups,Changed)) return false;
 
     // 暂存新组，全部创建成功后再移交碰撞。主动删除项不参与分组。
     TArray<AGHBuildingDebris*> Spawned;
-    const auto Rules = LoadRules(*GetWorld());
-    TSet<int32> Visited;
-    TArray<TArray<int32>> Groups;
-    for (int32 FloorId : Floors)
-    {
-        if (Visited.Contains(FloorId)) continue;
-        TSet<int32> Domain{FloorId};
-        Load::ExpandFloors(Domain, Pending);
-        Visited.Append(Domain);
-        Groups.Append(DetachedGroups(Pending, FloorId, {}, Rules));
-    }
     for (const auto& Group : Groups)
     {
         TArray<int32> Indices;
         for (int32 Id : Group)
         {
-            const int32 Index = Pending.IndexOfByPredicate([Id](const FPiece& Part) { return Part.Id == Id; });
+            const int32 Index = Algo::BinarySearchBy(Pending,Id,&FPiece::Id);
             check(Index != INDEX_NONE && Pending[Index].Fixed());
             Pending[Index].GroupId = Group[0];
             Indices.Add(Index);
-            Changed.AddUnique(Index);
+            Changed.Add(Index);
         }
         AGHBuildingDebris* Actor = nullptr;
 #if WITH_DEV_AUTOMATION_TESTS
@@ -136,48 +126,27 @@ bool AGHGalaxyGameState::ResolveSupports(TArray<FPiece>& Pending, TArray<int32> 
     }
     // 旧形状只在所有残件都成功创建后撤下。新片按 ID 追加，历史编号不复用。
     // 只有残件已全部就绪才允许扣料，拒绝不发布预演状态。
-    CheckBlueprintCollapse(*GetWorld(), HomePieces, Pending, Floors);
     if (!CommitCost())
     {
         for (auto* Created : Spawned) Created->Destroy();
         return false;
     }
     Changed.Sort();
-    // 先按本地下标顺序提交已有件和新片，最后对外只发布世界下标。
-    for (int32& Index : Changed)
+    Changed.SetNum(Algo::Unique(Changed),EAllowShrinking::No);
+    for (const int32 I : Changed)
     {
-        auto& Next = Pending[Index];
-        if (!LocalToWorld.IsEmpty()) Index = LocalToWorld[Index];
-        const int32 I = Index;
+        auto& Next = Pending[I];
         if (I == HomePieces.Num()) HomePieces.AddDefaulted();
         if (auto* Box = HomePieces[I].Body.Get(); Box &&
-            (HomePieces[I].Cells != Next.Cells || HomePieces[I].Drill != Next.Drill))
+            (HomePieces[I].Drill != Next.Drill || HomePieces[I].Spec != Next.Spec ||
+             !HomePieces[I].Pose().Equals(Next.Pose())))
         {
-            if (Next.Fixed() && Next.Kind == EPart::Block) Scene->RefreshBlock(HomePieces[I], Next);
-            else
-            {
-                Scene->RemoveBuilding(*Box);
-                Next.Body.Reset();
-            }
+            Scene->RemoveBuilding(*Box);
+            if (Next.Body.Get() == Box) Next.Body.Reset();
         }
         HomePieces[I] = MoveTemp(Next);
     }
-    if (!ExpandedIndices.IsEmpty()) Changed.Sort();
-    // 部分地基失稳或被拆除也会移交积木。只保留仍在同一地基的静态受损格。
-    for (int32 FloorId : Floors)
-    {
-        auto* Damage = BlockDamage.Find(FloorId);
-        if (!Damage) continue;
-        TSet<int64> Static;
-        for (const auto& Part : HomePieces)
-            if (Part.Fixed() && Part.Kind == EPart::Block && Part.FloorId == FloorId)
-                for (int32 I = 0; I < Part.Cells.Num(); I += Block::Stride)
-                    Static.Add(Block::KeyAt(Part.Cells,I));
-        for (auto It = Damage->CreateIterator(); It; ++It)
-            if (!Static.Contains(It.Key())) It.RemoveCurrent();
-        if (Damage->IsEmpty()) BlockDamage.Remove(FloorId);
-    }
-    Scene->SyncBuildings();
+    Scene->SyncBuildings(Changed);
     PublishPieces(Changed);
     // 新组只施加一次冲量。爆破沿爆心到质心的方向，撞击汇总本组成员收到的冲量。
     if (BlastCenter || !Impacts.IsEmpty())
@@ -200,14 +169,14 @@ bool AGHGalaxyGameState::ResolveSupports(TArray<FPiece>& Pending, TArray<int32> 
 #endif
     }
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven support rev=%d floors=%d changes=%d groups=%d"),
-        BuildRevision, Floors.Num(), Changed.Num(), Spawned.Num());
+        BuildRevision, Roots.Num(), Changed.Num(), Spawned.Num());
     return true;
 }
 
 void AGHGalaxyGameState::RefreshFootings(FVector Center, const TArray<FIntVector>& Dirty)
 {
     if (!HasAuthority() || !HomeTerrain || (Dirty.IsEmpty() && PendingFootings.IsEmpty())) return;
-    // 只保留待复核的根编号，不重放旧构件或旧地形快照。
+    // 只保留待复核的方材编号，不重放旧构件或旧地形快照。
     auto Retry = MoveTemp(PendingFootings);
     GetWorldTimerManager().ClearTimer(FootingRetryTimer);
     const auto Touched = [&](const FBox& Bounds)
@@ -233,47 +202,19 @@ void AGHGalaxyGameState::RefreshFootings(FVector Center, const TArray<FIntVector
     TArray<FPiece> Pending;
     for (const auto& Part : HomePieces)
     {
-        if (!Part.Fixed() || !Part.Body.IsValid() || (!IsRoot(Part.Kind) && !Part.GroundModule())) continue;
-        // 主碰撞盒在切削后只覆盖一块余料。地形变更仍应检查整个基座的支点。
-        const FBox Bounds = Part.Drill.Edited() || Part.GroundModule()
-            ? FBox::BuildAABB(FVector::ZeroVector,Part.Extent()).TransformBy(Part.Pose())
-            : Part.Body->Bounds.GetBox();
-        if (!Retry.Contains(Part.Id) && !Touched(Bounds.ExpandBy(Part.GroundModule() ? 35 : 15))) continue;
-
-        // 地形已完成碰撞更新。支点只接受静态岩土，落石和已倒下的构件不能成为永久锚点。
-        const FVector Up = Part.Floor.GetUnitAxis(EAxis::Z);
-        uint16 Contacts = 0;
-        if (Part.GroundModule())
-        {
-            bool bBuried;
-            Contacts = Module::GroundContacts(*GetWorld(),Part,bBuried);
-        }
-        else
-        {
-            for (int32 I = 0; I < 9; ++I)
-            {
-                if (!Part.HasFooting(I)) continue;
-                const FVector P = Part.Floor.TransformPosition(Part.Footing(I));
-                FHitResult Hit;
-                if (GetWorld()->LineTraceSingleByObjectType(Hit, P + Up * 10, P - Up * (Part.FoundationDepth + 5),
-                    FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(HomeSupport),true)) &&
-                    Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) Contacts |= 1 << I;
-            }
-        }
+        if (!Part.Fixed() || !Part.Body.IsValid()) continue;
+        const FBox Bounds = FBox::BuildAABB(FVector::ZeroVector,Part.Extent()).TransformBy(Part.Pose());
+        if (!Retry.Contains(Part.Id) && !Touched(Bounds.ExpandBy(35))) continue;
+        const uint16 Contacts = Module::GroundContacts(*GetWorld(),Part);
         if (Part.Contacts == Contacts) continue;
         if (Pending.IsEmpty()) Pending = HomePieces;
         const int32 Index = Part.Body->PieceIndex;
         Pending[Index].Contacts = Contacts;
         Changed.Add(Index);
-        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven footing id=%d contacts=%03x -> %03x chunks=%d"),
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven footing id=%d contacts=%d -> %d chunks=%d"),
             Part.Id, Part.Contacts, Contacts, Dirty.Num());
     }
     if (Changed.IsEmpty()) return;
-#if WITH_DEV_AUTOMATION_TESTS
-    const bool bInject = !bInjectedFootingFailure && FParse::Param(FCommandLine::Get(), TEXT("GHFailFootingOnce"));
-    bInjectedFootingFailure |= bInject;
-    TGuardValue<bool> Guard(bFailDebrisSpawn, bFailDebrisSpawn || bInject);
-#endif
     if (ResolveSupports(Pending, Changed))
     {
         if (!Retry.IsEmpty())
@@ -282,7 +223,7 @@ void AGHGalaxyGameState::RefreshFootings(FVector Center, const TArray<FIntVector
     }
     for (const int32 Index : Changed) PendingFootings.Add(HomePieces[Index].Id);
     if (Retry.IsEmpty())
-        UE_LOG(LogTemp, Warning, TEXT("GalaxyHaven footing retry roots=%d rev=%d"), PendingFootings.Num(), BuildRevision);
+        UE_LOG(LogTemp, Warning, TEXT("GalaxyHaven footing retry pieces=%d rev=%d"), PendingFootings.Num(), BuildRevision);
     GetWorldTimerManager().SetTimer(FootingRetryTimer, this, &ThisClass::RetryFootings,
         float(GH::Debug::Read(GetWorld(), EGHParam::FootingRetry)), false);
 }
@@ -325,7 +266,7 @@ void UGHBuildingBox::Impact(UPrimitiveComponent*, AActor* OtherActor, UPrimitive
     if (!State.HomePieces.IsValidIndex(PieceIndex)) return;
     const auto& Target = State.HomePieces[PieceIndex];
     if (!Target.Owns(this)) return;
-    const double Speed = (IsRoot(Target.Kind) || Target.GroundModule()) ? State.FoundationImpactSpeed :
+    const double Speed = Target.Contacts ? State.FoundationImpactSpeed :
         Group ? State.ImpactSpeed : State.RockImpactSpeed;
     const bool bQueued = Scene->Impacts.Enqueue(Target, PieceIndex, Impulse, Speed);
     if (bQueued) Scene->SetActorTickEnabled(true);

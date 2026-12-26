@@ -9,6 +9,8 @@
 #include "GHInventoryComponent.generated.h"
 
 enum class EGHParam : uint16;
+enum class EGHShape : uint8;
+namespace GH::Building { struct FConstructionCost; }
 
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
@@ -20,6 +22,14 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
 
     UPROPERTY()
     TArray<int32> Chest;
+
+    // 随身仓只存标准方材。拆除回收的原料小数不生成背包格。
+    UPROPERTY() TArray<int32> Stock;
+    UPROPERTY() TArray<int32> Fractions;
+    int32 StockCount(uint8 Material, EGHShape Shape) const;
+    int32 MaxStockCraft(uint8 Material, EGHShape Shape) const;
+    bool PlanStockCraft(uint8 Material, EGHShape Shape, int32 Count);
+    bool PlanConstruction(const GH::Building::FConstructionCost& Cost);
 
     UPROPERTY()
     FGHBagLayout Layout;
@@ -94,6 +104,7 @@ public:
     void RequestTransfer(uint8 Item, bool bToChest);
     bool IsPending() const { return bPending || Snapshot.Revision < ConfirmedRevision; }
     FText GetTransferFeedback() const { return TransferFeedback; }
+    bool ApplyConstruction(const GH::Building::FConstructionCost& Cost, int32 ExpectedRevision, FText& Error);
     bool ApplyMaterials(const GH::Inventory::FAmounts& Amounts, int32 ExpectedRevision, FText& Error);
 
 protected:

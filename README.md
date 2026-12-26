@@ -4,7 +4,7 @@
 
 **[操作快捷键速查](docs/controls.md)**
 
-**当前进度**　[本机一服双端](#本机联机调试)默认进入 [H1 共享星球](#共享星球)。两个客户端可以互相看到行走、快跑、跳跃、蹲下、滑铲和翻滚。按 Tab 或 I 打开[背包](#背包与私人箱子)，按 M 打开[银河星图](#银河星图)。两名玩家可在同一颗星球上[挖掘、填充和开凿隧道](#联机地形改造)。在[背包的「建造」分类](#自由建造与拆除)中拖出构件，或点选后在绿色预览处放置。可以一起搭地基、立柱、墙、梁和屋顶，也能跨块铺墙、框选增删、开门洞和爆破建筑。落下的残件能撞断其他受力接头。按 **T** 连接绞盘，拖走残墙后同伴就能在原处重建。
+**当前进度**　[本机一服双端](#本机联机调试)默认进入 [H1 共享星球](#共享星球)。两个客户端可以互相看到行走、快跑、跳跃、蹲下、滑铲和翻滚。按 Tab 或 I 打开[背包](#背包与私人箱子)，按 M 打开[银河星图](#银河星图)。两名玩家可在同一颗星球上[挖掘、填充和开凿隧道](#联机地形改造)。在营地按 **J** 批量加工方材，按 **B** 打开[建造面板](#自由建造与拆除)。同一根方材可横放、竖放或斜接。两人可以接力搭建、拆改和复用组合。
 
 落地后按 **J** 连接[公共营地](#公共营地与个人工单)，采集、做装备、参加狩猎委托或和商店交易。空手或持[骑士长剑](#长剑和弓箭)环视时，轻点**左键**出一击，长按松开出重击。空手可轻击三连，持剑可分别打出轻击四连和重击四连。连招无需连接营地或选中目标。学会疾步后按 **L** 使用。在营地旁空手或持弓按 **H** 骑上机械独轮车，在安全地面再次按 **H** 下车。
 
@@ -69,9 +69,9 @@ Windows 可将 `python` 换成本机的 `py -3` 或 `python3.14`。Linux 的三�
 
 ### 满材料建造测试
 
-开发时运行 `python Scripts/workspace.py run building --seed 2026`。脚本启动一个仅监听本机的开发专用服和一个游戏窗口。按 **Tab** 查看背包，木材 10 份，泥土、石材、铁矿、铜矿各 2048 份。私人箱子需自行建造。关闭游戏窗口后本次测试服随之结束，重新启动会重置场景和背包。
+开发时运行 `python Scripts/workspace.py run building --seed 2026`，启动本机专用服和一个游戏窗口。每种材质的每档方材各有 1,024 根，普通背包也会装满。测试拆除回收时，先为原料腾出容量。
 
-落地后按 **Tab**，把「地基」拖到平地，绿色预览处松开左键。再开背包，把木材、石材、铁矿或铜矿拖到地基顶面铺一块积木。也可以在背包中选择「建造」，单击「地基」后在绿色预览处再点左键放置，用 **G** 切换积木，**C** 换材质。积木按实际用量扣料。在工具页单击挖掘镐或钻机后可直接施工，收获超过 2048 份后仍入库。填充使用泥土，不消耗库存。[完整建造按键](#自由建造与拆除)
+双击 `运行游戏.bat`，选择 1 或 2 个客户端。脚本检查增量编译，默认全物品模式会提供成品和部分原料。要从采集开始，运行 `python Scripts/workspace.py run play --clients 2 --seed 2026`。关闭全部窗口结束本次会话。
 
 服务端参数 `-GHFullBag` 仅在启用开发自动化的专用服生效。使用新空服，两端同时执行 `Automation RunTests GalaxyHaven.Network.FullBag` 可核对初始材料和搭桥扣料。另开空服，两端同时运行 `GalaxyHaven.Network.Terrain` 可核对采集、免费填充和箱子存取。两端连接另一满材料空服并运行 `GalaxyHaven.Network.FieldPack`，可验证拖放与取消、拖土换铲、持枪试射、远端手持模型、材质同步及个人库存隔离。
 
@@ -83,7 +83,7 @@ Windows 可将 `python` 换成本机的 `py -3` 或 `python3.14`。Linux 的三�
 python Scripts/workspace.py run multiplayer --seed 2026 --debug-window
 ~~~
 
-1. 在「参数」页按中文名或稳定键搜索。拖动滑块或切换开关自动生效，输入数字后按回车或移开焦点。全服参数由专服确认后同步。例如用地基旋转步长 45°、吸附进入 14 cm 和退出 20 cm 试建。关联范围无效时按提示修正或放弃无效修改。已开始的攻击、翻滚和工单保留原参数。
+1. 在「参数」页按中文名或稳定键搜索。拖动滑块或切换开关自动生效，输入数字后按回车或移开焦点。全服参数由专服确认后同步。例如用吸附进入 14 cm 和退出 20 cm 检查定位。关联范围无效时按提示修正或放弃无效修改。已开始的攻击、翻滚和工单保留原参数。
 2. 首端点 **保存配置**，仅将可保存的项目设置写到 [Config/DefaultTuning.ini](Config/DefaultTuning.ini)，下次启动即生效。业务 CSV、网络模拟、帧率限制和命中回看只在本局调试。关闭面板保留本局修改，退出游戏丢弃未保存值。业务数值要长期生效，请改 [Business.csv](GameData/Tuning/Business.csv) 并重新导入。第二端可查看共享参数和调整自己的本机表现。
 3. 在「指令」页核对玩家、生命代次和作用范围。撤销参数不会撤销发放物品、拆除或传送。在「监控」页查看速度、动作、网络校正与曲线，离开页面或关闭窗口会停止采样与绘制。可在「快捷键」页改键。工具打开且游戏获得焦点时，**F6 / F7** 微调收藏首项。
 
@@ -180,14 +180,16 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 | Shift / 空格 | 按住 Shift 快跑，按空格跳跃 |
 | 移动鼠标 | 水平自由环视，俯仰限在向下 78° 至向上 70°，保持当地上方朝上 |
 | 按住右键 / 左键 | 近景持弓、枪械或试射枪时，默认按住右键进入过肩瞄准，侧移或倒退时面向准星方向，松开恢复。可在设置中改为点击切换。建造中自由光标按住右键可转镜，拖动施工时右键只取消这一笔，保留所选工具。左键使用手持物。空手轻击三连。持剑连续短按接轻击，连续长按松开接重击，各四刀。无目标也能接招 |
-| Ctrl | 站立着地时沿移动方向翻滚，无方向输入时向镜头前方翻滚。建造时禁用翻滚，可用 Ctrl + 滚轮缩放镜头，按住 Alt 开启对齐吸附 |
-| C | 站立与蹲伏切换。冲刺达到速度后按 C 滑铲，结束保持蹲姿。蹲下时按空格尝试站起。积木栏内 C 保留为切换材质 |
-| 滚轮 | 平滑拉近拉远，远处焦点逐渐转向球心。建造时滚轮改为旋转、换位或切换墙体工具，Ctrl + 滚轮可缩放镜头 |
-| Shift + 滚轮 | 选中地基时调高度。手持地形工具时，向上扩大半径、向下缩小，默认每档 0.5 米。三种工具在本次地表会话内分别记忆 |
+| Ctrl | 站立着地时沿移动方向翻滚，无方向输入时向镜头前方翻滚。建造时禁用翻滚，可用 Ctrl + 滚轮缩放镜头，按 Alt 清除面内偏移 |
+| C | 站立与蹲伏切换。冲刺达到速度后按 C 滑铲，结束保持蹲姿。蹲下时按空格尝试站起 |
+| 滚轮 | 调整镜头距离。建造时按场景工具条提示旋转，Ctrl + 滚轮缩放镜头 |
+| Shift + 滚轮 | 手持地形工具时，向上扩大半径、向下缩小，默认每档 0.5 米。三种工具在本次地表会话内分别记忆 |
 | V / Home | 在同一场景内切到整星距离，或回到跟随角色的默认距离与俯角 |
 | Esc | 打开游戏菜单，选择「设置」调整个人偏好。背包、营地、拖动和锁定目标时优先退出当前操作。联机世界继续运行 |
 | P | 切换环视和光标模式。可以点右上角“恢复环视”。自由光标下手持地形工具时，按住右键临时转动镜头，松开回到光标操作。持枪或长弓时可直接向光标处射击，右键恢复环视并进入近景瞄准 |
-| Tab 或 I | 打开或关闭背包。在「建造」分类点选构件或拖到场景，按 Esc 也可关闭背包 |
+| Tab 或 I | 打开或关闭随身背包，管理原料、装备和工具 |
+| B | 打开建造面板，选择方材或我的组合 |
+| Z | 建造时按住可暂时解除吸附 |
 | E / F | 在自己的箱子旁开箱 / 拾取附近可收纳的物品 |
 | J / L | 连接营地或开关面板 / 疾步。近战普攻和蓄力共用左键 |
 | H | 在已连接的营地旁展开个人机械独轮车，或在可站立处收起 |
@@ -205,7 +207,7 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 在地表按 **Esc → 设置**。左侧有游戏、操作、按键绑定、建造和界面五页。调整后立即应用，滑块松手时自动保存。点「恢复」只恢复当前一项，「恢复本页默认」仅清空本页的个人修改。界面语言覆盖菜单和设置页，已有玩法文案仍保留中文。
 
 - 按键支持主键、备用键、鼠标和组合键。点击键位开始录入，退格清空，Esc 取消。冲突时可以替换或取消。同一键在不同场景下的共享动作一起改绑。设置了 Ctrl 组合键后，单按 Ctrl 在松开时翻滚，触发组合键时不会翻滚。默认 **P** 在自由指针和环视间切换。
-- 新档默认吸附，按住 **Alt** 暂时关闭。已有个人设置继续生效，也可改成按住开启、一直开启或一直关闭。地基和墙的个人旋转步长须为专服步长的整数倍，否则实际操作回退到专服步长。积木单格续建可自动匹配命中邻格的材质，库存不足时仍尝试手选材质。
+- **Alt** 清除面内偏移，旋转方向和快捷键可在设置中更改。选定的材料和形状保持不变，缺料时显示原因。
 - 个人覆盖值保存在 `Saved/Config/<平台>/PlayerSettings-Client1.ini`。本机联机启动器给第二个客户端传入 `-GHSecondPlayer`，使用 `PlayerSettings-Client2.ini`。未覆盖的调参项跟随项目默认配置和当前调试值。F10 开发调参和仓库默认值仍然独立管理。
 - 开发时在 `Source/GalaxyHavenClient/Private/Settings/GHOptions.inl` 注册选项，界面和持久化共用注册表。第八列与第九列只允许一个默认值来源。独立偏好填数值和 `Count`，跟随调参的偏好填 `NullOpt` 和来源参数。消费处读取本地玩家子系统的 `Get` 或 `On`。动作在 `GHPlayerSettings.cpp` 的 `Actions()` 登记。
 - 运行 `python Tests/verify_journey.py PlayerSettings` 验证一服双端并重新启动。自动化使用独立的临时配置，不触碰玩家存档。
@@ -240,9 +242,9 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 | `GH_POSE_BUDGET=1` | 单独运行 `python Tests/verify_journey.py DebugInspect --max-fps 60`。甲开启监控、乙关闭监控，分别预热 10 秒、采样 60 秒。在真实网格副本上测量姿态选择、三段连击及施工，记录 `PoseBudget` 的中位数和 P95。引擎启用计数时，检查预热后的游戏线程 `Malloc` 和 `Realloc` 次数。关闭监控时非零会失败。下发给角色的操作和伤害保持原样 |
 | `GH_TEST_MULTIPROCESS=1` | 在同时编译其他目标的开发机上让联调进程使用 UE 多进程模式，减少启动平台探测与构建锁冲突 |
 
-挖掘镐沿用原来的挥击节拍。拾取地面物品或放置构件、积木成功后，两端播放对应动作。选择建造构件、放置类积木工具或从背包拖出建材时，角色双手做搬运姿势，退出预览时收手。搬运不生成额外物品。翻滚只改变骨骼姿态，位移仍由角色移动组件处理。
+挖掘镐沿用原来的挥击节拍。拾取地面物品或放置方材成功后，两端播放对应动作。预览方材和组合时，角色双手做搬运姿势，退出预览时收手。搬运不生成额外物品。翻滚只改变骨骼姿态，位移仍由角色移动组件处理。
 
-在种子 2026 的新空服上用两个客户端同时执行 `Automation RunTests GalaxyHaven.Network.WorkPose`，检查扔出再拾取一份木材、预览并放置一块地基时的手部位置、库存恢复及两端结果。另开新会话运行 `GalaxyHaven.Network.ToolPose` 和 `GalaxyHaven.Network.Traversal` 检查挥镐和翻滚。
+在种子 2026 的新空服上用两个客户端同时执行 `Automation RunTests GalaxyHaven.Network.WorkPose`，检查扔出再拾取一份木材、预览并放置一件方材时的手部位置、库存恢复及两端结果。另开新会话运行 `GalaxyHaven.Network.ToolPose` 和 `GalaxyHaven.Network.Traversal` 检查挥镐和翻滚。
 
 ### 手持装备和使用动画
 
@@ -254,7 +256,7 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 ### 联机地形改造
 
-角色初始空手。按 **Tab**，在「工具」中选挖掘镐、填土铲、钻机或试射枪。当前手持物和左键动作显示在右上角，其他玩家也能看见手持模型。初始背包有四种基础工具和两件武器，每次只手持一件。空手时左键不会施工。试射枪只对静态积木生效。按 **X** 收起装备，选择建筑构件也会自动收起。拖泥土到地面会装备填土铲并回填一次。
+角色初始空手。按 **Tab**，在「工具」中选挖掘镐、填土铲、钻机或试射枪。当前手持物和左键动作显示在右上角，其他玩家也能看见手持模型。初始背包有四种基础工具和两件武器，每次只手持一件。空手时左键不会施工。试射枪可破坏已建方块。按 **X** 收起装备，选择建筑构件也会自动收起。拖泥土到地面会装备填土铲并回填一次。
 
 挖掘、填土、开凿和建造共用施工镜头。俯视时镜头抬高，留出人物前方的地面。锁定环视时，向前推鼠标可把落点推远，接近水平时上下移动会放慢，方便微调。始终按屏幕中心实际命中处瞄准，按 **P** 释放光标后从原准星继续选点。自由光标下，左键单击施工，按住右键转动镜头。手持地形工具时滚轮调镜头远近，**Shift + 滚轮** 单独调半径。镜头拉远后高亮在屏幕上会变小，实际施工半径保持不变。
 
@@ -286,248 +288,36 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 #### 自由建造与拆除
 
-在**背包 → 建造 → 蓝图**中可以框选现场成员、保留门窗、设置拼接基准，或选用预设。可单独保存没有地基的杆架、窗框和平台。大设计一次确认，按可达范围和当前支撑分批施工，右键可暂停后续批次。现场的每个成员仍可单独受损或拆换。详见[蓝图操作](docs/controls.md#蓝图与原址重建)。个人设计默认保存在 `Saved/Building/Blueprints/Local`，同机多窗口用 `-GHBlueprintProfile=<32位GUID>` 分档。登记后的原址可锁定位置补缺，断线后保留本机设计并清除本局私有原址。
-
-调试局在 `Placement` 域可调整 `Building.BlueprintMaxParts`、`Building.BlueprintMaxRoots` 和石墙报价。`Building.BlueprintRounds` 为分载及连锁对照轮数，默认 0 关闭，输出 D4/D5 日志，正式承重仍由游戏处理。`BuildInput` 域的 `Building.BlueprintRefresh` 只影响本机预览。
-
-降落后按快捷栏里构件对应的数字键即可预览。默认按 **3** 选地基，瞄准绿色位置后再点左键放置。也可按 **Tab** 或 **I** 打开背包，选择「建造」分类，单击构件进入预览。背包内可用数字键选择快捷栏物品，背包保持打开，选中构件不会立即施工。
-
-将建筑构件拖出，背包会收起并显示场景预览。拖动时滚轮旋转或换位，首块地基可用 **Shift + 滚轮** 调高。松开左键只放置一次并保留光标，**右键** 或 **Esc** 取消并返回背包。无效位置会提示原因。木材、石材、铁矿和铜矿可拖到地基顶面或已有积木外侧，泥土可拖到地表填充。拆除、爆破等工具可以点选，也可以拖到快捷栏。
-
-从环视打开时，点选后会回到中央准星。有光标时可以点「换件」，也可直接切换快捷格。滚轮双向旋转或换位，**R** 向前切换。建造中用 **Ctrl + 滚轮** 缩放。远景也可瞄准角色 12 米内无遮挡的地表或构件，无需按 Home。绿色线框可放置，红色线框或提示说明限制。
-
-**单击和拖建**　左键按下锁定起点，松开确认。地基、楼板和屋顶可拖出矩形，墙、立柱和梁可沿单轴重复。右键短按取消本笔，拖动右键可转镜。按住左键不会定时施工。换物或开包取消未提交的选区，已经发出的请求仍会接收专服回执。
-
-**同材多形**　从背包的木材、石材、铁矿或铜矿格选择单格积木、板、墙、杆、坡面、弧面、踏步或其他形状。木板、金属与砖块也可用于拼装。石材和铜矿可组合成玻璃件，金属和铁矿可组合成合金件。两种配料在确认时一起扣除。饰面不改变强度。每个快捷格独立记忆当时的形状、规格、材料和饰面。对着现场件按中键可直接取样。
-
-下表列出初次进入时的键位。将构件从背包拖到其他快捷格后，按新格号选取。拆除、开洞、补墙、墙格和爆破从背包选取。
-
-| 默认入口 | 构件或工具 | 放置方法 |
-| --- | --- | --- |
-| 3 | 地基 | 首块在地面上默认每次旋转 15°。缓坡上用 **Shift + 滚轮** 调整首块高度，每档 20 厘米，最多额外抬高 1 米。瞄准已有地基边缘或旁边一圈空地，沿原有 4 米网格同向等高拼接。地表九点采样决定深度。首块地基向下探测 2.4 米，拼接块最多向下探测 4 米，顶面被山坡覆盖、下方无支撑或空间被占用时不可放置。开启吸附后瞄准已拆地基的旧址可按原位置和朝向补建，按当前接地支点重新验算承重。按住 **Alt** 可临时自由放置 |
-| 4 | 墙壁 | 整墙宽 4 米，外侧与地基或楼板边缘齐平。滚轮或 R 默认沿四边每次转 90°。瞄准地基边缘外的裸地时也可吸附到边缘 |
-| 6 | 立柱 | 瞄准角或边中点，滚轮或 R 在同组换位。Shift + 滚轮原地转 90°，双孔跟随柱的局部方向 |
-| 建造页 | 横梁 | 选择有墙或立柱支撑的边。Shift + 滚轮原地翻面 |
-| 建造页 | 屋顶 | 覆盖当前层，滚轮或 R 转 90°。先搭好能分担重量的支撑，例如两根对角立柱 |
-| 建造页 | 整楼板、楼梯口板、楼梯 | 楼板与同层屋顶共用顶面，按 90° 选方向。楼梯只装在开口板上 |
-| 建造页 | 防御墙、摆件 | 默认每档 15°。开启吸附可把防御墙接到前一段末端转弯，或让摆件在地基和楼板上靠墙、对齐。按住 Alt 临时自由放置 |
-| Y | 敲击接头 | 瞄准立柱、跨缝板或拼装件，滚轮循环选择接点，左键敲击所选接头。已断的接头仍可查看 |
-| 8 | 拆除与清理 | 切换到钻机，瞄准实际要移除的部位逐次切削，残件按命中的成员分别处理 |
-| 建造页 | 开洞 | 默认门洞。滚轮、R 或点击形状按钮切换门洞、方窗、圆窗、拱门、自由切割。橙色框标出实际切除范围，预设左键单击，自由切割可拖动 |
-| 建造页 | 补墙 | 在同一墙面内向缺口拖动，只补回缺失且接到原墙的格子。红框时无法提交 |
-| 建造页 | 墙格 | 按 **R** 或点击模式按钮循环选择连铺、框填、框擦。单击改一格，拖动预览，松开整笔提交 |
-| 建造页 | 爆破 | 瞄准静态建筑，查看以命中点为中心的球形范围。左键引爆一次。爆破可能让上方构件掉下并砸断其他支撑 |
-| T | 绞盘 | 左键依次选两个挂点。**R** 收绳或暂停，**X** 取消首点或解除整根绳 |
-| G | 三维积木 | 进入或退出积木栏。**C** 依次切换木材、石材、铁矿和铜矿，**R** 循环六种施工工具，也可直接点击工具按钮 |
-
-**搭一座三层住宅**
-
-1. 在背包的「建造」分类选地基。在高点定朝向，按住左键从起格拖到对角，松手确认。地表凸起时先用 **Shift + 滚轮** 抬高首块，或整平再建。相邻地基共用标高，逐块向下探地，原点地基移除后邻块位置不变。
-2. 在首层用「加固柱架」布置四角柱和外圈内侧支点。**R** 或滚轮改变边中柱的优先方向，给入口和楼梯留出空间。选区边缘会避开准备围墙的外侧，单格按选定方向补柱。「四角柱」只放四角柱，「柱梁」同时加梁。承载不足时查看具体受力层和支点。
-3. 用「外沿围墙」只围选区外沿，用「开洞」留门窗。拖动墙壁可沿单轴施工，「对墙」同时计算相对两面墙的载荷。需要分笔时按外边拉线，避免在分区内部多围一道墙。
-4. 选「梯间」安装开口板和两跑折返梯，按入口、出口箭头确定朝向。已有整板可以原位换成梯口，受阻或损伤无法保留时整笔取消。换板会重新分配构件编号，已登记的本人原址同步更新重挂关系。选择整楼板后拖动补齐其余位置，已有梯口会保留。再上楼搭下一层，或在同一格继续同向叠梯。第三层用屋顶封顶。
-5. 到达上一层后直接瞄准承载面继续拼接。「剖视」淡化遮挡件，碰撞、射程和遮挡检查仍然有效。鼠标中键取样，右键、换件或开包取消未确认的拖选。
-
-**直接拼装**　从背包或数字格取出任一材料拼装件，瞄准地面即可起步。首件贴合允许坡度内的地表，附近的件按边缘对齐。瞄准已有实体的顶面、侧面或底面继续拼，系统自动连接所有吻合的有效支撑面。比如将大板搭在四根同高的杆上，四根杆可一起分担载荷。失去一端后重新核算其余连接和承载，失去全部支撑的部分会掉落。旧式地基仍可用于规则楼层和积木施工。
-
-**从小组合到大结构**　框选现场构件，打开「编辑选区」里的「组合编辑」。可以多选成组、把几个组再组合，或另存子组后插到其他设计里。比如只保存两根柱子上的桥面，重用时瞄准对应的第一根柱子，第二个接点会按实际间距自动匹配。缺柱、间距不符或有歧义时先调整现场。全由外接拼装件组成的设计可沿宽或深拖成一排，每一份单独成组。保存的是独立副本，改名或删除原蓝图不影响其他设计。
-
-**改造现场**　从现场采集后，可以在草稿里移动、旋转、解散或替换子组。点「应用到现场…」核对预览和用料，再确认施工。未改动的件保留原编号，同一笔中拆下的完好同规格拼装件可直接复用。变化涉及选区外依赖、损坏的拼装件或需更换传统建筑构件时会拒绝整笔改造。编辑中现场已变化需重新采集。
-
-**尺寸与限制**　每跨 400 厘米，模数 20 厘米，墙高 260 厘米。柱高 300 厘米，梁高 40 厘米，楼板厚 20 厘米，层高 320 厘米。墙顶在没有梁柱的完好位置自动封边。梯段每跑 8 级，每级升高 20 厘米。没有固定楼层上限。每层需要真实的支点和承载余量。相邻地基之间只有明确连接的支点可以分载。常规拖建范围最多 8×8 格。大蓝图默认每批最多新增 128 件，受实际射程、视线、材料和接点约束。预览显示剩余总用料，分批扣费。绿色为本批新增，蓝色为附近待建件，红色提示冲突或改造将拆下的件。组合可以继续嵌套，禁止引用自身或形成循环。当前蓝图格式为 V7，旧设计不会自动迁移，现有文件保留。
-
-**改建与拆除预览**　在背包的「建造」分类选「墙壁」，点「改石墙」或「改门框」，瞄准完整木墙后单击。再点同一按钮返回放置。石墙默认消耗一份石材，整墙质量由 560 千克增至 840 千克，承载上限由 36 千牛增至 54 千牛。木门框不耗料，留出 8×11 格门洞，墙顶有梁需要承托时拒绝改建。改建保留原楼层、朝向和槽位，分配新构件编号。两人同时改同一面墙时只向成功的一方扣料。钻切会重新计算剩余材料、接头与支撑。专服以确认时的支撑状态为准。
-
-**旋转步长**　在本机开发局用 F10 打开「选位吸附」，也可由有权限的客户端执行 `gh.Debug.Set Building.FoundationTurnDeg=45 Building.WallTurnDeg=90`。地基、防御墙和摆件分别用 `FoundationTurnDeg`、`FenceTurnDeg`、`DecorTurnDeg`，可设 15° 到 180° 的 15° 倍数。墙壁换边、立柱原地旋转及楼板和屋顶转向分别用 `WallTurnDeg`、`PostTurnDeg`、`PlateTurnDeg`，可选 90° 或 180°。所有键加 `Building.` 前缀。专服同步后下次旋转生效，已放置构件保持原状。
-
-**改建与炮击调参**　在调参局的「选位吸附」分组修改下表参数，或执行 `gh.Debug.Set Building.StoneWallCost=2 Building.ShellRadiusCm=60 Building.ShellDamage=22 Building.ShellInterval=0.75`。整批通过校验后由专服同步，重新选位后使用新值。
-
-| 稳定键 | 默认值 | 范围 |
-| --- | --- | --- |
-| `Building.StoneWallCost` | 1 份石材 | 1–100 |
-| `Building.ShellRadiusCm` | 80 厘米 | 0–200 |
-| `Building.ShellDamage` | 50 点 | 1–1000 |
-| `Building.ShellInterval` | 0.5 秒 | 0.02–10 |
-
-**建造参数**　服务端从 [DefaultGame.ini](Config/DefaultGame.ini) 的 `GHGalaxyGameState.BuildSettings` 读取下表参数，创建星图时校验并同步给客户端。直接编辑 INI 后重启专服并重新连接。调参局可在独立窗口中热改，旧预览需重新选位。共享选位通过 `GH::Building::Tuning(World)` 读取本局数值。构件尺寸和接头网格见 [GHBuildGeometry.h](Source/GalaxyHavenGameplay/Private/Building/GHBuildGeometry.h)，质量和承重常量见 [GHBuildingSupport.cpp](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp)。
-
-| 配置字段 | 默认值 | 作用 |
-| --- | --- | --- |
-| `LiftStepCm`、`MaxLiftSteps` | 20、5 | 地基调高步长与档数上限 |
-| `FreeDepthCm`、`SnapDepthCm`、`MinGroundDot` | 240、400、0.85 | 独立与拼接探深、独立落点法线与径向的最小点积 |
-| `ContactSkinCm`、`DecorInsetCm` | 0.5、2 | 贴面查询收缩量、摆件靠墙允许嵌入量 |
-| `SnapEnterCm`、`SnapExitCm` | 10、15 | 摆件进入与脱离轴对齐的距离，脱离距离至少等于进入距离 |
-
-客户端可以在本机调试面板中调整回执超时（默认 5 秒）和拖动阈值（默认 4 像素）。施工范围、射程和碰撞由专服复核。
-
-**搭一座积木桥**　先放一块地基。按 G 选木材，在地基顶面各放一格做桥墩，两墩之间空一格。切到「拉线」，从一根柱的顶面拖到另一根的顶面，松开铺三格桥面。共消耗初始背包的五份木材。按 Tab 装备试射枪，从侧面打木墩。第一发留下损伤，第二发清掉该格。另一根墩仍在时桥面保持静止。两根都被打断后，桥面会作为一组残件落下。在背包选择「建造」，点「拆除」后单击残件清理。
-
-**编辑范围与消耗**　每格边长 20 厘米，每个地基范围水平 20×20 格，竖向每 16 格为一段，只储存有数据的段。跨段继续检查连通和实际承重面。单放瞄准地基顶面或现有积木外侧。拉线沿单轴，框填、框擦取两端格围成的长方体，每笔最多 512 格。放置与换料按实际新增的目标材料每格一份，修复按受损格原材一份。同材质重放不会消除伤痕。拆除、击穿和换下的旧料不返还。旧墙工具与积木分开操作。
-
-**试射和承重**　试射最短间隔 0.2 秒，射程按角色 12 米交互距离复核。木格 20 耐久，单发扣 10。石格 30 耐久，单发扣 6。铁矿和铜矿块暂时沿用石格的重量、承载和耐久参数，铺设和修复分别消耗对应的矿石。只有服务端保存受损值，命中未击穿时不改建筑版本。合并盒按实际命中点、地基姿态和表面法线反查格号。外露面按材质合并，换料不重建碰撞。铺设、换料会预检重量和接地支撑，超载拒绝。拆除和击穿可触发坍塌。试射仅针对静态积木，旧爆破与绞盘仍用于原有构件。
-
-**积木炮击**　装备试射枪后按 **R** 切到炮击，查看高亮格和基础伤害，左键开火。再按 **R** 或重新装备回到单格试射。以命中格中心为球心，只影响同一地基网格内的静态积木。按材质减伤后保留未击穿格的伤痕，失去支撑的积木整组脱落。单格试射和炮击共用射击冷却。专服按接收顺序结算射击与修复，旧版本请求需重新选位。玩家挡住缺口时不能补建，等人走开再填。建筑爆破仍从背包「建造」页选取。
-
-**积木测试**　在无界面编辑器专用服执行 `Automation RunTests GalaxyHaven.GameTools.Block`。一服双端使用种子 2026，每轮新空服，三端加 `-GHTraceBuildSync`。两名玩家分别执行 `Automation RunTests GalaxyHaven.Network.BlockBridge`，核对同格重复命中、两端库存和三格残件。第二轮服务端增加 `-GHBlockTestStone -GHBuildPageSize=1`，两端执行 `Automation RunTests GalaxyHaven.Network.BlockRepair`。该测试开关只在开发自动化构建中给每人补两份石材，供换料、修复、满血拒绝和快照恢复使用。两端出现 `NetworkBlockRepair OK` 后还会验证旧清理请求被拒，用钻机清走桥面、用相同版本抢建左墩并重放旧射击意图。确认两端均输出 `NetworkBlockRebuild OK`，最终版本为清场完成版本加 2，只有先到的施工请求扣一份木材。
-
-**两人同建**　两名玩家同时瞄准同一角位时，先通过服务端复核的一方放置成功，另一方会收到现场变化的提示。此时重新瞄准即可。角色挡住预定位置、视线受阻、缺少支撑或试放会导致失稳时均拒绝。客户端只绘制预览，权威确认后两端才出现可踩踏的碰撞。
-
-[共享放置规则](Source/GalaxyHavenGameplay/Private/Building/GHHomeBuilding.cpp)在选定楼层的局部平面使用 GameTools Building 选位并检查槽位，再用 Destruction 判断锚点连通性。[静载计算](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp)复核自重、单支点弯矩与地基接触区。相邻地基独立承重。构件 ID 在会话中递增，地基以自己的 ID 标识承重范围，普通接头按上下构件的 ID 标识，柱脚再区分 A、B 两个端点。
-
-**连接战损**　跨缝板的 A、B 分别对应近柱和远柱，拼装件接点超过两处时显示当前序号和总数。滚轮可双向切换，断开的接点保留原编号。左键单击会断开选中的整条连接。其余支撑能否托住构件由实际载荷决定。
-
-**柱脚战损**　打开背包，按 Y 瞄准固定立柱。金色标记指向选中侧，红色表示已断。每侧初始耐久 100，每次命中扣 50。只剩一侧时仍按一个柱底支点承重。可以在同一块地基的相邻两角各立一柱并搭一根梁。击断其中一柱的两侧接头后，另一柱可继续托住轻梁。再击断另一柱，梁和最后一柱一起脱落。屋顶的重量和弯矩仍单独检查，单根柱未必托得住屋顶。
-
-专用服复查瞄准射线、交互距离、地形与建筑版本、立柱与承载件（地基或楼板）的 ID 及端点。每次有效损伤都要更新耐久显示，因此都会发布一个建筑版本。两人从同一版本出手仅首笔生效。原操作号和原参数返回缓存回执，同号改参会被拒绝。两侧损伤随增量和快照同步，重建只使用新编号。旧的整对断边仍然能一次断开整组柱脚。客户端和服务端需要使用同一版协议。
-
-[建造请求](Source/GalaxyHavenGameplay/Private/Building/GHBuildRequest.cpp)沿用玩家角色的可靠通道。角色保留最近 64 次操作的原始回执，更旧的操作号不能再次提交。[服务端](Source/GalaxyHavenServer/Private/Building/GHBuildAuthority.cpp)重新检查角色、地形与建筑版本、射线、目标 ID、位置和槽位。成功才更新建筑版本。[共享场景](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSync.cpp)按复制记录建立静态碰撞，[客户端](Source/GalaxyHavenClient/Private/Building/GHBuildingView.cpp)为每个静态构件或独立墙片挂接一份模型。
-
-[选区展开](Source/GalaxyHavenGameplay/Private/Building/GHConstructionLayout.cpp)将操作转换为按格定位的候选件。[换板和承载计划](Source/GalaxyHavenGameplay/Private/Building/GHConstructionPlan.cpp)负责重挂依附件、保存损伤并调用与蓝图共用的[整批校验](Source/GalaxyHavenGameplay/Private/Building/GHBuildValidation.cpp)。[射线预览](Source/GalaxyHavenGameplay/Private/Building/GHConstructionPreview.cpp)在两端重建同一选区。专服只接收施工意图，[场景提交](Source/GalaxyHavenGameplay/Private/Planet/GHHomeScene.cpp)准备完所有碰撞和材料后才发布单个版本。
-
-执行 `python Tests/verify_journey.py BuildingServer BatchPlacement ThreeStorey ThreeStoreyHouse --quick` 可检查共享规则、鼠标选区、同格叠梯和整栋通行。整栋用例由专服分笔建好 3×3 三层住宅，再让两位玩家接收完整快照，分别从一楼走到三楼并返回。
-
-**拆除与坍塌**　用钻机切断承重柱会触发重新验算。两根对角柱支撑屋顶时，一侧失效可能使另一侧弯矩超限并导致屋顶脱落。挖空偏载地基一侧也可能引发坍塌。残件按实际成员继续切削。补建前须让出空间，新件取得新 ID，保留件的伤痕和断边继续生效。
-
-[结构求解](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp)按地基分别计算。服务端可用 `BreakJoint(上件 ID, 下件 ID)` 断开已有接头。地形碰撞更新后，[服务端](Source/GalaxyHavenGameplay/Private/Building/GHBuildingPhysics.cpp)批量复查受影响地基的九个接触点。每次操作统一递增一次建筑版本。失去固定点的部分保留完好的内部连接，每个脱落组对应[一个复制刚体](Source/GalaxyHavenGameplay/Private/Building/GHBuildingDebris.cpp)，组号为最小成员 ID。首次下发组内构件和相对姿态，之后由 UE 同步运动。整组静态碰撞撤下后才激活动态组合盒，客户端按成员挂接模型。
-
-**开洞和补墙**　点选「开洞」，瞄准一面完整墙。门洞为 8×11 格，拱门最宽 8 格、最高 12 格，均从地面起算。方窗为 8×5 格，圆窗为 8×8 格内的对称轮廓。窗户跟随准星，靠边时整体向内移动。预设只对原墙范围生效，待切区域缺格时应先补齐。点选「补墙」后沿缺口拖动修补，较宽缺口可多补几笔。自由切割与修补的两端都要在同一墙面内。玩家或残件挡住要补回的任何一格都会拒绝整次修补。横向切断整面墙时，上半段会掉落，用钻机可清理。整墙槽位在最后一片静态墙移除后才释放。
-
-**从地基起墙**　点选「墙格」，瞄准地基顶面距边缘 40 厘米以内的位置，单击起一格或沿边横拖。也可从已有墙面向外拖，沿途格子逐面相连。框填和框擦取对角两格围成的矩形，包含边界。预览只标出实际变化格。填入的部分必须接到地基或原墙并通过静载检查。若有一格被角色、残件或其他物体占用，整笔拒绝。可以先立一根墙柱，横向连铺顶排，再在另一端补柱，观察框擦左柱中段后顶排是否仍有支撑。
-
-[射线检查](Source/GalaxyHavenGameplay/Private/Building/GHBuildPreview.cpp)锁定一面墙。预设开洞由双端按形状和同一瞄准点重算。自由切割、补墙按距拖动线段 55 厘米以内的格心选格，「补墙」只修原墙。「墙格」可以在原来的 20×13 格基础上向左、向右和向上各延伸 8 格，可编辑范围为 36×21 格、厚一格。每格长宽高均为 20 厘米。底行中间 20 格可以直接承重，原墙顶部中间两格完好且同片时可接梁。
-
-[墙体编辑](Source/GalaxyHavenGameplay/Private/Building/GHWall.cpp)调用 GameTools Voxel 批量编辑并按六面邻接划分片段。[分片与接头](Source/GalaxyHavenGameplay/Private/Building/GHWallEdit.cpp)保留原墙编号，每个独立片段分别受力。质量按格数相对原墙 260 格计算。已断的梁接头在墙片脱落或清理后仍保持断开。切掉的材料直接消失，脱落片随服务器刚体移动。静态和动态碰撞都由实心矩形拼合，客户端只绘制外露面。
-
-切墙、补洞、连铺、框填和框擦都逐格复核实际变化的格心。任一格心距角色超过 12 米，或相机、角色任一视线受阻，整笔拒绝。切补还要检查扫掠中心线。地形分批同步期间暂停选择新绞盘挂点，已挂绳仍可收放和解除。
-
-**晚加入与缺失更新恢复**　[玩家控制器](Source/GalaxyHavenGameplay/Private/Galaxy/GHInventoryGameMode.cpp)在地形首次追平后启动[建筑同步](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSync.cpp)。服务端按当前版本冻结快照，每页最多 64 条，每名玩家同时只有一页待确认。收到完整快照后，[客户端](Source/GalaxyHavenGameplay/Private/Building/GHBuildingReplica.cpp)按稳定 ID 合并记录，核对地基、残件、槽位及断边引用，保留已删编号。墙片的原墙编号和材料表随版本同步，快照同时校验连通性和同槽片段有无重叠。姿态和形状没变的静态件复用已有碰撞和模型。
-
-同一世界的 GameState 管理一个会话。快照与增量都不能复活已删 ID、改换构件类型、地基、姿态或槽位。整墙第一次编辑可用自身编号作为原墙编号。只允许空服卸载家园，有在线玩家时保留当前场景。重开时保留地形改动、建筑版本和残件组，恢复刚体姿态、线速度、角速度及休眠状态。新玩家先核对初始地形 CRC，再追平编辑。重建世界才开始新会话，目前没有跨进程存档。
-
-服务端保留最近 32 笔建筑增量。快照传输期间仍可施工，传完后从快照版本逐笔追平。落后超过窗口或客户端发现增量基线不符时，只为该玩家重发最新快照。重复和过期更新直接忽略。页面确认与落地确认分开。未收齐快照或等待残件碰撞时暂停本地建造预览，只有地形、建筑版本追平且相应碰撞就绪才分配角色。
-
-中间页只确认收件，末页还要回报已应用版本。即使后续没有施工，未应用的末笔也会触发恢复。连续两次拒绝快照后停止给该玩家发页，暂停建造并提示重新连接。确认协议已变更，客户端和服务端需配套更新。
-
-**墙格同步**　每个 8×8 块用 64 位表示该片段内的实心格。快照和新片只发非空块，增量只发变化块的最终值，清空时也要发送零值。片段编号、原墙编号、组号和删除标记与格表一起校验。丢块或校验不符时保留上一版本并请求快照。残件从已确认的建筑记录取形状，等待静态碰撞撤下后激活。
-
-**爆破与撞击**　在背包选择「建造」，单击「爆破」。服务器重新检查视线、距离、真实命中与版本。默认半径 110 厘米，与爆破球相交的实心墙格分别扣除 100 点基础伤害减去材质的抗爆值。重复命中同一位置时，基础木墙一击、石墙三击、铆接钢板墙六击穿透。受损格变暗，仍保留碰撞和质量。「补墙」可修复刷子范围内的伤痕。击穿后按剩余实心格重算质量和支撑，柱、梁和屋顶仍按整件移除，地基保留。球可以覆盖多面墙，全部成功后才增加一次建筑版本，没有命中可破坏材料时版本不变。详见[墙体参数和配置方法](GameData/README.md#building)。
-
-脱落组受径向推力和星球重力作用。服务器收到残件或落石的物理碰撞后，将同一目标的多次接触合并，保留最大单次法向冲量。达到阈值才进入队列，在下一次物理模拟前统一断开受击构件的下方支撑，地基受击则撤销接地点。每次仅处理配置数量的目标，剩余目标按先后顺序保留。期间已拆除、掉落或换过碰撞盒的旧目标不会错误伤及新件。
-
-**绞盘与残件牵引**　打开背包，按 T 选择绞盘，先点脚边的地基，再点另一侧墙体或残件。黄色虚线显示第二个挂点的预览。看到青色绳索后按 R 收绳，可以拉断墙脚接头并拖走墙体，让同伴在原处建新墙。再按 R 会锁住当前绳长，绳子仍会拉住远离的残件。要完全放开请按 X。切换工具会保留绞盘，回到 T 可以继续操作。
-
-每人一根绳。两点必须命中不同的构件，不能同属一个残件组。选点时角色到目标不超过 12 米，连接时两点相距不超过 18 米。服务端重做射线，从[命中构件的局部坐标和实心墙格](Source/GalaxyHavenGameplay/Private/Building/GHWinch.cpp)定位挂点。墙体分片后跟随原格的归属，两个挂点合为同一刚体、挂点被切除、组被清理或操作者离开都会解除。原址补格或建新墙不会接回旧绳。
-
-[服务端物理步](Source/GalaxyHavenGameplay/Private/Building/GHWinchPhysics.cpp)在绳长超过限长时向两端施加拉力，按挂点的分离速度计算阻尼。收绳最短到 30 厘米。固定端按拉力乘 0.4 秒折算接头载荷，与撞击共用断边阈值、每步预算和支撑重算。超出预算的拉力下一步重新计算。断边时不附加撞击冲量。绳索及预览无碰撞。绑定和收放只更新角色的绞盘序号，实际断边才改变建筑版本。
-
-在 [DefaultGame.ini](Config/DefaultGame.ini) 的 `[/Script/GalaxyHavenGameplay.GHGalaxyGameState]` 段调整服务端配置。预览半径随星图下发。
-
-| 参数 | 默认值 | 含义 |
-| --- | ---: | --- |
-| `BlastRadiusCm` | 110 | 爆破半径，厘米 |
-| `BlastSpeed` | 40 | 新脱落组沿爆心到质心方向的速度增量，厘米/秒 |
-| `ImpactSpeed`、`RockImpactSpeed` | 900、350 | 建筑残件、落石撞击普通构件的速度阈值，乘以受击件质量得到冲量阈值，千克·厘米/秒 |
-| `FoundationImpactSpeed` | 650 | 地基单独使用的速度阈值，乘以地基质量得到撤销接地的冲量阈值 |
-| `MaxImpulseSpeed` | 900 | 单次结算给新组增加的速度上限，厘米/秒 |
-| `ImpactTargetsPerStep` | 8 | 每次物理更新前最多处理的不同目标数，最少 1 个 |
-| `WinchSpeed` | 220 | 收绳速度，厘米/秒 |
-| `WinchMaxForce` | 1600000 | 拉力上限，千克·厘米/秒²。轻片还受相对加速度上限约束 |
-
-**当前范围**　手动铺设和切补限同一层的同一条墙边。爆破可以同时影响多个构件，不编辑地形、角色和动态残件。补洞不会召回掉落的墙片。
-
-#### 自由建造、柱脚与连廊联机回归
-
-在本地相邻的 GameTools 工作树构建，所需新增接口为 Building 的 socket 以及 Destruction 的 damage 和 stability。当前锁定的 GameTools 已提供这些接口，可按下文的锁定构建步骤联调。详见 [H0/H1 记录](../GameTools/PLAN-building-siege.md#game)。
-
-先按首页设置 UE_ROOT 和编译目标。然后在游戏仓库运行以下命令。脚本按例重启种子 2026 的空服，记录放在 Saved/Logs，使用真实离屏图形客户端。
-
-```powershell
-python Tests/verify_journey.py BuildingServer PlacementInput
-python Tests/verify_journey.py BuildingServer BatchPlacement ThreeStorey
-python Tests/verify_journey.py SiteRebuild SnapPlacement ThreeStorey PlacementReplay --lag-ms 60
-python Tests/verify_journey.py WallReplace BlockSiege DebugPlacement FieldPack
-python Tests/verify_journey.py Wall Blast BlockBridge BlockRepair
-python Tests/verify_journey.py Joint JointBridge Platform Building Collapse Footing LateJoin
-python Tests/verify_journey.py Joint JointBridge --lag-ms 60
-python Tests/verify_journey.py Wall Blast WinchAnchor
-python Tests/verify_journey.py ContinuousPlacement DragWall
-python Tests/verify_journey.py SnapPlacement FreePlacement MultiLevel PlacementReplay
-python Tests/verify_journey.py SnapPlacement FreePlacement MultiLevel PlacementReplay --lag-ms 60
-python Tests/verify_journey.py PlacementReplay --build-traffic
-python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
-```
-
-- BuildingServer 在无界面专用服上检查家园场景、静载、柱脚、分页、积木、墙片、爆破、撞击和绞盘。PlacementInput 单独用一端检查快捷键、标记、切换和断后拒绝。
-- [自由建造](Source/GalaxyHavenClient/Private/Tests/FreeBuildNetworkTest.cpp) 四个双端场景分别验证抢位与柱脚方向、对齐与阻挡、折返梯通行及跨层断边、晚加入与漏包恢复。SnapPlacement 单独覆盖服务端参数下发。脚本逐版本核对原 CRC 和独立姿态摘要，晚加入端从首份完整快照开始。BuildingServer 会输出共享规则的取样计时。
-- 追加 `--build-traffic` 时，脚本从专服日志逐页对应 `ClientPage`，分别汇总两端增量和快照的 RPC 字节，排除版本 0 的空快照。统计含 RPC 头和参数，未计底层封包与重传。该开关会增加日志量，默认关闭。
-- [Joint](Source/GalaxyHavenClient/Private/Tests/JointNetworkTest.cpp) 让两端在同一版本争抢 A，比较胜负和重发回执。甲跳过版本 4 的断边增量，通过分页快照恢复并忽略重发。乙直接应用增量。版本 6 时地基 1 留下，柱 2 独立转组。
-- [JointBridge](Source/GalaxyHavenClient/Private/Tests/JointBridgeNetworkTest.cpp) 由两端轮流建造和敲击。版本 8 仅失去柱 2。钻机清场后再命中四次，柱 3 和梁 4 成组脱落。第二次清场后原址重建三件，旧命中不能伤到新柱 5、6。两轮清场均须检查旧 Clear 被拒和每刀的版本增量。
-- 双端用例自动核对三端初始地表和各版本的构件数、CRC。延迟复验会确认专用服和两个客户端都启用了 60 毫秒发包延迟。晚加入端对照版本 5、7、8。旧建造、爆破和墙片用例还会核对接入战损前的最终 CRC。
-
-**单次结构损失**　同步与重建测试使用 [专服自动化夹具](Source/GalaxyHavenServer/Private/Tests/GHStructureLossTest.cpp)。请用 `python Tests/verify_journey.py` 启动 `Collapse`、`LateJoin`、`SiteRebuild`、`MultiLevel`、`PlacementReplay`、`Tow` 和蓝图回归。脚本为同机进程创建独立目录。客户端选中目标后写入就绪标记，专服只执行启动时已指定的版本、构件和残件组，客户端等待真实同步结果。手动调试时三端加相同的 `-GHLossSession=<本轮空目录绝对路径>`，专服另加 `-ExecCmds="Automation RunTests GalaxyHaven.Server.StructureLoss"` 和脚本 `STRUCTURE_LOSSES` 中对应的 `-GHLosses=<步骤>`。玩家拆除用 `GridSupport`、`BlockRepair`、`JointBridge` 和 `Mill` 验证。
-
-#### 建造验收
-
-每轮使用种子 2026 和新空服。联调用例分开运行，避免共用建筑状态。
-
-- 一服双端使用种子 2026，在新空服上两端同时运行 [`GalaxyHaven.Network.Platform`](Source/GalaxyHavenClient/Private/Tests/PlatformNetworkTest.cpp)。验证瞄准邻格空地和地基边缘可拼出 8×8 米平台，未知预设被拒绝，门洞 77 格与逐格碰撞一致。两端应记录 `NetworkPlatform OK`，版本 6。
-- 在一个服务端和两个独立图形客户端上联调，两端同时运行 `Automation RunTests GalaxyHaven.Network.Building`。检查双方同角抢占、重复请求、过期预览、角色占位、悬空和单柱过载。两端都应记录 `NetworkBuilding both players standing OK`，最终为同一块地基、两柱、一墙、一梁、一顶，版本为 6。服务端日志用 `GalaxyHaven building decision` 核对操作号、构件 ID 与重发标记。
-- 两端分别运行 [`GalaxyHaven.Network.Collapse` 和 `GalaxyHaven.Network.Footing`](Source/GalaxyHavenClient/Private/Tests/CollapseNetworkTest.cpp)，每轮只运行其中一个。前者核对柱子损失、屋顶掉落、清理和原址重建，并对最后一笔建造做重复及过期请求检查，最终两端记录 `NetworkCollapse rebuilt OK`，版本 8。后者用真实挖掘请求移除一侧支点，两端记录 `NetworkFooting OK`，版本 5，单个刚体有三个成员，邻接地基保持静态。服务端可查 `GalaxyHaven footing`、`support rev`、`debris active` 和 `dismantle`。
-- 两端同时运行 [`GalaxyHaven.Network.Wall`](Source/GalaxyHavenClient/Private/Tests/WallNetworkTest.cpp)。检查错误目标、过期版本和非法射线均未改变原墙。甲切出 53 格门洞，乙占位时补墙被拒绝，穿过去后再补成功，回走受阻。甲横切 85 格后，墙脚和动态上段各有 68 格。两端都应记录 `NetworkWall OK`，版本 5，残件组 3。三端加 `-GHTraceBuildSync` 可逐版本核对 CRC。
-- 另开一服一端，在图形客户端运行 `Automation RunTests GalaxyHaven.Network.PlacementInput`，检查打开背包并切换到「建造」分类、背包内数字键选中快捷栏但不关包或施工、鼠标选件和换件、从空手直接按数字键预览地基、切换构件、旋转、预览、点击建造与拆除，以及 G 进入积木栏、C 切换材料、R 轮换工具和鼠标返回构件栏。另用空服运行 `GalaxyHaven.Network.ContinuousPlacement`，检查按下锁定、原处长按零连发、松开提交一笔和重新点选第二个落点。再用空服运行 `GalaxyHaven.Network.DragWall`，快速拖动开洞并补回，再点建、连铺、框填和框擦，检查 `NetworkWallDrag OK` 和版本 8。随后从背包选择爆破，核对球心、半径和无碰撞预览，再单击引爆并检查 `NetworkBlastInput OK` 和版本 9。
-- 在无玩家的独立编辑器服务端使用 `-server -nullrhi -ExecCmds="Automation RunTests GalaxyHaven.Server.HomeScene+GalaxyHaven.GameTools.Building+GalaxyHaven.GameTools.Collapse+GalaxyHaven.GameTools.Wall+GalaxyHaven.GameTools.Grid"`。`Wall`、`WallStroke`、`WallSupport` 检查扫掠、接头、质量与分片。`GridSupport` 对照跨块拖建、逐格点建和加固后的脱落结果。`GridReplica` 检查变化块、清空、转组及损坏包回滚。`HomeScene` 验证从地基起笔和框填 15 格中仅一格被挡时整笔拒绝。`BuildingPages`、`BuildingReplica` 检查 2,049 条记录跨页、版本缺口、旧包与无效引用。`GalaxyHaven.Chart.Structure` 覆盖静载。
-
-#### 爆破与撞击验收
-
-每轮启用种子 2026 的新空服，三端加 `-GHTraceBuildSync`，两个客户端同时执行对应的 `Automation RunTests` 命令，等双方测试完成再关服。下述格数使用默认爆破配置。
-
-构建 Editor 后用 `python Scripts/check_impact.py` 依次启动强撞、弱撞和无有效接触三轮一服双端。可用 `--port 7788` 指定端口，或用 `--case WeakHit` 单跑一轮。脚本核对服务端接触、两端收到的目标与峰值、入队结果和逐版本 CRC。反例 `MissHit` 额外把释放速度和速度上限改为 7500，只有两端均以 `MissingAuthorityContact` 拒绝通过、服务端没有合格的 3→2 接触且三端状态一致，脚本才判定反例有效。离线判据测试运行 `python Tests/check_impact_runner.py`。
-
-1. [`GalaxyHaven.Network.Blast`](Source/GalaxyHavenClient/Private/Tests/BlastNetworkTest.cpp) 先在墙上开一格孔，两次爆破分别覆盖同一墙的多个碰撞盒。核对剩余 220、126、85 格，版本为 3、4、5。伪造爆心、同号重发和旧版本新请求均无额外提交。两端检查每个格子的碰撞和模型面积。
-2. [`GalaxyHaven.Network.Impact`](Source/GalaxyHavenClient/Private/Tests/ImpactNetworkTest.cpp) 在两条相邻的地基边上搭建挑出的墙和短墙。爆破后 95 格残件组 3 砸向 8 格短墙 2。服务端记录 `impact source=3 target=2` 和 `queued=1`，下一次物理更新前断开短墙与地基 1 的接头。两端应记录 `NetworkImpact OK`、版本 6、两个活动组，三端逐版本 CRC 相同。
-3. `GalaxyHaven.Network.WeakHit` 使用同一场景，仅给新服务端追加 `-ini:Game:[/Script/GalaxyHavenGameplay.GHGalaxyGameState]:ImpactSpeed=100000`。确认日志包含同一对构件的真实接触，冲量低于阈值且 `queued=0`。两端都停在版本 5，短墙仍固定，只有一个活动组。
-4. 无界面服务端执行 `Automation RunTests GalaxyHaven.GameTools.Blast+GalaxyHaven.GameTools.Impact`，检查墙角跨墙、失效回滚、冲量阈值、队列按目标去重、超限跨步处理和过期碰撞丢弃。
-
-#### 绞盘验收
-
-三个联机用例各开一服双端，种子 2026，三端加 `-GHTraceBuildSync`。两个图形客户端同时运行同名的 `Automation RunTests`。按玩家 ID 区分角色，较小者为甲。核对服务端和两个客户端的建筑版本与 CRC。
-
-1. [`GalaxyHaven.Network.Tow`](Source/GalaxyHavenClient/Private/Tests/WinchTowNetworkTest.cpp) 由甲建地基和墙，乙收绳。服务端只记录一次 `winch overload id=2`，版本 3 生成组 2。乙拖走墙后甲在版本 4 重建墙 3。乙暂停、解除、重挂动态组并收绳，甲确认选中后由专服夹具清理旧组。两端应输出 `NetworkTow OK`，版本 5，绞盘序号 10。另开新空服，两个客户端都加 `-GHTowSwap` 可互换分工，检查另一侧的选点和视线。
-2. [`GalaxyHaven.Network.WinchAnchor`](Source/GalaxyHavenClient/Private/Tests/WinchAnchorNetworkTest.cpp) 检查伪造位置、重复绑定、分片迁移、擦除、补回、重新绑定及过期解除。两端应输出 `NetworkWinchAnchor OK`，版本 5，绞盘序号 7。
-3. `GalaxyHaven.Network.WinchLogout` 等甲端打印 `NetworkWinchLogout observed`、乙端打印 `NetworkWinchLogout bound` 且乙端测试成功后，直接关闭乙客户端。核对服务端 `winch release` 和甲端 `NetworkWinchLogout OK`，版本保持 2，场景中不再显示绳和挂点。
-
-无界面服务端执行 `Automation RunTests GalaxyHaven.GameTools.Winch` 检查局部坐标、墙格归属和拉力边界。一服一端的 `Network.DragWall` 还会在爆破后按 T 绑定，检查切换工具后绳仍可见，按 X 解除后输出 `NetworkWinchInput OK`。客户端加 `-HomeScreenshots` 可查看 `Saved/Screenshots/WindowsEditor/NetworkWinchBound.png`。
-
-#### 跨块建造与晚加入穿门
-
-先用一个空服和两个独立图形客户端同时执行 [`Automation RunTests GalaxyHaven.Network.GridSupport`](Source/GalaxyHavenClient/Private/Tests/GridSupportNetworkTest.cpp)。甲建地基，乙从边缘立起第一列。两人先拖出倒 L 形墙，再从墙脚逐格重建。检查边中柱顶部只挡住连铺的中间一格时整笔被拒，旧拆除请求被拒后用钻机分次移除柱子，再重试连铺。加右支撑再切左柱，两片均保留。补回左柱、移除右支撑后切同一格，上段应整体掉落。
-
-另开一服双端检查晚加入者能否穿门。
-
-1. 使用新空服、种子 2026，服务端加 `-GHBuildPageSize=1`，三端加 `-GHTraceBuildSync`。先只连接甲，在甲端执行 `Automation RunTests GalaxyHaven.Network.GridBuild`。
-2. 甲在原墙上连铺 13 格、框填 33 格、擦除 22 格，切出 53 格门洞。等甲输出 `NetworkGridBuild ready` 后再启动乙，执行相同测试。
-3. 乙应从版本 6 的两页快照恢复 192 格，在洞内框填被拒，穿过后补回成功，回走受阻。两端都输出 `NetworkGridBuild OK` 后退出。检查版本 7 为 245 格，版本 6 和 7 各自的三端 CRC 一致。
-
-#### 晚加入验收
-
-使用编辑器专用服务端和两个独立图形客户端。每轮使用种子 2026 和新空服。优先执行 `python Tests/verify_journey.py LateJoin`。手动复测按上文配置单次结构损失，专服使用 `-GHLosses=4-3-0+5-4-4`，再按顺序运行 [`GalaxyHaven.Network.LateJoin`](Source/GalaxyHavenClient/Private/Tests/LateJoinNetworkTest.cpp)。
-
-1. 启动服务端和客户端甲，甲执行 `Automation RunTests GalaxyHaven.Network.LateJoin`。如需检查分页，在服务端启动参数中加入 `-GHBuildPageSize=2`。三端均可加 `-GHTraceBuildSync` 输出建筑状态摘要。
-2. 等甲日志出现 `NetworkLateJoin ready` 后再连接客户端乙，并在乙执行同一测试。此时应已拆掉柱 3。乙从版本 5 加入，静态地基 1、柱 2 和接头 2→1 保留，屋顶 4 成为动态组 4。
-3. 乙确认选中残件后，专服夹具清场。测试在乙端故意跳过版本 6 的应用，甲补柱使版本升至 7。乙应记录一次 `building resync`，收到版本 7 的完整快照并忽略重放的旧版本 6，原组件身份不变。故障注入仅用于开发自动化。
-4. 乙补顶时再跳过最后一笔版本 8，之后无人施工。乙应主动恢复版本 8 并忽略重放。两端均应记录 `NetworkLateJoin OK`，静态 ID 为 1、2、5、6，四条接头，无活动残件。甲恢复 0 次，乙恢复 2 次。对照三端 `GalaxyHaven building state` 中版本 5、7、8 的 CRC，按版本分别一致。
-
-另外两轮各用独立空服，三端启用 `-GHTraceBuildSync`。
-
-- 先让甲正常落地，乙加 `-GHRejectBuildSnapshots` 执行同一 LateJoin 用例。乙拒绝两次初始快照，日志应出现 `NetworkLateJoin reject OK`，保持版本 -1，无角色且有重连提示。服务端会输出一条预期错误 `building snapshot rejected rev=0`，甲不受影响。
-- 服务端加 `-GHKeepReopenedHome -GHBuildPageSize=2 -ExecCmds="Automation RunTests GalaxyHaven.Server.HomeScene"`，等 `ServerReopen ready` 和测试成功后再连接两端，均执行 `Automation RunTests GalaxyHaven.Network.HomeReopen`。两端核对已挖地形、建筑版本 11、同一组地基和五格墙的碰撞与模型、两人落地。此开关仅用于保留自动化测试现场，常规家园测试会恢复原状态。
+1. **在营地备料**　按 **J**，选择方材材质、长度、数量，确认批量加工。普通开局的 5 份木材够加工 1 根 1 m 方材，4 m 需要 20 份。成品进入个人随身建材仓。背包只管理原料和普通物品。
+2. **按 B 选零件**　“基础零件”提供 20 × 20 cm 方材，四档长度为 20、100、200、400 cm。自动选料只使用当前材质。“我的组合”保存玩家组装的设计。单击开始预览，也可以拖到快捷栏。
+3. **找落点**　对准地面或已有方材的实面。按 **P** 释放鼠标，利用工具条旋转、调节朝向、沿接面移动或复位。保留端点和沿杆每 20 cm 的拼接位置。对齐到面即可错缝或事后补支撑。只碰棱角、互相穿透或悬空起步会被拒绝。
+4. **成批放置**　从单件开始。按线、面或体拖出范围，体模式可以指定层数。预览显示跳过的位置和本次用量。每个组合整组检查，任一成员冲突会跳过整组，缺料在下一件或组前停止。右键取消未提交预览，确认后没有撤销。
+5. **做斜撑和补件**　两点方式先指定一端，再选另一端。系统按实际跨度计算长度，必要时自动斜切端头。长跨度可拼接，确认前可改接缝或单段材质。手动平截每次调整 20 cm。切下的余料损耗，不进背包。
+6. **组合与拆改**　用框选保存可重复使用的组合，复制时按实际成员扣料。现场截短时选择保留端，原编号与保留部分损伤不变。拆除按剩余体积返还原料，小数累计，背包容量不足则保留原件。超载预警仍可确认，失稳时完好的连接一起掉落，强撞可再次断裂。
+
+建造预览与专服共享[施工计划](Source/GalaxyHavenGameplay/Private/Building/GHConstructionPreview.cpp)。[专服裁决](Source/GalaxyHavenServer/Private/Building/GHBuildAuthority.cpp)重新检测射线、库存和场景版本，复核通过后统一提交几何和用料。个人组合库只接收当前格式。旧设计需重新搭建。
+
+#### 建造验证
+
+在项目根目录执行以下命令。使用当前 Editor 构建启动独立专用服和客户端。完整用例及断言见 [journey_building.py](Tests/journey_building.py)。
+
+~~~powershell
+python -B Scripts/workspace.py build editor
+python -B Scripts/workspace.py data --check
+python -B Tests/verify_journey.py BuildingServer FacilityServer Mill HomeReopen
+python -B Tests/verify_journey.py PlayerSettings Hotbar FieldPack BlueprintLibrary PlacementInput ContinuousPlacement BatchPlacement
+python -B Tests/verify_journey.py UnifiedGUI UnifiedRace StockHouse StockHouseFull StockHouseCraft StockGroup128 StockGroup129 StockGroup StockEdit StockFall
+python -B Tests/verify_journey.py StockHouse StockEdit StockGroup StockFall --lag-ms 60 --build-traffic
+~~~
+
+StockHouse 检查普通开局两人各自在工作台加工并接力拖建。StockHouseFull 预置成品，检查复用 14 件窗框、两名角色实际进门、上楼和返回，再由第二人拆补门楣。StockHouseCraft 从普通初始库存采集加工同一座房屋，测试档位将单次采木量调到 400 份、刷新间隔调到 0.5 秒，游戏默认采集参数保持不变。StockEdit 检查截短、返料和回执。StockGroup128、StockGroup129、StockGroup 分别检查 128、129、144 件跨页整组放置，StockFall 检查失稳和撞击。UnifiedRace 检查同时抢建、回执重放及快照恢复。
 
 ### 公共营地与个人工单
 
 首次在共享星球落地后按 **J**。专用服在首位连接者身旁的天然地表设置公共营地，同一世界的其他玩家连接同一处。营地操作需在 7.5 米内且无遮挡，随身装配与换装可离开营地。个人进度仅在当前会话生效。
 
 1. **采集与制作**　采金属得到 3 份，采木得到 1 份。点位耗尽后约 5 秒恢复，只有采集成功者入包。未建厂时可试用营地的锯木设施，开工扣 2 木，约 3 秒后领 1 木板。满包时产物保留，整理后再领。用 1 木板和 1 金属制作勘探背包。基础背包有 33 格，穿上后可用 35 格，卸下时需腾出足够空间放回旧物品。
-2. **自建锯木厂**　通过原有建造操作放置一块空地基。站在 6 米内能看见台面的位置，花 4 木材建厂，每人限一座，每块地基限一座。后续开工和领取在该机器旁进行。有未完成或未领取的工单时无法主动拆地基。地基意外失去支撑后，在营地领回原料或已完成的成品。
+2. **自建锯木厂**　先用方材铺一块水平、连续、有支撑的台面。例如将七根 2 m 木方横向并排铺平。站在 6 米内能看见台面的位置，按 **J** 花 4 木材建厂。后续开工和领取在该机器旁进行。工单进行中或尚未领取时不能主动拆改支撑。台面意外失稳后，在营地领回投入或领取已完成的成品。
 3. **狩猎与交单**　先接单，再召唤训练兽，关闭营地面板并按 **X** 收起工具。环视模式下，按 **W** 靠近、对准后轻点**左键**普攻。15 米是训练兽的警戒和近战准入范围。独立普攻造成 20 点伤害，连击和蓄力见下表。训练兽有 120 点生命，击败约 8 秒后刷新。接取同一营地委托的玩家组成公开狩猎队。实际命中并在击败时仍在场的参与者各自获得进度和个人战利品。战利品每次为 1 至 3 份金属，背包满时保留原结果。交单获得 100 星币，每人一次。旁观者不会获得奖励。
 4. **交易与技能**　卖 2 金属得 20 星币，卖 2 木得 4 星币。买 1 砖需 10 星币，买 1 金属需 15 星币。花 10 星币学习疾步，站立在地面时按 **L**，每次消耗 25 体力、冷却 2 秒。专用服通过 GAS 判定和施加消耗，角色移动组件处理位移与碰撞。
 
@@ -535,7 +325,7 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 
 #### CSV 配置与 DataTable 导入
 
-物品、武器、商店、配方、设施、墙体、技能、任务和掉落的正式定义统一放在 [GameData](GameData/)。用 Excel、WPS 或文本编辑器修改 UTF-8 CSV。首列 `Name` 为本表唯一行名，业务引用使用 `Id` 或表中指定的键。保留表头，数值列填十进制数，无引用的字段按示例填 `-`。表内调参键只允许对应字段已注册的 F10 参数。
+物品、武器、商店、配方、设施、战损物性、技能、任务和掉落的正式定义统一放在 [GameData](GameData/)。用 Excel、WPS 或文本编辑器修改 UTF-8 CSV。首列 `Name` 为本表唯一行名，业务引用使用 `Id` 或表中指定的键。保留表头，数值列填十进制数，无引用的字段按示例填 `-`。表内调参键只允许对应字段已注册的 F10 参数。
 
 最后一列 `Comment` 用于填写中文备注。保留此列表头，内容可以留空，手写 CSV 时空备注仍需保留行末逗号。备注含英文逗号时用英文双引号包住整段。备注会保存在 DataTable 资产中，修改后同样需要导入。备注不参与玩法计算、目录版本或网络同步。
 
@@ -543,7 +333,7 @@ python Tests/verify_journey.py Impact Tow HomeReopen BlockBridge BlockRepair
 |---|---|---|
 | [Items](GameData/Items/) | Items、Weapons、WeaponVisuals、RangedWeapons | 远程武器用 `ItemId` 对应物品编号。 物品的 `Attack` 和 `Visual` 对应攻击和外观的 `Key` |
 | [Economy](GameData/Economy/) | Shops、Recipes | RecipeInputs 的 `OwnerId` 指向配方。`Station` 可填写个人设施编号 |
-| [Building](GameData/Building/) | Facilities、Walls、WallMaterials | FacilityCosts、WallCosts 的 `OwnerId` 分别指向设施、墙体。Walls 用 `Surface` 关联物理参数 |
+| [Building](GameData/Building/) | Facilities、FacilityCosts | FacilityCosts 的 OwnerId 指向设施 |
 | [Combat](GameData/Combat/) | Skills、Effects | `CostId` 和 `CooldownId` 各自指向对应类型的效果 |
 | [World](GameData/World/) | Quests、Monsters、LootTables | `MonsterId` 指向怪物，怪物和 LootEntries 通过 `TableId` 关联掉落表 |
 | [Tuning](GameData/Tuning/) | Business | 用 `Key` 关联业务表里的 F10 键，`Value` 保存唯一的业务默认值 |
@@ -555,7 +345,7 @@ python Scripts/workspace.py data
 python Scripts/workspace.py data --check
 ```
 
-两条命令都会先检查调参键、业务引用和索引，静态检查失败会停止导入。导入器用 UE 原生 CSV 导入接口生成候选表，整批校验通过后仅写入有变化的资产。`--check` 只读核对 CSV 与已有资产，缺表、列名错误、重复行名、无效引用或资产过期都会导致命令失败。详见 `Saved/Logs/GHImportData.log`。将 CSV 与 [生成的 DataTable](Content/GalaxyHaven/DataTables/) 一同提交，避免手工编辑生成资产。新增同类条目无需编译 C++，导入后重启专服并让客户端重新连接。修改物品、攻击、外观或墙材物理参数表时，请让三端使用更新后的资产并重启。开局时墙材参数版本不一致会阻止进入家园。已打包游戏需要重新烘焙发布。
+两条命令都会先检查调参键、业务引用和索引，静态检查失败会停止导入。导入器用 UE 原生 CSV 导入接口生成候选表，整批校验通过后仅写入有变化的资产。`--check` 只读核对 CSV 与已有资产，缺表、列名错误、重复行名、无效引用或资产过期都会导致命令失败。详见 `Saved/Logs/GHImportData.log`。将 CSV 与 [生成的 DataTable](Content/GalaxyHaven/DataTables/) 一同提交，避免手工编辑生成资产。新增同类条目无需编译 C++，导入后重启专服并让客户端重新连接。修改物品、攻击或外观表时，请让三端使用更新后的资产并重启。已打包游戏需要重新烘焙发布。
 
 ### 业务默认值与手感调参
 
@@ -597,9 +387,9 @@ python Scripts/workspace.py data --check
 
 使用仓库默认配置运行 `python Tests/verify_journey.py --quick Server Catalog CatalogReject CatalogLateJoin JourneyIsolation`。专服用 `-GHJourneyCatalogTest` 追加示例。当前正式营地目录包含 11 项商品、12 项配方和 6 种生产设施。可在[配置手册](GameData/README.md#building)中按设施编号查找建造费用和专用工单。
 
-#### 增加墙体用料和生产设施
+#### 增加生产设施
 
-[砖石墙样例](Tests/GameData/WallVariant/)在 Walls 定义加固方式，在 WallCosts 以两行列出用料。保留默认 9001 的石材调参键。[砖坊样例](Tests/GameData/FacilityVariant/)在以下四张表追加数据，使用同一设施和配方编号贯穿各表。
+[砖坊样例](Tests/GameData/FacilityVariant/)在以下四张表追加数据，使用同一设施和配方编号贯穿各表。
 
 | 文件 | 追加的数据行 |
 |---|---|
@@ -608,11 +398,11 @@ python Scripts/workspace.py data --check
 | [Recipes.csv](GameData/Economy/Recipes.csv) | `FireBrick,2097,20,On,Work,8091,烧制砖块,Brick,2,2000,仅在砖坊接单` |
 | [RecipeInputs.csv](GameData/Economy/RecipeInputs.csv) | `FireBrick_Wood,2097,Wood,1,每单消耗一份木材` 和 `FireBrick_Metal,2097,Metal,1,每单消耗一份金属` 各一行 |
 
-- **改建墙体**　在背包的「建造」分类选「墙壁」和「改石墙」，点「换料」切换 11 种方案。预览显示质量、承载、每格耐久、抗爆减伤和费用。服务端核对编号、版本和库存，同一面墙只扣成功者的料。蓝图保留墙体方案和材质，按本次新增墙体逐项汇总[实际用料](GameData/README.md#building)。报价过期后请重新预览。
-- **建厂生产**　在空地基附近按 **J**，花 2 木材建砖坊。`Facility` 复用锯木厂的地基、工作范围和单机位，每次立即放置一座。工单 2097 只能在砖坊开工，扣 1 木材和 1 金属，2 秒后领 2 砖块。建造与工单可用[已有材料](Source/GalaxyHavenGameplay/Public/Inventory/GHMaterials.h)，每种投入只列一次，每单支持一种产物。
-- **取件和退款**　开工前按扣料后的库存检查成品容量。加工中失去地基，在营地退还全部投入。完工后失去地基，在营地领取成品。取件时按实际库存再检查容量，放不下则整单保留。晚加入者只看到公开的设施和保护状态，工单明细只发给本人。
 
-使用默认配置运行 `python Tests/verify_journey.py --quick FacilityServer WallReplace WallVariant FacilityVariant Mill BlueprintMill CatalogLateJoin`。`BlueprintMill` 同时运行开工中和已完工两条拆厂、补建路径。
+- **建厂生产**　在空台面附近按 **J**，花 2 木材建砖坊。`Facility` 复用锯木厂的台面、工作范围和单机位，每次立即放置一座。工单 2097 只能在砖坊开工，扣 1 木材和 1 金属，2 秒后领 2 砖块。建造与工单可用[已有材料](Source/GalaxyHavenGameplay/Public/Inventory/GHMaterials.h)，每种投入只列一次，每单支持一种产物。
+- **取件和退款**　开工前按扣料后的库存检查成品容量。加工中失去台面，在营地退还全部投入。完工后失去台面，在营地领取成品。取件时按实际库存再检查容量，放不下则整单保留。晚加入者只看到公开的设施和保护状态，工单明细只发给本人。
+
+使用默认配置运行 `python Tests/verify_journey.py FacilityServer FacilityVariant Mill CatalogLateJoin`。
 
 #### 增加狩猎委托、怪物和掉落表
 
@@ -727,7 +517,7 @@ MultiHit=(Power=25)
 | WildCombat | 一服双端检查主动追击、攻击预警、旁观者安全、空手连击、重放、三端剩余生命、击杀与刷新后的旧请求 |
 | TrainingServer | 开启练习后复测举盾边界、调参快照、双目标去重、失控、打断和生命换代 |
 | Guard、MultiHit | 专用服与双端的动作序号、格挡报告、个人体力可见性、两段扣血和同号回执重放 |
-| PackActions、Terrain、FieldPack、BlockBridge、BlockRepair | 原有背包、地形、建造与破坏回归 |
+| PackActions、Terrain、FieldPack | 背包、地形和手持工具回归 |
 
 **新工作树运行 HitRace**　四段受击动画由本机烘焙，Git 和 `build all --locked` 均不提供这些片段。缺片时游戏可显示程序受击，`HitRace` 仍会严格核对原片采样和脚步姿态。构建 Editor 后，在游戏仓库的平级 `data/BasicMultiplayerMeleeComb` 准备已授权的源工程，再从游戏根目录执行以下命令。第二条命令应显示四个方向的目标均为 `True`。
 
@@ -740,7 +530,7 @@ python Tests/verify_journey.py HitRace
 
 用 `python Tests/verify_journey.py WildServer Wildlife WildCombat` 复测野怪，用 `python Tests/verify_journey.py WildCombat --lag-ms 50 --variance-ms 10` 复测延迟下的交战。开发自动化中，`Wildlife` 暂停索敌以便单独检查游荡，`WildCombat` 等两端落地后在附近放出一只主动索敌的野怪，其他野怪继续游荡。正常联机时所有野怪都能主动索敌。
 
-[联机回归入口](Tests/verify_journey.py)负责进程启动与清理。用例完成后，[双端验收](Tests/journey_peers.py)核对角色和回执，[目录检查](Tests/journey_catalog.py)核对版本与成交记录，[建造检查](Tests/journey_building.py)核对版本序列和蓝图恢复。[日志工具](Tests/journey_logs.py)负责读取记录、统计流量和检查调试会话。运行 `python -B Tests/test_journey_results.py` 可在不启动 UE 的情况下复测日志判据。
+[联机回归入口](Tests/verify_journey.py)负责进程启动与清理。用例完成后，[双端验收](Tests/journey_peers.py)核对角色和回执，[目录检查](Tests/journey_catalog.py)核对版本与成交记录，[建造检查](Tests/journey_building.py)核对建造版本、几何校验值、双端角色与用料。[日志工具](Tests/journey_logs.py)负责读取记录、统计流量和检查调试会话。运行 `python -B Tests/test_journey_results.py` 可在不启动 UE 的情况下复测日志判据。
 
 动作、骑乘、训练兽和移动用例还会比较三端的地表校验值，核对两个客户端分工。用 `python Tests/verify_journey.py Actions --lag-ms 50` 模拟每端发包延迟 50 毫秒。脚本会检查三个进程的日志以确认 UE 已启用延迟模拟。用 `python Tests/verify_journey.py Actions --max-fps 60 --lag-ms 30 --variance-ms 10` 将客户端帧率上限设为 60，同时给双端和专用服增加 30 毫秒发包延迟及上下 10 毫秒浮动。省略两个延迟参数可复测稳定网络。
 
@@ -818,30 +608,30 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 
 地表按 **Tab** 或 **I** 打开[随身背包](Source/GalaxyHavenClient/Private/Inventory/GHFieldPack.cpp)。背包上方常驻角色预览和八个穿戴位，下方的 33 个基础物品格按每行 6 格排列。地表背包默认靠右，在快捷栏上方等比缩放。拖动标题栏可移动背包、箱子界面或星球详情。星图和地表共用同一份背包。穿戴件同步外观。穿上护甲可减免训练兽的 2 点反击伤害。勘探背包替换普通背包后增加 2 格，穿戴位地址保持不变。
 
-地表底部的[十格快捷栏](Source/GalaxyHavenClient/Private/Inventory/GHHotbar.cpp)可混放已拥有的手持物、成品构件和建造工具。把木材、石材、铁矿或铜矿从背包拖到快捷格，就能按对应数字预览该材质的积木。绑定和选取不消耗材料。背包「建造」分类里的楼梯等构件也可拖入。拖到已有物品的格子会替换绑定，同一物品换格会清空原绑定。绑定只记录在当前客户端，整理、切页和往返星图时保留，断线后不保存。金色表示当前手持物或正在预览的构件。物品暂时离开背包后图标变暗，重新获得后恢复。
+地表底部的[十格快捷栏](Source/GalaxyHavenClient/Private/Inventory/GHHotbar.cpp)共用工具、方材和组合绑定。把工具从背包拖入，方材和组合从 B 面板拖入。整理背包不会开始施工。
 
 按 **P** 释放鼠标后，可直接点击底部快捷格切换。背包关闭时也可按 **1–9、0** 使用对应格，**0** 为第十格。工具和武器直接拿在手上，构件直接进入放置预览。换回手持物会收起预览。再次按当前格保留已调好的朝向，空槽、变暗的物品和键盘自动重复均不切换。普通背包打开时，数字键只切换所选物品，背包保持打开，不会施工。正在拖动物品时忽略数字键。
 
 | 默认格号 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 0 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 物品 | 镐 | 试射枪 | 地基 | 墙壁 | 铲 | 立柱 | 钻机 | 拆除 | 空 | 空 |
+| 物品 | 空 | 试射枪 | 木方 | 石方 | 铲 | 空 | 钻机 | 空 | 空 | 空 |
 
-拆除、开洞、补洞、墙格、爆破、绞盘和积木工具均可绑定。散料、加工材料、穿戴品和拆分中的物品无法绑定。拖到快捷栏不会换装、消耗物品或施工。
+快捷栏绑定和选取不消耗材料。已失效的组合需要重新选取。
 
 - 左键拖到空格移动，拖到其他物品上交换位置，拖到相同材料上合堆。整理会合并材料并按类型排列。分类只筛选当前视图。
 - 按住 **Shift** 取半堆或 **Ctrl** 取一份，拖到目标格，或者单击取出后再点目标格。滚轮微调数量，右键或 **Esc** 取消。拆出的部分不会触发场景放置。
-- 右键使用物品，或把物品拖到角色身上。材料和构件可直接拖出背包施工。工具可拖到手持栏，穿戴件可拖到对应部位。按 **X** 收起工具。
-- 将物品拖到「丢下」会在附近生成包裹，靠近后按 **F** 捡回。其他玩家也可拾取，背包不能重复拥有同一件工具或穿戴件。已穿戴或手持的物品要先卸下。建造配方不能丢下。「废弃」仅接受材料，确认后永久删除所选数量。
+- 右键使用物品，或把物品拖到角色身上。原料在工作台加工后才能用于搭建。工具可拖到手持栏，穿戴件可拖到对应部位。按 **X** 收起工具。
+- 将物品拖到「丢下」会在附近生成包裹，靠近后按 **F** 捡回。其他玩家也可拾取，背包不能重复拥有同一件工具或穿戴件。已穿戴或手持的物品要先卸下。「废弃」仅接受材料，确认后永久删除所选数量。
 - 在地表背包的建造页点「私人箱子」，消耗 2 份木材，在身旁空地建造一个空箱。每个玩家有一个箱子，站在自己箱子 3 米以内且无遮挡时按 **E** 存取。服务端检查归属、距离和库存版本。
-- 运行 `python Tests/verify_journey.py SiteRebuild`，两端检查斜向地基四边的墙底端点，交替选中墙、地基触发单次结构损失，在 18 米镜头距离按住 Alt 原址补建并核对复制和碰撞。
-- 运行 `python Tests/verify_journey.py Hotbar` 验证一服双端的快捷栏拖放、拆除改绑、绑定隔离、鼠标和数字键换装、右键保留选择和构件预览，截图随日志写入 `Saved/Logs/P01-Hotbar-*`。设置环境变量 `GH_HOTBAR_WIDE=1` 可改测 1280×720 和 1920×1080，后者使用 125% 界面缩放。
+- 运行 `python Tests/verify_journey.py SiteRebuild`，两端核对墙和底板的支撑。结构损失后，从远景确认对齐旧址、面内错位与恢复，复查新编号、扣料和碰撞。
+- 运行 `python Tests/verify_journey.py Hotbar` 验证两名玩家独立设置快捷格。
 - 在普通空服的两端执行 `Automation RunTests GalaxyHaven.Network.PackActions`，验证移动窗口、拆分、合并、穿戴、丢下、拾取、取消和确认废弃、右键使用。
 
 下表列出普通服的规则。
 
 | 材料 | 来源 | 背包和私人箱子各自上限 | 单次转移上限 |
 | --- | --- | ---: | ---: |
-| 木材 | 初始背包 5 份，营地木料点或玩家丢下的包裹 | 10 | 3 |
+| 木材 | 初始背包 5 份，营地木料点或玩家丢下的包裹 | 1000 | 3 |
 | 泥土 | 天然地表下约 2 米内 | 2048 | 64 |
 | 石材 | 较深的普通岩层 | 2048 | 64 |
 | 铁矿 | 银蓝色矿脉 | 2048 | 64 |
@@ -852,7 +642,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 
 [材料定义](Source/GalaxyHavenGameplay/Public/Inventory/GHMaterials.h)由游戏维护。矿脉通过地表种子和已有的 FastNoiseLite 生成。瞄准时显示命中表面附近的材料，实际收益按整次挖掘或隧道内被移除的实体采样点统计，每点一份。插值带和坍塌掉落的岩块不额外产出。
 
-测试阶段，普通服和满材料服的地形填充都使用泥土，背包没有泥土或石材也能施工。填充不扣料，不改变库存版本。重新挖掘回填部分可采集泥土。普通服挖掘和开凿仍受背包容量约束，积木和箱子仍按原规则消耗材料。只有所属玩家收到[库存快照](Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp)。背包和私人箱子随控制器销毁，断线重连会重新初始化，当前没有跨会话存档。
+测试阶段，普通服和满材料服的地形填充都使用泥土，背包没有泥土或石材也能施工。填充不扣料，不改变库存版本。重新挖掘回填部分可采集泥土。普通服挖掘和开凿仍受背包容量约束，建造消耗方材，制作箱子使用原料。只有所属玩家收到[库存快照](Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp)。背包和私人箱子随控制器销毁，断线重连会重新初始化，当前没有跨会话存档。
 
 `Automation RunTests GalaxyHaven.Chart.Materials` 验证矿脉种子、重复挖掘、混合回填与材料守恒。服务端的 `GalaxyHaven.Server.HomeScene` 另检查满背包、缺料和重复扣料。
 

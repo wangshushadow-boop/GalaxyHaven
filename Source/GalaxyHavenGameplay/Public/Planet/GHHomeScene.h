@@ -12,7 +12,7 @@ class AGHBuildingDebris;
 class UGHBuildingBox;
 class UDynamicMeshComponent;
 namespace GH::Building { struct FPiece; }
-namespace GH::Building::Wall { struct FBoxPart; }
+namespace GH::Building { struct FBoxPart; }
 namespace UE::Geometry { class FDynamicMesh3; }
 namespace GH::Planet
 {
@@ -55,10 +55,10 @@ private:
     friend class AGHPlanetCharacter;
     friend class FGHBuildAuthority;
     friend class UGHBlueprintComponent;
-    UGHBuildingBox* MakeStaticBox(const FTransform& Pose, const GH::Building::Wall::FBoxPart& Shape,
-        UGHBuildingBox* Parent, bool bEnabled);
+    UGHBuildingBox* MakeStockBody(const GH::Building::FPiece& Part);
     bool CommitConstruction(TArray<GH::Building::FPiece>& Added, TFunctionRef<bool()> Charge,
-        TConstArrayView<int32> Retired = {}, TConstArrayView<GH::Building::FPiece> Regrouped = {});
+        TConstArrayView<int32> Retired = {}, TConstArrayView<GH::Building::FPiece> Regrouped = {},
+        TConstArrayView<GH::Building::FPiece> Updates = {});
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FGHHomeSceneTest;
     friend class FGHHouseSceneTest;
@@ -66,15 +66,12 @@ private:
 #endif
     friend class UGHTerrainSync;
     friend class FGHHomeTest;
-    friend class FGHBuildTest;
     void Start(AGHGalaxyGameState& OwnerState);
     void InstallChunks(TArray<GH::Planet::FChunkMesh>&& Built);
     void RefreshTerrain(const TArray<FIntVector>& Dirty);
-    void SyncBuildings(int32 FirstStaged = MAX_int32);
+    void SyncBuildings(TConstArrayView<int32> Changed = {});
     void RemoveBuilding(UGHBuildingBox& Box);
-    void RefreshBlock(const GH::Building::FPiece& Old, GH::Building::FPiece& Next);
-    TMap<int32,TSet<int32>> ChangedBoxes;
-    void SyncDebris();
+    void SyncDebris(TConstArrayView<int32> Changed = {});
     bool RestoreDebris();
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
@@ -82,6 +79,7 @@ private:
     TMap<FIntVector, TWeakObjectPtr<UDynamicMeshComponent>> Chunks;
     TArray<TWeakObjectPtr<AGHFallenRock>> Rocks;
     TMap<int32, TWeakObjectPtr<AGHBuildingDebris>> Debris;
+    TMap<int32, TArray<int32>> DebrisIndices;
     TMap<TWeakObjectPtr<AGHPlanetCharacter>, TWeakObjectPtr<APawn>> PreviousPawns;
     uint32 SurfaceCRC = 0;
     bool bLoading = true;

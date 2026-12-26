@@ -2,112 +2,6 @@
   "version": 1,
   "parameters": [
     {
-      "id": "FoundationTurn",
-      "key": "Building.FoundationTurnDeg",
-      "label": "地基旋转步长",
-      "domain": "Placement",
-      "unit": "°",
-      "policy": "下次选位",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugPlacement",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp"
-      ]
-    },
-    {
-      "id": "FenceTurn",
-      "key": "Building.FenceTurnDeg",
-      "label": "防御墙旋转步长",
-      "domain": "Placement",
-      "unit": "°",
-      "policy": "下次选位",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugPlacement",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp"
-      ]
-    },
-    {
-      "id": "DecorTurn",
-      "key": "Building.DecorTurnDeg",
-      "label": "摆件旋转步长",
-      "domain": "Placement",
-      "unit": "°",
-      "policy": "下次选位",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugPlacement",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp"
-      ]
-    },
-    {
-      "id": "WallTurn",
-      "key": "Building.WallTurnDeg",
-      "label": "墙壁换边步长",
-      "domain": "Placement",
-      "unit": "°",
-      "policy": "下次选位",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugPlacement",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp"
-      ]
-    },
-    {
-      "id": "PostTurn",
-      "key": "Building.PostTurnDeg",
-      "label": "立柱原地旋转步长",
-      "domain": "Placement",
-      "unit": "°",
-      "policy": "下次选位",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugPlacement",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp"
-      ]
-    },
-    {
-      "id": "PlateTurn",
-      "key": "Building.PlateTurnDeg",
-      "label": "楼板和屋顶旋转步长",
-      "domain": "Placement",
-      "unit": "°",
-      "policy": "下次选位",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugPlacement",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp"
-      ]
-    },
-    {
-      "id": "LiftStep",
-      "key": "Building.LiftStepCm",
-      "label": "地基档宽",
-      "domain": "Placement",
-      "unit": "cm",
-      "policy": "下次选位",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugPlacement",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
-      ]
-    },
-    {
-      "id": "MaxLift",
-      "key": "Building.MaxLiftSteps",
-      "label": "地基档数",
-      "domain": "Placement",
-      "unit": "档",
-      "policy": "下次选位",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugPlacement",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
-      ]
-    },
-    {
       "id": "FreeDepth",
       "key": "Building.FreeDepthCm",
       "label": "独立探深",
@@ -136,37 +30,9 @@
       ]
     },
     {
-      "id": "MinDot",
-      "key": "Building.MinGroundDot",
-      "label": "最小地面点积",
-      "domain": "Placement",
-      "unit": "比例",
-      "policy": "下次选位",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugPlacement",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
-      ]
-    },
-    {
       "id": "Skin",
       "key": "Building.ContactSkinCm",
       "label": "接触容差",
-      "domain": "Placement",
-      "unit": "cm",
-      "policy": "下次选位",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugPlacement",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
-      ]
-    },
-    {
-      "id": "Inset",
-      "key": "Building.DecorInsetCm",
-      "label": "摆件嵌入",
       "domain": "Placement",
       "unit": "cm",
       "policy": "下次选位",
@@ -213,8 +79,8 @@
       "definition": "GHBuildParams.inl",
       "scenario": "ContinuousPlacement",
       "consumers": [
-        "GalaxyHavenClient/Private/Building/GHBlueprintEditor.cpp",
-        "GalaxyHavenClient/Private/Building/GHBlueprintInput.cpp",
+        "GalaxyHavenClient/Private/Building/GHAssemblyEditor.cpp",
+        "GalaxyHavenClient/Private/Building/GHAssemblyInput.cpp",
         "GalaxyHavenClient/Private/Building/GHBuildTool.cpp",
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp"
       ]
@@ -229,8 +95,10 @@
       "definition": "GHBuildParams.inl",
       "scenario": "ContinuousPlacement",
       "consumers": [
+        "GalaxyHavenClient/Private/Building/GHBlueprintInput.cpp",
         "GalaxyHavenClient/Private/Building/GHBuildTool.cpp",
-        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp"
+        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
+        "GalaxyHavenClient/Private/Planet/GHSurfaceTarget.cpp"
       ]
     },
     {
@@ -243,9 +111,8 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp",
         "GalaxyHavenGameplay/Private/Building/GHBlueprintDecision.cpp",
-        "GalaxyHavenGameplay/Private/Building/GHBuildPreview.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHConstructionPreview.cpp",
         "GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp"
       ]
     },
@@ -257,7 +124,7 @@
       "unit": "点",
       "policy": "下次命中",
       "definition": "GHBuildParams.inl",
-      "scenario": "BlockRepair",
+      "scenario": "StockEdit",
       "consumers": [
         "GalaxyHavenClient/Private/Building/GHBlockTool.cpp",
         "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp"
@@ -271,35 +138,9 @@
       "unit": "s",
       "policy": "下次命中",
       "definition": "GHBuildParams.inl",
-      "scenario": "BlockRepair",
+      "scenario": "StockEdit",
       "consumers": [
         "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp"
-      ]
-    },
-    {
-      "id": "BlueprintMaxParts",
-      "key": "Building.BlueprintMaxParts",
-      "label": "蓝图件数上限",
-      "domain": "Placement",
-      "unit": "件",
-      "policy": "下次选位",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugPlacement",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBlueprintPlan.cpp"
-      ]
-    },
-    {
-      "id": "BlueprintMaxRoots",
-      "key": "Building.BlueprintMaxRoots",
-      "label": "蓝图地基上限",
-      "domain": "Placement",
-      "unit": "块",
-      "policy": "下次选位",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugPlacement",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBlueprintPlan.cpp"
       ]
     },
     {
@@ -316,37 +157,9 @@
       ]
     },
     {
-      "id": "BlueprintRounds",
-      "key": "Building.BlueprintRounds",
-      "label": "分载对照轮数（0 关闭）",
-      "domain": "Placement",
-      "unit": "轮",
-      "policy": "下次选位",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugPlacement",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBlueprintLoadCheck.cpp"
-      ]
-    },
-    {
-      "id": "StoneWallCost",
-      "key": "Building.StoneWallCost",
-      "label": "改建石墙用石",
-      "domain": "Placement",
-      "unit": "份",
-      "policy": "下次选位",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugPlacement",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHWallCatalog.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
-      ]
-    },
-    {
       "id": "ShellRadiusCm",
       "key": "Building.ShellRadiusCm",
-      "label": "积木炮击半径",
+      "label": "方材炮击半径",
       "domain": "Placement",
       "unit": "cm",
       "policy": "下次选位",
@@ -360,7 +173,7 @@
     {
       "id": "ShellDamage",
       "key": "Building.ShellDamage",
-      "label": "积木炮击威力",
+      "label": "方材炮击威力",
       "domain": "Placement",
       "unit": "点",
       "policy": "下次选位",
@@ -374,7 +187,7 @@
     {
       "id": "ShellInterval",
       "key": "Building.ShellInterval",
-      "label": "积木炮击间隔",
+      "label": "方材炮击间隔",
       "domain": "Placement",
       "unit": "s",
       "policy": "下次选位",
@@ -405,7 +218,7 @@
       "unit": "cm/s",
       "policy": "下一步",
       "definition": "GHBuildParams.inl",
-      "scenario": "Impact",
+      "scenario": "StockFall",
       "consumers": [
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
@@ -418,7 +231,7 @@
       "unit": "cm/s",
       "policy": "下一步",
       "definition": "GHBuildParams.inl",
-      "scenario": "Impact",
+      "scenario": "StockFall",
       "consumers": [
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
@@ -431,7 +244,7 @@
       "unit": "cm/s",
       "policy": "下一步",
       "definition": "GHBuildParams.inl",
-      "scenario": "Impact",
+      "scenario": "StockFall",
       "consumers": [
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
@@ -444,7 +257,7 @@
       "unit": "力",
       "policy": "下一步",
       "definition": "GHBuildParams.inl",
-      "scenario": "Impact",
+      "scenario": "StockFall",
       "consumers": [
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
@@ -457,7 +270,7 @@
       "unit": "cm/s",
       "policy": "下一步",
       "definition": "GHBuildParams.inl",
-      "scenario": "Impact",
+      "scenario": "StockFall",
       "consumers": [
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
@@ -465,12 +278,12 @@
     {
       "id": "FoundationImpactSpeed",
       "key": "Building.FoundationImpactSpeed",
-      "label": "地基撞击门槛",
+      "label": "接地方材撞击门槛",
       "domain": "Physics",
       "unit": "cm/s",
       "policy": "下一步",
       "definition": "GHBuildParams.inl",
-      "scenario": "Impact",
+      "scenario": "StockFall",
       "consumers": [
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
@@ -483,7 +296,7 @@
       "unit": "cm/s",
       "policy": "下一步",
       "definition": "GHBuildParams.inl",
-      "scenario": "Impact",
+      "scenario": "StockFall",
       "consumers": [
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
@@ -496,7 +309,7 @@
       "unit": "个",
       "policy": "下一步",
       "definition": "GHBuildParams.inl",
-      "scenario": "Impact",
+      "scenario": "StockFall",
       "consumers": [
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
@@ -556,42 +369,16 @@
       ]
     },
     {
-      "id": "BlockInspectInterval",
-      "key": "Building.BlockInspectInterval",
-      "label": "积木耐久查询间隔",
-      "domain": "Placement",
-      "unit": "s",
-      "policy": "下次瞄准",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugPlacement",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp"
-      ]
-    },
-    {
       "id": "FootingRetry",
       "key": "Building.FootingRetrySeconds",
-      "label": "地基复核重试间隔",
+      "label": "接地方材复核重试间隔",
       "domain": "Physics",
       "unit": "s",
       "policy": "下次重试",
       "definition": "GHBuildParams.inl",
-      "scenario": "Impact",
+      "scenario": "StockFall",
       "consumers": [
         "GalaxyHavenGameplay/Private/Building/GHBuildingPhysics.cpp"
-      ]
-    },
-    {
-      "id": "DeckMargin",
-      "key": "Building.DeckMarginCm",
-      "label": "楼板允许偏载距离",
-      "domain": "Placement",
-      "unit": "cm",
-      "policy": "重算",
-      "definition": "GHBuildParams.inl",
-      "scenario": "DebugServer",
-      "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp"
       ]
     },
     {
@@ -610,7 +397,7 @@
     {
       "id": "WoodMaxHP",
       "key": "Building.WoodMaxHP",
-      "label": "木质积木耐久",
+      "label": "木质方材耐久",
       "domain": "Placement",
       "unit": "点",
       "policy": "重算",
@@ -624,7 +411,7 @@
     {
       "id": "StoneMaxHP",
       "key": "Building.StoneMaxHP",
-      "label": "石材与矿石积木耐久",
+      "label": "石材与矿石方材耐久",
       "domain": "Placement",
       "unit": "点",
       "policy": "重算",

@@ -1,111 +1,302 @@
 #include "Building/GHSupportIndex.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "Building/GHBuildingLoad.h"
 #include "Building/GHBuildValidation.h"
+#include "Building/GHBuildPreview.h"
+#include "Building/GHBuildingLoad.h"
 #include "Building/GHModulePlacement.h"
+#include "Building/GHShapeBounds.h"
+#include "Building/GHStockSolid.h"
 #include "Misc/AutomationTest.h"
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHSupportGraphTest, "GalaxyHaven.GameTools.SupportGraph",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHStockStructureTest,"GalaxyHaven.Building.StockStructure",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
 
-bool FGHSupportGraphTest::RunTest(const FString&)
+bool FGHStockStructureTest::RunTest(const FString&)
 {
     using namespace GH::Building;
-    const auto Rod = [](int32 Id, int32 X, int32 Y)
+    FPiece P;
+    P.Kind = EPart::Module;
+    P.Spec.Shape = EGHShape::Rod1;
+    P.Spec.Material = 1;
+    TArray<FPiece> Legs;
+    for (int32 I = 0; I < 3; ++I)
     {
-        FPiece Part;
-        Part.Kind = EPart::Module;
-        Part.Id = Part.FloorId = Id;
-        Part.Floor = FTransform(FVector(X,Y,0));
-        Part.LocalCm.Z = 50;
-        Part.Spec.Shape = EGHShape::Rod1;
-        Part.Spec.Material = 1;
-        return Part;
-    };
-    TArray<FPiece> Parts{Rod(1,-40,0),Rod(2,0,0),Rod(3,40,0)};
-    auto Bar = Parts.Last();
-    Bar.Id = 4;
-    Bar.HostId = 3;
-    Bar.LocalCm = FIntVector(-40,0,110);
-    Bar.Spec.Shape = EGHShape::Bar1;
-    Module::AutoLink({Parts[2],Parts[1],Parts[0]},Bar);
-    int32 Rejected = 0;
-    if (!TestTrue(TEXT("三柱自动连接且编号不受遍历顺序影响"),Bar.HostId == 3 && Bar.LinkId == 1 &&
-        Bar.ExtraSupports == TArray<int32>{2} && Parts[1].Supports(Bar) &&
-        Validation::CheckBatch(Parts,{Bar},{},{},Rejected) == EPlacement::Ready)) return false;
-    auto Bad = Bar;
-    for (int32 Id : {0,1,3,4,5})
-    {
-        Bad.ExtraSupports[0] = Id;
-        TestTrue(TEXT("空端、重复、自引用、缺端均拒绝，已建支柱不变"),
-            Validation::CheckBatch(Parts,{Bad},{},{},Rejected) == EPlacement::NeedSupport &&
-            Rejected == Bar.Id && Parts[1].Fixed());
+        P.Id = P.FloorId = I+1;
+        P.LocalCm = FIntVector(80*(I-1),0,50);
+        Legs.Add_GetRef(P).Contacts = 1;
     }
-    auto Gap = Parts;
-    Gap[1].Floor.AddToTranslation(FVector(0.,0.,-1.));
-    TestTrue(TEXT("一厘米缝隙不能冒充接点"),
-        Validation::CheckBatch(Gap,{Bar},{},{},Rejected) == EPlacement::NeedSupport);
-    Parts.Add(Bar);
-    TSet<int32> Roots{2};
+    auto Beam = P;
+    Beam.Id = 4;
+    Beam.HostId = 3;
+    Beam.Spec.Shape = EGHShape::Rod2;
+    Beam.LocalCm = FIntVector(0,0,110);
+    Beam.Rotation = 2;
+    Module::AutoLink(Legs,Beam);
+    if (!TestTrue(TEXT("主接面优先，两个次接面顺序固定"),Beam.HostId == 3 && Beam.LinkId == 1 &&
+        Beam.ExtraSupports == TArray<int32>{2})) return false;
+    int32 Problem = 0;
+    for (int32 Id : {0,1,4,5})
+    {
+        auto Forged = Beam;
+        Forged.ExtraSupports[0] = Id;
+        TestTrue(TEXT("空端、重复、自引用、缺端均拒绝"),
+            Validation::CheckBatch(Legs,{Forged},{},{},Problem) == EPlacement::NeedSupport);
+    }
+    auto Gap = Beam;
+    ++Gap.LocalCm.Z;
+    TestTrue(TEXT("一厘米空隙拒绝传力"),
+        Validation::CheckBatch(Legs,{Gap},{},{},Problem) == EPlacement::NeedSupport);
+    TestTrue(TEXT("三处合法接头可稳定承重"),
+        Validation::CheckBatch(Legs,{Beam},{},{},Problem) == EPlacement::Ready && !Problem);
+    TArray<FPiece> Parts = Legs;
+    Parts.Add(Beam);
+    TSet<int32> Roots{1};
     Load::ExpandFloors(Roots,Parts);
-    TestTrue(TEXT("从第三支点反查全部关联根"),Roots.Num() == 3);
-    TArray<uint64> Cuts{JointId(Bar,Parts[0]),JointId(Bar,Parts[2])};
-    TestTrue(TEXT("断开前两端后，中柱仍支撑横梁"),DetachedGroups(Parts,2,Cuts).IsEmpty());
-    Cuts.Add(JointId(Bar,Parts[1]));
-    TestTrue(TEXT("断开最后一端仅横梁掉落"),DetachedGroups(Parts,2,Cuts) == TArray<TArray<int32>>{{4}});
+    TestEqual(TEXT("跨三个地锚重算"),Roots.Num(),3);
+    TArray<uint64> Cuts{JointId(Beam,Legs[0]),JointId(Beam,Legs[2])};
+    TestTrue(TEXT("中间支点继续承载"),DetachedGroups(Parts,2,Cuts).IsEmpty());
+    Cuts.Add(JointId(Beam,Legs[1]));
+    TestTrue(TEXT("撤去全部支撑单独掉梁"),DetachedGroups(Parts,2,Cuts) == TArray<TArray<int32>>{{4}});
     Parts[3].BrokenSupports = {1,3};
-    TestTrue(TEXT("实际断边和试算分载一致"),DetachedGroups(Parts,3,{}).IsEmpty());
-    TestTrue(TEXT("拆掉唯一剩余支点，横梁脱落"),DetachedGroups(Parts,2,{},FLoadRules{},2) ==
-        TArray<TArray<int32>>{{4}});
+    TestTrue(TEXT("试算不改原状态、实际拆除最后支点时脱落"),
+        DetachedGroups(Parts,2).IsEmpty() && DetachedGroups(Parts,2,{},{},2) == TArray<TArray<int32>>{{4}});
+    TestTrue(TEXT("钻去中柱顶面"),Parts[1].CutLocal(FVector(0.,0.,50.),22.));
+    Parts[1].Contacts = 1; // 本次只钻去柱顶，柱底仍接地。
+    TestTrue(TEXT("失去最后的完好接头只落一组"),
+        DetachedGroups(Parts,2) == TArray<TArray<int32>>{{4}} && Parts[3].BrokenSupports.Num() == 2);
+    const auto After = Parts[1].Drill;
+    TestFalse(TEXT("重复钻同一空区无效"),Parts[1].CutLocal(FVector(0.,0.,50.),22.));
+    TestTrue(TEXT("空刀不改状态"),Parts[1].Drill == After);
 
-    // 一块大板下排放 16×16 根竖杆，匹配数越过单字节边界。
-    Parts.Reset();
-    for (int32 X = -150; X <= 150; X += 20)
-    for (int32 Y = -150; Y <= 150; Y += 20)
-        Parts.Add(Rod(Parts.Num()+1,X,Y));
-    auto Plate = Parts[0];
-    Plate.Id = Parts.Num()+1;
-    Plate.HostId = Parts[0].Id;
-    Plate.LocalCm = FIntVector(150,150,110);
-    Plate.Spec.Shape = EGHShape::Plate4;
-    TArray<double> LinkTimes;
-    for (int32 I = -32; I < 501; ++I)
-    {
-        const double Start = FPlatformTime::Seconds();
-        Module::AutoLink(Parts,Plate);
-        const double Us = (FPlatformTime::Seconds()-Start)*1.e6;
-        if (I >= 0) LinkTimes.Add(Us);
-    }
-    LinkTimes.Sort();
-    UE_LOG(LogTemp,Display,TEXT("SupportAutoLink contacts=256 samples=501 p50_us=%.3f p95_us=%.3f"),
-        LinkTimes[250],LinkTimes[475]);
-    TestTrue(TEXT("所有真实面都参与分载，最后一端仍可查询"),
-        Plate.SupportCount() == Parts.Num() && Plate.SupportAt(255) == Parts.Last().Id &&
-        Validation::CheckBatch(Parts,{Plate},{},{},Rejected) == EPlacement::Ready);
-    Parts.Add(Plate);
-    TestTrue(TEXT("批内一次布置所有支撑及大板"),
-        Validation::CheckBatch({},Parts,{},{},Rejected) == EPlacement::Ready && !Validation::ModuleOverlap({},Parts,.01));
-    Parts.Last().LocalCm.Z -= 1;
-    TestTrue(TEXT("空间索引不能漏掉板底侵入"),
-        Validation::ModuleOverlap({},Parts,.01) &&
-        Validation::CheckBatch({},Parts,{},{},Rejected) == EPlacement::Occupied);
+    auto Left = Legs[1], Right = Legs[1];
+    Right.FloorId = Right.Id = 3;
+    Right.LocalCm.X += 20;
+    Parts = {Left,Right};
+    TArray<int32> Updated;
+    RebuildContacts(Parts,{3},Updated);
+    TestTrue(TEXT("两根独立接地的杆只持有一条边"),Parts[1].ReferencesSupport(2) && !Parts[0].SupportCount());
+    RebuildContacts(Parts,{2},Updated);
+    TestTrue(TEXT("反向扫描不重接"),Updated.IsEmpty());
+    Parts[1].Contacts = 0;
+    TestTrue(TEXT("移走地脚后仍能通过侧面连接承载"),DetachedGroups(Parts,3).IsEmpty());
+    if (!TestTrue(TEXT("从中间钻出两个分离接面"),
+        Parts[1].CutLocal(FVector(-10.,0.,0.),22.) && Parts[1].Drill.Connected())) return false;
+    TArray<FGHBrokenFace> Broken;
+    int32 LowerId = 0;
+    if (!TestTrue(TEXT("侧接头可单独断开"),SelectJoint(Parts,Parts[1],0,LowerId,nullptr,&Broken) ==
+        EPlacement::Ready && LowerId == 2 && Broken.Num() == 1)) return false;
+    Parts[1].BrokenFaces = Broken;
+    TestTrue(TEXT("一个断面不影响另一个完好接头"),
+        DetachedGroups(Parts,3).IsEmpty() && Parts[0].Supports(Parts[1]));
+    if (!TestTrue(TEXT("第二个接面有独立身份"),SelectJoint(Parts,Parts[1],1,LowerId,nullptr,&Broken) ==
+        EPlacement::Ready && LowerId == 2 && Broken.Num() == 1)) return false;
+    Parts[1].BrokenFaces.Append(Broken);
+    RebuildContacts(Parts,{2,3},Updated);
+    TestTrue(TEXT("断面不能换向恢复"),
+        Module::ValidBrokenFace(Parts[0],Parts[1],Broken[0]) && Updated.IsEmpty() &&
+        DetachedGroups(Parts,3) == TArray<TArray<int32>>{{3}});
+    auto BadCut = Broken[0];
+    BadCut.Direction = 4;
+    TestFalse(TEXT("无效方向拒绝"),Module::ValidBrokenFace(Parts[0],Parts[1],BadCut));
 
-    // 分散的地面件，独立测连接、净空、碰撞及静载，不含场景查询和网络耗时。
-    Parts.Reset();
-    for (int32 I = 0; I < 2048; ++I) Parts.Add(Rod(I+1,I*50,0));
-    TArray<double> Times;
-    for (int32 I = -4; I < 41; ++I)
+    // 四杆围出可通行的窗洞，再沿局部方向逐层叠加。空区永远不拥有碰撞或接点。
+    TArray<FPiece> Frame;
+    for (int32 Level = 0; Level < 8; ++Level)
     {
-        const double Start = FPlatformTime::Seconds();
-        const auto Status = Validation::CheckBatch({},Parts,{},{},Rejected);
-        const double Us = (FPlatformTime::Seconds()-Start)*1.e6;
-        if (!TestTrue(TEXT("大批分散件可独立承载"),Status == EPlacement::Ready)) return false;
-        if (I >= 0) Times.Add(Us);
+        for (int32 K = 0; K < 4; ++K)
+        {
+            auto Bar = Beam;
+            Bar.HostId = Bar.LinkId = 0;
+            Bar.ExtraSupports.Reset();
+            Bar.Id = Frame.Num()+1;
+            Bar.FloorId = 1;
+            Bar.Contacts = Bar.Id == 1;
+            Bar.Floor = FTransform(FRotator(-7.,35.,0.),FVector(100.,300.,400.));
+            if (K == 1 || K == 2)
+            {
+                Bar.Spec.Shape = EGHShape::Rod1;
+                Bar.Rotation = 0;
+                Bar.LocalCm = FIntVector(K == 1 ? -80 : 80,0,140*Level+70);
+            }
+            else Bar.LocalCm = FIntVector(0,0,140*Level+(K ? 130 : 10));
+            Frame.Add(Bar);
+        }
     }
-    Times.Sort();
-    UE_LOG(LogTemp,Display,TEXT("SupportGraph parts=2048 samples=41 p50_us=%.3f p95_us=%.3f"),Times[20],Times[38]);
+    TestTrue(TEXT("八层窗框只靠接面相连，真实组合不受楼层编号限制"),
+        Validation::CheckBatch({},Frame,{},{},Problem) == EPlacement::Ready);
+    auto Probe = Frame[0];
+    Probe.Spec.Shape = EGHShape::Cube;
+    Probe.LocalCm.Z = 7*140+70;
+    TestFalse(TEXT("窗洞中央保留净空"),Frame.ContainsByPredicate([&](const FPiece& P){ return Validation::Overlaps(P,Probe,0.); }));
+    Probe.LocalCm.X = -80;
+    TestTrue(TEXT("窗框本身可靠阻挡"),Frame.ContainsByPredicate([&](const FPiece& P){ return Validation::Overlaps(P,Probe,0.); }));
+    Frame[0].Contacts = 0;
+    TestTrue(TEXT("无地锚的闭环不能自撑"),Validation::CheckBatch({},Frame,{},{},Problem) == EPlacement::NeedSupport);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHStockPerfTest,"GalaxyHaven.Building.StockPerf",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
+    EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHStockPerfTest::RunTest(const FString&)
+{
+    using namespace GH::Building;
+    for (int32 Count : {1,64,256})
+    {
+        TArray<FPiece> Parts;
+        TArray<int32> Ids, Updated;
+        TArray<FBox> Boxes;
+        for (int32 I = 0; I < Count; ++I)
+        {
+            auto& P = Parts.AddDefaulted_GetRef();
+            P.Id = P.FloorId = I+1;
+            P.Kind = EPart::Module;
+            P.Spec.Shape = EGHShape::Rod4;
+            P.Spec.Material = 1;
+            P.Rotation = 2;
+            P.LocalCm = FIntVector(0,20*I,10);
+            Boxes.Add(Module::Solid::Bounds(P.Spec).TransformBy(P.Pose()));
+            Ids.Add(P.Id);
+        }
+        const Validation::FShapeBounds Bounds(MoveTemp(Boxes));
+        TArray<double> Times;
+        constexpr int32 Warmup = 3, Samples = 40;
+        for (int32 I = -Warmup; I < Samples; ++I)
+        {
+            auto Model = Parts;
+            const double Start = FPlatformTime::Seconds();
+            RebuildContacts(Model,Ids,Updated);
+            const double Milliseconds = 1000.*(FPlatformTime::Seconds()-Start);
+            if (!TestTrue(TEXT("每相邻一对恰好一处接头"),Updated.Num() == Count-1 &&
+                (Count == 1 || Model.Last().ReferencesSupport(Count-1)))) return false;
+            if (I >= 0) Times.Add(Milliseconds);
+        }
+        Times.Sort();
+        UE_LOG(LogTemp,Display,TEXT("StockPerf contact count=%d updated=%d warmup=%d n=%d median_ms=%.4f p95_ms=%.4f max_ms=%.4f spatial_index_bytes=%llu"),
+            Count,Updated.Num(),Warmup,Samples,.5*(Times[19]+Times[20]),Times[37],Times.Last(),uint64(Bounds.GetAllocatedSize()));
+    }
+
+    // 128 个独立跨，每跨一根支柱托起七层横杆。另设 32×32 的连通平台，仅第一块接地。
+    // 初始场景的生成不计时，单次计时从复制当前试算表开始，到实际承载结算完成为止。
+    constexpr int32 SceneSize = 1024;
+    TArray<FPiece> Bays, Deck;
+    TArray<int32> All;
+    for (int32 I = 0; I < SceneSize; ++I)
+    {
+        auto& P = Bays.AddDefaulted_GetRef();
+        const int32 Layer = I%8;
+        P.Id = I+1;
+        P.FloorId = I-Layer+1;
+        P.Kind = EPart::Module;
+        P.Spec.Material = 1;
+        P.Spec.Shape = Layer ? EGHShape::Rod2 : EGHShape::Rod1;
+        P.Rotation = Layer ? 2 : 0;
+        P.LocalCm = FIntVector((I/8)*300,0,Layer ? 90+20*Layer : 50);
+        P.Contacts = Layer ? 0 : 1;
+        auto& Cell = Deck.Add_GetRef(P);
+        Cell.FloorId = 1;
+        Cell.Spec.Material = 9;
+        Cell.Spec.Shape = EGHShape::Cube;
+        Cell.Rotation = 0;
+        Cell.LocalCm = FIntVector((I%32)*20,(I/32)*20,10);
+        Cell.Contacts = I ? 0 : 1;
+        All.Add(I+1);
+    }
+    TArray<int32> Links;
+    int32 Problem = 0;
+    if (!TestTrue(TEXT("两套千件场景均无穿插且稳定"),
+        RebuildContacts(Bays,All,Links,true) && Links.Num()==SceneSize-SceneSize/8 &&
+        RebuildContacts(Deck,All,Links,true) && Links.Num()==SceneSize-1 &&
+        Validation::CheckLoad(Bays,{},Problem)==EPlacement::Ready && !Problem &&
+        Validation::CheckLoad(Deck,{},Problem)==EPlacement::Ready && !Problem)) return false;
+
+    // 只统计本测试能直接观察的数组容量，包含试算表和输出分组。不把它当成进程或求解器内部的峰值。
+    const auto Bytes = [](const TArray<FPiece>& Model)
+    {
+        uint64 Total = Model.GetAllocatedSize();
+        for (const auto& P : Model)
+            Total += P.ExtraSupports.GetAllocatedSize()+P.BrokenSupports.GetAllocatedSize()+
+                P.BrokenFaces.GetAllocatedSize()+P.Drill.Boxes.GetAllocatedSize()+P.AssemblyPath.GetAllocatedSize();
+        return Total;
+    };
+    enum class EWork { Trim, Post, Collapse };
+    for (const auto Work : {EWork::Trim,EWork::Post,EWork::Collapse})
+    {
+        const bool bTrim = Work==EWork::Trim, bPost = Work==EWork::Post;
+        const TCHAR* Label = bTrim ? TEXT("trim") : bPost ? TEXT("post") : TEXT("collapse");
+        TArray<FPiece> Current = Work==EWork::Collapse ? Deck : Bays;
+        constexpr int32 Warmup = 3, Samples = 20;
+        TArray<double> Times;
+        uint64 Peak = 0;
+        int32 Affected = 0, Domain = 0;
+        for (int32 I = -Warmup; I < Samples; ++I)
+        {
+            if (!I && bPost) Current = Bays;
+            const int32 Start = (I+Warmup)*8;
+            const double Begin = FPlatformTime::Seconds();
+            auto Model = Current;
+            TArray<int32> Changed;
+            TArray<TArray<int32>> Groups;
+            int32 Root = 1;
+            if (bTrim)
+            {
+                auto& Bar = Model[Start+7];
+                Root = Bar.FloorId;
+                if (!Module::Shorten(Bar,false,180.) || !RebuildContacts(Model,{Bar.Id},Changed,true))
+                    return TestTrue(TEXT("局部截短并复核占位"),false);
+                Changed.AddUnique(Start+7);
+            }
+            else if (bPost)
+            {
+                auto Post = Model[Start];
+                Post.Id = Post.FloorId = Root = Model.Num()+1;
+                Post.LocalCm.X += 80;
+                Model.Add(Post);
+                if (!RebuildContacts(Model,{Root},Changed,true))
+                    return TestTrue(TEXT("后补支柱并重查旧梁"),false);
+                Changed.AddUnique(Model.Num()-1);
+            }
+            else
+            {
+                Model[0].Contacts = 0;
+                Changed.Add(0);
+            }
+            const bool bSolved = EvaluateStock(Model,Root,{},Groups,Changed);
+            const double Milliseconds = 1000.*(FPlatformTime::Seconds()-Begin);
+            if (!TestTrue(TEXT("求解成功"),bSolved)) return false;
+            if (bTrim)
+            {
+                if (!TestTrue(TEXT("截短顶杆保留已有接面，仅改本杆"),Groups.IsEmpty() &&
+                    Changed.Num()==1 && Model[Start+7].ReferencesSupport(Model[Start+6].Id))) return false;
+            }
+            else if (bPost)
+            {
+                if (!TestTrue(TEXT("连续补柱每次只写新柱和跨内旧梁"),Groups.IsEmpty() &&
+                    Changed.Num()==2 && Changed.Contains(Start+1) && Model[Start+1].ReferencesSupport(Root))) return false;
+            }
+            else if (!TestTrue(TEXT("单锚撤销后全部成员整体失稳"),
+                Groups.Num()==1 && Groups[0].Num()==SceneSize && Groups[0][0]==1 &&
+                Groups[0].Last()==SceneSize)) return false;
+            if (I < 0) continue;
+
+            Times.Add(Milliseconds);
+            uint64 Visible = Bytes(Model)+Changed.GetAllocatedSize()+Groups.GetAllocatedSize();
+            for (const auto& G : Groups) Visible += G.GetAllocatedSize();
+            Peak = FMath::Max(Peak,Visible);
+            Affected = Groups.IsEmpty() ? Changed.Num() : Groups[0].Num();
+            TSet<int32> Roots{Root};
+            Load::ExpandFloors(Roots,Model);
+            Domain = 0;
+            for (const auto& P : Model) Domain += int32(Roots.Contains(P.FloorId));
+            if (bPost) Current = MoveTemp(Model);
+        }
+        Times.Sort();
+        UE_LOG(LogTemp,Display,TEXT("StockPerf %s initial=%d final=%d changed=%d domain=%d warmup=%d n=%d median_ms=%.4f p95_ms=%.4f max_ms=%.4f peak_visible_bytes=%llu"),
+            Label,SceneSize,Current.Num(),Affected,Domain,Warmup,Samples,.5*(Times[9]+Times[10]),Times[18],Times.Last(),Peak);
+    }
     return true;
 }
 #endif

@@ -2,12 +2,11 @@
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
-import struct
 import tempfile
 import unittest
-import zlib
 
-from journey_building import BUILDING_CRC, verify_blueprint, verify_building
+from journey_building import verify_race
+from verify_journey import server_flags
 from journey_peers import verify_results
 
 
@@ -27,20 +26,32 @@ class JourneyResultsTest(unittest.TestCase):
         with redirect_stdout(StringIO()):
             return verify_results(self.session, case, ("Client1", "Client2"))
 
-    def test_platform_door_geometry(self):
-        # 从四块地基和居中门洞推算离散摘要。即使三端同时把门洞向右移一格，也必须报错。
-        base = 0
-        for part in range(1, 5):
-            base = zlib.crc32(struct.pack("<11i", part, part, part, 0, 0, 511, 0, 0, 0, 0, 0), base)
-        wall = zlib.crc32(struct.pack("<11i", 5, 1, 6, 1, 2, 511, 0, 0, 0, 5, 36 * 21), base)
-
-        def digest(left):
-            mask = bytes(int(8 <= x < 28 and y < 13 and not (left <= x < left + 8 and y < 11))
-                         for y in range(21) for x in range(36))
-            return f"{zlib.crc32(mask, wall):08x}"
-
-        self.assertEqual(digest(14), BUILDING_CRC["Platform"])
-        self.assertNotEqual(digest(15), BUILDING_CRC["Platform"])
+    def test_unified_race_requires_receipts_and_single_charge(self):
+        lines = ["GalaxyHaven building committed id=2 floor=1 kind=1 rev=2 collision=1"]
+        for op, kind in ((1, 0), (2, 1)):
+            lines.append(f"GalaxyHaven building decision player=p1 op={op} target=0 kind={kind} "
+                         "expected=0 terrain=0 result=10 id=0 rev=0 replay=0")
+        for player in (1, 2):
+            first, win = int(player == 1), int(player == 2)
+            self.write(f"Client{player}", f"NetworkUnifiedRace OK player={player} first={first} won={win} "
+                       f"revision=2 parts=2 cubes={win} replay=1 tamper=1 stale=1 recovered={1-first} inventory_stale=1 blocked=1 range=1"
+                       + ("\nNetworkUnifiedRace rejected category=1 layout=1 rev=0 unchanged=1" if first else "")
+                       + (f"\nNetworkUnifiedRace expired player={player} op=1 retained=63 evicted=64 revision=2" if win else ""))
+            for op, status, part, replay in ((1, 0 if win else 9, win*2, 0), (1, 0 if win else 9, win*2, 1),
+                                             (1, 10, 0, 1), (2, 9, 0, 0)):
+                lines.append(f"GalaxyHaven building decision player=p{player} op={op} target=1 kind=1 "
+                             f"expected=1 terrain=0 result={status} id={part} rev=2 replay={replay}")
+            for op, status in enumerate((9, 3, 2), 3):
+                lines.append(f"GalaxyHaven building decision player=p{player} op={op} target=2 kind=1 "
+                             f"expected=2 terrain=0 result={status} id=0 rev=2 replay=0")
+        for rows, expected in ((lines, True), (lines[1:], False), (lines+[lines[0]], False),
+                               (lines[:6]+lines[7:], False), (lines[:1]+lines[2:], False)):
+            self.write("Server", "\n".join(rows))
+            self.assertEqual(verify_race(self.session), expected)
+        self.write("Server", "\n".join(lines))
+        self.write("Client1", "NetworkUnifiedRace OK player=1 first=1 won=0 revision=2 parts=2 cubes=1 "
+                   "replay=1 tamper=1 stale=1 recovered=0 inventory_stale=1 blocked=1 range=1")
+        self.assertFalse(verify_race(self.session))
 
     def test_roles_and_surface_must_both_match(self):
         self.write("Server", SCENE)
@@ -71,156 +82,79 @@ class JourneyResultsTest(unittest.TestCase):
         self.write("Server", records.replace("inventory=3", "inventory=4", 1))
         self.assertFalse(self.check("TransactionReplay"))
 
-    def test_house_visitors_need_complete_trips_and_final_snapshot(self):
-        common = SCENE + "GalaxyHaven placement tuning sample\n"
-        states = [f"building state rev={i} parts=201 crc=a pose=b\n" for i in range(1, 78)]
-        self.write("Server", common + "".join(states) +
-                   "ServerHouseScene OK active=191 walls=37 decks=18 roofs=9 stairs=2 rollback=2 rev=77\n")
 
-        def visit(player):
-            return common + states[-1] + "".join(
-                f"NetworkThreeStoreyHouse walk player={player} step={i} position=x\n" for i in range(21)
-            ) + f"NetworkThreeStoreyHouse trip player={player} levels=1,2,3,2,1 remote=3 pieces=191\n" \
-                f"NetworkThreeStoreyHouse OK player={player} revision=77\n"
+    def stock_scene(self, count, revision):
+        return (SCENE + "GalaxyHaven placement tuning stock=20\n" +
+                "".join(f"GalaxyHaven building state rev={i+1} parts={count} crc=ca11 pose=deed\n"
+                        for i in range(revision)))
 
-        self.write("Client1", visit(256))
-        other = visit(257)
-        with redirect_stdout(StringIO()):
-            self.write("Client2", other)
-            self.assertTrue(verify_building(self.session, "ThreeStoreyHouse"))
-            for invalid in (visit(256), other.replace("step=17", "step=16"),
-                            other.replace("pose=b", "pose=c"), states[0] + other):
-                self.write("Client2", invalid)
-                self.assertFalse(verify_building(self.session, "ThreeStoreyHouse"))
+    def test_stock_edit_requires_identical_geometry_and_unique_refund(self):
+        prefix = self.stock_scene(1, 3)
+        self.write("Server", prefix)
+        self.write("Client1", prefix + "NetworkStockEdit OK player=1 builder=1 rev=3 rod=1 wood=10")
+        observer = prefix + "NetworkStockEdit OK player=2 builder=0 rev=3 rod=0 wood=0"
+        self.write("Client2", observer)
+        self.assertTrue(self.check("StockEdit"))
+        for bad in (observer.replace("deed", "baad"), observer.replace("rod=0", "rod=1"),
+                    observer.replace("wood=0", "wood=10"), observer.replace("player=2","player=1")):
+            self.write("Client2", bad)
+            self.assertFalse(self.check("StockEdit"))
 
-    def test_spiral_requires_all_landings(self):
-        states = SCENE + "GalaxyHaven placement tuning sample\n"
-        states += "building state rev=1 parts=1 crc=a pose=b\nbuilding state rev=2 parts=37 crc=c pose=d\n"
-        self.write("Server", states)
-        for player in (1, 2):
-            trip = "".join(f"NetworkSpiralSteps walk player={player} step={i} position=x\n" for i in range(10))
-            trip += f"NetworkSpiralSteps trip player={player} levels=1,2,1 remote=2 pieces=37\n"
-            trip += f"NetworkSpiralSteps OK player={player} revision=2\n"
-            self.write(f"Client{player}", states + trip)
-        with redirect_stdout(StringIO()):
-            self.assertTrue(verify_building(self.session, "SpiralSteps"))
-            self.write("Client2", states + trip.replace("step=8", "step=7"))
-            self.assertFalse(verify_building(self.session, "SpiralSteps"))
+    def test_group_requires_all_members_and_billing(self):
+        report = "NetworkStockGroup OK player={} builder={} revision=2 parts=144 nested=2 cubes={}"
+        for count, paid, expected in ((144,144,True), (128,144,False), (144,128,False)):
+            prefix = self.stock_scene(count,2)
+            self.write("Server", prefix)
+            self.write("Client1", prefix + report.format(1,1,paid))
+            self.write("Client2", prefix + report.format(2,0,0))
+            self.assertEqual(self.check("StockGroup"),expected)
+        for count in (128,129):
+            case = f"StockGroup{count}"
+            prefix = self.stock_scene(count,2)
+            self.write("Server", prefix)
+            result = report.replace("StockGroup",case).replace("144",str(count))
+            self.write("Client1", prefix + result.format(1,1,count))
+            self.write("Client2", prefix + result.format(2,0,0))
+            self.assertTrue(self.check(case))
 
-    def test_assembly_refit_checks_local_billing_and_remote_groups(self):
-        states = SCENE + "GalaxyHaven placement tuning sample\n"
-        states += "".join(f"building state rev={i} parts={i} crc=a pose=b\n" for i in (1, 2, 3))
-        self.write("Server", states)
-        report = "NetworkAssemblyRefit OK player={} builder={} revision=3 active=2 retired=1 wood={} stone={} layers=2"
-        self.write("Client1", states + report.format(256, 1, 2, 1))
-        with redirect_stdout(StringIO()):
-            self.write("Client2", states + report.format(257, 0, 0, 0))
-            self.assertTrue(verify_building(self.session, "AssemblyRefit"))
-            for invalid in (report.format(256, 0, 0, 0), report.format(257, 0, 0, 1),
-                            report.format(257, 0, 0, 0).replace("layers=2", "layers=1")):
-                self.write("Client2", states + invalid)
-                self.assertFalse(verify_building(self.session, "AssemblyRefit"))
+    def test_house_starts_without_supplies(self):
+        flags = server_flags("StockHouse", "", None, True)
+        self.assertFalse(set(flags).intersection(("-GHAllItems","-GHFullBag","-GHPlatformStock")))
+        self.assertNotIn("-GHFullBag", server_flags("StockHouseCraft", "", None, True))
+        prefix = self.stock_scene(7,2)
+        self.write("Server",prefix)
+        self.write("Client1",prefix + "NetworkStockHouse OK player=1 rev=2 parts=7 paid=4 crafted=5")
+        for paid, expected in ((2,False), (4,False), (3,True)):
+            self.write("Client2",prefix + f"NetworkStockHouse OK player=2 rev=2 parts=7 paid={paid} crafted=5")
+            self.assertEqual(self.check("StockHouse"),expected)
+        self.write("Server",prefix + "GalaxyHaven full bag player=1")
+        self.assertFalse(self.check("StockHouse"))
 
-    def test_three_supports_check_break_order_and_roles(self):
-        states = SCENE + "GalaxyHaven placement tuning sample\n"
-        states += "".join(f"building state rev={i} parts={min(5, i)} crc=a pose=b\n" for i in range(1, 8))
-        self.write("Server", states)
-        report = "NetworkMultiSupport OK player={} builder={} revision=7 parts=5 contacts=3 cuts=2,1 remaining=4 wood={}"
-        wheel = "NetworkMultiSupport wheel player=256 indices=0,1,2,0,2 selected=3\n"
-        self.write("Client1", states + wheel + report.format(256, 1, 5))
-        with redirect_stdout(StringIO()):
-            self.write("Client2", states + report.format(257, 0, 0))
-            self.assertTrue(verify_building(self.session, "MultiSupport"))
-            self.write("Client2", states + report.format(257, 0, 0).replace("cuts=2,1", "cuts=1,0"))
-            self.assertFalse(verify_building(self.session, "MultiSupport"))
+    def test_house_requires_crafting_and_both_walks(self):
+        prefix = self.stock_scene(265,1)
+        self.write("Server",prefix)
+        for view in ("house","upstairs"):
+            (self.session / f"StockHouseCraft-{view}.png").write_bytes(bytes(1024))
+        result = ("NetworkStockHouseCraft OK player={} rev=1 parts=265 paid={} "
+                  "floor=20 door=1 stair=1 walk=1 return=1 window=14 replaced=0")
+        supply = "StockHouseCraft harvested=8 crafted=265 woodLeft=35\n"
+        def walk(player, count):
+            return "".join(f"LogTemp: Display: House walk player={player} waypoint={i} height=39\n" for i in range(count))
+        for report, steps, passed in ((supply,10,True), ("",10,False), (supply.replace("265","264"),10,False),
+                                      (supply,9,False), (supply,12,True)):
+            self.write("Client1",prefix + report + walk(1,10) + result.format(1,265))
+            self.write("Client2",prefix + walk(2,steps) + result.format(2,0))
+            self.assertEqual(self.check("StockHouseCraft"),passed)
 
-    def test_assembly_recovery_checks_billing_and_privacy(self):
-        states = SCENE + "GalaxyHaven placement tuning sample\n"
-        states += "".join(f"building state rev={i} parts={n} crc=a pose=b\n"
-                          for i, n in enumerate((1, 129, 130, 130), 1))
-        bill = "blueprint committed root=2 added=128 kept=0 stone=128 rev=2 inventory=3 siteRev=1\n"
-        bill += "blueprint committed root=2 added=1 kept=128 stone=1 rev=3 inventory=4 siteRev=2\n"
-        self.write("Server", states + bill)
-        report = "NetworkAssemblyRecovery OK player={} builder={} revision=4 parts=130 upload=7139 pages=2 siteRev={} recoveries={}"
-        window = "NetworkAssemblyWindow OK player=256 members=1024 depth=320 bytes=58900 pages=15 cancellations=1\n"
-        advance = "NetworkAssemblyAdvance OK player=256 confirms=1 batches=2 revision=3\n"
-        self.write("Client1", states + window + advance + report.format(256, 1, 3, 1))
-        with redirect_stdout(StringIO()):
-            self.write("Client2", states + report.format(257, 0, 0, 0))
-            self.assertTrue(verify_building(self.session, "AssemblyRecovery"))
-            self.write("Client1", states + window + report.format(256, 1, 3, 1))
-            self.assertFalse(verify_building(self.session, "AssemblyRecovery"))
-            self.write("Client1", states + window + advance + report.format(256, 1, 3, 1))
-            self.write("Client2", states + report.format(257, 0, 3, 0))
-            self.assertFalse(verify_building(self.session, "AssemblyRecovery"))
-            self.write("Client2", states + report.format(257, 0, 0, 0))
-            self.write("Server", states + bill.replace("stone=1 ", "stone=2 "))
-            self.assertFalse(verify_building(self.session, "AssemblyRecovery"))
-
-    def test_co_build_requires_both_players(self):
-        states = SCENE + "GalaxyHaven placement tuning sample\n"
-        states += "".join(f"building state rev={i} parts=22 crc=a pose=b\n" for i in range(1,14))
-        self.write("Server", states)
-
-        def trip(player, jobs):
-            prefix = "NetworkCoBuildHouse "
-            return (states + "".join(f"{prefix}walk player={player} step={i} position=x\n" for i in range(18)) +
-                    "".join(f"{prefix}built player={player} step={i}\n" for i in jobs) +
-                    f"{prefix}checked player={player} rev=12 lower=solid top=open\n" +
-                    f"{prefix}checked player={player} rev=13 lower=solid top=patched\n" +
-                    f"{prefix}trip player={player} levels=1,2,3,2,1 remote=3 pieces=22\n" +
-                    f"{prefix}OK player={player} revision=13\n")
-
-        with redirect_stdout(StringIO()):
-            self.write("Client1", trip(256, range(3,12)))
-            self.write("Client2", trip(257, (2,13)))
-            self.assertTrue(verify_building(self.session, "CoBuildHouse"))
-            self.write("Client2", trip(257, ()))
-            self.assertFalse(verify_building(self.session, "CoBuildHouse"))
-
-    def test_module_fit_needs_swap_ground_and_attached_hotbar(self):
-        states = SCENE + "GalaxyHaven placement tuning sample\n"
-        states += "".join(f"building state rev={i} parts={i-int(i>3)} crc=a pose=b\n" for i in range(1,7))
-        self.write("Server", states)
-        with redirect_stdout(StringIO()):
-            self.write("Client1", states + "NetworkModuleFit OK count=5 rev=6")
-            self.assertFalse(verify_building(self.session, "ModuleFit"))
-            self.write("Client1", states + "NetworkModuleFit OK count=5 rev=6 ground=bag attached=hotbar")
-            self.assertTrue(verify_building(self.session, "ModuleFit"))
-            self.write("Client1", states)
-            self.assertFalse(verify_building(self.session, "ModuleFit"))
-
-    def test_open_height_requires_two_real_trips(self):
-        common = SCENE + "GalaxyHaven placement tuning sample\n"
-        common += "".join(f"building state rev={i} parts=69 crc=a pose=b\n" for i in range(1, 35))
-        self.write("Server", common)
-
-        def visit(player):
-            return common + "".join(
-                f"NetworkOpenHeight walk player={player} step={i} position=x\n" for i in range(58)
-            ) + f"NetworkOpenHeight trip player={player} levels=1..8..1 remote=8 pieces=69\n" + (
-                f"NetworkOpenHeight OK player={player} revision=34\n")
-
-        self.write("Client1", visit(256))
-        with redirect_stdout(StringIO()):
-            self.write("Client2", visit(257))
-            self.assertTrue(verify_building(self.session, "OpenHeight"))
-            for invalid in (visit(256), visit(257).replace("step=57", "step=56"),
-                            visit(257).replace("remote=8", "remote=7")):
-                self.write("Client2", invalid)
-                self.assertFalse(verify_building(self.session, "OpenHeight"))
-
-    def test_blueprint_handle_stays_private(self):
-        handle, site = "a" * 32, "b" * 32
-        self.write("Client1", f"NetworkBlueprint private handle={handle} site={site} digest=77")
-        self.write("Client2", "")
-        saved = []
-        self.assertTrue(verify_blueprint(self.session, "BlueprintCapture", saved))
-        self.assertEqual(saved, [handle, site, "77"])
-        self.write("Client2", handle)
-        with redirect_stdout(StringIO()):
-            self.assertFalse(verify_blueprint(self.session, "BlueprintCapture", saved))
-        self.assertEqual(saved, [handle, site, "77"])
+    def test_strong_impact_requires_real_split(self):
+        prefix = self.stock_scene(6,4)
+        self.write("Server",prefix)
+        for i in (1,2):
+            self.write(f"Client{i}",prefix + f"NetworkStockFall OK player={i} builder={i-1} revision=4 "
+                                           "parts=6 weak=2 strong=2 groups=3 broken=1")
+        self.assertFalse(self.check("StockFall"))
+        self.write("Server",prefix + "GalaxyHaven debris split group=5 target=6 speed=400 members=2 groups=2")
+        self.assertTrue(self.check("StockFall"))
 
 
 if __name__ == "__main__":

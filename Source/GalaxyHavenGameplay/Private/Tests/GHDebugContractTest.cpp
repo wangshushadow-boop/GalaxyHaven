@@ -55,6 +55,13 @@ bool FGHDebugContractTest::RunTest(const FString&)
         TestFalse(TEXT("退出距离太短"),Store->Apply(Batch,false).Ok());
         TestEqual(TEXT("拒绝不写"),Store->Get(P::SnapExit),20.);
         TestEqual(TEXT("拒绝不升版"),Store->Revision(P::SnapEnter),Batch.Base);
+        const auto Depth = Store->Get(P::FreeDepth);
+        const auto JoinedDepth = Store->Get(P::SnapDepth);
+        const auto Reach = Store->Get(P::Reach);
+        Batch.Changes = {{P::FreeDepth,430},{P::SnapDepth,425},{P::Reach,1180}};
+        TestEqual(TEXT("拼接探深小于独立探深时整批拒绝"),Store->Apply(Batch,false).Status,FString(TEXT("Invalid")));
+        TestTrue(TEXT("拒绝不改任一探深、施工射程或选位版本"),Store->Get(P::FreeDepth)==Depth &&
+            Store->Get(P::SnapDepth)==JoinedDepth && Store->Get(P::Reach)==Reach && Store->Revision(P::FreeDepth)==Batch.Base);
         const TArray<FGHDebugChange> Patch{{P::SnapEnter,11},{P::SnapExit,13}};
         TestFalse(TEXT("跳版要补全"),Store->ReceivePatch(3,Patch));
         TestTrue(TEXT("按序生效"),Store->ReceivePatch(2,Patch));

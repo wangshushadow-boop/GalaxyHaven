@@ -2,6 +2,7 @@
 #include "Building/GHHomeBuilding.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
 namespace GH::Building
@@ -11,19 +12,22 @@ namespace GH::Building
         for (auto& Item : Faded)
             if (auto* Mesh = Item.Mesh.Get()) Mesh->SetMaterial(0, Item.Material.Get());
         Faded.Reset();
-        LastId = 0;
+        Revision = INDEX_NONE;
     }
 
-    void FBuildingSection::Update(const AGHGalaxyGameState& State, int32 FloorId, int32 Level, FVector Camera)
+    void FBuildingSection::Update(const AGHGalaxyGameState& State, FVector Target, FVector Camera)
     {
-        if (!FloorId || Level == AutoLevel) return Restore();
-        if (FloorId == LastId && Level == LastLevel && Revision == State.GetBuildRevision() &&
-            Camera.Equals(LastEye, 15.)) return;
+        if (!State.IsBuildingReady() || !State.GetWorld()) return Restore();
+        if (Revision == State.GetBuildRevision() && Target.Equals(LastTarget,1.) && Camera.Equals(LastEye,5.)) return;
         Restore();
-        const auto& Parts = State.GetHomePieces();
-        const auto* Root = Parts.FindByPredicate([&](const FPiece& Item)
-            { return Item.Id == FloorId && Item.Fixed() && Item.Kind == EPart::Foundation; });
-        if (!Root) return;
+        Revision = State.GetBuildRevision();
+        LastEye = Camera;
+        LastTarget = Target;
+        // 用实际碰撞子盒查询遮挡，按现场形状处理。这条显示查询不参与建造选位。
+        TArray<FHitResult> Hits;
+        State.GetWorld()->LineTraceMultiByObjectType(Hits,Camera,Target,FCollisionObjectQueryParams(ECC_WorldDynamic),
+            FCollisionQueryParams(SCENE_QUERY_STAT(BuildCutaway),true));
+        if (Hits.IsEmpty()) return;
         if (!Transparent.IsValid())
         {
             auto* Base = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/GalaxyHaven/Terrain/M_GHBuildPreview.M_GHBuildPreview"));
@@ -31,28 +35,16 @@ namespace GH::Building
             Transparent = UMaterialInstanceDynamic::Create(Base, GetTransientPackage());
             Transparent->SetScalarParameterValue(TEXT("PreviewOpacity"), .16f);
         }
-        LastId = FloorId;
-        LastLevel = Level;
-        Revision = State.GetBuildRevision();
-        LastEye = Camera;
-        const FVector Target = Root->Floor.TransformPosition(FVector(0,0,Level * StoreyCm + 100.));
-        TSet<int32> SameGrid;
-        SameGrid.Add(FloorId);
-        if (!Root->GridOrigin.Equals(FTransform::Identity))
-            for (const auto& Item : Parts)
-                if (Item.Fixed() && Item.Kind == EPart::Foundation && Item.GridOrigin.Equals(Root->GridOrigin, .01))
-                    SameGrid.Add(Item.Id);
-        for (const auto& Item : Parts)
+        const auto& Parts = State.GetHomePieces();
+        TSet<int32> Seen;
+        for (const auto& Hit : Hits)
         {
-            if (!Item.Fixed() || !SameGrid.Contains(Item.FloorId) ||
-                Item.Kind == EPart::Foundation || Item.Kind == EPart::Block) continue;
-            const auto* Body = Item.Body.Get();
-            if (!Body) continue;
-            const auto Pose = Item.Pose();
-            const auto A = Pose.InverseTransformPosition(Camera), B = Pose.InverseTransformPosition(Target);
-            if (!Item.CollisionBoxes().ContainsByPredicate([&](const Wall::FBoxPart& Box)
-                { return FMath::LineBoxIntersection(FBox::BuildAABB(Box.Center, Box.Extent + FVector(30.)), A, B, B-A); }))
-                continue;
+            const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
+            if (!Box || !Parts.IsValidIndex(Box->PieceIndex) || Seen.Contains(Box->PieceIndex)) continue;
+            const auto& Part = Parts[Box->PieceIndex];
+            const auto* Body = Part.Body.Get();
+            if (!Body || !Part.Fixed() || !Part.Owns(Box)) continue;
+            Seen.Add(Box->PieceIndex);
             for (USceneComponent* Child : Body->GetAttachChildren())
             {
                 auto* Mesh = Cast<UDynamicMeshComponent>(Child);

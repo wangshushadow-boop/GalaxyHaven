@@ -1,333 +1,163 @@
 #include "Building/GHBuildValidation.h"
-#include "Building/GHBuildingLoad.h"
-#include "Building/GHShapeBounds.h"
-#include "Building/GHModulePlacement.h"
+#include "Building/GHBuildingGrid.h"
 #include "Building/GHSupportIndex.h"
-#include "Building/GHPartShape.h"
-#include <gametools/building/batch.hpp>
-#include <gametools/destruction/stability.hpp>
+#include "Building/GHStockSolid.h"
+#include "Building/GHShapeBounds.h"
 
 namespace GH::Building::Validation
 {
-    namespace Batch = gametools::building;
-    namespace Graph = gametools::destruction;
-
-    struct FShape
+    bool ValidPlacement(const FPiece& P)
     {
-        FTransform Pose;
-        TArray<Wall::FBoxPart> Boxes;
-        FBox Bounds{ForceInit};
-
-        explicit FShape(const FPiece& Part) : Pose(Part.Pose()), Boxes(Part.CollisionBoxes())
+        if (P.Kind != EPart::Module || P.Id <= 0 || P.FloorId <= 0 ||
+            !Module::ValidSpec(P.Spec) || P.Rotation >= 24 || P.Twist.ContainsNaN() || !P.Twist.IsNormalized() ||
+            !P.Floor.IsValid() || !P.Floor.GetScale3D().Equals(FVector::OneVector) ||
+            P.LocalCm.GetMin() < MIN_int32+1024 || P.LocalCm.GetMax() > MAX_int32-1024 ||
+            P.SubCm.ContainsNaN() || P.SubCm.GetAbsMax() > .5+UE_DOUBLE_SMALL_NUMBER ||
+            !P.Drill.Valid() || (P.Fixed() && !P.Drill.Remaining)) return false;
+        if (!P.Drill.Edited()) return true;
+        const auto Bounds = Module::Solid::Bounds(P.Spec).ExpandBy(Module::ContactToleranceCm);
+        for (int32 I = 0; I < P.Drill.Boxes.Num(); ++I)
         {
-            // 同一形状的实体盒共用朝向，以世界盒剔除明显不相交的构件对。
-            const auto X = Pose.GetUnitAxis(EAxis::X).GetAbs();
-            const auto Y = Pose.GetUnitAxis(EAxis::Y).GetAbs();
-            const auto Z = Pose.GetUnitAxis(EAxis::Z).GetAbs();
-            for (auto& Box : Boxes)
+            const auto& Box = P.Drill.Boxes[I];
+            if (!Bounds.IsInsideOrOn(Box.Min) || !Bounds.IsInsideOrOn(Box.Max)) return false;
+            for (int32 J = 0; J < I; ++J)
             {
-                Box.Center = Pose.TransformPosition(Box.Center);
-                const auto Radius = X * Box.Extent.X + Y * Box.Extent.Y + Z * Box.Extent.Z;
-                Bounds += Box.Center - Radius;
-                Bounds += Box.Center + Radius;
+                const FBox Overlap = Box.Overlap(P.Drill.Boxes[J]);
+                if (Overlap.IsValid && Overlap.GetSize().GetMin() > UE_DOUBLE_SMALL_NUMBER) return false;
             }
         }
-    };
-
-    // 两个有向盒的六个面法线和九个边叉积。轴先归一化，接触容差在各方向均按厘米解释。
-    static bool Overlaps(const FShape& A, const FShape& B, double Skin)
-    {
-        if (!A.Bounds.Intersect(B.Bounds)) return false;
-        struct FAxis
-        {
-            FVector World;
-            FVector InA;
-            FVector InB;
-        };
-        TArray<FAxis,TInlineAllocator<15>> Axes;
-        const auto Add = [&](FVector Axis)
-        {
-            if (!Axis.Normalize(1.e-16)) return; // 平行边不能产生分离轴
-            Axes.Add(FAxis{Axis, A.Pose.InverseTransformVectorNoScale(Axis).GetAbs(),
-                B.Pose.InverseTransformVectorNoScale(Axis).GetAbs()});
-        };
-        constexpr EAxis::Type Directions[] = {EAxis::X,EAxis::Y,EAxis::Z};
-        for (auto D : Directions)
-        {
-            Add(A.Pose.GetUnitAxis(D));
-            Add(B.Pose.GetUnitAxis(D));
-        }
-        for (auto X : Directions)
-        for (auto Y : Directions)
-            Add(A.Pose.GetUnitAxis(X).Cross(B.Pose.GetUnitAxis(Y)));
-
-        for (const auto& X : A.Boxes)
-        for (const auto& Y : B.Boxes)
-        {
-            const FVector Delta = X.Center - Y.Center;
-            if (!Axes.ContainsByPredicate([&](const FAxis& Axis) {
-                const double Radius = X.Extent.Dot(Axis.InA) + Y.Extent.Dot(Axis.InB);
-                return FMath::Abs(Delta.Dot(Axis.World)) + Skin + 1.e-6 >= Radius;
-            })) return true;
-        }
-        return false;
+        return FMath::IsNearlyEqual(Module::VolumeCm3(P)/(400.*Module::SpanCm(P.Spec)),
+            double(P.Drill.Remaining),1.e-6);
     }
 
     bool Overlaps(const FPiece& A, const FPiece& B, double Skin)
     {
-        return Overlaps(FShape(A), FShape(B), Skin);
+        return A.Kind == EPart::Module && B.Kind == EPart::Module && Module::Solid::Intersects(A,B);
     }
 
-    static bool NeedsClearance(const FPiece& P)
+    bool IsDuplicate(const FPiece& A, const FPiece& B)
     {
-        return P.Kind == EPart::Stairs || (P.Kind == EPart::Module &&
-            (P.Spec.Shape == EGHShape::Step || P.Spec.Shape == EGHShape::Landing));
+        constexpr double Tolerance = Module::ContactToleranceCm;
+        if (A.Kind != EPart::Module || B.Kind != EPart::Module ||
+            !FMath::IsNearlyEqual(Module::SpanCm(A.Spec),Module::SpanCm(B.Spec),Tolerance)) return false;
+        const auto Left = A.Pose(), Right = B.Pose();
+        if (!Left.GetLocation().Equals(Right.GetLocation(),Tolerance)) return false;
+
+        // 两件等长等截面，在第一件的局部坐标中比较包围盒。反向、方截面转 90°、
+        // 换材质或换用另一种毛坯都不能重复占用同一位置。钻损不改变安装位置。
+        const auto Relative = Left.GetRotation().Inverse()*Right.GetRotation();
+        const auto Projected = Module::Solid::Bounds(B.Spec).TransformBy(FTransform(Relative));
+        return Projected.GetExtent().Equals(A.Extent(),Tolerance);
     }
 
-    // 楼梯及踏步的净空超出实体。按整层保守扩张，精确通道仍由 StairClearance 判断。
-    static FBox Region(const FPiece& P, const FShape& Shape)
+    static FBox CenterBox(const FPiece& P)
     {
-        if (!NeedsClearance(P)) return Shape.Bounds;
-        return Shape.Bounds.ExpandBy(P.Kind == EPart::Stairs ? Geometry::Storey*2 : Geometry::Storey);
+        return FBox::BuildAABB(P.Pose().GetLocation(),FVector(Module::ContactToleranceCm));
     }
 
-    static FShapeBounds IndexShapes(TConstArrayView<FPiece> Parts, TArray<FShape>& Shapes, bool bClearance)
+    static FShapeBounds IndexCenters(TConstArrayView<FPiece> Parts)
     {
-        TArray<FBox> Bounds;
-        Bounds.Reserve(Parts.Num());
-        Shapes.Reserve(Parts.Num());
-        for (const auto& P : Parts)
+        TArray<FBox> Boxes;
+        Boxes.Reserve(Parts.Num());
+        for (const auto& P : Parts) Boxes.Add(CenterBox(P));
+        return FShapeBounds(MoveTemp(Boxes));
+    }
+
+    // 中心索引只筛候选，旋转、尺寸和位置的判定与普通放置完全一致。
+    static int32 MatchIndex(const FPiece& P, TConstArrayView<FPiece> Parts,
+        const FShapeBounds& Index, int32 Before = MAX_int32)
+    {
+        FShapeBounds::FHits Hits;
+        Index.Find(CenterBox(P),Hits,Before);
+        for (int32 I : Hits)
+            if (IsDuplicate(P,Parts[I])) return I;
+        return INDEX_NONE;
+    }
+
+    TArray<const FPiece*> MatchExisting(TConstArrayView<FPiece> Existing, TConstArrayView<FPiece> Added,
+        const FBuildingGrid* Grid)
+    {
+        TArray<const FPiece*> Matches;
+        Matches.Init(nullptr,Added.Num());
+        if (Existing.IsEmpty() || Added.IsEmpty()) return Matches;
+        const auto Index = IndexCenters(Added);
+        FBuildingGrid::Visit(Grid,Existing,Index.GetRegion(),[&](const FPiece& P)
         {
-            const auto& Shape = Shapes.Emplace_GetRef(P);
-            Bounds.Add(bClearance ? Region(P,Shape) : Shape.Bounds);
-        }
-        return FShapeBounds(MoveTemp(Bounds));
+            const int32 I = MatchIndex(P,Added,Index);
+            if (I != INDEX_NONE && !Matches[I]) Matches[I] = &P;
+        });
+        return Matches;
     }
 
-    bool ModuleOverlap(TConstArrayView<FPiece> Existing, TConstArrayView<FPiece> Added, double Skin)
+    bool HasDuplicate(TConstArrayView<FPiece> Existing, TConstArrayView<FPiece> Added, int32* Rejected)
     {
         if (Added.IsEmpty()) return false;
-        TArray<FShape> Shapes;
-        const auto Index = IndexShapes(Added,Shapes,false);
-        FShapeBounds::FHits Hits;
-        if (!Existing.IsEmpty())
+        if (Added.Num() == 1)
         {
             for (const auto& P : Existing)
-            {
-                const FShape Other(P);
-                Index.Find(Other.Bounds,Hits);
-                for (int32 J : Hits)
-                    if ((P.Kind == EPart::Module || Added[J].Kind == EPart::Module) &&
-                        Overlaps(Other,Shapes[J],Skin)) return true;
-            }
+                if (P.Fixed() && IsDuplicate(P,Added[0]))
+                {
+                    if (Rejected) *Rejected = Added[0].Id;
+                    return true;
+                }
             return false;
         }
+        const auto Index = IndexCenters(Added);
         for (int32 I = 0; I < Added.Num(); ++I)
         {
-            Index.Find(Index[I],Hits,I);
-            for (int32 J : Hits)
-                if ((Added[I].Kind == EPart::Module || Added[J].Kind == EPart::Module) &&
-                    Overlaps(Shapes[I],Shapes[J],Skin)) return true;
+            if (MatchIndex(Added[I],Added,Index,I) == INDEX_NONE) continue;
+            if (Rejected) *Rejected = Added[I].Id;
+            return true;
+        }
+        for (const auto& P : Existing)
+        {
+            if (!P.Fixed()) continue;
+            const int32 I = MatchIndex(P,Added,Index);
+            if (I == INDEX_NONE) continue;
+            if (Rejected) *Rejected = Added[I].Id;
+            return true;
         }
         return false;
     }
 
-    static EPlacement CheckGeometry(TConstArrayView<FPiece> Existing, TConstArrayView<FPiece> Added,
-        const FGHBuildTuning& Settings, int32& Rejected)
+    EPlacement CheckBatch(TArray<FPiece> Model, const TArray<FPiece>& Added,
+        const FGHBuildTuning& Settings, FLoadRules Rules, int32& Rejected, TSet<int32>* Unsupported)
     {
-        TArray<FShape> Shapes;
-        const auto Index = IndexShapes(Added,Shapes,true);
-        const bool bStairs = Added.ContainsByPredicate(NeedsClearance);
-        FShapeBounds::FHits Hits;
-        for (const auto& P : Existing)
-        {
-            if (!bStairs && !NeedsClearance(P)) continue;
-            Index.Find(Region(P,FShape(P)),Hits);
-            for (int32 I : Hits)
-                if (!Geometry::StairClearance(P,Added[I]))
-                {
-                    Rejected = Added[I].Id;
-                    return EPlacement::Clearance;
-                }
-        }
-        for (int32 I = 0; I < Added.Num(); ++I)
-        {
-            Rejected = Added[I].Id;
-            Index.Find(Index[I],Hits,I);
-            for (int32 J : Hits)
-            {
-                if (!Geometry::StairClearance(Added[I],Added[J])) return EPlacement::Clearance;
-                if (!Geometry::AllowsSeam(Added[I], Added[J], Settings.DecorInsetCm) &&
-                    Overlaps(Shapes[I], Shapes[J], Settings.ContactSkinCm)) return EPlacement::Occupied;
-            }
-        }
-        return EPlacement::Ready;
-    }
-
-    // 配对由实际安装面决定。板底沿柱头或梁座定位，梯子从开口边接入。
-    static Batch::GridPoint Contact(const FPiece& Upper, const FPiece& Lower, uint8 Foot, int32& Direction)
-    {
-        using namespace Geometry;
-        Direction = 3;
-        FVector P(0., 0., Upper.Level * Storey);
-        if (Lower.Kind == EPart::Module && IsDeck(Upper.Kind))
-            P = FVector(Lower.LocalCm.X,Lower.LocalCm.Y,Upper.Level * Storey + PostHeight);
-        else if (Upper.Kind == EPart::Deck && Upper.LinkId)
-            P = Upper.Floor.InverseTransformPosition(Lower.Pose().TransformPosition(FVector(0,0,PostHeight/2)));
-        else if (Upper.Kind == EPart::Module)
-        {
-            verify(Module::ContactFace(Lower, Upper, P, Direction));
-        }
-        else if (Upper.Kind == EPart::Post)
-            P += Pin(Upper.Slot) + Turn(FVector(Foot ? PostJointOffset : -PostJointOffset, 0., 0.),
-                Upper.Slot + Upper.Rotation / 6);
-        else if (Upper.Kind == EPart::Wall) P += WallPin(Upper.Slot);
-        else if (Upper.Kind == EPart::Beam)
-        {
-            P += Lower.Kind == EPart::Post ? Pin(Lower.Slot) : WallPin(Upper.Slot);
-            P.Z += WallHeight;
-        }
-        else if (Upper.Kind == EPart::Decor) P += FVector(Upper.Offset.X, Upper.Offset.Y, 0.);
-        else if (Upper.Kind == EPart::Stairs) P += Turn(FVector(Entry, 0., Storey), Upper.Rotation / 6);
-        else
-        {
-            P += Pin(Lower.Slot + (Lower.Kind == EPart::Beam ? 4 : 0));
-            P.Z += PostHeight;
-        }
-        return {FMath::RoundToInt64(P.X), FMath::RoundToInt64(P.Y), FMath::RoundToInt64(P.Z)};
-    }
-
-    static uint64 Port(const FPiece& Upper, const FPiece& Lower, bool bBottom, uint8 Foot, const Geometry::FSlotTable& Slots)
-    {
-        if (Upper.Kind == EPart::Post)
-        {
-            if (bBottom) return Foot;
-            // 旋转 180 度时 A、B 占用的两个座孔交换，孔号与单件 MatchesFoot 一致。
-            return Upper.Slot * 2 + (Foot ^ (Upper.Rotation / 12)) + 16 * ((Upper.Rotation / 6) % 2);
-        }
-        if (bBottom && Upper.Kind == EPart::Wall) return 0;
-        if (!bBottom && Lower.Kind == EPart::Wall && Upper.Kind == EPart::Beam) return 1;
-        // 顶面、底面各自按对侧槽号标识，每个接点容量为一。
-        const auto& Opposite = bBottom ? Lower : Upper;
-        return 32 + 2 * Slots.Id(Key(Opposite)) + uint64(bBottom);
-    }
-
-    EPlacement CheckBatch(const TArray<FPiece>& Existing, const TArray<FPiece>& Added,
-        const FGHBuildTuning& Settings, FLoadRules Rules, int32& Rejected)
-    {
+        Rejected = 0;
         if (Added.IsEmpty()) return EPlacement::NoChange;
-        const auto Space = CheckGeometry(Existing,Added,Settings,Rejected);
-        if (Space != EPlacement::Ready) return Space;
-
-        TArray<FPiece> Model = Existing;
-        Model.Append(Added);
-        std::vector<Batch::BatchPart> BatchParts;
-        std::vector<Batch::BatchJoint> Joints;
-        std::vector<Batch::Socket> World;
-        std::vector<Batch::SlotId> Taken;
-        std::vector<Graph::StabilityNode> Nodes;
-        std::vector<Graph::StabilityEdge> Edges;
-        std::vector<Graph::Anchor> Anchors;
-        Geometry::FSlotTable Slots;
-        FSupportIndex SupportIndex;
-        for (int32 I = 0; I < Model.Num(); ++I)
-        {
-            const auto& P = Model[I];
-            SupportIndex.Add(P,I);
-            if (P.Kind != EPart::Block) Slots.Add(Key(P));
-        }
-        Slots.Seal();
-        TSet<Geometry::FSlotKey> Occupied;
-        for (const auto& P : Existing)
-        {
-            if (P.Kind == EPart::Block || Occupied.Contains(Key(P))) continue;
-            Taken.push_back(Slots.Id(Key(P)));
-            Occupied.Add(Key(P));
-        }
+        const int32 First = Model.Num();
+        Model.Reserve(First+Added.Num());
+        FSupportIndex Supports;
+        for (int32 I = 0; I < First; ++I) Supports.Add(Model[I],I);
+        TArray<int32> Changed;
+        Changed.Reserve(Added.Num());
         for (const auto& P : Added)
         {
-            Rejected = P.Id;
-            if (Occupied.Contains(Key(P))) return EPlacement::Occupied;
-            Occupied.Add(Key(P));
-            BatchParts.push_back({uint64(P.Id), {Slots.Id(Key(P))}, {}, (IsRoot(P.Kind) || P.GroundModule()) && P.Contacts != 0});
-        }
-        TArray<TSet<uint64>> Used;
-        Used.SetNum(Existing.Num());
-        for (int32 I = 0; I < Model.Num(); ++I)
-        {
-            const auto& Upper = Model[I];
-            Nodes.push_back({uint64(Upper.Id)});
-            if ((IsRoot(Upper.Kind) || Upper.GroundModule()) && Upper.Contacts) Anchors.push_back({uint64(Upper.Id), 0});
-            const auto Matches = SupportIndex.Gather(Upper);
-            for (int32 J : Matches)
+            if (!P.Fixed() || Supports.Find(P.Id) != INDEX_NONE || !ValidPlacement(P))
             {
-                const auto& Lower = Model[J];
-                const bool bPost = Upper.Kind == EPart::Post;
-                if (bPost && !Geometry::MatchesFoot(Upper, Lower, false))
-                {
-                    Rejected = Upper.Id;
-                    return EPlacement::NeedSupport;
-                }
-                for (uint8 Foot = 0; Foot < (bPost ? 2 : 1); ++Foot)
-                {
-                    if (bPost && !Geometry::FootIntact(Upper, Lower, Foot)) continue;
-                    const uint64 Id = bPost ? PostJointId(Upper, Lower, Foot) : JointId(Upper, Lower);
-                    Edges.push_back({Id, uint64(Upper.Id), uint64(Lower.Id), std::nullopt, 0});
-                    if (Upper.Kind == EPart::Block) continue;
-                    const bool bOld = I < Existing.Num() && J < Existing.Num();
-                    int32 Direction;
-                    const auto Point = Contact(Upper, Lower, Foot, Direction);
-                    const auto Use = Upper.Kind == EPart::Decor ? Batch::SocketUse::Decoration :
-                        Upper.Kind == EPart::Stairs ? Batch::SocketUse::Attachment : Batch::SocketUse::Structural;
-                    const auto Endpoint = [&](int32 Index, bool bBottom) -> Batch::BatchEndpoint
-                    {
-                        const auto Number = Port(Upper, Lower, bBottom, Foot, Slots);
-                        const Batch::Socket Socket{{uint64(Model[Index].Id), Number}, Point, uint32(Upper.Kind),
-                            bBottom ? -Direction : Direction, Use, 1, uint32(bOld)};
-                        if (Index < Existing.Num())
-                        {
-                            // 存量边只占孔，不重复提交。多片旧墙在承载面上共用一个槽。
-                            if (!Used[Index].Contains(Number))
-                            {
-                                World.push_back(Socket);
-                                Used[Index].Add(Number);
-                            }
-                            return {Batch::EndpointSpace::World, Socket.key};
-                        }
-                        BatchParts[Index - Existing.Num()].sockets.push_back(Socket);
-                        return {Batch::EndpointSpace::Local, Socket.key};
-                    };
-                    const auto A = Endpoint(I, true);
-                    const auto B = Endpoint(J, false);
-                    if (!bOld) Joints.push_back({Id, A, B});
-                }
+                Rejected = P.Id;
+                return EPlacement::Invalid;
             }
-            // 新件声明的每个接头都必须唯一且真实贴合。旧件战损后按剩余连接计算。
-            const bool bModule = Upper.Kind == EPart::Module;
-            if (I >= Existing.Num() &&
-                (bModule ? (Matches.Num() != Upper.SupportCount() || (Upper.GroundModule() && Upper.SupportCount())) :
-                    (!Upper.ExtraSupports.IsEmpty() || (Upper.LinkId && Matches.Num() != 2))))
+            const int32 I = Model.Add(P);
+            Supports.Add(Model[I],I);
+            Changed.Add(P.Id);
+        }
+        if (HasDuplicate(TConstArrayView<FPiece>(Model.GetData(),First),Added,&Rejected))
+            return EPlacement::Occupied;
+        // 先核实调用者已指定的接面。自动补边不能顺便把伪造或重复支点修成合法输入。
+        for (int32 I = First; I < Model.Num(); ++I)
+        {
+            const auto& P = Model[I];
+            if (Supports.Gather(P).Num() != P.SupportCount())
             {
-                Rejected = Upper.Id;
+                Rejected = P.Id;
                 return EPlacement::NeedSupport;
             }
         }
-        switch (Batch::plan_batch(BatchParts, Joints, World, Taken).status)
-        {
-        case Batch::BatchStatus::Success: break;
-        case Batch::BatchStatus::Occupied: return EPlacement::Occupied;
-        case Batch::BatchStatus::Capacity:
-        case Batch::BatchStatus::Incompatible: return EPlacement::NeedSupport;
-        default: return EPlacement::Invalid;
-        }
-        const auto Stability = Graph::analyze_stability(Nodes, Anchors, Edges);
-        if (Stability.status != Graph::StabilityStatus::Success) return EPlacement::Invalid;
-        if (!Stability.detached_groups.empty())
-        {
-            Rejected = int32(Stability.detached_groups.front().front());
-            return EPlacement::NeedSupport;
-        }
-        Rejected = FirstUnstable(Model,Rules);
-        return Rejected ? EPlacement::Overload : EPlacement::Ready;
+        TArray<int32> Updated;
+        RebuildContacts(Model,Changed,Updated);
+        // 新增或移位不可引发过载，拆除和截短仍由 CheckCut 独立处理坍塌风险。
+        const auto Status = CheckLoad(Model,Rules,Rejected,Unsupported);
+        return Status == EPlacement::Ready && Rejected > 0 ? EPlacement::Overload : Status;
     }
 }

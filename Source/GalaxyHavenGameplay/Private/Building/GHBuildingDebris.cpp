@@ -1,4 +1,6 @@
 #include "Building/GHBuildingDebris.h"
+#include "Building/GHStockSolid.h"
+#include "Building/GHBuildingImpact.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -11,27 +13,15 @@ GH::Building::FPiece FGHDebrisMember::Piece() const
     GH::Building::FPiece Part;
     Part.Id = Id;
     Part.Kind = GH::Building::EPart(Kind);
-    Part.Slot = Slot;
     Part.Rotation = Rotation;
-    Part.Level = Level;
     Part.HostId = HostId;
     Part.LinkId = LinkId;
     Part.ExtraSupports = ExtraSupports;
     Part.Spec = Spec;
+    Part.Twist = Twist;
+    Part.SubCm = SubCm;
     Part.LocalCm = LocalCm;
-    Part.Offset = Offset;
-    Part.WallId = WallId;
-    Part.WallCover = WallCover;
-    Part.bLeftStairs = bLeftStairs;
-    Part.bStone = bStone;
-    Part.Surface = Surface;
-    Part.WallDefinitionId = WallDefinitionId;
-    Part.bDoorFrame = bDoorFrame;
-    Part.Cells = Cells;
-    Part.WallDamage = WallDamage;
-    Part.WallCoverCuts = WallCoverCuts;
     Part.Drill = Drill;
-    Part.FoundationDepth = FoundationDepth;
     return Part;
 }
 
@@ -40,6 +30,8 @@ AGHBuildingDebris::AGHBuildingDebris()
     bReplicates = true;
     bAlwaysRelevant = true;
     SetReplicateMovement(true);
+    SetNetUpdateFrequency(MovingHz);
+    SetMinNetUpdateFrequency(SleepingHz);
     auto* Body = CreateDefaultSubobject<UDynamicMeshComponent>(TEXT("DebrisShape"));
     SetRootComponent(Body);
     Body->bUseAsyncCooking = false;
@@ -49,6 +41,7 @@ AGHBuildingDebris::AGHBuildingDebris()
     // 初始没有任何碰撞形状。UE 首包会在属性通知前同步模拟开关，先声明刚体的碰撞模式。
     Body->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
     Body->SetGenerateOverlapEvents(false);
+    Body->OnComponentHit.AddDynamic(this,&AGHBuildingDebris::OnDebrisHit);
     Body->SetEnableGravity(false);
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.TickGroup = TG_PrePhysics;
@@ -57,8 +50,7 @@ AGHBuildingDebris::AGHBuildingDebris()
 void AGHBuildingDebris::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-    DOREPLIFETIME_CONDITION(AGHBuildingDebris, Members, COND_InitialOnly);
-    DOREPLIFETIME_CONDITION(AGHBuildingDebris, ReleaseTerrainRevision, COND_InitialOnly);
+    DOREPLIFETIME_CONDITION(AGHBuildingDebris, Release, COND_InitialOnly);
 #if WITH_DEV_AUTOMATION_TESTS
     DOREPLIFETIME(AGHBuildingDebris, ImpactTraces);
 #else
@@ -68,41 +60,14 @@ void AGHBuildingDebris::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 
 void AGHBuildingDebris::Prepare(const TArray<GH::Building::FPiece>& Parts, TConstArrayView<int32> Indices)
 {
-    ReleaseTerrainRevision = GetWorld()->GetGameState<AGHGalaxyGameState>()->GetTerrainRevision();
-    const FTransform Origin = Parts[Indices[0]].Pose();
-    SetActorTransform(Origin);
-    for (int32 Index : Indices)
-    {
-        const auto& Part = Parts[Index];
-        auto& Member = Members.AddDefaulted_GetRef();
-        Member.Id = Part.Id;
-        Member.Kind = uint8(Part.Kind);
-        Member.Slot = Part.Slot;
-        Member.Rotation = Part.Rotation;
-        Member.Level = Part.Level;
-        Member.HostId = Part.HostId;
-        Member.LinkId = Part.LinkId;
-        Member.ExtraSupports = Part.ExtraSupports;
-        Member.Spec = Part.Spec;
-        Member.LocalCm = Part.LocalCm;
-        Member.Offset = Part.Offset;
-        Member.WallId = Part.WallId;
-        Member.WallCover = Part.WallCover;
-        Member.bLeftStairs = Part.bLeftStairs;
-        Member.bStone = Part.bStone;
-        Member.Surface = Part.Surface;
-        Member.WallDefinitionId = Part.WallDefinitionId;
-        Member.bDoorFrame = Part.bDoorFrame;
-        Member.Cells = Part.Cells;
-        Member.WallDamage = Part.WallDamage;
-        Member.WallCoverCuts = Part.WallCoverCuts;
-        Member.Drill = Part.Drill;
-        Member.FoundationDepth = Part.FoundationDepth;
-        Member.Relative = Part.Pose().GetRelativeTransform(Origin);
-    }
+    const auto& Root = Parts[Indices[0]];
+    Release.GroupId = Root.Id;
+    Release.MemberCount = Indices.Num();
+    Release.TerrainRevision = GetWorld()->GetGameState<AGHGalaxyGameState>()->GetTerrainRevision();
+    SetActorTransform(Root.Pose());
 }
 
-void AGHBuildingDebris::OnRep_Members()
+void AGHBuildingDebris::OnRep_Release()
 {
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (auto* Scene = State ? State->GetHomeScene() : nullptr; Scene && Scene->IsReady())
@@ -116,45 +81,58 @@ void AGHBuildingDebris::OnRep_ReplicatedMovement()
 
 void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
 {
-    if (Members.IsEmpty() || !Scene.State.IsValid()) return;
+    if (Release.MemberCount <= 0 || !Scene.State.IsValid()) return;
     // 地形增量可能晚于刚体到达，防止新残件被已经挖掉的旧地面弹开。
-    if (!bActive && Scene.State->GetTerrainRevision() < ReleaseTerrainRevision) return;
-    // 结构记录和刚体走不同复制通道。只有整组静态碰撞都已撤下才启用动态碰撞。
+    if (!bActive && Scene.State->GetTerrainRevision() < Release.TerrainRevision) return;
     const auto& Pieces = Scene.State->GetHomePieces();
     const int32 GroupId = GetGroupId();
+    const auto* Indices = Scene.DebrisIndices.Find(GroupId);
     auto& Body = *CastChecked<UDynamicMeshComponent>(GetRootComponent());
-    bool bReshape = false;
-    for (auto& Member : Members)
+    // 组只会拆小，不会追加成员。二次断裂可能保留原组号，必须同时匹配成员数。
+    if (!Indices || Indices->Num() != Release.MemberCount || Pieces[(*Indices)[0]].Id != GroupId)
     {
-        const auto* Part = Pieces.FindByPredicate([&](const auto& P) { return P.Id == Member.Id; });
-        if (!Part || Part->GroupId != GroupId || Part->bRemoved || Part->Body.IsValid() ||
-            uint8(Part->Kind) != Member.Kind || Part->Slot != Member.Slot || Part->Level != Member.Level ||
-            Part->Rotation != Member.Rotation || Part->HostId != Member.HostId || Part->Offset != Member.Offset ||
-            Part->LinkId != Member.LinkId || Part->ExtraSupports != Member.ExtraSupports || Part->Spec != Member.Spec || Part->LocalCm != Member.LocalCm ||
-            Part->bLeftStairs != Member.bLeftStairs || Part->bStone != Member.bStone || Part->bDoorFrame != Member.bDoorFrame ||
-            Part->Surface != Member.Surface || Part->WallDefinitionId != Member.WallDefinitionId ||
-            Part->WallId != Member.WallId || (bActive && (Part->Cells != Member.Cells ||
-                Part->WallCoverCuts != Member.WallCoverCuts || Part->WallDamage != Member.WallDamage)))
+        if (bActive)
         {
-            if (bActive)
-            {
-                bActive = false;
-                Scene.Debris.Remove(GroupId);
-                Body.SetSimulatePhysics(false);
-                Body.SetCollisionEnabled(ECollisionEnabled::NoCollision);
-                SetActorHiddenInGame(true);
-            }
-            return;
+            bActive = false;
+            if (Scene.FindDebris(GroupId) == this) Scene.Debris.Remove(GroupId);
+            Body.SetSimulatePhysics(false);
+            Body.SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            SetActorHiddenInGame(true);
         }
-        if (!bActive && (Member.WallId || Part->Kind == GH::Building::EPart::Block)) Member.Cells = Part->Cells;
-        if (!bActive)
+        return;
+    }
+
+    bool bReshape = false;
+    if (Members.IsEmpty())
+    {
+        // 两端都按释放前的构件坐标重建，运动中的刚体姿态由引擎单独同步。
+        const auto Origin = Pieces[(*Indices)[0]].Pose();
+        Members.Reserve(Indices->Num());
+        for (int32 Index : *Indices)
         {
-            Member.WallDamage = Part->WallDamage;
-            Member.WallCoverCuts = Part->WallCoverCuts;
+            const auto& Part = Pieces[Index];
+            auto& Member = Members.AddDefaulted_GetRef();
+            Member.Id = Part.Id;
+            Member.Kind = uint8(Part.Kind);
+            Member.Rotation = Part.Rotation;
+            Member.HostId = Part.HostId;
+            Member.LinkId = Part.LinkId;
+            Member.ExtraSupports = Part.ExtraSupports;
+            Member.Spec = Part.Spec;
+            Member.Twist = Part.Twist;
+            Member.SubCm = Part.SubCm;
+            Member.LocalCm = Part.LocalCm;
+            Member.Drill = Part.Drill;
+            Member.Relative = Part.Pose().GetRelativeTransform(Origin);
         }
-        if (Member.Drill != Part->Drill)
+    }
+    else
+    {
+        for (int32 I = 0; I < Members.Num(); ++I)
         {
-            Member.Drill = Part->Drill;
+            const auto& Drill = Pieces[(*Indices)[I]].Drill;
+            if (Members[I].Drill == Drill) continue;
+            Members[I].Drill = Drill;
             bReshape = true;
         }
     }
@@ -187,6 +165,7 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
     Body.SetMaxDepenetrationVelocity(NAME_None, 150);
     Body.SetSimulatePhysics(true);
     Body.SetUseCCD(true);
+    Body.SetNotifyRigidBodyCollision(HasAuthority() && Members.Num() > 1);
     if (bActive && HasAuthority())
     {
         Body.SetPhysicsLinearVelocity(Velocity);
@@ -200,12 +179,112 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
         GroupId, Collision.BoxElems.Num(), Mass, Body.IsCollisionEnabled(), Body.IsSimulatingPhysics(), *GetActorLocation().ToString());
 }
 
+void AGHBuildingDebris::OnDebrisHit(UPrimitiveComponent* Body, AActor*, UPrimitiveComponent*,
+    FVector NormalImpulse, const FHitResult& Hit)
+{
+    if (!HasAuthority() || !bActive || Members.Num() < 2 || Hit.ImpactPoint.ContainsNaN()) return;
+    const double Mass = Body->GetMass();
+    if (Mass <= 0.) return;
+    const double Speed = NormalImpulse.Size()/Mass;
+    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (!State || !FMath::IsFinite(Speed) || Speed < State->ImpactSpeed || Speed <= PendingSpeed) return;
+    // 回调期间不增删物理对象，保留本步最强冲击及其相对刚体的命中点。
+    PendingSpeed = Speed;
+    PendingPoint = GetActorTransform().InverseTransformPosition(Hit.ImpactPoint);
+}
+
+bool AGHBuildingDebris::TrySplit(double ImpactSpeed, FVector LocalPoint)
+{
+    using namespace GH::Building;
+    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    auto* Scene = State ? State->GetHomeScene() : nullptr;
+    if (!State || !State->HasAuthority() || !Scene || !Scene->IsReady() ||
+        Scene->FindDebris(GetGroupId()) != this || State->GetBuildRevision() == MAX_int32) return false;
+    const auto Changed = Scene->DebrisIndices.FindRef(GetGroupId());
+    if (Changed.Num() != Members.Num() || Changed.Num() < 2) return false;
+    TArray<FPiece> Parts;
+    Parts.Reserve(Changed.Num());
+    for (int32 I : Changed) Parts.Add(State->HomePieces[I]);
+    // 原始姿态只用于连接和局部坐标。命中归属按实际端面和钻损后的三角形求最近距离。
+    const auto Origin = Parts[0].Pose();
+    double Best = DBL_MAX;
+    int32 TargetId = 0;
+    for (const auto& Part : Parts)
+    {
+        const auto Point = Part.Pose().InverseTransformPosition(Origin.TransformPosition(LocalPoint));
+        const double Distance = Module::Solid::DistanceSquared(Part,Point);
+        if (Distance >= Best) continue;
+        Best = Distance;
+        TargetId = Part.Id;
+    }
+
+    TArray<TArray<int32>> Groups;
+    if (!PlanDebrisSplit(Parts,TargetId,ImpactSpeed,State->ImpactSpeed,Groups)) return false;
+    TArray<AGHBuildingDebris*> Spawned;
+    for (const auto& Group : Groups)
+    {
+        AGHBuildingDebris* NewGroup = nullptr;
+#if WITH_DEV_AUTOMATION_TESTS
+        if (!State->bFailDebrisSpawn)
+#endif
+            NewGroup = GetWorld()->SpawnActor<AGHBuildingDebris>();
+        if (!NewGroup)
+        {
+            for (auto* Created : Spawned) Created->Destroy();
+            return false;
+        }
+        NewGroup->Prepare(Parts,Group);
+        const auto Relative = Parts[Group[0]].Pose().GetRelativeTransform(Origin);
+        NewGroup->SetActorTransform(Relative*GetActorTransform(),false,nullptr,ETeleportType::TeleportPhysics);
+        Spawned.Add(NewGroup);
+    }
+    auto* Body = CastChecked<UPrimitiveComponent>(GetRootComponent());
+    const FVector Center = Body->GetCenterOfMass();
+    const FVector Velocity = Body->GetPhysicsLinearVelocity();
+    const FVector Spin = Body->GetPhysicsAngularVelocityInRadians();
+    bActive = false;
+    Body->SetSimulatePhysics(false);
+    Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    for (int32 I = 0; I < Changed.Num(); ++I)
+        State->HomePieces[Changed[I]] = MoveTemp(Parts[I]);
+    State->PublishPieces(Changed);
+    Scene->SyncDebris(Changed);
+    for (auto* NewGroup : Spawned)
+    {
+        auto* Child = CastChecked<UPrimitiveComponent>(NewGroup->GetRootComponent());
+        // 保留旧刚体在新质心处的速度。碰撞冲量已经由物理引擎施加过一次。
+        Child->SetPhysicsLinearVelocity(Velocity + Spin.Cross(Child->GetCenterOfMass()-Center));
+        Child->SetPhysicsAngularVelocityInRadians(Spin);
+    }
+    UE_LOG(LogTemp,Display,TEXT("GalaxyHaven debris split group=%d target=%d speed=%.1f members=%d groups=%d"),
+        GetGroupId(),TargetId,ImpactSpeed,Changed.Num(),Spawned.Num());
+    Destroy();
+    return true;
+}
+
 void AGHBuildingDebris::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     if (!bActive) return;
+    if (PendingSpeed > 0.)
+    {
+        const double Speed = PendingSpeed;
+        PendingSpeed = 0.;
+        if (TrySplit(Speed,PendingPoint)) return;
+    }
     auto* Body = CastChecked<UPrimitiveComponent>(GetRootComponent());
-    if (!Body->IsAnyRigidBodyAwake()) return;
+    // 客户端按相同球形重力模拟，专服在睡眠和唤醒的切换帧立即同步根刚体。
+    const bool bAwake = Body->IsAnyRigidBodyAwake();
+    if (HasAuthority())
+    {
+        const float Frequency = bAwake ? MovingHz : SleepingHz;
+        if (GetNetUpdateFrequency() != Frequency)
+        {
+            SetNetUpdateFrequency(Frequency);
+            ForceNetUpdate();
+        }
+    }
+    if (!bAwake) return;
     const FVector Down = (GH::Planet::HomeCenter - Body->GetCenterOfMass()).GetSafeNormal();
     Body->AddForce(Down * FMath::Abs(GetWorld()->GetGravityZ()), NAME_None, true);
 }

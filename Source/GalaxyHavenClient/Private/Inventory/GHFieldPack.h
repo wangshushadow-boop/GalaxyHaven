@@ -3,15 +3,13 @@
 #include "CoreMinimal.h"
 #include "Inventory/GHBagSlots.h"
 
-namespace GH::Building { enum class EPart : uint8; }
-
 class SGHPlanetView;
 class UGHInventoryComponent;
 class SWidget;
 
 namespace GH::Pack
 {
-    enum class EPage : uint8 { All, Materials, Tools, Equipment, Building, Chest, Resume };
+    enum class EPage : uint8 { All, Materials, Tools, Equipment, Chest, Resume };
 
     // 分类页只记录位置。Index 用于访问当前库存快照，换格后按物品和实例号重新定位。
     struct FPageSlot
@@ -44,12 +42,6 @@ namespace GH::Pack
         TSharedPtr<FVector2D> FieldOffset = MakeShared<FVector2D>(FVector2D::ZeroVector);
     };
     class SFieldPack;
-    TOptional<Building::EPart> PartFor(EEntry Item);
-    EEntry EntryFor(Building::EPart Part);
-    bool CatalogTemplate(EEntry Item);
-    uint8 MaterialForEntry(EEntry Item);
-    EEntry EntryForBlock(uint8 Material);
-    EEntry EntryForModule(uint8 Material);
     bool Draggable(EEntry Item);
     FText Label(EEntry Item);
     TSharedRef<SWidget> MakePack(TWeakObjectPtr<UGHInventoryComponent> Inventory, SGHPlanetView* View = nullptr);

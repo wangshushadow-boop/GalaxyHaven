@@ -15,12 +15,20 @@ namespace GH::Pack
         uint32 Digest = 0;
 
         bool operator==(const FBinding&) const = default;
-        bool IsDesign() const { return Design.IsValid(); }
+        bool IsDesign() const { return Item == EEntry::Assembly && Design.IsValid(); }
+        bool IsStock() const { return Item == EEntry::Stock; }
+        // Shape=None 表示按库存自动选择毛坯，绝不代表一个可提交的物理零件。
+        static FBinding Stock(uint8 Material, EGHShape Shape = EGHShape::None)
+        {
+            FBinding Choice;
+            Choice.Item = EEntry::Stock;
+            Choice.Spec.Material = Material;
+            Choice.Spec.Shape = Shape;
+            return Choice;
+        }
         FText Name() const;
         bool Usable(const FGHBagLayout& Layout) const;
     };
-
-    FText ModulePrice(const FGHPartSpec& Spec, int32 Pieces, const FGHBagLayout* Layout = nullptr);
 
     class FHotbar
     {
@@ -34,11 +42,9 @@ namespace GH::Pack
         FBinding Get(int32 Index) const { return Index >= 0 && Index < Count ? Entries[Index] : FBinding{}; }
         EEntry At(int32 Index) const { return Get(Index).Item; }
         FBinding Selection(EEntry Item) const;
-        bool Choose(EEntry Item, FGHPartSpec Spec);
 
     private:
         FBinding Entries[Count];
-        TMap<EEntry, FGHPartSpec> Shapes;
         bool bInitialized = false;
     };
 }

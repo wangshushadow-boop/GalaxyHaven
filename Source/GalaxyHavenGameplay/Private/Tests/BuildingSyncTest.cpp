@@ -44,25 +44,56 @@ bool FGHBuildingSyncTest::RunTest(const FString&)
     FGHBuildingPage Page;
     TestTrue(TEXT("空快照只需一页"), Inbox.Append(Page) == EPage::Complete);
 
-    // 32 个整页再加一个尾页。最后一条记录引用首页地基，验证跨页引用与提交时机。
+    // 带旋转的横杆在网络上重建 W 后和服务器仍是相同朝向。改变真实方向须拒收。
+    {
+        TArray<FGHPlacedPart> Rods;
+        auto& Rod = Rods.AddDefaulted_GetRef();
+        Rod.Id = Rod.FloorId = Rod.Revision = 1;
+        Rod.Kind = uint8(EPart::Module);
+        Rod.Spec.Shape = EGHShape::Rod2;
+        Rod.Spec.Material = 1;
+        Rod.Twist = FQuat(FVector::RightVector,1.5*UE_DOUBLE_PI);
+        FGHBuildingPage Rotated;
+        Rotated.Revision = 1;
+        int32 Offset = 0, Word = 0;
+        FillBuildingPage(Rotated,Rods,PageSize,Offset,Word);
+        auto& Q = Rotated.Records[0].Twist;
+        Q = FQuat(-Q.X,-Q.Y,-Q.Z,FMath::Sqrt(1.-Q.Y*Q.Y));
+        TestTrue(TEXT("横杆网络重建等价旋转"), FInbox().Append(Rotated) == EPage::Complete);
+        Q = FQuat::Identity;
+        TestTrue(TEXT("错误旋转拒收"), FInbox().Append(Rotated) == EPage::Invalid);
+    }
+
+    // 32 个整页和尾页，末件引用首页的方材。
     constexpr int32 Count = PageSize * 32 + 1;
-    Page.Total = Page.Revision = Count;
     TArray<FGHPlacedPart> Current;
     int32 Version = INDEX_NONE;
-    for (int32 Start = 0; Start < Count; Start += PageSize)
+    TArray<FGHPlacedPart> Outgoing;
+    for (int32 I = 0; I < Count; ++I)
     {
-        Page.Offset = Start;
-        Page.Records.Reset();
-        const int32 End = FMath::Min(Count, Start + PageSize);
-        for (int32 I = Start; I < End; ++I)
+        auto& Part = Outgoing.AddDefaulted_GetRef();
+        Part.Revision = Part.Id = I + 1;
+        Part.FloorId = I == Count - 1 ? 1 : Part.Id;
+        Part.Kind = uint8(EPart::Module);
+        Part.Spec.Shape = EGHShape::Cube;
+        Part.Spec.Material = 1;
+        Part.LocalCm.Z = 10;
+        Part.Contacts = 1;
+        Part.Floor = FTransform(FVector(500. * (Part.FloorId - 1), 0., 0.));
+        if (I == Count - 1)
         {
-            auto& Part = Page.Records.AddDefaulted_GetRef();
-            Part.Revision = Part.Id = I + 1;
-            Part.FloorId = I == Count - 1 ? 1 : Part.Id;
-            Part.Kind = uint8(I == Count - 1 ? EPart::Post : EPart::Foundation);
-            Part.FoundationDepth = 40;
-            Part.Floor = FTransform(FVector(500. * (Part.FloorId - 1), 0., 0.));
+            Part.HostId = 1;
+            Part.Contacts = 0;
+            Part.LocalCm.Z = 30;
         }
+    }
+    int32 End = 0, Word = 0;
+    while (End < Count)
+    {
+        const int32 Start = End;
+        Page = {};
+        Page.Revision = Count;
+        FillBuildingPage(Page, Outgoing, PageSize, End, Word);
         const auto Status = Inbox.Append(Page);
         if (Start == 0)
         {

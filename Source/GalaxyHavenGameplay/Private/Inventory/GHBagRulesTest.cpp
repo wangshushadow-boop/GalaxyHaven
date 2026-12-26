@@ -46,8 +46,8 @@ bool FGHSurveyBagTest::RunTest(const FString&)
     };
     for (int32 I = 0; I < ResourceCount; ++I)
         TestTrue(TEXT("材料双向映射"), MaterialIndex(MaterialEntries[I]) == I);
-    TestTrue(TEXT("旧建造和穿戴编号隔离"), MaterialIndex(EEntry::Foundation) == ResourceCount &&
-        !CanDrop(EEntry::Foundation) && CanDrop(EEntry::Plank) && WearSlot(EEntry::Brick) == INDEX_NONE);
+    TestTrue(TEXT("建材快捷项和穿戴编号隔离"), MaterialIndex(EEntry::Stock) == ResourceCount &&
+        !CanDrop(EEntry::Stock) && CanDrop(EEntry::Plank) && WearSlot(EEntry::Brick) == INDEX_NONE);
     const int32 WornPack = WearSlot(EEntry::Pack);
     const uint64 OriginalId = Bag.Slots[WornPack].InstanceId;
     TestTrue(TEXT("初始不可操作扩展格"), Bag.Capacity() == Cells &&

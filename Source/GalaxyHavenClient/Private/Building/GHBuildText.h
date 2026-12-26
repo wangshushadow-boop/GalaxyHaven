@@ -1,8 +1,7 @@
 #pragma once
 
 #include "Building/GHPartShape.h"
-
-class UGHPlayerSettings;
+#include "Building/GHConstruction.h"
 
 namespace GH::Building::BuildText
 {
@@ -11,6 +10,6 @@ namespace GH::Building::BuildText
     FText Shape(const Module::FShapeDefinition& Def);
     FText Material(uint8 Code);
     const TCHAR* Ingredient(int32 Index);
-    FText Snap(const UGHPlayerSettings& Settings);
+    FString Loss(const FConstructionCost& Cost,double UsedCm);
     FText Reason(EPlacement Result);
 }

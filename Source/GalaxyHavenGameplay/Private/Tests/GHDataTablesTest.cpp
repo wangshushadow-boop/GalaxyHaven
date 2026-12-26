@@ -44,7 +44,7 @@ bool FGHDataTablesTest::RunTest(const FString&)
     for (const auto& Pair : Costly->GetRowMap())
     {
         auto* Row = Costly->FindRow<FGHBusinessDefaultRow>(Pair.Key, TEXT("B10"));
-        if (Row && Row->Key == TEXT("Crafting.OrderWood")) Row->Value = TEXT("11");
+        if (Row && Row->Key == TEXT("Crafting.OrderWood")) Row->Value = TEXT("1001");
     }
     Business.Reset(Costly);
     const auto TooMuch = ValidateCandidates(Batch);

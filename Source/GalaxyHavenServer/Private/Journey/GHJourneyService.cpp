@@ -57,7 +57,8 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
         World->GetNetMode() != NM_DedicatedServer) return EGHResult::Invalid;
 
     const auto Kind = Route(Request.Action);
-    if (Kind == ERoute::Invalid) return EGHResult::Invalid;
+    if (Kind == ERoute::Invalid || (Kind != ERoute::StockCraft &&
+        (Request.StockMaterial || Request.StockShape || Request.StockCount))) return EGHResult::Invalid;
     auto Intent = Request;
     // 近战在处理器内拒绝非法目录字段，确保匹配的松键仍会消费当次按压。
     if (Kind != ERoute::Melee)
@@ -110,9 +111,10 @@ EGHResult FGHJourneyService::Commit(UGHJourney& Session, UGHInventoryComponent& 
     if (Action == A::Learn && (Change.Bag.IsSet() || !Player.LearnDash(Intent.DefinitionId))) return EGHResult::Blocked;
     if (const auto* Floor = Change.Floor)
     {
-        auto* Mill = World->SpawnActor<AGHFieldStation>(Floor->Floor.GetLocation(), Floor->Floor.Rotator());
+        if (!Change.MillSupports.Contains(Floor->Id)) return EGHResult::NoFloor;
+        auto* Mill = World->SpawnActor<AGHFieldStation>(Change.MillTransform.GetLocation(), Change.MillTransform.Rotator());
         if (!Mill) return EGHResult::Blocked;
-        Mill->SetMillFloor(Floor->Id, Intent.DefinitionId);
+        Mill->SetMillFloor(Floor->Id, Intent.DefinitionId, MoveTemp(Change.MillSupports));
         Mill->Operator = &Session;
         Next.Mill = Mill;
     }
@@ -166,6 +168,7 @@ EGHResult FGHJourneyService::Commit(UGHJourney& Session, UGHInventoryComponent& 
     case A::StartRecipe:
     case A::Craft:
     case A::CraftRecipe:
+    case A::StockCraft:
         Hands.ShowGesture(EGHWorkGesture::Operate);
         break;
     case A::BuildMill:

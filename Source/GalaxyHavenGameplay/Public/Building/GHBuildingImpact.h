@@ -28,5 +28,9 @@ namespace GH::Building
     };
 
     // 在副本上批量断开受击件的支撑。旧碰撞、已移交和失效记录不能伤及新件。
-    bool PlanImpacts(const TArray<FPiece>& Parts, TConstArrayView<FImpact> Hits, FWallEdit& Edit);
+    bool PlanImpacts(const TArray<FPiece>& Parts, TConstArrayView<FImpact> Hits, FStructureEdit& Edit);
+
+    // 二次撞击只允许移除当前组内既有接头。预演成功后才替换旧刚体，所有下标相对本组。
+    bool PlanDebrisSplit(TArray<FPiece>& Group, int32 TargetId, double Speed, double Threshold,
+        TArray<TArray<int32>>& OutGroups);
 }

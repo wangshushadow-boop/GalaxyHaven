@@ -78,10 +78,8 @@ void FGHBagLayout::Initialize(const TArray<int32>& Totals)
     NextInstance = (uint64(Seed.A & 0x7fffffff) << 32) + Seed.B + 1;
     InitializeEquipment(*this);
     int32 At = FirstBuildSlot;
-    // 旧拆除工具已并入钻机。保留后续物品的初始槽号，空位可自由使用。
-    for (int32 I = int32(EEntry::Foundation); I <= int32(EEntry::Block); ++I, ++At)
-        if (EEntry(I) != EEntry::Dismantle) Slots[At] = FGHBagSlot(EEntry(I));
-    Slots[At++] = FGHBagSlot(EEntry::Chest);
+    for (const auto Tool : {EEntry::Blast, EEntry::Winch, EEntry::Chest})
+        Slots[At++] = FGHBagSlot(Tool);
     Reconcile(Totals);
 }
 

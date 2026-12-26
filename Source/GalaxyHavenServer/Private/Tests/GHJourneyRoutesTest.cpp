@@ -21,6 +21,7 @@ bool FGHJourneyRoutesTest::RunTest(const FString&)
         {A::Start,D::Production,true}, {A::StartRecipe,D::Production,true},
         {A::Collect,D::Production,true}, {A::BuildMill,D::Production,true},
         {A::Craft,D::Equipment,true}, {A::CraftRecipe,D::Equipment,true},
+        {A::StockCraft,D::StockCraft,true},
         {A::Wear,D::Equipment,true}, {A::Remove,D::Equipment,true},
         {A::Accept,D::Progress,true}, {A::TurnIn,D::Progress,true}, {A::Loot,D::Progress,true},
         {A::Learn,D::Learning,true},

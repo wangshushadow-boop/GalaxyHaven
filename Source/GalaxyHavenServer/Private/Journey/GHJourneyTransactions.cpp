@@ -1,5 +1,6 @@
 #include "Journey/GHJourneyHandlers.h"
 #include "Journey/GHJourneyPlans.h"
+#include "Inventory/GHStock.h"
 #include "Debug/GHDebug.h"
 #include "EngineUtils.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -11,8 +12,8 @@ namespace GH::Journey::Server
     using A = EGHAction;
     using R = EGHResult;
 
-    // 每块地基只允许一座机器。重查静态归属、坡面、占位和玩家距离。
-    static const GH::Building::FPiece* AvailableFloor(AGHPlanetCharacter& Player, const AGHGalaxyGameState& State)
+    // 先限定候选的距离，再检查整个工作台足迹。偶数根并排时允许落在两件的接缝上。
+    static const GH::Building::FPiece* AvailableFloor(AGHPlanetCharacter& Player, const AGHGalaxyGameState& State, FChange& Change)
     {
         const GH::Building::FPiece* Nearest = nullptr;
         double Distance = FMath::Square(GH::Debug::Read(Player.GetWorld(),EGHParam::MillReach));
@@ -25,28 +26,28 @@ namespace GH::Journey::Server
         Objects.AddObjectTypesToQuery(ECC_WorldStatic);
         for (const auto& Piece : State.GetHomePieces())
         {
-            if (Piece.Kind != GH::Building::EPart::Foundation || !Piece.Fixed()) continue;
-            const FVector P = Piece.Floor.GetLocation();
-            const double D = FVector::DistSquared(Player.GetActorLocation(), P);
-            if (D > Distance) continue;
-            bool bTaken = false;
-            for (auto* Station : TActorRange<AGHFieldStation>(Player.GetWorld()))
-                if (Station->FloorId == Piece.Id) { bTaken = true; break; }
-            if (bTaken) continue;
-            const FVector Center = P + Piece.Floor.GetUnitAxis(EAxis::Z) * AGHFieldStation::WorkHeight;
-            // 沿用构件的占地对象与球面角色视点，忽略仅用于可见性检测的体积。
-            const bool bOccupied = World->OverlapAnyTestByObjectType(Center, Piece.Floor.GetRotation(),
-                Objects, FCollisionShape::MakeBox(AGHFieldStation::WorkExtent()));
-            const bool bBlocked = World->LineTraceTestByChannel(Eye, Center, ECC_Visibility,
-                FCollisionQueryParams(SCENE_QUERY_STAT(ReachMill), true, &Player));
-            if (bOccupied || bBlocked)
+            const auto Surface = AGHFieldStation::MillPose(Piece);
+            if (!Surface) continue;
+            for (double Shift : {0.,-10.,10.})
             {
-                UE_LOG(LogTemp, Display, TEXT("Journey mill floor=%d occupied=%d blocked=%d distance=%.1f"),
-                    Piece.Id, bOccupied, bBlocked, FMath::Sqrt(D));
-                continue;
+                auto Pose = *Surface;
+                Pose.AddToTranslation(Pose.GetUnitAxis(EAxis::Y)*Shift);
+                const FVector P = Pose.GetLocation();
+                const double D = FVector::DistSquared(Player.GetActorLocation(),P);
+                if (D > Distance) continue;
+                const FVector Center = P + Pose.GetUnitAxis(EAxis::Z)*AGHFieldStation::WorkHeight;
+                if (World->OverlapAnyTestByObjectType(Center,Pose.GetRotation(),Objects,
+                    FCollisionShape::MakeBox(AGHFieldStation::WorkExtent())) ||
+                    World->LineTraceTestByChannel(Eye,Center,ECC_Visibility,
+                        FCollisionQueryParams(SCENE_QUERY_STAT(ReachMill),true,&Player))) continue;
+                TArray<int32> Supports;
+                if (!AGHFieldStation::MillSupport(Pose,State.GetHomePieces(),Supports) || !Supports.Contains(Piece.Id))
+                    continue;
+                Nearest = &Piece;
+                Distance = D;
+                Change.MillTransform = Pose;
+                Change.MillSupports = MoveTemp(Supports);
             }
-            Nearest = &Piece;
-            Distance = D;
         }
         return Nearest;
     }
@@ -72,7 +73,7 @@ namespace GH::Journey::Server
             if (J.Mill) return R::Already;
             if (bWorking) return R::Busy;
             if (Intent.Building != C.State.GetBuildRevision()) return R::Stale;
-            Change.Floor = AvailableFloor(C.Player, C.State);
+            Change.Floor = AvailableFloor(C.Player, C.State, Change);
             if (!Change.Floor) return R::NoFloor;
             int32 Products = 0, DurationMs = 0;
             return Recipe(Intent.DefinitionId, Bag, Products, DurationMs, World);
@@ -160,7 +161,7 @@ namespace GH::Journey::Server
         const auto* Camp = C.Journal.Camp.Get();
         // 只比较决策实际使用的快照。工单有独立编号和阶段，采集校验资源点，穿脱只核对格位和库存。
         const bool bUsesBag = Kind != ERoute::Learning && Action != A::Accept && Action != A::TurnIn;
-        const bool bQuoted = Kind == ERoute::Trade || Action == A::Craft || Action == A::CraftRecipe ||
+        const bool bQuoted = Kind == ERoute::StockCraft || Kind == ERoute::Trade || Action == A::Craft || Action == A::CraftRecipe ||
             Action == A::Start || Action == A::StartRecipe || Action == A::BuildMill || Action == A::Accept || Action == A::Learn;
         if (C.Journal.Revision >= MAX_int32 - 2 ||
             !JournalMatches(Intent, C.Journal) ||
@@ -176,6 +177,15 @@ namespace GH::Journey::Server
         if (bUsesBag) Change.Bag.Emplace(Current);
         switch (Kind)
         {
+        case ERoute::StockCraft:
+        {
+            const auto Shape = EGHShape(Intent.StockShape);
+            const int32 Count = Intent.StockCount;
+            if (Stock::Index(Intent.StockMaterial,Shape) == INDEX_NONE || Count <= 0 || Count > Stock::Capacity)
+                return R::Invalid;
+            if (Count > Stock::Capacity - Current.StockCount(Intent.StockMaterial,Shape)) return R::NoRoom;
+            return Change.Bag->PlanStockCraft(Intent.StockMaterial,Shape,Count) ? R::Success : R::Missing;
+        }
         case ERoute::Resource: return PlanResource(C, Change);
         case ERoute::Production: return PlanProduction(C, Change);
         case ERoute::Equipment: return PlanEquipment(C, Change.Bag.GetValue());

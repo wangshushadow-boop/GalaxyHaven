@@ -107,14 +107,14 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     Reject(TEXT("拒绝未注册穿戴槽"), Armor);
     Armor.Slot = TEXT("Armor");
     Armor.Label = TEXT("练习护甲");
-    Rows.Items.Add(Armor);
-    auto Boots = Armor;
-    Boots.Id = 131;
-    Boots.Slot = TEXT("Boots");
-    Boots.Label = TEXT("练习靴");
-    Rows.Items.Add(Boots);
-    TestTrue(TEXT("初始发放不能挤占预留材料格"), !BuildItemCatalog(Rows, Catalog).IsEmpty() && Version == Catalog.Version);
-    Rows.Items.RemoveAt(Rows.Items.Num()-2, 2);
+    Changed = Rows;
+    for (int32 Id = 150; Id <= 191; ++Id)
+    {
+        Armor.Id = Id;
+        Changed.Items.Add(Armor);
+    }
+    TestTrue(TEXT("初始发放不能挤占预留材料格"),
+        BuildItemCatalog(Changed, Catalog).Contains(TEXT("bStarter")) && Version == Catalog.Version);
     Armor.Id = 191;
     Armor.bStarter = false;
     Rows.Items.Add(Armor);

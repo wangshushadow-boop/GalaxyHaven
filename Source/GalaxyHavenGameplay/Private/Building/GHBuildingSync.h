@@ -5,34 +5,23 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GHBuildingSync.generated.h"
 
-USTRUCT()
 struct FGHBuildingPage
 {
-    GENERATED_BODY()
-
-    UPROPERTY()
-    uint32 Sequence = 0;
-
-    UPROPERTY()
     int32 Base = INDEX_NONE;
-
-    UPROPERTY()
     int32 Revision = 0;
-
-    UPROPERTY()
     int32 Offset = 0;
-
-    UPROPERTY()
     int32 Total = 0;
 
-    // 大积木片或长路径、接点表独占连续多页。Offset 指向尚未收齐的构件。
-    UPROPERTY()
+    // 长路径、接点表独占连续多页。Offset 指向尚未收齐的构件。
     int32 WordOffset = 0;
-
-    UPROPERTY()
     int32 WordTotal = 0;
 
-    UPROPERTY()
+    // 同一件可跨页，逐页核对本页接面、姿态、路径和断口字段。
+    uint32 ContactCRC = 0;
+
+    // 长记录每片携带整件断面摘要，防止不同断口的首尾片被拼接。
+    uint32 FaceCRC = 0;
+
     TArray<FGHPlacedPart> Records;
 };
 
@@ -40,7 +29,7 @@ namespace GH::Building
 {
     constexpr int32 PageSize = 64;
     constexpr int32 PageWords = 2048;
-    // 使用每个玩家独享的待发副本，构造分片后恢复原始字表。
+    // 按成员和可变字段预算分页，构造分片后恢复原始字表。
     void FillBuildingPage(FGHBuildingPage& Page, TArrayView<FGHPlacedPart> Outgoing,
         int32 Limit, int32& Offset, int32& WordOffset);
     // 客户端每次确认后只接下一笔，超出历史范围时重新固定快照基线。
@@ -52,11 +41,12 @@ namespace GH::Building
         int32 Revision = INDEX_NONE;
         int32 Total = 0;
         TArray<FGHPlacedPart> Records;
-        TArray<uint32> BlockWords;
         TArray<int32> Path, Supports, Broken;
-        int32 BlockId = 0;
+        TArray<FGHBrokenFace> Faces;
+        int32 PartId = 0;
         int32 WordTotal = 0;
-        uint32 BlockCRC = 0;
+        uint32 ContactStamp = 0;
+        uint32 FaceCRC = 0;
 
         EPage Append(const FGHBuildingPage& Page);
     };
@@ -72,7 +62,7 @@ namespace GH::Building
     };
 }
 
-// 每个玩家只有一页在途。先冻结快照，传完后从共享的最近版本中逐笔追平。
+// 每个玩家只有一个包在途。快照传完后从共享的最近版本中逐笔追平。
 UCLASS()
 class UGHBuildingSync : public UActorComponent
 {
@@ -88,7 +78,7 @@ private:
     void CheckScene();
 
     UFUNCTION(Client, Reliable)
-    void ClientPage(const FGHBuildingPage& Page);
+    void ClientPage(uint32 InSequence, int32 Base, int32 Revision, const TArray<uint8>& Packet);
 
     UFUNCTION(Server, Reliable)
     void ServerAck(uint32 InSequence, int32 AppliedRevision, bool bRejected);
@@ -100,12 +90,10 @@ private:
     void ServerSceneReady(int32 Build, int32 Terrain);
 
     FSimpleDelegate OnCaughtUp;
-    TArray<FGHPlacedPart> Outgoing;
+    TSharedPtr<const GH::Building::FBuildingBatch> Outgoing;
     GH::Building::FDelivery Delivery;
-    int32 Offset = 0;
-    int32 WordOffset = 0;
+    int32 PacketIndex = 0;
     uint32 Sequence = 0;
-    bool bSending = false;
 
     GH::Building::FInbox Inbox;
     int32 ConfirmedBuild = INDEX_NONE;

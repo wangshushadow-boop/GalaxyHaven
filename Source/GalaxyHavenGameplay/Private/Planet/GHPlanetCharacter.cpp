@@ -197,9 +197,10 @@ void AGHPlanetCharacter::BeginPlay()
     if (!Down.IsNearlyZero()) GetCharacterMovement()->SetGravityDirection(Down);
 }
 
-GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim, FHitResult& Hit, bool bTerrain) const
+GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim, FHitResult& Hit, ESiteTrace Mode) const
 {
     using namespace GH::Planet;
+    const bool bTerrain = Mode == ESiteTrace::Terrain;
     const UWorld* World = GetWorld();
     const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
     const auto* Scene = State ? State->GetHomeScene() : nullptr;
@@ -219,7 +220,9 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
     const FVector Target = Hit.ImpactPoint;
     const FVector Body = GetActorLocation();
     if (FVector::DistSquared(Target, Body) > FMath::Square(Reach)) return EBrushResult::TooFar;
-    // 第三人称相机可以绕过矮墙，角色仍只能修改自己看得到的表面。
+    // 建造以鼠标命中的表面为准，不再从角色肩部向墙顶等落点补射。
+    if (Mode == ESiteTrace::Construction) return EBrushResult::Ready;
+    // 地形和其他工具仍须从角色位置看得到目标。
     const FVector From = Body + GetActorUpVector() * 50;
     // 镜头与肩膀可能看到同一块碎石的不同面，避免目标本身挡住第二条射线。
     if (bTerrain && (Cast<AGHFallenRock>(Hit.GetActor()) || Cast<AGHBuildingDebris>(Hit.GetActor())))
@@ -245,7 +248,7 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceBrush(GH::Planet::FTerrainBrus
     using namespace GH::Planet;
     Brush.Tune(GetWorld());
     if (!Brush.IsValid()) return EBrushResult::Miss;
-    const auto Result = TraceSite(Eye, Aim, Hit, true);
+    const auto Result = TraceSite(Eye, Aim, Hit, ESiteTrace::Terrain);
     if (Result != EBrushResult::Ready) return Result;
     if (Brush.Tool == ETool::Dig)
     {
@@ -358,7 +361,7 @@ void AGHPlanetCharacter::ServerEditTerrain_Implementation(uint8 Tool, FVector_Ne
         FText Feedback;
         // 先复核真实射线与命中偏差。由 DrillObject 核对对象、版本和设施保护，保留具体拒绝原因。
         const bool bApplied = HeldItem() == EGHHeldItem::Drill && !ExpectedHit.ContainsNaN() &&
-            TraceSite(Eye,Aim,Hit,true) == GH::Planet::EBrushResult::Ready &&
+            TraceSite(Eye,Aim,Hit,ESiteTrace::Terrain) == GH::Planet::EBrushResult::Ready &&
             FVector::DistSquared(ExpectedHit,Hit.ImpactPoint) <= FMath::Square(MovingTarget ? 60. : 2.) &&
             DrillObject(Hit,TargetPiece,MovingTarget,BuildVersion,Brush,Feedback);
         if (bApplied) Equipment->StartUse(Hit.ImpactPoint);

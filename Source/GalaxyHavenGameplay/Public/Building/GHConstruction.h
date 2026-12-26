@@ -1,63 +1,57 @@
 #pragma once
 
 #include "Building/GHBuildRequest.h"
-#include "Inventory/GHMaterials.h"
-
-struct FGHWallCatalog;
+#include "Inventory/GHStock.h"
 
 namespace GH::Building
 {
     namespace Construction
     {
-        inline constexpr int32 MaxSide = 8;
-        inline constexpr int32 MaxPieces = 128;
-
-        // 拖动产生的序列和预制组合都必须能由所选构件展开。
-        inline bool AcceptsRecipe(EGHBuildRecipe Recipe, EPart Kind)
-        {
-            switch (Recipe)
-            {
-            case EGHBuildRecipe::Line:
-                return Kind == EPart::Foundation || Kind == EPart::Deck || Kind == EPart::Wall ||
-                    Kind == EPart::Post || Kind == EPart::Beam;
-            case EGHBuildRecipe::Rectangle:
-                return Kind == EPart::Deck || Kind == EPart::Roof || Kind == EPart::Foundation;
-            case EGHBuildRecipe::Pair:
-            case EGHBuildRecipe::Perimeter: return Kind == EPart::Wall;
-            case EGHBuildRecipe::Braced: return Kind == EPart::Post;
-            case EGHBuildRecipe::Frame: return Kind == EPart::Beam || Kind == EPart::Post;
-            case EGHBuildRecipe::Stairwell: return Kind == EPart::StairDeck;
-            default: return false;
-            }
-        }
+        inline constexpr int32 MaxSide = 64;
+        inline constexpr int32 MaxPieces = 2048;
     }
 
+    // 扣费只取标准成品，主动拆除只按剩余实体返还原料。两种清单统一由库存快照提交。
     struct GALAXYHAVENGAMEPLAY_API FConstructionCost
     {
-        Inventory::FAmounts Changes{}; // 直接给背包的负增量
-        int32 Version = 0; // 仅引用加固墙配方时携带动态目录版本。
+        Stock::FCounts Changes{};
+        Stock::FReturns Returns{};
         int32 Required(int32 Item) const { return -Changes[Item]; }
-        // 返回已匹配的方案编号。未知方案、歧义旧材质或超量时返回零，不改变清单。
         bool AddModule(FGHPartSpec Spec);
-        bool HasCharge() const
-        {
-            for (int32 Amount : Changes) if (Amount) return true;
-            return false;
-        }
-        int32 AddWall(const FGHWallCatalog& Catalog, const FPiece& Wall);
+        bool AddPiece(const FPiece& Part) { return AddModule(Part.Spec); }
+        bool Refund(const FPiece& Part);
+        bool HasCharge() const { return Changes != Stock::FCounts{} || Returns != Stock::FReturns{}; }
     };
 
-    // 预览、复算各自生成，只在本地使用。旧件按下标退役，新件按父子顺序追加。
     struct FConstructionPlan
     {
-        TArray<FPiece> Built; // 登记原址时保留完整成员顺序。
+        TArray<FPiece> Built;
         FConstructionCost Cost;
         TArray<FPiece> Added;
+        TArray<FPiece> Updated;
+        TArray<FPiece> Skipped;
         TArray<FPiece> Kept;
         TArray<int32> Retired;
-        TMap<int32, int32> Remounted; // 已有依附件的旧 ID 到新 ID，位置与几何不变。
         int32 Problem = 0;
-        int32 ReplacedDeck = 0;
-        int32 Deferred = 0; // 本次未确认的设计成员数，不计入报价。
+        int32 Shortage = 0;
+        int32 SkippedCount = 0;
+        int32 ReusedCount = 0;
+        uint32 ReuseDigest = 0; // 组合中复用的设计序号和现场编号，随本次放置一同复核。
+        bool bRisk = false;
+
+        // 允许部分放置时，整笔结果可能为 Ready。保留红框的各类原因以及首个占用详情。
+        TArray<EPlacement, TInlineAllocator<4>> SkipReasons;
+        FText OccupiedHint;
+        void RecordSkip(EPlacement Reason, int32 Count = 1)
+        {
+            SkippedCount += Count;
+            SkipReasons.AddUnique(Reason);
+        }
     };
+}
+
+namespace GH::Stock
+{
+    // 所有成员选料成功才更新剩余库存、报价和毛坯规格。
+    GALAXYHAVENGAMEPLAY_API bool ReserveGroup(TArray<int32>& Counts, TArray<Building::FPiece>& Members, Building::FConstructionCost& Cost);
 }

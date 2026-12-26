@@ -1,5 +1,6 @@
 #include "Journey/GHJourney.h"
 #include "Journey/GHJourneyPlans.h"
+#include "Building/GHPartShape.h"
 #include "Debug/GHDebug.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Components/BoxComponent.h"
@@ -10,6 +11,7 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHStock.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 #include <gametools/resource/harvest.hpp>
@@ -52,7 +54,14 @@ int32 UGHJourney::SendDefinition(EGHAction Action, int32 DefinitionId)
     return SendIntent(Action, DefinitionId, 0, nullptr);
 }
 
-int32 UGHJourney::SendIntent(EGHAction Action, int32 DefinitionId, int32 PressId, AGHBeast* Target)
+int32 UGHJourney::SendStockCraft(uint8 Material, EGHShape Shape, int32 Count)
+{
+    if (GH::Stock::Index(Material,Shape) == INDEX_NONE || Count <= 0 || Count > GH::Stock::Capacity) return 0;
+    return SendIntent(EGHAction::StockCraft,0,0,nullptr,Material,uint8(Shape),Count);
+}
+
+int32 UGHJourney::SendIntent(EGHAction Action, int32 DefinitionId, int32 PressId, AGHBeast* Target,
+    uint8 StockMaterial, uint8 StockShape, int32 StockCount)
 {
     const auto* StateActor = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!StateActor || Sent.Id == MAX_int32 || GetNetMode() != NM_Client) return 0;
@@ -81,6 +90,9 @@ int32 UGHJourney::SendIntent(EGHAction Action, int32 DefinitionId, int32 PressId
     Sent = {};
     Sent.Id = NextId;
     Sent.Action = Action;
+    Sent.StockMaterial = StockMaterial;
+    Sent.StockShape = StockShape;
+    Sent.StockCount = StockCount;
     Sent.PriceVersion = GH::Journey::QuoteVersion(Action,GetWorld());
     Sent.DefinitionId = DefinitionId;
     Sent.CatalogVersion = CatalogVersion;
@@ -296,18 +308,20 @@ AGHFieldStation::AGHFieldStation()
     PrimaryActorTick.TickInterval = .25f;
 }
 
-void AGHFieldStation::SetMillFloor(int32 Id, int32 DefinitionId)
+void AGHFieldStation::SetMillFloor(int32 Id, int32 DefinitionId, TArray<int32> Supports)
 {
     check(HasAuthority() && Id > 0 && DefinitionId > 0 && !FloorId);
     FacilityId = DefinitionId;
     FloorId = Id;
+    MillMembers = MoveTemp(Supports);
+    MillMount = GetActorTransform();
     RefreshWorkArea();
 }
 
 void AGHFieldStation::RefreshWorkArea()
 {
     if (!FloorId || WorkArea) return;
-    // 工单设备只保留施工空间，不阻挡角色移动、选中地基或绞盘视线。
+    // 工单设备只保留施工空间，不阻挡角色移动、选中支撑或绞盘视线。
     WorkArea = NewObject<UBoxComponent>(this);
     WorkArea->SetupAttachment(GetRootComponent());
     WorkArea->SetRelativeLocation(FVector(0,0,WorkHeight));
@@ -328,6 +342,8 @@ void AGHFieldStation::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
     DOREPLIFETIME(AGHFieldStation, Revision);
     DOREPLIFETIME(AGHFieldStation, OperatingSince);
     DOREPLIFETIME(AGHFieldStation, FloorId);
+    DOREPLIFETIME(AGHFieldStation, MillMembers);
+    DOREPLIFETIME(AGHFieldStation, MillMount);
     DOREPLIFETIME(AGHFieldStation, FacilityId);
     DOREPLIFETIME(AGHFieldStation, bMillInUse);
     DOREPLIFETIME(AGHFieldStation, Beast);
@@ -345,15 +361,16 @@ bool AGHFieldStation::InReach(const APawn& Player) const
 bool AGHFieldStation::InUse(UWorld& World, int32 Id)
 {
     for (auto* Mill : TActorRange<AGHFieldStation>(&World))
-        if (Mill->FloorId == Id && Mill->bMillInUse) return true;
+        if (Mill->bMillInUse && Mill->MillMembers.Contains(Id)) return true;
     return false;
 }
 
 bool AGHFieldStation::HasSupport() const
 {
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    return State && State->GetHomePieces().ContainsByPredicate([this](const auto& Piece)
-        { return Piece.Id == FloorId && Piece.Fixed(); });
+    if (!State || !FloorId || MillMembers.IsEmpty()) return false;
+    TArray<int32> Actual;
+    return MillSupport(MillMount,State->GetHomePieces(),Actual) && Actual == MillMembers;
 }
 
 void AGHFieldStation::Take(bool bWood, int32 Remaining)
@@ -371,11 +388,14 @@ void AGHFieldStation::Tick(float DeltaSeconds)
     if (!HasAuthority()) return;
     if (FloorId)
     {
-        if (!Operator.IsValid() || !HasSupport())
+        const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
+        const int32 Current = Game ? Game->GetBuildRevision() : 0;
+        if (!Operator.IsValid() || !Game || ((!CheckedRevision || Current != CheckedRevision) && !HasSupport()))
         {
             if (Operator.IsValid() && Operator->Journal.Mill == this) Operator->MillLost();
             Destroy();
         }
+        else CheckedRevision = Current;
         return;
     }
     if ((Wood && Metal) || Revision == MAX_int32) return;

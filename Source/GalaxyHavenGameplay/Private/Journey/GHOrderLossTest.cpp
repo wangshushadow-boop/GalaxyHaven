@@ -32,23 +32,23 @@ bool FGHOrderLossTest::RunTest(const FString&)
     auto* Job = NewObject<UGHJourney>(Owner);
     Job->RegisterComponent();
     auto& J = Job->Journal;
-    Mill->FloorId = MAX_int32;
+    Mill->SetMillFloor(MAX_int32,8091,{MAX_int32});
     Mill->Operator = Job;
     J.OrderId = 7;
     J.Mill = Mill;
     J.Order = EGHOrder::Running;
     Job->bAtMill = true;
     J.OrderDefinitionId = 2097;
-    J.OrderFacilityId = Mill->FacilityId = 8091;
+    J.OrderFacilityId = Mill->FacilityId;
     J.OrderInputs.Init(0, ResourceCount);
     J.OrderOutputs.Init(0, ResourceCount);
     J.OrderInputs[Wood] = 1;
     J.OrderInputs[Metal] = 1;
     J.OrderOutputs[Brick] = 2;
-    // 地基已不存在，设施轮询前到达完工时间。旧计时器重入也只能退料一次。
+    // 安装平台已不存在，设施轮询前到达完工时间。旧计时器重入也只能退料一次。
     Job->FinishOrder();
     Job->FinishOrder();
-    TestTrue(TEXT("加工中失去地基仅退原料"), J.Order == EGHOrder::Refund &&
+    TestTrue(TEXT("加工中失去平台仅退原料"), J.Order == EGHOrder::Refund &&
         !J.Mill && !Job->bAtMill && J.OrderId == 7 && J.Revision == 2 &&
         J.OrderFacilityId == 8091 && J.Consumed(Wood) == 1 && J.Consumed(Metal) == 1);
     FGHInventorySnapshot Bag;
@@ -70,9 +70,11 @@ bool FGHOrderLossTest::RunTest(const FString&)
     J.Mill = Mill;
     Job->bAtMill = true;
     J.Order = EGHOrder::Ready;
-    Job->MillLost();
+    // 已完工时由设施真实轮询发现支撑丢失。随后到达的旧完成回调不能覆盖工单。
+    Mill->Tick(.1f);
+    Job->FinishOrder();
     TestTrue(TEXT("完工后保留原工单和成品"), J.Order == EGHOrder::Ready && J.OrderId == 8 &&
-        !J.Mill && !Job->bAtMill && J.Produced(Brick) == 2 && J.Revision == 3);
+        !J.Mill && !Job->bAtMill && !IsValid(Mill) && J.Produced(Brick) == 2 && J.Revision == 3);
     Bag = Before;
     TestTrue(TEXT("完工后失厂只按快照发成品，不退原料"),
         GH::Journey::CollectOrder(J, Bag) == EGHResult::Success && Bag.Revision == 2 &&

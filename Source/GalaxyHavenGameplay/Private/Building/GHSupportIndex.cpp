@@ -1,25 +1,138 @@
 #include "Building/GHSupportIndex.h"
-#include "Building/GHBuildGeometry.h"
+#include "Algo/Unique.h"
+#include "Building/GHBuildValidation.h"
 #include "Building/GHModulePlacement.h"
+#include "Building/GHShapeBounds.h"
+#include "Building/GHStockSolid.h"
 
 namespace GH::Building
 {
+    bool RebuildContacts(TArray<FPiece>& Model, TConstArrayView<int32> ChangedIds, TArray<int32>& UpdatedIndices,
+        bool bRejectDuplicate)
+    {
+        UpdatedIndices.Reset();
+        if (ChangedIds.IsEmpty()) return true;
+        TSet<int32> Changed;
+        for (const int32 Id : ChangedIds) Changed.Add(Id);
+        // 只有改动件可能产生新接头。用它们建树，旧结构只查询一次，不重建整座建筑的树。
+        TArray<int32> Edited, Fractured;
+        TMap<int32,int32> ById;
+        ById.Reserve(Model.Num());
+        TArray<FBox> Boxes;
+        Boxes.Reserve(Changed.Num());
+        for (int32 I = 0; I < Model.Num(); ++I)
+        {
+            const auto& P = Model[I];
+            if (P.Kind != EPart::Module) continue;
+            ById.Add(P.Id,I);
+            if (!P.BrokenFaces.IsEmpty()) Fractured.Add(I);
+            if (!P.Fixed() || !Changed.Contains(P.Id)) continue;
+            Edited.Add(I);
+            Boxes.Add(Module::Solid::Bounds(P.Spec).TransformBy(P.Pose()).ExpandBy(Module::ContactToleranceCm));
+        }
+        const Validation::FShapeBounds Bounds(MoveTemp(Boxes));
+        Validation::FShapeBounds::FHits Hits;
+        struct FDelta
+        {
+            TArray<int32> Add, Remove;
+        };
+        TMap<int32,FDelta> Deltas;
+        for (int32 Index = 0; Index < Model.Num(); ++Index)
+        {
+            const auto& Owner = Model[Index];
+            if (Owner.Kind != EPart::Module || !Owner.Fixed()) continue;
+            const bool bChanged = Changed.Contains(Owner.Id);
+            // 截短后旧邻件可能完全落在新包围范围以外。先沿旧边剔除已不存在的接面。
+            for (int32 K = 0; K < Owner.SupportCount(); ++K)
+            {
+                const int32 Other = Owner.SupportAt(K);
+                if (!bChanged && !Changed.Contains(Other)) continue;
+                const auto* J = ById.Find(Other);
+                if (!J) continue;
+                const auto& P = Model[*J];
+                if (!P.Fixed()) continue; // 已离场的记录保留历史身份，不再参与分载。
+                Module::FContactGroups Groups;
+                Module::ContactGroups(P,Owner,Groups);
+                // 钻损只使旧边不传力。截短将整个原接面移走后才删除其身份。
+                if (Groups.IsEmpty() && (P.Drill.Edited() || Owner.Drill.Edited()))
+                {
+                    auto Base = P, Original = Owner;
+                    Base.Drill = Original.Drill = {};
+                    Module::ContactGroups(Base,Original,Groups);
+                }
+                if (Groups.IsEmpty()) Deltas.FindOrAdd(Index).Remove.AddUnique(Other);
+            }
+            if (Edited.IsEmpty()) continue;
+            Bounds.Find(Module::Solid::Bounds(Owner.Spec).TransformBy(Owner.Pose()),Hits);
+            for (const int32 J : Hits)
+            {
+                int32 A = Edited[J], B = Index;
+                if (A == B || (bChanged && A > B)) continue;
+                const auto& P = Model[A];
+                const auto& Q = Model[B];
+                // 服务端提交和客户端接收共用同一查重规则，部分穿插继续建立接头。
+                if (bRejectDuplicate && Validation::IsDuplicate(P,Q)) return false;
+                if (P.BrokenSupports.Contains(Q.Id) || Q.BrokenSupports.Contains(P.Id)) continue;
+                // 已有单向边由持有者沿旧边检查。只有补边或更换持有者时才需要再查有效接面。
+                const bool bDirect = P.ReferencesSupport(Q.Id), bReverse = Q.ReferencesSupport(P.Id);
+                const bool bSwap = P.GroundModule() != Q.GroundModule() ? P.GroundModule() :
+                    bDirect != bReverse ? bReverse : P.Id < Q.Id;
+                if (bDirect != bReverse && bSwap == bReverse) continue;
+                int32 Direction;
+                FVector Local;
+                if (!Module::ContactFace(Q,P,Local,Direction)) continue;
+                if (bSwap) Swap(A,B);
+                if (Model[B].ReferencesSupport(Model[A].Id))
+                    Deltas.FindOrAdd(B).Remove.AddUnique(Model[A].Id);
+                if (!Model[A].ReferencesSupport(Model[B].Id))
+                    Deltas.FindOrAdd(A).Add.Add(Model[B].Id);
+            }
+        }
+        for (auto& Pair : Deltas)
+        {
+            auto& P = Model[Pair.Key];
+            auto& Delta = Pair.Value;
+            TArray<int32> Links;
+            for (int32 I = 0; I < P.SupportCount(); ++I)
+                if (!Delta.Remove.Contains(P.SupportAt(I))) Links.Add(P.SupportAt(I));
+            P.BrokenSupports.RemoveAll([&](int32 Id){ return Delta.Remove.Contains(Id); });
+            P.BrokenFaces.RemoveAll([&](const FGHBrokenFace& Face){ return Delta.Remove.Contains(Face.LowerId); });
+            Delta.Add.Sort();
+            Links.Append(Delta.Add);
+            P.HostId = Links.IsEmpty() ? 0 : Links[0];
+            P.LinkId = Links.Num() < 2 ? 0 : Links[1];
+            P.ExtraSupports.Reset();
+            if (Links.Num() > 2) P.ExtraSupports.Append(Links.GetData()+2,Links.Num()-2);
+            UpdatedIndices.Add(Pair.Key);
+        }
+        // 整对接面仍有连接时，截短仍可能切掉其中一个断口。下件改变也要发布断口持有者。
+        for (int32 I : Fractured)
+        {
+            auto& Owner = Model[I];
+            for (int32 K = 0; K < Owner.BrokenFaces.Num(); ++K)
+            {
+                auto& Face = Owner.BrokenFaces[K];
+                if (!Changed.Contains(Owner.Id) && !Changed.Contains(Face.LowerId)) continue;
+                const auto* J = ById.Find(Face.LowerId);
+                if (!J) continue;
+                const auto Before = Face;
+                if (!Module::ClipBrokenFace(Model[*J],Owner,Face) ||
+                    Owner.BrokenFaces.Find(Face) != K)
+                    Owner.BrokenFaces.RemoveAt(K--,1,EAllowShrinking::No);
+                else if (Before == Face) continue;
+                UpdatedIndices.Add(I);
+            }
+        }
+        UpdatedIndices.Sort();
+        UpdatedIndices.SetNum(Algo::Unique(UpdatedIndices),EAllowShrinking::No);
+        return true;
+    }
+
     void FSupportIndex::Add(const FPiece& Part, int32 Index)
     {
         check(Parts.Num() == Index);
         Parts.Add(&Part);
         ById.Add(Part.Id,Index);
-        if (Part.Kind == EPart::Foundation || IsDeck(Part.Kind))
-            Surfaces.Add(Part.FloorId,Index);
-        if (Part.Kind == EPart::Beam || Part.Kind == EPart::Post || Part.Kind == EPart::Wall)
-            Layers.Add(FIntPoint(Part.FloorId,Part.Level),Index);
-        if (Part.Kind == EPart::Module && (Part.Spec.Shape == EGHShape::Rod1 ||
-            Part.Spec.Shape == EGHShape::Rod2 || Part.Spec.Shape == EGHShape::Rod4))
-        {
-            const int64 Base = int64(Part.LocalCm.Z)+FMath::RoundToInt64(Part.Extent().Z)-int64(Geometry::PostHeight);
-            if (!(Base % int64(StoreyCm)))
-                Layers.Add(FIntPoint(Part.FloorId,int32(Base/int64(StoreyCm))),Index);
-        }
     }
 
     int32 FSupportIndex::Find(int32 Id) const
@@ -30,48 +143,15 @@ namespace GH::Building
 
     FSupportIndex::FIndices FSupportIndex::Gather(const FPiece& Upper) const
     {
-        FIndices Candidates;
-        if (IsRoot(Upper.Kind)) return Candidates;
-        const auto ByReference = [&](int32 Id)
+        FIndices Result;
+        for (int32 I = 0; I < Upper.SupportCount(); ++I)
         {
-            if (Id > 0)
-                if (const auto* Index = ById.Find(Id)) Candidates.Add(*Index);
-        };
-        if (Upper.Kind == EPart::Module)
-        {
-            for (int32 I = 0; I < Upper.SupportCount(); ++I) ByReference(Upper.SupportAt(I));
-        }
-        else if (Upper.Kind == EPart::Block)
-            Surfaces.MultiFind(Upper.FloorId,Candidates);
-        else if (Upper.Kind == EPart::Beam || IsDeck(Upper.Kind) || Upper.Kind == EPart::Roof)
-        {
-            Layers.MultiFind(FIntPoint(Upper.FloorId,Upper.Level),Candidates);
-            ByReference(Upper.LinkId);
-        }
-        else ByReference(Upper.HostId ? Upper.HostId : Upper.FloorId);
-
-        // 重复声明同一接面不会带来额外承重。新件的声明数与实际匹配数会在批量校验中比对。
-        Candidates.Sort();
-        TSet<int32> Broken;
-        if (Upper.Kind == EPart::Module && Upper.BrokenSupports.Num() > 8)
-            for (int32 Id : Upper.BrokenSupports) Broken.Add(Id);
-        int32 Num = 0;
-        for (const int32 Index : Candidates)
-        {
-            if (Num && Candidates[Num-1] == Index) continue;
+            const int32 Index = Find(Upper.SupportAt(I));
+            if (Index == INDEX_NONE) continue;
             const auto& Lower = *Parts[Index];
-            if (Upper.Kind == EPart::Module)
-            {
-                if (Lower.Id == Upper.Id || (Broken.IsEmpty() ? Upper.BrokenSupports.Contains(Lower.Id) :
-                    Broken.Contains(Lower.Id))) continue;
-                FVector Contact;
-                int32 Direction;
-                if (!Module::ContactFace(Lower,Upper,Contact,Direction)) continue;
-            }
-            else if (!Lower.Supports(Upper)) continue;
-            Candidates[Num++] = Index;
+            if (Lower.Id != Upper.Id && Lower.Fixed() && Module::Supports(Lower,Upper)) Result.AddUnique(Index);
         }
-        Candidates.SetNum(Num,EAllowShrinking::No);
-        return Candidates;
+        Result.Sort();
+        return Result;
     }
 }

@@ -220,8 +220,6 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
     using namespace GH::ChartStyle;
     PointerIcon = SNew(SFlightPointer,Cyan);
     LinkIcon = SNew(SFlightPointer,Gold);
-    const auto Openings = BuildOpeningBar();
-    const auto BlockBar = BuildBlockBar();
     const auto BuildBar = BuildPartBar();
     const auto Tools = BuildConstructionBar();
     ConstructionBar = Tools;
@@ -259,6 +257,17 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
         ]
         + SHorizontalBox::Slot().AutoWidth().Padding(0,0,7,0)
         [
+            SNew(SButton).Tag("OpenBuild").ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(12,10))
+            .Visibility_Lambda([this] { return bWalking && bNetworkPlayer ? EVisibility::Visible : EVisibility::Collapsed; })
+            .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Cyan)
+            .Text_Lambda([this]
+            {
+                return FText::Format(GH::Building::BuildText::Label(TEXT("{0}  建造"),TEXT("{0}  Build")),Preferences->Label(EKeys::B));
+            })
+            .OnClicked(this,&SGHPlanetView::ToggleBuildCatalog)
+        ]
+        + SHorizontalBox::Slot().AutoWidth().Padding(0,0,7,0)
+        [
             SNew(SButton).Tag(TEXT("OpenMaterials")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(12,10))
             .Visibility_Lambda([this] { return bWalking ? EVisibility::Visible : EVisibility::Collapsed; })
             .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Cyan)
@@ -290,19 +299,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
 
     Navigation->SetVisibility(TAttribute<EVisibility>::CreateLambda([this] { return BlueprintActive() ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible; }));
     NavigationBar = Navigation;
-    const auto Dock = SNew(SBorder).BorderImage(Frame()).Padding(7)
-        [
-            SNew(SHorizontalBox)
-            + SHorizontalBox::Slot().AutoWidth()[BuildBar]
-            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-            [
-                SNew(SBox).Padding(8,0)
-                .Visibility_Lambda([this] { return ActionMode == EGHBuildAction::Cut ?
-                    EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
-                [Openings]
-            ]
-            + SHorizontalBox::Slot().AutoWidth()[BlockBar]
-        ];
+    const auto Dock = SNew(SBorder).BorderImage(Frame()).Padding(7)[BuildBar];
+    EditingBar = Dock;
     const auto Orbit = SNew(SHorizontalBox)
         .Visibility_Lambda([this] { return !bWalking && Camera.IsValid() ? EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
         + SHorizontalBox::Slot().AutoWidth()
@@ -338,7 +336,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
     const auto BarWidth = [this] { return float(.63 * Preferences->Get(HUDOption::BarSize)); };
     const auto SideWidth = [BarWidth] { return (1.f-BarWidth())*.5f; };
     const auto BarVisibility = [this] {
-        return bNetworkPlayer && bWalking && Walker.IsValid() && !bCampOpen && (!BlueprintActive() || Blueprints->Quick())
+        return bNetworkPlayer && bWalking && Walker.IsValid() && !bCampOpen && (!BlueprintActive() || Blueprints->Quick() || Blueprints->Browsing())
             ? (IsMouseLook() || PressedEntry ? EVisibility::HitTestInvisible : EVisibility::SelfHitTestInvisible)
             : EVisibility::Collapsed;
     };
@@ -448,7 +446,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                         .Visibility_Lambda([this]
                         {
                             if (!bWalking || !bBuilding || bCampOpen ||
-                                ActionMode != EGHBuildAction::Place)
+                                (ActionMode != EGHBuildAction::Place && ActionMode != EGHBuildAction::Shorten && ActionMode != EGHBuildAction::Dismantle))
                                 return EVisibility::Collapsed;
                             return IsMouseLook() || StrokeStart ? EVisibility::HitTestInvisible : EVisibility::SelfHitTestInvisible;
                         })
@@ -543,17 +541,6 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
     {
         const FVector2f A(LocalPointer(PressPoint)), B(LocalPointer(LastPoint));
         Stroke({A,FVector2f(B.X,A.Y),B,FVector2f(A.X,B.Y),A},Cyan,1.5f);
-    }
-    if (StrokeStart && ActionMode != EGHBuildAction::Fill && ActionMode != EGHBuildAction::Erase &&
-        (ActionMode != EGHBuildAction::Place || (BuildPreview && BuildPreview->Recipe == EGHBuildRecipe::Line)) &&
-        (ActionMode != EGHBuildAction::Block || BlockTool == GH::Building::Block::ETool::Line))
-    {
-        const FVector2f Start(LocalPointer(PressPoint)), End(LocalPointer(LastPoint));
-        if ((End - Start).SizeSquared() > 16)
-        {
-            Stroke({Start,End}, Ink, 3.f);
-            Stroke({Start,End}, StrokeColor(), 1.5f);
-        }
     }
     // 仅在收到服务端的试射成功回执后，短暂点亮准星四角。
     if (HitFlash > 0 && IsShooting())

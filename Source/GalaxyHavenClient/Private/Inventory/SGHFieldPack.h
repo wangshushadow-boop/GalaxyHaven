@@ -53,9 +53,6 @@ namespace GH::Pack
         FReply OpenMenu(EEntry Item, int32 Index, const FPointerEvent& Mouse);
         TSharedRef<SWidget> ItemMenu(bool bConfirm);
         TSharedRef<SWidget> BindingMenu();
-        TSharedRef<SWidget> ShapeButton(EEntry Item, int32 Index);
-        TSharedRef<SWidget> ShapeMenu(EEntry Item);
-        FReply ShowDesigns();
         TSharedRef<SWidget> ItemInfo(EEntry Item, int32 Index);
         void UpdateHover();
         void ShowPopup(TSharedRef<SWidget> Content, FVector2D Anchor, bool bInteractive);
@@ -70,7 +67,6 @@ namespace GH::Pack
         TSharedPtr<SBox> DragIcon;
         EEntry DragItem = EEntry::Empty;
         TSharedPtr<SWidget> Suit;
-        TMap<EEntry,TSharedPtr<SBorder>> Templates;
         TWeakPtr<SBorder> HoveredTile;
         double HoverSince = 0;
         bool bMenu = false;
@@ -103,7 +99,7 @@ namespace GH::Pack
         TStrongObjectPtr<UTexture2D> Atlas;
         TArray<FSlateBrush> Icons;
         TSharedPtr<SGHMovableWindow> Window;
-        TSharedPtr<SUniformGridPanel> Grid, TemplateGrid;
+        TSharedPtr<SUniformGridPanel> Grid;
         TSharedPtr<SVerticalBox> Left, Right;
         TSharedPtr<SBorder> Hand;
         EEntry HandPreview = EEntry::Empty;

@@ -1,153 +1,178 @@
 #include "Building/GHModulePlacement.h"
+#include "Building/GHBuildingGrid.h"
 #include "Building/GHModuleGround.h"
-#include "Building/GHBlockMaterial.h"
 #include "Building/GHBuildValidation.h"
-#include "Building/GHConstructionInternal.h"
-#include "Building/GHPartShape.h"
-#include "Inventory/GHInventoryComponent.h"
+#include "Building/GHStockSolid.h"
+#include "Building/GHShapeBounds.h"
 #include "Planet/GHPlanetCharacter.h"
 
 namespace GH::Building::Module
 {
-    EPlacement Fit(const FPiece& Host, FVector Point, FVector Normal, int32 Turns, FPiece& Part)
+    void AlignHeading(const FPiece& Anchor, FPiece& Part)
     {
-        if (!Host.Fixed() || !Cost(Part.Spec) || Turns < 0 || Turns >= 24 ||
-            Point.ContainsNaN() || !Normal.IsNormalized()) return EPlacement::Invalid;
-        Part.Kind = EPart::Module;
-        Part.FloorId = Host.FloorId;
-        Part.HostId = Host.Id;
-        Part.Floor = Host.Floor;
-        Part.Rotation = uint8(Turns%4 * 6);
-        const auto P = Host.Floor.InverseTransformPosition(Point);
-        const auto N = Host.Floor.InverseTransformVectorNoScale(Normal);
-        const int32 Axis = N.GetAbs().GetMax() == FMath::Abs(N.Z) ? 2 : (FMath::Abs(N.X) > FMath::Abs(N.Y) ? 0 : 1);
-        if (FMath::Abs(N[Axis]) < .999) return EPlacement::Invalid;
-        const auto Relative = Host.Pose().GetRelativeTransform(Host.Floor);
-        const auto Domain = FBox::BuildAABB(FVector::ZeroVector,Host.Extent()).TransformBy(Relative);
-        auto Half = Extent(Part);
-        if (Turns%2) Swap(Half.X,Half.Y);
-        // 在被点中的面上按最小模数定位。比承载面大的板可外挑，杆的端面优先对心。
-        FVector Center = P;
-        for (int32 I = 0; I < 3; ++I)
-        {
-            if (I == Axis)
-                Center[I] += FMath::Sign(N[I])*Half[I];
-            else
-            {
-                const double Span = Domain.GetSize()[I];
-                const double Start = Domain.Min[I]+Half[I];
-                const double Pitch = FMath::Min(2.*Half[I],100.);
-                Center[I] = Span <= 2.*Half[I]+.1 ? Domain.GetCenter()[I] :
-                    FMath::Clamp(Start+FMath::RoundToDouble((P[I]-Start)/Pitch)*Pitch,Start,Domain.Max[I]-Half[I]);
-            }
-        }
-        if (Center.ContainsNaN() || Center.GetMin() < MIN_int32+1024 || Center.GetMax() > MAX_int32-1024)
-            return EPlacement::Limit;
-        Part.LocalCm = FIntVector(FMath::RoundToInt(Center.X), FMath::RoundToInt(Center.Y), FMath::RoundToInt(Center.Z));
-        return Supports(Host,Part) ? EPlacement::Ready : EPlacement::NeedSupport;
+        if (!Part.Twist.IsIdentity() || Anchor.Twist.IsIdentity()) return;
+        // 吸附只借用绕竖直轴的旋转，不把邻件的倾角叠加到玩家选择的姿态上。
+        const FQuat Relative = Orientation(Anchor)*Orientation(Anchor.Rotation).Inverse();
+        if (!Relative.GetAxisZ().Equals(FVector::UpVector,1.e-6)) return;
+        const FQuat Base = Orientation(Part.Rotation);
+        Part.Twist = (Base.Inverse()*Relative*Base).GetNormalized();
     }
 
-    // 主面由射线锁定，所有其他实心接面按下方优先、编号次序排列。输入顺序不影响接头序号。
-    void AutoLink(TConstArrayView<FPiece> Parts, FPiece& Part, TConstArrayView<FPiece> Pending)
+    EPlacement AlignFace(const FPiece& Host, FVector Point, FVector Normal, int32 Turns, FPiece& Part,
+        FIntPoint FaceOffset, FQuat Twist, bool bFreeAlign, bool bManualRotation)
     {
-        if (Part.Kind != EPart::Module || !Part.HostId) return;
-        const auto Center = Part.Pose().GetLocation();
-        const double Radius = Part.Extent().Size();
-        TArray<int32,TInlineAllocator<8>> Ids;
-        const auto Collect = [&](TConstArrayView<FPiece> Candidates)
+        if (!Host.Fixed() || Host.Kind != EPart::Module || !ValidSpec(Part.Spec) || Turns < 0 || Turns >= 24 ||
+            Point.ContainsNaN() || !Normal.IsNormalized() || !Twist.IsNormalized()) return EPlacement::Invalid;
+        const auto HostPose = Host.Pose();
+        const int32 Source = Solid::FaceOf(Host.Spec,HostPose.InverseTransformVectorNoScale(Normal));
+        if (!Source) return EPlacement::NeedSupport;
+        // 射线来自物理引擎，用真实安装面的法线消除碰撞近似误差。
+        Normal = HostPose.TransformVectorNoScale(Solid::FaceNormal(Host.Spec,Source));
+        FVector Seat;
+        if (!SnapPoint(Host,Point,Normal,Seat)) return EPlacement::NeedSupport;
+        Part.Kind = EPart::Module;
+        Part.FloorId = Host.FloorId;
+        Part.Floor = Host.Floor;
+        Part.Rotation = EncodeRotation(Turns);
+        Part.Twist = Twist.GetNormalized();
+        const FQuat Base = Part.Floor.GetRotation();
+        const auto N = Base.UnrotateVector(Normal);
+        Part.GuideAxis = FMath::Abs(Solid::PrimarySide(N))-1;
+        // 端对端复制目标的完整局部姿态，正反两端由下方的接点选择向外延伸。
+        const bool bEnd = FMath::Abs(Source) == 3;
+        if (bEnd && !bFreeAlign && !bManualRotation && !Turns && Twist.IsIdentity())
+            Part.Twist = Orientation(Host).GetNormalized();
+        else if (!bFreeAlign && !bManualRotation) AlignHeading(Host,Part);
+        const auto Facing = Base*Orientation(Part);
+        const FVector LocalNormal = Facing.UnrotateVector(-Normal);
+        // 横放在端面上时，让新方材的侧面贴住端面。直线延伸仍用两端的面心。
+        const int32 Side = FMath::Abs(LocalNormal.Z) < 1.e-6 ?
+            Solid::PrimarySide(LocalNormal) : (LocalNormal.Z > 0. ? 3 : -3);
+        Solid::FGrid Points;
+        Solid::Anchors(Part.Spec,Side,Points);
+        if (Points.IsEmpty()) return EPlacement::NeedSupport;
+        // 端头转直角时用首格或末格，让外沿齐平。并排拼接时选最靠近原件对应位置的格心。
+        FVector Pin = bEnd && Source < 0 ? Points.Last() : Points[0];
+        if (!bEnd && Points.Num() > 1)
         {
-            for (const auto& P : Candidates)
-            {
-                if (!P.Fixed() || P.Id <= 0 || P.Id == Part.HostId || P.Id >= Part.Id ||
-                    P.Kind == EPart::Block || P.Kind == EPart::Stairs || P.Kind == EPart::Decor ||
-                    P.Kind == EPart::Fence || Part.BrokenSupports.Contains(P.Id)) continue;
-                if (FVector::DistSquared(Center,P.Pose().GetLocation()) >
-                    FMath::Square(Radius+P.Extent().Size()+.1)) continue;
-                int32 Direction;
-                FVector Local;
-                if (ContactFace(P,Part,Local,Direction))
-                    Ids.Add(Direction == 3 ? -P.Id : P.Id);
-            }
-        };
-        Collect(Parts);
-        Collect(Pending);
-        Ids.Sort([](int32 A, int32 B){ return A < 0 && B < 0 ? A > B : A < B; });
+            const bool bParallel = FMath::Abs(HostPose.GetUnitAxis(EAxis::Z).Dot(Facing.GetAxisZ())) > 1.-1.e-8;
+            const double Index = bParallel ? Facing.UnrotateVector(Seat-HostPose.GetLocation()).Z : 0.;
+            for (const auto& P : Points)
+                if (FMath::Abs(P.Z-Index) < FMath::Abs(Pin.Z-Index)) Pin = P;
+        }
+
+        // 面内微调始终沿目标自身的两条切轴。旋转过的方材也按原来的 20 cm 格距错缝。
+        const FQuat Grid = Orientation(Host)*Orientation(Host.Rotation).Inverse();
+        const FVector GridNormal = Grid.UnrotateVector(N);
+        const int32 Axis = FMath::Abs(Solid::PrimarySide(GridNormal))-1;
+        FVector U = FVector::ZeroVector;
+        U[Axis == 0 ? 1 : 0] = 1.;
+        U = FVector::VectorPlaneProject(U,GridNormal).GetSafeNormal();
+        FVector V = GridNormal.Cross(U);
+        if (V[Axis == 2 ? 1 : 2] < 0.) V *= -1.;
+        const FVector Delta = Grid.RotateVector(PitchCm*(double(FaceOffset.X)*U+double(FaceOffset.Y)*V));
+        return SetCenter(Part,Part.Floor.InverseTransformPosition(Seat-Facing.RotateVector(Pin))+Delta)
+            ? EPlacement::Ready : EPlacement::Limit;
+    }
+
+    EPlacement Fit(const FPiece& Host, FVector Point, FVector Normal, int32 Turns, FPiece& Part,
+        FIntPoint FaceOffset, FQuat Twist, bool bFreeAlign, bool bManualRotation)
+    {
+        const auto Result = AlignFace(Host,Point,Normal,Turns,Part,FaceOffset,Twist,bFreeAlign,bManualRotation);
+        if (Result != EPlacement::Ready) return Result;
+        if (Validation::IsDuplicate(Host,Part)) return EPlacement::Occupied;
+        Part.HostId = Host.Id;
+        if (Supports(Host,Part)) return EPlacement::Ready;
+        Part.HostId = 0;
+        return EPlacement::NeedSupport;
+    }
+
+    // 主面由射线锁定，其他接面按编号排列，后补的地面件由原件记边。
+    static void LinkNearby(FPiece& Part, TConstArrayView<const FPiece*> Nearby)
+    {
+        TArray<int32,TInlineAllocator<8>> Ids;
+        for (const auto* P : Nearby)
+        {
+            if ((Part.GroundModule() && !P->GroundModule()) || P->Id == Part.HostId || P->Id == Part.Id) continue;
+            int32 Direction;
+            FVector Local;
+            if (ContactFace(*P,Part,Local,Direction)) Ids.Add(P->Id);
+        }
+        Ids.Sort();
         Part.LinkId = 0;
         Part.ExtraSupports.Reset();
-        for (const int32 Key : Ids)
+        for (const int32 Id : Ids)
         {
-            const int32 Id = FMath::Abs(Key);
-            if (!Part.LinkId) Part.LinkId = Id;
+            if (!Part.HostId) Part.HostId = Id;
+            else if (Id == Part.HostId) continue;
+            else if (!Part.LinkId) Part.LinkId = Id;
             else if (Id != Part.LinkId && (Part.ExtraSupports.IsEmpty() || Id != Part.ExtraSupports.Last()))
                 Part.ExtraSupports.Add(Id);
         }
     }
 
-    EPlacement Repeat(const TArray<FPiece>& Parts, const FPiece& Origin, FVector Eye, FVector Aim,
-        FIntPoint& End, FConstructionPlan& Plan)
+    void AutoLink(TConstArrayView<FPiece> Parts, FPiece& Part, TConstArrayView<FPiece> Pending,
+        const FBuildingGrid* Grid)
     {
-        const auto Pose = Origin.Pose();
-        const auto Start = Pose.InverseTransformPosition(Eye);
-        const auto Direction = Pose.InverseTransformVectorNoScale(Aim);
-        const auto Size = Extent(Origin)*2.;
-        const bool bVertical = Size.Z > Size.X && Size.Z > Size.Y && Size.X == Size.Y;
-        const bool bArea = Size.X >= 100. && Size.Y >= 100. && Size.Z <= 20.;
-        const int32 Axis = bVertical ? (FMath::Abs(Direction.X) > FMath::Abs(Direction.Y) ? 0 : 1) : 2;
-        if (FMath::Abs(Direction[Axis]) < .0001) return EPlacement::Miss;
-        const double Distance = -Start[Axis] / Direction[Axis];
-        if (Distance <= 0. || Distance > 3000.) return EPlacement::TooFar;
-        const FVector Delta = Start + Distance*Direction;
-        End = FIntPoint(FMath::RoundToInt(bVertical ? Delta.Z/Size.Z : Delta.X/Size.X),
-            bArea ? FMath::RoundToInt(Delta.Y/Size.Y) : 0);
-        const int32 Width = FMath::Abs(End.X)+1, Depth = FMath::Abs(End.Y)+1;
-        if (Width > Construction::MaxSide || Depth > Construction::MaxSide ||
-            Origin.Id > MAX_int32 - Width*Depth) return EPlacement::Limit;
-
-        const auto* Host = Parts.FindByPredicate([&](const FPiece& P){ return P.Id == Origin.HostId; });
-        if (!Host && !Origin.GroundModule()) return EPlacement::Stale;
-        FConstructionPlan Pending;
-        for (int32 J = 0; J < Depth; ++J)
-        for (int32 I = 0; I < Width; ++I)
+        if (Part.Kind != EPart::Module) return;
+        const auto Bounds = Solid::Bounds(Part.Spec).TransformBy(Part.Pose()).ExpandBy(ContactToleranceCm);
+        TArray<const FPiece*,TInlineAllocator<8>> Nearby;
+        const auto Collect = [&](const FPiece& P)
         {
-            auto P = Origin;
-            P.Id += Pending.Added.Num();
-            const double X = I * FMath::Sign(End.X);
-            const double Y = J * FMath::Sign(End.Y);
-            const FVector Local = FVector(Origin.LocalCm) + Origin.Floor.InverseTransformVectorNoScale(
-                Pose.TransformVectorNoScale(bVertical ? FVector(0,0,X*Size.Z) : FVector(X*Size.X,Y*Size.Y,0)));
-            if (Local.GetMin() < MIN_int32+1024 || Local.GetMax() > MAX_int32-1024) return EPlacement::Limit;
-            P.LocalCm = FIntVector(FMath::RoundToInt(Local.X),FMath::RoundToInt(Local.Y),FMath::RoundToInt(Local.Z));
-            if (!I && !J)
-            {
-                if (!Pending.Cost.AddModule(P.Spec)) return EPlacement::Invalid;
-                Pending.Added.Add(MoveTemp(P));
-                continue;
-            }
-            P.LinkId = 0;
-            P.ExtraSupports.Reset();
-            if (Origin.GroundModule() && !bVertical)
-            {
-                P.Floor.SetLocation(P.Floor.TransformPosition(FVector(P.LocalCm-Origin.LocalCm)));
-                P.FloorId = P.Id;
-                P.LocalCm = Origin.LocalCm;
-            }
-            else if (!Host || !Supports(*Host,P))
-            {
-                const int32 Prev = Pending.Added.Num() - (I ? 1 : Width);
-                if (Prev < 0) return EPlacement::NeedSupport;
-                P.HostId = Pending.Added[Prev].Id;
-                if (!Supports(Pending.Added[Prev],P)) return EPlacement::NeedSupport;
-            }
-            AutoLink(Parts,P,Pending.Added);
-            if (!Pending.Cost.AddModule(P.Spec)) return EPlacement::Invalid;
-            Pending.Added.Add(MoveTemp(P));
+            if (P.Id > 0 && (!Part.GroundModule() || P.GroundModule()) &&
+                Bounds.Intersect(Solid::Bounds(P.Spec).TransformBy(P.Pose()))) Nearby.Add(&P);
+        };
+        FBuildingGrid::Visit(Grid,Parts,Bounds,Collect);
+        for (const auto& P : Pending)
+            if (P.Kind == EPart::Module && P.Fixed()) Collect(P);
+        LinkNearby(Part,Nearby);
+    }
+
+    void AutoLinkBatch(TConstArrayView<FPiece> Parts, TArrayView<FPiece> Added, const FBuildingGrid* Grid)
+    {
+        if (Added.IsEmpty()) return;
+        if (Added.Num() == 1) return AutoLink(Parts,Added[0],{},Grid);
+
+        // 组合范围外的旧件无需进入索引。索引顺序保持旧件在前、新件在后，与逐根放置一致。
+        FBox Region(ForceInit);
+        TArray<FBox> Pending;
+        Pending.Reserve(Added.Num());
+        for (const auto& P : Added)
+        {
+            Pending.Add(Solid::Bounds(P.Spec).TransformBy(P.Pose()));
+            Region += Pending.Last();
         }
-        Plan = MoveTemp(Pending);
-        return EPlacement::Ready;
+        Region = Region.ExpandBy(ContactToleranceCm);
+        TArray<FBox> Boxes;
+        TArray<const FPiece*> Existing;
+        FBuildingGrid::Visit(Grid,Parts,Region,[&](const FPiece& P)
+        {
+            if (P.Id <= 0) return;
+            const auto Box = Solid::Bounds(P.Spec).TransformBy(P.Pose());
+            if (!Region.Intersect(Box)) return;
+            Existing.Add(&P);
+            Boxes.Add(Box);
+        });
+        if (Boxes.IsEmpty()) Boxes = MoveTemp(Pending);
+        else Boxes.Append(MoveTemp(Pending));
+        const Validation::FShapeBounds Index(MoveTemp(Boxes));
+        Validation::FShapeBounds::FHits Hits;
+        TArray<const FPiece*,TInlineAllocator<8>> Nearby;
+        for (int32 I = 0; I < Added.Num(); ++I)
+        {
+            // 只查当前位置之前的件，包围盒只筛候选。实际连接和排序仍由同一接面规则决定。
+            const int32 Before = Existing.Num()+I;
+            Index.Find(Index[Before].ExpandBy(ContactToleranceCm),Hits,Before);
+            Nearby.Reset();
+            for (int32 J : Hits)
+                Nearby.Add(J < Existing.Num() ? Existing[J] : &Added[J-Existing.Num()]);
+            LinkNearby(Added[I],Nearby);
+        }
     }
 
     EPlacement Preview(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts, const FHitResult& Hit,
-        FGHPartSpec Spec, int32 Turns, FPiece& Part, FGHBuildRequest& Request)
+        FGHPartSpec Spec, int32 Turns, FPiece& Part, FGHBuildRequest& Request, FText* Hint,
+        FQuat Twist, bool bFreeAlign, const FBuildingGrid* Grid)
     {
         const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
         const int32 Last = Parts.IsEmpty() ? 0 : Parts.Last().Id;
@@ -156,7 +181,7 @@ namespace GH::Building::Module
         Part.Id = Last+1;
         Part.Kind = EPart::Module;
         Part.Spec = Spec;
-        if (!Cost(Spec)) return EPlacement::Invalid;
+        if (!ValidSpec(Spec)) return EPlacement::Invalid;
         EPlacement Result;
         if (Box)
         {
@@ -164,29 +189,34 @@ namespace GH::Building::Module
             const auto& Host = Parts[Box->PieceIndex];
             if (!Host.Owns(Box)) return EPlacement::Stale;
             Request.TargetId = Host.Id;
-            Result = Fit(Host,Hit.ImpactPoint,Hit.ImpactNormal,Turns,Part);
-            if (Result == EPlacement::Ready) AutoLink(Parts,Part);
+            // 射线选定对齐基准，错位后的实际支撑可以来自任意相邻方材。
+            Result = Fit(Host,Hit.ImpactPoint,Hit.ImpactNormal,Turns,Part,Request.FaceOffset,Twist,
+                bFreeAlign,Request.bManualRotation);
+            if (Result == EPlacement::NeedSupport && Part.FloorId > 0)
+                Result = EPlacement::Ready; // 已定位的件由下方 AutoLink 和整批承重检查确定支撑。
         }
         else
         {
-            Result = Ground(World,Hit,Turns,Part);
-            if (Result == EPlacement::Ready) AlignGround(Parts,Part);
+            Result = Ground(Hit,Turns,Part,Twist,bFreeAlign);
+            if (Result == EPlacement::Ready)
+            {
+                if (!bFreeAlign) AlignGround(Parts,Part,&Hit,Grid);
+                OffsetOnSurface(Part,Request.FaceOffset);
+            }
         }
         if (Result != EPlacement::Ready) return Result;
         const auto Settings = Tuning(World);
-        Result = Validation::CheckSpace(World,Parts,Part,Settings,false);
-        if (Result != EPlacement::Ready) return Result;
-        FConstructionPlan Plan;
-        Plan.Added.Add(Part);
-        Result = Construction::CheckStructure(Parts, Plan, Settings, LoadRules(World));
-        if (Result != EPlacement::Ready) return Result;
-        const auto* Bag = Pawn.GetController() ? Pawn.GetController()->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-        if (!Bag) return EPlacement::Stale;
-        Request.InventoryRevision = Bag->GetSnapshot().Revision;
-        Inventory::FAmounts Need{};
-        GetIngredients(Spec, Need);
-        for (int32 I = 0; I < Inventory::ResourceCount; ++I)
-            if (Bag->GetSnapshot().Quantity(I) < Need[I]) return EPlacement::Shortage;
-        return EPlacement::Ready;
+        AutoLink(Parts,Part,{},Grid);
+        Result = Validation::CheckSpace(World,Parts,Part,Settings,Part.bSnappedRoot,0,{},Hint);
+        // 贴合网格后若悬在曲面上方，退回本次命中的真实落点。手动偏移和已连接的姿态不改。
+        if (!Box && !bFreeAlign && Request.FaceOffset == FIntPoint::ZeroValue && !Part.SupportCount() &&
+            (Result == EPlacement::Buried || (Result == EPlacement::Ready && !Part.Contacts)))
+        {
+            Result = Ground(Hit,Turns,Part,Twist,bFreeAlign);
+            if (Result != EPlacement::Ready) return Result;
+            AutoLink(Parts,Part,{},Grid);
+            Result = Validation::CheckSpace(World,Parts,Part,Settings,Part.bSnappedRoot,0,{},Hint);
+        }
+        return Result;
     }
 }

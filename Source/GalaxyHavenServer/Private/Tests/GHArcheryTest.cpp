@@ -228,6 +228,9 @@ bool FGHArcheryTest::RunTest(const FString&)
             else
             {
                 // 走真实反击、死亡和复活计时流程，不直接写生命或座位状态。
+                // 野兽进入预警时才从物种配置获取本次攻击力。
+                Target->SetPhase(EGHWildPhase::Windup,Rider);
+                if (!TestTrue(TEXT("反击已锁定伤害"),Target->BitePower() > 0)) return true;
                 const int32 Health = Rider->Health();
                 for (int32 I=0; I<Health && Rider->Health()>0; ++I)
                     Rider->ReceiveCounterattack(*Target);

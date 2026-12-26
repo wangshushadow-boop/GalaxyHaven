@@ -4,7 +4,7 @@
 #include "Building/GHHomeBuilding.h"
 #include "GHWinch.generated.h"
 
-// Local 始终相对原构件坐标系，单位厘米。墙片共用原墙坐标系，另记格号以跟踪材料归属。
+// Local 以原毛坯中心为原点，单位厘米。已安装件截短后由 LocalPoint 转为当前构件局部坐标。
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHWinchPoint
 {
@@ -17,13 +17,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHWinchPoint
     int32 GroupId = 0;
 
     UPROPERTY()
-    int32 WallId = 0;
-
-    UPROPERTY()
-    int32 Cell = INDEX_NONE;
-
-    UPROPERTY()
     FVector Local = FVector::ZeroVector;
+
+    FVector LocalPoint(const FGHPartSpec& Spec) const;
 };
 
 USTRUCT()
@@ -53,7 +49,7 @@ namespace GH::Building
     GALAXYHAVENGAMEPLAY_API bool MakeWinchPoint(const FPiece& Part, FVector Local, FVector LocalNormal,
         FGHWinchPoint& Out);
 
-    // 在结构提交后传入本次变更的构件下标。只允许跟随本次刚移交的其他墙片。
+    // 在结构提交后传入本次变更的构件下标。固定挂点只能跟随同一根方材转入刚移交的动态组。
     // 返回 false 时保持原值，调用方应立即释放挂点。
     GALAXYHAVENGAMEPLAY_API bool RemapWinchPoint(const TArray<FPiece>& Parts, FGHWinchPoint& Point,
         TConstArrayView<int32> Changed = {});

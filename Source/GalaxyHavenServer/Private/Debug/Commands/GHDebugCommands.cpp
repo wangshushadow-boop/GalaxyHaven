@@ -34,8 +34,8 @@ namespace
         if (!State || !Pawn.Actions().Allows(EGHMotion::Tool)) return Result(TEXT("Busy"),TEXT("当前无法拆除"));
         const auto& Pieces = State->GetHomePieces();
         const int32 Index = Pieces.IndexOfByPredicate([Id](const FPiece& Piece){return Piece.Id == Id && Piece.Fixed();});
-        if (Index == INDEX_NONE || Pieces[Index].Kind == EPart::Block)
-            return Result(TEXT("TargetGone"),TEXT("找不到静态单件，积木需单独编辑"));
+        if (Index == INDEX_NONE || Pieces[Index].Kind != EPart::Module)
+            return Result(TEXT("TargetGone"),TEXT("找不到已固定的方材"));
         const auto Eye = Pawn.GetActorLocation() + Pawn.GetActorUpVector() * 50.;
         const auto Aim = (Pieces[Index].Pose().GetLocation()-Eye).GetSafeNormal();
         FPiece Plan;

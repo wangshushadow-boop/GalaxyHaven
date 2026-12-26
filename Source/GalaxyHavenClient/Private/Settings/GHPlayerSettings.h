@@ -29,8 +29,6 @@ public:
     int32 Conflict(const FInputChord& Chord) const;
     bool Bind(int32 Slot, const FInputChord& Chord, bool bReplace=false);
     void ResetAction(int32 Index);
-    int32 Rotation(bool bWall, int32 ServerStep) const;
-    bool Snapping(bool bHeld) const;
 private:
     FString Path;
     TArray<TOptional<double>> Overrides;

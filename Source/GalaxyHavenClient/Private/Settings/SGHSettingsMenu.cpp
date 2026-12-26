@@ -116,7 +116,7 @@ void SGHSettingsMenu::ShowPage(GH::Options::EPage Index)
         if (Row.Page==Page) Rows->AddSlot().Padding(0,2,6,2)[Option(Row)];
     FText Help=Tr(TEXT("更改即时生效，恢复默认后跟随项目配置。"),TEXT("Changes apply immediately. Reset to follow project defaults."));
     if (Page==EPage::Keys) Help=Tr(TEXT("主键  /  备用键     点击录入组合键，退格清除，Esc 取消。"),TEXT("Primary / secondary     Click to bind. Backspace clears. Esc cancels."));
-    if (Page==EPage::Build) Help=Tr(TEXT("旋转步长需为专服步长的整数倍。吸附键可在按键绑定中调整。"),TEXT("Turn by multiples of the server step. Change snap in Key bindings."));
+    if (Page==EPage::Build) Help=Tr(TEXT("单件和组合每次旋转 90°，沿接面每格 20 厘米。可在按键页绑定重置错位。"),TEXT("Parts and sets turn 90° and move in 20 cm steps. Bind Reset offset in Key bindings."));
     Body->SetContent(SNew(SBox).WidthOverride(920).HeightOverride(604)
         [
             SNew(SBorder).BorderImage(Frame()).Padding(22,17)

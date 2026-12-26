@@ -15,8 +15,7 @@ namespace GH::Building::Blueprint
 
     bool ValidGroups(const FBlueprintDesign& Design)
     {
-        if (Design.Parts.Num() > MaxDesignParts || Design.Groups.Num() > MaxDesignGroups ||
-            Design.Sockets.Num() > MaxDesignSockets) return false;
+        if (Design.Parts.Num() > MaxDesignParts || Design.Groups.Num() > MaxDesignGroups) return false;
         int64 SupportEntries = 0;
         for (const auto& P : Design.Parts)
         {
@@ -64,22 +63,6 @@ namespace GH::Building::Blueprint
             Path.Add(Instance);
             Algo::Reverse(Path);
         }
-    }
-
-    void ApplyGroups(const FBlueprintDesign& Design, const FBuildSite* Site, FConstructionPlan& Plan)
-    {
-        if (Plan.Added.IsEmpty()) return;
-        if (Site)
-        {
-            for (int32 I = 0; I < Plan.Built.Num(); ++I)
-                if (Site->Built[I].Id < 0 || Site->Built[I].Id != Plan.Built[I].Id)
-                    Plan.Built[I].AssemblyPath = Site->Built[I].AssemblyPath;
-        }
-        else AssignGroups(Design, Plan.Added[0].Id, Plan.Built);
-        int32 J = 0;
-        for (const auto& P : Plan.Built)
-            if (J < Plan.Added.Num() && Plan.Added[J].Id == P.Id)
-                Plan.Added[J++].AssemblyPath = P.AssemblyPath;
     }
 
     bool CaptureGroups(TConstArrayView<FPiece> Original, FBlueprintDesign& Result)

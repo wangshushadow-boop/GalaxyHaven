@@ -1,6 +1,7 @@
 #include "Building/GHBuildingReplica.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Building/GHBuildingSync.h"
 #include "Misc/AutomationTest.h"
 #include <limits>
 
@@ -11,17 +12,19 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBuildingReplicaTest, "GalaxyHaven.GameTools.
 bool FGHBuildingReplicaTest::RunTest(const FString&)
 {
     using namespace GH::Building;
-    const auto Make = [](int32 Id, int32 Version, EPart Kind, uint8 Slot = 0)
+    const auto Make = [](int32 Id, int32 Version, int32 Host = 0, int32 Z = 10)
     {
         FGHPlacedPart Part;
         Part.Id = Id;
-        Part.FloorId = Kind == EPart::Foundation ? Id : 10;
-        Part.Kind = uint8(Kind);
-        Part.Slot = Slot;
+        Part.FloorId = Host ? 10 : Id;
+        Part.HostId = Host;
+        Part.Kind = uint8(EPart::Module);
+        Part.Spec.Shape = EGHShape::Cube;
+        Part.Spec.Material = 1;
         Part.Revision = Version;
+        Part.LocalCm.Z = Z;
         Part.Floor = FTransform::Identity;
-        Part.FoundationDepth = 40;
-        Part.Contacts = 0x1ff;
+        Part.Contacts = Host ? 0 : 1;
         return Part;
     };
     TArray<FGHPlacedPart> Current;
@@ -39,7 +42,49 @@ bool FGHBuildingReplicaTest::RunTest(const FString&)
         TestTrue(Label, Result == Expected && bSame);
     };
 
-    const auto Floor = Make(10,1,EPart::Foundation);
+    const auto Floor = Make(10,1);
+    {
+        TArray<FGHPlacedPart> Stack;
+        int32 Version = INDEX_NONE;
+        auto Right = Make(20,1);
+        Right.HostId = Floor.Id;
+        Right.ModuleDamage = 2;
+        Right.Floor.SetLocation(FVector(20,0,0));
+        if (!TestTrue(TEXT("独立地脚与侧向接头同步"),
+            ApplyRecords(Stack,Version,INDEX_NONE,1,{Floor,Right}) == EApply::Applied)) return false;
+        auto CatchUp = Stack;
+        int32 SnapshotRevision = Version;
+        auto Raised = Make(20,2,10,30);
+        TestTrue(TEXT("改变接地身份不得同时清除损伤"),
+            ApplyRecords(Stack,Version,1,2,{Raised}) == EApply::NeedSnapshot && Version == 1 &&
+            Stack[1].ModuleDamage == 2 && Stack[1].FloorId == 20);
+        Raised.ModuleDamage = 2;
+        if (!TestTrue(TEXT("复用原编号从地面移至相邻件上方"),
+            ApplyRecords(Stack,Version,1,2,{Raised}) == EApply::Applied && Stack[1].FloorId == 10 &&
+            Stack[1].ModuleDamage == 2 && !Stack[1].Contacts)) return false;
+        Right.Revision = 3;
+        Right.Floor = FTransform::Identity;
+        Right.LocalCm.X = 20;
+        TestTrue(TEXT("回到地面恢复独立锚点，身份和结算伤损不变"),
+            ApplyRecords(Stack,Version,2,3,{Right}) == EApply::Applied && Stack[1].FloorId == 20 &&
+            Stack[1].ModuleDamage == 2 && Stack[1].Contacts);
+        TestTrue(TEXT("漏收抬起的一版，完整快照仍能补齐重新着地后的坐标基准"),
+            ApplyRecords(CatchUp,SnapshotRevision,INDEX_NONE,3,{Floor,Right}) == EApply::Applied &&
+            CatchUp[1].Floor.Equals(Right.Floor) && CatchUp[1].LocalCm == Right.LocalCm);
+        auto Bad = Floor;
+        Bad.Revision = 4;
+        Bad.HostId = Right.Id;
+        Bad.FloorId = Right.Id;
+        Bad.Contacts = 0;
+        Bad.LocalCm = FIntVector(20,0,30);
+        Bad.ModuleDamage = 1;
+        auto Base = Right;
+        Base.Revision = 4;
+        Base.HostId = 0;
+        TestTrue(TEXT("旧件版本落后也不能在单次移动中更改损伤"),
+            ApplyRecords(Stack,Version,3,4,{Bad,Base}) == EApply::NeedSnapshot &&
+            Version == 3 && Stack[0].ModuleDamage == 0 && Stack[0].FloorId == Floor.Id);
+    }
     Reject(TEXT("未同步时不能直接接增量"), 0,1,{Floor});
     Reject(TEXT("零版快照不能带未来记录"), INDEX_NONE,0,{Floor});
     TestTrue(TEXT("空服初始快照"), ApplyRecords(Current,Revision,INDEX_NONE,0,{}) == EApply::Applied &&
@@ -47,296 +92,195 @@ bool FGHBuildingReplicaTest::RunTest(const FString&)
     TestTrue(TEXT("首件从版本零开始"), ApplyRecords(Current,Revision,0,1,{Floor}) == EApply::Applied &&
         Revision == 1 && Current.Num() == 1);
     {
-        auto A = Make(20,2,EPart::Module);
-        A.Spec.Shape = EGHShape::Rod1;
-        A.Spec.Material = 1;
-        A.HostId = 10;
-        A.LocalCm = FIntVector(-30,0,50);
-        auto B = A;
-        B.Id = 30;
-        B.LocalCm.X = 30;
-        auto Bar = A;
-        Bar.Id = 40;
-        Bar.Spec.Shape = EGHShape::Bar1;
-        Bar.HostId = A.Id;
-        Bar.LinkId = B.Id;
-        Bar.LocalCm = FIntVector(0,0,110);
-        auto Lost = A;
-        Lost.Revision = 3;
-        Lost.GroupId = A.Id;
-        auto Fake = Bar;
-        Fake.LinkId = 0;
-        Reject(TEXT("单端模块不能失去主支座"),INDEX_NONE,3,{Floor,Lost,B,Fake});
-        Fake.LinkId = 25;
-        Reject(TEXT("副支座必须真实存在"),INDEX_NONE,3,{Floor,Lost,B,Fake});
-        Fake = Bar;
-        Fake.BrokenSupports.Add(B.Id);
-        Reject(TEXT("副接头已断不能恢复静态"),INDEX_NONE,3,{Floor,Lost,B,Fake});
-        Fake = Bar;
-        Fake.Drill.Remaining = .5f;
-        Fake.Drill.Boxes.Emplace(FVector(-50,-10,-10),FVector(0,10,10));
-        Reject(TEXT("已钻去副接点不能按原尺寸传力"),INDEX_NONE,3,{Floor,Lost,B,Fake});
-        Fake = B;
-        Fake.LocalCm.X = 60;
-        Reject(TEXT("副支座只共边不算接触"),INDEX_NONE,3,{Floor,Lost,Fake,Bar});
-        Fake = B;
-        Fake.GroupId = B.Id;
-        Reject(TEXT("已脱落的副支座不能传力"),INDEX_NONE,3,{Floor,Lost,Fake,Bar});
-        Fake.GroupId = 0;
-        Fake.bRemoved = true;
-        Reject(TEXT("已拆除的副支座不能传力"),INDEX_NONE,3,{Floor,Lost,Fake,Bar});
-        TestTrue(TEXT("主支座脱落增量保留双接点模块"),
-            ApplyRecords(Current,Revision,INDEX_NONE,2,{Floor,A,B,Bar}) == EApply::Applied &&
-            ApplyRecords(Current,Revision,2,3,{Lost}) == EApply::Applied &&
-            Current.Last().HostId == A.Id && Current.Last().LinkId == B.Id && !Current.Last().GroupId);
-        Lost.Revision = 4;
-        Lost.GroupId = 0;
-        Lost.bRemoved = true;
-        TestTrue(TEXT("清场后乱序快照也可用完整副接点恢复"),
-            ApplyRecords(Current,Revision,INDEX_NONE,4,{Bar,Lost,Floor,B}) == EApply::Applied &&
-            Current[1].bRemoved && Current.Last().Id == Bar.Id && !Current.Last().bRemoved);
-        Current = {Floor};
-        Revision = 1;
+        auto Base = Make(11,2);
+        Base.FloorId = Base.Id;
+        Base.Spec.Shape = EGHShape::Rod4;
+        Base.Spec.Material = 1;
+        Base.LocalCm.Z = 200;
+        Base.Contacts = 1;
+        TArray<FGHPlacedPart> Copy;
+        int32 Version = INDEX_NONE;
+        if (!TestTrue(TEXT("复制接地方材"),ApplyRecords(Copy,Version,INDEX_NONE,2,{Base})==EApply::Applied)) return false;
+        auto Cut = Base;
+        Cut.Revision = 3;
+        Cut.Spec.EndCm = 260.;
+        Cut.LocalCm.Z = 130;
+        TestTrue(TEXT("截短保留编号"),ApplyRecords(Copy,Version,2,3,{Cut})==EApply::Applied &&
+            Copy.Num()==1 && Copy[0].Id==Base.Id && Copy[0].Spec.EndCm==260.);
+        Base.Revision = 4;
+        TestTrue(TEXT("拒绝原地加长"),ApplyRecords(Copy,Version,3,4,{Base})==EApply::NeedSnapshot &&
+            Version==3 && Copy[0].Spec.EndCm==260.);
     }
     {
-        auto A = Make(1,1,EPart::Module);
-        A.FloorId = A.Id;
-        A.Spec.Material = 1;
-        A.Spec.Shape = EGHShape::Tile1;
-        A.LocalCm.Z = 10;
-        auto B = A;
-        B.FloorId = B.Id = 2;
-        B.Floor.SetLocation(FVector(100.,0.,0.));
-        auto Bridge = A;
-        Bridge.Id = 3;
-        Bridge.HostId = A.Id;
-        Bridge.LinkId = B.Id;
-        Bridge.LocalCm = FIntVector(50,0,30);
-        auto Child = Bridge;
-        Child.Id = 4;
-        Child.HostId = Bridge.Id;
-        Child.LinkId = 0;
-        Child.LocalCm.Z += 20;
-        TArray<FGHPlacedPart> Live;
-        int32 Serial = INDEX_NONE;
-        TestTrue(TEXT("带子件的跨根组合"),ApplyRecords(Live,Serial,INDEX_NONE,1,{Child,A,Bridge,B}) == EApply::Applied);
-        A.bRemoved = true;
-        A.Revision = 2;
-        TestTrue(TEXT("首个落地件被拆，允许剩余承载链和完整快照"),
-            ApplyRecords(Live,Serial,1,2,{A}) == EApply::Applied &&
-            ApplyRecords(Live,Serial,INDEX_NONE,3,{Child,Bridge,B,A}) == EApply::Applied);
-        B.bRemoved = true;
-        B.Revision = 4;
-        TestTrue(TEXT("失去两端不能保留静态件"),
-            ApplyRecords(Live,Serial,3,4,{B}) == EApply::NeedSnapshot && Serial == 3 && !Live[1].bRemoved);
-    }
-    const auto Post = Make(20,2,EPart::Post);
-    // 一对柱与地基的两条边在初始快照、增量、补发快照和脱落中保持独立。
-    {
-        auto Half = Post;
-        Half.JointDamageA = 50;
-        Half.Revision = 3;
-        TestTrue(TEXT("晚加入收到柱脚损伤"), ApplyRecords(Current,Revision,INDEX_NONE,3,{Half,Floor}) ==
-            EApply::Applied && Current[1].JointDamageA == 50 && !Current[1].JointDamageB);
-        auto Cut = Half;
-        Cut.JointDamageA = JointHealth;
-        Reject(TEXT("同一记录版本不能偷改损伤"), INDEX_NONE,4,{Floor,Cut});
-        Cut.Revision = 4;
-        TestTrue(TEXT("单边断开不转组"), ApplyRecords(Current,Revision,3,4,{Cut}) == EApply::Applied &&
-            Current[1].JointDamageA == JointHealth && !Current[1].JointDamageB && !Current[1].GroupId);
-        Half.Revision = 5;
-        Reject(TEXT("后续快照不能复活旧接头"), INDEX_NONE,5,{Floor,Half});
-        Reject(TEXT("后续增量不能复活旧接头"), 4,5,{Half});
-        auto Wrong = Floor;
-        Wrong.Revision = 5;
-        Wrong.JointDamageA = 50;
-        Reject(TEXT("地基不能携带柱脚损伤"), 4,5,{Wrong});
-        Cut.Revision = 5;
-        Cut.JointDamageB = JointHealth + 1;
-        Reject(TEXT("损伤越界"), 4,5,{Cut});
-        Cut.JointDamageB = JointHealth;
-        Reject(TEXT("断光的柱不能保持静态"), 4,5,{Cut});
-        Cut.GroupId = Cut.Id;
-        TestTrue(TEXT("双边断开和转组整批提交"), ApplyRecords(Current,Revision,4,5,{Cut}) == EApply::Applied &&
-            Current[1].JointDamageA == JointHealth && Current[1].JointDamageB == JointHealth &&
-            Current[1].GroupId == Cut.Id);
-        Current = {Floor};
-        Revision = 1;
+        auto Large = Make(7,2);
+        Large.HostId = 10;
+        Large.LinkId = 11;
+        for (int32 I = 0; I < PageWords+1; ++I) Large.ExtraSupports.Add(I+12);
+        Large.Drill.Remaining = .5f;
+        Large.Drill.Boxes.Emplace(FVector(-10,-10,-10),FVector(0,10,10));
+        TArray<FGHPlacedPart> Outgoing{Large};
+        FInbox Inbox;
+        FGHBuildingPage Page;
+        int32 Offset = 0, Word = 0;
+        FillBuildingPage(Page,Outgoing,1,Offset,Word);
+        if (!TestTrue(TEXT("多接面首片只暂存"),Inbox.Append(Page) == EPage::More && !Offset && Word > 0)) return false;
+        const auto Last = [&](const FGHPlacedPart& Record)
+        {
+            FGHBuildingPage Tail;
+            TArray<FGHPlacedPart> Copy{Record};
+            int32 Index = Offset, Start = Word;
+            FillBuildingPage(Tail,Copy,1,Index,Start);
+            return Inbox.Append(Tail);
+        };
+        auto Mixed = Large;
+        Mixed.Floor.AddToTranslation(FVector(1,0,0));
+        TestTrue(TEXT("另一姿态的尾片即使单页校验正确也不能合并"),Last(Mixed) == EPage::Invalid);
+        Mixed = Large;
+        Mixed.Drill.Boxes[0].Max.X = 1.;
+        TestTrue(TEXT("另一钻孔余料的尾片不能合并，拒绝后原尾片仍可用"),
+            Last(Mixed) == EPage::Invalid && Inbox.Records.IsEmpty() &&
+            Last(Large) == EPage::Complete && Inbox.Records[0].ExtraSupports == Large.ExtraSupports);
     }
     {
-        auto Stone = Make(20,2,EPart::Wall);
-        Stone.bStone = true;
-        Reject(TEXT("加固墙缺少方案编号"), INDEX_NONE,2,{Floor,Stone});
-        Stone.WallDefinitionId = 9001;
-        TestTrue(TEXT("石墙随完整快照恢复"), ApplyRecords(Current,Revision,INDEX_NONE,2,{Floor,Stone}) ==
-            EApply::Applied && Current.Last().bStone);
-        Stone.Revision = 3;
-        Stone.WallDefinitionId = 9002;
-        Reject(TEXT("同一墙号不可更换方案"), 2,3,{Stone});
-        Stone.WallDefinitionId = 0;
-        Stone.bStone = false;
-        Reject(TEXT("禁止沿用石墙编号降级"), 2,3,{Stone});
-        Stone.bDoorFrame = true;
-        Reject(TEXT("门框缺少开口格表"), INDEX_NONE,3,{Floor,Stone});
-        auto Invalid = Make(30,3,EPart::Post);
-        Invalid.bStone = true;
-        Reject(TEXT("立柱不能冒充石墙"), 2,3,{Invalid});
-        Current = {Floor};
-        Revision = 1;
+        // 仅测试分页、损坏和重组。完整接点图在合并后统一校验。
+        auto Large = Make(7,2);
+        for (int32 I = 0; I < 610; ++I) Large.ExtraSupports.Add(10+I);
+        Large.BrokenSupports = {10,11};
+        for (int32 I = 0; I < FGHBrokenFace::MaxFaces; ++I)
+        {
+            auto& Cut = Large.BrokenFaces.AddDefaulted_GetRef();
+            Cut.LowerId = 10+I;
+            Cut.Direction = 3;
+            Cut.Min = FVector(20*I,0,0);
+            Cut.Max = FVector(20*I+20,20,0);
+        }
+        TArray<FGHPlacedPart> Outgoing{Large};
+        FGHBuildingPage First;
+        FInbox Inbox;
+        int32 Offset = 0, Word = 0;
+        FillBuildingPage(First,Outgoing,1,Offset,Word);
+        if (!TestTrue(TEXT("断面跨页按完整矩形分割且保留发送原件"),!Offset && Word > 0 &&
+            !First.Records[0].BrokenFaces.IsEmpty() && First.Records[0].BrokenFaces.Num() < Large.BrokenFaces.Num() &&
+            Outgoing[0].BrokenFaces == Large.BrokenFaces)) return false;
+        auto Bad = First;
+        Bad.Records[0].BrokenFaces[0].Min.X += 1.;
+        if (!TestTrue(TEXT("断面单页损坏不能污染接收缓冲"),
+            Inbox.Append(Bad) == EPage::Invalid && Inbox.Faces.IsEmpty() && Inbox.Records.IsEmpty() &&
+            Inbox.Append(First) == EPage::More && Inbox.Faces == First.Records[0].BrokenFaces)) return false;
+        auto OtherPayload = Outgoing;
+        OtherPayload[0].BrokenFaces.Last().Max.Y += 1.;
+        FGHBuildingPage Mixed, Tail;
+        int32 OtherOffset = Offset, OtherWord = Word;
+        FillBuildingPage(Mixed,OtherPayload,1,OtherOffset,OtherWord);
+        FillBuildingPage(Tail,Outgoing,1,Offset,Word);
+        TestTrue(TEXT("不同断口的合法尾页不能混拼，原尾页可重试"),
+            Inbox.Append(Mixed) == EPage::Invalid && Inbox.Records.IsEmpty() &&
+            Inbox.Faces == First.Records[0].BrokenFaces && Inbox.Append(Tail) == EPage::Complete &&
+            Inbox.Records[0].BrokenFaces == Large.BrokenFaces &&
+            Inbox.Records[0].ExtraSupports == Large.ExtraSupports &&
+            Inbox.Records[0].BrokenSupports == Large.BrokenSupports && Offset == 1 && !Word);
     }
-    const auto Other = Make(30,3,EPart::Post,2);
-    const auto Roof = Make(40,4,EPart::Roof);
-    Reject(TEXT("缺少前一版本请求快照"), 2,3,{Other});
-    Reject(TEXT("增量不能跳号"), 1,3,{Other});
-    Reject(TEXT("空增量不能推进版本"), 1,2,{});
-    Reject(TEXT("同批重复写入整批拒绝"), 1,2,{Post,Post});
-    Reject(TEXT("快照重复编号整批拒绝"), INDEX_NONE,4,{Post,Floor,Post});
-    TestTrue(TEXT("乱序快照跨版本补齐，按编号排序"),
-        ApplyRecords(Current,Revision,INDEX_NONE,4,{Roof,Other,Floor,Post}) == EApply::Applied &&
+    const auto Middle = Make(20,2,10,30);
+    auto Other = Make(30,3);
+    Other.LocalCm.X = 200;
+    const auto Top = Make(40,4,20,50);
+    Reject(TEXT("缺少前一版本请求快照"),2,3,{Other});
+    Reject(TEXT("增量不能跳号"),1,3,{Other});
+    Reject(TEXT("空增量不能推进版本"),1,2,{});
+    Reject(TEXT("同批重复写入整批拒绝"),1,2,{Middle,Middle});
+    Reject(TEXT("快照重复编号整批拒绝"),INDEX_NONE,4,{Middle,Floor,Middle});
+    if (!TestTrue(TEXT("乱序快照跨版本补齐，按编号排序"),
+        ApplyRecords(Current,Revision,INDEX_NONE,4,{Top,Other,Floor,Middle}) == EApply::Applied &&
         Revision == 4 && Current.Num() == 4 && Current[0].Id == 10 && Current[1].Id == 20 &&
-        Current[2].Id == 30 && Current[3].Id == 40);
-    Reject(TEXT("忽略旧增量"), 1,2,{Post}, EApply::Ignored);
-    Reject(TEXT("忽略同版快照"), INDEX_NONE,4,{Floor}, EApply::Ignored);
-
-    auto Removed = Post;
+        Current[2].Id == 30 && Current[3].Id == 40)) return false;
+    Reject(TEXT("忽略旧增量"),1,2,{Middle},EApply::Ignored);
+    Reject(TEXT("忽略同版快照"),INDEX_NONE,4,{Floor},EApply::Ignored);
+    auto Forged = Top;
+    Forged.ModuleDamage = 50;
+    Reject(TEXT("同一版本不能偷改损伤"),INDEX_NONE,5,{Floor,Other,Middle,Forged});
+    Forged = Top;
+    Forged.AssemblyPath = {10,1,2};
+    Reject(TEXT("同一版本不能重组"),INDEX_NONE,5,{Floor,Other,Middle,Forged});
+    auto Removed = Middle;
     Removed.bRemoved = true;
     Removed.Revision = 5;
-    auto Fallen = Roof;
+    auto Fallen = Top;
     Fallen.Revision = 5;
     Fallen.GroupId = 40;
     Fallen.BrokenSupports.Add(20);
-    Reject(TEXT("增量记录必须属于当前批次"), 4,5,{Removed,Roof});
-    TestTrue(TEXT("拆柱并移交屋顶，保留历史引用与未涉及件"),
-        ApplyRecords(Current,Revision,4,5,{Fallen,Removed}) == EApply::Applied &&
-        Current.Num() == 4 && Current[1].bRemoved && Current[2].Revision == 3 &&
-        Current[3].GroupId == 40 && Current[3].BrokenSupports.Contains(20));
-    Reject(TEXT("重发不会产生第二组"), 4,5,{Fallen,Removed}, EApply::Ignored);
-    Reject(TEXT("不能复活已删除编号"), 5,6,{Make(20,6,EPart::Post)});
-    Reject(TEXT("已脱落的屋顶不能直接回到静态槽"), 5,6,{Make(40,6,EPart::Roof)});
+    Reject(TEXT("增量记录必须属于当前批次"),4,5,{Removed,Top});
+    Reject(TEXT("拆掉支撑不得遗留悬空静态件"),4,5,{Removed});
+    if (!TestTrue(TEXT("拆掉中段并移交顶端，保留历史引用与未涉及件"),
+        ApplyRecords(Current,Revision,4,5,{Removed,Fallen}) == EApply::Applied &&
+        Current[1].bRemoved && Current[2].Revision == 3 && Current[3].BrokenSupports.Contains(20))) return false;
     auto Cleared = Fallen;
     Cleared.Revision = 6;
     Cleared.GroupId = 0;
     Cleared.bRemoved = true;
-    const auto Replacement = Make(50,6,EPart::Post);
-    TestTrue(TEXT("整组清理和原位重建使用独立编号"),
+    auto Revived = Middle;
+    Revived.Revision = 6;
+    Reject(TEXT("原编号不能复活"),5,6,{Revived,Cleared});
+    const auto Replacement = Make(50,6,10,30);
+    Reject(TEXT("不能通过快照遗漏删除记录"),INDEX_NONE,6,{Floor,Other,Cleared,Replacement});
+    if (!TestTrue(TEXT("整组清理和原位重建使用独立编号"),
         ApplyRecords(Current,Revision,5,6,{Replacement,Cleared}) == EApply::Applied &&
         Current.Num() == 5 && Current[1].bRemoved && Current[3].bRemoved &&
-        !Current[3].GroupId && Current[4].Id == 50);
+        !Current[3].GroupId && Current[4].Id == 50)) return false;
 
-    const auto Wall = Make(60,7,EPart::Wall);
+    auto Next = Make(60,7,50,50);
+    Next.AssemblyPath = {60,1,2};
     const auto Invalid = [&](const TCHAR* Label, auto Change)
     {
-        auto Bad = Wall;
+        auto Bad = Next;
         Change(Bad);
-        Reject(Label, 6,7,{Bad});
+        Reject(Label,6,7,{Bad});
     };
-    Invalid(TEXT("构件编号非法"), [](auto& P) { P.Id = 0; });
-    Invalid(TEXT("构件类型非法"), [](auto& P) { P.Kind = 255; });
-    Invalid(TEXT("边号越界"), [](auto& P) { P.Slot = 4; });
-    Invalid(TEXT("无效地基引用"), [](auto& P) { P.FloorId = 30; });
-    Invalid(TEXT("无效残件组引用"), [](auto& P) { P.GroupId = 30; });
-    Invalid(TEXT("组号必须是最小成员"), [](auto& P) { P.GroupId = 61; });
-    Invalid(TEXT("删除件不得同时在残件组"), [](auto& P) { P.bRemoved = true; P.GroupId = 60; });
-    Invalid(TEXT("九个接触点以外的位无效"), [](auto& P) { P.Contacts = 0x200; });
-    Invalid(TEXT("深度必须有限"), [](auto& P) { P.FoundationDepth = std::numeric_limits<double>::infinity(); });
-    Invalid(TEXT("接头不能引用自己"), [](auto& P) { P.BrokenSupports.Add(60); });
-    Invalid(TEXT("缺失接头另一端"), [](auto& P) { P.BrokenSupports.Add(99); });
-    Invalid(TEXT("同一断边不可重复"), [](auto& P) { P.BrokenSupports = {10,10}; });
-    Reject(TEXT("有效记录后遇到已占槽位仍不提交"), 6,7,{Wall,Make(70,7,EPart::Post)});
-    Reject(TEXT("不能把已有柱移到空闲槽"), 6,7,{Make(50,7,EPart::Post,1)});
-    Reject(TEXT("不能把已有柱替换为梁"), 6,7,{Make(50,7,EPart::Beam)});
-    auto Moved = Make(50,7,EPart::Post);
-    Moved.FloorId = 70;
-    Reject(TEXT("不能把已有柱改挂到另一块合法地基"), 6,7,{Make(70,7,EPart::Foundation),Moved});
-    auto Shifted = Make(10,7,EPart::Foundation);
+    Invalid(TEXT("构件编号非法"),[](auto& P) { P.Id = 0; });
+    Invalid(TEXT("构件类型非法"),[](auto& P) { P.Kind = 255; });
+    Invalid(TEXT("不能提交空构件"),[](auto& P) { P.Kind = 0; });
+    Invalid(TEXT("无效坐标基准"),[](auto& P) { P.FloorId = 50; });
+    Invalid(TEXT("无效残件组引用"),[](auto& P) { P.GroupId = 30; });
+    Invalid(TEXT("组号必须是最小成员"),[](auto& P) { P.GroupId = 61; });
+    Invalid(TEXT("删除件不得同时在残件组"),[](auto& P) { P.bRemoved = true; P.GroupId = 60; });
+    Invalid(TEXT("接地数量不能超过实际碰撞盒数"),[](auto& P) { P.Contacts = 2; });
+    Invalid(TEXT("材质必须有效"),[](auto& P) { P.Spec.Material = 255; });
+    Invalid(TEXT("长度必须有限"),[](auto& P) { P.Spec.EndCm = std::numeric_limits<double>::infinity(); });
+    Invalid(TEXT("接头不能引用自己"),[](auto& P) { P.HostId = 60; });
+    Invalid(TEXT("缺失接头另一端"),[](auto& P) { P.HostId = 99; });
+    Invalid(TEXT("同一断边不可重复"),[](auto& P) { P.BrokenSupports = {50,50}; });
+    Invalid(TEXT("副接点不得重复主接点"),[](auto& P) { P.LinkId = 50; });
+    Invalid(TEXT("不能漏传现场接面"),[](auto& P) { P.HostId = 0; });
+    Invalid(TEXT("子组编号不可逆序"),[](auto& P) { P.AssemblyPath = {60,3,2}; });
+    Reject(TEXT("有效记录后遇到穿插仍不提交"),6,7,{Next,Make(70,7,50,50)});
+    auto Moved = Replacement;
+    Moved.Revision = 7;
+    Moved.Spec.Material = 2;
+    Reject(TEXT("同编号不可偷换材质"),6,7,{Moved});
+    Moved.Spec.Material = 1;
+    Moved.FloorId = 30;
+    Reject(TEXT("不能改挂到另一合法基准"),6,7,{Moved});
+    auto Shifted = Floor;
+    Shifted.Revision = 7;
     Shifted.Floor.AddToTranslation(FVector(10,0,0));
-    Reject(TEXT("不能移动已有地基"), 6,7,{Shifted});
-    auto Deeper = Make(10,7,EPart::Foundation);
-    ++Deeper.FoundationDepth;
-    Reject(TEXT("不能改写已有地基深度"), 6,7,{Deeper});
-    TestTrue(TEXT("异常消息后仍可接受原始更新"), ApplyRecords(Current,Revision,6,7,{Wall}) == EApply::Applied);
-
-    auto Base = Floor;
-    Base.bRemoved = true;
-    Base.Revision = 8;
-    Reject(TEXT("删除地基不得遗留悬空的静态件"), 7,8,{Base});
-    auto Group = Other;
-    Group.Revision = Group.GroupId = 30;
-    auto Member = Replacement;
-    Member.Revision = Member.GroupId = 30;
-    auto Panel = Wall;
-    Panel.Revision = Panel.GroupId = 30;
-    Fallen.Revision = Fallen.GroupId = 30;
-    Fallen.BrokenSupports.Reset();
-    Reject(TEXT("快照不能复活清理过的屋顶"), INDEX_NONE,30,{Fallen,Member,Panel,Group,Base,Removed});
-    Reject(TEXT("快照不能丢失已清理编号的历史"), INDEX_NONE,30,{Member,Panel,Group,Base,Removed});
-    auto Stale = Cleared;
-    --Stale.Revision;
-    Reject(TEXT("快照不能回退单条记录的版本"), INDEX_NONE,30,{Member,Panel,Group,Base,Removed,Stale});
-    auto Rewritten = Cleared;
-    Rewritten.BrokenSupports.Reset();
-    Reject(TEXT("快照不能在同一记录版本改写断边"), INDEX_NONE,30,{Member,Panel,Group,Base,Removed,Rewritten});
-    auto Relocated = Panel;
-    Relocated.Slot = 1;
-    Reject(TEXT("快照不能把墙移到空闲槽"), INDEX_NONE,30,{Member,Relocated,Group,Base,Removed,Cleared});
-    TestTrue(TEXT("拒绝后仍可整批恢复，允许先收到成员再收到组首"),
-        ApplyRecords(Current,Revision,INDEX_NONE,30,{Member,Panel,Group,Base,Removed,Cleared}) == EApply::Applied &&
-        Revision == 30 && Current.Num() == 6 && Current[0].bRemoved && Current[1].bRemoved &&
-        Current[2].GroupId == 30 && Current[3].bRemoved && Current[4].GroupId == 30 && Current[5].GroupId == 30);
-    Reject(TEXT("旧快照不能覆盖新状态"), INDEX_NONE,7,{Floor}, EApply::Ignored);
+    Reject(TEXT("不能移动已有坐标基准"),6,7,{Shifted});
+    TestTrue(TEXT("异常消息后仍可接受原始更新及嵌套组"),
+        ApplyRecords(Current,Revision,6,7,{Next}) == EApply::Applied && Current.Last().AssemblyPath == Next.AssemblyPath);
     TArray<FGHPlacedPart> Fresh;
     int32 NewRevision = INDEX_NONE;
     TestTrue(TEXT("新场景使用独立记录和游标，可再次从原编号开始"),
-        ApplyRecords(Fresh,NewRevision,INDEX_NONE,4,{Floor,Roof}) == EApply::Applied &&
-        NewRevision == 4 && Fresh.Num() == 2 && !Fresh[1].bRemoved);
-    // 跨页时上层件可能先于实际承载板出现。重建后只接受相同姿态的后续增量。
-    auto Plate = Make(30,3,EPart::StairDeck);
-    Plate.Rotation = 6;
-    auto Stair = Make(31,4,EPart::Stairs);
-    Stair.HostId = Plate.Id;
-    Stair.Rotation = 6;
-    auto Upper = Make(32,5,EPart::Post);
-    Upper.Level = 1;
-    Upper.HostId = Plate.Id;
-    Upper.Rotation = 12;
-    Fresh.Reset();
-    NewRevision = INDEX_NONE;
-    TestTrue(TEXT("不同楼层可共用角号"), ApplyRecords(Fresh, NewRevision, INDEX_NONE, 5,
-        {Upper,Stair,Plate,Post,Floor}) == EApply::Applied && Fresh.Num() == 5);
-    const auto RejectPose = [&](const FGHPlacedPart& Bad)
-    {
-        return ApplyRecords(Fresh, NewRevision, 5, 6, {Bad}) == EApply::NeedSnapshot &&
-            Fresh.Num() == 5 && NewRevision == 5 && Fresh.Last().Rotation == 12;
-    };
-    Upper.Revision = 6;
-    Upper.Rotation = 6;
-    TestTrue(TEXT("同编号不可偷换合法姿态"), RejectPose(Upper));
-    TestTrue(TEXT("屋顶与楼梯口互斥"), RejectPose(Make(33,6,EPart::Roof)));
-    auto Fake = Make(33,6,EPart::Post,7);
-    Fake.Level = 1;
-    Fake.HostId = Post.Id;
-    TestTrue(TEXT("不能把立柱当楼板"), RejectPose(Fake));
-    Fake.HostId = Plate.Id;
-    Fake.Rotation = 1;
-    TestTrue(TEXT("拒绝未对齐的柱脚"), RejectPose(Fake));
-    auto Ornament = Make(33,6,EPart::Decor);
-    Ornament.Offset = FIntPoint(175, 0);
-    Ornament.Rotation = 3;
-    TestTrue(TEXT("摆件不能转出板面"), RejectPose(Ornament));
-    Ornament.Offset = FIntPoint::ZeroValue;
-    Ornament.Level = 1;
-    Ornament.HostId = Plate.Id;
-    TestTrue(TEXT("快照不能让摆件悬在楼梯口"), RejectPose(Ornament));
-    auto WrongStair = Make(33,6,EPart::Stairs);
-    WrongStair.HostId = Plate.Id;
-    TestTrue(TEXT("楼梯方向和开口不符"), RejectPose(WrongStair));
+        ApplyRecords(Fresh,NewRevision,INDEX_NONE,1,{Floor}) == EApply::Applied &&
+        Fresh.Num() == 1 && NewRevision == 1 && Revision == 7);
+
     FGHBuildTuning Settings;
     Settings.SnapExitCm = -1;
     Settings.ContactSkinCm = std::numeric_limits<double>::quiet_NaN();
-    Settings.MaxLiftSteps = 999;
+    Settings.FreeDepthCm = 999.;
+    Settings.SnapDepthCm = 20.;
     Settings.Normalize();
-    TestTrue(TEXT("配置边界和非有限值归一化"), Settings.SnapExitCm >= Settings.SnapEnterCm &&
-        Settings.ContactSkinCm == FGHBuildTuning{}.ContactSkinCm && Settings.MaxLiftSteps < 255);
+    TestTrue(TEXT("配置边界和非有限值归一化"), Settings.SnapExitCm == Settings.SnapEnterCm &&
+        Settings.ContactSkinCm == FGHBuildTuning{}.ContactSkinCm);
+    TestTrue(TEXT("拼接探深不得小于独立探深，二者都不超过八米"),
+        Settings.FreeDepthCm == 800. && Settings.SnapDepthCm == 800.);
     return true;
 }
 #endif

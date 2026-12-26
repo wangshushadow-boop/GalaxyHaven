@@ -1,6 +1,7 @@
 #include "Debug/GHDebug.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Building/GHPartShape.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -25,6 +26,8 @@ bool FGHDebugCommandsNetworkTest::RunTest(const FString&)
         FGHDebugBatch Batch;
         int32 Initial = 0, Revision = 0, Step = 0;
         int32 Build = 0, Piece = 0, Journey = 0, Encounter = 0;
+        FGHPartSpec Cube;
+        bool bCampRequested = false, bCrafted = false;
         FVector Start = FVector::ZeroVector;
         double Started = FPlatformTime::Seconds();
     };
@@ -181,7 +184,24 @@ bool FGHDebugCommandsNetworkTest::RunTest(const FString&)
                 if (Pawn->DebugSprint() != 0.f) return false;
                 if (SprintLimit() != 700.f) return Fail(TEXT("预测限速未恢复公共规则"));
                 if (!Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
-                // 从真实地表预览提交一块独立地基，用它验证限定目标的拆除和重放。
+                if (!Run->bCampRequested)
+                {
+                    Run->Journey = Journal->Send(EGHAction::Open);
+                    Run->bCampRequested = true;
+                    return Run->Journey ? false : Fail(TEXT("无法打开营地"));
+                }
+                if (!IsValid(Camp)) return false;
+                if (!Run->bCrafted)
+                {
+                    Run->Journey = Journal->SendStockCraft(1,EGHShape::Cube,1);
+                    Run->bCrafted = true;
+                    return Run->Journey ? false : Fail(TEXT("无法加工木方"));
+                }
+                if (Stock.Revision < Run->Revision+3) return false;
+                if (Stock.Quantity(Wood) != Run->Initial-1 || Stock.StockCount(1,EGHShape::Cube) != 1)
+                    return Fail(TEXT("加工未扣除一份木材或方材未入库"));
+                Run->Cube.Shape = EGHShape::Cube;
+                Run->Cube.Material = 1;
                 Run->Start = Pawn->GetActorLocation();
                 const auto Up = Pawn->GetActorUpVector();
                 for (const double Distance : {440.,500.,380.,560.})
@@ -191,36 +211,50 @@ bool FGHDebugCommandsNetworkTest::RunTest(const FString&)
                     const auto Eye = Run->Start + Side*Distance + Up*200.;
                     FGHBuildRequest Request;
                     FPiece Plan;
-                    if (Pawn->PreviewBuild(Eye,-Up,EPart::Foundation,0,Plan,Request,false,2) != EPlacement::Ready)
+                    if (Pawn->PreviewBuild(Eye,-Up,Run->Cube,0,Plan,Request) != EPlacement::Ready ||
+                        !Plan.GroundModule() || Plan.Spec.Shape != Run->Cube.Shape || Plan.Spec.Material != 1 || Module::SpanCm(Plan.Spec) != 20. || !Plan.Contacts)
                         continue;
                     Run->Build = Pawn->SubmitBuild(Request);
-                    if (!Run->Build) return Fail(TEXT("地基请求未提交"));
+                    if (!Run->Build) return Fail(TEXT("木方请求未提交"));
                     ++Run->Step;
                     return false;
                 }
-                return Fail(TEXT("找不到独立地基位置"));
+                return Fail(TEXT("找不到木方可独立接地的位置"));
             }
             case 13:
             {
                 const auto& Reply = Pawn->GetBuildReply();
                 if (Reply.Operation != Run->Build) return false;
-                if (Reply.Result != EPlacement::Ready || !Reply.PieceId) return Fail(TEXT("地基未建成"));
-                if (State->GetBuildRevision() < Reply.Revision) return false;
+                if (Reply.Result != EPlacement::Ready || !Reply.PieceId || Reply.Action != EGHBuildAction::Place ||
+                    Reply.bReplay || Reply.InventoryRevision != Run->Revision+4) return Fail(TEXT("木方施工回执错误"));
+                if (State->GetBuildRevision() < Reply.Revision || Stock.Revision < Reply.InventoryRevision) return false;
                 Run->Piece = Reply.PieceId;
+                const auto* Placed = State->GetHomePieces().FindByPredicate([&](const FPiece& P){ return P.Id == Run->Piece; });
+                if (!Placed || !Placed->Fixed() || !Placed->GroundModule() || Placed->Spec.Shape != Run->Cube.Shape || Placed->Spec.Material != 1 || Module::SpanCm(Placed->Spec) != 20. ||
+                    !Placed->Body.IsValid() || Stock.Revision != Reply.InventoryRevision ||
+                    Stock.StockCount(1,EGHShape::Cube) || Stock.Quantity(Wood) != Run->Initial-1)
+                    return Fail(TEXT("普通件落地、碰撞或木材扣费错误"));
+                const auto Eye = Pawn->GetActorLocation() + Pawn->GetActorUpVector()*50.;
+                FPiece Hit;
+                FGHBuildRequest Probe;
+                if (Pawn->PreviewDismantle(Eye,(Placed->Pose().GetLocation()-Eye).GetSafeNormal(),Hit,Probe) != EPlacement::Ready ||
+                    Hit.Id != Run->Piece || Hit.GroupId) return Fail(TEXT("未从角色视线命中待拆单件"));
                 return Next(TEXT("Dismantle"),Run->Piece,Batch.Life);
             }
             case 14:
-                if (Last.Status != TEXT("Applied")) return Fail(*Last.Detail);
+                if (Last.Status != TEXT("Applied") || Last.bReplay) return Fail(*Last.Detail);
                 if (State->GetBuildRevision() <= Pawn->GetBuildReply().Revision) return false;
                 Service->ServerApply(Batch);
                 ++Run->Step;
                 return false;
             case 15:
-                if (!Last.bReplay) return false;
+                if (!Last.bReplay || Stock.Revision < Run->Revision+5) return false;
                 if (Last.Status != TEXT("Applied") || State->GetBuildRevision()!=Pawn->GetBuildReply().Revision+1 ||
-                    State->GetHomePieces().ContainsByPredicate([&](const FPiece& Piece){
-                        return Piece.Id == Run->Piece && Piece.Fixed();
-                    })) return Fail(TEXT("拆除未生效或被重复执行"));
+                    Stock.Revision != Run->Revision+5 || Stock.Quantity(Wood) != Run->Initial ||
+                    Stock.StockCount(1,EGHShape::Cube) ||
+                    !State->GetHomePieces().ContainsByPredicate([&](const FPiece& Piece){
+                        return Piece.Id == Run->Piece && Piece.bRemoved && !Piece.Body.IsValid() && !Piece.GroupId;
+                    })) return Fail(TEXT("拆除未生效、重复执行或返还原料不符"));
                 return Act(EGHAction::Open);
             case 16:
                 if (!IsValid(Camp)) return false;

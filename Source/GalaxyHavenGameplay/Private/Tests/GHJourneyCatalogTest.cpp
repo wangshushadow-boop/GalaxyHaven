@@ -105,24 +105,24 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         auto Offer = R.Shops[0];
         Offer.Id = 9001;
         Offer.Item = TEXT("Wood");
-        Offer.Quantity = TEXT("11");
+        Offer.Quantity = TEXT("1001");
         Offer.UnitPrice = TEXT("1");
         R.Shops.Add(Offer);
     });
     Invalid(TEXT("RecipeInputs.Quantity"), [](auto& R)
     {
         for (auto& Cost : R.RecipeInputs)
-            if (Cost.Material == TEXT("Wood")) Cost.Quantity = TEXT("11");
+            if (Cost.Material == TEXT("Wood")) Cost.Quantity = TEXT("1001");
     });
     Invalid(TEXT("FacilityCosts.Quantity"), [](auto& R)
     {
         for (auto& Cost : R.FacilityCosts)
-            if (Cost.Material == TEXT("Wood")) Cost.Quantity = TEXT("11");
+            if (Cost.Material == TEXT("Wood")) Cost.Quantity = TEXT("1001");
     });
     Invalid(TEXT("Recipes.Quantity"), [](auto& R)
     {
         for (auto& Recipe : R.Recipes)
-            if (Recipe.Product == TEXT("Wood")) Recipe.Quantity = TEXT("11");
+            if (Recipe.Product == TEXT("Wood")) Recipe.Quantity = TEXT("1001");
     });
 
     // 直接在行副本上修改，不依赖 DataTable 的遍历次序。

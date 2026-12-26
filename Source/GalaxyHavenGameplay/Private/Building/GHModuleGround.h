@@ -2,13 +2,20 @@
 
 #include "Building/GHHomeBuilding.h"
 
+namespace GH::Building { class FBuildingGrid; }
+
 namespace GH::Building::Module
 {
-    EPlacement Ground(const UWorld& World, const FHitResult& Hit, int32 Turns, FPiece& Part);
-    // 单件点放时与附近已落地件共用格线，整组展开后不能逐件改位。
-    void AlignGround(TConstArrayView<FPiece> Parts, FPiece& Part);
+    FBox SolidBounds(const FPiece& Part);
+    int32 GroundHeight(const FPiece& Part);
+    FQuat GravityFrame(FVector Point);
+    void OffsetOnSurface(FPiece& Part, FIntPoint Steps);
+    EPlacement Ground(const FHitResult& Hit, int32 Turns, FPiece& Part,
+        FQuat Twist = FQuat::Identity, bool bFreeAlign = false);
+    FVector GroundOrigin(const FPiece& P);
+    void AlignGround(TConstArrayView<FPiece> Parts, FPiece& Part, const FHitResult* Surface = nullptr,
+        const FBuildingGrid* Index = nullptr);
     EPlacement CheckGround(const UWorld& World, FPiece& Part);
     FVector Footing(const FPiece& Part, int32 Index);
-    FVector BearingCenter(const FPiece& Part);
-    uint16 GroundContacts(const UWorld& World, const FPiece& Part, bool& bBuried);
+    uint16 GroundContacts(const UWorld& World, const FPiece& Part);
 }

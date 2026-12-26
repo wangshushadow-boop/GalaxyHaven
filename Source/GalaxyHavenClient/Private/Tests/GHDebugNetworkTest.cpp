@@ -15,6 +15,7 @@
 #include "Journey/GHJourneyPlans.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHStock.h"
 #include "Planet/GHHomeTerrain.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -51,13 +52,13 @@ namespace GH::DebugTests
     }
 
     // DebugSave 和 TuningRestart 共用一份隔离配置。分别验证开启和关闭调试时的真实世界。
-    static bool CheckSources(FAutomationTestBase& Test, APlayerController& PC, const AGHGalaxyGameState& State)
+    static bool CheckSources(FAutomationTestBase& Test, APlayerController& PC, const AGHGalaxyGameState& State, bool bReloaded)
     {
         auto* World = PC.GetWorld();
         const auto* Store = World->GetSubsystem<UGHDebugTuning>();
         const auto* Inventory = PC.FindComponentByClass<UGHInventoryComponent>();
         if (!Store || !Inventory) return false;
-        if (!Store->UsesProjectFile(P::DecorTurn) || Store->UsesProjectFile(P::BuyMetalPrice) ||
+        if (!Store->UsesProjectFile(P::FreeDepth) || Store->UsesProjectFile(P::BuyMetalPrice) ||
             Store->PracticeEnabled()) return false;
         int32 Checked = 0;
         for (const auto& D : Debug::Definitions())
@@ -81,11 +82,23 @@ namespace GH::DebugTests
         auto* Pixels = IConsoleManager::Get().FindConsoleVariable(TEXT("gh.Build.MovePixels"));
         if (!Pixels) return false;
         const double Before = Store->Baseline(P::BuildPixels);
-        const float Changed = Before == 17. ? 18.f : 17.f;
-        Pixels->Set(Changed, ECVF_SetByCode);
-        const bool bApplied = Store->Get(P::BuildPixels) == Changed;
-        Pixels->Unset(ECVF_SetByCode);
-        if (!bApplied || Store->Get(P::BuildPixels) != Before) return false;
+        const bool bConfigured = Store->UsesProjectFile(P::BuildPixels);
+        if (!Test.TestEqual(TEXT("移动阈值来自已重载的配置"), bConfigured, bReloaded)) return false;
+        const auto CheckOverride = [&](float Changed)
+        {
+            Pixels->Set(Changed, ECVF_SetByCode);
+            const bool bApplied = Test.TestEqual(TEXT("控制台覆盖移动阈值"), Store->Get(P::BuildPixels), double(Changed), 0.) &&
+                Test.TestEqual(TEXT("控制台覆盖基线"), Store->Baseline(P::BuildPixels), double(Changed), 0.) &&
+                Test.TestFalse(TEXT("覆盖后不再使用 INI 阈值"), Store->UsesProjectFile(P::BuildPixels));
+            Pixels->Unset(ECVF_SetByCode);
+            return Test.TestEqual(TEXT("撤回后恢复移动阈值"), Store->Get(P::BuildPixels), Before, 0.) &&
+                Test.TestEqual(TEXT("撤回后恢复基线"), Store->Baseline(P::BuildPixels), Before, 0.) &&
+                Test.TestEqual(TEXT("撤回后恢复阈值来源"), Store->UsesProjectFile(P::BuildPixels), bConfigured) && bApplied;
+        };
+        if (!CheckOverride(Before == 17. ? 18.f : 17.f)) return false;
+        // 重启后项目值为 7，显式设为引擎注册时的 4 也必须覆盖项目值。
+        const double Initial = Debug::Read(nullptr, P::BuildPixels);
+        if (Before != Initial && !CheckOverride(float(Initial))) return false;
         UE_LOG(LogTemp,Display,TEXT("DefaultSources OK debug=%d keys=%d"), Debug::Enabled(), Checked);
         return true;
     }
@@ -100,6 +113,7 @@ namespace GH::DebugTests
         int32 Registration = 0;
         int32 Submission = 0;
         FGHBuildRequest BeforeEdit;
+        TArray<int32> BeforeBag, BeforeStock;
         TWeakObjectPtr<AGHHomeScene> Scene;
         FRun(FAutomationTestBase& InTest, FString InCase) : Test(InTest), Case(MoveTemp(InCase)) {}
 
@@ -128,12 +142,12 @@ namespace GH::DebugTests
                 if (Debug::Read(World,P::BuyMetalPrice)!=Debug::Read(nullptr,P::BuyMetalPrice))
                     return Fail(TEXT("重启后金属买价没有采用业务表默认值"));
                 const auto Settings = Tuning(*World);
-                if (TurnDegrees(*World,EPart::Foundation)!=45 || TurnDegrees(*World,EPart::Decor)!=60 ||
+                if (Settings.SnapDepthCm!=450 || Settings.FreeDepthCm!=260 ||
                     Settings.SnapEnterCm!=18 || Settings.SnapExitCm!=22 || State->GetChart().Home.DiameterM!=210 ||
                     Debug::Read(World,P::BuildPixels)!=7.) return Fail(TEXT("重启后未读取保存的本机和专服配置"));
                 if (Camera->GetCameraComponent()->FieldOfView != 103.f) return false;
-                if (!CheckSources(Test,*PC,*State)) return Fail(TEXT("关闭调试后基线与玩法不一致"));
-                UE_LOG(LogTemp,Display,TEXT("NetworkTuningRestart OK turn=45 snap=18/22 diameter=210 fov=103"));
+                if (!CheckSources(Test,*PC,*State,true)) return Fail(TEXT("关闭调试后基线与玩法不一致"));
+                UE_LOG(LogTemp,Display,TEXT("NetworkTuningRestart OK depth=260/450 snap=18/22 diameter=210 fov=103"));
                 return true;
             }
             if (!Service || !Service->SessionId()) return false;
@@ -169,7 +183,7 @@ namespace GH::DebugTests
                 auto* Sub = PC->GetLocalPlayer()->GetSubsystem<UGHDebugWindowSubsystem>();
                 if (!Phase)
                 {
-                    if (!CheckSources(Test,*PC,*State)) return Fail(TEXT("开启调试后基线与玩法不一致"));
+                    if (!CheckSources(Test,*PC,*State,false)) return Fail(TEXT("开启调试后基线与玩法不一致"));
                     if (!Sub || Sub->GetWindow() || !GEngine->GameViewport->GetWindow())
                         return Fail(TEXT("启动时应隐藏调参窗口"));
                     auto& Slate = FSlateApplication::Get();
@@ -178,7 +192,7 @@ namespace GH::DebugTests
                     Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::F10,FModifierKeysState(),0,false,0,0));
                     if (!Sub->GetPanel()) return Fail(TEXT("按 F10 未打开调参窗口"));
                     const auto Info = [&Sub](P Id) { return Sub->GetPanel()->ParameterInfo(Id).ToString(); };
-                    if (!Info(P::DecorTurn).Contains(TEXT("项目设置 INI")) ||
+                    if (!Info(P::FreeDepth).Contains(TEXT("项目设置 INI")) ||
                         !Info(P::BuyMetalPrice).Contains(TEXT("业务 CSV")) ||
                         !Info(P::BaseFov).Contains(TEXT("本机")) ||
                         !Info(P::MoveWalk).Contains(TEXT("全服 · 角色")) ||
@@ -212,15 +226,15 @@ namespace GH::DebugTests
                     Panel->Edit(P::InspectShot,1);
                     if (Store->Get(P::BaseFov)!=103 || Store->Get(P::BuildPixels)!=7.)
                         return Fail(TEXT("本地参数没有即时生效"));
-                    Panel->BeginDrag(P::FoundationTurn);
-                    for (int32 N : {30,60,90,45}) Panel->Edit(P::FoundationTurn,N);
+                    Panel->BeginDrag(P::SnapDepth);
+                    for (int32 N : {380,420,500,450}) Panel->Edit(P::SnapDepth,N);
                     Panel->EndDrag();
                     ++Phase;
                     return false;
                 }
                 else if (Phase==2)
                 {
-                    if (Store->Get(P::FoundationTurn)!=45) return false;
+                    if (Store->Get(P::SnapDepth)!=450) return false;
                     Panel->Edit(P::SnapEnter,18);
                     ++Phase;
                     return false;
@@ -231,7 +245,7 @@ namespace GH::DebugTests
                     Save->SimulateClick();
                     FString Text;
                     if (Store->Get(P::SnapEnter)!=10 || !FFileHelper::LoadFileToString(Text,*Path) ||
-                        Text.Contains(TEXT("FoundationTurn"))) return Fail(TEXT("无效草稿被保存或改变了生效值"));
+                        Text.Contains(TEXT("Building.SnapDepthCm="))) return Fail(TEXT("无效草稿被保存或改变了生效值"));
                     Panel->Edit(P::SnapExit,22);
                     ++Phase;
                     return false;
@@ -288,7 +302,7 @@ namespace GH::DebugTests
                 if (Store->Get(Price.Id)!=Original || Store->HasOverride(Price.Id))
                     return Fail(TEXT("恢复后未同步 CSV 原值或仍残留覆盖标记"));
                 UE_LOG(LogTemp,Display,TEXT("DebugSave CSV key=%s default=%.0f reset=1 writer=%d"), Price.Key, Original, bWriter);
-                if (Building::TurnDegrees(*World,Building::EPart::Foundation)!=45 ||
+                if (Building::Tuning(*World).SnapDepthCm!=450 || Building::Tuning(*World).FreeDepthCm!=260 ||
                     Building::Tuning(*World).SnapEnterCm!=18 || Building::Tuning(*World).SnapExitCm!=22 ||
                     State->GetChart().Home.DiameterM!=Store->Baseline(P::NewDiameter)) return Fail(TEXT("本次选位或下局参数生效时机错误"));
                 Sub->Close();
@@ -383,10 +397,8 @@ namespace GH::DebugTests
                 double Expected = 14;
                 TArray<FGHDebugChange> Edits{{P::SnapEnter,14},{P::SnapExit,20}};
                 if (Case == TEXT("DebugPlacement"))
-                    Edits.Append({{P::StoneWallCost,3},{P::ShellRadiusCm,60},{P::ShellDamage,22},{P::ShellInterval,.75},
-                        {P::BlueprintMaxParts,3},{P::BlueprintMaxRoots,3},{P::BlueprintRounds,4},
-                        {P::FoundationTurn,30},{P::WallTurn,180},{P::DecorTurn,45},{P::FenceTurn,60},
-                        {P::PlateTurn,180},{P::PostTurn,180}});
+                    Edits.Append({{P::ShellRadiusCm,60},{P::ShellDamage,22},{P::ShellInterval,.75},
+                        {P::FreeDepth,250},{P::SnapDepth,425},{P::Skin,.75},{P::Reach,1180}});
                 if (Case == TEXT("DebugDomains")) { Id=P::BuyMetalPrice; Expected=18; Edits={{Id,Expected}}; }
                 if (Case == TEXT("DebugCombat"))
                 {
@@ -400,24 +412,47 @@ namespace GH::DebugTests
                     {
                         if (Case == TEXT("DebugPlacement"))
                         {
-                            // 先拿到真实的四件报价。改上限后即使只篡改选位版本也不能施工。
+                            // 先拿到真实报价，分别验证旧版本和伪造摘要都不能施工。
                             auto* Book = PC->FindComponentByClass<UGHBlueprintComponent>();
-                            if (!Book) return Fail(TEXT("缺失蓝图组件"));
+                            const auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
+                            if (!Book || !Bag) return Fail(TEXT("缺失蓝图或背包组件"));
+                            if (!Bag->GetSnapshot().Revision) return false;
                             if (!Registration)
                             {
-                                Registration = Book->Register(Building::BlueprintPreset(0));
+                                Building::FBlueprintDesign Design;
+                                for (int32 N = 0; N < 4; ++N)
+                                {
+                                    auto& P = Design.Parts.AddDefaulted_GetRef();
+                                    P.Id = N+1;
+                                    P.Kind = Building::EPart::Module;
+                                    P.Spec.Shape = EGHShape::Cube;
+                                    P.Spec.Material = 1;
+                                    P.LocalCm = FIntVector((N%2)*20,(N/2)*20,10);
+                                }
+                                Registration = Book->Register(Design);
+                                if (!Registration) return Fail(TEXT("未能发起组合登记"));
                                 return false;
                             }
                             if (Book->Completed() != Registration) return false;
-                            if (!Book->Handle().IsValid()) return Fail(TEXT("无法登记双柱平台"));
+                            if (!Book->Handle().IsValid()) return Fail(TEXT("无法登记四块木方"));
                             const FVector Up = Pawn->GetActorUpVector();
                             for (int32 I = 0; I < 24; ++I)
                             {
                                 const FVector Eye = Pawn->GetActorLocation() + Up*150. +
                                     Pawn->GetActorForwardVector().RotateAngleAxis(15.*I, Up)*480.;
                                 Building::FConstructionPlan Plan;
-                                if (Book->Preview(Eye, -Up, 0, false, true, 0, {}, Plan, BeforeEdit) ==
-                                    Building::EPlacement::Ready) break;
+                                if (Book->Preview(Eye, -Up, 0, false, Plan, BeforeEdit) ==
+                                    Building::EPlacement::Ready)
+                                {
+                                    if (Plan.Built.Num() != 4 || Plan.Added.Num() != 4 || Plan.SkippedCount ||
+                                        Plan.Cost.Required(Stock::Index(1,EGHShape::Cube)) != 4 || !BeforeEdit.PartitionDigest ||
+                                        BeforeEdit.InventoryRevision != Bag->GetSnapshot().Revision ||
+                                        !State->GetHomePieces().IsEmpty())
+                                        return Fail(TEXT("调参前应一次报价四块木方，现场不变"));
+                                    BeforeBag = Bag->GetSnapshot().Bag;
+                                    BeforeStock = Bag->GetSnapshot().Stock;
+                                    break;
+                                }
                                 if (I == 23) return Fail(TEXT("调参前没有可用蓝图落点"));
                             }
                         }
@@ -434,7 +469,7 @@ namespace GH::DebugTests
                         if (bLate) UE_LOG(LogTemp,Display,TEXT("NetworkDebugLateJoin ready"));
                         if (Case == TEXT("DebugPlacement"))
                         {
-                            Request = Service->Submit({{P::SnapEnter,21},{P::SnapExit,18},{P::ShellDamage,99},{P::BlueprintMaxParts,1}});
+                            Request = Service->Submit({{P::SnapEnter,21},{P::SnapExit,18},{P::ShellDamage,99}});
                             return false;
                         }
                     }
@@ -514,39 +549,62 @@ namespace GH::DebugTests
                     const auto Settings = Building::Tuning(*World);
                     if (Settings.SnapEnterCm!=14 || Settings.SnapExitCm!=20)
                         return Fail(TEXT("实际选位参数未切换"));
-                    if (Case == TEXT("DebugPlacement") && (Store->Get(P::StoneWallCost)!=3 ||
-                        Store->Get(P::BlueprintMaxParts)!=3 || Store->Get(P::BlueprintMaxRoots)!=3 || Store->Get(P::BlueprintRounds)!=4 ||
-                        Store->Get(P::ShellRadiusCm)!=60 || Store->Get(P::ShellDamage)!=22 ||
+                    if (Case == TEXT("DebugPlacement") && (Store->Get(P::ShellRadiusCm)!=60 || Store->Get(P::ShellDamage)!=22 ||
                         Store->Get(P::ShellInterval)!=.75 || Store->Revision(P::ShellDamage)!=1))
-                        return Fail(TEXT("改建、蓝图或炮击参数未整批同步"));
-                    if (Case == TEXT("DebugPlacement"))
-                    {
-                        using namespace Building;
-                        if (TurnDegrees(*World,EPart::Foundation)!=30 || TurnDegrees(*World,EPart::Wall)!=180 ||
-                            TurnDegrees(*World,EPart::Post)!=180 || TurnDegrees(*World,EPart::Fence)!=60 ||
-                            TurnDegrees(*World,EPart::Decor)!=45 || TurnDegrees(*World,EPart::Deck)!=180)
-                            return Fail(TEXT("旋转步长未整批同步"));
-                    }
+                        return Fail(TEXT("炮击参数未整批同步"));
+                    if (Case == TEXT("DebugPlacement") && (Settings.FreeDepthCm!=250 || Settings.SnapDepthCm!=425 ||
+                        Settings.ContactSkinCm!=.75 ||
+                        Debug::Read(World,P::Reach)!=1180))
+                        return Fail(TEXT("探深、接触容差、坡度或施工射程未整批同步"));
                     if (Case == TEXT("DebugPlacement") && bWriter)
                     {
+                        const auto* Book = PC->FindComponentByClass<UGHBlueprintComponent>();
+                        const auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
+                        if (!Book || !Bag || Book->Handle() != BeforeEdit.BlueprintId ||
+                            !State->GetHomePieces().IsEmpty() || Bag->GetSnapshot().Revision != BeforeEdit.InventoryRevision ||
+                            Bag->GetSnapshot().Bag != BeforeBag || Bag->GetSnapshot().Stock != BeforeStock)
+                            return Fail(TEXT("调参或过期请求改变了登记、现场或库存"));
                         if (Phase == 2)
                         {
+                            if (BeforeEdit.PlacementRevision == Building::PlacementVersion(*World))
+                                return Fail(TEXT("调参没有使原选位版本过期"));
                             Submission = Pawn->SubmitBuild(BeforeEdit);
+                            if (Submission != 1) return Fail(TEXT("首笔未按原报价提交"));
                             ++Phase;
                             return false;
                         }
-                        if (Pawn->GetBuildReply().Operation != Submission) return false;
+                        const auto& Reply = Pawn->GetBuildReply();
+                        if (Reply.Operation != Submission) return false;
+                        if (Reply.Action != EGHBuildAction::Blueprint || Reply.Result != Building::EPlacement::Stale ||
+                            Reply.PieceId || Reply.bReplay || Reply.Revision != Build ||
+                            Reply.InventoryRevision != BeforeEdit.InventoryRevision)
+                            return Fail(TEXT("过期组合必须拒绝且不生成构件或费用"));
                         if (Phase == 3)
                         {
-                            if (Pawn->GetBuildReply().Result != Building::EPlacement::Stale)
-                                return Fail(TEXT("旧蓝图报价未过期"));
+                            Building::FConstructionPlan Plan;
+                            FGHBuildRequest Fresh;
+                            const auto Result = Book->Preview(BeforeEdit.Eye, BeforeEdit.Aim, BeforeEdit.Turns,
+                                BeforeEdit.bMirror, Plan, Fresh);
+                            if (Result != Building::EPlacement::Ready || Plan.Built.Num() != 4 ||
+                                Plan.Added.Num() != 4 || Plan.SkippedCount || Plan.Shortage ||
+                                Plan.Cost.Required(Stock::Index(1,EGHShape::Cube)) != 4 ||
+                                Plan.Built.ContainsByPredicate([](const Building::FPiece& Member)
+                                    { return !Member.GroundModule() || Member.Spec.Material != 1 ||
+                                        Member.Spec.Shape != EGHShape::Cube; }) || !Fresh.PartitionDigest)
+                                return Fail(TEXT("同一落点应按新选位规则完整报价四块木方"));
                             BeforeEdit.PlacementRevision = Building::PlacementVersion(*World);
+                            if (!FGHBuildRequest::StaticStruct()->CompareScriptStruct(&BeforeEdit, &Fresh, 0))
+                                return Fail(TEXT("重新报价除选位版本外应完全一致"));
+                            BeforeEdit.PartitionDigest ^= 1u;
                             Submission = Pawn->SubmitBuild(BeforeEdit);
+                            if (Submission != 2) return Fail(TEXT("第二笔未按伪造摘要提交"));
+                            UE_LOG(LogTemp,Display,TEXT("DebugPlacement quoted added=%d cubes=%d digest=%08x"),
+                                Plan.Added.Num(),Plan.Cost.Required(Stock::Index(1,EGHShape::Cube)),Fresh.PartitionDigest);
                             ++Phase;
                             return false;
                         }
-                        if (Pawn->GetBuildReply().Result != Building::EPlacement::Limit)
-                            return Fail(TEXT("超出新上限的四件蓝图未拒绝"));
+                        UE_LOG(LogTemp,Display,TEXT("DebugPlacement stale=2 parts=0 rev=%d inventory=%d"),
+                            Reply.Revision,Reply.InventoryRevision);
                     }
                 }
             }

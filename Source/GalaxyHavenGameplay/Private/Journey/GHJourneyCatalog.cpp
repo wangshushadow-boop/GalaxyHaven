@@ -1,5 +1,4 @@
 #include "Journey/GHJourneyCatalog.h"
-#include "Building/GHWallCatalog.h"
 #include "Data/GHDataTables.h"
 #include "Data/GHJourneyRows.h"
 #include "Data/GHCatalogInteger.h"
@@ -297,16 +296,11 @@ namespace GH::Data
         Registry.Add<FGHMaterialCostRow>(TEXT("Economy/RecipeInputs"));
         Registry.Add<FGHFacilityRow>(TEXT("Building/Facilities"));
         Registry.Add<FGHMaterialCostRow>(TEXT("Building/FacilityCosts"));
-        Registry.Add<FGHWallRow>(TEXT("Building/Walls"));
-        Registry.Add<FGHWallMaterialRow>(TEXT("Building/WallMaterials"));
-        Registry.Add<FGHMaterialCostRow>(TEXT("Building/WallCosts"));
     }
 
     FString ValidateJourney()
     {
         FGHJourneyCatalog JourneyCatalog;
-        if (auto Error = Journey::LoadCatalog(JourneyCatalog); !Error.IsEmpty()) return Error;
-        FGHWallCatalog WallCatalog;
-        return Building::LoadWallCatalog(WallCatalog, nullptr);
+        return Journey::LoadCatalog(JourneyCatalog);
     }
 }

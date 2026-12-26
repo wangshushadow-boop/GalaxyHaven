@@ -14,7 +14,6 @@ CATALOG = ROOT / "Tests/debug_parameter_catalog.json"
 # 每列允许使用哪些业务键，以及行间约束，仍由 UE 的目录校验负责。
 BUSINESS_FIELDS = {
     "Building/FacilityCosts": ("Quantity",),
-    "Building/WallCosts": ("Quantity",),
     "Combat/Effects": ("Value",),
     "Combat/Skills": ("LearnPrice", "DurationMs", "Speed"),
     "Economy/RecipeInputs": ("Quantity",),
@@ -36,7 +35,7 @@ SCENARIOS = {
     "Firearms": "Firearms",
     "Camera": "DebugLocal", "BuildInput": "ContinuousPlacement", "Placement": "DebugPlacement",
     "Movement": "DebugSprint", "Mount": "Mount", "Melee": "Actions", "Combat": "DebugCombat",
-    "Building": "BlockRepair", "Physics": "Impact", "World": "DebugDomains", "Audio": "Actions",
+    "Building": "StockEdit", "Physics": "StockFall", "World": "DebugDomains", "Audio": "Actions",
     "Wildlife": "Wildlife", "Terrain": "Terrain", "Economy": "DebugDomains",
     "Crafting": "Mill", "Inventory": "PackActions", "Journey": "TransactionReplay",
     "Vitals": "Guard", "Dash": "QuestTradeSkill", "Training": "TrainingServer", "Quest": "QuestTradeSkill",

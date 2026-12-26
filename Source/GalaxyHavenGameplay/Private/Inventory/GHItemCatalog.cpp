@@ -15,8 +15,8 @@ namespace GH::Pack
 {
     namespace Items
     {
-        // 旧手持格、建造格和私人箱子不移动。预留每种材料各一格，避免初始化部分入包。
-        constexpr int32 FirstVariantSlot = FirstBuildSlot + int32(EEntry::Block) - int32(EEntry::Foundation) + 2;
+        // 三个工具之后才分配装备变体，并为每种原料留一个空位。
+        constexpr int32 FirstVariantSlot = FirstBuildSlot + 3;
         constexpr int32 MaxStarterVariants = Cells - FirstVariantSlot - (Inventory::ResourceCount - FirstToolSlot);
         constexpr int32 FixedCount = Inventory::ResourceCount + Wearables + 1 + UE_ARRAY_COUNT(HandEntries) - 1;
         constexpr int32 FirstVariantId = 128;

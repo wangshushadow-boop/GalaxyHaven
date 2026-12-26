@@ -4,8 +4,16 @@
 
 namespace GH::Building
 {
-    // 仅本次试算持有的索引。拼装件按接点编号查找，旧式梁板按同层和杆顶标高查找。
-    // 返回调用方给定的数组下标，按原顺序分载。失效和本轮试拆的接点由求解器筛除。
+    // 只修改试算副本。旧引用与新包围范围共同决定要复核的邻域，调用者再统一发布。
+    bool RebuildContacts(TArray<FPiece>& Model, TConstArrayView<int32> ChangedIds, TArray<int32>& UpdatedIndices,
+        bool bRejectDuplicate = false);
+
+    // 只对所选影响域结算。成功后更新暂存图的断边、地锚和新脱落组。
+    bool EvaluateStock(TArray<FPiece>& Pending, const TArray<int32>& Members, FLoadRules Rules,
+        TArray<TArray<int32>>& OutGroups, TArray<int32>& Changed);
+    bool EvaluateStock(TArray<FPiece>& Pending, int32 FloorId, FLoadRules Rules,
+        TArray<TArray<int32>>& OutGroups, TArray<int32>& Changed);
+
     class FSupportIndex
     {
     public:
@@ -13,11 +21,11 @@ namespace GH::Building
         void Add(const FPiece& Part, int32 Index);
         int32 Find(int32 Id) const;
         FIndices Gather(const FPiece& Upper) const;
-
+#if WITH_DEV_AUTOMATION_TESTS
+        SIZE_T GetAllocatedSize() const { return ById.GetAllocatedSize()+Parts.GetAllocatedSize(); }
+#endif
     private:
         TMap<int32,int32> ById;
-        TMultiMap<FIntPoint,int32> Layers;
-        TMultiMap<int32,int32> Surfaces;
         TArray<const FPiece*> Parts;
     };
 }

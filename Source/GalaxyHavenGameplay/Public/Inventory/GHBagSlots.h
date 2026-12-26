@@ -8,12 +8,11 @@ namespace GH::Pack
     enum class EEntry : uint8
     {
         Wood, Soil, Stone, Iron, Copper,
-        Foundation, Wall, Post, Beam, Roof,
-        Dismantle, Cut, Patch, Grid, Blast,
-        Winch, Block, Dig, Fill, Tunnel, Gun, Empty,
+        Stock, Assembly, Trim, Blast = 14,
+        Winch, Dig = 17, Fill, Tunnel, Gun, Empty,
         Chest, Helmet, Armor, Gloves, Guards, Pendant, Pack, Shield, Boots,
         Plank, Metal, Brick, SurveyPack,
-        Deck, StairDeck, Stairs, Fence, Decor, Sword, Bow,
+        Sword = 40, Bow,
         Rifle = 142, Pistol, LongPistol
     };
     // 存量编号也是配置表主键。128 至 191 留作同类装备变体，不占用建造编号。
@@ -67,6 +66,7 @@ struct FGHBagSlot
     FGHBagSlot() = default;
     explicit FGHBagSlot(GH::Pack::EEntry Entry, int32 Amount = 1, uint64 Id = 0)
         : Type(uint8(Entry)), Count(Amount), InstanceId(Id) {}
+    bool operator==(const FGHBagSlot&) const = default;
     GH::Pack::EEntry Item() const { return GH::Pack::EEntry(Type); }
 };
 

@@ -10,9 +10,10 @@
 #include "Mount/GHMountComponent.h"
 #include "Building/GHBlockTypes.h"
 #include "Building/GHConstruction.h"
-#include "Building/GHWallCatalog.h"
 #include "Building/GHWinch.h"
 #include "GHPlanetCharacter.generated.h"
+
+namespace GH::Building { struct FBlueprintDesign; }
 
 UENUM()
 enum class EGHTraversal : uint8 { None, Roll, Slide };
@@ -92,31 +93,21 @@ public:
     bool WasBrushRejected() const { return bRejected; }
     TArray<FIntVector> EditTerrain(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim,
         const FVector* ExpectedHit = nullptr, FText* Feedback = nullptr);
-    GH::Building::EPlacement PreviewBuild(FVector Eye, FVector Aim, GH::Building::EPart Part, int32 Turns,
-        GH::Building::FPiece& Plan, FGHBuildRequest& Request, bool bFreeGround = false, int32 LiftSteps = 0,
-        int32 Rotation = 0, int32 PreferredSlot = INDEX_NONE, int32 GuideId = 0, FText* Hint = nullptr, int32 PreferredLevel = GH::Building::AutoLevel, FGHPartSpec Spec = {}) const;
-    GH::Building::EPlacement PlanBatch(FVector Eye, FVector Aim, FVector EndAim, EGHBuildRecipe Mode,
-        GH::Building::EPart Part, int32 Turns, int32 PreferredLevel, GH::Building::FConstructionPlan& Plan,
-        FGHBuildRequest& Request, FText* Hint = nullptr, int32 LiftSteps = 0, FGHPartSpec Spec = {}) const;
-    GH::Building::EPlacement PreviewBatch(FVector Eye, FVector Aim, FVector EndAim, EGHBuildRecipe Mode,
-        GH::Building::EPart Part, int32 Turns, int32 PreferredLevel, TArray<GH::Building::FPiece>& Plan,
-        FGHBuildRequest& Request, FText* Hint = nullptr, int32 LiftSteps = 0, FGHPartSpec Spec = {}) const;
+    GH::Building::EPlacement PreviewSpanPoint(FVector Eye, FVector Aim, FGHBuildRequest& Anchor,
+        bool bFreeAlign = false) const;
+    GH::Building::EPlacement PreviewStock(const FGHBuildRequest& Intent, GH::Building::FConstructionPlan& Plan,
+        FGHBuildRequest& Actual, FText* Hint = nullptr) const;
+    GH::Building::EPlacement PreviewBuild(FVector Eye, FVector Aim, FGHPartSpec Spec, int32 Turns,
+        GH::Building::FPiece& Plan, FGHBuildRequest& Request, FText* Hint = nullptr,
+        FIntPoint FaceOffset = FIntPoint::ZeroValue, GH::Building::FConstructionPlan* Accepted = nullptr) const;
     GH::Building::EPlacement PreviewDismantle(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request) const;
     GH::Building::EPlacement PreviewJoint(FVector Eye, FVector Aim, int32 JointIndex,
         GH::Building::FPiece& Plan, FGHBuildRequest& Request, FVector* Marker = nullptr) const;
     GH::Building::EPlacement PreviewBlast(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request, TArray<int32>* Targets = nullptr) const;
-    GH::Building::EPlacement PreviewMaterialSwap(FVector Eye, FVector Aim, uint8 Material,
-        GH::Building::FPiece& Preview, FGHBuildRequest& Request, GH::Building::FConstructionCost* Quote = nullptr) const;
-    GH::Building::EPlacement PreviewReplacement(FVector Eye, FVector Aim, bool bDoor,
-        GH::Building::FPiece& Preview, FGHBuildRequest& Request, int32 WallDefinitionId = GH::Building::DefaultStoneWall,
-        GH::Building::FWallEdit* Edit = nullptr) const;
-    GH::Building::EPlacement PreviewWall(FVector Eye, FVector Aim, FVector EndAim, EGHBuildAction Action,
-        GH::Building::FPiece& Plan, FGHBuildRequest& Request, GH::Building::FWallEdit* Edit = nullptr,
-        GH::Building::Wall::EOpening Opening = GH::Building::Wall::EOpening::Free) const;
-    GH::Building::EPlacement PreviewBlock(FVector Eye, FVector Aim, FVector EndAim, GH::Building::Block::ETool Tool,
-        uint8 Material, GH::Building::FPiece& Plan, FGHBuildRequest& Request) const;
+    GH::Building::EPlacement PreviewBlock(FVector Eye, FVector Aim, GH::Building::Block::ETool Tool,
+        GH::Building::FPiece& Plan, FGHBuildRequest& Request) const;
     // 只向瞄准此格的玩家返回耐久。未收到当前构件和格子的有效结果时返回 false。
     bool InspectBlock(const FGHBuildRequest& Request, int32& HP, int32& MaxHP);
     int32 SubmitBuild(const FGHBuildRequest& Request);
@@ -130,13 +121,14 @@ public:
     UFUNCTION(Server, Reliable)
     void ServerBuild(const FGHBuildRequest& Request, int32 Operation);
 
+    UFUNCTION(Server, Reliable)
+    void ServerQueryBuild(int32 Operation);
+
     // 由服务端模块注册。共享模块不依赖专属模块。
     DECLARE_DELEGATE_RetVal_ThreeParams(GH::Building::EPlacement, FBuildDecision,
         AGHPlanetCharacter&, const FGHBuildRequest&, int32&);
     static FBuildDecision BuildAuthority;
 
-    GH::Building::EPlacement Build(FVector Eye, FVector Aim, GH::Building::EPart Part, int32 Turns,
-        GH::Building::FPiece& Plan, bool bCommit);
     GH::Building::EPlacement Dismantle(FVector Eye, FVector Aim, GH::Building::FPiece& Plan, bool bCommit);
     virtual void BeginPlay() override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -185,26 +177,13 @@ private:
     void OnRep_Traversal();
 
     friend class FGHBuildAuthority;
+    GH::Building::EPlacement CommitPlacement(const FGHBuildRequest& Request,
+        GH::Building::FConstructionPlan& Plan, int32& PieceId);
     friend class UGHBlueprintComponent;
-    GH::Building::EPlacement DecideReplacement(const FGHBuildRequest& Request, int32& PieceId);
     GH::Building::EPlacement DecideBlock(const FGHBuildRequest& Request, int32& PieceId);
     double NextBlockShot = 0;
-    UFUNCTION(Server, Unreliable)
-    void ServerInspectBlock(uint32 Serial, FVector Eye, FVector Aim);
-    UFUNCTION(Client, Unreliable)
-    void ClientBlockHealth(uint32 Serial, int32 Revision, int32 Target, int64 Cell, int32 HP, int32 Maximum);
-    double NextBlockInspect = 0;
-    struct FBlockInspection
-    {
-        uint32 Sent = 0, Accepted = 0;
-        int32 Revision = INDEX_NONE, Target = 0;
-        int64 Cell = INDEX_NONE;
-        int32 Operation = 0;
-        int32 HP = 0, Maximum = 0;
-        double Updated = 0;
-    } Inspection;
-    GH::Building::EPlacement PlanBlocks(FVector Eye, FVector Aim, FVector EndAim, GH::Building::Block::ETool Tool,
-        uint8 Material, GH::Building::FPiece& Preview, FGHBuildRequest& Actual, GH::Building::FBlockPlan& Out) const;
+    GH::Building::EPlacement PlanBlocks(FVector Eye, FVector Aim, GH::Building::Block::ETool Tool,
+        GH::Building::FPiece& Preview, FGHBuildRequest& Actual, GH::Building::FBlockPlan& Out) const;
     friend class AGHGalaxyGameState;
     UPROPERTY(Replicated)
     FGHWinchState Winch;
@@ -216,7 +195,7 @@ private:
     void PublishWinch();
 
     UFUNCTION(Client, Reliable)
-    void ClientBuildResult(int32 Operation, int32 PieceId, int32 Revision, uint8 Result, bool bReplay, EGHBuildAction Action, int32 InventoryRevision, FGuid SiteId);
+    void ClientBuildResult(int32 Operation, int32 PieceId, int32 Revision, uint8 Result, bool bReplay, EGHBuildAction Action, int32 InventoryRevision);
 
     int32 NextBuildOperation = 0;
     int32 LastProcessedBuild = 0;
@@ -234,13 +213,15 @@ private:
     double NextEditTime = 0;
     bool DrillObject(const FHitResult& Hit, int32 TargetPiece, AActor* MovingTarget, int32 BuildVersion,
         const GH::Planet::FTerrainBrush& Brush, FText& Feedback);
-    bool DrillBlocks(const GH::Building::FPiece& Piece, FVector Point, double Radius);
-    GH::Building::EPlacement DamageBlocks(const GH::Building::FPiece& Preview, int32 Power,
-        GH::Building::FBlockPlan& Plan);
     double FeedbackUntil = 0;
     bool bRejected = false;
     FText BrushFeedback;
     friend class AGHHomeScene;
     static AGHPlanetCharacter* Land(APlayerController& Player, FVector Origin, double RadiusCm);
-    GH::Planet::EBrushResult TraceSite(FVector Eye, FVector Aim, FHitResult& Hit, bool bTerrain = false) const;
+    GH::Building::EPlacement TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit, bool bFreeAlign,
+        bool bPreferEnd = false) const;
+    enum class ESiteTrace { Tool, Terrain, Construction };
+    GH::Planet::EBrushResult TraceSite(FVector Eye, FVector Aim, FHitResult& Hit, ESiteTrace Mode = ESiteTrace::Tool) const;
+    GH::Building::EPlacement PreviewTarget(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
+        FGHBuildRequest& Request, ESiteTrace Mode) const;
 };

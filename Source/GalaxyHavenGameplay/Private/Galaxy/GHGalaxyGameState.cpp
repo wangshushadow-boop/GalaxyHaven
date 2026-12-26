@@ -17,7 +17,6 @@ void AGHGalaxyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
     DOREPLIFETIME(AGHGalaxyGameState, Chart);
     DOREPLIFETIME(AGHGalaxyGameState, JourneyCatalog);
     DOREPLIFETIME(AGHGalaxyGameState, SkillCatalog);
-    DOREPLIFETIME(AGHGalaxyGameState, WallCatalog);
     DOREPLIFETIME(AGHGalaxyGameState, QuestCatalog);
     DOREPLIFETIME(AGHGalaxyGameState, ItemCatalogVersion);
 }
@@ -60,15 +59,6 @@ void AGHGalaxyGameState::PublishChart()
     {
         UE_LOG(LogTemp, Display, TEXT("Skill catalog version=%d entries=%d"), SkillCatalog.Version, SkillCatalog.Entries.Num());
     }
-    const FString WallError = GH::Building::LoadWallCatalog(WallCatalog, GetWorld());
-    if (!WallError.IsEmpty())
-    {
-        UE_LOG(LogTemp, Error, TEXT("墙体目录加载失败 %s"), *WallError);
-    }
-    else
-    {
-        UE_LOG(LogTemp, Display, TEXT("Wall catalog version=%d entries=%d"), WallCatalog.Version, WallCatalog.Entries.Num());
-    }
     const FString CatalogError = GH::Journey::LoadCatalog(JourneyCatalog);
     if (!CatalogError.IsEmpty())
     {
@@ -83,9 +73,12 @@ void AGHGalaxyGameState::PublishChart()
     const auto* Map = Galaxy ? Galaxy->GetPublicMap() : nullptr;
     CloseHome();
     HomePieces.Reset();
-    BlockDamage.Reset();
     Buildings.Reset();
     for (auto& Delta : BuildHistory) Delta.Reset();
+    BuildSnapshot.Reset();
+    AssemblySamples.Reset();
+    BuildingGrid.Reset();
+    JointCache.Reset();
     BuildRevision = TerrainRevision = 0;
     Chart = {};
     Chart.Placement = BuildSettings;
@@ -93,13 +86,9 @@ void AGHGalaxyGameState::PublishChart()
     const auto* Tuning = GetWorld()->GetSubsystem<UGHDebugTuning>();
     if (Tuning)
     {
-        Chart.Placement.LiftStepCm = Tuning->Configured(EGHParam::LiftStep, Chart.Placement.LiftStepCm);
-        Chart.Placement.MaxLiftSteps = Tuning->Configured(EGHParam::MaxLift, Chart.Placement.MaxLiftSteps);
         Chart.Placement.FreeDepthCm = Tuning->Configured(EGHParam::FreeDepth, Chart.Placement.FreeDepthCm);
         Chart.Placement.SnapDepthCm = Tuning->Configured(EGHParam::SnapDepth, Chart.Placement.SnapDepthCm);
-        Chart.Placement.MinGroundDot = Tuning->Configured(EGHParam::MinDot, Chart.Placement.MinGroundDot);
         Chart.Placement.ContactSkinCm = Tuning->Configured(EGHParam::Skin, Chart.Placement.ContactSkinCm);
-        Chart.Placement.DecorInsetCm = Tuning->Configured(EGHParam::Inset, Chart.Placement.DecorInsetCm);
         Chart.Placement.SnapEnterCm = Tuning->Configured(EGHParam::SnapEnter, Chart.Placement.SnapEnterCm);
         Chart.Placement.SnapExitCm = Tuning->Configured(EGHParam::SnapExit, Chart.Placement.SnapExitCm);
         Chart.BlastRadius = Tuning->Configured(EGHParam::BlastRadius, Chart.BlastRadius);
@@ -108,7 +97,7 @@ void AGHGalaxyGameState::PublishChart()
     HomeError = FText::GetEmpty();
     LocalHome.Reset();
     HomeTerrain.Reset();
-    if (!Map || !WallError.IsEmpty())
+    if (!Map)
     {
         Chart.bFailed = true;
         return;
@@ -175,7 +164,6 @@ void AGHGalaxyGameState::PublishChart()
         if (FParse::Value(FCommandLine::Get(), TEXT("GHDebugDiameter="), Diameter) && Diameter >= 180 && Diameter <= 240)
             Chart.Home.DiameterM = Diameter;
     }
-    Chart.WallMaterialHash = WallCatalog.MaterialHash;
     Chart.GeneratorVersion = GH::Planet::FHomeTerrain::GeneratorVersion;
     OnRep_Chart();
     ForceNetUpdate();
@@ -216,32 +204,21 @@ void AGHGalaxyGameState::OnRep_Chart()
         HomeError = NSLOCTEXT("GHPlanet", "Version", "星球生成参数不兼容，请更新客户端。");
         return;
     }
-    // 开场先比对物理规则，防止客户端用另一套耐久上限反复拒绝建筑快照。
-    if (!GH::Building::WallMaterialsMatch(Chart.WallMaterialHash))
-    {
-        HomeError = NSLOCTEXT("GHBuilding", "WallMaterialsMismatch", "墙材配置与服务器不一致，请同步 WallMaterials 数据表并重启。");
-        UE_LOG(LogTemp, Error, TEXT("%s"), *HomeError.ToString());
-        return;
-    }
 #if WITH_DEV_AUTOMATION_TESTS
     if (FParse::Param(FCommandLine::Get(), TEXT("GHTraceBuildSync")))
     {
         const auto& T = Chart.Placement;
-        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven placement tuning lift=%d max=%d depth=%.2f,%.2f slope=%.3f skin=%.2f inset=%.2f snap=%.2f,%.2f"),
-            T.LiftStepCm, T.MaxLiftSteps, T.FreeDepthCm, T.SnapDepthCm, T.MinGroundDot, T.ContactSkinCm,
-            T.DecorInsetCm, T.SnapEnterCm, T.SnapExitCm);
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven placement tuning depth=%.2f,%.2f skin=%.2f snap=%.2f,%.2f"),
+            T.FreeDepthCm, T.SnapDepthCm, T.ContactSkinCm,
+            T.SnapEnterCm, T.SnapExitCm);
     }
 #endif
     // 正常开局与 F10 均使用本世界实际发布的星球和施工参数。
     if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>())
     {
-        Store->SetBaseline(EGHParam::LiftStep, Chart.Placement.LiftStepCm);
-        Store->SetBaseline(EGHParam::MaxLift, Chart.Placement.MaxLiftSteps);
         Store->SetBaseline(EGHParam::FreeDepth, Chart.Placement.FreeDepthCm);
         Store->SetBaseline(EGHParam::SnapDepth, Chart.Placement.SnapDepthCm);
-        Store->SetBaseline(EGHParam::MinDot, Chart.Placement.MinGroundDot);
         Store->SetBaseline(EGHParam::Skin, Chart.Placement.ContactSkinCm);
-        Store->SetBaseline(EGHParam::Inset, Chart.Placement.DecorInsetCm);
         Store->SetBaseline(EGHParam::SnapEnter, Chart.Placement.SnapEnterCm);
         Store->SetBaseline(EGHParam::SnapExit, Chart.Placement.SnapExitCm);
         Store->SetBaseline(EGHParam::BlastRadius, Chart.BlastRadius);
@@ -289,8 +266,6 @@ void AGHGalaxyGameState::OnRep_Chart()
                 {
                     ForceNetUpdate();
                 }
-                if (WallCatalog.Version && Id == EGHParam::StoneWallCost && WallCatalog.CaptureValues(GetWorld()))
-                    ForceNetUpdate();
                 if (JourneyCatalog.Version && (JourneyCatalog.TradeRevision != Store->Revision(EGHParam::BuyMetalPrice) ||
                     JourneyCatalog.RecipeRevision != Store->Revision(EGHParam::OrderWood)))
                 {

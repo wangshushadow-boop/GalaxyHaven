@@ -24,7 +24,6 @@ namespace GH::Pack
     bool SFieldPack::CanBind(EEntry Item) const
     {
         if (!DragValid() || bChest || bPartial || bCarrying || !FHotbar::Accepts(Item)) return false;
-        if (CatalogTemplate(Item)) return Tab == EPage::Building && Source == INDEX_NONE;
         const auto& Now = Layout();
         return Now.IsBagSlot(Source) && Tiles[Source] && Now.Slots[Source].Count > 0 &&
             Now.Slots[Source].Item() == Item;
@@ -203,8 +202,6 @@ namespace GH::Pack
     bool SFieldPack::ValidSelection(EEntry Item, int32 Count) const
     {
         if (!Bag.IsValid() || !DragValid() || Count <= 0) return false;
-        if (Selected == INDEX_NONE)
-            return View && Tab == EPage::Building && CatalogTemplate(Item) && Memory->Item == Item;
         if (!Layout().Slots.IsValidIndex(Selected)) return false;
         const auto& Slot = Layout().Slots[Selected];
         return Slot.Item() == Item && Slot.Count >= Count;
@@ -225,15 +222,12 @@ namespace GH::Pack
     {
         HidePopup();
         if (View && Item == Held()) return View->UseEntry(EEntry::Empty);
-        if (View && CatalogTemplate(Item)) return View->UseEntry(Item);
         return Activate(Selected);
     }
 
     bool SFieldPack::MovePointer(FVector2D Position)
     {
         Pointer = Position;
-        if (View && View->PressedEntry && (View->DragDesign.IsDesign() || CatalogTemplate(*View->PressedEntry)))
-            return (Pointer - View->PressPoint).SizeSquared() > 64 && !Window->Contains(Position);
         if (Version != Layout().Version || !Layout().Slots.IsValidIndex(Source)) return false;
         Hover = Hit(Position);
         // 只有整堆离开窗口才切入场景，已拆出的材料永远不会误触施工。
@@ -339,9 +333,9 @@ namespace GH::Pack
         if (WearSlot(Item) != INDEX_NONE)
             return Move(From,IsWearSlot(From) ? Layout().FreeSlot() : WearSlot(Item),1,Version);
         if (!View) return Release;
-        if (MaterialIndex(Item) != Inventory::ResourceCount && Item != EEntry::Soil && !MaterialForEntry(Item))
+        if (MaterialIndex(Item) != Inventory::ResourceCount && Item != EEntry::Soil)
         {
-            Message = INVTEXT("加工材料可用于制作、存放和交易");
+            Message = INVTEXT("到营地工作台加工方材，或存放和交易原料");
             return Release;
         }
         if (Item == EEntry::Soil && !Layout().Has(EEntry::Fill))
