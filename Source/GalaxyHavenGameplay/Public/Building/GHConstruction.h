@@ -25,6 +25,7 @@ namespace GH::Building
 
     struct FConstructionPlan
     {
+        Module::FSnapGuide Snap;
         TArray<FPiece> Built;
         FConstructionCost Cost;
         TArray<FPiece> Added;

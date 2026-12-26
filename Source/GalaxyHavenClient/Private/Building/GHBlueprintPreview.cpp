@@ -63,7 +63,8 @@ namespace GH::Building
             return false;
         }
 
-        const FContext Next{Pawn.GetUniqueID(),Pawn.GetActorLocation(),State->GetBuildRevision(),
+        const auto Area = Pawn.GetBuildArea();
+        const FContext Next{Pawn.GetUniqueID(),Pawn.GetActorLocation(),Area.Center,Area.RadiusCm,State->GetBuildRevision(),
             State->GetTerrainRevision(),Bag->GetSnapshot().Revision,PlacementVersion(*World),Axis,Detail,bLocked,
             Settings->On(Options::EId::Grid),Settings->On(Options::EId::Guides),Settings->Get(Options::EId::Opacity)};
         const double Now = FPlatformTime::Seconds();
@@ -103,6 +104,25 @@ namespace GH::Building
             FRotationMatrix::MakeFromZ(Delta).ToQuat(),FLinearColor::Red});
     }
 
+    void FBlueprintPreview::MarkSnap(const Module::FSnapGuide& Snap, const AActor& Camera)
+    {
+        if (Snap.Points.IsEmpty()) return;
+        // 标记始终朝向镜头。只画求解时留下的接点，钻掉的格子不再出现。
+        const double Size = FMath::Clamp(FVector::Dist(Camera.GetActorLocation(),Snap.Selected)*.009,1.,Module::HalfWidth*.45);
+        const FVector Right = Camera.GetActorRightVector()*Size;
+        const FVector Up = Camera.GetActorUpVector()*Size;
+        const FLinearColor Cyan(.05f,.86f,1.f);
+        for (const auto& P : Snap.Points)
+        {
+            if (P.Equals(Snap.Selected,Module::ContactToleranceCm)) continue;
+            Edges.Add({P-Right*.4,P+Right*.4,Cyan,2.f,true});
+            Edges.Add({P-Up*.4,P+Up*.4,Cyan,2.f,true});
+        }
+        const FVector Corners[] = {Right,Up,-Right,-Up};
+        for (int32 I=0; I<4; ++I)
+            Edges.Add({Snap.Selected+Corners[I],Snap.Selected+Corners[(I+1)%4],FLinearColor::Yellow,3.f,true});
+    }
+
     void FBlueprintPreview::MarkSurface(const FPiece& Piece, const TArray<FPiece>& Scene, bool bGrid, bool bGuides,
         FLinearColor Tint)
     {
@@ -126,13 +146,14 @@ namespace GH::Building
         const auto& Spec = Piece.Spec;
         const double Mid = .5*(Module::EndCm(Spec)+Spec.StartCm);
         // 保留毛坯原点，截短后的首个网格仍与原材对齐。
-        for (double T = 20.*(1.+FMath::FloorToDouble(Spec.StartCm/20.)); T < Module::EndCm(Spec)-.001; T+=20.)
+        constexpr double Pitch = Module::PitchCm, Half = Module::HalfWidth;
+        for (double T = Pitch*(1.+FMath::FloorToDouble(Spec.StartCm/Pitch)); T < Module::EndCm(Spec)-Module::ContactToleranceCm; T+=Pitch)
         {
             const double Z = T-Mid;
-            for (double Side : {-10.2,10.2})
+            for (double Side : {-Half-.2,Half+.2})
             {
-                Edges.Add({Pose.TransformPosition(FVector(Side,-10.,Z)),Pose.TransformPosition(FVector(Side,10.,Z)),Tint});
-                Edges.Add({Pose.TransformPosition(FVector(-10.,Side,Z)),Pose.TransformPosition(FVector(10.,Side,Z)),Tint});
+                Edges.Add({Pose.TransformPosition(FVector(Side,-Half,Z)),Pose.TransformPosition(FVector(Side,Half,Z)),Tint});
+                Edges.Add({Pose.TransformPosition(FVector(-Half,Side,Z)),Pose.TransformPosition(FVector(Half,Side,Z)),Tint});
             }
         }
     }
@@ -178,7 +199,7 @@ namespace GH::Building
         Lines->Flush();
         TArray<FBatchedLine> Batch;
         Batch.Reserve(Boxes.Num() * 12 + Edges.Num());
-        // 放置轮廓用前景线，即使与地形或已有方材重合也能看到。旋转轴保持独立配色。
+        // 放置轮廓用前景线，旋转轴和吸附标记保持独立配色。
         const auto* Options = bPlacement ? UGHPlayerSettings::For(Camera.GetWorld()) : nullptr;
         const float Opacity = Options ? float(Options->Get(GH::Options::EId::Opacity)) : 1.f;
         const auto Depth = bPlacement ? SDPG_Foreground : SDPG_World;

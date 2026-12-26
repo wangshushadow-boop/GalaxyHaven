@@ -25,8 +25,9 @@ namespace GH::Building::Module
         if (Result.IsEmpty()) Result.Add(P);
     }
 
-    bool SnapPoint(const FPiece& Host, FVector WorldPoint, FVector WorldNormal, FVector& OutWorld)
+    bool SnapPoint(const FPiece& Host, FVector WorldPoint, FVector WorldNormal, FVector& OutWorld, FSnapGuide* Guide)
     {
+        if (Guide) Guide->Points.Reset();
         if (!Host.Fixed() || Host.Kind != EPart::Module || !ValidSpec(Host.Spec) ||
             WorldPoint.ContainsNaN() || !WorldNormal.IsNormalized()) return false;
         const auto Transform = Host.Pose();
@@ -34,17 +35,23 @@ namespace GH::Building::Module
         const int32 Face = Solid::FaceOf(Host.Spec,Transform.InverseTransformVectorNoScale(WorldNormal));
         Solid::FGrid Points;
         Solid::Anchors(Host.Spec,Face,Points);
+        if (Guide) Guide->Points.Reserve(Points.Num());
         double Best = DBL_MAX;
+        const FVector* Nearest = nullptr;
         for (const FVector& P : Points)
         {
             if (!Solid::Contains(Host,P)) continue;
+            if (Guide) Guide->Points.Add(Transform.TransformPosition(P));
             // 端头优先级已在选面时处理，侧面只按实际距离选择最近的格点。
             const double Score = FVector::DistSquared(Hit,P);
             if (Score >= Best) continue;
             Best = Score;
-            OutWorld = Transform.TransformPosition(P);
+            Nearest = &P;
         }
-        return Best < DBL_MAX;
+        if (!Nearest) return false;
+        OutWorld = Transform.TransformPosition(*Nearest);
+        if (Guide) Guide->Selected = OutWorld;
+        return true;
     }
 
     static bool InFace(FVector P, const Solid::FFace& Face)

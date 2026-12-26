@@ -1,4 +1,5 @@
 #include "Inventory/SGHHotbar.h"
+#include "Building/GHBuildIcons.h"
 #include "Building/GHBuildText.h"
 #include "Settings/GHPlayerSettings.h"
 #include "Widgets/Layout/SScaleBox.h"
@@ -85,17 +86,33 @@ namespace GH::Pack
 
     void SHotbar::ReloadDesigns()
     {
-        DesignNames.Reset();
-        DesignKeys.Reset();
-        for (const auto& Entry : Building::FBlueprintLibrary().List())
+        const auto Entries = Building::FBlueprintLibrary().List();
+        ReloadDesigns(Entries);
+    }
+
+    FBinding SHotbar::DesignFor(FGuid Id) const
+    {
+        const auto* Info = Designs.Find(Id);
+        return Info ? Info->Key : FBinding{};
+    }
+
+    void SHotbar::ReloadDesigns(TConstArrayView<Building::FBlueprintEntry> Entries, FBinding Recolored)
+    {
+        Designs.Reset();
+        for (const auto& Entry : Entries)
         {
             if (!Entry.Error.IsEmpty()) continue;
-            auto& Key = DesignKeys.AddDefaulted_GetRef();
+            auto& Info = Designs.Add(Entry.Id);
+            Info.Name = Entry.Name;
+            auto& Key = Info.Key;
             Key.Item = EEntry::Assembly;
             Key.Design = Entry.Id;
             Key.Revision = Entry.Revision;
             Key.Digest = Entry.Digest;
-            DesignNames.Add(Entry.Id,Entry.Name);
+            // 仅本次换材质的原版本跟随更新，其他失效引用仍须手动重新绑定。
+            if (Recolored.IsDesign() && Recolored.Design == Key.Design)
+                for (int32 I=0; I<FHotbar::Count; ++I)
+                    if (Get(I) == Recolored) Bindings->Bind(I,Key);
         }
         Version = INDEX_NONE;
     }
@@ -104,13 +121,15 @@ namespace GH::Pack
     {
         const auto Choice = Get(Index);
         if (!Choice.IsDesign()) return Choice.Name();
-        return DesignKeys.Contains(Choice) ? FText::FromString(DesignNames.FindRef(Choice.Design)) :
+        const auto* Info = Designs.Find(Choice.Design);
+        return Info && Info->Key == Choice ? FText::FromString(Info->Name) :
             INVTEXT("设计已失效，请重新绑定");
     }
 
     bool SHotbar::BindChoice(const FBinding& Choice)
     {
-        if (!bAllowed || (!Choice.IsStock() && !DesignKeys.Contains(Choice)) || !Bindings->Bind(Target,Choice)) return false;
+        if (!bAllowed || (!Choice.IsStock() && (!Choice.IsDesign() || DesignFor(Choice.Design) != Choice)) ||
+            !Bindings->Bind(Target,Choice)) return false;
         Version = INDEX_NONE;
         Refresh(Current.Item, Current.Spec);
         return true;
@@ -131,7 +150,7 @@ namespace GH::Pack
             const EEntry Item = At(I);
             if (Get(I).IsDesign())
             {
-                const bool bValid = DesignKeys.Contains(Get(I));
+                const bool bValid = DesignFor(Get(I).Design) == Get(I);
                 Icons[I]->SetContent(
                     SNew(SBox).WidthOverride(63).HeightOverride(44)
                     [
@@ -150,7 +169,7 @@ namespace GH::Pack
                 {
                     Icons[I]->SetContent(
                         SNew(SVerticalBox)
-                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[Pack->Art(Item,32)]
+                        + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[Building::BuildIcons::Material(Choice.Spec.Material,32)]
                         + SVerticalBox::Slot().AutoHeight()
                         [
                             SNew(SBox).WidthOverride(63).HeightOverride(19)

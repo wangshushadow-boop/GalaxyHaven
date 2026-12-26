@@ -21,6 +21,7 @@ namespace GH::Building
         void MarkRejectedSpan(FVector Start,FVector End);
         void MarkOrigin(const FTransform& Floor);
         void MarkAxes(FVector Pivot, FQuat Rotation, int32 Axis);
+        void MarkSnap(const Module::FSnapGuide& Snap, const AActor& Camera);
         void MarkPoint(FVector Position,FLinearColor Tint)
         {
             Boxes.Add({Position,FVector(4.),FQuat::Identity,Tint});
@@ -35,6 +36,8 @@ namespace GH::Building
         {
             uint32 PawnId;
             FVector Position;
+            FVector BuildCenter;
+            double RadiusCm;
             int32 Building, Terrain, Inventory, Tuning;
             int32 Axis, Detail;
             bool bLocked, bGrid, bGuides;

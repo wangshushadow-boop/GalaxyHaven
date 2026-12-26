@@ -50,9 +50,10 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
     if ((Tool != ETool::Repair && !IsShot(Tool)) || Eye.ContainsNaN() ||
         Aim.ContainsNaN() || !Aim.IsNormalized()) return EPlacement::Invalid;
     FHitResult Hit;
-    const auto Mode = Tool == ETool::Repair ? ESiteTrace::Construction : ESiteTrace::Tool;
+    const auto Mode = Tool == ETool::Repair ? ESiteTrace::Construction : ESiteTrace::Shot;
     const auto Ray = PlacementFromTrace(TraceSite(Eye,Aim,Hit,Mode));
-    if (Ray != EPlacement::Ready) return Ray;
+    if (Ray != EPlacement::Ready && (HasAuthority() || Tool != ETool::Repair ||
+        Ray != EPlacement::TooFar || !Hit.bBlockingHit)) return Ray;
     const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
     if (Hit.bStartPenetrating || !Box || !State->HomePieces.IsValidIndex(Box->PieceIndex))
         return EPlacement::Miss;
@@ -67,6 +68,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PlanBlocks(FVector Eye, FVector Aim
     Request.Eye = Eye;
     Request.Aim = Aim;
     CapturePlacementVersions(Request,*State,*GetWorld());
+    if (Ray != EPlacement::Ready) return Ray;
     Out.ModuleHits.Add(Box->PieceIndex);
     if (Tool == ETool::Repair)
     {

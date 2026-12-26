@@ -96,7 +96,7 @@ void SGHPlanetView::SetBuildAction(EGHBuildAction Action)
     PointerState.CancelClick();
     BuildRotation.Reset();
     StrokeStart.Reset();
-    Construction.FocusPoint.Reset();
+    ResetBuildView(bBuilding);
     Construction.ResetIntent();
     PendingShot = 0;
     HitFlash = 0;
@@ -104,7 +104,11 @@ void SGHPlanetView::SetBuildAction(EGHBuildAction Action)
     if (Action == EGHBuildAction::Place) Placement.Axis = GH::Building::FBuildAlignment::StockAxis;
     SurfacePoint.Reset();
     ClearBrush();
-    if (Walker.IsValid() && bBuilding) Walker->Equip(EGHHeldItem::Empty);
+    if (Walker.IsValid() && bBuilding)
+    {
+        Walker->SetBuildMode(true);
+        Walker->Equip(EGHHeldItem::Empty);
+    }
     ClearBuildPreview();
 }
 
@@ -210,16 +214,11 @@ FReply SGHPlanetView::AlignBuild(GH::Building::EAlignmentCommand Command)
     return FReply::Handled().SetUserFocus(SharedThis(this));
 }
 
-FReply SGHPlanetView::RotatePart(int32 Step)
+FReply SGHPlanetView::NextJoint()
 {
-    if (StrokeStart || Construction.Frozen) return FReply::Handled();
-    if (ActionMode == EGHBuildAction::StrikeJoint)
-    {
-        JointIndex = (JointIndex + Step + JointCount) % JointCount;
-        return SelectAction(ActionMode);
-    }
-    RotateBuild(Step * 90);
-    return FReply::Handled().SetUserFocus(SharedThis(this));
+    if (JointCount < 2) return FReply::Handled();
+    JointIndex = (JointIndex + 1) % JointCount;
+    return SelectAction(ActionMode);
 }
 
 int32 SGHPlanetView::SubmitPlacement(const FGHBuildRequest& Request)
@@ -227,7 +226,10 @@ int32 SGHPlanetView::SubmitPlacement(const FGHBuildRequest& Request)
     if (Placements.Pending() || !Walker.IsValid()) return 0;
     const int32 Operation = Walker->SubmitBuild(Request);
     if (Operation)
+    {
+        UnlockPlacement();
         Placements.Await(Operation, FPlatformTime::Seconds() + GH::Debug::Read(Player->GetWorld(), EGHParam::BuildReply));
+    }
     return Operation;
 }
 

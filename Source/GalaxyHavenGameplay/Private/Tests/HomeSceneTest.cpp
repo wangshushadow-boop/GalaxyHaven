@@ -207,7 +207,7 @@ namespace GH::Building
         Intent.Aim = -Foot.Pose().GetUnitAxis(EAxis::Z);
         Intent.Spec.Material = 2;
         Intent.Spec.Shape = EGHShape::Rod4;
-        Intent.FaceOffset = FIntPoint(-10,0);
+        Intent.FaceOffset = FIntPoint(-200,0);
         Intent.Turns = 8;
         FConstructionPlan Plan;
         if (!Test.TestTrue(TEXT("同一支点先试放单根，未超载"),

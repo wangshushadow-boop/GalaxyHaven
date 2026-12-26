@@ -9,7 +9,7 @@ namespace GH::Building::Module
     FBox SolidBounds(const FPiece& Part);
     int32 GroundHeight(const FPiece& Part);
     FQuat GravityFrame(FVector Point);
-    void OffsetOnSurface(FPiece& Part, FIntPoint Steps);
+    void OffsetOnSurface(FPiece& Part, FIntPoint OffsetCm);
     EPlacement Ground(const FHitResult& Hit, int32 Turns, FPiece& Part,
         FQuat Twist = FQuat::Identity, bool bFreeAlign = false);
     FVector GroundOrigin(const FPiece& P);

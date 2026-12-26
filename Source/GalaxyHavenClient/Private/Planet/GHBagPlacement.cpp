@@ -99,7 +99,7 @@ FReply SGHPlanetView::UseHotbar(int32 Slot)
     const auto Choice = Hotbar->Get(Slot);
     if (Choice.IsDesign())
     {
-        if (!Hotbar->Designs().Contains(Choice))
+        if (Hotbar->DesignFor(Choice.Design) != Choice)
             return SelectUnavailable(GH::Building::BuildText::Label(TEXT("组合已变更，请重新绑定"),TEXT("Design changed. Bind it again.")));
         if (bBagOpen)
         {
@@ -144,6 +144,7 @@ FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry, bool bKeepBagOpen, TOptio
     if (bBowHeld || QueuedBow) CancelBowInput();
     if (Entry == EEntry::Stock && Fixed && Fixed->Material)
     {
+        if (Blueprints) Blueprints->SetStock(*Fixed);
         if (ActiveEntry() != Entry || PartSpec != *Fixed)
         {
             const double PreviousLength = ActionMode == EGHBuildAction::Place && Construction.LengthCm ?
@@ -175,7 +176,8 @@ FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry, bool bKeepBagOpen, TOptio
     if (bUseSoil) Entry = EEntry::Fill;
     const auto Hand = GH::Pack::HandItem(Entry);
     if (!Walker.IsValid() || (Entry != EEntry::Empty && Hand == EGHHeldItem::Empty)) return CancelEntry();
-    bBuilding = bShell = false;
+    EndBuildMode();
+    bShell = false;
     Placement = {};
     SetBuildAction(EGHBuildAction::Place);
     Walker->EquipEntry(uint8(Entry));

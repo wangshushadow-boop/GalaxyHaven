@@ -12,6 +12,7 @@ class FGHUnifiedGUITest;
 class FGHBlueprintLibraryTest;
 
 class SGHPlanetView;
+class SBox;
 class SEditableTextBox;
 class SScrollBox;
 class UGHBlueprintComponent;
@@ -28,6 +29,9 @@ namespace GH::Building
         SLATE_END_ARGS()
         void Construct(const FArguments&, SGHPlanetView* Owner);
         FReply Open(bool bCapture = false);
+        TSharedRef<SWidget> HandBadge();
+        void SetStock(const FGHPartSpec& Spec);
+        bool OverBadge(FVector2D Point) const;
         void Report(const FText& Text) { Notice = Text.ToString(); }
         bool Browsing() const { return Mode == EMode::Browse; }
         bool Typing() const;
@@ -49,7 +53,8 @@ namespace GH::Building
         bool Quick() const { return bQuick && Mode == EMode::Place; }
         bool Prepare(const Pack::FBinding& Choice);
         FReply Equip();
-        FReply Wheel(const FPointerEvent& Mouse);
+        FReply SampleGroup(const FPiece& Base);
+        void ClearNudge() { Alignment.FaceOffset = FIntPoint::ZeroValue; NextUpdate = 0; }
         void HoldFree(bool bHeld);
         FBuildAlignment* RotationTarget();
         void RefreshRotation() { NextUpdate = 0; }
@@ -59,12 +64,35 @@ namespace GH::Building
         friend class ::FGHUnifiedGUITest;
         friend class ::FGHBlueprintLibraryTest;
 
-        enum class EMode { Closed, Browse, Capture, Edit, Place };
+        enum class EMode { Closed, Browse, Capture, Edit, Place, Plate };
         enum class ETab { Stock, Personal };
         SGHPlanetView* View = nullptr;
         EMode Mode = EMode::Closed;
         ETab Tab = ETab::Stock;
         uint8 Material = 1;
+        EGHShape StockShape = EGHShape::Rod2;
+        TSharedPtr<SBox> Badge;
+        TSharedRef<SWidget> LengthMenu();
+        // 卡片顺序为三个固定预设，随后是本机组合。使用选材页的材质，直到单独指定。
+        static constexpr int32 PresetCount = 3;
+        uint8 Overrides[PresetCount] = {};
+        int32 Replacing = INDEX_NONE;
+        int32 PendingSet = INDEX_NONE;
+        int32 DesignPage = 0;
+        FReply ChangeMaterial(uint8 Code);
+        FReply UsePreset(int32 Index);
+        void ShowSet(const FBlueprintDesign& Design,const FString& Name);
+        TSharedRef<SWidget> DesignTile(int32 Index, const FBlueprintDesign& Design, const FString& Name);
+        struct FPlate
+        {
+            int32 Rows = 0;
+            bool bVertical = false;
+            int32 LengthCm = 200;
+            uint8 Material = 1;
+        };
+        FPlate HeldPlate, DraftPlate;
+        TSharedRef<SWidget> PlateEditor();
+        FReply EditPlate();
         TOptional<Pack::FBinding> Picking;
         FVector2D PickStart = FVector2D::ZeroVector;
         FReply Pick(const Pack::FBinding& Choice,const FPointerEvent& Mouse);
@@ -114,6 +142,7 @@ namespace GH::Building
         int32 RefitSerial = 0;
         bool bRefitSent = false;
         void RememberSetSize(const FBlueprintDesign& Design);
+        bool PrepareDesign(const FBlueprintDesign& Design, const FString& Name);
         int32 SetSize = 0;
 
         // 保留勾选与编辑前的快照，另存副本或退出均不修改现场。
@@ -160,11 +189,10 @@ namespace GH::Building
         TOptional<FGHBuildRequest> Candidate;
         bool bCandidateReady = false;
         bool MatchesPreview(const FGHBuildRequest& Request) const;
-        FReply Adjust(int32 Step);
         FReply AdjustLayers(int32 Step);
         FReply ConfirmVolume();
         void Poll();
         void Aim(bool bClick);
-        void UpdatePlacement(const AGHGalaxyGameState& Scene, FVector Eye, FVector Aim, bool bClick);
+        void UpdatePlacement(const AGHGalaxyGameState& Scene, FVector Eye, FVector Aim, bool bClick, bool bDrag = false);
     };
 }

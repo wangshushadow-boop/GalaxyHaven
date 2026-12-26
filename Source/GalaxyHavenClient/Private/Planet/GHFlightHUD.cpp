@@ -221,6 +221,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
     PointerIcon = SNew(SFlightPointer,Cyan);
     LinkIcon = SNew(SFlightPointer,Gold);
     const auto BuildBar = BuildPartBar();
+    const auto Catalog = SAssignNew(Blueprints, GH::Building::SBlueprintPanel, this);
     const auto Tools = BuildConstructionBar();
     ConstructionBar = Tools;
 
@@ -252,8 +253,18 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
             SNew(SButton).Tag(TEXT("ResumeLook")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(14,10))
             .Visibility_Lambda([this] { return bWalking && !IsMouseLook() && !bBagOpen ? EVisibility::Visible : EVisibility::Collapsed; })
             .IsFocusable(false).ForegroundColor(Ink).ButtonColorAndOpacity(Cyan)
-            .Text(GH::Building::BuildText::Label(TEXT("恢复环视"),TEXT("Look")))
-            .OnClicked_Lambda([this] { return MouseLook(true); })
+            .Text_Lambda([this]
+            {
+                return BuildCamera.bDetached ?
+                    FText::Format(GH::Building::BuildText::Label(TEXT("{0}  跟随人物"),TEXT("{0}  Follow")),Preferences->Label(EKeys::Home)) :
+                    GH::Building::BuildText::Label(TEXT("恢复环视"),TEXT("Look"));
+            })
+            .OnClicked_Lambda([this]
+            {
+                const bool bLook = !BuildCamera.bDetached;
+                ResetBuildView();
+                return MouseLook(bLook);
+            })
         ]
         + SHorizontalBox::Slot().AutoWidth().Padding(0,0,7,0)
         [
@@ -262,9 +273,11 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
             .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Cyan)
             .Text_Lambda([this]
             {
-                return FText::Format(GH::Building::BuildText::Label(TEXT("{0}  建造"),TEXT("{0}  Build")),Preferences->Label(EKeys::B));
+                return FText::Format(BlueprintActive() && !Blueprints->Quick() ?
+                    GH::Building::BuildText::Label(TEXT("{0}  关闭"),TEXT("{0}  Close")) :
+                    GH::Building::BuildText::Label(TEXT("{0}  建造"),TEXT("{0}  Build")),Preferences->Label(EKeys::B));
             })
-            .OnClicked(this,&SGHPlanetView::ToggleBuildCatalog)
+            .OnClicked(this,&SGHPlanetView::ToggleConstruction)
         ]
         + SHorizontalBox::Slot().AutoWidth().Padding(0,0,7,0)
         [
@@ -363,7 +376,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
             .ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(Ink).Visibility(EVisibility::HitTestInvisible)
             .Text_Lambda([this]
             {
-                if (!Preferences->On(HUDOption::Names) || bBagOpen || !bWalking || !NearbyItem.IsValid() || !NearbyItem->Contents.Count) return FText::GetEmpty();
+                if (!Preferences->On(HUDOption::Names) || bBagOpen || bBuilding || BlueprintActive() ||
+                    !bWalking || !NearbyItem.IsValid() || !NearbyItem->Contents.Count) return FText::GetEmpty();
                 return FText::Format(INVTEXT("{2}{0} × {1}"),GH::Pack::Label(NearbyItem->Contents.Item()),
                     FText::AsNumber(NearbyItem->Contents.Count),Preferences->Hint(INVTEXT("F   拾取 ")));
             })
@@ -466,6 +480,12 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                         ]
                     ]
                 ]
+                + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Bottom)
+                    .Padding(TAttribute<FMargin>::CreateLambda([this]
+                    {
+                        return FMargin(18,0,0,Blueprints->Browsing() ? 8 : 96);
+                    }))
+                [Blueprints->HandBadge()]
                 + SOverlay::Slot()
                 [
                     SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
@@ -497,7 +517,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
         ]
         + SOverlay::Slot()[Pack->DragLayer()]
         + SOverlay::Slot()[BuildCampPanel()]
-        + SOverlay::Slot()[SAssignNew(Blueprints, GH::Building::SBlueprintPanel, this)]
+        + SOverlay::Slot()[Catalog]
         + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(20,0,20,132)
         [
             SNew(SBorder).BorderImage(Frame()).Padding(16,8)
@@ -551,7 +571,8 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
             Stroke({Aim+D*5,Aim+D*(13.f - 3.f*Alpha)}, Gold.CopyWithNewOpacity(Alpha), 2.5f);
     }
     const bool bRanged = HasAimWeapon();
-    const bool bWorkPointer = HasTerrainTool() || ((bBuilding || BlueprintActive()) && CurrentDistance <= NearCameraCm);
+    const bool bWorkPointer = HasTerrainTool() || BuildCamera.Active() ||
+        ((bBuilding || BlueprintActive()) && CurrentDistance <= NearCameraCm);
     if (!BrushHit && IsMouseLook() && (bRanged || bWorkPointer))
     {
         const FVector2f Aim(LocalPointer(AimPoint()));
@@ -610,8 +631,9 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
     const auto Up = Walker->GetActorUpVector();
     const FVector North = FVector::VectorPlaneProject(FVector::UpVector, Up).GetSafeNormal();
     if (North.IsNearlyZero()) return;
+    const FVector& ViewHeading = BuildCamera.Active() ? BuildCamera.Heading : Heading;
     const float Bearing = FMath::UnwindDegrees(float(FMath::RadiansToDegrees(
-        FMath::Atan2(Heading.Dot(Up.Cross(North)), Heading.Dot(North)))));
+        FMath::Atan2(ViewHeading.Dot(Up.Cross(North)), ViewHeading.Dot(North)))));
     const float Center = Size.X * .5f;
     const TCHAR* Directions[] = {TEXT("N"),TEXT("NE"),TEXT("E"),TEXT("SE"),TEXT("S"),TEXT("SW"),TEXT("W"),TEXT("NW")};
     // 自由光标时右上多一个按钮。按实际可用宽度缩短刻度，避免压住方位文字。

@@ -139,7 +139,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         return Advance(4);
     case 4:
         if (!View->Blueprints->Browsing() || View->bBagOpen || View->bCampOpen ||
-            !FindWidget(View->Blueprints.ToSharedRef(),"BuildLength400")) return Fail(TEXT("B 未打开方材页"));
+            !FindWidget(View->Blueprints.ToSharedRef(),"StockMaterial1")) return Fail(TEXT("B 未打开方材页"));
         Capture(TEXT("stock"));
         return Advance(5);
     case 5:
@@ -197,28 +197,44 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         Key(EKeys::I);
         return Advance(21);
     case 8:
+        if (!ClickButton("BuildStock")) return Fail(TEXT("无法从组合切回材料"));
+        return Advance(80);
+    case 80:
+        if (!ClickButton("StockLengthMenu")) return Fail(TEXT("无法打开方材长度菜单"));
+        return Advance(81);
+    case 81:
         if (bBar)
         {
-            A = Center(Player == 1 ? "BuildLength100" : "BuildLength400");
-            B = Center("Hotbar8");
-            Move(A,false);
-            Press(A,true);
-            Move(B,true);
-            Press(B,false);
-            if (View->Hotbar->Get(7) != GH::Pack::FBinding::Stock(1,Player == 1 ? EGHShape::Rod1 : EGHShape::Rod4))
-                return Fail(TEXT("拖动到第八格未保留材质和规格"));
+            if (!ClickButton(Player == 1 ? "BuildLength100" : "BuildLength400"))
+                return Fail(TEXT("快捷栏方材长度选择失败"));
             Key(EKeys::B);
-            Key(EKeys::Eight);
-            if (!View->bBuilding || View->PartSpec != View->Hotbar->Get(7).Spec || Rev || Available != StockBefore)
-                return Fail(TEXT("按 8 未仅切换到相应方材"));
-            UE_LOG(LogTemp,Display,TEXT("NetworkHotbar OK slot8=%s"),Player == 1 ? TEXT("Rod1") : TEXT("Rod4"));
-            return true;
+            return Advance(82);
         }
         if (!ClickButton("BuildLength20")) return Fail(TEXT("方材选择失败"));
         if (!View->bBuilding || View->PartSpec.Shape != EGHShape::Cube || View->BlueprintActive())
             return Fail(TEXT("选择方材后未回到场景"));
         return Advance(9);
+    case 82:
+        A = Center("StockMaterial1");
+        B = Center("Hotbar8");
+        Move(A,false);
+        Press(A,true);
+        Move(B,true);
+        Press(B,false);
+        if (View->Hotbar->Get(7) != GH::Pack::FBinding::Stock(1,Player == 1 ? EGHShape::Rod1 : EGHShape::Rod4))
+            return Fail(TEXT("拖动到第八格未保留材质和规格"));
+        Key(EKeys::B);
+        Key(EKeys::Eight);
+        if (!View->bBuilding || View->PartSpec != View->Hotbar->Get(7).Spec || Rev || Available != StockBefore)
+            return Fail(TEXT("按 8 未仅切换到相应方材"));
+        UE_LOG(LogTemp,Display,TEXT("NetworkHotbar OK slot8=%s"),Player == 1 ? TEXT("Rod1") : TEXT("Rod4"));
+        return true;
     case 9:
+        if (!View->Placement.bShowTools)
+        {
+            if (!ClickButton("BuildTools")) return Fail(TEXT("无法展开建造工具"));
+            return Advance(9);
+        }
         if (bGUI)
         {
             if (!ClickButton("BuildSpan") || View->Placement.Pattern != EGHBuildPattern::Span)
@@ -247,10 +263,12 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         if (!ClickButton("BuildRemove") || View->ActionMode != EGHBuildAction::Dismantle)
             return Fail(TEXT("拆除入口不可用"));
         if (Rev || Available != StockBefore || View->Placements.Pending()) return Fail(TEXT("切换工具发生误操作"));
-        Key(EKeys::B);
+        if (!ClickButton("ChooseBuildItem")) return Fail(TEXT("无法从拆除切换至选材"));
         return Advance(33);
     case 33:
-        if (!ClickButton("BuildLength20") || View->ActionMode != EGHBuildAction::Place)
+        if (!ClickButton("StockMaterial1")) return Fail(TEXT("无法选取木材"));
+        Key(EKeys::B);
+        if (!View->bBuilding || View->ActionMode != EGHBuildAction::Place || View->BlueprintActive())
             return Fail(TEXT("无法结束拆除并重新选材"));
         return Advance(36);
     case 34:
@@ -266,6 +284,11 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
             return Fail(TEXT("取消立体拖建时误退出或误扣库存"));
         return Advance(36);
     case 36:
+        if (!View->Placement.bShowTools)
+        {
+            if (!ClickButton("BuildTools")) return Fail(TEXT("无法展开建造工具"));
+            return Advance(36);
+        }
         if (!ClickButton("BuildLine") || View->Placement.Pattern != EGHBuildPattern::Line)
             return Fail(TEXT("线形控制无法点击"));
         return Advance(10);

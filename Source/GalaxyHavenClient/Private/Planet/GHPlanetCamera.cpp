@@ -137,6 +137,7 @@ FReply SGHPlanetView::ToggleLanding()
     Walker->GetMesh()->SetHiddenInGame(false,true);
     if (!bWalking)
     {
+        BuildCamera.Reset();
         const auto Orbit = (Walker->GetActorLocation() - HomeCenter).Rotation();
         Yaw = Orbit.Yaw;
         Pitch = Orbit.Pitch;
@@ -146,12 +147,96 @@ FReply SGHPlanetView::ToggleLanding()
     return MouseLook(bWalking && !Preferences->On(Setting::Cursor));
 }
 
+void SGHPlanetView::StartBuildCamera()
+{
+    if (BuildCamera.Active() || !Walker.IsValid() || !Camera.IsValid()) return;
+    const FVector Up = -Walker->GetCharacterMovement()->GetGravityDirection();
+    const FVector Forward = Camera->GetActorForwardVector();
+    BuildCamera.Heading = FVector::VectorPlaneProject(Forward,Up).GetSafeNormal(UE_SMALL_NUMBER,Heading);
+    BuildCamera.Elevation = FMath::RadiansToDegrees(FMath::Asin(Forward.Dot(Up)));
+}
+
+void SGHPlanetView::PanBuildCamera(FVector2D Delta)
+{
+    if (!BuildCamera.Active() || !Camera.IsValid()) return;
+    const double Depth = Construction.Focus ?
+        (Construction.Focus->Point - Camera->GetActorLocation()).Dot(Camera->GetActorForwardVector()) : DefaultDistance;
+    const double Fov = Camera->GetCameraComponent()->FieldOfView;
+    const double Width = FMath::Max(1., double(GetTickSpaceGeometry().GetAbsoluteSize().X));
+    const double PerPixel = 2. * FMath::Max(20.,Depth) * FMath::Tan(FMath::DegreesToRadians(Fov*.5)) / Width;
+    BuildCamera.PendingMove += Camera->GetActorQuat().RotateVector(FVector(0., -Delta.X, Delta.Y)) * PerPixel;
+}
+
+FVector SGHPlanetView::BuildCameraPosition(double DeltaSeconds, FVector Up, const FQuat& Look)
+{
+    const auto Area = Walker->GetBuildArea();
+    const FVector Eye = Camera->GetActorLocation();
+    const FVector Current = Area.Clamp(Eye);
+    // 缩小施工范围或从远景进入时，从球心探到新边界，防止直接把眼位放进山体。
+    const bool bOutside = !Eye.Equals(Current);
+    if (bOutside) BuildCamera.ZoomTravel = FVector::ZeroVector;
+    FVector Move = BuildCamera.PendingMove;
+    BuildCamera.PendingMove = FVector::ZeroVector;
+    if (IsBuildFlying())
+    {
+        const auto Axis = [this](FKey Positive,FKey Negative)
+        {
+            return int32(InputBindings.IsDown(Positive)) - int32(InputBindings.IsDown(Negative));
+        };
+        const FVector Direction = Look.GetForwardVector() * Axis(EKeys::W,EKeys::S) +
+            Look.GetRightVector() * Axis(EKeys::D,EKeys::A) + Up * Axis(EKeys::E,EKeys::Q);
+        if (!Direction.IsNearlyZero())
+        {
+            CameraDrag->bMoved = true;
+            const double Speed = InputBindings.IsDown(EKeys::LeftShift) ? 1200. : 400.;
+            Move += Direction.GetClampedToMaxSize(1.) * Speed * DeltaSeconds;
+        }
+    }
+    // 普通滚轮平滑推拉，右键飞行时立即响应，松手不再滑行。
+    const double Alpha = IsBuildFlying() || !Preferences->On(Setting::Smooth) || BuildCamera.ZoomTravel.IsNearlyZero(.01)
+        ? 1. : 1. - FMath::Exp(-Preferences->Get(Setting::Follow) * DeltaSeconds);
+    Move += BuildCamera.ZoomTravel * Alpha;
+    BuildCamera.ZoomTravel *= 1. - Alpha;
+    // 飞行、推拉和平移共用球面投影。越界只限制径向距离，斜向输入仍可沿边界滑行。
+    const FVector Start = bOutside ? Area.Center : Current;
+    const FVector Goal = Area.Clamp(Current + Move);
+    if (Start.Equals(Goal)) return Goal;
+    const auto Probe = FCollisionShape::MakeSphere(float(GH::Debug::Read(Walker->GetWorld(),EGHParam::CameraProbe)));
+    FHitResult Hit;
+    const auto Blocked = [&](FVector From, FVector To)
+    {
+        return Camera->GetWorld()->SweepSingleByObjectType(Hit,From,To,FQuat::Identity,
+            FCollisionObjectQueryParams(ECC_WorldStatic),Probe);
+    };
+    if (!Blocked(Start,Goal)) return Goal;
+    BuildCamera.ZoomTravel = FVector::ZeroVector;
+    const FVector Stop = FMath::Lerp(Start,Goal,Hit.Time);
+    if (bOutside) return Stop;
+    // 一次贴地滑动即可。第二次命中时停在接触点，建筑仍由遮挡透明处理。
+    const FVector Slide = Area.Clamp(Stop + FVector::VectorPlaneProject(Goal - Stop,Hit.Normal));
+    return !Stop.Equals(Slide) && Blocked(Stop,Slide) ? FMath::Lerp(Stop,Slide,Hit.Time) : Slide;
+}
+
 FReply SGHPlanetView::ZoomCamera(double Delta)
 {
     constexpr double MaxZoomMeters = 60000;
     const double Scale = FMath::Pow(Preferences->Get(Setting::Zoom), Delta);
     // 步行只修改跟随目标距离（厘米），全景直接更新轨道高度（米）和镜头。
-    if (bWalking)
+    if (bWalking && BuildCamera.Active() && Camera.IsValid() && Walker.IsValid())
+    {
+        const FVector Eye = Camera->GetActorLocation();
+        const FVector Forward = Camera->GetActorForwardVector();
+        const FVector ToPoint = Construction.Focus ? Construction.Focus->Point - Eye - BuildCamera.ZoomTravel : FVector::ZeroVector;
+        if (IsBuildFlying() || ToPoint.Dot(Forward) <= 0.)
+            BuildCamera.PendingMove += Forward * (DefaultDistance * (1. - Scale));
+        else
+        {
+            const double Distance = ToPoint.Size();
+            const FVector Goal = Construction.Focus->Point - ToPoint.GetSafeNormal() * FMath::Max(20.,Distance * Scale);
+            BuildCamera.ZoomTravel = Walker->GetBuildArea().Clamp(Goal) - Eye;
+        }
+    }
+    else if (bWalking)
         CameraDistance = FMath::Clamp(CameraDistance * Scale, 5., MaxZoomMeters * 100);
     else
     {
@@ -169,17 +254,20 @@ void SGHPlanetView::RotateView(FVector2D Delta)
     if (Preferences->On(Setting::InvertY)) Delta.Y=-Delta.Y;
     const double Sensitivity = Preferences->Get(Setting::Sensitivity) *
         (bAiming ? Preferences->Get(Setting::AimSensitivity) : 1.);
-    if (!LockedTarget.IsValid())
-        Heading = Heading.RotateAngleAxis(FMath::RadiansToDegrees(Delta.X * .006 * Sensitivity), Up);
+    FVector& Direction = BuildCamera.Active() ? BuildCamera.Heading : Heading;
+    double& Tilt = BuildCamera.Active() ? BuildCamera.Elevation : Elevation;
+    if (BuildCamera.Active() || !LockedTarget.IsValid())
+        Direction = Direction.RotateAngleAxis(FMath::RadiansToDegrees(Delta.X * .006 * Sensitivity), Up);
     // 施工时远处的落点对俯角更敏感，浅俯角放慢微调，近处加快向前推的响应。
     double PitchScale = Preferences->Get(Setting::Vertical);
-    if (IsMouseLook() && (bBuilding || HasTerrainTool()) && CurrentDistance <= NearCameraCm)
+    if (!BuildCamera.Active() && IsMouseLook() && (bBuilding || HasTerrainTool()) && CurrentDistance <= NearCameraCm)
     {
         const double Down = -Elevation;
         const double Fine = FMath::SmoothStep(0.,7.,Down) * (1. - FMath::SmoothStep(10.,21.,Down));
         PitchScale *= 1. - .65*Fine + .35*FMath::SmoothStep(21.,36.,Down);
     }
-    Elevation = ClampElevation(World, Elevation - FMath::RadiansToDegrees(Delta.Y * .005 * Sensitivity * PitchScale));
+    const double Requested = Tilt - FMath::RadiansToDegrees(Delta.Y * .005 * Sensitivity * PitchScale);
+    Tilt = BuildCamera.Active() ? FMath::Clamp(Requested,-89.,89.) : ClampElevation(World,Requested);
 }
 
 void SGHPlanetView::FollowCharacter(double DeltaSeconds)
@@ -194,9 +282,13 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
     Elevation = ClampElevation(Walker->GetWorld(), Elevation);
 
     // 对数空间阻尼使从近景到整星的滚轮响应一致。焦点按行星半径从角色过渡到球心。
-    const double LogDelta = FMath::Loge(CameraDistance/CurrentDistance);
-    CurrentDistance = !Preferences->On(Setting::Smooth) || FMath::Abs(LogDelta) < .0001 ? CameraDistance :
-        CurrentDistance * FMath::Exp(LogDelta * (1 - FMath::Exp(-Preferences->Get(Setting::Follow) * DeltaSeconds)));
+    const auto SmoothZoom = [this,DeltaSeconds](double Current, double Goal)
+    {
+        const double LogDelta = FMath::Loge(Goal/Current);
+        return !Preferences->On(Setting::Smooth) || FMath::Abs(LogDelta) < .0001 ? Goal :
+            Current * FMath::Exp(LogDelta * (1 - FMath::Exp(-Preferences->Get(Setting::Follow) * DeltaSeconds)));
+    };
+    CurrentDistance = SmoothZoom(CurrentDistance, CameraDistance);
     const double Scale = FMath::Max(1., Terrain->Radius()/30.);
     const double Focus = FMath::SmoothStep(3500.*Scale,12500.*Scale,CurrentDistance);
     // 朝向随 UE 移动包发送，瞄准时可侧移、倒退而不转身。
@@ -226,6 +318,20 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
         Turn = FMath::UnwindRadians(Turn) * (1. - FMath::Exp(-AimSpeed*DeltaSeconds));
         Heading = FQuat(Up,Turn).RotateVector(Heading);
     }
+    const auto SetEye = [&](FVector Eye, FQuat Rotation, bool bClose)
+    {
+        Camera->SetActorLocationAndRotation(Eye,Rotation);
+        Camera->GetCameraComponent()->SetFieldOfView(float(FMath::Max(1.,Preferences->Get(Setting::Fov) - Tune(EGHParam::AimFov)*AimAlpha)));
+        if (Walker->GetMesh()->bHiddenInGame != bClose) Walker->GetMesh()->SetHiddenInGame(bClose,true);
+    };
+    if (BuildCamera.Active())
+    {
+        BuildCamera.Heading = Transport.RotateVector(BuildCamera.Heading).GetSafeNormal();
+        const FQuat Look = FRotationMatrix::MakeFromXZ(BuildCamera.Heading,Up).ToQuat() *
+            FRotator(BuildCamera.Elevation,0,0).Quaternion();
+        const FVector Eye = BuildCameraPosition(DeltaSeconds,Up,Look);
+        return SetEye(Eye,Look,FMath::PointDistToSegment(Eye, Walker->GetActorLocation(), Target) <= 75.);
+    }
     const FQuat Frame = FRotationMatrix::MakeFromXZ(Heading, Up).ToQuat();
     const FQuat Look = Frame * FRotator(Elevation,0,0).Quaternion();
     // 施工机位只随环视生效，退出后恢复普通机位，仍可用鼠标选点。
@@ -239,19 +345,29 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
             FMath::SmoothStep(110.,360.,Distance);
     }
     const FVector Pivot = FMath::Lerp(Target + Look.GetRightVector()*Shoulder + Look.GetUpVector()*Lift,HomeCenter,Focus);
-    const FVector Desired = Pivot - Look.GetForwardVector()*Distance;
+    FVector Desired = Pivot - Look.GetForwardVector()*Distance;
+    FVector Origin = Target;
+    const bool bWork = UsingBuildView();
+    if (bWork)
+    {
+        // 刚进入施工、还未接管自由相机时，跟随机位也不能越过施工边界。
+        const auto Area = Walker->GetBuildArea();
+        Desired = Area.Clamp(Desired);
+        if (!Area.Contains(Origin)) Origin = Area.Center;
+    }
     // 近景探测整条斜向镜头臂，包括肩侧偏移。遇墙立即拉近，离开后平滑恢复。
     double Limit = 1.;
-    if (CurrentDistance <= NearCameraCm)
+    const bool bProbe = bWork || CurrentDistance <= NearCameraCm;
+    if (bProbe)
     {
         FHitResult Hit;
-        if (Camera->GetWorld()->SweepSingleByChannel(Hit,Target,Desired,FQuat::Identity,ECC_Visibility,
+        if (Camera->GetWorld()->SweepSingleByChannel(Hit,Origin,Desired,FQuat::Identity,ECC_Visibility,
             FCollisionShape::MakeSphere(float(Tune(EGHParam::CameraProbe))),FCollisionQueryParams(SCENE_QUERY_STAT(ExplorerCamera),false,Walker.Get())))
             Limit = Hit.Time;
     }
-    ArmFraction = CurrentDistance > NearCameraCm ? 1. :
+    ArmFraction = !bProbe ? 1. :
         FMath::Min(Limit,FMath::FInterpTo(ArmFraction,1.,DeltaSeconds,Tune(EGHParam::CameraRecover)));
-    const FVector CameraPoint = FMath::Lerp(Target,Desired,ArmFraction);
+    const FVector CameraPoint = FMath::Lerp(Origin,Desired,ArmFraction);
     // 每次实际开枪就抬镜，包括未命中。只偏转本帧视线，不累加到鼠标俯仰或相机臂。
     double Kick = 0.;
     if (IsMouseLook() && HasKeyboardFocus() && !bBuilding)
@@ -260,9 +376,7 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
         if (Kick > 0.)
             if (const auto* FX = Walker->GetWorld()->GetSubsystem<UGHImpactRouter>()) Kick *= FX->ComfortScale();
     }
-    Camera->SetActorLocationAndRotation(CameraPoint,Look * FRotator(Kick,0.,0.).Quaternion());
-    Camera->GetCameraComponent()->SetFieldOfView(float(FMath::Max(1.,Preferences->Get(Setting::Fov) - Tune(EGHParam::AimFov)*AimAlpha)));
-    // 贴墙拉近时连同手中模型一起隐藏。保留收起工具时各组件自身的可见性。
-    const bool bClose = ArmFraction * Distance <= 75;
-    if (Walker->GetMesh()->bHiddenInGame != bClose) Walker->GetMesh()->SetHiddenInGame(bClose,true);
+    const bool bClose = bWork ? FMath::PointDistToSegment(CameraPoint,Walker->GetActorLocation(),Target) <= 75. :
+        ArmFraction * Distance <= 75.;
+    SetEye(CameraPoint,Look * FRotator(Kick,0.,0.).Quaternion(),bClose);
 }

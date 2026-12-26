@@ -36,12 +36,12 @@ namespace GH::Options
             {EKeys::A,TEXT("左移"),TEXT("Move left"),EKeys::Left},
             {EKeys::D,TEXT("右移"),TEXT("Move right"),EKeys::Right},
             {EKeys::SpaceBar,TEXT("跳跃"),TEXT("Jump")},
-            {EKeys::LeftShift,TEXT("快跑"),TEXT("Sprint"),EKeys::RightShift},
+            {EKeys::LeftShift,TEXT("快跑 / 飞行加速"),TEXT("Sprint / flight boost"),EKeys::RightShift},
             {EKeys::LeftControl,TEXT("翻滚"),TEXT("Roll"),EKeys::RightControl},
             {EKeys::C,TEXT("蹲下"),TEXT("Crouch")},
             {EKeys::P,TEXT("环视 / 自由指针"),TEXT("Mouse mode")},
             {EKeys::LeftMouseButton,TEXT("使用 / 攻击 / 放置"),TEXT("Use / attack / place")},
-            {EKeys::RightMouseButton,TEXT("瞄准 / 防御 / 转镜"),TEXT("Aim / guard / orbit")},
+            {EKeys::RightMouseButton,TEXT("瞄准 / 防御 / 按住飞行"),TEXT("Aim / guard / hold to fly")},
             {EKeys::R,TEXT("旋转 / 工具模式"),TEXT("Rotate / tool mode")},
             {EKeys::LeftAlt,TEXT("复位朝向与对齐"),TEXT("Reset orientation and alignment"),EKeys::RightAlt},
             {EKeys::T,TEXT("绞盘"),TEXT("Winch")},
@@ -53,21 +53,21 @@ namespace GH::Options
             {EKeys::Enter,TEXT("确认建造"),TEXT("Confirm build")},
             {EKeys::M,TEXT("星图"),TEXT("Star chart")},
             {EKeys::J,TEXT("营地"),TEXT("Camp")},
-            {EKeys::F,TEXT("拾取"),TEXT("Pick up")},
-            {EKeys::E,TEXT("私人箱子"),TEXT("Chest")},
+            {EKeys::F,TEXT("拾取 / 锁定放置点"),TEXT("Pick up / lock placement")},
+            {EKeys::E,TEXT("私人箱子 / 镜头上升"),TEXT("Chest / camera up")},
             {EKeys::K,TEXT("长剑"),TEXT("Sword")},
             {EKeys::U,TEXT("弓箭"),TEXT("Bow")},
-            {EKeys::Q,TEXT("选择目标"),TEXT("Select target")},
+            {EKeys::Q,TEXT("选择目标 / 镜头下降"),TEXT("Select target / camera down")},
             {EKeys::H,TEXT("上车 / 下车"),TEXT("Mount / dismount")},
             {EKeys::L,TEXT("疾步"),TEXT("Dash")},
-            {EKeys::Home,TEXT("复位镜头"),TEXT("Reset camera")},
+            {EKeys::Home,TEXT("复位镜头 / 恢复跟随"),TEXT("Reset camera / follow")},
             {EKeys::V,TEXT("整星视角"),TEXT("Planet view")},
             {EKeys::F9,TEXT("战斗反馈"),TEXT("Combat feedback")},
 #define GH_SLOT(Key,N) {EKeys::Key,TEXT("快捷栏 " #N),TEXT("Hotbar " #N)},
             GH_SLOT(One,1) GH_SLOT(Two,2) GH_SLOT(Three,3) GH_SLOT(Four,4) GH_SLOT(Five,5)
             GH_SLOT(Six,6) GH_SLOT(Seven,7) GH_SLOT(Eight,8) GH_SLOT(Nine,9) GH_SLOT(Zero,0)
 #undef GH_SLOT
-            {EKeys::MiddleMouseButton,TEXT("取样构件"),TEXT("Sample piece")},
+            {EKeys::MiddleMouseButton,TEXT("取样 / 平移建造镜头"),TEXT("Sample / pan build camera")},
         };
         return Table;
     }

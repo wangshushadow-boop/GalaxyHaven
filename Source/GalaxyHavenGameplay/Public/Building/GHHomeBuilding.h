@@ -106,8 +106,25 @@ namespace GH::Building
 
     GALAXYHAVENGAMEPLAY_API FLoadRules LoadRules(const UWorld& World);
 
-    // 建造射线保留近场一段，覆盖最大施工半径并给命中点留出余量。
-    inline constexpr double ViewRadiusCm = 1300.;
+    // 相机和施工接点共用进入建造时确定的球心。半径随专服调参实时更新。
+    struct FBuildArea
+    {
+        FVector Center;
+        double RadiusCm;
+
+        bool Contains(FVector Point) const
+        {
+            return !Point.ContainsNaN() && FVector::DistSquared(Point,Center) <= FMath::Square(RadiusCm + .001);
+        }
+
+        FVector Clamp(FVector Point) const
+        {
+            return Center + (Point - Center).GetClampedToMaxSize(RadiusCm);
+        }
+
+        // 镜头可在球面上瞄向对侧，额外探测一段以显示越界红框。
+        double TraceLengthCm() const { return 2. * RadiusCm + 3000.; }
+    };
 
     enum class EPart : uint8 { None, Module };
 

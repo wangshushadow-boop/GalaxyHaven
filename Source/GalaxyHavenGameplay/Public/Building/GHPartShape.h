@@ -41,7 +41,14 @@ namespace GH::Building::Module
     GALAXYHAVENGAMEPLAY_API bool Span(FPiece& Part, FVector Start, FVector End,
         FVector StartNormal, FVector EndNormal, FVector SideHint = FVector::ZeroVector);
     GALAXYHAVENGAMEPLAY_API bool Shorten(FPiece& Part, bool bCutStart, double NewLengthCm);
-    GALAXYHAVENGAMEPLAY_API bool SnapPoint(const FPiece& Host, FVector WorldPoint, FVector WorldNormal, FVector& OutWorld);
+    // 仅在本地预览时收集本次选面的有效格点，不写入构件或网络请求。
+    struct FSnapGuide
+    {
+        TArray<FVector> Points;
+        FVector Selected = FVector::ZeroVector;
+    };
+    GALAXYHAVENGAMEPLAY_API bool SnapPoint(const FPiece& Host, FVector WorldPoint, FVector WorldNormal,
+        FVector& OutWorld, FSnapGuide* Guide = nullptr);
 
     // 完整方材使用一个长方体。钻损后的碰撞、绘制和体积由剩余实体决定。
     GALAXYHAVENGAMEPLAY_API TArray<FBoxPart> Boxes(const FPiece& Part);

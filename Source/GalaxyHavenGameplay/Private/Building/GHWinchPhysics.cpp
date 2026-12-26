@@ -214,6 +214,7 @@ void AGHPlanetCharacter::ReleaseWinch(const TCHAR* Reason)
 
 void AGHPlanetCharacter::UnPossessed()
 {
+    BuildCenter.Reset();
     SetDebugSprint(0.f);
     CancelActions();
     ReleaseWinch(TEXT("unpossessed"));

@@ -30,31 +30,29 @@ TSharedRef<SWidget> SGHPlanetView::BuildPartBar()
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(12,0)
         [
             SNew(SButton).Tag(TEXT("ChooseBuildItem")).ButtonStyle(Button()).TextStyle(Action())
+            .Visibility_Lambda([this] { return ActionMode == EGHBuildAction::Place ? EVisibility::Collapsed : EVisibility::Visible; })
             .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Cyan).ContentPadding(FMargin(9,10))
             .Text_Lambda([this] { return FText::Format(GH::Building::BuildText::Label(TEXT("{0}  ·  换件"),TEXT("{0}  ·  Change")), ActiveTool()); })
-            .OnClicked(this,&SGHPlanetView::ToggleBuildCatalog)
+            .OnClicked(this,&SGHPlanetView::ToggleConstruction)
         ]
         + SHorizontalBox::Slot().AutoWidth()
         [
-            SNew(SButton).Tag(TEXT("RotateBuild")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(6,10))
-            .IsFocusable(false).ButtonColorAndOpacity(Ink)
-            .ForegroundColor_Lambda([this]() -> FSlateColor { return IsDestructive() ? Gold : Cyan; })
-            .Visibility_Lambda([this] { return CanRotate() || ActionMode == EGHBuildAction::Winch ?
+            SNew(SButton).Tag(TEXT("BuildAction")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(6,10))
+            .IsFocusable(false).ButtonColorAndOpacity(Ink).ForegroundColor(Cyan)
+            .Visibility_Lambda([this] { return (ActionMode == EGHBuildAction::StrikeJoint && JointCount > 1) || ActionMode == EGHBuildAction::Winch ?
                 EVisibility::Visible : EVisibility::Collapsed; })
-            .IsEnabled_Lambda([this] { return ActionMode == EGHBuildAction::Winch ?
-                Walker.IsValid() && Walker->GetWinch().B.Id : CanRotate(); })
+            .IsEnabled_Lambda([this] { return ActionMode != EGHBuildAction::Winch ||
+                (Walker.IsValid() && Walker->GetWinch().B.Id); })
             .Text_Lambda([this]
             {
                 FText Action;
                 if (ActionMode == EGHBuildAction::Winch)
                     Action = Walker.IsValid() && Walker->GetWinch().bReeling ? INVTEXT("暂停") : INVTEXT("收绳");
-                else if (ActionMode == EGHBuildAction::StrikeJoint)
-                    Action = GH::Building::BuildText::Label(TEXT("下个接头"),TEXT("Next joint"));
-                else Action = GH::Building::BuildText::Label(TEXT("旋转 90°"),TEXT("Rotate 90°"));
+                else Action = GH::Building::BuildText::Label(TEXT("下个接头"),TEXT("Next joint"));
                 return FText::Format(INVTEXT("{0} {1}"),Preferences->Label(EKeys::R),Action);
             })
             .OnClicked_Lambda([this] { return ActionMode == EGHBuildAction::Winch ?
-                ControlWinch(EGHBuildAction::Reel) : RotatePart(); })
+                ControlWinch(EGHBuildAction::Reel) : NextJoint(); })
         ]
         + SHorizontalBox::Slot().AutoWidth()
         [

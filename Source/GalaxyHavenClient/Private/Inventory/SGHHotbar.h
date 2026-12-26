@@ -6,6 +6,7 @@
 class UGHPlayerSettings;
 class SBox;
 class SBorder;
+namespace GH::Building { struct FBlueprintEntry; }
 
 namespace GH::Pack
 {
@@ -25,10 +26,10 @@ namespace GH::Pack
         FBinding Selection(EEntry Item) const { return Bindings->Selection(Item); }
         bool PointAt(FVector2D Point, EEntry Item, bool bFromCatalog = false);
         void ReloadDesigns();
-        FText DesignName(FGuid Id) const { return FText::FromString(DesignNames.FindRef(Id)); }
+        void ReloadDesigns(TConstArrayView<Building::FBlueprintEntry> Entries, FBinding Recolored = {});
+        FBinding DesignFor(FGuid Id) const;
         bool BindChoice(const FBinding& Choice);
         FText Describe(int32 Index) const;
-        const TArray<FBinding>& Designs() const { return DesignKeys; }
         void SetActiveDesign(FBinding Choice) { ActiveDesign = Choice; }
 
         void Drop(EEntry Item);
@@ -44,8 +45,8 @@ namespace GH::Pack
         TSharedPtr<SFieldPack> Pack;
         TSharedPtr<SBorder> Cells[FHotbar::Count];
         TSharedPtr<SBox> Icons[FHotbar::Count];
-        TMap<FGuid,FString> DesignNames;
-        TArray<FBinding> DesignKeys;
+        struct FDesignInfo { FBinding Key; FString Name; };
+        TMap<FGuid,FDesignInfo> Designs;
         FBinding Current, ActiveDesign;
         bool bEnglish = false;
         int32 Version = INDEX_NONE;

@@ -22,6 +22,7 @@ namespace GH::Planet
         TOptional<FLogicalKey> Resolve(const UGHPlayerSettings& Settings, FKey Physical,
             const FModifierKeysState& Mods, bool bDown, bool bRepeat, EBindingContext Context = EBindingContext::World);
         void ReleasePointer(TFunctionRef<void(FKey)> Release);
+        bool IsDown(FKey Key) const { return Pressed.FindKey(Key) != nullptr; }
         void Reset() { Pressed.Reset(); }
 
     private:

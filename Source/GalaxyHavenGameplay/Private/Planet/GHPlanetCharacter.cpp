@@ -197,6 +197,37 @@ void AGHPlanetCharacter::BeginPlay()
     if (!Down.IsNearlyZero()) GetCharacterMovement()->SetGravityDirection(Down);
 }
 
+void AGHPlanetCharacter::SetBuildMode(bool bActive)
+{
+    if (BuildCenter.IsSet() == bActive || !IsLocallyControlled()) return;
+    if (bActive) BuildCenter = GetActorLocation();
+    else BuildCenter.Reset();
+    if (!HasAuthority()) ServerSetBuildMode(bActive, ++BuildSession);
+}
+
+void AGHPlanetCharacter::ServerSetBuildMode_Implementation(bool bActive, uint32 Session)
+{
+    if (!bActive)
+    {
+        BuildCenter.Reset();
+        return;
+    }
+    // 客户端只请求进入，专服从自身角色取位置。重复进入不移动球心。
+    if (!BuildCenter) BuildCenter = GetActorLocation();
+    ClientBuildCenter(Session, *BuildCenter);
+}
+
+void AGHPlanetCharacter::ClientBuildCenter_Implementation(uint32 Session, FVector Center)
+{
+    // 进入时立即使用本地预测。快速退出再进入时，忽略上一轮的回包。
+    if (BuildCenter && Session == BuildSession) BuildCenter = Center;
+}
+
+GH::Building::FBuildArea AGHPlanetCharacter::GetBuildArea() const
+{
+    return {BuildCenter ? *BuildCenter : GetActorLocation(), GH::Debug::Read(GetWorld(), EGHParam::Reach)};
+}
+
 GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim, FHitResult& Hit, ESiteTrace Mode) const
 {
     using namespace GH::Planet;
@@ -206,20 +237,34 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
     const auto* Scene = State ? State->GetHomeScene() : nullptr;
     if (!Scene || !Scene->IsReady() || (!HasAuthority() && !IsLocallyControlled()) || !IsPlayerControlled() ||
         Eye.ContainsNaN() || Aim.ContainsNaN() || !Aim.Normalize()) return EBrushResult::Miss;
-    // 远景地形使用命中点前的短射线。建筑保留角色周围的有限射线，仍逐次复核距离和视线。
-    const double EyeDistanceSq = FVector::DistSquared(Eye,GetActorLocation());
-    if (!bTerrain && EyeDistanceSq > FMath::Square(GH::Building::ViewRadiusCm)) return EBrushResult::Miss;
-    const bool bShortProbe = bTerrain && EyeDistanceSq > FMath::Square(900.);
-    const double ProbeLength = FTerrainBrush::ProbeCm + 2.;
-    const double Reach = GH::Debug::Read(World, bTerrain ? EGHParam::TerrainReach : EGHParam::Reach);
-    if (bShortProbe && EyeDistanceSq > FMath::Square(Reach + ProbeLength))
-        return EBrushResult::Miss;
+    const FVector Body = GetActorLocation();
+    GH::Building::FBuildArea Area{Body, 0.};
+    double RayLength = 3000.;
+    if (bTerrain)
+    {
+        // 远景地形仍使用命中点前的短射线，距离始终相对当前角色。
+        Area.RadiusCm = GH::Debug::Read(World, EGHParam::TerrainReach);
+        const double EyeDistanceSq = FVector::DistSquared(Eye,Body);
+        if (EyeDistanceSq > FMath::Square(900.)) RayLength = FTerrainBrush::ProbeCm + 2.;
+        if (EyeDistanceSq > FMath::Square(Area.RadiusCm + RayLength)) return EBrushResult::Miss;
+    }
+    else if (Mode == ESiteTrace::Shot)
+    {
+        // 手持试射枪仅在建造外使用，保留原来的 12 米射程和第三人称机位余量。
+        Area.RadiusCm = 1200.;
+        if (FVector::DistSquared(Eye,Body) > FMath::Square(Area.RadiusCm + 100.)) return EBrushResult::Miss;
+    }
+    else
+    {
+        Area = GetBuildArea();
+        if (!Area.Contains(Eye)) return EBrushResult::Miss;
+        RayLength = Area.TraceLengthCm();
+    }
     // 地表用三角面作为简单碰撞，活动岩块与残件用组合盒。射线和遮挡检查必须一致。
     FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeBrush), !bTerrain, this);
-    if (!World->LineTraceSingleByChannel(Hit, Eye, Eye + Aim * (bShortProbe ? ProbeLength : 3000.), ECC_Visibility, Query)) return EBrushResult::Miss;
+    if (!World->LineTraceSingleByChannel(Hit, Eye, Eye + Aim * RayLength, ECC_Visibility, Query)) return EBrushResult::Miss;
     const FVector Target = Hit.ImpactPoint;
-    const FVector Body = GetActorLocation();
-    if (FVector::DistSquared(Target, Body) > FMath::Square(Reach)) return EBrushResult::TooFar;
+    if (!Area.Contains(Target)) return EBrushResult::TooFar;
     // 建造以鼠标命中的表面为准，不再从角色肩部向墙顶等落点补射。
     if (Mode == ESiteTrace::Construction) return EBrushResult::Ready;
     // 地形和其他工具仍须从角色位置看得到目标。

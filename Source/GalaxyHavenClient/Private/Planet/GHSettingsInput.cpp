@@ -92,6 +92,8 @@ FReply SGHPlanetView::Dispatch(FKey Physical, const FInputEvent& Event, bool bDo
 
 FReply SGHPlanetView::OnKeyDown(const FGeometry&,const FKeyEvent& Event)
 {
+    // 方向键默认也是 WASD 的别名，锁定时先按物理键处理，保留 WASD 行走。
+    if (!Menu->Active() && NudgePlacement(Event)) return FReply::Handled();
     return Dispatch(Event.GetKey(),Event,true);
 }
 

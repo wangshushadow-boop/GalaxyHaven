@@ -91,6 +91,7 @@ namespace GH::Debug
         else if (!FCString::Strcmp(D.Domain,TEXT("Wildlife"))) Scope = TEXT("全服 · 野兽");
         else if (!FCString::Strcmp(D.Domain,TEXT("Vitals")) || !FCString::Strcmp(D.Domain,TEXT("Movement")))
             Scope = TEXT("全服 · 角色");
+        else if (D.Id == P::Reach) Timing = TEXT("同步后生效");
         else if (D.Id == P::StoneMaxHP || D.Id == P::WoodMaxHP) Scope = TEXT("全服 · 仅积木");
         else if (!FCString::Strcmp(D.Policy,TEXT("新世界"))) Timing = TEXT("保存后下次开服");
         return FString::Printf(TEXT("%s · %s"), Scope, Timing);
@@ -402,6 +403,7 @@ FText SGHDebugPanel::ParameterInfo(EGHParam Id) const
         SourceLabel(D,*Store), *Number(Store->Baseline(Id)), Store->Revision(Id));
     if (Store->SavedDefault(Id) != Store->Baseline(Id)) Info += TEXT("   已保存 ") + Number(Store->SavedDefault(Id));
     Info += TEXT("\n") + ScopeAndTiming(D,*Store) + IndividualValue(D,Component.Get());
+    if (Id == P::Reach) Info += TEXT(" · 以进入建造时的人物位置为中心，半径 ") + Number(Store->Get(Id) / 100.) + TEXT(" 米");
     return FText::FromString(MoveTemp(Info));
 }
 

@@ -16,6 +16,7 @@
 
 void SGHPlanetView::ClearBuildPreview()
 {
+    if (!BlueprintActive() && BuildPin == EBuildPin::None) Construction.Focus.Reset();
     BuildPreview.Reset();
     Placement.PreviewTwist.Reset();
     Construction.Outlines.Clear();

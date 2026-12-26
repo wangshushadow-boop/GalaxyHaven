@@ -1,6 +1,7 @@
 #include "Planet/SGHPlanetView.h"
 #include "Building/GHBuildingDebris.h"
 #include "Building/GHBuildText.h"
+#include "Camera/CameraActor.h"
 #include "Engine/GameViewportClient.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -32,34 +33,25 @@ bool SGHPlanetView::AimRay(FVector2D Position, FVector& Eye, FVector& Aim) const
     Client->GetViewportSize(Pixels);
     const FVector2D Pixel = FVector2D(Geo.AbsoluteToLocal(Position)) * Pixels / FVector2D(Geo.GetLocalSize());
     if (!Player->DeprojectScreenPositionToWorld(Pixel.X, Pixel.Y, Eye, Aim)) return false;
-    if ((!bBuilding && !BlueprintActive()) || !Walker.IsValid()) return true;
-
-    // 截取原相机射线进入施工范围的部分。近场起点随准星移动，不能直接用相机前向代替。
-    constexpr double Radius = GH::Building::ViewRadiusCm - 10.;
-    const FVector ToBody = Walker->GetActorLocation() - Eye;
-    if (ToBody.SizeSquared() <= FMath::Square(Radius)) return true;
-    const double Along = ToBody.Dot(Aim);
-    const double SpanSq = FMath::Square(Radius) - (ToBody - Along * Aim).SizeSquared();
-    if (Along <= 0 || SpanSq <= 0) return false;
-    const FVector Near = Eye + Aim * (Along - FMath::Sqrt(SpanSq));
-    if (Walker->GetWorld()->LineTraceTestByChannel(Eye, Near, ECC_Visibility,
-        FCollisionQueryParams(SCENE_QUERY_STAT(BuildCamera),true,Walker.Get()))) return false;
-    Eye = Near;
+    // 临界位置的近裁面可能已越界。施工从实际眼位发射，保留球外命中供红框预览。
+    if ((bBuilding || BlueprintActive()) && Camera.IsValid()) Eye = Camera->GetActorLocation();
     return true;
 }
 
 FVector SGHPlanetView::DragEndAim(const FGHBuildRequest& Start, FVector Eye, FVector Aim) const
 {
-    // 远景裁线或两点间转动镜头后，都要把终点折回首次选点的视点。
+    // 移动镜头后，把终点折回首次选点的视点。
     if (Eye.Equals(Start.Eye,1.)) return Aim;
     if (Start.Pattern == EGHBuildPattern::Span && !Start.bFreeAlign)
     {
         FGHBuildRequest Point;
-        if (Walker->PreviewSpanPoint(Eye,Aim,Point) == GH::Building::EPlacement::Ready)
+        const auto Result = Walker->PreviewSpanPoint(Eye,Aim,Point);
+        if (Result == GH::Building::EPlacement::Ready || Result == GH::Building::EPlacement::TooFar)
             return (Point.Hit-Start.Eye).GetSafeNormal();
     }
     FHitResult End;
-    const bool bHit = Walker->GetWorld()->LineTraceSingleByChannel(End, Eye, Eye + Aim * 3000., ECC_Visibility,
+    const FVector RayEnd = Eye + Aim * Walker->GetBuildArea().TraceLengthCm();
+    const bool bHit = Walker->GetWorld()->LineTraceSingleByChannel(End, Eye, RayEnd, ECC_Visibility,
         FCollisionQueryParams(SCENE_QUERY_STAT(BuildDrag),true,Walker.Get()));
     const FVector Target = bHit ? End.ImpactPoint : Eye + Aim * (Start.Hit - Eye).Dot(Aim);
     return (Target - Start.Eye).GetSafeNormal();
@@ -130,10 +122,13 @@ void SGHPlanetView::PreviewTarget(FVector2D Position, bool bShot, FGHBuildReques
         return ClearBuildPreview();
     }
     FVector Eye, Aim;
-    if (!AimRay(Position, Eye, Aim))
+    const bool bDrag = StrokeStart && GH::Building::FBuildGesture::Moved(PressPoint,Position,
+        GH::Debug::Read(Player->GetWorld(),EGHParam::BuildPixels),Preferences->Get(GH::Options::EId::Scale));
+    const bool bUsePin = bBuilding && !bPulling && !bDrag;
+    if (!(bUsePin ? PlacementRay(Position,Eye,Aim) : AimRay(Position,Eye,Aim)))
     {
-        if (bBuilding) BrushHint = GH::Building::BuildText::Label(TEXT("请瞄准角色附近的可见位置  ·  Ctrl + 滚轮缩放"),
-            TEXT("Aim at a nearby visible surface  ·  Ctrl + wheel to zoom"));
+        if (bBuilding) BrushHint = GH::Building::BuildText::Label(TEXT("请瞄准可见表面  ·  滚轮缩放"),
+            TEXT("Aim at a visible surface  ·  Wheel to zoom"));
         return ClearBuildPreview();
     }
     const auto& Anchor = StrokeStart;
@@ -147,8 +142,6 @@ void SGHPlanetView::PreviewTarget(FVector2D Position, bool bShot, FGHBuildReques
     if (ActionMode == EGHBuildAction::Place)
     {
         using namespace GH::Building;
-        const bool bDrag = Anchor && FBuildGesture::Moved(PressPoint, Position,
-            GH::Debug::Read(Player->GetWorld(), EGHParam::BuildPixels), Preferences->Get(GH::Options::EId::Scale));
         if (bDrag)
         {
             PreviewPoint = Position;

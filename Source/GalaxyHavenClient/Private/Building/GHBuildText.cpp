@@ -56,7 +56,7 @@ namespace GH::Building::BuildText
         case EPlacement::Miss: return INVTEXT("Aim at a visible surface");
         case EPlacement::Blocked: return INVTEXT("Clear the obstruction");
         case EPlacement::Occupied: return INVTEXT("Occupied. Shift one grid step or select another face");
-        case EPlacement::TooFar: return INVTEXT("Move closer");
+        case EPlacement::TooFar: return INVTEXT("Outside the build area");
         case EPlacement::Shortage: return INVTEXT("Insufficient materials");
         case EPlacement::Stale: return INVTEXT("The site changed. Check the preview again");
         case EPlacement::Buried: return INVTEXT("Piece is completely buried in terrain");

@@ -6,7 +6,6 @@
 #include "Building/GHAssemblyRefit.h"
 #include "Building/GHModuleGround.h"
 #include "Building/GHPartShape.h"
-#include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
@@ -85,7 +84,7 @@ namespace
 {
     // 整组复制以外接尺寸作步幅。选区只算位置，不拥有另一套放置或扣款逻辑。
     EPlacement Offsets(const FBlueprintDesign& Design,const FPiece& Anchor,const FHitResult& Hit,
-        FGHBuildRequest& R,TArray<FVector>& Result)
+        FGHBuildRequest& R,TArray<FVector>& Result,const FBuildArea& Area)
     {
         if (R.EndAim.IsZero()) { Result.Add(FVector::ZeroVector); return EPlacement::Ready; }
         if (!R.EndAim.IsNormalized() || R.Pattern==EGHBuildPattern::Span) return EPlacement::Invalid;
@@ -101,7 +100,8 @@ namespace
         const auto Dir = Anchor.Floor.InverseTransformVectorNoScale(R.EndAim);
         if (FMath::Abs(Dir[W])<.00001 || Size.GetMin()<=0.) return EPlacement::Miss;
         const double T = -Start[W]/Dir[W];
-        if (T<=0. || T>3000.) return EPlacement::Miss;
+        if (T<=0.) return EPlacement::Miss;
+        if (T>Area.TraceLengthCm()) return EPlacement::TooFar;
         const auto Delta = Start+Dir*T;
         if (FMath::Abs(Delta[U])>Size[U]*Construction::MaxPieces ||
             FMath::Abs(Delta[V])>Size[V]*Construction::MaxPieces) return EPlacement::Limit;
@@ -150,6 +150,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     R.InventoryRevision=Bag->GetSnapshot().Revision;
     CapturePlacementVersions(R,*State,*GetWorld());
     const auto& Parts = State->GetHomePieces();
+    const auto Area = Pawn->GetBuildArea();
     if (Refit.Ids.Num())
     {
         if (Refit.Revision!=R.Revision || Refit.Terrain!=R.TerrainRevision) return EPlacement::Stale;
@@ -158,12 +159,11 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         const auto PlacementResult = Blueprint::PlanRefit(*GetWorld(),Parts,Current,Refit.Ids,Refit.Base,
             Refit.Revision,Bag->GetSnapshot().Stock,Out);
         if (PlacementResult!=EPlacement::Ready) return PlacementResult;
-        const auto Limit = FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::Reach));
+        // 现场改组会撤下或移动已有构件，源件及改动后的构件都必须在施工区内。
         const TSet<int32> Selected(Refit.Ids);
-        const auto Location = Pawn->GetActorLocation();
         const auto TooFar = [&](const FPiece& P)
         {
-            return FVector::DistSquared(Location,P.Pose().GetLocation()) > Limit;
+            return !Area.Contains(P.Pose().GetLocation());
         };
         for (const auto& P : Parts)
             if (Selected.Contains(P.Id) && TooFar(P)) return EPlacement::TooFar;
@@ -174,7 +174,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     }
 
     FHitResult Hit;
-    // 整组只在鼠标落点检查施工距离，展开后的零件由 PlanBlueprint 检查碰撞和支撑。
+    // 每组只检查放置接点。展开后的零件由 PlanBlueprint 检查碰撞和支撑。
     const auto Ray = Pawn->TracePlacement(Eye,Aim,Hit,bFreeAlign);
     if (Ray!=EPlacement::Ready && (!Hit.bBlockingHit || PC->HasAuthority())) return Ray;
     R.Eye=Eye;
@@ -189,7 +189,9 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     R.bMirror=bMirror;
     FBlueprintDesign Design;
     FPiece Anchor;
-    auto PlacementResult = Blueprint::FitAssembly(Parts,Hit,Current,R,Anchor,Design,State->GetBuildingGrid());
+    FVector Contact;
+    auto PlacementResult = Blueprint::FitAssembly(Parts,Hit,Current,R,Anchor,Design,Contact,State->GetBuildingGrid(),
+        PC->HasAuthority() ? nullptr : &Out.Snap);
     if (PlacementResult!=EPlacement::Ready)
     {
         if (!PC->HasAuthority() && R.TargetId && PlacementResult==EPlacement::NeedSupport)
@@ -209,7 +211,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         for (const auto& P : Design.Parts) Out.Skipped.Add_GetRef(P).Floor = Floor;
     };
     TArray<FVector> Locations;
-    PlacementResult = Ray==EPlacement::Ready ? Offsets(Design,Anchor,Hit,R,Locations) : Ray;
+    PlacementResult = Ray==EPlacement::Ready ? Offsets(Design,Anchor,Hit,R,Locations,Area) : Ray;
     if (PlacementResult!=EPlacement::Ready)
     {
         ShowRejected(FVector::ZeroVector);
@@ -221,6 +223,13 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     EPlacement Failure = EPlacement::NoChange;
     for (int32 I=0; I<Locations.Num(); ++I)
     {
+        if (!Area.Contains(Contact + Anchor.Floor.TransformVectorNoScale(Locations[I])))
+        {
+            Failure = EPlacement::TooFar;
+            Out.RecordSkip(Failure);
+            if (!PC->HasAuthority()) ShowRejected(Locations[I]);
+            continue;
+        }
         FConstructionPlan Unit;
         FBlueprintDesign Shifted;
         FPiece Seat = Anchor;
@@ -242,7 +251,9 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         if (PlacementResult==EPlacement::Overload)
         {
             // 超载拒绝本次拖放，不能只提交前面已报价的组合。
+            auto Snap = MoveTemp(Out.Snap);
             Out = {};
+            Out.Snap = MoveTemp(Snap);
             Out.Problem = Unit.Problem;
             Out.RecordSkip(PlacementResult,Locations.Num());
             if (PC->IsLocalController())

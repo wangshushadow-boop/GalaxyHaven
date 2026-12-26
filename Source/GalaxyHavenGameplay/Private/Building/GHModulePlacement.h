@@ -35,11 +35,11 @@ namespace GH::Building::Module
     void AutoLinkBatch(TConstArrayView<FPiece> Parts, TArrayView<FPiece> Added, const FBuildingGrid* Grid = nullptr);
     void AlignHeading(const FPiece& Anchor, FPiece& Part);
     EPlacement AlignFace(const FPiece& Host, FVector Point, FVector Normal, int32 Turns, FPiece& Part,
-        FIntPoint FaceOffset, FQuat Twist = FQuat::Identity, bool bFreeAlign = false, bool bManualRotation = false);
+        FIntPoint FaceOffset, FQuat Twist, bool bFreeAlign, bool bManualRotation, FVector* Contact, FSnapGuide* Guide);
     EPlacement Fit(const FPiece& Host, FVector Point, FVector Normal, int32 Turns, FPiece& Part,
         FIntPoint FaceOffset = FIntPoint::ZeroValue, FQuat Twist = FQuat::Identity, bool bFreeAlign = false,
-        bool bManualRotation = false);
+        bool bManualRotation = false, FVector* Contact = nullptr, FSnapGuide* Guide = nullptr);
     EPlacement Preview(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts, const FHitResult& Hit,
         FGHPartSpec Spec, int32 Turns, FPiece& Part, FGHBuildRequest& Request, FText* Hint,
-        FQuat Twist = FQuat::Identity, bool bFreeAlign = false, const FBuildingGrid* Grid = nullptr);
+        FQuat Twist = FQuat::Identity, bool bFreeAlign = false, const FBuildingGrid* Grid = nullptr, FSnapGuide* Guide = nullptr);
 }

@@ -37,14 +37,15 @@ bool FGHStockFitTest::RunTest(const FString&)
         Used.Add(Facing);
     }
     TestTrue(TEXT("沿梁长向错移一格仍贴合"),
-        Fit(8,FIntPoint(1,0)) == EPlacement::Ready && Child.LocalCm.X == 20);
-    TestTrue(TEXT("杆身悬空，不能只靠一条棱连接"),Fit(8,FIntPoint(0,1)) == EPlacement::NeedSupport);
+        Fit(8,FIntPoint(20,0)) == EPlacement::Ready && Child.LocalCm.X == 20);
+    TestTrue(TEXT("杆身悬空，不能只靠一条棱连接"),Fit(8,FIntPoint(0,20)) == EPlacement::NeedSupport);
     FGHBuildRequest Request;
-    Request.FaceOffset = FIntPoint(-1024,1024);
+    constexpr int32 LimitCm = 1024 * Module::PitchCm;
+    Request.FaceOffset = FIntPoint(-LimitCm,LimitCm);
     TestTrue(TEXT("双轴边界"),Request.ValidOffset());
-    Request.FaceOffset.X = 1025;
+    Request.FaceOffset.X = LimitCm+1;
     TestFalse(TEXT("横轴越界"),Request.ValidOffset());
-    Request.FaceOffset = FIntPoint(0,-1025);
+    Request.FaceOffset = FIntPoint(0,-LimitCm-1);
     TestFalse(TEXT("纵轴越界"),Request.ValidOffset());
 
     Host.Twist = FQuat(FVector::UpVector,UE_DOUBLE_PI/6.);

@@ -19,7 +19,7 @@ FText GH::Building::PlacementMessage(EPlacement Result)
     case EPlacement::Conflict: return NSLOCTEXT("GHBuilding", "Conflict", "现场已改变，请检查冲突构件");
     case EPlacement::Limit: return NSLOCTEXT("GHBuilding", "Limit", "组合或批量数量超过上限");
     case EPlacement::Miss: return NSLOCTEXT("GHBuilding", "Miss", "请瞄准地表或已有构件");
-    case EPlacement::TooFar: return NSLOCTEXT("GHBuilding", "Range", "距离过远，请靠近");
+    case EPlacement::TooFar: return NSLOCTEXT("GHBuilding", "Range", "超出施工范围，请调整位置");
     case EPlacement::Blocked: return NSLOCTEXT("GHBuilding", "Blocked", "视线被挡住了");
     case EPlacement::NeedFloor: return NSLOCTEXT("GHBuilding", "Floor", "请选择有效接面");
     case EPlacement::NeedSupport: return NSLOCTEXT("GHBuilding", "Support", "缺少可承重的支点");

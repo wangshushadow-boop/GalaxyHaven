@@ -93,8 +93,10 @@ public:
     bool WasBrushRejected() const { return bRejected; }
     TArray<FIntVector> EditTerrain(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim,
         const FVector* ExpectedHit = nullptr, FText* Feedback = nullptr);
+    void SetBuildMode(bool bActive);
+    GH::Building::FBuildArea GetBuildArea() const;
     GH::Building::EPlacement PreviewSpanPoint(FVector Eye, FVector Aim, FGHBuildRequest& Anchor,
-        bool bFreeAlign = false) const;
+        bool bFreeAlign = false, GH::Building::Module::FSnapGuide* Guide = nullptr) const;
     GH::Building::EPlacement PreviewStock(const FGHBuildRequest& Intent, GH::Building::FConstructionPlan& Plan,
         FGHBuildRequest& Actual, FText* Hint = nullptr) const;
     GH::Building::EPlacement PreviewBuild(FVector Eye, FVector Aim, FGHPartSpec Spec, int32 Turns,
@@ -176,6 +178,13 @@ private:
     UFUNCTION()
     void OnRep_Traversal();
 
+    TOptional<FVector> BuildCenter;
+    uint32 BuildSession = 0;
+    UFUNCTION(Server, Reliable)
+    void ServerSetBuildMode(bool bActive, uint32 Session);
+    UFUNCTION(Client, Reliable)
+    void ClientBuildCenter(uint32 Session, FVector Center);
+
     friend class FGHBuildAuthority;
     GH::Building::EPlacement CommitPlacement(const FGHBuildRequest& Request,
         GH::Building::FConstructionPlan& Plan, int32& PieceId);
@@ -220,7 +229,7 @@ private:
     static AGHPlanetCharacter* Land(APlayerController& Player, FVector Origin, double RadiusCm);
     GH::Building::EPlacement TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit, bool bFreeAlign,
         bool bPreferEnd = false) const;
-    enum class ESiteTrace { Tool, Terrain, Construction };
+    enum class ESiteTrace { Tool, Terrain, Construction, Shot };
     GH::Planet::EBrushResult TraceSite(FVector Eye, FVector Aim, FHitResult& Hit, ESiteTrace Mode = ESiteTrace::Tool) const;
     GH::Building::EPlacement PreviewTarget(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request, ESiteTrace Mode) const;

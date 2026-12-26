@@ -51,8 +51,10 @@ namespace GH::Stock
         TArray<FSegment>& Result, EGHShape Lock)
     {
         using namespace Building::Module;
+        const auto Shapes = Catalog();
         if (Counts.Num() != SlotCount || !ValidMaterial(Material) || !FMath::IsFinite(LengthCm) ||
-            LengthCm <= ContactToleranceCm || LengthCm > 2. * Building::ViewRadiusCm) return false;
+            LengthCm <= ContactToleranceCm || LengthCm > Building::Construction::MaxPieces * Shapes.Last().Size.Z)
+            return false;
         if (const auto One = Choose(Counts,Material,LengthCm,Lock); One != EGHShape::None)
         {
             Result = {{One,0.,LengthCm}};
@@ -60,23 +62,24 @@ namespace GH::Stock
         }
 
         // 四档长度互为整倍数。按损耗从小到大枚举总长，同一总长优先大规格以减少接缝。
-        const auto Shapes = Catalog();
         const int32 Target = FMath::CeilToInt((LengthCm-UE_DOUBLE_SMALL_NUMBER)/PitchCm);
         const int32 Longest = Shapes.Last().Size.Z / PitchCm;
         for (int32 Total = Target; Total < Target + Longest; ++Total)
         {
             int32 Left = Total;
+            int32 Pieces = 0;
             std::array<int32,LengthCount> Selected{};
             for (int32 I = LengthCount-1; I >= 0 && Left; --I)
             {
                 if (Lock != EGHShape::None && Lock != Shapes[I].Shape) continue;
                 const int32 Units = Shapes[I].Size.Z / PitchCm;
                 Selected[I] = FMath::Clamp(Counts[Index(Material,Shapes[I].Shape)],0,Left / Units);
+                Pieces += Selected[I];
                 Left -= Selected[I] * Units;
             }
-            if (Left) continue;
+            if (Left || Pieces > Building::Construction::MaxPieces) continue;
 
-            Result.Reset();
+            Result.Reset(Pieces);
             double Start = 0.;
             for (int32 I = LengthCount-1; I >= 0; --I)
             for (int32 J = 0; J < Selected[I]; ++J)

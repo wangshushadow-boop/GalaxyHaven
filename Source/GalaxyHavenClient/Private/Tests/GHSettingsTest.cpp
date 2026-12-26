@@ -297,7 +297,7 @@ bool FGHSettingsTest::RunTest(const FString&)
             View->AlignBuild(GH::Building::EAlignmentCommand::Right);
             View->AlignBuild(GH::Building::EAlignmentCommand::Down);
             TestTrue(TEXT("方材使用 20 cm 错位步进"),View->PartSpec.Shape == EGHShape::None &&
-                View->Placement.FaceOffset == FIntPoint(1,-1));
+                View->Placement.FaceOffset == FIntPoint(20,-20));
             Tap(EKeys::RightAlt);
             TestTrue(TEXT("备用键复位朝向和错位，保留规格"),View->Placement.FaceOffset == FIntPoint::ZeroValue &&
                 View->PartSpec.Shape == EGHShape::None && !View->Placements.Pending());

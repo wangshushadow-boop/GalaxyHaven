@@ -7,7 +7,7 @@ namespace GH::Building::Blueprint
 {
     EPlacement FitAssembly(TConstArrayView<FPiece> Scene,const FHitResult& Hit,
         const FBlueprintDesign& Source,FGHBuildRequest& Request,FPiece& Anchor,FBlueprintDesign& Design,
-        const FBuildingGrid* Grid = nullptr);
+        FVector& Contact, const FBuildingGrid* Grid, Module::FSnapGuide* Guide);
     void Orient(FPiece& Part, const FTransform& Base, int32 Quarters, bool bMirror);
     bool ValidGroups(const FBlueprintDesign& Design);
     bool CaptureGroups(TConstArrayView<FPiece> Original, FBlueprintDesign& Result);

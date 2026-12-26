@@ -177,11 +177,11 @@ namespace GH::Building::Module
         Part.Floor.AddToTranslation(Normal*Depth);
     }
 
-    void OffsetOnSurface(FPiece& Part, FIntPoint Steps)
+    void OffsetOnSurface(FPiece& Part, FIntPoint OffsetCm)
     {
         FVector Delta = FVector::ZeroVector;
-        Delta[Part.GuideAxis == 0 ? 1 : 0] = double(Steps.X)*PitchCm;
-        Delta[Part.GuideAxis == 2 ? 1 : 2] = double(Steps.Y)*PitchCm;
+        Delta[Part.GuideAxis == 0 ? 1 : 0] = OffsetCm.X;
+        Delta[Part.GuideAxis == 2 ? 1 : 2] = OffsetCm.Y;
         Part.Floor.AddToTranslation(Part.Floor.TransformVectorNoScale(Delta));
     }
 

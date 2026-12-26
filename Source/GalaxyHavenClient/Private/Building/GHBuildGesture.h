@@ -4,6 +4,7 @@
 #include "Input/Reply.h"
 
 class SWidget;
+class SGHPlanetView;
 class UGHPlayerSettings;
 
 namespace GH::Building
@@ -28,19 +29,21 @@ namespace GH::Building
         bool Free() const { return bFree || bOverride; }
         EGHBuildPattern Pattern = EGHBuildPattern::Plane;
         int32 Layers = 1;
-        TSharedRef<SWidget> Modes(TFunction<void()> Update, bool bStock, const UGHPlayerSettings* Preferences);
+        bool bShowTools = false;
+        // 接触面内的偏移统一用厘米，整格移动和微调可以连续叠加。
         FIntPoint FaceOffset = FIntPoint::ZeroValue;
 
-        void Adjust(EAlignmentCommand Command, int32 ResetAxis = 2)
+        void Adjust(EAlignmentCommand Command, int32 ResetAxis = 2, int32 StepCm = Module::PitchCm)
         {
+            constexpr int32 Limit = FGHBuildRequest::MaxOffsetCm;
             switch (Command)
             {
             case EAlignmentCommand::Axis: Turns = (Turns + 8) % 24; break;
             case EAlignmentCommand::Flip: Turns ^= 4; break;
-            case EAlignmentCommand::Left:  FaceOffset.X = FMath::Max(-1024,FaceOffset.X - 1); break;
-            case EAlignmentCommand::Right: FaceOffset.X = FMath::Min(1024,FaceOffset.X + 1); break;
-            case EAlignmentCommand::Up:    FaceOffset.Y = FMath::Min(1024,FaceOffset.Y + 1); break;
-            case EAlignmentCommand::Down:  FaceOffset.Y = FMath::Max(-1024,FaceOffset.Y - 1); break;
+            case EAlignmentCommand::Left:  FaceOffset.X = FMath::Max(-Limit,FaceOffset.X - StepCm); break;
+            case EAlignmentCommand::Right: FaceOffset.X = FMath::Min(Limit,FaceOffset.X + StepCm); break;
+            case EAlignmentCommand::Up:    FaceOffset.Y = FMath::Min(Limit,FaceOffset.Y + StepCm); break;
+            case EAlignmentCommand::Down:  FaceOffset.Y = FMath::Max(-Limit,FaceOffset.Y - StepCm); break;
             case EAlignmentCommand::Auto:
                 FaceOffset = FIntPoint::ZeroValue;
                 PreviewTwist.Reset();
@@ -52,8 +55,9 @@ namespace GH::Building
             }
         }
 
-        FText Description() const;
-        static TSharedRef<SWidget> Controls(TFunction<FReply(EAlignmentCommand)> Click);
+        TSharedRef<SWidget> Controls(bool bStock, TFunction<FReply(EAlignmentCommand)> Align, TFunction<void()> Update);
+        TSharedRef<SWidget> Toolbar(const SGHPlanetView* View, const UGHPlayerSettings* Preferences,
+            TFunction<FText()> Item, TSharedRef<SWidget> Tools);
     };
 
     // 未提交手势只持有按下时的请求。背包拖出永远是单次取物，世界拖动另由投影步距判定。
@@ -63,6 +67,5 @@ namespace GH::Building
         {
             return (B - A).SizeSquared() > FMath::Square(Pixels * Scale);
         }
-
     };
 }

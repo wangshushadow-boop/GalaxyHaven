@@ -5,7 +5,6 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Building/GHBuildGeometry.h"
 #include "Building/GHBuildingDebris.h"
-#include "Debug/GHDebug.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "GameFramework/Controller.h"
@@ -40,7 +39,7 @@ namespace
     using namespace GH::Building;
 
     // 不改变通用瞄准射线。只有建造会把靠近端头的侧面命中提升为端面中心。
-    bool SnapStockEnd(const FPiece& Host, FHitResult& Hit, double Range)
+    bool SnapStockEnd(const FPiece& Host, FHitResult& Hit, double Range, bool bPreferEnd = true)
     {
         const auto Pose = Host.Pose();
         const double Z = Pose.InverseTransformPosition(Hit.ImpactPoint).Z;
@@ -48,6 +47,15 @@ namespace
         if (FMath::IsNearlyZero(Z) || FMath::Abs(Half-FMath::Abs(Z)) > Range+Module::ContactToleranceCm)
             return false;
         const double Sign = FMath::Sign(Z);
+        if (FMath::Abs(Pose.GetUnitAxis(EAxis::Z).Dot(Hit.ImpactNormal)) < 1.-1.e-6)
+        {
+            // 端头吸附不能覆盖侧面首末格的中心，截短件也沿用自身留下的格点。
+            if (!bPreferEnd || Half <= Module::HalfWidth) return false;
+            Module::Solid::FGrid Cells;
+            Module::Solid::Anchors(Host.Spec,1,Cells);
+            const double Last = Sign > 0. ? Cells.Last().Z : Cells[0].Z;
+            if (Sign*(Z-Last) <= Module::ContactToleranceCm) return false;
+        }
         const FVector Tip(0.,0.,Sign*Half);
         if (!Module::Solid::Contains(Host,Tip)) return false;
         Hit.ImpactPoint = Pose.TransformPosition(Tip);
@@ -62,14 +70,14 @@ GH::Building::EPlacement AGHPlanetCharacter::TracePlacement(FVector Eye, FVector
     using namespace GH::Building;
     const auto Ray = PlacementFromTrace(TraceSite(Eye,Aim,Hit,ESiteTrace::Construction));
     const auto* World = GetWorld();
-    if (bFreeAlign || !World || Eye.ContainsNaN() || !Aim.IsNormalized() ||
-        FVector::DistSquared(Eye,GetActorLocation()) > FMath::Square(ViewRadiusCm)) return Ray;
+    if (bFreeAlign || !World || !Aim.IsNormalized()) return Ray;
+    const auto Area = GetBuildArea();
+    if (!Area.Contains(Eye)) return Ray;
     const auto* State = World->GetGameState<AGHGalaxyGameState>();
     if (!State || !State->IsBuildingReady()) return Ray;
     const auto& Parts = State->GetHomePieces();
     const double Range = Tuning(*World).SnapEnterCm;
     if (Range <= 0. || Parts.IsEmpty()) return Ray;
-    const double ReachSq = FMath::Square(GH::Debug::Read(World,EGHParam::Reach));
     const auto HostOf = [&](const UPrimitiveComponent* Component) -> const FPiece*
     {
         const auto* Box = Cast<UGHBuildingBox>(Component);
@@ -80,17 +88,13 @@ GH::Building::EPlacement AGHPlanetCharacter::TracePlacement(FVector Eye, FVector
     // 直接指向的方材优先，不能被旁边另一根的端点抢走。
     if (const auto* Host = HostOf(Hit.GetComponent()))
     {
-        // 只在自动续接长杆时把侧面命中转为端头。方块的四个侧面都要能独立选中。
-        if ((!bPreferEnd || Module::SpanCm(Host->Spec) <= Module::PitchCm) &&
-            FMath::Abs(Host->Pose().GetUnitAxis(EAxis::Z).Dot(Hit.ImpactNormal)) < 1.-1.e-6)
-            return Ray;
-        if (SnapStockEnd(*Host,Hit,Range) && Ray == EPlacement::Ready &&
-            FVector::DistSquared(GetActorLocation(),Hit.ImpactPoint) > ReachSq) return EPlacement::TooFar;
+        if (SnapStockEnd(*Host,Hit,Range,bPreferEnd) && Ray == EPlacement::Ready && !Area.Contains(Hit.ImpactPoint))
+            return EPlacement::TooFar;
         return Ray;
     }
 
     // 略过端头时只查第一处遮挡之前的窄区域。候选必须落在方材截面向外延伸的短柱内。
-    const double Length = Hit.bBlockingHit ? Hit.Distance : 3000.;
+    const double Length = Hit.bBlockingHit ? Hit.Distance : Area.TraceLengthCm();
     if (Length <= 0.) return Ray;
     const FVector Delta = Aim*Length;
     const double Radius = Range+Module::ContactToleranceCm;
@@ -131,7 +135,7 @@ GH::Building::EPlacement AGHPlanetCharacter::TracePlacement(FVector Eye, FVector
             auto Status = PlacementFromTrace(TraceSite(Eye,ProbeAim,Verified,ESiteTrace::Construction));
             if (!Verified.bBlockingHit || HostOf(Verified.GetComponent()) != Host ||
                 !SnapStockEnd(*Host,Verified,Range) || !Verified.ImpactPoint.Equals(Eye+ToTip,.01)) continue;
-            if (Status == EPlacement::Ready && FVector::DistSquared(GetActorLocation(),Verified.ImpactPoint) > ReachSq)
+            if (Status == EPlacement::Ready && !Area.Contains(Verified.ImpactPoint))
                 Status = EPlacement::TooFar;
             BestHit = Verified;
             Result = Status;
@@ -176,7 +180,9 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewTarget(FVector Eye, FVector 
     Plan = {};
     FHitResult Hit;
     const auto Ray = PlacementFromTrace(TraceSite(Eye, Aim, Hit, Mode));
-    if (Ray != EPlacement::Ready) return Ray;
+    // 超出施工区时客户端仍需目标几何画红框，服务端直接拒绝。
+    if (Ray != EPlacement::Ready && (HasAuthority() || Mode != ESiteTrace::Construction ||
+        Ray != EPlacement::TooFar || !Hit.bBlockingHit)) return Ray;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || !State->HomeTerrain || !State->IsBuildingReady() || State->TerrainRevision < 0) return EPlacement::Stale;
     if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent()))
@@ -204,7 +210,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewTarget(FVector Eye, FVector 
     Request.TargetId = Plan.Id;
     Request.Kind = uint8(Plan.Kind);
     CapturePlacementVersions(Request, *State, *GetWorld());
-    return EPlacement::Ready;
+    return Ray;
 }
 
 GH::Building::EPlacement AGHPlanetCharacter::PreviewJoint(FVector Eye, FVector Aim, int32 JointIndex,

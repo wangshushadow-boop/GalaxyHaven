@@ -7,7 +7,7 @@ namespace GH::Building::Blueprint
 {
     EPlacement FitAssembly(TConstArrayView<FPiece> Scene,const FHitResult& Hit,
         const FBlueprintDesign& Source,FGHBuildRequest& R,FPiece& Anchor,FBlueprintDesign& Design,
-        const FBuildingGrid* Grid)
+        FVector& Contact, const FBuildingGrid* Grid, Module::FSnapGuide* Guide)
     {
         if (!Source.CanPlace() || R.Turns>=24 || !R.Twist.IsNormalized()) return EPlacement::Invalid;
         const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
@@ -40,7 +40,7 @@ namespace GH::Building::Blueprint
         if (Box)
         {
             const auto Fit = Module::AlignFace(Anchor,Hit.ImpactPoint,Hit.ImpactNormal,0,Reference,
-                R.FaceOffset,Reference.Twist,true);
+                R.FaceOffset,Reference.Twist,true,false,&Contact,Guide);
             if (Fit!=EPlacement::Ready) return Fit;
         }
         else
@@ -52,6 +52,7 @@ namespace GH::Building::Blueprint
             Anchor = {};
             Anchor.Kind = EPart::Module;
             Anchor.Floor = Reference.Floor;
+            Contact = Anchor.Floor.GetLocation();
         }
         const FVector Offset = FVector(Reference.LocalCm)+Reference.SubCm-Design.Parts[Pivot].Pose().GetLocation();
         for (auto& P : Design.Parts)

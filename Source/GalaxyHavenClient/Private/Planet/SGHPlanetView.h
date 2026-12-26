@@ -8,6 +8,7 @@
 #include "Building/GHConstructionTool.h"
 #include "Planet/GHExplorerSuit.h"
 #include "Planet/GHPlanetInput.h"
+#include "Planet/GHBuildCamera.h"
 #include "Building/GHBuildingView.h"
 #include "Inventory/GHFieldPack.h"
 #include "Inventory/GHHotbar.h"
@@ -41,6 +42,9 @@ public:
     virtual ~SGHPlanetView() override;
     static constexpr float BowReticleY = .45f;
     bool IsMouseLook() const { return bWalking && !bBagOpen && !bCampOpen && PointerState.IsLook(HasMouseCapture()); }
+    bool IsBuildRotating() const { return BuildRotation.IsSet(); }
+    bool IsBuildLocked() const { return BuildPin == EBuildPin::Manual; }
+    bool IsBuildFlying() const { return CameraDrag && CameraDrag->Button == EKeys::RightMouseButton; }
     FReply PressEntry(GH::Pack::EEntry Entry, const FPointerEvent& Mouse);
     FReply ToggleBag(GH::Pack::EPage Page = GH::Pack::EPage::Resume);
     FText PackNotice() const { return BagNotice; }
@@ -65,7 +69,7 @@ private:
     TSharedPtr<GH::Building::SBlueprintPanel> Blueprints;
     bool BlueprintActive() const;
     FReply OpenBlueprints();
-    FReply ToggleBuildCatalog();
+    FReply ToggleConstruction();
     FReply CancelConstruction();
     friend class FGHSettingsTest;
     float SmoothedFPS = 0.f;
@@ -163,6 +167,29 @@ private:
         double TapUntil;
     };
     TOptional<FBuildRotation> BuildRotation;
+    enum class EBuildPin { None, Camera, Manual };
+    EBuildPin BuildPin = EBuildPin::None;
+    struct FCameraDrag
+    {
+        FKey Button;
+        bool bLook;
+        FVector2D Travel = FVector2D::ZeroVector;
+        bool bMoved = false;
+        double PressedAt = FPlatformTime::Seconds();
+    };
+    TOptional<FCameraDrag> CameraDrag;
+    GH::Planet::FBuildCamera BuildCamera;
+    bool UsingBuildView() const;
+    void StartBuildCamera();
+    FVector BuildCameraPosition(double DeltaSeconds, FVector Up, const FQuat& Look);
+    void PanBuildCamera(FVector2D Delta);
+    void PinBuildCamera();
+    void UpdateBuildFocus(const FGHBuildRequest& Request, GH::Building::EPlacement& Result);
+    void ResetBuildView(bool bKeepCamera = false);
+    void UnlockPlacement();
+    bool PlacementRay(FVector2D Position, FVector& Eye, FVector& Aim) const;
+    bool NudgePlacement(const FKeyEvent& Event);
+    FReply EndCameraDrag(const FPointerEvent& Mouse);
     GH::Building::FBuildAlignment* RotationTarget();
     bool HandleRotationKey(const FKeyEvent& Event);
     void RotateBuild(int32 Degrees);
@@ -236,11 +263,13 @@ private:
     void FollowCharacter(double DeltaSeconds = 0);
     void UpdateWalking(float DeltaSeconds);
     void ApplyWalkInput();
+    void StopWalkInput();
     void UpdateBuildFeedback(float DeltaSeconds);
-    void ClearWalkInput();
+    void ClearWalkInput(bool bKeepBuildCamera = false);
     void AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* Start = nullptr);
     void PreviewTarget(FVector2D Position, bool bShot, FGHBuildRequest* Start = nullptr);
     void SetBuildAction(EGHBuildAction Action);
+    void EndBuildMode();
     FReply SelectAction(EGHBuildAction Action);
     FReply ControlWinch(EGHBuildAction Action);
     void AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBuildRequest* Start);
@@ -251,12 +280,7 @@ private:
     {
         return IsShooting() || ActionMode == EGHBuildAction::Dismantle;
     }
-    bool CanRotate() const
-    {
-        return (ActionMode == EGHBuildAction::StrikeJoint && JointCount > 1) ||
-            (ActionMode == EGHBuildAction::Place && Placement.Pattern != EGHBuildPattern::Span);
-    }
-    FReply RotatePart(int32 Step = 1);
+    FReply NextJoint();
     GH::Building::FConstructionTool Construction;
     bool bPassivePreview = false;
     FReply SampleConstruction();
@@ -267,7 +291,6 @@ private:
     TSharedRef<SWidget> BuildAdjustments();
     TSharedPtr<class SHorizontalBox> SpanControls;
     void RefreshSpanControls();
-    bool bOrbitMoved = false;
     void UpdateSection();
     GH::Building::FPlacementSequence Placements;
     int32 SubmitPlacement(const FGHBuildRequest& Request);

@@ -73,22 +73,10 @@ namespace GH::Building
         return FReply::Handled().SetUserFocus(View->AsShared());
     }
 
-    FReply SBlueprintPanel::Wheel(const FPointerEvent& Mouse)
-    {
-        if (!Mouse.GetWheelDelta()) return FReply::Handled();
-        return Adjust(Mouse.GetWheelDelta() > 0 ? 1 : -1);
-    }
-
     FBuildAlignment* SBlueprintPanel::RotationTarget()
     {
         return Mode == EMode::Place && !bPressed && !VolumeBase && !RefitSerial && !Operation && !Typing()
             ? &Alignment : nullptr;
-    }
-
-    FReply SBlueprintPanel::Adjust(int32 Step)
-    {
-        View->RotateBuild(Step * 90);
-        return FReply::Handled();
     }
 
     FReply SBlueprintPanel::Press(const FPointerEvent& Mouse)
@@ -97,7 +85,8 @@ namespace GH::Building
         if (!Aiming() || bPressed || VolumeBase || RefitSerial || Mouse.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Handled();
         const bool bLook = View->IsMouseLook();
         View->PressPoint = View->LastPoint = bLook ? View->AimPoint() : FVector2D(Mouse.GetScreenSpacePosition());
-        if (ChildSlot.GetWidget()->GetCachedGeometry().IsUnderLocation(View->PressPoint)) return FReply::Handled();
+        if (ChildSlot.GetWidget()->GetCachedGeometry().IsUnderLocation(View->PressPoint) ||
+            (!bLook && OverBadge(View->PressPoint))) return FReply::Handled();
         if (Mode == EMode::Place)
         {
             if (Operation || Registering || !bCandidateReady || !Candidate) return FReply::Handled();
@@ -256,7 +245,15 @@ namespace GH::Building
             (Service()->Completed() != QuickSerial || Service()->Result() != EPlacement::Ready)))) return;
         if (RefitSerial) return UpdatePlacement(*Scene,FVector::ZeroVector,FVector::UpVector,bClick);
         if (VolumeBase)
-            return UpdatePlacement(*Scene, VolumeBase->Eye, VolumeBase->Aim, bClick);
+        {
+            if (View->Walker->GetBuildArea().Contains(VolumeBase->Eye))
+                return UpdatePlacement(*Scene, VolumeBase->Eye, VolumeBase->Aim, bClick);
+            VolumeBase.Reset();
+            Alignment.Layers = 1;
+            Candidate.Reset();
+            Notice = BuildText::Reason(EPlacement::TooFar).ToString();
+            Refresh();
+        }
         FVector2D Point = bPressed ? View->LastPoint : View->AimPoint();
         if (!View->IsMouseLook() && !bPressed && ChildSlot.GetWidget()->GetCachedGeometry().IsUnderLocation(Point))
         {
@@ -265,15 +262,18 @@ namespace GH::Building
         }
         else if (!bPressed) SurfacePoint = Point;
         FVector Eye, Direction;
-        if (!View->AimRay(Point, Eye, Direction))
+        const bool bDrag = bPressed && FBuildGesture::Moved(View->PressPoint,View->LastPoint,
+            Debug::Read(Scene->GetWorld(),EGHParam::BuildPixels),View->Preferences->Get(Options::EId::Scale));
+        if (!(bDrag ? View->AimRay(Point,Eye,Direction) : View->PlacementRay(Point,Eye,Direction)))
         {
+            if (View->BuildPin == SGHPlanetView::EBuildPin::None) View->Construction.Focus.Reset();
             Candidate.Reset();
             Preview.Clear();
-            Hint = BuildText::Label(TEXT("请瞄准角色附近的可见位置"),TEXT("Aim at a visible surface nearby")).ToString();
+            Hint = BuildText::Label(TEXT("请瞄准施工范围内的可见表面"),TEXT("Aim at a visible surface within the build area")).ToString();
             return;
         }
         if (Mode == EMode::Capture) UpdateCapture(*Scene, Eye, Direction, bClick);
-        else UpdatePlacement(*Scene, Eye, Direction, bClick);
+        else UpdatePlacement(*Scene, Eye, Direction, bClick, bDrag);
     }
 
     static bool SameAssemblyAnchor(const FGHBuildRequest& Shown, const FGHBuildRequest& Request)
@@ -300,15 +300,13 @@ namespace GH::Building
             (!Locked || SameAssemblyAnchor(*Locked, Request));
     }
 
-    void SBlueprintPanel::UpdatePlacement(const AGHGalaxyGameState& Scene, FVector Eye, FVector Direction, bool bClick)
+    void SBlueprintPanel::UpdatePlacement(const AGHGalaxyGameState& Scene, FVector Eye, FVector Direction, bool bClick, bool bDrag)
     {
         const bool bLocked = Locked && bPressed && !RefitSerial;
         FVector EndAim = VolumeBase ? VolumeBase->EndAim : FVector::ZeroVector;
         if (bLocked)
         {
-            if (FBuildGesture::Moved(View->PressPoint, View->LastPoint,
-                Debug::Read(Scene.GetWorld(),EGHParam::BuildPixels), View->Preferences->Get(Options::EId::Scale)))
-                EndAim = View->DragEndAim(*Locked,Eye,Direction);
+            if (bDrag) EndAim = View->DragEndAim(*Locked,Eye,Direction);
             Eye = Locked->Eye;
             Direction = Locked->Aim;
         }
@@ -320,7 +318,7 @@ namespace GH::Building
         Intent.EndAim = EndAim;
         Intent.Turns = uint8(Alignment.Turns);
         Intent.bMirror = bMirror;
-        Intent.FaceOffset = Alignment.FaceOffset;
+        Intent.FaceOffset = VolumeBase ? VolumeBase->FaceOffset : bLocked ? Locked->FaceOffset : Alignment.FaceOffset;
         Intent.Twist = Alignment.Twist;
         Intent.bFreeAlign = VolumeBase ? VolumeBase->bFreeAlign : bLocked ? Locked->bFreeAlign : Alignment.Free();
         Intent.Pattern = Alignment.Pattern;
@@ -332,6 +330,7 @@ namespace GH::Building
         FGHBuildRequest Request;
         auto Check = Service()->Preview(Intent.Eye,Intent.Aim,Intent.Turns,Intent.bMirror,Plan,Request,Intent.EndAim,
             Intent.FaceOffset,Intent.Twist,Intent.bFreeAlign,Intent.Pattern,Intent.Layers);
+        if (!RefitSerial) View->UpdateBuildFocus(Request,Check);
         if (VolumeBase && Check == EPlacement::Ready && !SameAssemblyAnchor(*VolumeBase,Request))
             Check = EPlacement::Stale;
         if (Locked && Check == EPlacement::Ready && !SameAssemblyAnchor(*Locked, Request))
@@ -356,24 +355,27 @@ namespace GH::Building
         }
         Preview.ReportPreview(bHasRed,RefitSerial ? TEXT("Refit") : TEXT("Blueprint"),Check,Plan,Request);
         const auto& Shown = Parts.IsEmpty() ? Plan.Skipped : Parts;
+        const bool bGuides = View->Preferences->On(Options::EId::Guides);
         if (!Shown.IsEmpty())
         {
-            View->Construction.FocusPoint = Shown[0].Pose().GetLocation();
             Preview.MarkSurface(Shown[0],Scene.GetHomePieces(),View->Preferences->On(Options::EId::Grid),
-                View->Preferences->On(Options::EId::Guides),Color);
+                bGuides && Plan.Snap.Points.IsEmpty(),Color);
             if (View->BuildRotation)
             {
                 const auto& Floor = Shown[0].Floor;
-                Preview.MarkAxes(Request.TargetId ? Request.Hit : Floor.GetLocation(), Floor.GetRotation(), Alignment.Axis);
+                const FVector Pivot = Plan.Snap.Points.IsEmpty() ? (Request.TargetId ? Request.Hit : Floor.GetLocation()) : Plan.Snap.Selected;
+                Preview.MarkAxes(Pivot, Floor.GetRotation(), Alignment.Axis);
             }
         }
-        else View->Construction.FocusPoint.Reset();
+        if (bGuides) Preview.MarkSnap(Plan.Snap,*View->Camera.Get());
         Preview.Show(*View->Camera.Get(),true);
         // 复用件计入完整组数，只有新增件参与报价和损耗计算。
         const int32 Sets = RefitSerial || SetSize <= 0 ? 1 : (Plan.Added.Num() + Plan.ReusedCount) / SetSize;
-        Hint = FText::Format(BuildText::Label(TEXT("{0}    可放 {1} 组    跳过 {2}    缺料 {3}"),
-            TEXT("{0}    Ready {1} sets    Skipped {2}    Short {3}")),
-            Alignment.Description(), bReady ? Sets : 0,Plan.SkippedCount, Plan.Shortage).ToString();
+        Hint = FText::Format(BuildText::Label(TEXT("可放 {0} 组"),TEXT("Ready {0} sets")),bReady ? Sets : 0).ToString();
+        if (Plan.SkippedCount)
+            Hint += FText::Format(BuildText::Label(TEXT("   跳过 {0}"),TEXT("   Skipped {0}")),Plan.SkippedCount).ToString();
+        if (Plan.Shortage)
+            Hint += FText::Format(BuildText::Label(TEXT("   缺料 {0}"),TEXT("   Short {0}")),Plan.Shortage).ToString();
         if (bReady)
         {
             if (Plan.ReusedCount > 0)
@@ -407,6 +409,7 @@ namespace GH::Building
         if (!VolumeBase && Request.Pattern == EGHBuildPattern::Volume && Request.EndAim.IsNormalized())
         {
             VolumeBase = Request;
+            View->UnlockPlacement();
             Notice = BuildText::Label(TEXT("底面已锁定，调整层数后确认"),TEXT("Footprint locked. Adjust layers and confirm.")).ToString();
             Refresh();
             return;
@@ -414,6 +417,7 @@ namespace GH::Building
         Operation = View->SubmitPlacement(*Candidate);
         if (Operation)
         {
+            View->Construction.Focus.Reset();
             if (VolumeBase)
             {
                 VolumeBase.Reset();

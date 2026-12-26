@@ -39,7 +39,13 @@ namespace GH::Building
         }
 
         bool bSection = true;
-        TOptional<FVector> FocusPoint;
+        // 锁定命中射线，不缓存可提交的结果。每次仍由共享规则复算支撑、碰撞和报价。
+        struct FFocus
+        {
+            FVector Eye, Aim, Point;
+            int32 TargetId;
+        };
+        TOptional<FFocus> Focus;
         FBuildingSection Section;
         FBlueprintPreview Outlines;
         FText PreviewHint;

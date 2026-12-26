@@ -178,6 +178,7 @@ void AGHPlanetCharacter::PossessedBy(AController* NewController)
 void AGHPlanetCharacter::OnRep_Controller()
 {
     Super::OnRep_Controller();
+    if (!IsLocallyControlled()) BuildCenter.Reset();
     Abilities->InitAbilityActorInfo(this, this);
 }
 

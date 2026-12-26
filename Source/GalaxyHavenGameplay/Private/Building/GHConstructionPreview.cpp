@@ -5,7 +5,6 @@
 #include "Building/GHModuleGround.h"
 #include "Building/GHPartShape.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -15,16 +14,13 @@ using namespace GH::Building;
 
 namespace GH::Building::Construction
 {
-    // 鼠标射线已经确定起点或两端。展开后仅复核各件的空间和距离，不向中心重复射线检测。
+    // 拖建逐格核对实际位置。跨接的两端都在施工球内时，中间各段也必然在球内。
     static EPlacement CheckWorld(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts,
         const FGHBuildTuning& Settings, FPiece& Part, FText& OccupiedHint)
     {
         const auto& World = *Pawn.GetWorld();
-        const auto Space = Validation::CheckSpace(World,Parts,Part,Settings,Part.bSnappedRoot,0,{},
+        return Validation::CheckSpace(World,Parts,Part,Settings,Part.bSnappedRoot,0,{},
             !Pawn.HasAuthority() && OccupiedHint.IsEmpty() ? &OccupiedHint : nullptr);
-        if (Space != EPlacement::Ready) return Space;
-        return FVector::DistSquared(Pawn.GetActorLocation(),Part.Pose().GetLocation()) >
-            FMath::Square(GH::Debug::Read(&World,EGHParam::Reach)) ? EPlacement::TooFar : EPlacement::Ready;
     }
 
     // 按同一射线平面求线、面、体三种手势的局部格数。数量限额在展开前验证。
@@ -46,7 +42,8 @@ namespace GH::Building::Construction
         const FVector Dir = Origin.Pose().InverseTransformVectorNoScale(R.EndAim);
         if (FMath::Abs(Dir[Axis]) < 1.e-6 || Size.GetMin() <= 0.) return EPlacement::Miss;
         const double T = -Start[Axis]/Dir[Axis];
-        if (T <= 0. || T > 3000.) return EPlacement::TooFar;
+        const auto Area = Pawn.GetBuildArea();
+        if (T <= 0. || T > Area.TraceLengthCm()) return EPlacement::TooFar;
         const FVector Delta = Start+T*Dir;
         R.EndOffset = {FMath::RoundToInt32(Delta[U]/Size[U]), FMath::RoundToInt32(Delta[V]/Size[V])};
         auto& End = R.EndOffset;
@@ -91,7 +88,8 @@ namespace GH::Building::Construction
             else if (!Module::SetCenter(Part,FVector(Origin.LocalCm)+Origin.SubCm+Offset))
                 return EPlacement::Limit;
             // 每个格只生成一次，同批查重和接点在整批展开后统一计算。
-            const auto Status = CheckWorld(Pawn,Parts,Settings,Part,Plan.OccupiedHint);
+            const auto Status = Area.Contains(Part.Pose().GetLocation()) ?
+                CheckWorld(Pawn,Parts,Settings,Part,Plan.OccupiedHint) : EPlacement::TooFar;
             if (Status != EPlacement::Ready)
             {
                 Failure = Status;
@@ -112,24 +110,26 @@ namespace GH::Building::Construction
         return Plan.Added.IsEmpty() ? Failure : EPlacement::Ready;
     }
 
-    static const FPiece* SpanPoint(const TArray<FPiece>& Parts, const FHitResult& Hit, FVector& Point)
+    static const FPiece* SpanPoint(const TArray<FPiece>& Parts, const FHitResult& Hit, FVector& Point,
+        Module::FSnapGuide* Guide = nullptr)
     {
         const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
         if (!Box || !Parts.IsValidIndex(Box->PieceIndex)) return nullptr;
         const auto& Host = Parts[Box->PieceIndex];
-        return Host.Fixed() && Host.Owns(Box) && Module::SnapPoint(Host,Hit.ImpactPoint,Hit.ImpactNormal,Point)
+        return Host.Fixed() && Host.Owns(Box) && Module::SnapPoint(Host,Hit.ImpactPoint,Hit.ImpactNormal,Point,Guide)
             ? &Host : nullptr;
     }
 
     EPlacement Span(const TArray<FPiece>& Parts, const FGHInventorySnapshot& Bag,
         FGHBuildRequest& R, const FHitResult& Start, const FHitResult& End, FConstructionPlan& Plan,
-        const FBuildingGrid* Grid)
+        const FBuildingGrid* Grid, const FBuildArea* Area, Module::FSnapGuide* Guide)
     {
         using namespace GH::Stock;
         FVector A,B;
         const auto* First = SpanPoint(Parts,Start,A);
-        const auto* Last = SpanPoint(Parts,End,B);
+        const auto* Last = SpanPoint(Parts,End,B,Guide);
         if (!First || !Last || First == Last) return EPlacement::NeedSupport;
+        if (Area && (!Area->Contains(A) || !Area->Contains(B))) return EPlacement::TooFar;
         auto Spec = R.Spec;
         FQuat Rotation;
         const FVector Side = !R.Turns && R.Twist.IsIdentity() ? FVector::ZeroVector : First->Floor.TransformVectorNoScale((Module::Orientation(Module::EncodeRotation(R.Turns))*R.Twist).GetAxisX());
@@ -230,24 +230,28 @@ namespace GH::Building::Construction
     }
 }
 
-EPlacement AGHPlanetCharacter::PreviewSpanPoint(FVector Eye, FVector Aim, FGHBuildRequest& Anchor, bool bFreeAlign) const
+EPlacement AGHPlanetCharacter::PreviewSpanPoint(FVector Eye, FVector Aim, FGHBuildRequest& Anchor,
+    bool bFreeAlign, Module::FSnapGuide* Guide) const
 {
     Anchor = {};
+    if (Guide) Guide->Points.Reset();
     FHitResult Hit;
     const auto Ray = TracePlacement(Eye,Aim,Hit,bFreeAlign);
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || !Hit.bBlockingHit || !Hit.GetComponent()) return EPlacement::Miss;
     FVector Point;
-    const auto* Host = Construction::SpanPoint(State->GetHomePieces(),Hit,Point);
+    const auto* Host = Construction::SpanPoint(State->GetHomePieces(),Hit,Point,Guide);
     if (!Host && !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) &&
         !Cast<UGHBuildingBox>(Hit.GetComponent())) return EPlacement::Miss;
     Anchor.Pattern = EGHBuildPattern::Span;
     Anchor.bFreeAlign = bFreeAlign;
     Anchor.Eye = Eye;
     Anchor.Aim = Aim;
+    Anchor.TargetId = Host ? Host->Id : 0;
     Anchor.Hit = Host ? Point : FVector(Hit.ImpactPoint);
     CapturePlacementVersions(Anchor,*State,*GetWorld());
     if (Ray != EPlacement::Ready) return Ray;
+    if (!GetBuildArea().Contains(Anchor.Hit)) return EPlacement::TooFar;
     return Host ? EPlacement::Ready : EPlacement::NeedSupport;
 }
 
@@ -270,6 +274,8 @@ EPlacement AGHPlanetCharacter::PreviewStock(const FGHBuildRequest& Intent,FConst
     {
         FPiece Part;
         auto Status = PreviewDismantle(Intent.Eye,Intent.Aim,Part,R);
+        if (Status == EPlacement::TooFar && Part.Kind == EPart::Module && !Part.GroupId)
+            Plan.Skipped.Add(MoveTemp(Part));
         if (Status != EPlacement::Ready) return Status;
         R.InventoryRevision = Bag.Revision;
         if (Part.Kind != EPart::Module) return EPlacement::Invalid;
@@ -351,13 +357,15 @@ EPlacement AGHPlanetCharacter::PreviewStock(const FGHBuildRequest& Intent,FConst
     R.InventoryRevision = Bag.Revision;
     CapturePlacementVersions(R,*State,*GetWorld());
     const auto Settings = Tuning(*GetWorld());
+    auto* Guide = HasAuthority() ? nullptr : &Plan.Snap;
 
     if (bSpan)
     {
         FHitResult End;
         Status = TracePlacement(R.Eye,R.EndAim,End,R.bFreeAlign);
         if (Status != EPlacement::Ready) return Status;
-        Status = Construction::Span(Parts,Bag,R,Hit,End,Plan,State->GetBuildingGrid());
+        const auto Area = GetBuildArea();
+        Status = Construction::Span(Parts,Bag,R,Hit,End,Plan,State->GetBuildingGrid(),&Area,Guide);
         if (Status != EPlacement::Ready) return Status;
         for (auto& Part : Plan.Added)
         {
@@ -393,7 +401,7 @@ EPlacement AGHPlanetCharacter::PreviewStock(const FGHBuildRequest& Intent,FConst
         }
         FPiece Origin;
         Status = Module::Preview(*this,Parts,Hit,Spec,R.Turns,Origin,R,Hint,R.Twist,R.bFreeAlign,
-            State->GetBuildingGrid());
+            State->GetBuildingGrid(),Guide);
         if (Ray != EPlacement::Ready || bMissingStock)
         {
             if (Hint) *Hint = FText::GetEmpty();
@@ -401,8 +409,7 @@ EPlacement AGHPlanetCharacter::PreviewStock(const FGHBuildRequest& Intent,FConst
         }
         if (R.Pattern == Patterns::One && Status == EPlacement::Ready)
         {
-            if (FVector::DistSquared(Origin.Pose().GetLocation(),GetActorLocation()) >
-                FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::Reach))) Status = EPlacement::TooFar;
+            if (!GetBuildArea().Contains(Origin.Pose().GetLocation())) Status = EPlacement::TooFar;
             else Plan.Added.Add(Origin);
         }
         else if (R.Pattern != Patterns::One && Origin.FloorId &&

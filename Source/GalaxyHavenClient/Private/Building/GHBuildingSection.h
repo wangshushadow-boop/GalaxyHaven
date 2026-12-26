@@ -5,6 +5,7 @@
 
 class AGHGalaxyGameState;
 class UDynamicMeshComponent;
+class UGHBuildingBox;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
 
@@ -14,7 +15,7 @@ namespace GH::Building
     class FBuildingSection
     {
     public:
-        void Update(const AGHGalaxyGameState& State, FVector Target, FVector Camera);
+        void Update(const AGHGalaxyGameState& State, FVector Target, FVector Camera, int32 TargetId);
         void Restore();
 
     private:
@@ -23,9 +24,11 @@ namespace GH::Building
             TWeakObjectPtr<UDynamicMeshComponent> Mesh;
             TStrongObjectPtr<UMaterialInterface> Material;
         };
-        TArray<FFaded> Faded;
-        TWeakObjectPtr<UMaterialInstanceDynamic> Transparent;
+        void Apply(TSet<UGHBuildingBox*> Obstructions);
+        TMap<TWeakObjectPtr<UGHBuildingBox>, FFaded> Faded;
+        TStrongObjectPtr<UMaterialInstanceDynamic> Transparent;
         int32 Revision = INDEX_NONE;
+        int32 LastTargetId = 0;
         FVector LastTarget = FVector::ZeroVector;
         FVector LastEye = FVector::ZeroVector;
     };

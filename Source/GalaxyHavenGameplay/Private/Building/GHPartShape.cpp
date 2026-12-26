@@ -6,11 +6,12 @@ namespace GH::Building::Module
 {
     TConstArrayView<FShapeDefinition> Catalog()
     {
+        const auto Size = [](int32 Cells) { return FIntVector(PitchCm,PitchCm,Cells*PitchCm); };
         static const FShapeDefinition List[] = {
-            {EGHShape::Cube, INVTEXT("20 cm"), {20,20,20}},
-            {EGHShape::Rod1, INVTEXT("1 m"), {20,20,100}},
-            {EGHShape::Rod2, INVTEXT("2 m"), {20,20,200}},
-            {EGHShape::Rod4, INVTEXT("4 m"), {20,20,400}}
+            {EGHShape::Cube, INVTEXT("20 cm"), Size(1)},
+            {EGHShape::Rod1, INVTEXT("1 m"), Size(5)},
+            {EGHShape::Rod2, INVTEXT("2 m"), Size(10)},
+            {EGHShape::Rod4, INVTEXT("4 m"), Size(20)}
         };
         return MakeArrayView(List);
     }

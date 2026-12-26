@@ -43,13 +43,11 @@ void GH::Building::FConstructionTool::SwitchEnd()
 
 void SGHPlanetView::UpdateSection()
 {
-    const bool bTarget = BlueprintActive() ? Blueprints->HasPlacementTarget() :
-        bBuilding && BuildPreview && ActionMode == EGHBuildAction::Place;
-    if (bTarget && Construction.bSection && Construction.FocusPoint && !bBagOpen && !bCampOpen &&
-        Walker.IsValid() && Camera.IsValid() && HasKeyboardFocus())
+    const auto& Focus = Construction.Focus;
+    if (UsingBuildView() && Construction.bSection && Focus && Camera.IsValid() && HasKeyboardFocus())
     {
         if (const auto* State = Walker->GetWorld()->GetGameState<AGHGalaxyGameState>())
-            return Construction.Section.Update(*State,*Construction.FocusPoint,Camera->GetActorLocation());
+            return Construction.Section.Update(*State,Focus->Point,Camera->GetActorLocation(),Focus->TargetId);
     }
     Construction.Section.Restore();
 }
@@ -57,20 +55,25 @@ void SGHPlanetView::UpdateSection()
 FReply SGHPlanetView::SampleConstruction()
 {
     using namespace GH::Building;
-    if (!Walker.IsValid() || StrokeStart || bPulling || PointerState.IsPressed() || (BlueprintActive() && Blueprints->Held())) return FReply::Handled();
+    if (!Walker.IsValid() || StrokeStart || bPulling || PointerState.IsPressed() ||
+        (BlueprintActive() && (!Blueprints->Quick() || Blueprints->Held()))) return FReply::Handled();
     FVector Eye, Aim;
     FHitResult Hit;
     auto* World = Walker->GetWorld();
     const auto* State = World->GetGameState<AGHGalaxyGameState>();
+    const auto Area = Walker->GetBuildArea();
     if (!State || !State->IsBuildingReady() || !AimRay(AimPoint(), Eye, Aim) ||
-        !World->LineTraceSingleByChannel(Hit, Eye, Eye + 3000. * Aim, ECC_Visibility,
+        !World->LineTraceSingleByChannel(Hit, Eye, Eye + Area.TraceLengthCm() * Aim, ECC_Visibility,
             FCollisionQueryParams(SCENE_QUERY_STAT(BuildSample),true,Walker.Get()))) return FReply::Handled();
     const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
     if (!Box || !State->GetHomePieces().IsValidIndex(Box->PieceIndex)) return FReply::Handled();
+    if (!Area.Contains(Hit.ImpactPoint)) return SelectUnavailable(BuildText::Reason(EPlacement::TooFar));
     const auto& Piece = State->GetHomePieces()[Box->PieceIndex];
     if (!Piece.Fixed() || !Piece.Owns(Box)) return FReply::Handled();
     if (Piece.Kind != EPart::Module) return FReply::Handled();
+    if (!Piece.AssemblyPath.IsEmpty() && Blueprints) return Blueprints->SampleGroup(Piece);
     if (BlueprintActive()) Blueprints->Close();
+    UnlockPlacement();
     FGHPartSpec Stock;
     Stock.Shape = Piece.Spec.Shape;
     Stock.Material = Piece.Spec.Material;
@@ -98,6 +101,8 @@ void SGHPlanetView::AimPart(FVector Eye, FVector Aim, FGHBuildRequest* Start)
         FPiece Target;
         FGHBuildRequest Hit;
         const auto Result = Walker->PreviewDismantle(Eye,Aim,Target,Hit);
+        if (Result == EPlacement::TooFar && !Target.GroupId && Target.Kind == EPart::Module)
+            return PreviewStock(Request,Start);
         if (Result != EPlacement::Ready || Target.GroupId || Target.Kind != EPart::Module)
         {
             BrushHint = BuildText::Label(TEXT("请选择单根已安装的方材"),TEXT("Choose a single installed piece"));
@@ -128,7 +133,7 @@ void SGHPlanetView::AimPart(FVector Eye, FVector Aim, FGHBuildRequest* Start)
         Request.Turns = Placement.Turns;
         Request.Twist = Placement.Twist;
         Request.bFreeAlign = Placement.Free();
-        Request.FaceOffset = Placement.FaceOffset;
+        Request.FaceOffset = StrokeStart ? StrokeStart->FaceOffset : Placement.FaceOffset;
         if (Placement.Pattern == EGHBuildPattern::Span)
         {
             Request.Pattern = EGHBuildPattern::Span;
@@ -142,13 +147,17 @@ void SGHPlanetView::AimPart(FVector Eye, FVector Aim, FGHBuildRequest* Start)
                 BuildPreview.Reset();
                 Buildings.HidePreview();
                 FGHBuildRequest Point;
-                const auto Result = Walker->PreviewSpanPoint(Eye,Aim,Point,Placement.Free());
+                Module::FSnapGuide Snap;
+                const auto Result = Walker->PreviewSpanPoint(Eye,Aim,Point,Placement.Free(),
+                    Preferences->On(GH::Options::EId::Guides) ? &Snap : nullptr);
                 const bool bValid = Result == EPlacement::Ready;
                 BrushHint = bValid || Result == EPlacement::Miss ?
                     BuildText::Label(TEXT("单击第一个接点"),TEXT("Pick first connection")) : BuildText::Reason(Result);
                 if (!Camera.IsValid() || Result == EPlacement::Miss) return ClearBuildPreview();
+                Construction.Focus = FConstructionTool::FFocus{Eye,Aim,Point.Hit,Point.TargetId};
                 Construction.PreviewHint = BrushHint;
-                Construction.Outlines.MarkPoint(Point.Hit,bValid ? FLinearColor::Green : FLinearColor::Red);
+                if (bValid && !Snap.Points.IsEmpty()) Construction.Outlines.MarkSnap(Snap,*Camera.Get());
+                else Construction.Outlines.MarkPoint(Point.Hit,bValid ? FLinearColor::Green : FLinearColor::Red);
                 Construction.Outlines.ReportPreview(!bValid,TEXT("SpanPoint"),Result,{},Point);
                 return Construction.Outlines.Show(*Camera.Get(),true);
             }
@@ -157,6 +166,8 @@ void SGHPlanetView::AimPart(FVector Eye, FVector Aim, FGHBuildRequest* Start)
             Request.Eye = Construction.Anchor->Eye;
             Request.Aim = Construction.Anchor->Aim;
             Request.EndAim = DragEndAim(*Construction.Anchor,Eye,Aim);
+            if (BuildPin == EBuildPin::None)
+                Construction.Focus = FConstructionTool::FFocus{Eye,Aim,Construction.Anchor->Hit,Construction.Anchor->TargetId};
         }
         else
         {
@@ -208,6 +219,7 @@ void SGHPlanetView::PreviewStock(const FGHBuildRequest& Input, FGHBuildRequest* 
     FGHBuildRequest Actual;
     FText Hint;
     auto Result = Walker->PreviewStock(Intent,Plan,Actual,&Hint);
+    if (Intent.Pattern != EGHBuildPattern::Span) UpdateBuildFocus(Actual,Result);
     const auto* Lock = StrokeStart ? &*StrokeStart : Construction.Frozen ? &*Construction.Frozen : nullptr;
     if (Lock && Result == EPlacement::Ready && (Lock->Revision != Actual.Revision ||
         Lock->TerrainRevision != Actual.TerrainRevision || Lock->InventoryRevision != Actual.InventoryRevision ||
@@ -259,40 +271,39 @@ void SGHPlanetView::PreviewStock(const FGHBuildRequest& Input, FGHBuildRequest* 
     for (const auto& Part : Plan.Updated) Construction.Outlines.Add(Part,Color);
     for (int32 Index : Plan.Retired)
         if (Parts.IsValidIndex(Index)) Construction.Outlines.Add(Parts[Index],Color);
+    const bool bGuides = Preferences->On(GH::Options::EId::Guides);
+    const bool bSnap = bGuides && !Plan.Snap.Points.IsEmpty();
     if (!Plan.Added.IsEmpty())
     {
         const auto& First = Plan.Added[0];
-        Construction.FocusPoint = First.Pose().GetLocation();
-        GH::Debug::ObservePlacement(*Walker->GetWorld(),First.HostId,*Construction.FocusPoint);
+        GH::Debug::ObservePlacement(*Walker->GetWorld(),First.HostId,First.Pose().GetLocation());
         for (int32 I=0; I<Plan.Added.Num(); ++I)
             Construction.Outlines.Add(Plan.Added[I],Color,Construction.Frozen &&
                 Intent.Pattern == EGHBuildPattern::Span && I == Construction.Segment);
         if (Intent.Pattern == EGHBuildPattern::Span)
         {
             const auto& Last = Plan.Added.Last();
-            Construction.Outlines.MarkPoint(First.Pose().TransformPosition(FVector(0.,0.,-.5*Module::SpanCm(First.Spec))),Color);
-            Construction.Outlines.MarkPoint(Last.Pose().TransformPosition(FVector(0.,0.,.5*Module::SpanCm(Last.Spec))),Color);
+            if (!Construction.Anchor)
+                Construction.Outlines.MarkPoint(First.Pose().TransformPosition(FVector(0.,0.,-.5*Module::SpanCm(First.Spec))),Color);
+            if (!bSnap)
+                Construction.Outlines.MarkPoint(Last.Pose().TransformPosition(FVector(0.,0.,.5*Module::SpanCm(Last.Spec))),Color);
         }
-        Construction.Outlines.MarkSurface(First,Parts,Preferences->On(GH::Options::EId::Grid),
-            Preferences->On(GH::Options::EId::Guides),Color);
-    }
-    else if (bPlacing && !Plan.Skipped.IsEmpty())
-    {
-        const auto& First = Plan.Skipped[0];
-        Construction.FocusPoint = First.Pose().GetLocation();
-        Construction.Outlines.MarkSurface(First,Parts,Preferences->On(GH::Options::EId::Grid),
-            Preferences->On(GH::Options::EId::Guides),FLinearColor::Red);
     }
     const auto& Shown = Plan.Added.IsEmpty() ? Plan.Skipped : Plan.Added;
+    if (!Shown.IsEmpty() && (bPlacing || !Plan.Added.IsEmpty()))
+        Construction.Outlines.MarkSurface(Shown[0],Parts,Preferences->On(GH::Options::EId::Grid),
+            bGuides && !bSnap,Plan.Added.IsEmpty() ? FLinearColor::Red : Color);
     if (bPlacing && Intent.Pattern != EGHBuildPattern::Span && !Shown.IsEmpty() && Shown[0].FloorId)
     {
         Placement.PreviewTwist = Shown[0].Twist;
         if (BuildRotation)
         {
             const auto& Floor = Shown[0].Floor;
-            Construction.Outlines.MarkAxes(Actual.TargetId ? Actual.Hit : Floor.GetLocation(), Floor.GetRotation(), Placement.Axis);
+            const FVector Pivot = Plan.Snap.Points.IsEmpty() ? (Actual.TargetId ? Actual.Hit : Floor.GetLocation()) : Plan.Snap.Selected;
+            Construction.Outlines.MarkAxes(Pivot, Floor.GetRotation(), Placement.Axis);
         }
     }
+    if (bSnap) Construction.Outlines.MarkSnap(Plan.Snap,*Camera.Get());
     Construction.Outlines.Show(*Camera.Get(),bPlacing);
     const bool bRejected = !bReady && (Construction.Anchor || !Plan.Added.IsEmpty() ||
         !Plan.Updated.IsEmpty() || !Plan.Retired.IsEmpty());
@@ -361,8 +372,12 @@ void SGHPlanetView::PreviewStock(const FGHBuildRequest& Input, FGHBuildRequest* 
             Length += Module::SpanCm(Part.Spec);
         }
         if (bMeasure) Construction.SpanCm = Length;
-        Detail = FText::Format(BuildText::Label(TEXT("可放 {0} 根 · {1} cm · 跳过 {2} · 缺料 {3}"),
-            TEXT("Ready {0} · {1} cm · skipped {2} · short {3}")),Plan.Added.Num(),Length,Plan.SkippedCount,Plan.Shortage).ToString();
+        Detail = FText::Format(BuildText::Label(TEXT("可放 {0} 根 · {1} cm"),
+            TEXT("Ready {0} · {1} cm")),Plan.Added.Num(),Length).ToString();
+        if (Plan.SkippedCount)
+            Detail += FText::Format(BuildText::Label(TEXT(" · 跳过 {0}"),TEXT(" · skipped {0}")),Plan.SkippedCount).ToString();
+        if (Plan.Shortage)
+            Detail += FText::Format(BuildText::Label(TEXT(" · 缺料 {0}"),TEXT(" · short {0}")),Plan.Shortage).ToString();
         Detail += TEXT("   ") + SBlueprintPanel::CostText(Plan.Cost);
         Detail += BuildText::Loss(Plan.Cost,Length);
     }
@@ -382,12 +397,15 @@ void SGHPlanetView::PreviewStock(const FGHBuildRequest& Input, FGHBuildRequest* 
 FReply SGHPlanetView::PickSpan(FVector2D Point)
 {
     FVector Eye,Aim;
-    if (!AimRay(Point,Eye,Aim) || !Walker.IsValid()) return FReply::Handled();
+    if (!PlacementRay(Point,Eye,Aim) || !Walker.IsValid()) return FReply::Handled();
     if (!Construction.Anchor)
     {
         FGHBuildRequest Anchor;
         if (Walker->PreviewSpanPoint(Eye,Aim,Anchor,Placement.Free()) == GH::Building::EPlacement::Ready)
+        {
             Construction.Anchor = Anchor;
+            UnlockPlacement();
+        }
         return FReply::Handled();
     }
     const auto Shown = BuildPreview;

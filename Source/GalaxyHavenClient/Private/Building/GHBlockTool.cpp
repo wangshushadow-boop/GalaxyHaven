@@ -60,6 +60,8 @@ void SGHPlanetView::AimBlock(FVector Eye, FVector Aim, FVector2D Position, FGHBu
     {
         BrushHint = Result == EPlacement::Miss || Result == EPlacement::NeedFloor ?
             BuildText::Label(TEXT("请瞄准已建好的零件"),TEXT("Aim at a placed piece")) : BuildText::Reason(Result);
+        if (Block::IsShot(Mode) && Result == EPlacement::TooFar)
+            BrushHint = BuildText::Label(TEXT("超出试射射程"),TEXT("Out of firing range"));
         if (!Request.TargetId || !Module::ValidSpec(Plan.Spec)) return Buildings.HidePreview();
         bShowBlocked = true;
         return Buildings.ShowPreview(*Camera.Get(), TerrainMaterial.Get(), Plan, EOutline::Blocked);

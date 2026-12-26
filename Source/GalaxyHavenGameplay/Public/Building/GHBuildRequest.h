@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Building/GHHomeBuilding.h"
+#include "Building/GHPartShape.h"
 #include "GHBuildRequest.generated.h"
 
 UENUM()
@@ -72,13 +72,15 @@ struct FGHBuildRequest
     UPROPERTY()
     FIntVector LocalCm = FIntVector::ZeroValue;
 
-    // 面内调整量按两条切轴记录步数。服务端独立求交并复算落点。
+    // 按接触面的两条切轴记录厘米偏移。服务端独立求交并复算落点。
     UPROPERTY()
     FIntPoint FaceOffset = FIntPoint::ZeroValue;
 
+    static constexpr int32 MaxOffsetCm = 1024 * GH::Building::Module::PitchCm;
     bool ValidOffset() const
     {
-        return FaceOffset.X >= -1024 && FaceOffset.X <= 1024 && FaceOffset.Y >= -1024 && FaceOffset.Y <= 1024;
+        return FaceOffset.X >= -MaxOffsetCm && FaceOffset.X <= MaxOffsetCm &&
+            FaceOffset.Y >= -MaxOffsetCm && FaceOffset.Y <= MaxOffsetCm;
     }
 
     UPROPERTY()
