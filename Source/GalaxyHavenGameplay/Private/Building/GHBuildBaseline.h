@@ -6,7 +6,7 @@
 #include "Building/GHConstruction.h"
 
 struct FGHInventorySnapshot;
-namespace gametools::destruction { struct CollapsePlan; }
+namespace gametools::destruction { struct CollapsePlan; class StructureSolver; }
 
 namespace GH::Building::Baseline
 {
@@ -20,6 +20,10 @@ namespace GH::Building::Baseline
         double Start = 0.;
         double Contacts = 0., Structure = 0., Commit = 0., Copy = 0., Validate = 0., Install = 0.;
         int64 Copied = 0, Scanned = 0, Pairs = 0, OldPairs = 0, Nodes = 0, Edges = 0, Rounds = 0;
+        // 无世界的矩阵借用本组求解器。Passes 含最终确认轮，Rounds 沿用断裂记录数。
+        gametools::destruction::StructureSolver* Solver = nullptr;
+        double Graph = 0., Solve = 0., Compare = 0.;
+        int64 GraphBuilds = 0, GraphHits = 0, GraphBytes = 0, Passes = 0, Folded = 0, Differences = 0;
         // 同一笔拖建累计布局构造、命中和内部候选对，缓存容量只取峰值。
         int64 LayoutBuilds = 0, LayoutHits = 0, LayoutPairs = 0, LayoutBytes = 0;
         int32 Added = 0, Updated = 0, Retired = 0, Reused = 0, Skipped = 0, Shortage = 0, Risk = 0;

@@ -307,6 +307,8 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 开发自动化构建可用 `GH_VOXEL_COMPARE=1` 开启[单件钻孔对照](Source/GalaxyHavenGameplay/Private/Building/GHVoxelDrill.cpp)。能精确落在 5 cm 网格上的构件临时转成材料格，按同一刀盒切削，再回盒与原结果比较。正式施工、碰撞和同步仍使用原规格与有序余盒，保留 128 盒上限。默认关闭，实际收益待测。
 
+[承载结算](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp)在同一世界的游戏线程复用最近一次支撑图，锚点、自重和承载上限按当前构件重算。预览只判断首轮，施工保留每轮撤锚、断边和脱落组。开发自动化构建可用 `GH_SUPPORT_COMPARE=1` 额外对照单接口分支，编辑分组不参与受力分区。
+
 建造框架优化使用 [P0 行为与性能基线](Tests/BuildingBaseline.md)。通过 `--build-baseline` 按场景记录裁决、库存、结构变化与分段耗时，使用 [building_baseline.py](Tests/building_baseline.py) 离线比较两个版本。
 
 在项目根目录执行以下命令。使用当前 Editor 构建启动独立专用服和客户端。完整用例及断言见 [journey_building.py](Tests/journey_building.py)。
@@ -696,6 +698,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 | [方材选配](Source/GalaxyHavenGameplay/Private/Building/GHStockSelection.cpp) | 优先选够长的最短整根，需拼接时依次减少损耗和接缝，整组预占 | 材质与规格表、构件几何、报价和扣料 |
 | [方材实体](Source/GalaxyHavenGameplay/Private/Building/GHStockSolid.cpp)与[接触](Source/GalaxyHavenGameplay/Private/Building/GHStockContacts.cpp) | 有向盒分离轴判定、交集边界、截面裁剪、相向凸面求交、点投影和共边检测 | 厘米坐标与位姿、容差、原材面号与格点、钻孔余块、穿插截面选择、接头分组和断口历史 |
 | [方材与蓝图拖建](Source/GalaxyHavenGameplay/Private/Building/GHDragPlane.h) | 直线锁轴、阵列格数、件数上限和逐格偏移 | 选择投影面、取整、换算步幅，方材逐件检查、蓝图整组检查 |
+| [支撑与分载](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp) | 有向支撑图索引、最优路径、整数分载及连锁失效 | 选取影响域、识别接面与地锚、计算自重和容量、映射现场槽位并提交 |
 | [组合层级](Source/GalaxyHavenGameplay/Private/Building/GHAssemblyGroups.cpp)与[编辑](Source/GalaxyHavenGameplay/Private/Building/GHAssemblyEdit.cpp) | 父子关系与路径预算、现场路径展开和重建、成组与拆组、提取、嵌入和替换时的编号映射 | 实例编号、基准件和位姿、支点重映射、碰撞复核、现场损伤、蓝图编解码与专服提交 |
 | [生产工单](Source/GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp) | 按开工时的用量决定完工领成品或中途失厂退原料 | 设施支撑复核、计时和库存提交，整单成功入包后确认领取 |
 

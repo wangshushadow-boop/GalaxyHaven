@@ -26,6 +26,10 @@ def _matrix(log):
         values = _fields(line, "initial final removed copied changed domain groups warmup n "
                                "first_ms median_ms p95_ms max_ms peak_visible_bytes "
                                "p95_copy_ms p95_contacts_ms p95_structure_ms scanned pairs old_pairs edges rounds fracture")
+        if " p95_graph_ms=" in line:
+            values.update(_fields(line, "first_graph_ms first_solve_ms first_compare_ms p95_graph_ms p95_solve_ms "
+                                        "p95_compare_ms total_graph_builds total_graph_hits peak_graph_bytes "
+                                        "total_passes total_folded total_differences"))
         key = f"{scene}/{values['initial']}/{op}"
         if key in behavior or values["n"] <= 0:
             raise ValueError(f"结构性能样本重复或为空 {key}")
@@ -61,11 +65,11 @@ def _summary(rows):
     result = dict(n=len(rows), first_ms=elapsed[0], median_ms=median(elapsed), max_ms=max(elapsed))
     for key in rows[0]:
         # 容量取组内峰值。体素工作区按单件单次对照计，不累加各次临时内存。
-        if key in ("layout_bytes", "work_bytes"):
+        if key in ("layout_bytes", "work_bytes", "graph_bytes"):
             result["peak_" + key] = max(row[key] for row in rows)
             continue
-        # 首次构造可能只发生一次。累计次数和候选对，避免分位数漏掉冷启动。
-        if key.startswith("layout_"):
+        # 冷启动或求解差异可能只发生一次，不能用分位数代替累计次数。
+        if key.startswith("layout_") or key in ("graph_builds", "graph_hits", "passes", "folded", "differences"):
             result["total_" + key] = sum(row[key] for row in rows)
             continue
         values = sorted(row[key] for row in rows)
@@ -136,6 +140,8 @@ def _network(logs, case, with_rpc):
                            "nodes edges rounds validate_ms install_ms old_pairs")
             if " layout_builds=" in line:
                 fields += " layout_builds layout_hits layout_pairs layout_bytes"
+            if " graph_ms=" in line:
+                fields += " graph_ms solve_ms compare_ms graph_builds graph_hits graph_bytes passes folded differences"
             samples[group].append(_fields(line, fields))
             if phase == "authority" and role == "Server":
                 op = tags | _fields(line, "added updated retired reused skipped shortage risk plan fracture before_stock after_stock")

@@ -10,6 +10,7 @@
 #include "Building/GHStockSolid.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/GHSupportTest.h"
+#include <gametools/destruction/solver.hpp>
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHStockStructureTest,"GalaxyHaven.Building.StockStructure",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
@@ -233,7 +234,10 @@ namespace GH::Building::StockBaseline
         const bool bPost = Op == EOperation::Post, bCollapse = Op == EOperation::Collapse;
         constexpr int32 Warmup = 3, Samples = 20;
         TArray<double> Times, CopyTimes, ContactTimes, StructureTimes;
-        double First = 0.;
+        TArray<double> GraphTimes, SolveTimes, CompareTimes;
+        gametools::destruction::StructureSolver Solver;
+        double First = 0., FirstGraph = 0., FirstSolve = 0., FirstCompare = 0.;
+        int64 Builds = 0, Hits = 0, GraphBytes = 0, Passes = 0, Folded = 0, Differences = 0;
         uint64 Peak = 0;
         int64 Scanned = 0, Pairs = 0, OldPairs = 0, Edges = 0, Rounds = 0;
         uint32 Fracture = 0;
@@ -242,6 +246,7 @@ namespace GH::Building::StockBaseline
         for (int32 I = -Warmup-1; I < Samples; ++I)
         {
             Baseline::FSample Sample;
+            Sample.Solver = &Solver;
             const double Begin = FPlatformTime::Seconds();
             FStructureEdit Edit;
             TArray<TArray<int32>> Groups;
@@ -287,6 +292,9 @@ namespace GH::Building::StockBaseline
             if (I == -Warmup-1)
             {
                 First = Elapsed;
+                FirstGraph = Sample.Graph*1000.;
+                FirstSolve = Sample.Solve*1000.;
+                FirstCompare = Sample.Compare*1000.;
                 Scanned = Sample.Scanned;
                 Pairs = Sample.Pairs;
                 OldPairs = Sample.OldPairs;
@@ -295,24 +303,36 @@ namespace GH::Building::StockBaseline
                 Fracture = Sample.Fracture;
             }
             if (Sample.Fracture != Fracture || Sample.Rounds != Rounds) return false;
+            // 计数与峰值包含首样和预热，避免漏掉首次建图或偶发对照差异。
+            Builds += Sample.GraphBuilds;
+            Hits += Sample.GraphHits;
+            GraphBytes = FMath::Max(GraphBytes,Sample.GraphBytes);
+            Passes += Sample.Passes;
+            Folded += Sample.Folded;
+            Differences += Sample.Differences;
             if (I < 0) continue;
             Times.Add(Elapsed);
             CopyTimes.Add(Sample.Copy*1000.);
             ContactTimes.Add(Sample.Contacts*1000.);
             StructureTimes.Add(Sample.Structure*1000.);
+            GraphTimes.Add(Sample.Graph*1000.);
+            SolveTimes.Add(Sample.Solve*1000.);
+            CompareTimes.Add(Sample.Compare*1000.);
             Peak = FMath::Max(Peak,VisibleBytes(Model,Changed,Groups));
         }
-        Times.Sort();
-        CopyTimes.Sort();
-        ContactTimes.Sort();
-        StructureTimes.Sort();
+        for (auto* Series : {&Times,&CopyTimes,&ContactTimes,&StructureTimes,&GraphTimes,&SolveTimes,&CompareTimes})
+            Series->Sort();
         constexpr int32 P95 = (Samples*95+99)/100-1;
         UE_LOG(LogTemp,Display,TEXT("StockPerf baseline scene=%s op=%s initial=%d final=%d removed=%d copied=%d changed=%d domain=%d groups=%d ")
             TEXT("warmup=%d n=%d first_ms=%.6f median_ms=%.6f p95_ms=%.6f max_ms=%.6f peak_visible_bytes=%llu ")
-            TEXT("p95_copy_ms=%.6f p95_contacts_ms=%.6f p95_structure_ms=%.6f scanned=%lld pairs=%lld old_pairs=%lld edges=%lld rounds=%lld fracture=%u"),
+            TEXT("p95_copy_ms=%.6f p95_contacts_ms=%.6f p95_structure_ms=%.6f scanned=%lld pairs=%lld old_pairs=%lld edges=%lld rounds=%lld fracture=%u ")
+            TEXT("first_graph_ms=%.6f first_solve_ms=%.6f first_compare_ms=%.6f p95_graph_ms=%.6f p95_solve_ms=%.6f p95_compare_ms=%.6f ")
+            TEXT("total_graph_builds=%lld total_graph_hits=%lld peak_graph_bytes=%lld total_passes=%lld total_folded=%lld total_differences=%lld"),
             SceneName,OpName,Count,Final,Scene == EScene::History ? Count-BaySize : 0,Copied,
             Affected,Domain,GroupCount,Warmup,Samples,First,.5*(Times[(Samples-1)/2]+Times[Samples/2]),Times[P95],Times.Last(),Peak,
-            CopyTimes[P95],ContactTimes[P95],StructureTimes[P95],Scanned,Pairs,OldPairs,Edges,Rounds,Fracture);
+            CopyTimes[P95],ContactTimes[P95],StructureTimes[P95],Scanned,Pairs,OldPairs,Edges,Rounds,Fracture,
+            FirstGraph,FirstSolve,FirstCompare,GraphTimes[P95],SolveTimes[P95],CompareTimes[P95],
+            Builds,Hits,GraphBytes,Passes,Folded,Differences);
         return true;
     }
 

@@ -9,7 +9,8 @@
 #include "Building/GHBlockMaterial.h"
 #include "Building/GHBuildingState.h"
 #include "Containers/LruCache.h"
-#include <gametools/destruction/collapse.hpp>
+#include "HAL/PlatformMisc.h"
+#include <gametools/destruction/solver.hpp>
 
 namespace GH::Building
 {
@@ -84,7 +85,7 @@ namespace GH::Building
         return Id != Upper.Id && Fixed() && Upper.Fixed() && Module::Supports(*this,Upper);
     }
 
-    // 只缓存完好接头的几何承载上限。地锚、载荷、倍率和连通性每次都按当前模型计算。
+    // 世界内复用完好接头几何和最近一张支撑图。地锚、载荷、倍率与连通性每次按当前模型计算。
     struct FJointCache
     {
         struct FShape
@@ -100,6 +101,7 @@ namespace GH::Building
         };
         TLruCache<int32,FShape> Shapes{16384};
         TLruCache<uint64,FJoint> Joints{65536};
+        gametools::destruction::StructureSolver Solver;
         uint64 Serial = 0;
 
         uint64 Observe(const FPiece& P)
@@ -143,9 +145,14 @@ namespace GH::Building
             std::vector<D::StabilityEdge> Links;
             std::vector<D::EdgeCapacity> Strength;
             std::vector<D::NodeLoad> Weights;
+            std::optional<D::StructureSolver> Local;
+            D::StructureSolver* Solver = nullptr;
 
             bool Build(const auto& Parts, int32 Count, const int32* Members, FLoadRules Rules)
             {
+#if WITH_DEV_AUTOMATION_TESTS
+                Baseline::FStage GraphTime(&Baseline::FSample::Graph);
+#endif
                 if (!FMath::IsFinite(Rules.Scale) || Rules.Scale <= 0.) return false;
                 const auto Newton = [](double KN) { return uint64(FMath::RoundToInt64(KN*1000.)); };
                 const auto* State = IsInGameThread() ? Rules.State.Get() : nullptr;
@@ -193,22 +200,70 @@ namespace GH::Building
                         Strength.push_back({Key,Newton(Limit*Rules.Scale)});
                     }
                 }
+                // 现场槽位只在本次试算有效。求解器仅按编号、端点及方向复用索引。
+                if (Cache) Solver = &Cache->Solver;
 #if WITH_DEV_AUTOMATION_TESTS
+                static const bool bCold = FPlatformMisc::GetEnvironmentVariable(TEXT("GH_NO_SUPPORT_CACHE")) == TEXT("1");
                 if (auto* Sample = Baseline::FSample::Current)
                 {
                     Sample->Nodes += int64(Nodes.size());
                     Sample->Edges += int64(Links.size());
+                    if (!Solver) Solver = Sample->Solver;
+                }
+                if (bCold) Solver = nullptr;
+#endif
+                if (!Solver) Solver = &Local.emplace();
+                return Solver->prepare(Nodes,Links) == D::StabilityStatus::Success;
+            }
+
+            auto Run(auto Calculate)
+            {
+#if WITH_DEV_AUTOMATION_TESTS
+                Baseline::FStage SolveTime(&Baseline::FSample::Solve);
+#endif
+                auto Result = Calculate(*Solver);
+#if WITH_DEV_AUTOMATION_TESTS
+                SolveTime.Stop();
+                auto* Sample = Baseline::FSample::Current;
+                const auto Stats = Solver->stats();
+                if (Sample)
+                {
+                    Sample->GraphBuilds += !Stats.reused;
+                    Sample->GraphHits += Stats.reused;
+                    Sample->GraphBytes = FMath::Max(Sample->GraphBytes,int64(Solver->reserved_bytes()));
+                    Sample->Passes += int64(Stats.passes);
+                }
+                static const bool bCompare = FPlatformMisc::GetEnvironmentVariable(TEXT("GH_SUPPORT_COMPARE")) == TEXT("1");
+                if (bCompare)
+                {
+                    // 独立冷建图，逐轮对照分支折叠，再与正式首轮结果或完整连锁计划逐项比较。
+                    Baseline::FStage CompareTime(&Baseline::FSample::Compare);
+                    D::StructureSolver Trial(true);
+                    const bool bSame = Trial.prepare(Nodes,Links) == D::StabilityStatus::Success &&
+                        Calculate(Trial) == Result && Trial.stats().passes == Stats.passes;
+                    const auto Detail = Trial.stats();
+                    const int64 Differences = int64(Detail.differences) + int64(!bSame);
+                    if (Sample)
+                    {
+                        Sample->Folded += int64(Detail.folded);
+                        Sample->Differences += Differences;
+                    }
+                    if (Differences)
+                        UE_LOG(LogTemp,Warning,TEXT("StockPerf support nodes=%d edges=%d differences=%lld"),
+                            int32(Nodes.size()),int32(Links.size()),Differences);
                 }
 #endif
-                return true;
+                return Result;
             }
 
             D::CollapsePlan Solve(const auto& Parts, const TArray<int32>& Members, FLoadRules Rules)
             {
                 if (!Build(Parts,Members.Num(),Members.GetData(),Rules)) return {D::CollapseStatus::InvalidInput};
                 // 每一轮至少撤锚、断边或让一个节点失去输入支撑，另留一轮确认收敛。
-                return D::plan_collapse(Nodes,Anchors,Links,Weights,Strength,{},{},
-                    Nodes.size()+Anchors.size()+Links.size()+1);
+                return Run([&](D::StructureSolver& Graph)
+                {
+                    return Graph.collapse(Anchors,Weights,Strength,{},{},Nodes.size()+Anchors.size()+Links.size()+1);
+                });
             }
         };
     }
@@ -222,7 +277,11 @@ namespace GH::Building
         Baseline::FStage StructureTime(&Baseline::FSample::Structure);
 #endif
         if (!Graph.Build(Parts,Parts.Num(),nullptr,Rules)) return EPlacement::Invalid;
-        const auto Support = D::analyze_stability(Graph.Nodes,Graph.Anchors,Graph.Links);
+        const auto Result = Graph.Run([&](D::StructureSolver& Solver)
+        {
+            return Solver.inspect(Graph.Anchors,Graph.Weights,Graph.Strength);
+        });
+        const auto& Support = Result.support;
         if (Support.status != D::StabilityStatus::Success) return EPlacement::Invalid;
         if (!Support.detached_groups.empty())
         {
@@ -235,7 +294,7 @@ namespace GH::Building
             return EPlacement::NeedSupport;
         }
         // 放置遇到首轮过载即拒绝，复用刚算出的支撑路径，无须推演拒绝之后的连锁坍塌。
-        const auto LoadResult = D::analyze_load(Support,Graph.Weights,Graph.Strength);
+        const auto& LoadResult = Result.load;
         if (LoadResult.status != D::LoadStatus::Success) return EPlacement::Invalid;
         Problem = !LoadResult.overloaded_nodes.empty() ? int32(LoadResult.overloaded_nodes.front()) :
             !LoadResult.overloaded_edges.empty() ? JointUpperId(LoadResult.overloaded_edges.front()) : 0;
