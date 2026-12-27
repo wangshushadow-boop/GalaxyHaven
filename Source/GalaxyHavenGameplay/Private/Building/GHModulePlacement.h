@@ -20,6 +20,8 @@ namespace GH::Building::Module
         FVector Normal;
         double Area;
         TArray<FVector,TInlineAllocator<8>> Outline;
+
+        bool operator==(const FContactPatch&) const = default;
     };
     using FContactPatches = TArray<FContactPatch,TInlineAllocator<2>>;
     using FContactGroups = TArray<FContactPatches,TInlineAllocator<1>>;

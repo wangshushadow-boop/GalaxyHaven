@@ -60,10 +60,11 @@ def _summary(rows):
     elapsed = [row["elapsed_ms"] for row in rows]
     result = dict(n=len(rows), first_ms=elapsed[0], median_ms=median(elapsed), max_ms=max(elapsed))
     for key in rows[0]:
-        # 首次构造可能只发生一次。累计次数和候选对，避免分位数漏掉冷启动。
-        if key == "layout_bytes":
-            result["peak_layout_bytes"] = max(row[key] for row in rows)
+        # 容量取组内峰值。体素工作区按单件单次对照计，不累加各次临时内存。
+        if key in ("layout_bytes", "work_bytes"):
+            result["peak_" + key] = max(row[key] for row in rows)
             continue
+        # 首次构造可能只发生一次。累计次数和候选对，避免分位数漏掉冷启动。
         if key.startswith("layout_"):
             result["total_" + key] = sum(row[key] for row in rows)
             continue
@@ -71,6 +72,21 @@ def _summary(rows):
         label = "p95_ms" if key == "elapsed_ms" else "p95_" + key
         result[label] = values[math.ceil(.95*len(values))-1]
     return result
+
+
+def _voxel(logs):
+    samples = defaultdict(list)
+    for role, log in logs.items():
+        for line in re.findall(r"StockPerf voxel (.*)", log):
+            status = re.search(r"\bstatus=(\w+)\b", line)
+            if not status:
+                raise ValueError(f"{role} 体素对照缺少状态")
+            values = _fields(line, "before ordered first scene after cells boxes components changed elapsed_ms box_ms "
+                                   "encode_ms edit_ms label_ms merge_ms verify_ms work_bytes")
+            group = f"{role}/voxel/status={status[1]}/" + "/".join(
+                f"{key}={values.pop(key)}" for key in ("before", "ordered", "first", "scene"))
+            samples[group].append(values)
+    return {key: _summary(rows) for key, rows in samples.items()}
 
 
 def _traffic(log, with_rpc):
@@ -172,6 +188,7 @@ def capture(session, case, clients, output, config):
             behavior, poses, performance = _network(logs, case, config["build_traffic"])
         else:
             raise ValueError(f"不支持的建造场景 {case}")
+        performance.update(_voxel(logs))
     except KeyError as exc:
         raise ValueError(f"{case} 缺少采样字段 {exc}") from exc
     data = dict(case=case, config=config, behavior=behavior, poses=poses, performance=performance)

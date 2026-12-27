@@ -305,6 +305,8 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 已登记的个人蓝图保留[只读设计与布局索引](Source/GalaxyHavenGameplay/Private/Building/GHBlueprintLayout.cpp)。重复预览和拖建复用父组映射、相对位姿与内部接触候选。每组独立分配编号，接地、实际接头、库存与承载按当前现场复核。改动一组不会写回模板或其他实例。
 
+开发自动化构建可用 `GH_VOXEL_COMPARE=1` 开启[单件钻孔对照](Source/GalaxyHavenGameplay/Private/Building/GHVoxelDrill.cpp)。能精确落在 5 cm 网格上的构件临时转成材料格，按同一刀盒切削，再回盒与原结果比较。正式施工、碰撞和同步仍使用原规格与有序余盒，保留 128 盒上限。默认关闭，实际收益待测。
+
 建造框架优化使用 [P0 行为与性能基线](Tests/BuildingBaseline.md)。通过 `--build-baseline` 按场景记录裁决、库存、结构变化与分段耗时，使用 [building_baseline.py](Tests/building_baseline.py) 离线比较两个版本。
 
 在项目根目录执行以下命令。使用当前 Editor 构建启动独立专用服和客户端。完整用例及断言见 [journey_building.py](Tests/journey_building.py)。

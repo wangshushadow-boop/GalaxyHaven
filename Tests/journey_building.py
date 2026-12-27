@@ -76,8 +76,8 @@ def verify_building(session, case):
             return False
         scenes.add(scene[1])
         tuning.add(settings[1].strip())
-        rows = re.findall(r"building state rev=(\d+) parts=(\d+) crc=(\w+) pose=(\w+)", text)
-        trace = [(int(r), int(n), crc, pose) for r,n,crc,pose in rows if int(r)]
+        rows = re.findall(r"building state rev=(\d+) parts=(\d+) crc=(\w+) pose=(\w+)(?: voxel=(\w+))?", text)
+        trace = [(int(r), int(n), crc, pose, voxel) for r,n,crc,pose,voxel in rows if int(r)]
         if not trace or trace[-1][0] != revision or any(a[0] > b[0] for a,b in zip(trace, trace[1:])):
             print(actor, "版本序列不符", trace)
             return False

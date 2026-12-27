@@ -1,5 +1,6 @@
 #include "Building/GHBuildingSync.h"
 #include "Building/GHBuildBaseline.h"
+#include "Building/GHVoxelDrill.h"
 #include "Building/GHBlueprintTypes.h"
 #include "Misc/Crc.h"
 
@@ -232,7 +233,8 @@ void GH::Building::TraceBuildingState(TConstArrayView<FGHPlacedPart> Parts, int3
 {
     if (!FParse::Param(FCommandLine::Get(), TEXT("GHTraceBuildSync"))) return;
     const bool bCompareTopology = Baseline::Enabled();
-    uint32 CRC = 0, PoseCRC = 0;
+    const bool bCompareVoxel = VoxelDrill::Enabled();
+    uint32 CRC = 0, PoseCRC = 0, VoxelCRC = 0;
     for (const auto& Part : Parts)
     {
         const int32 Fields[] = {Part.Id, Part.FloorId, Part.Revision, int32(Part.Kind),
@@ -272,10 +274,22 @@ void GH::Building::TraceBuildingState(TConstArrayView<FGHPlacedPart> Parts, int3
             CRC = FCrc::MemCrc32(Shape, sizeof(Shape), CRC);
         }
         if (Part.ModuleDamage) CRC = FCrc::MemCrc32(&Part.ModuleDamage,sizeof(int32),CRC);
-        if (Part.Drill.Edited()) CRC = DrillDigest(Part.Drill,CRC);
+        if (Part.Drill.Edited())
+        {
+            CRC = DrillDigest(Part.Drill,CRC);
+            if (bCompareVoxel)
+            {
+                const auto Shape = VoxelDrill::Repack(Part);
+                const int32 Key[] = {Part.Id,Shape ? Shape->Boxes.Num() : INDEX_NONE};
+                VoxelCRC = FCrc::MemCrc32(Key,sizeof(Key),VoxelCRC);
+                if (Shape) VoxelCRC = DrillDigest(*Shape,VoxelCRC);
+            }
+        }
         for (const int32 Lower : Part.BrokenSupports) CRC = FCrc::MemCrc32(&Lower, sizeof(Lower), CRC);
         CRC = FaceDigest(Part.BrokenFaces,CRC);
     }
-    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building state rev=%d parts=%d crc=%08x pose=%08x"), Revision, Parts.Num(), CRC, PoseCRC);
+    const FString Extra = bCompareVoxel ? FString::Printf(TEXT(" voxel=%08x"),VoxelCRC) : FString();
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building state rev=%d parts=%d crc=%08x pose=%08x%s"),
+        Revision,Parts.Num(),CRC,PoseCRC,*Extra);
 }
 #endif
