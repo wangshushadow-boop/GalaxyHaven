@@ -270,8 +270,7 @@ namespace GH::Building::Module
         BuildGroups(Lower,Upper,Out,false);
         if (Out.IsEmpty()) return;
         // 断边和余料连通性属于整对构件。断口逐片判定，保留原分组与选中序号。
-        const bool bBroken = Upper.BrokenSupports.Contains(Lower.Id) || Lower.BrokenSupports.Contains(Upper.Id) ||
-            !Bottom.Connected() || !Top.Connected();
+        const bool bBroken = JointBroken(Upper,Lower) || !Bottom.Connected() || !Top.Connected();
         const bool bReverse = !bBroken && !Lower.BrokenFaces.IsEmpty();
         const auto Into = bReverse ? Upper.Floor.GetRelativeTransform(Lower.Floor) : FTransform::Identity;
         for (auto& Group : Out)

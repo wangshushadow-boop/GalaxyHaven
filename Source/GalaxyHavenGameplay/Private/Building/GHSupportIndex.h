@@ -2,11 +2,12 @@
 
 #include "Building/GHHomeBuilding.h"
 
-namespace gametools::destruction { class StructureSolver; struct CollapsePlan; }
+namespace gametools::destruction { struct CollapsePlan; }
 
 namespace GH::Building
 {
     class FBuildingGrid;
+    struct FJointCache;
 
     // 按现场槽位读取，第一次写入旧件时才复制。新件紧接现场末尾，提交前不占用现场槽位。
     struct FStockModel
@@ -22,10 +23,10 @@ namespace GH::Building
         void Order(TConstArrayView<int32> Members, TArray<TArray<int32>>& Groups);
     };
 
-    // 无世界的连续试算可借用求解器。需要逐轮对照时直接取回完整计划。
+    // 无世界的连续试算可借用与现场相同的接头缓存和求解器。
     struct FStockAnalysis
     {
-        gametools::destruction::StructureSolver* Solver = nullptr;
+        FJointCache* Cache = nullptr;
         gametools::destruction::CollapsePlan* Plan = nullptr;
     };
 

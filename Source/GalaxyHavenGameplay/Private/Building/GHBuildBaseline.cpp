@@ -110,12 +110,16 @@ namespace GH::Building::Baseline
             TEXT("contacts_ms=%.6f structure_ms=%.6f commit_ms=%.6f copy_ms=%.6f copied=%lld copy_bytes=%lld ")
             TEXT("scanned=%lld pairs=%lld nodes=%lld edges=%lld rounds=%lld validate_ms=%.6f install_ms=%.6f old_pairs=%lld ")
             TEXT("graph_ms=%.6f solve_ms=%.6f compare_ms=%.6f graph_builds=%lld graph_hits=%lld graph_bytes=%lld ")
+            TEXT("joints_ms=%.6f joint_cold=%lld joint_geometry=%lld joint_cuts=%lld joint_hits=%lld ")
+            TEXT("joint_broken=%lld joint_direct=%lld joint_checks=%lld joint_differences=%lld ")
             TEXT("passes=%lld folded=%lld differences=%lld floor_visits=%lld floor_removed=%lld ")
             TEXT("added=%d updated=%d retired=%d reused=%d skipped=%d shortage=%d risk=%d plan=%u fracture=%u before_stock=%u after_stock=%u%s"),
             Phase,Action,Pattern,Revision,Result,World,Elapsed*1000.,
             Contacts*1000.,Structure*1000.,Commit*1000.,Copy*1000.,Copied,Copied*int64(sizeof(FPiece)),
             Scanned,Pairs,Nodes,Edges,Rounds,Validate*1000.,Install*1000.,OldPairs,
-            Graph*1000.,Solve*1000.,Compare*1000.,GraphBuilds,GraphHits,GraphBytes,Passes,Folded,Differences,
+            Graph*1000.,Solve*1000.,Compare*1000.,GraphBuilds,GraphHits,GraphBytes,
+            Joints*1000.,JointCold,JointGeometry,JointCuts,JointHits,JointBroken,JointDirect,JointChecks,JointDifferences,
+            Passes,Folded,Differences,
             FloorVisits,FloorRemoved,
             Added,Updated,Retired,Reused,Skipped,Shortage,Risk,PlanDigest,Fracture,BeforeStock,AfterStock,*Detail);
     }

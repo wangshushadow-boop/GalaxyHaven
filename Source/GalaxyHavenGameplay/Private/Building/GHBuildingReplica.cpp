@@ -180,7 +180,7 @@ namespace GH::Building
                     if (!bKnown && !Module::ContactFace(Q,P))
                     {
                         // 断裂、钻损后失效的接点只保留历史身份，不能以历史边提供支撑。
-                        if (bFullFaces && !P.BrokenSupports.Contains(Q.Id) && !Q.BrokenSupports.Contains(P.Id))
+                        if (bFullFaces && !JointBroken(P,Q))
                             return false;
                         if (!Module::HasContactGeometry(Q,P,true)) return false;
                         continue;

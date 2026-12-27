@@ -8,9 +8,8 @@
 #include "Building/GHSupportIndex.h"
 #include "Building/GHBlockMaterial.h"
 #include "Building/GHBuildingState.h"
-#include "Containers/LruCache.h"
+#include "Building/GHJointCache.h"
 #include "HAL/PlatformMisc.h"
-#include <gametools/destruction/solver.hpp>
 
 namespace GH::Building
 {
@@ -85,41 +84,16 @@ namespace GH::Building
         return Id != Upper.Id && Fixed() && Upper.Fixed() && Module::Supports(*this,Upper);
     }
 
-    // 世界内复用完好接头几何和最近一张支撑图。地锚、载荷、倍率与连通性每次按当前模型计算。
-    struct FJointCache
-    {
-        struct FShape
-        {
-            FTransform Floor, Pose;
-            FGHPartSpec Spec;
-            uint64 Stamp = 0;
-        };
-        struct FJoint
-        {
-            uint64 Upper = 0, Lower = 0;
-            double Limit = 0.;
-        };
-        TLruCache<int32,FShape> Shapes{16384};
-        TLruCache<uint64,FJoint> Joints{65536};
-        gametools::destruction::StructureSolver Solver;
-        uint64 Serial = 0;
-
-        uint64 Observe(const FPiece& P)
-        {
-            if (!P.Intact()) return 0;
-            // 预览会反复使用同一编号。姿态、基准或规格变化以及缓存淘汰都分配新标记。
-            auto& Shape = Shapes.AddUninitialized_GetRef(P.Id);
-            const auto Pose = P.Pose();
-            if (!Shape.Stamp || Shape.Spec != P.Spec || !Shape.Floor.Equals(P.Floor,0.) ||
-                !Shape.Pose.Equals(Pose,0.))
-                Shape = {P.Floor,Pose,P.Spec,++Serial};
-            return Shape.Stamp;
-        }
-    };
-
     namespace StockLoad
     {
         namespace D = gametools::destruction;
+#if WITH_DEV_AUTOMATION_TESTS
+        static bool CompareSupport()
+        {
+            static const bool bCompare = FPlatformMisc::GetEnvironmentVariable(TEXT("GH_SUPPORT_COMPARE")) == TEXT("1");
+            return bCompare;
+        }
+#endif
         struct FMember
         {
             double Capacity;
@@ -157,6 +131,43 @@ namespace GH::Building
                 FMath::Min(1.,Area/(Module::PitchCm*Module::PitchCm));
         }
 
+        static double ResolveJoint(FJointCache* Cache, uint64 Key,
+            const FPiece& P, FMember& Upper, const FPiece& Q, FMember& Lower)
+        {
+            // 整对断开时保留历史引用和影响域，但不再生成接面或传力边。
+            const bool bBroken = JointBroken(P,Q);
+            auto* Joint = Cache && !bBroken ? &Cache->Joints.AddUninitialized_GetRef(Key) : nullptr;
+            const bool bSame = Joint && Joint->Upper == Upper.Stamp && Joint->Lower == Lower.Stamp;
+            const bool bHit = bSame && !Joint->bCutChanged;
+#if WITH_DEV_AUTOMATION_TESTS
+            auto* Sample = Baseline::FSample::Current;
+            if (Sample)
+            {
+                if (bBroken) ++Sample->JointBroken;
+                else if (!Joint) ++Sample->JointDirect;
+                else if (bHit) ++Sample->JointHits;
+                else if (!Joint->Upper) ++Sample->JointCold;
+                else if (!bSame) ++Sample->JointGeometry;
+                else ++Sample->JointCuts;
+            }
+            if (bHit && CompareSupport())
+            {
+                // 分支折叠共用输入图。这里先独立重算命中的边，含没有有效接面的负结果。
+                if (Sample) ++Sample->JointChecks;
+                if (Joint->Limit != JointLimit(P,Upper,Q,Lower))
+                {
+                    if (Sample) ++Sample->JointDifferences;
+                    UE_LOG(LogTemp,Warning,TEXT("StockPerf joint upper=%d lower=%d mismatch"),P.Id,Q.Id);
+                }
+            }
+#endif
+            if (bBroken) return -1.;
+            if (bHit) return Joint->Limit;
+            const double Limit = JointLimit(P,Upper,Q,Lower);
+            if (Joint) *Joint = {Upper.Stamp,Lower.Stamp,Limit};
+            return Limit;
+        }
+
         struct FGraph
         {
             TMap<int32,FMember> Indices;
@@ -168,7 +179,7 @@ namespace GH::Building
             std::optional<D::StructureSolver> Local;
             D::StructureSolver* Solver = nullptr;
 
-            bool Build(const auto& Parts, int32 Count, const int32* Members, FLoadRules Rules)
+            bool Build(const auto& Parts, int32 Count, const int32* Members, FLoadRules Rules, FJointCache* Cache = nullptr)
             {
 #if WITH_DEV_AUTOMATION_TESTS
                 Baseline::FStage GraphTime(&Baseline::FSample::Graph);
@@ -176,10 +187,16 @@ namespace GH::Building
                 if (!FMath::IsFinite(Rules.Scale) || Rules.Scale <= 0.) return false;
                 const auto Newton = [](double KN) { return uint64(FMath::RoundToInt64(KN*1000.)); };
                 const auto* State = IsInGameThread() ? Rules.State.Get() : nullptr;
-                auto* Cache = State ? &State->Joints() : nullptr;
+                if (State) Cache = &State->Joints();
+                if (Cache) Solver = &Cache->Solver;
+#if WITH_DEV_AUTOMATION_TESTS
+                static const bool bNoJoints = FPlatformMisc::GetEnvironmentVariable(TEXT("GH_NO_JOINT_CACHE")) == TEXT("1");
+                if (bNoJoints) Cache = nullptr;
+#endif
                 Indices.Reserve(Count);
                 Nodes.reserve(Count);
                 Weights.reserve(Count);
+                size_t References = 0;
                 for (int32 N = 0; N < Count; ++N)
                 {
                     const int32 I = Members ? Members[N] : N;
@@ -194,12 +211,18 @@ namespace GH::Building
                         !FMath::IsFinite(Limit) || Limit < 0. || Limit >= 1.e12) return false;
                     auto& Member = Indices.Add(P.Id,FMember{Capacity,Cache ? Cache->Observe(P) : 0,I});
                     Nodes.push_back({uint64(P.Id)});
+                    References += P.SupportCount();
                     // 有地形接触时 Anchored 已检查余料连通性。其余构件等首个有效接面再查。
                     const bool bAnchored = P.Anchored();
                     if (P.Contacts) Member.bConnected = bAnchored;
                     if (bAnchored) Anchors.push_back({uint64(P.Id),0});
                     Weights.push_back({uint64(P.Id),FMath::Max(uint64(1),Newton(Weight)),Newton(Limit)});
                 }
+#if WITH_DEV_AUTOMATION_TESTS
+                Baseline::FStage JointTime(&Baseline::FSample::Joints);
+#endif
+                Links.reserve(References);
+                Strength.reserve(References);
                 for (const auto& Node : Nodes)
                 {
                     auto& Upper = Indices.FindChecked(int32(Node.id));
@@ -210,23 +233,15 @@ namespace GH::Building
                         if (!Lower) continue;
                         const auto& Q = Parts[Lower->Index];
                         const uint64 Key = JointId(P,Q);
-                        double Limit;
-                        if (Cache && Upper.Stamp && Lower->Stamp)
-                        {
-                            auto& Joint = Cache->Joints.AddUninitialized_GetRef(Key);
-                            if (Joint.Upper != Upper.Stamp || Joint.Lower != Lower->Stamp)
-                                Joint = {Upper.Stamp,Lower->Stamp,JointLimit(P,Upper,Q,*Lower)};
-                            Limit = Joint.Limit;
-                        }
-                        else Limit = JointLimit(P,Upper,Q,*Lower);
+                        const double Limit = ResolveJoint(Cache,Key,P,Upper,Q,*Lower);
                         if (Limit < 0.) continue;
                         Links.push_back({Key,uint64(P.Id),uint64(Q.Id),0,0});
                         Strength.push_back({Key,Newton(Limit*Rules.Scale)});
                     }
                 }
                 // 现场槽位只在本次试算有效。求解器仅按编号、端点及方向复用索引。
-                if (Cache) Solver = &Cache->Solver;
 #if WITH_DEV_AUTOMATION_TESTS
+                JointTime.Stop();
                 static const bool bCold = FPlatformMisc::GetEnvironmentVariable(TEXT("GH_NO_SUPPORT_CACHE")) == TEXT("1");
                 if (auto* Sample = Baseline::FSample::Current)
                 {
@@ -256,8 +271,7 @@ namespace GH::Building
                     Sample->GraphBytes = FMath::Max(Sample->GraphBytes,int64(Solver->reserved_bytes()));
                     Sample->Passes += int64(Stats.passes);
                 }
-                static const bool bCompare = FPlatformMisc::GetEnvironmentVariable(TEXT("GH_SUPPORT_COMPARE")) == TEXT("1");
-                if (bCompare)
+                if (CompareSupport())
                 {
                     // 独立冷建图，逐轮对照分支折叠，再与正式首轮结果或完整连锁计划逐项比较。
                     Baseline::FStage CompareTime(&Baseline::FSample::Compare);
@@ -279,9 +293,9 @@ namespace GH::Building
                 return Result;
             }
 
-            D::CollapsePlan Solve(const auto& Parts, const TArray<int32>& Members, FLoadRules Rules)
+            D::CollapsePlan Solve(const auto& Parts, const TArray<int32>& Members, FLoadRules Rules, FJointCache* Cache = nullptr)
             {
-                if (!Build(Parts,Members.Num(),Members.GetData(),Rules)) return {D::CollapseStatus::InvalidInput};
+                if (!Build(Parts,Members.Num(),Members.GetData(),Rules,Cache)) return {D::CollapseStatus::InvalidInput};
                 // 每一轮至少撤锚、断边或让一个节点失去输入支撑，另留一轮确认收敛。
                 return Run([&](D::StructureSolver& Graph)
                 {
@@ -330,8 +344,7 @@ namespace GH::Building
 #if WITH_DEV_AUTOMATION_TESTS
         Baseline::FStage StructureTime(&Baseline::FSample::Structure);
 #endif
-        Graph.Solver = Analysis.Solver;
-        auto Plan = Graph.Solve(Pending,Members,Rules);
+        auto Plan = Graph.Solve(Pending,Members,Rules,Analysis.Cache);
         if (Plan.status != gametools::destruction::CollapseStatus::Success) return false;
 #if WITH_DEV_AUTOMATION_TESTS
         StructureTime.Stop();

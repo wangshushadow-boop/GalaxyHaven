@@ -25,7 +25,9 @@ namespace GH::Building::Baseline
         int64 Copied = 0, Scanned = 0, Pairs = 0, OldPairs = 0, Nodes = 0, Edges = 0, Rounds = 0;
         int64 FloorVisits = 0, FloorRemoved = 0;
         // Passes 含最终确认轮，Rounds 沿用断裂记录数。
-        double Graph = 0., Solve = 0., Compare = 0.;
+        double Graph = 0., Joints = 0., Solve = 0., Compare = 0.;
+        int64 JointCold = 0, JointGeometry = 0, JointCuts = 0, JointHits = 0;
+        int64 JointBroken = 0, JointDirect = 0, JointChecks = 0, JointDifferences = 0;
         int64 GraphBuilds = 0, GraphHits = 0, GraphBytes = 0, Passes = 0, Folded = 0, Differences = 0;
         // 同一笔拖建累计布局构造、命中和内部候选对，缓存容量只取峰值。
         int64 LayoutBuilds = 0, LayoutHits = 0, LayoutDiscarded = 0, LayoutPairs = 0, LayoutBytes = 0;

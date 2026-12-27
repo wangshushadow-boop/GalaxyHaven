@@ -79,7 +79,7 @@ namespace GH::Building
                 const auto& Q = Model[B];
                 // 服务端提交和客户端接收共用同一查重规则，部分穿插继续建立接头。
                 if (bRejectDuplicate && Validation::IsDuplicate(P,Q)) return false;
-                if (P.BrokenSupports.Contains(Q.Id) || Q.BrokenSupports.Contains(P.Id)) continue;
+                if (JointBroken(P,Q)) continue;
                 // 已有单向边由持有者沿旧边检查。只有补边或更换持有者时才需要再查有效接面。
                 const bool bDirect = P.ReferencesSupport(Q.Id), bReverse = Q.ReferencesSupport(P.Id);
                 const bool bSwap = P.GroundModule() != Q.GroundModule() ? P.GroundModule() :

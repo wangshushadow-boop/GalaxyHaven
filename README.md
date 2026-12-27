@@ -309,7 +309,7 @@ P8 的[客户端固定构件显示](Source/GalaxyHavenClient/Private/Building/GH
 
 开发自动化构建可用 `GH_VOXEL_COMPARE=1` 开启[单件钻孔对照](Source/GalaxyHavenGameplay/Private/Building/GHVoxelDrill.cpp)。能精确落在 5 cm 网格上的构件临时转成材料格，按同一刀盒切削，再回盒与原结果比较。正式施工、碰撞和同步仍使用原规格与有序余盒，保留 128 盒上限。默认关闭，实际收益待测。
 
-[承载结算](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp)在同一世界的游戏线程复用最近一次支撑图。每次建图按当前构件计算锚点、自重和承载上限，地锚和接头共用该件的连通判定，质心按需计算。预览只判断首轮，施工保留每轮撤锚、断边和脱落组。开发自动化构建可用 `GH_SUPPORT_COMPARE=1` 额外对照单接口分支，编辑分组不参与受力分区。
+[承载结算](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp)在同一世界的游戏线程复用最近一次支撑图。P9 的[接头缓存](Source/GalaxyHavenGameplay/Private/Building/GHJointCache.h)按实际姿态、规格和钻损状态识别构件变化，局部断口只使对应构件对失效。每次仍按当前地锚、自重、倍率和有效接头求解。预览只判断首轮，施工保留每轮撤锚、断边和脱落组。开发自动化构建可用 `GH_NO_JOINT_CACHE=1` 单独关闭接头复用，或用 `GH_SUPPORT_COMPARE=1` 复算命中结果并对照支撑分支。P9 已实现，待统一验证。
 
 建造框架沿用 [P0 行为与性能基线](Tests/BuildingBaseline.md)。[P7 验证报告](Tests/BuildingP7.md)记录了 P0～P6 的交互修正、跨轮差异和各阶段实测耗时。通过 `--build-baseline` 记录实验开关、裁决、库存、结构变化与分段耗时，使用 [building_baseline.py](Tests/building_baseline.py) 离线比较两个版本。P7 将碰撞体创建、注册、启用和外观通知分开计时。开启体素或支撑对照后，整轮没有有效样本也会报告失败。
 

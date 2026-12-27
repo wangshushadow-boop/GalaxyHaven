@@ -10,7 +10,10 @@ from statistics import median
 from journey_building import BUILDING, SINGLE_BUILDER
 from journey_logs import read_log
 
-SWITCHES = ("GH_NO_BLUEPRINT_CACHE", "GH_NO_SUPPORT_CACHE", "GH_VOXEL_COMPARE", "GH_SUPPORT_COMPARE")
+SWITCHES = ("GH_NO_BLUEPRINT_CACHE", "GH_NO_SUPPORT_CACHE", "GH_VOXEL_COMPARE", "GH_SUPPORT_COMPARE",
+            "GH_NO_JOINT_CACHE")
+JOINTS = ("joint_cold", "joint_geometry", "joint_cuts", "joint_hits", "joint_broken", "joint_direct",
+          "joint_checks", "joint_differences")
 OPERATIONS = {f"{size}/{op}" for size in (100, 1000, 10000) for op in ("trim", "post", "collapse")}
 MATRIX = {f"{scene}/{op}" for scene in ("unrelated", "history", "connected") for op in OPERATIONS}
 FLOOR_HISTORY = {"floor_history/" + op for op in OPERATIONS}
@@ -30,7 +33,8 @@ def _matrix(log):
                                "p95_copy_ms p95_contacts_ms p95_structure_ms scanned pairs old_pairs edges rounds fracture "
                                "floor_visits floor_removed first_graph_ms first_solve_ms first_compare_ms p95_graph_ms "
                                "p95_solve_ms p95_compare_ms total_graph_builds total_graph_hits peak_graph_bytes "
-                               "total_passes total_folded total_differences")
+                               "total_passes total_folded total_differences first_joints_ms p95_joints_ms "
+                               + " ".join("total_" + key for key in JOINTS))
         key = f"{scene}/{values['initial']}/{op}"
         if key in performance or values["n"] <= 0:
             raise ValueError(f"结构性能样本重复或为空 {key}")
@@ -72,7 +76,7 @@ def _summary(rows):
             result["peak_" + key] = max(row[key] for row in rows)
             continue
         # 冷启动或求解差异可能只发生一次，不能用分位数代替累计次数。
-        if key.startswith(("layout_", "floor_", "batch_")) or key in (
+        if key.startswith(("layout_", "floor_", "batch_", "joint_")) or key in (
                 "graph_builds", "graph_hits", "passes", "folded", "differences"):
             result["total_" + key] = sum(row[key] for row in rows)
             continue
@@ -142,7 +146,8 @@ def _network(logs, case, with_rpc):
             if phase != "reply":
                 fields += (" contacts_ms structure_ms commit_ms copy_ms copied copy_bytes scanned pairs "
                            "nodes edges rounds validate_ms install_ms old_pairs floor_visits floor_removed "
-                           "graph_ms solve_ms compare_ms graph_builds graph_hits graph_bytes passes folded differences")
+                           "graph_ms solve_ms compare_ms graph_builds graph_hits graph_bytes passes folded differences "
+                           "joints_ms " + " ".join(JOINTS))
             if phase in ("authority", "replica"):
                 fields += " install_grid_ms make_body_ms register_box_ms enable_body_ms notify_body_ms boxes"
             if " layout_builds=" in line:
@@ -207,6 +212,9 @@ def capture(session, case, clients, output, config):
             warnings = len(re.findall(r"StockPerf support nodes=\d+ edges=\d+ differences=[1-9]\d*", log))
             if warnings:
                 performance[f"{role}/support"] = dict(support_warnings=warnings)
+            joint_warnings = len(re.findall(r"StockPerf joint upper=\d+ lower=\d+ mismatch", log))
+            if joint_warnings:
+                performance[f"{role}/joints"] = dict(joint_warnings=joint_warnings)
     except KeyError as exc:
         raise ValueError(f"{case} 缺少采样字段 {exc}") from exc
     data = dict(case=case, config=config, behavior=behavior, poses=poses, performance=performance)
@@ -240,7 +248,11 @@ def load(folder):
         raise ValueError(f"没有建造基线 {folder}")
     expected = sorted(cases)
     switches = cases[expected[0]]["config"].get("switches")
-    if switches is not None and (not isinstance(switches, dict) or switches.keys() != set(SWITCHES)
+    # 只在采集接头指标的轮次要求对应开关。P7 的对照数据没有此项，不能推定其值。
+    keys = set(SWITCHES)
+    if not any("total_joint_hits" in row for case in cases.values() for row in case["performance"].values()):
+        keys.remove("GH_NO_JOINT_CACHE")
+    if switches is not None and (not isinstance(switches, dict) or switches.keys() != keys
                                  or not all(isinstance(value, bool) for value in switches.values())):
         raise ValueError(f"建造实验开关不完整 {folder}")
     for data in cases.values():
@@ -254,6 +266,7 @@ def load(folder):
 def report(cases, switches):
     """整轮判定，单个场景不要求同时触发切削和分支折叠。"""
     voxels = Counter()
+    joints = Counter()
     folded = differences = warnings = 0
     solved_groups = folded_groups = 0
     for case, data in cases.items():
@@ -266,7 +279,11 @@ def report(cases, switches):
             folded += row.get("total_folded", 0)
             differences += row.get("total_differences", 0)
             warnings += row.get("support_warnings", 0)
-            if (status and status[1] == "mismatch") or row.get("total_differences") or row.get("support_warnings"):
+            if "total_joint_hits" in row:
+                joints.update({key: row["total_" + key] for key in JOINTS})
+            joints["warnings"] += row.get("joint_warnings", 0)
+            if ((status and status[1] == "mismatch") or row.get("total_differences") or row.get("support_warnings")
+                    or row.get("total_joint_differences") or row.get("joint_warnings")):
                 print("  对照差异", case, group)
 
     def verdict(name, covered, failed):
@@ -286,7 +303,15 @@ def report(cases, switches):
         print("  材料占据相同但分盒或顺序不同，不能直接替换", voxels["layout"])
     print("  支撑折叠", support, f"触发折叠 {folded_groups}/{solved_groups} 个求解分组",
           f"folded={folded} differences={differences} warnings={warnings}")
-    return voxel_ok and support_ok
+    joint_ok = not (joints["joint_differences"] or joints["warnings"])
+    if switches and "GH_NO_JOINT_CACHE" in switches:
+        hits, checks = joints["joint_hits"], joints["joint_checks"]
+        builds = sum(joints[key] for key in ("joint_cold", "joint_geometry", "joint_cuts", "joint_direct"))
+        print(f"  接头计算 {builds} 次，复用 {hits} 次，逐边复核 {checks} 次", dict(joints))
+        if switches["GH_SUPPORT_COMPARE"] and not switches["GH_NO_JOINT_CACHE"] and (not hits or checks != hits):
+            print("  接头对照未覆盖全部命中或没有命中样本")
+            joint_ok = False
+    return voxel_ok and support_ok and joint_ok
 
 
 def compare(baseline, candidate):

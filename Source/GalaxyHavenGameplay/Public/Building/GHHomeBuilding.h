@@ -118,6 +118,7 @@ namespace GH::Building
         FVector Velocity = FVector::ZeroVector;
         FVector Spin = FVector::ZeroVector;
         bool bSleeping = false;
+        bool bFromFire = false;
     };
 
     // 固定构件与残件共用局部形状。计算碰撞、质量和网格不依赖支撑或世界姿态。
@@ -222,9 +223,14 @@ namespace GH::Building
     GALAXYHAVENGAMEPLAY_API void JointMarkers(const FPiece& Lower, const FPiece& Upper, TArray<FVector>& Markers);
     GALAXYHAVENGAMEPLAY_API int32 JointCount(TConstArrayView<FPiece> Parts, const FPiece& Upper);
 
-    inline uint64 JointId(const FPiece& Upper, const FPiece& Lower)
+    inline uint64 JointId(int32 Upper, int32 Lower)
     {
-        return (uint64(Upper.Id) << 32) | uint64(Lower.Id);
+        return (uint64(Upper) << 32) | uint64(Lower);
+    }
+    inline uint64 JointId(const FPiece& Upper, const FPiece& Lower) { return JointId(Upper.Id,Lower.Id); }
+    inline bool JointBroken(const FPiece& A, const FPiece& B)
+    {
+        return A.BrokenSupports.Contains(B.Id) || B.BrokenSupports.Contains(A.Id);
     }
     inline int32 JointUpperId(uint64 Key) { return int32(Key >> 32); }
     inline int32 JointLowerId(uint64 Key) { return int32(uint32(Key)); }
