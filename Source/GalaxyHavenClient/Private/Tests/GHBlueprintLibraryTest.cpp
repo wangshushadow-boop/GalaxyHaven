@@ -170,19 +170,15 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
         TArray<uint8> Before, After;
         if (!Write(Filename, Data) || !FFileHelper::LoadFileToArray(Before,*Filename)) return false;
         const auto Items = FBlueprintLibrary(Profile).List();
-        const auto* Bad = Items.FindByPredicate([&](const FBlueprintEntry& Item){ return Item.Id == A.Id; });
-        const auto* Good = Items.FindByPredicate([&](const FBlueprintEntry& Item){ return Item.Id == B.Id; });
-        if (!Bad || Bad->Error.IsEmpty() || !Good || !Good->Error.IsEmpty() || Good->Digest != B.Digest) return false;
-        auto Invalid = *Bad;
+        if (Items.Num() != 1 || Items[0].Id != B.Id || Items[0].Digest != B.Digest) return false;
         auto Previous = A;
         auto Draft = B;
         return !Library.Read(A.Id,A.Revision,Digest,Draft) && Draft.Id == B.Id && Draft.Digest == B.Digest &&
-            !Library.Save(Invalid,TEXT("覆盖旧档"),Platform,Error) && !Error.IsEmpty() &&
-            !Library.Remove(Invalid,Error) && !Error.IsEmpty() &&
-            !Library.Save(Previous,TEXT("过期窗口覆盖"),Platform,Error) && !Library.Remove(Previous,Error) &&
+            !Library.Save(Previous,TEXT("过期窗口覆盖"),Platform,Error) && !Error.IsEmpty() &&
+            !Library.Remove(Previous,Error) && !Error.IsEmpty() &&
             FFileHelper::LoadFileToArray(After,*Filename) && After == Before;
     };
-    TestTrue(TEXT("半截文件独立标记"), ReadOnlyEntry(Json.Left(Json.Len() / 2)));
+    TestTrue(TEXT("半截文件不进入构件列表"), ReadOnlyEntry(Json.Left(Json.Len() / 2)));
     TestTrue(TEXT("超限文件"), ReadOnlyEntry(FString::ChrN((MaxDesignBytes+2)/3*4+1025, TEXT('x'))));
     TestTrue(TEXT("重复键"), ReadOnlyEntry(TEXT("{\"version\":1,") + Json.Mid(1)));
     FString Future = Json;
@@ -192,7 +188,7 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
         Future[VersionPos] = TEXT('9');
         TestTrue(TEXT("未知外壳版本只读"), ReadOnlyEntry(Future));
     }
-    // 外壳和摘要正确，使失败确实发生在二进制版本或旧安装件准入检查上。
+    // 外壳和摘要正确，只改变二进制版本号。
     const auto Unsupported = [&](const TArray<uint8>& Bytes)
     {
         TSharedPtr<FJsonObject> Object;
@@ -205,8 +201,8 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
             ReadOnlyEntry(Repacked,Digest);
     };
     TArray<uint8> Bytes;
-    if (!TestTrue(TEXT("编码最新设计"),EncodeBlueprint(Platform,Bytes) && Bytes.Num() > 8 && Bytes[0] == 9)) return false;
-    Bytes[0] = 8;
+    if (!TestTrue(TEXT("编码最新设计"),EncodeBlueprint(Platform,Bytes) && Bytes.Num() > 8)) return false;
+    FMemory::Memzero(Bytes.GetData(),sizeof(uint16));
     TestTrue(TEXT("含过期格式的设计不能覆盖或删除"),Unsupported(Bytes));
     auto Mixed = Platform;
     Mixed.Parts.Last().Spec.Shape = EGHShape::None;
@@ -215,9 +211,25 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
     // 恢复本用例自行生成的有效文件后才检查显式删除。整个测试只使用随机隔离档位。
     if (!TestTrue(TEXT("再次读取有效文件"),Write(Filename,Json) && Library.Read(A.Id,A.Revision,A.Digest,Loaded)))
         return false;
+    // 失效项排在最前，不能挤掉排序末尾的有效构件。
+    const FString Broken = Root / (FGuid(0,0,0,1).ToString() + TEXT(".json"));
+    if (!TestTrue(TEXT("创建失效文件"),Write(Broken,TEXT("{")))) return false;
+    for (int32 I = 2; I < 32; ++I)
+    {
+        FBlueprintEntry Extra;
+        if (!TestTrue(TEXT("失效文件不占自定义构件名额"),Library.Save(Extra,TEXT("平台"),Platform,Error)))
+            return false;
+    }
+    TestEqual(TEXT("列表完整显示有效构件"),Library.List().Num(),32);
+    FBlueprintEntry Overflow;
+    TestTrue(TEXT("满额拒绝新增且不改草稿"),!Library.Save(Overflow,TEXT("超限"),Platform,Error) &&
+        !Overflow.Id.IsValid() && Overflow.Revision == 0 && !Error.IsEmpty());
+    TestTrue(TEXT("满额仍可改名"),Library.Save(A,TEXT("前哨三号"),A.Design,Error));
     for (const auto& Item : Library.List())
         TestTrue(TEXT("逐一移除，不影响其他条目"), Library.Remove(Item, Error));
-    TestTrue(TEXT("所有条目已移除"), Library.List().IsEmpty());
+    FString Untouched;
+    TestTrue(TEXT("删除有效构件后保留失效文件"),Library.List().IsEmpty() &&
+        FFileHelper::LoadFileToString(Untouched,*Broken) && Untouched == TEXT("{"));
     TestFalse(TEXT("删除后快捷格不能继续取出"), Library.Read(B.Id,B.Revision,B.Digest,Loaded));
     UE_LOG(LogTemp,Display,TEXT("NetworkBlueprintLibrary OK"));
     return true;

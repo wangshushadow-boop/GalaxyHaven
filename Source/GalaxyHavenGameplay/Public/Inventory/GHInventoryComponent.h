@@ -27,6 +27,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
     UPROPERTY() TArray<int32> Stock;
     UPROPERTY() TArray<int32> Fractions;
     int32 StockCount(uint8 Material, EGHShape Shape) const;
+    int32 StockPickupQuantity(int32 Slot, int32 Count) const;
     int32 MaxStockCraft(uint8 Material, EGHShape Shape, GH::Inventory::FAmounts* OutUnits = nullptr) const;
     GH::Inventory::EChange PlanStockCraft(uint8 Material, EGHShape Shape, int32 Count);
 
@@ -117,6 +118,8 @@ public:
 
     UFUNCTION(Server, Reliable)
     void ServerDrop(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard);
+    UFUNCTION(Server, Reliable)
+    void ServerDropStock(uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision);
     bool PickUp(AGHGroundItem* Item);
     AGHGroundItem* NearestItem() const;
     int32 ArrowCount() const { return Arrows; }

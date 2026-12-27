@@ -363,10 +363,14 @@ namespace GH::Pack
                 DragIcon->SetContent(Visual);
             }
         }
-        if (Item == EEntry::Empty) return;
+        if (Item != EEntry::Empty) MoveDragIcon(*DragRoot,*DragIcon,Point);
+    }
+
+    void MoveDragIcon(const SWidget& Layer, SWidget& Icon, FVector2D Point)
+    {
         // 图标由 Slate 居中排版，从拖动层中心平移到鼠标，不依赖图标尺寸或窗口缩放。
-        const auto& Geo = DragRoot->GetCachedGeometry();
+        const auto& Geo = Layer.GetCachedGeometry();
         const FVector2f Local(Geo.AbsoluteToLocal(Point));
-        DragIcon->SetRenderTransform(FSlateRenderTransform(Local - FVector2f(Geo.GetLocalSize()) * .5f));
+        Icon.SetRenderTransform(FSlateRenderTransform(Local - FVector2f(Geo.GetLocalSize()) * .5f));
     }
 }

@@ -37,6 +37,10 @@ namespace GH::Building
         TSharedRef<SWidget> HandBadge(TFunction<bool()> Show);
         void SetStock(const FGHPartSpec& Spec);
         bool OverBadge(FVector2D Point) const;
+        bool OverPanel(FVector2D Point) const
+        {
+            return ChildSlot.GetWidget()->GetCachedGeometry().IsUnderLocation(Point);
+        }
         void Report(const FText& Text) { Notice = Text.ToString(); }
         bool Browsing() const { return Mode == EMode::Browse; }
         bool Typing() const;
@@ -46,6 +50,7 @@ namespace GH::Building
         void Close();
         FReply Exit();
         bool Active() const { return Mode != EMode::Closed; }
+        bool Placing() const { return Mode == EMode::Place || Mode == EMode::Plate; }
         bool Aiming() const { return Mode == EMode::Capture || Mode == EMode::Place; }
         void Update(TWeakObjectPtr<AGHPlanetCharacter> Pawn, TWeakObjectPtr<ACameraActor> CameraActor);
         FReply Key(const FKeyEvent& Event);
@@ -68,7 +73,7 @@ namespace GH::Building
 
     private:
         enum class EMode { Closed, Browse, Capture, Edit, Place, Plate };
-        enum class ETab { Stock, Personal };
+        enum class ETab { Stock, Parts };
         SBuildSurface* View = nullptr;
         TWeakObjectPtr<APlayerController> Player;
         TWeakObjectPtr<AGHPlanetCharacter> Walker;
@@ -84,16 +89,17 @@ namespace GH::Building
         EGHShape StockShape = EGHShape::Rod2;
         TSharedPtr<SBox> Badge;
         TSharedRef<SWidget> LengthMenu();
-        // 卡片顺序为三个固定预设，随后是本机组合。使用选材页的材质，直到单独指定。
-        static constexpr int32 PresetCount = 3;
-        uint8 Overrides[PresetCount] = {};
+        // 内置构件各自记住材质。个人设计的材质保存在设计内容中。
+        TArray<uint8> PartMaterials;
         int32 Replacing = INDEX_NONE;
-        int32 PendingSet = INDEX_NONE;
-        int32 DesignPage = 0;
+        float PartScrollOffset = 0.f;
+        TWeakPtr<SScrollBox> PartScroll;
         FReply ChangeMaterial(uint8 Code);
-        FReply UsePreset(int32 Index);
+        TSharedRef<SWidget> MaterialChoices();
+        Pack::FBinding BuiltIn(int32 Index) const;
         void ShowSet(const FBlueprintDesign& Design,const FString& Name);
-        TSharedRef<SWidget> DesignTile(int32 Index, const FBlueprintDesign& Design, const FString& Name);
+        TSharedRef<SWidget> DesignTile(int32 Index, const Pack::FBinding& Choice,
+            const FBlueprintDesign& Design, const FText& Name);
         struct FPlate
         {
             int32 Rows = 0;
@@ -107,6 +113,8 @@ namespace GH::Building
         TOptional<Pack::FBinding> Picking;
         FVector2D PickStart = FVector2D::ZeroVector;
         FReply Pick(const Pack::FBinding& Choice,const FPointerEvent& Mouse);
+        class SMaterialInventory;
+        TWeakPtr<SWidget> StockInventory, StockAmount;
         TSharedRef<SWidget> StockList();
         TSharedRef<SWidget> DesignList();
         TSharedPtr<SEditableTextBox> TitleBox;

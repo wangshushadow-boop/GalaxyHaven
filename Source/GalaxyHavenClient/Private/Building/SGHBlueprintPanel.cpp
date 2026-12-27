@@ -3,6 +3,7 @@
 #include "Building/GHConstructionBar.h"
 #include "Building/GHBlueprintComponent.h"
 #include "Building/GHBuildText.h"
+#include "Building/GHBuildPresets.h"
 #include "Inventory/SGHHotbar.h"
 #include "Inventory/GHStock.h"
 #include "Widgets/Layout/SScaleBox.h"
@@ -54,6 +55,7 @@ namespace GH::Building
         Hotbar = Args._Hotbar;
         Placements = Args._Placements;
         Focus = Args._Focus;
+        PartMaterials.Init(1,Module::Catalog().Num()+BuildPresets::Count);
         SetTag("BlueprintPanel");
         SetVisibility(EVisibility::Collapsed);
     }
@@ -70,14 +72,14 @@ namespace GH::Building
 
     FReply SBlueprintPanel::Open(bool bCapture)
     {
-        Tab = bCapture || Quick() ? ETab::Personal : ETab::Stock;
+        Tab = bCapture || Quick() ? ETab::Parts : ETab::Stock;
         Notice.Reset();
         return bCapture ? Record() : Switch(EMode::Browse);
     }
 
     bool SBlueprintPanel::Typing() const
     {
-        return TitleBox && (TitleBox->HasKeyboardFocus() || TitleBox->HasFocusedDescendants());
+        return StockAmount.IsValid() || (TitleBox && (TitleBox->HasKeyboardFocus() || TitleBox->HasFocusedDescendants()));
     }
 
     void SBlueprintPanel::Close()
@@ -87,7 +89,6 @@ namespace GH::Building
         bSelecting = false;
         Picking.Reset();
         Mode = EMode::Closed;
-        PendingSet = INDEX_NONE;
         HeldPlate = {};
         Replacing = INDEX_NONE;
         if (Hotbar)
@@ -99,6 +100,7 @@ namespace GH::Building
         Preview.Clear();
         Selected = {};
         Edited = {};
+        StockAmount.Reset();
         TitleBox.Reset();
         SetVisibility(EVisibility::Collapsed);
         ChildSlot[SNullWidget::NullWidget];
@@ -107,19 +109,6 @@ namespace GH::Building
     FReply SBlueprintPanel::Exit()
     {
         if (Mode == EMode::Plate) return Back();
-        // 骑乘等状态仍可浏览目录，关闭时不强制装备无法使用的工具。
-        if (Browsing() && View->CanBuild())
-        {
-            if (Replacing != INDEX_NONE) return SelectTab(ETab::Personal);
-            if (PendingSet != INDEX_NONE)
-            {
-                if (PendingSet < PresetCount) return UsePreset(PendingSet);
-                return View->UseChoice(Hotbar->Model().DesignFor(Entries[PendingSet-PresetCount].Id));
-            }
-            if (Session.Quick()) return Switch(EMode::Place);
-            const auto Choice = Pack::FBinding::Stock(Material,StockShape);
-            return View->UseChoice(Choice);
-        }
         Close();
         return View->SwitchBlueprintMode(true);
     }
@@ -135,6 +124,7 @@ namespace GH::Building
             Refresh();
             return FReply::Handled().SetUserFocus(View->AsShared());
         }
+        if (Browsing() && Replacing != INDEX_NONE) return SelectTab(ETab::Parts);
         if (Quick() || Browsing()) return Exit();
         if (Mode == EMode::Edit && bChooseTarget)
         {
@@ -168,9 +158,8 @@ namespace GH::Building
         const bool bFromCatalog = Browsing();
         Mode = Next;
         Replacing = INDEX_NONE;
-        PendingSet = INDEX_NONE;
-        if (Next == EMode::Place || Next == EMode::Plate || (Next == EMode::Browse && Session.Quick()))
-            Session.ResetPlacement();
+        Picking.Reset();
+        if (Placing()) Session.ResetPlacement();
         else Session.Close(Service());
         bSelecting = false;
         if (Next == EMode::Browse || Next == EMode::Capture) AssemblyDraft.Reset();
@@ -185,7 +174,8 @@ namespace GH::Building
         auto Reply = View->SwitchBlueprintMode(!bFromCatalog && Quick());
         if (Mode == EMode::Browse)
         {
-            if (!Session.Quick()) SetStock(Pack::FBinding::Stock(Material,StockShape).Spec);
+            Hotbar->Model().Select({});
+            Hotbar->Model().ClearTarget();
             Entries = Library.List();
             Selected = {};
             Hotbar->Model().ReloadDesigns(Entries);
@@ -197,6 +187,7 @@ namespace GH::Building
     void SBlueprintPanel::Refresh()
     {
         using namespace GH::ChartStyle;
+        StockAmount.Reset();
         TitleBox.Reset();
         SetVisibility(EVisibility::SelfHitTestInvisible);
         const auto Content = Browsing() ? Browse() : Mode == EMode::Plate ? PlateEditor() :
@@ -233,6 +224,7 @@ namespace GH::Building
                     [
                         SNew(SBorder).BorderImage(&Shell).Padding(15,12,15,15).Cursor(EMouseCursor::Default)
                         .OnMouseButtonDown_Lambda([](const FGeometry&,const FPointerEvent&){ return FReply::Handled(); })
+                        .OnMouseDoubleClick_Lambda([](const FGeometry&,const FPointerEvent&){ return FReply::Handled(); })
                         [Rows]
                     ]
                 ]
@@ -267,8 +259,7 @@ namespace GH::Building
 
     FReply SBlueprintPanel::SelectTab(ETab Next)
     {
-        if (Next == ETab::Stock && (Session.Quick() || PendingSet != INDEX_NONE))
-            SetStock(Pack::FBinding::Stock(Material,StockShape).Spec);
+        if (const auto Scroll = PartScroll.Pin()) PartScrollOffset = Scroll->GetScrollOffset();
         Tab = Next;
         Replacing = INDEX_NONE;
         ConfirmDelete.Invalidate();
@@ -282,15 +273,14 @@ namespace GH::Building
         if (ConfirmDelete != Id)
         {
             ConfirmDelete = Id;
-            Notice = BuildText::String(TEXT("再次点击删除本机组合，已放的建筑保留"),TEXT("Click again to remove the design. Placed structures are kept."));
+            Notice = BuildText::String(TEXT("再次点击删除本机构件，已放的建筑保留"),TEXT("Click again to remove the design. Placed structures are kept."));
         }
         else
         {
             ConfirmDelete.Invalidate();
             const auto* Entry = Entries.FindByPredicate([Id](const auto& Item){ return Item.Id == Id; });
-            if (Entry && Library.Remove(*Entry, Notice)) Notice = BuildText::String(TEXT("已删除组合"),TEXT("Design deleted"));
+            if (Entry && Library.Remove(*Entry, Notice)) Notice = BuildText::String(TEXT("已删除构件"),TEXT("Design deleted"));
             Replacing = INDEX_NONE;
-            if (Session.Quick() || PendingSet >= PresetCount) SetStock(Pack::FBinding::Stock(Material,StockShape).Spec);
             Entries = Library.List();
             Hotbar->Model().ReloadDesigns(Entries);
         }
@@ -309,7 +299,7 @@ namespace GH::Building
     FReply SBlueprintPanel::OnMouseMove(const FGeometry&,const FPointerEvent& Mouse)
     {
         if (!Picking) return FReply::Unhandled();
-        if ((FVector2D(Mouse.GetScreenSpacePosition()) - PickStart).SizeSquared() <= 64.) return FReply::Handled();
+        if (!Pack::Dragged(PickStart,Mouse.GetScreenSpacePosition())) return FReply::Handled();
         Hotbar->PointAt(Mouse.GetScreenSpacePosition(),*Picking);
         Hint = Hotbar->Model().CanDropHere() ? BuildText::String(TEXT("松开绑定快捷格"),TEXT("Release to bind")) :
             BuildText::String(TEXT("拖到下方数字格，或点选后在场景中预览"),TEXT("Drag to a number slot or click to preview"));
@@ -340,11 +330,8 @@ namespace GH::Building
                 BuildText::String(TEXT("请拖入数字格内"),TEXT("Drop inside a slot"));
             return Reply;
         }
-        if ((Point-PickStart).SizeSquared() > 64.) return Reply;
-        if (Choice.IsDesign()) return View->UseChoice(Choice).ReleaseMouseCapture();
-        SetStock(Choice.Spec);
-        Refresh();
-        return Reply;
+        if (Pack::Dragged(PickStart,Point)) return Reply;
+        return View->UseChoice(Choice).ReleaseMouseCapture();
     }
 
     int32 SBlueprintPanel::PageStart(const TSharedRef<SScrollBox>& Rows,int32 Count,bool bGroups)
@@ -384,7 +371,6 @@ namespace GH::Building
         {
             for (const auto& Item : Entries)
             {
-                if (!Item.Error.IsEmpty()) continue;
                 Rows->AddSlot().Padding(0,3)[BlueprintButton(Item.Name + TEXT("   ·   ") + Summary(Item.Design.Parts),
                     [this,Target=Item.OverwriteTarget()]
                     {
@@ -422,9 +408,9 @@ namespace GH::Building
             if (Edited.Id.IsValid())
                 Actions->AddSlot().AutoWidth()[BlueprintButton(ConfirmOverwrite.IsValid() ? BuildText::String(TEXT("确认覆盖"),TEXT("Confirm")) : BuildText::String(TEXT("保存修改"),TEXT("Save changes")),
                     [this]{ return Save(false); }, ConfirmOverwrite.IsValid() ? Alert : Cyan)];
-            Actions->AddSlot().AutoWidth().Padding(4,0)[BlueprintButton(Edited.Id.IsValid() ? BuildText::String(TEXT("另存副本"),TEXT("Save as")) : BuildText::String(TEXT("保存组合"),TEXT("Save")),
+            Actions->AddSlot().AutoWidth().Padding(4,0)[BlueprintButton(Edited.Id.IsValid() ? BuildText::String(TEXT("另存副本"),TEXT("Save as")) : BuildText::String(TEXT("保存构件"),TEXT("Save")),
                 [this]{ return Save(true); }, Cyan, "BlueprintSave")];
-            if (Entries.ContainsByPredicate([](const auto& Item){ return Item.Error.IsEmpty(); }))
+            if (!Entries.IsEmpty())
                 Actions->AddSlot().AutoWidth()[BlueprintButton(BuildText::String(TEXT("覆盖已有…"),TEXT("Overwrite…")), [this]
                 {
                     bChooseTarget = true;
@@ -461,11 +447,11 @@ namespace GH::Building
         return SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight().Padding(0,3)[Filters]
             + SVerticalBox::Slot().AutoHeight()[BlueprintLabel(bChooseTarget ? BuildText::String(TEXT("选择覆盖目标"),TEXT("Choose a design to overwrite")) : bGroups ?
-                BuildText::String(TEXT("组合编辑"),TEXT("Edit groups")) : BuildText::String(TEXT("定制组合   ·   选择要保留的构件"),TEXT("Customize   ·   Select the pieces to keep")), Cyan, 15)]
+                BuildText::String(TEXT("组合编辑"),TEXT("Edit groups")) : BuildText::String(TEXT("定制构件   ·   选择要保留的零件"),TEXT("Customize   ·   Select the pieces to keep")), Cyan, 15)]
             + SVerticalBox::Slot().AutoHeight().Padding(0,10)
             [
                 SAssignNew(TitleBox, SEditableTextBox).Tag("BlueprintName")
-                .Text(FText::FromString(Title)).HintText(BuildText::Label(TEXT("组合名称，最多 32 个字符"),TEXT("Design name, up to 32 characters")))
+                .Text(FText::FromString(Title)).HintText(BuildText::Label(TEXT("构件名称，最多 32 个字符"),TEXT("Design name, up to 32 characters")))
                 .OnTextChanged_Lambda([this](const FText& Text){ Title = Text.ToString(); })
             ]
             + SVerticalBox::Slot().AutoHeight()[SNew(SBox).MaxDesiredHeight_Lambda([this]
@@ -523,7 +509,6 @@ namespace GH::Building
                 Refresh();
                 return FReply::Handled();
             }, Cyan, "BlueprintMirror")];
-            Bar->AddSlot().AutoWidth().Padding(0,0,4,0)[View->BuildSectionButton()];
         }
         Bar->AddSlot().AutoWidth()[BlueprintButton(BuildText::String(TEXT("返回"),TEXT("Back")), [this]{ return Back(); })];
         Bar->AddSlot().AutoWidth().Padding(5,0)[BlueprintButton(BuildText::String(TEXT("退出"),TEXT("Exit")), [this]{ return Exit(); })];

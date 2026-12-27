@@ -107,8 +107,9 @@ void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Control
     SetCursor(TAttribute<TOptional<EMouseCursor::Type>>::CreateLambda([this]() -> TOptional<EMouseCursor::Type>
     {
         if (!bWalking) return EMouseCursor::GrabHand;
-        if (Modes.CampOpen() || (BlueprintActive() && !Blueprints->Aiming())) return EMouseCursor::Default;
+        if (Modes.CampOpen() || (BlueprintControlsInput() && !Blueprints->Aiming())) return EMouseCursor::Default;
         if (Modes.BagOpen()) return EntryDrag().Pulling() ? EMouseCursor::None : EMouseCursor::Default;
+        if (PointerState.IsOrbiting() && Blueprints && Blueprints->Browsing()) return EMouseCursor::Default;
         return IsMouseLook() || PointerState.IsOrbiting() ? EMouseCursor::None : EMouseCursor::Default;
     }));
     bAutoLand = Args._AutoLand;
@@ -143,15 +144,14 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
     {
         SyncBuildSession();
         Suit.UpdateShadow(*Walker.Get());
-        Walker->Hands().PreviewCarry(bWalking && !Modes.CampOpen() && !EntryDrag().Pulling() && Modes.Placing());
+        Walker->Hands().PreviewCarry(bWalking && !Modes.CampOpen() && !EntryDrag().Pulling() &&
+            (Modes.Placing() || (Blueprints && Blueprints->Quick())));
         if (bWalking)
         {
             UpdateWalking(DeltaSeconds);
-            UpdateSection();
             return;
         }
     }
-    Buildings.Section.Restore();
     UpdateSceneCamera(Geometry);
 }
 
@@ -190,7 +190,7 @@ void SGHPlanetView::UpdateWalking(float DeltaSeconds)
     // 只复用帧刷新。按下、松开、确认等输入事件始终重新求解。
     TGuardValue<bool> PassivePreview(bPassivePreview,true);
     if (Blueprints) Blueprints->Update(Walker,Camera);
-    if (Modes.CampOpen() || (BlueprintActive() && !Blueprints->Aiming())) return;
+    if (Modes.CampOpen() || (BlueprintControlsInput() && !Blueprints->Aiming())) return;
     if (!Modes.BagOpen() && FPlatformTime::Seconds() >= NextPickupScan)
     {
         NextPickupScan = FPlatformTime::Seconds() + .2;
@@ -202,7 +202,7 @@ void SGHPlanetView::UpdateWalking(float DeltaSeconds)
     {
         if (EntryDrag().Pulling()) AimEntry(LastPoint);
     }
-    else if (!bTraversing && !BlueprintActive() && Walker->Actions().Allows(EGHMotion::Tool))
+    else if (!bTraversing && !BlueprintControlsInput() && Walker->Actions().Allows(EGHMotion::Tool))
     {
         if (!bHoldingBrush && (HasKeyboardFocus() || !HasTerrainTool())) AimBrush(AimPoint());
         if (bDrillHeld && FPlatformTime::Seconds() >= NextDrill) SubmitBrush();
@@ -251,6 +251,7 @@ bool SGHPlanetView::IsWorldPoint(FVector2D Position) const
             Modes.Action() == EGHBuildAction::Shorten || Modes.Action() == EGHBuildAction::Dismantle) &&
             Tools->GetCachedGeometry().IsUnderLocation(Position)) &&
         !(Dock && Modes.Building() && !BlueprintActive() && Dock->GetCachedGeometry().IsUnderLocation(Position)) &&
+        !(Blueprints && Blueprints->Browsing() && Blueprints->OverPanel(Position)) &&
         !(Blueprints && Blueprints->OverBadge(Position)) &&
         !(Bar && Bar->GetCachedGeometry().IsUnderLocation(Position)) &&
         !(Hotbar && Hotbar->GetCachedGeometry().IsUnderLocation(Position)) &&
@@ -295,7 +296,7 @@ FReply SGHPlanetView::OnMouseButtonDoubleClick(const FGeometry& Geo, const FPoin
 {
     if (UsingBuildView() || (HasTerrainTool() && Walker->HeldItem() == EGHHeldItem::Drill))
         return OnMouseButtonDown(Geo, Mouse);
-    if (BlueprintActive()) return FReply::Handled();
+    if (BlueprintControlsInput()) return FReply::Handled();
     if (CanAttackWithPointer())
     {
         // 收招前松开又迅速按住右键时，Slate 可能将第二次按下派发为双击。
@@ -329,9 +330,9 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
         }
         return bLook ? FReply::Handled() : SetViewCapture(true);
     }
-    if (BlueprintActive())
+    if (BlueprintControlsInput())
     {
-        if (Button == EKeys::RightMouseButton) return Blueprints->Back();
+        if (Button == EKeys::RightMouseButton && !Blueprints->Browsing()) return Blueprints->Back();
         if (Button == EKeys::LeftMouseButton && Blueprints->Aiming() && !Blueprints->Held())
         {
             const bool bLook = BeginToolPress(Mouse);
@@ -342,12 +343,9 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
     if (Modes.CampOpen()) return Button == EKeys::RightMouseButton ? ToggleCamp() : FReply::Handled();
     if (Modes.BagOpen())
     {
-        if (Button == EKeys::RightMouseButton)
-        {
-            if (auto Pack = PackWidget.Pin(); Pack && Pack->DismissSplit()) return FReply::Handled();
-            return EntryDrag().Pressed() ? CancelEntry() : ToggleBag();
-        }
-        return FReply::Handled();
+        if (Button != EKeys::RightMouseButton) return FReply::Handled();
+        if (auto Pack = PackWidget.Pin(); Pack && Pack->DismissSplit()) return FReply::Handled();
+        if (EntryDrag().Pressed()) return CancelEntry();
     }
     if (Button == EKeys::LeftMouseButton && CanAttackWithPointer()) return BeginAttack(Mouse);
     if (bWalking && Button == EKeys::RightMouseButton)
@@ -355,11 +353,13 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
         // 钻机作业只由左键控制，右键不打断连续作业。
         if (bDrillHeld) return FReply::Handled();
         if (Construction.Draft().Stroke || PointerState.IsPressed()) return FReply::Handled();
-        if (HasTerrainTool() && !IsMouseLook())
+        const bool bPanelOpen = Modes.BagOpen() || (Blueprints && Blueprints->Browsing());
+        if (!IsMouseLook() && (bPanelOpen || HasTerrainTool()))
         {
-            // 自由指针下右键只临时转动镜头，松开仍在原指针位置操作。
             PointerState.Orbit();
             LastPoint = Mouse.GetScreenSpacePosition();
+            // 浏览背包或构件时保留可见光标，普通捕获即可接收窗口外的松键。
+            if (bPanelOpen) return FReply::Handled().SetUserFocus(SharedThis(this)).CaptureMouse(SharedThis(this));
             return SetViewCapture(true);
         }
         auto Reply = IsMouseLook() ? FReply::Handled() : MouseLook(true);
@@ -399,8 +399,15 @@ FReply SGHPlanetView::PointerUp(const FPointerEvent& Mouse)
     if (CameraDrag) return EndCameraDrag(Mouse);
     const bool bLeft = Mouse.GetEffectingButton() == EKeys::LeftMouseButton;
     const bool bRight = Mouse.GetEffectingButton() == EKeys::RightMouseButton;
-    // 转镜期间忽略了左键按下，松开左键也不能释放右键的捕获。
-    if (PointerState.IsOrbiting() && bLeft) return FReply::Handled();
+    // 临时转镜先归还光标，避免背包提前消费松键。只有发起转镜的右键可以结束捕获。
+    if (PointerState.IsOrbiting())
+    {
+        if (!bRight) return FReply::Handled();
+        PointerState.Reset();
+        auto Reply = FReply::Handled().ReleaseMouseCapture().ReleaseMouseLock();
+        if (!FApp::IsUnattended()) Reply.SetMousePos(LastPoint.IntPoint());
+        return Reply;
+    }
     if (bDrillHeld && bLeft)
     {
         bDrillHeld = false;
@@ -408,7 +415,7 @@ FReply SGHPlanetView::PointerUp(const FPointerEvent& Mouse)
         PointerState.Reset();
         return FReply::Handled().ReleaseMouseCapture();
     }
-    if (BlueprintActive() && !PointerState.IsOrbiting())
+    if (BlueprintControlsInput())
     {
         if (!bLeft || !Blueprints->Held()) return FReply::Handled();
         const bool bLook = IsMouseLook();
@@ -429,13 +436,6 @@ FReply SGHPlanetView::PointerUp(const FPointerEvent& Mouse)
     }
     if (bWalking && bRight)
     {
-        if (PointerState.IsOrbiting())
-        {
-            PointerState.Reset();
-            auto Reply = FReply::Handled().ReleaseMouseCapture().ReleaseMouseLock();
-            if (!FApp::IsUnattended()) Reply.SetMousePos(LastPoint.IntPoint());
-            return Reply;
-        }
         if (!Preferences->On(Setting::AimToggle)) SetAim(false);
         return FReply::Handled();
     }
@@ -463,7 +463,7 @@ FReply SGHPlanetView::OnMouseMove(const FGeometry&, const FPointerEvent& Mouse)
         return Reply;
     }
     if (Modes.CampOpen()) return FReply::Unhandled();
-    if (Modes.BagOpen())
+    if (Modes.BagOpen() && !PointerState.IsOrbiting())
     {
         if (!EntryDrag().Pressed()) return FReply::Unhandled();
         UpdateEntryDrag(Mouse.GetScreenSpacePosition());
@@ -513,7 +513,7 @@ FReply SGHPlanetView::OnMouseMove(const FGeometry&, const FPointerEvent& Mouse)
     if (!HasMouseCapture())
     {
         // Slate 在释放捕获后会合成悬停。没有实际位移时沿用准星或临时转镜前的光标位置。
-        if ((HasTerrainTool() || Modes.Building() || BlueprintActive()) && FVector2D(Mouse.GetCursorDelta()).IsNearlyZero())
+        if ((HasTerrainTool() || Modes.Building() || BlueprintControlsInput()) && FVector2D(Mouse.GetCursorDelta()).IsNearlyZero())
             return FReply::Unhandled();
         LastPoint = Mouse.GetScreenSpacePosition();
         return FReply::Unhandled();
@@ -548,6 +548,8 @@ FReply SGHPlanetView::OnMouseMove(const FGeometry&, const FPointerEvent& Mouse)
 FReply SGHPlanetView::OnMouseWheel(const FGeometry&, const FPointerEvent& Mouse)
 {
     if (Menu->Active()) return FReply::Handled();
+    if (!HasMouseCapture() && Blueprints && Blueprints->Browsing() && Blueprints->OverPanel(Mouse.GetScreenSpacePosition()))
+        return FReply::Handled();
     if (BuildRotation)
     {
         const int32 Degrees = Mouse.IsShiftDown() ? 1 : 15;
@@ -569,7 +571,7 @@ FReply SGHPlanetView::OnMouseWheel(const FGeometry&, const FPointerEvent& Mouse)
         Dispatch(Wheel,Mouse,false,&Mouse);
         return Reply;
     }
-    if (BlueprintActive() || Modes.CampOpen()) return FReply::Handled();
+    if (BlueprintControlsInput() || Modes.CampOpen()) return FReply::Handled();
     if (Modes.BagOpen())
     {
         if (auto Pack = PackWidget.Pin(); Pack && Pack->Wheel(Mouse.GetWheelDelta())) return FReply::Handled();
@@ -702,7 +704,7 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     // 优先释放环视或临时转镜，避免同一次 Esc 又返回组合上级或打开菜单。
     if (Key == EKeys::Escape && (IsMouseLook() || PointerState.IsOrbiting()))
         return Event.IsRepeat() ? FReply::Handled() : MouseLook(false);
-    // 目录、背包与地表共用一份数字键映射。UseHotbar 核对面板、弹窗和拖放状态。
+    // 地表、背包和建造目录共用数字键映射。
     if (ShowsHotbar() && (!BlueprintActive() || !Blueprints->Typing()))
     {
         static const FKey Digits[] = {EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,
@@ -713,7 +715,8 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     }
     if (BlueprintActive())
     {
-        if (!Blueprints->Typing() && (Key == EKeys::Tab || Key == EKeys::I || Key == EKeys::J) && !Event.IsRepeat())
+        if (!Blueprints->Browsing() && !Blueprints->Typing() && !Event.IsRepeat() &&
+            (Key == EKeys::Tab || Key == EKeys::I || Key == EKeys::J))
         {
             Blueprints->Close();
             return Key == EKeys::J ? ToggleCamp() : ToggleBag();
@@ -732,7 +735,7 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     // 移动键在背包和拖放期间仍交给角色，Ctrl 留给物品拆分。
     if (bWalking && Walker.IsValid() && !Modes.CampOpen() && HandleMovementKey(Event)) return FReply::Handled();
     // 组合瞄准只透传移动和视角键，不能同时发动武器、疾步或翻滚。
-    if (BlueprintActive() && Key != EKeys::Home && Key != EKeys::P) return FReply::Handled();
+    if (BlueprintControlsInput() && Key != EKeys::Home && Key != EKeys::P) return FReply::Handled();
     if (bWalking && Walker.IsValid() && bNetworkPlayer && Key == EKeys::L && !Event.IsRepeat())
     {
         if (!Melee.QueueDash()) Walker->Actions().Input(EGHMotion::Dash);

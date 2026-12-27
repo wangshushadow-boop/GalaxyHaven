@@ -105,7 +105,7 @@ namespace GH::Pack
 
     void SHotbar::Refresh(EEntry Active, FGHPartSpec Spec)
     {
-        if (!Bindings->Selected().IsDesign()) Bindings->Select(FBinding{Active,Spec});
+        if (!Bindings->Selected().IsAssembly()) Bindings->Select(FBinding{Active,Spec});
         const auto& Layout = Pack->Layout();
         Bindings->Initialize(Layout);
         const bool bNowEnglish = Building::BuildText::English();
@@ -117,7 +117,7 @@ namespace GH::Pack
         for (int32 I = 0; I < FHotbar::Count; ++I)
         {
             const auto Choice = Bindings->Get(I);
-            if (Choice.IsDesign())
+            if (Choice.IsAssembly())
             {
                 const bool bValid = State(Choice) == EBindingState::Ready;
                 Icons[I]->SetContent(
@@ -171,7 +171,7 @@ namespace GH::Pack
             Target = I;
             break;
         }
-        const bool bSource = Choice.IsStock() || Choice.IsDesign() || Pack->CanBind(Choice.Item);
+        const bool bSource = Choice.IsStock() || Choice.IsAssembly() || Pack->CanBind(Choice.Item);
         Bindings->PointAt(Target, bSource ? Choice : FBinding{}, Pack->Layout());
         return true;
     }

@@ -32,6 +32,8 @@ namespace GH::Pack
 
     EPage Category(EEntry Item);
 
+    inline bool Dragged(FVector2D Start, FVector2D Point) { return (Point - Start).SizeSquared() > 64; }
+
     // 拖拽只有一个来源。拆堆松手后仍在搬运，但不再占用地表的鼠标捕获。
     struct FBagDrag
     {
@@ -46,7 +48,7 @@ namespace GH::Pack
         bool Carrying() const { return bCarrying; }
         bool Partial() const { return bPartial; }
         bool Pulling() const { return bPulling; }
-        bool Moved() const { return (Pointer - Start).SizeSquared() > 64; }
+        bool Moved() const { return Dragged(Start,Pointer); }
 
         void Begin(int32 Index, const FGHBagSlot& Slot, FVector2D Point, bool bHalf, bool bSingle);
         void Carry(int32 Index, EEntry Entry, int32 Count, FVector2D Point);

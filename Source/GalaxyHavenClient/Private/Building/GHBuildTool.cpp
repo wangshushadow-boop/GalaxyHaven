@@ -56,6 +56,7 @@ void SGHPlanetView::SetBuildAction(TOptional<EGHBuildAction> Action, TOptional<F
 {
     // 左键未松开时切换工具，不能用旧点击提交新工具下一帧的预览。
     const double PreviousLength = !Modes.Building() || Modes.Placing() ? Construction.Draft().LengthCm : 0.;
+    if (BlueprintActive() && (Action || !Blueprints->Browsing())) Blueprints->Close();
     ClearSelection();
     Modes.SetTool(Action);
     PointerState.CancelClick();
@@ -181,20 +182,9 @@ GH::Building::FConstructionTarget SGHPlanetView::BuildTarget()
 
 void SGHPlanetView::ClearBuildPreview()
 {
-    if (!BlueprintActive()) BuildFocus.ClearUnpinned();
+    if (!BlueprintControlsInput()) BuildFocus.ClearUnpinned();
     Construction.ClearPreview();
     Buildings.ClearPreview();
-}
-
-void SGHPlanetView::UpdateSection()
-{
-    const auto& Focus = BuildFocus.Target();
-    if (UsingBuildView() && Buildings.bSection && Focus && Camera.IsValid() && HasKeyboardFocus())
-    {
-        if (const auto* State = Walker->GetWorld()->GetGameState<AGHGalaxyGameState>())
-            return Buildings.Section.Update(*State,Focus->Point,Camera->GetActorLocation(),Focus->TargetId);
-    }
-    Buildings.Section.Restore();
 }
 
 FReply SGHPlanetView::SampleConstruction()

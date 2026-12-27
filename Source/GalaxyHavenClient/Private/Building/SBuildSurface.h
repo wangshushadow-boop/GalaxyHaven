@@ -14,7 +14,6 @@ namespace GH::Building
         virtual FReply UseChoice(const Pack::FBinding& Choice) = 0;
         virtual FReply SelectUnavailable(FText Reason) = 0;
         virtual FReply SwitchBlueprintMode(bool bRestoreLook) = 0;
-        virtual TSharedRef<SWidget> BuildSectionButton() = 0;
 
         virtual bool IsMouseLook() const = 0;
         virtual bool IsBuildRotating() const = 0;

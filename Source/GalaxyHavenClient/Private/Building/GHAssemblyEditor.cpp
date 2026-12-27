@@ -177,14 +177,11 @@ namespace GH::Building
         {
             const bool bInsert = GroupPicker == EPicker::Insert;
             Tree->AddSlot().Padding(0,2)[GroupButton(
-                bInsert ? BuildText::String(TEXT("选择要加入的组合   ·   返回"),TEXT("Choose a design to insert   ·   Back")) :
-                    BuildText::String(TEXT("选择替换当前子组的组合   ·   返回"),TEXT("Choose a replacement   ·   Back")),
+                bInsert ? BuildText::String(TEXT("选择要加入的构件   ·   返回"),TEXT("Choose a part to insert   ·   Back")) :
+                    BuildText::String(TEXT("选择替换当前子组的构件   ·   返回"),TEXT("Choose a replacement   ·   Back")),
                 [this]{ return PickDesign(EPicker::None); },Gold)];
-            int32 Choices = 0;
             for (const auto& Entry : Entries)
             {
-                if (!Entry.Error.IsEmpty()) continue;
-                ++Choices;
                 Tree->AddSlot().Padding(0,2)[GroupButton(Entry.Name + TEXT("   ·   ") + Summary(Entry.Design.Parts),
                     [this,Id=Entry.Id,Rev=Entry.Revision,Digest=Entry.Digest,bInsert]
                     {
@@ -198,8 +195,8 @@ namespace GH::Building
                             FIntVector::ZeroValue,0,&Child.Design);
                     },Light,"AssemblyChoose")];
             }
-            if (!Choices) Tree->AddSlot()[SNew(STextBlock).Text(BuildText::Label(
-                TEXT("先选一个子组另存到我的组合。"),TEXT("Save a subgroup to your library first.")))];
+            if (Entries.IsEmpty()) Tree->AddSlot()[SNew(STextBlock).Text(BuildText::Label(
+                TEXT("先选一个子组另存到构件列表。"),TEXT("Save a subgroup to your parts list first.")))];
             return Tree;
         }
         if (const auto Previous = EditorList.Pin()) Tree->SetScrollOffset(Previous->GetScrollOffset());
@@ -272,7 +269,7 @@ namespace GH::Building
         auto Main = SNew(SHorizontalBox);
         Main->AddSlot()[GroupButton(BuildText::String(TEXT("组合"),TEXT("Group")) + FString::Printf(TEXT(" (%d)"),Draft.Marked.Num()),
             [this]{ return EditGroup(EGroupEdit::Group); },Cyan,"AssemblyGroup")];
-        Main->AddSlot().Padding(2,0)[GroupButton(BuildText::String(TEXT("加入组合"),TEXT("Insert")),
+        Main->AddSlot().Padding(2,0)[GroupButton(BuildText::String(TEXT("加入构件"),TEXT("Insert")),
             [this]{ return PickDesign(EPicker::Insert); },Light,"AssemblyInsert")];
         Tools->AddSlot().Padding(0,1)[Main];
         Tools->AddSlot().Padding(0,1)[GroupButton(BuildText::String(TEXT("整组移动或旋转"),TEXT("Move or rotate entire set")),[this]
@@ -314,7 +311,7 @@ namespace GH::Building
             ];
         }
         else Tools->AddSlot().Padding(0,3)[SNew(STextBlock).AutoWrapText(true).ColorAndOpacity(Muted)
-            .Text(BuildText::Label(TEXT("单选一根方材再加入组合。点组名编辑，点 + / - 合选多个组。"),
+            .Text(BuildText::Label(TEXT("单选一根方材再加入构件。点组名编辑，点 + / - 合选多个组。"),
                 TEXT("Select one host to insert a design. Click a group to edit, or + / - to combine groups.")))];
         Tools->AddSlot().Padding(0,1)[GroupButton(
             (Projection == 0 ? BuildText::String(TEXT("俯视"),TEXT("Top")) : Projection == 1 ?

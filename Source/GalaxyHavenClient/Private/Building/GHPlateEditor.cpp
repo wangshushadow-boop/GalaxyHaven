@@ -101,7 +101,7 @@ namespace GH::Building
             return Entry.Digest == Digest && EncodeBlueprint(Entry.Design,Other) && Data == Other;
         });
         const auto Copy = PlateButton(bSaved ? Label(TEXT("已保存"),TEXT("Saved")) :
-            Label(TEXT("保存组合"),TEXT("Save set")),[this,Draft,Kind,Width]
+            Label(TEXT("保存构件"),TEXT("Save part")),[this,Draft,Kind,Width]
         {
             if (Mode != EMode::Plate) return FReply::Handled();
             const auto Name = FString::Printf(TEXT("%s %g×%g m"),*Kind.ToString(),DraftPlate.LengthCm/100.,Width);

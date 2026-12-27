@@ -1,9 +1,17 @@
 #include "Building/GHBuildPresets.h"
 #include "Building/GHPartShape.h"
+#include "Building/GHBuildText.h"
 #include "Inventory/GHStock.h"
 
 namespace GH::Building::BuildPresets
 {
+    FText Name(int32 Index)
+    {
+        if (Index == 0) return BuildText::Label(TEXT("平板"),TEXT("Panel"));
+        if (Index == 1) return BuildText::Label(TEXT("门框"),TEXT("Frame"));
+        return BuildText::Label(TEXT("台阶"),TEXT("Stairs"));
+    }
+
     FBlueprintDesign Make(int32 Index, int32 MaterialIndex, int32 Rows, bool bVertical, int32 LengthCm)
     {
         if (MaterialIndex < 1 || MaterialIndex > Stock::MaterialCount) return {};
@@ -52,18 +60,18 @@ namespace GH::Building::BuildPresets
 
     bool ReadPlate(const FBlueprintDesign& Design, int32& Rows, bool& bVertical, int32& LengthCm)
     {
-        const int32 Count = Design.Parts.Num();
-        if (Count < 1 || Count > 20 || !Design.Groups.IsEmpty()) return false;
+        const int32 NumParts = Design.Parts.Num();
+        if (NumParts < 1 || NumParts > 20 || !Design.Groups.IsEmpty()) return false;
         const auto& First = Design.Parts[0].Spec;
         if (!Module::ValidSpec(First)) return false;
         const int32 Length = FMath::RoundToInt(Module::SpanCm(First));
-        const bool bStacked = Count > 1 && Design.Parts[1].LocalCm.Y == 0;
+        const bool bStacked = NumParts > 1 && Design.Parts[1].LocalCm.Y == 0;
 
         // 只接受与标准拼板完全一致的存档内容，避免重新生成时丢失用户的局部编辑或引用。
         TArray<uint8> Actual, Expected;
-        if (!EncodeBlueprint(Make(0,First.Material,Count,bStacked,Length),Expected) ||
+        if (!EncodeBlueprint(Make(0,First.Material,NumParts,bStacked,Length),Expected) ||
             !EncodeBlueprint(Design,Actual) || Actual != Expected) return false;
-        Rows = Count;
+        Rows = NumParts;
         bVertical = bStacked;
         LengthCm = Length;
         return true;

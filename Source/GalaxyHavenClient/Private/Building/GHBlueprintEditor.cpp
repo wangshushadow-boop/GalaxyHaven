@@ -15,7 +15,7 @@ namespace GH::Building
         MemberPage = 0;
         Selected = {};
         Edited = {};
-        Title = TEXT("新建筑");
+        Title = BuildText::String(TEXT("新构件"),TEXT("New part"));
         Notice.Reset();
         return Switch(EMode::Capture);
     }
@@ -93,8 +93,8 @@ namespace GH::Building
         }
         FBlueprintEntry Item = bCopy ? FBlueprintEntry{} : Edited;
         if (!Library.Save(Item, Title, AssemblyDraft ? AssemblyDraft->Design : Selection, Notice)) return FReply::Handled();
-        Notice = TEXT("已保存到我的组合");
-        Tab = ETab::Personal;
+        Notice = TEXT("已保存到构件列表");
+        Tab = ETab::Parts;
         return Switch(EMode::Browse);
     }
 

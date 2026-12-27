@@ -15,8 +15,11 @@ namespace GH::Pack
         FGuid Design{};
         int32 Revision = 0;
         uint32 Digest = 0;
+        int32 PresetIndex = INDEX_NONE;
 
         bool operator==(const FBinding&) const = default;
+        bool IsAssembly() const { return Item == EEntry::Assembly; }
+        bool IsPreset() const { return IsAssembly() && PresetIndex != INDEX_NONE; }
         bool IsDesign() const { return Item == EEntry::Assembly && Design.IsValid(); }
         bool IsStock() const { return Item == EEntry::Stock; }
         // Shape=None 表示按库存自动选择毛坯，绝不代表一个可提交的物理零件。
@@ -26,6 +29,14 @@ namespace GH::Pack
             Choice.Item = EEntry::Stock;
             Choice.Spec.Material = Material;
             Choice.Spec.Shape = Shape;
+            return Choice;
+        }
+        static FBinding Preset(int32 Index, uint8 Material)
+        {
+            FBinding Choice;
+            Choice.Item = EEntry::Assembly;
+            Choice.PresetIndex = Index;
+            Choice.Spec.Material = Material;
             return Choice;
         }
         FText Name() const;

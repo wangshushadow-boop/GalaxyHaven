@@ -284,6 +284,29 @@ namespace GH::Pack
         return ClosePopup();
     }
 
+    TSharedRef<SWidget> QuantityButtons(int32 Count, TAttribute<int32> Current, TFunction<FReply(int64)> Select)
+    {
+        auto Buttons = SNew(SHorizontalBox);
+        const auto Add = [&](FText Name, int32 Value, bool bRelative = false)
+        {
+            Buttons->AddSlot().Padding(1,0)
+            [
+                SNew(SButton).ButtonStyle(Button()).IsFocusable(false).HAlign(HAlign_Center)
+                .ButtonColorAndOpacity(Panel).ContentPadding(FMargin(0,4))
+                .OnClicked_Lambda([Select,Current,Value,bRelative] {
+                    return Select(bRelative ? int64(Current.Get())+Value : Value);
+                })
+                [Detail::Text(Name,10,Light)]
+            ];
+        };
+        Add(INVTEXT("－"),-1,true);
+        Add(Building::BuildText::Label(TEXT("一份"),TEXT("One")),1);
+        Add(Building::BuildText::Label(TEXT("一半"),TEXT("Half")),Count/2);
+        Add(Building::BuildText::Label(TEXT("全部"),TEXT("All")),Count);
+        Add(INVTEXT("＋"),1,true);
+        return Buttons;
+    }
+
     TSharedRef<SWidget> SFieldPack::ItemMenu(bool bConfirm)
     {
         using Detail::Text;
@@ -334,27 +357,14 @@ namespace GH::Pack
                     SNew(STextBlock).ColorAndOpacity(Gold).Font(FCoreStyle::GetDefaultFontStyle("Bold",11))
                     .Text_Lambda([this,Count] { return FText::Format(INVTEXT("操作数量    {0} / {1}"),MenuAmount,Count); })
                 ];
-                auto Amounts = SNew(SHorizontalBox);
-                const auto AmountButton = [this,&Amounts](const TCHAR* Name, int32 Value, bool bRelative = false)
-                {
-                    Amounts->AddSlot().Padding(1,0)
-                    [
-                        SNew(SButton).ButtonStyle(Button()).IsFocusable(false).HAlign(HAlign_Center)
-                            .ButtonColorAndOpacity(Panel).ContentPadding(FMargin(0,4))
-                            .OnClicked_Lambda([this,Value,bRelative] {
-                                if (!ValidMenu()) return ClosePopup();
-                                MenuAmount = Layout().Slots[Selected].SelectQuantity(bRelative ? int64(MenuAmount)+Value : Value);
-                                return FReply::Handled();
-                            })
-                            [Detail::Text(FText::FromString(Name),10,Light)]
-                    ];
-                };
-                AmountButton(TEXT("－"),-1,true);
-                AmountButton(TEXT("一份"),1);
-                AmountButton(TEXT("一半"),Count/2);
-                AmountButton(TEXT("全部"),Count);
-                AmountButton(TEXT("＋"),1,true);
-                Rows->AddSlot().AutoHeight().Padding(0,0,0,5)[Amounts];
+                Rows->AddSlot().AutoHeight().Padding(0,0,0,5)
+                [
+                    QuantityButtons(Count,TAttribute<int32>::CreateLambda([this]{ return MenuAmount; }),[this](int64 Value) {
+                        if (!ValidMenu()) return ClosePopup();
+                        MenuAmount = Layout().Slots[Selected].SelectQuantity(Value);
+                        return FReply::Handled();
+                    })
+                ];
                 Add("BagSplit",TEXT("拆分"),Light,FOnClicked::CreateSP(this,&SFieldPack::SplitStack))
                     ->SetEnabled(TAttribute<bool>::CreateLambda([this,Count]{ return MenuAmount < Count; }));
             }

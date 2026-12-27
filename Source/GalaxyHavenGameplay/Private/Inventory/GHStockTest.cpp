@@ -55,8 +55,15 @@ bool FGHStockTest::RunTest(const FString&)
         !S::GetIngredients(1,EGHShape::None,Recipe));
     auto Old = State;
     TestTrue(TEXT("批次越界不部分加工"), State.PlanStockCraft(1,EGHShape::Rod4,2) == EChange::Insufficient && Same(Old));
+    TestTrue(TEXT("按包裹规格拾取，不借用原料或背包格"),State.StockPickupQuantity(Rod,4) == 4 &&
+        !State.StockPickupQuantity(INDEX_NONE,4) && !State.StockPickupQuantity(Rod,0) && Same(Old));
+    State.Stock[Rod] = S::Capacity-1;
+    Old = State;
+    TestTrue(TEXT("只能拾取能装下的同规格方材，其他规格独立计量"),
+        State.StockPickupQuantity(Rod,4) == 1 && State.StockPickupQuantity(Short,4) == 4 && Same(Old));
     State.Stock[Rod] = S::Capacity;
     Old = State;
+    TestTrue(TEXT("满仓不拾取该规格包裹"),!State.StockPickupQuantity(Rod,1) && Same(Old));
     TestTrue(TEXT("满仓仍显示单根用料，报价不动库存"),State.MaxStockCraft(1,EGHShape::Rod4,&Recipe) == 0 &&
         Recipe[Wood] == 20 && !Recipe[Metal] && !Recipe[IronOre] && Same(Old));
     TestTrue(TEXT("仓满不扣料"), State.PlanStockCraft(1,EGHShape::Rod4,1) == EChange::NoCapacity && Same(Old));

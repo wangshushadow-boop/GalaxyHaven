@@ -100,13 +100,13 @@ FReply SGHPlanetView::UseHotbar(int32 Slot)
     case EBindingState::Empty:
         return SelectUnavailable(GH::Building::BuildText::Label(TEXT("快捷格为空，从建造或背包面板拖入"),TEXT("Drag a choice from Build or the bag.")));
     case EBindingState::StaleDesign:
-        return SelectUnavailable(GH::Building::BuildText::Label(TEXT("组合已变更，请重新绑定"),TEXT("Design changed. Bind it again.")));
+        return SelectUnavailable(GH::Building::BuildText::Label(TEXT("构件已变更，请重新绑定"),TEXT("Design changed. Bind it again.")));
     case EBindingState::Missing:
         return SelectUnavailable(GH::Building::BuildText::Label(TEXT("背包中没有此物品"),TEXT("Item unavailable in your bag.")));
     case EBindingState::Ready: break;
     }
 
-    if (Choice.IsDesign())
+    if (Choice.IsAssembly())
     {
         if (Modes.BagOpen())
         {
@@ -118,7 +118,7 @@ FReply SGHPlanetView::UseHotbar(int32 Slot)
         if (Bar.Selected() == Choice && Blueprints && Blueprints->CanReuseDesign()) return FReply::Handled();
         return UseChoice(Choice);
     }
-    if (!BlueprintActive() && ActiveEntry() == Choice.Item &&
+    if (!BlueprintControlsInput() && ActiveEntry() == Choice.Item &&
         (!Choice.IsStock() || Construction.Part() == Choice.Spec))
     {
         if (Bar.PendingDesign())
@@ -135,7 +135,7 @@ FReply SGHPlanetView::UseChoice(const GH::Pack::FBinding& Choice)
 {
     if (Choice.IsStock()) return UseEntry(Choice.Item, false, Choice.Spec);
     if (!Blueprints || !Blueprints->Prepare(Choice))
-        return SelectUnavailable(GH::Building::BuildText::Label(TEXT("组合不可用，请检查修订或等待上一笔确认"),
+        return SelectUnavailable(GH::Building::BuildText::Label(TEXT("构件不可用，请检查修订或等待上一笔确认"),
             TEXT("Check the design revision or wait for the previous request")));
     return Blueprints->Equip(Choice);
 }
@@ -203,7 +203,6 @@ FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry, bool bKeepBagOpen, TOptio
 
 void SGHPlanetView::ClearSelection()
 {
-    if (BlueprintActive()) Blueprints->Close();
     if (Hotbar) Hotbar->Model().Select({});
     if (auto Pack = PackWidget.Pin()) Pack->Notify(FText::GetEmpty());
     if (bBowHeld || QueuedBow) CancelBowInput();
@@ -230,7 +229,7 @@ GH::Pack::EEntry SGHPlanetView::HeldEntry() const
 
 bool SGHPlanetView::IsShooting() const
 {
-    return !Modes.BagOpen() && !Modes.Building() && HeldEntry() == GH::Pack::EEntry::Gun;
+    return !BlueprintControlsInput() && !Modes.BagOpen() && !Modes.Building() && HeldEntry() == GH::Pack::EEntry::Gun;
 }
 
 GH::Pack::EEntry SGHPlanetView::ActiveEntry() const

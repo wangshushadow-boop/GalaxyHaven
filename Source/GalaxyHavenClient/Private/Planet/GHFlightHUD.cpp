@@ -309,7 +309,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
             .OnClicked(this,&SGHPlanetView::LeaveHome)[IconLabel(ESymbol::Chart, GH::Building::BuildText::Label(TEXT("星图"),TEXT("Map")))]
         ];
 
-    Navigation->SetVisibility(TAttribute<EVisibility>::CreateLambda([this] { return BlueprintActive() ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible; }));
+    Navigation->SetVisibility(TAttribute<EVisibility>::CreateLambda([this] { return BlueprintControlsInput() ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible; }));
     NavigationBar = Navigation;
     const auto Dock = SNew(SBorder).BorderImage(Frame()).Padding(7)[BuildBar];
     EditingBar = Dock;
@@ -381,9 +381,12 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
             .ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(Ink).Visibility(EVisibility::HitTestInvisible)
             .Text_Lambda([this]
             {
-                if (!Preferences->On(HUDOption::Names) || Modes.BagOpen() || Modes.Building() || BlueprintActive() ||
+                if (!Preferences->On(HUDOption::Names) || Modes.BagOpen() || Modes.Building() || BlueprintControlsInput() ||
                     !bWalking || !NearbyItem.IsValid() || !NearbyItem->Contents.Count) return FText::GetEmpty();
-                return FText::Format(INVTEXT("{2}{0} × {1}"),GH::Pack::Label(NearbyItem->Contents.Item()),
+                const auto Item = NearbyItem->Contents.Item();
+                const FText Name = Item == GH::Pack::EEntry::Stock ?
+                    GH::Pack::FBinding::Stock(NearbyItem->StockMaterial,NearbyItem->StockShape).Name() : GH::Pack::Label(Item);
+                return FText::Format(INVTEXT("{2}{0} × {1}"),Name,
                     FText::AsNumber(NearbyItem->Contents.Count),Preferences->Hint(INVTEXT("F   拾取 ")));
             })
         ]
@@ -414,7 +417,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
         + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(26,76)
         [
             SNew(SBorder).Tag("HeldItem").BorderImage(Frame()).Padding(10,5)
-            .Visibility_Lambda([this] { return bWalking && !Modes.Building() && !Modes.BagOpen() && !BlueprintActive() ?
+            .Visibility_Lambda([this] { return bWalking && !Modes.Building() && !Modes.BagOpen() && !BlueprintControlsInput() ?
                 EVisibility::HitTestInvisible : EVisibility::Collapsed; })
             [
                 SNew(SHorizontalBox)
@@ -447,7 +450,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                 SNew(SOverlay)
                 + SOverlay::Slot().VAlign(VAlign_Bottom).Padding(10,8)
                 [
-                    SNew(SVerticalBox).Visibility_Lambda([this] { return Modes.BagOpen() || BlueprintActive() ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible; })
+                    SNew(SVerticalBox).Visibility_Lambda([this] { return Modes.BagOpen() || BlueprintControlsInput() ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible; })
                     + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0,0,0,10)
                     [
                         SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",12))
@@ -486,12 +489,9 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                     ]
                 ]
                 + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Bottom)
-                    .Padding(TAttribute<FMargin>::CreateLambda([this]
-                    {
-                        return FMargin(18,0,0,Blueprints->Browsing() ? 8 : 96);
-                    }))
+                    .Padding(18,0,0,96)
                 [
-                    Blueprints->HandBadge([this] { return bWalking && !Modes.PanelOpen() && (BlueprintActive() || Modes.Placing()); })
+                    Blueprints->HandBadge([this] { return bWalking && !Modes.PanelOpen() && (Blueprints->Quick() || Modes.Placing()); })
                 ]
                 + SOverlay::Slot()
                 [
@@ -579,7 +579,7 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
     }
     const bool bRanged = HasAimWeapon();
     const bool bWorkPointer = HasTerrainTool() || BuildCamera.Active() ||
-        ((Modes.Building() || BlueprintActive()) && CurrentDistance <= NearCameraCm);
+        (UsingBuildView() && CurrentDistance <= NearCameraCm);
     if (!BrushHit && IsMouseLook() && (bRanged || bWorkPointer))
     {
         const FVector2f Aim(LocalPointer(AimPoint()));

@@ -79,13 +79,44 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         Slate.RoutePointerMoveEvent(Path,FPointerEvent(FSlateApplication::CursorPointerIndex,Point,
             Held ? A : Point-FVector2D(1,0), Held ? TSet<FKey>{Left} : TSet<FKey>{},EKeys::Invalid,0,{}),false);
     };
-    const auto Press = [&](FVector2D Point,bool Down)
+    const auto Press = [&](FVector2D Point,bool Down,FKey Button = EKeys::LeftMouseButton)
     {
         auto Path = Slate.LocateWindowUnderMouse(Point,{Window.ToSharedRef()});
         const FPointerEvent Event(FSlateApplication::CursorPointerIndex,Point,Point,
-            Down ? TSet<FKey>{Left} : TSet<FKey>{},Left,0,{});
+            Down ? TSet<FKey>{Button} : TSet<FKey>{},Button,0,{});
         if (Down) Slate.RoutePointerDownEvent(Path,Event);
         else Slate.RoutePointerUpEvent(Path,Event);
+    };
+    const auto TurnOutsidePanel = [&]
+    {
+        const bool bBag = View->Modes.BagOpen();
+        const auto& Geo = View->GetCachedGeometry();
+        FVector2D Point = Geo.LocalToAbsolute(FVector2D(Geo.GetLocalSize())*FVector2D(.1,.4));
+        if (bBag)
+        {
+            const auto BagWindow = FindWidget(View.ToSharedRef(),"BagWindow");
+            if (!BagWindow) return false;
+            if (BagWindow->GetCachedGeometry().IsUnderLocation(Point))
+                Point = Geo.LocalToAbsolute(FVector2D(Geo.GetLocalSize())*FVector2D(.9,.4));
+            if (BagWindow->GetCachedGeometry().IsUnderLocation(Point)) return false;
+        }
+        const auto Drag = [&](FVector2D From,FVector2D To)
+        {
+            auto Path = Slate.LocateWindowUnderMouse(To,{Window.ToSharedRef()});
+            Slate.RoutePointerMoveEvent(Path,FPointerEvent(FSlateApplication::CursorPointerIndex,To,From,
+                TSet<FKey>{EKeys::RightMouseButton},EKeys::Invalid,0,{}),false);
+        };
+        const FVector2D End = Point + FVector2D(24,0);
+        const FVector Before = View->Heading;
+        Press(Point,true,EKeys::RightMouseButton);
+        Drag(Point,End);
+        const bool bTurning = View->PointerState.IsOrbiting() && View->HasMouseCapture() &&
+            View->GetCursor() == EMouseCursor::Default && !View->Heading.Equals(Before);
+        Drag(End,Point);
+        Press(Point,false,EKeys::RightMouseButton);
+        return bTurning && !View->PointerState.IsOrbiting() && !View->HasMouseCapture() && !View->IsMouseLook() &&
+            View->GetCursor() == EMouseCursor::Default && !View->Modes.Building() &&
+            (bBag ? View->Modes.BagOpen() : View->Blueprints->Browsing());
     };
     const auto Center = [&](FName Name) -> FVector2D
     {
@@ -120,7 +151,11 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
             Key(EKeys::J);
             return Advance(1);
         }
+        SendWalkKey(EKeys::A,true);
         Key(EKeys::B);
+        if (!View->HeldKeys.Contains(EKeys::A)) return Fail(TEXT("打开建造栏打断了行走"));
+        SendWalkKey(EKeys::A,false);
+        if (View->HeldKeys.Contains(EKeys::A)) return Fail(TEXT("打开建造栏后未收到移动松键"));
         return Advance(4);
     case 1:
         if (!ClickButton("StockMax")) return false;
@@ -140,19 +175,65 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         return Advance(4);
     case 4:
         if (!View->Blueprints->Browsing() || View->Modes.BagOpen() || View->Modes.CampOpen() ||
-            !FindWidget(View->Blueprints.ToSharedRef(),"StockMaterial1")) return Fail(TEXT("B 未打开方材页"));
+            !FindWidget(View->Blueprints.ToSharedRef(),"BuildMaterials") || View->Modes.Building() ||
+            View->Construction.Shown() || View->Blueprints->Aiming() || Pawn->Hands().IsCarrying()) return Fail(TEXT("B 应只打开材料页"));
+        if (FindWidget(View->Blueprints.ToSharedRef(),"StockMaterial1").IsValid() !=
+            Module::Catalog().ContainsByPredicate([&Stock](const auto& Def){ return Stock.StockCount(1,Def.Shape) > 0; }))
+            return Fail(TEXT("木材格与建材仓库存不符"));
+        if (!TurnOutsidePanel()) return Fail(TEXT("材料页外右键转镜应保留目录和光标"));
         Capture(TEXT("stock"));
         return Advance(5);
     case 5:
-        if (!ClickButton("BuildSets")) return Fail(TEXT("我的组合页不可用"));
+        if (Available > 0)
+        {
+            SendWalkKey(EKeys::D,true);
+            const bool bClicked = ClickButton("StockMaterial1");
+            const bool bMoving = View->HeldKeys.Contains(EKeys::D);
+            SendWalkKey(EKeys::D,false);
+            if (!bClicked || !bMoving || !View->Blueprints->Browsing() || View->Modes.Building())
+                return Fail(TEXT("单击材料不得打断行走或开始施工"));
+        }
+        if (bGUI && Available > 0)
+        {
+            A = Center("StockMaterial1");
+            const auto& Geo = View->GetCachedGeometry();
+            B = Geo.LocalToAbsolute(FVector2D(Geo.GetLocalSize())*FVector2D(.1,.4));
+            Move(A,false);
+            Press(A,true);
+            Move(B,true);
+            Key(EKeys::Escape);
+            Press(B,false);
+            if (!View->Blueprints->Browsing() || View->Blueprints->Typing())
+                return Fail(TEXT("Esc 应只取消材料拖拽"));
+            Move(A,false);
+            Press(A,true);
+            Move(B,true);
+            Press(B,false);
+            return Advance(85);
+        }
+        return Advance(86);
+    case 85:
+        if (!FindWidget(View.ToSharedRef(),"StockDropCount") || !View->Blueprints->Typing() ||
+            !ClickButton("StockDropCancel")) return Fail(TEXT("拖出材料应先选择丢下数量并允许取消"));
+        return Advance(86);
+    case 86:
+        if (View->Blueprints->Typing() || View->Modes.Building() || Available != StockBefore ||
+            !ClickButton("BuildSets")) return Fail(TEXT("材料页误扣库存或无法切换至构件页"));
         return Advance(6);
     case 6:
-        if (!FindWidget(View->Blueprints.ToSharedRef(),"BlueprintRecord")) return Fail(TEXT("缺少框选保存入口"));
+        for (const FName Tag : {FName("BuildPart20"),FName("BuildPart100"),FName("BuildPart200"),FName("BuildPart400"),
+            FName("BuildPreset0"),FName("BuildPreset1"),FName("BuildPreset2"),FName("BlueprintRecord")})
+            if (!FindWidget(View->Blueprints.ToSharedRef(),Tag)) return Fail(TEXT("构件列表缺少内置构件或新建入口"));
+        if (!TurnOutsidePanel()) return Fail(TEXT("构件页外右键转镜应保留目录和光标"));
+        SendWalkKey(EKeys::D,true);
+        if (!View->HeldKeys.Contains(EKeys::D)) return Fail(TEXT("构件页拦截了移动键"));
+        SendWalkKey(EKeys::D,false);
         Key(EKeys::Tab);
         return Advance(7);
     case 7:
         if (!View->Modes.BagOpen() || View->BlueprintActive() || FindWidget(View.ToSharedRef(),"BagTab4"))
             return Fail(TEXT("背包与建造目录未分离"));
+        if (!TurnOutsidePanel()) return Fail(TEXT("背包外右键转镜应保留背包和光标"));
         Key(EKeys::I);
         if (View->Modes.BagOpen()) return Fail(TEXT("I 未关闭背包"));
         if (bPack)
@@ -198,25 +279,24 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         Key(EKeys::I);
         return Advance(21);
     case 8:
-        if (!ClickButton("BuildStock")) return Fail(TEXT("无法从组合切回材料"));
+        if (!ClickButton("BuildSets")) return Fail(TEXT("无法打开构件列表"));
         return Advance(80);
     case 80:
-        if (!ClickButton("StockLengthMenu")) return Fail(TEXT("无法打开方材长度菜单"));
+        if (!ClickButton("BuildPreset1",EKeys::RightMouseButton) || View->IsMouseLook() || View->PointerState.IsOrbiting())
+            return Fail(TEXT("右键门框应只打开材质选择"));
         return Advance(81);
     case 81:
-        if (bBar)
-        {
-            if (!ClickButton(Player == 1 ? "BuildLength100" : "BuildLength400"))
-                return Fail(TEXT("快捷栏方材长度选择失败"));
-            Key(EKeys::B);
-            return Advance(82);
-        }
-        if (!ClickButton("BuildLength20")) return Fail(TEXT("方材选择失败"));
-        if (!View->Modes.Building() || View->Construction.Part().Shape != EGHShape::Cube || View->BlueprintActive())
-            return Fail(TEXT("选择方材后未回到场景"));
+        if (!TurnOutsidePanel() || !ClickButton("BuildMaterial2") || !View->Blueprints->Browsing() || View->Modes.Building() ||
+            View->Placements.Pending() || Available != StockBefore)
+            return Fail(TEXT("更换材质不应进入预览或扣料"));
+        return Advance(bBar ? 82 : 83);
+    case 83:
+        if (!ClickButton("BuildPart20") || !View->Modes.Placing() ||
+            View->Construction.Part() != GH::Pack::FBinding::Stock(1,EGHShape::Cube).Spec || View->BlueprintActive())
+            return Fail(TEXT("选择单位方块未进入预览，或方块材质受门框换材影响"));
         return Advance(9);
     case 82:
-        A = Center("StockMaterial1");
+        A = Center(Player == 1 ? "BuildPart100" : "BuildPart400");
         B = Center("Hotbar8");
         Move(A,false);
         Press(A,true);
@@ -224,9 +304,8 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         Press(B,false);
         if (View->Hotbar->Model().Get(7) != GH::Pack::FBinding::Stock(1,Player == 1 ? EGHShape::Rod1 : EGHShape::Rod4))
             return Fail(TEXT("拖动到第八格未保留材质和规格"));
-        Key(EKeys::B);
         Key(EKeys::Eight);
-        if (!View->Modes.Building() || View->Construction.Part() != View->Hotbar->Model().Get(7).Spec || Rev || Available != StockBefore)
+        if (View->BlueprintActive() || !View->Modes.Building() || View->Construction.Part() != View->Hotbar->Model().Get(7).Spec || Rev || Available != StockBefore)
             return Fail(TEXT("按 8 未仅切换到相应方材"));
         UE_LOG(LogTemp,Display,TEXT("NetworkHotbar OK slot8=%s"),Player == 1 ? TEXT("Rod1") : TEXT("Rod4"));
         return true;
@@ -264,13 +343,14 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         if (!ClickButton("BuildRemove") || View->Modes.Action() != EGHBuildAction::Dismantle)
             return Fail(TEXT("拆除入口不可用"));
         if (Rev || Available != StockBefore || View->Placements.Pending()) return Fail(TEXT("切换工具发生误操作"));
-        if (!ClickButton("ChooseBuildItem")) return Fail(TEXT("无法从拆除切换至选材"));
+        if (!ClickButton("ChooseBuildItem")) return Fail(TEXT("无法从拆除切换至选件"));
         return Advance(33);
     case 33:
-        if (!ClickButton("StockMaterial1")) return Fail(TEXT("无法选取木材"));
-        Key(EKeys::B);
-        if (!View->Modes.Building() || View->Modes.Action() != EGHBuildAction::Place || View->BlueprintActive())
-            return Fail(TEXT("无法结束拆除并重新选材"));
+        if (View->Modes.Building() || !ClickButton("BuildSets")) return Fail(TEXT("无法从拆除切换至构件列表"));
+        return Advance(84);
+    case 84:
+        if (!ClickButton("BuildPart20") || !View->Modes.Placing() || View->BlueprintActive())
+            return Fail(TEXT("无法结束拆除并重新选件"));
         return Advance(36);
     case 34:
         if (!View->Construction.Draft().Frozen || View->Placements.Pending() || Rev || StockBefore != Available)
@@ -387,7 +467,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         return Advance(41);
     }
     case 41:
-        if (!ClickButton("BuildSets")) return Fail(TEXT("切换组合失败"));
+        if (!ClickButton("BuildSets")) return Fail(TEXT("切换构件页失败"));
         return Advance(42);
     case 42:
         if (!ClickButton("BlueprintRecord")) return Fail(TEXT("进入框选失败"));
@@ -436,7 +516,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
     case 47:
     {
         if (!View->Blueprints->Browsing() || !FindWidget(View.ToSharedRef(),"BuildSet0"))
-            return Fail(TEXT("组合保存后未回到个人库"));
+            return Fail(TEXT("保存后构件列表缺少新构件"));
         A = Center("BuildSet0");
         B = Center("Hotbar8");
         Move(A,false);
@@ -449,6 +529,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
             Loaded.Design.Parts.Num()!=1 || !Loaded.Name.Contains(TEXT("bj8")))
             return Fail(TEXT("组合快捷格或重读内容不符"));
         Key(EKeys::B);
+        if (View->BlueprintActive() || View->Modes.Building()) return Fail(TEXT("关闭目录不应进入建造模式"));
         Key(EKeys::Eight);
         if (!View->Blueprints->Quick()) return Fail(TEXT("按 8 未进入组合预览"));
         return Advance(48);

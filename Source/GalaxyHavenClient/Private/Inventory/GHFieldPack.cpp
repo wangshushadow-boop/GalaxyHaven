@@ -56,7 +56,7 @@ namespace GH::Pack
     FText Label(EEntry Entry)
     {
         if (Entry == EEntry::Stock) return Building::BuildText::Label(TEXT("方材"),TEXT("Stock"));
-        if (Entry == EEntry::Assembly) return Building::BuildText::Label(TEXT("组合"),TEXT("Set"));
+        if (Entry == EEntry::Assembly) return Building::BuildText::Label(TEXT("构件"),TEXT("Part"));
         if (Entry == EEntry::Trim) return Building::BuildText::Label(TEXT("截短"),TEXT("Trim"));
         if (Entry == EEntry::Blast) return Building::BuildText::Label(TEXT("爆破"),TEXT("Blast"));
         if (Entry == EEntry::Winch) return Building::BuildText::Label(TEXT("绞盘"),TEXT("Winch"));
@@ -81,7 +81,7 @@ namespace GH::Pack
             .Font(FCoreStyle::GetDefaultFontStyle("Bold",Size));
     }
 
-    static const FSlateBrush* Card(bool bSelected = false)
+    const FSlateBrush* Card(bool bSelected)
     {
         static const FSlateRoundedBoxBrush Normal(FLinearColor(FColor(8,35,49)),7.f,FLinearColor(FColor(59,124,144)),1.f);
         static const FSlateRoundedBoxBrush Active(FLinearColor(FColor(11,63,70)),7.f,Cyan,2.f);

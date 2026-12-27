@@ -1,6 +1,7 @@
 #include "Building/SGHBlueprintPanel.h"
 #include "Building/GHBlueprintComponent.h"
 #include "Building/GHBuildText.h"
+#include "Building/GHBuildPresets.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Inventory/SGHHotbar.h"
 #include "Building/SBuildSurface.h"
@@ -15,6 +16,10 @@ namespace GH::Building
 
     bool SBlueprintPanel::Prepare(const Pack::FBinding& Choice)
     {
+        if (!Choice.Valid()) return false;
+        if (Choice.IsPreset())
+            return PrepareDesign(BuildPresets::Make(Choice.PresetIndex,Choice.Spec.Material),
+                BuildPresets::Name(Choice.PresetIndex).ToString(),EPrepare::Replace);
         if (!Choice.IsDesign()) return false;
         FBlueprintEntry Entry;
         if (!Library.Read(Choice.Design,Choice.Revision,Choice.Digest,Entry))

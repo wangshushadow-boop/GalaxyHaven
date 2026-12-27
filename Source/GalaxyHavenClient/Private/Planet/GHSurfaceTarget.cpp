@@ -35,7 +35,7 @@ bool SGHPlanetView::AimRay(FVector2D Position, FVector& Eye, FVector& Aim) const
     const FVector2D Pixel = FVector2D(Geo.AbsoluteToLocal(Position)) * Pixels / FVector2D(Geo.GetLocalSize());
     if (!Player->DeprojectScreenPositionToWorld(Pixel.X, Pixel.Y, Eye, Aim)) return false;
     // 临界位置的近裁面可能已越界。施工从实际眼位发射，保留球外命中供红框预览。
-    if (!EntryDrag().Pulling() && (Modes.Building() || BlueprintActive()) && Camera.IsValid()) Eye = Camera->GetActorLocation();
+    if (!EntryDrag().Pulling() && (Modes.Building() || BlueprintControlsInput()) && Camera.IsValid()) Eye = Camera->GetActorLocation();
     return true;
 }
 

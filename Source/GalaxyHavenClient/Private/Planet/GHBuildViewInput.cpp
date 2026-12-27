@@ -26,7 +26,7 @@ void SGHPlanetView::PinBuildCamera()
     StartBuildCamera();
     const auto& Target = BuildFocus.Target();
     if (!Target || BuildFocus.Pinned()) return;
-    // 两点搭接仍用起点提交，遮挡透明和缩放则参考当前终点。
+    // 两点搭接仍用起点提交，缩放则参考当前终点。
     FGHBuildRequest End;
     const auto& Anchor = Construction.Draft().Anchor;
     const bool bEnd = Anchor && Walker->Construction().PreviewSpanPoint(Target->Eye,Target->Aim,End,
@@ -50,7 +50,6 @@ void SGHPlanetView::ResetBuildView(bool bKeepCamera)
     UnlockPlacement();
     if (!bKeepCamera || !BuildCamera.bDetached) BuildCamera.Reset();
     BuildFocus.Reset();
-    Buildings.Section.Restore();
 }
 
 bool SGHPlanetView::NudgePlacement(const FKeyEvent& Event)

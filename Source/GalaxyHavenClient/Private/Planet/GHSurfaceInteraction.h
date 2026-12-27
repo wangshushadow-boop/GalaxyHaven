@@ -23,7 +23,7 @@ namespace GH::Planet
             return UsingTool() && (Placing() || *Tool == EGHBuildAction::Block ||
                 *Tool == EGHBuildAction::Shorten || *Tool == EGHBuildAction::Dismantle);
         }
-        // 没有工具时目录默认选择方材。是否正在放置用 Placing() 判断。
+        // Action 仅提供操作类型，是否正在放置用 Placing() 判断。
         EGHBuildAction Action() const { return Tool ? *Tool : EGHBuildAction::Place; }
         void SetTool(TOptional<EGHBuildAction> Next) { Tool = Next; }
 

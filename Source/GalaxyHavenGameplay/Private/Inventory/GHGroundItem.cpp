@@ -15,6 +15,8 @@ void AGHGroundItem::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AGHGroundItem,Contents);
+    DOREPLIFETIME(AGHGroundItem,StockMaterial);
+    DOREPLIFETIME(AGHGroundItem,StockShape);
 }
 
 AGHGroundItem* AGHGroundItem::Drop(AGHPlanetCharacter& Character, FGHBagSlot Stack)

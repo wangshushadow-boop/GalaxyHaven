@@ -16,7 +16,7 @@
 #include "Widgets/Input/SComboButton.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
-#include "Widgets/Layout/SSpacer.h"
+#include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Layout/SUniformGridPanel.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SLeafWidget.h"
@@ -62,11 +62,23 @@ namespace GH::Building
             bool bStock = false;
         };
 
-        FText PresetName(int32 Index)
+        FText PartName(const Pack::FBinding& Choice)
         {
-            if (Index == 0) return BuildText::Label(TEXT("平板"),TEXT("Panel"));
-            if (Index == 1) return BuildText::Label(TEXT("门框"),TEXT("Frame"));
-            return BuildText::Label(TEXT("台阶"),TEXT("Stairs"));
+            if (Choice.IsPreset()) return BuildPresets::Name(Choice.PresetIndex);
+            if (Choice.Spec.Shape == EGHShape::Cube) return BuildText::Label(TEXT("单位方块"),TEXT("Cube"));
+            return FText::Format(BuildText::Label(TEXT("长方体 {0}"),TEXT("Beam {0}")),
+                BuildText::Shape(*Module::Find(Choice.Spec.Shape)));
+        }
+
+        FBlueprintDesign PartModel(const Pack::FBinding& Choice)
+        {
+            if (Choice.IsPreset()) return BuildPresets::Make(Choice.PresetIndex,Choice.Spec.Material);
+            FBlueprintDesign Model;
+            auto& Part = Model.Parts.AddDefaulted_GetRef();
+            Part.Kind = EPart::Module;
+            Part.Spec = Choice.Spec;
+            Part.Rotation = 2;
+            return Model;
         }
 
         TSharedRef<SWidget> Caption(FText Text,FLinearColor Tint,int32 Size = 10)
@@ -126,6 +138,8 @@ namespace GH::Building
                         + SVerticalBox::Slot().AutoHeight().Padding(0,4)
                         [Caption(FText::FromString(Dims),ChartStyle::Light)]
                         + SVerticalBox::Slot().AutoHeight()[Caption(Amount,Subtle)]
+                        + SVerticalBox::Slot().AutoHeight().Padding(0,5,0,0)
+                        [Caption(BuildText::Label(TEXT("左键建造 · 右键换材质"),TEXT("Click to build · Right-click for material")),Subtle)]
                     ]
                 ];
         }
@@ -135,12 +149,11 @@ namespace GH::Building
     {
         const auto Result = SAssignNew(Badge,SBox).Visibility_Lambda([this,Show=MoveTemp(Show)]
         {
-            if (!Show() || (Active() && !Browsing() && !Quick()))
+            if (!Show())
                 return EVisibility::Collapsed;
-            return View->IsMouseLook() || Held() || Session.Volume() || Replacing != INDEX_NONE ?
+            return View->IsMouseLook() || Held() || Session.Volume() ?
                 EVisibility::HitTestInvisible : EVisibility::SelfHitTestInvisible;
         });
-        SetStock(Pack::FBinding::Stock(Material,StockShape).Spec);
         return Result;
     }
 
@@ -154,10 +167,6 @@ namespace GH::Building
         if (!Stock::ValidMaterial(Spec.Material)) return;
         Material = Spec.Material;
         StockShape = Spec.Shape;
-        PendingSet = INDEX_NONE;
-        if (Session.Quick()) Session.Close(Service());
-        HeldPlate = {};
-        if (Hotbar) Hotbar->Model().Select({});
         if (!Badge) return;
         static const FButtonStyle Style = FButtonStyle()
             .SetNormal(FSlateRoundedBoxBrush(FLinearColor(FColor(8,23,39,238)),12.f,Subtle.CopyWithNewOpacity(.3f),1.f))
@@ -199,110 +208,86 @@ namespace GH::Building
         return SNew(SBorder).BorderImage(ChartStyle::Frame()).Padding(5)[Rows];
     }
 
-    TSharedRef<SWidget> SBlueprintPanel::StockList()
+    Pack::FBinding SBlueprintPanel::BuiltIn(int32 Index) const
     {
-        uint8 Highlight = Material;
-        if (Replacing != INDEX_NONE)
+        const auto Shapes = Module::Catalog();
+        const uint8 Code = PartMaterials[Index];
+        return Index < Shapes.Num() ? Pack::FBinding::Stock(Code,Shapes[Index].Shape) :
+            Pack::FBinding::Preset(Index-Shapes.Num(),Code);
+    }
+
+    TSharedRef<SWidget> SBlueprintPanel::MaterialChoices()
+    {
+        uint8 Highlight = 0;
+        if (PartMaterials.IsValidIndex(Replacing)) Highlight = PartMaterials[Replacing];
+        else
         {
-            if (Replacing < PresetCount) Highlight = Overrides[Replacing] ? Overrides[Replacing] : Material;
-            else
-            {
-                const auto& Parts = Entries[Replacing-PresetCount].Design.Parts;
-                Highlight = Parts[0].Spec.Material;
-                if (Parts.ContainsByPredicate([Highlight](const FPiece& P){ return P.Spec.Material != Highlight; }))
-                    Highlight = 0;
-            }
+            const auto& Parts = Entries[Replacing-PartMaterials.Num()].Design.Parts;
+            Highlight = Parts[0].Spec.Material;
+            if (Parts.ContainsByPredicate([Highlight](const FPiece& P){ return P.Spec.Material != Highlight; }))
+                Highlight = 0;
         }
         const auto Grid = SNew(SUniformGridPanel).SlotPadding(FMargin(3));
         for (uint8 Code=1; Code<=Stock::MaterialCount; ++Code)
         {
-            FOnClicked Swap;
-            SBuildTile::FTilePress TilePress;
-            if (Replacing != INDEX_NONE) Swap = FOnClicked::CreateLambda([this,Code]{ return ChangeMaterial(Code); });
-            else TilePress = SBuildTile::FTilePress::CreateLambda([this,Code](const FPointerEvent& Mouse)
-            {
-                return Pick(Pack::FBinding::Stock(Code,StockShape),Mouse);
-            });
             Grid->AddSlot((Code-1)%3,(Code-1)/3)
             [
                 SNew(SBox).HeightOverride(76)
                 [
-                    SNew(SBuildTile).Tag(FName(*FString::Printf(TEXT("StockMaterial%d"),Code)))
+                    SNew(SBuildTile).Tag(FName(*FString::Printf(TEXT("BuildMaterial%d"),Code)))
                     .Label(BuildText::Material(Code)).Selected(Highlight == Code)
-                    .OnPress(TilePress).OnClicked(Swap)
+                    .OnClicked_Lambda([this,Code]{ return ChangeMaterial(Code); })
                     [BuildIcons::Material(Code,43)]
                 ]
             ];
         }
-        return Grid;
+        return SNew(SBox).MaxDesiredHeight(246)
+        [
+            SNew(SScrollBox).ConsumeMouseWheel(EConsumeMouseWheel::Always).AllowOverscroll(EAllowOverscroll::No)
+            + SScrollBox::Slot()[Grid]
+        ];
     }
 
     FReply SBlueprintPanel::ChangeMaterial(uint8 Code)
     {
-        if (Replacing == INDEX_NONE) return FReply::Handled();
+        if (Replacing == INDEX_NONE || !Stock::ValidMaterial(Code)) return FReply::Handled();
         Notice.Reset();
-        if (Replacing < PresetCount)
-        {
-            Overrides[Replacing] = Code;
-            ShowSet(BuildPresets::Make(Replacing,Code),PresetName(Replacing).ToString());
-        }
+        if (PartMaterials.IsValidIndex(Replacing)) PartMaterials[Replacing] = Code;
         else
         {
-            auto& Entry = Entries[Replacing-PresetCount];
+            auto& Entry = Entries[Replacing-PartMaterials.Num()];
             auto Copy = Entry.Design;
             const auto Previous = Hotbar->Model().DesignFor(Entry.Id);
             if (!BuildPresets::Recolor(Copy,Code)) return FReply::Handled();
             if (!Library.Save(Entry,Entry.Name,Copy,Notice)) return FReply::Handled();
             Hotbar->Model().ReloadDesigns(Entries,Previous);
-            ShowSet(Entry.Design,Entry.Name);
         }
-        // 浏览时只换本地缩略图，收起目录或点取后才登记组合。
-        if (Session.Quick()) Session.Close(Service());
-        PendingSet = Replacing;
-        Hotbar->Model().Select({});
-        return SelectTab(ETab::Personal);
+        return SelectTab(ETab::Parts);
     }
 
-    FReply SBlueprintPanel::UsePreset(int32 Index)
+    TSharedRef<SWidget> SBlueprintPanel::DesignTile(int32 Index,const Pack::FBinding& Choice,
+        const FBlueprintDesign& Design,const FText& Name)
     {
-        const auto Design = BuildPresets::Make(Index,Overrides[Index] ? Overrides[Index] : Material);
-        if (!PrepareDesign(Design,PresetName(Index).ToString()))
-        {
-            Notice = BuildText::Label(TEXT("组合暂不可用，请稍后重试"),TEXT("Set unavailable. Try again shortly.")).ToString();
-            return FReply::Handled();
-        }
-        return Equip();
-    }
-
-    TSharedRef<SWidget> SBlueprintPanel::DesignTile(int32 Index,const FBlueprintDesign& Design,const FString& Name)
-    {
-        const bool bPreset = Index < PresetCount;
-        const int32 Row = Index - PresetCount;
         TSharedPtr<SWidget> Hover;
         const auto Icon = BuildIcons::Design(Design,80,58,&Hover);
-        const FName WidgetTag(bPreset ? *FString::Printf(TEXT("BuildPreset%d"),Index) :
-            *FString::Printf(TEXT("BuildSet%d"),Row));
-        FOnClicked Click;
-        SBuildTile::FTilePress TilePress;
-        if (bPreset) Click = FOnClicked::CreateLambda([this,Index]{ return UsePreset(Index); });
-        else TilePress = SBuildTile::FTilePress::CreateLambda(
-            [this,Choice=Hotbar->Model().DesignFor(Entries[Row].Id)](const FPointerEvent& Mouse)
-            {
-                return Pick(Choice,Mouse);
-            });
+        const FString TagName = Choice.IsStock() ?
+            FString::Printf(TEXT("BuildPart%d"),int32(Module::StockCm(Choice.Spec.Shape))) :
+            Choice.IsPreset() ? FString::Printf(TEXT("BuildPreset%d"),Choice.PresetIndex) :
+            FString::Printf(TEXT("BuildSet%d"),Index-PartMaterials.Num());
         return SNew(SBox).HeightOverride(94)
         [
-            SNew(SBuildTile).Tag(WidgetTag).Label(FText::FromString(Name)).Selected(PendingSet == Index)
-            .OnClicked(Click).OnPress(TilePress)
+            SNew(SBuildTile).Tag(FName(*TagName)).Label(Name)
+            .OnPress_Lambda([this,Choice](const FPointerEvent& Mouse){ return Pick(Choice,Mouse); })
             .OnRightClick_Lambda([this,Index]
             {
+                if (const auto Scroll = PartScroll.Pin()) PartScrollOffset = Scroll->GetScrollOffset();
                 Replacing = Index;
                 ConfirmDelete.Invalidate();
                 Notice.Reset();
                 Refresh();
                 return FReply::Handled();
             })
-            .Detail()[Details(Design,Name,Hover.ToSharedRef())]
+            .Detail()[Details(Design,Name.ToString(),Hover.ToSharedRef())]
             [Icon]
         ];
     }
@@ -310,41 +295,31 @@ namespace GH::Building
     TSharedRef<SWidget> SBlueprintPanel::DesignList()
     {
         const auto Grid = SNew(SUniformGridPanel).SlotPadding(FMargin(3));
-        for (int32 I=0; I<PresetCount; ++I)
+        for (int32 I=0; I<PartMaterials.Num(); ++I)
         {
-            const auto Design = BuildPresets::Make(I,Overrides[I] ? Overrides[I] : Material);
-            Grid->AddSlot(I,0)[DesignTile(I,Design,PresetName(I).ToString())];
+            const auto Choice = BuiltIn(I);
+            Grid->AddSlot(I%3,I/3)[DesignTile(I,Choice,PartModel(Choice),PartName(Choice))];
         }
-        const int32 Pages = FMath::Max(1,FMath::DivideAndRoundUp(Entries.Num(),3));
-        DesignPage = FMath::Clamp(DesignPage,0,Pages-1);
-        const auto Header = SNew(SHorizontalBox)
-            + SHorizontalBox::Slot().VAlign(VAlign_Center)
-            [Caption(BuildText::Label(TEXT("我的组合"),TEXT("My sets")),Subtle,11)];
-        if (Pages > 1)
-            Header->AddSlot().AutoWidth()[ActionLink("BuildNextSets",
-                FText::FromString(FString::Printf(TEXT("%d / %d  ›"),DesignPage+1,Pages)),[this,Pages]
-                {
-                    DesignPage = (DesignPage+1)%Pages;
-                    Refresh();
-                    return FReply::Handled();
-                },Mint)];
-        const auto Capture = ActionLink("BlueprintRecord",INVTEXT("＋"),[this]{ return Record(); },Mint,14);
-        Capture->SetToolTipText(BuildText::Label(TEXT("框选并保存"),TEXT("Capture a set")));
-        Header->AddSlot().AutoWidth()[Capture];
-        const auto Saved = SNew(SUniformGridPanel).SlotPadding(FMargin(3));
-        if (Entries.Num()-DesignPage*3 < 3)
-            Saved->AddSlot(2,0)[SNew(SSpacer)];
-        for (int32 I=DesignPage*3; I<FMath::Min(Entries.Num(),DesignPage*3+3); ++I)
+        for (int32 I=0; I<Entries.Num(); ++I)
         {
             const auto& Entry = Entries[I];
-            if (!Entry.Error.IsEmpty() || Entry.Design.Parts.IsEmpty())
-                Saved->AddSlot(I%3,0)[Caption(FText::FromString(Entry.Error),ChartStyle::Alert)];
-            else Saved->AddSlot(I%3,0)[DesignTile(I+PresetCount,Entry.Design,Entry.Name)];
+            const int32 Cell = PartMaterials.Num()+I;
+            Grid->AddSlot(Cell%3,Cell/3)[DesignTile(Cell,Hotbar->Model().DesignFor(Entry.Id),
+                Entry.Design,FText::FromString(Entry.Name))];
         }
-        return SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight()[Grid]
-            + SVerticalBox::Slot().AutoHeight().Padding(4,6,0,0)[Header]
-            + SVerticalBox::Slot().AutoHeight()[Saved];
+        const int32 Last = PartMaterials.Num()+Entries.Num();
+        auto Capture = SNew(SBuildTile).Tag("BlueprintRecord")
+            .Label(BuildText::Label(TEXT("新建构件"),TEXT("Create")))
+            .OnClicked_Lambda([this]{ return Record(); })
+            [Caption(INVTEXT("＋"),Mint,22)];
+        Capture->SetToolTipText(BuildText::Label(TEXT("框选并保存"),TEXT("Capture a design")));
+        Grid->AddSlot(Last%3,Last/3)[SNew(SBox).HeightOverride(94)[Capture]];
+        const auto Scroll = SNew(SScrollBox).Tag("BuildParts")
+            .ConsumeMouseWheel(EConsumeMouseWheel::Always).AllowOverscroll(EAllowOverscroll::No)
+            + SScrollBox::Slot()[Grid];
+        Scroll->SetScrollOffset(PartScrollOffset);
+        PartScroll = Scroll;
+        return SNew(SBox).HeightOverride(300)[Scroll];
     }
 
     TSharedRef<SWidget> SBlueprintPanel::Browse()
@@ -354,12 +329,12 @@ namespace GH::Building
         if (Replacing != INDEX_NONE)
         {
             Header->AddSlot().AutoWidth()[ActionLink("BuildSwapBack",INVTEXT("‹"),
-                [this]{ return SelectTab(ETab::Personal); },Mint,16)];
-            const auto TitleText = Replacing < PresetCount ? PresetName(Replacing) :
-                FText::FromString(Entries[Replacing-PresetCount].Name);
-            const auto Icon = Replacing < PresetCount ?
-                BuildIcons::Design(BuildPresets::Make(Replacing,Overrides[Replacing] ? Overrides[Replacing] : Material),44,32) :
-                BuildIcons::Design(Entries[Replacing-PresetCount].Design,44,32);
+                [this]{ return SelectTab(ETab::Parts); },Mint,16)];
+            const bool bBuiltIn = PartMaterials.IsValidIndex(Replacing);
+            const int32 Row = Replacing-PartMaterials.Num();
+            const auto TitleText = bBuiltIn ? PartName(BuiltIn(Replacing)) : FText::FromString(Entries[Row].Name);
+            const auto Icon = bBuiltIn ? BuildIcons::Design(PartModel(BuiltIn(Replacing)),44,32) :
+                BuildIcons::Design(Entries[Row].Design,44,32);
             Header->AddSlot().AutoWidth().VAlign(VAlign_Center)[Icon];
             Header->AddSlot().VAlign(VAlign_Center).Padding(5,0)
                 [Caption(FText::Format(BuildText::Label(TEXT("{0} · 更换材质"),TEXT("{0} · Material")),TitleText),
@@ -383,7 +358,7 @@ namespace GH::Building
                 ];
             };
             AddTab(ETab::Stock,"BuildStock",BuildText::Label(TEXT("材料"),TEXT("Materials")));
-            AddTab(ETab::Personal,"BuildSets",BuildText::Label(TEXT("组合"),TEXT("Sets")));
+            AddTab(ETab::Parts,"BuildSets",BuildText::Label(TEXT("构件"),TEXT("Parts")));
             Header->AddSlot()[SNullWidget::NullWidget];
         }
         Header->AddSlot().AutoWidth()[ActionLink("BuildClose",INVTEXT("×"),[this]{ return Exit(); },Subtle,15)];
@@ -391,10 +366,10 @@ namespace GH::Building
         static const FSlateColorBrush Divider(Subtle.CopyWithNewOpacity(.16f));
         Body->AddSlot().AutoHeight().Padding(3,0,3,9)
             [SNew(SBox).HeightOverride(1)[SNew(SBorder).Padding(0).BorderImage(&Divider)]];
-        Body->AddSlot().AutoHeight()[Tab == ETab::Stock || Replacing != INDEX_NONE ? StockList() : DesignList()];
-        if (Replacing >= PresetCount)
+        Body->AddSlot().AutoHeight()[Replacing != INDEX_NONE ? MaterialChoices() : Tab == ETab::Stock ? StockList() : DesignList()];
+        if (Replacing >= PartMaterials.Num())
         {
-            const int32 I = Replacing-PresetCount;
+            const int32 I = Replacing-PartMaterials.Num();
             Body->AddSlot().AutoHeight().Padding(0,8,0,0)
             [
                 SNew(SHorizontalBox)

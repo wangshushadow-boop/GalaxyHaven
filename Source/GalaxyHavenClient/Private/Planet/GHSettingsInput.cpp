@@ -72,7 +72,7 @@ FReply SGHPlanetView::Dispatch(FKey Physical, const FInputEvent& Event, bool bDo
 {
     if (Menu->Active()) return FReply::Handled();
     if (Mouse && Modes.PanelOpen()) return bDown ? PointerDown(*Mouse) : PointerUp(*Mouse);
-    const auto Context = Modes.Bindings(BlueprintActive());
+    const auto Context = Modes.Bindings(BlueprintControlsInput());
     const auto Logical = InputBindings.Resolve(*Preferences, Physical, Event.GetModifierKeys(), bDown, Event.IsRepeat(), Context);
     if (!Logical) return FReply::Handled();
     const FKey Key = Logical->Key;

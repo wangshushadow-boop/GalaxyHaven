@@ -1,7 +1,5 @@
 #pragma once
 #include "Building/GHBlueprintPreview.h"
-#include "Building/GHBuildingSection.h"
-
 #include "Building/GHHomeBuilding.h"
 
 class UDynamicMeshComponent;
@@ -35,8 +33,6 @@ namespace GH::Building
             HidePreview();
         }
 
-        bool bSection = true;
-        FBuildingSection Section;
         FBlueprintPreview Outlines;
         FText PreviewHint;
 

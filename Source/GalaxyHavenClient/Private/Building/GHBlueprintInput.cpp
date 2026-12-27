@@ -18,7 +18,15 @@ namespace GH::Building
         const FKey K = Event.GetKey();
         if (Typing())
             return K == EKeys::Escape ? FReply::Handled().SetUserFocus(View->AsShared()) : FReply::Handled();
-        if (K == EKeys::Escape) return Event.IsRepeat() ? FReply::Handled() : Back();
+        if (K == EKeys::Escape)
+        {
+            if (Event.IsRepeat()) return FReply::Handled();
+            const auto Inventory = StockInventory.Pin();
+            if (Picking || (Inventory && Inventory->HasMouseCapture()))
+                return FReply::Handled().ReleaseMouseCapture();
+            return Back();
+        }
+        if (Browsing()) return FReply::Unhandled();
         if (!Aiming()) return FReply::Handled();
         if (K == EKeys::Enter && Session.NeedsConfirmation())
             return Event.IsRepeat() ? FReply::Handled() : Confirm();
@@ -62,8 +70,7 @@ namespace GH::Building
     {
         if (!Aiming() || Held() || Session.NeedsConfirmation()) return false;
         PressPoint = Point;
-        if (ChildSlot.GetWidget()->GetCachedGeometry().IsUnderLocation(PressPoint) ||
-            (!bLook && OverBadge(PressPoint))) return false;
+        if (OverPanel(PressPoint) || (!bLook && OverBadge(PressPoint))) return false;
         if (Mode == EMode::Place)
         {
             if (!Session.CanConfirm()) return false;
@@ -194,7 +201,7 @@ namespace GH::Building
             Refresh();
         }
         FVector2D Point = View->AimPoint();
-        if (!View->IsMouseLook() && !Held() && ChildSlot.GetWidget()->GetCachedGeometry().IsUnderLocation(Point))
+        if (!View->IsMouseLook() && !Held() && OverPanel(Point))
         {
             if (!SurfacePoint || Mode != EMode::Place) return;
             Point = *SurfacePoint;

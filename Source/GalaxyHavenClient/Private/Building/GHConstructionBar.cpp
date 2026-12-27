@@ -157,8 +157,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildConstructionBar()
             .ContentPadding(FMargin(8,5)).IsFocusable(false).Text(BuildText::Label(TEXT("框选保存"),TEXT("Save set")))
             .Visibility_Lambda([this]{ return bNetworkPlayer ? EVisibility::Visible : EVisibility::Collapsed; })
             .ButtonColorAndOpacity(Ink).ForegroundColor(Cyan).OnClicked(this,&SGHPlanetView::OpenBlueprints)
-        ]
-        + SHorizontalBox::Slot().AutoWidth()[BuildSectionButton()];
+        ];
     return SNew(SBorder).Tag(TEXT("ConstructionBar")).BorderImage(Frame()).Padding(5)
         .Visibility_Lambda([this]{ return Construction.Draft().Frozen || Modes.Action() == EGHBuildAction::Place ?
             EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
@@ -185,24 +184,6 @@ TSharedRef<SWidget> SGHPlanetView::BuildConstructionBar()
                 },Tools)]
             ]
         ];
-}
-
-TSharedRef<SWidget> SGHPlanetView::BuildSectionButton()
-{
-    using namespace GH::ChartStyle;
-    using namespace GH::Building;
-    return SNew(SButton).Tag(TEXT("Section")).ButtonStyle(Button()).TextStyle(Action())
-        .ContentPadding(FMargin(8,5)).IsFocusable(false).Text(BuildText::Label(TEXT("遮挡透明"),TEXT("Fade walls")))
-        .ToolTipText(BuildText::Label(TEXT("自动淡化镜头和放置点之间的遮挡物，保留碰撞"),
-            TEXT("Fade obstructions between camera and placement. Collision stays active.")))
-        .ButtonColorAndOpacity_Lambda([this]() -> FSlateColor { return Buildings.bSection ? Gold : Ink; })
-        .ForegroundColor_Lambda([this]() -> FSlateColor { return Buildings.bSection ? Ink : Light; })
-        .OnClicked_Lambda([this]
-        {
-            Buildings.bSection = !Buildings.bSection;
-            UpdateSection();
-            return FReply::Handled().SetUserFocus(SharedThis(this));
-        });
 }
 
 TSharedRef<SWidget> SGHPlanetView::BuildAdjustments()

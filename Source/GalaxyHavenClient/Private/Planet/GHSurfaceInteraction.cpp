@@ -14,13 +14,20 @@ using GH::Planet::FSurfaceInteraction;
 
 void SGHPlanetView::SyncBuildSession() const
 {
-    // 面板覆盖不结束施工。切换目录、方材和组合时沿用同一个施工中心。
-    if (Walker.IsValid()) Walker->Construction().SetBuildMode(bWalking && (Modes.Building() || BlueprintActive()));
+    // 只浏览材料或构件时不申请施工范围。
+    if (Walker.IsValid())
+        Walker->Construction().SetBuildMode(bWalking && (Modes.Building() || (Blueprints && Blueprints->Placing())));
 }
 
 bool SGHPlanetView::BlueprintActive() const
 {
     return Blueprints && Blueprints->Active();
+}
+
+bool SGHPlanetView::BlueprintControlsInput() const
+{
+    // 浏览目录时只有面板内的控件处理输入，场景仍沿用原有操作。
+    return BlueprintActive() && (!Blueprints->Browsing() || Blueprints->Typing());
 }
 
 bool SGHPlanetView::HoldingStroke() const
@@ -30,7 +37,8 @@ bool SGHPlanetView::HoldingStroke() const
 
 FReply SGHPlanetView::ToggleBag(GH::Pack::EPage Page)
 {
-    if (BlueprintActive() || Modes.CampOpen()) return FReply::Handled();
+    if (BlueprintControlsInput() || Modes.CampOpen()) return FReply::Handled();
+    if (BlueprintActive()) Blueprints->Close();
     if (!Modes.BagOpen())
     {
         const bool bLook = IsMouseLook();
@@ -40,6 +48,8 @@ FReply SGHPlanetView::ToggleBag(GH::Pack::EPage Page)
         return SetViewCapture(false);
     }
 
+    // 右键仍按住时也可以关包，恢复镜头前先结束临时转镜。
+    PointerState.Reset();
     ResetEntryDrag();
     if (!Hotbar || !Hotbar->Model().PendingDesign()) return SetViewCapture(Modes.ClosePanel());
     // 只有普通关包才应用待选组合，登记失败时留在背包显示原因。
@@ -50,10 +60,11 @@ FReply SGHPlanetView::ToggleBag(GH::Pack::EPage Page)
 
 FReply SGHPlanetView::ToggleCamp()
 {
-    if (BlueprintActive() || !bWalking || !bNetworkPlayer || Modes.BagOpen() || !Player.IsValid()) return FReply::Handled();
+    if (BlueprintControlsInput() || !bWalking || !bNetworkPlayer || Modes.BagOpen() || !Player.IsValid()) return FReply::Handled();
     if (Modes.CampOpen()) return MouseLook(Modes.ClosePanel());
     auto* Journey = Player->FindComponentByClass<UGHJourney>();
     if (!Journey) return FReply::Handled();
+    if (BlueprintActive()) Blueprints->Close();
     if (!IsValid(Journey->State().Camp)) Journey->Send(EGHAction::Open);
     Modes.OpenPanel(FSurfaceInteraction::EPanel::Camp,IsMouseLook());
     Construction.ResetIntent();
@@ -65,17 +76,26 @@ void SGHPlanetView::PrepareDesignInput()
     Modes.RememberLook(IsMouseLook());
     if (Hotbar) Hotbar->Model().CancelPending();
     Construction.ResetIntent(Modes.Placing());
-    BlockGun = {};
-    Walker->Hands().EquipEntry(GH::Pack::EEntry::Empty);
 }
 
 FReply SGHPlanetView::SwitchBlueprintMode(bool bRestoreLook)
 {
     if (bRestoreLook && BlueprintActive() && Blueprints->Quick()) PrepareDesignInput();
+    if (Blueprints && Blueprints->Placing() && Walker.IsValid())
+        Walker->Hands().EquipEntry(GH::Pack::EEntry::Empty);
     if (Modes.BagOpen()) ResetEntryDrag();
+    // 仅开关目录时切换光标即可，保留正在按住的移动键及其松键映射。
+    const bool bSwitchTool = Modes.Building() || BlueprintControlsInput();
     const bool bLook = Modes.SwitchBlueprint(bRestoreLook);
     SyncBuildSession();
-    return MouseLook(bLook,true);
+    if (bSwitchTool)
+    {
+        BlockGun = {};
+        return MouseLook(bLook,true);
+    }
+    ResetBuildView();
+    if (!bLook && !HasMouseCapture()) return SetViewCapture(false);
+    return MouseLook(bLook);
 }
 
 FReply SGHPlanetView::OpenBlueprints()
@@ -158,9 +178,10 @@ void SGHPlanetView::OnMouseCaptureLost(const FCaptureLostEvent&)
 
 void SGHPlanetView::InterruptInput(EInputLoss Reason)
 {
-    // 拖放归还捕获只结束拖动，不能误取消已松手的攻击或行走。
+    // 背包丢失捕获只结束拖放或转镜，不能误取消已松手的攻击或行走。
     if (Reason == EInputLoss::BagCapture)
     {
+        PointerState.Reset();
         if (EntryDrag().Pressed()) CancelEntry();
         return;
     }

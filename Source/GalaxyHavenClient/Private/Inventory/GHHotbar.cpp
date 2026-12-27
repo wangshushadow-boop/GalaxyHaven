@@ -1,5 +1,6 @@
 #include "Inventory/GHHotbar.h"
 #include "Building/GHBuildText.h"
+#include "Building/GHBuildPresets.h"
 #include "Inventory/GHStock.h"
 #include "Building/GHBlueprintLibrary.h"
 
@@ -7,6 +8,8 @@ namespace GH::Pack
 {
     FText FBinding::Name() const
     {
+        if (IsPreset()) return FText::Format(INVTEXT("{0} · {1}"),
+            Building::BuildText::Material(Spec.Material), Building::BuildPresets::Name(PresetIndex));
         if (!IsStock()) return Item == EEntry::Empty ? FText::GetEmpty() : Label(Item);
         const auto* Definition = Building::Module::Find(Spec.Shape);
         return FText::Format(INVTEXT("{0} · {1}"),Building::BuildText::Material(Spec.Material),
@@ -15,6 +18,9 @@ namespace GH::Pack
 
     bool FBinding::Valid() const
     {
+        if (IsPreset())
+            return PresetIndex >= 0 && PresetIndex < Building::BuildPresets::Count &&
+                GH::Stock::ValidMaterial(Spec.Material) && *this == Preset(PresetIndex,Spec.Material);
         if (IsDesign()) return Revision > 0 && Spec == FGHPartSpec{};
         if (IsStock())
             return GH::Stock::ValidMaterial(Spec.Material) &&
@@ -35,7 +41,6 @@ namespace GH::Pack
         Designs.Reset();
         for (const auto& Entry : Catalog)
         {
-            if (!Entry.Error.IsEmpty()) continue;
             auto& Info = Designs.Add(Entry.Id);
             Info.Name = Entry.Name;
             auto& Key = Info.Key;
@@ -66,7 +71,7 @@ namespace GH::Pack
 
     bool FBinding::InBag(const FGHBagLayout& Layout) const
     {
-        return !IsStock() && !IsDesign() && Valid() && Layout.Has(Item);
+        return !IsStock() && !IsAssembly() && Valid() && Layout.Has(Item);
     }
 
     EBindingState FHotbar::State(const FBinding& Choice, const FGHBagLayout& Layout) const
@@ -76,7 +81,7 @@ namespace GH::Pack
         if (Choice.IsDesign())
             return Choice.Valid() && DesignFor(Choice.Design) == Choice ? EBindingState::Ready : EBindingState::StaleDesign;
         // 方材只选择规格，缺料提示由落点预览给出。普通物品要核对最新库存。
-        const bool bAvailable = Choice.IsStock() ? Choice.Valid() : Choice.InBag(Layout);
+        const bool bAvailable = (Choice.IsStock() || Choice.IsPreset()) ? Choice.Valid() : Choice.InBag(Layout);
         return bAvailable ? EBindingState::Ready : EBindingState::Missing;
     }
 
@@ -99,7 +104,7 @@ namespace GH::Pack
     void FHotbar::Select(const FBinding& Choice, bool bPending)
     {
         Current = Choice;
-        bPendingDesign = bPending && Choice.IsDesign();
+        bPendingDesign = bPending && Choice.IsAssembly();
     }
 
     void FHotbar::PointAt(int32 Index, const FBinding& Choice, const FGHBagLayout& Layout)

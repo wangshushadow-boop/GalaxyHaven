@@ -158,7 +158,7 @@ void SGHPlanetView::UpdateAimFeedback(float DeltaSeconds)
 
 bool SGHPlanetView::HasAimWeapon() const
 {
-    if (!Walker.IsValid() || Modes.Building() || Modes.CampOpen() || BlueprintActive()) return false;
+    if (!Walker.IsValid() || Modes.Building() || Modes.CampOpen() || BlueprintControlsInput()) return false;
     // 只有明确支持过肩瞄准的武器才启用变焦、瞄准灵敏度和射击准星。
     const auto Item = Walker->HeldItem();
     return GH::Planet::IsRanged(Item) || Item == EGHHeldItem::BlockGun;

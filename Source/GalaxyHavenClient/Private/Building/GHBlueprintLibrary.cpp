@@ -18,20 +18,19 @@ namespace GH::Building
         constexpr int32 FileLimit = (MaxDesignBytes + 2) / 3 * 4 + 1024;
         constexpr int32 EntryLimit = 32;
 
-        // 新建条目检查容量只需读取文件名，避免在持有目录锁时逐份解码并验证整座建筑。
         TArray<FGuid> EntryIds(const FString& Folder)
         {
             TArray<FString> Names;
             IFileManager::Get().FindFiles(Names, *(Folder / TEXT("*.json")), true, false);
-            Names.Sort();
-            TArray<FGuid> Ids;
+            TSet<FGuid> Unique;
             for (const FString& Name : Names)
             {
                 FGuid Id;
                 if (!FGuid::ParseExact(FPaths::GetBaseFilename(Name), EGuidFormats::Digits, Id) || !Id.IsValid()) continue;
-                Ids.Add(Id);
-                if (Ids.Num() == EntryLimit) break;
+                Unique.Add(Id);
             }
+            auto Ids = Unique.Array();
+            Ids.Sort();
             return Ids;
         }
 
@@ -64,37 +63,48 @@ namespace GH::Building
 
         bool ReadEntry(const FString& Filename, FGuid Id, FBlueprintEntry& Out, TArray<uint8>* Encoded = nullptr)
         {
+            const auto Reject = [Id](const TCHAR* Reason)
+            {
+                UE_LOG(LogTemp, Log, TEXT("跳过本地构件 %s，%s"), *Id.ToString(), Reason);
+                return false;
+            };
             TUniquePtr<FArchive> File(IFileManager::Get().CreateFileReader(*Filename));
-            if (!File || File->TotalSize() <= 0 || File->TotalSize() > FileLimit) return false;
+            if (!File) return Reject(TEXT("无法打开文件"));
+            if (File->TotalSize() <= 0 || File->TotalSize() > FileLimit) return Reject(TEXT("文件为空或超出大小限制"));
             TArray<uint8> Buffer;
             Buffer.SetNumUninitialized(int32(File->TotalSize()));
             File->Serialize(Buffer.GetData(), Buffer.Num());
-            if (File->IsError() || Buffer.Contains(0)) return false;
+            if (File->IsError() || Buffer.Contains(0)) return Reject(TEXT("读取失败或文件包含空字符"));
             const FUTF8ToTCHAR Decoded(reinterpret_cast<const ANSICHAR*>(Buffer.GetData()), Buffer.Num());
             const FString Json(Decoded.Length(), Decoded.Get());
             const FTCHARToUTF8 Utf8(*Json);
-            if (Utf8.Length() != Buffer.Num() || FMemory::Memcmp(Utf8.Get(), Buffer.GetData(), Buffer.Num())) return false;
+            if (Utf8.Length() != Buffer.Num() || FMemory::Memcmp(Utf8.Get(), Buffer.GetData(), Buffer.Num()))
+                return Reject(TEXT("UTF-8 编码无效"));
 
             TSharedPtr<FJsonObject> Object;
-            if (!FlatObject(Json) || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Object)) return false;
+            if (!FlatObject(Json) || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Object))
+                return Reject(TEXT("JSON 结构无效"));
             for (const TCHAR* Key : {TEXT("version"), TEXT("revision"), TEXT("digest")})
-                if (!Object->HasTypedField<EJson::Number>(Key)) return false;
+                if (!Object->HasTypedField<EJson::Number>(Key)) return Reject(TEXT("数字字段缺失或类型错误"));
             for (const TCHAR* Key : {TEXT("id"), TEXT("name"), TEXT("design")})
-                if (!Object->HasTypedField<EJson::String>(Key)) return false;
+                if (!Object->HasTypedField<EJson::String>(Key)) return Reject(TEXT("文本字段缺失或类型错误"));
 
             FBlueprintEntry Item;
             Item.Id = Id;
             Item.Name = Object->GetStringField(TEXT("name"));
             const double Revision = Object->GetNumberField(TEXT("revision"));
-            if (Object->GetNumberField(TEXT("version")) != 1 || !(Revision >= 1 && Revision <= MAX_int32) ||
-                double(int32(Revision)) != Revision || !ValidTitle(Item.Name) ||
-                !Object->GetStringField(TEXT("id")).Equals(Id.ToString(), ESearchCase::CaseSensitive)) return false;
+            if (Object->GetNumberField(TEXT("version")) != 1) return Reject(TEXT("文件版本不支持"));
+            if (!(Revision >= 1 && Revision <= MAX_int32) || double(int32(Revision)) != Revision || !ValidTitle(Item.Name) ||
+                !Object->GetStringField(TEXT("id")).Equals(Id.ToString(), ESearchCase::CaseSensitive))
+                return Reject(TEXT("修订、名称或标识无效"));
             Item.Revision = int32(Revision);
             const FString Payload = Object->GetStringField(TEXT("design"));
             TArray<uint8> Data;
-            if (Payload.IsEmpty() || !FBase64::Decode(Payload, Data) || FBase64::Encode(Data) != Payload) return false;
+            if (Payload.IsEmpty() || !FBase64::Decode(Payload, Data) || FBase64::Encode(Data) != Payload)
+                return Reject(TEXT("设计编码无效"));
             Item.Digest = FCrc::MemCrc32(Data.GetData(), Data.Num());
-            if (Object->GetNumberField(TEXT("digest")) != Item.Digest || !DecodeBlueprint(Data, Item.Design)) return false;
+            if (Object->GetNumberField(TEXT("digest")) != Item.Digest) return Reject(TEXT("设计摘要不匹配"));
+            if (!DecodeBlueprint(Data, Item.Design)) return Reject(TEXT("蓝图格式不支持或结构校验失败"));
             if (Encoded) *Encoded = MoveTemp(Data);
             Out = MoveTemp(Item);
             return true;
@@ -142,15 +152,27 @@ namespace GH::Building
         if (Directory.IsEmpty()) return Entries;
         for (FGuid Id : EntryIds(Directory))
         {
-            FBlueprintEntry& Item = Entries.AddDefaulted_GetRef();
-            if (!ReadEntry(File(Id), Id, Item))
-            {
-                Item.Id = Id;
-                Item.Name = Id.ToString().Left(8);
-                Item.Error = TEXT("文件损坏或版本不支持，只读保留");
-            }
+            FBlueprintEntry Item;
+            if (!ReadEntry(File(Id),Id,Item)) continue;
+            Entries.Add(MoveTemp(Item));
+            if (Entries.Num() == EntryLimit) break;
         }
         return Entries;
+    }
+
+    bool FBlueprintLibrary::IsFull() const
+    {
+        // 新建时在目录锁内复核。文件不足上限可直接放行，否则逐份校验，不缓存整库。
+        const auto Ids = EntryIds(Directory);
+        int32 Candidates = Ids.Num(), Valid = 0;
+        for (FGuid Id : Ids)
+        {
+            if (Candidates < EntryLimit) return false;
+            FBlueprintEntry Item;
+            if (!ReadEntry(File(Id),Id,Item)) --Candidates;
+            else if (++Valid == EntryLimit) return true;
+        }
+        return false;
     }
 
     bool FBlueprintLibrary::Read(FGuid Id, int32 Revision, uint32 Digest, FBlueprintEntry& Entry) const
@@ -165,7 +187,7 @@ namespace GH::Building
 
     bool FBlueprintLibrary::Matches(const FBlueprintEntry& Entry, TArray<uint8>* Previous) const
     {
-        if (!Entry.Id.IsValid() || !Entry.Error.IsEmpty()) return false;
+        if (!Entry.Id.IsValid()) return false;
         FBlueprintEntry Current;
         return ReadEntry(File(Entry.Id), Entry.Id, Current, Previous) && Current.Name == Entry.Name &&
             Current.Revision == Entry.Revision && Current.Digest == Entry.Digest;
@@ -176,21 +198,16 @@ namespace GH::Building
         Error = TEXT("档位无效或名称不符合要求，请输入 1 至 32 个字符");
         const FString Title = Name.TrimStartAndEnd();
         if (Directory.IsEmpty() || !ValidTitle(Title)) return false;
-        if (!Entry.Error.IsEmpty())
-        {
-            Error = Entry.Error;
-            return false;
-        }
-        Error = TEXT("组合无效或规格超限，请检查成员、切口和位置");
+        Error = TEXT("构件无效或规格超限，请检查成员、切口和位置");
         TArray<uint8> Data;
         if (!EncodeBlueprint(Design, Data) ||
             Entry.Revision < 0 || Entry.Revision == MAX_int32) return false;
         FSystemWideCriticalSection Lock(TEXT("GalaxyHavenBlueprints_") + FPaths::GetCleanFilename(Directory));
-        Error = TEXT("组合库正被使用或条目已更改，请刷新后重试");
+        Error = TEXT("构件列表正被使用或条目已更改，请刷新后重试");
         TArray<uint8> Previous;
         if (!Lock.IsValid() || (Entry.Id.IsValid() && !Matches(Entry,&Previous))) return false;
-        Error = TEXT("组合库已满，请移除不需要的组合后重试");
-        if (!Entry.Id.IsValid() && EntryIds(Directory).Num() >= EntryLimit) return false;
+        Error = TEXT("自定义构件已满，请移除不需要的构件后重试");
+        if (!Entry.Id.IsValid() && IsFull()) return false;
 
         const FGuid Id = Entry.Id.IsValid() ? Entry.Id : FGuid::NewGuid();
         const uint32 Digest = FCrc::MemCrc32(Data.GetData(), Data.Num());
@@ -226,11 +243,6 @@ namespace GH::Building
 
     bool FBlueprintLibrary::Remove(const FBlueprintEntry& Entry, FString& Error) const
     {
-        if (!Entry.Error.IsEmpty())
-        {
-            Error = Entry.Error;
-            return false;
-        }
         FSystemWideCriticalSection Lock(TEXT("GalaxyHavenBlueprints_") + FPaths::GetCleanFilename(Directory));
         Error = TEXT("移除失败，请刷新列表或检查目录权限");
         if (!Lock.IsValid() || Directory.IsEmpty() || !Matches(Entry) ||

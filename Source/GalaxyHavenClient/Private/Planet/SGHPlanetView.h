@@ -70,7 +70,6 @@ private:
     FReply UseChoice(const GH::Pack::FBinding& Choice) override;
     FReply SelectUnavailable(FText Reason) override;
     FReply SwitchBlueprintMode(bool bRestoreLook) override;
-    TSharedRef<SWidget> BuildSectionButton() override;
     bool BeginToolPress(const FPointerEvent& Mouse);
     FVector2D AimPoint() const override;
     bool PlacementRay(FVector2D Position, FVector& Eye, FVector& Aim, bool bDrag = false) const override;
@@ -81,6 +80,7 @@ private:
     void SyncBuildSession() const;
     TSharedPtr<GH::Building::SBlueprintPanel> Blueprints;
     bool BlueprintActive() const;
+    bool BlueprintControlsInput() const;
     bool HoldingStroke() const;
     FReply OpenBlueprints();
     void PrepareDesignInput();
@@ -284,7 +284,6 @@ private:
     TSharedRef<SWidget> BuildAdjustments();
     TSharedPtr<class SHorizontalBox> SpanControls;
     void RefreshSpanControls();
-    void UpdateSection();
     GH::Building::FPlacementSequence Placements;
     int32 SubmitPlacement(const FGHBuildRequest& Request);
     static void ConfigureBuildTools(UWorld& World);

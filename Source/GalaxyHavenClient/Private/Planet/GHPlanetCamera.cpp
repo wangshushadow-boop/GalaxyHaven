@@ -1,4 +1,5 @@
 #include "Planet/SGHPlanetView.h"
+#include "Building/SGHBlueprintPanel.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Combat/GHBeast.h"
@@ -137,6 +138,7 @@ FReply SGHPlanetView::ToggleLanding()
     Walker->GetMesh()->SetHiddenInGame(false,true);
     if (!bWalking)
     {
+        if (BlueprintActive()) Blueprints->Close();
         BuildCamera.Reset();
         const auto Orbit = (Walker->GetActorLocation() - HomeCenter).Rotation();
         Yaw = Orbit.Yaw;
@@ -212,7 +214,7 @@ FVector SGHPlanetView::BuildCameraPosition(double DeltaSeconds, FVector Up, cons
     BuildCamera.ZoomTravel = FVector::ZeroVector;
     const FVector Stop = FMath::Lerp(Start,Goal,Hit.Time);
     if (bOutside) return Stop;
-    // 一次贴地滑动即可。第二次命中时停在接触点，建筑仍由遮挡透明处理。
+    // 一次贴地滑动即可。第二次命中时停在接触点。
     const FVector Slide = Area.Clamp(Stop + FVector::VectorPlaneProject(Goal - Stop,Hit.Normal));
     return !Stop.Equals(Slide) && Blocked(Stop,Slide) ? FMath::Lerp(Stop,Slide,Hit.Time) : Slide;
 }
