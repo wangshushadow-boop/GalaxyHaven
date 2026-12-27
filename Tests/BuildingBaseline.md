@@ -1,6 +1,6 @@
 # 建造框架 P0 行为与性能基线
 
-**状态**　两仓已用本地标签固定 P0 至 P5。P6 沿用同一采集入口，单件体素和支撑分支对照分别开启。整体完成后统一构建、测试和采样。下列实测值均来自既有日志，各阶段尚无同机对照结果。操作、计费、承载、同步协议和单批 2,048 件限制均沿用原规则。
+**状态**　两仓已用本地标签固定 P0 至 P6。第 1 节保留引入基线前的历史数据。七个阶段的同机测量、原版失败、统一修正和复测结果见 [P7 验证报告](BuildingP7.md)。单件体素和支撑分支对照分别开启，单批联机上限仍为 2,048 件。
 
 ## 1. 先看哪里慢
 
@@ -74,7 +74,7 @@
 - 两组矩阵均单列首次，预热 3 次，分别取 20、40 个稳定样本。联机按进程、阶段、动作、模式和结果分组，裁决、应用与回执另分修订号。联机首样同时计入本组统计，`n=1` 仅表示单次耗时。比较多个独立轮次时同时查看样本数、中位数、P95 与最大值。
 - `preview` 为通过基本就绪检查后的施工试算，`result=-1` 表示未裁决。`authority` 包含专服内部复算。`reply` 从本机发请求到首条回执，副本安装可能另行发生。`replica` 从收齐页后开始，`validate_ms` 和 `install_ms` 分开记录。总耗时还可能包含追踪和日志成本。
 - `copy_ms`、`contacts_ms`、`structure_ms`、`commit_ms` 等区间可嵌套，不能相加推算总时间。`scanned` 是遍历次数，`nodes`、`edges` 是一次操作内各次构图累计，`rounds` 仅计发生变化的轮次。`copy_bytes` 按已采样路径的构件本体计，未计动态数组。`peak_visible_bytes` 为样本结束时可见数组容量的最大值。`process_peak_rss` 来自已有客户端帧统计，含整个进程。
-- 分开累计增量与快照页数和净载荷，排除修订 0 空快照。加 `--build-traffic` 另报引擎记录的 RPC 字节数，两轮需保持相同开关。保留既有组合展开、分页、解码及千件性能记录。尚未实现的缓存或体素转换没有实测值。
+- 分开累计增量与快照页数和净载荷，排除修订 0 空快照。加 `--build-traffic` 另报引擎记录的 RPC 字节数，两轮需保持相同开关。保留既有组合展开、分页、解码及千件性能记录。P7 增加现场网格、碰撞体创建、注册、启用和外观回调计时。注册耗时已包含在创建耗时内。
 
 ## 5. 整体完成后的统一采集
 
@@ -86,10 +86,11 @@
 | `building-p3` | `9166cf24910d5acbe9d5bfbb944f85bac9c36a70` | `8e63c77b80f89a26cddd0b5c3ce701fe58178831` |
 | `building-p4` | `c6dbee99eb3e9c765f6de1992c88af7a0675f1c0` | `95d0cf3aa0edb174ebb096eaf6902112986d5aa6` |
 | `building-p5` | `ff051f1dadb87eba9590e1ac43c9323565ec8b28` | `88e7db6fdfde85cc377e24b5ccfbc730ec8f6746` |
+| `building-p6` | `43cc01cee189dce06d8ab8fd3d36ee651d1640e8` | `9b6f026db6a20edd42042ae29abc3cc1fe94360a` |
 
 统一测试时按 P0 至 P6 的顺序分别构建和采样。P3 使用 GameTools 的 `AssemblyIndex::reserved_bytes()` 和 `AabbIndex::size()`，P4 新增 `gametools/voxel/boxes.hpp`，P5 新增 `gametools/destruction/solver.hpp`，P6 使用 `voxel::clear_box`。每阶段用对应版本的 GameTools 和采集脚本，最后用 P6 脚本离线比较。依赖锁 `315b353` 与此处的 GameTools 版本有差异，以下显式指定平级工作树。`+dirty` 只能标明存在本地改动，不能唯一标识源码。
 
-在 GalaxyHaven 根目录按对应版本分别执行。下列命令留待统一验证。
+在 GalaxyHaven 根目录按对应版本分别执行。复现 P7 时还需要应用报告中的公共修正，并统一使用 `--quick` 和相同流量开关。
 
 ~~~powershell
 $env:UE_ROOT = (Resolve-Path -LiteralPath ../ThirdPart/UnrealEngine).Path

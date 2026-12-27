@@ -96,11 +96,15 @@ namespace GH::Building::Baseline
     {
         if (Current != this) return;
         Current = nullptr;
-        FString Layout;
+        FString Detail;
         if (Action == int32(EGHBuildAction::Blueprint))
-            Layout = FString::Printf(TEXT(" layout_builds=%lld layout_hits=%lld layout_discarded=%lld layout_pairs=%lld layout_bytes=%lld ")
+            Detail = FString::Printf(TEXT(" layout_builds=%lld layout_hits=%lld layout_discarded=%lld layout_pairs=%lld layout_bytes=%lld ")
                 TEXT("batch_checks=%lld batch_existing=%lld batch_accepted=%lld"),
                 LayoutBuilds,LayoutHits,LayoutDiscarded,LayoutPairs,LayoutBytes,BatchChecks,BatchExisting,BatchAccepted);
+        if (FCString::Strcmp(Phase,TEXT("preview")) != 0)
+            Detail += FString::Printf(TEXT(" install_grid_ms=%.6f make_body_ms=%.6f register_box_ms=%.6f ")
+                TEXT("enable_body_ms=%.6f notify_body_ms=%.6f boxes=%d"),InstallGrid*1000.,MakeBody*1000.,
+                RegisterBox*1000.,EnableBody*1000.,NotifyBody*1000.,Boxes);
         // 复制字节数只计构件本体，避免为了计数再遍历一次全部动态数组。
         UE_LOG(LogTemp,Display,TEXT("StockPerf sample phase=%s action=%d pattern=%d rev=%d result=%d world=%d elapsed_ms=%.6f ")
             TEXT("contacts_ms=%.6f structure_ms=%.6f commit_ms=%.6f copy_ms=%.6f copied=%lld copy_bytes=%lld ")
@@ -113,7 +117,7 @@ namespace GH::Building::Baseline
             Scanned,Pairs,Nodes,Edges,Rounds,Validate*1000.,Install*1000.,OldPairs,
             Graph*1000.,Solve*1000.,Compare*1000.,GraphBuilds,GraphHits,GraphBytes,Passes,Folded,Differences,
             FloorVisits,FloorRemoved,
-            Added,Updated,Retired,Reused,Skipped,Shortage,Risk,PlanDigest,Fracture,BeforeStock,AfterStock,*Layout);
+            Added,Updated,Retired,Reused,Skipped,Shortage,Risk,PlanDigest,Fracture,BeforeStock,AfterStock,*Detail);
     }
 
     FStage::FStage(double FSample::* Field)

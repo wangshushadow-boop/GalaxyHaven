@@ -1,6 +1,7 @@
 #include "Planet/GHHomeScene.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "Building/GHBuildingDebris.h"
+#include "Building/GHBuildBaseline.h"
 #include "Planet/GHHomeGeometry.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHFallenRock.h"
@@ -189,6 +190,10 @@ void AGHHomeScene::RemoveBuilding(UGHBuildingBox& Box)
 
 UGHBuildingBox* AGHHomeScene::MakeStockBody(const GH::Building::FPiece& Part)
 {
+#if WITH_DEV_AUTOMATION_TESTS
+    using namespace GH::Building::Baseline;
+    FStage MakeTime(&FSample::MakeBody);
+#endif
     UGHBuildingBox* Root = nullptr;
     const auto Pose = Part.Pose();
     for (int32 I = 0; I < Part.BoxCount(); ++I)
@@ -205,7 +210,14 @@ UGHBuildingBox* AGHHomeScene::MakeStockBody(const GH::Building::FPiece& Part)
         Box->SetCollisionResponseToAllChannels(ECR_Ignore);
         Box->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
         Box->SetGenerateOverlapEvents(false);
+#if WITH_DEV_AUTOMATION_TESTS
+        if (FSample::Current) ++FSample::Current->Boxes;
+        FStage RegisterTime(&FSample::RegisterBox);
+#endif
         Box->RegisterComponent();
+#if WITH_DEV_AUTOMATION_TESTS
+        RegisterTime.Stop();
+#endif
         const auto* Setup = Box->GetBodySetup();
         if (!Box->IsRegistered() || !Setup || !Setup->AggGeom.GetElementCount() ||
             !Box->GetBodyInstance() || !Box->GetBodyInstance()->IsValidBodyInstance())
@@ -219,6 +231,10 @@ UGHBuildingBox* AGHHomeScene::MakeStockBody(const GH::Building::FPiece& Part)
 
 void AGHHomeScene::ActivateBuilding(UGHBuildingBox& Root, const GH::Building::FPiece& Part, int32 Index)
 {
+#if WITH_DEV_AUTOMATION_TESTS
+    using namespace GH::Building::Baseline;
+    FStage EnableTime(&FSample::EnableBody);
+#endif
     const auto Enable = [Index](UGHBuildingBox& Box)
     {
         Box.SetCollisionResponseToAllChannels(ECR_Block);
@@ -227,6 +243,10 @@ void AGHHomeScene::ActivateBuilding(UGHBuildingBox& Root, const GH::Building::FP
     Enable(Root);
     for (USceneComponent* Child : Root.GetAttachChildren())
         if (auto* Box = Cast<UGHBuildingBox>(Child)) Enable(*Box);
+#if WITH_DEV_AUTOMATION_TESTS
+    EnableTime.Stop();
+    FStage NotifyTime(&FSample::NotifyBody);
+#endif
     OnBuildingAdded.Broadcast(Root, Part);
 }
 

@@ -472,7 +472,9 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
                                 return EVisibility::Collapsed;
                             return IsMouseLook() || Construction.Draft().Stroke ? EVisibility::HitTestInvisible : EVisibility::SelfHitTestInvisible;
                         })
-                        .StretchDirection(EStretchDirection::DownOnly)[Tools]
+                        // SScaleBox 会跳过已折叠子项的布局预处理。保持直接子项可见，让工具栏切回放置时能重新求值。
+                        .StretchDirection(EStretchDirection::DownOnly)
+                        [SNew(SBox).Visibility(EVisibility::SelfHitTestInvisible)[Tools]]
                     ]
                     + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)[Orbit]
                     + SVerticalBox::Slot().AutoHeight().Padding(0,10,0,0)

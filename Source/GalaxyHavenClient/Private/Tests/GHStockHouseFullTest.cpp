@@ -21,20 +21,35 @@
 
 namespace GH::Building::HouseTest
 {
+    // 贴地时任一底梁都可能成为落点。用首梁还原整屋坐标，沿用设计里的窗框、通道和门楣位置。
+    static FTransform HouseLocal(const TArray<FPiece>& Parts)
+    {
+        const auto Spin = Module::Orientation(Parts[0])*Module::Orientation(2).Inverse();
+        return FTransform(Spin,FVector(Parts[0].LocalCm)+Parts[0].SubCm-FVector(0,0,10));
+    }
+
+    static FTransform HouseFrame(const TArray<FPiece>& Parts)
+    {
+        return HouseLocal(Parts)*Parts[0].Floor;
+    }
+
     static TArray<int32> FrameIds(const TArray<FPiece>& Parts,int32 X)
     {
         TArray<int32> Ids;
+        const auto Frame = HouseLocal(Parts);
         for (const auto& P : Parts)
-            if (P.LocalCm.X==X && P.LocalCm.Y>=-60 && P.LocalCm.Y<=80 && P.LocalCm.Z>=60 && P.LocalCm.Z<260)
-                Ids.Add(P.Id);
+        {
+            const auto At = Frame.InverseTransformPosition(FVector(P.LocalCm)+P.SubCm).GridSnap(1.);
+            if (At.X==X && At.Y>=-60 && At.Y<=80 && At.Z>=60 && At.Z<260) Ids.Add(P.Id);
+        }
         return Ids;
     }
 
     // 两端各自采集落地后的左窗，经过真实保存编码和读取，再与对面的复用件逐件核对。
     static bool CheckWindow(const TArray<FPiece>& Parts)
     {
-        const auto Left = FrameIds(Parts,-200);
-        const auto Right = FrameIds(Parts,180);
+        const auto Left = FrameIds(Parts,-190);
+        const auto Right = FrameIds(Parts,190);
         if (Left.Num()!=14 || Right.Num()!=14) return false;
         FBlueprintDesign Frame, Read;
         TArray<int32> Source;
@@ -46,7 +61,7 @@ namespace GH::Building::HouseTest
             const auto& Copy = Parts[Right[I]-1];
             const auto& Original = Read.Parts[I];
             auto Pose = Original.Pose();
-            Pose.AddToTranslation(FVector(380.,0.,0.));
+            Pose.AddToTranslation(HouseLocal(Parts).TransformVectorNoScale(FVector(380.,0.,0.)));
             if (Copy.Spec!=Original.Spec || !(Pose*Parts[Source[0]].Floor).Equals(Copy.Pose(),.01)) return false;
         }
         return true;
@@ -74,14 +89,14 @@ namespace GH::Building::HouseTest
             for (int32 I=Before; I<Design.Parts.Num(); ++I) Set.Members.Add(I+1);
         };
         constexpr uint8 XAxis = 2, YAxis = 4, Upright = 0;
-        // 横杆的轴向格点从端头算起。交接点的 X、Y 均取 20 cm 的整数倍。
+        // 轴向格心距端头 10 cm。底梁以原点居中，接头的 X 从 -190、Y 从 -180 起每隔 20 cm 对齐。
         for (int32 Y : {0,-20,20,-40,40,-60,60,-80,80}) Add(0,Y,10,400,XAxis,9);
-        for (int32 X=-200; X<200; X+=20) Add(X,0,30,400,YAxis);
+        for (int32 X=-190; X<200; X+=20) Add(X,10,30,400,YAxis);
         Group(0);
         const int32 FirstLevel = Design.Parts.Num();
         for (int32 I=-190; I<200; I+=20)
         {
-            const int32 X = I-10, Y = I+10;
+            const int32 X = I, Y = I+10;
             if (I < -100 || I > 160) Add(X,-180,150,220,Upright);
             if (FMath::Abs(I) >= 60) Add(X,200,150,220,Upright);
             else
@@ -90,11 +105,11 @@ namespace GH::Building::HouseTest
                 Add(X,200,240,40,Upright);
             }
             if (FMath::Abs(I)>=180) continue;
-            for (int32 Side : {-200,180})
+            for (int32 Side : {-190,190})
             {
-                // 横放一块短料，让墙的重量分给相邻两根地板。
-                Add(Side<0 ? -190 : 170,Y,50,20,XAxis);
-                if (Side==180 && Y>-60 && Y<=80) continue; // 右窗只留下基准柱。
+                // 墙脚垫块与立柱和地板格心对齐。
+                Add(Side,Y,50,20,XAxis);
+                if (Side==190 && Y>-60 && Y<=80) continue; // 右窗只留下基准柱。
                 if (FMath::Abs(I) >= 60) Add(Side,Y,160,200,Upright);
                 else
                 {
@@ -103,11 +118,11 @@ namespace GH::Building::HouseTest
                 }
             }
         }
-        for (int32 X=-100; X<=140; X+=20) Add(X,-180,250,20,Upright,1);
+        for (int32 X=-90; X<=150; X+=20) Add(X,-180,250,20,Upright,1);
         Group(FirstLevel);
         // 生产编辑器的“另存选区”和“替换子组”。保留左右两边实际付款的零件。
-        const auto Left = FrameIds(Design.Parts,-200);
-        const auto Right = FrameIds(Design.Parts,180);
+        const auto Left = FrameIds(Design.Parts,-190);
+        const auto Right = FrameIds(Design.Parts,190);
         FBlueprintDesign Window;
         int32 Target = 0;
         if (Left.Num()!=14 || Right.Num()!=1 ||
@@ -119,7 +134,7 @@ namespace GH::Building::HouseTest
         for (int32 I=0; I<11; ++I)
         {
             const int32 Y = -100+20*I;
-            if (I) Add(80,Y,40+I*10,I*20,Upright);
+            if (I) Add(90,Y,40+I*10,I*20,Upright);
             Add(90,Y,50+I*20,140,XAxis,1);
         }
         for (int32 Y=-180; Y<=200; Y+=20)
@@ -136,17 +151,17 @@ namespace GH::Building::HouseTest
         for (int32 I=-190; I<200; I+=20)
         {
             if (FMath::Abs(I) >= 140 || FMath::Abs(I) <= 20)
-                for (int32 Y : {-180,200}) Add(I-10,Y,390,220,Upright,1);
+                for (int32 Y : {-180,200}) Add(I,Y,390,220,Upright,1);
             if (FMath::Abs(I) < 180 && (FMath::Abs(I) >= 120 || FMath::Abs(I) <= 20))
-                for (int32 X : {-200,180}) Add(X,I+10,390,220,Upright,1);
-            Add(I-10,0,510,400,YAxis,FMath::Abs(I)<=20 ? 7 : 5);
+                for (int32 X : {-190,190}) Add(X,I+10,390,220,Upright,1);
+            Add(I,10,510,400,YAxis,FMath::Abs(I)<=20 ? 7 : 5);
         }
         auto& Brace = Design.Parts.AddDefaulted_GetRef();
         Brace.Id = Design.Parts.Num();
         Brace.Kind = EPart::Module;
         Brace.Spec.Shape = EGHShape::Rod4;
         Brace.Spec.Material = 1;
-        if (!Module::Span(Brace,FVector(-140,-160,280),FVector(40,-160,500),
+        if (!Module::Span(Brace,FVector(-130,-160,280),FVector(50,-160,500),
             FVector::UpVector,-FVector::UpVector,FVector::RightVector)) return {};
         Group(Roof);
         return Design;
@@ -343,8 +358,8 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
                 FVector::UpVector : FVector::ForwardVector).GetUnitAxis(EAxis::Y);
             for (int32 I=0; I<3; ++I)
             {
+                if (Run->Attempts >= 384) return Fail(TEXT("附近无可放置的完整房屋选址"));
                 const int32 N = Run->Attempts++;
-                if (N >= 384) return Fail(TEXT("附近无可放置的完整房屋选址"));
                 const int32 Angle = N/12;
                 const auto Offset = Forward.RotateAngleAxis(((Angle+1)/2)*(Angle%2==0 ? 11.25 : -11.25),Up)*(340.+(N%12)*40.);
                 // 先量出当地地面高度，再从玩家肩部瞄准；仍须经过正式射线和逐件可达性检查。
@@ -355,7 +370,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
                 const auto Aim = (Site.ImpactPoint-Eye).GetSafeNormal();
                 FGHBuildRequest Request;
                 FConstructionPlan Plan;
-                Run->Status = Library->Preview(Eye,Aim,0,false,Plan,Request);
+                Run->Status = Library->Preview(Eye,Aim,(N+3)%4,false,Plan,Request);
                 if (Run->Status != EPlacement::Ready || Plan.bRisk)
                 {
                     if (N<12 || N%12==0 || Plan.bRisk) UE_LOG(LogTemp,Display,TEXT("House site=%d status=%d risk=%d skipped=%d shortage=%d"),
@@ -363,11 +378,26 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
                     continue;
                 }
                 if (Plan.Added.Num()!=Total) return Fail(TEXT("大组合被拆开"));
-                const auto& Base = Plan.Added[0].Floor;
+                const auto Base = HouseTest::HouseFrame(Plan.Added);
                 const auto Vertical = Base.InverseTransformVectorNoScale((Base.GetLocation()-GH::Planet::HomeCenter).GetSafeNormal());
                 // 选择楼梯走向平缓的地点，避免 45° 梯段叠加纵坡后超过角色的可行走角度。
                 if (FMath::Abs(Vertical.Y)>.1 || FMath::Abs(Vertical.X)>.4) continue;
-                UE_LOG(LogTemp,Display,TEXT("House site=%d localUp=%s"),N,*Vertical.ToString());
+                // 结构能落地不保证迎门一侧能走上去。检查门外地面，仍由两个角色分别实走。
+                const FVector Door = Base.TransformPosition(FVector(-40,-225,40));
+                const FVector Axis = Base.GetUnitAxis(EAxis::Z);
+                FHitResult Approach;
+                if (!World->LineTraceSingleByObjectType(Approach,Door+Axis*100.,Door-Axis*200.,
+                    FCollisionObjectQueryParams(ECC_WorldStatic),FCollisionQueryParams(SCENE_QUERY_STAT(HouseEntry),true))) continue;
+                const double StepHeight = (Door-Approach.ImpactPoint).Dot(Axis);
+                if (StepHeight > Pawn->GetCharacterMovement()->MaxStepHeight || StepHeight < 0.) continue;
+                // 将两人都留在门前，避免第一人绕屋时被等待中的队友挡住。
+                if (!Peer) return false;
+                const auto Start = Base.InverseTransformPosition(Pawn->GetActorLocation());
+                const auto Wait = Base.InverseTransformPosition(Peer->GetActorLocation());
+                if (Start.Y > -320. || Wait.Y > -320.) continue;
+                const auto Flat = [](FVector P){ return FVector(P.X,P.Y,0.); };
+                if (FMath::PointDistToSegment(Flat(Wait),Flat(Start),FVector(-40,-270,0)) < 100.) continue;
+                UE_LOG(LogTemp,Display,TEXT("House site=%d localUp=%s entry=%.2f"),N,*Vertical.ToString(),StepHeight);
                 for (const auto& Part : Plan.Added)
                     --Run->Expected[GH::Stock::Index(Part.Spec.Material,Part.Spec.Shape)];
                 View->Heading = Offset.GetSafeNormal();
@@ -388,22 +418,25 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
             if (!State->Structures().Revision()) return false;
             if (State->Structures().Revision()!=1 || Parts.Num()!=Total || Stock!=Run->Expected)
                 return Fail(TEXT("一次提交后的成员数、场景版本或私人库存不符"));
+            const auto Local = HouseTest::HouseLocal(Parts);
             int32 FloorCount = 0;
             for (const auto& P : Parts)
             {
                 if (!P.Fixed() || !P.Body.IsValid() || P.Kind!=EPart::Module || P.AssemblyPath.IsEmpty())
                     return Fail(TEXT("成员、碰撞或组合身份缺失"));
-                if (P.LocalCm.Z==30 && P.Spec.Shape == EGHShape::Rod4) ++FloorCount;
+                const auto At = Local.InverseTransformPosition(FVector(P.LocalCm)+P.SubCm);
+                if (FMath::IsNearlyEqual(At.Z,30.,.01) && P.Spec.Shape==EGHShape::Rod4) ++FloorCount;
             }
             if (FloorCount!=20) return Fail(TEXT("4 × 4 m 地板缺件"));
             if (!HouseTest::CheckWindow(Parts)) return Fail(TEXT("现场左窗框保存回读后与复用的右窗不符"));
-            Run->Lintel = Parts.IndexOfByPredicate([](const FPiece& P)
-                { return P.LocalCm==FIntVector(-100,-180,250) && P.Spec.Shape==EGHShape::Cube && P.Spec.Material==1; });
+            const auto Lintel = Local.TransformPosition(FVector(-90,-180,250));
+            Run->Lintel = Parts.IndexOfByPredicate([Lintel](const FPiece& P)
+                { return (FVector(P.LocalCm)+P.SubCm).Equals(Lintel,.01) && P.Spec.Shape==EGHShape::Cube && P.Spec.Material==1; });
             if (Run->Lintel==INDEX_NONE) return Fail(TEXT("缺少门楣短料"));
             Run->BeforeRepair = Bag->GetSnapshot().Revision;
             Run->Wood = Bag->GetSnapshot().Quantity(GH::Inventory::Wood);
             Run->Operation = 0;
-            const auto& Base = Parts[0].Floor;
+            const auto Base = HouseTest::HouseFrame(Parts);
             if (!HouseTest::Passage(*Pawn,Base,false)) return Fail(TEXT("门洞或墙壁碰撞错误"));
             if (!HouseTest::Passage(*Pawn,Base,true)) return Fail(TEXT("楼梯口胶囊扫掠受阻"));
             Run->Step = 4;
@@ -413,7 +446,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
         if (Parts.Num()<Total || ((Run->Step<6 || Run->bCraft) &&
             (State->Structures().Revision()!=1 || Parts.Num()!=Total || Stock!=Run->Expected)))
             return Fail(TEXT("落地后出现二次扣费或异常坍塌"));
-        const auto& Base = Parts[0].Floor;
+        const auto Base = HouseTest::HouseFrame(Parts);
         const FVector Here = Base.InverseTransformPosition(Pawn->GetActorLocation());
         const double Feet = Here.Z-Pawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
         const FVector Other = Peer ? Base.InverseTransformPosition(Peer->GetActorLocation()) : FVector::ZeroVector;
@@ -561,10 +594,15 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
                 FConstructionPlan Plan;
                 Intent.Action = Rev==1 ? EGHBuildAction::Dismantle : EGHBuildAction::Place;
                 Intent.Eye = Pawn->GetActorLocation()+Pawn->GetActorUpVector()*50.;
-                const FVector Face = Rev==1 ? FVector(-100,-190,250) : FVector(-100,-180,260);
+                const FVector Face = Rev==1 ? FVector(-90,-190,250) : FVector(-90,-180,260);
                 Intent.Aim = (Base.TransformPosition(Face)-Intent.Eye).GetSafeNormal();
                 Intent.Spec = Old.Spec;
                 Intent.bFreeAlign = true;
+                if (Rev==2)
+                {
+                    Intent.bManualRotation = true;
+                    Intent.Twist = Module::Orientation(Old);
+                }
                 Run->Status = Pawn->Construction().PreviewStock(Intent,Plan,Request);
                 if (Run->Status!=EPlacement::Ready || Plan.bRisk ||
                     (Rev==1 && (Request.TargetId!=Old.Id || Plan.Retired.Num()!=1 || Plan.Retired[0]!=Run->Lintel)) ||

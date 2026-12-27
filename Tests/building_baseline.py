@@ -143,6 +143,8 @@ def _network(logs, case, with_rpc):
                 fields += (" contacts_ms structure_ms commit_ms copy_ms copied copy_bytes scanned pairs "
                            "nodes edges rounds validate_ms install_ms old_pairs floor_visits floor_removed "
                            "graph_ms solve_ms compare_ms graph_builds graph_hits graph_bytes passes folded differences")
+            if phase in ("authority", "replica"):
+                fields += " install_grid_ms make_body_ms register_box_ms enable_body_ms notify_body_ms boxes"
             if " layout_builds=" in line:
                 fields += (" layout_builds layout_hits layout_pairs layout_bytes layout_discarded "
                            "batch_checks batch_existing batch_accepted")
@@ -180,7 +182,8 @@ def _network(logs, case, with_rpc):
 
 def capture(session, case, clients, output, config):
     """调用方已核对当轮各端状态。每个独立目录、每个场景只允许写一次。"""
-    logs = {role: read_log(session / f"{role}.log") for role in ("Server", *clients)}
+    # 客户端在结束后仍可能逐帧预览。读取时只取完整行，行内缺字段仍由下方校验拒绝。
+    logs = {role: read_log(session / f"{role}.log").rpartition("\n")[0] for role in ("Server", *clients)}
     config = config.copy()
     prefixes = {"engine": "LogInit: Engine Version: ", "build": "LogInit: Build Configuration: "}
     if case in BUILDING:

@@ -54,7 +54,7 @@ namespace GH::Building
 
         void Tick(const FGeometry&, double, float) override { UpdateInventory(); }
 
-        bool SupportsKeyboardFocus() const override { return true; }
+        bool SupportsKeyboardFocus() const override { return Dropping != 0; }
 
         FReply OnPreviewKeyDown(const FGeometry&, const FKeyEvent& Key) override
         {

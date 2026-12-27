@@ -19,6 +19,9 @@ namespace GH::Building::Baseline
         static thread_local FSample* Current;
         double Start = 0.;
         double Contacts = 0., Structure = 0., Commit = 0., Copy = 0., Validate = 0., Install = 0.;
+        // 建立实体含注册。启用碰撞与通知外观分别计时。
+        double InstallGrid = 0., MakeBody = 0., RegisterBox = 0., EnableBody = 0., NotifyBody = 0.;
+        int32 Boxes = 0;
         int64 Copied = 0, Scanned = 0, Pairs = 0, OldPairs = 0, Nodes = 0, Edges = 0, Rounds = 0;
         int64 FloorVisits = 0, FloorRemoved = 0;
         // Passes 含最终确认轮，Rounds 沿用断裂记录数。

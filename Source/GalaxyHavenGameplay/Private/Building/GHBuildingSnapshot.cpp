@@ -158,7 +158,13 @@ GH::Building::EApply UGHBuildingState::ReceiveBuildings(int32 Base, int32 Revisi
         for (int32 I = 0; I < Buildings.Num(); ++I) Install(I);
     }
     else for (int32 I : Changed) Install(I);
+#if WITH_DEV_AUTOMATION_TESTS
+    Baseline::FStage GridTime(&Baseline::FSample::InstallGrid);
+#endif
     UpdateBuildingGrid(Changed);
+#if WITH_DEV_AUTOMATION_TESTS
+    GridTime.Stop();
+#endif
     // 本地碰撞失败不等同于缺页。数据版本已通过校验，重发同一版无法修复物理场景。
     if (Scene && Scene->IsReady() && !SyncBuildings(*Scene, Changed))
         Scene->FailBuildingCollision();
