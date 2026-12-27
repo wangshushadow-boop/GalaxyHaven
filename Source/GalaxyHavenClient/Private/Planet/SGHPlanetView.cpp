@@ -80,10 +80,6 @@ void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Control
             for (auto* Actor : TActorRange<AGHFallenRock>(World))
                 if (const auto* Rock = Actor->GetRock())
                     RestoreSurface(Cast<UDynamicMeshComponent>(Actor->GetRootComponent()), Rock->Origin);
-            // 切回星图期间仍会收到建造结果，重新进入时为已就绪的碰撞补齐外观。
-            for (const auto& Piece : State->Structures().Pieces())
-                if (auto* Box = Piece.Body.Get())
-                    Buildings.AddVisual(*Box, Piece, TerrainMaterial.Get());
             for (auto* Group : TActorRange<AGHBuildingDebris>(World))
                 Buildings.AddDebris(*Group, TerrainMaterial.Get());
         }
@@ -93,10 +89,7 @@ void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Control
                 Surface.SetMaterial(0, Surface.ComponentHasTag(TEXT("HomeSurface")) ? GroundMaterial.Get() : TerrainMaterial.Get());
                 GH::Planet::ColorSurface(Mesh, Origin, *Terrain, Surface.ComponentHasTag(TEXT("HomeSurface")));
             });
-        Scene->OnBuildingAdded.AddSPLambda(this, [this](UGHBuildingBox& Box, const GH::Building::FPiece& Piece)
-        {
-            Buildings.AddVisual(Box, Piece, TerrainMaterial.Get());
-        });
+        GH::Building::FBuildingView::BindScene(*Scene, State->Structures().Pieces(), TerrainMaterial.Get());
         Scene->OnDebrisAdded.AddSPLambda(this, [this](AGHBuildingDebris& Group)
         {
             Buildings.AddDebris(Group, TerrainMaterial.Get());

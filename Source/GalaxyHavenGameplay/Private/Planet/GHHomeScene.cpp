@@ -229,7 +229,7 @@ UGHBuildingBox* AGHHomeScene::MakeStockBody(const GH::Building::FPiece& Part)
     return Root;
 }
 
-void AGHHomeScene::ActivateBuilding(UGHBuildingBox& Root, const GH::Building::FPiece& Part, int32 Index)
+void AGHHomeScene::ActivateBuilding(UGHBuildingBox& Root, int32 Index)
 {
 #if WITH_DEV_AUTOMATION_TESTS
     using namespace GH::Building::Baseline;
@@ -243,11 +243,6 @@ void AGHHomeScene::ActivateBuilding(UGHBuildingBox& Root, const GH::Building::FP
     Enable(Root);
     for (USceneComponent* Child : Root.GetAttachChildren())
         if (auto* Box = Cast<UGHBuildingBox>(Child)) Enable(*Box);
-#if WITH_DEV_AUTOMATION_TESTS
-    EnableTime.Stop();
-    FStage NotifyTime(&FSample::NotifyBody);
-#endif
-    OnBuildingAdded.Broadcast(Root, Part);
 }
 
 void AGHHomeScene::SyncDebris(const TSet<int32>* Groups)

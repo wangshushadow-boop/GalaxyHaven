@@ -38,9 +38,10 @@ public:
 
     // 游戏线程通知可选的客户端表现层。无订阅者时仍会完整创建碰撞。
     DECLARE_MULTICAST_DELEGATE_ThreeParams(FSurfaceBuilt, UDynamicMeshComponent&, UE::Geometry::FDynamicMesh3&, FIntVector);
-    DECLARE_MULTICAST_DELEGATE_TwoParams(FBuildingAdded, UGHBuildingBox&, const GH::Building::FPiece&);
+    // 整笔碰撞就绪后同步一次。下标指向当前现场，空表表示全量同步。
+    DECLARE_DELEGATE_TwoParams(FBuildingsChanged, TConstArrayView<GH::Building::FPiece>, TConstArrayView<int32>);
     FSurfaceBuilt OnSurfaceBuilt;
-    FBuildingAdded OnBuildingAdded;
+    FBuildingsChanged OnBuildingsChanged;
     DECLARE_MULTICAST_DELEGATE_OneParam(FDebrisAdded, AGHBuildingDebris&);
     FDebrisAdded OnDebrisAdded;
     AGHBuildingDebris* FindDebris(int32 GroupId) const;
@@ -53,7 +54,7 @@ private:
     GH::Building::FImpactQueue Impacts;
     UGHBuildingBox* MakeStockBody(const GH::Building::FPiece& Part);
     void FailBuildingCollision();
-    void ActivateBuilding(UGHBuildingBox& Root, const GH::Building::FPiece& Part, int32 Index);
+    void ActivateBuilding(UGHBuildingBox& Root, int32 Index);
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FGHHomeSceneTest;
     friend class FGHHouseSceneTest;

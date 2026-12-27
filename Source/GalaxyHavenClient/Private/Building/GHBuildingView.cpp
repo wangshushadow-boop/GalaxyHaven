@@ -209,7 +209,7 @@ namespace GH::Building
         return MakeMesh(Piece, {});
     }
 
-    static UDynamicMeshComponent* MakeVisual(AActor& Scene, UMaterialInterface* Material)
+    UDynamicMeshComponent* FBuildingView::MakeVisual(AActor& Scene, UMaterialInterface* Material)
     {
         auto* Visual = NewObject<UDynamicMeshComponent>(&Scene);
         Visual->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
@@ -217,22 +217,6 @@ namespace GH::Building
         Visual->SetCastShadow(false);
         Visual->SetMaterial(0, Material);
         return Visual;
-    }
-
-    void FBuildingView::AddVisual(UGHBuildingBox& Box, const FPiece& Piece, UMaterialInterface* Material)
-    {
-        if (Piece.Body.Get() != &Box) return;
-        // 返回地表时碰撞盒可能已带有上一视图生成的模型。
-        static const FName VisualTag(TEXT("HomeBuildingVisual"));
-        for (const USceneComponent* Child : Box.GetAttachChildren())
-            if (Child && Child->ComponentHasTag(VisualTag)) return;
-        auto* Visual = MakeVisual(*Box.GetOwner(), Material);
-        Visual->ComponentTags.Add(VisualTag);
-        Visual->SetupAttachment(&Box);
-        // 主碰撞盒可能只覆盖构件的一部分。模型仍使用方材局部坐标系。
-        Visual->SetRelativeTransform(Piece.Pose().GetRelativeTransform(Box.GetComponentTransform()));
-        Visual->SetMesh(BodyMesh(Piece));
-        Visual->RegisterComponent();
     }
 
     void FBuildingView::AddDebris(AGHBuildingDebris& Group, UMaterialInterface* Material)

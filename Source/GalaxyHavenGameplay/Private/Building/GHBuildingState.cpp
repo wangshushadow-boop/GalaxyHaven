@@ -1,6 +1,7 @@
 #include "Building/GHBuildingState.h"
 #include "Engine/World.h"
 #include "Algo/Unique.h"
+#include "Building/GHBuildBaseline.h"
 #include "Building/GHBuildingGrid.h"
 #include "Building/GHBuildingDebris.h"
 #include "Debug/GHDebug.h"
@@ -70,7 +71,7 @@ bool UGHBuildingState::SyncBuildings(AGHHomeScene& Scene, TConstArrayView<int32>
                 UE_LOG(LogTemp, Error, TEXT("GalaxyHaven missing building collision id=%d rev=%d"), Part.Id, BuildRevision);
                 return false;
             }
-            if (Body->PieceIndex != I) Scene.ActivateBuilding(*Body, Part, I);
+            if (Body->PieceIndex != I) Scene.ActivateBuilding(*Body, I);
         }
         // 组只会缩小。分裂或整组清理都会涉及旧组首件，原组号仍可用于清理索引。
         if (!bAll && DebrisIndices.Contains(Part.Id)) Groups.Add(Part.Id);
@@ -79,6 +80,13 @@ bool UGHBuildingState::SyncBuildings(AGHHomeScene& Scene, TConstArrayView<int32>
             DebrisIndices.FindOrAdd(Part.GroupId).Add(I);
             if (!bAll) Groups.Add(Part.GroupId);
         }
+    }
+    if (Scene.OnBuildingsChanged.IsBound())
+    {
+#if WITH_DEV_AUTOMATION_TESTS
+        GH::Building::Baseline::FStage NotifyTime(&GH::Building::Baseline::FSample::NotifyBody);
+#endif
+        Scene.OnBuildingsChanged.Execute(HomePieces, Changed);
     }
     for (int32 Id : Groups)
     {

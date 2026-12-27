@@ -73,6 +73,7 @@ bool FGHStockEditTest::RunTest(const FString&)
                 Stock.Revision!=Run->Before.Revision+Paid+int32(Returned>0))
                 return Fail(TEXT("扣料或回收不正确"));
             if (Parts.Num()!=int32(Rev>0)) return Fail(TEXT("实例计数错误"));
+            if (!NetworkChecks::StaticScene(*State,int32(Rev==1 || Rev==2))) return Fail(TEXT("截短或拆除后外观与碰撞不符"));
             if (Rev)
             {
                 const auto& P=Parts[0];

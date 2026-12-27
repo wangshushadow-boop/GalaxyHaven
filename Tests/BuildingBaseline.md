@@ -1,6 +1,6 @@
 # 建造框架 P0 行为与性能基线
 
-**状态**　两仓已用本地标签固定 P0 至 P6。第 1 节保留引入基线前的历史数据。七个阶段的同机测量、原版失败、统一修正和复测结果见 [P7 验证报告](BuildingP7.md)。单件体素和支撑分支对照分别开启，单批联机上限仍为 2,048 件。
+**状态**　两仓已用本地标签固定 P0 至 P7。第 1 节保留引入基线前的历史数据。七个阶段的同机测量、原版失败、统一修正和复测结果见 [P7 验证报告](BuildingP7.md)。P8 显示复用待统一验证。单件体素和支撑分支对照分别开启，单批联机上限仍为 2,048 件。
 
 ## 1. 先看哪里慢
 
@@ -87,10 +87,11 @@
 | `building-p4` | `c6dbee99eb3e9c765f6de1992c88af7a0675f1c0` | `95d0cf3aa0edb174ebb096eaf6902112986d5aa6` |
 | `building-p5` | `ff051f1dadb87eba9590e1ac43c9323565ec8b28` | `88e7db6fdfde85cc377e24b5ccfbc730ec8f6746` |
 | `building-p6` | `43cc01cee189dce06d8ab8fd3d36ee651d1640e8` | `9b6f026db6a20edd42042ae29abc3cc1fe94360a` |
+| `building-p7` | `02ae9d98d15ecb9b1c5619e76de06065bd90665a` | `271280eb412c1130845a4af8dc8f6829df2ca511` |
 
 统一测试时按 P0 至 P6 的顺序分别构建和采样。P3 使用 GameTools 的 `AssemblyIndex::reserved_bytes()` 和 `AabbIndex::size()`，P4 新增 `gametools/voxel/boxes.hpp`，P5 新增 `gametools/destruction/solver.hpp`，P6 使用 `voxel::clear_box`。每阶段用对应版本的 GameTools 和采集脚本，最后用 P6 脚本离线比较。依赖锁 `315b353` 与此处的 GameTools 版本有差异，以下显式指定平级工作树。`+dirty` 只能标明存在本地改动，不能唯一标识源码。
 
-在 GalaxyHaven 根目录按对应版本分别执行。复现 P7 时还需要应用报告中的公共修正，并统一使用 `--quick` 和相同流量开关。
+在 GalaxyHaven 根目录按对应版本分别执行。复现 P0～P6 对照时还需要应用报告中的公共修正，并统一使用 `--quick` 和相同流量开关。`building-p7` 已含公共修正和分段采样，可直接作为 P8 的对照。
 
 ~~~powershell
 $env:UE_ROOT = (Resolve-Path -LiteralPath ../ThirdPart/UnrealEngine).Path
@@ -213,3 +214,12 @@ P1 的 27 组结构场景直接调用正式的 [PrepareStock](../Source/GalaxyHa
 
 1. [蓝图逐组放置](../Source/GalaxyHavenGameplay/Private/Building/GHBlueprintDecision.cpp)按顺序试算、报价，下一组可以使用已接受的构件。[结构复核](../Source/GalaxyHavenGameplay/Private/Building/GHConstructionPlan.cpp)用 `batch_checks` 记录复核次数，`batch_existing` 和 `batch_accepted` 分别累计复制的现场件和本批先前接受件。若 G 组都涉及同一批 N 件现场结构，每组新增 k 件且前组全部纳入下轮，旧件复制次数为 `G × N + k × G × (G − 1) / 2`。例如 10 组各 14 件，仅前组成员就可能复制 630 次。这是推算值。结合 `copy_ms`、`graph_ms` 和 `solve_ms` 判断是否值得引入增量试算。保留逐组支撑、复用、缺料与整批过载拒绝的顺序。
 2. [基准扩展](../Source/GalaxyHavenGameplay/Private/Building/GHBuildingGrid.cpp)的 `floor_visits` 记录访问的现场及本批成员次数，`floor_removed` 是其中已删除的次数。矩阵取首样，联机按组累计。只统计网格扩展，不含无网格的整表路径。对比 `history` 与 `floor_history`，固定八件活动结构，观察访问量和耗时是否随同基准删除数线性增长。删除件仍可能被跨基准支点和断口引用，暂保留反向查找。新增 9 组只进入性能表，跨阶段行为对照仍用原 27 组结构和 4 组切削。
+
+## 12. P8 客户端显示复用
+
+**已实现，待统一验证。** [现场同步](../Source/GalaxyHavenGameplay/Private/Building/GHBuildingState.cpp)完成一笔碰撞安装后，向客户端传递构件视图和变更下标。空下标表示全量同步。[显示批次](../Source/GalaxyHavenClient/Private/Building/GHBuildingBatches.cpp)跟随场景存活，切换到星图期间仍接收增量。晚进入的视图从已经就绪的现场补建。
+
+- 完整和截短方材按材料与饰面复用带顶点色的标准方块，按真实长度和姿态拼入批次。每 32 个连续槽位一批，批次与蓝图组、承载关系和网络分页独立。重编组沿用原碰撞盒时不重建网格。钻损件单独绘制，随主盒销毁，运动残件和预览保持原路径。
+- 正常增量读取变更的 K 个槽位，只重建受影响的 B 批，每批最多检查 32 个槽位。完整件的预期工作量为 `O(K + 32B)`，另计钻损件余盒。全量同步遍历全部记录。小改动可能增加同批重绘，槽位相邻的构件也可能在空间上相距很远，需观察剔除粒度与帧耗时。
+- 从空现场连续放置未钻损方材，144 件预计用 5 个固定显示组件，265 件预计用 9 个。以上为代码推算。仍保留每件的碰撞体和三角形，实际绘制次数与性能需另测。
+- P7 的 `notify_body_ms` 累加逐件通知，P8 统计整笔显示同步。两者均在客户端安装阶段内。对比 `StockHouseFull` 首装和门楣拆补、`StockGroup` 原地重编组、`StockEdit` 截短和 `StockFall` 脱落，同时看 `install_ms`、副本总耗时与帧尖峰。另查钻损替换、快照恢复与切出星图期间的增删。 [现场验收](../Source/GalaxyHavenClient/Private/Tests/BuildingNetworkChecks.h)逐件核对碰撞、可见三角形世界坐标、绕序和面色。

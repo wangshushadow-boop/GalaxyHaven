@@ -305,6 +305,8 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 已登记的个人蓝图保留[只读设计与布局索引](Source/GalaxyHavenGameplay/Private/Building/GHBlueprintLayout.cpp)。重复预览和拖建复用父组映射、相对位姿与内部接触候选。每组独立分配编号，接地、实际接头、库存与承载按当前现场复核。改动一组不会写回模板或其他实例。
 
+P8 的[客户端固定构件显示](Source/GalaxyHavenClient/Private/Building/GHBuildingBatches.cpp)按材质和饰面复用标准方块网格，用实际长度和姿态绘制方材。每 32 个现场槽位共用一个动态网格组件，一次施工只更新受影响的批次。单件编号、碰撞、拾取和编辑仍由原构件维护。钻损件按剩余实体单独显示，脱落件跟随运动刚体，预览仍独立绘制。P8 已实现，待统一验证。
+
 开发自动化构建可用 `GH_VOXEL_COMPARE=1` 开启[单件钻孔对照](Source/GalaxyHavenGameplay/Private/Building/GHVoxelDrill.cpp)。能精确落在 5 cm 网格上的构件临时转成材料格，按同一刀盒切削，再回盒与原结果比较。正式施工、碰撞和同步仍使用原规格与有序余盒，保留 128 盒上限。默认关闭，实际收益待测。
 
 [承载结算](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp)在同一世界的游戏线程复用最近一次支撑图。每次建图按当前构件计算锚点、自重和承载上限，地锚和接头共用该件的连通判定，质心按需计算。预览只判断首轮，施工保留每轮撤锚、断边和脱落组。开发自动化构建可用 `GH_SUPPORT_COMPARE=1` 额外对照单接口分支，编辑分组不参与受力分区。

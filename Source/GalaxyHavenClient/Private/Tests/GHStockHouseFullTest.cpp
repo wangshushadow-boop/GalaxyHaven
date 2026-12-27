@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHAssemblyEdit.h"
 #include "Building/GHPartShape.h"
+#include "BuildingNetworkChecks.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -428,6 +429,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
                 if (FMath::IsNearlyEqual(At.Z,30.,.01) && P.Spec.Shape==EGHShape::Rod4) ++FloorCount;
             }
             if (FloorCount!=20) return Fail(TEXT("4 × 4 m 地板缺件"));
+            if (!NetworkChecks::StaticScene(*State,Total)) return Fail(TEXT("整屋外观与逐件几何或碰撞不符"));
             if (!HouseTest::CheckWindow(Parts)) return Fail(TEXT("现场左窗框保存回读后与复用的右窗不符"));
             const auto Lintel = Local.TransformPosition(FVector(-90,-180,250));
             Run->Lintel = Parts.IndexOfByPredicate([Lintel](const FPiece& P)
@@ -567,6 +569,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
             if (Rev!=Run->Seen)
             {
                 if (!Old.bRemoved || Old.Body.IsValid()) return Fail(TEXT("拆下的旧门楣仍有实体"));
+                if (!NetworkChecks::StaticScene(*State,Parts.Num()-1)) return Fail(TEXT("门楣拆补后外观或碰撞未同步"));
                 for (const auto& P : Parts)
                     if (P.Id!=Old.Id && (!P.Fixed() || !P.Body.IsValid()))
                         return Fail(TEXT("拆门楣造成其他零件脱落"));

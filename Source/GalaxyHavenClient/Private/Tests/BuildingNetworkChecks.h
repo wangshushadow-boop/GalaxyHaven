@@ -1,7 +1,9 @@
 #pragma once
 
 #include "Building/GHBuildingDebris.h"
+#include "Building/GHBuildingView.h"
 #include "Components/DynamicMeshComponent.h"
+#include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Misc/FileHelper.h"
@@ -11,21 +13,53 @@
 
 namespace GH::Building::NetworkChecks
 {
+    // 以独立构件网格为准，核对合批后的世界坐标、绕序和面色。
+    inline bool MatchesVisual(const UDynamicMeshComponent& Model, int32 First,
+        const UE::Geometry::FDynamicMesh3& Expected, const FTransform& Pose)
+    {
+        const auto* Mesh = Model.GetMesh();
+        if (!Mesh || First+Expected.TriangleCount() > Mesh->TriangleCount() ||
+            !Mesh->HasAttributes() || !Mesh->Attributes()->HasPrimaryColors()) return false;
+        const auto* Colors = Mesh->Attributes()->PrimaryColors();
+        const auto* Paint = Expected.Attributes()->PrimaryColors();
+        const auto& Frame = Model.GetComponentTransform();
+        for (int32 I : Expected.TriangleIndicesItr())
+        {
+            if (!Colors->IsSetTriangle(First+I)) return false;
+            const auto A = Mesh->GetTriangle(First+I), B = Expected.GetTriangle(I);
+            const auto C = Colors->GetTriangle(First+I), D = Paint->GetTriangle(I);
+            for (int32 J = 0; J < 3; ++J)
+                if (!Frame.TransformPosition(Mesh->GetVertex(A[J])).Equals(Pose.TransformPosition(Expected.GetVertex(B[J])),.01) ||
+                    !Colors->GetElement(C[J]).Equals(Paint->GetElement(D[J]))) return false;
+        }
+        return true;
+    }
+
     inline bool StaticScene(const AGHGalaxyGameState& State, int32 Expected)
     {
         TInlineComponentArray<UGHBuildingBox*> Boxes;
         TInlineComponentArray<UDynamicMeshComponent*> Models;
         State.Home().Scene()->GetComponents(Boxes);
         State.Home().Scene()->GetComponents(Models);
-        int32 Fixed = 0, Visible = 0, Attached = 0;
+        int32 Fixed = 0, Batches = 0;
+        TSet<int32> Occupied;
+        TMap<const UDynamicMeshComponent*,int32> NextTriangle;
         for (const auto* M : Models)
-            if (M->IsRegistered() && M->ComponentHasTag(TEXT("HomeBuildingVisual"))) ++Visible;
-        for (const auto& Part : State.Structures().Pieces())
+        {
+            const bool bBatch = M->ComponentHasTag(TEXT("HomeBuildingBatch"));
+            if (!bBatch && !M->ComponentHasTag(TEXT("HomeBuildingDrilled"))) continue;
+            if (!M->IsRegistered() || !M->IsVisible() || M->IsCollisionEnabled()) return false;
+            if (bBatch) ++Batches;
+            NextTriangle.Add(M,0);
+        }
+        const auto& Parts = State.Structures().Pieces();
+        for (const auto& Part : Parts)
         {
             if (Part.Fixed())
             {
                 const auto* Box = Part.Body.Get();
-                if (!Box || !Box->IsRegistered() || !Box->IsCollisionEnabled() || Part.GroupId) return false;
+                if (!Box || !Box->IsRegistered() || !Box->IsCollisionEnabled() || Part.GroupId ||
+                    !Parts.IsValidIndex(Box->PieceIndex) || &Parts[Box->PieceIndex] != &Part) return false;
                 const auto Pose = Part.Pose();
                 // 逐盒消去已匹配的真实碰撞。钻损允许多盒，主盒原点可以偏离模型中心。
                 for (int32 BoxIndex = 0; BoxIndex < Part.BoxCount(); ++BoxIndex)
@@ -41,18 +75,25 @@ namespace GH::Building::NetworkChecks
                     if (Index == INDEX_NONE) return false;
                     Boxes.RemoveAtSwap(Index);
                 }
-                int32 Count = 0;
-                for (const auto* M : Models)
-                    if (M->GetAttachParent() == Box && M->ComponentHasTag(TEXT("HomeBuildingVisual")) &&
-                        M->IsRegistered() && !M->IsCollisionEnabled() && M->GetComponentTransform().Equals(Pose,.1))
-                        ++Count;
-                if (Count != 1) return false;
-                Attached += Count;
+                if (!Part.Drill.Edited()) Occupied.Add(Box->PieceIndex/FBuildingView::BatchSize);
+                const auto Reference = FBuildingView::BodyMesh(Part);
+                bool bFound = false;
+                for (auto It = NextTriangle.CreateIterator(); It; ++It)
+                {
+                    const auto* Model = It.Key();
+                    if (Model->GetAttachParent() != (Part.Drill.Edited() ? Box : nullptr) ||
+                        !MatchesVisual(*Model,It.Value(),Reference,Pose)) continue;
+                    It.Value() += Reference.TriangleCount();
+                    if (It.Value() == Model->GetMesh()->TriangleCount()) It.RemoveCurrent();
+                    bFound = true;
+                    break;
+                }
+                if (!bFound) return false;
                 ++Fixed;
             }
             else if (Part.Body.IsValid()) return false;
         }
-        return Fixed == Expected && Visible == Attached && Boxes.IsEmpty();
+        return Fixed == Expected && Batches == Occupied.Num() && NextTriangle.IsEmpty() && Boxes.IsEmpty();
     }
 
     inline bool Shape(const AGHBuildingDebris& Group, const TArray<FPiece>& Pieces, int32 Count, double& Movement)

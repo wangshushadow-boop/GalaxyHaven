@@ -6,19 +6,22 @@ class UDynamicMeshComponent;
 class UMaterialInterface;
 class UMaterialInstanceDynamic;
 class AGHBuildingDebris;
+class AGHHomeScene;
 namespace UE::Geometry { class FDynamicMesh3; }
 
 namespace GH::Building
 {
     enum class EOutline { Ready, Cut, Blocked, Blast, Anchor, Rope, Candidate, Guide, Joint, BrokenJoint, IntactBlock, DamagedBlock, FragileBlock };
 
-    // 正式外观跟随已确认的碰撞盒，预览跟随家园视图。
+    // 固定外观跟随现场，运动残件跟随刚体，预览跟随家园视图。
     class FBuildingView
     {
     public:
         static void VisitEdges(const FPartGeometry& Piece,TFunctionRef<void(FVector,FVector)> Draw);
         static UE::Geometry::FDynamicMesh3 BodyMesh(const FPartGeometry& Piece);
-        void AddVisual(UGHBuildingBox& Box, const FPiece& Piece, UMaterialInterface* Material);
+        static UDynamicMeshComponent* MakeVisual(AActor& Owner, UMaterialInterface* Material);
+        static constexpr int32 BatchSize = 32;
+        static void BindScene(AGHHomeScene& Scene, TConstArrayView<FPiece> Pieces, UMaterialInterface* Material);
         void AddDebris(AGHBuildingDebris& Group, UMaterialInterface* Material);
         void ShowPreview(AActor& Scene, UMaterialInterface* Material, const FPiece& Piece, EOutline Style,
             const AGHBuildingDebris* Group = nullptr);
