@@ -68,18 +68,18 @@ namespace GH::Building::Validation
     }
 
     TArray<const FPiece*> MatchExisting(TConstArrayView<FPiece> Existing, TConstArrayView<FPiece> Added,
-        const FBuildingGrid* Grid)
+        const FBuildingGrid* Grid, const FPendingParts* Accepted)
     {
         TArray<const FPiece*> Matches;
         Matches.Init(nullptr,Added.Num());
-        if (Existing.IsEmpty() || Added.IsEmpty()) return Matches;
+        if ((Existing.IsEmpty() && !Accepted) || Added.IsEmpty()) return Matches;
         const auto Index = IndexCenters(Added);
         std::vector<int32> Hits;
         FBuildingGrid::Visit(Grid,Existing,ToBox(Index.region()),[&](const FPiece& P)
         {
             const int32 I = MatchIndex(P,Added,Index,Hits);
             if (I != INDEX_NONE && !Matches[I]) Matches[I] = &P;
-        });
+        },Accepted);
         return Matches;
     }
 

@@ -51,10 +51,14 @@ namespace GH::Building::Construction
     }
 
     EPlacement CheckStructure(const TArray<FPiece>& Parts, FConstructionPlan& Out,
-        FLoadRules Rules, bool bDrag)
+        FLoadRules Rules, bool bDrag, const FPendingParts* Accepted)
     {
         TSet<int32> Roots;
-        for (const auto& P : Out.Added) Load::Include(Roots,P,Parts);
+        for (const auto& P : Out.Added)
+        {
+            Load::Include(Roots,P,Parts);
+            if (Accepted) Load::Include(Roots,P,Accepted->Parts);
+        }
         // 组合移位时同时检查原支点离开后留下的结构。
         TSet<int32> Retired;
         for (int32 Index : Out.Retired)
@@ -74,8 +78,8 @@ namespace GH::Building::Construction
             if (Roots.Contains(P.FloorId)) return;
             AddedBounds.find(ToAabb(P.WorldBounds()),Hits);
             if (!Hits.empty()) Roots.Add(P.FloorId);
-        });
-        auto Members = Load::Members(Roots,Parts,Grid);
+        },Accepted);
+        auto Members = Load::Members(Roots,Parts,Grid,Accepted);
         Members.Sort();
         // 试算直接使用受影响结构的副本。只有拖建需要跳过孤岛时才重新取一次原结构。
         const auto Check = [&](TSet<int32>* Unsupported)
@@ -86,7 +90,8 @@ namespace GH::Building::Construction
             TArray<FPiece> Existing;
             Existing.Reserve(Members.Num()+Out.Added.Num());
             for (int32 Index : Members)
-                if (!Retired.Contains(Index)) Existing.Add(Parts[Index]);
+                if (!Retired.Contains(Index))
+                    Existing.Add(Index < Parts.Num() ? Parts[Index] : Accepted->Parts[Index-Parts.Num()]);
 #if WITH_DEV_AUTOMATION_TESTS
             CopyTime.Stop(Existing.Num());
 #endif

@@ -1,5 +1,7 @@
 #include "Building/GHBlueprintComponent.h"
+#include "Algo/BinarySearch.h"
 #include "Building/GHBuildBaseline.h"
+#include "Building/GHBuildingGrid.h"
 #include "Building/GHBuildPreview.h"
 #include "Building/GHBlueprintInternal.h"
 #include "Building/GHBlueprintTransfer.h"
@@ -69,7 +71,7 @@ void UGHBlueprintComponent::Accept(int32 Serial,const TArray<uint8>& Bytes)
         Source = {{},Base,Revision,Terrain};
         for (int32 I=0; I<Count; ++I) Reader << Source.Ids.AddDefaulted_GetRef();
         FBlueprintDesign Actual;
-        const auto Check = CaptureBlueprint(State->Structures().Pieces(),Source.Ids,Base,Actual);
+        const auto Check = CaptureBlueprint(State->Structures().Pieces(),Source.Ids,Base,Actual,nullptr,State->Structures().Grid());
         if (Check!=EPlacement::Ready) return Reject(Check);
     }
     if (Cached != INDEX_NONE)
@@ -151,13 +153,16 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
             Refit.Revision,Bag->GetSnapshot().Stock,Out);
         if (PlacementResult!=EPlacement::Ready) return PlacementResult;
         // 现场改组会撤下或移动已有构件，源件及改动后的构件都必须在施工区内。
-        const TSet<int32> Selected(Refit.Ids);
         const auto TooFar = [&](const FPiece& P)
         {
             return !Area.Contains(P.Pose().GetLocation());
         };
-        for (const auto& P : Parts)
-            if (Selected.Contains(P.Id) && TooFar(P)) return EPlacement::TooFar;
+        for (int32 Id : Refit.Ids)
+        {
+            const int32 I = Algo::BinarySearchBy(Parts,Id,&FPiece::Id);
+            if (I == INDEX_NONE) return EPlacement::Stale;
+            if (TooFar(Parts[I])) return EPlacement::TooFar;
+        }
         if (Out.Added.ContainsByPredicate(TooFar) || Out.Updated.ContainsByPredicate(TooFar))
             return EPlacement::TooFar;
         return Out.Cost.HasCharge() ? Construction::PaymentStatus(Bag->PrepareConstruction(Out.Cost,Payment)) : EPlacement::Ready;
@@ -210,8 +215,8 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     TConstArrayView<int32> Remaining = Bag->GetSnapshot().Stock;
     GH::Stock::FGroupQuote Quote;
     GH::Stock::FCounts Reserved;
-    // 首组直接读取现场。只有后续组合需要前面已通过的成员，现场前缀始终不变。
-    TArray<FPiece> Staged;
+    // 现场只读，后续组合还可复用和承接已通过报价的成员。
+    FPendingParts Accepted{Out.Added,{}};
     FBlueprintDesign Shifted;
     FPiece Seat = Anchor;
     EPlacement Failure = EPlacement::NoChange;
@@ -239,9 +244,9 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
                     return EPlacement::Limit;
                 }
         }
-        const auto& Scene = Staged.IsEmpty() ? Parts : Staged;
         const auto& Layout = bShift ? Shifted : Design;
-        PlacementResult=PlanBlueprint(*GetWorld(),Scene,Layout,Seat,Unit,State->Structures().Grid());
+        PlacementResult=PlanBlueprint(*GetWorld(),Parts,Layout,Seat,Unit,State->Structures().Grid(),
+            Out.Added.IsEmpty() ? nullptr : &Accepted);
         if (PlacementResult==EPlacement::Overload)
         {
             // 超载拒绝本次拖放，不能只提交前面已报价的组合。
@@ -280,21 +285,13 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
             R.PartitionDigest=HashCombineFast(R.PartitionDigest,Unit.ReuseDigest);
             Out.ReusedCount+=Unit.ReusedCount;
         }
+        Out.Added.Append(MoveTemp(Unit.Added));
         if (I+1 < Locations.Num())
         {
             Reserved = Quote.Remaining;
             Remaining = MakeArrayView(Reserved.data(),GH::Stock::SlotCount);
-#if WITH_DEV_AUTOMATION_TESTS
-            Baseline::FStage CopyTime(&Baseline::FSample::Copy);
-            const int32 Before = Staged.Num();
-#endif
-            if (Staged.IsEmpty()) Staged = Parts;
-            Staged.Append(Unit.Added);
-#if WITH_DEV_AUTOMATION_TESTS
-            CopyTime.Stop(Staged.Num()-Before);
-#endif
+            Accepted.Grid.Update(Out.Added,{});
         }
-        Out.Added.Append(MoveTemp(Unit.Added));
     }
     return Out.Added.IsEmpty() ? Failure : EPlacement::Ready;
 }

@@ -102,6 +102,7 @@ namespace GH::Planet
         double Radius() const { return RadiusM; }
         static constexpr double MaxRelief = 16.0;
         static constexpr int32 ChunkSize = 24;
+        static FBox ChunkBounds(FVector Center, FIntVector Key);
         static bool IntersectsChunk(FVector Center, FIntVector Key, const FBox& WorldBounds);
         static constexpr double TunnelLength = Defaults::TerrainDepth;
         TArray<FIntVector> Chunks() const;

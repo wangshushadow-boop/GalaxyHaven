@@ -77,6 +77,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHBuildTuning
 
 namespace GH::Building
 {
+    class FBuildingGrid;
+
     GALAXYHAVENGAMEPLAY_API FGHBuildTuning Tuning(const UWorld& World);
     GALAXYHAVENGAMEPLAY_API int32 PlacementVersion(const UWorld& World);
     GALAXYHAVENGAMEPLAY_API double CapacityScale(const UWorld& World);
@@ -218,13 +220,19 @@ namespace GH::Building
 
     struct FStructureEdit
     {
+        // Pending 中每条变更只对应一个现场槽位。未修改的构件直接从现场读取。
         TArray<FPiece> Pending;
         TArray<int32> Changed;
+        FPiece& Add(int32 Index, const FPiece& Part);
+
+        // 只有施工会改变接头几何。破坏和失锚直接依据保留的接头结算。
+        TSet<int32> ContactIds;
+        bool bRejectDuplicate = false;
     };
 
-    // 爆破球与剩余实体相交才移除方材。以厘米计，命中后由服务端统一复核支撑并提交。
+    // 仅已校验的现场可以传入配套网格。独立输入先检查整表，再按球与剩余实体的交集移除。
     GALAXYHAVENGAMEPLAY_API EPlacement PlanBlast(const TArray<FPiece>& Pieces, FVector Center,
-        double Radius, FStructureEdit& Edit);
+        double Radius, FStructureEdit& Edit, const FBuildingGrid* Grid = nullptr);
 
     // 仅对主动拆除生效。接头、爆破和组合框选仍可选中同一构件。
     GALAXYHAVENGAMEPLAY_API EPlacement CheckDismantle(UWorld& World, const FPiece& Target);

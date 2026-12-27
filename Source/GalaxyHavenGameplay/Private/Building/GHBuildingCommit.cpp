@@ -1,9 +1,6 @@
 #include "Building/GHBuildingState.h"
 #include "Building/GHBuildBaseline.h"
-#include "Algo/BinarySearch.h"
-#include "Algo/Unique.h"
 #include "Building/GHBuildingDebris.h"
-#include "Building/GHBuildingLoad.h"
 #include "Building/GHSupportIndex.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -14,7 +11,7 @@ using namespace GH::Building;
 
 namespace GH::Building
 {
-    // 固定结构在世界副本上求解。移动残件只复制命中的组，Indices 按成员顺序映射回世界槽位。
+    // 固定结构和移动残件共用紧凑变更表。Indices 指向现场，Groups 指向 Parts。
     struct FBuildingCommit
     {
         TArrayView<FPiece> Parts;
@@ -23,8 +20,6 @@ namespace GH::Building
         AGHBuildingDebris* Source = nullptr;
         TConstArrayView<FImpact> Impacts{};
         const FVector* BlastCenter = nullptr;
-
-        FPiece& Next(int32 Slot) const { return Parts[Source ? Slot : Indices[Slot]]; }
     };
 }
 
@@ -36,41 +31,15 @@ bool FPiece::CanReuseBody(const FPiece& Previous) const
         Previous.Floor.Equals(Floor) && Previous.Drill == Drill;
 }
 
-bool UGHBuildingState::ResolveSupports(TArray<FPiece>& Pending, TArray<int32> Changed,
-    TConstArrayView<FImpact> Impacts, const FVector* BlastCenter, TFunctionRef<bool()> CommitCost)
+bool UGHBuildingState::ResolveSupports(FStructureEdit Edit, TConstArrayView<FImpact> Impacts,
+    const FVector* BlastCenter, TFunctionRef<bool()> CommitCost)
 {
-    if (!GetOwner()->HasAuthority() || Changed.IsEmpty()) return false;
-    // 同时覆盖编辑前后的接头。断开的各侧一起求解，没有接头的分量不会互相传力。
-    TSet<int32> Roots;
-    for (int32 Index : Changed)
-    {
-        Load::Include(Roots, Pending[Index], HomePieces);
-        if (HomePieces.IsValidIndex(Index)) Roots.Add(HomePieces[Index].FloorId);
-    }
-    auto Members = Load::Members(Roots, HomePieces, Grid());
-    Members.Append(Changed);
-    Members.Sort();
-    Members.SetNum(Algo::Unique(Members), EAllowShrinking::No);
+    if (!GetOwner()->HasAuthority()) return false;
     TArray<TArray<int32>> Groups;
-    if (!EvaluateStock(Pending, Members, LoadRules(*GetWorld()), Groups, Changed)) return false;
-    // 结构算法输出稳定编号，此后物理准备和变更提交都按下标访问同一份副本。
-    for (auto& Group : Groups)
-    {
-        const int32 Root = Group[0];
-        for (int32& Id : Group)
-        {
-            const int32 Index = Algo::BinarySearchBy(Pending, Id, &FPiece::Id);
-            if (Index == INDEX_NONE || !Pending[Index].Fixed()) return false;
-            Pending[Index].GroupId = Root;
-            Id = Index;
-            Changed.Add(Index);
-        }
-    }
-    Changed.Sort();
-    Changed.SetNum(Algo::Unique(Changed), EAllowShrinking::No);
-    if (!Commit({Pending, Changed, Groups, nullptr, Impacts, BlastCenter}, CommitCost)) return false;
-    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven support rev=%d floors=%d changes=%d groups=%d"),
-        BuildRevision, Roots.Num(), Changed.Num(), Groups.Num());
+    if (!PrepareStock(HomePieces,Grid(),Edit,LoadRules(*GetWorld()),Groups) ||
+        !Commit({Edit.Pending, Edit.Changed, Groups, nullptr, Impacts, BlastCenter}, CommitCost)) return false;
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven support rev=%d changes=%d groups=%d"),
+        BuildRevision, Edit.Changed.Num(), Groups.Num());
     return true;
 }
 
@@ -78,7 +47,7 @@ bool UGHBuildingState::Commit(const FBuildingCommit& Edit, TFunctionRef<bool()> 
 {
     auto* Scene = ActiveScene();
     if (!GetOwner()->HasAuthority() || !Scene || !Scene->IsReady() || bCommitting ||
-        BuildRevision == MAX_int32 || Edit.Indices.IsEmpty()) return false;
+        BuildRevision == MAX_int32 || Edit.Indices.IsEmpty() || Edit.Indices.Num() != Edit.Parts.Num()) return false;
     TGuardValue<bool> Lock(bCommitting, true);
 #if WITH_DEV_AUTOMATION_TESTS
     Baseline::FStage CommitTime(&Baseline::FSample::Commit);
@@ -115,7 +84,7 @@ bool UGHBuildingState::Commit(const FBuildingCommit& Edit, TFunctionRef<bool()> 
     for (int32 Slot = 0; Slot < Edit.Indices.Num(); ++Slot)
     {
         const int32 I = Edit.Indices[Slot];
-        auto& Part = Edit.Next(Slot);
+        auto& Part = Edit.Parts[Slot];
         Part.Body.Reset();
         if (!Part.Fixed()) continue;
         if (HomePieces.IsValidIndex(I) && Part.CanReuseBody(HomePieces[I]))
@@ -147,7 +116,7 @@ bool UGHBuildingState::Commit(const FBuildingCommit& Edit, TFunctionRef<bool()> 
     for (int32 Slot = 0; Slot < Edit.Indices.Num(); ++Slot)
     {
         const int32 I = Edit.Indices[Slot];
-        auto& Part = Edit.Next(Slot);
+        auto& Part = Edit.Parts[Slot];
         if (I == HomePieces.Num()) HomePieces.AddDefaulted();
         if (auto* Old = HomePieces[I].Body.Get(); Old && Old != Part.Body.Get()) Scene->RemoveBuilding(*Old);
         HomePieces[I] = MoveTemp(Part);

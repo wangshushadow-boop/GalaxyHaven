@@ -2,7 +2,7 @@
 
 #include "Building/GHBuildGeometry.h"
 
-namespace GH::Building { class FBuildingGrid; }
+namespace GH::Building { class FBuildingGrid; struct FPendingParts; }
 
 // 单件、批量与组合均对已展开的方材副本执行同一校验。
 namespace GH::Building::Validation
@@ -14,7 +14,7 @@ namespace GH::Building::Validation
     bool IsDuplicate(const FPiece& A, const FPiece& B);
     // 结果按待放置成员排列，未重合的项为 nullptr。只引用仍固定在场的方材。
     TArray<const FPiece*> MatchExisting(TConstArrayView<FPiece> Existing, TConstArrayView<FPiece> Added,
-        const FBuildingGrid* Grid = nullptr);
+        const FBuildingGrid* Grid = nullptr, const FPendingParts* Accepted = nullptr);
     bool HasDuplicate(TConstArrayView<FPiece> Existing, TConstArrayView<FPiece> Added, int32* Rejected = nullptr);
 
     // 连通时用 Problem 标出首个过载件。放置和拆除分别决定能否提交。

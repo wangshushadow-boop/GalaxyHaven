@@ -5,6 +5,7 @@
 namespace GH::Building
 {
     class FBuildingGrid;
+    struct FPendingParts;
 
     // 编码体量和解码后的工作集分别计费。引用和展开路径均为全图共享预算。
     inline constexpr int32 MaxDesignBytes = 4 * 1024 * 1024;
@@ -35,12 +36,13 @@ namespace GH::Building
 
     // 可选的现场下标按设计编号排列，现场数组变更后不可复用。
     GALAXYHAVENGAMEPLAY_API EPlacement CaptureBlueprint(const TArray<FPiece>& WorldParts,
-        TConstArrayView<int32> Ids, int32 BaseId, FBlueprintDesign& Out, TArray<int32>* OutIndices = nullptr);
+        TConstArrayView<int32> Ids, int32 BaseId, FBlueprintDesign& Out, TArray<int32>* OutIndices = nullptr,
+        const FBuildingGrid* Grid = nullptr);
     GALAXYHAVENGAMEPLAY_API EPlacement ValidateBlueprint(const FBlueprintDesign& Design);
     // 单组只检查位置和结构。通过后再整组选料并计费。
     GALAXYHAVENGAMEPLAY_API EPlacement PlanBlueprint(const UWorld& World, const TArray<FPiece>& Parts,
         const FBlueprintDesign& Design, const FPiece& Anchor, FConstructionPlan& Out,
-        const FBuildingGrid* Grid = nullptr);
+        const FBuildingGrid* Grid = nullptr, const FPendingParts* Accepted = nullptr);
     // 登记时可接收本次编码的纯几何副本，作为本地预览缓存。
     GALAXYHAVENGAMEPLAY_API bool EncodeBlueprint(const FBlueprintDesign& Design, TArray<uint8>& Data,
         FBlueprintDesign* OutLayout = nullptr);

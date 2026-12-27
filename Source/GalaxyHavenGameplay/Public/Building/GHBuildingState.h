@@ -97,7 +97,7 @@ private:
     TMap<int32, TArray<int32>> DebrisIndices;
     bool SyncBuildings(AGHHomeScene& Scene, TConstArrayView<int32> Changed);
     bool bCommitting = false;
-    bool ResolveSupports(TArray<GH::Building::FPiece>& Pending, TArray<int32> Changed,
+    bool ResolveSupports(GH::Building::FStructureEdit Edit,
         TConstArrayView<GH::Building::FImpact> Impacts = {}, const FVector* BlastCenter = nullptr,
         TFunctionRef<bool()> CommitCost = [] { return true; });
     bool Commit(const GH::Building::FBuildingCommit& Edit, TFunctionRef<bool()> Charge = [] { return true; });

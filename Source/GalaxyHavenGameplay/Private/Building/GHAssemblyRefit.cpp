@@ -1,5 +1,7 @@
 #include "Building/GHAssemblyRefit.h"
 #include "Building/GHAssemblyGroups.h"
+#include "Building/GHBuildingGrid.h"
+#include "Building/GHBuildingLoad.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHConstructionInternal.h"
 #include "Building/GHPartShape.h"
@@ -44,10 +46,18 @@ namespace GH::Building::Blueprint
     {
         if (Revision < 0 || Revision == MAX_int32 || Selected.Num() > Construction::MaxPieces)
             return EPlacement::Limit;
+        const auto Rules = LoadRules(World);
+        FBuildingGrid Local;
+        const auto* Grid = Load::GridFor(Parts,Rules);
+        if (!Grid)
+        {
+            Local.Reset(Parts);
+            Grid = &Local;
+        }
         TArray<int32> Source;
         {
             FBlueprintDesign Before;
-            const auto Capture = CaptureBlueprint(Parts,Selected,Base,Before,&Source);
+            const auto Capture = CaptureBlueprint(Parts,Selected,Base,Before,&Source,Grid);
             if (Capture != EPlacement::Ready) return Capture;
         }
         auto Status = ValidateBlueprint(Design);
@@ -61,17 +71,19 @@ namespace GH::Building::Blueprint
         Anchor.Floor = First.Floor;
         if (!Original.Contains(First.FloorId)) Anchor.FloorId = First.FloorId;
         FConstructionPlan Plan;
-        Status = Expand(Parts,Design,Anchor,Plan,&Original);
+        Status = Expand(Parts,Design,Anchor,Plan,&Original,Grid);
         if (Status != EPlacement::Ready) return Status;
         auto& Draft = Plan.BlueprintDraft;
 
         TMultiMap<FIntVector,int32> At;
-        for (int32 I = 0; I < Parts.Num(); ++I)
+        auto Ordered = Source;
+        Ordered.Sort();
+        for (int32 I : Ordered) At.Add(PositionKey(Parts[I]),I);
+        const auto RootOf = [&](int32 Id) -> const FPiece*
         {
-            const auto& P = Parts[I];
-            if (Original.Contains(P.Id)) At.Add(PositionKey(P),I);
-            else if (P.GroundModule()) Original.Add(P.Id,I);
-        }
+            const int32 I = Grid->FindSlot(Id);
+            return I != INDEX_NONE && (Original.Contains(Id) || Parts[I].GroundModule()) ? &Parts[I] : nullptr;
+        };
 
         // 展开时已校验并连续分配临时编号，按设计下标记录最终编号即可。
         const int32 FirstId = Draft[0].Id;
@@ -140,8 +152,8 @@ namespace GH::Building::Blueprint
         }
         Plan.Retired.Sort();
         auto Vacated = Plan.Retired;
-        for (const auto& P : Parts)
-            if (P.Fixed() && !Retiring.Contains(P.Id) && Retiring.Contains(P.FloorId))
+        for (int32 Id : Retiring)
+            if (!Grid->AllOnFloor(Id,[&](int32 I) { return !Parts[I].Fixed() || Retiring.Contains(Parts[I].Id); }))
                 return EPlacement::Conflict;
 
         TSet<int32> Moving, Lifted;
@@ -157,8 +169,8 @@ namespace GH::Building::Blueprint
             if (!Index)
             {
                 // 新成员可能挂到另一个旧地脚，用该地脚原有的坐标系表达同一世界姿态。
-                const int32* Root = Original.Find(P.FloorId);
-                if (Root && !P.Floor.Equals(Parts[*Root].Floor) && !RebaseDraft(P,Parts[*Root].Floor))
+                const auto* Root = RootOf(P.FloorId);
+                if (Root && !P.Floor.Equals(Root->Floor) && !RebaseDraft(P,Root->Floor))
                     return EPlacement::Limit;
                 continue;
             }
@@ -187,8 +199,8 @@ namespace GH::Building::Blueprint
                 if (Old.GroundModule())
                 {
                     Lifted.Add(P.Id);
-                    const int32* Root = Original.Find(FloorId);
-                    P.Floor = Root ? Parts[*Root].Floor : Anchor.Floor;
+                    const auto* Root = RootOf(FloorId);
+                    P.Floor = Root ? Root->Floor : Anchor.Floor;
                 }
             }
             P.Twist = (Module::Orientation(Old.Rotation).Inverse()*P.Floor.GetRotation().Inverse()*
@@ -199,9 +211,13 @@ namespace GH::Building::Blueprint
         // 断口可能记在另一侧。旧根仍被引用时拒绝整笔，不能改坏选区外的坐标基准。
         if (!Moving.IsEmpty())
         {
-            for (const auto& P : Parts)
+            for (int32 Id : Lifted)
+                if (!Grid->AllOnFloor(Id,[&](int32 I){ return Parts[I].Id == Id; })) return EPlacement::Conflict;
+            TSet<int32> Uppers;
+            for (int32 Id : Moving) Grid->CollectUppers(Id,Uppers);
+            for (int32 I : Uppers)
             {
-                if (P.Id != P.FloorId && Lifted.Contains(P.FloorId)) return EPlacement::Conflict;
+                const auto& P = Parts[I];
                 for (int32 Id : P.BrokenSupports)
                     if (Moving.Contains(Id)) return EPlacement::Conflict;
                 for (const auto& Face : P.BrokenFaces)
@@ -234,7 +250,7 @@ namespace GH::Building::Blueprint
             Check.Retired = MoveTemp(Vacated);
             Check.Added = Plan.Updated;
             Check.Added.Append(Plan.Added);
-            Status = Construction::CheckStructure(Parts,Check,LoadRules(World));
+            Status = Construction::CheckStructure(Parts,Check,Rules);
             if (Status == EPlacement::Overload)
             {
                 Out.Problem = Check.Problem;
@@ -245,7 +261,7 @@ namespace GH::Building::Blueprint
         }
         else if (!Plan.Retired.IsEmpty())
         {
-            Status = Construction::CheckCut(Parts,Plan,LoadRules(World));
+            Status = Construction::CheckCut(Parts,Plan,Rules);
             if (Status != EPlacement::Ready) return Status;
         }
         if (!Plan.Added.IsEmpty())

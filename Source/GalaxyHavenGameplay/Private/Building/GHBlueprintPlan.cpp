@@ -2,6 +2,7 @@
 #include "Building/GHAssemblyGroups.h"
 #include "Building/GHConstructionInternal.h"
 #include "Building/GHBuildValidation.h"
+#include "Building/GHBuildingGrid.h"
 #include "Building/GHModuleGround.h"
 #include "Building/GHModulePlacement.h"
 #include "Building/GHPartShape.h"
@@ -36,13 +37,16 @@ namespace GH::Building::Blueprint
     }
 
     EPlacement Expand(const TArray<FPiece>& Parts,const FBlueprintDesign& Design,
-        const FPiece& Anchor,FConstructionPlan& Out,const TMap<int32,int32>* Refit,const FBuildingGrid* Grid)
+        const FPiece& Anchor,FConstructionPlan& Out,const TMap<int32,int32>* Refit,const FBuildingGrid* Grid,
+        const FPendingParts* Accepted)
     {
         Out = {};
-        if (!Design.CanPlace() || !Anchor.Floor.IsValid() || !Assembly::ValidGroupData(Design)) return EPlacement::Invalid;
+        if (!Design.CanPlace() || !Anchor.Floor.IsValid() || !Assembly::ValidGroupData(Design) ||
+            (Refit && !Grid)) return EPlacement::Invalid;
         const auto Groups = Assembly::Rules::index_assembly(Assembly::ReadGroups(Design), Assembly::Limits);
         if (!Groups) return EPlacement::Invalid;
-        const int32 Last = Parts.Num() ? Parts.Last().Id : 0;
+        const auto& Tail = Accepted && !Accepted->Parts.IsEmpty() ? Accepted->Parts : Parts;
+        const int32 Last = Tail.IsEmpty() ? 0 : Tail.Last().Id;
         if (Design.Parts.Num()>Construction::MaxPieces) return EPlacement::Limit;
         // 以落点所在的基准平面组织坐标。每件与地形的接触在展开后单独计算。
         const bool bOnWorld = !Anchor.Id;
@@ -68,9 +72,9 @@ namespace GH::Building::Blueprint
         // 原位改造另有选区内的移动和回收规则。复制时只复用现场实体，不改它的身份、分组或损伤。
         TArray<const FPiece*> Matches;
         const FPiece* SharedBase = nullptr;
-        if (!Refit && !Parts.IsEmpty())
+        if (!Refit && !Tail.IsEmpty())
         {
-            Matches = Validation::MatchExisting(Parts,Expanded,Grid);
+            Matches = Validation::MatchExisting(Parts,Expanded,Grid,Accepted);
             for (int32 I = 0; I < Matches.Num(); ++I)
             {
                 const auto* Old = Matches[I];
@@ -104,7 +108,7 @@ namespace GH::Building::Blueprint
             for (auto& P : Expanded)
                 if (!RebaseDraft(P,SharedBase->Floor)) return EPlacement::Limit;
         }
-        Module::AutoLinkBatch(Parts,Expanded,Grid,Refit);
+        Module::AutoLinkBatch(Parts,Expanded,Grid,Refit,Accepted);
         if (!BaseId && Refit)
         {
             // 整个选区抬离地面时，按实际实面取选区外的支座。接点按编号排序，旧件总在新件前。
@@ -112,9 +116,8 @@ namespace GH::Building::Blueprint
                 { return P.HostId > 0 && P.HostId <= Last; });
             if (Member)
             {
-                const auto* Support = Parts.FindByPredicate([Member](const FPiece& P)
-                    { return P.Id == Member->HostId && P.Fixed(); });
-                if (Support) BaseId = Support->FloorId;
+                const int32 Support = Grid->FindSlot(Member->HostId);
+                if (Support != INDEX_NONE && Parts[Support].Fixed()) BaseId = Parts[Support].FloorId;
             }
         }
         if (!BaseId) return EPlacement::NeedSupport;
@@ -126,9 +129,10 @@ namespace GH::Building::Blueprint
 }
 
 GH::Building::EPlacement GH::Building::PlanBlueprint(const UWorld& World,const TArray<FPiece>& Parts,
-    const FBlueprintDesign& Design,const FPiece& Anchor,FConstructionPlan& Out,const FBuildingGrid* Grid)
+    const FBlueprintDesign& Design,const FPiece& Anchor,FConstructionPlan& Out,const FBuildingGrid* Grid,
+    const FPendingParts* Accepted)
 {
-    const auto Expanded = Blueprint::Expand(Parts,Design,Anchor,Out,nullptr,Grid);
+    const auto Expanded = Blueprint::Expand(Parts,Design,Anchor,Out,nullptr,Grid,Accepted);
     if (Expanded!=EPlacement::Ready) return Expanded;
     // 展开已校验材质与规格，单组数量不会超出仓位容量。费用只按整组择料结果计算。
     static_assert(Construction::MaxPieces <= Stock::Capacity);
@@ -143,5 +147,5 @@ GH::Building::EPlacement GH::Building::PlanBlueprint(const UWorld& World,const T
             return Space;
         }
     }
-    return Construction::CheckStructure(Parts,Out,LoadRules(World));
+    return Construction::CheckStructure(Parts,Out,LoadRules(World),false,Accepted);
 }

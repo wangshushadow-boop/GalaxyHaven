@@ -1,7 +1,6 @@
 #include "Building/GHSupportIndex.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "Algo/Unique.h"
 #include "Building/GHBuildBaseline.h"
 #include "Building/GHBuildingGrid.h"
 #include "Building/GHBuildValidation.h"
@@ -239,71 +238,52 @@ namespace GH::Building::StockBaseline
         int64 Scanned = 0, Pairs = 0, OldPairs = 0, Edges = 0, Rounds = 0;
         uint32 Fracture = 0;
         int32 Copied = 0, Final = 0, Domain = 0, Affected = 0, GroupCount = 0;
-        // 每轮从相同现场复制，计至承载结算结束。首样单列，预热和断言不进入分位数。
+        // 每轮在相同只读现场上调用正式局部结算，计至生成提交清单。首样单列，预热和断言不进入分位数。
         for (int32 I = -Warmup-1; I < Samples; ++I)
         {
             Baseline::FSample Sample;
             const double Begin = FPlatformTime::Seconds();
-            auto Model = Parts;
-            const double CopySeconds = FPlatformTime::Seconds()-Begin;
-            Copied = Model.Num();
-            TArray<int32> Changed;
+            FStructureEdit Edit;
             TArray<TArray<int32>> Groups;
-            if (bCollapse)
-            {
-                Model[0].Contacts = 0;
-                Changed.Add(0);
-            }
+            if (bCollapse) Edit.Add(0,Parts[0]).Contacts = 0;
             else
             {
+                auto& P = bPost ? Edit.Add(Count,Parts[0]) : Edit.Add(BaySize-1,Parts[BaySize-1]);
                 if (bPost)
                 {
-                    auto Post = Parts[0];
-                    Post.Id = Post.FloorId = Count+1;
-                    Post.LocalCm.X += 80;
-                    Model.Add(Post);
+                    P.Id = P.FloorId = Count+1;
+                    P.LocalCm.X += 80;
                 }
-                else if (!Module::Shorten(Model[BaySize-1],false,180.)) return false;
-                const int32 Edited = bPost ? Count : BaySize-1;
-                if (!RebuildContacts(Model,{Model[Edited].Id},Changed,true)) return false;
-                Changed.AddUnique(Edited);
+                else if (!Module::Shorten(P,false,180.)) return false;
+                Edit.ContactIds.Add(P.Id);
+                Edit.bRejectDuplicate = true;
             }
-
-            // 与 ResolveSupports 一样，用旧现场网格扩展原支撑范围，再补入本次新件和更新的旧件。
-            TSet<int32> Roots;
-            for (int32 Index : Changed)
-            {
-                Load::Include(Roots,Model[Index],Parts);
-                if (Parts.IsValidIndex(Index)) Roots.Add(Parts[Index].FloorId);
-            }
-            auto Members = Load::Members(Roots,Parts,&Grid);
-            Members.Append(Changed);
-            Members.Sort();
-            Members.SetNum(Algo::Unique(Members),EAllowShrinking::No);
-            if (!EvaluateStock(Model,Members,{},Groups,Changed)) return false;
+            if (!PrepareStock(Parts,&Grid,Edit,{},Groups)) return false;
             const double Elapsed = 1000.*(FPlatformTime::Seconds()-Begin);
 
-            Final = Model.Num();
-            Domain = Members.Num();
+            const auto& Changed = Edit.Changed;
+            const auto& Model = Edit.Pending;
+            Copied = int32(Sample.Copied);
+            Final = Count + int32(Changed.Last() == Count);
+            Domain = int32(Sample.Nodes);
             GroupCount = Groups.Num();
             if (Final != Count+int32(bPost) || Domain != Span+int32(bPost) || GroupCount != int32(bCollapse)) return false;
-            for (int32 J = 0; J < Span; ++J)
-                if (Members[J] != J || Model[J].Id != J+1) return false;
+            for (int32 J = 0; J < Changed.Num(); ++J)
+                if (Model[J].Id != Changed[J]+1 || (J && Changed[J] <= Changed[J-1])) return false;
             if (bCollapse)
             {
-                if (Groups[0].Num() != Span) return false;
+                if (Groups[0].Num() != Span || Changed.Num() != Span) return false;
                 for (int32 J = 0; J < Span; ++J)
-                    if (Groups[0][J] != J+1) return false;
+                    if (Groups[0][J] != J || Changed[J] != J || Model[J].GroupId != 1) return false;
             }
             else if (bPost)
             {
-                if (Members.Last() != Count || Model.Last().Id != Count+1 || Changed.Num() != 2 ||
-                    !Changed.Contains(1) || !Changed.Contains(Count) || !Model[1].ReferencesSupport(Count+1) ||
-                    !Model[1].ReferencesSupport(1)) return false;
+                if (Changed.Num() != 2 || Changed[0] != 1 || Changed[1] != Count ||
+                    !Model[0].ReferencesSupport(Count+1) || !Model[0].ReferencesSupport(1)) return false;
             }
-            else if (Changed.Num() != 1 || Changed[0] != BaySize-1 || !Model[BaySize-1].ReferencesSupport(BaySize-1) ||
-                Module::SpanCm(Model[BaySize-1].Spec) != 180.) return false;
-            Affected = bCollapse ? Groups[0].Num() : Changed.Num();
+            else if (Changed.Num() != 1 || Changed[0] != BaySize-1 || !Model[0].ReferencesSupport(BaySize-1) ||
+                Module::SpanCm(Model[0].Spec) != 180.) return false;
+            Affected = Changed.Num();
             if (I == -Warmup-1)
             {
                 First = Elapsed;
@@ -314,10 +294,10 @@ namespace GH::Building::StockBaseline
                 Rounds = Sample.Rounds;
                 Fracture = Sample.Fracture;
             }
-            if (Sample.Fracture != Fracture || Sample.Rounds != Rounds || Sample.Nodes != Domain) return false;
+            if (Sample.Fracture != Fracture || Sample.Rounds != Rounds) return false;
             if (I < 0) continue;
             Times.Add(Elapsed);
-            CopyTimes.Add(CopySeconds*1000.);
+            CopyTimes.Add(Sample.Copy*1000.);
             ContactTimes.Add(Sample.Contacts*1000.);
             StructureTimes.Add(Sample.Structure*1000.);
             Peak = FMath::Max(Peak,VisibleBytes(Model,Changed,Groups));

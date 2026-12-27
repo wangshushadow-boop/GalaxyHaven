@@ -1,5 +1,6 @@
 #include "Building/GHSupportIndex.h"
 #include "Building/GHBuildBaseline.h"
+#include "Building/GHBuildingGrid.h"
 #include "Algo/Unique.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHModulePlacement.h"
@@ -7,26 +8,23 @@
 
 namespace GH::Building
 {
-    bool RebuildContacts(TArray<FPiece>& Model, TConstArrayView<int32> ChangedIds, TArray<int32>& UpdatedIndices,
-        bool bRejectDuplicate)
+    // 试算表与现场增量共用同一套精查、接头归属和断口裁剪规则。
+    static bool Rebuild(const auto& Model, int32 Count, const int32* Slots, const TSet<int32>& Changed,
+        bool bRejectDuplicate, auto Write)
     {
-        UpdatedIndices.Reset();
-        if (ChangedIds.IsEmpty()) return true;
 #if WITH_DEV_AUTOMATION_TESTS
-        Baseline::FStage ContactTime(&Baseline::FSample::Contacts);
         auto* const Sample = Baseline::FSample::Current;
-        if (Sample) Sample->Scanned += Model.Num();
+        if (Sample) Sample->Scanned += Count;
 #endif
-        TSet<int32> Changed;
-        for (const int32 Id : ChangedIds) Changed.Add(Id);
         // 只有改动件可能产生新接头。用它们建树，旧结构只查询一次，不重建整座建筑的树。
         TArray<int32> Edited, Fractured;
         TMap<int32,int32> ById;
-        ById.Reserve(Model.Num());
+        ById.Reserve(Count);
         std::vector<Aabb> Boxes;
         Boxes.reserve(Changed.Num());
-        for (int32 I = 0; I < Model.Num(); ++I)
+        for (int32 N = 0; N < Count; ++N)
         {
+            const int32 I = Slots ? Slots[N] : N;
             const auto& P = Model[I];
             if (P.Kind != EPart::Module) continue;
             ById.Add(P.Id,I);
@@ -42,8 +40,9 @@ namespace GH::Building
             TArray<int32> Add, Remove;
         };
         TMap<int32,FDelta> Deltas;
-        for (int32 Index = 0; Index < Model.Num(); ++Index)
+        for (int32 N = 0; N < Count; ++N)
         {
+            const int32 Index = Slots ? Slots[N] : N;
 #if WITH_DEV_AUTOMATION_TESTS
             if (Sample) ++Sample->Scanned;
 #endif
@@ -96,7 +95,7 @@ namespace GH::Building
         }
         for (auto& Pair : Deltas)
         {
-            auto& P = Model[Pair.Key];
+            auto& P = Write(Pair.Key);
             auto& Delta = Pair.Value;
             TArray<int32> Links;
             for (int32 I = 0; I < P.SupportCount(); ++I)
@@ -109,28 +108,172 @@ namespace GH::Building
             P.LinkId = Links.Num() < 2 ? 0 : Links[1];
             P.ExtraSupports.Reset();
             if (Links.Num() > 2) P.ExtraSupports.Append(Links.GetData()+2,Links.Num()-2);
-            UpdatedIndices.Add(Pair.Key);
         }
         // 整对接面仍有连接时，截短仍可能切掉其中一个断口。下件改变也要发布断口持有者。
         for (int32 I : Fractured)
         {
-            auto& Owner = Model[I];
-            for (int32 K = 0; K < Owner.BrokenFaces.Num(); ++K)
+            for (int32 K = 0; K < Model[I].BrokenFaces.Num(); ++K)
             {
-                auto& Face = Owner.BrokenFaces[K];
+                const auto& Owner = Model[I];
+                auto Face = Owner.BrokenFaces[K];
                 if (!Changed.Contains(Owner.Id) && !Changed.Contains(Face.LowerId)) continue;
                 const auto* J = ById.Find(Face.LowerId);
                 if (!J) continue;
-                const auto Before = Face;
-                if (!Module::ClipBrokenFace(Model[*J],Owner,Face) ||
-                    Owner.BrokenFaces.Find(Face) != K)
-                    Owner.BrokenFaces.RemoveAt(K--,1,EAllowShrinking::No);
-                else if (Before == Face) continue;
-                UpdatedIndices.Add(I);
+                const bool bKeep = Module::ClipBrokenFace(Model[*J],Owner,Face);
+                const int32 Other = Owner.BrokenFaces.Find(Face);
+                if (!bKeep || (Other != INDEX_NONE && Other < K))
+                    Write(I).BrokenFaces.RemoveAt(K--,1,EAllowShrinking::No);
+                else if (Face != Owner.BrokenFaces[K]) Write(I).BrokenFaces[K] = Face;
             }
         }
+        return true;
+    }
+
+    bool RebuildContacts(TArray<FPiece>& Model, TConstArrayView<int32> ChangedIds, TArray<int32>& UpdatedIndices,
+        bool bRejectDuplicate)
+    {
+        UpdatedIndices.Reset();
+        if (ChangedIds.IsEmpty()) return true;
+#if WITH_DEV_AUTOMATION_TESTS
+        Baseline::FStage ContactTime(&Baseline::FSample::Contacts);
+#endif
+        TSet<int32> Changed;
+        for (int32 Id : ChangedIds) Changed.Add(Id);
+        if (!Rebuild(Model,Model.Num(),nullptr,Changed,bRejectDuplicate,[&](int32 I) -> FPiece&
+        {
+            UpdatedIndices.Add(I);
+            return Model[I];
+        })) return false;
         UpdatedIndices.Sort();
         UpdatedIndices.SetNum(Algo::Unique(UpdatedIndices),EAllowShrinking::No);
         return true;
+    }
+
+    FPiece& FStructureEdit::Add(int32 Index, const FPiece& Part)
+    {
+        Changed.Add(Index);
+#if WITH_DEV_AUTOMATION_TESTS
+        Baseline::FStage CopyTime(&Baseline::FSample::Copy);
+#endif
+        auto& Added = Pending.Add_GetRef(Part);
+#if WITH_DEV_AUTOMATION_TESTS
+        CopyTime.Stop(1);
+#endif
+        return Added;
+    }
+
+    const FPiece& FStockModel::operator[](int32 Slot) const
+    {
+        const auto* Row = Rows.Find(Slot);
+        return Row ? Edit.Pending[*Row] : Scene[Slot];
+    }
+
+    FPiece& FStockModel::Write(int32 Slot)
+    {
+        if (const auto* Row = Rows.Find(Slot)) return Edit.Pending[*Row];
+        Rows.Add(Slot,Edit.Pending.Num());
+        return Edit.Add(Slot,Scene[Slot]);
+    }
+
+    bool FStockModel::Prepare(const FBuildingGrid& Grid)
+    {
+        const auto& Model = *this;
+        const auto& Slots = Edit.Changed;
+        const auto& Parts = Edit.Pending;
+        if (Slots.IsEmpty() || Slots.Num() != Parts.Num()) return false;
+        Rows.Reserve(Slots.Num());
+        int32 Next = Scene.Num();
+        bool bReanchored = false;
+        for (int32 I = 0; I < Slots.Num(); ++I)
+        {
+            const int32 Slot = Slots[I];
+            if (Scene.IsValidIndex(Slot))
+            {
+                if (Scene[Slot].Id != Parts[I].Id) return false;
+                bReanchored |= Scene[Slot].FloorId != Parts[I].FloorId;
+            }
+            else
+            {
+                if (Slot != Next || Parts[I].Id <= (Next ? Model[Next-1].Id : 0)) return false;
+                ++Next;
+            }
+            Rows.Add(Slot,I);
+        }
+        if (Rows.Num() != Slots.Num()) return false;
+        if (bReanchored)
+        {
+            // 换基准时，未编辑的历史成员也不能失去原坐标系。
+            TMap<int32,int32> Added;
+            for (int32 I = Scene.Num(); I < Next; ++I) Added.Add(Model[I].Id,I);
+            for (int32 I : Slots)
+            {
+                const auto& P = Model[I];
+                const int32 Root = Added.FindRef(P.FloorId,Grid.FindSlot(P.FloorId));
+                if (Root == INDEX_NONE || !Model[Root].GroundModule() || !Model[Root].Floor.Equals(P.Floor))
+                    return false;
+                if (Scene.IsValidIndex(I) && Scene[I].GroundModule() && !P.GroundModule() &&
+                    !Grid.AllOnFloor(P.Id,[&](int32 J) { return Model[J].FloorId != P.Id; })) return false;
+            }
+        }
+        return Edit.ContactIds.IsEmpty() || Relink(Grid);
+    }
+
+    void FStockModel::Order(TConstArrayView<int32> Members, TArray<TArray<int32>>& Groups)
+    {
+        auto& Slots = Edit.Changed;
+        // Members 已排序。按同一顺序排列变更，槽位、构件和反查表始终一一对应。
+        int32 Row = 0;
+        for (int32 Slot : Members)
+        {
+            auto* Current = Rows.Find(Slot);
+            if (!Current) continue;
+            if (*Current != Row)
+            {
+                const int32 Other = *Current;
+                Rows.FindChecked(Slots[Row]) = Other;
+                *Current = Row;
+                Slots.Swap(Row,Other);
+                Edit.Pending.Swap(Row,Other);
+            }
+            ++Row;
+        }
+        for (auto& Group : Groups)
+            for (int32& Slot : Group) Slot = Rows.FindChecked(Slot);
+    }
+
+    bool FStockModel::Relink(const FBuildingGrid& Grid)
+    {
+#if WITH_DEV_AUTOMATION_TESTS
+        Baseline::FStage ContactTime(&Baseline::FSample::Contacts);
+#endif
+        TSet<int32> Candidates;
+        TSet<FIntVector> Visited;
+        // 旧接头可能已不在新包围盒内。反向引用还包括历史件持有的断口。
+        const auto Include = [&](const FPiece& P)
+        {
+            for (int32 K = 0; K < P.SupportCount(); ++K)
+            {
+                const int32 I = Grid.FindSlot(P.SupportAt(K));
+                if (I != INDEX_NONE) Candidates.Add(I);
+            }
+            if (P.Fixed()) Grid.CollectCells(P.WorldBounds().ExpandBy(Module::ContactToleranceCm),Visited,Candidates);
+        };
+        for (int32 N = 0; N < Edit.Pending.Num(); ++N)
+        {
+            const auto& P = Edit.Pending[N];
+            if (!Edit.ContactIds.Contains(P.Id)) continue;
+            const int32 I = Edit.Changed[N];
+            Candidates.Add(I);
+            if (Scene.IsValidIndex(I))
+            {
+                Include(Scene[I]);
+                Grid.CollectUppers(P.Id,Candidates);
+            }
+            Include(P);
+        }
+        auto Slots = Candidates.Array();
+        Slots.Sort();
+        return Rebuild(*this,Slots.Num(),Slots.GetData(),Edit.ContactIds,Edit.bRejectDuplicate,
+            [&](int32 I) -> FPiece& { return Write(I); });
     }
 }

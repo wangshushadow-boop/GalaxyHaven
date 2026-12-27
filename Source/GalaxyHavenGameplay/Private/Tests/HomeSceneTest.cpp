@@ -528,32 +528,28 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 Bag->GetSnapshot().StockCount(1,EGHShape::Cube)==Initial &&
                 State->Structures().HomePieces[1].Pose().GetLocation().Equals(FirstPose.TransformPosition(FVector(0.,0.,20.)),.01)))
                 return true;
-            auto Pending = State->Structures().HomePieces;
+            const auto& SceneParts = State->Structures().HomePieces;
+            const int32 InitialCount = SceneParts.Num();
             const int32 Floor = 0;
             // 挖填后的坡面也可能碰到上层。模拟整段地面移除，逐件清掉所有实际地锚。
-            TArray<int32> LostGround;
-            for (int32 I = 0; I < Pending.Num(); ++I)
-                if (Pending[I].Contacts)
-                {
-                    Pending[I].Contacts = 0;
-                    LostGround.Add(I);
-                }
+            FStructureEdit LostGround;
+            for (int32 I = 0; I < InitialCount; ++I)
+                if (SceneParts[I].Contacts) LostGround.Add(I,SceneParts[I]).Contacts = 0;
             const auto OldBody = State->Structures().HomePieces[Floor].Body;
             const int32 OldRevision = State->Structures().BuildRevision;
             for (bool bFailSpawn : {true, false})
             {
                 TGuardValue<bool> SpawnFailure(State->Structures().bFailDebrisSpawn, bFailSpawn);
-                auto Attempt = Pending;
                 bool bCostCalled = false;
-                const bool bApplied = State->Structures().ResolveSupports(Attempt, LostGround, {}, nullptr,
+                const bool bApplied = State->Structures().ResolveSupports(LostGround, {}, nullptr,
                     [&] { bCostCalled = true; return false; });
                 TestTrue(bFailSpawn ? TEXT("残件创建失败不触发扣料") : TEXT("扣料失败销毁暂存残件"),
                     !bApplied && bCostCalled != bFailSpawn && State->Structures().BuildRevision == OldRevision &&
-                    !Scene->FindDebris(Id) && State->Structures().HomePieces.Num() == Pending.Num() &&
+                    !Scene->FindDebris(Id) && State->Structures().HomePieces.Num() == InitialCount &&
                     State->Structures().HomePieces[Floor].Fixed() && State->Structures().HomePieces[Floor].Contacts &&
                     OldBody.IsValid() && State->Structures().HomePieces[Floor].Body == OldBody);
             }
-            if (!TestTrue(TEXT("两根失去支承的方材一起移交"), State->Structures().ResolveSupports(Pending, LostGround))) return true;
+            if (!TestTrue(TEXT("两根失去支承的方材一起移交"), State->Structures().ResolveSupports(MoveTemp(LostGround)))) return true;
             auto* Group = Scene->FindDebris(Id);
             if (!TestTrue(TEXT("形成一组双成员残件"), Group && Group->GetMembers().Num() == 2)) return true;
             Visit->OldGroup = Group;

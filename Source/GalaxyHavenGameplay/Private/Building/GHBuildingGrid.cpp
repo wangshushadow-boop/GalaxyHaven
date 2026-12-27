@@ -27,7 +27,7 @@ namespace GH::Building
     {
         Cells.Reset();
         Slots.Reset();
-        Owners.Reset();
+        ById.Reset();
         FloorMembers.Reset();
         Uppers.Reset();
         Update(Parts,{});
@@ -48,9 +48,10 @@ namespace GH::Building
                 if (Slot.Floor != INDEX_NONE) FloorMembers.RemoveSingle(Slot.Floor,I);
                 Slot.Floor = P.FloorId;
                 FloorMembers.Add(Slot.Floor,I);
-                Owners.Add(P.Id,Slot.Floor);
+                ById.Add(P.Id,I);
             }
-            const int32 Count = P.Fixed() ? P.SupportCount() : 0;
+            // 脱落或已拆的上件也可能持有断口。只有扩展传力范围时才排除这些上件。
+            const int32 Count = P.SupportCount();
             bool bChanged = Count != Slot.Supports.Num();
             for (int32 J = 0; !bChanged && J < Count; ++J)
                 bChanged = P.SupportAt(J) != Slot.Supports[J];
@@ -90,8 +91,35 @@ namespace GH::Building
         for (int32 I = Previous; I < Parts.Num(); ++I) Refresh(I);
     }
 
+    void FBuildingGrid::CollectUppers(int32 Id, TSet<int32>& Indices) const
+    {
+        for (auto It = Uppers.CreateConstKeyIterator(Id); It; ++It) Indices.Add(It.Value());
+    }
+
+    // 同批方材常落在相同的格子里。每格只取一次，精确包围盒和接面交给接头重建。
+    void FBuildingGrid::CollectCells(const FBox& Region, TSet<FIntVector>& Visited, TSet<int32>& Indices) const
+    {
+        if (Cells.IsEmpty()) return;
+        VisitCells(GridCell(Region.Min),GridCell(Region.Max),[&](FIntVector Cell)
+        {
+            bool bSeen;
+            Visited.Add(Cell,&bSeen);
+            if (bSeen) return;
+            if (const auto* Members = Cells.Find(Cell))
+                for (int32 Index : *Members) Indices.Add(Index);
+        });
+    }
+
+    bool FBuildingGrid::AllOnFloor(int32 Floor, TFunctionRef<bool(int32)> Accept) const
+    {
+        for (auto It = FloorMembers.CreateConstKeyIterator(Floor); It; ++It)
+            if (!Accept(It.Value())) return false;
+        return true;
+    }
+
     // 按基准双向扩展。与通用路径相同，接面是否断开只影响传力，不影响复核范围。
-    void FBuildingGrid::ExpandFloors(TConstArrayView<FPiece> Parts, TSet<int32>& Roots, TArray<int32>& Indices) const
+    void FBuildingGrid::ExpandFloors(TConstArrayView<FPiece> Parts, TSet<int32>& Roots, TArray<int32>& Indices,
+        const FPendingParts* Accepted) const
     {
         Indices.Reset();
         auto Pending = Roots.Array();
@@ -101,32 +129,45 @@ namespace GH::Building
             Roots.Add(Floor,&bSeen);
             if (!bSeen) Pending.Add(Floor);
         };
-        for (int32 I = 0; I < Pending.Num(); ++I)
+        const auto Collect = [&](int32 Root, const FBuildingGrid& Source, TConstArrayView<FPiece> Scene, int32 Base)
         {
-            const int32 Root = Pending[I];
-            for (auto It = FloorMembers.CreateConstKeyIterator(Root); It; ++It)
+            for (auto It = Source.FloorMembers.CreateConstKeyIterator(Root); It; ++It)
             {
                 const int32 Slot = It.Value();
-                const auto& P = Parts[Slot];
-                if (P.Fixed()) Indices.Add(Slot);
-                for (int32 Id : Slots[Slot].Supports)
-                    if (const auto* Floor = Owners.Find(Id); Floor && *Floor != Root) Add(*Floor);
-                for (auto Up = Uppers.CreateConstKeyIterator(P.Id); Up; ++Up)
-                    if (const int32 Floor = Slots[Up.Value()].Floor; Floor != Root) Add(Floor);
+                const auto& P = Scene[Slot];
+                if (P.Fixed()) Indices.Add(Base+Slot);
+                // 上件须固定，下件即使已拆也保留原基准。两侧都可能通过本批的接头跨基准相连。
+                const auto Follow = [&](const FBuildingGrid& Other, TConstArrayView<FPiece> Members)
+                {
+                    if (P.Fixed())
+                        for (int32 Id : Source.Slots[Slot].Supports)
+                            if (const int32 I = Other.FindSlot(Id); I != INDEX_NONE && Members[I].FloorId != Root)
+                                Add(Members[I].FloorId);
+                    for (auto Up = Other.Uppers.CreateConstKeyIterator(P.Id); Up; ++Up)
+                    {
+                        const auto& Upper = Members[Up.Value()];
+                        if (Upper.Fixed() && Upper.FloorId != Root) Add(Upper.FloorId);
+                    }
+                };
+                Follow(*this,Parts);
+                if (Accepted) Follow(Accepted->Grid,Accepted->Parts);
             }
+        };
+        for (int32 I = 0; I < Pending.Num(); ++I)
+        {
+            Collect(Pending[I],*this,Parts,0);
+            if (Accepted) Collect(Pending[I],Accepted->Grid,Accepted->Parts,Parts.Num());
         }
     }
 
     void FBuildingGrid::Visit(const FBuildingGrid* Grid, TConstArrayView<FPiece> Parts, const FBox& Region,
-        TFunctionRef<void(const FPiece&)> Candidate)
+        TFunctionRef<void(const FPiece&)> Candidate, const FPendingParts* Accepted)
     {
-        if (Parts.IsEmpty() || !Region.IsValid) return;
-        int32 Prefix = 0;
+        if (!Region.IsValid || (Parts.IsEmpty() && !Accepted)) return;
         // 稀疏组合可跨越极大空间，限制空格枚举成本，必要时退回逐件筛选。
         const auto Span = Region.GetSize()/CellSizeCm + FVector(2.);
-        if (Grid && Grid->Slots.Num() <= Parts.Num() && Span.X*Span.Y*Span.Z <= 4096.)
+        if (Grid && Grid->Num() == Parts.Num() && Span.X*Span.Y*Span.Z <= 4096.)
         {
-            Prefix = Grid->Slots.Num();
             TArray<int32,TInlineAllocator<64>> Hits;
             const auto Min = GridCell(Region.Min);
             VisitCells(Min,GridCell(Region.Max),[&](FIntVector Cell)
@@ -139,8 +180,9 @@ namespace GH::Building
             Hits.Sort();
             for (int32 I : Hits) Candidate(Parts[I]);
         }
-        // 同次拖建前面成功的组合尚未进入现场，必须参与后续组合的复用和支撑。
-        for (int32 I = Prefix; I < Parts.Num(); ++I)
-            if (Parts[I].Fixed() && Parts[I].Kind == EPart::Module) Candidate(Parts[I]);
+        else
+            for (const auto& Part : Parts)
+                if (Part.Fixed() && Part.Kind == EPart::Module) Candidate(Part);
+        if (Accepted) Visit(&Accepted->Grid,Accepted->Parts,Region,Candidate);
     }
 }

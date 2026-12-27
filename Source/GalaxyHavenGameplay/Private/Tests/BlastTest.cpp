@@ -1,6 +1,7 @@
 #include "Building/GHBuildGeometry.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Building/GHBuildingGrid.h"
 #include "Building/GHPartShape.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/GHSupportTest.h"
@@ -32,15 +33,18 @@ bool FGHBlastTest::RunTest(const FString&)
         DetachedGroups(Model,1).IsEmpty())) return false;
     FStructureEdit Edit;
     const FVector Center(0,0,50);
+    FBuildingGrid Grid;
+    Grid.Reset(Model);
     if (!TestTrue(TEXT("闭球恰好接触侧杆，顶杆随后单独失稳，原图不变"),
-        PlanBlast(Model,Center,10.,Edit) == EPlacement::Ready &&
-        Edit.Changed == TArray<int32>{0,2} && Edit.Pending[0].bRemoved && !Edit.Pending[1].bRemoved &&
-        Edit.Pending[2].bRemoved && DetachedGroups(Edit.Pending,1) == TArray<TArray<int32>>{{2}} &&
+        PlanBlast(Model,Center,10.,Edit,&Grid) == EPlacement::Ready &&
+        Edit.Changed == TArray<int32>{0,2} && Edit.Pending.Num() == 2 &&
+        Edit.Pending[0].bRemoved && Edit.Pending[1].bRemoved && Edit.Pending[1].Id == 3 &&
+        DetachedGroups(AppliedEdit(Model,Edit),1) == TArray<TArray<int32>>{{2}} &&
         Model[0].Fixed() && Model[2].Fixed())) return false;
     const auto Reject = [&](const TArray<FPiece>& Parts, FVector Point, double Radius, EPlacement Expected)
     {
         return PlanBlast(Parts,Point,Radius,Edit) == Expected && Edit.Changed == TArray<int32>{0,2} &&
-            Edit.Pending.Num() == 3 && Edit.Pending[0].bRemoved && !Edit.Pending[1].bRemoved;
+            Edit.Pending.Num() == 2 && Edit.Pending[0].bRemoved && Edit.Pending[1].bRemoved;
     };
     auto Duplicate = Model;
     Duplicate.Last().Id = 1;
@@ -52,9 +56,11 @@ bool FGHBlastTest::RunTest(const FString&)
         Reject(Model,Center,Inf,EPlacement::Invalid) && Reject(Model,FVector(0,0,Inf),1.,EPlacement::Invalid));
     Top.GroupId = 2;
     Side.bRemoved = true;
+    const TArray<FPiece> History{Foot,Top,Side};
     TestTrue(TEXT("历史记录和动态组不再进入爆破清单"),
-        PlanBlast({Foot,Top,Side},Center,1000.,Edit) == EPlacement::Ready &&
-        Edit.Changed == TArray<int32>{0} && Edit.Pending[1].GroupId == 2 && !Edit.Pending[1].bRemoved);
+        PlanBlast(History,Center,1000.,Edit) == EPlacement::Ready &&
+        Edit.Changed == TArray<int32>{0} && Edit.Pending.Num() == 1 && Edit.Pending[0].bRemoved &&
+        History[1].GroupId == 2 && !History[1].bRemoved);
     auto Angled = Foot;
     Angled.Floor = FTransform(FQuat(FVector::RightVector,1.9),FVector(1500,0,95500));
     Angled.Twist = FQuat(FVector::ForwardVector,.23);

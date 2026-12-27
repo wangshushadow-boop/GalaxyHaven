@@ -53,13 +53,18 @@ namespace GH::Planet
         return true;
     }
 
+    FBox FHomeTerrain::ChunkBounds(FVector Center, FIntVector Key)
+    {
+        constexpr double Size = ChunkSize * 100.;
+        const FVector Min = Center + FVector(Key)*Size;
+        return FBox(Min,Min+FVector(Size));
+    }
+
     bool FHomeTerrain::IntersectsChunk(FVector Center, FIntVector Key, const FBox& WorldBounds)
     {
         if (!WorldBounds.IsValid || WorldBounds.ContainsNaN() || Center.ContainsNaN() ||
             WorldBounds.GetSize().GetMin() < 0.) return false;
-        constexpr double Size = ChunkSize * 100.;
-        const FVector Min = Center + FVector(Key)*Size;
-        return WorldBounds.Intersect(FBox(Min,Min+FVector(Size)));
+        return WorldBounds.Intersect(ChunkBounds(Center,Key));
     }
 
     void FTerrainBrush::Tune(const UWorld* World)

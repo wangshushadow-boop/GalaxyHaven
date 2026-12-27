@@ -16,5 +16,6 @@ namespace GH::Building::Blueprint
     FPiece GeometryOnly(const FPiece& Source);
     void RemapPart(FPiece& Part, const TMap<int32,int32>& Ids);
     EPlacement Expand(const TArray<FPiece>& Parts, const FBlueprintDesign& Design, const FPiece& Anchor,
-        FConstructionPlan& Out, const TMap<int32,int32>* Refit = nullptr, const FBuildingGrid* Grid = nullptr);
+        FConstructionPlan& Out, const TMap<int32,int32>* Refit = nullptr, const FBuildingGrid* Grid = nullptr,
+        const FPendingParts* Accepted = nullptr);
 }

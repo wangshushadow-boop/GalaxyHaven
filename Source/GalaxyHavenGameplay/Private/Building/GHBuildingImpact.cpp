@@ -1,6 +1,8 @@
 #include "Building/GHBuildingImpact.h"
+#include "Algo/BinarySearch.h"
 #include "Debug/GHDebug.h"
 #include "Building/GHModulePlacement.h"
+#include "Building/GHSupportIndex.h"
 #include <gametools/destruction/support.hpp>
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
@@ -94,21 +96,27 @@ namespace GH::Building
     bool PlanImpacts(const TArray<FPiece>& Parts, TConstArrayView<FImpact> Hits, FStructureEdit& Edit)
     {
         FStructureEdit Next;
+        FStockModel Model{Parts,Next,{}};
         for (const auto& Hit : Hits)
         {
             if (!CurrentHit(Parts, Hit)) continue;
-            if (Next.Pending.IsEmpty()) Next.Pending = Parts;
-            auto& Target = Next.Pending[Hit.Index];
+            // 同一目标再次受击沿用本批已撤下的地锚和已断接头，世界槽位始终不变。
+            const auto& Target = Model[Hit.Index];
             if (Target.Contacts)
-                Target.Contacts = 0;
-            else
             {
-                const int32 Before = Target.BrokenSupports.Num();
-                for (const auto& Lower : Parts)
-                    if (Lower.Fixed() && Lower.Supports(Target)) Target.BrokenSupports.Add(Lower.Id);
-                if (Target.BrokenSupports.Num() == Before) continue;
+                Model.Write(Hit.Index).Contacts = 0;
+                continue;
             }
-            Next.Changed.Add(Hit.Index);
+            // 仅显式支点能传力。按现场的编号顺序写入断边，避免反复遍历整张构件表。
+            TArray<int32,TInlineAllocator<4>> Broken;
+            for (int32 I = 0; I < Target.SupportCount(); ++I)
+            {
+                const int32 J = Algo::BinarySearchBy(Parts,Target.SupportAt(I),&FPiece::Id);
+                if (J != INDEX_NONE && Parts[J].Supports(Target)) Broken.Add(Parts[J].Id);
+            }
+            if (Broken.IsEmpty()) continue;
+            Broken.Sort();
+            Model.Write(Hit.Index).BrokenSupports.Append(Broken);
         }
         if (Next.Changed.IsEmpty()) return false;
         Edit = MoveTemp(Next);
@@ -151,5 +159,5 @@ int32 UGHBuildingState::ApplyImpacts(TArray<GH::Building::FImpact>& Batch)
     // 结构连带脱落不能让已换盒的目标再次收到旧冲量。
     Batch.RemoveAll([&](const auto& Hit) { return !Edit.Changed.Contains(Hit.Index); });
     const int32 Targets = Edit.Changed.Num();
-    return ResolveSupports(Edit.Pending, MoveTemp(Edit.Changed), Batch) ? Targets : 0;
+    return ResolveSupports(MoveTemp(Edit), Batch) ? Targets : 0;
 }

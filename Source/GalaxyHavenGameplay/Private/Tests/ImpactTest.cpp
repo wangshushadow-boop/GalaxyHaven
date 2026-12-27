@@ -71,22 +71,23 @@ bool FGHImpactTest::RunTest(const FString&)
     FStructureEdit Batch;
     if (!TestTrue(TEXT("同一批断开双柱，屋顶只随两柱移交一次，原结构不变"),
         DetachedGroups(House,10).IsEmpty() && PlanImpacts(House,Hits,Batch) &&
-        Batch.Changed == TArray<int32>{1,2} && Batch.Pending.Num() == House.Num() &&
-        Batch.Pending[1].BrokenSupports == TArray<int32>{10} && Batch.Pending[2].BrokenSupports == TArray<int32>{10} &&
-        DetachedGroups(Batch.Pending,10) == FGroups{{20,30,40}} &&
+        Batch.Changed == TArray<int32>{1,2} && Batch.Pending.Num() == 2 &&
+        Batch.Pending[0].BrokenSupports == TArray<int32>{10} && Batch.Pending[1].BrokenSupports == TArray<int32>{10} &&
+        DetachedGroups(AppliedEdit(House,Batch),10) == FGroups{{20,30,40}} &&
         House[1].BrokenSupports.IsEmpty() && House[2].BrokenSupports.IsEmpty())) return false;
 
     // 下一步才轮到屋顶和底杆。屋顶已随第一批移交，只有仍固定的底杆可被处理。
-    for (int32 I : {1,2,3}) Batch.Pending[I].GroupId = 20;
+    auto Fallen = AppliedEdit(House,Batch);
+    for (int32 I : {1,2,3}) Fallen[I].GroupId = 20;
     Queue.Take(2,Hits);
     if (!TestTrue(TEXT("超出预算的目标按先入先出留到下一步"),
         Hits.Num() == 2 && Hits[0].Id == 40 && Hits[1].Id == 10 && Queue.Num() == 0)) return false;
     const auto RoofHit = Hits[0];
     FStructureEdit Next;
     TestTrue(TEXT("延迟命中跳过掉落屋顶，底杆失去锚点后只释放余侧杆与底杆"),
-        PlanImpacts(Batch.Pending,Hits,Next) && Next.Changed == TArray<int32>{0} &&
-        Next.Pending[0].Contacts == 0 && Next.Pending[3].BrokenSupports.IsEmpty() &&
-        DetachedGroups(Next.Pending,10) == FGroups{{10,50}} && Batch.Pending[0].Contacts == 1);
+        PlanImpacts(Fallen,Hits,Next) && Next.Changed == TArray<int32>{0} && Next.Pending.Num() == 1 &&
+        Next.Pending[0].Contacts == 0 && Fallen[3].BrokenSupports.IsEmpty() &&
+        DetachedGroups(AppliedEdit(Fallen,Next),10) == FGroups{{10,50}} && Fallen[0].Contacts == 1);
     Queue.Take(2,Hits);
     TestTrue(TEXT("队列排完不会重复返回旧批次"), Hits.IsEmpty());
 
@@ -96,14 +97,14 @@ bool FGHImpactTest::RunTest(const FString&)
     FStructureEdit Roof;
     if (!TestTrue(TEXT("屋顶已断一侧，重复受击只补记另一侧"),
         PlanImpacts(Damaged,{RoofHit,RoofHit},Roof) && Roof.Changed == TArray<int32>{3} &&
-        Roof.Pending[3].BrokenSupports == TArray<int32>{20,30} &&
+        Roof.Pending.Num() == 1 && Roof.Pending[0].BrokenSupports == TArray<int32>{20,30} &&
         Damaged[3].BrokenSupports == TArray<int32>{20})) return false;
     const auto Reject = [&](const TCHAR* Label, const TArray<FPiece>& Parts, FImpact Hit)
     {
         TestTrue(Label, !PlanImpacts(Parts,{Hit},Roof) && Roof.Changed == TArray<int32>{3} &&
-            Roof.Pending.Num() == House.Num() && Roof.Pending[3].BrokenSupports == TArray<int32>{20,30});
+            Roof.Pending.Num() == 1 && Roof.Pending[0].BrokenSupports == TArray<int32>{20,30});
     };
-    Reject(TEXT("没有完好接头则不再提交"), Roof.Pending,RoofHit);
+    Reject(TEXT("没有完好接头则不再提交"), AppliedEdit(Damaged,Roof),RoofHit);
     auto Replaced = House;
     Replaced[1].Id = 21;
     Reject(TEXT("下标相同但编号已换不能误伤"), Replaced,Old);
@@ -111,7 +112,7 @@ bool FGHImpactTest::RunTest(const FString&)
     Replaced[1].bRemoved = true;
     Reject(TEXT("主动拆除后排队的旧命中失效"), Replaced,Old);
     TestFalse(TEXT("已移除件不接受新命中"), Queue.Enqueue(Replaced[1],1,Largest,Speed));
-    TestFalse(TEXT("已移交件不接受新命中"), Queue.Enqueue(Batch.Pending[1],1,Largest,Speed));
+    TestFalse(TEXT("已移交件不接受新命中"), Queue.Enqueue(Fallen[1],1,Largest,Speed));
     auto Stale = Old;
     Stale.Index = INDEX_NONE;
     Reject(TEXT("旧下标越界不提交"), House,Stale);
@@ -135,7 +136,8 @@ bool FGHImpactTest::RunTest(const FString&)
     FStructureEdit WallHit;
     TestTrue(TEXT("新侧杆只断一次底杆接头"), Hits.Num() == 1 && Hits[0].Body == Shaped[4].Body &&
         Hits[0].Impulse == Light && PlanImpacts(Shaped,Hits,WallHit) && WallHit.Changed == TArray<int32>{4} &&
-        WallHit.Pending[4].BrokenSupports == TArray<int32>{10} && DetachedGroups(WallHit.Pending,10) == FGroups{{50}});
+        WallHit.Pending.Num() == 1 && WallHit.Pending[0].BrokenSupports == TArray<int32>{10} &&
+        DetachedGroups(AppliedEdit(Shaped,WallHit),10) == FGroups{{50}});
 
     auto TwoWalls = House;
     TwoWalls.Add(Make(60,EGHShape::Rod1,160,70,0,10));
@@ -145,7 +147,8 @@ bool FGHImpactTest::RunTest(const FString&)
     FStructureEdit Both;
     TestTrue(TEXT("同一步两处独立失稳，一份待提交变更产生两个独立残件组"),
         PlanImpacts(TwoWalls,Hits,Both) && Both.Changed == TArray<int32>{4,5} &&
-        DetachedGroups(Both.Pending,10) == FGroups{{50},{60}} && DetachedGroups(TwoWalls,10).IsEmpty());
+        Both.Pending.Num() == 2 && DetachedGroups(AppliedEdit(TwoWalls,Both),10) == FGroups{{50},{60}} &&
+        DetachedGroups(TwoWalls,10).IsEmpty());
     return true;
 }
 #endif

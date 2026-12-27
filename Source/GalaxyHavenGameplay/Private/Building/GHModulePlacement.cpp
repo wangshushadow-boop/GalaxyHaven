@@ -124,10 +124,10 @@ namespace GH::Building::Module
     }
 
     void AutoLinkBatch(TConstArrayView<FPiece> Parts, TArrayView<FPiece> Added, const FBuildingGrid* Grid,
-        const TMap<int32,int32>* Excluded)
+        const TMap<int32,int32>* Excluded, const FPendingParts* Accepted)
     {
         if (Added.IsEmpty()) return;
-        if (Added.Num() == 1 && !Excluded) return AutoLink(Parts,Added[0],{},Grid);
+        if (Added.Num() == 1 && !Excluded && !Accepted) return AutoLink(Parts,Added[0],{},Grid);
 
         // 组合范围外的旧件无需进入索引。索引顺序保持旧件在前、新件在后，与逐根放置一致。
         FBox Region(ForceInit);
@@ -148,7 +148,7 @@ namespace GH::Building::Module
             if (!Region.Intersect(Box)) return;
             Existing.Add(&P);
             Boxes.push_back(ToAabb(Box));
-        });
+        },Accepted);
         std::rotate(Boxes.begin(),Boxes.begin()+Added.Num(),Boxes.end());
         const AabbIndex Index(MoveTemp(Boxes));
         std::vector<int32> Hits;

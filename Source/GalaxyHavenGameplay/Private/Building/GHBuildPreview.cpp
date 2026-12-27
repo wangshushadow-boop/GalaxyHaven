@@ -244,13 +244,12 @@ GH::Building::EPlacement UGHConstructionComponent::PreviewBlast(FVector Eye, FVe
     }
     Request.Action = EGHBuildAction::Blast;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    const double Radius = State->Structures().BlastRadius();
+    const auto& Structures = State->Structures();
+    const double Radius = Structures.BlastRadius();
     if (Radius <= 0 || !FMath::IsFinite(Radius)) return EPlacement::Stale;
-    for (const auto& Part : State->Structures().Pieces())
-    {
-        if (!Geometry::BlastHits(Part, Request.Hit, Radius)) continue;
-        if (!Targets) return EPlacement::Ready;
-        Targets->Add(Part.Id);
-    }
-    return Targets && !Targets->IsEmpty() ? EPlacement::Ready : EPlacement::NoChange;
+    const auto& Parts = Structures.Pieces();
+    if (!Geometry::FindBlastTargets(Structures.Grid(),Parts,Request.Hit,Radius,Targets)) return EPlacement::NoChange;
+    if (Targets)
+        for (int32& Index : *Targets) Index = Parts[Index].Id;
+    return EPlacement::Ready;
 }

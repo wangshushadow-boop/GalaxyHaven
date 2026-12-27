@@ -4,19 +4,26 @@
 
 namespace GH::Building
 {
-    // 现场索引只保存数组槽位。暂存场景只有在前缀完整保留现场时才能共用索引。
+    struct FPendingParts;
+
+    // 每份索引只保存自身数组的槽位。拖建按现场、已接受成员的顺序查询两份索引。
     class FBuildingGrid
     {
     public:
         int32 Num() const { return Slots.Num(); }
+        int32 FindSlot(int32 Id) const { return ById.FindRef(Id,INDEX_NONE); }
         void Reset(TConstArrayView<FPiece> Parts);
         void Update(TConstArrayView<FPiece> Parts, TConstArrayView<int32> ChangedIndices);
+        void CollectUppers(int32 Id, TSet<int32>& Indices) const;
+        void CollectCells(const FBox& Region, TSet<FIntVector>& Visited, TSet<int32>& Indices) const;
+        bool AllOnFloor(int32 Floor, TFunctionRef<bool(int32)> Accept) const;
 
         // 按现场顺序返回可能相交的固定件，精确接触和复用仍由调用方判定。
         static void Visit(const FBuildingGrid* Grid, TConstArrayView<FPiece> Parts, const FBox& Region,
-            TFunctionRef<void(const FPiece&)> Candidate);
+            TFunctionRef<void(const FPiece&)> Candidate, const FPendingParts* Accepted = nullptr);
 
-        void ExpandFloors(TConstArrayView<FPiece> Parts, TSet<int32>& Roots, TArray<int32>& Indices) const;
+        void ExpandFloors(TConstArrayView<FPiece> Parts, TSet<int32>& Roots, TArray<int32>& Indices,
+            const FPendingParts* Accepted = nullptr) const;
 
     private:
         struct FRange
@@ -33,7 +40,14 @@ namespace GH::Building
         };
         TArray<FSlot> Slots;
         TMap<FIntVector,TArray<int32>> Cells;
-        TMap<int32,int32> Owners;
+        TMap<int32,int32> ById;
         TMultiMap<int32,int32> FloorMembers, Uppers;
+    };
+
+    // 构件只存于施工清单。追加可能移动数组数据，始终通过数组本身重新取件。
+    struct FPendingParts
+    {
+        const TArray<FPiece>& Parts;
+        FBuildingGrid Grid;
     };
 }

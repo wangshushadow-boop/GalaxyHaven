@@ -1,6 +1,7 @@
 #include "Building/GHBuildGeometry.h"
-#include "Building/GHBuildBaseline.h"
+#include "Building/GHBuildingGrid.h"
 #include "Building/GHModuleGround.h"
+#include "Building/GHPartShape.h"
 #include "Building/GHStockSolid.h"
 
 namespace GH::Building
@@ -69,29 +70,41 @@ namespace GH::Building
         return WithinDistanceSquared(Part,Center,Limit,false);
     }
 
-    EPlacement PlanBlast(const TArray<FPiece>& Pieces, FVector Center, double Radius, FStructureEdit& Edit)
+    bool Geometry::FindBlastTargets(const FBuildingGrid* Grid, TConstArrayView<FPiece> Parts,
+        FVector Center, double Radius, TArray<int32>* Indices)
+    {
+        if (Indices) Indices->Reset();
+        if (Center.ContainsNaN() || Radius <= 0. || !FMath::IsFinite(Radius*Radius)) return false;
+        bool bHit = false;
+        const auto Region = FBox::BuildAABB(Center,FVector(Radius+Module::ContactToleranceCm));
+        FBuildingGrid::Visit(Grid,Parts,Region,[&](const FPiece& Part)
+        {
+            if ((bHit && !Indices) || !BlastHits(Part,Center,Radius)) return;
+            bHit = true;
+            if (Indices) Indices->Add(int32(&Part-Parts.GetData()));
+        });
+        return bHit;
+    }
+
+    EPlacement PlanBlast(const TArray<FPiece>& Pieces, FVector Center, double Radius, FStructureEdit& Edit,
+        const FBuildingGrid* Grid)
     {
         if (Center.ContainsNaN() || Radius <= 0. || !FMath::IsFinite(Radius*Radius)) return EPlacement::Invalid;
-        TSet<int32> Ids;
-        FStructureEdit Next;
-        for (int32 I = 0; I < Pieces.Num(); ++I)
+        if (!Grid || Grid->Num() != Pieces.Num())
         {
-            const auto& Part = Pieces[I];
-            if (Part.Id <= 0 || Ids.Contains(Part.Id) || Part.Kind != EPart::Module) return EPlacement::Invalid;
-            Ids.Add(Part.Id);
-            if (!Part.Fixed()) continue;
-            if (!Part.Floor.IsValid() || !Module::ValidSpec(Part.Spec)) return EPlacement::Invalid;
-            if (Geometry::BlastHits(Part,Center,Radius)) Next.Changed.Add(I);
+            Grid = nullptr;
+            TSet<int32> Ids;
+            for (const auto& Part : Pieces)
+            {
+                if (Part.Id <= 0 || Ids.Contains(Part.Id) || Part.Kind != EPart::Module) return EPlacement::Invalid;
+                Ids.Add(Part.Id);
+                if (Part.Fixed() && (!Part.Floor.IsValid() || !Module::ValidSpec(Part.Spec))) return EPlacement::Invalid;
+            }
         }
-        if (Next.Changed.IsEmpty()) return EPlacement::Miss;
-#if WITH_DEV_AUTOMATION_TESTS
-        Baseline::FStage CopyTime(&Baseline::FSample::Copy);
-#endif
-        Next.Pending = Pieces;
-#if WITH_DEV_AUTOMATION_TESTS
-        CopyTime.Stop(Next.Pending.Num());
-#endif
-        for (int32 I : Next.Changed) Next.Pending[I].bRemoved = true;
+        TArray<int32> Indices;
+        if (!Geometry::FindBlastTargets(Grid,Pieces,Center,Radius,&Indices)) return EPlacement::Miss;
+        FStructureEdit Next;
+        for (int32 I : Indices) Next.Add(I,Pieces[I]).bRemoved = true;
         Edit = MoveTemp(Next);
         return EPlacement::Ready;
     }

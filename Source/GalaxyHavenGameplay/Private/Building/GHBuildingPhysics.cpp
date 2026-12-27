@@ -1,4 +1,6 @@
 #include "Building/GHHomeBuilding.h"
+#include "Algo/BinarySearch.h"
+#include "Building/GHBuildingGrid.h"
 #include "Building/GHModuleGround.h"
 #include "Building/GHBuildingDebris.h"
 #include "Engine/World.h"
@@ -32,23 +34,40 @@ void UGHBuildingState::RefreshFootings(FVector Center, const TArray<FIntVector>&
                 Body->WakeAllRigidBodies();
         }
     }
-    TArray<int32> Changed;
-    TArray<FPiece> Pending;
-    for (int32 Index = 0; Index < HomePieces.Num(); ++Index)
+    // 跨区块的长杆只复核一次。重试按编号重新取现场，不能依赖本次有脏区块。
+    TSet<int32> Candidates;
+    for (const int32 Id : Retry)
+    {
+        const int32 Index = Algo::BinarySearchBy(HomePieces,Id,&FPiece::Id);
+        if (Index != INDEX_NONE) Candidates.Add(Index);
+    }
+    constexpr double MarginCm = 35.;
+    for (const auto& Key : Dirty)
+    {
+        if (Center.ContainsNaN()) break;
+        const auto Bounds = GH::Planet::FHomeTerrain::ChunkBounds(Center,Key);
+        FBuildingGrid::Visit(Grid(),HomePieces,Bounds.ExpandBy(MarginCm),[&](const FPiece& P)
+        {
+            if (P.Body.IsValid() && P.WorldBounds().ExpandBy(MarginCm).Intersect(Bounds))
+                Candidates.Add(int32(&P-HomePieces.GetData()));
+        });
+    }
+    auto Indices = Candidates.Array();
+    Indices.Sort();
+    FStructureEdit Edit;
+    for (int32 Index : Indices)
     {
         const auto& Part = HomePieces[Index];
         if (!Part.Fixed() || !Part.Body.IsValid()) continue;
-        if (!Retry.Contains(Part.Id) && !Touched(Part.WorldBounds().ExpandBy(35))) continue;
         const uint16 Contacts = Module::GroundContacts(*GetWorld(),Part);
         if (Part.Contacts == Contacts) continue;
-        if (Pending.IsEmpty()) Pending = HomePieces;
-        Pending[Index].Contacts = Contacts;
-        Changed.Add(Index);
+        Edit.Add(Index,Part).Contacts = Contacts;
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven footing id=%d contacts=%d -> %d chunks=%d"),
             Part.Id, Part.Contacts, Contacts, Dirty.Num());
     }
-    if (Changed.IsEmpty()) return;
-    if (ResolveSupports(Pending, Changed))
+    if (Edit.Changed.IsEmpty()) return;
+    const auto Changed = Edit.Changed;
+    if (ResolveSupports(MoveTemp(Edit)))
     {
         if (!Retry.IsEmpty())
             UE_LOG(LogTemp, Display, TEXT("GalaxyHaven footing recovered rev=%d"), BuildRevision);

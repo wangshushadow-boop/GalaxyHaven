@@ -299,6 +299,8 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 #### 建造验证
 
+固定构件施工按[本次变更](Source/GalaxyHavenGameplay/Private/Building/GHSupportIndex.cpp)暂存，未修改的成员从现场读取。[空间索引](Source/GalaxyHavenGameplay/Private/Building/GHBuildingGrid.cpp)筛选接触候选，[承载结算](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp)沿支撑关系双向扩展，最后按现场顺序一次提交。蓝图拖建只给本批已接受成员追加索引，后续组可以复用这些成员。
+
 建造框架优化使用 [P0 行为与性能基线](Tests/BuildingBaseline.md)。通过 `--build-baseline` 按场景记录裁决、库存、结构变化与分段耗时，使用 [building_baseline.py](Tests/building_baseline.py) 离线比较两个版本。
 
 在项目根目录执行以下命令。使用当前 Editor 构建启动独立专用服和客户端。完整用例及断言见 [journey_building.py](Tests/journey_building.py)。

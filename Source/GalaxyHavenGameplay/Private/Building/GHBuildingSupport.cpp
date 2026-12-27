@@ -2,6 +2,7 @@
 #include "Building/GHBuildBaseline.h"
 #include "Building/GHBuildingGrid.h"
 #include "Algo/BinarySearch.h"
+#include "Algo/Unique.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHModulePlacement.h"
 #include "Building/GHSupportIndex.h"
@@ -29,10 +30,17 @@ namespace GH::Building
         }
     }
 
-    TArray<int32> Load::Members(TSet<int32>& Roots, const TArray<FPiece>& Parts, const FBuildingGrid* Grid)
+    TArray<int32> Load::Members(TSet<int32>& Roots, const TArray<FPiece>& Parts, const FBuildingGrid* Grid,
+        const FPendingParts* Accepted)
     {
         TArray<int32> Result;
-        if (Grid && Grid->Num() == Parts.Num()) Grid->ExpandFloors(Parts,Roots,Result);
+        if (Grid && Grid->Num() == Parts.Num()) Grid->ExpandFloors(Parts,Roots,Result,Accepted);
+        else if (Accepted)
+        {
+            FBuildingGrid Local;
+            Local.Reset(Parts);
+            Local.ExpandFloors(Parts,Roots,Result,Accepted);
+        }
         else
         {
             // 临时模型可能已移动、追加或移除零件，不能借用现场索引。
@@ -148,19 +156,18 @@ namespace GH::Building
             std::vector<D::EdgeCapacity> Strength;
             std::vector<D::NodeLoad> Weights;
 
-            bool Build(TConstArrayView<FPiece> Parts, const TArray<int32>* Members, FLoadRules Rules)
+            bool Build(const auto& Parts, int32 Count, const int32* Members, FLoadRules Rules)
             {
                 if (!FMath::IsFinite(Rules.Scale) || Rules.Scale <= 0.) return false;
                 const auto Newton = [](double KN) { return uint64(FMath::RoundToInt64(KN*1000.)); };
                 const auto* State = IsInGameThread() ? Rules.State.Get() : nullptr;
                 auto* Cache = State ? &State->Joints() : nullptr;
-                const int32 Count = Members ? Members->Num() : Parts.Num();
                 Indices.Reserve(Count);
                 Nodes.reserve(Count);
                 Weights.reserve(Count);
                 for (int32 N = 0; N < Count; ++N)
                 {
-                    const int32 I = Members ? (*Members)[N] : N;
+                    const int32 I = Members ? Members[N] : N;
                     const auto& P = Parts[I];
                     if (!P.Fixed()) continue;
                     if (P.Id <= 0 || P.FloorId <= 0 || Indices.Contains(P.Id) ||
@@ -208,9 +215,9 @@ namespace GH::Building
                 return true;
             }
 
-            D::CollapsePlan Solve(const TArray<FPiece>& Parts, const TArray<int32>& Members, FLoadRules Rules)
+            D::CollapsePlan Solve(const auto& Parts, const TArray<int32>& Members, FLoadRules Rules)
             {
-                if (!Build(Parts,&Members,Rules)) return {D::CollapseStatus::InvalidInput};
+                if (!Build(Parts,Members.Num(),Members.GetData(),Rules)) return {D::CollapseStatus::InvalidInput};
                 // 每一轮至少撤锚、断边或让一个节点失去输入支撑，另留一轮确认收敛。
                 return D::plan_collapse(Nodes,Anchors,Links,Weights,Strength,{},{},
                     Nodes.size()+Anchors.size()+Links.size()+1);
@@ -226,7 +233,7 @@ namespace GH::Building
 #if WITH_DEV_AUTOMATION_TESTS
         Baseline::FStage StructureTime(&Baseline::FSample::Structure);
 #endif
-        if (!Graph.Build(Parts,nullptr,Rules)) return EPlacement::Invalid;
+        if (!Graph.Build(Parts,Parts.Num(),nullptr,Rules)) return EPlacement::Invalid;
         const auto Support = D::analyze_stability(Graph.Nodes,Graph.Anchors,Graph.Links);
         if (Support.status != D::StabilityStatus::Success) return EPlacement::Invalid;
         if (!Support.detached_groups.empty())
@@ -247,10 +254,9 @@ namespace GH::Building
         return EPlacement::Ready;
     }
 
-    bool EvaluateStock(TArray<FPiece>& Pending, const TArray<int32>& Members, FLoadRules Rules,
-        TArray<TArray<int32>>& OutGroups, TArray<int32>& Changed)
+    static bool Evaluate(StockLoad::FGraph& Graph, const auto& Pending, const TArray<int32>& Members, FLoadRules Rules,
+        TArray<TArray<int32>>& OutGroups, auto Write)
     {
-        StockLoad::FGraph Graph;
 #if WITH_DEV_AUTOMATION_TESTS
         Baseline::FStage StructureTime(&Baseline::FSample::Structure);
 #endif
@@ -263,8 +269,7 @@ namespace GH::Building
         const auto Disconnect = [&](uint64 Link)
         {
             const int32 Index = Graph.Indices.FindChecked(JointUpperId(Link)).Index;
-            Pending[Index].BrokenSupports.AddUnique(JointLowerId(Link));
-            Changed.Add(Index);
+            Write(Index).BrokenSupports.AddUnique(JointLowerId(Link));
         };
         for (const auto& Round : Plan.rounds)
         {
@@ -276,12 +281,66 @@ namespace GH::Building
             for (const auto Id : Round.revoked_anchors)
             {
                 const int32 Index = Graph.Indices.FindChecked(int32(Id)).Index;
-                Pending[Index].Contacts = 0;
-                Changed.Add(Index);
+                Write(Index).Contacts = 0;
             }
             for (const auto Edge : Round.overloaded_edges) Disconnect(Edge);
             for (const auto Edge : Round.separated) Disconnect(Edge);
         }
+        return true;
+    }
+
+    bool EvaluateStock(TArray<FPiece>& Pending, const TArray<int32>& Members, FLoadRules Rules,
+        TArray<TArray<int32>>& OutGroups, TArray<int32>& Changed)
+    {
+        StockLoad::FGraph Graph;
+        return Evaluate(Graph,Pending,Members,Rules,OutGroups,[&](int32 I) -> FPiece&
+        {
+            Changed.Add(I);
+            return Pending[I];
+        });
+    }
+
+    bool PrepareStock(const TArray<FPiece>& Scene, const FBuildingGrid* Grid, FStructureEdit& Edit,
+        FLoadRules Rules, TArray<TArray<int32>>& Groups)
+    {
+        Groups.Reset();
+        FBuildingGrid Initial;
+        if (!Grid || Grid->Num() != Scene.Num())
+        {
+            Initial.Reset(Scene);
+            Grid = &Initial;
+        }
+        FStockModel Model{Scene,Edit,{}};
+        if (!Model.Prepare(*Grid)) return false;
+        const auto& Slots = Edit.Changed;
+
+        // 只让真正变更的接头扩大承载范围。旧、新基准和断开的两侧都必须参与。
+        TSet<int32> Roots;
+        for (int32 I : Slots)
+        {
+            Load::Include(Roots,Model[I],Scene);
+            if (Scene.IsValidIndex(I)) Roots.Add(Scene[I].FloorId);
+        }
+        auto Members = Load::Members(Roots,Scene,Grid);
+        Members.Append(Slots);
+        Members.Sort();
+        Members.SetNum(Algo::Unique(Members),EAllowShrinking::No);
+        StockLoad::FGraph Graph;
+        if (!Evaluate(Graph,Model,Members,Rules,Groups,[&](int32 I) -> FPiece& { return Model.Write(I); })) return false;
+
+        // 复用求解图的编号索引。保留组根编号，组员先映射为现场槽位。
+        for (auto& Group : Groups)
+        {
+            const int32 Root = Group[0];
+            for (int32& Id : Group)
+            {
+                const auto* Member = Graph.Indices.Find(Id);
+                if (!Member || !Model[Member->Index].Fixed()) return false;
+                Id = Member->Index;
+                Model.Write(Id).GroupId = Root;
+            }
+        }
+        Model.Order(Members,Groups);
         return true;
     }
 

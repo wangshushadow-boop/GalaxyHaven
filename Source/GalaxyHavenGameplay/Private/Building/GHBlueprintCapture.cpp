@@ -1,4 +1,5 @@
 #include "Building/GHAssemblyGroups.h"
+#include "Building/GHBuildingGrid.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHPartShape.h"
 
@@ -83,7 +84,7 @@ namespace GH::Building
     }
 
     EPlacement CaptureBlueprint(const TArray<FPiece>& WorldParts, TConstArrayView<int32> Ids, int32 BaseId,
-        FBlueprintDesign& Out, TArray<int32>* OutIndices)
+        FBlueprintDesign& Out, TArray<int32>* OutIndices, const FBuildingGrid* Grid)
     {
         if (Ids.Num() > MaxDesignParts) return EPlacement::Limit;
         if (BaseId <= 0 || !Ids.Contains(BaseId)) return EPlacement::NeedFloor;
@@ -100,11 +101,23 @@ namespace GH::Building
             if (Id <= 0 || Map.Contains(Id)) return EPlacement::Invalid;
             Map.Add(Id,I+1);
         }
-        // 现场编号已映射到设计编号，原排序缓冲区只需保留对应的现场下标。
-        Indices.Init(INDEX_NONE,Ids.Num());
-        for (int32 I = 0; I < WorldParts.Num(); ++I)
-            if (WorldParts[I].Fixed())
-                if (const int32* LocalId = Map.Find(WorldParts[I].Id)) Indices[*LocalId-1] = I;
+        // 现场已有编号索引。单独传入的设计成员不要求按编号排列。
+        if (Grid && Grid->Num() == WorldParts.Num())
+        {
+            for (int32& Id : Indices)
+            {
+                const int32 Slot = Grid->FindSlot(Id);
+                Id = WorldParts.IsValidIndex(Slot) && WorldParts[Slot].Id == Id && WorldParts[Slot].Fixed() ?
+                    Slot : INDEX_NONE;
+            }
+        }
+        else
+        {
+            Indices.Init(INDEX_NONE,Ids.Num());
+            for (int32 I = 0; I < WorldParts.Num(); ++I)
+                if (WorldParts[I].Fixed())
+                    if (const int32* LocalId = Map.Find(WorldParts[I].Id)) Indices[*LocalId-1] = I;
+        }
         if (Indices[0] == INDEX_NONE || !WorldParts[Indices[0]].Floor.IsValid()) return EPlacement::Stale;
         const auto& Base = WorldParts[Indices[0]].Floor;
         FBlueprintDesign Result;
