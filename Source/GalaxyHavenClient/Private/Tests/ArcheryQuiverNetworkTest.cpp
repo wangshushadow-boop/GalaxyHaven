@@ -120,7 +120,7 @@ namespace GH::QuiverTests
                 {
                     if (Logs!=Wood+1) return false;
                     if (Arrows!=1 || Ranged.BowShots()) return Fail(TEXT("拾取误射"));
-                    if (!Tap(EKeys::P)) return Fail(TEXT("释放光标失败"));
+                    if (!Tap(EKeys::Escape)) return Fail(TEXT("释放光标失败"));
                     const auto View = SlateTests::PlanetView();
                     const auto Button = SlateTests::FindWidget(View.ToSharedRef(),TEXT("CampOpen"));
                     if (!Button) return Fail(TEXT("找不到营地按钮"));
@@ -140,7 +140,7 @@ namespace GH::QuiverTests
                 case EStep::Shoot:
                     if (Ranged.BowDrawWait() > 0.) return false;
                     if (!PointerLeft({.58,.45},false) || Ranged.DrawingBow() || SlateTests::PlanetView()->HasMouseCapture() ||
-                        !Tap(EKeys::P)) return Fail(TEXT("自由光标松弦或恢复环视失败"));
+                        !SlateTests::ClickButton("ResumeLook")) return Fail(TEXT("自由光标松弦或恢复环视失败"));
                     Step = EStep::Empty;
                     Wait = Now+1.;
                     return false;

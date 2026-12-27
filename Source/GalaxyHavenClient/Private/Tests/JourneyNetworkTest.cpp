@@ -29,6 +29,7 @@
 #include "Tests/AutomationCommon.h"
 #include "Tests/GHMeleeApproach.h"
 #include "Tests/GHPoseReady.h"
+#include "Tests/GHSlateTest.h"
 #include "Widgets/SViewport.h"
 
 namespace GH::Camp
@@ -984,10 +985,16 @@ namespace GH::JourneyTests
                 case 4:
                     if (bFirst)
                     {
-                        if (!Mouse(true) || !Observed->Ranged().DrawingBow()) return Fail(TEXT("长弓左键未进入拉弓"));
-                        Key(EKeys::P);
-                        if (Observed->Ranged().DrawingBow()) return Fail(TEXT("退出环视未取消拉弓"));
-                        Key(EKeys::P);
+                        const auto Surface = SlateTests::PlanetView();
+                        if (!Surface) return Fail(TEXT("未找到地表视图"));
+                        if (Surface->IsMouseLook())
+                        {
+                            if (!Mouse(true) || !Observed->Ranged().DrawingBow()) return Fail(TEXT("长弓左键未进入拉弓"));
+                            Key(EKeys::Escape);
+                            if (Surface->IsMouseLook() || Observed->Ranged().DrawingBow()) return Fail(TEXT("退出环视未取消拉弓"));
+                            return false; // 下一帧再点击刚显示的恢复环视按钮。
+                        }
+                        if (!SlateTests::ClickButton("ResumeLook") || !Surface->IsMouseLook()) return Fail(TEXT("恢复环视失败"));
                         if (!Mouse(true) || !Observed->Ranged().DrawingBow()) return Fail(TEXT("恢复环视后不能重新开弓"));
                     }
                     ++WeaponStage;

@@ -11,7 +11,7 @@ AGHWildBeast::FOnAppeared AGHWildBeast::Appeared;
 
 AGHWildBeast::AGHWildBeast()
 {
-    // H1 只有 10～20 只，允许从星球远景看到背面转过来的野怪。
+    // 保持全局复制，允许从星球远景看到背面转过来的野怪。
     bAlwaysRelevant = true;
     SetNetUpdateFrequency(10.f);
     GetReplicatedMovement_Mutable().RotationQuantizationLevel = ERotatorQuantization::ShortComponents;

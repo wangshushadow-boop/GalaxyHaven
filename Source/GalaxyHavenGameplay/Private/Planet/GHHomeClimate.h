@@ -9,6 +9,22 @@ namespace GH::Planet
 {
     struct FHomeLayout;
 
+    // 汇流阶段只使用球网和米制地形，独立于降雨噪声和河床雕刻。
+    namespace Hydrology
+    {
+        struct FCatchment
+        {
+            FVector Unit;
+            double Area = 0.;
+            int32 HeightMm = 0;
+            int32 Downstream = INDEX_NONE;
+            int64 Liters = 0;
+        };
+
+        void AssignArea(const gametools::planet::SphereGrid& Grid, double Radius, TArray<FCatchment>& Cells);
+        bool Drain(const gametools::planet::SphereGrid& Grid, TArray<FCatchment>& Cells, int32 Lake);
+    }
+
     // 气候与汇流共用一张基准球网。建成后只保留降雨场和有实际影响的河段。
     class FHomeClimate
     {

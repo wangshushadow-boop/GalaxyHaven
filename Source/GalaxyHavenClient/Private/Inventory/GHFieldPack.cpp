@@ -6,7 +6,8 @@
 #include "Inventory/SGHFieldPack.h"
 #include "Inventory/GHHotbar.h"
 #include "Inventory/SGHSuitPreview.h"
-#include "Galaxy/SGHMovableWindow.h"
+#include "Settings/GHPlayerSettings.h"
+#include "UI/SGHMovableWindow.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Widgets/Layout/SUniformGridPanel.h"
 #include "Widgets/Images/SImage.h"
@@ -107,7 +108,9 @@ namespace GH::Pack
         Bindings = Args._Bindings;
         OnUse = Args._OnUse;
         const auto* PC = Bag.IsValid() ? Cast<APlayerController>(Bag->GetOwner()) : nullptr;
-        if (auto* OwnerPanel = ULocalPlayer::GetSubsystem<UGHInventoryPanel>(PC ? PC->GetLocalPlayer() : nullptr))
+        auto* Local = PC ? PC->GetLocalPlayer() : nullptr;
+        auto* Settings = ULocalPlayer::GetSubsystem<UGHPlayerSettings>(Local);
+        if (auto* OwnerPanel = ULocalPlayer::GetSubsystem<UGHInventoryPanel>(Local))
             Memory = OwnerPanel->PackMemory();
         if (!Memory) Memory = MakeShared<FPackMemory>();
         Tab = Memory->Tab;
@@ -136,8 +139,11 @@ namespace GH::Pack
         ChildSlot
         [
             SNew(SOverlay)
-            + SOverlay::Slot()[SAssignNew(Window,SGHMovableWindow).TitleHeight(43).Right(Surface.IsValid())
-                .SavedOffset(Surface.IsValid() ? Memory->FieldOffset : nullptr)[BuildWindow()]]
+            + SOverlay::Slot()
+            [
+                SAssignNew(Window,SGHMovableWindow,Settings,Surface.IsValid() ? "FieldPack" : "ChartPack")
+                .Anchor(FVector2D(Surface.IsValid() ? 1. : .5,.5)).VerticalSlack(48)[BuildWindow()]
+            ]
             + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(0,8)
             [
                 SNew(SBorder).BorderImage(Shell()).Padding(14,6)
@@ -466,71 +472,61 @@ namespace GH::Pack
             + SWidgetSwitcher::Slot()[SNew(SSuitPreview,Bag)]
             + SWidgetSwitcher::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
             [SNew(SBox).WidthOverride(196).HeightOverride(288)[SNew(SImage).Image(&Icons[Icons.Num()-2])]];
-        return SNew(SBox).Tag("BagWindow").WidthOverride(480).HeightOverride(743)
-        [
-            SNew(SBorder).BorderImage(Shell()).Padding(14,3)
+        const auto Header = SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+            [SNew(SBox).WidthOverride(34).HeightOverride(20)[SNew(SImage).Image(&Icons.Last())]]
+            + SHorizontalBox::Slot().VAlign(VAlign_Center).Padding(8,0)
             [
-                SNew(SVerticalBox)
-                + SVerticalBox::Slot().AutoHeight()
+                SNew(STextBlock).Tag("BagTitle").Font(FCoreStyle::GetDefaultFontStyle("Bold",17)).ColorAndOpacity(Light)
+                .Text_Lambda([this]{
+                    if (bChest) return Building::BuildText::Label(TEXT("私人箱子"),TEXT("Chest"));
+                    return Layout().SurveyEquipped() ? FText::Format(Building::BuildText::Label(TEXT("随身背包    ·    {0} 格"),TEXT("Backpack  ·  {0} slots")), Layout().Capacity()) : Building::BuildText::Label(TEXT("随身背包"),TEXT("Backpack"));
+                })
+            ]
+            + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,10,0)
+            [
+                SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",11)).ColorAndOpacity(Cyan)
+                .Text_Lambda([this]{
+                    return !bChest && Bag.IsValid() ? FText::Format(Building::BuildText::Label(TEXT("通用子弹  × {0}"),TEXT("Ammo  × {0}")),Bag->AmmoCount()) : FText::GetEmpty();
+                })
+            ];
+        return SNew(SBox).Tag("BagWindow").WidthOverride(480).HeightOverride(743).Padding(14,3)
+        [
+            SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SBox).HeightOverride(37)
+                [SGHMovableWindow::TitleBar(Header,FOnClicked::CreateSP(this,&SFieldPack::Close),
+                    "CloseMaterials",Building::BuildText::Label(TEXT("Esc  关闭"),TEXT("Esc  Close")))]
+            ]
+            + SVerticalBox::Slot().AutoHeight()[Divider()]
+            + SVerticalBox::Slot().FillHeight(1).Padding(18,6,18,2)
+            [
+                SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().AutoWidth()[SNew(SBox).WidthOverride(81)[Left.ToSharedRef()]]
+                + SHorizontalBox::Slot()[Suit.ToSharedRef()]
+                + SHorizontalBox::Slot().AutoWidth()[SNew(SBox).WidthOverride(81)[Right.ToSharedRef()]]
+            ]
+            + SVerticalBox::Slot().AutoHeight()[Divider()]
+            + SVerticalBox::Slot().AutoHeight()
+            [
+                SNew(SBox).HeightOverride(346)
                 [
-                    SNew(SBox).HeightOverride(37)
+                    SNew(SWidgetSwitcher).WidgetIndex_Lambda([this]{return bChest ? 1 : 0;})
+                    + SWidgetSwitcher::Slot()
                     [
-                        SNew(SHorizontalBox)
-                        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-                        [SNew(SBox).WidthOverride(34).HeightOverride(20)[SNew(SImage).Image(&Icons.Last())]]
-                        + SHorizontalBox::Slot().VAlign(VAlign_Center).Padding(8,0)
-                        [
-                            SNew(SBox).Tag("BagTitle").Cursor(EMouseCursor::CardinalCross)
-                            [SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",17)).ColorAndOpacity(Light)
-                                .Text_Lambda([this]{
-                                    if (bChest) return Building::BuildText::Label(TEXT("私人箱子"),TEXT("Chest"));
-                                    return Layout().SurveyEquipped() ? FText::Format(Building::BuildText::Label(TEXT("随身背包    ·    {0} 格"),TEXT("Backpack  ·  {0} slots")), Layout().Capacity()) : Building::BuildText::Label(TEXT("随身背包"),TEXT("Backpack"));
-                                })]
-                        ]
-                        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,10,0)
-                        [
-                            SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",11)).ColorAndOpacity(Cyan)
-                            .Text_Lambda([this]{
-                                return !bChest && Bag.IsValid() ? FText::Format(Building::BuildText::Label(TEXT("通用子弹  × {0}"),TEXT("Ammo  × {0}")),Bag->AmmoCount()) : FText::GetEmpty();
-                            })
-                        ]
-                        + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-                        [
-                            SNew(SButton).Tag("CloseMaterials").ButtonStyle(Button()).TextStyle(Action())
-                                .IsFocusable(false).ForegroundColor(Cyan).ButtonColorAndOpacity(Panel)
-                                .Text(Building::BuildText::Label(TEXT("Esc  关闭"),TEXT("Esc  Close"))).ContentPadding(FMargin(10,3)).OnClicked(this,&SFieldPack::Close)
-                        ]
+                        SNew(SVerticalBox)
+                        + SVerticalBox::Slot().AutoHeight()[SNew(SBox).HeightOverride(37)[Tabs]]
+                        + SVerticalBox::Slot().AutoHeight()[Divider()]
+                        + SVerticalBox::Slot().Padding(0,3,0,6)
+                        [SAssignNew(Grid,SUniformGridPanel).SlotPadding(FMargin(2.5f))]
                     ]
-                ]
-                + SVerticalBox::Slot().AutoHeight()[Divider()]
-                + SVerticalBox::Slot().FillHeight(1).Padding(18,6,18,2)
-                [
-                    SNew(SHorizontalBox)
-                    + SHorizontalBox::Slot().AutoWidth()[SNew(SBox).WidthOverride(81)[Left.ToSharedRef()]]
-                    + SHorizontalBox::Slot()[Suit.ToSharedRef()]
-                    + SHorizontalBox::Slot().AutoWidth()[SNew(SBox).WidthOverride(81)[Right.ToSharedRef()]]
-                ]
-                + SVerticalBox::Slot().AutoHeight()[Divider()]
-                + SVerticalBox::Slot().AutoHeight()
-                [
-                    SNew(SBox).HeightOverride(346)
+                    + SWidgetSwitcher::Slot()
                     [
-                        SNew(SWidgetSwitcher).WidgetIndex_Lambda([this]{return bChest ? 1 : 0;})
-                        + SWidgetSwitcher::Slot()
-                        [
-                            SNew(SVerticalBox)
-                            + SVerticalBox::Slot().AutoHeight()[SNew(SBox).HeightOverride(37)[Tabs]]
-                            + SVerticalBox::Slot().AutoHeight()[Divider()]
-                            + SVerticalBox::Slot().Padding(0,3,0,6)
-                            [SAssignNew(Grid,SUniformGridPanel).SlotPadding(FMargin(2.5f))]
-                        ]
-                        + SWidgetSwitcher::Slot()
-                        [
-                            SNew(SVerticalBox)
-                            + SVerticalBox::Slot().AutoHeight().Padding(0,10)
-                            [Caption(TEXT("材料        背包 / 箱内"),12,Cyan)]
-                            + SVerticalBox::Slot().Padding(0,0,0,8)[ChestWindow()]
-                        ]
+                        SNew(SVerticalBox)
+                        + SVerticalBox::Slot().AutoHeight().Padding(0,10)
+                        [Caption(TEXT("材料        背包 / 箱内"),12,Cyan)]
+                        + SVerticalBox::Slot().Padding(0,0,0,8)[ChestWindow()]
                     ]
                 ]
             ]

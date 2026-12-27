@@ -77,7 +77,7 @@ namespace GH::Building
 
         static bool SameBatch(const FGHBuildRequest& A, const FGHBuildRequest& B)
         {
-            return A.Pattern == B.Pattern && A.EndOffset == B.EndOffset &&
+            return A.Pattern == B.Pattern && A.DragFace == B.DragFace && A.EndOffset == B.EndOffset &&
                 A.Layers == B.Layers && A.PartitionDigest == B.PartitionDigest;
         }
 

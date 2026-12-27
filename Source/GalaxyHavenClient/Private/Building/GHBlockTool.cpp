@@ -32,7 +32,7 @@ void FConstructionTarget::AimBlock(FVector Eye, FVector Aim, bool bShot, FGHBuil
         return Buildings.HidePreview();
     }
 
-    EOutline Style = Block::IsShot(Mode) ? EOutline::Cut : EOutline::Ready;
+    EOutline Style = EOutline::Ready;
     int32 HP = 0, Maximum = 0;
     if (Result == EPlacement::Ready || Result == EPlacement::Shortage || Result == EPlacement::Undamaged)
     {
@@ -48,8 +48,8 @@ void FConstructionTarget::AimBlock(FVector Eye, FVector Aim, bool bShot, FGHBuil
             BrushHint = BuildText::Label(TEXT("正在核对零件耐久"),TEXT("Checking durability"));
             return Buildings.HidePreview();
         }
-        // 炮击范围可能同时包含不同伤势，只给单根方材着色。重伤取当前试射枪能否一击击穿。
-        if (HP > 0 && Mode != ETool::Shell)
+        // 仅建造模式下的修复工具显示耐久线框。
+        if (Mode == ETool::Repair)
         {
             const int32 Damage = int32(GH::Debug::Read(Pawn.GetWorld(), EGHParam::ShotDamage));
             const bool bLethal = Block::RemainingHP(Plan.Spec.Material, HP, Damage, Pawn.GetWorld()) == 0;
@@ -68,9 +68,9 @@ void FConstructionTarget::AimBlock(FVector Eye, FVector Aim, bool bShot, FGHBuil
     {
         BrushHint = Result == EPlacement::Miss || Result == EPlacement::NeedFloor ?
             BuildText::Label(TEXT("请瞄准已建好的零件"),TEXT("Aim at a placed piece")) : BuildText::Reason(Result);
-        if (Block::IsShot(Mode) && Result == EPlacement::TooFar)
+        if (bShot && Result == EPlacement::TooFar)
             BrushHint = BuildText::Label(TEXT("超出试射射程"),TEXT("Out of firing range"));
-        if (!Request.TargetId || !Module::ValidSpec(Plan.Spec)) return Buildings.HidePreview();
+        if (bShot || !Request.TargetId || !Module::ValidSpec(Plan.Spec)) return Buildings.HidePreview();
         bShowBlocked = true;
         return Buildings.ShowPreview(Camera, Material, Plan, EOutline::Blocked);
     }
@@ -90,5 +90,6 @@ void FConstructionTarget::AimBlock(FVector Eye, FVector Aim, bool bShot, FGHBuil
     if (Maximum)
         BrushHint = FText::Format(BuildText::Label(TEXT("目标耐久 {0}/{1}  ·  {2}"),TEXT("Durability {0}/{1}  ·  {2}")),
             HP, Maximum, BrushHint);
+    if (bShot) return Buildings.HidePreview();
     Buildings.ShowPreview(Camera, Material, Plan, Style);
 }

@@ -63,7 +63,7 @@ def verify_wildlife(session):
         surfaces.add(surface[1])
         if actor == "Server":
             targets = re.findall(r"GalaxyHaven wildlife target=(\d+)", data)
-            if len(targets) != 1 or not 10 <= int(targets[0]) <= 20:
+            if len(targets) != 1 or not 20 <= int(targets[0]) <= 30:
                 return False
             count = int(targets[0])
         elif f"NetworkWildlife OK count={count}" not in data:

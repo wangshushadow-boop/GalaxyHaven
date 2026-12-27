@@ -90,10 +90,10 @@ void UGHBlueprintComponent::Accept(int32 Serial,const TArray<uint8>& Bytes)
 namespace
 {
     // 整组复制以外接尺寸作步幅。选区只算位置，不拥有另一套放置或扣款逻辑。
-    EPlacement Offsets(TConstArrayView<FPiece> Fitted,const FPiece& Anchor,const FHitResult& Hit,
-        FGHBuildRequest& R,TArray<FVector>& Result,const FBuildArea& Area,FBox& Centers)
+    EPlacement PlanOffsets(TConstArrayView<FPiece> Fitted,const FPiece& Anchor,const FHitResult& Hit,
+        FGHBuildRequest& R,Construction::FDragPlane& Plane,const FBuildArea& Area,FBox& Centers)
     {
-        if (R.EndAim.IsZero()) { Result.Add(FVector::ZeroVector); return EPlacement::Ready; }
+        if (R.EndAim.IsZero()) return EPlacement::Ready;
         if (!R.EndAim.IsNormalized() || R.Pattern==EGHBuildPattern::Span) return EPlacement::Invalid;
         FBox Bounds(ForceInit);
         for (const auto& P : Fitted)
@@ -102,26 +102,10 @@ namespace
             Centers += Center;
             Bounds += Module::SolidBounds(P).ShiftBy(Center);
         }
-        const auto Size = Bounds.GetSize();
-        // 在重力坐标系中按接触面的主轴展开，岩壁也能沿竖直方向拖建。
+        // 组合按重力坐标系的外接尺寸计步，选面和方材共用同一套投影。
         const auto Normal = Anchor.Floor.InverseTransformVectorNoScale(Hit.ImpactNormal).GetAbs();
-        const int32 W = Normal.Z>Normal.X && Normal.Z>Normal.Y ? 2 : Normal.X>Normal.Y ? 0 : 1;
-        const auto Start = Anchor.Floor.InverseTransformVectorNoScale(R.Eye-R.Hit);
-        const auto Dir = Anchor.Floor.InverseTransformVectorNoScale(R.EndAim);
-        if (FMath::Abs(Dir[W])<.00001 || Size.GetMin()<=0.) return EPlacement::Miss;
-        const double T = -Start[W]/Dir[W];
-        if (T<=0.) return EPlacement::Miss;
-        if (T>Area.TraceLengthCm()) return EPlacement::TooFar;
-        const auto Delta = Start+Dir*T;
-        const Construction::FDragPlane Plane(W, Size, Dir[W]);
-        if (FMath::Abs(Delta[Plane.U])>Size[Plane.U]*Construction::MaxPieces ||
-            FMath::Abs(Delta[Plane.V])>Size[Plane.V]*Construction::MaxPieces) return EPlacement::Limit;
-        const auto Grid = Plane.Plan(R, Delta, {Construction::MaxPieces, Fitted.Num()});
-        if (!Grid.count) return EPlacement::Limit;
-        Result.Reserve(Grid.count);
-        for (int32 I = 0; I < Grid.count; ++I)
-            Result.Add(Plane.Offset(Grid[I]));
-        return EPlacement::Ready;
+        const int32 Axis = Normal.Z>Normal.X && Normal.Z>Normal.Y ? 2 : Normal.X>Normal.Y ? 0 : 1;
+        return Plane.Plan(R,Anchor.Floor,Bounds.GetSize(),Axis,Area,{Construction::MaxPieces,Fitted.Num()});
     }
 }
 
@@ -213,9 +197,9 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         Floor.SetLocation(Anchor.Floor.TransformPosition(Offset));
         for (const auto& P : Fitted) Out.Skipped.Add_GetRef(P).Floor = Floor;
     };
-    TArray<FVector> Locations;
+    Construction::FDragPlane Plane;
     FBox Centers(ForceInit);
-    PlacementResult = Ray==EPlacement::Ready ? Offsets(Fitted,Anchor,Hit,R,Locations,Area,Centers) : Ray;
+    PlacementResult = Ray==EPlacement::Ready ? PlanOffsets(Fitted,Anchor,Hit,R,Plane,Area,Centers) : Ray;
     if (PlacementResult!=EPlacement::Ready)
     {
         ShowRejected(FVector::ZeroVector);
@@ -229,20 +213,21 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     Current.Fitted = Fitted;
     FPiece Seat = Anchor;
     EPlacement Failure = EPlacement::NoChange;
-    for (int32 I=0; I<Locations.Num(); ++I)
+    for (int32 I=0; I<Plane.Num(); ++I)
     {
-        if (!Area.Contains(Contact + Anchor.Floor.TransformVectorNoScale(Locations[I])))
+        const auto Offset = Plane.Offset(I);
+        if (!Area.Contains(Contact + Anchor.Floor.TransformVectorNoScale(Offset)))
         {
             Failure = EPlacement::TooFar;
             Out.RecordSkip(Failure);
-            if (!PC->HasAuthority()) ShowRejected(Locations[I]);
+            if (!PC->HasAuthority()) ShowRejected(Offset);
             continue;
         }
         FConstructionPlan Unit;
         if (Seat.Id)
         {
             // 同一平移下各轴极值来自原中心范围。越界仍拒绝整次操作。
-            Current.Shift = Locations[I];
+            Current.Shift = Offset;
             if (!Current.Shift.IsZero() && (!Module::ValidCenter(Centers.Min+Current.Shift) ||
                 !Module::ValidCenter(Centers.Max+Current.Shift)))
             {
@@ -250,7 +235,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
                 return EPlacement::Limit;
             }
         }
-        else Seat.Floor.SetLocation(Anchor.Floor.TransformPosition(Locations[I]));
+        else Seat.Floor.SetLocation(Anchor.Floor.TransformPosition(Offset));
         PlacementResult=PlanBlueprint(*GetWorld(),Parts,Current,Seat,Unit,State->Structures().Grid(),
             Out.Added.IsEmpty() ? nullptr : &Accepted);
         if (PlacementResult==EPlacement::Overload)
@@ -260,9 +245,9 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
             Out = {};
             Out.Snap = MoveTemp(Snap);
             Out.Problem = Unit.Problem;
-            Out.RecordSkip(PlacementResult,Locations.Num());
+            Out.RecordSkip(PlacementResult,Plane.Num());
             if (PC->IsLocalController())
-                for (const auto& Offset : Locations) ShowRejected(Offset);
+                for (int32 J=0; J<Plane.Num(); ++J) ShowRejected(Plane.Offset(J));
             return PlacementResult;
         }
         if (PlacementResult!=EPlacement::Ready)
@@ -270,7 +255,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
             if (PlacementResult!=EPlacement::NoChange) Failure=PlacementResult;
             auto& Rejected = Unit.BlueprintDraft.IsEmpty() ? Unit.Added : Unit.BlueprintDraft;
             if (Rejected.Num()==Fitted.Num()) Out.Skipped.Append(MoveTemp(Rejected));
-            else ShowRejected(Locations[I]);
+            else ShowRejected(Offset);
             Out.RecordSkip(PlacementResult);
             if (!Out.Problem) Out.Problem = Unit.Problem;
             if (Out.OccupiedHint.IsEmpty()) Out.OccupiedHint = MoveTemp(Unit.OccupiedHint);
@@ -278,9 +263,9 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         }
         if (!Quote.Plan(Remaining,Unit.Added,Out.Cost))
         {
-            Out.Shortage=Locations.Num()-I;
+            Out.Shortage=Plane.Num()-I;
             if (!PC->HasAuthority())
-                for (int32 J=I; J<Locations.Num(); ++J) ShowRejected(Locations[J]);
+                for (int32 J=I; J<Plane.Num(); ++J) ShowRejected(Plane.Offset(J));
             Failure=EPlacement::Shortage;
             break;
         }
@@ -292,7 +277,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
             Out.ReusedCount+=Unit.ReusedCount;
         }
         Out.Added.Append(MoveTemp(Unit.Added));
-        if (I+1 < Locations.Num())
+        if (I+1 < Plane.Num())
         {
             Reserved = Quote.Remaining;
             Remaining = MakeArrayView(Reserved.data(),GH::Stock::SlotCount);

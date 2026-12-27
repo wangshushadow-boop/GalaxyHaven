@@ -2,7 +2,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/SGHGalaxyCanvas.h"
 #include "Galaxy/GHChartStyle.h"
-#include "Galaxy/SGHMovableWindow.h"
+#include "UI/SGHMovableWindow.h"
 #include "Widgets/SOverlay.h"
 #include "Planet/SGHPlanetView.h"
 #include "Planet/GHResourceRoutes.h"
@@ -99,7 +99,7 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
         ]
         + SOverlay::Slot()
         [
-            SNew(SGHMovableWindow).Right(true).TitleHeight(49)
+            SNew(SGHMovableWindow,nullptr,NAME_None).Anchor(FVector2D(1,.5)).VerticalSlack(48).TitleHeight(49)
             [
             SNew(SBox).WidthOverride(302).HeightOverride(500)
             [

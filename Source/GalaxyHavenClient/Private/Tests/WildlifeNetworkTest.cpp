@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Components/DynamicMeshComponent.h"
+#include "Debug/GHDebug.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "EngineUtils.h"
@@ -39,16 +40,17 @@ namespace GH::WildlifeTests
             Next = World->GetTimeSeconds() + .4;
 
             TMap<int32, TWeakObjectPtr<AGHWildBeast>> Current;
+            const int32 MaxPopulation = int32(GH::Debug::Read(World, EGHParam::WildMax));
             for (auto* Beast : TActorRange<AGHWildBeast>(World))
             {
                 const int32 Id = Beast->GetNumber();
-                if (Id < 1 || Id > 20 || Current.Contains(Id) || Beast->GetLocalRole() != ROLE_SimulatedProxy)
+                if (Id < 1 || Id > MaxPopulation || Current.Contains(Id) || Beast->GetLocalRole() != ROLE_SimulatedProxy)
                     return Fail(TEXT("编号重复、越界或出现本地权威实体"));
                 Current.Add(Id, Beast);
             }
             if (Seen.IsEmpty())
             {
-                if (Current.Num() < 10) return false;
+                if (Current.Num() < int32(GH::Debug::Read(World, EGHParam::WildMin))) return false;
                 TSet<int32> Species;
                 for (const auto& Pair : Current)
                 {

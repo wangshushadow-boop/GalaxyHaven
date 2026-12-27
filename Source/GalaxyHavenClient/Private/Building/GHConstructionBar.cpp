@@ -129,8 +129,8 @@ namespace GH::Building
                     .Text_Lambda([&Alignment]{ return Alignment.Expanded() ? BuildText::Label(TEXT("收起"),TEXT("Less")) :
                         BuildText::Label(TEXT("工具"),TEXT("Tools")); })
                     .ToolTipText_Lambda([Preferences]{ return FText::Format(BuildText::Label(
-                        TEXT("{0} 取消    按住 {1} 自由放置    {2} 光标 / 环视"),TEXT("{0} Cancel    Hold {1} Free    {2} Cursor / look")),
-                        Preferences->Label(EKeys::RightMouseButton),Preferences->Label(EKeys::Z),Preferences->Label(EKeys::P)); })
+                        TEXT("{0} 取消    按住 {1} 自由放置    Esc 释放鼠标"),TEXT("{0} Cancel    Hold {1} Free    Esc Release cursor")),
+                        Preferences->Label(EKeys::RightMouseButton),Preferences->Label(EKeys::Z)); })
                     .OnClicked_Lambda([&Alignment]{ Alignment.ToggleTools(); return FReply::Handled(); })
                 ]
             ];

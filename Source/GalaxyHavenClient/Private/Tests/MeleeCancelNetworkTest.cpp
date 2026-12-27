@@ -17,6 +17,7 @@
 #include "Tests/AutomationCommon.h"
 #include "Tests/GHMeleeApproach.h"
 #include "Tests/GHPoseReady.h"
+#include "Tests/GHSlateTest.h"
 
 namespace GH::MeleeCancel
 {
@@ -176,7 +177,7 @@ namespace GH::MeleeCancel
                         if (Sent.Action!=EGHAction::CancelCharge || Sent.Motion.ChargeId!=Request)
                             return Fail(TEXT("失焦未取消按压"));
                         Slate.SetKeyboardFocus(View,EFocusCause::SetDirectly);
-                        if (!View->HasMouseCapture() && !Tap(EKeys::P))
+                        if (!View->HasMouseCapture() && !SlateTests::ClickButton("SGHPlanetView",EKeys::RightMouseButton))
                             return Fail(TEXT("恢复环视失败"));
                         Next = Now+.35;
                         Step = EStep::Up;

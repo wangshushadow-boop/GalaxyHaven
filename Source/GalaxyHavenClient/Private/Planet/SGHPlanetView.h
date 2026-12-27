@@ -265,7 +265,7 @@ private:
     void SetBuildAction(TOptional<EGHBuildAction> Action, TOptional<FGHPartSpec> Part = {});
     void ClearSelection();
     FReply CloseForTool(bool bLook);
-    FReply SelectAction(EGHBuildAction Action, bool bKeepBagOpen = false);
+    FReply SelectAction(EGHBuildAction Action, bool bKeepBagOpen = false) override;
     FReply ControlWinch(EGHBuildAction Action);
     bool IsDestructive() const
     {

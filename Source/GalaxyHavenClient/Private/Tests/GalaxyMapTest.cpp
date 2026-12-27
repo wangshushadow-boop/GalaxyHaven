@@ -590,7 +590,8 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         {
             auto* Other = Pawn == Local ? Remote : Local;
             const double Side = Other && (Other->GetActorLocation() - Pawn->GetActorLocation()).Dot(Pawn->GetActorRightVector()) > 0 ? -1. : 1.;
-            const FVector2D Offsets[] = {{650,135}, {450,565}, {-350,380}};
+            // 填土球限制在台地的禁植区内，避免将合法的树干避让当成预览错误。
+            const FVector2D Offsets[] = {{650,135}, {450,565}, {-350,240}};
             const FVector Axis = (Pawn->GetActorLocation() - HomeCenter + Pawn->GetActorForwardVector() * Offsets[Step].X +
                 Pawn->GetActorRightVector() * (Side * Offsets[Step].Y)).GetSafeNormal();
             return HomeCenter + Axis * ((Field.Radius() + Field.SurfaceHeight(Axis)) * 100);
@@ -675,10 +676,17 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         }
         if (PlanetView()->IsMouseLook())
         {
-            SendWalkKey(EKeys::P, true);
-            SendWalkKey(EKeys::P, false);
+            SendWalkKey(EKeys::Escape, true);
+            SendWalkKey(EKeys::Escape, false);
             Run->Next = Now + .2;
             return false;
+        }
+        // 这组用例检查六次成功施工。按权威修订交替瞄准，同版竞争另由 ResourceRace 覆盖。
+        if (!Run->bEarly)
+        {
+            if (!Local->GetPlayerState() || !Remote->GetPlayerState()) return false;
+            const bool bSecond = Local->GetPlayerState()->GetPlayerId() > Remote->GetPlayerState()->GetPlayerId();
+            if (State->Home().Revision() != Run->Step * 2 + int32(bSecond)) return false;
         }
         const ETool Tools[] = {ETool::Dig, ETool::Dig, ETool::Fill};
         const auto View = PlanetView();
@@ -860,11 +868,6 @@ bool FGHArrivalTest::RunTest(const FString&)
         {
             return FPointerEvent(FSlateApplication::CursorPointerIndex, P + Delta, P, Keys, Key, 0, FModifierKeysState());
         };
-        const auto TogglePointer = []
-        {
-            SendWalkKey(EKeys::P,true);
-            SendWalkKey(EKeys::P,false);
-        };
         const auto CheckLook = [&](const TCHAR* Step)
         {
             const auto Before = View->Camera->GetActorQuat();
@@ -873,19 +876,19 @@ bool FGHArrivalTest::RunTest(const FString&)
             TestTrue(Step, View->IsMouseLook() && View->HasKeyboardFocus() && View->HasMouseCapture() &&
                 View->GetCursor() == EMouseCursor::None && !View->Camera->GetActorQuat().Equals(Before));
         };
-        TogglePointer();
-        CheckLook(TEXT("再次按 P 恢复无按键环视"));
-        TogglePointer();
         const auto Right = EKeys::RightMouseButton;
         Slate.RoutePointerDownEvent(Path, Mouse(Right, {Right}));
         Slate.RoutePointerUpEvent(Path, Mouse(Right, {}));
         CheckLook(TEXT("松开右键后仍能环视"));
-        if (View->IsMouseLook()) TogglePointer();
         const auto Left = EKeys::LeftMouseButton;
         Slate.RoutePointerDownEvent(Path, Mouse(Left, {Left}));
-        TogglePointer();
+        SendWalkKey(EKeys::Escape,true);
+        SendWalkKey(EKeys::Escape,false);
         Slate.RoutePointerUpEvent(Path, Mouse(Left, {}));
-        CheckLook(TEXT("按住左键期间用 P 恢复环视"));
+        TestTrue(TEXT("按住左键时 Esc 释放鼠标，松键不重新捕获"),!View->HasMouseCapture() && !View->IsMouseLook());
+        Slate.RoutePointerDownEvent(Path, Mouse(Right, {Right}));
+        Slate.RoutePointerUpEvent(Path, Mouse(Right, {}));
+        CheckLook(TEXT("取消按压后可重新环视"));
         Slate.SetKeyboardFocus(Slate.GetGameViewport());
         TestTrue(TEXT("焦点离开地表时释放鼠标"), !View->HasMouseCapture() && !View->IsMouseLook());
         return true;
@@ -1618,7 +1621,7 @@ bool FGHPackActionsTest::RunTest(const FString&)
         switch (Run->Step)
         {
         case 0:
-            if (View->IsMouseLook()) Key(EKeys::P);
+            if (View->IsMouseLook()) Key(EKeys::Escape);
             Key(EKeys::Tab);
             GH::PoseTests::CaptureFrame(TEXT("WeaponBag"),true);
             break;
@@ -1846,7 +1849,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
         const auto Radius = [&]() { return View->GroundMaterial->K2_GetScalarParameterValue("BrushRadius"); };
         if (Run->Step == 0)
         {
-            if (View->IsMouseLook()) Key(EKeys::P);
+            if (View->IsMouseLook()) Key(EKeys::Escape);
             if (!TestTrue(TEXT("出生空手，无悬浮地形栏"),Pawn->HeldItem() == EGHHeldItem::Empty &&
                 !FindWidget(View.ToSharedRef(),"Dig") && !View->BrushHit)) return true;
         }
@@ -1896,7 +1899,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
             Request.InventoryRevision = Bag->GetSnapshot().Revision;
             Pawn->TerrainTool().SubmitTerrain(Request);
             View->Elevation = -35;
-            Key(EKeys::P);
+            if (!TestTrue(TEXT("使用钻机时恢复环视"),ClickButton("ResumeLook") && View->IsMouseLook())) return true;
         }
         else if (Run->Step == 6)
         {
@@ -2259,7 +2262,7 @@ bool FGHToolPoseTest::RunTest(const FString&)
         const double Now = World->GetTimeSeconds();
         if (Run->Entry == EEntry::Empty)
         {
-            if (View->IsMouseLook()) { SendWalkKey(EKeys::P,true); SendWalkKey(EKeys::P,false); return false; }
+            if (View->IsMouseLook()) { SendWalkKey(EKeys::Escape,true); SendWalkKey(EKeys::Escape,false); return false; }
             if (!ClickButton("Land")) return false;
             Run->Facing = Pawn->GetActorForwardVector();
             const FVector Up = Pawn->GetActorUpVector();

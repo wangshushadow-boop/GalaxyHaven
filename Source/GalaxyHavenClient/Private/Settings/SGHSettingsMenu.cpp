@@ -75,9 +75,6 @@ void SGHSettingsMenu::Open()
                 [ActionButton("Resume",Tr(TEXT("继续游戏"),TEXT("Resume")),[this]{return Close();},true)]
                 + SVerticalBox::Slot().AutoHeight().Padding(0,4)
                 [ActionButton("Settings",Tr(TEXT("设置"),TEXT("Settings")),[this]{ ShowPage(Page); return FReply::Handled(); })]
-                + SVerticalBox::Slot().AutoHeight().Padding(0,16,0,0)
-                [Caption(FText::Format(Tr(TEXT("{0}   切换环视与自由指针"),TEXT("{0}   Toggle mouse mode")),
-                    Settings->Label(EKeys::P)),10,Muted)]
             ]
         ]);
 }
@@ -118,6 +115,7 @@ void SGHSettingsMenu::ShowPage(GH::Options::EPage Index)
     FText Help=Tr(TEXT("更改即时生效，恢复默认后跟随项目配置。"),TEXT("Changes apply immediately. Reset to follow project defaults."));
     if (Page==EPage::Keys) Help=Tr(TEXT("主键  /  备用键     点击录入组合键，退格清除，Esc 取消。"),TEXT("Primary / secondary     Click to bind. Backspace clears. Esc cancels."));
     if (Page==EPage::Build) Help=Tr(TEXT("单件和组合每次旋转 90°，沿接面每格 20 厘米。可在按键页绑定重置错位。"),TEXT("Parts and sets turn 90° and move in 20 cm steps. Bind Reset offset in Key bindings."));
+    if (Page==EPage::HUD) Help=Tr(TEXT("拖动标题栏移动背包和建造窗口，拖动右下角等比缩放。松开后自动保存。"),TEXT("Drag the title bar to move a backpack or building window. Drag its lower-right corner to resize. Release to save."));
     Body->SetContent(SNew(SBox).WidthOverride(920).HeightOverride(604)
         [
             SNew(SBorder).BorderImage(Frame()).Padding(22,17)
@@ -287,6 +285,10 @@ TSharedRef<SWidget> SGHSettingsMenu::Footer()
             + SHorizontalBox::Slot().AutoWidth().Padding(4,0)
             [ActionButton("CancelBinding",Tr(TEXT("取消"),TEXT("Cancel")),[this]{
                 Replacing=INDEX_NONE; Notice=FText::GetEmpty(); return FReply::Handled();})]]
+        + SHorizontalBox::Slot().AutoWidth()
+        [SNew(SBox).Visibility(Page==EPage::HUD ? EVisibility::Visible : EVisibility::Collapsed)
+            [ActionButton("ResetWindowLayouts",Tr(TEXT("恢复窗口布局"),TEXT("Reset window layouts")),[this]{
+                Settings->ResetWindowLayouts(); return FReply::Handled();})]]
         + SHorizontalBox::Slot().AutoWidth().Padding(10,0)
         [ActionButton("ResetPage",Tr(TEXT("恢复本页默认"),TEXT("Reset page")),[this]{
             Settings->ResetPage(Page); ShowPage(Page); return FReply::Handled();})]

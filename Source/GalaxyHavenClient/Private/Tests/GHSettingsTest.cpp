@@ -356,6 +356,7 @@ bool FGHSettingsTest::RunTest(const FString&)
             Tap(EKeys::R);
             TestTrue(TEXT("石方也使用相同四向旋转"),View->Construction.Part().Material == 2 && View->Construction.Alignment.OrientationIndex() == 3);
             Settings->Reset(EId::Reverse);
+            if (View->IsMouseLook()) Tap(EKeys::Escape);
             if (View->Modes.Building()) Tap(EKeys::Escape);
             Tap(EKeys::Escape);
             break;

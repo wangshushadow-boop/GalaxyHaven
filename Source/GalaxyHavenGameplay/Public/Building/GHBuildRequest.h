@@ -86,6 +86,10 @@ struct FGHBuildRequest
     UPROPERTY()
     EGHBuildPattern Pattern = EGHBuildPattern::One;
 
+    // 展开面法线的有向轴（±1、±2、±3）。仅供复核，专服按两条射线重算。
+    UPROPERTY()
+    int8 DragFace = 0;
+
     UPROPERTY()
     FIntPoint EndOffset = FIntPoint::ZeroValue;
 

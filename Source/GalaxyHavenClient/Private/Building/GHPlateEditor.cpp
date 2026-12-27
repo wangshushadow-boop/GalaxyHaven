@@ -3,6 +3,7 @@
 #include "Building/GHBuildPresets.h"
 #include "Building/GHBuildText.h"
 #include "Galaxy/GHChartStyle.h"
+#include "UI/SGHMovableWindow.h"
 #include "Inventory/SGHHotbar.h"
 #include "Misc/Crc.h"
 #include "Widgets/Input/SButton.h"
@@ -134,11 +135,8 @@ namespace GH::Building
         return SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight()
             [
-                SNew(SHorizontalBox)
-                + SHorizontalBox::Slot().VAlign(VAlign_Center)
-                [SNew(STextBlock).Text(FText::FromString(Caption)).ColorAndOpacity(ChartStyle::Light)]
-                + SHorizontalBox::Slot().AutoWidth()
-                [PlateButton(INVTEXT("×"),[this]{ return Back(); })]
+                SGHMovableWindow::TitleBar(SNew(STextBlock).Text(FText::FromString(Caption)).ColorAndOpacity(ChartStyle::Light),
+                    FOnClicked::CreateSP(this,&SBlueprintPanel::Back))
             ]
             + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center).Padding(0,8)
             [BuildIcons::Design(*Draft,200,98)]

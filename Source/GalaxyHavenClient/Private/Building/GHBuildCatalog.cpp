@@ -1,12 +1,14 @@
 #include "Building/SGHBlueprintPanel.h"
 #include "Building/GHBuildIcons.h"
 #include "Building/GHBuildPresets.h"
+#include "Building/GHBuildRequest.h"
 #include "Building/GHBuildText.h"
 #include "Building/SGHBuildTile.h"
 #include "Brushes/SlateColorBrush.h"
 #include "Brushes/SlateNoResource.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Galaxy/GHChartStyle.h"
+#include "UI/SGHMovableWindow.h"
 #include "Inventory/GHStock.h"
 #include "Inventory/SGHHotbar.h"
 #include "Building/SBuildSurface.h"
@@ -16,6 +18,7 @@
 #include "Widgets/Input/SComboButton.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Layout/SUniformGridPanel.h"
 #include "Widgets/SBoxPanel.h"
@@ -101,7 +104,7 @@ namespace GH::Building
                 Content = SNew(SHorizontalBox)
                     + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,6,0)[Icon.ToSharedRef()]
                     + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Content];
-            return SNew(SButton).Tag(Tag).ButtonStyle(&Style).IsFocusable(false).ForegroundColor(Color)
+            return SNew(SButton).Tag(Tag).ButtonStyle(&Style).IsFocusable(false).ForegroundColor(Color).Cursor(EMouseCursor::Hand)
                 .ContentPadding(FMargin(8,6)).HAlign(HAlign_Center).OnClicked_Lambda(MoveTemp(Click))
                 [Content];
         }
@@ -360,9 +363,17 @@ namespace GH::Building
             AddTab(ETab::Stock,"BuildStock",BuildText::Label(TEXT("材料"),TEXT("Materials")));
             AddTab(ETab::Parts,"BuildSets",BuildText::Label(TEXT("构件"),TEXT("Parts")));
             Header->AddSlot()[SNullWidget::NullWidget];
+            Header->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,6,0)
+            [
+                ActionLink("BuildCatalogDismantle",BuildText::Label(TEXT("拆除"),TEXT("Dismantle")),
+                    [this]{ return View->SelectAction(EGHBuildAction::Dismantle,false); },ChartStyle::Alert,13)
+            ];
         }
-        Header->AddSlot().AutoWidth()[ActionLink("BuildClose",INVTEXT("×"),[this]{ return Exit(); },Subtle,15)];
-        Body->AddSlot().AutoHeight().Padding(2,0)[Header];
+        Body->AddSlot().AutoHeight().Padding(2,0)
+        [
+            SNew(SScaleBox).Stretch(EStretch::ScaleToFitX).StretchDirection(EStretchDirection::DownOnly)
+            [SGHMovableWindow::TitleBar(Header,FOnClicked::CreateSP(this,&SBlueprintPanel::Exit),"BuildClose")]
+        ];
         static const FSlateColorBrush Divider(Subtle.CopyWithNewOpacity(.16f));
         Body->AddSlot().AutoHeight().Padding(3,0,3,9)
             [SNew(SBox).HeightOverride(1)[SNew(SBorder).Padding(0).BorderImage(&Divider)]];

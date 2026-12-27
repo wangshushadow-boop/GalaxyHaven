@@ -1,0 +1,148 @@
+"""在一台专服和两个独立客户端上验收星球生成、竞采、重连，输出各尺度的原始指标。"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+from journey_logs import read_log
+from journey_session import wait_for_tests
+from verify_journey import ROOT, workspace
+
+
+# 同一银河种子比较大小。干旱家园另测一个种子，覆盖非默认初始地貌。
+CASES = {"home": ("H1", 200, "Home", 2026), "arid": ("H1", 240, "Arid", 3141),
+         **{str(d): ("A1", d, "Forest", 2026) for d in (400, 500, 600)}}
+METRIC = re.compile(r"LogTemp: Display: GalaxyHaven (?:planet perf )?(select|field|scene|update|join|forest|route) (.*)")
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def metrics(text):
+    values = {}
+    for key, line in METRIC.findall(text):
+        row = {}
+        for name, value in re.findall(r"(\w+)=(\S+)", line):
+            row[name] = (int(value) if value.isdigit() else
+                         float(value) if re.fullmatch(r"\d+\.\d+", value) else value)
+        values.setdefault(key, []).append(row)
+    return values
+
+
+def one(text, pattern):
+    found = re.findall(pattern, text)
+    require(len(found) == 1, f"应有且仅有一条记录 {pattern}，实际 {len(found)}")
+    return found[0]
+
+
+def collect(folder, names, case):
+    planet, size, template, _ = CASES[case]
+    logs = {name: read_log(folder / f"{name}.log") for name in names}
+    report = {name: metrics(text) for name, text in logs.items()}
+    server = report["Server"]
+    description = one(logs["Server"], r"LogTemp: Display: GalaxyHaven planet (id=.*)")
+    require(description.startswith(f"id={planet} ") and f" diameter={size} template={template} " in description,
+            f"启动参数不符 {description}")
+    surface = one(logs["Client1"], r"LogTemp: Display: GalaxyHaven home ready: .*? crc=(\w+)")
+    result = r" OK tree=(\d+) wood=(\d+) rev=2 samples=([1-9]\d*) crc=(\w+)"
+    tree, wood, samples, digest = one(logs["Server"], "LogTemp: Display: ServerResourceRace" + result)
+    gains, wins = 0, [0, 0]
+    for name, text in logs.items():
+        require(one(text, r"LogTemp: Display: GalaxyHaven planet (id=.*)") == description, name + " 初始数据不一致")
+        checksums = re.findall(r"LogTemp: Display: GalaxyHaven home ready: .*? crc=(\w+)", text)
+        require(checksums and set(checksums) == {surface}, name + " 几何校验失败")
+        if name.startswith("Client"):
+            target, gain, count, crc = one(text, "LogTemp: Display: NetworkResourceRace" + result)
+            require((target, count, crc) == (tree, samples, digest), name + " 地形修订不一致")
+            gains += int(gain)
+            for i in range(2):
+                wins[i] += int(one(text, rf"LogTemp: Display: NetworkResourceRace result round={i} won=([01])"))
+        elif name != "Server":
+            restored = one(text, r"LogTemp: Display: NetworkResourceRestore OK tree=(\d+) rev=2 samples=(\d+) crc=(\w+)")
+            require(restored == (tree, samples, digest), name + " 恢复结果不一致")
+    require(gains == int(wood) > 0 and wins == [1, 1], "两轮竞争必须各成功一次，且木材总量守恒")
+    require([r["op"] for r in server["update"]] == ["chop", "brush"], "专服提交次数不符")
+    require(len(server["join"]) == len(logs) - 1, "入场日志不完整")
+    if "Reopen" in names:
+        require([s["reopen"] for s in server["scene"]] == [0, 1], "未完成空服重开")
+    if planet == "A1":
+        require({row["kind"] for row in server["route"]} == {"wood", "copper"} and server["forest"],
+                "缺少初林生态或路线记录")
+    report.update(planet=description, surface=surface, edited=digest, tree=int(tree), wood=gains)
+    (folder / "metrics.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(case, description, "scene_ms", [report[n]["scene"][0]["scene_ms"] for n in names],
+          "join_bytes", [r["out_bytes"] for r in server["join"]], flush=True)
+
+
+def run(editor, case, args):
+    planet, size, template, seed = CASES[case]
+    folder = Path(tempfile.mkdtemp(prefix=f"Planet-{case}-", dir=workspace.log_directory()))
+    print(folder, flush=True)
+    processes = {}
+
+    def start(name, *flags):
+        path = folder / f"{name}.log"
+        command = [editor, workspace.PROJECT, *flags, "-unattended", "-nosplash", "-nosound",
+                   "-NoLiveCoding", "-NoPause", "-Multiprocess", f"-abslog={path}",
+                   "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"]
+        processes[name] = subprocess.Popen(command, cwd=ROOT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return path
+
+    def client(name, test):
+        density = int(name != "Client1")
+        rhi = "-d3d11" if sys.platform == "win32" else "-vulkan"
+        log = start(name, address, "-game", rhi, "-windowed", "-RenderOffscreen", "-ResX=900", "-ResY=600",
+                    f"-GameUserSettingsIni={folder / name}.ini",
+                    f"-ExecCmds=t.MaxFPS 60,gh.GrassDensity {density},Automation Now;RunTests ^{test}$",
+                    "-TestExit=Automation Test Queue Empty")
+        return log, test
+
+    try:
+        test = "GalaxyHaven.Server.ResourceRace"
+        options = ["-GHHomeTemplate=Arid"] if template == "Arid" else []
+        log = start("Server", f"/Engine/Maps/Entry?GalaxySeed={seed}", "-server", "-nullrhi",
+                    "-MULTIHOME=127.0.0.1", f"-port={args.port}", "-GHWildPeace", *options,
+                    f"-GHPlanet={planet}", f"-GHPlanetDiameter={size}", f"-ExecCmds=Automation Now;RunTests ^{test}$")
+        server = processes["Server"]
+        address = workspace.wait_for_server(server, log)
+        tests = [(log, test), *(client(n, "GalaxyHaven.Network.ResourceRace") for n in ("Client1", "Client2"))]
+        require(wait_for_tests(tests, [server]), "双端竞采未通过")
+        if args.restore:
+            deadline = time.monotonic() + 90
+            while "GalaxyHaven home close terrain=2" not in read_log(log):
+                require(time.monotonic() < deadline and server.poll() is None, "未等到空服卸载")
+                time.sleep(.25)
+            require(wait_for_tests([client("Reopen", "GalaxyHaven.Network.ResourceRestore")], [server]),
+                    "空服重开后未追平")
+        collect(folder, processes, case)
+    finally:
+        for process in reversed(processes.values()):
+            if process.poll() is None:
+                process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("cases", nargs="*", help="可选 home、arid、400、500、600，默认全部")
+    parser.add_argument("--port", type=int, default=18176)
+    parser.add_argument("--restore", action="store_true", help="双端离服后重连检查树号、地形与碰撞")
+    args = parser.parse_args()
+    config = json.loads((ROOT / "dependencies.yaml").read_text(encoding="utf-8"))["unreal"]
+    host = workspace.host_platform()
+    editor = workspace.engine(workspace.resolve(config, "UE_ROOT"), config) / "Binaries" / host.name / host.editor
+    for case in args.cases or CASES:
+        if case not in CASES:
+            parser.error("未知场景 " + case)
+        run(editor, case, args)

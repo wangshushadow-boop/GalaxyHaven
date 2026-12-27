@@ -2,6 +2,7 @@
 
 #include "Widgets/SCompoundWidget.h"
 
+enum class EGHBuildAction : uint8;
 namespace GH::Pack { struct FBinding; }
 
 namespace GH::Building
@@ -11,6 +12,7 @@ namespace GH::Building
     {
     public:
         virtual bool CanBuild() const = 0;
+        virtual FReply SelectAction(EGHBuildAction Action, bool bKeepBagOpen) = 0;
         virtual FReply UseChoice(const Pack::FBinding& Choice) = 0;
         virtual FReply SelectUnavailable(FText Reason) = 0;
         virtual FReply SwitchBlueprintMode(bool bRestoreLook) = 0;

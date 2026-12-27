@@ -73,7 +73,6 @@ namespace GH::Pack
         int32 Restore(const FGHBagLayout& Layout);
         // 全部页直接使用服务端的格位。各分类仅在本局共用显示位置。
         FCategoryLayout Pages[int32(EPage::Chest)];
-        TSharedPtr<FVector2D> FieldOffset = MakeShared<FVector2D>(FVector2D::ZeroVector);
     };
 
     // 分类格与真实背包槽位不同。只有确认需要修改库存时，To 才作为服务端目标。

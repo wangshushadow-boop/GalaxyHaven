@@ -168,7 +168,7 @@ namespace GH::FirearmTest
                 PoseTests::CaptureFrame(Names[Index],true);
                 if (Index == 1)
                 {
-                    if (!Mouse(EKeys::RightMouseButton,false) || !Move({45.,0.}) || !Tap(EKeys::P))
+                    if (!Mouse(EKeys::RightMouseButton,false) || !Move({45.,0.}) || !Tap(EKeys::Escape))
                         return Fail(TEXT("释放光标失败"));
                     Wait = Now+.6;
                 }
@@ -220,7 +220,7 @@ namespace GH::FirearmTest
                 }
                 if (Index == 1)
                 {
-                    if (!Tap(EKeys::P)) return Fail(TEXT("恢复环视失败"));
+                    if (!SlateTests::ClickButton("ResumeLook")) return Fail(TEXT("恢复环视失败"));
                 }
                 else Mouse(EKeys::RightMouseButton,false);
                 if (Index == 2)

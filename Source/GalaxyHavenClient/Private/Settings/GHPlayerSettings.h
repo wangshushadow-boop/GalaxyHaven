@@ -20,6 +20,9 @@ public:
     bool Modified(GH::Options::EId Id) const;
     void Reset(GH::Options::EId Id);
     void ResetPage(GH::Options::EPage Page);
+    const GH::Options::FWindowLayout* WindowLayout(FName Id) const { return WindowLayouts.Find(Id); }
+    void SetWindowLayout(FName Id, const GH::Options::FWindowLayout& Layout);
+    void ResetWindowLayouts();
     bool Flush();
     bool Failed() const { return bFailed; }
     FKey Resolve(FKey Key, const FModifierKeysState& Mods) const;
@@ -32,6 +35,7 @@ public:
 private:
     FString Path;
     TArray<TOptional<double>> Overrides;
+    TMap<FName,GH::Options::FWindowLayout> WindowLayouts;
     TArray<FInputChord> Bindings;
     bool bDirty = false, bFailed = false;
     void ApplyLanguage();

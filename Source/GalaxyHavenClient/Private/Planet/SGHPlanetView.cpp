@@ -685,20 +685,23 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
         }
         return FReply::Handled();
     }
-    if (IsBuildLocked() && Key == EKeys::Escape && RotationTarget())
+    if (Key == EKeys::Escape)
     {
-        if (!Event.IsRepeat()) UnlockPlacement();
-        return FReply::Handled();
+        if (Event.IsRepeat()) return FReply::Handled();
+        if (IsBuildLocked() && RotationTarget())
+        {
+            UnlockPlacement();
+            return IsMouseLook() ? MouseLook(false) : FReply::Handled();
+        }
+        // 有草稿时只取消这一笔。普通环视先释放鼠标，保留工具供光标操作。
+        if (Modes.UsingTool() && Construction.Draft().Active()) return CancelConstruction();
+        if (IsMouseLook() || PointerState.IsOrbiting()) return MouseLook(false);
+        if (Modes.UsingTool()) return CancelConstruction();
     }
-    if (UsingBuildView() && (Key == EKeys::P || Key == EKeys::Home || Key == EKeys::V) && !Event.IsRepeat())
+    if (UsingBuildView() && (Key == EKeys::Home || Key == EKeys::V) && !Event.IsRepeat())
         ResetBuildView();
-    if (Modes.UsingTool() && Key == EKeys::Escape)
-        return Event.IsRepeat() ? FReply::Handled() : CancelConstruction();
     if (Construction.Draft().Frozen && Modes.UsingTool() && Key == EKeys::Enter)
         return Event.IsRepeat() ? FReply::Handled() : ConfirmStock();
-    // 优先释放环视或临时转镜，避免同一次 Esc 又返回组合上级或打开菜单。
-    if (Key == EKeys::Escape && (IsMouseLook() || PointerState.IsOrbiting()))
-        return Event.IsRepeat() ? FReply::Handled() : MouseLook(false);
     // 地表、背包和建造目录共用数字键映射。
     if (ShowsHotbar() && (!BlueprintActive() || !Blueprints->Typing()))
     {
@@ -730,7 +733,7 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     // 移动键在背包和拖放期间仍交给角色，Ctrl 留给物品拆分。
     if (bWalking && Walker.IsValid() && !Modes.CampOpen() && HandleMovementKey(Event)) return FReply::Handled();
     // 组合瞄准只透传移动和视角键，不能同时发动武器、疾步或翻滚。
-    if (BlueprintControlsInput() && Key != EKeys::Home && Key != EKeys::P) return FReply::Handled();
+    if (BlueprintControlsInput() && Key != EKeys::Home) return FReply::Handled();
     if (bWalking && Walker.IsValid() && bNetworkPlayer && Key == EKeys::L && !Event.IsRepeat())
     {
         if (!Melee.QueueDash()) Walker->Actions().Input(EGHMotion::Dash);
@@ -796,7 +799,6 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
         return UseEntry(Key == EKeys::K ? GH::Pack::EEntry::Sword : GH::Pack::EEntry::Bow);
     if (Key == EKeys::Escape)
     {
-        if (Event.IsRepeat()) return FReply::Handled();
         if (LockedEncounter)
         {
             SetCombatTarget(nullptr);
@@ -811,7 +813,6 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     if (Key == EKeys::M && !Event.IsRepeat()) return LeaveHome();
     if (Key == EKeys::Home && !bWalking && !Event.IsRepeat()) return ToggleLanding();
     if (!bWalking || !Walker.IsValid()) return FReply::Unhandled();
-    if (Key == EKeys::P && !Event.IsRepeat()) return MouseLook(!IsMouseLook());
     if (Key == EKeys::V)
     {
         SetAim(false);

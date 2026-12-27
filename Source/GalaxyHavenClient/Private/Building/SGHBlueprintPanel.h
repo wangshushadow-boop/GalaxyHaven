@@ -39,7 +39,8 @@ namespace GH::Building
         bool OverBadge(FVector2D Point) const;
         bool OverPanel(FVector2D Point) const
         {
-            return ChildSlot.GetWidget()->GetCachedGeometry().IsUnderLocation(Point);
+            const auto Body = PanelBody.Pin();
+            return Body && Body->GetCachedGeometry().IsUnderLocation(Point);
         }
         void Report(const FText& Text) { Notice = Text.ToString(); }
         bool Browsing() const { return Mode == EMode::Browse; }
@@ -79,6 +80,7 @@ namespace GH::Building
         TWeakObjectPtr<AGHPlanetCharacter> Walker;
         TWeakObjectPtr<ACameraActor> Camera;
         UGHPlayerSettings* Preferences = nullptr;
+        TWeakPtr<SWidget> PanelBody;
         TSharedPtr<Pack::SHotbar> Hotbar;
         FPlacementSequence* Placements = nullptr;
         FBuildFocus* Focus = nullptr;

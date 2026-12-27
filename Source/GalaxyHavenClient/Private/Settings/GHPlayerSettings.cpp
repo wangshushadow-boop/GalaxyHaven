@@ -39,7 +39,6 @@ namespace GH::Options
             {EKeys::LeftShift,TEXT("快跑 / 飞行加速"),TEXT("Sprint / flight boost"),EKeys::RightShift},
             {EKeys::LeftControl,TEXT("翻滚"),TEXT("Roll"),EKeys::RightControl},
             {EKeys::C,TEXT("蹲下"),TEXT("Crouch")},
-            {EKeys::P,TEXT("环视 / 自由指针"),TEXT("Mouse mode")},
             {EKeys::LeftMouseButton,TEXT("使用 / 攻击 / 放置"),TEXT("Use / attack / place")},
             {EKeys::RightMouseButton,TEXT("瞄准 / 防御 / 按住飞行"),TEXT("Aim / guard / hold to fly")},
             {EKeys::R,TEXT("旋转 / 工具模式"),TEXT("Rotate / tool mode")},
@@ -143,11 +142,24 @@ void UGHPlayerSettings::Initialize(FSubsystemCollectionBase& Collection)
     FConfigFile File;
     File.Read(Path);
     FString Text;
+    const auto ReadNumber=[](const FString& Field,auto& Out){return Field.IsNumeric() && LexTryParseString(Out,*Field);};
     for (const auto& D : GH::Options::Registry())
     {
         double N;
-        if (File.GetString(TEXT("Preferences"),D.Key,Text) && Text.IsNumeric() &&
-            LexTryParseString(N,*Text) && GH::Options::Valid(D,N)) Overrides[int32(D.Id)]=N;
+        if (File.GetString(TEXT("Preferences"),D.Key,Text) && ReadNumber(Text,N) &&
+            GH::Options::Valid(D,N)) Overrides[int32(D.Id)]=N;
+    }
+    if (const auto* Windows=File.FindSection(TEXT("Windows")))
+    {
+        for (const auto& Pair : *Windows)
+        {
+            GH::Options::FWindowLayout Layout;
+            TArray<FString> Fields;
+            if (!Pair.Key.IsNone() && Pair.Value.GetSavedValue().ParseIntoArray(Fields,TEXT(","),false)==3 &&
+                ReadNumber(Fields[0],Layout.Position.X) && ReadNumber(Fields[1],Layout.Position.Y) &&
+                ReadNumber(Fields[2],Layout.Scale) && Layout.Valid())
+                WindowLayouts.Add(Pair.Key,Layout);
+        }
     }
     auto Candidate = Bindings;
     for (int32 I=0; I<Candidate.Num(); ++I)
@@ -216,9 +228,25 @@ void UGHPlayerSettings::Reset(GH::Options::EId Id)
 void UGHPlayerSettings::ResetPage(GH::Options::EPage Page)
 {
     if (Page==GH::Options::EPage::Keys) DefaultKeys();
+    if (Page==GH::Options::EPage::HUD) WindowLayouts.Reset();
     for (const auto& D : GH::Options::Registry())
         if (D.Page==Page) Overrides[int32(D.Id)].Reset();
     if (Page==GH::Options::EPage::Game) ApplyLanguage();
+    bDirty=true;
+    Flush();
+}
+
+void UGHPlayerSettings::SetWindowLayout(FName Id, const GH::Options::FWindowLayout& Layout)
+{
+    if (Id.IsNone() || !Layout.Valid() || On(GH::Options::EId::LockWindows)) return;
+    WindowLayouts.Add(Id,Layout);
+    bDirty=true;
+    Flush();
+}
+
+void UGHPlayerSettings::ResetWindowLayouts()
+{
+    WindowLayouts.Reset();
     bDirty=true;
     Flush();
 }
@@ -230,6 +258,12 @@ bool UGHPlayerSettings::Flush()
     File.SetString(TEXT("Preferences"),TEXT("Version"),TEXT("1"));
     for (const auto& D : GH::Options::Registry())
         if (Modified(D.Id)) File.SetString(TEXT("Preferences"),D.Key,*FString::SanitizeFloat(Get(D.Id),0));
+    for (const auto& Pair : WindowLayouts)
+    {
+        const auto& Layout=Pair.Value;
+        File.SetString(TEXT("Windows"),*Pair.Key.ToString(),
+            *FString::Printf(TEXT("%.6f,%.6f,%.6f"),Layout.Position.X,Layout.Position.Y,Layout.Scale));
+    }
     for (int32 I=0; I<Bindings.Num(); ++I)
     {
         const auto& C=Bindings[I];

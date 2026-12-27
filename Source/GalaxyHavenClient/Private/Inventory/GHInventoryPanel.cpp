@@ -1,5 +1,6 @@
 #include "Inventory/GHInventoryPanel.h"
 #include "Inventory/SGHFieldPack.h"
+#include "Settings/GHPlayerSettings.h"
 #include "Galaxy/SGHGalaxyMap.h"
 #include "Galaxy/GHChartStyle.h"
 #include "Engine/GameViewportClient.h"
@@ -46,7 +47,11 @@ void UGHInventoryPanel::PlayerControllerChanged(APlayerController* NewPlayerCont
             if (auto Switch = Weak.Pin()) Switch->SetActiveWidgetIndex(0);
             return FReply::Handled();
         });
-    InventoryView->SetContent(ChartPack);
+    // 地表由整个 HUD 应用界面缩放，星图单独对背包应用一次。
+    const TWeakObjectPtr<UGHPlayerSettings> Settings = GetLocalPlayer()->GetSubsystem<UGHPlayerSettings>();
+    InventoryView->SetContent(SNew(SDPIScaler).DPIScale_Lambda([Settings] {
+        return Settings.IsValid() ? float(Settings->Get(GH::Options::EId::Scale)) : 1.f;
+    })[ChartPack]);
     const auto Interface = SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor_Lambda([Galaxy]() -> FSlateColor
         {

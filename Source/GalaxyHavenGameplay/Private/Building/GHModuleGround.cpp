@@ -85,7 +85,7 @@ namespace GH::Building::Module
         if (!Hit.bBlockingHit || Hit.bStartPenetrating || !Hit.GetComponent() ||
             !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) return EPlacement::NeedFloor;
         if (Hit.ImpactPoint.Equals(Planet::HomeCenter)) return EPlacement::Invalid;
-        // 局部 Z 始终朝重力反方向。接触面只决定落点和拖建平面。
+        // 局部 Z 始终朝重力反方向。接触面确定落点与面内偏移，拖铺另行选面。
         const auto Frame = GravityFrame(Hit.ImpactPoint);
         Part.Floor = FTransform(Frame,Hit.ImpactPoint);
         Part.FloorId = Part.Id;

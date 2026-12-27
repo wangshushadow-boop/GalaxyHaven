@@ -26,11 +26,11 @@ namespace GH::Building::Construction
     }
 
     // 按同一射线平面求线、面、体三种手势的局部格数。数量限额在展开前验证。
-    EPlacement Repeat(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts, FPiece Origin,
+    EPlacement Repeat(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts, const FPiece& Origin,
         const FGHInventorySnapshot& Bag, FGHBuildRequest& R, FConstructionPlan& Plan)
     {
         const auto Frame = Module::Orientation(Origin);
-        // 用方材自身三根轴计步。接触面的主法线决定叠层轴，旋转后仍精确贴边。
+        // 方材按自身三根轴计步，接面主轴仅作为无拖动和方向不明确时的默认值。
         const int32 NormalAxis = Origin.GuideAxis == INDEX_NONE ? 2 : Origin.GuideAxis;
         if (NormalAxis < 0 || NormalAxis > 2) return EPlacement::Invalid;
         FVector N = FVector::ZeroVector;
@@ -38,22 +38,17 @@ namespace GH::Building::Construction
         const auto LocalNormal = Frame.UnrotateVector(N).GetAbs();
         const int32 Axis = LocalNormal.Z >= FMath::Max(LocalNormal.X,LocalNormal.Y) ? 2 :
             (LocalNormal.X > LocalNormal.Y ? 0 : 1);
-        const FVector Size = Origin.StockBounds().GetSize();
-        const FVector Start = Origin.Pose().InverseTransformVectorNoScale(R.Eye-R.Hit);
-        const FVector Dir = Origin.Pose().InverseTransformVectorNoScale(R.EndAim);
-        if (FMath::Abs(Dir[Axis]) < 1.e-6 || Size.GetMin() <= 0.) return EPlacement::Miss;
-        const double T = -Start[Axis]/Dir[Axis];
         const auto Area = Pawn.Construction().GetBuildArea();
-        if (T <= 0. || T > Area.TraceLengthCm()) return EPlacement::TooFar;
-        const FDragPlane Plane(Axis, Size, Dir[Axis]);
-        const auto Grid = Plane.Plan(R, Start+T*Dir, {MaxPieces, 1, MaxSide});
-        if (!Grid.count || Origin.Id > MAX_int32 - Grid.count) return EPlacement::Limit;
+        FDragPlane Plane;
+        const auto Projection = Plane.Plan(R,Origin.Pose(),Origin.StockBounds().GetSize(),Axis,Area,{MaxPieces,1,MaxSide});
+        if (Projection != EPlacement::Ready) return Projection;
+        if (Origin.Id > MAX_int32 - Plane.Num()) return EPlacement::Limit;
         const auto Settings = Tuning(*Pawn.GetWorld());
         const int32 Count = Bag.StockCount(Origin.Spec.Material,Origin.Spec.Shape);
         EPlacement Failure = EPlacement::NoChange;
-        for (int32 I = 0; I < Grid.count; ++I)
+        for (int32 I = 0; I < Plane.Num(); ++I)
         {
-            const FVector Offset = Frame.RotateVector(Plane.Offset(Grid[I]));
+            const FVector Offset = Frame.RotateVector(Plane.Offset(I));
             auto Part = Origin;
             if (Plan.Shortage)
             {
@@ -85,7 +80,7 @@ namespace GH::Building::Construction
             }
             if (Plan.Added.Num() >= Count)
             {
-                Plan.Shortage = Grid.count-Plan.Added.Num()-Plan.SkippedCount;
+                Plan.Shortage = Plane.Num()-Plan.Added.Num()-Plan.SkippedCount;
                 Failure = EPlacement::Shortage;
                 if (Pawn.HasAuthority()) return Plan.Added.IsEmpty() ? Failure : EPlacement::Ready;
                 Plan.Skipped.Add(Part);

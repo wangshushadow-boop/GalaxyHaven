@@ -21,16 +21,10 @@ namespace GH::Planet
         {
             return {FMath::FloorToInt32(P.X / 8.), FMath::FloorToInt32(P.Y / 8.), FMath::FloorToInt32(P.Z / 8.)};
         }
+    }
 
-        struct FCatchment
-        {
-            FVector Unit;
-            double Area = 0.;
-            int32 HeightMm = 0;
-            int32 Downstream = INDEX_NONE;
-            int64 Liters = 0;
-        };
-
+    namespace Hydrology
+    {
         // 每个球面三角形的立体角乘以半径平方得到面积，三顶点各分一份。
         void AssignArea(const gametools::planet::SphereGrid& Grid, double Radius, TArray<FCatchment>& Cells)
         {
@@ -107,7 +101,7 @@ namespace GH::Planet
         TArray<FVector> Protected;
         for (const auto& P : Layout.Trail) Protected.Add(P.GetSafeNormal() * Radius);
         for (const auto& P : Layout.MineFloor) Protected.Add(P.GetSafeNormal() * Radius);
-        TArray<FCatchment> Cells;
+        TArray<Hydrology::FCatchment> Cells;
         Cells.SetNum(RainMm.Num());
         int32 Lake = INDEX_NONE;
         for (int32 I = 0; I < Cells.Num(); ++I)
@@ -124,11 +118,11 @@ namespace GH::Planet
             if (Lake == INDEX_NONE || Cell.HeightMm < Cells[Lake].HeightMm) Lake = I;
         }
         if (Lake == INDEX_NONE || Config.RiverThresholdM3 <= 0) return false;
-        AssignArea(*Grid, Radius, Cells);
+        Hydrology::AssignArea(*Grid, Radius, Cells);
         // 1 毫米降水落在 1 平方米上等于 1 升。只在本地产流时取整，之后按升精确累加。
         for (int32 I = 0; I < Cells.Num(); ++I)
             Cells[I].Liters = FMath::RoundToInt64(Cells[I].Area * RainMm[I] * Config.RunoffPercent / 100.);
-        if (!Drain(*Grid, Cells, Lake)) return false;
+        if (!Hydrology::Drain(*Grid, Cells, Lake)) return false;
 
         const FVector Sink = Cells[Lake].Unit * Radius;
         Index({Sink, Sink, 9., 3.5, true});

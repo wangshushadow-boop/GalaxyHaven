@@ -182,6 +182,21 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
             return Fail(TEXT("木材格与建材仓库存不符"));
         if (!TurnOutsidePanel()) return Fail(TEXT("材料页外右键转镜应保留目录和光标"));
         Capture(TEXT("stock"));
+        return Advance(bGUI ? 87 : 5);
+    case 87:
+        if (!ClickButton("BuildCatalogDismantle") || View->BlueprintActive() ||
+            View->Modes.Action() != EGHBuildAction::Dismantle || View->IsMouseLook())
+            return Fail(TEXT("材料页应能直接切换到拆除工具"));
+        return Advance(88);
+    case 88:
+        if (!ClickButton("ResumeLook") || !View->IsMouseLook()) return Fail(TEXT("拆除时无法恢复环视"));
+        Key(EKeys::Escape);
+        if (View->IsMouseLook() || View->Modes.Action() != EGHBuildAction::Dismantle)
+            return Fail(TEXT("首次 Esc 应释放鼠标并保留拆除工具"));
+        Key(EKeys::Escape);
+        if (View->Modes.Building() || Rev || Available != StockBefore || View->Placements.Pending())
+            return Fail(TEXT("退出拆除时误提交或未退出"));
+        Key(EKeys::B);
         return Advance(5);
     case 5:
         if (Available > 0)
@@ -222,7 +237,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         return Advance(6);
     case 6:
         for (const FName Tag : {FName("BuildPart20"),FName("BuildPart100"),FName("BuildPart200"),FName("BuildPart400"),
-            FName("BuildPreset0"),FName("BuildPreset1"),FName("BuildPreset2"),FName("BlueprintRecord")})
+            FName("BuildPreset0"),FName("BuildPreset1"),FName("BuildPreset2"),FName("BlueprintRecord"),FName("BuildCatalogDismantle")})
             if (!FindWidget(View->Blueprints.ToSharedRef(),Tag)) return Fail(TEXT("构件列表缺少内置构件或新建入口"));
         if (!TurnOutsidePanel()) return Fail(TEXT("构件页外右键转镜应保留目录和光标"));
         SendWalkKey(EKeys::D,true);
@@ -375,7 +390,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         return Advance(10);
     case 10:
     {
-        if (View->IsMouseLook()) { Key(EKeys::P); return Advance(10); }
+        if (View->IsMouseLook()) { Key(EKeys::Escape); return Advance(10); }
         const auto& Geo = View->GetCachedGeometry();
         const FVector2D Size(Geo.GetLocalSize());
         for (double X : {.68,.32,.58,.42,.76,.24,.5})

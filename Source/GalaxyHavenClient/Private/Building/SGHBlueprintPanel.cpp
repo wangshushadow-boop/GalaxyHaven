@@ -1,4 +1,5 @@
 #include "Building/SGHBlueprintPanel.h"
+#include "UI/SGHMovableWindow.h"
 #include "Settings/GHPlayerSettings.h"
 #include "Building/GHConstructionBar.h"
 #include "Building/GHBlueprintComponent.h"
@@ -103,6 +104,7 @@ namespace GH::Building
         StockAmount.Reset();
         TitleBox.Reset();
         SetVisibility(EVisibility::Collapsed);
+        PanelBody.Reset();
         ChildSlot[SNullWidget::NullWidget];
     }
 
@@ -208,36 +210,28 @@ namespace GH::Building
             .Text_Lambda([this] { return FText::FromString(Notice); })
         ];
         if (Aiming())
+        {
             Rows->AddSlot().AutoHeight()
             [
                 SNew(SScaleBox).Stretch(EStretch::ScaleToFitX).StretchDirection(EStretchDirection::DownOnly)[Content]
             ];
-        if (Browsing() || Mode == EMode::Plate)
-        {
-            static const FSlateRoundedBoxBrush Shell(FLinearColor(FColor(12,29,46,251)),16.f,
-                FLinearColor(FColor(76,106,129,190)),1.f);
-            ChildSlot.HAlign(HAlign_Right).VAlign(VAlign_Center).Padding(18,74,18,112)
+            ChildSlot.HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(18,22,18,Session.Quick() ? 116 : 22)
             [
-                SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)
-                [
-                    SNew(SBox).WidthOverride(328.f)
-                    [
-                        SNew(SBorder).BorderImage(&Shell).Padding(15,12,15,15).Cursor(EMouseCursor::Default)
-                        .OnMouseButtonDown_Lambda([](const FGeometry&,const FPointerEvent&){ return FReply::Handled(); })
-                        .OnMouseDoubleClick_Lambda([](const FGeometry&,const FPointerEvent&){ return FReply::Handled(); })
-                        [Rows]
-                    ]
-                ]
+                SNew(SBox).WidthOverride(870.f)
+                [SNew(SBorder).BorderImage(Frame()).Padding(5).Cursor(EMouseCursor::Default)[Rows]]
             ];
+            PanelBody = ChildSlot.GetWidget();
             return;
         }
-        ChildSlot.HAlign(Mode == EMode::Edit ? HAlign_Left : HAlign_Center).VAlign(Aiming() ? VAlign_Bottom : VAlign_Center)
-        .Padding(18,22,18,Session.Quick() ? 116 : 22)
+        // 窗口外仍可取点、转镜和拖放到快捷栏，仅面板本身挡住场景输入。
+        const bool bEdit = Mode == EMode::Edit;
+        const FName WindowId = bEdit ? "BuildEditor" : Browsing() ? "BuildCatalog" : "BuildPlate";
+        const auto Body = SNew(SBox).WidthOverride(bEdit ? 640.f : 328.f).Padding(15,12,15,15)[Rows];
+        PanelBody = Body;
+        ChildSlot.HAlign(HAlign_Fill).VAlign(VAlign_Fill).Padding(0)
         [
-            SNew(SBox).WidthOverride(Aiming() ? 870.f : 640.f)
-            [
-                SNew(SBorder).BorderImage(Frame()).Padding(Aiming() ? 5 : 15).Cursor(EMouseCursor::Default)[Rows]
-            ]
+            SNew(SGHMovableWindow,Preferences,WindowId).Anchor(FVector2D(bEdit ? 0. : 1.,.5))
+            .Inset(bEdit ? FMargin(18,22) : FMargin(18,74,18,112)).BlockClicks(!bEdit)[Body]
         ];
     }
 
@@ -444,10 +438,11 @@ namespace GH::Building
             Hint += BuildText::English() ?
                 FString::Printf(TEXT("   ·   %d groups"),Draft.Groups.Num()) :
                 FString::Printf(TEXT("   ·   %d 组"),Draft.Groups.Num());
+        const auto Heading = BlueprintLabel(bChooseTarget ? BuildText::String(TEXT("选择覆盖目标"),TEXT("Choose a design to overwrite")) : bGroups ?
+            BuildText::String(TEXT("组合编辑"),TEXT("Edit groups")) : BuildText::String(TEXT("定制构件   ·   选择要保留的零件"),TEXT("Customize   ·   Select the pieces to keep")), Cyan, 15);
         return SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight()[SGHMovableWindow::TitleBar(Heading,FOnClicked::CreateSP(this,&SBlueprintPanel::Exit))]
             + SVerticalBox::Slot().AutoHeight().Padding(0,3)[Filters]
-            + SVerticalBox::Slot().AutoHeight()[BlueprintLabel(bChooseTarget ? BuildText::String(TEXT("选择覆盖目标"),TEXT("Choose a design to overwrite")) : bGroups ?
-                BuildText::String(TEXT("组合编辑"),TEXT("Edit groups")) : BuildText::String(TEXT("定制构件   ·   选择要保留的零件"),TEXT("Customize   ·   Select the pieces to keep")), Cyan, 15)]
             + SVerticalBox::Slot().AutoHeight().Padding(0,10)
             [
                 SAssignNew(TitleBox, SEditableTextBox).Tag("BlueprintName")

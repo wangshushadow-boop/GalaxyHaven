@@ -2,7 +2,7 @@
 #include "Inventory/GHHotbar.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Galaxy/GHChartStyle.h"
-#include "Galaxy/SGHMovableWindow.h"
+#include "UI/SGHMovableWindow.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"

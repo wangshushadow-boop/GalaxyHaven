@@ -31,6 +31,19 @@ namespace GH::Options
         const TCHAR *Label, *English;
         FKey Alternate;
     };
+    struct FWindowLayout
+    {
+        static constexpr float MinScale=.5f, MaxScale=1.5f;
+        // 窗口左上角在可移动范围内的比例，分辨率变化时仍能贴住原来的边。
+        FVector2D Position = FVector2D::ZeroVector;
+        float Scale = 1.f;
+
+        bool Valid() const
+        {
+            return Position.X>=0 && Position.X<=1 && Position.Y>=0 && Position.Y<=1 &&
+                Scale>=MinScale && Scale<=MaxScale;
+        }
+    };
     TConstArrayView<FOption> Registry();
     TConstArrayView<FAction> Actions();
     FLinearColor Swatch(int32 Index);
