@@ -1,4 +1,5 @@
 #include "Building/GHBuildingState.h"
+#include "Building/GHBuildBaseline.h"
 #include "Building/GHAssemblyRefit.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHPartShape.h"
@@ -20,7 +21,13 @@ bool UGHBuildingState::CommitConstruction(FConstructionEdit Edit, TFunctionRef<b
         Previous = Index;
     }
     // 在单一副本上同时检查撤下、新装和同 ID 修改。残件准备与扣款在 ResolveSupports 中只提交一次。
+#if WITH_DEV_AUTOMATION_TESTS
+    Baseline::FStage CopyTime(&Baseline::FSample::Copy);
+#endif
     auto Model = Pieces;
+#if WITH_DEV_AUTOMATION_TESTS
+    CopyTime.Stop(Model.Num());
+#endif
     TArray<int32> Indices, ChangedIds;
     bool bGeometryChanged = !Edit.Added.IsEmpty();
     TMap<int32,int32> Fixed;

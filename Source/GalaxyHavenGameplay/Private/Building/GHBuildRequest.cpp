@@ -1,4 +1,5 @@
 #include "Building/GHBuildRequest.h"
+#include "Building/GHBuildBaseline.h"
 #include "Building/GHConstructionComponent.h"
 #include "Planet/GHHomeScene.h"
 #include "GameFramework/Controller.h"
@@ -127,6 +128,14 @@ int32 UGHConstructionComponent::SubmitBuild(const FGHBuildRequest& Request)
     if (!Pawn.IsLocallyControlled() || Pawn.HasAuthority() || NextBuildOperation == MAX_int32) return 0;
     if (Request.Action == EGHBuildAction::Block && GH::Building::Block::IsShot(GH::Building::Block::ETool(Request.BlockTool)) &&
         Pawn.HeldItem() == EGHHeldItem::BlockGun) Pawn.Hands().StartUse(Request.Hit);
+#if WITH_DEV_AUTOMATION_TESTS
+    if (GH::Building::Baseline::Enabled())
+    {
+        // 用本机时钟量到首次回执，查询和重放不重复计时。
+        BuildSent.Remove(NextBuildOperation+1-64);
+        BuildSent.Emplace(NextBuildOperation+1,TPair<double,EGHBuildPattern>(FPlatformTime::Seconds(),Request.Pattern));
+    }
+#endif
     ServerBuild(Request, ++NextBuildOperation);
     return NextBuildOperation;
 }
@@ -175,15 +184,24 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHBuildRequest&
     {
         LastProcessedBuild = Operation;
         Reply.Action = Request.Action;
+        auto& Pawn = Character();
 #if WITH_DEV_AUTOMATION_TESTS
+        const auto* Inventory = GH::Building::Baseline::Enabled() && Pawn.GetController() ?
+            Pawn.GetController()->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+        GH::Building::Baseline::FSample Sample;
+        if (Inventory) Sample.BeforeStock = GH::Building::Baseline::InventoryDigest(Inventory->GetSnapshot());
+        const int32 SceneCount = State ? State->Structures().Pieces().Num() : 0;
         const double Start = FPlatformTime::Seconds();
 #endif
-        auto& Pawn = Character();
         if (BuildAuthority.IsBound()) Reply.Result = BuildAuthority.Execute(Pawn, Request, Reply.PieceId);
 #if WITH_DEV_AUTOMATION_TESTS
+        const double Duration = FPlatformTime::Seconds()-Start;
+        if (Inventory) Sample.AfterStock = GH::Building::Baseline::InventoryDigest(Inventory->GetSnapshot());
+        Sample.Finish(TEXT("authority"),int32(Request.Action),int32(Request.Pattern),
+            State ? State->Structures().Revision() : 0,int32(Reply.Result),SceneCount,Duration);
         if (State && FParse::Param(FCommandLine::Get(), TEXT("GHTraceBuildSync")))
             UE_LOG(LogTemp, Display, TEXT("StockPerf authority rev=%d action=%d result=%d elapsed_ms=%.4f"),
-                State->Structures().Revision(),int32(Request.Action),int32(Reply.Result),1000.*(FPlatformTime::Seconds()-Start));
+                State->Structures().Revision(),int32(Request.Action),int32(Reply.Result),1000.*Duration);
 #endif
         Reply.Revision = State ? State->Structures().Revision() : 0;
         if (Reply.Result == GH::Building::EPlacement::Ready && Reply.Action == EGHBuildAction::Block &&
@@ -213,6 +231,14 @@ void UGHConstructionComponent::ClientBuildResult_Implementation(int32 Operation,
     uint8 Result, bool bReplay, EGHBuildAction Action, int32 InventoryRevision)
 {
     const auto Status = static_cast<GH::Building::EPlacement>(Result);
+#if WITH_DEV_AUTOMATION_TESTS
+    if (const auto* Sent = BuildSent.Find(Operation))
+    {
+        UE_LOG(LogTemp,Display,TEXT("StockPerf sample phase=reply action=%d pattern=%d rev=%d result=%d world=-1 elapsed_ms=%.6f"),
+            int32(Action),int32(Sent->Value),Revision,int32(Result),1000.*(FPlatformTime::Seconds()-Sent->Key));
+        BuildSent.Remove(Operation);
+    }
+#endif
     LastBuildReply = {Operation, PieceId, Revision, Status, bReplay, Action, InventoryRevision};
     const auto Feedback = BuildFeedback(Action, Status);
     if (!bReplay) Character().ShowToolFeedback(Status == GH::Building::EPlacement::Ready, Feedback, 2.5);

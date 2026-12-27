@@ -1,4 +1,5 @@
 #include "Building/GHBuildingLoad.h"
+#include "Building/GHBuildBaseline.h"
 #include "Building/GHBuildingGrid.h"
 #include "Algo/BinarySearch.h"
 #include "Building/GHBuildValidation.h"
@@ -197,6 +198,13 @@ namespace GH::Building
                         Strength.push_back({Key,Newton(Limit*Rules.Scale)});
                     }
                 }
+#if WITH_DEV_AUTOMATION_TESTS
+                if (auto* Sample = Baseline::FSample::Current)
+                {
+                    Sample->Nodes += int64(Nodes.size());
+                    Sample->Edges += int64(Links.size());
+                }
+#endif
                 return true;
             }
 
@@ -215,6 +223,9 @@ namespace GH::Building
     {
         namespace D = gametools::destruction;
         StockLoad::FGraph Graph;
+#if WITH_DEV_AUTOMATION_TESTS
+        Baseline::FStage StructureTime(&Baseline::FSample::Structure);
+#endif
         if (!Graph.Build(Parts,nullptr,Rules)) return EPlacement::Invalid;
         const auto Support = D::analyze_stability(Graph.Nodes,Graph.Anchors,Graph.Links);
         if (Support.status != D::StabilityStatus::Success) return EPlacement::Invalid;
@@ -240,8 +251,15 @@ namespace GH::Building
         TArray<TArray<int32>>& OutGroups, TArray<int32>& Changed)
     {
         StockLoad::FGraph Graph;
+#if WITH_DEV_AUTOMATION_TESTS
+        Baseline::FStage StructureTime(&Baseline::FSample::Structure);
+#endif
         const auto Plan = Graph.Solve(Pending,Members,Rules);
         if (Plan.status != gametools::destruction::CollapseStatus::Success) return false;
+#if WITH_DEV_AUTOMATION_TESTS
+        StructureTime.Stop();
+        if (auto* Sample = Baseline::FSample::Current) Sample->RecordCollapse(Plan);
+#endif
         const auto Disconnect = [&](uint64 Link)
         {
             const int32 Index = Graph.Indices.FindChecked(JointUpperId(Link)).Index;

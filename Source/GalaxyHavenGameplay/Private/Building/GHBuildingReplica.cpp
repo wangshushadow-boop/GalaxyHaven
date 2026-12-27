@@ -1,4 +1,5 @@
 #include "Building/GHBuildingReplica.h"
+#include "Building/GHBuildBaseline.h"
 #include "Building/GHAssemblyGroups.h"
 #include "Building/GHAssemblyRefit.h"
 #include "Building/GHBuildValidation.h"
@@ -80,9 +81,15 @@ namespace GH::Building
         bool ValidReferences(const TArray<const FGHPlacedPart*>& Records, const TMap<int32,int32>& Indices,
             TConstArrayView<int32> Changed, TConstArrayView<FGHPlacedPart> Previous, int32 BaseRevision)
         {
+#if WITH_DEV_AUTOMATION_TESTS
+            Baseline::FStage CopyTime(&Baseline::FSample::Copy);
+#endif
             TArray<FPiece> Parts;
             Parts.Reserve(Records.Num());
             for (const auto* Record : Records) Parts.Add(FPiece{*Record});
+#if WITH_DEV_AUTOMATION_TESTS
+            CopyTime.Stop(Parts.Num());
+#endif
             // 只有沿原轴截短才能改变仍在引用的旧断口，不能借挪动、转向消除断口。
             const auto SameAxis = [](const FPieceState& Old, const FPieceState& After)
             {

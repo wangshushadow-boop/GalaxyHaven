@@ -1,4 +1,5 @@
 #include "Building/GHBlueprintComponent.h"
+#include "Building/GHBuildBaseline.h"
 #include "Building/GHBuildPreview.h"
 #include "Building/GHBlueprintInternal.h"
 #include "Building/GHBlueprintTransfer.h"
@@ -129,6 +130,9 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         return EPlacement::Stale;
     const auto& Current = Designs.Last().Layout;
     R.FaceOffset = FaceOffset;
+#if WITH_DEV_AUTOMATION_TESTS
+    Baseline::FPreview BaselinePreview{{},EGHBuildAction::Blueprint,Pattern,Out,R,State->Structures().Pieces().Num()};
+#endif
     if (!R.ValidOffset() || Turns<0 || Turns>=24 || Twist.ContainsNaN() || !Twist.IsNormalized() ||
         Layers<1 || Layers>Construction::MaxSide || Pattern>EGHBuildPattern::Volume ||
         (Layers!=1 && Pattern!=EGHBuildPattern::Volume)) return EPlacement::Invalid;
@@ -280,8 +284,15 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         {
             Reserved = Quote.Remaining;
             Remaining = MakeArrayView(Reserved.data(),GH::Stock::SlotCount);
+#if WITH_DEV_AUTOMATION_TESTS
+            Baseline::FStage CopyTime(&Baseline::FSample::Copy);
+            const int32 Before = Staged.Num();
+#endif
             if (Staged.IsEmpty()) Staged = Parts;
             Staged.Append(Unit.Added);
+#if WITH_DEV_AUTOMATION_TESTS
+            CopyTime.Stop(Staged.Num()-Before);
+#endif
         }
         Out.Added.Append(MoveTemp(Unit.Added));
     }

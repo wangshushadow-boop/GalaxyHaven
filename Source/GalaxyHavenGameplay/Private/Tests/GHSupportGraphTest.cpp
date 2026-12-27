@@ -1,6 +1,9 @@
 #include "Building/GHSupportIndex.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Algo/Unique.h"
+#include "Building/GHBuildBaseline.h"
+#include "Building/GHBuildingGrid.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHBuildPreview.h"
 #include "Building/GHModulePlacement.h"
@@ -165,6 +168,198 @@ bool FGHStockStructureTest::RunTest(const FString&)
     return true;
 }
 
+namespace GH::Building::StockBaseline
+{
+    // 只统计试算表、变更和脱落组在采样结束时的数组容量，不含进程、网格和求解器内部开销。
+    static uint64 VisibleBytes(const TArray<FPiece>& Model, const TArray<int32>& Changed,
+        const TArray<TArray<int32>>& Groups)
+    {
+        uint64 Total = Model.GetAllocatedSize()+Changed.GetAllocatedSize()+Groups.GetAllocatedSize();
+        for (const auto& P : Model)
+            Total += P.ExtraSupports.GetAllocatedSize()+P.BrokenSupports.GetAllocatedSize()+
+                P.BrokenFaces.GetAllocatedSize()+P.Drill.Boxes.GetAllocatedSize()+P.AssemblyPath.GetAllocatedSize();
+        for (const auto& G : Groups) Total += G.GetAllocatedSize();
+        return Total;
+    }
+
+    enum class EScene { Unrelated, History, Connected };
+    enum class EOperation { Trim, Post, Collapse };
+    constexpr int32 BaySize = 8;
+
+    // 同一根合金支柱托七层横杆。其余格子分别为独立的接地块、已删除记录或仅靠主柱承载的侧向平台。
+    static bool MakeScene(EScene Scene, int32 Count, TArray<FPiece>& Parts)
+    {
+        TArray<int32> Ids, Updated;
+        Parts.SetNum(Count);
+        for (int32 I = 0; I < Count; ++I)
+        {
+            auto& P = Parts[I];
+            P.Id = I+1;
+            P.FloorId = 1;
+            P.Kind = EPart::Module;
+            P.Spec.Material = 9;
+            if (I < BaySize)
+            {
+                P.Spec.Shape = I ? EGHShape::Rod2 : EGHShape::Rod1;
+                P.Rotation = I ? 2 : 0;
+                P.LocalCm = FIntVector(I ? 10 : 0,0,I ? 90+20*I : 50);
+                P.Contacts = I == 0;
+            }
+            else
+            {
+                const int32 J = I-BaySize;
+                P.Spec.Shape = EGHShape::Cube;
+                if (Scene == EScene::Connected)
+                    P.LocalCm = FIntVector(-20*(J%100),20*(1+J/100),10);
+                else
+                {
+                    P.LocalCm = FIntVector(-40*(J%100),400+40*(J/100),10);
+                    P.FloorId = P.Id;
+                    P.bRemoved = Scene == EScene::History;
+                    P.Contacts = !P.bRemoved;
+                }
+            }
+            Ids.Add(P.Id);
+        }
+        int32 Problem = 0;
+        return RebuildContacts(Parts,Ids,Updated,true) &&
+            Validation::CheckLoad(Parts,{},Problem) == EPlacement::Ready && !Problem;
+    }
+
+    static bool Measure(EScene Scene, EOperation Op, const TArray<FPiece>& Parts, const FBuildingGrid& Grid,
+        const TCHAR* SceneName, const TCHAR* OpName)
+    {
+        const int32 Count = Parts.Num();
+        const int32 Span = Scene == EScene::Connected ? Count : BaySize;
+        const bool bPost = Op == EOperation::Post, bCollapse = Op == EOperation::Collapse;
+        constexpr int32 Warmup = 3, Samples = 20;
+        TArray<double> Times, CopyTimes, ContactTimes, StructureTimes;
+        double First = 0.;
+        uint64 Peak = 0;
+        int64 Scanned = 0, Pairs = 0, OldPairs = 0, Edges = 0, Rounds = 0;
+        uint32 Fracture = 0;
+        int32 Copied = 0, Final = 0, Domain = 0, Affected = 0, GroupCount = 0;
+        // 每轮从相同现场复制，计至承载结算结束。首样单列，预热和断言不进入分位数。
+        for (int32 I = -Warmup-1; I < Samples; ++I)
+        {
+            Baseline::FSample Sample;
+            const double Begin = FPlatformTime::Seconds();
+            auto Model = Parts;
+            const double CopySeconds = FPlatformTime::Seconds()-Begin;
+            Copied = Model.Num();
+            TArray<int32> Changed;
+            TArray<TArray<int32>> Groups;
+            if (bCollapse)
+            {
+                Model[0].Contacts = 0;
+                Changed.Add(0);
+            }
+            else
+            {
+                if (bPost)
+                {
+                    auto Post = Parts[0];
+                    Post.Id = Post.FloorId = Count+1;
+                    Post.LocalCm.X += 80;
+                    Model.Add(Post);
+                }
+                else if (!Module::Shorten(Model[BaySize-1],false,180.)) return false;
+                const int32 Edited = bPost ? Count : BaySize-1;
+                if (!RebuildContacts(Model,{Model[Edited].Id},Changed,true)) return false;
+                Changed.AddUnique(Edited);
+            }
+
+            // 与 ResolveSupports 一样，用旧现场网格扩展原支撑范围，再补入本次新件和更新的旧件。
+            TSet<int32> Roots;
+            for (int32 Index : Changed)
+            {
+                Load::Include(Roots,Model[Index],Parts);
+                if (Parts.IsValidIndex(Index)) Roots.Add(Parts[Index].FloorId);
+            }
+            auto Members = Load::Members(Roots,Parts,&Grid);
+            Members.Append(Changed);
+            Members.Sort();
+            Members.SetNum(Algo::Unique(Members),EAllowShrinking::No);
+            if (!EvaluateStock(Model,Members,{},Groups,Changed)) return false;
+            const double Elapsed = 1000.*(FPlatformTime::Seconds()-Begin);
+
+            Final = Model.Num();
+            Domain = Members.Num();
+            GroupCount = Groups.Num();
+            if (Final != Count+int32(bPost) || Domain != Span+int32(bPost) || GroupCount != int32(bCollapse)) return false;
+            for (int32 J = 0; J < Span; ++J)
+                if (Members[J] != J || Model[J].Id != J+1) return false;
+            if (bCollapse)
+            {
+                if (Groups[0].Num() != Span) return false;
+                for (int32 J = 0; J < Span; ++J)
+                    if (Groups[0][J] != J+1) return false;
+            }
+            else if (bPost)
+            {
+                if (Members.Last() != Count || Model.Last().Id != Count+1 || Changed.Num() != 2 ||
+                    !Changed.Contains(1) || !Changed.Contains(Count) || !Model[1].ReferencesSupport(Count+1) ||
+                    !Model[1].ReferencesSupport(1)) return false;
+            }
+            else if (Changed.Num() != 1 || Changed[0] != BaySize-1 || !Model[BaySize-1].ReferencesSupport(BaySize-1) ||
+                Module::SpanCm(Model[BaySize-1].Spec) != 180.) return false;
+            Affected = bCollapse ? Groups[0].Num() : Changed.Num();
+            if (I == -Warmup-1)
+            {
+                First = Elapsed;
+                Scanned = Sample.Scanned;
+                Pairs = Sample.Pairs;
+                OldPairs = Sample.OldPairs;
+                Edges = Sample.Edges;
+                Rounds = Sample.Rounds;
+                Fracture = Sample.Fracture;
+            }
+            if (Sample.Fracture != Fracture || Sample.Rounds != Rounds || Sample.Nodes != Domain) return false;
+            if (I < 0) continue;
+            Times.Add(Elapsed);
+            CopyTimes.Add(CopySeconds*1000.);
+            ContactTimes.Add(Sample.Contacts*1000.);
+            StructureTimes.Add(Sample.Structure*1000.);
+            Peak = FMath::Max(Peak,VisibleBytes(Model,Changed,Groups));
+        }
+        Times.Sort();
+        CopyTimes.Sort();
+        ContactTimes.Sort();
+        StructureTimes.Sort();
+        constexpr int32 P95 = (Samples*95+99)/100-1;
+        UE_LOG(LogTemp,Display,TEXT("StockPerf baseline scene=%s op=%s initial=%d final=%d removed=%d copied=%d changed=%d domain=%d groups=%d ")
+            TEXT("warmup=%d n=%d first_ms=%.6f median_ms=%.6f p95_ms=%.6f max_ms=%.6f peak_visible_bytes=%llu ")
+            TEXT("p95_copy_ms=%.6f p95_contacts_ms=%.6f p95_structure_ms=%.6f scanned=%lld pairs=%lld old_pairs=%lld edges=%lld rounds=%lld fracture=%u"),
+            SceneName,OpName,Count,Final,Scene == EScene::History ? Count-BaySize : 0,Copied,
+            Affected,Domain,GroupCount,Warmup,Samples,First,.5*(Times[(Samples-1)/2]+Times[Samples/2]),Times[P95],Times.Last(),Peak,
+            CopyTimes[P95],ContactTimes[P95],StructureTimes[P95],Scanned,Pairs,OldPairs,Edges,Rounds,Fracture);
+        return true;
+    }
+
+    static bool Run(FAutomationTestBase& Test)
+    {
+        for (int32 Count : {100,1000,10000})
+        for (EScene Scene : {EScene::Unrelated,EScene::History,EScene::Connected})
+        {
+            const TCHAR* SceneName = Scene == EScene::Connected ? TEXT("connected") :
+                Scene == EScene::History ? TEXT("history") : TEXT("unrelated");
+            TArray<FPiece> Parts;
+            if (!Test.TestTrue(FString::Printf(TEXT("%s %d 件初始结构稳定"),SceneName,Count),
+                MakeScene(Scene,Count,Parts))) return false;
+            FBuildingGrid Grid;
+            Grid.Reset(Parts);
+            for (EOperation Op : {EOperation::Trim,EOperation::Post,EOperation::Collapse})
+            {
+                const TCHAR* OpName = Op == EOperation::Trim ? TEXT("trim") :
+                    Op == EOperation::Post ? TEXT("post") : TEXT("collapse");
+                if (!Test.TestTrue(FString::Printf(TEXT("%s %s %d 件核对重算范围、变更件与脱落组"),SceneName,OpName,Count),
+                    Measure(Scene,Op,Parts,Grid,SceneName,OpName))) return false;
+            }
+        }
+        return true;
+    }
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHStockPerfTest,"GalaxyHaven.Building.StockPerf",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -242,15 +437,6 @@ bool FGHStockPerfTest::RunTest(const FString&)
         Validation::CheckLoad(Bays,{},Problem)==EPlacement::Ready && !Problem &&
         Validation::CheckLoad(Deck,{},Problem)==EPlacement::Ready && !Problem)) return false;
 
-    // 只统计本测试能直接观察的数组容量，包含试算表和输出分组。不把它当成进程或求解器内部的峰值。
-    const auto Bytes = [](const TArray<FPiece>& Model)
-    {
-        uint64 Total = Model.GetAllocatedSize();
-        for (const auto& P : Model)
-            Total += P.ExtraSupports.GetAllocatedSize()+P.BrokenSupports.GetAllocatedSize()+
-                P.BrokenFaces.GetAllocatedSize()+P.Drill.Boxes.GetAllocatedSize()+P.AssemblyPath.GetAllocatedSize();
-        return Total;
-    };
     enum class EWork { Trim, Post, Collapse };
     for (const auto Work : {EWork::Trim,EWork::Post,EWork::Collapse})
     {
@@ -314,9 +500,7 @@ bool FGHStockPerfTest::RunTest(const FString&)
             if (I < 0) continue;
 
             Times.Add(Milliseconds);
-            uint64 Visible = Bytes(Model)+Changed.GetAllocatedSize()+Groups.GetAllocatedSize();
-            for (const auto& G : Groups) Visible += G.GetAllocatedSize();
-            Peak = FMath::Max(Peak,Visible);
+            Peak = FMath::Max(Peak,StockBaseline::VisibleBytes(Model,Changed,Groups));
             Affected = Groups.IsEmpty() ? Changed.Num() : Groups[0].Num();
             Domain = Members.Num();
             if (bPost) Current = MoveTemp(Model);
@@ -325,6 +509,6 @@ bool FGHStockPerfTest::RunTest(const FString&)
         UE_LOG(LogTemp,Display,TEXT("StockPerf %s initial=%d final=%d changed=%d domain=%d warmup=%d n=%d median_ms=%.4f p95_ms=%.4f max_ms=%.4f peak_visible_bytes=%llu"),
             Label,SceneSize,Current.Num(),Affected,Domain,Warmup,Samples,.5*(Times[9]+Times[10]),Times[18],Times.Last(),Peak);
     }
-    return true;
+    return !Baseline::Enabled() || StockBaseline::Run(*this);
 }
 #endif

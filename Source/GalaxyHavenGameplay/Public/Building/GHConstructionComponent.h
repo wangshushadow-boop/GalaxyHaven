@@ -76,6 +76,9 @@ private:
     void ClientBuildResult(int32 Operation, int32 PieceId, int32 Revision, uint8 Result, bool bReplay, EGHBuildAction Action, int32 InventoryRevision);
 
     int32 NextBuildOperation = 0;
+#if WITH_DEV_AUTOMATION_TESTS
+    TMap<int32,TPair<double,EGHBuildPattern>> BuildSent;
+#endif
     int32 LastProcessedBuild = 0;
     struct FBuildReceipt
     {

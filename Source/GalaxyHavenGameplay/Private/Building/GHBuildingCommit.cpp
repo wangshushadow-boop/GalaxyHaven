@@ -1,4 +1,5 @@
 #include "Building/GHBuildingState.h"
+#include "Building/GHBuildBaseline.h"
 #include "Algo/BinarySearch.h"
 #include "Algo/Unique.h"
 #include "Building/GHBuildingDebris.h"
@@ -79,6 +80,9 @@ bool UGHBuildingState::Commit(const FBuildingCommit& Edit, TFunctionRef<bool()> 
     if (!GetOwner()->HasAuthority() || !Scene || !Scene->IsReady() || bCommitting ||
         BuildRevision == MAX_int32 || Edit.Indices.IsEmpty()) return false;
     TGuardValue<bool> Lock(bCommitting, true);
+#if WITH_DEV_AUTOMATION_TESTS
+    Baseline::FStage CommitTime(&Baseline::FSample::Commit);
+#endif
     TArray<AGHBuildingDebris*> Spawned;
     TArray<UGHBuildingBox*> Staged;
     bool bCommitted = false;

@@ -1,4 +1,5 @@
 #include "Building/GHBuildGeometry.h"
+#include "Building/GHBuildBaseline.h"
 #include "Building/GHModuleGround.h"
 #include "Building/GHStockSolid.h"
 
@@ -83,7 +84,13 @@ namespace GH::Building
             if (Geometry::BlastHits(Part,Center,Radius)) Next.Changed.Add(I);
         }
         if (Next.Changed.IsEmpty()) return EPlacement::Miss;
+#if WITH_DEV_AUTOMATION_TESTS
+        Baseline::FStage CopyTime(&Baseline::FSample::Copy);
+#endif
         Next.Pending = Pieces;
+#if WITH_DEV_AUTOMATION_TESTS
+        CopyTime.Stop(Next.Pending.Num());
+#endif
         for (int32 I : Next.Changed) Next.Pending[I].bRemoved = true;
         Edit = MoveTemp(Next);
         return EPlacement::Ready;

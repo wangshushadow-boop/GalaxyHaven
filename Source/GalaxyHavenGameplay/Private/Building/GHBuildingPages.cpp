@@ -1,4 +1,5 @@
 #include "Building/GHBuildingSync.h"
+#include "Building/GHBuildBaseline.h"
 #include "Building/GHBlueprintTypes.h"
 #include "Misc/Crc.h"
 
@@ -230,12 +231,23 @@ GH::Building::EPage GH::Building::FInbox::Append(const FGHBuildingPage& Page)
 void GH::Building::TraceBuildingState(TConstArrayView<FGHPlacedPart> Parts, int32 Revision)
 {
     if (!FParse::Param(FCommandLine::Get(), TEXT("GHTraceBuildSync"))) return;
+    const bool bCompareTopology = Baseline::Enabled();
     uint32 CRC = 0, PoseCRC = 0;
     for (const auto& Part : Parts)
     {
         const int32 Fields[] = {Part.Id, Part.FloorId, Part.Revision, int32(Part.Kind),
             Part.Contacts, Part.GroupId, Part.bRemoved, Part.BrokenSupports.Num()};
         CRC = FCrc::MemCrc32(Fields, sizeof(Fields), CRC);
+        // 跨轮比较允许单独复核世界姿态。基线模式把连接和组路径也放入严格对照的离散摘要。
+        if (bCompareTopology)
+        {
+            const int32 Topology[] = {Part.HostId,Part.LinkId,Part.Rotation,Part.ExtraSupports.Num(),Part.AssemblyPath.Num()};
+            CRC = FCrc::MemCrc32(Topology,sizeof(Topology),CRC);
+            if (!Part.ExtraSupports.IsEmpty())
+                CRC = FCrc::MemCrc32(Part.ExtraSupports.GetData(),Part.ExtraSupports.Num()*sizeof(int32),CRC);
+            if (!Part.AssemblyPath.IsEmpty())
+                CRC = FCrc::MemCrc32(Part.AssemblyPath.GetData(),Part.AssemblyPath.Num()*sizeof(int32),CRC);
+        }
         // 根变换的方向基不受四元数等价符号影响。毫米和十万分之一单位向量足以检出错层和错向。
         const auto Origin = Part.Floor.GetLocation() * 10.;
         const auto X = Part.Floor.GetUnitAxis(EAxis::X) * 100000.;

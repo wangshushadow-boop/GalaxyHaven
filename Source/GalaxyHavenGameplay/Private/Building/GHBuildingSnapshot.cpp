@@ -1,4 +1,5 @@
 #include "Building/GHBuildingState.h"
+#include "Building/GHBuildBaseline.h"
 #include "Building/GHBuildingReplica.h"
 #include "Building/GHBuildingWire.h"
 #include "Planet/GHHomeScene.h"
@@ -73,14 +74,18 @@ GH::Building::FPageResult UGHBuildingState::ReceivePage(GH::Building::FInbox& In
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building test reject snapshot rev=%d attempt=%d"),
             Revision, RecoveryCount + 1);
     }
+    Baseline::FSample Sample;
+    const int32 SceneCount = HomePieces.Num();
     const double Start = FPlatformTime::Seconds();
 #endif
     const auto Result = Status == EPage::Complete ?
         ReceiveBuildings(Inbox.Base, Inbox.Revision, Inbox.Records) : EApply::NeedSnapshot;
 #if WITH_DEV_AUTOMATION_TESTS
+    const double Duration = FPlatformTime::Seconds()-Start;
+    Sample.Finish(TEXT("replica"),-1,-1,Revision,int32(Result),SceneCount,Duration);
     if (FParse::Param(FCommandLine::Get(),TEXT("GHTraceBuildSync")))
         UE_LOG(LogTemp, Display, TEXT("StockPerf replica rev=%d records=%d result=%d elapsed_ms=%.4f"),
-            Revision,Inbox.Records.Num(),int32(Result),1000.*(FPlatformTime::Seconds()-Start));
+            Revision,Inbox.Records.Num(),int32(Result),1000.*Duration);
 #endif
     Inbox = {};
     int32 AppliedRevision = BuildRevision;
@@ -124,8 +129,17 @@ GH::Building::EApply UGHBuildingState::ReceiveBuildings(int32 Base, int32 Revisi
     }
 #endif
     TArray<int32> Changed;
+#if WITH_DEV_AUTOMATION_TESTS
+    Baseline::FStage ValidationTime(&Baseline::FSample::Validate);
+#endif
     const auto Result = ApplyRecords(Buildings, BuildRevision, Base, Revision, Records, &Changed);
+#if WITH_DEV_AUTOMATION_TESTS
+    ValidationTime.Stop();
+#endif
     if (Result != EApply::Applied) return Result;
+#if WITH_DEV_AUTOMATION_TESTS
+    Baseline::FStage InstallTime(&Baseline::FSample::Install);
+#endif
 
     // 删除记录仍占用原槽位。正常增量只还原变更件，保留姿态和形状未变的碰撞体。
     auto* Scene = ActiveScene();
@@ -149,6 +163,7 @@ GH::Building::EApply UGHBuildingState::ReceiveBuildings(int32 Base, int32 Revisi
     if (Scene && Scene->IsReady() && !SyncBuildings(*Scene, Changed))
         Scene->FailBuildingCollision();
 #if WITH_DEV_AUTOMATION_TESTS
+    InstallTime.Stop();
     TraceBuildingState(Buildings, BuildRevision);
 #endif
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building applied base=%d rev=%d records=%d parts=%d"),

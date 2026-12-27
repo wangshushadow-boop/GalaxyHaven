@@ -1,4 +1,5 @@
 #include "Building/GHConstructionInternal.h"
+#include "Building/GHBuildBaseline.h"
 #include "Building/GHBuildPreview.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHDragPlane.h"
@@ -245,6 +246,9 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
         return EPlacement::Stale;
     const auto& Bag = Inventory->GetSnapshot();
     const auto& Parts = State->Structures().Pieces();
+#if WITH_DEV_AUTOMATION_TESTS
+    GH::Building::Baseline::FPreview BaselinePreview{{},Intent.Action,Intent.Pattern,Plan,R,Parts.Num()};
+#endif
     if (Intent.Eye.ContainsNaN() || Intent.Aim.ContainsNaN() || !Intent.Aim.IsNormalized() ||
         !FMath::IsFinite(Intent.LengthCm) || Intent.LengthCm<0.) return EPlacement::Invalid;
 

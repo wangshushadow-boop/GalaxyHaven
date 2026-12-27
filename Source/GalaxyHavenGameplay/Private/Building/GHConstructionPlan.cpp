@@ -1,4 +1,5 @@
 #include "Building/GHConstructionInternal.h"
+#include "Building/GHBuildBaseline.h"
 #include "Building/GHBuildingLoad.h"
 #include "Building/GHBuildingGrid.h"
 #include "Building/GHBuildValidation.h"
@@ -23,6 +24,9 @@ namespace GH::Building::Construction
         if (Shortened) Roots.Add(Shortened->FloorId);
         auto Members = Load::Members(Roots,Parts,Load::GridFor(Parts,Rules));
         Members.Sort();
+#if WITH_DEV_AUTOMATION_TESTS
+        Baseline::FStage CopyTime(&Baseline::FSample::Copy);
+#endif
         TArray<FPiece> Model;
         Model.Reserve(Members.Num());
         for (int32 I : Members)
@@ -31,6 +35,9 @@ namespace GH::Building::Construction
             const auto& P = Parts[I];
             Model.Add(Shortened && P.Id == Shortened->Id ? *Shortened : P);
         }
+#if WITH_DEV_AUTOMATION_TESTS
+        CopyTime.Stop(Model.Num());
+#endif
         if (Model.IsEmpty()) return EPlacement::Ready;
         if (Shortened)
         {
@@ -73,10 +80,16 @@ namespace GH::Building::Construction
         // 试算直接使用受影响结构的副本。只有拖建需要跳过孤岛时才重新取一次原结构。
         const auto Check = [&](TSet<int32>* Unsupported)
         {
+#if WITH_DEV_AUTOMATION_TESTS
+            Baseline::FStage CopyTime(&Baseline::FSample::Copy);
+#endif
             TArray<FPiece> Existing;
             Existing.Reserve(Members.Num()+Out.Added.Num());
             for (int32 Index : Members)
                 if (!Retired.Contains(Index)) Existing.Add(Parts[Index]);
+#if WITH_DEV_AUTOMATION_TESTS
+            CopyTime.Stop(Existing.Num());
+#endif
             return Validation::CheckBatch(MoveTemp(Existing),Out.Added,Rules,Out.Problem,Unsupported);
         };
         TSet<int32> Unsupported;

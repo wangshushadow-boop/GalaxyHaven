@@ -1,4 +1,5 @@
 #include "Building/GHSupportIndex.h"
+#include "Building/GHBuildBaseline.h"
 #include "Algo/Unique.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHModulePlacement.h"
@@ -11,6 +12,11 @@ namespace GH::Building
     {
         UpdatedIndices.Reset();
         if (ChangedIds.IsEmpty()) return true;
+#if WITH_DEV_AUTOMATION_TESTS
+        Baseline::FStage ContactTime(&Baseline::FSample::Contacts);
+        auto* const Sample = Baseline::FSample::Current;
+        if (Sample) Sample->Scanned += Model.Num();
+#endif
         TSet<int32> Changed;
         for (const int32 Id : ChangedIds) Changed.Add(Id);
         // 只有改动件可能产生新接头。用它们建树，旧结构只查询一次，不重建整座建筑的树。
@@ -38,6 +44,9 @@ namespace GH::Building
         TMap<int32,FDelta> Deltas;
         for (int32 Index = 0; Index < Model.Num(); ++Index)
         {
+#if WITH_DEV_AUTOMATION_TESTS
+            if (Sample) ++Sample->Scanned;
+#endif
             const auto& Owner = Model[Index];
             if (Owner.Kind != EPart::Module || !Owner.Fixed()) continue;
             const bool bChanged = Changed.Contains(Owner.Id);
@@ -51,6 +60,9 @@ namespace GH::Building
                 const auto& P = Model[*J];
                 if (!P.Fixed()) continue; // 已离场的记录保留历史身份，不再参与分载。
                 // 钻损只使旧边不传力。截短将整个原接面移走后才删除其身份。
+#if WITH_DEV_AUTOMATION_TESTS
+                if (Sample) ++Sample->OldPairs;
+#endif
                 if (Module::HasContactGeometry(P,Owner,false)) continue;
                 if ((P.Drill.Edited() || Owner.Drill.Edited()) && Module::HasContactGeometry(P,Owner,true)) continue;
                 Deltas.FindOrAdd(Index).Remove.AddUnique(Other);
@@ -61,6 +73,9 @@ namespace GH::Building
             {
                 int32 A = Edited[J], B = Index;
                 if (A == B || (bChanged && A > B)) continue;
+#if WITH_DEV_AUTOMATION_TESTS
+                if (Sample) ++Sample->Pairs;
+#endif
                 const auto& P = Model[A];
                 const auto& Q = Model[B];
                 // 服务端提交和客户端接收共用同一查重规则，部分穿插继续建立接头。

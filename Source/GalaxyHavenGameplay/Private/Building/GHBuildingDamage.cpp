@@ -1,4 +1,5 @@
 #include "Building/GHBuildingState.h"
+#include "Building/GHBuildBaseline.h"
 #include "Building/GHBuildPreview.h"
 #include "Building/GHModuleDamage.h"
 #include "Building/GHModuleGround.h"
@@ -15,7 +16,13 @@ bool UGHBuildingState::BreakJoint(int32 UpperId, int32 LowerId, int32 JointIndex
     if (SelectJoint(HomePieces, HomePieces[Index], JointIndex, Selected, nullptr, &Cut) != EPlacement::Ready ||
         Selected != LowerId || Cut.Num() > FGHBrokenFace::MaxFaces - HomePieces[Index].BrokenFaces.Num())
         return false;
+#if WITH_DEV_AUTOMATION_TESTS
+    Baseline::FStage CopyTime(&Baseline::FSample::Copy);
+#endif
     auto Pending = HomePieces;
+#if WITH_DEV_AUTOMATION_TESTS
+    CopyTime.Stop(Pending.Num());
+#endif
     if (Cut.IsEmpty()) Pending[Index].BrokenSupports.Add(LowerId);
     else Pending[Index].BrokenFaces.Append(Cut);
     return ResolveSupports(Pending, {Index});
@@ -49,7 +56,13 @@ EPlacement UGHBuildingState::Drill(const UGHBuildingBox& Box, int32 TargetId, FV
 #endif
         return Status;
     }
+#if WITH_DEV_AUTOMATION_TESTS
+    Baseline::FStage CopyTime(&Baseline::FSample::Copy);
+#endif
     auto Pending = HomePieces;
+#if WITH_DEV_AUTOMATION_TESTS
+    CopyTime.Stop(Pending.Num());
+#endif
     auto& Next = Pending[Index];
     if (!Next.CutLocal(Part.Pose().InverseTransformPosition(Point), Radius)) return EPlacement::NoChange;
     Next.bRemoved = Next.Drill.Remaining <= 0;
@@ -82,7 +95,13 @@ EPlacement UGHBuildingState::HitModules(int32 Index, FVector Point, int32 Power,
     }
     if (Removed)
     {
+#if WITH_DEV_AUTOMATION_TESTS
+        Baseline::FStage CopyTime(&Baseline::FSample::Copy);
+#endif
         auto Pending = HomePieces;
+#if WITH_DEV_AUTOMATION_TESTS
+        CopyTime.Stop(Pending.Num());
+#endif
         for (int32 I = 0; I < Changed.Num(); ++I) Pending[Changed[I]] = MoveTemp(Hits[I]);
         if (!ResolveSupports(Pending, MoveTemp(Changed), {}, BlastCenter)) return EPlacement::Stale;
     }

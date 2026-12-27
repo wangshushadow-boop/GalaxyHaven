@@ -1,5 +1,6 @@
 """逐例重启专用服和两个独立图形客户端，验证动作、营地、背包和建造。"""
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -47,8 +48,8 @@ SERVER_CASES = {
 }
 
 
-def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traffic=False, quick=False):
-    args = (port, lag_ms, variance_ms, max_fps, build_traffic, quick)
+def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traffic=False, quick=False, baseline=None):
+    args = (port, lag_ms, variance_ms, max_fps, build_traffic, quick, baseline)
     if case in ("Catalog", "CatalogLateJoin"):
         # 容量覆盖最大单笔用料 4。晚加入后通过交易占用空间，验证第二单的领取边界。
         tuning = secrets.token_hex(16).upper()
@@ -211,7 +212,7 @@ def wait_for_tests(tests, processes):
     return not failed
 
 
-def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic, quick=False,
+def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic, quick=False, baseline=None,
                 profiles=None, tuning=None, settings=None, reload_settings=False):
     if case == "DebugWorld":
         from verify_debug_bridge import verify_world
@@ -277,6 +278,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             args.append("-LogCmds=LogNetTraffic Log")
         if case in BUILDING or case == "BuildingServer":
             args.append("-GHTraceBuildSync")
+            if baseline:
+                args.append("-GHBuildBaseline")
         if case == "HitFeedback" and os.environ.get("GH_HIT_SOAK") == "1":
             args.append("-GHHitSoak")
         if case in ("HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel"):
@@ -384,8 +387,17 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                     print(path.name, "未确认延迟模拟已启用")
                     return False
             print(f"专用服和客户端均已启用发包延迟 {lag_ms} 毫秒", flush=True)
-        return verify_results(session, case, clients, ticket=ticket, second=second,
-                              build_traffic=build_traffic)
+        if not verify_results(session, case, clients, ticket=ticket, second=second, build_traffic=build_traffic):
+            return False
+        if baseline:
+            from building_baseline import capture
+            output, config = baseline
+            try:
+                print("建造基线", capture(session, case, clients, output, config), flush=True)
+            except (ValueError, OSError) as error:
+                print(case, "未保存建造基线", error, flush=True)
+                return False
+        return True
     finally:
         for process in reversed(processes):
             if process.poll() is None:
@@ -403,6 +415,7 @@ if __name__ == "__main__":
     parser.add_argument("--variance-ms", type=int, default=0, help="发包延迟的上下浮动量（毫秒）")
     parser.add_argument("--max-fps", type=int, default=0, help="客户端帧率上限，零表示沿用引擎设置")
     parser.add_argument("--build-traffic", action="store_true", help="从专服日志统计建筑增量与快照 RPC 的字节数")
+    parser.add_argument("--build-baseline", type=Path, metavar="DIR", help="将通过验收的建造用例逐一写入新基线目录")
     args = parser.parse_args()
     if not 0 <= args.variance_ms <= args.lag_ms or args.max_fps < 0:
         parser.error("帧率与延迟不能为负数，浮动量需介于零和发包延迟之间")
@@ -412,6 +425,24 @@ if __name__ == "__main__":
     scenarios = ("Server", "ContactServer", "TrainingServer", "WildServer", "WildCombat", *JOURNEY, *PREVIOUS)
     failed = []
     cases = args.cases or (QUICK_CASES if args.quick else scenarios)
+    baseline = None
+    if args.build_baseline:
+        supported = ("BuildingServer", *BUILDING)
+        cases = args.cases or supported
+        if not set(cases).issubset(supported) or len(set(cases)) != len(cases):
+            parser.error("建造基线仅接受不重复的用例 " + " ".join(supported))
+        tools = workspace.resolve(json.loads(read_log(ROOT / "dependencies.yaml"))["gametools"], "GAMETOOLS_ROOT")
+        versions = {}
+        for name, path in (("GalaxyHaven", ROOT), ("GameTools", tools)):
+            revision = workspace.git(path, "rev-parse", "HEAD")
+            versions[name] = revision + ("+dirty" if workspace.git(path, "status", "--porcelain") else "")
+        try:
+            args.build_baseline.mkdir(parents=True, exist_ok=False)
+        except OSError as error:
+            parser.error(f"请指定新的建造基线目录 {error}")
+        baseline = args.build_baseline, dict(versions=versions, cases=sorted(cases), platform=host.name, seed=2026,
+            lag_ms=args.lag_ms, variance_ms=args.variance_ms, max_fps=args.max_fps,
+            build_traffic=args.build_traffic, quick=args.quick, wide=os.environ.get("GH_TEST_WIDE") == "1")
     if args.quick:
         print("快速回归", *cases, flush=True)
     for case in cases:
@@ -421,7 +452,7 @@ if __name__ == "__main__":
             parser.error(f"未知测试 {case}")
         # 蓝图参数与单件建造共用同一组授权、版本和双端回归。
         if not run_case(binary, case, args.port,
-                        args.lag_ms, args.variance_ms, args.max_fps, args.build_traffic, args.quick):
+                        args.lag_ms, args.variance_ms, args.max_fps, args.build_traffic, args.quick, baseline):
             failed.append(case)
     print("失败用例", failed)
     sys.exit(bool(failed))

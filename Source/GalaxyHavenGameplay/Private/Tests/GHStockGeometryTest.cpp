@@ -1,6 +1,7 @@
 #include "Building/GHPartShape.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Building/GHBuildBaseline.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHConstructionInternal.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -41,6 +42,42 @@ namespace GH::Building::StockTests
     {
         return Module::ContactFace(A,B);
     }
+
+    // 同一根 4 m 方材，按 20 cm 间隔在侧面开槽。单独保留切断整截面的对照。
+    static bool MeasureCuts(int32 Count, bool bThrough)
+    {
+        constexpr int32 Warmup = 3, Samples = 40;
+        const double Radius = bThrough ? 22. : 10.;
+        const int32 Volume = 160000 - (bThrough ? 8000 : Count*500);
+        TArray<double> Times;
+        double First = 0.;
+        int32 Boxes = 0;
+        for (int32 I = -Warmup-1; I < Samples; ++I)
+        {
+            auto Stock = Piece(1,EGHShape::Rod4,FVector::ZeroVector);
+            const double Start = FPlatformTime::Seconds();
+            FVector Center = FVector::ZeroVector;
+            for (int32 J = 0; J < Count; ++J)
+            {
+                Center = bThrough ? FVector::ZeroVector : FVector(10.,0.,20.*J-150.);
+                if (!Stock.CutLocal(Center,Radius)) return false;
+            }
+            const bool bConnected = Stock.Drill.Connected();
+            const double Ms = 1000.*(FPlatformTime::Seconds()-Start);
+            if (bConnected == bThrough || Module::VolumeCm3(Stock) != Volume) return false;
+            const auto Shape = Stock.Drill;
+            if (Stock.CutLocal(Center,Radius) || Stock.Drill != Shape) return false;
+            Boxes = Stock.BoxCount();
+            if (I == -Warmup-1) First = Ms;
+            if (I >= 0) Times.Add(Ms);
+        }
+        Times.Sort();
+        UE_LOG(LogTemp,Display,TEXT("StockPerf drill cuts=%d through=%d boxes=%d volume_cm3=%d connected=%d ")
+            TEXT("warmup=%d n=%d first_ms=%.6f median_ms=%.6f p95_ms=%.6f max_ms=%.6f"),
+            Count,int32(bThrough),Boxes,Volume,int32(!bThrough),Warmup,Samples,First,
+            .5*(Times[(Samples-1)/2]+Times[Samples/2]),Times[(Samples*95+99)/100-1],Times.Last());
+        return true;
+    }
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHStockGeometryTest,"GalaxyHaven.Building.StockGeometry",
@@ -51,6 +88,13 @@ bool FGHStockGeometryTest::RunTest(const FString&)
 {
     using namespace GH::Building;
     using namespace GH::Building::StockTests;
+    if (Baseline::Enabled())
+    {
+        for (int32 Count : {1,8,16})
+            if (!TestTrue(FString::Printf(TEXT("侧切 %d 次的体积、连通与重复切削"),Count),MeasureCuts(Count,false)))
+                return false;
+        if (!TestTrue(TEXT("切断截面的两段余料不连通"),MeasureCuts(1,true))) return false;
+    }
     {
         using namespace Module::Solid;
         using gametools::math::signed_area;

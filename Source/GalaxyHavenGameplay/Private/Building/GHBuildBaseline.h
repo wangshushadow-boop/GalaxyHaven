@@ -1,0 +1,56 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Building/GHConstruction.h"
+
+struct FGHInventorySnapshot;
+namespace gametools::destruction { struct CollapsePlan; }
+
+namespace GH::Building::Baseline
+{
+    bool Enabled();
+    uint32 InventoryDigest(const FGHInventorySnapshot& Snapshot);
+
+    // 每次本地预览、专服裁决或副本应用各记一条。专服内部复算归到本次裁决。
+    struct FSample
+    {
+        static thread_local FSample* Current;
+        double Start = 0.;
+        double Contacts = 0., Structure = 0., Commit = 0., Copy = 0., Validate = 0., Install = 0.;
+        int64 Copied = 0, Scanned = 0, Pairs = 0, OldPairs = 0, Nodes = 0, Edges = 0, Rounds = 0;
+        int32 Added = 0, Updated = 0, Retired = 0, Reused = 0, Skipped = 0, Shortage = 0, Risk = 0;
+        uint32 PlanDigest = 0, Fracture = 0, BeforeStock = 0, AfterStock = 0;
+
+        FSample();
+        ~FSample();
+        void Record(const FConstructionPlan& Plan, const FGHBuildRequest& Actual);
+        void RecordCollapse(const gametools::destruction::CollapsePlan& Plan);
+        void Finish(const TCHAR* Phase, int32 Action, int32 Pattern, int32 Revision, int32 Result,
+            int32 World, double Elapsed);
+    };
+
+    // 只读借用返回值，涵盖提前拒绝。预览未经过裁决，结果字段用 -1。
+    struct FPreview
+    {
+        FSample Sample;
+        EGHBuildAction Action;
+        EGHBuildPattern Pattern;
+        const FConstructionPlan& Plan;
+        const FGHBuildRequest& Actual;
+        int32 World;
+        ~FPreview();
+    };
+
+    struct FStage
+    {
+        explicit FStage(double FSample::* Field);
+        ~FStage() { Stop(); }
+        void Stop(int32 Copied = 0);
+    private:
+        double* Total;
+        double Begin;
+    };
+}
+#endif
