@@ -1,5 +1,6 @@
 #include "Action/GHActions.h"
 #include "Combat/GHTrainingBeast.h"
+#include "Engine/World.h"
 #include "Planet/GHPlanetCharacter.h"
 #include <gametools/combat/contact.hpp>
 #include <gametools/combat/hit_window.hpp>
@@ -7,7 +8,7 @@
 bool UGHActions::StartTraining(EGHMotion Move, AGHTrainingBeast& Beast)
 {
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (!Pawn.HasAuthority() || !UGHTrainingRules::PracticeEnabled() ||
+    if (!Pawn.HasAuthority() || bCommittingMelee || !UGHTrainingRules::PracticeEnabled() ||
         (Move != EGHMotion::Guard && Move != EGHMotion::MultiHit)) return false;
     if (Authoritative.PressId || Authoritative.QueuedId || !Allows(Move) ||
         Pawn.HeldItem() != EGHHeldItem::Empty || !Beast.Brain || !Beast.Health() || !Beast.CanReach(Pawn))
@@ -33,8 +34,11 @@ bool UGHActions::StartTraining(EGHMotion Move, AGHTrainingBeast& Beast)
     }
     if (Active.Instance)
     {
+        const int32 Serial = Authoritative.Serial;
+        const int32 Encounter = Beast.Encounter();
         AdvanceMelee(Now(), true);
-        if (!Beast.Health()) return false;
+        if (!IsValid(this) || !IsValid(&Pawn) || Authoritative.Serial != Serial || !IsValid(&Beast) ||
+            Beast.Encounter() != Encounter || !Beast.Health() || !Beast.CanReach(Pawn)) return false;
     }
     Publish(Frame);
     if (Move == EGHMotion::MultiHit)
@@ -62,15 +66,19 @@ void UGHActions::AdvanceSwing()
 {
     using namespace gametools::combat;
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (!Pawn.HasAuthority() || !Swing.Serial) return;
-    if (Authoritative.Motion != EGHMotion::MultiHit || Authoritative.Serial != Swing.Serial ||
-        LifeId != Swing.Life || !Pawn.IsPlayerControlled() || Pawn.Health() <= 0 ||
-        Pawn.GetTraversal() != EGHTraversal::None || Pawn.Mount().IsMounted() ||
-        Pawn.HeldItem() != EGHHeldItem::Empty)
+    if (!Pawn.HasAuthority() || !Swing.Serial || bCommittingMelee) return;
+    const int32 Serial = Swing.Serial;
+    const auto CheckSwing = [&]
     {
+        if (!IsValid(this) || !IsValid(&Pawn) || Swing.Serial != Serial) return false;
+        if (Authoritative.Motion == EGHMotion::MultiHit && Authoritative.Serial == Serial &&
+            LifeId == Swing.Life && Pawn.IsPlayerControlled() && Pawn.Health() > 0 &&
+            Pawn.GetTraversal() == EGHTraversal::None && !Pawn.Mount().IsMounted() &&
+            Pawn.HeldItem() == EGHHeldItem::Empty) return true;
         Clear();
-        return;
-    }
+        return false;
+    };
+    if (!CheckSwing()) return;
 
     // 不能用 Current() 判断尾帧，低帧率下可能一次跨过两个窗口甚至整个动作。
     const auto& Rules = Swing.Rules;
@@ -85,7 +93,9 @@ void UGHActions::AdvanceSwing()
         return;
     }
     Swing.ProgressMs = End;
-    const int32 Serial = Swing.Serial;
+    TGuardValue<bool> Committing(bCommittingMelee, true);
+    // 同一帧跨过两段也只推进一次燃烧。目标和遭遇代次在 TrySegment 逐个复核。
+    if (Result.count && GH::Combat::PrepareSight(*GetWorld()) && !CheckSwing()) return;
     for (size_t I = 0; I < Result.count; ++I)
     {
         // 首轮使用固定接触点。每个非空切片重新检查可达性，遮挡不消耗本段机会。
@@ -109,7 +119,7 @@ bool UGHActions::TrySegment(FSwingTarget& Target, uint32 Segment)
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     auto* Beast = Target.Beast.Get();
     if ((Target.HitMask & Bit) || !Beast || Beast->Encounter() != Target.Encounter ||
-        !Beast->Brain || !Beast->Health() || !Beast->CanReach(Pawn)) return false;
+        !Beast->Brain || !Beast->Health() || !Beast->CanReach(Pawn) || !Beast->SettlePoison()) return false;
 
     const DamagePart Parts[]{{Swing.Rules.Power}};
     const auto Result = resolve_contact({Parts}, {Beast->Health()}, {}, {});
@@ -120,8 +130,7 @@ bool UGHActions::TrySegment(FSwingTarget& Target, uint32 Segment)
     auto Event = FGHImpactEvent::Contact(Pawn, *Beast, EGHImpactSource::Practice, Beast->GetActorLocation(),
         (Pawn.GetActorLocation() - Beast->GetActorLocation()).GetSafeNormal());
     Event.Segment = uint8(Segment);
-    Event.Damage(Result.hit);
-    Beast->ApplyHit(Pawn, Result.hit, Event.Source);
-    PublishImpact(Event);
+    Beast->CommitHit(Pawn, Result.hit, Event);
+    if (IsValid(&Pawn)) PublishImpact(Event);
     return true;
 }

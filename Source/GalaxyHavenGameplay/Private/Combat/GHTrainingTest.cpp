@@ -4,6 +4,7 @@
 #include "Abilities/GHAbilities.h"
 #include "Abilities/GHSkillCatalog.h"
 #include "AbilitySystemComponent.h"
+#include "Combat/GHBeastAI.h"
 #include "Components/BoxComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/Engine.h"
@@ -16,6 +17,8 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 #include "Misc/ScopeExit.h"
+#include "StateTree.h"
+#include "StateTreeExecutionContext.h"
 #include "TimerManager.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -61,16 +64,20 @@ bool FGHTrainingTest::RunTest(const FString&)
     const FVector Position = GH::Planet::HomeCenter + FVector(0,0,30000);
     auto* Player = World->SpawnActor<APlayerController>();
     auto* Walker = World->SpawnActor<AGHPlanetCharacter>(Position, FRotator::ZeroRotator);
-    AGHTrainingBeast* Beast = nullptr;
+    auto* Camp = World->SpawnActor<AGHFieldStation>();
     AActor* Stage = World->SpawnActor<AActor>();
     ON_SCOPE_EXIT
     {
-        if (IsValid(Beast)) Beast->Destroy();
+        if (IsValid(Camp))
+        {
+            if (IsValid(Camp->Beast)) Camp->Beast->Destroy();
+            Camp->Destroy();
+        }
         if (IsValid(Walker)) Walker->Destroy();
         if (IsValid(Player)) Player->Destroy();
         if (IsValid(Stage)) Stage->Destroy();
     };
-    if (!TestTrue(TEXT("创建临时测试角色"), Player && Walker && Stage)) return false;
+    if (!TestTrue(TEXT("创建临时测试角色和营地"), Player && Walker && Stage && Camp)) return false;
 
     const auto AddBox = [Stage](const FVector& Center, const FVector& Extent)
     {
@@ -87,9 +94,16 @@ bool FGHTrainingTest::RunTest(const FString&)
     Player->Possess(Walker);
     if (!TestTrue(TEXT("服务端已控制"), Walker->GetController() == Player && Walker->Health() == 100 &&
         Walker->Stamina() == 100 && !Walker->KnowsDash(DefaultDash))) return false;
-    Beast = AGHTrainingBeast::SpawnNear(*Walker);
+    TestTrue(TEXT("无效编号和野外物种召唤失败不占用营地"),
+        Camp->SummonBeast(*Walker, 0) == EGHResult::Missing &&
+        Camp->SummonBeast(*Walker, 6101) == EGHResult::Missing && !Camp->Beast);
+    if (!TestTrue(TEXT("营地首次召唤"),
+        Camp->SummonBeast(*Walker, GH::Quests::DefaultMonster) == EGHResult::Success)) return false;
+    auto* Beast = Camp->Beast.Get();
     if (!TestNotNull(TEXT("训练兽选择可见地表"), Beast)) return false;
-    if (!TestTrue(TEXT("专用服启动状态树"), Beast->Brain && Beast->IsActorTickEnabled())) return false;
+    if (!TestTrue(TEXT("专用服启动状态树且已有目标不能重复召唤"),
+        Beast->Brain && Beast->IsActorTickEnabled() && Beast->Encounter() == 1 &&
+        Camp->SummonBeast(*Walker, GH::Quests::DefaultMonster) == EGHResult::Already && Camp->Beast == Beast)) return false;
     // 专服夹具明确站在拳击范围内，实际召唤与移动仍由双端键鼠用例覆盖。
     Beast->SetActorLocation(Position + FVector(135,0,0));
     Player->SetControlRotation(FRotator::ZeroRotator);
@@ -505,8 +519,8 @@ bool FGHTrainingTest::RunTest(const FString&)
     {
         constexpr int32 Variant = 6091;
         constexpr int32 Original = GH::Quests::DefaultMonster;
-        TestTrue(TEXT("无效编号和重复召唤不更换遭遇"), !AGHTrainingBeast::SpawnNear(*Walker, 0) &&
-            !Beast->ChangeMonster(0) && !Beast->ChangeMonster(Original) &&
+        TestTrue(TEXT("无效编号、野外物种和重复召唤不更换营地遭遇"),
+            !Beast->ChangeMonster(0) && !Beast->ChangeMonster(6101) && !Beast->ChangeMonster(Original) &&
             Beast->MonsterId() == Original && Beast->Encounter() == 2 && Beast->Health() == 120);
         if (!TestTrue(TEXT("空闲时换成巡猎兽，旧按压不能命中新代次"), PressFor(22, 200) &&
             Beast->ChangeMonster(Variant) && Beast->MonsterId() == Variant && Beast->Encounter() == 3 &&
@@ -515,7 +529,7 @@ bool FGHTrainingTest::RunTest(const FString&)
             Beast->Participants.Num() == 1 && Beast->Health() == 60 && Beast->Encounter() == 3)) return false;
         Moves.Clear();
         TestTrue(TEXT("反击按巡猎兽预警时的威力结算"), Until(Phase::Windup) &&
-            Beast->Warning && Beast->Warning->CounterPower == 5 && Until(Phase::Strike) && Walker->Health() == 95);
+            Beast->Warning && Beast->CounterInput().Power == 5 && Until(Phase::Strike) && Walker->Health() == 95);
         if (!TestTrue(TEXT("倒地期间不能切换怪物提前刷新"), PressFor(24, 1200) && Release(24) &&
             Beast->Phase() == Phase::Down && !Beast->ChangeMonster(Original) && Beast->Encounter() == 3)) return false;
         Moves.Clear();
@@ -549,9 +563,8 @@ bool FGHTrainingTest::RunTest(const FString&)
         };
         const auto Ranged = [&](int32 Damage, EGHImpactSource Source = EGHImpactSource::Arrow)
         {
-            using namespace gametools::combat;
-            const DamagePart Parts[]{{Damage}};
-            Distant->ApplyHit(*Walker, resolve_strike({Parts}, {Distant->Health()}), Source);
+            auto Event = FGHImpactEvent::Contact(*Walker, *Distant, Source, Distant->GetActorLocation(), FVector::ForwardVector);
+            TestTrue(TEXT("远程直击只按实际伤害登记贡献"), Distant->Strike(*Walker, Damage, Event));
         };
         const auto Run = [&](int32 Steps)
         {
@@ -626,6 +639,7 @@ bool FGHTrainingTest::RunTest(const FString&)
         const double Armor = Tuning->Baseline(EGHParam::ArmorDefense);
         ON_SCOPE_EXIT { Tuning->SetBaseline(EGHParam::ArmorDefense, Armor); };
         Tuning->SetBaseline(EGHParam::ArmorDefense, 0);
+        TestFalse(TEXT("普通反击不提供练习护甲"), Beast->CounterInput().PracticeArmor.IsSet());
         Walker->Hands().SetWorn(1u << 1, false);
         const int32 Energy = Walker->Stamina();
         Walker->ReceiveCounterattack(*Beast);
@@ -635,6 +649,14 @@ bool FGHTrainingTest::RunTest(const FString&)
     }
 
     // 以下练习固定在同一世界时刻。每组重置资源和朝向，只调整服务器动作起点。
+    {
+        const double Armor = Tuning->Baseline(EGHParam::ArmorDefense);
+        ON_SCOPE_EXIT { Tuning->SetBaseline(EGHParam::ArmorDefense, Armor); };
+        Tuning->SetBaseline(EGHParam::ArmorDefense, 0);
+        const auto Input = Beast->CounterInput();
+        TestTrue(TEXT("练习护甲设为零仍属于练习反击"), Input.PracticeArmor && *Input.PracticeArmor == 0 &&
+            Input.Volley == Beast->Counterattacks());
+    }
     using Outcome = EGHDefenseOutcome;
     FGHGuardRules Guard;
     TestTrue(TEXT("局部切面含正面边界，排除背面和退化投影"),
@@ -660,7 +682,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     };
     const auto Counter = [&]
     {
-        Beast->Warned.Add(AGHTrainingBeast::FParticipant{Walker, Moves.Life(), true});
+        Beast->Warned.Emplace(*Walker, true);
         const int32 Volley = Beast->Counterattacks() + 1;
         Beast->Retaliate();
         Beast->Retaliate();
@@ -716,7 +738,8 @@ bool FGHTrainingTest::RunTest(const FString&)
     Counter();
     TestFalse(TEXT("已失衡不重复触发"), Moves.LastCounter().bStaggered);
     ResetPlayer(9);
-    TestTrue(TEXT("破防倒地前举盾"), Moves.StartTraining(M::Guard, *Beast));
+    GH::Combat::GrantRiposte(*Walker, FGHGuardRules{});
+    TestTrue(TEXT("破防倒地前举盾"), Walker->RiposteReady() && Moves.StartTraining(M::Guard, *Beast));
     Frame.StartedMs = Time - 100;
     System->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), 1);
     const int32 Life = Moves.Life();
@@ -726,10 +749,10 @@ bool FGHTrainingTest::RunTest(const FString&)
         TestEqual(TEXT("本次生命使用指定快跑速度"),Walker->DebugSprint(),825.f);
     }
     Counter();
-    TestTrue(TEXT("破防致命优先倒地，实际只扣一血"), Moves.LastCounter().bDowned &&
+    TestTrue(TEXT("破防致命优先倒地，清除反击且实际只扣一血"), !Walker->RiposteReady() && Moves.LastCounter().bDowned &&
         !Moves.LastCounter().bStaggered && Moves.LastCounter().Applied == 1 && Walker->Stamina() == 0 &&
         Moves.Current() == M::Idle && !Moves.StartTraining(M::Guard, *Beast));
-    Beast->Warned.Add(AGHTrainingBeast::FParticipant{Walker, Life, true});
+    Beast->Warned.Emplace(*Walker, true);
     Walker->ReturnToLanding();
     Walker->ReturnToLanding();
     Beast->Retaliate();
@@ -765,7 +788,7 @@ bool FGHTrainingTest::RunTest(const FString&)
             return Store->Apply(Batch,false).Ok();
         };
         Beast->Participants.Reset();
-        Beast->Participants.Add(AGHTrainingBeast::FParticipant{Walker, Moves.Life(), true});
+        Beast->Participants.Emplace(*Walker, true);
         Beast->SensePlayers();
         Beast->StartWarning();
         TestTrue(TEXT("预警中修改护甲"),Set(EGHParam::ArmorDefense,5));
@@ -919,6 +942,29 @@ bool FGHTrainingTest::RunTest(const FString&)
     Frame.Serial = MAX_int32;
     TestTrue(TEXT("权威序号耗尽不能复用"), !Moves.StartTraining(M::MultiHit, *Beast) &&
         Frame.Serial == MAX_int32 && !Moves.Swing.Serial);
+    auto* Replacement = World->SpawnActor<APlayerController>();
+    if (!TestNotNull(TEXT("接管同一角色的控制器"), Replacement)) return false;
+    const AGHTrainingBeast::FParticipant Original(*Walker, true);
+    Player->UnPossess();
+    Replacement->Possess(Walker);
+    TestTrue(TEXT("新控制器不继承原玩家的命中贡献和预警"),
+        Walker->GetController() == Replacement && !Original.Get() &&
+        !(Original == AGHTrainingBeast::FParticipant(*Walker, true)));
+    Replacement->UnPossess();
+    Replacement->Destroy();
+    Player->Possess(Walker);
+    TestTrue(TEXT("同一玩家和生命代次的原贡献仍可识别"), Original.Get() == Walker);
+
+    const int32 LastEncounter = Beast->Encounter();
+    {
+        FStateTreeExecutionContext Context(*Beast, *Beast->Brain->Tree, Beast->Brain->Data);
+        Context.Stop();
+    }
+    AddExpectedErrorPlain(TEXT("训练兽状态树意外终止"));
+    Beast->Tick(0.f);
+    TestTrue(TEXT("状态树终止释放目标，再次召唤不复用旧遭遇号"),
+        !IsValid(Beast) && !Camp->Beast && Camp->SummonBeast(*Walker, GH::Quests::DefaultMonster) == EGHResult::Success &&
+        Camp->Beast->Encounter() == LastEncounter + 1 && Camp->Beast->IsActorTickEnabled());
     return true;
 }
 #endif

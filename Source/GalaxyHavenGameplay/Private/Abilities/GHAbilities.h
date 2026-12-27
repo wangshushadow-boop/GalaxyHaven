@@ -6,6 +6,16 @@
 #include "Settings/GHRuleDefaults.h"
 #include "GHAbilities.generated.h"
 
+class AGHPlanetCharacter;
+struct FGHGuardRules;
+
+namespace GH::Combat
+{
+    void GrantRiposte(AGHPlanetCharacter& Character, const FGHGuardRules& Guard);
+    void ClearRiposte(AGHPlanetCharacter& Character);
+    int32 ConsumeRiposte(AGHPlanetCharacter& Character, int32 BasePower);
+}
+
 namespace GH::Skills
 {
     inline const FName DashRootMotion(TEXT("GHDash"));
@@ -31,6 +41,14 @@ public:
     UFUNCTION()
     void OnRep_Stamina(const FGameplayAttributeData& Old);
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
+};
+
+UCLASS()
+class UGHRiposte final : public UGameplayEffect
+{
+    GENERATED_BODY()
+public:
+    UGHRiposte();
 };
 
 UCLASS()

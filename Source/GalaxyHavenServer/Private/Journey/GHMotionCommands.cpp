@@ -79,6 +79,10 @@ namespace GH::Journey::Server
     EGHResult ExecuteMotion(ERoute Kind, AGHPlanetCharacter& Player, const FGHJourneyRequest& Intent,
         AGHFieldStation* Camp, const FGHSkillBook& Skills)
     {
+        // 空手按压、松手和练习起招会先校验目标是否可达。
+        const bool bCheckSight = Kind == ERoute::Training || (Kind == ERoute::Melee &&
+            Intent.Action != A::CancelCharge && (Intent.Motion.WildTarget || Intent.Motion.TrainingTarget));
+        if (bCheckSight && GH::Combat::PrepareSight(*Player.GetWorld()) && !IsValid(&Player)) return R::Stale;
         switch (Kind)
         {
         case ERoute::Melee: return MeleeAction(Player, Intent, Camp);

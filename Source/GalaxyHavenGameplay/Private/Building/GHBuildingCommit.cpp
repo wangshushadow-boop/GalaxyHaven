@@ -74,7 +74,7 @@ bool UGHBuildingState::Commit(const FBuildingCommit& Edit, TFunctionRef<bool()> 
         if (!Group) return false;
         Spawned.Add(Group);
         const auto& Root = Edit.Parts[Members[0]];
-        Group->Prepare(Root, Members.Num());
+        Group->Prepare(Root, Members.Num(), Edit.Source ? Edit.Source->FromFire() : bAdvancingBurns);
         if (Edit.Source)
         {
             const auto Relative = Root.Pose().GetRelativeTransform(Edit.Parts[0].Pose());
@@ -118,11 +118,16 @@ bool UGHBuildingState::Commit(const FBuildingCommit& Edit, TFunctionRef<bool()> 
         const int32 I = Edit.Indices[Slot];
         auto& Part = Edit.Parts[Slot];
         if (I == HomePieces.Num()) HomePieces.AddDefaulted();
+        // 改挂地基时即使能复用碰撞体，旧授权也已终止。
+        if (!Burns.IsEmpty() && (HomePieces[I].Body != Part.Body || HomePieces[I].FloorId != Part.FloorId ||
+            Part.ModuleDamage < HomePieces[I].ModuleDamage))
+            Extinguish(HomePieces[I].Id);
         if (auto* Old = HomePieces[I].Body.Get(); Old && Old != Part.Body.Get()) Scene->RemoveBuilding(*Old);
         HomePieces[I] = MoveTemp(Part);
     }
     ++BuildRevision;
     UpdateBuildingGrid(Edit.Indices);
+    if (!Burns.IsEmpty() && !Edit.Source && !bAdvancingBurns) RecheckBurns();
     RecordDelta(Edit.Indices);
     verify(SyncBuildings(*Scene, Edit.Indices));
     for (auto* Group : Spawned)

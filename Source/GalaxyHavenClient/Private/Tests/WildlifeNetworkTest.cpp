@@ -55,11 +55,13 @@ namespace GH::WildlifeTests
                     const auto* Beast = Pair.Value.Get();
                     const auto* Definition = Beast->Definition();
                     if (!Definition) return false;
-                    if (!Definition->bWild || Definition->Health != Beast->HealthLimit())
+                    if (Definition->Site != EGHMonsterSite::Field || Definition->Health != Beast->HealthLimit())
                         return Fail(TEXT("野兽的定义或初始生命与目录不符"));
+                    if (Definition->Brain != EGHMonsterBrain::None)
+                        return Fail(TEXT("客户端不应收到野兽策略"));
                     Species.Add(Beast->MonsterId());
                 }
-                if (!Species.Contains(6101) || !Species.Contains(6102)) return Fail(TEXT("缺少同一行为的另一种野兽"));
+                if (!Species.Contains(6101) || !Species.Contains(6102)) return Fail(TEXT("野外种群缺少荒原狼或岩背狼"));
                 Seen = Current;
                 UE_LOG(LogTemp, Display, TEXT("NetworkWildlife ready count=%d"), Seen.Num());
             }

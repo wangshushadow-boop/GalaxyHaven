@@ -1,6 +1,22 @@
 #pragma once
 
 #include "Journey/GHJourney.h"
+#include "Journey/GHQuestCatalog.h"
+
+// Encounter 标识单只怪物的生命。Serial 是同一来源内所有受益者共享的击败序号。
+struct FDefeatEvent
+{
+    EGHMonsterSite Site = EGHMonsterSite::None;
+    int32 MonsterId = 0;
+    int32 Encounter = 0;
+    int32 Serial = 0;
+};
+
+struct FDefeatEligibility
+{
+    bool bDrop = false;
+    bool bCredit = false;
+};
 
 class FGHQuestRewards
 {
@@ -9,7 +25,7 @@ public:
 
 private:
     friend class FGHQuestRewardsTest;
-    friend class UGHWildlife;
-    static bool GrantDefeat(UGHJourney& Session, const struct FGHQuestCatalog& Catalog,
-        int32 MonsterId, int32 Encounter, int32 PlayerId, uint64 Seed, bool bWild = false);
+    friend class FGHFieldHunt;
+    static bool GrantDefeat(UGHJourney& Session, const FGHQuestCatalog& Catalog,
+        const FDefeatEvent& Event, int32 PlayerId, FDefeatEligibility Eligibility, uint64 Seed);
 };

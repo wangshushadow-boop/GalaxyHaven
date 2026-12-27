@@ -7,6 +7,7 @@
 #include "Debug/GHDebug.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
+#include "TimerManager.h"
 
 AGHHomeScene* UGHBuildingState::ActiveScene() const
 {
@@ -20,6 +21,7 @@ double UGHBuildingState::BlastRadius() const
 
 void UGHBuildingState::SaveMotion(const AGHHomeScene& Scene)
 {
+    GetWorld()->GetTimerManager().ClearTimer(FootingRetryTimer);
     for (auto& Part : HomePieces)
     {
         if (Part.bRemoved || !Part.GroupId || Part.Id != Part.GroupId) continue;
@@ -31,6 +33,7 @@ void UGHBuildingState::SaveMotion(const AGHHomeScene& Scene)
         Part.Motion->Velocity = Body->GetPhysicsLinearVelocity();
         Part.Motion->Spin = Body->GetPhysicsAngularVelocityInRadians();
         Part.Motion->bSleeping = !Body->IsAnyRigidBodyAwake();
+        Part.Motion->bFromFire = Group->FromFire();
     }
 }
 
@@ -116,7 +119,7 @@ bool UGHBuildingState::RestoreScene(AGHHomeScene& Scene)
         if (Root.Id != Pair.Key || !Root.Motion) break;
         auto* Group = GetWorld()->SpawnActor<AGHBuildingDebris>();
         if (!Group) break;
-        Group->Prepare(Root, Pair.Value.Num());
+        Group->Prepare(Root, Pair.Value.Num(), Root.Motion->bFromFire);
         Group->SetActorTransform(Root.Motion->Pose, false, nullptr, ETeleportType::TeleportPhysics);
         Group->Reconcile(Scene);
         if (!Group->IsActiveGroup())
@@ -136,5 +139,7 @@ bool UGHBuildingState::RestoreScene(AGHHomeScene& Scene)
         return false;
     }
     for (const auto& Pair : DebrisIndices) HomePieces[Pair.Value[0]].Motion.Reset();
+    // 先恢复原有残件，再按当前地表补做关闭前未提交的地锚复核。新脱落的组由结构提交创建。
+    if (!FootingsReady()) RetryFootings();
     return true;
 }

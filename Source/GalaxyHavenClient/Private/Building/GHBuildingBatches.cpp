@@ -62,7 +62,7 @@ namespace GH::Building
 
         void Sync(AGHHomeScene& Scene, TConstArrayView<FPiece> Parts, TConstArrayView<int32> Changed)
         {
-            TSet<int32,TInlineSetAllocator<4>> Dirty;
+            TSet<int32,DefaultKeyFuncs<int32>,TInlineSetAllocator<4>> Dirty;
             const bool bAll = Changed.IsEmpty();
             const int32 Count = bAll ? Parts.Num() : Changed.Num();
             for (int32 Slot = 0; Slot < Count; ++Slot)

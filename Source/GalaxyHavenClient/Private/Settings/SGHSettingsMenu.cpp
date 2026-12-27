@@ -38,6 +38,7 @@ void SGHSettingsMenu::Construct(const FArguments& Args,UGHPlayerSettings* InSett
 {
     using namespace GH::ChartStyle;
     Settings=InSettings;
+    WorldTitle=FText::FromString(TEXT("GALAXY HAVEN   /   ") + Args._PlanetId);
     Resume=Args._OnResume;
     SetVisibility(EVisibility::Collapsed);
     SetCursor(EMouseCursor::Default);
@@ -66,7 +67,7 @@ void SGHSettingsMenu::Open()
             SNew(SBorder).BorderImage(Frame()).Padding(28)
             [
                 SNew(SVerticalBox)
-                + SVerticalBox::Slot().AutoHeight()[Caption(INVTEXT("GALAXY HAVEN   /   H1"),10,Cyan)]
+                + SVerticalBox::Slot().AutoHeight()[Caption(WorldTitle,10,Cyan)]
                 + SVerticalBox::Slot().AutoHeight().Padding(0,8,0,2)[Caption(Tr(TEXT("游戏菜单"),TEXT("Game menu")),24)]
                 + SVerticalBox::Slot().AutoHeight().Padding(0,0,0,26)
                 [Caption(Tr(TEXT("联机世界仍在运行"),TEXT("The online world is still running")),11,Muted)]
@@ -126,7 +127,7 @@ void SGHSettingsMenu::ShowPage(GH::Options::EPage Index)
                 [
                     SNew(SHorizontalBox)
                     + SHorizontalBox::Slot().FillWidth(1)[Caption(Tr(TEXT("玩家设置"),TEXT("Player settings")),21)]
-                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Caption(INVTEXT("GALAXY HAVEN    /    H1"),10,Cyan)]
+                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Caption(WorldTitle,10,Cyan)]
                 ]
                 + SVerticalBox::Slot().FillHeight(1).Padding(0,18,0,12)
                 [

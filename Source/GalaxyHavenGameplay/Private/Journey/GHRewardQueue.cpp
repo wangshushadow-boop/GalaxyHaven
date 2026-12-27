@@ -1,16 +1,20 @@
 #include "Journey/GHRewardQueue.h"
+#include "Journey/GHQuestCatalog.h"
 
-bool FGHRewardQueue::CanGrant(bool bWild, int32 Encounter, const FGHLootSummary& Summary) const
+bool FGHRewardQueue::CanGrant(EGHMonsterSite Site, int32 Serial, bool bDrop, const FGHLootSummary& Summary) const
 {
-    return Encounter > (bWild ? LastWildDefeat : LastDefeat) &&
-        Drops.Num() == Summary.Pending && Drops.Num() < MAX_int32;
+    if (Drops.Num() != Summary.Pending || (bDrop && Drops.Num() == MAX_int32)) return false;
+    return (Site == EGHMonsterSite::Camp && Serial > LastCampDefeat) ||
+        (Site == EGHMonsterSite::Field && Serial > LastFieldDefeat);
 }
 
-void FGHRewardQueue::Grant(bool bWild, int32 Encounter, FDrop Drop, FGHLootSummary& Summary)
+void FGHRewardQueue::Grant(EGHMonsterSite Site, int32 Serial, const TOptional<FDrop>& Drop, FGHLootSummary& Summary)
 {
-    check(CanGrant(bWild, Encounter, Summary));
-    (bWild ? LastWildDefeat : LastDefeat) = Encounter;
-    Drops.Add(Drop);
+    check(CanGrant(Site, Serial, Drop.IsSet(), Summary));
+    // 同一来源同步按序结算。只获得进度的助攻也要占用序号，防止重放时补发掉落。
+    (Site == EGHMonsterSite::Field ? LastFieldDefeat : LastCampDefeat) = Serial;
+    if (!Drop) return;
+    Drops.Add(*Drop);
     Refresh(Summary);
 }
 

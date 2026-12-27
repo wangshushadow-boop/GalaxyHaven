@@ -338,20 +338,34 @@ def report(cases, switches):
     return voxel_ok and support_ok and joint_ok
 
 
-def compare(baseline, candidate):
+def compare(baseline, candidate, *, subset=False):
     left, before = load(baseline)
     right, after = load(candidate)
-    if left.keys() != right.keys():
+    if subset:
+        if not right.keys() <= left.keys():
+            raise ValueError(f"基准缺少本轮场景 {sorted(right.keys() - left.keys())}")
+        print("仅比较本轮实测场景", *sorted(right))
+        print("未复测", *sorted(left.keys() - right.keys()))
+        left = {case: left[case] for case in right}
+    elif left.keys() != right.keys():
         raise ValueError(f"场景集合不同 {sorted(left.keys() ^ right.keys())}")
     if before is None or after is None:
         print("历史基线未记录实验开关，需另行核对耗时条件", before or "未知", "→", after or "未知")
     elif before != after:
         print("实验开关不同，请按 A/B 条件解读耗时", before, "→", after)
-    ignored = dict(versions=None, switches=None)
+
+    def conditions(data):
+        config = data["config"] | dict(versions=None, switches=None)
+        if subset:
+            config.pop("cases")
+            if "replay" in config:
+                config["replay"] = {case: config["replay"][case] for case in right}
+        return config
+
     ok = True
     for case, a in left.items():
         b = right[case]
-        if (a["config"] | ignored) != (b["config"] | ignored):
+        if conditions(a) != conditions(b):
             raise ValueError(f"{case} 运行条件不同 {a['config']} / {b['config']}")
         print(case)
         for key in sorted(a["behavior"].keys() | b["behavior"].keys()):
@@ -384,9 +398,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
+    parser.add_argument("--subset", action="store_true", help="按本轮实测用例从完整基线取对照，列出未复测项")
     args = parser.parse_args()
     try:
-        passed = compare(args.baseline, args.candidate)
+        passed = compare(args.baseline, args.candidate, subset=args.subset)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
     raise SystemExit(0 if passed else 1)

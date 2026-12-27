@@ -19,6 +19,7 @@ void UGHJourney::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifeti
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME_CONDITION(UGHJourney, Journal, COND_OwnerOnly);
+    DOREPLIFETIME_CONDITION(UGHJourney, GuardReceipt, COND_OwnerOnly);
 }
 
 void UGHJourney::EndPlay(const EEndPlayReason::Type Reason)
@@ -82,6 +83,47 @@ int32 UGHJourney::Submit(FGHJourneyRequest Request, int32 PressId, AGHBeast* Tar
     Sent = MoveTemp(Request);
     ServerAct(Sent);
     return Sent.Id;
+}
+
+int32 UGHJourney::BeginSwordGuard(AGHPlanetCharacter& Fighter)
+{
+    if (GetNetMode() != NM_Client || Fighter.GetController() != GetOwner()) return 0;
+    GuardSequence = FMath::Max(GuardSequence, GuardReceipt.Press);
+    if (GuardSequence == MAX_int32) return 0;
+    ServerSwordGuard(&Fighter, true, ++GuardSequence, Fighter.Actions().Life(), Fighter.Hands().HeldEntry());
+    return GuardSequence;
+}
+
+void UGHJourney::EndSwordGuard(AGHPlanetCharacter& Fighter, int32 Press, int32 Life, uint8 Entry)
+{
+    if (Press > 0 && Press == GuardSequence)
+        ServerSwordGuard(&Fighter, false, Press, Life, Entry);
+}
+
+void UGHJourney::ServerSwordGuard_Implementation(AGHPlanetCharacter* Fighter, bool bRaised, int32 Press,
+    int32 ExpectedLife, uint8 Entry)
+{
+    if (GetNetMode() != NM_DedicatedServer || Press <= 0) return;
+    const bool bCurrent = IsValid(Fighter) && CastChecked<APlayerController>(GetOwner())->GetPawn() == Fighter &&
+        Fighter->Hands().HeldEntry() == Entry;
+    if (!bRaised)
+    {
+        if (bCurrent && GuardReceipt.Press == Press && GuardReceipt.Serial)
+            Fighter->Actions().SetSwordGuard(false, ExpectedLife);
+        return;
+    }
+    if (Press <= GuardReceipt.Press) return;
+    GuardReceipt.Press = Press;
+    GuardReceipt.Serial = 0;
+    if (bCurrent)
+    {
+        auto& Moves = Fighter->Actions();
+        const int32 Before = Moves.AuthorityFrame().Serial;
+        Moves.SetSwordGuard(true, ExpectedLife);
+        // 排队与立即举剑都会发布新帧。拒绝不改变动作，也要让本人结束等待。
+        if (Moves.AuthorityFrame().Serial > Before) GuardReceipt.Serial = Moves.AuthorityFrame().Serial;
+    }
+    GetOwner()->ForceNetUpdate();
 }
 
 void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)

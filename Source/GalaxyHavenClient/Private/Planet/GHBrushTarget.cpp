@@ -47,20 +47,19 @@ void SGHPlanetView::SubmitBrush()
     const auto Mode = GH::Planet::TerrainTool(Walker->HeldItem());
     const auto& Target = *BrushHit;
     using GH::Planet::ETool;
-    if (!Mode || (*Mode != Target.Brush.Tool && !(*Mode == ETool::Dig && Target.Brush.Tool == ETool::Tunnel))) return;
+    if (!Mode || uint8(*Mode) != Target.Tool) return;
     if (*Mode == ETool::Dig)
     {
         if (!bDrillHeld || Target.MovingTarget.IsStale()) return;
-        NextDrill = FPlatformTime::Seconds() + FMath::Max(.02,
+        // 每次按下只伐一棵。树干消失后，不能把持续按住的钻机转向后方地面。
+        NextDrill = Target.TreeId != INDEX_NONE ? TNumericLimits<double>::Max() : FPlatformTime::Seconds() + FMath::Max(.02,
             GH::Debug::Read(Walker->GetWorld(),EGHParam::TerrainInterval) / 1000.);
     }
-    // 只提交本次预览射线和工具档位。地表切削方向由服务端根据实际法线复算。
+    // 整笔提交按下时显示的预览。松开鼠标时不能替换成更新的现场版本。
+    if (!Walker->TerrainTool().SubmitTerrain(Target)) return;
     LastClick = Target.ImpactPoint;
     ClickUntil = FPlatformTime::Seconds() + .18;
     Walker->Hands().StartUse(Target.ImpactPoint);
-    Walker->TerrainTool().ServerEditTerrain(uint8(*Mode),Target.Eye,Target.Aim,Target.ImpactPoint,
-        Target.InventoryRevision,Brushes[uint8(*Mode)].HalfMeters,Target.Brush.Revision,
-        Target.TargetPiece,Target.MovingTarget.Get(),Target.BuildVersion);
 }
 
 int32 SGHPlanetView::OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const FSlateRect& Clip,
@@ -189,6 +188,13 @@ void SGHPlanetView::DrawTarget(const FGeometry& Geo, FSlateWindowElementList& Ou
         Text = GH::Pack::Label(EntryDrag().Item).ToString();
         Text += bValid ? GH::Building::BuildText::Label(TEXT("  松开放置"),TEXT("  Release")).ToString() :
             GH::Building::BuildText::Label(TEXT("  无法放置"),TEXT("  Blocked")).ToString();
+    }
+    else if (BrushHit->TreeId != INDEX_NONE)
+    {
+        Text = BrushHint.ToString();
+        const double Range = FVector::Dist(Walker->GetActorLocation(),BrushHit->ImpactPoint);
+        Detail = FString::Printf(TEXT("距离 %.1f m"), Range / 100.);
+        Offset = 42.f;
     }
     else
     {

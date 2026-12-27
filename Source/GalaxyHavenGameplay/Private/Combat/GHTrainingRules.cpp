@@ -18,6 +18,8 @@ namespace GH::Melee
     {
         Field(P::GuardDurationMs,Guard.DurationMs);
         Field(P::ParryMs,Guard.ParryMs);
+        Field(P::RiposteMs,Guard.RiposteMs);
+        Field(P::RiposteBp,Guard.RiposteBp);
         Field(P::GuardHalfAngle,Guard.HalfAngle);
         Field(P::GuardCost,Guard.StaminaCost);
         Field(P::GuardReductionBp,Guard.ReductionBp);
@@ -127,6 +129,7 @@ bool UGHTrainingRules::PracticeEnabled()
 bool FGHGuardRules::Valid() const
 {
     return DurationMs > 0 && ParryMs >= 0 && ParryMs <= DurationMs && HalfAngle >= 0. && HalfAngle <= 180. &&
+        RiposteMs > 0 && RiposteMs <= 60000 && RiposteBp >= 0 && RiposteBp <= gametools::combat::full_bp &&
         StaminaCost >= 0 && ReductionBp >= 0 && ReductionBp <= gametools::combat::full_bp &&
         InitialPoise >= 0 && PoiseDamage >= 0;
 }

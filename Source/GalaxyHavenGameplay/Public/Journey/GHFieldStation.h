@@ -2,8 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Journey/GHJourneyCommand.h"
 #include "GHFieldStation.generated.h"
 
+class AGHPlanetCharacter;
 class AGHTrainingBeast;
 class UGHJourney;
 namespace GH::Building { struct FPiece; }
@@ -18,6 +20,7 @@ public:
     DECLARE_MULTICAST_DELEGATE_TwoParams(FOnDisplay, AGHFieldStation&, bool /*只更新运转*/);
     static FOnDisplay Display;
     virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     virtual void Tick(float DeltaSeconds) override;
     UPROPERTY(Replicated) int32 Wood = 1;
@@ -31,16 +34,20 @@ public:
     static TOptional<FTransform> MillPose(const GH::Building::FPiece& Base);
     static bool MillSupport(const FTransform& Pose, TConstArrayView<GH::Building::FPiece> Parts, TArray<int32>& Supports);
     void SetMillFloor(UGHJourney& Session, int32 Id, int32 DefinitionId, TArray<int32> Supports);
+    EGHResult SummonBeast(AGHPlanetCharacter& Player, int32 MonsterId);
     UPROPERTY(Replicated) TObjectPtr<AGHTrainingBeast> Beast;
     bool IsOperating() const { return OperatingSince >= 0.; }
     double OperationStart() const { return OperatingSince; }
     bool InReach(const APawn& Player) const;
+    bool Serves(const UGHJourney& Session) const;
     bool HasSupport() const;
     void Take(bool bWood, int32 Remaining);
     static bool InUse(UWorld& World, int32 Id);
     uint64 SessionSeed = 0;
 private:
     friend struct FGHProductionRuntime;
+    int32 LastBeastEncounter = 0;
+    UFUNCTION() void OnBeastDestroyed(AActor* DestroyedBeast);
     TWeakObjectPtr<UGHJourney> Operator;
     // 加工和待领取期间都保护实际覆盖安装面的所有构件。
     UPROPERTY(Replicated) TArray<int32> MillMembers;

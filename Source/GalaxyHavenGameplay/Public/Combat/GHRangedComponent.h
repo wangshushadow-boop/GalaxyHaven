@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Combat/GHArrowEffect.h"
 #include "Components/ActorComponent.h"
 #include "Engine/NetSerialization.h"
 #include "Engine/TimerHandle.h"
@@ -128,6 +129,7 @@ private:
 
     struct FBowRules
     {
+        FGHArrowEffect Effect;
         int32 Power = 0, Bonus = 0;
         float Speed = 0, Range = 0, Radius = 0, Height = 0;
         double Interval = 0, Timeout = 0, AimPeriod = 0;

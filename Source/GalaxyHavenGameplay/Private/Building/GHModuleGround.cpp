@@ -23,7 +23,7 @@ namespace GH::Building::Module
             const auto Terrain = State->Home().Terrain();
             if (!Terrain) return false;
             const FVector P = (Center-Planet::HomeCenter)*.01;
-            if (P.Size() > Terrain->Radius()+Planet::FHomeTerrain::MaxRelief+2.) return false;
+            if (P.Size() > Terrain->OuterRadius() + 2.) return false;
             const FIntVector Base(FMath::FloorToInt(P.X),FMath::FloorToInt(P.Y),FMath::FloorToInt(P.Z));
             const FVector T = P-FVector(Base);
             double Density = 0.;
@@ -166,6 +166,44 @@ namespace GH::Building::Module
         Delta[Part.GuideAxis == 0 ? 1 : 0] = OffsetCm.X;
         Delta[Part.GuideAxis == 2 ? 1 : 2] = OffsetCm.Y;
         Part.Floor.AddToTranslation(Part.Floor.TransformVectorNoScale(Delta));
+    }
+
+    static bool GroundChanged(const FPiece& Part, FVector Center, const TSet<FIntVector>& Points)
+    {
+        // 一个采样点只改变共享它的八个一米单元。同块远处的编辑不能恢复已被冲击撤掉的地锚。
+        const auto Pose = Part.Pose();
+        for (int32 I = 0; I < Part.BoxCount(); ++I)
+        {
+            const auto Bounds = Part.LocalBox(I).ExpandBy(TerrainSkinCm).TransformBy(Pose).ExpandBy(100.);
+            const FVector Low = (Bounds.Min-Center)*.01;
+            const FVector High = (Bounds.Max-Center)*.01;
+            for (int32 Z = FMath::CeilToInt32(Low.Z); Z <= High.Z; ++Z)
+            for (int32 Y = FMath::CeilToInt32(Low.Y); Y <= High.Y; ++Y)
+            for (int32 X = FMath::CeilToInt32(Low.X); X <= High.X; ++X)
+                if (Points.Contains(FIntVector(X,Y,Z))) return true;
+        }
+        return false;
+    }
+
+    TSet<int32> AffectedFootings(const FBuildingGrid* Grid, TConstArrayView<FPiece> Parts, FVector Center,
+        const TSet<FIntVector>& Points)
+    {
+        TSet<int32> Slots;
+        if (Points.IsEmpty() || Parts.IsEmpty()) return Slots;
+        // 每个建筑网格只访问一次。粗筛留出接触盒旋转后在世界轴上的误差。
+        if (Grid)
+        {
+            TSet<FIntVector> Visited;
+            const FVector Extent(100. + 2.*TerrainSkinCm);
+            for (const auto& Point : Points)
+                Grid->CollectCells(FBox::BuildAABB(Center+FVector(Point)*100.,Extent),Visited,Slots);
+        }
+        else
+            for (int32 I = 0; I < Parts.Num(); ++I)
+                if (Parts[I].Fixed() && Parts[I].Kind == EPart::Module) Slots.Add(I);
+        for (auto It = Slots.CreateIterator(); It; ++It)
+            if (!GroundChanged(Parts[*It],Center,Points)) It.RemoveCurrent();
+        return Slots;
     }
 
     uint16 GroundContacts(const UWorld& World, const FPiece& Part)

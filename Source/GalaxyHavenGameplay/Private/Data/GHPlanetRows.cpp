@@ -1,0 +1,66 @@
+#include "Data/GHPlanetRows.h"
+#include "Data/GHDataTables.h"
+
+namespace GH::Data
+{
+    static constexpr TCHAR PlanetTemplatesPath[] = TEXT("World/PlanetTemplates");
+
+    void RegisterPlanets(FRegistry& Registry)
+    {
+        Registry.Add<FGHPlanetTemplateRow>(PlanetTemplatesPath);
+    }
+
+    static FString ValidateTemplate(const FGHPlanetTemplateRow& Row)
+    {
+        if (!FMath::IsWithinInclusive(Row.ReliefM, 8, 18) || !FMath::IsWithinInclusive(Row.RegionScaleM, 24, 180))
+            return TEXT("PlanetTemplates 的 ReliefM 须为 8–18 米，RegionScaleM 须为 24–180 米");
+        if (!FMath::IsWithinInclusive(Row.RidgeHeightM, 7, Row.ReliefM) ||
+            !FMath::IsWithinInclusive(Row.RidgeHalfWidthM, 9, 14))
+            return TEXT("山脊高度须为 7 至 ReliefM 米，半宽须为 9–14 米");
+        if (!FMath::IsWithinInclusive(Row.CaveRadiusM, 3, 5) || !FMath::IsWithinInclusive(Row.CaveDepthM, 12, 24))
+            return TEXT("洞道半径须为 3–5 米，洞深须为 12–24 米");
+        if (!FMath::IsWithinInclusive(Row.SoilDepthM, 1, 5))
+            return TEXT("PlanetTemplates 的 SoilDepthM 须为 1–5 米");
+        if (!FMath::IsWithinInclusive(Row.PlateauRadiusM, 6, 10) || !FMath::IsWithinInclusive(Row.PassOffsetM, 16, 24) ||
+            !FMath::IsWithinInclusive(Row.WallThicknessM, 3, 4))
+            return TEXT("台地半径须为 6–10 米，山口偏移须为 16–24 米，薄壁厚度须为 3–4 米");
+        if (!FMath::IsWithinInclusive(Row.MinCopper, 1, 100) || !FMath::IsWithinInclusive(Row.MinStone, 1, 100) ||
+            !FMath::IsWithinInclusive(Row.CandidateLimit, 1, 16))
+            return TEXT("石材和铜矿下限各为 1–100 份，候选上限须为 1–16");
+
+        if (!FMath::IsWithinInclusive(Row.BaseTemperatureC, -10, 45) ||
+            !FMath::IsWithinInclusive(Row.RainfallMm, 0, 3000))
+            return TEXT("基温须为 -10～45 摄氏度，年雨量须为 0～3000 毫米");
+        if (Row.TemplateId != TEXT("Arid"))
+        {
+            if (Row.RainfallMm < 500 || !FMath::IsWithinInclusive(Row.RunoffPercent, 1, 100) ||
+                !FMath::IsWithinInclusive(Row.RiverThresholdM3, 1, 50000))
+                return TEXT("湿润星球年雨量至少 500 毫米，径流比例为 1～100%，成河阈值为 1～50000 立方米");
+        }
+        else if (Row.RainfallMm > 300 || Row.RunoffPercent || Row.RiverThresholdM3)
+            return TEXT("干旱家园年雨量最多 300 毫米，径流比例和成河阈值均须为零");
+        if (!FMath::IsWithinInclusive(Row.TreeCoverPercent, 1, 100) ||
+            !FMath::IsWithinInclusive(Row.TreeSpacingM, 3, 15) || !FMath::IsWithinInclusive(Row.TreeWood, 1, 50))
+            return TEXT("树木候选比例须为 1～100%，间距为 3～15 米，每棵产出 1～50 份木材");
+        return {};
+    }
+
+    FString ReadPlanetTemplate(const FString& TemplateId, FGHPlanetTemplateRow& Out)
+    {
+        TArray<FGHPlanetTemplateRow> Rows;
+        if (auto Error = Read(PlanetTemplatesPath, Rows); !Error.IsEmpty()) return Error;
+        if (Rows.Num() != 3) return TEXT("PlanetTemplates 需要 Home、Arid 和 Forest 各一行");
+        const FGHPlanetTemplateRow* Selected = nullptr;
+        for (const TCHAR* Name : {TEXT("Home"), TEXT("Arid"), TEXT("Forest")})
+        {
+            const auto* Row = Rows.FindByPredicate([Name](const auto& Item)
+                { return Item.TemplateId.Equals(Name, ESearchCase::CaseSensitive); });
+            if (!Row) return FString::Printf(TEXT("PlanetTemplates 缺少 %s，区分大小写"), Name);
+            if (auto Error = ValidateTemplate(*Row); !Error.IsEmpty()) return Row->TemplateId + TEXT(" ") + Error;
+            if (TemplateId.Equals(Name, ESearchCase::CaseSensitive)) Selected = Row;
+        }
+        if (!Selected) return TEXT("未知星球模板 ") + TemplateId;
+        Out = *Selected;
+        return {};
+    }
+}

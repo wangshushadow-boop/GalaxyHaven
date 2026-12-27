@@ -2,9 +2,11 @@
 
 #include "CoreMinimal.h"
 #include "Inventory/GHMaterials.h"
+#include "Planet/GHEnvironment.h"
+#include "Planet/GHPlanetGeneration.h"
+#include "Planet/GHResourceRoutes.h"
 #include "Settings/GHRuleDefaults.h"
 
-class FastNoiseLite;
 struct FHitResult;
 class AGHFallenRock;
 class UGHHomeState;
@@ -12,6 +14,12 @@ class FGHSupportTest;
 
 namespace GH::Planet
 {
+    struct FInitialTerrain;
+    // 初始地标使用星心局部米制坐标。台地中心留给建造，两处落点靠近外沿。
+    struct FHomeLandmarks
+    {
+        FVector Plateau, Landing[2], Pass, Mouth, Mine;
+    };
     enum class ETool : uint8 { Dig, Fill, Tunnel };
 
     // 网络传输档位。预览、填土避让、密度采样和服务端校验共用同一份参数快照。
@@ -56,7 +64,7 @@ namespace GH::Planet
         }
     };
 
-    // 暂存一次笔刷的局部变化，库存结算成功后才写入地形和计算坍塌。
+    // 暂存一次笔刷的局部变化。直接采挖才结算材料，坍塌在提交前单独试算。
     struct FBrushPlan
     {
         TMap<FIntVector, float> Samples;
@@ -82,25 +90,39 @@ namespace GH::Planet
         mutable TOptional<FTransform> Pose;
         mutable FVector Velocity = FVector::ZeroVector;
         mutable FVector AngularVelocity = FVector::ZeroVector;
+        mutable bool bSleeping = false;
     };
 
     // 星球局部坐标以米为单位。负值为岩土，正值为空气，零面为地表和洞壁。
     class GALAXYHAVENGAMEPLAY_API FHomeTerrain
     {
     public:
-        // 影响初始地形、采样或网格生成的改动必须同步更新版本。
-        static constexpr int32 GeneratorVersion = 2;
-        FHomeTerrain(uint32 Seed, int32 DiameterM);
-        ~FHomeTerrain();
+        // 在游戏线程验证完整描述，失败时不发布任何地形或会话状态。
+        static TSharedPtr<FHomeTerrain> Create(const FGHPlanetGeneration& Generation);
+        // 专服在发布星图前筛选。客户端只调用 Create 重建获选结果。
+        static TOptional<FGHPlanetGeneration> SelectPlanet(const UWorld& World, const FString& PlanetId,
+            int32 DiameterM, uint32 TerrainSeed, const FString& TemplateId);
         double Density(FIntVector Point) const;
         Inventory::EResource MaterialAt(FIntVector Point) const;
         Inventory::EResource SurfaceMaterial(FVector Point, FVector Normal) const;
         Inventory::EResource FillAt(FIntVector Point) const;
         FBrushPlan PlanBrush(FTerrainBrush Brush, FVector Point, FVector Direction, int32 SoilAvailable) const;
-        TArray<FIntVector> CommitBrush(const FBrushPlan& Plan, TSet<FIntVector>& Changed);
+        TArray<FIntVector> CommitBrush(const FBrushPlan& Plan, TSet<FIntVector>& Changed,
+            TFunctionRef<bool(int32)> Prepare = [](int32) { return true; });
         double SurfaceHeight(FVector Direction) const;
-        double Radius() const { return RadiusM; }
-        static constexpr double MaxRelief = 16.0;
+        FEnvironment Environment(FVector Direction) const;
+        TConstArrayView<FTree> Trees() const;
+        bool TreeRemoved(int32 Id) const { return RemovedTrees.Contains(Id); }
+        int32 TreeWood() const;
+        uint32 DecorationSeed() const;
+        uint32 EnvironmentCRC() const;
+        double Radius() const;
+        double OuterRadius() const;
+        const FHomeLandmarks& Landmarks() const;
+        TConstArrayView<FResourceRoute> Routes() const;
+        bool IsReserved(FVector LocalPointM) const;
+        uint32 MaterialCRC() const;
+        uint32 LandmarkCRC() const;
         static constexpr int32 ChunkSize = 24;
         static FBox ChunkBounds(FVector Center, FIntVector Key);
         static bool IntersectsChunk(FVector Center, FIntVector Key, const FBox& WorldBounds);
@@ -113,19 +135,23 @@ namespace GH::Planet
         // 客户端直接写入权威密度，不重复执行笔刷和承重判定。
         TArray<FIntVector> ApplyDelta(const TMap<FIntVector, float>& Samples,
             const TMap<FIntVector, Inventory::EResource>& Fills = {});
+        // 客户端收齐并校验快照后整批替换。旧快照独有的区块也要恢复天然碰撞。
+        TArray<FIntVector> ReplaceSnapshot(const TMap<FIntVector, float>& Samples,
+            const TMap<FIntVector, Inventory::EResource>& Fills);
 
     private:
         TArray<FIntVector> MarkChunks(const TSet<FIntVector>& Points);
-        void Collapse(const TArray<FIntVector>& Cut, double StrengthPa = FTerrainBrush::DefaultStrengthPa);
+        TArray<TSharedRef<const FFallenRock>> PlanCollapse(const FBrushPlan& Plan) const;
         friend class ::FGHSupportTest;
         friend class ::UGHHomeState;
         TArray<TSharedRef<const FFallenRock>> Fallen;
-        double NoiseAt(FVector P, double Scale) const;
-        double NaturalDensity(FVector P) const;
-        TSharedPtr<FastNoiseLite> Noise;
+        TSet<int32> RemovedTrees;
+        explicit FHomeTerrain(TSharedRef<const FInitialTerrain> InInitial) : Initial(MoveTemp(InInitial)) {}
+        // 后台网格任务复制会话快照，共享不可变的天然地形。
+        TSharedRef<const FInitialTerrain> Initial;
         TMap<FIntVector, float> Changes;
         TMap<FIntVector, Inventory::EResource> Placed;
         TSet<FIntVector> EditedChunks;
-        double RadiusM;
+        double EditedRadiusM = 0;
     };
 }

@@ -143,6 +143,7 @@ void UGHRangedComponent::StartDraw(int32 Request, FVector Direction)
     Bow.Duration = float(Read(Profile.DrawMs)*.001);
     BowRules.Power = int32(Read(Profile.Damage));
     BowRules.Bonus = int32(Read(Profile.Bonus));
+    BowRules.Effect = Profile.ReadEffect(FGHArrowEffect::EKind(int32(Read(Profile.ArrowEffect))), Read);
     BowRules.Speed = float(Read(Profile.SpeedCmS));
     BowRules.Range = float(Read(Profile.RangeCm));
     BowRules.Radius = float(Read(Profile.RadiusCm));
@@ -284,7 +285,9 @@ bool UGHRangedComponent::Shoot(FVector Direction)
     Arrow->Power = GH::Archery::Draw(Bow).power(Bow.Strength, BowRules.Power, BowRules.Bonus);
     Arrow->bFullDraw = Bow.Strength >= 1.f;
     Arrow->ShotId = Shots + 1;
-    Arrow->ShooterLife = DrawLife;
+    Arrow->Source = FGHArrowSource(*Pawn);
+    Arrow->Training = FGHTrainingEncounter(*Pawn);
+    Arrow->Effect = BowRules.Effect;
     Arrow->Fired = GetWorld()->GetTimeSeconds();
     NextShot = Arrow->Fired + BowRules.Interval;
     Bow.FiredAt = Arrow->Fired;

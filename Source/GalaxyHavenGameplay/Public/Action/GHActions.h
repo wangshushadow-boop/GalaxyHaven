@@ -161,8 +161,7 @@ public:
     int32 Life() const { return LifeId; }
     const FGHCounterReport& LastCounter() const { return Counter; }
     bool StartTraining(EGHMotion Move, AGHTrainingBeast& Beast);
-    UFUNCTION(Server, Reliable)
-    void ServerSwordGuard(bool bRaised, int32 ExpectedLife);
+    void SetSwordGuard(bool bRaised, int32 ExpectedLife);
     void InterruptForEvade();
     int64 HeldMs() const;
     bool Press(int32 Id, AGHBeast* Beast);
@@ -244,9 +243,10 @@ private:
     // 动作时钟和窗口只读同一 Instance 的 Authoritative，不能读取后来覆盖的 PressRules。
     struct FActiveMelee
     {
-        int32 Instance = 0, Life = 0, Encounter = 0, Power = 0;
+        int32 Instance = 0, Life = 0, Encounter = 0, Power = 0, DrainBp = 0;
         int64 ProgressMs = 0;
         TWeakObjectPtr<AGHBeast> Target;
+        FGHTrainingEncounter Training;
         // 同一刀可跨多个移动步命中不同的兽，已结算的实体不会因离开再进入而重复受伤。
         TArray<TWeakObjectPtr<AGHBeast>, TInlineAllocator<4>> HitBeasts;
         FGHMeleeShape Shape;

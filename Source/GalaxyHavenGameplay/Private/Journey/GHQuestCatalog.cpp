@@ -56,7 +56,9 @@ namespace GH::Quests::Catalog
     static const TCHAR* ParseQuest(const FGHQuestRow& Row, FGHQuestDefinition& Quest)
     {
         if (Row.Enabled != TEXT("On") && Row.Enabled != TEXT("Off")) return TEXT("Enabled");
-        if (Row.Behavior != TEXT("Defeat")) return TEXT("Behavior");
+        if (Row.Behavior.Equals(TEXT("Defeat"), ESearchCase::CaseSensitive)) Quest.Kind = EGHQuestKind::Defeat;
+        else if (Row.Behavior.Equals(TEXT("FieldHunt"), ESearchCase::CaseSensitive)) Quest.Kind = EGHQuestKind::FieldHunt;
+        else return TEXT("Behavior");
         if (Row.Label.TrimStartAndEnd().IsEmpty() || Row.Label.Len() > 32) return TEXT("Label");
         Quest.Label = Row.Label;
         Quest.MonsterId = Row.MonsterId;
@@ -65,19 +67,43 @@ namespace GH::Quests::Catalog
         return nullptr;
     }
 
+    struct FMonsterKeys
+    {
+        P Health, Power, Respawn;
+    };
+
+    // 导入时接受的业务键和运行时重读的业务键必须相同，换策略不改变绑定。
+    static FMonsterKeys MonsterKeys(EGHMonsterSite Site)
+    {
+        if (Site == EGHMonsterSite::Field) return {P::WildHealth, P::WildPower, P::WildDown};
+        return {P::TrainHealth, P::CounterPower, P::TrainDown};
+    }
+
     static const TCHAR* ParseMonster(const FGHMonsterRow& Row, FGHMonsterDefinition& Monster)
     {
-        Monster.bWild = Row.Behavior == TEXT("Wild");
-        if (!Monster.bWild && Row.Behavior != TEXT("Training")) return TEXT("Behavior");
+        if (Row.Site.Equals(TEXT("Camp"), ESearchCase::CaseSensitive))
+        {
+            Monster.Site = EGHMonsterSite::Camp;
+            if (!Row.Brain.Equals(TEXT("Counter"), ESearchCase::CaseSensitive)) return TEXT("Brain (Camp)");
+            Monster.Brain = EGHMonsterBrain::Counter;
+        }
+        else if (Row.Site.Equals(TEXT("Field"), ESearchCase::CaseSensitive))
+        {
+            Monster.Site = EGHMonsterSite::Field;
+            if (Row.Brain.Equals(TEXT("Hunter"), ESearchCase::CaseSensitive))
+                Monster.Brain = EGHMonsterBrain::Hunter;
+            else if (Row.Brain.Equals(TEXT("CautiousHunter"), ESearchCase::CaseSensitive))
+                Monster.Brain = EGHMonsterBrain::CautiousHunter;
+            else return TEXT("Brain (Field)");
+        }
+        else return TEXT("Site");
         if (Row.Label.TrimStartAndEnd().IsEmpty() || Row.Label.Len() > 32) return TEXT("Label");
         Monster.Label = Row.Label;
         Monster.TableId = Row.TableId;
-        if (!Number(Row.Health, Monster.bWild ? P::WildHealth : P::TrainHealth, Health, Monster.Health, Monster.Bindings))
-            return TEXT("Health");
-        if (!Number(Row.Power, Monster.bWild ? P::WildPower : P::CounterPower, Power, Monster.Power, Monster.Bindings))
-            return TEXT("Power");
-        if (!Number(Row.RespawnMs, Monster.bWild ? P::WildDown : P::TrainDown, Respawn, Monster.RespawnMs, Monster.Bindings))
-            return TEXT("RespawnMs");
+        const auto Keys = MonsterKeys(Monster.Site);
+        if (!Number(Row.Health, Keys.Health, Health, Monster.Health, Monster.Bindings)) return TEXT("Health");
+        if (!Number(Row.Power, Keys.Power, Power, Monster.Power, Monster.Bindings)) return TEXT("Power");
+        if (!Number(Row.RespawnMs, Keys.Respawn, Respawn, Monster.RespawnMs, Monster.Bindings)) return TEXT("RespawnMs");
         return nullptr;
     }
 
@@ -156,20 +182,27 @@ bool FGHQuestCatalog::CaptureValues(const UWorld* World)
     if (Tables.IsEmpty() || !ValidWeights(Tables, Read)) return false;
 
     uint32 Hash = 0;
+    if (FieldRules)
+    {
+        const double Limits[] = {FieldRules->CreditSeconds, FieldRules->CreditRangeCm};
+        Hash = FCrc::MemCrc32(Limits, sizeof(Limits), Hash);
+    }
     for (auto& Quest : Entries)
     {
         if (Quest.Bindings & Target) Quest.Target = Read(P::QuestTarget);
         if (Quest.Bindings & Reward) Quest.Reward = Read(P::QuestReward);
-        const int32 Fields[] = {Quest.Id, Quest.MonsterId, Quest.Target, Quest.Reward};
+        const int32 Fields[] = {Quest.Id, int32(Quest.Kind), Quest.MonsterId, Quest.Target, Quest.Reward};
         Hash = FCrc::MemCrc32(Fields, sizeof(Fields), Hash);
         Hash = FCrc::StrCrc32(*Quest.Label, Hash);
     }
     for (auto& Monster : Monsters)
     {
-        if (Monster.Bindings & Health) Monster.Health = Read(Monster.bWild ? P::WildHealth : P::TrainHealth);
-        if (Monster.Bindings & Power) Monster.Power = Read(Monster.bWild ? P::WildPower : P::CounterPower);
-        if (Monster.Bindings & Respawn) Monster.RespawnMs = Read(Monster.bWild ? P::WildDown : P::TrainDown);
-        const int32 Fields[] = {Monster.Id, Monster.bWild, Monster.Health, Monster.Power, Monster.RespawnMs, Monster.TableId};
+        const auto Keys = MonsterKeys(Monster.Site);
+        if (Monster.Bindings & Health) Monster.Health = Read(Keys.Health);
+        if (Monster.Bindings & Power) Monster.Power = Read(Keys.Power);
+        if (Monster.Bindings & Respawn) Monster.RespawnMs = Read(Keys.Respawn);
+        const int32 Fields[] = {Monster.Id, int32(Monster.Site), int32(Monster.Brain), Monster.Health,
+            Monster.Power, Monster.RespawnMs, Monster.TableId};
         Hash = FCrc::MemCrc32(Fields, sizeof(Fields), Hash);
         Hash = FCrc::StrCrc32(*Monster.Label, Hash);
     }
@@ -260,22 +293,31 @@ namespace GH::Quests
         for (const auto& Quest : Candidate.Entries)
         {
             const auto* Target = Candidate.FindMonster(Quest.MonsterId);
-            if (!Target || Target->bWild)
-                return Catalog::Error(TEXT("Quests"), Quest.Id, TEXT("MonsterId 仅可引用 Training 目标"));
+            if (!Target || KindForSite(Target->Site) != Quest.Kind)
+                return Catalog::Error(TEXT("Quests"), Quest.Id, TEXT("MonsterId 目标不存在或地点与 Behavior 不符"));
+            if (Quest.Kind == EGHQuestKind::FieldHunt && !Disabled.Contains(Quest.Id))
+            {
+                const auto& Rules = Rows.FieldRules;
+                if (!Rules || !FMath::IsFinite(Rules->CreditSeconds) || Rules->CreditSeconds <= 0. ||
+                    !FMath::IsFinite(Rules->CreditRangeCm) || Rules->CreditRangeCm <= 0.)
+                    return Catalog::Error(TEXT("Quests"), Quest.Id, TEXT("FieldHunt 缺少有效的贡献时限和结算距离"));
+                Candidate.FieldRules = Rules;
+            }
         }
         for (const auto& Monster : Candidate.Monsters)
             if (!Candidate.FindTable(Monster.TableId)) return Catalog::Error(TEXT("Monsters"), Monster.Id, TEXT("TableId"));
         if (!Candidate.Find(DefaultQuest)) return TEXT("World/Quests.csv 缺少默认委托 Id=5001");
         const auto* DefaultBeast = Candidate.FindMonster(DefaultMonster);
-        if (!DefaultBeast || DefaultBeast->bWild) return TEXT("World/Monsters.csv 缺少默认训练兽 Id=6001");
+        if (!DefaultBeast || DefaultBeast->Site != EGHMonsterSite::Camp)
+            return TEXT("World/Monsters.csv 缺少默认训练兽 Id=6001");
         Candidate.Entries.RemoveAll([&Disabled](const auto& Quest){ return Disabled.Contains(Quest.Id); });
         if (auto Error = Data::CheckRows(TEXT("World/Quests 启用总数"), Candidate.Entries.Num()); !Error.IsEmpty()) return Error;
         const auto ById = [](const auto& A, const auto& B){ return A.Id < B.Id; };
         Candidate.Entries.Sort(ById);
         Candidate.Monsters.Sort(ById);
         for (const auto& Monster : Candidate.Monsters)
-            if (Monster.bWild) Candidate.WildMonsterIds.Add(Monster.Id);
-        if (Candidate.WildMonsterIds.IsEmpty()) return TEXT("World/Monsters.csv 需至少一条 Behavior=Wild 的野兽定义");
+            if (Monster.Site == EGHMonsterSite::Field) Candidate.WildMonsterIds.Add(Monster.Id);
+        if (Candidate.WildMonsterIds.IsEmpty()) return TEXT("World/Monsters.csv 需至少一条 Site=Field 的野兽定义");
         Candidate.Tables.Sort(ById);
         Candidate.CaptureValues(World);
         Out = MoveTemp(Candidate);
@@ -284,12 +326,21 @@ namespace GH::Quests
 
     FString LoadCatalog(FGHQuestCatalog& Out, const UWorld* World)
     {
-        bool bVariant = false;
+        using EFixture = FQuestRows::EFixture;
+        EFixture Fixture = EFixture::None;
 #if WITH_DEV_AUTOMATION_TESTS
-        bVariant = IsRunningDedicatedServer() && FParse::Param(FCommandLine::Get(), TEXT("GHQuestVariantTest"));
+        if (IsRunningDedicatedServer())
+        {
+            if (FParse::Param(FCommandLine::Get(), TEXT("GHQuestVariantTest"))) Fixture = EFixture::QuestVariant;
+            if (FParse::Param(FCommandLine::Get(), TEXT("GHFieldHunt")))
+            {
+                if (Fixture != EFixture::None) return TEXT("委托测试配置 GHQuestVariantTest 和 GHFieldHunt 不能同时启用");
+                Fixture = EFixture::FieldHunt;
+            }
+        }
 #endif
         FQuestRows Rows;
-        if (auto Error = Rows.Read(bVariant); !Error.IsEmpty()) return Error;
+        if (auto Error = Rows.Read(Fixture); !Error.IsEmpty()) return Error;
         return BuildCatalog(Rows, Out, World);
     }
 }

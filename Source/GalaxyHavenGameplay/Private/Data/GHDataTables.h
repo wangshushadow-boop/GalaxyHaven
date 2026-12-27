@@ -24,6 +24,7 @@ namespace GH::Data
     void RegisterItems(FRegistry& Registry);
     void RegisterJourney(FRegistry& Registry);
     void RegisterProgression(FRegistry& Registry);
+    void RegisterPlanets(FRegistry& Registry);
     FString ValidateItems();
     FString ValidateJourney();
     FString ValidateProgression();

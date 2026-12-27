@@ -24,6 +24,7 @@ public:
     int32 ItemVersion() const { return ItemCatalogVersion; }
 
 private:
+    friend class FGHWildTacticTest;
     void OnTuned(EGHParam Id, UGHDebugTuning* Store);
 
     UPROPERTY(Replicated)

@@ -2,6 +2,7 @@
 #include "Galaxy/GHGalaxySubsystem.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
+#include "Settings/GHRuleDefaults.h"
 #include "Planet/GHHomeTerrain.h"
 
 void FGHGalaxyChart::Generate(const UWorld& World)
@@ -21,6 +22,9 @@ void FGHGalaxyChart::Generate(const UWorld& World)
         const FUTF8ToTCHAR Converted(Value.data(), static_cast<int32>(Value.size()));
         return FString(Converted.Length(), Converted.Get());
     };
+    FString Id = TEXT("H1");
+    FParse::Value(FCommandLine::Get(), TEXT("GHPlanet="), Id);
+    const GH::Galaxy::FPlanet* PublicSite = nullptr;
     TMap<FString, int32> Indices;
     for (const auto& Source : Map->Planets)
     {
@@ -36,6 +40,7 @@ void FGHGalaxyChart::Generate(const UWorld& World)
         Planet.DiameterM = Source.DiameterM;
         Planet.Position = FVector2f(Source.X, Source.Y) / float(GH::Galaxy::DiskRadius);
         Indices.Add(Planet.Id, Planets.Num() - 1);
+        if (Planet.Id.Equals(Id, ESearchCase::CaseSensitive)) PublicSite = &Source;
     }
     for (const auto& Link : Map->Routes)
     {
@@ -47,23 +52,42 @@ void FGHGalaxyChart::Generate(const UWorld& World)
         Destination.Previous = Indices.FindChecked(UTF8_TO_TCHAR(Link.From.c_str()));
         Destination.bFree = Link.Access == GH::Galaxy::EAccess::Free;
     }
-    auto LocalMap = *Map;
-    if (!GH::Galaxy::TryAddHome(LocalMap, 1))
+    // 一个专服只承载一个地表。初林沿用公共星图中的星位、航线和独立地表种子。
+    const bool bHome = Id.Equals(TEXT("H1"), ESearchCase::CaseSensitive);
+    uint32 TerrainSeed;
+    int32 DiameterM;
+    FString TemplateId;
+    if (bHome)
     {
+        auto LocalMap = *Map;
+        if (!GH::Galaxy::TryAddHome(LocalMap, 1))
+        {
+            bFailed = true;
+            return;
+        }
+        const auto& Source = LocalMap.Planets.back();
+        TerrainSeed = Source.TerrainSeed;
+        HomePosition = FVector2f(Source.X, Source.Y) / float(GH::Galaxy::DiskRadius);
+        TemplateId = TEXT("Home");
+        FParse::Value(FCommandLine::Get(), TEXT("GHHomeTemplate="), TemplateId);
+        DiameterM = GH::Defaults::NewDiameter;
+        if (const auto* Tuning = World.GetSubsystem<UGHDebugTuning>())
+        {
+            TerrainSeed = Tuning->Configured(EGHParam::NewSeed, TerrainSeed);
+            DiameterM = Tuning->Configured(EGHParam::NewDiameter, DiameterM);
+        }
+    }
+    else if (PublicSite && Id == TEXT("A1"))
+    {
+        TerrainSeed = PublicSite->TerrainSeed;
+        DiameterM = PublicSite->DiameterM;
+        TemplateId = TEXT("Forest");
+    }
+    else
+    {
+        UE_LOG(LogTemp, Error, TEXT("无法创建星球 %s，支持 H1 或 A1"), *Id);
         bFailed = true;
         return;
-    }
-    const auto& SourceHome = LocalMap.Planets.back();
-    Home.Id = UTF8_TO_TCHAR(SourceHome.Id.c_str());
-    Home.Name = TEXT("共享星球");
-    Home.Position = FVector2f(SourceHome.X, SourceHome.Y) / float(GH::Galaxy::DiskRadius);
-    Home.DiameterM = GH::Defaults::NewDiameter;
-    Home.Previous = Indices.FindChecked(TEXT("C"));
-    TerrainSeed = SourceHome.TerrainSeed;
-    if (const auto* Tuning = World.GetSubsystem<UGHDebugTuning>())
-    {
-        TerrainSeed = Tuning->Configured(EGHParam::NewSeed, TerrainSeed);
-        Home.DiameterM = Tuning->Configured(EGHParam::NewDiameter, Home.DiameterM);
     }
     // 显式指定的测试世界优先。热改候选值不能触碰当前世界。
     if (GH::Debug::Enabled())
@@ -72,8 +96,16 @@ void FGHGalaxyChart::Generate(const UWorld& World)
         int32 Diameter;
         if (FParse::Value(FCommandLine::Get(), TEXT("GHDebugTerrainSeed="), OverrideSeed))
             TerrainSeed = OverrideSeed;
-        if (FParse::Value(FCommandLine::Get(), TEXT("GHDebugDiameter="), Diameter) && Diameter >= 180 && Diameter <= 240)
-            Home.DiameterM = Diameter;
+        if (bHome && FParse::Value(FCommandLine::Get(), TEXT("GHDebugDiameter="), Diameter))
+            DiameterM = Diameter;
     }
-    GeneratorVersion = GH::Planet::FHomeTerrain::GeneratorVersion;
+    FParse::Value(FCommandLine::Get(), TEXT("GHPlanetDiameter="), DiameterM);
+    const auto Description = GH::Planet::FHomeTerrain::SelectPlanet(World, Id, DiameterM, TerrainSeed, TemplateId);
+    if (!Description)
+    {
+        bFailed = true;
+        return;
+    }
+    if (!bHome) Planets[Indices.FindChecked(Id)].DiameterM = DiameterM;
+    Generation = *Description;
 }

@@ -54,6 +54,7 @@ public:
     virtual void OnRep_Controller() override;
     int32 Health() const;
     int32 Stamina() const;
+    bool RiposteReady() const;
     bool KnowsDash(int32 SkillId) const;
     int64 DashCooldownMs(int32 SkillId) const;
     bool LearnDash(int32 SkillId);
@@ -91,12 +92,18 @@ public:
 private:
     friend class UGHDashAbility;
     FGHDashCast* PendingDash = nullptr;
+    friend class AGHBeast;
+    friend struct FGHArrowSource;
+    uint32 ArrowSession = 0;
+    void EndArrowEffects();
     friend class AGHTrainingBeast;
     friend struct FGHDebugCommands;
     friend class UGHWildlife;
     friend class FGHTrainingTest;
+    friend class FGHMeleeContactTest;
     friend class FGHArcheryTest;
-    void ReceiveCounterattack(const AGHBeast& Beast);
+    void DrainHealth(int32 Applied, int32 RateBp);
+    EGHDefenseOutcome ReceiveCounterattack(const AGHBeast& Beast);
     void StartStaminaRecovery();
     void ReturnToLanding();
     void RecoverStamina();
@@ -108,7 +115,6 @@ private:
     FTimerHandle RecoveryTimer;
     FTimerHandle ReturnTimer;
     friend class UGHActions;
-    bool CommitMelee(AGHBeast& Target, int32 Power, FGHImpactEvent& Event, const FGHMeleeControl& Control);
     UPROPERTY() TObjectPtr<UGHActions> ActionState;
     UPROPERTY() TObjectPtr<UGHMountComponent> Vehicle;
     UPROPERTY() TObjectPtr<UGHConstructionComponent> ConstructionState;
@@ -132,5 +138,5 @@ private:
     bool bRejected = false;
     FText ToolFeedback;
     friend class AGHHomeScene;
-    static AGHPlanetCharacter* Land(APlayerController& Player, FVector Origin, double RadiusCm);
+    static AGHPlanetCharacter* Land(APlayerController& Player, const GH::Planet::FHomeTerrain& Field);
 };

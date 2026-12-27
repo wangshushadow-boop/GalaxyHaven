@@ -1,17 +1,19 @@
 #include "Combat/GHArrow.h"
+#include "Building/GHBuildingState.h"
 #include "Combat/GHBeast.h"
 #include "Components/SceneComponent.h"
 #include "EngineUtils.h"
 #include "GameFramework/GameStateBase.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCharacter.h"
-#include <gametools/combat/strike.hpp>
 #include "GameToolsSpace.h"
 
 AGHArrow::FOnAppeared AGHArrow::Appeared;
 
-AGHBeast* GH::Archery::Trace(const AGHPlanetCharacter& Shooter, FVector Start,
-    FVector Direction, double Length, double Radius, double& Distance, FHitResult* Surface)
+static AGHBeast* TraceArrowSegment(const AGHPlanetCharacter& Shooter, const FGHTrainingEncounter* Training, FVector Start,
+    FVector Direction, double Length, double Radius, double& Distance, FHitResult* Surface,
+    TConstArrayView<AGHBeast*> Ignored)
 {
     auto* World = Shooter.GetWorld();
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(BowSight),true,&Shooter);
@@ -22,9 +24,9 @@ AGHBeast* GH::Archery::Trace(const AGHPlanetCharacter& Shooter, FVector Start,
     // 兽只在客户端有外观，服务端用球体求线段的入点，避免高速箭穿过目标或薄墙。
     for (auto* Beast : TActorRange<AGHBeast>(World))
     {
-        if (!Beast->Health() || !Beast->CanReceiveArrow(Shooter)) continue;
+        if (!Beast->Health() || Ignored.Contains(Beast) || !Beast->CanReceiveArrow(Shooter, Training)) continue;
         const FVector Center = Beast->GetActorLocation();
-        const auto Hit = gametools::math::segment_sphere_entry(Axes(Center-Start),Axes(Direction),Distance,Radius);
+        const auto Hit = gametools::math::segment_sphere_entry(GH::Axes(Center-Start),GH::Axes(Direction),Distance,Radius);
         if (!Hit || *Hit >= Distance) continue;
         // 球的前缘可能从墙后探出。墙体与目标同时接触时遮挡优先。
         if (World->LineTraceTestByChannel(Start,Center,ECC_Visibility,Query)) continue;
@@ -34,6 +36,30 @@ AGHBeast* GH::Archery::Trace(const AGHPlanetCharacter& Shooter, FVector Start,
     // 只有第一接触面是环境时才返回它，避免打中怪物后又在背后的墙上留下弹孔。
     if (Surface) *Surface = Blocked && !First ? Wall : FHitResult{};
     return First;
+}
+
+AGHBeast* GH::Archery::Trace(const AGHPlanetCharacter& Shooter, FVector Start,
+    FVector Direction, double Length, double Radius, double& Distance)
+{
+    return TraceArrowSegment(Shooter, nullptr, Start, Direction, Length, Radius, Distance, nullptr, {});
+}
+
+AGHBeast* GH::Archery::TraceShot(FGHArrowSource Source, const FGHTrainingEncounter& Training, FVector Start,
+    FVector Direction, double Length, double Radius, double& Distance, FHitResult& Surface)
+{
+    const auto* Shooter = Source.Get();
+    if (!Shooter || !Shooter->HasAuthority() || Shooter->GetNetMode() != NM_DedicatedServer) return nullptr;
+    GH::Combat::PrepareSight(*Shooter->GetWorld());
+
+    // 击败回调可能重置同一只兽或改变遮挡。重查完整线段，跳过本次已失效的目标。
+    TArray<AGHBeast*, TInlineAllocator<2>> Ignored;
+    while (Source.Get())
+    {
+        auto* First = TraceArrowSegment(*Shooter, &Training, Start, Direction, Length, Radius, Distance, &Surface, Ignored);
+        if (!First || First->SettlePoison()) return First;
+        Ignored.Add(First);
+    }
+    return nullptr;
 }
 
 AGHArrow::AGHArrow()
@@ -76,7 +102,7 @@ void AGHArrow::OnRep_Stop()
 void AGHArrow::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
-    if (Stopped()) return;
+    if (Stopped() || bTracing) return;
     if (!HasAuthority())
     {
         Travel = FMath::Min(Range,Travel+Speed*DeltaSeconds);
@@ -84,17 +110,20 @@ void AGHArrow::Tick(float DeltaSeconds)
         return;
     }
 
-    auto* Pawn = Cast<AGHPlanetCharacter>(GetInstigator());
-    if (!IsValid(Pawn) || !Pawn->IsPlayerControlled() || !Pawn->Health() || Pawn->Actions().Life()!=ShooterLife)
+    const float End = FMath::Min(Range,float((GetWorld()->GetTimeSeconds()-Fired)*Speed));
+    if (End <= Travel) return;
+    TGuardValue<bool> Tracing(bTracing, true);
+    double Step = 0.;
+    FHitResult Surface;
+    auto* Beast = GH::Archery::TraceShot(Source,Training,GetActorLocation(),Direction,End-Travel,Radius,Step,Surface);
+    if (!IsValid(this)) return;
+    auto* Pawn = Source.Get();
+    if (!Pawn)
     {
         Destroy();
         return;
     }
-    const float End = FMath::Min(Range,float((GetWorld()->GetTimeSeconds()-Fired)*Speed));
-    if (End <= Travel) return;
-    double Step;
-    auto* Beast = GH::Archery::Trace(*Pawn,GetActorLocation(),Direction,End-Travel,Radius,Step);
-    const bool Hit = Beast || Step < End-Travel;
+    const bool Hit = Beast || Surface.bBlockingHit;
     Travel = Hit ? Travel+float(Step) : End;
     SetActorLocation(Origin+Direction*Travel);
     if (!Hit && Travel < Range) return;
@@ -103,5 +132,12 @@ void AGHArrow::Tick(float DeltaSeconds)
     SetActorTickEnabled(false);
     ForceNetUpdate();
     SetLifeSpan(StaySeconds);
-    if (Beast) Beast->RangedHit(*Pawn,GetActorLocation(),Power,ShotId,EGHImpactSource::Arrow,Direction,bFullDraw);
+    // 移动箭体可触发同步回调，提交伤害前仍须属于发射时的遭遇。
+    if (IsValid(Beast) && Source.Get() && Beast->CanReceiveArrow(*Pawn, &Training))
+        Beast->RangedHit(*Pawn,GetActorLocation(),Power,ShotId,EGHImpactSource::Arrow,Direction,bFullDraw,Effect);
+    else if (Effect.Kind == FGHArrowEffect::EKind::Fire && Surface.IsValidBlockingHit())
+    {
+        if (auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>())
+            Game->Structures().Ignite(Surface, Source, Effect);
+    }
 }

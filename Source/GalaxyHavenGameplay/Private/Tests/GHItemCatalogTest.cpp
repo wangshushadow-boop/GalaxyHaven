@@ -18,11 +18,15 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     if (!TestTrue(TEXT("默认物品目录有效"), BuildItemCatalog(Rows, Catalog).IsEmpty() && Catalog.Version))
         return false;
     const int32 Original = Catalog.Version;
+    const int32 WeaponVersion = Catalog.Weapons.Version;
     Rows.Items.Swap(0, Rows.Items.Num()-1);
     Rows.Weapons.Swap(0, Rows.Weapons.Num()-1);
     Rows.Ranged.Swap(0, Rows.Ranged.Num()-1);
     Rows.Visuals.Swap(0, Rows.Visuals.Num()-1);
     TestTrue(TEXT("四张表重排行不改变版本"), BuildItemCatalog(Rows, Catalog).IsEmpty() && Original == Catalog.Version);
+    for (const auto& Pair : Catalog.Items)
+        if (Pair.Value.Hand == EGHHeldItem::Sword)
+            TestTrue(TEXT("正式剑默认不吸血"), Catalog.Weapons.Rows.FindChecked(Pair.Value.Attack).DrainBp == 0);
     const int32 Rifle = Rows.Ranged.IndexOfByPredicate([](const auto& Row){return Row.ItemId == int32(EEntry::Rifle);});
     if (!TestTrue(TEXT("步枪有独立的远程定义"), Rifle != INDEX_NONE)) return false;
     auto Changed = Rows;
@@ -46,6 +50,21 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     Changed = Rows;
     Changed.Weapons[0].ReachCm = TEXT("169");
     TestTrue(TEXT("仅攻击变化也会更新版本"), BuildItemCatalog(Changed, Catalog).IsEmpty() && Original != Catalog.Version);
+    Changed = Rows;
+    auto* Practice = Changed.Weapons.FindByPredicate([](const auto& Row) { return Row.Key == TEXT("PracticeSword"); });
+    if (!TestNotNull(TEXT("练习剑有独立攻击参数"), Practice)) return false;
+    Practice->DrainBp = 10000;
+    const FName PracticeKey(*Practice->Key);
+    if (!TestTrue(TEXT("吸血可达百分之百，单独修改比例更新武器和物品版本"),
+        BuildItemCatalog(Changed, Catalog).IsEmpty() && Catalog.Weapons.Version != WeaponVersion &&
+        Catalog.Version != Original && Catalog.Weapons.Rows.FindChecked(PracticeKey).DrainBp == 10000)) return false;
+    const int32 FullDrainVersion = Catalog.Version;
+    for (int32 Invalid : {-1, 10001})
+    {
+        Practice->DrainBp = Invalid;
+        TestTrue(TEXT("吸血比例越界时拒绝整批并保留上版"), BuildItemCatalog(Changed, Catalog).Contains(TEXT("DrainBp")) &&
+            Catalog.Version == FullDrainVersion && Catalog.Weapons.Rows.FindChecked(PracticeKey).DrainBp == 10000);
+    }
     if (!TestTrue(TEXT("重新载入默认表和独立变体"), LoadItemRows(Rows, TEXT("ItemVariant/Items")).IsEmpty()))
         return false;
     const auto* Metal = FindItem(EEntry::Metal);
@@ -65,7 +84,8 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     {
         const auto* Item = Catalog.Items.Find(EEntry(128));
         return Item && Item->Hand == EGHHeldItem::Sword && Item->Slot == INDEX_NONE && Item->bStarter &&
-            Item->Attack == FName(TEXT("PracticeSword")) && Item->Visual == FName(TEXT("PracticeSword"));
+            Item->Attack == FName(TEXT("PracticeSword")) && Item->Visual == FName(TEXT("PracticeSword")) &&
+            Catalog.Weapons.Rows.FindChecked(Item->Attack).DrainBp == 2000;
     };
     TestTrue(TEXT("同类挥砍行为可绑定独立攻击和外观"), CheckVariant());
     const auto* Helmet = Catalog.Items.Find(EEntry(129));

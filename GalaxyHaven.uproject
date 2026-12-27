@@ -5,7 +5,8 @@
     "Description": "GalaxyHaven",
     "Plugins": [
         { "Name": "GameplayAbilities", "Enabled": true },
-        { "Name": "StateTree", "Enabled": true }
+        { "Name": "StateTree", "Enabled": true },
+        { "Name": "SmartObjects", "Enabled": true }
     ],
     "Modules": [
         {

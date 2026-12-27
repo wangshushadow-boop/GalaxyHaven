@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Combat/GHArrowEffect.h"
+#include "Combat/GHTrainingRules.h"
 #include "GameFramework/Actor.h"
 #include "GHArrow.generated.h"
 
@@ -9,9 +11,12 @@ class AGHBeast;
 
 namespace GH::Archery
 {
-    // 在整条线段上取第一个有效接触点。客户端用于校正肩后视差，专服独立逐段结算。
+    // 瞄准预览按当前营地目标查询，不提交伤害。
     GALAXYHAVENGAMEPLAY_API AGHBeast* Trace(const AGHPlanetCharacter& Shooter, FVector Start,
-        FVector Direction, double Length, double Radius, double& Distance, FHitResult* Surface = nullptr);
+        FVector Direction, double Length, double Radius, double& Distance);
+    // 专服实际射击先结算更早的燃烧和毒伤。回调后由调用方复核本次射击仍有效。
+    AGHBeast* TraceShot(FGHArrowSource Source, const FGHTrainingEncounter& Training, FVector Start,
+        FVector Direction, double Length, double Radius, double& Distance, FHitResult& Surface);
 }
 
 // 专服推进直线箭，客户端从初始快照外推。命中或到达射程后仅复制终点，不逐帧传坐标。
@@ -41,9 +46,12 @@ private:
     UFUNCTION() void OnRep_Stop();
 
     int32 ShotId = 0;
-    int32 ShooterLife = 0;
+    FGHArrowSource Source;
+    FGHTrainingEncounter Training;
+    FGHArrowEffect Effect;
     int32 Power = 0;
     bool bFullDraw = false;
+    bool bTracing = false;
     float Radius = 0;
     float StaySeconds = 0;
     float Travel = 0;

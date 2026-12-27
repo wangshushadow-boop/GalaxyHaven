@@ -3,6 +3,7 @@
 #include "DynamicMesh/DynamicMesh3.h"
 #include "Planet/GHHomeTerrain.h"
 struct FKAggregateGeom;
+class UDynamicMeshComponent;
 
 namespace GH::Planet
 {
@@ -13,5 +14,6 @@ namespace GH::Planet
         UE::Geometry::FDynamicMesh3 Mesh;
     };
     TArray<FChunkMesh> BuildChunks(const FHomeTerrain& Terrain, const TArray<FIntVector>& Keys);
+    UDynamicMeshComponent* NewHomeSurface(AActor& Owner);
     void BuildRock(const FFallenRock& Rock, UE::Geometry::FDynamicMesh3& Mesh, FKAggregateGeom& Collision);
 }

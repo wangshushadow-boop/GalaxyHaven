@@ -33,33 +33,56 @@ void SGHPlanetView::SetSwordGuard(bool bRaised)
             Walker->GetTraversal() != EGHTraversal::None) return;
         GuardLife = Walker->Actions().Life();
         GuardEntry = Walker->Hands().HeldEntry();
-        SendSwordGuard();
+        UpdateSwordGuard();
         return;
     }
-    if (Walker.IsValid() && bGuardSent)
+    if (Walker.IsValid() && GuardPress)
     {
-        Walker->Actions().ServerSwordGuard(false,GuardLife);
-        Walker->SetAiming(bAiming || LockedTarget.IsValid());
+        if (auto* Journal = Player.IsValid() ? Player->FindComponentByClass<UGHJourney>() : nullptr)
+            Journal->EndSwordGuard(*Walker.Get(), GuardPress, GuardLife, GuardEntry);
     }
-    GuardLife = 0;
-    bGuardSent = bGuardConfirmed = false;
+    ClearSwordGuard();
 }
 
-void SGHPlanetView::SendSwordGuard()
+void SGHPlanetView::ClearSwordGuard()
+{
+    if (GuardPress && Walker.IsValid()) Walker->SetAiming(bAiming || LockedTarget.IsValid());
+    GuardLife = GuardPress = 0;
+    bGuardConfirmed = false;
+}
+
+void SGHPlanetView::UpdateSwordGuard()
 {
     auto& Moves = Walker->Actions();
-    // 松开左键和举剑走不同的可靠通道。等出刀回执，避免格挡先到专服吞掉本次攻击。
+    auto* Journal = Player.IsValid() ? Player->FindComponentByClass<UGHJourney>() : nullptr;
+    if (!Journal) return ClearSwordGuard();
+    if (GuardPress)
+    {
+        // 回执和角色帧独立复制。旧回执、旧动作和排队都不能确认本轮举剑。
+        const auto& Ack = Journal->LastGuard();
+        if (Ack.Press < GuardPress) return;
+        if (Ack.Press != GuardPress || !Ack.Serial) return ClearSwordGuard();
+        const auto& Frame = Moves.AuthorityFrame();
+        if (Frame.Serial < Ack.Serial || Frame.bGuardQueued) return;
+        if (Frame.Motion != EGHMotion::Guard || !Frame.bSword) return ClearSwordGuard();
+        if (!bGuardConfirmed) Walker->SetAiming(true);
+        bGuardConfirmed = true;
+        return;
+    }
+    // 同帧的闪避和松键优先，等按压处理完再决定是否在当前一刀后举剑。
     if (Melee.PendingRelease() || Moves.IsPredicting()) return;
     const auto Frame = Moves.View().Frame;
+    // 再次举剑可能早于上一轮松防同步，专服会按输入顺序复核。
+    const bool bPreviousGuard = Frame.bSword && Frame.Motion == EGHMotion::Guard;
     const bool bAttacking = Frame.bSword && (Frame.Motion == EGHMotion::Strike || Frame.Motion == EGHMotion::Heavy);
     // 长按左键还在蓄力时，保留右键意图，松手出刀后再交给专服。
     if (!bAttacking)
     {
         if (Melee.HasRequest()) return;
-        if (Melee.IsHeld() || !Moves.Allows(EGHMotion::Guard)) return SetSwordGuard(false);
+        if (Melee.IsHeld() || (!bPreviousGuard && !Moves.Allows(EGHMotion::Guard))) return ClearSwordGuard();
     }
-    bGuardSent = true;
-    Moves.ServerSwordGuard(true,GuardLife);
+    GuardPress = Journal->BeginSwordGuard(*Walker.Get());
+    if (!GuardPress) return ClearSwordGuard();
     if (!bAttacking) Walker->SetAiming(true);
 }
 
@@ -128,18 +151,11 @@ void SGHPlanetView::UpdateCombatFocus()
         CanLockOn(*Walker.Get());
     if (GuardLife)
     {
-        // 等专服确认首次举剑。破防或疾步打断之后，即使右键未松开也恢复普通输入。
-        const auto Motion = bCombat ? Walker->Actions().Current() : EGHMotion::Idle;
-        if (!bCombat || Walker->Hands().HeldEntry() != GuardEntry || Motion == EGHMotion::Dash ||
+        if (!bCombat || Walker->Hands().HeldEntry() != GuardEntry ||
             GuardLife != Walker->Actions().Life() || Walker->GetTraversal() != EGHTraversal::None ||
-            (bGuardConfirmed && Motion != EGHMotion::Guard))
+            (Walker->Actions().IsPredicting() && Walker->Actions().Current() == EGHMotion::Dash))
             SetSwordGuard(false);
-        else if (!bGuardSent) SendSwordGuard();
-        else if (!bGuardConfirmed && Motion == EGHMotion::Guard)
-        {
-            bGuardConfirmed = true;
-            Walker->SetAiming(true);
-        }
+        else UpdateSwordGuard();
     }
 
     const auto* Beast = LockedTarget.Get();

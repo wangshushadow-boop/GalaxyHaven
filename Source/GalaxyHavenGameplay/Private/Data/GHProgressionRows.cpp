@@ -31,9 +31,19 @@ FString GH::Skills::FSkillRows::Read(bool bVariant)
     return Data::Read(TEXT("Combat/Skills"), Skills, bVariant ? TEXT("SkillVariant/Skills") : nullptr);
 }
 
-FString GH::Quests::FQuestRows::Read(bool bVariant)
+FString GH::Quests::FQuestRows::Read(EFixture Fixture)
 {
-    auto Error = Data::Read(TEXT("World/Quests"), Quests, bVariant ? TEXT("QuestVariant/Quests") : nullptr);
+    const bool bVariant = Fixture == EFixture::QuestVariant;
+    const TCHAR* Extra = bVariant ? TEXT("QuestVariant/Quests") : nullptr;
+    FieldRules.Reset();
+#if WITH_DEV_AUTOMATION_TESTS
+    if (Fixture == EFixture::FieldHunt)
+    {
+        Extra = TEXT("FieldHunt/Quests");
+        FieldRules = FGHFieldHuntRules{15., 3000.};
+    }
+#endif
+    auto Error = Data::Read(TEXT("World/Quests"), Quests, Extra);
     if (!Error.IsEmpty()) return Error;
     Error = Data::Read(TEXT("World/Monsters"), Monsters, bVariant ? TEXT("QuestVariant/Monsters") : nullptr);
     if (!Error.IsEmpty()) return Error;

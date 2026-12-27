@@ -2,6 +2,7 @@
 #include "Algo/AllOf.h"
 #include "Data/GHItemRows.h"
 #include "Debug/GHDebug.h"
+#include <gametools/combat/damage.hpp>
 
 namespace GH::Melee
 {
@@ -55,11 +56,14 @@ namespace GH::Melee
             const double Offset = Profile.OffsetMs.Get(Baseline(P::SwordOffsetMs));
             if (!FitsWindows(Offset, Baseline))
                 return FString::Printf(TEXT("Items/Weapons Key=%s 的接触窗口无效"), *Row.Key);
-            // 同一键的数值变化也需更新武器版本，避免旧客户端按另一套扇区预判。
+            if (Row.DrainBp < 0 || Row.DrainBp > gametools::combat::full_bp)
+                return FString::Printf(TEXT("Items/Weapons Key=%s 的 DrainBp 须在 0 至 10000 之间"), *Row.Key);
+            Profile.DrainBp = Row.DrainBp;
+            // 同一键的判定参数或吸血比例变化也需更新武器版本。
             const double Base[] = {Profile.ReachCm.Get(Baseline(P::SwordReachCm)),
                 Profile.HalfAngleDeg.Get(Baseline(P::SwordHalfAngleDeg)), Offset};
             Hashes.Add(Data::ItemFieldsHash({*Row.Key, *Row.ReachCm, *Row.HalfAngleDeg, *Row.OffsetMs},
-                FCrc::MemCrc32(Base, sizeof(Base))));
+                HashCombine(FCrc::MemCrc32(Base, sizeof(Base)), Profile.DrainBp)));
         }
         Candidate.Version = Data::ItemTableVersion(Hashes);
         Out = MoveTemp(Candidate);

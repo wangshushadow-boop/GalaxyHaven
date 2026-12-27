@@ -47,7 +47,7 @@ bool FGHJourneyRoutesTest::RunTest(const FString&)
     Journal.QuestChanged = 5;
     Journal.LootChanged = 6;
     Journal.FacilityChanged = 4;
-    FGHJourneyRequest Intent;
+    FTransactionVersions Intent{};
     Intent.Journal = 3;
     Intent.Action = A::Trade;
     TestTrue(TEXT("错过工单完工或击败通知仍能交易"), JournalMatches(Intent, Journal));

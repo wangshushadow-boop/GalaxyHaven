@@ -22,7 +22,7 @@ Workspace/
 | 仓库 | 分工 |
 | --- | --- |
 | [UnrealEngine](https://github.com/UnrealEngine/UnrealEngine) | 引擎、编辑器、渲染、物理、角色移动与网络复制 |
-| [GameTools](https://github.com/wangshushadow-boop/GameTools) | 可独立测试的计算和规则，当前提供堆栈转移、批量库存结算、空间数学、建造吸附、结构支撑、体素批量编辑、连通片标记以及营地生产、装备、战斗、经济与任务的计算 |
+| [GameTools](https://github.com/wangshushadow-boop/GameTools) | 可独立测试的计算和规则，当前提供堆栈转移、批量库存结算、空间数学、球面几何、地形密度、建造吸附、结构支撑、体素批量编辑、连通片标记以及营地生产、装备、战斗、经济与任务的计算 |
 | GalaxyHaven | 组合引擎与规则，管理世界、权限、玩法、资源和状态提交 |
 
 ## 构建与运行
@@ -116,7 +116,7 @@ python Tests/verify_journey.py DebugDisabled DebugInspect --max-fps 60
 
 运行 `python Scripts/workspace.py run multiplayer --seed 2026`。脚本先启动仅监听本机的编辑器服务端（种子 2026），等它开始监听后，再打开两个独立窗口连接实际端口。地表校验通过后，两名玩家自动降落在同一颗星球上。按住 Shift 和 W 快跑，按空格跳跃，在另一个窗口观察动作。按 P 释放鼠标以切换窗口。
 
-每次启动的日志保存在 `Saved/Logs/NetDebug-*/`。在 `Server.log` 中查找两条 `Join succeeded` 和 `GalaxyHaven landing`。对照服务端与两个客户端的 `GalaxyHaven planet` 和 `GalaxyHaven home ready`，检查星球编号、生成器版本、地表种子、直径、区块数和 CRC 一致。结束时关闭两个客户端和服务端日志窗口。需要分开启动时，可在不同终端运行 `run server` 和 `run client`，客户端可加 `--address 127.0.0.1:7777`。
+每次启动的日志保存在 `Saved/Logs/NetDebug-*/`。在 `Server.log` 中查找两条 `Join succeeded` 和 `GalaxyHaven landing`。对照服务端与两个客户端的 `GalaxyHaven planet` 和 `GalaxyHaven home ready`，检查完整生成描述、材料摘要 `material`、地标摘要 `landmarks`、区块数和初始几何 `crc` 一致。结束时关闭两个客户端和服务端日志窗口。需要分开启动时，可在不同终端运行 `run server` 和 `run client`，客户端可加 `--address 127.0.0.1:7777`。
 
 自动化验收时，让两个图形客户端连接同一个空服，同时在两个客户端运行 `Automation RunTests GalaxyHaven.Network.Planet`。测试通过游戏输入驱动两名角色折返和跳跃，检查第三人称相机、本地与远端角色的速度、位移、起跳、落地、重力和直立方向。测试根据对端实际快跑时间延长往返采样，最多 16 段。给其中一个客户端加 `-GHDelayPlanetInput`，可在角色就绪后延迟 8 秒再开始输入，检查先启动的玩家是否仍能被完整观测。
 
@@ -163,9 +163,11 @@ python Scripts/workspace.py galaxy --seed 2026 --homes 1
 
 ### 共享星球
 
-H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上起伏。当前会话的所有玩家共享这颗星球，尚未接入私人归属和访问权限。离线导出的随机直径规则保持不变。
+同一专服会话的所有玩家共享一颗星球。默认 H1 家园直径 200 米，也可以在启动时选择 [A1 初林](#a1-初林资源星评估)。切换星球需要重开专服。离线导出的随机直径规则保持不变。尚未接入私人归属和访问权限。
 
-**野怪游荡**　首位玩家落地后，[专用服](Source/GalaxyHavenServer/Private/Planet/GHWildlife.cpp)随机生成 **10～20 只橙褐色野怪**。其中两只优先在首位玩家前方约 12～22 米处找空地，其余在全球随机分布。无需打开营地。玩家晚加入时会看到同一批野怪，关闭并重建服务端场景后重新抽取。
+**落地与探索**　首位玩家在台地边缘落地，面朝山口。队友优先在已落地玩家附近寻找安全位置。默认台地直径约 18 米，中心留出 6×6 米建造空地。沿山脚绕到山口，翻到另一侧，再沿山脚走到铜矿洞。橙褐色洞壁可采铜矿。山脊两侧还有相对的短洞，向洞底薄岩壁施工可以打通近路。全景下点 **近看铜矿洞** 可定位洞口。
+
+**野怪游荡**　首位玩家落地后，[专用服](Source/GalaxyHavenServer/Private/Planet/GHWildlife.cpp)在全球随机生成 **10～20 只橙褐色野怪**。出生和复活会避开台地、通路和洞口，游荡及追击仍可进入这些区域。无需打开营地。玩家晚加入时会看到同一批野怪，关闭并重建服务端场景后重新抽取。
 
 **野外战斗**　靠近橙褐色野怪时，按 **X** 收起工具，锁定环视后轻点**左键**连击或长按蓄力。在 3.5 米内无遮挡的存活野怪中优先选择正面目标，夹角相符时取最近的一只，按下后锁定该目标，松开时再次检查距离和遮挡。没有可攻击的野怪时，仍可攻击营地的青绿色训练兽。荒原狼有 80 点生命，约 12 秒后刷新。岩背狼有 120 点生命，约 18 秒后刷新。野外击杀不计入营地狩猎委托，击杀者可在营地领取对应物种的个人掉落。
 
@@ -173,7 +175,48 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 
 目标死亡、离线、距离超过 16 米、离出生点超过 26 米，或追击中持续丢失视线或受阻约 1.5 秒，野怪就会脱战，回到出生区域后恢复生命、继续游荡。移动时按球面探地并尝试绕开障碍，尚无全局寻路。回程被困超过 12 秒或脚下失去支撑时，在原领地重选安全点。若区域被占满，每秒重试一次。专用服每秒模拟 10 步，向所有客户端复制位置、朝向、目标、行为、生命值和代次。客户端平滑显示移动并绘制血条和预警。
 
-服务端在 25 颗公共导航节点之外，通过 GameState 下发 H1 的编号、星图位置、直径、地表种子和生成器版本。球心由当前生成器约定。三端各自在 Gameplay 生成地形和碰撞，网络不传输完整网格。客户端提交按区块、毫米精度顶点和三角形索引计算的 CRC。服务端等本地碰撞就绪并核对版本、种子与 CRC，再选择安全落点并生成、分配角色。校验失败时停止降落并提示错误。
+服务端通过 GameState 发布 25 颗公共导航节点和当前星球的[生成描述](Source/GalaxyHavenGameplay/Public/Planet/GHPlanetGeneration.h)。H1 另带独立星位，A1 直接使用青森臂首站。描述包含星球编号、直径、地表种子、模板编号、配置摘要、地表生成器版本和候选序号。当前地表版本为 6，星图版本保持 1。调试覆盖只在发布新世界前生效。
+
+三端读取同一份[星球模板表](GameData/World/PlanetTemplates.csv)，校验参与生成的字段并冻结参数。修改模板后按[数据导入流程](GameData/README.md#import)更新资产。专服从序号 0 依次[筛选候选](Source/GalaxyHavenGameplay/Private/Planet/GHHomeCandidate.cpp)，家园最多 8 次，初林最多 12 次。先检查水系和台地整地量，再用局部地表碰撞复核落点、[地基](Source/GalaxyHavenGameplay/Private/Building/GHHomeFootprint.cpp)、通路和岩壁。默认要求洞内试挖可触及至少 10 份铜矿和 10 份石材。只发布首个合格候选。用尽候选则记录失败原因并停止生成。
+
+客户端仅重建获选描述。专服在落地前分别比对完整描述、初始几何、矿带与材料探针、地标与路径、水系气候和交互树木。几何按区块、毫米精度顶点和三角形索引计算。材料探针只覆盖采样位置。任一项不一致都停止降落。校验通过后先同步地形与移除的树木，再同步建筑和复核安全落点。
+
+#### A1 初林资源星评估
+
+在项目根目录启动一服双端，固定同一银河种子，分次修改直径比较 400、500、600 米的初林。
+
+```powershell
+python Scripts/workspace.py run multiplayer --planet A1 --seed 2026 --diameter 500
+```
+
+省略 `--diameter` 时，初林沿用公共星图的直径和地表种子。`run play`、`run server` 也接受这两项星球参数。直接启动专服可用 `-GHPlanet=A1 -GHPlanetDiameter=500`。H1 允许 180～240 米，A1 允许 400～600 米，均取整米。调参页的下局世界预设仅适用于 H1。对比时一起记录候选序号，改直径可能改变首个合格候选。
+
+**采集路线**　从台地出发，按左上指引转向河岸林或铜矿洞。星图列出两条路线的全长。可在设置的「营地与采集指引」中关闭地表提示。
+
+- [河岸林](Source/GalaxyHavenGameplay/Private/Planet/GHResourcePlanner.cpp)在树木落位后沿气候网找路，避开河床、陡坡、树干和矿道。终点在河湖岸带，4 米内至少有一棵树，14 米内至少有两棵。专服逐米复核通行碰撞。提示的余树数随本局伐木和断根更新。
+- 铜矿路线经过山口、洞口和洞底，沿途可在洞壁采矿。路线折线和林地树号计入初始地标校验。施工后指引仍按原路估算距离，玩家可自行开辟近路。
+
+**评估记录**　目前仍以 1 米采样、24 米区块生成整颗星球。下面是日志口径，性能结论等统一联测后再定。
+
+| 日志关键字 | 对比项 |
+|---|---|
+| `GalaxyHaven forest`、`GalaxyHaven route` | 专服记录水域、岸带、湿林、疏林、裸地的网格样本数，各带树数，路线长度、林地潜在木材和洞内试挖量。样本占比近似面积占比 |
+| `GalaxyHaven planet perf select`、`field` | 专服候选筛选耗时，含被淘汰的候选。各端按获选描述创建天然数据的耗时另记，单位毫秒 |
+| `GalaxyHaven planet perf scene` | 初次生成和空服重开分开记录。`scene_ms` 含异步排队、网格、校验和安装。`install_ms` 含地表组件与碰撞安装，`tree_ms` 为树干同步。当前与自启动以来峰值驻留内存按整个进程统计，单位 MiB |
+| `GalaxyHaven planet perf update` | 按操作、修订、脏块、采样和移除树数记录专服提交或客户端应用耗时，单位毫秒 |
+| `GalaxyHaven planet perf join` | 专服按连接记录控制器绑定至地形和建筑追平的毫秒数及上下行字节。`catchup_out_bytes` 为其中快照开始至追平的下行量，包含协议开销和同期其他复制 |
+
+#### 水系、气候与植被
+
+专服默认使用湿润家园 `Home`。新建世界时给专服加 `-GHHomeTemplate=Arid` 可切换到干旱家园。客户端自动采用专服公布的模板。两种模板都保留台地、山口、薄岩壁和铜矿洞。
+
+[气候和水系](Source/GalaxyHavenGameplay/Private/Planet/GHHomeClimate.cpp)共用 GameTools 球面三角网，家园使用 4 级，初林使用 6 级。气温随纬度和海拔降低，年雨量随区域变化。湿润家园和初林在保护区外选最低点作为内流湖，从湖向外按排水高程确定下游，再反序汇集各节点按面积折算的径流。超过阈值的河段按流量刻出河床，河岸增湿。干旱模板跳过排水与下切。当前水系以地形和地表颜色表现，玩家筑坝不会触发蓄水或改道。
+
+[树木](Source/GalaxyHavenGameplay/Private/Planet/GHHomeForest.cpp)按气温、湿度、坡度和表土筛选，避开预留区与河湖床。全星球按固定优先级筛选间距。家园最多 768 棵。初林沿河湖岸密集生长，向湿林、疏林过渡，远离岸带的高地和干地留空。初林树木上限随面积增长，直径 400、500、600 米时分别为 910、1422、2048 棵。树干参与角色、射线与建造碰撞。手持钻机对准树干，按一次左键采集一棵，湿润家园获得 4 份木材，干旱家园获得 3 份，初林获得 5 份。背包空间不足时保留树木。挖空树根或坍塌导致树木失去支撑时直接移除，不产出木材。已移除的编号随地形修订同步，本局重连和空服重开都不会复生。
+
+[装饰草与树冠](Source/GalaxyHavenClient/Private/Planet/GHVegetation.cpp)只由客户端绘制。控制台变量 `gh.GrassDensity` 取 0～1，默认 0.7，设为 0 关闭草丛。草量不参与地形、矿脉、树木和碰撞计算。
+
+#### 地表操作
 
 | 操作 | 效果 |
 | --- | --- |
@@ -195,7 +238,7 @@ H1 的基准直径为 200 米，山脊和低地在半径 100 米的基准面上�
 | J / L | 连接营地或开关面板 / 疾步。近战普攻和蓄力共用左键 |
 | H | 在已连接的营地旁展开个人机械独轮车，或在可站立处收起 |
 | X | 收起手持装备。建造状态下仍保留绞盘解除操作 |
-| M | 打开星图，联机角色仍留在地表。选择“共享星球”并点击“进入共享星球”返回同一角色 |
+| M | 打开星图，联机角色仍留在地表。选择当前星球并点击“进入共享星球”或“进入初林”返回同一角色 |
 
 右上角“全景”仍可进入独立观察模式，点击“继续行走”回到同一角色。近景跟随时从肩部向镜头做球形扫掠，遇到墙面或地形会收近镜头，解除遮挡后平滑拉远。环视和光标模式保持同一肩侧视点，开关背包时不会横移。贴近人物时会隐藏自身模型，拉远后恢复。拉远观察不扩大施工权限。
 
@@ -270,21 +313,29 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 **观察坍塌**　找一块平地，装备填土铲，对准隆起的顶部连续堆出一根岩柱。退到侧面，用钻机横向切穿柱腰。若边缘仍有连接，用钻机切掉剩余连接。上半段会向球心掉落，碰到斜坡后可能翻滚。普通短隧道周围的岩层可以分担重量，不一定会塌。
 
-客户端提交工具、半径档位、瞄准射线、预期命中位置和库存版本。远景先从相机找第一个可见表面，再把射线起点移到命中点前方最多 20 厘米，保留原方向。服务端先核对角色装备和半径范围，再重新射线检测，校验施工距离、角色视线及填土区域的所有玩家、落石和建筑。命中位置偏移超过 2 厘米时拒绝施工，避免前一名玩家挖走地表后误伤后方洞壁。每名角色的请求处理间隔为 0.1 秒。
+[施工请求](Source/GalaxyHavenGameplay/Private/Planet/GHTerrainToolComponent.cpp)保存瞄准时的工具、半径档位、射线、命中位置、目标及现场修订。角色按序提交请求，专服只处理下一个请求号。挖填和建造共用全局地形、建筑修订。两人同时瞄准同一块矿石时，第一笔成功后，另一笔过期请求必须重新瞄准。远处发生施工也可能使预览过期。
 
-[增量同步](Source/GalaxyHavenGameplay/Private/Planet/GHTerrainSync.cpp)通过玩家控制器的可靠通道下发变化采样点的坐标、最终密度和回填材料。每批最多 1024 点，客户端重建碰撞并确认后再发下一批。等待期间重复改动同一点会合并。后加入的玩家先生成并校验初始地表，补齐本局稀疏修改后再降落。服务端日志可查 `GalaxyHaven terrain committed`，客户端可查 `GalaxyHaven terrain applied`。
+专服复核装备、工具参数、库存、遮挡和距离，填土另查所有玩家、落石和建筑。远景射线沿原方向从命中点前方最多 20 厘米处发出，地表命中偏移超过 2 厘米就拒绝施工。每名角色的请求处理间隔为 0.1 秒。专服先试算切口和断裂并准备落石，再结算采集。库存拒绝或落石生成失败时，丢弃本次试算。
 
-修改保留在当前服务端世界中，切换星图或客户端重连不清空地形。重启服务端后恢复初始星球。暂不支持磁盘存档、水体模拟或对脱落刚体再次开凿。
+[地形同步](Source/GalaxyHavenGameplay/Private/Planet/GHTerrainSync.cpp)按连接发送快照和增量，每页最多 1024 个采样点，包含坐标、最终密度和回填材料。中间页只确认收件，末页校验通过后统一替换碰撞。缺页或基线不符时重新获取快照。在途版本保持不变，期间施工按采样点合并到下一批。服务端日志可查 `GalaxyHaven terrain committed`，客户端可查 `GalaxyHaven terrain applied`。
+
+晚加入的玩家先核对初始几何、材料、地标和生态，再追平地形、树木与[建筑](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSync.cpp)。客户端等地表、树干、落石、固定构件和残件碰撞就绪后回报两项修订。专服确认现场仍是这一版且地基复核已完成，才从队友附近、预留台地和外围选择安全落点。当前联机版本为 `1.0.0.9`，客户端与专服需同步更新。
+
+最后一名玩家断开后，专服在下一帧确认空服并卸载[场景](Source/GalaxyHavenGameplay/Private/Planet/GHHomeScene.cpp)。[会话状态](Source/GalaxyHavenGameplay/Private/Planet/GHHomeState.cpp)保留初始校验值、采样改动、回填材料、建筑断口、待复核地基、落石与残件的姿态、速度和休眠状态。再次进入时从这些记录重建现场。关闭星图不会卸载场景。服务端进程重启后恢复初始星球，当前没有磁盘存档。
 
 [地形高亮](Source/GalaxyHavenClient/Private/Planet/GHBrushTarget.cpp)只写本地地表材质参数，沿用服务端笔刷的半径和长度。边缘经过 1 米网格的密度插值，实际坑沿和后续坍塌可能与笔刷轮廓略有差异。材质已随项目保存。修改[材质脚本](Scripts/create_terrain_material.py)后，用 UE 的 `-run=pythonscript`、`-script=<脚本绝对路径>`、`-AllowCommandletRendering` 和 `-RenderOffscreen` 重新生成。在新空服运行单客户端 `GalaxyHaven.Network.BrushTarget` 检查解锁保留落点、滚轮缩放、半径边界、远景施工及采样结果。附加 `-HomeScreenshots` 可查看坡面与坑沿截图。
 
-[地形规则](Source/GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp)在星球局部米制空间生成三维密度场和两条天然岩洞，稀疏记录修改过的采样点。[角色](Source/GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp)校验命中、距离、遮挡和填土安全范围。[Gameplay 网格生成](Source/GalaxyHavenGameplay/Private/Planet/GHHomeGeometry.cpp)以 1 米间距分块运行 Marching Cubes，转为 UE 厘米坐标。[客户端](Source/GalaxyHavenClient/Private/Planet/GHPlanetMesh.cpp)按高度、坡度和光照给地表与岩块着色，蓝色表示低地。
+[天然采样](Source/GalaxyHavenGameplay/Private/Planet/GHInitialTerrain.cpp)在星球局部米制空间中计算。地表种子与候选序号分别派生地形噪声、[地标布局](Source/GalaxyHavenGameplay/Private/Planet/GHHomeLayout.cpp)和矿层。GameTools 的 Planet 提供球面方向、切平面与山脊短弧，Terrain 计算高程衰减、球壳密度和洞穴。天然高程与密度按毫米取整。矿层埋深取自开洞前的地表，洞壁可露出铜矿。
 
-[地表场景](Source/GalaxyHavenGameplay/Private/Planet/GHHomeScene.cpp)由各端的 `AGHGalaxyGameState::OpenHome()` 按需创建。场景在后台构建初始网格，在游戏线程安装地表碰撞。联机切换星图时保留场景和角色。施工时各端只重建受影响的 24 米区块及边界。承重和断裂由服务端计算，脱落区域的密度变化随地形一起同步。
+[会话编辑](Source/GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp)优先读取稀疏改动。天然洞穴和施工共用 1.75 米插值带。只有在实体与空气之间转换的采样点才结算材料。[角色](Source/GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp)校验命中、距离、遮挡和填土安全范围。[网格生成](Source/GalaxyHavenGameplay/Private/Planet/GHHomeGeometry.cpp)以 1 米间距分块运行 Marching Cubes，在区块外多采样一层并转为 UE 厘米坐标。[客户端](Source/GalaxyHavenClient/Private/Planet/GHPlanetMesh.cpp)按温湿度、地表材料、坡度和光照着色。蓝绿色勾勒河床和湖盆。
 
-[岩层支撑](Source/GalaxyHavenGameplay/Private/Planet/GHHomeSupport.cpp)使用局部静力近似。挖去实体采样后，在切口外围 8 米内按六个面的连接关系传递自重与弯矩，检查切口附近的承重截面。当前游戏参数为密度 2600 kg/m³、重力加速度 9.8 m/s²、等效强度 4 MPa。模型只近似局部断裂，不求解连续材料的完整应力场。
+[地表场景](Source/GalaxyHavenGameplay/Private/Planet/GHHomeScene.cpp)由各端的 `UGHHomeState::Open()` 按需创建。后台构建初始网格，游戏线程安装碰撞。每次施工只重建受影响的 24 米区块及共享边界，包含计算法线所需的邻域。地表更新后强制角色复查脚下碰撞。
 
-失去连接的判断会越过局部窗口，沿实体查找到深层基岩的路径。为避免把行星主体误判为碎块，200 米家园中搜索到 125000 个相连实体采样时也视为主体。[岩块](Source/GalaxyHavenGameplay/Private/Planet/GHFallenRock.cpp)按相连形状拆分，每块各轴最长 6 米，用组合盒近似碰撞。在 UE Chaos 中按质量和朝向球心的重力模拟掉落、碰撞与翻滚。服务端下发脱落岩块的组成采样点，客户端据此重建形状，运动状态使用 UE 刚体复制。
+[岩层支撑](Source/GalaxyHavenGameplay/Private/Planet/GHHomeSupport.cpp)采用局部静力近似。在切口外围 8 米内按六个面的连接传递自重和弯矩。每轮同时断开超载截面，再分配剩余载荷，直到稳定。当前密度为 2600 kg/m³，重力加速度为 9.8 m/s²，等效强度为 4 MPa。
+
+从切口和断面相邻的实体同时向外搜索，跨区块合并相连区域，保留其中体积最大的主体。其余部分按面连通拆成各轴最长 6 米的[岩块](Source/GalaxyHavenGameplay/Private/Planet/GHFallenRock.cpp)。专服同步形状和脱落时的地形修订。客户端在对应地面安装后才启用组合盒碰撞，运动使用 UE 刚体复制。钻机可再次分割落石，分割只改变刚体和地形修订，不重复产矿。
+
+[地基复核](Source/GalaxyHavenGameplay/Private/Building/GHModuleGround.cpp)按最终变化点周围的八个网格单元筛选受影响的方材，在新地表上重查剩余实体的接触。失稳沿[建筑支撑图](Source/GalaxyHavenGameplay/Private/Building/GHBuildingPhysics.cpp)跨区块传播，既有断口保留。若本次结构提交失败，专服记录构件编号并定时重试，完成前暂停新的施工和落地。
 
 #### 自由建造与拆除
 
@@ -475,7 +526,9 @@ Skill_3091,3091,On,Dash,轻步,7,4091,4092,200,1200,低消耗短距离位移
 
 专用服执行[训练兽状态树](Content/GalaxyHaven/AI/ST_TrainingBeast.uasset)。训练兽发现玩家后进入警戒，受击后向参与者预警约 0.9 秒，再出招并恢复。反击时复核距离、遮挡和闪避，预警后加入的玩家从下一轮开始受威胁。倒地打断当前行为，8 秒后刷新并更换代次。客户端显示动作、感叹号和剩余生命。
 
-普攻和重击在原来的松键或预输入获准时机结算。服务端先用 GameTools 的 `resolve_strike` 验证整击，再提交动作。训练兽反击调用 `resolve_contact`，保留翻滚 12% 至 82% 的闭区间和疾步免伤。只有实际扣血或吸盾才添加参战资格，玩家原地复活和训练兽刷新都会更换生命代次。
+**命中结算**　普攻和重击在松键或预输入获准时起招，在有效接触窗判定命中。拳、剑、箭、枪共用[兽体结算](Source/GalaxyHavenGameplay/Private/Combat/GHBeast.cpp)，练习双段直接提交各段的防御计算结果。实际扣血或吸盾才登记参战。先完成伤害、贡献与本击吸血，再通知击败。角色复活和兽刷新更换生命代次。
+
+**持剑反击**　按住右键进入防御，默认举剑后的前 100 毫秒内正面招架成功可获得 3 秒反击机会。松开右键后出剑，下一刀威力提高 50%，同刀扫到的所有目标共用这次加成。再次招架刷新时限，切换或收起手持武器、倒地或失去控制时清除。真正出招才消费，挥空也消耗，取消按压和排队不消耗。F10 调整 `Combat.Guard.RiposteMs`、`Combat.Guard.RiposteBp`，下次举剑生效。加成设为 0 时不再授予新机会。
 
 #### 开发服战斗练习
 
@@ -501,6 +554,29 @@ MultiHit=(Power=25)
 ```powershell
 & "$env:UE_ROOT/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" "$PWD/GalaxyHaven.uproject" -run=GHBuildTrainingTree -unattended -nullrhi -nosound -nop4 -NoLiveCoding
 ```
+
+### 按模块分级验证
+
+从游戏根目录运行。先用 `--plan` 预览所选组件和会话分组。省略 `--level` 默认 L2。首次使用进程复用或修改 UE 代码后，先执行 `python Scripts/workspace.py build editor`。
+
+```sh
+python Tests/verify_journey.py --suite building --level 2 --plan
+python Tests/verify_journey.py --suite building --level 0
+python Tests/verify_journey.py --suite combat --level 1
+python Tests/verify_journey.py --suite inventory --level 2
+python Tests/verify_journey.py --suite building --level 3
+```
+
+| 级别 | 本次范围 |
+| --- | --- |
+| L0 | 在 GameTools 目录用 `build.cmake` 增量构建、验证所选组件，不启动 UE，不更新正式安装包 |
+| L1 | 只运行所选模块的专服规则场景 |
+| L2 | 专服规则和核心联机场景。允许相邻且已登记的场景共用进程，`--no-reuse` 可逐场重启 |
+| L3 | 模块登记的完整 UE 清单，逐场独立启动。需要验证规则库时另跑 L0 |
+
+L0 至 L2 可加 `--changed-since building-p10`，覆盖暂存、未暂存和未跟踪的源码。L0 只读 GameTools 的本地标签，L1 和 L2 需要两仓同名本地标签。无匹配会明确报告未执行。L3 始终完整执行。基线、流量和延迟采集均使用独立进程。
+
+新模块在 [journey_plan.py](Tests/journey_plan.py) 的 `SUITES` 登记规则库组件、专服、核心和扩展场景，沿用已有启动配置与业务断言。只有启动条件、客户端数量相同且无需保留存档的联机场景才可登记到 `_BATCHES`。进程同步和日志分段见 [journey_session.py](Tests/journey_session.py)，建造采集及对照见 [建造基线](Tests/BuildingBaseline.md) 第 15 节。
 
 ### 营地与动作联机验证
 
@@ -558,7 +634,7 @@ python Tests/verify_journey.py HitRace
 | 文件 | 行名后的字段 | 使用位置 |
 | --- | --- | --- |
 | `Items.csv` | 编号、显示名、槽位、手持行为、攻击键、外观键、是否初始发放 | 背包、快捷栏、穿戴、换装、材料名称 |
-| `Weapons.csv` | 攻击键、距离（厘米）、半角（度）、接触窗口偏移（毫秒） | 专服判定和本地预测。可使用原剑对应的 F10 参数键，或填写数值 |
+| `Weapons.csv` | 攻击键、距离（厘米）、半角（度）、接触窗口偏移（毫秒）、吸血比例（基点） | 距离、半角和偏移可绑定 F10 参数键或填数值。吸血填 0 至 10000 的整数 |
 | `WeaponVisuals.csv` | 外观键、手持行为、模型名、贴图前缀、握持比例 | 客户端从 `/Game/MRPGT/StaticMeshes/Weapons` 和 `/Game/MRPGT/Textures` 加载。比例只影响外观和剑光 |
 | `RangedWeapons.csv` | 物品编号、伤害、射击间隔、弹量、装填、射程、蓄力、制箭参数等 | 双端按物品编号读取弓和枪械参数 |
 
@@ -569,12 +645,12 @@ Item_128,128,练习长剑,Hand,Sword,PracticeSword,PracticeSword,true,练习近�
 Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 ```
 
-落地后打开背包点选练习长剑，按 **K** 切回骑士长剑。两把剑共用挥砍动作。练习剑的触及距离为 150 厘米，半角为 40°，接触窗口向后偏移 20 毫秒。按下时记录实际装备与攻击参数，换装会取消旧按压和未结算的攻击。已经开始的攻击不会改用新武器的距离。穿戴变体沿用对应部位的角色外观，背包中用名称和图标颜色区分。
+落地后打开背包点选练习长剑，按 **K** 切回骑士长剑。两把剑共用挥砍动作。练习剑的触及距离为 150 厘米，半角为 40°，接触窗口向后偏移 20 毫秒。练习剑的 `DrainBp` 为 2000，每个目标按实际扣血的 20% 分别向下取整恢复生命，吸盾和过量伤害不计。正式三把剑默认不吸血。按下时记录实际装备与攻击参数，换装会取消旧按压和未结算的攻击。已经开始的攻击不会改用新武器的距离。穿戴变体沿用对应部位的角色外观，背包中用名称和图标颜色区分。
 
 - 保留原 23 个物品编号。新增变体从 128–191 中选未占用的编号，跳过枪械专用的 142–144。可选 `Hand` 配 `Sword`，或选 `Helmet`、`Armor`、`Gloves`、`Guards`、`Pendant`、`Shield`、`Boots`。背包扩容仍由勘探背包处理。
 - 初始背包最多发放 16 件变体。巡林短剑和三把枪共占 4 个名额。`bStarter=false` 只关闭初始发放。
 - 目录加载拒绝重复编号、未知攻击和外观、槽位与行为不匹配、超出容量的初始发放。模型和贴图需要在客户端已有对应资源。新增动作类型、新材料索引和新扩容规则仍需要代码。
-- 仓库默认不发放上述两件物品。`python Tests/verify_journey.py --quick ItemServer ItemVariant` 会通过 `-GHItemVariantTest` 追加 [独立测试条目](Tests/GameData/ItemVariant/Items.csv)。运行时请保留默认物品表，避免重复编号。`ItemServer` 验证目录、装备槽与近战快照，`ItemVariant` 验证一服双端换装、迟到输入和实际出手窗口。
+- 仓库默认不发放上述两件物品。`python Tests/verify_journey.py --quick ItemServer ItemVariant` 会通过 `-GHItemVariantTest` 追加 [独立测试条目](Tests/GameData/ItemVariant/Items.csv)。运行时请保留默认物品表，避免重复编号。`ItemServer` 验证目录、装备槽与近战快照，`ItemVariant` 验证一服双端换装、迟到输入、实际出手窗口、吸血与招架反击。仅该双端场景延长招架窗以适应联机波动，`ContactServer` 和 `ItemServer` 仍按默认 100 毫秒检查边界。
 
 ### 长剑和弓箭
 
@@ -596,7 +672,11 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 
 **直接射击与瞄准**　长弓和枪械无需按右键。环视时按左键向屏幕中央偏上的准星射击。按 **P** 释放光标后，可直接点选场景开枪，或按住左键拖动准星、松手放箭。拉弓时切换光标模式或在快捷栏、营地按钮、右上角导航栏上松手会取消射击。近景按住右键可推近镜头。射击仍受角色与目标之间的遮挡限制，肩侧镜头能看到目标、出箭点却被墙挡住时，箭会停在墙上。
 
-**命中与调参**　[箭矢](Source/GalaxyHavenGameplay/Private/Combat/GHArrow.cpp)沿直线飞行，专服逐段检查遮挡和兽体，只伤害首个命中的训练兽或野怪。在调试窗口「参数」页搜索 [`Bow.`](Source/GalaxyHavenGameplay/Public/Debug/GHArcheryParams.inl)，按下列生效时机分组应用。
+**箭种**　`Bow.ArrowEffect` 默认为 0，发射普通箭。改为 1 时，毒箭直击扣血且兽仍存活才施毒。每名射手独立叠至 2 层，默认持续 3 秒，第 1 和第 2 秒每层扣 3 点。再次命中延长时限，下一跳时间不变。换武器保留毒，射手失控或倒地、怪物回满或换代后失效。毒跳可击败目标，沿用原奖励规则，不续参战时间。
+
+改为 2 时发射火箭。仅在启用开发自动化的专服上用 `-GHFireFloor=<地基编号>` 授权一组独立测试构件。该场景的在控玩家可以点燃该地基上的固定木构件。未授权、跨地基支撑、石材或工单占用的直接目标均不点燃。默认每秒一次，共三次，每次威力 9，按材质减伤。多人点燃同件只刷新，修复或替换会灭火。断撑后由建筑系统处理脱落和工单复核。
+
+**命中与调参**　[箭矢](Source/GalaxyHavenGameplay/Private/Combat/GHArrow.cpp)沿直线飞行，专服逐段检查遮挡和兽体，只处理首个接触目标。在调试窗口「参数」页搜索 [`Bow.`](Source/GalaxyHavenGameplay/Public/Debug/GHArcheryParams.inl)，按下列生效时机分组应用。
 
 | 范围 | 参数与默认值 |
 | --- | --- |
@@ -690,12 +770,13 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 
 [workspace.py](Scripts/workspace.py) 顶部的 `Win64` 和 `Linux` 各自维护工具链版本、编译参数和引擎入口。两个平台共用 `build_tools` 和 `build_target`。缓存按平台与工具链分开，只有测试通过才安装到 `BuildArtifacts/`。
 
-[GameTools.Build.cs](Source/ThirdParty/GameTools/GameTools.Build.cs) 负责选择目标平台的头文件和静态库。构建脚本显式启用全部 15 项规则，UE 只链接一个聚合静态库。开发时使用配套的 GameTools 工作树，正式发布前按下面的版本流程更新依赖锁。含服务端的目标首次编译时校验并解压 Random123 v1.14.0 到 BuildArtifacts，缓存 ZIP 在离线重建时仍会校验。仅 Client 和 tools 不下载该库。编辑器自动化测试 `GalaxyHaven.GameTools.InventoryTransfer` 与 `GalaxyHaven.GameTools.Space` 分别检查背包规则和包围盒转换。
+[GameTools.Build.cs](Source/ThirdParty/GameTools/GameTools.Build.cs) 负责选择目标平台的头文件和静态库。构建脚本沿用 GameTools 默认启用的全部模块，UE 只链接一个聚合静态库。当前地形生成需要包含 Planet 和 Terrain 的本地 GameTools 工作树，正式发布前按下面的版本流程更新依赖锁。含服务端的目标首次编译时校验并解压 Random123 v1.14.0 到 BuildArtifacts，缓存 ZIP 在离线重建时仍会校验。仅 Client 和 tools 不下载该库。编辑器自动化测试 `GalaxyHaven.GameTools.InventoryTransfer` 与 `GalaxyHaven.GameTools.Space` 分别检查背包规则和包围盒转换。
 
-`build tools` 会从正式与测试源码收集引用，核对本次安装清单和磁盘文件。若发现缺失，按日志核对锁定提交、实际提交与安装目录。即使旧文件仍在磁盘，也必须由本次安装提供。CTest 的 `GalaxyHaven.GameTools.InstalledAPI` 还会链接并调用背包、建造、工单、战斗、支撑和体素接口。
+`build tools` 会从正式与测试源码收集引用，核对本次安装清单和磁盘文件。若发现缺失，按日志核对锁定提交、实际提交与安装目录。即使旧文件仍在磁盘，也必须由本次安装提供。CTest 的 `GalaxyHaven.GameTools.InstalledAPI` 还会链接并调用球面、地形、背包、建造、工单、战斗、支撑和体素接口。
 
 | Gameplay 接入点 | GameTools 计算 | 游戏负责 |
 |---|---|---|
+| [天然地形](Source/GalaxyHavenGameplay/Private/Planet/GHInitialTerrain.cpp)与[施工](Source/GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp) | 球面网格、局部基准、路径距离与范围、衰减、球壳密度、挖填 | 描述校验、模板、种子、山脊和洞穴布置、矿层、会话改动和联机结算 |
 | [随身背包](Source/GalaxyHavenGameplay/Private/Inventory/GHBagSlots.cpp) | 拆合堆、交换、按目标数量调整格位、整理和缩容搬迁 | 物品与穿戴位映射、实例编号、容量和版本 |
 | [方材选配](Source/GalaxyHavenGameplay/Private/Building/GHStockSelection.cpp) | 优先选够长的最短整根，需拼接时依次减少损耗和接缝，整组预占 | 材质与规格表、构件几何、报价和扣料 |
 | [方材实体](Source/GalaxyHavenGameplay/Private/Building/GHStockSolid.cpp)与[接触](Source/GalaxyHavenGameplay/Private/Building/GHStockContacts.cpp) | 有向盒分离轴判定、交集边界、截面裁剪、相向凸面求交、点投影和共边检测 | 厘米坐标与位姿、容差、原材面号与格点、钻孔余块、穿插截面选择、接头分组和断口历史 |

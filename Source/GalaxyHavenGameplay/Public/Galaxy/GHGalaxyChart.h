@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Planet/GHPlanetGeneration.h"
 #include "GHGalaxyChart.generated.h"
 
 // 星图上的导航数据。上游索引指向本次快照中的上一站，主星没有上一站。
@@ -33,8 +34,8 @@ struct FGHChartPlanet
     UPROPERTY()
     bool bFree = false;
 
-    // 仅在本地补入星图，表面生成参数随共享星球单独下发。
-    TOptional<uint32> HomeSeed;
+    // H1 为补入的家园节点。可登陆的星球由 Generation.PlanetId 指定。
+    bool bHome = false;
 };
 
 USTRUCT()
@@ -50,15 +51,12 @@ struct FGHGalaxyChart
     UPROPERTY()
     TArray<FGHChartPlanet> Planets;
 
-    // H1 是本次联调的共享星球，独立于 25 颗公共导航节点。
+    // 仅 H1 需要独立星位。A1 复用公共导航节点。
     UPROPERTY()
-    FGHChartPlanet Home;
+    FVector2f HomePosition = FVector2f::ZeroVector;
 
     UPROPERTY()
-    uint32 TerrainSeed = 0;
-
-    UPROPERTY()
-    int32 GeneratorVersion = 0;
+    FGHPlanetGeneration Generation;
 
     UPROPERTY()
     bool bFailed = false;

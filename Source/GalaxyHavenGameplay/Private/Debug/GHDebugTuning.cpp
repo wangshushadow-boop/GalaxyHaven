@@ -1,5 +1,6 @@
 #include "Debug/GHDebug.h"
 #include "Action/GHActions.h"
+#include "Combat/GHRangedWeapons.h"
 #include "Combat/GHTrainingRules.h"
 #include "Data/GHDataTables.h"
 #include "Engine/World.h"
@@ -129,6 +130,13 @@ FString UGHDebugTuning::ValidateRules(TConstArrayView<double> Candidate, const T
         return TEXT("野兽须在丢失距离内发现和攻击，搜索和巡游不得越过领地");
     if (V(P::WildMin) > V(P::WildMax) || V(P::WildSpeedLow) > V(P::WildSpeedHigh))
         return TEXT("野兽数量或巡游速度下限高于上限");
+    if (Seen[uint16(P::BowPoisonDurationMs)] || Seen[uint16(P::BowPoisonIntervalMs)] ||
+        Seen[uint16(P::BowFireDurationMs)] || Seen[uint16(P::BowFireIntervalMs)])
+    {
+        const auto* Bow = GH::Pack::FindRanged(GH::Pack::EEntry::Bow);
+        if (!Bow) return TEXT("未加载长弓参数");
+        if (auto Error = Bow->ValidateEffects(V); !Error.IsEmpty()) return Error;
+    }
     if (auto Error = GH::Melee::Validate(Candidate, Seen, World); !Error.IsEmpty()) return Error;
     return GH::Journey::Validate(Candidate, Seen, World);
 }

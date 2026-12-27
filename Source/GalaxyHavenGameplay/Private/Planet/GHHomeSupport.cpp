@@ -1,4 +1,5 @@
 #include "Planet/GHHomeTerrain.h"
+#include "Planet/GHPlanetSpace.h"
 
 namespace GH::Planet
 {
@@ -9,15 +10,18 @@ namespace GH::Planet
         struct FLoad
         {
             int32 Depth = -1;
+            bool bCracked = false;
             double Weight = 0;
             FVector Moment = FVector::ZeroVector;
         };
 
         // 局部静力近似。窗口边缘承担远端反力，按最短支撑路径反向分配自重和弯矩。
         // 是否完全脱离星球另行跨窗口搜索，不把网格区块边界当成固定支座。
-        TArray<FIntVector> Overloaded(const FHomeTerrain& Field, const FBox& CutBounds, double StrengthPa)
+        using FIsSolid = TFunctionRef<bool(FIntVector)>;
+        TArray<FIntVector> Overloaded(FIsSolid Solid, const FBox& CutBounds, double StrengthPa)
         {
             constexpr int32 Margin = 8;
+            constexpr double UnitWeight = FFallenRock::DensityKgM3 * 9.8; // 牛顿
             const FIntVector Lo = FIntVector(CutBounds.Min) - FIntVector(Margin);
             const FIntVector Size = FIntVector(CutBounds.Max) - Lo + FIntVector(Margin + 1);
             const auto Index = [Size](FIntVector P) { return P.X + Size.X * (P.Y + Size.Y * P.Z); };
@@ -29,143 +33,193 @@ namespace GH::Planet
             for (int32 X = 0; X < Size.X; ++X)
             {
                 const FIntVector P(X,Y,Z);
-                if (Field.Density(Lo + P) >= 0) continue;
+                if (!Solid(Lo + P)) continue;
                 auto& Cell = Cells[Index(P)];
-                Cell.Weight = FFallenRock::DensityKgM3 * 9.8; // 牛顿
+                Cell.Weight = UnitWeight;
                 if (!X || !Y || !Z || X == Size.X-1 || Y == Size.Y-1 || Z == Size.Z-1)
                 {
                     Cell.Depth = 0;
                     Order.Add(P);
                 }
             }
-            for (int32 I = 0; I < Order.Num(); ++I)
+
+            // 每轮同时断开全部超载截面，再按剩下的支撑重新分载。只初始化一次密度窗口。
+            const int32 Border = Order.Num();
+            TArray<FIntVector> Broken;
+            for (;;)
             {
-                const FIntVector P = Order[I];
+                const int32 FirstBreak = Broken.Num();
+                for (int32 I = 0; I < Order.Num(); ++I)
+                {
+                    const FIntVector P = Order[I];
+                    for (const auto& D : Faces)
+                    {
+                        const auto Q = P + D;
+                        if (Q.X < 0 || Q.Y < 0 || Q.Z < 0 || Q.X >= Size.X || Q.Y >= Size.Y || Q.Z >= Size.Z) continue;
+                        auto& Next = Cells[Index(Q)];
+                        if (Next.Weight == 0 || Next.Depth >= 0) continue;
+                        Next.Depth = Cells[Index(P)].Depth + 1;
+                        Order.Add(Q);
+                    }
+                }
+
+                for (int32 I = Order.Num() - 1; I >= 0; --I)
+                {
+                    const FIntVector P = Order[I];
+                    const auto& Cell = Cells[Index(P)];
+                    if (Cell.Depth == 0) break;
+                    const auto World = Lo + P;
+                    const FVector Down = -FVector(World).GetSafeNormal();
+                    int32 Supports = 0;
+                    for (const auto& D : Faces)
+                        Supports += Cells[Index(P + D)].Depth == Cell.Depth - 1;
+
+                    // 单位方截面 A=1 m²，截面模量 W=1/6 m³。裂缝从切口附近沿断面向外延伸。
+                    const double Stress = (Cell.Weight + 6 * Cell.Moment.Size()) / Supports;
+                    if (Stress > StrengthPa && (Cell.bCracked || CutBounds.ComputeSquaredDistanceToPoint(FVector(World)) <= 4))
+                    {
+                        Broken.Add(World);
+                        continue;
+                    }
+                    for (const auto& D : Faces)
+                    {
+                        auto& Below = Cells[Index(P + D)];
+                        if (Below.Depth != Cell.Depth - 1) continue;
+                        Below.Weight += Cell.Weight / Supports;
+                        Below.Moment += (Cell.Moment - FVector(D).Cross(Down * Cell.Weight)) / Supports;
+                    }
+                }
+                if (FirstBreak == Broken.Num()) return Broken;
+                for (const auto& P : Order)
+                {
+                    auto& Cell = Cells[Index(P)];
+                    if (Cell.Depth > 0) Cell.Depth = -1;
+                    Cell.Weight = UnitWeight;
+                    Cell.Moment = FVector::ZeroVector;
+                }
+                for (int32 I = FirstBreak; I < Broken.Num(); ++I)
+                {
+                    const FIntVector P = Broken[I] - Lo;
+                    Cells[Index(P)].Weight = 0;
+                    for (const auto& D : Faces) Cells[Index(P + D)].bCracked = true;
+                }
+                Order.SetNum(Border, EAllowShrinking::No);
+            }
+        }
+
+        struct FRegion
+        {
+            TArray<FIntVector, TInlineAllocator<4>> Queue;
+            int32 Next = 0;
+            int32 Count = 1;
+            int32 Parent = INDEX_NONE;
+        };
+
+        // 每个新断开的连通分量都接触切口或断面。只在这些分量之间比较实际体积。
+        void FindDetached(FIsSolid Solid, const TArray<FIntVector>& Cut,
+            const TArray<FIntVector>& Broken, TSet<FIntVector>& Loose)
+        {
+            TMap<FIntVector, int32> Owner;
+            TArray<FRegion> Regions;
+            TArray<int32> Active;
+            const auto Seed = [&](const TArray<FIntVector>& Removed)
+            {
+                for (const auto& P : Removed)
                 for (const auto& D : Faces)
                 {
                     const auto Q = P + D;
-                    if (Q.X < 0 || Q.Y < 0 || Q.Z < 0 || Q.X >= Size.X || Q.Y >= Size.Y || Q.Z >= Size.Z) continue;
-                    auto& Next = Cells[Index(Q)];
-                    if (Next.Weight == 0 || Next.Depth >= 0) continue;
-                    Next.Depth = Cells[Index(P)].Depth + 1;
-                    Order.Add(Q);
+                    if (Owner.Contains(Q) || !Solid(Q)) continue;
+                    const int32 Id = Regions.AddDefaulted();
+                    Regions[Id].Queue.Add(Q);
+                    Owner.Add(Q, Id);
+                    Active.Add(Id);
                 }
-            }
+            };
+            Seed(Cut);
+            Seed(Broken);
 
-            TArray<FIntVector> Broken;
-            for (int32 I = Order.Num() - 1; I >= 0; --I)
+            const auto Root = [&](int32 Id)
             {
-                const FIntVector P = Order[I];
-                const auto& Cell = Cells[Index(P)];
-                if (Cell.Depth == 0) break;
-                const auto World = Lo + P;
-                const FVector Down = -FVector(World).GetSafeNormal();
-                int32 Supports = 0;
-                for (const auto& D : Faces)
-                    Supports += Cells[Index(P + D)].Depth == Cell.Depth - 1;
-
-                // 单位方截面 A=1 m²，截面模量 W=1/6 m³。只让本次开挖附近的承重面发生破坏。
-                const double Stress = (Cell.Weight + 6 * Cell.Moment.Size()) / Supports;
-                if (Stress > StrengthPa && CutBounds.ComputeSquaredDistanceToPoint(FVector(World)) <= 4)
-                {
-                    Broken.Add(World);
-                    continue;
-                }
-                for (const auto& D : Faces)
-                {
-                    auto& Below = Cells[Index(P + D)];
-                    if (Below.Depth != Cell.Depth - 1) continue;
-                    Below.Weight += Cell.Weight / Supports;
-                    Below.Moment += (Cell.Moment - FVector(D).Cross(Down * Cell.Weight)) / Supports;
-                }
-            }
-            return Broken;
-        }
-
-        // 在深层寻找连续岩段。若主轴已被隧道贯穿，转到偏离球心的平行剖面。
-        FIntVector Bedrock(const FHomeTerrain& Field)
-        {
-            const int32 R = FMath::FloorToInt(Field.Radius() * .45);
-            FIntVector Root(0);
-            int32 Longest = 0;
-            for (int32 Offset : {0, R / 3, -R / 3})
-            for (int32 Axis = 0; Axis < 3; ++Axis)
+                while (Regions[Id].Parent != INDEX_NONE) Id = Regions[Id].Parent;
+                return Id;
+            };
+            int32 Largest = INDEX_NONE;
+            const auto Bigger = [&](int32 A, int32 B)
             {
-                int32 Length = 0;
-                for (int32 I = -R; I <= R; ++I)
+                if (B == INDEX_NONE) return true;
+                const int32 Diff = Regions[A].Count - Regions[B].Count;
+                return Diff ? Diff > 0 : A < B;
+            };
+
+            // 每个分量每轮扩张一格，交会时小队列并入大队列。切断一条细长岩梁，
+            // 星球主体只需找到比岩梁更多的实体点，无须从切口遍历到星心。
+            while (!Active.IsEmpty())
+            {
+                if (Active.Num() == 1 && Largest == INDEX_NONE) return;
+                if (Active.Num() == 1 && Bigger(Active[0], Largest))
                 {
-                    FIntVector P(Offset);
-                    P[Axis] = I;
-                    Length = Field.Density(P) < 0 ? Length + 1 : 0;
-                    if (Length <= Longest) continue;
-                    Longest = Length;
-                    Root = P;
-                    Root[Axis] -= Length / 2;
+                    Largest = Active[0];
+                    break;
                 }
-                if (Longest == 2 * R + 1) return Root;
+                for (int32 Id : Active)
+                {
+                    auto& Source = Regions[Id];
+                    if (Source.Parent != INDEX_NONE) continue;
+                    const auto P = Source.Queue[Source.Next++];
+                    for (const auto& D : Faces)
+                    {
+                        const auto Q = P + D;
+                        if (const auto* Found = Owner.Find(Q))
+                        {
+                            int32 Other = Root(*Found);
+                            if (Other == Id) continue;
+                            if (Bigger(Other, Id)) Swap(Id, Other);
+                            auto& To = Regions[Id];
+                            auto& From = Regions[Other];
+                            To.Queue.Append(From.Queue.GetData() + From.Next, From.Queue.Num() - From.Next);
+                            To.Count += From.Count;
+                            From.Parent = Id;
+                            From.Queue.Empty();
+                        }
+                        else if (Solid(Q))
+                        {
+                            Owner.Add(Q, Id);
+                            Regions[Id].Queue.Add(Q);
+                            ++Regions[Id].Count;
+                        }
+                    }
+                }
+                Active.RemoveAll([&](int32 Id)
+                {
+                    const auto& Region = Regions[Id];
+                    if (Region.Parent != INDEX_NONE) return true;
+                    if (Region.Next < Region.Queue.Num()) return false;
+                    if (Bigger(Id, Largest)) Largest = Id;
+                    return true;
+                });
             }
-            return Root;
+            for (const auto& [P, Id] : Owner)
+                if (Root(Id) != Largest) Loose.Add(P);
         }
     }
 
-    void FHomeTerrain::Collapse(const TArray<FIntVector>& Cut, double StrengthPa)
+    TArray<TSharedRef<const FFallenRock>> FHomeTerrain::PlanCollapse(const FBrushPlan& Plan) const
     {
+        if (Plan.Cut.IsEmpty()) return {};
+        // 受力只需要实体的符号。叠加本笔切口和断面，无须复制或改写本局全部采样。
+        TSet<FIntVector> Removed(Plan.Cut);
+        const auto Solid = [&](FIntVector P) { return !Removed.Contains(P) && Density(P) < 0; };
         FBox Hole(ForceInit);
-        for (const auto& P : Cut) Hole += FVector(P);
-        const auto Broken = Overloaded(*this, Hole, StrengthPa);
+        for (const auto& P : Plan.Cut) Hole += FVector(P);
+        const auto Broken = Overloaded(Solid, Hole, Plan.StrengthPa);
+        Removed.Append(Broken);
         TSet<FIntVector> Loose;
-        for (const auto& P : Broken)
-        {
-            Changes.Add(P, .5f);
-            Loose.Add(P);
-        }
-
-        // 仅切口和断裂面相邻的连通分量可能失去支撑。优先向基岩查找，命中已验证路径即可停止。
-        const FIntVector Root = Bedrock(*this);
-        TSet<FIntVector> Supported;
-        if (Density(Root) < 0) Supported.Add(Root);
-        // 若深层基岩本身被隔离，保留行星主体。避免误把整颗星球转成数万个动态刚体。
-        const double BulkVolume = FMath::Cube(RadiusM * .5);
-        const auto Inspect = [&](FIntVector Seed)
-        {
-            if (Supported.Contains(Seed) || Density(Seed) >= 0) return;
-            TSet<FIntVector> Seen;
-            TArray<FIntVector> Stack;
-            Stack.Add(Seed);
-            Seen.Add(Seed);
-            while (!Stack.IsEmpty())
-            {
-                const auto P = Stack.Pop(EAllowShrinking::No);
-                int32 Best = INDEX_NONE;
-                double Distance = DBL_MAX;
-                for (const auto& D : Faces)
-                {
-                    const auto Q = P + D;
-                    if (Supported.Contains(Q) || Seen.Num() >= BulkVolume)
-                    {
-                        Supported.Append(Seen);
-                        return;
-                    }
-                    if (Seen.Contains(Q) || Density(Q) >= 0) continue;
-                    Seen.Add(Q);
-                    const int32 Index = Stack.Add(Q);
-                    const double R2 = FVector(Q - Root).SizeSquared();
-                    if (R2 < Distance)
-                    {
-                        Best = Index;
-                        Distance = R2;
-                    }
-                }
-                if (Best != INDEX_NONE) Stack.Swap(Best, Stack.Num() - 1);
-            }
-            for (const auto& P : Seen) Changes.Add(P, .5f);
-            Loose.Append(Seen);
-        };
-        for (const auto& P : Cut) for (const auto& D : Faces) Inspect(P + D);
-        for (const auto& P : Broken) for (const auto& D : Faces) Inspect(P + D);
+        FindDetached(Solid, Plan.Cut, Broken, Loose);
+        Loose.Append(Broken);
 
         // 大片岩层按有限尺寸分裂。每块只能包含面相连的采样点，不把相邻孤岛焊在一起。
-        for (const auto& Seed : Loose.Array())
+        TArray<TSharedRef<const FFallenRock>> Parts;
+        for (const auto& Seed : SortedChunks(Loose))
         {
             if (!Loose.Remove(Seed)) continue;
             auto Rock = MakeShared<FFallenRock>();
@@ -188,7 +242,8 @@ namespace GH::Planet
                     Rock->Cells.Add(Q);
                 }
             }
-            Fallen.Add(Rock);
+            Parts.Add(Rock);
         }
+        return Parts;
     }
 }

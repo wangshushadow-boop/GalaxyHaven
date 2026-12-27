@@ -24,6 +24,7 @@ struct FGHDebrisRelease
     UPROPERTY() int32 GroupId = 0;
     UPROPERTY() int32 MemberCount = 0;
     UPROPERTY() int32 TerrainRevision = 0;
+    UPROPERTY() bool bFromFire = false;
 };
 
 // 成员在释放时冻结，此后整组仅复制一个根刚体的运动。
@@ -40,11 +41,12 @@ public:
     int32 GetGroupId() const { return Release.GroupId; }
     const TArray<FGHDebrisMember>& GetMembers() const { return Members; }
     bool IsActiveGroup() const { return bActive; }
+    bool FromFire() const { return Release.bFromFire; }
 
 private:
     friend class UGHBuildingState;
     friend class AGHHomeScene;
-    void Prepare(const GH::Building::FPiece& Root, int32 Count);
+    void Prepare(const GH::Building::FPiece& Root, int32 Count, bool bFromFire);
     void InheritMotion(FVector Center, FVector Velocity, FVector Spin);
     void ApplyReleaseImpulse(const TArray<GH::Building::FPiece>& Parts, TConstArrayView<GH::Building::FImpact> Impacts,
         const FVector* BlastCenter);

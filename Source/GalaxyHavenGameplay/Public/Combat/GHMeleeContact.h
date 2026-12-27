@@ -8,7 +8,7 @@ class AGHTrainingBeast;
 class AGHBeast;
 namespace GH::Pack { enum class EEntry : uint8; }
 
-// 每次按下只保存当前武器的几何。新按压、缓存和已起动的攻击独立持有快照。
+// 新按压、预输入和已起招的攻击各自持有武器与判定范围的快照。
 struct FGHMeleeShape
 {
     double ReachCm = 0., HalfAngleDeg = 0., OriginHeightCm = 0., HeightToleranceCm = 0.;
@@ -22,6 +22,7 @@ struct FGHMeleeShape
 struct FGHMeleeRules
 {
     FGHMeleeShape Shape;
+    int32 DrainBp = 0;
     FIntPoint Tap, Third, Light, Heavy, Full;
     FGHMeleeControl Weak, Mid, Strong;
 

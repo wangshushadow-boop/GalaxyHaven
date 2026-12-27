@@ -24,7 +24,9 @@ void UGHActions::Predict(EGHAction Command, int32 Request, int32 PressId, int32 
     switch (Command)
     {
     case A::Charge:
-        Predicted = Frame;
+        // 松防已在按压之前发出。旧举剑帧可能还在路上，预测只清除持剑防御，保留上一刀。
+        Predicted = SwordGuard(Frame) ? Next(M::Idle) : Frame;
+        Predicted.bGuardQueued = false;
         if (!CapturePress(Predicted, *CastChecked<AGHPlanetCharacter>(GetOwner()), Request, Time)) return;
         break;
     case A::ReleaseCharge:

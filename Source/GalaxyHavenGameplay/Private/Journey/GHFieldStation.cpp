@@ -1,11 +1,13 @@
 #include "Journey/GHFieldStation.h"
 #include "Journey/GHJourney.h"
 #include "Building/GHHomeBuilding.h"
+#include "Combat/GHTrainingBeast.h"
 #include "Components/BoxComponent.h"
 #include "Debug/GHDebug.h"
 #include "EngineUtils.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Net/UnrealNetwork.h"
+#include "Planet/GHPlanetCharacter.h"
 #include <gametools/resource/harvest.hpp>
 
 AGHFieldStation::FOnDisplay AGHFieldStation::Display;
@@ -45,6 +47,44 @@ void AGHFieldStation::BeginPlay()
     }
     RefreshDisplay();
     if (!HasAuthority()) SetActorTickEnabled(false);
+}
+
+void AGHFieldStation::EndPlay(const EEndPlayReason::Type Reason)
+{
+    // 直接拆除可能早于支撑轮询和完工计时器。只处理仍由该实例持有的工单。
+    if (Reason == EEndPlayReason::Destroyed && HasAuthority() && Operator.IsValid() &&
+        Operator->State().Mill == this)
+        Operator->Production.MillLost(*Operator.Get());
+    Super::EndPlay(Reason);
+}
+
+bool AGHFieldStation::Serves(const UGHJourney& Session) const
+{
+    if (FloorId) return Operator.Get() == &Session && Session.State().Mill == this;
+    return !FacilityId && Session.State().Camp == this;
+}
+
+EGHResult AGHFieldStation::SummonBeast(AGHPlanetCharacter& Player, int32 MonsterId)
+{
+    if (!HasAuthority() || FloorId || FacilityId || Player.GetWorld() != GetWorld()) return EGHResult::Invalid;
+    if (IsValid(Beast)) return EGHResult::Already;
+    if (LastBeastEncounter == MAX_int32) return EGHResult::NotReady;
+    AGHTrainingBeast* Candidate = nullptr;
+    const auto Status = AGHTrainingBeast::SpawnNear(Player, MonsterId, LastBeastEncounter + 1, Candidate);
+    if (Status != EGHResult::Success) return Status;
+    Beast = Candidate;
+    Candidate->OnDestroyed.AddDynamic(this, &ThisClass::OnBeastDestroyed);
+    ForceNetUpdate();
+    return EGHResult::Success;
+}
+
+void AGHFieldStation::OnBeastDestroyed(AActor* DestroyedBeast)
+{
+    if (Beast.Get() != DestroyedBeast) return;
+    // 存活期间由训练兽在换种、复活时递增。替换实例后也不能复用攻击和个人奖励的遭遇号。
+    LastBeastEncounter = Beast->Encounter();
+    Beast = nullptr;
+    ForceNetUpdate();
 }
 
 AGHFieldStation::AGHFieldStation()

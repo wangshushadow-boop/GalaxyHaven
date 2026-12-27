@@ -23,7 +23,7 @@ struct FGHItemRow : public FTableRowBase
     UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
-// 三项数值分别接受常量或对应的 F10 参数键。
+// 距离、半角和偏移接受常量或对应的 F10 参数键。吸血比例只接受整数基点。
 USTRUCT()
 struct FGHWeaponRow : public FTableRowBase
 {
@@ -32,6 +32,7 @@ struct FGHWeaponRow : public FTableRowBase
     UPROPERTY() FString ReachCm;
     UPROPERTY() FString HalfAngleDeg;
     UPROPERTY() FString OffsetMs;
+    UPROPERTY() int32 DrainBp = 0;
     UPROPERTY(VisibleAnywhere) FString Comment;
 };
 
@@ -55,6 +56,14 @@ struct FGHRangedWeaponRow : public FTableRowBase
     UPROPERTY() FString SpeedCmS;
     UPROPERTY() FString Bundle;
     UPROPERTY() FString Wood;
+    UPROPERTY() FString ArrowEffect;
+    UPROPERTY() FString PoisonPower;
+    UPROPERTY() FString PoisonDurationMs;
+    UPROPERTY() FString PoisonIntervalMs;
+    UPROPERTY() FString PoisonMaxStacks;
+    UPROPERTY() FString FirePower;
+    UPROPERTY() FString FireDurationMs;
+    UPROPERTY() FString FireIntervalMs;
     UPROPERTY(VisibleAnywhere) FString Comment;
 };
 

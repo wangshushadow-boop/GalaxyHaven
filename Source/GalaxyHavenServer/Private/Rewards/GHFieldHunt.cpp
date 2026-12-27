@@ -1,0 +1,109 @@
+#include "Rewards/GHFieldHunt.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerState.h"
+#include "Journey/GHOnlineSession.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHWildBeast.h"
+#include "Rewards/GHQuestRewards.h"
+
+namespace
+{
+    UGHJourney* FieldSession(AGHPlanetCharacter* Pawn, const UWorld* World)
+    {
+        if (!IsValid(Pawn) || Pawn->Health() <= 0) return nullptr;
+        return GH::Journey::Server::FindOnlineSession(Pawn, World);
+    }
+
+    bool HasFieldQuest(const UGHJourney& Session, int32 MonsterId)
+    {
+        const auto& Quest = Session.State().Quest;
+        return Quest.Stage == EGHQuest::Active && Quest.Kind == EGHQuestKind::FieldHunt &&
+            Quest.Id > 0 && Quest.MonsterId == MonsterId;
+    }
+}
+
+void FGHFieldHunt::Start(const TOptional<FGHFieldHuntRules>& SceneRules)
+{
+    Rules = SceneRules;
+    // 玩家会话可跨场景存续，切换场景不能重用已发放的击败序号。
+    const FGuid Seed = FGuid::NewGuid();
+    LootSeed = (uint64(Seed.A) << 32) | Seed.B;
+}
+
+void FGHFieldHunt::Record(FEncounter& Encounter, const AGHWildBeast& Beast, AGHPlanetCharacter& Player) const
+{
+    if (!Rules || !Encounter.Generation || Encounter.Generation != Beast.Encounter()) return;
+    auto* Session = FieldSession(&Player, Beast.GetWorld());
+    if (!Session || !HasFieldQuest(*Session, Beast.MonsterId())) return;
+
+    const int32 Life = Player.Actions().Life();
+    const FContribution Hit{&Player, Life, Session->State().Quest.Id, Beast.GetWorld()->GetTimeSeconds(), Session};
+    auto* Current = Encounter.Contributions.FindByPredicate([&](const FContribution& Previous)
+    {
+        return Previous.Pawn.Get() == &Player && Previous.Life == Life;
+    });
+    if (Current) *Current = Hit;
+    else Encounter.Contributions.Add(Hit);
+}
+
+void FGHFieldHunt::Prune(FEncounter& Encounter, const AGHWildBeast* Beast, double Now,
+    TOptional<FVector> DefeatPoint) const
+{
+    if (Encounter.Contributions.IsEmpty()) return;
+    if (!Rules || !Beast || Encounter.Generation != Beast->Encounter())
+    {
+        Encounter.Contributions.Reset();
+        return;
+    }
+    Encounter.Contributions.RemoveAllSwap([&](const FContribution& Hit)
+    {
+        auto* Pawn = Hit.Pawn.Get();
+        auto* Session = Hit.Session.Get();
+        if (Now - Hit.LastHitTime > Rules->CreditSeconds || !Session ||
+            FieldSession(Pawn, Beast->GetWorld()) != Session || Pawn->Actions().Life() != Hit.Life ||
+            !HasFieldQuest(*Session, Beast->MonsterId()) || Session->State().Quest.Id != Hit.QuestId) return true;
+        // 只在击败时检查距离。有效期内短暂离开后返回仍算贡献。
+        return DefeatPoint && FVector::DistSquared(Pawn->GetActorLocation(), *DefeatPoint) >
+            FMath::Square(Rules->CreditRangeCm);
+    }, EAllowShrinking::No);
+}
+
+void FGHFieldHunt::Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, AGHPlanetCharacter& Killer,
+    const FGHQuestCatalog& Catalog)
+{
+    if (!Encounter.Generation || Encounter.Generation != Beast.Encounter() || Beast.Health() != 0 ||
+        Beast.Phase() != EGHWildPhase::Down) return;
+
+    // 在任何奖励写入之前封存本次生命。重复通知不能再分配世界序号。
+    Prune(Encounter, &Beast, Beast.GetWorld()->GetTimeSeconds(), Beast.GetActorLocation());
+    auto Hits = MoveTemp(Encounter.Contributions);
+    Encounter.Generation = 0;
+    if (DefeatSerial == MAX_int32) return;
+    const FDefeatEvent Event{EGHMonsterSite::Field, Beast.MonsterId(), Beast.Encounter(), ++DefeatSerial};
+
+    struct FBeneficiary
+    {
+        UGHJourney* Session;
+        int32 PlayerId;
+        FDefeatEligibility Eligibility;
+    };
+    TArray<FBeneficiary, TInlineAllocator<2>> Recipients;
+    if (auto* Session = FieldSession(&Killer, Beast.GetWorld()))
+        Recipients.Add({Session, Killer.GetPlayerState()->GetPlayerId(), {true, false}});
+    for (const auto& Hit : Hits)
+    {
+        const auto* Pawn = Hit.Pawn.Get();
+        auto* Match = Recipients.FindByPredicate([&](const FBeneficiary& Entry)
+        {
+            return Entry.Session == Hit.Session.Get();
+        });
+        if (Match) Match->Eligibility.bCredit = true;
+        else Recipients.Add({Hit.Session.Get(), Pawn->GetPlayerState()->GetPlayerId(), {false, true}});
+    }
+    for (const auto& Entry : Recipients)
+    {
+        if (FGHQuestRewards::GrantDefeat(*Entry.Session, Catalog, Event,
+            Entry.PlayerId, Entry.Eligibility, LootSeed))
+            Entry.Session->GetOwner()->ForceNetUpdate();
+    }
+}

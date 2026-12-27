@@ -27,18 +27,6 @@ namespace GH::Galaxy
         constexpr double FirstRadius = 0.215;
         constexpr int MaxAttempts = 32;
 
-        // 以稳定的 ASCII 星球编号和用途分别取样。重试位置不消耗直径或地表的随机序列。
-        std::uint32_t Sample(std::uint32_t Seed, std::string_view Key)
-        {
-            for (unsigned char C : Key)
-            {
-                Seed = (Seed ^ C) * 16777619u;
-            }
-            Seed = (Seed ^ (Seed >> 16)) * 0x7feb352du;
-            Seed = (Seed ^ (Seed >> 15)) * 0x846ca68bu;
-            return Seed ^ (Seed >> 16);
-        }
-
         double Jitter(std::uint32_t Seed, const std::string& Key, double Width)
         {
             return (Sample(Seed, Key) * 0x1p-32 - 0.5) * Width;
@@ -93,6 +81,17 @@ namespace GH::Galaxy
             }
             return false;
         }
+    }
+
+    std::uint32_t Sample(std::uint32_t Seed, std::string_view Key)
+    {
+        for (unsigned char C : Key)
+        {
+            Seed = (Seed ^ C) * 16777619u;
+        }
+        Seed = (Seed ^ (Seed >> 16)) * 0x7feb352du;
+        Seed = (Seed ^ (Seed >> 15)) * 0x846ca68bu;
+        return Seed ^ (Seed >> 16);
     }
 
     std::optional<std::uint32_t> ParseSeed(std::string_view Text)

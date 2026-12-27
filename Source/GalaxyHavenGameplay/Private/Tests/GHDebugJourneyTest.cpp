@@ -15,6 +15,7 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
     using namespace GH::Inventory;
     using P = EGHParam;
     using A = EGHAction;
+    using Kind = EGHQuestKind;
     auto* World = UWorld::CreateWorld(EWorldType::Game,false);
     auto* Store = World->GetSubsystem<UGHDebugTuning>();
     if (TestNotNull(TEXT("本局调参"), Store))
@@ -66,16 +67,18 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
             Balance == (bLive ? 82 : 85) && Bag.Quantity(Metal) == 1);
         FGHQuestProgress State;
         FGHWallet Wallet;
-        TestTrue(TEXT("接单"), AcceptQuest(State, Offers.Find(5001)) == EGHResult::Success);
+        TestTrue(TEXT("接单"), AcceptQuest(State, Offers.Find(5001)) == EGHResult::Success &&
+            State.Kind == Kind::Defeat && State.CanSummon());
         TestTrue(TEXT("修改下一单"), Apply({{P::QuestReward,1},{P::QuestTarget,3}}) && Offers.CaptureValues(World));
         FGHQuestProgress Next;
         TestTrue(TEXT("新接单使用新值"), AcceptQuest(Next, Offers.Find(5001)) == EGHResult::Success &&
             Next.Reward == 1 && Next.Target == 3);
-        TestTrue(TEXT("非目标怪物不计进度"), !CreditDefeat(State, 6091) && State.Progress == 0);
-        TestTrue(TEXT("第一场"), CreditDefeat(State, 6001) && State.Stage == EGHQuest::Active &&
+        TestTrue(TEXT("非目标类型和怪物不计进度"), !CreditDefeat(State, Kind::FieldHunt, 6001) &&
+            !CreditDefeat(State, Kind::Defeat, 6091) && State.Progress == 0);
+        TestTrue(TEXT("第一场"), CreditDefeat(State, Kind::Defeat, 6001) && State.Stage == EGHQuest::Active &&
             TurnIn(State, Wallet) == EGHResult::NotReady && Wallet.Balance == 0);
-        TestTrue(TEXT("旧单沿用原目标"), CreditDefeat(State, 6001) && State.Stage == EGHQuest::Ready &&
-            !CreditDefeat(State, 6001) && State.Progress == 2);
+        TestTrue(TEXT("旧单沿用原目标"), CreditDefeat(State, Kind::Defeat, 6001) && State.Stage == EGHQuest::Ready &&
+            !CreditDefeat(State, Kind::Defeat, 6001) && State.Progress == 2);
         TestTrue(TEXT("交单只发原奖励一次"), TurnIn(State, Wallet) == EGHResult::Success &&
             TurnIn(State, Wallet) == EGHResult::Already && Wallet.Balance == 125 &&
             AcceptQuest(State, Offers.Find(5001)) == EGHResult::Already);

@@ -12,6 +12,7 @@ namespace GH::Camp
     {
         if (!Journal.IsValid() || Journal->LastRequest().Id > Journal->Last().Id) return false;
         if (Command == A::Collect) return Journey::CanCollectOrder(Journal->State().Order.Stage);
+        if (Command == A::Hunt) return Journal->State().Quest.CanSummon();
         if (Command != A::Guard && Command != A::MultiHit) return true;
         const auto* Camp = Journal->State().Camp.Get();
         return IsValid(Camp) && IsValid(Camp->Beast) && Camp->Beast->Health() > 0;

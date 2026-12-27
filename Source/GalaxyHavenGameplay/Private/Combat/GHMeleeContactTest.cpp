@@ -1,6 +1,8 @@
 #include "Combat/GHMeleeContact.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Abilities/GHAbilities.h"
+#include "AbilitySystemComponent.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Combat/GHWeaponProfiles.h"
 #include "Components/BoxComponent.h"
@@ -9,6 +11,7 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Journey/GHJourney.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
 #include "Misc/ScopeExit.h"
@@ -219,7 +222,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         Moves.Press(9, Training) && Moves.Release(9, Training->Encounter(), Training) &&
         Moves.AuthorityFrame().bSword && Moves.AuthorityFrame().StrikeDirection.Equals(Left->GetActorForwardVector())))
         return false;
-    Moves.ServerSwordGuard(true, Moves.Life());
+    Moves.SetSwordGuard(true, Moves.Life());
     if (!TestTrue(TEXT("缓存格挡不打断本刀，换装清除缓存"), Moves.Active.Instance &&
         Moves.AuthorityFrame().bGuardQueued && Left->Hands().SetHeldEntry(EEntry::Empty) &&
         !Moves.AuthorityFrame().bGuardQueued && !Moves.IsComponentTickEnabled())) return false;
@@ -240,13 +243,13 @@ bool FGHMeleeContactTest::RunTest(const FString&)
             Blade.Motion == (bHeavy ? EGHMotion::Heavy : EGHMotion::Strike))) return false;
         const int32 Attack = Blade.Instance;
         const int64 Parry = Moves.NextSwordParryMs;
-        Moves.ServerSwordGuard(true, Moves.Life());
+        Moves.SetSwordGuard(true, Moves.Life());
         TestTrue(TEXT("攻击中只缓存格挡，不提前招架"), Blade.bGuardQueued && Blade.Instance == Attack &&
             Moves.NextSwordParryMs == Parry && Moves.IsComponentTickEnabled());
-        Moves.ServerSwordGuard(false, Moves.Life());
+        Moves.SetSwordGuard(false, Moves.Life());
         TestTrue(TEXT("提前松开取消格挡，保留挥剑检测"), !Moves.View().bHasBuffer && Blade.Instance == Attack &&
             Moves.Active.Instance == Attack && Moves.IsComponentTickEnabled());
-        Moves.ServerSwordGuard(true, Moves.Life());
+        Moves.SetSwordGuard(true, Moves.Life());
         Blade.StartedMs = Time - Blade.DurationMs + 1;
         Moves.TickMelee();
         TestTrue(TEXT("收招前一毫秒仍为原攻击"), Blade.bGuardQueued && Blade.Instance == Attack);
@@ -254,11 +257,11 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         Moves.TickMelee();
         TestTrue(TEXT("收招立即格挡，举剑时才开始计时"), Blade.Motion == EGHMotion::Guard &&
             Blade.bSword && Blade.StartedMs == Time && !Moves.View().bHasBuffer && !Moves.IsComponentTickEnabled());
-        Moves.ServerSwordGuard(false, Moves.Life());
+        Moves.SetSwordGuard(false, Moves.Life());
         TestTrue(TEXT("松键结束格挡"), Moves.Current() == EGHMotion::Idle);
         if (!TestTrue(TEXT("再次攻击并缓存下一刀"), Moves.Press(61,nullptr) && Moves.Release(61,0,nullptr) &&
             Moves.Press(62,nullptr) && Moves.Release(62,0,nullptr) && Blade.QueuedId == 62)) return false;
-        Moves.ServerSwordGuard(true, Moves.Life());
+        Moves.SetSwordGuard(true, Moves.Life());
         TestTrue(TEXT("格挡优先于未出手的连击"), Blade.bGuardQueued && !Blade.QueuedId && !Moves.Press(63,nullptr));
         Moves.InterruptForEvade();
         TestTrue(TEXT("闪避清除等待中的格挡"), Moves.Current() == EGHMotion::Idle &&
@@ -317,6 +320,52 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         Hands.SetHeldEntry(EEntry::Empty);
     }
 
+    // 正式剑防走普通反击，不依赖练习报告。只移动动作起点，世界时钟保持不变。
+    auto* System = Left->GetAbilitySystemComponent();
+    FGameplayEffectQuery Riposte;
+    Riposte.EffectDefinition = UGHRiposte::StaticClass();
+    const auto Counter = [&](const AGHBeast& Attacker, int32 Age)
+    {
+        Moves.Clear();
+        Moves.NextSwordParryMs = Time;
+        Moves.SetSwordGuard(true, Moves.Life());
+        Moves.Authoritative.StartedMs = Time - Age;
+        Left->ReceiveCounterattack(Attacker);
+        Moves.SetSwordGuard(false, Moves.Life());
+    };
+    if (!TestTrue(TEXT("正式剑防准备"), Left->Hands().SetHeldEntry(EEntry::Sword))) return false;
+    const int32 Energy = Left->Stamina();
+    Counter(*Training, 100);
+    TestTrue(TEXT("第100毫秒为格挡，无反击机会"), System->GetActiveEffects(Riposte).IsEmpty() &&
+        Left->Stamina() == Energy - 10 && Left->Health() < 100);
+    const int32 Wounded = Left->Health();
+    Counter(*Training, 99);
+    auto Effects = System->GetActiveEffects(Riposte);
+    if (!TestTrue(TEXT("第99毫秒招架，松防保留机会"), Effects.Num() == 1 && Left->Health() == Wounded)) return false;
+    System->ModifyActiveEffectStartTime(Effects[0], -2.f);
+    Counter(*Training, 0);
+    Effects = System->GetActiveEffects(Riposte);
+    const auto* Refreshed = Effects.Num() == 1 ? System->GetActiveGameplayEffect(Effects[0]) : nullptr;
+    if (!TestTrue(TEXT("连续招架刷新同一层至3秒"), Refreshed && Refreshed->Spec.GetStackCount() == 1 &&
+        FMath::IsNearlyEqual(Refreshed->GetTimeRemaining(World->GetTimeSeconds()), 3.f))) return false;
+    TestTrue(TEXT("取消和拒绝按压不消费机会"), Moves.Press(70,nullptr) && Moves.CancelPress(70) &&
+        !Moves.Release(70,0,nullptr) && System->GetActiveEffects(Riposte).Num() == 1);
+    if (!TestTrue(TEXT("挥空也在出手时消费一次"), Moves.Press(71,nullptr) && Moves.Release(71,0,nullptr) &&
+        Moves.Active.Power == 30 && System->GetActiveEffects(Riposte).IsEmpty())) return false;
+    Moves.AdvanceMelee(Time + 250);
+    TestTrue(TEXT("空挥结束不返还机会"), !Left->RiposteReady() && !Moves.Active.Instance);
+    Counter(*Training, 0);
+    Effects = System->GetActiveEffects(Riposte);
+    if (!TestTrue(TEXT("持有机会时按下"), Effects.Num() == 1 && Moves.Press(72,nullptr))) return false;
+    // 只移动夹具中的起点，模拟本帧到期、GAS 尚未清除标签的瞬间。
+    auto* Expired = const_cast<FActiveGameplayEffect*>(System->GetActiveGameplayEffect(Effects[0]));
+    Expired->StartWorldTime = World->GetTimeSeconds() - Expired->GetDuration();
+    TestTrue(TEXT("出手时已到期，效果尚未清除也不提示或加成"), System->GetActiveGameplayEffect(Effects[0]) &&
+        !Left->RiposteReady() && Moves.Release(72,0,nullptr) && Moves.Active.Power == 20);
+    Counter(*Training, 0);
+    if (!TestTrue(TEXT("换装移除反击机会"), Left->Hands().SetHeldEntry(EEntry::Empty) &&
+        System->GetActiveEffects(Riposte).IsEmpty())) return false;
+
     const int64 ImpactsBeforeDeath = Moves.ImpactSequence;
     int32 Deaths = 0, Contributions = 0;
     const auto Handle = AGHTrainingBeast::Defeated.AddLambda([&](AGHTrainingBeast& Target,
@@ -342,6 +391,44 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         Training->Health() == 0 && Moves.ImpactSequence == ImpactsBeforeDeath + 2 && Moves.Current() == EGHMotion::Idle &&
         !Moves.Active.Instance && !Moves.IsComponentTickEnabled());
 
+    if (!TestTrue(TEXT("准备持剑横扫"), Left->Hands().SetHeldEntry(EEntry::Sword))) return false;
+    {
+        auto* Camp = World->SpawnActor<AGHFieldStation>(Origin - FVector(800,0,0), FRotator::ZeroRotator);
+        auto* Sparring = World->SpawnActor<AGHTrainingBeast>(NearPoint, FRotator::ZeroRotator);
+        auto* Session = NewObject<UGHJourney>(First);
+        Session->RegisterComponent();
+        ON_SCOPE_EXIT
+        {
+            Session->DestroyComponent();
+            if (IsValid(Sparring)) Sparring->Destroy();
+            if (IsValid(Camp)) Camp->Destroy();
+        };
+        if (!TestTrue(TEXT("建立营地训练兽"), Camp && Sparring)) return false;
+        Session->Journal.Camp = Camp;
+        Camp->Beast = Sparring;
+        for (const bool bSelected : {false, true})
+        {
+            Moves.Clear();
+            const int32 Id = bSelected ? 78 : 77;
+            auto* Aim = bSelected ? Sparring : nullptr;
+            const int64 Before = Moves.ImpactSequence;
+            if (!TestTrue(TEXT("起招后在同一训练兽实体上换种"), Moves.Press(Id, Aim) &&
+                Moves.Release(Id, Aim ? Aim->Encounter() : 0, Aim) && Moves.Active.Instance &&
+                Sparring->ChangeMonster(bSelected ? GH::Quests::DefaultMonster : 6002))) return false;
+            Moves.AdvanceMelee(Time + 250);
+            TestTrue(TEXT("有无预选目标都不能跨代命中"), Sparring->Health() == Sparring->HealthLimit() &&
+                Moves.ImpactSequence == Before && !Moves.Active.Instance);
+        }
+        Moves.Clear();
+        Sparring->SetActorLocation(Origin + FVector(400,0,0));
+        if (!TestTrue(TEXT("换种后重新出刀"), Moves.Press(79,nullptr) && Moves.Release(79,0,nullptr))) return false;
+        Moves.AdvanceMelee(Time + 100);
+        Sparring->SetActorLocation(NearPoint);
+        Moves.AdvanceMelee(Time + 250);
+        TestTrue(TEXT("同代训练兽中途进入剑路仍可命中"), Sparring->Health() == Sparring->HealthLimit() - 20);
+        Moves.Clear();
+    }
+
     // 按下时不提交目标。侧方、正前方同时中刀，第三只在原接触窗结束后才走进来。
     TArray<AGHWildBeast*> Group;
     ON_SCOPE_EXIT { for (auto* Target : Group) if (IsValid(Target)) Target->Destroy(); };
@@ -358,8 +445,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     Cover->SetCollisionResponseToAllChannels(ECR_Block);
     Cover->RegisterComponent();
     const int64 BeforeSweep = Moves.ImpactSequence;
-    if (!TestTrue(TEXT("无目标出刀也建立接触窗"),Left->Hands().SetHeldEntry(EEntry::Sword) &&
-        Moves.Press(80,nullptr) && Moves.Release(80,0,nullptr) &&
+    if (!TestTrue(TEXT("无目标出刀也建立接触窗"),Moves.Press(80,nullptr) && Moves.Release(80,0,nullptr) &&
         Moves.AuthorityFrame().EndMs==210 && Moves.Active.Instance)) return false;
     Moves.AdvanceMelee(Time+100);
     TestTrue(TEXT("同一步命中两只，遮挡与远处不扣血"),Group[0]->Health()==60 && Group[1]->Health()==60 &&
@@ -382,6 +468,48 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     TestTrue(TEXT("跨帧重击重新命中全组，每只一次"),Moves.ImpactSequence==BeforeSweep+7 &&
         Group[0]->Health()<60 && Group[1]->Health()<60 && Group[2]->Health()<60 && Group[3]->Health()<80 &&
         !Moves.Active.Instance);
+    // 只在测试目录启用练习剑。用同一次真实剑击检查两目标的独立取整和致命一击归属。
+    if (FParse::Param(FCommandLine::Get(), TEXT("GHItemVariantTest")))
+    {
+        Moves.Clear();
+        if (!TestTrue(TEXT("换回吸血剑"), Left->Hands().SetHeldEntry(EEntry(128)))) return false;
+        for (int32 I = 0; I < Group.Num(); ++I)
+            Group[I]->SetActorLocation(Origin + FVector(130, I < 2 ? I * 30 : 400, 0));
+        const auto ReduceTo = [&](AGHWildBeast& Target, int32 Hp)
+        {
+            Target.RangedHit(*Right, Target.GetActorLocation(), Target.Health()-Hp, 1,
+                EGHImpactSource::Arrow, FVector::ForwardVector, false);
+        };
+        ReduceTo(*Group[0], 4);
+        ReduceTo(*Group[1], 4);
+        System->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), 80);
+        if (!TestTrue(TEXT("普通剑击准备"), Moves.Press(82,nullptr) && Moves.Release(82,0,nullptr) &&
+            Moves.Active.Power == 20 && Moves.Active.DrainBp == 2000)) return false;
+        Moves.AdvanceMelee(Time+250);
+        TestTrue(TEXT("两个目标各扣4，分别取整都不回血"), !Group[0]->Health() && !Group[1]->Health() &&
+            Left->Health() == 80);
+        for (int32 I : {2,3}) Group[I]->SetActorLocation(Origin + FVector(130, (I-2)*30, 0));
+        ReduceTo(*Group[2], 12);
+        const int32 FourthHp = Group[3]->Health();
+        Counter(*Group[2], 99);
+        const int64 Before = Moves.ImpactSequence;
+        if (!TestTrue(TEXT("强化吸血剑真正起招"), Moves.Press(83,nullptr) && Moves.Release(83,0,nullptr) &&
+            Moves.Active.Power == 30 && !Moves.Release(83,0,nullptr))) return false;
+        Moves.AdvanceMelee(Time+150);
+        Moves.AdvanceMelee(Time+250);
+        TestTrue(TEXT("同刀两目标共享强化，实扣12和30仅回2和6"), !Group[2]->Health() &&
+            Group[3]->Health() == FourthHp - 30 && Left->Health() == 88 && Moves.ImpactSequence == Before+2);
+        System->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), 99);
+        Moves.Clear();
+        if (!TestTrue(TEXT("机会消费后首刀恢复原威力"), Moves.Press(84,nullptr) && Moves.Release(84,0,nullptr) &&
+            Moves.Active.Power == 20)) return false;
+        Moves.AdvanceMelee(Time+250);
+        TestTrue(TEXT("致命吸血不超过生命上限"), Left->Health() == 100 && Group[3]->Health() == 0);
+    }
+    GH::Combat::GrantRiposte(*Left, FGHGuardRules{});
+    TestTrue(TEXT("失去控制前有反击机会"), Left->RiposteReady());
+    First->UnPossess();
+    TestFalse(TEXT("失去控制清除机会"), Left->RiposteReady());
     return true;
 }
 #endif

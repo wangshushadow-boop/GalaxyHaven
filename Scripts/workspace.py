@@ -192,13 +192,17 @@ def tools_build_dir(path, host, options):
     return build
 
 
-def build_tools(path, host, unreal, revision, *, verify=True):
-    options = host.cmake_options(unreal)
+def ensure_cmake(unreal):
     bundled = unreal / "Engine/Extras/ThirdPartyNotUE/CMake/bin"
     if not shutil.which("cmake"):
         if not shutil.which("cmake", path=str(bundled)):
             raise ValueError("找不到 CMake，请安装 CMake 或检查 UE_ROOT")
         os.environ["PATH"] = str(bundled) + os.pathsep + os.environ.get("PATH", "")
+
+
+def build_tools(path, host, unreal, revision, *, verify=True):
+    options = host.cmake_options(unreal)
+    ensure_cmake(unreal)
     build = tools_build_dir(path, host, options)
     install = ROOT / "BuildArtifacts" / "GameTools" / host.name
 
@@ -428,8 +432,8 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     setup = commands.add_parser("setup")
     build = commands.add_parser("build")
-    data = commands.add_parser("data", help="从 GameData 的 CSV 批量生成 UE DataTable")
-    data.add_argument("--check", action="store_true", help="只校验 CSV、业务引用和已提交资产的一致性")
+    data = commands.add_parser("data", help="从 GameData 更新 UE DataTable，检查并补齐缺失的野兽战术树")
+    data.add_argument("--check", action="store_true", help="只校验 CSV、业务引用、DataTable 和野兽战术树，不写资产")
     galaxy = commands.add_parser("galaxy", help="生成 JSON 星表和 SVG 预览")
     galaxy.add_argument("--seed", type=seed_value, default="2026", help="世界种子，0～4294967295")
     galaxy.add_argument("--homes", choices=list("01234"), default="0", help="预览家园数，默认只显示公共星图")
@@ -449,6 +453,8 @@ def main():
     launch.add_argument("--clients", choices=("1", "2", "ask"), help="本机游戏窗口数量，默认 1 个，ask 在启动前询问")
     launch.add_argument("--address", default="127.0.0.1:7777", help="客户端连接地址")
     launch.add_argument("--seed", type=seed_value, help="服务端的银河种子")
+    launch.add_argument("--planet", choices=("H1", "A1"), help="专服活动星球，默认 H1，A1 为初林")
+    launch.add_argument("--diameter", type=int, help="指定直径（米），H1 为 180～240，A1 为 400～600")
     args = parser.parse_args()
     host = host_platform()
     # 使用 YAML 1.2 的 JSON 子集，保持 Python 标准库即可读取。
@@ -486,6 +492,18 @@ def main():
             parser.error("--clients 仅用于 run play")
         if args.seed and args.mode not in ("play", "server", "multiplayer", "building"):
             parser.error("只有服务端可以指定银河种子")
+        if args.planet or args.diameter is not None:
+            if args.mode not in ("play", "server", "multiplayer", "building"):
+                parser.error("只有服务端可以指定星球与直径")
+            if args.debug_world:
+                parser.error("--debug-world 已指定家园参数，不能再指定星球与直径")
+            planet = args.planet or "H1"
+            server_flags.append(f"-GHPlanet={planet}")
+            if args.diameter is not None:
+                lo, hi = (400, 600) if planet == "A1" else (180, 240)
+                if not lo <= args.diameter <= hi:
+                    parser.error(f"{planet} 的直径范围为 {lo}～{hi} 米")
+                server_flags.append(f"-GHPlanetDiameter={args.diameter}")
         root = engine(unreal, config["unreal"])
         editor = root / "Binaries" / host.name / host.editor
         if not editor.is_file():
@@ -504,7 +522,7 @@ def main():
             print("游戏模块已就绪。", flush=True)
         entry = "/Engine/Maps/Entry" + (f"?GalaxySeed={args.seed}" if args.seed else "")
         modes = {"editor": [],
-                 "server": [entry, "-server", "-log", "-port=7777"],
+                 "server": [entry, "-server", "-log", "-port=7777", *server_flags],
                  "client": [args.address, "-game", "-log"]}
         if args.mode in ("play", "building"):
             server = [entry, "-server", "-nullrhi", "-port=7777", "-nosplash"]
@@ -516,7 +534,7 @@ def main():
             if args.debug_world:
                 import debug_tools
                 modes["server"].extend(debug_tools.world_args(ROOT, args.debug_world))
-            run_multiplayer(editor, modes["server"] + server_flags, debug_window=args.debug_window,
+            run_multiplayer(editor, modes["server"], debug_window=args.debug_window,
                             debug_web=args.debug_web, replay=args.debug_replay, record=args.debug_record)
         else:
             run(editor, PROJECT, *modes[args.mode])

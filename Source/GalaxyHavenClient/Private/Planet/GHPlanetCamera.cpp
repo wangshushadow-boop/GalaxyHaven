@@ -30,6 +30,12 @@ namespace
     }
 }
 
+double SGHPlanetView::OrbitAltitude() const
+{
+    // 保持星球在全景中的画面占比，近景距离仍按米计算。
+    return 2.65 * Terrain->Radius();
+}
+
 void SGHPlanetView::UpdateSceneCamera(const FGeometry& Geometry)
 {
     const auto Size = Geometry.GetLocalSize();
@@ -53,6 +59,7 @@ void SGHPlanetView::UpdateSceneCamera(const FGeometry& Geometry)
     auto* Actor = Player->GetWorld()->SpawnActor<ACameraActor>(Spawn);
     if (!Actor) return;
     Camera = Actor;
+    Altitude = OrbitAltitude();
     auto* Lens = Actor->GetCameraComponent();
     Lens->SetConstraintAspectRatio(false);
     auto& Post = Lens->PostProcessSettings;
@@ -143,7 +150,7 @@ FReply SGHPlanetView::ToggleLanding()
         const auto Orbit = (Walker->GetActorLocation() - HomeCenter).Rotation();
         Yaw = Orbit.Yaw;
         Pitch = Orbit.Pitch;
-        Altitude = 265;
+        Altitude = OrbitAltitude();
     }
     UpdateCamera();
     return SetViewCapture(bWalking && !Preferences->On(Setting::Cursor));

@@ -1,6 +1,6 @@
 # 建造框架 P0 行为与性能基线
 
-**状态**　两仓已用本地标签固定 P0 至 P9。第 1 节保留引入基线前的历史数据。七个阶段的同机测量、原版失败、统一修正和复测结果见 [P7 验证报告](BuildingP7.md)。P8 显示复用、P9 接头增量计算和 P10 复杂组合建造待统一验证。单批联机上限仍为 2,048 件。
+**状态**　两仓已用本地标签固定 P0 至 P10。第 1 节保留引入基线前的历史数据。七个阶段的同机测量、原版失败、统一修正和复测结果见 [P7 验证报告](BuildingP7.md)。P8 显示复用、P9 接头增量计算、P10 复杂组合建造和 P10.5 测试框架待统一验证。单批联机上限仍为 2,048 件。
 
 ## 1. 先看哪里慢
 
@@ -90,6 +90,7 @@
 | `building-p7` | `02ae9d98d15ecb9b1c5619e76de06065bd90665a` | `271280eb412c1130845a4af8dc8f6829df2ca511` |
 | `building-p8` | `6ff9b348deb0808ef7084c7b15f04299537214dc` | `271280eb412c1130845a4af8dc8f6829df2ca511` |
 | `building-p9` | `29913b9953befd8d0dabea21e977b9d451dfaafa` | `271280eb412c1130845a4af8dc8f6829df2ca511` |
+| `building-p10` | `e153a48d9798f4f3a176bf257429840adf792b94` | `271280eb412c1130845a4af8dc8f6829df2ca511` |
 
 统一测试时按 P0 至 P6 的顺序分别构建和采样。P3 使用 GameTools 的 `AssemblyIndex::reserved_bytes()` 和 `AabbIndex::size()`，P4 新增 `gametools/voxel/boxes.hpp`，P5 新增 `gametools/destruction/solver.hpp`，P6 使用 `voxel::clear_box`。每阶段用对应版本的 GameTools 和采集脚本，最后用 P6 脚本离线比较。依赖锁 `315b353` 与此处的 GameTools 版本有差异，以下显式指定平级工作树。`+dirty` 只能标明存在本地改动，不能唯一标识源码。
 
@@ -277,3 +278,39 @@ python3.14 -B Tests/building_baseline.py Saved/BuildingBaselines/P10-A Saved/Bui
 ~~~
 
 按同一份射线比较重放轮。各档均须实际复核前组成员，重放轮的报价摘要、分组结果和跨轮姿态均需一致。首次选址、常规界面流程和重放分开统计。P9 标签未含射线采样，跨版本重放需使用相同的采集代码。另对照前组支撑、部分复用、重叠拒绝、缺料中止、同编号移位、扣料失败回滚和双端修订收敛。
+
+## 15. P10.5 分级验证与进程复用
+
+本阶段只调整测试调度和对照方式。以下均为待验证的执行计划。使用第 5 节的环境设置，在 GalaxyHaven 根目录执行。修改 UE 源码后先构建对应的 Editor。
+
+| 级别 | 建造覆盖 | 未筛选时的调度 |
+| --- | --- | --- |
+| L0 | GameTools 的 Building、Destruction、Math、Voxel | 一次增量构建和所选组件的 CTest |
+| L1 | `BuildingServer` 的 26 项规则 | 一次专服启动 |
+| L2 | L1、单次和批量放置、128 和 129 件组合、编辑 | 六个场景，默认四次会话 |
+| L3 | 专服及全部 13 个建造基线联机场景 | 十四次独立会话 |
+
+~~~powershell
+python Tests/verify_journey.py --suite building --level 2 --plan
+python Tests/verify_journey.py --suite building --level 2 --changed-since building-p10 --plan
+python Tests/verify_journey.py --suite building --level 2 --no-reuse
+python Tests/verify_journey.py --suite building --level 2
+~~~
+
+L0 只读取 GameTools 的标签和组件改动。L1、L2 通过两仓同名标签检查关联改动。仅改可识别的客户端私有实现时，L2 选择核心联机。共享接口和无法归类的源码改动保留本级全部用例。无匹配、未复测和中断均不能计入通过数。
+
+单客户端的 `PlacementInput`、`ContinuousPlacement`、`BatchPlacement` 可共用进程，双客户端的三个 `StockGroup` 场景可共用另一组。按名称显式选择时加 `--reuse` 才会合并相邻场景。每个场景要求所有客户端自动化成功、队列排空并通过原有业务核对。然后专服重建世界，客户端重连后执行下一项。各端日志按字节位置分段，上一场的回执不能充当下一场的证据。同组任一场失败立即停止该组。
+
+### 只复测部分场景
+
+已有完整基准时只采集需要复测的部分，使用新的目录。基线、射线重放、流量和延迟采集都独立启动，避免混用进程峰值和预热后的缓存。以下两轮使用相同的快速启动和流量开关。
+
+~~~powershell
+python Tests/verify_journey.py --suite building --level 3 --build-traffic --build-baseline Saved/BuildingBaselines/P11-full
+python Tests/verify_journey.py --quick --build-traffic --build-baseline Saved/BuildingBaselines/P11-core BuildingServer StockGroup StockEdit
+python Tests/building_baseline.py Saved/BuildingBaselines/P11-full Saved/BuildingBaselines/P11-core --subset
+~~~
+
+默认要求两轮场景集合完全相同。`--subset` 先分别检查两轮是否完成各自声明的采集，再按本轮实测场景取对照，并列出未复测项。仍须核对运行条件、重放输入、行为和启用的对照覆盖。不能把中断的全量采集当作子集。
+
+统一验证时在相同构建、机器和场景下交替运行 L2 的独立与复用模式，比较各场业务结果、总耗时和启动次数。额外核对双端重连、接头或回执残留、队列超时、拒绝错误基准及中断清理。P8 至 P10 的算法和玩家操作对照继续使用独立会话。

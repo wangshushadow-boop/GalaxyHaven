@@ -49,6 +49,42 @@ namespace GH::Journey::Server
         return Site.FloorId != 0;
     }
 
+    AGHFieldStation* SelectOrderStation(const FGHJournal& Journal, EGHAction Action)
+    {
+        // 营地工单仍在营地领取。失厂时保留工单的设施编号，改在营地取件或退料。
+        if (Action == A::Collect)
+            return Journal.Order.FacilityId && Journal.Mill ? Journal.Mill.Get() : Journal.Camp.Get();
+        if (Action == A::StartRecipe)
+            return IsValid(Journal.Mill) ? Journal.Mill.Get() : Journal.Camp.Get();
+        return nullptr;
+    }
+
+    R CheckOrderAccess(const AGHPlanetCharacter& Actor, const AGHFieldStation* Station,
+        const FGHJournal& Journal, int32 OrderId, EGHOrder Stage)
+    {
+        if (!IsValid(Station) || !Station->InReach(Actor)) return R::TooFar;
+        if (Station == Journal.Mill.Get() && !Station->HasSupport()) return R::Stale;
+        if (OrderId != Journal.Order.Id || Stage != Journal.Order.Stage) return R::Stale;
+        return R::Success;
+    }
+
+    R PlanOrder(const AGHFieldStation& Station, FGHProductionOrder& Order, A Action,
+        const FSelection& Selection, FGHInventorySnapshot& Bag, const UWorld* World)
+    {
+        // 领取只认开工时锁定的投入产出，即使当前目录或报价已改变。
+        if (Action == A::Collect) return CollectOrder(Order, Bag);
+        if (Action != A::StartRecipe) return R::Invalid;
+        if (Selection.Result != R::Success) return Selection.Result;
+        if (Order.Id == MAX_int32) return R::Busy;
+        const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
+        if (!State) return R::Invalid;
+        const auto Status = StartOrder(Selection.Line, Station.FacilityId, Bag, Order, World);
+        if (Status != R::Success) return Status;
+        Order.EndTime = State->GetServerWorldTimeSeconds() + Order.DurationMs / 1000.;
+        ++Order.Id;
+        return R::Success;
+    }
+
     R PlanProduction(const FContext& C, FChange& Change)
     {
         const auto& J = C.Journal;
@@ -64,21 +100,9 @@ namespace GH::Journey::Server
             return Recipe(C.Selection.Line, Bag, World);
         }
 
-        const bool bCollect = Intent.Action == A::Collect;
-        // 失厂后保留开工时的设施编号，改在营地取件。
-        const bool bAtMill = bCollect ? J.Order.FacilityId && J.Mill : IsValid(J.Mill);
-        const auto* Station = bAtMill ? J.Mill.Get() : J.Camp.Get();
-        if (!IsValid(Station) || !Station->InReach(C.Player)) return R::TooFar;
-        if (bAtMill && !Station->HasSupport()) return R::Stale;
-        if (Intent.OrderId != J.Order.Id || Intent.OrderStage != J.Order.Stage) return R::Stale;
-
-        auto& Next = Change.Order.Emplace(J.Order);
-        if (bCollect) return CollectOrder(Next, Bag);
-        if (J.Order.Id == MAX_int32) return R::Busy;
-        const auto Status = StartOrder(C.Selection.Line, Station->FacilityId, Bag, Next, World);
-        if (Status != R::Success) return Status;
-        Next.EndTime = C.State.GetServerWorldTimeSeconds() + Next.DurationMs / 1000.;
-        ++Next.Id;
-        return R::Success;
+        const auto* Station = SelectOrderStation(J, Intent.Action);
+        const auto Access = CheckOrderAccess(C.Player, Station, J, Intent.OrderId, Intent.OrderStage);
+        if (Access != R::Success) return Access;
+        return PlanOrder(*Station, Change.Order.Emplace(J.Order), Intent.Action, C.Selection, Bag, World);
     }
 }

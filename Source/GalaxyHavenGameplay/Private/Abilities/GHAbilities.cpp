@@ -1,6 +1,7 @@
 #include "Abilities/GHAbilities.h"
 #include "Abilities/GHSkillCatalog.h"
 #include "AbilitySystemComponent.h"
+#include "Combat/GHTrainingRules.h"
 #include "Debug/GHDebug.h"
 #include "Debug/GHDebugVitals.h"
 #include "GameplayEffectComponents/TargetTagsGameplayEffectComponent.h"
@@ -11,11 +12,83 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
+#include <gametools/attributes/value.hpp>
 #include <gametools/skill/eligibility.hpp>
 
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_GHDashCooldown, "GalaxyHaven.Cooldown.Dash");
 
 UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_GHDashCost, "GalaxyHaven.Cost.Dash");
+UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_GHRiposte, "GalaxyHaven.Combat.Riposte");
+
+UGHRiposte::UGHRiposte()
+{
+    DurationPolicy = EGameplayEffectDurationType::HasDuration;
+    FSetByCallerFloat Duration;
+    Duration.DataTag = TAG_GHRiposte;
+    DurationMagnitude = Duration;
+    // 引擎的 SetStackingType 仅在编辑器中可用。专服和客户端也要构造相同的效果。
+    PRAGMA_DISABLE_DEPRECATION_WARNINGS
+    StackingType = EGameplayEffectStackingType::AggregateByTarget;
+    PRAGMA_ENABLE_DEPRECATION_WARNINGS
+    StackLimitCount = 1;
+    StackDurationRefreshPolicy = EGameplayEffectStackingDurationPolicy::RefreshOnSuccessfulApplication;
+    auto* Tags = CreateDefaultSubobject<UTargetTagsGameplayEffectComponent>(TEXT("RiposteTags"));
+    GEComponents.Add(Tags);
+    FInheritedTagContainer Granted;
+    Granted.AddTag(TAG_GHRiposte);
+    Tags->SetAndApplyTargetTagChanges(Granted);
+}
+
+static const FActiveGameplayEffect* FindRiposte(const UAbilitySystemComponent& System)
+{
+    for (const auto& Effect : &System.GetActiveGameplayEffects())
+        if (Effect.Spec.Def == GetDefault<UGHRiposte>() && !Effect.IsPendingRemove) return &Effect;
+    return nullptr;
+}
+
+static const FActiveGameplayEffect* ActiveRiposte(const UAbilitySystemComponent& System)
+{
+    if (!System.HasMatchingGameplayTag(TAG_GHRiposte)) return nullptr;
+    const auto* Effect = FindRiposte(System);
+    // 本帧 GAS 可能还没清除标签。提示和起招都以效果的截止时刻为准。
+    return Effect && !Effect->bIsInhibited && Effect->GetTimeRemaining(System.GetWorld()->GetTimeSeconds()) > 0.f
+        ? Effect : nullptr;
+}
+
+bool AGHPlanetCharacter::RiposteReady() const
+{
+    return ActiveRiposte(*Abilities) != nullptr;
+}
+
+void GH::Combat::GrantRiposte(AGHPlanetCharacter& Character, const FGHGuardRules& Guard)
+{
+    if (!Character.HasAuthority() || !Guard.Valid() || !Guard.RiposteBp) return;
+    auto& System = *Character.GetAbilitySystemComponent();
+    // 反击不按等级缩放，Level 可精确保存并复制本次加成基点。刷新时连同时长一起替换。
+    FGameplayEffectSpec Spec(GetDefault<UGHRiposte>(), System.MakeEffectContext(), float(Guard.RiposteBp));
+    Spec.SetSetByCallerMagnitude(TAG_GHRiposte, Guard.RiposteMs / 1000.f);
+    System.ApplyGameplayEffectSpecToSelf(Spec);
+}
+
+void GH::Combat::ClearRiposte(AGHPlanetCharacter& Character)
+{
+    if (!Character.HasAuthority()) return;
+    auto& System = *Character.GetAbilitySystemComponent();
+    if (const auto* Effect = FindRiposte(System)) System.RemoveActiveGameplayEffect(Effect->Handle);
+}
+
+int32 GH::Combat::ConsumeRiposte(AGHPlanetCharacter& Character, int32 BasePower)
+{
+    if (!Character.HasAuthority() || BasePower <= 0) return BasePower;
+    auto& System = *Character.GetAbilitySystemComponent();
+    const auto* Effect = ActiveRiposte(System);
+    if (!Effect) return BasePower;
+    using namespace gametools::attributes;
+    const Modifier Bonus[]{{ModifierKind::RateBp, int32(Effect->Spec.GetLevel())}};
+    const auto Power = evaluate(BasePower, Bonus, 0, MAX_int32);
+    return Power.status == ValueStatus::Success && System.RemoveActiveGameplayEffect(Effect->Handle)
+        ? Power.value : BasePower;
+}
 
 bool GH::Debug::Refill(AGHPlanetCharacter& Character, bool bHealth)
 {

@@ -27,6 +27,8 @@ GH_PARAM(SecondStartMs, TEXT("Combat.MultiHit.SecondStartMs"), TEXT("次段起�
 GH_PARAM(SecondEndMs, TEXT("Combat.MultiHit.SecondEndMs"), TEXT("次段终点"), TEXT("Combat"), TEXT("ms"), 280, 1, 5000, 1, true, TEXT("下一招"))
 GH_PARAM(GuardDurationMs, TEXT("Combat.Guard.DurationMs"), TEXT("举盾时长"), TEXT("Combat"), TEXT("ms"), 600, 1, 10000, 1, true, TEXT("下一招"))
 GH_PARAM(ParryMs, TEXT("Combat.Guard.ParryMs"), TEXT("招架时长"), TEXT("Combat"), TEXT("ms"), 100, 0, 10000, 1, true, TEXT("下一招"))
+GH_PARAM(RiposteMs, TEXT("Combat.Guard.RiposteMs"), TEXT("招架后反击时限"), TEXT("Combat"), TEXT("ms"), 3000, 1, 60000, 1, true, TEXT("下次举剑"))
+GH_PARAM(RiposteBp, TEXT("Combat.Guard.RiposteBp"), TEXT("反击威力加成，零为关闭"), TEXT("Combat"), TEXT("基点"), 5000, 0, 10000, 1, true, TEXT("下次举剑"))
 GH_PARAM(GuardHalfAngle, TEXT("Combat.Guard.HalfAngle"), TEXT("格挡半角"), TEXT("Combat"), TEXT("°"), 60, 0, 180, 1, false, TEXT("下一招"))
 GH_PARAM(GuardCost, TEXT("Combat.Guard.StaminaCost"), TEXT("格挡体力"), TEXT("Combat"), TEXT("点"), 10, 0, 10000, 1, true, TEXT("下一招"))
 GH_PARAM(GuardReductionBp, TEXT("Combat.Guard.ReductionBp"), TEXT("格挡减免"), TEXT("Combat"), TEXT("基点"), 5000, 0, 10000, 1, true, TEXT("下一招"))

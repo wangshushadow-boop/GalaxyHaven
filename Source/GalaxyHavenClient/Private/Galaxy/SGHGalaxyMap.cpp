@@ -5,6 +5,7 @@
 #include "Galaxy/SGHMovableWindow.h"
 #include "Widgets/SOverlay.h"
 #include "Planet/SGHPlanetView.h"
+#include "Planet/GHResourceRoutes.h"
 #include "Inventory/GHHotbar.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -44,16 +45,19 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
     if (!Player.IsValid() || Canvas.IsValid()) return;
     const auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State) return;
-    auto Chart = State->GetChart();
-    if (Chart.bFailed || !State->Home().Error().IsEmpty())
+    if (State->GetChart().bFailed || !State->Home().Error().IsEmpty())
     {
-        ChildSlot[SNew(STextBlock).Text(State->Home().Error().IsEmpty() ? LOCTEXT("Error", "公共星图不可用，请检查世界种子。") : State->Home().Error())];
+        ChildSlot[SNew(STextBlock).Text(State->Home().Error().IsEmpty() ? LOCTEXT("Error", "星图或地表生成失败，请检查服务端种子和模板配置。") : State->Home().Error())];
         Player.Reset();
         return;
     }
-    if (Chart.Planets.IsEmpty()) return;
+    // 星图可能比玩法规则先到。等生成描述校验通过后再创建一次完整画布。
+    const auto& Home = State->Home().Planet();
+    if (!Home) return;
+    auto Chart = State->GetChart();
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven chart ready: seed=%u planets=%d"), Chart.Seed, Chart.Planets.Num());
-    if (State->Home().Planet()) Chart.Planets.Add(*State->Home().Planet());
+    // 资源星已在公共星图中，只有家园需要补入独立星位。
+    if (Home->bHome) Chart.Planets.Add(*Home);
     SAssignNew(Canvas, SGHGalaxyCanvas, Chart).OnSelectionChanged(this, &SGHGalaxyMap::UpdateDetails);
     ChildSlot.HAlign(HAlign_Fill).VAlign(VAlign_Fill)
     [
@@ -81,8 +85,7 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
                 + SHorizontalBox::Slot().AutoWidth()
                 [
                     SNew(SButton).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(14, 9))
-                    .Visibility(State->Home().Planet() ? EVisibility::Visible : EVisibility::Collapsed)
-                    .Text(LOCTEXT("MyHome", "共享星球")).ForegroundColor(FLinearColor::White)
+                    .Text(FText::FromString(Home->Name)).ForegroundColor(FLinearColor::White)
                     .ButtonColorAndOpacity(Panel)
                     .OnClicked(Canvas.ToSharedRef(), &SGHGalaxyCanvas::SelectHome)
                 ]
@@ -120,10 +123,11 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
                         .Visibility_Lambda([Weak = Canvas.ToWeakPtr()]
                         {
                             auto Map = Weak.Pin();
-                            return Map && Map->Selected().HomeSeed ? EVisibility::Visible : EVisibility::Collapsed;
+                            return Map && Map->IsActiveSelected() ? EVisibility::Visible : EVisibility::Collapsed;
                         })
                         .ButtonColorAndOpacity(Cyan).ForegroundColor(Ink)
-                        .Text(LOCTEXT("Visit", "进入共享星球")).OnClicked(this, &SGHGalaxyMap::EnterHome)
+                        .Text(FText::Format(LOCTEXT("Visit", "进入{0}"), FText::FromString(Home->Name)))
+                        .OnClicked(this, &SGHGalaxyMap::EnterHome)
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)
                     [
@@ -137,12 +141,8 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
             ]
         ]
     ];
-    if (State->Home().Planet())
-    {
-        Canvas->SelectHome();
-        VisitHome(true);
-    }
-    else UpdateDetails();
+    Canvas->SelectHome();
+    VisitHome(true);
 }
 
 FReply SGHGalaxyMap::EnterHome()
@@ -153,7 +153,7 @@ FReply SGHGalaxyMap::EnterHome()
 
 void SGHGalaxyMap::VisitHome(bool bLand)
 {
-    if (Player.IsValid() && !IsVisiting() && Canvas->Selected().HomeSeed)
+    if (Player.IsValid() && !IsVisiting() && Canvas->IsActiveSelected())
     {
         if (!Hotbar) Hotbar = MakeShared<GH::Pack::FHotbar>();
         ChartPage = ChildSlot.GetWidget();
@@ -183,7 +183,7 @@ void SGHGalaxyMap::UpdateDetails()
         ]
     ];
     Stack->AddSlot().AutoHeight()[Caption(P.Id + TEXT("   /   ") +
-        (P.HomeSeed ? FString(TEXT("共享星球")) : bCenter ? FString(TEXT("中央主星")) : P.Arm + TEXT("臂 · 资源星球")), 11, Accent, true)];
+        (P.bHome ? FString(TEXT("共享星球")) : bCenter ? FString(TEXT("中央主星")) : P.Arm + TEXT("臂 · 资源星球")), 11, Accent, true)];
     Stack->AddSlot().AutoHeight().Padding(0, 5, 0, 2)[Caption(P.Name, 22, FLinearColor::White, true)];
     const auto AddInfo = [&](const TCHAR* Key, const FString& Value)
     {
@@ -193,7 +193,19 @@ void SGHGalaxyMap::UpdateDetails()
         Stack->AddSlot().AutoHeight()[Content];
     };
     AddInfo(TEXT("星球直径"), FString::Printf(TEXT("%d m"), P.DiameterM));
-    if (P.HomeSeed)
+    if (Canvas->IsActiveSelected() && Player.IsValid())
+    {
+        const auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
+        if (const auto Terrain = State ? State->Home().Terrain() : nullptr)
+        {
+            TArray<FString> Trails;
+            for (const auto& Path : Terrain->Routes())
+                Trails.Add(FString::Printf(TEXT("%s %.0f m"),
+                    Path.Kind == GH::Planet::EResourceRoute::Wood ? TEXT("河岸林") : TEXT("铜矿洞"), Path.LengthM));
+            if (!Trails.IsEmpty()) AddInfo(TEXT("从台地出发采集"), FString::Join(Trails, TEXT("   /   ")));
+        }
+    }
+    if (P.bHome)
     {
         AddInfo(TEXT("地貌"), TEXT("山脊、平原、岩洞"));
         AddInfo(TEXT("通行规则"), TEXT("联调星球 · 共同探索"));

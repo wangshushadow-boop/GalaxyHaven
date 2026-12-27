@@ -4,6 +4,21 @@
 #include "Settings/GHRuleDefaults.h"
 #include "GHTrainingRules.generated.h"
 
+class AGHPlanetCharacter;
+class AGHTrainingBeast;
+
+// 横扫和远射不要求预选目标，但只能命中出手时本营地的那一代训练兽。
+struct FGHTrainingEncounter
+{
+    FGHTrainingEncounter() = default;
+    explicit FGHTrainingEncounter(const AGHPlanetCharacter& Pawn);
+    AGHTrainingBeast* Resolve(const AGHPlanetCharacter& Pawn) const;
+
+private:
+    TWeakObjectPtr<AGHTrainingBeast> Beast;
+    int32 Generation = 0;
+};
+
 USTRUCT()
 struct FGHGuardRules
 {
@@ -11,6 +26,8 @@ struct FGHGuardRules
 
     UPROPERTY() int32 DurationMs = GH::Defaults::GuardDurationMs;
     UPROPERTY() int32 ParryMs = GH::Defaults::ParryMs;
+    UPROPERTY() int32 RiposteMs = GH::Defaults::RiposteMs;
+    UPROPERTY() int32 RiposteBp = GH::Defaults::RiposteBp;
     UPROPERTY() double HalfAngle = GH::Defaults::GuardHalfAngle;
     UPROPERTY() int32 StaminaCost = GH::Defaults::GuardCost;
     UPROPERTY() int32 ReductionBp = GH::Defaults::GuardReductionBp;

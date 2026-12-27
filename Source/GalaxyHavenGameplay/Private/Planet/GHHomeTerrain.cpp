@@ -1,13 +1,11 @@
 #include "Planet/GHHomeTerrain.h"
+#include "Planet/GHPlanetSpace.h"
 #include "Planet/GHHomeScene.h"
 #include "Debug/GHDebug.h"
 #include "Engine/HitResult.h"
 #include "Engine/World.h"
+#include <gametools/terrain/field.hpp>
 #include <gametools/voxel/components.hpp>
-
-THIRD_PARTY_INCLUDES_START
-#include <FastNoiseLite.h>
-THIRD_PARTY_INCLUDES_END
 
 namespace GH::Planet
 {
@@ -97,91 +95,10 @@ namespace GH::Planet
         HalfMeters = DefaultSteps(Tool);
     }
 
-    FHomeTerrain::FHomeTerrain(uint32 Seed, int32 DiameterM)
-        : Noise(MakeShared<FastNoiseLite>(static_cast<int32>(Seed))), RadiusM(DiameterM * .5)
-    {
-        Noise->SetFrequency(1.f);
-        Noise->SetNoiseType(FastNoiseLite::NoiseType_OpenSimplex2S);
-    }
-
-    FHomeTerrain::~FHomeTerrain() = default;
-
-    double FHomeTerrain::NoiseAt(FVector P, double Scale) const
-    {
-        return Noise->GetNoise(float(P.X / Scale), float(P.Y / Scale), float(P.Z / Scale));
-    }
-
-    double FHomeTerrain::SurfaceHeight(FVector Direction) const
-    {
-        // 同一条射线上使用相同的地貌，避免极点和经度接缝。
-        const FVector P = Direction * RadiusM;
-        const double Region = NoiseAt(P, 72);
-        const double Mountain = FMath::SmoothStep(.02, .53, Region);
-        const double Ridge = 1.0 - FMath::Abs(NoiseAt(P, 31));
-        const double Detail = 1.7 * NoiseAt(P, 12) + .65 * NoiseAt(P, 5);
-        return FMath::Clamp(Region * 8 + Mountain * (10 * Ridge * Ridge + Detail)
-            + .65 * NoiseAt(P, 24), -MaxRelief, MaxRelief);
-    }
-
-    double FHomeTerrain::NaturalDensity(FVector P) const
-    {
-        const double R = P.Size();
-        const double Depth = RadiusM - R;
-        if (Depth < -MaxRelief || Depth > 45 || R == 0) return -Depth;
-
-        double Rock = -Depth - SurfaceHeight(P / R);
-        // 两条穿过浅层岩石的弯曲通道。半径和偏移随种子变化，洞口由与地表的交线形成。
-        const auto Tunnel = [&](double X, double Y, double Z)
-        {
-            if (X * X + Z * Z > 196) return -5.0;
-            const double Offset = 3 * NoiseAt(FVector(Y, 25, 3), 23);
-            return 6.5 + 2 * NoiseAt(P, 10) - FMath::Sqrt(X * X + FMath::Square(Z + Offset));
-        };
-        Rock = FMath::Max(Rock, Tunnel(P.X - .84 * RadiusM, P.Y, P.Z - 10));
-        return FMath::Max(Rock, Tunnel(P.Z + .74 * RadiusM, P.X, P.Y + 20));
-    }
-
-    double FHomeTerrain::Density(FIntVector Point) const
-    {
-        if (const float* Value = Changes.Find(Point)) return *Value;
-        return NaturalDensity(FVector(Point));
-    }
-
-    TArray<FIntVector> FHomeTerrain::Chunks() const
-    {
-        // 初始地貌只在外壳和浅层洞穴内有零面。深层隧道与地表外的填土按需追加。
-        TSet<FIntVector> Keys = EditedChunks;
-        const int32 N = FMath::CeilToInt((RadiusM + MaxRelief) / ChunkSize);
-        const double Padding = FMath::Sqrt(3.0) * ChunkSize * .5;
-        for (int32 Z = -N; Z < N; ++Z)
-        for (int32 Y = -N; Y < N; ++Y)
-        for (int32 X = -N; X < N; ++X)
-        {
-            const double R = FVector(X + .5, Y + .5, Z + .5).Size() * ChunkSize;
-            if (R <= RadiusM + MaxRelief + Padding && R >= RadiusM - 45 - Padding)
-                Keys.Add(FIntVector(X, Y, Z));
-        }
-        return Keys.Array();
-    }
-
     Inventory::EResource FHomeTerrain::FillAt(FIntVector Point) const
     {
         const auto* Value = Placed.Find(Point);
         return Value ? *Value : Inventory::ResourceCount;
-    }
-
-    Inventory::EResource FHomeTerrain::MaterialAt(FIntVector Point) const
-    {
-        using namespace Inventory;
-        if (Density(Point) >= 0) return ResourceCount;
-        if (const auto* Value = Placed.Find(Point)) return *Value;
-        const FVector P(Point);
-        const double Depth = RadiusM + SurfaceHeight(P.GetSafeNormal()) - P.Size();
-        if (Depth <= 2) return Soil;
-        // 沿用地表种子，用不同偏移的连续噪声生成矿脉。回填点不再查询天然矿层。
-        if (NoiseAt(P + FVector(127, 41, -83), 7) > .47) return IronOre;
-        if (NoiseAt(P + FVector(-61, 193, 27), 6) > .48) return CopperOre;
-        return Stone;
     }
 
     Inventory::EResource FHomeTerrain::SurfaceMaterial(FVector Point, FVector Normal) const
@@ -201,27 +118,32 @@ namespace GH::Planet
         if (Tool == ETool::Tunnel && !Direction.Normalize()) return {};
         Plan.StrengthPa = Settings.StrengthPa;
         const FVector End = Tool == ETool::Tunnel ? Point + Direction * Settings.LengthM : Point;
-        // 给零面外侧多留一格以上的插值带。球刷是长度为零的胶囊。
-        const double Band = BrushRadius + 1.75;
+        namespace T = gametools::terrain;
+        const FPointM Path[] = {ToPointM(Point), ToPointM(End)};
+        const T::BrushRange Range{BrushRadius, BrushBandM};
+        const auto Box = T::brush_bounds(Path, Range);
+        if (!Box) return {};
+        const FBox Bounds = FromBoundsM(Box->min, Box->max);
+        const auto Operation = Tool == ETool::Fill ? T::Brush::Fill : T::Brush::Dig;
         const auto Floor = [](FVector V)
         {
             return FIntVector(FMath::FloorToInt(V.X), FMath::FloorToInt(V.Y), FMath::FloorToInt(V.Z));
         };
-        const auto Lo = Floor(Point.ComponentMin(End) - FVector(Band));
-        const auto Hi = Floor(Point.ComponentMax(End) + FVector(Band));
+        const auto Lo = Floor(Bounds.Min);
+        const auto Hi = Floor(Bounds.Max);
         for (int32 Z = Lo.Z; Z <= Hi.Z; ++Z)
         for (int32 Y = Lo.Y; Y <= Hi.Y; ++Y)
         for (int32 X = Lo.X; X <= Hi.X; ++X)
         {
             const FIntVector Key(X, Y, Z);
             const FVector P(Key);
-            const double Distance = FMath::PointDistToSegment(P, Point, End);
-            if (Distance > Band) continue;
+            const auto Hit = T::closest_on_path(ToPointM(P), Path);
+            if (!Hit) return {};
             const double Old = Density(Key);
-            const double Brush = Distance - BrushRadius;
-            const double Next = Tool == ETool::Fill ? FMath::Min(Old, Brush) : FMath::Max(Old, -Brush);
-            if (FMath::IsNearlyEqual(Old, Next, 1.e-6)) continue;
-            const float Value = float(Next);
+            const auto Next = T::apply_brush(Old, Hit->distance, Range, Operation);
+            if (!Next) return {};
+            if (FMath::IsNearlyEqual(Old, *Next, 1.e-6)) continue;
+            const float Value = float(*Next);
             Plan.Samples.Add(Key, Value);
             // 只给实体与空气之间的变化计价，插值带和失去支撑的岩块不产出材料。
             if (Old < 0 && Value >= 0)
@@ -246,26 +168,30 @@ namespace GH::Planet
         return CommitBrush(PlanBrush(Brush, Point, Direction, MAX_int32), Changed ? *Changed : Local);
     }
 
-    TArray<FIntVector> FHomeTerrain::CommitBrush(const FBrushPlan& Plan, TSet<FIntVector>& Points)
+    TArray<FIntVector> FHomeTerrain::CommitBrush(const FBrushPlan& Plan, TSet<FIntVector>& Points,
+        TFunctionRef<bool(int32)> Prepare)
     {
         Points.Reset();
+        if (Plan.Samples.IsEmpty()) return {};
+        auto Parts = PlanCollapse(Plan);
+        if (!Prepare(Parts.Num())) return {};
         for (const auto& [Key, Value] : Plan.Samples)
         {
             Changes.Add(Key, Value);
             Points.Add(Key);
         }
-        if (Points.IsEmpty()) return {};
         for (const auto& P : Plan.Cut) Placed.Remove(P);
         Placed.Append(Plan.Filled);
-        const int32 OldCount = Fallen.Num();
-        if (!Plan.Cut.IsEmpty()) Collapse(Plan.Cut, Plan.StrengthPa);
 
         // 断裂可能影响笔刷范围之外的采样，必须随本次施工一起同步。
-        for (int32 I = OldCount; I < Fallen.Num(); ++I)
+        for (const auto& Part : Parts)
+        for (const auto& Cell : Part->Cells)
         {
-            for (const auto& Cell : Fallen[I]->Cells) Placed.Remove(Cell);
-            Points.Append(Fallen[I]->Cells);
+            Changes.Add(Cell, .5f);
+            Placed.Remove(Cell);
+            Points.Add(Cell);
         }
+        Fallen.Append(MoveTemp(Parts));
         return MarkChunks(Points);
     }
 
@@ -283,6 +209,17 @@ namespace GH::Planet
         return MarkChunks(Points);
     }
 
+    TArray<FIntVector> FHomeTerrain::ReplaceSnapshot(const TMap<FIntVector, float>& Samples,
+        const TMap<FIntVector, Inventory::EResource>& Fills)
+    {
+        TSet<FIntVector> Dirty = MoveTemp(EditedChunks);
+        EditedRadiusM = 0.;
+        Changes.Reset();
+        Placed.Reset();
+        Dirty.Append(ApplyDelta(Samples, Fills));
+        return SortedChunks(Dirty);
+    }
+
     TArray<FIntVector> FHomeTerrain::MarkChunks(const TSet<FIntVector>& Points)
     {
         // 一批增量可能横跨星球。只更新采样点邻域，包含共享边界和法线差分所需的一格。
@@ -294,6 +231,7 @@ namespace GH::Planet
         TSet<FIntVector> Dirty;
         for (const auto& Point : Points)
         {
+            EditedRadiusM = FMath::Max(EditedRadiusM, FVector(Point).Size());
             const auto First = Chunk(Point - FIntVector(2));
             const auto Last = Chunk(Point + FIntVector(1));
             for (int32 Z = First.Z; Z <= Last.Z; ++Z)
@@ -302,6 +240,6 @@ namespace GH::Planet
                 Dirty.Add(FIntVector(X,Y,Z));
         }
         EditedChunks.Append(Dirty);
-        return Dirty.Array();
+        return SortedChunks(Dirty);
     }
 }

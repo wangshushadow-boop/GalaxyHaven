@@ -1,6 +1,7 @@
 #include "Data/GHImportDataCommandlet.h"
 
 #if WITH_EDITOR
+#include "AI/GHBuildWildTreeCommandlet.h"
 #include "Data/GHDataTables.h"
 #include "Data/GHBusinessDefaults.h"
 #include "HAL/FileManager.h"
@@ -17,6 +18,7 @@ namespace GH::Data
         RegisterItems(Registry);
         RegisterJourney(Registry);
         RegisterProgression(Registry);
+        RegisterPlanets(Registry);
         const FString Root = FPaths::ProjectDir() / TEXT("GameData/");
         TArray<FString> Files;
         IFileManager::Get().FindFilesRecursive(Files, *Root, TEXT("*.csv"), true, false);
@@ -31,8 +33,9 @@ namespace GH::Data
             const FString File = Root / Entry.Key + TEXT(".csv");
             TStrongObjectPtr<UDataTable> Table(NewObject<UDataTable>());
             if (FString Error = ImportCSV(File, Entry.Value, *Table); !Error.IsEmpty()) return Error;
-            // 掉落权重与明细只参与专服抽样，客户端收到公开结果。
-            Table->bStripFromClientBuilds = Entry.Key == TEXT("World/LootEntries") || Entry.Key == TEXT("World/LootTables");
+            // 怪物策略和掉落权重只在专服使用，客户端从复制目录读取公开属性。
+            Table->bStripFromClientBuilds = Entry.Key == TEXT("World/Monsters") ||
+                Entry.Key == TEXT("World/LootEntries") || Entry.Key == TEXT("World/LootTables");
             Tables.Add(Entry.Key, MoveTemp(Table));
         }
         return ValidateCandidates(Tables);
@@ -94,6 +97,10 @@ int32 UGHImportDataCommandlet::Main(const FString& Params)
         UE_LOG(LogTemp, Error, TEXT("CSV 校验失败，未写入任何资产。%s"), *Error);
         return 1;
     }
+    // 谨慎策略夹具与正式服共用同一个烘焙目录。检查时一次列出树和各表的全部差异。
+    const auto Update = CheckOnly ? GH::AI::EWildTreeUpdate::CheckOnly : GH::AI::EWildTreeUpdate::CreateMissing;
+    bool bValid = GH::AI::PrepareWildTree(Update);
+    if (!bValid && !CheckOnly) return 1;
     int32 Changed = 0, Rows = 0;
     for (const auto& Entry : Tables)
     {
@@ -101,9 +108,11 @@ int32 UGHImportDataCommandlet::Main(const FString& Params)
         if (FString Error = UpdateAsset(Entry.Key, *Entry.Value, CheckOnly, Changed); !Error.IsEmpty())
         {
             UE_LOG(LogTemp, Error, TEXT("%s"), *Error);
-            return 1;
+            if (!CheckOnly) return 1;
+            bValid = false;
         }
     }
+    if (!bValid) return 1;
     UE_LOG(LogTemp, Display, TEXT("DataTables OK tables=%d rows=%d saved=%d check=%d"),
         Tables.Num(), Rows, Changed, CheckOnly);
     return 0;

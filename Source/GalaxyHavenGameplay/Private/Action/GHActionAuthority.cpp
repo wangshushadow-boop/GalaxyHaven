@@ -19,9 +19,9 @@ void UGHActions::Publish(const FGHActionFrame& Frame)
     Pawn.ForceNetUpdate();
 }
 
-void UGHActions::ServerSwordGuard_Implementation(bool bRaised, int32 ExpectedLife)
+void UGHActions::SetSwordGuard(bool bRaised, int32 ExpectedLife)
 {
-    if (ExpectedLife != LifeId) return;
+    if (!GetOwner()->HasAuthority() || ExpectedLife != LifeId) return;
     if (!bRaised)
     {
         CancelQueuedGuard();
@@ -187,6 +187,9 @@ void UGHActions::AdvanceMeleeInputs(int64 Time)
         return;
     }
     if (!PendingPress(Authoritative)) return;
+    // 到期出队的空手攻击会重新验距。先处理遮挡，再取动作和目标快照。
+    if (Authoritative.QueuedId && Time >= Queued.ReadyMs && Queued.Beast.IsValid() &&
+        GH::Combat::PrepareSight(*GetWorld()) && (!IsValid(this) || !IsValid(&Pawn))) return;
     const auto* Session = Journal(Pawn);
     auto Frame = Authoritative;
     const bool Valid = Session && Pawn.Health() > 0 && GH::Planet::CanMelee(Pawn.HeldItem()) &&
@@ -253,6 +256,7 @@ void UGHActions::OnHeldChange()
         CancelLocalMelee();
         return;
     }
+    GH::Combat::ClearRiposte(*CastChecked<AGHPlanetCharacter>(GetOwner()));
     // 当场注销接触检测。即使同一帧内又切回原剑，旧攻击也不会恢复。
     CancelQueuedGuard();
     CancelMelee(EGHMissReason::Invalid);

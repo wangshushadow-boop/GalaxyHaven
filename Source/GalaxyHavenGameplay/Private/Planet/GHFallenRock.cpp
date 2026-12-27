@@ -7,10 +7,12 @@
 #include "Planet/GHHomeScene.h"
 #include "PhysicsEngine/AggregateGeom.h"
 #include "Engine/World.h"
+#include "Misc/Crc.h"
 
 AGHFallenRock::AGHFallenRock()
 {
     bReplicates = true;
+    bAlwaysRelevant = true;
     SetReplicateMovement(true);
     auto* Shape = CreateDefaultSubobject<UDynamicMeshComponent>(TEXT("RockShape"));
     SetRootComponent(Shape);
@@ -28,26 +30,36 @@ AGHFallenRock::AGHFallenRock()
 void AGHFallenRock::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-    DOREPLIFETIME_CONDITION(AGHFallenRock, Cells, COND_InitialOnly);
+    DOREPLIFETIME_CONDITION(AGHFallenRock, Release, COND_InitialOnly);
 }
 
-void AGHFallenRock::Start(TSharedRef<const GH::Planet::FFallenRock> Source)
+void AGHFallenRock::Start(TSharedRef<const GH::Planet::FFallenRock> Source, int32 TerrainRevision)
 {
     Rock = Source;
-    Cells = Rock->Cells;
+    Release.TerrainRevision = TerrainRevision;
+    Release.Cells = Rock->Cells;
     SetActorTransform(Rock->Pose.Get(FTransform(GH::Planet::HomeCenter + FVector(Rock->Origin) * 100)));
     BuildShape();
 }
 
-void AGHFallenRock::OnRep_Cells()
+void AGHFallenRock::OnRep_ReplicatedMovement()
 {
-    if (Cells.IsEmpty()) return;
+    if (Rock) Super::OnRep_ReplicatedMovement();
+}
+
+void AGHFallenRock::Reconcile()
+{
+    if (Rock || HasAuthority() || Release.Cells.IsEmpty()) return;
+    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    const auto* Scene = State ? State->Home().Scene() : nullptr;
+    if (!Scene || !Scene->IsReady() || State->Home().Revision() < Release.TerrainRevision) return;
     auto Data = MakeShared<GH::Planet::FFallenRock>();
-    Data->Cells = Cells;
-    Data->Origin = Cells[0];
-    for (const auto& P : Cells) Data->Origin = Data->Origin.ComponentMin(P);
+    Data->Cells = Release.Cells;
+    Data->Origin = Data->Cells[0];
+    for (const auto& P : Data->Cells) Data->Origin = Data->Origin.ComponentMin(P);
     Rock = Data;
     BuildShape();
+    OnRep_ReplicatedMovement();
 }
 
 void AGHFallenRock::TransferMotion(TConstArrayView<TSharedRef<GH::Planet::FFallenRock>> Parts)
@@ -68,6 +80,7 @@ void AGHFallenRock::TransferMotion(TConstArrayView<TSharedRef<GH::Planet::FFalle
 
 void AGHFallenRock::BuildShape()
 {
+    ShapeHash = FCrc::MemCrc32(Release.Cells.GetData(), Release.Cells.Num() * sizeof(FIntVector), Release.TerrainRevision);
     auto& Shape = *CastChecked<UDynamicMeshComponent>(GetRootComponent());
     UE::Geometry::FDynamicMesh3 Mesh;
     FKAggregateGeom Collision;
@@ -83,7 +96,8 @@ void AGHFallenRock::BuildShape()
     if (!HasAuthority()) return;
     Shape.SetPhysicsLinearVelocity(Rock->Velocity);
     Shape.SetPhysicsAngularVelocityInRadians(Rock->AngularVelocity);
-    Shape.WakeAllRigidBodies();
+    if (Rock->bSleeping) Shape.PutAllRigidBodiesToSleep();
+    else Shape.WakeAllRigidBodies();
 }
 
 void AGHFallenRock::Tick(float DeltaSeconds)
@@ -95,13 +109,13 @@ void AGHFallenRock::Tick(float DeltaSeconds)
     Body->AddForce(Down * FMath::Abs(GetWorld()->GetGravityZ()), NAME_None, true);
 }
 
-void AGHFallenRock::EndPlay(const EEndPlayReason::Type Reason)
+void AGHFallenRock::SaveMotion()
 {
-    if (const auto* Body = Cast<UPrimitiveComponent>(GetRootComponent()); Body && Rock)
+    if (auto* Body = Cast<UPrimitiveComponent>(GetRootComponent()); HasAuthority() && Body && Rock)
     {
         Rock->Pose = Body->GetComponentTransform();
         Rock->Velocity = Body->GetPhysicsLinearVelocity();
         Rock->AngularVelocity = Body->GetPhysicsAngularVelocityInRadians();
+        Rock->bSleeping = !Body->IsAnyRigidBodyAwake();
     }
-    Super::EndPlay(Reason);
 }

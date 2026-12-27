@@ -44,8 +44,12 @@ FReply SGHPlanetView::BeginAttack(const FPointerEvent& Mouse)
         // 自由光标拉弓只捕获松键和拖动，保持镜头不动。
         return IsMouseLook() ? FReply::Handled() : CapturePress();
     }
-    if (Melee.IsHeld() || GuardLife || Walker->Actions().Current() == EGHMotion::Guard ||
-        !Walker->IsLocallyControlled() || Walker->Mount().IsMounted()) return FReply::Handled();
+    if (Melee.IsHeld() || GuardLife || !Walker->IsLocallyControlled() || Walker->Mount().IsMounted())
+        return FReply::Handled();
+    // 右键已松开就能立刻按剑击，不能等松防回包才开始计时。练习格挡仍需走完。
+    const auto Frame = Walker->Actions().View().Frame;
+    if (Frame.Motion == EGHMotion::Guard && (!Frame.bSword || Frame.WeaponEntry != Walker->Hands().HeldEntry()))
+        return FReply::Handled();
     MeleeNoticeUntil = 0.;
     auto* Journal = Player->FindComponentByClass<UGHJourney>();
     // 剑击由专服在挥剑时找目标，只有空手在按下时绑定一只兽。

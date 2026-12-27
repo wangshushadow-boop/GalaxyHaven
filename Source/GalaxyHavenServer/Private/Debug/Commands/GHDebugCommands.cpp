@@ -213,9 +213,10 @@ FGHDebugReply FGHDebugCommands::Run(APlayerController& Operator, const FGHDebugB
         if (Is(TEXT("SpawnBeast")))
         {
             if (IsValid(Beast)) return Result(TEXT("Busy"),TEXT("已有训练兽，倒地时可刷新"));
-            Camp->Beast = AGHTrainingBeast::SpawnNear(*Pawn);
-            if (!Camp->Beast) return Result(TEXT("Invalid"),TEXT("未找到合适出生点"));
-            Camp->ForceNetUpdate();
+            const auto Status = Camp->SummonBeast(*Pawn, GH::Quests::DefaultMonster);
+            if (Status == EGHResult::NoTarget) return Result(TEXT("Invalid"),TEXT("附近没有合适的空地"));
+            if (Status == EGHResult::Missing) return Result(TEXT("Invalid"),TEXT("训练兽配置不可用"));
+            if (Status != EGHResult::Success) return Result(TEXT("Invalid"),TEXT("训练兽初始化失败"));
         }
         else
         {
@@ -223,6 +224,7 @@ FGHDebugReply FGHDebugCommands::Run(APlayerController& Operator, const FGHDebugB
                 Beast->Encounter() == MAX_int32) return Result(TEXT("Invalid"),TEXT("只能刷新已倒地训练兽"));
             Beast->Respawn();
             Beast->Tick(0.f);
+            if (!IsValid(Beast) || !Beast->Health()) return Result(TEXT("Invalid"),TEXT("无法刷新训练兽"));
         }
         return Result(TEXT("Applied"),TEXT("训练兽已就绪"));
     }

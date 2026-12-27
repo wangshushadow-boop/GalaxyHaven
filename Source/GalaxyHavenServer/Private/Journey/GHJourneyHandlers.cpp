@@ -76,17 +76,18 @@ namespace GH::Journey::Server
         if (!C.Player.Actions().Allows(EGHMotion::Interact)) return R::Blocked;
         if (!Camp->InReach(C.Player)) return R::TooFar;
         if (C.Intent.Journal < C.Journal.QuestChanged || C.Intent.Journal > C.Journal.Revision) return R::Stale;
+        if (!C.Journal.Quest.CanSummon()) return R::Blocked;
+        // 空营地只接受遭遇号为 0 的召唤，旧的换种请求不能触发重召。
+        const bool bHasBeast = IsValid(Camp->Beast);
+        if (C.Intent.Motion.Encounter != (bHasBeast ? Camp->Beast->Encounter() : 0)) return R::Stale;
         const bool bHunting = C.Journal.Quest.Stage == EGHQuest::Active;
         const int32 MonsterId = bHunting ? C.Journal.Quest.MonsterId : GH::Quests::DefaultMonster;
-        if (IsValid(Camp->Beast))
+        if (bHasBeast)
         {
             if (!bHunting || Camp->Beast->MonsterId() == MonsterId) return R::Already;
-            if (C.Intent.Motion.Encounter != Camp->Beast->Encounter()) return R::Stale;
             return Camp->Beast->ChangeMonster(MonsterId) ? R::Success : R::Busy;
         }
-        Camp->Beast = AGHTrainingBeast::SpawnNear(C.Player, MonsterId);
-        Camp->ForceNetUpdate();
-        return Camp->Beast ? R::Success : R::NoTarget;
+        return Camp->SummonBeast(C.Player, MonsterId);
     }
 
     void ShowWorkGesture(AGHPlanetCharacter& Player, const AGHFieldStation& Camp, EGHAction Action)

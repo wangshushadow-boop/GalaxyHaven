@@ -1,11 +1,11 @@
 #include "Planet/GHWildBeast.h"
+#include "AI/GHWildBrain.h"
 #include "Debug/GHDebug.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCharacter.h"
-#include <gametools/combat/strike.hpp>
 
 AGHWildBeast::FOnAppeared AGHWildBeast::Appeared;
 
@@ -32,27 +32,50 @@ const FGHMonsterDefinition* AGHWildBeast::Definition() const
 {
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     const auto* Species = State ? State->Catalogs().Quests().FindMonster(DefinitionId) : nullptr;
-    return Species && Species->bWild ? Species : nullptr;
+    return Species && Species->Site == EGHMonsterSite::Field ? Species : nullptr;
 }
 
 void AGHWildBeast::BeginPlay()
 {
     Super::BeginPlay();
-    if (HasAuthority())
+    if (HasAuthority() && GetNetMode() == NM_DedicatedServer)
     {
         // 单独放入世界的野兽也使用目录中的第一种，无须在构造函数中维护默认属性。
         const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
         if (!DefinitionId && State && !State->Catalogs().Quests().WildMonsterIds.IsEmpty())
             DefinitionId = State->Catalogs().Quests().WildMonsterIds[0];
         const auto* Species = Definition();
-        if (!Species)
+        if (!Species || (Species->Brain != EGHMonsterBrain::Hunter && Species->Brain != EGHMonsterBrain::CautiousHunter))
         {
             Destroy();
             return;
         }
+        if (Species->Brain == EGHMonsterBrain::CautiousHunter)
+        {
+            Brain = NewObject<UGHWildBrain>(this);
+            if (!Brain->Initialize())
+            {
+                Destroy();
+                return;
+            }
+        }
         HitPoints = LifeHealth = Species->Health;
     }
     if (GetNetMode() == NM_Client) Appeared.Broadcast(*this);
+}
+
+TOptional<EGHWildChoice> AGHWildBeast::ChooseTactic(const FGHWildChoiceInput& Input)
+{
+    if (!HasAuthority() || GetNetMode() != NM_DedicatedServer || CurrentPhase != EGHWildPhase::Chase ||
+        Health() <= 0 || StaggerUntil || !FMath::IsFinite(Input.Health01) || Input.Health01 < 0.f || Input.Health01 > 1.f)
+        return {};
+
+    // 普通猎手只有一种战术，走原有追击判断，不加载也不执行策略树。
+    if (!Brain && Input.Brain == EGHMonsterBrain::Hunter && Input.bCanPursue)
+        return EGHWildChoice::Pursue;
+    if (Brain && Input.Brain == EGHMonsterBrain::CautiousHunter)
+        return Brain->Choose(Input);
+    return {};
 }
 
 bool AGHWildBeast::CanReach(const AGHPlanetCharacter& Character) const
@@ -74,19 +97,34 @@ AGHWildBeast* AGHWildBeast::Nearest(const AGHPlanetCharacter& Character)
     return Best;
 }
 
-void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* Player)
+void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* NewTarget)
 {
-    if (Next == EGHWildPhase::Return || Next == EGHWildPhase::Down || Next == EGHWildPhase::Roam)
+    const bool bEndWindup = CurrentPhase == EGHWildPhase::Windup && Next != EGHWildPhase::Windup;
+    const bool bRelease = Next == EGHWildPhase::Return || Next == EGHWildPhase::Down || Next == EGHWildPhase::Roam;
+    if (bRelease)
     {
         StaggerUntil = 0.;
         Push = {};
+        NewTarget = nullptr;
+    }
+    const int32 Life = NewTarget ? NewTarget->Actions().Life() : 0;
+    if (bRelease || (NewTarget && (Target() != NewTarget || FocusLife != Life)))
+    {
+        Focus = NewTarget;
+        FocusLife = Life;
+        bNewTarget = NewTarget != nullptr;
+        ProvokedUntil = 0.;
+        LastKnown.Reset();
     }
     CurrentPhase = Next;
     PhaseStart = GetWorld()->GetTimeSeconds();
     if (Next == EGHWildPhase::Down) HealAfter.Reset();
     // 纯近战回巢和死亡重生仍回满。远程受伤后重选站位也保留剩余生命。
-    if (Next == EGHWildPhase::Roam && !HealAfter) HitPoints = LifeHealth;
-    if (!Player) ProvokedUntil = 0.;
+    if (Next == EGHWildPhase::Roam && !HealAfter)
+    {
+        ClearPoison();
+        HitPoints = LifeHealth;
+    }
     // 只在阶段切换时取新值，预警中途调整不会改变该次攻击的时长、范围或伤害。
     switch (Next)
     {
@@ -101,39 +139,36 @@ void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* Player)
         break;
     default: PhaseDuration = 0.; break;
     }
-    Focus = Player;
-    FocusLife = Player ? Player->Actions().Life() : 0;
+    if (bEndWindup) WindupEnded.ExecuteIfBound(*this);
     ForceNetUpdate();
 }
 
-void AGHWildBeast::ApplyHit(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit,
-    EGHImpactSource Source)
+FGHCounterInput AGHWildBeast::CounterInput() const
 {
-    CommitHit(Character, Hit.after.hp, IsRanged(Source));
+    return {AttackPower, FGHTrainingSnapshot(GetWorld()).Guard, {}, 0};
 }
 
-void AGHWildBeast::CommitHit(AGHPlanetCharacter& Character, int32 Remaining, bool bRanged)
+void AGHWildBeast::NotifyDefeat(AGHPlanetCharacter& Killer)
 {
-    const int32 Applied = HitPoints - Remaining;
-    if (!HasAuthority() || Remaining < 0 || Applied <= 0) return;
-    HitPoints = Remaining;
-    if (!HitPoints)
+    SetPhase(EGHWildPhase::Down);
+    Defeated.ExecuteIfBound(*this, Killer);
+}
+
+void AGHWildBeast::RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged)
+{
+    if (HitPoints)
     {
-        SetPhase(EGHWildPhase::Down);
-        // 只有从正生命降到零的那次服务端命中产生一次击败事件。
-        Defeated.ExecuteIfBound(*this, Character);
-    }
-    else
-    {
+        bReconsiderTactic = true;
         // 预警和收招保留已经锁定的目标。远程开战后，近战补刀也会推迟回血。
+        const bool bSameTarget = Target() == &Character && FocusLife == Character.Actions().Life();
         if (CurrentPhase == EGHWildPhase::Roam || CurrentPhase == EGHWildPhase::Return ||
-            (bRanged && CurrentPhase == EGHWildPhase::Chase && Target() != &Character))
+            (bRanged && CurrentPhase == EGHWildPhase::Chase && !bSameTarget))
             SetPhase(EGHWildPhase::Chase, &Character);
         else ForceNetUpdate();
         if (bRanged || HealAfter)
         {
             const double Now = GetWorld()->GetTimeSeconds();
-            if (bRanged && Target() == &Character)
+            if (bRanged && Target() == &Character && FocusLife == Character.Actions().Life())
             {
                 LastKnown = Character.GetActorLocation();
                 ProvokedUntil = Now + GH::Debug::Read(GetWorld(), EGHParam::WildProvokedMs) * .001;
@@ -141,6 +176,8 @@ void AGHWildBeast::CommitHit(AGHPlanetCharacter& Character, int32 Remaining, boo
             HealAfter = Now + GH::Debug::Read(GetWorld(), EGHParam::WildHealDelayMs) * .001;
         }
     }
+    // 致命直击也先登记贡献。毒伤不经过 RecordHit，不能借每跳伤害刷新贡献。
+    if (Applied > 0) DirectHit.ExecuteIfBound(*this, Character);
     UE_LOG(LogTemp, Display, TEXT("Wild hit id=%d generation=%d applied=%d hp=%d down=%d"),
         Number, Generation, Applied, HitPoints, !HitPoints);
 }
@@ -169,7 +206,7 @@ void AGHWildBeast::ApplyControl(FVector Direction, const FGHMeleeControl& Rules)
     if (Now < Push.GuardUntil) return;
     const bool bWindup = CurrentPhase == EGHWildPhase::Windup;
     if (bWindup && !Rules.bInterrupt) return;
-    if (bWindup) SetPhase(EGHWildPhase::Chase, Target());
+    if (bWindup) SetPhase(EGHWildPhase::Chase);
     StaggerUntil = Now + Rules.StaggerMs * .001;
     Push.Direction = Direction.GetSafeNormal();
     Push.Encounter = Encounter();

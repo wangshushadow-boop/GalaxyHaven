@@ -25,6 +25,7 @@ public:
     FReply ResetView();
     FReply CenterSelection();
     FReply SelectHome();
+    bool IsActiveSelected() const { return View.Selected == ActiveIndex; }
     int32 ZoomPercent() const { return FMath::RoundToInt(View.Zoom * 100); }
     const FGHChartPlanet& Selected() const { return Chart.Planets[View.Selected]; }
     const FSlateBrush* Portrait() const { return &Sprites[View.Selected].Brush; }
@@ -37,6 +38,7 @@ private:
     GH::StarArt::FSprite Sky;
     TArray<GH::StarArt::FSprite> Sprites;
     FSimpleDelegate SelectionChanged;
+    int32 ActiveIndex = INDEX_NONE;
     int32 Hovered = INDEX_NONE;
     FVector2f PressPoint = FVector2f::ZeroVector;
     FVector2f LastPoint = FVector2f::ZeroVector;

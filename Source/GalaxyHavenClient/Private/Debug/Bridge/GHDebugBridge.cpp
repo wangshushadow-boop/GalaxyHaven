@@ -87,7 +87,7 @@ namespace GH::Debug
                 State->SetNumberField(TEXT("session"),Component.SessionId());
                 State->SetStringField(TEXT("build"),FApp::GetBuildVersion());
                 if (const auto* Galaxy = Component.GetWorld()->GetGameState<AGHGalaxyGameState>())
-                    State->SetNumberField(TEXT("seed"),Galaxy->GetChart().TerrainSeed);
+                    State->SetNumberField(TEXT("seed"),Galaxy->GetChart().Generation.TerrainSeed);
                 State->SetBoolField(TEXT("writer"),Component.CanWrite());
                 State->SetObjectField(TEXT("last"),Result(Component.Last()));
                 const auto* Store = Component.Tuning();
@@ -134,7 +134,7 @@ namespace GH::Debug
                     Entry->SetNumberField(TEXT("time"),FPlatformTime::Seconds()-Started);
                     Entry->SetStringField(TEXT("build"),FApp::GetBuildVersion());
                     if (const auto* State = Owner->GetWorld()->GetGameState<AGHGalaxyGameState>())
-                        Entry->SetNumberField(TEXT("seed"),State->GetChart().TerrainSeed);
+                        Entry->SetNumberField(TEXT("seed"),State->GetChart().Generation.TerrainSeed);
                     Entry->SetObjectField(TEXT("values"),Values);
                     Entry->SetObjectField(TEXT("baseline"),Baseline);
                     FFileHelper::SaveStringToFile(Encode(Entry)+LINE_TERMINATOR,*Recording,

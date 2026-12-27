@@ -53,6 +53,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugDomains",
       "consumers": [
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyChart.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -66,6 +67,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugDomains",
       "consumers": [
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyChart.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -79,9 +81,9 @@
       "definition": "GHBuildParams.inl",
       "scenario": "ContinuousPlacement",
       "consumers": [
-        "GalaxyHavenClient/Private/Building/GHAssemblyEditor.cpp",
-        "GalaxyHavenClient/Private/Building/GHAssemblyInput.cpp",
+        "GalaxyHavenClient/Private/Building/GHBlueprintSession.cpp",
         "GalaxyHavenClient/Private/Building/GHBuildTool.cpp",
+        "GalaxyHavenClient/Private/Building/GHPlacementSequence.cpp",
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp"
       ]
     },
@@ -98,22 +100,22 @@
         "GalaxyHavenClient/Private/Building/GHBlueprintInput.cpp",
         "GalaxyHavenClient/Private/Building/GHBuildTool.cpp",
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenClient/Private/Planet/GHSurfaceTarget.cpp"
+        "GalaxyHavenClient/Private/Planet/GHSurfaceTarget.cpp",
+        "GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp"
       ]
     },
     {
       "id": "Reach",
       "key": "Building.ReachCm",
-      "label": "施工射程",
+      "label": "建造相机与施工共用半径",
       "domain": "Placement",
       "unit": "cm",
       "policy": "下次选位",
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Building/GHBlueprintDecision.cpp",
-        "GalaxyHavenGameplay/Private/Building/GHConstructionPreview.cpp",
-        "GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp"
+        "GalaxyHavenClient/Private/Debug/SGHDebugPanel.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHConstructionComponent.cpp"
       ]
     },
     {
@@ -207,6 +209,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugPlacement",
       "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildingState.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -220,6 +223,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "StockFall",
       "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildingDebris.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -233,6 +237,10 @@
       "definition": "GHBuildParams.inl",
       "scenario": "StockFall",
       "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildingCommit.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBuildingDebris.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBuildingPhysics.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHWinchPhysics.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -246,6 +254,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "StockFall",
       "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHWinchPhysics.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -259,6 +268,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "StockFall",
       "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHWinchPhysics.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -272,6 +282,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "StockFall",
       "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildingPhysics.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -285,6 +296,8 @@
       "definition": "GHBuildParams.inl",
       "scenario": "StockFall",
       "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildingPhysics.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHWinchPhysics.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -298,6 +311,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "StockFall",
       "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildingDebris.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -311,6 +325,7 @@
       "definition": "GHBuildParams.inl",
       "scenario": "StockFall",
       "consumers": [
+        "GalaxyHavenGameplay/Private/Building/GHBuildingImpact.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
       ]
     },
@@ -1033,7 +1048,8 @@
       "scenario": "Wildlife",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/Inspect/GHDebugMetrics.cpp",
-        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+        "GalaxyHavenServer/Private/Planet/GHWildlifeCostScene.cpp",
+        "GalaxyHavenServer/Private/Planet/GHWildlifePerception.cpp"
       ]
     },
     {
@@ -1046,7 +1062,8 @@
       "definition": "GHWorldParams.inl",
       "scenario": "Wildlife",
       "consumers": [
-        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+        "GalaxyHavenServer/Private/Planet/GHWildlifePack.cpp",
+        "GalaxyHavenServer/Private/Planet/GHWildlifePerception.cpp"
       ]
     },
     {
@@ -1059,7 +1076,8 @@
       "definition": "GHWorldParams.inl",
       "scenario": "Wildlife",
       "consumers": [
-        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp",
+        "GalaxyHavenServer/Private/Planet/GHWildlifePack.cpp"
       ]
     },
     {
@@ -1072,7 +1090,7 @@
       "definition": "GHWorldParams.inl",
       "scenario": "Wildlife",
       "consumers": [
-        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+        "GalaxyHavenServer/Private/Planet/GHWildlifePerception.cpp"
       ]
     },
     {
@@ -1085,7 +1103,7 @@
       "definition": "GHWorldParams.inl",
       "scenario": "Wildlife",
       "consumers": [
-        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+        "GalaxyHavenServer/Private/Planet/GHWildlifeActions.cpp"
       ]
     },
     {
@@ -1098,7 +1116,8 @@
       "definition": "GHWorldParams.inl",
       "scenario": "Wildlife",
       "consumers": [
-        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp",
+        "GalaxyHavenServer/Private/Planet/GHWildlifeActions.cpp"
       ]
     },
     {
@@ -1138,7 +1157,8 @@
       "scenario": "Wildlife",
       "consumers": [
         "GalaxyHavenGameplay/Private/Planet/GHWildBeast.cpp",
-        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp",
+        "GalaxyHavenServer/Private/Planet/GHWildlifePack.cpp"
       ]
     },
     {
@@ -1151,7 +1171,7 @@
       "definition": "GHWorldParams.inl",
       "scenario": "Wildlife",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
@@ -1191,7 +1211,7 @@
       "definition": "GHWorldParams.inl",
       "scenario": "Wildlife",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
@@ -1205,7 +1225,7 @@
       "definition": "GHWorldParams.inl",
       "scenario": "Wildlife",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
@@ -1297,7 +1317,7 @@
       "definition": "GHWorldParams.inl",
       "scenario": "TrainingServer",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
@@ -1311,7 +1331,7 @@
       "definition": "GHWorldParams.inl",
       "scenario": "TrainingServer",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
@@ -1444,7 +1464,7 @@
       "scenario": "Terrain",
       "consumers": [
         "GalaxyHavenClient/Private/Planet/GHBrushTarget.cpp",
-        "GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp"
+        "GalaxyHavenGameplay/Private/Planet/GHTerrainToolComponent.cpp"
       ]
     },
     {
@@ -1457,7 +1477,7 @@
       "definition": "GHWorldParams.inl",
       "scenario": "Terrain",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp"
+        "GalaxyHavenGameplay/Private/Planet/GHTerrainToolComponent.cpp"
       ]
     },
     {
@@ -1470,7 +1490,7 @@
       "definition": "GHWorldParams.inl",
       "scenario": "Terrain",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp"
+        "GalaxyHavenGameplay/Private/Planet/GHTerrainToolComponent.cpp"
       ]
     },
     {
@@ -1693,7 +1713,8 @@
       "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp"
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
     {
@@ -1707,7 +1728,8 @@
       "scenario": "MeleeInput",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp"
+        "GalaxyHavenGameplay/Private/Action/GHActionRules.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
     {
@@ -1866,6 +1888,32 @@
       ]
     },
     {
+      "id": "RiposteMs",
+      "key": "Combat.Guard.RiposteMs",
+      "label": "招架后反击时限",
+      "domain": "Combat",
+      "unit": "ms",
+      "policy": "下次举剑",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
+      "id": "RiposteBp",
+      "key": "Combat.Guard.RiposteBp",
+      "label": "反击威力加成，零为关闭",
+      "domain": "Combat",
+      "unit": "基点",
+      "policy": "下次举剑",
+      "definition": "GHCombatParams.inl",
+      "scenario": "DebugCombat",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
+      ]
+    },
+    {
       "id": "GuardHalfAngle",
       "key": "Combat.Guard.HalfAngle",
       "label": "格挡半角",
@@ -1944,7 +1992,7 @@
       "consumers": [
         "GalaxyHavenClient/Private/Debug/SGHDebugPanel.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
@@ -1989,7 +2037,7 @@
       "scenario": "QuestTradeSkill",
       "consumers": [
         "GalaxyHavenGameplay/Private/Abilities/GHSkillCatalog.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp"
       ]
     },
     {
@@ -2003,7 +2051,7 @@
       "scenario": "QuestTradeSkill",
       "consumers": [
         "GalaxyHavenGameplay/Private/Abilities/GHSkillCatalog.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp"
       ]
     },
     {
@@ -2017,7 +2065,7 @@
       "scenario": "QuestTradeSkill",
       "consumers": [
         "GalaxyHavenGameplay/Private/Abilities/GHSkillCatalog.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp"
       ]
     },
     {
@@ -2031,7 +2079,7 @@
       "scenario": "QuestTradeSkill",
       "consumers": [
         "GalaxyHavenGameplay/Private/Abilities/GHSkillCatalog.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp"
       ]
     },
     {
@@ -2131,7 +2179,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "DebugDomains",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
       ]
@@ -2226,7 +2274,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "Mill",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHJourneyCatalog.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
       ]
@@ -2298,7 +2346,7 @@
       "scenario": "TransactionReplay",
       "consumers": [
         "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourney.cpp"
+        "GalaxyHavenGameplay/Private/Journey/GHFieldStation.cpp"
       ]
     },
     {
@@ -2311,7 +2359,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "TransactionReplay",
       "consumers": [
-        "GalaxyHavenServer/Private/Journey/GHJourneyTransactions.cpp"
+        "GalaxyHavenServer/Private/Journey/GHProduction.cpp"
       ]
     },
     {
@@ -2325,7 +2373,7 @@
       "scenario": "TransactionReplay",
       "consumers": [
         "GalaxyHavenGameplay/Private/Abilities/GHSkillCatalog.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp"
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp"
       ]
     },
     {
@@ -2338,7 +2386,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "QuestTradeSkill",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
@@ -2352,7 +2400,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "QuestTradeSkill",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
     },
@@ -2367,7 +2415,7 @@
       "scenario": "HarvestRace",
       "consumers": [
         "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourney.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHFieldStation.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
       ]
     },
@@ -2382,7 +2430,7 @@
       "scenario": "HarvestRace",
       "consumers": [
         "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourney.cpp",
+        "GalaxyHavenGameplay/Private/Journey/GHFieldStation.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp"
       ]
     },
@@ -2397,7 +2445,7 @@
       "scenario": "HarvestRace",
       "consumers": [
         "GalaxyHavenClient/Private/Journey/GHCampPanel.cpp",
-        "GalaxyHavenGameplay/Private/Journey/GHJourney.cpp"
+        "GalaxyHavenGameplay/Private/Journey/GHFieldStation.cpp"
       ]
     },
     {
@@ -2411,7 +2459,7 @@
       "scenario": "FightAndLoot",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
@@ -2427,7 +2475,7 @@
       "scenario": "FightAndLoot",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
@@ -2443,7 +2491,7 @@
       "scenario": "FightAndLoot",
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHWorldCatalogs.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp",
         "GalaxyHavenGameplay/Private/Journey/GHQuestCatalog.cpp"
       ]
@@ -2792,6 +2840,117 @@
       ]
     },
     {
+      "id": "BowArrowEffect",
+      "key": "Bow.ArrowEffect",
+      "label": "箭种，0 普通、1 中毒、2 点火",
+      "domain": "Archery",
+      "unit": "编号",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "BowPoisonPower",
+      "key": "Bow.PoisonPower",
+      "label": "中毒每层每跳伤害",
+      "domain": "Archery",
+      "unit": "点",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHArrowEffect.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "BowPoisonDurationMs",
+      "key": "Bow.PoisonDurationMs",
+      "label": "中毒持续时间",
+      "domain": "Archery",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHArrowEffect.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "BowPoisonIntervalMs",
+      "key": "Bow.PoisonIntervalMs",
+      "label": "中毒伤害间隔",
+      "domain": "Archery",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHArrowEffect.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "BowPoisonMaxStacks",
+      "key": "Bow.PoisonMaxStacks",
+      "label": "单人中毒叠层上限",
+      "domain": "Archery",
+      "unit": "层",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHArrowEffect.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "BowFirePower",
+      "key": "Bow.FirePower",
+      "label": "燃烧每跳威力",
+      "domain": "Archery",
+      "unit": "点",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHArrowEffect.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "BowFireDurationMs",
+      "key": "Bow.FireDurationMs",
+      "label": "燃烧持续时间",
+      "domain": "Archery",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHArrowEffect.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
+      "id": "BowFireIntervalMs",
+      "key": "Bow.FireIntervalMs",
+      "label": "燃烧伤害间隔",
+      "domain": "Archery",
+      "unit": "ms",
+      "policy": "按下时",
+      "definition": "GHArcheryParams.inl",
+      "scenario": "Archery",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Combat/GHArrowEffect.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp"
+      ]
+    },
+    {
       "id": "BowDrawMs",
       "key": "Bow.DrawMs",
       "label": "拉满时间",
@@ -3022,7 +3181,7 @@
       "consumers": [
         "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHBow.cpp",
-        "GalaxyHavenGameplay/Private/Planet/GHEquipment.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHRangedComponent.cpp"
       ]
     },
     {
@@ -3199,7 +3358,7 @@
       "definition": "GHWildArcheryParams.inl",
       "scenario": "WildArchery",
       "consumers": [
-        "GalaxyHavenServer/Private/Planet/GHWildlife.cpp"
+        "GalaxyHavenServer/Private/Planet/GHWildlifePerception.cpp"
       ]
     },
     {

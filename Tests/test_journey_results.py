@@ -26,6 +26,68 @@ class JourneyResultsTest(unittest.TestCase):
         with redirect_stdout(StringIO()):
             return verify_results(self.session, case, ("Client1", "Client2"))
 
+    def test_work_order_is_personal_and_finishes_once(self):
+        flags = server_flags("WorkOrder", "Automation RunTests", None, False)
+        self.assertIn("-GHWorkOrder", flags)
+        self.assertIn("-GHWildPeace", flags)
+        self.assertIn("-ExecCmds=Automation RunTests ^GalaxyHaven.Server.WorkBoard$", flags)
+        ready = "Journey ready owner=pc1 order=1 revision=4 definition=2001\n"
+        server = SCENE + ready + "ServerWorkBoard OK owner=7 order=1 wood=2 plank=1 retry=1 replay=1 race=1\n"
+        observer = SCENE + "NetworkWorkOrder OK first=0 owner=7 order=0 wood=0 plank=0 cycle=1\n"
+        self.write("Server", server)
+        self.write("Client1", SCENE + "NetworkWorkOrder OK first=1 owner=7 order=1 wood=2 plank=1 cycle=1\n")
+        self.write("Client2", observer)
+        self.assertTrue(self.check("WorkOrder"))
+        self.write("Server", server + ready)
+        self.assertFalse(self.check("WorkOrder"))
+        self.write("Server", server)
+        for original, changed in (("owner=7", "owner=8"), ("plank=0", "plank=1"), ("order=0", "order=1")):
+            self.write("Client2", observer.replace(original, changed))
+            self.assertFalse(self.check("WorkOrder"))
+
+    def test_hunt_scenarios_use_independent_fixtures(self):
+        pack = server_flags("PackHunt", "Automation RunTests", None, False)
+        field = server_flags("FieldHunt", "Automation RunTests", None, False)
+        self.assertIn("-GHPackHunt", pack)
+        self.assertNotIn("-GHWildPeace", pack)
+        self.assertNotIn("-GHFieldHunt", pack)
+        self.assertIn("-GHFieldHunt", field)
+        self.assertIn("-GHFieldTargets", field)
+        self.assertNotIn("-GHPackHunt", field)
+        self.assertNotIn("-GHQuestVariantTest", field)
+
+    def test_pack_hunt_requires_same_target_and_exclusive_windup(self):
+        server = (SCENE + "ServerPackHunt OK pin=1 flank=2 blocked=1 reopened=2\n"
+                  "PackHunt warn member=1 target=17 serial=1\n"
+                  "PackHunt release member=1 serial=1\n"
+                  "PackHunt warn member=2 target=17 serial=2\n")
+        for i in (1, 2):
+            self.write(f"Client{i}", SCENE + f"NetworkPackHunt OK victim={i % 2} target=17 warned=2\n")
+        self.write("Server", server)
+        self.assertTrue(self.check("PackHunt"))
+        self.write("Server", server.replace("PackHunt release member=1 serial=1\n", ""))
+        self.assertFalse(self.check("PackHunt"))
+        self.write("Server", server)
+        self.write("Client2", SCENE + "NetworkPackHunt OK victim=0 target=18 warned=2\n")
+        self.assertFalse(self.check("PackHunt"))
+
+    def test_field_hunt_requires_one_drop_per_kill_and_distinct_serials(self):
+        server = SCENE
+        for n in (1, 2):
+            for player in (1, 2):
+                drop = int(n == player)
+                server += (f"Quest defeat player={player} encounter=1 monster=6101 table={7101 * drop} version={drop} "
+                           f"quest=5191 progress={n} pending={int(n >= player)} serial={n} drop={drop} credit=1\n")
+        for i in (1, 2):
+            self.write(f"Client{i}", SCENE + f"NetworkFieldHunt OK first={i % 2} quest=5191 ready=2 loot=1 "
+                       "table=7101 down=2 generation=1 retry=1\n")
+        self.write("Server", server)
+        self.assertTrue(self.check("FieldHunt"))
+        for bad in (server.replace("serial=2", "serial=1"), server.replace("drop=0", "drop=1"),
+                    server.replace("progress=2", "progress=1"), server + server):
+            self.write("Server", bad)
+            self.assertFalse(self.check("FieldHunt"))
+
     def test_unified_race_requires_receipts_and_single_charge(self):
         lines = ["GalaxyHaven building committed id=2 floor=1 kind=1 rev=2 collision=1"]
         for op, kind in ((1, 0), (2, 1)):
@@ -69,11 +131,13 @@ class JourneyResultsTest(unittest.TestCase):
     def test_item_version_on_both_clients(self):
         self.write("Server", SCENE + "Item catalog version=42\n" + "".join(
             f"Equipment authority entry={item} version=42 accepted=1\n" for item in (128, 40, 128)))
-        self.write("Client1", SCENE + "NetworkItemVariant OK driver=0 entry=128 window=110-165 version=42")
-        other = SCENE + "NetworkItemVariant OK driver=1 entry=128 window=110-165 version=42"
+        self.write("Client1", SCENE + "NetworkItemVariant OK driver=0 entry=128 window=110-230 healed=4+6 version=42")
+        other = SCENE + "NetworkItemVariant OK driver=1 entry=128 window=110-230 healed=4+6 version=42"
         self.write("Client2", other)
         self.assertTrue(self.check("ItemVariant"))
         self.write("Client2", other.replace("version=42", "version=43"))
+        self.assertFalse(self.check("ItemVariant"))
+        self.write("Client2", other.replace("healed=4+6", "healed=4+4"))
         self.assertFalse(self.check("ItemVariant"))
 
     def test_replay_checks_every_receipt(self):

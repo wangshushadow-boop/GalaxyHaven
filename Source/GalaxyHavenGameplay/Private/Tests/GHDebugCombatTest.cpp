@@ -98,6 +98,9 @@ bool FGHDebugCombatTest::RunTest(const FString&)
         TestFalse(TEXT("窗口交叠拒绝"),Apply({{P::Power,25},{P::FirstEndMs,241}}).Ok());
         TestFalse(TEXT("招架超出举盾时长"),Apply({{P::ParryMs,601}}).Ok());
         const FGHTrainingSnapshot Swing(World);
+        TestTrue(TEXT("反击倍率可关闭"),Apply({{P::RiposteBp,0}}).Ok() &&
+            Swing.Guard.RiposteBp == 5000 && FGHTrainingSnapshot(World).Guard.RiposteBp == 0);
+        TestTrue(TEXT("恢复反击倍率"),Apply({{P::RiposteBp,0,true}}).Ok());
         TestTrue(TEXT("下一招生效"),Apply({{P::Power,25}}).Ok());
         TestEqual(TEXT("当前攻击仍按旧快照"),Swing.MultiHit.Power,20);
         TestEqual(TEXT("新动作读取本局覆盖"),FGHTrainingSnapshot(World).MultiHit.Power,25);

@@ -3,11 +3,15 @@
 #include <gametools/building/stock.hpp>
 #include <gametools/combat/hit_window.hpp>
 #include <gametools/combat/magazine.hpp>
+#include <gametools/combat/periodic.hpp>
 #include <gametools/crafting/order.hpp>
 #include <gametools/destruction/footprint.hpp>
 #include <gametools/economy/trade.hpp>
 #include <gametools/inventory/slots.hpp>
+#include <gametools/planet/grid.hpp>
+#include <gametools/planet/path.hpp>
 #include <gametools/skill/eligibility.hpp>
+#include <gametools/terrain/field.hpp>
 #include <gametools/voxel/footprint.hpp>
 #include <cstdio>
 
@@ -29,6 +33,12 @@ int main()
         !Gun.auto_reload() || Gun.finish_reload() != 1)
     {
         std::fputs("magazine failed\n", stderr);
+        return 1;
+    }
+
+    if (combat::ticks_before(0, 2500, 1000, 1000, 3000) != combat::TickBatch{true, 1000, 2, 3000})
+    {
+        std::fputs("ticks_before failed\n", stderr);
         return 1;
     }
 
@@ -96,6 +106,31 @@ int main()
     if (Cells.status != voxel::FootprintStatus::Success || Cells.cells.size() != 7)
     {
         std::fputs("collect_cells failed\n", stderr);
+        return 1;
+    }
+
+    // 同一位置先按方向查询地表，再按三维点计算洞穴。
+    constexpr planet::Point Point{0, 98, 0};
+    constexpr planet::Point Ridge[]{{-60, 80, 0}, {60, 80, 0}};
+    const auto Grid = planet::SphereGrid::build(1);
+    const auto Bounds = planet::path_bounds(Ridge, 100, 6, {90, 110});
+    const auto Surface = planet::closest_on_path(Point, Ridge, 100);
+    if (!Grid || !Grid->locate(Point) || !Bounds || Bounds->max[1] < 100 || !Surface || Surface->distance > 1.e-9)
+    {
+        std::fputs("planet path or grid failed\n", stderr);
+        return 1;
+    }
+
+    constexpr terrain::Point Tunnel[]{{-3, 98, 0}, {3, 98, 0}};
+    constexpr terrain::BrushRange Range{2, 1.75};
+    const auto Rock = terrain::shell_density(Point, 100, 0);
+    const auto Cave = terrain::closest_on_path(Point, Tunnel);
+    const auto Brush = terrain::brush_bounds(Tunnel, Range);
+    if (!Rock || *Rock >= 0 || !Cave || !Brush || Brush->max[2] < 3.75 ||
+        terrain::apply_brush(*Rock, Cave->distance, Range, terrain::Brush::Dig) != 2 ||
+        terrain::apply_brush(-5, 4, Range, terrain::Brush::Dig) != -5)
+    {
+        std::fputs("terrain path or brush failed\n", stderr);
         return 1;
     }
     return 0;

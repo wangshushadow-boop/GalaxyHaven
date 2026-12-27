@@ -2,11 +2,12 @@
 #include "Inventory/GHInventoryComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "Journey/GHJourneyPlans.h"
+#include "Journey/GHJourneyRules.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
+#include "TimerManager.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHOrderLossTest, "GalaxyHaven.Server.OrderLoss",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -116,6 +117,59 @@ bool FGHOrderLossTest::RunTest(const FString&)
         GH::Journey::CollectOrder(J.Order, Bag) == EGHResult::Success && Bag.Revision == Revision + 1 &&
         Bag.Layout.Version == Version + 1 &&
         Bag.Quantity(Brick) == 2 && Bag.Quantity(Wood) == 0 && Bag.Quantity(Metal) == 2);
+
+    // 主动拆除绕过设施轮询。同帧内分别覆盖拆除先到和工单已经完工两种顺序。
+    for (const bool bReadyFirst : {false, true})
+    {
+        Mill = World->SpawnActor<AGHFieldStation>();
+        auto* Other = World->SpawnActor<AGHFieldStation>();
+        ON_SCOPE_EXIT
+        {
+            if (IsValid(Other)) Other->Destroy();
+        };
+        if (!TestTrue(TEXT("创建同一物主、同种定义的两台设施"), Mill && Other)) return false;
+        Mill->SetMillFloor(*Job, MAX_int32, 8091, {MAX_int32, MAX_int32 - 1});
+        Other->SetMillFloor(*Job, MAX_int32 - 2, 8091, {MAX_int32 - 2});
+        J.Mill = Mill;
+        J.Order.Stage = EGHOrder::Running;
+        const int32 Id = ++J.Order.Id;
+        Job->Production.Commit(*Job);
+        const int32 Started = J.Revision;
+        const int32 Facility = J.FacilityChanged;
+        Other->Destroy();
+        if (!TestTrue(TEXT("同定义的其他实例销毁不影响工单"), !IsValid(Other) && J.Mill == Mill &&
+            J.Revision == Started && J.FacilityChanged == Facility && J.Order.Stage == EGHOrder::Running &&
+            Mill->IsOperating() && AGHFieldStation::InUse(*World, MAX_int32 - 1))) return false;
+        if (bReadyFirst)
+        {
+            // 本夹具没有真实平台，用原完工规则准备拆除前的待领状态。
+            World->GetTimerManager().ClearTimer(Job->Production.Timer);
+            Job->Production.SetOperating(*Job, false);
+            J.Order.Stage = GH::Journey::FinishOrder(J.Order.Stage, true);
+            ++J.Revision;
+            if (!TestTrue(TEXT("完工停机后仍保护台面"), J.Order.Stage == EGHOrder::Ready &&
+                !Mill->IsOperating() && AGHFieldStation::InUse(*World, MAX_int32 - 1))) return false;
+        }
+        const int32 BeforeDestroy = J.Revision;
+        Mill->Destroy();
+        const auto Expected = bReadyFirst ? EGHOrder::Ready : EGHOrder::Refund;
+        if (!TestTrue(TEXT("主动拆除同步解绑并仅发布一次失厂"), !IsValid(Mill) && !J.Mill &&
+            J.Order.Stage == Expected && J.Revision == BeforeDestroy + 1 && J.FacilityChanged == J.Revision &&
+            !World->GetTimerManager().IsTimerActive(Job->Production.Timer) &&
+            !AGHFieldStation::InUse(*World, MAX_int32) && !AGHFieldStation::InUse(*World, MAX_int32 - 1))) return false;
+        Job->Production.Finish(*Job);
+        Job->Production.Finish(*Job);
+        TestTrue(TEXT("迟到完工不重复升版、不覆盖快照"), J.Revision == BeforeDestroy + 1 &&
+            J.Order.Id == Id && J.Order.FacilityId == 8091 && J.Order.Stage == Expected &&
+            J.Order.Consumed(Wood) == 1 && J.Order.Consumed(Metal) == 1 && J.Order.Produced(Brick) == 2);
+        Bag = Before;
+        Bag.MaterialLimit = 3;
+        TestTrue(TEXT("拆除后按先后顺序只发一次原料或成品"),
+            GH::Journey::CollectOrder(J.Order, Bag) == EGHResult::Success &&
+            GH::Journey::CollectOrder(J.Order, Bag) == EGHResult::NotReady && Bag.Revision == Before.Revision + 1 &&
+            Bag.Quantity(Wood) == (bReadyFirst ? 0 : 1) && Bag.Quantity(Metal) == (bReadyFirst ? 2 : 3) &&
+            Bag.Quantity(Brick) == (bReadyFirst ? 2 : 0));
+    }
     return true;
 }
 #endif

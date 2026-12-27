@@ -88,6 +88,9 @@ void UGHActions::Clear()
 
 void AGHPlanetCharacter::CancelActions()
 {
+    EndArrowEffects();
+    ++ArrowSession;
+    GH::Combat::ClearRiposte(*this);
     Actions().Clear();
     Mount().ForceDismount();
     Hands().StopUse();

@@ -1,6 +1,5 @@
 #include "Building/GHHomeBuilding.h"
 #include "Algo/BinarySearch.h"
-#include "Building/GHBuildingGrid.h"
 #include "Building/GHModuleGround.h"
 #include "Building/GHBuildingDebris.h"
 #include "Engine/World.h"
@@ -12,10 +11,12 @@
 
 using namespace GH::Building;
 
-void UGHBuildingState::RefreshFootings(FVector Center, const TArray<FIntVector>& Dirty)
+void UGHBuildingState::RefreshFootings(FVector Center, const TArray<FIntVector>& Dirty, const TSet<FIntVector>& Points)
 {
     auto* Scene = ActiveScene();
-    if (!GetOwner()->HasAuthority() || !Scene || (Dirty.IsEmpty() && PendingFootings.IsEmpty())) return;
+    if (!GetOwner()->HasAuthority() || !Scene || !Scene->IsReady() || Center.ContainsNaN() ||
+        (Points.IsEmpty() && FootingsReady())) return;
+    AdvanceBurns();
     // 只保留待复核的方材编号，不重放旧构件或旧地形快照。
     auto Retry = MoveTemp(PendingFootings);
     GetWorld()->GetTimerManager().ClearTimer(FootingRetryTimer);
@@ -35,22 +36,11 @@ void UGHBuildingState::RefreshFootings(FVector Center, const TArray<FIntVector>&
         }
     }
     // 跨区块的长杆只复核一次。重试按编号重新取现场，不能依赖本次有脏区块。
-    TSet<int32> Candidates;
+    auto Candidates = Module::AffectedFootings(Grid(),HomePieces,Center,Points);
     for (const int32 Id : Retry)
     {
         const int32 Index = Algo::BinarySearchBy(HomePieces,Id,&FPiece::Id);
         if (Index != INDEX_NONE) Candidates.Add(Index);
-    }
-    constexpr double MarginCm = 35.;
-    for (const auto& Key : Dirty)
-    {
-        if (Center.ContainsNaN()) break;
-        const auto Bounds = GH::Planet::FHomeTerrain::ChunkBounds(Center,Key);
-        FBuildingGrid::Visit(Grid(),HomePieces,Bounds.ExpandBy(MarginCm),[&](const FPiece& P)
-        {
-            if (P.Body.IsValid() && P.WorldBounds().ExpandBy(MarginCm).Intersect(Bounds))
-                Candidates.Add(int32(&P-HomePieces.GetData()));
-        });
     }
     auto Indices = Candidates.Array();
     Indices.Sort();
@@ -67,6 +57,7 @@ void UGHBuildingState::RefreshFootings(FVector Center, const TArray<FIntVector>&
     }
     if (Edit.Changed.IsEmpty()) return;
     const auto Changed = Edit.Changed;
+    // 只改地锚，保留断口。支撑求解沿构件连接跨区块传播，全部失稳组一次提交。
     if (ResolveSupports(MoveTemp(Edit)))
     {
         if (!Retry.IsEmpty())
@@ -82,14 +73,7 @@ void UGHBuildingState::RefreshFootings(FVector Center, const TArray<FIntVector>&
 
 void UGHBuildingState::RetryFootings()
 {
-    const auto* Scene = ActiveScene();
-    if (!Scene || !Scene->IsReady())
-    {
-        GetWorld()->GetTimerManager().SetTimer(FootingRetryTimer, this, &ThisClass::RetryFootings,
-            float(GH::Debug::Read(GetWorld(), EGHParam::FootingRetry)), false);
-        return;
-    }
-    RefreshFootings(GH::Planet::HomeCenter, {});
+    RefreshFootings(GH::Planet::HomeCenter, {}, {});
 }
 
 void UGHBuildingBox::Bind(int32 Index)
@@ -109,7 +93,8 @@ void UGHBuildingBox::Impact(UPrimitiveComponent*, AActor* OtherActor, UPrimitive
         !Other || Other->GetCollisionObjectType() != ECC_PhysicsBody || !Other->IsSimulatingPhysics() ||
         Hit.ImpactPoint.ContainsNaN()) return;
     auto* Group = Cast<AGHBuildingDebris>(OtherActor);
-    if (Group && !Group->IsActiveGroup()) return;
+    // 火致残件仍被固定构件挡住，不能触发撤锚和断边。
+    if (Group && (!Group->IsActiveGroup() || Group->FromFire())) return;
     const auto& State = *Scene->State;
     const auto& Parts = State.Structures().Pieces();
     if (!Parts.IsValidIndex(PieceIndex)) return;

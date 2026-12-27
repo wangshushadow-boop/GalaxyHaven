@@ -2,10 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataTable.h"
+#include "Journey/GHQuestCatalog.h"
 #include "GHProgressionRows.generated.h"
 
 struct FGHSkillCatalog;
-struct FGHQuestCatalog;
 
 // 可调数值同时允许常量与本字段的 F10 键。关联编号在导入时即为整数。
 USTRUCT()
@@ -53,7 +53,8 @@ struct FGHMonsterRow : public FTableRowBase
 {
     GENERATED_BODY()
     UPROPERTY(EditAnywhere) int32 Id = 0;
-    UPROPERTY(EditAnywhere) FString Behavior;
+    UPROPERTY(EditAnywhere) FString Site;
+    UPROPERTY(EditAnywhere) FString Brain;
     UPROPERTY(EditAnywhere) FString Label;
     UPROPERTY(EditAnywhere) FString Health;
     UPROPERTY(EditAnywhere) FString Power;
@@ -97,11 +98,14 @@ namespace GH::Quests
 {
     struct FQuestRows
     {
+        enum class EFixture : uint8 { None, QuestVariant, FieldHunt };
+
         TArray<FGHQuestRow> Quests;
         TArray<FGHMonsterRow> Monsters;
         TArray<FGHLootTableRow> Tables;
         TArray<FGHLootEntryRow> Entries;
-        FString Read(bool bVariant = false);
+        TOptional<FGHFieldHuntRules> FieldRules;
+        FString Read(EFixture Fixture = EFixture::None);
     };
     FString BuildCatalog(const FQuestRows& Rows, FGHQuestCatalog& Out, const UWorld* World = nullptr);
 }

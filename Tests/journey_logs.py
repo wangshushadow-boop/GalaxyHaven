@@ -1,10 +1,29 @@
 """读取自动化日志，核验流量统计和调试会话。"""
+from contextlib import contextmanager
+from contextvars import ContextVar
 import math
 import re
 
 
+_starts = ContextVar("journey_log_starts", default={})
+
+
+@contextmanager
+def log_window(starts):
+    """业务核对仍按路径读取，每个角色只能看到本场开始之后的日志。"""
+    token = _starts.set(starts)
+    try:
+        yield
+    finally:
+        _starts.reset(token)
+
+
 def read_log(path):
-    return path.read_text(encoding="utf-8", errors="replace")
+    start = _starts.get().get(path, 0)
+    with path.open(encoding="utf-8", errors="replace") as stream:
+        if start:
+            stream.seek(start)
+        return stream.read()
 
 
 def report_hit_traffic(path):
@@ -78,7 +97,9 @@ def verify_debug(session, case, clients, ticket, second):
         scenes = set()
         for name in ("Server", *clients):
             data = read_log(session / f"{name}.log")
-            planet = re.search(r"GalaxyHaven planet id=\w+ version=\d+ seed=\d+ diameter=210\b", data)
+            planet = re.search(r"GalaxyHaven planet id=\w+ version=\d+ seed=\d+ diameter=210 "
+                               r"template=\S+ config=[0-9a-f]{8} candidate=\d+ "
+                               r"material=[0-9a-f]{8} landmarks=[0-9a-f]{8} environment=[0-9a-f]{8} trees=\d+\b", data)
             surface = re.search(r"GalaxyHaven home ready: radius=105m chunks=\d+ crc=\w+ mesh=\w+", data)
             if not planet or not surface or "GHDebug grant" in data:
                 return False

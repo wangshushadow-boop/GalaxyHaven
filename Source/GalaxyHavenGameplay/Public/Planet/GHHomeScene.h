@@ -11,6 +11,7 @@ class AGHFallenRock;
 class AGHBuildingDebris;
 class UGHBuildingBox;
 class UDynamicMeshComponent;
+class UCapsuleComponent;
 namespace GH::Building { struct FPiece; }
 namespace UE::Geometry { class FDynamicMesh3; }
 namespace GH::Planet
@@ -31,8 +32,10 @@ public:
     bool IsReady() const { return bReady; }
     bool IsLoading() const { return bLoading; }
     uint32 GetSurfaceCRC() const { return SurfaceCRC; }
-    DECLARE_MULTICAST_DELEGATE_OneParam(FTerrainEdited, const TSet<FIntVector>&);
+    DECLARE_MULTICAST_DELEGATE_TwoParams(FTerrainEdited, const TSet<FIntVector>&, TConstArrayView<int32>);
     FTerrainEdited OnTerrainEdited;
+    FSimpleMulticastDelegate OnVegetationChanged;
+    int32 TreeId(const UPrimitiveComponent* Body) const;
     AGHPlanetCharacter* Land(APlayerController& Player);
     const auto& GetRocks() const { return Rocks; }
 
@@ -57,14 +60,19 @@ private:
     void ActivateBuilding(UGHBuildingBox& Root, int32 Index);
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FGHHomeSceneTest;
+    friend class FGHSurfacePathTest;
     friend class FGHHouseSceneTest;
     int32 FailBlueprintPart = INDEX_NONE;
 #endif
     friend class UGHTerrainSync;
     friend class FGHHomeTest;
-    void Start(AGHGalaxyGameState& OwnerState);
+    void Start(AGHGalaxyGameState& OwnerState, bool bReopen);
     void InstallChunks(TArray<GH::Planet::FChunkMesh>&& Built);
+    bool SpawnRocks(int32 Count, TArray<AGHFallenRock*>& Spawned);
+    void ReleaseRocks(TConstArrayView<AGHFallenRock*> Spawned);
     void RefreshTerrain(const TArray<FIntVector>& Dirty);
+    void SyncTrees();
+    TArray<int32> UnsupportedTrees(const TSet<FIntVector>& Points) const;
     void RemoveBuilding(UGHBuildingBox& Box);
     void SyncDebris(const TSet<int32>* Groups = nullptr);
     void RefreshFloors();
@@ -72,6 +80,7 @@ private:
 
     TWeakObjectPtr<AGHGalaxyGameState> State;
     TMap<FIntVector, TWeakObjectPtr<UDynamicMeshComponent>> Chunks;
+    TMap<int32, TWeakObjectPtr<UCapsuleComponent>> Trunks;
     TArray<TWeakObjectPtr<AGHFallenRock>> Rocks;
     TMap<int32, TWeakObjectPtr<AGHBuildingDebris>> Debris;
     TMap<TWeakObjectPtr<AGHPlanetCharacter>, TWeakObjectPtr<APawn>> PreviousPawns;

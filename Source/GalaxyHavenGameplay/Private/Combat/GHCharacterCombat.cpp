@@ -1,16 +1,16 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Abilities/GHAbilities.h"
 #include "AbilitySystemComponent.h"
-#include "Combat/GHTrainingBeast.h"
+#include "Combat/GHBeast.h"
 #include "Components/CapsuleComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Planet/GHHomeScene.h"
-#include "Planet/GHWildBeast.h"
 #include "TimerManager.h"
 #include <gametools/attributes/value.hpp>
 #include <gametools/combat/contact.hpp>
+#include <gametools/combat/heal.hpp>
 
 namespace
 {
@@ -30,36 +30,29 @@ namespace
     }
 }
 
-bool AGHPlanetCharacter::CommitMelee(AGHBeast& Target, int32 Power, FGHImpactEvent& Event,
-    const FGHMeleeControl& Control)
+void AGHPlanetCharacter::DrainHealth(int32 Applied, int32 RateBp)
 {
-    if (!HasAuthority() || Power <= 0 || Target.Health() <= 0) return false;
-    using namespace gametools::combat;
-    const DamagePart Parts[]{{Power}};
-    const auto Hit = resolve_strike({Parts}, {Target.Health()});
-    if (Hit.status != HitStatus::Success) return false;
-    Event.Damage(Hit);
-    Target.ApplyHit(*this, Hit, Event.Source);
-    if (Hit.applied > 0 && !Hit.downed_now)
-        if (auto* Wild = Cast<AGHWildBeast>(&Target)) Wild->TryApplyMeleeReaction(*this, Control);
-    return true;
+    const int32 Amount = int32(int64(Applied) * RateBp / gametools::combat::full_bp);
+    if (!Amount) return;
+    const int32 Cap = int32(GH::Debug::Read(GetWorld(), EGHParam::HealthLimit));
+    const auto Heal = gametools::combat::resolve_heal(Health(), Cap, Amount);
+    if (Heal.restored <= 0) return;
+    Abilities->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), Heal.hp_after);
+    ForceNetUpdate();
 }
 
-void AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast)
+EGHDefenseOutcome AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast)
 {
     using namespace gametools::attributes;
     using namespace gametools::combat;
-    if (!HasAuthority() || Health() <= 0) return;
-    if (GH::Debug::Enabled() && Actions().InvincibleLife == Actions().Life()) return;
-    const auto* Training = Cast<AGHTrainingBeast>(&Beast);
-    const bool bPractice = Training && UGHTrainingRules::PracticeEnabled();
-    const auto Rules = Training ? Training->CounterRules() : FGHTrainingSnapshot(GetWorld());
-    const auto* Wild = Cast<AGHWildBeast>(&Beast);
-    const int32 Power = Wild ? Wild->BitePower() : Rules.CounterPower;
-    const int32 GearDefense = bPractice && Rules.ArmorDefense >= 0 ? Rules.ArmorDefense : GH::Defaults::ArmorDefense;
+    if (!HasAuthority() || Health() <= 0) return EGHDefenseOutcome::Inactive;
+    if (GH::Debug::Enabled() && Actions().InvincibleLife == Actions().Life()) return EGHDefenseOutcome::Inactive;
+    const auto Rules = Beast.CounterInput();
+    const bool bPractice = Rules.PracticeArmor.IsSet();
+    const int32 GearDefense = bPractice && *Rules.PracticeArmor >= 0 ? *Rules.PracticeArmor : GH::Defaults::ArmorDefense;
     const Modifier Gear[]{{ModifierKind::Flat, Hands().HasArmor() ? GearDefense : 0}};
     const auto Armor = evaluate(0, Gear, 0, 100);
-    if (Armor.status != ValueStatus::Success) return;
+    if (Armor.status != ValueStatus::Success) return EGHDefenseOutcome::Inactive;
 
     auto& Moves = Actions();
     const auto& Frame = Moves.AuthorityFrame();
@@ -81,16 +74,27 @@ void AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast)
     const int32 GuardCost = GH::Debug::Enabled() && Moves.InfiniteStaminaLife == Moves.Life() ? 0 : Guard.StaminaCost;
     const Impact Force = bPractice || bGuard ?
         Impact{true, true, GuardCost, Guard.ReductionBp, Guard.PoiseDamage} : Impact{};
-    const DamagePart Parts[]{{Power, Armor.value}};
-    const auto Result = resolve_contact({Parts}, {Health()}, State, Force);
+    const DamagePart Parts[]{{Rules.Power, Armor.value}};
+    const int32 BeforeHealth = Health();
+    const auto Result = resolve_contact({Parts}, {BeforeHealth}, State, Force);
     const auto& Hit = Result.hit;
-    if (Hit.status != HitStatus::Success) return;
+    if (Hit.status != HitStatus::Success) return EGHDefenseOutcome::Inactive;
+
+    if (Hit.downed_now)
+    {
+        // 写入零生命后来源即失效。先结清旧跳，防止本帧稍后的定时器丢掉应有的击败。
+        const int32 Before = Beast.Encounter();
+        const uint32 Session = ArrowSession;
+        EndArrowEffects();
+        if (!IsValid(this) || ArrowSession != Session || Health() != BeforeHealth ||
+            !IsValid(&Beast) || Beast.Encounter() != Before || !Beast.Health()) return EGHDefenseOutcome::Inactive;
+    }
 
     const auto [DefenseResult, ImpactResult] = CounterOutcomes(Result.outcome);
     if (bPractice)
     {
         auto& Report = Moves.Counter;
-        Report.Volley = Training->Counterattacks();
+        Report.Volley = Rules.Volley;
         Report.Serial = Frame.Serial;
         Report.Applied = Hit.applied;
         Report.Outcome = DefenseResult;
@@ -113,6 +117,8 @@ void AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast)
         StartStaminaRecovery();
     }
     if (Hit.applied) Abilities->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), Hit.after.hp);
+    if (Result.outcome == DefenseOutcome::Parried && Frame.bSword)
+        GH::Combat::GrantRiposte(*this, Guard);
     if (Result.reaction == Reaction::Stagger && bGuard) Moves.Clear();
     if (Hit.downed_now)
     {
@@ -123,6 +129,7 @@ void AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast)
     }
     Moves.PublishImpact(Event);
     ForceNetUpdate();
+    return DefenseResult;
 }
 
 void AGHPlanetCharacter::ReturnToLanding()

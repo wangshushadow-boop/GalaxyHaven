@@ -21,10 +21,15 @@ namespace GH::Journey
         return {};
     }
 
+    static bool IsDefeatQuest(EGHQuestKind Kind)
+    {
+        return Kind == EGHQuestKind::Defeat || Kind == EGHQuestKind::FieldHunt;
+    }
+
     EGHResult AcceptQuest(FGHQuestProgress& Quest, const FGHQuestDefinition* Offer)
     {
         using namespace quest;
-        if (!Offer) return EGHResult::Invalid;
+        if (!Offer || !IsDefeatQuest(Offer->Kind)) return EGHResult::Invalid;
         if (Quest.Claimed.Contains(Offer->Id)) return EGHResult::Already;
         if (Quest.Stage == EGHQuest::Active || Quest.Stage == EGHQuest::Ready)
             return Quest.Id == Offer->Id ? EGHResult::Already : EGHResult::Busy;
@@ -33,6 +38,7 @@ namespace GH::Journey
         const auto Next = QuestStage(Plan);
         if (!Next) return EGHResult::Invalid;
         Quest.Id = Offer->Id;
+        Quest.Kind = Offer->Kind;
         Quest.Label = Offer->Label;
         Quest.MonsterId = Offer->MonsterId;
         Quest.Target = Offer->Target;
@@ -42,10 +48,11 @@ namespace GH::Journey
         return EGHResult::Success;
     }
 
-    bool CreditDefeat(FGHQuestProgress& Quest, int32 MonsterId)
+    bool CreditDefeat(FGHQuestProgress& Quest, EGHQuestKind Kind, int32 MonsterId)
     {
         using namespace quest;
-        if (Quest.Stage != EGHQuest::Active || Quest.MonsterId != MonsterId) return false;
+        if (Quest.Stage != EGHQuest::Active || !IsDefeatQuest(Kind) ||
+            Quest.Kind != Kind || Quest.MonsterId != MonsterId) return false;
         const auto Plan = advance(Quest.Target, {Stage::Active, Quest.Progress}, {EventKind::Progress, 1});
         const auto Next = QuestStage(Plan);
         if (!Next) return false;

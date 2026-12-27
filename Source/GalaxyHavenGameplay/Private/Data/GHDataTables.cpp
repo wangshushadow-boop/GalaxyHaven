@@ -1,5 +1,6 @@
 #include "Data/GHDataTables.h"
 #include "Data/GHBusinessDefaults.h"
+#include "Data/GHPlanetRows.h"
 #include "Debug/GHDebug.h"
 
 #if WITH_EDITOR || WITH_DEV_AUTOMATION_TESTS
@@ -51,6 +52,8 @@ namespace GH::Data
         TArray<double> Defaults;
         if (FString Error = ReadDefaults(Defaults); !Error.IsEmpty()) return Error;
         TGuardValue<const TArray<double>*> DefaultGuard(PendingDefaults, &Defaults);
+        FGHPlanetTemplateRow HomeTemplate;
+        if (FString Error = ReadPlanetTemplate(TEXT("Home"), HomeTemplate); !Error.IsEmpty()) return Error;
         if (FString Error = ValidateItems(); !Error.IsEmpty()) return Error;
         if (FString Error = ValidateProgression(); !Error.IsEmpty()) return Error;
         if (FString Error = ValidateJourney(); !Error.IsEmpty()) return Error;

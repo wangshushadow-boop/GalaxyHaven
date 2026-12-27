@@ -116,14 +116,17 @@ void UGHRangedComponent::ServerFirearm_Implementation(uint8 Entry, int32 Life, u
     const FVector Ray = Direction.GetSafeNormal();
     const FVector Origin = StartFirearm(*Gun,Ray,false);
     Spent[GunIndex(Entry)] = uint8(Magazine.spent);
-    ++GunShots;
+    const int32 ShotId = ++GunShots;
     QueueAutoReload(Magazine);
-    double Distance;
+    const FGHArrowSource Source(Pawn);
+    const int32 Power = int32(GH::Debug::Read(GetWorld(),Gun->Damage));
+    double Distance = 0.;
     FHitResult Surface;
-    auto* Beast = GH::Archery::Trace(Pawn,Origin,Ray,GH::Debug::Read(GetWorld(),Gun->RangeCm),
-        GH::Debug::Read(GetWorld(),Gun->RadiusCm),Distance,&Surface);
-    if (Beast) Beast->RangedHit(Pawn,Origin + Ray*Distance,int32(GH::Debug::Read(GetWorld(),Gun->Damage)),
-        GunShots,EGHImpactSource::Firearm,Ray,GH::Pack::EEntry(Entry)==GH::Pack::EEntry::LongPistol);
+    auto* Beast = GH::Archery::TraceShot(Source, FGHTrainingEncounter(Pawn), Origin, Ray,
+        GH::Debug::Read(GetWorld(),Gun->RangeCm), GH::Debug::Read(GetWorld(),Gun->RadiusCm), Distance, Surface);
+    if (!IsValid(this) || !Source.Get()) return;
+    if (Beast) Beast->RangedHit(Pawn,Origin + Ray*Distance,Power,
+        ShotId,EGHImpactSource::Firearm,Ray,GH::Pack::EEntry(Entry)==GH::Pack::EEntry::LongPistol);
     else if (Surface.IsValidBlockingHit() && !Cast<APawn>(Surface.GetActor()))
     {
         // 地形与静态建筑两端各自生成。运动刚体使用局部坐标，避免到包时弹孔留在空中。

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/PlayerController.h"
+#include "Planet/GHPlanetGeneration.h"
 #include "GHInventoryGameMode.generated.h"
 
 UCLASS()
@@ -22,10 +23,12 @@ private:
 
     // 专服先核对同一星球的初始地表，再按地形、建筑、落地的顺序推进。
     bool bRequestedLanding = false;
+    double JoinStart = 0;
+    uint32 JoinOutBytes = 0, JoinInBytes = 0, CatchUpOutBytes = 0;
     UFUNCTION(Server, Reliable)
-    void ServerSurfaceReady(int32 Version, uint32 Seed, uint32 CRC);
-    void FinishLanding(uint32 CRC);
-    void BeginBuildingSync();
+    void ServerSurfaceReady(const FGHPlanetGeneration& Generation, uint32 GeometryCRC, uint32 MaterialCRC,
+        uint32 LandmarkCRC, uint32 EnvironmentCRC);
+    void FinishLanding(uint32 GeometryCRC, uint32 MaterialCRC, uint32 LandmarkCRC, uint32 EnvironmentCRC);
     void LandOnSurface();
 
     UPROPERTY()
@@ -46,4 +49,6 @@ class AGHInventoryGameMode : public AGameModeBase
 public:
     AGHInventoryGameMode();
     virtual void HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer) override;
+    virtual bool PlayerCanRestart_Implementation(APlayerController* Player) override;
+    virtual void Logout(AController* Exiting) override;
 };

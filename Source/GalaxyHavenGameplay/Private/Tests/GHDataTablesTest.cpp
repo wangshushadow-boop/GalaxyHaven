@@ -17,6 +17,7 @@ bool FGHDataTablesTest::RunTest(const FString&)
     RegisterItems(Registry);
     RegisterJourney(Registry);
     RegisterProgression(Registry);
+    RegisterPlanets(Registry);
     for (const auto& Entry : Registry.Types)
     {
         const UDataTable* Asset = FindTable(*Entry.Key);

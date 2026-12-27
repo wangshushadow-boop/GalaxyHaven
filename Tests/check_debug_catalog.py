@@ -12,6 +12,9 @@ CATALOG = ROOT / "Tests/debug_parameter_catalog.json"
 
 # 仅检查允许引用调参键的数值列，避免把标签、资源名、备注等文本计为引用。
 # 每列允许使用哪些业务键，以及行间约束，仍由 UE 的目录校验负责。
+BOW_FIELDS = ("Bonus", "DrawMs", "HoldMs", "SpeedCmS", "Bundle", "Wood", "ArrowEffect",
+              "PoisonPower", "PoisonDurationMs", "PoisonIntervalMs", "PoisonMaxStacks",
+              "FirePower", "FireDurationMs", "FireIntervalMs")
 BUSINESS_FIELDS = {
     "Building/FacilityCosts": ("Quantity",),
     "Combat/Effects": ("Value",),
@@ -21,7 +24,7 @@ BUSINESS_FIELDS = {
     "Economy/Shops": ("Quantity", "UnitPrice"),
     "Items/Weapons": ("ReachCm", "HalfAngleDeg", "OffsetMs"),
     "Items/RangedWeapons": ("Damage", "IntervalMs", "Capacity", "ReloadMs", "RangeCm", "RadiusCm",
-                            "HeightCm", "BackToleranceDeg", "Bonus", "DrawMs", "HoldMs", "SpeedCmS", "Bundle", "Wood"),
+                            "HeightCm", "BackToleranceDeg", *BOW_FIELDS),
     "World/LootEntries": ("Weight",),
     "World/Monsters": ("Health", "Power", "RespawnMs"),
     "World/Quests": ("Target", "Reward"),
@@ -76,7 +79,7 @@ def check_references(business):
                     if table == "Items/RangedWeapons" and value == "-":
                         if (row["ItemId"] == "41" and field == "ReloadMs") or (
                                 row["ItemId"] in ("142", "143", "144") and
-                                field in ("Bonus", "DrawMs", "HoldMs", "SpeedCmS", "Bundle", "Wood")):
+                                field in BOW_FIELDS):
                             continue
                     if DECIMAL.fullmatch(value):
                         continue

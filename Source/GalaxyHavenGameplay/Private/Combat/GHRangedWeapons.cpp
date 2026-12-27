@@ -4,6 +4,26 @@
 
 namespace GH::Pack
 {
+    FGHArrowEffect FRangedProfile::ReadEffect(FGHArrowEffect::EKind Kind, TFunctionRef<double(EGHParam)> Read) const
+    {
+        const auto Value = [&](EGHParam Id){ return int32(Read(Id)); };
+        if (Kind == FGHArrowEffect::EKind::Poison)
+            return {Kind, Value(PoisonPower), Value(PoisonDurationMs), Value(PoisonIntervalMs), Value(PoisonMaxStacks)};
+        if (Kind == FGHArrowEffect::EKind::Fire)
+            return {Kind, Value(FirePower), Value(FireDurationMs), Value(FireIntervalMs)};
+        return {};
+    }
+
+    FString FRangedProfile::ValidateEffects(TFunctionRef<double(EGHParam)> Read) const
+    {
+        // 未选中的箭种也须有效，避免切换时才发现没有有效跳点。
+        if (!ReadEffect(FGHArrowEffect::EKind::Poison, Read).Valid())
+            return TEXT("Bow.PoisonDurationMs 须大于 Bow.PoisonIntervalMs，叠层伤害不得溢出");
+        if (!ReadEffect(FGHArrowEffect::EKind::Fire, Read).Valid())
+            return TEXT("Bow.FireDurationMs 须大于 Bow.FireIntervalMs");
+        return {};
+    }
+
     FString BuildRangedProfiles(TConstArrayView<FGHRangedWeaponRow> Rows, FItemCatalog& Candidate)
     {
         using P = EGHParam;
@@ -38,7 +58,23 @@ namespace GH::Pack
             {TEXT("HoldMs"), &FGHRangedWeaponRow::HoldMs, &FRangedProfile::HoldMs, {P::BowHoldMs, P::Count, P::Count, P::Count}},
             {TEXT("SpeedCmS"), &FGHRangedWeaponRow::SpeedCmS, &FRangedProfile::SpeedCmS, {P::BowSpeed, P::Count, P::Count, P::Count}},
             {TEXT("Bundle"), &FGHRangedWeaponRow::Bundle, &FRangedProfile::Bundle, {P::BowBundle, P::Count, P::Count, P::Count}},
-            {TEXT("Wood"), &FGHRangedWeaponRow::Wood, &FRangedProfile::Wood, {P::BowWood, P::Count, P::Count, P::Count}}
+            {TEXT("Wood"), &FGHRangedWeaponRow::Wood, &FRangedProfile::Wood, {P::BowWood, P::Count, P::Count, P::Count}},
+            {TEXT("ArrowEffect"), &FGHRangedWeaponRow::ArrowEffect, &FRangedProfile::ArrowEffect,
+                {P::BowArrowEffect, P::Count, P::Count, P::Count}},
+            {TEXT("PoisonPower"), &FGHRangedWeaponRow::PoisonPower, &FRangedProfile::PoisonPower,
+                {P::BowPoisonPower, P::Count, P::Count, P::Count}},
+            {TEXT("PoisonDurationMs"), &FGHRangedWeaponRow::PoisonDurationMs, &FRangedProfile::PoisonDurationMs,
+                {P::BowPoisonDurationMs, P::Count, P::Count, P::Count}},
+            {TEXT("PoisonIntervalMs"), &FGHRangedWeaponRow::PoisonIntervalMs, &FRangedProfile::PoisonIntervalMs,
+                {P::BowPoisonIntervalMs, P::Count, P::Count, P::Count}},
+            {TEXT("PoisonMaxStacks"), &FGHRangedWeaponRow::PoisonMaxStacks, &FRangedProfile::PoisonMaxStacks,
+                {P::BowPoisonMaxStacks, P::Count, P::Count, P::Count}},
+            {TEXT("FirePower"), &FGHRangedWeaponRow::FirePower, &FRangedProfile::FirePower,
+                {P::BowFirePower, P::Count, P::Count, P::Count}},
+            {TEXT("FireDurationMs"), &FGHRangedWeaponRow::FireDurationMs, &FRangedProfile::FireDurationMs,
+                {P::BowFireDurationMs, P::Count, P::Count, P::Count}},
+            {TEXT("FireIntervalMs"), &FGHRangedWeaponRow::FireIntervalMs, &FRangedProfile::FireIntervalMs,
+                {P::BowFireIntervalMs, P::Count, P::Count, P::Count}}
         };
 
         TArray<uint32> Hashes;
@@ -66,8 +102,13 @@ namespace GH::Pack
                 Hash = FCrc::MemCrc32(&Base, sizeof(Base), FCrc::StrCrc32(*Text, Hash));
             }
             Hashes.Add(Hash);
-            if (Profile.Wood != P::Count && Debug::Read(nullptr,Profile.Wood) > Debug::Read(nullptr,P::WoodLimit))
-                return TEXT("Items/RangedWeapons 制箭消耗 Bow.Wood 超过 Inventory.WoodLimit");
+            if (Entries[Index] == EEntry::Bow)
+            {
+                const auto Baseline = [](P Key){ return Debug::Read(nullptr, Key); };
+                if (Baseline(Profile.Wood) > Baseline(P::WoodLimit))
+                    return TEXT("Items/RangedWeapons 制箭消耗 Bow.Wood 超过 Inventory.WoodLimit");
+                if (auto Error = Profile.ValidateEffects(Baseline); !Error.IsEmpty()) return Error;
+            }
             Candidate.Ranged.Add(Entries[Index], Profile);
         }
         for (const auto Entry : Entries)

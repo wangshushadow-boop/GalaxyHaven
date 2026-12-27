@@ -3,13 +3,23 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 
+static TSharedPtr<GH::Planet::FHomeTerrain> MakeTestHome(uint32 Seed)
+{
+    const auto G = GH::Planet::DescribePlanet(TEXT("H1"), 200, Seed, 0, TEXT("Home"));
+    if (!G) return {};
+    return GH::Planet::FHomeTerrain::Create(*G);
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBrushTest, "GalaxyHaven.Chart.Terrain",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
 
 bool FGHBrushTest::RunTest(const FString&)
 {
     using namespace GH::Planet;
-    FHomeTerrain Field(2026, 200);
+    const auto ServerField = MakeTestHome(2026);
+    const auto ClientField = MakeTestHome(2026);
+    if (!ServerField || !ClientField) return false;
+    auto& Field = *ServerField;
     const FVector Along = FVector::ForwardVector;
     const FVector Seam(-24, 0, 0);
     const FIntVector Center(Seam);
@@ -30,7 +40,7 @@ bool FGHBrushTest::RunTest(const FString&)
         Field.Density(Center) == Before);
     TSet<FIntVector> Changed;
     const auto Dirty = Field.Apply(ETool::Dig, Seam, Along, &Changed);
-    FHomeTerrain Client(2026, 200);
+    auto& Client = *ClientField;
     TMap<FIntVector, float> Delta;
     for (const auto& P : Changed) Delta.Add(P, Field.GetChanges().FindChecked(P));
     const auto ClientDirty = Client.ApplyDelta(Delta);
@@ -62,7 +72,13 @@ bool FGHMaterialTest::RunTest(const FString&)
 {
     using namespace GH::Inventory;
     using namespace GH::Planet;
-    FHomeTerrain Field(2026, 200), Client(2026, 200), Other(3141, 200);
+    const auto ServerField = MakeTestHome(2026);
+    const auto ClientField = MakeTestHome(2026);
+    const auto OtherField = MakeTestHome(3141);
+    if (!ServerField || !ClientField || !OtherField) return false;
+    auto& Field = *ServerField;
+    auto& Client = *ClientField;
+    const auto& Other = *OtherField;
     FIntVector Ore(0);
     bool bIron = false, bCopper = false, bDifferent = false;
     for (int32 X = -50; X < 50; ++X)
@@ -85,7 +101,7 @@ bool FGHMaterialTest::RunTest(const FString&)
     const auto Fill = Field.PlanBrush(ETool::Fill, FVector(Ore), FVector::ZeroVector, 3);
     TestTrue(TEXT("泥土用完后扣除石材"), Fill.Amounts[Soil] == -3 && Fill.Amounts[Stone] < 0);
     Field.CommitBrush(Fill, Changed);
-    Client.ApplyDelta(Field.GetChanges(), Fill.Filled);
+    Client.ReplaceSnapshot(Field.GetChanges(), Fill.Filled);
     const auto Again = Client.PlanBrush(ETool::Dig, FVector(Ore), FVector::ZeroVector, 0);
     TestTrue(TEXT("补齐回填数据后再次开挖只能取回原材料"), Again.Amounts[IronOre] == 0 &&
         Again.Amounts[CopperOre] == 0 && Again.Amounts[Soil] == 3 && Again.Amounts[Stone] == -Fill.Amounts[Stone]);
@@ -101,7 +117,9 @@ bool FGHSupportTest::RunTest(const FString&)
 {
     using namespace GH::Planet;
     // 两根支柱支撑同一根横梁。去掉外柱后，只有带配重的悬臂应折断。
-    FHomeTerrain Light(2026, 200);
+    const auto Initial = MakeTestHome(2026);
+    if (!Initial) return false;
+    auto Light = *Initial;
     for (int32 X = 75; X <= 120; ++X)
     {
         Light.Changes.Add(FIntVector(X,0,0), -.5f);
@@ -138,7 +156,7 @@ bool FGHSupportTest::RunTest(const FString&)
     Light.Apply(ETool::Dig, Last, FVector::ZeroVector);
     TestEqual(TEXT("重复挖空处不再产生岩块"), Light.Rocks().Num(), Count);
 
-    FHomeTerrain Bored(2026, 200);
+    auto Bored = *Initial;
     for (int32 Axis = 0; Axis < 3; ++Axis)
     for (int32 I = -55; I <= 55; ++I)
     {
@@ -150,7 +168,7 @@ bool FGHSupportTest::RunTest(const FString&)
     TestTrue(TEXT("三轴挖通后保留行星主体"), Bored.Rocks().IsEmpty() && Bored.Density(FIntVector(5,5,5)) < 0);
 
     // 跨越局部受力窗口和多个区块的岩梁。最后切断时应完整分离，不能止步于窗口边缘。
-    FHomeTerrain LongBeam(2026, 200);
+    auto LongBeam = *Initial;
     for (int32 X = 75; X <= 120; ++X)
         LongBeam.Changes.Add(FIntVector(X,0,0), -.5f);
     for (int32 Y = 1; Y <= 60; ++Y)

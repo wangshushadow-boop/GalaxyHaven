@@ -65,7 +65,8 @@ namespace GH::DebugTests
         {
             // 帧率与模拟丢包来自各进程的引擎启动参数，允许不同。
             if (!FCString::Strcmp(D.Domain, TEXT("Network"))) continue;
-            const double Expected = D.Id == P::NewSeed ? double(State.GetChart().TerrainSeed) :
+            const double Expected = D.Id == P::NewSeed ? double(State.GetChart().Generation.TerrainSeed) :
+                D.Id == P::NewDiameter ? double(State.GetChart().Generation.DiameterM) :
                 Store->Configured(D.Id, Debug::Read(nullptr, D.Id));
             if (!Test.TestEqual(D.Key, Store->Baseline(D.Id), Expected)) return false;
             ++Checked;
@@ -143,7 +144,7 @@ namespace GH::DebugTests
                     return Fail(TEXT("重启后金属买价没有采用业务表默认值"));
                 const auto Settings = Tuning(*World);
                 if (Settings.SnapDepthCm!=450 || Settings.FreeDepthCm!=260 ||
-                    Settings.SnapEnterCm!=18 || Settings.SnapExitCm!=22 || State->GetChart().Home.DiameterM!=210 ||
+                    Settings.SnapEnterCm!=18 || Settings.SnapExitCm!=22 || State->GetChart().Generation.DiameterM!=210 ||
                     Debug::Read(World,P::BuildPixels)!=7.) return Fail(TEXT("重启后未读取保存的本机和专服配置"));
                 if (Camera->GetCameraComponent()->FieldOfView != 103.f) return false;
                 if (!CheckSources(Test,*PC,*State,true)) return Fail(TEXT("关闭调试后基线与玩法不一致"));
@@ -304,7 +305,7 @@ namespace GH::DebugTests
                 UE_LOG(LogTemp,Display,TEXT("DebugSave CSV key=%s default=%.0f reset=1 writer=%d"), Price.Key, Original, bWriter);
                 if (Building::Tuning(*World).SnapDepthCm!=450 || Building::Tuning(*World).FreeDepthCm!=260 ||
                     Building::Tuning(*World).SnapEnterCm!=18 || Building::Tuning(*World).SnapExitCm!=22 ||
-                    State->GetChart().Home.DiameterM!=Store->Baseline(P::NewDiameter)) return Fail(TEXT("本次选位或下局参数生效时机错误"));
+                    State->GetChart().Generation.DiameterM!=Store->Baseline(P::NewDiameter)) return Fail(TEXT("本次选位或下局参数生效时机错误"));
                 Sub->Close();
             }
             else if (Case == TEXT("DebugLocal"))

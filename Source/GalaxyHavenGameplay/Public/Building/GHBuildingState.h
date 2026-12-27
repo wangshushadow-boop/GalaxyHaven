@@ -3,6 +3,7 @@
 #include "Components/ActorComponent.h"
 #include "Building/GHHomeBuilding.h"
 #include "Building/GHBuildingImpact.h"
+#include "Combat/GHArrowEffect.h"
 #include "GHBuildingState.generated.h"
 
 class AGHHomeScene;
@@ -55,12 +56,15 @@ public:
     bool CommitConstruction(GH::Building::FConstructionEdit Edit, TFunctionRef<bool()> Charge);
     GH::Building::EPlacement Blast(FVector Center);
     GH::Building::EPlacement HitModules(int32 Index, FVector Point, int32 Power, double Radius, const FVector* BlastCenter);
+    void Ignite(const FHitResult& Hit, const FGHArrowSource& Shooter, const FGHArrowEffect& Effect);
+    void AdvanceBurns(const FGHArrowSource* Ending = nullptr);
     GH::Building::EPlacement Drill(const UGHBuildingBox& Box, int32 TargetId, FVector Point, double Radius);
     bool SplitDebris(AGHBuildingDebris& Source, double Speed, FVector LocalPoint);
     int32 ApplyImpacts(TArray<GH::Building::FImpact>& Batch);
 
     bool RestoreScene(AGHHomeScene& Scene);
-    void RefreshFootings(FVector Center, const TArray<FIntVector>& Dirty);
+    bool FootingsReady() const { return PendingFootings.IsEmpty(); }
+    void RefreshFootings(FVector Center, const TArray<FIntVector>& Dirty, const TSet<FIntVector>& Points);
     TConstArrayView<int32> DebrisMembers(int32 GroupId) const;
 
     DECLARE_EVENT_TwoParams(UGHBuildingState, FPartsChanged, const TArray<GH::Building::FPiece>&, TConstArrayView<int32>);
@@ -89,6 +93,21 @@ private:
     bool bFailDebrisSpawn = false;
 #endif
     AGHHomeScene* ActiveScene() const;
+    struct FBurn : FGHArrowStatus
+    {
+        int32 PieceId = 0;
+        TWeakObjectPtr<UGHBuildingBox> Body;
+    };
+    TArray<FBurn> Burns;
+    uint64 BurnSerial = 0;
+    int64 LastBurnAdvanceMs = -1;
+    FTimerHandle BurnTimer;
+    bool CanBurn(const GH::Building::FPiece& Part, const FGHArrowSource& Shooter, int32 Power) const;
+    bool bAdvancingBurns = false;
+    void WakeBurns();
+    void RecheckBurns();
+    void Extinguish(int32 PieceId);
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     TArray<GH::Building::FPiece> HomePieces;
     mutable TSharedPtr<GH::Building::FJointCache> JointCache;
     TSet<int32> PendingFootings;

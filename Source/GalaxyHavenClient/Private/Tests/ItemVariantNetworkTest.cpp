@@ -1,6 +1,7 @@
 #include "Inventory/GHItemCatalog.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Combat/GHTrainingBeast.h"
 #include "Components/MeshComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -13,6 +14,7 @@
 #include "Journey/GHJourney.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHMeleeApproach.h"
 #include "Tests/GHPoseReady.h"
 
 namespace GH::ItemVariantTest
@@ -20,29 +22,33 @@ namespace GH::ItemVariantTest
     using Pack::EEntry;
     constexpr EEntry Practice = EEntry(128);
     constexpr EEntry Helmet = EEntry(129);
-    enum class EStep { Meet, Wear, Variant, Press, Swap, Second, Late, Cancel, Return, Strike, Stale };
+    enum class EStep { Meet, Wear, Variant, Press, Swap, Second, Late, Cancel, Return,
+        Camp, Approach, Strike, Drain, Replay, Guard, Lower, Riposte, Stale };
 
     struct FRun
     {
         explicit FRun(FAutomationTestBase& InTest) : Test(InTest) {}
         FAutomationTestBase& Test;
         PoseTests::FReadyPair Pair;
+        MeleeTests::FApproach Approach;
         double Started = FPlatformTime::Seconds();
         EStep Step = EStep::Meet;
         int32 Pending = 0, First = 0, Second = 0, Version = 0, BagVersion = 0, HelmetIndex = INDEX_NONE;
         uint64 HelmetInstance = 0;
+        int32 Wounded = 0;
+        int32 GuardPress = 0;
         bool bDriver = false;
 
         bool Fail(const TCHAR* Reason)
         {
-            Test.AddError(FString::Printf(TEXT("ItemVariant %s 操作端=%d 阶段=%d 请求=%d"),
-                Reason, bDriver, int32(Step), Pending));
+            Test.AddError(FString::Printf(TEXT("ItemVariant %s 操作端=%d 阶段=%d 请求=%d 受击后生命=%d 距离=%.1f"),
+                Reason, bDriver, int32(Step), Pending, Wounded, Approach.Distance));
             return true;
         }
 
         bool Finish()
         {
-            UE_LOG(LogTemp, Display, TEXT("NetworkItemVariant OK driver=%d entry=128 window=110-165 version=%d"),
+            UE_LOG(LogTemp, Display, TEXT("NetworkItemVariant OK driver=%d entry=128 window=110-230 healed=4+6 version=%d"),
                 bDriver, Version);
             return true;
         }
@@ -63,6 +69,15 @@ namespace GH::ItemVariantTest
                 Frame.Combo == 1 && Frame.BeginMs == 110 && Frame.EndMs == 230;
         }
 
+        bool Strike(UGHJourney& Journey, EStep Next)
+        {
+            First = Journey.Send(EGHAction::Charge);
+            Pending = Journey.Send(EGHAction::ReleaseCharge, First);
+            if (!First || !Pending) return Fail(TEXT("练习剑轻击未发出"));
+            Step = Next;
+            return false;
+        }
+
         // 观察端用不同工具确认已看到每次手持变化，避免依赖两条网络通道的到达顺序。
         bool Observe(AGHPlanetCharacter& Local, const AGHPlanetCharacter& Peer)
         {
@@ -81,13 +96,23 @@ namespace GH::ItemVariantTest
                 Local.Hands().EquipEntry(EEntry::Tunnel);
                 Step = EStep::Strike;
             }
-            else if (Step == EStep::Strike && IsStrike(Peer.Actions().AuthorityFrame())) return Finish();
+            else if (Step == EStep::Strike && IsStrike(Peer.Actions().AuthorityFrame()) && Peer.Health() < 100)
+            {
+                // 操作端等到旁观者看到实际受伤后才出第二刀，防止生命复制合并两次变化。
+                Wounded = Peer.Health();
+                Local.Hands().EquipEntry(EEntry::Empty);
+                Step = EStep::Drain;
+            }
+            else if (Step == EStep::Drain && Peer.Health() == Wounded + 4 &&
+                Peer.Actions().AuthorityFrame().Motion == EGHMotion::Guard) Step = EStep::Riposte;
+            else if (Step == EStep::Riposte && Peer.Health() == Wounded + 10 &&
+                IsStrike(Peer.Actions().AuthorityFrame())) return Finish();
             return false;
         }
 
         bool Tick()
         {
-            if (FPlatformTime::Seconds() - Started > 35.) return Fail(TEXT("超时"));
+            if (FPlatformTime::Seconds() - Started > 60.) return Fail(TEXT("超时"));
             auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
             auto* PC = World ? World->GetFirstPlayerController() : nullptr;
             auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
@@ -127,6 +152,15 @@ namespace GH::ItemVariantTest
 
             const auto& Reply = Journey->Last();
             if (Reply.Id < Pending) return false;
+            const auto* Camp = Journey->State().Camp.Get();
+            const auto* Beast = IsValid(Camp) ? Camp->Beast.Get() : nullptr;
+            auto& Moves = Local->Actions();
+            if (Step >= EStep::Strike && Step <= EStep::Riposte &&
+                (!IsValid(Beast) || Beast->Encounter() != 1 || Beast->Counterattacks() > 2 || Peer->Health() != 100))
+                return Fail(TEXT("训练兽换代、额外反击或旁观者受伤"));
+            if ((Step == EStep::Strike || Step == EStep::Drain || Step == EStep::Riposte) &&
+                (Reply.Result != EGHResult::Success || !IsStrike(Reply.Motion) || Reply.Motion.OriginPress != First))
+                return Fail(TEXT("实际出手身份或窗口错误"));
             switch (Step)
             {
             case EStep::Wear:
@@ -170,14 +204,55 @@ namespace GH::ItemVariantTest
                 break;
             case EStep::Return:
                 if (Peer->HeldItem() != EGHHeldItem::Drill || !Blade(*Local, Practice)) return false;
-                First = Journey->Send(EGHAction::Charge);
-                Pending = Journey->Send(EGHAction::ReleaseCharge, First);
-                Step = EStep::Strike;
+                Pending = Journey->Send(EGHAction::Open);
+                Step = EStep::Camp;
                 break;
+            case EStep::Camp:
+                if (Reply.Result != EGHResult::Success) return Fail(TEXT("打开营地失败"));
+                if (!IsValid(Camp) || Journey->State().Revision < Reply.Revision) return false;
+                Pending = Journey->Send(EGHAction::Hunt);
+                Step = EStep::Approach;
+                break;
+            case EStep::Approach:
+                if (Reply.Result != EGHResult::Success) return Fail(TEXT("召唤训练兽失败"));
+                if (!IsValid(Beast) || !Approach.Ready(*Local, *Beast)) return false;
+                if (Local->Health() != 100 || Beast->Health() != 120) return Fail(TEXT("开战生命不符"));
+                return Strike(*Journey, EStep::Strike);
             case EStep::Strike:
+                if (Beast->Counterattacks() != 1 || Beast->Health() != 100 || Local->Health() == 100 ||
+                    Peer->HeldItem() != EGHHeldItem::Empty) return false;
+                Wounded = Local->Health();
+                if (Wounded != 100 - (Local->Hands().HasArmor() ? 10 : 12)) return Fail(TEXT("首次反击伤害错误"));
+                return Strike(*Journey, EStep::Drain);
+            case EStep::Drain:
+                if (Beast->Health() != 80 || Local->Health() != Wounded + 4) return false;
+                // 趁仍缺血重放第二刀，避免满血封顶掩盖重复吸血。
+                Journey->ServerAct(Journey->LastRequest());
+                Step = EStep::Replay;
+                break;
+            case EStep::Replay:
+                if (!Reply.bReplay) return false;
+                if (Reply.Result != EGHResult::Success || Beast->Health() != 80 || Local->Health() != Wounded + 4)
+                    return Fail(TEXT("重放改变吸血结果"));
+                // 收招期允许排队举剑。
+                GuardPress = Journey->BeginSwordGuard(*Local);
+                Step = EStep::Guard;
+                break;
+            case EStep::Guard:
+                if (Moves.AuthorityFrame().Motion != EGHMotion::Guard) return false;
+                if (Moves.AuthorityFrame().ParryMs != 4000) return Fail(TEXT("未启用本场专用招架窗"));
+                if (Beast->Counterattacks() != 2) return false;
+                Journey->EndSwordGuard(*Local, GuardPress, Moves.Life(), Local->Hands().HeldEntry());
+                Step = EStep::Lower;
+                break;
+            case EStep::Lower:
+                if (Moves.AuthorityFrame().Motion != EGHMotion::Idle) return false;
+                if (Local->Health() != Wounded + 4 || Beast->Health() != 80)
+                    return Fail(TEXT("重放或持剑招架改变生命"));
+                return Strike(*Journey, EStep::Riposte);
+            case EStep::Riposte:
             {
-                if (!IsStrike(Reply.Motion) || Reply.Motion.OriginPress != First)
-                    return Fail(TEXT("实际出手身份或窗口错误"));
+                if (Beast->Health() != 50 || Local->Health() != Wounded + 10) return false;
                 auto Stale = Journey->LastRequest();
                 Stale.Action = EGHAction::Charge;
                 Stale.Motion.ChargeId = 0;

@@ -10,6 +10,7 @@ namespace GH::Melee
     struct FWeaponProfile
     {
         TOptional<double> ReachCm, HalfAngleDeg, OffsetMs;
+        int32 DrainBp = 0;
     };
 
     const FWeaponProfile* FindWeaponProfile(FName Name);

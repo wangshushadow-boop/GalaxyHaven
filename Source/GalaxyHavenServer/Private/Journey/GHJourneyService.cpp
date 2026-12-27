@@ -49,13 +49,31 @@ EGHResult FGHJourneyService::Decide(UGHJourney& Session, const FGHJourneyRequest
     FChange Change;
     const auto Result = Plan(Kind, Context, Change);
     if (Result != EGHResult::Success) return Result;
-    return Commit(Session, Context, Change);
+    const auto Committed = Commit(Session, Context, Change);
+    if (Committed == EGHResult::Success) ShowWorkGesture(*Player, *Session.Journal.Camp, Request.Action);
+    return Committed;
+}
+
+EGHResult FGHJourneyService::CommitOrder(UGHJourney& Session, UGHInventoryComponent& Inventory,
+    FGHInventorySnapshot&& Bag, FGHProductionOrder&& Order, int32 ExpectedInventory, int32 ExpectedLayout)
+{
+    // 玩家和工人竞争同一份库存。只有库存提交成功者才能发布工单并更新设施计时。
+    if (!Inventory.CommitSnapshot(MoveTemp(Bag), ExpectedInventory, ExpectedLayout)) return EGHResult::Stale;
+    auto& J = Session.Journal;
+    ++J.Revision;
+    J.Order = MoveTemp(Order);
+    Session.Production.Commit(Session);
+    return EGHResult::Success;
 }
 
 EGHResult FGHJourneyService::Commit(UGHJourney& Session, const GH::Journey::Server::FContext& Context,
     GH::Journey::Server::FChange& Change)
 {
     const auto& Intent = Context.Intent;
+    if (Change.Order)
+        return CommitOrder(Session, *Change.Inventory, MoveTemp(*Change.Bag), MoveTemp(*Change.Order),
+            Intent.Inventory, Intent.Layout);
+
     auto& Player = Context.Player;
     auto& J = Session.Journal;
 
@@ -100,11 +118,5 @@ EGHResult FGHJourneyService::Commit(UGHJourney& Session, const GH::Journey::Serv
         Session.Rewards.Collect(J.Loot);
         J.LootChanged = J.Revision;
     }
-    if (Change.Order)
-    {
-        J.Order = MoveTemp(*Change.Order);
-        Session.Production.Commit(Session);
-    }
-    GH::Journey::Server::ShowWorkGesture(Player, *J.Camp, Intent.Action);
     return EGHResult::Success;
 }

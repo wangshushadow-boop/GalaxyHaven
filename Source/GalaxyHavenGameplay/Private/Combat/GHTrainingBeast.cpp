@@ -13,10 +13,39 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "StateTree.h"
 #include "StateTreeExecutionContext.h"
-#include <gametools/combat/strike.hpp>
 
 AGHTrainingBeast::FOnDefeated AGHTrainingBeast::Defeated;
 AGHTrainingBeast::FOnAppeared AGHTrainingBeast::Appeared;
+
+namespace
+{
+    AGHTrainingBeast* CampBeast(const AGHPlanetCharacter& Pawn)
+    {
+        const auto* PC = Pawn.GetController();
+        const auto* Journal = PC ? PC->FindComponentByClass<UGHJourney>() : nullptr;
+        const auto* Camp = Journal ? Journal->State().Camp.Get() : nullptr;
+        auto* Training = IsValid(Camp) ? Camp->Beast.Get() : nullptr;
+        return IsValid(Training) ? Training : nullptr;
+    }
+
+    const FGHMonsterDefinition* CampMonster(const UWorld* World, int32 Id)
+    {
+        const auto* Game = World->GetGameState<AGHGalaxyGameState>();
+        const auto* Monster = Game ? Game->Catalogs().Quests().FindMonster(Id) : nullptr;
+        return Monster && Monster->Site == EGHMonsterSite::Camp ? Monster : nullptr;
+    }
+}
+
+FGHTrainingEncounter::FGHTrainingEncounter(const AGHPlanetCharacter& Pawn)
+    : Beast(CampBeast(Pawn)), Generation(Beast.IsValid() ? Beast->Encounter() : 0)
+{
+}
+
+AGHTrainingBeast* FGHTrainingEncounter::Resolve(const AGHPlanetCharacter& Pawn) const
+{
+    auto* Target = Beast.Get();
+    return Target && Target->Encounter() == Generation && CampBeast(Pawn) == Target ? Target : nullptr;
+}
 
 AGHTrainingBeast::AGHTrainingBeast()
 {
@@ -25,13 +54,12 @@ AGHTrainingBeast::AGHTrainingBeast()
     PrimaryActorTick.TickInterval = .1f;
 }
 
-AGHTrainingBeast* AGHTrainingBeast::SpawnNear(AGHPlanetCharacter& Character, int32 Id)
+EGHResult AGHTrainingBeast::SpawnNear(AGHPlanetCharacter& Character, int32 Id, int32 InitialEncounter,
+    AGHTrainingBeast*& OutBeast)
 {
-    if (!Character.HasAuthority()) return nullptr;
+    if (!Character.HasAuthority() || InitialEncounter <= 0) return EGHResult::Invalid;
     UWorld* World = Character.GetWorld();
-    const auto* Game = World->GetGameState<AGHGalaxyGameState>();
-    const auto* Spec = Game ? Game->Catalogs().Quests().FindMonster(Id) : nullptr;
-    if (!Spec || Spec->bWild) return nullptr;
+    if (!CampMonster(World, Id)) return EGHResult::Missing;
     const FVector Start = Character.GetActorLocation();
     const FVector Up = (Start - GH::Planet::HomeCenter).GetSafeNormal();
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(TrainingLanding), true, &Character);
@@ -55,18 +83,26 @@ AGHTrainingBeast* AGHTrainingBeast::SpawnNear(AGHPlanetCharacter& Character, int
         const FRotator Facing = FRotationMatrix::MakeFromZX(Normal, Start - Position).Rotator();
         const FTransform Transform(Facing, Position);
         auto* Beast = World->SpawnActorDeferred<AGHTrainingBeast>(StaticClass(), Transform);
-        if (!Beast) return nullptr;
+        if (!Beast) return EGHResult::NotReady;
         Beast->DefinitionId = Id;
+        Beast->Generation = InitialEncounter;
         Beast->FinishSpawning(Transform);
-        return IsValid(Beast) ? Beast : nullptr;
+        // 召唤是同步提交。世界尚未进入 BeginPlay 时也不能发布未启动的训练兽。
+        if (!IsValid(Beast)) return EGHResult::NotReady;
+        if (!Beast->Brain)
+        {
+            Beast->Destroy();
+            return EGHResult::NotReady;
+        }
+        OutBeast = Beast;
+        return EGHResult::Success;
     }
-    return nullptr;
+    return EGHResult::NoTarget;
 }
 
 const FGHMonsterDefinition* AGHTrainingBeast::Definition() const
 {
-    const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    return Game ? Game->Catalogs().Quests().FindMonster(DefinitionId) : nullptr;
+    return CampMonster(GetWorld(), DefinitionId);
 }
 
 bool AGHTrainingBeast::ChangeMonster(int32 Id)
@@ -74,17 +110,17 @@ bool AGHTrainingBeast::ChangeMonster(int32 Id)
     if (!HasAuthority() || !Brain || Id == DefinitionId || Generation == MAX_int32 ||
         (CurrentPhase != EGHBeastPhase::Idle && CurrentPhase != EGHBeastPhase::Alert) ||
         HitPoints != LifeHealth || !Participants.IsEmpty()) return false;
-    const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    const auto* Next = Game ? Game->Catalogs().Quests().FindMonster(Id) : nullptr;
-    if (!Next || Next->bWild) return false;
+    const auto* Next = CampMonster(GetWorld(), Id);
+    if (!Next) return false;
 
-    // 近战已绑定遭遇代次，箭矢按飞行轨迹即时求交。营地射手的箭落定后才能换目标。
+    // 即使攻击已绑定遭遇，主动换种仍须等营地射手的箭落定。
     for (const auto* Arrow : TActorRange<AGHArrow>(GetWorld()))
     {
         if (Arrow->Stopped()) continue;
         const auto* Shooter = Cast<AGHPlanetCharacter>(Arrow->GetInstigator());
-        if (Shooter && CanReceiveArrow(*Shooter)) return false;
+        if (Shooter && CampBeast(*Shooter) == this) return false;
     }
+    ClearPoison();
     DefinitionId = Id;
     ++Generation;
     HitPoints = LifeHealth = Next->Health;
@@ -102,7 +138,7 @@ void AGHTrainingBeast::BeginPlay()
         return;
     }
     const auto* Monster = Definition();
-    if (!Monster || Monster->bWild)
+    if (!Monster)
     {
         Destroy();
         return;
@@ -113,6 +149,7 @@ void AGHTrainingBeast::BeginPlay()
     if (!Tree || !Tree->IsReadyToRun() || !Cast<UGHBeastSchema>(Tree->GetSchema()))
     {
         UE_LOG(LogTemp, Error, TEXT("训练兽状态树不可用 %s"), *Path);
+        Destroy();
         return;
     }
     Brain = NewObject<UGHBeastBrain>(this);
@@ -122,6 +159,7 @@ void AGHTrainingBeast::BeginPlay()
     {
         UE_LOG(LogTemp, Error, TEXT("无法启动训练兽状态树 %s"), *Path);
         Brain = nullptr;
+        Destroy();
         return;
     }
     SetActorTickEnabled(true);
@@ -132,12 +170,18 @@ void AGHTrainingBeast::Tick(float DeltaSeconds)
     Super::Tick(DeltaSeconds);
     if (!Brain) return;
     if (Health() && GetWorld()->GetTimeSeconds() < StaggerUntil) return;
+    if (GH::Combat::PrepareSight(*GetWorld()) && (!IsValid(this) || !Brain)) return;
+    // 进入反击前补齐更早的毒伤。必须在状态树外处理，因为击败会同步中断状态树。
+    if (CurrentPhase == EGHBeastPhase::Windup && !SettlePoison()) return;
+    if (!TickBrain(DeltaSeconds)) Destroy();
+}
+
+bool AGHTrainingBeast::TickBrain(float DeltaSeconds)
+{
     FStateTreeExecutionContext Context(*this, *Brain->Tree, Brain->Data);
-    if (Context.Tick(DeltaSeconds) != EStateTreeRunStatus::Running)
-    {
-        UE_LOG(LogTemp, Error, TEXT("训练兽状态树意外终止"));
-        SetActorTickEnabled(false);
-    }
+    if (Context.Tick(DeltaSeconds) == EStateTreeRunStatus::Running) return true;
+    UE_LOG(LogTemp, Error, TEXT("训练兽状态树意外终止，释放营地目标 monster=%d encounter=%d"), DefinitionId, Generation);
+    return false;
 }
 
 void AGHTrainingBeast::EndPlay(const EEndPlayReason::Type Reason)
@@ -159,13 +203,10 @@ void AGHTrainingBeast::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
     DOREPLIFETIME(AGHTrainingBeast, VolleyCount);
 }
 
-bool AGHTrainingBeast::CanReceiveArrow(const AGHPlanetCharacter& Shooter) const
+bool AGHTrainingBeast::CanReceiveArrow(const AGHPlanetCharacter& Shooter, const FGHTrainingEncounter* Training) const
 {
     if (HasAuthority() && !Brain) return false;
-    const auto* PC = Shooter.GetController();
-    const auto* Journal = PC ? PC->FindComponentByClass<UGHJourney>() : nullptr;
-    const auto* Camp = Journal ? Journal->State().Camp.Get() : nullptr;
-    return IsValid(Camp) && Camp->Beast == this;
+    return (Training ? Training->Resolve(Shooter) : CampBeast(Shooter)) == this;
 }
 
 bool AGHTrainingBeast::CanReach(const AGHPlanetCharacter& Character) const
@@ -173,11 +214,16 @@ bool AGHTrainingBeast::CanReach(const AGHPlanetCharacter& Character) const
     return (!HasAuthority() || Brain) && HasSight(Character, GH::Debug::Read(GetWorld(),EGHParam::TrainingRangeCm));
 }
 
+AGHTrainingBeast::FParticipant::FParticipant(AGHPlanetCharacter& Character, bool bMeleeHit)
+    : Pawn(&Character), Controller(Character.GetController()), Life(Character.Actions().Life()), bMelee(bMeleeHit)
+{
+}
+
 AGHPlanetCharacter* AGHTrainingBeast::FParticipant::Get() const
 {
     auto* Character = Pawn.Get();
-    if (!Character || !Character->IsPlayerControlled() || Character->Health() <= 0 ||
-        Character->Actions().Life() != Life) return nullptr;
+    if (!Character || !Character->IsPlayerControlled() || Character->GetController() != Controller.Get() ||
+        Character->Health() <= 0 || Character->Actions().Life() != Life) return nullptr;
     return bMelee || Character->GetWorld()->GetTimeSeconds() < RangedUntil ? Character : nullptr;
 }
 
@@ -189,24 +235,20 @@ void AGHTrainingBeast::ApplyRangedReaction(FVector Direction, uint8 Tier)
     StaggerUntil = Now + (Tier == 2 ? .36 : Tier == 1 ? .21 : .14);
 }
 
-void AGHTrainingBeast::ApplyHit(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit,
-    EGHImpactSource Source)
+void AGHTrainingBeast::RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged)
 {
-    const bool bRanged = IsRanged(Source);
-    HitPoints = Hit.after.hp;
-    if (Hit.applied || Hit.absorbed)
-    {
-        const int32 Index = Participants.AddUnique(FParticipant{&Character, Character.Actions().Life(), !bRanged});
-        auto& Member = Participants[Index];
-        if (bRanged) Member.RangedUntil = GetWorld()->GetTimeSeconds() +
-            GH::Debug::Read(GetWorld(), EGHParam::TrainContribution) * .001;
-        else Member.bMelee = true;
-    }
+    const int32 Index = Participants.AddUnique(FParticipant{Character, !bRanged});
+    auto& Member = Participants[Index];
+    if (bRanged) Member.RangedUntil = GetWorld()->GetTimeSeconds() +
+        GH::Debug::Read(GetWorld(), EGHParam::TrainContribution) * .001;
+    else Member.bMelee = true;
     UE_LOG(LogTemp, Verbose, TEXT("Training strike encounter=%d serial=%d applied=%d hp=%d down=%d"),
-        Generation, Character.Actions().AuthorityFrame().Serial, Hit.applied, HitPoints, Hit.downed_now);
+        Generation, Character.Actions().AuthorityFrame().Serial, Applied, HitPoints, !HitPoints);
     ForceNetUpdate();
-    if (!Hit.downed_now) return;
+}
 
+void AGHTrainingBeast::NotifyDefeat(AGHPlanetCharacter&)
+{
     TArray<AGHPlanetCharacter*> Eligible;
     // 飞行期间射手可能已离开现场。补刀者和其他贡献者按同一时刻的距离与生命代次结算。
     const double RewardSq = FMath::Square(GH::Debug::Read(GetWorld(), EGHParam::TrainReward));
@@ -221,9 +263,10 @@ void AGHTrainingBeast::ApplyHit(AGHPlanetCharacter& Character, const gametools::
     Participants.Reset();
     Targets.Reset();
     // 不推进时钟，让状态树立即中断预警或反击，再发布击败事件。
-    FStateTreeExecutionContext Context(*this, *Brain->Tree, Brain->Data);
-    Context.Tick(0.f);
+    const bool bRunning = TickBrain(0.f);
+    // 即使倒地转换失败，也要在营地释放本次遭遇前结算已经生效的致命伤。
     Defeated.Broadcast(*this, Eligible);
+    if (!bRunning && IsValid(this)) Destroy();
 }
 
 void AGHTrainingBeast::SensePlayers()
@@ -275,12 +318,16 @@ void AGHTrainingBeast::SensePlayers()
     }
 }
 
-FGHTrainingSnapshot AGHTrainingBeast::CounterRules() const
+FGHCounterInput AGHTrainingBeast::CounterInput() const
 {
-    if (Warning) return Warning.GetValue();
-    FGHTrainingSnapshot Rules(GetWorld());
-    if (const auto* Monster = Definition()) Rules.CounterPower = Monster->Power;
-    return Rules;
+    auto Rules = Warning ? *Warning : FGHTrainingSnapshot(GetWorld());
+    if (!Warning)
+    {
+        if (const auto* Monster = Definition()) Rules.CounterPower = Monster->Power;
+    }
+    FGHCounterInput Input{Rules.CounterPower, Rules.Guard, {}, VolleyCount};
+    if (UGHTrainingRules::PracticeEnabled()) Input.PracticeArmor = Rules.ArmorDefense;
+    return Input;
 }
 
 void AGHTrainingBeast::StartWarning()
@@ -298,14 +345,18 @@ void AGHTrainingBeast::StartWarning()
 
 void AGHTrainingBeast::Retaliate()
 {
+    if (bResolvingVolley || Health() <= 0) return;
     if (Warned.IsEmpty())
     {
         Warning.Reset();
         return;
     }
+    // 先取走本轮名单，避免同步受击回调重复出招或把新参与者带入本轮。
+    TGuardValue<bool> Resolving(bResolvingVolley, true);
+    const auto Pending = MoveTemp(Warned);
+    const int32 Before = Encounter();
     if (VolleyCount < MAX_int32) ++VolleyCount;
-    // 记录每轮出招。命中瞬间按服务端动作复核闪避，闪避不清除参战资格。
-    for (const auto& Entry : Warned)
+    for (const auto& Entry : Pending)
     {
         auto* Player = Entry.Get();
         if (!Player) continue;
@@ -313,8 +364,8 @@ void AGHTrainingBeast::Retaliate()
             HasSight(*Player, GH::Debug::Read(GetWorld(), EGHParam::TrainCounter));
         if (!bRanged && !(Entry.bMelee && CanReach(*Player))) continue;
         Player->ReceiveCounterattack(*this);
+        if (!IsValid(this) || !Health() || Encounter() != Before) return;
     }
-    Warned.Reset();
     Warning.Reset();
     Participants.RemoveAll([](const auto& Entry) { return !Entry.Get(); });
 }
@@ -324,6 +375,7 @@ void AGHTrainingBeast::Respawn()
     if (Generation == MAX_int32) return;
     const auto* Monster = Definition();
     if (!Monster) return;
+    ClearPoison();
     ++Generation;
     StaggerUntil = 0.;
     HitPoints = LifeHealth = Monster->Health;

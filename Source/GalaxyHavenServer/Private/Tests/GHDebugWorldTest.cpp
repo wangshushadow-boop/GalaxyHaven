@@ -104,9 +104,13 @@ bool FGHDebugWorldTest::RunTest(const FString&)
     for (int32 I = 0; I < 40 && Beast->Phase() == EGHWildPhase::Chase; ++I) AI->Simulate(Walker, Players);
     TestTrue(TEXT("进入预警"), Beast->Phase() == EGHWildPhase::Windup);
     TestTrue(TEXT("更改下轮伤害"), Apply({{P::WildPower,21},{P::WildWindup,300}}).Ok());
-    TestEqual(TEXT("已预警的伤害保持"), Beast->BitePower(), 12);
+    TestEqual(TEXT("已预警的伤害保持"), Beast->CounterInput().Power, 12);
 
-    FHomeTerrain Terrain(2026, 200);
+    const auto Description = DescribePlanet(TEXT("H1"), 200, 2026, 0, TEXT("Home"));
+    if (!Description) return false;
+    const auto Initial = FHomeTerrain::Create(*Description);
+    if (!Initial) return false;
+    const auto& Terrain = *Initial;
     FTerrainBrush Brush(ETool::Tunnel);
     Brush.Tune(World);
     const FVector Start(0,0,40);

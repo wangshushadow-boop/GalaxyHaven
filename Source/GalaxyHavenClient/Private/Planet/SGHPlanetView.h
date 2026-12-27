@@ -4,7 +4,7 @@
 #include "Building/SBuildSurface.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Planet/GHHomeScene.h"
-#include "Planet/GHHomeTerrain.h"
+#include "Planet/GHTerrainToolComponent.h"
 #include "Building/GHPlacementSequence.h"
 #include "Building/GHConstructionTool.h"
 #include "Planet/GHExplorerSuit.h"
@@ -17,7 +17,6 @@
 
 namespace GH::Building { class SBlueprintPanel; struct FConstructionTarget; }
 namespace GH::Building::FreeBuildTest { struct FRun; }
-namespace GH::Planet { enum class EBrushResult; }
 
 namespace GH::Pack { class FHotbar; class SHotbar; }
 class SGHSettingsMenu;
@@ -139,6 +138,7 @@ private:
     FText HeldItemHint() const;
     FText BowHint() const;
     FText SurfaceStatus() const;
+    FText ResourceGuide() const;
     FText BuildFeedback() const;
     FLinearColor BuildFeedbackColor() const;
     FLinearColor StrokeColor() const;
@@ -197,10 +197,11 @@ private:
     int32 LockedEncounter = 0;
     int32 GuardLife = 0;
     uint8 GuardEntry = 0;
-    bool bGuardSent = false;
+    int32 GuardPress = 0;
     bool bGuardConfirmed = false;
     void SetSwordGuard(bool bRaised);
-    void SendSwordGuard();
+    void UpdateSwordGuard();
+    void ClearSwordGuard();
     void SetCombatTarget(AGHBeast* Target);
     bool CycleCombatTarget();
     void UpdateCombatFocus();
@@ -296,17 +297,12 @@ private:
     bool HasTerrainTool() const;
     GH::Planet::EBrushResult TraceTerrain(FVector& Eye, FVector Aim, const FTerrainBrush& Settings, FHitResult& Hit) const;
     void AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTerrainBrush Settings);
-    struct FBrushTarget
+    struct FBrushTarget : FGHTerrainRequest
     {
-        FVector Eye, Aim, ImpactPoint;
         FVector2D Pointer;
         FTerrainBrush Brush;
         bool bTerrain;
         uint8 Material;
-        int32 InventoryRevision;
-        int32 TargetPiece = 0;
-        int32 BuildVersion = 0;
-        TWeakObjectPtr<AActor> MovingTarget = nullptr;
     };
     void ClearBrush();
     void UpdateBrushMaterial();
@@ -344,6 +340,7 @@ private:
     FVector2D LastPoint = FVector2D::ZeroVector;
     double Yaw = -22;
     double Pitch = 17;
-    double Altitude = 265;
+    double OrbitAltitude() const;
+    double Altitude = 0;
     double Aspect = 1.6;
 };

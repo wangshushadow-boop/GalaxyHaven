@@ -29,7 +29,7 @@ GH_OPTION(Reticle, HUD, "准星样式", "Reticle style", 0, 3, 1, 0, Count, "十
 GH_OPTION(Tint, HUD, "准星颜色", "Reticle color", 0, 5, 1, 0, Count, "原色|青色|金色|绿色|粉色|紫色", "Default|Cyan|Gold|Green|Pink|Purple")
 GH_OPTION(Size, HUD, "准星大小", "Reticle size", .5, 2, .1, 1, Count)
 GH_OPTION(Vitals, HUD, "生命与体力", "Health and stamina", 0, 2, 1, 0, Count, "始终显示|未满时显示|隐藏", "Always|When depleted|Hidden")
-GH_OPTION(Quest, HUD, "营地任务追踪", "Camp tracker", 0, 1, 1, 1, Count)
+GH_OPTION(Quest, HUD, "营地与采集指引", "Camp and resource tracker", 0, 1, 1, 1, Count)
 GH_OPTION(Names, HUD, "地面物品名称", "Pickup labels", 0, 1, 1, 1, Count)
 GH_OPTION(FPS, HUD, "帧率", "Frame rate", 0, 1, 1, 0, Count)
 GH_OPTION(Ping, HUD, "网络延迟", "Network latency", 0, 1, 1, 0, Count)

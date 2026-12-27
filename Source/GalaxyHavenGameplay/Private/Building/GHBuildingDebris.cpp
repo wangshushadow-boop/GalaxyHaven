@@ -36,11 +36,12 @@ void AGHBuildingDebris::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
     DOREPLIFETIME_CONDITION(AGHBuildingDebris, Release, COND_InitialOnly);
 }
 
-void AGHBuildingDebris::Prepare(const GH::Building::FPiece& Root, int32 Count)
+void AGHBuildingDebris::Prepare(const GH::Building::FPiece& Root, int32 Count, bool bFromFire)
 {
     Release.GroupId = Root.Id;
     Release.MemberCount = Count;
     Release.TerrainRevision = GetWorld()->GetGameState<AGHGalaxyGameState>()->Home().Revision();
+    Release.bFromFire = bFromFire;
     SetActorTransform(Root.Pose());
 }
 
@@ -123,6 +124,8 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
     }
     const FVector Velocity = bActive ? Body.GetPhysicsLinearVelocity() : FVector::ZeroVector;
     const FVector Spin = bActive ? Body.GetPhysicsAngularVelocityInRadians() : FVector::ZeroVector;
+    // 两端保留落地和自身断裂，但不向其他残件或岩块传递冲量。
+    if (FromFire()) Body.SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Ignore);
     Body.SetSimpleCollisionShapes(Collision, true);
     Body.SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
     SetActorHiddenInGame(false);

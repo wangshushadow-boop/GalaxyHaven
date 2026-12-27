@@ -37,12 +37,13 @@ namespace GH::Camp
         case EGHResult::Stale: return TEXT("状态已更新，请重新确认");
         case EGHResult::TooFar: return TEXT("请靠近对应站点并避开遮挡");
         case EGHResult::NoRoom: return Command == A::StockCraft ? TEXT("随身建材仓已满") : TEXT("请先整理背包或腾出空间");
-        case EGHResult::Missing: return TEXT("缺少所需物品或技能");
+        case EGHResult::Missing: return Command == A::Hunt ? TEXT("当前训练兽配置不可用") : TEXT("缺少所需物品或技能");
         case EGHResult::Busy:
             if (Command == A::Accept) return TEXT("请先完成当前委托");
             if (Command == A::Hunt) return TEXT("当前目标仍在战斗，稍后再召唤");
             return TEXT("请先完成并领取现有工单");
         case EGHResult::NotReady:
+            if (Command == A::Hunt) return TEXT("营地暂时无法召唤训练兽，请稍后再试");
             if (Command == A::Dash) return TEXT("请先在营地学习此技能");
             if (Command == A::Collect) return TEXT("暂无已完成的工单");
             if (Command == A::Loot) return TEXT("暂无可领取的战利品");
@@ -112,6 +113,7 @@ namespace GH::Camp
         case A::Wear: return INVTEXT("穿戴");
         case A::Remove: return INVTEXT("卸下");
         case A::Hunt:
+            if (!Quest.CanSummon()) return INVTEXT("前往野外");
             return FText::FromString(TEXT("召唤") + MonsterName(World,
                 Quest.Stage == EGHQuest::Active ? Quest.MonsterId : Quests::DefaultMonster));
         case A::Guard: return INVTEXT("举盾");
@@ -422,8 +424,9 @@ namespace GH::Camp
     {
         const FEntryAction Entry{Owner, A::Accept, Quest.Id, Version};
         const FString Target = MonsterName(Owner->GetWorld(), Quest.MonsterId);
-        const FText Offer = FText::FromString(FString::Printf(TEXT("接取%s   ·   %s ×%d   +%d 星币"),
-            *Quest.Label, *Target, Quest.Target, Quest.Reward));
+        const TCHAR* Place = Quest.Kind == EGHQuestKind::FieldHunt ? TEXT("野外 · ") : TEXT("");
+        const FText Offer = FText::FromString(FString::Printf(TEXT("接取%s   ·   %s%s ×%d   +%d 星币"),
+            *Quest.Label, Place, *Target, Quest.Target, Quest.Reward));
         const auto Caption = [Owner, Id = Quest.Id, Label = Quest.Label, Offer]
         {
             if (!Owner.IsValid()) return FText::GetEmpty();

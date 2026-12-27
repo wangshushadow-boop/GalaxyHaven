@@ -1,0 +1,160 @@
+#include "Planet/GHWildlife.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Combat/GHImpactEvent.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHMaterials.h"
+#include "Journey/GHJourney.h"
+#include "Misc/AutomationTest.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHWildBeast.h"
+#include "Tests/AutomationCommon.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFieldHuntTest, "GalaxyHaven.Server.FieldHunt",
+    EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHFieldHuntTest::RunTest(const FString&)
+{
+    UWorld* World = nullptr;
+    for (const auto& Context : GEngine->GetWorldContexts())
+        if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
+    if (!TestTrue(TEXT("野外委托专服夹具"), World && FParse::Param(FCommandLine::Get(), TEXT("GHFieldHunt")) &&
+        FParse::Param(FCommandLine::Get(), TEXT("GHFieldTargets")))) return false;
+
+    const double Started = FPlatformTime::Seconds();
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, World, Started]
+    {
+        const double Now = FPlatformTime::Seconds();
+        if (Now - Started > 110.)
+        {
+            AddError(TEXT("等待两名在线玩家接取野外委托超时"));
+            return true;
+        }
+        if (!TestTrue(TEXT("专服世界仍有效"), IsValid(World))) return true;
+        struct FPlayer
+        {
+            AGHPlanetCharacter* Pawn;
+            const FGHJournal* Journal;
+        };
+        TArray<FPlayer, TInlineAllocator<2>> Players;
+        for (auto It = World->GetPlayerControllerIterator(); It; ++It)
+        {
+            auto* PC = It->Get();
+            auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
+            if (!IsValid(Pawn) || Pawn->Health() <= 0) continue;
+            const auto* Session = PC->FindComponentByClass<UGHJourney>();
+            // 以实际拒绝回执同步两端，不能靠固定等待时间猜测玩家是否完成接单和召唤。
+            if (!Session || Session->Receipts.IsEmpty()) continue;
+            const auto& Last = Session->Receipts.Last().Receipt;
+            if (Last.Action != EGHAction::Hunt || Last.Result != EGHResult::Blocked) continue;
+            const auto& J = Session->State();
+            if (J.Quest.Id == 5191 && J.Quest.Stage == EGHQuest::Active && J.Quest.Kind == EGHQuestKind::FieldHunt)
+                Players.Add({Pawn, &J});
+        }
+        if (Players.Num() != 2) return false;
+
+        auto* AI = World->GetSubsystem<UGHWildlife>();
+        if (!TestTrue(TEXT("本场有两只同代野兽，尚未分配击败序号"), AI && AI->FieldHunt.Rules &&
+            AI->Herd.Num() == 2 && AI->Herd[0].Beast.IsValid() && AI->Herd[1].Beast.IsValid() &&
+            AI->Herd[0].Beast != AI->Herd[1].Beast && AI->Herd[0].Encounter.Generation == AI->Herd[1].Encounter.Generation &&
+            AI->FieldHunt.DefeatSerial == 0)) return true;
+        for (const auto& Player : Players)
+        {
+            if (!TestTrue(TEXT("接单后无初始进度和待领掉落"), Player.Journal->Quest.MonsterId == 6101 &&
+                Player.Journal->Quest.Target == 2 && !Player.Journal->Quest.Progress && !Player.Journal->Loot.Pending))
+                return true;
+            // 两种可能掉落的材料都填至上限，客户端先验证拒绝，再腾出一个单位重领。
+            auto* Bag = Player.Pawn->GetController()->FindComponentByClass<UGHInventoryComponent>();
+            if (!TestNotNull(TEXT("玩家库存"), Bag)) return true;
+            const auto& Current = Bag->GetSnapshot();
+            auto Next = Current;
+            GH::Inventory::FAmounts Delta{};
+            for (const auto Item : {GH::Inventory::Wood, GH::Inventory::Stone})
+                Delta[Item] = Current.Limit(Item) - Current.Quantity(Item);
+            if (!TestTrue(TEXT("填满野外掉落材料"), Next.PlanMaterials(Delta) == GH::Inventory::EChange::Success &&
+                Bag->CommitSnapshot(MoveTemp(Next), Current.Revision, Current.Layout.Version))) return true;
+        }
+
+        int32 Shot = 0;
+        for (int32 I = 0; I < 2; ++I)
+        {
+            auto& Walker = AI->Herd[I];
+            auto& Wolf = *Walker.Beast.Get();
+            if (!TestTrue(TEXT("野兽生命已开启且无旧贡献"), Wolf.MonsterId() == 6101 && Wolf.Health() > 2 &&
+                Walker.Encounter.Generation == Wolf.Encounter() && Wolf.Encounter() > 0 && Walker.Encounter.Contributions.IsEmpty())) return true;
+            const auto& Killer = Players[I];
+            const auto& Assist = Players[1 - I];
+            const auto& K = *Killer.Journal;
+            const auto& A = *Assist.Journal;
+            const int32 BeforeK = K.Revision, BeforeA = A.Revision, AssistLoot = A.LootChanged;
+            const auto Hit = [&](AGHPlanetCharacter& Pawn, int32 Power)
+            {
+                const FVector Point = Wolf.GetActorLocation();
+                Wolf.RangedHit(Pawn, Point, Power, ++Shot, EGHImpactSource::Arrow,
+                    (Point - Pawn.GetActorLocation()).GetSafeNormal(), false);
+            };
+            Hit(*Assist.Pawn, 1);
+            Hit(*Assist.Pawn, 1);
+            const auto& Hits = Walker.Encounter.Contributions;
+            if (!TestTrue(TEXT("助攻者同生命重复命中只登记一份贡献"), Hits.Num() == 1 &&
+                Hits[0].Pawn.Get() == Assist.Pawn && Hits[0].Life == Assist.Pawn->Actions().Life() &&
+                Hits[0].QuestId == 5191 && Hits[0].Session.IsValid())) return true;
+            if (I == 0)
+            {
+                // 在独立副本上推进时间或使贡献失效，保留真实玩家的生命、会话和最后命中时间。
+                auto Probe = Walker.Encounter;
+                Probe.Contributions[0].LastHitTime = 0.;
+                AI->FieldHunt.Prune(Probe, &Wolf, AI->FieldHunt.Rules->CreditSeconds);
+                if (!TestTrue(TEXT("贡献有效期包含截止时刻"), Probe.Contributions.Num() == 1)) return true;
+                AI->FieldHunt.Prune(Probe, &Wolf, AI->FieldHunt.Rules->CreditSeconds + 1.);
+                if (!TestTrue(TEXT("过期贡献移除"), Probe.Contributions.IsEmpty())) return true;
+                const double Time = Hits[0].LastHitTime;
+                const FVector Far = Assist.Pawn->GetActorLocation() + FVector(AI->FieldHunt.Rules->CreditRangeCm + 1., 0., 0.);
+                Probe = Walker.Encounter;
+                AI->FieldHunt.Prune(Probe, &Wolf, Time, Far);
+                if (!TestTrue(TEXT("结算距离外的玩家无助攻进度"), Probe.Contributions.IsEmpty())) return true;
+                Probe = Walker.Encounter;
+                ++Probe.Contributions[0].QuestId;
+                AI->FieldHunt.Prune(Probe, &Wolf, Time);
+                if (!TestTrue(TEXT("另一份委托不能继承旧命中"), Probe.Contributions.IsEmpty())) return true;
+                Probe = Walker.Encounter;
+                --Probe.Contributions[0].Life;
+                AI->FieldHunt.Prune(Probe, &Wolf, Time);
+                if (!TestTrue(TEXT("旧生命贡献移除"), Probe.Contributions.IsEmpty())) return true;
+                Probe = Walker.Encounter;
+                Probe.Contributions[0].Session.Reset();
+                AI->FieldHunt.Prune(Probe, &Wolf, Time);
+                if (!TestTrue(TEXT("失效会话贡献移除"), Probe.Contributions.IsEmpty())) return true;
+                Probe = Walker.Encounter;
+                --Probe.Generation;
+                AI->FieldHunt.Prune(Probe, &Wolf, Time);
+                if (!TestTrue(TEXT("上代野兽的贡献不能继承"), Probe.Contributions.IsEmpty())) return true;
+            }
+
+            // 击杀者只打致命一箭，检验击败通知前已经登记最后一击。
+            Hit(*Killer.Pawn, Wolf.Health());
+            if (!TestTrue(TEXT("击败只分配一个世界序号并封存本生命贡献"),
+                !Wolf.Health() && Wolf.Phase() == EGHWildPhase::Down && !Walker.Encounter.Generation &&
+                Walker.Encounter.Contributions.IsEmpty() && AI->FieldHunt.DefeatSerial == I + 1)) return true;
+            const auto Stage = I == 0 ? EGHQuest::Active : EGHQuest::Ready;
+            if (!TestTrue(TEXT("双方各推进一次，仅击杀者新增一份掉落"),
+                K.Revision == BeforeK + 1 && A.Revision == BeforeA + 1 &&
+                K.QuestChanged == K.Revision && A.QuestChanged == A.Revision &&
+                K.Quest.Stage == Stage && A.Quest.Stage == Stage && K.Quest.Progress == I + 1 && A.Quest.Progress == I + 1 &&
+                K.LootChanged == K.Revision && A.LootChanged == AssistLoot && A.Loot.Pending == I &&
+                K.Loot.Pending == 1 && K.Loot.TableId == 7101 && K.Loot.Version > 0 && K.Loot.Amount == 1 &&
+                (K.Loot.Material == GH::Inventory::Wood || K.Loot.Material == GH::Inventory::Stone))) return true;
+            AI->OnDefeated(Wolf, *Killer.Pawn);
+            if (!TestTrue(TEXT("重复击败通知不再分配序号或改写个人日志"),
+                AI->FieldHunt.DefeatSerial == I + 1 && K.Revision == BeforeK + 1 && A.Revision == BeforeA + 1 &&
+                K.Quest.Progress == I + 1 && A.Quest.Progress == I + 1 && K.Loot.Pending == 1 && A.Loot.Pending == I)) return true;
+        }
+        UE_LOG(LogTemp, Display, TEXT("ServerFieldHunt OK players=2 wolves=2 progress=2 loot=1"));
+        return true;
+    }));
+    return true;
+}
+#endif

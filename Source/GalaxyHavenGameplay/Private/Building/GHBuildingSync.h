@@ -5,6 +5,8 @@
 #include "Building/GHBuildingState.h"
 #include "GHBuildingSync.generated.h"
 
+class UGHTerrainSync;
+
 struct FGHBuildingPage
 {
     int32 Base = INDEX_NONE;
@@ -81,13 +83,14 @@ class UGHBuildingSync : public UActorComponent
     GENERATED_BODY()
 public:
     UGHBuildingSync();
-    void BeginSync(FSimpleDelegate WhenReady);
+    void BeginSync(UGHTerrainSync& Terrain, FSimpleDelegate WhenReady);
     virtual void TickComponent(float DeltaTime, ELevelTick Type, FActorComponentTickFunction* Tick) override;
 
 private:
     void SendNext();
     void SendPage();
     void CheckScene();
+    void TryLand();
 
     UFUNCTION(Client, Reliable)
     void ClientPage(uint32 InSequence, int32 Base, int32 Revision, const TArray<uint8>& Packet);
@@ -102,6 +105,7 @@ private:
     void ServerSceneReady(int32 Build, int32 Terrain);
 
     FSimpleDelegate OnCaughtUp;
+    bool bFailed = false;
     TSharedPtr<const GH::Building::FBuildingBatch> Outgoing;
     GH::Building::FDelivery Delivery;
     int32 PacketIndex = 0;

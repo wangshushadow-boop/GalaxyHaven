@@ -51,6 +51,8 @@ namespace GH::Galaxy
         bool operator==(const FMap&) const = default;
     };
 
+    // 用稳定的 ASCII 用途与编号独立取样，不依赖调用顺序。
+    [[nodiscard]] std::uint32_t Sample(std::uint32_t Seed, std::string_view Key);
     [[nodiscard]] std::optional<std::uint32_t> ParseSeed(std::string_view Text);
     [[nodiscard]] std::optional<FMap> Generate(std::uint32_t Seed);
 

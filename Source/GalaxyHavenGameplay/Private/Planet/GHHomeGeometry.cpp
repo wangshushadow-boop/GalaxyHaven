@@ -1,4 +1,6 @@
 #include "Planet/GHHomeGeometry.h"
+#include "Planet/GHHomeScene.h"
+#include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Async/ParallelFor.h"
 #include "Generators/MarchingCubes.h"
@@ -7,6 +9,22 @@
 namespace GH::Planet
 {
     using namespace UE::Geometry;
+
+    // 候选筛选和正式场景共用同一份碰撞配置，当帧即可查询。
+    UDynamicMeshComponent* NewHomeSurface(AActor& Owner)
+    {
+        auto* Surface = NewObject<UDynamicMeshComponent>(&Owner, NAME_None, RF_Transient);
+        Surface->ComponentTags.Add(TEXT("HomeSurface"));
+        Surface->SetMobility(EComponentMobility::Static);
+        Surface->SetCollisionObjectType(ECC_WorldStatic);
+        Surface->SetWorldLocation(HomeCenter);
+        Surface->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
+        Surface->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+        Surface->SetCollisionResponseToAllChannels(ECR_Block);
+        Surface->bUseAsyncCooking = false;
+        Surface->SetComplexAsSimpleCollisionEnabled(true, false);
+        return Surface;
+    }
 
     static void BuildSurface(FDynamicMesh3& Mesh, int32 N, FIntVector Base, FIntVector Origin,
         TFunctionRef<double(FIntVector)> Density)

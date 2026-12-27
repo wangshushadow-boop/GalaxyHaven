@@ -1,0 +1,4 @@
+Name,TemplateId,ReliefM,RegionScaleM,RidgeHeightM,RidgeHalfWidthM,CaveRadiusM,CaveDepthM,SoilDepthM,PlateauRadiusM,PassOffsetM,WallThicknessM,MinCopper,MinStone,CandidateLimit,BaseTemperatureC,RainfallMm,RunoffPercent,RiverThresholdM3,TreeCoverPercent,TreeSpacingM,TreeWood,Comment
+Planet_Home,Home,16,72,10,12,4,16,2,9,20,3,10,10,8,24,1000,40,900,52,6,4,湿润家园，河谷汇入内流湖
+Planet_Arid,Arid,16,72,10,12,4,16,2,9,20,3,10,10,8,32,140,0,0,24,8,3,干旱家园，稀疏林木与裸地
+Planet_Forest,Forest,16,96,10,12,4,16,3,9,20,3,10,10,12,29,1250,50,1500,80,4,5,初林，河岸林带与山口铜矿

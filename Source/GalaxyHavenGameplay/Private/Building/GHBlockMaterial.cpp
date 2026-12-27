@@ -17,6 +17,11 @@ namespace GH::Building::Block
             return Needs[Inventory::Plank] ? Wood : Stone;
         }
     }
+    bool IsWood(uint8 Material)
+    {
+        return Armor(Material) == Wood;
+    }
+
     int32 MaxHP(uint8 Material, const UWorld* World)
     {
         Material = Armor(Material);

@@ -29,12 +29,15 @@ public:
     uint32 SurfaceBaseline(uint32 Generated);
     TArray<FIntVector> CommitBrush(const GH::Planet::FBrushPlan& Plan, TFunctionRef<bool()> Charge);
     bool ChipRock(AGHFallenRock& Rock, FVector Point, double Radius);
-    void ApplyDelta(const TMap<FIntVector, float>& Delta,
-        const TMap<FIntVector, GH::Inventory::EResource>& Fills, int32 Revision);
+    bool ChopTree(int32 TreeId, TFunctionRef<bool()> Charge);
+    bool ApplyTerrain(const TMap<FIntVector, float>& Values,
+        const TMap<FIntVector, GH::Inventory::EResource>& Fills, TConstArrayView<int32> RemovedTrees,
+        int32 Base, int32 Revision);
 
 private:
     friend class FGHHomeTest;
     friend class FGHHomeSceneTest;
+    friend class FGHSurfacePathTest;
     TOptional<FGHChartPlanet> LocalHome;
     TSharedPtr<GH::Planet::FHomeTerrain> HomeTerrain;
     TWeakObjectPtr<AGHHomeScene> HomeScene;

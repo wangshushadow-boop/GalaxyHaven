@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Journey/GHQuestCatalog.h"
 #include "GHJourneyState.generated.h"
 
 UENUM()
@@ -27,19 +28,22 @@ struct GALAXYHAVENGAMEPLAY_API FGHProductionOrder
     int32 Produced(int32 Item) const { return Outputs.IsValidIndex(Item) ? Outputs[Item] : 0; }
 };
 
-// 每人同时跟踪一份委托。接单时锁定目标和报酬，已交单编号在本局内保留。
+// 每人同时跟踪一份委托。接单时锁定类型、目标和报酬，已交单编号在本局内保留。
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHQuestProgress
 {
     GENERATED_BODY()
     UPROPERTY() EGHQuest Stage = EGHQuest::Available;
     UPROPERTY() int32 Id = 0;
+    UPROPERTY() EGHQuestKind Kind = EGHQuestKind::None;
     UPROPERTY() int32 MonsterId = 0;
     UPROPERTY() FString Label;
     UPROPERTY() int32 Target = 0;
     UPROPERTY() int32 Progress = 0;
     UPROPERTY() int32 Reward = 0;
     UPROPERTY() TArray<int32> Claimed;
+
+    bool CanSummon() const { return Stage != EGHQuest::Active || Kind == EGHQuestKind::Defeat; }
 };
 
 USTRUCT()

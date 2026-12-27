@@ -40,6 +40,14 @@ BowHoldMs,Bow.HoldMs,7000,长弓满蓄最长保持
 BowSpeed,Bow.Speed,3500,长弓箭速
 BowBundle,Bow.Bundle,10,长弓每批制箭数量
 BowWood,Bow.Wood,1,长弓每次制箭木材消耗
+BowArrowEffect,Bow.ArrowEffect,0,拉弦时确定箭种，0 普通、1 中毒、2 点火
+BowPoisonPower,Bow.PoisonPower,3,中毒每层每跳伤害
+BowPoisonDurationMs,Bow.PoisonDurationMs,3000,中毒持续毫秒数，到期时不再扣血
+BowPoisonIntervalMs,Bow.PoisonIntervalMs,1000,中毒每跳间隔毫秒数，首次伤害延后一跳
+BowPoisonMaxStacks,Bow.PoisonMaxStacks,2,同一射手对同一目标的中毒层数上限
+BowFirePower,Bow.FirePower,9,燃烧每跳对构件的减伤前威力
+BowFireDurationMs,Bow.FireDurationMs,4000,燃烧持续毫秒数，到期时不再扣耐久
+BowFireIntervalMs,Bow.FireIntervalMs,1000,燃烧每跳间隔毫秒数，首次伤害延后一跳
 RifleDamage,Rifle.Damage,18,脉冲步枪单发伤害（点）
 RifleIntervalMs,Rifle.IntervalMs,533.333333333,脉冲步枪射击间隔（ms）
 RifleCapacity,Rifle.Capacity,24,脉冲步枪弹匣容量（发）

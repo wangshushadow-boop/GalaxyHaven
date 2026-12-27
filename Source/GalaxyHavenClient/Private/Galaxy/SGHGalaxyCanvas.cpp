@@ -8,6 +8,7 @@
 void SGHGalaxyCanvas::Construct(const FArguments& Args, const FGHGalaxyChart& InChart)
 {
     Chart = InChart;
+    ActiveIndex = Chart.Planets.IndexOfByPredicate([this](const auto& P) { return P.Id == Chart.Generation.PlanetId; });
     SelectionChanged = Args._OnSelectionChanged;
     SetClipping(EWidgetClipping::ClipToBounds);
     SetCursor(EMouseCursor::GrabHand);
@@ -93,7 +94,7 @@ int32 SGHGalaxyCanvas::OnPaint(const FPaintArgs&, const FGeometry& Geometry, con
     const auto Radius = [&](int32 I)
     {
         const auto& Planet = Chart.Planets[I];
-        return I == 0 ? 23.f : Planet.HomeSeed ? 13.f : 12.f * FMath::Sqrt(Planet.DiameterM / 500.f);
+        return I == 0 ? 23.f : Planet.bHome ? 13.f : 12.f * FMath::Sqrt(Planet.DiameterM / 500.f);
     };
     for (int32 I = 0; I < Chart.Planets.Num(); ++I)
     {
@@ -112,14 +113,14 @@ int32 SGHGalaxyCanvas::OnPaint(const FPaintArgs&, const FGeometry& Geometry, con
         const float Half = Radius(I);
         if (P.X < -60 || P.Y < -55 || P.X > Size.X + 60 || P.Y > Size.Y + 55) continue;
         Box(3, P, FVector2f(Half * 2), &Sprites[I].Brush, FLinearColor::White);
-        if (bHot || Planet.HomeSeed)
+        if (bHot || I == ActiveIndex)
         {
             Ring(4, P, Half + 2, Ink, 48);
             if (bSelected) Ring(4, P, Half + 6, Ink.CopyWithNewOpacity(.4f), 48);
         }
 
-        // 缩小后优先显示主星、选中星和指针下的星球。
-        if (!bHot && !Planet.HomeSeed && I != 0 && R < 250.f) continue;
+        // 缩小后优先显示主星、当前地表、选中星和指针下的星球。
+        if (!bHot && I != ActiveIndex && I != 0 && R < 250.f) continue;
         const auto Font = FCoreStyle::GetDefaultFontStyle(bHot ? "Bold" : "Regular", bHot ? 13 : 11);
         const FVector2f TextSize(Measure->Measure(Planet.Name, Font));
         const FVector2f Extent = (TextSize + FVector2f(9,3)) * .5f;
@@ -234,10 +235,9 @@ FReply SGHGalaxyCanvas::CenterSelection()
 
 FReply SGHGalaxyCanvas::SelectHome()
 {
-    const int32 Home = Chart.Planets.IndexOfByPredicate([](const auto& P) { return P.HomeSeed.IsSet(); });
-    if (Home != INDEX_NONE)
+    if (ActiveIndex != INDEX_NONE)
     {
-        View.Selected = Home;
+        View.Selected = ActiveIndex;
         SelectionChanged.ExecuteIfBound();
         ResetView();
     }

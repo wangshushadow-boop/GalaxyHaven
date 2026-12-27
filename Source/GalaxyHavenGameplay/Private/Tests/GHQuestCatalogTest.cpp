@@ -5,6 +5,7 @@
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Inventory/GHMaterials.h"
+#include "Journey/GHJourneyPlans.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHQuestCatalogTest, "GalaxyHaven.Quests.Catalog",
@@ -15,6 +16,9 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     using namespace GH::Quests;
     using namespace GH::Inventory;
     using P = EGHParam;
+    using Site = EGHMonsterSite;
+    using Brain = EGHMonsterBrain;
+    using Kind = EGHQuestKind;
     FQuestRows Rows;
     if (const auto Error = Rows.Read(); !Error.IsEmpty())
     {
@@ -31,7 +35,8 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     const auto* Beast = Catalog.FindMonster(DefaultMonster);
     const auto* Table = Catalog.FindTable(7001);
     if (!TestTrue(TEXT("默认委托关联原训练兽和金属表"), Catalog.Version > 0 &&
-        Default && Default->MonsterId == DefaultMonster && Default->Target == 1 && Default->Reward == 100 &&
+        Default && Default->Kind == Kind::Defeat && Default->MonsterId == DefaultMonster &&
+        Default->Target == 1 && Default->Reward == 100 && !Catalog.Find(5191) &&
         Beast && Beast->Health == 120 && Beast->Power == 12 && Beast->RespawnMs == 8000 &&
         Beast->TableId == 7001 && Table && Table->Version > 0 && Table->TotalWeight() == 10)) return false;
     for (uint32 Ticket = 0; Ticket < 10; ++Ticket)
@@ -43,17 +48,82 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     TestNull(TEXT("票号越界不发奖"), Table->Draw(10));
     const auto* Wolf = Catalog.FindMonster(6101);
     const auto* RockWolf = Catalog.FindMonster(6102);
-    if (!TestTrue(TEXT("按行为整理野兽目录，各自绑定属性和掉落表"), !Beast->bWild &&
+    if (!TestTrue(TEXT("按地点整理野兽目录，两种野兽仍使用原有追击策略"),
+        Beast->Site == Site::Camp && Beast->Brain == Brain::Counter &&
         Catalog.WildMonsterIds.Contains(6101) && Catalog.WildMonsterIds.Contains(6102) &&
-        !Catalog.WildMonsterIds.Contains(DefaultMonster) && Wolf && Wolf->bWild && Wolf->Health == 80 &&
-        Wolf->Power == 12 && Wolf->RespawnMs == 12000 && Wolf->TableId == 7101 &&
-        RockWolf && RockWolf->bWild && RockWolf->Health == 120 && RockWolf->Power == 16 &&
-        RockWolf->RespawnMs == 18000 && RockWolf->TableId == 7102)) return false;
+        !Catalog.WildMonsterIds.Contains(DefaultMonster) && Wolf && Wolf->Site == Site::Field &&
+        Wolf->Brain == Brain::Hunter && Wolf->Health == 80 && Wolf->Power == 12 &&
+        Wolf->RespawnMs == 12000 && Wolf->TableId == 7101 &&
+        RockWolf && RockWolf->Site == Site::Field && RockWolf->Brain == Brain::Hunter &&
+        RockWolf->Health == 120 && RockWolf->Power == 16 && RockWolf->RespawnMs == 18000 &&
+        RockWolf->TableId == 7102)) return false;
     const int32 DefaultVersion = Catalog.Version;
+    {
+        using GH::Journey::AcceptQuest;
+        using GH::Journey::CreditDefeat;
+        FQuestRows FieldRows;
+        FGHQuestCatalog Field;
+        if (const auto Error = FieldRows.Read(FQuestRows::EFixture::FieldHunt); !Error.IsEmpty())
+        {
+            AddError(Error);
+            return false;
+        }
+        if (const auto Error = BuildCatalog(FieldRows, Field); !Error.IsEmpty())
+        {
+            AddError(Error);
+            return false;
+        }
+        const auto* Hunt = Field.Find(5191);
+        auto Unconfigured = FieldRows;
+        Unconfigured.FieldRules.Reset();
+        auto Published = Catalog;
+        TestTrue(TEXT("缺少贡献规则时拒绝发布，旧目录仍可用"),
+            BuildCatalog(Unconfigured, Published).Contains(TEXT("FieldHunt")) &&
+            Published.Version == DefaultVersion && !Published.FieldRules && !Published.Find(5191));
+        Unconfigured.FieldRules = FGHFieldHuntRules{15., 0.};
+        TestTrue(TEXT("结算距离必须为正"), BuildCatalog(Unconfigured, Published).Contains(TEXT("FieldHunt")) &&
+            Published.Version == DefaultVersion);
+        if (!TestTrue(TEXT("独立野外委托只追加荒原狼任务"), Hunt && Hunt->Kind == Kind::FieldHunt &&
+            Field.FieldRules && Field.FieldRules->CreditSeconds == 15. && Field.FieldRules->CreditRangeCm == 3000. &&
+            Hunt->MonsterId == Wolf->Id && Hunt->Target == 2 && Hunt->Reward == 150 && !Field.Find(5091) &&
+            Field.Entries.Num() == Catalog.Entries.Num() + 1 && Field.WildMonsterIds == Catalog.WildMonsterIds &&
+            Field.Version != DefaultVersion && !Field.CaptureValues(nullptr))) return false;
+        FGHQuestProgress Progress;
+        auto Offer = *Hunt;
+        Offer.Kind = Kind::None;
+        TestTrue(TEXT("无类型委托拒绝接取"), AcceptQuest(Progress, &Offer) == EGHResult::Invalid &&
+            Progress.Stage == EGHQuest::Available && Progress.CanSummon());
+        TestTrue(TEXT("接取野外委托后不能召唤"), AcceptQuest(Progress, Hunt) == EGHResult::Success &&
+            Progress.Kind == Kind::FieldHunt && !Progress.CanSummon());
+        const int32 TableVersion = Field.FindTable(7001)->Version;
+        for (auto& Quest : Field.Entries)
+            if (Quest.Id == 5191) Quest.Kind = Kind::Defeat;
+        TestTrue(TEXT("仅类型变化也更新总版本，不改掉落表或旧单"), Field.CaptureValues(nullptr) &&
+            Field.FindTable(7001)->Version == TableVersion && Progress.Kind == Kind::FieldHunt);
+        TestTrue(TEXT("营地击杀和其他野兽不推进野外委托"), !CreditDefeat(Progress, Kind::Defeat, Wolf->Id) &&
+            !CreditDefeat(Progress, Kind::FieldHunt, RockWolf->Id) && Progress.Progress == 0);
+        TestTrue(TEXT("按锁定类型完成两次后恢复默认召唤"), CreditDefeat(Progress, Kind::FieldHunt, Wolf->Id) &&
+            !Progress.CanSummon() && CreditDefeat(Progress, Kind::FieldHunt, Wolf->Id) &&
+            Progress.Stage == EGHQuest::Ready && Progress.Progress == 2 && Progress.CanSummon());
+    }
+    {
+        auto Variant = Rows;
+        for (auto& Row : Variant.Monsters)
+            if (Row.Id == Wolf->Id) Row.Brain = TEXT("CautiousHunter");
+        FGHQuestCatalog Changed;
+        if (!TestTrue(TEXT("仅换策略也更新目录版本"), BuildCatalog(Variant, Changed).IsEmpty() &&
+            Changed.Version != DefaultVersion && !Changed.CaptureValues(nullptr))) return false;
+        const auto* Cautious = Changed.FindMonster(Wolf->Id);
+        if (!TestTrue(TEXT("策略变化保留生成地点、调参绑定和掉落表版本"),
+            Cautious && Cautious->Brain == Brain::CautiousHunter && Cautious->Site == Wolf->Site &&
+            Changed.WildMonsterIds == Catalog.WildMonsterIds && Cautious->Bindings == Wolf->Bindings &&
+            Cautious->TableId == Wolf->TableId && Changed.FindTable(Wolf->TableId) && Catalog.FindTable(Wolf->TableId) &&
+            Changed.FindTable(Wolf->TableId)->Version == Catalog.FindTable(Wolf->TableId)->Version)) return false;
+    }
     const int32 Expected = Catalog.Entries.Num() + 1;
     const int32 QuestCount = Rows.Quests.Num(), MonsterCount = Rows.Monsters.Num();
     const int32 TableCount = Rows.Tables.Num(), EntryCount = Rows.Entries.Num();
-    if (const auto Error = Rows.Read(true); !Error.IsEmpty())
+    if (const auto Error = Rows.Read(FQuestRows::EFixture::QuestVariant); !Error.IsEmpty())
     {
         AddError(Error);
         return false;
@@ -96,6 +166,7 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     const auto* Fixed = Catalog.FindTable(7091);
     if (!TestTrue(TEXT("停用委托不可见，零权重行不抽中"), Catalog.Entries.Num() == Expected && !Catalog.Find(5092) &&
         Extra && Extra->MonsterId == 6091 && Monster && Monster->TableId == 7091 &&
+        Monster->Site == Site::Camp && Monster->Brain == Brain::Counter &&
         Fixed && Fixed->Draw(0) && Fixed->Draw(0)->Material == Brick && Fixed->Draw(0)->Amount == 2)) return false;
 
     const auto Invalid = [this, &Rows, &Catalog, Version, Expected](const TCHAR* Field, auto Mutate)
@@ -115,16 +186,31 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     Invalid(TEXT("MonsterId"), [](auto& Bad){ Bad.Quests.Last().MonsterId = 9999; });
     Invalid(TEXT("MonsterId"), [](auto& Bad){ Bad.Quests[0].MonsterId = 7001; });
     Invalid(TEXT("MonsterId"), [](auto& Bad){ Bad.Quests[0].MonsterId = 6101; });
+    Invalid(TEXT("MonsterId"), [](auto& Bad){ Bad.Quests[0].Behavior = TEXT("FieldHunt"); });
     Invalid(TEXT("Target"), [](auto& Bad){ Bad.Quests[0].Target = TEXT("0"); });
     Invalid(TEXT("Reward"), [](auto& Bad){ Bad.Quests[0].Reward = TEXT("Quest.QuestTarget"); });
-    Invalid(TEXT("Behavior"), [](auto& Bad){ Bad.Monsters[0].Behavior = TEXT("Unknown"); });
+    Invalid(TEXT("Site"), [](auto& Bad){ Bad.Monsters[0].Site = TEXT("Wild"); });
+    Invalid(TEXT("Brain"), [](auto& Bad){ Bad.Monsters[0].Brain = TEXT("Unknown"); });
+    Invalid(TEXT("Brain"), [](auto& Bad)
+    {
+        for (auto& Row : Bad.Monsters) if (Row.Id == DefaultMonster) Row.Brain = TEXT("Hunter");
+    });
+    Invalid(TEXT("Brain"), [](auto& Bad)
+    {
+        for (auto& Row : Bad.Monsters) if (Row.Id == 6101) Row.Brain = TEXT("Counter");
+    });
+    Invalid(TEXT("Id=6001"), [](auto& Bad)
+    {
+        for (auto& Quest : Bad.Quests) if (Quest.MonsterId == DefaultMonster) Quest.MonsterId = 6002;
+        Bad.Monsters.RemoveAll([](const auto& Row){ return Row.Id == DefaultMonster; });
+    });
     Invalid(TEXT("Health"), [](auto& Bad)
     {
         for (auto& Row : Bad.Monsters) if (Row.Id == 6101) Row.Health = TEXT("Training.MaxHealth");
     });
-    Invalid(TEXT("Behavior"), [](auto& Bad)
+    Invalid(TEXT("Site=Field"), [](auto& Bad)
     {
-        Bad.Monsters.RemoveAll([](const auto& Row){ return Row.Behavior == TEXT("Wild"); });
+        Bad.Monsters.RemoveAll([](const auto& Row){ return Row.Site == TEXT("Field"); });
     });
     Invalid(TEXT("Health"), [](auto& Bad){ Bad.Monsters[0].Health = TEXT("0"); });
     Invalid(TEXT("Power"), [](auto& Bad){ Bad.Monsters[0].Power = TEXT("1.5"); });

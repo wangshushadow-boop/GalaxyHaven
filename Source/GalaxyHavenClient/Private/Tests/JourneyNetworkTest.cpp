@@ -582,8 +582,10 @@ namespace GH::JourneyTests
                 // 即使客户端已拦截，仍发送同一命中，核对专服独立判定的拒绝原因。
                 Local.Hands().EquipEntry(Item::Tunnel);
                 if (Local.HeldItem() != EGHHeldItem::Drill) return Fail(TEXT("未能装备钻机"));
-                Local.TerrainTool().ServerEditTerrain(uint8(Brush.Tool), Eye, -Up, Hit.ImpactPoint, Bag.Revision, Brush.HalfMeters,
-                    Brush.Revision, Part.Id, nullptr, Placed.Revision);
+                FGHTerrainRequest Drill(*Galaxy, Brush, Eye, -Up, Hit.ImpactPoint);
+                Drill.InventoryRevision = Bag.Revision;
+                Drill.TargetPiece = Part.Id;
+                Local.TerrainTool().SubmitTerrain(Drill);
                 Step = 6;
                 return false;
             }

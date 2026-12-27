@@ -44,7 +44,7 @@ namespace
             }
             const auto* Scene = State.Home().Scene();
             auto* Group = Scene ? Scene->FindDebris(Point.GroupId) : nullptr;
-            if (!Group || !Group->IsActiveGroup()) return false;
+            if (!Group || !Group->IsActiveGroup() || Group->FromFire()) return false;
             for (const auto& Member : Group->GetMembers())
             {
                 if (Member.Id != Point.Id) continue;
@@ -122,6 +122,7 @@ EPlacement UGHWinchComponent::Preview(FVector Eye, FVector Aim, FGHBuildRequest&
     {
         if (!Group->IsActiveGroup() || WorldState->Home().Scene()->FindDebris(Group->GetGroupId()) != Group)
             return EPlacement::Stale;
+        if (Group->FromFire()) return EPlacement::Blocked;
         // 同一碰撞组件可能包含多件构件，按每个成员的实际局部形状定位。
         for (const auto& Member : Group->GetMembers())
         {
@@ -233,6 +234,11 @@ void UGHWinchComponent::RefreshAnchors(const TArray<FPiece>& Parts, TConstArrayV
     }
     if (A.Id == Winch.A.Id && B.Id == Winch.B.Id && A.GroupId == Winch.A.GroupId && B.GroupId == Winch.B.GroupId)
         return;
+    // 火致脱落不能把原有挂点的拉力传给另一端，单挂点也同步解除。
+    const auto* Scene = GetWorld()->GetGameState<AGHGalaxyGameState>()->Home().Scene();
+    for (int32 Id : {A.GroupId, B.GroupId})
+        if (const auto* Group = Id && Scene ? Scene->FindDebris(Id) : nullptr; Group && Group->FromFire())
+            return Release(TEXT("fire debris"));
     if (Winch.Serial >= MAX_int32 - 1) return Release(TEXT("serial limit"));
     Winch.A = A;
     Winch.B = B;

@@ -1,8 +1,10 @@
 #include "Planet/GHWildlife.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "AI/GHWildDecision.h"
 #include "Combat/GHImpactEvent.h"
 #include "Components/BoxComponent.h"
+#include "Debug/GHDebug.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -44,7 +46,7 @@ bool FGHWildFightTest::RunTest(const FString&)
     Controller->Possess(Player);
     Other->SetPhase(P::Windup, Player);
     TestTrue(TEXT("两种野兽分别锁定生命与伤害"), Beast->MonsterId() == 6101 && Beast->HealthLimit() == 80 &&
-        Other->HealthLimit() == 120 && Other->BitePower() == 16);
+        Other->HealthLimit() == 120 && Other->CounterInput().Power == 16 && !Other->CounterInput().PracticeArmor);
     Other->SetPhase(P::Roam);
     const auto Box = [Stage](FVector Point, FVector Extent)
     {
@@ -68,12 +70,76 @@ bool FGHWildFightTest::RunTest(const FString&)
     TArray<AGHPlanetCharacter*> Players{Player};
     const auto Tick = [&] { AI->Simulate(Walker, Players); };
     auto& Moves = Player->Actions();
+    {
+        using namespace GH::AI;
+        const auto Seed = AI->Random.GetCurrentSeed();
+        const FVector Here = Beast->GetActorLocation();
+        const int32 Health = Beast->Health();
+        FWildObservation In;
+        In.Beast = Beast;
+        In.Encounter = Beast->Encounter();
+        In.Seen = FPlayerRef{Player, Moves.Life()};
+        const auto Acquire = DecideWild(In, {});
+        TestTrue(TEXT("发现玩家只生成索敌意图"), Acquire.Op == EWildOp::Acquire &&
+            Acquire.Target.Pawn == Player && Acquire.Target.Life == Moves.Life());
+
+        In.Phase = P::Chase;
+        In.Focus = *In.Seen;
+        In.Seen.Reset();
+        In.bCanPursue = true;
+        TestTrue(TEXT("失去视线且无记忆时原地等待"), DecideWild(In, {}).Op == EWildOp::Hold);
+        In.PursuitPoint = FVector::ZeroVector;
+        const auto First = DecideWild(In, EGHWildChoice::Pursue);
+        const auto Again = DecideWild(In, EGHWildChoice::Pursue);
+        TestTrue(TEXT("重复决策能追踪世界原点，且不修改角色或消耗随机数"),
+            First.Op == EWildOp::Approach && First.Reason == EWildReason::Tracking && First.Goal == EWildGoal::Point &&
+            First.Point && First.Point->IsZero() && Again.Op == First.Op && Again.Point == First.Point &&
+            Beast->GetActorLocation() == Here && Beast->Phase() == P::Roam && !Beast->Target() &&
+            Beast->Health() == Health && Player->Health() == 100 && AI->Random.GetCurrentSeed() == Seed);
+        const auto Retreat = DecideWild(In, EGHWildChoice::Withdraw);
+        TestTrue(TEXT("撤退意图只切换回程阶段"), Retreat.Op == EWildOp::Return &&
+            Retreat.Reason == EWildReason::Withdraw && Beast->Phase() == P::Roam);
+        In.bVisible = true;
+        TestTrue(TEXT("目击后才能寻找攻击站位"), DecideWild(In, EGHWildChoice::Pursue).Goal == EWildGoal::Bite);
+        In.bCanPursue = false;
+        In.bCanStartBite = true;
+        TestTrue(TEXT("越过领地仍可近身自卫"), DecideWild(In, {}).Op == EWildOp::Warn);
+
+        const auto Rejected = [&](const FWildIntent& Intent)
+        {
+            UGHWildlife::FStepContext Frame{Walker, *Beast, {}, World->GetTimeSeconds(), nullptr};
+            Frame.SetPosition(Here);
+            return AI->ExecuteWild(Frame, Intent) == EStep::Stale &&
+                Beast->Phase() == P::Roam && !Beast->Target() && !Walker.LostSteps &&
+                Beast->GetActorLocation() == Here && AI->Random.GetCurrentSeed() == Seed;
+        };
+        auto Stale = Acquire;
+        ++Stale.Target.Life;
+        TestTrue(TEXT("角色生命已变不再锁定"), Rejected(Stale));
+        Stale = Acquire;
+        ++Stale.Encounter;
+        TestTrue(TEXT("野兽换代丢弃旧意图"), Rejected(Stale));
+        Stale = Acquire;
+        Stale.Beast = Other;
+        TestTrue(TEXT("相同代次的另一只野兽不能代为执行"), Rejected(Stale));
+        Stale = Acquire;
+        Stale.From = P::Return;
+        TestTrue(TEXT("起始阶段不符拒绝执行"), Rejected(Stale));
+    }
     const auto Blocked = [&](int32 Id)
     {
         return Moves.Press(Id, Beast) && !Moves.Release(Id, Beast->Encounter(), Beast) &&
             !Moves.AuthorityFrame().PressId && Moves.Current() == EGHMotion::Idle;
     };
-    Tick();
+    {
+        GH::AI::FWildCostStep Sample;
+        TestTrue(TEXT("距离淘汰计入候选，不产生视线射线"), !Beast->HasSight(*Player, 1., &Sample.Sight) &&
+            Sample.Sight.Candidates == 1 && Sample.Sight.Rays == 0);
+        TGuardValue<GH::AI::FWildCostStep*> Window(AI->Cost, &Sample);
+        Tick();
+        TestTrue(TEXT("遮挡仍产生真实射线，巡游迈步执行一次扫掠"), Sample.Sight.Candidates == 2 &&
+            Sample.Sight.Rays == 1 && Sample.Sweeps == 1 && !Sample.Requests);
+    }
     TestTrue(TEXT("遮挡阻止发现，超过近战距离不能命中"), Beast->Phase() == P::Roam && Blocked(101));
     Wall->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Tick();
@@ -83,12 +149,15 @@ bool FGHWildFightTest::RunTest(const FString&)
     Wall->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
     Beast->PhaseStart -= 1.;
     Tick();
-    TestTrue(TEXT("预警后挡墙阻止双向伤害"), Player->Health() == 100 && Blocked(102) &&
-        Beast->Health() == Beast->HealthLimit() && Beast->BitePower() == 12);
+    TestTrue(TEXT("预警后挡墙阻止双向伤害并进入收招"), Beast->Phase() == P::Recover && Player->Health() == 100 && Blocked(102) &&
+        Beast->Health() == Beast->HealthLimit() && Beast->CounterInput().Power == 12);
     Beast->PhaseStart -= 2.;
     Tick();
-    for (int32 I = 0; I < 15; ++I) Tick();
-    TestTrue(TEXT("丢失视线后脱战"), Beast->Phase() == P::Return && !Beast->Target());
+    for (int32 I = 0; I < 14; ++I) Tick();
+    TestTrue(TEXT("遮挡十四步仍保留原目标"), Walker.LostSteps == 14 &&
+        Beast->Phase() == P::Chase && Beast->Target() == Player);
+    Tick();
+    TestTrue(TEXT("第十五步脱战并清除丢失计数"), !Walker.LostSteps && Beast->Phase() == P::Return && !Beast->Target());
     for (int32 I = 0; I < 32 && Beast->Phase() == P::Return; ++I) Tick();
     TestTrue(TEXT("回到原领地继续游荡"), Beast->Phase() == P::Roam &&
         FVector::Dist(Beast->GetActorLocation(), Walker.Home) < 160.);
@@ -112,9 +181,19 @@ bool FGHWildFightTest::RunTest(const FString&)
     Beast->SetActorLocation(Walker.Home);
     Player->SetActorLocation(Origin - FVector(1450,0,0));
     Tick();
-    Beast->CommitHit(*Player, Beast->Health(), true);
+    const auto Hit = [&](AGHWildBeast& Target, int32 Power, EGHImpactSource Source)
+    {
+        FGHImpactEvent Event;
+        Event.Source = Source;
+        Event.Life = Player->Actions().Life();
+        Event.Encounter = Target.Encounter();
+        return Target.Strike(*Player, Power, Event);
+    };
+    TestTrue(TEXT("非法攻击不改变生命或追击状态"), !Hit(*Beast, -1, EGHImpactSource::Arrow) &&
+        Beast->Health() == Beast->HealthLimit() && !Beast->HealAfter && Beast->Phase() == P::Roam);
+    TestTrue(TEXT("零伤害可结算"), Hit(*Beast, 0, EGHImpactSource::Arrow));
     TestTrue(TEXT("零伤害不触发追击或延迟回血"), Beast->Phase() == P::Roam && !Beast->HealAfter);
-    Beast->CommitHit(*Player, 40, true);
+    Hit(*Beast, 40, EGHImpactSource::Arrow);
     Tick();
     TestTrue(TEXT("二十二米外中箭后朝射手追击"), Beast->Phase() == P::Chase && Beast->Target() == Player &&
         Beast->GetActorLocation().X < Walker.Home.X && Beast->Health() == 40);
@@ -155,7 +234,7 @@ bool FGHWildFightTest::RunTest(const FString&)
         Beast->Health() == 24 && Beast->HealAfter && *Beast->HealAfter == Now + 1.);
     Tick();
     TestEqual(TEXT("同秒多次更新生命不变"), Beast->Health(), 24);
-    Beast->CommitHit(*Player, 19, false);
+    Hit(*Beast, 5, EGHImpactSource::Melee);
     TestTrue(TEXT("混合战斗中近战也中断恢复"), Beast->HealAfter && *Beast->HealAfter == Now + 12.);
     Beast->SetActorLocation(Walker.Home);
     Beast->SetPhase(P::Return);
@@ -166,7 +245,7 @@ bool FGHWildFightTest::RunTest(const FString&)
         Tick();
     }
     TestTrue(TEXT("恢复不超过上限，满血清除计时"), Beast->Health() == Beast->HealthLimit() && !Beast->HealAfter);
-    Beast->CommitHit(*Player, 40, false);
+    Hit(*Beast, 40, EGHImpactSource::Melee);
     Beast->SetActorLocation(Walker.Home);
     Beast->SetPhase(P::Return);
     Tick();
@@ -198,11 +277,138 @@ bool FGHWildFightTest::RunTest(const FString&)
     Stop->DestroyComponent();
     Beast->Push.GuardUntil=0.;
     Beast->TryApplyMeleeReaction(*Player,Force);
-    Beast->CommitHit(*Player, 40, true);
-    Beast->CommitHit(*Player, 0, true);
+    Hit(*Beast, 40, EGHImpactSource::Arrow);
+    Hit(*Beast, 40, EGHImpactSource::Arrow);
+    TestFalse(TEXT("倒地后的重复伤害被拒绝"), Hit(*Beast, 40, EGHImpactSource::Arrow));
     TestFalse(TEXT("致死移除未完成的击退"),Beast->StaggerEnd()>0.);
     TestTrue(TEXT("击杀后旧射手和定时状态不带入下轮"), Beast->Phase() == P::Down && !Beast->Target() &&
         !Beast->ProvokedUntil && !Beast->HealAfter);
+
+    // 在径向正上方放置兽体，两名玩家沿切线等距，第二人恰好踩在领地边界。
+    const FVector Bottom = Origin - FVector(0,0,5);
+    {
+        auto* SecondController = World->SpawnActor<APlayerController>();
+        auto* Second = World->SpawnActor<AGHPlanetCharacter>(Origin + FVector(0,500,100), FRotator::ZeroRotator);
+        ON_SCOPE_EXIT
+        {
+            if (IsValid(SecondController)) SecondController->Destroy();
+            if (IsValid(Second)) Second->Destroy();
+        };
+        if (!TestTrue(TEXT("创建第二名玩家"), SecondController && Second)) return false;
+        SecondController->Possess(Second);
+        Second->SetActorLocation(Bottom + FVector(0,500,0));
+        Player->SetActorLocation(Bottom - FVector(0,500,0));
+        Other->SetActorLocation(Bottom);
+        UGHWildlife::FWalker Probe;
+        Probe.Beast = Other;
+        Probe.Home = Bottom - FVector(0,2100,0);
+        AI->Simulate(Probe, {});
+        TestTrue(TEXT("无候选时越过巡游半径只回巢"), Other->Phase() == P::Return && !Other->Target());
+        AGHPlanetCharacter* Candidates[]{Player, Second};
+        AI->Simulate(Probe, Candidates);
+        TestTrue(TEXT("等距时选后一个可见玩家，含领地边界"), Other->Phase() == P::Chase && Other->Target() == Second);
+        Second->SetActorLocation(Bottom + FVector(0,501,0));
+        AI->Simulate(Probe, Candidates);
+        TestTrue(TEXT("目标越界一厘米时终止远距离追击"), Other->Phase() == P::Return && !Other->Target());
+        Second->SetActorLocation(Bottom + FVector(0,220,0));
+        AI->Simulate(Probe, Candidates);
+        AI->Simulate(Probe, Candidates);
+        TestTrue(TEXT("恰在扑咬边界可预警"), Other->Phase() == P::Windup && Other->Target() == Second);
+        // 保持同一角色和距离，仅令预警锁定的生命代次失效。
+        ++Other->FocusLife;
+        Other->PhaseStart -= Other->PhaseDuration;
+        const int32 Before = Second->Health();
+        AI->Simulate(Probe, Candidates);
+        TestTrue(TEXT("旧预警到期不伤害新生命或转移给旁人"), Other->Phase() == P::Return &&
+            !Other->Target() && Second->Health() == Before && Player->Health() == Hp);
+
+        AI->Simulate(Probe, Candidates);
+        AI->Simulate(Probe, Candidates);
+        if (!TestTrue(TEXT("重新预警锁定近身玩家"), Other->Phase() == P::Windup && Other->Target() == Second))
+            return false;
+        const int32 LockedLife = ++Other->FocusLife;
+        Other->TryApplyMeleeReaction(*Player, Force);
+        TestTrue(TEXT("旁人打断旧预警时不重新绑定目标生命"), Other->Phase() == P::Chase &&
+            Other->TargetLife() == LockedLife && Other->StaggerEnd() > Now);
+        AI->Simulate(Probe, Candidates);
+        TestTrue(TEXT("旧锁定在击退前失效并回巢"), Other->Phase() == P::Return &&
+            !Other->Target() && !Other->StaggerEnd() && Second->Health() == Before);
+
+        // 透明围栏挡住射手方向的全部步进，另一侧有可见的近身玩家。
+        auto* Fence = Box(Bottom - FVector(0,65,0), FVector(250,4,140));
+        Fence->SetCollisionResponseToChannel(ECC_Visibility, ECR_Ignore);
+        if (!Hit(*Other, 1, EGHImpactSource::Arrow)) return false;
+        AI->Simulate(Probe, Candidates);
+        TestTrue(TEXT("受阻转向近身玩家不继承射手的位置或激怒时限"), Other->Target() == Second &&
+            !Other->ProvokedUntil && Other->LastKnown && *Other->LastKnown == Second->GetActorLocation() &&
+            !Probe.LostSteps && !Probe.Choice && !Probe.Navigation.Task);
+
+        Fence->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+        Probe.LostSteps = 14;
+        Probe.Navigation.Task.Emplace().State.Set<GH::AI::FQueued>({0.});
+        if (!Hit(*Other, 1, EGHImpactSource::Arrow)) return false;
+        AI->Simulate(Probe, Players);
+        TestTrue(TEXT("重新受击换人后只累计新射手的第一步丢失"), Other->Target() == Player &&
+            Other->Phase() == P::Chase && Probe.LostSteps == 1 && !Probe.Navigation.Waiting());
+        Fence->DestroyComponent();
+        const FVector BeforeDrift = Other->GetActorLocation();
+        auto& Task = Probe.Navigation.Task.Emplace();
+        Task.Stamp = {AI->Scene, 0, 0, Other, Other->Encounter(), ++Probe.Navigation.LastRequestId,
+            GH::AI::FPlayerRef{Player, Player->Actions().Life()}};
+        Task.Anchor = {GH::AI::EWildGoal::Bite, Player->GetActorLocation(), GH::Debug::Read(World, EGHParam::WildBite)};
+        Task.HomeCm = Probe.Home;
+        Task.LeashCm = GH::Debug::Read(World, EGHParam::WildLeash);
+        Task.State.Set<GH::AI::FFollowing>({{Task.Anchor.CenterCm}});
+        Player->SetActorLocation(Bottom - FVector(0,700,0));
+        AI->Simulate(Probe, Players);
+        TestTrue(TEXT("射手移出旧路径时保留最新目击，过期动作不修改丢失步数"),
+            !Probe.Navigation.Task && Other->GetActorLocation().Equals(BeforeDrift) && Probe.LostSteps == 1 &&
+            Other->LastKnown && *Other->LastKnown == Player->GetActorLocation());
+        ++Other->FocusLife;
+        Other->SetPhase(P::Chase, Player);
+        TestTrue(TEXT("同一角色换代也清除记忆"), !Other->LastKnown && !Other->ProvokedUntil);
+        Other->HealAfter.Reset();
+        Other->SetPhase(P::Roam);
+
+        // 两名射手争夺最后一击。只提前毒跳的截止时刻，不推进世界或其它计时器。
+        auto* Poisoned = World->SpawnActor<AGHWildBeast>(Bottom + FVector(500,0,0), FRotator::ZeroRotator);
+        if (!TestNotNull(TEXT("创建毒箭目标"), Poisoned)) return false;
+        int32 Defeats = 0, DirectHits = 0;
+        AGHPlanetCharacter* Winner = nullptr;
+        ON_SCOPE_EXIT
+        {
+            Poisoned->DirectHit.Unbind();
+            Poisoned->Defeated.Unbind();
+            Poisoned->Destroy();
+        };
+        Poisoned->DirectHit.BindLambda([&](AGHWildBeast&, AGHPlanetCharacter&) { ++DirectHits; });
+        Poisoned->Defeated.BindLambda([&](AGHWildBeast&, AGHPlanetCharacter& Killer)
+        {
+            ++Defeats;
+            Winner = &Killer;
+        });
+        const auto PoisonShot = [&](AGHPlanetCharacter& Shooter, int32 Shot, int32 OverdueMs)
+        {
+            const FGHArrowEffect Effect{FGHArrowEffect::EKind::Poison, 100, 1000, 100, 1};
+            Poisoned->RangedHit(Shooter, Poisoned->GetActorLocation(), 1, Shot, EGHImpactSource::Arrow,
+                FVector::ForwardVector, false, Effect);
+            if (Poisoned->Poisons.Num() != 1) return false;
+            auto& Status = Poisoned->Poisons[0];
+            Status.NextMs = Status.StartMs - OverdueMs;
+            Status.StartMs = FMath::Max<int64>(0, Status.NextMs - Effect.IntervalMs);
+            return Status.NextMs > Status.StartMs;
+        };
+        if (!TestTrue(TEXT("首箭的毒跳与会话清除同刻"), PoisonShot(*Second, 1, 0))) return false;
+        Second->CancelActions();
+        TestTrue(TEXT("射手会话失效时移除毒跳，不结算伤害"), Poisoned->SettlePoison() &&
+            Poisoned->Poisons.IsEmpty() && Poisoned->Health() == Poisoned->HealthLimit() - 1 && !Defeats);
+        if (!TestTrue(TEXT("另一名射手的毒跳已早于直击一毫秒"), PoisonShot(*Player, 2, 1))) return false;
+        Poisoned->RangedHit(*Second, Poisoned->GetActorLocation(), Poisoned->Health(), 3,
+            EGHImpactSource::Arrow, FVector::ForwardVector, false);
+        Poisoned->AdvancePoison();
+        TestTrue(TEXT("毒跳先于下一支致命箭结算，不补记贡献或重复击败"), DirectHits == 2 && Defeats == 1 && Winner == Player &&
+            Poisoned->Phase() == P::Down && !Poisoned->Health() && Poisoned->Poisons.IsEmpty());
+    }
     UGHWildlife::FWalker Pit;
     Pit.Beast = Other;
     Pit.Home = Origin + FVector(0,0,395);
@@ -218,7 +424,6 @@ bool FGHWildFightTest::RunTest(const FString&)
     Player->SetActorLocation(Origin + FVector(1800,0,0));
     Other->PhaseStart -= 15.;
     for (int32 I = 0; I < 20; ++I) PitTick();
-    const FVector Bottom = Origin - FVector(0,0,5);
     TestTrue(TEXT("回程超时仍在坑底，活体不能换点"), Other->GetActorLocation().Equals(Bottom,.1) &&
         Other->Phase() == P::Return && !AI->Place(Pit,0,nullptr));
 
@@ -254,7 +459,7 @@ bool FGHWildFightTest::RunTest(const FString&)
     PitTick();
     TestTrue(TEXT("深坑内仍能原地自卫"), Other->Phase() == P::Windup && Other->Target() == Player &&
         Other->GetActorLocation().Equals(Bottom,.1));
-    Other->CommitHit(*Player, 0, false);
+    Hit(*Other, Other->Health(), EGHImpactSource::Melee);
     TestTrue(TEXT("分别采用各自怪物行的刷新时间"), Other->PhaseDuration == 18. && Beast->PhaseDuration == 12.);
     return true;
 }

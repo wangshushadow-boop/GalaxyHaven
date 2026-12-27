@@ -286,10 +286,13 @@ bool FGHHomeSceneTest::RunTest(const FString&)
     auto* State = World->GetGameState<AGHGalaxyGameState>();
     if (!TestNotNull(TEXT("存在权威游戏状态"), State) ||
         !TestNull(TEXT("不占用已有家园"), State->Home().Scene())) return false;
-    TestTrue(TEXT("提供共享星球参数"), State->GetChart().Home.Id == TEXT("H1") && State->GetChart().Home.DiameterM == 200);
+    const auto& Generation = State->GetChart().Generation;
+    TestTrue(TEXT("提供共享星球参数"), Generation.PlanetId == TEXT("H1") && Generation.DiameterM == 200);
     TestEqual(TEXT("仅有公共星球"), State->GetChart().Planets.Num(), 25);
 
     if (!TestTrue(TEXT("服务端有地形数据"), State->Home().HomeTerrain.IsValid())) return false;
+    const auto FreshTerrain = FHomeTerrain::Create(Generation);
+    if (!TestTrue(TEXT("按本局描述重建天然地形"), FreshTerrain.IsValid())) return false;
     const auto SavedTerrain = State->Home().HomeTerrain;
     const auto SavedPieces = MoveTemp(State->Structures().HomePieces);
     const auto SavedBuildings = MoveTemp(State->Structures().Buildings);
@@ -319,7 +322,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
         return true;
     };
     State->Home().InitialSurfaceCRC.Reset();
-    State->Home().HomeTerrain = MakeShared<FHomeTerrain>(State->GetChart().TerrainSeed, State->GetChart().Home.DiameterM);
+    State->Home().HomeTerrain = FreshTerrain;
 
     // 未生成完就离开。迟到的异步结果不能覆盖重新打开的场景。
     TWeakObjectPtr<AGHHomeScene> First = State->Home().Open();

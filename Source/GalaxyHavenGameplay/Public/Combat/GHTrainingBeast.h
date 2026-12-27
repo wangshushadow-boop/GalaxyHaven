@@ -6,8 +6,10 @@
 #include "Journey/GHQuestCatalog.h"
 #include "GHTrainingBeast.generated.h"
 
+class AController;
 class AGHPlanetCharacter;
 class UGHBeastBrain;
+enum class EGHResult : uint8;
 
 UENUM()
 enum class EGHBeastPhase : uint8 { Idle, Alert, Windup, Strike, Recover, Down };
@@ -21,14 +23,13 @@ class GALAXYHAVENGAMEPLAY_API AGHTrainingBeast : public AGHBeast
 public:
     int32 HealthLimit() const { return LifeHealth; }
     AGHTrainingBeast();
-    static AGHTrainingBeast* SpawnNear(AGHPlanetCharacter& Character, int32 Id = GH::Quests::DefaultMonster);
     int32 MonsterId() const { return DefinitionId; }
     bool ChangeMonster(int32 Id);
     EGHBeastPhase Phase() const { return CurrentPhase; }
     virtual bool CanReach(const AGHPlanetCharacter& Character) const override;
-    virtual bool CanReceiveArrow(const AGHPlanetCharacter& Shooter) const override;
+    virtual bool CanReceiveArrow(const AGHPlanetCharacter& Shooter, const FGHTrainingEncounter* Training) const override;
     int32 Counterattacks() const { return VolleyCount; }
-    FGHTrainingSnapshot CounterRules() const;
+    virtual FGHCounterInput CounterInput() const override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
 
     DECLARE_MULTICAST_DELEGATE_TwoParams(FOnDefeated, AGHTrainingBeast&, const TArray<AGHPlanetCharacter*>&);
@@ -43,18 +44,22 @@ private:
     // 首次生成及复活由服务端按怪物目录填入，再与本次生命一起同步。
     UPROPERTY(Replicated) int32 LifeHealth = 0;
     friend class FGHTrainingTest;
+    friend class AGHFieldStation;
     friend struct FGHDebugCommands;
     friend struct FGHBeastTask;
     friend struct FGHBeastCondition;
     friend class UGHActions;
-    virtual void ApplyHit(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit,
-        EGHImpactSource Source) override;
+    static EGHResult SpawnNear(AGHPlanetCharacter& Character, int32 Id, int32 InitialEncounter, AGHTrainingBeast*& OutBeast);
+    bool TickBrain(float DeltaSeconds);
+    virtual void RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged) override;
+    virtual void NotifyDefeat(AGHPlanetCharacter& Killer) override;
     virtual void ApplyRangedReaction(FVector Direction, uint8 Tier) override;
     double StaggerUntil = 0.;
     void SensePlayers();
     const FGHMonsterDefinition* Definition() const;
     void StartWarning();
     TOptional<FGHTrainingSnapshot> Warning;
+    bool bResolvingVolley = false;
     void Retaliate();
     void Respawn();
     virtual void BeginPlay() override;
@@ -71,13 +76,18 @@ private:
     TWeakObjectPtr<AGHPlanetCharacter> Focus;
     struct FParticipant
     {
+        FParticipant(AGHPlanetCharacter& Character, bool bMeleeHit);
         TWeakObjectPtr<AGHPlanetCharacter> Pawn;
+        TWeakObjectPtr<AController> Controller;
         int32 Life;
-        // 同一生命只登记一次。近战须持续在场，弓箭和枪械按远程命中时限保留。
+        // 同一控制者的同一生命只登记一次。近战须持续在场，弓箭和枪械按远程命中时限保留。
         bool bMelee;
         double RangedUntil = 0.;
         AGHPlanetCharacter* Get() const;
-        bool operator==(const FParticipant& Other) const { return Pawn == Other.Pawn && Life == Other.Life; }
+        bool operator==(const FParticipant& Other) const
+        {
+            return Pawn == Other.Pawn && Controller == Other.Controller && Life == Other.Life;
+        }
     };
     TArray<FParticipant> Participants;
     TArray<FParticipant> Targets;

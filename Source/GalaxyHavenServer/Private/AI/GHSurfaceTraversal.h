@@ -1,0 +1,48 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Misc/TVariant.h"
+
+class UWorld;
+
+namespace GH::AI
+{
+    struct FWildCostStep;
+    inline constexpr double WildClearance = 54.;
+    inline constexpr double WildLookAhead = 40.;
+    inline constexpr double MaxSampleInterval = 30.;
+    inline constexpr double MaxStepHeight = 30.;
+
+    struct FTraversalContext
+    {
+        UWorld& World;
+        FVector HomeCm;
+        double LeashCm;
+        double ClearanceCm = WildClearance;
+        FWildCostStep* Cost = nullptr;
+    };
+
+    enum class ESurfaceUse : uint8 { Plan, Walk, Push };
+
+    struct FSurfaceSegment
+    {
+        FVector EndCm;
+        double LengthCm; // 沿各支撑点累计的三维长度
+    };
+
+    enum class ETraceFailure : uint8 { Invalid, NoSupport, StepHeight, Leash, Blocked };
+    struct FTraceFailure
+    {
+        ETraceFailure Reason;
+        double PrefixCm; // 只有整步高差超限时，普通行走才可重验较短的前缀
+    };
+    using FTraceResult = TVariant<FSurfaceSegment, FTraceFailure>;
+
+    bool Ground(UWorld& World, const FVector& Up, double Start, double End, FVector& Point, double MinUp = .88);
+
+    // 同一径向的位移为零，目标径向与当前切面无交点时返回空值。
+    TOptional<FVector> SurfaceDelta(const FVector& From, const FVector& TargetUp);
+
+    FTraceResult TraceSegment(const FTraversalContext& Context, const FVector& From, const FVector& Forward,
+        double TravelCm, ESurfaceUse Use);
+}

@@ -1,4 +1,5 @@
 #include "Planet/GHPlanetMesh.h"
+#include "Planet/GHEnvironment.h"
 #include "Planet/GHHomeTerrain.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Generators/SphereGenerator.h"
@@ -7,27 +8,32 @@ namespace GH::Planet
 {
     using namespace UE::Geometry;
 
-    static FVector4f Shade(FVector P, FVector Normal, double Radius, Inventory::EResource Material)
+    static FVector4f Shade(FVector P, FVector Normal, const FHomeTerrain& Field, Inventory::EResource Material)
     {
         const FVector Up = P.GetSafeNormal();
-        const double Height = P.Size() - Radius;
+        const double Height = P.Size() - Field.Radius();
         const double Slope = 1 - Up.Dot(Normal);
         const float Grain = FMath::PerlinNoise3D(P * .26) + .5f * FMath::PerlinNoise3D(P * .9);
-        const double H = Height + Grain * .65;
-        // 按高度和坡度混合谷地、草甸、裸岩与雪线，背光侧保留冷色环境光。
+        // 河床与湖盆只给表土染色，洞壁、落石和开采出的矿脉始终按材料着色。
         const auto Mix = [](FLinearColor A, FLinearColor B, double X, double Min, double Max)
         {
             return FMath::Lerp(A, B, float(FMath::SmoothStep(Min, Max, X)));
         };
-        auto Color = Mix(FColor(14, 61, 109), FColor(26, 157, 154), H, -6.2, -2.7);
-        Color = Mix(Color, FColor(214, 195, 138), H, -2.7, -1.75);
-        Color = Mix(Color, FColor(55, 126, 78), H, -1.85, -.55);
-        Color = Mix(Color, FColor(153, 173, 82), H, -.4, 3.5);
         const auto Rock = Mix(FColor(79, 66, 60), FColor(184, 155, 120), Grain, -.6, .6);
-        Color = Mix(Color, Rock, H + Slope * 9, 3.5, 7);
-        Color = Mix(Color, Rock, Slope, .17, .48);
-        Color = Mix(Color, FColor(234, 247, 255), H - Slope * 5, 8, 11);
-        Color = Mix(Color, Rock, -Height, 7, 11);
+        auto Color = Rock;
+        if (Material == Inventory::Soil)
+        {
+            const auto Climate = Field.Environment(Up);
+            const double Moisture = Climate.Moisture + Grain * .09;
+            Color = Mix(FColor(205, 151, 87), FColor(165, 175, 80), Moisture, .14, .43);
+            Color = Mix(Color, FColor(53, 122, 77), Moisture, .38, .80);
+            Color = Mix(Color, FColor(230, 241, 239), -Climate.TemperatureC, -2., 5.);
+            const double Bed = FMath::Max(Climate.River, Climate.Lake);
+            Color = Mix(Color, FColor(204, 189, 135), Bed, .04, .32);
+            Color = Mix(Color, FColor(42, 133, 131), Bed, .22, .73);
+            Color = Mix(Color, FColor(28, 79, 116), Climate.Lake, .59, 1.);
+            Color = Mix(Color, Rock, Slope, .14, .43);
+        }
         if (Material == Inventory::IronOre)
             Color = Mix(FColor(66,82,115), FColor(193,227,251), Grain, -.5, .5);
         else if (Material == Inventory::CopperOre)
@@ -51,7 +57,7 @@ namespace GH::Planet
             const FVector P = Mesh.GetVertex(I) * .01 + FVector(Origin);
             const FVector Normal(Normals->GetElement(I));
             const auto Material = bGround ? Field.SurfaceMaterial(P, Normal) : Inventory::ResourceCount;
-            Colors->AppendElement(Shade(P, Normal, Field.Radius(), Material));
+            Colors->AppendElement(Shade(P, Normal, Field, Material));
         }
         for (int32 I : Mesh.TriangleIndicesItr()) Colors->SetTriangle(I, Mesh.GetTriangle(I));
     }

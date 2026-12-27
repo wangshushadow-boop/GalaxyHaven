@@ -1,11 +1,9 @@
 #include "Planet/GHWildlife.h"
-#include "Components/PrimitiveComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Galaxy/GHGalaxyGameState.h"
-#include "Rewards/GHQuestRewards.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHHomeTerrain.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -15,26 +13,21 @@
 namespace
 {
     using GH::Planet::HomeCenter;
-    constexpr float StepSeconds = .1f;
+    using GH::AI::Ground;
+    using GH::AI::WildClearance;
+    using GH::AI::EPathReject;
+    using GH::AI::FWildCostStep;
+    using GH::AI::FWildCostTimer;
     constexpr double Height = AGHWildBeast::BodyHeight;
-    constexpr double Clearance = 54.;
+    constexpr double CautiousCommitSeconds = 2.;
     using Phase = EGHWildPhase;
+    using GH::AI::EStep;
+    using GH::AI::EWildOp;
 
     float PatrolSpeed(const UWorld* World, FRandomStream& Random)
     {
         return Random.FRandRange(float(GH::Debug::Read(World, EGHParam::WildSpeedLow)),
             float(GH::Debug::Read(World, EGHParam::WildSpeedHigh)));
-    }
-
-    // 沿当地径向投影。只认有碰撞的地表，不把屋顶、角色或坠落的岩块当作地面。
-    bool Ground(UWorld& World, const FVector& Up, double Start, double End, FVector& Point, double MinUp = .88)
-    {
-        FHitResult Hit;
-        if (!World.LineTraceSingleByObjectType(Hit, HomeCenter + Up * Start, HomeCenter + Up * End,
-            FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(WildGround), true)) ||
-            !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) || Hit.ImpactNormal.Dot(Up) < MinUp) return false;
-        Point = Hit.ImpactPoint + Up * Height;
-        return true;
     }
 }
 
@@ -53,50 +46,75 @@ void UGHWildlife::Start()
     if (!Home || !Home->IsReady() || Scene.IsValid()) return;
     const int32 SpeciesCount = State->Catalogs().Quests().WildMonsterIds.Num();
     if (!SpeciesCount) return;
+    FieldHunt.Start(State->Catalogs().Quests().FieldRules);
     Scene = Home;
     Home->OnDestroyed.AddDynamic(this, &ThisClass::Stop);
     Radius = State->Home().Terrain()->Radius() * 100.;
     Random.Initialize(int32(FGuid::NewGuid().A));
-    const FGuid Seed = FGuid::NewGuid();
-    LootSeed = (uint64(Seed.A) << 32) | Seed.B;
     FirstSpecies = Random.RandRange(0, SpeciesCount - 1);
+    auto AdvanceStep = &ThisClass::Advance;
     bTrace = FParse::Param(FCommandLine::Get(), TEXT("GHTraceWildlife"));
+#if !UE_BUILD_SHIPPING
+    FParse::Value(FCommandLine::Get(), TEXT("GHTraceWildDecision="), TraceNumber);
+    LastDecision.Reset();
+#endif
 #if WITH_DEV_AUTOMATION_TESTS
     // 固定靶场必须排除随机游荡的兽进入弹道或近战选敌范围。野外实战使用独立场景。
     if (FParse::Param(FCommandLine::Get(), TEXT("GHArcheryRange"))) return;
     bPeaceful = FParse::Param(FCommandLine::Get(), TEXT("GHWildPeace"));
     bFightTest = FParse::Param(FCommandLine::Get(), TEXT("GHWildCombatTest"));
     bArcheryTest = FParse::Param(FCommandLine::Get(), TEXT("GHWildArchery"));
+    if (FParse::Param(FCommandLine::Get(), TEXT("GHPackHunt")))
+    {
+        Pack.Start(*Home, 1);
+        NextAssignment = 0.;
+    }
+    bFieldTargets = FieldHunt.TracksAssists() && FParse::Param(FCommandLine::Get(), TEXT("GHFieldTargets"));
     Warmup = 0;
-    if (bFightTest || bArcheryTest)
+    if (bFightTest || bArcheryTest || Pack.IsActive() || bFieldTargets)
     {
         FirstSpecies = 0;
         Random.Initialize(426);
     }
+    bool bTracing = bTrace;
+#if !UE_BUILD_SHIPPING
+    bTracing |= TraceNumber > 0;
 #endif
-    GetWorld()->GetTimerManager().SetTimer(Timer, this, &ThisClass::Advance, StepSeconds, true);
-}
-
-void UGHWildlife::OnDefeated(AGHWildBeast& Beast, AGHPlanetCharacter& Killer)
-{
-    const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* PC = Killer.GetController();
-    auto* Session = PC ? PC->FindComponentByClass<UGHJourney>() : nullptr;
-    const auto* Identity = Killer.GetPlayerState();
-    if (!Game || !Identity || !Session || PC->GetPawn() != &Killer || DefeatSerial == MAX_int32) return;
-    // 各只野兽的生命代次会重复，按本世界内的击败次序分配独立票号。
-    if (FGHQuestRewards::GrantDefeat(*Session, Game->Catalogs().Quests(), Beast.MonsterId(),
-        ++DefeatSerial, Identity->GetPlayerId(), LootSeed, true))
-        PC->ForceNetUpdate();
+    if (!CostRun.Configure(bPeaceful || bFightTest || bArcheryTest || Pack.IsActive() ||
+        FieldHunt.TracksAssists() || bTracing)) return;
+    if (CostRun.Count) AdvanceStep = &ThisClass::AdvanceCost;
+#endif
+    GetWorld()->GetTimerManager().SetTimer(Timer, this, AdvanceStep, float(StepSeconds), true);
 }
 
 void UGHWildlife::Stop(AActor* DestroyedScene)
 {
     GetWorld()->GetTimerManager().ClearTimer(Timer);
     for (const auto& Walker : Herd)
-        if (Walker.Beast.IsValid()) Walker.Beast->Destroy();
+    {
+        if (auto* Beast = Walker.Beast.Get())
+        {
+            if (Walker.Permit) Beast->SetPhase(Phase::Return);
+            Beast->WindupEnded.Unbind();
+            Beast->DirectHit.Unbind();
+            Beast->Defeated.Unbind();
+            Beast->Destroy();
+        }
+    }
     Herd.Reset();
+    Pack.Reset();
+    FieldHunt.Stop();
+#if WITH_DEV_AUTOMATION_TESTS
+    PackTarget.Reset();
+    if (CostRun.Count) CostRun.Reset(*GetWorld());
+#endif
     Scene.Reset();
+}
+
+UGHWildlife::FWalker* UGHWildlife::FindWalker(const AGHWildBeast& Beast)
+{
+    const int32 Index = Beast.GetNumber() - 1;
+    return Herd.IsValidIndex(Index) && Herd[Index].Beast.Get() == &Beast ? &Herd[Index] : nullptr;
 }
 
 bool UGHWildlife::Clear(const FVector& Point, const AGHWildBeast* Self, double Spacing) const
@@ -104,8 +122,9 @@ bool UGHWildlife::Clear(const FVector& Point, const AGHWildBeast* Self, double S
     for (const auto& Walker : Herd)
     {
         const auto* Other = Walker.Beast.Get();
-        if (Other && Other != Self && FVector::DistSquared(Point, Other->GetActorLocation()) < Spacing * Spacing)
-            return false;
+        if (!Other || Other == Self) continue;
+        if (Cost) ++Cost->Spacing;
+        if (FVector::DistSquared(Point, Other->GetActorLocation()) < Spacing * Spacing) return false;
     }
     return true;
 }
@@ -115,16 +134,24 @@ bool UGHWildlife::Place(FWalker& Walker, int32 Index, const APawn* Near)
     auto* Beast = Walker.Beast.Get();
     if (Beast && Beast->Health() > 0) return false;
     auto& World = *GetWorld();
+    const auto* Game = World.GetGameState<AGHGalaxyGameState>();
+    if (!Game || Game->Catalogs().Quests().WildMonsterIds.IsEmpty()) return false;
+    const auto Field = Game->Home().Terrain();
+    if (!Field) return false;
     for (int32 Attempt = 0; Attempt < 32; ++Attempt)
     {
+        // 新领地在全球采样，死亡复活只在原领地选点。
         FVector Up = Random.VRand();
-        // 首批两只优先出现在首位玩家附近。周围没有空地时继续在全球采样。
         if (Beast)
-        {
-            // 只有死亡复活时才在原领地重新选点。
             Up = (Walker.Home - HomeCenter + Up * (Attempt * 40.)).GetSafeNormal();
-        }
 #if WITH_DEV_AUTOMATION_TESTS
+        else if ((Walker.bInPack || bFieldTargets) && Near)
+        {
+            const double Offset = ((Attempt + 1) / 2) * (Attempt % 2 ? 11.25 : -11.25);
+            const double Yaw = (Index == 0 ? -90. : 35.) + Offset;
+            const FVector Forward = Near->GetActorForwardVector().RotateAngleAxis(Yaw, Near->GetActorUpVector());
+            Up = (Near->GetActorLocation() - HomeCenter + Forward * 750.).GetSafeNormal();
+        }
         else if (bArcheryTest && Near)
         {
             // 从角色前方向两侧寻找约 21 米外的可见落点，保留实际地表、遮挡和飞行时间。
@@ -132,23 +159,26 @@ bool UGHWildlife::Place(FWalker& Walker, int32 Index, const APawn* Near)
             const FVector Forward = Near->GetActorForwardVector().RotateAngleAxis(Yaw, Near->GetActorUpVector());
             Up = (Near->GetActorLocation() - HomeCenter + Forward * 2150.).GetSafeNormal();
         }
+        else if (bFightTest && Near)
+            Up = (Near->GetActorLocation() - HomeCenter - Near->GetActorRightVector() * 700.).GetSafeNormal();
 #endif
-        else if (Near && Attempt < 16)
-        {
-            const FVector Side = Near->GetActorForwardVector().RotateAngleAxis(
-                Random.FRandRange(-75.f, 75.f), Near->GetActorUpVector());
-            Up = (Near->GetActorLocation() - HomeCenter + Side * Random.FRandRange(1200.f, 2200.f)).GetSafeNormal();
-#if WITH_DEV_AUTOMATION_TESTS
-            if (bFightTest && Index == 0)
-                Up = (Near->GetActorLocation() - HomeCenter - Near->GetActorRightVector() * 700.).GetSafeNormal();
-#endif
-        }
         FVector Point;
-        if (!Ground(World, Up, Radius + 2000., Radius - 1800., Point) || !Clear(Point, Beast, Beast ? 210. : 800.)) continue;
+        const double Floor = Radius + Field->SurfaceHeight(Up) * 100.;
+        if (!Ground(World, Up, (Field->OuterRadius() + 1.) * 100., Floor - 200., Point)) continue;
+        // 只有自动化靶场显式指定相对站位。常规出生和复活都避开台地、通路与洞口。
+        if (!Near && Field->IsReserved((Point - HomeCenter - Up * Height) / 100.)) continue;
+        if (!Clear(Point, Beast, Beast ? 210. : 800.)) continue;
         if (World.OverlapBlockingTestByChannel(Point, FQuat::Identity, ECC_Pawn,
-            FCollisionShape::MakeSphere(Clearance), FCollisionQueryParams(SCENE_QUERY_STAT(WildSpawn), true))) continue;
+            FCollisionShape::MakeSphere(WildClearance), FCollisionQueryParams(SCENE_QUERY_STAT(WildSpawn), true))) continue;
         FVector Heading = Random.VRand();
 #if WITH_DEV_AUTOMATION_TESTS
+        if (Walker.bInPack && Near)
+        {
+            const FVector Eye = Near->GetActorLocation() + Near->GetActorUpVector() * 50.;
+            if (World.LineTraceTestByChannel(Eye, Point, ECC_Visibility,
+                FCollisionQueryParams(SCENE_QUERY_STAT(PackHuntSpawn), true, Near))) continue;
+            Heading = Near->GetActorLocation() - Point;
+        }
         if (bArcheryTest && Near)
         {
             const FVector Start = Near->GetActorLocation() + Near->GetActorUpVector() * 40.;
@@ -174,14 +204,21 @@ bool UGHWildlife::Place(FWalker& Walker, int32 Index, const APawn* Near)
         const auto Facing = FRotationMatrix::MakeFromZX(Up, Heading).Rotator();
         if (!Beast)
         {
-            const auto* Game = World.GetGameState<AGHGalaxyGameState>();
-            if (!Game || Game->Catalogs().Quests().WildMonsterIds.IsEmpty()) return false;
             const auto& Species = Game->Catalogs().Quests().WildMonsterIds;
             const FTransform Transform(Facing, Point);
             Beast = World.SpawnActorDeferred<AGHWildBeast>(AGHWildBeast::StaticClass(), Transform);
             if (!Beast) return false;
             Beast->Number = uint8(Index + 1);
             Beast->DefinitionId = Species[(FirstSpecies + Index) % Species.Num()];
+#if WITH_DEV_AUTOMATION_TESTS
+            if (Walker.bInPack || bFieldTargets) Beast->DefinitionId = 6101;
+#endif
+            bool bWatchWindup = Walker.bInPack;
+#if !UE_BUILD_SHIPPING
+            bWatchWindup |= TraceNumber == Beast->GetNumber();
+#endif
+            if (bWatchWindup) Beast->WindupEnded.BindUObject(this, &ThisClass::OnWindupEnded);
+            if (FieldHunt.TracksAssists()) Beast->DirectHit.BindUObject(this, &ThisClass::OnDirectHit);
             Beast->Defeated.BindUObject(this, &ThisClass::OnDefeated);
             Beast->FinishSpawning(Transform);
             if (!IsValid(Beast)) return false;
@@ -197,8 +234,9 @@ bool UGHWildlife::Place(FWalker& Walker, int32 Index, const APawn* Near)
             Beast->LifeHealth = Species->Health;
             Beast->SetPhase(Phase::Roam);
         }
+        Walker.Encounter.Open(Beast->Encounter());
+        Walker.ResetPursuit();
         Walker.FallSpeed = 0.;
-        Walker.LostSteps = 0;
         Walker.Steps = Random.RandRange(30, 75);
         Walker.Speed = PatrolSpeed(&World, Random);
         Walker.Turn = 0.;
@@ -215,27 +253,6 @@ bool UGHWildlife::Place(FWalker& Walker, int32 Index, const APawn* Near)
     return false;
 }
 
-// 游荡、追击和回程都沿当地切平面前进，每一步使用实际地表和前方碰撞。
-bool UGHWildlife::Step(FWalker& Walker, FVector Forward, double Stride, bool bPush)
-{
-    auto& Beast = *Walker.Beast.Get();
-    const FVector Start = Beast.GetActorLocation();
-    const double Distance = FVector::Dist(Start, HomeCenter) - Height;
-    const FVector NextUp = (Start - HomeCenter + Forward * Stride).GetSafeNormal();
-    FVector Next;
-    if (!Ground(*GetWorld(), NextUp, Distance + 30., Distance - 30., Next)) return false;
-    // 射手可在领地外激怒野怪，但追击和绕障都不能越界。调小领地后仍允许回程。
-    const double Limit = FMath::Square(GH::Debug::Read(GetWorld(), EGHParam::WildLeash));
-    if (FVector::DistSquared(Next, Walker.Home) > FMath::Max(Limit, FVector::DistSquared(Start, Walker.Home)) ||
-        !Clear(Next, &Beast, 210.) ||
-        GetWorld()->SweepTestByChannel(Start, bPush ? Next : Next + Forward * 40., FQuat::Identity, ECC_Pawn,
-            FCollisionShape::MakeSphere(Clearance), FCollisionQueryParams(SCENE_QUERY_STAT(WildStep), true)))
-        return false;
-    const FVector Facing = bPush ? Beast.GetActorForwardVector() : Forward;
-    Beast.SetActorLocationAndRotation(Next, FRotationMatrix::MakeFromZX(NextUp, Facing).ToQuat());
-    return true;
-}
-
 // 按累计进度补齐本步。首个 AI 更新跨过整个硬直时也只移动一次。
 bool UGHWildlife::AdvancePush(FWalker& Walker, double Now)
 {
@@ -244,12 +261,17 @@ bool UGHWildlife::AdvancePush(FWalker& Walker, double Now)
     if (!Beast.StaggerUntil || Push.Encounter != Beast.Encounter()) return false;
     const double T = FMath::Clamp((Now - Push.Started) / (Beast.StaggerUntil - Push.Started), 0., 1.);
     const double Goal = Push.Distance * T * (2. - T);
+    const GH::AI::FTraversalContext Surface{*GetWorld(), Walker.Home,
+        GH::Debug::Read(GetWorld(), EGHParam::WildLeash), WildClearance, Cost};
     while (Goal - Push.Moved > UE_KINDA_SMALL_NUMBER)
     {
         const FVector Up = (Beast.GetActorLocation() - HomeCenter).GetSafeNormal();
         const FVector Direction = FVector::VectorPlaneProject(Push.Direction, Up).GetSafeNormal();
         const double Length = FMath::Min(Push.Step, Goal - Push.Moved);
-        if (Direction.IsNearlyZero() || !Step(Walker, Direction, Length, true))
+        const auto Step = ProbeMove(Surface, Beast, Direction, Length, GH::AI::ESurfaceUse::Push);
+        const bool bMoved = Step && GH::AI::CommitStep(Beast, *Step);
+        if (!IsValid(&Beast) || !Beast.StaggerUntil || Push.Encounter != Beast.Encounter()) return true;
+        if (!bMoved)
         {
             UE_LOG(LogTemp, Verbose, TEXT("GHControl blocked id=%d moved=%.1f"), Beast.GetNumber(), Push.Moved);
             Push.Distance = 0.;
@@ -265,17 +287,6 @@ bool UGHWildlife::AdvancePush(FWalker& Walker, double Now)
     return false;
 }
 
-bool UGHWildlife::Approach(FWalker& Walker, FVector Goal, double Stride)
-{
-    auto& Beast = *Walker.Beast.Get();
-    const FVector Up = Beast.GetActorUpVector();
-    const FVector Direction = FVector::VectorPlaneProject(Goal - Beast.GetActorLocation(), Up).GetSafeNormal();
-    if (Direction.IsNearlyZero()) return false;
-    for (double Angle : {0., 40., -40., 75., -75.})
-        if (Step(Walker, Direction.RotateAngleAxis(Angle, Up), Stride)) return true;
-    return false;
-}
-
 void UGHWildlife::Walk(FWalker& Walker)
 {
     auto& Beast = *Walker.Beast.Get();
@@ -286,7 +297,12 @@ void UGHWildlife::Walk(FWalker& Walker)
 
     // 每步重新建立切平面，跨越极点时沿用上一步的前向。转大弯时先原地转身。
     const double Stride = FMath::Abs(Walker.Turn) > 30. ? 0. : Walker.Speed * StepSeconds;
-    if (Step(Walker, Forward, Stride))
+    const GH::AI::FTraversalContext Surface{*GetWorld(), Walker.Home,
+        GH::Debug::Read(GetWorld(), EGHParam::WildLeash), WildClearance, Cost};
+    const auto Step = ProbeMove(Surface, Beast, Forward, Stride);
+    const bool bMoved = Step && GH::AI::CommitStep(Beast, *Step);
+    if (!IsValid(&Beast) || Beast.Phase() != Phase::Roam) return;
+    if (bMoved)
     {
         if (--Walker.Steps <= 0)
         {
@@ -304,14 +320,102 @@ void UGHWildlife::Walk(FWalker& Walker)
 void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*> Players)
 {
     auto& Beast = *Walker.Beast.Get();
-    const double Now = GetWorld()->GetTimeSeconds();
+    FStepContext Frame{Walker, Beast, Players, GetWorld()->GetTimeSeconds(), Cost ? &Cost->Sight : nullptr};
+    Walker.SyncTarget();
+    if (Beast.StaggerUntil) Walker.Navigation.Reset();
+    if (Beast.bReconsiderTactic || Beast.StaggerUntil || (Walker.CommitUntil && Frame.Now >= Walker.CommitUntil))
+    {
+        Walker.ClearChoice();
+        Beast.bReconsiderTactic = false;
+    }
+    if (AdvanceBody(Frame)) return;
+
+    Frame.Leash = GH::Debug::Read(GetWorld(), EGHParam::WildLeash);
+    Frame.BiteRange = GH::Debug::Read(GetWorld(), EGHParam::WildBite);
+    if (Beast.Phase() != Phase::Roam && Beast.Phase() != Phase::Return)
+    {
+        if (!KeepTarget(Frame)) return;
+        if (Beast.StaggerUntil)
+        {
+            if (AdvancePush(Walker, Frame.Now))
+            {
+                TraceEvent(Beast, TEXT("Wait"), TEXT("Stagger"), TEXT("Blocked"));
+                return;
+            }
+            // 最后一段击退可能跨过领地或回巢边界，后续攻击与战术必须使用落点重新判断。
+            Frame.SetPosition(Beast.GetActorLocation());
+            if (!KeepTarget(Frame)) return;
+        }
+        if (AdvanceAttack(Frame)) return;
+    }
+
+    Observe(Frame);
+    GH::AI::FWildIntent Intent;
+    {
+        FWildCostTimer Decision(Cost, &FWildCostStep::Decision);
+        const auto& In = Frame.Observation;
+        TOptional<EGHWildChoice> Choice;
+        // 贴身自卫、无可用追踪点及越界等待仍执行原规则，不参与战术选择。
+        if (In.Phase == Phase::Chase && !In.bCanStartBite && In.bCanPursue && In.PursuitPoint)
+        {
+            Choice = SelectTactic(Frame);
+            if (!Choice)
+            {
+                Walker.Navigation.Reset();
+                TraceEvent(Beast, TEXT("SelectTactic"), TEXT("NoChoice"), TEXT("Blocked"));
+                return;
+            }
+        }
+        Intent = GH::AI::DecideWild(In, Choice);
+        if (Walker.bInPack && Intent.Op == EWildOp::Approach)
+        {
+            // 战术和起招资格仍由个体决定。分工只替换这一步的移动目的地，不污染最后目击位置。
+            const auto* Order = Pack.OrderFor(Beast);
+            if (Order && Frame.InTerritory(Order->GoalCm) &&
+                FVector::DistSquared(Frame.Here, Order->GoalCm) > FMath::Square(GH::AI::WildLookAhead))
+            {
+                Intent.Point = Order->GoalCm;
+                Intent.Goal = GH::AI::EWildGoal::Point;
+            }
+        }
+    }
+    const EStep Result = ExecuteWild(Frame, Intent);
+    if (Cost && Result == EStep::Blocked)
+    {
+        ++Cost->Blocked;
+        if (Intent.Op == EWildOp::Approach) ++Cost->ChaseBlocked;
+    }
+#if !UE_BUILD_SHIPPING
+    if (TraceNumber > 0 && IsValid(&Beast) && Beast.GetNumber() == TraceNumber) TraceDecision(Intent, Result, Frame);
+#endif
+    if (Result == EStep::Stale)
+    {
+        // 路线因世界变化失效时，不提前解除原有战术承诺。
+        if (Frame.NavEvent.Reject == EPathReject::None)
+        {
+            Walker.ClearChoice();
+            Walker.Navigation.Reset();
+        }
+    }
+    else if (Intent.Op == EWildOp::Approach || Intent.Op == EWildOp::Hold)
+        ResolvePursuit(Frame, Intent.Op, Result);
+}
+
+// 倒地和失足独占本步，不允许同一步落地再咬人。
+bool UGHWildlife::AdvanceBody(FStepContext& Frame)
+{
+    auto& Beast = Frame.Beast;
+    auto& Walker = Frame.Walker;
+    const double Now = Frame.Now;
     const double Age = Now - Beast.PhaseStart;
     if (Beast.Phase() == Phase::Down)
     {
+        TraceEvent(Beast, TEXT("Wait"), TEXT("Down"), TEXT("Blocked"));
+        Walker.ResetPursuit();
         if (Age >= Beast.PhaseDuration && Beast.Encounter() < MAX_int32 &&
             Now >= Walker.RetryAt && !Place(Walker, Beast.GetNumber() - 1, nullptr))
             Walker.RetryAt = Now + 1.;
-        return;
+        return true;
     }
 
     // 脚下有向上的地表就能站定战斗。出生和迈步仍使用原来的坡度限制。
@@ -319,172 +423,123 @@ void UGHWildlife::Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*>
     const double Floor = FVector::Distance(HomeCenter, Start) - Height;
     FVector Here;
     const FVector Up = (Start - HomeCenter).GetSafeNormal();
-    if (!Ground(*GetWorld(), Up, Floor + 30., Floor - 30., Here, UE_KINDA_SMALL_NUMBER))
+    const double Support = GH::AI::MaxStepHeight;
+    if (!Ground(*GetWorld(), Up, Floor + Support, Floor - Support, Here, UE_KINDA_SMALL_NUMBER))
     {
         // 真正失去支撑时取消本轮扑咬，落地后再重新索敌和预警。
+        TraceEvent(Beast, TEXT("Fall"), TEXT("LostSupport"), TEXT("Interrupted"));
+        Walker.ResetPursuit();
         if (Beast.Phase() != Phase::Return) Beast.SetPhase(Phase::Return);
-        Walker.LostSteps = 0;
         // 只沿当地重力向下找第一层地面。陡壁、坑底和无法行走的位置都不能触发换点。
         FHitResult Below;
-        if (Floor > 0. && GetWorld()->LineTraceSingleByObjectType(Below, HomeCenter + Up * (Floor + 30.), HomeCenter,
+        if (Floor > 0. && GetWorld()->LineTraceSingleByObjectType(Below, HomeCenter + Up * (Floor + Support), HomeCenter,
             FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(WildFall), true)))
         {
-            const double Gap = Below.Distance - 30.;
+            const double Gap = Below.Distance - Support;
             if (!Below.bStartPenetrating && Gap > .1)
             {
                 const double Gravity = FMath::Abs(GetWorld()->GetGravityZ());
                 const double Drop = (Walker.FallSpeed + .5 * Gravity * StepSeconds) * StepSeconds;
                 Walker.FallSpeed = Drop >= Gap ? 0. : Walker.FallSpeed + Gravity * StepSeconds;
                 Beast.SetActorLocation(Start - Up * FMath::Min(Gap, Drop));
-                return;
+                return true;
             }
         }
         Walker.FallSpeed = 0.;
-        return;
+        return true;
     }
     Walker.FallSpeed = 0.;
     if (!Here.Equals(Start, .1)) Beast.SetActorLocation(Here);
-    const double FromHome = FVector::Distance(Here, Walker.Home);
-    const double Leash = GH::Debug::Read(GetWorld(), EGHParam::WildLeash);
-    const double BiteRange = GH::Debug::Read(GetWorld(), EGHParam::WildBite);
-    const auto InTerritory = [&](const FVector& Point)
-    {
-        return FromHome <= Leash && FVector::DistSquared(Walker.Home, Point) <= Leash * Leash;
-    };
-    // 回巢与游荡共用感知。掉进深坑后即使超出领地，也能在原地自卫。
-    const auto FindVisible = [&](double Range)
-    {
-        AGHPlanetCharacter* Best = nullptr;
-        for (auto* Player : Players)
-        {
-            const FVector Point = Player->GetActorLocation();
-            const double Limit = InTerritory(Point) ? Range : FMath::Min(Range, BiteRange);
-            if (!Beast.HasSight(*Player, Limit)) continue;
-            Best = Player;
-            Range = FVector::Distance(Here, Point);
-        }
-        return Best;
-    };
-    if (Beast.Phase() == Phase::Roam || Beast.Phase() == Phase::Return)
-    {
-        if (auto* Best = FindVisible(GH::Debug::Read(GetWorld(), EGHParam::WildDetection)))
-        {
-            Walker.LostSteps = 0;
-            Beast.SetPhase(Phase::Chase, Best);
-            return;
-        }
-    }
-    if (Beast.Phase() == Phase::Return)
-    {
-        if (FromHome < 160.)
-        {
-            Walker.LostSteps = 0;
-            Walker.Turn = Random.FRandRange(-90.f, 90.f);
-            Beast.SetPhase(Phase::Roam);
-        }
-        else Approach(Walker, Walker.Home, GH::Debug::Read(GetWorld(), EGHParam::WildReturn) * StepSeconds);
-        return;
-    }
-    if (Beast.Phase() == Phase::Roam)
-    {
-        if (FromHome > GH::Debug::Read(GetWorld(), EGHParam::WildPatrol)) Beast.SetPhase(Phase::Return);
-        else
-        {
-            // 回巢后只在游荡时每秒恢复上限的 5%，追击和回程花掉的时间不补算。
-            if (Beast.HealAfter && Now >= *Beast.HealAfter)
-            {
-                const int32 Gain = FMath::Max(1, Beast.LifeHealth / 20);
-                Beast.HitPoints = FMath::Min(Beast.HitPoints + Gain, Beast.LifeHealth);
-                if (Beast.HitPoints == Beast.LifeHealth) Beast.HealAfter.Reset();
-                else Beast.HealAfter = Now + 1.;
-            }
-            Walk(Walker);
-        }
-        return;
-    }
-
-    auto* Target = Beast.Target();
-    const bool Provoked = Now < Beast.ProvokedUntil;
-    double LoseRange = GH::Debug::Read(GetWorld(), EGHParam::WildLose);
-    if (Provoked) LoseRange = FMath::Max(LoseRange, GH::Debug::Read(GetWorld(), EGHParam::WildProvokedRange));
-    const bool ValidTarget = IsValid(Target) && Target->IsPlayerControlled() && Target->Health() > 0 &&
-        Target->Actions().Life() == Beast.FocusLife;
-    const bool LocalTarget = ValidTarget && InTerritory(Target->GetActorLocation());
-    const bool CanPursue = LocalTarget || (Provoked && FromHome <= Leash);
-    // 领地外只允许近身自卫。已启动的预警和收招照常结束，避免跨过边界就重置攻击间隔。
-    const double KeepRange = !CanPursue && Beast.Phase() == Phase::Chase ? FMath::Min(LoseRange, BiteRange) : LoseRange;
-    if (!ValidTarget || FVector::DistSquared(Here, Target->GetActorLocation()) > KeepRange * KeepRange)
-    {
-        Walker.LostSteps = 0;
-        Beast.SetPhase(Phase::Return);
-        return;
-    }
-
-    if (Beast.StaggerUntil)
-    {
-        if (AdvancePush(Walker, Now)) return;
-        Here = Beast.GetActorLocation();
-    }
-    const FVector ToPlayer = Target->GetActorLocation() - Here;
-    const bool bVisible = Beast.HasSight(*Target, LoseRange);
-    if (Beast.Phase() == Phase::Windup)
-    {
-        if (Age < Beast.PhaseDuration) return;
-        // 预警期间不换人。命中瞬间按权威位置、遮挡和角色闪避重新结算。
-        if (bVisible && ToPlayer.SizeSquared() <= FMath::Square(Beast.AttackRange))
-        {
-            Target->ReceiveCounterattack(Beast);
-            UE_LOG(LogTemp, Display, TEXT("Wild bite id=%d generation=%d hp=%d"),
-                Beast.GetNumber(), Beast.Encounter(), Target->Health());
-        }
-        Beast.SetPhase(Phase::Recover, Target);
-        return;
-    }
-    if (Beast.Phase() == Phase::Recover)
-    {
-        if (Age >= Beast.PhaseDuration) Beast.SetPhase(Phase::Chase, Target);
-        return;
-    }
-    if (bVisible && ToPlayer.SizeSquared() <= FMath::Square(BiteRange))
-    {
-        Walker.LostSteps = 0;
-        Beast.SetActorRotation(FRotationMatrix::MakeFromZX(Beast.GetActorUpVector(), ToPlayer).ToQuat());
-        Beast.SetPhase(Phase::Windup, Target);
-        return;
-    }
-    // 中箭后短暂失去视线时只向最后一次已知位置靠近，持续遮挡仍按原时限脱战。
-    if (bVisible) Beast.LastKnown = Target->GetActorLocation();
-    const bool Advanced = CanPursue && (bVisible || Provoked) &&
-        Approach(Walker, Beast.LastKnown, GH::Debug::Read(GetWorld(), EGHParam::WildChase) * StepSeconds);
-#if WITH_DEV_AUTOMATION_TESTS
-    if (bArcheryTest)
-        UE_LOG(LogTemp, Display, TEXT("WildArchery chase hp=%d range=%.1f home=%.1f sight=%d advance=%d lost=%d"),
-            Beast.Health(), ToPlayer.Size(), FromHome, bVisible, Advanced, Walker.LostSteps);
-#endif
-    // 受阻不等于丢失目标。转向可见玩家，近身的其他玩家也能触发下一轮预警。
-    if (!Advanced && Players.Num() > 1)
-    {
-        if (auto* Near = FindVisible(BiteRange))
-        {
-            Walker.LostSteps = 0;
-            Beast.SetPhase(Phase::Chase, Near);
-            return;
-        }
-    }
-    if (!Advanced && bVisible)
-        Beast.SetActorRotation(FRotationMatrix::MakeFromZX(Beast.GetActorUpVector(), ToPlayer).ToQuat());
-    if (bVisible && (Advanced || LocalTarget))
-        Walker.LostSteps = 0;
-    else if (++Walker.LostSteps >= 15)
-    {
-        Walker.LostSteps = 0;
-        Beast.SetPhase(Phase::Return);
-    }
+    // 小于防抖阈值时不会修正实体，判达和探步都从实体的实际位置开始。
+    Frame.SetPosition(Beast.GetActorLocation());
+    return false;
 }
 
-void UGHWildlife::Advance()
+TOptional<EGHWildChoice> UGHWildlife::SelectTactic(FStepContext& Frame)
 {
-    if (!Scene.IsValid() || !Scene->IsReady()) return;
+    auto& Walker = Frame.Walker;
+    if (Walker.Choice) return Walker.Choice;
+
+    auto& Beast = Frame.Beast;
+    const auto* Species = Beast.Definition();
+    if (!Species || Beast.HealthLimit() <= 0)
+    {
+        UE_LOG(LogTemp, Error, TEXT("野兽无法选择战术，物种或生命上限无效 id=%d"), Beast.GetNumber());
+        return {};
+    }
+
+    // 仅在谨慎型的选择点探测回巢第一步。复用实际坡度、障碍与间距判断，不试移实体。
+    const bool bCautious = Species->Brain == EGHMonsterBrain::CautiousHunter;
+    bool bCanWithdraw = false;
+    if (bCautious && !GH::AI::AtHome(Frame.FromHome))
+    {
+        bCanWithdraw = ChooseDirectStep(Frame, {GH::AI::EWildGoal::Home, Walker.Home},
+            GH::Debug::Read(GetWorld(), EGHParam::WildReturn) * StepSeconds).IsSet();
+    }
+    const float Health01 = FMath::Clamp(float(Beast.Health()) / Beast.HealthLimit(), 0.f, 1.f);
+    Walker.Choice = Beast.ChooseTactic({Species->Brain, Health01, Frame.Observation.bCanPursue, bCanWithdraw});
+    if (!Walker.Choice)
+    {
+        UE_LOG(LogTemp, Error, TEXT("野兽本步没有可执行战术 id=%d encounter=%d brain=%d"),
+            Beast.GetNumber(), Beast.Encounter(), int32(Species->Brain));
+        return {};
+    }
+    Walker.CommitUntil = bCautious ? Frame.Now + CautiousCommitSeconds : 0.;
+    return Walker.Choice;
+}
+
+void UGHWildlife::TraceEvent(const AGHWildBeast& Beast, const TCHAR* Op, const TCHAR* Reason, const TCHAR* Result)
+{
+#if !UE_BUILD_SHIPPING
+    if (TraceNumber <= 0 || Beast.GetNumber() != TraceNumber) return;
+    WriteTrace(FString::Printf(
+        TEXT("Wild decision number=%d encounter=%d phase=%s target=%s targetLife=%d reason=%s op=%s result=%s"),
+        TraceNumber, Beast.Encounter(), *StaticEnum<EGHWildPhase>()->GetNameStringByValue(int64(Beast.Phase())),
+        *GetNameSafe(Beast.Target()), Beast.TargetLife(), Reason, Op, Result));
+#endif
+}
+
+#if !UE_BUILD_SHIPPING
+// 专服启动参数 -GHTraceWildDecision=1 只跟踪编号 1，连续相同的决定只输出一次。
+void UGHWildlife::TraceDecision(const GH::AI::FWildIntent& Intent, EStep Result, const FStepContext& Frame)
+{
+    static constexpr const TCHAR* Ops[] = {
+        TEXT("Walk"), TEXT("Acquire"), TEXT("Approach"), TEXT("Hold"), TEXT("Warn"), TEXT("Return"),
+        TEXT("GoHome"), TEXT("ResumeRoam")};
+    static constexpr const TCHAR* Reasons[] = {
+        TEXT("Patrol"), TEXT("Sighted"), TEXT("Tracking"), TEXT("InReach"), TEXT("LostSight"), TEXT("Leash"),
+        TEXT("Home"), TEXT("Committed"), TEXT("Withdraw")};
+    static constexpr const TCHAR* Results[] = {TEXT("Applied"), TEXT("Blocked"), TEXT("Stale"), TEXT("Arrived")};
+    static constexpr const TCHAR* Paths[] = {TEXT("Found"), TEXT("NoPath"), TEXT("BudgetExceeded"), TEXT("Stale")};
+    static constexpr const TCHAR* Refusals[] = {TEXT("None"), TEXT("Scene"), TEXT("Terrain"), TEXT("Building"),
+        TEXT("Beast"), TEXT("Encounter"), TEXT("Request"), TEXT("Target"), TEXT("Goal"), TEXT("Blocked")};
+    const auto& Task = Frame.Walker.Navigation.Task;
+    const auto& Event = Frame.NavEvent;
+    const auto& Stamp = Event.Stamp.RequestId || !Task ? Event.Stamp : Task->Stamp;
+    const TCHAR* PathState = !Task ? TEXT("Idle") : Task->State.IsType<GH::AI::FQueued>() ? TEXT("Queued") :
+        Task->State.IsType<GH::AI::FBackoff>() ? TEXT("Backoff") :
+        Task->State.IsType<GH::AI::FFollowing>() ? TEXT("Following") : TEXT("Direct");
+    FString Line = FString::Printf(
+        TEXT("Wild decision number=%d encounter=%d phase=%s target=%s targetLife=%d reason=%s op=%s result=%s ")
+        TEXT("path=%s query=%s request=%llu terrain=%d building=%d reject=%s"),
+        TraceNumber, Intent.Encounter, *StaticEnum<EGHWildPhase>()->GetNameStringByValue(int64(Intent.From)),
+        *GetNameSafe(Intent.Target.Pawn.Get()), Intent.Target.Life, Reasons[uint8(Intent.Reason)],
+        Ops[uint8(Intent.Op)], Results[uint8(Result)], PathState,
+        Event.QueryStatus ? Paths[uint8(*Event.QueryStatus)] : TEXT("None"),
+        Stamp.RequestId, Stamp.TerrainRevision, Stamp.BuildingRevision, Refusals[uint8(Event.Reject)]);
+    WriteTrace(MoveTemp(Line));
+}
+
+void UGHWildlife::WriteTrace(FString Line)
+{
+    if (Line == LastDecision) return;
+    UE_LOG(LogTemp, Display, TEXT("%s"), *Line);
+    LastDecision = MoveTemp(Line);
+}
+#endif
+
+TArray<AGHPlanetCharacter*, TInlineAllocator<8>> UGHWildlife::LivingPlayers() const
+{
     TArray<AGHPlanetCharacter*, TInlineAllocator<8>> Players;
     for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
     {
@@ -492,7 +547,40 @@ void UGHWildlife::Advance()
         auto* Player = Controller ? Controller->GetPawn<AGHPlanetCharacter>() : nullptr;
         if (Player && Player->Health() > 0) Players.Add(Player);
     }
-    const APawn* First = nullptr;
+    return Players;
+}
+
+void UGHWildlife::Advance()
+{
+    if (!Scene.IsValid() || !Scene->IsReady()) return;
+    // 这一批野兽的索敌和反击共用更新后的遮挡。
+    if (GH::Combat::PrepareSight(*GetWorld()) && (!Scene.IsValid() || !Scene->IsReady())) return;
+    const double Now = GetWorld()->GetTimeSeconds();
+    auto Players = LivingPlayers();
+#if WITH_DEV_AUTOMATION_TESTS
+    // 两个独立场景均显式放出两只同种狼。委托场景由专服用例驱动真实命中，保持靶位固定。
+    if (Pack.IsActive() || bFieldTargets)
+    {
+        if (Herd.IsEmpty())
+        {
+            if (Players.Num() != 2 || !Players[0]->GetPlayerState() || !Players[1]->GetPlayerState()) return;
+            if (Pack.IsActive() && ++Warmup < 120) return;
+            PackTarget = Players[Players[0]->GetPlayerState()->GetPlayerId() <
+                Players[1]->GetPlayerState()->GetPlayerId() ? 0 : 1];
+            Herd.SetNum(2);
+            if (Pack.IsActive()) Herd[0].bInPack = Herd[1].bInPack = true;
+        }
+        for (int32 I = 0; I < Herd.Num(); ++I)
+            if (!Herd[I].Beast.IsValid() && !Place(Herd[I], I, PackTarget.Get())) return;
+        if (bFieldTargets)
+        {
+            for (auto& Walker : Herd)
+                FieldHunt.Prune(Walker.Encounter, Walker.Beast.Get(), Now);
+            return;
+        }
+        Players.RemoveAll([&](const AGHPlanetCharacter* Player) { return Player != PackTarget.Get(); });
+    }
+#endif
     if (Herd.IsEmpty())
     {
         if (Players.IsEmpty()) return;
@@ -510,22 +598,27 @@ void UGHWildlife::Advance()
             return;
         }
 #endif
-        First = Players[0];
         Herd.SetNum(Random.RandRange(int32(GH::Debug::Read(GetWorld(), EGHParam::WildMin)),
             int32(GH::Debug::Read(GetWorld(), EGHParam::WildMax))));
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven wildlife target=%d"), Herd.Num());
     }
 
+    const int32 FirstWaiting = BeginRouteBudget();
+    if (Pack.IsActive()) CoordinatePack(Now);
     TConstArrayView<AGHPlanetCharacter*> Candidates = Players;
     for (int32 I = 0; I < Herd.Num(); ++I)
     {
         auto& Walker = Herd[I];
+        if (FieldHunt.TracksAssists()) FieldHunt.Prune(Walker.Encounter, Walker.Beast.Get(), Now);
+        if (I == FirstWaiting) RemainingRouteNodes = MaxRouteNodes;
+        const APawn* Near = nullptr;
 #if WITH_DEV_AUTOMATION_TESTS
         // 旧的营地回归隔离野怪索敌，实战用例只让第一只响应，保持伤害来源确定。
         if (bPeaceful || (bFightTest && I > 0)) Candidates = {};
+        if (bFightTest && I == 0 && !Players.IsEmpty()) Near = Players[0];
 #endif
         if (Walker.Beast.IsValid()) Simulate(Walker, Candidates);
-        else if (!Place(Walker, I, I < 2 ? First : nullptr)) continue;
+        else if (!Place(Walker, I, Near)) continue;
         if (bTrace)
         {
             const auto& Beast = *Walker.Beast.Get();

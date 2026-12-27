@@ -1,4 +1,4 @@
-"""逐例重启专用服和两个独立图形客户端，验证动作、营地、背包和建造。"""
+"""按模块、验证级别或指定场景调度规则库、专服和独立客户端。"""
 import argparse
 import json
 import os
@@ -16,10 +16,12 @@ import workspace
 from journey_building import BUILDING, BUILDING_SERVER, GROUPS, SINGLE_BUILDER
 from journey_logs import read_log
 from journey_peers import verify_results
+from journey_plan import SUITES, select_cases, sessions
+from journey_session import run_batch, wait_for_tests
 
 QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
 JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
-           "Actions", "Mount", "BeastAI", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
+           "Actions", "Mount", "BeastAI", "PackHunt", "FieldHunt", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
 PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "Hotbar", "Wildlife")
 SERVER = ("Inventory.Layout", "Inventory.SurveyPack", "Server.Philox", "Server.TrainingFight", "Server.OrderLoss",
           "Server.ProductionPose", "Server.JourneyRoutes", "Journey.CatalogRules")
@@ -43,12 +45,15 @@ SERVER_CASES = {
                        "Server.OrderLoss", "Server.JourneyRoutes", "Debug.JourneyRules", "Server.ProductionPose"),
     "QuestServer": ("Quests.Catalog", "Server.QuestRewards", "Debug.JourneyRules",
                     "Server.TrainingFight", "Server.Philox", "Server.JourneyRoutes", "Journey.CatalogRules"),
-    "WildServer": ("Server.WildFight",),
+    "WildServer": ("Server.WildFight", "Server.WildTacticTree", "Server.WildTacticSimulation", "Server.SurfacePath",
+                   "Server.PackCoordinator"),
+    "FieldHuntServer": ("Quests.Catalog", "Server.QuestRewards"),
     "BuildingServer": BUILDING_SERVER,
 }
 
 
-def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traffic=False, quick=False, baseline=None):
+def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traffic=False, quick=False, baseline=None,
+             following=()):
     args = (port, lag_ms, variance_ms, max_fps, build_traffic, quick, baseline)
     if case in ("Catalog", "CatalogLateJoin"):
         # 容量覆盖最大单笔用料 4。晚加入后通过交易占用空间，验证第二单的领取边界。
@@ -91,7 +96,7 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
         print("已验证配置，关闭调试工具重启一服双端", path, flush=True)
         return run_session(editor, "TuningRestart", *args, tuning=tuning)
     if case not in BUILDING and case != "BlueprintLibrary":
-        return run_session(editor, case, *args)
+        return run_session(editor, case, *args, following=following)
     # 每轮独立的测试档位。重开用例在全部进程退出后沿用两名玩家各自的目录。
     profiles = {name: secrets.token_hex(16).upper() for name in ("Client1", "Client2")}
     base = ROOT / "Saved/Building/Blueprints"
@@ -111,7 +116,7 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
                 path.unlink(missing_ok=True)
                 if not any(path.parent.iterdir()):
                     path.parent.rmdir()
-        return run_session(editor, case, *args, profiles)
+        return run_session(editor, case, *args, profiles, following=following)
     finally:
         # 只移除本轮自动化在新档位生成的文件。
         for slot in profiles.values():
@@ -143,9 +148,21 @@ def server_flags(case, automation, server_tests, build_traffic):
         flags.append(f"-ExecCmds={automation} ^GalaxyHaven.Server.Archery$")
     if case == "ArcheryParty":
         flags.append("-GHArcheryParty")
+    if case == "ItemVariant":
+        # 只放宽本场正式持剑的招架窗，避免双端按网络到达时间猜 100 毫秒边界。
+        flags.extend(["-GHArcheryRange",
+                      "-ini:Game:[/Script/GalaxyHavenGameplay.GHTrainingRules]:Guard=(DurationMs=4000,ParryMs=4000)"])
     if case == "ArcheryQuiver":
         flags.append(f"-ExecCmds={automation} ^GalaxyHaven.Server.ArcheryQuiver$")
-    if case == "WildArchery":
+    if case == "WorkOrder":
+        flags.extend(["-GHWorkOrder", f"-ExecCmds={automation} ^GalaxyHaven.Server.WorkBoard$"])
+    if case == "PackHunt":
+        flags.extend(["-GHPackHunt", "-GHPlatformStock", f"-ExecCmds={automation} ^GalaxyHaven.Server.PackHunt$"])
+    elif case in ("FieldHunt", "FieldHuntServer"):
+        flags.append("-GHFieldHunt")
+        if case == "FieldHunt":
+            flags.extend(["-GHFieldTargets", f"-ExecCmds={automation} ^GalaxyHaven.Server.FieldHunt$"])
+    elif case == "WildArchery":
         flags.append("-GHWildArchery")
     elif case in ("WildCombat", "HitControl"):
         flags.append("-GHWildCombatTest")
@@ -185,35 +202,8 @@ def server_flags(case, automation, server_tests, build_traffic):
     return flags
 
 
-def wait_for_tests(tests, processes):
-    """仅在每一个预期的自动化测试都明确成功时返回成功。"""
-    deadline = time.monotonic() + 190
-    failed = False
-    while tests and time.monotonic() < deadline:
-        for path, name in tests.copy():
-            data = read_log(path) if path.exists() else ""
-            match = re.search(r"Test Completed\. Result=\{(\w+)\}.*Path=\{" + re.escape(name) + r"\}", data)
-            if match:
-                print(path.name, name, match[1], flush=True)
-                if match[1] != "Success":
-                    # 同一专服的独立规则测试继续收集失败，联机双方依赖对端，失败后直接退出。
-                    if len(processes) != 1:
-                        return False
-                    failed = True
-                tests.remove((path, name))
-            elif "No automation tests matched" in data:
-                return False
-        if tests and any(p.poll() is not None for p in processes):
-            return False
-        time.sleep(.5)
-    if tests:
-        print("超时", tests)
-        return False
-    return not failed
-
-
 def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic, quick=False, baseline=None,
-                profiles=None, tuning=None, settings=None, reload_settings=False):
+                profiles=None, tuning=None, settings=None, reload_settings=False, following=()):
     if case == "DebugWorld":
         from verify_debug_bridge import verify_world
         return verify_world(editor, port)
@@ -231,6 +221,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
     ticket = secrets.token_hex(32) if case in DEBUG_CASES and case != "DebugDisabled" else None
     second = secrets.token_hex(32) if case == "DebugRace" else None
     server_tests = SERVER_CASES.get(case)
+    batch = [case, *following]
 
     def start(name, *flags):
         path = session / f"{name}.log"
@@ -240,6 +231,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         # 在同时编译其他目标的开发机上，独立客户端不必争用 UBT 的平台探测锁。
         if os.environ.get("GH_TEST_MULTIPROCESS") == "1":
             args.append("-Multiprocess")
+        if following:
+            args.append("-GHJourneyBatch=" + "+".join(batch))
         if case in ("ItemServer", "ItemVariant"):
             args.append("-GHItemVariantTest")
         if settings and name.startswith("Client"):
@@ -310,6 +303,10 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
 
     try:
         flags = server_flags(case, automation, server_tests, build_traffic)
+        for other in following:
+            if (other in SINGLE_BUILDER) != (case in SINGLE_BUILDER) or flags != server_flags(
+                    other, automation, SERVER_CASES.get(other), build_traffic):
+                raise ValueError(f"启动参数不一致，无法共用进程 {case} / {other}")
         server, log = start("Server", "/Engine/Maps/Entry?GalaxySeed=2026", "-server", "-nullrhi",
                             f"-port={port}", "-MULTIHOME=127.0.0.1", *flags)
         address = workspace.wait_for_server(server, log)
@@ -329,7 +326,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             tests = [(log, "GalaxyHaven." + t) for t in server_tests]
         else:
             test = "GalaxyHaven.Network." + case
-            server_case = {"ArcheryInterrupt": "Archery", "ArcheryQuiver": "ArcheryQuiver"}.get(case)
+            server_case = {"ArcheryInterrupt": "Archery", "ArcheryQuiver": "ArcheryQuiver",
+                           "FieldHunt": "FieldHunt", "PackHunt": "PackHunt", "WorkOrder": "WorkBoard"}.get(case)
             tests = [(log, "GalaxyHaven.Server." + server_case)] if server_case else []
             clients = ("Client1",) if case in SINGLE_BUILDER else ("Client1", "Client2")
             limit = f"t.MaxFPS {max_fps}," if max_fps else ""
@@ -381,6 +379,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                     else:
                         print("等待晚加入现场超时")
                         return False
+        if following:
+            return run_batch(session, batch, clients, processes)
         if not wait_for_tests(tests, processes):
             return False
         if os.environ.get("GH_HIT_LOSS") == "1" and case in ("HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel"):
@@ -415,12 +415,22 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         for process in reversed(processes):
             if process.poll() is None:
                 process.terminate()
-            process.wait(timeout=30)
+        for process in processes:
+            try:
+                process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cases", nargs="*")
+    parser.add_argument("--suite", choices=SUITES, help="选择模块，默认执行 L2")
+    parser.add_argument("--level", choices=range(4), type=int, help="0 规则库、1 专服、2 核心联机、3 全套 UE")
+    parser.add_argument("--changed-since", metavar="TAG", help="按本地标签筛选受影响用例，L1、L2 需两仓同名标签")
+    parser.add_argument("--plan", action="store_true", help="只列出组件或启动分组，不创建会话")
+    parser.add_argument("--reuse", action=argparse.BooleanOptionalAction, help="相邻可隔离用例共用进程，L2 默认开启")
     parser.add_argument("--quick", action="store_true",
                         help="自动化就绪后立即查找执行进程，未指定用例时只跑 " + " ".join(QUICK_CASES))
     parser.add_argument("--port", type=int, default=8441)
@@ -435,17 +445,60 @@ if __name__ == "__main__":
         parser.error("--build-replay 需要 --build-baseline 指定新的采集目录")
     if not 0 <= args.variance_ms <= args.lag_ms or args.max_fps < 0:
         parser.error("帧率与延迟不能为负数，浮动量需介于零和发包延迟之间")
-    root = Path(os.environ.get("UE_ROOT", ROOT.parent / "UnrealEngine"))
-    host = workspace.host_platform()
-    binary = root / "Engine/Binaries" / host.name / host.editor
-    scenarios = ("Server", "ContactServer", "TrainingServer", "WildServer", "WildCombat", *JOURNEY, *PREVIOUS)
-    failed = []
-    cases = args.cases or (QUICK_CASES if args.quick else scenarios)
-    baseline = None
+    if args.suite and (args.cases or args.build_replay):
+        parser.error("--suite 与显式用例和 --build-replay 分开使用")
+    if not args.suite and (args.level is not None or args.changed_since):
+        parser.error("--level 和 --changed-since 需要指定 --suite")
+    if args.suite and args.level is None:
+        args.level = 2
+    if args.level == 3 and args.changed_since:
+        parser.error("L3 始终完整验收，请移除 --changed-since")
+    if args.level == 0 and (args.build_traffic or args.lag_ms or args.max_fps):
+        parser.error("L0 不使用联机或帧率参数")
+    if args.build_baseline and args.suite and (args.suite != "building" or args.level == 0):
+        parser.error("建造基线只支持 building 的 L1 至 L3")
+    isolated = args.build_baseline or args.build_traffic or args.lag_ms or args.level in (0, 1, 3)
+    if isolated and args.reuse:
+        parser.error("规则库、专服、完整验收及基线、流量和延迟采集不支持 --reuse")
+    reuse = not isolated and (args.level == 2 if args.reuse is None else args.reuse)
+    config = json.loads(read_log(ROOT / "dependencies.yaml"))
+    tools = workspace.resolve(config["gametools"], "GAMETOOLS_ROOT")
+    root = workspace.resolve(config["unreal"], "UE_ROOT")
+    local = ROOT.parent / "ThirdPart/UnrealEngine"
+    if not os.environ.get("UE_ROOT") and not (root / "Engine").is_dir() and (local / "Engine").is_dir():
+        root = local
+    scenarios = ("Server", "ContactServer", "TrainingServer", "WildServer", "FieldHuntServer", "WildCombat", *JOURNEY, *PREVIOUS)
+    if args.suite:
+        try:
+            cases = select_cases(args.suite, args.level, args.changed_since, ROOT, tools)
+        except ValueError as error:
+            parser.error(str(error))
+        print(f"{args.suite} L{args.level}", "变更基准 " + args.changed_since if args.changed_since else "全部所选用例")
+        if not cases:
+            print("本级无匹配改动，未执行任何测试")
+            sys.exit(0)
+        if args.level == 0:
+            command = ["cmake", "-DONLY=" + ",".join(cases), "-P", "build.cmake"]
+            print(tools, *command, flush=True)
+            if args.plan:
+                sys.exit(0)
+            try:
+                workspace.ensure_cmake(root)
+                sys.exit(subprocess.call(command, cwd=tools))
+            except (OSError, ValueError) as error:
+                parser.error(str(error))
+        args.quick = True
+    elif args.build_baseline:
+        cases = args.cases or (sorted(GROUPS) if args.build_replay else ("BuildingServer", *BUILDING))
+    else:
+        cases = args.cases or (QUICK_CASES if args.quick else scenarios)
+    for case in cases:
+        if case not in (*scenarios, *DEBUG_CASES, *BUILDING, *SERVER_CASES, "ItemVariant", "AllItems", "SkillVariant",
+                        "QuestVariant", "FacilityVariant", "HomeReopen", "BlueprintLibrary", "SharedRules"):
+            parser.error(f"未知测试 {case}")
     if args.build_baseline:
         from building_baseline import SWITCHES, load, report
         supported = ("BuildingServer", *BUILDING)
-        cases = args.cases or (sorted(GROUPS) if args.build_replay else supported)
         if not set(cases).issubset(supported) or len(set(cases)) != len(cases):
             parser.error("建造基线仅接受不重复的用例 " + " ".join(supported))
         rays = {}
@@ -461,7 +514,16 @@ if __name__ == "__main__":
                     rays[case] = ray
             except (KeyError, OSError, ValueError, TypeError) as error:
                 parser.error(f"不能读取组合首放射线 {error}")
-        tools = workspace.resolve(json.loads(read_log(ROOT / "dependencies.yaml"))["gametools"], "GAMETOOLS_ROOT")
+    groups = sessions(cases, reuse)
+    print(f"{len(cases)} 个场景，{len(groups)} 次会话调度", flush=True)
+    if args.plan:
+        for group in groups:
+            print("共用进程" if len(group) > 1 else "独立会话", *group)
+        sys.exit(0)
+    host = workspace.host_platform()
+    binary = root / "Engine/Binaries" / host.name / host.editor
+    baseline = None
+    if args.build_baseline:
         versions = {}
         for name, path in (("GalaxyHaven", ROOT), ("GameTools", tools)):
             revision = workspace.git(path, "rev-parse", "HEAD")
@@ -476,22 +538,20 @@ if __name__ == "__main__":
             build_traffic=args.build_traffic, quick=args.quick, wide=os.environ.get("GH_TEST_WIDE") == "1")
         if rays:
             baseline[1]["replay"] = rays
-    if args.quick:
-        print("快速回归", *cases, flush=True)
-    for case in cases:
-        if case not in (*scenarios, *DEBUG_CASES, *BUILDING, "ItemServer", "ItemVariant", "AllItems", "SkillServer", "SkillVariant",
-                        "QuestServer", "QuestVariant", "FacilityServer", "FacilityVariant",
-                        "BuildingServer", "HomeReopen", "BlueprintLibrary", "SharedRules"):
-            parser.error(f"未知测试 {case}")
-        # 蓝图参数与单件建造共用同一组授权、版本和双端回归。
-        if not run_case(binary, case, args.port,
-                        args.lag_ms, args.variance_ms, args.max_fps, args.build_traffic, args.quick, baseline):
-            failed.append(case)
+    failed = []
+    started = time.monotonic()
+    for group in groups:
+        start = time.monotonic()
+        print("启动", *group, flush=True)
+        if not run_case(binary, group[0], args.port, args.lag_ms, args.variance_ms, args.max_fps,
+                        args.build_traffic, args.quick, baseline, group[1:]):
+            failed.append("+".join(group))
+        print(f"会话耗时 {time.monotonic()-start:.1f} 秒", *group, flush=True)
     if baseline and not failed:
         try:
             if not report(*load(args.build_baseline)):
                 failed.append("建造对照")
         except (OSError, ValueError, KeyError, TypeError) as error:
             parser.error(str(error))
-    print("失败用例", failed)
+    print(f"共 {len(groups)} 次调度，耗时 {time.monotonic()-started:.1f} 秒，失败组", failed)
     sys.exit(bool(failed))

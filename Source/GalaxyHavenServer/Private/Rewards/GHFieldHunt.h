@@ -1,0 +1,47 @@
+#pragma once
+
+#include "Journey/GHQuestCatalog.h"
+
+class AGHPlanetCharacter;
+class AGHWildBeast;
+class UGHJourney;
+
+// 世界持有击败序号和场景规则，每只兽单独持有本次生命的贡献。
+class FGHFieldHunt
+{
+    struct FContribution
+    {
+        TWeakObjectPtr<AGHPlanetCharacter> Pawn;
+        int32 Life;
+        int32 QuestId;
+        double LastHitTime;
+        TWeakObjectPtr<UGHJourney> Session;
+    };
+
+public:
+    struct FEncounter
+    {
+        int32 Generation = 0;
+        TArray<FContribution> Contributions;
+
+        void Open(int32 NewGeneration)
+        {
+            Generation = NewGeneration;
+            Contributions.Reset();
+        }
+    };
+
+    void Start(const TOptional<FGHFieldHuntRules>& SceneRules);
+    void Stop() { Rules.Reset(); }
+    bool TracksAssists() const { return Rules.IsSet(); }
+    void Record(FEncounter& Encounter, const AGHWildBeast& Beast, AGHPlanetCharacter& Player) const;
+    void Prune(FEncounter& Encounter, const AGHWildBeast* Beast, double Now, TOptional<FVector> DefeatPoint = {}) const;
+    void Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, AGHPlanetCharacter& Killer,
+        const FGHQuestCatalog& Catalog);
+
+private:
+    friend class FGHFieldHuntTest;
+    TOptional<FGHFieldHuntRules> Rules;
+    int32 DefeatSerial = 0;
+    uint64 LootSeed = 0;
+};

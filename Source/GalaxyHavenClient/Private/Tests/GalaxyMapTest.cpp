@@ -1042,25 +1042,21 @@ bool FGHHomeTest::RunTest(const FString&)
     auto* World = GEngine->GameViewport->GetWorld();
     auto* State = World->GetGameState<AGHGalaxyGameState>();
     if (!State) return false;
-    if (World->GetNetMode() != NM_Standalone)
-    {
-        return TestTrue(TEXT("联机接收共享星球"), State->Home().Planet().IsSet() && State->Home().Terrain().IsValid());
-    }
     const auto& Home = State->Home().Planet();
-    if (!TestTrue(TEXT("单机提供 H1"), Home && Home->HomeSeed)) return false;
-    TestEqual(TEXT("基准直径"), Home->DiameterM, 200);
-    const GH::Planet::FHomeTerrain Field(*Home->HomeSeed, Home->DiameterM);
-    TestTrue(TEXT("球心实心"), Field.Density(FIntVector::ZeroValue) < 0);
-    TestTrue(TEXT("外部为空气"), Field.Density(FIntVector(120, 0, 0)) > 0);
-    TestTrue(TEXT("岩洞内部"), Field.Density(FIntVector(84, 0, 10)) > 0);
-    TestTrue(TEXT("洞底存在岩层"), Field.Density(FIntVector(74, 0, 10)) < 0);
+    const auto Terrain = State->Home().Terrain();
+    const auto& Generation = State->GetChart().Generation;
+    if (!TestTrue(TEXT("共享星球与地形已就绪"), Home && Home->bHome && Terrain.IsValid())) return false;
+    TestEqual(TEXT("星图显示获选星球"), Home->Id, Generation.PlanetId);
+    TestEqual(TEXT("星图直径与生成描述一致"), Home->DiameterM, Generation.DiameterM);
+    TestEqual(TEXT("地形半径与生成描述一致"), Terrain->Radius(), Generation.DiameterM * .5);
+    if (World->GetNetMode() != NM_Standalone) return !HasAnyErrors();
     if (PlanetView() && !ClickButton(TEXT("LeaveHome"))) return false;
     auto Canvas = FindChart(FSlateApplication::Get().GetGameViewport().ToSharedRef());
     if (!Canvas) return false;
     // 自动化使用独立的地形，离开后恢复玩家的修改。
     const auto SavedTerrain = State->Home().HomeTerrain;
     const auto SavedPieces = MoveTemp(State->Structures().HomePieces);
-    State->Home().HomeTerrain = MakeShared<GH::Planet::FHomeTerrain>(Field);
+    State->Home().HomeTerrain = MakeShared<GH::Planet::FHomeTerrain>(*Terrain);
     Canvas->SelectHome();
     auto* PC = World->GetFirstPlayerController();
     TWeakObjectPtr<AActor> Original = PC->GetViewTarget();
@@ -1074,7 +1070,7 @@ bool FGHHomeTest::RunTest(const FString&)
             TEXT("SGHPlanetView")).IsValid());
         return true;
     }));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, PC, Original, Start = FPlatformTime::Seconds()]
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, PC, Original, Radius = Terrain->Radius(), Start = FPlatformTime::Seconds()]
     {
         if (!HasAnyErrors() && PC->GetViewTarget() == Original.Get() && FPlatformTime::Seconds() - Start < 25) return false;
         auto* Scene = PC->GetWorld()->GetGameState<AGHGalaxyGameState>()->Home().Scene();
@@ -1091,13 +1087,14 @@ bool FGHHomeTest::RunTest(const FString&)
                 Volume += Mesh->GetTriNormal(I).Dot(Mesh->GetTriCentroid(I)) * Mesh->GetTriArea(I) / 3e6;
             }
         }
-        TestTrue(TEXT("表面朝外且体积对应百米半径"), Volume > 3.5e6 && Volume < 5e6);
+        const double Sphere = 4. * UE_DOUBLE_PI * FMath::Cube(Radius) / 3.;
+        TestTrue(TEXT("表面朝外且体积与生成半径相符"), Volume > .83 * Sphere && Volume < 1.2 * Sphere);
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(2));
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([] { CaptureHome(TEXT("HomeOrbit")); return true; }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.5f));
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, PC]
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, PC, Cave = Terrain->Landmarks().Mouth.GetSafeNormal()]
     {
         const FVector Before = PC->GetViewTarget()->GetActorLocation();
         if (auto* Surface = HomeSurface(PC))
@@ -1108,6 +1105,8 @@ bool FGHHomeTest::RunTest(const FString&)
         }
         TestTrue(TEXT("点击岩洞视角"), ClickButton(TEXT("CaveView")));
         TestTrue(TEXT("观察距离变化"), FVector::Dist(Before, PC->GetViewTarget()->GetActorLocation()) > 10000);
+        const auto Direction = (PC->GetViewTarget()->GetActorLocation() - GH::Planet::HomeCenter).GetSafeNormal();
+        TestTrue(TEXT("镜头位于本局洞口上方"), Direction.Dot(Cave) > .999);
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.8f));
@@ -1281,8 +1280,8 @@ bool FGHHomeTest::RunTest(const FString&)
         auto View = PlanetView();
         if (!View || !ClickButton(TEXT("Land"))) return true;
         auto& Field = *State->Home().HomeTerrain;
-        int32 X = 116;
-        while (X > 50 && Field.Density(FIntVector(X,0,0)) >= 0) --X;
+        int32 X = FMath::CeilToInt(Field.Radius() + Field.SurfaceHeight(FVector::ForwardVector));
+        while (X > 0 && Field.Density(FIntVector(X,0,0)) >= 0) --X;
         *Base = FVector(X,0,0);
         TSet<FIntVector> Dirty;
         for (int32 I = 0; I <= 10; I += 2)
@@ -1302,8 +1301,8 @@ bool FGHHomeTest::RunTest(const FString&)
         if (!TestNotNull(TEXT("岩柱所在场景"), Scene)) return true;
         auto& Field = *State->Home().HomeTerrain;
         const int32 Old = Field.Rocks().Num();
-        auto Dirty = Field.Apply(GH::Planet::ETool::Tunnel, *Base + FVector(6,0,0), -FVector::ForwardVector);
-        Scene->RefreshTerrain(Dirty);
+        const auto Cut = Field.PlanBrush(GH::Planet::ETool::Tunnel, *Base + FVector(6,0,0), -FVector::ForwardVector, 0);
+        State->Home().CommitBrush(Cut, [] { return true; });
         const auto& Rocks = Scene->GetRocks();
         if (!TestTrue(TEXT("断柱后生成岩块"), Rocks.Num() > Old)) return true;
         int32 Largest = Old;
@@ -1346,7 +1345,7 @@ bool FGHHomeTest::RunTest(const FString&)
         TestTrue(TEXT("恢复原角色"), PC->GetPawn() == PreviousPawn.Get());
         TestTrue(TEXT("恢复原视角"), PC->GetViewTarget() == Original.Get());
         auto Restored = FindChart(FSlateApplication::Get().GetGameViewport().ToSharedRef());
-        TestTrue(TEXT("保留选择"), Restored && Restored->Selected().HomeSeed.IsSet());
+        TestTrue(TEXT("保留选择"), Restored && Restored->Selected().bHome);
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.4f));
@@ -1868,7 +1867,9 @@ bool FGHBrushTargetTest::RunTest(const FString&)
         else if (Run->Step == 2)
         {
             if (!TestTrue(TEXT("空手无施工请求"), !State->Home().Revision() && Pawn->GetToolFeedback().IsEmpty())) return true;
-            Pawn->TerrainTool().ServerEditTerrain(uint8(ETool::Dig),Run->Eye,Run->Aim,Run->P,Bag->GetSnapshot().Revision,3);
+            FGHTerrainRequest Request(*State, FTerrainBrush(ETool::Dig, 3), Run->Eye, Run->Aim, Run->P);
+            Request.InventoryRevision = Bag->GetSnapshot().Revision;
+            Pawn->TerrainTool().SubmitTerrain(Request);
         }
         else if (Run->Step == 3)
         {
@@ -1891,7 +1892,9 @@ bool FGHBrushTargetTest::RunTest(const FString&)
             for (int I=0; I<5; ++I) Wheel(-1,true);
             if (!TestTrue(TEXT("Shift 滚轮下限 1 米"),Radius() == 100)) return true;
             Wheel(1,true);
-            Pawn->TerrainTool().ServerEditTerrain(uint8(ETool::Dig),Run->Eye,Run->Aim,Run->P,Bag->GetSnapshot().Revision,255);
+            FGHTerrainRequest Request(*State, FTerrainBrush(ETool::Dig, 255), Run->Eye, Run->Aim, Run->P);
+            Request.InventoryRevision = Bag->GetSnapshot().Revision;
+            Pawn->TerrainTool().SubmitTerrain(Request);
             View->Elevation = -35;
             Key(EKeys::P);
         }

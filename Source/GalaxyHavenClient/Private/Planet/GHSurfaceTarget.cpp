@@ -12,6 +12,7 @@
 #include "Inventory/SGHHotbar.h"
 #include "Misc/ScopeExit.h"
 #include "Planet/GHFallenRock.h"
+#include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Widgets/SViewport.h"
 
@@ -118,7 +119,7 @@ GH::Planet::EBrushResult SGHPlanetView::TraceTerrain(FVector& Eye, FVector Aim,
     }
 
     // 用实际镜头找到最前方的面。远景只回传该面之前的短射线，避免大坐标在网络量化后偏离。
-    const double Length = CameraRange + 200. * (Terrain->Radius() + GH::Planet::FHomeTerrain::MaxRelief);
+    const double Length = CameraRange + 200. * Terrain->OuterRadius();
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(TerrainPointer), false, Walker.Get());
     if (!Walker->GetWorld()->LineTraceSingleByChannel(Hit, Eye, Eye + Aim * Length, ECC_Visibility, Query)) return Result;
     if (FVector::DistSquared(Hit.ImpactPoint, Body) > FMath::Square(Settings.RangeCm)) return EBrushResult::TooFar;
@@ -131,30 +132,40 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
     using namespace GH::Planet;
     const ETool Tool = Settings.Tool;
     Settings.Tune(Walker->GetWorld());
+    const auto* State = Walker->GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (!State || State->Home().Revision() < 0 || !State->Structures().IsReady() || Settings.Revision < 0)
+    {
+        BrushHint = INVTEXT("正在同步施工现场");
+        return;
+    }
     FHitResult Hit;
     const EBrushResult Result = TraceTerrain(Eye, Aim, Settings, Hit);
     if (Hit.bBlockingHit)
     {
+        // 保留实际工具和原始档位，贴壁切换只影响预览，专服会独立复算。
+        const FGHTerrainRequest Request(*State, Settings, Eye, Aim, Hit.ImpactPoint);
         const bool bSurface = Hit.GetComponent() && Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"));
         if (bSurface) Settings.FitSurface(Hit,Aim);
         const uint8 Resource = bSurface ? Terrain->SurfaceMaterial((Hit.ImpactPoint-HomeCenter)/100.,Hit.ImpactNormal)
                                         : uint8(GH::Inventory::ResourceCount);
-        BrushHit = FBrushTarget{Eye,Aim,Hit.ImpactPoint,Position,Settings,bSurface,Resource,0};
+        BrushHit = FBrushTarget{Request, Position, Settings, bSurface, Resource};
     }
     bCanBrush = Result == EBrushResult::Ready;
     switch (Result)
     {
     case EBrushResult::Miss:
-        BrushHint = Tool == ETool::Dig ? INVTEXT("请瞄准地形、落石或建筑") :
+        BrushHint = Tool == ETool::Dig ? INVTEXT("请瞄准地形、树干、落石或建筑") :
             Hit.bBlockingHit ? LOCTEXT("NotGround","请指向地表") : LOCTEXT("NoHit","未对准地面");
         return;
     case EBrushResult::TooFar: BrushHint = FText::Format(LOCTEXT("TooFar", "请靠近目标，施工距离为 {0} 米"), FText::AsNumber(Settings.RangeCm / 100.)); return;
-    case EBrushResult::Overlap: BrushHint = LOCTEXT("Overlap", "填土会覆盖角色、岩块或建筑，请调整位置"); return;
+    case EBrushResult::Overlap: BrushHint = LOCTEXT("Overlap", "填土会覆盖角色、树干、岩块或建筑，请调整位置"); return;
     case EBrushResult::Blocked: BrushHint = LOCTEXT("Blocked", "前方有遮挡，请调整位置"); return;
     case EBrushResult::Ready: break;
     }
     if (!BrushHit) { bCanBrush = false; return; }
-    if (!BrushHit->bTerrain)
+    if (!BrushHit->bTerrain && Scene.IsValid()) BrushHit->TreeId = Scene->TreeId(Hit.GetComponent());
+    const bool bTree = BrushHit->TreeId != INDEX_NONE;
+    if (!BrushHit->bTerrain && !bTree)
     {
         if (auto* Rock = Cast<AGHFallenRock>(Hit.GetActor()))
         {
@@ -163,9 +174,6 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
             BrushHint = INVTEXT("破碎岩块");
             return;
         }
-        const auto* State = Walker->GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (!State || !State->Structures().IsReady()) { bCanBrush = false; return; }
-        BrushHit->BuildVersion = State->Structures().Revision();
         if (auto* Group = Cast<AGHBuildingDebris>(Hit.GetActor()))
         {
             BrushHit->TargetPiece = Group->GetGroupId();
@@ -182,7 +190,7 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
         return;
     }
     const auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>();
-    const bool bFree = Bag && Bag->GetSnapshot().bFreeTerrain;
+    const bool bFree = !bTree && Bag && Bag->GetSnapshot().bFreeTerrain;
     if (!Bag || !Bag->GetSnapshot().Revision || (Tool != ETool::Fill && !bFree && Bag->IsPending()))
     {
         bCanBrush = false;
@@ -191,7 +199,15 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
     }
     BrushHit->InventoryRevision = Bag->GetSnapshot().Revision;
     using namespace GH::Inventory;
-    if (Tool == ETool::Fill)
+    if (bTree)
+    {
+        const auto& Stock = Bag->GetSnapshot();
+        const int32 WoodCount = Terrain->TreeWood();
+        bCanBrush = Stock.CanReceiveMaterial(Wood) && Stock.Limit(Wood) - Stock.Quantity(Wood) >= WoodCount;
+        BrushHint = bCanBrush ? FText::Format(LOCTEXT("ChopTree", "伐木  ·  木材 +{0}"), FText::AsNumber(WoodCount))
+                             : LOCTEXT("WoodFull", "木材存放空间不足");
+    }
+    else if (Tool == ETool::Fill)
         BrushHint = LOCTEXT("FreeFill","填充  ·  不消耗材料");
     else
     {

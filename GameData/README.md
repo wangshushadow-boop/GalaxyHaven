@@ -1,6 +1,6 @@
 # GalaxyHaven 游戏配置手册
 
-这里的 16 张 UTF-8 CSV 是正式玩法配置的编辑入口。每张 CSV 对应一个同名的 [UE DataTable 资产](../Content/GalaxyHaven/DataTables/)。修改 CSV 后执行批量导入，游戏启动时读取生成的资产。直接在 UE 里改资产，下次导入可能会覆盖手工修改。
+这里的 17 张 UTF-8 CSV 是正式玩法配置的编辑入口。每张 CSV 对应一个同名的 [UE DataTable 资产](../Content/GalaxyHaven/DataTables/)。修改 CSV 后执行批量导入，游戏启动时读取生成的资产。直接在 UE 里改资产，下次导入可能会覆盖手工修改。
 
 [导入与生效](#import) · [填写规则](#rules) · [物品和武器](#items) · [交易和生产](#economy) · [建筑和设施](#building) · [技能和效果](#combat) · [委托和掉落](#world) · [F10 调参](#tuning) · [常见问题](#errors)
 
@@ -12,12 +12,13 @@
 | 初始装备、物品名称、穿戴位置 | [Items.csv](Items/Items.csv) | 剑的攻击和外观分别通过 `Attack`、`Visual` 关联 |
 | 三把枪的名称和初始发放 | [Items.csv](Items/Items.csv) 中的 `142–144` | [枪械参数](#firearms)说明弹匣、伤害和射程的来源 |
 | 长弓和三把枪的伤害、射击间隔与射程 | [RangedWeapons.csv](Items/RangedWeapons.csv) | 对照武器行中的键，在 [Business.csv](Tuning/Business.csv) 改值 |
-| 剑的攻击距离、角度、命中时机 | [Weapons.csv](Items/Weapons.csv) | [WeaponVisuals.csv](Items/WeaponVisuals.csv) 控制手持模型、贴图和缩放 |
+| 剑的攻击距离、角度、命中时机和吸血比例 | [Weapons.csv](Items/Weapons.csv) | [WeaponVisuals.csv](Items/WeaponVisuals.csv) 控制手持模型、贴图和缩放 |
 | 营地商品、每次交易的数量和单价 | [Shops.csv](Economy/Shops.csv) | 交易用材料英文名，见[材料对照表](#materials) |
 | 每次生产什么、要等多久 | [Recipes.csv](Economy/Recipes.csv) | [RecipeInputs.csv](Economy/RecipeInputs.csv) 决定每单扣哪些材料 |
 | 新建生产设施、修改建厂费用 | [Facilities.csv](Building/Facilities.csv) | [FacilityCosts.csv](Building/FacilityCosts.csv) 管建厂费用，配方的 `Station` 决定在哪生产 |
 | 方材用料、重量和承载 | [方材配方与物性](#stock) | 营地按材质和长度批量加工，施工从随身建材仓扣除成品 |
 | 技能学习价格、位移速度和时长 | [Skills.csv](Combat/Skills.csv) | [Effects.csv](Combat/Effects.csv) 控制施放消耗和冷却 |
+| H1、A1 地貌、水系、气候、树木和选图条件 | [PlanetTemplates.csv](World/PlanetTemplates.csv) | 专服与客户端使用同一份模板，单位见字段说明 |
 | 委托目标、击败次数、交单奖励 | [Quests.csv](World/Quests.csv) | [Monsters.csv](World/Monsters.csv) 控制目标的生命、反击和刷新 |
 | 野外物种、生命、伤害和复活时间 | [Monsters.csv](World/Monsters.csv) | `Behavior=Wild`，用 `TableId` 指定掉落组 |
 | 击败怪物后掉什么、掉多少、概率多大 | [LootEntries.csv](World/LootEntries.csv) | [LootTables.csv](World/LootTables.csv) 定义掉落组，怪物通过 `TableId` 选择一组 |
@@ -158,12 +159,17 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 | `ReloadMs` | 枪械换弹时间（毫秒） |
 | `Bonus`、`DrawMs`、`HoldMs`、`SpeedCmS` | 长弓蓄力加成、蓄满时间、持弓时限（毫秒）和箭速（厘米每秒） |
 | `Bundle`、`Wood` | 一次制箭的支数和耗木量 |
+| `ArrowEffect` | 长弓专用，0 为普通箭，1 为毒箭，2 为火箭。三把枪的该列及下列效果参数均填 `-` |
+| `PoisonPower`、`PoisonDurationMs`、`PoisonIntervalMs`、`PoisonMaxStacks` | 每层伤害、持续毫秒数、间隔毫秒数、每名射手独立的层数上限。默认值依次为 3、3000、1000、2 |
+| `FirePower`、`FireDurationMs`、`FireIntervalMs` | 材质减伤前的威力、持续毫秒数、间隔毫秒数。默认值依次为 9、4000、1000 |
+
+长弓在拉弦时锁定箭种和参数。两组持续时间都必须大于间隔，首次伤害延后一周期，到期时不再结算。刷新只延长时限并按原规则叠层，保留原威力、间隔和下一跳。点燃还需要[专服授权的测试地基](../README.md#长剑和弓箭)。
 
 在 F10 搜索 `Bow`、`Rifle`、`Pistol` 或 `LongPistol` 试调。已开始的射击和换弹保持原定时长。枪械命中准星时长用本机的 `Firearms.HitMs`，弓箭用 `Bow.HitMs`。
 
 弹匣余量按角色和枪型分别记录。切换武器后再切回会保留余量，枪支转手时弹匣状态不随物品转移。备弹不限，消耗子弹后按 **R** 换弹。`BlockGun` 是用于积木试射与炮击的独立工具。
 
-### [Weapons.csv](Items/Weapons.csv)　剑的近战判定
+### [Weapons.csv](Items/Weapons.csv)　剑的近战判定与吸血
 
 每行以唯一的 `Key` 标识一套判定参数。多把剑可引用同一套参数，修改前先查找哪些物品引用了这个键。
 
@@ -172,8 +178,11 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 | `ReachCm` | 攻击可触及的距离，单位为厘米 | 30–280 |
 | `HalfAngleDeg` | 攻击方向两侧各覆盖的角度，单位为度 | 5–85 |
 | `OffsetMs` | 接触判定窗口的时间偏移，负值提前，正值延后 | −80 至 150 毫秒，还要满足各段攻击的时间窗口约束 |
+| `DrainBp` | 每个命中目标按实扣生命计算的吸血比例，单位为基点 | 0–10000 的整数，0 关闭，10000 为 100%。只填数值 |
 
-例如巡林短剑的 `Attack=RangerBlade`。找到 `Key=RangerBlade` 一行，`155,65,-10` 表示触及 1.55 米、左右各 65 度、接触判定提前 10 毫秒。此表控制命中范围和时机，基础伤害由战斗规则处理。
+例如巡林短剑的 `Attack=RangerBlade`。找到 `Key=RangerBlade` 一行，`155,65,-10,0` 表示触及 1.55 米、左右各 65 度、接触判定提前 10 毫秒、关闭吸血。基础伤害由战斗规则处理。
+
+正式物品表中的剑默认都不吸血。仅[测试物品 128](../Tests/GameData/ItemVariant/Items.csv) 引用 `PracticeSword`，`DrainBp=2000` 表示按实际扣血的 20% 恢复生命。每个目标单独向下取整，一刀命中两只各扣 4 点时均为 0。致命一击只按目标实际失去的生命计算，吸盾和过量伤害不计。恢复量不超过自身缺失生命。更改比例会更新物品目录版本，须重新导入并重启专服和客户端。
 
 ### [WeaponVisuals.csv](Items/WeaponVisuals.csv)　手持模型与贴图
 
@@ -306,7 +315,37 @@ FireRedBrick_Wood,2003,Wood,1,每炉消耗一份木材
 多个技能可以引用同一效果。修改共享效果会同时影响所有引用者。只想单独调整某个技能时，复制效果行、分配新 `Name` 和 `Id`，然后修改该技能的 `CostId` 或 `CooldownId`。
 
 <a id="world"></a>
-## 7. World　委托、怪物和战利品
+## 7. World　星球、委托、怪物和战利品
+
+### [PlanetTemplates.csv](World/PlanetTemplates.csv)　家园与初林
+
+表中须有 `Home`、`Arid`、`Forest` 各一行，`TemplateId` 区分大小写。专服默认选择湿润家园 `Home`，加 `-GHHomeTemplate=Arid` 选择干旱家园。用 `-GHPlanet=A1` 选择初林，固定采用 `Forest`。模板随新世界生效。修改数值后重新导入，专服与客户端需使用相同版本的资产。表中不保存本局地表种子和星球直径，这两项来自服务端发布的生成描述。
+
+| 字段 | 用途 | 允许范围（整数，长度用米） |
+|---|---|---|
+| `ReliefM` | 地表相对基准球的最大起伏 | 8–18 |
+| `RegionScaleM` | 大尺度地貌噪声的空间尺度 | 24–180 |
+| `RidgeHeightM` | 山脊抬升高度 | 7 至 `ReliefM` |
+| `RidgeHalfWidthM` | 山脊中心线到影响边缘的距离 | 9–14 |
+| `CaveRadiusM` | 铜矿洞道半径 | 3–5 |
+| `CaveDepthM` | 矿洞末端轴心距天然地表的深度 | 12–24 |
+| `SoilDepthM` | 天然表土厚度 | 1–5 |
+| `PlateauRadiusM` | 落地台地的平坦半径，中心预留 6×6 米建造空地 | 6–10 |
+| `PassOffsetM` | 山口沿山脊偏离直达路线的距离，候选再浮动 ±2 米 | 16–24 |
+| `WallThicknessM` | 山脊两侧短洞之间最薄处的目标厚度 | 3–4 |
+| `MinCopper`、`MinStone` | 洞内默认挖掘可触及的铜矿、石材最低份数 | 各 1–100 |
+| `CandidateLimit` | 专服从序号 0 起最多尝试的候选数 | 1–16 |
+| `BaseTemperatureC` | 赤道基准球面气温，随纬度和海拔修正 | −10～45 摄氏度 |
+| `RainfallMm` | 区域变化前的年雨量 | Home、Forest 500～3000，Arid 0～300 毫米 |
+| `RunoffPercent` | 本地降雨形成径流的百分比 | Home、Forest 1～100，Arid 固定 0 |
+| `RiverThresholdM3` | 开始切削河床的年汇水量 | Home、Forest 1～50000 立方米，Arid 固定 0 |
+| `TreeCoverPercent` | 单个候选的最高入选概率，还会根据生境和间距筛选 | 1～100% |
+| `TreeSpacingM` | 任意两棵树根的最小三维直线距离 | 3～15 米 |
+| `TreeWood` | 钻机成功伐一棵树获得的木材 | 1～50 份 |
+
+数值合法只表示模板可以导入。专服还会按候选检查双人落点、方材地基、步行净空、薄壁和可采矿量。洞壁必须有可直接辨认的铜矿。矿量从实际洞底上方 1.4 米向两侧瞄准，按默认工具的岩壁切削规则试算，重叠位置只计算一次。初林还要求能走到有树木可采的河湖岸带。成河阈值、树木覆盖率和间距共同影响林带是否形成。候选耗尽时新星球不会发布。查看专服日志中的 `H1 拒绝候选` 或 `A1 拒绝候选` 定位种子、候选序号和原因。
+
+### 委托、怪物和战利品的关联
 
 从「矿道守卫」出发，可以按下列顺序找到关联配置。
 

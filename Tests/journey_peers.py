@@ -12,7 +12,7 @@ ROLES = {
     "FacilityVariant": (r"NetworkFacilityVariant OK first=(\d) facility=8091 recipe=2097 brick=(\d+)\b", [("0", "0"), ("1", "2")]),
     "QuestVariant": (r"NetworkQuestVariant OK first=(\d) hits=2 quest=5091 monster=6091 table=7091 brick=2 balance=137\b", ["0", "1"]),
     "SkillVariant": (r"NetworkSkillVariant OK driver=(\d) balance=(\d+) skill=3091", [("0", "0"), ("1", "11")]),
-    "ItemVariant": (r"NetworkItemVariant OK driver=(\d) entry=128 window=110-165", ["0", "1"]),
+    "ItemVariant": (r"NetworkItemVariant OK driver=(\d) entry=128 window=110-230 healed=4\+6\b", ["0", "1"]),
     "JourneyIsolation": (r"NetworkJourneyIsolation OK driver=(\d) hp=60 order=(\d)", [("0", "0"), ("1", "1")]),
     "Catalog": (r"NetworkCatalog OK driver=(\d) balance=(\d+) planks=(\d+)", [("0", "0", "0"), ("1", "13", "3")]),
     "CatalogReject": (r"NetworkCatalogReject OK driver=(\d) rejected=11", ["0", "1"]),
@@ -36,6 +36,10 @@ ROLES = {
     "ArcheryInput": (r"NetworkArcheryInput OK driver=(\d) shots=1 hp=80", ["0", "1"]),
     "ArcheryParty": (r"NetworkArcheryParty OK first=(\d) shots=3 loot=1", ["0", "1"]),
     "WildArchery": (r"NetworkWildArchery OK driver=(\d) shots=2 hp=0", ["0", "1"]),
+    "PackHunt": (r"NetworkPackHunt OK victim=(\d) target=\d+ warned=2\b", ["0", "1"]),
+    "FieldHunt": (r"NetworkFieldHunt OK first=(\d) quest=5191 ready=2 loot=1 table=7101 down=2 generation=\d+ retry=1\b", ["0", "1"]),
+    "WorkOrder": (r"NetworkWorkOrder OK first=(\d) owner=\d+ order=(\d+) wood=(\d+) plank=(\d+) cycle=1\b",
+                  [("0", "0", "0", "0"), ("1", "1", "2", "1")]),
     "ArcheryQuiver": (r"NetworkArcheryQuiver OK driver=(\d) shots=1", ["0", "1"]),
     "Archery": (r"NetworkArchery OK driver=(\d) shots=2 hp=40", ["0", "1"]),
     "ArcheryInterrupt": (r"NetworkArcheryInterrupt OK driver=(\d) shots=0", ["0", "1"]),
@@ -130,6 +134,50 @@ def verify_combat_input(session, case):
     return True
 
 
+def pack_hunt_target(data):
+    """两只狼分工不同。跨 Actor 复制允许延迟，重叠预警以专服令牌顺序判定。"""
+    orders = re.search(r"ServerPackHunt OK pin=(\d+) flank=(\d+) blocked=(\d+) reopened=(\d+)", data)
+    if not orders or {orders[1], orders[2]} != {"1", "2"} or int(orders[3]) >= int(orders[4]):
+        return None
+    held, target, warned, serials = None, None, set(), set()
+    for op, member, player, serial in re.findall(
+            r"PackHunt (warn|release) member=(\d+)(?: target=(\d+))? serial=(\d+)", data):
+        if op == "release":
+            if held != (member, serial):
+                return None
+            held = None
+        else:
+            if held or serial in serials or (target and target != player):
+                return None
+            target, held = player, (member, serial)
+            warned.add(member)
+            serials.add(serial)
+    return target if warned == {orders[1], orders[2]} else None
+
+
+def field_hunt_generation(data):
+    """两只同代狼使用不同世界序号。逐个事件核对两人进度和唯一掉落。"""
+    rows = re.findall(r"Quest defeat player=(\d+) encounter=(\d+) monster=6101 table=(\d+) version=\d+ "
+                      r"quest=5191 progress=(\d+) pending=(\d+) serial=(\d+) drop=(\d) credit=1\b", data)
+    if len(rows) != 4 or len({row[1] for row in rows}) != 1:
+        return None
+    players, killers = set(), set()
+    for number in (1, 2):
+        event = rows[2 * (number - 1):2 * number]
+        pair = {row[0] for row in event}
+        if len(pair) != 2 or (players and pair != players):
+            return None
+        players = pair
+        if sorted((row[2], row[6]) for row in event) != [("0", "0"), ("7101", "1")]:
+            return None
+        for player, _, _, progress, pending, serial, drop in event:
+            if progress != str(number) or serial != progress or int(pending) != int(player in killers) + int(drop):
+                return None
+            if drop == "1":
+                killers.add(player)
+    return rows[0][1] if killers == players else None
+
+
 def verify_peers(session, case):
     """确认两端承担不同角色，避免两端只走同一条分支也能通过。"""
     if case == "Mill":
@@ -202,6 +250,27 @@ def verify_peers(session, case):
             if len(events) != 2 or events[0][1] != "0" or events[1] != (events[0][0], "1", events[0][2]):
                 print("工单与松键交错顺序不符", events)
                 return False
+        if case == "WorkOrder":
+            if actor == "Server":
+                completed = re.findall(r"ServerWorkBoard OK owner=(\d+) order=1 wood=2 plank=1 retry=1 replay=1 race=1\b", data)
+                if len(completed) != 1 or len(re.findall(r"Journey ready owner=\S+ order=1 revision=\d+ definition=2001\b", data)) != 1:
+                    print("锯木工单未按原生产时钟完成一次", completed)
+                    return False
+                serial = completed[0]
+            elif not re.search(rf"NetworkWorkOrder OK first=\d owner={serial} ", data):
+                print(actor, "工单物主与专服记录不符")
+                return False
+        if case in ("PackHunt", "FieldHunt"):
+            if actor == "Server":
+                serial = pack_hunt_target(data) if case == "PackHunt" else field_hunt_generation(data)
+                if not serial:
+                    print(case, "专服分工、预警顺序或击败结算异常")
+                    return False
+            else:
+                key = "target" if case == "PackHunt" else "generation"
+                if not re.search(rf"Network{case} OK .* {key}={serial}\b", data):
+                    print(actor, case, "客户端与专服的预警对象或野兽代次不符")
+                    return False
         if case == "WildCombat" and actor == "Server":
             bites = re.findall(r"Wild bite id=1 generation=1 hp=(\d+)", data)
             if not bites or int(bites[-1]) >= 100:

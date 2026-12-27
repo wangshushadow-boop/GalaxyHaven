@@ -6,7 +6,6 @@
 
 class AGHGalaxyGameState;
 struct FGHInventorySnapshot;
-struct FGHQuestDefinition;
 struct FGHSkillDefinition;
 
 // 客户端可用同一报价和配方预览，服务端始终从自己的快照重新计算。
@@ -53,7 +52,7 @@ namespace GH::Journey
     GALAXYHAVENGAMEPLAY_API EGHResult CollectOrder(FGHProductionOrder& Order, FGHInventorySnapshot& Bag);
 
     GALAXYHAVENGAMEPLAY_API EGHResult AcceptQuest(FGHQuestProgress& Quest, const FGHQuestDefinition* Offer);
-    GALAXYHAVENGAMEPLAY_API bool CreditDefeat(FGHQuestProgress& Quest, int32 MonsterId);
+    GALAXYHAVENGAMEPLAY_API bool CreditDefeat(FGHQuestProgress& Quest, EGHQuestKind Kind, int32 MonsterId);
     GALAXYHAVENGAMEPLAY_API EGHResult TurnIn(FGHQuestProgress& Quest, FGHWallet& Wallet);
     GALAXYHAVENGAMEPLAY_API EGHResult Learn(FGHSkillBook& Skills, FGHWallet& Wallet, const FGHSkillDefinition* Skill);
 }

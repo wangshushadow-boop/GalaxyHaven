@@ -2,6 +2,7 @@
 #include "Abilities/GHAbilities.h"
 #include "AbilitySystemComponent.h"
 #include "Planet/GHHomeScene.h"
+#include "Planet/GHHomeTerrain.h"
 #include "Planet/GHFallenRock.h"
 #include "Building/GHBuildingDebris.h"
 #include "Planet/GHPlanetMovement.h"
@@ -132,10 +133,11 @@ bool AGHPlanetCharacter::GetBackRoll(float Phase, float& Yaw, float& Progress) c
     return Read(CastChecked<UGHPlanetMovement>(GetCharacterMovement())->Step);
 }
 
-AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, FVector Origin, double RadiusCm)
+AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const GH::Planet::FHomeTerrain& Field)
 {
+    using GH::Planet::HomeCenter;
     auto* World = Player.GetWorld();
-    if (!World || !Player.HasAuthority() || RadiusCm <= 0) return nullptr;
+    if (!World || !Player.HasAuthority()) return nullptr;
 
     const auto* Capsule = GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent();
     const double Height = Capsule->GetScaledCapsuleHalfHeight();
@@ -144,41 +146,58 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, FVector 
     Params.ObjectFlags |= RF_Transient;
     Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
 
-    // 先在已有角色身旁找落点，再搜索向阳面的平原。两者使用相同的坡度和胶囊检查。
+    // 后到玩家优先靠近队友。台地上先用预留的两个位置，再逐圈搜索未被施工占用的地面。
+    const auto& Sites = Field.Landmarks();
     const AGHPlanetCharacter* Neighbor = nullptr;
     for (auto It = World->GetPlayerControllerIterator(); It; ++It)
     {
         if (!It->IsValid()) continue;
-        Neighbor = Cast<AGHPlanetCharacter>(It->Get()->GetPawn());
-        if (Neighbor) break;
-    }
-    const int32 Nearby = Neighbor ? 8 : 0;
-    constexpr int32 Samples = 96;
-    for (int32 I = -Nearby; I < 2 * Samples; ++I)
-    {
-        const int32 Index = I % Samples;
-        FVector Up;
-        if (I < 0)
+        const auto* Peer = It->Get()->GetPawn<AGHPlanetCharacter>();
+        if (Peer && Peer->Health() > 0)
         {
-            const auto Offset = Neighbor->GetActorRightVector().RotateAngleAxis(45 * (I + Nearby), Neighbor->GetActorUpVector());
-            Up = (Neighbor->GetActorLocation() + Offset * 260 - Origin).GetSafeNormal();
+            Neighbor = Peer;
+            break;
         }
-        else Up = FRotator(52 - (Index % 8) * 7, (Index / 8) * 11 - 45, 0).Vector();
-        FHitResult Hit;
-        if (!World->LineTraceSingleByChannel(Hit, Origin + Up * (RadiusCm + 2000), Origin, ECC_Visibility, Query) ||
-            !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) continue;
-        const double Relief = FVector::Dist(Hit.ImpactPoint, Origin) - RadiusCm;
-        if (Up.Dot(Hit.ImpactNormal) < .95 || Relief < -850) continue;
-        if (I >= 0 && I < Samples && (Relief < 0 || Relief > 350)) continue;
+    }
+    TArray<FVector, TInlineAllocator<72>> Spots;
+    if (Neighbor)
+    {
+        const FVector Local = (Neighbor->GetActorLocation() - HomeCenter) / 100.;
+        if (FVector::DistSquared(Local, Sites.Landing[1]) <= FMath::Square(4.)) Spots.Add(Sites.Landing[1]);
+        for (int32 I = 0; I < 8; ++I)
+            Spots.Add(Local + Neighbor->GetActorRightVector().RotateAngleAxis(I * 45., Neighbor->GetActorUpVector()) * 2.6);
+    }
+    const int32 Nearby = Spots.Num();
+    for (FVector Slot : Sites.Landing) Spots.Add(Slot);
+    const FVector Normal = Sites.Plateau.GetSafeNormal();
+    const FVector Forward = FVector::VectorPlaneProject(Sites.Pass - Sites.Plateau, Normal).GetSafeNormal();
+    // 先找台地外沿。整片台地已建满或被挖空时，再向外围找安全地面。
+    for (double Distance : {6., 4., 2., 9., 12., 16., 24.})
+    for (int32 I = 0; I < 8; ++I)
+        Spots.Add(Sites.Plateau + Forward.RotateAngleAxis(I * 45., Normal) * Distance);
 
-        const FRotator Facing = FRotationMatrix::MakeFromZX(Up, FVector::UpVector).Rotator();
+    for (int32 I = 0; I < Spots.Num(); ++I)
+    {
+        const FVector Up = Spots[I].GetSafeNormal();
+        // 只选外层地表。采空后射线不得穿过洞口，把角色放到远低于天然表面的洞底。
+        const double Floor = Field.Radius() + Field.SurfaceHeight(Up);
+        FHitResult Hit;
+        if (!World->LineTraceSingleByChannel(Hit, HomeCenter + Up * ((Field.OuterRadius() + 1.) * 100.),
+            HomeCenter + Up * ((Floor - 2.) * 100.), ECC_Visibility, Query) ||
+            !Hit.GetComponent() || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) ||
+            Up.Dot(Hit.ImpactNormal) < .95) continue;
         const FVector Start = Hit.ImpactPoint + Up * (Height + 12);
+        if (I < Nearby && FVector::DistSquared(Start, Neighbor->GetActorLocation()) > FMath::Square(400.)) continue;
+        const FRotator Facing = FRotationMatrix::MakeFromZX(Up, Sites.Pass).Rotator();
+        if (World->OverlapBlockingTestByChannel(Start, Facing.Quaternion(), Capsule->GetCollisionObjectType(),
+            Capsule->GetCollisionShape(), Query, FCollisionResponseParams(Capsule->GetCollisionResponseToChannels()))) continue;
         auto* Walker = World->SpawnActor<AGHPlanetCharacter>(Start, Facing, Params);
         if (!Walker) continue;
         Walker->GetCharacterMovement()->SetGravityDirection(-Up);
         Player.Possess(Walker);
         if (Player.GetPawn() == Walker)
         {
+            const double Relief = FVector::Dist(Hit.ImpactPoint, HomeCenter) - Field.Radius() * 100.;
             UE_LOG(LogTemp, Display, TEXT("GalaxyHaven landing: up=%s relief=%.1fcm"), *Up.ToString(), Relief);
             return Walker;
         }
@@ -298,6 +317,9 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
     // 镜头与肩膀可能看到同一块碎石的不同面，避免目标本身挡住第二条射线。
     if (bTerrain && (Cast<AGHFallenRock>(Hit.GetActor()) || Cast<AGHBuildingDebris>(Hit.GetActor())))
         Query.AddIgnoredActor(Hit.GetActor());
+    // 树干和地表共用场景 Actor。只忽略目标树干，保留沿途的其他树和地形遮挡。
+    else if (bTerrain && Scene->TreeId(Hit.GetComponent()) != INDEX_NONE)
+        Query.AddIgnoredComponent(Hit.GetComponent());
     if (World->LineTraceTestByChannel(From, Target + (From - Target).GetSafeNormal() * 5, ECC_Visibility, Query))
         return EBrushResult::Blocked;
     return EBrushResult::Ready;

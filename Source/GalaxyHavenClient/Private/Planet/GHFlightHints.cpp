@@ -35,7 +35,10 @@ FText SGHPlanetView::HeldItemHint() const
         if (FPlatformTime::Seconds() < MeleeNoticeUntil) return MeleeNotice;
         const auto View = Character->Actions().View();
         const auto& Move = View.Frame;
-        if (Move.Motion == EGHMotion::Guard && Move.bSword)
+        if (Held == EGHHeldItem::Sword && Character->RiposteReady())
+            return GuardLife ? INVTEXT("招架成功    松开右键，左键反击") :
+                INVTEXT("反击就绪    左键出剑，下一刀强化");
+        if (bGuardConfirmed && Move.Motion == EGHMotion::Guard && Move.bSword)
             return INVTEXT("正面防御中    松开右键收剑    Ctrl 翻滚");
         if (View.NextLightStep > 1 && !View.bHasBuffer)
             return INVTEXT("现在轻点左键接招");
@@ -112,7 +115,7 @@ FText SGHPlanetView::SurfaceStatus() const
         if (!Camera.IsValid()) return LOCTEXT("AwaitPawn","地表已就绪，等待服务端分配角色…");
     }
     if (Camera.IsValid()) return FText::GetEmpty();
-    return Scene.IsValid() && Scene->IsLoading() ? LOCTEXT("Loading","正在生成家园地形…")
+    return Scene.IsValid() && Scene->IsLoading() ? LOCTEXT("Loading","正在生成星球地形…")
         : LOCTEXT("Failed","地形生成失败，请返回星图重试。");
 }
 

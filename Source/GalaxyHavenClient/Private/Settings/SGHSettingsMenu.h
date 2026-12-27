@@ -8,6 +8,7 @@ class SGHSettingsMenu final : public SCompoundWidget
 {
 public:
     SLATE_BEGIN_ARGS(SGHSettingsMenu) {}
+        SLATE_ARGUMENT(FString, PlanetId)
         SLATE_EVENT(FOnClicked, OnResume)
     SLATE_END_ARGS()
     void Construct(const FArguments& Args, UGHPlayerSettings* InSettings);
@@ -23,6 +24,7 @@ public:
     FReply OnMouseWheel(const FGeometry&, const FPointerEvent& Event) override;
 private:
     UGHPlayerSettings* Settings = nullptr;
+    FText WorldTitle;
     TSharedPtr<SBox> Body;
     FOnClicked Resume;
     GH::Options::EPage Page=GH::Options::EPage::Game;

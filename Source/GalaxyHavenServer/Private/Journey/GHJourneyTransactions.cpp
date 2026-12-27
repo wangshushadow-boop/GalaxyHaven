@@ -40,11 +40,11 @@ namespace GH::Journey::Server
         return InventoryResult(Change.Bag->PlanMaterials(Delta));
     }
 
-    bool JournalMatches(const FGHJourneyRequest& Intent, const FGHJournal& Journal)
+    bool JournalMatches(FTransactionVersions Expected, const FGHJournal& Journal)
     {
         // 旧请求若只错过了工单完工等无关变化，仍可用当前钱包或任务状态裁决。
         int32 Required = 0;
-        switch (Intent.Action)
+        switch (Expected.Action)
         {
         // 拆厂时已完工单保留成品和阶段，仍须刷新后才能改在营地领取。
         case A::StartRecipe: case A::Collect: Required = Journal.FacilityChanged; break;
@@ -54,7 +54,13 @@ namespace GH::Journey::Server
         case A::Learn: case A::Trade: Required = Journal.WalletChanged; break;
         default: return true;
         }
-        return Intent.Journal >= Required && Intent.Journal <= Journal.Revision;
+        return Expected.Journal >= Required && Expected.Journal <= Journal.Revision;
+    }
+
+    bool TransactionMatches(FTransactionVersions Expected, const FGHJournal& Journal, const FGHInventorySnapshot* Bag)
+    {
+        return Journal.CanAdvance(Expected.Action) && JournalMatches(Expected, Journal) &&
+            (!Bag || (Expected.Inventory == Bag->Revision && Expected.Layout == Bag->Layout.Version));
     }
 
     EGHResult Plan(ERoute Kind, const FContext& C, FChange& Change)
@@ -73,9 +79,7 @@ namespace GH::Journey::Server
         }
         // 目录交易和建材加工均检查报价。领取工单只认开工快照。
         const bool bQuoted = Intent.DefinitionId || Kind == ERoute::StockCraft;
-        if (!C.Journal.CanAdvance(Action) ||
-            !JournalMatches(Intent, C.Journal) ||
-            (Current && (Intent.Inventory != Current->Revision || Intent.Layout != Current->Layout.Version)) ||
+        if (!TransactionMatches({Action, Intent.Journal, Intent.Inventory, Intent.Layout}, C.Journal, Current) ||
             (bQuoted && Intent.PriceVersion != QuoteVersion(Action, World, Intent.CatalogVersion))) return R::Stale;
         if (C.Player.Ranged().DrawingBow()) return R::Blocked;
         if (!IsValid(Camp)) return R::NotReady;

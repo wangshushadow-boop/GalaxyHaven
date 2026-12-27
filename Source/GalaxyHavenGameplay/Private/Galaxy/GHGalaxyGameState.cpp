@@ -20,8 +20,14 @@ void AGHGalaxyGameState::PublishChart()
 {
     if (!HasAuthority() || !Chart.Planets.IsEmpty()) return;
     WorldCatalogs->Publish();
-    Chart.Generate(*GetWorld());
-    if (Chart.bFailed) return;
+    FGHGalaxyChart Next;
+    Next.Generate(*GetWorld());
+    if (Next.bFailed)
+    {
+        Chart.bFailed = true;
+        return;
+    }
+    Chart = MoveTemp(Next);
     if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>())
     {
         ConfigureRules(*Store);
@@ -29,6 +35,11 @@ void AGHGalaxyGameState::PublishChart()
         Store->Changed.AddUObject(this, &ThisClass::OnTuned, Store);
     }
     Home().Initialize(Chart);
+    if (!Home().Terrain())
+    {
+        Chart = {};
+        Chart.bFailed = true;
+    }
     ForceNetUpdate();
 }
 
@@ -47,8 +58,12 @@ void AGHGalaxyGameState::ConfigureRules(UGHDebugTuning& Store)
     Store.SetBaseline(P::Skin, Placement.ContactSkinCm);
     Store.SetBaseline(P::SnapEnter, Placement.SnapEnterCm);
     Store.SetBaseline(P::SnapExit, Placement.SnapExitCm);
-    Store.SetBaseline(P::NewSeed, Chart.TerrainSeed);
-    Store.SetBaseline(P::NewDiameter, Chart.Home.DiameterM);
+    // 调参页的下局家园直径范围只覆盖 H1，初林由专服启动参数与星图决定。
+    if (Chart.Generation.PlanetId == TEXT("H1"))
+    {
+        Store.SetBaseline(P::NewSeed, Chart.Generation.TerrainSeed);
+        Store.SetBaseline(P::NewDiameter, Chart.Generation.DiameterM);
+    }
 
     const auto Configure = [&Store](EGHParam Id, auto Value)
     {

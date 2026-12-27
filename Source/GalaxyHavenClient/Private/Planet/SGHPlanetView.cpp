@@ -89,6 +89,7 @@ void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Control
                 Surface.SetMaterial(0, Surface.ComponentHasTag(TEXT("HomeSurface")) ? GroundMaterial.Get() : TerrainMaterial.Get());
                 GH::Planet::ColorSurface(Mesh, Origin, *Terrain, Surface.ComponentHasTag(TEXT("HomeSurface")));
             });
+        GH::Planet::BindVegetation(*Scene, Terrain.ToSharedRef(), TerrainMaterial.Get());
         GH::Building::FBuildingView::BindScene(*Scene, State->Structures().Pieces(), TerrainMaterial.Get());
         Scene->OnDebrisAdded.AddSPLambda(this, [this](AGHBuildingDebris& Group)
         {
@@ -111,7 +112,7 @@ void SGHPlanetView::Construct(const FArguments& Args, APlayerController* Control
     [
         SNew(SOverlay)
         + SOverlay::Slot()[BuildHUD(Home,Args._Hotbar)]
-        + SOverlay::Slot()[SAssignNew(Menu,SGHSettingsMenu,Preferences).OnResume(this,&SGHPlanetView::ResumeGame)]
+        + SOverlay::Slot()[SAssignNew(Menu,SGHSettingsMenu,Preferences).PlanetId(Home.Id).OnResume(this,&SGHPlanetView::ResumeGame)]
     ];
 }
 
@@ -370,6 +371,7 @@ FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
         if (!bLook) PressPoint = LastPoint = Mouse.GetScreenSpacePosition();
         auto Reply = bLook ? FReply::Handled() : CapturePress();
         bDrillHeld = true;
+        NextDrill = 0.;
         AimBrush(AimPoint());
         SubmitBrush();
         return Reply;

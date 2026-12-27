@@ -6,6 +6,15 @@
 
 namespace GH::Planet { struct FFallenRock; }
 
+USTRUCT()
+struct FGHRockRelease
+{
+    GENERATED_BODY()
+
+    UPROPERTY() int32 TerrainRevision = INDEX_NONE;
+    UPROPERTY() TArray<FIntVector> Cells;
+};
+
 // 服务端决定脱落的采样点并模拟岩块，客户端仅据此构建形状和接收运动。
 UCLASS()
 class GALAXYHAVENGAMEPLAY_API AGHFallenRock : public AActor
@@ -13,20 +22,22 @@ class GALAXYHAVENGAMEPLAY_API AGHFallenRock : public AActor
     GENERATED_BODY()
 public:
     AGHFallenRock();
-    void Start(TSharedRef<const GH::Planet::FFallenRock> Source);
+    void Start(TSharedRef<const GH::Planet::FFallenRock> Source, int32 TerrainRevision);
+    uint32 ShapeCRC() const { return ShapeHash; }
+    UFUNCTION()
+    void Reconcile();
+    virtual void OnRep_ReplicatedMovement() override;
     void TransferMotion(TConstArrayView<TSharedRef<GH::Planet::FFallenRock>> Parts);
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     const GH::Planet::FFallenRock* GetRock() const { return Rock.Get(); }
     virtual void Tick(float DeltaSeconds) override;
-    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
+    void SaveMotion();
 
 private:
     TSharedPtr<const GH::Planet::FFallenRock> Rock;
     void BuildShape();
 
-    UPROPERTY(ReplicatedUsing=OnRep_Cells)
-    TArray<FIntVector> Cells;
-
-    UFUNCTION()
-    void OnRep_Cells();
+    uint32 ShapeHash = 0;
+    UPROPERTY(ReplicatedUsing=Reconcile)
+    FGHRockRelease Release;
 };

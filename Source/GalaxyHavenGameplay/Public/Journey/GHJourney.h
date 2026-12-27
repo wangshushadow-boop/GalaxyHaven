@@ -73,6 +73,15 @@ struct GALAXYHAVENGAMEPLAY_API FGHReceipt
 
 DECLARE_DELEGATE_RetVal_TwoParams(EGHResult, FGHJourneyAuthority, UGHJourney&, const FGHJourneyRequest&);
 
+// 仅本人需要把这次右键按压与专服受理的动作帧对应起来。序号为零表示拒绝。
+USTRUCT()
+struct FGHGuardReceipt
+{
+    GENERATED_BODY()
+    UPROPERTY() int32 Press = 0;
+    UPROPERTY() int32 Serial = 0;
+};
+
 UCLASS()
 class GALAXYHAVENGAMEPLAY_API UGHJourney : public UActorComponent
 {
@@ -88,15 +97,24 @@ public:
     int32 SendStockCraft(uint8 Material, EGHShape Shape, int32 Count);
     const FGHJourneyRequest& LastRequest() const { return Sent; }
     UFUNCTION(Server, Reliable) void ServerAct(FGHJourneyRequest Request);
+    int32 BeginSwordGuard(AGHPlanetCharacter& Fighter);
+    void EndSwordGuard(AGHPlanetCharacter& Fighter, int32 Press, int32 Life, uint8 Entry);
+    const FGHGuardReceipt& LastGuard() const { return GuardReceipt; }
     static FGHJourneyAuthority Authority;
 
 private:
     friend class FGHJourneyService;
     friend class FGHOrderLossTest;
+    friend class FGHMeleeContactTest;
     friend class FGHQuestRewardsTest;
+    friend class FGHFieldHuntTest;
     friend class FGHProductionPoseTest;
     int32 Submit(FGHJourneyRequest Request, int32 PressId = 0, AGHBeast* Target = nullptr);
     UPROPERTY(Replicated) FGHJournal Journal;
+    // 举剑、松防与攻击共用可靠通道。防御排队时上一刀仍有自己的按压号。
+    UFUNCTION(Server, Reliable) void ServerSwordGuard(AGHPlanetCharacter* Fighter, bool bRaised, int32 Press, int32 ExpectedLife, uint8 Entry);
+    UPROPERTY(Replicated) FGHGuardReceipt GuardReceipt;
+    int32 GuardSequence = 0;
     FGHReceipt Reply;
     FGHJourneyRequest Sent;
     FGHJourneyInput Input;

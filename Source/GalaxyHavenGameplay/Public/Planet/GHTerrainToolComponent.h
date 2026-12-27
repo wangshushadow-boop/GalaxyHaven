@@ -6,11 +6,36 @@
 #include "GHTerrainToolComponent.generated.h"
 
 class AGHPlanetCharacter;
+class AGHGalaxyGameState;
 
 namespace GH::Planet
 {
     enum class EBrushResult { Ready, Miss, TooFar, Overlap, Blocked };
 }
+
+// 射线和版本来自同一次预览。专服根据命中法线决定挖球还是钻洞。
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHTerrainRequest
+{
+    GENERATED_BODY()
+
+    FGHTerrainRequest() = default;
+    FGHTerrainRequest(const AGHGalaxyGameState& State, const GH::Planet::FTerrainBrush& Brush,
+        FVector Origin, FVector Direction, FVector Hit);
+
+    UPROPERTY() FVector_NetQuantize10 Eye = FVector::ZeroVector;
+    UPROPERTY() FVector_NetQuantizeNormal Aim = FVector::ZeroVector;
+    UPROPERTY() FVector_NetQuantize10 ImpactPoint = FVector::ZeroVector;
+    UPROPERTY() uint8 Tool = 0;
+    UPROPERTY() uint8 RadiusSteps = 0;
+    UPROPERTY() int32 TerrainRevision = INDEX_NONE;
+    UPROPERTY() int32 BuildRevision = INDEX_NONE;
+    UPROPERTY() int32 TuningRevision = INDEX_NONE;
+    UPROPERTY() int32 InventoryRevision = 0;
+    UPROPERTY() int32 TreeId = INDEX_NONE;
+    UPROPERTY() int32 TargetPiece = 0;
+    UPROPERTY() TWeakObjectPtr<AActor> MovingTarget;
+};
 
 // 预览与服务端共用命中规则。只有服务端能提交地形变化和钻切结果。
 UCLASS()
@@ -23,18 +48,20 @@ public:
     TArray<FIntVector> EditTerrain(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim,
         const FVector* ExpectedHit = nullptr, FText* Feedback = nullptr);
 
-    UFUNCTION(Server, Reliable)
-    void ServerEditTerrain(uint8 Tool, FVector_NetQuantize10 Eye, FVector_NetQuantizeNormal Aim,
-        FVector_NetQuantize10 ExpectedHit, int32 InventoryRevision, uint8 RadiusSteps, int32 TuningRevision = 0,
-        int32 TargetPiece = 0, AActor* MovingTarget = nullptr, int32 BuildVersion = 0);
+    int32 SubmitTerrain(const FGHTerrainRequest& Request);
 
 private:
     AGHPlanetCharacter& Character() const;
 
+    UFUNCTION(Server, Reliable)
+    void ServerEditTerrain(const FGHTerrainRequest& Request, int32 Operation);
+
     UFUNCTION(Client, Reliable)
     void ClientBrushResult(bool bSuccess, const FText& Message);
 
-    bool DrillObject(const FHitResult& Hit, int32 TargetPiece, AActor* MovingTarget, int32 BuildVersion,
+    bool DrillObject(const FHitResult& Hit, const FGHTerrainRequest& Request,
         const GH::Planet::FTerrainBrush& Brush, FText& Feedback);
+    int32 NextOperation = 0;
+    int32 LastProcessed = 0;
     double NextEditTime = 0;
 };

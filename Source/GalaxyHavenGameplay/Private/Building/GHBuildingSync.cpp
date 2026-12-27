@@ -3,12 +3,14 @@
 #include "Building/GHBuildingWire.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "Planet/GHTerrainSync.h"
+#include "Planet/GHHomeScene.h"
 
 GH::Building::EAck GH::Building::FDelivery::Confirm(int32 AppliedRevision, bool bMore, bool bRejected)
 {
     // 中间页只确认收件。末页必须已提交整个版本，即便后面再没有玩家施工。
     if (!bRejected && bMore) return EAck::More;
-    if (!bRejected && AppliedRevision >= Revision)
+    if (!bRejected && AppliedRevision == Revision)
     {
         bRetriedSnapshot = false;
         return EAck::Complete;
@@ -26,19 +28,21 @@ UGHBuildingSync::UGHBuildingSync()
     PrimaryComponentTick.bStartWithTickEnabled = false;
 }
 
-void UGHBuildingSync::BeginSync(FSimpleDelegate WhenReady)
+void UGHBuildingSync::BeginSync(UGHTerrainSync& Terrain, FSimpleDelegate WhenReady)
 {
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || !State->HasAuthority()) return;
     OnCaughtUp = MoveTemp(WhenReady);
     State->Structures().OnRevisionPublished.AddUObject(this, &ThisClass::SendNext);
-    SendNext();
+    // 地基变化可能在发布地形点之前触发建筑提交。每次地形追平后再检查待发建筑。
+    Terrain.BeginSync(FSimpleDelegate::CreateUObject(this, &ThisClass::SendNext));
 }
 
 void UGHBuildingSync::SendNext()
 {
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (Outgoing || !State || Delivery.Revision == State->Structures().Revision()) return;
+    if (bFailed || Outgoing || !State || Delivery.Revision == State->Structures().Revision()) return;
+    if (!GetOwner()->FindComponentByClass<UGHTerrainSync>()->Confirmed(State->Home().Revision())) return;
     Outgoing = State->Structures().NextBatch(Delivery.Base, Delivery.Revision);
     PacketIndex = 0;
     SendPage();
@@ -60,11 +64,18 @@ void UGHBuildingSync::ClientPage_Implementation(uint32 InSequence, int32 Base, i
     using namespace GH::Building;
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || InSequence <= Sequence) return;
+    if (InSequence != Sequence + 1 && Base != INDEX_NONE)
+    {
+        Sequence = InSequence;
+        Inbox = {};
+        ServerAck(Sequence, State->Structures().Revision(), true);
+        return;
+    }
     Sequence = InSequence;
     const auto Receipt = State->Structures().ReceivePage(Inbox, Base, Revision, Packet);
     ServerAck(Sequence, Receipt.AppliedRevision, Receipt.Status == EReceive::Rejected);
     // 确认接收不等待残件 Actor。若传输期间残件被清理，后续移除版本仍能到达。
-    if (Receipt.Status == EReceive::Applied) CheckScene();
+    if (Receipt.Status == EReceive::Applied || (Receipt.Status == EReceive::Ignored && Base == INDEX_NONE)) CheckScene();
     else if (Receipt.Status != EReceive::Ignored) SetComponentTickEnabled(false);
 }
 
@@ -81,6 +92,7 @@ void UGHBuildingSync::ServerAck_Implementation(uint32 InSequence, int32 AppliedR
     Outgoing.Reset();
     if (Result == EAck::Failed)
     {
+        bFailed = true;
         OnCaughtUp.Unbind();
         if (auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>()) State->Structures().OnRevisionPublished.RemoveAll(this);
         UE_LOG(LogTemp, Error, TEXT("GalaxyHaven building snapshot rejected rev=%d"), Delivery.Revision);
@@ -101,10 +113,14 @@ void UGHBuildingSync::ClientSyncFailed_Implementation(int32 InRevision)
 void UGHBuildingSync::CheckScene()
 {
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State) return;
+    if (!State || !State->Home().Error().IsEmpty())
+    {
+        SetComponentTickEnabled(false);
+        return;
+    }
     if (!State->Structures().CheckSceneReady())
     {
-        SetComponentTickEnabled(State->Home().Error().IsEmpty());
+        SetComponentTickEnabled(true);
         return;
     }
     // 首次分配角色前等待所有碰撞通道。后续版本仍按页独立确认。
@@ -117,7 +133,8 @@ void UGHBuildingSync::CheckScene()
     SetComponentTickEnabled(true);
     const int32 Build = State->Structures().Revision();
     const int32 Terrain = State->Home().Revision();
-    if (Terrain < 0 || (ConfirmedBuild == Build && ConfirmedTerrain == Terrain)) return;
+    if (ConfirmedBuild == Build && ConfirmedTerrain == Terrain) return;
+    if (!Controller->FindComponentByClass<UGHTerrainSync>()->CollisionReady(Terrain)) return;
     ConfirmedBuild = Build;
     ConfirmedTerrain = Terrain;
     ServerSceneReady(Build, Terrain);
@@ -126,16 +143,34 @@ void UGHBuildingSync::CheckScene()
 void UGHBuildingSync::TickComponent(float DeltaTime, ELevelTick Type, FActorComponentTickFunction* Tick)
 {
     Super::TickComponent(DeltaTime, Type, Tick);
-    CheckScene();
+    if (GetOwner()->HasAuthority()) TryLand();
+    else CheckScene();
 }
 
 void UGHBuildingSync::ServerSceneReady_Implementation(int32 Build, int32 Terrain)
 {
+    if (!OnCaughtUp.IsBound() || Outgoing || Build != Delivery.Revision ||
+        !GetOwner()->FindComponentByClass<UGHTerrainSync>()->Confirmed(Terrain)) return;
+    ConfirmedBuild = Build;
+    ConfirmedTerrain = Terrain;
+    TryLand();
+}
+
+void UGHBuildingSync::TryLand()
+{
+    SetComponentTickEnabled(false);
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State || !OnCaughtUp.IsBound() || Outgoing || Build != Delivery.Revision ||
-        Build != State->Structures().Revision() || Terrain != State->Home().Revision()) return;
+    if (!State || !OnCaughtUp.IsBound() || Outgoing || !State->Home().Scene() || !State->Home().Scene()->IsReady() ||
+        ConfirmedBuild != State->Structures().Revision() || ConfirmedTerrain != State->Home().Revision() ||
+        !GetOwner()->FindComponentByClass<UGHTerrainSync>()->Confirmed(ConfirmedTerrain)) return;
+    // 地锚重试成功时接触数可能没有变化，不一定会产生另一笔建筑消息。
+    if (!State->Structures().FootingsReady())
+    {
+        SetComponentTickEnabled(true);
+        return;
+    }
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building ready player=%s rev=%d terrain=%d parts=%d"),
-        *GetOwner()->GetName(), Build, Terrain, State->Structures().Pieces().Num());
+        *GetOwner()->GetName(), ConfirmedBuild, ConfirmedTerrain, State->Structures().Pieces().Num());
     OnCaughtUp.Execute();
     OnCaughtUp.Unbind();
 }

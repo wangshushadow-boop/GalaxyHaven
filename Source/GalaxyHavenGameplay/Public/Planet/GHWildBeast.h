@@ -2,10 +2,11 @@
 
 #include "CoreMinimal.h"
 #include "Combat/GHBeast.h"
-#include "Journey/GHQuestCatalog.h"
+#include "Planet/GHWildTactic.h"
 #include "GHWildBeast.generated.h"
 
 struct FGHMeleeControl;
+class UGHWildBrain;
 
 UENUM()
 enum class EGHWildPhase : uint8 { Roam, Chase, Windup, Recover, Return, Down };
@@ -20,13 +21,15 @@ public:
     const FGHMonsterDefinition* Definition() const;
     int32 MonsterId() const { return DefinitionId; }
     int32 HealthLimit() const { return LifeHealth; }
+    TOptional<EGHWildChoice> ChooseTactic(const FGHWildChoiceInput& Input);
     void TryApplyMeleeReaction(const AGHPlanetCharacter& Attacker, const FGHMeleeControl& Rules);
     double StaggerEnd() const { return StaggerUntil; }
-    int32 BitePower() const { return AttackPower; }
+    virtual FGHCounterInput CounterInput() const override;
     AGHWildBeast();
     uint8 GetNumber() const { return Number; }
     EGHWildPhase Phase() const { return CurrentPhase; }
     AGHPlanetCharacter* Target() const { return Focus.Get(); }
+    int32 TargetLife() const { return FocusLife; }
     virtual bool CanReach(const AGHPlanetCharacter& Character) const override;
     static AGHWildBeast* Nearest(const AGHPlanetCharacter& Character);
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -37,19 +40,30 @@ public:
 private:
     friend class UGHWildlife;
     friend class FGHWildFightTest;
+    friend class FGHWildTacticTest;
+    friend class FGHSurfacePathTest;
+    friend class FGHPackCoordinatorTest;
     friend class FGHArcheryTest;
     virtual void BeginPlay() override;
-    virtual void ApplyHit(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit,
-        EGHImpactSource Source) override;
+    virtual void RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged) override;
+    virtual void NotifyDefeat(AGHPlanetCharacter& Killer) override;
     virtual void ApplyRangedReaction(FVector Direction, uint8 Tier) override;
     void ApplyControl(FVector Direction, const FGHMeleeControl& Rules);
-    void CommitHit(AGHPlanetCharacter& Character, int32 Remaining, bool bRanged);
-    DECLARE_DELEGATE_TwoParams(FOnDefeated, AGHWildBeast&, AGHPlanetCharacter&);
-    FOnDefeated Defeated;
-    void SetPhase(EGHWildPhase Next, AGHPlanetCharacter* Player = nullptr);
+    DECLARE_DELEGATE_TwoParams(FOnCombatEvent, AGHWildBeast&, AGHPlanetCharacter&);
+    FOnCombatEvent DirectHit;
+    FOnCombatEvent Defeated;
+    DECLARE_DELEGATE_OneParam(FOnWindupEnded, AGHWildBeast&);
+    FOnWindupEnded WindupEnded;
+    // 仅在索敌或换人时传入目标。攻击阶段之间沿用原来锁定的生命。
+    void SetPhase(EGHWildPhase Next, AGHPlanetCharacter* NewTarget = nullptr);
     UPROPERTY(Replicated) EGHWildPhase CurrentPhase = EGHWildPhase::Roam;
     UPROPERTY(Replicated) TObjectPtr<AGHPlanetCharacter> Focus;
     int32 FocusLife = 0;
+    // 受击可在两次模拟之间换人，下一步读取追击状态前先让种群清理旧路径。
+    bool bNewTarget = false;
+    // 只有需要在多个选项间取舍的野兽才创建实例。直接受击只请求下个自由步重新选择。
+    UPROPERTY(Transient) TObjectPtr<UGHWildBrain> Brain;
+    bool bReconsiderTactic = false;
     // 只有服务端推进击退。观察端仅需要硬直截止时刻和原有移动复制。
     UPROPERTY(Replicated) double StaggerUntil = 0.;
     struct FPush
@@ -63,11 +77,12 @@ private:
     double ProvokedUntil = 0.;
     // 远程受伤后，记录下次允许恢复生命的专服时间，满血或死亡时清除。
     TOptional<double> HealAfter;
-    FVector LastKnown = FVector::ZeroVector;
+    TOptional<FVector> LastKnown;
     double PhaseStart = 0.;
     double PhaseDuration = 0.;
     double AttackRange = 0.;
     int32 AttackPower = 0;
+    bool bResolvingBite = false;
     UPROPERTY(Replicated) int32 LifeHealth = 0;
     UPROPERTY(Replicated) int32 DefinitionId = 0;
     UPROPERTY(Replicated)

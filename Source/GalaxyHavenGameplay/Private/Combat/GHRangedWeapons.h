@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Combat/GHArrowEffect.h"
 #include "Debug/GHParamId.h"
 #include "Inventory/GHBagSlots.h"
 
@@ -11,6 +12,11 @@ namespace GH::Pack
         EGHParam Damage, IntervalMs, Capacity, ReloadMs;
         EGHParam RangeCm, RadiusCm, HeightCm, BackToleranceDeg;
         EGHParam Bonus, DrawMs, HoldMs, SpeedCmS, Bundle, Wood;
+        EGHParam ArrowEffect, PoisonPower, PoisonDurationMs, PoisonIntervalMs, PoisonMaxStacks;
+        EGHParam FirePower, FireDurationMs, FireIntervalMs;
+
+        FGHArrowEffect ReadEffect(FGHArrowEffect::EKind Kind, TFunctionRef<double(EGHParam)> Read) const;
+        FString ValidateEffects(TFunctionRef<double(EGHParam)> Read) const;
     };
 
     const FRangedProfile* FindRanged(EEntry Entry);

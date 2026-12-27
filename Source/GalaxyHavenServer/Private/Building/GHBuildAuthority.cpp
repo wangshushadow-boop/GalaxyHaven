@@ -38,9 +38,12 @@ EPlacement FGHBuildAuthority::Decide(AGHPlanetCharacter& Player, const FGHBuildR
     // 收绳和解除只依赖本人当前的绞盘，避免其他玩家施工导致无法松绳。
     if (Request.Action == EGHBuildAction::Reel || Request.Action == EGHBuildAction::Release)
         return Player.WinchTool().Decide(Request, PieceId);
+    // 旧火可能先烧断支撑。沿用下面的版本检查，拒绝基于旧结构的修复或施工。
+    State->Structures().AdvanceBurns();
     if (Request.PlacementRevision != PlacementVersion(*Player.GetWorld())) return EPlacement::Stale;
     if (State->Structures().Revision() == MAX_int32) return EPlacement::Invalid;
-    if (Request.Revision != State->Structures().Revision() || Request.TerrainRevision != State->Home().Revision())
+    if (!State->Structures().FootingsReady() || Request.Revision != State->Structures().Revision() ||
+        Request.TerrainRevision != State->Home().Revision())
         return EPlacement::Stale;
     if (bBlueprint)
     {

@@ -318,10 +318,14 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
         + SHorizontalBox::Slot().AutoWidth()
         [
             SNew(SButton).Tag(TEXT("CaveView")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(20,11))
-            .Text(LOCTEXT("Cave","近看岩洞")).ForegroundColor(Ink).ButtonColorAndOpacity(Cyan)
+            .Text(LOCTEXT("Cave","近看铜矿洞")).ForegroundColor(Ink).ButtonColorAndOpacity(Cyan)
             .OnClicked_Lambda([this]
             {
-                Yaw = -27; Pitch = 5; Altitude = 44;
+                if (!Terrain) return FReply::Handled();
+                const FRotator Cave = Terrain->Landmarks().Mouth.Rotation();
+                Yaw = Cave.Yaw;
+                Pitch = Cave.Pitch;
+                Altitude = 44;
                 UpdateCamera();
                 return FReply::Handled();
             })
@@ -332,7 +336,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
             .Text(LOCTEXT("Reset","重置视角")).ForegroundColor(Light).ButtonColorAndOpacity(Panel)
             .OnClicked_Lambda([this]
             {
-                Yaw = -22; Pitch = 17; Altitude = 265;
+                Yaw = -22; Pitch = 17; Altitude = OrbitAltitude();
                 UpdateCamera();
                 return FReply::Handled();
             })
@@ -361,7 +365,17 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home, TSharedP
     const auto Surface = SNew(SOverlay)
         + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(26,23)[Location]
         + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(26,23)[Navigation]
-        + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(26,93)[BuildCampShortcut()]
+        + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(26,93)
+        [
+            SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left)[BuildCampShortcut()]
+            + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Left).Padding(0,6,0,0)
+            [
+                SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",11)).ColorAndOpacity(Cyan)
+                .ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(Ink).Visibility(EVisibility::HitTestInvisible)
+                .Text(this,&SGHPlanetView::ResourceGuide)
+            ]
+        ]
         + SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(26,126)
         [
             SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",11)).ColorAndOpacity(Cyan)

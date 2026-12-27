@@ -1,4 +1,5 @@
 #include "Combat/GHMeleeContact.h"
+#include "Abilities/GHAbilities.h"
 #include "Combat/GHHitProfile.h"
 #include "Action/GHActionRules.h"
 #include "Combat/GHTrainingBeast.h"
@@ -6,9 +7,7 @@
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
-#include "GameFramework/Controller.h"
 #include "Inventory/GHItemCatalog.h"
-#include "Journey/GHJourney.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHPlanetMovement.h"
@@ -34,6 +33,7 @@ bool FGHMeleeRules::Read(const UWorld* World, GH::Pack::EEntry Entry)
     }
     const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr;
     const auto V = [&](P Id) { return Store ? Store->Get(Id) : GH::Debug::Read(nullptr, Id); };
+    DrainBp = Profile ? Profile->DrainBp : 0;
     Shape.Revision = Store ? Store->Revision(P::TapContactBeginMs) : 0;
     Shape.WeaponEntry = uint8(Entry);
     Shape.bSword = Profile != nullptr;
@@ -222,6 +222,10 @@ bool UGHActions::TryStartMelee(AGHBeast* Beast, const FMeleeRelease& Shot)
         Active.Shape = Rules.Melee.Shape;
         if (Frame.bSword)
         {
+            Active.Training = FGHTrainingEncounter(Pawn);
+            // 真正起招时消费一次。空挥也消费，同一刀的所有目标共用威力。
+            Active.Power = GH::Combat::ConsumeRiposte(Pawn, Active.Power);
+            Active.DrainBp = Rules.Melee.DrainBp;
             const auto Cut = GH::Melee::SwordCut(bHeavy,Frame.Combo);
             Active.Shape.ReachCm += Cut.ExtraReachCm;
             Active.Shape.HalfAngleDeg = FMath::Min(85.,Active.Shape.HalfAngleDeg+Cut.ExtraAngleDeg);
@@ -265,16 +269,21 @@ void UGHActions::AdvanceMelee(int64 Time, bool bInterrupt)
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     if (!Pawn.HasAuthority() || !Active.Instance || bCommittingMelee) return;
     GH::Hit::FSample Sample(TEXT("AdvanceMelee"));
+    const int32 Instance = Active.Instance;
     auto* Beast = Active.Target.Get();
     const auto& Frame = Authoritative;
-    if (Active.Instance != Frame.Instance || LifeId != Active.Life || !Pawn.IsPlayerControlled() ||
-        Pawn.Health() <= 0 || Pawn.Mount().IsMounted() || Pawn.GetTraversal() != EGHTraversal::None ||
-        !Active.Shape.Matches(Pawn) || (!Active.Shape.bSword &&
-        (!Beast || Beast->GetWorld() != GetWorld() || !Beast->Health() || Beast->Encounter() != Active.Encounter)))
+    const auto CheckAttack = [&]
     {
+        if (!IsValid(this) || !IsValid(&Pawn) || Active.Instance != Instance) return false;
+        const bool bTargetValid = Active.Shape.bSword || (Beast && Active.Target.Get() == Beast &&
+            Beast->GetWorld() == GetWorld() && Beast->Health() && Beast->Encounter() == Active.Encounter);
+        if (bTargetValid && Frame.Instance == Instance && LifeId == Active.Life && Pawn.IsPlayerControlled() &&
+            Pawn.Health() > 0 && !Pawn.Mount().IsMounted() && Pawn.GetTraversal() == EGHTraversal::None &&
+            Active.Shape.Matches(Pawn)) return true;
         CancelMelee(EGHMissReason::Invalid);
-        return;
-    }
+        return false;
+    };
+    if (!CheckAttack()) return;
 
     const int64 End = FMath::Clamp<int64>(Time - Frame.StartedMs, Active.ProgressMs, Frame.DurationMs);
     const HitWindow Window[]{{Frame.BeginMs, Frame.EndMs}};
@@ -292,9 +301,16 @@ void UGHActions::AdvanceMelee(int64 Time, bool bInterrupt)
         return;
     }
 
-    const int32 Instance = Active.Instance;
+    // 一次横扫共用补算后的遮挡。构件脱落可能同步中断动作，先复核再查询接触。
+    TGuardValue<bool> Committing(bCommittingMelee, true);
+    if (GH::Combat::PrepareSight(*GetWorld()) && !CheckAttack()) return;
     const auto ResolveContact = [&](AGHBeast& Target, const FGHMeleeContact& Contact)
     {
+        if (Contact.Reason == EGHMissReason::None && !Target.SettlePoison())
+        {
+            if (Active.Instance == Instance && !Active.Shape.bSword) CancelMelee(EGHMissReason::Invalid);
+            return;
+        }
         auto Event = FGHImpactEvent::Contact(Pawn,Target,EGHImpactSource::Melee,Contact.Point,Contact.Normal);
         Event.RuleRevision = Active.Shape.Revision;
         Event.DistanceCm = Contact.DistanceCm;
@@ -302,6 +318,7 @@ void UGHActions::AdvanceMelee(int64 Time, bool bInterrupt)
         Event.AngleDeg = Contact.AngleDeg;
         Event.Reason = Contact.Reason;
         const int32 Power = Active.Power;
+        const int32 DrainBp = Active.DrainBp;
         const auto Control = Active.Control;
         // 击败广播可重入 Clear。先登记本刀已命中的实体，提交过程中只使用本地快照。
         if (Active.Shape.bSword && Contact.Reason == EGHMissReason::None)
@@ -311,14 +328,19 @@ void UGHActions::AdvanceMelee(int64 Time, bool bInterrupt)
             Active = {};
             RefreshTickEnabled();
         }
-        TGuardValue<bool> Committing(bCommittingMelee, true);
         if (Contact.Reason != EGHMissReason::None) Event.Outcome = EGHImpactOutcome::Miss;
-        else if (!Pawn.CommitMelee(Target,Power,Event,Control))
+        else if (!Target.Strike(Pawn, Power, Event, DrainBp))
         {
+            // 拒绝未写入任何状态，也不占用该目标本刀的命中机会。
+            if (Event.bSword) Active.HitBeasts.Pop(EAllowShrinking::No);
             Event.Outcome = EGHImpactOutcome::Cancelled;
             Event.Reason = EGHMissReason::Invalid;
         }
-        PublishImpact(Event);
+        else if (Event.Applied > 0 && !Event.bDowned)
+        {
+            if (auto* Wild = Cast<AGHWildBeast>(&Target)) Wild->TryApplyMeleeReaction(Pawn, Control);
+        }
+        if (IsValid(&Pawn)) PublishImpact(Event);
     };
 
     if (!Active.Shape.bSword)
@@ -345,12 +367,9 @@ void UGHActions::AdvanceMelee(int64 Time, bool bInterrupt)
         Sweep(*Wild,Active.Shape.WildRadiusCm);
         if (Active.Instance != Instance) return;
     }
-    // 训练兽只取当前玩家营地的对象，不接受客户端提交的额外受击名单。
-    const auto* Controller = Pawn.GetController();
-    const auto* Journal = Controller ? Controller->FindComponentByClass<UGHJourney>() : nullptr;
-    const auto* Camp = Journal ? Journal->State().Camp.Get() : nullptr;
-    auto* Training = IsValid(Camp) ? Camp->Beast.Get() : nullptr;
-    if (IsValid(Training)) Sweep(*Training,Active.Shape.TrainingRadiusCm);
+    // 换种和复活都会复用实体。命中和落空提示都只认起招时的那一代训练兽。
+    auto* Training = Active.Training.Resolve(Pawn);
+    if (Training) Sweep(*Training,Active.Shape.TrainingRadiusCm);
     if (Active.Instance != Instance) return;
 
     if (End >= Frame.EndMs)
