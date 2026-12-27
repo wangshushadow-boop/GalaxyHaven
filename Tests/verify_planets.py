@@ -42,7 +42,7 @@ def one(text, pattern):
     return found[0]
 
 
-def collect(folder, names, case):
+def collect(folder, names, case, serial):
     planet, size, template, _ = CASES[case]
     logs = {name: read_log(folder / f"{name}.log") for name in names}
     report = {name: metrics(text) for name, text in logs.items()}
@@ -59,6 +59,7 @@ def collect(folder, names, case):
         checksums = re.findall(r"LogTemp: Display: GalaxyHaven home ready: .*? crc=(\w+)", text)
         require(checksums and set(checksums) == {surface}, name + " 几何校验失败")
         if name.startswith("Client"):
+            require(f'gh.GrassDensity = "{int(name == "Client2")}"' in text, name + " 草量未生效")
             target, gain, count, crc = one(text, "LogTemp: Display: NetworkResourceRace" + result)
             require((target, count, crc) == (tree, samples, digest), name + " 地形修订不一致")
             gains += int(gain)
@@ -69,13 +70,22 @@ def collect(folder, names, case):
             require(restored == (tree, samples, digest), name + " 恢复结果不一致")
     require(gains == int(wood) > 0 and wins == [1, 1], "两轮竞争必须各成功一次，且木材总量守恒")
     require([r["op"] for r in server["update"]] == ["chop", "brush"], "专服提交次数不符")
-    require(len(server["join"]) == len(logs) - 1, "入场日志不完整")
+    require([row["rev"] for row in server["join"]] == ([0, 0, 2] if "Reopen" in names else [0, 0]),
+            "入场修订或人数不符")
     if "Reopen" in names:
-        require([s["reopen"] for s in server["scene"]] == [0, 1], "未完成空服重开")
+        require([(s["reopen"], s["rev"]) for s in server["scene"]] == [(0, 0), (1, 2)], "未完成空服重开")
+        require(server["scene"][0]["trunks"] - server["scene"][1]["trunks"] ==
+                sum(r["trees_removed"] for r in server["update"]), "重开后的树干碰撞总数不符")
     if planet == "A1":
-        require({row["kind"] for row in server["route"]} == {"wood", "copper"} and server["forest"],
-                "缺少初林生态或路线记录")
-    report.update(planet=description, surface=surface, edited=digest, tree=int(tree), wood=gains)
+        forest = server["forest"][0]
+        require(sum(forest[k] for k in ("bed", "bank", "wet", "sparse", "bare")) == forest["samples"] and
+                sum(forest[k] for k in ("bank_trees", "wet_trees", "sparse_trees")) ==
+                forest["trees"] == server["scene"][0]["trunks"], "初林分区、树木和碰撞数不符")
+        routes = {row["kind"]: row for row in server["route"]}
+        require(set(routes) == {"wood", "copper"} and
+                all(r["length_m"] > 0 and r[k] > 0 for k, r in routes.items()), "初林路线没有有效收益")
+    report.update(planet=description, surface=surface, edited=digest, tree=int(tree), wood=gains,
+                  galaxy_seed=CASES[case][3], server_serial=serial)
     (folder / "metrics.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     print(case, description, "scene_ms", [report[n]["scene"][0]["scene_ms"] for n in names],
           "join_bytes", [r["out_bytes"] for r in server["join"]], flush=True)
@@ -107,6 +117,8 @@ def run(editor, case, args):
     try:
         test = "GalaxyHaven.Server.ResourceRace"
         options = ["-GHHomeTemplate=Arid"] if template == "Arid" else []
+        if not args.serial:
+            options.append("-useperfthreads")
         log = start("Server", f"/Engine/Maps/Entry?GalaxySeed={seed}", "-server", "-nullrhi",
                     "-MULTIHOME=127.0.0.1", f"-port={args.port}", "-GHWildPeace", *options,
                     f"-GHPlanet={planet}", f"-GHPlanetDiameter={size}", f"-ExecCmds=Automation Now;RunTests ^{test}$")
@@ -121,7 +133,7 @@ def run(editor, case, args):
                 time.sleep(.25)
             require(wait_for_tests([client("Reopen", "GalaxyHaven.Network.ResourceRestore")], [server]),
                     "空服重开后未追平")
-        collect(folder, processes, case)
+        collect(folder, processes, case, args.serial)
     finally:
         for process in reversed(processes.values()):
             if process.poll() is None:
@@ -138,6 +150,7 @@ if __name__ == "__main__":
     parser.add_argument("cases", nargs="*", help="可选 home、arid、400、500、600，默认全部")
     parser.add_argument("--port", type=int, default=18176)
     parser.add_argument("--restore", action="store_true", help="双端离服后重连检查树号、地形与碰撞")
+    parser.add_argument("--serial", action="store_true", help="用引擎专服默认串行策略作性能对照")
     args = parser.parse_args()
     config = json.loads((ROOT / "dependencies.yaml").read_text(encoding="utf-8"))["unreal"]
     host = workspace.host_platform()

@@ -2,6 +2,7 @@
 
 #include "Async/ParallelFor.h"
 #include "Data/GHPlanetRows.h"
+#include "Engine/World.h"
 #include "Galaxy/GalaxyMap.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHHomeClimate.h"
@@ -36,6 +37,10 @@ bool FGHPlanetSamplingTest::RunTest(const FString&)
 
     const auto First = FHomeTerrain::Create(*G);
     const auto Again = FHomeTerrain::Create(*G);
+    // 没有专服游戏状态时，全部候选都无法完成碰撞复核，不得发布最后一次尝试。
+    AddExpectedError(TEXT("H1 生成失败 seed=0 candidates=8"), EAutomationExpectedErrorFlags::Contains, 1);
+    TestFalse(TEXT("候选耗尽拒绝发布"),
+        FHomeTerrain::SelectPlanet(*GetDefault<UWorld>(), TEXT("H1"), 200, 0, TEXT("Home")).IsSet());
     if (!TestTrue(TEXT("两端独立重建"), First && Again)) return false;
     TestTrue(TEXT("极点与反向射线按星心方向取样"), First->Density(FIntVector(0)) == -100. &&
         First->SurfaceHeight(FVector::ZeroVector) == 0. &&

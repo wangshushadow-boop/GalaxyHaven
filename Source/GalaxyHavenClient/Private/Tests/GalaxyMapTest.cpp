@@ -27,7 +27,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHHomeTerrain.h"
-#include "Planet/GHFallenRock.h"
+#include "PlanetNetworkChecks.h"
 #include "Planet/SGHPlanetView.h"
 #include "Tests/AutomationCommon.h"
 #include "UnrealClient.h"
@@ -488,6 +488,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         int32 BeforeStore = 0;
         int32 Moved = 0;
         bool bEarly = FParse::Param(FCommandLine::Get(), TEXT("TerrainFirst"));
+        bool bLate = false;
     };
     const auto Run = MakeShared<FRun>();
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Run]
@@ -503,7 +504,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         if (World)
             for (auto* Pawn : TActorRange<AGHPlanetCharacter>(World))
                 if (Pawn->GetLocalRole() == ROLE_SimulatedProxy) Remote = Pawn;
-        if (Now - Run->Begin > 28)
+        if (Now - Run->Begin > (Run->bEarly ? 75 : 35))
         {
             AddError(FString::Printf(TEXT("地形同步超时，步骤 %d，等待碰撞 %d"), Run->Step, Run->bWaiting));
             return true;
@@ -588,8 +589,10 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         const auto& Field = *State->Home().Terrain();
         const auto Site = [&](AGHPlanetCharacter* Pawn, int32 Step)
         {
-            auto* Other = Pawn == Local ? Remote : Local;
-            const double Side = Other && (Other->GetActorLocation() - Pawn->GetActorLocation()).Dot(Pawn->GetActorRightVector()) > 0 ? -1. : 1.;
+            // 第一名玩家可独自施工。按两个落点的间距选侧，晚加入前后使用同一组位置。
+            const auto& Slots = Field.Landmarks().Landing;
+            const FVector Offset = (Pawn->GetActorLocation() - HomeCenter) * .01 - (Slots[0] + Slots[1]) * .5;
+            const double Side = Offset.Dot(Pawn->GetActorRightVector()) < 0 ? -1. : 1.;
             // 填土球限制在台地的禁植区内，避免将合法的树干避让当成预览错误。
             const FVector2D Offsets[] = {{650,135}, {450,565}, {-350,240}};
             const FVector Axis = (Pawn->GetActorLocation() - HomeCenter + Pawn->GetActorForwardVector() * Offsets[Step].X +
@@ -610,17 +613,11 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         };
         if (Run->Step == 3)
         {
-            if (!Remote) return false;
+            if (!Remote || State->Home().Revision() != 6) return false;
             for (int32 I = 0; I < 3; ++I)
                 if (!Changed(Local, I) || !Changed(Remote, I)) return false;
-            int32 Rocks = 0;
-            for (auto* Rock : TActorRange<AGHFallenRock>(World))
-            {
-                const auto* Shape = Cast<UDynamicMeshComponent>(Rock->GetRootComponent());
-                if (!Rock->HasAuthority() && Rock->GetRock() && Shape && Shape->IsCollisionEnabled() &&
-                    Shape->GetMesh()->TriangleCount() > 0) ++Rocks;
-            }
-            if (Rocks == 0) return false;
+            const int32 Rocks = CountReadyRocks(*World);
+            if (Rocks == INDEX_NONE) return false;
             TArray<FIntVector> Keys;
             Field.GetChanges().GenerateKeyArray(Keys);
             Keys.Sort([](const FIntVector& A, const FIntVector& B)
@@ -668,6 +665,8 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
                     Local->GetCapsuleComponent()->GetCollisionShape(),
                     FCollisionQueryParams(SCENE_QUERY_STAT(NetworkTunnel), false, Local)));
             Run->Step++;
+            if (Run->bEarly && Run->Step == 3)
+                UE_LOG(LogTemp, Display, TEXT("NetworkTerrain ready rev=%d"), State->Home().Revision());
             // 转身在完整地面填土，避开洞口可能脱落的岩块。
             if (Run->Step == 2) PlanetView()->RotateView(FVector2D(UE_PI / .006, 90));
             Run->bWaiting = false;
@@ -686,7 +685,9 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         {
             if (!Local->GetPlayerState() || !Remote->GetPlayerState()) return false;
             const bool bSecond = Local->GetPlayerState()->GetPlayerId() > Remote->GetPlayerState()->GetPlayerId();
-            if (State->Home().Revision() != Run->Step * 2 + int32(bSecond)) return false;
+            if (Run->Step == 0 && State->Home().Revision() == 3) Run->bLate = true;
+            const int32 Expected = Run->bLate ? 3 + Run->Step : Run->Step * 2 + int32(bSecond);
+            if (State->Home().Revision() != Expected) return false;
         }
         const ETool Tools[] = {ETool::Dig, ETool::Dig, ETool::Fill};
         const auto View = PlanetView();

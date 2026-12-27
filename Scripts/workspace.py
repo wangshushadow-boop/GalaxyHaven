@@ -485,7 +485,10 @@ def main():
             parser.error("--debug-window 和 --training 仅适用于本机联调")
         if args.all_items and args.mode not in ("play", "multiplayer"):
             parser.error("--all-items 仅适用于 run play 或 run multiplayer")
-        server_flags = ["-GHCombatTraining"] if args.training else []
+        # UE 专服默认串行执行 ParallelFor。整球区块只读同一份快照，可按区块并行。
+        server_flags = ["-useperfthreads"]
+        if args.training:
+            server_flags.append("-GHCombatTraining")
         if args.all_items:
             server_flags.append("-GHAllItems")
         if args.clients is not None and args.mode != "play":

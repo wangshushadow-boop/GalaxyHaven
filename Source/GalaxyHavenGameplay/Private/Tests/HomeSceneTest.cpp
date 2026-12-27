@@ -8,6 +8,8 @@
 #include "Building/GHBuildValidation.h"
 #include "Building/GHModuleGround.h"
 #include "Building/GHPartShape.h"
+#include "Components/CapsuleComponent.h"
+#include "Galaxy/GalaxyMap.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "Engine/Engine.h"
 #include "Galaxy/GHInventoryGameMode.h"
@@ -20,6 +22,8 @@
 #include "Misc/CommandLine.h"
 #include "Misc/ScopeExit.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHTerrainSync.h"
+#include "Planet/GHHomeLayout.h"
 #include "Tests/AutomationCommon.h"
 
 namespace GH::Building
@@ -263,6 +267,69 @@ namespace GH::Building
         return Test.TestTrue(TEXT("拆除唯一支点后两根横梁一起进入物理场景"),
             Parts[Start].GroupId==First && Parts[Start+1].GroupId==First &&
             Group && Group->IsActiveGroup() && Group->GetMembers().Num()==2);
+    }
+}
+
+namespace GH::Planet
+{
+    // 独立专服用例可在重开后继续改造现场。比较两个岔口之间沿原山口和穿山平硐的折线长度。
+    static bool CheckPassage(FAutomationTestBase& Test, AGHGalaxyGameState& State)
+    {
+        auto& Home = State.Home();
+        const auto& G = State.GetChart().Generation;
+        FHomeLayout Layout;
+        FGHPlanetTemplateRow Config;
+        const auto Seed = Galaxy::Sample(G.TerrainSeed, "candidate/" + std::to_string(G.Candidate));
+        if (!Test.TestTrue(TEXT("重建山口和两条平硐"), Data::ReadPlanetTemplate(G.TemplateId, Config).IsEmpty() &&
+            Layout.Build(Seed, Home.Terrain()->Radius(), Config))) return false;
+        const auto Center = [&](int32 I)
+        {
+            const auto& Branch = Layout.Adit[I];
+            const FVector Stop = FromPointM(Branch.Axis.Last());
+            return Stop - Stop.GetSafeNormal() * (Branch.Radius - 1.3);
+        };
+        const FVector A = Center(0), B = Center(1), Aim = (B - A).GetSafeNormal();
+        const FQuat Pose = FQuat::FindBetweenNormals(FVector::UpVector, (A + B).GetSafeNormal());
+        const auto Capsule = GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent()->GetCollisionShape();
+        const auto Blocked = [&]
+        {
+            return State.GetWorld()->SweepTestByObjectType(HomeCenter + A * 100., HomeCenter + B * 100.,
+                Pose, FCollisionObjectQueryParams(ECC_WorldStatic), Capsule);
+        };
+        const FVector Mid = (A + B) * .5;
+        const auto Cut = Home.Terrain()->PlanBrush(ETool::Tunnel, Mid - Aim * (.5 * Config.WallThicknessM), Aim, 0);
+        if (!Test.TestTrue(TEXT("穿山前岩壁阻挡，钻通后角色胶囊可通过"), Blocked() &&
+            !Home.CommitBrush(Cut, [] { return true; }).IsEmpty() && !Blocked())) return false;
+        const auto& Trail = Layout.Trail;
+        double Over = 0.;
+        for (int32 I = 2; I < Trail.Num() - 1; ++I) Over += FVector::Dist(Trail[I-1], Trail[I]);
+        const double Through = FVector::Dist(Trail[1], A) + FVector::Dist(A, B) + FVector::Dist(B, Trail[Trail.Num()-2]);
+        UE_LOG(LogTemp, Display, TEXT("Home passage pass_m=%.2f shortcut_m=%.2f"), Over, Through);
+        const auto Fill = Home.Terrain()->PlanBrush(ETool::Fill, Mid, -Aim, 0);
+        return Test.TestTrue(TEXT("近路更短，原地回填后重新阻挡胶囊"), Through < Over &&
+            !Home.CommitBrush(Fill, [] { return true; }).IsEmpty() && Blocked());
+    }
+
+    // 落点附近是平地。单独切断赤道岩柱，确保重开时有实际落石需要复制。
+    static bool PrepareCollapse(FAutomationTestBase& Test, UGHHomeState& Home)
+    {
+        const auto Field = Home.Terrain();
+        const auto Edit = [&](ETool Tool, FVector Point, FVector Direction)
+        {
+            return !Home.CommitBrush(Field->PlanBrush(Tool, Point, Direction, 0), [] { return true; }).IsEmpty();
+        };
+        if (!Test.TestTrue(TEXT("家园有可断根的树"), !Field->Trees().IsEmpty())) return false;
+        const auto& Tree = Field->Trees()[0];
+        if (!Test.TestTrue(TEXT("挖空树根自动清除树木"), !Field->TreeRemoved(Tree.Id) &&
+            Edit(ETool::Dig, Tree.RootM, -Tree.RootM.GetSafeNormal()) && Field->TreeRemoved(Tree.Id))) return false;
+        const FVector Axis = FVector::ForwardVector;
+        int32 X = FMath::CeilToInt(Field->Radius() + Field->SurfaceHeight(Axis));
+        while (X > 0 && Field->Density(FIntVector(X,0,0)) >= 0) --X;
+        for (int32 I = 0; I <= 10; I += 2)
+            if (!Test.TestTrue(TEXT("逐段填筑岩柱"), Edit(ETool::Fill, Axis * (X + I), Axis))) return false;
+        const int32 Old = Home.Scene()->GetRocks().Num();
+        return Test.TestTrue(TEXT("切断岩柱后释放落石"), Edit(ETool::Tunnel, Axis * (X + 6), -Axis) &&
+            Home.Scene()->GetRocks().Num() > Old);
     }
 }
 
@@ -552,12 +619,19 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                     State->Structures().HomePieces[Floor].Fixed() && State->Structures().HomePieces[Floor].Contacts &&
                     OldBody.IsValid() && State->Structures().HomePieces[Floor].Body == OldBody);
             }
-            if (!TestTrue(TEXT("两根失去支承的方材一起移交"), State->Structures().ResolveSupports(MoveTemp(LostGround)))) return true;
+            // 成功路径必须从实际地形施工触发，不能直接改地锚绕开脏块和支撑复核。
+            const auto Dig = State->Home().Terrain()->PlanBrush(FTerrainBrush(ETool::Dig, 5),
+                (FirstPose.GetLocation() - HomeCenter) * .01, -Up, 0);
+            if (!TestTrue(TEXT("挖空地基后复核支撑并移交两根方材"),
+                !State->Home().CommitBrush(Dig, [] { return true; }).IsEmpty() &&
+                State->Structures().FootingsReady() && State->Structures().BuildRevision == OldRevision + 1)) return true;
             auto* Group = Scene->FindDebris(Id);
             if (!TestTrue(TEXT("形成一组双成员残件"), Group && Group->GetMembers().Num() == 2)) return true;
+            if (!PrepareCollapse(*this, State->Home())) return true;
             Visit->OldGroup = Group;
             auto* Body = CastChecked<UPrimitiveComponent>(Group->GetRootComponent());
-            Group->AddActorWorldOffset(Up * 200, false, nullptr, ETeleportType::TeleportPhysics);
+            // 在挖坑底部上方恢复运动，避免额外的高处跌落把恢复测试变成撞击断裂测试。
+            Group->AddActorWorldOffset(-Up * 150, false, nullptr, ETeleportType::TeleportPhysics);
             Body->SetPhysicsLinearVelocity(Up * 50);
             Body->SetPhysicsAngularVelocityInRadians(Up * .2);
             const auto Pose = Group->GetActorTransform();
@@ -608,13 +682,14 @@ bool FGHHomeSceneTest::RunTest(const FString&)
         {
             if (!HasAnyErrors() && FParse::Param(FCommandLine::Get(), TEXT("GHKeepReopenedHome")))
             {
-                UE_LOG(LogTemp, Display, TEXT("ServerReopen ready rev=%d terrain=%d samples=%d surface=%08x"),
-                    State->Structures().BuildRevision, State->Home().TerrainRevision, State->Home().HomeTerrain->GetChanges().Num(), Reopened->GetSurfaceCRC());
+                Visit->Start = FPlatformTime::Seconds();
+                UE_LOG(LogTemp, Display, TEXT("ServerReopen ready terrain=%d"), State->Home().Revision());
                 return true;
             }
             auto* Visitor = State->GetWorld()->SpawnActor<AGHInventoryPlayerController>();
             if (TestNotNull(TEXT("重开后加入控制器"), Visitor))
             {
+                GH::Planet::CheckPassage(*this, *State);
                 auto* Walker = Reopened->Land(*Visitor);
                 if (TestNotNull(TEXT("重开后新玩家可以降落"), Walker))
                 {
@@ -630,6 +705,31 @@ bool FGHHomeSceneTest::RunTest(const FString&)
         }
         return Restore();
     }));
+    if (FParse::Param(FCommandLine::Get(), TEXT("GHKeepReopenedHome")))
+    {
+        ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, State, Visit]
+        {
+            if (HasAnyErrors()) return true;
+            auto& Home = State->Home();
+            auto* Scene = Home.Scene();
+            // 首份快照已发出但未确认时继续施工。旧快照和新挖的隧道都必须在降落前追平。
+            for (auto It = State->GetWorld()->GetPlayerControllerIterator(); Scene && It; ++It)
+            {
+                auto* Player = It->Get();
+                auto* Sync = Player ? Player->FindComponentByClass<UGHTerrainSync>() : nullptr;
+                if (!Sync || !Scene->OnTerrainEdited.IsBoundToObject(Sync) || Sync->Confirmed(Home.Revision())) continue;
+                const auto Plan = Home.Terrain()->PlanBrush(ETool::Tunnel, FVector(0,-80,0), FVector::ForwardVector, 0);
+                if (!TestTrue(TEXT("追平期间开挖隧道"), !Home.CommitBrush(Plan, [] { return true; }).IsEmpty())) return true;
+                UE_LOG(LogTemp, Display, TEXT("ServerReopen final rev=%d terrain=%d samples=%d surface=%08x rocks=%d"),
+                    State->Structures().Revision(), Home.Revision(), Home.Terrain()->GetChanges().Num(),
+                    Scene->GetSurfaceCRC(), Scene->GetRocks().Num());
+                return true;
+            }
+            if (FPlatformTime::Seconds() - Visit->Start < 90.) return false;
+            AddError(TEXT("未观察到重连客户端的在途快照"));
+            return true;
+        }));
+    }
     return true;
 }
 #endif

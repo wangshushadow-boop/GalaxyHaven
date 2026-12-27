@@ -6,7 +6,7 @@
   "gametools": {
     "path": "../GameTools",
     "repository": "https://github.com/wangshushadow-boop/GameTools.git",
-    "revision": "241741a630ba2d3381a6e65a83c2a6516bfddffe",
+    "revision": "d205774e61008e25e971095b6102f671e0fb1231",
     "build_type": "static"
   }
 }

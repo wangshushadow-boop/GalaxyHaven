@@ -122,7 +122,7 @@ python Tests/verify_journey.py DebugDisabled DebugInspect --max-fps 60
 
 第三人称操作使用种子 2026 的新空服，两个图形客户端同时执行 `Automation RunTests GalaxyHaven.Network.Traversal`。编号较小的玩家测试右键瞄准、侧移、Tab、蹲伏、滑铲、翻滚与冷却，另一端观察姿态和速度。两端分别输出 `NetworkTraversal local OK` 与 `NetworkTraversal remote OK`。
 
-在种子 2026 的全新会话中，让两名玩家保持初始位置，在两个客户端同时运行 `Automation RunTests GalaxyHaven.Network.Terrain`。测试通过 Shift + 滚轮分别将三种工具设为 2.5 米半径，再用鼠标施工，检查隧道通行空间、两端六处地形碰撞和复制岩块，再按 I 打开背包，建造箱子并在附近按 E 存取新采集的材料。对照两份客户端日志中的 `NetworkTerrain both players collision OK`，采样点数量与包含回填材料的 CRC 应一致。`NetworkInventory` 记录各自实际采集和转移的数量。与移动测试分开启动，避免测试场地和角色位置相互影响。
+在种子 2026 的全新会话中，让两名玩家保持初始位置，在两个客户端同时运行 `Automation RunTests GalaxyHaven.Network.Terrain`。测试通过 Shift + 滚轮设置 2.5 米半径，按服务端修订交替挖掘和填土，检查六处碰撞，再按 I 打开背包，建造箱子并在附近按 E 存取新采集的材料。对照两份客户端日志中的 `NetworkTerrain both players collision OK`，采样点数量和含回填材料的 CRC 应一致。平地允许没有落石，复制数量须与专服记录一致。`NetworkInventory` 记录各自实际采集和转移的数量。与移动测试分开启动，避免测试场地和角色位置相互影响。
 
 验证晚加入时，在首个客户端启动参数中加 `-TerrainFirst` 并执行同一测试，等服务端记录三次施工后再启动第二个客户端执行测试。第二个客户端应在降落前收到已修改的采样点，后续操作应同步到第一个客户端。
 
@@ -196,7 +196,7 @@ python Scripts/workspace.py run multiplayer --planet A1 --seed 2026 --diameter 5
 - [河岸林](Source/GalaxyHavenGameplay/Private/Planet/GHResourcePlanner.cpp)在树木落位后沿气候网找路，避开河床、陡坡、树干和矿道。终点在河湖岸带，4 米内至少有一棵树，14 米内至少有两棵。专服逐米复核通行碰撞。提示的余树数随本局伐木和断根更新。
 - 铜矿路线经过山口、洞口和洞底，沿途可在洞壁采矿。路线折线和林地树号计入初始地标校验。施工后指引仍按原路估算距离，玩家可自行开辟近路。
 
-**评估记录**　目前仍以 1 米采样、24 米区块生成整颗星球。下面是日志口径，性能结论等统一联测后再定。
+**评估记录**　目前仍以 1 米采样、24 米区块生成整颗星球。工作区启动脚本默认给专服加 `-useperfthreads` 并行构建区块。运行 `python Tests/verify_planets.py --restore` 复验五组一服双端场景，加 `--serial` 可测串行对照。详见[测试结果、采集路线及性能数据](Tests/PlanetVerification.md)。
 
 | 日志关键字 | 对比项 |
 |---|---|

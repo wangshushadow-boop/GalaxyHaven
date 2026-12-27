@@ -26,6 +26,38 @@ class JourneyResultsTest(unittest.TestCase):
         with redirect_stdout(StringIO()):
             return verify_results(self.session, case, ("Client1", "Client2"))
 
+    def test_terrain_requires_six_edits_and_matching_collisions(self):
+        edits = "".join(f"LogTemp: Display: GalaxyHaven terrain committed player={player} tool={tool}\n"
+                        for player in ("A", "B") for tool in (0, 0, 1))
+        result = ("terrain applied seq=1 samples=12 total=12 rev=3 rocks=0\n"
+                  "terrain applied seq=4 samples=5 total=40 rev=6 rocks=0\n"
+                  "NetworkTerrain both players collision OK samples=40 crc=abcd rocks=0\n")
+        self.write("Server", edits)
+        self.write("Client1", result)
+        self.write("Client2", result)
+        self.assertTrue(self.check("Terrain"))
+        for invalid in (result.replace("abcd", "1234"), result.replace("rev=6 rocks=0", "rev=6 rocks=1")):
+            self.write("Client2", invalid)
+            self.assertFalse(self.check("Terrain"))
+        self.write("Client2", result)
+        self.write("Server", edits + edits)
+        self.assertFalse(self.check("Terrain"))
+
+    def test_reopen_requires_an_inflight_edit_and_identical_rocks(self):
+        state = "rev=3 terrain=12 samples=802 surface=ab12 rocks=1"
+        self.write("Server", "ServerReopen final " + state)
+        page = "LogTemp: Display: GalaxyHaven terrain applied seq=1 rev=11 rocks=1\n"
+        final = "LogTemp: Display: GalaxyHaven terrain applied seq=2 rev=12 rocks=1\n"
+        first = final + "NetworkHomeReopen OK player=1 peer=2 " + state
+        second = final + "NetworkHomeReopen OK player=2 peer=1 " + state
+        self.write("Client1", first)
+        self.write("Client2", second)
+        self.assertFalse(self.check("HomeReopen"))
+        self.write("Client1", page + first)
+        self.assertTrue(self.check("HomeReopen"))
+        self.write("Client2", second + "0")
+        self.assertFalse(self.check("HomeReopen"))
+
     def test_work_order_is_personal_and_finishes_once(self):
         flags = server_flags("WorkOrder", "Automation RunTests", None, False)
         self.assertIn("-GHWorkOrder", flags)

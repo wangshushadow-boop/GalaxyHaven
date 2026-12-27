@@ -9,6 +9,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Misc/AutomationTest.h"
+#include "PlanetNetworkChecks.h"
 #include "Tests/AutomationCommon.h"
 
 namespace GH::Building::HomeReopenTest
@@ -76,8 +77,7 @@ bool FGHHomeReopenNetworkTest::RunTest(const FString&)
                 Reason, Rev, Terrain, Run->Landed, Run->Groups));
             return true;
         };
-        // 专服 HomeScene 先填土再挖掘，每次成功都发布一个地形版本。
-        constexpr int32 EditedTerrain = 2;
+        constexpr int32 EditedTerrain = 3 + 1 + 6 + 1 + 1; // 台地施工、挖树根、填岩柱、断柱和在途开挖。
         if (Rev > 3 || Terrain > EditedTerrain) return Fail(TEXT("出现额外编辑"));
         if (Run->Done) return Now - Run->Done > 3;
         if (Now - Run->Start > 100) return Fail(TEXT("等待双端降落或恢复残件超时"));
@@ -124,8 +124,17 @@ bool FGHHomeReopenNetworkTest::RunTest(const FString&)
         if (Run->Groups != 1 || Scene->FindDebris(Base.Id) != Group ||
             !HomeReopenTest::Matches(*Group, Base, Next))
             return Fail(TEXT("残件组、成员、模型或组合碰撞不符"));
-        UE_LOG(LogTemp, Display, TEXT("NetworkHomeReopen OK player=%d peer=%d rev=%d terrain=%d samples=%d surface=%08x records=%d group=%d base=%d next=%d cubes=2 boxes=2 landed=2"),
-            Player, Peer, Rev, Terrain, Samples, Scene->GetSurfaceCRC(), Parts.Num(), Group->GetGroupId(), Base.Id, Next.Id);
+        const auto Field = State->Home().Terrain();
+        if (Field->Density(FIntVector(2,-80,0)) <= 0.) return Fail(TEXT("缺少追平期间的隧道"));
+        if (Field->Trees().IsEmpty() || !Field->TreeRemoved(Field->Trees()[0].Id)) return Fail(TEXT("断根树木重新出现"));
+        const FVector Root = Field->Trees()[0].RootM;
+        const FVector Probe = GH::Planet::HomeCenter + Root * 100. + Root.GetSafeNormal() * 50.;
+        if (World->OverlapAnyTestByObjectType(Probe, FQuat::Identity, FCollisionObjectQueryParams(ECC_WorldDynamic),
+            FCollisionShape::MakeSphere(2.))) return Fail(TEXT("仍有断根树干的碰撞"));
+        const int32 Rocks = GH::Planet::CountReadyRocks(*World);
+        if (Rocks <= 0) return Fail(TEXT("落石缺少复制形状或碰撞"));
+        UE_LOG(LogTemp, Display, TEXT("NetworkHomeReopen OK player=%d peer=%d rev=%d terrain=%d samples=%d surface=%08x rocks=%d records=%d group=%d base=%d next=%d cubes=2 boxes=2 landed=2"),
+            Player, Peer, Rev, Terrain, Samples, Scene->GetSurfaceCRC(), Rocks, Parts.Num(), Group->GetGroupId(), Base.Id, Next.Id);
         Run->Done = Now;
         return false;
     }));

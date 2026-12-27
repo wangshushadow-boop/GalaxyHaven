@@ -314,9 +314,10 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             deadline = time.monotonic() + 130
             while time.monotonic() < deadline and server.poll() is None:
                 data = read_log(log)
-                if "ServerReopen ready" in data and re.search(
-                        r"Result=\{Success\}.*Path=\{GalaxyHaven.Server.HomeScene\}", data):
+                if "ServerReopen ready" in data:
                     break
+                if "Test Completed. Result={Fail" in data:
+                    return False
                 time.sleep(.5)
             else:
                 print(case, "专服现场未准备好")
@@ -327,10 +328,12 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
         else:
             test = "GalaxyHaven.Network." + case
             server_case = {"ArcheryInterrupt": "Archery", "ArcheryQuiver": "ArcheryQuiver",
-                           "FieldHunt": "FieldHunt", "PackHunt": "PackHunt", "WorkOrder": "WorkBoard"}.get(case)
+                           "FieldHunt": "FieldHunt", "PackHunt": "PackHunt", "WorkOrder": "WorkBoard",
+                           "HomeReopen": "HomeScene"}.get(case)
             tests = [(log, "GalaxyHaven.Server." + server_case)] if server_case else []
             clients = ("Client1",) if case in SINGLE_BUILDER else ("Client1", "Client2")
             limit = f"t.MaxFPS {max_fps}," if max_fps else ""
+            late_terrain = case == "Terrain" and os.environ.get("GH_TERRAIN_LATE_JOIN") == "1"
             for client in clients:
                 display = ["-ResX=1000", "-ResY=720"]
                 if baseline and case in GROUPS:
@@ -359,11 +362,13 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                 if case == "Hotbar" and os.environ.get("GH_HOTBAR_WIDE") == "1":
                     display = (["-ResX=1280", "-ResY=720"] if client == "Client1" else
                                ["-ResX=1920", "-ResY=1080", "-GHDebugTools"])
+                if late_terrain and client == "Client1":
+                    display.append("-TerrainFirst")
                 _, path = start(client, address, "-game", "-d3d11" if sys.platform == "win32" else "-vulkan",
                                 "-windowed", "-RenderOffscreen", *display,
                                 f"-GameUserSettingsIni={session / client}.ini", f"-ExecCmds={limit}{automation} ^{test}$")
                 tests.append((path, test))
-                if (case in ("Wildlife", "DebugLateJoin", "DebugAnimationJoin",
+                if (late_terrain or case in ("Wildlife", "DebugLateJoin", "DebugAnimationJoin",
                             "HitRace", "CatalogLateJoin", "FacilityVariant")) and client == "Client1":
                     deadline = time.monotonic() + 130
                     while time.monotonic() < deadline:

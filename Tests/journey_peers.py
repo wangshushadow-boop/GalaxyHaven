@@ -207,19 +207,43 @@ def verify_peers(session, case):
         return verify_building(session, case)
     if case == "Wildlife":
         return verify_wildlife(session)
+    if case == "Terrain":
+        edits = re.findall(r"LogTemp: Display: GalaxyHaven terrain committed player=(\S+) tool=(\d+)",
+                           read_log(session / "Server.log"))
+        players = {p for p, _ in edits}
+        if len(players) != 2 or any([t for actor, t in edits if actor == p] != ["0", "0", "1"] for p in players):
+            return False
+        totals = []
+        for actor in ("Client1", "Client2"):
+            data = read_log(session / f"{actor}.log")
+            shapes = re.search(r"terrain applied .* total=(\d+) rev=6 rocks=(\d+)", data)
+            result = re.search(r"NetworkTerrain both players collision OK samples=([1-9]\d*) crc=(\w+) rocks=(\d+)", data)
+            if not shapes or not result or shapes.groups() != (result[1], result[3]):
+                return False
+            if actor == "Client2" and os.environ.get("GH_TERRAIN_LATE_JOIN") == "1":
+                first = re.search(r"terrain applied .* rev=(\d+) ", data)
+                if not first or first[1] != "3":
+                    return False
+            totals.append(result.groups())
+        return totals[0] == totals[1]
     if case == "HomeReopen":
         server = read_log(session / "Server.log")
-        expected = re.search(r"ServerReopen ready (rev=3 terrain=2 samples=[1-9]\d* surface=\w+)", server)
+        expected = re.search(r"ServerReopen final (rev=3 terrain=12 samples=[1-9]\d* surface=\w+ rocks=[1-9]\d*)", server)
         if not expected:
             return False
         peers = []
+        caught_up = False
         for actor in ("Client1", "Client2"):
             data = read_log(session / f"{actor}.log")
-            found = re.search(r"NetworkHomeReopen OK player=(\d+) peer=(\d+) " + re.escape(expected[1]), data)
+            revisions = re.findall(r"LogTemp: Display: GalaxyHaven terrain applied .* rev=(\d+) ", data)
+            if revisions not in (["11", "12"], ["12"]):
+                return False
+            caught_up |= revisions == ["11", "12"]
+            found = re.search(r"NetworkHomeReopen OK player=(\d+) peer=(\d+) " + re.escape(expected[1]) + r"\b", data)
             if not found:
                 return False
             peers.append(found.groups())
-        return peers[0] == peers[1][::-1] and peers[0][0] != peers[0][1]
+        return caught_up and peers[0] == peers[1][::-1] and peers[0][0] != peers[0][1]
     if case not in ROLES:
         return True
     pattern, expected = ROLES[case]
