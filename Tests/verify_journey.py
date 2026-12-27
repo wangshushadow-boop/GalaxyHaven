@@ -427,6 +427,7 @@ if __name__ == "__main__":
     cases = args.cases or (QUICK_CASES if args.quick else scenarios)
     baseline = None
     if args.build_baseline:
+        from building_baseline import SWITCHES, load, report
         supported = ("BuildingServer", *BUILDING)
         cases = args.cases or supported
         if not set(cases).issubset(supported) or len(set(cases)) != len(cases):
@@ -441,6 +442,7 @@ if __name__ == "__main__":
         except OSError as error:
             parser.error(f"请指定新的建造基线目录 {error}")
         baseline = args.build_baseline, dict(versions=versions, cases=sorted(cases), platform=host.name, seed=2026,
+            switches={name: os.environ.get(name) == "1" for name in SWITCHES},
             lag_ms=args.lag_ms, variance_ms=args.variance_ms, max_fps=args.max_fps,
             build_traffic=args.build_traffic, quick=args.quick, wide=os.environ.get("GH_TEST_WIDE") == "1")
     if args.quick:
@@ -454,5 +456,11 @@ if __name__ == "__main__":
         if not run_case(binary, case, args.port,
                         args.lag_ms, args.variance_ms, args.max_fps, args.build_traffic, args.quick, baseline):
             failed.append(case)
+    if baseline and not failed:
+        try:
+            if not report(*load(args.build_baseline)):
+                failed.append("建造对照")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            parser.error(str(error))
     print("失败用例", failed)
     sys.exit(bool(failed))

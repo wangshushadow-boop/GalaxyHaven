@@ -9,6 +9,7 @@
 #include "Building/GHSupportIndex.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include <gametools/destruction/collapse.hpp>
 
 namespace GH::Building::VoxelDrill
 {
@@ -67,28 +68,27 @@ namespace GH::Building::VoxelDrill
         }
         if (!SameJoints(Parts,*Grid,Reference,Rebuilt)) Diff |= 2;
 
-        // 只借用现场与网格。不给求解器传入正式接头缓存，各自记录逐轮断裂摘要。
+        // 两次对照独立求解，直接比较完整计划。临时计算不计入正式施工样本。
+        TGuardValue<Baseline::FSample*> Guard(Baseline::FSample::Current,nullptr);
         struct FTrial
         {
             FStructureEdit Edit;
             TArray<TArray<int32>> Groups;
-            Baseline::FSample Sample;
+            gametools::destruction::CollapsePlan Plan{};
         } A, B;
         const FLoadRules Rules(CapacityScale(*World));
         const auto Prepare = [&](const FPiece& P, FTrial& Trial)
         {
-            TGuardValue<Baseline::FSample*> Guard(Baseline::FSample::Current,&Trial.Sample);
             Trial.Edit.Add(Slot,P);
-            return PrepareStock(Parts,Grid,Trial.Edit,Rules,Trial.Groups);
+            return PrepareStock(Parts,Grid,Trial.Edit,Rules,Trial.Groups,{.Plan = &Trial.Plan});
         };
         if (!Prepare(Reference,A) || !Prepare(Rebuilt,B)) return Diff | 8;
-        if (A.Sample.Rounds != B.Sample.Rounds || A.Sample.Fracture != B.Sample.Fracture ||
-            A.Edit.Changed != B.Edit.Changed || A.Groups != B.Groups) return Diff | 4;
+        if (A.Plan != B.Plan || A.Edit.Changed != B.Edit.Changed || A.Groups != B.Groups) return Diff | 4;
         for (int32 I = 0; I < A.Edit.Pending.Num(); ++I)
         {
             const auto& X = A.Edit.Pending[I];
             const auto& Y = B.Edit.Pending[I];
-            // 撤锚已经计入逐轮摘要，原始接地盒数的差异只记在接地位。
+            // 撤锚已在计划中比较，原始接地盒数的差异只记在接地位。
             if (X.Id != Y.Id || X.bRemoved != Y.bRemoved || X.GroupId != Y.GroupId ||
                 X.BrokenSupports != Y.BrokenSupports || X.BrokenFaces != Y.BrokenFaces) return Diff | 4;
         }

@@ -307,9 +307,9 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 开发自动化构建可用 `GH_VOXEL_COMPARE=1` 开启[单件钻孔对照](Source/GalaxyHavenGameplay/Private/Building/GHVoxelDrill.cpp)。能精确落在 5 cm 网格上的构件临时转成材料格，按同一刀盒切削，再回盒与原结果比较。正式施工、碰撞和同步仍使用原规格与有序余盒，保留 128 盒上限。默认关闭，实际收益待测。
 
-[承载结算](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp)在同一世界的游戏线程复用最近一次支撑图，锚点、自重和承载上限按当前构件重算。预览只判断首轮，施工保留每轮撤锚、断边和脱落组。开发自动化构建可用 `GH_SUPPORT_COMPARE=1` 额外对照单接口分支，编辑分组不参与受力分区。
+[承载结算](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp)在同一世界的游戏线程复用最近一次支撑图。每次建图按当前构件计算锚点、自重和承载上限，地锚和接头共用该件的连通判定，质心按需计算。预览只判断首轮，施工保留每轮撤锚、断边和脱落组。开发自动化构建可用 `GH_SUPPORT_COMPARE=1` 额外对照单接口分支，编辑分组不参与受力分区。
 
-建造框架优化使用 [P0 行为与性能基线](Tests/BuildingBaseline.md)。通过 `--build-baseline` 按场景记录裁决、库存、结构变化与分段耗时，使用 [building_baseline.py](Tests/building_baseline.py) 离线比较两个版本。
+建造框架优化沿用 [P0 行为与性能基线](Tests/BuildingBaseline.md)。通过 `--build-baseline` 记录实验开关、裁决、库存、结构变化与分段耗时，使用 [building_baseline.py](Tests/building_baseline.py) 离线比较两个版本。P6 增加蓝图逐组复制和同基准历史访问计数。开启体素或支撑对照后，整轮没有有效样本也会报告失败。各阶段待统一验证。
 
 在项目根目录执行以下命令。使用当前 Editor 构建启动独立专用服和客户端。完整用例及断言见 [journey_building.py](Tests/journey_building.py)。
 

@@ -1,4 +1,5 @@
 #include "Building/GHBuildingGrid.h"
+#include "Building/GHBuildBaseline.h"
 #include "Building/GHModuleGround.h"
 
 namespace GH::Building
@@ -122,6 +123,9 @@ namespace GH::Building
         const FPendingParts* Accepted) const
     {
         Indices.Reset();
+#if WITH_DEV_AUTOMATION_TESTS
+        auto* Sample = Baseline::FSample::Current;
+#endif
         auto Pending = Roots.Array();
         const auto Add = [&](int32 Floor)
         {
@@ -135,6 +139,13 @@ namespace GH::Building
             {
                 const int32 Slot = It.Value();
                 const auto& P = Scene[Slot];
+#if WITH_DEV_AUTOMATION_TESTS
+                if (Sample)
+                {
+                    ++Sample->FloorVisits;
+                    Sample->FloorRemoved += P.bRemoved;
+                }
+#endif
                 if (P.Fixed()) Indices.Add(Base+Slot);
                 // 上件须固定，下件即使已拆也保留原基准。两侧都可能通过本批的接头跨基准相连。
                 const auto Follow = [&](const FBuildingGrid& Other, TConstArrayView<FPiece> Members)

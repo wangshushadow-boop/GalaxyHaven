@@ -26,8 +26,20 @@ namespace GH::Building::Module
     using FContactPatches = TArray<FContactPatch,TInlineAllocator<2>>;
     using FContactGroups = TArray<FContactPatches,TInlineAllocator<1>>;
     void ContactGroups(const FPiece& Lower, const FPiece& Upper, FContactGroups& Out);
+    // 同一件的地锚和各接头共享本次建图的连通判定。只在实际需要时遍历钻孔余盒。
+    struct FContactEnd
+    {
+        const FPiece& Part;
+        TOptional<bool>& bConnected;
+
+        bool Connected() const
+        {
+            if (!bConnected.IsSet()) bConnected = Part.Connected();
+            return bConnected.GetValue();
+        }
+    };
     // 累加未断接面的实际面积。面积为正时，Center 是 Upper.Floor 中的面积加权中心。
-    double ContactArea(const FPiece& Lower, const FPiece& Upper, FVector& Center);
+    double ContactArea(FContactEnd Lower, FContactEnd Upper, FVector& Center);
     // 判断几何接面是否存在，保留断口和钻损前的历史边时使用。
     bool HasContactGeometry(const FPiece& Lower, const FPiece& Upper, bool bUndrilled);
     // 与未钻损的保留接面求交。没有剩余面积时返回 false。

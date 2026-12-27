@@ -2,6 +2,8 @@
 
 #include "Building/GHHomeBuilding.h"
 
+namespace gametools::destruction { class StructureSolver; struct CollapsePlan; }
+
 namespace GH::Building
 {
     class FBuildingGrid;
@@ -20,9 +22,16 @@ namespace GH::Building
         void Order(TConstArrayView<int32> Members, TArray<TArray<int32>>& Groups);
     };
 
-    // 对照基准与正式施工共用这一段。成功后变更按现场槽排序，组员是变更数组的下标。
+    // 无世界的连续试算可借用求解器。需要逐轮对照时直接取回完整计划。
+    struct FStockAnalysis
+    {
+        gametools::destruction::StructureSolver* Solver = nullptr;
+        gametools::destruction::CollapsePlan* Plan = nullptr;
+    };
+
+    // 成功后变更按现场槽排序，组员是变更数组的下标。
     bool PrepareStock(const TArray<FPiece>& Scene, const FBuildingGrid* Grid, FStructureEdit& Edit,
-        FLoadRules Rules, TArray<TArray<int32>>& Groups);
+        FLoadRules Rules, TArray<TArray<int32>>& Groups, FStockAnalysis Analysis = {});
 
     // 只修改试算副本。旧引用与新包围范围共同决定要复核的邻域，调用者再统一发布。
     bool RebuildContacts(TArray<FPiece>& Model, TConstArrayView<int32> ChangedIds, TArray<int32>& UpdatedIndices,

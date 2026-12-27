@@ -88,21 +88,23 @@ namespace GH::Building::Blueprint
                     .expanded(Module::ContactToleranceCm));
             Nearby.Emplace(MoveTemp(Bounds));
             bMirrored = bMirror;
-            if (SpatialBytes() > SpatialBudget)
-            {
-                Nearby.Reset();
-                SpatialBudget = 0;
-                return nullptr;
-            }
         }
+        const SIZE_T Used = SpatialBytes();
 #if WITH_DEV_AUTOMATION_TESTS
         if (auto* Sample = Baseline::FSample::Current)
         {
             if (bHit) ++Sample->LayoutHits;
             else ++Sample->LayoutBuilds;
-            Sample->LayoutBytes = FMath::Max(Sample->LayoutBytes,int64(Bytes+SpatialBytes()));
+            Sample->LayoutDiscarded += Used > SpatialBudget;
+            Sample->LayoutBytes = FMath::Max(Sample->LayoutBytes,int64(Bytes+Used));
         }
 #endif
+        if (Used > SpatialBudget)
+        {
+            Nearby.Reset();
+            SpatialBudget = 0;
+            return nullptr;
+        }
         return &Nearby.GetValue();
     }
 }

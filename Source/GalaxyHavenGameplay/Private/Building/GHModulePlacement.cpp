@@ -138,7 +138,8 @@ namespace GH::Building::Module
         if (!Cached) Boxes.reserve(Added.Num());
         for (int32 I = 0; I < Added.Num(); ++I)
         {
-            const auto Box = Cached ? Bounds[I] : Added[I].WorldBounds();
+            // 索引超出预算时仍可用本次包围盒。部分复用压紧下标后须重新取盒。
+            const auto Box = Bounds.Num() == Added.Num() ? Bounds[I] : Added[I].WorldBounds();
             if (!Cached) Boxes.push_back(ToAabb(Box));
             Region += Box;
         }

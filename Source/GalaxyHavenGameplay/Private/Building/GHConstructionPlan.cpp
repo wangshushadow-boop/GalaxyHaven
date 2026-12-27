@@ -6,6 +6,7 @@
 #include "Building/GHBuildGeometry.h"
 #include "GameToolsSpace.h"
 #include "Building/GHSupportIndex.h"
+#include "Algo/BinarySearch.h"
 
 namespace GH::Building::Construction
 {
@@ -94,6 +95,14 @@ namespace GH::Building::Construction
                     Existing.Add(Index < Parts.Num() ? Parts[Index] : Accepted->Parts[Index-Parts.Num()]);
 #if WITH_DEV_AUTOMATION_TESTS
             CopyTime.Stop(Existing.Num());
+            if (auto* Sample = Baseline::FSample::Current)
+            {
+                // 已报价成员排在现场槽位之后。移除清单只引用现场，不能扣掉本批成员。
+                const int32 Prior = Accepted ? Members.Num()-Algo::LowerBound(Members,Parts.Num()) : 0;
+                ++Sample->BatchChecks;
+                Sample->BatchExisting += Existing.Num()-Prior;
+                Sample->BatchAccepted += Prior;
+            }
 #endif
             return Validation::CheckBatch(MoveTemp(Existing),Out.Added,Rules,Out.Problem,Unsupported);
         };

@@ -263,13 +263,15 @@ namespace GH::Building::Module
         return false;
     }
 
-    void ContactGroups(const FPiece& Lower, const FPiece& Upper, FContactGroups& Out)
+    static void CollectContacts(FContactEnd Bottom, FContactEnd Top, FContactGroups& Out)
     {
+        const auto& Lower = Bottom.Part;
+        const auto& Upper = Top.Part;
         BuildGroups(Lower,Upper,Out,false);
         if (Out.IsEmpty()) return;
         // 断边和余料连通性属于整对构件。断口逐片判定，保留原分组与选中序号。
         const bool bBroken = Upper.BrokenSupports.Contains(Lower.Id) || Lower.BrokenSupports.Contains(Upper.Id) ||
-            !Lower.Connected() || !Upper.Connected();
+            !Bottom.Connected() || !Top.Connected();
         const bool bReverse = !bBroken && !Lower.BrokenFaces.IsEmpty();
         const auto Into = bReverse ? Upper.Floor.GetRelativeTransform(Lower.Floor) : FTransform::Identity;
         for (auto& Group : Out)
@@ -283,10 +285,16 @@ namespace GH::Building::Module
         }
     }
 
-    double ContactArea(const FPiece& Lower, const FPiece& Upper, FVector& Center)
+    void ContactGroups(const FPiece& Lower, const FPiece& Upper, FContactGroups& Out)
+    {
+        TOptional<bool> Bottom, Top;
+        CollectContacts({Lower,Bottom},{Upper,Top},Out);
+    }
+
+    double ContactArea(FContactEnd Lower, FContactEnd Upper, FVector& Center)
     {
         FContactGroups Groups;
-        ContactGroups(Lower,Upper,Groups);
+        CollectContacts(Lower,Upper,Groups);
         double Area = 0.;
         Center = FVector::ZeroVector;
         for (const auto& Group : Groups)

@@ -1,6 +1,6 @@
 """保存通过联机验收的建造结果，离线比较两轮行为及分段开销。"""
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 import json
 import math
 from pathlib import Path
@@ -10,8 +10,10 @@ from statistics import median
 from journey_building import BUILDING, SINGLE_BUILDER
 from journey_logs import read_log
 
-MATRIX = {f"{scene}/{size}/{op}" for scene in ("unrelated", "history", "connected")
-          for size in (100, 1000, 10000) for op in ("trim", "post", "collapse")}
+SWITCHES = ("GH_NO_BLUEPRINT_CACHE", "GH_NO_SUPPORT_CACHE", "GH_VOXEL_COMPARE", "GH_SUPPORT_COMPARE")
+OPERATIONS = {f"{size}/{op}" for size in (100, 1000, 10000) for op in ("trim", "post", "collapse")}
+MATRIX = {f"{scene}/{op}" for scene in ("unrelated", "history", "connected") for op in OPERATIONS}
+FLOOR_HISTORY = {"floor_history/" + op for op in OPERATIONS}
 DRILLS = {"drill/1", "drill/8", "drill/16", "drill/through"}
 
 
@@ -25,18 +27,19 @@ def _matrix(log):
     for scene, op, line in re.findall(r"StockPerf baseline scene=(\w+) op=(\w+) (.*)", log):
         values = _fields(line, "initial final removed copied changed domain groups warmup n "
                                "first_ms median_ms p95_ms max_ms peak_visible_bytes "
-                               "p95_copy_ms p95_contacts_ms p95_structure_ms scanned pairs old_pairs edges rounds fracture")
-        if " p95_graph_ms=" in line:
-            values.update(_fields(line, "first_graph_ms first_solve_ms first_compare_ms p95_graph_ms p95_solve_ms "
-                                        "p95_compare_ms total_graph_builds total_graph_hits peak_graph_bytes "
-                                        "total_passes total_folded total_differences"))
+                               "p95_copy_ms p95_contacts_ms p95_structure_ms scanned pairs old_pairs edges rounds fracture "
+                               "floor_visits floor_removed first_graph_ms first_solve_ms first_compare_ms p95_graph_ms "
+                               "p95_solve_ms p95_compare_ms total_graph_builds total_graph_hits peak_graph_bytes "
+                               "total_passes total_folded total_differences")
         key = f"{scene}/{values['initial']}/{op}"
-        if key in behavior or values["n"] <= 0:
+        if key in performance or values["n"] <= 0:
             raise ValueError(f"结构性能样本重复或为空 {key}")
-        behavior[key] = {k: values.pop(k) for k in ("initial", "final", "removed", "changed", "groups", "fracture")}
+        # 同基准删除记录只扩展性能矩阵，跨阶段行为仍按原 27 组比较。
+        if key in MATRIX:
+            behavior[key] = {k: values.pop(k) for k in ("initial", "final", "removed", "changed", "groups", "fracture")}
         performance[key] = values
-    if behavior.keys() != MATRIX:
-        raise ValueError(f"结构性能场景不匹配 {sorted(MATRIX ^ behavior.keys())}")
+    if performance.keys() != (MATRIX | FLOOR_HISTORY):
+        raise ValueError(f"结构性能场景不匹配 {sorted((MATRIX | FLOOR_HISTORY) ^ performance.keys())}")
     for line in re.findall(r"StockPerf drill (.*)", log):
         values = _fields(line, "cuts through boxes volume_cm3 connected warmup n first_ms median_ms p95_ms max_ms")
         key = "drill/through" if values["through"] else f"drill/{values['cuts']}"
@@ -69,7 +72,8 @@ def _summary(rows):
             result["peak_" + key] = max(row[key] for row in rows)
             continue
         # 冷启动或求解差异可能只发生一次，不能用分位数代替累计次数。
-        if key.startswith("layout_") or key in ("graph_builds", "graph_hits", "passes", "folded", "differences"):
+        if key.startswith(("layout_", "floor_", "batch_")) or key in (
+                "graph_builds", "graph_hits", "passes", "folded", "differences"):
             result["total_" + key] = sum(row[key] for row in rows)
             continue
         values = sorted(row[key] for row in rows)
@@ -137,11 +141,11 @@ def _network(logs, case, with_rpc):
             fields = "world elapsed_ms"
             if phase != "reply":
                 fields += (" contacts_ms structure_ms commit_ms copy_ms copied copy_bytes scanned pairs "
-                           "nodes edges rounds validate_ms install_ms old_pairs")
+                           "nodes edges rounds validate_ms install_ms old_pairs floor_visits floor_removed "
+                           "graph_ms solve_ms compare_ms graph_builds graph_hits graph_bytes passes folded differences")
             if " layout_builds=" in line:
-                fields += " layout_builds layout_hits layout_pairs layout_bytes"
-            if " graph_ms=" in line:
-                fields += " graph_ms solve_ms compare_ms graph_builds graph_hits graph_bytes passes folded differences"
+                fields += (" layout_builds layout_hits layout_pairs layout_bytes layout_discarded "
+                           "batch_checks batch_existing batch_accepted")
             samples[group].append(_fields(line, fields))
             if phase == "authority" and role == "Server":
                 op = tags | _fields(line, "added updated retired reused skipped shortage risk plan fracture before_stock after_stock")
@@ -195,6 +199,11 @@ def capture(session, case, clients, output, config):
         else:
             raise ValueError(f"不支持的建造场景 {case}")
         performance.update(_voxel(logs))
+        # 非采样时段也会触发支撑对照。告警与采样可能重合，单独记录，不相加。
+        for role, log in logs.items():
+            warnings = len(re.findall(r"StockPerf support nodes=\d+ edges=\d+ differences=[1-9]\d*", log))
+            if warnings:
+                performance[f"{role}/support"] = dict(support_warnings=warnings)
     except KeyError as exc:
         raise ValueError(f"{case} 缺少采样字段 {exc}") from exc
     data = dict(case=case, config=config, behavior=behavior, poses=poses, performance=performance)
@@ -206,7 +215,7 @@ def capture(session, case, clients, output, config):
     return path
 
 
-def _load(folder):
+def load(folder):
     cases = {}
     for path in sorted(folder.glob("*.json")):
         data = json.loads(read_log(path))
@@ -216,7 +225,10 @@ def _load(folder):
         if not all(isinstance(data.get(k), dict) and data[k] for k in ("config", "behavior", "performance")):
             raise ValueError(f"基线数据不完整 {path}")
         if path.stem == "BuildingServer":
-            if data["behavior"].keys() != (MATRIX | DRILLS) or not (MATRIX | DRILLS).issubset(data["performance"]):
+            required = MATRIX | DRILLS
+            if "switches" in data["config"]:
+                required |= FLOOR_HISTORY
+            if data["behavior"].keys() != (MATRIX | DRILLS) or not required.issubset(data["performance"]):
                 raise ValueError(f"结构性能场景不完整 {path}")
         elif not all(data["behavior"].get(k) for k in ("states", "operations", "receipts")):
             raise ValueError(f"联机行为缺失 {path}")
@@ -224,20 +236,70 @@ def _load(folder):
     if not cases:
         raise ValueError(f"没有建造基线 {folder}")
     expected = sorted(cases)
+    switches = cases[expected[0]]["config"].get("switches")
+    if switches is not None and (not isinstance(switches, dict) or switches.keys() != set(SWITCHES)
+                                 or not all(isinstance(value, bool) for value in switches.values())):
+        raise ValueError(f"建造实验开关不完整 {folder}")
     for data in cases.values():
         if data["config"]["cases"] != expected:
             raise ValueError(f"采集未完成或混入其他场景 {folder}")
-    return cases
+        if data["config"].get("switches") != switches:
+            raise ValueError(f"同一目录内实验开关不同 {folder}")
+    return cases, switches
+
+
+def report(cases, switches):
+    """整轮判定，单个场景不要求同时触发切削和分支折叠。"""
+    voxels = Counter()
+    folded = differences = warnings = 0
+    solved_groups = folded_groups = 0
+    for case, data in cases.items():
+        for group, row in data["performance"].items():
+            status = re.search(r"/voxel/status=(\w+)/", group)
+            if status:
+                voxels[status[1]] += row["n"]
+            solved_groups += row.get("total_passes", 0) > 0
+            folded_groups += row.get("total_folded", 0) > 0
+            folded += row.get("total_folded", 0)
+            differences += row.get("total_differences", 0)
+            warnings += row.get("support_warnings", 0)
+            if (status and status[1] == "mismatch") or row.get("total_differences") or row.get("support_warnings"):
+                print("  对照差异", case, group)
+
+    def verdict(name, covered, failed):
+        if failed:
+            return "存在差异", False
+        if covered:
+            return "已覆盖，未发现结算差异", True
+        if switches is None:
+            return "未记录开关且无有效样本", True
+        return ("已开启但未覆盖", False) if switches[name] else ("关闭", True)
+
+    completed = voxels["exact"] + voxels["layout"]
+    voxel, voxel_ok = verdict("GH_VOXEL_COMPARE", completed, voxels["mismatch"])
+    support, support_ok = verdict("GH_SUPPORT_COMPARE", folded, differences or warnings)
+    print("  体素切削", voxel, f"完成 {completed}/{sum(voxels.values())} 刀", dict(voxels))
+    if voxels["layout"]:
+        print("  材料占据相同但分盒或顺序不同，不能直接替换", voxels["layout"])
+    print("  支撑折叠", support, f"触发折叠 {folded_groups}/{solved_groups} 个求解分组",
+          f"folded={folded} differences={differences} warnings={warnings}")
+    return voxel_ok and support_ok
 
 
 def compare(baseline, candidate):
-    left, right = _load(baseline), _load(candidate)
+    left, before = load(baseline)
+    right, after = load(candidate)
     if left.keys() != right.keys():
         raise ValueError(f"场景集合不同 {sorted(left.keys() ^ right.keys())}")
+    if before is None or after is None:
+        print("历史基线未记录实验开关，需另行核对耗时条件", before or "未知", "→", after or "未知")
+    elif before != after:
+        print("实验开关不同，请按 A/B 条件解读耗时", before, "→", after)
+    ignored = dict(versions=None, switches=None)
     ok = True
     for case, a in left.items():
         b = right[case]
-        if (a["config"] | {"versions": None}) != (b["config"] | {"versions": None}):
+        if (a["config"] | ignored) != (b["config"] | ignored):
             raise ValueError(f"{case} 运行条件不同 {a['config']} / {b['config']}")
         print(case)
         for key in sorted(a["behavior"].keys() | b["behavior"].keys()):
@@ -256,7 +318,12 @@ def compare(baseline, candidate):
             stats = [f"{k}={x.get(k, '缺')}→{y.get(k, '缺')}" for k in sorted(x.keys() | y.keys())
                      if x.get(k) != y.get(k) or k in ("n", "p95_ms", "pages", "rpc_bytes")]
             print(" ", group, *stats)
-    return ok
+    print("建造离散行为一致，姿态提示需另行复核" if ok else "建造行为不一致")
+    print("基准轮", baseline)
+    left_ok = report(left, before)
+    print("对照轮", candidate)
+    right_ok = report(right, after)
+    return ok and left_ok and right_ok
 
 
 if __name__ == "__main__":
@@ -268,5 +335,4 @@ if __name__ == "__main__":
         passed = compare(args.baseline, args.candidate)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
-    print("建造离散行为一致，姿态提示需另行复核" if passed else "建造行为不一致")
     raise SystemExit(0 if passed else 1)

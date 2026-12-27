@@ -120,25 +120,45 @@ namespace GH::Building
     namespace StockLoad
     {
         namespace D = gametools::destruction;
-        static double JointLimit(const FPiece& P, const FPiece& Q)
+        struct FMember
+        {
+            double Capacity;
+            uint64 Stamp;
+            int32 Index;
+            TOptional<bool> bConnected{};
+            bool bHasCenter = false;
+            FVector Center = FVector::ZeroVector;
+
+            Module::FContactEnd Contact(const FPiece& P) { return {P,bConnected}; }
+
+            const FVector& WorldCenter(const FPiece& P)
+            {
+                if (!bHasCenter)
+                {
+                    Center = P.Pose().TransformPosition(P.LocalCentroid());
+                    bHasCenter = true;
+                }
+                return Center;
+            }
+        };
+
+        static double JointLimit(const FPiece& P, FMember& Upper, const FPiece& Q, FMember& Lower)
         {
             FVector Contact;
-            const double Area = Module::ContactArea(Q,P,Contact);
+            const double Area = Module::ContactArea(Lower.Contact(Q),Upper.Contact(P),Contact);
             if (Area <= 0.) return -1.;
-            const auto Arm = [&](const FPiece& Member)
+            const auto Arm = [&](const FVector& Center)
             {
-                const auto Center = Member.Pose().TransformPosition(Member.LocalCentroid());
                 return (P.Floor.InverseTransformPosition(Center)-Contact).Size2D()*.01;
             };
-            const double Lever = FMath::Max(Arm(P),Arm(Q));
-            const double StrengthKN = FMath::Min(Module::CapacityKN(P),Module::CapacityKN(Q));
+            const double Lever = FMath::Max(Arm(Upper.WorldCenter(P)),Arm(Lower.WorldCenter(Q)));
+            const double StrengthKN = FMath::Min(Upper.Capacity,Lower.Capacity);
             return FMath::Min(StrengthKN,Load::MomentKNm/FMath::Max(Lever,.01))*
                 FMath::Min(1.,Area/(Module::PitchCm*Module::PitchCm));
         }
 
         struct FGraph
         {
-            struct FMember { int32 Index; uint64 Stamp; };
             TMap<int32,FMember> Indices;
             std::vector<D::StabilityNode> Nodes;
             std::vector<D::Anchor> Anchors;
@@ -168,21 +188,25 @@ namespace GH::Building
                     if (P.Id <= 0 || P.FloorId <= 0 || Indices.Contains(P.Id) ||
                         P.Kind != EPart::Module || !Module::ValidSpec(P.Spec)) return false;
                     const double Weight = P.MassKg()*Load::WeightKN;
-                    const double Limit = Module::CapacityKN(P)*Rules.Scale;
+                    const double Capacity = Module::CapacityKN(P);
+                    const double Limit = Capacity*Rules.Scale;
                     if (!FMath::IsFinite(Weight) || Weight <= 0. || Weight >= 1.e12 ||
                         !FMath::IsFinite(Limit) || Limit < 0. || Limit >= 1.e12) return false;
-                    Indices.Add(P.Id,FMember{I,Cache ? Cache->Observe(P) : 0});
+                    auto& Member = Indices.Add(P.Id,FMember{Capacity,Cache ? Cache->Observe(P) : 0,I});
                     Nodes.push_back({uint64(P.Id)});
-                    if (P.Anchored()) Anchors.push_back({uint64(P.Id),0});
+                    // 有地形接触时 Anchored 已检查余料连通性。其余构件等首个有效接面再查。
+                    const bool bAnchored = P.Anchored();
+                    if (P.Contacts) Member.bConnected = bAnchored;
+                    if (bAnchored) Anchors.push_back({uint64(P.Id),0});
                     Weights.push_back({uint64(P.Id),FMath::Max(uint64(1),Newton(Weight)),Newton(Limit)});
                 }
                 for (const auto& Node : Nodes)
                 {
-                    const auto& Upper = Indices.FindChecked(int32(Node.id));
+                    auto& Upper = Indices.FindChecked(int32(Node.id));
                     const auto& P = Parts[Upper.Index];
                     for (int32 J = 0; J < P.SupportCount(); ++J)
                     {
-                        const auto* Lower = Indices.Find(P.SupportAt(J));
+                        auto* Lower = Indices.Find(P.SupportAt(J));
                         if (!Lower) continue;
                         const auto& Q = Parts[Lower->Index];
                         const uint64 Key = JointId(P,Q);
@@ -191,10 +215,10 @@ namespace GH::Building
                         {
                             auto& Joint = Cache->Joints.AddUninitialized_GetRef(Key);
                             if (Joint.Upper != Upper.Stamp || Joint.Lower != Lower->Stamp)
-                                Joint = {Upper.Stamp,Lower->Stamp,JointLimit(P,Q)};
+                                Joint = {Upper.Stamp,Lower->Stamp,JointLimit(P,Upper,Q,*Lower)};
                             Limit = Joint.Limit;
                         }
-                        else Limit = JointLimit(P,Q);
+                        else Limit = JointLimit(P,Upper,Q,*Lower);
                         if (Limit < 0.) continue;
                         Links.push_back({Key,uint64(P.Id),uint64(Q.Id),0,0});
                         Strength.push_back({Key,Newton(Limit*Rules.Scale)});
@@ -208,7 +232,6 @@ namespace GH::Building
                 {
                     Sample->Nodes += int64(Nodes.size());
                     Sample->Edges += int64(Links.size());
-                    if (!Solver) Solver = Sample->Solver;
                 }
                 if (bCold) Solver = nullptr;
 #endif
@@ -302,12 +325,13 @@ namespace GH::Building
     }
 
     static bool Evaluate(StockLoad::FGraph& Graph, const auto& Pending, const TArray<int32>& Members, FLoadRules Rules,
-        TArray<TArray<int32>>& OutGroups, auto Write)
+        TArray<TArray<int32>>& OutGroups, auto Write, FStockAnalysis Analysis = {})
     {
 #if WITH_DEV_AUTOMATION_TESTS
         Baseline::FStage StructureTime(&Baseline::FSample::Structure);
 #endif
-        const auto Plan = Graph.Solve(Pending,Members,Rules);
+        Graph.Solver = Analysis.Solver;
+        auto Plan = Graph.Solve(Pending,Members,Rules);
         if (Plan.status != gametools::destruction::CollapseStatus::Success) return false;
 #if WITH_DEV_AUTOMATION_TESTS
         StructureTime.Stop();
@@ -333,6 +357,7 @@ namespace GH::Building
             for (const auto Edge : Round.overloaded_edges) Disconnect(Edge);
             for (const auto Edge : Round.separated) Disconnect(Edge);
         }
+        if (Analysis.Plan) *Analysis.Plan = MoveTemp(Plan);
         return true;
     }
 
@@ -348,7 +373,7 @@ namespace GH::Building
     }
 
     bool PrepareStock(const TArray<FPiece>& Scene, const FBuildingGrid* Grid, FStructureEdit& Edit,
-        FLoadRules Rules, TArray<TArray<int32>>& Groups)
+        FLoadRules Rules, TArray<TArray<int32>>& Groups, FStockAnalysis Analysis)
     {
         Groups.Reset();
         FBuildingGrid Initial;
@@ -373,7 +398,8 @@ namespace GH::Building
         Members.Sort();
         Members.SetNum(Algo::Unique(Members),EAllowShrinking::No);
         StockLoad::FGraph Graph;
-        if (!Evaluate(Graph,Model,Members,Rules,Groups,[&](int32 I) -> FPiece& { return Model.Write(I); })) return false;
+        if (!Evaluate(Graph,Model,Members,Rules,Groups,[&](int32 I) -> FPiece& { return Model.Write(I); },Analysis))
+            return false;
 
         // 复用求解图的编号索引。保留组根编号，组员先映射为现场槽位。
         for (auto& Group : Groups)

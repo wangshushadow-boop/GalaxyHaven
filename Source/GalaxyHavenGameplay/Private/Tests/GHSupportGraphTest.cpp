@@ -182,7 +182,7 @@ namespace GH::Building::StockBaseline
         return Total;
     }
 
-    enum class EScene { Unrelated, History, Connected };
+    enum class EScene { Unrelated, History, Connected, FloorHistory };
     enum class EOperation { Trim, Post, Collapse };
     constexpr int32 BaySize = 8;
 
@@ -214,8 +214,9 @@ namespace GH::Building::StockBaseline
                 else
                 {
                     P.LocalCm = FIntVector(-40*(J%100),400+40*(J/100),10);
-                    P.FloorId = P.Id;
-                    P.bRemoved = Scene == EScene::History;
+                    // 区分独立基准的历史与仍需遍历的同基准历史，活动结构保持八件。
+                    if (Scene != EScene::FloorHistory) P.FloorId = P.Id;
+                    P.bRemoved = Scene == EScene::History || Scene == EScene::FloorHistory;
                     P.Contacts = !P.bRemoved;
                 }
             }
@@ -240,13 +241,13 @@ namespace GH::Building::StockBaseline
         int64 Builds = 0, Hits = 0, GraphBytes = 0, Passes = 0, Folded = 0, Differences = 0;
         uint64 Peak = 0;
         int64 Scanned = 0, Pairs = 0, OldPairs = 0, Edges = 0, Rounds = 0;
+        int64 FloorVisits = 0, FloorRemoved = 0;
         uint32 Fracture = 0;
         int32 Copied = 0, Final = 0, Domain = 0, Affected = 0, GroupCount = 0;
         // 每轮在相同只读现场上调用正式局部结算，计至生成提交清单。首样单列，预热和断言不进入分位数。
         for (int32 I = -Warmup-1; I < Samples; ++I)
         {
             Baseline::FSample Sample;
-            Sample.Solver = &Solver;
             const double Begin = FPlatformTime::Seconds();
             FStructureEdit Edit;
             TArray<TArray<int32>> Groups;
@@ -263,7 +264,7 @@ namespace GH::Building::StockBaseline
                 Edit.ContactIds.Add(P.Id);
                 Edit.bRejectDuplicate = true;
             }
-            if (!PrepareStock(Parts,&Grid,Edit,{},Groups)) return false;
+            if (!PrepareStock(Parts,&Grid,Edit,{},Groups,{.Solver = &Solver})) return false;
             const double Elapsed = 1000.*(FPlatformTime::Seconds()-Begin);
 
             const auto& Changed = Edit.Changed;
@@ -296,6 +297,8 @@ namespace GH::Building::StockBaseline
                 FirstSolve = Sample.Solve*1000.;
                 FirstCompare = Sample.Compare*1000.;
                 Scanned = Sample.Scanned;
+                FloorVisits = Sample.FloorVisits;
+                FloorRemoved = Sample.FloorRemoved;
                 Pairs = Sample.Pairs;
                 OldPairs = Sample.OldPairs;
                 Edges = Sample.Edges;
@@ -327,21 +330,23 @@ namespace GH::Building::StockBaseline
             TEXT("warmup=%d n=%d first_ms=%.6f median_ms=%.6f p95_ms=%.6f max_ms=%.6f peak_visible_bytes=%llu ")
             TEXT("p95_copy_ms=%.6f p95_contacts_ms=%.6f p95_structure_ms=%.6f scanned=%lld pairs=%lld old_pairs=%lld edges=%lld rounds=%lld fracture=%u ")
             TEXT("first_graph_ms=%.6f first_solve_ms=%.6f first_compare_ms=%.6f p95_graph_ms=%.6f p95_solve_ms=%.6f p95_compare_ms=%.6f ")
-            TEXT("total_graph_builds=%lld total_graph_hits=%lld peak_graph_bytes=%lld total_passes=%lld total_folded=%lld total_differences=%lld"),
-            SceneName,OpName,Count,Final,Scene == EScene::History ? Count-BaySize : 0,Copied,
+            TEXT("floor_visits=%lld floor_removed=%lld total_graph_builds=%lld total_graph_hits=%lld peak_graph_bytes=%lld ")
+            TEXT("total_passes=%lld total_folded=%lld total_differences=%lld"),
+            SceneName,OpName,Count,Final,Scene == EScene::History || Scene == EScene::FloorHistory ? Count-BaySize : 0,Copied,
             Affected,Domain,GroupCount,Warmup,Samples,First,.5*(Times[(Samples-1)/2]+Times[Samples/2]),Times[P95],Times.Last(),Peak,
             CopyTimes[P95],ContactTimes[P95],StructureTimes[P95],Scanned,Pairs,OldPairs,Edges,Rounds,Fracture,
             FirstGraph,FirstSolve,FirstCompare,GraphTimes[P95],SolveTimes[P95],CompareTimes[P95],
-            Builds,Hits,GraphBytes,Passes,Folded,Differences);
+            FloorVisits,FloorRemoved,Builds,Hits,GraphBytes,Passes,Folded,Differences);
         return true;
     }
 
     static bool Run(FAutomationTestBase& Test)
     {
         for (int32 Count : {100,1000,10000})
-        for (EScene Scene : {EScene::Unrelated,EScene::History,EScene::Connected})
+        for (EScene Scene : {EScene::Unrelated,EScene::History,EScene::Connected,EScene::FloorHistory})
         {
             const TCHAR* SceneName = Scene == EScene::Connected ? TEXT("connected") :
+                Scene == EScene::FloorHistory ? TEXT("floor_history") :
                 Scene == EScene::History ? TEXT("history") : TEXT("unrelated");
             TArray<FPiece> Parts;
             if (!Test.TestTrue(FString::Printf(TEXT("%s %d 件初始结构稳定"),SceneName,Count),

@@ -117,19 +117,12 @@ namespace GH::Building::VoxelDrill
             const double Encoded = FPlatformTime::Seconds();
             Encode = (Encoded-Start)*1000.;
             const size_t Base = Bytes(Input)+Bytes(*Materials);
+            WorkBytes = Base;
+            if (Overlap)
             {
-                std::vector<V::CellEdit> Edits;
-                Edits.reserve(size_t(Cut.extent[0]*Cut.extent[1]*Cut.extent[2]));
-                for (int64 Z = 0; Z < Cut.extent[2]; ++Z)
-                for (int64 Y = 0; Y < Cut.extent[1]; ++Y)
-                for (int64 X = 0; X < Cut.extent[0]; ++X)
-                    Edits.push_back({{Cut.origin[0]+X,Cut.origin[1]+Y,Cut.origin[2]+Z},0});
-                // 一件单独编辑，块长取本件最长轴，刷新信息不向场景发布。
-                const auto Side = FMath::Max3(Grid.extent[0],Grid.extent[1],Grid.extent[2]);
-                const auto Result = V::apply_edits(Grid,*Materials,Edits,Side);
-                if (Result.status != V::EditStatus::Success) return TEXT("invalid");
-                Changed = int32(Result.changes.size());
-                WorkBytes = Base+Bytes(Edits)+Bytes(Result.changes)+Bytes(Result.chunks.changed)+Bytes(Result.chunks.refresh);
+                const auto Count = V::clear_box(Grid,*Materials,Cut);
+                if (!Count) return TEXT("invalid");
+                Changed = int32(*Count);
             }
             const double Edited = FPlatformTime::Seconds();
             Edit = (Edited-Encoded)*1000.;
