@@ -162,17 +162,24 @@ namespace GH::Building
         return Added;
     }
 
+    const FPiece& FStockModel::Source(int32 Slot) const
+    {
+        if (Scene.IsValidIndex(Slot)) return Scene[Slot];
+        Slot -= Scene.Num();
+        return Slot < Accepted.Num() ? Accepted[Slot] : Added[Slot-Accepted.Num()];
+    }
+
     const FPiece& FStockModel::operator[](int32 Slot) const
     {
         const auto* Row = Rows.Find(Slot);
-        return Row ? Edit.Pending[*Row] : Scene[Slot];
+        return Row ? Edit.Pending[*Row] : Source(Slot);
     }
 
     FPiece& FStockModel::Write(int32 Slot)
     {
         if (const auto* Row = Rows.Find(Slot)) return Edit.Pending[*Row];
         Rows.Add(Slot,Edit.Pending.Num());
-        return Edit.Add(Slot,Scene[Slot]);
+        return Edit.Add(Slot,Source(Slot));
     }
 
     bool FStockModel::Prepare(const FBuildingGrid& Grid)
@@ -203,12 +210,12 @@ namespace GH::Building
         if (bReanchored)
         {
             // 换基准时，未编辑的历史成员也不能失去原坐标系。
-            TMap<int32,int32> Added;
-            for (int32 I = Scene.Num(); I < Next; ++I) Added.Add(Model[I].Id,I);
+            TMap<int32,int32> AddedSlots;
+            for (int32 I = Scene.Num(); I < Next; ++I) AddedSlots.Add(Model[I].Id,I);
             for (int32 I : Slots)
             {
                 const auto& P = Model[I];
-                const int32 Root = Added.FindRef(P.FloorId,Grid.FindSlot(P.FloorId));
+                const int32 Root = AddedSlots.FindRef(P.FloorId,Grid.FindSlot(P.FloorId));
                 if (Root == INDEX_NONE || !Model[Root].GroundModule() || !Model[Root].Floor.Equals(P.Floor))
                     return false;
                 if (Scene.IsValidIndex(I) && Scene[I].GroundModule() && !P.GroundModule() &&
@@ -273,6 +280,17 @@ namespace GH::Building
         }
         auto Slots = Candidates.Array();
         Slots.Sort();
+#if WITH_DEV_AUTOMATION_TESTS
+        ContactTime.Stop();
+#endif
+        return Relink(Slots);
+    }
+
+    bool FStockModel::Relink(TConstArrayView<int32> Slots)
+    {
+#if WITH_DEV_AUTOMATION_TESTS
+        Baseline::FStage ContactTime(&Baseline::FSample::Contacts);
+#endif
         return Rebuild(*this,Slots.Num(),Slots.GetData(),Edit.ContactIds,Edit.bRejectDuplicate,
             [&](int32 I) -> FPiece& { return Write(I); });
     }

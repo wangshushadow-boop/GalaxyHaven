@@ -52,6 +52,7 @@ namespace GH::Building::Baseline
         Skipped = Plan.SkippedCount;
         Shortage = Plan.Shortage;
         Risk = Plan.bRisk;
+        Layers = Actual.Layers;
         // 只比较显式字段，跳过 FText、指针、随机蓝图号与结构体填充字节。
         const uint32 Fields[] = {Actual.PartitionDigest, Plan.ReuseDigest, uint32(Plan.Problem),
             uint32(Plan.Kept.Num()), uint32(Plan.SkipReasons.Num())};
@@ -99,8 +100,10 @@ namespace GH::Building::Baseline
         FString Detail;
         if (Action == int32(EGHBuildAction::Blueprint))
             Detail = FString::Printf(TEXT(" layout_builds=%lld layout_hits=%lld layout_discarded=%lld layout_pairs=%lld layout_bytes=%lld ")
-                TEXT("batch_checks=%lld batch_existing=%lld batch_accepted=%lld"),
-                LayoutBuilds,LayoutHits,LayoutDiscarded,LayoutPairs,LayoutBytes,BatchChecks,BatchExisting,BatchAccepted);
+                TEXT("layers=%d batch_checks=%lld batch_members=%lld batch_prior=%lld batch_nearby=%lld ")
+                TEXT("batch_existing=%lld batch_accepted=%lld batch_new=%lld"),
+                LayoutBuilds,LayoutHits,LayoutDiscarded,LayoutPairs,LayoutBytes,
+                Layers,BatchChecks,BatchMembers,BatchPrior,BatchNearby,BatchExisting,BatchAccepted,BatchNew);
         if (FCString::Strcmp(Phase,TEXT("preview")) != 0)
             Detail += FString::Printf(TEXT(" install_grid_ms=%.6f make_body_ms=%.6f register_box_ms=%.6f ")
                 TEXT("enable_body_ms=%.6f notify_body_ms=%.6f boxes=%d"),InstallGrid*1000.,MakeBody*1000.,

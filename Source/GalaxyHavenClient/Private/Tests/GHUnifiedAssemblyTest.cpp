@@ -13,6 +13,8 @@
 #include "HAL/PlatformMemory.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Tests/AutomationCommon.h"
 
 IMPLEMENT_COMPLEX_AUTOMATION_TEST(FGHStockGroupTest,"GalaxyHaven.Network",
@@ -176,7 +178,33 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
         Run->Design = Book->Handle();
         FGHBuildRequest Request;
         FConstructionPlan Plan;
-        if (!Rev)
+        FString Ray;
+        const bool bReplay = !Rev && FParse::Value(FCommandLine::Get(),TEXT("GHGroupRay="),Ray);
+        if (bReplay)
+        {
+            // 只重放相机与射线。设计句柄、现场版本和库存仍由本轮联机流程生成。
+            TArray<FString> Values;
+            if (Ray.ParseIntoArray(Values,TEXT("_"),false) != 6) return Fail(TEXT("首放射线格式错误"));
+            FVector Eye, Aim;
+            for (int32 I = 0; I < 3; ++I)
+            {
+                Eye[I] = FCString::Atod(*Values[I]);
+                Aim[I] = FCString::Atod(*Values[I+3]);
+            }
+            const auto Status = Book->Preview(Eye,Aim,0,false,Plan,Request);
+            if (Status != EPlacement::Ready) return Fail(TEXT("固定射线无法放置"),int32(Status));
+            // 同一平面落点只沿法线叠组。每次只作预览，最终仅提交原来的单组请求。
+            for (int32 Layers : {2,4,8})
+            {
+                FConstructionPlan Stack;
+                FGHBuildRequest Intent;
+                const auto Result = Book->Preview(Eye,Aim,0,false,Stack,Intent,Aim,FIntPoint::ZeroValue,
+                    FQuat::Identity,false,EGHBuildPattern::Volume,Layers);
+                UE_LOG(LogTemp,Display,TEXT("StockPerf stack layers=%d result=%d added=%d skipped=%d shortage=%d problem=%d partition=%u"),
+                    Layers,int32(Result),Stack.Added.Num(),Stack.SkippedCount,Stack.Shortage,Stack.Problem,Intent.PartitionDigest);
+            }
+        }
+        else if (!Rev)
         {
             const FVector Mid = (Pawn->GetActorLocation()+Other->GetActorLocation())*.5;
             const FVector Up = (Mid-GH::Planet::HomeCenter).GetSafeNormal();
@@ -187,8 +215,6 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
             {
                 const FVector Eye = Mid+Across.RotateAngleAxis(Angle,Up)*Range+Up*240.;
                 if (Book->Preview(Eye,-Up,0,false,Plan,Request) != EPlacement::Ready) continue;
-                if (Plan.Added.Num() != Count || Plan.Cost.Required(GH::Stock::Index(1,EGHShape::Cube)) != Count ||
-                    Plan.SkippedCount || Plan.Shortage) return Fail(TEXT("整组报价或预览缺件"));
                 bFound = true;
                 break;
             }
@@ -200,6 +226,13 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
             if (Result != EPlacement::Ready || !Plan.Added.IsEmpty() || Plan.Kept.Num() != Count ||
                 !Plan.Retired.IsEmpty() || Plan.Cost.HasCharge())
                 return Fail(TEXT("原位重新分组不能加件或扣费"),int32(Result));
+        }
+        if (!Rev)
+        {
+            if (Plan.Added.Num() != Count || Plan.Cost.Required(GH::Stock::Index(1,EGHShape::Cube)) != Count ||
+                Plan.SkippedCount || Plan.Shortage) return Fail(TEXT("整组报价或预览缺件"));
+            UE_LOG(LogTemp,Display,TEXT("StockPerf group_ray=%.17g_%.17g_%.17g_%.17g_%.17g_%.17g"),
+                Request.Eye.X,Request.Eye.Y,Request.Eye.Z,Request.Aim.X,Request.Aim.Y,Request.Aim.Z);
         }
         Run->Pending = Pawn->Construction().SubmitBuild(Request);
         Run->Expected = Rev+1;

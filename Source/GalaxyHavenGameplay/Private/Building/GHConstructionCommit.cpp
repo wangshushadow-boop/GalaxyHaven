@@ -13,8 +13,9 @@ bool UGHBuildingState::CommitConstruction(FConstructionEdit Edit, TFunctionRef<b
     const auto& Pieces = HomePieces;
     FStructureEdit Batch;
     const int32 Count = Edit.Retired.Num()+Edit.Kept.Num()+Edit.Updated.Num()+Edit.Added.Num();
-    Batch.Pending.Reserve(Count);
+    if (Count > Edit.Added.Num()) Batch.Pending.Reserve(Count);
     Batch.Changed.Reserve(Count);
+    Batch.ContactIds.Reserve(Count-Edit.Kept.Num());
     Batch.bRejectDuplicate = !Edit.Added.IsEmpty();
     int32 Previous = INDEX_NONE;
     for (int32 Index : Edit.Retired)
@@ -58,8 +59,11 @@ bool UGHBuildingState::CommitConstruction(FConstructionEdit Edit, TFunctionRef<b
     {
         const auto& P = Edit.Added[N];
         if (!P.Fixed() || P.Body.IsValid() || !Validation::ValidPlacement(P)) return false;
-        Batch.Add(Pieces.Num()+N,P);
+        Batch.Changed.Add(Pieces.Num()+N);
         Batch.ContactIds.Add(P.Id);
     }
+    // 纯新增直接接管整批，混合改建按旧件在前的槽位顺序移交。扣料仍在实体准备完成后执行。
+    if (Batch.Pending.IsEmpty()) Batch.Pending = MoveTemp(Edit.Added);
+    else Batch.Pending.Append(MoveTemp(Edit.Added));
     return ResolveSupports(MoveTemp(Batch), {}, nullptr, Charge);
 }

@@ -2,10 +2,10 @@
 
 #include "Building/GHBuildGeometry.h"
 
-namespace GH::Building { class FBuildingGrid; struct FPendingParts; }
+namespace GH::Building { class FBuildingGrid; struct FPendingParts; struct FStockModel; }
 namespace GH::Building::Blueprint { struct FNeighborhood; }
 
-// 单件、批量与组合均对已展开的方材副本执行同一校验。
+// 单件、批量与组合均对已展开的方材执行同一校验。
 namespace GH::Building::Validation
 {
     // 只校验可同步的姿态和实体数据。现场调用方另行检查构件是否固定。
@@ -27,7 +27,9 @@ namespace GH::Building::Validation
     EPlacement CheckSpace(const UWorld& World, const TArray<FPiece>& Pieces, FPiece& Part,
         const FGHBuildTuning& Settings, TConstArrayView<int32> Retired = {}, FText* Hint = nullptr);
 
-    // Model 为可直接编辑的受影响结构副本，新增件已持有本次暂定编号。
-    EPlacement CheckBatch(TArray<FPiece> Model, const TArray<FPiece>& Added,
-        FLoadRules Rules, int32& Rejected, TSet<int32>* Unsupported = nullptr);
+    // 查重和补边只需接触候选，承载仍检查完整影响域。独立输入没有现场索引。
+    EPlacement CheckBatch(FStockModel& Model, TArray<int32>& Members, TConstArrayView<int32> Nearby,
+        FLoadRules Rules, int32& Rejected, TSet<int32>* Unsupported);
+    EPlacement CheckBatch(const TArray<FPiece>& Existing, TConstArrayView<FPiece> Added,
+        FLoadRules Rules, int32& Rejected);
 }

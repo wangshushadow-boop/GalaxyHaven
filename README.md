@@ -299,7 +299,7 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 #### 建造验证
 
-固定构件施工按[本次变更](Source/GalaxyHavenGameplay/Private/Building/GHSupportIndex.cpp)暂存，未修改的成员从现场读取。[空间索引](Source/GalaxyHavenGameplay/Private/Building/GHBuildingGrid.cpp)筛选接触候选，[承载结算](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp)沿支撑关系双向扩展，最后按现场顺序一次提交。蓝图拖建只给本批已接受成员追加索引，后续组可以复用这些成员。
+P10 的[组合试算](Source/GalaxyHavenGameplay/Private/Building/GHConstructionPlan.cpp)按现场、已报价成员和本组的顺序读构件，复用[首次写入时复制](Source/GalaxyHavenGameplay/Private/Building/GHSupportIndex.cpp)的暂存机制。全新组只在邻域查重和补接头，移位保留旧连接复核。[空间索引](Source/GalaxyHavenGameplay/Private/Building/GHBuildingGrid.cpp)单独维护固定件和仍被引用的历史支点。[承载结算](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp)仍沿支撑关系双向扩展，按原顺序逐组报价，专服一次提交。P10 已实现，待统一验证。
 
 [单件几何](Source/GalaxyHavenGameplay/Private/Building/GHBuildGeometry.cpp)由 `FPartGeometry` 统一读取。完整件按规格生成一个局部盒，钻孔后按原顺序读取剩余盒。空间筛选保留钻孔前的范围，命中、碰撞、体积和接地按实际余料计算。[接面计算](Source/GalaxyHavenGameplay/Private/Building/GHStockContacts.cpp)保留原材面号和断口顺序，向承载结算提供未断接面的面积与中心。
 

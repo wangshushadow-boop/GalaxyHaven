@@ -20,7 +20,9 @@ namespace GH::Building::Blueprint
             {
                 // 哈希只负责分桶，复用必须逐字段相同，包含切口与实际有效区间。
                 const auto& S = Key.Spec;
-                return uint32(S.Shape) | (uint32(S.Material)<<8) | (uint32(S.Finish)<<16);
+                const uint32 Stock = uint32(S.Shape) | (uint32(S.Material)<<8) | (uint32(S.Finish)<<16);
+                const auto Cut = [](double Cm) { return Cm == 0. ? 0u : ::GetTypeHash(Cm); };
+                return HashCombineFast(Stock,HashCombineFast(Cut(S.StartCm),Cut(S.EndCm)));
             }
         };
 
@@ -78,10 +80,6 @@ namespace GH::Building::Blueprint
         if (Status != EPlacement::Ready) return Status;
         auto& Draft = Plan.BlueprintDraft;
 
-        TMultiMap<FIntVector,int32> At;
-        auto Ordered = Source;
-        Ordered.Sort();
-        for (int32 I : Ordered) At.Add(PositionKey(Parts[I]),I);
         const auto RootOf = [&](int32 Id) -> const FPiece*
         {
             const int32 I = Grid->FindSlot(Id);
@@ -104,40 +102,51 @@ namespace GH::Building::Blueprint
                 Matched.Add(Old.Id);
             }
         }
-        for (const auto& P : Draft)
+        if (Matched.Num() != Draft.Num())
         {
-            auto& Id = Remap[P.Id-FirstId];
-            if (Id) continue;
-            const auto Position = PositionKey(P);
-            for (auto It = At.CreateConstKeyIterator(Position); It; ++It)
+            TMultiMap<FIntVector,int32> At;
+            auto Ordered = Source;
+            Ordered.Sort();
+            for (int32 I : Ordered)
+                if (!Matched.Contains(Parts[I].Id)) At.Add(PositionKey(Parts[I]),I);
+            for (const auto& P : Draft)
             {
-                const auto& Old = Parts[It.Value()];
-                if (Matched.Contains(Old.Id) || P.Spec != Old.Spec || !Old.Pose().Equals(P.Pose(),1.e-6)) continue;
-                Matched.Add(Old.Id);
-                Id = Old.Id;
-                break;
+                auto& Id = Remap[P.Id-FirstId];
+                if (Id) continue;
+                const auto Position = PositionKey(P);
+                for (auto It = At.CreateConstKeyIterator(Position); It; ++It)
+                {
+                    const auto& Old = Parts[It.Value()];
+                    if (Matched.Contains(Old.Id) || P.Spec != Old.Spec || !Old.Pose().Equals(P.Pose(),1.e-6)) continue;
+                    Matched.Add(Old.Id);
+                    Id = Old.Id;
+                    break;
+                }
             }
         }
 
-        // 数量变化时，每根剩余的旧方材最多复用一次。复制和改变切口都需要新的毛坯。
-        TMap<FStockKey,TArray<int32>> Reusable;
-        for (int32 I = Source.Num()-1; I >= 0; --I)
+        // 仍有缺件时才按规格寻找可移动的旧件。每根旧件最多复用一次。
+        if (Matched.Num() < Draft.Num())
         {
-            const auto& P = Parts[Source[I]];
-            if (!Matched.Contains(P.Id)) Reusable.FindOrAdd(FStockKey{P.Spec}).Add(P.Id);
-        }
-        int32 Last = Parts.Last().Id;
-        for (const auto& P : Draft)
-        {
-            auto& Id = Remap[P.Id-FirstId];
-            if (Id) continue;
-            auto* Same = Reusable.Find(FStockKey{P.Spec});
-            if (Same && !Same->IsEmpty())
+            TMap<FStockKey,TArray<int32>> Reusable;
+            for (int32 I = Source.Num()-1; I >= 0; --I)
             {
-                Id = Same->Pop(EAllowShrinking::No);
-                Matched.Add(Id);
+                const auto& P = Parts[Source[I]];
+                if (!Matched.Contains(P.Id)) Reusable.FindOrAdd(FStockKey{P.Spec}).Add(P.Id);
             }
-            else Id = ++Last;
+            int32 Last = Parts.Last().Id;
+            for (const auto& P : Draft)
+            {
+                auto& Id = Remap[P.Id-FirstId];
+                if (Id) continue;
+                auto* Same = Reusable.Find(FStockKey{P.Spec});
+                if (Same && !Same->IsEmpty())
+                {
+                    Id = Same->Pop(EAllowShrinking::No);
+                    Matched.Add(Id);
+                }
+                else Id = ++Last;
+            }
         }
 
         TSet<int32> Retiring;
@@ -251,8 +260,9 @@ namespace GH::Building::Blueprint
             // 只在试算副本上将移动视作先离开旧位置、再占据新位置。提交时仍是同一 ID。
             FConstructionPlan Check;
             Check.Retired = MoveTemp(Vacated);
-            Check.Added = Plan.Updated;
-            Check.Added.Append(Plan.Added);
+            const int32 Moved = Plan.Updated.Num();
+            Check.Added = MoveTemp(Plan.Updated);
+            Check.Added.Append(MoveTemp(Plan.Added));
             Status = Construction::CheckStructure(Parts,Check,Rules);
             if (Status == EPlacement::Overload)
             {
@@ -261,6 +271,14 @@ namespace GH::Building::Blueprint
                 Out.RecordSkip(Status);
             }
             if (Status != EPlacement::Ready) return Status;
+            if (!Moved) Plan.Added = MoveTemp(Check.Added);
+            else
+            {
+                Plan.Added.Reserve(Check.Added.Num()-Moved);
+                for (int32 I = Moved; I < Check.Added.Num(); ++I) Plan.Added.Add(MoveTemp(Check.Added[I]));
+                Check.Added.SetNum(Moved,EAllowShrinking::No);
+                Plan.Updated = MoveTemp(Check.Added);
+            }
         }
         else if (!Plan.Retired.IsEmpty())
         {

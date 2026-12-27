@@ -9,17 +9,23 @@ namespace GH::Building
     class FBuildingGrid;
     struct FJointCache;
 
-    // 按现场槽位读取，第一次写入旧件时才复制。新件紧接现场末尾，提交前不占用现场槽位。
+    // 试算槽位依次指向现场、已报价成员和本组。首写才复制，报价或重试前销毁视图。
     struct FStockModel
     {
         const TArray<FPiece>& Scene;
         FStructureEdit& Edit;
         TMap<int32,int32> Rows;
+        TConstArrayView<FPiece> Accepted{};
+        TConstArrayView<FPiece> Added{};
 
+        const FPiece& Source(int32 Slot) const;
         const FPiece& operator[](int32 Slot) const;
         FPiece& Write(int32 Slot);
         bool Prepare(const FBuildingGrid& Grid);
         bool Relink(const FBuildingGrid& Grid);
+        bool Relink(TConstArrayView<int32> Slots);
+        EPlacement Inspect(TConstArrayView<int32> Members, FLoadRules Rules, int32& Problem,
+            TSet<int32>* Unsupported = nullptr) const;
         void Order(TConstArrayView<int32> Members, TArray<TArray<int32>>& Groups);
     };
 

@@ -31,6 +31,8 @@ namespace GH::Building
         ById.Reset();
         FloorMembers.Reset();
         Uppers.Reset();
+        FormerUppers.Reset();
+        LoadMembers.Reset();
         Update(Parts,{});
     }
 
@@ -39,37 +41,71 @@ namespace GH::Building
         const int32 Previous = Slots.Num();
         if (Parts.Num() < Previous) return Reset(Parts);
         Slots.SetNum(Parts.Num());
+        const auto Unlink = [&](int32 Floor, int32 I)
+        {
+            if (auto* Members = LoadMembers.Find(Floor))
+            {
+                Members->Remove(I);
+                if (Members->IsEmpty()) LoadMembers.Remove(Floor);
+            }
+        };
+        const auto IndexMember = [&](int32 I)
+        {
+            const auto& Slot = Slots[I];
+            if (Slot.bFixed || Uppers.Contains(Parts[I].Id)) LoadMembers.FindOrAdd(Slot.Floor).Add(I);
+            else Unlink(Slot.Floor,I);
+        };
+        // 引用可先于下件加入。同批尚未入表的下件在自身刷新时读取最新的反向引用。
+        const auto RefreshLower = [&](int32 Id)
+        {
+            const int32 I = FindSlot(Id);
+            if (I != INDEX_NONE && !Slots[I].bFixed) IndexMember(I);
+        };
         const auto Refresh = [&](int32 I)
         {
             const auto& P = Parts[I];
             auto& Slot = Slots[I];
             // 已移除的下件仍标记原基准，断边两侧的固定件都要纳入结构复核。
-            if (P.FloorId != Slot.Floor)
+            const bool bFloorChanged = P.FloorId != Slot.Floor;
+            const bool bFixed = P.Fixed();
+            const bool bFixedChanged = bFixed != Slot.bFixed;
+            if (bFloorChanged)
             {
-                if (Slot.Floor != INDEX_NONE) FloorMembers.RemoveSingle(Slot.Floor,I);
+                if (Slot.Floor != INDEX_NONE)
+                {
+                    FloorMembers.RemoveSingle(Slot.Floor,I);
+                    Unlink(Slot.Floor,I);
+                }
                 Slot.Floor = P.FloorId;
                 FloorMembers.Add(Slot.Floor,I);
                 ById.Add(P.Id,I);
             }
             // 脱落或已拆的上件也可能持有断口。只有扩展传力范围时才排除这些上件。
             const int32 Count = P.SupportCount();
-            bool bChanged = Count != Slot.Supports.Num();
+            bool bChanged = bFixedChanged || Count != Slot.Supports.Num();
             for (int32 J = 0; !bChanged && J < Count; ++J)
                 bChanged = P.SupportAt(J) != Slot.Supports[J];
             if (bChanged)
             {
-                for (int32 Id : Slot.Supports) Uppers.RemoveSingle(Id,I);
+                for (int32 Id : Slot.Supports)
+                {
+                    (Slot.bFixed ? Uppers : FormerUppers).RemoveSingle(Id,I);
+                    if (Slot.bFixed) RefreshLower(Id);
+                }
+                Slot.bFixed = bFixed;
                 Slot.Supports.Empty(Count);
                 for (int32 J = 0; J < Count; ++J)
                 {
                     const int32 Id = P.SupportAt(J);
                     Slot.Supports.Add(Id);
-                    Uppers.Add(Id,I);
+                    (Slot.bFixed ? Uppers : FormerUppers).Add(Id,I);
+                    if (Slot.bFixed) RefreshLower(Id);
                 }
             }
+            if (bFloorChanged || bFixedChanged) IndexMember(I);
 
             FRange Next;
-            if (P.Fixed() && P.Kind == EPart::Module)
+            if (bFixed && P.Kind == EPart::Module)
             {
                 auto Box = P.WorldBounds();
                 // 斜放的方材在重力坐标系下的底面中心可能落在世界包围盒之外。
@@ -95,6 +131,7 @@ namespace GH::Building
     void FBuildingGrid::CollectUppers(int32 Id, TSet<int32>& Indices) const
     {
         for (auto It = Uppers.CreateConstKeyIterator(Id); It; ++It) Indices.Add(It.Value());
+        for (auto It = FormerUppers.CreateConstKeyIterator(Id); It; ++It) Indices.Add(It.Value());
     }
 
     // 同批方材常落在相同的格子里。每格只取一次，精确包围盒和接面交给接头重建。
@@ -135,9 +172,10 @@ namespace GH::Building
         };
         const auto Collect = [&](int32 Root, const FBuildingGrid& Source, TConstArrayView<FPiece> Scene, int32 Base)
         {
-            for (auto It = Source.FloorMembers.CreateConstKeyIterator(Root); It; ++It)
+            const auto* Selected = Source.LoadMembers.Find(Root);
+            if (!Selected) return;
+            for (int32 Slot : *Selected)
             {
-                const int32 Slot = It.Value();
                 const auto& P = Scene[Slot];
 #if WITH_DEV_AUTOMATION_TESTS
                 if (Sample)
@@ -157,7 +195,7 @@ namespace GH::Building
                     for (auto Up = Other.Uppers.CreateConstKeyIterator(P.Id); Up; ++Up)
                     {
                         const auto& Upper = Members[Up.Value()];
-                        if (Upper.Fixed() && Upper.FloorId != Root) Add(Upper.FloorId);
+                        if (Upper.FloorId != Root) Add(Upper.FloorId);
                     }
                 };
                 Follow(*this,Parts);
@@ -175,19 +213,27 @@ namespace GH::Building
         TFunctionRef<void(const FPiece&)> Candidate, const FPendingParts* Accepted)
     {
         if (!Region.IsValid || (Parts.IsEmpty() && !Accepted)) return;
-        // 稀疏组合可跨越极大空间，限制空格枚举成本，必要时退回逐件筛选。
-        const auto Span = Region.GetSize()/CellSizeCm + FVector(2.);
-        if (Grid && Grid->Num() == Parts.Num() && Span.X*Span.Y*Span.Z <= 4096.)
+        if (Grid && Grid->Num() == Parts.Num())
         {
             TArray<int32,TInlineAllocator<64>> Hits;
-            const auto Min = GridCell(Region.Min);
-            VisitCells(Min,GridCell(Region.Max),[&](FIntVector Cell)
+            const auto Min = GridCell(Region.Min), Max = GridCell(Region.Max);
+            const auto Collect = [&](FIntVector Cell, const TArray<int32>& Members)
             {
                 // 跨格的长杆只在两段网格范围的第一个公共格加入，避免反复排序同一件。
-                if (const auto* Members = Grid->Cells.Find(Cell))
-                    for (int32 I : *Members)
-                        if (Grid->Slots[I].Region.Min.ComponentMax(Min) == Cell) Hits.Add(I);
-            });
+                for (int32 I : Members)
+                    if (Grid->Slots[I].Region.Min.ComponentMax(Min) == Cell) Hits.Add(I);
+            };
+            // 跨越大量空格的组合按已占用格筛选，无须退回遍历全部历史记录。
+            const auto Span = Region.GetSize()/CellSizeCm + FVector(2.);
+            if (Span.X*Span.Y*Span.Z <= Grid->Cells.Num())
+                VisitCells(Min,Max,[&](FIntVector Cell)
+                {
+                    if (const auto* Members = Grid->Cells.Find(Cell)) Collect(Cell,*Members);
+                });
+            else
+                for (const auto& [Cell,Members] : Grid->Cells)
+                    if (Cell.ComponentMax(Min) == Cell && Cell.ComponentMin(Max) == Cell)
+                        Collect(Cell,Members);
             Hits.Sort();
             for (int32 I : Hits) Candidate(Parts[I]);
         }

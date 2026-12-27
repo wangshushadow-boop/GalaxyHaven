@@ -31,7 +31,9 @@ namespace GH::Building::Baseline
         int64 GraphBuilds = 0, GraphHits = 0, GraphBytes = 0, Passes = 0, Folded = 0, Differences = 0;
         // 同一笔拖建累计布局构造、命中和内部候选对，缓存容量只取峰值。
         int64 LayoutBuilds = 0, LayoutHits = 0, LayoutDiscarded = 0, LayoutPairs = 0, LayoutBytes = 0;
-        int64 BatchChecks = 0, BatchExisting = 0, BatchAccepted = 0;
+        int32 Layers = 1;
+        int64 BatchChecks = 0, BatchMembers = 0, BatchPrior = 0, BatchNearby = 0;
+        int64 BatchExisting = 0, BatchAccepted = 0, BatchNew = 0;
         int32 Added = 0, Updated = 0, Retired = 0, Reused = 0, Skipped = 0, Shortage = 0, Risk = 0;
         uint32 PlanDigest = 0, Fracture = 0, BeforeStock = 0, AfterStock = 0;
 

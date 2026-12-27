@@ -36,15 +36,18 @@ namespace GH::Building
         {
             FRange Region;
             int32 Floor = INDEX_NONE;
+            bool bFixed = false;
             TArray<int32,TInlineAllocator<2>> Supports;
         };
         TArray<FSlot> Slots;
         TMap<FIntVector,TArray<int32>> Cells;
         TMap<int32,int32> ById;
-        TMultiMap<int32,int32> FloorMembers, Uppers;
+        TMultiMap<int32,int32> FloorMembers, Uppers, FormerUppers;
+        // 固定件及仍被固定上件引用的下件。换基准校验另查完整的 FloorMembers。
+        TMap<int32,TSet<int32>> LoadMembers;
     };
 
-    // 构件只存于施工清单。追加可能移动数组数据，始终通过数组本身重新取件。
+    // 只收已校验并报价的新增件，支点来自固定件。追加可移动数组数据，每组都重新取件。
     struct FPendingParts
     {
         const TArray<FPiece>& Parts;

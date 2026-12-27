@@ -19,13 +19,14 @@ namespace GH::Building
         return State && &State->Pieces() == &Parts ? State->Grid() : nullptr;
     }
 
-    void Load::Include(TSet<int32>& Roots, const FPiece& Changed, const TArray<FPiece>& Parts)
+    void Load::Include(TSet<int32>& Roots, const FPiece& Changed, const TArray<FPiece>& Parts, const FBuildingGrid* Grid)
     {
         Roots.Add(Changed.FloorId);
         // 新接头尚未进入现场索引。改动件都已入选，补上它引用的现场支点即可。
         for (int32 I = 0; I < Changed.SupportCount(); ++I)
         {
-            const int32 J = Algo::BinarySearchBy(Parts,Changed.SupportAt(I),&FPiece::Id);
+            const int32 Id = Changed.SupportAt(I);
+            const int32 J = Grid ? Grid->FindSlot(Id) : Algo::BinarySearchBy(Parts,Id,&FPiece::Id);
             if (J != INDEX_NONE) Roots.Add(Parts[J].FloorId);
         }
     }
@@ -305,15 +306,15 @@ namespace GH::Building
         };
     }
 
-    EPlacement Validation::CheckLoad(TConstArrayView<FPiece> Parts, FLoadRules Rules, int32& Problem,
-        TSet<int32>* Unsupported)
+    static EPlacement InspectLoad(const auto& Parts, int32 Count, const int32* Members,
+        FLoadRules Rules, int32& Problem, TSet<int32>* Unsupported)
     {
         namespace D = gametools::destruction;
         StockLoad::FGraph Graph;
 #if WITH_DEV_AUTOMATION_TESTS
         Baseline::FStage StructureTime(&Baseline::FSample::Structure);
 #endif
-        if (!Graph.Build(Parts,Parts.Num(),nullptr,Rules)) return EPlacement::Invalid;
+        if (!Graph.Build(Parts,Count,Members,Rules)) return EPlacement::Invalid;
         const auto Result = Graph.Run([&](D::StructureSolver& Solver)
         {
             return Solver.inspect(Graph.Anchors,Graph.Weights,Graph.Strength);
@@ -336,6 +337,18 @@ namespace GH::Building
         Problem = !LoadResult.overloaded_nodes.empty() ? int32(LoadResult.overloaded_nodes.front()) :
             !LoadResult.overloaded_edges.empty() ? JointUpperId(LoadResult.overloaded_edges.front()) : 0;
         return EPlacement::Ready;
+    }
+
+    EPlacement Validation::CheckLoad(TConstArrayView<FPiece> Parts, FLoadRules Rules, int32& Problem,
+        TSet<int32>* Unsupported)
+    {
+        return InspectLoad(Parts,Parts.Num(),nullptr,Rules,Problem,Unsupported);
+    }
+
+    EPlacement FStockModel::Inspect(TConstArrayView<int32> Members, FLoadRules Rules, int32& Problem,
+        TSet<int32>* Unsupported) const
+    {
+        return InspectLoad(*this,Members.Num(),Members.GetData(),Rules,Problem,Unsupported);
     }
 
     static bool Evaluate(StockLoad::FGraph& Graph, const auto& Pending, const TArray<int32>& Members, FLoadRules Rules,
@@ -403,7 +416,7 @@ namespace GH::Building
         TSet<int32> Roots;
         for (int32 I : Slots)
         {
-            Load::Include(Roots,Model[I],Scene);
+            Load::Include(Roots,Model[I],Scene,Grid);
             if (Scene.IsValidIndex(I)) Roots.Add(Scene[I].FloorId);
         }
         auto Members = Load::Members(Roots,Scene,Grid);

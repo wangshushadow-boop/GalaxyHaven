@@ -1,4 +1,5 @@
 #include "Building/GHBuildRequest.h"
+#include "Algo/BinarySearch.h"
 #include "Building/GHBuildBaseline.h"
 #include "Building/GHConstructionComponent.h"
 #include "Planet/GHHomeScene.h"
@@ -85,8 +86,8 @@ GH::Building::EPlacement UGHConstructionComponent::CommitPlacement(const FGHBuil
     if (Request.IsRemoval())
     {
         const auto& Parts = State->Structures().Pieces();
-        const auto* Target = Parts.FindByPredicate([&](const FPiece& P){ return P.Id == Request.TargetId; });
-        if (!Target || Target->bRemoved || !State->Structures().Dismantle(*Target,Pay)) return EPlacement::Stale;
+        const int32 Slot = Algo::BinarySearchBy(Parts,Request.TargetId,&FPiece::Id);
+        if (Slot == INDEX_NONE || !State->Structures().Dismantle(Parts[Slot],Pay)) return EPlacement::Stale;
         PieceId = Request.TargetId;
         return EPlacement::Ready;
     }
@@ -95,8 +96,9 @@ GH::Building::EPlacement UGHConstructionComponent::CommitPlacement(const FGHBuil
     if (Request.Action == EGHBuildAction::Shorten && Plan.Updated.Num() != 1) return EPlacement::Invalid;
     const int32 First = Plan.Added.IsEmpty() ? Request.TargetId : Plan.Added[0].Id;
     const int32 Index = State->Structures().Pieces().Num();
-    const FConstructionEdit Edit{Plan.Added, Plan.Updated, Plan.Kept, Plan.Retired};
-    if (!State->Structures().CommitConstruction(Edit, Pay)) return EPlacement::Stale;
+    const int32 Added = Plan.Added.Num();
+    if (!State->Structures().CommitConstruction({MoveTemp(Plan.Added), Plan.Updated, Plan.Kept, Plan.Retired}, Pay))
+        return EPlacement::Stale;
     PieceId = First;
     if (Request.Action == EGHBuildAction::Place && Request.Pattern == EGHBuildPattern::One)
     {
@@ -107,7 +109,7 @@ GH::Building::EPlacement UGHConstructionComponent::CommitPlacement(const FGHBuil
     else
     {
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven construction pattern=%d added=%d kept=%d retired=%d rev=%d"),
-            int32(Request.Pattern), Plan.Added.Num(), Plan.Kept.Num(), Plan.Retired.Num(), State->Structures().Revision());
+            int32(Request.Pattern), Added, Plan.Kept.Num(), Plan.Retired.Num(), State->Structures().Revision());
     }
     return EPlacement::Ready;
 }

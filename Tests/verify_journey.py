@@ -13,7 +13,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "Scripts"), str(ROOT / "Tests")]
 import workspace
-from journey_building import BUILDING, BUILDING_SERVER, SINGLE_BUILDER
+from journey_building import BUILDING, BUILDING_SERVER, GROUPS, SINGLE_BUILDER
 from journey_logs import read_log
 from journey_peers import verify_results
 
@@ -335,6 +335,19 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             limit = f"t.MaxFPS {max_fps}," if max_fps else ""
             for client in clients:
                 display = ["-ResX=1000", "-ResY=720"]
+                if baseline and case in GROUPS:
+                    # 首端先完成落地，施工者和观察者不会因连接时序交换。
+                    if client == "Client2":
+                        deadline = time.monotonic() + 90
+                        while time.monotonic() < deadline and all(p.poll() is None for p in processes):
+                            if "GalaxyHaven landing:" in read_log(log):
+                                break
+                            time.sleep(.25)
+                        else:
+                            print(case, "等待施工端落地失败")
+                            return False
+                    elif ray := baseline[1].get("replay", {}).get(case):
+                        display.append(f"-GHGroupRay={ray}")
                 if case in ("StockHouseFull", "StockHouseCraft", "UnifiedGUI"):
                     if os.environ.get("GH_TEST_WIDE") == "1":
                         display = ["-ResX=1920", "-ResY=1080", "-culture=en"]
@@ -416,7 +429,10 @@ if __name__ == "__main__":
     parser.add_argument("--max-fps", type=int, default=0, help="客户端帧率上限，零表示沿用引擎设置")
     parser.add_argument("--build-traffic", action="store_true", help="从专服日志统计建筑增量与快照 RPC 的字节数")
     parser.add_argument("--build-baseline", type=Path, metavar="DIR", help="将通过验收的建造用例逐一写入新基线目录")
+    parser.add_argument("--build-replay", type=Path, metavar="DIR", help="重放已采集的组合首放射线并采样多组叠建预览")
     args = parser.parse_args()
+    if args.build_replay and not args.build_baseline:
+        parser.error("--build-replay 需要 --build-baseline 指定新的采集目录")
     if not 0 <= args.variance_ms <= args.lag_ms or args.max_fps < 0:
         parser.error("帧率与延迟不能为负数，浮动量需介于零和发包延迟之间")
     root = Path(os.environ.get("UE_ROOT", ROOT.parent / "UnrealEngine"))
@@ -429,9 +445,22 @@ if __name__ == "__main__":
     if args.build_baseline:
         from building_baseline import SWITCHES, load, report
         supported = ("BuildingServer", *BUILDING)
-        cases = args.cases or supported
+        cases = args.cases or (sorted(GROUPS) if args.build_replay else supported)
         if not set(cases).issubset(supported) or len(set(cases)) != len(cases):
             parser.error("建造基线仅接受不重复的用例 " + " ".join(supported))
+        rays = {}
+        if args.build_replay:
+            if not set(cases).issubset(GROUPS):
+                parser.error("仅支持组合射线重放 " + " ".join(sorted(GROUPS)))
+            try:
+                source, _ = load(args.build_replay)
+                for case in cases:
+                    ray = source[case]["group_ray"]
+                    if not re.fullmatch(r"[-+0-9.eE]+(?:_[-+0-9.eE]+){5}", ray):
+                        parser.error(f"{case} 射线格式无效")
+                    rays[case] = ray
+            except (KeyError, OSError, ValueError, TypeError) as error:
+                parser.error(f"不能读取组合首放射线 {error}")
         tools = workspace.resolve(json.loads(read_log(ROOT / "dependencies.yaml"))["gametools"], "GAMETOOLS_ROOT")
         versions = {}
         for name, path in (("GalaxyHaven", ROOT), ("GameTools", tools)):
@@ -445,6 +474,8 @@ if __name__ == "__main__":
             switches={name: os.environ.get(name) == "1" for name in SWITCHES},
             lag_ms=args.lag_ms, variance_ms=args.variance_ms, max_fps=args.max_fps,
             build_traffic=args.build_traffic, quick=args.quick, wide=os.environ.get("GH_TEST_WIDE") == "1")
+        if rays:
+            baseline[1]["replay"] = rays
     if args.quick:
         print("快速回归", *cases, flush=True)
     for case in cases:

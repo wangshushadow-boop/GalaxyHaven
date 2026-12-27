@@ -1,6 +1,6 @@
 # 建造框架 P0 行为与性能基线
 
-**状态**　两仓已用本地标签固定 P0 至 P8。第 1 节保留引入基线前的历史数据。七个阶段的同机测量、原版失败、统一修正和复测结果见 [P7 验证报告](BuildingP7.md)。P8 显示复用和 P9 接头增量计算待统一验证。单批联机上限仍为 2,048 件。
+**状态**　两仓已用本地标签固定 P0 至 P9。第 1 节保留引入基线前的历史数据。七个阶段的同机测量、原版失败、统一修正和复测结果见 [P7 验证报告](BuildingP7.md)。P8 显示复用、P9 接头增量计算和 P10 复杂组合建造待统一验证。单批联机上限仍为 2,048 件。
 
 ## 1. 先看哪里慢
 
@@ -89,6 +89,7 @@
 | `building-p6` | `43cc01cee189dce06d8ab8fd3d36ee651d1640e8` | `9b6f026db6a20edd42042ae29abc3cc1fe94360a` |
 | `building-p7` | `02ae9d98d15ecb9b1c5619e76de06065bd90665a` | `271280eb412c1130845a4af8dc8f6829df2ca511` |
 | `building-p8` | `6ff9b348deb0808ef7084c7b15f04299537214dc` | `271280eb412c1130845a4af8dc8f6829df2ca511` |
+| `building-p9` | `29913b9953befd8d0dabea21e977b9d451dfaafa` | `271280eb412c1130845a4af8dc8f6829df2ca511` |
 
 统一测试时按 P0 至 P6 的顺序分别构建和采样。P3 使用 GameTools 的 `AssemblyIndex::reserved_bytes()` 和 `AabbIndex::size()`，P4 新增 `gametools/voxel/boxes.hpp`，P5 新增 `gametools/destruction/solver.hpp`，P6 使用 `voxel::clear_box`。每阶段用对应版本的 GameTools 和采集脚本，最后用 P6 脚本离线比较。依赖锁 `315b353` 与此处的 GameTools 版本有差异，以下显式指定平级工作树。`+dirty` 只能标明存在本地改动，不能唯一标识源码。
 
@@ -211,7 +212,7 @@ P1 的 27 组结构场景直接调用正式的 [PrepareStock](../Source/GalaxyHa
 - 支撑显示实际折叠过的采样分组数与有求解轮次的分组数，另列折叠节点总数。任一 `total_differences` 非零或日志出现正差异告警即失败。告警覆盖采样区间外的调用，也可能与样本重合，两者分列。
 - 已开启的对照整轮没有有效切削或没有折叠节点时，该项报告未覆盖并返回失败。开关关闭时不要求触发。旧基线缺少开关记录时标为未知。
 
-### 仍需实测的两项成本
+### P6 至 P9 的两项成本
 
 1. [蓝图逐组放置](../Source/GalaxyHavenGameplay/Private/Building/GHBlueprintDecision.cpp)按顺序试算、报价，下一组可以使用已接受的构件。[结构复核](../Source/GalaxyHavenGameplay/Private/Building/GHConstructionPlan.cpp)用 `batch_checks` 记录复核次数，`batch_existing` 和 `batch_accepted` 分别累计复制的现场件和本批先前接受件。若 G 组都涉及同一批 N 件现场结构，每组新增 k 件且前组全部纳入下轮，旧件复制次数为 `G × N + k × G × (G − 1) / 2`。例如 10 组各 14 件，仅前组成员就可能复制 630 次。这是推算值。结合 `copy_ms`、`graph_ms` 和 `solve_ms` 判断是否值得引入增量试算。保留逐组支撑、复用、缺料与整批过载拒绝的顺序。
 2. [基准扩展](../Source/GalaxyHavenGameplay/Private/Building/GHBuildingGrid.cpp)的 `floor_visits` 记录访问的现场及本批成员次数，`floor_removed` 是其中已删除的次数。矩阵取首样，联机按组累计。只统计网格扩展，不含无网格的整表路径。对比 `history` 与 `floor_history`，固定八件活动结构，观察访问量和耗时是否随同基准删除数线性增长。删除件仍可能被跨基准支点和断口引用，暂保留反向查找。新增 9 组只进入性能表，跨阶段行为对照仍用原 27 组结构和 4 组切削。
@@ -244,3 +245,35 @@ P1 的 27 组结构场景直接调用正式的 [PrepareStock](../Source/GalaxyHa
 - `joints_ms` 在 `graph_ms` 内，记录遍历支撑引用、取值或重算及写入边表的时间。节点阶段的端点观察只计入 `graph_ms`。矩阵另记 `first_joints_ms` 和 `p95_joints_ms`。
 - `joint_cold` 为首次或淘汰后重新计算，`joint_geometry` 为端点标记变化，`joint_cuts` 为仅局部断口变化，`joint_direct` 为无缓存计算。这四项之和为实际精算次数。`joint_hits` 记录复用，`joint_broken` 记录直接跳过。汇总字段加 `total_` 前缀。
 - 单独开启 `GH_SUPPORT_COMPARE=1`，按原算法复算命中值，再做原有分支折叠对照。接头复核时间包含在 `joints_ms` 内，不参与常规性能比较。启用缓存时要求整轮有命中、`joint_checks` 等于命中数、`joint_differences` 和额外告警为零。另核对同编号移动、跨基准补柱、单梁截短、钻损、反向断口、撤锚、拒绝后重试及每轮断边与脱落结果。
+
+## 14. P10 复杂组合建造
+
+**已实现，待统一验证。** 本阶段调整 GalaxyHaven 的试算、索引和提交。GameTools 的组合规则、接触几何和承载求解器沿用 P9。
+
+- [结构复核](../Source/GalaxyHavenGameplay/Private/Building/GHConstructionPlan.cpp)按槽位借用现场、前组已报价件和本组。试写使用独立变更表。普通拖建剔除孤岛后重新试写，蓝图仍整组通过才报价。缺料保留前组，超载拒绝整笔。拆改仍先找齐原连接两侧，再排除撤下件。
+- [查重和补边](../Source/GalaxyHavenGameplay/Private/Building/GHBuildValidation.cpp)复用新件包围盒筛出的邻件。保留输入校验、组内查重、显式支点检查与接头补全的顺序。移位可能复用编号，按完整影响域复核旧引用。[提交](../Source/GalaxyHavenGameplay/Private/Building/GHConstructionCommit.cpp)直接接管新增数组，混合改建先暂存旧件。碰撞体就绪后才扣料，失败不发布。
+- [基准索引](../Source/GalaxyHavenGameplay/Private/Building/GHBuildingGrid.cpp)只展开固定件和仍被固定上件引用的下件。断边仍双向扩展。换基准和断口裁剪保留完整历史。超大查询遍历已占用格，按原槽位排序。索引维护增加内存和更新成本，无索引的临时模型仍可整表扫描。
+
+### 对照口径
+
+| 计数 | 含义 |
+|---|---|
+| `batch_checks`、`batch_members`、`batch_prior` | 复核次数、复核中已有成员累计数、其中来自前组的成员数 |
+| `batch_nearby` | 进入局部检查的已有成员数，移位时包含完整复核范围 |
+| `batch_existing`、`batch_accepted`、`batch_new` | 试算中实际首次复制的现场件、前组件和本组件。前两项可与 P9 的旧件复制量对照 |
+| `floor_visits`、`floor_removed` | 按基准实际访问和其中已拆的次数。对照 `floor_history` 的 8 个固定件及 9,992 条无引用记录，另查仍有引用的历史下件 |
+
+前组累计复制量受实际改写的成员数影响。若每组都连入同一结构，第 11 节的累计规模仍可能出现在成员遍历、排序、建图和分载中。分开看 `copy_ms`、`contacts_ms`、`graph_ms`、`solve_ms` 与整笔耗时。首写复制可发生在补边期间，这些时间有重叠。
+
+### 固定输入采样
+
+仅在组合基线中等待首端落地再启动观察端。首轮从真实选址记录相机位置和射线，重放轮沿用同一输入，重新获取当轮蓝图句柄、现场版本和库存。落点失效时报告失败。每次额外预览沿法线叠建 2、4、8 组，记录接受分区、拒绝、缺料和分层耗时。专服仍只接收原来的单组放置和原地重编组。追加预览只测客户端，不能据此推断多组专服提交耗时。
+
+~~~powershell
+python3.14 -B Tests/verify_journey.py --quick --build-baseline Saved/BuildingBaselines/P10-input StockGroup StockGroup128 StockGroup129
+python3.14 -B Tests/verify_journey.py --quick --build-baseline Saved/BuildingBaselines/P10-A --build-replay Saved/BuildingBaselines/P10-input
+python3.14 -B Tests/verify_journey.py --quick --build-baseline Saved/BuildingBaselines/P10-B --build-replay Saved/BuildingBaselines/P10-input
+python3.14 -B Tests/building_baseline.py Saved/BuildingBaselines/P10-A Saved/BuildingBaselines/P10-B
+~~~
+
+按同一份射线比较重放轮。各档均须实际复核前组成员，重放轮的报价摘要、分组结果和跨轮姿态均需一致。首次选址、常规界面流程和重放分开统计。P9 标签未含射线采样，跨版本重放需使用相同的采集代码。另对照前组支撑、部分复用、重叠拒绝、缺料中止、同编号移位、扣料失败回滚和双端修订收敛。

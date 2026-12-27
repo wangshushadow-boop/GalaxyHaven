@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from statistics import median
 
-from journey_building import BUILDING, SINGLE_BUILDER
+from journey_building import BUILDING, GROUPS, SINGLE_BUILDER
 from journey_logs import read_log
 
 SWITCHES = ("GH_NO_BLUEPRINT_CACHE", "GH_NO_SUPPORT_CACHE", "GH_VOXEL_COMPARE", "GH_SUPPORT_COMPARE",
@@ -152,7 +152,10 @@ def _network(logs, case, with_rpc):
                 fields += " install_grid_ms make_body_ms register_box_ms enable_body_ms notify_body_ms boxes"
             if " layout_builds=" in line:
                 fields += (" layout_builds layout_hits layout_pairs layout_bytes layout_discarded "
-                           "batch_checks batch_existing batch_accepted")
+                           "batch_checks batch_members batch_prior batch_nearby batch_existing batch_accepted batch_new")
+                layers = _fields(line, "layers")["layers"]
+                if layers > 1:
+                    group += f"/layers={layers}"
             samples[group].append(_fields(line, fields))
             if phase == "authority" and role == "Server":
                 op = tags | _fields(line, "added updated retired reused skipped shortage risk plan fracture before_stock after_stock")
@@ -218,6 +221,27 @@ def capture(session, case, clients, output, config):
     except KeyError as exc:
         raise ValueError(f"{case} 缺少采样字段 {exc}") from exc
     data = dict(case=case, config=config, behavior=behavior, poses=poses, performance=performance)
+    if case in GROUPS:
+        rays = re.findall(r"StockPerf group_ray=(\S+)", logs["Client1"])
+        if len(rays) != 1 or (config.get("replay") and rays[0] != config["replay"][case]):
+            raise ValueError(f"{case} 首放射线或施工端不符")
+        data["group_ray"] = rays[0]
+        if config.get("replay"):
+            probes = re.findall(r"StockPerf stack (.+)", logs["Client1"])
+            plans = re.findall(r"StockPerf sample phase=preview (.*? layers=[248] .*)", logs["Client1"])
+            if len(probes) != 3 or len(plans) != 3:
+                raise ValueError(f"{case} 叠建采样不完整")
+            stacks = []
+            for layers, probe, plan in zip((2, 4, 8), probes, plans):
+                try:
+                    row = _fields(probe, "layers result added skipped shortage problem partition")
+                    sample = _fields(plan, "layers plan batch_prior")
+                except KeyError as exc:
+                    raise ValueError(f"{case} 缺少叠建字段 {exc}") from exc
+                if row["layers"] != layers or sample["layers"] != layers or not sample["batch_prior"]:
+                    raise ValueError(f"{case} 未覆盖 {layers} 组请求中的前组支撑")
+                stacks.append(row | {"plan": sample["plan"]})
+            behavior["stacks"] = stacks
     content = json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2)
     output.mkdir(parents=True, exist_ok=True)
     path = output / f"{case}.json"
@@ -338,8 +362,10 @@ def compare(baseline, candidate):
                     i = next((i for i, pair in enumerate(zip(x, y)) if pair[0] != pair[1]), min(len(x), len(y)))
                     key, x, y = f"{key}[{i}]", x[i:i+1], y[i:i+1]
                 print("  行为差异", key, x, "→", y)
-        # 同一轮内的 pose 必须三端一致。不同轮次落点和浮点姿态可能变化，单列供复核。
+        # 常规选址的跨轮姿态差异单列。固定射线重放还要求跨轮一致。
         if a["poses"] != b["poses"]:
+            if a["config"].get("replay"):
+                ok = False
             print("  请复核姿态摘要", a["poses"], "→", b["poses"])
         for group in sorted(a["performance"].keys() | b["performance"].keys()):
             x, y = a["performance"].get(group, {}), b["performance"].get(group, {})

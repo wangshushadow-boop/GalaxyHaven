@@ -89,31 +89,26 @@ namespace GH::Building::Validation
         return Matches;
     }
 
-    bool HasDuplicate(TConstArrayView<FPiece> Existing, TConstArrayView<FPiece> Added, int32* Rejected)
+    static bool FindDuplicate(int32 Count, auto ExistingAt, TConstArrayView<FPiece> Added, int32* Rejected)
     {
         if (Added.IsEmpty()) return false;
-        if (Added.Num() == 1)
-        {
-            for (const auto& P : Existing)
-                if (P.Fixed() && IsDuplicate(P,Added[0]))
-                {
-                    if (Rejected) *Rejected = Added[0].Id;
-                    return true;
-                }
-            return false;
-        }
-        const auto Index = IndexCenters(Added);
+        std::optional<AabbIndex> Index;
         std::vector<int32> Hits;
-        for (int32 I = 1; I < Added.Num(); ++I)
+        if (Added.Num() > 1)
         {
-            if (MatchIndex(Added[I],Added,Index,Hits,I) == INDEX_NONE) continue;
-            if (Rejected) *Rejected = Added[I].Id;
-            return true;
+            Index.emplace(IndexCenters(Added));
+            for (int32 I = 1; I < Added.Num(); ++I)
+            {
+                if (MatchIndex(Added[I],Added,*Index,Hits,I) == INDEX_NONE) continue;
+                if (Rejected) *Rejected = Added[I].Id;
+                return true;
+            }
         }
-        for (const auto& P : Existing)
+        for (int32 N = 0; N < Count; ++N)
         {
+            const auto& P = ExistingAt(N);
             if (!P.Fixed()) continue;
-            const int32 I = MatchIndex(P,Added,Index,Hits);
+            const int32 I = Index ? MatchIndex(P,Added,*Index,Hits) : (IsDuplicate(P,Added[0]) ? 0 : INDEX_NONE);
             if (I == INDEX_NONE) continue;
             if (Rejected) *Rejected = Added[I].Id;
             return true;
@@ -121,29 +116,44 @@ namespace GH::Building::Validation
         return false;
     }
 
-    EPlacement CheckBatch(TArray<FPiece> Model, const TArray<FPiece>& Added,
+    bool HasDuplicate(TConstArrayView<FPiece> Existing, TConstArrayView<FPiece> Added, int32* Rejected)
+    {
+        return FindDuplicate(Existing.Num(),[&](int32 I) -> const FPiece& { return Existing[I]; },Added,Rejected);
+    }
+
+    EPlacement CheckBatch(const TArray<FPiece>& Existing, TConstArrayView<FPiece> Added,
+        FLoadRules Rules, int32& Rejected)
+    {
+        FStructureEdit Edit;
+        FStockModel Model{Existing,Edit,{},{},Added};
+        TArray<int32> Members;
+        Members.Reserve(Existing.Num()+Added.Num());
+        for (int32 I = 0; I < Existing.Num(); ++I) Members.Add(I);
+        return CheckBatch(Model,Members,Members,Rules,Rejected,nullptr);
+    }
+
+    EPlacement CheckBatch(FStockModel& Model, TArray<int32>& Members, TConstArrayView<int32> Nearby,
         FLoadRules Rules, int32& Rejected, TSet<int32>* Unsupported)
     {
         Rejected = 0;
+        const auto Added = Model.Added;
         if (Added.IsEmpty()) return EPlacement::NoChange;
-        const int32 First = Model.Num();
-        Model.Reserve(First+Added.Num());
+        const int32 First = Model.Scene.Num()+Model.Accepted.Num();
         TMap<int32,int32> ById;
-        ById.Reserve(First+Added.Num());
-        for (int32 I = 0; I < First; ++I) ById.Add(Model[I].Id,I);
-        TArray<int32> Changed;
-        Changed.Reserve(Added.Num());
-        for (const auto& P : Added)
+        ById.Reserve(Nearby.Num()+Added.Num());
+        for (int32 Slot : Nearby) ById.Add(Model.Source(Slot).Id,Slot);
+        for (int32 I = 0; I < Added.Num(); ++I)
         {
+            const auto& P = Added[I];
             if (!P.Fixed() || ById.Contains(P.Id) || !ValidPlacement(P))
             {
                 Rejected = P.Id;
                 return EPlacement::Invalid;
             }
-            ById.Add(P.Id,Model.Add(P));
-            Changed.Add(P.Id);
+            ById.Add(P.Id,First+I);
+            Model.Edit.ContactIds.Add(P.Id);
         }
-        if (HasDuplicate(TConstArrayView<FPiece>(Model.GetData(),First),Added,&Rejected))
+        if (FindDuplicate(Nearby.Num(),[&](int32 I) -> const FPiece& { return Model.Source(Nearby[I]); },Added,&Rejected))
             return EPlacement::Occupied;
         // 先核实调用者已指定的接面。自动补边不能顺便把伪造或重复支点修成合法输入。
         TSet<int32> Seen;
@@ -156,15 +166,19 @@ namespace GH::Building::Validation
                 bool bDuplicate;
                 Seen.Add(Id,&bDuplicate);
                 const auto* Index = ById.Find(Id);
-                if (!bDuplicate && Index && Model[*Index].Supports(P)) continue;
+                if (!bDuplicate && Index && Model.Source(*Index).Supports(P)) continue;
                 Rejected = P.Id;
                 return EPlacement::NeedSupport;
             }
         }
-        TArray<int32> Updated;
-        RebuildContacts(Model,Changed,Updated);
+        TArray<int32> Contacts;
+        Contacts.Reserve(Nearby.Num()+Added.Num());
+        Contacts.Append(Nearby);
+        for (int32 I = 0; I < Added.Num(); ++I) Contacts.Add(First+I);
+        if (!Model.Relink(Contacts)) return EPlacement::Occupied;
+        Members.Append(Contacts.GetData()+Nearby.Num(),Added.Num());
         // 新增或移位不可引发过载，拆除和截短仍由 CheckCut 独立处理坍塌风险。
-        const auto Status = CheckLoad(Model,Rules,Rejected,Unsupported);
+        const auto Status = Model.Inspect(Members,Rules,Rejected,Unsupported);
         return Status == EPlacement::Ready && Rejected > 0 ? EPlacement::Overload : Status;
     }
 }

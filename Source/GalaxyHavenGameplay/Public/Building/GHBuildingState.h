@@ -20,7 +20,7 @@ namespace GH::Building
     // 建造状态只接收本次要安装的变化，预览提示和库存计划留在调用方。
     struct FConstructionEdit
     {
-        TConstArrayView<FPiece> Added{};
+        TArray<FPiece> Added{}; // 新件随计划移交暂存区，旧件仍借用至提交结束。
         TConstArrayView<FPiece> Updated{};
         TConstArrayView<FPiece> Kept{};
         TConstArrayView<int32> Retired{};

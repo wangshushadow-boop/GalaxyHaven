@@ -11,41 +11,42 @@
 namespace GH::Building::Construction
 {
 
-    // 单件截短、拆除和移除子组都只试算修改前所在的承载范围，包含切断后失去连接的另一侧。
+    // 先沿原连接找全两侧，再移除本轮腾空的槽位。新件和已报价成员都不在撤下清单内。
+    static TArray<int32> SelectMembers(TSet<int32>& Roots, const TArray<FPiece>& Parts,
+        const FBuildingGrid* Grid, TConstArrayView<int32> Retired, const FPendingParts* Accepted = nullptr)
+    {
+        TSet<int32> Removed;
+        for (int32 I : Retired)
+        {
+            Roots.Add(Parts[I].FloorId);
+            Removed.Add(I);
+        }
+        auto Members = Load::Members(Roots,Parts,Grid,Accepted);
+        if (!Removed.IsEmpty()) Members.RemoveAll([&](int32 I) { return Removed.Contains(I); });
+        Members.Sort();
+        return Members;
+    }
+
     EPlacement CheckCut(const TArray<FPiece>& Parts, FConstructionPlan& Plan, FLoadRules Rules)
     {
         TSet<int32> Roots;
-        TSet<int32> Removed;
-        for (int32 Index : Plan.Retired)
-        {
-            Roots.Add(Parts[Index].FloorId);
-            Removed.Add(Index);
-        }
         const FPiece* Shortened = Plan.Updated.IsEmpty() ? nullptr : &Plan.Updated[0];
         if (Shortened) Roots.Add(Shortened->FloorId);
-        auto Members = Load::Members(Roots,Parts,Load::GridFor(Parts,Rules));
-        Members.Sort();
-#if WITH_DEV_AUTOMATION_TESTS
-        Baseline::FStage CopyTime(&Baseline::FSample::Copy);
-#endif
-        TArray<FPiece> Model;
-        Model.Reserve(Members.Num());
-        for (int32 I : Members)
-        {
-            if (Removed.Contains(I)) continue;
-            const auto& P = Parts[I];
-            Model.Add(Shortened && P.Id == Shortened->Id ? *Shortened : P);
-        }
-#if WITH_DEV_AUTOMATION_TESTS
-        CopyTime.Stop(Model.Num());
-#endif
-        if (Model.IsEmpty()) return EPlacement::Ready;
+        const auto Members = SelectMembers(Roots,Parts,Load::GridFor(Parts,Rules),Plan.Retired);
+        if (Members.IsEmpty()) return EPlacement::Ready;
+        FStructureEdit Edit;
+        FStockModel Model{Parts,Edit,{}};
         if (Shortened)
         {
-            TArray<int32> Updated;
-            if (!RebuildContacts(Model,{Shortened->Id},Updated,true)) return EPlacement::Occupied;
+            const int32 Slot = Algo::BinarySearchBy(Parts,Shortened->Id,&FPiece::Id);
+            if (Slot == INDEX_NONE) return EPlacement::Invalid;
+            Edit.Add(Slot,*Shortened);
+            Model.Rows.Add(Slot,0);
+            Edit.ContactIds.Add(Shortened->Id);
+            Edit.bRejectDuplicate = true;
+            if (!Model.Relink(Members)) return EPlacement::Occupied;
         }
-        const auto Status = Validation::CheckLoad(Model,Rules,Plan.Problem);
+        const auto Status = Model.Inspect(Members,Rules,Plan.Problem);
         if (Status != EPlacement::Ready && Status != EPlacement::NeedSupport) return Status;
         Plan.bRisk = Status == EPlacement::NeedSupport || Plan.Problem > 0;
         return EPlacement::Ready;
@@ -54,57 +55,65 @@ namespace GH::Building::Construction
     EPlacement CheckStructure(const TArray<FPiece>& Parts, FConstructionPlan& Out,
         FLoadRules Rules, bool bDrag, const FPendingParts* Accepted)
     {
+        const auto* Grid = Load::GridFor(Parts,Rules);
         TSet<int32> Roots;
         for (const auto& P : Out.Added)
         {
-            Load::Include(Roots,P,Parts);
-            if (Accepted) Load::Include(Roots,P,Accepted->Parts);
+            Load::Include(Roots,P,Parts,Grid);
+            if (Accepted) Load::Include(Roots,P,Accepted->Parts,&Accepted->Grid);
         }
-        // 组合移位时同时检查原支点离开后留下的结构。
-        TSet<int32> Retired;
-        for (int32 Index : Out.Retired)
-        {
-            Roots.Add(Parts[Index].FloorId);
-            Retired.Add(Index);
-        }
-        // 事后补柱尚无旧接头，先按组合包围盒筛选邻件，再按单件范围纳入可能相接的基准。
-        const auto* Grid = Load::GridFor(Parts,Rules);
+        const auto& Tail = Accepted && !Accepted->Parts.IsEmpty() ? Accepted->Parts : Parts;
+        const int32 Last = Tail.IsEmpty() ? 0 : Tail.Last().Id;
+        // 全新编号没有旧接头。原位改组可能复用旧编号，仍须检查离开原位置后留下的远端引用。
+        const bool bAppend = Out.Retired.IsEmpty() &&
+            !Out.Added.ContainsByPredicate([&](const FPiece& P) { return P.Id <= Last; });
+        TArray<int32> Nearby;
+        // 事后补柱尚无旧接头，先筛组合范围，再按单件包围盒纳入可能相接的基准。
         std::vector<Aabb> Boxes;
         Boxes.reserve(Out.Added.Num());
         for (const auto& P : Out.Added) Boxes.push_back(ToAabb(P.WorldBounds()).expanded(.2));
         const AabbIndex AddedBounds(MoveTemp(Boxes));
         std::vector<int32> Hits;
-        FBuildingGrid::Visit(Grid,Parts,ToBox(AddedBounds.region()),[&](const FPiece& P)
+        const auto Region = ToBox(AddedBounds.region());
+        const auto Collect = [&](const FBuildingGrid* Index, const TArray<FPiece>& Source, int32 Base)
         {
-            if (Roots.Contains(P.FloorId)) return;
-            AddedBounds.find(ToAabb(P.WorldBounds()),Hits);
-            if (!Hits.empty()) Roots.Add(P.FloorId);
-        },Accepted);
-        auto Members = Load::Members(Roots,Parts,Grid,Accepted);
-        Members.Sort();
-        // 试算直接使用受影响结构的副本。只有拖建需要跳过孤岛时才重新取一次原结构。
+            FBuildingGrid::Visit(Index,Source,Region,[&](const FPiece& P)
+            {
+                if (!bAppend && Roots.Contains(P.FloorId)) return;
+                AddedBounds.find(ToAabb(P.WorldBounds()),Hits);
+                if (Hits.empty()) return;
+                Roots.Add(P.FloorId);
+                if (bAppend) Nearby.Add(Base+int32(&P-Source.GetData()));
+            });
+        };
+        Collect(Grid,Parts,0);
+        if (Accepted) Collect(&Accepted->Grid,Accepted->Parts,Parts.Num());
+        auto Members = SelectMembers(Roots,Parts,Grid,Out.Retired,Accepted);
+        const int32 Existing = Members.Num();
+        // 孤岛剔除只改变本组。复用原候选和支撑域，重新暂存接头，丢弃首轮试写。
         const auto Check = [&](TSet<int32>* Unsupported)
         {
+            Members.SetNum(Existing,EAllowShrinking::No);
+            FStructureEdit Edit;
+            FStockModel Model{Parts,Edit,{},{},Out.Added};
+            if (Accepted) Model.Accepted = Accepted->Parts;
+            const auto Status = Validation::CheckBatch(Model,Members,bAppend ? Nearby : Members,Rules,Out.Problem,Unsupported);
 #if WITH_DEV_AUTOMATION_TESTS
-            Baseline::FStage CopyTime(&Baseline::FSample::Copy);
-#endif
-            TArray<FPiece> Existing;
-            Existing.Reserve(Members.Num()+Out.Added.Num());
-            for (int32 Index : Members)
-                if (!Retired.Contains(Index))
-                    Existing.Add(Index < Parts.Num() ? Parts[Index] : Accepted->Parts[Index-Parts.Num()]);
-#if WITH_DEV_AUTOMATION_TESTS
-            CopyTime.Stop(Existing.Num());
             if (auto* Sample = Baseline::FSample::Current)
             {
-                // 已报价成员排在现场槽位之后。移除清单只引用现场，不能扣掉本批成员。
-                const int32 Prior = Accepted ? Members.Num()-Algo::LowerBound(Members,Parts.Num()) : 0;
                 ++Sample->BatchChecks;
-                Sample->BatchExisting += Existing.Num()-Prior;
-                Sample->BatchAccepted += Prior;
+                Sample->BatchMembers += Existing;
+                if (Accepted) Sample->BatchPrior += Existing-Algo::LowerBound(MakeArrayView(Members).Left(Existing),Parts.Num());
+                Sample->BatchNearby += bAppend ? Nearby.Num() : Existing;
+                for (int32 Slot : Edit.Changed)
+                {
+                    if (Slot < Parts.Num()) ++Sample->BatchExisting;
+                    else if (Slot < Parts.Num()+Model.Accepted.Num()) ++Sample->BatchAccepted;
+                    else ++Sample->BatchNew;
+                }
             }
 #endif
-            return Validation::CheckBatch(MoveTemp(Existing),Out.Added,Rules,Out.Problem,Unsupported);
+            return Status;
         };
         TSet<int32> Unsupported;
         auto Result = Check(bDrag ? &Unsupported : nullptr);
