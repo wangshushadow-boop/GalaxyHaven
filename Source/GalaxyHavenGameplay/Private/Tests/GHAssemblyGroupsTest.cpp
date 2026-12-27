@@ -33,13 +33,13 @@ bool FGHAssemblyGroupsTest::RunTest(const FString&)
     Built[3].AssemblyPath = {52,1,2};
     const int32 Indices[] = {0,1,2,3};
     if (!TestTrue(TEXT("两个同图实例合并后各自保留内层"),
-        CaptureGroups(Built,Indices,Design) && Design.Groups.Num() == 6 &&
+        CaptureGroups(Built,Indices,Design) == EPlacement::Ready && Design.Groups.Num() == 6 &&
         Design.Groups[2].Parent == 2 && Design.Groups[5].Parent == 5)) return false;
     AssignGroups(Design,94,Built);
     FBlueprintDesign Again;
     Again.Parts = Design.Parts;
     TestTrue(TEXT("重采同一个实例不会再包一层"),
-        CaptureGroups(Built,Indices,Again) && Again.Groups == Design.Groups);
+        CaptureGroups(Built,Indices,Again) == EPlacement::Ready && Again.Groups == Design.Groups);
     TArray<uint8> Data;
     FBlueprintDesign Read;
     if (!TestTrue(TEXT("嵌套路径可保存并恢复"),

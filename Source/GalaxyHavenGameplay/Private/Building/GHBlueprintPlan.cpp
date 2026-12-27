@@ -39,7 +39,9 @@ namespace GH::Building::Blueprint
         const FPiece& Anchor,FConstructionPlan& Out,const TMap<int32,int32>* Refit,const FBuildingGrid* Grid)
     {
         Out = {};
-        if (!Design.CanPlace() || !Anchor.Floor.IsValid() || !ValidGroups(Design)) return EPlacement::Invalid;
+        if (!Design.CanPlace() || !Anchor.Floor.IsValid() || !Assembly::ValidGroupData(Design)) return EPlacement::Invalid;
+        const auto Groups = Assembly::Rules::index_assembly(Assembly::ReadGroups(Design), Assembly::Limits);
+        if (!Groups) return EPlacement::Invalid;
         const int32 Last = Parts.Num() ? Parts.Last().Id : 0;
         if (Design.Parts.Num()>Construction::MaxPieces) return EPlacement::Limit;
         // 以落点所在的基准平面组织坐标。每件与地形的接触在展开后单独计算。
@@ -82,7 +84,7 @@ namespace GH::Building::Blueprint
 
         // 先按原设计序号分配组路径，再移除复用项，为新增件连续编号并重建接点。
         if (Last > MAX_int32-(Expanded.Num()-Out.ReusedCount)) return EPlacement::Limit;
-        if (!Refit) AssignGroups(Design,Last+1,Expanded);
+        if (!Refit) WritePaths(*Groups, Last+1, Expanded);
         if (Out.ReusedCount)
             Expanded.RemoveAll([&](const FPiece& P) { return Matches[P.Id-1] != nullptr; });
         for (int32 I = 0; I < Expanded.Num(); ++I)

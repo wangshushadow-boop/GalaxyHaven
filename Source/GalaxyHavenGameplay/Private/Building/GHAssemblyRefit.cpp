@@ -213,7 +213,7 @@ namespace GH::Building::Blueprint
         }
 
         const auto Settings = Tuning(World);
-        AssignGroups(Design,-(Revision+1),Draft);
+        if (!AssignGroups(Design,-(Revision+1),Draft)) return EPlacement::Invalid;
         for (auto& P : Draft)
         {
             const int32* Index = Original.Find(P.Id);

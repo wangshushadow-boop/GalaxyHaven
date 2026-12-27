@@ -1,5 +1,5 @@
-#include "Planet/SGHPlanetView.h"
 #include "Building/GHConstructionBar.h"
+#include "Planet/SGHPlanetView.h"
 #include "Building/GHBuildText.h"
 #include "Building/GHConstruction.h"
 #include "Galaxy/GHChartStyle.h"

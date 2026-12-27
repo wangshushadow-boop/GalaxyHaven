@@ -27,19 +27,6 @@ namespace GH::Building::Module::Solid
         return LocalNormal.GetAbsMax() > 1.-1.e-6 ? PrimarySide(LocalNormal) : 0;
     }
 
-    FOutline Rectangle(const FBox& Region, int32 Side)
-    {
-        const int32 Axis = FMath::Abs(Side)-1;
-        const int32 U = (Axis+1)%3, V = (Axis+2)%3;
-        FVector Low = Region.Min;
-        Low[Axis] = Side > 0 ? Region.Max[Axis] : Region.Min[Axis];
-        auto A = Low, B = Low, C = Low;
-        A[U] = B[U] = Region.Max[U];
-        C[V] = B[V] = Region.Max[V];
-        if (Side < 0) Swap(A,C);
-        return {Low,A,B,C};
-    }
-
     static FBox StockOverlap(const FBox& Stock, const FBox& Region)
     {
         if (!Region.IsValid || Region.ContainsNaN() || Stock.ContainsNaN()) return FBox(ForceInit);
@@ -47,28 +34,21 @@ namespace GH::Building::Module::Solid
         return Box.GetSize().GetMin() > Epsilon ? Box : FBox(ForceInit);
     }
 
-    FCell Cell(const FGHPartSpec& Spec, const FBox& Region)
+    FCell Cell(const FGHPartSpec& Spec, const FBox& Region, const FTransform* Into)
     {
-        FCell Faces;
         const FBox Stock = Bounds(Spec);
         const FBox Box = StockOverlap(Stock,Region);
-        if (!Box.IsValid) return Faces;
-        for (int32 Side : {-1,1,-2,2,-3,3})
+        FCell Result{FObb(Box.Min,Box.Max)};
+        if (Result.Box.empty()) return Result;
+        for (int32 Axis = 0; Axis < 3; ++Axis)
         {
-            const int32 Axis = FMath::Abs(Side)-1;
-            const double Gap = Side < 0 ? Box.Min[Axis]-Stock.Min[Axis] : Stock.Max[Axis]-Box.Max[Axis];
-            Faces.Add(FFace{FaceNormal(Side),Rectangle(Box,Side),Gap <= Epsilon ? Side : 0});
+            if (Box.Min[Axis]-Stock.Min[Axis] <= Epsilon) Result.Sides[2*Axis] = -(Axis+1);
+            if (Stock.Max[Axis]-Box.Max[Axis] <= Epsilon) Result.Sides[2*Axis+1] = Axis+1;
         }
-        return Faces;
-    }
-
-    void Transform(FCell& Faces, const FTransform& Pose)
-    {
-        for (auto& Face : Faces)
-        {
-            Face.Normal = Pose.TransformVectorNoScale(Face.Normal);
-            for (auto& Vertex : Face.Loop) Vertex = Pose.TransformPosition(Vertex);
-        }
+        if (Into)
+            Result.Box.transform([&](const FVector& P){ return Into->TransformPosition(P); },
+                [&](const FVector& N){ return Into->TransformVectorNoScale(N); });
+        return Result;
     }
 
     bool Contains(const FPiece& Part, const FVector& Local)
@@ -80,37 +60,6 @@ namespace GH::Building::Module::Solid
         });
     }
 
-    // 盒只有三条独立的边方向。先查六条面法线，再查九条边叉积。
-    bool CellOverlap(const FCell& A, const FCell& B)
-    {
-        if (A.IsEmpty() || B.IsEmpty()) return false;
-        const auto Separates = [&](FVector Axis)
-        {
-            if (!Axis.Normalize(1.e-16)) return false;
-            const auto Project = [&](const FCell& Box)
-            {
-                // 首对相对面恰好包含盒的八个顶点。
-                FVector2D Range(DBL_MAX,-DBL_MAX);
-                for (int32 I = 0; I < 2; ++I)
-                for (const auto& P : Box[I].Loop)
-                {
-                    const double D = Axis.Dot(P);
-                    Range.X = FMath::Min(Range.X,D);
-                    Range.Y = FMath::Max(Range.Y,D);
-                }
-                return Range;
-            };
-            const auto X = Project(A), Y = Project(B);
-            return X.Y <= Y.X + ContactToleranceCm || Y.Y <= X.X + ContactToleranceCm;
-        };
-        for (int32 I : {0,2,4})
-            if (Separates(A[I].Normal) || Separates(B[I].Normal)) return false;
-        for (int32 I : {0,2,4})
-        for (int32 J : {0,2,4})
-            if (Separates(A[I].Normal.Cross(B[J].Normal))) return false;
-        return true;
-    }
-
     bool Intersects(const FPiece& A, const FPiece& B)
     {
         const auto Relative = B.Pose().GetRelativeTransform(A.Pose());
@@ -118,11 +67,11 @@ namespace GH::Building::Module::Solid
         for (int32 I = 0; I < A.Drill.RegionCount(); ++I)
         {
             const auto X = Cell(A.Spec,A.LocalBox(I));
+            if (X.Box.empty()) continue;
             for (int32 J = 0; J < B.Drill.RegionCount(); ++J)
             {
-                auto Y = Cell(B.Spec,B.LocalBox(J));
-                Transform(Y,Relative);
-                if (CellOverlap(X,Y)) return true;
+                const auto Y = Cell(B.Spec,B.LocalBox(J),&Relative);
+                if (X.Box.penetrates(Y.Box,ContactToleranceCm,MinAxisSquared)) return true;
             }
         }
         return false;
@@ -179,10 +128,11 @@ namespace GH::Building::Module
         for (int32 Region = 0; Region < Part.Drill.RegionCount(); ++Region)
         {
             const int32 Base = Vertices.Num();
-            for (const auto& Face : Solid::Cell(Part.Spec,Part.LocalBox(Region)))
+            const auto Cell = Solid::Cell(Part.Spec,Part.LocalBox(Region));
+            for (const auto& Face : Cell.Box.faces())
             {
                 int32 First = INDEX_NONE, Previous = INDEX_NONE;
-                for (const auto& Vertex : Face.Loop)
+                for (const auto& Vertex : Face.loop)
                 {
                     int32 I = Base;
                     while (I < Vertices.Num() && !Vertices[I].Equals(Vertex,1.e-7)) ++I;

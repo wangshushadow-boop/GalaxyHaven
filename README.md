@@ -684,6 +684,9 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 |---|---|---|
 | [随身背包](Source/GalaxyHavenGameplay/Private/Inventory/GHBagSlots.cpp) | 拆合堆、交换、按目标数量调整格位、整理和缩容搬迁 | 物品与穿戴位映射、实例编号、容量和版本 |
 | [方材选配](Source/GalaxyHavenGameplay/Private/Building/GHStockSelection.cpp) | 优先选够长的最短整根，需拼接时依次减少损耗和接缝，整组预占 | 材质与规格表、构件几何、报价和扣料 |
+| [方材实体](Source/GalaxyHavenGameplay/Private/Building/GHStockSolid.cpp)与[接触](Source/GalaxyHavenGameplay/Private/Building/GHStockContacts.cpp) | 有向盒分离轴判定、交集边界、截面裁剪、相向凸面求交、点投影和共边检测 | 厘米坐标与位姿、容差、原材面号与格点、钻孔余块、穿插截面选择、接头分组和断口历史 |
+| [方材与蓝图拖建](Source/GalaxyHavenGameplay/Private/Building/GHDragPlane.h) | 直线锁轴、阵列格数、件数上限和逐格偏移 | 选择投影面、取整、换算步幅，方材逐件检查、蓝图整组检查 |
+| [组合层级](Source/GalaxyHavenGameplay/Private/Building/GHAssemblyGroups.cpp)与[编辑](Source/GalaxyHavenGameplay/Private/Building/GHAssemblyEdit.cpp) | 父子关系与路径预算、现场路径展开和重建、成组与拆组、提取、嵌入和替换时的编号映射 | 实例编号、基准件和位姿、支点重映射、碰撞复核、现场损伤、蓝图编解码与专服提交 |
 | [生产工单](Source/GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp) | 按开工时的用量决定完工领成品或中途失厂退原料 | 设施支撑复核、计时和库存提交，整单成功入包后确认领取 |
 
 [依赖锁](dependencies.yaml) 固定到 [GameTools `315b353`](https://github.com/wangshushadow-boop/GameTools/commit/315b353ab36e82fdea3e41ace8c578675c2c1067)，可从远端分支 [`codex/framework-rules`](https://github.com/wangshushadow-boop/GameTools/tree/codex/framework-rules) 取得。首次运行 `python Scripts/workspace.py setup` 时，若平级目录没有 GameTools，脚本会克隆仓库并检出锁定提交。已有工作树会保留原来的提交和改动。

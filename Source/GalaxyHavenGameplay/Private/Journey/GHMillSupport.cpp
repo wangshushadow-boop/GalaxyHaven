@@ -19,12 +19,14 @@ TOptional<FTransform> AGHFieldStation::MillPose(const GH::Building::FPiece& Base
     const auto Up = Base.Floor.GetUnitAxis(EAxis::Z);
     const auto Axis = World.GetUnitAxis(EAxis::Z);
     const FVector Tangent = FMath::Abs(Axis.Dot(Up)) > .99 ? World.GetUnitAxis(EAxis::X) : Axis;
-    for (const auto& Face : Solid::Cell(Base.Spec,Solid::Bounds(Base.Spec)))
+    const auto Cell = Solid::Cell(Base.Spec,Solid::Bounds(Base.Spec));
+    if (Cell.Box.empty()) return {};
+    for (const auto& Face : Cell.Box.faces())
     {
-        if (!World.TransformVectorNoScale(Face.Normal).Equals(Up,1.e-6)) continue;
+        if (!World.TransformVectorNoScale(Face.normal).Equals(Up,1.e-6)) continue;
         FVector Center = FVector::ZeroVector;
-        for (const FVector& V : Face.Loop) Center += V;
-        Center = World.TransformPosition(Center / Face.Loop.Num());
+        for (const FVector& V : Face.loop) Center += V;
+        Center = World.TransformPosition(Center / Face.loop.Num());
         return FTransform(FRotationMatrix::MakeFromZX(Up,Tangent).ToQuat(),Center);
     }
     return {};
@@ -40,7 +42,7 @@ bool AGHFieldStation::MillSupport(const FTransform& Mount, TConstArrayView<GH::B
     const FBox Footprint(-Half,Half);
     const FBox Slab = Footprint.ExpandBy(FVector(0.,0.,ContactToleranceCm));
     std::vector<FOutline> Gaps;
-    Gaps.push_back(Solid::Rectangle(Footprint,3));
+    Gaps.push_back(gametools::math::axis_rectangle<FOutline>(Footprint.Min,Footprint.Max,2,0.,true));
     const auto Up = Mount.GetUnitAxis(EAxis::Z);
     TArray<int32> Actual, Indices;
     TArray<FVector> Vertices;

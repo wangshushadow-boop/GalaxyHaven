@@ -1,19 +1,29 @@
 #include "Building/GHAssemblyGroups.h"
-#include "Algo/Reverse.h"
 
-namespace GH::Building::Blueprint
+namespace GH::Building::Assembly
 {
-    bool ValidPath(TConstArrayView<int32> Path)
+    Rules::AssemblyView ReadGroups(const FBlueprintDesign& Design)
     {
-        // 新建用首个分配的零件编号，原位编辑用负的施工版本。两种来源互不重号。
-        if (Path.IsEmpty()) return true;
-        if (!Path[0] || Path[0] == MIN_int32 || Path.Num() > MaxPathEntries) return false;
-        for (int32 I = 1; I < Path.Num(); ++I)
-            if (Path[I] <= (I > 1 ? Path[I-1] : 0) || Path[I] > MaxDesignGroups) return false;
-        return true;
+        Rules::AssemblyView View{Design.Parts.Num(), {}};
+        View.groups.reserve(Design.Groups.Num());
+        for (const auto& Group : Design.Groups)
+            View.groups.push_back({Group.Parent, {Group.Members.GetData(), size_t(Group.Members.Num())}});
+        return View;
     }
 
-    bool ValidGroups(const FBlueprintDesign& Design)
+    void WriteGroups(FBlueprintDesign& Design, const Rules::AssemblyPlan& Plan)
+    {
+        check(Plan.status == Rules::AssemblyStatus::Success);
+        Design.Groups.Reset(int32(Plan.groups.size()));
+        for (const auto& Group : Plan.groups)
+        {
+            auto& Out = Design.Groups.AddDefaulted_GetRef();
+            Out.Parent = Group.parent;
+            if (!Group.members.empty()) Out.Members.Append(Group.members.data(), int32(Group.members.size()));
+        }
+    }
+
+    bool ValidGroupData(const FBlueprintDesign& Design)
     {
         if (Design.Parts.Num() > MaxDesignParts || Design.Groups.Num() > MaxDesignGroups) return false;
         int64 SupportEntries = 0;
@@ -22,80 +32,65 @@ namespace GH::Building::Blueprint
             SupportEntries += P.ExtraSupports.Num();
             if (SupportEntries > MaxSupportEntries || !P.AssemblyPath.IsEmpty()) return false;
         }
-        if (Design.Groups.IsEmpty()) return true;
-        TBitArray<> Seen(false, Design.Parts.Num()+1);
-        TBitArray<> Used(false, Design.Groups.Num()+1);
-        TArray<int32> Depth{0};
-        Depth.Reserve(Design.Groups.Num()+1);
-        // 父组必须排在子组之前，顺序扫描即可排除自引用和任意长度的环。
-        // 预算只统计展开到实际成员上的路径，链式嵌套不产生深度平方的临时表。
-        int64 Entries = Design.Parts.Num();
-        for (const auto& Group : Design.Groups)
-        {
-            if (!Depth.IsValidIndex(Group.Parent)) return false;
-            const int32 Level = Depth[Group.Parent]+1;
-            Entries += int64(Level)*Group.Members.Num();
-            if (Entries > MaxPathEntries) return false;
-            const int32 Id = Depth.Add(Level);
-            Used[Group.Parent] = true;
-            for (int32 Member : Group.Members)
-            {
-                if (Member < 1 || Member > Design.Parts.Num() || Seen[Member]) return false;
-                Seen[Member] = true;
-                Used[Id] = true;
-            }
-        }
-        return !Used.Contains(false);
+        return true;
+    }
+}
+
+namespace GH::Building::Blueprint
+{
+    // 现场实例用首件编号，原位改造用负的施工版本。空路径属于独立零件。
+    static bool ValidInstance(TConstArrayView<int32> Path)
+    {
+        return Path.IsEmpty() || (Path[0] != 0 && Path[0] != MIN_int32);
     }
 
-    void AssignGroups(const FBlueprintDesign& Design, int32 Instance, TArray<FPiece>& Built)
+    bool ValidPath(TConstArrayView<int32> Path)
     {
-        check(Design.Parts.Num() == Built.Num());
-        TArray<int32> Owners;
-        Owners.SetNumZeroed(Built.Num());
-        for (int32 I = 0; I < Design.Groups.Num(); ++I)
-            for (int32 Member : Design.Groups[I].Members) Owners[Member-1] = I+1;
-        for (int32 I = 0; I < Built.Num(); ++I)
-        {
-            auto& Path = Built[I].AssemblyPath;
-            Path.Reset();
-            for (int32 Id = Owners[I]; Id; Id = Design.Groups[Id-1].Parent) Path.Add(Id);
-            Path.Add(Instance);
-            Algo::Reverse(Path);
-        }
+        return ValidInstance(Path) && Assembly::Rules::valid_assembly_path(
+            {Path.GetData(), size_t(Path.Num())}, Assembly::Limits);
     }
 
-    bool CaptureGroups(TConstArrayView<FPiece> Parts, TConstArrayView<int32> Indices, FBlueprintDesign& Result)
+    bool ValidGroups(const FBlueprintDesign& Design)
     {
-        if (Indices.IsEmpty() || Indices.Num() != Result.Parts.Num()) return false;
-        const auto& First = Parts[Indices[0]].AssemblyPath;
-        bool bSingle = !First.IsEmpty();
-        int64 Entries = 0;
+        return Assembly::ValidGroupData(Design) &&
+            Assembly::Rules::valid_assembly(Assembly::ReadGroups(Design), Assembly::Limits);
+    }
+
+    void WritePaths(const Assembly::Rules::AssemblyIndex& Index, int32 Instance, TArray<FPiece>& Built)
+    {
+        Index.expand(Instance, [&](int32 Part, Assembly::Rules::AssemblyIds Path)
+        {
+            auto& Out = Built[Part-1].AssemblyPath;
+            Out.Reset(int32(Path.size()));
+            Out.Append(Path.data(), int32(Path.size()));
+        });
+    }
+
+    bool AssignGroups(const FBlueprintDesign& Design, int32 Instance, TArray<FPiece>& Built)
+    {
+        if (Design.Parts.Num() != Built.Num()) return false;
+        const auto Index = Assembly::Rules::index_assembly(Assembly::ReadGroups(Design), Assembly::Limits);
+        if (!Index) return false;
+        WritePaths(*Index, Instance, Built);
+        return true;
+    }
+
+    EPlacement CaptureGroups(TConstArrayView<FPiece> Parts, TConstArrayView<int32> Indices, FBlueprintDesign& Result)
+    {
+        if (Indices.IsEmpty() || Indices.Num() != Result.Parts.Num()) return EPlacement::Limit;
+        std::vector<Assembly::Rules::AssemblyIds> Paths;
+        Paths.reserve(Indices.Num());
         for (int32 Index : Indices)
         {
             const auto& Path = Parts[Index].AssemblyPath;
-            Entries += Path.Num();
-            if (Entries > MaxPathEntries || !ValidPath(Path)) return false;
-            bSingle = bSingle && !Path.IsEmpty() && Path[0] == First[0];
+            if (!ValidInstance(Path)) return EPlacement::Limit;
+            Paths.emplace_back(Path.GetData(), size_t(Path.Num()));
         }
-        // 同一实例重存时不增加层级。多个实例合并时每个实例成为独立子组。
-        TMap<TPair<int32,int32>,int32> Nodes;
-        for (int32 I = 0; I < Indices.Num(); ++I)
-        {
-            const auto& Path = Parts[Indices[I]].AssemblyPath;
-            int32 Parent = 0;
-            for (int32 J = int32(bSingle); J < Path.Num(); ++J)
-            {
-                auto& Id = Nodes.FindOrAdd({Parent,Path[J]});
-                if (!Id)
-                {
-                    if (Result.Groups.Num() >= MaxDesignGroups) return false;
-                    Id = Result.Groups.Add(FAssemblyGroup{Parent,{}})+1;
-                }
-                Parent = Id;
-            }
-            if (Parent) Result.Groups[Parent-1].Members.Add(I+1);
-        }
-        return true;
+        const auto Plan = Assembly::Rules::capture_assembly(Paths, Assembly::Limits);
+        // 原路径超限属于采集失败，加入新实例根后才超限则属于无效设计。
+        if (Plan.status == Assembly::Rules::AssemblyStatus::PathLimit) return EPlacement::Invalid;
+        if (Plan.status != Assembly::Rules::AssemblyStatus::Success) return EPlacement::Limit;
+        Assembly::WriteGroups(Result, Plan);
+        return EPlacement::Ready;
     }
 }

@@ -3,6 +3,7 @@
 #include "Building/GHBlueprintInternal.h"
 #include "Building/GHBlueprintTransfer.h"
 #include "Building/GHConstruction.h"
+#include "Building/GHDragPlane.h"
 #include "Building/GHStockSelection.h"
 #include "Building/GHAssemblyRefit.h"
 #include "Building/GHModuleGround.h"
@@ -95,7 +96,6 @@ namespace
         // 在重力坐标系中按接触面的主轴展开，岩壁也能沿竖直方向拖建。
         const auto Normal = Anchor.Floor.InverseTransformVectorNoScale(Hit.ImpactNormal).GetAbs();
         const int32 W = Normal.Z>Normal.X && Normal.Z>Normal.Y ? 2 : Normal.X>Normal.Y ? 0 : 1;
-        const int32 U = W==0 ? 1 : 0, V = W==2 ? 1 : 2;
         const auto Start = Anchor.Floor.InverseTransformVectorNoScale(R.Eye-R.Hit);
         const auto Dir = Anchor.Floor.InverseTransformVectorNoScale(R.EndAim);
         if (FMath::Abs(Dir[W])<.00001 || Size.GetMin()<=0.) return EPlacement::Miss;
@@ -103,27 +103,14 @@ namespace
         if (T<=0.) return EPlacement::Miss;
         if (T>Area.TraceLengthCm()) return EPlacement::TooFar;
         const auto Delta = Start+Dir*T;
-        if (FMath::Abs(Delta[U])>Size[U]*Construction::MaxPieces ||
-            FMath::Abs(Delta[V])>Size[V]*Construction::MaxPieces) return EPlacement::Limit;
-        auto& End = R.EndOffset;
-        End = FIntPoint(FMath::RoundToInt32(Delta[U]/Size[U]),FMath::RoundToInt32(Delta[V]/Size[V]));
-        if (R.Pattern == EGHBuildPattern::Line)
-        {
-            if (FMath::Abs(End.X)>=FMath::Abs(End.Y)) End.Y=0;
-            else End.X=0;
-        }
-        const int32 X = FMath::Abs(End.X)+1, Y = FMath::Abs(End.Y)+1;
-        if (int64(X)*Y*R.Layers*Design.Parts.Num()>Construction::MaxPieces) return EPlacement::Limit;
-        for (int32 K=0; K<R.Layers; ++K)
-        for (int32 J=0; J<Y; ++J)
-        for (int32 I=0; I<X; ++I)
-        {
-            FVector Offset = FVector::ZeroVector;
-            Offset[U]=FMath::Sign(End.X)*I*Size[U];
-            Offset[V]=FMath::Sign(End.Y)*J*Size[V];
-            Offset[W]=(Dir[W]<0 ? K : -K)*Size[W];
-            Result.Add(Offset);
-        }
+        const Construction::FDragPlane Plane(W, Size, Dir[W]);
+        if (FMath::Abs(Delta[Plane.U])>Size[Plane.U]*Construction::MaxPieces ||
+            FMath::Abs(Delta[Plane.V])>Size[Plane.V]*Construction::MaxPieces) return EPlacement::Limit;
+        const auto Grid = Plane.Plan(R, Delta, {Construction::MaxPieces, Design.Parts.Num()});
+        if (!Grid.count) return EPlacement::Limit;
+        Result.Reserve(Grid.count);
+        for (int32 I = 0; I < Grid.count; ++I)
+            Result.Add(Plane.Offset(Grid[I]));
         return EPlacement::Ready;
     }
 }

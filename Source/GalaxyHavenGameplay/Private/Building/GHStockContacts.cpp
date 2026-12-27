@@ -1,5 +1,6 @@
 #include "Building/GHModulePlacement.h"
 #include "Building/GHStockSolid.h"
+#include "GameToolsSpace.h"
 
 namespace GH::Building::Module
 {
@@ -54,28 +55,16 @@ namespace GH::Building::Module
         return true;
     }
 
-    static bool InFace(FVector P, const Solid::FFace& Face)
-    {
-        auto Prev = Face.Loop.Last();
-        for (const auto& Next : Face.Loop)
-        {
-            const auto Out = (Next-Prev).Cross(Face.Normal);
-            if ((P-Prev).Dot(Out) > ContactToleranceCm*Out.Size()) return false;
-            Prev = Next;
-        }
-        return true;
-    }
-
-    static bool ContactPoint(const FGHPartSpec& A, const FGHPartSpec& B, const Solid::FFace& X,
-        const Solid::FFace& Y, const FTransform& IntoA)
+    static bool ContactPoint(const FGHPartSpec& A, const FGHPartSpec& B,
+        const Solid::FFace& X, int32 SideX, const Solid::FFace& Y, int32 SideY, const FTransform& IntoA)
     {
         Solid::FGrid Left, Right;
-        Solid::Anchors(A,X.Side,Left);
-        Solid::Anchors(B,Y.Side,Right);
+        Solid::Anchors(A,SideX,Left);
+        Solid::Anchors(B,SideY,Right);
         for (auto& P : Right) P = IntoA.TransformPosition(P);
         for (const auto& P : Left)
         {
-            if (!InFace(P,X) || !InFace(P,Y)) continue;
+            if (!X.contains_projection(P,ContactToleranceCm) || !Y.contains_projection(P,ContactToleranceCm)) continue;
             if (Right.ContainsByPredicate([&](FVector Q){ return P.Equals(Q,ContactToleranceCm); })) return true;
         }
         return false;
@@ -100,83 +89,10 @@ namespace GH::Building::Module
         return true;
     }
 
-    static bool IntersectFaces(const Solid::FFace& X, const Solid::FFace& Y, const FTransform& IntoFloor,
-        FContactPatch& Out)
-    {
-        if (X.Normal.Dot(Y.Normal) > -1.+1.e-8) return false;
-        const double Plane = X.Normal.Dot(X.Loop[0]);
-        for (const auto& P : Y.Loop)
-            if (FMath::Abs(X.Normal.Dot(P)-Plane) > ContactToleranceCm) return false;
-
-        auto Polygon = X.Loop;
-        auto Prev = Y.Loop.Last();
-        for (const auto& P : Y.Loop)
-        {
-            const auto Outside = (P-Prev).Cross(Y.Normal).GetSafeNormal();
-            Solid::Clip(Polygon,Outside,Outside.Dot(P));
-            if (Polygon.Num() < 3) return false;
-            Prev = P;
-        }
-
-        return MakePatch(MoveTemp(Polygon),X.Normal,IntoFloor,Out);
-    }
-
-    static bool ShareEdge(const FContactPatch& A, const FContactPatch& B)
-    {
-        if (!A.Normal.Equals(B.Normal,1.e-5)) return false;
-        // 钻孔产生的相邻残面仅在共享一段线时属于同一接面，角点相遇不合组。
-        FVector X = A.Outline.Last();
-        for (const auto& Y : A.Outline)
-        {
-            const FVector Axis = (Y-X).GetSafeNormal();
-            const double Length = (Y-X).Size();
-            FVector U = B.Outline.Last();
-            for (const auto& V : B.Outline)
-            {
-                if ((U-X).Cross(Axis).Size() <= ContactToleranceCm && (V-X).Cross(Axis).Size() <= ContactToleranceCm)
-                {
-                    const double P = (U-X).Dot(Axis), Q = (V-X).Dot(Axis);
-                    if (FMath::Min(Length,FMath::Max(P,Q))-FMath::Max(0.,FMath::Min(P,Q)) > ContactToleranceCm)
-                        return true;
-                }
-                U = V;
-            }
-            X = Y;
-        }
-        return false;
-    }
-
-    static void ClipToCell(Solid::FOutline& Polygon, const Solid::FCell& Cell)
-    {
-        for (const auto& Plane : Cell)
-        {
-            Solid::Clip(Polygon,Plane.Normal,Plane.Normal.Dot(Plane.Loop[0]));
-            if (Polygon.IsEmpty()) return;
-        }
-    }
-
-    // 先由分离轴排除共面、共边和分离的盒。裁出交集的真实顶点，斜穿时不能用两个外包盒的交集代替。
-    static FBox OverlapBounds(const Solid::FCell& A, const Solid::FCell& B)
-    {
-        FBox Bounds(ForceInit);
-        const auto Include = [&](const Solid::FCell& From, const Solid::FCell& Other)
-        {
-            for (const auto& Face : From)
-            {
-                auto Polygon = Face.Loop;
-                ClipToCell(Polygon,Other);
-                for (const auto& P : Polygon) Bounds += P;
-            }
-        };
-        Include(A,B);
-        Include(B,A);
-        return Bounds;
-    }
-
     struct FStockOverlap
     {
         FBox Bounds;
-        const Solid::FCell* Right;
+        const Solid::FObb* Right;
     };
 
     // 一对穿插件只建立一个接头。取最大交叠区最薄方向的中截面，所有钻孔余块共用该平面，
@@ -199,9 +115,9 @@ namespace GH::Building::Module
         {
             // 半开区间让正好落在相邻余块分界的截面只算一次。
             if (Level < Cell.Bounds.Min[Axis] || Level >= Cell.Bounds.Max[Axis]) continue;
-            auto Polygon = Solid::Rectangle(Cell.Bounds,Sign*(Axis+1));
-            for (auto& P : Polygon) P[Axis] = Level;
-            ClipToCell(Polygon,*Cell.Right);
+            auto Polygon = gametools::math::axis_rectangle<Solid::FOutline>(
+                Cell.Bounds.Min,Cell.Bounds.Max,Axis,Level,Sign > 0);
+            Cell.Right->clip(Polygon,Solid::Epsilon);
             FContactPatch Patch;
             if (MakePatch(MoveTemp(Polygon),Normal,IntoFloor,Patch)) Joint.Add(MoveTemp(Patch));
         }
@@ -234,28 +150,39 @@ namespace GH::Building::Module
         TArray<Solid::FCell,TInlineAllocator<1>> RightCells;
         RightCells.Reserve(RightBoxes.Num());
         for (const auto& Box : RightBoxes)
-            Solid::Transform(RightCells.Add_GetRef(Solid::Cell(B.Spec,Box)),IntoA);
+            RightCells.Add(Solid::Cell(B.Spec,Box,&IntoA));
         TArray<FStockOverlap,TInlineAllocator<1>> Overlaps;
         TArray<bool,TInlineAllocator<2>> HasPoint;
         const auto TestCells = [&](const Solid::FCell& Left, const Solid::FCell& Right)
         {
-            if (Solid::CellOverlap(Left,Right))
+            if (Left.Box.penetrates(Right.Box,ContactToleranceCm,Solid::MinAxisSquared))
             {
-                const FBox Bounds = OverlapBounds(Left,Right);
-                if (Bounds.IsValid) Overlaps.Add({Bounds,&Right});
+                const FBox Bounds = ToBox(Left.Box.intersection_bounds(Right.Box,Solid::Epsilon));
+                if (Bounds.IsValid) Overlaps.Add({Bounds,&Right.Box});
                 return;
             }
             if (!Overlaps.IsEmpty()) return;
-            for (const auto& X : Left)
-            for (const auto& Y : Right)
+            for (int32 L = 0; L < 6; ++L)
+            for (int32 R = 0; R < 6; ++R)
             {
-                if (!X.Side || !Y.Side) continue;
+                if (!Left.Sides[L] || !Right.Sides[R]) continue;
+                const auto& X = Left.Box.faces()[L];
+                const auto& Y = Right.Box.faces()[R];
+                const auto& First = bReverse ? Y : X;
+                auto Polygon = gametools::math::intersect_opposed_faces(
+                    First,bReverse ? X : Y,1.e-8,ContactToleranceCm,Solid::Epsilon,UE_SMALL_NUMBER);
+                if (Polygon.IsEmpty()) continue;
                 FContactPatch Face;
-                if (!IntersectFaces(bReverse ? Y : X,bReverse ? X : Y,IntoFloor,Face)) continue;
+                if (!MakePatch(MoveTemp(Polygon),First.normal,IntoFloor,Face)) continue;
                 int32 Group = INDEX_NONE;
                 for (int32 I = 0; I < Out.Num(); ++I)
                 {
-                    if (!Out[I].ContainsByPredicate([&](const auto& P){ return ShareEdge(P,Face); })) continue;
+                    // 钻孔残面在楼层坐标中同向且共用一段边才合组，角点相遇不合组。
+                    if (!Out[I].ContainsByPredicate([&](const auto& P)
+                    {
+                        return P.Normal.Equals(Face.Normal,1.e-5) &&
+                            gametools::math::share_edge(P.Outline,Face.Outline,ContactToleranceCm,UE_SMALL_NUMBER);
+                    })) continue;
                     if (Group == INDEX_NONE) Group = I;
                     else
                     {
@@ -270,7 +197,8 @@ namespace GH::Building::Module
                     Group = Out.AddDefaulted();
                     HasPoint.Add(false);
                 }
-                HasPoint[Group] = HasPoint[Group] || ContactPoint(A.Spec,B.Spec,X,Y,IntoA);
+                HasPoint[Group] = HasPoint[Group] ||
+                    ContactPoint(A.Spec,B.Spec,X,Left.Sides[L],Y,Right.Sides[R],IntoA);
                 Out[Group].Add(MoveTemp(Face));
             }
         };

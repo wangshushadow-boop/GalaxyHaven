@@ -122,7 +122,8 @@ namespace GH::Building
             Blueprint::RemapPart(Local,Map);
             Local.Floor = P.Floor.GetRelativeTransform(Base);
         }
-        if (!Blueprint::CaptureGroups(WorldParts,Indices,Result)) return EPlacement::Limit;
+        const auto Groups = Blueprint::CaptureGroups(WorldParts,Indices,Result);
+        if (Groups != EPlacement::Ready) return Groups;
         const auto Status = ValidateBlueprint(Result);
         if (Status != EPlacement::Ready) return Status;
         Out = MoveTemp(Result);

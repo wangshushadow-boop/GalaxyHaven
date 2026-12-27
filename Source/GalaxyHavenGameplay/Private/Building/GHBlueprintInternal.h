@@ -11,7 +11,7 @@ namespace GH::Building::Blueprint
     void Orient(FPiece& Part, const FTransform& Base, int32 Quarters, bool bMirror);
     bool RebaseDraft(FPiece& Part, const FTransform& Floor);
     bool ValidGroups(const FBlueprintDesign& Design);
-    bool CaptureGroups(TConstArrayView<FPiece> Parts, TConstArrayView<int32> Indices, FBlueprintDesign& Result);
+    EPlacement CaptureGroups(TConstArrayView<FPiece> Parts, TConstArrayView<int32> Indices, FBlueprintDesign& Result);
     EPlacement ValidateLayout(const FBlueprintDesign& Design);
     FPiece GeometryOnly(const FPiece& Source);
     void RemapPart(FPiece& Part, const TMap<int32,int32>& Ids);

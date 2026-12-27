@@ -54,7 +54,7 @@ bool FGHStockGeometryTest::RunTest(const FString&)
     {
         using namespace Module::Solid;
         using gametools::math::signed_area;
-        auto Inside = Module::Solid::Rectangle(FBox(FVector(-2.,-1.,0.),FVector(2.,1.,0.)),3);
+        auto Inside = gametools::math::axis_rectangle<FOutline>(FVector(-2.,-1.,0.),FVector(2.,1.,0.),2,0.,true);
         auto Outside = Inside;
         Clip(Inside,FVector::ForwardVector,1.,&Outside);
         FVector Center;

@@ -1,6 +1,7 @@
 #include "Building/GHConstructionInternal.h"
 #include "Building/GHBuildPreview.h"
 #include "Building/GHBuildValidation.h"
+#include "Building/GHDragPlane.h"
 #include "Building/GHModulePlacement.h"
 #include "Building/GHModuleGround.h"
 #include "Building/GHPartShape.h"
@@ -36,7 +37,6 @@ namespace GH::Building::Construction
         const auto LocalNormal = Frame.UnrotateVector(N).GetAbs();
         const int32 Axis = LocalNormal.Z >= FMath::Max(LocalNormal.X,LocalNormal.Y) ? 2 :
             (LocalNormal.X > LocalNormal.Y ? 0 : 1);
-        const int32 U = Axis == 0 ? 1 : 0, V = Axis == 2 ? 1 : 2;
         const FVector Size = Module::Extent(Origin)*2.;
         const FVector Start = Origin.Pose().InverseTransformVectorNoScale(R.Eye-R.Hit);
         const FVector Dir = Origin.Pose().InverseTransformVectorNoScale(R.EndAim);
@@ -44,30 +44,15 @@ namespace GH::Building::Construction
         const double T = -Start[Axis]/Dir[Axis];
         const auto Area = Pawn.Construction().GetBuildArea();
         if (T <= 0. || T > Area.TraceLengthCm()) return EPlacement::TooFar;
-        const FVector Delta = Start+T*Dir;
-        R.EndOffset = {FMath::RoundToInt32(Delta[U]/Size[U]), FMath::RoundToInt32(Delta[V]/Size[V])};
-        auto& End = R.EndOffset;
-        if (R.Pattern == EGHBuildPattern::Line)
-        {
-            if (FMath::Abs(End.X) >= FMath::Abs(End.Y)) End.Y = 0;
-            else End.X = 0;
-        }
-        const int32 Width = FMath::Abs(End.X)+1, Depth = FMath::Abs(End.Y)+1;
-        const int64 Total = int64(Width)*Depth*R.Layers;
-        if (Width > MaxSide || Depth > MaxSide || Total > MaxPieces || Origin.Id > MAX_int32 - Total) return EPlacement::Limit;
+        const FDragPlane Plane(Axis, Size, Dir[Axis]);
+        const auto Grid = Plane.Plan(R, Start+T*Dir, {MaxPieces, 1, MaxSide});
+        if (!Grid.count || Origin.Id > MAX_int32 - Grid.count) return EPlacement::Limit;
         const auto Settings = Tuning(*Pawn.GetWorld());
         const int32 Count = Bag.StockCount(Origin.Spec.Material,Origin.Spec.Shape);
-        const double Sign = Dir[Axis] < 0. ? 1. : -1.;
         EPlacement Failure = EPlacement::NoChange;
-        for (int32 K = 0; K < R.Layers; ++K)
-        for (int32 J = 0; J < Depth; ++J)
-        for (int32 I = 0; I < Width; ++I)
+        for (int32 I = 0; I < Grid.count; ++I)
         {
-            FVector Offset = FVector::ZeroVector;
-            Offset[U] = I*FMath::Sign(End.X)*Size[U];
-            Offset[V] = J*FMath::Sign(End.Y)*Size[V];
-            Offset[Axis] = Sign*K*Size[Axis];
-            Offset = Frame.RotateVector(Offset);
+            const FVector Offset = Frame.RotateVector(Plane.Offset(Grid[I]));
             auto Part = Origin;
             if (Plan.Shortage)
             {
@@ -99,7 +84,7 @@ namespace GH::Building::Construction
             }
             if (Plan.Added.Num() >= Count)
             {
-                Plan.Shortage = int32(Total)-Plan.Added.Num()-Plan.SkippedCount;
+                Plan.Shortage = Grid.count-Plan.Added.Num()-Plan.SkippedCount;
                 Failure = EPlacement::Shortage;
                 if (Pawn.HasAuthority()) return Plan.Added.IsEmpty() ? Failure : EPlacement::Ready;
                 Plan.Skipped.Add(Part);

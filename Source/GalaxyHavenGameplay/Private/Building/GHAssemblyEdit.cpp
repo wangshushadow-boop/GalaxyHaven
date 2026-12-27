@@ -1,5 +1,5 @@
 #include "Building/GHAssemblyEdit.h"
-#include "Building/GHBlueprintInternal.h"
+#include "Building/GHAssemblyGroups.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHStockSolid.h"
 
@@ -7,32 +7,6 @@ namespace GH::Building::Assembly
 {
     namespace
     {
-        // 按旧编号投影到新设计，清除空分支，并保持其余兄弟的顺序。
-        void ProjectGroups(TArray<FAssemblyGroup>& Groups, const TMap<int32,int32>& Ids, int32 Root = 0)
-        {
-            // 逆序标记有成员的分支，正序用新组号替换标记。提取时选中组本身成为隐式根。
-            TArray<int32> Index;
-            Index.SetNumZeroed(Groups.Num()+1);
-            for (int32 I = Groups.Num()-1; I >= Root; --I)
-            {
-                auto& G = Groups[I];
-                for (int32& Id : G.Members) Id = Ids.FindRef(Id);
-                G.Members.Remove(0);
-                if (Index[I+1] || !G.Members.IsEmpty()) Index[I+1] = Index[G.Parent] = 1;
-            }
-            Index[Root] = 0;
-            int32 Kept = 0;
-            for (int32 I = Root; I < Groups.Num(); ++I)
-            {
-                if (!Index[I+1]) continue;
-                auto& G = Groups[I];
-                G.Parent = Index[G.Parent];
-                if (Kept != I) Groups[Kept] = MoveTemp(G);
-                Index[I+1] = ++Kept;
-            }
-            Groups.SetNum(Kept);
-        }
-
         // 偶数格方材的几何中心在两格之间。选靠近中间的一格作为组合编辑的旋转和拼接基准。
         FTransform CellPose(const FPiece& Part)
         {
@@ -55,109 +29,41 @@ namespace GH::Building::Assembly
 
     int32 Owner(const FBlueprintDesign& Design, int32 PartId)
     {
-        for (int32 I = 0; I < Design.Groups.Num(); ++I)
-            if (Design.Groups[I].Members.Contains(PartId)) return I+1;
-        return 0;
+        return Rules::direct_group(ReadGroups(Design), PartId);
     }
 
     TArray<int32> Members(const FBlueprintDesign& Design, int32 GroupId)
     {
+        if (!ValidGroupData(Design)) return {};
+        const auto Ids = Rules::assembly_members(ReadGroups(Design), GroupId, Limits);
         TArray<int32> Result;
-        if (GroupId < 0 || GroupId > Design.Groups.Num() || !Blueprint::ValidGroups(Design)) return Result;
         if (!GroupId)
         {
-            for (const auto& P : Design.Parts) Result.Add(P.Id);
-            return Result;
+            // 全选沿用设计中的实际编号。
+            for (int32 Id : Ids) Result.Add(Design.Parts[Id-1].Id);
         }
-        TBitArray<> InGroup(false,Design.Groups.Num()+1);
-        for (int32 Id = GroupId; Id <= Design.Groups.Num(); ++Id)
-        {
-            const auto& G = Design.Groups[Id-1];
-            if (Id != GroupId && !InGroup[G.Parent]) continue;
-            InGroup[Id] = true;
-            Result.Append(G.Members);
-        }
-        Result.Sort();
+        else if (!Ids.empty()) Result.Append(Ids.data(), int32(Ids.size()));
         return Result;
     }
 
     EPlacement Group(FBlueprintDesign& Design, TConstArrayView<int32> Ids, int32& GroupId)
     {
         if (Ids.IsEmpty() || Blueprint::ValidateLayout(Design) != EPlacement::Ready) return EPlacement::Invalid;
-        // 父编号总小于子编号。逆序累加各组总件数和命中数，一次遍历定位最低公共父组。
-        TBitArray<> Chosen(false,Design.Parts.Num()+1);
-        for (int32 Id : Ids)
-        {
-            if (Id <= 0 || Id > Design.Parts.Num() || Chosen[Id]) return EPlacement::Invalid;
-            Chosen[Id] = true;
-        }
-        struct FCount { int32 Total = 0, Selected = 0; };
-        TArray<FCount> Counts;
-        Counts.SetNum(Design.Groups.Num()+1);
-        TArray<int32> Owners;
-        Owners.SetNumZeroed(Design.Parts.Num()+1);
-        int32 Parent = 0;
-        for (int32 I = Design.Groups.Num(); I > 0; --I)
-        {
-            const auto& G = Design.Groups[I-1];
-            auto& Count = Counts[I];
-            Count.Total += G.Members.Num();
-            for (int32 Id : G.Members)
-            {
-                Owners[Id] = I;
-                if (Chosen[Id]) ++Count.Selected;
-            }
-            if (!Parent && Count.Selected == Ids.Num()) Parent = I;
-            Counts[G.Parent].Total += Count.Total;
-            Counts[G.Parent].Selected += Count.Selected;
-        }
-        // 跨兄弟选择必须包含完整子树，禁止暗中拆散子组。
-        TSet<int32> Adopt;
-        for (int32 I = Parent+1; I <= Design.Groups.Num(); ++I)
-        {
-            if (Design.Groups[I-1].Parent != Parent || !Counts[I].Selected) continue;
-            if (Counts[I].Selected != Counts[I].Total) return EPlacement::Conflict;
-            Adopt.Add(I);
-        }
-        FAssemblyGroup Wrapper;
-        Wrapper.Parent = Parent;
-        for (int32 Id : Ids)
-            if (Owners[Id] == Parent) Wrapper.Members.Add(Id);
-
-        // 只复制将要变动的分组表。大设计里的所有几何和连接数据均保持原位。
-        auto Groups = Design.Groups;
-        if (Parent) Groups[Parent-1].Members.RemoveAll([&](int32 Id){ return Chosen[Id]; });
-        const int32 Insert = Adopt.IsEmpty() ? Groups.Num() : Parent;
-        for (int32 I = Insert; I < Groups.Num(); ++I)
-        {
-            int32& Above = Groups[I].Parent;
-            if (Adopt.Contains(I+1)) Above = Insert+1;
-            else if (Above > Insert) ++Above;
-        }
-        Groups.Insert(MoveTemp(Wrapper),Insert);
-        Swap(Design.Groups,Groups);
-        if (!Blueprint::ValidGroups(Design))
-        {
-            Swap(Design.Groups,Groups);
-            return EPlacement::Limit;
-        }
-        GroupId = Insert+1;
+        const auto Plan = Rules::group_parts(ReadGroups(Design), {Ids.GetData(), size_t(Ids.Num())}, Limits);
+        if (Plan.status == Rules::AssemblyStatus::Conflict) return EPlacement::Conflict;
+        if (Plan.status == Rules::AssemblyStatus::Limit) return EPlacement::Limit;
+        if (Plan.status != Rules::AssemblyStatus::Success) return EPlacement::Invalid;
+        WriteGroups(Design, Plan);
+        GroupId = Plan.group;
         return EPlacement::Ready;
     }
 
     EPlacement Ungroup(FBlueprintDesign& Design, int32 GroupId)
     {
-        if (GroupId <= 0 || GroupId > Design.Groups.Num() || !Blueprint::ValidGroups(Design))
-            return EPlacement::Invalid;
-        auto& Groups = Design.Groups;
-        const auto& Removed = Groups[GroupId-1];
-        if (Removed.Parent) Groups[Removed.Parent-1].Members.Append(Removed.Members);
-        for (auto& G : Groups)
-        {
-            if (G.Parent == GroupId) G.Parent = Removed.Parent;
-            else if (G.Parent > GroupId) --G.Parent;
-        }
-        Groups.RemoveAt(GroupId-1);
+        if (!ValidGroupData(Design)) return EPlacement::Invalid;
+        const auto Plan = Rules::ungroup(ReadGroups(Design), GroupId, Limits);
+        if (Plan.status != Rules::AssemblyStatus::Success) return EPlacement::Invalid;
+        WriteGroups(Design, Plan);
         return EPlacement::Ready;
     }
 
@@ -191,10 +97,12 @@ namespace GH::Building::Assembly
         TArray<int32> Indices;
         const auto Captured = CaptureBlueprint(Design.Parts,Ids,BaseId,Draft,&Indices);
         if (Captured != EPlacement::Ready) return Captured;
-        TMap<int32,int32> Map;
-        for (int32 I = 0; I < Indices.Num(); ++I) Map.Add(Design.Parts[Indices[I]].Id,I+1);
-        Draft.Groups = Design.Groups;
-        ProjectGroups(Draft.Groups,Map,Root);
+        // 采集将基准件排到第一位，按实际采集顺序投影组成员。
+        for (int32& Index : Indices) Index = Design.Parts[Index].Id;
+        const auto Plan = Rules::project_assembly(ReadGroups(Design),
+            {Indices.GetData(), size_t(Indices.Num())}, Root, Limits);
+        if (Plan.status != Rules::AssemblyStatus::Success) return EPlacement::Invalid;
+        WriteGroups(Draft, Plan);
         return Commit(Draft,Out);
     }
 
@@ -251,25 +159,6 @@ namespace GH::Building::Assembly
             return FTransform(Offset);
         }
 
-        void Nest(FBlueprintDesign& Draft, int32 Target, const FBlueprintDesign& Child)
-        {
-            const int32 Offset = Draft.Parts.Num();
-            TArray<int32> Parents{Target};
-            TBitArray<> Assigned(false,Child.Parts.Num()+1);
-            for (auto Group : Child.Groups)
-            {
-                Group.Parent = Parents[Group.Parent];
-                for (int32& Id : Group.Members)
-                {
-                    Assigned[Id] = true;
-                    Id += Offset;
-                }
-                Parents.Add(Draft.Groups.Add(MoveTemp(Group))+1);
-            }
-            for (const auto& P : Child.Parts)
-                if (!Assigned[P.Id]) Draft.Groups[Target-1].Members.Add(Offset + P.Id);
-        }
-
         EPlacement Compose(FBlueprintDesign& Design, const FBlueprintDesign& Child, int32 Target,
             int32 HostId, int32& GroupId)
         {
@@ -279,36 +168,37 @@ namespace GH::Building::Assembly
             if (Incoming != EPlacement::Ready) return Incoming;
             if (HostId < 0 || HostId > Design.Parts.Num() || Target < 0 || Target > Design.Groups.Num())
                 return EPlacement::Invalid;
-            const auto Old = Target ? Members(Design,Target) : TArray<int32>{};
-            if (Design.Parts.Num()-Old.Num()+Child.Parts.Num() > MaxDesignParts) return EPlacement::Limit;
-            const auto* Previous = Old.IsEmpty() ? nullptr : &Design.Parts[Old[0]-1];
-            const auto Move = Placement(Design,Child,HostId,Previous);
-            auto Draft = Design;
-            if (!Target) Target = Draft.Groups.AddDefaulted()+1;
-            Nest(Draft,Target,Child);
-            const int32 Offset = Draft.Parts.Num();
-            const TSet<int32> Removed(Old);
-            Draft.Parts.RemoveAll([&](const auto& P){return Removed.Contains(P.Id);});
-            const int32 At = Old.IsEmpty() ? Draft.Parts.Num() : Old[0]-1;
-            Draft.Parts.Insert(Child.Parts,At);
-            for (int32 I = At; I < At+Child.Parts.Num(); ++I)
+            const auto Plan = Rules::compose_assembly(ReadGroups(Design), ReadGroups(Child), Target, Limits);
+            if (Plan.hierarchy.status == Rules::AssemblyStatus::PartLimit) return EPlacement::Limit;
+            if (Plan.hierarchy.status != Rules::AssemblyStatus::Success) return EPlacement::Invalid;
+            const auto* Previous = Plan.replaced_first ? &Design.Parts[Plan.replaced_first-1] : nullptr;
+            const auto Move = Placement(Design, Child, HostId, Previous);
+            FBlueprintDesign Draft;
+            WriteGroups(Draft, Plan.hierarchy);
+            Draft.Parts.Reserve(int32(Plan.sources.size()));
+            TMap<int32,int32> Ids;
+            Ids.Reserve(int32(Plan.sources.size()));
+            // 子设计与原图使用不同的临时编号，原图指向被替换件的支点不会误连到新件。
+            const int32 Offset = Design.Parts.Num();
+            for (int32 Source : Plan.sources)
             {
-                auto& P = Draft.Parts[I];
+                Ids.Add(Source, Draft.Parts.Num()+1);
+                if (Source <= Offset)
+                {
+                    Draft.Parts.Add(Design.Parts[Source-1]);
+                    continue;
+                }
+                auto& P = Draft.Parts.Add_GetRef(Child.Parts[Source-Offset-1]);
                 P.Floor = P.Floor * Move;
-                P.Id += Offset;
+                P.Id = Source;
                 if (P.FloorId) P.FloorId += Offset;
                 if (P.HostId) P.HostId += Offset;
                 if (P.LinkId) P.LinkId += Offset;
                 for (auto& Id : P.ExtraSupports) Id += Offset;
             }
-
-            // 先投影组与成员，再重编号。被替换掉的支点不沿用历史引用，落位时按真实接触复核。
-            TMap<int32,int32> Ids;
-            for (int32 I = 0; I < Draft.Parts.Num(); ++I) Ids.Add(Draft.Parts[I].Id,I+1);
-            ProjectGroups(Draft.Groups,Ids);
             for (auto& P : Draft.Parts) Blueprint::RemapPart(P,Ids);
             const auto Done = Commit(Draft,Design);
-            if (Done == EPlacement::Ready) GroupId = Target;
+            if (Done == EPlacement::Ready) GroupId = Plan.hierarchy.group;
             return Done;
         }
     }
