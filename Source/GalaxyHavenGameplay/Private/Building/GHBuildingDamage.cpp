@@ -56,7 +56,7 @@ EPlacement UGHBuildingState::Drill(const UGHBuildingBox& Box, int32 TargetId, FV
     FStructureEdit Edit;
     auto& Next = Edit.Add(Index,Part);
     if (!Next.CutLocal(Part.Pose().InverseTransformPosition(Point), Radius)) return EPlacement::NoChange;
-    Next.bRemoved = Next.Drill.Remaining <= 0;
+    Next.bRemoved = !Next.BoxCount();
     if (!Next.bRemoved) Next.Contacts = Module::GroundContacts(*GetWorld(), Next);
     return ResolveSupports(MoveTemp(Edit)) ? EPlacement::Ready : EPlacement::Stale;
 }

@@ -104,7 +104,7 @@ bool FGHStockStructureTest::RunTest(const FString&)
     Parts[1].Contacts = 0;
     TestTrue(TEXT("移走地脚后仍能通过侧面连接承载"),DetachedGroups(Parts,3).IsEmpty());
     if (!TestTrue(TEXT("从中间钻出两个分离接面"),
-        Parts[1].CutLocal(FVector(-10.,0.,0.),22.) && Parts[1].Drill.Connected())) return false;
+        Parts[1].CutLocal(FVector(-10.,0.,0.),22.) && Parts[1].Connected())) return false;
     TArray<FGHBrokenFace> Broken;
     int32 LowerId = 0;
     if (!TestTrue(TEXT("侧接头可单独断开"),SelectJoint(Parts,Parts[1],0,LowerId,nullptr,&Broken) ==

@@ -34,9 +34,8 @@ namespace GH::Building::Module::Solid
         return Box.GetSize().GetMin() > Epsilon ? Box : FBox(ForceInit);
     }
 
-    FCell Cell(const FGHPartSpec& Spec, const FBox& Region, const FTransform* Into)
+    FCell Cell(const FBox& Stock, const FBox& Region, const FTransform* Into)
     {
-        const FBox Stock = Bounds(Spec);
         const FBox Box = StockOverlap(Stock,Region);
         FCell Result{FObb(Box.Min,Box.Max)};
         if (Result.Box.empty()) return Result;
@@ -51,26 +50,19 @@ namespace GH::Building::Module::Solid
         return Result;
     }
 
-    bool Contains(const FPiece& Part, const FVector& Local)
-    {
-        if (!Bounds(Part.Spec).ExpandBy(ContactToleranceCm).IsInsideOrOn(Local)) return false;
-        return !Part.Drill.Edited() || Part.Drill.Boxes.ContainsByPredicate([&](const FBox& Box)
-        {
-            return Box.ExpandBy(ContactToleranceCm).IsInsideOrOn(Local);
-        });
-    }
-
     bool Intersects(const FPiece& A, const FPiece& B)
     {
         const auto Relative = B.Pose().GetRelativeTransform(A.Pose());
-        if (!Bounds(A.Spec).Intersect(Bounds(B.Spec).TransformBy(Relative))) return false;
-        for (int32 I = 0; I < A.Drill.RegionCount(); ++I)
+        FBox FullA, FullB;
+        const auto Left = A.Regions(FullA), Right = B.Regions(FullB);
+        if (!FullA.Intersect(FullB.TransformBy(Relative))) return false;
+        for (const auto& BoxA : Left)
         {
-            const auto X = Cell(A.Spec,A.LocalBox(I));
+            const auto X = Cell(FullA,BoxA);
             if (X.Box.empty()) continue;
-            for (int32 J = 0; J < B.Drill.RegionCount(); ++J)
+            for (const auto& BoxB : Right)
             {
-                const auto Y = Cell(B.Spec,B.LocalBox(J),&Relative);
+                const auto Y = Cell(FullB,BoxB,&Relative);
                 if (X.Box.penetrates(Y.Box,ContactToleranceCm,MinAxisSquared)) return true;
             }
         }
@@ -79,7 +71,7 @@ namespace GH::Building::Module::Solid
 
     bool RestrictDrill(FPartGeometry& Part)
     {
-        const FBox Raw = Bounds(Part.Spec);
+        const FBox Raw = Part.StockBounds();
         double Volume = 0.;
         Part.Drill.Boxes.RemoveAll([&](FBox& Region)
         {
@@ -88,7 +80,7 @@ namespace GH::Building::Module::Solid
             Volume += Region.GetVolume();
             return false;
         });
-        const double Full = PitchCm*PitchCm*SpanCm(Part.Spec);
+        const double Full = Raw.GetVolume();
         if (Volume > Full+Epsilon) return false;
         if (Part.Drill.Boxes.IsEmpty()) Part.Drill.Remaining = 0.f;
         else if (Volume >= Full-Epsilon) Part.Drill = {};
@@ -99,36 +91,15 @@ namespace GH::Building::Module::Solid
 
 namespace GH::Building::Module
 {
-    double VolumeCm3(const FPartGeometry& Part)
-    {
-        if (!Part.Drill.Edited()) return PitchCm*PitchCm*SpanCm(Part.Spec);
-        double Volume = 0.;
-        for (const auto& Box : Part.Drill.Boxes) Volume += Box.GetVolume();
-        return Volume;
-    }
-
-    FVector Centroid(const FPiece& Part)
-    {
-        if (!Part.Drill.Edited()) return FVector::ZeroVector;
-        FVector Total = FVector::ZeroVector;
-        double Volume = 0.;
-        for (const auto& Box : Part.Drill.Boxes)
-        {
-            const double Amount = Box.GetVolume();
-            Volume += Amount;
-            Total += Box.GetCenter()*Amount;
-        }
-        return Volume > 0. ? Total/Volume : FVector::ZeroVector;
-    }
-
     void Mesh(const FPartGeometry& Part, TArray<FVector>& Vertices, TArray<int32>& Indices)
     {
         Vertices.Reset();
         Indices.Reset();
-        for (int32 Region = 0; Region < Part.Drill.RegionCount(); ++Region)
+        FBox Stock;
+        for (const auto& Region : Part.Regions(Stock))
         {
             const int32 Base = Vertices.Num();
-            const auto Cell = Solid::Cell(Part.Spec,Part.LocalBox(Region));
+            const auto Cell = Solid::Cell(Stock,Region);
             for (const auto& Face : Cell.Box.faces())
             {
                 int32 First = INDEX_NONE, Previous = INDEX_NONE;

@@ -1,7 +1,7 @@
 #include "Building/GHBuildValidation.h"
 #include "Building/GHBuildingGrid.h"
 #include "Building/GHSupportIndex.h"
-#include "Building/GHStockSolid.h"
+#include "Building/GHPartShape.h"
 #include "GameToolsSpace.h"
 
 namespace GH::Building::Validation
@@ -9,22 +9,12 @@ namespace GH::Building::Validation
     bool ValidPlacement(const FPieceState& P)
     {
         if (P.Kind != EPart::Module || P.Id <= 0 || P.FloorId <= 0 ||
-            !Module::ValidSpec(P.Spec) || P.Rotation >= 24 || P.Twist.ContainsNaN() || !P.Twist.IsNormalized() ||
+            P.Rotation >= 24 || P.Twist.ContainsNaN() || !P.Twist.IsNormalized() ||
             !P.Floor.IsValid() || !P.Floor.GetScale3D().Equals(FVector::OneVector) ||
             P.LocalCm.GetMin() < MIN_int32+1024 || P.LocalCm.GetMax() > MAX_int32-1024 ||
             P.SubCm.ContainsNaN() || P.SubCm.GetAbsMax() > .5+UE_DOUBLE_SMALL_NUMBER ||
-            !P.Drill.Valid() || (!P.bRemoved && !P.GroupId && !P.Drill.Remaining)) return false;
-        if (!P.Drill.Edited()) return true;
-        const auto Bounds = Module::Solid::Bounds(P.Spec).ExpandBy(Module::ContactToleranceCm);
-        for (int32 I = 0; I < P.Drill.Boxes.Num(); ++I)
-        {
-            const auto& Box = P.Drill.Boxes[I];
-            if (!Bounds.IsInsideOrOn(Box)) return false;
-            for (int32 J = 0; J < I; ++J)
-                if (Box.Overlap(P.Drill.Boxes[J]).GetSize().GetMin() > UE_DOUBLE_SMALL_NUMBER) return false;
-        }
-        return FMath::IsNearlyEqual(Module::VolumeCm3(P)/(400.*Module::SpanCm(P.Spec)),
-            double(P.Drill.Remaining),1.e-6);
+            (!P.bRemoved && !P.GroupId && !P.BoxCount())) return false;
+        return P.ValidGeometry();
     }
 
     bool IsDuplicate(const FPiece& A, const FPiece& B)
@@ -38,7 +28,7 @@ namespace GH::Building::Validation
         // 两件等长等截面，在第一件的局部坐标中比较包围盒。反向、方截面转 90°、
         // 换材质或换用另一种毛坯都不能重复占用同一位置。钻损不改变安装位置。
         const auto Relative = Left.GetRotation().Inverse()*Right.GetRotation();
-        const auto Projected = Module::Solid::Bounds(B.Spec).TransformBy(FTransform(Relative));
+        const auto Projected = B.StockBounds().TransformBy(FTransform(Relative));
         return Projected.GetExtent().Equals(A.Extent(),Tolerance);
     }
 

@@ -62,17 +62,17 @@ namespace GH::Building::Module
         return Row ? FText::FromString(Row->Name) : FText::GetEmpty();
     }
 
-    double CapacityKN(const FPiece& Part)
+    double CapacityKN(const FPartGeometry& Part)
     {
         const auto* Row = Stock::Recipe(Part.Spec.Material);
-        return Row ? Row->CapacityKN * Part.Drill.Remaining : 0.;
+        return Row ? Row->CapacityKN * Part.RemainingFraction() : 0.;
     }
 }
 
 double GH::Building::FPartGeometry::MassKg() const
 {
     const auto* Row = Stock::Recipe(Spec.Material);
-    return Row ? Module::VolumeCm3(*this) * Row->KgPerM3 / 1000000. : 0.;
+    return Row ? VolumeCm3() * Row->KgPerM3 / 1000000. : 0.;
 }
 
 bool GH::Building::FConstructionCost::AddModule(FGHPartSpec Spec)
@@ -88,7 +88,7 @@ bool GH::Building::FConstructionCost::Refund(const FPiece& Part)
     if (!Module::ValidSpec(Part.Spec)) return false;
     Inventory::FAmounts Units{};
     if (!Stock::GetIngredients(Part.Spec.Material, EGHShape::Cube, Units)) return false;
-    const double Volume = Module::VolumeCm3(Part);
+    const double Volume = Part.VolumeCm3();
     if (!FMath::IsFinite(Volume) || Volume < 0.) return false;
     constexpr double Area = double(Module::PitchCm) * Module::PitchCm;
     const double Limit = Module::StockCm(Part.Spec.Shape) * Area;

@@ -33,7 +33,7 @@ bool FGHStockGroundTest::RunTest(const FString&)
                 if (!TestFalse(TEXT("九个采样点不能重复计入承载"),Point.Equals(P.Footing(J)))) return false;
             const auto Local = P.Pose().InverseTransformPosition(P.Floor.TransformPosition(Point));
             if (!TestTrue(TEXT("地面采样与实际底面吻合"),
-                Module::Solid::Contains(P,Local) && FMath::Abs(Point.Z) < .0001)) return false;
+                P.ContainsLocal(Local) && FMath::Abs(Point.Z) < .0001)) return false;
         }
         for (uint8 Material = 1; Material <= GH::Stock::MaterialCount; ++Material)
         {

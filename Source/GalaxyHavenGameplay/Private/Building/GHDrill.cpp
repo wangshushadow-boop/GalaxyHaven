@@ -1,5 +1,5 @@
 #include "Building/GHHomeBuilding.h"
-#include "Building/GHPartShape.h"
+#include "Building/GHBuildGeometry.h"
 #include "Building/GHStockSolid.h"
 #include "GameToolsSpace.h"
 #include <span>
@@ -12,23 +12,6 @@ bool FGHDrillShape::Valid() const
         if (!Box.IsValid || Box.ContainsNaN() || Box.GetExtent().GetMin() <= 0)
             return false;
     return !Boxes.IsEmpty();
-}
-
-bool FGHDrillShape::Connected() const
-{
-    if (!Edited()) return true;
-    if (Boxes.IsEmpty()) return false;
-    TArray<GH::Aabb,TInlineAllocator<16>> Regions;
-    Regions.Reserve(Boxes.Num());
-    for (const auto& Box : Boxes) Regions.Add(GH::ToAabb(Box));
-    const std::span<GH::Aabb> View(Regions.GetData(),size_t(Regions.Num()));
-    return gametools::math::partition_face_component(View,UE_KINDA_SMALL_NUMBER).size() == View.size();
-}
-
-bool GH::Building::FPiece::HasFooting(int32 Index) const
-{
-    return GroundModule() && Module::Solid::Contains(*this,Pose().InverseTransformPosition(
-        Floor.TransformPosition(Footing(Index))));
 }
 
 bool GH::Building::FPiece::CutLocal(FVector Point, double Radius)
@@ -48,9 +31,7 @@ bool GH::Building::FPiece::CutLocal(FVector Point, double Radius)
     bool bCut = false;
     for (int32 I = 0; I < BoxCount(); ++I)
     {
-        // 沿用碰撞盒的中心和半尺寸重建边界，避免临界命中发生变化。
-        const FBox Box = LocalBox(I);
-        const auto Source = ToAabb(FBox::BuildAABB(Box.GetCenter(),Box.GetExtent()));
+        const auto Source = ToAabb(Geometry::CollisionBounds(LocalBox(I)));
         const auto Difference = gametools::math::subtract_aabb(Source,Cutter,UE_SMALL_NUMBER,.1);
         if (!Difference) return false;
         bCut |= Difference->cut;
@@ -64,7 +45,7 @@ bool GH::Building::FPiece::CutLocal(FVector Point, double Radius)
     Candidate.Drill.Boxes.Reserve(int32(Remaining.size()));
     for (const auto& Box : Remaining) Candidate.Drill.Boxes.Add(ToBox(Box));
     if (!Module::Solid::RestrictDrill(Candidate) ||
-        Module::VolumeCm3(Candidate) >= Module::VolumeCm3(*this)-UE_DOUBLE_SMALL_NUMBER) return false;
+        Candidate.VolumeCm3() >= VolumeCm3()-UE_DOUBLE_SMALL_NUMBER) return false;
     Drill = MoveTemp(Candidate.Drill);
     // 余料可能已经失去与地形接触的部分，交由现场重新采样。
     Contacts = 0;

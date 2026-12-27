@@ -17,13 +17,11 @@ namespace GH::Building::Module::Solid
     };
     using FGrid = TArray<FVector,TInlineAllocator<24>>;
 
-    FBox Bounds(const FGHPartSpec& Spec);
-    FCell Cell(const FGHPartSpec& Spec, const FBox& Region, const FTransform* Into = nullptr);
+    FCell Cell(const FBox& Stock, const FBox& Region, const FTransform* Into = nullptr);
     inline constexpr double Epsilon = 1.e-8;
     inline constexpr double MinAxisSquared = 1.e-16;
     void Clip(FOutline& Loop, const FVector& Normal, double Max, FOutline* Outside = nullptr);
     bool Intersects(const FPiece& A, const FPiece& B);
-    bool Contains(const FPiece& Part, const FVector& Local);
     void Anchors(const FGHPartSpec& Spec, int32 Side, FGrid& Result);
     FVector FaceNormal(int32 Side);
     int32 FaceOf(FVector LocalNormal);

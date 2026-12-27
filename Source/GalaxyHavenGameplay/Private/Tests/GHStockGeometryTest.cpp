@@ -62,9 +62,9 @@ namespace GH::Building::StockTests
                 Center = bThrough ? FVector::ZeroVector : FVector(10.,0.,20.*J-150.);
                 if (!Stock.CutLocal(Center,Radius)) return false;
             }
-            const bool bConnected = Stock.Drill.Connected();
+            const bool bConnected = Stock.Connected();
             const double Ms = 1000.*(FPlatformTime::Seconds()-Start);
-            if (bConnected == bThrough || Module::VolumeCm3(Stock) != Volume) return false;
+            if (bConnected == bThrough || Stock.VolumeCm3() != Volume) return false;
             const auto Shape = Stock.Drill;
             if (Stock.CutLocal(Center,Radius) || Stock.Drill != Shape) return false;
             Boxes = Stock.BoxCount();
@@ -121,7 +121,7 @@ bool FGHStockGeometryTest::RunTest(const FString&)
             Module::ValidSpec(P.Spec) && Module::StockCm(Row.Shape) == L);
         P.Twist = FQuat(FVector::RightVector,UE_DOUBLE_HALF_PI);
         TestTrue(TEXT("转向后同一方材可作梁"),P.Pose().GetUnitAxis(EAxis::Z).Equals(FVector::ForwardVector,1.e-7)
-            && Module::VolumeCm3(P) == 400.*L && FMath::IsNearlyEqual(MeshVolume(P),400.*L,.0001));
+            && P.VolumeCm3() == 400.*L && FMath::IsNearlyEqual(MeshVolume(P),400.*L,.0001));
     }
     auto P = Piece(2,EGHShape::Rod4,FVector::ZeroVector);
     auto Invalid = P.Spec;
@@ -178,7 +178,7 @@ bool FGHStockGeometryTest::RunTest(const FString&)
     TestTrue(TEXT("30 度支撑"),Module::Span(P,A,FVector(100.*FMath::Sqrt(3.),0.,100.),Up,-Up) &&
         FMath::IsNearlyEqual(Module::SpanCm(P.Spec),200.,.0001));
     TestTrue(TEXT("斜撑钻损实际体积"),P.CutLocal(FVector(0.,0.,-100.),10.) &&
-        Module::VolumeCm3(P) < 80000. && FMath::IsNearlyEqual(MeshVolume(P),Module::VolumeCm3(P),.0001));
+        P.VolumeCm3() < 80000. && FMath::IsNearlyEqual(MeshVolume(P),P.VolumeCm3(),.0001));
 
     // 8.2 m 的斜撑横向为 +Y，远端支座倾斜也不改变跨内各段朝向。
     {
@@ -272,7 +272,7 @@ bool FGHStockGeometryTest::RunTest(const FString&)
     TestTrue(TEXT("截去首端后，钻孔和原尾端在世界中均未偏移"),
         !Geometry::BlastHits(Angled,Former.TransformPosition(Notch),.5) &&
         Now.TransformPosition(FVector(0.,0.,130.)).Equals(Former.TransformPosition(FVector(0.,0.,200.)),1.e-5) &&
-        FMath::IsNearlyEqual(MeshVolume(Angled),Module::VolumeCm3(Angled),.0001));
+        FMath::IsNearlyEqual(MeshVolume(Angled),Angled.VolumeCm3(),.0001));
     return true;
 }
 

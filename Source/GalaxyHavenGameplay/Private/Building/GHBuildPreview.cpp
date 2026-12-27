@@ -56,7 +56,7 @@ namespace
             if (Sign*(Z-Last) <= Module::ContactToleranceCm) return false;
         }
         const FVector Tip(0.,0.,Sign*Half);
-        if (!Module::Solid::Contains(Host,Tip)) return false;
+        if (!Host.ContainsLocal(Tip)) return false;
         Hit.ImpactPoint = Pose.TransformPosition(Tip);
         Hit.ImpactNormal = Pose.GetUnitAxis(EAxis::Z)*Sign;
         return true;
@@ -120,7 +120,7 @@ GH::Building::EPlacement UGHConstructionComponent::TracePlacement(FVector Eye, F
             const FVector Center = Tip+FVector(0.,0.,Sign*Range*.5);
             const FVector Extent(Module::HalfWidth,Module::HalfWidth,Range*.5);
             if (!FMath::LineBoxIntersection(FBox(Center-Extent,Center+Extent),LocalEye,LocalEye+LocalDelta,LocalDelta) ||
-                !Module::Solid::Contains(*Host,Tip)) continue;
+                !Host->ContainsLocal(Tip)) continue;
             const FVector ToTip = Pose.TransformPosition(Tip)-Eye;
             const double Along = ToTip.Dot(Aim);
             if (Along <= 0. || Along > Length) continue;

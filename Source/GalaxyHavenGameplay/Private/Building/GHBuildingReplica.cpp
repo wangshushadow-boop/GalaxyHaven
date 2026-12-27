@@ -33,7 +33,7 @@ namespace GH::Building
             // 接面归一侧持有，只有入边的构件也可能得到支撑。收齐引用后再检查连通性。
             if (!Blueprint::ValidPath(Part.AssemblyPath) ||
                 Part.GroupId < 0 || Part.GroupId > Part.Id || (Part.bRemoved && Part.GroupId) ||
-                Part.Contacts > FMath::Max(1,Part.Drill.Boxes.Num()) ||
+                Part.Contacts > FMath::Max(1,Part.BoxCount()) ||
                 Part.ModuleDamage < 0 || Part.ModuleDamage >= 10000 ||
                 Part.ExtraSupports.Num() > MaxSupportEntries || Part.BrokenSupports.Num() > MaxSupportEntries ||
                 Part.BrokenFaces.Num() > FGHBrokenFace::MaxFaces || Part.HostId < 0 || Part.HostId == Part.Id ||
@@ -164,7 +164,7 @@ namespace GH::Building
                     if (!Lower || (P.GroundModule() && !Parts[*Lower].GroundModule())) return false;
                 }
                 if (!P.Fixed()) continue;
-                if (P.Contacts && P.Drill.Connected()) Anchor(I);
+                if (P.Anchored()) Anchor(I);
                 for (int32 K = 0; K < P.SupportCount(); ++K)
                 {
                     const int32 J = Indices.FindChecked(P.SupportAt(K));
@@ -172,16 +172,16 @@ namespace GH::Building
                     const uint64 Pair = P.Id < Q.Id ? JointId(P,Q) : JointId(Q,P);
                     if (Seen.Contains(Pair)) return false;
                     Seen.Add(Pair);
-                    // 旧版已验证的完好边只参与连通传播。只要一端变动或带有断口就重验几何。
-                    const bool bKnown = Records[I]->Revision <= BaseRevision && Records[J]->Revision <= BaseRevision &&
-                        !P.Drill.Edited() && !Q.Drill.Edited() && P.BrokenFaces.IsEmpty() && Q.BrokenFaces.IsEmpty() &&
-                        P.BrokenSupports.IsEmpty() && Q.BrokenSupports.IsEmpty();
+                    // 上次已验证的完好边只参与连通传播。只要一端变动或带有断口就重验几何。
+                    const bool bFullFaces = !P.Drill.Edited() && !Q.Drill.Edited() &&
+                        P.BrokenFaces.IsEmpty() && Q.BrokenFaces.IsEmpty();
+                    const bool bKnown = bFullFaces && P.BrokenSupports.IsEmpty() && Q.BrokenSupports.IsEmpty() &&
+                        Records[I]->Revision <= BaseRevision && Records[J]->Revision <= BaseRevision;
                     if (!bKnown && !Module::ContactFace(Q,P))
                     {
                         // 断裂、钻损后失效的接点只保留历史身份，不能以历史边提供支撑。
-                        if (!P.Drill.Edited() && !Q.Drill.Edited() && P.BrokenFaces.IsEmpty() &&
-                            Q.BrokenFaces.IsEmpty() && !P.BrokenSupports.Contains(Q.Id) &&
-                            !Q.BrokenSupports.Contains(P.Id)) return false;
+                        if (bFullFaces && !P.BrokenSupports.Contains(Q.Id) && !Q.BrokenSupports.Contains(P.Id))
+                            return false;
                         if (!Module::HasContactGeometry(Q,P,true)) return false;
                         continue;
                     }

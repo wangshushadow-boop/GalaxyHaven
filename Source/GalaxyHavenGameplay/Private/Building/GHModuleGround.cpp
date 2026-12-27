@@ -40,7 +40,7 @@ namespace GH::Building::Module
         void SeatOnSurface(FPiece& Part, const FHitResult& Hit)
         {
             const FTransform Body = Part.Pose();
-            const FVector Half = Extent(Part);
+            const FVector Half = Part.Extent();
             const FVector Inward = Body.InverseTransformVectorNoScale(-Hit.ImpactNormal);
             const double Radius = Inward.GetAbs().Dot(Half);
             const double Limit = FMath::Min(HalfWidth,Radius*.5);
@@ -61,25 +61,12 @@ namespace GH::Building::Module
 
     FBox SolidBounds(const FPiece& Part)
     {
-        return Solid::Bounds(Part.Spec).TransformBy(FTransform(Orientation(Part)));
+        return Part.StockBounds().TransformBy(FTransform(Orientation(Part)));
     }
 
     int32 GroundHeight(const FPiece& Part)
     {
         return FMath::RoundToInt(-SolidBounds(Part).Min.Z);
-    }
-
-    FVector Footing(const FPiece& Part, int32 Index)
-    {
-        check(Index >= 0 && Index < 9);
-        const auto Rotation = Orientation(Part);
-        const FVector Down = Rotation.UnrotateVector(-FVector::UpVector);
-        const int32 Axis = FMath::Abs(Solid::PrimarySide(Down))-1;
-        FVector Local = FVector::ZeroVector;
-        Local[Axis] = FMath::Sign(Down[Axis]);
-        Local[(Axis+1)%3] = Index%3-1;
-        Local[(Axis+2)%3] = Index/3-1;
-        return FVector(Part.LocalCm)+Part.SubCm+Rotation.RotateVector(Local*Extent(Part));
     }
 
     FQuat GravityFrame(FVector Point)
@@ -154,7 +141,7 @@ namespace GH::Building::Module
         const auto Grid = FTransform(GridRotation,Frame.GetLocation());
         const auto InGrid = [&](const FPiece& P)
         {
-            return Solid::Bounds(P.Spec).TransformBy(FTransform(GridRotation.Inverse()*Frame.GetRotation()*Orientation(P)));
+            return P.StockBounds().TransformBy(FTransform(GridRotation.Inverse()*Frame.GetRotation()*Orientation(P)));
         };
         const auto Bias = InGrid(*Anchor).Min-InGrid(Part).Min;
         const auto Local = Grid.InverseTransformPosition(Point);
@@ -166,7 +153,7 @@ namespace GH::Building::Module
         // 已经贴合或有邻件承托时保持网格。其余位置沿命中面法线修正，竖直岩壁也不会除零。
         const FVector Normal = Surface ? FVector(Surface->ImpactNormal) : Z;
         const auto Body = Part.Pose();
-        const double RadiusOnNormal = Body.InverseTransformVectorNoScale(Normal).GetAbs().Dot(Extent(Part));
+        const double RadiusOnNormal = Body.InverseTransformVectorNoScale(Normal).GetAbs().Dot(Part.Extent());
         const double Depth = Surface ? RadiusOnNormal-(Body.GetLocation()-Surface->ImpactPoint).Dot(Normal) : Local.Z;
         if (Depth >= -TerrainSkinCm && Depth <= FMath::Min(HalfWidth,RadiusOnNormal)) return;
         if (Depth < 0. && ContactFace(*Anchor,Part)) return;
@@ -215,8 +202,7 @@ namespace GH::Building::Module
         // 每件重新取样，不能继承拖建起点或组合模板的地形接触状态。
         Part.Contacts = GroundContacts(World,Part);
         if (Part.Contacts) return EPlacement::Ready;
-        // 钻损后原中心可能已经中空，用剩余实体内部的点判断。
-        const auto Center = Part.Drill.Boxes.IsEmpty() ? FVector::ZeroVector : Part.Drill.Boxes[0].GetCenter();
-        return InsideTerrain(World,Part.Pose().TransformPosition(Center)) ? EPlacement::Buried : EPlacement::NeedSupport;
+        const auto Sample = Part.Pose().TransformPosition(Part.LocalBurialSample());
+        return InsideTerrain(World,Sample) ? EPlacement::Buried : EPlacement::NeedSupport;
     }
 }

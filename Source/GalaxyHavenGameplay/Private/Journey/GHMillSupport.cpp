@@ -19,7 +19,8 @@ TOptional<FTransform> AGHFieldStation::MillPose(const GH::Building::FPiece& Base
     const auto Up = Base.Floor.GetUnitAxis(EAxis::Z);
     const auto Axis = World.GetUnitAxis(EAxis::Z);
     const FVector Tangent = FMath::Abs(Axis.Dot(Up)) > .99 ? World.GetUnitAxis(EAxis::X) : Axis;
-    const auto Cell = Solid::Cell(Base.Spec,Solid::Bounds(Base.Spec));
+    const auto Stock = Base.StockBounds();
+    const auto Cell = Solid::Cell(Stock,Stock);
     if (Cell.Box.empty()) return {};
     for (const auto& Face : Cell.Box.faces())
     {
@@ -50,7 +51,7 @@ bool AGHFieldStation::MillSupport(const FTransform& Mount, TConstArrayView<GH::B
     {
         if (!Grounded(P) || !P.Floor.GetUnitAxis(EAxis::Z).Equals(Up,1.e-4)) continue;
         const auto Local = P.Pose().GetRelativeTransform(Mount);
-        if (!Slab.Intersect(Solid::Bounds(P.Spec).TransformBy(Local))) continue;
+        if (!Slab.Intersect(P.StockBounds().TransformBy(Local))) continue;
 
         Mesh(P,Vertices,Indices);
         for (auto& V : Vertices) V = Local.TransformPosition(V);

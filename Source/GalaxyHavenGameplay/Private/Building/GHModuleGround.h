@@ -15,6 +15,5 @@ namespace GH::Building::Module
     void AlignGround(TConstArrayView<FPiece> Parts, FPiece& Part, const FHitResult* Surface = nullptr,
         const FBuildingGrid* Index = nullptr);
     EPlacement CheckGround(const UWorld& World, FPiece& Part);
-    FVector Footing(const FPiece& Part, int32 Index);
     uint16 GroundContacts(const UWorld& World, const FPiece& Part);
 }

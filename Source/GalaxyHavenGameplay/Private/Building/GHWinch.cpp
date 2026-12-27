@@ -1,5 +1,5 @@
 #include "Building/GHWinch.h"
-#include "Building/GHStockSolid.h"
+#include "Building/GHPartShape.h"
 #include <gametools/math/spring.hpp>
 
 namespace
@@ -37,7 +37,7 @@ namespace GH::Building
     bool HasWinchMaterial(const FPiece& Part, const FGHWinchPoint& Point)
     {
         return Part.Id == Point.Id && Part.GroupId == Point.GroupId && CanAnchor(Part) &&
-            !Point.Local.ContainsNaN() && Module::Solid::Contains(Part,Point.LocalPoint(Part.Spec));
+            !Point.Local.ContainsNaN() && Part.ContainsLocal(Point.LocalPoint(Part.Spec));
     }
 
     bool MakeWinchPoint(const FPiece& Part, FVector Local, FVector LocalNormal, FGHWinchPoint& Out)
@@ -45,7 +45,7 @@ namespace GH::Building
         if (!CanAnchor(Part) || Local.ContainsNaN() || LocalNormal.ContainsNaN() ||
             !FMath::IsFinite(LocalNormal.SizeSquared()) || !LocalNormal.Normalize()) return false;
         // 保存原命中点。另取沿法线向内一毫米的样本，避免反向命中或落在钻孔内。
-        if (!Module::Solid::Contains(Part,Local) || !Module::Solid::Contains(Part,Local - LocalNormal * .1)) return false;
+        if (!Part.ContainsLocal(Local) || !Part.ContainsLocal(Local - LocalNormal * .1)) return false;
         Out.Id = Part.Id;
         Out.GroupId = Part.GroupId;
         Out.Local = Local + StockOffset(Part.Spec);

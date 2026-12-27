@@ -187,8 +187,8 @@ bool UGHBuildingState::CutDebris(AGHBuildingDebris& Group, int32 TargetPiece, FV
     if (Index == INDEX_NONE) return false;
     FPiece Next = HomePieces[Index];
     if (!Next.CutLocal(CutPoint, Radius)) return false;
-    if (Next.Drill.Remaining <= 0 && !Members.ContainsByPredicate([&](int32 I)
-        { return I != Index && HomePieces[I].Drill.Remaining > 0; }))
+    if (!Next.BoxCount() && !Members.ContainsByPredicate([&](int32 I)
+        { return I != Index && HomePieces[I].BoxCount(); }))
         return Dismantle(HomePieces[Index]);
     return Commit({MakeArrayView(&Next, 1), MakeArrayView(&Index, 1), {}, &Group});
 }

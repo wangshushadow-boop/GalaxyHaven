@@ -28,9 +28,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHDrillShape
     float Remaining = 1.f;
     bool operator==(const FGHDrillShape&) const = default;
     bool Edited() const { return Remaining < 1.f; }
-    int32 RegionCount() const { return Edited() ? Boxes.Num() : 1; }
     bool Valid() const;
-    bool Connected() const;
 };
 
 // 长度是库存规格，成品的用途由姿态和接触决定。
@@ -129,10 +127,23 @@ namespace GH::Building
         FGHPartSpec Spec;
         FGHDrillShape Drill;
 
-        int32 BoxCount() const { return Kind == EPart::Module ? Drill.RegionCount() : 0; }
+        // 规格决定保守范围。绘制可以只给规格，现场碰撞还要求已指定构件类型。
+        FBox StockBounds() const;
+        FVector Extent() const;
+        // 返回的视图借用 Stock 或本件的有序余盒。断口追溯可指定使用未钻孔的原材。
+        TConstArrayView<FBox> Regions(FBox& Stock, bool bUndrilled = false) const;
+        int32 BoxCount() const { return Kind == EPart::Module ? (Drill.Edited() ? Drill.Boxes.Num() : 1) : 0; }
         FBox LocalBox(int32 Index) const;
+        bool ContainsLocal(const FVector& Point) const;
         // 碰撞查询沿用中心和半尺寸重建边界，实体查询直接读取钻孔余料。
         double LocalDistanceSquared(const FVector& Point, bool bCollision = false) const;
+        double VolumeCm3() const;
+        FVector LocalCentroid() const;
+        float RemainingFraction() const { return Drill.Remaining; }
+        bool ValidGeometry() const;
+        bool Connected() const;
+        FVector LocalFooting(int32 Index, FVector Down) const;
+        FVector LocalBurialSample() const;
         double MassKg() const;
     };
 
@@ -181,6 +192,12 @@ namespace GH::Building
 
         // 是否持有建造坐标系。拼接件和基准件都按实际接触判定支撑。
         bool GroundModule() const { return Kind == EPart::Module && Id > 0 && Id == FloorId; }
+        bool Anchored() const { return Contacts && Connected(); }
+        // 截短只改变规格。钻损、材料伤害和断口都会阻止按完好件复用。
+        bool Intact() const
+        {
+            return Drill == FGHDrillShape{} && !ModuleDamage && BrokenSupports.IsEmpty() && BrokenFaces.IsEmpty();
+        }
         FTransform Pose() const;
     };
 
@@ -199,7 +216,6 @@ namespace GH::Building
         bool CanReuseBody(const FPiece& Previous) const;
         bool Fixed() const { return !bRemoved && !GroupId && !Motion; }
         bool Supports(const FPiece& Upper) const;
-        FVector Extent() const;
         FBox WorldBounds() const; // 按完整规格计算，钻孔只影响余料精确判定。
     };
 

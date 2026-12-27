@@ -66,7 +66,7 @@ bool FGHBlastTest::RunTest(const FString&)
     Angled.Twist = FQuat(FVector::ForwardVector,.23);
     if (!TestTrue(TEXT("倾斜方材截短后钻去尾端一角"),
         Module::Shorten(Angled,false,80.) && Angled.CutLocal(FVector(-10.,0.,40.),22.) &&
-        Angled.Drill.Connected())) return false;
+        Angled.Connected())) return false;
     const auto Pose = Angled.Pose();
     const FVector Empty = Pose.TransformPosition(FVector(-9.,0.,39.));
     const FVector Plane = Pose.TransformPosition(FVector(6.,0.,40.));

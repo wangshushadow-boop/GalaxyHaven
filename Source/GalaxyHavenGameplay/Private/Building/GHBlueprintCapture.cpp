@@ -52,9 +52,7 @@ namespace GH::Building
         {
             const auto& P = Design.Parts[I];
             if (P.Id != I+1 || P.FloorId < 0 || P.FloorId > Count ||
-                !P.Fixed() || P.Drill.Edited() || !P.Drill.Boxes.IsEmpty() || P.Body.IsValid() ||
-                !P.BrokenSupports.IsEmpty() || !P.BrokenFaces.IsEmpty() || P.ModuleDamage ||
-                !Module::ValidSpec(P.Spec) ||
+                !P.Fixed() || !P.Intact() || P.Body.IsValid() || !Module::ValidSpec(P.Spec) ||
                 P.Rotation >= 24 || !P.Twist.IsNormalized() || P.Twist.ContainsNaN() ||
                 P.SubCm.ContainsNaN() || P.SubCm.GetAbsMax() > .5+UE_DOUBLE_SMALL_NUMBER ||
                 P.LocalCm.GetMin() < MIN_int32+1024 || P.LocalCm.GetMax() > MAX_int32-1024 ||

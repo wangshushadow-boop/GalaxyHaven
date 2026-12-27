@@ -38,7 +38,7 @@ namespace GH::Building::Construction
         const auto LocalNormal = Frame.UnrotateVector(N).GetAbs();
         const int32 Axis = LocalNormal.Z >= FMath::Max(LocalNormal.X,LocalNormal.Y) ? 2 :
             (LocalNormal.X > LocalNormal.Y ? 0 : 1);
-        const FVector Size = Module::Extent(Origin)*2.;
+        const FVector Size = Origin.StockBounds().GetSize();
         const FVector Start = Origin.Pose().InverseTransformVectorNoScale(R.Eye-R.Hit);
         const FVector Dir = Origin.Pose().InverseTransformVectorNoScale(R.EndAim);
         if (FMath::Abs(Dir[Axis]) < 1.e-6 || Size.GetMin() <= 0.) return EPlacement::Miss;

@@ -245,7 +245,7 @@ namespace GH::Building
             if (Child && Child->ComponentHasTag(VisualTag)) Child->DestroyComponent();
         for (const auto& Member : Group.GetMembers())
         {
-            if (Member.Drill.Remaining <= 0.f) continue;
+            if (!Member.BoxCount()) continue;
             auto* Visual = MakeVisual(Group, Material);
             Visual->ComponentTags.Add(VisualTag);
             Visual->SetupAttachment(Root);

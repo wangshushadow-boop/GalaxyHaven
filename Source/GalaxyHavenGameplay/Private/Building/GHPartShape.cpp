@@ -47,17 +47,6 @@ namespace GH::Building::Module
             Spec.StartCm >= 0. && EndCm(Spec) <= StockLength && SpanCm(Spec) > ContactToleranceCm;
     }
 
-    FBox Solid::Bounds(const FGHPartSpec& Spec)
-    {
-        const FVector Half(HalfWidth,HalfWidth,SpanCm(Spec)*.5);
-        return FBox(-Half,Half);
-    }
-
-    FVector Extent(const FPiece& Part)
-    {
-        return Solid::Bounds(Part.Spec).GetExtent();
-    }
-
     FQuat Orientation(uint8 Rotation)
     {
         // 这些基准姿态只给换轴和整转快捷操作使用，连续旋转始终叠加在该姿态上。
@@ -139,7 +128,7 @@ namespace GH::Building::Module
         if (Next.Drill.Edited())
         {
             for (auto& Region : Next.Drill.Boxes) Region = Region.ShiftBy(-Shift);
-            if (!Solid::RestrictDrill(Next) || Next.Drill.Remaining <= 0.f) return false;
+            if (!Solid::RestrictDrill(Next) || !Next.BoxCount()) return false;
         }
         Part = MoveTemp(Next);
         return true;

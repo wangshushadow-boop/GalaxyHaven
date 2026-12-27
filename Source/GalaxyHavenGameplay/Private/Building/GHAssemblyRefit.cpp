@@ -144,8 +144,7 @@ namespace GH::Building::Blueprint
             if (Matched.Contains(P.Id)) continue;
             const auto Removal = CheckDismantle(World,P);
             if (Removal != EPlacement::Ready) return Removal;
-            if (P.ModuleDamage || P.Drill.Edited() || !P.BrokenSupports.IsEmpty() ||
-                !P.BrokenFaces.IsEmpty()) return EPlacement::Conflict;
+            if (!P.Intact()) return EPlacement::Conflict;
             Retiring.Add(P.Id);
             Plan.Retired.Add(Index);
             if (!Plan.Cost.Refund(P)) return EPlacement::Invalid;

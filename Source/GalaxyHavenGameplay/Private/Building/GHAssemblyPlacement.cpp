@@ -32,7 +32,7 @@ namespace GH::Building::Blueprint
             if (!Module::SetCenter(P,Spin.RotateVector(FVector(P.LocalCm)+P.SubCm))) return EPlacement::Limit;
             // 选择最靠近接触平面的实体，整组在岩壁上也用同一个落点。
             const double Near = P.Pose().GetLocation().Dot(Normal)-
-                Module::Orientation(P).UnrotateVector(Normal).GetAbs().Dot(Module::Extent(P));
+                Module::Orientation(P).UnrotateVector(Normal).GetAbs().Dot(P.Extent());
             if (Near < Nearest-.001) { Nearest = Near; Pivot = I; }
         }
         auto Reference = Design.Parts[Pivot];

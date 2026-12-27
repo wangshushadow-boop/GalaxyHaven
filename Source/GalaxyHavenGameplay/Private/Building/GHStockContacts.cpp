@@ -41,7 +41,7 @@ namespace GH::Building::Module
         const FVector* Nearest = nullptr;
         for (const FVector& P : Points)
         {
-            if (!Solid::Contains(Host,P)) continue;
+            if (!Host.ContainsLocal(P)) continue;
             if (Guide) Guide->Points.Add(Transform.TransformPosition(P));
             // 端头优先级已在选面时处理，侧面只按实际距离选择最近的格点。
             const double Score = FVector::DistSquared(Hit,P);
@@ -135,22 +135,17 @@ namespace GH::Building::Module
         const auto& B = bReverse ? Lower : Upper;
         const auto PoseA = A.Pose();
         const auto IntoA = B.Pose().GetRelativeTransform(PoseA);
-        const auto FullA = Solid::Bounds(A.Spec), FullB = Solid::Bounds(B.Spec);
+        FBox FullA, FullB;
+        const auto LeftBoxes = A.Regions(FullA,bUndrilled), RightBoxes = B.Regions(FullB,bUndrilled);
         if (!FullA.ExpandBy(ContactToleranceCm).Intersect(FullB.TransformBy(IntoA))) return;
         const auto IntoFloor = PoseA.GetRelativeTransform(Upper.Floor);
-        const auto Regions = [bUndrilled](const FPiece& P, const FBox& Full) -> TConstArrayView<FBox>
-        {
-            if (!bUndrilled && P.Drill.Edited()) return P.Drill.Boxes;
-            return MakeArrayView(&Full,1);
-        };
-        const auto LeftBoxes = Regions(A,FullA), RightBoxes = Regions(B,FullB);
         if (LeftBoxes.IsEmpty() || RightBoxes.IsEmpty()) return;
 
         // 每个右盒只变换一次。遍历时数组不再扩容，穿插截面可直接复用对应的六个面。
         TArray<Solid::FCell,TInlineAllocator<1>> RightCells;
         RightCells.Reserve(RightBoxes.Num());
         for (const auto& Box : RightBoxes)
-            RightCells.Add(Solid::Cell(B.Spec,Box,&IntoA));
+            RightCells.Add(Solid::Cell(FullB,Box,&IntoA));
         TArray<FStockOverlap,TInlineAllocator<1>> Overlaps;
         TArray<bool,TInlineAllocator<2>> HasPoint;
         const auto TestCells = [&](const Solid::FCell& Left, const Solid::FCell& Right)
@@ -204,7 +199,7 @@ namespace GH::Building::Module
         };
         for (const auto& Box : LeftBoxes)
         {
-            const auto Left = Solid::Cell(A.Spec,Box);
+            const auto Left = Solid::Cell(FullA,Box);
             for (const auto& Right : RightCells) TestCells(Left,Right);
         }
         if (!Overlaps.IsEmpty())
@@ -274,7 +269,7 @@ namespace GH::Building::Module
         if (Out.IsEmpty()) return;
         // 断边和余料连通性属于整对构件。断口逐片判定，保留原分组与选中序号。
         const bool bBroken = Upper.BrokenSupports.Contains(Lower.Id) || Lower.BrokenSupports.Contains(Upper.Id) ||
-            !Lower.Drill.Connected() || !Upper.Drill.Connected();
+            !Lower.Connected() || !Upper.Connected();
         const bool bReverse = !bBroken && !Lower.BrokenFaces.IsEmpty();
         const auto Into = bReverse ? Upper.Floor.GetRelativeTransform(Lower.Floor) : FTransform::Identity;
         for (auto& Group : Out)
@@ -286,6 +281,23 @@ namespace GH::Building::Module
             for (const auto& P : Face.Outline) Bounds += Into.TransformPosition(P);
             Face.bBroken = CutAt(Lower,Upper.Id,Bounds,Solid::PrimarySide(Into.TransformVectorNoScale(-Face.Normal)));
         }
+    }
+
+    double ContactArea(const FPiece& Lower, const FPiece& Upper, FVector& Center)
+    {
+        FContactGroups Groups;
+        ContactGroups(Lower,Upper,Groups);
+        double Area = 0.;
+        Center = FVector::ZeroVector;
+        for (const auto& Group : Groups)
+        for (const auto& Face : Group)
+        {
+            if (Face.bBroken) continue;
+            Area += Face.Area;
+            Center += Face.Center*Face.Area;
+        }
+        if (Area > 0.) Center /= Area;
+        return Area;
     }
 
     bool ContactFace(const FPiece& Lower, const FPiece& Upper)

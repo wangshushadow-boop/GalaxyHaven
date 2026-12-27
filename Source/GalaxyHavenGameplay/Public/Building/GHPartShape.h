@@ -29,14 +29,13 @@ namespace GH::Building::Module
     GALAXYHAVENGAMEPLAY_API double SpanCm(const FGHPartSpec& Spec);
     GALAXYHAVENGAMEPLAY_API bool ValidSpec(const FGHPartSpec& Spec);
     GALAXYHAVENGAMEPLAY_API FText MaterialName(uint8 Material);
-    GALAXYHAVENGAMEPLAY_API double CapacityKN(const FPiece& Part);
+    GALAXYHAVENGAMEPLAY_API double CapacityKN(const FPartGeometry& Part);
 
     inline uint8 EncodeRotation(int32 Turns) { return uint8(Turns%4 * 6 + Turns/4); }
     inline int32 DecodeRotation(uint8 Rotation) { return Rotation%6 * 4 + Rotation/6; }
     GALAXYHAVENGAMEPLAY_API FQuat Orientation(uint8 Rotation);
     inline FQuat PlacementRotation(int32 Turns, const FQuat& Twist) { return Orientation(EncodeRotation(Turns))*Twist; }
     GALAXYHAVENGAMEPLAY_API FQuat Orientation(const FPieceState& Part);
-    GALAXYHAVENGAMEPLAY_API FVector Extent(const FPiece& Part);
     GALAXYHAVENGAMEPLAY_API bool SetCenter(FPiece& Part, FVector LocalCenter);
 
     // 两个世界接点是平头的中心。支座法线只辅助定向，测量可超过单根毛坯长度。
@@ -56,7 +55,5 @@ namespace GH::Building::Module
 
     // 完整方材使用一个长方体。钻损后的碰撞、绘制和体积由剩余实体决定。
     GALAXYHAVENGAMEPLAY_API void Mesh(const FPartGeometry& Part, TArray<FVector>& Vertices, TArray<int32>& Indices);
-    GALAXYHAVENGAMEPLAY_API double VolumeCm3(const FPartGeometry& Part);
-    GALAXYHAVENGAMEPLAY_API FVector Centroid(const FPiece& Part);
     GALAXYHAVENGAMEPLAY_API bool Supports(const FPiece& Lower, const FPiece& Upper);
 }

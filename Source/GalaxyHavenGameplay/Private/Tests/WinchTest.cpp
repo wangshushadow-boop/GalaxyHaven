@@ -93,7 +93,7 @@ bool FGHWinchTest::RunTest(const FString&)
     RejectMove(TEXT("原挂点不能跟随新中心平移"),{Trimmed},Keep,{0});
     auto Notched = Door;
     if (!TestTrue(TEXT("截短后钻去尾端一角"),Module::Shorten(Notched,false,180.) &&
-        Notched.CutLocal(FVector(-10,0,90),22.) && Notched.Drill.Connected())) return false;
+        Notched.CutLocal(FVector(-10,0,90),22.) && Notched.Connected())) return false;
     RejectHit(TEXT("平端钻空的角不能绑定"),Notched,FVector(-9,0,90),Z);
     TestTrue(TEXT("同一端面剩余的材料允许绑定并按原料坐标记录"),
         MakeWinchPoint(Notched,FVector(7,0,90),Z,Edge) && HasWinchMaterial(Notched,Edge) &&

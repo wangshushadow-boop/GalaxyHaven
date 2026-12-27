@@ -104,8 +104,7 @@ namespace GH::Building
 
         uint64 Observe(const FPiece& P)
         {
-            if (P.Drill.Remaining != 1.f || !P.Drill.Boxes.IsEmpty() || P.ModuleDamage ||
-                !P.BrokenSupports.IsEmpty() || !P.BrokenFaces.IsEmpty()) return 0;
+            if (!P.Intact()) return 0;
             // 预览会反复使用同一编号。姿态、基准或规格变化以及缓存淘汰都分配新标记。
             auto& Shape = Shapes.AddUninitialized_GetRef(P.Id);
             const auto Pose = P.Pose();
@@ -121,23 +120,12 @@ namespace GH::Building
         namespace D = gametools::destruction;
         static double JointLimit(const FPiece& P, const FPiece& Q)
         {
-            Module::FContactGroups Groups;
-            Module::ContactGroups(Q,P,Groups);
-            // 一个连续面上的多个格点只计一次。先按实面分配接头强度，再按水平力臂限弯矩。
-            double Area = 0.;
-            FVector Contact = FVector::ZeroVector;
-            for (const auto& Group : Groups)
-            for (const auto& Face : Group)
-            {
-                if (Face.bBroken) continue;
-                Area += Face.Area;
-                Contact += Face.Center*Face.Area;
-            }
+            FVector Contact;
+            const double Area = Module::ContactArea(Q,P,Contact);
             if (Area <= 0.) return -1.;
-            Contact /= Area;
             const auto Arm = [&](const FPiece& Member)
             {
-                const auto Center = Member.Pose().TransformPosition(Module::Centroid(Member));
+                const auto Center = Member.Pose().TransformPosition(Member.LocalCentroid());
                 return (P.Floor.InverseTransformPosition(Center)-Contact).Size2D()*.01;
             };
             const double Lever = FMath::Max(Arm(P),Arm(Q));
@@ -178,7 +166,7 @@ namespace GH::Building
                         !FMath::IsFinite(Limit) || Limit < 0. || Limit >= 1.e12) return false;
                     Indices.Add(P.Id,FMember{I,Cache ? Cache->Observe(P) : 0});
                     Nodes.push_back({uint64(P.Id)});
-                    if (P.Contacts && P.Drill.Connected()) Anchors.push_back({uint64(P.Id),0});
+                    if (P.Anchored()) Anchors.push_back({uint64(P.Id),0});
                     Weights.push_back({uint64(P.Id),FMath::Max(uint64(1),Newton(Weight)),Newton(Limit)});
                 }
                 for (const auto& Node : Nodes)
