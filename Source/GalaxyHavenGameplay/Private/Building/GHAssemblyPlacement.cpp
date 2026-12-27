@@ -1,4 +1,5 @@
 #include "Building/GHBlueprintInternal.h"
+#include "Building/GHBlueprintLayout.h"
 #include "Building/GHModuleGround.h"
 #include "Building/GHModulePlacement.h"
 #include "Building/GHPartShape.h"
@@ -6,10 +7,10 @@
 namespace GH::Building::Blueprint
 {
     EPlacement FitAssembly(TConstArrayView<FPiece> Scene,const FHitResult& Hit,
-        const FBlueprintDesign& Source,FGHBuildRequest& R,FPiece& Anchor,FBlueprintDesign& Design,
+        const FPlacement& Source,FGHBuildRequest& R,FPiece& Anchor,TArray<FPiece>& Fitted,
         FVector& Contact, const FBuildingGrid* Grid, Module::FSnapGuide* Guide)
     {
-        if (!Source.CanPlace() || R.Turns>=24 || !R.Twist.IsNormalized()) return EPlacement::Invalid;
+        if ((!Source.Layout && !Source.Design.CanPlace()) || R.Turns>=24 || !R.Twist.IsNormalized()) return EPlacement::Invalid;
         const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
         if (Box)
         {
@@ -23,19 +24,26 @@ namespace GH::Building::Blueprint
         const auto Normal = Frame.UnrotateVector(Hit.ImpactNormal);
         int32 Pivot = 0;
         double Nearest = DBL_MAX;
-        Design = Source;
-        for (int32 I=0; I<Design.Parts.Num(); ++I)
+        const auto& Parts = Source.Design.Parts;
+        Fitted.Reset(Parts.Num());
+        for (int32 I=0; I<Parts.Num(); ++I)
         {
-            auto& P = Design.Parts[I];
-            Orient(P,FTransform::Identity,0,R.bMirror);
+            const auto& Item = Parts[I];
+            const auto* Cached = Source.Layout ? &Source.Layout->Members[I] : nullptr;
+            auto& P = Fitted.AddDefaulted_GetRef();
+            P.Kind = Item.Kind;
+            P.Spec = Item.Spec;
+            P.Id = Item.Id;
+            P.FloorId = Item.FloorId;
+            Orient(P,Cached ? Cached->Pose : Item.Pose(),0,Source.bMirror);
             P.Twist = (Spin*P.Twist).GetNormalized();
             if (!Module::SetCenter(P,Spin.RotateVector(FVector(P.LocalCm)+P.SubCm))) return EPlacement::Limit;
             // 选择最靠近接触平面的实体，整组在岩壁上也用同一个落点。
             const double Near = P.Pose().GetLocation().Dot(Normal)-
-                Module::Orientation(P).UnrotateVector(Normal).GetAbs().Dot(P.Extent());
+                Module::Orientation(P).UnrotateVector(Normal).GetAbs().Dot(Cached ? Cached->Half : P.Extent());
             if (Near < Nearest-.001) { Nearest = Near; Pivot = I; }
         }
-        auto Reference = Design.Parts[Pivot];
+        auto Reference = Fitted[Pivot];
         Reference.Id = Scene.Num() ? Scene.Last().Id+1 : 1;
         if (Box)
         {
@@ -54,8 +62,8 @@ namespace GH::Building::Blueprint
             Anchor.Floor = Reference.Floor;
             Contact = Anchor.Floor.GetLocation();
         }
-        const FVector Offset = FVector(Reference.LocalCm)+Reference.SubCm-Design.Parts[Pivot].Pose().GetLocation();
-        for (auto& P : Design.Parts)
+        const FVector Offset = FVector(Reference.LocalCm)+Reference.SubCm-Fitted[Pivot].Pose().GetLocation();
+        for (auto& P : Fitted)
             if (!Module::SetCenter(P,P.Pose().GetLocation()+Offset)) return EPlacement::Limit;
         R.ExpectedFloor = Anchor.Floor.GetLocation();
         R.LocalCm = Reference.LocalCm;

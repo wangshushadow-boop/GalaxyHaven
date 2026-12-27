@@ -1,4 +1,5 @@
 #include "Building/GHBlueprintComponent.h"
+#include "Building/GHBlueprintLayout.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
@@ -36,9 +37,10 @@ int32 UGHBlueprintComponent::UploadDesign(const FBlueprintDesign& Design, const 
 {
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     FPersonalDesign Candidate;
+    FBlueprintDesign Layout;
     if (GetOwner()->HasAuthority() || !State || !State->Structures().IsReady() || Next == MAX_int32 ||
         Design.Parts.Num() > Construction::MaxPieces || Ids.Num() > Construction::MaxPieces ||
-        !EncodeBlueprint(Design,Candidate.Encoded,&Candidate.Layout)) return 0;
+        !EncodeBlueprint(Design,Candidate.Encoded,&Layout)) return 0;
     if (Next > Last) CancelUpload(Next);
 
     // 只匹配设计本身。现场版本和选区不能缓存，也不能凭 CRC 认定两个设计相同。
@@ -48,7 +50,11 @@ int32 UGHBlueprintComponent::UploadDesign(const FBlueprintDesign& Design, const 
         Waiting = MoveTemp(Designs[Found]);
         Designs.RemoveAt(Found,1,EAllowShrinking::No);
     }
-    else Waiting = MoveTemp(Candidate);
+    else
+    {
+        Candidate.Layout = MakeShared<Blueprint::FLayout>(MoveTemp(Layout));
+        Waiting = MoveTemp(Candidate);
+    }
     PendingRefit = {Ids,BaseId,State->Structures().Revision(),State->Home().Revision()};
     Key.Invalidate();
     ++Next;
@@ -95,7 +101,6 @@ void UGHBlueprintComponent::ClientUploadProgress_Implementation(int32 Serial, in
     {
         // 零偏移只用于缓存缺失。原序号补传一次，沿用最初的现场版本。
         Waiting.Id.Invalidate();
-        Waiting.Footprint = 0;
         StartUpload();
     }
     else if (Offset == UploadOffset && Offset < Upload.Num()) SendUploadWindow();
@@ -204,19 +209,23 @@ void UGHBlueprintComponent::ClientRegistered_Implementation(int32 Serial,uint8 C
 void UGHBlueprintComponent::PublishDesign(FPersonalDesign&& Entry, FGuid Id)
 {
     // 最近用过的设计排在末尾。单份超过预算时只保留当前设计，切换后立即释放。
-    if (!Entry.Footprint)
+    const auto Footprint = [](const FPersonalDesign& D)
     {
-        Entry.Footprint = Entry.Encoded.GetAllocatedSize() + Entry.Layout.Parts.GetAllocatedSize() +
-            Entry.Layout.Groups.GetAllocatedSize();
-        for (const auto& P : Entry.Layout.Parts) Entry.Footprint += P.ExtraSupports.GetAllocatedSize();
-        for (const auto& G : Entry.Layout.Groups) Entry.Footprint += G.Members.GetAllocatedSize();
-    }
-    SIZE_T Used = Entry.Footprint;
+        return D.Encoded.GetAllocatedSize()+D.Layout->Bytes+D.Layout->SpatialBytes();
+    };
+    SIZE_T Used = Footprint(Entry);
     int32 First = Designs.Num();
-    while (First > 0 && Designs.Num()-First+1 < MaxCachedDesigns &&
-        Used + Designs[First-1].Footprint <= CacheBudget)
-        Used += Designs[--First].Footprint;
+    while (First > 0 && Designs.Num()-First+1 < MaxCachedDesigns)
+    {
+        const SIZE_T Bytes = Footprint(Designs[First-1]);
+        if (Used+Bytes > CacheBudget) break;
+        Used += Bytes;
+        --First;
+    }
     if (First) Designs.RemoveAt(0,First,EAllowShrinking::No);
+    Used -= Entry.Layout->SpatialBytes();
+    Entry.Layout->SpatialBudget = Used < CacheBudget ? CacheBudget-Used : 0;
+    if (Entry.Layout->SpatialBytes() > Entry.Layout->SpatialBudget) Entry.Layout->Nearby.Reset();
     Entry.Id = Key = Id;
     Designs.Add(MoveTemp(Entry));
 }

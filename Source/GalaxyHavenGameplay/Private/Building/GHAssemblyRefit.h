@@ -8,6 +8,6 @@ namespace GH::Building::Blueprint
     bool MayReanchor(const FPieceState& Old, const FPieceState& Moved);
 
     // 对照现场几何只改动有差异的拼装件。所有输入仍经现场选择与授权校验。
-    EPlacement PlanRefit(UWorld& World, const TArray<FPiece>& Parts, const FBlueprintDesign& Design,
+    EPlacement PlanRefit(UWorld& World, const TArray<FPiece>& Parts, const FPlacement& Placement,
         const TArray<int32>& Selected, int32 Base, int32 Revision, const TArray<int32>& Available, FConstructionPlan& Out);
 }

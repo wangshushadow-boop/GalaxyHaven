@@ -1,5 +1,5 @@
 #include "Building/GHAssemblyRefit.h"
-#include "Building/GHAssemblyGroups.h"
+#include "Building/GHBlueprintLayout.h"
 #include "Building/GHBuildingGrid.h"
 #include "Building/GHBuildingLoad.h"
 #include "Building/GHBuildValidation.h"
@@ -41,7 +41,7 @@ namespace GH::Building::Blueprint
         return !Moved.GroundModule() || Moved.Floor.Equals(Old.Floor);
     }
 
-    EPlacement PlanRefit(UWorld& World, const TArray<FPiece>& Parts, const FBlueprintDesign& Design,
+    EPlacement PlanRefit(UWorld& World, const TArray<FPiece>& Parts, const FPlacement& Placement,
         const TArray<int32>& Selected, int32 Base, int32 Revision, const TArray<int32>& Available, FConstructionPlan& Out)
     {
         if (Revision < 0 || Revision == MAX_int32 || Selected.Num() > Construction::MaxPieces)
@@ -60,8 +60,11 @@ namespace GH::Building::Blueprint
             const auto Capture = CaptureBlueprint(Parts,Selected,Base,Before,&Source,Grid);
             if (Capture != EPlacement::Ready) return Capture;
         }
-        auto Status = ValidateBlueprint(Design);
-        if (Status != EPlacement::Ready) return Status;
+        if (!Placement.Layout)
+        {
+            const auto Check = ValidateBlueprint(Placement.Design);
+            if (Check != EPlacement::Ready) return Check;
+        }
 
         // 抬起选区时只排除选中编号，外部实面仍可作为支座，无需复制现场。
         TMap<int32,int32> Original;
@@ -71,7 +74,7 @@ namespace GH::Building::Blueprint
         Anchor.Floor = First.Floor;
         if (!Original.Contains(First.FloorId)) Anchor.FloorId = First.FloorId;
         FConstructionPlan Plan;
-        Status = Expand(Parts,Design,Anchor,Plan,&Original,Grid);
+        auto Status = Expand(Parts,Placement,Anchor,Plan,&Original,Grid);
         if (Status != EPlacement::Ready) return Status;
         auto& Draft = Plan.BlueprintDraft;
 
@@ -228,7 +231,8 @@ namespace GH::Building::Blueprint
         }
 
         const auto Settings = Tuning(World);
-        if (!AssignGroups(Design,-(Revision+1),Draft)) return EPlacement::Invalid;
+        if (Placement.Layout) WritePaths(*Placement.Layout->Groups,-(Revision+1),Draft);
+        else if (!AssignGroups(Placement.Design,-(Revision+1),Draft)) return EPlacement::Invalid;
         for (auto& P : Draft)
         {
             const int32* Index = Original.Find(P.Id);

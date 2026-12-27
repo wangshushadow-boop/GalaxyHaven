@@ -58,7 +58,7 @@ namespace GH::Building
                 P.LocalCm.GetMin() < MIN_int32+1024 || P.LocalCm.GetMax() > MAX_int32-1024 ||
                 !P.Floor.IsValid() || !P.Floor.GetScale3D().Equals(FVector::OneVector,0.) ||
                 P.Floor.GetLocation().GetAbsMax() > MAX_int32-1024 ||
-                P.Pose().GetLocation().GetAbsMax() > MAX_int32-1024)
+                !Module::ValidCenter(P.Pose().GetLocation()))
                 return EPlacement::Invalid;
             if (P.FloorId && Design.Parts[P.FloorId-1].FloorId != P.FloorId) return EPlacement::Invalid;
             if ((!P.HostId && P.LinkId) || (!P.LinkId && !P.ExtraSupports.IsEmpty())) return EPlacement::Invalid;

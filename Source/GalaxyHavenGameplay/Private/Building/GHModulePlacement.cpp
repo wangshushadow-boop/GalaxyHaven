@@ -1,4 +1,6 @@
 #include "Building/GHModulePlacement.h"
+#include "Building/GHBlueprintLayout.h"
+#include "Building/GHBuildBaseline.h"
 #include "Building/GHBuildingGrid.h"
 #include "Building/GHModuleGround.h"
 #include "Building/GHBuildValidation.h"
@@ -124,7 +126,8 @@ namespace GH::Building::Module
     }
 
     void AutoLinkBatch(TConstArrayView<FPiece> Parts, TArrayView<FPiece> Added, const FBuildingGrid* Grid,
-        const TMap<int32,int32>* Excluded, const FPendingParts* Accepted)
+        const TMap<int32,int32>* Excluded, const FPendingParts* Accepted,
+        const Blueprint::FNeighborhood* Cached, TConstArrayView<FBox> Bounds)
     {
         if (Added.IsEmpty()) return;
         if (Added.Num() == 1 && !Excluded && !Accepted) return AutoLink(Parts,Added[0],{},Grid);
@@ -132,11 +135,11 @@ namespace GH::Building::Module
         // 组合范围外的旧件无需进入索引。索引顺序保持旧件在前、新件在后，与逐根放置一致。
         FBox Region(ForceInit);
         std::vector<Aabb> Boxes;
-        Boxes.reserve(Added.Num());
-        for (const auto& P : Added)
+        if (!Cached) Boxes.reserve(Added.Num());
+        for (int32 I = 0; I < Added.Num(); ++I)
         {
-            const auto Box = P.WorldBounds();
-            Boxes.push_back(ToAabb(Box));
+            const auto Box = Cached ? Bounds[I] : Added[I].WorldBounds();
+            if (!Cached) Boxes.push_back(ToAabb(Box));
             Region += Box;
         }
         Region = Region.ExpandBy(ContactToleranceCm);
@@ -149,18 +152,29 @@ namespace GH::Building::Module
             Existing.Add(&P);
             Boxes.push_back(ToAabb(Box));
         },Accepted);
-        std::rotate(Boxes.begin(),Boxes.begin()+Added.Num(),Boxes.end());
+        if (!Cached) std::rotate(Boxes.begin(),Boxes.begin()+Added.Num(),Boxes.end());
         const AabbIndex Index(MoveTemp(Boxes));
         std::vector<int32> Hits;
         TArray<const FPiece*,TInlineAllocator<8>> Nearby;
         for (int32 I = 0; I < Added.Num(); ++I)
         {
             // 只查当前位置之前的件，包围盒只筛候选。实际连接和排序仍由同一接面规则决定。
-            const int32 Before = Existing.Num()+I;
-            Index.find(Index[Before].expanded(ContactToleranceCm),Hits,Before);
+            const int32 Before = Existing.Num()+(Cached ? 0 : I);
+            const auto Query = (Cached ? ToAabb(Bounds[I]) : Index[Before]).expanded(ContactToleranceCm);
+            Index.find(Query,Hits,Before);
             Nearby.Reset();
             for (int32 J : Hits)
                 Nearby.Add(J < Existing.Num() ? Existing[J] : &Added[J-Existing.Num()]);
+#if WITH_DEV_AUTOMATION_TESTS
+            auto* Sample = Baseline::FSample::Current;
+            const int32 External = Sample ? int32(std::lower_bound(Hits.begin(),Hits.end(),Existing.Num())-Hits.begin()) : 0;
+#endif
+            if (Cached)
+                for (int32 J : Cached->Previous(I,Hits))
+                    if (Query.intersects(ToAabb(Bounds[J]))) Nearby.Add(&Added[J]);
+#if WITH_DEV_AUTOMATION_TESTS
+            if (Sample) Sample->LayoutPairs += Nearby.Num()-External;
+#endif
             LinkNearby(Added[I],Nearby);
         }
     }

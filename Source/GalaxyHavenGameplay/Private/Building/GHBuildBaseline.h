@@ -20,6 +20,8 @@ namespace GH::Building::Baseline
         double Start = 0.;
         double Contacts = 0., Structure = 0., Commit = 0., Copy = 0., Validate = 0., Install = 0.;
         int64 Copied = 0, Scanned = 0, Pairs = 0, OldPairs = 0, Nodes = 0, Edges = 0, Rounds = 0;
+        // 同一笔拖建累计布局构造、命中和内部候选对，缓存容量只取峰值。
+        int64 LayoutBuilds = 0, LayoutHits = 0, LayoutPairs = 0, LayoutBytes = 0;
         int32 Added = 0, Updated = 0, Retired = 0, Reused = 0, Skipped = 0, Shortage = 0, Risk = 0;
         uint32 PlanDigest = 0, Fracture = 0, BeforeStock = 0, AfterStock = 0;
 

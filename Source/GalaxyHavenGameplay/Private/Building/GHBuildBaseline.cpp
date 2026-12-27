@@ -96,15 +96,19 @@ namespace GH::Building::Baseline
     {
         if (Current != this) return;
         Current = nullptr;
+        FString Layout;
+        if (Action == int32(EGHBuildAction::Blueprint))
+            Layout = FString::Printf(TEXT(" layout_builds=%lld layout_hits=%lld layout_pairs=%lld layout_bytes=%lld"),
+                LayoutBuilds,LayoutHits,LayoutPairs,LayoutBytes);
         // 复制字节数只计构件本体，避免为了计数再遍历一次全部动态数组。
         UE_LOG(LogTemp,Display,TEXT("StockPerf sample phase=%s action=%d pattern=%d rev=%d result=%d world=%d elapsed_ms=%.6f ")
             TEXT("contacts_ms=%.6f structure_ms=%.6f commit_ms=%.6f copy_ms=%.6f copied=%lld copy_bytes=%lld ")
             TEXT("scanned=%lld pairs=%lld nodes=%lld edges=%lld rounds=%lld validate_ms=%.6f install_ms=%.6f old_pairs=%lld ")
-            TEXT("added=%d updated=%d retired=%d reused=%d skipped=%d shortage=%d risk=%d plan=%u fracture=%u before_stock=%u after_stock=%u"),
+            TEXT("added=%d updated=%d retired=%d reused=%d skipped=%d shortage=%d risk=%d plan=%u fracture=%u before_stock=%u after_stock=%u%s"),
             Phase,Action,Pattern,Revision,Result,World,Elapsed*1000.,
             Contacts*1000.,Structure*1000.,Commit*1000.,Copy*1000.,Copied,Copied*int64(sizeof(FPiece)),
             Scanned,Pairs,Nodes,Edges,Rounds,Validate*1000.,Install*1000.,OldPairs,
-            Added,Updated,Retired,Reused,Skipped,Shortage,Risk,PlanDigest,Fracture,BeforeStock,AfterStock);
+            Added,Updated,Retired,Reused,Skipped,Shortage,Risk,PlanDigest,Fracture,BeforeStock,AfterStock,*Layout);
     }
 
     FStage::FStage(double FSample::* Field)

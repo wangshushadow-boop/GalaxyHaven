@@ -6,6 +6,7 @@
 class AGHPlanetCharacter;
 
 namespace GH::Building { class FBuildingGrid; struct FPendingParts; }
+namespace GH::Building::Blueprint { struct FNeighborhood; }
 
 namespace GH::Building::Module
 {
@@ -34,7 +35,8 @@ namespace GH::Building::Module
     void AutoLink(TConstArrayView<FPiece> Parts, FPiece& Part, TConstArrayView<FPiece> Pending = {},
         const FBuildingGrid* Grid = nullptr);
     void AutoLinkBatch(TConstArrayView<FPiece> Parts, TArrayView<FPiece> Added, const FBuildingGrid* Grid = nullptr,
-        const TMap<int32,int32>* Excluded = nullptr, const FPendingParts* Accepted = nullptr);
+        const TMap<int32,int32>* Excluded = nullptr, const FPendingParts* Accepted = nullptr,
+        const Blueprint::FNeighborhood* Cached = nullptr, TConstArrayView<FBox> Bounds = {});
     void AlignHeading(const FPiece& Anchor, FPiece& Part);
     EPlacement AlignFace(const FPiece& Host, FVector Point, FVector Normal, int32 Turns, FPiece& Part,
         FIntPoint FaceOffset, FQuat Twist, bool bFreeAlign, bool bManualRotation, FVector* Contact, FSnapGuide* Guide);

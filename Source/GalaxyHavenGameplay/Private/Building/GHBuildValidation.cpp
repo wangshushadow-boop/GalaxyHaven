@@ -1,4 +1,5 @@
 #include "Building/GHBuildValidation.h"
+#include "Building/GHBlueprintLayout.h"
 #include "Building/GHBuildingGrid.h"
 #include "Building/GHSupportIndex.h"
 #include "Building/GHPartShape.h"
@@ -32,10 +33,10 @@ namespace GH::Building::Validation
         return Projected.GetExtent().Equals(A.Extent(),Tolerance);
     }
 
-    static Aabb CenterBox(const FPiece& P)
+    static Aabb CenterBox(const FPiece& P, FVector Origin = FVector::ZeroVector)
     {
-        const auto Center = Axes(P.Pose().GetLocation());
-        return Aabb{Center,Center}.expanded(Module::ContactToleranceCm);
+        const auto Center = P.Pose().GetLocation();
+        return ToAabb(FBox(Center,Center).ExpandBy(Module::ContactToleranceCm).ShiftBy(-Origin));
     }
 
     static AabbIndex IndexCenters(TConstArrayView<FPiece> Parts)
@@ -48,9 +49,10 @@ namespace GH::Building::Validation
 
     // 中心索引只筛候选，旋转、尺寸和位置的判定与普通放置完全一致。
     static int32 MatchIndex(const FPiece& P, TConstArrayView<FPiece> Parts,
-        const AabbIndex& Index, std::vector<int32>& Hits, int32 Self = INDEX_NONE)
+        const AabbIndex& Index, std::vector<int32>& Hits, int32 Self = INDEX_NONE,
+        FVector Origin = FVector::ZeroVector)
     {
-        if (Self == INDEX_NONE) Index.find(CenterBox(P),Hits);
+        if (Self == INDEX_NONE) Index.find(CenterBox(P,Origin),Hits);
         else Index.find(Index[Self],Hits,Self);
         for (int32 I : Hits)
             if (IsDuplicate(P,Parts[I])) return I;
@@ -58,16 +60,30 @@ namespace GH::Building::Validation
     }
 
     TArray<const FPiece*> MatchExisting(TConstArrayView<FPiece> Existing, TConstArrayView<FPiece> Added,
-        const FBuildingGrid* Grid, const FPendingParts* Accepted)
+        const FBuildingGrid* Grid, const FPendingParts* Accepted, const Blueprint::FNeighborhood* Cached)
     {
         TArray<const FPiece*> Matches;
         Matches.Init(nullptr,Added.Num());
         if ((Existing.IsEmpty() && !Accepted) || Added.IsEmpty()) return Matches;
-        const auto Index = IndexCenters(Added);
-        std::vector<int32> Hits;
-        FBuildingGrid::Visit(Grid,Existing,ToBox(Index.region()),[&](const FPiece& P)
+        std::optional<AabbIndex> Centers;
+        FVector Origin = FVector::ZeroVector;
+        FBox Region(ForceInit);
+        if (Cached)
         {
-            const int32 I = MatchIndex(P,Added,Index,Hits);
+            Origin = Added[0].Pose().GetLocation();
+            for (const auto& P : Added) Region += P.Pose().GetLocation();
+            Region = Region.ExpandBy(Module::ContactToleranceCm);
+        }
+        else
+        {
+            Centers.emplace(IndexCenters(Added));
+            Region = ToBox(Centers->region());
+        }
+        const auto& Index = Cached ? Cached->Index : *Centers;
+        std::vector<int32> Hits;
+        FBuildingGrid::Visit(Grid,Existing,Region,[&](const FPiece& P)
+        {
+            const int32 I = MatchIndex(P,Added,Index,Hits,INDEX_NONE,Origin);
             if (I != INDEX_NONE && !Matches[I]) Matches[I] = &P;
         },Accepted);
         return Matches;

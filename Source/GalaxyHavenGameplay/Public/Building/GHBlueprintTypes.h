@@ -34,6 +34,24 @@ namespace GH::Building
         TArray<FAssemblyGroup> Groups;
     };
 
+    namespace Blueprint
+    {
+        struct FLayout;
+
+        // 只在本次施工期间借用设计。对齐后的成员和拖建偏移不写回原稿。
+        struct FPlacement
+        {
+            const FBlueprintDesign& Design;
+            TConstArrayView<FPiece> Fitted;
+            FLayout* const Layout;
+            FVector Shift = FVector::ZeroVector;
+            bool bMirror = false;
+
+            FPlacement(const FBlueprintDesign& Source) : Design(Source), Layout(nullptr) {}
+            explicit FPlacement(FLayout& Prepared);
+        };
+    }
+
     // 可选的现场下标按设计编号排列，现场数组变更后不可复用。
     GALAXYHAVENGAMEPLAY_API EPlacement CaptureBlueprint(const TArray<FPiece>& WorldParts,
         TConstArrayView<int32> Ids, int32 BaseId, FBlueprintDesign& Out, TArray<int32>* OutIndices = nullptr,
@@ -41,7 +59,7 @@ namespace GH::Building
     GALAXYHAVENGAMEPLAY_API EPlacement ValidateBlueprint(const FBlueprintDesign& Design);
     // 单组只检查位置和结构。通过后再整组选料并计费。
     GALAXYHAVENGAMEPLAY_API EPlacement PlanBlueprint(const UWorld& World, const TArray<FPiece>& Parts,
-        const FBlueprintDesign& Design, const FPiece& Anchor, FConstructionPlan& Out,
+        const Blueprint::FPlacement& Placement, const FPiece& Anchor, FConstructionPlan& Out,
         const FBuildingGrid* Grid = nullptr, const FPendingParts* Accepted = nullptr);
     // 登记时可接收本次编码的纯几何副本，作为本地预览缓存。
     GALAXYHAVENGAMEPLAY_API bool EncodeBlueprint(const FBlueprintDesign& Design, TArray<uint8>& Data,

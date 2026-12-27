@@ -60,6 +60,13 @@ def _summary(rows):
     elapsed = [row["elapsed_ms"] for row in rows]
     result = dict(n=len(rows), first_ms=elapsed[0], median_ms=median(elapsed), max_ms=max(elapsed))
     for key in rows[0]:
+        # 首次构造可能只发生一次。累计次数和候选对，避免分位数漏掉冷启动。
+        if key == "layout_bytes":
+            result["peak_layout_bytes"] = max(row[key] for row in rows)
+            continue
+        if key.startswith("layout_"):
+            result["total_" + key] = sum(row[key] for row in rows)
+            continue
         values = sorted(row[key] for row in rows)
         label = "p95_ms" if key == "elapsed_ms" else "p95_" + key
         result[label] = values[math.ceil(.95*len(values))-1]
@@ -111,6 +118,8 @@ def _network(logs, case, with_rpc):
             if phase != "reply":
                 fields += (" contacts_ms structure_ms commit_ms copy_ms copied copy_bytes scanned pairs "
                            "nodes edges rounds validate_ms install_ms old_pairs")
+            if " layout_builds=" in line:
+                fields += " layout_builds layout_hits layout_pairs layout_bytes"
             samples[group].append(_fields(line, fields))
             if phase == "authority" and role == "Server":
                 op = tags | _fields(line, "added updated retired reused skipped shortage risk plan fracture before_stock after_stock")

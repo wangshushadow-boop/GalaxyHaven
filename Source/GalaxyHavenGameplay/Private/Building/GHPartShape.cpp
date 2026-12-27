@@ -72,7 +72,7 @@ namespace GH::Building::Module
 
     bool SetCenter(FPiece& Part, FVector LocalCenter)
     {
-        if (LocalCenter.ContainsNaN() || LocalCenter.GetAbsMax() > MAX_int32-1024.) return false;
+        if (!ValidCenter(LocalCenter)) return false;
         Part.LocalCm = FIntVector(FMath::RoundToInt(LocalCenter.X),FMath::RoundToInt(LocalCenter.Y),
             FMath::RoundToInt(LocalCenter.Z));
         Part.SubCm = LocalCenter-FVector(Part.LocalCm);

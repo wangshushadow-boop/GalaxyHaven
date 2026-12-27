@@ -36,6 +36,10 @@ namespace GH::Building::Module
     GALAXYHAVENGAMEPLAY_API FQuat Orientation(uint8 Rotation);
     inline FQuat PlacementRotation(int32 Turns, const FQuat& Twist) { return Orientation(EncodeRotation(Turns))*Twist; }
     GALAXYHAVENGAMEPLAY_API FQuat Orientation(const FPieceState& Part);
+    inline bool ValidCenter(FVector Center)
+    {
+        return !Center.ContainsNaN() && Center.GetAbsMax() <= MAX_int32-1024.;
+    }
     GALAXYHAVENGAMEPLAY_API bool SetCenter(FPiece& Part, FVector LocalCenter);
 
     // 两个世界接点是平头的中心。支座法线只辅助定向，测量可超过单根毛坯长度。

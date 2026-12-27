@@ -6,6 +6,7 @@
 #include "GHBlueprintComponent.generated.h"
 
 struct FGHStockPayment;
+namespace GH::Building::Blueprint { struct FLayout; }
 
 // 缓存归当前控制器。只有最近一次经专服确认的设计和现场选区可用于施工。
 UCLASS()
@@ -50,9 +51,8 @@ private:
     struct FPersonalDesign
     {
         FGuid Id;
-        GH::Building::FBlueprintDesign Layout;
+        TSharedPtr<GH::Building::Blueprint::FLayout> Layout;
         TArray<uint8> Encoded; // 仅客户端保留，用于逐字节匹配和缓存失效后的补传。
-        SIZE_T Footprint = 0;
     };
     void PublishDesign(FPersonalDesign&& Entry, FGuid Id);
     void StartUpload();
