@@ -1,6 +1,5 @@
 #include "Building/GHBuildingGrid.h"
 #include "Building/GHModuleGround.h"
-#include "Building/GHStockSolid.h"
 
 namespace GH::Building
 {
@@ -70,7 +69,7 @@ namespace GH::Building
             FRange Next;
             if (P.Fixed() && P.Kind == EPart::Module)
             {
-                auto Box = Module::Solid::Bounds(P.Spec).TransformBy(P.Pose());
+                auto Box = P.WorldBounds();
                 // 斜放的方材在重力坐标系下的底面中心可能落在世界包围盒之外。
                 if (P.GroundModule()) Box += Module::GroundOrigin(P);
                 Next = {GridCell(Box.Min),GridCell(Box.Max)};

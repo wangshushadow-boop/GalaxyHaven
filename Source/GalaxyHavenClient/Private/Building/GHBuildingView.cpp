@@ -45,7 +45,7 @@ namespace GH::Building
     }
 
     // 预览只画棱线，跳过共面三角形之间的对角线。
-    void FBuildingView::VisitEdges(const FPiece& Piece, TFunctionRef<void(FVector,FVector)> Draw)
+    void FBuildingView::VisitEdges(const FPartGeometry& Piece, TFunctionRef<void(FVector,FVector)> Draw)
     {
         TArray<FVector> Vertices;
         TArray<int32> Indices;
@@ -71,7 +71,7 @@ namespace GH::Building
         for (const auto& Edge : Edges) Draw(Vertices[Edge.Key.X],Vertices[Edge.Key.Y]);
     }
 
-    static FDynamicMesh3 MakeMesh(const FPiece& Part, TOptional<EOutline> Preview, const AGHBuildingDebris* Group = nullptr)
+    static FDynamicMesh3 MakeMesh(const FPartGeometry& Part, TOptional<EOutline> Preview, const AGHBuildingDebris* Group = nullptr)
     {
         FDynamicMesh3 Mesh;
         const auto Quad = [&](FVector P, FVector E, int32 Axis, int32 Sign, FColor Tint, const FTransform* Frame)
@@ -149,7 +149,7 @@ namespace GH::Building
                 *Preview == EOutline::FragileBlock ? FColor(255,128,35) :
                 *Preview == EOutline::Ready ? FColor(87,255,186) :
                 *Preview == EOutline::Cut ? FColor(255,183,54) : FColor(255,91,65);
-            const auto Outline = [&](const FPiece& Piece, const FTransform* Frame)
+            const auto Outline = [&](const FPartGeometry& Piece, const FTransform* Frame)
             {
                 FBuildingView::VisitEdges(Piece,[&](FVector A,FVector B)
                 {
@@ -166,7 +166,7 @@ namespace GH::Building
             if (Group)
             {
                 for (const auto& Member : Group->GetMembers())
-                    Outline(Member.Piece(), &Member.Relative);
+                    Outline(Member, &Member.Relative);
             }
             else Outline(Part, nullptr);
             return Mesh;
@@ -204,7 +204,7 @@ namespace GH::Building
         return Mesh;
     }
 
-    FDynamicMesh3 FBuildingView::BodyMesh(const FPiece& Piece)
+    FDynamicMesh3 FBuildingView::BodyMesh(const FPartGeometry& Piece)
     {
         return MakeMesh(Piece, {});
     }
@@ -246,12 +246,11 @@ namespace GH::Building
         for (const auto& Member : Group.GetMembers())
         {
             if (Member.Drill.Remaining <= 0.f) continue;
-            const FPiece Piece = Member.Piece();
             auto* Visual = MakeVisual(Group, Material);
             Visual->ComponentTags.Add(VisualTag);
             Visual->SetupAttachment(Root);
             Visual->SetRelativeTransform(Member.Relative);
-            Visual->SetMesh(BodyMesh(Piece));
+            Visual->SetMesh(BodyMesh(Member));
             Visual->RegisterComponent();
         }
     }
@@ -373,9 +372,9 @@ namespace GH::Building
         };
         for (auto* Owner : TActorRange<AGHPlanetCharacter>(Scene.GetWorld()))
         {
-            if (!Owner->GetWinch().A.Id) continue;
+            if (!Owner->WinchTool().State().A.Id) continue;
             FVector A, B;
-            const int32 Count = Owner->GetWinchPoints(A, B);
+            const int32 Count = Owner->WinchTool().GetPoints(A, B);
             if (Count < 1) continue;
             Draw(Anchors, NumAnchors, EOutline::Anchor, FTransform(A));
             if (Count < 2) continue;

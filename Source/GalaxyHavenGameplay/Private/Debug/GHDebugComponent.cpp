@@ -114,13 +114,7 @@ int32 UGHDebugComponent::Submit(const TArray<FGHDebugChange>& Changes, int32 Bas
     Batch.Request = ++Sequence;
     Batch.Base = Base == INDEX_NONE ? Tuning()->Revision(Id) : Base;
     Batch.Changes = Changes;
-    if (bLocal)
-    {
-        auto Reply = Tuning()->Apply(Batch, true);
-        Reply.Session = Session;
-        Reply.Request = Batch.Request;
-        ClientReply_Implementation(Reply);
-    }
+    if (bLocal) ClientReply_Implementation(Tuning()->Apply(Batch, true));
     else ServerApply(Batch);
     return Batch.Request;
 }

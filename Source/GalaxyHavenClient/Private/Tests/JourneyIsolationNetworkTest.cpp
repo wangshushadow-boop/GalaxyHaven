@@ -105,7 +105,7 @@ namespace GH::JourneyIsolation
             const auto Finish = [&]()
             {
                 UE_LOG(LogTemp, Display, TEXT("NetworkJourneyIsolation OK driver=%d hp=60 order=%d origin=%d instance=%d"),
-                    bDriver, State.OrderId, Origin, Instance);
+                    bDriver, State.Order.Id, Origin, Instance);
                 return true;
             };
             auto* Beast = State.Camp->Beast.Get();
@@ -120,37 +120,39 @@ namespace GH::JourneyIsolation
             switch (Step)
             {
             case EStep::Observe:
-                if (State.OrderId || State.Order != EGHOrder::Idle || Bag.Quantity(Inventory::Wood) != InitialWood ||
-                    Bag.Quantity(Inventory::Plank) != InitialPlanks || State.Balance || State.PendingLoot)
+                if (State.Order.Id || State.Order.Stage != EGHOrder::Idle || Bag.Quantity(Inventory::Wood) != InitialWood ||
+                    Bag.Quantity(Inventory::Plank) != InitialPlanks || State.Wallet.Balance || State.Loot.Pending)
                     return Fail(TEXT("旁观者账目异常"));
                 if (!Instance || Beast->Health() != 60 || Moves.Current() != EGHMotion::Idle) return false;
                 return bCharged ? Finish() : Fail(TEXT("未观察到远端蓄力"));
             case EStep::Hunt:
                 if (!Approach.Ready(*Local,*Beast)) return false;
-                Pending = Journey->Send(A::Start);
+                Pending = Journey->SendDefinition(A::StartRecipe, 2001);
+                if (!Pending) return Fail(TEXT("未能提交锯木工单"));
                 Step = EStep::Start;
                 return false;
             case EStep::Start:
-                if (State.Order != EGHOrder::Running || State.OrderId != 1 ||
+                if (Reply.Action != A::StartRecipe || Reply.DefinitionId != 2001 ||
+                    State.Order.Stage != EGHOrder::Running || State.Order.Id != 1 ||
                     Bag.Quantity(Inventory::Wood) != InitialWood-2) return Fail(TEXT("开工状态错误"));
                 // 按实际完工时点安排蓄力，为网络往返和满蓄留出余量。
-                if (State.EndTime-World->GetGameState()->GetServerWorldTimeSeconds() > 2.2) return false;
+                if (State.Order.EndTime-World->GetGameState()->GetServerWorldTimeSeconds() > 2.2) return false;
                 Origin = Pending = Journey->Send(A::Charge, 0, Beast);
                 Step = EStep::Press;
                 return false;
             case EStep::Press:
-                if (State.Order != EGHOrder::Running || Reply.Motion.PressId != Origin)
+                if (State.Order.Stage != EGHOrder::Running || Reply.Motion.PressId != Origin)
                     return Fail(TEXT("未在完工前确认按压"));
                 Held = Journey->LastRequest();
                 Held.Action = A::ReleaseCharge;
-                Held.ChargeId = Origin;
+                Held.Motion.ChargeId = Origin;
                 ++Held.Id;
                 Step = EStep::WaitReady;
                 return false;
             case EStep::WaitReady:
-                if (State.Order != EGHOrder::Ready || Moves.ChargePercent() < 100) return false;
+                if (State.Order.Stage != EGHOrder::Ready || Moves.ChargePercent() < 100) return false;
                 if (State.Revision != Held.Journal+1 || Held.Inventory != Bag.Revision ||
-                    Held.Layout != Bag.Layout.Version || Held.Encounter != Beast->Encounter() || Frame.PressId != Origin)
+                    Held.Layout != Bag.Layout.Version || Held.Motion.Encounter != Beast->Encounter() || Frame.PressId != Origin)
                     return Fail(TEXT("完工交错期间除日志外的状态发生变化"));
                 // 复用完工前封存的请求，避免 Send 再取最新日志而漏测旧版本。
                 Journey->ServerAct(Held);
@@ -173,23 +175,23 @@ namespace GH::JourneyIsolation
                 Collect.Journal = State.Revision;
                 Collect.Inventory = Bag.Revision;
                 Collect.Layout = Bag.Layout.Version;
-                Collect.OrderId = State.OrderId;
-                Collect.OrderStage = State.Order;
+                Collect.OrderId = State.Order.Id;
+                Collect.OrderStage = State.Order.Stage;
                 Journey->ServerAct(Collect);
                 Pending = Collect.Id;
                 Step = EStep::Verify;
                 return false;
             }
             case EStep::Verify:
-                if (State.Order != EGHOrder::Collected || State.OrderId != 1 || Beast->Health() != 60 ||
+                if (State.Order.Stage != EGHOrder::Collected || State.Order.Id != 1 || Beast->Health() != 60 ||
                     Bag.Quantity(Inventory::Plank) != InitialPlanks+1 || Bag.Quantity(Inventory::Wood) != InitialWood-2)
                     return Fail(TEXT("领取或伤害结算异常"));
                 // 新按压仍锁定同一只训练兽。用不同请求号分别检查旧按压和非法目录字段。
                 Held.Action = A::Charge;
                 Held.Id = Reply.Id + 1;
-                Held.ChargeId = 0;
+                Held.Motion.ChargeId = 0;
                 Held.Journal = State.Revision;
-                Held.OrderStage = State.Order;
+                Held.OrderStage = State.Order.Stage;
                 Held.Inventory = Bag.Revision;
                 Held.Layout = Bag.Layout.Version;
                 SecondPress = Pending = Held.Id;
@@ -199,14 +201,14 @@ namespace GH::JourneyIsolation
             case EStep::SecondPress:
                 if (Reply.Motion.PressId != SecondPress) return Fail(TEXT("未建立新按压"));
                 Held.Action = A::ReleaseCharge;
-                Held.ChargeId = Origin;
+                Held.Motion.ChargeId = Origin;
                 Pending = ++Held.Id;
                 Journey->ServerAct(Held);
                 Step = EStep::WrongPress;
                 return false;
             case EStep::WrongPress:
                 if (Reply.Motion.PressId != SecondPress) return Fail(TEXT("旧号清除了新按压"));
-                Held.ChargeId = SecondPress;
+                Held.Motion.ChargeId = SecondPress;
                 Held.DefinitionId = 1004;
                 Pending = ++Held.Id;
                 Journey->ServerAct(Held);

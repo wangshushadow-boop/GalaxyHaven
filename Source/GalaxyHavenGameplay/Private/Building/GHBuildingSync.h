@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
-#include "Galaxy/GHGalaxyGameState.h"
+#include "Building/GHBuildingState.h"
 #include "GHBuildingSync.generated.h"
 
 struct FGHBuildingPage
@@ -50,6 +50,18 @@ namespace GH::Building
 
         EPage Append(const FGHBuildingPage& Page);
     };
+
+    // 收到一页不代表已安装整版。连接按回执确认，只有装入新版才重新核对碰撞。
+    enum class EReceive { Waiting, Rejected, Ignored, Applied };
+    struct FPageResult
+    {
+        EReceive Status;
+        int32 AppliedRevision;
+    };
+
+#if WITH_DEV_AUTOMATION_TESTS
+    void TraceBuildingState(TConstArrayView<FGHPlacedPart> Parts, int32 Revision);
+#endif
 
     enum class EAck { More, Complete, Snapshot, Failed };
     struct FDelivery

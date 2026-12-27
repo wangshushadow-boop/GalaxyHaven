@@ -1,6 +1,6 @@
 #include "Combat/GHMeleeContact.h"
 #include "Combat/GHHitProfile.h"
-#include "Action/GHActions.h"
+#include "Action/GHActionRules.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Combat/GHWeaponProfiles.h"
 #include "Debug/GHDebug.h"

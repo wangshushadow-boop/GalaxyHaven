@@ -18,7 +18,7 @@
 namespace GH::ItemVariantTest
 {
     using Pack::EEntry;
-    constexpr uint8 Practice = 128;
+    constexpr EEntry Practice = EEntry(128);
     constexpr EEntry Helmet = EEntry(129);
     enum class EStep { Meet, Wear, Variant, Press, Swap, Second, Late, Cancel, Return, Strike, Stale };
 
@@ -47,11 +47,11 @@ namespace GH::ItemVariantTest
             return true;
         }
 
-        static bool Blade(const AGHPlanetCharacter& Pawn, uint8 Entry)
+        static bool Blade(const AGHPlanetCharacter& Pawn, EEntry Entry)
         {
             const auto* Model = Pawn.FindComponentByTag<UMeshComponent>(TEXT("KnightSword"));
             const bool bPractice = Entry == Practice;
-            return Pawn.Hands().HeldEntry() == Entry && Pawn.HeldItem() == EGHHeldItem::Sword &&
+            return Pawn.Hands().HeldEntry() == uint8(Entry) && Pawn.HeldItem() == EGHHeldItem::Sword &&
                 Model && Model->IsVisible() && Model->GetAttachSocketName() == TEXT("hand_r") &&
                 Model->ComponentHasTag(bPractice ? TEXT("WeaponVisual_PracticeSword") : TEXT("WeaponVisual_KnightSword")) &&
                 FMath::IsNearlyEqual(Model->GetRelativeScale3D().X, 1.32 * (bPractice ? .82 : 1.), .001);
@@ -59,7 +59,7 @@ namespace GH::ItemVariantTest
 
         static bool IsStrike(const FGHActionFrame& Frame)
         {
-            return Frame.Motion == EGHMotion::Strike && Frame.bSword && Frame.WeaponEntry == Practice &&
+            return Frame.Motion == EGHMotion::Strike && Frame.bSword && Frame.WeaponEntry == uint8(Practice) &&
                 Frame.Combo == 1 && Frame.BeginMs == 110 && Frame.EndMs == 230;
         }
 
@@ -68,17 +68,17 @@ namespace GH::ItemVariantTest
         {
             if (Step == EStep::Variant && Blade(Peer, Practice))
             {
-                Local.Equip(EGHHeldItem::Bow);
+                Local.Hands().EquipEntry(EEntry::Bow);
                 Step = EStep::Swap;
             }
-            else if (Step == EStep::Swap && Blade(Peer, uint8(EEntry::Sword)))
+            else if (Step == EStep::Swap && Blade(Peer, EEntry::Sword))
             {
-                Local.Equip(EGHHeldItem::Shovel);
+                Local.Hands().EquipEntry(EEntry::Fill);
                 Step = EStep::Return;
             }
             else if (Step == EStep::Return && Blade(Peer, Practice))
             {
-                Local.Equip(EGHHeldItem::Drill);
+                Local.Hands().EquipEntry(EEntry::Tunnel);
                 Step = EStep::Strike;
             }
             else if (Step == EStep::Strike && IsStrike(Peer.Actions().AuthorityFrame())) return Finish();
@@ -95,7 +95,7 @@ namespace GH::ItemVariantTest
             auto* Journey = PC ? PC->FindComponentByClass<UGHJourney>() : nullptr;
             auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
             if (!Game || !Local || !Journey || !Bag || !Local->GetPlayerState() || World->GetNetMode() != NM_Client ||
-                !Game->GetItemCatalogVersion() || !Bag->GetSnapshot().Revision) return false;
+                !Game->Catalogs().ItemVersion() || !Bag->GetSnapshot().Revision) return false;
             AGHPlanetCharacter* Peer = nullptr;
             for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
                 if (Other->GetLocalRole() == ROLE_SimulatedProxy && Other->GetPlayerState()) { Peer = Other; break; }
@@ -104,7 +104,7 @@ namespace GH::ItemVariantTest
             if (Step == EStep::Meet)
             {
                 Version = Pack::ItemCatalogVersion();
-                if (Version != Game->GetItemCatalogVersion() || !Layout.Has(EEntry(Practice)) || !Layout.Has(Helmet))
+                if (Version != Game->Catalogs().ItemVersion() || !Layout.Has(Practice) || !Layout.Has(Helmet))
                     return Fail(TEXT("目录版本或初始物品不一致"));
                 bDriver = Local->GetPlayerState()->GetPlayerId() < Peer->GetPlayerState()->GetPlayerId();
                 if (!Local->GetCharacterMovement()->IsMovingOnGround() || !Pair.Ready(*Local, *Peer, bDriver)) return false;
@@ -134,7 +134,7 @@ namespace GH::ItemVariantTest
                 if (Layout.Version != BagVersion + 1 || !HelmetInstance ||
                     Layout.Slots[Pack::Cells].InstanceId != HelmetInstance || Layout.Slots[HelmetIndex].Item() != EEntry::Helmet)
                     return Fail(TEXT("错误槽位被接受或替换丢失实例"));
-                Local->EquipEntry(Practice);
+                Local->Hands().EquipEntry(Practice);
                 Step = EStep::Variant;
                 break;
             case EStep::Variant:
@@ -144,11 +144,11 @@ namespace GH::ItemVariantTest
                 break;
             case EStep::Press:
                 if (!First || Reply.Motion.PressId != First) return Fail(TEXT("练习剑按压未建立"));
-                Local->Equip(EGHHeldItem::Sword);
+                Local->Hands().EquipEntry(EEntry::Sword);
                 Step = EStep::Swap;
                 break;
             case EStep::Swap:
-                if (Peer->HeldItem() != EGHHeldItem::Shovel || !Blade(*Local, uint8(EEntry::Sword))) return false;
+                if (Peer->HeldItem() != EGHHeldItem::Shovel || !Blade(*Local, EEntry::Sword)) return false;
                 Pending = Second = Journey->Send(EGHAction::Charge);
                 Step = EStep::Second;
                 break;
@@ -165,7 +165,7 @@ namespace GH::ItemVariantTest
                 break;
             case EStep::Cancel:
                 if (Reply.Result != EGHResult::Success || Reply.Motion.PressId) return Fail(TEXT("取消新剑按压失败"));
-                Local->EquipEntry(Practice);
+                Local->Hands().EquipEntry(Practice);
                 Step = EStep::Return;
                 break;
             case EStep::Return:
@@ -180,8 +180,8 @@ namespace GH::ItemVariantTest
                     return Fail(TEXT("实际出手身份或窗口错误"));
                 auto Stale = Journey->LastRequest();
                 Stale.Action = EGHAction::Charge;
-                Stale.ChargeId = 0;
-                Stale.PressEntry = uint8(EEntry::Sword);
+                Stale.Motion.ChargeId = 0;
+                Stale.Motion.PressEntry = uint8(EEntry::Sword);
                 Pending = ++Stale.Id;
                 Journey->ServerAct(Stale);
                 Step = EStep::Stale;

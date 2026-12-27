@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHBuildingReplica.h"
+#include "Building/GHBuildingWire.h"
 #include "Misc/AutomationTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBuildingSyncTest, "GalaxyHaven.GameTools.BuildingPages",
@@ -49,10 +50,18 @@ bool FGHBuildingSyncTest::RunTest(const FString&)
         TArray<FGHPlacedPart> Rods;
         auto& Rod = Rods.AddDefaulted_GetRef();
         Rod.Id = Rod.FloorId = Rod.Revision = 1;
-        Rod.Kind = uint8(EPart::Module);
+        Rod.Kind = EPart::Module;
         Rod.Spec.Shape = EGHShape::Rod2;
         Rod.Spec.Material = 1;
+        Rod.Spec.Finish = 1;
+        Rod.Spec.StartCm = .125;
+        Rod.Spec.EndCm = 187.5;
         Rod.Twist = FQuat(FVector::RightVector,1.5*UE_DOUBLE_PI);
+        const auto Batch = EncodeBuildings(INDEX_NONE,1,Rods,{});
+        FInbox Received;
+        TestTrue(TEXT("同步包完整保留材质、表面处理及两端截短位置"),Batch->Packets.Num() == 1 &&
+            DecodeBuildings(Received,INDEX_NONE,1,Batch->Packets[0].Bytes,{}) == EPage::Complete &&
+            Received.Records.Num() == 1 && Received.Records[0].Spec == Rod.Spec);
         FGHBuildingPage Rotated;
         Rotated.Revision = 1;
         int32 Offset = 0, Word = 0;
@@ -60,6 +69,9 @@ bool FGHBuildingSyncTest::RunTest(const FString&)
         auto& Q = Rotated.Records[0].Twist;
         Q = FQuat(-Q.X,-Q.Y,-Q.Z,FMath::Sqrt(1.-Q.Y*Q.Y));
         TestTrue(TEXT("横杆网络重建等价旋转"), FInbox().Append(Rotated) == EPage::Complete);
+        auto BadLength = Rotated;
+        BadLength.Records[0].Spec.EndCm += .5;
+        TestTrue(TEXT("篡改截短位置导致摘要不匹配"), FInbox().Append(BadLength) == EPage::Invalid);
         Q = FQuat::Identity;
         TestTrue(TEXT("错误旋转拒收"), FInbox().Append(Rotated) == EPage::Invalid);
     }
@@ -74,7 +86,7 @@ bool FGHBuildingSyncTest::RunTest(const FString&)
         auto& Part = Outgoing.AddDefaulted_GetRef();
         Part.Revision = Part.Id = I + 1;
         Part.FloorId = I == Count - 1 ? 1 : Part.Id;
-        Part.Kind = uint8(EPart::Module);
+        Part.Kind = EPart::Module;
         Part.Spec.Shape = EGHShape::Cube;
         Part.Spec.Material = 1;
         Part.LocalCm.Z = 10;

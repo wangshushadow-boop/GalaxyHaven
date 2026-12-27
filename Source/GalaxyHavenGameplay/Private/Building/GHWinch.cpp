@@ -1,5 +1,6 @@
 #include "Building/GHWinch.h"
 #include "Building/GHStockSolid.h"
+#include <gametools/math/spring.hpp>
 
 namespace
 {
@@ -26,12 +27,11 @@ namespace GH::Building
 
     double WinchTension(double Stretch, double Rate, double InvMass, double MaxForce)
     {
-        if (Stretch <= 0 || MaxForce <= 0 || InvMass < 0 || !FMath::IsFinite(Stretch) ||
-            !FMath::IsFinite(Rate) || !FMath::IsFinite(InvMass) || !FMath::IsFinite(MaxForce)) return 0;
-        // 角频率 7/s，临界阻尼。两端固定时按卷筒等效质量加载，轻小残片额外限制相对加速度。
+        if (InvMass < 0 || !FMath::IsFinite(InvMass) || !FMath::IsFinite(MaxForce)) return 0.;
+        // 固定端按卷筒等效质量加载，轻小残片限制相对加速度。力的单位为千克·厘米/秒²。
         const double Mass = InvMass > 0 ? 1. / InvMass : 260.;
         const double Limit = InvMass > 0 ? FMath::Min(MaxForce, Mass * 2800.) : MaxForce;
-        return FMath::Clamp(Mass * (49. * Stretch + 14. * Rate), 0., Limit);
+        return gametools::math::critical_tension(Stretch, Rate, Mass, 7., Limit);
     }
 
     bool HasWinchMaterial(const FPiece& Part, const FGHWinchPoint& Point)

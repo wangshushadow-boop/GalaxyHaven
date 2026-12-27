@@ -14,14 +14,24 @@ namespace GH::Building
         return Module::Footing(*this,Index);
     }
 
-    TArray<FBoxPart> FPiece::CollisionBoxes() const
+    FBox FPartGeometry::LocalBox(int32 Index) const
     {
-        if (Kind != EPart::Module) return {};
-        if (!Drill.Edited()) return Module::Boxes(*this);
-        TArray<FBoxPart> Remainder;
-        Remainder.Reserve(Drill.Boxes.Num());
-        for (const auto& Box : Drill.Boxes) Remainder.Add(FBoxPart{Box.GetCenter(),Box.GetExtent()});
-        return Remainder;
+        return Drill.Edited() ? Drill.Boxes[Index] : Module::Solid::Bounds(Spec);
+    }
+
+    double FPartGeometry::LocalDistanceSquared(const FVector& Point, bool bCollision) const
+    {
+        if (Point.ContainsNaN()) return DBL_MAX;
+        double Best = DBL_MAX;
+        for (int32 I = 0; I < BoxCount(); ++I)
+        {
+            auto Box = LocalBox(I);
+            if (!Box.IsValid || Box.ContainsNaN() || Box.GetSize().GetMin() < 0.) continue;
+            if (bCollision) Box = FBox::BuildAABB(Box.GetCenter(),Box.GetExtent());
+            Best = FMath::Min(Best,Box.ComputeSquaredDistanceToPoint(Point));
+            if (Best == 0.) break;
+        }
+        return Best;
     }
 
     FVector FPiece::Extent() const
@@ -29,9 +39,25 @@ namespace GH::Building
         return Kind == EPart::Module ? Module::Extent(*this) : FVector::ZeroVector;
     }
 
-    FTransform FPiece::Pose() const
+    FBox FPiece::WorldBounds() const
     {
-        return Module::Pose(*this);
+        const FBox Local = Kind == EPart::Module ? Module::Solid::Bounds(Spec)
+                                                 : FBox(FVector::ZeroVector,FVector::ZeroVector);
+        return Local.TransformBy(Pose());
+    }
+
+    FTransform FPieceState::Pose() const
+    {
+        return {Floor.GetRotation()*Module::Orientation(*this),
+                Floor.TransformPosition(FVector(LocalCm)+SubCm)};
+    }
+
+    bool Geometry::WithinDistanceSquared(const FPiece& Part, FVector Center, double Limit, bool bCollision)
+    {
+        const FVector Local = Part.Pose().InverseTransformPosition(Center);
+        if (Part.Drill.Edited() && Module::Solid::Bounds(Part.Spec).ComputeSquaredDistanceToPoint(Local) > Limit)
+            return false;
+        return Part.BoxCount() && Part.LocalDistanceSquared(Local,bCollision) <= Limit;
     }
 
     bool Geometry::BlastHits(const FPiece& Part, FVector Center, double Radius)
@@ -39,10 +65,7 @@ namespace GH::Building
         const double Limit = Radius*Radius;
         if (!Part.Fixed() || Part.Kind != EPart::Module || !Module::ValidSpec(Part.Spec) ||
             Center.ContainsNaN() || Radius <= 0. || !FMath::IsFinite(Limit)) return false;
-        const FVector Local = Part.Pose().InverseTransformPosition(Center);
-        const auto Bounds = Module::Solid::Bounds(Part.Spec);
-        if (Bounds.ComputeSquaredDistanceToPoint(Local) > Limit) return false;
-        return Module::Solid::DistanceSquared(Part,Local) <= Limit;
+        return WithinDistanceSquared(Part,Center,Limit,false);
     }
 
     EPlacement PlanBlast(const TArray<FPiece>& Pieces, FVector Center, double Radius, FStructureEdit& Edit)

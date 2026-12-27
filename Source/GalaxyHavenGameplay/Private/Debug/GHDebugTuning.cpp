@@ -85,7 +85,6 @@ void UGHDebugTuning::Initialize(FSubsystemCollectionBase& Collection)
         bLoadFailed = true;
         UE_LOG(LogTemp, Warning, TEXT("DefaultTuning.ini 无效，整份忽略。%s"), *Error);
     }
-    for (const auto& Pair : Project) FromProject[uint16(Pair.Key)] = true;
 }
 
 void UGHDebugTuning::SetBaseline(EGHParam Id, double Value)
@@ -130,11 +129,7 @@ FString UGHDebugTuning::ValidateRules(TConstArrayView<double> Candidate, const T
         return TEXT("野兽须在丢失距离内发现和攻击，搜索和巡游不得越过领地");
     if (V(P::WildMin) > V(P::WildMax) || V(P::WildSpeedLow) > V(P::WildSpeedHigh))
         return TEXT("野兽数量或巡游速度下限高于上限");
-    for (TConstSetBitIterator<> It(Seen); It; ++It)
-    {
-        const auto Id = P(It.GetIndex());
-        if (auto Error = GH::Melee::Validate(Candidate, Id, World); !Error.IsEmpty()) return Error;
-    }
+    if (auto Error = GH::Melee::Validate(Candidate, Seen, World); !Error.IsEmpty()) return Error;
     return GH::Journey::Validate(Candidate, Seen, World);
 }
 
@@ -172,11 +167,10 @@ FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, boo
             return Reject(TEXT("Invalid"), TEXT("未知或重复的参数"));
         Seen[Change.Index] = true;
         const auto& Item = Def(Change.Id());
-        if (FCString::Strcmp(First.Domain, Item.Domain) || FCString::Strcmp(First.Policy, Item.Policy))
+        if (!First.SameGroup(Item))
             return Reject(TEXT("Invalid"), TEXT("一次只能提交同一领域和生效时机的参数"));
         const double Value = Change.Reset ? Defaults[Change.Index] : Change.Value;
-        if (!FMath::IsFinite(Change.Value) || (!Change.Reset && (Value < Item.Min || Value > Item.Max ||
-            (Item.Integer && FMath::FloorToDouble(Value) != Value))))
+        if (Change.Reset ? !FMath::IsFinite(Change.Value) : !Item.Accepts(Value))
             return Reject(TEXT("Invalid"), FString::Printf(TEXT("%s 的类型或范围不符"), Item.Key));
         Candidate[Change.Index] = Value;
         if (Value != Values[Change.Index] || (Change.Reset && Overridden[Change.Index]))
@@ -191,7 +185,7 @@ FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, boo
         if (!State) return Reject(TEXT("Invalid"), TEXT("尚未取得建筑状态，无法复核"));
         TOptional<GH::Building::FLoadRules> Rules;
         if (bLoadChanged) Rules.Emplace(Candidate[uint16(P::CapacityScale)]);
-        auto Error = State->CheckBuildRules(Rules, Dirty.Contains(P::WoodMaxHP), Dirty.Contains(P::StoneMaxHP));
+        auto Error = State->Structures().CheckRules(Rules, Dirty.Contains(P::WoodMaxHP), Dirty.Contains(P::StoneMaxHP));
         if (!Error.IsEmpty()) return Reject(TEXT("Invalid"), MoveTemp(Error));
     }
     if (!Dirty.IsEmpty() && Reply.Revision == MAX_int32)
@@ -203,13 +197,18 @@ FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, boo
     if (bPreview || Dirty.IsEmpty()) return Reply;
 
     Values = MoveTemp(Candidate);
-    ++Reply.Revision;
-    for (const auto& Item : Definitions())
-        if (!FCString::Strcmp(First.Domain, Item.Domain)) Revisions[uint16(Item.Id)] = Reply.Revision;
     for (const auto Id : Dirty) Overridden[uint16(Id)] = Get(Id) != Baseline(Id);
-    for (const auto Id : Dirty) Changed.Broadcast(Id);
+    PublishDomain(First, ++Reply.Revision, Dirty);
     return Reply;
 #endif
+}
+
+void UGHDebugTuning::PublishDomain(const GH::Debug::FDef& First, int32 Version, TConstArrayView<EGHParam> Dirty)
+{
+    // 同一领域的不同生效时机共用版本。值和版本全部就位后再通知。
+    for (const auto& Item : GH::Debug::Definitions())
+        if (First.SameDomain(Item)) Revisions[uint16(Item.Id)] = Version;
+    for (const auto Id : Dirty) Changed.Broadcast(Id);
 }
 
 FGHDebugSnapshot UGHDebugTuning::Snapshot(int32 Session) const
@@ -282,14 +281,13 @@ bool UGHDebugTuning::ReceivePatch(int32 Version, TConstArrayView<FGHDebugChange>
     const int32 Previous = Revision(Id);
     if (Version <= Previous) return true;
     if (Version != Previous+1) return false;
-    const auto& Domain = Def(Id);
+    const auto& First = Def(Id);
     for (const auto& Entry : Changes)
     {
         if (Entry.Id() >= P::Count || !FMath::IsFinite(Entry.Value)) return false;
         const auto& D = Def(Entry.Id());
-        if (D.Local() || FCString::Strcmp(Domain.Domain,D.Domain)) return false;
+        if (D.Local() || !First.SameDomain(D)) return false;
     }
-    // 整个领域先切换版本再通知，回调不会读到半批新值。
     TArray<P> Dirty;
     for (const auto& Entry : Changes)
     {
@@ -297,8 +295,6 @@ bool UGHDebugTuning::ReceivePatch(int32 Version, TConstArrayView<FGHDebugChange>
         Values[Entry.Index] = Entry.Value;
         Overridden[Entry.Index] = !Entry.Reset;
     }
-    for (const auto& D : Definitions())
-        if (!FCString::Strcmp(Domain.Domain,D.Domain)) Revisions[uint16(D.Id)] = Version;
-    for (const auto Key : Dirty) Changed.Broadcast(Key);
+    PublishDomain(First, Version, Dirty);
     return true;
 }

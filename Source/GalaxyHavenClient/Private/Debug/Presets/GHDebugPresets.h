@@ -11,8 +11,7 @@ namespace GH::Debug::Presets
     bool Decode(const FString& Json, UGHDebugTuning& Store, bool bWriter, FGroups& Out, FString& Error);
     bool Validate(const FGroups& Groups, UGHDebugTuning& Store, bool bWriter, FString& Error);
     FString Describe(const FGroups& Groups, const UGHDebugTuning& Store);
-    bool SameGroup(EGHParam A, EGHParam B);
-    bool NeedsReview(EGHParam Id);
+    FGHDebugBatch& GroupFor(FGroups& Groups, const UGHDebugTuning& Store, EGHParam Id);
 
     // 只接受 Presets 目录下的单个名称，窗口关闭即停止检查。
     class FFile

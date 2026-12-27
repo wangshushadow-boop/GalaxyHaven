@@ -3,6 +3,7 @@
 #include "Building/GHBuildValidation.h"
 #include "Building/GHConstructionInternal.h"
 #include "Building/GHPartShape.h"
+#include "Building/GHStockSelection.h"
 #include "Engine/World.h"
 
 namespace GH::Building::Blueprint
@@ -28,9 +29,9 @@ namespace GH::Building::Blueprint
         }
     }
 
-    bool MayReanchor(const FPiece& Old, const FPiece& Moved)
+    bool MayReanchor(const FPieceState& Old, const FPieceState& Moved)
     {
-        if (!Old.Fixed() || Old.Id != Moved.Id || Old.GroundModule() == Moved.GroundModule() ||
+        if (Old.bRemoved || Old.GroupId || Old.Id != Moved.Id || Old.GroundModule() == Moved.GroundModule() ||
             Old.Spec != Moved.Spec || Old.Drill != Moved.Drill || Old.ModuleDamage != Moved.ModuleDamage ||
             !Old.BrokenSupports.IsEmpty() || !Old.BrokenFaces.IsEmpty() ||
             Old.Pose().Equals(Moved.Pose(),1.e-6)) return false;
@@ -43,56 +44,62 @@ namespace GH::Building::Blueprint
     {
         if (Revision < 0 || Revision == MAX_int32 || Selected.Num() > Construction::MaxPieces)
             return EPlacement::Limit;
-        FBlueprintDesign Before;
-        TArray<FPiece> Source;
-        auto Status = CaptureBlueprint(Parts,Selected,Base,Before,Source);
-        if (Status != EPlacement::Ready) return Status;
-        Status = ValidateBlueprint(Design);
+        TArray<int32> Source;
+        {
+            FBlueprintDesign Before;
+            const auto Capture = CaptureBlueprint(Parts,Selected,Base,Before,&Source);
+            if (Capture != EPlacement::Ready) return Capture;
+        }
+        auto Status = ValidateBlueprint(Design);
         if (Status != EPlacement::Ready) return Status;
 
-        const TSet<int32> Selection(Selected);
-        auto Anchor = Source[0];
-        Anchor.Id = 0;
-        if (Selection.Contains(Anchor.FloorId)) Anchor.FloorId = 0;
+        // 抬起选区时只排除选中编号，外部实面仍可作为支座，无需复制现场。
         TMap<int32,int32> Original;
+        for (int32 Index : Source) Original.Add(Parts[Index].Id,Index);
+        const auto& First = Parts[Source[0]];
+        FPiece Anchor;
+        Anchor.Floor = First.Floor;
+        if (!Original.Contains(First.FloorId)) Anchor.FloorId = First.FloorId;
+        FConstructionPlan Plan;
+        Status = Expand(Parts,Design,Anchor,Plan,&Original);
+        if (Status != EPlacement::Ready) return Status;
+        auto& Draft = Plan.BlueprintDraft;
+
         TMultiMap<FIntVector,int32> At;
-        auto Environment = Parts;
         for (int32 I = 0; I < Parts.Num(); ++I)
         {
             const auto& P = Parts[I];
-            // 抬起整个选区后，外部实面也能提供坐标基准。只有选中项能复用或被撤下。
-            if (P.GroundModule() || Selection.Contains(P.Id)) Original.Add(P.Id,I);
-            if (!Selection.Contains(P.Id)) continue;
-            At.Add(PositionKey(P),I);
-            Environment[I].bRemoved = true;
+            if (Original.Contains(P.Id)) At.Add(PositionKey(P),I);
+            else if (P.GroundModule()) Original.Add(P.Id,I);
         }
-        FConstructionPlan Plan;
-        Status = Expand(Environment,Design,Anchor,Plan,true);
-        if (Status != EPlacement::Ready) return Status;
-        Plan.Added.Reset();
 
+        // 展开时已校验并连续分配临时编号，按设计下标记录最终编号即可。
+        const int32 FirstId = Draft[0].Id;
+        TArray<int32> Remap;
+        Remap.SetNumZeroed(Draft.Num());
+        TSet<int32> Matched;
         // 整组平移时，即便新位置恰好是相邻同规格件的旧位置，损伤和 ID 也应随原件移动。
-        TMap<int32,int32> Remap;
-        TSet<int32> Kept, Matched;
-        for (int32 I = 0; I < Plan.Built.Num(); ++I)
+        if (Source.Num() == Draft.Num())
         {
-            const auto& P = Plan.Built[I];
-            if (Source.Num() == Plan.Built.Num() && P.Spec == Source[I].Spec)
+            for (int32 I = 0; I < Draft.Num(); ++I)
             {
-                Remap.Add(P.Id,Source[I].Id);
-                Matched.Add(Source[I].Id);
+                const auto& Old = Parts[Source[I]];
+                if (Draft[I].Spec != Old.Spec) continue;
+                Remap[I] = Old.Id;
+                Matched.Add(Old.Id);
             }
         }
-        for (const auto& P : Plan.Built)
+        for (const auto& P : Draft)
         {
-            if (Remap.Contains(P.Id)) continue;
+            auto& Id = Remap[P.Id-FirstId];
+            if (Id) continue;
             const auto Position = PositionKey(P);
             for (auto It = At.CreateConstKeyIterator(Position); It; ++It)
             {
                 const auto& Old = Parts[It.Value()];
                 if (Matched.Contains(Old.Id) || P.Spec != Old.Spec || !Old.Pose().Equals(P.Pose(),1.e-6)) continue;
                 Matched.Add(Old.Id);
-                Remap.Add(P.Id,Old.Id);
+                Id = Old.Id;
                 break;
             }
         }
@@ -101,74 +108,65 @@ namespace GH::Building::Blueprint
         TMap<FStockKey,TArray<int32>> Reusable;
         for (int32 I = Source.Num()-1; I >= 0; --I)
         {
-            const auto& P = Source[I];
+            const auto& P = Parts[Source[I]];
             if (!Matched.Contains(P.Id)) Reusable.FindOrAdd(FStockKey{P.Spec}).Add(P.Id);
         }
         int32 Last = Parts.Last().Id;
-        for (const auto& P : Plan.Built)
+        for (const auto& P : Draft)
         {
-            if (Remap.Contains(P.Id)) continue;
+            auto& Id = Remap[P.Id-FirstId];
+            if (Id) continue;
             auto* Same = Reusable.Find(FStockKey{P.Spec});
             if (Same && !Same->IsEmpty())
             {
-                const int32 Id = Same->Pop(EAllowShrinking::No);
+                Id = Same->Pop(EAllowShrinking::No);
                 Matched.Add(Id);
-                Remap.Add(P.Id,Id);
             }
-            else
-            {
-                if (Last == MAX_int32) return EPlacement::Limit;
-                Remap.Add(P.Id,++Last);
-            }
+            else Id = ++Last;
         }
 
         TSet<int32> Retiring;
-        TArray<int32> Vacated;
-        for (const auto& P : Source)
+        for (int32 Index : Source)
         {
+            const auto& P = Parts[Index];
             if (Matched.Contains(P.Id)) continue;
             const auto Removal = CheckDismantle(World,P);
             if (Removal != EPlacement::Ready) return Removal;
             if (P.ModuleDamage || P.Drill.Edited() || !P.BrokenSupports.IsEmpty() ||
                 !P.BrokenFaces.IsEmpty()) return EPlacement::Conflict;
             Retiring.Add(P.Id);
-            Plan.Retired.Add(Original.FindChecked(P.Id));
+            Plan.Retired.Add(Index);
             if (!Plan.Cost.Refund(P)) return EPlacement::Invalid;
         }
         Plan.Retired.Sort();
-        Vacated = Plan.Retired;
+        auto Vacated = Plan.Retired;
         for (const auto& P : Parts)
             if (P.Fixed() && !Retiring.Contains(P.Id) && Retiring.Contains(P.FloorId))
                 return EPlacement::Conflict;
 
         TSet<int32> Moving, Lifted;
-        for (auto& P : Plan.Built)
+        const auto Resolve = [&](int32& Id)
         {
-            P.Id = Remap.FindChecked(P.Id);
-            for (auto* Id : {&P.HostId,&P.LinkId,&P.FloorId})
-                if (const auto* Value = Remap.Find(*Id)) *Id = *Value;
-            for (auto& Id : P.ExtraSupports)
-                if (const auto* Value = Remap.Find(Id)) Id = *Value;
+            if (Id >= FirstId && Remap.IsValidIndex(Id-FirstId)) Id = Remap[Id-FirstId];
+        };
+        for (auto& P : Draft)
+        {
+            for (auto* Id : {&P.Id,&P.HostId,&P.LinkId,&P.FloorId}) Resolve(*Id);
+            for (auto& Id : P.ExtraSupports) Resolve(Id);
             const int32* Index = Original.Find(P.Id);
-            const auto Target = P.Pose();
             if (!Index)
             {
                 // 新成员可能挂到另一个旧地脚，用该地脚原有的坐标系表达同一世界姿态。
                 const int32* Root = Original.Find(P.FloorId);
-                if (Root && !P.Floor.Equals(Parts[*Root].Floor))
-                {
-                    P.Floor = Parts[*Root].Floor;
-                    P.Twist = (P.Floor.GetRotation().Inverse()*Target.GetRotation()).GetNormalized();
-                    if (!Module::SetCenter(P,P.Floor.InverseTransformPosition(Target.GetLocation())))
-                        return EPlacement::Limit;
-                }
+                if (Root && !P.Floor.Equals(Parts[*Root].Floor) && !RebaseDraft(P,Parts[*Root].Floor))
+                    return EPlacement::Limit;
                 continue;
             }
             const auto& Old = Parts[*Index];
+            const auto Target = P.Pose();
             if (Target.Equals(Old.Pose(),1.e-6))
             {
                 P = Old;
-                Kept.Add(P.Id);
                 continue;
             }
             const auto CanMove = CheckDismantle(World,Old);
@@ -215,17 +213,18 @@ namespace GH::Building::Blueprint
         }
 
         const auto Settings = Tuning(World);
-        AssignGroups(Design,-(Revision+1),Plan.Built);
-        for (auto& P : Plan.Built)
+        AssignGroups(Design,-(Revision+1),Draft);
+        for (auto& P : Draft)
         {
-            if (Kept.Contains(P.Id))
+            const int32* Index = Original.Find(P.Id);
+            if (Index && !Moving.Contains(P.Id))
             {
-                if (P.AssemblyPath != Parts[Original.FindChecked(P.Id)].AssemblyPath) Plan.Kept.Add(P);
+                if (P.AssemblyPath != Parts[*Index].AssemblyPath) Plan.Kept.Add(P);
                 continue;
             }
-            Status = Validation::CheckSpace(World,Parts,P,Settings,P.bSnappedRoot,0,Vacated);
+            Status = Validation::CheckSpace(World,Parts,P,Settings,Vacated);
             if (Status != EPlacement::Ready) return Status;
-            if (Original.Contains(P.Id)) Plan.Updated.Add(P);
+            if (Index) Plan.Updated.Add(P);
             else Plan.Added.Add(P);
         }
         if (!Plan.Added.IsEmpty() || !Plan.Updated.IsEmpty())
@@ -235,11 +234,11 @@ namespace GH::Building::Blueprint
             Check.Retired = MoveTemp(Vacated);
             Check.Added = Plan.Updated;
             Check.Added.Append(Plan.Added);
-            Status = Construction::CheckStructure(Parts,Check,Settings,LoadRules(World));
+            Status = Construction::CheckStructure(Parts,Check,LoadRules(World));
             if (Status == EPlacement::Overload)
             {
                 Out.Problem = Check.Problem;
-                Out.Skipped = MoveTemp(Plan.Built);
+                Out.Skipped = MoveTemp(Draft);
                 Out.RecordSkip(Status);
             }
             if (Status != EPlacement::Ready) return Status;
@@ -252,10 +251,11 @@ namespace GH::Building::Blueprint
         if (!Plan.Added.IsEmpty())
         {
             // 现场增补的成员和复制用同一选料器，退还的原料不折抵本次成品消耗。
-            auto Remaining = Available;
-            if (!Stock::ReserveGroup(Remaining,Plan.Added,Plan.Cost)) return EPlacement::Shortage;
+            Stock::FGroupQuote Quote;
+            if (!Quote.Plan(Available,Plan.Added,Plan.Cost)) return EPlacement::Shortage;
+            Quote.Apply(Plan.Added);
             int32 I = 0;
-            for (auto& P : Plan.Built)
+            for (auto& P : Draft)
                 if (Plan.Added.IsValidIndex(I) && P.Id == Plan.Added[I].Id) P.Spec = Plan.Added[I++].Spec;
         }
         Out = MoveTemp(Plan);

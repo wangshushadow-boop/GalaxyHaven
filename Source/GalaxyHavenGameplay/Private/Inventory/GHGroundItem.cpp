@@ -1,10 +1,8 @@
 #include "Inventory/GHGroundItem.h"
 #include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Components/StaticMeshComponent.h"
-#include "Engine/StaticMesh.h"
+#include "Components/SceneComponent.h"
 #include "Engine/World.h"
-#include "Materials/MaterialInstanceDynamic.h"
 #include "Net/UnrealNetwork.h"
 
 AGHGroundItem::AGHGroundItem()
@@ -47,26 +45,4 @@ bool AGHGroundItem::InReach(const AGHPlanetCharacter& Character) const
     if (FVector::DistSquared(Start,GetActorLocation()) > FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::PickupReach))) return false;
     return !GetWorld()->LineTraceTestByChannel(Start,GetActorLocation(),ECC_Visibility,
         FCollisionQueryParams(SCENE_QUERY_STAT(PickUpItem),false,&Character));
-}
-
-void AGHGroundItem::BeginPlay()
-{
-    Super::BeginPlay();
-    if (GetNetMode() == NM_DedicatedServer) return;
-    auto* Cube = LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube"));
-    if (!Cube) return;
-    const auto Add = [&](FVector Size, FColor Tint)
-    {
-        auto* Part = NewObject<UStaticMeshComponent>(this);
-        Part->SetStaticMesh(Cube);
-        Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Part->SetupAttachment(GetRootComponent());
-        Part->SetRelativeScale3D(Size/100.);
-        if (auto* Mat = Part->CreateDynamicMaterialInstance(0))
-            Mat->SetVectorParameterValue(TEXT("Color"),FLinearColor(Tint));
-        Part->RegisterComponent();
-    };
-    Add({29,32,27},FColor(27,73,91));
-    Add({30,6,28},FColor(44,247,225));
-    Add({6,33,28},FColor(245,186,75));
 }

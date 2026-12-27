@@ -3,6 +3,7 @@
 #include "Building/GHBlueprintInternal.h"
 #include "Building/GHBlueprintTransfer.h"
 #include "Building/GHConstruction.h"
+#include "Building/GHStockSelection.h"
 #include "Building/GHAssemblyRefit.h"
 #include "Building/GHModuleGround.h"
 #include "Building/GHPartShape.h"
@@ -52,7 +53,7 @@ void UGHBlueprintComponent::Accept(int32 Serial,const TArray<uint8>& Bytes)
     }
     else
     {
-        if (Length<=0 || !DecodeBlueprint(TArray<uint8>(Bytes.GetData(),Length),Entry.Layout))
+        if (Length<=0 || !DecodeBlueprint(MakeArrayView(Bytes).Left(Length),Entry.Layout))
             return Reject(EPlacement::Invalid);
         if (Entry.Layout.Parts.Num()>Construction::MaxPieces) return Reject(EPlacement::Limit);
     }
@@ -60,14 +61,13 @@ void UGHBlueprintComponent::Accept(int32 Serial,const TArray<uint8>& Bytes)
     if (Count)
     {
         const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (!State || State->GetBuildRevision()!=Revision || State->GetTerrainRevision()!=Terrain)
+        if (!State || State->Structures().Revision()!=Revision || State->Home().Revision()!=Terrain)
             return Reject(EPlacement::Stale);
         Reader.Seek(Length);
         Source = {{},Base,Revision,Terrain};
         for (int32 I=0; I<Count; ++I) Reader << Source.Ids.AddDefaulted_GetRef();
         FBlueprintDesign Actual;
-        TArray<FPiece> Original;
-        const auto Check = CaptureBlueprint(State->GetHomePieces(),Source.Ids,Base,Actual,Original);
+        const auto Check = CaptureBlueprint(State->Structures().Pieces(),Source.Ids,Base,Actual);
         if (Check!=EPlacement::Ready) return Reject(Check);
     }
     if (Cached != INDEX_NONE)
@@ -130,7 +130,7 @@ namespace
 
 EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bool bMirror,
     FConstructionPlan& Out,FGHBuildRequest& R,FVector EndAim,FIntPoint FaceOffset,
-    FQuat Twist,bool bFreeAlign,EGHBuildPattern Pattern,int32 Layers) const
+    FQuat Twist,bool bFreeAlign,EGHBuildPattern Pattern,int32 Layers,FGHStockPayment* Payment) const
 {
     Out = {};
     R = {};
@@ -138,7 +138,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     const auto* Pawn = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
     const auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!Pawn || !Bag || !State || !State->IsBuildingReady() || !Key.IsValid() || Designs.IsEmpty())
+    if (!Pawn || !Bag || !State || !State->Structures().IsReady() || !Key.IsValid() || Designs.IsEmpty())
         return EPlacement::Stale;
     const auto& Current = Designs.Last().Layout;
     R.FaceOffset = FaceOffset;
@@ -149,8 +149,8 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     R.BlueprintId=Key;
     R.InventoryRevision=Bag->GetSnapshot().Revision;
     CapturePlacementVersions(R,*State,*GetWorld());
-    const auto& Parts = State->GetHomePieces();
-    const auto Area = Pawn->GetBuildArea();
+    const auto& Parts = State->Structures().Pieces();
+    const auto Area = Pawn->Construction().GetBuildArea();
     if (Refit.Ids.Num())
     {
         if (Refit.Revision!=R.Revision || Refit.Terrain!=R.TerrainRevision) return EPlacement::Stale;
@@ -169,13 +169,12 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
             if (Selected.Contains(P.Id) && TooFar(P)) return EPlacement::TooFar;
         if (Out.Added.ContainsByPredicate(TooFar) || Out.Updated.ContainsByPredicate(TooFar))
             return EPlacement::TooFar;
-        auto Check = Bag->GetSnapshot();
-        return !Out.Cost.HasCharge() || Check.PlanConstruction(Out.Cost) ? EPlacement::Ready : EPlacement::Shortage;
+        return Out.Cost.HasCharge() ? Construction::PaymentStatus(Bag->PrepareConstruction(Out.Cost,Payment)) : EPlacement::Ready;
     }
 
     FHitResult Hit;
     // 每组只检查放置接点。展开后的零件由 PlanBlueprint 检查碰撞和支撑。
-    const auto Ray = Pawn->TracePlacement(Eye,Aim,Hit,bFreeAlign);
+    const auto Ray = Pawn->Construction().TracePlacement(Eye,Aim,Hit,bFreeAlign);
     if (Ray!=EPlacement::Ready && (!Hit.bBlockingHit || PC->HasAuthority())) return Ray;
     R.Eye=Eye;
     R.Aim=Aim;
@@ -190,7 +189,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     FBlueprintDesign Design;
     FPiece Anchor;
     FVector Contact;
-    auto PlacementResult = Blueprint::FitAssembly(Parts,Hit,Current,R,Anchor,Design,Contact,State->GetBuildingGrid(),
+    auto PlacementResult = Blueprint::FitAssembly(Parts,Hit,Current,R,Anchor,Design,Contact,State->Structures().Grid(),
         PC->HasAuthority() ? nullptr : &Out.Snap);
     if (PlacementResult!=EPlacement::Ready)
     {
@@ -217,9 +216,13 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         ShowRejected(FVector::ZeroVector);
         return PlacementResult;
     }
-    auto Remaining = Bag->GetSnapshot().Stock;
+    TConstArrayView<int32> Remaining = Bag->GetSnapshot().Stock;
+    GH::Stock::FGroupQuote Quote;
+    GH::Stock::FCounts Reserved;
     // 首组直接读取现场。只有后续组合需要前面已通过的成员，现场前缀始终不变。
     TArray<FPiece> Staged;
+    FBlueprintDesign Shifted;
+    FPiece Seat = Anchor;
     EPlacement Failure = EPlacement::NoChange;
     for (int32 I=0; I<Locations.Num(); ++I)
     {
@@ -231,23 +234,23 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
             continue;
         }
         FConstructionPlan Unit;
-        FBlueprintDesign Shifted;
-        FPiece Seat = Anchor;
+        const bool bShift = Seat.Id && !Locations[I].IsZero();
         if (!Seat.Id)
             Seat.Floor.SetLocation(Anchor.Floor.TransformPosition(Locations[I]));
-        else if (!Locations[I].IsZero())
+        else if (bShift)
         {
-            Shifted = Design;
-            for (auto& P : Shifted.Parts)
-                if (!Module::SetCenter(P,P.Pose().GetLocation()+Locations[I]))
+            // 每组从原始位置计算绝对偏移，复用同一份分组和构件数组。
+            if (Shifted.Parts.IsEmpty()) Shifted = Design;
+            for (int32 J=0; J<Shifted.Parts.Num(); ++J)
+                if (!Module::SetCenter(Shifted.Parts[J],Design.Parts[J].Pose().GetLocation()+Locations[I]))
                 {
                     ShowRejected(Locations[I]);
                     return EPlacement::Limit;
                 }
         }
         const auto& Scene = Staged.IsEmpty() ? Parts : Staged;
-        const auto& Layout = Shifted.Parts.IsEmpty() ? Design : Shifted;
-        PlacementResult=PlanBlueprint(*GetWorld(),Scene,Layout,Seat,Unit,State->GetBuildingGrid());
+        const auto& Layout = bShift ? Shifted : Design;
+        PlacementResult=PlanBlueprint(*GetWorld(),Scene,Layout,Seat,Unit,State->Structures().Grid());
         if (PlacementResult==EPlacement::Overload)
         {
             // 超载拒绝本次拖放，不能只提交前面已报价的组合。
@@ -263,14 +266,15 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         if (PlacementResult!=EPlacement::Ready)
         {
             if (PlacementResult!=EPlacement::NoChange) Failure=PlacementResult;
-            if (Unit.Built.Num()==Design.Parts.Num()) Out.Skipped.Append(MoveTemp(Unit.Built));
+            auto& Rejected = Unit.BlueprintDraft.IsEmpty() ? Unit.Added : Unit.BlueprintDraft;
+            if (Rejected.Num()==Design.Parts.Num()) Out.Skipped.Append(MoveTemp(Rejected));
             else ShowRejected(Locations[I]);
             Out.RecordSkip(PlacementResult);
             if (!Out.Problem) Out.Problem = Unit.Problem;
             if (Out.OccupiedHint.IsEmpty()) Out.OccupiedHint = MoveTemp(Unit.OccupiedHint);
             continue;
         }
-        if (!GH::Stock::ReserveGroup(Remaining,Unit.Added,Out.Cost))
+        if (!Quote.Plan(Remaining,Unit.Added,Out.Cost))
         {
             Out.Shortage=Locations.Num()-I;
             if (!PC->HasAuthority())
@@ -278,6 +282,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
             Failure=EPlacement::Shortage;
             break;
         }
+        Quote.Apply(Unit.Added);
         R.PartitionDigest=HashCombineFast(R.PartitionDigest,GetTypeHash(I+1));
         if (Unit.ReusedCount)
         {
@@ -286,12 +291,13 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         }
         if (I+1 < Locations.Num())
         {
+            Reserved = Quote.Remaining;
+            Remaining = MakeArrayView(Reserved.data(),GH::Stock::SlotCount);
             if (Staged.IsEmpty()) Staged = Parts;
             Staged.Append(Unit.Added);
         }
         Out.Added.Append(MoveTemp(Unit.Added));
     }
-    Out.Built=Out.Added;
     return Out.Added.IsEmpty() ? Failure : EPlacement::Ready;
 }
 
@@ -299,20 +305,27 @@ EPlacement UGHBlueprintComponent::Decide(const FGHBuildRequest& Request,int32& P
 {
     auto* Bag=GetOwner()->FindComponentByClass<UGHInventoryComponent>();
     auto* State=GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!GetOwner()->HasAuthority() || !State || !State->GetHomeScene() || !Bag || Size ||
+    if (!GetOwner()->HasAuthority() || !State || !State->Home().Scene() || !Bag || Size ||
         Request.BlueprintId!=Key || Bag->GetSnapshot().Revision!=Request.InventoryRevision)
         return EPlacement::Stale;
     FConstructionPlan Plan;
     FGHBuildRequest Actual;
+    FGHStockPayment Payment;
     const auto Result=Preview(Request.Eye,Request.Aim,Request.Turns,Request.bMirror,Plan,Actual,Request.EndAim,
-        Request.FaceOffset,Request.Twist,Request.bFreeAlign,Request.Pattern,Request.Layers);
+        Request.FaceOffset,Request.Twist,Request.bFreeAlign,Request.Pattern,Request.Layers,&Payment);
     if (Result!=EPlacement::Ready) return Result;
     if (!Actual.Hit.Equals(Request.Hit,1.) || !Actual.ExpectedFloor.Equals(Request.ExpectedFloor,1.))
         return EPlacement::Stale;
     Actual.Hit=Request.Hit;
     Actual.ExpectedFloor=Request.ExpectedFloor;
     if (!FGHBuildRequest::StaticStruct()->CompareScriptStruct(&Actual,&Request,0)) return EPlacement::Stale;
+    // 改建预演已核对返料空间。普通组合只做过逐组择料，在此结算实际接受的整批。
+    if (Refit.Ids.IsEmpty() && Plan.Cost.HasCharge())
+    {
+        const auto CostStatus = Construction::PaymentStatus(Bag->PrepareConstruction(Plan.Cost,&Payment));
+        if (CostStatus != EPlacement::Ready) return CostStatus;
+    }
     auto* PC = Cast<APlayerController>(GetOwner());
     auto* Pawn = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
-    return Pawn ? Pawn->CommitPlacement(Actual,Plan,PieceId) : EPlacement::Stale;
+    return Pawn ? Pawn->Construction().CommitPlacement(Actual,Plan,MoveTemp(Payment),PieceId) : EPlacement::Stale;
 }

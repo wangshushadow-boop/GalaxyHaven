@@ -97,7 +97,7 @@ namespace GH::Animation
         const bool bWind = S.Motion == EGHMotion::Charge;
         const bool bSwordHold = bWind && Input.Item == EGHHeldItem::Sword;
         const bool bPrepare = Frame.Motion == EGHMotion::Idle && !bSwordHold;
-        S.Step = bSwordHold ? 0 : bPrepare ? View.PrepareCombo : Frame.Combo;
+        S.Step = bSwordHold ? 0 : bPrepare ? View.NextLightStep : Frame.Combo;
         const int32 Key = Frame.OriginPress ? Frame.OriginPress : Frame.Instance;
         const int64 Started = bWind && Frame.PressId ? Frame.PressedMs : Frame.StartedMs;
         const int32 Length = bWind && Frame.PressId ? MAX_int32 : FMath::Max(0,Frame.DurationMs);

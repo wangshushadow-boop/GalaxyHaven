@@ -4,7 +4,6 @@
 #include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
 #include "Building/GHBlueprintTransfer.h"
-#include "Building/GHBlueprintInternal.h"
 #include "Serialization/MemoryWriter.h"
 
 using namespace GH::Building;
@@ -36,27 +35,21 @@ int32 UGHBlueprintComponent::UploadDesign(const FBlueprintDesign& Design, const 
     int32 BaseId)
 {
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    TArray<uint8> Bytes;
-    if (GetOwner()->HasAuthority() || !State || !State->IsBuildingReady() || Next == MAX_int32 ||
+    FPersonalDesign Candidate;
+    if (GetOwner()->HasAuthority() || !State || !State->Structures().IsReady() || Next == MAX_int32 ||
         Design.Parts.Num() > Construction::MaxPieces || Ids.Num() > Construction::MaxPieces ||
-        !EncodeBlueprint(Design,Bytes)) return 0;
+        !EncodeBlueprint(Design,Candidate.Encoded,&Candidate.Layout)) return 0;
     if (Next > Last) CancelUpload(Next);
 
     // 只匹配设计本身。现场版本和选区不能缓存，也不能凭 CRC 认定两个设计相同。
-    const int32 Found = Designs.IndexOfByPredicate([&](const FPersonalDesign& Entry){ return Entry.Encoded == Bytes; });
+    const int32 Found = Designs.IndexOfByPredicate([&](const auto& Entry){ return Entry.Encoded == Candidate.Encoded; });
     if (Found != INDEX_NONE)
     {
         Waiting = MoveTemp(Designs[Found]);
         Designs.RemoveAt(Found,1,EAllowShrinking::No);
     }
-    else
-    {
-        Waiting.Layout.Groups = Design.Groups;
-        Waiting.Layout.Parts.Reserve(Design.Parts.Num());
-        for (const auto& Part : Design.Parts) Waiting.Layout.Parts.Add(Blueprint::GeometryOnly(Part));
-        Waiting.Encoded = MoveTemp(Bytes);
-    }
-    PendingRefit = {Ids,BaseId,State->GetBuildRevision(),State->GetTerrainRevision()};
+    else Waiting = MoveTemp(Candidate);
+    PendingRefit = {Ids,BaseId,State->Structures().Revision(),State->Home().Revision()};
     Key.Invalidate();
     ++Next;
     StartUpload();

@@ -10,12 +10,6 @@ enum class EGHBuildAction : uint8 { Place, Dismantle, Clear, Shorten, Blast, Win
 UENUM()
 enum class EGHBuildPattern : uint8 { One, Line, Plane, Volume, Span };
 
-namespace GH::Building::Patterns
-{
-    inline constexpr auto One = EGHBuildPattern::One;
-    inline constexpr auto Plane = EGHBuildPattern::Plane;
-}
-
 // 只描述射线、构件选择和预览所见。命中与接面供复核，不能指定新构件的姿态和 ID。
 USTRUCT()
 struct FGHBuildRequest

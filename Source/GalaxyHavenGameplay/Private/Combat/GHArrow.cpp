@@ -6,6 +6,7 @@
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCharacter.h"
 #include <gametools/combat/strike.hpp>
+#include "GameToolsSpace.h"
 
 AGHArrow::FOnAppeared AGHArrow::Appeared;
 
@@ -22,18 +23,13 @@ AGHBeast* GH::Archery::Trace(const AGHPlanetCharacter& Shooter, FVector Start,
     for (auto* Beast : TActorRange<AGHBeast>(World))
     {
         if (!Beast->Health() || !Beast->CanReceiveArrow(Shooter)) continue;
-        const FVector Delta = Beast->GetActorLocation()-Start;
-        const double Along = Delta.Dot(Direction);
-        if (Along < -Radius || Along > Distance+Radius) continue;
-        const double Disc = Radius*Radius - (Delta - Direction*Along).SizeSquared();
-        if (Disc < 0.) continue;
-        const double Half = FMath::Sqrt(Disc);
-        const double Hit = FMath::Max(0.,Along-Half);
-        if (Along+Half < 0. || Hit >= Distance) continue;
+        const FVector Center = Beast->GetActorLocation();
+        const auto Hit = gametools::math::segment_sphere_entry(Axes(Center-Start),Axes(Direction),Distance,Radius);
+        if (!Hit || *Hit >= Distance) continue;
         // 球的前缘可能从墙后探出。墙体与目标同时接触时遮挡优先。
-        if (World->LineTraceTestByChannel(Start,Beast->GetActorLocation(),ECC_Visibility,Query)) continue;
+        if (World->LineTraceTestByChannel(Start,Center,ECC_Visibility,Query)) continue;
         First = Beast;
-        Distance = Hit;
+        Distance = *Hit;
     }
     // 只有第一接触面是环境时才返回它，避免打中怪物后又在背后的墙上留下弹孔。
     if (Surface) *Surface = Blocked && !First ? Wall : FHitResult{};

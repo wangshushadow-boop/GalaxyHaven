@@ -17,8 +17,8 @@ namespace GH::Building
     void FBuildingSection::Update(const AGHGalaxyGameState& State, FVector Target, FVector Camera, int32 TargetId)
     {
         const auto* World = State.GetWorld();
-        if (!State.IsBuildingReady() || !World) return Restore();
-        if (Revision == State.GetBuildRevision() && TargetId == LastTargetId &&
+        if (!State.Structures().IsReady() || !World) return Restore();
+        if (Revision == State.Structures().Revision() && TargetId == LastTargetId &&
             Target.Equals(LastTarget,1.) && Camera.Equals(LastEye,2.)) return;
 
         // 视线附近留出一小片观察区，胶囊末端在接点前收住，保留支座和接缝。
@@ -27,7 +27,7 @@ namespace GH::Building
         const double Radius = FMath::Clamp(Distance * .075, Module::HalfWidth, 2. * Module::PitchCm);
         const double Length = Distance - Radius - Module::HalfWidth;
         if (Length <= 0.) return Restore();
-        Revision = State.GetBuildRevision();
+        Revision = State.Structures().Revision();
         LastTargetId = TargetId;
         LastEye = Camera;
         LastTarget = Target;
@@ -37,7 +37,7 @@ namespace GH::Building
         World->OverlapMultiByObjectType(Hits,Camera + Delta*.5,FRotationMatrix::MakeFromZ(Delta).ToQuat(),
             FCollisionObjectQueryParams(ECC_WorldDynamic),FCollisionShape::MakeCapsule(float(Radius),float(Radius + Length*.5)),
             FCollisionQueryParams(SCENE_QUERY_STAT(BuildCutaway),false));
-        const auto& Parts = State.GetHomePieces();
+        const auto& Parts = State.Structures().Pieces();
         TSet<UGHBuildingBox*> Obstructions;
         for (const auto& Hit : Hits)
         {
@@ -53,7 +53,7 @@ namespace GH::Building
                 const auto Start = Pose.InverseTransformPositionNoScale(Camera);
                 const auto LocalRay = Pose.InverseTransformVectorNoScale(Ray);
                 const auto Extent = Box->GetScaledBoxExtent() + FVector(Radius*.5);
-                if (!FMath::LineBoxIntersection(FBox(-Extent,Extent),Start,Start + LocalRay,LocalRay)) continue;
+                if (!FMath::LineBoxIntersection(FBox(-Extent,Extent),Start,Start+LocalRay,LocalRay)) continue;
             }
             Obstructions.Add(Body);
         }

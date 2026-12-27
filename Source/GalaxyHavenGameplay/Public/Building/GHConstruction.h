@@ -2,6 +2,7 @@
 
 #include "Building/GHBuildRequest.h"
 #include "Inventory/GHStock.h"
+#include "Math/Interval.h"
 
 namespace GH::Building
 {
@@ -9,24 +10,36 @@ namespace GH::Building
     {
         inline constexpr int32 MaxSide = 64;
         inline constexpr int32 MaxPieces = 2048;
+
+        inline EPlacement PaymentStatus(Inventory::EChange Result)
+        {
+            using Inventory::EChange;
+            switch (Result)
+            {
+            case EChange::Success: return EPlacement::Ready;
+            case EChange::Insufficient:
+            case EChange::NoCapacity:
+            case EChange::NoSlot: return EPlacement::Shortage;
+            case EChange::Stale:
+            case EChange::Exhausted: return EPlacement::Stale;
+            default: return EPlacement::Invalid;
+            }
+        }
     }
 
     // 扣费只取标准成品，主动拆除只按剩余实体返还原料。两种清单统一由库存快照提交。
-    struct GALAXYHAVENGAMEPLAY_API FConstructionCost
+    struct GALAXYHAVENGAMEPLAY_API FConstructionCost : Stock::FDelta
     {
-        Stock::FCounts Changes{};
-        Stock::FReturns Returns{};
         int32 Required(int32 Item) const { return -Changes[Item]; }
         bool AddModule(FGHPartSpec Spec);
         bool AddPiece(const FPiece& Part) { return AddModule(Part.Spec); }
         bool Refund(const FPiece& Part);
-        bool HasCharge() const { return Changes != Stock::FCounts{} || Returns != Stock::FReturns{}; }
     };
 
     struct FConstructionPlan
     {
         Module::FSnapGuide Snap;
-        TArray<FPiece> Built;
+        TArray<FPiece> BlueprintDraft; // 改建比对和展开失败反馈。普通展开成功后直接移交 Added。
         FConstructionCost Cost;
         TArray<FPiece> Added;
         TArray<FPiece> Updated;
@@ -53,6 +66,27 @@ namespace GH::Building
 
 namespace GH::Stock
 {
-    // 所有成员选料成功才更新剩余库存、报价和毛坯规格。
-    GALAXYHAVENGAMEPLAY_API bool ReserveGroup(TArray<int32>& Counts, TArray<Building::FPiece>& Members, Building::FConstructionCost& Cost);
+    GALAXYHAVENGAMEPLAY_API EGHShape Choose(TConstArrayView<int32> Counts, uint8 Material,
+        double RequiredCm, EGHShape Lock = EGHShape{});
+
+    // 每段记录沿两点连线量出的起止位置，平接处不额外消耗长度。
+    struct FSegment
+    {
+        EGHShape Shape;
+        double StartCm;
+        double EndCm;
+    };
+
+    GALAXYHAVENGAMEPLAY_API bool PlanSpan(TConstArrayView<int32> Counts, uint8 Material, double LengthCm,
+        TArray<FSegment>& Result, EGHShape Lock = EGHShape{});
+
+    // 总长取两端的实测距离，接缝只记录内部位置。编辑余量不限制自动选材留下的零头。
+    inline constexpr double SeamMarginCm = .01;
+    GALAXYHAVENGAMEPLAY_API TInterval<double> SegmentRange(const FGHBuildRequest& Request, double SpanCm, int32 Index);
+    GALAXYHAVENGAMEPLAY_API TInterval<double> SeamRange(const FGHBuildRequest& Request, double SpanCm, int32 Index);
+    GALAXYHAVENGAMEPLAY_API void MoveSeam(double& SeamCm, TInterval<double> Range, double TargetCm, bool bSnap);
+
+    // 蓝图摘要只读库存和构件。
+    GALAXYHAVENGAMEPLAY_API bool QuoteGroup(TConstArrayView<int32> Counts, TConstArrayView<Building::FPiece> Members,
+        Building::FConstructionCost& Cost);
 }

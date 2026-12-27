@@ -12,6 +12,8 @@ namespace GH::Building
         uint32 Digest = 0;
         FBlueprintDesign Design;
         FString Error;
+
+        FBlueprintEntry OverwriteTarget() const { return {Id,Name,Revision,Digest,{},Error}; }
     };
 
     // 名称仅用于展示。档位和条目路径均由本机生成，不经网络传输。
@@ -29,6 +31,6 @@ namespace GH::Building
     private:
         FString Directory;
         FString File(FGuid Id) const;
-        bool Matches(const FBlueprintEntry& Entry) const;
+        bool Matches(const FBlueprintEntry& Entry, TArray<uint8>* Previous = nullptr) const;
     };
 }

@@ -9,7 +9,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/GameStateBase.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Planet/GHEquipment.h"
+#include "Combat/GHRangedComponent.h"
 #include "SceneView.h"
 #include "SceneViewExtension.h"
 
@@ -45,13 +45,13 @@ void UGHImpactRouter::Initialize(FSubsystemCollectionBase& Collection)
 {
     Super::Initialize(Collection);
     UGHActions::Impact.AddUObject(this,&UGHImpactRouter::Receive);
-    UGHEquipmentComponent::SurfaceHit.AddUObject(this,&UGHImpactRouter::HitSurface);
+    UGHRangedComponent::SurfaceHit.AddUObject(this,&UGHImpactRouter::HitSurface);
 }
 
 void UGHImpactRouter::Deinitialize()
 {
     UGHActions::Impact.RemoveAll(this);
-    UGHEquipmentComponent::SurfaceHit.RemoveAll(this);
+    UGHRangedComponent::SurfaceHit.RemoveAll(this);
     ClearMarks();
     Camera.Reset();
     Sources.Reset();

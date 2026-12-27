@@ -17,7 +17,7 @@ class AnimationCatalogTest(unittest.TestCase):
         table = animations.mapping(self.manifest)
         self.assertEqual((ROOT / animations.MAPPING).read_text(encoding="utf-8"), table)
         self.assertEqual({c["id"] for c in self.manifest["clips"]},
-                         {"Mine", "Pickup", "Place", "Carry", "Roll", "Strike1", "Strike2", "Strike3", "Heavy",
+                         {"Pickup", "Place", "Carry", "Roll", "Strike1", "Strike2", "Strike3", "Heavy",
                           "HitFront", "HitBack", "HitLeft", "HitRight"})
         for clip in self.manifest["clips"]:
             self.assertNotIn(clip["sourcePack"], table)
@@ -55,7 +55,7 @@ class AnimationCatalogTest(unittest.TestCase):
         for bad in (dict(type="Montage"), dict(id="Carry"), dict(output="../Content/Test"),
                     dict(mask="Missing"), dict(range=[1, 0]), dict(loop="false"), dict(contact=0),
                     dict(contact=1), dict(blendIn=-.1), dict(blendOut=1.1), dict(blendIn=.5, blendOut=.6),
-                    dict(blendOut=True), dict(source="../Content/Mine"), dict(retarget="Direct")):
+                    dict(blendOut=True), dict(source="../Content/Pickup"), dict(retarget="Direct")):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 clips[0] = {**original, **bad}
                 animations.mapping(self.manifest)

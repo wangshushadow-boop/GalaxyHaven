@@ -9,6 +9,7 @@
 #include "UObject/ObjectKey.h"
 
 #if WITH_DEV_AUTOMATION_TESTS && !UE_BUILD_SHIPPING
+#include "Abilities/GHSkillCatalog.h"
 #include "Engine/Engine.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameModeBase.h"
@@ -331,8 +332,10 @@ namespace GH::Debug
             return Commands.Run(*Operator,Request).Status == TEXT("Applied");
         };
         Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
-        TestTrue(TEXT("真实疾步扣费后只补足目标体力"),Pawn->LearnDash() && Pawn->TryDash() && Pawn->Stamina()==75 &&
-            Command(TEXT("Stamina"),0) && Pawn->Stamina()==100 && Host->Stamina()==100 && Pawn->DashCooldownMs()>0);
+        using GH::Skills::DefaultDash;
+        TestTrue(TEXT("真实疾步扣费后只补足目标体力"), Pawn->LearnDash(DefaultDash) && Pawn->TryDash(DefaultDash) &&
+            Pawn->Stamina()==75 && Command(TEXT("Stamina"),0) && Pawn->Stamina()==100 && Host->Stamina()==100 &&
+            Pawn->DashCooldownMs(DefaultDash)>0);
         Pawn->Actions().Clear();
         TestTrue(TEXT("调整单个角色"),Command(TEXT("Invincible"),1) && Command(TEXT("InfiniteStamina"),1) &&
             Command(TEXT("SprintSpeed"),825.5) && Command(TEXT("Fly"),1) &&

@@ -5,7 +5,6 @@
 #include "GHInventoryPanel.generated.h"
 
 class SWidget;
-class UGHInventoryComponent;
 class UGameViewportClient;
 namespace GH::Pack { struct FPackMemory; }
 
@@ -15,7 +14,6 @@ class UGHInventoryPanel : public ULocalPlayerSubsystem
     GENERATED_BODY()
 
 public:
-    static TSharedRef<SWidget> MakeInventory(TWeakObjectPtr<UGHInventoryComponent> Inventory);
     virtual void PlayerControllerChanged(APlayerController* NewPlayerController) override;
     virtual void Deinitialize() override;
     TSharedPtr<GH::Pack::FPackMemory> PackMemory() const { return Memory; }

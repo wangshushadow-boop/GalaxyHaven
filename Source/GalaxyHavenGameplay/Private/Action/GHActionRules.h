@@ -2,6 +2,7 @@
 
 #include "Action/GHActions.h"
 #include <gametools/action/action.hpp>
+#include <gametools/action/combo.hpp>
 
 DECLARE_LOG_CATEGORY_EXTERN(LogGHMelee, Log, All);
 
@@ -9,8 +10,11 @@ namespace GH::Actions
 {
     UGHJourney* Journal(AGHPlanetCharacter& Pawn);
     FGHPressRules ReadPress(const AGHPlanetCharacter& Pawn);
+    gametools::action::ComboPlan FollowUp(const FGHActionFrame& Frame, EGHMotion Move, int64 Time,
+                                         TOptional<uint8> Weapon = {});
     gametools::action::Decision Check(const AGHPlanetCharacter& Pawn, FGHActionFrame Frame,
-                                      int64 Time, EGHMotion Request, bool bBuffer);
+                                      int64 Time, EGHMotion Request, bool bBuffer,
+                                      const gametools::action::ComboPlan* ReleasePlan = nullptr);
 
     inline bool SwordGuard(const FGHActionFrame& Frame)
     {
@@ -23,9 +27,9 @@ namespace GH::Actions
         return Frame.PressId ? Frame.PressId : Frame.QueuedId;
     }
 
-    inline bool ChargeReplacesQueue(const FGHActionFrame& Frame, int64 Time)
+    inline bool IsCharging(const FGHActionFrame& Frame, int64 Time)
     {
-        return Frame.PressId && Time - Frame.PressedMs >= Frame.Timing.LightMs;
+        return Frame.PressId && Frame.Timing.Stage(Time - Frame.PressedMs) != GH::Melee::EStage::Tap;
     }
 
     inline void DropPress(FGHActionFrame& Frame)
@@ -46,3 +50,20 @@ namespace GH::Actions
         DropQueue(Frame);
     }
 }
+
+// 同一次松手共用分档和接招结果。缓存执行时保留原按压时长，用最新时间重新判定接招。
+struct UGHActions::FMeleeRelease
+{
+    const FGHActionFrame& Before;
+    const FGHPressRules& Rules;
+    int64 Time;
+    int64 HeldMs = Time - Before.PressedMs;
+    GH::Melee::EStage Tier = Before.Timing.Stage(HeldMs);
+    EGHMotion Move = Tier == GH::Melee::EStage::Tap ? EGHMotion::Strike : EGHMotion::Heavy;
+    gametools::action::ComboPlan Plan = GH::Actions::FollowUp(Before, Move, Time, Rules.Melee.Shape.WeaponEntry);
+    FGHActionFrame Queue() const;
+    bool YieldsToQueue() const
+    {
+        return Move == EGHMotion::Strike && Before.QueuedId && Time < Before.ExpiresMs;
+    }
+};

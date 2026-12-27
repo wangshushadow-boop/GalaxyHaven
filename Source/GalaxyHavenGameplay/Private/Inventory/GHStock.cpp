@@ -1,8 +1,7 @@
 #include "Inventory/GHStock.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Building/GHConstruction.h"
-#include <gametools/crafting/recipe.hpp>
 #include <gametools/inventory/batch.hpp>
+#include <algorithm>
 
 int32 FGHInventorySnapshot::StockCount(uint8 Material, EGHShape Shape) const
 {
@@ -10,11 +9,13 @@ int32 FGHInventorySnapshot::StockCount(uint8 Material, EGHShape Shape) const
     return Stock.IsValidIndex(Slot) ? Stock[Slot] : 0;
 }
 
-int32 FGHInventorySnapshot::MaxStockCraft(uint8 Material, EGHShape Shape) const
+int32 FGHInventorySnapshot::MaxStockCraft(uint8 Material, EGHShape Shape, GH::Inventory::FAmounts* OutUnits) const
 {
     GH::Inventory::FAmounts Units{};
-    if (Bag.Num() != GH::Inventory::ResourceCount || Stock.Num() != GH::Stock::SlotCount ||
-        !GH::Stock::GetIngredients(Material,Shape,Units)) return 0;
+    const bool bValid = GH::Stock::GetIngredients(Material,Shape,Units);
+    // 缺料、满仓或背包还没同步时，营地面板仍需显示每根方材的用料。
+    if (OutUnits) *OutUnits = Units;
+    if (!bValid || Bag.Num() != GH::Inventory::ResourceCount || Stock.Num() != GH::Stock::SlotCount) return 0;
     const int32 Current = StockCount(Material,Shape);
     if (Current < 0 || Current >= GH::Stock::Capacity) return 0;
     int32 Count = GH::Stock::Capacity - Current;
@@ -23,80 +24,90 @@ int32 FGHInventorySnapshot::MaxStockCraft(uint8 Material, EGHShape Shape) const
     return FMath::Max(0,Count);
 }
 
-bool FGHInventorySnapshot::PlanStockCraft(uint8 Material, EGHShape Shape, int32 Count)
+GH::Inventory::EChange FGHInventorySnapshot::PlanStockCraft(uint8 Material, EGHShape Shape, int32 Count)
 {
-    using namespace gametools::crafting;
     using namespace GH::Inventory;
-    FAmounts Units{};
-    if (Count <= 0 || Count > MaxStockCraft(Material,Shape) ||
-        !GH::Stock::GetIngredients(Material,Shape,Units)) return false;
-    Ingredient Inputs[ResourceCount]{};
-    size_t Size = 0;
-    int32 Available[ResourceCount+1]{};
-    for (int32 I = 0; I < ResourceCount; ++I)
-    {
-        if (Units[I]) Inputs[Size++] = {uint32(I),Units[I]};
-        Available[I] = Bag[I];
-    }
-    // 配方末项始终为专用仓内的一档，成品不能冲抵本次原料。
     const int32 Slot = GH::Stock::Index(Material,Shape);
-    Available[ResourceCount] = Stock[Slot];
-    const Ingredient Result[]{{ResourceCount,1}};
-    RecipeLine Lines[ResourceCount+1]{};
-    const auto Plan = plan_recipe({Inputs,Size},Result,Count,Available,Lines);
-    if (Plan.status != RecipeStatus::Success) return false;
+    if (Slot == INDEX_NONE || Count <= 0 || Count > GH::Stock::Capacity ||
+        Stock.Num() != GH::Stock::SlotCount || Bag.Num() != ResourceCount ||
+        Stock[Slot] < 0 || Stock[Slot] > GH::Stock::Capacity) return EChange::Invalid;
     FAmounts Deltas{};
-    for (int32 I = 0; I < ResourceCount; ++I) Deltas[I] = -Lines[I].consume;
-    if (!PlanMaterials(Deltas)) return false;
-    Stock[Slot] += Lines[ResourceCount].produce;
-    return true;
+    if (Count > MaxStockCraft(Material,Shape,&Deltas))
+        return Count > GH::Stock::Capacity - Stock[Slot] ? EChange::NoCapacity : EChange::Insufficient;
+    // 每批只产一根入专用仓。上限已逐项按库存取整，乘积不会超过该项库存。
+    for (int32& Amount : Deltas) Amount *= -Count;
+    const auto Result = PlanMaterials(Deltas);
+    if (Result == EChange::Success) Stock[Slot] += Count;
+    return Result;
 }
 
-bool FGHInventorySnapshot::PlanConstruction(const GH::Building::FConstructionCost& Cost)
+GH::Inventory::EChange FGHStockPayment::Prepare(const FGHInventorySnapshot& Source, const GH::Stock::FDelta& Cost)
 {
     using namespace GH::Inventory;
-    if (Revision <= 0 || Revision == MAX_int32 || !Cost.HasCharge() ||
-        Stock.Num() != GH::Stock::SlotCount || Fractions.Num() != ResourceCount) return false;
-    TArray<int32> NewStock = Stock;
-    GH::Stock::FCounts Limits;
-    Limits.fill(GH::Stock::Capacity);
-    for (const int32 Change : Cost.Changes)
-        if (Change > 0) return false;
     using namespace gametools::inventory;
-    if (apply_batch({NewStock.GetData(),size_t(NewStock.Num())}, Cost.Changes, Limits) != BatchStatus::Success)
-        return false;
+    PreparedFor = nullptr;
+    if (Source.Revision <= 0 || Source.Layout.Version <= 0) return EChange::Stale;
+    if (Source.Revision >= LastRegularVersion) return EChange::Exhausted;
+    if (!Cost.HasCharge() || Source.Stock.Num() != GH::Stock::SlotCount ||
+        Source.Fractions.Num() != ResourceCount) return EChange::Invalid;
+    for (const int32 Change : Cost.Changes)
+        if (Change > 0) return EChange::Invalid;
+    static constexpr auto Limits = []
+    {
+        GH::Stock::FCounts All{};
+        All.fill(GH::Stock::Capacity);
+        return All;
+    }();
+    std::copy_n(Source.Stock.GetData(), Stock.size(), Stock.begin());
+    const auto Paid = apply_batch(Stock, Cost.Changes, Limits);
+    if (Paid == BatchStatus::InsufficientSource) return EChange::Insufficient;
+    if (Paid != BatchStatus::Success) return EChange::Invalid;
 
-    TArray<int32> Remainders = Fractions;
     FAmounts Gains{};
     constexpr int64 Scale = GH::Stock::UnitsPerItem;
     for (int32 I = 0; I < ResourceCount; ++I)
     {
         const int64 Amount = Cost.Returns[I];
-        if (Amount < 0 || Amount > int64(MAX_int32)*Scale || Fractions[I] < 0 || Fractions[I] >= Scale) return false;
-        Gains[I] = int32((Amount + Fractions[I]) / Scale);
-        Remainders[I] = int32((Amount + Fractions[I]) % Scale);
+        const int32 Previous = Source.Fractions[I];
+        if (Amount < 0 || Amount > int64(MAX_int32)*Scale || Previous < 0 || Previous >= Scale) return EChange::Invalid;
+        Gains[I] = int32((Amount + Previous) / Scale);
+        Fractions[I] = int32((Amount + Previous) % Scale);
     }
-    // 仅改仓库或小数余额时，背包布局和格位版本保持不变。
-    if (Gains == FAmounts{}) ++Revision;
-    else if (!PlanMaterials(Gains)) return false;
-    Stock = MoveTemp(NewStock);
-    Fractions = MoveTemp(Remainders);
+    Layout = {};
+    if (Gains != FAmounts{})
+    {
+        const auto Result = Source.PrepareMaterials(Gains, EGrant::Materials, Bag, Layout);
+        if (Result != EChange::Success) return Result;
+    }
+    PreparedFor = &Source;
+    Revision = Source.Revision;
+    LayoutVersion = Source.Layout.Version;
+    return EChange::Success;
+}
+
+bool FGHStockPayment::Apply(FGHInventorySnapshot& Target)
+{
+    if (PreparedFor != &Target || Revision != Target.Revision || LayoutVersion != Target.Layout.Version) return false;
+    std::copy(Stock.begin(), Stock.end(), Target.Stock.GetData());
+    std::copy(Fractions.begin(), Fractions.end(), Target.Fractions.GetData());
+    if (Layout.Version)
+    {
+        std::copy(Bag.begin(), Bag.end(), Target.Bag.GetData());
+        Target.Layout = MoveTemp(Layout);
+    }
+    ++Target.Revision;
+    PreparedFor = nullptr;
     return true;
 }
 
-bool UGHInventoryComponent::ApplyConstruction(const GH::Building::FConstructionCost& Cost,
-    int32 ExpectedRevision, FText& Error)
+GH::Inventory::EChange UGHInventoryComponent::PrepareConstruction(const GH::Stock::FDelta& Cost, FGHStockPayment* Payment) const
 {
-    FGHInventorySnapshot Next = Snapshot;
-    if (Next.Revision != ExpectedRevision)
-    {
-        Error = INVTEXT("库存已更新，请重新确认");
-        return false;
-    }
-    if (!Next.PlanConstruction(Cost))
-    {
-        Error = INVTEXT("方材不足或原料背包已满");
-        return false;
-    }
-    return CommitSnapshot(MoveTemp(Next),ExpectedRevision,Snapshot.Layout.Version);
+    return Payment ? Payment->Prepare(Snapshot, Cost) : FGHStockPayment{}.Prepare(Snapshot, Cost);
+}
+
+bool UGHInventoryComponent::CommitConstruction(FGHStockPayment&& Payment, int32 ExpectedRevision)
+{
+    if (!GetOwner()->HasAuthority() || ExpectedRevision != Snapshot.Revision || !Payment.Apply(Snapshot)) return false;
+    GetOwner()->ForceNetUpdate();
+    return true;
 }

@@ -9,39 +9,51 @@ class SBorder;
 class SBox;
 class SUniformGridPanel;
 class SGHMovableWindow;
+class UGHInventoryComponent;
 class UTexture2D;
 
 namespace GH::Pack
 {
+    class FHotbar;
+
     class SFieldPack : public SCompoundWidget
     {
     public:
+        DECLARE_DELEGATE_RetVal_OneParam(FReply, FUseEntry, EEntry);
         SLATE_BEGIN_ARGS(SFieldPack) {}
+            SLATE_ARGUMENT(TWeakPtr<SWidget>, Surface)
+            SLATE_ARGUMENT(TSharedPtr<FHotbar>, Bindings)
+            SLATE_EVENT(FUseEntry, OnUse)
             SLATE_EVENT(FOnClicked, OnClose)
         SLATE_END_ARGS()
-        void Construct(const FArguments&, TWeakObjectPtr<UGHInventoryComponent> Inventory, SGHPlanetView* Surface);
+        void Construct(const FArguments&, TWeakObjectPtr<UGHInventoryComponent> Inventory);
         virtual void Tick(const FGeometry&, double, float) override;
         virtual FReply OnMouseButtonUp(const FGeometry&, const FPointerEvent&) override;
         virtual FReply OnMouseMove(const FGeometry&, const FPointerEvent&) override;
-        virtual void OnMouseCaptureLost(const FCaptureLostEvent&) override { if (!bCarrying) ResetDrag(); }
+        virtual void OnMouseCaptureLost(const FCaptureLostEvent&) override { if (!Drag.Carrying()) ResetDrag(); }
         virtual FReply OnKeyDown(const FGeometry&,const FKeyEvent&) override;
         // 地表背包沿用角色视图的按键映射，星图背包自行处理关闭键。
-        virtual bool SupportsKeyboardFocus() const override { return View == nullptr; }
+        virtual bool SupportsKeyboardFocus() const override { return !Surface.IsValid(); }
         TSharedRef<SWidget> DragLayer();
-        void ShowDrag(FVector2D Point, EEntry Item);
 
         void Open(EPage Page = EPage::Resume);
-        bool MovePointer(FVector2D Position);
+        const FBagDrag& DragState() const { return Drag; }
+        void MovePointer(FVector2D Position, bool bOverBar = false);
         FReply Finish(FVector2D Position);
         void ResetDrag();
         bool Wheel(double Delta);
         bool DismissSplit();
         bool IsChestOpen() const { return bChest; }
-        bool BlocksHotbar() const { return bChest || bMenu || bCarrying || bPartial || Source != INDEX_NONE; }
-        bool DragValid() const { return Version == Layout().Version; }
-    private:
-        friend class SHotbar;
+        bool BlocksHotbar() const { return bChest || bMenu || Drag.Active(); }
+        bool DragValid() const { return Version != INDEX_NONE && Version == LayoutVersion(Layout()); }
         bool CanBind(EEntry Item) const;
+        void DropOnHotbar();
+        void Notify(FText Text);
+        const FGHBagLayout& Layout() const;
+        TSharedRef<SWidget> Art(EEntry Item, float Size);
+    private:
+        TSharedRef<SWidget> InputTarget();
+        void ShowDrag(FVector2D Point, EEntry Item);
         TSharedRef<SWidget> BuildWindow();
         virtual FReply OnMouseWheel(const FGeometry&, const FPointerEvent&) override;
         TSharedRef<SWidget> ChestWindow();
@@ -78,10 +90,8 @@ namespace GH::Pack
         TSharedRef<SWidget> BuildIcon(EEntry Item);
         TSharedRef<SWidget> MakeTile(int32 Index, int32 Position = INDEX_NONE);
         TSharedRef<SWidget> MakeBlank(int32 Position);
-        TSharedRef<SWidget> Art(EEntry Item, float Size);
         void FillGrid();
         void SelectSlot(int32 Index, EEntry Template = EEntry::Empty);
-        void RestoreSelection();
         bool IsTileVisible(int32 Index) const;
         int32 Hit(FVector2D Point) const;
         int32 BlankAt(FVector2D Point) const;
@@ -90,11 +100,12 @@ namespace GH::Pack
         FReply Move(int32 From, int32 To, int32 Amount, int32 Version, int32 Blank = INDEX_NONE);
         EEntry Held() const;
         int32 HeldSlot() const;
-        const FGHBagLayout& Layout() const;
         FText Notice() const;
 
         TWeakObjectPtr<UGHInventoryComponent> Bag;
-        SGHPlanetView* View = nullptr;
+        TWeakPtr<SWidget> Surface;
+        TSharedPtr<FHotbar> Bindings;
+        FUseEntry OnUse;
         FOnClicked OnClose;
         TStrongObjectPtr<UTexture2D> Atlas;
         TArray<FSlateBrush> Icons;
@@ -107,14 +118,10 @@ namespace GH::Pack
         TArray<TSharedPtr<SBorder>> Blanks;
         EPage Tab = EPage::All;
         TSharedPtr<FPackMemory> Memory;
-        int32 Version = -1;
+        int32 Version = INDEX_NONE;
         int32 Selected = INDEX_NONE;
         FText Message;
         bool bChest = false;
-        int32 Source = INDEX_NONE, Hover = INDEX_NONE;
-        bool bCarrying = false, bPartial = false;
-        int32 Amount = 0;
-        FVector2D Start = FVector2D::ZeroVector, Pointer = FVector2D::ZeroVector;
-        void Adjust(double Delta);
+        FBagDrag Drag;
     };
 }

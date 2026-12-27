@@ -145,7 +145,7 @@ bool FGHSettingsTest::RunTest(const FString&)
             TestTrue(TEXT("建造和背包分开绑定"),Settings->Resolve(EKeys::Tab,{})==EKeys::Tab &&
                 Settings->Resolve(EKeys::I,{})==EKeys::Tab && Settings->Resolve(BuildKey,{})==EKeys::B);
             Tap(BuildKey);
-            TestTrue(TEXT("按键打开独立建造目录"),!View->bBagOpen && View->BlueprintActive());
+            TestTrue(TEXT("按键打开独立建造目录"),!View->Modes.BagOpen() && View->BlueprintActive());
             Tap(BuildKey);
             TestTrue(TEXT("关闭后恢复镜头"),!View->BlueprintActive() && View->IsMouseLook()==Run->bLook);
             if (Run->bReload)
@@ -175,7 +175,7 @@ bool FGHSettingsTest::RunTest(const FString&)
             SendWalkKey(EKeys::W,false);
             TestTrue(TEXT("Esc 中断本地移动，释放光标"),View->Menu->Active() && View->HeldKeys.IsEmpty() && !View->HasMouseCapture());
             Tap(EKeys::Tab);
-            TestFalse(TEXT("菜单不穿透"),View->bBagOpen);
+            TestFalse(TEXT("菜单不穿透"),View->Modes.BagOpen());
             break;
         case 1:
             if (!ClickButton("Settings")) return false;
@@ -244,6 +244,16 @@ bool FGHSettingsTest::RunTest(const FString&)
             Bindings.ReleasePointer(Release);
             Bindings.ReleasePointer(Release);
             TestEqual(TEXT("鼠标独占的移动只释放一次"), Releases, 1);
+            TestFalse(TEXT("归还鼠标后的松键不按新工具重解释"),
+                Bindings.Resolve(*Settings, MouseKey, {}, false, false).IsSet());
+            Bindings.Resolve(*Settings, Forward, {}, true, false);
+            Bindings.Reset();
+            TestTrue(TEXT("失焦后的重复和松键不能重建已取消的输入"),
+                !Bindings.Resolve(*Settings, Forward, {}, true, true) &&
+                !Bindings.Resolve(*Settings, Forward, {}, false, false) && !Bindings.IsDown(EKeys::W));
+            const auto Repeat = Bindings.Resolve(*Settings, EKeys::F10, {}, true, true);
+            const auto Up = Bindings.Resolve(*Settings, EKeys::F10, {}, false, false);
+            TestTrue(TEXT("未绑定键的重复与松键仍交给 Slate"), Repeat && !Repeat->Key.IsValid() && Up && !Up->Key.IsValid());
             if (!ClickButton("Bind1")) return false;
             const FKeyEvent Chord(EKeys::O,Ctrl,0,false,0,0);
             Slate.ProcessKeyDownEvent(Chord);
@@ -291,20 +301,20 @@ bool FGHSettingsTest::RunTest(const FString&)
             TestTrue(TEXT("先松 Ctrl 也能停止移动"),View->HeldKeys.IsEmpty());
             Tap(EKeys::Three);
             SendWalkKey(EKeys::Z,true);
-            TestTrue(TEXT("按住解除吸附"),View->Placement.Free() && !View->Placement.bFree);
+            TestTrue(TEXT("按住解除吸附"),View->Construction.Alignment.Free() && !View->Construction.Alignment.FreeByDefault());
             SendWalkKey(EKeys::Z,false);
-            TestFalse(TEXT("松开恢复吸附"),View->Placement.Free());
+            TestFalse(TEXT("松开恢复吸附"),View->Construction.Alignment.Free());
             View->AlignBuild(GH::Building::EAlignmentCommand::Right);
             View->AlignBuild(GH::Building::EAlignmentCommand::Down);
-            TestTrue(TEXT("方材使用 20 cm 错位步进"),View->PartSpec.Shape == EGHShape::None &&
-                View->Placement.FaceOffset == FIntPoint(20,-20));
+            TestTrue(TEXT("方材使用 20 cm 错位步进"),View->Construction.Part().Shape == EGHShape::None &&
+                View->Construction.Alignment.Offset() == FIntPoint(20,-20));
             Tap(EKeys::RightAlt);
-            TestTrue(TEXT("备用键复位朝向和错位，保留规格"),View->Placement.FaceOffset == FIntPoint::ZeroValue &&
-                View->PartSpec.Shape == EGHShape::None && !View->Placements.Pending());
+            TestTrue(TEXT("备用键复位朝向和错位，保留规格"),View->Construction.Alignment.Offset() == FIntPoint::ZeroValue &&
+                View->Construction.Part().Shape == EGHShape::None && !View->Placements.Pending());
             SendWalkKey(Forward,true);
             SendWalkKey(EKeys::LeftShift,true);
             Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::LeftControl,Ctrl,0,false,0,0));
-            View->ClearWalkInput();
+            View->InterruptInput(GH::Planet::EInputLoss::SwitchMode);
             TestTrue(TEXT("清理地表输入后，无残留移动和冲刺"),View->HeldKeys.IsEmpty() &&
                 !View->bSprintLocked && !View->bRunLocked && View->LastForward < 0.);
             SendWalkKey(EKeys::LeftControl,false);
@@ -316,12 +326,12 @@ bool FGHSettingsTest::RunTest(const FString&)
                 GH::Building::FPiece Plate;
                 Plate.Kind = GH::Building::EPart::Module;
                 Plate.Id = Plate.FloorId = 1;
-                Plate.Spec = View->PartSpec;
+                Plate.Spec = View->Construction.Part();
                 Plate.Spec.Shape = EGHShape::Rod4;
                 Plate.LocalCm = FIntVector(0,0,10);
                 View->Buildings.ShowPreview(*View->Camera.Get(),View->TerrainMaterial.Get(),Plate,GH::Building::EOutline::Ready);
-                View->Construction.Outlines.MarkSurface(Plate,{},Settings->On(EId::Grid),Settings->On(EId::Guides));
-                View->Construction.Outlines.Show(*View->Camera.Get());
+                View->Buildings.Outlines.MarkSurface(Plate,{},Settings->On(EId::Grid),Settings->On(EId::Guides));
+                View->Buildings.Outlines.Show(*View->Camera.Get());
             };
             Show();
             auto* Mesh = View->Camera->FindComponentByTag<UDynamicMeshComponent>(TEXT("HomeBuildingPreview"));
@@ -338,15 +348,15 @@ bool FGHSettingsTest::RunTest(const FString&)
             Settings->Reset(EId::Grid);
             Settings->Set(EId::Opacity,.5);
             View->Buildings.HidePreview();
-            View->Placement.Turns=0;
+            View->Construction.Alignment.Adjust(GH::Building::EAlignmentCommand::Auto);
             Settings->Set(EId::Reverse,1);
             Tap(EKeys::R);
-            TestEqual(TEXT("反向旋转木方一个四分之一圈"),View->Placement.Turns,3);
+            TestEqual(TEXT("反向旋转木方一个四分之一圈"),View->Construction.Alignment.OrientationIndex(),3);
             Tap(EKeys::Four);
             Tap(EKeys::R);
-            TestTrue(TEXT("石方也使用相同四向旋转"),View->PartSpec.Material == 2 && View->Placement.Turns == 3);
+            TestTrue(TEXT("石方也使用相同四向旋转"),View->Construction.Part().Material == 2 && View->Construction.Alignment.OrientationIndex() == 3);
             Settings->Reset(EId::Reverse);
-            if (View->bBuilding) Tap(EKeys::Escape);
+            if (View->Modes.Building()) Tap(EKeys::Escape);
             Tap(EKeys::Escape);
             break;
         }

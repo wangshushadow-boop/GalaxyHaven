@@ -1,4 +1,5 @@
 #include "Journey/GHJourneyRules.h"
+#include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHQuestCatalog.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -25,7 +26,7 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
             Batch.Changes = MoveTemp(Changes);
             return Store->Apply(Batch,false).Ok();
         };
-        const auto Quote = QuoteVersion(A::BuyMetal,World);
+        const auto Quote = QuoteVersion(A::Trade,World);
         const auto Release = QuoteVersion(A::ReleaseCharge,World);
         TestTrue(TEXT("调整买价"),Apply({{P::BuyMetalPrice,18}}));
         TestFalse(TEXT("掉落不能全为零"),Apply({{P::LootOne,0},{P::LootTwo,0},{P::LootThree,0}}));
@@ -34,7 +35,7 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
         TestTrue(TEXT("按单锁定奖励"),Apply({{P::QuestTarget,2},{P::QuestReward,125}}));
         TestEqual(TEXT("调价不影响松键"),QuoteVersion(A::ReleaseCharge,World),Release);
         const bool bLive = GH::Debug::Enabled();
-        TestTrue(TEXT("旧报价随生效版本失效"),(Quote != QuoteVersion(A::BuyMetal,World)) == bLive);
+        TestTrue(TEXT("旧报价随生效版本失效"),(Quote != QuoteVersion(A::Trade,World)) == bLive);
         FGHQuestCatalog Offers;
         TestTrue(TEXT("加载调参后的委托和掉落表"), GH::Quests::LoadCatalog(Offers, World).IsEmpty());
         const auto* Table = Offers.FindTable(7001);
@@ -48,10 +49,11 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
         FGHJourneyCatalog Catalog;
         TestTrue(TEXT("加载测试世界目录"), GH::Journey::LoadCatalog(Catalog).IsEmpty());
         Catalog.CaptureValues(World);
-        const auto* Mill = Catalog.Find(DefaultId(A::BuildMill));
+        const auto* Mill = ResolveDefinition(A::BuildMill, 8001, Catalog);
         const auto OldQuote = QuoteVersion(A::BuildMill, World);
         const int32 Revision = Catalog.RecipeRevision;
         TestTrue(TEXT("设置下一座锯木厂的费用"), Apply({{P::MillWood,3}}));
+        TestEqual(TEXT("开工和即时制作使用同一报价版本"), QuoteVersion(A::StartRecipe, World), QuoteVersion(A::CraftRecipe, World));
         Catalog.CaptureValues(World);
         TestTrue(TEXT("建厂费用与开工报价使用同一版本"),
             Mill && Mill->Inputs.Num() == 1 && Mill->Inputs[0].Item == Wood &&
@@ -60,21 +62,22 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
             QuoteVersion(A::BuildMill, World) == QuoteVersion(A::StartRecipe, World) &&
             (OldQuote != QuoteVersion(A::BuildMill, World)) == bLive);
         int64 Balance = 100;
-        TestTrue(TEXT("只扣当前报价"),Exchange(ResolveDefinition(A::BuyMetal, 0, Catalog), Bag, Balance, World) == EGHResult::Success &&
+        TestTrue(TEXT("只扣当前报价"),Exchange(ResolveDefinition(A::Trade, 1004, Catalog), Bag, Balance, World) == EGHResult::Success &&
             Balance == (bLive ? 82 : 85) && Bag.Quantity(Metal) == 1);
-        FGHJournal State;
+        FGHQuestProgress State;
+        FGHWallet Wallet;
         TestTrue(TEXT("接单"), AcceptQuest(State, Offers.Find(5001)) == EGHResult::Success);
         TestTrue(TEXT("修改下一单"), Apply({{P::QuestReward,1},{P::QuestTarget,3}}) && Offers.CaptureValues(World));
-        FGHJournal Next;
+        FGHQuestProgress Next;
         TestTrue(TEXT("新接单使用新值"), AcceptQuest(Next, Offers.Find(5001)) == EGHResult::Success &&
-            Next.QuestReward == 1 && Next.QuestTarget == 3);
-        TestTrue(TEXT("非目标怪物不计进度"), !CreditDefeat(State, 6091) && State.QuestProgress == 0);
-        TestTrue(TEXT("第一场"), CreditDefeat(State, 6001) && State.Quest == EGHQuest::Active &&
-            TurnIn(State) == EGHResult::NotReady && State.Balance == 0);
-        TestTrue(TEXT("旧单沿用原目标"), CreditDefeat(State, 6001) && State.Quest == EGHQuest::Ready &&
-            !CreditDefeat(State, 6001) && State.QuestProgress == 2);
-        TestTrue(TEXT("交单只发原奖励一次"), TurnIn(State) == EGHResult::Success &&
-            TurnIn(State) == EGHResult::Already && State.Balance == 125 &&
+            Next.Reward == 1 && Next.Target == 3);
+        TestTrue(TEXT("非目标怪物不计进度"), !CreditDefeat(State, 6091) && State.Progress == 0);
+        TestTrue(TEXT("第一场"), CreditDefeat(State, 6001) && State.Stage == EGHQuest::Active &&
+            TurnIn(State, Wallet) == EGHResult::NotReady && Wallet.Balance == 0);
+        TestTrue(TEXT("旧单沿用原目标"), CreditDefeat(State, 6001) && State.Stage == EGHQuest::Ready &&
+            !CreditDefeat(State, 6001) && State.Progress == 2);
+        TestTrue(TEXT("交单只发原奖励一次"), TurnIn(State, Wallet) == EGHResult::Success &&
+            TurnIn(State, Wallet) == EGHResult::Already && Wallet.Balance == 125 &&
             AcceptQuest(State, Offers.Find(5001)) == EGHResult::Already);
 
         const int32 Before = Store->Revision(P::OrderWood);

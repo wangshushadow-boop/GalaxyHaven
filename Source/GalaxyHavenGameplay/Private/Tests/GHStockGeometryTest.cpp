@@ -6,9 +6,9 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Building/GHModulePlacement.h"
 #include "Building/GHStockSolid.h"
-#include "Building/GHSupportIndex.h"
 #include "Inventory/GHStock.h"
 #include "Misc/AutomationTest.h"
+#include "Tests/GHSupportTest.h"
 #include <limits>
 
 namespace GH::Building::StockTests
@@ -39,9 +39,7 @@ namespace GH::Building::StockTests
 
     static bool Meets(const FPiece& A, const FPiece& B)
     {
-        int32 Direction;
-        FVector Local;
-        return Module::ContactFace(A,B,Local,Direction);
+        return Module::ContactFace(A,B);
     }
 }
 
@@ -53,6 +51,20 @@ bool FGHStockGeometryTest::RunTest(const FString&)
 {
     using namespace GH::Building;
     using namespace GH::Building::StockTests;
+    {
+        using namespace Module::Solid;
+        using gametools::math::signed_area;
+        auto Inside = Module::Solid::Rectangle(FBox(FVector(-2.,-1.,0.),FVector(2.,1.,0.)),3);
+        auto Outside = Inside;
+        Clip(Inside,FVector::ForwardVector,1.,&Outside);
+        FVector Center;
+        TestTrue(TEXT("内外侧共享裁切边，面积与形心保持方向"),
+            signed_area(Inside,FVector::UpVector,&Center) == 6. && Center.Equals(FVector(-.5,0.,0.)) &&
+            signed_area(Outside,FVector::UpVector) == 2. && signed_area(Inside,-FVector::UpVector) == -6.);
+        Clip(Inside,FVector::ForwardVector,1.,&Outside);
+        TestTrue(TEXT("只在边界相交时不扣面积"),signed_area(Inside,FVector::UpVector) == 6. &&
+            signed_area(Outside,FVector::UpVector) == 0.);
+    }
     TestEqual(TEXT("四个规格"),Module::Catalog().Num(),4);
     const double Lengths[] = {20.,100.,200.,400.};
     for (const auto& Row : Module::Catalog())
@@ -75,60 +87,56 @@ bool FGHStockGeometryTest::RunTest(const FString&)
     Invalid.StartCm = std::numeric_limits<double>::quiet_NaN();
     TestFalse(TEXT("非有限值拒绝"),Module::ValidSpec(Invalid));
     Invalid = P.Spec;
-    Invalid.StartSlope.X = 2.;
-    Invalid.EndCm = 20.;
-    TestFalse(TEXT("角点相切会退化"),Module::ValidSpec(Invalid));
+    Invalid.StartCm = -1.;
+    TestFalse(TEXT("截短起点超出毛坯时拒绝"),Module::ValidSpec(Invalid));
 
     const FVector A = FVector::ZeroVector;
     const FVector B(200.,0.,200.);
     const FVector Up = FVector::UpVector;
     const double L = FMath::Sqrt(80000.);
-    if (!TestTrue(TEXT("45 度双端斜切"),Module::Span(P,A,B,Up,-Up))) return false;
-    TestTrue(TEXT("轴长与最小毛坯分别计算"),FMath::IsNearlyEqual(Module::SpanCm(P.Spec),L,.0001) &&
-        FMath::IsNearlyEqual(Module::RequiredCm(P.Spec),L+20.,.0001));
-    TestTrue(TEXT("斜切体积"),FMath::IsNearlyEqual(MeshVolume(P),400.*L,.0001));
-    TArray<TArray<FVector>> Hulls;
-    Module::Hulls(P,Hulls);
-    if (!TestTrue(TEXT("一个八顶点凸体"),Hulls.Num() == 1 && Hulls[0].Num() == 8)) return false;
-    for (const auto& V : Hulls[0])
-    {
-        const double Z = P.Pose().TransformPosition(V).Z;
-        TestTrue(TEXT("端头贴合水平支座"),FMath::Abs(Z) < .0001 || FMath::Abs(Z-200.) < .0001);
-    }
+    if (!TestTrue(TEXT("45 度斜撑可跨接"),Module::Span(P,A,B,Up,-Up))) return false;
+    TestTrue(TEXT("端面中心在两处接点，用料等于实际轴长"),
+        P.Pose().TransformPosition(FVector(0.,0.,-.5*L)).Equals(A,1.e-6) &&
+        P.Pose().TransformPosition(FVector(0.,0.,.5*L)).Equals(B,1.e-6) &&
+        FMath::IsNearlyEqual(Module::SpanCm(P.Spec),L,.0001));
+    TestTrue(TEXT("斜撑体积"),FMath::IsNearlyEqual(MeshVolume(P),400.*L,.0001));
+    TArray<FVector> Vertices;
+    TArray<int32> Indices;
+    Module::Mesh(P,Vertices,Indices);
+    if (!TestTrue(TEXT("方材网格八个顶点、十二个三角形"),Vertices.Num() == 8 && Indices.Num() == 36)) return false;
     for (const double X : {-10.,10.})
     for (const double Y : {-10.,10.})
     {
-        const FVector Low(X,Y,-.5*L+P.Spec.StartSlope.X*X+P.Spec.StartSlope.Y*Y);
-        const FVector High(X,Y,.5*L+P.Spec.EndSlope.X*X+P.Spec.EndSlope.Y*Y);
-        TestTrue(TEXT("两支座平行时四条实际纵棱都与中心线等长"),
-            Hulls[0].ContainsByPredicate([&](FVector V){ return V.Equals(Low,1.e-6); }) &&
-            Hulls[0].ContainsByPredicate([&](FVector V){ return V.Equals(High,1.e-6); }) &&
+        const FVector Low(X,Y,-.5*L), High(X,Y,.5*L);
+        TestTrue(TEXT("两端垂直于轴线，四条纵棱都与中心线等长"),
+            Vertices.ContainsByPredicate([&](FVector V){ return V.Equals(Low,1.e-6); }) &&
+            Vertices.ContainsByPredicate([&](FVector V){ return V.Equals(High,1.e-6); }) &&
             FMath::IsNearlyEqual(FVector::Dist(Low,High),L,.0001));
     }
     const auto Foot = Piece(1,EGHShape::Cube,FVector(0.,0.,-10.));
     const auto Head = Piece(3,EGHShape::Cube,FVector(200.,0.,210.),3);
-    TestTrue(TEXT("斜杆双端有效且外包盒不误判"),Meets(P,Foot) && Meets(Head,P) &&
-        !Validation::Overlaps(P,Foot,0.) && !Validation::Overlaps(Head,P,0.));
-    for (const double S : {280.,L})
-    {
-        // 与斜坡横向平行的截面边中点处切面无额外偏移。
-        const auto World = P.Pose().TransformPosition(FVector(10.,0.,S-.5*L));
-        FVector Snap;
-        TestTrue(TEXT("末格与端头可分别选中"),Module::SnapPoint(P,World,P.Pose().GetUnitAxis(EAxis::X),Snap) &&
-            Snap.Equals(World,1.e-6));
-    }
+    TestTrue(TEXT("斜撑两端与支座局部交叠并传力"),Meets(P,Foot) && Meets(Head,P) &&
+        Module::Solid::Intersects(P,Foot) && Module::Solid::Intersects(Head,P));
+    const auto LastCell = P.Pose().TransformPosition(FVector(10.,0.,270.-.5*L));
+    FVector Selected;
+    TestTrue(TEXT("末格和端面中心可分别选中"),
+        Module::SnapPoint(P,LastCell,P.Pose().GetUnitAxis(EAxis::X),Selected) && Selected.Equals(LastCell,1.e-6) &&
+        Module::SnapPoint(P,B,P.Pose().GetUnitAxis(EAxis::Z),Selected) && Selected.Equals(B,1.e-6));
     const auto Before = P;
-    TestFalse(TEXT("四米中心线的斜切件毛坯超限"),
-        Module::Span(P,A,B.GetSafeNormal()*400.,Up,-Up));
-    TestFalse(TEXT("轴平行支座拒绝"),Module::Span(P,A,FVector(20.,0.,0.),Up,-Up));
+    TestFalse(TEXT("超过四米毛坯拒绝"),Module::Span(P,A,B.GetSafeNormal()*401.,Up,-Up));
+    TestFalse(TEXT("重合端点拒绝"),Module::Span(P,A,A,Up,-Up));
     TestTrue(TEXT("拒绝后姿态和形状不变"),P.Spec == Before.Spec && P.Pose().Equals(Before.Pose()));
-    TestFalse(TEXT("不允许截短时补回旧斜面一角"),Module::Shorten(P,true,L-2.));
+    TestTrue(TEXT("斜撑截首端保留尾端"),Module::Shorten(P,true,L-2.) &&
+        P.Pose().TransformPosition(FVector(0.,0.,.5*L-1.)).Equals(B,1.e-6));
+    TestTrue(TEXT("平端斜撑可用满四米毛坯"),Module::Span(P,A,B.GetSafeNormal()*400.,Up,-Up) &&
+        Module::SpanCm(P.Spec) == 400.);
+    TestTrue(TEXT("支座法线只辅助定向"),Module::Span(P,A,FVector(20.,0.,0.),Up,-Up));
     TestTrue(TEXT("30 度支撑"),Module::Span(P,A,FVector(100.*FMath::Sqrt(3.),0.,100.),Up,-Up) &&
-        FMath::IsNearlyEqual(Module::RequiredCm(P.Spec),200.+20.*FMath::Sqrt(3.),.0001));
-    TestTrue(TEXT("斜端钻损实际体积"),P.CutLocal(FVector(0.,0.,-100.),10.) &&
+        FMath::IsNearlyEqual(Module::SpanCm(P.Spec),200.,.0001));
+    TestTrue(TEXT("斜撑钻损实际体积"),P.CutLocal(FVector(0.,0.,-100.),10.) &&
         Module::VolumeCm3(P) < 80000. && FMath::IsNearlyEqual(MeshVolume(P),Module::VolumeCm3(P),.0001));
 
-    // 8.2 m 的斜撑横向为 +Y。远端斜面在两条横轴各偏 0.5，单独选轴会把末段拧转 45°。
+    // 8.2 m 的斜撑横向为 +Y，远端支座倾斜也不改变跨内各段朝向。
     {
         TArray<FPiece> Supports;
         const auto Seat = [&](FVector Point,FVector Normal)
@@ -158,31 +166,35 @@ bool FGHStockGeometryTest::RunTest(const FString&)
         for (int32 I = 0; I < Trial.Added.Num(); ++I)
         {
             const auto& PieceAt = Trial.Added[I];
-            Required += Module::RequiredCm(PieceAt.Spec);
+            Required += Module::SpanCm(PieceAt.Spec);
             TestTrue(TEXT("跨内截面不拧转，接缝平切并实际相连"),
                 PieceAt.Pose().GetUnitAxis(EAxis::X).Equals(FVector::RightVector,1.e-6) &&
-                (!I || (PieceAt.Spec.StartSlope.IsZero() && Trial.Added[I-1].Spec.EndSlope.IsZero() &&
-                    Module::Supports(Trial.Added[I-1],PieceAt) &&
-                    !Validation::Overlaps(Trial.Added[I-1],PieceAt,0.))));
+                (!I || (Module::Supports(Trial.Added[I-1],PieceAt) &&
+                    !Module::Solid::Intersects(Trial.Added[I-1],PieceAt))));
         }
-        TestTrue(TEXT("两端真实斜切余量与整跨选料一致"),
-            Trial.Added.Last().Spec.EndSlope.Equals(FVector2D(.5,.5),1.e-6) &&
-            FMath::IsNearlyEqual(Required,820.+7.5+10.,.001));
+        TestTrue(TEXT("平端不额外占用毛坯"),FMath::IsNearlyEqual(Required,820.,.001));
     }
 
     const auto Base = Piece(1,EGHShape::Rod1,A);
     auto Side = Piece(2,EGHShape::Rod1,FVector(20.,0.,80.));
     TestTrue(TEXT("20% 搭接仍合法"),Meets(Base,Side));
-    Module::FContactPatches Patches;
-    Module::ContactFaces(Base,Side,Patches);
-    TestTrue(TEXT("格点不重复增加面积"),Patches.Num() == 1 && Patches[0].Area == 400.);
+    Module::FContactGroups Patches;
+    Module::ContactGroups(Base,Side,Patches);
+    TestTrue(TEXT("格点不重复增加面积"),Patches.Num() == 1 && Patches[0].Num() == 1 &&
+        !Patches[0][0].bBroken && Patches[0][0].Area == 400.);
     for (FVector Center : {FVector(20.,20.,0.),FVector(20.,20.,100.),FVector(20.,0.,10.)})
     {
         Module::SetCenter(Side,Center);
         TestFalse(TEXT("共边、共角与格距不符"),Meets(Base,Side));
     }
     Module::SetCenter(Side,FVector(19.99,0.,0.));
-    TestTrue(TEXT("最终穿插拒绝"),Validation::Overlaps(Base,Side,0.));
+    int32 Problem = 0;
+    TestTrue(TEXT("局部交叠形成接头，允许放置"),Module::Solid::Intersects(Base,Side) && Meets(Base,Side) &&
+        Validation::CheckBatch({Base},{Side},{},Problem) == EPlacement::Ready && !Problem);
+    Module::SetCenter(Side,A);
+    Side.Rotation = 1;
+    TestTrue(TEXT("同位置反向放置仍完全重合"),
+        Validation::CheckBatch({Base},{Side},{},Problem) == EPlacement::Occupied && Problem == Side.Id);
 
     auto Trim = Piece(5,EGHShape::Rod4,FVector(0.,0.,135.));
     Trim.Spec.EndCm = 270.;
@@ -196,7 +208,7 @@ bool FGHStockGeometryTest::RunTest(const FString&)
         Trim.Spec.StartCm == 70. && Trim.Id == 5 && Trim.ModuleDamage == 7 && Trim.BrokenSupports.Contains(9));
     FVector Snap;
     TestTrue(TEXT("截首端不重排旧网格"),Module::SnapPoint(Trim,FVector(10.,0.,80.),FVector::ForwardVector,Snap) &&
-        Snap.Equals(FVector(10.,0.,80.)));
+        Snap.Equals(FVector(10.,0.,90.)));
     TestTrue(TEXT("从尾端截短后保留首端"),Module::Shorten(Trim,false,120.) &&
         Trim.Pose().TransformPosition(FVector(0.,0.,-60.)).Equals(FVector(0.,0.,70.)));
 
@@ -229,7 +241,7 @@ bool FGHStockSupportTest::RunTest(const FString&)
     using namespace GH::Building;
     using namespace GH::Building::StockTests;
     auto Base = Piece(1,EGHShape::Rod1,FVector(-40.,0.,50.));
-    auto Beam = Piece(2,EGHShape::Rod2,FVector(0.,0.,110.));
+    auto Beam = Piece(2,EGHShape::Rod2,FVector(10.,0.,110.));
     Beam.Rotation = 2;
     auto Pillar = Piece(3,EGHShape::Rod1,FVector(40.,0.,50.),3);
     TArray<FPiece> Model{Base,Beam};
@@ -256,22 +268,22 @@ bool FGHStockSupportTest::RunTest(const FString&)
     auto Long = Piece(2,EGHShape::Rod4,FVector(0.,0.,220.));
     Long.HostId = 1;
     int32 Problem = 0;
-    TestTrue(TEXT("正常承重"),Validation::CheckBatch({Anchor},{Long},{},{},Problem) == EPlacement::Ready && !Problem);
-    TestTrue(TEXT("预警不中止"),Validation::CheckBatch({Anchor},{Long},{},FLoadRules(.02),Problem) ==
-        EPlacement::Ready && Problem > 0);
+    TestTrue(TEXT("正常承重"),Validation::CheckBatch({Anchor},{Long},{},Problem) == EPlacement::Ready && !Problem);
+    TestTrue(TEXT("新增方材过载拒绝并指出问题件"),Validation::CheckBatch({Anchor},{Long},FLoadRules(.02),Problem) ==
+        EPlacement::Overload && Problem > 0);
     TArray<FPiece> Pending{Anchor,Long};
     TArray<TArray<int32>> Groups;
     Changed.Reset();
-    TestTrue(TEXT("提交时真实断裂"),EvaluateStock(Pending,1,FLoadRules(.02),Groups,Changed) &&
+    TestTrue(TEXT("已存在的超载结构会断裂"),EvaluateStock(Pending,{0,1},FLoadRules(.02),Groups,Changed) &&
         !Changed.IsEmpty() && !Groups.IsEmpty() && Pending[1].BrokenSupports.Contains(1));
     TestTrue(TEXT("试算未修改快照"),Anchor.Contacts && Long.BrokenSupports.IsEmpty());
     auto Island = Anchor;
     Island.Contacts = 0;
-    TestTrue(TEXT("无锚不得借超载提交"),Validation::CheckBatch({Island},{Long},{},FLoadRules(.02),Problem) ==
+    TestTrue(TEXT("无锚不得借超载提交"),Validation::CheckBatch({Island},{Long},FLoadRules(.02),Problem) ==
         EPlacement::NeedSupport);
     auto Invalid = Long;
     Invalid.Twist = FQuat(0.,0.,0.,0.);
-    TestTrue(TEXT("旋转非法拒绝"),Validation::CheckBatch({Anchor},{Invalid},{},{},Problem) == EPlacement::Invalid);
+    TestTrue(TEXT("旋转非法拒绝"),Validation::CheckBatch({Anchor},{Invalid},{},Problem) == EPlacement::Invalid);
     return true;
 }
 #endif

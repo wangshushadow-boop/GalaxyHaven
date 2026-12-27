@@ -3,7 +3,7 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Building/SGHBlueprintPanel.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Inventory/GHHandSlots.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Inventory/SGHFieldPack.h"
 #include "Inventory/SGHHotbar.h"
 #include "Framework/Application/SlateApplication.h"
@@ -11,23 +11,17 @@
 
 #define LOCTEXT_NAMESPACE "GHBagPlacement"
 
-FReply SGHPlanetView::PressEntry(GH::Pack::EEntry Entry, const FPointerEvent& Mouse)
+const GH::Pack::FBagDrag& SGHPlanetView::EntryDrag() const
 {
-    if (!bBagOpen || PressedEntry || Mouse.GetEffectingButton() != EKeys::LeftMouseButton)
-        return FReply::Unhandled();
-    BagNotice = FText::GetEmpty();
-    PressedEntry = Entry;
-    PressPoint = LastPoint = Mouse.GetScreenSpacePosition();
-    // 捕获归地表视图，拖出时隐藏背包也不会丢失松开和取消事件。
-    return FReply::Handled().SetUserFocus(SharedThis(this)).CaptureMouse(SharedThis(this));
+    static const GH::Pack::FBagDrag Idle;
+    const auto Pack = PackWidget.Pin();
+    return Pack ? Pack->DragState() : Idle;
 }
 
 void SGHPlanetView::ResetEntryDrag()
 {
     if (auto Pack = PackWidget.Pin()) Pack->ResetDrag();
-    if (Hotbar) Hotbar->ClearTarget();
-    PressedEntry.Reset();
-    bPulling = false;
+    if (Hotbar) Hotbar->Model().ClearTarget();
 }
 
 // 布局版本可能在背包隐藏、指针静止时变化，此时没有鼠标事件可直接返回 FReply。
@@ -44,27 +38,20 @@ void SGHPlanetView::AbortEntryDrag()
 void SGHPlanetView::UpdateEntryDrag(FVector2D Point)
 {
     const auto Pack = PackWidget.Pin();
-    if (!PressedEntry || !Pack) return;
+    if (!Pack || !Pack->DragState().Pressed()) return;
     LastPoint = Point;
-    const bool bOutside = Pack->MovePointer(Point);
-    const bool bMoved = (Point - PressPoint).SizeSquared() > 64;
-    // 地表捕获指针，即使已经拖出背包，每次移动和松手也必须优先检查快捷栏。
-    if (Hotbar && !Pack->IsChestOpen())
+    const auto& Drag = Pack->DragState();
+    const bool bWasPulling = Drag.Pulling();
+    // 松手时也重新命中快捷栏，槽间隙不能穿透到地面。
+    const bool bOverBar = Hotbar && !Pack->IsChestOpen() &&
+        Hotbar->PointAt(Point, GH::Pack::FBinding{Drag.Item});
+    Pack->MovePointer(Point, bOverBar);
+    if (bWasPulling && !Drag.Pulling())
     {
-        if (Hotbar->PointAt(Point,*PressedEntry))
-        {
-            if (bPulling)
-            {
-                ClearBuildPreview();
-                ClearBrush();
-                if (Walker.IsValid()) Walker->Hands().PreviewCarry(false);
-            }
-            bPulling = false;
-        }
-        else bPulling |= bOutside;
+        ClearBuildPreview();
+        ClearBrush();
+        if (Walker.IsValid()) Walker->Hands().PreviewCarry(false);
     }
-    else bPulling |= bOutside;
-    Pack->ShowDrag(Point, bMoved && !bPulling ? *PressedEntry : GH::Pack::EEntry::Empty);
 }
 
 FReply SGHPlanetView::CancelEntry()
@@ -77,7 +64,10 @@ FReply SGHPlanetView::CancelEntry()
 
 FReply SGHPlanetView::SelectUnavailable(FText Reason)
 {
-    if (bBagOpen) BagNotice = Reason;
+    if (Modes.BagOpen())
+    {
+        if (auto Pack = PackWidget.Pin()) Pack->Notify(Reason);
+    }
     else if (BlueprintActive()) Blueprints->Report(Reason);
     else
     {
@@ -87,105 +77,148 @@ FReply SGHPlanetView::SelectUnavailable(FText Reason)
     return FReply::Handled();
 }
 
+bool SGHPlanetView::ShowsHotbar() const
+{
+    return bNetworkPlayer && bWalking && Walker.IsValid() && !Modes.CampOpen() &&
+        (!BlueprintActive() || Blueprints->Quick() || Blueprints->Browsing());
+}
+
 FReply SGHPlanetView::UseHotbar(int32 Slot)
 {
     using namespace GH::Pack;
-    if (!Walker.IsValid() || !bWalking || PressedEntry || bCampOpen || (BlueprintActive() && !Blueprints->Quick() && !Blueprints->Browsing())) return FReply::Handled();
-    if (bBagOpen)
+    if (!Hotbar || !ShowsHotbar() || (BlueprintActive() && Blueprints->Typing()))
+        return FReply::Handled();
+    if (Modes.BagOpen())
     {
         const auto Pack = PackWidget.Pin();
         if (!Pack || Pack->BlocksHotbar()) return FReply::Handled();
     }
-    const auto Choice = Hotbar->Get(Slot);
+    auto& Bar = Hotbar->Model();
+    const auto Choice = Bar.Get(Slot);
+    switch (Hotbar->State(Choice))
+    {
+    case EBindingState::Empty:
+        return SelectUnavailable(GH::Building::BuildText::Label(TEXT("快捷格为空，从建造或背包面板拖入"),TEXT("Drag a choice from Build or the bag.")));
+    case EBindingState::StaleDesign:
+        return SelectUnavailable(GH::Building::BuildText::Label(TEXT("组合已变更，请重新绑定"),TEXT("Design changed. Bind it again.")));
+    case EBindingState::Missing:
+        return SelectUnavailable(GH::Building::BuildText::Label(TEXT("背包中没有此物品"),TEXT("Item unavailable in your bag.")));
+    case EBindingState::Ready: break;
+    }
+
     if (Choice.IsDesign())
     {
-        if (Hotbar->DesignFor(Choice.Design) != Choice)
-            return SelectUnavailable(GH::Building::BuildText::Label(TEXT("组合已变更，请重新绑定"),TEXT("Design changed. Bind it again.")));
-        if (bBagOpen)
+        if (Modes.BagOpen())
         {
-            SelectedDesign = Choice;
-            Hotbar->SetActiveDesign(Choice);
-            BagNotice = Hotbar->Describe(Slot);
+            Bar.Select(Choice, true);
+            if (auto Pack = PackWidget.Pin()) Pack->Notify(Bar.Describe(Slot));
             return FReply::Handled();
         }
-        if (BlueprintActive()) Blueprints->Close();
-        return UseDesign(Choice);
+        // 重按当前格保留朝向和草稿。登记失败或已换版时允许重新登记。
+        if (Bar.Selected() == Choice && Blueprints && Blueprints->CanReuseDesign()) return FReply::Handled();
+        return UseChoice(Choice);
     }
-    const EEntry Entry = Choice.Item;
-    const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-    // 依据最新快照复核，空格和失效的绑定不能打断现有工具或放置预览。
-    if (Entry == EEntry::Empty)
-        return SelectUnavailable(GH::Building::BuildText::Label(TEXT("快捷格为空，从建造或背包面板拖入"),TEXT("Drag a choice from Build or the bag.")));
-    if (!Bag || !Choice.Usable(Bag->GetSnapshot().Layout))
-        return SelectUnavailable(GH::Building::BuildText::Label(TEXT("背包中没有此物品"),TEXT("Item unavailable in your bag.")));
-    if (BlueprintActive()) Blueprints->Close();
-    SelectedDesign = {};
-    Hotbar->SetActiveDesign({});
-    if (IsHandItem(Entry))
+    if (!BlueprintActive() && ActiveEntry() == Choice.Item &&
+        (!Choice.IsStock() || Construction.Part() == Choice.Spec))
     {
-        if (ActiveEntry() == Entry || !Walker->Hands().CanEquip(HandItem(Entry))) return FReply::Handled();
+        if (Bar.PendingDesign())
+        {
+            Bar.CancelPending();
+            if (auto Pack = PackWidget.Pin()) Pack->Notify(FText::GetEmpty());
+        }
+        return FReply::Handled();
     }
-    else if ((ActiveEntry() == Entry &&
-              (ActionMode == EGHBuildAction::Place ? PartSpec : FGHPartSpec{}) == Choice.Spec) ||
-             !Walker->Actions().Allows(EGHMotion::Tool)) return FReply::Handled();
+    return UseEntry(Choice.Item, Modes.BagOpen(), Choice.Spec);
+}
 
-    if (!IsHandItem(Entry) && !Choice.IsStock()) bBuilding = true;
-    return UseEntry(Entry,bBagOpen,Choice.Spec);
+FReply SGHPlanetView::UseChoice(const GH::Pack::FBinding& Choice)
+{
+    if (Choice.IsStock()) return UseEntry(Choice.Item, false, Choice.Spec);
+    if (!Blueprints || !Blueprints->Prepare(Choice))
+        return SelectUnavailable(GH::Building::BuildText::Label(TEXT("组合不可用，请检查修订或等待上一笔确认"),
+            TEXT("Check the design revision or wait for the previous request")));
+    return Blueprints->Equip(Choice);
+}
+
+bool SGHPlanetView::CanBuild() const
+{
+    return Walker.IsValid() && Walker->IsLocallyControlled() && Walker->Actions().Allows(EGHMotion::Tool);
+}
+
+bool SGHPlanetView::CanUseEntry(GH::Pack::EEntry Entry) const
+{
+    using namespace GH::Pack;
+    if (!Walker.IsValid() || !Walker->IsLocallyControlled()) return false;
+    if (Entry == EEntry::Empty) return true;
+    if (Entry == EEntry::Stock) return CanBuild();
+    if (Entry == EEntry::Soil) Entry = EEntry::Fill;
+    const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+    if (!Bag || !FBinding{Entry}.InBag(Bag->GetSnapshot().Layout)) return false;
+    const auto Hand = HandItem(Entry);
+    return Hand == EGHHeldItem::Empty ? Walker->Actions().Allows(EGHMotion::Tool) : Walker->Hands().CanEquip(Hand);
 }
 
 FReply SGHPlanetView::UseEntry(GH::Pack::EEntry Entry, bool bKeepBagOpen, TOptional<FGHPartSpec> Fixed)
 {
-    using GH::Pack::EEntry;
-    SelectionNoticeUntil = 0.;
-    SelectedDesign = {};
-    if (Hotbar) Hotbar->SetActiveDesign({});
-    bDrillHeld = false;
-    const bool bLook = UsesLookCamera();
-    if (bBowHeld || QueuedBow) CancelBowInput();
-    if (Entry == EEntry::Stock && Fixed && Fixed->Material)
+    using namespace GH::Pack;
+    const auto Blocked = [this]
     {
-        if (Blueprints) Blueprints->SetStock(*Fixed);
-        if (ActiveEntry() != Entry || PartSpec != *Fixed)
-        {
-            const double PreviousLength = ActionMode == EGHBuildAction::Place && Construction.LengthCm ?
-                Construction.LengthCm : GH::Building::Module::StockCm(PartSpec.Shape);
-            PartSpec = *Fixed;
-            bBuilding = true;
-            Placement = {};
-            SetBuildAction(EGHBuildAction::Place);
-            if (PartSpec.Shape == EGHShape::None) Construction.LengthCm = PreviousLength;
-        }
-        if (bKeepBagOpen) return FReply::Handled();
-        bBagOpen = false;
-        return MouseLook(bLook);
-    }
-    const auto Tool = [this,bKeepBagOpen](EGHBuildAction Action)
-    {
-        if (!bKeepBagOpen) return SelectAction(Action);
-        SetBuildAction(Action);
-        return FReply::Handled();
+        auto Reply = SelectUnavailable(GH::Building::BuildText::Label(TEXT("暂时无法切换，请稍后重试"),TEXT("Cannot switch right now.")));
+        if (Modes.BagOpen() && HasMouseCapture()) Reply.ReleaseMouseCapture();
+        return Reply;
     };
-    switch (Entry)
-    {
-    case EEntry::Blast: return Tool(EGHBuildAction::Blast);
-    case EEntry::Winch: return Tool(EGHBuildAction::Winch);
-    default: break;
-    }
-    // 直接切换手持物时保留背包。使用泥土仍需回到场景进行填充。
+    if (Entry == EEntry::Assembly || !CanUseEntry(Entry) ||
+        (Entry == EEntry::Stock && (!Fixed || !FBinding::Stock(Fixed->Material, Fixed->Shape).Valid())))
+        return Blocked();
+
     const bool bUseSoil = Entry == EEntry::Soil;
     if (bUseSoil) Entry = EEntry::Fill;
-    const auto Hand = GH::Pack::HandItem(Entry);
-    if (!Walker.IsValid() || (Entry != EEntry::Empty && Hand == EGHHeldItem::Empty)) return CancelEntry();
-    EndBuildMode();
-    bShell = false;
-    Placement = {};
-    SetBuildAction(EGHBuildAction::Place);
-    Walker->EquipEntry(uint8(Entry));
-    if (bKeepBagOpen || (bBagOpen && !bUseSoil))
+    const auto Hand = HandItem(Entry);
+    // 手持物还会核对目录版本。只有本地换装确实生效才退出当前蓝图或工具。
+    if ((Entry == EEntry::Empty || Hand != EGHHeldItem::Empty) && HeldEntry() != Entry)
+    {
+        Walker->Hands().EquipEntry(Entry);
+        if (HeldEntry() != Entry) return Blocked();
+    }
+    if (bUseSoil && EntryDrag().Pulling()) SubmitBrush();
+    // 拖出泥土后保留落点处的光标，点击选择则恢复开包前的镜头。
+    const bool bLook = !EntryDrag().Pulling() && UsesLookCamera();
+    if (Entry == EEntry::Blast) return SelectAction(EGHBuildAction::Blast,bKeepBagOpen);
+    if (Entry == EEntry::Winch) return SelectAction(EGHBuildAction::Winch,bKeepBagOpen);
+    if (Entry == EEntry::Stock)
+    {
+        const bool bChange = ActiveEntry() != Entry || Construction.Part() != *Fixed || BlueprintActive();
+        if (bChange) SetBuildAction(EGHBuildAction::Place, Fixed);
+        else ClearSelection();
+        if (Blueprints) Blueprints->SetStock(*Fixed);
+        if (bKeepBagOpen) return FReply::Handled();
+        return CloseForTool(bLook);
+    }
+
+    SetBuildAction({});
+    if (bKeepBagOpen || (Modes.BagOpen() && !bUseSoil))
         return FReply::Handled().ReleaseMouseCapture();
-    bBagOpen = false;
-    // 在场景中切换武器时恢复准星。
-    return MouseLook(bLook || Hand == EGHHeldItem::Sword || GH::Planet::IsRanged(Hand));
+    return CloseForTool(bLook || Hand == EGHHeldItem::Sword || GH::Planet::IsRanged(Hand));
+}
+
+void SGHPlanetView::ClearSelection()
+{
+    if (BlueprintActive()) Blueprints->Close();
+    if (Hotbar) Hotbar->Model().Select({});
+    if (auto Pack = PackWidget.Pin()) Pack->Notify(FText::GetEmpty());
+    if (bBowHeld || QueuedBow) CancelBowInput();
+    SelectionNoticeUntil = 0.;
+    bDrillHeld = false;
+}
+
+FReply SGHPlanetView::CloseForTool(bool bLook)
+{
+    if (Modes.BagOpen())
+    {
+        ResetEntryDrag();
+        Modes.ClosePanel();
+    }
+    return MouseLook(bLook);
 }
 
 GH::Pack::EEntry SGHPlanetView::HeldEntry() const
@@ -197,14 +230,14 @@ GH::Pack::EEntry SGHPlanetView::HeldEntry() const
 
 bool SGHPlanetView::IsShooting() const
 {
-    return !bBagOpen && !bBuilding && HeldEntry() == GH::Pack::EEntry::Gun;
+    return !Modes.BagOpen() && !Modes.Building() && HeldEntry() == GH::Pack::EEntry::Gun;
 }
 
 GH::Pack::EEntry SGHPlanetView::ActiveEntry() const
 {
     using GH::Pack::EEntry;
-    if (!bBuilding) return HeldEntry();
-    switch (ActionMode)
+    if (!Modes.Building()) return HeldEntry();
+    switch (Modes.Action())
     {
     case EGHBuildAction::Place: return EEntry::Stock;
     case EGHBuildAction::Shorten: return EEntry::Trim;
@@ -216,13 +249,13 @@ GH::Pack::EEntry SGHPlanetView::ActiveEntry() const
 
 FText SGHPlanetView::ActiveTool() const
 {
-    switch (ActionMode)
+    switch (Modes.Action())
     {
     case EGHBuildAction::Place:
     {
         GH::Pack::FBinding Choice;
         Choice.Item = ActiveEntry();
-        Choice.Spec = PartSpec;
+        Choice.Spec = Construction.Part();
         return Choice.Name();
     }
     case EGHBuildAction::Block: return GH::Building::BuildText::Label(TEXT("修复零件"),TEXT("Repair part"));
@@ -235,59 +268,47 @@ FText SGHPlanetView::ActiveTool() const
 
 void SGHPlanetView::AimEntry(FVector2D Point)
 {
-    using GH::Pack::EEntry;
-    using namespace GH::Building;
-    if (!PressedEntry || !Walker.IsValid() || Walker->GetTraversal() != EGHTraversal::None)
+    if (!EntryDrag().Pulling() || !Walker.IsValid() || Walker->GetTraversal() != EGHTraversal::None)
     {
         ClearBuildPreview();
         ClearBrush();
         BrushHint = LOCTEXT("WaitForLanding","请等角色站稳后再试");
         return;
     }
-    if (*PressedEntry != EEntry::Soil) return;
-    TGuardValue<bool> BuildingGuard(bBuilding,false);
-    AimBrush(Point, false);
+    AimBrush(Point);
 }
 
 FReply SGHPlanetView::DropEntry(FVector2D Point)
 {
     using GH::Pack::EEntry;
-    const EEntry Entry = *PressedEntry;
-    const double Distance = (Point - PressPoint).Size();
     if (!HasMouseCapture() || !Walker.IsValid() || !GetCachedGeometry().IsUnderLocation(Point)) return CancelEntry();
     auto Pack = PackWidget.Pin();
-    if (!Pack || !Pack->DragValid()) return CancelEntry();
+    if (!Pack || !Pack->DragValid() || !Pack->DragState().Pressed()) return CancelEntry();
     UpdateEntryDrag(Point);
-    if (Hotbar && Hotbar->IsTarget())
+    const auto& Drag = Pack->DragState();
+    if (Hotbar && Hotbar->Model().IsTarget())
     {
-        if (Distance > 8) Hotbar->Drop(Entry);
+        if (Drag.Moved()) Pack->DropOnHotbar();
         return CancelEntry();
     }
-    if (!bPulling)
-    {
-        if (Hotbar) Hotbar->ClearTarget();
-        PressedEntry.Reset();
-        return Pack->Finish(Point);
-    }
-    if (!GH::Pack::Draggable(Entry) || Distance <= 8) return CancelEntry();
+    if (!Drag.Pulling()) return Pack->Finish(Point);
+    if (!Drag.Moved()) return CancelEntry();
     AimEntry(Point);
     if (!BrushHit || !bCanBrush)
     {
-        BagNotice = BrushHint.IsEmpty() ? LOCTEXT("Retry","请拖到可填土的位置") : BrushHint;
+        Pack->Notify(BrushHint.IsEmpty() ? LOCTEXT("Retry","请拖到可填土的位置") : BrushHint);
         return CancelEntry();
     }
-    const auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>();
+    const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
     if (!Bag || !Bag->GetSnapshot().Layout.Has(EEntry::Fill))
     {
-        BagNotice = INVTEXT("请先拾取填土铲");
+        Pack->Notify(INVTEXT("请先拾取填土铲"));
         return CancelEntry();
     }
-    Walker->Equip(EGHHeldItem::Shovel);
-    SubmitBrush();
+    auto Reply = UseEntry(Drag.Item);
     ResetEntryDrag();
-    bResumeLook = false;
-    LastPoint = Point;
-    return UseEntry(Entry);
+    if (Modes.BagOpen()) ClearBrush();
+    return Reply;
 }
 
 #undef LOCTEXT_NAMESPACE

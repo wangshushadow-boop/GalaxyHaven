@@ -1,0 +1,124 @@
+#pragma once
+
+#include "Components/ActorComponent.h"
+#include "Building/GHHomeBuilding.h"
+#include "Building/GHBuildingImpact.h"
+#include "GHBuildingState.generated.h"
+
+class AGHHomeScene;
+class AGHBuildingDebris;
+namespace GH::Building
+{
+    enum class EApply : uint8;
+    struct FBuildingBatch;
+    struct FInbox;
+    struct FPageResult;
+    struct FBuildingCommit;
+    class FBuildingGrid;
+    struct FJointCache;
+
+    // 建造状态只接收本次要安装的变化，预览提示和库存计划留在调用方。
+    struct FConstructionEdit
+    {
+        TConstArrayView<FPiece> Added{};
+        TConstArrayView<FPiece> Updated{};
+        TConstArrayView<FPiece> Kept{};
+        TConstArrayView<int32> Retired{};
+    };
+}
+
+// 快照独立持有发布时的构件状态，网络格式由建造分页协议定义。
+struct FGHPlacedPart : GH::Building::FPieceState
+{
+    int32 Revision = 0;
+};
+
+// 世界级构件、空间索引和共享历史。每条连接的游标、分包和确认由控制器的同步组件维护。
+UCLASS()
+class GALAXYHAVENGAMEPLAY_API UGHBuildingState : public UActorComponent
+{
+    GENERATED_BODY()
+
+public:
+    const TArray<GH::Building::FPiece>& Pieces() const { return HomePieces; }
+    GH::Building::FJointCache& Joints() const;
+    const GH::Building::FBuildingGrid* Grid() const;
+    FString CheckRules(TOptional<GH::Building::FLoadRules> NewRules, bool bChangeWood, bool bChangeStone) const;
+    int32 Revision() const { return BuildRevision; }
+    bool IsReady() const { return BuildRevision >= 0 && !bWaitingForBuildings; }
+    void AwaitSnapshot() { BuildRevision = INDEX_NONE; }
+    double BlastRadius() const;
+    void SaveMotion(const AGHHomeScene& Scene);
+    bool CutDebris(AGHBuildingDebris& Group, int32 TargetPiece, FVector Point, double Radius);
+    bool BreakJoint(int32 UpperId, int32 LowerId, int32 JointIndex);
+    bool Dismantle(const GH::Building::FPiece& Target, TFunctionRef<bool()> CommitCost = [] { return true; });
+    bool CommitConstruction(GH::Building::FConstructionEdit Edit, TFunctionRef<bool()> Charge);
+    GH::Building::EPlacement Blast(FVector Center);
+    GH::Building::EPlacement HitModules(int32 Index, FVector Point, int32 Power, double Radius, const FVector* BlastCenter);
+    GH::Building::EPlacement Drill(const UGHBuildingBox& Box, int32 TargetId, FVector Point, double Radius);
+    bool SplitDebris(AGHBuildingDebris& Source, double Speed, FVector LocalPoint);
+    int32 ApplyImpacts(TArray<GH::Building::FImpact>& Batch);
+
+    bool RestoreScene(AGHHomeScene& Scene);
+    void RefreshFootings(FVector Center, const TArray<FIntVector>& Dirty);
+    TConstArrayView<int32> DebrisMembers(int32 GroupId) const;
+
+    DECLARE_EVENT_TwoParams(UGHBuildingState, FPartsChanged, const TArray<GH::Building::FPiece>&, TConstArrayView<int32>);
+    FPartsChanged OnPartsChanged;
+    DECLARE_EVENT(UGHBuildingState, FRevisionPublished);
+    FRevisionPublished OnRevisionPublished;
+    TSharedPtr<const GH::Building::FBuildingBatch> NextBatch(int32& Base, int32& Revision);
+    GH::Building::FPageResult ReceivePage(GH::Building::FInbox& Inbox, int32 Base, int32 Revision, const TArray<uint8>& Packet);
+    bool CheckSceneReady();
+#if WITH_DEV_AUTOMATION_TESTS
+    void SkipNextBuildDeltaForTest(bool bAfterAck = false)
+    {
+        bSkipNextDelta = true;
+        bDiscardAfterAck = bAfterAck;
+    }
+    bool ReplaySkippedBuildDeltaForTest();
+    bool HasSkippedBuildDeltaForTest() const { return !bSkipNextDelta && !bDiscardAfterAck && !SkippedRecords.IsEmpty(); }
+    int32 GetBuildRecoveryCount() const { return RecoveryCount; }
+#endif
+
+private:
+    friend class FGHHomeTest;
+    friend class FGHHomeSceneTest;
+    friend class FGHDebugStructureTest;
+#if WITH_DEV_AUTOMATION_TESTS
+    bool bFailDebrisSpawn = false;
+#endif
+    AGHHomeScene* ActiveScene() const;
+    TArray<GH::Building::FPiece> HomePieces;
+    mutable TSharedPtr<GH::Building::FJointCache> JointCache;
+    TSet<int32> PendingFootings;
+    FTimerHandle FootingRetryTimer;
+    void RetryFootings();
+    TMap<int32, TArray<int32>> DebrisIndices;
+    bool SyncBuildings(AGHHomeScene& Scene, TConstArrayView<int32> Changed);
+    bool bCommitting = false;
+    bool ResolveSupports(TArray<GH::Building::FPiece>& Pending, TArray<int32> Changed,
+        TConstArrayView<GH::Building::FImpact> Impacts = {}, const FVector* BlastCenter = nullptr,
+        TFunctionRef<bool()> CommitCost = [] { return true; });
+    bool Commit(const GH::Building::FBuildingCommit& Edit, TFunctionRef<bool()> Charge = [] { return true; });
+
+    int32 BuildRevision = 0;
+    void RecordDelta(TConstArrayView<int32> Indices);
+    // 服务端和客户端分别维护已提交的记录。网络只通过所属控制器发送快照或连续增量。
+    TArray<FGHPlacedPart> Buildings;
+    static constexpr int32 HistorySize = 32;
+    // 每版只编码一次。慢连接持有不可变的在途批次，不会阻挡历史窗口前进。
+    TSharedPtr<const GH::Building::FBuildingBatch> BuildHistory[HistorySize];
+    TWeakPtr<const GH::Building::FBuildingBatch> BuildSnapshot;
+    TMap<uint32,int32> AssemblySamples;
+    TSharedPtr<GH::Building::FBuildingGrid> BuildingGrid;
+    void UpdateBuildingGrid(TConstArrayView<int32> Changed);
+    GH::Building::EApply ReceiveBuildings(int32 Base, int32 Revision, TConstArrayView<FGHPlacedPart> Records);
+    bool bWaitingForBuildings = false;
+#if WITH_DEV_AUTOMATION_TESTS
+    bool bSkipNextDelta = false;
+    bool bDiscardAfterAck = false;
+    int32 RecoveryCount = 0;
+    TArray<FGHPlacedPart> SkippedRecords;
+#endif
+};

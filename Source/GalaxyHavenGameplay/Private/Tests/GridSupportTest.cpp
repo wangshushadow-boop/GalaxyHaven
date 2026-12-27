@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHBuildValidation.h"
 #include "Misc/AutomationTest.h"
+#include "Tests/GHSupportTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHGridSupportTest, "GalaxyHaven.GameTools.GridSupport",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
@@ -34,14 +35,17 @@ bool FGHGridSupportTest::RunTest(const FString&)
         if (!TestTrue(TEXT("方块逐格叠放，柱身每一步独立承重"),Place(0,Z))) return false;
     for (int32 X = 1; X <= 4; ++X)
         if (!TestTrue(TEXT("逐格伸出悬臂，转角只算一次"),Place(X,4))) return false;
+    auto WithoutFoot = Model;
+    WithoutFoot[0].bRemoved = true;
     double Mass = 0.;
     for (const auto& P : Model) Mass += P.MassKg();
     TestTrue(TEXT("九块木方质量一致，左脚拆除则余件保持一组"),
-        FMath::IsNearlyEqual(Mass,36.) && DetachedGroups(Model,1,{},{},1) == FGroups{{2,3,4,5,6,7,8,9}});
+        FMath::IsNearlyEqual(Mass,36.) && !CanRemoveWithoutCollapse(Model,0,{}) &&
+        DetachedGroups(WithoutFoot,1) == FGroups{{2,3,4,5,6,7,8,9}});
     for (int32 Z = 3; Z >= 0; --Z)
         if (!TestTrue(TEXT("从悬臂向下补柱，最后一格新增地锚"),Place(4,Z))) return false;
     TestTrue(TEXT("左右任意一侧可独立持有整道门框"),
-        DetachedGroups(Model,1,{},{},1).IsEmpty() && DetachedGroups(Model,13,{},{},13).IsEmpty());
+        CanRemoveWithoutCollapse(Model,0,{}) && CanRemoveWithoutCollapse(Model,12,{}));
     auto Broken = Model;
     Broken[0].Contacts = Broken[12].Contacts = 0;
     Broken[6].bRemoved = true;

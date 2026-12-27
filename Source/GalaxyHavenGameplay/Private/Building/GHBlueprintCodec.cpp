@@ -1,4 +1,5 @@
 #include "Building/GHBlueprintTransfer.h"
+#include "Building/GHBlueprintInternal.h"
 #include "Building/GHPartShape.h"
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
@@ -11,9 +12,11 @@ namespace GH::Building
         uint16 Version = Blueprint::Format, Catalog = Blueprint::Catalog;
         int32 Count = Design.Parts.Num(), Groups = Design.Groups.Num();
         Ar << Version << Catalog << Count << Groups;
+        // 每件还未写入额外支撑编号时，含 4 个字节字段、7 个整数和 19 个双精度数。
+        constexpr int64 PartBytes = 4 + 7*sizeof(int32) + 19*sizeof(double);
         if (Ar.IsError() || Version != Blueprint::Format || Catalog != Blueprint::Catalog ||
             Count <= 0 || Count > MaxDesignParts || Groups < 0 || Groups > MaxDesignGroups ||
-            !Blueprint::HasBytes(Ar,int64(Count)*128+int64(Groups)*8)) return false;
+            !Blueprint::HasBytes(Ar,Count*PartBytes+int64(Groups)*8)) return false;
         if (Ar.IsLoading())
         {
             Design.Parts.SetNum(Count);
@@ -29,7 +32,7 @@ namespace GH::Building
                 P.Id = I+1;
             }
             auto& S = P.Spec;
-            Ar << S.Shape << S.Material << S.Finish << S.StartCm << S.EndCm << S.StartSlope << S.EndSlope;
+            Ar << S.Shape << S.Material << S.Finish << S.StartCm << S.EndCm;
             Ar << P.Floor << P.LocalCm << P.SubCm << P.Rotation << P.Twist;
             Ar << P.FloorId << P.HostId << P.LinkId;
             if (Ar.IsError() || !Module::ValidSpec(S) || !Blueprint::ArchiveIds(Ar,P.ExtraSupports,Remaining))
@@ -46,21 +49,25 @@ namespace GH::Building
         return !Ar.IsError();
     }
 
-    bool EncodeBlueprint(const FBlueprintDesign& Design, TArray<uint8>& Data)
+    bool EncodeBlueprint(const FBlueprintDesign& Design, TArray<uint8>& Data, FBlueprintDesign* OutLayout)
     {
         if (ValidateBlueprint(Design) != EPlacement::Ready) return false;
-        auto Copy = Design;
+        FBlueprintDesign Copy;
+        Copy.Groups = Design.Groups;
+        Copy.Parts.Reserve(Design.Parts.Num());
+        for (const auto& Part : Design.Parts) Copy.Parts.Add(Blueprint::GeometryOnly(Part));
         TArray<uint8> Bytes;
         FMemoryWriter Writer(Bytes);
         if (!ArchiveDesign(Writer,Copy) || Bytes.Num() > MaxDesignBytes) return false;
         Data = MoveTemp(Bytes);
+        if (OutLayout) *OutLayout = MoveTemp(Copy);
         return true;
     }
 
-    bool DecodeBlueprint(const TArray<uint8>& Data, FBlueprintDesign& Design)
+    bool DecodeBlueprint(TConstArrayView<uint8> Data, FBlueprintDesign& Design)
     {
         if (Data.IsEmpty() || Data.Num() > MaxDesignBytes) return false;
-        FMemoryReader Reader(Data);
+        FMemoryReaderView Reader(MakeMemoryView(Data));
         FBlueprintDesign Result;
         if (!ArchiveDesign(Reader,Result) || Reader.Tell() != Data.Num() ||
             ValidateBlueprint(Result) != EPlacement::Ready) return false;

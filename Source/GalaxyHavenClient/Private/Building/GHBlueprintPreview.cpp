@@ -57,15 +57,15 @@ namespace GH::Building
         const auto* Controller = State ? Pawn.GetController() : nullptr;
         const auto* Bag = Controller ? Controller->FindComponentByClass<UGHInventoryComponent>() : nullptr;
         const auto* Settings = State ? UGHPlayerSettings::For(World) : nullptr;
-        if (!State || !State->IsBuildingReady() || !Bag || !Settings)
+        if (!State || !State->Structures().IsReady() || !Bag || !Settings)
         {
             Invalidate();
             return false;
         }
 
-        const auto Area = Pawn.GetBuildArea();
-        const FContext Next{Pawn.GetUniqueID(),Pawn.GetActorLocation(),Area.Center,Area.RadiusCm,State->GetBuildRevision(),
-            State->GetTerrainRevision(),Bag->GetSnapshot().Revision,PlacementVersion(*World),Axis,Detail,bLocked,
+        const auto Area = Pawn.Construction().GetBuildArea();
+        const FContext Next{Pawn.GetUniqueID(),Pawn.GetActorLocation(),Area.Center,Area.RadiusCm,State->Structures().Revision(),
+            State->Home().Revision(),Bag->GetSnapshot().Revision,PlacementVersion(*World),Axis,Detail,bLocked,
             Settings->On(Options::EId::Grid),Settings->On(Options::EId::Guides),Settings->Get(Options::EId::Opacity)};
         const double Now = FPlatformTime::Seconds();
         if (Now < Expires && Lines.IsValid() && Context == Next && LastInput == Input) return true;
@@ -94,6 +94,18 @@ namespace GH::Building
         {
             Edges.Add({Pose.TransformPosition(A),Pose.TransformPosition(B),Tint,bSelected ? 3.6f : 1.8f});
         });
+    }
+
+    bool FBlueprintPreview::AddRetired(TConstArrayView<int32> Indices, TConstArrayView<FPiece> Scene, FLinearColor Tint)
+    {
+        bool bFound = false;
+        for (int32 Index : Indices)
+        {
+            if (!Scene.IsValidIndex(Index)) continue;
+            Add(Scene[Index],Tint);
+            bFound = true;
+        }
+        return bFound;
     }
 
     void FBlueprintPreview::MarkRejectedSpan(FVector Start,FVector End)
@@ -163,8 +175,11 @@ namespace GH::Building
         Boxes.Add({Floor.TransformPosition(FVector(0,0,32)), FVector(4,4,32), Floor.GetRotation(), FLinearColor::Yellow});
     }
 
-    void FBlueprintPreview::MarkAxes(FVector Pivot, FQuat Rotation, int32 Axis)
+    void FBlueprintPreview::MarkAxes(const FTransform& Floor, const FGHBuildRequest& Request,
+        const Module::FSnapGuide& Snap, int32 Axis)
     {
+        const FVector Pivot = Snap.Points.IsEmpty() ? (Request.TargetId ? Request.Hit : Floor.GetLocation()) : Snap.Selected;
+        const FQuat Rotation = Floor.GetRotation();
         const FVector Basis[] = {Rotation.GetAxisX(), Rotation.GetAxisY(), Rotation.GetAxisZ()};
         const FLinearColor Colors[] = {{1.f,.08f,.05f}, {.08f,1.f,.18f}, {.08f,.4f,1.f}};
         for (int32 I = 0; I < 3; ++I)

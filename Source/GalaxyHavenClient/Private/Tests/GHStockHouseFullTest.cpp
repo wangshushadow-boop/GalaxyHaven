@@ -37,9 +37,9 @@ namespace GH::Building::HouseTest
         const auto Right = FrameIds(Parts,180);
         if (Left.Num()!=14 || Right.Num()!=14) return false;
         FBlueprintDesign Frame, Read;
-        TArray<FPiece> Source;
+        TArray<int32> Source;
         TArray<uint8> Bytes;
-        if (CaptureBlueprint(Parts,Left,Left[0],Frame,Source)!=EPlacement::Ready ||
+        if (CaptureBlueprint(Parts,Left,Left[0],Frame,&Source)!=EPlacement::Ready ||
             !EncodeBlueprint(Frame,Bytes) || !DecodeBlueprint(Bytes,Read) || Read.Parts.Num()!=14) return false;
         for (int32 I=0; I<Right.Num(); ++I)
         {
@@ -47,7 +47,7 @@ namespace GH::Building::HouseTest
             const auto& Original = Read.Parts[I];
             auto Pose = Original.Pose();
             Pose.AddToTranslation(FVector(380.,0.,0.));
-            if (Copy.Spec!=Original.Spec || !(Pose*Source[0].Floor).Equals(Copy.Pose(),.01)) return false;
+            if (Copy.Spec!=Original.Spec || !(Pose*Parts[Source[0]].Floor).Equals(Copy.Pose(),.01)) return false;
         }
         return true;
     }
@@ -248,7 +248,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
         auto* Library = PC ? PC->FindComponentByClass<UGHBlueprintComponent>() : nullptr;
         const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
         const auto View = GH::SlateTests::PlanetView();
-        if (!Pawn || !Bag || !Bag->GetSnapshot().Revision || !State || !State->IsBuildingReady() ||
+        if (!Pawn || !Bag || !Bag->GetSnapshot().Revision || !State || !State->Structures().IsReady() ||
             !View || !View->bWalking || !Pawn->GetPlayerState() || !Library ||
             (Run->Step < 4 && !Pawn->GetCharacterMovement()->IsMovingOnGround())) return false;
         AGHPlanetCharacter* Peer = nullptr;
@@ -262,7 +262,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
         const bool bBuild = Run->bBuilder;
         const int32 Total = Run->Design.Parts.Num();
         const auto& Stock = Bag->GetSnapshot().Stock;
-        const auto& Parts = State->GetHomePieces();
+        const auto& Parts = State->Structures().Pieces();
         if (!Run->Step)
         {
             const auto& Inv = Bag->GetSnapshot();
@@ -297,7 +297,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
                     }
                     if (Receipt.Action == EGHAction::Open) Run->bOpened = true;
                     if (Receipt.Action == EGHAction::Harvest) ++Run->Harvested;
-                    if (Receipt.Action == EGHAction::StockCraft) Run->Made += Journey->LastRequest().StockCount;
+                    if (Receipt.Action == EGHAction::StockCraft) Run->Made += Journey->LastRequest().Stock.Count;
                 }
                 if (!IsValid(Journal.Camp))
                 {
@@ -383,10 +383,10 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
         if (Run->Step == 3)
         {
             if (View->Placements.Pending()) return false;
-            if (bBuild && Pawn->GetBuildReply().Operation == Run->Operation &&
-                Pawn->GetBuildReply().Result != EPlacement::Ready) return Fail(TEXT("专服未接受整屋"));
-            if (!State->GetBuildRevision()) return false;
-            if (State->GetBuildRevision()!=1 || Parts.Num()!=Total || Stock!=Run->Expected)
+            if (bBuild && Pawn->Construction().GetBuildReply().Operation == Run->Operation &&
+                Pawn->Construction().GetBuildReply().Result != EPlacement::Ready) return Fail(TEXT("专服未接受整屋"));
+            if (!State->Structures().Revision()) return false;
+            if (State->Structures().Revision()!=1 || Parts.Num()!=Total || Stock!=Run->Expected)
                 return Fail(TEXT("一次提交后的成员数、场景版本或私人库存不符"));
             int32 FloorCount = 0;
             for (const auto& P : Parts)
@@ -411,7 +411,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
             return false;
         }
         if (Parts.Num()<Total || ((Run->Step<6 || Run->bCraft) &&
-            (State->GetBuildRevision()!=1 || Parts.Num()!=Total || Stock!=Run->Expected)))
+            (State->Structures().Revision()!=1 || Parts.Num()!=Total || Stock!=Run->Expected)))
             return Fail(TEXT("落地后出现二次扣费或异常坍塌"));
         const auto& Base = Parts[0].Floor;
         const FVector Here = Base.InverseTransformPosition(Pawn->GetActorLocation());
@@ -515,12 +515,12 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
         if (!Run->bCraft)
         {
             if (!Peer) return false;
-            const int32 Rev = State->GetBuildRevision();
+            const int32 Rev = State->Structures().Revision();
             const auto& Inv = Bag->GetSnapshot();
             const auto& Old = Parts[Run->Lintel];
             if (Run->Operation)
             {
-                const auto& Reply = Pawn->GetBuildReply();
+                const auto& Reply = Pawn->Construction().GetBuildReply();
                 if (Reply.Operation!=Run->Operation) return false;
                 if (Reply.Result!=EPlacement::Ready || Reply.Revision!=Run->Seen+1 ||
                     Reply.PieceId!=(Run->Seen==1 ? Old.Id : Total+1))
@@ -550,13 +550,13 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
                 Inv.Revision!=Run->BeforeRepair+(bBuild ? 0 : Rev-1)) return Fail(TEXT("拆补返料、扣费或私人库存版本错误"));
             if (Rev<3)
             {
-                const auto Signal = Rev==2 ? EGHHeldItem::Drill : EGHHeldItem::Empty;
+                const auto Signal = Rev==2 ? GH::Pack::EEntry::Tunnel : GH::Pack::EEntry::Empty;
                 if (bBuild)
                 {
-                    if (Pawn->HeldItem()!=Signal) Pawn->Equip(Signal);
+                    if (Pawn->Hands().HeldEntry()!=uint8(Signal)) Pawn->Hands().EquipEntry(Signal);
                     return false;
                 }
-                if (Peer->HeldItem()!=Signal) return false;
+                if (Peer->Hands().HeldEntry()!=uint8(Signal)) return false;
                 FGHBuildRequest Intent, Request;
                 FConstructionPlan Plan;
                 Intent.Action = Rev==1 ? EGHBuildAction::Dismantle : EGHBuildAction::Place;
@@ -565,19 +565,19 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
                 Intent.Aim = (Base.TransformPosition(Face)-Intent.Eye).GetSafeNormal();
                 Intent.Spec = Old.Spec;
                 Intent.bFreeAlign = true;
-                Run->Status = Pawn->PreviewStock(Intent,Plan,Request);
+                Run->Status = Pawn->Construction().PreviewStock(Intent,Plan,Request);
                 if (Run->Status!=EPlacement::Ready || Plan.bRisk ||
                     (Rev==1 && (Request.TargetId!=Old.Id || Plan.Retired.Num()!=1 || Plan.Retired[0]!=Run->Lintel)) ||
                     (Rev==2 && (Plan.Added.Num()!=1 || !Plan.Added[0].Pose().Equals(Old.Pose(),.01))))
                     return Fail(*FString::Printf(TEXT("门楣预览失败，版本 %d 目标 %d 命中 %s 风险 %d"),
                         Rev,Request.TargetId,*Base.InverseTransformPosition(Request.Hit).ToString(),int32(Plan.bRisk)));
-                Run->Operation = Pawn->SubmitBuild(Request);
+                Run->Operation = Pawn->Construction().SubmitBuild(Request);
                 if (!Run->Operation) return Fail(TEXT("门楣请求未发出"));
                 return false;
             }
         }
         UE_LOG(LogTemp,Display,TEXT("Network%s OK player=%d rev=%d parts=%d paid=%d floor=20 door=1 stair=1 walk=1 return=1 window=14 replaced=%d"),
-            *Run->Case,bBuild ? 1 : 2,State->GetBuildRevision(),Parts.Num(),bBuild ? Total : int32(!Run->bCraft),int32(!Run->bCraft));
+            *Run->Case,bBuild ? 1 : 2,State->Structures().Revision(),Parts.Num(),bBuild ? Total : int32(!Run->bCraft),int32(!Run->bCraft));
         return true;
     }));
     return true;

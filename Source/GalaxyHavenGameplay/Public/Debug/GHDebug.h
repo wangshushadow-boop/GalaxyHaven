@@ -23,6 +23,13 @@ namespace GH::Debug
         const TCHAR* Policy;
         bool Business() const { return !Setting.IsSet(); }
         bool Local() const { return FCString::Strcmp(Policy, TEXT("本机")) == 0; }
+        bool SameDomain(const FDef& Other) const { return !FCString::Strcmp(Domain, Other.Domain); }
+        bool SameGroup(const FDef& Other) const { return SameDomain(Other) && !FCString::Strcmp(Policy, Other.Policy); }
+        bool Accepts(double Value) const
+        {
+            return FMath::IsFinite(Value) && Value >= Min && Value <= Max &&
+                (!Integer || FMath::FloorToDouble(Value) == Value);
+        }
     };
     GALAXYHAVENGAMEPLAY_API TConstArrayView<FDef> Definitions();
     GALAXYHAVENGAMEPLAY_API const FDef* Find(const FString& Key);
@@ -129,6 +136,7 @@ private:
     FString LoadProject();
     FString SaveProject();
     FString ValidateRules(TConstArrayView<double> Candidate, const TBitArray<>& Seen, UWorld* World) const;
+    void PublishDomain(const GH::Debug::FDef& First, int32 Version, TConstArrayView<EGHParam> Dirty);
     // 本局基线与本次保存的下局默认值分开，避免修改专服已发布的版本。
     TMap<EGHParam, double> Project, Saved;
     FString SourceText;

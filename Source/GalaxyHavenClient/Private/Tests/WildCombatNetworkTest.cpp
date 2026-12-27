@@ -50,7 +50,7 @@ namespace GH::WildCombatTests
             auto* Journal = PC ? PC->FindComponentByClass<UGHJourney>() : nullptr;
             if (!Local || !Journal || World->GetNetMode() != NM_Client) return false;
             const auto& State = Journal->State();
-            if (State.Camp || State.PendingLoot > 1 || State.QuestProgress) return Fail(TEXT("意外触发营地、任务或重复奖励"));
+            if (State.Camp || State.Loot.Pending > 1 || State.Quest.Progress) return Fail(TEXT("意外触发营地、任务或重复奖励"));
             if (!Seen.IsValid())
                 for (auto* Beast : TActorRange<AGHWildBeast>(World))
                     if (Beast->GetNumber() == 1) Seen = Beast;
@@ -113,15 +113,15 @@ namespace GH::WildCombatTests
             if (Now - DownAt < 11. || Beast->Encounter() != 2 || Beast->MonsterId() != 6101 ||
                 Beast->HealthLimit() != 80 || Beast->Health() != Beast->HealthLimit())
                 return Fail(TEXT("刷新时间、代次或生命值错误"));
-            if (State.PendingLoot != int32(bFighter) || (bFighter && (State.LootTableId != 7101 ||
-                State.LootVersion <= 0 || State.LootAmount != 1 ||
-                (State.LootMaterial != Inventory::Wood && State.LootMaterial != Inventory::Stone))))
+            if (State.Loot.Pending != int32(bFighter) || (bFighter && (State.Loot.TableId != 7101 ||
+                State.Loot.Version <= 0 || State.Loot.Amount != 1 ||
+                (State.Loot.Material != Inventory::Wood && State.Loot.Material != Inventory::Stone))))
                 return Fail(TEXT("野兽掉落与击杀者或掉落表不符"));
             if (bFighter && !bStale)
             {
                 auto Old = Journal->LastRequest();
                 Old.Action = EGHAction::Charge;
-                Old.ChargeId = 0;
+                Old.Motion.ChargeId = 0;
                 Pending = ++Old.Id;
                 bStale = true;
                 Journal->ServerAct(Old);

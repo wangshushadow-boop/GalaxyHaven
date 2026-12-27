@@ -2,7 +2,7 @@
 #include "Combat/GHTrainingBeast.h"
 #include "EngineUtils.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Planet/GHWildBeast.h"
+#include "Journey/GHQuestCatalog.h"
 
 namespace GH::Journey::Server
 {
@@ -19,12 +19,11 @@ namespace GH::Journey::Server
         case A::Dash: case A::Mount: case A::Dismount: return ERoute::Movement;
         case A::Harvest: case A::Mine: return ERoute::Resource;
         case A::StockCraft: return ERoute::StockCraft;
-        case A::Start: case A::StartRecipe: case A::Collect: case A::BuildMill: return ERoute::Production;
-        case A::Craft: case A::CraftRecipe: case A::Wear: case A::Remove: return ERoute::Equipment;
+        case A::StartRecipe: case A::Collect: case A::BuildMill: return ERoute::Production;
+        case A::CraftRecipe: case A::Wear: case A::Remove: return ERoute::Equipment;
         case A::Accept: case A::TurnIn: case A::Loot: return ERoute::Progress;
         case A::Learn: return ERoute::Learning;
-        case A::SellMetal: case A::SellWood: case A::BuyBrick: case A::BuyMetal: case A::Trade: return ERoute::Trade;
-        case A::Attack: // 进度事件只接收来自训练兽的击败通知。
+        case A::Trade: return ERoute::Trade;
         default: return ERoute::Invalid;
         }
     }
@@ -62,27 +61,27 @@ namespace GH::Journey::Server
         return nullptr;
     }
 
-    static R CampAction(const FContext& C, AGHFieldStation*& Opened)
+    R CampAction(const FContext& C, AGHFieldStation*& Opened)
     {
         auto* Camp = C.Journal.Camp.Get();
         if (C.Intent.Action == A::Open)
         {
             if (IsValid(Camp)) return R::Success;
-            if (C.Journal.Revision >= MAX_int32 - 2) return R::Stale;
+            if (!C.Journal.CanAdvance(A::Open)) return R::Stale;
             Opened = OpenCamp(C.Player);
             return Opened ? R::Success : R::NoFloor;
         }
-        if (C.Player.Hands().DrawingBow()) return R::Blocked;
+        if (C.Player.Ranged().DrawingBow()) return R::Blocked;
         if (!IsValid(Camp)) return R::NotReady;
         if (!C.Player.Actions().Allows(EGHMotion::Interact)) return R::Blocked;
         if (!Camp->InReach(C.Player)) return R::TooFar;
         if (C.Intent.Journal < C.Journal.QuestChanged || C.Intent.Journal > C.Journal.Revision) return R::Stale;
-        const bool bHunting = C.Journal.Quest == EGHQuest::Active;
-        const int32 MonsterId = bHunting ? C.Journal.QuestMonsterId : GH::Quests::DefaultMonster;
+        const bool bHunting = C.Journal.Quest.Stage == EGHQuest::Active;
+        const int32 MonsterId = bHunting ? C.Journal.Quest.MonsterId : GH::Quests::DefaultMonster;
         if (IsValid(Camp->Beast))
         {
             if (!bHunting || Camp->Beast->MonsterId() == MonsterId) return R::Already;
-            if (C.Intent.Encounter != Camp->Beast->Encounter()) return R::Stale;
+            if (C.Intent.Motion.Encounter != Camp->Beast->Encounter()) return R::Stale;
             return Camp->Beast->ChangeMonster(MonsterId) ? R::Success : R::Busy;
         }
         Camp->Beast = AGHTrainingBeast::SpawnNear(C.Player, MonsterId);
@@ -90,87 +89,32 @@ namespace GH::Journey::Server
         return Camp->Beast ? R::Success : R::NoTarget;
     }
 
-    static R MeleeAction(const FContext& C)
+    void ShowWorkGesture(AGHPlanetCharacter& Player, const AGHFieldStation& Camp, EGHAction Action)
     {
-        auto& Moves = C.Player.Actions();
-        const auto& Intent = C.Intent;
-        // 松手即消费本次按压。即使目标已失效，旧编号也不能取消后续按压。
-        const auto Reject = [&](R Reason)
+        // 仅首次提交播放手势。重放由请求层直接返回，不进入提交路径。
+        auto& Hands = Player.Hands();
+        switch (Action)
         {
-            if (Intent.Action == A::ReleaseCharge && Moves.AuthorityFrame().PressId == Intent.ChargeId)
-                Moves.CancelPress(Intent.ChargeId);
-            return Reason;
-        };
-        if (Intent.DefinitionId || Intent.CatalogVersion) return Reject(R::Invalid);
-        if (Intent.Action == A::CancelCharge)
-            return Moves.CancelPress(Intent.ChargeId) ? R::Success : R::NotReady;
-        if (C.Player.Hands().DrawingBow()) return Reject(R::Blocked);
-
-        // 野怪和空挥独立于营地。训练兽必须属于自己的营地。
-        AGHBeast* Target = Intent.WildTarget.Get();
-        if (Intent.TrainingTarget)
+        case A::Harvest:
+        case A::Mine:
         {
-            const auto* Camp = C.Journal.Camp.Get();
-            if (Target || !IsValid(Camp) || Intent.TrainingTarget != Camp->Beast) return Reject(R::NoTarget);
-            Target = Intent.TrainingTarget.Get();
+            const bool bWood = Action == A::Harvest;
+            const FVector Point = Camp.GetActorTransform().TransformPosition(FVector(bWood ? -31. : 33., 0., 76.));
+            Hands.ShowGesture(bWood ? EGHWorkGesture::Harvest : EGHWorkGesture::Mine, Point);
+            break;
         }
-        if (Target && (!IsValid(Target) || !Target->Health())) return Reject(R::NoTarget);
-        if (Intent.Encounter != (Target ? Target->Encounter() : 0) || Intent.Fighter != &C.Player ||
-            Intent.Life != Moves.Life()) return Reject(R::Stale);
-        if (Intent.Action == A::Charge)
-        {
-            if (Intent.PressEntry != C.Player.Hands().HeldEntry()) return R::Stale;
-            return (!Target || Target->CanReach(C.Player)) && Moves.Press(Intent.Id, Target) ? R::Success : R::Blocked;
-        }
-        if (!Intent.ChargeId || Moves.AuthorityFrame().PressId != Intent.ChargeId) return R::NotReady;
-        return Moves.Release(Intent.ChargeId, Intent.Encounter, Target) ? R::Success : R::Blocked;
-    }
-
-    static R TrainingAction(const FContext& C)
-    {
-        if (C.Player.Hands().DrawingBow()) return R::Blocked;
-        const auto* Camp = C.Journal.Camp.Get();
-        if (!IsValid(Camp)) return R::NotReady;
-        if (!UGHTrainingRules::PracticeEnabled()) return R::Invalid;
-        if (!IsValid(Camp->Beast) || !Camp->Beast->Health()) return R::NoTarget;
-        const auto& Intent = C.Intent;
-        auto& Moves = C.Player.Actions();
-        if (Intent.Fighter != &C.Player || Intent.Life != Moves.Life() || Intent.TrainingTarget != Camp->Beast ||
-            Intent.Encounter != Camp->Beast->Encounter()) return R::Stale;
-        const auto Motion = Intent.Action == A::Guard ? EGHMotion::Guard : EGHMotion::MultiHit;
-        return Moves.StartTraining(Motion, *Camp->Beast) ? R::Success : R::Blocked;
-    }
-
-    static R MoveAction(const FContext& C)
-    {
-        auto& Player = C.Player;
-        if (C.Intent.Action == A::Dismount)
-            return Player.Actions().Allows(EGHMotion::Dismount) && Player.Mount().TryDismount() ? R::Success : R::Blocked;
-        if (C.Intent.Action == A::Dash)
-        {
-            if (C.Intent.Fighter != &Player || C.Intent.Life != Player.Actions().Life()) return R::Stale;
-            if (!C.Journal.KnowsSkill(C.Intent.DefinitionId)) return R::NotReady;
-            bool bExhausted = false;
-            if (Player.TryDash(C.Intent.DefinitionId, &bExhausted)) return R::Success;
-            return bExhausted ? R::Exhausted : R::Cooldown;
-        }
-        const auto* Camp = C.Journal.Camp.Get();
-        if (!IsValid(Camp)) return R::NotReady;
-        if (!Camp->InReach(Player)) return R::TooFar;
-        if (!Player.Actions().Allows(EGHMotion::Mount) || Player.GetWinch().A.Id ||
-            !Player.Mount().TryMount()) return R::Blocked;
-        return R::Success;
-    }
-
-    EGHResult Execute(ERoute Kind, const FContext& C, AGHFieldStation*& Opened)
-    {
-        switch (Kind)
-        {
-        case ERoute::Camp: return CampAction(C, Opened);
-        case ERoute::Melee: return MeleeAction(C);
-        case ERoute::Training: return TrainingAction(C);
-        case ERoute::Movement: return MoveAction(C);
-        default: return R::Invalid;
+        case A::StartRecipe:
+        case A::CraftRecipe:
+        case A::StockCraft:
+            Hands.ShowGesture(EGHWorkGesture::Operate);
+            break;
+        case A::BuildMill:
+            Hands.ShowGesture(EGHWorkGesture::Place);
+            break;
+        case A::Collect:
+            Hands.ShowGesture(EGHWorkGesture::Pickup);
+            break;
+        default: break;
         }
     }
 }

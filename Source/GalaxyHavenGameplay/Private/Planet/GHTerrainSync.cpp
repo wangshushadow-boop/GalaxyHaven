@@ -12,11 +12,11 @@ UGHTerrainSync::UGHTerrainSync()
 void UGHTerrainSync::BeginSync(FSimpleDelegate WhenReady)
 {
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State || !State->HasAuthority() || !State->GetHomeScene() || !State->HomeTerrain) return;
+    if (!State || !State->HasAuthority() || !State->Home().Scene() || !State->Home().Terrain()) return;
     OnCaughtUp = MoveTemp(WhenReady);
-    State->GetHomeScene()->OnTerrainEdited.AddUObject(this, &ThisClass::Queue);
+    State->Home().Scene()->OnTerrainEdited.AddUObject(this, &ThisClass::Queue);
     // 晚加入只补齐当前的稀疏修改，不需要保留和重放每一次操作。
-    for (const auto& Pair : State->HomeTerrain->GetChanges()) Pending.Add(Pair.Key);
+    for (const auto& Pair : State->Home().Terrain()->GetChanges()) Pending.Add(Pair.Key);
     SendNext();
 }
 
@@ -36,7 +36,8 @@ void UGHTerrainSync::SendNext()
         return;
     }
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State || !State->HomeTerrain) return;
+    const auto Terrain = State ? State->Home().Terrain() : nullptr;
+    if (!Terrain) return;
     // 每批最多约 17 KiB，等待重建完成再发下一批。等待期间同一点只发送最新值。
     constexpr int32 Limit = 1024;
     TArray<FGHTerrainSample> Samples;
@@ -45,19 +46,19 @@ void UGHTerrainSync::SendNext()
     {
         auto& Sample = Samples.AddDefaulted_GetRef();
         Sample.Point = *It;
-        Sample.FillMaterial = State->HomeTerrain->FillAt(*It);
-        Sample.Density = State->HomeTerrain->GetChanges().FindChecked(*It);
+        Sample.FillMaterial = Terrain->FillAt(*It);
+        Sample.Density = Terrain->GetChanges().FindChecked(*It);
         It.RemoveCurrent();
     }
     bSending = true;
-    ClientSamples(++LastSent, Pending.IsEmpty() ? State->TerrainRevision : INDEX_NONE, Samples);
+    ClientSamples(++LastSent, Pending.IsEmpty() ? State->Home().Revision() : INDEX_NONE, Samples);
 }
 
 void UGHTerrainSync::ClientSamples_Implementation(uint32 Sequence, int32 TerrainRevision, const TArray<FGHTerrainSample>& Samples)
 {
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* Scene = State ? State->GetHomeScene() : nullptr;
-    if (!Scene || !Scene->IsReady() || !State->HomeTerrain) return;
+    auto* Scene = State ? State->Home().Scene() : nullptr;
+    if (!Scene || !Scene->IsReady() || !State->Home().Terrain()) return;
     TMap<FIntVector, float> Delta;
     TMap<FIntVector, GH::Inventory::EResource> Fills;
     for (const auto& Sample : Samples)
@@ -66,13 +67,9 @@ void UGHTerrainSync::ClientSamples_Implementation(uint32 Sequence, int32 Terrain
         if (Sample.FillMaterial < GH::Inventory::ResourceCount)
             Fills.Add(Sample.Point, static_cast<GH::Inventory::EResource>(Sample.FillMaterial));
     }
-    const auto Dirty = State->HomeTerrain->ApplyDelta(Delta, Fills);
-    Scene->RefreshTerrain(Dirty);
-    // 分批接收时不能拿只更新了一部分的地面预览申请建造。
-    State->TerrainRevision = TerrainRevision;
-    if (TerrainRevision != INDEX_NONE) Scene->SyncDebris();
-    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven terrain applied seq=%u samples=%d chunks=%d total=%d"),
-        Sequence, Samples.Num(), Dirty.Num(), State->HomeTerrain->GetChanges().Num());
+    State->Home().ApplyDelta(Delta, Fills, TerrainRevision);
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven terrain applied seq=%u samples=%d total=%d"),
+        Sequence, Samples.Num(), State->Home().Terrain()->GetChanges().Num());
     ServerApplied(Sequence);
 }
 

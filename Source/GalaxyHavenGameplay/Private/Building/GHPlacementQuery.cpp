@@ -9,7 +9,7 @@
 namespace GH::Building
 {
     EPlacement Validation::CheckSpace(const UWorld& World, const TArray<FPiece>& Pieces, FPiece& Part,
-        const FGHBuildTuning& Settings, bool bSnap, int32 IgnoreId, TConstArrayView<int32> Retired, FText* Hint)
+        const FGHBuildTuning& Settings, TConstArrayView<int32> Retired, FText* Hint)
     {
         if (!Part.Fixed() || !ValidPlacement(Part)) return EPlacement::Invalid;
         FCollisionObjectQueryParams Objects;
@@ -27,7 +27,7 @@ namespace GH::Building
                 if (Box && Pieces.IsValidIndex(Box->PieceIndex) && Pieces[Box->PieceIndex].Owns(Box))
                 {
                     const auto& Other = Pieces[Box->PieceIndex];
-                    if (Retired.Contains(Box->PieceIndex) || (IgnoreId > 0 && Other.Id == IgnoreId)) continue;
+                    if (Retired.Contains(Box->PieceIndex)) continue;
                     if (Other.Fixed() && Other.Kind == EPart::Module)
                     {
                         if (!IsDuplicate(Part,Other)) continue;
@@ -49,12 +49,14 @@ namespace GH::Building
             return false;
         };
 
-        for (const auto& Shape : Part.CollisionBoxes())
+        for (int32 I = 0; I < Part.BoxCount(); ++I)
         {
-            const double Skin = FMath::Min3(Settings.ContactSkinCm,.01,Shape.Extent.GetMin()*.1);
+            const FBox Shape = Part.LocalBox(I);
+            const auto Extent = Shape.GetExtent();
+            const double Skin = FMath::Min3(Settings.ContactSkinCm,.01,Extent.GetMin()*.1);
             Matches.Reset();
-            World.OverlapMultiByObjectType(Matches,Pose.TransformPosition(Shape.Center),Pose.GetRotation(),
-                Objects,FCollisionShape::MakeBox(Shape.Extent-FVector(Skin)));
+            World.OverlapMultiByObjectType(Matches,Pose.TransformPosition(Shape.GetCenter()),Pose.GetRotation(),
+                Objects,FCollisionShape::MakeBox(Extent-FVector(Skin)));
             if (Blocked()) return EPlacement::Occupied;
         }
         // 无直接接地点的方材仍可通过整批结构中的相邻件获得支撑。

@@ -22,6 +22,26 @@ namespace GH::Building
         return P;
     }
 
+    // 采集和替换只保留新设计内部的引用。接点按原顺序向前收紧，不覆盖尚未读取的编号。
+    void Blueprint::RemapPart(FPiece& P, const TMap<int32,int32>& Ids)
+    {
+        P.Id = Ids.FindChecked(P.Id);
+        P.FloorId = Ids.FindRef(P.FloorId);
+        int32 Kept = 0;
+        for (int32 I = 0, Count = P.SupportCount(); I < Count; ++I)
+        {
+            const int32 Id = Ids.FindRef(P.SupportAt(I));
+            if (!Id) continue;
+            if (!Kept) P.HostId = Id;
+            else if (Kept == 1) P.LinkId = Id;
+            else P.ExtraSupports[Kept-2] = Id;
+            ++Kept;
+        }
+        if (!Kept) P.HostId = 0;
+        if (Kept < 2) P.LinkId = 0;
+        P.ExtraSupports.SetNum(FMath::Max(0,Kept-2),EAllowShrinking::No);
+    }
+
     EPlacement Blueprint::ValidateLayout(const FBlueprintDesign& Design)
     {
         const int32 Count = Design.Parts.Num();
@@ -62,67 +82,51 @@ namespace GH::Building
         return Validation::HasDuplicate({},Design.Parts) ? EPlacement::Occupied : EPlacement::Ready;
     }
 
-    EPlacement CaptureBlueprint(const TArray<FPiece>& WorldParts, const TArray<int32>& Ids, int32 BaseId,
-        FBlueprintDesign& Out, TArray<FPiece>& Built)
+    EPlacement CaptureBlueprint(const TArray<FPiece>& WorldParts, TConstArrayView<int32> Ids, int32 BaseId,
+        FBlueprintDesign& Out, TArray<int32>* OutIndices)
     {
         if (Ids.Num() > MaxDesignParts) return EPlacement::Limit;
         if (BaseId <= 0 || !Ids.Contains(BaseId)) return EPlacement::NeedFloor;
-        TMap<int32,const FPiece*> Selected;
-        for (const int32 Id : Ids)
-        {
-            if (Id <= 0 || Selected.Contains(Id)) return EPlacement::Invalid;
-            Selected.Add(Id,nullptr);
-        }
-        for (const auto& P : WorldParts)
-            if (P.Fixed())
-                if (auto* Found = Selected.Find(P.Id)) *Found = &P;
-        const auto* Base = Selected[BaseId];
-        if (!Base || !Base->Floor.IsValid()) return EPlacement::Stale;
-
         // 基准件固定在首位，输入选中顺序不会改变保存文件及成员索引。
-        auto Order = Ids;
-        Order.Sort([BaseId](int32 A, int32 B){
+        TArray<int32> Indices(Ids.GetData(),Ids.Num());
+        Indices.Sort([BaseId](int32 A, int32 B){
             return A != B && (A == BaseId || (B != BaseId && A < B));
         });
         TMap<int32,int32> Map;
-        for (int32 I = 0; I < Order.Num(); ++I)
-            Map.Add(Order[I],I+1);
-        FBlueprintDesign Result;
-        TArray<FPiece> Original;
-        Original.Reserve(Order.Num());
-        Result.Parts.Reserve(Order.Num());
-        int32 Paths = MaxPathEntries, Edges = MaxSupportEntries;
-        for (const int32 Id : Order)
+        Map.Reserve(Indices.Num());
+        for (int32 I = 0; I < Indices.Num(); ++I)
         {
-            const auto* P = Selected[Id];
-            if (!P) return EPlacement::Stale;
-            if (P->Kind != EPart::Module || !P->Floor.IsValid()) return EPlacement::Invalid;
-            Paths -= P->AssemblyPath.Num();
-            Edges -= P->ExtraSupports.Num();
-            if (Paths < 0 || Edges < 0) return EPlacement::Limit;
-            Original.Add(*P);
-            auto Local = Blueprint::GeometryOnly(*P);
-            Local.Id = Map.FindChecked(Id);
-            Local.FloorId = Map.FindRef(P->FloorId);
-            Local.Floor = P->Floor.GetRelativeTransform(Base->Floor);
-            Local.HostId = Local.LinkId = 0;
-            Local.ExtraSupports.Reset();
-            // 选区外的支撑不成为模板身份，既不强拉入构件，也不保留可授权现场的编号。
-            for (int32 J = 0; J < P->SupportCount(); ++J)
-            {
-                const int32 Other = Map.FindRef(P->SupportAt(J));
-                if (!Other) continue;
-                if (!Local.HostId) Local.HostId = Other;
-                else if (!Local.LinkId) Local.LinkId = Other;
-                else Local.ExtraSupports.Add(Other);
-            }
-            Result.Parts.Add(MoveTemp(Local));
+            const int32 Id = Indices[I];
+            if (Id <= 0 || Map.Contains(Id)) return EPlacement::Invalid;
+            Map.Add(Id,I+1);
         }
-        if (!Blueprint::CaptureGroups(Original,Result)) return EPlacement::Limit;
+        // 现场编号已映射到设计编号，原排序缓冲区只需保留对应的现场下标。
+        Indices.Init(INDEX_NONE,Ids.Num());
+        for (int32 I = 0; I < WorldParts.Num(); ++I)
+            if (WorldParts[I].Fixed())
+                if (const int32* LocalId = Map.Find(WorldParts[I].Id)) Indices[*LocalId-1] = I;
+        if (Indices[0] == INDEX_NONE || !WorldParts[Indices[0]].Floor.IsValid()) return EPlacement::Stale;
+        const auto& Base = WorldParts[Indices[0]].Floor;
+        FBlueprintDesign Result;
+        Result.Parts.Reserve(Indices.Num());
+        int32 Paths = MaxPathEntries, Edges = MaxSupportEntries;
+        for (int32 Index : Indices)
+        {
+            if (Index == INDEX_NONE) return EPlacement::Stale;
+            const auto& P = WorldParts[Index];
+            if (P.Kind != EPart::Module || !P.Floor.IsValid()) return EPlacement::Invalid;
+            Paths -= P.AssemblyPath.Num();
+            Edges -= P.ExtraSupports.Num();
+            if (Paths < 0 || Edges < 0) return EPlacement::Limit;
+            auto& Local = Result.Parts.Add_GetRef(Blueprint::GeometryOnly(P));
+            Blueprint::RemapPart(Local,Map);
+            Local.Floor = P.Floor.GetRelativeTransform(Base);
+        }
+        if (!Blueprint::CaptureGroups(WorldParts,Indices,Result)) return EPlacement::Limit;
         const auto Status = ValidateBlueprint(Result);
         if (Status != EPlacement::Ready) return Status;
         Out = MoveTemp(Result);
-        Built = MoveTemp(Original);
+        if (OutIndices) *OutIndices = MoveTemp(Indices);
         return EPlacement::Ready;
     }
 }

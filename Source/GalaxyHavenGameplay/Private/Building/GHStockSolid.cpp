@@ -2,24 +2,9 @@
 
 namespace GH::Building::Module::Solid
 {
-    static constexpr double Epsilon = 1.e-8;
-
-    void Clip(FOutline& Loop, const FVector& Normal, double Max)
+    void Clip(FOutline& Loop, const FVector& Normal, double Max, FOutline* Outside)
     {
-        if (Loop.IsEmpty()) return;
-        FOutline Result;
-        FVector A = Loop.Last();
-        double DA = A.Dot(Normal)-Max;
-        for (const FVector& B : Loop)
-        {
-            const double DB = B.Dot(Normal)-Max;
-            if ((DA < -Epsilon && DB > Epsilon) || (DA > Epsilon && DB < -Epsilon))
-                Result.Add(A+(B-A)*(DA/(DA-DB)));
-            if (DB <= Epsilon) Result.Add(B);
-            A = B;
-            DA = DB;
-        }
-        Loop = MoveTemp(Result);
+        gametools::math::clip_halfspace(Loop,Normal,Max,Epsilon,Outside);
     }
 
     int32 PrimarySide(FVector Normal)
@@ -29,27 +14,17 @@ namespace GH::Building::Module::Solid
         return Normal[Axis] > 0. ? Axis+1 : -Axis-1;
     }
 
-    FVector FaceNormal(const FGHPartSpec&, int32 Side)
+    FVector FaceNormal(int32 Side)
     {
         FVector N = FVector::ZeroVector;
         if (Side != 0) N[FMath::Abs(Side)-1] = Side > 0 ? 1. : -1.;
         return N;
     }
 
-    int32 FaceOf(const FGHPartSpec& Spec, FVector LocalNormal)
+    int32 FaceOf(FVector LocalNormal)
     {
-        int32 Face = 0;
-        double Best = 1.-1.e-6;
-        for (int32 Side : {-3,-2,-1,1,2,3})
-        {
-            const double Dot = FaceNormal(Spec,Side).Dot(LocalNormal);
-            if (Dot > Best)
-            {
-                Best = Dot;
-                Face = Side;
-            }
-        }
-        return Face;
+        // 只有单位法线足够贴近某个轴时，才能吸附在对应的方材面上。
+        return LocalNormal.GetAbsMax() > 1.-1.e-6 ? PrimarySide(LocalNormal) : 0;
     }
 
     FOutline Rectangle(const FBox& Region, int32 Side)
@@ -65,17 +40,24 @@ namespace GH::Building::Module::Solid
         return {Low,A,B,C};
     }
 
+    static FBox StockOverlap(const FBox& Stock, const FBox& Region)
+    {
+        if (!Region.IsValid || Region.ContainsNaN() || Stock.ContainsNaN()) return FBox(ForceInit);
+        const FBox Box = Stock.Overlap(Region);
+        return Box.GetSize().GetMin() > Epsilon ? Box : FBox(ForceInit);
+    }
+
     FCell Cell(const FGHPartSpec& Spec, const FBox& Region)
     {
         FCell Faces;
         const FBox Stock = Bounds(Spec);
-        const FBox Box = Stock.Overlap(Region);
-        if (!Box.IsValid || Box.GetSize().GetMin() <= Epsilon) return Faces;
+        const FBox Box = StockOverlap(Stock,Region);
+        if (!Box.IsValid) return Faces;
         for (int32 Side : {-1,1,-2,2,-3,3})
         {
             const int32 Axis = FMath::Abs(Side)-1;
             const double Gap = Side < 0 ? Box.Min[Axis]-Stock.Min[Axis] : Stock.Max[Axis]-Box.Max[Axis];
-            Faces.Add(FFace{FaceNormal(Spec,Side),Rectangle(Box,Side),Gap <= Epsilon ? Side : 0});
+            Faces.Add(FFace{FaceNormal(Side),Rectangle(Box,Side),Gap <= Epsilon ? Side : 0});
         }
         return Faces;
     }
@@ -129,46 +111,31 @@ namespace GH::Building::Module::Solid
         return true;
     }
 
-    template<class Visitor>
-    static bool Visit(const FPiece& Part, Visitor Fn)
+    bool Intersects(const FPiece& A, const FPiece& B)
     {
-        if (!Part.Drill.Edited()) return Fn(Cell(Part.Spec,Bounds(Part.Spec)));
-        for (const auto& Region : Part.Drill.Boxes)
-            if (Fn(Cell(Part.Spec,Region))) return true;
+        const auto Relative = B.Pose().GetRelativeTransform(A.Pose());
+        if (!Bounds(A.Spec).Intersect(Bounds(B.Spec).TransformBy(Relative))) return false;
+        for (int32 I = 0; I < A.Drill.RegionCount(); ++I)
+        {
+            const auto X = Cell(A.Spec,A.LocalBox(I));
+            for (int32 J = 0; J < B.Drill.RegionCount(); ++J)
+            {
+                auto Y = Cell(B.Spec,B.LocalBox(J));
+                Transform(Y,Relative);
+                if (CellOverlap(X,Y)) return true;
+            }
+        }
         return false;
     }
 
-    double DistanceSquared(const FPiece& Part, const FVector& Local)
-    {
-        if (!Part.Drill.Edited()) return Bounds(Part.Spec).ComputeSquaredDistanceToPoint(Local);
-        double Best = DBL_MAX;
-        for (const auto& Box : Part.Drill.Boxes)
-            Best = FMath::Min(Best,Box.ComputeSquaredDistanceToPoint(Local));
-        return Best;
-    }
-
-    bool Intersects(const FPiece& A, const FPiece& B)
-    {
-        const auto Relative = Pose(B).GetRelativeTransform(Pose(A));
-        if (!Bounds(A.Spec).Intersect(Bounds(B.Spec).TransformBy(Relative))) return false;
-        return Visit(A,[&](const FCell& X)
-        {
-            return Visit(B,[&](FCell&& Y)
-            {
-                Transform(Y,Relative);
-                return CellOverlap(X,Y);
-            });
-        });
-    }
-
-    bool RestrictDrill(FPiece& Part)
+    bool RestrictDrill(FPartGeometry& Part)
     {
         const FBox Raw = Bounds(Part.Spec);
         double Volume = 0.;
         Part.Drill.Boxes.RemoveAll([&](FBox& Region)
         {
-            Region = Region.Overlap(Raw);
-            if (!Region.IsValid || Region.GetSize().GetMin() <= Epsilon) return true;
+            Region = StockOverlap(Raw,Region);
+            if (!Region.IsValid) return true;
             Volume += Region.GetVolume();
             return false;
         });
@@ -183,7 +150,7 @@ namespace GH::Building::Module::Solid
 
 namespace GH::Building::Module
 {
-    double VolumeCm3(const FPiece& Part)
+    double VolumeCm3(const FPartGeometry& Part)
     {
         if (!Part.Drill.Edited()) return PitchCm*PitchCm*SpanCm(Part.Spec);
         double Volume = 0.;
@@ -205,29 +172,14 @@ namespace GH::Building::Module
         return Volume > 0. ? Total/Volume : FVector::ZeroVector;
     }
 
-    void Hulls(const FPiece& Part, TArray<TArray<FVector>>& Out)
-    {
-        Out.Reset();
-        Solid::Visit(Part,[&](const Solid::FCell& Cell)
-        {
-            if (Cell.IsEmpty()) return false;
-            auto& Hull = Out.AddDefaulted_GetRef();
-            for (const auto& Face : Cell)
-            for (const auto& Vertex : Face.Loop)
-                if (!Hull.ContainsByPredicate([&](const FVector& P){ return Vertex.Equals(P,1.e-7); }))
-                    Hull.Add(Vertex);
-            return false;
-        });
-    }
-
-    void Mesh(const FPiece& Part, TArray<FVector>& Vertices, TArray<int32>& Indices)
+    void Mesh(const FPartGeometry& Part, TArray<FVector>& Vertices, TArray<int32>& Indices)
     {
         Vertices.Reset();
         Indices.Reset();
-        Solid::Visit(Part,[&](const Solid::FCell& Cell)
+        for (int32 Region = 0; Region < Part.Drill.RegionCount(); ++Region)
         {
             const int32 Base = Vertices.Num();
-            for (const auto& Face : Cell)
+            for (const auto& Face : Solid::Cell(Part.Spec,Part.LocalBox(Region)))
             {
                 int32 First = INDEX_NONE, Previous = INDEX_NONE;
                 for (const auto& Vertex : Face.Loop)
@@ -240,7 +192,6 @@ namespace GH::Building::Module
                     Previous = I;
                 }
             }
-            return false;
-        });
+        }
     }
 }

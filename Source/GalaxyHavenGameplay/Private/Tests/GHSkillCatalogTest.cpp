@@ -2,6 +2,7 @@
 #include "Data/GHProgressionRows.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
+#include "Journey/GHJourneyPlans.h"
 #include "Misc/AutomationTest.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -27,6 +28,14 @@ bool FGHSkillCatalogTest::RunTest(const FString&)
     TestTrue(TEXT("默认疾步保留原规则"), Catalog.Version > 0 && Dash &&
         Dash->LearnPrice == 10 && Dash->Cost == 25 && Dash->CooldownMs == 2000 &&
         Dash->DurationMs == 250 && Dash->Speed == 1600);
+    FGHSkillBook Student;
+    FGHWallet Wallet;
+    Wallet.Balance = 9;
+    TestTrue(TEXT("学费不足不扣款也不授予"), GH::Journey::Learn(Student, Wallet, Dash) == EGHResult::Funds &&
+        Wallet.Balance == 9 && !Student.Knows(DefaultDash));
+    Wallet.Balance = 10;
+    TestTrue(TEXT("余额刚好够用，重复学习不再扣款"), GH::Journey::Learn(Student, Wallet, Dash) == EGHResult::Success &&
+        Student.Knows(DefaultDash) && GH::Journey::Learn(Student, Wallet, Dash) == EGHResult::Already && !Wallet.Balance);
     const int32 BaseVersion = Catalog.Version;
     const int32 Expected = Catalog.Entries.Num() + 1; // 变体中仅启用轻步。
     const int32 SkillCount = Rows.Skills.Num(), EffectCount = Rows.Effects.Num();

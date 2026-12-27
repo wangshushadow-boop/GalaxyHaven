@@ -1,6 +1,7 @@
 #include "Building/GHBuildingImpact.h"
+#include "Debug/GHDebug.h"
 #include "Building/GHModulePlacement.h"
-#include <gametools/destruction/stability.hpp>
+#include <gametools/destruction/support.hpp>
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -44,18 +45,16 @@ namespace GH::Building
         if (Group.Num() < 2 || TargetId <= 0 || !FMath::IsFinite(Speed) ||
             !FMath::IsFinite(Threshold) || Threshold <= 0. || Speed < Threshold) return false;
         TMap<int32,int32> ById;
-        std::vector<D::StabilityNode> Nodes;
-        std::vector<D::StabilityEdge> Edges;
+        std::vector<D::NodeId> Nodes;
+        std::vector<D::Connection> Edges;
         for (int32 I = 0; I < Group.Num(); ++I)
         {
             const auto& P = Group[I];
             if (P.Id <= 0 || P.Kind != EPart::Module || P.bRemoved || P.GroupId <= 0 ||
                 P.GroupId != Group[0].GroupId || ById.Contains(P.Id)) return false;
             ById.Add(P.Id,I);
-            Nodes.push_back({uint64(P.Id)});
+            Nodes.push_back(uint64(P.Id));
         }
-        if (!ById.Contains(TargetId)) return false;
-        TArray<TPair<int32,int32>> Broken;
         for (int32 I = 0; I < Group.Num(); ++I)
         {
             const auto& P = Group[I];
@@ -63,19 +62,24 @@ namespace GH::Building
             {
                 const auto* J = ById.Find(P.SupportAt(K));
                 if (!J || !Module::Supports(Group[*J],P)) continue;
-                const int32 Other = Group[*J].Id;
-                if (P.Id == TargetId || Other == TargetId) Broken.Emplace(I,Other);
-                else Edges.push_back({JointId(P,Group[*J]),uint64(P.Id),uint64(Other),0,0});
+                Edges.push_back({JointId(P,Group[*J]), uint64(P.Id), uint64(Group[*J].Id)});
             }
         }
-        if (Broken.IsEmpty()) return false;
-        // 无地锚的同一张结构图，去掉命中件的接头后，剩下的各个连通分量各自成组。
-        const auto Plan = D::analyze_stability(Nodes,{},Edges);
-        if (Plan.status != D::StabilityStatus::Success || Plan.detached_groups.size() < 2) return false;
+        const auto Plan = D::isolate_node(Nodes, Edges, uint64(TargetId));
+        if (Plan.status != D::SupportStatus::Success || Plan.cuts.empty()) return false;
         OutGroups.Reset();
-        for (const auto& Cut : Broken) Group[Cut.Key].BrokenSupports.AddUnique(Cut.Value);
-        for (const auto& Component : Plan.detached_groups)
+        for (const auto Joint : Plan.cuts)
+            Group[ById.FindChecked(JointUpperId(Joint))].BrokenSupports.AddUnique(JointLowerId(Joint));
+        for (const auto& Component : Plan.groups)
         {
+            // 钻空的成员可能在本次断裂中独立成组。保留原编号，不能生成无碰撞的刚体。
+            auto& Root = Group[ById.FindChecked(int32(Component.front()))];
+            if (Component.size() == 1 && !Root.BoxCount())
+            {
+                Root.GroupId = 0;
+                Root.bRemoved = true;
+                continue;
+            }
             auto& Indices = OutGroups.AddDefaulted_GetRef();
             for (const auto Id : Component)
             {
@@ -124,24 +128,28 @@ void AGHHomeScene::Tick(float DeltaSeconds)
     Super::Tick(DeltaSeconds);
     if (!State.IsValid() || !State->HasAuthority() || !IsReady()) return;
     // 按目标限额，不按碰撞盒计数。剩余目标保留原顺序，下一步再用最新结构复核。
+    auto& Structures = State->Structures();
     TArray<GH::Building::FImpact> Batch;
-    const int32 Budget = FMath::Max(1, State->ImpactTargetsPerStep);
+    const int32 Budget = FMath::Max(1, int32(GH::Debug::Read(GetWorld(), EGHParam::ImpactTargetsPerStep)));
     Impacts.Take(Budget, Batch);
     // 已换盒的旧撞击不占用本步绞盘的断边预算。
-    Batch.RemoveAll([&](const auto& Hit) { return !GH::Building::CurrentHit(State->HomePieces, Hit); });
+    Batch.RemoveAll([&](const auto& Hit) { return !GH::Building::CurrentHit(Structures.Pieces(), Hit); });
     bool bTethered = false;
     for (const auto& Pair : PreviousPawns)
-        if (auto* Player = Pair.Key.Get()) bTethered |= Player->StepWinch(*State.Get(), DeltaSeconds, Budget, Batch);
+        if (auto* Player = Pair.Key.Get()) bTethered |= Player->WinchTool().Step(*State.Get(), DeltaSeconds, Budget, Batch);
     if (!Impacts.Num() && !bTethered) SetActorTickEnabled(false);
     if (Batch.IsEmpty()) return;
+    if (const int32 Targets = Structures.ApplyImpacts(Batch))
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven impact step targets=%d pending=%d rev=%d"),
+            Targets, Impacts.Num(), Structures.Revision());
+}
+
+int32 UGHBuildingState::ApplyImpacts(TArray<GH::Building::FImpact>& Batch)
+{
     GH::Building::FStructureEdit Edit;
-    if (!GH::Building::PlanImpacts(State->HomePieces, Batch, Edit)) return;
+    if (!GH::Building::PlanImpacts(HomePieces, Batch, Edit)) return 0;
     // 结构连带脱落不能让已换盒的目标再次收到旧冲量。
     Batch.RemoveAll([&](const auto& Hit) { return !Edit.Changed.Contains(Hit.Index); });
     const int32 Targets = Edit.Changed.Num();
-    if (State->ResolveSupports(Edit.Pending, MoveTemp(Edit.Changed), Batch))
-    {
-        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven impact step targets=%d pending=%d rev=%d"),
-            Targets, Impacts.Num(), State->GetBuildRevision());
-    }
+    return ResolveSupports(Edit.Pending, MoveTemp(Edit.Changed), Batch) ? Targets : 0;
 }

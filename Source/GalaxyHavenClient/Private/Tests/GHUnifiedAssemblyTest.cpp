@@ -42,7 +42,7 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
         const double Now = FPlatformTime::Seconds();
         auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
         auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        const int32 Rev = State ? State->GetBuildRevision() : INDEX_NONE;
+        const int32 Rev = State ? State->Structures().Revision() : INDEX_NONE;
         const auto Fail = [&](const TCHAR* Reason, int32 Code = 0)
         {
             AddError(FString::Printf(TEXT("NetworkStockGroup %s 版本=%d 已查=%d 操作=%d 代号=%d"),
@@ -69,7 +69,7 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
         auto* Book = PC ? PC->FindComponentByClass<UGHBlueprintComponent>() : nullptr;
         const auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
         if (!Pawn || !Pawn->GetPlayerState() || World->GetNetMode() != NM_Client || !State ||
-            !State->IsBuildingReady() || !State->GetHomeScene() || !State->GetHomeScene()->IsReady() ||
+            !State->Structures().IsReady() || !State->Home().Scene() || !State->Home().Scene()->IsReady() ||
             !Book || !Bag || !Bag->GetSnapshot().Revision || !Pawn->GetCharacterMovement()->IsMovingOnGround())
             return false;
         AGHPlanetCharacter* Other = nullptr;
@@ -83,7 +83,7 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
         if (!bBuilder && Book->Handle().IsValid()) return Fail(TEXT("观察端收到私人设计"));
         if (Run->Pending)
         {
-            const auto& Reply = Pawn->GetBuildReply();
+            const auto& Reply = Pawn->Construction().GetBuildReply();
             if (Reply.Operation != Run->Pending) return false;
             if (Reply.bReplay || Reply.Result != EPlacement::Ready || Reply.Revision != Run->Expected ||
                 Reply.PieceId != 1) return Fail(TEXT("专服回执或实例身份不符"),int32(Reply.Result));
@@ -91,7 +91,7 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
             Run->Pending = Run->Upload = 0;
         }
         const auto& BagData = Bag->GetSnapshot();
-        const auto& Parts = State->GetHomePieces();
+        const auto& Parts = State->Structures().Pieces();
         const int32 Cubes = BagData.StockCount(1,EGHShape::Cube);
         const int32 Wood = BagData.Quantity(GH::Inventory::Wood);
         if (Run->Checked < 0)
@@ -131,7 +131,7 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
         }
         if (!Rev)
         {
-            if (!bBuilder && Pawn->HeldItem() != EGHHeldItem::Drill) Pawn->Equip(EGHHeldItem::Drill);
+            if (!bBuilder && Pawn->HeldItem() != EGHHeldItem::Drill) Pawn->Hands().EquipEntry(GH::Pack::EEntry::Tunnel);
             if (bBuilder && Other->HeldItem() != EGHHeldItem::Drill) return false;
         }
         if (!bBuilder || Now < Run->Next) return false;
@@ -161,10 +161,9 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
             }
             else
             {
-                TArray<FPiece> Selected;
                 TArray<int32> Ids;
                 for (const auto& P : Parts) Ids.Add(P.Id);
-                if (CaptureBlueprint(Parts,Ids,1,Design,Selected) != EPlacement::Ready ||
+                if (CaptureBlueprint(Parts,Ids,1,Design) != EPlacement::Ready ||
                     Design.Groups.Num() != 2 || Design.Groups[1].Parent != 1)
                     return Fail(TEXT("重新采集时丢失嵌套组"));
                 Run->Upload = Book->RegisterRefit(Design,Ids,1);
@@ -202,7 +201,7 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
                 !Plan.Retired.IsEmpty() || Plan.Cost.HasCharge())
                 return Fail(TEXT("原位重新分组不能加件或扣费"),int32(Result));
         }
-        Run->Pending = Pawn->SubmitBuild(Request);
+        Run->Pending = Pawn->Construction().SubmitBuild(Request);
         Run->Expected = Rev+1;
         return Run->Pending ? false : Fail(TEXT("未提交"));
     }));

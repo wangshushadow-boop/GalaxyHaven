@@ -51,14 +51,14 @@ bool FGHPoseFallbackTest::RunTest(const FString&)
         FAnimLibrary Library;
         TestTrue(TEXT("共享关键帧与 UE 逐骨采样一致"), Library.CheckSamples(Mesh));
         const bool bEmpty = FParse::Param(FCommandLine::Get(),TEXT("GHNoPoseClips"));
-        const bool bMine = Library.Has(TEXT("Mine"));
+        const bool bPickup = Library.Has(TEXT("Pickup"));
         const bool bStrike = Library.Has(TEXT("Strike1"));
         if (bEmpty)
-            TestFalse(TEXT("无片启动"), bMine || bStrike || Library.Has(TEXT("Roll")));
+            TestFalse(TEXT("无片启动"), bPickup || bStrike || Library.Has(TEXT("Roll")));
         else
         {
-            TestTrue(TEXT("已安装的挥镐可用"), bMine || !FPackageName::DoesPackageExist(
-                TEXT("/Game/Characters/Mannequins/Anims/Construction/GH_Mine")));
+            TestTrue(TEXT("已安装的拾取动作可用"), bPickup || !FPackageName::DoesPackageExist(
+                TEXT("/Game/Characters/Mannequins/Anims/Construction/GH_Pickup")));
             TestTrue(TEXT("已安装的第一拳可用"), bStrike || !FPackageName::DoesPackageExist(
                 TEXT("/Game/Characters/Mannequins/Anims/Combat/GH_Strike1")));
         }
@@ -94,7 +94,7 @@ bool FGHPoseFallbackTest::RunTest(const FString&)
         Input.Speed = 0.f;
         Pose = Original;
         Library.Disable(TEXT("Strike1"));
-        TestTrue(TEXT("单段禁用不影响挥镐"), Library.Has(TEXT("Mine")) == bMine);
+        TestTrue(TEXT("单段禁用不影响拾取"), Library.Has(TEXT("Pickup")) == bPickup);
         Trace = {};
         Combat.Apply(Mesh,Pose,Input,Resolve(Input),Library,Trace);
         TestTrue(TEXT("缺片走程序拳"), Trace.Clip == TEXT("ProceduralCombat") && Trace.Reason == TEXT("MissingCombatClip"));
@@ -102,7 +102,7 @@ bool FGHPoseFallbackTest::RunTest(const FString&)
         Pose = Original;
         Pose.Pop();
         const auto Short = Pose;
-        TestFalse(TEXT("骨链不完整时禁止采样"), Library.Blend(Mesh,Pose,TEXT("Mine"),.4f,1.f,0.f));
+        TestFalse(TEXT("骨链不完整时禁止采样"), Library.Blend(Mesh,Pose,TEXT("Pickup"),.4f,1.f,0.f));
         Trace = {};
         Combat.Apply(Mesh,Pose,Input,Resolve(Input),Library,Trace);
         TestTrue(TEXT("缺骨不改姿态"), Trace.Reason == TEXT("InvalidSkeleton") && Pose[Hand].Equals(Short[Hand]));
@@ -111,8 +111,18 @@ bool FGHPoseFallbackTest::RunTest(const FString&)
         GH::Planet::FToolPose Tool;
         Input.Action = {};
         Input.Action.Life = Pawn->Actions().Life();
+        Input.Gesture = EGHWorkGesture::Mine;
+        Input.GestureId = 1;
+        Input.GestureDuration = .65f;
+        Input.GestureAge = .3f;
+        Pose = Original;
+        Trace = {};
+        Work.Apply(Mesh,Pose,Input,Resolve(Input),Library,Trace);
+        TestTrue(TEXT("营地采矿沿用拾取手势，缺片时保留原姿态"), bPickup ?
+            Trace.Clip == TEXT("Pickup") : Trace.Reason == TEXT("MissingClip") && Pose[Hand].Equals(Original[Hand]));
+        Input.Gesture = EGHWorkGesture::None;
         Input.bUsing = true;
-        Input.Item = EGHHeldItem::Pickaxe;
+        Input.Item = EGHHeldItem::Shovel;
         Input.ToolPhase = .4f;
         Input.Target = Mesh.GetComponentTransform().TransformPosition(FVector(0,400,130));
         const auto ApplyTool = [&]
@@ -125,10 +135,7 @@ bool FGHPoseFallbackTest::RunTest(const FString&)
             TestTrue(TEXT("工具动作保留步态"), Pose[Foot].Equals(Original[Foot]));
         };
         ApplyTool();
-        TestTrue(TEXT("可用挥镐正常混合"), (Trace.Clip == TEXT("Mine")) == bMine);
-        Library.Disable(TEXT("Mine"));
-        ApplyTool();
-        TestTrue(TEXT("缺片使用程序挥镐"), Trace.Reason == TEXT("MissingClip") && Trace.Weight > 0.f);
+        TestTrue(TEXT("填土铲使用程序动作"), Trace.Clip.IsNone() && Trace.Weight > 0.f);
         Input.Item = EGHHeldItem::Drill;
         ApplyTool();
         TestTrue(TEXT("稳定钻孔副手握点误差不超过 3 cm"),
@@ -141,9 +148,7 @@ bool FGHPoseFallbackTest::RunTest(const FString&)
         Input.bUsing = false;
         Input.bCarrying = true;
         Input.Gesture = EGHWorkGesture::Place;
-        Input.GestureId = 1;
-        Input.GestureDuration = .65f;
-        Input.GestureAge = .3f;
+        Input.GestureId = 2;
         Pose = Original;
         Trace = {};
         Work.Apply(Mesh,Pose,Input,Resolve(Input),Library,Trace);
@@ -153,8 +158,8 @@ bool FGHPoseFallbackTest::RunTest(const FString&)
         Trace = {};
         Work.Apply(Mesh,Pose,Input,Resolve(Input),Library,Trace);
         TestTrue(TEXT("翻滚缺片让出程序动作"), Trace.Clip.IsNone() && Trace.Reason == TEXT("MissingClip"));
-        UE_LOG(LogTemp,Display,TEXT("NetworkPoseFallback OK empty=%d mine=%d strike=%d grip_cm=%.3f"),
-            bEmpty,bMine,bStrike,Error);
+        UE_LOG(LogTemp,Display,TEXT("NetworkPoseFallback OK empty=%d pickup=%d strike=%d grip_cm=%.3f"),
+            bEmpty,bPickup,bStrike,Error);
         return true;
     }));
     return true;

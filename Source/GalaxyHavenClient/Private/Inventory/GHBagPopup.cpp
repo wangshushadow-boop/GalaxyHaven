@@ -1,12 +1,11 @@
 #include "Inventory/SGHFieldPack.h"
 #include "Building/GHBuildText.h"
-#include "Inventory/SGHHotbar.h"
+#include "Inventory/GHHotbar.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/Layout/SUniformGridPanel.h"
-#include "Inventory/GHHandSlots.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Galaxy/GHChartStyle.h"
-#include "Planet/SGHPlanetView.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
@@ -130,7 +129,7 @@ namespace GH::Pack
         TSharedPtr<SBorder> Tile;
         EEntry Item = EEntry::Empty;
         int32 Index = INDEX_NONE;
-        if (Source == INDEX_NONE && (!View || !View->PressedEntry) && Layout().Slots.Num() == Total)
+        if (!Drag.Active() && Layout().Slots.Num() == Total)
         {
             for (int32 I = 0; I < Total; ++I)
             {
@@ -218,7 +217,7 @@ namespace GH::Pack
         FText Hint = INVTEXT("右键查看操作");
         if (const TCHAR* Primary = PrimaryAction(Item,Index))
             Hint = FText::Format(INVTEXT("双击{0}  ·  右键查看操作"),FText::FromString(Primary));
-        else if (!View && MaterialIndex(Item) == Inventory::ResourceCount)
+        else if (!OnUse.IsBound() && MaterialIndex(Item) == Inventory::ResourceCount)
             Hint = INVTEXT("返回地表后使用");
         Rows->AddSlot().AutoHeight()
         [SNew(SBorder).BorderImage(Frame()).Padding(9,5)[Text(Hint,10,Cyan,true)]];
@@ -229,7 +228,7 @@ namespace GH::Pack
     const TCHAR* SFieldPack::PrimaryAction(EEntry Item, int32 Index) const
     {
         if (WearSlot(Item) != INDEX_NONE) return IsWearSlot(Index) ? TEXT("卸下") : TEXT("穿戴");
-        if (!View) return nullptr;
+        if (!OnUse.IsBound()) return nullptr;
         if (Item == Held()) return TEXT("收起");
         if (IsHandItem(Item)) return TEXT("装备");
         if (Item == EEntry::Chest) return Bag->HasChest() ? TEXT("打开箱子") : TEXT("建造箱子");
@@ -245,15 +244,15 @@ namespace GH::Pack
 
     FReply SFieldPack::OpenMenu(EEntry Item, int32 Index, const FPointerEvent& Mouse)
     {
-        if (!Bag.IsValid() || !DragValid() || Source != INDEX_NONE) return FReply::Handled();
+        if (!Bag.IsValid() || !DragValid() || Drag.Active()) return FReply::Handled();
         HidePopup();
         SelectSlot(Index,Item);
         MenuItem = Item;
         MenuAnchor = Mouse.GetScreenSpacePosition();
-        const int32 Count = Index == INDEX_NONE ? 1 : Layout().Slots[Index].Count;
-        MenuAmount = Mouse.IsShiftDown() ? FMath::Max(1,Count / 2) : 1;
+        MenuAmount = Mouse.IsShiftDown() && Index != INDEX_NONE ?
+            Layout().Slots[Index].SelectQuantity(Layout().Slots[Index].Count / 2) : 1;
         ShowPopup(ItemMenu(false),MenuAnchor,true);
-        return FReply::Handled().SetUserFocus(View ? View->AsShared() : AsShared());
+        return FReply::Handled().SetUserFocus(InputTarget());
     }
 
     FReply SFieldPack::UseMenuItem()
@@ -266,16 +265,13 @@ namespace GH::Pack
         if (!ValidMenu() || Selected == INDEX_NONE || Layout().Slots[Selected].Count <= MenuAmount)
             return ClosePopup();
         HidePopup();
-        Source = Selected;
-        Amount = MenuAmount;
-        bPartial = bCarrying = true;
-        Start = Pointer = FSlateApplication::Get().GetCursorPos();
+        Drag.Carry(Selected, MenuItem, MenuAmount, FSlateApplication::Get().GetCursorPos());
         return FReply::Handled();
     }
 
     FReply SFieldPack::DropItem(bool bDiscard, bool bConfirm)
     {
-        if (!ValidMenu() || !View || bChest || !Layout().IsBagSlot(Selected) || MenuItem == Held() ||
+        if (!ValidMenu() || !OnUse.IsBound() || bChest || !Layout().IsBagSlot(Selected) || MenuItem == Held() ||
             !CanDrop(MenuItem) || (bDiscard && MaterialIndex(MenuItem) == Inventory::ResourceCount))
             return ClosePopup();
         if (bDiscard && !bConfirm)
@@ -323,7 +319,7 @@ namespace GH::Pack
         {
             const TCHAR* Primary = PrimaryAction(MenuItem,Selected);
             if (Primary) Add("BagUse",Primary,Cyan,FOnClicked::CreateSP(this,&SFieldPack::UseMenuItem));
-            if (View && View->Hotbar && !bChest && FHotbar::Accepts(MenuItem))
+            if (Bindings && !bChest && FHotbar::Accepts(MenuItem))
             {
                 Add("BagBind",TEXT("绑定快捷栏"),Light,FOnClicked::CreateLambda([this] {
                     if (!ValidMenu()) return ClosePopup();
@@ -339,14 +335,15 @@ namespace GH::Pack
                     .Text_Lambda([this,Count] { return FText::Format(INVTEXT("操作数量    {0} / {1}"),MenuAmount,Count); })
                 ];
                 auto Amounts = SNew(SHorizontalBox);
-                const auto AmountButton = [this,Count,&Amounts](const TCHAR* Name, int32 Value, bool bRelative = false)
+                const auto AmountButton = [this,&Amounts](const TCHAR* Name, int32 Value, bool bRelative = false)
                 {
                     Amounts->AddSlot().Padding(1,0)
                     [
                         SNew(SButton).ButtonStyle(Button()).IsFocusable(false).HAlign(HAlign_Center)
                             .ButtonColorAndOpacity(Panel).ContentPadding(FMargin(0,4))
-                            .OnClicked_Lambda([this,Count,Value,bRelative] {
-                                MenuAmount = bRelative ? int32(FMath::Clamp<int64>(int64(MenuAmount)+Value,1,Count)) : Value;
+                            .OnClicked_Lambda([this,Value,bRelative] {
+                                if (!ValidMenu()) return ClosePopup();
+                                MenuAmount = Layout().Slots[Selected].SelectQuantity(bRelative ? int64(MenuAmount)+Value : Value);
                                 return FReply::Handled();
                             })
                             [Detail::Text(FText::FromString(Name),10,Light)]
@@ -361,13 +358,13 @@ namespace GH::Pack
                 Add("BagSplit",TEXT("拆分"),Light,FOnClicked::CreateSP(this,&SFieldPack::SplitStack))
                     ->SetEnabled(TAttribute<bool>::CreateLambda([this,Count]{ return MenuAmount < Count; }));
             }
-            if (View && !bChest && !bWorn && !bHeld && CanDrop(MenuItem))
+            if (OnUse.IsBound() && !bChest && !bWorn && !bHeld && CanDrop(MenuItem))
             {
                 Add("BagDrop",TEXT("丢下"),Light,FOnClicked::CreateSP(this,&SFieldPack::DropItem,false,false));
                 if (bMaterial)
                     Add("BagDiscard",TEXT("废弃"),Alert,FOnClicked::CreateSP(this,&SFieldPack::DropItem,true,false));
             }
-            if (!View && !Primary && (!bMaterial || Count <= 1))
+            if (!OnUse.IsBound() && !Primary && (!bMaterial || Count <= 1))
                 Rows->AddSlot().AutoHeight().Padding(6,4)[Text(INVTEXT("返回地表后使用"),10,Muted)];
         }
         return SNew(SBox).Tag("BagItemMenu").WidthOverride(226)
@@ -379,7 +376,7 @@ namespace GH::Pack
         auto GridKeys = SNew(SUniformGridPanel).SlotPadding(FMargin(2));
         for (int32 I = 0; I < FHotbar::Count; ++I)
         {
-            const EEntry Previous = View->Hotbar->At(I);
+            const EEntry Previous = Bindings->Get(I).Item;
             auto Icon = SNew(SVerticalBox);
             Icon->AddSlot().AutoHeight().HAlign(HAlign_Center)
                 [Detail::Text(FText::AsNumber((I+1)%10),11,Previous == MenuItem ? Cyan : Light,true)];
@@ -390,8 +387,8 @@ namespace GH::Pack
                 SNew(SButton).ButtonStyle(Button()).IsFocusable(false).HAlign(HAlign_Center)
                     .ButtonColorAndOpacity(Panel).ContentPadding(FMargin(3,5))
                     .OnClicked_Lambda([this,I] {
-                        if (ValidMenu() && View->Hotbar && View->Hotbar->BindSlot(I,MenuItem))
-                            Message = FText::Format(INVTEXT("{0} 已绑定到第 {1} 格"),View->Hotbar->Get(I).Name(),I+1);
+                        if (ValidMenu() && Bindings->BindSlot(I,FBinding{MenuItem},Layout()))
+                            Message = FText::Format(INVTEXT("{0} 已绑定到第 {1} 格"),Bindings->Get(I).Name(),I+1);
                         return ClosePopup();
                     })[Icon]
             ];

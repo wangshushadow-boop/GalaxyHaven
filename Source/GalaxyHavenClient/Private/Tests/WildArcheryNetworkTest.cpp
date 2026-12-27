@@ -75,18 +75,18 @@ namespace GH::WildArchery
                 return false;
             }
             auto* Driver = bDriver ? Local : Peer;
-            const auto& Hands = Driver->Hands();
+            const auto& Ranged = Driver->Ranged();
             const auto* Wild = Beast.Get();
             const int32 Hp = Wild->Health();
             const FVector Target = Wild->GetActorLocation();
             const double Range = FVector::Dist(Driver->GetActorLocation(), Target);
-            if (!bDriver && (Bag->ArrowCount() != 30 || Local->Hands().BowShots()))
+            if (!bDriver && (Bag->ArrowCount() != 30 || Local->Ranged().BowShots()))
                 return Fail(TEXT("误扣观察端弹药"));
-            if (Hands.BowShots() > 2 || Wild->Encounter() != 1) return Fail(TEXT("重复发射或遭遇已切换"));
+            if (Ranged.BowShots() > 2 || Wild->Encounter() != 1) return Fail(TEXT("重复发射或遭遇已切换"));
             if (Hp == 80)
             {
                 if (bHit) return Fail(TEXT("第二箭到达前回满血"));
-                if (Hands.DrawingBow() && Hands.BowCharge() > .5f) FirstRange = Range;
+                if (Ranged.DrawingBow() && Ranged.BowCharge() > .5f) FirstRange = Range;
             }
             else if (Hp == 40)
             {
@@ -94,11 +94,11 @@ namespace GH::WildArchery
                 bHit = true;
                 bChased |= Wild->Phase() == EGHWildPhase::Chase && Wild->Target() == Driver &&
                     Range < FirstRange - 80.;
-                bSawSecondDraw |= Hands.BowShots() == 1 && Hands.DrawingBow() && Hands.BowCharge() > .5f;
+                bSawSecondDraw |= Ranged.BowShots() == 1 && Ranged.DrawingBow() && Ranged.BowCharge() > .5f;
             }
             else if (Hp == 0)
             {
-                if (Hands.BowShots() < 2 || Wild->Phase() != EGHWildPhase::Down ||
+                if (Ranged.BowShots() < 2 || Wild->Phase() != EGHWildPhase::Down ||
                     Bag->ArrowCount() != (bDriver ? 28 : 30)) return false;
                 if (!bChased || !bSawSecondDraw || Released != (bDriver ? 2 : 0))
                     return Fail(TEXT("未观察到完整追击和两次拉弓"));
@@ -118,15 +118,15 @@ namespace GH::WildArchery
             const bool OnTarget = Aim(*PC, Target);
             if (!Pressed)
             {
-                if (!OnTarget || !Hands.ArrowReady() || (Released && !bChased)) return false;
-                if (!Mouse(EKeys::LeftMouseButton, true) || !Hands.DrawingBow()) return Fail(TEXT("左键拉弓失败"));
+                if (!OnTarget || !Ranged.ArrowReady() || (Released && !bChased)) return false;
+                if (!Mouse(EKeys::LeftMouseButton, true) || !Ranged.DrawingBow()) return Fail(TEXT("左键拉弓失败"));
                 Pressed = Now;
                 return false;
             }
-            if (!Hands.DrawingBow()) return Fail(TEXT("拉弓中途取消"));
-            if (Now - Pressed < 1.1 || Hands.BowCharge() < 1.f || !OnTarget) return false;
+            if (!Ranged.DrawingBow()) return Fail(TEXT("拉弓中途取消"));
+            if (Now - Pressed < 1.1 || Ranged.BowCharge() < 1.f || !OnTarget) return false;
             if (!Released && Range <= 1600.) return Fail(TEXT("首箭未从远处发射"));
-            if (!Mouse(EKeys::LeftMouseButton, false) || Hands.DrawingBow()) return Fail(TEXT("左键松弦失败"));
+            if (!Mouse(EKeys::LeftMouseButton, false) || Ranged.DrawingBow()) return Fail(TEXT("左键松弦失败"));
             ++Released;
             UE_LOG(LogTemp, Display, TEXT("WildArchery release=%d range_cm=%.1f hp=%d"), Released, Range, Hp);
             Pressed = 0.;

@@ -32,14 +32,14 @@ double GH::Building::CapacityScale(const UWorld& World)
 GH::Building::FLoadRules GH::Building::LoadRules(const UWorld& World)
 {
     FLoadRules Rules(CapacityScale(World));
-    if (IsInGameThread()) Rules.State = World.GetGameState<AGHGalaxyGameState>();
+    if (IsInGameThread())
+        if (const auto* Game = World.GetGameState<AGHGalaxyGameState>()) Rules.State = &Game->Structures();
     return Rules;
 }
 
 FGHBuildTuning GH::Building::Tuning(const UWorld& World)
 {
-    const auto* State = World.GetGameState<AGHGalaxyGameState>();
-    auto Settings = State ? State->GetChart().Placement : FGHBuildTuning{};
+    FGHBuildTuning Settings;
     if (const auto* Store = World.GetSubsystem<UGHDebugTuning>())
     {
         Settings.FreeDepthCm = Store->Get(EGHParam::FreeDepth);

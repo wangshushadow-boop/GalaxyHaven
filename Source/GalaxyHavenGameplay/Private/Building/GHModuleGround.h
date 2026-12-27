@@ -10,8 +10,7 @@ namespace GH::Building::Module
     int32 GroundHeight(const FPiece& Part);
     FQuat GravityFrame(FVector Point);
     void OffsetOnSurface(FPiece& Part, FIntPoint OffsetCm);
-    EPlacement Ground(const FHitResult& Hit, int32 Turns, FPiece& Part,
-        FQuat Twist = FQuat::Identity, bool bFreeAlign = false);
+    EPlacement Ground(const FHitResult& Hit, int32 Turns, FPiece& Part, FQuat Twist = FQuat::Identity);
     FVector GroundOrigin(const FPiece& P);
     void AlignGround(TConstArrayView<FPiece> Parts, FPiece& Part, const FHitResult* Surface = nullptr,
         const FBuildingGrid* Index = nullptr);

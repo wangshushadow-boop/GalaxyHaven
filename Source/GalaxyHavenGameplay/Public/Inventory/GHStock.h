@@ -14,20 +14,15 @@ namespace GH::Stock
     using FCounts = std::array<int32, SlotCount>;
     using FReturns = std::array<int64, Inventory::ResourceCount>;
 
-    inline bool ValidMaterial(uint8 Material) { return Material >= 1 && Material <= MaterialCount; }
-    GALAXYHAVENGAMEPLAY_API int32 Index(uint8 Material, EGHShape Shape);
-    GALAXYHAVENGAMEPLAY_API bool GetIngredients(uint8 Material, EGHShape Shape, Inventory::FAmounts& Out);
-    GALAXYHAVENGAMEPLAY_API EGHShape Choose(TConstArrayView<int32> Counts, uint8 Material,
-        double RequiredCm, EGHShape Lock = EGHShape{});
-
-    // 每段记录沿两点连线量出的起止位置，平接处不额外消耗长度。
-    struct FSegment
+    struct GALAXYHAVENGAMEPLAY_API FDelta
     {
-        EGHShape Shape;
-        double StartCm;
-        double EndCm;
+        FCounts Changes{};
+        FReturns Returns{};
+        bool HasCharge() const { return Changes != FCounts{} || Returns != FReturns{}; }
     };
 
-    GALAXYHAVENGAMEPLAY_API bool PlanSpan(TConstArrayView<int32> Counts, uint8 Material, double LengthCm,
-        TArray<FSegment>& Result, EGHShape Lock = EGHShape{});
+    inline bool ValidMaterial(uint8 Material) { return Material >= 1 && Material <= MaterialCount; }
+    inline int32 MaterialRow(uint8 Material) { return ValidMaterial(Material) ? Material-1 : INDEX_NONE; }
+    GALAXYHAVENGAMEPLAY_API int32 Index(uint8 Material, EGHShape Shape);
+    GALAXYHAVENGAMEPLAY_API bool GetIngredients(uint8 Material, EGHShape Shape, Inventory::FAmounts& Out);
 }

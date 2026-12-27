@@ -3,7 +3,7 @@
 #include "Building/GHBuildingGrid.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHBuildGeometry.h"
-#include "Building/GHShapeBounds.h"
+#include "GameToolsSpace.h"
 #include "Building/GHSupportIndex.h"
 
 namespace GH::Building::Construction
@@ -44,7 +44,7 @@ namespace GH::Building::Construction
     }
 
     EPlacement CheckStructure(const TArray<FPiece>& Parts, FConstructionPlan& Out,
-        const FGHBuildTuning& Settings, FLoadRules Rules, bool bDrag)
+        FLoadRules Rules, bool bDrag)
     {
         TSet<int32> Roots;
         for (const auto& P : Out.Added) Load::Include(Roots,P,Parts);
@@ -57,17 +57,16 @@ namespace GH::Building::Construction
         }
         // 事后补柱尚无旧接头，先按组合包围盒筛选邻件，再按单件范围纳入可能相接的基准。
         const auto* Grid = Load::GridFor(Parts,Rules);
-        TArray<FBox> Boxes;
-        Boxes.Reserve(Out.Added.Num());
-        for (const auto& P : Out.Added)
-            Boxes.Add(FBox::BuildAABB(FVector::ZeroVector,P.Extent()).TransformBy(P.Pose()).ExpandBy(.2));
-        const Validation::FShapeBounds AddedBounds(MoveTemp(Boxes));
-        Validation::FShapeBounds::FHits Hits;
-        FBuildingGrid::Visit(Grid,Parts,AddedBounds.GetRegion(),[&](const FPiece& P)
+        std::vector<Aabb> Boxes;
+        Boxes.reserve(Out.Added.Num());
+        for (const auto& P : Out.Added) Boxes.push_back(ToAabb(P.WorldBounds()).expanded(.2));
+        const AabbIndex AddedBounds(MoveTemp(Boxes));
+        std::vector<int32> Hits;
+        FBuildingGrid::Visit(Grid,Parts,ToBox(AddedBounds.region()),[&](const FPiece& P)
         {
             if (Roots.Contains(P.FloorId)) return;
-            AddedBounds.Find(FBox::BuildAABB(FVector::ZeroVector,P.Extent()).TransformBy(P.Pose()),Hits);
-            if (!Hits.IsEmpty()) Roots.Add(P.FloorId);
+            AddedBounds.find(ToAabb(P.WorldBounds()),Hits);
+            if (!Hits.empty()) Roots.Add(P.FloorId);
         });
         auto Members = Load::Members(Roots,Parts,Grid);
         Members.Sort();
@@ -78,7 +77,7 @@ namespace GH::Building::Construction
             Existing.Reserve(Members.Num()+Out.Added.Num());
             for (int32 Index : Members)
                 if (!Retired.Contains(Index)) Existing.Add(Parts[Index]);
-            return Validation::CheckBatch(MoveTemp(Existing),Out.Added,Settings,Rules,Out.Problem,Unsupported);
+            return Validation::CheckBatch(MoveTemp(Existing),Out.Added,Rules,Out.Problem,Unsupported);
         };
         TSet<int32> Unsupported;
         auto Result = Check(bDrag ? &Unsupported : nullptr);

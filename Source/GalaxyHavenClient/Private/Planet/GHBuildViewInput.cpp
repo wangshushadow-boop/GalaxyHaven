@@ -4,16 +4,18 @@
 
 bool SGHPlanetView::UsingBuildView() const
 {
-    return bWalking && Walker.IsValid() && !bCampOpen && !bBagOpen &&
-        (bBuilding || (BlueprintActive() && Blueprints->Aiming()));
+    return bWalking && Walker.IsValid() && !Modes.PanelOpen() &&
+        (Modes.Building() || (BlueprintActive() && Blueprints->Aiming()));
 }
 
-bool SGHPlanetView::PlacementRay(FVector2D Position, FVector& Eye, FVector& Aim) const
+bool SGHPlanetView::PlacementRay(FVector2D Position, FVector& Eye, FVector& Aim, bool bDrag) const
 {
-    if (BuildPin != EBuildPin::None && Construction.Focus)
+    if (bDrag) return AimRay(Position,Eye,Aim);
+    if (BuildFocus.Pinned())
     {
-        Eye = Construction.Focus->Eye;
-        Aim = Construction.Focus->Aim;
+        const auto& Target = *BuildFocus.Target();
+        Eye = Target.Eye;
+        Aim = Target.Aim;
         return true;
     }
     return !IsBuildFlying() && AimRay(Position,Eye,Aim);
@@ -22,54 +24,33 @@ bool SGHPlanetView::PlacementRay(FVector2D Position, FVector& Eye, FVector& Aim)
 void SGHPlanetView::PinBuildCamera()
 {
     StartBuildCamera();
-    if (!Construction.Focus) return;
+    const auto& Target = BuildFocus.Target();
+    if (!Target || BuildFocus.Pinned()) return;
     // 两点搭接仍用起点提交，遮挡透明和缩放则参考当前终点。
-    if (BuildPin == EBuildPin::None && Construction.Anchor)
-    {
-        auto& Focus = *Construction.Focus;
-        FGHBuildRequest End;
-        if (Walker->PreviewSpanPoint(Focus.Eye,Focus.Aim,End,Construction.Anchor->bFreeAlign) == GH::Building::EPlacement::Ready)
-        {
-            Focus.Point = End.Hit;
-            Focus.TargetId = End.TargetId;
-        }
-    }
-    if (!IsBuildLocked()) BuildPin = EBuildPin::Camera;
-}
-
-void SGHPlanetView::UpdateBuildFocus(const FGHBuildRequest& Request, GH::Building::EPlacement& Result)
-{
-    using namespace GH::Building;
-    auto& Focus = Construction.Focus;
-    if (BuildPin == EBuildPin::None)
-    {
-        if (Request.Aim.IsNormalized())
-            Focus = FConstructionTool::FFocus{Request.Eye,Request.Aim,Request.Hit,Request.TargetId};
-        else Focus.Reset();
-        return;
-    }
-    // 锁定后若其他玩家拆掉宿主或改动地形，不能沿旧射线把材料装到后面的物体上。
-    if (Result == EPlacement::Ready && (!Focus || Focus->TargetId != Request.TargetId ||
-        (!Request.TargetId && !Focus->Point.Equals(Request.Hit,1.))))
-        Result = EPlacement::Stale;
+    FGHBuildRequest End;
+    const auto& Anchor = Construction.Draft().Anchor;
+    const bool bEnd = Anchor && Walker->Construction().PreviewSpanPoint(Target->Eye,Target->Aim,End,
+        Anchor->bFreeAlign) == GH::Building::EPlacement::Ready;
+    BuildFocus.PinCamera(bEnd ? &End : nullptr);
 }
 
 void SGHPlanetView::UnlockPlacement()
 {
     if (IsBuildLocked())
     {
-        Placement.FaceOffset = FIntPoint::ZeroValue;
+        Construction.Alignment.ClearOffset();
         if (Blueprints) Blueprints->ClearNudge();
     }
-    BuildPin = EBuildPin::None;
+    BuildFocus.Unlock();
 }
 
 void SGHPlanetView::ResetBuildView(bool bKeepCamera)
 {
+    BuildRotation.Reset();
     UnlockPlacement();
     if (!bKeepCamera || !BuildCamera.bDetached) BuildCamera.Reset();
-    Construction.Focus.Reset();
-    Construction.Section.Restore();
+    BuildFocus.Reset();
+    Buildings.Section.Restore();
 }
 
 bool SGHPlanetView::NudgePlacement(const FKeyEvent& Event)
@@ -85,9 +66,9 @@ bool SGHPlanetView::NudgePlacement(const FKeyEvent& Event)
     else return false;
     if (auto* Target = RotationTarget())
     {
-        Target->Adjust(Command,Target->Axis,Event.IsShiftDown() ? 1 : GH::Building::Module::PitchCm);
+        Target->Adjust(Command,Target->AxisIndex(),Event.IsShiftDown() ? 1 : GH::Building::Module::PitchCm);
         if (BlueprintActive()) Blueprints->RefreshRotation();
-        else Construction.Outlines.Invalidate();
+        else Buildings.Outlines.Invalidate();
     }
     return true;
 }
@@ -114,7 +95,7 @@ FReply SGHPlanetView::EndCameraDrag(const FPointerEvent& Mouse)
     {
         if (Drag.Button == EKeys::MiddleMouseButton) Reply = SampleConstruction();
         else if (IsBuildLocked()) UnlockPlacement();
-        else if (BlueprintActive()) Reply = Blueprints->Press(Mouse);
+        else if (BlueprintActive()) Reply = Blueprints->Back();
         else return CancelConstruction();
     }
     if (Drag.bLook || !UsingBuildView()) return Reply;

@@ -168,6 +168,25 @@ class WorkspaceTest(unittest.TestCase):
                 self.assertIn("/Engine/Maps/Entry?GalaxySeed=0", run.call_args.args)
                 self.assertIn("-server", run.call_args.args)
 
+    def test_launch_builds_tools_before_editor(self):
+        steps = []
+        with patch.object(sys, "argv", ["workspace.py", "run", "editor", "--build-if-needed"]), \
+                patch.object(workspace, "engine", return_value=ROOT / "Engine"), \
+                patch.object(Path, "is_file", return_value=True), \
+                patch.object(workspace, "prepare_tools", return_value=ROOT), \
+                patch.object(workspace, "build_lock"), \
+                patch.object(workspace, "build_tools", side_effect=lambda *a, **kw: steps.append("tools")) as tools, \
+                patch.object(workspace, "build_target", side_effect=lambda *a: steps.append("editor")), \
+                patch.object(workspace, "run", side_effect=lambda *a: steps.append("run")):
+            workspace.main()
+            self.assertFalse(tools.call_args.kwargs["verify"])
+            self.assertEqual(steps, ["tools", "editor", "run"])
+            steps.clear()
+            tools.side_effect = ValueError("构建失败")
+            with self.assertRaisesRegex(ValueError, "构建失败"):
+                workspace.main()
+            self.assertEqual(steps, [])
+
     @patch("subprocess.Popen")
     def test_multiplayer(self, popen):
         with tempfile.TemporaryDirectory() as directory, patch.object(workspace, "ROOT", Path(directory)):
@@ -271,6 +290,7 @@ class WorkspaceTest(unittest.TestCase):
             def reinstall(*args):
                 archive.write_bytes(b"old")
                 header.write_bytes(b"new")
+                os.utime(header, (1000000000, 1000000000))
 
             with patch.object(workspace, "run", side_effect=reinstall):
                 workspace.install_tools(install / "build", install, workspace.Win64)
@@ -278,46 +298,66 @@ class WorkspaceTest(unittest.TestCase):
             self.assertNotEqual(header.stat().st_mtime, 1000000000)
             self.assertEqual(header.read_bytes(), b"new")
 
-    @patch.object(workspace, "check_tools_install")
-    @patch.object(workspace, "run")
-    def test_tools_cache(self, run, check):
+    def test_build_lock(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(workspace, "ROOT", Path(temp)):
+            with workspace.build_lock(workspace.Win64), self.assertRaisesRegex(ValueError, "构建锁"):
+                with workspace.build_lock(workspace.Win64):
+                    self.fail("同一平台必须串行构建")
+            with workspace.build_lock(workspace.Win64):
+                pass
+
+    def test_tools_cache(self):
         def cache(flags):
             with patch.dict(os.environ, CXXFLAGS=flags):
-                run.reset_mock()
-                workspace.build_tools(ROOT, workspace.Win64, ROOT, "a" * 40)
-                return run.call_args_list[0].args[4]
+                return workspace.tools_build_dir(ROOT, workspace.Win64, [])
 
-        initial = cache("/DFIRST")
-        self.assertNotEqual(initial, cache("/DSECOND"))
-        self.assertEqual(initial, cache("/DFIRST"))
+        with tempfile.TemporaryDirectory() as temp, patch.object(workspace, "ROOT", Path(temp).resolve()):
+            initial = cache("/DFIRST")
+            probe = initial / "probe.obj"
+            probe.touch()
+            self.assertEqual(initial, cache("/DFIRST"))
+            self.assertTrue(probe.exists())
+            self.assertEqual(initial, cache("/DSECOND"))
+            self.assertFalse(probe.exists())
+            (initial / ".galaxyhaven-build").unlink()
+            probe.touch()
+            with self.assertRaisesRegex(ValueError, "归属"):
+                cache("/DTHIRD")
+            self.assertTrue(probe.exists())
 
     @patch.object(workspace, "check_tools_install")
     @patch.object(workspace, "run")
     def test_shared_build_steps(self, run, check):
         for host in (workspace.Win64, workspace.Linux):
             run.reset_mock()
-            with patch.object(host, "cmake_options", return_value=["-DTEST_OPTION=ON"]):
+            with tempfile.TemporaryDirectory() as temp, patch.object(workspace, "ROOT", Path(temp).resolve()), \
+                    patch.object(workspace.shutil, "which", return_value="cmake"), \
+                    patch.object(host, "cmake_options", return_value=["-DTEST_OPTION=ON"]):
+                workspace.build_tools(ROOT, host, ROOT, "a" * 40, verify=False)
+                quick = [call.args for call in run.call_args_list]
+                self.assertEqual([args[1] for args in quick], ["-S", "--build", "--install"])
+                self.assertIn("-DBUILD_TESTING=OFF", quick[0])
+                check.assert_called_once()
+                check.reset_mock()
+                run.reset_mock()
                 workspace.build_tools(ROOT, host, ROOT, "a" * 40)
             configure, build, test, install, game, game_build, game_test = [call.args for call in run.call_args_list]
             self.assertIn("-DTEST_OPTION=ON", configure)
-            self.assertIn("-DGAMETOOLS_BUILD_INVENTORY=ON", configure)
-            self.assertIn("-DGAMETOOLS_BUILD_MATH=ON", configure)
-            self.assertIn("-DGAMETOOLS_BUILD_BUILDING=ON", configure)
-            self.assertIn("-DGAMETOOLS_BUILD_DESTRUCTION=ON", configure)
-            self.assertIn("-DGAMETOOLS_BUILD_VOXEL=ON", configure)
-            for module in "CRAFTING ATTRIBUTES EQUIPMENT COMBAT RESOURCE SKILL QUEST ECONOMY LOOT ACTION".split():
-                self.assertIn(f"-DGAMETOOLS_BUILD_{module}=ON", configure)
+            self.assertIn("-UGAMETOOLS_BUILD_*", configure)
+            self.assertIn("-DBUILD_TESTING=ON", configure)
+            self.assertEqual(quick[1], build)
             self.assertEqual(build[:2], ("cmake", "--build"))
             self.assertEqual(test[:2], ("ctest", "--test-dir"))
             self.assertEqual(install[:2], ("cmake", "--install"))
             self.assertEqual(build[2], test[2])
             self.assertEqual(build[2], install[2])
-            self.assertEqual(install[-1], ROOT / "BuildArtifacts/GameTools" / host.name)
+            self.assertEqual(install[-1], Path(temp).resolve() / "BuildArtifacts/GameTools" / host.name)
             check.assert_called_with(ROOT, install[-1], build[2] / "install_manifest.txt", "a" * 40)
             self.assertIn("-DTEST_OPTION=ON", game)
             self.assertIn(f"-DGAMETOOLS_INSTALL={install[-1]}", game)
             self.assertEqual(game_build[2], game_test[2])
             self.assertEqual(game_test[:2], ("ctest", "--test-dir"))
+            check.reset_mock()
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ void AGHWildBeast::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 const FGHMonsterDefinition* AGHWildBeast::Definition() const
 {
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    const auto* Species = State ? State->GetQuestCatalog().FindMonster(DefinitionId) : nullptr;
+    const auto* Species = State ? State->Catalogs().Quests().FindMonster(DefinitionId) : nullptr;
     return Species && Species->bWild ? Species : nullptr;
 }
 
@@ -42,8 +42,8 @@ void AGHWildBeast::BeginPlay()
     {
         // 单独放入世界的野兽也使用目录中的第一种，无须在构造函数中维护默认属性。
         const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (!DefinitionId && State && !State->GetQuestCatalog().WildMonsterIds.IsEmpty())
-            DefinitionId = State->GetQuestCatalog().WildMonsterIds[0];
+        if (!DefinitionId && State && !State->Catalogs().Quests().WildMonsterIds.IsEmpty())
+            DefinitionId = State->Catalogs().Quests().WildMonsterIds[0];
         const auto* Species = Definition();
         if (!Species)
         {
@@ -106,14 +106,10 @@ void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* Player)
     ForceNetUpdate();
 }
 
-void AGHWildBeast::HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit)
+void AGHWildBeast::ApplyHit(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit,
+    EGHImpactSource Source)
 {
-    CommitHit(Character, Hit.after.hp, false);
-}
-
-void AGHWildBeast::HitByArrow(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit)
-{
-    CommitHit(Character, Hit.after.hp, true);
+    CommitHit(Character, Hit.after.hp, IsRanged(Source));
 }
 
 void AGHWildBeast::CommitHit(AGHPlanetCharacter& Character, int32 Remaining, bool bRanged)

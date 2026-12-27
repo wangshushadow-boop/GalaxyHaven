@@ -58,7 +58,7 @@ void UGHActions::Predict(EGHAction Command, int32 Request, int32 PressId, int32 
         if (!Allows(M::Dash)) return;
         // 正在蓄力时保留原按压直到疾步获准，避免拒绝回执前松键或失焦丢失编号。
         if (Frame.PressId) return;
-        const auto* Skill = GH::Skills::Resolve(GetWorld(),SkillId ? SkillId : GH::Skills::DefaultDash);
+        const auto* Skill = GH::Skills::Resolve(GetWorld(), SkillId);
         if (!Skill) return;
         Predicted = Next(M::Dash,Skill);
         break;
@@ -90,15 +90,6 @@ void UGHActions::CancelLocalMelee()
     if (auto* Session = GH::Actions::Journal(Pawn)) Session->Send(EGHAction::CancelCharge, Id);
 }
 
-bool UGHActions::HasBuffer() const
-{
-    const auto& Frame = Visible();
-    if (Buffered.Move != EGHMotion::Idle || Frame.bGuardQueued) return true;
-    if (!Frame.QueuedId) return false;
-    const int64 Time = Now();
-    return Time < Frame.ExpiresMs && !GH::Actions::ChargeReplacesQueue(Frame, Time);
-}
-
 void UGHActions::ClearBuffer()
 {
     Buffered = {};
@@ -110,7 +101,7 @@ void UGHActions::Dispatch(EGHMotion Move)
     auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
     if (Move == EGHMotion::Roll) Pawn->RequestRoll(true);
     else if (auto* Session = GH::Actions::Journal(*Pawn))
-        Session->Send(EGHAction::Dash);
+        Session->SendDefinition(EGHAction::Dash, GH::Skills::DefaultDash);
 }
 
 void UGHActions::Input(EGHMotion Move)

@@ -1,4 +1,6 @@
 #pragma once
+#include "Building/GHBlueprintPreview.h"
+#include "Building/GHBuildingSection.h"
 
 #include "Building/GHHomeBuilding.h"
 
@@ -16,8 +18,8 @@ namespace GH::Building
     class FBuildingView
     {
     public:
-        static void VisitEdges(const FPiece& Piece,TFunctionRef<void(FVector,FVector)> Draw);
-        static UE::Geometry::FDynamicMesh3 BodyMesh(const FPiece& Piece);
+        static void VisitEdges(const FPartGeometry& Piece,TFunctionRef<void(FVector,FVector)> Draw);
+        static UE::Geometry::FDynamicMesh3 BodyMesh(const FPartGeometry& Piece);
         void AddVisual(UGHBuildingBox& Box, const FPiece& Piece, UMaterialInterface* Material);
         void AddDebris(AGHBuildingDebris& Group, UMaterialInterface* Material);
         void ShowPreview(AActor& Scene, UMaterialInterface* Material, const FPiece& Piece, EOutline Style,
@@ -27,6 +29,16 @@ namespace GH::Building
         void ShowWinchPoint(AActor& Scene, UMaterialInterface* Material, FVector Hit, const FVector* First);
         void UpdateWinches(AActor& Scene, UMaterialInterface* Material);
         void HidePreview();
+        void ClearPreview()
+        {
+            Outlines.Clear();
+            HidePreview();
+        }
+
+        bool bSection = true;
+        FBuildingSection Section;
+        FBlueprintPreview Outlines;
+        FText PreviewHint;
 
     private:
         void EnsurePreview(AActor& Scene, UMaterialInterface* Material);

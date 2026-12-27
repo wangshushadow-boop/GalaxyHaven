@@ -20,7 +20,7 @@ namespace GH::Building::Module
         {
             const auto* State = World.GetGameState<AGHGalaxyGameState>();
             if (!State) return false;
-            const auto Terrain = State->GetHomeTerrain();
+            const auto Terrain = State->Home().Terrain();
             if (!Terrain) return false;
             const FVector P = (Center-Planet::HomeCenter)*.01;
             if (P.Size() > Terrain->Radius()+Planet::FHomeTerrain::MaxRelief+2.) return false;
@@ -90,8 +90,7 @@ namespace GH::Building::Module
             FMath::Abs(Up.Z) < .99 ? FVector::UpVector : FVector::ForwardVector).ToQuat();
     }
 
-    EPlacement Ground(const FHitResult& Hit, int32 Turns, FPiece& Part,
-        FQuat Twist, bool bFreeAlign)
+    EPlacement Ground(const FHitResult& Hit, int32 Turns, FPiece& Part, FQuat Twist)
     {
         if (Part.Id <= 0 || Part.Kind != EPart::Module || !ValidSpec(Part.Spec) || Turns < 0 || Turns >= 24 ||
             Hit.ImpactPoint.ContainsNaN() || !Hit.ImpactNormal.IsNormalized() ||
@@ -106,7 +105,6 @@ namespace GH::Building::Module
         Part.HostId = Part.LinkId = 0;
         Part.Rotation = EncodeRotation(Turns);
         Part.Twist = Twist.GetNormalized();
-        Part.bSnappedRoot = !bFreeAlign;
         const double HalfHeight = -SolidBounds(Part).Min.Z;
         if (!SetCenter(Part,FVector(0.,0.,HalfHeight))) return EPlacement::Invalid;
         Part.GuideAxis = FMath::Abs(Solid::PrimarySide(Frame.UnrotateVector(Hit.ImpactNormal)))-1;
@@ -171,9 +169,7 @@ namespace GH::Building::Module
         const double RadiusOnNormal = Body.InverseTransformVectorNoScale(Normal).GetAbs().Dot(Extent(Part));
         const double Depth = Surface ? RadiusOnNormal-(Body.GetLocation()-Surface->ImpactPoint).Dot(Normal) : Local.Z;
         if (Depth >= -TerrainSkinCm && Depth <= FMath::Min(HalfWidth,RadiusOnNormal)) return;
-        FVector Contact;
-        int32 Direction;
-        if (Depth < 0. && ContactFace(*Anchor,Part,Contact,Direction)) return;
+        if (Depth < 0. && ContactFace(*Anchor,Part)) return;
         Part.Floor.AddToTranslation(Normal*Depth);
     }
 
@@ -191,11 +187,12 @@ namespace GH::Building::Module
         const auto Body = Part.Pose();
         TArray<FOverlapResult> Matches;
         uint16 Count = 0;
-        for (const auto& Box : Part.CollisionBoxes())
+        for (int32 I = 0; I < Part.BoxCount(); ++I)
         {
+            const FBox Box = Part.LocalBox(I);
             Matches.Reset();
-            World.OverlapMultiByObjectType(Matches,Body.TransformPosition(Box.Center),Body.GetRotation(),
-                FCollisionObjectQueryParams(ECC_WorldStatic),FCollisionShape::MakeBox(Box.Extent+FVector(TerrainSkinCm)),
+            World.OverlapMultiByObjectType(Matches,Body.TransformPosition(Box.GetCenter()),Body.GetRotation(),
+                FCollisionObjectQueryParams(ECC_WorldStatic),FCollisionShape::MakeBox(Box.GetExtent()+FVector(TerrainSkinCm)),
                 FCollisionQueryParams(SCENE_QUERY_STAT(ModuleGround),true));
             for (const auto& Match : Matches)
             {

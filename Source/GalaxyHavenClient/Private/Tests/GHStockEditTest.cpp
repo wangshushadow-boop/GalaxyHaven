@@ -37,14 +37,14 @@ bool FGHStockEditTest::RunTest(const FString&)
         auto* PC = World ? World->GetFirstPlayerController() : nullptr;
         auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
         const auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-        const int32 Rev = State ? State->GetBuildRevision() : INDEX_NONE;
+        const int32 Rev = State ? State->Structures().Revision() : INDEX_NONE;
         const auto Fail = [&](const TCHAR* Msg,int32 Code=0)
         {
             AddError(FString::Printf(TEXT("StockEdit %s rev=%d seen=%d code=%d"),Msg,Rev,Run->Seen,Code));
             return true;
         };
         if (FPlatformTime::Seconds()-Run->Start>80.) return Fail(TEXT("超时"));
-        if (!State || !State->IsBuildingReady() || !State->GetHomeScene() || !State->GetHomeScene()->IsReady() ||
+        if (!State || !State->Structures().IsReady() || !State->Home().Scene() || !State->Home().Scene()->IsReady() ||
             !Pawn || !Pawn->GetPlayerState() || World->GetNetMode()!=NM_Client ||
             !Bag || !Bag->GetSnapshot().Revision || !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
         AGHPlanetCharacter* Peer = nullptr;
@@ -54,12 +54,12 @@ bool FGHStockEditTest::RunTest(const FString&)
         const int32 Player = Pawn->GetPlayerState()->GetPlayerId();
         const bool Writer = Player<Peer->GetPlayerState()->GetPlayerId();
         const auto& Stock = Bag->GetSnapshot();
-        const auto& Parts = State->GetHomePieces();
+        const auto& Parts = State->Structures().Pieces();
         if (Rev<0 || Rev>3 || Rev>Run->Seen+1) return Fail(TEXT("漏版本或重复成交"));
         if (Run->Seen<0) Run->Before = Stock;
         if (Writer && Run->Operation)
         {
-            const auto& Reply=Pawn->GetBuildReply();
+            const auto& Reply=Pawn->Construction().GetBuildReply();
             if (Reply.Operation!=Run->Operation || Reply.bReplay!=Run->bReplay) return false;
             if (Reply.Result!=EPlacement::Ready || Reply.PieceId!=1) return Fail(TEXT("施工拒绝"),int32(Reply.Result));
             if (Rev<Reply.Revision || Stock.Revision<Reply.InventoryRevision) return false;
@@ -85,10 +85,10 @@ bool FGHStockEditTest::RunTest(const FString&)
             Run->Seen=Rev;
         }
         // 观察端只在核实了每一版之后切换手持物，避免延迟时跨过中间版本。
-        const auto Signal = Rev%2 ? EGHHeldItem::Empty : EGHHeldItem::Drill;
+        const auto Signal = Rev%2 ? GH::Pack::EEntry::Empty : GH::Pack::EEntry::Tunnel;
         if (!Writer && Rev<3)
         {
-            if (Pawn->HeldItem()!=Signal) Pawn->Equip(Signal);
+            if (Pawn->Hands().HeldEntry()!=uint8(Signal)) Pawn->Hands().EquipEntry(Signal);
             return false;
         }
         if (Rev==3)
@@ -96,14 +96,14 @@ bool FGHStockEditTest::RunTest(const FString&)
             if (Writer && !Run->bReplay)
             {
                 Run->bReplay=true;
-                Pawn->ServerQueryBuild(Run->Operation);
+                Pawn->Construction().ServerQueryBuild(Run->Operation);
                 return false;
             }
             UE_LOG(LogTemp,Display,TEXT("NetworkStockEdit OK player=%d builder=%d rev=3 rod=%d wood=%d"),
                 Player,int32(Writer),int32(Writer),Writer?10:0);
             return true;
         }
-        if (Run->Sent==Rev || Peer->HeldItem()!=Signal) return false;
+        if (Run->Sent==Rev || Peer->Hands().HeldEntry()!=uint8(Signal)) return false;
         const auto Up=Pawn->GetActorUpVector();
         FGHBuildRequest Intent,Request;
         FConstructionPlan Plan;
@@ -116,7 +116,7 @@ bool FGHStockEditTest::RunTest(const FString&)
             for (int32 I=0;I<24;++I)
             {
                 Intent.Aim=(Pawn->GetActorForwardVector().RotateAngleAxis(I*15.,Up)*3.-Up).GetSafeNormal();
-                if (Pawn->PreviewStock(Intent,Plan,Request)==EPlacement::Ready && !Plan.bRisk) break;
+                if (Pawn->Construction().PreviewStock(Intent,Plan,Request)==EPlacement::Ready && !Plan.bRisk) break;
             }
         }
         else
@@ -125,10 +125,10 @@ bool FGHStockEditTest::RunTest(const FString&)
             Intent.LengthCm=Rev==1 ? 200. : 0.;
             Intent.Aim=(Parts[0].Pose().GetLocation()-Intent.Eye).GetSafeNormal();
         }
-        const auto Result=Pawn->PreviewStock(Intent,Plan,Request);
+        const auto Result=Pawn->Construction().PreviewStock(Intent,Plan,Request);
         if (Result!=EPlacement::Ready || Plan.bRisk) return Fail(TEXT("预览失败"),int32(Result));
         Run->Sent=Rev;
-        Run->Operation=Pawn->SubmitBuild(Request);
+        Run->Operation=Pawn->Construction().SubmitBuild(Request);
         return !Run->Operation ? Fail(TEXT("请求未发送")) : false;
     }));
     return true;

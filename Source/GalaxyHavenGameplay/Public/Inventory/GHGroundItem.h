@@ -18,7 +18,4 @@ public:
 
     UPROPERTY(Replicated)
     FGHBagSlot Contents;
-
-protected:
-    virtual void BeginPlay() override;
 };

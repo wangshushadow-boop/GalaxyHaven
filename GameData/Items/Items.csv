@@ -4,9 +4,8 @@ Item_1,1,泥土,Bag,-,-,-,false,拖到地面可装备填土铲并回填一次
 Item_2,2,石材,Bag,-,-,-,false,可铺设积木或用于加固石墙
 Item_3,3,铁矿,Bag,-,-,-,false,可在地基上铺设铁矿积木
 Item_4,4,铜矿,Bag,-,-,-,false,可在地基上铺设铜矿积木
-Item_17,17,挖掘镐,Hand,Pickaxe,-,-,true,初始工具，在命中处挖出球形空间
 Item_18,18,填土铲,Hand,Shovel,-,-,true,初始工具，在命中处回填地形
-Item_19,19,钻机,Hand,Drill,-,-,true,初始工具，沿瞄准方向钻出隧道
+Item_19,19,钻机,Hand,Drill,-,-,true,初始工具，挖掘地形、破碎落石或局部拆除建筑
 Item_20,20,试射枪,Hand,BlockGun,-,-,true,初始工具，仅对静态积木生效
 Item_23,23,头盔,Helmet,-,-,-,true,初始头部装备，占用头盔槽
 Item_24,24,护甲,Armor,-,-,-,true,初始躯干装备，占用护甲槽

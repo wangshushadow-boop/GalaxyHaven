@@ -5,6 +5,7 @@
 #include "Building/GHBlueprintInternal.h"
 #include "Building/GHBlueprintTransfer.h"
 #include "Building/GHModulePlacement.h"
+#include "Building/GHStockSelection.h"
 #include "Misc/AutomationTest.h"
 
 namespace GH::Building::Blueprint
@@ -32,18 +33,18 @@ namespace GH::Building::Blueprint
                 const auto Step = AppendPage(Buffer,MaxUpload,Wire.Num(),Digest,At,MakeArrayView(Wire).Slice(At,Size));
                 if (Step != (At+Size == Wire.Num() ? ETransfer::Complete : ETransfer::More)) return false;
             }
-            if (!DecodeBlueprint(TArray<uint8>(Buffer.GetData(),Encoded.Num()),Decoded)) return false;
+            if (!DecodeBlueprint(MakeArrayView(Buffer).Left(Encoded.Num()),Decoded)) return false;
             const double Restored = FPlatformTime::Seconds();
             const auto Result = Expand({},Decoded,Anchor,Trial);
             const double Finish = FPlatformTime::Seconds();
-            if (Result != EPlacement::Ready || Trial.Built.Num() != Count || Trial.Added.Num() != Count ||
+            if (Result != EPlacement::Ready || !Trial.BlueprintDraft.IsEmpty() || Trial.Added.Num() != Count ||
                 !Trial.Added.Last().ReferencesSupport(Count-1)) return false;
             if (I < 0) continue;
             Transfer.Add((Restored-Start)*1000.);
             Expansion.Add((Finish-Restored)*1000.);
             // 仅报告本次样本中在场的输出数组，不把进程工作集当成算法峰值。
             uint64 Bytes = Buffer.GetAllocatedSize();
-            for (const auto* List : {&Decoded.Parts,&Trial.Added,&Trial.Built})
+            for (const auto* List : {&Decoded.Parts,&Trial.Added,&Trial.BlueprintDraft})
             {
                 Bytes += List->GetAllocatedSize();
                 for (const auto& P : *List)
@@ -59,18 +60,18 @@ namespace GH::Building::Blueprint
                     const auto& Part = Trial.Added[J];
                     if (Part.Id != J+1 || !Part.GroundModule() || Part.Spec != Decoded.Parts[J].Spec ||
                         Part.LocalCm != FIntVector(J*20,0,10) || Part.AssemblyPath.Num() != 1 ||
-                        Part.AssemblyPath[0] != 1 || Part.HostId != J || Part.SupportCount() != int32(J!=0) ||
-                        Part.AssemblyPath != Trial.Built[J].AssemblyPath) return false;
+                        Part.AssemblyPath[0] != 1 || Part.HostId != J || Part.SupportCount() != int32(J!=0)) return false;
                 }
                 const int32 Slot = Stock::Index(1,EGHShape::Cube);
                 TArray<int32> Supply;
                 Supply.Init(0,Stock::SlotCount);
                 Supply[Slot] = Count-1;
                 FConstructionCost Quote;
-                if (Stock::ReserveGroup(Supply,Trial.Added,Quote) || Supply[Slot] != Count-1 ||
+                Stock::FGroupQuote Group;
+                if (Group.Plan(Supply,Trial.Added,Quote) || Supply[Slot] != Count-1 ||
                     Quote.HasCharge()) return false;
                 ++Supply[Slot];
-                if (!Stock::ReserveGroup(Supply,Trial.Added,Quote) || Supply[Slot] ||
+                if (!Group.Plan(Supply,Trial.Added,Quote) || Group.Remaining[Slot] || Supply[Slot] != Count ||
                     Quote.Required(Slot) != Count) return false;
             }
         }
@@ -125,6 +126,14 @@ bool FGHAssemblyBoundsTest::RunTest(const FString&)
                 Indexed[I].ExtraSupports == Direct[I].ExtraSupports)) return false;
         TestTrue(TEXT("不会错连已拆外部件和留缝末件"),Indexed[0].HostId == 1 &&
             !Indexed[8].ReferencesSupport(2) && !Indexed.Last().SupportCount());
+        auto Refit = Base;
+        Refit.Id = Refit.FloorId = 3;
+        Refit.LocalCm.X = 0;
+        TMap<int32,int32> Excluded;
+        Excluded.Add(Base.Id,0);
+        Module::AutoLinkBatch(Existing,MakeArrayView(&Refit,1),nullptr,&Excluded);
+        TestTrue(TEXT("单件改建抬起选区，不借原位置承重，也不修改现场"),
+            !Refit.SupportCount() && Existing[0].Fixed());
     }
     FBlueprintDesign Design, ReadBack;
     TArray<uint8> Data;
@@ -143,7 +152,8 @@ bool FGHAssemblyBoundsTest::RunTest(const FString&)
             P.LocalCm = FIntVector(I*20,0,10);
         }
         if (!TestTrue(TEXT("无根拼装超过字节编号仍保留成员、内部引用与形状"),
-            EncodeBlueprint(Design,Data) && DecodeBlueprint(Data,ReadBack) && ReadBack.Parts.Num() == N &&
+            EncodeBlueprint(Design,Data) && Data.Num() == 12+184*N &&
+            DecodeBlueprint(Data,ReadBack) && ReadBack.Parts.Num() == N &&
             ReadBack.Parts.Last().HostId == N-1 && ReadBack.Parts.Last().Spec == Design.Parts.Last().Spec &&
             ReadBack.Parts.Last().LocalCm == FIntVector((N-1)*20,0,10))) return false;
         if ((N == 128 || N == 129 || N == Members) &&
@@ -182,8 +192,9 @@ bool FGHAssemblyBoundsTest::RunTest(const FString&)
     Corrupt[2] ^= 1;
     TestFalse(TEXT("目录不匹配拒绝"), DecodeBlueprint(Corrupt,ReadBack));
     Corrupt = Data;
-    Corrupt[0] = 6;
-    TestFalse(TEXT("拒绝旧 V6 设计"),DecodeBlueprint(Corrupt,ReadBack));
+    Corrupt[0] = 9;
+    TestTrue(TEXT("拒绝旧 V9 设计并保留原输出"),
+        !DecodeBlueprint(Corrupt,ReadBack) && ReadBack.Parts.Num() == Members && ReadBack.Parts[1].HostId == 1);
     Corrupt = Data;
     // 分配成员前必须核对剩余字节。
     Corrupt.SetNum(8);
@@ -231,7 +242,7 @@ bool FGHAssemblyBoundsTest::RunTest(const FString&)
     Design.Groups.Reset();
     for (int32 I = Members; I < Design.Parts.Num(); ++I) Design.Parts[I].Kind = EPart::Module;
     TestTrue(TEXT("超过施工上限整笔拒绝，不残留半份计划"),
-        Expand({},Design,Anchor,Plan) == EPlacement::Limit && Plan.Added.IsEmpty() && Plan.Built.IsEmpty());
+        Expand({},Design,Anchor,Plan) == EPlacement::Limit && Plan.Added.IsEmpty() && Plan.BlueprintDraft.IsEmpty());
     return true;
 }
 #endif

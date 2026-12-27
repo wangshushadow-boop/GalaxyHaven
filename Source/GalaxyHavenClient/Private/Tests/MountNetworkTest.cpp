@@ -133,7 +133,7 @@ namespace GH::MountTest
                     bDriver = Local->GetPlayerState()->GetPlayerId() < Other->GetPlayerState()->GetPlayerId();
                     Start = (bDriver ? Local : Other)->GetActorLocation();
                     InitialWood = Bag.Quantity(Inventory::Wood);
-                    Local->Equip(EGHHeldItem::Empty);
+                    Local->Hands().EquipEntry(GH::Pack::EEntry::Empty);
                     return Send(*Session,EGHAction::Open,EStep::Open);
                 }
                 return false;

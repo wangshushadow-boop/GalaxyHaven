@@ -160,7 +160,7 @@ namespace GH::JourneyTests
                     bBadLayer,bMixedRoll,bMixedCharge,Origins[0],Origins[1],Origins[2],Sampled));
             UE_LOG(LogTemp, Display, TEXT("Network%s OK first=%d won=%d hits=%d journal=%d inventory=%d layout=%d wood=%d metal=%d balance=%lld"),
                 Name, bFirst, bWon, Hits, State.Revision, Bag.Revision, Bag.Layout.Version,
-                Bag.Quantity(Inventory::Wood), Bag.Quantity(Inventory::Metal), State.Balance);
+                Bag.Quantity(Inventory::Wood), Bag.Quantity(Inventory::Metal), State.Wallet.Balance);
             return true;
         }
 
@@ -184,7 +184,7 @@ namespace GH::JourneyTests
                 case Action::Accept:
                 case Action::Learn:
                 case Action::TurnIn: return Reply.Result == Result::Already;
-                case Action::BuyBrick: return Reply.Result == Result::Funds;
+                case Action::Trade: return Request.DefinitionId == 1003 && Reply.Result == Result::Funds;
                 case Action::Dash: return Reply.Result == Result::Cooldown;
                 case Action::Charge: return Reply.Result == Result::NoTarget;
                 case Action::ReleaseCharge: return Reply.Result == Result::NoTarget;
@@ -200,13 +200,19 @@ namespace GH::JourneyTests
             }
         }
 
-        bool Send(UGHJourney& Journey, Action Intent, int32 Next, EExpect Expect = EExpect::Success)
+        bool Wait(UGHJourney& Journey, int32 RequestId, int32 Next, EExpect Expect = EExpect::Success)
         {
-            Pending = Journey.Send(Intent, 0, Intent == Action::Charge ? Journey.State().Camp->Beast.Get() : nullptr);
+            Pending = RequestId;
             Request = Journey.LastRequest();
             Expected = Expect;
             Step = Next;
             return Pending ? false : Fail(TEXT("请求没有发出"));
+        }
+
+        bool Send(UGHJourney& Journey, Action Intent, int32 Next, EExpect Expect = EExpect::Success)
+        {
+            auto* Target = Intent == Action::Charge ? Journey.State().Camp->Beast.Get() : nullptr;
+            return Wait(Journey, Journey.Send(Intent, 0, Target), Next, Expect);
         }
 
         bool Resend(UGHJourney& Journey, FGHJourneyRequest Intent, int32 Next, EExpect Expect)
@@ -260,8 +266,7 @@ namespace GH::JourneyTests
             {
                 if (Reply.Id != Pending || Reply.Action != Request.Action ||
                     (Expected == EExpect::Replay && !Reply.bReplay && Reply.Result == Result::Success)) return false;
-                if ((Scenario == ECase::QuestVariant || Scenario == ECase::FacilityVariant) &&
-                    (Reply.DefinitionId != Request.DefinitionId || Reply.CatalogVersion != Request.CatalogVersion)) return false;
+                if (Reply.DefinitionId != Request.DefinitionId || Reply.CatalogVersion != Request.CatalogVersion) return false;
                 if (!Accepts(Reply))
                     return Fail(*FString::Printf(TEXT("裁决不符 操作=%d 预期=%d 实际=%d 重放=%d"),
                         int32(Request.Action), int32(Expected), int32(Reply.Result), Reply.bReplay));
@@ -387,7 +392,7 @@ namespace GH::JourneyTests
                             FCollisionQueryParams(SCENE_QUERY_STAT(MillTest), true, &Walker));
                 };
                 if (!CanSeeTop(Local) || (Other && !CanSeeTop(*Other))) continue;
-                BuildOperation = Local.SubmitBuild(Build);
+                BuildOperation = Local.Construction().SubmitBuild(Build);
                 ++Step;
                 return false;
             }
@@ -399,9 +404,9 @@ namespace GH::JourneyTests
             using namespace GH::Building;
             auto* World = Local.GetWorld();
             const auto* Galaxy = World->GetGameState<AGHGalaxyGameState>();
-            if (!Galaxy || !Galaxy->IsBuildingReady()) return false;
+            if (!Galaxy || !Galaxy->Structures().IsReady()) return false;
             const auto& State = Journey.State();
-            const auto& Pieces = Galaxy->GetHomePieces();
+            const auto& Pieces = Galaxy->Structures().Pieces();
             if (!bFirst)
             {
                 // 在同一台面上重复申请，不能扣掉第二人的木材。
@@ -409,7 +414,7 @@ namespace GH::JourneyTests
                 {
                     for (auto* Station : TActorRange<AGHFieldStation>(World))
                         if (Station->FloorId && !Pieces.IsEmpty())
-                            return Send(Journey, Action::BuildMill, 2, EExpect::Refusal);
+                            return Wait(Journey, Journey.SendDefinition(Action::BuildMill, 8001), 2, EExpect::Refusal);
                     return false;
                 }
                 if (Bag.Quantity(Inventory::Wood) != InitialWood || Bag.StockCount(1,EGHShape::Rod2) != 7 || State.Mill)
@@ -418,27 +423,27 @@ namespace GH::JourneyTests
             }
             if (Step == 9)
             {
-                const auto& Removed = Local.GetBuildReply();
+                const auto& Removed = Local.Construction().GetBuildReply();
                 if (Removed.Operation != BuildOperation) return false;
                 if (Removed.Result != EPlacement::Ready) return Fail(TEXT("领取后拆除台面仍被拒绝"));
-                if (Galaxy->GetBuildRevision() < Removed.Revision || Bag.Revision < Removed.InventoryRevision ||
+                if (Galaxy->Structures().Revision() < Removed.Revision || Bag.Revision < Removed.InventoryRevision ||
                     IsValid(State.Mill)) return false;
                 int32 Lost = 0;
                 for (const auto& P : Pieces) Lost += int32(P.bRemoved);
                 if (Removed.Revision != Placed.Revision+1 || Pieces.Num() != 7 || Lost != 1 ||
-                    State.Order != EGHOrder::Collected || Bag.Quantity(Inventory::Plank) != 1 ||
+                    State.Order.Stage != EGHOrder::Collected || Bag.Quantity(Inventory::Plank) != 1 ||
                     Bag.Quantity(Inventory::Wood) != InitialWood+5 || Bag.StockCount(1,EGHShape::Rod2))
                     return Fail(TEXT("失去支撑后工厂、成品或拆除返料不符"));
                 UE_LOG(LogTemp,Display,TEXT("NetworkMill collected=1 released=%d removed=1 wood_return=10 plank=1"),
                     MillSupports.Num());
                 return Finish(State,Bag);
             }
-            if (Step == 3) Placed = Local.GetBuildReply();
+            if (Step == 3) Placed = Local.Construction().GetBuildReply();
             if (Step >= 3)
             {
-                if (Placed.Operation != BuildOperation || Galaxy->GetBuildRevision() < Placed.Revision ||
+                if (Placed.Operation != BuildOperation || Galaxy->Structures().Revision() < Placed.Revision ||
                     Bag.Revision < Placed.InventoryRevision) return false;
-                if (Placed.Result != EPlacement::Ready || Galaxy->GetBuildRevision() != Placed.Revision ||
+                if (Placed.Result != EPlacement::Ready || Galaxy->Structures().Revision() != Placed.Revision ||
                     Pieces.Num() != 7 || Pieces[0].Id != Placed.PieceId ||
                     Pieces.ContainsByPredicate([](const FPiece& P){
                         return !P.GroundModule() || P.Spec.Shape != EGHShape::Rod2 || P.Spec.Material != 1 ||
@@ -450,11 +455,11 @@ namespace GH::JourneyTests
             {
                 // 钻机回执和工单复制走不同通道。期间只允许原工单自然完工一次。
                 const auto& Start = Journey.Last();
-                const bool bReady = State.Order == EGHOrder::Ready;
+                const bool bReady = State.Order.Stage == EGHOrder::Ready;
                 if (!IsValid(State.Mill) || !State.Mill->HasSupport() ||
-                    (!bReady && State.Order != EGHOrder::Running) || State.Revision != Start.Revision + int32(bReady) ||
-                    State.OrderId != Request.OrderId + 1 || State.OrderDefinitionId != Request.DefinitionId ||
-                    State.OrderFacilityId != 8001 || State.Consumed(Inventory::Wood) != 2 || State.Produced(Inventory::Plank) != 1 ||
+                    (!bReady && State.Order.Stage != EGHOrder::Running) || State.Revision != Start.Revision + int32(bReady) ||
+                    State.Order.Id != Request.OrderId + 1 || State.Order.DefinitionId != Request.DefinitionId ||
+                    State.Order.FacilityId != 8001 || State.Order.Consumed(Inventory::Wood) != 2 || State.Order.Produced(Inventory::Plank) != 1 ||
                     Bag.Revision != Start.Inventory || Bag.Layout.Version != Start.Layout ||
                     Bag.Quantity(Inventory::Wood) != InitialWood - 5 || Bag.Quantity(Inventory::Plank))
                     return Fail(TEXT("钻切前后锯木厂、工单或库存变化"));
@@ -492,7 +497,7 @@ namespace GH::JourneyTests
                     !MillSupports.Contains(Placed.PieceId) || (MillSupports.Num()!=6 && MillSupports.Num()!=7))
                     return Fail(TEXT("无法从已建锯木厂还原承重成员"));
                 UE_LOG(LogTemp, Display, TEXT("NetworkMill module floor=%d top=20 rods=7->0"), Pieces[0].Id);
-                return Send(Journey, Action::Start, 5);
+                return Wait(Journey, Journey.SendDefinition(Action::StartRecipe, 2001), 5);
             }
             case 3:
             case 5:
@@ -500,12 +505,14 @@ namespace GH::JourneyTests
                 const auto& Part = Pieces[0];
                 auto* Book = Local.GetController()->FindComponentByClass<UGHBlueprintComponent>();
                 if (!Book) return Fail(TEXT("缺少现场改造组件"));
+                // 斜坡上组合可用边杆定位，公共坐标原点不一定在中央木方上。
+                const FVector Center = Part.Pose().GetLocation();
                 const FVector Up = Part.Floor.GetUnitAxis(EAxis::Z);
-                const FVector Eye = Part.Floor.GetLocation() + Up * 150;
+                const FVector Eye = Center + Up * 140;
                 Planet::FTerrainBrush Brush(Planet::ETool::Dig, 6);
                 Brush.Tune(World);
                 FHitResult Hit;
-                const auto Trace = Local.TraceBrush(Brush, Eye, -Up, Hit);
+                const auto Trace = Local.TerrainTool().TraceBrush(Brush, Eye, -Up, Hit);
                 if (!Part.Owns(Cast<UGHBuildingBox>(Hit.GetComponent()))) return Fail(TEXT("钻机未命中同一台面"));
                 if (Step == 3)
                 {
@@ -517,18 +524,16 @@ namespace GH::JourneyTests
                     if (!RefitUpload)
                     {
                         FBlueprintDesign Draft;
-                        TArray<FPiece> Selected;
                         if (Bag.StockCount(2,EGHShape::Rod2) != 1 || !Part.GroundModule() || !Part.Contacts)
                             return Fail(TEXT("改造前缺少两米石材或目标未接地"));
                         const auto From = Local.GetActorLocation()+Local.GetActorUpVector()*50.;
                         FCollisionQueryParams Query(SCENE_QUERY_STAT(MillRefit),true,&Local);
                         if (Part.Body.IsValid()) Query.AddIgnoredComponent(Part.Body.Get());
-                        const auto Center = Part.Pose().GetLocation();
                         UE_LOG(LogTemp,Display,TEXT("NetworkMill refit wood=%d stone=%d anchor=%d contacts=%d center_blocked=%d top_blocked=%d"),
                             Bag.StockCount(1,EGHShape::Rod2),Bag.StockCount(2,EGHShape::Rod2),Part.FloorId,Part.Contacts,
                             int32(World->LineTraceTestByChannel(From,Center,ECC_Visibility,Query)),
                             int32(World->LineTraceTestByChannel(From,Center+Up*10.,ECC_Visibility,Query)));
-                        if (CaptureBlueprint(Pieces,{Part.Id},Part.Id,Draft,Selected) != EPlacement::Ready)
+                        if (CaptureBlueprint(Pieces,{Part.Id},Part.Id,Draft) != EPlacement::Ready)
                             return Fail(TEXT("采集锯木厂台面木方失败"));
                         Draft.Parts[0].Spec.Material = 2;
                         RefitUpload = Book->RegisterRefit(Draft,{Part.Id},Part.Id);
@@ -543,16 +548,17 @@ namespace GH::JourneyTests
                         return Fail(*FString::Printf(TEXT("开工前中央木方换料失败 登记=%d 预览=%d 移除=%d 新增=%d 石料=%d 报价=%d"),
                             int32(Book->Result()),int32(Status),Plan.Retired.Num(),Plan.Added.Num(),
                             Bag.StockCount(2,EGHShape::Rod2),Plan.Cost.Required(Stock::Index(2,EGHShape::Rod2))));
-                    return Send(Journey, Action::BuildMill, 4);
+                    return Wait(Journey, Journey.SendDefinition(Action::BuildMill, 8001), 4);
                 }
                 if (Trace != Planet::EBrushResult::Blocked || CheckDismantle(*World, Part) != EPlacement::MillInUse)
                     return Fail(TEXT("本地预览未保护工单台面"));
-                FGHBuildRequest Build;
-                FPiece Preview;
-                FGHPartSpec Spec;
-                Spec.Material = 2;
-                Spec.Shape = EGHShape::Rod2;
-                if (Local.PreviewBuild(Eye, -Up, Spec, 0, Preview, Build) == EPlacement::Ready)
+                FGHBuildRequest Intent, Build;
+                Intent.Eye = Eye;
+                Intent.Aim = -Up;
+                Intent.Spec.Material = 2;
+                Intent.Spec.Shape = EGHShape::Rod2;
+                FConstructionPlan Preview;
+                if (Local.Construction().PreviewStock(Intent,Preview,Build) == EPlacement::Ready)
                     return Fail(TEXT("新增方材不得占用锯木厂的操作区"));
                 if (!RefitOperation)
                 {
@@ -562,10 +568,10 @@ namespace GH::JourneyTests
                         return Fail(TEXT("加工期间不能替换台面方材"));
                     // 施工和开工已改变库存，使用当前版本以排除旧报价拒绝。
                     RefitRequest.InventoryRevision = Bag.Revision;
-                    RefitOperation = Local.SubmitBuild(RefitRequest);
+                    RefitOperation = Local.Construction().SubmitBuild(RefitRequest);
                     return RefitOperation ? false : Fail(TEXT("未能验证专服改造保护"));
                 }
-                const auto& Rejected = Local.GetBuildReply();
+                const auto& Rejected = Local.Construction().GetBuildReply();
                 if (Rejected.Operation != RefitOperation) return false;
                 if (Rejected.Result != EPlacement::MillInUse || Rejected.Action != EGHBuildAction::Blueprint ||
                     Rejected.Revision != Placed.Revision || Rejected.PieceId ||
@@ -574,23 +580,23 @@ namespace GH::JourneyTests
                 UE_LOG(LogTemp,Display,TEXT("NetworkMill refit protected=1 floor=%d rev=%d inventory=%d"),
                     Part.Id,Placed.Revision,Bag.Revision);
                 // 即使客户端已拦截，仍发送同一命中，核对专服独立判定的拒绝原因。
-                Local.Equip(EGHHeldItem::Drill);
+                Local.Hands().EquipEntry(Item::Tunnel);
                 if (Local.HeldItem() != EGHHeldItem::Drill) return Fail(TEXT("未能装备钻机"));
-                Local.ServerEditTerrain(uint8(Brush.Tool), Eye, -Up, Hit.ImpactPoint, Bag.Revision, Brush.HalfMeters,
+                Local.TerrainTool().ServerEditTerrain(uint8(Brush.Tool), Eye, -Up, Hit.ImpactPoint, Bag.Revision, Brush.HalfMeters,
                     Brush.Revision, Part.Id, nullptr, Placed.Revision);
                 Step = 6;
                 return false;
             }
             case 6:
-                if (!Local.WasBrushRejected()) return false;
-                if (Local.GetBrushFeedback().ToString() != TEXT("请先完成支撑上的生产工单"))
-                    return Fail(*FString::Printf(TEXT("钻切未触达设施保护，反馈为 %s"), *Local.GetBrushFeedback().ToString()));
+                if (!Local.WasToolRejected()) return false;
+                if (Local.GetToolFeedback().ToString() != TEXT("请先完成支撑上的生产工单"))
+                    return Fail(*FString::Printf(TEXT("钻切未触达设施保护，反馈为 %s"), *Local.GetToolFeedback().ToString()));
                 UE_LOG(LogTemp, Display, TEXT("NetworkMill drill protected=1 floor=%d rev=%d order=%d inventory=%d"),
-                    Placed.PieceId, Placed.Revision, State.OrderId, Bag.Revision);
+                    Placed.PieceId, Placed.Revision, State.Order.Id, Bag.Revision);
                 Step = 7;
                 return false;
             case 7:
-                if (State.Order != EGHOrder::Ready) return false;
+                if (State.Order.Stage != EGHOrder::Ready) return false;
                 return Send(Journey, Action::Collect, 8);
             case 8:
             {
@@ -608,10 +614,10 @@ namespace GH::JourneyTests
                     const auto Top = Part.Pose().GetLocation()+Part.Floor.GetUnitAxis(EAxis::Z)*9.9;
                     Intent.Aim = (Top-Intent.Eye).GetSafeNormal();
                     FConstructionPlan Plan;
-                    if (Local.PreviewStock(Intent,Plan,Actual) != EPlacement::Ready || Plan.Retired.Num()!=1 ||
+                    if (Local.Construction().PreviewStock(Intent,Plan,Actual) != EPlacement::Ready || Plan.Retired.Num()!=1 ||
                         !Pieces.IsValidIndex(Plan.Retired[0]) || !MillSupports.Contains(Pieces[Plan.Retired[0]].Id) ||
                         Plan.Cost.Returns[Inventory::Wood] != 10*Stock::UnitsPerItem) continue;
-                    BuildOperation = Local.SubmitBuild(Actual);
+                    BuildOperation = Local.Construction().SubmitBuild(Actual);
                     Step = 9;
                     return BuildOperation ? false : Fail(TEXT("领取后未能发送拆除请求"));
                 }
@@ -627,8 +633,8 @@ namespace GH::JourneyTests
             using namespace GH::Inventory;
             auto* World = Local.GetWorld();
             const auto* Game = World->GetGameState<AGHGalaxyGameState>();
-            if (!Game || !Game->IsBuildingReady() || !Game->GetJourneyCatalog().Version) return false;
-            const auto& Catalog = Game->GetJourneyCatalog();
+            if (!Game || !Game->Structures().IsReady() || !Game->Catalogs().Journey().Version) return false;
+            const auto& Catalog = Game->Catalogs().Journey();
             const auto* Facility = Journey::ResolveDefinition(Action::BuildMill, 8091, World);
             const auto* Work = Journey::ResolveDefinition(Action::StartRecipe, 2097, World);
             if (!Facility || Facility->Label != TEXT("砖坊") || Facility->Inputs.Num() != 1 ||
@@ -637,11 +643,11 @@ namespace GH::JourneyTests
                 Work->DurationMs.Get(World) != 2000 || Work->Inputs.Num() != 2)
                 return Fail(TEXT("客户端未收到砖坊费用、专用配方或产物"));
             const auto& State = Session.State();
-            const auto& Pieces = Game->GetHomePieces();
+            const auto& Pieces = Game->Structures().Pieces();
             if (!bFirst)
             {
-                if (State.Mill || State.Order != EGHOrder::Idle || State.OrderId || State.OrderDefinitionId ||
-                    State.OrderFacilityId || State.Consumed(Wood) || State.Consumed(Metal) || State.Produced(Brick) ||
+                if (State.Mill || State.Order.Stage != EGHOrder::Idle || State.Order.Id || State.Order.DefinitionId ||
+                    State.Order.FacilityId || State.Order.Consumed(Wood) || State.Order.Consumed(Metal) || State.Order.Produced(Brick) ||
                     Bag.Quantity(Metal) || Bag.Quantity(Brick))
                     return Fail(TEXT("晚加入者收到他人的设施归属、工单或物资"));
                 if (Pieces.IsEmpty()) return false;
@@ -666,19 +672,15 @@ namespace GH::JourneyTests
                 {
                 case 1: return Send(Session, Action::Mine, 2);
                 case 2:
-                    Pending = Session.SendDefinition(Action::StartRecipe, 2097);
-                    Request = Session.LastRequest();
-                    Expected = EExpect::Conflict;
-                    Step = 3;
-                    return Pending ? false : Fail(TEXT("未提交错站开工请求"));
+                    return Wait(Session, Session.SendDefinition(Action::StartRecipe, 2097), 3, EExpect::Conflict);
                 case 3:
-                    if (State.OrderId || Bag.Quantity(Wood) != InitialWood || Bag.Quantity(Metal) != 3)
+                    if (State.Order.Id || Bag.Quantity(Wood) != InitialWood || Bag.Quantity(Metal) != 3)
                         return Fail(TEXT("错站开工仍扣料或生成工单"));
                     return PlaceFloor(Local);
                 case 4:
-                    if (Local.GetBuildReply().Operation != BuildOperation) return false;
-                    if (Local.GetBuildReply().Result != Building::EPlacement::Ready) return Fail(TEXT("砖坊台面放置失败"));
-                    if (Pieces.IsEmpty() || Bag.Revision < Local.GetBuildReply().InventoryRevision) return false;
+                    if (Local.Construction().GetBuildReply().Operation != BuildOperation) return false;
+                    if (Local.Construction().GetBuildReply().Result != Building::EPlacement::Ready) return Fail(TEXT("砖坊台面放置失败"));
+                    if (Pieces.IsEmpty() || Bag.Revision < Local.Construction().GetBuildReply().InventoryRevision) return false;
                     if (Pieces.Num() != 7 || !Pieces[0].GroundModule() || Bag.StockCount(1,EGHShape::Rod2))
                         return Fail(TEXT("砖坊台面应扣除七根落地方材"));
                     ToggleCamp();
@@ -714,12 +716,12 @@ namespace GH::JourneyTests
                     return false;
                 }
                 case 7:
-                    if (State.OrderId != 1 || State.OrderDefinitionId != 2097 || State.OrderFacilityId != 8091 ||
-                        State.OrderDurationMs != 2000 || State.Consumed(Wood) != 1 || State.Consumed(Metal) != 1 ||
-                        State.Produced(Brick) != 2 || State.Produced(Plank) || Bag.Quantity(Wood) != InitialWood - 3 ||
+                    if (State.Order.Id != 1 || State.Order.DefinitionId != 2097 || State.Order.FacilityId != 8091 ||
+                        State.Order.DurationMs != 2000 || State.Order.Consumed(Wood) != 1 || State.Order.Consumed(Metal) != 1 ||
+                        State.Order.Produced(Brick) != 2 || State.Order.Produced(Plank) || Bag.Quantity(Wood) != InitialWood - 3 ||
                         Bag.Quantity(Metal) != 2 || Bag.Quantity(Brick))
                         return Fail(TEXT("砖坊工单投入、产出或耗时快照错误"));
-                    if (State.Order != EGHOrder::Ready || !AGHFieldStation::InUse(*World, Pieces[0].Id)) return false;
+                    if (State.Order.Stage != EGHOrder::Ready || !AGHFieldStation::InUse(*World, Pieces[0].Id)) return false;
                     UE_LOG(LogTemp, Display, TEXT("NetworkFacilityVariant ready"));
                     ++Step;
                     return false;
@@ -728,7 +730,7 @@ namespace GH::JourneyTests
                     return Send(Session, Action::Collect, 9);
                 case 9: return Send(Session, Action::Collect, 10, EExpect::NotReady);
                 default:
-                    if (State.Order != EGHOrder::Collected || Bag.Quantity(Wood) != InitialWood - 3 ||
+                    if (State.Order.Stage != EGHOrder::Collected || Bag.Quantity(Wood) != InitialWood - 3 ||
                         Bag.Quantity(Metal) != 2 || Bag.Quantity(Brick) != 2 || Bag.Quantity(Plank))
                         return Fail(TEXT("砖坊产物丢失或重复领取"));
                 }
@@ -747,20 +749,20 @@ namespace GH::JourneyTests
             switch (Step)
             {
             case 1:
-                return Send(Journey, Action::Start, 2);
+                return Wait(Journey, Journey.SendDefinition(Action::StartRecipe, 2001), 2);
             case 2:
                 if (Bag.Quantity(Inventory::Wood) != InitialWood - 2 || Bag.Quantity(Inventory::Plank) != 0 ||
-                    State.OrderId <= 0) return Fail(TEXT("开工扣料或提前产出异常"));
+                    State.Order.Id <= 0) return Fail(TEXT("开工扣料或提前产出异常"));
                 if (Layout.FreeSlot() != INDEX_NONE) return Split(PackComponent);
-                if (State.Order != EGHOrder::Ready) return false;
+                if (State.Order.Stage != EGHOrder::Ready) return false;
                 return Send(Journey, Action::Collect, 3, EExpect::Full);
             case 3:
-                if (Bag.Quantity(Inventory::Plank) || State.Order != EGHOrder::Ready) return Fail(TEXT("满包丢失工单"));
+                if (Bag.Quantity(Inventory::Plank) || State.Order.Stage != EGHOrder::Ready) return Fail(TEXT("满包丢失工单"));
                 return Sort(PackComponent, 4);
             case 4:
                 return Send(Journey, Action::Collect, 5);
             case 5:
-                if (State.Order != EGHOrder::Collected || Bag.Quantity(Inventory::Plank) != 1)
+                if (State.Order.Stage != EGHOrder::Collected || Bag.Quantity(Inventory::Plank) != 1)
                     return Fail(TEXT("未能领取唯一一块木板"));
                 return Send(Journey, Action::Collect, 6, EExpect::Refusal);
             case 6:
@@ -771,7 +773,7 @@ namespace GH::JourneyTests
                     return Send(Journey, Action::Mine, 6, EExpect::ResourceRace);
                 }
                 if (Bag.Quantity(Inventory::Metal) != 3) return Fail(TEXT("矿点产量异常"));
-                return Send(Journey, Action::Craft, 7);
+                return Wait(Journey, Journey.SendDefinition(Action::CraftRecipe, 2002), 7);
             case 7:
                 if (Bag.Quantity(Inventory::Metal) != 2 || Bag.Quantity(Inventory::Plank) ||
                     !Layout.Has(Item::SurveyPack) || Layout.Capacity() != GH::Pack::Cells) return Fail(TEXT("装配扣料或容量异常"));
@@ -839,20 +841,21 @@ namespace GH::JourneyTests
             switch (Step)
             {
             case 1:
-                return Send(Journey, Action::Start, 2);
+                return Wait(Journey, Journey.SendDefinition(Action::StartRecipe, 2001), 2);
             case 2:
                 return Resend(Journey, Request, 3, EExpect::Replay);
             case 3:
             {
                 auto Conflict = Request;
-                Conflict.Action = Action::SellWood;
+                Conflict.Action = Action::Trade;
+                Conflict.DefinitionId = 1002;
                 return Resend(Journey, Conflict, 4, EExpect::Conflict);
             }
             case 4:
-                if (Bag.Quantity(Inventory::Wood) != InitialWood - 2 || State.Balance ||
-                    State.OrderId != 1 || Bag.Revision != Request.Inventory + 1 ||
+                if (Bag.Quantity(Inventory::Wood) != InitialWood - 2 || State.Wallet.Balance ||
+                    State.Order.Id != 1 || Bag.Revision != Request.Inventory + 1 ||
                     Bag.Layout.Version != Request.Layout + 1) return Fail(TEXT("重放或改参导致多次扣料"));
-                if (State.Order != EGHOrder::Ready) return false;
+                if (State.Order.Stage != EGHOrder::Ready) return false;
                 return Send(Journey, Action::Collect, 5);
             case 5:
                 Collected = Request;
@@ -863,16 +866,16 @@ namespace GH::JourneyTests
             {
                 auto OldPrice = Request;
                 ++OldPrice.Id;
-                OldPrice.Action = Action::SellWood;
-                OldPrice.DefinitionId = GH::Journey::DefaultId(OldPrice.Action);
-                OldPrice.CatalogVersion = Journey.GetWorld()->GetGameState<AGHGalaxyGameState>()->GetJourneyCatalog().Version;
-                --OldPrice.PriceVersion;
+                OldPrice.Action = Action::Trade;
+                OldPrice.DefinitionId = 1002;
+                OldPrice.CatalogVersion = Journey.GetWorld()->GetGameState<AGHGalaxyGameState>()->Catalogs().Journey().Version;
+                OldPrice.PriceVersion = GH::Journey::QuoteVersion(Action::Trade, Journey.GetWorld()) - 1;
                 return Resend(Journey, OldPrice, 8, EExpect::Stale);
             }
             case 8:
             {
-                if (Bag.Quantity(Inventory::Plank) != 1 || State.Order != EGHOrder::Collected ||
-                    Bag.Quantity(Inventory::Wood) != InitialWood - 2 || State.Balance ||
+                if (Bag.Quantity(Inventory::Plank) != 1 || State.Order.Stage != EGHOrder::Collected ||
+                    Bag.Quantity(Inventory::Wood) != InitialWood - 2 || State.Wallet.Balance ||
                     Bag.Revision != Request.Inventory || Bag.Layout.Version != Request.Layout ||
                     State.Revision != Request.Journal) return Fail(TEXT("旧报价或工单重复结算"));
                 // 已连接的 Open 不改变版本，连续请求使原领取回执离开缓存。
@@ -891,13 +894,13 @@ namespace GH::JourneyTests
             }
             case 9:
                 if (State.Revision != Request.Journal || Bag.Revision != Request.Inventory ||
-                    Bag.Layout.Version != Request.Layout || State.Order != EGHOrder::Collected ||
-                    State.OrderId != 1 || Bag.Quantity(Inventory::Plank) != 1 ||
-                    Bag.Quantity(Inventory::Wood) != InitialWood - 2 || State.Balance)
+                    Bag.Layout.Version != Request.Layout || State.Order.Stage != EGHOrder::Collected ||
+                    State.Order.Id != 1 || Bag.Quantity(Inventory::Plank) != 1 ||
+                    Bag.Quantity(Inventory::Wood) != InitialWood - 2 || State.Wallet.Balance)
                     return Fail(TEXT("重复打开改变了日志、工单或库存"));
                 return Resend(Journey, Collected, 10, EExpect::Stale);
             case 10:
-                if (State.Order != EGHOrder::Collected || Bag.Quantity(Inventory::Plank) != 1 ||
+                if (State.Order.Stage != EGHOrder::Collected || Bag.Quantity(Inventory::Plank) != 1 ||
                     Bag.Revision != Collected.Inventory + 1 || State.Revision != Collected.Journal + 1)
                     return Fail(TEXT("窗口外请求重新入账"));
                 return Finish(State, Bag);
@@ -911,8 +914,9 @@ namespace GH::JourneyTests
             auto& Moves = Local.Actions();
             const auto& State = Journey.State();
             const auto* Beast = State.Camp->Beast.Get();
-            float Phase = 0.f;
-            const auto Motion = Moves.Current(&Phase);
+            const auto ActionView = Moves.View();
+            const auto Motion = ActionView.Frame.Motion;
+            const float Phase = ActionView.Phase;
             // 伤害在有效窗结算，逐击记录实扣，不把掉血时间当作下一次输入的起点。
             if (bFirst && Step>=8 && IsValid(Beast))
             {
@@ -978,30 +982,30 @@ namespace GH::JourneyTests
                 case 4:
                     if (bFirst)
                     {
-                        if (!Mouse(true) || !Observed->Hands().DrawingBow()) return Fail(TEXT("长弓左键未进入拉弓"));
+                        if (!Mouse(true) || !Observed->Ranged().DrawingBow()) return Fail(TEXT("长弓左键未进入拉弓"));
                         Key(EKeys::P);
-                        if (Observed->Hands().DrawingBow()) return Fail(TEXT("退出环视未取消拉弓"));
+                        if (Observed->Ranged().DrawingBow()) return Fail(TEXT("退出环视未取消拉弓"));
                         Key(EKeys::P);
-                        if (!Mouse(true) || !Observed->Hands().DrawingBow()) return Fail(TEXT("恢复环视后不能重新开弓"));
+                        if (!Mouse(true) || !Observed->Ranged().DrawingBow()) return Fail(TEXT("恢复环视后不能重新开弓"));
                     }
                     ++WeaponStage;
                     return false;
                 case 5:
-                    if (!Observed->Hands().DrawingBow() || Observed->Hands().BowCharge() < .55f ||
+                    if (!Observed->Ranged().DrawingBow() || Observed->Ranged().BowCharge() < .55f ||
                         !Visible(TEXT("NockedArrow"),NAME_None)) return false;
                     GH::PoseTests::CaptureFrame(TEXT("Draw"),true);
-                    UE_LOG(LogTemp,Display,TEXT("WeaponArt draw first=%d charge=%.2f"),bFirst,Observed->Hands().BowCharge());
+                    UE_LOG(LogTemp,Display,TEXT("WeaponArt draw first=%d charge=%.2f"),bFirst,Observed->Ranged().BowCharge());
                     ++WeaponStage;
                     Resume = Now+.15;
                     return false;
                 case 6:
                     if (bFirst)
                     {
-                        auto& Hands = Observed->Hands();
-                        if (!Hands.DrawingBow()) return Fail(TEXT("拉弓预测被拒绝"));
+                        auto& Ranged = Observed->Ranged();
+                        if (!Ranged.DrawingBow()) return Fail(TEXT("拉弓预测被拒绝"));
                         // 等旁观端实际看到持弓和搭箭，再松手，避免低帧率机器跳过整段蓄力。
                         if (Partner->HeldItem()!=Held::Empty) return false;
-                        if (!Mouse(false) || Hands.DrawingBow()) return Fail(TEXT("松开左键未结束拉弓"));
+                        if (!Mouse(false) || Ranged.DrawingBow()) return Fail(TEXT("松开左键未结束拉弓"));
                     }
                     else Key(EKeys::X);
                     ++WeaponStage;
@@ -1016,7 +1020,7 @@ namespace GH::JourneyTests
                             Flight->Distance() > 0) bSawArrow = true;
                     }
                     const auto* Pack = Journey.GetOwner()->FindComponentByClass<UGHInventoryComponent>();
-                    if (!bSawArrow || !Pack || Observed->Hands().BowShots() != 1 ||
+                    if (!bSawArrow || !Pack || Observed->Ranged().BowShots() != 1 ||
                         Pack->ArrowCount() != (bFirst ? 29 : 30)) return false;
                     UE_LOG(LogTemp,Display,TEXT("WeaponArt arrow flight first=%d arrows=%d"),bFirst,Pack->ArrowCount());
                     if (!bFirst) Key(EKeys::K);
@@ -1045,10 +1049,10 @@ namespace GH::JourneyTests
             switch (Step)
             {
             case 1:
-                if (Send(Journey, Action::Dash, 2, EExpect::NotReady)) return true;
+                if (Wait(Journey, Journey.SendDefinition(Action::Dash, Skills::DefaultDash), 2, EExpect::NotReady)) return true;
                 return !Moves.IsPredicting() || Moves.Current() != M::Dash ? Fail(TEXT("未本地预测疾步")) : false;
             case 2:
-                if (Moves.IsPredicting() || Motion != M::Idle || Local.Stamina() != 100 || Local.KnowsDash() ||
+                if (Moves.IsPredicting() || Motion != M::Idle || Local.Stamina() != 100 || Local.KnowsDash(Skills::DefaultDash) ||
                     FVector::Dist(LocalStart,Local.GetActorLocation()) > 30.)
                     return Fail(TEXT("未学疾步被拒后预测或属性未还原"));
                 if (!bFirst) return Send(Journey, Action::Hunt, 3);
@@ -1058,14 +1062,14 @@ namespace GH::JourneyTests
                 if (!IsValid(Beast)) return false;
                 if (!bFirst)
                 {
-                    const auto& Peer = Partner->Actions();
-                    bSawCharge |= Peer.Current() == M::Charge;
+                    const auto Peer = Partner->Actions().View();
+                    bSawCharge |= Peer.Frame.Motion == M::Charge;
                     bSawRoll |= Partner->GetTraversal() == EGHTraversal::Roll;
-                    if (Peer.Combo()) SeenCombo |= 1 << (Peer.Combo() - 1);
+                    if (const uint8 StepSeen = Peer.ActiveCombo()) SeenCombo |= 1 << (StepSeen - 1);
                     if (Beast->Health()) return false;
-                    if (!bSawCharge || !bSawRoll || SeenCombo != (bSwordCombo ? 15 : 7) || State.PendingLoot)
+                    if (!bSawCharge || !bSawRoll || SeenCombo != (bSwordCombo ? 15 : 7) || State.Loot.Pending)
                         return Fail(*FString::Printf(TEXT("远端蓄力=%d 翻滚=%d 连击=%d 掉落=%d"),
-                            bSawCharge, bSawRoll, SeenCombo, State.PendingLoot));
+                            bSawCharge, bSawRoll, SeenCombo, State.Loot.Pending));
                     return Finish(State,Bag);
                 }
                 Resume = Now + .45;
@@ -1102,7 +1106,7 @@ namespace GH::JourneyTests
             case 12:
             {
                 const int32 Combo = 1 + (Step-8)/2;
-                if (Moves.Combo() != Combo || Phase < .32f || !IsValid(Beast)) return false;
+                if (ActionView.ActiveCombo() != Combo || Phase < .32f || !IsValid(Beast)) return false;
                 if (!Mouse(true) || !Mouse(false)) return Fail(TEXT("连击轻点未触发"));
                 ++Step;
                 return false;
@@ -1111,7 +1115,7 @@ namespace GH::JourneyTests
             case 11:
             case 13:
                 if (Journey.LastRequest().Action != Action::ReleaseCharge) return false;
-                if (!Moves.HasBuffer() && Moves.Combo() == (Step-7)/2)
+                if (!ActionView.bHasBuffer && ActionView.ActiveCombo() == (Step-7)/2)
                     return Fail(TEXT("未提前缓存连击"));
                 Request = Journey.LastRequest();
                 Pending = Request.Id;
@@ -1119,8 +1123,8 @@ namespace GH::JourneyTests
                 return false;
             case 14:
                 if (!IsValid(Beast) || Beast->Health() != (bSwordCombo ? 15 : 40)) return false;
-                if (Moves.Combo() != GH::Melee::LightSteps(bSwordCombo)) return Fail(TEXT("末段连击缺失"));
-                Hits = Moves.Combo();
+                Hits = ActionView.ActiveCombo();
+                if (Hits != GH::Melee::LightSteps(bSwordCombo)) return Fail(TEXT("末段连击缺失"));
                 Resume = Now + .65;
                 Step = 15;
                 return false;
@@ -1140,14 +1144,14 @@ namespace GH::JourneyTests
                 Step = 18;
                 return false;
             case 18:
-                if (!IsValid(Beast) || Beast->Health() || State.PendingLoot != 1) return false;
+                if (!IsValid(Beast) || Beast->Health() || State.Loot.Pending != 1) return false;
                 ++Hits;
                 return Resend(Journey, Request, 19, EExpect::Replay);
             case 19:
                 // 剑击按压不绑定目标，重复松手会因没有有效按压而拒绝。空手先校验已倒下的训练兽。
                 return Send(Journey, Action::ReleaseCharge, 20, bSwordCombo ? EExpect::NotReady : EExpect::Refusal);
             case 20:
-                if (SeenDamage != Hits || State.PendingLoot != 1 || Moves.IsPredicting())
+                if (SeenDamage != Hits || State.Loot.Pending != 1 || Moves.IsPredicting())
                     return Fail(TEXT("重击重复结算或预测残留"));
                 return Finish(State,Bag);
             }
@@ -1158,8 +1162,8 @@ namespace GH::JourneyTests
         bool Variant(UGHJourney& Journey, const FGHInventorySnapshot& Bag)
         {
             const auto* Game = Journey.GetWorld()->GetGameState<AGHGalaxyGameState>();
-            if (!Game || !Game->GetQuestCatalog().Version) return false;
-            const auto& Catalog = Game->GetQuestCatalog();
+            if (!Game || !Game->Catalogs().Quests().Version) return false;
+            const auto& Catalog = Game->Catalogs().Quests();
             const auto& State = Journey.State();
             switch (Step)
             {
@@ -1183,7 +1187,8 @@ namespace GH::JourneyTests
                 if (!View || !Camp::ClickQuest(View.ToSharedRef(), 5091)) return false;
                 Request = Journey.LastRequest();
                 if (Request.Id != Before + 1 || Request.Action != Action::Accept ||
-                    Request.DefinitionId != 5091 || Request.CatalogVersion != Catalog.Version)
+                    Request.DefinitionId != 5091 || Request.CatalogVersion != Catalog.Version ||
+                    Request.PriceVersion != int64(GH::Journey::RulesVersion) + Catalog.Version)
                     return Fail(TEXT("面板未提交选中的委托或报价版本"));
                 Pending = Request.Id;
                 Expected = EExpect::Success;
@@ -1197,20 +1202,16 @@ namespace GH::JourneyTests
                 Request.DefinitionId = Quests::DefaultQuest;
                 return Resend(Journey, Request, 25, EExpect::Conflict);
             case 25:
-                if (State.QuestId != 5091 || State.QuestMonsterId != 6091 || State.QuestLabel != TEXT("巡猎") ||
-                    State.QuestReward != 137 || State.QuestTarget != 1 || State.QuestProgress ||
+                if (State.Quest.Id != 5091 || State.Quest.MonsterId != 6091 || State.Quest.Label != TEXT("巡猎") ||
+                    State.Quest.Reward != 137 || State.Quest.Target != 1 || State.Quest.Progress ||
                     State.Revision != Request.Journal + 1) return Fail(TEXT("接单重放或同号换单修改了原快照"));
-                return Send(Journey, Action::Accept, 2, EExpect::Busy);
+                return Wait(Journey, Journey.SendDefinition(Action::Accept, Quests::DefaultQuest), 2, EExpect::Busy);
             case 26:
                 return Resend(Journey, Request, 27, EExpect::Replay);
             case 27:
                 return Send(Journey, Action::TurnIn, 28, EExpect::Refusal);
             case 28:
-                Pending = Journey.SendQuest(5091);
-                Request = Journey.LastRequest();
-                Expected = EExpect::Refusal;
-                Step = 29;
-                return Pending ? false : Fail(TEXT("重复接单请求未发出"));
+                return Wait(Journey, Journey.SendDefinition(Action::Accept, 5091), 29, EExpect::Refusal);
             case 29:
                 ++Request.Id;
                 Request.DefinitionId = MAX_int32;
@@ -1221,12 +1222,17 @@ namespace GH::JourneyTests
                 --Request.CatalogVersion;
                 return Resend(Journey, Request, 31, EExpect::Stale);
             case 31:
-                if (State.Revision != Request.Journal || State.Quest != EGHQuest::Claimed ||
-                    State.QuestId != 5091 || State.ClaimedQuests.Num() != 1 || !State.ClaimedQuests.Contains(5091) ||
-                    State.Balance != 137 || State.PendingLoot || Bag.Quantity(Inventory::Brick) != 2 ||
+                ++Request.Id;
+                Request.CatalogVersion = Catalog.Version;
+                --Request.PriceVersion;
+                return Resend(Journey, Request, 32, EExpect::Stale);
+            case 32:
+                if (State.Revision != Request.Journal || State.Quest.Stage != EGHQuest::Claimed ||
+                    State.Quest.Id != 5091 || State.Quest.Claimed.Num() != 1 || !State.Quest.Claimed.Contains(5091) ||
+                    State.Wallet.Balance != 137 || State.Loot.Pending || Bag.Quantity(Inventory::Brick) != 2 ||
                     Bag.Quantity(Inventory::Metal)) return Fail(TEXT("重复交单、重复接单或非法编号造成额外结算"));
                 UE_LOG(LogTemp, Display, TEXT("NetworkQuestVariant OK first=%d hits=%d quest=5091 monster=6091 table=7091 brick=%d balance=%lld version=%d"),
-                    bFirst, Hits, Bag.Quantity(Inventory::Brick), State.Balance, Catalog.Version);
+                    bFirst, Hits, Bag.Quantity(Inventory::Brick), State.Wallet.Balance, Catalog.Version);
                 return true;
             }
             return Fail(TEXT("委托变体阶段无效"));
@@ -1244,9 +1250,9 @@ namespace GH::JourneyTests
             switch (Step)
             {
             case 1:
-                return Send(Journey, Action::Accept, 2);
+                return Wait(Journey, Journey.SendDefinition(Action::Accept, Quests::DefaultQuest), 2);
             case 2:
-                if (State.Quest != EGHQuest::Active || State.PendingLoot || State.Balance)
+                if (State.Quest.Stage != EGHQuest::Active || State.Loot.Pending || State.Wallet.Balance)
                     return Fail(TEXT("接单时状态异常"));
                 if (bFirst) return Send(Journey, Action::Hunt, 3);
                 Step = 3;
@@ -1256,7 +1262,7 @@ namespace GH::JourneyTests
                 {
                     const auto* Game = Local.GetWorld()->GetGameState<AGHGalaxyGameState>();
                     const int32 MonsterId = bVariant ? 6091 : Quests::DefaultMonster;
-                    const auto* Spec = Game ? Game->GetQuestCatalog().FindMonster(MonsterId) : nullptr;
+                    const auto* Spec = Game ? Game->Catalogs().Quests().FindMonster(MonsterId) : nullptr;
                     if (!Spec || Beast->MonsterId() != MonsterId || Beast->HealthLimit() != Spec->Health)
                         return Fail(TEXT("召唤目标与委托定义不符"));
                 }
@@ -1280,24 +1286,24 @@ namespace GH::JourneyTests
             case 4:
                 if (!bCoop && !bFirst)
                 {
-                    if (State.PendingLoot || State.Quest != EGHQuest::Active || Bag.Quantity(Inventory::Metal))
+                    if (State.Loot.Pending || State.Quest.Stage != EGHQuest::Active || Bag.Quantity(Inventory::Metal))
                         return Fail(TEXT("旁观者被当作击败者"));
                     return Finish(State, Bag);
                 }
-                if (State.PendingLoot != 1 || State.Quest != EGHQuest::Ready || State.QuestProgress != 1 ||
-                    State.LootMaterial != Material || State.LootTableId != (bVariant ? 7091 : 7001) || !State.LootVersion ||
-                    (bVariant ? State.LootAmount != 2 : (State.LootAmount < 1 || State.LootAmount > 3)) ||
+                if (State.Loot.Pending != 1 || State.Quest.Stage != EGHQuest::Ready || State.Quest.Progress != 1 ||
+                    State.Loot.Material != Material || State.Loot.TableId != (bVariant ? 7091 : 7001) || !State.Loot.Version ||
+                    (bVariant ? State.Loot.Amount != 2 : (State.Loot.Amount < 1 || State.Loot.Amount > 3)) ||
                     Hits != (bVariant ? 2 : bCoop ? 3 : 6))
                     return Fail(TEXT("击败进度或个人掉落错误"));
-                LootAmount = State.LootAmount;
-                LootVersion = State.LootVersion;
+                LootAmount = State.Loot.Amount;
+                LootVersion = State.Loot.Version;
                 if (Scenario == ECase::QuestTradeSkill)
                 {
                     // 疾步位移从战斗收招后起算，不能把接近目标的路程当成疾步通过。
                     if (!Partner.IsValid()) return Fail(TEXT("战斗后同伴离线"));
                     LocalStart = Local.GetActorLocation();
                     RemoteStart = Partner->GetActorLocation();
-                    return Send(Journey, Action::BuyBrick, 10, EExpect::Refusal);
+                    return Wait(Journey, Journey.SendDefinition(Action::Trade, 1003), 10, EExpect::Refusal);
                 }
                 // 已倒地的同一目标不能重复产生击败与掉落。
                 return Send(Journey, Action::Charge, 5, EExpect::Refusal);
@@ -1305,8 +1311,8 @@ namespace GH::JourneyTests
                 if (Bag.Layout.FreeSlot() != INDEX_NONE) return Split(PackComponent);
                 return Send(Journey, Action::Loot, 6, EExpect::Full);
             case 6:
-                if (State.PendingLoot != 1 || State.LootAmount != LootAmount || State.LootMaterial != Material ||
-                    State.LootVersion != LootVersion || State.LootTableId != (bVariant ? 7091 : 7001) || Bag.Quantity(Material))
+                if (State.Loot.Pending != 1 || State.Loot.Amount != LootAmount || State.Loot.Material != Material ||
+                    State.Loot.Version != LootVersion || State.Loot.TableId != (bVariant ? 7091 : 7001) || Bag.Quantity(Material))
                     return Fail(TEXT("满包时丢失或重抽掉落"));
                 return Sort(PackComponent, 7);
             case 7:
@@ -1314,7 +1320,7 @@ namespace GH::JourneyTests
             case 8:
                 return Send(Journey, Action::Loot, 9, EExpect::Refusal);
             case 9:
-                if (State.PendingLoot || Bag.Quantity(Material) != LootAmount)
+                if (State.Loot.Pending || Bag.Quantity(Material) != LootAmount)
                     return Fail(TEXT("重复领取或入账错误"));
                 if (bVariant) return Send(Journey, Action::TurnIn, 26);
                 return Finish(State, Bag);
@@ -1325,34 +1331,34 @@ namespace GH::JourneyTests
             case 11:
                 return Send(Journey, Action::TurnIn, 12, EExpect::Refusal);
             case 12:
-                if (State.Balance != 100 || State.Quest != EGHQuest::Claimed)
+                if (State.Wallet.Balance != 100 || State.Quest.Stage != EGHQuest::Claimed)
                     return Fail(TEXT("奖励没有按个人委托结算一次"));
                 if (Bag.Layout.FreeSlot() != INDEX_NONE) return Split(PackComponent);
-                return Send(Journey, Action::BuyBrick, 13, EExpect::Full);
+                return Wait(Journey, Journey.SendDefinition(Action::Trade, 1003), 13, EExpect::Full);
             case 13:
-                if (State.Balance != 100 || Bag.Quantity(Inventory::Brick)) return Fail(TEXT("满包仍成交"));
+                if (State.Wallet.Balance != 100 || Bag.Quantity(Inventory::Brick)) return Fail(TEXT("满包仍成交"));
                 return Sort(PackComponent, 14);
             case 14:
-                return Send(Journey, Action::BuyBrick, 15);
+                return Wait(Journey, Journey.SendDefinition(Action::Trade, 1003), 15);
             case 15:
-                if (State.Balance != 90 || Bag.Quantity(Inventory::Brick) != 1) return Fail(TEXT("商店买入异常"));
-                return Send(Journey, Action::SellWood, 16);
+                if (State.Wallet.Balance != 90 || Bag.Quantity(Inventory::Brick) != 1) return Fail(TEXT("商店买入异常"));
+                return Wait(Journey, Journey.SendDefinition(Action::Trade, 1002), 16);
             case 16:
-                if (State.Balance != 94 || Bag.Quantity(Inventory::Wood) != InitialWood - 2)
+                if (State.Wallet.Balance != 94 || Bag.Quantity(Inventory::Wood) != InitialWood - 2)
                     return Fail(TEXT("商店卖出异常"));
-                return Send(Journey, Action::Learn, 17);
+                return Wait(Journey, Journey.SendDefinition(Action::Learn, Skills::DefaultDash), 17);
             case 17:
-                return Send(Journey, Action::Learn, 18, EExpect::Refusal);
+                return Wait(Journey, Journey.SendDefinition(Action::Learn, Skills::DefaultDash), 18, EExpect::Refusal);
             case 18:
-                if (!State.KnowsSkill(GH::Skills::DefaultDash) || State.Balance != 84) return Fail(TEXT("疾步未授予或重复收费"));
-                if (!Local.KnowsDash()) return false;
-                return Send(Journey, Action::Dash, 19);
+                if (!State.Skills.Knows(GH::Skills::DefaultDash) || State.Wallet.Balance != 84) return Fail(TEXT("疾步未授予或重复收费"));
+                if (!Local.KnowsDash(Skills::DefaultDash)) return false;
+                return Wait(Journey, Journey.SendDefinition(Action::Dash, Skills::DefaultDash), 19);
             case 19:
-                return Send(Journey, Action::Dash, 20, EExpect::Refusal);
+                return Wait(Journey, Journey.SendDefinition(Action::Dash, Skills::DefaultDash), 20, EExpect::Refusal);
             case 20:
                 if (Journey.Last().Result != Result::Cooldown) return Fail(TEXT("疾步冷却未生效"));
                 if (Local.Stamina() == 100) return false;
-                if (Local.Stamina() != 75 || State.Balance != 84)
+                if (Local.Stamina() != 75 || State.Wallet.Balance != 84)
                     return Fail(TEXT("疾步重复扣体力或收费"));
                 Step = 21;
                 return false;

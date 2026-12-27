@@ -12,6 +12,6 @@ namespace GH::Building::Construction
         const FBuildingGrid* Grid = nullptr, const FBuildArea* Area = nullptr, Module::FSnapGuide* Guide = nullptr);
     EPlacement CheckCut(const TArray<FPiece>& Parts, FConstructionPlan& Plan, FLoadRules Rules);
     EPlacement CheckStructure(const TArray<FPiece>& Parts, FConstructionPlan& Out,
-        const FGHBuildTuning& Settings, FLoadRules Rules, bool bDrag = false);
+        FLoadRules Rules, bool bDrag = false);
 
 }

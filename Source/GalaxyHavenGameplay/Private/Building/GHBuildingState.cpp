@@ -1,0 +1,132 @@
+#include "Building/GHBuildingState.h"
+#include "Engine/World.h"
+#include "Algo/Unique.h"
+#include "Building/GHBuildingGrid.h"
+#include "Building/GHBuildingDebris.h"
+#include "Debug/GHDebug.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "Planet/GHHomeScene.h"
+
+AGHHomeScene* UGHBuildingState::ActiveScene() const
+{
+    return CastChecked<AGHGalaxyGameState>(GetOwner())->Home().Scene();
+}
+
+double UGHBuildingState::BlastRadius() const
+{
+    return GH::Debug::Read(GetWorld(), EGHParam::BlastRadius);
+}
+
+void UGHBuildingState::SaveMotion(const AGHHomeScene& Scene)
+{
+    for (auto& Part : HomePieces)
+    {
+        if (Part.bRemoved || !Part.GroupId || Part.Id != Part.GroupId) continue;
+        auto* Group = Scene.FindDebris(Part.GroupId);
+        if (!Group || !Group->IsActiveGroup()) continue;
+        auto* Body = CastChecked<UPrimitiveComponent>(Group->GetRootComponent());
+        Part.Motion = MakeShared<GH::Building::FMotion>();
+        Part.Motion->Pose = Group->GetActorTransform();
+        Part.Motion->Velocity = Body->GetPhysicsLinearVelocity();
+        Part.Motion->Spin = Body->GetPhysicsAngularVelocityInRadians();
+        Part.Motion->bSleeping = !Body->IsAnyRigidBodyAwake();
+    }
+}
+
+const GH::Building::FBuildingGrid* UGHBuildingState::Grid() const
+{
+    return BuildingGrid && BuildingGrid->Num() == HomePieces.Num() ? BuildingGrid.Get() : nullptr;
+}
+
+void UGHBuildingState::UpdateBuildingGrid(TConstArrayView<int32> Changed)
+{
+    if (!BuildingGrid) BuildingGrid = MakeShared<GH::Building::FBuildingGrid>();
+    if (Changed.IsEmpty()) BuildingGrid->Reset(HomePieces);
+    else BuildingGrid->Update(HomePieces, Changed);
+}
+
+TConstArrayView<int32> UGHBuildingState::DebrisMembers(int32 GroupId) const
+{
+    if (const auto* Members = DebrisIndices.Find(GroupId)) return *Members;
+    return {};
+}
+
+bool UGHBuildingState::SyncBuildings(AGHHomeScene& Scene, TConstArrayView<int32> Changed)
+{
+    const bool bAll = Changed.IsEmpty();
+    if (bAll) DebrisIndices.Reset();
+    TSet<int32> Groups;
+    const int32 Count = bAll ? HomePieces.Num() : Changed.Num();
+    for (int32 Slot = 0; Slot < Count; ++Slot)
+    {
+        const int32 I = bAll ? Slot : Changed[Slot];
+        auto& Part = HomePieces[I];
+        if (Part.Fixed() && Part.Kind == GH::Building::EPart::Module)
+        {
+            if (!Part.Body.IsValid()) Part.Body = Scene.MakeStockBody(Part);
+            auto* Body = Part.Body.Get();
+            if (!Body)
+            {
+                UE_LOG(LogTemp, Error, TEXT("GalaxyHaven missing building collision id=%d rev=%d"), Part.Id, BuildRevision);
+                return false;
+            }
+            if (Body->PieceIndex != I) Scene.ActivateBuilding(*Body, Part, I);
+        }
+        // 组只会缩小。分裂或整组清理都会涉及旧组首件，原组号仍可用于清理索引。
+        if (!bAll && DebrisIndices.Contains(Part.Id)) Groups.Add(Part.Id);
+        if (Part.GroupId && !Part.bRemoved)
+        {
+            DebrisIndices.FindOrAdd(Part.GroupId).Add(I);
+            if (!bAll) Groups.Add(Part.GroupId);
+        }
+    }
+    for (int32 Id : Groups)
+    {
+        auto& Members = DebrisIndices.FindChecked(Id);
+        Members.RemoveAll([&](int32 I) { return HomePieces[I].GroupId != Id || HomePieces[I].bRemoved; });
+        if (Members.IsEmpty()) DebrisIndices.Remove(Id);
+        else
+        {
+            Members.Sort();
+            Members.SetNum(Algo::Unique(Members), EAllowShrinking::No);
+        }
+    }
+    Scene.SyncDebris(bAll ? nullptr : &Groups);
+    Scene.RefreshFloors();
+    return true;
+}
+
+bool UGHBuildingState::RestoreScene(AGHHomeScene& Scene)
+{
+    if (!SyncBuildings(Scene, {})) return false;
+    if (!GetOwner()->HasAuthority()) return true;
+    // 记录按 ID 递增追加，首项就是组根。沿用脱落时的成员相对变换，只恢复一次整组运动。
+    TArray<AGHBuildingDebris*> Created;
+    for (const auto& Pair : DebrisIndices)
+    {
+        const auto& Root = HomePieces[Pair.Value[0]];
+        if (Root.Id != Pair.Key || !Root.Motion) break;
+        auto* Group = GetWorld()->SpawnActor<AGHBuildingDebris>();
+        if (!Group) break;
+        Group->Prepare(Root, Pair.Value.Num());
+        Group->SetActorTransform(Root.Motion->Pose, false, nullptr, ETeleportType::TeleportPhysics);
+        Group->Reconcile(Scene);
+        if (!Group->IsActiveGroup())
+        {
+            Group->Destroy();
+            break;
+        }
+        auto* Body = CastChecked<UPrimitiveComponent>(Group->GetRootComponent());
+        Body->SetPhysicsLinearVelocity(Root.Motion->Velocity);
+        Body->SetPhysicsAngularVelocityInRadians(Root.Motion->Spin);
+        if (Root.Motion->bSleeping) Body->PutAllRigidBodiesToSleep();
+        Created.Add(Group);
+    }
+    if (Created.Num() != DebrisIndices.Num())
+    {
+        for (auto* Group : Created) Group->Destroy();
+        return false;
+    }
+    for (const auto& Pair : DebrisIndices) HomePieces[Pair.Value[0]].Motion.Reset();
+    return true;
+}

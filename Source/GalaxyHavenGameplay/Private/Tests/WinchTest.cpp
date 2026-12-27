@@ -91,13 +91,13 @@ bool FGHWinchTest::RunTest(const FString&)
         At.Equals(Trimmed.Pose().TransformPosition(Keep.LocalPoint(Trimmed.Spec)),.001))) return false;
     if (!TestTrue(TEXT("截去上端后挂点随材料消失"),Module::Shorten(Trimmed,false,120.))) return false;
     RejectMove(TEXT("原挂点不能跟随新中心平移"),{Trimmed},Keep,{0});
-    auto Slope = Door;
-    Slope.Spec.EndCm = 180.;
-    Slope.Spec.EndSlope = FVector2D(1.,0.);
-    const auto Normal = FVector(-1,0,1).GetSafeNormal();
-    RejectHit(TEXT("斜切空角不能绑定"),Slope,FVector(-9,0,97),Normal);
-    TestTrue(TEXT("斜切实面允许绑定"), MakeWinchPoint(Slope,FVector(7,0,97),Normal,Edge) &&
-        HasWinchMaterial(Slope,Edge) && Edge.LocalPoint(Slope.Spec).Equals(FVector(7,0,97),.001));
+    auto Notched = Door;
+    if (!TestTrue(TEXT("截短后钻去尾端一角"),Module::Shorten(Notched,false,180.) &&
+        Notched.CutLocal(FVector(-10,0,90),22.) && Notched.Drill.Connected())) return false;
+    RejectHit(TEXT("平端钻空的角不能绑定"),Notched,FVector(-9,0,90),Z);
+    TestTrue(TEXT("同一端面剩余的材料允许绑定并按原料坐标记录"),
+        MakeWinchPoint(Notched,FVector(7,0,90),Z,Edge) && HasWinchMaterial(Notched,Edge) &&
+        Edge.Local.Equals(FVector(7,0,80),.001) && Edge.LocalPoint(Notched.Spec).Equals(FVector(7,0,90),.001));
     auto Moving = Door;
     Moving.GroupId = 25;
     RejectMove(TEXT("旧挂点不能追随未列入移交清单的残件"),{Base,Moving},Anchor,{0});

@@ -8,21 +8,10 @@ namespace GH::Debug::Presets
 {
     static constexpr int32 MaxBytes = 256 * 1024;
 
-    bool NeedsReview(P Id)
-    {
-        const FString Policy=Def(Id).Policy;
-        return Policy.StartsWith(TEXT("重算")) || Policy.StartsWith(TEXT("重建")) || Policy==TEXT("新世界");
-    }
-
-    bool SameGroup(P A, P B)
-    {
-        return !FCString::Strcmp(Def(A).Domain, Def(B).Domain) && !FCString::Strcmp(Def(A).Policy, Def(B).Policy);
-    }
-
-    static FGHDebugBatch& GroupFor(FGroups& Groups, const UGHDebugTuning& Store, P Id)
+    FGHDebugBatch& GroupFor(FGroups& Groups, const UGHDebugTuning& Store, P Id)
     {
         for (auto& Group : Groups)
-            if (SameGroup(Group.Changes[0].Id(),Id)) return Group;
+            if (Def(Group.Changes[0].Id()).SameGroup(Def(Id))) return Group;
         auto& Group = Groups.AddDefaulted_GetRef();
         Group.Base = Store.Revision(Id);
         return Group;

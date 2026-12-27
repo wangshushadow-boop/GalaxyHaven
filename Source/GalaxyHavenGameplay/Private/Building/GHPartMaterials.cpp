@@ -30,22 +30,23 @@ namespace GH::Stock
                 {TEXT("合金"), Metal, IronOre, 1000., 108.}
             };
             static_assert(UE_ARRAY_COUNT(Rows) == MaterialCount);
-            return ValidMaterial(Material) ? &Rows[Material-1] : nullptr;
+            const int32 Row = MaterialRow(Material);
+            return Row == INDEX_NONE ? nullptr : &Rows[Row];
         }
     }
 
     int32 Index(uint8 Material, EGHShape Shape)
     {
-        if (!ValidMaterial(Material) || Shape < EGHShape::Cube || Shape > EGHShape::Rod4) return INDEX_NONE;
-        static_assert(int32(EGHShape::Rod4) - int32(EGHShape::Cube) + 1 == LengthCount);
-        return (Material-1) * LengthCount + int32(Shape) - int32(EGHShape::Cube);
+        const int32 Row = MaterialRow(Material);
+        const int32 Column = Building::Module::ShapeIndex(Shape);
+        return Row == INDEX_NONE || Column == INDEX_NONE ? INDEX_NONE : Row * LengthCount + Column;
     }
 
     bool GetIngredients(uint8 Material, EGHShape Shape, Inventory::FAmounts& Out)
     {
         if (Index(Material,Shape) == INDEX_NONE) return false;
         const auto& Row = *Recipe(Material);
-        const int32 Units = FMath::RoundToInt(Building::Module::StockCm(Shape) / 20.);
+        const int32 Units = FMath::RoundToInt(Building::Module::StockCm(Shape) / Building::Module::PitchCm);
         Out = {};
         Out[Row.Main] = Units;
         if (Row.Secondary != Inventory::ResourceCount) Out[Row.Secondary] = Units;
@@ -61,17 +62,17 @@ namespace GH::Building::Module
         return Row ? FText::FromString(Row->Name) : FText::GetEmpty();
     }
 
-    double Mass(const FPiece& Part)
-    {
-        const auto* Row = Stock::Recipe(Part.Spec.Material);
-        return Row ? VolumeCm3(Part) * Row->KgPerM3 / 1000000. : 0.;
-    }
-
     double CapacityKN(const FPiece& Part)
     {
         const auto* Row = Stock::Recipe(Part.Spec.Material);
         return Row ? Row->CapacityKN * Part.Drill.Remaining : 0.;
     }
+}
+
+double GH::Building::FPartGeometry::MassKg() const
+{
+    const auto* Row = Stock::Recipe(Spec.Material);
+    return Row ? Module::VolumeCm3(*this) * Row->KgPerM3 / 1000000. : 0.;
 }
 
 bool GH::Building::FConstructionCost::AddModule(FGHPartSpec Spec)
@@ -89,8 +90,9 @@ bool GH::Building::FConstructionCost::Refund(const FPiece& Part)
     if (!Stock::GetIngredients(Part.Spec.Material, EGHShape::Cube, Units)) return false;
     const double Volume = Module::VolumeCm3(Part);
     if (!FMath::IsFinite(Volume) || Volume < 0.) return false;
-    const double Limit = Module::StockCm(Part.Spec.Shape) * 400.;
-    const int64 Amount = FMath::FloorToInt64(FMath::Min(Volume,Limit) * Stock::UnitsPerItem / 8000.);
+    constexpr double Area = double(Module::PitchCm) * Module::PitchCm;
+    const double Limit = Module::StockCm(Part.Spec.Shape) * Area;
+    const int64 Amount = FMath::FloorToInt64(FMath::Min(Volume,Limit) * Stock::UnitsPerItem / (Area * Module::PitchCm));
     auto Next = Returns;
     for (int32 I = 0; I < Inventory::ResourceCount; ++I)
     {

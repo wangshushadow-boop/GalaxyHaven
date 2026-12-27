@@ -1,12 +1,12 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "GameFramework/PlayerController.h"
 #include "EngineUtils.h"
+#include <gametools/inventory/transfer.hpp>
 
 AGHGroundItem* UGHInventoryComponent::NearestItem() const
 {
-    const auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
+    const auto* Pawn = OwnerCharacter();
     if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Pickup)) return nullptr;
     double Best = FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::PickupReach));
     AGHGroundItem* Found = nullptr;
@@ -28,10 +28,11 @@ AGHGroundItem* UGHInventoryComponent::NearestItem() const
 void UGHInventoryComponent::ServerDrop_Implementation(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard)
 {
     using namespace GH::Pack;
-    auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
+    auto* Pawn = OwnerCharacter();
     auto& Layout = Snapshot.Layout;
     if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Interact) ||
-        Layout.Version != LayoutVersion || Layout.Version == MAX_int32 || Snapshot.Revision == MAX_int32 ||
+        Layout.Version != LayoutVersion || Layout.Version >= GH::Inventory::LastRegularVersion ||
+        Snapshot.Revision >= GH::Inventory::LastRegularVersion ||
         !Layout.IsBagSlot(Index) || Count <= 0) return ClientDropResult(false);
     auto& Slot = Layout.Slots[Index];
     const auto Entry = Slot.Item();
@@ -60,39 +61,34 @@ void UGHInventoryComponent::ClientDropResult_Implementation(bool bSuccess)
     DropFeedback = bSuccess ? FText::GetEmpty() : INVTEXT("物品或位置已变化，操作未完成");
 }
 
-void UGHInventoryComponent::ServerPickUp_Implementation(AGHGroundItem* Item, int32 DrawRequest)
+bool UGHInventoryComponent::PickUp(AGHGroundItem* Item)
 {
     using namespace GH::Pack;
-    auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
-    if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Pickup) || !IsValid(Item) ||
-        Item->IsActorBeingDestroyed() || !Item->InReach(*Pawn)) return;
-    // 控制器和角色走不同通道，旧拾取不能取消下一次开弓。
-    if (Pawn->Hands().DrawingBow() && Pawn->Hands().BowRequest()!=DrawRequest) return;
+    auto* Pawn = OwnerCharacter();
+    if (!GetOwner()->HasAuthority() || !Pawn || !Pawn->Actions().Allows(EGHMotion::Pickup) || !IsValid(Item) ||
+        Item->IsActorBeingDestroyed() || !Item->InReach(*Pawn)) return false;
     auto& Stack = Item->Contents;
     auto& Layout = Snapshot.Layout;
-    if (Stack.Count <= 0 || !CanDrop(Stack.Item()) || Layout.Version == MAX_int32) return;
+    if (Stack.Count <= 0 || !CanDrop(Stack.Item()) || Layout.Version >= GH::Inventory::LastRegularVersion) return false;
     const auto Material = MaterialIndex(Stack.Item());
     if (Material != GH::Inventory::ResourceCount)
     {
-        const int32 Amount = FMath::Min(Stack.Count,Snapshot.Limit(Material)-Snapshot.Quantity(Material));
-        if (Amount <= 0) return;
-        GH::Inventory::FAmounts Delta{};
-        Delta[Material] = Amount;
-        FText Error;
-        if (!ApplyMaterials(Delta,Snapshot.Revision,Error)) return;
-        Stack.Count -= Amount;
+        using namespace gametools::inventory;
+        const auto Plan = plan_transfer(Stack.Count, Snapshot.Quantity(Material), Snapshot.Limit(Material),
+            Stack.Count, TransferPolicy::AllowPartial);
+        if (Plan.status != TransferStatus::Success || !ApplyMaterial(Material, Plan.quantity, Snapshot.Revision)) return false;
+        Stack.Count -= Plan.quantity;
     }
     else
     {
         const int32 Into = Layout.FreeSlot();
-        if (Into == INDEX_NONE || Layout.Has(Stack.Item())) return;
+        if (Into == INDEX_NONE || Layout.Has(Stack.Item())) return false;
         Layout.Slots[Into] = Stack;
         ++Layout.Version;
         Stack.Count = 0;
         GetOwner()->ForceNetUpdate();
     }
-    Pawn->Hands().CancelBow();
-    Pawn->Hands().ShowGesture(EGHWorkGesture::Pickup);
     if (!Stack.Count) Item->Destroy();
     else Item->ForceNetUpdate();
+    return true;
 }

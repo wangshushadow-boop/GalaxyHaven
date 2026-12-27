@@ -1,4 +1,5 @@
 #include "Journey/GHJourney.h"
+#include "Inventory/GHInventoryComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Journey/GHJourneyPlans.h"
@@ -29,28 +30,48 @@ bool FGHOrderLossTest::RunTest(const FString&)
         if (IsValid(Owner)) Owner->Destroy();
     };
     if (!TestTrue(TEXT("创建工单与设施"), Owner && Mill)) return false;
+    FGHJournal Last;
+    Last.Revision = MAX_int32 - 3;
+    TestTrue(TEXT("营地开工预留完工和领取版本"), Last.CanAdvance(EGHAction::StartRecipe));
+    Last.Mill = Mill;
+    TestFalse(TEXT("个人设施还需为失厂留一次写入"), Last.CanAdvance(EGHAction::StartRecipe));
+    Last.Mill = nullptr;
+    Last.Order.Stage = EGHOrder::Ready;
+    Last.Revision = MAX_int32 - 1;
+    TestTrue(TEXT("待领时采集和击败结算不能消耗最后一个版本"),
+        !Last.CanAdvance(EGHAction::Harvest) && !Last.CanAdvance() && Last.CanAdvance(EGHAction::Collect));
     auto* Job = NewObject<UGHJourney>(Owner);
     Job->RegisterComponent();
     auto& J = Job->Journal;
-    Mill->SetMillFloor(MAX_int32,8091,{MAX_int32});
-    Mill->Operator = Job;
-    J.OrderId = 7;
+    Mill->SetMillFloor(*Job, MAX_int32,8091,{MAX_int32,MAX_int32-1});
+    J.Order.Id = 7;
     J.Mill = Mill;
-    J.Order = EGHOrder::Running;
-    Job->bAtMill = true;
-    J.OrderDefinitionId = 2097;
-    J.OrderFacilityId = Mill->FacilityId;
-    J.OrderInputs.Init(0, ResourceCount);
-    J.OrderOutputs.Init(0, ResourceCount);
-    J.OrderInputs[Wood] = 1;
-    J.OrderInputs[Metal] = 1;
-    J.OrderOutputs[Brick] = 2;
+    J.Order.Stage = EGHOrder::Running;
+    J.Order.DurationMs = 2000;
+    J.Order.DefinitionId = 2097;
+    J.Order.FacilityId = Mill->FacilityId;
+    J.Order.Inputs.Init(0, ResourceCount);
+    J.Order.Outputs.Init(0, ResourceCount);
+    J.Order.Inputs[Wood] = 1;
+    J.Order.Inputs[Metal] = 1;
+    J.Order.Outputs[Brick] = 2;
+    Job->Production.Commit(*Job);
+    TestTrue(TEXT("加工保护整个安装面"), Mill->IsOperating() &&
+        AGHFieldStation::InUse(*World,MAX_int32) && AGHFieldStation::InUse(*World,MAX_int32-1));
+    Job->Production.SetOperating(*Job, false);
+    J.Order.Stage = EGHOrder::Ready;
+    TestTrue(TEXT("停机待领仍占用安装面"), !Mill->IsOperating() && AGHFieldStation::InUse(*World,MAX_int32));
+    J.Order.Stage = EGHOrder::Collected;
+    Job->Production.Commit(*Job);
+    TestFalse(TEXT("领取后解除保护"), AGHFieldStation::InUse(*World,MAX_int32-1));
+    J.Order.Stage = EGHOrder::Running;
+    Job->Production.Commit(*Job);
     // 安装平台已不存在，设施轮询前到达完工时间。旧计时器重入也只能退料一次。
-    Job->FinishOrder();
-    Job->FinishOrder();
-    TestTrue(TEXT("加工中失去平台仅退原料"), J.Order == EGHOrder::Refund &&
-        !J.Mill && !Job->bAtMill && J.OrderId == 7 && J.Revision == 2 &&
-        J.OrderFacilityId == 8091 && J.Consumed(Wood) == 1 && J.Consumed(Metal) == 1);
+    Job->Production.Finish(*Job);
+    Job->Production.Finish(*Job);
+    TestTrue(TEXT("加工中失去平台仅退原料"), J.Order.Stage == EGHOrder::Refund &&
+        !J.Mill && !AGHFieldStation::InUse(*World,MAX_int32-1) && J.Order.Id == 7 && J.Revision == 2 &&
+        J.Order.FacilityId == 8091 && J.Order.Consumed(Wood) == 1 && J.Order.Consumed(Metal) == 1);
     FGHInventorySnapshot Bag;
     Bag.Bag.Init(0, ResourceCount);
     Bag.Chest.Init(0, ResourceCount);
@@ -58,26 +79,42 @@ bool FGHOrderLossTest::RunTest(const FString&)
     Bag.Bag[Metal] = 2;
     Bag.Layout.Initialize(Bag.Bag);
     Bag.Revision = 1;
+    const auto RefusedIntact = [&]()
+    {
+        const auto Old = Bag;
+        return GH::Journey::CollectOrder(J.Order, Bag) == EGHResult::NoRoom && Bag.Bag == Old.Bag &&
+            Bag.Revision == Old.Revision && Bag.Layout.Version == Old.Layout.Version &&
+            Bag.Layout.NextInstance == Old.Layout.NextInstance && Bag.Layout.Slots == Old.Layout.Slots;
+    };
     const auto Before = Bag;
-    TestTrue(TEXT("金属装不下时不提前退木材，工单可重领"),
-        GH::Journey::CollectOrder(J, Bag) == EGHResult::NoRoom && Bag.Bag == Before.Bag &&
-        Bag.Revision == Before.Revision && Bag.Layout.Version == Before.Layout.Version && J.Order == EGHOrder::Refund);
+    TestTrue(TEXT("金属装不下时不提前退木材，工单可重领"), RefusedIntact() && J.Order.Stage == EGHOrder::Refund);
     Bag.MaterialLimit = 3;
     TestTrue(TEXT("腾出空间后一次退齐原料，不发成品"),
-        GH::Journey::CollectOrder(J, Bag) == EGHResult::Success && Bag.Revision == 2 &&
+        GH::Journey::CollectOrder(J.Order, Bag) == EGHResult::Success && Bag.Revision == 2 &&
         Bag.Quantity(Wood) == 1 && Bag.Quantity(Metal) == 3 && Bag.Quantity(Brick) == 0);
-    J.OrderId = 8;
+    J.Order.Id = 8;
     J.Mill = Mill;
-    Job->bAtMill = true;
-    J.Order = EGHOrder::Ready;
+    J.Order.Stage = EGHOrder::Running;
+    Job->Production.Commit(*Job);
+    Job->Production.SetOperating(*Job, false);
+    J.Order.Stage = EGHOrder::Ready;
     // 已完工时由设施真实轮询发现支撑丢失。随后到达的旧完成回调不能覆盖工单。
     Mill->Tick(.1f);
-    Job->FinishOrder();
-    TestTrue(TEXT("完工后保留原工单和成品"), J.Order == EGHOrder::Ready && J.OrderId == 8 &&
-        !J.Mill && !Job->bAtMill && !IsValid(Mill) && J.Produced(Brick) == 2 && J.Revision == 3);
+    Job->Production.Finish(*Job);
+    TestTrue(TEXT("完工后保留原工单和成品"), J.Order.Stage == EGHOrder::Ready && J.Order.Id == 8 &&
+        !J.Mill && !AGHFieldStation::InUse(*World,MAX_int32-1) && !IsValid(Mill) && J.Order.Produced(Brick) == 2 && J.Revision == 3);
     Bag = Before;
+    FAmounts Delta{};
+    Delta[Brick] = 1;
+    if (!TestTrue(TEXT("失厂后成品容量不足，保留整单"), Bag.PlanMaterials(Delta) == EChange::Success &&
+        RefusedIntact() && J.Order.Stage == EGHOrder::Ready && J.Order.Produced(Brick) == 2)) return false;
+    Delta[Brick] = -1;
+    if (!TestTrue(TEXT("移走已有砖块腾出容量"), Bag.PlanMaterials(Delta) == EChange::Success)) return false;
+    const int32 Revision = Bag.Revision;
+    const int32 Version = Bag.Layout.Version;
     TestTrue(TEXT("完工后失厂只按快照发成品，不退原料"),
-        GH::Journey::CollectOrder(J, Bag) == EGHResult::Success && Bag.Revision == 2 &&
+        GH::Journey::CollectOrder(J.Order, Bag) == EGHResult::Success && Bag.Revision == Revision + 1 &&
+        Bag.Layout.Version == Version + 1 &&
         Bag.Quantity(Brick) == 2 && Bag.Quantity(Wood) == 0 && Bag.Quantity(Metal) == 2);
     return true;
 }

@@ -34,23 +34,26 @@ class JourneyResultsTest(unittest.TestCase):
         for player in (1, 2):
             first, win = int(player == 1), int(player == 2)
             self.write(f"Client{player}", f"NetworkUnifiedRace OK player={player} first={first} won={win} "
-                       f"revision=2 parts=2 cubes={win} replay=1 tamper=1 stale=1 recovered={1-first} inventory_stale=1 blocked=1 range=1"
+                       f"revision=2 parts=2 cubes={win} replay=1 tamper=1 stale=1 recovered={1-first} inventory_stale=1 hit_stale=1 range=1"
                        + ("\nNetworkUnifiedRace rejected category=1 layout=1 rev=0 unchanged=1" if first else "")
                        + (f"\nNetworkUnifiedRace expired player={player} op=1 retained=63 evicted=64 revision=2" if win else ""))
-            for op, status, part, replay in ((1, 0 if win else 9, win*2, 0), (1, 0 if win else 9, win*2, 1),
-                                             (1, 10, 0, 1), (2, 9, 0, 0)):
+            race = 4 if first else 1
+            for op, status, part, replay in ((race, 0 if win else 9, win*2, 0), (race+1, 9, 0, 0),
+                                             (race, 0 if win else 9, win*2, 1), (race, 10, 0, 1)):
                 lines.append(f"GalaxyHaven building decision player=p{player} op={op} target=1 kind=1 "
                              f"expected=1 terrain=0 result={status} id={part} rev=2 replay={replay}")
-            for op, status in enumerate((9, 3, 2), 3):
-                lines.append(f"GalaxyHaven building decision player=p{player} op={op} target=2 kind=1 "
+            for op, (target, status) in enumerate(((2, 9), (2, 9), (0, 2)), race+2):
+                lines.append(f"GalaxyHaven building decision player=p{player} op={op} target={target} kind=1 "
                              f"expected=2 terrain=0 result={status} id=0 rev=2 replay=0")
         for rows, expected in ((lines, True), (lines[1:], False), (lines+[lines[0]], False),
+                               (lines[:-1]+[lines[-1].replace("target=0", "target=2")], False),
+                               (lines[:-2]+[lines[-2].replace("result=9", "result=3"), lines[-1]], False),
                                (lines[:6]+lines[7:], False), (lines[:1]+lines[2:], False)):
             self.write("Server", "\n".join(rows))
             self.assertEqual(verify_race(self.session), expected)
         self.write("Server", "\n".join(lines))
         self.write("Client1", "NetworkUnifiedRace OK player=1 first=1 won=0 revision=2 parts=2 cubes=1 "
-                   "replay=1 tamper=1 stale=1 recovered=0 inventory_stale=1 blocked=1 range=1")
+                   "replay=1 tamper=1 stale=1 recovered=0 inventory_stale=1 hit_stale=1 range=1")
         self.assertFalse(verify_race(self.session))
 
     def test_roles_and_surface_must_both_match(self):

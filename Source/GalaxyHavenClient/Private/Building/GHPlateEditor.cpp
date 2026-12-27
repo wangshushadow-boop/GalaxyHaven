@@ -5,7 +5,6 @@
 #include "Galaxy/GHChartStyle.h"
 #include "Inventory/SGHHotbar.h"
 #include "Misc/Crc.h"
-#include "Planet/SGHPlanetView.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -55,7 +54,7 @@ namespace GH::Building
         {
             const auto Adjust = PlateButton(BuildText::Label(TEXT("调整"),TEXT("Adjust")),[this]{ return EditPlate(); });
             Adjust->SetVisibility(TAttribute<EVisibility>::CreateLambda([this]{ return Quick() ? EVisibility::Visible : EVisibility::Collapsed; }));
-            Adjust->SetEnabled(TAttribute<bool>::CreateLambda([this]{ return !Operation && !Registering && !View->Placements.Pending(); }));
+            Adjust->SetEnabled(TAttribute<bool>::CreateLambda([this]{ return Session.CanRegister(*Placements); }));
             Row->AddSlot().AutoWidth().VAlign(VAlign_Center)
             [Adjust];
         }
@@ -64,7 +63,7 @@ namespace GH::Building
 
     FReply SBlueprintPanel::EditPlate()
     {
-        if (!Quick() || !HeldPlate.Rows || bPressed || VolumeBase || Operation || Registering || View->Placements.Pending())
+        if (!Quick() || !HeldPlate.Rows || Held() || Session.Volume() || !Session.CanRegister(*Placements))
             return FReply::Handled();
         DraftPlate = HeldPlate;
         Entries = Library.List();
@@ -113,7 +112,7 @@ namespace GH::Building
             if (Library.Save(Entry,Unique,*Draft,Notice))
             {
                 Entries.Add(MoveTemp(Entry));
-                View->Hotbar->ReloadDesigns(Entries);
+                Hotbar->Model().ReloadDesigns(Entries);
                 Notice = FText::Format(Label(TEXT("已保存「{0}」"),TEXT("Saved {0}")),FText::FromString(Unique)).ToString();
                 Refresh();
             }
@@ -124,19 +123,13 @@ namespace GH::Building
         {
             if (Mode != EMode::Plate) return FReply::Handled();
             if (HeldPlate.Rows == DraftPlate.Rows && HeldPlate.bVertical == DraftPlate.bVertical) return Back();
-            // PrepareDesign 默认初始化新组合的朝向。原地调整保留当前旋转、镜像及对齐设置。
-            const auto Previous = Alignment;
-            const bool bMirrored = bMirror;
-            if (!PrepareDesign(*Draft,Caption))
+            if (!PrepareDesign(*Draft,Caption,EPrepare::AdjustPlate))
             {
                 Notice = Label(TEXT("暂时无法更新组合，请稍后重试"),TEXT("Cannot update the set yet. Try again shortly.")).ToString();
                 return FReply::Handled();
             }
-            Alignment = Previous;
-            bMirror = bMirrored;
             HeldPlate = DraftPlate;
-            View->Hotbar->SetActiveDesign({});
-            return Switch(EMode::Place);
+            return Equip();
         },true);
         return SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight()

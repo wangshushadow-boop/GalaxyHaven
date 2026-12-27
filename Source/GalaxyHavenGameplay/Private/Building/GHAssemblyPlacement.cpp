@@ -18,7 +18,7 @@ namespace GH::Building::Blueprint
             if (!Anchor.Fixed() || !Anchor.Owns(Box)) return EPlacement::Stale;
             R.TargetId = Anchor.Id;
         }
-        const FQuat Spin = Module::Orientation(Module::EncodeRotation(R.Turns))*R.Twist;
+        const FQuat Spin = Module::PlacementRotation(R.Turns,R.Twist);
         const auto Frame = Box ? Anchor.Floor.GetRotation() : Module::GravityFrame(Hit.ImpactPoint);
         const auto Normal = Frame.UnrotateVector(Hit.ImpactNormal);
         int32 Pivot = 0;
@@ -45,7 +45,7 @@ namespace GH::Building::Blueprint
         }
         else
         {
-            const auto Seat = Module::Ground(Hit,0,Reference,Reference.Twist,R.bFreeAlign);
+            const auto Seat = Module::Ground(Hit,0,Reference,Reference.Twist);
             if (Seat!=EPlacement::Ready) return Seat;
             if (!R.bFreeAlign) Module::AlignGround(Scene,Reference,&Hit,Grid);
             Module::OffsetOnSurface(Reference,R.FaceOffset);

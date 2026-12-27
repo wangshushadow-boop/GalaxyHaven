@@ -1,0 +1,142 @@
+#include "Combat/GHRangedComponent.h"
+#include "Combat/GHArrow.h"
+#include "Combat/GHRangedWeapons.h"
+#include "Debug/GHDebug.h"
+#include "Engine/World.h"
+#include "GameFramework/Controller.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Net/UnrealNetwork.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "TimerManager.h"
+#include <gametools/combat/magazine.hpp>
+
+UGHRangedComponent::UGHRangedComponent()
+{
+    SetIsReplicatedByDefault(true);
+    bWantsInitializeComponent = true;
+}
+
+void UGHRangedComponent::InitializeComponent()
+{
+    Super::InitializeComponent();
+    auto& Hands = Character().Hands();
+    Hands.Equipped.BindUObject(this, &UGHRangedComponent::Equipped);
+    Hands.UseStopped.BindUObject(this, &UGHRangedComponent::StopUse);
+}
+
+void UGHRangedComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(UGHRangedComponent, Shots);
+    DOREPLIFETIME_CONDITION(UGHRangedComponent, Spent, COND_OwnerOnly);
+    DOREPLIFETIME_CONDITION(UGHRangedComponent, Bow, COND_SimulatedOnly);
+    DOREPLIFETIME_CONDITION(UGHRangedComponent, Firearm, COND_SimulatedOnly);
+}
+
+AGHPlanetCharacter& UGHRangedComponent::Character() const
+{
+    return *CastChecked<AGHPlanetCharacter>(GetOwner());
+}
+
+UGHInventoryComponent* UGHRangedComponent::Inventory() const
+{
+    auto* Controller = Character().GetController();
+    return Controller ? Controller->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+}
+
+const GH::Pack::FRangedProfile* UGHRangedComponent::RangedProfile() const
+{
+    return GH::Pack::FindRanged(GH::Pack::EEntry(Character().Hands().HeldEntry()));
+}
+
+FVector UGHRangedComponent::ShotOrigin() const
+{
+    return ShotOrigin(RangedProfile());
+}
+
+FVector UGHRangedComponent::ShotOrigin(const GH::Pack::FRangedProfile* Profile) const
+{
+    const double Height = DrawingBow() ? BowRules.Height : Profile ? GH::Debug::Read(GetWorld(),Profile->HeightCm) : 0.;
+    return GetOwner()->GetActorLocation()+GetOwner()->GetActorUpVector()*Height;
+}
+
+FVector UGHRangedComponent::SightDirection(FVector Eye, FVector Aim, AGHBeast** OutHit, FVector* OutPoint) const
+{
+    const auto& Pawn = Character();
+    const auto* Profile = RangedProfile();
+    if (!Profile)
+    {
+        if (OutHit) *OutHit = nullptr;
+        if (OutPoint) *OutPoint = Eye;
+        return FVector::ZeroVector;
+    }
+    const FVector Origin = ShotOrigin(Profile);
+    const double Range = DrawingBow() ? BowRules.Range : GH::Debug::Read(GetWorld(),Profile->RangeCm);
+    const double Radius = DrawingBow() ? BowRules.Radius : GH::Debug::Read(GetWorld(),Profile->RadiusCm);
+    // 镜头可能在玩家背后数米，从与发射点齐平的准星射线开始，排除身后目标。
+    const FVector Start = Eye + Aim*FMath::Max(0.,(Origin-Eye).Dot(Aim));
+    double Distance;
+    // 保留准星射线上的入点，瞄到边缘也不吸附到兽心。再从发射点复查近身遮挡。
+    GH::Archery::Trace(Pawn,Start,Aim,Range,Radius,Distance);
+    const FVector Point = Start + Aim*Distance;
+    if (OutPoint) *OutPoint = Point;
+    const FVector Direction = (Point-Origin).GetSafeNormal(UE_SMALL_NUMBER,Aim);
+    if (OutHit) *OutHit = GH::Archery::Trace(Pawn,Origin,Direction,Range,Radius,Distance);
+    return Direction;
+}
+
+bool UGHRangedComponent::AllowsShot(FVector Direction, const GH::Pack::FRangedProfile* Profile) const
+{
+    if (Direction.ContainsNaN() || !Direction.IsNormalized()) return false;
+    const auto& Pawn = Character();
+    // 步行中可以侧移、倒退，按同步的视角朝向复核，不能直接向镜头后方发射。
+    const FVector Up = Pawn.GetActorUpVector();
+    FVector Front = FVector::VectorPlaneProject(Pawn.GetControlRotation().Vector(),Up).GetSafeNormal();
+    if (Front.IsNearlyZero()) Front = FVector::VectorPlaneProject(Pawn.GetActorForwardVector(),Up).GetSafeNormal();
+    return Profile && !Front.IsNearlyZero() && Direction.Dot(Front) >=
+        -FMath::Sin(FMath::DegreesToRadians(GH::Debug::Read(GetWorld(),Profile->BackToleranceDeg)));
+}
+
+void UGHRangedComponent::Reload()
+{
+    const auto Item = Character().HeldItem();
+    if (Item == EGHHeldItem::Firearm) return UseFirearm(FVector::ForwardVector, true);
+    if (Item != EGHHeldItem::Bow || !Character().IsLocallyControlled()) return;
+    if (DrawingBow()) return NotifyBow(INVTEXT("拉弓时无法制箭"));
+    if (const auto* Bag = Inventory()) ServerMakeArrows(Bag->GetSnapshot().Revision);
+}
+
+void UGHRangedComponent::Equipped(const UGHInventoryComponent& Bag)
+{
+    if (Character().HeldItem() == EGHHeldItem::Firearm)
+        QueueAutoReload(ReadMagazine(RangedProfile(), &Bag));
+}
+
+void UGHRangedComponent::StopUse()
+{
+    if (!GH::Planet::IsRanged(Character().HeldItem())) return;
+    CancelBow();
+    ReleasedAt = -1.;
+    LocalStart = -1.;
+    // 旁观者只停止本地播放。保留服务器的完整姿态，后续增量可能只更新了起始时间。
+    if (GetOwner()->GetLocalRole() == ROLE_SimulatedProxy) return;
+    Firearm = {};
+    if (GetOwner()->HasAuthority()) GetWorld()->GetTimerManager().ClearTimer(ReloadTimer);
+}
+
+bool UGHRangedComponent::GetUse(float& Phase, FVector& Target) const
+{
+    if (Character().HeldItem() == EGHHeldItem::Bow)
+    {
+        if (ReleasedAt < 0. || DrawingBow()) return false;
+        Phase = float((FPlatformTime::Seconds() - ReleasedAt) * 1000. / GH::Debug::Read(GetWorld(), EGHParam::BowRecoveryMs));
+        Target = ShotOrigin() + Bow.Direction * 100.;
+        return Phase >= 0.f && Phase < 1.f;
+    }
+    if (LocalStart < 0. || Firearm.Entry != Character().Hands().HeldEntry()) return false;
+    const double Elapsed = GetWorld()->GetTimeSeconds() - LocalStart;
+    if (Elapsed < 0. || Elapsed >= Firearm.Duration) return false;
+    Phase = float(Elapsed / Firearm.Duration);
+    Target = Firearm.Target;
+    return true;
+}

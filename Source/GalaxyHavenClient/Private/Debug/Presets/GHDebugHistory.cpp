@@ -13,13 +13,13 @@ TSharedRef<SWidget> SGHDebugPanel::HistoryBar()
             + SHorizontalBox::Slot().AutoWidth()
             [
                 SNew(SButton).Text(INVTEXT("撤销")).ToolTipText(INVTEXT("撤销最近一组参数，玩法结果不会倒退"))
-                .IsEnabled_Lambda([this]{ return !Request && Draft.IsEmpty() && Past.Num()>0; })
+                .IsEnabled_Lambda([this]{ return !Request && Pending.IsEmpty() && Past.Num()>0; })
                 .OnClicked_Lambda([this]{ Undo(); return FReply::Handled(); })
             ]
             + SHorizontalBox::Slot().AutoWidth().Padding(4,0,14,0)
             [
                 SNew(SButton).Text(INVTEXT("重做"))
-                .IsEnabled_Lambda([this]{ return !Request && Draft.IsEmpty() && Future.Num()>0; })
+                .IsEnabled_Lambda([this]{ return !Request && Pending.IsEmpty() && Future.Num()>0; })
                 .OnClicked_Lambda([this]{ Undo(true); return FReply::Handled(); })
             ]
             + SHorizontalBox::Slot().AutoWidth()
@@ -78,7 +78,8 @@ EActiveTimerReturnType SGHDebugPanel::FlushDrag(double, float)
 void SGHDebugPanel::Remember(const FGHDebugReply& Reply)
 {
     using namespace GH::Debug;
-    for (const auto& C : Draft)
+    const auto& Batch = Pending[0];
+    for (const auto& C : Batch.Changes)
     {
         const auto Key = Def(C.Id()).Key;
         Recent.Remove(Key);
@@ -89,21 +90,20 @@ void SGHDebugPanel::Remember(const FGHDebugReply& Reply)
     // 同一条本地历史链才跟随版本推进。外部写入后的旧记录仍按原基版拒绝。
     for (auto* Stack : {&Past,&Future})
         for (auto& Item : *Stack)
-            if (Item.Base==Base && !FCString::Strcmp(Def(Item.Changes[0].Id()).Domain,Def(Draft[0].Id()).Domain))
+            if (Item.Base == Batch.Base && Def(Item.Changes[0].Id()).SameDomain(Def(Batch.Changes[0].Id())))
                 Item.Base=Reply.Revision;
-    if (HistoryAction)
+    if (EditSource == EEditSource::Undo || EditSource == EEditSource::Redo)
     {
-        auto& From = HistoryAction<0 ? Past : Future;
-        auto& To = HistoryAction<0 ? Future : Past;
-        From.Pop();
-        To.Add(Before);
+        const bool bUndo = EditSource == EEditSource::Undo;
+        (bUndo ? Past : Future).Pop();
+        (bUndo ? Future : Past).Add(MoveTemp(Before));
         return;
     }
     Future.Reset();
-    const bool bGesture = Draft.Num()==1 && Drag==Draft[0].Id();
+    const bool bGesture = Batch.Changes.Num()==1 && Drag==Batch.Changes[0].Id();
     if (bGesture && bMerged && !Past.IsEmpty() && Past.Last().Base==Reply.Revision &&
         Past.Last().Changes[0].Id()==Drag) return;
-    Past.Add(Before);
+    Past.Add(MoveTemp(Before));
     if (Past.Num()>100) Past.RemoveAt(0);
     bMerged = bGesture;
 }
@@ -111,7 +111,7 @@ void SGHDebugPanel::Remember(const FGHDebugReply& Reply)
 bool SGHDebugPanel::CanPrepare()
 {
     if (!Tuning.IsValid() || !Component.IsValid()) { Error = TEXT("已断开"); return false; }
-    if (Request || !Draft.IsEmpty() || !InvalidInputs.IsEmpty() || Latest.IsSet())
+    if (Request || !Pending.IsEmpty() || !InvalidInputs.IsEmpty() || Latest.IsSet())
     {
         Error = TEXT("请等待回执或修正无效修改");
         return false;
@@ -126,11 +126,9 @@ void SGHDebugPanel::Undo(bool bRedo)
     const auto& Stack = bRedo ? Future : Past;
     if (Stack.IsEmpty()) return;
     Report.Reset();
-    Before = Stack.Last();
-    Draft = Before.Changes;
-    Base = Before.Base;
-    HistoryAction = bRedo ? 1 : -1;
-    if (!GH::Debug::Presets::Validate({Before},*Tuning.Get(),Component->CanWrite(),Error))
+    Pending.Add(Stack.Last());
+    EditSource = bRedo ? EEditSource::Redo : EEditSource::Undo;
+    if (!GH::Debug::Presets::Validate(Pending,*Tuning.Get(),Component->CanWrite(),Error))
     {
         RefreshPreview();
         return;
@@ -140,22 +138,7 @@ void SGHDebugPanel::Undo(bool bRedo)
 
 void SGHDebugPanel::RefreshPreview()
 {
-    using namespace GH::Debug::Presets;
-    if (!Prepared.IsEmpty()) Preview=Describe(Prepared,*Tuning.Get());
-    else if (!Draft.IsEmpty())
-    {
-        FGHDebugBatch Group;
-        Group.Base=Base;
-        Group.Changes=Draft;
-        Preview=Describe({Group},*Tuning.Get());
-    }
-}
-
-void SGHDebugPanel::SelectGroup()
-{
-    Draft = Prepared[0].Changes;
-    Base = Prepared[0].Base;
-    RefreshPreview();
+    Preview = GH::Debug::Presets::Describe(Pending,*Tuning.Get());
 }
 
 void SGHDebugPanel::ResetGroup()
@@ -165,19 +148,14 @@ void SGHDebugPanel::ResetGroup()
     Report.Reset();
     for (const auto& D : Definitions())
     {
-        if (Tuning->Get(D.Id) == Tuning->SavedDefault(D.Id) || (!D.Local() && !Component->CanWrite())) continue;
-        if (!Matches(D)) continue;
-        auto* Group = Prepared.FindByPredicate([&](const FGHDebugBatch& Item)
-        { return Presets::SameGroup(Item.Changes[0].Id(),D.Id); });
-        if (!Group)
-        {
-            Group = &Prepared.AddDefaulted_GetRef();
-            Group->Base = Tuning->Revision(D.Id);
-        }
-        Group->Changes.Emplace(D.Id,Tuning->SavedDefault(D.Id),Tuning->SavedDefault(D.Id)==Tuning->Baseline(D.Id));
+        const double Saved = Tuning->SavedDefault(D.Id);
+        if (Tuning->Get(D.Id) == Saved || (!D.Local() && !Component->CanWrite()) || !Matches(D)) continue;
+        auto& Group = Presets::GroupFor(Pending,*Tuning.Get(),D.Id);
+        Group.Changes.Emplace(D.Id,Saved,Saved == Tuning->Baseline(D.Id));
     }
-    if (Prepared.IsEmpty()) { Message=TEXT("当前筛选下没有可恢复的覆盖"); return; }
-    SelectGroup();
+    if (Pending.IsEmpty()) { Message=TEXT("当前筛选下没有可恢复的覆盖"); return; }
+    EditSource = EEditSource::Preset;
+    RefreshPreview();
     Apply();
 }
 
@@ -190,13 +168,14 @@ FString SGHDebugPanel::Export(const FString& Name) const
 bool SGHDebugPanel::Import(const FString& Json)
 {
     if (!CanPrepare()) return false;
-    if (!GH::Debug::Presets::Decode(Json,*Tuning.Get(),Component->CanWrite(),Prepared,Error)) return false;
+    if (!GH::Debug::Presets::Decode(Json,*Tuning.Get(),Component->CanWrite(),Pending,Error)) return false;
     Report.Reset();
-    for (auto& Group : Prepared)
+    for (auto& Group : Pending)
         Group.Changes.RemoveAll([this](const FGHDebugChange& C){ return C.Value == Tuning->Get(C.Id()); });
-    Prepared.RemoveAll([](const FGHDebugBatch& Item){ return Item.Changes.IsEmpty(); });
-    if (Prepared.IsEmpty()) { Message=TEXT("预设与当前生效值一致"); return true; }
-    SelectGroup();
-    Message=FString::Printf(TEXT("已预检 %d 组。每组分别提交和撤销。"),Prepared.Num());
+    Pending.RemoveAll([](const FGHDebugBatch& Item){ return Item.Changes.IsEmpty(); });
+    if (Pending.IsEmpty()) { Message=TEXT("预设与当前生效值一致"); return true; }
+    EditSource = EEditSource::Preset;
+    RefreshPreview();
+    Message=FString::Printf(TEXT("已预检 %d 组。每组分别提交和撤销。"),Pending.Num());
     return true;
 }

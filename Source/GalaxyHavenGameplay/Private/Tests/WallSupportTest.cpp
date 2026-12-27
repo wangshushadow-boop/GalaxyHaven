@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHPartShape.h"
 #include "Misc/AutomationTest.h"
+#include "Tests/GHSupportTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHWallSupportTest, "GalaxyHaven.GameTools.WallSupport",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
@@ -26,8 +27,10 @@ bool FGHWallSupportTest::RunTest(const FString&)
         P.Rotation = Rotation;
         return P;
     };
-    TArray<FPiece> WallFrame{Make(1,0,10,2,200.),Make(2,-40,70,0,100.),Make(3,40,70,0,100.),
-        Make(4,0,130,2,200.),Make(5,0,60,2,60.)};
+    // 两米横杆的侧面格心对准两柱，短横档对准截短后仍保留的柱侧格心。
+    TArray<FPiece> WallFrame{Make(1,10,10,2,200.),Make(2,-40,70,0,100.),Make(3,40,70,0,100.),
+        Make(4,10,130,2,200.),Make(5,0,50,2,60.)};
+    WallFrame[0].Contacts = 1;
     TArray<int32> Changed;
     if (!TestTrue(TEXT("五根方材构成窗框，截出的横档同时连接两侧"),
         RebuildContacts(WallFrame,{1,2,3,4,5},Changed,true) && WallFrame[4].SupportCount() == 2 &&

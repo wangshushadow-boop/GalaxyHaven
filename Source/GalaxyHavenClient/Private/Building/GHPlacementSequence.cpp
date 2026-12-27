@@ -1,0 +1,31 @@
+#include "Building/GHPlacementSequence.h"
+#include "Debug/GHDebug.h"
+#include "Engine/World.h"
+#include "Galaxy/GHGalaxyGameState.h"
+#include "GameFramework/PlayerController.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Planet/GHPlanetCharacter.h"
+
+using namespace GH::Building;
+
+int32 FPlacementSequence::Submit(AGHPlanetCharacter& Pawn, const FGHBuildRequest& Request)
+{
+    if (Pending()) return 0;
+    const int32 Operation = Pawn.Construction().SubmitBuild(Request);
+    if (Operation)
+        Await(Operation, FPlatformTime::Seconds() + GH::Debug::Read(Pawn.GetWorld(), EGHParam::BuildReply), &Pawn);
+    return Operation;
+}
+
+void FPlacementSequence::Update(AGHPlanetCharacter& Pawn, APlayerController* Player)
+{
+    if (!Pending()) return;
+    const auto* State = Pawn.GetWorld()->GetGameState<AGHGalaxyGameState>();
+    const auto* Bag = Player ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+    const int32 SceneRevision = State && State->Structures().IsReady() ? State->Structures().Revision() : INDEX_NONE;
+    const int32 InventoryRevision = Bag ? Bag->GetSnapshot().Revision : INDEX_NONE;
+    const auto* Current = Player && Player->GetPawn() == &Pawn ? &Pawn : nullptr;
+    auto& Component = Pawn.Construction();
+    if (Poll(Component.GetBuildReply(), SceneRevision, InventoryRevision, FPlatformTime::Seconds(), Current))
+        Component.ServerQueryBuild(Pending());
+}

@@ -157,7 +157,7 @@ bool UGHActions::Release(int32 Id, int32 Encounter, AGHBeast* Beast)
         if (Plan == EMeleePlan::Queue)
         {
             const auto Frame = Shot.Queue();
-            Queued = {Shot.Rules, int32(Shot.HeldMs), Encounter, Beast};
+            Queued = {Shot.Rules, Shot.Before.PressedMs, Shot.HeldMs, Shot.Plan.ready_ms, Encounter, Beast};
             Publish(Frame);
             return true;
         }
@@ -213,27 +213,21 @@ void UGHActions::AdvanceMeleeInputs(int64 Time)
     {
         auto* Beast = Queued.Beast.Get();
         if (Time >= Frame.ExpiresMs || Live(Beast, Queued.Rules) != Queued.Encounter ||
-            ChargeReplacesQueue(Frame, Time)) DropQueue(Frame);
-        else if (TryQueuedMelee(Pawn, Frame, Beast, Time)) return;
+            IsCharging(Frame, Time)) DropQueue(Frame);
+        else if (Time >= Queued.ReadyMs && TryQueuedMelee(Pawn, Frame, Beast, Time)) return;
     }
     if (Frame.PressId != Authoritative.PressId || Frame.QueuedId != Authoritative.QueuedId)
         Publish(Frame);
 }
 
-FGHActionFrame UGHActions::QueuedPress(int64 Time) const
-{
-    // 用松手时的实际按压时长复原本次输入。后一次按压和排队等待都不能改变分档。
-    auto Frame = Authoritative;
-    Frame.PressId = Frame.QueuedId;
-    Frame.PressedMs = Time - Queued.HeldMs;
-    Frame.Timing = Queued.Rules.Timing;
-    return Frame;
-}
-
 bool UGHActions::TryQueuedMelee(const AGHPlanetCharacter& Pawn, FGHActionFrame& Frame, AGHBeast* Beast, int64 Time)
 {
-    const auto Before = QueuedPress(Time);
-    const FMeleeRelease Shot{Before, Queued.Rules, Time};
+    // 排队只能推迟出手，不能把上一刀之前的按压变成出手后的续招输入。
+    auto Before = Frame;
+    Before.PressId = Frame.QueuedId;
+    Before.PressedMs = Queued.PressedMs;
+    Before.Timing = Queued.Rules.Timing;
+    const FMeleeRelease Shot{Before, Queued.Rules, Time, Queued.HeldMs};
     if (PlanMelee(Shot) != EMeleePlan::Start) return false;
 
     // 出招窗口开放后才验距离，已消费的松键不会等目标回到范围再补发。

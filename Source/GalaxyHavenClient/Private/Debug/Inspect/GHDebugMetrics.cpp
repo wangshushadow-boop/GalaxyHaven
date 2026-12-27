@@ -66,10 +66,7 @@ public:
     {
         Current=View;
         const auto& Move=Current.Frame;
-        bCombo=Move.Combo>0 && Move.Combo<GH::Melee::LightSteps(Move.bSword) && Move.ComboCloseMs>Current.AgeMs &&
-            (Move.Motion==EGHMotion::Strike || Move.Motion==EGHMotion::Heavy ||
-                (Move.Motion==EGHMotion::Idle && View.HeldMs<0));
-        const bool bShow=bCombo || Move.Motion==EGHMotion::Strike || Move.Motion==EGHMotion::Heavy ||
+        const bool bShow=Current.bComboWindow || Move.Motion==EGHMotion::Strike || Move.Motion==EGHMotion::Heavy ||
             Move.Motion==EGHMotion::Guard || Move.Motion==EGHMotion::MultiHit;
         SetVisibility(bShow ? EVisibility::HitTestInvisible : EVisibility::Collapsed);
         Invalidate(EInvalidateWidgetReason::Paint);
@@ -79,7 +76,7 @@ public:
         int32 LayerId,const FWidgetStyle&,bool) const override
     {
         const auto& M=Current.Frame;
-        const float Span=float(bCombo ? FMath::Max(M.DurationMs,M.ComboCloseMs) : M.DurationMs);
+        const float Span=float(Current.bComboWindow ? FMath::Max(M.DurationMs,M.ComboCloseMs) : M.DurationMs);
         if (Span<=0) return LayerId;
         const float Width=float(Area.GetLocalSize().X);
         const auto Line=[&](float A,float B,float H,float Y,FLinearColor Colour,float Thickness)
@@ -91,7 +88,7 @@ public:
                 ESlateDrawEffect::None,Colour,true,Thickness);
         };
         Line(0,M.DurationMs,18,18,FLinearColor(.22f,.28f,.34f),22.f);
-        if (bCombo) Line(M.ComboOpenMs,M.ComboCloseMs,13,13,FLinearColor(.13f,.86f,.72f),7.f);
+        if (Current.bComboWindow) Line(M.ComboOpenMs,M.ComboCloseMs,13,13,FLinearColor(.13f,.86f,.72f),7.f);
         if (M.EvadeFromMs>0) Line(M.EvadeFromMs,M.DurationMs,24,24,FLinearColor(.22f,.6f,1.f),7.f);
         const FLinearColor Contact(1.f,.64f,.18f);
         if (M.EndMs>M.BeginMs) Line(M.BeginMs,M.EndMs,13,13,Contact,7.f);
@@ -107,7 +104,6 @@ public:
 
 private:
     FGHActionView Current;
-    bool bCombo=false;
 };
 
 namespace GH::Debug
@@ -251,10 +247,10 @@ void SGHDebugInspect::DescribePose(const UGHDebugTuning& Store)
         Details+=Trace.Clip==TEXT("ProceduralCombat") ? TEXT("   出拳幅度生效") : TEXT("   序列不使用程序出拳幅度");
     if (Trace.Clip==TEXT("LongBow") && Selected.IsValid())
     {
-        const auto& Hands=Selected->Hands();
-        const TCHAR* Phase=Hands.DrawingBow() ? TEXT("拉弓") : PoseInput.bUsing ? TEXT("松弦") : TEXT("持弓");
+        const auto& Ranged=Selected->Ranged();
+        const TCHAR* Phase=Ranged.DrawingBow() ? TEXT("拉弓") : PoseInput.bUsing ? TEXT("松弦") : TEXT("持弓");
         Details+=FString::Printf(TEXT("\n长弓   %s   请求 #%d   已射 %d   拉弦 %.1f cm   瞄准跟随 %.1f /s"),
-            Phase,Hands.BowRequest(),Hands.BowShots(),Store.Get(P::BowPull),Store.Get(P::BowAimInterp));
+            Phase,Ranged.BowRequest(),Ranged.BowShots(),Store.Get(P::BowPull),Store.Get(P::BowAimInterp));
     }
     if (Trace.Plan.Base==EBase::Roll)
         Details+=Trace.Clip==TEXT("Roll") ? TEXT("   序列不使用程序闪避混入") : TEXT("   程序闪避混入生效");
@@ -278,7 +274,7 @@ void SGHDebugInspect::DescribePose(const UGHDebugTuning& Store)
     if (ActionPlot->GetVisibility().IsVisible())
     {
         Details+=FString::Printf(TEXT("\n白线当前 %lld ms    灰色动作时长 %d ms"),View.AgeMs,M.DurationMs);
-        if (M.Combo>0 && M.Combo<GH::Melee::LightSteps(M.bSword) && M.ComboCloseMs>0)
+        if (View.bComboWindow)
             Details+=FString::Printf(TEXT("    绿色接段 [%d, %d) ms"),M.ComboOpenMs,M.ComboCloseMs);
         if (M.EvadeFromMs>0) Details+=FString::Printf(TEXT("    蓝色闪避起点 %d ms"),M.EvadeFromMs);
     }
@@ -374,7 +370,7 @@ void SGHDebugInspect::Draw(AGHPlanetCharacter& Pawn)
         Details+=FString::Printf(TEXT("\n本机选位辅助构件  #%d"),Guide);
     }
     TArray<const GH::Building::FPiece*,TInlineAllocator<48>> Nearby;
-    for (const auto& Piece : State->GetHomePieces())
+    for (const auto& Piece : State->Structures().Pieces())
     {
         if (!Piece.Fixed()) continue;
         if (bSnap && Piece.Id==Guide) Line(Candidate,Piece.Pose().GetLocation(),Teal);

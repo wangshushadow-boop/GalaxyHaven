@@ -2,10 +2,9 @@
 #include "Building/GHBuildText.h"
 #include "Inventory/GHInventoryPanel.h"
 #include "Engine/LocalPlayer.h"
-#include "Inventory/GHHandSlots.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Inventory/SGHFieldPack.h"
-#include "Inventory/SGHHotbar.h"
+#include "Inventory/GHHotbar.h"
 #include "Inventory/SGHSuitPreview.h"
 #include "Galaxy/SGHMovableWindow.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -16,7 +15,6 @@
 #include "Inventory/SGHItemArt.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Galaxy/GHChartStyle.h"
-#include "Planet/SGHPlanetView.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -31,56 +29,49 @@ namespace GH::Pack
 {
     using namespace GH::ChartStyle;
 
-    bool Draggable(EEntry Item)
-    {
-        return Item == EEntry::Soil;
-    }
-
     struct FSlotInfo
     {
         const TCHAR* Tag;
         const TCHAR* Name;
+        const TCHAR* EnglishName;
     };
 
     static constexpr FSlotInfo Slots[] = {
-        {TEXT("Blast"),TEXT("爆破")},
-        {TEXT("Winch"),TEXT("绞盘")}, {TEXT(""),TEXT("")} , // 已退役的编号 16 仍为空位
-        {TEXT("PackDig"),TEXT("挖掘镐")}, {TEXT("PackFill"),TEXT("填土铲")},
-        {TEXT("PackTunnel"),TEXT("钻机")}, {TEXT("PackGun"),TEXT("试射枪")},
-        {TEXT("PackEmpty"),TEXT("空手")}, {TEXT("PackChest"),TEXT("私人箱子")},
-        {TEXT("Helmet"),TEXT("头盔")}, {TEXT("Armor"),TEXT("护甲")},
-        {TEXT("Gloves"),TEXT("手套")}, {TEXT("Guards"),TEXT("护腿")},
-        {TEXT("Pendant"),TEXT("饰品")}, {TEXT("Backpack"),TEXT("背包")},
-        {TEXT("Shield"),TEXT("护盾")}, {TEXT("Boots"),TEXT("靴子")}
+        {TEXT("PackFill"),TEXT("填土铲"),TEXT("Shovel")},
+        {TEXT("PackTunnel"),TEXT("钻机"),TEXT("Drill")},
+        {TEXT("PackGun"),TEXT("试射枪"),TEXT("Gun")},
+        {TEXT("PackEmpty"),TEXT("空手"),TEXT("Empty")},
+        {TEXT("PackChest"),TEXT("私人箱子"),TEXT("Chest")},
+        {TEXT("Helmet"),TEXT("头盔"),TEXT("Helmet")},
+        {TEXT("Armor"),TEXT("护甲"),TEXT("Armor")},
+        {TEXT("Gloves"),TEXT("手套"),TEXT("Gloves")},
+        {TEXT("Guards"),TEXT("护腿"),TEXT("Guards")},
+        {TEXT("Pendant"),TEXT("饰品"),TEXT("Pendant")},
+        {TEXT("Backpack"),TEXT("背包"),TEXT("Pack")},
+        {TEXT("Shield"),TEXT("护盾"),TEXT("Shield")},
+        {TEXT("Boots"),TEXT("靴子"),TEXT("Boots")}
     };
-    static_assert(UE_ARRAY_COUNT(Slots) == int32(EEntry::Boots) - int32(EEntry::Blast) + 1);
+    static_assert(UE_ARRAY_COUNT(Slots) == int32(EEntry::Boots) - int32(EEntry::Fill) + 1);
 
     FText Label(EEntry Entry)
     {
         if (Entry == EEntry::Stock) return Building::BuildText::Label(TEXT("方材"),TEXT("Stock"));
         if (Entry == EEntry::Assembly) return Building::BuildText::Label(TEXT("组合"),TEXT("Set"));
         if (Entry == EEntry::Trim) return Building::BuildText::Label(TEXT("截短"),TEXT("Trim"));
+        if (Entry == EEntry::Blast) return Building::BuildText::Label(TEXT("爆破"),TEXT("Blast"));
+        if (Entry == EEntry::Winch) return Building::BuildText::Label(TEXT("绞盘"),TEXT("Winch"));
         if (Building::BuildText::English())
         {
             const auto Resource = MaterialIndex(Entry);
             if (Resource != Inventory::ResourceCount)
                 return FText::FromString(Building::BuildText::Ingredient(Resource));
-            if (Entry >= EEntry::Blast && Entry <= EEntry::Boots)
-            {
-                static const TCHAR* Names[] = {
-                    TEXT("Blast"),TEXT("Winch"),TEXT(""),
-                    TEXT("Pick"),TEXT("Shovel"),TEXT("Drill"),TEXT("Gun"),TEXT("Empty"),TEXT("Chest"),
-                    TEXT("Helmet"),TEXT("Armor"),TEXT("Gloves"),TEXT("Guards"),TEXT("Pendant"),TEXT("Pack"),
-                    TEXT("Shield"),TEXT("Boots")
-                };
-                static_assert(UE_ARRAY_COUNT(Names) == UE_ARRAY_COUNT(Slots));
-                return FText::FromString(Names[int32(Entry)-int32(EEntry::Blast)]);
-            }
+            if (Entry >= EEntry::Fill && Entry <= EEntry::Boots)
+                return FText::FromString(Slots[int32(Entry)-int32(EEntry::Fill)].EnglishName);
         }
         if (const auto* Definition = FindItem(Entry))
             return FText::FromString(Definition->Label);
-        if (Entry >= EEntry::Blast && Entry <= EEntry::Boots)
-            return FText::FromString(Slots[int32(Entry)-int32(EEntry::Blast)].Name);
+        if (Entry >= EEntry::Fill && Entry <= EEntry::Boots)
+            return FText::FromString(Slots[int32(Entry)-int32(EEntry::Fill)].Name);
         return FText::Format(INVTEXT("未知物品 {0}"),int32(Entry));
     }
 
@@ -109,22 +100,18 @@ namespace GH::Pack
             [SNew(SImage).Image(FCoreStyle::Get().GetBrush("WhiteBrush")).ColorAndOpacity(Cyan.CopyWithNewOpacity(.55f))];
     }
 
-    TSharedRef<SWidget> MakePack(TWeakObjectPtr<UGHInventoryComponent> Inventory, SGHPlanetView* View)
-    {
-        return SNew(SFieldPack,Inventory,View);
-    }
-
-    void SFieldPack::Construct(const FArguments& Args,TWeakObjectPtr<UGHInventoryComponent> Inventory,SGHPlanetView* Surface)
+    void SFieldPack::Construct(const FArguments& Args,TWeakObjectPtr<UGHInventoryComponent> Inventory)
     {
         Bag = Inventory;
-        View = Surface;
+        Surface = Args._Surface;
+        Bindings = Args._Bindings;
+        OnUse = Args._OnUse;
         const auto* PC = Bag.IsValid() ? Cast<APlayerController>(Bag->GetOwner()) : nullptr;
         if (auto* OwnerPanel = ULocalPlayer::GetSubsystem<UGHInventoryPanel>(PC ? PC->GetLocalPlayer() : nullptr))
             Memory = OwnerPanel->PackMemory();
         if (!Memory) Memory = MakeShared<FPackMemory>();
         Tab = Memory->Tab;
         OnClose = Args._OnClose;
-        if (View) View->PackWidget = SharedThis(this);
         // 两个入口共用图集，只采样无文字的美术区域。物品、数量和装备均由实时快照绘制。
         static TWeakObjectPtr<UTexture2D> Shared;
         if (!Shared.IsValid())
@@ -149,8 +136,8 @@ namespace GH::Pack
         ChildSlot
         [
             SNew(SOverlay)
-            + SOverlay::Slot()[SAssignNew(Window,SGHMovableWindow).TitleHeight(43).Right(View != nullptr)
-                .SavedOffset(View ? Memory->FieldOffset : nullptr)[BuildWindow()]]
+            + SOverlay::Slot()[SAssignNew(Window,SGHMovableWindow).TitleHeight(43).Right(Surface.IsValid())
+                .SavedOffset(Surface.IsValid() ? Memory->FieldOffset : nullptr)[BuildWindow()]]
             + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Top).Padding(0,8)
             [
                 SNew(SBorder).BorderImage(Shell()).Padding(14,6)
@@ -169,7 +156,7 @@ namespace GH::Pack
             ]
             + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top)
             [SAssignNew(Popup,SBox).Visibility(EVisibility::Collapsed)]
-            + SOverlay::Slot()[View ? SNullWidget::NullWidget : DragLayer()]
+            + SOverlay::Slot()[Surface.IsValid() ? SNullWidget::NullWidget : DragLayer()]
         ];
         FillGrid();
     }
@@ -216,8 +203,10 @@ namespace GH::Pack
         else if (Item == EEntry::Sword) TileTag = TEXT("PackSword");
         else if (Item == EEntry::Bow) TileTag = TEXT("PackBow");
         else if (Item == EEntry::SurveyPack) TileTag = TEXT("SurveyPack");
-        else if (Cell.Count && Item >= EEntry::Blast && Item <= EEntry::Boots)
-            TileTag = Slots[int32(Item)-int32(EEntry::Blast)].Tag;
+        else if (Item == EEntry::Blast) TileTag = TEXT("Blast");
+        else if (Item == EEntry::Winch) TileTag = TEXT("Winch");
+        else if (Cell.Count && Item >= EEntry::Fill && Item <= EEntry::Boots)
+            TileTag = Slots[int32(Item)-int32(EEntry::Fill)].Tag;
         else if (Cell.Count) TileTag = FString::Printf(TEXT("PackEntry%u"), uint32(Item));
         auto Content = SNew(SOverlay);
         if (!bWear && Cell.Count && ((Item >= EEntry::Blast && Item <= EEntry::Winch) || Item == EEntry::Chest))
@@ -241,7 +230,7 @@ namespace GH::Pack
                     SNew(STextBlock).ColorAndOpacity(Gold).ShadowColorAndOpacity(Ink).ShadowOffset(FVector2D(1.5,1.5))
                     .Font(FCoreStyle::GetDefaultFontStyle("Bold",12))
                     .Text_Lambda([this,Index,Cell] {
-                        const int32 LeftCount = Cell.Count - (Index == Source && bPartial ? Amount : 0);
+                        const int32 LeftCount = Cell.Count - (Index == Drag.Source && Drag.Partial() ? Drag.Amount : 0);
                         return FText::AsNumber(LeftCount);
                     })
                 ];
@@ -251,7 +240,7 @@ namespace GH::Pack
             .BorderImage_Lambda([this,Index]
             {
                 const bool bFocus = Tiles[Index] && Tiles[Index]->IsHovered();
-                return Card(bFocus || Source == Index || Selected == Index || Hover == Index);
+                return Card(bFocus || Drag.Source == Index || Selected == Index || Drag.Hover == Index);
             })
             .OnMouseButtonDown_Lambda([this,Index](const FGeometry&,const FPointerEvent& Mouse){ return Begin(Index,Mouse); })
             .OnMouseDoubleClick_Lambda([this,Index,Entry=Cell.Item()](const FGeometry&,const FPointerEvent& Mouse) {
@@ -259,73 +248,6 @@ namespace GH::Pack
             })
             [Content];
         return Tile;
-    }
-
-    EPage Category(EEntry Item)
-    {
-        if (MaterialIndex(Item) != Inventory::ResourceCount) return EPage::Materials;
-        if (WearSlot(Item) != INDEX_NONE) return EPage::Equipment;
-        switch (HandItem(Item))
-        {
-        case EGHHeldItem::Sword:
-        case EGHHeldItem::Bow:
-        case EGHHeldItem::Firearm: return EPage::Equipment;
-        case EGHHeldItem::Empty: break;
-        default: return EPage::Tools;
-        }
-        if ((Item >= EEntry::Blast && Item <= EEntry::Winch) || Item == EEntry::Chest)
-            return EPage::Tools;
-        return EPage::All;
-    }
-
-    void FCategoryLayout::Refresh(EPage Page, const FGHBagLayout& Bag)
-    {
-        if (Version == Bag.Version) return;
-        const int32 Capacity = Bag.Capacity();
-        TArray<FPageSlot> Next, Added;
-        Next.SetNum(Capacity);
-        // 先恢复仍然存在的物品，再给新增物品或扩容失效的物品找空格。不压缩中间的空位。
-        for (int32 I = 0; I < Capacity; ++I)
-        {
-            const int32 Index = BagSlot(I);
-            const auto& Cell = Bag.Slots[Index];
-            if (!Cell.Count || Category(Cell.Item()) != Page) continue;
-            const FPageSlot Entry{Cell.Item(),Cell.InstanceId,Index};
-            const int32 Pos = Positions.IndexOfByPredicate([&](const FPageSlot& Old) {
-                return Old.Item == Entry.Item && Old.Instance == Entry.Instance;
-            });
-            if (Next.IsValidIndex(Pos) && Next[Pos].Index == INDEX_NONE) Next[Pos] = Entry;
-            else Added.Add(Entry);
-        }
-        int32 NewItem = 0;
-        for (auto& Position : Next)
-        {
-            if (NewItem == Added.Num()) break;
-            if (Position.Index == INDEX_NONE) Position = Added[NewItem++];
-        }
-        Positions = MoveTemp(Next);
-        Version = Bag.Version;
-    }
-
-    bool FCategoryLayout::Relocate(int32 From, int32 To, int32 Blank)
-    {
-        const auto Find = [this](int32 Index) {
-            return Positions.IndexOfByPredicate([Index](const FPageSlot& Slot) { return Slot.Index == Index; });
-        };
-        const int32 Start = Find(From);
-        const int32 End = To == INDEX_NONE ? Blank : Find(To);
-        if (From == INDEX_NONE || !Positions.IsValidIndex(Start) || !Positions.IsValidIndex(End) || Positions[End].Index != To)
-            return false;
-        Positions.Swap(Start,End);
-        return true;
-    }
-
-    void FCategoryLayout::Sort()
-    {
-        Positions.StableSort([](const FPageSlot& A, const FPageSlot& B) {
-            if (A.Index == INDEX_NONE || B.Index == INDEX_NONE) return B.Index == INDEX_NONE && A.Index != INDEX_NONE;
-            return A.Item < B.Item;
-        });
     }
 
     TSharedRef<SWidget> SFieldPack::MakeBlank(int32 Position)
@@ -336,8 +258,8 @@ namespace GH::Pack
             .BorderImage_Lambda([this,Position] {
                 if (!Blanks.IsValidIndex(Position)) return Card(false);
                 const auto& Tile = Blanks[Position];
-                return Card(Tile && (Tile->IsHovered() || (Source != INDEX_NONE &&
-                    Tile->GetCachedGeometry().IsUnderLocation(Pointer))));
+                return Card(Tile && (Tile->IsHovered() || (Drag.Active() &&
+                    Tile->GetCachedGeometry().IsUnderLocation(Drag.Pointer))));
             })
             .OnMouseButtonDown_Lambda([this,Position](const FGeometry&,const FPointerEvent& Mouse) {
                 if (Mouse.GetEffectingButton() == EKeys::RightMouseButton)
@@ -348,9 +270,9 @@ namespace GH::Pack
                 if (Mouse.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Unhandled();
                 if (!DragValid() || bChest || !Blanks.IsValidIndex(Position) || !Blanks[Position])
                     return FReply::Handled();
-                if (bCarrying)
+                if (Drag.Carrying())
                 {
-                    const auto Reply = Move(Source,INDEX_NONE,Amount,Version,Position);
+                    const auto Reply = Move(Drag.Source,INDEX_NONE,Drag.Amount,Version,Position);
                     ResetDrag();
                     return Reply;
                 }
@@ -362,15 +284,16 @@ namespace GH::Pack
 
     void SFieldPack::FillGrid()
     {
-        Version = Layout().Version;
+        Version = LayoutVersion(Layout());
         HidePopup();
         Grid->ClearChildren();
         Blanks.Reset();
         Left->ClearChildren();
         Right->ClearChildren();
         for (auto& Tile : Tiles) Tile.Reset();
-        if (Layout().Slots.Num() != Total) return;
-        RestoreSelection();
+        if (Version == INDEX_NONE) return;
+        if (Bindings) Bindings->Initialize(Layout());
+        Selected = Memory->Restore(Layout());
         // 手持格只映射当前武器或工具，背包仍使用原有的穿戴槽和扩容规则。
         const int32 PackIndex = WearSlot(EEntry::Pack);
         for (int32 I = 0; I < Wearables; ++I)
@@ -400,13 +323,13 @@ namespace GH::Pack
 
     FText SFieldPack::Notice() const
     {
-        if (View && View->Hotbar && View->Hotbar->IsTarget())
-            return View->Hotbar->CanDropHere() ? Building::BuildText::Label(TEXT("松开绑定到快捷栏"),TEXT("Release to bind")) : Building::BuildText::Label(TEXT("该物品无法绑定快捷栏"),TEXT("Cannot bind this item"));
+        if (Bindings && Bindings->IsTarget())
+            return Bindings->CanDropHere() ? Building::BuildText::Label(TEXT("松开绑定到快捷栏"),TEXT("Release to bind")) : Building::BuildText::Label(TEXT("该物品无法绑定快捷栏"),TEXT("Cannot bind this item"));
         if (bChest) return Bag.IsValid() ? Bag->GetTransferFeedback() : FText::GetEmpty();
         if (Bag.IsValid() && !Bag->DropFeedback.IsEmpty()) return Bag->DropFeedback;
         if (!Message.IsEmpty()) return Message;
-        if (bCarrying) return INVTEXT("点击空格或同类材料放下，滚轮调整数量，右键取消");
-        if (!View || !View->PackNotice().IsEmpty()) return View ? View->PackNotice() : FText::GetEmpty();
+        if (Drag.Carrying()) return INVTEXT("点击空格或同类材料放下，滚轮调整数量，右键取消");
+        if (!Bindings) return FText::GetEmpty();
         if (Tab == EPage::Materials || Tab == EPage::All)
             return Building::BuildText::Label(TEXT("原料可在营地工作台加工为方材"),TEXT("Process raw materials at the camp workbench."));
         return FText::GetEmpty();
@@ -475,11 +398,9 @@ namespace GH::Pack
                         SelectSlot(INDEX_NONE);
                     }
                     Message=FText::GetEmpty();
-                    if (View) View->BagNotice=FText::GetEmpty();
                     FillGrid();
                     // 切换分类后仍由地表视图处理关包和工具按键。
-                    if (View) return FReply::Handled().SetUserFocus(View->AsShared());
-                    return FReply::Handled();
+                    return FReply::Handled().SetUserFocus(InputTarget());
                 })
                 [
                     SNew(SVerticalBox)
@@ -512,8 +433,8 @@ namespace GH::Pack
         SAssignNew(Right,SVerticalBox);
         SAssignNew(Hand,SBorder).Tag("BagHand").Padding(2).Cursor(EMouseCursor::Hand)
             .BorderImage_Lambda([this] {
-                return Card(Hand->IsHovered() || (Layout().Slots.IsValidIndex(Source) &&
-                    IsHandItem(Layout().Slots[Source].Item()) && Hand->GetCachedGeometry().IsUnderLocation(Pointer)));
+                return Card(Hand->IsHovered() || (Layout().Slots.IsValidIndex(Drag.Source) &&
+                    IsHandItem(Layout().Slots[Drag.Source].Item()) && Hand->GetCachedGeometry().IsUnderLocation(Drag.Pointer)));
             })
             .OnMouseButtonDown_Lambda([this](const FGeometry&,const FPointerEvent& Mouse) {
                 if (DismissSplit() || !DragValid() || bChest) return FReply::Handled();

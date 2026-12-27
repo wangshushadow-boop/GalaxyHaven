@@ -18,7 +18,7 @@ bool FGHBuildingReplicaTest::RunTest(const FString&)
         Part.Id = Id;
         Part.FloorId = Host ? 10 : Id;
         Part.HostId = Host;
-        Part.Kind = uint8(EPart::Module);
+        Part.Kind = EPart::Module;
         Part.Spec.Shape = EGHShape::Cube;
         Part.Spec.Material = 1;
         Part.Revision = Version;
@@ -38,7 +38,7 @@ bool FGHBuildingReplicaTest::RunTest(const FString&)
         const auto Result = ApplyRecords(Current, Revision, Base, Version, Batch);
         bool bSame = Previous == Revision && Before.Num() == Current.Num();
         for (int32 I = 0; bSame && I < Before.Num(); ++I)
-            bSame = FGHPlacedPart::StaticStruct()->CompareScriptStruct(&Before[I], &Current[I], 0);
+            bSame = SameRecord(Before[I],Current[I],0.);
         TestTrue(Label, Result == Expected && bSame);
     };
 
@@ -154,6 +154,24 @@ bool FGHBuildingReplicaTest::RunTest(const FString&)
             Cut.Min = FVector(20*I,0,0);
             Cut.Max = FVector(20*I+20,20,0);
         }
+        auto Source = Large;
+        Source.ModuleDamage = 12;
+        Source.AssemblyPath = {4,7};
+        Source.GroupId = 7;
+        Source.Contacts = 0;
+        Source.Drill.Remaining = .5f;
+        Source.Drill.Boxes.Emplace(FVector(-10,-10,-10),FVector(0,10,10));
+        FPiece Piece{Source};
+        Piece.GuideAxis = 2;
+        Piece.Motion = MakeShared<FMotion>();
+        ++Source.Revision;
+        const FGHPlacedPart Published{Piece,Source.Revision};
+        Piece.Drill.Boxes.Reset();
+        TestTrue(TEXT("构件往返保留损伤、钻孔、断面与分组，发布使用新版本"),
+            SameRecord(Source,Published,0.));
+        const FPiece Restored{Published};
+        TestTrue(TEXT("还原构件不携带场景运动、碰撞体或预览轴"),
+            !Restored.Motion && !Restored.Body.IsValid() && Restored.GuideAxis == INDEX_NONE);
         TArray<FGHPlacedPart> Outgoing{Large};
         FGHBuildingPage First;
         FInbox Inbox;
@@ -236,8 +254,8 @@ bool FGHBuildingReplicaTest::RunTest(const FString&)
         Reject(Label,6,7,{Bad});
     };
     Invalid(TEXT("构件编号非法"),[](auto& P) { P.Id = 0; });
-    Invalid(TEXT("构件类型非法"),[](auto& P) { P.Kind = 255; });
-    Invalid(TEXT("不能提交空构件"),[](auto& P) { P.Kind = 0; });
+    Invalid(TEXT("构件类型非法"),[](auto& P) { P.Kind = EPart(255); });
+    Invalid(TEXT("不能提交空构件"),[](auto& P) { P.Kind = EPart::None; });
     Invalid(TEXT("无效坐标基准"),[](auto& P) { P.FloorId = 50; });
     Invalid(TEXT("无效残件组引用"),[](auto& P) { P.GroupId = 30; });
     Invalid(TEXT("组号必须是最小成员"),[](auto& P) { P.GroupId = 61; });

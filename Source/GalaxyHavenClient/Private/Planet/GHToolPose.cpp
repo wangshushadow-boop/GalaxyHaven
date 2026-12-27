@@ -20,8 +20,7 @@ namespace GH::Planet
         if (Item == EGHHeldItem::Bow)
             // 左手手指沿 +X 向前握住弓把，掌心朝右。弓身沿拇指侧，避免手腕向上折直角。
             return FTransform(FRotationMatrix::MakeFromZY(-FVector::UpVector,-FVector::ForwardVector).ToQuat(),FVector(8,-3,0),FVector(1.35,1.1,1.));
-        const double A = FMath::DegreesToRadians(Item == EGHHeldItem::Pickaxe ? 39. :
-            Item == EGHHeldItem::Shovel ? 32. : 0.);
+        const double A = FMath::DegreesToRadians(Item == EGHHeldItem::Shovel ? 32. : 0.);
         const FVector X(-FMath::Cos(A),0,FMath::Sin(A));
         return FTransform(FRotationMatrix::MakeFromXY(X,-FVector::RightVector).ToQuat(),FVector(-8,3,0));
     }
@@ -43,14 +42,6 @@ namespace GH::Planet
             const auto Ease = [T](double A, double B) { return FMath::SmoothStep(A,B,T); };
             switch (Item)
             {
-            case EGHHeldItem::Pickaxe:
-            {
-                // 右肩蓄力，镐头加速下落，触底后短暂回弹。
-                const double Raise = Ease(0.,.33), Down = Ease(.34,.57), Bounce = Ease(.57,.70);
-                return {{25.-14.*Raise+32.*Down-8.*Bounce, 22.-12.*Down, -8.+39.*Raise-53.*Down+8.*Bounce},
-                    43.+77.*Raise-122.*Down+15.*Bounce+Elevation*.38, -7.*Raise+32.*Down-14.*Bounce,
-                    22.*Raise-43.*Down+10.*Bounce, Ease(0.,.26)*(1.-Ease(.69,1.))};
-            }
             case EGHHeldItem::Shovel:
             {
                 // 压铲、回收、扬土，左手沿长柄前段托举。
@@ -315,16 +306,16 @@ namespace GH::Planet
             return;
         }
 
-        const auto& Hands = CastChecked<AGHPlanetCharacter>(Mesh.GetOwner())->Hands();
+        const auto& Ranged = CastChecked<AGHPlanetCharacter>(Mesh.GetOwner())->Ranged();
         const auto Read = [&Mesh](EGHParam Id){ return GH::Debug::Read(Mesh.GetWorld(),Id); };
-        const bool Drawing = Hands.DrawingBow();
-        const float Charge = Hands.BowCharge();
+        const bool Drawing = Ranged.DrawingBow();
+        const float Charge = Ranged.BowCharge();
         const float Snap = float(Read(EGHParam::BowSnap)*.01);
         const float Raised = FMath::SmoothStep(0.f,float(Read(EGHParam::BowRaise)*.01),Charge);
         // 点射松弦从当时的举弓进度接续，不能一帧跳到满蓄。右键保持时只回弹弓弦。
         const float Recovery = FMath::Lerp(Raised,1.f,Ease(0.f,Snap)) * (1.f-Ease(Snap,1.f));
-        const double Draw = FMath::Max(Hands.BowSightWeight(),Drawing ? Raised : Input.bUsing ? Recovery : 0.f);
-        const FVector Aim = Mesh.GetComponentTransform().InverseTransformVectorNoScale(Hands.BowPoseDirection());
+        const double Draw = FMath::Max(Ranged.BowSightWeight(),Drawing ? Raised : Input.bUsing ? Recovery : 0.f);
+        const FVector Aim = Mesh.GetComponentTransform().InverseTransformVectorNoScale(Ranged.BowPoseDirection());
         // 转身尚未跟上镜头时，限制上身侧转。按角度插值，避免反向向量相消后弓身翻转。
         const double Yaw = FMath::Clamp(FMath::Atan2(Aim.Dot(Side),Aim.Dot(Front)),-UE_HALF_PI,UE_HALF_PI);
         const FVector2D Angles(Yaw,FMath::Atan2(Aim.Z,Aim.Size2D()));
@@ -367,7 +358,7 @@ namespace GH::Planet
         const double Pull = Drawing || Input.bUsing ? Read(EGHParam::BowPull)*Charge : 0.;
         // 逻辑出箭点和模型搭箭点不重合。让搭在弦上的箭也指向准星选中的同一世界点。
         FVector ArrowAxis = Direction;
-        if (const FVector* Point = Hands.BowSightPoint(); Draw > 0. && Point)
+        if (const FVector* Point = Ranged.BowSightPoint(); Draw > 0. && Point)
         {
             const FVector ToPoint = Mesh.GetComponentTransform().InverseTransformPosition(*Point) - Rest;
             // 贴墙或转身时目标可能已在握点后方，避免箭和拉弦手翻向身体。
@@ -402,7 +393,7 @@ namespace GH::Planet
         Stretch(Lower,-84.);
         if (!Arrow) return;
         Arrow->SetRelativeLocationAndRotation(Nock,FRotationMatrix::MakeFromXZ(ArrowAxis,Up).ToQuat());
-        Arrow->SetVisibility(!Input.bUsing && Hands.ArrowReady());
+        Arrow->SetVisibility(!Input.bUsing && Ranged.ArrowReady());
     }
 
     void FToolPose::TraceBlade(USkeletalMeshComponent& Mesh, const TArray<FTransform>& Pose,
@@ -475,7 +466,7 @@ namespace GH::Planet
             return;
         }
         CloseGrip(Bones,Pose,Item == EGHHeldItem::BlockGun,HandR,Tips);
-        if (!Input.bUsing || Trace.Clip == TEXT("Mine")) return;
+        if (!Input.bUsing) return;
         const auto* Pawn = Cast<AGHPlanetCharacter>(Mesh.GetOwner());
         if (!Pawn) return;
         const float Phase = Input.ToolPhase;
@@ -490,7 +481,6 @@ namespace GH::Planet
         const FVector Forward = FQuat(Up,Yaw).RotateVector(FVector::RightVector);
         const FVector Side = Up ^ Forward;
         const FStroke Key = SampleStroke(Item,Phase,Elevation);
-        const bool bPick = Item == EGHHeldItem::Pickaxe;
         const bool bShovel = Item == EGHHeldItem::Shovel;
         const bool bDrill = Item == EGHHeldItem::Drill;
         const double W = Key.Weight;
@@ -500,7 +490,7 @@ namespace GH::Planet
             FMath::FInterpConstantTo(IK,Strength,Input.Delta,1000.f/Correction);
         Trace.Phase = Phase;
         Trace.Weight = W;
-        Trace.IKWeight = bPick ? 0.f : float(W)*IK;
+        Trace.IKWeight = float(W)*IK;
         const FVector Palm = Center + Forward*Key.Point.X + Side*Key.Point.Y + Up*Key.Point.Z;
         const double Pitch = FMath::DegreesToRadians(Key.Pitch);
         const FVector Facing = FQuat(Up,bShovel ? -.40 : -.08).RotateVector(Forward);
@@ -511,8 +501,7 @@ namespace GH::Planet
         const FVector RightGoal = Palm - Right.HandRot.RotateVector(Handle.GetLocation());
         Left.HandRot = FRotationMatrix::MakeFromXY(Axis,-Tool.GetAxisZ()).ToQuat();
         const FVector Support = Palm + Axis*(bShovel ? 20. : bDrill ? 13. : 4.) - Side*(bShovel ? 0. : 4.);
-        const FVector LeftGoal = bPick ? Center + Forward*(30.+Key.Point.Z*.35)-Side*25.-Up*22. :
-            Support - Left.HandRot.RotateVector(FVector(8,-3,0));
+        const FVector LeftGoal = Support - Left.HandRot.RotateVector(FVector(8,-3,0));
 
         const FQuat Twist(Up,(Yaw*.79+FMath::DegreesToRadians(Key.Twist))*W);
         const FQuat Lean(Side,FMath::DegreesToRadians(Key.Lean)*W);
@@ -535,20 +524,20 @@ namespace GH::Planet
             {
                 const bool bRight = I == Right.Upper || I == Right.Lower || I == Right.Hand;
                 FArm& Arm = bRight ? Right : Left;
-                const double Alpha = bRight || bPick ? W : W * IK;
+                const double Alpha = bRight ? W : W * IK;
                 if (I == Arm.Upper)
                 {
-                    const bool bLongHandle = bRight && (bPick || bShovel);
+                    const bool bLongHandle = bRight && bShovel;
                     const FVector Pole = Side*(bRight ? .8 : -.8) - (bLongHandle ? Up*.4+Forward*.85 : Up+Forward*.4);
                     Arm.Solve(Base,Bone,bRight ? RightGoal : LeftGoal,Pole);
                     Bone.SetRotation(FQuat::Slerp(Bone.GetRotation(),Arm.UpperRot,Alpha));
                 }
                 else if (I == Arm.Lower) Bone.SetRotation(FQuat::Slerp(Bone.GetRotation(),Arm.LowerRot,Alpha));
-                else if (I == Arm.Hand && (bRight || !bPick))
+                else if (I == Arm.Hand)
                     Bone.SetRotation(FQuat::Slerp(Bone.GetRotation(),Arm.HandRot,Alpha));
             }
         }
-        if (!bPick && Trace.IKWeight > 0)
+        if (Trace.IKWeight > 0)
         {
             const FVector Contact = Pose[Left.Hand].TransformPosition(FVector(8,-3,0));
             const FTransform Actual = Handle * Pose[Right.Hand];

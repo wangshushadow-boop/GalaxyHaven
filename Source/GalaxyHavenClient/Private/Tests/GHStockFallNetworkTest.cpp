@@ -54,7 +54,7 @@ namespace GH::Building::FallTest
         Intent.Eye = Pawn.GetActorLocation()+Pawn.GetActorUpVector()*50.;
         Intent.Aim = (Target.Pose().GetLocation()-Intent.Eye).GetSafeNormal();
         FConstructionPlan Plan;
-        const auto Status = Pawn.PreviewStock(Intent,Plan,Request);
+        const auto Status = Pawn.Construction().PreviewStock(Intent,Plan,Request);
         if (Status != EPlacement::Ready) return Status;
         return Request.Action == Intent.Action && Request.TargetId == Target.Id && Plan.bRisk ?
             EPlacement::Ready : EPlacement::Invalid;
@@ -80,7 +80,7 @@ bool FGHStockFallNetworkTest::RunTest(const FString&)
         const double Now = FPlatformTime::Seconds();
         auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
         auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        const int32 Rev = State ? State->GetBuildRevision() : INDEX_NONE;
+        const int32 Rev = State ? State->Structures().Revision() : INDEX_NONE;
         const auto Fail = [&](const TCHAR* Why,int32 Code = 0)
         {
             AddError(FString::Printf(TEXT("NetworkStockFall %s 版本=%d 已查=%d 操作=%d 代号=%d"),
@@ -93,8 +93,8 @@ bool FGHStockFallNetworkTest::RunTest(const FString&)
         auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
         auto* Book = PC ? PC->FindComponentByClass<UGHBlueprintComponent>() : nullptr;
         const auto* Inventory = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-        const auto* Scene = State ? State->GetHomeScene() : nullptr;
-        if (!Scene || !Scene->IsReady() || !State->IsBuildingReady() || World->GetNetMode() != NM_Client ||
+        const auto* Scene = State ? State->Home().Scene() : nullptr;
+        if (!Scene || !Scene->IsReady() || !State->Structures().IsReady() || World->GetNetMode() != NM_Client ||
             !Pawn || !Pawn->GetPlayerState() || !Pawn->GetCharacterMovement()->IsMovingOnGround() ||
             !Book || !Inventory || !Inventory->GetSnapshot().Revision) return false;
         AGHPlanetCharacter* Peer = nullptr;
@@ -107,7 +107,7 @@ bool FGHStockFallNetworkTest::RunTest(const FString&)
         const bool bBuilder = Player < Other;
         if (Run->Operation)
         {
-            const auto& Reply = Pawn->GetBuildReply();
+            const auto& Reply = Pawn->Construction().GetBuildReply();
             if (Reply.Operation != Run->Operation) return false;
             if (Reply.bReplay || Reply.Result != EPlacement::Ready || Reply.Revision != Run->Expected ||
                 Reply.PieceId != (Run->Expected == 3 ? 4 : 1))
@@ -116,7 +116,7 @@ bool FGHStockFallNetworkTest::RunTest(const FString&)
             Run->Operation = 0;
         }
         if (Rev > 4 || Rev < Run->Checked || Rev > Run->Checked+1) return Fail(TEXT("跳过了预期的脱落阶段"));
-        const auto& Parts = State->GetHomePieces();
+        const auto& Parts = State->Structures().Pieces();
         const auto& Bag = Inventory->GetSnapshot();
         const int32 Cubes = Bag.StockCount(1,EGHShape::Cube);
         const int32 Rods = Bag.StockCount(1,EGHShape::Rod4);
@@ -127,7 +127,7 @@ bool FGHStockFallNetworkTest::RunTest(const FString&)
             Run->Cubes = Cubes;
             Run->Rods = Rods;
             Run->Wood = Wood;
-            if (!bBuilder && Pawn->HeldItem() != EGHHeldItem::Drill) Pawn->Equip(EGHHeldItem::Drill);
+            if (!bBuilder && Pawn->HeldItem() != EGHHeldItem::Drill) Pawn->Hands().EquipEntry(GH::Pack::EEntry::Tunnel);
         }
         if (Run->Checked != Rev)
         {
@@ -230,7 +230,7 @@ bool FGHStockFallNetworkTest::RunTest(const FString&)
             const auto Result = FallTest::Remove(*Pawn,Parts[Rev == 1 ? 0 : 3],Request);
             if (Result != EPlacement::Ready) return Fail(TEXT("撤去支撑预览失败或未预警"),int32(Result));
         }
-        Run->Operation = Pawn->SubmitBuild(Request);
+        Run->Operation = Pawn->Construction().SubmitBuild(Request);
         Run->Expected = Rev+1;
         return Run->Operation ? false : Fail(TEXT("操作未发出"));
     }));

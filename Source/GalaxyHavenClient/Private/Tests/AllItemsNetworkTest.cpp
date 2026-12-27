@@ -37,13 +37,12 @@ bool FGHAllItemsNetworkTest::RunTest(const FString&)
             return true;
         }
         TestFalse(TEXT("沿用正常采集上限"), Stock.bFreeTerrain);
-        TestFalse(TEXT("旧镐已并入钻机"), Layout.Has(EEntry::Dig));
         TestFalse(TEXT("开局仍穿普通背包"), Layout.SurveyEquipped());
         int32 Items = 0;
         for (int32 Id = 0; Id <= MAX_uint8; ++Id)
         {
             const auto Entry = EEntry(Id);
-            if (Entry == EEntry::Dig || !FindItem(Entry)) continue;
+            if (!FindItem(Entry)) continue;
             ++Items;
             const auto Material = MaterialIndex(Entry);
             const int32 Expected = Material == GH::Inventory::ResourceCount ? 1 : FMath::Max(1, Stock.Limit(Material) / 2);

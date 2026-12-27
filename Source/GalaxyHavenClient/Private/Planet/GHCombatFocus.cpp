@@ -85,7 +85,7 @@ FVector SGHPlanetView::CombatForward() const
 bool SGHPlanetView::CycleCombatTarget()
 {
     if (!bNetworkPlayer || !Walker.IsValid() || !Player.IsValid() || !IsMouseLook() ||
-        bBuilding || BlueprintActive() || !CanLockOn(*Walker.Get())) return false;
+        Modes.Building() || BlueprintActive() || !CanLockOn(*Walker.Get())) return false;
     TArray<AGHBeast*,TInlineAllocator<8>> Candidates;
     for (auto* Beast : TActorRange<AGHWildBeast>(Walker->GetWorld()))
         if (CanFocusBeast(*Walker.Get(),Beast)) Candidates.Add(Beast);
@@ -124,7 +124,7 @@ bool SGHPlanetView::CycleCombatTarget()
 void SGHPlanetView::UpdateCombatFocus()
 {
     if (!GuardLife && !LockedEncounter) return;
-    const bool bCombat = Walker.IsValid() && UsesLookCamera() && !bBuilding && !BlueprintActive() &&
+    const bool bCombat = Walker.IsValid() && UsesLookCamera() && !Modes.Building() && !BlueprintActive() &&
         CanLockOn(*Walker.Get());
     if (GuardLife)
     {

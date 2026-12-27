@@ -26,24 +26,9 @@ namespace GH::Melee
     enum class EStage : uint8 { Tap, Light, Heavy, Full };
 
     void SetBaselines(UGHDebugTuning& Store);
-    FString Validate(TConstArrayView<double> Values, EGHParam First, UWorld* World);
-
-    constexpr EStage StageAt(int64 Age, int64 Light, int64 Heavy, int64 Full)
-    {
-        return Age < Light ? EStage::Tap : Age < Heavy ? EStage::Light :
-               Age < Full ? EStage::Heavy : EStage::Full;
-    }
-
-    constexpr int32 PowerAt(int64 Age, int64 Full, int32 Base, int32 Step)
-    {
-        return Base + int32(FMath::Clamp<int64>(Age, 0, Full) / Step);
-    }
-
-    constexpr EStage Stage(int64 Age) { return StageAt(Age, LightMs, HeavyMs, FullMs); }
-    constexpr int32 Power(int64 Age)
-    {
-        return PowerAt(Age, FullMs, Defaults::ChargePower, Defaults::ChargeStepMs);
-    }
+    GALAXYHAVENGAMEPLAY_API FString ValidateTiming(TFunctionRef<double(EGHParam)> Read);
+    GALAXYHAVENGAMEPLAY_API FString ValidateTraining(TFunctionRef<double(EGHParam)> Read);
+    FString Validate(TConstArrayView<double> Values, const TBitArray<>& Seen, UWorld* World);
 }
 
 // 预演时先取客户端当前版本。收到权威按压帧后，准星和动作改用该次实际分档。
@@ -56,10 +41,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHChargeTiming
     UPROPERTY() int32 FullMs = GH::Melee::FullMs;
     // 仅用于无按压编号的定时动作和调试曲线，玩家按住时满蓄封顶。
     UPROPERTY() int32 TimeoutMs = GH::Melee::TimeoutMs;
-    GH::Melee::EStage Stage(int64 Age) const
-    {
-        return GH::Melee::StageAt(Age, LightMs, HeavyMs, FullMs);
-    }
+    GH::Melee::EStage Stage(int64 Age) const;
 };
 
 struct FGHPressRules
@@ -78,10 +60,7 @@ struct FGHPressRules
         // 沿用首击、中段、终结三档数值。剑的两次中段共用第二档。
         return Damage[Step <= 1 ? 0 : Step == GH::Melee::LightSteps(Melee.Shape.bSword) ? 2 : 1];
     }
-    int32 Power(int64 Age) const
-    {
-        return GH::Melee::PowerAt(Age, Timing.FullMs, ChargePower, ChargeStepMs);
-    }
+    GALAXYHAVENGAMEPLAY_API int32 Power(int64 Age) const;
 };
 
 // 只复制有持续时间的战斗动作。翻滚、滑铲和骑乘从各自的权威组件读入。
@@ -145,9 +124,17 @@ struct FGHActionView
     int32 Life = 0;
     int64 AgeMs = 0;
     int64 HeldMs = -1;
-    uint8 PrepareCombo = 1;
+    uint8 NextLightStep = 1;
     float Phase = 0;
     bool bPredicted = false;
+    bool bCharging = false; // 按住已达到蓄力门槛，前一招可能仍在收招。
+    bool bHasBuffer = false;
+    bool bComboWindow = false;
+
+    uint8 ActiveCombo() const
+    {
+        return Frame.Motion == EGHMotion::Strike || Frame.Motion == EGHMotion::Heavy ? Frame.Combo : 0;
+    }
 };
 
 UCLASS()
@@ -164,7 +151,6 @@ public:
     EGHMotion Current(float* Phase = nullptr) const;
     FGHActionView View() const;
     static FGHActionView Describe(const FGHActionFrame& Frame, int64 Time);
-    uint8 Combo() const;
     int32 ChargePercent() const;
     const FGHChargeTiming& ChargeTiming() const { return Visible().Timing; }
     int32 Power(bool bHeavy) const;
@@ -188,11 +174,10 @@ public:
     void Clear();
 
     // 本地表现预测不改写服务器帧、体力、伤害或库存。
-    void Predict(EGHAction Command, int32 Request, int32 PressId, int32 SkillId = 0);
+    void Predict(EGHAction Command, int32 Request, int32 PressId, int32 SkillId);
     void Resolve(int32 Request, const FGHActionFrame& Frame);
     bool IsPredicting() const { return PredictionId > 0; }
     void Input(EGHMotion Move);
-    bool HasBuffer() const;
     void ClearBuffer();
 
     void PublishImpact(FGHImpactEvent Event);
@@ -245,26 +230,12 @@ private:
     struct FQueuedMelee
     {
         FGHPressRules Rules;
-        int32 HeldMs = 0;
+        int64 PressedMs = 0, HeldMs = 0, ReadyMs = 0;
         int32 Encounter = 0;
         TWeakObjectPtr<AGHBeast> Beast;
     };
     FQueuedMelee Queued;
-    // 只在本次判定内借用帧和规则。缓存以松手时长复原按下时刻，接招窗口仍按执行时刻计算。
-    struct FMeleeRelease
-    {
-        const FGHActionFrame& Before;
-        const FGHPressRules& Rules;
-        int64 Time;
-        int64 HeldMs = Time - Before.PressedMs;
-        GH::Melee::EStage Tier = Before.Timing.Stage(HeldMs);
-        EGHMotion Move = Tier == GH::Melee::EStage::Tap ? EGHMotion::Strike : EGHMotion::Heavy;
-        FGHActionFrame Queue() const;
-        bool YieldsToQueue() const
-        {
-            return Move == EGHMotion::Strike && Before.QueuedId && Time < Before.ExpiresMs;
-        }
-    };
+    struct FMeleeRelease;
     enum class EMeleePlan : uint8 { Start, Queue, Drop };
     bool CanSwitch(const FGHActionFrame& Frame, EGHMotion Move) const;
     EMeleePlan PlanMelee(const FMeleeRelease& Shot, bool bPredict = false) const;
@@ -303,7 +274,6 @@ private:
 
     int64 Now() const;
     const FGHActionFrame& Visible() const;
-    FGHActionFrame QueuedPress(int64 Time) const;
     FGHActionFrame Next(EGHMotion Move, const FGHSkillDefinition* Skill = nullptr) const;
     void Dispatch(EGHMotion Move);
 };

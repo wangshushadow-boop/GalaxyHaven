@@ -84,23 +84,14 @@ namespace GH::Planet
                 Part({I*4.,0,0},{4.+I*4,0,0},5.7-I,5.7-I,I%2 ? Grip : Steel,.45);
             Part({0,0,5.8},{12,0,2.8},1.6,.7,Aqua,.6);
         }
-        else if (Item == EGHHeldItem::Pickaxe || Item == EGHHeldItem::Shovel)
+        else if (Item == EGHHeldItem::Shovel)
         {
             Part({-19,0,0},{41,0,0},1.6,1.6,Steel);
             Part({-18,0,0},{10,0,0},2,2,Grip);
-            Part({9,0,0},{12,0,0},2.1,2.1,Item == EGHHeldItem::Pickaxe ? Gold : Aqua);
-            if (Item == EGHHeldItem::Pickaxe)
-            {
-                Part({38,0,-5},{38,0,5},3,3.8,Gold);
-                for (int Side : {-1,1})
-                    Part({38,0,Side*4.},{32,0,Side*22.},2.6,3.1,Steel,.13);
-            }
-            else
-            {
-                Part({34,0,0},{42,0,0},2,.6,Aqua,4.);
-                Part({42,0,0},{57,0,0},8,2.4,Steel,.8);
-                Part({57,0,0},{61,0,0},6.4,1.92,Grip,.45);
-            }
+            Part({9,0,0},{12,0,0},2.1,2.1,Aqua);
+            Part({34,0,0},{42,0,0},2,.6,Aqua,4.);
+            Part({42,0,0},{57,0,0},8,2.4,Steel,.8);
+            Part({57,0,0},{61,0,0},6.4,1.92,Grip,.45);
         }
         else
         {

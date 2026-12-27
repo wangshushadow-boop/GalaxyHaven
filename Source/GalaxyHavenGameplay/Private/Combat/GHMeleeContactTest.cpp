@@ -146,7 +146,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     TestTrue(TEXT("目标丢失不能被降为正常空挥"), Moves.Press(31, Beast) &&
         !Moves.Release(31, 0, nullptr) && Moves.HeldMs() < 0);
     TestTrue(TEXT("空挥发布首击且不产生接触事件"), Moves.Press(32, nullptr) &&
-        Moves.Release(32, 0, nullptr) && !Moves.Release(32, 0, nullptr) && Moves.Combo() == 1 &&
+        Moves.Release(32, 0, nullptr) && !Moves.Release(32, 0, nullptr) && Moves.View().ActiveCombo() == 1 &&
         !Moves.Active.Instance && !Moves.IsComponentTickEnabled() && !Moves.ImpactSequence && Beast->Health() == 80);
     Moves.Clear();
     const int64 Time = Moves.Now();
@@ -215,13 +215,13 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     const int32 InventoryRevision = Bag->GetSnapshot().Revision;
     Moves.Clear();
     First->SetControlRotation(FRotator(0.,180.,0.));
-    if (!TestTrue(TEXT("真实背包已装剑"), Left->Hands().SetHeld(EGHHeldItem::Sword) &&
+    if (!TestTrue(TEXT("真实背包已装剑"), Left->Hands().SetHeldEntry(EEntry::Sword) &&
         Moves.Press(9, Training) && Moves.Release(9, Training->Encounter(), Training) &&
         Moves.AuthorityFrame().bSword && Moves.AuthorityFrame().StrikeDirection.Equals(Left->GetActorForwardVector())))
         return false;
     Moves.ServerSwordGuard(true, Moves.Life());
     if (!TestTrue(TEXT("缓存格挡不打断本刀，换装清除缓存"), Moves.Active.Instance &&
-        Moves.AuthorityFrame().bGuardQueued && Left->Hands().SetHeld(EGHHeldItem::Empty) &&
+        Moves.AuthorityFrame().bGuardQueued && Left->Hands().SetHeldEntry(EEntry::Empty) &&
         !Moves.AuthorityFrame().bGuardQueued && !Moves.IsComponentTickEnabled())) return false;
     First->SetControlRotation(FRotator::ZeroRotator);
     Moves.AdvanceMelee(Time + 200);
@@ -233,7 +233,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     {
         Moves.Clear();
         auto& Blade = Moves.Authoritative;
-        if (!TestTrue(TEXT("准备持剑空挥"), Left->Hands().SetHeld(EGHHeldItem::Sword) &&
+        if (!TestTrue(TEXT("准备持剑空挥"), Left->Hands().SetHeldEntry(EEntry::Sword) &&
             Moves.Press(60,nullptr))) return false;
         if (bHeavy) Blade.PressedMs = Time - 310;
         if (!TestTrue(TEXT("空挥出刀"), Moves.Release(60,0,nullptr) &&
@@ -244,7 +244,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         TestTrue(TEXT("攻击中只缓存格挡，不提前招架"), Blade.bGuardQueued && Blade.Instance == Attack &&
             Moves.NextSwordParryMs == Parry && Moves.IsComponentTickEnabled());
         Moves.ServerSwordGuard(false, Moves.Life());
-        TestTrue(TEXT("提前松开取消格挡，保留挥剑检测"), !Moves.HasBuffer() && Blade.Instance == Attack &&
+        TestTrue(TEXT("提前松开取消格挡，保留挥剑检测"), !Moves.View().bHasBuffer && Blade.Instance == Attack &&
             Moves.Active.Instance == Attack && Moves.IsComponentTickEnabled());
         Moves.ServerSwordGuard(true, Moves.Life());
         Blade.StartedMs = Time - Blade.DurationMs + 1;
@@ -253,7 +253,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         --Blade.StartedMs;
         Moves.TickMelee();
         TestTrue(TEXT("收招立即格挡，举剑时才开始计时"), Blade.Motion == EGHMotion::Guard &&
-            Blade.bSword && Blade.StartedMs == Time && !Moves.HasBuffer() && !Moves.IsComponentTickEnabled());
+            Blade.bSword && Blade.StartedMs == Time && !Moves.View().bHasBuffer && !Moves.IsComponentTickEnabled());
         Moves.ServerSwordGuard(false, Moves.Life());
         TestTrue(TEXT("松键结束格挡"), Moves.Current() == EGHMotion::Idle);
         if (!TestTrue(TEXT("再次攻击并缓存下一刀"), Moves.Press(61,nullptr) && Moves.Release(61,0,nullptr) &&
@@ -262,14 +262,14 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         TestTrue(TEXT("格挡优先于未出手的连击"), Blade.bGuardQueued && !Blade.QueuedId && !Moves.Press(63,nullptr));
         Moves.InterruptForEvade();
         TestTrue(TEXT("闪避清除等待中的格挡"), Moves.Current() == EGHMotion::Idle &&
-            !Moves.HasBuffer() && !Moves.IsComponentTickEnabled());
-        Left->Hands().SetHeld(EGHHeldItem::Empty);
+            !Moves.View().bHasBuffer && !Moves.IsComponentTickEnabled());
+        Left->Hands().SetHeldEntry(EEntry::Empty);
     }
 
     for (const int32 Gap : {779,780,5000})
     {
         Moves.Clear();
-        if (!TestTrue(TEXT("空挥重击首刀按下"), Left->Hands().SetHeld(EGHHeldItem::Sword) &&
+        if (!TestTrue(TEXT("空挥重击首刀按下"), Left->Hands().SetHeldEntry(EEntry::Sword) &&
             Moves.Press(50,nullptr))) return false;
         auto& Blade = Moves.Authoritative;
         Blade.PressedMs = Time - 310;
@@ -282,7 +282,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
             Moves.View().Frame.Combo == Step && Moves.Release(51,0,nullptr) &&
             Blade.Motion == EGHMotion::Heavy && Blade.Combo == Step && !Moves.Release(51,0,nullptr));
         Moves.Clear();
-        Left->Hands().SetHeld(EGHHeldItem::Empty);
+        Left->Hands().SetHeldEntry(EEntry::Empty);
     }
 
     if (FParse::Param(FCommandLine::Get(), TEXT("GHItemVariantTest")))
@@ -290,11 +290,11 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         constexpr uint8 Variant = 128;
         auto& Hands = Left->Hands();
         Moves.Clear();
-        if (!TestTrue(TEXT("原剑按压后切换同类变体"), Hands.SetHeld(EGHHeldItem::Sword) &&
-            Moves.Press(40, Training) && Hands.SetHeldEntry(Variant) &&
+        if (!TestTrue(TEXT("原剑按压后切换同类变体"), Hands.SetHeldEntry(EEntry::Sword) &&
+            Moves.Press(40, Training) && Hands.SetHeldEntry(EEntry(Variant)) &&
             Hands.HeldItem() == EGHHeldItem::Sword && Hands.HeldEntry() == Variant &&
             !Moves.AuthorityFrame().PressId)) return false;
-        TestTrue(TEXT("头盔不能占用手持位"), !Hands.SetHeldEntry(uint8(EEntry::Helmet)) &&
+        TestTrue(TEXT("头盔不能占用手持位"), !Hands.SetHeldEntry(EEntry::Helmet) &&
             Hands.HeldEntry() == Variant && Bag->GetSnapshot().Revision == InventoryRevision);
         if (!TestTrue(TEXT("旧剑松键不能消耗新按压"), Moves.Press(41, Training) &&
             !Moves.Release(40, Training->Encounter(), Training) && Moves.AuthorityFrame().PressId == 41 &&
@@ -304,17 +304,17 @@ bool FGHMeleeContactTest::RunTest(const FString&)
             Frame.Combo == 1 && Frame.BeginMs == 110 && Frame.EndMs == 230 &&
             Moves.Active.Shape.ReachCm == 150. && Moves.Active.Shape.HalfAngleDeg == 40.);
         // 权威侧强制换装，模拟两次接触更新之间又切回同一把剑。
-        if (!TestTrue(TEXT("变体前摇时切回原剑再换回变体"), Hands.SetHeld(EGHHeldItem::Sword) &&
-            Hands.SetHeldEntry(Variant))) return false;
+        if (!TestTrue(TEXT("变体前摇时切回原剑再换回变体"), Hands.SetHeldEntry(EEntry::Sword) &&
+            Hands.SetHeldEntry(EEntry(Variant)))) return false;
         Moves.AdvanceMelee(Time + 150);
         TestTrue(TEXT("同类换装使旧攻击失效且不重写快照"), Training->Health() == 120 &&
             !Moves.Active.Instance && Moves.ImpactSequence == 9 && Frame.WeaponEntry == Variant && Frame.BeginMs == 110);
         Moves.Authoritative.StartedMs = Time - 470;
-        TestTrue(TEXT("新剑不沿用旧剑连段和窗口"), Hands.SetHeld(EGHHeldItem::Sword) && Moves.Press(42, nullptr) &&
+        TestTrue(TEXT("新剑不沿用旧剑连段和窗口"), Hands.SetHeldEntry(EEntry::Sword) && Moves.Press(42, nullptr) &&
             Moves.Release(42, 0, nullptr) && Frame.Combo == 1 && Frame.BeginMs == 90 &&
             Frame.WeaponEntry == uint8(EEntry::Sword));
         Moves.Clear();
-        Hands.SetHeld(EGHHeldItem::Empty);
+        Hands.SetHeldEntry(EEntry::Empty);
     }
 
     const int64 ImpactsBeforeDeath = Moves.ImpactSequence;
@@ -358,7 +358,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     Cover->SetCollisionResponseToAllChannels(ECR_Block);
     Cover->RegisterComponent();
     const int64 BeforeSweep = Moves.ImpactSequence;
-    if (!TestTrue(TEXT("无目标出刀也建立接触窗"),Left->Hands().SetHeld(EGHHeldItem::Sword) &&
+    if (!TestTrue(TEXT("无目标出刀也建立接触窗"),Left->Hands().SetHeldEntry(EEntry::Sword) &&
         Moves.Press(80,nullptr) && Moves.Release(80,0,nullptr) &&
         Moves.AuthorityFrame().EndMs==210 && Moves.Active.Instance)) return false;
     Moves.AdvanceMelee(Time+100);

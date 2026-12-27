@@ -9,14 +9,13 @@ namespace GH::Building { class FBuildingGrid; }
 
 namespace GH::Building::Module
 {
-    inline uint8 EncodeRotation(int32 Turns) { return uint8(Turns%4 * 6 + Turns/4); }
-
     // 接面位于 Upper.Floor 坐标系。Direction 只标记主方向，几何和承载使用真实法线与面积。
     struct FContactPatch
     {
         FVector Center;
         FBox Bounds{ForceInit};
         int32 Direction;
+        bool bBroken = false;
         FVector Normal;
         double Area;
         TArray<FVector,TInlineAllocator<8>> Outline;
@@ -24,15 +23,16 @@ namespace GH::Building::Module
     using FContactPatches = TArray<FContactPatch,TInlineAllocator<2>>;
     using FContactGroups = TArray<FContactPatches,TInlineAllocator<1>>;
     void ContactGroups(const FPiece& Lower, const FPiece& Upper, FContactGroups& Out);
-    bool IsBroken(const FPiece& Lower, const FPiece& Upper, const FContactPatch& Face);
+    // 判断几何接面是否存在，保留断口和钻损前的历史边时使用。
+    bool HasContactGeometry(const FPiece& Lower, const FPiece& Upper, bool bUndrilled);
     // 与未钻损的保留接面求交。没有剩余面积时返回 false。
     bool ClipBrokenFace(const FPiece& Lower, const FPiece& Upper, FGHBrokenFace& Face);
     bool ValidBrokenFace(const FPiece& Lower, const FPiece& Upper, const FGHBrokenFace& Face);
-    void ContactFaces(const FPiece& Lower, const FPiece& Upper, FContactPatches& Out);
-    bool ContactFace(const FPiece& Lower, const FPiece& Upper, FVector& Local, int32& Direction);
+    bool ContactFace(const FPiece& Lower, const FPiece& Upper);
     void AutoLink(TConstArrayView<FPiece> Parts, FPiece& Part, TConstArrayView<FPiece> Pending = {},
         const FBuildingGrid* Grid = nullptr);
-    void AutoLinkBatch(TConstArrayView<FPiece> Parts, TArrayView<FPiece> Added, const FBuildingGrid* Grid = nullptr);
+    void AutoLinkBatch(TConstArrayView<FPiece> Parts, TArrayView<FPiece> Added, const FBuildingGrid* Grid = nullptr,
+        const TMap<int32,int32>* Excluded = nullptr);
     void AlignHeading(const FPiece& Anchor, FPiece& Part);
     EPlacement AlignFace(const FPiece& Host, FVector Point, FVector Normal, int32 Turns, FPiece& Part,
         FIntPoint FaceOffset, FQuat Twist, bool bFreeAlign, bool bManualRotation, FVector* Contact, FSnapGuide* Guide);

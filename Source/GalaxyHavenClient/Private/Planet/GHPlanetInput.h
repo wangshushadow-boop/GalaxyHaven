@@ -109,7 +109,7 @@ namespace GH::Planet
         bool bDash = false;
     };
 
-    enum class EInputLoss { OpenBag, BagCapture, WorldCapture, Focus };
+    enum class EInputLoss { OpenBag, BagCapture, WorldCapture, SwitchMode, Focus };
 
     struct FAttackInput
     {
@@ -127,7 +127,7 @@ namespace GH::Planet
             if (Reason == EInputLoss::OpenBag) return bBowHeld;
             // 自由光标松手会立即归还捕获，已排队的箭仍需按松手时的瞄准点发出。
             if (Reason == EInputLoss::WorldCapture) return !bReleasedFreeArrow;
-            return Reason == EInputLoss::Focus;
+            return Reason == EInputLoss::Focus || Reason == EInputLoss::SwitchMode;
         }
     };
 }

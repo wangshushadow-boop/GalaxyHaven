@@ -6,7 +6,6 @@
 class UGHPlayerSettings;
 class SBox;
 class SBorder;
-namespace GH::Building { struct FBlueprintEntry; }
 
 namespace GH::Pack
 {
@@ -20,24 +19,13 @@ namespace GH::Pack
             SLATE_EVENT(FUseSlot, OnUse)
         SLATE_END_ARGS()
 
-        void Construct(const FArguments&, TSharedRef<FHotbar> Model, TSharedRef<SFieldPack> Backpack);
+        void Construct(const FArguments&, TSharedRef<FHotbar> InModel, TSharedRef<SFieldPack> Backpack);
         void Refresh(EEntry Active, FGHPartSpec Spec = {});
-        FBinding Get(int32 Index) const { return Bindings->Get(Index); }
-        FBinding Selection(EEntry Item) const { return Bindings->Selection(Item); }
-        bool PointAt(FVector2D Point, EEntry Item, bool bFromCatalog = false);
+        FHotbar& Model() const { return *Bindings; }
+        EBindingState State(const FBinding& Choice) const;
+        bool PointAt(FVector2D Point, const FBinding& Choice);
         void ReloadDesigns();
-        void ReloadDesigns(TConstArrayView<Building::FBlueprintEntry> Entries, FBinding Recolored = {});
-        FBinding DesignFor(FGuid Id) const;
         bool BindChoice(const FBinding& Choice);
-        FText Describe(int32 Index) const;
-        void SetActiveDesign(FBinding Choice) { ActiveDesign = Choice; }
-
-        void Drop(EEntry Item);
-        bool BindSlot(int32 Index, EEntry Item);
-        void ClearTarget();
-        EEntry At(int32 Index) const { return Bindings->At(Index); }
-        bool IsTarget() const { return bOverBar; }
-        bool CanDropHere() const { return bAllowed; }
 
     private:
         const FSlateBrush* Background(int32 Index) const;
@@ -45,13 +33,8 @@ namespace GH::Pack
         TSharedPtr<SFieldPack> Pack;
         TSharedPtr<SBorder> Cells[FHotbar::Count];
         TSharedPtr<SBox> Icons[FHotbar::Count];
-        struct FDesignInfo { FBinding Key; FString Name; };
-        TMap<FGuid,FDesignInfo> Designs;
-        FBinding Current, ActiveDesign;
         bool bEnglish = false;
         int32 Version = INDEX_NONE;
-        int32 Target = INDEX_NONE;
-        bool bOverBar = false;
-        bool bAllowed = false;
+        uint32 CachedRevision = 0;
     };
 }

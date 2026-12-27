@@ -2,8 +2,8 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHModulePlacement.h"
-#include "Building/GHSupportIndex.h"
 #include "Misc/AutomationTest.h"
+#include "Tests/GHSupportTest.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHStockFallTest,"GalaxyHaven.Building.StockFall",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext |
@@ -29,20 +29,24 @@ bool FGHStockFallTest::RunTest(const FString&)
     RebuildContacts(Parts,{1,2,3,4,5},Updated);
     if (!TestTrue(TEXT("平台靠第一根接地，四条侧接面全部传力"),
         Updated.Num() == 4 && DetachedGroups(Parts,1).IsEmpty())) return false;
+    TestFalse(TEXT("试算失败不能放行拆除"),CanRemoveWithoutCollapse(Parts,4,FLoadRules(0.)));
     auto Duplicate = Parts;
     Duplicate.Add(Parts.Last());
     TestTrue(TEXT("重复编号不能产生部分脱落结果"),DetachedGroups(Duplicate,1).IsEmpty());
     Parts[0].Contacts = 0;
     TArray<TArray<int32>> Groups;
-    if (!TestTrue(TEXT("唯一支撑移除后整个平台脱落"),EvaluateStock(Parts,1,{},Groups,Updated) &&
+    if (!TestTrue(TEXT("唯一支撑移除后整个平台脱落"),EvaluateStock(Parts,{0,1,2,3,4},{},Groups,Updated) &&
         Groups == TArray<TArray<int32>>{{1,2,3,4,5}})) return false;
     for (auto& P : Parts) P.GroupId = 1;
     TestTrue(TEXT("已移交静态图不重复释放"),DetachedGroups(Parts,1).IsEmpty());
-    Groups.Reset();
+    Duplicate = Parts;
+    Duplicate.Last().Id = Parts[0].Id;
+    TestFalse(TEXT("残件编号重复不能拆分"),PlanDebrisSplit(Duplicate,3,901.,900.,Groups));
     TestFalse(TEXT("低于阈值保持刚体完整"),PlanDebrisSplit(Parts,3,899.,900.,Groups));
     TestFalse(TEXT("组外命中不能触发断裂"),PlanDebrisSplit(Parts,7,901.,900.,Groups));
-    TestTrue(TEXT("拒绝后原边、组号和输出不变"),Parts[2].GroupId == 1 && Groups.IsEmpty() &&
-        Parts[2].BrokenSupports.IsEmpty() && Parts[3].BrokenSupports.IsEmpty());
+    TestTrue(TEXT("拒绝后原边、组号和输出不变"),Groups == TArray<TArray<int32>>{{1,2,3,4,5}} &&
+        Duplicate[2].GroupId == 1 && Duplicate[2].BrokenSupports.IsEmpty() &&
+        Parts[2].GroupId == 1 && Parts[2].BrokenSupports.IsEmpty() && Parts[3].BrokenSupports.IsEmpty());
     auto Reordered = Parts;
     Reordered.Swap(0,4);
     if (!TestTrue(TEXT("强撞中杆后沿两侧接头分裂"),
@@ -58,7 +62,8 @@ bool FGHStockFallTest::RunTest(const FString&)
     TestFalse(TEXT("旧撞击不能越过组边界"),PlanDebrisSplit(Parts,3,2000.,900.,Groups));
     TArray<FPiece> Pair{Parts[3],Parts[4]};
     TestTrue(TEXT("新组可独立继续断裂"),PlanDebrisSplit(Pair,4,900.,900.,Groups) &&
-        Pair[0].GroupId == 4 && Pair[1].GroupId == 5 && Pair[1].BrokenSupports.Contains(4));
+        Groups == TArray<TArray<int32>>{{0},{1}} && Pair[0].GroupId == 4 && Pair[1].GroupId == 5 &&
+        Pair[1].BrokenSupports.Contains(4));
     return true;
 }
 #endif

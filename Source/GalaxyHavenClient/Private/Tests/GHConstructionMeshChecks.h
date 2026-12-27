@@ -29,10 +29,10 @@ namespace GH::Building::MeshChecks
         Piece.Spec.Shape = EGHShape::Rod4;
         Test.TestEqual(TEXT("整根截面面积"),TopArea(Piece,200.),400.);
         Piece.Spec.EndCm = 200.;
-        Piece.Spec.EndSlope = FVector2D(.5,0.);
         const auto Mesh = FBuildingView::BodyMesh(Piece);
-        Test.TestEqual(TEXT("斜端不再保留平面封口"),TopArea(Piece,100.),0.);
-        Test.TestEqual(TEXT("斜切实体六面"),Mesh.TriangleCount(),12);
+        Test.TestEqual(TEXT("截短后在新端面完整封口"),TopArea(Piece,100.),400.);
+        Test.TestEqual(TEXT("截短后不残留原端面"),TopArea(Piece,200.),0.);
+        Test.TestEqual(TEXT("截短方材六面"),Mesh.TriangleCount(),12);
         for (int32 I : Mesh.TriangleIndicesItr())
         {
             FVector A,B,C;

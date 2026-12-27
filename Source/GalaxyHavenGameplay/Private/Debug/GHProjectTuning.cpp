@@ -54,8 +54,7 @@ static FString ParseProjectTuning(const FString& SourceText, TArray<double>& Can
         const auto* End = Number.Get() + Number.Length();
         double Value = 0;
         const auto Parsed = std::from_chars(Number.Get(), End, Value);
-        if (Parsed.ec != std::errc{} || Parsed.ptr != End || !FMath::IsFinite(Value) || Value < D->Min || Value > D->Max ||
-            (D->Integer && FMath::FloorToDouble(Value) != Value)) return TEXT("参数类型或范围错误 ") + Key;
+        if (Parsed.ec != std::errc{} || Parsed.ptr != End || !D->Accepts(Value)) return TEXT("参数类型或范围错误 ") + Key;
         Seen[uint16(D->Id)] = true;
         Candidate[uint16(D->Id)] = Value;
     }
@@ -89,6 +88,7 @@ FString UGHDebugTuning::LoadProject()
     if (auto Error = ValidateRules(Candidate, Seen, nullptr); !Error.IsEmpty()) return Error;
     for (TConstSetBitIterator<> It(Seen); It; ++It)
         Project.Add(P(It.GetIndex()), Candidate[It.GetIndex()]);
+    FromProject = MoveTemp(Seen);
     Defaults = MoveTemp(Candidate);
     Values = Defaults;
     return {};

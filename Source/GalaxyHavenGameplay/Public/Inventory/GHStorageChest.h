@@ -14,6 +14,4 @@ public:
     AGHStorageChest();
     static AGHStorageChest* Build(AGHPlanetCharacter& Builder);
     bool InReach(const AGHPlanetCharacter& Character) const;
-protected:
-    virtual void BeginPlay() override;
 };

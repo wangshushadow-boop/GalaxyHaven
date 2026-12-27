@@ -66,26 +66,26 @@ bool FGHArcheryTest::RunTest(const FString&)
     Bag->RegisterComponent();
     PC->Possess(Pawn);
     Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
-    auto& Hands = Pawn->Hands();
+    auto& Ranged = Pawn->Ranged();
     auto& Seat = Pawn->Mount();
     const auto Aim = FVector::ForwardVector;
-    const auto Begin = [Pawn,Aim,&Hands,&Seat](int32 Id)
+    const auto Begin = [Pawn,Aim,&Ranged,&Seat](int32 Id)
     {
-        Hands.ServerBeginBow_Implementation(Id,Pawn->Actions().Life(),Seat.SeatRevision(),Aim);
-        return Hands.BowRequest() == Id;
+        Ranged.ServerBeginBow_Implementation(Id,Pawn->Actions().Life(),Seat.SeatRevision(),Aim);
+        return Ranged.BowRequest() == Id;
     };
     const int32 Stock = Bag->ArrowCount();
-    if (!TestTrue(TEXT("领弓与箭"),Stock>=3 && Hands.SetHeld(EGHHeldItem::Bow))) return false;
+    if (!TestTrue(TEXT("领弓与箭"),Stock>=3 && Pawn->Hands().SetHeldEntry(GH::Pack::EEntry::Bow))) return false;
     // 肩侧准星偏离兽心 30 厘米。箭应穿过准星射线的入点，且不能越过出箭点前的墙。
-    const FVector Muzzle = Hands.BowOrigin();
+    const FVector Muzzle = Ranged.ShotOrigin();
     const FVector Side(0., 30., 0.);
     const FVector Eye = Muzzle + Side - Aim * 215.;
     AGHBeast* Seen = nullptr;
-    const FVector Blocked = Hands.SightDirection(Eye, Aim, &Seen);
+    const FVector Blocked = Ranged.SightDirection(Eye, Aim, &Seen);
     TestTrue(TEXT("准星与出箭点在墙面会合"), !Seen &&
         (Blocked * (395. / Blocked.X)).Equals(Aim * 395. + Side, .05));
     Wall->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-    const FVector Edge = Hands.SightDirection(Eye, Aim, &Seen);
+    const FVector Edge = Ranged.SightDirection(Eye, Aim, &Seen);
     const double Depth = 800. - FMath::Sqrt(52. * 52. - Side.SizeSquared());
     TestTrue(TEXT("瞄兽身边缘不吸附到兽心"), Seen == Target &&
         (Edge * (Depth / Edge.X)).Equals(Aim * Depth + Side, .05));
@@ -98,16 +98,16 @@ bool FGHArcheryTest::RunTest(const FString&)
     Seat.SeatWeapon = EGHHeldItem::Bow;
     const int32 Ground = Seat.SeatRevision();
     if (!TestTrue(TEXT("步射拉弓中落座"),Begin(1) && Seat.TryMount())) return false;
-    Hands.ServerEndBow_Implementation(1,true,Aim);
-    Hands.ServerBeginBow_Implementation(2,Pawn->Actions().Life(),Ground,Aim);
+    Ranged.ServerEndBow_Implementation(1,true,Aim);
+    Ranged.ServerBeginBow_Implementation(2,Pawn->Actions().Life(),Ground,Aim);
     TestTrue(TEXT("落座取消步射，旧座位按下和迟到松弦无效"),
-        !Hands.DrawingBow() && Bag->ArrowCount()==Stock && !Hands.BowShots());
-    TestTrue(TEXT("座位只准持弓，拒绝后向与垂直射击"),Hands.CanEquip(EGHHeldItem::Bow) &&
-        !Hands.CanEquip(EGHHeldItem::Sword) && !Seat.AllowsBow(-Aim) && !Seat.AllowsBow(FVector::UpVector));
+        !Ranged.DrawingBow() && Bag->ArrowCount()==Stock && !Ranged.BowShots());
+    TestTrue(TEXT("座位只准持弓，拒绝后向与垂直射击"),Pawn->Hands().CanEquip(EGHHeldItem::Bow) &&
+        !Pawn->Hands().CanEquip(EGHHeldItem::Sword) && !Seat.AllowsBow(-Aim) && !Seat.AllowsBow(FVector::UpVector));
     if (!TestTrue(TEXT("正向骑射"),Begin(3))) return false;
     Pawn->SetActorRotation(FRotator(0,180,0));
-    Hands.ServerEndBow_Implementation(3,true,Aim);
-    TestTrue(TEXT("转弯后重新复核扇区"),!Hands.DrawingBow() && Bag->ArrowCount()==Stock && !Hands.BowShots());
+    Ranged.ServerEndBow_Implementation(3,true,Aim);
+    TestTrue(TEXT("转弯后重新复核扇区"),!Ranged.DrawingBow() && Bag->ArrowCount()==Stock && !Ranged.BowShots());
     Pawn->SetActorRotation(FRotator::ZeroRotator);
 
     const int32 Hp = Target->Health();
@@ -123,7 +123,7 @@ bool FGHArcheryTest::RunTest(const FString&)
         if (Run->Step < 3)
         {
             if (!TestTrue(TEXT("临时角色有效"),IsValid(Pawn) && IsValid(Bag))) return true;
-            auto& Gear = Pawn->Hands();
+            auto& Gear = Pawn->Ranged();
             auto& Vehicle = Pawn->Mount();
             if (Run->Arrow.IsStale())
             {
@@ -150,7 +150,7 @@ bool FGHArcheryTest::RunTest(const FString&)
                 if (Run->Step < 2)
                 {
                     const float Beyond = Gear.BowRules.Range + Gear.BowRules.Radius + 20.f;
-                    Target->SetActorLocation(Gear.BowOrigin()+Aim*(Run->Step==0 ? 800.f : Beyond));
+                    Target->SetActorLocation(Gear.ShotOrigin()+Aim*(Run->Step==0 ? 800.f : Beyond));
                     Gear.ServerEndBow_Implementation(Id,true,Aim);
                     Gear.ServerEndBow_Implementation(Id,true,Aim);
                     TestTrue(TEXT("同帧松手仍需起拉，不能提前扣箭"),Gear.DrawingBow() &&
@@ -182,9 +182,9 @@ bool FGHArcheryTest::RunTest(const FString&)
                 !Gear.DrawingBow() && !Begin(9) && Gear.BowShots()==2 && Bag->ArrowCount()==0);
             if (!TestTrue(TEXT("下车补箭"),Vehicle.TryDismount())) return true;
             const int32 Revision = Bag->GetSnapshot().Revision;
-            Bag->ServerMakeArrows(Revision);
+            Gear.ServerMakeArrows(Revision);
             const int32 Refilled = Bag->ArrowCount();
-            Bag->ServerMakeArrows(Revision);
+            Gear.ServerMakeArrows(Revision);
             TestTrue(TEXT("未满袋重发旧制箭请求不再扣料或加箭"),Refilled==10 && Bag->ArrowCount()==Refilled &&
                 Bag->GetSnapshot().Revision==Revision+1);
             if (!TestTrue(TEXT("重新上车拉弓"),Bag->ArrowCount()>0 && Vehicle.TryMount() && Begin(10))) return true;
@@ -206,7 +206,7 @@ bool FGHArcheryTest::RunTest(const FString&)
         {
             auto* Controller = It->Get();
             auto* Rider = Controller ? Controller->GetPawn<AGHPlanetCharacter>() : nullptr;
-            if (IsValid(Rider) && Rider->Mount().IsMounted() && Rider->Hands().DrawingBow())
+            if (IsValid(Rider) && Rider->Mount().IsMounted() && Rider->Ranged().DrawingBow())
                 Riders.Add(Rider);
         }
         if (Riders.Num()!=2)
@@ -218,7 +218,7 @@ bool FGHArcheryTest::RunTest(const FString&)
         if (Now < Run->Ready) return false;
         for (auto* Rider : Riders)
         {
-            auto& Equipment = Rider->Hands();
+            auto& Equipment = Rider->Ranged();
             auto* Inventory = Rider->GetController()->FindComponentByClass<UGHInventoryComponent>();
             if (!TestNotNull(TEXT("玩家箭袋"),Inventory)) return true;
             const int32 Request = Equipment.BowRequest(), Epoch = Rider->Mount().SeatRevision();

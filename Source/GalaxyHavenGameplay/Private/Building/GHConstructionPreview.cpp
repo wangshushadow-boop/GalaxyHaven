@@ -19,7 +19,7 @@ namespace GH::Building::Construction
         const FGHBuildTuning& Settings, FPiece& Part, FText& OccupiedHint)
     {
         const auto& World = *Pawn.GetWorld();
-        return Validation::CheckSpace(World,Parts,Part,Settings,Part.bSnappedRoot,0,{},
+        return Validation::CheckSpace(World,Parts,Part,Settings,{},
             !Pawn.HasAuthority() && OccupiedHint.IsEmpty() ? &OccupiedHint : nullptr);
     }
 
@@ -42,7 +42,7 @@ namespace GH::Building::Construction
         const FVector Dir = Origin.Pose().InverseTransformVectorNoScale(R.EndAim);
         if (FMath::Abs(Dir[Axis]) < 1.e-6 || Size.GetMin() <= 0.) return EPlacement::Miss;
         const double T = -Start[Axis]/Dir[Axis];
-        const auto Area = Pawn.GetBuildArea();
+        const auto Area = Pawn.Construction().GetBuildArea();
         if (T <= 0. || T > Area.TraceLengthCm()) return EPlacement::TooFar;
         const FVector Delta = Start+T*Dir;
         R.EndOffset = {FMath::RoundToInt32(Delta[U]/Size[U]), FMath::RoundToInt32(Delta[V]/Size[V])};
@@ -132,29 +132,24 @@ namespace GH::Building::Construction
         if (Area && (!Area->Contains(A) || !Area->Contains(B))) return EPlacement::TooFar;
         auto Spec = R.Spec;
         FQuat Rotation;
-        const FVector Side = !R.Turns && R.Twist.IsIdentity() ? FVector::ZeroVector : First->Floor.TransformVectorNoScale((Module::Orientation(Module::EncodeRotation(R.Turns))*R.Twist).GetAxisX());
+        const FVector Side = !R.Turns && R.Twist.IsIdentity() ? FVector::ZeroVector : First->Floor.TransformVectorNoScale((Module::PlacementRotation(R.Turns,R.Twist)).GetAxisX());
         if (!Module::MeasureSpan(Spec,Rotation,A,B,Start.ImpactNormal,End.ImpactNormal,Side))
             return EPlacement::Invalid;
         const double Length = Module::SpanCm(Spec);
         const auto Lock = R.bAutoStock ? EGHShape::None : Spec.Shape;
         TArray<FSegment> Segments;
         bool bDraft = false;
-        TArray<int32> Remaining = Bag.Stock;
         if (R.SeamsCm.IsEmpty() && R.SegmentMaterials.IsEmpty())
         {
-            const auto Measure = [&]
-            {
-                return PlanSpan(Remaining,Spec.Material,Length,Segments,Lock);
-            };
-            if (!Measure())
+            if (!PlanSpan(Bag.Stock,Spec.Material,Length,Segments,Lock))
             {
                 // 异材库存仅用于测量可编辑的接缝。草稿保持原材质，不能直接成交或自动混用。
-                if (Remaining.Num()!=SlotCount) return EPlacement::Shortage;
+                if (Bag.Stock.Num()!=SlotCount || !ValidMaterial(Spec.Material)) return EPlacement::Shortage;
+                FCounts Mixed{};
                 for (const auto& Row : Module::Catalog())
                     for (uint8 M=1; M<=MaterialCount; ++M)
-                        if (M!=Spec.Material)
-                            Remaining[Index(Spec.Material,Row.Shape)] += Bag.Stock[Index(M,Row.Shape)];
-                if (!Measure()) return EPlacement::Shortage;
+                        Mixed[Index(Spec.Material,Row.Shape)] += Bag.Stock[Index(M,Row.Shape)];
+                if (!PlanSpan({Mixed.data(),SlotCount},Spec.Material,Length,Segments,Lock)) return EPlacement::Shortage;
                 bDraft = true;
                 R.LengthCm=Length;
                 R.SegmentMaterials.Init(Spec.Material,Segments.Num());
@@ -165,31 +160,27 @@ namespace GH::Building::Construction
         {
             if (!R.SegmentMaterials.IsEmpty() && R.SegmentMaterials.Num() != R.SeamsCm.Num()+1)
                 return EPlacement::Invalid;
-            double From = 0.;
+            auto Remaining = Bag.Stock;
             for (int32 I=0; I<=R.SeamsCm.Num(); ++I)
             {
-                const double To = I<R.SeamsCm.Num() ? R.SeamsCm[I] : Length;
-                if (!FMath::IsFinite(To) || To <= From || To > Length) return EPlacement::Invalid;
+                const auto Range = SegmentRange(R,Length,I);
+                if (!Range.IsValid()) return EPlacement::Invalid;
                 const uint8 Mat = R.SegmentMaterials.IsEmpty() ? Spec.Material : R.SegmentMaterials[I];
-                const double Need = To-From;
+                const double Need = Range.Size();
                 if (!ValidMaterial(Mat)) return EPlacement::Invalid;
                 auto Shape = Choose(Remaining,Mat,Need,Lock);
                 if (Shape == EGHShape::None)
                 {
                     // 仅为缺料预览选一根可容纳该段的毛坯，不生成可提交的用料。
-                    for (const auto& Row : Module::Catalog())
-                        if ((Lock == EGHShape::None || Lock == Row.Shape) && Module::StockCm(Row.Shape) + UE_DOUBLE_SMALL_NUMBER >= Need)
-                        {
-                            Shape = Row.Shape;
-                            break;
-                        }
+                    FCounts DraftStock;
+                    DraftStock.fill(1);
+                    Shape = Choose({DraftStock.data(),SlotCount},Mat,Need,Lock);
                     if (Shape == EGHShape::None) return EPlacement::Invalid;
                     bDraft = true;
                     R.LengthCm = Length;
                 }
                 else --Remaining[Index(Mat,Shape)];
-                Segments.Add({Shape,From,To});
-                From = To;
+                Segments.Add({Shape,Range.Min,Range.Max});
             }
         }
         if (Segments.IsEmpty() || Segments.Num()>MaxPieces || Parts.Last().Id > MAX_int32-Segments.Num())
@@ -230,7 +221,7 @@ namespace GH::Building::Construction
     }
 }
 
-EPlacement AGHPlanetCharacter::PreviewSpanPoint(FVector Eye, FVector Aim, FGHBuildRequest& Anchor,
+EPlacement UGHConstructionComponent::PreviewSpanPoint(FVector Eye, FVector Aim, FGHBuildRequest& Anchor,
     bool bFreeAlign, Module::FSnapGuide* Guide) const
 {
     Anchor = {};
@@ -240,7 +231,7 @@ EPlacement AGHPlanetCharacter::PreviewSpanPoint(FVector Eye, FVector Aim, FGHBui
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || !Hit.bBlockingHit || !Hit.GetComponent()) return EPlacement::Miss;
     FVector Point;
-    const auto* Host = Construction::SpanPoint(State->GetHomePieces(),Hit,Point,Guide);
+    const auto* Host = Construction::SpanPoint(State->Structures().Pieces(),Hit,Point,Guide);
     if (!Host && !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) &&
         !Cast<UGHBuildingBox>(Hit.GetComponent())) return EPlacement::Miss;
     Anchor.Pattern = EGHBuildPattern::Span;
@@ -255,18 +246,20 @@ EPlacement AGHPlanetCharacter::PreviewSpanPoint(FVector Eye, FVector Aim, FGHBui
     return Host ? EPlacement::Ready : EPlacement::NeedSupport;
 }
 
-EPlacement AGHPlanetCharacter::PreviewStock(const FGHBuildRequest& Intent,FConstructionPlan& Plan,
-    FGHBuildRequest& R,FText* Hint) const
+EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,FConstructionPlan& Plan,
+    FGHBuildRequest& R,FText* Hint,FGHStockPayment* Payment) const
 {
     Plan = {};
     if (Hint) *Hint = FText::GetEmpty();
     R = {};
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    const auto* Inventory = GetController() ? GetController()->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-    if (!Inventory || !State || !State->IsBuildingReady() || State->GetTerrainRevision()<0)
+    const auto& Pawn = Character();
+    const auto* Controller = Pawn.GetController();
+    const auto* Inventory = Controller ? Controller->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+    if (!Inventory || !State || !State->Structures().IsReady() || State->Home().Revision()<0)
         return EPlacement::Stale;
     const auto& Bag = Inventory->GetSnapshot();
-    const auto& Parts = State->GetHomePieces();
+    const auto& Parts = State->Structures().Pieces();
     if (Intent.Eye.ContainsNaN() || Intent.Aim.ContainsNaN() || !Intent.Aim.IsNormalized() ||
         !FMath::IsFinite(Intent.LengthCm) || Intent.LengthCm<0.) return EPlacement::Invalid;
 
@@ -304,7 +297,7 @@ EPlacement AGHPlanetCharacter::PreviewStock(const FGHBuildRequest& Intent,FConst
                 R.Action = EGHBuildAction::Shorten;
                 R.LengthCm = Intent.LengthCm;
                 R.bCutStart = Intent.bCutStart;
-                if (R.LengthCm<=0. || !FMath::IsNearlyZero(FMath::Fmod(R.LengthCm,20.),.0001) ||
+                if (R.LengthCm<=0. || !FMath::IsNearlyZero(FMath::Fmod(R.LengthCm,double(Module::PitchCm)),.0001) ||
                     !Module::Shorten(Part,R.bCutStart,R.LengthCm)) return EPlacement::Invalid;
                 Status = Module::CheckGround(*GetWorld(),Part);
                 if (Status != EPlacement::Ready && Status != EPlacement::NeedSupport) return Status;
@@ -313,15 +306,14 @@ EPlacement AGHPlanetCharacter::PreviewStock(const FGHBuildRequest& Intent,FConst
             Status = Construction::CheckCut(Parts,Plan,LoadRules(*GetWorld()));
             if (Status != EPlacement::Ready) return Status;
         }
-        auto Snapshot = Bag;
-        if (Plan.Cost.HasCharge() && !Snapshot.PlanConstruction(Plan.Cost))
-        {
-            if (Hint) *Hint = INVTEXT("原料背包空间不足");
-            return EPlacement::Shortage;
-        }
-        return EPlacement::Ready;
+        if (!Plan.Cost.HasCharge()) return EPlacement::Ready;
+        Status = Construction::PaymentStatus(Inventory->PrepareConstruction(Plan.Cost,Payment));
+        if (Hint && Status == EPlacement::Shortage) *Hint = INVTEXT("原料背包空间不足");
+        return Status;
     }
     const bool bSpan = Intent.Pattern == EGHBuildPattern::Span;
+    R.Spec = Intent.Spec;
+    if (Intent.bAutoStock && R.Spec.Shape == EGHShape::None) R.Spec.Shape = Module::Catalog()[0].Shape;
     if (Intent.Action != EGHBuildAction::Place || Intent.Turns>=24 || !Intent.ValidOffset() ||
         Intent.Twist.ContainsNaN() || !Intent.Twist.IsNormalized() ||
         Intent.Pattern > EGHBuildPattern::Span || Intent.Layers<1 || Intent.Layers>Construction::MaxSide ||
@@ -329,13 +321,27 @@ EPlacement AGHPlanetCharacter::PreviewStock(const FGHBuildRequest& Intent,FConst
         Intent.SeamsCm.Num()>=Construction::MaxPieces || Intent.SegmentMaterials.Num()>Construction::MaxPieces ||
         (!bSpan && (!Intent.SeamsCm.IsEmpty() || !Intent.SegmentMaterials.IsEmpty())) ||
         (Intent.Pattern!=EGHBuildPattern::One && (!Intent.EndAim.IsNormalized() || Intent.EndAim.ContainsNaN())) ||
-        !Module::ValidSpec(Intent.Spec) || Intent.Spec.StartCm || Intent.Spec.EndCm) return EPlacement::Invalid;
+        !Module::ValidSpec(R.Spec) || R.Spec.StartCm || R.Spec.EndCm) return EPlacement::Invalid;
+
+    // 首次自动选料即使未命中也要给工具条返回整根长度。跨接按实际端点另行选段。
+    R.LengthCm = Intent.LengthCm;
+    bool bMissingStock = false;
+    if (!bSpan && Intent.bAutoStock)
+    {
+        const auto Shape = GH::Stock::Choose(Bag.Stock,R.Spec.Material,FMath::Max(double(Module::PitchCm),R.LengthCm));
+        if (Shape == EGHShape::None) bMissingStock = R.LengthCm > 0.;
+        else
+        {
+            R.Spec.Shape = Shape;
+            if (!R.LengthCm) R.LengthCm = Module::StockCm(Shape);
+        }
+    }
 
     FHitResult Hit;
     const bool bPreferEnd = !bSpan && !Intent.bManualRotation && !Intent.Turns && Intent.Twist.IsIdentity();
     const auto Ray = TracePlacement(Intent.Eye,Intent.Aim,Hit,Intent.bFreeAlign,bPreferEnd);
     // 相机命中但超距时，客户端仍计算红框。服务端直接拒绝。
-    if (Ray != EPlacement::Ready && (!Hit.bBlockingHit || HasAuthority() || bSpan)) return Ray;
+    if (Ray != EPlacement::Ready && (!Hit.bBlockingHit || Pawn.HasAuthority() || bSpan)) return Ray;
     auto Status = Ray;
     R.Eye = Intent.Eye;
     R.Aim = Intent.Aim;
@@ -347,17 +353,15 @@ EPlacement AGHPlanetCharacter::PreviewStock(const FGHBuildRequest& Intent,FConst
     R.Turns = Intent.Turns;
     R.Layers = Intent.Layers;
     R.Twist = Intent.Twist;
-    R.Spec = Intent.Spec;
     R.bFreeAlign = Intent.bFreeAlign;
     R.bManualRotation = Intent.bManualRotation;
     R.bAutoStock = Intent.bAutoStock;
-    R.LengthCm = Intent.LengthCm;
     R.SeamsCm = Intent.SeamsCm;
     R.SegmentMaterials = Intent.SegmentMaterials;
     R.InventoryRevision = Bag.Revision;
     CapturePlacementVersions(R,*State,*GetWorld());
     const auto Settings = Tuning(*GetWorld());
-    auto* Guide = HasAuthority() ? nullptr : &Plan.Snap;
+    auto* Guide = Pawn.HasAuthority() ? nullptr : &Plan.Snap;
 
     if (bSpan)
     {
@@ -365,11 +369,11 @@ EPlacement AGHPlanetCharacter::PreviewStock(const FGHBuildRequest& Intent,FConst
         Status = TracePlacement(R.Eye,R.EndAim,End,R.bFreeAlign);
         if (Status != EPlacement::Ready) return Status;
         const auto Area = GetBuildArea();
-        Status = Construction::Span(Parts,Bag,R,Hit,End,Plan,State->GetBuildingGrid(),&Area,Guide);
+        Status = Construction::Span(Parts,Bag,R,Hit,End,Plan,State->Structures().Grid(),&Area,Guide);
         if (Status != EPlacement::Ready) return Status;
         for (auto& Part : Plan.Added)
         {
-            Status = Construction::CheckWorld(*this,Parts,Settings,Part,Plan.OccupiedHint);
+            Status = Construction::CheckWorld(Pawn,Parts,Settings,Part,Plan.OccupiedHint);
             if (Status != EPlacement::Ready)
             {
                 Plan.Problem = Part.Id;
@@ -380,44 +384,38 @@ EPlacement AGHPlanetCharacter::PreviewStock(const FGHBuildRequest& Intent,FConst
     else
     {
         auto Spec = R.Spec;
-        bool bMissingStock = false;
         if (R.LengthCm>0.)
         {
-            if (R.LengthCm>400. || !FMath::IsNearlyZero(FMath::Fmod(R.LengthCm,20.),.0001))
+            if (R.LengthCm>Module::Catalog().Last().Size.Z || !FMath::IsNearlyZero(FMath::Fmod(R.LengthCm,double(Module::PitchCm)),.0001))
                 return EPlacement::Invalid;
-            if (R.bAutoStock)
+            if (bMissingStock)
             {
-                Spec.Shape = GH::Stock::Choose(Bag.Stock,Spec.Material,R.LengthCm);
-                if (Spec.Shape == EGHShape::None)
-                {
-                    if (HasAuthority()) return EPlacement::Shortage;
-                    // 自动选料缺货时只借用能容纳目标长度的几何规格。
-                    bMissingStock = true;
-                    Spec.Shape = EGHShape::Rod4;
-                }
+                if (Pawn.HasAuthority()) return EPlacement::Shortage;
+                // 自动选料缺货时只借用能容纳目标长度的几何规格。
+                Spec.Shape = Module::Catalog().Last().Shape;
             }
             if (R.LengthCm > Module::StockCm(Spec.Shape)) return EPlacement::Invalid;
             Spec.EndCm = R.LengthCm;
         }
         FPiece Origin;
-        Status = Module::Preview(*this,Parts,Hit,Spec,R.Turns,Origin,R,Hint,R.Twist,R.bFreeAlign,
-            State->GetBuildingGrid(),Guide);
+        Status = Module::Preview(Pawn,Parts,Hit,Spec,R.Turns,Origin,R,Hint,R.Twist,R.bFreeAlign,
+            State->Structures().Grid(),Guide);
         if (Ray != EPlacement::Ready || bMissingStock)
         {
             if (Hint) *Hint = FText::GetEmpty();
             Status = Ray != EPlacement::Ready ? Ray : EPlacement::Shortage;
         }
-        if (R.Pattern == Patterns::One && Status == EPlacement::Ready)
+        if (R.Pattern == EGHBuildPattern::One && Status == EPlacement::Ready)
         {
             if (!GetBuildArea().Contains(Origin.Pose().GetLocation())) Status = EPlacement::TooFar;
             else Plan.Added.Add(Origin);
         }
-        else if (R.Pattern != Patterns::One && Origin.FloorId &&
+        else if (R.Pattern != EGHBuildPattern::One && Origin.FloorId &&
             (Status == EPlacement::Ready || Status == EPlacement::Occupied))
         {
             // 拖建可以跳过起点，不能用起点的占用提示覆盖整批的拒绝原因。
             if (Hint) *Hint = FText::GetEmpty();
-            Status = Construction::Repeat(*this,Parts,Origin,Bag,R,Plan);
+            Status = Construction::Repeat(Pawn,Parts,Origin,Bag,R,Plan);
             if (Status == EPlacement::Occupied && Hint) *Hint = Plan.OccupiedHint;
         }
 
@@ -425,7 +423,7 @@ EPlacement AGHPlanetCharacter::PreviewStock(const FGHBuildRequest& Intent,FConst
         if (Status != EPlacement::Ready && Plan.Added.IsEmpty() && Plan.Skipped.IsEmpty())
         {
             // 钻损的方材可能没有可吸附点，仍按准星位置显示不可放置的方材。
-            if (!Origin.FloorId && R.TargetId > 0 && !HasAuthority())
+            if (!Origin.FloorId && R.TargetId > 0 && !Pawn.HasAuthority())
             {
                 const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
                 if (Box && Parts.IsValidIndex(Box->PieceIndex))
@@ -443,16 +441,16 @@ EPlacement AGHPlanetCharacter::PreviewStock(const FGHBuildRequest& Intent,FConst
     }
     if (Status != EPlacement::Ready) return Status;
     Plan.Problem = 0;
-    const bool bDrag = !bSpan && R.Pattern != Patterns::One;
-    if (bDrag) Module::AutoLinkBatch(Parts,Plan.Added,State->GetBuildingGrid());
-    Status = Construction::CheckStructure(Parts,Plan,Settings,LoadRules(*GetWorld()),bDrag);
+    const bool bDrag = !bSpan && R.Pattern != EGHBuildPattern::One;
+    if (bDrag) Module::AutoLinkBatch(Parts,Plan.Added,State->Structures().Grid());
+    Status = Construction::CheckStructure(Parts,Plan,LoadRules(*GetWorld()),bDrag);
     if (Status != EPlacement::Ready) return Status;
     // 跨接按每段选定的毛坯报价。其余放置只结算真正获得支撑的零件。
     if (!bSpan)
         for (const auto& P : Plan.Added)
             if (!Plan.Cost.AddPiece(P)) return EPlacement::Invalid;
-    auto Snapshot = Bag;
-    if (!Snapshot.PlanConstruction(Plan.Cost)) return EPlacement::Shortage;
+    Status = Construction::PaymentStatus(Inventory->PrepareConstruction(Plan.Cost,Payment));
+    if (Status != EPlacement::Ready) return Status;
     const auto& Front = Plan.Added[0];
     R.ExpectedFloor = Front.Floor.GetLocation();
     R.HostId = Front.HostId;

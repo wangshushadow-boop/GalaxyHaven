@@ -1,49 +1,57 @@
-#include "Planet/SGHPlanetView.h"
+#include "Building/GHConstructionTarget.h"
+#include "Building/GHBuildingView.h"
+#include "Building/GHPlacementSequence.h"
+#include "Settings/GHPlayerSettings.h"
 #include "Building/GHBuildText.h"
 #include "Building/GHWinch.h"
 #include "Building/GHPartShape.h"
-#include "GameFramework/PlayerController.h"
 #include "Camera/CameraActor.h"
-#include "Debug/GHDebug.h"
-#include "Debug/Inspect/GHDebugPlacement.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
-#include "Inventory/GHInventoryComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "Planet/GHPlanetCharacter.h"
 
 #define LOCTEXT_NAMESPACE "GHPlanet"
 
-void SGHPlanetView::ClearBuildPreview()
+using namespace GH::Building;
+
+void FConstructionTarget::Clear()
 {
-    if (!BlueprintActive() && BuildPin == EBuildPin::None) Construction.Focus.Reset();
-    BuildPreview.Reset();
-    Placement.PreviewTwist.Reset();
-    Construction.Outlines.Clear();
-    Buildings.HidePreview();
+    Focus.ClearUnpinned();
+    Tool.ClearPreview();
+    Buildings.ClearPreview();
 }
 
-void SGHPlanetView::AimBuilding(FVector Eye, FVector Aim, FVector2D Position, FGHBuildRequest* Start)
+void FConstructionTarget::Aim(EGHBuildAction Action, FVector Eye, FVector Direction, FVector2D Position,
+    bool bDrag, bool bShot, FGHBuildRequest* Start)
 {
-    // 已断接头和被占用的接点仍可查看。只有本次命中可提交时才记录请求和点击位置。
-    if (ActionMode != EGHBuildAction::Place) BuildPreview.Reset();
-    switch (ActionMode)
+    if (Tool.Draft().Stroke) Direction = FBuildGesture::DragEndAim(Pawn, *Tool.Draft().Stroke, Eye, Direction);
+    if (Action != EGHBuildAction::Place || bShot) Tool.ClearPreview();
+    if (bShot || Action == EGHBuildAction::Block) AimBlock(Eye, Direction, bShot, Start);
+    else if (Action == EGHBuildAction::Winch) AimWinch(Eye, Direction);
+    else if (Action == EGHBuildAction::StrikeJoint) AimJoint(Eye, Direction);
+    else if (Action == EGHBuildAction::Blast) AimBlast(Eye, Direction);
+    else if (bDrag) PreviewStock(Tool.Batch(Direction));
+    else if (Tool.Draft().Stroke)
     {
-    case EGHBuildAction::Winch: AimWinch(Eye, Aim); break;
-    case EGHBuildAction::StrikeJoint: AimJoint(Eye, Aim); break;
-    case EGHBuildAction::Blast: AimBlast(Eye, Aim); break;
-    default: AimPart(Eye, Aim, Start); break;
+        AimPart(Action, Tool.Draft().Stroke->Eye, Tool.Draft().Stroke->Aim, nullptr);
+        if (Tool.Shown() && !FPlacementSequence::SamePlacement(*Tool.Draft().Stroke, *Tool.Shown()))
+        {
+            BrushHint = BuildText::Reason(EPlacement::Stale);
+            Clear();
+        }
+        return;
     }
-    if (BuildPreview) PreviewPoint = Position;
+    else AimPart(Action, Eye, Direction, Start);
+    Tool.RememberPreview(Position);
 }
 
-void SGHPlanetView::AimWinch(FVector Eye, FVector Aim)
+void FConstructionTarget::AimWinch(FVector Eye, FVector Aim)
 {
-    using namespace GH::Building;
     FGHBuildRequest Request;
-    const auto& Winch = Walker->GetWinch();
+    const auto& Winch = Pawn.WinchTool().State();
     FVector A, B;
-    const int32 Points = Walker->GetWinchPoints(A, B);
+    const int32 Points = Pawn.WinchTool().GetPoints(A, B);
     if (Points != int32(Winch.A.Id != 0) + int32(Winch.B.Id != 0))
     {
         BrushHint = LOCTEXT("AwaitWinch","等待绞盘锚点同步");
@@ -57,7 +65,7 @@ void SGHPlanetView::AimWinch(FVector Eye, FVector Aim)
             FMath::RoundToInt(FVector::Distance(A,B)));
         return Buildings.HidePreview();
     }
-    const auto Result = Walker->PreviewWinch(Eye, Aim, Request);
+    const auto Result = Pawn.WinchTool().Preview(Eye, Aim, Request);
     if (Result != EPlacement::Ready && Result != EPlacement::Miss)
     {
         BrushHint = PlacementMessage(Result);
@@ -66,27 +74,19 @@ void SGHPlanetView::AimWinch(FVector Eye, FVector Aim)
     BrushHint = Points ? LOCTEXT("WinchB","左键选择另一构件或残件上的 B 点  ·  X 取消")
                        : LOCTEXT("WinchA","瞄准建筑或残件，左键选择绞盘 A 点");
     if (Result != EPlacement::Ready) return Buildings.HidePreview();
-    BuildPreview = Request;
-    Buildings.ShowWinchPoint(*Camera.Get(), TerrainMaterial.Get(), Request.Hit, Points ? &A : nullptr);
+    Tool.Show(Request);
+    Buildings.ShowWinchPoint(Camera, Material, Request.Hit, Points ? &A : nullptr);
 }
 
-void SGHPlanetView::AimJoint(FVector Eye, FVector Aim)
+void FConstructionTarget::AimJoint(FVector Eye, FVector Aim)
 {
-    using namespace GH::Building;
     FPiece Plan;
     FGHBuildRequest Request;
     FVector Marker = FVector::ZeroVector;
-    auto Result = Walker->PreviewJoint(Eye, Aim, JointIndex, Plan, Request, &Marker);
-    const auto* State = Walker->GetWorld()->GetGameState<AGHGalaxyGameState>();
-    // 同一支撑件可有多个独立接面。已断面也要保持原序号，不能令选择跳到相邻接头。
-    JointCount = State && State->IsBuildingReady() && Plan.Id > 0 ?
-        FMath::Max(1,GH::Building::JointCount(State->GetHomePieces(),Plan)) : 1;
-    if (JointIndex < 0 || JointIndex >= JointCount)
-    {
-        JointIndex = 0;
-        Result = Walker->PreviewJoint(Eye, Aim, JointIndex, Plan, Request, &Marker);
-    }
-    Construction.Outlines.ReportPreview(Result == EPlacement::BrokenJoint,TEXT("Joint"),Result,{},Request);
+    int32 Count = 0;
+    const auto Result = Pawn.Construction().PreviewJoint(Eye,Aim,Tool.SelectedJoint(),Plan,Request,&Marker,&Count);
+    Tool.UpdateJoints(Count);
+    Buildings.Outlines.ReportPreview(Result == EPlacement::BrokenJoint,TEXT("Joint"),Result,{},Request);
     if (Result != EPlacement::Ready && Result != EPlacement::BrokenJoint)
     {
         BrushHint = Result == EPlacement::Miss ? BuildText::Label(TEXT("瞄准方材查看接头"),
@@ -95,43 +95,42 @@ void SGHPlanetView::AimJoint(FVector Eye, FVector Aim)
     }
     const bool bReady = Result == EPlacement::Ready;
     // 已断接头仍可查看，切换前不能再次提交。
-    if (bReady) BuildPreview = Request;
+    if (bReady) Tool.Show(Request);
     BrushHint = FText::Format(BuildText::Label(TEXT("接头 {0}/{1}  ·  支撑件 #{2}  ·  {3}"),
-        TEXT("Joint {0}/{1}  ·  Support #{2}  ·  {3}")),Request.JointIndex+1,JointCount,Request.LowerId,
+        TEXT("Joint {0}/{1}  ·  Support #{2}  ·  {3}")),Request.JointIndex+1,Tool.Joints(),Request.LowerId,
         bReady ? FText::Format(BuildText::Label(TEXT("{0} 断开连接"),TEXT("{0} to disconnect")),
-            Preferences->Label(EKeys::LeftMouseButton)) : BuildText::Reason(Result));
-    Buildings.ShowConnection(*Camera.Get(), TerrainMaterial.Get(), Marker, bReady);
+            Settings.Label(EKeys::LeftMouseButton)) : BuildText::Reason(Result));
+    Buildings.ShowConnection(Camera, Material, Marker, bReady);
 }
 
-void SGHPlanetView::AimBlast(FVector Eye, FVector Aim)
+void FConstructionTarget::AimBlast(FVector Eye, FVector Aim)
 {
-    using namespace GH::Building;
     FPiece Plan;
     FGHBuildRequest Request;
     TArray<int32> Targets;
-    const auto Result = Walker->PreviewBlast(Eye, Aim, Plan, Request, &Targets);
+    const auto Result = Pawn.Construction().PreviewBlast(Eye, Aim, Plan, Request, &Targets);
     if (Result != EPlacement::Ready)
     {
         BrushHint = Result == EPlacement::NoChange ? LOCTEXT("NoBlast","范围内没有可爆破的构件") :
             Result == EPlacement::Miss ? LOCTEXT("AimBlast","瞄准静态建筑，查看球形爆破范围") : PlacementMessage(Result);
         return Buildings.HidePreview();
     }
-    const auto* State = Walker->GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State || State->GetBlastRadius() <= 0.)
+    const auto* State = Pawn.GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (!State || State->Structures().BlastRadius() <= 0.)
     {
         BrushHint = PlacementMessage(EPlacement::Stale);
         return Buildings.HidePreview();
     }
     // 只列出直接命中的构件，连锁失支仍由专服裁决。
-    const double Radius = State->GetBlastRadius();
-    BuildPreview = Request;
+    const double Radius = State->Structures().BlastRadius();
+    Tool.Show(Request);
     FString Affected;
     for (int32 I = 0; I < FMath::Min(3, Targets.Num()); ++I)
         Affected += FString::Printf(TEXT(" #%d"), Targets[I]);
     if (Targets.Num() > 3) Affected += TEXT(" …");
     BrushHint = FText::Format(LOCTEXT("BlastRange","左键引爆  ·  半径 {0} 厘米  ·  命中 {1} 件{2}  ·  可能坍塌"),
         Radius, Targets.Num(), FText::FromString(Affected));
-    Buildings.ShowBlast(*Camera.Get(), TerrainMaterial.Get(),
+    Buildings.ShowBlast(Camera, Material,
         FTransform(Plan.Pose().GetRotation(), Request.Hit, FVector(Radius)));
 }
 

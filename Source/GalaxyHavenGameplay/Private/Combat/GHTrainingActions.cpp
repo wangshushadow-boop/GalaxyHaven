@@ -121,7 +121,7 @@ bool UGHActions::TrySegment(FSwingTarget& Target, uint32 Segment)
         (Pawn.GetActorLocation() - Beast->GetActorLocation()).GetSafeNormal());
     Event.Segment = uint8(Segment);
     Event.Damage(Result.hit);
-    Beast->HitBy(Pawn, Result.hit);
+    Beast->ApplyHit(Pawn, Result.hit, Event.Source);
     PublishImpact(Event);
     return true;
 }

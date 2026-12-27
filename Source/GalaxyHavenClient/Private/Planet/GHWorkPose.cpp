@@ -31,18 +31,15 @@ namespace GH::Planet
             CarryWeight = 0;
             if (Input.Gesture != EGHWorkGesture::None) Suppressed = Input.GestureId;
         }
-        if (!Input.bUsing) LastToolPhase = -1;
-        const auto Sample = [&](FName Clip, float Phase, float Weight, float Legs, const FQuat& Turn = FQuat::Identity)
+        const auto Sample = [&](FName Clip, float Phase, float Weight, float Legs)
         {
             Trace.Phase = Phase;
-            if (Library.Blend(Mesh,Pose,Clip,Phase,Weight,Legs,Turn))
+            if (Library.Blend(Mesh,Pose,Clip,Phase,Weight,Legs))
             {
                 Trace.Clip = Clip;
                 Trace.Weight = Weight;
-                return true;
             }
-            Trace.Reason = Library.Has(Clip) ? TEXT("Skeleton") : TEXT("MissingClip");
-            return false;
+            else Trace.Reason = Library.Has(Clip) ? TEXT("Skeleton") : TEXT("MissingClip");
         };
 
         if (Plan.Base == EBase::Roll)
@@ -52,34 +49,14 @@ namespace GH::Planet
                 Library.BlendIn(TEXT("Roll")),Library.BlendOut(TEXT("Roll"))),1.f);
             return;
         }
-        if (bOccupied && Plan.Upper != EUpper::Tool) return;
+        if (Input.bUsing || (bOccupied && Plan.Upper != EUpper::Tool)) return;
         const bool bGesture = Plan.Upper == EUpper::Gesture && Input.GestureDuration > 0 &&
             Input.GestureId != Suppressed;
-        const float Phase = Input.bUsing ? Input.ToolPhase :
-            bGesture ? Input.GestureAge / Input.GestureDuration : 0.f;
-        if ((Input.bUsing && (LastToolPhase < 0 || LastToolPhase > Phase)) ||
-            (bGesture && Input.GestureId != GestureId))
+        const float Phase = bGesture ? Input.GestureAge / Input.GestureDuration : 0.f;
+        if (bGesture && Input.GestureId != GestureId)
         {
             BlendIn = GH::Debug::Read(World,EGHParam::AnimWorkBlendIn);
-            MineOut = GH::Debug::Read(World,EGHParam::AnimMineBlendOut);
-            Rate = GH::Debug::Read(World,EGHParam::AnimMineRate);
-            if (bGesture) GestureId = Input.GestureId;
-        }
-        if (Input.bUsing) LastToolPhase = Phase;
-        // 网格空间的 +Z 沿当地竖直方向，+Y 沿前向。
-        if (Input.bUsing || (bGesture && Input.Gesture == EGHWorkGesture::Mine && Input.Item == EGHHeldItem::Pickaxe))
-        {
-            if (Input.Item != EGHHeldItem::Pickaxe) return;
-            const FVector Aim = Mesh.GetComponentTransform().InverseTransformPosition(Input.Target) - FVector(0,0,130);
-            if (Input.bUsing || (Aim.Y > 0 && FMath::Abs(Aim.X) <= Aim.Y))
-            {
-                const float Weight = Envelope(Phase,BlendIn,MineOut);
-                const double Yaw = FMath::Clamp(FMath::Atan2(-Aim.X,Aim.Y),-1.12,1.12);
-                const double Pitch = FMath::Clamp(FMath::Atan2(Aim.Z,Aim.Size2D())+.35,-.45,.65);
-                const FQuat Turn = FQuat(FVector::UpVector,Yaw*Weight) *
-                    FQuat(FVector::ForwardVector,Pitch*Weight*FMath::SmoothStep(.55f,.80f,Phase));
-                if (Sample(TEXT("Mine"),FMath::Min(1.f,Phase*Rate),Weight,0.f,Turn) || Input.bUsing) return;
-            }
+            GestureId = Input.GestureId;
         }
 
         if (Input.bCarrying || CarryWeight > 0)

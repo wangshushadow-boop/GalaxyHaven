@@ -70,20 +70,20 @@ namespace GH::QuiverTests
             auto* Peer = Partner.Get();
             if (!Peer) return Fail(TEXT("同伴离开"));
             auto* Rider = bDriver ? Local : Peer;
-            const auto& Hands = Rider->Hands();
+            const auto& Ranged = Rider->Ranged();
             const auto& Seat = Rider->Mount();
             const auto* Arrow = Rider->FindComponentByTag<UMeshComponent>(TEXT("NockedArrow"));
             const int32 Arrows = Bag->ArrowCount();
-            if (Hands.BowShots()>1) return Fail(TEXT("取消后多射"));
-            if (Hands.BowShots()==1 && Rider->HeldItem()==EGHHeldItem::Bow && Arrow)
+            if (Ranged.BowShots()>1) return Fail(TEXT("取消后多射"));
+            if (Ranged.BowShots()==1 && Rider->HeldItem()==EGHHeldItem::Bow && Arrow)
             {
                 float Phase;
                 FVector Target;
                 if (!Wait && !bDriver) Wait = Now+1.;
-                if (!Hands.GetUse(Phase,Target) && Now>=Wait && !Hands.ArrowReady() && !Arrow->IsVisible())
+                if (!Ranged.GetUse(Phase,Target) && Now>=Wait && !Ranged.ArrowReady() && !Arrow->IsVisible())
                     bSawEmpty = true;
-                bSawNew |= bSawEmpty && Hands.ArrowReady() && Arrow->IsVisible();
-                bSawSeat |= Seat.IsMounted() && Hands.DrawingBow();
+                bSawNew |= bSawEmpty && Ranged.ArrowReady() && Arrow->IsVisible();
+                bSawSeat |= Seat.IsMounted() && Ranged.DrawingBow();
             }
             if (!bDriver)
             {
@@ -104,22 +104,22 @@ namespace GH::QuiverTests
                     return false;
                 case EStep::Drop:
                     if (Arrows!=1 || !Bag->NearestItem()) return false;
-                    if (!Mouse(EKeys::LeftMouseButton,true) || !Hands.DrawingBow()) return Fail(TEXT("无法开始拉弓"));
+                    if (!Mouse(EKeys::LeftMouseButton,true) || !Ranged.DrawingBow()) return Fail(TEXT("无法开始拉弓"));
                     Step = EStep::Pickup;
                     Wait = Now+.4;
                     return false;
                 case EStep::Pickup:
-                    if (!Tap(EKeys::R) || Hands.BowNotice().IsEmpty() || Arrows!=1 || Logs!=Wood)
+                    if (!Tap(EKeys::R) || Ranged.BowNotice().IsEmpty() || Arrows!=1 || Logs!=Wood)
                         return Fail(TEXT("拉弓时制箭缺少提示或改变库存"));
-                    if (!Hands.DrawingBow() || Local->Actions().Allows(EGHMotion::Interact) ||
-                        !Tap(EKeys::F) || Hands.DrawingBow()) return Fail(TEXT("拾取未打断拉弓"));
+                    if (!Ranged.DrawingBow() || Local->Actions().Allows(EGHMotion::Interact) ||
+                        !Tap(EKeys::F) || Ranged.DrawingBow()) return Fail(TEXT("拾取未打断拉弓"));
                     Mouse(EKeys::LeftMouseButton,false);
                     Step = EStep::Cancelled;
                     return false;
                 case EStep::Cancelled:
                 {
                     if (Logs!=Wood+1) return false;
-                    if (Arrows!=1 || Hands.BowShots()) return Fail(TEXT("拾取误射"));
+                    if (Arrows!=1 || Ranged.BowShots()) return Fail(TEXT("拾取误射"));
                     if (!Tap(EKeys::P)) return Fail(TEXT("释放光标失败"));
                     const auto View = SlateTests::PlanetView();
                     const auto Button = SlateTests::FindWidget(View.ToSharedRef(),TEXT("CampOpen"));
@@ -128,18 +128,18 @@ namespace GH::QuiverTests
                     const auto& Root = View->GetCachedGeometry();
                     const FVector2D Center = Geo.LocalToAbsolute(Geo.GetLocalSize()*.5f);
                     const FVector2D UV = FVector2D(Root.AbsoluteToLocal(Center))/FVector2D(Root.GetLocalSize());
-                    if (!PointerLeft({.42,.45},true) || !Hands.DrawingBow() || !PointerLeft(UV,false) ||
-                        Hands.DrawingBow() || Hands.BowCooldown()>0. || View->HasMouseCapture())
+                    if (!PointerLeft({.42,.45},true) || !Ranged.DrawingBow() || !PointerLeft(UV,false) ||
+                        Ranged.DrawingBow() || Ranged.BowCooldown()>0. || View->HasMouseCapture())
                         return Fail(TEXT("拖到营地按钮松手未取消拉弓"));
-                    if (!PointerLeft({.42,.45},true) || !Hands.DrawingBow() || View->IsMouseLook())
+                    if (!PointerLeft({.42,.45},true) || !Ranged.DrawingBow() || View->IsMouseLook())
                         return Fail(TEXT("自由光标开弓失败"));
                     Step = EStep::Shoot;
                     Wait = Now+.3;
                     return false;
                 }
                 case EStep::Shoot:
-                    if (Hands.BowDrawWait() > 0.) return false;
-                    if (!PointerLeft({.58,.45},false) || Hands.DrawingBow() || SlateTests::PlanetView()->HasMouseCapture() ||
+                    if (Ranged.BowDrawWait() > 0.) return false;
+                    if (!PointerLeft({.58,.45},false) || Ranged.DrawingBow() || SlateTests::PlanetView()->HasMouseCapture() ||
                         !Tap(EKeys::P)) return Fail(TEXT("自由光标松弦或恢复环视失败"));
                     Step = EStep::Empty;
                     Wait = Now+1.;
@@ -147,7 +147,7 @@ namespace GH::QuiverTests
                 case EStep::Empty:
                     if (!bSawEmpty || Peer->HeldItem()!=EGHHeldItem::Sword) return false;
                     Mouse(EKeys::LeftMouseButton,true);
-                    if (Arrows || Hands.DrawingBow()) return Fail(TEXT("空袋仍可拉弓"));
+                    if (Arrows || Ranged.DrawingBow()) return Fail(TEXT("空袋仍可拉弓"));
                     Mouse(EKeys::LeftMouseButton,false);
                     if (!Tap(EKeys::R)) return Fail(TEXT("制箭按键失败"));
                     Step = EStep::Refill;
@@ -159,11 +159,11 @@ namespace GH::QuiverTests
                     return false;
                 case EStep::Ride:
                     if (!Seat.IsMounted()) return false;
-                    if (!Mouse(EKeys::LeftMouseButton,true) || !Hands.DrawingBow()) return Fail(TEXT("无法骑射"));
+                    if (!Mouse(EKeys::LeftMouseButton,true) || !Ranged.DrawingBow()) return Fail(TEXT("无法骑射"));
                     Step = EStep::Lost;
                     return false;
                 case EStep::Lost:
-                    if (Seat.HasSeat() || Seat.IsMounted() || Hands.DrawingBow()) return false;
+                    if (Seat.HasSeat() || Seat.IsMounted() || Ranged.DrawingBow()) return false;
                     Mouse(EKeys::LeftMouseButton,false);
                     if (!Tap(EKeys::K)) return Fail(TEXT("座位失效后无法换装"));
                     Step = EStep::Finish;
@@ -175,7 +175,7 @@ namespace GH::QuiverTests
                 default: return Fail(TEXT("未知阶段"));
                 }
             }
-            if (!bSawEmpty || !bSawNew || !bSawSeat || Hands.DrawingBow() || Seat.IsMounted() || Hands.BowShots()!=1)
+            if (!bSawEmpty || !bSawNew || !bSawSeat || Ranged.DrawingBow() || Seat.IsMounted() || Ranged.BowShots()!=1)
                 return Fail(TEXT("两端搭箭、座位失效或发射次数错误"));
             UE_LOG(LogTemp,Display,TEXT("NetworkArcheryQuiver OK driver=%d shots=1 empty=1 refill=1 lost=1"),bDriver);
             return true;

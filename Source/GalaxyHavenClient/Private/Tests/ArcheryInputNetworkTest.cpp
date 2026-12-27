@@ -99,11 +99,11 @@ namespace GH::ArcheryInput
             auto* Beast = Camp->Beast.Get();
             if (!IsValid(Beast)) return false;
             auto* Driver = bDriver ? Local : Peer;
-            const auto& Hands = Driver->Hands();
+            const auto& Ranged = Driver->Ranged();
             const bool Riding = Driver->Mount().IsMounted();
             const double Speed = Driver->GetVelocity().Size();
             const auto* Arrow = Driver->FindComponentByTag<UMeshComponent>(TEXT("NockedArrow"));
-            if (Riding && Hands.DrawingBow() && Arrow && Arrow->IsVisible())
+            if (Riding && Ranged.DrawingBow() && Arrow && Arrow->IsVisible())
             {
                 if (Facing.IsNearlyZero()) Facing = Driver->GetActorForwardVector();
                 MovingDraw = FMath::Max(MovingDraw,Speed);
@@ -112,9 +112,9 @@ namespace GH::ArcheryInput
             if (!bDriver)
             {
                 if (Logs!=Wood || Arrows!=30) return Fail(TEXT("误扣旁观者库存"));
-                bEmpty |= Hands.BowShots()==1 && Arrow && !Arrow->IsVisible() && Driver->HeldItem()==EGHHeldItem::Bow;
+                bEmpty |= Ranged.BowShots()==1 && Arrow && !Arrow->IsVisible() && Driver->HeldItem()==EGHHeldItem::Bow;
                 if (Driver->HeldItem()!=EGHHeldItem::Sword || Riding || Beast->Health()!=80) return false;
-                if (Hands.BowShots()!=1 || MovingDraw<250. || !bEmpty)
+                if (Ranged.BowShots()!=1 || MovingDraw<250. || !bEmpty)
                     return Fail(TEXT("旁观者未看见移动搭箭或松弦"));
                 return Done();
             }
@@ -136,16 +136,16 @@ namespace GH::ArcheryInput
                 return false;
             case EStep::Aim:
                 if (Camera->GetCameraComponent()->FieldOfView > BaseFov-10. || !Aim(*PC,Target)) return false;
-                if (Hands.BowSightWeight()<=0.f || Hands.BowPoseDirection().IsNearlyZero() ||
-                    Hands.DrawingBow() || Arrows!=30 || Hands.BowShots()!=0)
+                if (Ranged.BowSightWeight()<=0.f || Ranged.BowPoseDirection().IsNearlyZero() ||
+                    Ranged.DrawingBow() || Arrows!=30 || Ranged.BowShots()!=0)
                     return Fail(TEXT("右键瞄准应举弓且不蓄力、不扣箭"));
-                if (!Mouse(EKeys::LeftMouseButton,true) || !Hands.DrawingBow())
+                if (!Mouse(EKeys::LeftMouseButton,true) || !Ranged.DrawingBow())
                     return Fail(TEXT("准星瞄准后未拉弓"));
                 Step = EStep::Draw;
                 return false;
             case EStep::Draw:
-                if (!Hands.DrawingBow()) return Fail(TEXT("静止蓄力被打断"));
-                if (!Aim(*PC,Target) || Hands.BowCharge()<1.f) return false;
+                if (!Ranged.DrawingBow()) return Fail(TEXT("静止蓄力被打断"));
+                if (!Aim(*PC,Target) || Ranged.BowCharge()<1.f) return false;
                 PoseTests::CaptureFrame(TEXT("RideDraw"),true);
                 Start = Local->GetActorLocation();
                 if (!Key(EKeys::W,true)) return Fail(TEXT("未收到前进输入"));
@@ -153,7 +153,7 @@ namespace GH::ArcheryInput
                 return false;
             case EStep::Ride:
             {
-                if (!Riding || !Hands.DrawingBow()) return Fail(TEXT("合法转向被打断"));
+                if (!Riding || !Ranged.DrawingBow()) return Fail(TEXT("合法转向被打断"));
                 const bool Aligned = Aim(*PC,Target,28.);
                 if (!bSteer && Speed>=300.)
                 {
@@ -167,13 +167,13 @@ namespace GH::ArcheryInput
                 const bool Released = Mouse(EKeys::LeftMouseButton,false);
                 Key(EKeys::D,false);
                 Key(EKeys::W,false);
-                if (!Released || Hands.DrawingBow() || !Mouse(EKeys::RightMouseButton,false))
+                if (!Released || Ranged.DrawingBow() || !Mouse(EKeys::RightMouseButton,false))
                     return Fail(TEXT("松手未结束骑射"));
                 Step = EStep::Hit;
                 return false;
             }
             case EStep::Hit:
-                if (Hands.BowShots()!=1 || Beast->Health()!=80 || Arrows!=29 || Speed>5. || !Hands.ArrowReady()) return false;
+                if (Ranged.BowShots()!=1 || Beast->Health()!=80 || Arrows!=29 || Speed>5. || !Ranged.ArrowReady()) return false;
                 PoseTests::CaptureFrame(TEXT("RideHit"),true);
                 if (!Tap(EKeys::H)) return Fail(TEXT("未收到下车输入"));
                 Step = EStep::Dismount;
@@ -185,7 +185,7 @@ namespace GH::ArcheryInput
                 return false;
             case EStep::Refill:
                 if (Arrows!=30 || Logs!=Wood-1) return false;
-                if (Hands.BowShots()!=1 || Beast->Health()!=80 || !Tap(EKeys::K) || Local->HeldItem()!=EGHHeldItem::Sword)
+                if (Ranged.BowShots()!=1 || Beast->Health()!=80 || !Tap(EKeys::K) || Local->HeldItem()!=EGHHeldItem::Sword)
                     return Fail(TEXT("射击结算或换剑错误"));
                 return Done();
             default: return Fail(TEXT("阶段异常"));

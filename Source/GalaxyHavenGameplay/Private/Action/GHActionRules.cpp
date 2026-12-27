@@ -5,10 +5,32 @@
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 
+GH::Melee::EStage FGHChargeTiming::Stage(int64 Age) const
+{
+    using GH::Melee::EStage;
+    using gametools::action::ChargeStage;
+    switch (gametools::action::charge_stage(Age, LightMs, HeavyMs, FullMs))
+    {
+    case ChargeStage::Light: return EStage::Light;
+    case ChargeStage::Heavy: return EStage::Heavy;
+    case ChargeStage::Full: return EStage::Full;
+    case ChargeStage::Tap: return EStage::Tap;
+    }
+    checkNoEntry();
+    return EStage::Tap;
+}
+
+int32 FGHPressRules::Power(int64 Age) const
+{
+    return gametools::action::charged_power(Age, Timing.FullMs, ChargePower, ChargeStepMs);
+}
+
 namespace GH::Actions
 {
     using namespace gametools::action;
     using M = EGHMotion;
+    // 规则库只保留 0 表示空槽，其余动作编号由游戏分配。
+    static_assert(uint32(M::Idle) == 0);
     constexpr Mask Fallen = 1, Riding = 2, Traversing = 4;
     constexpr Mask Evade = 1, Follow = 2, Release = 4;
     using namespace GH::Melee;
@@ -76,17 +98,21 @@ namespace GH::Actions
         Frame.StrikeUp = Frame.StrikeDirection = FVector::ZeroVector;
     }
 
-    static bool CanFollowLight(const FGHActionFrame& Frame)
+    static ComboPlan ComboAt(const FGHActionFrame& Frame, int64 Time, uint8 Step, TOptional<uint8> Weapon)
     {
-        return Frame.Motion == M::Strike && Frame.Combo < LightSteps(Frame.bSword);
+        const auto Plan = plan_combo({Frame.StartedMs, Rule(Frame.Motion, Frame.DurationMs).duration_ms,
+            Frame.ComboOpenMs, Frame.ComboCloseMs, Step, LightSteps(Frame.bSword)}, Time);
+        // 换武器重开首段，收招时刻仍按上一刀计算。
+        if (Weapon && *Weapon != Frame.WeaponEntry) return {Plan.ready_ms};
+        return Plan;
     }
 
-    // 按下只开始准备，重击与轻击一样在实际出手时复核接招截止时间。
-    static bool LinkHeavy(const FGHActionFrame& Frame, int64 Time)
+    ComboPlan FollowUp(const FGHActionFrame& Frame, M Move, int64 Time, TOptional<uint8> Weapon)
     {
-        return Frame.Motion == M::Heavy && Frame.bSword && Frame.Combo > 0 &&
-            Frame.Combo < SwordSteps && Frame.PressId && Frame.PressedMs >= Frame.StartedMs &&
-            Time - Frame.StartedMs < Frame.ComboCloseMs;
+        // 重击只允许持剑接续，而且必须在上一刀出手后重新按下。
+        const bool bSame = Frame.Motion == Move && (Move == M::Strike ||
+            (Frame.bSword && Frame.PressId && Frame.PressedMs >= Frame.StartedMs));
+        return ComboAt(Frame, Time, bSame ? Frame.Combo : 0, Weapon);
     }
 
     static uint8 SwordWind(const FGHActionFrame& Frame, int64 Time)
@@ -95,29 +121,26 @@ namespace GH::Actions
         if (Frame.Motion == M::Strike || Frame.Motion == M::Heavy)
         {
             // 跨过接招截止只改变出招段数，抬剑进度仍从最初让出动作的位置算起。
-            const int32 Ready = LinkHeavy(Frame,Frame.PressedMs) ? Frame.ComboOpenMs : Frame.DurationMs;
-            Start = FMath::Max(Start,Frame.StartedMs+Ready);
+            Start = FMath::Max<int64>(Start, FollowUp(Frame, M::Heavy, Frame.PressedMs).ready_ms);
         }
         return uint8(FMath::Clamp<int64>(Time - Start,0,160) * 255 / 160);
     }
 
     // 蓄力与连段共用原始按下时间。剑重击在上一刀接触结束后才可接下一刀。
-    static void AdvanceFrame(FGHActionFrame& Frame, int64 Time)
+    static void AdvanceCharge(FGHActionFrame& Frame, int64 Time, const ComboPlan* Heavy = nullptr)
     {
-        if (!Frame.PressId) return;
-        const auto StageNow = Frame.Timing.Stage(Time - Frame.PressedMs);
-        const bool bChain = LinkHeavy(Frame,Time);
-        const int64 Ready = bChain ? Frame.ComboOpenMs : Rule(Frame.Motion, Frame.DurationMs).duration_ms;
-        if (StageNow != EStage::Tap && Time - Frame.StartedMs >= Ready)
+        const auto Plan = Heavy ? *Heavy : FollowUp(Frame, M::Heavy, Time);
+        if (Time >= Plan.ready_ms)
         {
-            const uint8 Wind = SwordWind(Frame,Time);
+            // 松手准入只查询动作槽。起手进度由实际出手帧写入。
+            const uint8 Wind = Heavy ? 0 : SwordWind(Frame, Time);
             ClearStrike(Frame);
             Frame.SwordWind = Wind;
             Frame.Motion = M::Charge;
             Frame.StartedMs = Frame.PressedMs;
             // 与持续格挡相同，等待松手或明确的打断事件，蓄力上限只限制伤害。
             Frame.DurationMs = MAX_int32;
-            Frame.Combo = bChain ? Frame.Combo + 1 : 1;
+            Frame.Combo = Plan.next_step;
         }
     }
 
@@ -129,7 +152,8 @@ namespace GH::Actions
         return float(Age) / float(Duration);
     }
 
-    Decision Check(const AGHPlanetCharacter& Pawn, FGHActionFrame Frame, int64 Now, M Request, bool bBuffer)
+    Decision Check(const AGHPlanetCharacter& Pawn, FGHActionFrame Frame, int64 Now, M Request, bool bBuffer,
+                   const ComboPlan* ReleasePlan)
     {
         if (Request == M::Equip)
         {
@@ -137,7 +161,8 @@ namespace GH::Actions
             if (SwordGuard(Frame)) Frame = {};
             else if (Frame.PressId) DropPress(Frame);
         }
-        AdvanceFrame(Frame, Now);
+        if (ReleasePlan ? Request == M::Heavy : IsCharging(Frame, Now))
+            AdvanceCharge(Frame, Now, ReleasePlan);
         auto Spec = Rule(Request);
         Mask Tags = Pawn.Health() <= 0 ? Fallen : 0;
         if (Pawn.Mount().IsMounted()) Tags |= Riding;
@@ -158,9 +183,10 @@ namespace GH::Actions
                     Frame.Motion == M::MultiHit || Frame.Motion == M::Heavy)
                     Windows[0] = {Frame.EvadeFromMs, Old.duration_ms, Evade};
                 else if (Frame.Motion == M::Charge) Windows[0] = {0, Old.duration_ms, Evade | Release};
-                if (Request == M::Strike && CanFollowLight(Frame))
+                if (Request == M::Strike && Frame.Motion == M::Strike)
                 {
-                    Windows[1] = {Frame.ComboOpenMs, Old.duration_ms, Follow};
+                    const auto Plan = ReleasePlan ? *ReleasePlan : FollowUp(Frame, Request, Now);
+                    Windows[1] = {Plan.ready_ms - Frame.StartedMs, Old.duration_ms, Follow};
                     ++Spec.priority;
                 }
             }
@@ -184,15 +210,6 @@ namespace GH::Actions
         Frame.Instance = Frame.Serial;
         return Frame;
     }
-
-    static uint8 NextCombo(const FGHActionFrame& Frame, int64 Time, uint8 WeaponEntry)
-    {
-        const int64 Age = Time - Frame.StartedMs;
-        if (CanFollowLight(Frame) && Frame.WeaponEntry == WeaponEntry &&
-            Age >= Frame.ComboOpenMs && Age < Frame.ComboCloseMs)
-            return Frame.Combo + 1;
-        return 1;
-    }
 }
 
 bool UGHActions::CapturePress(FGHActionFrame& Frame, const AGHPlanetCharacter& Pawn, int32 Id, int64 Time)
@@ -209,15 +226,11 @@ bool UGHActions::CapturePress(FGHActionFrame& Frame, const AGHPlanetCharacter& P
 FGHActionFrame UGHActions::FMeleeRelease::Queue() const
 {
     using namespace GH::Actions;
-    int64 Ready = Time;
-    if (Before.Motion == M::Strike || Before.Motion == M::Heavy)
-    {
-        const bool bChain = Move == M::Strike ? CanFollowLight(Before) : LinkHeavy(Before, Time);
-        Ready = FMath::Max(Time, Before.StartedMs + (bChain ? Before.ComboOpenMs : Before.DurationMs));
-    }
+    const auto Timing = Before.Motion == M::Strike || Before.Motion == M::Heavy ?
+        Plan : gametools::action::ComboPlan{};
     auto Frame = Before;
     Frame.QueuedId = Before.PressId;
-    Frame.ExpiresMs = Ready + Rules.BufferMs;
+    Frame.ExpiresMs = Timing.expires_at(Time, Rules.BufferMs);
     DropPress(Frame);
     return Frame;
 }
@@ -234,7 +247,9 @@ FGHActionView UGHActions::Describe(const FGHActionFrame& Frame, int64 Time)
 {
     FGHActionView Result;
     Result.Frame = Frame;
-    GH::Actions::AdvanceFrame(Result.Frame, Time);
+    Result.bCharging = GH::Actions::IsCharging(Frame, Time);
+    if (Result.bCharging) GH::Actions::AdvanceCharge(Result.Frame, Time);
+    Result.bHasBuffer = Frame.bGuardQueued || (Frame.QueuedId && Time < Frame.ExpiresMs && !Result.bCharging);
     auto& Move = Result.Frame;
     Result.AgeMs = FMath::Max<int64>(0, Time - Move.StartedMs);
     if (Frame.PressId) Result.HeldMs = FMath::Max<int64>(0, Time - Frame.PressedMs);
@@ -254,21 +269,19 @@ FGHActionView UGHActions::View() const
     const auto& Frame = Visible();
     const int64 Time = Now();
     auto Result = Describe(Frame, Time);
-    if (Result.Frame.Motion == EGHMotion::Idle && Result.HeldMs >= 0)
+    Result.bHasBuffer |= Buffered.Move != EGHMotion::Idle;
+    // 轻击收招后仍可接段。按原始出手帧判定，不能用已切回空闲的表现帧。
+    if (Frame.Combo && (Frame.Motion == EGHMotion::Strike || Frame.Motion == EGHMotion::Heavy) &&
+        Result.Frame.Motion != EGHMotion::Charge)
     {
-        // 预备姿势按本次按下和当前武器选段。真正出手时再检查接续窗口。
         const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-        Result.PrepareCombo = GH::Actions::NextCombo(Frame,Time,Pawn.Hands().HeldEntry());
+        const auto Plan = GH::Actions::ComboAt(Frame, Time, Frame.Combo, Pawn.Hands().HeldEntry());
+        Result.bComboWindow = Plan.has_window && (Result.Frame.Motion != EGHMotion::Idle || Result.HeldMs < 0);
+        if (Frame.Motion == EGHMotion::Strike && !Result.bCharging) Result.NextLightStep = Plan.next_step;
     }
     Result.Life = LifeId;
     Result.bPredicted = IsPredicting();
     return Result;
-}
-
-uint8 UGHActions::Combo() const
-{
-    const auto Motion = Current();
-    return Motion == EGHMotion::Strike || Motion == EGHMotion::Heavy ? Visible().Combo : 0;
 }
 
 bool UGHActions::CanSwitch(const FGHActionFrame& Frame, EGHMotion Move) const
@@ -285,14 +298,14 @@ bool UGHActions::Allows(EGHMotion Move) const
     if (!CanSwitch(Frame, Move)) return false;
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     // 拾取可打断拉弓。其余交互必须先结束拉弓，迟到的工作手势也走这条准入规则。
-    if (Move == EGHMotion::Interact && Pawn.Hands().DrawingBow()) return false;
+    if (Move == EGHMotion::Interact && Pawn.Ranged().DrawingBow()) return false;
     return GH::Actions::Check(Pawn,Frame,Now(),Move,false).accepted();
 }
 
 UGHActions::EMeleePlan UGHActions::PlanMelee(const FMeleeRelease& Shot, bool bPredict) const
 {
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    const auto Decision = GH::Actions::Check(Pawn, Shot.Before, Shot.Time, Shot.Move, true);
+    const auto Decision = GH::Actions::Check(Pawn, Shot.Before, Shot.Time, Shot.Move, true, &Shot.Plan);
     if (Decision.accepted() && CanSwitch(Shot.Before, Shot.Move)) return EMeleePlan::Start;
     // 客户端允许暂存未获准的轻点，最终以专服回执为准。
     if (Shot.Rules.BufferMs > 0 && (Decision.status == gametools::action::Status::Buffered ||
@@ -314,13 +327,12 @@ int32 UGHActions::ChargePercent() const
 
 int32 UGHActions::Power(bool bHeavy) const
 {
-    auto Frame = Visible();
+    const auto& Frame = Visible();
     const auto& Rules = Frame.PressId || Frame.Motion == EGHMotion::Charge
         ? PressRules : GH::Actions::ReadPress(*CastChecked<AGHPlanetCharacter>(GetOwner()));
-    if (!bHeavy) return Rules.TapPower(GH::Actions::NextCombo(Frame, Now(), Rules.Melee.Shape.WeaponEntry));
     const int64 Time = Now();
-    GH::Actions::AdvanceFrame(Frame, Time);
-    return Rules.Power(Time - Frame.StartedMs);
+    if (bHeavy) return Rules.Power(Time - (Frame.PressId ? Frame.PressedMs : Frame.StartedMs));
+    return Rules.TapPower(GH::Actions::FollowUp(Frame, EGHMotion::Strike, Time, Rules.Melee.Shape.WeaponEntry).next_step);
 }
 
 FGHActionFrame UGHActions::Next(EGHMotion Move, const FGHSkillDefinition* Skill) const
@@ -348,9 +360,10 @@ FGHActionFrame UGHActions::NextMelee(const FMeleeRelease& Shot) const
     auto Frame = GH::Actions::StartFrame(Shot.Move, Before.Serial, Shot.Time);
     Frame.OriginPress = Before.PressId;
     Frame.WeaponEntry = Rules.Melee.Shape.WeaponEntry;
+    if (Shot.Move == EGHMotion::Strike || Rules.Melee.Shape.bSword)
+        Frame.Combo = Shot.Plan.next_step;
     if (Shot.Move == EGHMotion::Strike)
     {
-        Frame.Combo = GH::Actions::NextCombo(Before,Frame.StartedMs,Frame.WeaponEntry);
         Frame.DurationMs = Rules.StrikeMs;
         Frame.EvadeFromMs = Rules.StrikeEvadeMs;
         Frame.ComboOpenMs = Rules.ComboOpenMs;
@@ -362,9 +375,8 @@ FGHActionFrame UGHActions::NextMelee(const FMeleeRelease& Shot) const
         Frame.EvadeFromMs = Rules.HeavyEvadeMs;
         if (Rules.Melee.Shape.bSword)
         {
-            Frame.Combo = Before.WeaponEntry == Frame.WeaponEntry && GH::Actions::LinkHeavy(Before,Frame.StartedMs) ?
-                Before.Combo + 1 : 1;
-            Frame.SwordWind = GH::Actions::SwordWind(Before,Frame.StartedMs);
+            // 等待出队的时间不增加松手时的抬剑进度。
+            Frame.SwordWind = GH::Actions::SwordWind(Before, Before.PressedMs + Shot.HeldMs);
             Frame.ComboCloseMs = Frame.DurationMs + Rules.ComboCloseMs - Rules.StrikeMs;
         }
     }

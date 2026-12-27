@@ -1,7 +1,6 @@
 #include "Inventory/GHItemCatalog.h"
 #include "Data/GHDataTables.h"
 #include "Data/GHItemRows.h"
-#include "Inventory/GHHandSlots.h"
 #include "Misc/CommandLine.h"
 
 const TCHAR* GH::Inventory::MaterialName(int32 Index)
@@ -17,8 +16,8 @@ namespace GH::Pack
     {
         // 三个工具之后才分配装备变体，并为每种原料留一个空位。
         constexpr int32 FirstVariantSlot = FirstBuildSlot + 3;
-        constexpr int32 MaxStarterVariants = Cells - FirstVariantSlot - (Inventory::ResourceCount - FirstToolSlot);
-        constexpr int32 FixedCount = Inventory::ResourceCount + Wearables + 1 + UE_ARRAY_COUNT(HandEntries) - 1;
+        constexpr int32 MaxStarterVariants = Cells - FirstVariantSlot - (Inventory::ResourceCount - HandSlotBase);
+        constexpr int32 FixedCount = Inventory::ResourceCount + Wearables + 1 + int32(EGHHeldItem::Bow);
         constexpr int32 FirstVariantId = 128;
         constexpr int32 LastVariantId = 191;
         static_assert(MaxStarterVariants >= 0);
@@ -40,9 +39,9 @@ namespace GH::Pack
             Item.Label = Row.Label;
             Item.bStarter = Row.bStarter;
 
-            // 旧编号与槽位绑定，不能通过配置把材料改成武器或把头盔装在其他部位。
+            // 固定编号与槽位绑定，不能通过配置把材料改成武器或把头盔装在其他部位。
             constexpr const TCHAR* Hands[] = {
-                TEXT("-"), TEXT("Pickaxe"), TEXT("Shovel"), TEXT("Drill"), TEXT("BlockGun"), TEXT("Sword"), TEXT("Bow"), TEXT("Firearm")
+                TEXT("-"), TEXT("Shovel"), TEXT("Drill"), TEXT("BlockGun"), TEXT("Sword"), TEXT("Bow"), TEXT("Firearm")
             };
             constexpr const TCHAR* Slots[] = {
                 TEXT("Helmet"), TEXT("Armor"), TEXT("Gloves"), TEXT("Guards"),
@@ -79,10 +78,12 @@ namespace GH::Pack
             else
             {
                 RequiredSlot = TEXT("Hand");
-                for (int32 I = 1; I < UE_ARRAY_COUNT(HandEntries); ++I)
-                    if (HandEntries[I] == Item.Entry) Item.Hand = EGHHeldItem(I);
-                if (Id >= FirstVariantId) Item.Hand = EGHHeldItem::Sword;
-                if (Item.Hand == EGHHeldItem::Empty) return TEXT("Id");
+                if (Item.Entry == EEntry::Fill) Item.Hand = EGHHeldItem::Shovel;
+                else if (Item.Entry == EEntry::Tunnel) Item.Hand = EGHHeldItem::Drill;
+                else if (Item.Entry == EEntry::Gun) Item.Hand = EGHHeldItem::BlockGun;
+                else if (Item.Entry == EEntry::Bow) Item.Hand = EGHHeldItem::Bow;
+                else if (Item.Entry == EEntry::Sword || Id >= FirstVariantId) Item.Hand = EGHHeldItem::Sword;
+                else return TEXT("Id");
             }
             if (Row.Slot != RequiredSlot) return TEXT("Slot");
             if (Row.Hand != Hands[int32(Item.Hand)]) return TEXT("Hand");
@@ -185,14 +186,13 @@ namespace GH::Pack
         for (const auto& Pair : ItemCatalog().Items)
         {
             const auto& Item = Pair.Value;
-            // 保留旧镐的固定编号和槽位布局，普通挖掘已合并到钻机，不再发放镐。
-            if (!Item.bStarter || Item.Entry == EEntry::Dig) continue;
+            if (!Item.bStarter) continue;
             if (int32(Item.Entry) >= Items::FirstVariantId)
                 Bag.Slots[NextVariant++] = FGHBagSlot(Item.Entry, 1, Bag.NextInstance++);
             else if (Item.Slot != INDEX_NONE)
                 Bag.Slots[Item.Slot] = FGHBagSlot(Item.Entry, 1, Bag.NextInstance++);
             else
-                Bag.Slots[FirstToolSlot + int32(Item.Hand) - 1] = FGHBagSlot(Item.Entry);
+                Bag.Slots[HandSlotBase + int32(Item.Hand)] = FGHBagSlot(Item.Entry);
         }
     }
 }

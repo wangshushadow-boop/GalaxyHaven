@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(GalaxyHavenTests LANGUAGES CXX)
 
 enable_testing()
-find_package(GameTools CONFIG REQUIRED COMPONENTS Inventory Math Combat Building Destruction Voxel
+find_package(GameTools CONFIG REQUIRED COMPONENTS Inventory Math Action Combat Economy Skill Building Crafting Destruction Voxel
     PATHS "${GAMETOOLS_INSTALL}" NO_DEFAULT_PATH)
 add_library(game_rules INTERFACE)
 target_include_directories(game_rules INTERFACE ../Source/GalaxyHavenGameplay/Private)

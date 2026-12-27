@@ -1,6 +1,10 @@
 #pragma once
 
 #include "Building/GHBuildRequest.h"
+#include "UObject/ObjectKey.h"
+
+class AGHPlanetCharacter;
+class APlayerController;
 
 namespace GH::Building
 {
@@ -8,67 +12,88 @@ namespace GH::Building
     class FPlacementSequence
     {
     public:
-        int32 Pending() const { return PendingId; }
-        double Deadline() const { return ReplyDeadline; }
+        enum class EStatus { Waiting, Querying, Syncing, Finished, Replaced };
 
-        void Await(int32 Operation, double Until)
+        int32 Submit(AGHPlanetCharacter& Pawn, const FGHBuildRequest& Request);
+        void Update(AGHPlanetCharacter& Pawn, APlayerController* Player);
+        int32 Pending() const { return Phase == EStatus::Finished ? 0 : Id; }
+        EStatus Status(int32 Operation, FObjectKey Character) const
         {
-            PendingId = Operation;
+            return Id == Operation && SubmittedBy == Character ? Phase : EStatus::Replaced;
+        }
+        EPlacement Result() const { return Outcome; }
+
+        void Await(int32 Operation, double Until, FObjectKey Character)
+        {
+            Id = Operation;
+            SubmittedBy = Character;
+            Phase = EStatus::Waiting;
             ReplyDeadline = Until;
         }
 
-        void Finish(int32 Operation)
+        void Discard(int32 Operation, FObjectKey Character)
         {
-            if (PendingId == Operation) PendingId = 0;
+            if (Status(Operation, Character) != EStatus::Replaced) Id = 0;
         }
 
         // 超时只允许查询原操作号，不能凭时间或无关操作解除确认锁。
-        bool Poll(const FGHBuildReply& Reply, int32 SceneRevision, int32 InventoryRevision, double Now)
+        bool Poll(const FGHBuildReply& Reply, int32 SceneRevision, int32 InventoryRevision, double Now, FObjectKey Character)
         {
-            if (!PendingId) return false;
-            const bool bCurrent = Reply.Operation == PendingId;
-            // 成功或过期都要等现场和库存同步。
-            const bool bSynced = SceneRevision >= Reply.Revision &&
-                (!Reply.InventoryRevision || InventoryRevision >= Reply.InventoryRevision);
-            if (bCurrent && (bSynced ||
-                (Reply.Result != EPlacement::Ready && Reply.Result != EPlacement::Stale)))
+            if (!Pending()) return false;
+            if (SubmittedBy != Character)
             {
-                PendingId = 0;
+                Id = 0;
                 return false;
+            }
+            const bool bCurrent = Reply.Operation == Id;
+            if (bCurrent)
+            {
+                Outcome = Reply.Result;
+                const bool bWait = (Outcome == EPlacement::Ready || Outcome == EPlacement::Stale) &&
+                    (SceneRevision < Reply.Revision || (Reply.InventoryRevision && InventoryRevision < Reply.InventoryRevision));
+                Phase = bWait ? EStatus::Syncing : EStatus::Finished;
+                if (!bWait) return false;
             }
             if (Now < ReplyDeadline) return false;
             ReplyDeadline = Now + 2.;
+            if (!bCurrent) Phase = EStatus::Querying;
             return !bCurrent;
         }
 
-        static bool SamePlacement(const FGHBuildRequest& Shown, const FGHBuildRequest& Current)
+        static bool SameTarget(const FGHBuildRequest& A, const FGHBuildRequest& B)
         {
-            // 单击确认和拖放还须核对预览版本、报价与输入，允许准星在同一槽内移动。
-            return Shown.Action == Current.Action && Shown.Revision == Current.Revision &&
-                Shown.FaceOffset == Current.FaceOffset &&
-                Shown.TerrainRevision == Current.TerrainRevision && Shown.PlacementRevision == Current.PlacementRevision &&
-                Shown.InventoryRevision == Current.InventoryRevision &&
-                Shown.Twist.Equals(Current.Twist,1.e-6) && Shown.bFreeAlign == Current.bFreeAlign &&
-                Shown.bManualRotation == Current.bManualRotation &&
-                Shown.bAutoStock == Current.bAutoStock && Shown.bCutStart == Current.bCutStart &&
-                Shown.LengthCm == Current.LengthCm && Shown.Layers == Current.Layers &&
-                Shown.SeamsCm == Current.SeamsCm && Shown.SegmentMaterials == Current.SegmentMaterials &&
-                Shown.PartitionDigest == Current.PartitionDigest &&
-                Shown.TargetId == Current.TargetId &&
-                Shown.Turns == Current.Turns &&
-                Shown.BlockTool == Current.BlockTool && SameSite(Shown, Current);
+            return A.TargetId == B.TargetId && A.Revision == B.Revision && A.TerrainRevision == B.TerrainRevision &&
+                A.InventoryRevision == B.InventoryRevision && A.PlacementRevision == B.PlacementRevision;
+        }
+
+        // 拖动期间只锁定基准，确认时才核对终点、层数与分区摘要。
+        static bool SameAnchor(const FGHBuildRequest& A, const FGHBuildRequest& B)
+        {
+            return SameTarget(A,B) && A.Action == B.Action && A.FaceOffset == B.FaceOffset &&
+                A.Twist.Equals(B.Twist,1.e-6) && A.bFreeAlign == B.bFreeAlign && A.Turns == B.Turns &&
+                A.HostId == B.HostId && A.LinkId == B.LinkId && A.SupportDigest == B.SupportDigest &&
+                A.LocalCm == B.LocalCm && A.ExpectedFloor.Equals(B.ExpectedFloor,1.);
+        }
+
+        static bool SameBatch(const FGHBuildRequest& A, const FGHBuildRequest& B)
+        {
+            return A.Pattern == B.Pattern && A.EndOffset == B.EndOffset &&
+                A.Layers == B.Layers && A.PartitionDigest == B.PartitionDigest;
+        }
+
+        static bool SamePlacement(const FGHBuildRequest& A, const FGHBuildRequest& B)
+        {
+            return SameAnchor(A,B) && SameBatch(A,B) && A.Spec == B.Spec && A.Kind == B.Kind &&
+                A.bManualRotation == B.bManualRotation && A.bAutoStock == B.bAutoStock && A.bCutStart == B.bCutStart &&
+                A.LengthCm == B.LengthCm && A.SeamsCm == B.SeamsCm && A.SegmentMaterials == B.SegmentMaterials &&
+                A.BlockTool == B.BlockTool;
         }
 
     private:
-        static bool SameSite(const FGHBuildRequest& A, const FGHBuildRequest& B)
-        {
-            return A.Pattern == B.Pattern && A.EndOffset == B.EndOffset &&
-                A.Spec == B.Spec && A.LocalCm == B.LocalCm && A.LinkId == B.LinkId && A.SupportDigest == B.SupportDigest &&
-                A.Kind == B.Kind && A.HostId == B.HostId &&
-                A.ExpectedFloor.Equals(B.ExpectedFloor, 1.);
-        }
-
-        int32 PendingId = 0;
+        FObjectKey SubmittedBy;
+        int32 Id = 0;
+        EStatus Phase = EStatus::Waiting;
+        EPlacement Outcome = EPlacement::Invalid;
         double ReplyDeadline = 0.;
     };
 }

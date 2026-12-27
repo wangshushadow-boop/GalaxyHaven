@@ -12,6 +12,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHJourney.h"
+#include "Journey/GHQuestCatalog.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/ArcheryInput.h"
 #include "Tests/AutomationCommon.h"
@@ -43,9 +44,9 @@ namespace GH::ArcheryParty
             return true;
         }
 
-        bool Send(UGHJourney& Journal, EGHAction Action, EStep Next)
+        bool Wait(int32 RequestId, EStep Next)
         {
-            Pending = Journal.Send(Action);
+            Pending = RequestId;
             Step = Next;
             return !Pending && Fail(TEXT("营地指令未发出"));
         }
@@ -71,7 +72,7 @@ namespace GH::ArcheryParty
                     bFirst = Local->GetPlayerState()->GetPlayerId() < Peer->GetPlayerState()->GetPlayerId();
                     if (!Pair.Ready(*Local, *Peer, bFirst)) return false;
                     Partner = Peer;
-                    return Send(*Journal, EGHAction::Open, EStep::Accept);
+                    return Wait(Journal->Send(EGHAction::Open), EStep::Accept);
                 }
                 return false;
             }
@@ -89,11 +90,12 @@ namespace GH::ArcheryParty
             }
             const auto* Camp = State.Camp.Get();
             if (!IsValid(Camp)) return false;
-            if (Step == EStep::Accept) return Send(*Journal, EGHAction::Accept, EStep::Equip);
+            if (Step == EStep::Accept)
+                return Wait(Journal->SendDefinition(EGHAction::Accept, Quests::DefaultQuest), EStep::Equip);
             if (Step == EStep::Equip)
             {
                 if (bFirst && Peer->HeldItem() != EGHHeldItem::Bow) return false;
-                if (State.Quest != EGHQuest::Active || !Tap(EKeys::U) || Local->HeldItem() != EGHHeldItem::Bow)
+                if (State.Quest.Stage != EGHQuest::Active || !Tap(EKeys::U) || Local->HeldItem() != EGHHeldItem::Bow)
                     return Fail(TEXT("接单后按 U 持弓失败"));
                 Step = EStep::Summon;
                 return false;
@@ -102,7 +104,7 @@ namespace GH::ArcheryParty
             {
                 if (Peer->HeldItem() != EGHHeldItem::Bow) return false;
                 Step = EStep::Aim;
-                return bFirst && Send(*Journal, EGHAction::Hunt, EStep::Aim);
+                return bFirst && Wait(Journal->Send(EGHAction::Hunt), EStep::Aim);
             }
             const auto* Beast = Camp->Beast.Get();
             if (!IsValid(Beast)) return false;
@@ -136,15 +138,15 @@ namespace GH::ArcheryParty
             }
             if (Step == EStep::Loot)
             {
-                if (State.PendingLoot || Bag->GetSnapshot().Quantity(Inventory::Metal) != Loot)
+                if (State.Loot.Pending || Bag->GetSnapshot().Quantity(Inventory::Metal) != Loot)
                     return Fail(TEXT("领取的个人战利品不一致"));
                 UE_LOG(LogTemp, Display, TEXT("NetworkArcheryParty OK first=%d shots=3 loot=1 metal=%d hp=%d"),
                     bFirst, Loot, Local->Health());
                 return true;
             }
 
-            const auto& Hands = Local->Hands();
-            bSawDraw |= Peer->Hands().DrawingBow() && Peer->Hands().BowCharge() > .3f;
+            const auto& Ranged = Local->Ranged();
+            bSawDraw |= Peer->Ranged().DrawingBow() && Peer->Ranged().BowCharge() > .3f;
             const int32 Hp = Beast->Health();
             // 未命中时双方都在等待生命变化，无需耗尽整场超时。
             if (AwaitingHitAtHp && Hp < AwaitingHitAtHp) AwaitingHitAtHp = 0;
@@ -152,17 +154,17 @@ namespace GH::ArcheryParty
                 return Fail(*FString::Printf(TEXT("松弦后目标生命未下降 hp=%d 弹药=%d"), Hp, Bag->ArrowCount()));
             if (!Hp)
             {
-                if (!State.PendingLoot || Hands.BowShots() + Peer->Hands().BowShots() < 3 ||
+                if (!State.Loot.Pending || Ranged.BowShots() + Peer->Ranged().BowShots() < 3 ||
                     Bag->ArrowCount() > 30 - Shots) return false;
                 if (!bSawDraw || Local->Health() >= 100 || Peer->Health() >= 100 ||
-                    Shots != (bFirst ? 2 : 1) || Hands.BowShots() != Shots || Peer->Hands().BowShots() != 3 - Shots ||
-                    Bag->ArrowCount() != 30 - Shots || State.PendingLoot != 1 || State.Quest != EGHQuest::Ready ||
-                    State.QuestProgress != 1 || State.LootMaterial != Inventory::Metal ||
-                    State.LootAmount < 1 || State.LootAmount > 3)
+                    Shots != (bFirst ? 2 : 1) || Ranged.BowShots() != Shots || Peer->Ranged().BowShots() != 3 - Shots ||
+                    Bag->ArrowCount() != 30 - Shots || State.Loot.Pending != 1 || State.Quest.Stage != EGHQuest::Ready ||
+                    State.Quest.Progress != 1 || State.Loot.Material != Inventory::Metal ||
+                    State.Loot.Amount < 1 || State.Loot.Amount > 3)
                     return Fail(TEXT("协同射击、反击、弹药或奖励不一致"));
-                Loot = State.LootAmount;
+                Loot = State.Loot.Amount;
                 Mouse(EKeys::RightMouseButton, false);
-                return Send(*Journal, EGHAction::Loot, EStep::Loot);
+                return Wait(Journal->Send(EGHAction::Loot), EStep::Loot);
             }
 
             // 以双方都能看到的生命作为轮次屏障。甲、乙、甲各射一箭，第三箭前必须都受过反击。
@@ -171,8 +173,8 @@ namespace GH::ArcheryParty
             const auto ClearShot = [&]
             {
                 double Distance;
-                const FVector Origin = Hands.BowOrigin();
-                const FVector Direction = Hands.BowPoseDirection().GetSafeNormal();
+                const FVector Origin = Ranged.ShotOrigin();
+                const FVector Direction = Ranged.BowPoseDirection().GetSafeNormal();
                 const auto* Hit = GH::Archery::Trace(*Local, Origin, Direction,
                     GH::Debug::Read(World, EGHParam::BowRange), GH::Debug::Read(World, EGHParam::BowRadius), Distance);
                 if (Hit == Beast) return true;
@@ -183,17 +185,17 @@ namespace GH::ArcheryParty
             if (Hp != 120 && Hp != 80 && Hp != 40) return Fail(TEXT("满蓄未按四十点结算"));
             if (Pressed)
             {
-                if (!Hands.DrawingBow()) return Fail(TEXT("拉弓意外中止"));
-                if (!bCaptured && OnTarget && Hands.BowCharge() >= 1.f)
+                if (!Ranged.DrawingBow()) return Fail(TEXT("拉弓意外中止"));
+                if (!bCaptured && OnTarget && Ranged.BowCharge() >= 1.f)
                 {
                     PoseTests::CaptureFrame(TEXT("PartyDraw"), true);
                     bCaptured = true;
                 }
-                if (Now - Pressed < 1.1 || !OnTarget || Hands.BowCharge() < 1.f) return false;
+                if (Now - Pressed < 1.1 || !OnTarget || Ranged.BowCharge() < 1.f) return false;
                 if (!ClearShot()) return Fail(TEXT("松弦前出箭路径被遮挡"));
                 UE_LOG(LogTemp, Display, TEXT("ArcheryParty release first=%d target_hp=%d counters=%d"),
                     bFirst, Hp, Beast->Counterattacks());
-                if (!Mouse(EKeys::LeftMouseButton, false) || Hands.DrawingBow()) return Fail(TEXT("松弦失败"));
+                if (!Mouse(EKeys::LeftMouseButton, false) || Ranged.DrawingBow()) return Fail(TEXT("松弦失败"));
                 AwaitingHitAtHp = Hp;
                 Released = Now;
                 ++Shots;
@@ -203,7 +205,7 @@ namespace GH::ArcheryParty
             const int32 Round = (120 - Hp) / 40;
             if (bFirst != (Round % 2 == 0) || Shots != Round / 2) return false;
             if (Hp == 40 && (Local->Health() >= 100 || Peer->Health() >= 100)) return false;
-            if (!OnTarget || !Hands.ArrowReady()) Focused = 0.;
+            if (!OnTarget || !Ranged.ArrowReady()) Focused = 0.;
             else if (!Focused) Focused = Now;
             else if (Now - Focused > .25)
             {
@@ -215,7 +217,7 @@ namespace GH::ArcheryParty
                     Focused = 0.;
                     return false;
                 }
-                if (!Mouse(EKeys::LeftMouseButton, true) || !Hands.DrawingBow()) return Fail(TEXT("左键拉弓失败"));
+                if (!Mouse(EKeys::LeftMouseButton, true) || !Ranged.DrawingBow()) return Fail(TEXT("左键拉弓失败"));
                 Pressed = Now;
                 Focused = 0.;
             }

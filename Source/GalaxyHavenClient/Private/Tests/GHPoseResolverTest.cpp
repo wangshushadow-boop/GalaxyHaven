@@ -25,8 +25,8 @@ bool FGHPoseResolverTest::RunTest(const FString&)
     Input.Gesture = EGHWorkGesture::Place;
     TestTrue(TEXT("放置覆盖搬运"), Resolve(Input).Upper == EUpper::Gesture);
     Input.bUsing = true;
-    Input.Item = EGHHeldItem::Pickaxe;
-    TestTrue(TEXT("挥镐优先"), Resolve(Input).Upper == EUpper::Tool);
+    Input.Item = EGHHeldItem::Drill;
+    TestTrue(TEXT("钻机作业优先"), Resolve(Input).Upper == EUpper::Tool);
     FGHActionFrame Frame;
     Frame.Motion = EGHMotion::Strike;
     Frame.Combo = 2;

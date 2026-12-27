@@ -9,7 +9,7 @@
 #include "Galaxy/GHChartStyle.h"
 #include "Inventory/GHStock.h"
 #include "Inventory/SGHHotbar.h"
-#include "Planet/SGHPlanetView.h"
+#include "Building/SBuildSurface.h"
 #include "Rendering/DrawElements.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Input/SButton.h"
@@ -131,14 +131,13 @@ namespace GH::Building
         }
     }
 
-    TSharedRef<SWidget> SBlueprintPanel::HandBadge()
+    TSharedRef<SWidget> SBlueprintPanel::HandBadge(TFunction<bool()> Show)
     {
-        const auto Result = SAssignNew(Badge,SBox).Visibility_Lambda([this]
+        const auto Result = SAssignNew(Badge,SBox).Visibility_Lambda([this,Show=MoveTemp(Show)]
         {
-            const bool bStock = !Active() && View->bBuilding && View->ActionMode == EGHBuildAction::Place;
-            if (!View->bWalking || View->bCampOpen || View->bBagOpen || !(Browsing() || bStock || Quick()))
+            if (!Show() || (Active() && !Browsing() && !Quick()))
                 return EVisibility::Collapsed;
-            return View->IsMouseLook() || bPressed || VolumeBase || Replacing != INDEX_NONE ?
+            return View->IsMouseLook() || Held() || Session.Volume() || Replacing != INDEX_NONE ?
                 EVisibility::HitTestInvisible : EVisibility::SelfHitTestInvisible;
         });
         SetStock(Pack::FBinding::Stock(Material,StockShape).Spec);
@@ -156,9 +155,9 @@ namespace GH::Building
         Material = Spec.Material;
         StockShape = Spec.Shape;
         PendingSet = INDEX_NONE;
-        bQuick = false;
+        if (Session.Quick()) Session.Close(Service());
         HeldPlate = {};
-        if (View->Hotbar) View->Hotbar->SetActiveDesign({});
+        if (Hotbar) Hotbar->Model().Select({});
         if (!Badge) return;
         static const FButtonStyle Style = FButtonStyle()
             .SetNormal(FSlateRoundedBoxBrush(FLinearColor(FColor(8,23,39,238)),12.f,Subtle.CopyWithNewOpacity(.3f),1.f))
@@ -191,9 +190,7 @@ namespace GH::Building
                 ActionLink(FName(*FString::Printf(TEXT("BuildLength%d"),Cm)),Label,[this,Choice]
                 {
                     FSlateApplication::Get().DismissAllMenus();
-                    Tab = ETab::Stock;
-                    if (Browsing()) Close();
-                    return View->UseEntry(Choice.Item,false,Choice.Spec);
+                    return View->UseChoice(Choice);
                 },Shape == StockShape ? Mint : ChartStyle::Light)
             ];
         };
@@ -253,16 +250,16 @@ namespace GH::Building
         {
             auto& Entry = Entries[Replacing-PresetCount];
             auto Copy = Entry.Design;
-            const auto Previous = View->Hotbar->DesignFor(Entry.Id);
+            const auto Previous = Hotbar->Model().DesignFor(Entry.Id);
             if (!BuildPresets::Recolor(Copy,Code)) return FReply::Handled();
             if (!Library.Save(Entry,Entry.Name,Copy,Notice)) return FReply::Handled();
-            View->Hotbar->ReloadDesigns(Entries,Previous);
+            Hotbar->Model().ReloadDesigns(Entries,Previous);
             ShowSet(Entry.Design,Entry.Name);
         }
         // 浏览时只换本地缩略图，收起目录或点取后才登记组合。
-        bQuick = false;
+        if (Session.Quick()) Session.Close(Service());
         PendingSet = Replacing;
-        View->Hotbar->SetActiveDesign({});
+        Hotbar->Model().Select({});
         return SelectTab(ETab::Personal);
     }
 
@@ -274,7 +271,6 @@ namespace GH::Building
             Notice = BuildText::Label(TEXT("组合暂不可用，请稍后重试"),TEXT("Set unavailable. Try again shortly.")).ToString();
             return FReply::Handled();
         }
-        View->Hotbar->SetActiveDesign({});
         return Equip();
     }
 
@@ -290,7 +286,7 @@ namespace GH::Building
         SBuildTile::FTilePress TilePress;
         if (bPreset) Click = FOnClicked::CreateLambda([this,Index]{ return UsePreset(Index); });
         else TilePress = SBuildTile::FTilePress::CreateLambda(
-            [this,Choice=View->Hotbar->DesignFor(Entries[Row].Id)](const FPointerEvent& Mouse)
+            [this,Choice=Hotbar->Model().DesignFor(Entries[Row].Id)](const FPointerEvent& Mouse)
             {
                 return Pick(Choice,Mouse);
             });

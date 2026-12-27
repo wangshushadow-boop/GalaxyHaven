@@ -39,8 +39,8 @@ private:
     friend class FGHWildFightTest;
     friend class FGHArcheryTest;
     virtual void BeginPlay() override;
-    virtual void HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
-    virtual void HitByArrow(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
+    virtual void ApplyHit(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit,
+        EGHImpactSource Source) override;
     virtual void ApplyRangedReaction(FVector Direction, uint8 Tier) override;
     void ApplyControl(FVector Direction, const FGHMeleeControl& Rules);
     void CommitHit(AGHPlanetCharacter& Character, int32 Remaining, bool bRanged);

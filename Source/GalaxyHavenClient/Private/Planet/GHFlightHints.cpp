@@ -37,8 +37,7 @@ FText SGHPlanetView::HeldItemHint() const
         const auto& Move = View.Frame;
         if (Move.Motion == EGHMotion::Guard && Move.bSword)
             return INVTEXT("正面防御中    松开右键收剑    Ctrl 翻滚");
-        if (Move.Motion == EGHMotion::Strike && Move.Combo < GH::Melee::LightSteps(Move.bSword) &&
-            View.AgeMs >= Move.ComboOpenMs && View.AgeMs < Move.ComboCloseMs && !Move.QueuedId)
+        if (View.NextLightStep > 1 && !View.bHasBuffer)
             return INVTEXT("现在轻点左键接招");
         if (LockedTarget.IsValid())
             return Held == EGHHeldItem::Sword ?
@@ -51,21 +50,20 @@ FText SGHPlanetView::HeldItemHint() const
         return INVTEXT("左键攻击    右键防御    Q 索敌    X 收起");
     if (Held == EGHHeldItem::Firearm)
     {
-        const auto& Gun = Character->Hands();
-        const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
-        const int32 Rounds = Gun.Rounds();
-        const bool bAmmo = Bag && Bag->AmmoCount() > 0;
-        const TCHAR* Hint = Gun.Reloading() ? TEXT("换弹中") : !Rounds ?
-            (bAmmo ? TEXT("准备换弹") : TEXT("弹药耗尽")) :
-            (bAmmo ? TEXT("左键开火    右键瞄准    R 换弹    X 收起") : TEXT("无备弹    X 收起"));
-        return FText::FromString(FString::Printf(TEXT("%d / %d    %s"),Rounds,Gun.MagazineSize(),Hint));
+        const auto& Gun = Character->Ranged();
+        const auto Ammo = Gun.MagazineView();
+        const TCHAR* Hint = Gun.Reloading() ? TEXT("换弹中") :
+            !Ammo.Rounds ? (Ammo.bCanReload ? TEXT("左键或 R 换弹") : TEXT("弹药耗尽")) :
+            Ammo.bCanReload ? TEXT("左键开火    右键瞄准    R 换弹    X 收起") :
+            Ammo.bHasReserve ? TEXT("左键开火    右键瞄准    X 收起") : TEXT("左键开火    无备弹    X 收起");
+        return FText::FromString(FString::Printf(TEXT("%d / %d    %s"),Ammo.Rounds,Ammo.Capacity,Hint));
     }
     switch (HeldEntry())
     {
     case EEntry::Fill: return INVTEXT("左键 填充    X 收起");
     case EEntry::Tunnel: return INVTEXT("左键作业    长按连续    Shift + 滚轮调范围    X 收起");
     case EEntry::Bow: return BowHint();
-    case EEntry::Gun: return bShell ? INVTEXT("左键 炮击零件    R 换单发    X 收起") :
+    case EEntry::Gun: return BlockGun.Shell() ? INVTEXT("左键 炮击零件    R 换单发    X 收起") :
         INVTEXT("左键 试射零件    R 换炮击    X 收起");
     default: return INVTEXT("Tab 选择装备");
     }
@@ -76,20 +74,20 @@ FText SGHPlanetView::BowHint() const
     using GH::Pack::EEntry;
     const auto* Bag = Player.IsValid() ? Player->FindComponentByClass<UGHInventoryComponent>() : nullptr;
     if (!Bag || !Walker.IsValid()) return FText::GetEmpty();
-    const auto& Hands = Walker->Hands();
+    const auto& Ranged = Walker->Ranged();
     const auto& Seat = Walker->Mount();
     const int32 Count = Bag->ArrowCount();
-    const FText Notice = Hands.BowNotice();
+    const FText Notice = Ranged.BowNotice();
     if (QueuedBow && Count)
         return FText::FromString(FString::Printf(TEXT("箭 %d    %s"),Count,
             QueuedBow->Request ? TEXT("拉弓中") : TEXT("准备下一箭")));
-    if (Hands.DrawingBow())
+    if (Ranged.DrawingBow())
         return FText::FromString(FString::Printf(TEXT("箭 %d    蓄力 %d%%    剩 %.1f 秒    %s"),
-            Count,FMath::RoundToInt(Hands.BowCharge()*100),Hands.BowRemaining(),
+            Count,FMath::RoundToInt(Ranged.BowCharge()*100),Ranged.BowRemaining(),
             Notice.IsEmpty() ? TEXT("松手发射    X 收弓") : *Notice.ToString()));
     if (!Notice.IsEmpty())
         return FText::Format(INVTEXT("箭 {0}    {1}"),FText::AsNumber(Count),Notice);
-    if (const auto Cooldown = Count ? Hands.BowCooldown() : 0.; Cooldown > 0.)
+    if (const auto Cooldown = Count ? Ranged.BowCooldown() : 0.; Cooldown > 0.)
         return FText::FromString(FString::Printf(TEXT("箭 %d    再次开弓 %.1f 秒"),Count,Cooldown));
     const bool bMounted = Seat.IsMounted();
     const TCHAR* Hint = bMounted && !Seat.CanHoldBow() ? TEXT("当前座位不允许骑射") :
@@ -110,7 +108,7 @@ FText SGHPlanetView::SurfaceStatus() const
     if (bNetworkPlayer && Scene.IsValid() && Scene->IsReady())
     {
         const auto* State = Scene->GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (State && !State->GetHomeError().IsEmpty()) return State->GetHomeError();
+        if (State && !State->Home().Error().IsEmpty()) return State->Home().Error();
         if (!Camera.IsValid()) return LOCTEXT("AwaitPawn","地表已就绪，等待服务端分配角色…");
     }
     if (Camera.IsValid()) return FText::GetEmpty();
@@ -121,7 +119,7 @@ FText SGHPlanetView::SurfaceStatus() const
 FLinearColor SGHPlanetView::StrokeColor() const
 {
     using namespace GH::ChartStyle;
-    return !BuildPreview ? Alert : IsDestructive() ? Gold : Cyan;
+    return !Construction.Shown() ? Alert : IsDestructive() ? Gold : Cyan;
 }
 
 FLinearColor SGHPlanetView::BuildFeedbackColor() const
@@ -129,17 +127,17 @@ FLinearColor SGHPlanetView::BuildFeedbackColor() const
     using namespace GH::ChartStyle;
     if (Placements.Pending()) return Gold;
     if (FPlatformTime::Seconds() < SelectionNoticeUntil) return Alert;
-    if (ActionMode == EGHBuildAction::StrikeJoint && Walker.IsValid() &&
-        Walker->GetBuildReply().Action == ActionMode && Walker->WasBrushRejected() &&
-        !Walker->GetBrushFeedback().IsEmpty()) return Alert;
-    if (ActionMode == EGHBuildAction::Blast || ActionMode == EGHBuildAction::StrikeJoint)
-        return BuildPreview.IsSet() ? Gold : Alert;
-    if (bBuilding && BuildPreview && Construction.bRisk) return Gold;
-    if (StrokeStart) return StrokeColor();
-    if (Walker.IsValid() && !Walker->GetBrushFeedback().IsEmpty())
-        return Walker->WasBrushRejected() || (bBuilding && !BuildPreview.IsSet()) ? Alert : Light;
-    if (ActionMode == EGHBuildAction::Winch) return Cyan;
-    return bBuilding && !BuildPreview.IsSet() ? Alert : Light;
+    if (Modes.Action() == EGHBuildAction::StrikeJoint && Walker.IsValid() &&
+        Walker->Construction().GetBuildReply().Action == Modes.Action() && Walker->WasToolRejected() &&
+        !Walker->GetToolFeedback().IsEmpty()) return Alert;
+    if (Modes.Action() == EGHBuildAction::Blast || Modes.Action() == EGHBuildAction::StrikeJoint)
+        return Construction.Shown().IsSet() ? Gold : Alert;
+    if (Modes.Building() && Construction.Risky()) return Gold;
+    if (Construction.Draft().Stroke) return StrokeColor();
+    if (Walker.IsValid() && !Walker->GetToolFeedback().IsEmpty())
+        return Walker->WasToolRejected() || (Modes.Building() && !Construction.Shown().IsSet()) ? Alert : Light;
+    if (Modes.Action() == EGHBuildAction::Winch) return Cyan;
+    return Modes.Building() && !Construction.Shown().IsSet() ? Alert : Light;
 }
 
 FText SGHPlanetView::BuildFeedback() const
@@ -148,35 +146,35 @@ FText SGHPlanetView::BuildFeedback() const
     if (Placements.Pending())
         return GH::Building::BuildText::Label(TEXT("等待建造确认，正在同步现场与库存"),TEXT("Pending · syncing the scene and inventory"));
     // 确认前的用料、返料和风险属于本笔报价，不随操作帮助一起隐藏。
-    if (bBuilding && (Construction.Frozen || (BuildPreview && Construction.bRisk))) return BrushHint;
+    if (Modes.Building() && (Construction.Draft().Frozen || (Construction.Risky()))) return BrushHint;
     if (FPlatformTime::Seconds() < SelectionNoticeUntil) return SelectionNotice;
-    const FText Feedback = Walker->GetBrushFeedback();
-    const bool bFailure = bBuilding && (!BuildPreview || (!Feedback.IsEmpty() && Walker->WasBrushRejected()));
+    const FText Feedback = Walker->GetToolFeedback();
+    const bool bFailure = Modes.Building() && (!Construction.Shown() || (!Feedback.IsEmpty() && Walker->WasToolRejected()));
     if (bFailure && !Preferences->On(GH::Options::EId::Errors)) return FText::GetEmpty();
 
-    const bool bPiece = bBuilding && ActionMode == EGHBuildAction::Place;
+    const bool bPiece = Modes.Placing();
     const FText Tip = bPiece ? (bFailure || Preferences->On(GH::Options::EId::Hints) ? BrushHint : FText::GetEmpty()) :
         Preferences->Hint(BrushHint, bFailure);
-    if (Feedback.IsEmpty() || StrokeStart || bPulling) return Tip;
+    if (Feedback.IsEmpty() || Construction.Draft().Stroke || EntryDrag().Pulling()) return Tip;
     // 回执和下一件预览分别标示，避免把下一件的接面数误当作已提交结果。
     if (bPiece)
     {
         using namespace GH::Building;
-        const auto& Reply = Walker->GetBuildReply();
-        if (Reply.Action != ActionMode || !Reply.Operation) return Tip;
-        if (Walker->WasBrushRejected()) return BuildText::Reason(Reply.Result);
+        const auto& Reply = Walker->Construction().GetBuildReply();
+        if (Reply.Action != Modes.Action() || !Reply.Operation) return Tip;
+        if (Walker->WasToolRejected()) return BuildText::Reason(Reply.Result);
         return Tip.IsEmpty() ? BuildText::Label(TEXT("已放置"),TEXT("Placed")) :
             FText::Format(BuildText::Label(TEXT("已放置    ·    下一件  {0}"),TEXT("Placed    ·    Next  {0}")),Tip);
     }
     // 爆破和敲击接头只展示当前工具的回执。
-    if ((ActionMode == EGHBuildAction::Blast || ActionMode == EGHBuildAction::StrikeJoint) &&
-        Walker->GetBuildReply().Action != ActionMode)
+    if ((Modes.Action() == EGHBuildAction::Blast || Modes.Action() == EGHBuildAction::StrikeJoint) &&
+        Walker->Construction().GetBuildReply().Action != Modes.Action())
         return Tip;
     if (Tip.IsEmpty()) return Feedback;
-    if (ActionMode == EGHBuildAction::Winch || ActionMode == EGHBuildAction::StrikeJoint ||
-        ActionMode == EGHBuildAction::Shorten || ActionMode == EGHBuildAction::Dismantle || IsShooting())
+    if (Modes.Action() == EGHBuildAction::Winch || Modes.Action() == EGHBuildAction::StrikeJoint ||
+        Modes.Action() == EGHBuildAction::Shorten || Modes.Action() == EGHBuildAction::Dismantle || IsShooting())
         return FText::Format(LOCTEXT("ToolNotice","{0}   ·   {1}"), Feedback, Tip);
-    if (ActionMode == EGHBuildAction::Blast && BuildPreview)
+    if (Modes.Action() == EGHBuildAction::Blast && Construction.Shown())
         return FText::Format(LOCTEXT("RemovalNotice","{0}   ·   {1}"), Feedback, Tip);
     return Feedback;
 }

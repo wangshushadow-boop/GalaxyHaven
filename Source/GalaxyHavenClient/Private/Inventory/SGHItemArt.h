@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Inventory/GHFieldPack.h"
-#include "Inventory/GHHandSlots.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Rendering/SlateRenderer.h"
 #include "Rendering/DrawElements.h"
@@ -54,15 +54,7 @@ namespace GH::Pack
             };
             const FColor Snow(223,248,255), Aqua(93,227,217), Blue(72,142,173), Dark(29,69,97);
             const FColor Warm(255,195,94), Red(251,118,94);
-            const auto Slab = [&](float X, float Y, float R, float H)
-            {
-                const float D = R * .44f;
-                Face(Blue,{{X-R,Y},{X,Y+D},{X,Y+D+H},{X-R,Y+H}});
-                Face(Dark,{{X,Y+D},{X+R,Y},{X+R,Y+H},{X,Y+D+H}});
-                Face(Snow,{{X-R,Y},{X,Y-D},{X+R,Y},{X,Y+D}});
-                Stroke(Aqua,{{X-R,Y+H},{X,Y+D+H},{X+R,Y+H}},2);
-            };
-            switch (HandItem(Item) == EGHHeldItem::Sword ? EEntry::Sword : Item)
+            switch (Item)
             {
             case EEntry::Chest:
                 Face(FColor(150,82,45),{{5,19},{58,19},{58,53},{5,53}});
@@ -156,12 +148,6 @@ namespace GH::Pack
                 Stroke(Aqua,{{32,29},{32,39},{40,42},{42,49},{37,55},{28,55},{23,48}},5);
                 for (int K = 16; K <= 49; K += 8) Stroke(Blue,{{float(K),12},{float(K),32}},3);
                 break;
-            case EEntry::Dig:
-                Stroke(Dark,{{11,55},{42,15}},10);
-                Stroke(Dark,{{9,11},{25,8},{41,15},{51,26},{56,44}},9);
-                Stroke(Warm,{{11,55},{42,15}},7);
-                Stroke(Snow,{{9,11},{25,8},{41,15},{51,26},{56,44}},6);
-                break;
             case EEntry::Fill:
                 Stroke(Warm,{{19,44},{45,17}},5);
                 Stroke(Aqua,{{43,21},{39,12},{47,5},{56,14},{49,22},{43,21}},4);
@@ -175,6 +161,9 @@ namespace GH::Pack
                 Stroke(Dark,{{45,19},{42,32}},3);
                 Stroke(Warm,{{20,36},{16,52},{29,52}},7);
                 break;
+            default:
+                if (HandItem(Item) != EGHHeldItem::Sword) break;
+                [[fallthrough]];
             case EEntry::Sword:
                 Stroke(Warm,{{9,55},{24,40}},6);
                 Face(Item == EEntry::Sword ? Snow : Aqua,{{18,38},{47,9},{58,6},{55,17},{26,46}});
@@ -214,7 +203,6 @@ namespace GH::Pack
                 Stroke(Snow,{{19,36},{14,55}},10);
                 Stroke(Aqua,{{10,12},{26,12}},5);
                 break;
-            default: break;
             case EEntry::Empty:
                 Stroke(Snow,{{13,27},{13,37},{21,49},{25,56},{43,56},{47,49},{52,38},{52,20}},5);
                 Stroke(Snow,{{13,27},{24,36},{24,14}},5);

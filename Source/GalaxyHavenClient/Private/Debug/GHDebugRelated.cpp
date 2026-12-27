@@ -28,7 +28,7 @@ namespace GH::Debug
         {
             Model.Title=TEXT("本机动作  ·  战斗与弓箭 / 工具与搬运 / 采集生产");
             Model.Keys={P::AnimStrikeBlendMs,P::AnimStrikePeak,P::AnimGuardRaiseMs,P::AnimCorrectionMs,
-                P::AnimReactMs,P::AnimReactWeight,P::AnimWorkBlendIn,P::AnimMineBlendOut,P::AnimMineRate,
+                P::AnimReactMs,P::AnimReactWeight,P::AnimWorkBlendIn,
                 P::AnimToolIKWeight,P::AnimCarrySpeed,P::AnimLegFadeStart,P::AnimLegFadeEnd,
                 P::AnimPickupMs,P::AnimPlaceMs,P::AnimOperateMs,P::AnimStationLoopMs,
                 P::BowGripY,P::BowGripZ,P::BowPull,P::BowAimInterp,P::BowRecoveryMs,
@@ -54,12 +54,11 @@ namespace GH::Debug
             Model.Keys={P::MultiHitDurationMs,P::FirstStartMs,P::FirstEndMs,P::SecondStartMs,P::SecondEndMs,P::MultiHitEvadeMs};
             const double Duration=V(P::MultiHitDurationMs), A=V(P::FirstStartMs), B=V(P::FirstEndMs);
             const double C=V(P::SecondStartMs), D=V(P::SecondEndMs);
-            Model.Valid=A<B && B<=C && C<D && D<=Duration && V(P::MultiHitEvadeMs)<Duration;
-            if (Model.Valid)
-            {
-                Add(0,0); Add(A/Duration,0); Add(A/Duration,1); Add(B/Duration,1); Add(B/Duration,0);
-                Add(C/Duration,0); Add(C/Duration,1); Add(D/Duration,1); Add(D/Duration,0); Add(1,0);
-            }
+            Model.Summary=GH::Melee::ValidateTraining(V);
+            Model.Valid=Model.Summary.IsEmpty();
+            if (!Model.Valid) return Model;
+            Add(0,0); Add(A/Duration,0); Add(A/Duration,1); Add(B/Duration,1); Add(B/Duration,0);
+            Add(C/Duration,0); Add(C/Duration,1); Add(D/Duration,1); Add(D/Duration,0); Add(1,0);
             Model.Summary=FString::Printf(TEXT("[%.0f, %.0f) 和 [%.0f, %.0f) ms　总时长 %.0f ms　%.0f ms 后可闪避"),
                 A,B,C,D,Duration,V(P::MultiHitEvadeMs));
         }
@@ -100,6 +99,9 @@ namespace GH::Debug
                 P::TapContactBeginMs,P::TapContactEndMs,P::ThirdContactBeginMs,P::ThirdContactEndMs,
                 P::LightContactBeginMs,P::LightContactEndMs,P::HeavyContactBeginMs,P::HeavyContactEndMs,
                 P::FullContactBeginMs,P::FullContactEndMs,P::SwordOffsetMs,P::SwordReachCm,P::FistReachCm};
+            Model.Summary=GH::Melee::ValidateTiming(V);
+            Model.Valid=Model.Summary.IsEmpty();
+            if (!Model.Valid) return Model;
             FGHPressRules Rules;
             Rules.Timing.LightMs=int32(V(P::LightMs));
             Rules.Timing.HeavyMs=int32(V(P::HeavyMs));
@@ -108,39 +110,31 @@ namespace GH::Debug
             Rules.ChargePower=int32(V(P::ChargePower));
             Rules.ChargeStepMs=int32(V(P::ChargeStepMs));
             const auto& T=Rules.Timing;
-            Model.Valid=Rules.ChargeStepMs>0 && T.LightMs<T.HeavyMs && T.HeavyMs<T.FullMs && T.FullMs<T.TimeoutMs &&
-                V(P::ComboOpenMs)<V(P::StrikeMs) && V(P::StrikeMs)<=V(P::ComboCloseMs) &&
-                V(P::StrikeEvadeMs)<V(P::StrikeMs) && V(P::HeavyEvadeMs)<V(P::HeavyDurationMs);
             const double Offset=V(P::SwordOffsetMs);
             FString Times;
-            const auto Window=[&](const TCHAR* Name,P Begin,P End,P Limit)
+            const auto Window=[&](const TCHAR* Name,P Begin,P End)
             {
-                Model.Valid &= V(Begin)+FMath::Min(0.,Offset)>0 && V(Begin)<V(End) &&
-                    V(End)+FMath::Max(0.,Offset)<=V(Limit);
                 Times+=FString::Printf(TEXT("\n%s    拳 [%.0f, %.0f)   剑 [%.0f, %.0f) ms"),Name,
                     V(Begin),V(End),V(Begin)+Offset,V(End)+Offset);
             };
-            Window(TEXT("普攻"),P::TapContactBeginMs,P::TapContactEndMs,P::ComboOpenMs);
-            Window(TEXT("末击"),P::ThirdContactBeginMs,P::ThirdContactEndMs,P::ComboOpenMs);
-            Window(TEXT("轻蓄"),P::LightContactBeginMs,P::LightContactEndMs,P::HeavyDurationMs);
-            Window(TEXT("重击"),P::HeavyContactBeginMs,P::HeavyContactEndMs,P::HeavyDurationMs);
-            Window(TEXT("满蓄"),P::FullContactBeginMs,P::FullContactEndMs,P::HeavyDurationMs);
-            if (Model.Valid)
+            Window(TEXT("普攻"),P::TapContactBeginMs,P::TapContactEndMs);
+            Window(TEXT("末击"),P::ThirdContactBeginMs,P::ThirdContactEndMs);
+            Window(TEXT("轻蓄"),P::LightContactBeginMs,P::LightContactEndMs);
+            Window(TEXT("重击"),P::HeavyContactBeginMs,P::HeavyContactEndMs);
+            Window(TEXT("满蓄"),P::FullContactBeginMs,P::FullContactEndMs);
+            const int32 Maximum=Rules.Power(T.FullMs);
+            for (int32 I=0; I<=100; ++I)
             {
-                const int32 Maximum=Rules.Power(T.FullMs);
-                for (int32 I=0; I<=100; ++I)
-                {
-                    const int32 Ms=T.LightMs+(T.TimeoutMs-1-T.LightMs)*I/100;
-                    Add(I/100.,double(Rules.Power(Ms))/Maximum);
-                }
-                Model.Summary=FString::Printf(TEXT("首击 / 中段 / 末击 %.0f / %.0f / %.0f 点（剑有两次中段）\n")
-                    TEXT("轻击接段 [%.0f, %.0f) ms　缓存 %.0f ms\n")
-                    TEXT("轻蓄 %d ms  %d 点　重击 %d ms  %d 点　满蓄 %d ms  %d 点　按住保持（曲线至 %d ms）"),
-                    V(P::FirstPower),V(P::SecondPower),V(P::ThirdPower),V(P::ComboOpenMs),V(P::ComboCloseMs),V(P::BufferMs),
-                    T.LightMs,Rules.Power(T.LightMs),T.HeavyMs,Rules.Power(T.HeavyMs),T.FullMs,Maximum,T.TimeoutMs);
-                Model.Summary+=Times+FString::Printf(TEXT("\n触及表面    拳 %.0f cm    剑 %.0f cm"),
-                    V(P::FistReachCm),V(P::SwordReachCm));
+                const int32 Ms=T.LightMs+(T.TimeoutMs-1-T.LightMs)*I/100;
+                Add(I/100.,double(Rules.Power(Ms))/Maximum);
             }
+            Model.Summary=FString::Printf(TEXT("首击 / 中段 / 末击 %.0f / %.0f / %.0f 点（剑有两次中段）\n")
+                TEXT("轻击接段 [%.0f, %.0f) ms　缓存 %.0f ms\n")
+                TEXT("轻蓄 %d ms  %d 点　重击 %d ms  %d 点　满蓄 %d ms  %d 点　按住保持（曲线至 %d ms）"),
+                V(P::FirstPower),V(P::SecondPower),V(P::ThirdPower),V(P::ComboOpenMs),V(P::ComboCloseMs),V(P::BufferMs),
+                T.LightMs,Rules.Power(T.LightMs),T.HeavyMs,Rules.Power(T.HeavyMs),T.FullMs,Maximum,T.TimeoutMs);
+            Model.Summary+=Times+FString::Printf(TEXT("\n触及表面    拳 %.0f cm    剑 %.0f cm"),
+                V(P::FistReachCm),V(P::SwordReachCm));
         }
         else if (Domain==TEXT("Loot"))
         {

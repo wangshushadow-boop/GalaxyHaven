@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Galaxy/GHGalaxyGameState.h"
+#include "Galaxy/GHGalaxyChart.h"
 
 // 所有绘制与鼠标命中都使用同一套 Slate 局部坐标。平移量用星盘半径为单位。
 struct FGHStarView

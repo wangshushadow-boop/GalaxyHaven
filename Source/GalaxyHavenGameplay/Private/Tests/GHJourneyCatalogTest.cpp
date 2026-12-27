@@ -1,4 +1,5 @@
 #include "Journey/GHJourneyRules.h"
+#include "Inventory/GHInventoryComponent.h"
 #include "Data/GHDataTables.h"
 #include "Data/GHJourneyRows.h"
 #include "Data/GHCatalogInteger.h"
@@ -70,7 +71,7 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Rows.Shops.Swap(0, 1);
     Rows.RecipeInputs.Swap(0, 1);
     TestTrue(TEXT("重排不改变定义和版本"), BuildCatalog(Rows, Catalog).IsEmpty() &&
-        Catalog.Version == Version && Catalog.Find(DefaultId(A::Start)) != nullptr);
+        Catalog.Version == Version && Catalog.Find(2001) != nullptr);
     const auto Invalid = [this, &Rows, &Catalog, Version, Count](const TCHAR* Field, auto Change)
     {
         auto Copy = Rows;
@@ -180,17 +181,18 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Stock.Bag[Plank] = 1;
     Stock.Layout.Initialize(Stock.Bag);
     Stock.Revision = 1;
-    struct FCase { A Command; EResource Item; int32 Amount; int64 Coins; };
+    for (const auto Action : {A::Trade, A::StartRecipe, A::CraftRecipe, A::BuildMill})
+        TestFalse(TEXT("目录操作必须明确指定编号"), !!ResolveDefinition(Action, 0, Catalog));
+    struct FCase { int32 Id; EResource Item; int32 Amount; int64 Coins; };
     const FCase Cases[] = {
-        {A::SellMetal, Metal, -2, 20}, {A::SellWood, Wood, -2, 4},
-        {A::BuyBrick, Brick, 1, -10}, {A::BuyMetal, Metal, 1, -15}
+        {1001, Metal, -2, 20}, {1002, Wood, -2, 4},
+        {1003, Brick, 1, -10}, {1004, Metal, 1, -15}
     };
     for (const FCase& Offer : Cases)
     {
-        const int32 Id = DefaultId(Offer.Command);
-        const auto* Line = ResolveDefinition(Offer.Command, Id, Catalog);
+        const auto* Line = ResolveDefinition(A::Trade, Offer.Id, Catalog);
         const auto Quote = Price(Line, World);
-        TestTrue(TEXT("原指令报价与定义相符"), Quote && Quote->Item == Offer.Item &&
+        TestTrue(TEXT("交易报价与定义相符"), Quote && Quote->Item == Offer.Item &&
             Quote->Coins == Offer.Coins && Quote->Quantity == Offer.Amount);
         FGHInventorySnapshot Bag = Stock;
         int64 Balance = 100;
@@ -198,22 +200,29 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
             Balance == 100 + Offer.Coins && Bag.Quantity(Offer.Item) == Stock.Quantity(Offer.Item) + Offer.Amount &&
             Bag.Revision == Stock.Revision + 1 && Bag.Layout.Version == Stock.Layout.Version + 1);
     }
-    TestFalse(TEXT("旧指令不接受其他条目"), !!ResolveDefinition(A::BuyBrick, DefaultId(A::BuyMetal), Catalog));
-    TestFalse(TEXT("类型不符合时拒绝"), !!ResolveDefinition(A::Trade, DefaultId(A::Start), Catalog));
-    TestFalse(TEXT("通用交易必须有条目"), !!ResolveDefinition(A::Trade, 0, Catalog));
+    TestFalse(TEXT("工单不接受商品编号"), !!ResolveDefinition(A::StartRecipe, 1004, Catalog));
+    TestFalse(TEXT("交易不接受工单编号"), !!ResolveDefinition(A::Trade, 2001, Catalog));
+    TestFalse(TEXT("即时制作不接受工单编号"), !!ResolveDefinition(A::CraftRecipe, 2001, Catalog));
     auto Bag = Stock;
-    int32 Products = 0, Duration = 0;
-    TestTrue(TEXT("木板开工后扣料，记录产量和时长"), Recipe(Catalog.Find(DefaultId(A::Start)), Bag, Products, Duration, World) ==
-        EGHResult::Success && Products == 1 && Duration == 3000 && Bag.Quantity(Wood) == 2 && Bag.Quantity(Plank) == 1);
-    TestTrue(TEXT("背包按原配方生成实例"), Recipe(Catalog.Find(DefaultId(A::Craft)), Bag, Products, Duration, World) ==
-        EGHResult::Success && Duration == 0 && Bag.Layout.Has(GH::Pack::EEntry::SurveyPack) && Bag.Quantity(Plank) == 0 &&
-        Bag.Quantity(Metal) == 1);
+    FGHProductionOrder Basic;
+    const auto* Boards = ResolveDefinition(A::StartRecipe, 2001, Catalog);
+    const auto* Gear = ResolveDefinition(A::CraftRecipe, 2002, Catalog);
+    TestTrue(TEXT("工单不能按即时制作扣料，装备不能开工"), Recipe(Boards, Bag, World) == EGHResult::Invalid &&
+        StartOrder(Gear, 0, Bag, Basic, World) == EGHResult::Invalid && Bag.Bag == Stock.Bag);
+    TestTrue(TEXT("木板开工后扣料，记录产量和时长"), StartOrder(Boards, 0, Bag, Basic, World) == EGHResult::Success &&
+        Basic.Produced(Plank) == 1 && Basic.DurationMs == 3000 && Bag.Quantity(Wood) == 2 && Bag.Quantity(Plank) == 1);
+    TestTrue(TEXT("背包按原配方生成实例"), Gear && !Gear->DurationMs.Get(World) &&
+        Recipe(Gear, Bag, World) == EGHResult::Success && Bag.Layout.Has(GH::Pack::EEntry::SurveyPack) &&
+        Bag.Quantity(Plank) == 0 && Bag.Quantity(Metal) == 1);
     const auto Before = Bag;
     int64 Balance = 0;
-    TestTrue(TEXT("余额不足不扣款"), Exchange(Catalog.Find(DefaultId(A::BuyMetal)), Bag, Balance, World) == EGHResult::Funds && !Balance);
+    TestTrue(TEXT("余额不足不扣款"), Exchange(Catalog.Find(1004), Bag, Balance, World) == EGHResult::Funds && !Balance);
+    TestTrue(TEXT("卖出时缺料不入账"), Exchange(Catalog.Find(1001), Bag, Balance, World) == EGHResult::Missing && !Balance);
     Balance = MAX_int64;
-    TestTrue(TEXT("卖出溢出不扣料"), Exchange(Catalog.Find(DefaultId(A::SellWood)), Bag, Balance, World) == EGHResult::Funds && Balance == MAX_int64);
-    TestTrue(TEXT("重复制作拒绝"), Recipe(Catalog.Find(DefaultId(A::Craft)), Bag, Products, Duration, World) == EGHResult::Already);
+    TestTrue(TEXT("卖出溢出不扣料"), Exchange(Catalog.Find(1002), Bag, Balance, World) == EGHResult::WalletLimit && Balance == MAX_int64);
+    Balance = -1;
+    TestTrue(TEXT("非法余额拒绝交易"), Exchange(Catalog.Find(1002), Bag, Balance, World) == EGHResult::Invalid && Balance == -1);
+    TestTrue(TEXT("重复制作拒绝"), Recipe(Gear, Bag, World) == EGHResult::Already);
     TestTrue(TEXT("拒绝后库存和布局保持不变"), Bag.Revision == Before.Revision && Bag.Layout.Version == Before.Layout.Version &&
         Bag.Bag == Before.Bag && Bag.Layout.NextInstance == Before.Layout.NextInstance);
 
@@ -245,46 +254,51 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     WoodCost.Quantity = TEXT("2");
     TestTrue(TEXT("工单可前向引用新设施"), BuildCatalog(Rows, Catalog).IsEmpty() && Catalog.Version != Version);
     TestFalse(TEXT("设施请求不可冒用工单编号"), !!ResolveDefinition(A::BuildMill, 2097, Catalog));
-    TestFalse(TEXT("设施请求不可省略编号"), !!ResolveDefinition(A::BuildMill, 0, Catalog));
     Bag = Stock;
-    TestTrue(TEXT("默认锯木厂费用与调参一致"), Recipe(ResolveDefinition(A::BuildMill, 8001, Catalog), Bag,
-        Products, Duration, World) == EGHResult::Success && !Bag.Quantity(Wood) && Bag.Quantity(Metal) == 2);
+    TestTrue(TEXT("默认锯木厂费用与调参一致"), Recipe(ResolveDefinition(A::BuildMill, 8001, Catalog), Bag, World) ==
+        EGHResult::Success && !Bag.Quantity(Wood) && Bag.Quantity(Metal) == 2);
     Bag = Stock;
-    TestTrue(TEXT("设施材料合并扣费"), Recipe(ResolveDefinition(A::BuildMill, 8091, Catalog), Bag, Products, Duration,
-        World) == EGHResult::Success && Bag.Quantity(Wood) == 2 && Bag.Quantity(Metal) == 1 && Bag.Revision == 2);
-    FGHJournal Order;
+    TestTrue(TEXT("设施材料合并扣费"), Recipe(ResolveDefinition(A::BuildMill, 8091, Catalog), Bag, World) ==
+        EGHResult::Success && Bag.Quantity(Wood) == 2 && Bag.Quantity(Metal) == 1 && Bag.Revision == 2);
+    FGHProductionOrder Order;
     const auto* Work = Catalog.Find(2097);
     TestTrue(TEXT("营地和其他设施不能办理专用工单"), StartOrder(Work, 0, Bag, Order, World) == EGHResult::Invalid &&
         StartOrder(Work, 8001, Bag, Order, World) == EGHResult::Invalid);
     TestTrue(TEXT("缺一项原料不扣费、不建单"), StartOrder(Work, 8091, Bag, Order, World) == EGHResult::Missing &&
-        Bag.Quantity(Wood) == 2 && Bag.Revision == 2 && Order.OrderInputs.IsEmpty());
+        Bag.Quantity(Wood) == 2 && Bag.Revision == 2 && Order.Inputs.IsEmpty());
     Bag = Stock;
     TestTrue(TEXT("多材料扣费与产物同时封存"), StartOrder(Work, 8091, Bag, Order, World) == EGHResult::Success &&
         Bag.Quantity(Wood) == 3 && Bag.Quantity(Metal) == 0 && Bag.Quantity(Brick) == 0 &&
         Order.Consumed(Wood) == 1 && Order.Consumed(Metal) == 2 && Order.Produced(Brick) == 2 &&
-        Order.OrderFacilityId == 8091 && Order.OrderDefinitionId == 2097 && Order.OrderDurationMs == 2000);
-    Order.Order = EGHOrder::Running;
+        Order.FacilityId == 8091 && Order.DefinitionId == 2097 && Order.DurationMs == 2000);
+    TestTrue(TEXT("工单已占用时不能重复开工或提前领取"), Order.Stage == EGHOrder::Running &&
+        StartOrder(Work, 8091, Bag, Order, World) == EGHResult::Busy &&
+        CollectOrder(Order, Bag) == EGHResult::NotReady && Bag.Revision == 2 && Order.Stage == EGHOrder::Running);
     TestTrue(TEXT("加工期间同时保护原料和成品容量"), !OrderFits(Order, Metal, 1) &&
         !OrderFits(Order, Brick, 1) && OrderFits(Order, Brick, 2));
-    Order.Order = EGHOrder::Refund;
+    Order.Stage = EGHOrder::Refund;
     Bag.MaterialLimit = 1;
     TestTrue(TEXT("退款容量不足时一项也不入包"), OrderFits(Order, Brick, 1) && !OrderFits(Order, Metal, 1) &&
         CollectOrder(Order, Bag) == EGHResult::NoRoom && Bag.Quantity(Wood) == 3 && !Bag.Quantity(Metal) && Bag.Revision == 2);
     Bag.MaterialLimit = 2;
     auto Returned = Bag;
-    TestTrue(TEXT("恢复容量后整单退款"), CollectOrder(Order, Returned) == EGHResult::Success && Returned.Bag == Stock.Bag);
-    Order.Order = EGHOrder::Ready;
+    TestTrue(TEXT("恢复容量后整单退款"), CollectOrder(Order, Returned) == EGHResult::Success &&
+        Order.Stage == EGHOrder::Collected && Returned.Bag == Stock.Bag);
+    Order.Stage = EGHOrder::Ready;
     TestTrue(TEXT("完工时只保护成品并按快照入包"), OrderFits(Order, Metal, 1) && !OrderFits(Order, Brick, 1) &&
         CollectOrder(Order, Bag) == EGHResult::Success && Bag.Quantity(Brick) == 2 && Bag.Quantity(Metal) == 0);
+    TestTrue(TEXT("同一工单只能领取一次"), Order.Stage == EGHOrder::Collected &&
+        CollectOrder(Order, Bag) == EGHResult::NotReady && Bag.Revision == 3 && Bag.Quantity(Brick) == 2);
     Bag = Stock;
     Bag.WoodLimit = 4;
     TestTrue(TEXT("同料加工按扣费后容量检查，超限不扣费"), StartOrder(Catalog.Find(2098), 0, Bag, Order, World)
-        == EGHResult::NoRoom && Bag.Bag == Stock.Bag && Order.OrderDefinitionId == 2097);
+        == EGHResult::NoRoom && Bag.Bag == Stock.Bag && Order.DefinitionId == 2097 &&
+        Order.Stage == EGHOrder::Collected && Order.Produced(Brick) == 2);
     Bag.WoodLimit = 5;
     TestTrue(TEXT("同料加工先扣全量投入，不提前净额结算"), StartOrder(Catalog.Find(2098), 0, Bag, Order, World)
         == EGHResult::Success && Bag.Quantity(Wood) == 2 && Order.Consumed(Wood) == 2 && Order.Produced(Wood) == 3 &&
         !Order.Consumed(Metal) && !Order.Produced(Brick));
-    Order.Order = EGHOrder::Ready;
+    Order.Stage = EGHOrder::Ready;
     TestTrue(TEXT("同料加工领取全部产量"), CollectOrder(Order, Bag) == EGHResult::Success && Bag.Quantity(Wood) == 5);
     World->DestroyWorld(false);
     return true;

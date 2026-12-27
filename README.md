@@ -27,9 +27,9 @@ Workspace/
 
 ## 构建与运行
 
-双击根目录的 [运行游戏.bat](运行游戏.bat)。输入 **1** 或直接回车启动一个客户端，输入 **2** 后回车启动两个客户端。脚本检查并增量编译游戏模块，用已编译的 UE 启动仅监听本机的专用服务器，所有窗口自动连接并降落到同一颗共享星球。按 **Tab** 查看全物品测试背包。关闭最后一个游戏窗口后本次专服随之结束，当前版本不保存本局进度。
+双击根目录的 [运行游戏.bat](运行游戏.bat)。输入 **1** 或直接回车启动一个客户端，输入 **2** 后回车启动两个客户端。脚本依次增量编译本地 GameTools 和游戏模块，用已编译的 UE 启动仅监听本机的专用服务器，所有窗口自动连接并降落到同一颗共享星球。按 **Tab** 查看全物品测试背包。关闭最后一个游戏窗口后本次专服随之结束，当前版本不保存本局进度。
 
-**全物品测试**　启动脚本默认加 `--all-items`。服务端按 [Items.csv](GameData/Items/Items.csv) 对应的已导入目录给每个玩家发放可用物品，保留初始穿戴，额外放入矿卫重剑、勘探背包等装备。旧挖掘镐已合入钻机。每种材料发放容量的一半，至少 1 份，后续消耗、采集和交易遵循原规则。该选项仅适用于开发环境的 `run play` 和 `run multiplayer`。要测试正常开局，在项目根目录运行 `python Scripts/workspace.py run play --seed 2026`，需要两个客户端时追加 `--clients 2`。
+**全物品测试**　启动脚本默认加 `--all-items`。服务端按 [Items.csv](GameData/Items/Items.csv) 对应的已导入目录给每个玩家发放可用物品，保留初始穿戴，额外放入矿卫重剑、勘探背包等装备。每种材料发放容量的一半，至少 1 份，后续消耗、采集和交易遵循原规则。该选项仅适用于开发环境的 `run play` 和 `run multiplayer`。要测试正常开局，在项目根目录运行 `python Scripts/workspace.py run play --seed 2026`，需要两个客户端时追加 `--clients 2`。
 
 启动脚本优先使用 `UE_ROOT`，未设置时依次查找 `../ThirdPart/UnrealEngine` 和 `../UnrealEngine`。
 
@@ -64,8 +64,9 @@ Workspace/
 Windows 可将 `python` 换成本机的 `py -3` 或 `python3.14`。Linux 的三个 Shell 脚本只转发参数给 [workspace.py](Scripts/workspace.py)，也可直接用 `python3 Scripts/workspace.py`。
 
 - `setup` 仅在缺少 GameTools 时克隆并检出锁定提交，保留已有工作树的分支和改动。首次 `setup` 或构建 UE 目标会下载 [FastNoiseLite 1.1.1](https://github.com/Auburn/FastNoiseLite/tree/v1.1.1/Cpp) 的 C++ 头文件（MIT），校验 SHA-256 后缓存在 `BuildArtifacts/FastNoiseLite/`，后续可离线复用。
-- `build` 支持 `tools`、`editor`、`game`、`client`、`server` 和 `all`（默认）。所有 UE 目标均先构建规则库，再按 Development 配置编译。
-- `run` 要求已编译 UnrealEditor 和 GalaxyHavenEditor。使用编辑器的 `-server` 与 `-game` 模式。
+- `build` 支持 `tools`、`editor`、`game`、`client`、`server` 和 `all`（默认）。先增量构建并验证规则库与游戏侧接口，再按 Development 配置编译所选 UE 目标。
+- `run` 默认直接使用已编译的 UnrealEditor 和 GalaxyHavenEditor。双击启动使用 `--build-if-needed`，先更新规则库、检查安装清单，再由 UBT 检查游戏模块，跳过 CTest。
+- 两个入口共用 `Intermediate/GameTools/<平台>/current/` 的编译缓存。切换源码目录、工具链或编译参数时原地重建。安装包在 `BuildArtifacts/GameTools/<平台>/` 原地更新，内容相同的 UE 输入保留时间戳。
 
 ### 满材料建造测试
 
@@ -224,7 +225,7 @@ python Scripts/prepare_work_animations.py
 python Tests/test_animation_catalog.py
 ~~~
 
-[动作清单](Scripts/animations.json)收录五段工作片、四段空手近战候选和四段方向受击。空手第三段原片是踢技，第三击使用程序拳。四段受击取自本地 BasicMultiplayerMeleeComb 中标记的 HitReact_Front、Back、Left、Right，仅叠加相对首帧的上身旋转。需要单独重建时可运行 `python Scripts/prepare_work_animations.py --only HitFront HitBack HitLeft HitRight`。缺少可选序列时逐个回退，挥镐、翻滚和出拳有程序动作，拾放、搬运和操作保留基础姿态。图形端仍需 Quinn 和基础动画蓝图。
+[动作清单](Scripts/animations.json)收录四段工作片、四段空手近战候选和四段方向受击。空手第三段原片是踢技，第三击使用程序拳。四段受击取自本地 BasicMultiplayerMeleeComb 中标记的 HitReact_Front、Back、Left、Right，仅叠加相对首帧的上身旋转。需要单独重建时可运行 `python Scripts/prepare_work_animations.py --only HitFront HitBack HitLeft HitRight`。缺少可选序列时逐个回退，翻滚和出拳有程序动作，拾放、搬运和操作保留基础姿态。图形端仍需 Quinn 和基础动画蓝图。
 
 用 `python Scripts/workspace.py run multiplayer --seed 2026 --debug-window` 启动。F10 的「参数」页搜 `Animation.`，在「监控」页看当前动作、窗口、片段、手部误差和预测纠偏。调整权重立即影响本机，时长和相位曲线从下一次相应动作取值。可用 `gh.Debug.Set Animation.PickupMs=720 Animation.PlaceMs=500 Animation.CarrySpeed=8` 比较拾放节奏。`Animation.LegFadeStart` 必须小于 `Animation.LegFadeEnd`。攻击时间窗、采集产量和工单时长仍由有权限的首端按原领域提交。调试开关不影响无工具启动的正常动作。
 
@@ -242,21 +243,21 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 | `GH_POSE_BUDGET=1` | 单独运行 `python Tests/verify_journey.py DebugInspect --max-fps 60`。甲开启监控、乙关闭监控，分别预热 10 秒、采样 60 秒。在真实网格副本上测量姿态选择、三段连击及施工，记录 `PoseBudget` 的中位数和 P95。引擎启用计数时，检查预热后的游戏线程 `Malloc` 和 `Realloc` 次数。关闭监控时非零会失败。下发给角色的操作和伤害保持原样 |
 | `GH_TEST_MULTIPROCESS=1` | 在同时编译其他目标的开发机上让联调进程使用 UE 多进程模式，减少启动平台探测与构建锁冲突 |
 
-挖掘镐沿用原来的挥击节拍。拾取地面物品或放置方材成功后，两端播放对应动作。预览方材和组合时，角色双手做搬运姿势，退出预览时收手。搬运不生成额外物品。翻滚只改变骨骼姿态，位移仍由角色移动组件处理。
+拾取地面物品或放置方材成功后，两端播放对应动作。预览方材和组合时，角色双手做搬运姿势，退出预览时收手。搬运不生成额外物品。翻滚只改变骨骼姿态，位移仍由角色移动组件处理。
 
-在种子 2026 的新空服上用两个客户端同时执行 `Automation RunTests GalaxyHaven.Network.WorkPose`，检查扔出再拾取一份木材、预览并放置一件方材时的手部位置、库存恢复及两端结果。另开新会话运行 `GalaxyHaven.Network.ToolPose` 和 `GalaxyHaven.Network.Traversal` 检查挥镐和翻滚。
+在种子 2026 的新空服上用两个客户端同时执行 `Automation RunTests GalaxyHaven.Network.WorkPose`，检查扔出再拾取一份木材、预览并放置一件方材时的手部位置、库存恢复及两端结果。另开新会话运行 `GalaxyHaven.Network.ToolPose` 和 `GalaxyHaven.Network.Traversal` 检查工具动作和翻滚。
 
 ### 手持装备和使用动画
 
 [装备组件](Source/GalaxyHavenGameplay/Private/Planet/GHEquipment.cpp)保存当前手持物、动作开始时间和命中目标。角色保留换装、地形和建造请求的可靠通道。操作端在提交有效预览时立即起手，服务端确认成功后复制动作给旁观者。被拒绝的请求可能在本人屏幕上挥空，其他玩家不会看到命中动作。短时间内重复点击可共用一次挥动，射击可从举枪姿势继续后坐。动作不改变施工间隔、库存或伤害结算时机。
 
-[客户端骨骼动画](Source/GalaxyHavenClient/Private/Planet/GHToolPose.cpp)沿用行走和下蹲姿态，在上半身叠加挥镐、双手铲土、钻进和试射。握点跟随右手，左手负责托举或配重。手臂按当前骨长求解，朝向以角色的当地水平面为准。翻滚、滑铲、收起或换装都会打断动作。
+[客户端骨骼动画](Source/GalaxyHavenClient/Private/Planet/GHToolPose.cpp)沿用行走和下蹲姿态，在上半身叠加双手铲土、钻进和试射。握点跟随右手，左手负责托举或配重。手臂按当前骨长求解，朝向以角色的当地水平面为准。翻滚、滑铲、收起或换装都会打断动作。
 
-在种子 2026 的新空服上，用一个客户端执行 `Automation RunTests GalaxyHaven.Network.ToolPose`，检查四种动作的手腕位移、臂长、钻头转动及收起中断。加 `-ToolFrames -UseFixedTimeStep -FPS=30` 可在 `Saved/Screenshots/WindowsEditor` 记录侧面演示帧。该测试只驱动动作，实际鼠标请求、远端试射和移动打断分别由双客户端的 `Terrain`、`FieldPack` 和 `Traversal` 验证。
+在种子 2026 的新空服上，用一个客户端执行 `Automation RunTests GalaxyHaven.Network.ToolPose`，检查铲土、钻进和试射时的手腕位移、臂长、钻头转动及收起中断。加 `-ToolFrames -UseFixedTimeStep -FPS=30` 可在 `Saved/Screenshots/WindowsEditor` 记录侧面演示帧。该测试只驱动动作，实际鼠标请求、远端试射和移动打断分别由双客户端的 `Terrain`、`FieldPack` 和 `Traversal` 验证。
 
 ### 联机地形改造
 
-角色初始空手。按 **Tab**，在「工具」中选挖掘镐、填土铲、钻机或试射枪。当前手持物和左键动作显示在右上角，其他玩家也能看见手持模型。初始背包有四种基础工具和两件武器，每次只手持一件。空手时左键不会施工。试射枪可破坏已建方块。按 **X** 收起装备，选择建筑构件也会自动收起。拖泥土到地面会装备填土铲并回填一次。
+角色初始空手。按 **Tab**，在「工具」中选填土铲、钻机或试射枪。当前手持物和左键动作显示在右上角，其他玩家也能看见手持模型。每次只能手持一件物品。空手时左键不会施工。试射枪可破坏已建方块。按 **X** 收起装备，选择建筑构件也会自动收起。拖泥土到地面会装备填土铲并回填一次。
 
 挖掘、填土、开凿和建造共用施工镜头。俯视时镜头抬高，留出人物前方的地面。锁定环视时，向前推鼠标可把落点推远，接近水平时上下移动会放慢，方便微调。始终按屏幕中心实际命中处瞄准，按 **P** 释放光标后从原准星继续选点。自由光标下，左键单击施工，按住右键转动镜头。手持地形工具时滚轮调镜头远近，**Shift + 滚轮** 单独调半径。镜头拉远后高亮在屏幕上会变小，实际施工半径保持不变。
 
@@ -264,11 +265,10 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 
 | 工具 | 操作 |
 | --- | --- |
-| 挖掘镐 | 在命中处挖去球形区域，默认半径 1.5 米，可调 1～3 米。 |
 | 填土铲 | 测试阶段所有服均可零材料填土，默认半径 1.5 米，可调 1～3 米。若可能覆盖角色、建筑或落石，请调整位置。 |
-| 钻机 | 从命中处沿瞄准方向开凿，默认半径 2 米，可调 1～2.5 米，两端为半球，中心线长 5 米。走近洞口，继续点击洞底即可延伸。 |
+| 钻机 | 对地面挖去球形区域，正对陡壁时沿瞄准方向开凿 5 米。两种方式共用当前半径，默认 1.5 米，可调 1～3 米。继续对准洞底钻进即可延伸。 |
 
-**观察坍塌**　找一块平地，装备填土铲，对准隆起的顶部连续堆出一根岩柱。退到侧面，用钻机横向切穿柱腰。若边缘仍有连接，用挖掘镐切掉剩余连接。上半段会向球心掉落，碰到斜坡后可能翻滚。普通短隧道周围的岩层可以分担重量，不一定会塌。
+**观察坍塌**　找一块平地，装备填土铲，对准隆起的顶部连续堆出一根岩柱。退到侧面，用钻机横向切穿柱腰。若边缘仍有连接，用钻机切掉剩余连接。上半段会向球心掉落，碰到斜坡后可能翻滚。普通短隧道周围的岩层可以分担重量，不一定会塌。
 
 客户端提交工具、半径档位、瞄准射线、预期命中位置和库存版本。远景先从相机找第一个可见表面，再把射线起点移到命中点前方最多 20 厘米，保留原方向。服务端先核对角色装备和半径范围，再重新射线检测，校验施工距离、角色视线及填土区域的所有玩家、落石和建筑。命中位置偏移超过 2 厘米时拒绝施工，避免前一名玩家挖走地表后误伤后方洞壁。每名角色的请求处理间隔为 0.1 秒。
 
@@ -292,10 +292,10 @@ python Tests/verify_journey.py PoseMix ProductionPose DebugAnimation --max-fps 6
 2. **按 B 选零件**　“基础零件”提供 20 × 20 cm 方材，四档长度为 20、100、200、400 cm。自动选料只使用当前材质。“我的组合”保存玩家组装的设计。单击开始预览，也可以拖到快捷栏。
 3. **找落点**　对准地面或已有方材的实面。按 **P** 释放鼠标，利用工具条旋转、调节朝向、沿接面移动或复位。保留端点和沿杆每 20 cm 的拼接位置。对齐到面即可错缝或事后补支撑。只碰棱角、互相穿透或悬空起步会被拒绝。
 4. **成批放置**　从单件开始。按线、面或体拖出范围，体模式可以指定层数。预览显示跳过的位置和本次用量。每个组合整组检查，任一成员冲突会跳过整组，缺料在下一件或组前停止。右键取消未提交预览，确认后没有撤销。
-5. **做斜撑和补件**　两点方式先指定一端，再选另一端。系统按实际跨度计算长度，必要时自动斜切端头。长跨度可拼接，确认前可改接缝或单段材质。手动平截每次调整 20 cm。切下的余料损耗，不进背包。
+5. **做斜撑和补件**　两点方式先指定一端，再选另一端。系统按实际跨度计算长度，端面始终垂直于方材轴线。长跨度可拼接，确认前可改接缝或单段材质。手动平截每次调整 20 cm。切下的余料损耗，不进背包。
 6. **组合与拆改**　用框选保存可重复使用的组合，复制时按实际成员扣料。现场截短时选择保留端，原编号与保留部分损伤不变。拆除按剩余体积返还原料，小数累计，背包容量不足则保留原件。超载预警仍可确认，失稳时完好的连接一起掉落，强撞可再次断裂。
 
-建造预览与专服共享[施工计划](Source/GalaxyHavenGameplay/Private/Building/GHConstructionPreview.cpp)。[专服裁决](Source/GalaxyHavenServer/Private/Building/GHBuildAuthority.cpp)重新检测射线、库存和场景版本，复核通过后统一提交几何和用料。个人组合库只接收当前格式。旧设计需重新搭建。
+建造预览与专服共享[施工计划](Source/GalaxyHavenGameplay/Private/Building/GHConstructionPreview.cpp)。现场构件和同步快照共用 [FPieceState](Source/GalaxyHavenGameplay/Public/Building/GHHomeBuilding.h) 的字段定义。快照独立保存发布时的数据和修订号，刚体和运动状态留在现场。[专服裁决](Source/GalaxyHavenServer/Private/Building/GHBuildAuthority.cpp)重新检测射线、库存和场景版本，复核通过后统一提交几何和用料。个人组合库只接收当前格式。旧设计需重新搭建。
 
 #### 建造验证
 
@@ -380,6 +380,7 @@ python Scripts/workspace.py data --check
 
 以[批量锯木样例](Tests/GameData/JourneyCatalog/)为例，在 [Shops.csv](GameData/Economy/Shops.csv) 加入商品 1091，在 [Recipes.csv](GameData/Economy/Recipes.csv) 加入配方 2091，再在 [RecipeInputs.csv](GameData/Economy/RecipeInputs.csv) 加入 `OwnerId=2091` 的 3 木材投入。按 **J** 打开营地查看新按钮。
 
+- 接取委托、学习或使用技能、交易、建厂及制作都显式提交所选目录编号。疾步快捷键指定技能 3001。专服复核编号、动作类型、目录版本和适用的报价。
 - 商品、配方和设施共用唯一正整数 ID，`SortOrder` 决定显示顺序，同序按 ID 排列。`Enabled` 使用 `On` 或 `Off`。保留原六个 ID 和锯木厂 8001 的用途。
 - `Buy` 与 `Sell` 在 `Camp` 交易。例中出售 2 金属得到 20 星币，再买 1 木板剩 13 星币。
 - `Work` 配置产物、产量和毫秒时长。`Mill` 允许在公共营地或个人设施加工，填写设施编号可限定工位。例中扣 3 木材，2 秒后领 2 木板。`Craft` 在 `Portable` 即时制作勘探背包，时长填 `-`。
@@ -444,7 +445,7 @@ Skill_3091,3091,On,Dash,轻步,7,4091,4092,200,1200,低消耗短距离位移
 | 打断与缓存 | 翻滚、滑铲、疾步可立即打断蓄力，普攻 180 毫秒后、重击 360 毫秒后可打断。客户端缓存闪避输入，专服可缓存一次提前松开的轻击或重击，从可出招时刻起 220 毫秒到期。执行前重新检查动作和目标，等待时间不增加蓄力 |
 | 机械独轮车 | 在营地 7.5 米内、未绑定绞盘时，空手或按座位许可持弓上车，速度上限 10.5 米/秒。上下车都检查脚下支撑和碰撞。骑乘时可在允许的扇区内[射箭](#长剑和弓箭)，禁止近战、起跳、蹲伏、翻滚、使用工具和采集 |
 
-**近战操作**　按 **K** 装备骑士长剑。每次松手出一刀，连续轻点左键接轻击，连续长按并松开接重击。两套剑招各四刀，轻重切换时从新招的第一刀开始。接重击时，在上一刀松手后 780 毫秒内再次按下即可保留连段，蓄力可以跨过该时限。空手仍为轻击三连。空手按下时没有目标，本次只挥空。长剑按挥击范围检查接触，每刀对同一只怪物至多命中一次。提前轻点只保留最早的一次，满 200 毫秒改为长按，清掉待出手的轻点。提前松开重击可以排队，能续招时等上一刀开放续招，否则等上一击结束。翻滚优先于疾步，疾步优先于松键。疾步被拒或翻滚仍在冷却时保留原按压。换装、打开背包或失焦取消按压后须重新按下左键。K 只负责装备长剑。
+**近战操作**　按 **K** 装备骑士长剑。每次松手出一刀，连续轻点左键接轻击，连续长按并松开接重击。两套剑招各四刀，轻重切换时从新招的第一刀开始。接重击须在上一刀出手后重新按下，并在接招窗口内出手。蓄力超过窗口会从第一刀开始。空手仍为轻击三连。空手按下时没有目标，本次只挥空。长剑按挥击范围检查接触，每刀对同一只怪物至多命中一次。提前轻点只保留最早的一次，满 200 毫秒改为长按，清掉待出手的轻点。提前松开重击可以排队，能续招时等上一刀开放续招，否则等上一击结束。翻滚优先于疾步，疾步优先于松键。疾步被拒或翻滚仍在冷却时保留原按压。换装、打开背包或失焦取消按压后须重新按下左键。K 只负责装备长剑。
 
 **手感调试**　以 `--debug-window` 启动联机调试，按 F10，搜 `Melee.`。普攻伤害、时长、缓存、连段与闪避窗口、蓄力分档和攻击力按本次按下的快照结算。预览同时显示首击、中段、末击的伤害、可接招区间和蓄力曲线。`Movement.ChargeScale` 控制移速上限。`Melee.WarnMs`、`Melee.FlashMs`、`Melee.NoticeMs`、`Melee.HeavyPitch`、`Melee.FullPitch` 和 `Audio.MeleeVolume` 分别控制本机倒计时、闪光、提示时长、两档音高和音量。
 
@@ -538,13 +539,14 @@ python Tests/verify_journey.py HitRace
 
 ### 增加同类武器和穿戴装备
 
-[物品配置](GameData/Items/)中的三张表分别定义物品、攻击和手持外观，导入后重启三端。目录版本包含三张表。手持请求只带物品编号、版本和请求序号，专服重新检查版本、持有状态和动作资格。
+[物品配置](GameData/Items/)中的四张表共用一个目录版本，导入后重启三端。手持请求只带物品编号、版本和请求序号，专服重新检查版本、持有状态和动作资格。换装和远端同步都按实际物品编号查表确定手持动作，同类武器保留各自的型号。
 
 | 文件 | 行名后的字段 | 使用位置 |
 | --- | --- | --- |
 | `Items.csv` | 编号、显示名、槽位、手持行为、攻击键、外观键、是否初始发放 | 背包、快捷栏、穿戴、换装、材料名称 |
 | `Weapons.csv` | 攻击键、距离（厘米）、半角（度）、接触窗口偏移（毫秒） | 专服判定和本地预测。可使用原剑对应的 F10 参数键，或填写数值 |
 | `WeaponVisuals.csv` | 外观键、手持行为、模型名、贴图前缀、握持比例 | 客户端从 `/Game/MRPGT/StaticMeshes/Weapons` 和 `/Game/MRPGT/Textures` 加载。比例只影响外观和剑光 |
+| `RangedWeapons.csv` | 物品编号、伤害、射击间隔、弹量、装填、射程、蓄力、制箭参数等 | 双端按物品编号读取弓和枪械参数 |
 
 例如，在 [Items.csv](GameData/Items/Items.csv) 内追加以下两行即可使用预设的练习剑和头盔。无引用的字段填 `-`。
 
@@ -556,7 +558,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 落地后打开背包点选练习长剑，按 **K** 切回骑士长剑。两把剑共用挥砍动作。练习剑的触及距离为 150 厘米，半角为 40°，接触窗口向后偏移 20 毫秒。按下时记录实际装备与攻击参数，换装会取消旧按压和未结算的攻击。已经开始的攻击不会改用新武器的距离。穿戴变体沿用对应部位的角色外观，背包中用名称和图标颜色区分。
 
 - 保留原 23 个物品编号。新增变体从 128–191 中选未占用的编号，跳过枪械专用的 142–144。可选 `Hand` 配 `Sword`，或选 `Helmet`、`Armor`、`Gloves`、`Guards`、`Pendant`、`Shield`、`Boots`。背包扩容仍由勘探背包处理。
-- 初始背包最多发放 6 件变体。巡林短剑和三把枪共占 4 个名额，另外 2 个可用于上述样例。`bStarter=false` 只关闭初始发放。
+- 初始背包最多发放 16 件变体。巡林短剑和三把枪共占 4 个名额。`bStarter=false` 只关闭初始发放。
 - 目录加载拒绝重复编号、未知攻击和外观、槽位与行为不匹配、超出容量的初始发放。模型和贴图需要在客户端已有对应资源。新增动作类型、新材料索引和新扩容规则仍需要代码。
 - 仓库默认不发放上述两件物品。`python Tests/verify_journey.py --quick ItemServer ItemVariant` 会通过 `-GHItemVariantTest` 追加 [独立测试条目](Tests/GameData/ItemVariant/Items.csv)。运行时请保留默认物品表，避免重复编号。`ItemServer` 验证目录、装备槽与近战快照，`ItemVariant` 验证一服双端换装、迟到输入和实际出手窗口。
 
@@ -567,10 +569,10 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 | 装备 | 在地表操作 |
 | --- | --- |
 | 骑士长剑 **K** | 短按左键使用 Sword_Regular_Combo，长按后松开使用 Sword_Heavy_Combo。每次一刀，各四刀，空挥也能接招。按住右键防御 |
-| 脉冲步枪、科幻手枪、长管手枪 | 背包「装备」页单击装备，可拖到快捷栏。左键单发，右键瞄准，消耗子弹后按 **R** 换弹。分别装填 24、12、8 发，备弹不限。原试射枪保留积木试射与炮击功能 |
+| 脉冲步枪、科幻手枪、长管手枪 | 背包「装备」页单击装备，可拖到快捷栏。左键单发，右键瞄准，消耗子弹后按 **R** 换弹。弹匣容量分别为 24、12、8 发，共用背包里的有限备弹。空匣时有备弹会自动换弹，完成时按实际装入量扣除。原试射枪保留积木试射与炮击功能 |
 | 长弓 **U** | 轻点左键点射，按住拉弓，松开射击。近景按住右键举弓过肩瞄准，松开左键后可保持瞄准。手持栏显示余箭和蓄力进度，**X** 收弓取消 |
 
-**枪械与弹匣**　余弹按角色和枪型独立记录。换枪再切回时保留原来的余量，枪支转手时弹匣状态不随物品转移。每件武器独立绑定伤害、射击间隔、装填和命中参数。用 F10 试调 `Rifle.RangeCm` 只影响步枪。初始发放和各枪型参数见[枪械配置](GameData/README.md#firearms)。
+**枪械与弹匣**　余弹按角色和枪型独立记录。换枪再切回时保留原来的余量，枪支转手时弹匣状态不随物品转移。满匣时隐藏换弹提示。自动换弹被打断后，空匣有备弹时可按左键或 **R** 重新装填。每件武器独立绑定伤害、射击间隔、装填和命中参数。用 F10 试调 `Rifle.RangeCm` 只影响步枪。初始发放和各枪型参数见[枪械配置](GameData/README.md#firearms)。
 
 **枪械动作**　在本机已准备好平级 GHAnimBrowser 的 Quinn 骨架、Lyra 动作和索引后，设置 `UE_ROOT` 并运行 `python Scripts/prepare_firearms.py`。脚本按枪型烘焙持枪、瞄准、开火和换弹，写入浏览器并同步至游戏本地的 `Content/Characters/Mannequins/Anims/Firearms`。此目录与其他本地角色动画一样不进 Git。运行 `python Tests/verify_journey.py Firearms` 可用专服和两个客户端验证背包换枪、命中、换弹及恢复试射枪。
 
@@ -674,9 +676,15 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 
 [workspace.py](Scripts/workspace.py) 顶部的 `Win64` 和 `Linux` 各自维护工具链版本、编译参数和引擎入口。两个平台共用 `build_tools` 和 `build_target`。缓存按平台与工具链分开，只有测试通过才安装到 `BuildArtifacts/`。
 
-[GameTools.Build.cs](Source/ThirdParty/GameTools/GameTools.Build.cs) 负责选择目标平台的头文件和静态库。构建脚本显式启用全部 15 项规则，UE 只链接一个聚合静态库。开发时使用配套的 GameTools 工作树，正式发布前按下面的版本流程更新依赖锁。含服务端的目标首次编译时校验并解压 Random123 v1.14.0 到 BuildArtifacts，缓存 ZIP 在离线重建时仍会校验。仅 Client 和 tools 不下载该库。编辑器自动化测试 `GalaxyHaven.GameTools.InventoryTransfer` 与 `GalaxyHaven.GameTools.Space` 分别检查背包规则和坐标转换。
+[GameTools.Build.cs](Source/ThirdParty/GameTools/GameTools.Build.cs) 负责选择目标平台的头文件和静态库。构建脚本显式启用全部 15 项规则，UE 只链接一个聚合静态库。开发时使用配套的 GameTools 工作树，正式发布前按下面的版本流程更新依赖锁。含服务端的目标首次编译时校验并解压 Random123 v1.14.0 到 BuildArtifacts，缓存 ZIP 在离线重建时仍会校验。仅 Client 和 tools 不下载该库。编辑器自动化测试 `GalaxyHaven.GameTools.InventoryTransfer` 与 `GalaxyHaven.GameTools.Space` 分别检查背包规则和包围盒转换。
 
-`build tools` 会从正式与测试源码收集引用，核对本次安装清单和磁盘文件。若发现缺失，按日志核对锁定提交、实际提交与安装目录。即使旧文件仍在磁盘，也必须由本次安装提供。CTest 的 `GalaxyHaven.GameTools.InstalledAPI` 还会链接并调用战斗、建造、支撑和体素接口。
+`build tools` 会从正式与测试源码收集引用，核对本次安装清单和磁盘文件。若发现缺失，按日志核对锁定提交、实际提交与安装目录。即使旧文件仍在磁盘，也必须由本次安装提供。CTest 的 `GalaxyHaven.GameTools.InstalledAPI` 还会链接并调用背包、建造、工单、战斗、支撑和体素接口。
+
+| Gameplay 接入点 | GameTools 计算 | 游戏负责 |
+|---|---|---|
+| [随身背包](Source/GalaxyHavenGameplay/Private/Inventory/GHBagSlots.cpp) | 拆合堆、交换、按目标数量调整格位、整理和缩容搬迁 | 物品与穿戴位映射、实例编号、容量和版本 |
+| [方材选配](Source/GalaxyHavenGameplay/Private/Building/GHStockSelection.cpp) | 优先选够长的最短整根，需拼接时依次减少损耗和接缝，整组预占 | 材质与规格表、构件几何、报价和扣料 |
+| [生产工单](Source/GalaxyHavenGameplay/Private/Journey/GHJourneyPlans.cpp) | 按开工时的用量决定完工领成品或中途失厂退原料 | 设施支撑复核、计时和库存提交，整单成功入包后确认领取 |
 
 [依赖锁](dependencies.yaml) 固定到 [GameTools `315b353`](https://github.com/wangshushadow-boop/GameTools/commit/315b353ab36e82fdea3e41ace8c578675c2c1067)，可从远端分支 [`codex/framework-rules`](https://github.com/wangshushadow-boop/GameTools/tree/codex/framework-rules) 取得。首次运行 `python Scripts/workspace.py setup` 时，若平级目录没有 GameTools，脚本会克隆仓库并检出锁定提交。已有工作树会保留原来的提交和改动。
 
@@ -684,15 +692,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 
 ### 空间数据转换
 
-[GameToolsSpace.h](Source/GalaxyHavenGameplay/Private/GameToolsSpace.h) 集中处理同一原点下 UE 与 GameTools 的双向转换。GameTools 采用右手系，+X 向右、+Y 向上、−Z 向前，使用米、秒、弧度。不同原点间的偏移由业务层先处理。
-
-| 输入类型 | UE 转 GameTools | 约定 |
-| --- | --- | --- |
-| 位置 | `(Y, Z, -X) / 100` | 厘米换算为米 |
-| 方向 | `(Y, Z, -X)` | 保留长度 |
-| 四元数 | `(-Y, -Z, X, W)` | 换手性时对变换后的旋转轴取反 |
-
-[空间测试](Source/GalaxyHavenGameplay/Private/Tests/GameToolsSpaceTest.cpp) 同时检查往返转换、已知方向和绕任意轴旋转，防止正反转换中的同类错误相互抵消。
+[GameToolsSpace.h](Source/GalaxyHavenGameplay/Private/GameToolsSpace.h) 将同一空间中的 UE 向量和包围盒传给 GameTools，保持原轴序和单位。调用方负责让查询目标与索引处于同一坐标空间。[空间测试](Source/GalaxyHavenGameplay/Private/Tests/GameToolsSpaceTest.cpp) 检查空盒、原点退化盒、点到盒距离和索引范围的往返转换。
 
 ## 代码边界
 

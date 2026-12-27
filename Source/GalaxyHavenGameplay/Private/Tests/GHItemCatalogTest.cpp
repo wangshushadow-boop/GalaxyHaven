@@ -1,5 +1,4 @@
 #include "Inventory/GHItemCatalog.h"
-#include "Inventory/GHHandSlots.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Data/GHItemRows.h"
@@ -52,8 +51,9 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     const auto* Metal = FindItem(EEntry::Metal);
     TestTrue(TEXT("材料显示采用目录名，越界不读数组"), Metal && Metal->Label == GH::Inventory::MaterialName(GH::Inventory::Metal) &&
         !*GH::Inventory::MaterialName(-1) && !*GH::Inventory::MaterialName(GH::Inventory::ResourceCount));
-    TestTrue(TEXT("基础工具和武器保持原编号"), HandEntry(EGHHeldItem::Sword) == EEntry::Sword &&
-        HandItem(EEntry::Dig) == EGHHeldItem::Pickaxe && HandItem(EEntry::Bow) == EGHHeldItem::Bow);
+    TestTrue(TEXT("基础工具和武器保持原编号"), HandItem(EEntry::Sword) == EGHHeldItem::Sword &&
+        HandItem(EEntry::Fill) == EGHHeldItem::Shovel && HandItem(EEntry::Tunnel) == EGHHeldItem::Drill &&
+        HandItem(EEntry::Gun) == EGHHeldItem::BlockGun && HandItem(EEntry::Bow) == EGHHeldItem::Bow && !FindItem(EEntry(17)));
     TestTrue(TEXT("勘探背包只允许装到背槽"), WearSlot(EEntry::SurveyPack) == Cells+5 &&
         WearSlot(EEntry::SurveyPack) == WearSlot(EEntry::Pack) && WearSlot(EEntry::Sword) == INDEX_NONE);
     TestTrue(TEXT("未注册的编号不允许手持或穿戴"), !IsHandItem(EEntry(255)) &&
@@ -85,6 +85,8 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     Reject(TEXT("拒绝重复编号"), Sword);
     Sword.Id = 5;
     Reject(TEXT("拒绝建造保留编号"), Sword);
+    Sword.Id = 17;
+    Reject(TEXT("拒绝未分配的工具编号"), Sword);
     Sword.Id = 192;
     Reject(TEXT("拒绝编号越界"), Sword);
     Sword.Id = 130;
@@ -137,15 +139,18 @@ bool FGHItemCatalogTest::RunTest(const FString&)
     Rows.Items.RemoveAll([](const FGHItemRow& Row) { return Row.Id == 0; });
     TestTrue(TEXT("缺失必要条目不发布半张表"), !BuildItemCatalog(Rows, Catalog).IsEmpty() && Version == Catalog.Version);
 
+    using GH::Inventory::EChange;
     FGHBagLayout Bag;
-    Bag.Initialize({});
+    TArray<int32> Totals;
+    Totals.Init(0,GH::Inventory::ResourceCount);
+    Bag.Initialize(Totals);
     const bool bVariants = FParse::Param(FCommandLine::Get(),TEXT("GHItemVariantTest"));
     const EEntry Blade = bVariants ? EEntry(128) : EEntry::Sword;
     const int32 Index = Bag.Slots.IndexOfByPredicate([Blade](const auto& Cell){return Cell.Item() == Blade;});
     if (!TestTrue(TEXT("按配置发放到普通背包"), Bag.IsBagSlot(Index) && HandItem(Blade) == EGHHeldItem::Sword))
         return false;
     const int32 Before = Bag.Version;
-    TestTrue(TEXT("非法槽位拒绝且装备、库存与版本不变"), !Bag.Move(Index, Cells, 1, Before) &&
+    TestTrue(TEXT("非法槽位拒绝且装备、库存与版本不变"), Bag.Move(Index, Cells, 1, Before) == EChange::Invalid &&
         Bag.Version == Before && Bag.Slots[Index].Item() == Blade && Bag.Slots[Index].Count == 1 &&
         Bag.Slots[Cells].Item() == EEntry::Helmet && Bag.Worn() == 255);
     if (bVariants)
@@ -154,11 +159,11 @@ bool FGHItemCatalogTest::RunTest(const FString&)
         if (!TestTrue(TEXT("新头盔在普通格独立发放"), Bag.IsBagSlot(Origin))) return false;
         const uint64 Old = Bag.Slots[Cells].InstanceId, NewId = Bag.Slots[Origin].InstanceId;
         TestTrue(TEXT("装到护甲槽被拒且两个实例和版本保持原值"), NewId && Old && Old != NewId &&
-            !Bag.Move(Origin, Cells+1, 1, Before) && Bag.Version == Before &&
+            Bag.Move(Origin, Cells+1, 1, Before) == EChange::Invalid && Bag.Version == Before &&
             Bag.Slots[Origin].InstanceId == NewId && Bag.Slots[Cells+1].Item() == EEntry::Armor);
-        TestTrue(TEXT("同槽替换保留实例，换回后不新增装备"), Bag.Move(Origin, Cells, 1, Before) &&
+        TestTrue(TEXT("同槽替换保留实例，换回后不新增装备"), Bag.Move(Origin, Cells, 1, Before) == EChange::Success &&
             Bag.Slots[Cells].InstanceId == NewId && Bag.Slots[Origin].InstanceId == Old &&
-            Bag.Move(Origin, Cells, 1, Bag.Version) && Bag.Slots[Cells].InstanceId == Old &&
+            Bag.Move(Origin, Cells, 1, Bag.Version) == EChange::Success && Bag.Slots[Cells].InstanceId == Old &&
             Bag.Slots[Origin].InstanceId == NewId && Bag.Worn() == 255);
     }
     return true;

@@ -130,8 +130,8 @@ namespace GH::DebugTests
             auto* PC = World ? World->GetFirstPlayerController() : nullptr;
             auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
             auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-            if (!Pawn || !State || !State->IsBuildingReady() || !State->GetHomeScene() ||
-                !State->GetHomeScene()->IsReady()) return false;
+            if (!Pawn || !State || !State->Structures().IsReady() || !State->Home().Scene() ||
+                !State->Home().Scene()->IsReady()) return false;
             auto* Service = PC->FindComponentByClass<UGHDebugComponent>();
             if (Case == TEXT("TuningRestart"))
             {
@@ -164,13 +164,13 @@ namespace GH::DebugTests
 
             if (!Phase)
             {
-                Scene = State->GetHomeScene();
+                Scene = State->Home().Scene();
                 Surface = Scene->GetSurfaceCRC();
-                Build = State->GetBuildRevision();
-                Terrain = State->GetTerrainRevision();
+                Build = State->Structures().Revision();
+                Terrain = State->Home().Revision();
             }
-            if (Scene.Get() != State->GetHomeScene() || Scene->GetSurfaceCRC() != Surface ||
-                State->GetBuildRevision() != Build || State->GetTerrainRevision() != Terrain)
+            if (Scene.Get() != State->Home().Scene() || Scene->GetSurfaceCRC() != Surface ||
+                State->Structures().Revision() != Build || State->Home().Revision() != Terrain)
                 return Fail(TEXT("调参污染了建筑或地形状态"));
 
             if (Case == TEXT("DebugSave"))
@@ -262,7 +262,7 @@ namespace GH::DebugTests
                     if (Store->Get(Price.Id)!=NewPrice) return false;
                     if (!Panel->ParameterInfo(Price.Id).ToString().Contains(TEXT("本局覆盖")))
                         return Fail(TEXT("F10 未显示当前业务参数的临时覆盖"));
-                    const auto Quote = Journey::Price(EGHAction::BuyMetal,World);
+                    const auto Quote = Journey::Price(State->Catalogs().Journey().Find(1004), World);
                     if (!Quote || Quote->Coins!=-int32(NewPrice)) return false;
                     Panel->Edit(P::NewDiameter,210);
                     Save->SimulateClick();
@@ -338,7 +338,7 @@ namespace GH::DebugTests
                         if (++Phase==7)
                         {
                             // 仅远程武器支持瞄准。调参窗口夺走焦点后，必须实际应用右键返回的捕获请求。
-                            Pawn->Equip(EGHHeldItem::BlockGun);
+                            Pawn->Hands().EquipEntry(GH::Pack::EEntry::Gun);
                             if (Pawn->HeldItem()!=EGHHeldItem::BlockGun) return Fail(TEXT("未能装备试射枪"));
                             auto& Slate = FSlateApplication::Get();
                             FWidgetPath Path;
@@ -444,10 +444,10 @@ namespace GH::DebugTests
                                 if (Book->Preview(Eye, -Up, 0, false, Plan, BeforeEdit) ==
                                     Building::EPlacement::Ready)
                                 {
-                                    if (Plan.Built.Num() != 4 || Plan.Added.Num() != 4 || Plan.SkippedCount ||
+                                    if (!Plan.BlueprintDraft.IsEmpty() || Plan.Added.Num() != 4 || Plan.SkippedCount ||
                                         Plan.Cost.Required(Stock::Index(1,EGHShape::Cube)) != 4 || !BeforeEdit.PartitionDigest ||
                                         BeforeEdit.InventoryRevision != Bag->GetSnapshot().Revision ||
-                                        !State->GetHomePieces().IsEmpty())
+                                        !State->Structures().Pieces().IsEmpty())
                                         return Fail(TEXT("调参前应一次报价四块木方，现场不变"));
                                     BeforeBag = Bag->GetSnapshot().Bag;
                                     BeforeStock = Bag->GetSnapshot().Stock;
@@ -482,8 +482,8 @@ namespace GH::DebugTests
                     return Fail(TEXT("生效值或版本错误"));
                 if (Id==P::BuyMetalPrice)
                 {
-                    if (State->GetJourneyCatalog().TradeRevision < Store->Revision(Id)) return false;
-                    const auto Quote = Journey::Price(EGHAction::BuyMetal,World);
+                    if (State->Catalogs().Journey().TradeRevision < Store->Revision(Id)) return false;
+                    const auto Quote = Journey::Price(State->Catalogs().Journey().Find(1004), World);
                     if (!Quote || Quote->Coins!=-18) return Fail(TEXT("金属报价没有切换"));
                     // 只留一份木材，验证非默认费用下的真实背包点击和专服扣料。
                     auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
@@ -561,19 +561,19 @@ namespace GH::DebugTests
                         const auto* Book = PC->FindComponentByClass<UGHBlueprintComponent>();
                         const auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
                         if (!Book || !Bag || Book->Handle() != BeforeEdit.BlueprintId ||
-                            !State->GetHomePieces().IsEmpty() || Bag->GetSnapshot().Revision != BeforeEdit.InventoryRevision ||
+                            !State->Structures().Pieces().IsEmpty() || Bag->GetSnapshot().Revision != BeforeEdit.InventoryRevision ||
                             Bag->GetSnapshot().Bag != BeforeBag || Bag->GetSnapshot().Stock != BeforeStock)
                             return Fail(TEXT("调参或过期请求改变了登记、现场或库存"));
                         if (Phase == 2)
                         {
                             if (BeforeEdit.PlacementRevision == Building::PlacementVersion(*World))
                                 return Fail(TEXT("调参没有使原选位版本过期"));
-                            Submission = Pawn->SubmitBuild(BeforeEdit);
+                            Submission = Pawn->Construction().SubmitBuild(BeforeEdit);
                             if (Submission != 1) return Fail(TEXT("首笔未按原报价提交"));
                             ++Phase;
                             return false;
                         }
-                        const auto& Reply = Pawn->GetBuildReply();
+                        const auto& Reply = Pawn->Construction().GetBuildReply();
                         if (Reply.Operation != Submission) return false;
                         if (Reply.Action != EGHBuildAction::Blueprint || Reply.Result != Building::EPlacement::Stale ||
                             Reply.PieceId || Reply.bReplay || Reply.Revision != Build ||
@@ -585,10 +585,10 @@ namespace GH::DebugTests
                             FGHBuildRequest Fresh;
                             const auto Result = Book->Preview(BeforeEdit.Eye, BeforeEdit.Aim, BeforeEdit.Turns,
                                 BeforeEdit.bMirror, Plan, Fresh);
-                            if (Result != Building::EPlacement::Ready || Plan.Built.Num() != 4 ||
+                            if (Result != Building::EPlacement::Ready || !Plan.BlueprintDraft.IsEmpty() ||
                                 Plan.Added.Num() != 4 || Plan.SkippedCount || Plan.Shortage ||
                                 Plan.Cost.Required(Stock::Index(1,EGHShape::Cube)) != 4 ||
-                                Plan.Built.ContainsByPredicate([](const Building::FPiece& Member)
+                                Plan.Added.ContainsByPredicate([](const Building::FPiece& Member)
                                     { return !Member.GroundModule() || Member.Spec.Material != 1 ||
                                         Member.Spec.Shape != EGHShape::Cube; }) || !Fresh.PartitionDigest)
                                 return Fail(TEXT("同一落点应按新选位规则完整报价四块木方"));
@@ -596,7 +596,7 @@ namespace GH::DebugTests
                             if (!FGHBuildRequest::StaticStruct()->CompareScriptStruct(&BeforeEdit, &Fresh, 0))
                                 return Fail(TEXT("重新报价除选位版本外应完全一致"));
                             BeforeEdit.PartitionDigest ^= 1u;
-                            Submission = Pawn->SubmitBuild(BeforeEdit);
+                            Submission = Pawn->Construction().SubmitBuild(BeforeEdit);
                             if (Submission != 2) return Fail(TEXT("第二笔未按伪造摘要提交"));
                             UE_LOG(LogTemp,Display,TEXT("DebugPlacement quoted added=%d cubes=%d digest=%08x"),
                                 Plan.Added.Num(),Plan.Cost.Required(Stock::Index(1,EGHShape::Cube)),Fresh.PartitionDigest);

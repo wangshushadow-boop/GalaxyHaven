@@ -1,6 +1,7 @@
 #include "Debug/Commands/GHDebugCommands.h"
 
 #if !UE_BUILD_SHIPPING
+#include "Building/GHBuildAuthority.h"
 #include "Building/GHHomeBuilding.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Debug/GHDebug.h"
@@ -32,21 +33,21 @@ namespace
         using namespace GH::Building;
         const auto* State = Pawn.GetWorld()->GetGameState<AGHGalaxyGameState>();
         if (!State || !Pawn.Actions().Allows(EGHMotion::Tool)) return Result(TEXT("Busy"),TEXT("当前无法拆除"));
-        const auto& Pieces = State->GetHomePieces();
+        const auto& Pieces = State->Structures().Pieces();
         const int32 Index = Pieces.IndexOfByPredicate([Id](const FPiece& Piece){return Piece.Id == Id && Piece.Fixed();});
         if (Index == INDEX_NONE || Pieces[Index].Kind != EPart::Module)
             return Result(TEXT("TargetGone"),TEXT("找不到已固定的方材"));
         const auto Eye = Pawn.GetActorLocation() + Pawn.GetActorUpVector() * 50.;
         const auto Aim = (Pieces[Index].Pose().GetLocation()-Eye).GetSafeNormal();
         FPiece Plan;
-        if (Pawn.Dismantle(Eye,Aim,Plan,false) != EPlacement::Ready || Plan.Id != Id || Plan.GroupId)
+        FGHBuildRequest Request;
+        if (Pawn.Construction().PreviewDismantle(Eye,Aim,Plan,Request) != EPlacement::Ready || Plan.Id != Id || Plan.GroupId)
             return Result(TEXT("Invalid"),TEXT("请靠近目标构件并确保无遮挡"));
-        // 在副本上先检查连锁脱落。最终提交仍走普通施工请求和碰撞、设施校验。
-        auto Pending = Pieces;
-        Pending[Index].bRemoved = true;
-        if (!DetachedGroups(Pending,Plan.FloorId,{},LoadRules(*Pawn.GetWorld())).IsEmpty())
+        // 最终提交仍走普通施工请求和碰撞、设施校验。
+        if (!CanRemoveWithoutCollapse(Pieces,Index,LoadRules(*Pawn.GetWorld())))
             return Result(TEXT("Invalid"),TEXT("目标承载其他构件，拒绝连锁拆除"));
-        if (Pawn.Dismantle(Eye,Aim,Plan,true) != EPlacement::Ready)
+        int32 RemovedId = 0;
+        if (FGHBuildAuthority::Decide(Pawn,Request,RemovedId) != EPlacement::Ready)
             return Result(TEXT("Busy"),TEXT("服务端拆除复核未通过"));
         return Result(TEXT("Applied"),TEXT("已拆除选定构件"));
     }

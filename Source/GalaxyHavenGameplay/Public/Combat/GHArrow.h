@@ -31,7 +31,7 @@ public:
     float Distance() const { return Travel; }
 
 private:
-    friend class UGHEquipmentComponent;
+    friend class UGHRangedComponent;
     UPROPERTY(Replicated) FVector_NetQuantize10 Origin = FVector::ZeroVector;
     UPROPERTY(Replicated) FVector_NetQuantizeNormal Direction = FVector::ForwardVector;
     UPROPERTY(Replicated) float Speed = 0;

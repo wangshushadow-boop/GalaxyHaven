@@ -39,7 +39,7 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
         const double Now = FPlatformTime::Seconds();
         auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
         auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        const int32 Rev = State ? State->GetBuildRevision() : INDEX_NONE;
+        const int32 Rev = State ? State->Structures().Revision() : INDEX_NONE;
         const auto Fail = [&](const TCHAR* Reason, int32 Code = 0)
         {
             AddError(FString::Printf(TEXT("NetworkUnifiedRace %s 阶段=%d 操作=%d 版本=%d 代号=%d"),
@@ -52,28 +52,33 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
         auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
         const auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
         const auto* Library = PC ? PC->FindComponentByClass<UGHBlueprintComponent>() : nullptr;
-        if (!State || !State->IsBuildingReady() || !State->GetHomeScene() || !State->GetHomeScene()->IsReady() ||
+        if (!State || !State->Structures().IsReady() || !State->Home().Scene() || !State->Home().Scene()->IsReady() ||
             !Pawn || !Pawn->GetPlayerState() || World->GetNetMode() != NM_Client || !Library ||
             !Bag || !Bag->GetSnapshot().Revision || !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
         const auto& Stock = Bag->GetSnapshot();
-        const auto& Parts = State->GetHomePieces();
-        const auto& Reply = Pawn->GetBuildReply();
+        const auto& Parts = State->Structures().Pieces();
+        const auto& Reply = Pawn->Construction().GetBuildReply();
         const int32 Player = Pawn->GetPlayerState()->GetPlayerId();
         AGHPlanetCharacter* Peer = nullptr;
         for (auto* P : TActorRange<AGHPlanetCharacter>(World))
             if (P->GetLocalRole() == ROLE_SimulatedProxy) Peer = P;
         if (!Peer || !Peer->GetPlayerState() || Peer->GetPlayerState()->GetPlayerId() == Player) return false;
         const bool bFirst = Player < Peer->GetPlayerState()->GetPlayerId();
-        const auto Preview = [&](EGHShape Shape, FVector Eye, FVector Aim, FPiece& Plan, FGHBuildRequest& Request)
+        FConstructionPlan Plan;
+        const auto PreviewCube = [&](FVector Eye, FVector Aim, FGHBuildRequest& Request)
         {
-            FGHPartSpec Spec;
-            Spec.Shape = Shape;
-            Spec.Material = 1; // 木材
-            return Pawn->PreviewBuild(Eye,Aim,Spec,0,Plan,Request);
+            FGHBuildRequest Intent;
+            Intent.Eye = Eye;
+            Intent.Aim = Aim;
+            Intent.Spec.Shape = EGHShape::Cube;
+            Intent.Spec.Material = 1;
+            return Pawn->Construction().PreviewStock(Intent,Plan,Request);
         };
         if (Run->Stage == EStage::Start)
         {
             if (Rev || !Parts.IsEmpty()) return Fail(TEXT("测试需要空场景"));
+            const double Radius = Pawn->Construction().GetBuildArea().RadiusCm;
+            if (Radius != 1200.) return Fail(TEXT("未收到争建用例的专服施工半径"),int32(Radius));
             Run->Wood = Stock.StockCount(1,EGHShape::Cube);
             Run->Baseline = Stock.Revision;
             Run->Stage = EStage::Base;
@@ -89,12 +94,12 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
             {
                 auto Forged = Run->NextPlacement;
                 Forged.Pattern = EGHBuildPattern(255);
-                Run->Operation = Pawn->SubmitBuild(Forged);
+                Run->Operation = Pawn->Construction().SubmitBuild(Forged);
                 Run->Stage = EStage::Layout;
                 return false;
             }
             UE_LOG(LogTemp,Display,TEXT("NetworkUnifiedRace rejected category=1 layout=1 rev=0 unchanged=1"));
-            Run->Operation = Pawn->SubmitBuild(Run->NextPlacement);
+            Run->Operation = Pawn->Construction().SubmitBuild(Run->NextPlacement);
             Run->Stage = EStage::Base;
             return Run->Operation ? false : Fail(TEXT("基准方材未发送"));
         }
@@ -102,7 +107,7 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
         {
             if (!bFirst && !Rev)
             {
-                if (Pawn->HeldItem() != EGHHeldItem::Drill) Pawn->Equip(EGHHeldItem::Drill);
+                if (Pawn->HeldItem() != EGHHeldItem::Drill) Pawn->Hands().EquipEntry(GH::Pack::EEntry::Tunnel);
                 return false;
             }
             if (bFirst && !Run->Operation)
@@ -114,15 +119,14 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
                 for (double Angle : {0.,180.,-30.,30.,-60.,60.})
                 for (double Range : {300.,400.,500.,560.,600.})
                 {
-                    FPiece Plan;
                     FGHBuildRequest Request;
                     const auto Eye = Mid+Across.RotateAngleAxis(Angle,Up)*Range+Up*200.;
-                    if (Preview(EGHShape::Cube,Eye,-Up,Plan,Request) != EPlacement::Ready || !Plan.GroundModule()) continue;
-                    if (Plan.Floor.InverseTransformPosition(Peer->GetActorLocation()+Up*50.).Z < 90.) continue;
+                    if (PreviewCube(Eye,-Up,Request) != EPlacement::Ready || Plan.Added.Num() != 1 || !Plan.Added[0].GroundModule()) continue;
+                    if (Plan.Added[0].Floor.InverseTransformPosition(Peer->GetActorLocation()+Up*50.).Z < 90.) continue;
                     Run->NextPlacement = Request;
                     Run->Before = Stock;
                     Request.Kind = uint8(EPart::None);
-                    Run->Operation = Pawn->SubmitBuild(Request);
+                    Run->Operation = Pawn->Construction().SubmitBuild(Request);
                     Run->Stage = EStage::Category;
                     return Run->Operation ? false : Fail(TEXT("类别反例未发送"));
                 }
@@ -141,24 +145,25 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
             Run->Stage = EStage::Preview;
         }
         // 双方都须先拿到同版真实预览。装备动作只用来相互通知已锁定，之后不再刷新请求。
-        const auto Signal = bFirst ? EGHHeldItem::Drill : EGHHeldItem::Empty;
+        const auto Signal = bFirst ? GH::Pack::EEntry::Tunnel : GH::Pack::EEntry::Empty;
+        const auto Finished = bFirst ? GH::Pack::EEntry::Empty : GH::Pack::EEntry::Tunnel;
         if (Run->Stage == EStage::Preview)
         {
             const auto& Floor = Parts[0].Floor;
-            FPiece Plan;
-            const auto Status = Preview(EGHShape::Cube,Floor.TransformPosition(FVector(0,0,220)),
-                -Floor.GetUnitAxis(EAxis::Z),Plan,Run->Race);
+            const auto Status = PreviewCube(Floor.TransformPosition(FVector(0,0,220)),
+                -Floor.GetUnitAxis(EAxis::Z),Run->Race);
             if (Status != EPlacement::Ready || Run->Race.Revision != 1 || Run->Race.InventoryRevision != Stock.Revision ||
-                Plan.HostId != 1 || Plan.LocalCm != FIntVector(0,0,30)) return Fail(TEXT("未锁定基准方材正中"),int32(Status));
-            if (!bFirst) State->SkipNextBuildDeltaForTest();
+                Plan.Added.Num() != 1 || Plan.Added[0].HostId != 1 || Plan.Added[0].LocalCm != FIntVector(0,0,30))
+                return Fail(TEXT("未锁定基准方材正中"),int32(Status));
+            if (!bFirst) State->Structures().SkipNextBuildDeltaForTest();
             Run->Stage = EStage::Armed;
         }
         if (Run->Stage == EStage::Armed)
         {
-            if (Pawn->HeldItem() != Signal) Pawn->Equip(Signal);
-            if (Pawn->HeldItem() != Signal || Peer->HeldItem() != (bFirst ? EGHHeldItem::Empty : EGHHeldItem::Drill))
+            if (Pawn->Hands().HeldEntry() != uint8(Signal)) Pawn->Hands().EquipEntry(Signal);
+            if (Pawn->Hands().HeldEntry() != uint8(Signal) || Peer->Hands().HeldEntry() != uint8(Finished))
                 return false;
-            Run->Operation = Pawn->SubmitBuild(Run->Race);
+            Run->Operation = Pawn->Construction().SubmitBuild(Run->Race);
             if (!Run->Operation) return Fail(TEXT("竞建请求未发送"));
             Run->Stage = EStage::Race;
             return false;
@@ -196,19 +201,19 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
         }
         if (Run->Stage == EStage::Race)
         {
-            if (Reply.PieceId != Id || State->GetBuildRecoveryCount() != int32(!bFirst))
+            if (Reply.PieceId != Id || State->Structures().GetBuildRecoveryCount() != int32(!bFirst))
                 return Fail(TEXT("竞建编号或快照恢复次数不符"));
             Run->CubeBody = Parts[1].Body;
-            if (!bFirst && !State->ReplaySkippedBuildDeltaForTest()) return Fail(TEXT("恢复后迟到增量未被忽略"));
+            if (!bFirst && !State->Structures().ReplaySkippedBuildDeltaForTest()) return Fail(TEXT("恢复后迟到增量未被忽略"));
             // 先发旧版本的新请求，再重放原操作号。此时旧号与最新操作号确实不同。
             Run->Settled = Stock;
             Run->FirstOperation = Run->Operation;
-            Run->Operation = Pawn->SubmitBuild(Run->Race);
+            Run->Operation = Pawn->Construction().SubmitBuild(Run->Race);
             if (Run->Operation != Run->FirstOperation+1) return Fail(TEXT("旧版请求未使用新操作号"));
             Run->Stage = EStage::Stale;
             return false;
         }
-        if (Parts[1].Body != Run->CubeBody || State->GetBuildRecoveryCount() != int32(!bFirst) ||
+        if (Parts[1].Body != Run->CubeBody || State->Structures().GetBuildRecoveryCount() != int32(!bFirst) ||
             !FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Run->Settled,&Stock,0))
             return Fail(TEXT("拒绝或重放改变碰撞体、同步次数或背包明细"));
         if (Run->Stage == EStage::Stale)
@@ -216,7 +221,7 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
             if (Reply.bReplay || Reply.Result != EPlacement::Stale || Reply.PieceId)
                 return Fail(TEXT("新号旧版未明确拒绝"));
             Run->Operation = Run->FirstOperation;
-            Pawn->ServerBuild(Run->Race,Run->Operation);
+            Pawn->Construction().ServerBuild(Run->Race,Run->Operation);
             Run->Stage = EStage::Repeat;
             return false;
         }
@@ -226,7 +231,7 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
             if (Reply.Result != Result || Reply.PieceId != Id) return Fail(TEXT("原号重放丢失首次裁决"));
             auto Forged = Run->Race;
             ++Forged.FaceOffset.X;
-            Pawn->ServerBuild(Forged,Run->Operation);
+            Pawn->Construction().ServerBuild(Forged,Run->Operation);
             Run->Stage = EStage::Tamper;
             return false;
         }
@@ -235,7 +240,7 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
             if (Reply.Result == Result) return false;
             if (!Reply.bReplay || Reply.Result != EPlacement::Invalid || Reply.PieceId)
                 return Fail(TEXT("同号改内容未明确拒绝"));
-            Pawn->ServerQueryBuild(Run->Operation);
+            Pawn->Construction().ServerQueryBuild(Run->Operation);
             Run->Stage = EStage::Query;
             return false;
         }
@@ -247,13 +252,12 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
             // 完全合法的预览只篡改库存版本。不得按专服当前库存静默成交。
             const auto& Floor = Parts[0].Floor;
             FGHBuildRequest Request;
-            FPiece Probe;
-            const auto Status = Preview(EGHShape::Cube,Floor.TransformPosition(FVector(0,0,220)),
-                -Floor.GetUnitAxis(EAxis::Z),Probe,Request);
+            const auto Status = PreviewCube(Floor.TransformPosition(FVector(0,0,220)),
+                -Floor.GetUnitAxis(EAxis::Z),Request);
             if (Status!=EPlacement::Ready || Request.Revision!=2 || Request.TargetId!=2)
                 return Fail(TEXT("无法准备库存版本反例"),int32(Status));
             ++Request.InventoryRevision;
-            Run->Operation = Pawn->SubmitBuild(Request);
+            Run->Operation = Pawn->Construction().SubmitBuild(Request);
             if (!Run->Operation) return Fail(TEXT("库存版本不符意图未发送"));
             Run->Stage = EStage::InventoryMismatch;
             return false;
@@ -262,43 +266,39 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
         {
             if (Reply.bReplay || Reply.Result != EPlacement::Stale || Reply.PieceId)
                 return Fail(TEXT("专服未拒绝库存版本或命中点不符的意图"),int32(Reply.Result));
-            // 背面可由鼠标直接选中。专服仍须复核命中点以及 12 米施工距离。
-            auto Request = Run->Race;
-            Request.Revision = Rev;
-            Request.InventoryRevision = Stock.Revision;
-            Request.TargetId = 2;
-            const auto& Floor = Parts[0].Floor;
             const auto Up = Pawn->GetActorUpVector();
-            const auto Position = Pawn->GetActorLocation();
-            FGHBuildRequest Previewed;
-            FPiece Plan;
+            FGHBuildRequest Request;
             if (Run->Stage == EStage::InventoryMismatch)
             {
-                const auto Side = Floor.InverseTransformPosition(Position).GetSafeNormal2D();
-                Request.Eye = Floor.TransformPosition(FVector(0,0,30)-Side*60.);
-                Request.Aim = Floor.TransformVectorNoScale(Side);
-                const auto Status = Preview(EGHShape::Cube,Request.Eye,Request.Aim,Plan,Previewed);
-                if (Status != EPlacement::Ready || Previewed.TargetId != 2)
+                const auto& Floor = Parts[0].Floor;
+                const auto Side = Floor.InverseTransformPosition(Pawn->GetActorLocation()).GetSafeNormal2D();
+                const auto Status = PreviewCube(Floor.TransformPosition(FVector(0,0,30)-Side*60.),
+                    Floor.TransformVectorNoScale(Side),Request);
+                if (Status != EPlacement::Ready || Request.TargetId != 2)
                     return Fail(TEXT("鼠标命中方块背面时应允许施工"),int32(Status));
-                Request = Previewed;
                 Request.Hit += Up * 10.;
                 Run->Stage = EStage::HitMismatch;
             }
             else
             {
-                Request.Aim = -Up;
+                // 镜头越界会直接判为未命中。用同一界内机位先垂直命中可施工地面，再斜射到界外。
+                const auto Area = Pawn->Construction().GetBuildArea();
                 bool bFound = false;
                 for (double Angle : {0.,90.,180.,270.})
                 {
-                    Request.Eye = Position+Up*220.+Pawn->GetActorForwardVector().RotateAngleAxis(Angle,Up)*1270.;
-                    if (Preview(EGHShape::Cube,Request.Eye,Request.Aim,Plan,Previewed) != EPlacement::TooFar) continue;
+                    const auto Forward = Pawn->GetActorForwardVector().RotateAngleAxis(Angle,Up);
+                    const auto Eye = Area.Center+(Forward+Up)*(.6*Area.RadiusCm);
+                    if (!Area.Contains(Eye) || PreviewCube(Eye,-Up,Request) != EPlacement::Ready ||
+                        Plan.Added.Num() != 1 || !Plan.Added[0].GroundModule() || !Area.Contains(Request.Hit)) continue;
+                    if (PreviewCube(Eye,(Forward-Up).GetSafeNormal(),Request) != EPlacement::TooFar ||
+                        Request.TargetId || Area.Contains(Request.Hit)) continue;
                     bFound = true;
                     break;
                 }
-                if (!bFound) return Fail(TEXT("未取得射程外的地面预览"));
+                if (!bFound) return Fail(TEXT("未取得同一机位的界内外地面预览"));
                 Run->Stage = EStage::Range;
             }
-            Run->Operation = Pawn->SubmitBuild(Request);
+            Run->Operation = Pawn->Construction().SubmitBuild(Request);
             if (!Run->Operation) return Fail(TEXT("异常施工意图未送达服务端"));
             return false;
         }
@@ -306,7 +306,7 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
         {
             auto Old = Run->NextPlacement;
             Old.Revision = Run->Race.Revision;
-            return Pawn->SubmitBuild(Old);
+            return Pawn->Construction().SubmitBuild(Old);
         };
         if (Run->Stage == EStage::Range)
         {
@@ -316,10 +316,9 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
             {
                 // 赢家取得当前确实可成交的第三件，再只改版本号，锁定一笔必拒的请求。
                 const auto& Floor = Parts[0].Floor;
-                FPiece Plan;
-                const auto Status = Preview(EGHShape::Cube,Floor.TransformPosition(FVector(0,0,220)),
-                    -Floor.GetUnitAxis(EAxis::Z),Plan,Run->NextPlacement);
-                if (Status != EPlacement::Ready || Plan.HostId != 2 || Plan.LocalCm != FIntVector(0,0,50) ||
+                const auto Status = PreviewCube(Floor.TransformPosition(FVector(0,0,220)),
+                    -Floor.GetUnitAxis(EAxis::Z),Run->NextPlacement);
+                if (Status != EPlacement::Ready || Plan.Added.Num() != 1 || Plan.Added[0].HostId != 2 || Plan.Added[0].LocalCm != FIntVector(0,0,50) ||
                     Run->NextPlacement.TargetId != 2 || Run->NextPlacement.Revision != Rev ||
                     Run->NextPlacement.InventoryRevision != Stock.Revision)
                     return Fail(TEXT("未取得可成交的第三件预览"),int32(Status));
@@ -349,13 +348,13 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
             Run->Operation = Run->FirstOperation;
             if (Distance == 63)
             {
-                Pawn->ServerQueryBuild(Run->Operation);
+                Pawn->Construction().ServerQueryBuild(Run->Operation);
                 Run->Stage = EStage::Boundary;
             }
             else
             {
                 if (Distance != 64) return Fail(TEXT("未命中回执过期边界"),Distance);
-                Pawn->ServerBuild(Run->NextPlacement,Run->Operation);
+                Pawn->Construction().ServerBuild(Run->NextPlacement,Run->Operation);
                 Run->Stage = EStage::Expired;
             }
             return false;
@@ -380,15 +379,14 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
         // 败方保持在线，直到对端也实际完成回执淘汰和有效意图重发。双方沿用起步的装备信号。
         if (!Run->Stable)
         {
-            const auto Finished = bFirst ? EGHHeldItem::Empty : EGHHeldItem::Drill;
-            if (Pawn->HeldItem() != Finished) Pawn->Equip(Finished);
-            if (Pawn->HeldItem() != Finished || Peer->HeldItem() != Signal) return false;
+            if (Pawn->Hands().HeldEntry() != uint8(Finished)) Pawn->Hands().EquipEntry(Finished);
+            if (Pawn->Hands().HeldEntry() != uint8(Finished) || Peer->Hands().HeldEntry() != uint8(Signal)) return false;
             Run->Stable = Now;
         }
         if (Now-Run->Stable < 2.) return false;
-        UE_LOG(LogTemp,Display,TEXT("NetworkUnifiedRace OK player=%d first=%d won=%d revision=2 parts=2 cubes=%d replay=1 tamper=1 stale=1 recovered=%d inventory_stale=1 blocked=1 range=1"),
+        UE_LOG(LogTemp,Display,TEXT("NetworkUnifiedRace OK player=%d first=%d won=%d revision=2 parts=2 cubes=%d replay=1 tamper=1 stale=1 recovered=%d inventory_stale=1 hit_stale=1 range=1"),
             Player,int32(bFirst),int32(Run->bWon),Run->Before.StockCount(1,EGHShape::Cube)-Stock.StockCount(1,EGHShape::Cube),
-            State->GetBuildRecoveryCount());
+            State->Structures().GetBuildRecoveryCount());
         return true;
     }));
     return true;

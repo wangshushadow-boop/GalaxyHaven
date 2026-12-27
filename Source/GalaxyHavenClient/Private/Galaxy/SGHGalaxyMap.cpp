@@ -1,4 +1,5 @@
 #include "Galaxy/SGHGalaxyMap.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/SGHGalaxyCanvas.h"
 #include "Galaxy/GHChartStyle.h"
 #include "Galaxy/SGHMovableWindow.h"
@@ -44,15 +45,15 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
     const auto* State = Player->GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State) return;
     auto Chart = State->GetChart();
-    if (Chart.bFailed || !State->GetHomeError().IsEmpty())
+    if (Chart.bFailed || !State->Home().Error().IsEmpty())
     {
-        ChildSlot[SNew(STextBlock).Text(State->GetHomeError().IsEmpty() ? LOCTEXT("Error", "公共星图不可用，请检查世界种子。") : State->GetHomeError())];
+        ChildSlot[SNew(STextBlock).Text(State->Home().Error().IsEmpty() ? LOCTEXT("Error", "公共星图不可用，请检查世界种子。") : State->Home().Error())];
         Player.Reset();
         return;
     }
     if (Chart.Planets.IsEmpty()) return;
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven chart ready: seed=%u planets=%d"), Chart.Seed, Chart.Planets.Num());
-    if (State->GetLocalHome()) Chart.Planets.Add(*State->GetLocalHome());
+    if (State->Home().Planet()) Chart.Planets.Add(*State->Home().Planet());
     SAssignNew(Canvas, SGHGalaxyCanvas, Chart).OnSelectionChanged(this, &SGHGalaxyMap::UpdateDetails);
     ChildSlot.HAlign(HAlign_Fill).VAlign(VAlign_Fill)
     [
@@ -80,7 +81,7 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
                 + SHorizontalBox::Slot().AutoWidth()
                 [
                     SNew(SButton).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(14, 9))
-                    .Visibility(State->GetLocalHome() ? EVisibility::Visible : EVisibility::Collapsed)
+                    .Visibility(State->Home().Planet() ? EVisibility::Visible : EVisibility::Collapsed)
                     .Text(LOCTEXT("MyHome", "共享星球")).ForegroundColor(FLinearColor::White)
                     .ButtonColorAndOpacity(Panel)
                     .OnClicked(Canvas.ToSharedRef(), &SGHGalaxyCanvas::SelectHome)
@@ -136,7 +137,7 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
             ]
         ]
     ];
-    if (State->GetLocalHome())
+    if (State->Home().Planet())
     {
         Canvas->SelectHome();
         VisitHome(true);

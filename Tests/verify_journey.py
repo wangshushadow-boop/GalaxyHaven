@@ -97,13 +97,14 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
     if any((base / slot).exists() for slot in profiles.values()):
         raise RuntimeError("蓝图测试档位已存在")
     try:
-        if case == "StockHouseCraft":
-            # 仅本轮缩短整屋所需的采集等待。库存仍从普通开局经采集和工作台生成。
+        if case in ("StockHouseCraft", "UnifiedRace"):
+            # 整屋只加快采集。争建只在专服缩小施工范围，使同一机位能命中界内外地面。
             tuning = secrets.token_hex(16).upper()
             path = ROOT / "Saved/Automation" / tuning / "DefaultTuning.ini"
             path.parent.mkdir(parents=True)
-            path.write_bytes(b"[Tuning]\nHarvest.WoodYield=400\nHarvest.ResourceCooldownMs=500\n")
             try:
+                path.write_bytes(b"[Tuning]\nBuilding.ReachCm=1200\n" if case == "UnifiedRace" else
+                                 b"[Tuning]\nHarvest.WoodYield=400\nHarvest.ResourceCooldownMs=500\n")
                 return run_session(editor, case, *args, profiles, tuning=tuning)
             finally:
                 path.unlink(missing_ok=True)
@@ -246,7 +247,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                 args.append("-GHSecondPlayer")
             if reload_settings:
                 args.append("-GHReloadSettings")
-        if tuning and (case != "Catalog" or name == "Server"):
+        if tuning and (case not in ("Catalog", "UnifiedRace") or name == "Server"):
             args.append("-GHTestTuning=" + (tuning[name] if isinstance(tuning, dict) else tuning))
         if profiles and name in profiles:
             args.append("-GHBlueprintProfile=" + profiles[name])

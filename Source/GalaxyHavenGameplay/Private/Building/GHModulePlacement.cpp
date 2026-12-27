@@ -3,8 +3,9 @@
 #include "Building/GHModuleGround.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHStockSolid.h"
-#include "Building/GHShapeBounds.h"
+#include "GameToolsSpace.h"
 #include "Planet/GHPlanetCharacter.h"
+#include <algorithm>
 
 namespace GH::Building::Module
 {
@@ -24,10 +25,10 @@ namespace GH::Building::Module
         if (!Host.Fixed() || Host.Kind != EPart::Module || !ValidSpec(Part.Spec) || Turns < 0 || Turns >= 24 ||
             Point.ContainsNaN() || !Normal.IsNormalized() || !Twist.IsNormalized()) return EPlacement::Invalid;
         const auto HostPose = Host.Pose();
-        const int32 Source = Solid::FaceOf(Host.Spec,HostPose.InverseTransformVectorNoScale(Normal));
+        const int32 Source = Solid::FaceOf(HostPose.InverseTransformVectorNoScale(Normal));
         if (!Source) return EPlacement::NeedSupport;
         // 射线来自物理引擎，用真实安装面的法线消除碰撞近似误差。
-        Normal = HostPose.TransformVectorNoScale(Solid::FaceNormal(Host.Spec,Source));
+        Normal = HostPose.TransformVectorNoScale(Solid::FaceNormal(Source));
         FVector Seat;
         if (!SnapPoint(Host,Point,Normal,Seat,Guide)) return EPlacement::NeedSupport;
         Part.Kind = EPart::Module;
@@ -90,9 +91,7 @@ namespace GH::Building::Module
         for (const auto* P : Nearby)
         {
             if ((Part.GroundModule() && !P->GroundModule()) || P->Id == Part.HostId || P->Id == Part.Id) continue;
-            int32 Direction;
-            FVector Local;
-            if (ContactFace(*P,Part,Local,Direction)) Ids.Add(P->Id);
+            if (ContactFace(*P,Part)) Ids.Add(P->Id);
         }
         Ids.Sort();
         Part.LinkId = 0;
@@ -111,12 +110,12 @@ namespace GH::Building::Module
         const FBuildingGrid* Grid)
     {
         if (Part.Kind != EPart::Module) return;
-        const auto Bounds = Solid::Bounds(Part.Spec).TransformBy(Part.Pose()).ExpandBy(ContactToleranceCm);
+        const auto Bounds = Part.WorldBounds().ExpandBy(ContactToleranceCm);
         TArray<const FPiece*,TInlineAllocator<8>> Nearby;
         const auto Collect = [&](const FPiece& P)
         {
-            if (P.Id > 0 && (!Part.GroundModule() || P.GroundModule()) &&
-                Bounds.Intersect(Solid::Bounds(P.Spec).TransformBy(P.Pose()))) Nearby.Add(&P);
+            if (P.Id > 0 && (!Part.GroundModule() || P.GroundModule()) && Bounds.Intersect(P.WorldBounds()))
+                Nearby.Add(&P);
         };
         FBuildingGrid::Visit(Grid,Parts,Bounds,Collect);
         for (const auto& P : Pending)
@@ -124,41 +123,41 @@ namespace GH::Building::Module
         LinkNearby(Part,Nearby);
     }
 
-    void AutoLinkBatch(TConstArrayView<FPiece> Parts, TArrayView<FPiece> Added, const FBuildingGrid* Grid)
+    void AutoLinkBatch(TConstArrayView<FPiece> Parts, TArrayView<FPiece> Added, const FBuildingGrid* Grid,
+        const TMap<int32,int32>* Excluded)
     {
         if (Added.IsEmpty()) return;
-        if (Added.Num() == 1) return AutoLink(Parts,Added[0],{},Grid);
+        if (Added.Num() == 1 && !Excluded) return AutoLink(Parts,Added[0],{},Grid);
 
         // 组合范围外的旧件无需进入索引。索引顺序保持旧件在前、新件在后，与逐根放置一致。
         FBox Region(ForceInit);
-        TArray<FBox> Pending;
-        Pending.Reserve(Added.Num());
+        std::vector<Aabb> Boxes;
+        Boxes.reserve(Added.Num());
         for (const auto& P : Added)
         {
-            Pending.Add(Solid::Bounds(P.Spec).TransformBy(P.Pose()));
-            Region += Pending.Last();
+            const auto Box = P.WorldBounds();
+            Boxes.push_back(ToAabb(Box));
+            Region += Box;
         }
         Region = Region.ExpandBy(ContactToleranceCm);
-        TArray<FBox> Boxes;
         TArray<const FPiece*> Existing;
         FBuildingGrid::Visit(Grid,Parts,Region,[&](const FPiece& P)
         {
-            if (P.Id <= 0) return;
-            const auto Box = Solid::Bounds(P.Spec).TransformBy(P.Pose());
+            if (P.Id <= 0 || (Excluded && Excluded->Contains(P.Id))) return;
+            const auto Box = P.WorldBounds();
             if (!Region.Intersect(Box)) return;
             Existing.Add(&P);
-            Boxes.Add(Box);
+            Boxes.push_back(ToAabb(Box));
         });
-        if (Boxes.IsEmpty()) Boxes = MoveTemp(Pending);
-        else Boxes.Append(MoveTemp(Pending));
-        const Validation::FShapeBounds Index(MoveTemp(Boxes));
-        Validation::FShapeBounds::FHits Hits;
+        std::rotate(Boxes.begin(),Boxes.begin()+Added.Num(),Boxes.end());
+        const AabbIndex Index(MoveTemp(Boxes));
+        std::vector<int32> Hits;
         TArray<const FPiece*,TInlineAllocator<8>> Nearby;
         for (int32 I = 0; I < Added.Num(); ++I)
         {
             // 只查当前位置之前的件，包围盒只筛候选。实际连接和排序仍由同一接面规则决定。
             const int32 Before = Existing.Num()+I;
-            Index.Find(Index[Before].ExpandBy(ContactToleranceCm),Hits,Before);
+            Index.find(Index[Before].expanded(ContactToleranceCm),Hits,Before);
             Nearby.Reset();
             for (int32 J : Hits)
                 Nearby.Add(J < Existing.Num() ? Existing[J] : &Added[J-Existing.Num()]);
@@ -194,7 +193,7 @@ namespace GH::Building::Module
         }
         else
         {
-            Result = Ground(Hit,Turns,Part,Twist,bFreeAlign);
+            Result = Ground(Hit,Turns,Part,Twist);
             if (Result == EPlacement::Ready)
             {
                 if (!bFreeAlign) AlignGround(Parts,Part,&Hit,Grid);
@@ -203,19 +202,19 @@ namespace GH::Building::Module
             }
         }
         if ((Result == EPlacement::Ready || Result == EPlacement::Occupied) &&
-            !Pawn.GetBuildArea().Contains(Contact)) return EPlacement::TooFar;
+            !Pawn.Construction().GetBuildArea().Contains(Contact)) return EPlacement::TooFar;
         if (Result != EPlacement::Ready) return Result;
         const auto Settings = Tuning(World);
         AutoLink(Parts,Part,{},Grid);
-        Result = Validation::CheckSpace(World,Parts,Part,Settings,Part.bSnappedRoot,0,{},Hint);
+        Result = Validation::CheckSpace(World,Parts,Part,Settings,{},Hint);
         // 贴合网格后若悬在曲面上方，退回本次命中的真实落点。手动偏移和已连接的姿态不改。
         if (!Box && !bFreeAlign && Request.FaceOffset == FIntPoint::ZeroValue && !Part.SupportCount() &&
             (Result == EPlacement::Buried || (Result == EPlacement::Ready && !Part.Contacts)))
         {
-            Result = Ground(Hit,Turns,Part,Twist,bFreeAlign);
+            Result = Ground(Hit,Turns,Part,Twist);
             if (Result != EPlacement::Ready) return Result;
             AutoLink(Parts,Part,{},Grid);
-            Result = Validation::CheckSpace(World,Parts,Part,Settings,Part.bSnappedRoot,0,{},Hint);
+            Result = Validation::CheckSpace(World,Parts,Part,Settings,{},Hint);
         }
         return Result;
     }

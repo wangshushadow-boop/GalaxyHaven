@@ -12,6 +12,7 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHStock.h"
 #include "Building/GHPartShape.h"
+#include "Journey/GHJourney.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Journey/GHQuestCatalog.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -48,6 +49,7 @@ namespace GH::Camp
             return TEXT("尚未满足条件");
         case EGHResult::Depleted: return TEXT("资源已采完，等待刷新");
         case EGHResult::Funds: return TEXT("星币不足");
+        case EGHResult::WalletLimit: return TEXT("本次入账会超出星币上限");
         case EGHResult::Already:
             if (Command == A::Learn) return TEXT("已学会此技能");
             if (Command == A::Hunt) return TEXT("目标已在场");
@@ -63,7 +65,7 @@ namespace GH::Camp
             if (Command == A::Dismount) return TEXT("请在平地上下车");
             if (Command == A::Guard || Command == A::MultiHit)
                 return TEXT("请空手靠近训练兽，结束当前动作并避开遮挡");
-            if (Command == A::Attack || Command == A::Charge || Command == A::ReleaseCharge)
+            if (Command == A::Charge || Command == A::ReleaseCharge)
                 return TEXT("请检查动作、距离和遮挡");
             return TEXT("当前无法执行该操作");
         default: return TEXT("操作无效");
@@ -73,7 +75,7 @@ namespace GH::Camp
     static FString MonsterName(const UWorld* World, int32 Id)
     {
         const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        const auto* Monster = Game ? Game->GetQuestCatalog().FindMonster(Id) : nullptr;
+        const auto* Monster = Game ? Game->Catalogs().Quests().FindMonster(Id) : nullptr;
         return Monster ? Monster->Label : TEXT("目标");
     }
 
@@ -90,15 +92,16 @@ namespace GH::Camp
         if (Command == A::Accept)
         {
             const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-            const auto* Quest = Game ? Game->GetQuestCatalog().Find(Id) : nullptr;
+            const auto* Quest = Game ? Game->Catalogs().Quests().Find(Id) : nullptr;
             return Quest ? FText::FromString(TEXT("接取") + Quest->Label) : INVTEXT("委托目录已更新");
         }
-        if (Id || Journey::DefaultId(Command))
+        if (Id)
         {
             const auto* Entry = Journey::ResolveDefinition(Command, Id, World);
             if (!Entry) return INVTEXT("目录已更新");
             return FText::FromString(Command == A::BuildMill ? TEXT("建造") + Entry->Label : Entry->Label);
         }
+        const auto& Quest = Journal.State().Quest;
         switch (Command)
         {
         case A::Open: return INVTEXT("连接营地");
@@ -110,13 +113,12 @@ namespace GH::Camp
         case A::Remove: return INVTEXT("卸下");
         case A::Hunt:
             return FText::FromString(TEXT("召唤") + MonsterName(World,
-                Journal.State().Quest == EGHQuest::Active ? Journal.State().QuestMonsterId : Quests::DefaultMonster));
-        case A::Attack: return INVTEXT("普攻");
+                Quest.Stage == EGHQuest::Active ? Quest.MonsterId : Quests::DefaultMonster));
         case A::Guard: return INVTEXT("举盾");
         case A::MultiHit: return INVTEXT("双段攻击");
         case A::TurnIn:
-            return Journal.State().Quest == EGHQuest::Active || Journal.State().Quest == EGHQuest::Ready ?
-                FText::Format(INVTEXT("交单  +{0} 星币"), Journal.State().QuestReward) : INVTEXT("交单");
+            return Quest.Stage == EGHQuest::Active || Quest.Stage == EGHQuest::Ready ?
+                FText::Format(INVTEXT("交单  +{0} 星币"), Quest.Reward) : INVTEXT("交单");
         case A::Loot: return INVTEXT("领取战利品");
         case A::Charge: return INVTEXT("蓄力");
         case A::ReleaseCharge: return INVTEXT("近战出手");
@@ -140,7 +142,7 @@ namespace GH::Camp
     {
         switch (Command)
         {
-        case A::Attack: case A::Dash: case A::Charge: case A::ReleaseCharge: case A::CancelCharge:
+        case A::Dash: case A::Charge: case A::ReleaseCharge: case A::CancelCharge:
         case A::Mount: case A::Dismount: case A::Guard: case A::MultiHit: return true;
         default: return false;
         }
@@ -148,7 +150,7 @@ namespace GH::Camp
 
     static FString SkillStatus(const AGHPlanetCharacter& Character, const FGHJournal& Journal, const FGHSkillDefinition& Skill)
     {
-        if (!Journal.KnowsSkill(Skill.Id)) return TEXT("未学");
+        if (!Journal.Skills.Knows(Skill.Id)) return TEXT("未学");
         const auto Ms = Character.DashCooldownMs(Skill.Id);
         if (Ms > 0) return FString::Printf(TEXT("%.1f 秒"), Ms / 1000.);
         return Character.Stamina() < Skill.Cost ? TEXT("体力不足") : TEXT("就绪");
@@ -158,7 +160,7 @@ namespace GH::Camp
     {
         FString Dash;
         if (const auto* Skill = Skills::Resolve(Character.GetWorld(), Skills::DefaultDash))
-            if (!bCompact || Journal.KnowsSkill(Skill->Id))
+            if (!bCompact || Journal.Skills.Knows(Skill->Id))
                 Dash = Skill->Label + TEXT(" ") + SkillStatus(Character, Journal, *Skill);
         if (bCompact) return FText::FromString(Dash);
         return FText::FromString(FString::Printf(TEXT("生命 %d/%d    体力 %d/%d    %s"),
@@ -185,17 +187,17 @@ namespace GH::Camp
 
     static FString OrderText(const UGHJourney& Journal)
     {
-        const auto& State = Journal.State();
-        switch (State.Order)
+        const auto& Order = Journal.State().Order;
+        switch (Order.Stage)
         {
         case EGHOrder::Running:
         {
             const auto* Game = Journal.GetWorld()->GetGameState();
-            const double Left = Game ? State.EndTime - Game->GetServerWorldTimeSeconds() : 0.;
-            return FString::Printf(TEXT("%s  加工中  %.1f 秒"), *OrderMaterials(State.OrderOutputs), FMath::Max(0., Left));
+            const double Left = Game ? Order.EndTime - Game->GetServerWorldTimeSeconds() : 0.;
+            return FString::Printf(TEXT("%s  加工中  %.1f 秒"), *OrderMaterials(Order.Outputs), FMath::Max(0., Left));
         }
-        case EGHOrder::Ready: return OrderMaterials(State.OrderOutputs) + TEXT(" 待领");
-        case EGHOrder::Refund: return TEXT("设施已毁，待退 ") + OrderMaterials(State.OrderInputs);
+        case EGHOrder::Ready: return OrderMaterials(Order.Outputs) + TEXT(" 待领");
+        case EGHOrder::Refund: return TEXT("设施已毁，待退 ") + OrderMaterials(Order.Inputs);
         case EGHOrder::Collected: return TEXT("已领取");
         default: return TEXT("可开工");
         }
@@ -322,21 +324,22 @@ namespace GH::Camp
             + SVerticalBox::Slot().AutoHeight().Padding(4,3)
             [
                 SNew(STextBlock).ColorAndOpacity(Light).Font(FCoreStyle::GetDefaultFontStyle("Regular",12))
-                .Text_Lambda([Bag,Pick,Maximum]{
+                .Text_Lambda([Bag,Pick]{
                     if (!Bag.IsValid()) return FText::GetEmpty();
+                    const auto& Snapshot = Bag->GetSnapshot();
                     Inventory::FAmounts Cost{};
-                    Stock::GetIngredients(Pick->Material,Pick->Shape,Cost);
+                    const int32 Limit = Snapshot.MaxStockCraft(Pick->Material,Pick->Shape,&Cost);
                     for (auto& Amount : Cost) Amount *= Pick->Count;
                     return FText::Format(INVTEXT("消耗 {0}     ·     最多可做 {1} 根     ·     随身建材仓现有 {2} 根"),
                         FText::FromString(OrderMaterials(MakeArrayView(Cost.data(),int32(Cost.size())))),
-                        Maximum(),Bag->GetSnapshot().StockCount(Pick->Material,Pick->Shape));
+                        Limit,Snapshot.StockCount(Pick->Material,Pick->Shape));
                 })
             ];
     }
 
     static FText DefinitionText(const FGHJourneyDefinition& Entry, const UWorld* World)
     {
-        if (const auto Offer = Journey::Price(Entry.Id, World))
+        if (const auto Offer = Journey::Price(&Entry, World))
         {
             // 主行按实际结算材料和方向展示，自定义名称不能代替报价。
             const FString Trade = FString::Printf(TEXT("%s%s"), Offer->Quantity > 0 ? TEXT("买入") : TEXT("出售"),
@@ -397,7 +400,7 @@ namespace GH::Camp
                     if (!Owner.IsValid()) return FText::GetEmpty();
                     if (Op == A::Learn)
                         return FText::FromString(FString::Printf(TEXT("%s%s\n%d 星币"),
-                            Owner->State().KnowsSkill(Skill.Id) ? TEXT("已学") : TEXT("学习"), *Skill.Label, Skill.LearnPrice));
+                            Owner->State().Skills.Knows(Skill.Id) ? TEXT("已学") : TEXT("学习"), *Skill.Label, Skill.LearnPrice));
                     const auto* PC = Cast<APlayerController>(Owner->GetOwner());
                     const auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
                     const FString Status = Pawn ? SkillStatus(*Pawn, Owner->State(), Skill) : FString();
@@ -424,10 +427,10 @@ namespace GH::Camp
         const auto Caption = [Owner, Id = Quest.Id, Label = Quest.Label, Offer]
         {
             if (!Owner.IsValid()) return FText::GetEmpty();
-            const auto& State = Owner->State();
-            if (State.ClaimedQuests.Contains(Id)) return FText::FromString(Label + TEXT("   ·   已领赏"));
-            if (State.QuestId == Id) return FText::FromString(FString::Printf(TEXT("%s   ·   %d/%d   +%d 星币"),
-                *State.QuestLabel, State.QuestProgress, State.QuestTarget, State.QuestReward));
+            const auto& Current = Owner->State().Quest;
+            if (Current.Claimed.Contains(Id)) return FText::FromString(Label + TEXT("   ·   已领赏"));
+            if (Current.Id == Id) return FText::FromString(FString::Printf(TEXT("%s   ·   %d/%d   +%d 星币"),
+                *Current.Label, Current.Progress, Current.Target, Current.Reward));
             return Offer;
         };
         return SNew(SButton).Tag(QuestTag(Quest.Id)).IsFocusable(false).HAlign(HAlign_Center)
@@ -555,11 +558,11 @@ namespace GH::Camp
                 Display(List, Entries.Num());
             };
             if (bQuests)
-                return SingleColumn(Game->GetQuestCatalog().Entries, QuestRow, FMargin(3, 1), INVTEXT("暂无可接委托"));
+                return SingleColumn(Game->Catalogs().Quests().Entries, QuestRow, FMargin(3, 1), INVTEXT("暂无可接委托"));
             if (bSkills)
-                return SingleColumn(Game->GetSkillCatalog().Entries, SkillRow, FMargin(0), INVTEXT("暂无可用技能"));
+                return SingleColumn(Game->Catalogs().Skills().Entries, SkillRow, FMargin(0), INVTEXT("暂无可用技能"));
             TArray<const FGHJourneyDefinition*> Entries;
-            for (const auto& Entry : Game->GetJourneyCatalog().Entries)
+            for (const auto& Entry : Game->Catalogs().Journey().Entries)
                 if (Journey::MatchesAction(Command, Entry)) Entries.Add(&Entry);
             const int32 Begin = First(Entries.Num());
             TSharedPtr<SHorizontalBox> Row;
@@ -626,7 +629,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
     const TWeakObjectPtr<UGHJourney> Journal = Player->FindComponentByClass<UGHJourney>();
     return SNew(SVerticalBox)
         .Visibility_Lambda([this,Journal]{
-            return bNetworkPlayer && bWalking && !bBuilding && !bBagOpen && !bCampOpen && Journal.IsValid() ?
+            return bNetworkPlayer && bWalking && !Modes.UsingTool() && Journal.IsValid() ?
                 EVisibility::SelfHitTestInvisible : EVisibility::Collapsed;
         })
         + SVerticalBox::Slot().AutoHeight()
@@ -661,8 +664,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                 const bool Riding = Walker->Mount().IsMounted();
                 const bool Bow = Walker->HeldItem() == EGHHeldItem::Bow;
                 if (Riding && !Bow) return Preferences->Hint(INVTEXT("独轮车    H  下车"));
-                const auto& Moves = Walker->Actions();
-                const auto Motion = Moves.Current();
+                const auto View = Walker->Actions().View();
                 FString Hint = Riding ? TEXT("独轮车    H  下车") :
                     IsValid(State.Camp) ? TEXT("H  骑乘") : TEXT("连接营地后可召唤独轮车");
                 if (IsValid(Beast))
@@ -679,10 +681,9 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampShortcut()
                     Hint += FString::Printf(TEXT("\n%s  %d / %d%s"),*GH::Camp::MonsterName(Beast->GetWorld(),
                         Beast->MonsterId()), Beast->Health(), Beast->HealthLimit(), Tell);
                 }
-                if (Motion == EGHMotion::Strike || (Motion == EGHMotion::Heavy && Moves.Combo()))
-                    Hint += FString::Printf(TEXT("    连击 %d / %d"),Moves.Combo(),
-                        GH::Melee::LightSteps(Moves.View().Frame.bSword));
-                if (Moves.HasBuffer()) Hint += TEXT("    已预输入");
+                if (const uint8 Combo = View.ActiveCombo())
+                    Hint += FString::Printf(TEXT("    连击 %d / %d"), Combo, GH::Melee::LightSteps(View.Frame.bSword));
+                if (View.bHasBuffer) Hint += TEXT("    已预输入");
                 if (Reply.Id && Reply.Id == Journal->LastRequest().Id && Reply.Result != EGHResult::Success &&
                     GH::Camp::ShowActionFailure(Reply.Action))
                     Hint += TEXT("\n") + GH::Camp::ReplyText(*Journal.Get()).ToString();
@@ -737,11 +738,11 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
         [
             Line([Journal]{
                 if (!Journal.IsValid()) return FText::GetEmpty();
-                const auto& State = Journal->State();
-                if (State.Quest == EGHQuest::Available) return INVTEXT("选择一份委托，参与击败对应目标");
+                const auto& Quest = Journal->State().Quest;
+                if (Quest.Stage == EGHQuest::Available) return INVTEXT("选择一份委托，参与击败对应目标");
                 return FText::FromString(FString::Printf(TEXT("%s   ·   %s   %s %d/%d"),
-                    *State.QuestLabel, QuestText(State.Quest), *MonsterName(Journal->GetWorld(), State.QuestMonsterId),
-                    State.QuestProgress, State.QuestTarget));
+                    *Quest.Label, QuestText(Quest.Stage), *MonsterName(Journal->GetWorld(), Quest.MonsterId),
+                    Quest.Progress, Quest.Target));
             },Gold)
         ]
         + SVerticalBox::Slot()[SNew(SCampEntries, Journal, A::Accept)]
@@ -765,10 +766,10 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
         [
             Line([Journal]{
                 if (!Journal.IsValid()) return FText::GetEmpty();
-                const auto& State = Journal->State();
-                return State.PendingLoot ? FText::Format(INVTEXT("待领 {0} 份    ·    本份{1} ×{2}"),
-                    FText::AsNumber(State.PendingLoot), FText::FromString(GH::Inventory::MaterialName(State.LootMaterial)),
-                    FText::AsNumber(State.LootAmount)) :
+                const auto& Loot = Journal->State().Loot;
+                return Loot.Pending ? FText::Format(INVTEXT("待领 {0} 份    ·    本份{1} ×{2}"),
+                    FText::AsNumber(Loot.Pending), FText::FromString(GH::Inventory::MaterialName(Loot.Material)),
+                    FText::AsNumber(Loot.Amount)) :
                     INVTEXT("击败后个人领取战利品，交单另领奖励");
             },Muted)
         ];
@@ -798,7 +799,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
 
     return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor(Ink.CopyWithNewOpacity(.52f)).Padding(16).Cursor(EMouseCursor::Default)
-        .Visibility_Lambda([this]{return bCampOpen ? EVisibility::Visible : EVisibility::Collapsed;})
+        .Visibility_Lambda([this]{return Modes.CampOpen() ? EVisibility::Visible : EVisibility::Collapsed;})
         [
             SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)
             [
@@ -827,7 +828,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                                 SNew(STextBlock).ColorAndOpacity(Gold).Font(FCoreStyle::GetDefaultFontStyle("Bold",15))
                                 .Text_Lambda([Journal]{
                                     return Journal.IsValid() ? FText::Format(INVTEXT("{0} 星币"),
-                                        FText::AsNumber(Journal->State().Balance)) : FText::GetEmpty();
+                                        FText::AsNumber(Journal->State().Wallet.Balance)) : FText::GetEmpty();
                                 })
                             ]
                             + SHorizontalBox::Slot().AutoWidth()

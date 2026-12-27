@@ -42,9 +42,7 @@ private:
     TWeakObjectPtr<UGHDebugTuning> Tuning;
     FString Instance, Search, Category, Message, Error;
     TArray<FString> Favorites;
-    TArray<FGHDebugChange> Draft;
     TSet<EGHParam> InvalidInputs;
-    int32 Base = -1;
     int32 Request = 0;
     bool bChangedOnly = false;
     TSharedPtr<SVerticalBox> Rows;
@@ -57,10 +55,11 @@ private:
     int32 Page = 0;
     TArray<FString> Recent;
     FString Preview, Report;
-    bool bAutoCommit = false;
-    int32 HistoryAction = 0;
+    // 只编辑或提交队首。多组预设收到成功回执后才推进到下一组。
+    enum class EEditSource { Manual, Preset, Undo, Redo };
+    EEditSource EditSource = EEditSource::Manual;
     FGHDebugBatch Before;
-    GH::Debug::Presets::FGroups Past, Future, Prepared;
+    GH::Debug::Presets::FGroups Past, Future, Pending;
     EGHParam Drag = EGHParam::Count;
     bool bMerged = false;
     bool bReleased = false;
@@ -78,11 +77,9 @@ private:
     void Remember(const FGHDebugReply& Reply);
     bool CanPrepare();
     void RefreshPreview();
-    void SelectGroup();
-    void Submit();
     TSharedRef<SWidget> MakeRow(EGHParam Id);
     double Value(EGHParam Id) const;
     FText Status() const;
-    void Discard();
+    void ClearDraft();
     void Received(const FGHDebugReply& Reply);
 };

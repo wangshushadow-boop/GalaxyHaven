@@ -31,14 +31,15 @@ bool FGHAssemblyGroupsTest::RunTest(const FString&)
     Built[1].AssemblyPath = {42,1,2};
     Built[2].AssemblyPath = {52,1};
     Built[3].AssemblyPath = {52,1,2};
+    const int32 Indices[] = {0,1,2,3};
     if (!TestTrue(TEXT("两个同图实例合并后各自保留内层"),
-        CaptureGroups(Built,Design) && Design.Groups.Num() == 6 &&
+        CaptureGroups(Built,Indices,Design) && Design.Groups.Num() == 6 &&
         Design.Groups[2].Parent == 2 && Design.Groups[5].Parent == 5)) return false;
     AssignGroups(Design,94,Built);
     FBlueprintDesign Again;
     Again.Parts = Design.Parts;
     TestTrue(TEXT("重采同一个实例不会再包一层"),
-        CaptureGroups(Built,Again) && Again.Groups == Design.Groups);
+        CaptureGroups(Built,Indices,Again) && Again.Groups == Design.Groups);
     TArray<uint8> Data;
     FBlueprintDesign Read;
     if (!TestTrue(TEXT("嵌套路径可保存并恢复"),
@@ -65,7 +66,7 @@ bool FGHAssemblyGroupsTest::RunTest(const FString&)
     // 同一件的祖先、额外接点和断边可能同时跨页，收齐后才发布。
     FGHPlacedPart Wire;
     Wire.Id = 9000;
-    Wire.Kind = uint8(EPart::Module);
+    Wire.Kind = EPart::Module;
     Wire.AssemblyPath = Built[0].AssemblyPath;
     for (int32 I = 0; I < PageWords+5; ++I) Wire.ExtraSupports.Add(I+3);
     Wire.BrokenSupports = {4,6};
@@ -110,7 +111,8 @@ bool FGHAssemblyRefitTest::RunTest(const FString&)
     Root.Spec.Shape = EGHShape::Rod1;
     Root.Spec.Material = 1;
     Root.Rotation = 2;
-    Root.LocalCm.Z = 10;
+    // 外部横杆的侧面格心覆盖两件的原位（-10、10）及平移后的 30 厘米处。
+    Root.LocalCm = FIntVector(10,0,10);
     auto Left = Root;
     Left.Id = 2;
     Left.HostId = 1;
@@ -123,9 +125,8 @@ bool FGHAssemblyRefitTest::RunTest(const FString&)
     Root.Contacts = 1;
     TArray<FPiece> Parts{Root,Left,Right};
     FBlueprintDesign Design;
-    TArray<FPiece> Original;
     if (!TestTrue(TEXT("现场选取不带外部编号"),
-        CaptureBlueprint(Parts,{2,3},2,Design,Original) == EPlacement::Ready &&
+        CaptureBlueprint(Parts,{2,3},2,Design) == EPlacement::Ready &&
         Design.Parts[0].FloorId == 0 && Design.Parts[1].HostId == 0)) return false;
     Design.Groups = {{0,{1}},{1,{2}}};
     FConstructionPlan Plan;
@@ -134,7 +135,8 @@ bool FGHAssemblyRefitTest::RunTest(const FString&)
     auto Refit = [&](int32 Revision){return PlanRefit(*Scene,Parts,Design,{2,3},2,Revision,Stock,Plan);};
     if (!TestTrue(TEXT("原地分组保留实例和损伤，不扣料"),Refit(3) == EPlacement::Ready &&
         Plan.Kept.Num() == 2 && Plan.Added.IsEmpty() && Plan.Retired.IsEmpty() &&
-        !Plan.Cost.HasCharge() && Plan.Built[1].AssemblyPath == TArray<int32>{-4,1,2})) return false;
+        !Plan.Cost.HasCharge() && Plan.BlueprintDraft.Num() == 2 &&
+        Plan.BlueprintDraft[1].AssemblyPath == TArray<int32>{-4,1,2})) return false;
     Design.Parts[1].Spec.Material = 2;
     TestTrue(TEXT("换材缺少成品保留上次计划"),Refit(4) == EPlacement::Shortage && !Plan.Cost.HasCharge());
     Stock[GH::Stock::Index(2,EGHShape::Cube)] = 1;
@@ -148,7 +150,7 @@ bool FGHAssemblyRefitTest::RunTest(const FString&)
         Refit(4) == EPlacement::Ready && Plan.Added.Num() == 1 &&
         Plan.Cost.Required(GH::Stock::Index(2,EGHShape::Rod1)) == 1 &&
         Plan.Added[0].Spec.Shape == EGHShape::Rod1 && Plan.Added[0].Spec.EndCm == 20. &&
-        Plan.Built[1].Spec == Plan.Added[0].Spec)) return false;
+        Plan.BlueprintDraft.Num() == 2 && Plan.BlueprintDraft[1].Spec == Plan.Added[0].Spec)) return false;
     Design.Parts[1].Spec.Material = 1;
     Design.Parts[1].LocalCm.X += 20;
     if (!TestTrue(TEXT("平移完好原件复用一次"),Refit(4) == EPlacement::Ready &&
@@ -180,7 +182,7 @@ bool FGHAssemblyRefitTest::RunTest(const FString&)
     Parts = {Foot,Neighbor};
     Stock.Init(0,GH::Stock::SlotCount);
     if (!TestTrue(TEXT("两根独立地脚可以同时编辑"),
-        CaptureBlueprint(Parts,{1,2},1,Design,Original) == EPlacement::Ready)) return false;
+        CaptureBlueprint(Parts,{1,2},1,Design) == EPlacement::Ready)) return false;
     Design.Parts[1].LocalCm += FIntVector(-20,0,20);
     if (!TestTrue(TEXT("地脚移到另一件上方时保留身份和损伤，空仓不换料"),
         PlanRefit(*Scene,Parts,Design,{1,2},1,6,Stock,Plan) == EPlacement::Ready &&
@@ -197,7 +199,7 @@ bool FGHAssemblyRefitTest::RunTest(const FString&)
 
     Parts = {Foot,Neighbor};
     if (!TestTrue(TEXT("只选择右侧地脚"),
-        CaptureBlueprint(Parts,{2},2,Design,Original) == EPlacement::Ready)) return false;
+        CaptureBlueprint(Parts,{2},2,Design) == EPlacement::Ready)) return false;
     Design.Parts[0].LocalCm += FIntVector(-20,0,20);
     if (!TestTrue(TEXT("抬离地面后自动识别选区外的真实支座，仍沿用原件"),
         PlanRefit(*Scene,Parts,Design,{2},2,6,Stock,Plan) == EPlacement::Ready &&
@@ -217,7 +219,7 @@ bool FGHAssemblyRefitTest::RunTest(const FString&)
     Top.LocalCm.Z = 50;
     Parts = {Foot,Middle,Top};
     if (!TestTrue(TEXT("保留首尾的草稿可以单独保存"),
-        CaptureBlueprint(Parts,{1,3},1,Design,Original) == EPlacement::Ready)) return false;
+        CaptureBlueprint(Parts,{1,3},1,Design) == EPlacement::Ready)) return false;
     TestTrue(TEXT("只删除中段仍预警顶端失去支撑，返料只算被删件"),
         PlanRefit(*Scene,Parts,Design,{1,2,3},1,7,Stock,Plan) == EPlacement::Ready &&
         Plan.bRisk && Plan.Problem == Top.Id && Plan.Added.IsEmpty() && Plan.Updated.IsEmpty() &&

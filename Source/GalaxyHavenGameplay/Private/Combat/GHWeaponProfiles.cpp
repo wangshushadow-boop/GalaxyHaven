@@ -20,9 +20,8 @@ namespace GH::Melee
     }
 
     // 配置加载校验基线，F10 成组调整时复核全部偏移对应的实际接触窗口。
-    static bool FitsWindows(double Offset, TConstArrayView<double> Values)
+    static bool FitsWindows(double Offset, TFunctionRef<double(P)> V)
     {
-        const auto V = [&](P Key) { return Values.IsEmpty() ? Debug::Read(nullptr, Key) : Values[uint16(Key)]; };
         const auto Fits = [&](P Begin, P End, P Stop)
         {
             return V(Begin) + Offset > 0. && V(Begin) < V(End) && V(End) + Offset <= V(Stop);
@@ -37,6 +36,7 @@ namespace GH::Melee
     FString BuildWeaponProfiles(TConstArrayView<FGHWeaponRow> Rows, FWeaponProfiles& Out)
     {
         if (Rows.IsEmpty() || Rows.Num() > 128) return TEXT("Items/Weapons 需有 1 至 128 条");
+        const auto Baseline = [](P Key){ return Debug::Read(nullptr, Key); };
         FWeaponProfiles Candidate;
         TArray<uint32> Hashes;
         for (const auto& Row : Rows)
@@ -50,13 +50,14 @@ namespace GH::Melee
             auto& Profile = Candidate.Rows.Add(Name);
             if (!ParseField(Row.ReachCm, P::SwordReachCm, Profile.ReachCm) ||
                 !ParseField(Row.HalfAngleDeg, P::SwordHalfAngleDeg, Profile.HalfAngleDeg) ||
-                !ParseField(Row.OffsetMs, P::SwordOffsetMs, Profile.OffsetMs) ||
-                !FitsWindows(Profile.OffsetMs.Get(Debug::Read(nullptr, P::SwordOffsetMs)), {}))
+                !ParseField(Row.OffsetMs, P::SwordOffsetMs, Profile.OffsetMs))
                 return FString::Printf(TEXT("Items/Weapons Key=%s 的距离、半角或窗口无效"), *Row.Key);
+            const double Offset = Profile.OffsetMs.Get(Baseline(P::SwordOffsetMs));
+            if (!FitsWindows(Offset, Baseline))
+                return FString::Printf(TEXT("Items/Weapons Key=%s 的接触窗口无效"), *Row.Key);
             // 同一键的数值变化也需更新武器版本，避免旧客户端按另一套扇区预判。
-            const double Base[] = {Profile.ReachCm.Get(Debug::Read(nullptr, P::SwordReachCm)),
-                Profile.HalfAngleDeg.Get(Debug::Read(nullptr, P::SwordHalfAngleDeg)),
-                Profile.OffsetMs.Get(Debug::Read(nullptr, P::SwordOffsetMs))};
+            const double Base[] = {Profile.ReachCm.Get(Baseline(P::SwordReachCm)),
+                Profile.HalfAngleDeg.Get(Baseline(P::SwordHalfAngleDeg)), Offset};
             Hashes.Add(Data::ItemFieldsHash({*Row.Key, *Row.ReachCm, *Row.HalfAngleDeg, *Row.OffsetMs},
                 FCrc::MemCrc32(Base, sizeof(Base))));
         }
@@ -80,16 +81,11 @@ namespace GH::Melee
         return FindWeaponProfile(Name) != nullptr;
     }
 
-    int32 WeaponProfilesVersion()
+    bool ContactWindowsValid(TFunctionRef<double(P)> V)
     {
-        return Weapons().Version;
-    }
-
-    bool ContactWindowsValid(TConstArrayView<double> Values)
-    {
-        if (!FitsWindows(0., Values) || !FitsWindows(Values[uint16(P::SwordOffsetMs)], Values)) return false;
+        if (!FitsWindows(0., V) || !FitsWindows(V(P::SwordOffsetMs), V)) return false;
         for (const auto& Pair : Weapons().Rows)
-            if (Pair.Value.OffsetMs.IsSet() && !FitsWindows(*Pair.Value.OffsetMs, Values)) return false;
+            if (Pair.Value.OffsetMs.IsSet() && !FitsWindows(*Pair.Value.OffsetMs, V)) return false;
         return true;
     }
 }

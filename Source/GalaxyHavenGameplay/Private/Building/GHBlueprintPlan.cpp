@@ -9,12 +9,6 @@
 
 namespace GH::Building::Blueprint
 {
-    // 镜像时反转局部 Y 轴，保持正交坐标系。
-    FQuat Mirrored(FQuat Q)
-    {
-        return FQuat(-Q.X,Q.Y,-Q.Z,Q.W);
-    }
-
     void Orient(FPiece& P,const FTransform& Base,int32 Quarters,bool bMirror)
     {
         const auto Pose = P.Pose();
@@ -23,7 +17,7 @@ namespace GH::Building::Blueprint
         if (bMirror)
         {
             Center.Y *= -1.;
-            Facing = Mirrored(Facing);
+            Facing = FQuat(-Facing.X,Facing.Y,-Facing.Z,Facing.W);
         }
         const auto Spin = Module::Orientation(uint8((Quarters & 3)*6));
         P.Floor = Base;
@@ -32,8 +26,17 @@ namespace GH::Building::Blueprint
         Module::SetCenter(P,Spin.RotateVector(Center));
     }
 
+    // 展开稿的基准转角已归零。更换地脚只改变局部坐标，保持世界姿态。
+    bool RebaseDraft(FPiece& P,const FTransform& Floor)
+    {
+        const auto Pose = P.Pose();
+        P.Floor = Floor;
+        P.Twist = (Floor.GetRotation().Inverse()*Pose.GetRotation()).GetNormalized();
+        return Module::SetCenter(P,Floor.InverseTransformPosition(Pose.GetLocation()));
+    }
+
     EPlacement Expand(const TArray<FPiece>& Parts,const FBlueprintDesign& Design,
-        const FPiece& Anchor,FConstructionPlan& Out,bool bRefit,const FBuildingGrid* Grid)
+        const FPiece& Anchor,FConstructionPlan& Out,const TMap<int32,int32>* Refit,const FBuildingGrid* Grid)
     {
         Out = {};
         if (!Design.CanPlace() || !Anchor.Floor.IsValid() || !ValidGroups(Design)) return EPlacement::Invalid;
@@ -42,12 +45,13 @@ namespace GH::Building::Blueprint
         // 以落点所在的基准平面组织坐标。每件与地形的接触在展开后单独计算。
         const bool bOnWorld = !Anchor.Id;
         int32 BaseId = Anchor.FloorId;
-        Out.Built.Reserve(Design.Parts.Num());
+        auto& Expanded = Out.BlueprintDraft;
+        Expanded.Reserve(Design.Parts.Num());
         for (const auto& Item : Design.Parts)
         {
-            auto& P = Out.Built.Add_GetRef(Item);
+            auto& P = Expanded.Add_GetRef(Item);
             const auto Local = Item.Pose();
-            P.Id = Out.Built.Num();
+            P.Id = Expanded.Num();
             P.Floor = Anchor.Floor;
             P.Rotation = 0;
             P.Twist = Local.GetRotation().GetNormalized();
@@ -62,28 +66,28 @@ namespace GH::Building::Blueprint
         // 原位改造另有选区内的移动和回收规则。复制时只复用现场实体，不改它的身份、分组或损伤。
         TArray<const FPiece*> Matches;
         const FPiece* SharedBase = nullptr;
-        if (!bRefit && !Parts.IsEmpty())
+        if (!Refit && !Parts.IsEmpty())
         {
-            Matches = Validation::MatchExisting(Parts,Out.Built,Grid);
+            Matches = Validation::MatchExisting(Parts,Expanded,Grid);
             for (int32 I = 0; I < Matches.Num(); ++I)
             {
                 const auto* Old = Matches[I];
                 if (!Old) continue;
-                if (!SharedBase && Out.Built[I].GroundModule()) SharedBase = Old;
+                if (!SharedBase && Expanded[I].GroundModule()) SharedBase = Old;
                 ++Out.ReusedCount;
                 Out.ReuseDigest = HashCombineFast(Out.ReuseDigest,HashCombineFast(GetTypeHash(I+1),GetTypeHash(Old->Id)));
             }
-            if (Out.ReusedCount == Out.Built.Num()) return EPlacement::NoChange;
+            if (Out.ReusedCount == Expanded.Num()) return EPlacement::NoChange;
         }
 
         // 先按原设计序号分配组路径，再移除复用项，为新增件连续编号并重建接点。
-        if (Last > MAX_int32-(Out.Built.Num()-Out.ReusedCount)) return EPlacement::Limit;
-        AssignGroups(Design,Last+1,Out.Built);
+        if (Last > MAX_int32-(Expanded.Num()-Out.ReusedCount)) return EPlacement::Limit;
+        if (!Refit) AssignGroups(Design,Last+1,Expanded);
         if (Out.ReusedCount)
-            Out.Built.RemoveAll([&](const FPiece& P) { return Matches[P.Id-1] != nullptr; });
-        for (int32 I = 0; I < Out.Built.Num(); ++I)
+            Expanded.RemoveAll([&](const FPiece& P) { return Matches[P.Id-1] != nullptr; });
+        for (int32 I = 0; I < Expanded.Num(); ++I)
         {
-            auto& P = Out.Built[I];
+            auto& P = Expanded[I];
             P.Id = Last+I+1;
             if (P.FloorId)
             {
@@ -95,20 +99,14 @@ namespace GH::Building::Blueprint
         if (!BaseId && SharedBase)
         {
             BaseId = SharedBase->FloorId;
-            for (auto& P : Out.Built)
-            {
-                const auto Pose = P.Pose();
-                P.Floor = SharedBase->Floor;
-                P.Twist = (P.Floor.GetRotation().Inverse()*Pose.GetRotation()).GetNormalized();
-                if (!Module::SetCenter(P,P.Floor.InverseTransformPosition(Pose.GetLocation())))
-                    return EPlacement::Limit;
-            }
+            for (auto& P : Expanded)
+                if (!RebaseDraft(P,SharedBase->Floor)) return EPlacement::Limit;
         }
-        Module::AutoLinkBatch(Parts,Out.Built,Grid);
-        if (!BaseId && bRefit)
+        Module::AutoLinkBatch(Parts,Expanded,Grid,Refit);
+        if (!BaseId && Refit)
         {
             // 整个选区抬离地面时，按实际实面取选区外的支座。接点按编号排序，旧件总在新件前。
-            const auto* Member = Out.Built.FindByPredicate([Last](const FPiece& P)
+            const auto* Member = Expanded.FindByPredicate([Last](const FPiece& P)
                 { return P.HostId > 0 && P.HostId <= Last; });
             if (Member)
             {
@@ -118,9 +116,9 @@ namespace GH::Building::Blueprint
             }
         }
         if (!BaseId) return EPlacement::NeedSupport;
-        for (auto& P : Out.Built)
+        for (auto& P : Expanded)
             if (!P.FloorId) P.FloorId = BaseId;
-        Out.Added = Out.Built;
+        if (!Refit) Out.Added = MoveTemp(Expanded);
         return EPlacement::Ready;
     }
 }
@@ -128,19 +126,20 @@ namespace GH::Building::Blueprint
 GH::Building::EPlacement GH::Building::PlanBlueprint(const UWorld& World,const TArray<FPiece>& Parts,
     const FBlueprintDesign& Design,const FPiece& Anchor,FConstructionPlan& Out,const FBuildingGrid* Grid)
 {
-    const auto Expanded = Blueprint::Expand(Parts,Design,Anchor,Out,false,Grid);
+    const auto Expanded = Blueprint::Expand(Parts,Design,Anchor,Out,nullptr,Grid);
     if (Expanded!=EPlacement::Ready) return Expanded;
+    // 展开已校验材质与规格，单组数量不会超出仓位容量。费用只按整组择料结果计算。
+    static_assert(Construction::MaxPieces <= Stock::Capacity);
     const auto Settings = Tuning(World);
     FText* Hint = World.GetNetMode()==NM_Client ? &Out.OccupiedHint : nullptr;
     for (auto& P : Out.Added)
     {
-        const auto Space = Validation::CheckSpace(World,Parts,P,Settings,P.bSnappedRoot,0,{},Hint);
+        const auto Space = Validation::CheckSpace(World,Parts,P,Settings,{},Hint);
         if (Space!=EPlacement::Ready)
         {
             Out.Problem = P.Id;
             return Space;
         }
-        if (!Out.Cost.AddPiece(P)) return EPlacement::Invalid;
     }
-    return Construction::CheckStructure(Parts,Out,Settings,LoadRules(World));
+    return Construction::CheckStructure(Parts,Out,LoadRules(World));
 }

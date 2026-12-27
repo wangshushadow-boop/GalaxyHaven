@@ -11,6 +11,7 @@ namespace GH::Camp
     bool CanCommand(TWeakObjectPtr<UGHJourney> Journal, A Command)
     {
         if (!Journal.IsValid() || Journal->LastRequest().Id > Journal->Last().Id) return false;
+        if (Command == A::Collect) return Journey::CanCollectOrder(Journal->State().Order.Stage);
         if (Command != A::Guard && Command != A::MultiHit) return true;
         const auto* Camp = Journal->State().Camp.Get();
         return IsValid(Camp) && IsValid(Camp->Beast) && Camp->Beast->Health() > 0;
@@ -19,9 +20,9 @@ namespace GH::Camp
     int32 CatalogVersion(A Command, const AGHGalaxyGameState* Game)
     {
         if (!Game) return 0;
-        if (Command == A::Learn || Command == A::Dash) return Game->GetSkillCatalog().Version;
-        if (Command == A::Accept) return Game->GetQuestCatalog().Version;
-        return Game->GetJourneyCatalog().Version;
+        if (Command == A::Learn || Command == A::Dash) return Game->Catalogs().Skills().Version;
+        if (Command == A::Accept) return Game->Catalogs().Quests().Version;
+        return Game->Catalogs().Journey().Version;
     }
 
     bool FEntryAction::Enabled() const
@@ -30,7 +31,7 @@ namespace GH::Camp
         const auto& Progress = Journal->State();
         if (Command == A::StartRecipe || Command == A::BuildMill)
         {
-            if (Progress.Order != EGHOrder::Idle && Progress.Order != EGHOrder::Collected) return false;
+            if (!Journey::CanStartOrder(Progress.Order.Stage)) return false;
             const auto* Station = Progress.Mill.Get();
             if (Command == A::BuildMill && IsValid(Station)) return false;
             if (FacilityId && (!IsValid(Station) || Station->FacilityId != FacilityId)) return false;
@@ -40,16 +41,13 @@ namespace GH::Camp
         if (!Game || CatalogVersion(Command, Game) != Version) return false;
         if (Command == A::Learn || Command == A::Dash) return true;
         if (Command == A::Accept)
-            return (Progress.Quest == EGHQuest::Available || Progress.Quest == EGHQuest::Claimed) &&
-                !Progress.ClaimedQuests.Contains(Id);
+            return (Progress.Quest.Stage == EGHQuest::Available || Progress.Quest.Stage == EGHQuest::Claimed) &&
+                !Progress.Quest.Claimed.Contains(Id);
         return Journey::QuoteVersion(Command, World) == Quote;
     }
 
     void FEntryAction::Submit() const
     {
-        if (!Enabled()) return;
-        if (Command == A::Learn || Command == A::Dash) Journal->SendSkill(Command, Id);
-        else if (Command == A::Accept) Journal->SendQuest(Id);
-        else Journal->SendDefinition(Command, Id);
+        if (Enabled()) Journal->SendDefinition(Command, Id);
     }
 }

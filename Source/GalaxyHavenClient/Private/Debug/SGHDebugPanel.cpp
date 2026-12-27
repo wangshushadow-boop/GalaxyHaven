@@ -177,9 +177,9 @@ void SGHDebugPanel::Construct(const FArguments&, UGHDebugComponent* Service, con
                 [
                     SNew(SButton).Text(INVTEXT("放弃无效修改"))
                     .Visibility_Lambda([this]{
-                        return !Request && (!Draft.IsEmpty() || !InvalidInputs.IsEmpty()) ? EVisibility::Visible : EVisibility::Collapsed;
+                        return !Request && (!Pending.IsEmpty() || !InvalidInputs.IsEmpty()) ? EVisibility::Visible : EVisibility::Collapsed;
                     })
-                    .OnClicked_Lambda([this]{ Discard(); Message = TEXT("已放弃无效修改"); return FReply::Handled(); })
+                    .OnClicked_Lambda([this]{ ClearDraft(); Report.Reset(); Message = TEXT("已放弃无效修改"); return FReply::Handled(); })
                 ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(6,0,0,0)
                 [
@@ -323,7 +323,8 @@ void SGHDebugPanel::Disconnect()
     if (Component.IsValid()) Component->Receipt.RemoveAll(this);
     Component.Reset();
     Tuning.Reset();
-    Discard();
+    ClearDraft();
+    Report.Reset();
 }
 
 FText SGHDebugPanel::Status() const
@@ -367,7 +368,8 @@ void SGHDebugPanel::RefreshRows()
                 .Visibility_Lambda([this]{ return bChangedOnly ? EVisibility::Collapsed : EVisibility::Visible; })
                 .IsEnabled_Lambda([this,First]{
                     return Component.IsValid() && (Def(First).Local() || Component->CanWrite()) &&
-                        !Request && Prepared.IsEmpty() && (Draft.IsEmpty() || Presets::SameGroup(Draft[0].Id(),First));
+                        !Request && EditSource != EEditSource::Preset &&
+                        (Pending.IsEmpty() || Def(Pending[0].Changes[0].Id()).SameGroup(Def(First)));
                 })
                 [RelatedEditor(Category,ReadValue,[this](P Id,double N){ EditRelated(Id,N); })]
             ];
@@ -428,7 +430,7 @@ TSharedRef<SWidget> SGHDebugPanel::MakeRow(EGHParam Id)
         .Visibility_Lambda([this,Id]
         {
             return !bChangedOnly || (Tuning.IsValid() && Tuning->Get(Id) != Tuning->SavedDefault(Id)) ||
-                Draft.ContainsByPredicate([Id](const auto& Change){ return Change.Id()==Id; })
+                (!Pending.IsEmpty() && Pending[0].Changes.ContainsByPredicate([Id](const auto& Change){ return Change.Id()==Id; }))
                 ? EVisibility::Visible : EVisibility::Collapsed;
         })
         [
@@ -459,7 +461,7 @@ TSharedRef<SWidget> SGHDebugPanel::MakeRow(EGHParam Id)
             + SVerticalBox::Slot().AutoHeight().Padding(0,4,0,0)
             [
                 SNew(SHorizontalBox).IsEnabled_Lambda([this,D]
-                { return (!Request || Drag == D.Id) && Prepared.IsEmpty() && Component.IsValid() && (D.Local() || Component->CanWrite()); })
+                { return (!Request || Drag == D.Id) && EditSource != EEditSource::Preset && Component.IsValid() && (D.Local() || Component->CanWrite()); })
                 + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(4,0,10,0)
                 [
                     SNew(SSlider).MinValue(float(D.Min)).MaxValue(float(D.Max)).StepSize(float(D.Step))
@@ -513,8 +515,9 @@ double SGHDebugPanel::Value(EGHParam Id) const
 {
     if (!Tuning.IsValid()) return GH::Debug::Read(nullptr,Id);
     if (Drag == Id && Latest.IsSet()) return Latest.GetValue();
-    for (const auto& Change : Draft)
-        if (Change.Id() == Id) return Change.Reset ? Tuning->Baseline(Id) : Change.Value;
+    if (!Pending.IsEmpty())
+        for (const auto& Change : Pending[0].Changes)
+            if (Change.Id() == Id) return Change.Reset ? Tuning->Baseline(Id) : Change.Value;
     return Tuning->Get(Id);
 }
 
@@ -536,7 +539,7 @@ void SGHDebugPanel::EditRelated(EGHParam Id,double N)
 void SGHDebugPanel::Edit(EGHParam Id, double N, bool bReset)
 {
     using namespace GH::Debug;
-    if (!Component.IsValid() || !Tuning.IsValid() || Id >= P::Count || !Prepared.IsEmpty() || HistoryAction) return;
+    if (!Component.IsValid() || !Tuning.IsValid() || Id >= P::Count || EditSource != EEditSource::Manual) return;
     const auto& D = Def(Id);
     if (!bFlushing && Drag == Id && !D.Local() && !bReset)
     {
@@ -546,7 +549,7 @@ void SGHDebugPanel::Edit(EGHParam Id, double N, bool bReset)
     }
     if (Request) return;
     if (!D.Local() && !Component->CanWrite()) { Error = TEXT("全服参数只读"); return; }
-    if (!bReset && (!FMath::IsFinite(N) || N<D.Min || N>D.Max || (D.Integer && FMath::FloorToDouble(N)!=N)))
+    if (!bReset && !D.Accepts(N))
     {
         InvalidInputs.Add(Id);
         Error=FString::Printf(TEXT("%s 请输入 %s 到 %s 之间的%s"),D.Label,*Number(D.Min),*Number(D.Max),
@@ -559,16 +562,17 @@ void SGHDebugPanel::Edit(EGHParam Id, double N, bool bReset)
         bReset = false;
     }
     InvalidInputs.Remove(Id);
-    if (!Draft.IsEmpty())
+    if (Pending.IsEmpty()) Pending.AddDefaulted_GetRef().Base = Tuning->Revision(Id);
+    else
     {
-        const auto& First = Def(Draft[0].Id());
-        if (FCString::Strcmp(First.Domain,D.Domain) || FCString::Strcmp(First.Policy,D.Policy))
+        const auto& First = Def(Pending[0].Changes[0].Id());
+        if (!First.SameGroup(D))
         {
             Error = FString::Printf(TEXT("请先修正或放弃 %s 的无效修改"),First.Domain);
             return;
         }
     }
-    else Base = Tuning->Revision(Id);
+    auto& Draft = Pending[0].Changes;
     Draft.RemoveAll([Id](const auto& Change){ return Change.Id()==Id; });
     Draft.Emplace(Id,N,bReset);
     Error.Reset();
@@ -589,7 +593,7 @@ void SGHDebugPanel::SaveConfig()
     // 文本框失焦时可能刚发出修改。保留本次点击，收到最后一笔回执再落盘。
     bSavePending = Request || Latest.IsSet();
     if (bSavePending) { Message = TEXT("等待专服确认后保存配置"); return; }
-    if (!Draft.IsEmpty() || !InvalidInputs.IsEmpty())
+    if (!Pending.IsEmpty() || !InvalidInputs.IsEmpty())
     {
         if (Error.IsEmpty()) Error = TEXT("还有未生效的修改，请先修正");
         return;
@@ -604,40 +608,30 @@ void SGHDebugPanel::SaveConfig()
         : TEXT("没有需要保存的项目设置。业务 CSV 调参仅本局有效。");
 }
 
-void SGHDebugPanel::Discard()
+void SGHDebugPanel::ClearDraft()
 {
-    Draft.Reset();
+    Pending.Reset();
     InvalidInputs.Reset();
-    Prepared.Reset();
     Preview.Reset();
-    Report.Reset();
-    HistoryAction = 0;
-    bAutoCommit = false;
+    EditSource = EEditSource::Manual;
     Request = 0;
-    Base = -1;
     Error.Reset();
 }
 
 void SGHDebugPanel::Apply()
 {
-    if (Draft.IsEmpty() || !InvalidInputs.IsEmpty() || Request || !Component.IsValid() || !Tuning.IsValid()) return;
-    if (!Prepared.IsEmpty() && !GH::Debug::Presets::Validate(Prepared,*Tuning.Get(),Component->CanWrite(),Error))
+    if (Pending.IsEmpty() || !InvalidInputs.IsEmpty() || Request || !Component.IsValid() || !Tuning.IsValid()) return;
+    if (EditSource == EEditSource::Preset && !GH::Debug::Presets::Validate(Pending,*Tuning.Get(),Component->CanWrite(),Error))
     {
         RefreshPreview();
         return;
     }
-    bAutoCommit = !Prepared.IsEmpty();
-    Submit();
-}
-
-void SGHDebugPanel::Submit()
-{
     Error.Reset();
-    Before = {};
-    Before.Base = Base;
-    for (const auto& C : Draft)
+    const auto& Batch = Pending[0];
+    Before.Changes.Reset();
+    for (const auto& C : Batch.Changes)
         Before.Changes.Emplace(C.Id(),Tuning->Get(C.Id()),!Tuning->HasOverride(C.Id()));
-    Request = Component->Submit(Draft,Base);
+    Request = Component->Submit(Batch.Changes,Batch.Base);
     if (!Request) { bSavePending = false; Error = TEXT("提交失败，请检查连接与权限"); return; }
     Message = FString::Printf(TEXT("等待回执  #%d"),Request);
     // 本机提交在 Submit 返回前广播，拿到编号之后只认匹配的结果。
@@ -651,22 +645,20 @@ void SGHDebugPanel::Received(const FGHDebugReply& Reply)
     if (Reply.Ok())
     {
         if (Reply.Status==TEXT("Applied")) Remember(Reply);
-        const auto& Item = GH::Debug::Def(Draft[0].Id());
+        const auto& Item = GH::Debug::Def(Pending[0].Changes[0].Id());
         const auto* State = !GH::Debug::Persistent(Item.Id) ? TEXT("仅本局有效") :
             Tuning->Get(Item.Id) != Tuning->SavedDefault(Item.Id) ? TEXT("已修改，尚未保存") : TEXT("已恢复默认值");
         Message = FString::Printf(TEXT("%s  ·  %s  ·  %s    v%d"), Item.Label, State,
             *GH::Debug::ScopeAndTiming(Item,*Tuning.Get()), Reply.Revision);
-        if (bAutoCommit)
+        if (EditSource == EEditSource::Preset)
         {
             Report += Message + TEXT("\n");
-            Prepared.RemoveAt(0);
-            for (auto& Group : Prepared)
-                if (!FCString::Strcmp(GH::Debug::Def(Group.Changes[0].Id()).Domain,Item.Domain)) Group.Base = Reply.Revision;
-            if (!Prepared.IsEmpty()) { SelectGroup(); Apply(); return; }
+            Pending.RemoveAt(0);
+            for (auto& Group : Pending)
+                if (GH::Debug::Def(Group.Changes[0].Id()).SameDomain(Item)) Group.Base = Reply.Revision;
+            if (!Pending.IsEmpty()) { RefreshPreview(); Apply(); return; }
         }
-        const FString Summary = MoveTemp(Report);
-        Discard();
-        Report = Summary;
+        ClearDraft();
         if (bSavePending && !Latest.IsSet()) SaveConfig();
     }
     else

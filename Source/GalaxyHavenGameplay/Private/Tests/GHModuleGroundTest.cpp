@@ -66,8 +66,9 @@ bool FGHStockGroundTest::RunTest(const FString&)
     auto Occupied = P;
     Occupied.Id = Occupied.FloorId = 2;
     Occupied.Floor = Aligned(FVector(8.,-2.,0.))*P.Floor;
-    TestTrue(TEXT("被占位置保留原格，由实体检测拒绝"),
-        Occupied.Floor.Equals(P.Floor,.01) && Validation::Overlaps(P,Occupied,.01));
+    TestTrue(TEXT("被占位置保留原格，完全重合由查重拒绝"),
+        Occupied.Floor.Equals(P.Floor,.01) && Module::Solid::Intersects(P,Occupied) &&
+        Validation::IsDuplicate(P,Occupied));
     TestTrue(TEXT("明显高差不抹平"),Aligned(FVector(178.,1.,12.)).Equals(FTransform(FVector(180.,0.,12.)),.01));
     const FVector Far(620.,-2.,0.);
     TestTrue(TEXT("超出六米自由起步"),(Aligned(Far)*P.Floor).Equals(FTransform(P.Floor.TransformPosition(Far)),.01));

@@ -7,9 +7,7 @@
 #include "NativeGameplayTags.h"
 #include "Net/UnrealNetwork.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "GameFramework/Controller.h"
 #include "GameFramework/RootMotionSource.h"
-#include "Journey/GHJourney.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
@@ -163,23 +161,6 @@ void UGHDashAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle, co
 UAbilitySystemComponent* AGHPlanetCharacter::GetAbilitySystemComponent() const
 {
     return Abilities;
-}
-
-void AGHPlanetCharacter::PossessedBy(AController* NewController)
-{
-    Super::PossessedBy(NewController);
-    Abilities->InitAbilityActorInfo(this, this);
-    // 旅程进度归控制器。替换角色时只恢复已学技能，不重复扣费。
-    const auto* Journey = NewController->FindComponentByClass<UGHJourney>();
-    if (Journey)
-        for (const int32 Id : Journey->State().LearnedSkills) LearnDash(Id);
-}
-
-void AGHPlanetCharacter::OnRep_Controller()
-{
-    Super::OnRep_Controller();
-    if (!IsLocallyControlled()) BuildCenter.Reset();
-    Abilities->InitAbilityActorInfo(this, this);
 }
 
 int32 AGHPlanetCharacter::Health() const

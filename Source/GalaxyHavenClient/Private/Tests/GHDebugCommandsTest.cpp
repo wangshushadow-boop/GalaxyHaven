@@ -1,7 +1,7 @@
 #include "Debug/GHDebug.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "Building/GHPartShape.h"
+#include "Building/GHConstruction.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -89,7 +89,7 @@ bool FGHDebugCommandsNetworkTest::RunTest(const FString&)
             using namespace GH::Building;
             auto* State = World->GetGameState<AGHGalaxyGameState>();
             auto* Journal = PC->FindComponentByClass<UGHJourney>();
-            if (!State || !State->IsBuildingReady() || !Journal) return false;
+            if (!State || !State->Structures().IsReady() || !Journal) return false;
             const auto* Camp = Journal->State().Camp.Get();
             const auto* Beast = IsValid(Camp) ? Camp->Beast.Get() : nullptr;
             if (Run->Journey)
@@ -209,12 +209,17 @@ bool FGHDebugCommandsNetworkTest::RunTest(const FString&)
                 {
                     const auto Side = Pawn->GetActorForwardVector().RotateAngleAxis(I*30.,Up);
                     const auto Eye = Run->Start + Side*Distance + Up*200.;
-                    FGHBuildRequest Request;
-                    FPiece Plan;
-                    if (Pawn->PreviewBuild(Eye,-Up,Run->Cube,0,Plan,Request) != EPlacement::Ready ||
-                        !Plan.GroundModule() || Plan.Spec.Shape != Run->Cube.Shape || Plan.Spec.Material != 1 || Module::SpanCm(Plan.Spec) != 20. || !Plan.Contacts)
+                    FGHBuildRequest Intent, Request;
+                    Intent.Eye = Eye;
+                    Intent.Aim = -Up;
+                    Intent.Spec = Run->Cube;
+                    FConstructionPlan Plan;
+                    if (Pawn->Construction().PreviewStock(Intent,Plan,Request) != EPlacement::Ready || Plan.Added.Num() != 1) continue;
+                    const auto& Cube = Plan.Added[0];
+                    if (!Cube.GroundModule() || Cube.Spec.Shape != Run->Cube.Shape || Cube.Spec.Material != 1 ||
+                        Module::SpanCm(Cube.Spec) != 20. || !Cube.Contacts)
                         continue;
-                    Run->Build = Pawn->SubmitBuild(Request);
+                    Run->Build = Pawn->Construction().SubmitBuild(Request);
                     if (!Run->Build) return Fail(TEXT("木方请求未提交"));
                     ++Run->Step;
                     return false;
@@ -223,13 +228,13 @@ bool FGHDebugCommandsNetworkTest::RunTest(const FString&)
             }
             case 13:
             {
-                const auto& Reply = Pawn->GetBuildReply();
+                const auto& Reply = Pawn->Construction().GetBuildReply();
                 if (Reply.Operation != Run->Build) return false;
                 if (Reply.Result != EPlacement::Ready || !Reply.PieceId || Reply.Action != EGHBuildAction::Place ||
                     Reply.bReplay || Reply.InventoryRevision != Run->Revision+4) return Fail(TEXT("木方施工回执错误"));
-                if (State->GetBuildRevision() < Reply.Revision || Stock.Revision < Reply.InventoryRevision) return false;
+                if (State->Structures().Revision() < Reply.Revision || Stock.Revision < Reply.InventoryRevision) return false;
                 Run->Piece = Reply.PieceId;
-                const auto* Placed = State->GetHomePieces().FindByPredicate([&](const FPiece& P){ return P.Id == Run->Piece; });
+                const auto* Placed = State->Structures().Pieces().FindByPredicate([&](const FPiece& P){ return P.Id == Run->Piece; });
                 if (!Placed || !Placed->Fixed() || !Placed->GroundModule() || Placed->Spec.Shape != Run->Cube.Shape || Placed->Spec.Material != 1 || Module::SpanCm(Placed->Spec) != 20. ||
                     !Placed->Body.IsValid() || Stock.Revision != Reply.InventoryRevision ||
                     Stock.StockCount(1,EGHShape::Cube) || Stock.Quantity(Wood) != Run->Initial-1)
@@ -237,22 +242,22 @@ bool FGHDebugCommandsNetworkTest::RunTest(const FString&)
                 const auto Eye = Pawn->GetActorLocation() + Pawn->GetActorUpVector()*50.;
                 FPiece Hit;
                 FGHBuildRequest Probe;
-                if (Pawn->PreviewDismantle(Eye,(Placed->Pose().GetLocation()-Eye).GetSafeNormal(),Hit,Probe) != EPlacement::Ready ||
+                if (Pawn->Construction().PreviewDismantle(Eye,(Placed->Pose().GetLocation()-Eye).GetSafeNormal(),Hit,Probe) != EPlacement::Ready ||
                     Hit.Id != Run->Piece || Hit.GroupId) return Fail(TEXT("未从角色视线命中待拆单件"));
                 return Next(TEXT("Dismantle"),Run->Piece,Batch.Life);
             }
             case 14:
                 if (Last.Status != TEXT("Applied") || Last.bReplay) return Fail(*Last.Detail);
-                if (State->GetBuildRevision() <= Pawn->GetBuildReply().Revision) return false;
+                if (State->Structures().Revision() <= Pawn->Construction().GetBuildReply().Revision) return false;
                 Service->ServerApply(Batch);
                 ++Run->Step;
                 return false;
             case 15:
                 if (!Last.bReplay || Stock.Revision < Run->Revision+5) return false;
-                if (Last.Status != TEXT("Applied") || State->GetBuildRevision()!=Pawn->GetBuildReply().Revision+1 ||
+                if (Last.Status != TEXT("Applied") || State->Structures().Revision()!=Pawn->Construction().GetBuildReply().Revision+1 ||
                     Stock.Revision != Run->Revision+5 || Stock.Quantity(Wood) != Run->Initial ||
                     Stock.StockCount(1,EGHShape::Cube) ||
-                    !State->GetHomePieces().ContainsByPredicate([&](const FPiece& Piece){
+                    !State->Structures().Pieces().ContainsByPredicate([&](const FPiece& Piece){
                         return Piece.Id == Run->Piece && Piece.bRemoved && !Piece.Body.IsValid() && !Piece.GroupId;
                     })) return Fail(TEXT("拆除未生效、重复执行或返还原料不符"));
                 return Act(EGHAction::Open);

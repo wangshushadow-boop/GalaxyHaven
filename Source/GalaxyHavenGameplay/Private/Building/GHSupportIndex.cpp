@@ -2,8 +2,7 @@
 #include "Algo/Unique.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHModulePlacement.h"
-#include "Building/GHShapeBounds.h"
-#include "Building/GHStockSolid.h"
+#include "GameToolsSpace.h"
 
 namespace GH::Building
 {
@@ -18,8 +17,8 @@ namespace GH::Building
         TArray<int32> Edited, Fractured;
         TMap<int32,int32> ById;
         ById.Reserve(Model.Num());
-        TArray<FBox> Boxes;
-        Boxes.Reserve(Changed.Num());
+        std::vector<Aabb> Boxes;
+        Boxes.reserve(Changed.Num());
         for (int32 I = 0; I < Model.Num(); ++I)
         {
             const auto& P = Model[I];
@@ -28,10 +27,10 @@ namespace GH::Building
             if (!P.BrokenFaces.IsEmpty()) Fractured.Add(I);
             if (!P.Fixed() || !Changed.Contains(P.Id)) continue;
             Edited.Add(I);
-            Boxes.Add(Module::Solid::Bounds(P.Spec).TransformBy(P.Pose()).ExpandBy(Module::ContactToleranceCm));
+            Boxes.push_back(ToAabb(P.WorldBounds()).expanded(Module::ContactToleranceCm));
         }
-        const Validation::FShapeBounds Bounds(MoveTemp(Boxes));
-        Validation::FShapeBounds::FHits Hits;
+        const AabbIndex Bounds(MoveTemp(Boxes));
+        std::vector<int32> Hits;
         struct FDelta
         {
             TArray<int32> Add, Remove;
@@ -51,19 +50,13 @@ namespace GH::Building
                 if (!J) continue;
                 const auto& P = Model[*J];
                 if (!P.Fixed()) continue; // 已离场的记录保留历史身份，不再参与分载。
-                Module::FContactGroups Groups;
-                Module::ContactGroups(P,Owner,Groups);
                 // 钻损只使旧边不传力。截短将整个原接面移走后才删除其身份。
-                if (Groups.IsEmpty() && (P.Drill.Edited() || Owner.Drill.Edited()))
-                {
-                    auto Base = P, Original = Owner;
-                    Base.Drill = Original.Drill = {};
-                    Module::ContactGroups(Base,Original,Groups);
-                }
-                if (Groups.IsEmpty()) Deltas.FindOrAdd(Index).Remove.AddUnique(Other);
+                if (Module::HasContactGeometry(P,Owner,false)) continue;
+                if ((P.Drill.Edited() || Owner.Drill.Edited()) && Module::HasContactGeometry(P,Owner,true)) continue;
+                Deltas.FindOrAdd(Index).Remove.AddUnique(Other);
             }
             if (Edited.IsEmpty()) continue;
-            Bounds.Find(Module::Solid::Bounds(Owner.Spec).TransformBy(Owner.Pose()),Hits);
+            Bounds.find(ToAabb(Owner.WorldBounds()),Hits);
             for (const int32 J : Hits)
             {
                 int32 A = Edited[J], B = Index;
@@ -78,9 +71,7 @@ namespace GH::Building
                 const bool bSwap = P.GroundModule() != Q.GroundModule() ? P.GroundModule() :
                     bDirect != bReverse ? bReverse : P.Id < Q.Id;
                 if (bDirect != bReverse && bSwap == bReverse) continue;
-                int32 Direction;
-                FVector Local;
-                if (!Module::ContactFace(Q,P,Local,Direction)) continue;
+                if (!Module::ContactFace(Q,P)) continue;
                 if (bSwap) Swap(A,B);
                 if (Model[B].ReferencesSupport(Model[A].Id))
                     Deltas.FindOrAdd(B).Remove.AddUnique(Model[A].Id);
@@ -126,32 +117,5 @@ namespace GH::Building
         UpdatedIndices.Sort();
         UpdatedIndices.SetNum(Algo::Unique(UpdatedIndices),EAllowShrinking::No);
         return true;
-    }
-
-    void FSupportIndex::Add(const FPiece& Part, int32 Index)
-    {
-        check(Parts.Num() == Index);
-        Parts.Add(&Part);
-        ById.Add(Part.Id,Index);
-    }
-
-    int32 FSupportIndex::Find(int32 Id) const
-    {
-        const auto* Index = ById.Find(Id);
-        return Index ? *Index : INDEX_NONE;
-    }
-
-    FSupportIndex::FIndices FSupportIndex::Gather(const FPiece& Upper) const
-    {
-        FIndices Result;
-        for (int32 I = 0; I < Upper.SupportCount(); ++I)
-        {
-            const int32 Index = Find(Upper.SupportAt(I));
-            if (Index == INDEX_NONE) continue;
-            const auto& Lower = *Parts[Index];
-            if (Lower.Id != Upper.Id && Lower.Fixed() && Module::Supports(Lower,Upper)) Result.AddUnique(Index);
-        }
-        Result.Sort();
-        return Result;
     }
 }

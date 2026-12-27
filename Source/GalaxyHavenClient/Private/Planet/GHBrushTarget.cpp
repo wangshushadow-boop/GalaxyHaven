@@ -58,7 +58,7 @@ void SGHPlanetView::SubmitBrush()
     LastClick = Target.ImpactPoint;
     ClickUntil = FPlatformTime::Seconds() + .18;
     Walker->Hands().StartUse(Target.ImpactPoint);
-    Walker->ServerEditTerrain(uint8(*Mode),Target.Eye,Target.Aim,Target.ImpactPoint,
+    Walker->TerrainTool().ServerEditTerrain(uint8(*Mode),Target.Eye,Target.Aim,Target.ImpactPoint,
         Target.InventoryRevision,Brushes[uint8(*Mode)].HalfMeters,Target.Brush.Revision,
         Target.TargetPiece,Target.MovingTarget.Get(),Target.BuildVersion);
 }
@@ -67,14 +67,14 @@ int32 SGHPlanetView::OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const
     FSlateWindowElementList& Out, int32 Layer, const FWidgetStyle& Style, bool Enabled) const
 {
     DrawInstruments(Geo, Out, Layer);
-    if (bWalking && bNetworkPlayer && !bBagOpen && !bCampOpen && !bBuilding)
+    if (bWalking && bNetworkPlayer && !Modes.PanelOpen() && !Modes.Building())
     {
         DrawWildlife(Geo, Out, Layer + 1);
         if (Player.IsValid())
             if (auto* FX = Player->GetWorld()->GetSubsystem<UGHImpactRouter>())
                 FX->Draw(*Player.Get(), Geo, Out, Layer + 2);
     }
-    if (bWalking && (!bBagOpen || bPulling)) DrawTarget(Geo, Out, Layer + 3);
+    if (bWalking && (!Modes.BagOpen() || EntryDrag().Pulling())) DrawTarget(Geo, Out, Layer + 3);
     return SCompoundWidget::OnPaint(Args, Geo, Clip, Out, Layer + 10, Style, Enabled);
 }
 
@@ -155,11 +155,11 @@ void SGHPlanetView::DrawTarget(const FGeometry& Geo, FSlateWindowElementList& Ou
     using namespace GH::ChartStyle;
     using GH::Planet::ETool;
     // 组合的颜色和分区提示由组合预览负责，不套用单件的红叉。
-    if (!Walker.IsValid() || (!BrushHit && !bPulling)) return;
+    if (!Walker.IsValid() || (!BrushHit && !EntryDrag().Pulling())) return;
     // 准星直接使用反投影时的鼠标坐标，不从切面轮廓的屏幕包围盒推算中心。
     const FVector2f Center(LocalPointer(BrushHit ? BrushHit->Pointer : AimPoint()));
-    const bool bValid = BrushHit ? bCanBrush : BuildPreview.IsSet();
-    const bool bFill = bPulling || (BrushHit && BrushHit->Brush.Tool == ETool::Fill);
+    const bool bValid = BrushHit ? bCanBrush : Construction.Shown().IsSet();
+    const bool bFill = EntryDrag().Pulling() || (BrushHit && BrushHit->Brush.Tool == ETool::Fill);
     const FLinearColor Color = !bValid ? Alert : bFill ? Cyan : Gold;
     const auto Stroke = [&](FVector2f A, FVector2f B, FLinearColor Tint, float Width)
     {
@@ -167,7 +167,7 @@ void SGHPlanetView::DrawTarget(const FGeometry& Geo, FSlateWindowElementList& Ou
         FSlateDrawElement::MakeLines(Out,Layer,Geo.ToPaintGeometry(),Points,ESlateDrawEffect::None,Ink,true,Width+2.8f);
         FSlateDrawElement::MakeLines(Out,Layer+1,Geo.ToPaintGeometry(),Points,ESlateDrawEffect::None,Tint,true,Width);
     };
-    const bool bDrawReticle = IsMouseLook() || PointerState.IsOrbiting() || bPulling;
+    const bool bDrawReticle = IsMouseLook() || PointerState.IsOrbiting() || EntryDrag().Pulling();
     if (bDrawReticle && bValid)
     {
         const float Gap = 7.f + 5.f * float(FMath::Clamp((ClickUntil - FPlatformTime::Seconds())/.18,0.,1.));
@@ -184,9 +184,9 @@ void SGHPlanetView::DrawTarget(const FGeometry& Geo, FSlateWindowElementList& Ou
     const FVector2f Size(Geo.GetLocalSize());
     float Offset = 14.f;
     FString Text, Detail;
-    if (bPulling)
+    if (EntryDrag().Pulling())
     {
-        Text = GH::Pack::Label(*PressedEntry).ToString();
+        Text = GH::Pack::Label(EntryDrag().Item).ToString();
         Text += bValid ? GH::Building::BuildText::Label(TEXT("  松开放置"),TEXT("  Release")).ToString() :
             GH::Building::BuildText::Label(TEXT("  无法放置"),TEXT("  Blocked")).ToString();
     }
@@ -223,8 +223,8 @@ void SGHPlanetView::DrawTarget(const FGeometry& Geo, FSlateWindowElementList& Ou
         Offset = FMath::Clamp(Pixels,42.f,125.f);
         Detail = FString::Printf(TEXT("半径 %.1f m   距离 %.1f m"),Radius/100.,Range/100.);
     }
-    const float Width = bPulling ? 126.f : 174.f;
-    const float Height = bPulling ? 25.f : 46.f;
+    const float Width = EntryDrag().Pulling() ? 126.f : 174.f;
+    const float Height = EntryDrag().Pulling() ? 25.f : 46.f;
     const FVector2f Label(Center.X + Width + 24 < Size.X ? Center.X + 19 : Center.X - Width - 19,
         Center.Y + Height + Offset + 54 < Size.Y ? Center.Y + Offset : Center.Y - Height - Offset);
     FSlateDrawElement::MakeBox(Out,Layer+2,Geo.ToPaintGeometry(FVector2f(Width,Height),FSlateLayoutTransform(Label)),

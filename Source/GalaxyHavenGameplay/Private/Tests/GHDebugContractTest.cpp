@@ -63,12 +63,26 @@ bool FGHDebugContractTest::RunTest(const FString&)
         TestTrue(TEXT("拒绝不改任一探深、施工射程或选位版本"),Store->Get(P::FreeDepth)==Depth &&
             Store->Get(P::SnapDepth)==JoinedDepth && Store->Get(P::Reach)==Reach && Store->Revision(P::FreeDepth)==Batch.Base);
         const TArray<FGHDebugChange> Patch{{P::SnapEnter,11},{P::SnapExit,13}};
+        TArray<P> Notified;
+        const auto Handle = Store->Changed.AddLambda([&](P Id)
+        {
+            Notified.Add(Id);
+            TestTrue(TEXT("补丁通知时整组已生效"), Store->Get(P::SnapEnter)==11. && Store->Get(P::SnapExit)==13. &&
+                Store->Revision(P::FreeDepth)==2);
+        });
         TestFalse(TEXT("跳版要补全"),Store->ReceivePatch(3,Patch));
         TestTrue(TEXT("按序生效"),Store->ReceivePatch(2,Patch));
         TestTrue(TEXT("晚到批次无效"),Store->ReceivePatch(1,Batch.Changes));
+        Store->Changed.Remove(Handle);
+        TestTrue(TEXT("仅有效补丁触发一次有序通知"),Notified.Num()==2 && Notified[0]==P::SnapEnter && Notified[1]==P::SnapExit);
         TestEqual(TEXT("保留新版"),Store->Get(P::SnapExit),13.);
         TestEqual(TEXT("同域版本"),Store->Revision(P::FreeDepth),2);
         auto Published = Store->Snapshot(0);
+        const auto Handshake = Store->Snapshot(17);
+        TestTrue(TEXT("普通局和调试会话共享公共规则"), Published.Session==0 && Handshake.Session==17 &&
+            Published.Schema==Handshake.Schema && Published.Values==Handshake.Values &&
+            Published.Revisions==Handshake.Revisions && Published.Baselines==Handshake.Baselines &&
+            Published.ProjectKeys==Handshake.ProjectKeys && Published.bPractice==Handshake.bPractice);
         Store->SetBaseline(P::BaseFov, 97.);
         Store->SetBaseline(P::MoveWalk, 640.);
         auto Wrong = Published;

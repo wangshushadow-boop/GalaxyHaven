@@ -2,52 +2,90 @@
 
 #include "Building/GHConstruction.h"
 #include "Building/GHBuildGesture.h"
-#include "Building/GHBlueprintPreview.h"
-#include "Building/GHBuildingSection.h"
 
 namespace GH::Building
 {
-    // 组合沿用命中面和转向。这里只持有本地意图，构件清单每次从共享预览取得。
-    struct FConstructionTool
+    enum class EStrokeResult : uint8 { Ignore, Drag, Freeze, Submit, Stale };
+
+    // 界面只读取本次草稿，切换工具时整体丢弃。可提交请求始终由现场复算生成。
+    struct FConstructionDraft
     {
-        TOptional<FGHBuildRequest> Anchor, Frozen;
-        double LengthCm = 0.;
-        double MaxCm = 400.;
-        double OtherMaxCm = 0.;
-        int32 TrimId = 0, TrimRevision = INDEX_NONE;
-        void MeasureTrim(const FPiece& Target, int32 Revision);
-        void SwitchEnd();
+        TOptional<FGHBuildRequest> Stroke, Anchor, Frozen;
+        double LengthCm = 0., MaxCm = 0., OtherMaxCm = 0.;
         bool bCutStart = false;
-        bool bRisk = false;
         int32 Segment = 0;
         double SpanCm = 0.;
+        bool Active() const { return Stroke || Anchor || Frozen; }
+        bool HasSegment() const { return Frozen && Frozen->SegmentMaterials.IsValidIndex(Segment); }
+        bool HasSeam() const { return Frozen && Frozen->SeamsCm.IsValidIndex(Segment); }
+    };
+
+    class FConstructionTool
+    {
+    public:
+        FBuildAlignment Alignment;
+        const FGHPartSpec& Part() const { return Spec; }
+        const FConstructionDraft& Draft() const { return Edit; }
+        const TOptional<FGHBuildRequest>& Shown() const { return Candidate; }
+        bool Risky() const { return Candidate && bRisk; }
+        bool CanApplyAt(FVector2D Point) const { return Candidate && (Point-PreviewPoint).SizeSquared() <= 16; }
+        void Show(const FGHBuildRequest& Request, bool bCollapseRisk = false);
+        void ClearPreview();
+        void RememberPreview(FVector2D Point) { if (Candidate) PreviewPoint = Point; }
+        void CheckArea(const FBuildArea& Area);
+        void SelectPart(const FGHPartSpec& Part, double PreviousLength);
+        void Sample(const FPiece& Piece);
+        void ResetIntent(bool bKeepLength = false);
+        void CancelStroke() { Edit.Stroke.Reset(); }
+        void ChangePattern();
+        void SetLength(double Cm);
+        void AdjustLayers(int32 Step);
+        double MaxLength() const;
+
+        EStrokeResult Press(EGHBuildAction Action, FVector2D Point, TFunctionRef<void(FGHBuildRequest&)> Probe);
+        EStrokeResult Release(bool bCaptured, TFunctionRef<void()> Probe);
+        bool Confirm(TFunctionRef<void(const FGHBuildRequest&)> Probe);
+        FGHBuildRequest Batch(FVector Aim) const;
+        EPlacement CheckTarget(const FGHBuildRequest& Actual, EPlacement Result, int32 Revision, int32 TerrainRevision);
+
+        void MeasureTrim(const FPiece& Target, int32 Revision);
+        void SwitchEnd();
+        void StartSpan(const FGHBuildRequest& Point);
+        double MeasureStock(TConstArrayView<FPiece> Added);
+        bool FreezeSpan(const TOptional<FGHBuildRequest>& Shown, FGHBuildRequest& Draft);
+        TInterval<double> SeamRange() const;
+        void AdjustSeam(TOptional<float> Fraction);
+        void SelectSegment(int32 Index);
+        void SetMaterial(uint8 Material);
+        int32 SelectedJoint() const { return JointIndex; }
+        int32 Joints() const { return JointCount; }
+        void UpdateJoints(int32 Count);
+        bool NextJoint();
+
+    private:
+        FGHPartSpec Spec;
+        FConstructionDraft Edit;
+        TOptional<FGHBuildRequest> Candidate;
+        FVector2D PreviewPoint = FVector2D::ZeroVector;
+        bool bRisk = false;
+        int32 JointIndex = 0, JointCount = 1;
+        int32 TrimId = 0, TrimRevision = INDEX_NONE;
         TArray<double> Seams;
         TArray<uint8> Materials;
-        void ResetIntent()
-        {
-            Anchor.Reset();
-            Frozen.Reset();
-            LengthCm = SpanCm = 0.;
-            MaxCm = 400.;
-            OtherMaxCm = 0.;
-            TrimId = 0;
-            TrimRevision = INDEX_NONE;
-            bCutStart = bRisk = false;
-            Segment = 0;
-            Seams.Reset();
-            Materials.Reset();
-        }
+    };
 
-        bool bSection = true;
-        // 锁定命中射线，不缓存可提交的结果。每次仍由共享规则复算支撑、碰撞和报价。
-        struct FFocus
-        {
-            FVector Eye, Aim, Point;
-            int32 TargetId;
-        };
-        TOptional<FFocus> Focus;
-        FBuildingSection Section;
-        FBlueprintPreview Outlines;
-        FText PreviewHint;
+    class FBlockGun
+    {
+    public:
+        bool Shell() const { return bShell; }
+        void SwitchMode() { bShell = !bShell; }
+        void Fired(int32 Operation) { PendingShot = Operation; }
+        void Update(const FGHBuildReply& Reply, float DeltaSeconds);
+        float Flash() const { return HitFlash / FlashSeconds; }
+    private:
+        static constexpr float FlashSeconds = .16f;
+        bool bShell = false;
+        int32 PendingShot = 0;
+        float HitFlash = 0.f;
     };
 }

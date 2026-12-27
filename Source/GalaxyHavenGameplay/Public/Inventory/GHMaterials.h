@@ -10,6 +10,12 @@ namespace GH::Inventory
     enum EResource : uint8 { Wood, Soil, Stone, IronOre, CopperOre, Plank, Metal, Brick, ResourceCount };
     using FAmounts = std::array<int32, ResourceCount>;
 
+    enum class EChange : uint8 { Success, Invalid, Stale, Insufficient, NoCapacity, NoSlot, Already, Exhausted };
+    enum class EGrant : uint8 { Materials, SurveyPack, Delivery };
+
+    // 最后一次库存和格位变更留给已扣料工单的成品或退料。
+    inline constexpr int32 LastRegularVersion = MAX_int32 - 1;
+
     struct FResource
     {
         const TCHAR* Name;

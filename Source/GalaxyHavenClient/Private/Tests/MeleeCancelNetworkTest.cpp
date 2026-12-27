@@ -87,7 +87,8 @@ namespace GH::MeleeCancel
             auto* Fighter = bDriver ? Local : Peer;
             const auto& Moves = Fighter->Actions();
             const auto& Frame = Moves.AuthorityFrame();
-            const auto Motion = Moves.Current();
+            const auto ActionView = Moves.View();
+            const auto Motion = ActionView.Frame.Motion;
             if (Beast->Health()!=120 || Frame.QueuedId || Frame.Motion==EGHMotion::Strike ||
                 Frame.Motion==EGHMotion::Heavy || Motion==EGHMotion::Strike || Motion==EGHMotion::Heavy)
                 return Fail(TEXT("取消后仍出招或造成伤害"));
@@ -99,8 +100,8 @@ namespace GH::MeleeCancel
             const auto* Movement = Fighter->GetCharacterMovement();
             bFull |= Motion==EGHMotion::Charge && Moves.ChargePercent()==100;
             bRoll |= Fighter->GetTraversal()==EGHTraversal::Roll;
-            const bool bRestored = !Frame.PressId && Motion==EGHMotion::Idle && Moves.HeldMs()<0 &&
-                !Moves.IsPredicting() && !Moves.HasBuffer() && Fighter->GetTraversal()==EGHTraversal::None &&
+            const bool bRestored = !Frame.PressId && Motion==EGHMotion::Idle && ActionView.HeldMs<0 &&
+                !ActionView.bPredicted && !ActionView.bHasBuffer && Fighter->GetTraversal()==EGHTraversal::None &&
                 FMath::IsNearlyEqual(Movement->GetMaxSpeed(),Movement->MaxWalkSpeed);
 
             if (bDriver)
@@ -127,7 +128,7 @@ namespace GH::MeleeCancel
                     return false;
                 case EStep::Bag:
                     if (Frame.PressId!=Request || Moves.HeldMs()<500) return false;
-                    if (!Tap(EKeys::Tab) || Sent.Action!=EGHAction::CancelCharge || Sent.ChargeId!=Request)
+                    if (!Tap(EKeys::Tab) || Sent.Action!=EGHAction::CancelCharge || Sent.Motion.ChargeId!=Request)
                         return Fail(TEXT("打开背包未取消原按压"));
                     ReplyId = Sent.Id;
                     Step = EStep::Close;
@@ -143,7 +144,7 @@ namespace GH::MeleeCancel
                 case EStep::Swap:
                     if (Frame.PressId!=Request || Moves.HeldMs()<500) return false;
                     if (!Tap(EKeys::Seven) || Local->HeldItem()!=EGHHeldItem::Drill ||
-                        Sent.Action!=EGHAction::CancelCharge || Sent.ChargeId!=Request)
+                        Sent.Action!=EGHAction::CancelCharge || Sent.Motion.ChargeId!=Request)
                         return Fail(TEXT("切换地形工具未取消按压"));
                     Next = Now+.35;
                     Step = EStep::Tool;
@@ -172,7 +173,7 @@ namespace GH::MeleeCancel
                         const auto View = Slate.GetKeyboardFocusedWidget();
                         if (!View) return Fail(TEXT("丢失地表焦点"));
                         Slate.ClearKeyboardFocus(EFocusCause::Cleared);
-                        if (Sent.Action!=EGHAction::CancelCharge || Sent.ChargeId!=Request)
+                        if (Sent.Action!=EGHAction::CancelCharge || Sent.Motion.ChargeId!=Request)
                             return Fail(TEXT("失焦未取消按压"));
                         Slate.SetKeyboardFocus(View,EFocusCause::SetDirectly);
                         if (!View->HasMouseCapture() && !Tap(EKeys::P))
@@ -239,7 +240,7 @@ namespace GH::MeleeCancel
                 }
             }
             if (Fighter->HeldItem()!=EGHHeldItem::Sword) return false;
-            if (Seen!=5 || !bFull || !bRoll || Frame.PressId || Moves.HasBuffer())
+            if (Seen!=5 || !bFull || !bRoll || Frame.PressId || ActionView.bHasBuffer)
                 return Fail(TEXT("蓄力、满蓄或翻滚同步失败"));
             UE_LOG(LogTemp,Display,TEXT("NetworkMeleeCancel OK driver=%d shots=0 charge=5 roll=1 hp=120"),bDriver);
             return true;

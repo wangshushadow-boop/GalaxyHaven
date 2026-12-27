@@ -53,10 +53,10 @@ bool FGHArcheryQuiverTest::RunTest(const FString&)
         }
         auto& Rider = *Run->Rider.Get();
         auto& Seat = Rider.Mount();
-        auto& Hands = Rider.Hands();
+        auto& Ranged = Rider.Ranged();
         if (Seat.HasSeat())
         {
-            if (!Seat.IsMounted() || !Hands.DrawingBow()) return false;
+            if (!Seat.IsMounted() || !Ranged.DrawingBow()) return false;
             if (!Run->Ready) Run->Ready = Now+.8;
             if (Now < Run->Ready) return false;
             Run->Seat = Seat.SeatRevision();
@@ -69,7 +69,7 @@ bool FGHArcheryQuiverTest::RunTest(const FString&)
         if (!TestNotNull(TEXT("射手仍在线"),Controller)) return true;
         auto* Bag = Controller->FindComponentByClass<UGHInventoryComponent>();
         TestTrue(TEXT("座位销毁后不能再上车"),!Seat.IsMounted() && Seat.SeatRevision()>Run->Seat && !Seat.TryMount());
-        TestTrue(TEXT("只发射一箭，拾取与制箭各提交一次"),Hands.BowShots()==1 && !Hands.DrawingBow() &&
+        TestTrue(TEXT("只发射一箭，拾取与制箭各提交一次"),Ranged.BowShots()==1 && !Ranged.DrawingBow() &&
             Bag && Bag->ArrowCount()==10 && Bag->GetSnapshot().Revision==Run->Revision+2);
         return true;
     }));

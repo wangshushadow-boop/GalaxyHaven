@@ -1,4 +1,5 @@
 #include "Planet/SGHPlanetView.h"
+#include "Building/GHConstructionTarget.h"
 #include "Building/GHBuildingDebris.h"
 #include "Building/GHBuildText.h"
 #include "Camera/CameraActor.h"
@@ -18,7 +19,7 @@
 
 bool SGHPlanetView::HasTerrainTool() const
 {
-    return bWalking && !bBuilding && Walker.IsValid() && GH::Planet::TerrainTool(Walker->HeldItem()).IsSet();
+    return bWalking && !Modes.Building() && Walker.IsValid() && GH::Planet::TerrainTool(Walker->HeldItem()).IsSet();
 }
 
 bool SGHPlanetView::AimRay(FVector2D Position, FVector& Eye, FVector& Aim) const
@@ -34,132 +35,73 @@ bool SGHPlanetView::AimRay(FVector2D Position, FVector& Eye, FVector& Aim) const
     const FVector2D Pixel = FVector2D(Geo.AbsoluteToLocal(Position)) * Pixels / FVector2D(Geo.GetLocalSize());
     if (!Player->DeprojectScreenPositionToWorld(Pixel.X, Pixel.Y, Eye, Aim)) return false;
     // 临界位置的近裁面可能已越界。施工从实际眼位发射，保留球外命中供红框预览。
-    if ((bBuilding || BlueprintActive()) && Camera.IsValid()) Eye = Camera->GetActorLocation();
+    if (!EntryDrag().Pulling() && (Modes.Building() || BlueprintActive()) && Camera.IsValid()) Eye = Camera->GetActorLocation();
     return true;
 }
 
-FVector SGHPlanetView::DragEndAim(const FGHBuildRequest& Start, FVector Eye, FVector Aim) const
-{
-    // 移动镜头后，把终点折回首次选点的视点。
-    if (Eye.Equals(Start.Eye,1.)) return Aim;
-    if (Start.Pattern == EGHBuildPattern::Span && !Start.bFreeAlign)
-    {
-        FGHBuildRequest Point;
-        const auto Result = Walker->PreviewSpanPoint(Eye,Aim,Point);
-        if (Result == GH::Building::EPlacement::Ready || Result == GH::Building::EPlacement::TooFar)
-            return (Point.Hit-Start.Eye).GetSafeNormal();
-    }
-    FHitResult End;
-    const FVector RayEnd = Eye + Aim * Walker->GetBuildArea().TraceLengthCm();
-    const bool bHit = Walker->GetWorld()->LineTraceSingleByChannel(End, Eye, RayEnd, ECC_Visibility,
-        FCollisionQueryParams(SCENE_QUERY_STAT(BuildDrag),true,Walker.Get()));
-    const FVector Target = bHit ? End.ImpactPoint : Eye + Aim * (Start.Hit - Eye).Dot(Aim);
-    return (Target - Start.Eye).GetSafeNormal();
-}
-
-void SGHPlanetView::AimBrush(FVector2D Position, bool bApply, FGHBuildRequest* Start)
+void SGHPlanetView::ApplyTool(FVector2D Position)
 {
     const bool bShot = IsShooting();
-    const bool bTerrain = !bBuilding && !bShot;
-    // 同一位置的钻切与填土沿用玩家看到的目标，包括当时的材料和建筑版本。
-    if (bApply && bTerrain && BrushHit && BrushHit->Pointer.Equals(Position, .25)) return SubmitBrush();
+    if (!Modes.Building() && !bShot)
+    {
+        // 同一光标处沿用玩家已看到的材料和建筑版本。
+        if (!BrushHit || !BrushHit->Pointer.Equals(Position, .25)) AimBrush(Position);
+        return SubmitBrush();
+    }
+    // 试射重新取点。绞盘、接头和爆破只允许提交刚才显示的命中。
+    if (bShot) AimBrush(Position);
+    if (Walker.IsValid() && Construction.CanApplyAt(Position))
+    {
+        const int32 Operation = Walker->Construction().SubmitBuild(*Construction.Shown());
+        if (bShot) BlockGun.Fired(Operation);
+    }
+    ClearBuildPreview();
+    UpdateBrushMaterial();
+}
 
+void SGHPlanetView::AimBrush(FVector2D Position, FGHBuildRequest* Start)
+{
+    using namespace GH::Planet;
     BrushHit.Reset();
     bCanBrush = false;
     BrushHint = FText::GetEmpty();
-    if (!bApply || bTerrain)
-    {
-        PreviewTarget(Position, bShot, bApply ? nullptr : Start);
-        if (bApply) SubmitBrush();
-        return;
-    }
-
+    const bool bShot = IsShooting();
     ON_SCOPE_EXIT { UpdateBrushMaterial(); };
-    // 试射按点击当时的光标和相机重新取点。建造仍须复核已经显示的预览。
-    if (bShot) PreviewTarget(Position, true);
-    else if (ActionMode == EGHBuildAction::Place)
-    {
-        const auto Shown = BuildPreview;
-        PreviewTarget(Position, false);
-        if (!BuildPreview) return;
-        if (!Shown || !GH::Building::FPlacementSequence::SamePlacement(*Shown, *BuildPreview))
-        {
-            BrushHint = GH::Building::BuildText::Reason(GH::Building::EPlacement::Stale);
-            return;
-        }
-        BuildPreview = Shown;
-    }
-    if (Walker.IsValid() && BuildPreview.IsSet() && (Position - PreviewPoint).SizeSquared() <= 16)
-    {
-        const bool bPlace = ActionMode == EGHBuildAction::Place && !bShot;
-        const int32 Operation = bPlace ? SubmitPlacement(*BuildPreview) : Walker->SubmitBuild(*BuildPreview);
-        if (bShot) PendingShot = Operation;
-    }
-    ClearBuildPreview();
-}
-
-void SGHPlanetView::PreviewTarget(FVector2D Position, bool bShot, FGHBuildRequest* Start)
-{
-    using namespace GH::Planet;
-    ON_SCOPE_EXIT { UpdateBrushMaterial(); };
-    if (!Player.IsValid() || !Walker.IsValid() || (PointerState.IsDragging() && !StrokeStart && !HasTerrainTool())) return ClearBuildPreview();
-    if (bBuilding && Construction.Frozen) return PreviewStock(*Construction.Frozen);
-    const bool bSoil = bBagOpen && PressedEntry && *PressedEntry == GH::Pack::EEntry::Soil;
+    if (!Player.IsValid() || !Walker.IsValid() || (PointerState.IsDragging() && !Construction.Draft().Stroke && !HasTerrainTool())) return ClearBuildPreview();
+    // 拖出的泥土只改变当前射线的用途，不能改掉背包下面的工具选择。
+    const bool bSoil = Modes.BagOpen() && EntryDrag().Pressed() && GH::Pack::Draggable(EntryDrag().Item);
+    const bool bBuildTarget = Modes.Building() && !bSoil;
+    if ((bBuildTarget || bShot) && !Camera.IsValid()) return ClearBuildPreview();
+    if (bBuildTarget && Construction.Draft().Frozen) return BuildTarget().PreviewStock(*Construction.Draft().Frozen);
     const auto Active = bSoil ? TOptional<ETool>(ETool::Fill) : TerrainTool(Walker->HeldItem());
-    if (!bBuilding && !bShot && !Active) return ClearBuildPreview();
+    if (!bBuildTarget && !bShot && !Active) return ClearBuildPreview();
     // 从世界开始的拖选可跨过工具栏。悬停按钮时不在按钮后取新目标。
-    if (!IsMouseLook() && !bPulling && !StrokeStart && !IsWorldPoint(Position))
+    if (!IsMouseLook() && !EntryDrag().Pulling() && !Construction.Draft().Stroke && !IsWorldPoint(Position))
     {
-        if (bBuilding && ActionMode == EGHBuildAction::Place && SurfacePoint && !Start)
-            Position = *SurfacePoint;
+        if (bBuildTarget && Modes.Action() == EGHBuildAction::Place && LastBuildPoint && !Start)
+            Position = *LastBuildPoint;
         else return ClearBuildPreview();
     }
-    if (bBuilding && ActionMode == EGHBuildAction::Place && !bPulling && !StrokeStart)
-        SurfacePoint = Position;
+    if (bBuildTarget && Modes.Action() == EGHBuildAction::Place && !EntryDrag().Pulling() && !Construction.Draft().Stroke)
+        LastBuildPoint = Position;
     if (CurrentDistance > NearCameraCm && bShot)
     {
         BrushHint = LOCTEXT("ReturnToShot","拉近镜头后射击");
         return ClearBuildPreview();
     }
     FVector Eye, Aim;
-    const bool bDrag = StrokeStart && GH::Building::FBuildGesture::Moved(PressPoint,Position,
+    const bool bDrag = Construction.Draft().Stroke && GH::Building::FBuildGesture::Moved(PressPoint,Position,
         GH::Debug::Read(Player->GetWorld(),EGHParam::BuildPixels),Preferences->Get(GH::Options::EId::Scale));
-    const bool bUsePin = bBuilding && !bPulling && !bDrag;
+    const bool bUsePin = bBuildTarget && !EntryDrag().Pulling() && !bDrag;
     if (!(bUsePin ? PlacementRay(Position,Eye,Aim) : AimRay(Position,Eye,Aim)))
     {
-        if (bBuilding) BrushHint = GH::Building::BuildText::Label(TEXT("请瞄准可见表面  ·  滚轮缩放"),
+        if (bBuildTarget) BrushHint = GH::Building::BuildText::Label(TEXT("请瞄准可见表面  ·  滚轮缩放"),
             TEXT("Aim at a visible surface  ·  Wheel to zoom"));
         return ClearBuildPreview();
     }
-    const auto& Anchor = StrokeStart;
-    if (Anchor) Aim = DragEndAim(*Anchor,Eye,Aim);
-    if (!bShot && !bBuilding)
-    {
-        AimTerrain(Eye,Aim,Position,Brushes[uint8(Active.GetValue())]);
-        return;
-    }
-    if (bShot || ActionMode == EGHBuildAction::Block) return AimBlock(Eye, Aim, Position, Start);
-    if (ActionMode == EGHBuildAction::Place)
-    {
-        using namespace GH::Building;
-        if (bDrag)
-        {
-            PreviewPoint = Position;
-            return AimBatch(Aim);
-        }
-        if (Anchor)
-        {
-            AimBuilding(Anchor->Eye, Anchor->Aim, PressPoint);
-            if (BuildPreview && !FPlacementSequence::SamePlacement(*Anchor, *BuildPreview))
-            {
-                BrushHint = BuildText::Reason(EPlacement::Stale);
-                ClearBuildPreview();
-            }
-            return;
-        }
-        return AimBuilding(Eye, Aim, Position, Start);
-    }
-    AimBuilding(Eye, Aim, Position, Start);
+    if (!bShot && !bBuildTarget)
+        return AimTerrain(Eye, Aim, Position, Brushes[uint8(Active.GetValue())]);
+    BuildTarget().Aim(Modes.Action(), Eye, Aim, Position, bDrag, bShot, Start);
 }
 
 GH::Planet::EBrushResult SGHPlanetView::TraceTerrain(FVector& Eye, FVector Aim,
@@ -171,7 +113,7 @@ GH::Planet::EBrushResult SGHPlanetView::TraceTerrain(FVector& Eye, FVector Aim,
     EBrushResult Result = EBrushResult::Miss;
     if (CameraRange <= NearCameraCm)
     {
-        Result = Walker->TraceBrush(Settings, Eye, Aim, Hit);
+        Result = Walker->TerrainTool().TraceBrush(Settings, Eye, Aim, Hit);
         if (Hit.bBlockingHit) return Result;
     }
 
@@ -181,7 +123,7 @@ GH::Planet::EBrushResult SGHPlanetView::TraceTerrain(FVector& Eye, FVector Aim,
     if (!Walker->GetWorld()->LineTraceSingleByChannel(Hit, Eye, Eye + Aim * Length, ECC_Visibility, Query)) return Result;
     if (FVector::DistSquared(Hit.ImpactPoint, Body) > FMath::Square(Settings.RangeCm)) return EBrushResult::TooFar;
     Eye = Hit.ImpactPoint - Aim * FMath::Min(double(Hit.Distance), FTerrainBrush::ProbeCm);
-    return Walker->TraceBrush(Settings, Eye, Aim, Hit);
+    return Walker->TerrainTool().TraceBrush(Settings, Eye, Aim, Hit);
 }
 
 void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTerrainBrush Settings)
@@ -222,8 +164,8 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
             return;
         }
         const auto* State = Walker->GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (!State || !State->IsBuildingReady()) { bCanBrush = false; return; }
-        BrushHit->BuildVersion = State->GetBuildRevision();
+        if (!State || !State->Structures().IsReady()) { bCanBrush = false; return; }
+        BrushHit->BuildVersion = State->Structures().Revision();
         if (auto* Group = Cast<AGHBuildingDebris>(Hit.GetActor()))
         {
             BrushHit->TargetPiece = Group->GetGroupId();
@@ -231,9 +173,9 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
             BrushHint = INVTEXT("切削建筑残件");
         }
         else if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
-            Box && State->GetHomePieces().IsValidIndex(Box->PieceIndex))
+            Box && State->Structures().Pieces().IsValidIndex(Box->PieceIndex))
         {
-            BrushHit->TargetPiece = State->GetHomePieces()[Box->PieceIndex].Id;
+            BrushHit->TargetPiece = State->Structures().Pieces()[Box->PieceIndex].Id;
             BrushHint = INVTEXT("局部拆除");
         }
         else bCanBrush = false;

@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHPartShape.h"
 #include "Misc/AutomationTest.h"
+#include "Tests/GHSupportTest.h"
 #include "UObject/UObjectGlobals.h"
 #include <limits>
 
@@ -31,9 +32,13 @@ bool FGHImpactTest::RunTest(const FString&)
         Part.Body = NewObject<UGHBuildingBox>();
         return Part;
     };
-    const TArray<FPiece> House{Make(10,EGHShape::Rod4,0,10,2,0), Make(20,EGHShape::Rod1,-40,70,0,10),
-        Make(30,EGHShape::Rod1,40,70,0,10), Make(40,EGHShape::Rod2,0,130,2,20,30),
+    // 底杆与屋顶均为偶数格，横移半格使柱端对准两根横梁的格心。
+    const TArray<FPiece> House{Make(10,EGHShape::Rod4,10,10,2,0), Make(20,EGHShape::Rod1,-40,70,0,10),
+        Make(30,EGHShape::Rod1,40,70,0,10), Make(40,EGHShape::Rod2,10,130,2,20,30),
         Make(50,EGHShape::Rod1,-160,70,0,10)};
+    if (!TestTrue(TEXT("撞击前双柱均有真实的上下接面"),
+        House[0].Supports(House[1]) && House[0].Supports(House[2]) &&
+        House[1].Supports(House[3]) && House[2].Supports(House[3]))) return false;
     constexpr double Speed = 350.;
     const double Limit = House[1].MassKg() * Speed;
     const FVector Exact(Limit,0,0), Largest(0,0,-2 * Limit);

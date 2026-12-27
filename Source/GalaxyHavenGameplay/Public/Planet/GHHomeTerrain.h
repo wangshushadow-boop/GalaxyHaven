@@ -7,6 +7,7 @@
 class FastNoiseLite;
 struct FHitResult;
 class AGHFallenRock;
+class UGHHomeState;
 class FGHSupportTest;
 
 namespace GH::Planet
@@ -73,6 +74,9 @@ namespace GH::Planet
         TArray<FIntVector> Cells;
         FIntVector Origin;
 
+        // 局部命中点和半径使用厘米。成功但没有剩余碎块表示整块被钻掉。
+        bool PlanChip(FVector LocalPoint, double Radius, TArray<TSharedRef<FFallenRock>>& Parts) const;
+
     private:
         friend class ::AGHFallenRock;
         mutable TOptional<FTransform> Pose;
@@ -98,6 +102,7 @@ namespace GH::Planet
         double Radius() const { return RadiusM; }
         static constexpr double MaxRelief = 16.0;
         static constexpr int32 ChunkSize = 24;
+        static bool IntersectsChunk(FVector Center, FIntVector Key, const FBox& WorldBounds);
         static constexpr double TunnelLength = Defaults::TerrainDepth;
         TArray<FIntVector> Chunks() const;
         const TArray<TSharedRef<const FFallenRock>>& Rocks() const { return Fallen; }
@@ -112,7 +117,7 @@ namespace GH::Planet
         TArray<FIntVector> MarkChunks(const TSet<FIntVector>& Points);
         void Collapse(const TArray<FIntVector>& Cut, double StrengthPa = FTerrainBrush::DefaultStrengthPa);
         friend class ::FGHSupportTest;
-        friend class ::AGHFallenRock;
+        friend class ::UGHHomeState;
         TArray<TSharedRef<const FFallenRock>> Fallen;
         double NoiseAt(FVector P, double Scale) const;
         double NaturalDensity(FVector P) const;

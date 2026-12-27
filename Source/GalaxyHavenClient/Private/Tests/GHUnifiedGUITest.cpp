@@ -1,4 +1,5 @@
 #include "Tests/GHStockUITest.h"
+#include "Building/GHBuildGesture.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Building/SGHBlueprintPanel.h"
@@ -45,11 +46,11 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
     const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
     const auto View = PlanetView();
     if (!View || !View->bWalking || !View->Hotbar || !Pawn || !Pawn->GetPlayerState() || !Bag ||
-        !Bag->GetSnapshot().Revision || !State || !State->IsBuildingReady() ||
+        !Bag->GetSnapshot().Revision || !State || !State->Structures().IsReady() ||
         !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
     const auto& Stock = Bag->GetSnapshot();
-    const auto& Parts = State->GetHomePieces();
-    const auto Rev = State->GetBuildRevision();
+    const auto& Parts = State->Structures().Pieces();
+    const auto Rev = State->Structures().Revision();
     const bool bHouse = Case == TEXT("StockHouse");
     const bool bGUI = Case == TEXT("UnifiedGUI");
     const bool bBar = Case == TEXT("Hotbar");
@@ -138,7 +139,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         Key(EKeys::B);
         return Advance(4);
     case 4:
-        if (!View->Blueprints->Browsing() || View->bBagOpen || View->bCampOpen ||
+        if (!View->Blueprints->Browsing() || View->Modes.BagOpen() || View->Modes.CampOpen() ||
             !FindWidget(View->Blueprints.ToSharedRef(),"StockMaterial1")) return Fail(TEXT("B 未打开方材页"));
         Capture(TEXT("stock"));
         return Advance(5);
@@ -150,16 +151,16 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         Key(EKeys::Tab);
         return Advance(7);
     case 7:
-        if (!View->bBagOpen || View->BlueprintActive() || FindWidget(View.ToSharedRef(),"BagTab4"))
+        if (!View->Modes.BagOpen() || View->BlueprintActive() || FindWidget(View.ToSharedRef(),"BagTab4"))
             return Fail(TEXT("背包与建造目录未分离"));
         Key(EKeys::I);
-        if (View->bBagOpen) return Fail(TEXT("I 未关闭背包"));
+        if (View->Modes.BagOpen()) return Fail(TEXT("I 未关闭背包"));
         if (bPack)
         {
             Key(EKeys::J);
-            if (!View->bCampOpen) return Fail(TEXT("未打开营地"));
+            if (!View->Modes.CampOpen()) return Fail(TEXT("未打开营地"));
             Key(EKeys::Escape);
-            if (View->bCampOpen || Rev || Available != StockBefore) return Fail(TEXT("关闭面板时发生了施工"));
+            if (View->Modes.CampOpen() || Rev || Available != StockBefore) return Fail(TEXT("关闭面板时发生了施工"));
             Key(EKeys::Tab);
             return Advance(70);
         }
@@ -177,11 +178,11 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         if (WindowBox->GetCachedGeometry().IsUnderLocation(B)) return Fail(TEXT("未找到背包外的拖放目标"));
         Move(A,false);
         Press(A,true);
-        if (!View->PressedEntry || *View->PressedEntry != GH::Pack::EEntry::Wood) return Fail(TEXT("未按住原料"));
+        if (!View->EntryDrag().Pressed() || View->EntryDrag().Item != GH::Pack::EEntry::Wood) return Fail(TEXT("未按住原料"));
         Move(B,true);
-        if (View->bPulling || View->BuildPreview) return Fail(TEXT("拖原料直接生成施工预览"));
+        if (View->EntryDrag().Pulling() || View->Construction.Shown()) return Fail(TEXT("拖原料直接生成施工预览"));
         Press(B,false);
-        if (View->PressedEntry || View->Placements.Pending() || View->bBuilding || Rev || StockBefore != Available)
+        if (View->EntryDrag().Pressed() || View->Placements.Pending() || View->Modes.Building() || Rev || StockBefore != Available)
             return Fail(TEXT("拖原料触发误施工"));
         return Advance(71);
     }
@@ -192,7 +193,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         Press(A,true);
         Move(B,true);
         Press(B,false);
-        if (View->Hotbar->Get(8).Item != GH::Pack::EEntry::Fill || !View->bBagOpen || Rev || StockBefore != Available)
+        if (View->Hotbar->Model().Get(8).Item != GH::Pack::EEntry::Fill || !View->Modes.BagOpen() || Rev || StockBefore != Available)
             return Fail(TEXT("工具快捷格绑定失败"));
         Key(EKeys::I);
         return Advance(21);
@@ -211,7 +212,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
             return Advance(82);
         }
         if (!ClickButton("BuildLength20")) return Fail(TEXT("方材选择失败"));
-        if (!View->bBuilding || View->PartSpec.Shape != EGHShape::Cube || View->BlueprintActive())
+        if (!View->Modes.Building() || View->Construction.Part().Shape != EGHShape::Cube || View->BlueprintActive())
             return Fail(TEXT("选择方材后未回到场景"));
         return Advance(9);
     case 82:
@@ -221,46 +222,46 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         Press(A,true);
         Move(B,true);
         Press(B,false);
-        if (View->Hotbar->Get(7) != GH::Pack::FBinding::Stock(1,Player == 1 ? EGHShape::Rod1 : EGHShape::Rod4))
+        if (View->Hotbar->Model().Get(7) != GH::Pack::FBinding::Stock(1,Player == 1 ? EGHShape::Rod1 : EGHShape::Rod4))
             return Fail(TEXT("拖动到第八格未保留材质和规格"));
         Key(EKeys::B);
         Key(EKeys::Eight);
-        if (!View->bBuilding || View->PartSpec != View->Hotbar->Get(7).Spec || Rev || Available != StockBefore)
+        if (!View->Modes.Building() || View->Construction.Part() != View->Hotbar->Model().Get(7).Spec || Rev || Available != StockBefore)
             return Fail(TEXT("按 8 未仅切换到相应方材"));
         UE_LOG(LogTemp,Display,TEXT("NetworkHotbar OK slot8=%s"),Player == 1 ? TEXT("Rod1") : TEXT("Rod4"));
         return true;
     case 9:
-        if (!View->Placement.bShowTools)
+        if (!View->Construction.Alignment.Expanded())
         {
             if (!ClickButton("BuildTools")) return Fail(TEXT("无法展开建造工具"));
             return Advance(9);
         }
         if (bGUI)
         {
-            if (!ClickButton("BuildSpan") || View->Placement.Pattern != EGHBuildPattern::Span)
+            if (!ClickButton("BuildSpan") || View->Construction.Alignment.Mode() != EGHBuildPattern::Span)
                 return Fail(TEXT("两点搭接入口不可用"));
             return Advance(30);
         }
         if (bBatch)
         {
-            if (!ClickButton("BuildVolume") || View->Placement.Pattern != EGHBuildPattern::Volume)
+            if (!ClickButton("BuildVolume") || View->Construction.Alignment.Mode() != EGHBuildPattern::Volume)
                 return Fail(TEXT("立体拖建入口不可用"));
             return Advance(10);
         }
         return Advance(36);
     case 30:
-        if (!ClickButton("BuildFree") || !View->Placement.Free()) return Fail(TEXT("关闭吸附失败"));
+        if (!ClickButton("BuildFree") || !View->Construction.Alignment.Free()) return Fail(TEXT("关闭吸附失败"));
         Key(EKeys::LeftAlt);
-        if (View->Placement.Free()) return Fail(TEXT("重置吸附失败"));
-        if (!ClickButton("BuildPlane") || View->Placement.Pattern != EGHBuildPattern::Plane)
+        if (View->Construction.Alignment.Free()) return Fail(TEXT("重置吸附失败"));
+        if (!ClickButton("BuildPlane") || View->Construction.Alignment.Mode() != EGHBuildPattern::Plane)
             return Fail(TEXT("切回面拖建失败"));
         return Advance(31);
     case 31:
-        if (!ClickButton("BuildTrim") || View->ActionMode != EGHBuildAction::Shorten)
+        if (!ClickButton("BuildTrim") || View->Modes.Action() != EGHBuildAction::Shorten)
             return Fail(TEXT("截短入口不可用"));
         return Advance(32);
     case 32:
-        if (!ClickButton("BuildRemove") || View->ActionMode != EGHBuildAction::Dismantle)
+        if (!ClickButton("BuildRemove") || View->Modes.Action() != EGHBuildAction::Dismantle)
             return Fail(TEXT("拆除入口不可用"));
         if (Rev || Available != StockBefore || View->Placements.Pending()) return Fail(TEXT("切换工具发生误操作"));
         if (!ClickButton("ChooseBuildItem")) return Fail(TEXT("无法从拆除切换至选材"));
@@ -268,28 +269,28 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
     case 33:
         if (!ClickButton("StockMaterial1")) return Fail(TEXT("无法选取木材"));
         Key(EKeys::B);
-        if (!View->bBuilding || View->ActionMode != EGHBuildAction::Place || View->BlueprintActive())
+        if (!View->Modes.Building() || View->Modes.Action() != EGHBuildAction::Place || View->BlueprintActive())
             return Fail(TEXT("无法结束拆除并重新选材"));
         return Advance(36);
     case 34:
-        if (!View->Construction.Frozen || View->Placements.Pending() || Rev || StockBefore != Available)
+        if (!View->Construction.Draft().Frozen || View->Placements.Pending() || Rev || StockBefore != Available)
             return Fail(TEXT("立体底面未锁定或提前扣费"));
-        if (!ClickButton("LayersPlus") || View->Placement.Layers != 2) return Fail(TEXT("无法将底面加至两层"));
+        if (!ClickButton("LayersPlus") || View->Construction.Alignment.LayerCount() != 2) return Fail(TEXT("无法将底面加至两层"));
         return Advance(35);
     case 35:
-        if (!View->BuildPreview || View->BuildPreview->Layers != 2 || View->Placements.Pending() || Rev)
+        if (!View->Construction.Shown() || View->Construction.Shown()->Layers != 2 || View->Placements.Pending() || Rev)
             return Fail(TEXT("加层后未重新报价"));
         Key(EKeys::Escape);
-        if (View->Construction.Frozen || !View->bBuilding || Available != StockBefore)
+        if (View->Construction.Draft().Frozen || !View->Modes.Building() || Available != StockBefore)
             return Fail(TEXT("取消立体拖建时误退出或误扣库存"));
         return Advance(36);
     case 36:
-        if (!View->Placement.bShowTools)
+        if (!View->Construction.Alignment.Expanded())
         {
             if (!ClickButton("BuildTools")) return Fail(TEXT("无法展开建造工具"));
             return Advance(36);
         }
-        if (!ClickButton("BuildLine") || View->Placement.Pattern != EGHBuildPattern::Line)
+        if (!ClickButton("BuildLine") || View->Construction.Alignment.Mode() != EGHBuildPattern::Line)
             return Fail(TEXT("线形控制无法点击"));
         return Advance(10);
     case 10:
@@ -303,24 +304,24 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
             A = Geo.LocalToAbsolute(Size*FVector2D(X,.28+I*.016));
             if (!View->IsWorldPoint(A)) continue;
             Move(A,false);
-            View->AimBrush(A,false);
-            if (!View->BuildPreview) continue;
+            View->AimBrush(A);
+            if (!View->Construction.Shown()) continue;
             B = A;
             Qty = 1;
             if (bBatch || bHouse)
             {
-                const auto StartIntent = *View->BuildPreview;
+                const auto StartIntent = *View->Construction.Shown();
                 for (double D : {.05,-.05,.09,-.09,.13,-.13,.17,-.17})
                 {
                     const auto End = A+FVector2D(Size.X*D,0);
                     FVector Eye,Aim;
                     if (!View->IsWorldPoint(End) || !View->AimRay(End,Eye,Aim)) continue;
                     auto Input = StartIntent;
-                    Input.Pattern = View->Placement.Pattern;
-                    Input.EndAim = View->DragEndAim(Input,Eye,Aim);
+                    Input.Pattern = View->Construction.Alignment.Mode();
+                    Input.EndAim = GH::Building::FBuildGesture::DragEndAim(*View->Walker.Get(),Input,Eye,Aim);
                     FConstructionPlan Plan;
                     FGHBuildRequest Actual;
-                    if (Pawn->PreviewStock(Input,Plan,Actual) == EPlacement::Ready && Plan.Added.Num()>1)
+                    if (Pawn->Construction().PreviewStock(Input,Plan,Actual) == EPlacement::Ready && Plan.Added.Num()>1)
                     {
                         B = End;
                         Qty = Plan.Added.Num();
@@ -336,12 +337,12 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
     }
     case 11:
         Move(A,false);
-        View->AimBrush(A,false);
+        View->AimBrush(A);
         Press(A,true);
-        if (!View->StrokeStart) return Fail(TEXT("左键未锁定起点"));
+        if (!View->Construction.Draft().Stroke) return Fail(TEXT("左键未锁定起点"));
         if (Qty > 1) Move(B,true);
-        View->AimBrush(B,false);
-        if (!View->BuildPreview) return Fail(TEXT("拖动没有有效预览"));
+        View->AimBrush(B);
+        if (!View->Construction.Shown()) return Fail(TEXT("拖动没有有效预览"));
         if (bContinue && !Revision)
         {
             if (Rev || Available != StockBefore) return Fail(TEXT("按下即误提交"));
@@ -349,27 +350,27 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         }
         return Advance(13);
     case 12:
-        if (Rev || Available != StockBefore || !View->StrokeStart) return Fail(TEXT("按住时发生自动施工"));
+        if (Rev || Available != StockBefore || !View->Construction.Draft().Stroke) return Fail(TEXT("按住时发生自动施工"));
         return Advance(13);
     case 13:
         Move(B,true);
-        View->AimBrush(B,false);
+        View->AimBrush(B);
         Press(B,false);
-        if (bBatch && View->Placement.Pattern == EGHBuildPattern::Volume) return Advance(34);
+        if (bBatch && View->Construction.Alignment.Mode() == EGHBuildPattern::Volume) return Advance(34);
         Paid += Qty;
         ++Revision;
         return Advance(14);
     case 14:
         if (View->Placements.Pending() || Rev < Revision) return false;
         if (Rev != Revision || Available != StockBefore-Paid || Parts.Num() != Existing+Paid ||
-            Pawn->GetBuildReply().Result != EPlacement::Ready) return Fail(TEXT("放置与方材扣费未同步"));
+            Pawn->Construction().GetBuildReply().Result != EPlacement::Ready) return Fail(TEXT("放置与方材扣费未同步"));
         if (bContinue && Revision == 1) return Advance(10);
         return Advance(20);
     case 20:
         if (!Rev || Parts.IsEmpty() || (bHouse && Rev<2)) return false;
         if (bHouse && (Rev!=2 || Paid<2 || StockBefore-Paid != Available || Parts.Num()<=Paid))
             return Fail(TEXT("两人未分别完成拖建，或对方施工错误扣费"));
-        if (bObserver && (Available != StockBefore || Pawn->GetBuildReply().Operation)) return Fail(TEXT("观察端被扣费"));
+        if (bObserver && (Available != StockBefore || Pawn->Construction().GetBuildReply().Operation)) return Fail(TEXT("观察端被扣费"));
         for (const auto& Part : Parts)
             if (!Part.Fixed() || Part.Kind != EPart::Module || Part.Spec.Shape != EGHShape::Cube || !Part.Body.IsValid())
                 return Fail(TEXT("复制的方材规格或碰撞错误"));
@@ -425,7 +426,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         Slate.ProcessKeyCharEvent(FCharacterEvent(TEXT('j'),{},0u,false));
         Key(EKeys::Eight);
         Slate.ProcessKeyCharEvent(FCharacterEvent(TEXT('8'),{},0u,false));
-        if (!Name->GetText().ToString().Contains(TEXT("bj8")) || !View->Blueprints->Typing() || View->bCampOpen || View->bBagOpen)
+        if (!Name->GetText().ToString().Contains(TEXT("bj8")) || !View->Blueprints->Typing() || View->Modes.PanelOpen())
             return Fail(TEXT("名称中的按键穿透到建造、营地或快捷格"));
         return Advance(46);
     }
@@ -442,7 +443,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         Press(A,true);
         Move(B,true);
         Press(B,false);
-        const auto Choice = View->Hotbar->Get(7);
+        const auto Choice = View->Hotbar->Model().Get(7);
         FBlueprintEntry Loaded;
         if (!Choice.IsDesign() || !FBlueprintLibrary().Read(Choice.Design,Choice.Revision,Choice.Digest,Loaded) ||
             Loaded.Design.Parts.Num()!=1 || !Loaded.Name.Contains(TEXT("bj8")))

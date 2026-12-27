@@ -132,7 +132,7 @@ FReply SGHPlanetView::ToggleLanding()
             return FReply::Handled();
         }
     }
-    ClearWalkInput();
+    InterruptInput(GH::Planet::EInputLoss::SwitchMode);
     bWalking = !bWalking;
     Walker->GetMesh()->SetHiddenInGame(false,true);
     if (!bWalking)
@@ -144,7 +144,7 @@ FReply SGHPlanetView::ToggleLanding()
         Altitude = 265;
     }
     UpdateCamera();
-    return MouseLook(bWalking && !Preferences->On(Setting::Cursor));
+    return SetViewCapture(bWalking && !Preferences->On(Setting::Cursor));
 }
 
 void SGHPlanetView::StartBuildCamera()
@@ -159,8 +159,8 @@ void SGHPlanetView::StartBuildCamera()
 void SGHPlanetView::PanBuildCamera(FVector2D Delta)
 {
     if (!BuildCamera.Active() || !Camera.IsValid()) return;
-    const double Depth = Construction.Focus ?
-        (Construction.Focus->Point - Camera->GetActorLocation()).Dot(Camera->GetActorForwardVector()) : DefaultDistance;
+    const double Depth = BuildFocus.Target() ?
+        (BuildFocus.Target()->Point - Camera->GetActorLocation()).Dot(Camera->GetActorForwardVector()) : DefaultDistance;
     const double Fov = Camera->GetCameraComponent()->FieldOfView;
     const double Width = FMath::Max(1., double(GetTickSpaceGeometry().GetAbsoluteSize().X));
     const double PerPixel = 2. * FMath::Max(20.,Depth) * FMath::Tan(FMath::DegreesToRadians(Fov*.5)) / Width;
@@ -169,7 +169,7 @@ void SGHPlanetView::PanBuildCamera(FVector2D Delta)
 
 FVector SGHPlanetView::BuildCameraPosition(double DeltaSeconds, FVector Up, const FQuat& Look)
 {
-    const auto Area = Walker->GetBuildArea();
+    const auto Area = Walker->Construction().GetBuildArea();
     const FVector Eye = Camera->GetActorLocation();
     const FVector Current = Area.Clamp(Eye);
     // 缩小施工范围或从远景进入时，从球心探到新边界，防止直接把眼位放进山体。
@@ -226,14 +226,14 @@ FReply SGHPlanetView::ZoomCamera(double Delta)
     {
         const FVector Eye = Camera->GetActorLocation();
         const FVector Forward = Camera->GetActorForwardVector();
-        const FVector ToPoint = Construction.Focus ? Construction.Focus->Point - Eye - BuildCamera.ZoomTravel : FVector::ZeroVector;
+        const FVector ToPoint = BuildFocus.Target() ? BuildFocus.Target()->Point - Eye - BuildCamera.ZoomTravel : FVector::ZeroVector;
         if (IsBuildFlying() || ToPoint.Dot(Forward) <= 0.)
             BuildCamera.PendingMove += Forward * (DefaultDistance * (1. - Scale));
         else
         {
             const double Distance = ToPoint.Size();
-            const FVector Goal = Construction.Focus->Point - ToPoint.GetSafeNormal() * FMath::Max(20.,Distance * Scale);
-            BuildCamera.ZoomTravel = Walker->GetBuildArea().Clamp(Goal) - Eye;
+            const FVector Goal = BuildFocus.Target()->Point - ToPoint.GetSafeNormal() * FMath::Max(20.,Distance * Scale);
+            BuildCamera.ZoomTravel = Walker->Construction().GetBuildArea().Clamp(Goal) - Eye;
         }
     }
     else if (bWalking)
@@ -260,7 +260,7 @@ void SGHPlanetView::RotateView(FVector2D Delta)
         Direction = Direction.RotateAngleAxis(FMath::RadiansToDegrees(Delta.X * .006 * Sensitivity), Up);
     // 施工时远处的落点对俯角更敏感，浅俯角放慢微调，近处加快向前推的响应。
     double PitchScale = Preferences->Get(Setting::Vertical);
-    if (!BuildCamera.Active() && IsMouseLook() && (bBuilding || HasTerrainTool()) && CurrentDistance <= NearCameraCm)
+    if (!BuildCamera.Active() && IsMouseLook() && (Modes.Building() || HasTerrainTool()) && CurrentDistance <= NearCameraCm)
     {
         const double Down = -Elevation;
         const double Fine = FMath::SmoothStep(0.,7.,Down) * (1. - FMath::SmoothStep(10.,21.,Down));
@@ -336,7 +336,7 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
     const FQuat Look = Frame * FRotator(Elevation,0,0).Quaternion();
     // 施工机位只随环视生效，退出后恢复普通机位，仍可用鼠标选点。
     double Lift = 0.;
-    if (UsesLookCamera() && (bBuilding || HasTerrainTool()))
+    if (UsesLookCamera() && (Modes.Building() || HasTerrainTool()))
     {
         // 常用俯角下维持稳定的等效肩高，避免抬头时相机同时下沉、落点在坡上几乎不动。
         // 沿镜头上方偏移，贴身、仰视和俯视脚下时平滑收回。
@@ -351,7 +351,7 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
     if (bWork)
     {
         // 刚进入施工、还未接管自由相机时，跟随机位也不能越过施工边界。
-        const auto Area = Walker->GetBuildArea();
+        const auto Area = Walker->Construction().GetBuildArea();
         Desired = Area.Clamp(Desired);
         if (!Area.Contains(Origin)) Origin = Area.Center;
     }
@@ -370,9 +370,9 @@ void SGHPlanetView::FollowCharacter(double DeltaSeconds)
     const FVector CameraPoint = FMath::Lerp(Origin,Desired,ArmFraction);
     // 每次实际开枪就抬镜，包括未命中。只偏转本帧视线，不累加到鼠标俯仰或相机臂。
     double Kick = 0.;
-    if (IsMouseLook() && HasKeyboardFocus() && !bBuilding)
+    if (IsMouseLook() && HasKeyboardFocus() && !Modes.Building())
     {
-        Kick = GH::Planet::GunRecoil(Walker->Hands()).CameraDeg * (1. - .35*AimAlpha) * Preferences->Get(Setting::Shake);
+        Kick = GH::Planet::GunRecoil(*Walker).CameraDeg * (1. - .35*AimAlpha) * Preferences->Get(Setting::Shake);
         if (Kick > 0.)
             if (const auto* FX = Walker->GetWorld()->GetSubsystem<UGHImpactRouter>()) Kick *= FX->ComfortScale();
     }

@@ -3,6 +3,7 @@
 #include "Debug/GHDebug.h"
 #include "Engine/HitResult.h"
 #include "Engine/World.h"
+#include <gametools/voxel/components.hpp>
 
 THIRD_PARTY_INCLUDES_START
 #include <FastNoiseLite.h>
@@ -10,6 +11,57 @@ THIRD_PARTY_INCLUDES_END
 
 namespace GH::Planet
 {
+    bool FFallenRock::PlanChip(FVector LocalPoint, double Radius, TArray<TSharedRef<FFallenRock>>& Parts) const
+    {
+        if (LocalPoint.ContainsNaN() || !FMath::IsFinite(Radius) || Radius <= 0.) return false;
+        namespace V = gametools::voxel;
+        // 整块最多 6³ 格。命中按一米立方体判断，连通性使用完整的剩余形状。
+        constexpr int32 Volume = Side * Side * Side;
+        V::MaterialId Remaining[Volume]{};
+        const auto Index = [](FIntVector P) { return P.X + Side * (P.Y + Side * P.Z); };
+        bool bCut = false;
+        for (const auto& Cell : Cells)
+        {
+            const FIntVector P = Cell - Origin;
+            if (P.GetMin() < 0 || P.GetMax() >= Side) return false;
+            const auto Box = FBox::BuildAABB(FVector(P) * 100., FVector(50.));
+            if (Box.ComputeSquaredDistanceToPoint(LocalPoint) <= Radius * Radius) bCut = true;
+            else Remaining[Index(P)] = 1;
+        }
+        if (!bCut) return false;
+
+        const auto Groups = V::label_components({{}, {Side, Side, Side}}, Remaining, V::RegionCoverage::Complete);
+        if (Groups.status != V::ComponentStatus::Success) return false;
+
+        // 标签按线性下标编号，碎块仍按原数组中首个存活格的顺序生成。
+        FFallenRock* ByLabel[Volume + 1]{};
+        Parts.Reserve(int32(Groups.sizes.size()));
+        for (const auto& Cell : Cells)
+        {
+            const auto Label = Groups.labels[Index(Cell - Origin)];
+            if (!Label) continue;
+            auto*& Part = ByLabel[Label];
+            if (!Part)
+            {
+                Part = &Parts.Add_GetRef(MakeShared<FFallenRock>()).Get();
+                Part->Cells.Reserve(int32(Groups.sizes[Label - 1]));
+                Part->Origin = Cell;
+            }
+            Part->Cells.Add(Cell);
+            Part->Origin = Part->Origin.ComponentMin(Cell);
+        }
+        return true;
+    }
+
+    bool FHomeTerrain::IntersectsChunk(FVector Center, FIntVector Key, const FBox& WorldBounds)
+    {
+        if (!WorldBounds.IsValid || WorldBounds.ContainsNaN() || Center.ContainsNaN() ||
+            WorldBounds.GetSize().GetMin() < 0.) return false;
+        constexpr double Size = ChunkSize * 100.;
+        const FVector Min = Center + FVector(Key)*Size;
+        return WorldBounds.Intersect(FBox(Min,Min+FVector(Size)));
+    }
+
     void FTerrainBrush::Tune(const UWorld* World)
     {
         const auto* Store = World ? World->GetSubsystem<UGHDebugTuning>() : nullptr;

@@ -20,7 +20,7 @@ void AGHInventoryGameMode::HandleStartingNewPlayer_Implementation(APlayerControl
     // 等待两端的地表碰撞就绪，避免先生成一个悬空的默认角色。
     if (GetNetMode() == NM_DedicatedServer)
     {
-        if (auto* State = GetGameState<AGHGalaxyGameState>()) State->OpenHome();
+        if (auto* State = GetGameState<AGHGalaxyGameState>()) State->Home().Open();
         return;
     }
     Super::HandleStartingNewPlayer_Implementation(NewPlayer);
@@ -52,16 +52,16 @@ void AGHInventoryPlayerController::WaitForSurface(AGameStateBase* GameState)
     auto* State = Cast<AGHGalaxyGameState>(GameState);
     if (!State) return;
     ConfirmSurface();
-    if (!bConfirmed) State->OnHomeGenerationFinished.AddUObject(this, &ThisClass::ConfirmSurface);
+    if (!bConfirmed) State->Home().OnGenerated.AddUObject(this, &ThisClass::ConfirmSurface);
 }
 
 void AGHInventoryPlayerController::ConfirmSurface()
 {
     if (bConfirmed) return;
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* Scene = State ? State->GetHomeScene() : nullptr;
+    auto* Scene = State ? State->Home().Scene() : nullptr;
     if (!Scene || !Scene->IsReady()) return;
-    State->OnHomeGenerationFinished.RemoveAll(this);
+    State->Home().OnGenerated.RemoveAll(this);
     bConfirmed = true;
     const auto& Chart = State->GetChart();
     ServerSurfaceReady(Chart.GeneratorVersion, Chart.TerrainSeed, Scene->GetSurfaceCRC());
@@ -72,21 +72,21 @@ void AGHInventoryPlayerController::ServerSurfaceReady_Implementation(int32 Versi
     if (bRequestedLanding || GetPawn()) return;
     bRequestedLanding = true;
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* Scene = State ? State->GetHomeScene() : nullptr;
+    auto* Scene = State ? State->Home().Scene() : nullptr;
     if (!Scene || Version != State->GetChart().GeneratorVersion || Seed != State->GetChart().TerrainSeed)
     {
         ClientLandingFailed(NSLOCTEXT("GHPlanet", "WrongPlanet", "星球参数不匹配，请重新连接。"));
         return;
     }
-    if (Scene->IsLoading()) State->OnHomeGenerationFinished.AddUObject(this, &ThisClass::FinishLanding, CRC);
+    if (Scene->IsLoading()) State->Home().OnGenerated.AddUObject(this, &ThisClass::FinishLanding, CRC);
     else FinishLanding(CRC);
 }
 
 void AGHInventoryPlayerController::FinishLanding(uint32 CRC)
 {
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (State) State->OnHomeGenerationFinished.RemoveAll(this);
-    auto* Scene = State ? State->GetHomeScene() : nullptr;
+    if (State) State->Home().OnGenerated.RemoveAll(this);
+    auto* Scene = State ? State->Home().Scene() : nullptr;
     const bool bReady = Scene && Scene->IsReady();
     const uint32 ServerCRC = Scene ? Scene->GetSurfaceCRC() : 0;
     if (!bReady || ServerCRC != CRC)
@@ -107,12 +107,12 @@ void AGHInventoryPlayerController::BeginBuildingSync()
 void AGHInventoryPlayerController::LandOnSurface()
 {
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* Scene = State ? State->GetHomeScene() : nullptr;
+    auto* Scene = State ? State->Home().Scene() : nullptr;
     if (!Scene || !Scene->Land(*this))
         ClientLandingFailed(NSLOCTEXT("GHPlanet", "Landing", "服务端未找到安全落点。"));
 }
 
 void AGHInventoryPlayerController::ClientLandingFailed_Implementation(const FText& Reason)
 {
-    if (auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>()) State->HomeError = Reason;
+    if (auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>()) State->Home().Fail(Reason);
 }

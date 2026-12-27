@@ -28,12 +28,9 @@ protected:
     friend class AGHPlanetCharacter;
     friend class AGHArrow;
     virtual void ApplyRangedReaction(FVector Direction, uint8 Tier) PURE_VIRTUAL(AGHBeast::ApplyRangedReaction, );
-    virtual void HitByArrow(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit)
-    {
-        HitBy(Character,Hit);
-    }
-    virtual void HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit)
-        PURE_VIRTUAL(AGHBeast::HitBy, );
+    static bool IsRanged(EGHImpactSource Source);
+    virtual void ApplyHit(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit,
+        EGHImpactSource Source) PURE_VIRTUAL(AGHBeast::ApplyHit, );
     UPROPERTY(Replicated) int32 HitPoints = 0;
     UPROPERTY(Replicated) int32 Generation = 1;
 

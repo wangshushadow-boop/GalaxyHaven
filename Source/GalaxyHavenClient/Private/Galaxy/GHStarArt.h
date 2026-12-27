@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Galaxy/GHGalaxyGameState.h"
+#include "Galaxy/GHGalaxyChart.h"
 #include "Engine/Texture2D.h"
 #include "Styling/SlateBrush.h"
 #include "UObject/StrongObjectPtr.h"

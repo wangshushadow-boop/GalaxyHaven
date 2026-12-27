@@ -1,12 +1,11 @@
 #include "Building/GHBuildingLoad.h"
 #include "Building/GHBuildingGrid.h"
 #include "Algo/BinarySearch.h"
-#include "Algo/Unique.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHModulePlacement.h"
 #include "Building/GHSupportIndex.h"
 #include "Building/GHBlockMaterial.h"
-#include "Galaxy/GHGalaxyGameState.h"
+#include "Building/GHBuildingState.h"
 #include "Containers/LruCache.h"
 #include <gametools/destruction/collapse.hpp>
 
@@ -15,7 +14,7 @@ namespace GH::Building
     const FBuildingGrid* Load::GridFor(const TArray<FPiece>& Parts, FLoadRules Rules)
     {
         const auto* State = IsInGameThread() ? Rules.State.Get() : nullptr;
-        return State && &State->GetHomePieces() == &Parts ? State->GetBuildingGrid() : nullptr;
+        return State && &State->Pieces() == &Parts ? State->Grid() : nullptr;
     }
 
     void Load::Include(TSet<int32>& Roots, const FPiece& Changed, const TArray<FPiece>& Parts)
@@ -71,11 +70,6 @@ namespace GH::Building
         }
     }
 
-    double FPiece::MassKg() const
-    {
-        return Module::Mass(*this);
-    }
-
     bool FPiece::Supports(const FPiece& Upper) const
     {
         return Id != Upper.Id && Fixed() && Upper.Fixed() && Module::Supports(*this,Upper);
@@ -118,17 +112,19 @@ namespace GH::Building
         namespace D = gametools::destruction;
         static double JointLimit(const FPiece& P, const FPiece& Q)
         {
-            Module::FContactPatches Faces;
-            Module::ContactFaces(Q,P,Faces);
-            if (Faces.IsEmpty()) return -1.;
+            Module::FContactGroups Groups;
+            Module::ContactGroups(Q,P,Groups);
             // 一个连续面上的多个格点只计一次。先按实面分配接头强度，再按水平力臂限弯矩。
             double Area = 0.;
             FVector Contact = FVector::ZeroVector;
-            for (const auto& Face : Faces)
+            for (const auto& Group : Groups)
+            for (const auto& Face : Group)
             {
+                if (Face.bBroken) continue;
                 Area += Face.Area;
                 Contact += Face.Center*Face.Area;
             }
+            if (Area <= 0.) return -1.;
             Contact /= Area;
             const auto Arm = [&](const FPiece& Member)
             {
@@ -151,13 +147,12 @@ namespace GH::Building
             std::vector<D::EdgeCapacity> Strength;
             std::vector<D::NodeLoad> Weights;
 
-            bool Build(TConstArrayView<FPiece> Parts, const TArray<int32>* Members, FLoadRules Rules,
-                TConstArrayView<uint64> Broken = {}, int32 IgnoreId = 0)
+            bool Build(TConstArrayView<FPiece> Parts, const TArray<int32>* Members, FLoadRules Rules)
             {
                 if (!FMath::IsFinite(Rules.Scale) || Rules.Scale <= 0.) return false;
                 const auto Newton = [](double KN) { return uint64(FMath::RoundToInt64(KN*1000.)); };
                 const auto* State = IsInGameThread() ? Rules.State.Get() : nullptr;
-                auto* Cache = State ? &State->GetJointCache() : nullptr;
+                auto* Cache = State ? &State->Joints() : nullptr;
                 const int32 Count = Members ? Members->Num() : Parts.Num();
                 Indices.Reserve(Count);
                 Nodes.reserve(Count);
@@ -166,7 +161,7 @@ namespace GH::Building
                 {
                     const int32 I = Members ? (*Members)[N] : N;
                     const auto& P = Parts[I];
-                    if (!P.Fixed() || P.Id == IgnoreId) continue;
+                    if (!P.Fixed()) continue;
                     if (P.Id <= 0 || P.FloorId <= 0 || Indices.Contains(P.Id) ||
                         P.Kind != EPart::Module || !Module::ValidSpec(P.Spec)) return false;
                     const double Weight = P.MassKg()*Load::WeightKN;
@@ -188,7 +183,6 @@ namespace GH::Building
                         if (!Lower) continue;
                         const auto& Q = Parts[Lower->Index];
                         const uint64 Key = JointId(P,Q);
-                        if (Broken.Contains(Key) || Broken.Contains(JointId(Q,P))) continue;
                         double Limit;
                         if (Cache && Upper.Stamp && Lower->Stamp)
                         {
@@ -206,23 +200,14 @@ namespace GH::Building
                 return true;
             }
 
-            D::CollapsePlan Solve() const
+            D::CollapsePlan Solve(const TArray<FPiece>& Parts, const TArray<int32>& Members, FLoadRules Rules)
             {
+                if (!Build(Parts,&Members,Rules)) return {D::CollapseStatus::InvalidInput};
                 // 每一轮至少撤锚、断边或让一个节点失去输入支撑，另留一轮确认收敛。
                 return D::plan_collapse(Nodes,Anchors,Links,Weights,Strength,{},{},
                     Nodes.size()+Anchors.size()+Links.size()+1);
             }
         };
-
-        static void AppendGroups(const D::CollapsePlan& Plan, TArray<TArray<int32>>& Out)
-        {
-            for (const auto& Round : Plan.rounds)
-            for (const auto& Group : Round.detached_groups)
-            {
-                auto& Members = Out.AddDefaulted_GetRef();
-                for (auto Id : Group) Members.Add(int32(Id));
-            }
-        }
     }
 
     EPlacement Validation::CheckLoad(TConstArrayView<FPiece> Parts, FLoadRules Rules, int32& Problem,
@@ -247,37 +232,29 @@ namespace GH::Building
         const auto LoadResult = D::analyze_load(Support,Graph.Weights,Graph.Strength);
         if (LoadResult.status != D::LoadStatus::Success) return EPlacement::Invalid;
         Problem = !LoadResult.overloaded_nodes.empty() ? int32(LoadResult.overloaded_nodes.front()) :
-            !LoadResult.overloaded_edges.empty() ? int32(LoadResult.overloaded_edges.front() >> 32) : 0;
+            !LoadResult.overloaded_edges.empty() ? JointUpperId(LoadResult.overloaded_edges.front()) : 0;
         return EPlacement::Ready;
-    }
-
-    bool EvaluateStock(TArray<FPiece>& Pending, int32 FloorId, FLoadRules Rules,
-        TArray<TArray<int32>>& OutGroups, TArray<int32>& Changed)
-    {
-        TSet<int32> Roots{FloorId};
-        const auto Members = Load::Members(Roots,Pending,Load::GridFor(Pending,Rules));
-        if (!EvaluateStock(Pending,Members,Rules,OutGroups,Changed)) return false;
-        Changed.Sort();
-        Changed.SetNum(Algo::Unique(Changed),EAllowShrinking::No);
-        return true;
     }
 
     bool EvaluateStock(TArray<FPiece>& Pending, const TArray<int32>& Members, FLoadRules Rules,
         TArray<TArray<int32>>& OutGroups, TArray<int32>& Changed)
     {
         StockLoad::FGraph Graph;
-        if (!Graph.Build(Pending,&Members,Rules)) return false;
-        const auto Plan = Graph.Solve();
+        const auto Plan = Graph.Solve(Pending,Members,Rules);
         if (Plan.status != gametools::destruction::CollapseStatus::Success) return false;
-        StockLoad::AppendGroups(Plan,OutGroups);
         const auto Disconnect = [&](uint64 Link)
         {
-            const int32 Index = Graph.Indices.FindChecked(int32(Link >> 32)).Index;
-            Pending[Index].BrokenSupports.AddUnique(int32(uint32(Link)));
+            const int32 Index = Graph.Indices.FindChecked(JointUpperId(Link)).Index;
+            Pending[Index].BrokenSupports.AddUnique(JointLowerId(Link));
             Changed.Add(Index);
         };
         for (const auto& Round : Plan.rounds)
         {
+            for (const auto& Group : Round.detached_groups)
+            {
+                auto& Ids = OutGroups.AddDefaulted_GetRef();
+                for (auto Id : Group) Ids.Add(int32(Id));
+            }
             for (const auto Id : Round.revoked_anchors)
             {
                 const int32 Index = Graph.Indices.FindChecked(int32(Id)).Index;
@@ -290,29 +267,27 @@ namespace GH::Building
         return true;
     }
 
-    TArray<TArray<int32>> DetachedGroups(const TArray<FPiece>& Pieces, int32 FloorId,
-        TConstArrayView<uint64> Broken, FLoadRules Rules, int32 RemoveId)
+    bool CanRemoveWithoutCollapse(const TArray<FPiece>& Pieces, int32 Index, FLoadRules Rules)
     {
-        TArray<TArray<int32>> Groups;
-        TSet<int32> Roots{FloorId};
-        const auto Members = Load::Members(Roots,Pieces,Load::GridFor(Pieces,Rules));
+        if (!Pieces.IsValidIndex(Index) || !Pieces[Index].Fixed()) return false;
+        // 被拆件可能持有唯一的跨基准接头。先找齐两侧，再从求解范围中排除它。
+        TSet<int32> Roots{Pieces[Index].FloorId};
+        auto Members = Load::Members(Roots,Pieces,Load::GridFor(Pieces,Rules));
+        if (!Members.RemoveSingle(Index)) return false;
         StockLoad::FGraph Graph;
-        if (!Graph.Build(Pieces,&Members,Rules,Broken,RemoveId)) return Groups;
-        const auto Plan = Graph.Solve();
-        if (Plan.status == gametools::destruction::CollapseStatus::Success)
-            StockLoad::AppendGroups(Plan,Groups);
-        return Groups;
+        const auto Plan = Graph.Solve(Pieces,Members,Rules);
+        return Plan.status == gametools::destruction::CollapseStatus::Success &&
+            Plan.remaining.size() == Graph.Nodes.size();
     }
-
 }
 
-GH::Building::FJointCache& AGHGalaxyGameState::GetJointCache() const
+GH::Building::FJointCache& UGHBuildingState::Joints() const
 {
     if (!JointCache) JointCache = MakeShared<GH::Building::FJointCache>();
     return *JointCache;
 }
 
-FString AGHGalaxyGameState::CheckBuildRules(TOptional<GH::Building::FLoadRules> NewRules, bool bChangeWood, bool bChangeStone) const
+FString UGHBuildingState::CheckRules(TOptional<GH::Building::FLoadRules> NewRules, bool bChangeWood, bool bChangeStone) const
 {
     using namespace GH::Building;
     for (const auto& Part : HomePieces)

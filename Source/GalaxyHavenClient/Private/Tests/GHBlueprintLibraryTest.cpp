@@ -1,7 +1,8 @@
 #include "Building/GHBlueprintLibrary.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "Building/SGHBlueprintPanel.h"
+#include "Building/GHBlueprintSelection.h"
+#include "Building/GHBlueprintSession.h"
 #include "Building/GHBlueprintComponent.h"
 #include "Dom/JsonObject.h"
 #include "Engine/Engine.h"
@@ -40,70 +41,71 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
         Rod.LocalCm = FIntVector(I*20,0,50);
     }
     {
-        auto Panel = SNew(SBlueprintPanel, nullptr);
+        FBlueprintSelection Selection;
         FGHBuildRequest Request;
         Request.Action = EGHBuildAction::Blueprint;
         Request.BlueprintId = FGuid::NewGuid();
-        Panel->Candidate = Request;
-        TestFalse(TEXT("不可施工预览不能直接确认"), Panel->MatchesPreview(Request));
-        Panel->bCandidateReady = true;
-        TestTrue(TEXT("相同施工预览可确认"), Panel->MatchesPreview(Request));
+        FBlueprintSession Session;
+        Session.Show(Request, EPlacement::Invalid);
+        TestFalse(TEXT("不可施工预览不能直接确认"), Session.MatchesPreview(Request));
+        Session.Show(Request, EPlacement::Ready);
+        TestTrue(TEXT("相同施工预览可确认"), Session.MatchesPreview(Request));
         auto Changed = Request;
         Changed.Turns++;
-        TestFalse(TEXT("旋转后重新确认"), Panel->MatchesPreview(Changed));
+        TestFalse(TEXT("旋转后重新确认"), Session.MatchesPreview(Changed));
         Changed = Request;
         Changed.FaceOffset = FIntPoint(-1,0);
-        TestFalse(TEXT("面内错位后必须重新确认"), Panel->MatchesPreview(Changed));
+        TestFalse(TEXT("面内错位后必须重新确认"), Session.MatchesPreview(Changed));
         Changed = Request;
         Changed.bMirror = true;
-        TestFalse(TEXT("镜像后重新确认"), Panel->MatchesPreview(Changed));
+        TestFalse(TEXT("镜像后重新确认"), Session.MatchesPreview(Changed));
         Changed = Request;
         Changed.TargetId = 7;
-        TestFalse(TEXT("切换吸附构件后重新确认"), Panel->MatchesPreview(Changed));
+        TestFalse(TEXT("切换吸附构件后重新确认"), Session.MatchesPreview(Changed));
         Changed = Request;
         Changed.ExpectedFloor.X += 2.;
-        TestFalse(TEXT("落点改变重新确认"), Panel->MatchesPreview(Changed));
+        TestFalse(TEXT("落点改变重新确认"), Session.MatchesPreview(Changed));
         Changed = Request;
         Changed.PartitionDigest++;
-        TestFalse(TEXT("分区变化须重新确认"), Panel->MatchesPreview(Changed));
+        TestFalse(TEXT("分区变化须重新确认"), Session.MatchesPreview(Changed));
         Changed = Request;
         Changed.InventoryRevision++;
-        TestFalse(TEXT("库存改变重新确认"), Panel->MatchesPreview(Changed));
+        TestFalse(TEXT("库存改变重新确认"), Session.MatchesPreview(Changed));
 
-        Panel->Locked = Request;
+        Session.Lock(Request);
         auto Repeated = Request;
         Repeated.EndOffset = FIntPoint(-2,0);
         ++Repeated.PartitionDigest;
-        TestFalse(TEXT("单组预览不能直接放出三组"),Panel->MatchesPreview(Repeated));
-        Panel->Candidate = Repeated;
-        TestTrue(TEXT("首组基准未变，反向拖动可确认最后预览的三组"),Panel->MatchesPreview(Repeated));
+        TestFalse(TEXT("单组预览不能直接放出三组"),Session.MatchesPreview(Repeated));
+        Session.Show(Repeated, EPlacement::Ready);
+        TestTrue(TEXT("首组基准未变，反向拖动可确认最后预览的三组"),Session.MatchesPreview(Repeated));
         Changed = Repeated;
         Changed.EndOffset.X = 2;
-        TestFalse(TEXT("相同组数但方向相反须重新确认"),Panel->MatchesPreview(Changed));
+        TestFalse(TEXT("相同组数但方向相反须重新确认"),Session.MatchesPreview(Changed));
         Changed = Repeated;
         Changed.InventoryRevision++;
-        Panel->Candidate = Changed;
-        TestFalse(TEXT("握住期间库存变动，即使末帧报价一致也须重新按下"),Panel->MatchesPreview(Changed));
+        Session.Show(Changed, EPlacement::Ready);
+        TestFalse(TEXT("握住期间库存变动，即使末帧报价一致也须重新按下"),Session.MatchesPreview(Changed));
         Changed = Repeated;
         Changed.Revision++;
-        Panel->Candidate = Changed;
-        TestFalse(TEXT("他人抢先施工不能改用新版本"),Panel->MatchesPreview(Changed));
+        Session.Show(Changed, EPlacement::Ready);
+        TestFalse(TEXT("他人抢先施工不能改用新版本"),Session.MatchesPreview(Changed));
         Changed = Repeated;
         Changed.HostId++;
-        Panel->Candidate = Changed;
-        TestFalse(TEXT("起点被抢占时不能跳到旁边的宿主"),Panel->MatchesPreview(Changed));
-        Panel->CancelPress();
-        Panel->Candidate = Request;
-        TestTrue(TEXT("取消后可重新单击确认一组"),!Panel->Locked && Panel->MatchesPreview(Request));
+        Session.Show(Changed, EPlacement::Ready);
+        TestFalse(TEXT("起点被抢占时不能跳到旁边的宿主"),Session.MatchesPreview(Changed));
+        Session.CancelPress();
+        Session.Show(Request, EPlacement::Ready);
+        TestTrue(TEXT("取消后可重新单击确认一组"),!Session.Locked() && Session.MatchesPreview(Request));
 
-        Panel->Source = Platform;
-        Panel->Source.Groups = {{0,{1}}, {1,{2}}};
-        Panel->Selected.Ids = {1,2};
-        Panel->Selected.Base = 1;
+        Selection.Source = Platform;
+        Selection.Source.Groups = {{0,{1}}, {1,{2}}};
+        Selection.Ids = {1,2};
+        Selection.Base = 1;
         FBlueprintDesign Copy;
-        TestTrue(TEXT("保留分组与独立数据"),Panel->ReadDraft(Copy) == EPlacement::Ready && Copy.Groups == Panel->Source.Groups);
+        TestTrue(TEXT("保留分组与独立数据"),Selection.Read(Copy, nullptr) == EPlacement::Ready && Copy.Groups == Selection.Source.Groups);
         Copy.Groups.Reset();
-        TestEqual(TEXT("编辑副本不影响原设计"),Panel->Source.Groups.Num(),2);
+        TestEqual(TEXT("编辑副本不影响原设计"),Selection.Source.Groups.Num(),2);
     }
     const FString Profile = FGuid::NewGuid().ToString();
     const FString Root = FPaths::ProjectSavedDir() / TEXT("Building/Blueprints") / Profile;
@@ -126,8 +128,9 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
         Loaded.Name == A.Name && Loaded.Design.Parts.Num() == A.Design.Parts.Num());
     TestFalse(TEXT("摘要不符拒绝"), Library.Read(A.Id,A.Revision,A.Digest ^ 1u,Loaded));
     const auto Stale = A;
-    TestTrue(TEXT("改名"), Library.Save(A, TEXT("前哨二号"), A.Design, Error));
-    TestTrue(TEXT("名称不影响摘要"), A.Id == Stale.Id && Stale.Digest == A.Digest);
+    A = Stale.OverwriteTarget();
+    TestTrue(TEXT("仅凭覆盖目标改名"), A.Design.Parts.IsEmpty() && Library.Save(A, TEXT("前哨二号"), Stale.Design, Error));
+    TestTrue(TEXT("名称不影响摘要和修订"), A.Id == Stale.Id && Stale.Digest == A.Digest && A.Revision == Stale.Revision);
     TestTrue(TEXT("只改名保留快捷格，加载最新名称"), Library.Read(Stale.Id,Stale.Revision,Stale.Digest,Loaded) && Loaded.Name == A.Name);
     auto Other = Stale;
     TestFalse(TEXT("旧窗口写入"), Library.Save(Other, TEXT("冲突"), Platform, Error));

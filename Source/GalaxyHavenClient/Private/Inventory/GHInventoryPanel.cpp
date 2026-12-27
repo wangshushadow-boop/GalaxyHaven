@@ -19,11 +19,6 @@
 
 #define LOCTEXT_NAMESPACE "GHInventory"
 
-TSharedRef<SWidget> UGHInventoryPanel::MakeInventory(TWeakObjectPtr<UGHInventoryComponent> Inventory)
-{
-    return GH::Pack::MakePack(Inventory);
-}
-
 void UGHInventoryPanel::PlayerControllerChanged(APlayerController* NewPlayerController)
 {
     RemovePanel();
@@ -45,7 +40,7 @@ void UGHInventoryPanel::PlayerControllerChanged(APlayerController* NewPlayerCont
     const auto Pages = SNew(SWidgetSwitcher)
         + SWidgetSwitcher::Slot()[Galaxy]
         + SWidgetSwitcher::Slot()[InventoryView];
-    const auto ChartPack = SNew(GH::Pack::SFieldPack,Inventory,nullptr)
+    const auto ChartPack = SNew(GH::Pack::SFieldPack,Inventory)
         .OnClose_Lambda([Weak = Pages.ToWeakPtr()]
         {
             if (auto Switch = Weak.Pin()) Switch->SetActiveWidgetIndex(0);

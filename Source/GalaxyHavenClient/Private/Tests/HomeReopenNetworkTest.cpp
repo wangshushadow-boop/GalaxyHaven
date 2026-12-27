@@ -32,9 +32,8 @@ namespace GH::Building::HomeReopenTest
         {
             const auto& M = Members[I];
             const auto& Part = I == 0 ? Base : Next;
-            if (M.Kind != uint8(EPart::Module) || M.Spec != Part.Spec ||
-                M.Rotation != Part.Rotation || !M.Twist.Equals(Part.Twist) ||
-                M.LocalCm != Part.LocalCm || !M.SubCm.Equals(Part.SubCm,.001) ||
+            if (M.Kind != EPart::Module || M.Spec != Part.Spec || M.Drill != Part.Drill ||
+                !M.Relative.Equals(Part.Pose().GetRelativeTransform(Base.Pose()), .001) ||
                 !(M.Relative * Base.Pose()).Equals(Part.Pose(), .01)) return false;
             const auto& Box = Body->GetSimpleCollisionShapes().BoxElems[I];
             if (!Box.Center.Equals(M.Relative.GetLocation(), .01) ||
@@ -69,8 +68,8 @@ bool FGHHomeReopenNetworkTest::RunTest(const FString&)
         const double Now = FPlatformTime::Seconds();
         auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
         auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        const int32 Rev = State ? State->GetBuildRevision() : INDEX_NONE;
-        const int32 Terrain = State ? State->GetTerrainRevision() : INDEX_NONE;
+        const int32 Rev = State ? State->Structures().Revision() : INDEX_NONE;
+        const int32 Terrain = State ? State->Home().Revision() : INDEX_NONE;
         const auto Fail = [&](const TCHAR* Reason)
         {
             AddError(FString::Printf(TEXT("重开家园后%s，建筑=%d 地形=%d 落地=%d 残件组=%d"),
@@ -82,9 +81,9 @@ bool FGHHomeReopenNetworkTest::RunTest(const FString&)
         if (Rev > 3 || Terrain > EditedTerrain) return Fail(TEXT("出现额外编辑"));
         if (Run->Done) return Now - Run->Done > 3;
         if (Now - Run->Start > 100) return Fail(TEXT("等待双端降落或恢复残件超时"));
-        auto* Scene = State ? State->GetHomeScene() : nullptr;
-        if (!Scene || !Scene->IsReady() || World->GetNetMode() != NM_Client || !State->IsBuildingReady() ||
-            Rev != 3 || Terrain != EditedTerrain || !State->GetHomeTerrain()) return false;
+        auto* Scene = State ? State->Home().Scene() : nullptr;
+        if (!Scene || !Scene->IsReady() || World->GetNetMode() != NM_Client || !State->Structures().IsReady() ||
+            Rev != 3 || Terrain != EditedTerrain || !State->Home().Terrain()) return false;
         auto* PC = World->GetFirstPlayerController();
         auto* Local = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
         if (!Local || !Local->GetPlayerState()) return false;
@@ -101,8 +100,8 @@ bool FGHHomeReopenNetworkTest::RunTest(const FString&)
         const int32 Player = Local->GetPlayerState()->GetPlayerId();
         const int32 Peer = Other->GetPlayerState()->GetPlayerId();
         if (Player == Peer) return Fail(TEXT("玩家编号重复"));
-        const auto& Parts = State->GetHomePieces();
-        const int32 Samples = State->GetHomeTerrain()->GetChanges().Num();
+        const auto& Parts = State->Structures().Pieces();
+        const int32 Samples = State->Home().Terrain()->GetChanges().Num();
         if (!Samples || Parts.Num() != 2 || !NetworkChecks::StaticScene(*State, 0))
             return Fail(TEXT("缺失地形或建筑记录，或存在静态重影"));
         const auto& Base = Parts[0];

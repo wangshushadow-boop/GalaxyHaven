@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Planet/GHEquipment.h"
+#include "Planet/GHPlanetCharacter.h"
 
 namespace GH::Planet
 {
@@ -25,11 +25,11 @@ namespace GH::Planet
         }
     }
 
-    inline FGunRecoil GunRecoil(const UGHEquipmentComponent& Hands)
+    inline FGunRecoil GunRecoil(const AGHPlanetCharacter& Pawn)
     {
         float Phase;
         FVector Target;
-        if (Hands.HeldItem()!=EGHHeldItem::Firearm || Hands.Reloading() || !Hands.GetUse(Phase,Target)) return {};
-        return GunRecoil(Pack::EEntry(Hands.HeldEntry()),Phase);
+        if (Pawn.HeldItem()!=EGHHeldItem::Firearm || Pawn.Ranged().Reloading() || !Pawn.Ranged().GetUse(Phase,Target)) return {};
+        return GunRecoil(Pack::EEntry(Pawn.Hands().HeldEntry()),Phase);
     }
 }

@@ -28,21 +28,19 @@ bool FGHBatchPlacementTest::RunTest(const FString&)
     Installed.Spec.Material = 1;
     Installed.Spec.Shape = EGHShape::Rod4;
     Installed.Spec.EndCm = 205.;
-    Installed.Spec.EndSlope = FVector2D(1.5,0.);
     FConstructionTool Tool;
     Tool.MeasureTrim(Installed,1);
-    TestTrue(TEXT("末端斜切必须越过最内角，不能默认补长到 200 cm"),Tool.MaxCm == 180. && !Tool.bCutStart);
+    TestTrue(TEXT("205 cm 平端方材最多保留 200 cm"),Tool.Draft().MaxCm == 200. && !Tool.Draft().bCutStart);
     Tool.SwitchEnd();
-    TestTrue(TEXT("另一端可保留更长区域"),Tool.MaxCm == 200. && Tool.bCutStart);
-    Tool.LengthCm = 200.;
+    TestTrue(TEXT("完整方材两端可截长度一致"),Tool.Draft().MaxCm == 200. && Tool.Draft().bCutStart);
+    Tool.SetLength(205.);
     Tool.SwitchEnd();
-    TestTrue(TEXT("切换保留端自动收回越界长度"),Tool.LengthCm == 180. && !Tool.bCutStart);
+    TestTrue(TEXT("切换保留端自动收回越界长度"),Tool.Draft().LengthCm == 200. && !Tool.Draft().bCutStart);
     Installed.Spec.EndCm = 20.;
-    Installed.Spec.EndSlope = FVector2D::ZeroVector;
     Tool.MeasureTrim(Installed,2);
-    TestTrue(TEXT("同编号更新几何后截短范围必须失效"),Tool.MaxCm == 0. && Tool.OtherMaxCm == 0.);
+    TestTrue(TEXT("同编号更新几何后截短范围必须失效"),Tool.Draft().MaxCm == 0. && Tool.Draft().OtherMaxCm == 0.);
     Tool.ResetIntent();
-    TestTrue(TEXT("退出截短不污染下一笔"),Tool.LengthCm == 0. && !Tool.Frozen && !Tool.Anchor);
+    TestTrue(TEXT("退出截短不污染下一笔"),Tool.Draft().LengthCm == 0. && !Tool.Draft().Frozen && !Tool.Draft().Anchor);
     return FGHStockUITestRun::Start(*this,TEXT("BatchPlacement"));
 }
 #endif

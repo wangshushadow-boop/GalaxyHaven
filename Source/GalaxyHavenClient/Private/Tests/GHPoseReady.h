@@ -16,12 +16,12 @@ namespace GH::PoseTests
             if (!bSent)
             {
                 if (!bLeader && Peer.HeldItem() != EGHHeldItem::Drill) return false;
-                Local.Equip(EGHHeldItem::Drill);
+                Local.Hands().EquipEntry(GH::Pack::EEntry::Tunnel);
                 bSent = Local.HeldItem() == EGHHeldItem::Drill;
                 return false;
             }
             if (Peer.HeldItem() != (bLeader ? EGHHeldItem::Drill : EGHHeldItem::Empty)) return false;
-            Local.Equip(EGHHeldItem::Empty);
+            Local.Hands().EquipEntry(GH::Pack::EEntry::Empty);
             bReady = Local.HeldItem() == EGHHeldItem::Empty;
             return bReady;
         }

@@ -8,6 +8,8 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Journey/GHJourney.h"
 #include "Journey/GHJourneyPlans.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -70,7 +72,8 @@ namespace GH::SkillVariantTests
             const auto& Request = Session.LastRequest();
             const auto* Game = Session.GetWorld()->GetGameState<AGHGalaxyGameState>();
             if (Request.Id != Previous + 1 || Request.Action != Op || Request.DefinitionId != Id ||
-                Request.CatalogVersion != Game->GetSkillCatalog().Version)
+                Request.CatalogVersion != Game->Catalogs().Skills().Version ||
+                Request.PriceVersion != int64(Journey::RulesVersion) + (Op == A::Learn ? Request.CatalogVersion : 0))
                 return Fail(TEXT("按钮未提交对应技能和版本"));
             return Wait(Request.Id, Id, Result);
         }
@@ -87,8 +90,8 @@ namespace GH::SkillVariantTests
             if (!Pawn || !Inventory || !Session || !State || World->GetNetMode() != NM_Client) return false;
             const auto& Bag = Inventory->GetSnapshot();
             const auto& J = Session->State();
-            const auto& Catalog = State->GetSkillCatalog();
-            if (!Catalog.Version || !Bag.Revision || !Bag.Layout.Version || !State->GetJourneyCatalog().Version) return false;
+            const auto& Catalog = State->Catalogs().Skills();
+            if (!Catalog.Version || !Bag.Revision || !Bag.Layout.Version || !State->Catalogs().Journey().Version) return false;
             AGHPlanetCharacter* Peer = nullptr;
             for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
                 if (Other->GetLocalRole() == ROLE_SimulatedProxy) Peer = Other;
@@ -109,7 +112,7 @@ namespace GH::SkillVariantTests
             {
                 const auto& Frame = Peer->Actions().AuthorityFrame();
                 bSawDash |= Frame.Motion == EGHMotion::Dash && Frame.SkillId == LightStep && Frame.DurationMs == 200;
-                if (J.Balance || J.KnowsSkill(LightStep) || J.KnowsSkill(Overload) || Peer->KnowsDash(LightStep) ||
+                if (J.Wallet.Balance || J.Skills.Knows(LightStep) || J.Skills.Knows(Overload) || Peer->KnowsDash(LightStep) ||
                     Pawn->Stamina() != 100 || Peer->Stamina() != 100 || Pawn->DashCooldownMs(LightStep) ||
                     Peer->DashCooldownMs(LightStep))
                     return Fail(TEXT("观察者收到了其他玩家的私有状态"));
@@ -145,12 +148,12 @@ namespace GH::SkillVariantTests
                 switch (Step)
                 {
                 case 2: return Wait(Session->Send(A::Mine));
-                case 3: return Wait(Session->Send(A::SellMetal), Journey::DefaultId(A::SellMetal));
+                case 3: return Wait(Session->SendDefinition(A::Trade, 1001), 1001);
                 case 4:
-                    if (J.Balance != 20) return Fail(TEXT("出售金属后余额不符"));
+                    if (J.Wallet.Balance != 20) return Fail(TEXT("出售金属后余额不符"));
                     return Click(*Session, A::Learn, LightStep);
                 case 5:
-                    if (J.Balance != 13 || !J.KnowsSkill(LightStep)) return Fail(TEXT("学习轻步未按目录收费并授予"));
+                    if (J.Wallet.Balance != 13 || !J.Skills.Knows(LightStep)) return Fail(TEXT("学习轻步未按目录收费并授予"));
                     Revision = J.Revision;
                     Session->ServerAct(Request);
                     return Wait(Request.Id, LightStep, R::Success, true);
@@ -160,11 +163,11 @@ namespace GH::SkillVariantTests
                     return Wait(Request.Id, Overload, R::Invalid);
                 case 7: return Click(*Session, A::Learn, LightStep, R::Already);
                 case 8:
-                    if (J.Revision != Revision || J.Balance != 13 || J.KnowsSkill(Overload))
+                    if (J.Revision != Revision || J.Wallet.Balance != 13 || J.Skills.Knows(Overload))
                         return Fail(TEXT("重放、同号换技能或重复学习改变了状态"));
                     return Click(*Session, A::Learn, Overload);
                 case 9:
-                    if (J.Balance != 11 || !J.KnowsSkill(Overload)) return Fail(TEXT("学习过载步失败"));
+                    if (J.Wallet.Balance != 11 || !J.Skills.Knows(Overload)) return Fail(TEXT("学习过载步失败"));
                     Revision = J.Revision;
                     return Click(*Session, A::Dash, Overload, R::Exhausted);
                 case 10:
@@ -177,7 +180,7 @@ namespace GH::SkillVariantTests
                         return Fail(TEXT("施放回执未携带轻步动作快照"));
                     CastInstance = Reply.Motion.Instance;
                     if (Pawn->Stamina() == 100 || !Pawn->DashCooldownMs(LightStep)) return false;
-                    if (Pawn->Stamina() != 85 || Pawn->DashCooldownMs(Overload) || Pawn->DashCooldownMs())
+                    if (Pawn->Stamina() != 85 || Pawn->DashCooldownMs(Overload) || Pawn->DashCooldownMs(Skills::DefaultDash))
                         return Fail(TEXT("施放消耗或独立冷却不符"));
                     Session->ServerAct(Request);
                     return Wait(Request.Id, LightStep, R::Success, true);
@@ -197,12 +200,12 @@ namespace GH::SkillVariantTests
                     return Wait(Request.Id, LightStep, R::Stale);
                 case 15:
                     Request.Id += 3;
-                    --Request.Life;
+                    --Request.Motion.Life;
                     Session->ServerAct(Request);
                     return Wait(Request.Id, LightStep, R::Stale);
                 default:
-                    if (J.Balance != 11 || J.Revision != Revision || J.KnowsSkill(Skills::DefaultDash) ||
-                        !J.KnowsSkill(LightStep) || !J.KnowsSkill(Overload) || Pawn->Stamina() < 85 ||
+                    if (J.Wallet.Balance != 11 || J.Revision != Revision || J.Skills.Knows(Skills::DefaultDash) ||
+                        !J.Skills.Knows(LightStep) || !J.Skills.Knows(Overload) || Pawn->Stamina() < 85 ||
                         Pawn->DashCooldownMs(Overload))
                         return Fail(TEXT("施放或非法请求篡改技能、余额或体力"));
                     // 动作到期后回执仍可带着上次的权威帧。核对实例和当前动作，防止拒绝时重放位移。
@@ -212,7 +215,7 @@ namespace GH::SkillVariantTests
                 }
             }
             UE_LOG(LogTemp, Display, TEXT("NetworkSkillVariant OK driver=%d balance=%lld skill=%d version=%d"),
-                !bObserver, J.Balance, LightStep, Catalog.Version);
+                !bObserver, J.Wallet.Balance, LightStep, Catalog.Version);
             return true;
         }
     };

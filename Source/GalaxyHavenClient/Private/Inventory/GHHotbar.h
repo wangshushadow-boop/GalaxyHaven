@@ -3,14 +3,16 @@
 #include "Inventory/GHFieldPack.h"
 #include "Building/GHPartShape.h"
 
+namespace GH::Building { struct FBlueprintEntry; }
+
 namespace GH::Pack
 {
     // 快捷格只持有可复核的选择。叠放数量、场景身份与设计内容均由各自的数据源管理。
     struct FBinding
     {
         EEntry Item = EEntry::Empty;
-        FGHPartSpec Spec;
-        FGuid Design;
+        FGHPartSpec Spec{};
+        FGuid Design{};
         int32 Revision = 0;
         uint32 Digest = 0;
 
@@ -27,24 +29,49 @@ namespace GH::Pack
             return Choice;
         }
         FText Name() const;
-        bool Usable(const FGHBagLayout& Layout) const;
+        bool Valid() const;
+        bool InBag(const FGHBagLayout& Layout) const;
     };
+
+    enum class EBindingState { Empty, Missing, StaleDesign, Ready };
 
     class FHotbar
     {
     public:
         static constexpr int32 Count = 10;
         static bool Accepts(EEntry Item);
-        static bool Available(EEntry Item, const FGHBagLayout& Layout);
+        EBindingState State(const FBinding& Choice, const FGHBagLayout& Layout) const;
+        void ReloadDesigns(TConstArrayView<Building::FBlueprintEntry> Catalog, FBinding Recolored = {});
+        FBinding DesignFor(FGuid Id) const;
+        FText Describe(int32 Index) const;
         void Initialize(const FGHBagLayout& Layout);
-        bool Bind(int32 Index, const FBinding& Choice);
-        bool Bind(int32 Index, EEntry Item) { return Bind(Index,Selection(Item)); }
+        void Select(const FBinding& Choice, bool bPending = false);
+        const FBinding& Selected() const { return Current; }
+        bool PendingDesign() const { return bPendingDesign; }
+        void CancelPending() { if (bPendingDesign) Select({}); }
+
+        // 快捷栏内的空隙也会拦截松手，但没有可绑定的目标。
+        void PointAt(int32 Index, const FBinding& Choice, const FGHBagLayout& Layout);
+        void ClearTarget() { Target.Reset(); Candidate = {}; }
+        bool IsTarget() const { return Target.IsSet(); }
+        int32 TargetIndex() const { return Target.Get(INDEX_NONE); }
+        bool CanDropHere() const { return Candidate.Item != EEntry::Empty; }
+        bool BindTarget(const FBinding& Choice, const FGHBagLayout& Layout);
+        bool BindSlot(int32 Index, const FBinding& Choice, const FGHBagLayout& Layout);
+
+        uint32 Revision() const { return Serial; }
         FBinding Get(int32 Index) const { return Index >= 0 && Index < Count ? Entries[Index] : FBinding{}; }
-        EEntry At(int32 Index) const { return Get(Index).Item; }
-        FBinding Selection(EEntry Item) const;
 
     private:
+        bool Bind(int32 Index, const FBinding& Choice);
+        struct FDesignInfo { FBinding Key; FString Name; };
+        TMap<FGuid,FDesignInfo> Designs;
         FBinding Entries[Count];
         bool bInitialized = false;
+        uint32 Serial = 0;
+        FBinding Current;
+        bool bPendingDesign = false;
+        TOptional<int32> Target;
+        FBinding Candidate;
     };
 }

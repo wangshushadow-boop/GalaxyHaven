@@ -59,7 +59,7 @@ bool FGHDebugPresetTest::RunTest(const FString&)
                     const auto Group=Related(Domain,Read);
                     TestTrue(TEXT("关联预览使用有效数据"),Group.Valid && Group.Keys.Num()>1);
                     for (const auto Id : Group.Keys)
-                        TestTrue(TEXT("各分量能作为同一批提交"),Presets::SameGroup(Id,Group.Keys[0]));
+                        TestTrue(TEXT("各分量能作为同一批提交"),Def(Id).SameGroup(Def(Group.Keys[0])));
                 }
                 TestFalse(TEXT("拾放退回步态的起止速度不可相同"),Related(TEXT("Presentation"),[&](P Id){
                     return Id==P::AnimLegFadeEnd ? Read(P::AnimLegFadeStart) : Read(Id);
@@ -68,6 +68,9 @@ bool FGHDebugPresetTest::RunTest(const FString&)
                 TestTrue(TEXT("翻滚中点达到峰值"),Roll.Points.Num()==65 && Roll.Points[32].Y==1);
                 TestFalse(TEXT("交叉窗口不画有效时轴"),Related(TEXT("Combat"),[&](P Id){
                     return Id==P::SecondStartMs ? 110. : Read(Id);
+                }).Valid);
+                TestFalse(TEXT("翻滚与疾步同优先级时近战预览无效"),Related(TEXT("Melee"),[&](P Id){
+                    return Id==P::EvadePriority ? Read(P::DashPriority) : Read(Id);
                 }).Valid);
                 const int32 BuildRevision=Store->Revision(P::BuildPixels);
                 const double OriginalPixels=Store->Get(P::BuildPixels);
@@ -80,6 +83,17 @@ bool FGHDebugPresetTest::RunTest(const FString&)
                 Panel->Undo();
                 Panel->Undo();
                 TestEqual(TEXT("撤销回到本局配置"),Store->Get(P::BuildPixels),OriginalPixels);
+                const FString LocalGroups = TEXT("{\"schemaVersion\":1,\"name\":\"本机两组\",\"groups\":[")
+                    TEXT("{\"domain\":\"Camera\",\"scope\":\"Local\",\"values\":{\"Camera.BaseFovDeg\":95}},")
+                    TEXT("{\"domain\":\"BuildInput\",\"scope\":\"Local\",\"values\":{\"Building.MovePixels\":7}}]}");
+                TestTrue(TEXT("导入两个本机领域"),Panel->Import(LocalGroups));
+                Panel->Apply();
+                TestTrue(TEXT("本机回执早到仍逐组提交"),Panel->HistorySize()==2 &&
+                    Store->Get(P::BaseFov)==95. && Store->Get(P::BuildPixels)==7.);
+                Panel->Undo();
+                TestTrue(TEXT("撤销只影响最后一组"),Store->Get(P::BaseFov)==95. && Store->Get(P::BuildPixels)==OriginalPixels);
+                Panel->Undo();
+                TestEqual(TEXT("撤销第一组"),Store->Get(P::BaseFov),90.);
                 Panel->BeginDrag(P::BaseFov);
                 for (int32 I=91; I<=100; ++I) Panel->Edit(P::BaseFov,I);
                 Panel->EndDrag();

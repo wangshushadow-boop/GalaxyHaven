@@ -4,8 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "GHFallenRock.generated.h"
 
-namespace GH::Planet { struct FFallenRock; class FHomeTerrain; }
-class AGHHomeScene;
+namespace GH::Planet { struct FFallenRock; }
 
 // 服务端决定脱落的采样点并模拟岩块，客户端仅据此构建形状和接收运动。
 UCLASS()
@@ -15,7 +14,7 @@ class GALAXYHAVENGAMEPLAY_API AGHFallenRock : public AActor
 public:
     AGHFallenRock();
     void Start(TSharedRef<const GH::Planet::FFallenRock> Source);
-    bool Chip(AGHHomeScene& Scene, GH::Planet::FHomeTerrain& Terrain, FVector Point, double Radius);
+    void TransferMotion(TConstArrayView<TSharedRef<GH::Planet::FFallenRock>> Parts);
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     const GH::Planet::FFallenRock* GetRock() const { return Rock.Get(); }
     virtual void Tick(float DeltaSeconds) override;

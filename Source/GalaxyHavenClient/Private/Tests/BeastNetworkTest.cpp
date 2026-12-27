@@ -9,7 +9,9 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Journey/GHJourney.h"
 #include "Journey/GHJourneyPlans.h"
+#include "Journey/GHQuestCatalog.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -51,9 +53,9 @@ namespace GH::BeastTests
             return true;
         }
 
-        bool Send(UGHJourney& Journey, EGHAction Action, EStep Next)
+        bool Wait(const UGHJourney& Journey, int32 RequestId, EStep Next)
         {
-            if (!Journey.Send(Action)) return Fail(TEXT("无法发送请求"));
+            if (!RequestId) return Fail(TEXT("无法发送请求"));
             Pending = Journey.LastRequest();
             Step = Next;
             return false;
@@ -99,17 +101,18 @@ namespace GH::BeastTests
                     if (Peer == Player) continue;
                     Partner = Other;
                     bAttacker = Player < Peer;
-                    return Send(*Journey, EGHAction::Open, EStep::Accept);
+                    return Wait(*Journey, Journey->Send(EGHAction::Open), EStep::Accept);
                 }
                 return false;
             }
             if (!IsValid(Journal.Camp)) return false;
-            if (Step == EStep::Accept) return Send(*Journey, EGHAction::Accept, EStep::Summon);
+            if (Step == EStep::Accept)
+                return Wait(*Journey, Journey->SendDefinition(EGHAction::Accept, Quests::DefaultQuest), EStep::Summon);
             if (Step == EStep::Summon)
             {
                 // 旁观者先召唤，攻击者看见警戒再出手，确保双方都已经接取委托。
-                if (Journal.Quest != EGHQuest::Active) return Fail(TEXT("未接取委托"));
-                if (!bAttacker) return Send(*Journey, EGHAction::Hunt, EStep::Alert);
+                if (Journal.Quest.Stage != EGHQuest::Active) return Fail(TEXT("未接取委托"));
+                if (!bAttacker) return Wait(*Journey, Journey->Send(EGHAction::Hunt), EStep::Alert);
                 Step = EStep::Alert;
             }
 
@@ -117,7 +120,7 @@ namespace GH::BeastTests
             if (!Partner.IsValid()) return Fail(TEXT("另一名角色失去同步"));
             const auto* Fighter = bAttacker ? Local : Partner.Get();
             const auto* Spectator = bAttacker ? Partner.Get() : Local;
-            if (Spectator->Health() != 100 || (!bAttacker && (Journal.PendingLoot || Journal.Quest != EGHQuest::Active)))
+            if (Spectator->Health() != 100 || (!bAttacker && (Journal.Loot.Pending || Journal.Quest.Stage != EGHQuest::Active)))
                 return Fail(TEXT("旁观者受到伤害或获得击败奖励"));
             const double Now = World->GetGameState()->GetServerWorldTimeSeconds();
             if (Step == EStep::Alert)
@@ -165,7 +168,7 @@ namespace GH::BeastTests
                     ++Hits;
                     NextHit = Now + .75;
                     Journey->Send(EGHAction::Charge, 0, Beast);
-                    return Send(*Journey, EGHAction::ReleaseCharge, EStep::Fight);
+                    return Wait(*Journey, Journey->Send(EGHAction::ReleaseCharge), EStep::Fight);
                 }
             }
 
@@ -189,7 +192,7 @@ namespace GH::BeastTests
             if (Beast->Encounter() != Generation + 1 || Beast->Health() != 120 ||
                 Fighter->Health() != 100 - 10 * Volleys)
                 return Fail(TEXT("刷新代次或生命不符"));
-            if (bAttacker && (Journal.Quest != EGHQuest::Ready || Journal.PendingLoot != 1))
+            if (bAttacker && (Journal.Quest.Stage != EGHQuest::Ready || Journal.Loot.Pending != 1))
                 return Fail(TEXT("参战者击败奖励错误"));
             if (Step == EStep::Respawn)
             {
@@ -201,16 +204,16 @@ namespace GH::BeastTests
                 Pending = FGHJourneyRequest{};
                 Pending.Id = Journey->LastRequest().Id + 1;
                 Pending.Action = EGHAction::Charge;
-                Pending.Fighter = Local;
-                Pending.Life = Local->Actions().Life();
-                Pending.TrainingTarget = Beast;
-                Pending.Building = State->GetBuildRevision();
+                Pending.Motion.Fighter = Local;
+                Pending.Motion.Life = Local->Actions().Life();
+                Pending.Motion.TrainingTarget = Beast;
+                Pending.Building = State->Structures().Revision();
                 Pending.PriceVersion = GH::Journey::QuoteVersion(Pending.Action,World);
                 Pending.Journal = Journal.Revision;
                 Pending.Inventory = Bag.Revision;
                 Pending.Layout = Bag.Layout.Version;
                 Pending.Resource = Journal.Camp->Revision;
-                Pending.Encounter = Generation;
+                Pending.Motion.Encounter = Generation;
                 Journey->ServerAct(Pending);
                 Step = EStep::Rejected;
                 return false;

@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Abilities/GHAbilities.h"
+#include "Abilities/GHSkillCatalog.h"
 #include "AbilitySystemComponent.h"
 #include "Components/BoxComponent.h"
 #include "Debug/GHDebug.h"
@@ -10,6 +11,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/RootMotionSource.h"
+#include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHJourney.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
@@ -25,6 +27,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHTrainingTest, "GalaxyHaven.Server.TrainingFi
 
 bool FGHTrainingTest::RunTest(const FString&)
 {
+    using GH::Skills::DefaultDash;
     UWorld* World = nullptr;
     for (const auto& Context : GEngine->GetWorldContexts())
     {
@@ -36,22 +39,21 @@ bool FGHTrainingTest::RunTest(const FString&)
     }
     if (!TestNotNull(TEXT("需要专用服世界"), World)) return false;
 
-    // 普攻三段、重击两端和穿卸护甲。旧算法只作为单击兼容基准。
-    for (const int32 Power : {20, 25, 35, 30, 60, 12})
+    // 普攻三段、重击两端和穿卸护甲，分别检查存活、刚好击倒、溢出和已倒地。
+    struct FSingleHit { int32 Power, Armor, Damage; };
+    constexpr FSingleHit Cases[]{
+        {20, 0, 20}, {25, 0, 25}, {35, 0, 35}, {30, 0, 30}, {60, 0, 60}, {12, 0, 12}, {12, 2, 10}
+    };
+    for (const auto& [Power, Armor, Damage] : Cases)
     {
-        for (const int32 Armor : {0, 2})
+        using namespace gametools::combat;
+        const DamagePart Parts[]{{Power, Armor}};
+        for (const int32 Hp : {120, Damage, 1, 0})
         {
-            if (Armor && Power != 12) continue;
-            for (const int32 Hp : {120, Power - Armor, 1, 0})
-            {
-                using namespace gametools::combat;
-                const auto Old = resolve_hit(Power, Armor, false, 15000, 0, Hp);
-                const DamagePart Parts[]{{Power, Armor}};
-                const auto Hit = resolve_strike({Parts}, {Hp});
-                TestTrue(FString::Printf(TEXT("单击对照 威力=%d 护甲=%d 生命=%d"), Power, Armor, Hp),
-                    Hit.status == Old.status && Hit.damage == Old.damage && Hit.applied == Old.applied &&
-                    Hit.after.hp == Old.hp_after && Hit.downed_now == Old.downed_now && !Hit.absorbed);
-            }
+            const int32 Applied = FMath::Min(Damage, Hp);
+            const auto Hit = resolve_strike({Parts}, {Hp});
+            TestTrue(FString::Printf(TEXT("单击对照 威力=%d 护甲=%d 生命=%d"), Power, Armor, Hp),
+                Hit == StrikeResult{HitStatus::Success, Damage, 0, Applied, {Hp - Applied}, false, Hp > 0 && Applied == Hp});
         }
     }
 
@@ -84,7 +86,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     Floor->ComponentTags.Add(TEXT("HomeSurface"));
     Player->Possess(Walker);
     if (!TestTrue(TEXT("服务端已控制"), Walker->GetController() == Player && Walker->Health() == 100 &&
-        Walker->Stamina() == 100 && !Walker->KnowsDash())) return false;
+        Walker->Stamina() == 100 && !Walker->KnowsDash(DefaultDash))) return false;
     Beast = AGHTrainingBeast::SpawnNear(*Walker);
     if (!TestNotNull(TEXT("训练兽选择可见地表"), Beast)) return false;
     if (!TestTrue(TEXT("专用服启动状态树"), Beast->Brain && Beast->IsActorTickEnabled())) return false;
@@ -146,8 +148,7 @@ bool FGHTrainingTest::RunTest(const FString&)
         float Phase = -1.f;
         const auto Motion = Moves.Current(&Phase);
         TestTrue(FString::Printf(TEXT("按住 %lld 毫秒不自动出招"), Age),
-            Frame.Timing.Stage(Age) == Tier && GH::Melee::Stage(Age) == Tier &&
-            (!bCharged || (GH::Melee::Power(Age) == Damage && Moves.Power(true) == Damage)) &&
+            Frame.Timing.Stage(Age) == Tier && (!bCharged || Moves.Power(true) == Damage) &&
             Motion == (bCharged ? M::Charge : M::Idle) &&
             FMath::IsNearlyEqual(Phase, bCharged ? FMath::Min(1.f, float(Age) / Frame.Timing.FullMs) : 0.f) &&
             Beast->Health() == 120 && Moves.HeldMs() == Age);
@@ -169,13 +170,16 @@ bool FGHTrainingTest::RunTest(const FString&)
         Moves.CancelPress(1) && !Release(1) &&
         Movement->GetMaxSpeed() == WalkSpeed && Tap(2) && Beast->Health() == 100);
 
-    for (const int32 Gap : {579,580})
+    for (const int32 Gap : {300,449,450,579,580})
     {
         ResetMelee();
         if (!TestTrue(TEXT("连段首击"), Tap(1))) return false;
         Frame.StartedMs = Time - Gap;
-        TestTrue(FString::Printf(TEXT("间隔 %d 毫秒按出手时间确定段数"), Gap),
-            Tap(2) && Moves.Combo() == (Gap == 579 ? 2 : 1) && Beast->Health() == (Gap == 579 ? 75 : 80));
+        const auto Preview = Moves.View();
+        TestTrue(FString::Printf(TEXT("间隔 %d 毫秒时提示与实际段数一致"), Gap),
+            Preview.ActiveCombo() == (Gap < 450 ? 1 : 0) && Preview.bComboWindow == (Gap < 580) &&
+            Preview.NextLightStep == (Gap < 580 ? 2 : 1) &&
+            Tap(2) && Moves.View().ActiveCombo() == Preview.NextLightStep && Beast->Health() == (Gap < 580 ? 75 : 80));
     }
     ResetMelee();
     for (int32 Hit = 1; Hit <= 4; ++Hit)
@@ -183,9 +187,17 @@ bool FGHTrainingTest::RunTest(const FString&)
         if (Hit > 1) Frame.StartedMs = Time - (Hit == 4 ? 450 : 300);
         const int32 Remaining[] = {100,75,40,20};
         TestTrue(FString::Printf(TEXT("第 %d 次出手的伤害和段数"), Hit), Tap(Hit) &&
-            Moves.Combo() == (Hit == 4 ? 1 : Hit) && Beast->Health() == Remaining[Hit - 1]);
+            Moves.View().ActiveCombo() == (Hit == 4 ? 1 : Hit) && Beast->Health() == Remaining[Hit - 1]);
     }
 
+    // 平移动作和缓存的绝对时刻，保持松手时长不变。
+    const auto AdvanceQueueBy = [&](int64 Elapsed)
+    {
+        Frame.StartedMs -= Elapsed;
+        Frame.ExpiresMs -= Elapsed;
+        Moves.Queued.PressedMs -= Elapsed;
+        Moves.Queued.ReadyMs -= Elapsed;
+    };
     // 第一击在 0 毫秒出手，第二击在指定时刻松开。将动作和缓存一同平移到第 300 毫秒。
     const auto QueueAt = [&](int32 At)
     {
@@ -194,8 +206,7 @@ bool FGHTrainingTest::RunTest(const FString&)
         Frame.StartedMs = Time - At;
         if (!Tap(2) || Frame.QueuedId != 2 || Frame.ExpiresMs != Time + (300-At) + 220 || Beast->Health() != 100)
             return false;
-        Frame.StartedMs = Time - 300;
-        Frame.ExpiresMs -= 300 - At;
+        AdvanceQueueBy(300 - At);
         return true;
     };
     for (const int32 At : {0,80,81,299})
@@ -208,31 +219,53 @@ bool FGHTrainingTest::RunTest(const FString&)
             !Frame.QueuedId && Frame.OriginPress == 2 && Beast->Health() == 75);
     }
     if (!TestTrue(TEXT("准备过期预输入"), QueueAt(80))) return false;
-    Frame.StartedMs -= 220;
-    Frame.ExpiresMs -= 220;
-    TestFalse(TEXT("缓存到期当帧在执行前已不可见"), Moves.HasBuffer());
+    AdvanceQueueBy(220);
+    TestFalse(TEXT("缓存到期当帧在执行前已不可见"), Moves.View().bHasBuffer);
     Moves.TickMelee();
     TestTrue(TEXT("缓存到期优先于补发"), !Frame.QueuedId && Frame.OriginPress == 1 && Beast->Health() == 100);
     if (!TestTrue(TEXT("旧轻点排队期间再次按下"), QueueAt(100) && PressFor(3, 199))) return false;
-    TestTrue(TEXT("仅取消旧缓存时保留新按压及其时钟"), Moves.HasBuffer() && Moves.CancelPress(2) &&
-        !Moves.HasBuffer() && !Frame.QueuedId && !Frame.ExpiresMs && Frame.PressId == 3 && Moves.HeldMs() == 199);
+    TestTrue(TEXT("仅取消旧缓存时保留新按压及其时钟"), Moves.View().bHasBuffer && Moves.CancelPress(2) &&
+        !Moves.View().bHasBuffer && !Frame.QueuedId && !Frame.ExpiresMs && Frame.PressId == 3 && Moves.HeldMs() == 199);
     if (!TestTrue(TEXT("准备同时取消按压与缓存"), QueueAt(100) && PressFor(3, 199))) return false;
     TestTrue(TEXT("取消最新按压时一并撤销旧缓存"), Moves.CancelPress(3) &&
-        !Frame.PressId && !Frame.PressedMs && !Frame.QueuedId && !Frame.ExpiresMs && !Moves.HasBuffer());
+        !Frame.PressId && !Frame.PressedMs && !Frame.QueuedId && !Frame.ExpiresMs && !Moves.View().bHasBuffer);
     if (!TestTrue(TEXT("等待连段窗口时再次按下"), QueueAt(100) && PressFor(3, 50))) return false;
     TestTrue(TEXT("同一时刻新轻点先于更新抵达，仍只执行较早的轻点"), Release(3) && !Frame.PressId &&
         !Frame.QueuedId && Frame.OriginPress == 2 && Beast->Health() == 75);
     if (!TestTrue(TEXT("缓存后按住满二百毫秒"), QueueAt(100) && PressFor(3, 200))) return false;
-    TestFalse(TEXT("达到轻蓄门槛后旧轻点在执行前已不可见"), Moves.HasBuffer());
+    TestFalse(TEXT("达到轻蓄门槛后旧轻点在执行前已不可见"), Moves.View().bHasBuffer);
     Moves.TickMelee();
     TestTrue(TEXT("新长按替换旧轻点，收招前松手只排队"), !Frame.QueuedId && Release(3) &&
         !Frame.PressId && Frame.QueuedId == 3 && Frame.Combo == 1 && Beast->Health() == 100);
-    Frame.StartedMs -= 150;
-    Frame.ExpiresMs -= 150;
+    AdvanceQueueBy(150);
     Moves.TickMelee();
     Contact();
     TestTrue(TEXT("重击沿用松手时的两百毫秒，等待不增加威力"), !Frame.QueuedId &&
         Frame.Motion == M::Heavy && Frame.OriginPress == 3 && Beast->Health() == 65);
+
+    // 前一刀从缓存出手时，下一次按压可能已经开始。两次按压都按实际起点判段。
+    auto* Bag = NewObject<UGHInventoryComponent>(Player);
+    Bag->RegisterComponent();
+    if (!TestTrue(TEXT("装备长剑"), Walker->Hands().SetHeldEntry(GH::Pack::EEntry::Sword))) return false;
+    for (const int32 Offset : {-60, 0})
+    {
+        ResetMelee();
+        if (!TestTrue(TEXT("长剑重击首段"), PressFor(1, 200) && Release(1) && Frame.Combo == 1)) return false;
+        Frame.StartedMs = Time - 200 - Offset;
+        if (!TestTrue(TEXT("第二次重击提前松手"), PressFor(2, 200) && Release(2) && Frame.QueuedId == 2)) return false;
+        const int64 End = Frame.StartedMs + Frame.DurationMs;
+        Moves.AdvanceMeleeInputs(Frame.StartedMs + Frame.ComboOpenMs + 20);
+        if (Offset < 0)
+        {
+            TestEqual(TEXT("上一刀前按下的重击必须等收招"), Frame.QueuedId, 2);
+            Moves.AdvanceMeleeInputs(End + 20);
+        }
+        TestTrue(TEXT("按下时刻决定续段，排队不增加威力或抬剑进度"), Frame.OriginPress == 2 &&
+            Frame.Combo == (Offset < 0 ? 1 : 2) && !Frame.SwordWind && Moves.Active.Power == 35);
+    }
+    Walker->Hands().SetHeldEntry(GH::Pack::EEntry::Empty);
+    Bag->DestroyComponent();
+
     if (!TestTrue(TEXT("准备缓存中途失去目标"), QueueAt(100))) return false;
     {
         TGuardValue<int32> NextLife(Beast->Generation, Beast->Encounter() + 1);
@@ -255,8 +288,7 @@ bool FGHTrainingTest::RunTest(const FString&)
             Moves.HeldMs() == 230 && Moves.Active.Target.Get() == Beast && Moves.Active.Power == 25);
         if (!TestTrue(TEXT("新轻点在第二拳出手后入队"), Moves.Release(3, NextTarget->Encounter(), NextTarget) &&
             Frame.QueuedId == 3 && !Frame.PressId)) return false;
-        Frame.StartedMs -= 300;
-        Frame.ExpiresMs -= 300;
+        AdvanceQueueBy(300);
         Moves.TickMelee();
         TestTrue(TEXT("跨过第二拳接触窗再向另一只兽出第三拳"), Beast->Health() == 75 &&
             Frame.OriginPress == 3 && Frame.Combo == 3 && Frame.Motion == M::Strike &&
@@ -278,12 +310,10 @@ bool FGHTrainingTest::RunTest(const FString&)
     if (!TestTrue(TEXT("缓存后目标移出距离"), QueueAt(100))) return false;
     const FVector Near = Beast->GetActorLocation();
     Beast->SetActorLocation(Position + FVector(1501,0,0));
-    ++Frame.StartedMs;
-    ++Frame.ExpiresMs;
+    AdvanceQueueBy(-1);
     Moves.TickMelee();
     TestTrue(TEXT("接招前一毫秒仍保留缓存"), Frame.QueuedId == 2 && Frame.OriginPress == 1);
-    --Frame.StartedMs;
-    --Frame.ExpiresMs;
+    AdvanceQueueBy(1);
     Moves.TickMelee();
     Beast->SetActorLocation(Near);
     Moves.TickMelee();
@@ -307,7 +337,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     Moves.InterruptForEvade();
     TestTrue(TEXT("本步先翻滚后松键不迟发"), !Release(1) && !Frame.PressId && !Frame.QueuedId &&
         Beast->Health() == 120 && Movement->GetMaxSpeed() == WalkSpeed);
-    TestTrue(TEXT("未学疾步被拒后仍能释放"), PressFor(2, 800) && !Walker->TryDash() &&
+    TestTrue(TEXT("未学疾步被拒后仍能释放"), PressFor(2, 800) && !Walker->TryDash(DefaultDash) &&
         Release(2) && Beast->Health() == 70);
 
     for (const int32 At : {400,900})
@@ -319,12 +349,12 @@ bool FGHTrainingTest::RunTest(const FString&)
             !Moves.Press(2,Beast) && !Moves.Press(3,Beast) && Moves.HeldMs() == At - 100);
         if (At == 400)
             TestTrue(TEXT("收招中释放可取消已缓存的重击"), Release(2) && !Frame.PressId && Frame.QueuedId == 2 &&
-                Moves.CancelPress(2) && !Frame.QueuedId && Moves.Combo() == 1 && Beast->Health() == 100);
+                Moves.CancelPress(2) && !Frame.QueuedId && Moves.View().ActiveCombo() == 1 && Beast->Health() == 100);
         else
         {
             TestTrue(TEXT("收招后按原始八百毫秒结算"), Release(2) && Beast->Health() == 50 && Moves.Current() == M::Heavy);
             Frame.StartedMs = Time - 650;
-            TestTrue(TEXT("重击后从第一段重开"), Tap(3) && Moves.Combo() == 1 && Beast->Health() == 30);
+            TestTrue(TEXT("重击后从第一段重开"), Tap(3) && Moves.View().ActiveCombo() == 1 && Beast->Health() == 30);
         }
     }
     ResetMelee();
@@ -373,14 +403,14 @@ bool FGHTrainingTest::RunTest(const FString&)
     TestTrue(TEXT("预警阶段不提前结算"), Beast->Phase() == Phase::Windup && Walker->Health() == 100);
     TestTrue(TEXT("未知编号不授予也不回退到默认技能"), !Walker->LearnDash(0) && !Walker->TryDash(0) &&
         !Walker->KnowsDash(0) && Walker->Stamina() == 100);
-    TestTrue(TEXT("未学拒绝，学习只授予一次"), !Walker->TryDash() && Walker->LearnDash() &&
-        !Walker->LearnDash() && Walker->KnowsDash());
+    TestTrue(TEXT("未学拒绝，学习只授予一次"), !Walker->TryDash(DefaultDash) && Walker->LearnDash(DefaultDash) &&
+        !Walker->LearnDash(DefaultDash) && Walker->KnowsDash(DefaultDash));
     Player->UnPossess();
     Player->Possess(Walker);
     Walker->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
-    TestTrue(TEXT("重绑不丢能力或重复扣费"), Walker->KnowsDash() && Walker->TryDash() &&
-        Frame.SkillId == GH::Skills::DefaultDash && Frame.DurationMs == 250 &&
-        Walker->Stamina() == 75 && Walker->DashCooldownMs() > 0 && !Walker->TryDash() && Walker->Stamina() == 75);
+    TestTrue(TEXT("重绑不丢能力或重复扣费"), Walker->KnowsDash(DefaultDash) && Walker->TryDash(DefaultDash) &&
+        Frame.SkillId == DefaultDash && Frame.DurationMs == 250 && Walker->DashCooldownMs(DefaultDash) > 0 &&
+        Walker->Stamina() == 75 && !Walker->TryDash(DefaultDash) && Walker->Stamina() == 75);
     TestTrue(TEXT("疾步期间免伤但计入一次出招"), Until(Phase::Strike) && Beast->Counterattacks() == 1 &&
         Walker->Health() == 100);
     const bool bVariants = FParse::Param(FCommandLine::Get(), TEXT("GHSkillVariantTest"));
@@ -389,9 +419,9 @@ bool FGHTrainingTest::RunTest(const FString&)
     {
         TestTrue(TEXT("同类技能分别授予，已学技能不能重复授予"), !Walker->KnowsDash(Quick) &&
             Walker->LearnDash(Quick) && Walker->KnowsDash(Quick) && !Walker->LearnDash(Quick) &&
-            Walker->LearnDash(Overload) && Walker->KnowsDash());
+            Walker->LearnDash(Overload) && Walker->KnowsDash(DefaultDash));
         TestTrue(TEXT("疾步动作未结束时禁止另一技能插入且不扣费"), !Walker->TryDash(Quick) &&
-            Walker->Stamina() == 75 && !Walker->DashCooldownMs(Quick) && Frame.SkillId == GH::Skills::DefaultDash);
+            Walker->Stamina() == 75 && !Walker->DashCooldownMs(Quick) && Frame.SkillId == DefaultDash);
     }
     Moves.Clear();
     bool bExhausted = false;
@@ -404,7 +434,7 @@ bool FGHTrainingTest::RunTest(const FString&)
             !bExhausted && Frame.Motion == M::Dash && Frame.SkillId == Quick && Frame.DurationMs == 200 &&
             !Frame.PressId && !Release(81) && Walker->Stamina() == 60)) return false;
         TestTrue(TEXT("两个已提交的冷却独立，未提交的技能无冷却"),
-            FMath::Abs(Walker->DashCooldownMs() - 2000) <= 1 && FMath::Abs(Walker->DashCooldownMs(Quick) - 3000) <= 1 &&
+            FMath::Abs(Walker->DashCooldownMs(DefaultDash) - 2000) <= 1 && FMath::Abs(Walker->DashCooldownMs(Quick) - 3000) <= 1 &&
             !Walker->DashCooldownMs(Overload));
         // 整段测试不推进世界，刚施放的根运动仍在添加队列中。
         const auto& Sources = Movement->CurrentRootMotion.PendingAddRootMotionSources;
@@ -423,8 +453,8 @@ bool FGHTrainingTest::RunTest(const FString&)
     Cooldown.EffectDefinition = UGHDashCooldown::StaticClass();
     System->RemoveActiveEffects(Cooldown);
     System->SetNumericAttributeBase(UGHVitals::GetStaminaAttribute(), 24);
-    TestTrue(TEXT("差一个体力时既不扣费也不触发冷却"), !Walker->TryDash(GH::Skills::DefaultDash,&bExhausted) &&
-        bExhausted && Walker->Stamina() == 24 && Walker->DashCooldownMs() == 0);
+    TestTrue(TEXT("差一个体力时既不扣费也不触发冷却"), !Walker->TryDash(DefaultDash,&bExhausted) &&
+        bExhausted && Walker->Stamina() == 24 && Walker->DashCooldownMs(DefaultDash) == 0);
     TestTrue(TEXT("出招后进入硬直并再次预警"), Until(Phase::Recover) && Until(Phase::Windup));
     auto& Step = CastChecked<UGHPlanetMovement>(Walker->GetCharacterMovement())->Step;
     Step.Start(EGHTraversal::Roll, FGHMoveRules{});
@@ -451,7 +481,7 @@ bool FGHTrainingTest::RunTest(const FString&)
         Beast->Participants.IsEmpty() && !Tap(16) && Walker->Actions().Current() == EGHMotion::Idle);
     Walker->ReturnToLanding();
     Advance(35);
-    TestTrue(TEXT("安全落点恢复生命，不再自动反击"), Walker->Health() == 100 && Walker->KnowsDash() &&
+    TestTrue(TEXT("安全落点恢复生命，不再自动反击"), Walker->Health() == 100 && Walker->KnowsDash(DefaultDash) &&
         Beast->Counterattacks() == 5);
     Walker->SetActorRotation((Beast->GetActorLocation() - Walker->GetActorLocation()).Rotation());
     TestTrue(TEXT("第三轮出手后开始预警"), Tap(17) && Beast->Health() == 60 && Until(Phase::Windup));
@@ -517,11 +547,11 @@ bool FGHTrainingTest::RunTest(const FString&)
             Distant->Destroy();
             System->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), 100);
         };
-        const auto Arrow = [&](int32 Damage)
+        const auto Ranged = [&](int32 Damage, EGHImpactSource Source = EGHImpactSource::Arrow)
         {
             using namespace gametools::combat;
             const DamagePart Parts[]{{Damage}};
-            Distant->HitByArrow(*Walker, resolve_strike({Parts}, {Distant->Health()}));
+            Distant->ApplyHit(*Walker, resolve_strike({Parts}, {Distant->Health()}), Source);
         };
         const auto Run = [&](int32 Steps)
         {
@@ -530,7 +560,7 @@ bool FGHTrainingTest::RunTest(const FString&)
         Run(2);
         TestTrue(TEXT("远处围观不触发警戒，不能从远处挥剑"), Distant->Phase() == Phase::Idle &&
             !Distant->CanReach(*Walker));
-        Arrow(20);
+        Ranged(20);
         Run(4);
         TestTrue(TEXT("二十米箭伤触发远程反击预警"), Distant->Phase() == Phase::Windup &&
             Distant->Warned.Num() == 1 && Walker->Health() == 100);
@@ -542,15 +572,17 @@ bool FGHTrainingTest::RunTest(const FString&)
         Run(14);
         if (!TestTrue(TEXT("射手重现后须完整预警再反击"), Distant->Counterattacks() == 1 &&
             Walker->Health() < 100 && Distant->Participants.Num() == 1)) return false;
-        Distant->Participants[0].ArrowUntil = World->GetTimeSeconds();
+        Distant->Participants[0].RangedUntil = World->GetTimeSeconds();
         Run(1);
         TestTrue(TEXT("贡献截止时移出参与者"), Distant->Participants.IsEmpty() && Distant->Targets.IsEmpty());
-        Arrow(20);
-        if (!TestEqual(TEXT("重新命中登记一次"), Distant->Participants.Num(), 1)) return false;
-        Distant->Participants[0].ArrowUntil = World->GetTimeSeconds() + .1;
-        Arrow(20);
+        Ranged(20, EGHImpactSource::Firearm);
+        if (!TestEqual(TEXT("枪击重新登记一次"), Distant->Participants.Num(), 1)) return false;
+        TestTrue(TEXT("枪击按远程贡献计时"), !Distant->Participants[0].bMelee &&
+            Distant->Participants[0].RangedUntil > World->GetTimeSeconds());
+        Distant->Participants[0].RangedUntil = World->GetTimeSeconds() + .1;
+        Ranged(20);
         TestTrue(TEXT("再次命中刷新时限且不重复登记"), Distant->Participants.Num() == 1 &&
-            Distant->Participants[0].ArrowUntil > World->GetTimeSeconds() + 1.);
+            Distant->Participants[0].RangedUntil > World->GetTimeSeconds() + 1.);
         const auto StrikeNear = [&](int32 Id)
         {
             Distant->SetActorLocation(Position + FVector(135,0,0));
@@ -560,27 +592,27 @@ bool FGHTrainingTest::RunTest(const FString&)
             Contact();
             return Distant->Health() == Before - 20;
         };
-        const double UntilArrow = Distant->Participants[0].ArrowUntil;
+        const double UntilArrow = Distant->Participants[0].RangedUntil;
         if (!TestTrue(TEXT("箭伤后近战命中"), StrikeNear(20))) return false;
         Moves.Clear();
         Distant->SetActorLocation(Position + FVector(2000,0,0));
         Run(1);
         if (!TestTrue(TEXT("近战退场仍按原箭伤时限参战"), Distant->Participants.Num() == 1 &&
-            !Distant->Participants[0].bMelee && Distant->Participants[0].ArrowUntil == UntilArrow &&
+            !Distant->Participants[0].bMelee && Distant->Participants[0].RangedUntil == UntilArrow &&
             Distant->Targets.Num() == 1)) return false;
-        Distant->Participants[0].ArrowUntil = World->GetTimeSeconds();
+        Distant->Participants[0].RangedUntil = World->GetTimeSeconds();
         Run(1);
         TestTrue(TEXT("已退场的近战资格不随箭伤到期恢复"), Distant->Participants.IsEmpty());
         if (!TestTrue(TEXT("近战后切弓"), StrikeNear(21))) return false;
         Moves.Clear();
-        Arrow(10);
+        Ranged(10);
         if (!TestEqual(TEXT("两种命中只登记一次"), Distant->Participants.Num(), 1)) return false;
-        Distant->Participants[0].ArrowUntil = World->GetTimeSeconds();
+        Distant->Participants[0].RangedUntil = World->GetTimeSeconds();
         Run(1);
         TestTrue(TEXT("箭伤到期仍保留持续在场的近战贡献"), Distant->Participants.Num() == 1 &&
             Distant->Participants[0].bMelee && Distant->Targets.Num() == 1);
         Distant->SetActorLocation(Position + FVector(5500,0,0));
-        Arrow(10);
+        Ranged(10);
         TestTrue(TEXT("远离现场后在途箭击杀无奖励特权"), Defeats == 1 && !Awards &&
             Distant->Phase() == Phase::Down && Distant->Participants.IsEmpty());
     }
@@ -793,8 +825,7 @@ bool FGHTrainingTest::RunTest(const FString&)
         const int32 QueuedVersion = Store->Revision(P::FistReachCm);
         TestTrue(TEXT("恢复参数不覆盖已缓存攻击"),
             Set(P::FistReachCm,0,true) && Set(P::TapContactBeginMs,0,true));
-        Frame.StartedMs = Time - 300;
-        Frame.ExpiresMs -= 190;
+        AdvanceQueueBy(190);
         Moves.TickMelee();
         TestTrue(TEXT("实际执行仍用短距离和新窗口"), Frame.OriginPress == 48 && Frame.BeginMs == 120 &&
             Moves.Active.Shape.Revision == QueuedVersion && Moves.Active.Shape.ReachCm == 30.);

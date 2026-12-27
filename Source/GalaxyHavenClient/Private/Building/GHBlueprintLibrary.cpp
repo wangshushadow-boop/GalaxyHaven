@@ -62,7 +62,7 @@ namespace GH::Building
             return false;
         }
 
-        bool ReadEntry(const FString& Filename, FGuid Id, FBlueprintEntry& Out)
+        bool ReadEntry(const FString& Filename, FGuid Id, FBlueprintEntry& Out, TArray<uint8>* Encoded = nullptr)
         {
             TUniquePtr<FArchive> File(IFileManager::Get().CreateFileReader(*Filename));
             if (!File || File->TotalSize() <= 0 || File->TotalSize() > FileLimit) return false;
@@ -95,6 +95,7 @@ namespace GH::Building
             if (Payload.IsEmpty() || !FBase64::Decode(Payload, Data) || FBase64::Encode(Data) != Payload) return false;
             Item.Digest = FCrc::MemCrc32(Data.GetData(), Data.Num());
             if (Object->GetNumberField(TEXT("digest")) != Item.Digest || !DecodeBlueprint(Data, Item.Design)) return false;
+            if (Encoded) *Encoded = MoveTemp(Data);
             Out = MoveTemp(Item);
             return true;
         }
@@ -162,11 +163,11 @@ namespace GH::Building
         return true;
     }
 
-    bool FBlueprintLibrary::Matches(const FBlueprintEntry& Entry) const
+    bool FBlueprintLibrary::Matches(const FBlueprintEntry& Entry, TArray<uint8>* Previous) const
     {
         if (!Entry.Id.IsValid() || !Entry.Error.IsEmpty()) return false;
         FBlueprintEntry Current;
-        return ReadEntry(File(Entry.Id), Entry.Id, Current) && Current.Name == Entry.Name &&
+        return ReadEntry(File(Entry.Id), Entry.Id, Current, Previous) && Current.Name == Entry.Name &&
             Current.Revision == Entry.Revision && Current.Digest == Entry.Digest;
     }
 
@@ -186,7 +187,8 @@ namespace GH::Building
             Entry.Revision < 0 || Entry.Revision == MAX_int32) return false;
         FSystemWideCriticalSection Lock(TEXT("GalaxyHavenBlueprints_") + FPaths::GetCleanFilename(Directory));
         Error = TEXT("组合库正被使用或条目已更改，请刷新后重试");
-        if (!Lock.IsValid() || (Entry.Id.IsValid() && !Matches(Entry))) return false;
+        TArray<uint8> Previous;
+        if (!Lock.IsValid() || (Entry.Id.IsValid() && !Matches(Entry,&Previous))) return false;
         Error = TEXT("组合库已满，请移除不需要的组合后重试");
         if (!Entry.Id.IsValid() && EntryIds(Directory).Num() >= EntryLimit) return false;
 
@@ -196,9 +198,8 @@ namespace GH::Building
         Object->SetNumberField(TEXT("version"), 1);
         Object->SetStringField(TEXT("id"), Id.ToString());
         Object->SetStringField(TEXT("name"), Title);
-        TArray<uint8> Previous;
-        const bool bSameContent = Entry.Id.IsValid() && Digest == Entry.Digest &&
-            EncodeBlueprint(Entry.Design, Previous) && Previous == Data;
+        // 锁内已校验旧文件，逐字节比较，单改标题不会使快捷格失效。
+        const bool bSameContent = Entry.Id.IsValid() && Previous == Data;
         const int32 NextRevision = Entry.Revision + (bSameContent ? 0 : 1);
         Object->SetNumberField(TEXT("revision"), NextRevision);
         Object->SetNumberField(TEXT("digest"), Digest);

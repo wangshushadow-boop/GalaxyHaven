@@ -1,11 +1,41 @@
 #include "Inventory/GHBagSlots.h"
-#include "Inventory/GHBagReconcile.h"
 #include "Inventory/GHItemCatalog.h"
-#include <gametools/attributes/value.hpp>
 #include <gametools/equipment/loadout.hpp>
+#include <gametools/inventory/slots.hpp>
+#include <gametools/inventory/transfer.hpp>
+
+int32 FGHBagSlot::SelectQuantity(int64 Requested, int32 Reserve) const
+{
+    return gametools::inventory::select_quantity(Count, Requested, Reserve);
+}
 
 namespace GH::Pack
 {
+    namespace Inv = gametools::inventory;
+
+    static Inv::Slot ReadSlot(const FGHBagSlot& Cell)
+    {
+        return {Cell.Type, Cell.Count, Cell.InstanceId, MaterialIndex(Cell.Item()) != Inventory::ResourceCount};
+    }
+
+    static FGHBagSlot WriteSlot(const Inv::Slot& Cell)
+    {
+        return Cell.count ? FGHBagSlot(EEntry(Cell.item), Cell.count, Cell.instance) : FGHBagSlot{};
+    }
+
+    // 只投影普通格和扩展格，穿戴位的网络下标保持不变。
+    static auto ReadBag(const TArray<FGHBagSlot>& Slots)
+    {
+        std::array<Inv::Slot,Cells + BonusCells> Bag;
+        for (int32 I = 0; I < Cells + BonusCells; ++I) Bag[I] = ReadSlot(Slots[BagSlot(I)]);
+        return Bag;
+    }
+
+    static void WriteBag(TArray<FGHBagSlot>& Slots, std::span<const Inv::Slot> Bag)
+    {
+        for (int32 I = 0; I < int32(Bag.size()); ++I) Slots[BagSlot(I)] = WriteSlot(Bag[I]);
+    }
+
     static int32 FindFree(const TArray<FGHBagSlot>& Slots, int32 Capacity)
     {
         for (int32 I = 0; I < Capacity; ++I)
@@ -51,10 +81,7 @@ bool FGHBagLayout::SurveyEquipped() const
 int32 FGHBagLayout::Capacity() const
 {
     using namespace GH::Pack;
-    using namespace gametools::attributes;
-    if (!SurveyEquipped()) return Cells;
-    constexpr Modifier Modifiers[]{{ModifierKind::Flat,BonusCells}};
-    return evaluate(Cells, Modifiers, Cells, Cells + BonusCells).value;
+    return SurveyEquipped() ? Cells + BonusCells : Cells;
 }
 
 bool FGHBagLayout::IsBagSlot(int32 Index) const
@@ -72,6 +99,7 @@ int32 FGHBagLayout::FreeSlot() const
 void FGHBagLayout::Initialize(const TArray<int32>& Totals)
 {
     using namespace GH::Pack;
+    if (Totals.Num() != GH::Inventory::ResourceCount) return;
     Slots.Init(FGHBagSlot(),Total);
     // 每个初始库存分配独立编号段，丢下和拾回时随装备保存实例编号。
     const FGuid Seed = FGuid::NewGuid();
@@ -83,128 +111,98 @@ void FGHBagLayout::Initialize(const TArray<int32>& Totals)
     Reconcile(Totals);
 }
 
-bool FGHBagLayout::Reconcile(const TArray<int32>& Totals)
-{
-    return GH::Pack::ReconcileMaterials(*this,Totals,false);
-}
-
-bool GH::Pack::ReconcileMaterials(FGHBagLayout& Layout, const TArray<int32>& Totals, bool bCraftSurveyPack)
-{
-    if (Layout.Version == MAX_int32 || Layout.Slots.Num() != Total || Totals.Num() > GH::Inventory::ResourceCount) return false;
-    // 先在副本中扣完所有材料，腾出的格子可以容纳同笔入库的产物。
-    auto Next = Layout.Slots;
-    uint64 NextId = Layout.NextInstance;
-    const int32 Limit = Layout.Capacity();
-    GH::Inventory::FAmounts Left{};
-    GH::Inventory::FAmounts First;
-    First.fill(INDEX_NONE);
-    for (int32 I = 0; I < Totals.Num(); ++I)
-    {
-        if (Totals[I] < 0) return false;
-        Left[I] = Totals[I];
-    }
-    for (int32 I = 0; I < Limit; ++I)
-    {
-        const int32 Index = BagSlot(I);
-        auto& Slot = Next[Index];
-        const auto Material = MaterialIndex(Slot.Item());
-        if (Material == GH::Inventory::ResourceCount) continue;
-        Slot.Count = FMath::Min(Left[Material],Slot.Count);
-        Left[Material] -= Slot.Count;
-        if (!Slot.Count) Slot = {};
-        else if (First[Material] == INDEX_NONE) First[Material] = Index;
-    }
-    const auto Insert = [&](EEntry Item, int32 Count)
-    {
-        const int32 Index = FindFree(Next,Limit);
-        if (Index == INDEX_NONE || !NextId || NextId == MAX_uint64) return false;
-        Next[Index] = FGHBagSlot(Item,Count,NextId++);
-        return true;
-    };
-    // 已有材料原地补充，新材料只使用空格。保留玩家拆开的堆，直到主动合并或整理。
-    for (int32 I = 0; I < Totals.Num(); ++I)
-    {
-        if (!Left[I]) continue;
-        if (First[I] != INDEX_NONE) Next[First[I]].Count += Left[I];
-        else if (!Insert(MaterialEntries[I],Left[I])) return false;
-    }
-    if (bCraftSurveyPack && !Insert(EEntry::SurveyPack,1)) return false;
-    Layout.Slots = MoveTemp(Next);
-    Layout.NextInstance = NextId;
-    ++Layout.Version;
-    return true;
-}
-
-bool FGHBagLayout::Move(int32 From, int32 To, int32 Amount, int32 ExpectedVersion)
+GH::Inventory::EChange FGHBagLayout::Reconcile(TConstArrayView<int32> Totals, bool bCraftSurveyPack)
 {
     using namespace GH::Pack;
-    if (Version != ExpectedVersion || Version == MAX_int32 || Slots.Num() != Total || From == To || Amount <= 0 ||
-        (!IsBagSlot(From) && !IsWearSlot(From)) || (!IsBagSlot(To) && !IsWearSlot(To))) return false;
+    using GH::Inventory::EChange;
+    if (Version == MAX_int32) return EChange::Exhausted;
+    if (Slots.Num() != Total || Totals.Num() != GH::Inventory::ResourceCount) return EChange::Invalid;
+    if (bCraftSurveyPack && Has(EEntry::SurveyPack)) return EChange::Already;
+    Inv::Slot Targets[GH::Inventory::ResourceCount + 1];
+    int32 Count = 0;
+    for (const auto Item : MaterialEntries)
+    {
+        Targets[Count] = {uint8(Item), Totals[Count]};
+        ++Count;
+    }
+    if (bCraftSurveyPack) Targets[Count++] = {uint8(EEntry::SurveyPack), 1, 0, false};
+    auto Next = ReadBag(Slots);
+    auto Bag = std::span(Next).first(Capacity());
+    const auto Result = Inv::reconcile_slots(Bag, {Targets, size_t(Count)});
+    if (Result == Inv::SlotStatus::NoCapacity) return EChange::NoSlot;
+    if (Result != Inv::SlotStatus::Success) return EChange::Invalid;
+
+    // 只给实际新增的堆编号，原有工具的零编号也要保留。
+    uint64 NextId = NextInstance;
+    for (int32 I = 0; I < int32(Bag.size()); ++I)
+    {
+        const auto& Old = Slots[BagSlot(I)];
+        if (!Bag[I].count || (Old.Count && Old.Type == Bag[I].item)) continue;
+        if (!NextId || NextId == MAX_uint64) return EChange::Exhausted;
+        Bag[I].instance = NextId++;
+    }
+    WriteBag(Slots, Bag);
+    NextInstance = NextId;
+    ++Version;
+    return EChange::Success;
+}
+
+GH::Inventory::EChange FGHBagLayout::Move(int32 From, int32 To, int32 Amount, int32 ExpectedVersion)
+{
+    using namespace GH::Pack;
+    using GH::Inventory::EChange;
+    if (Version != ExpectedVersion) return EChange::Stale;
+    if (Version >= GH::Inventory::LastRegularVersion) return EChange::Exhausted;
+    if (Slots.Num() != Total || From == To ||
+        (!IsBagSlot(From) && !IsWearSlot(From)) || (!IsBagSlot(To) && !IsWearSlot(To))) return EChange::Invalid;
     auto& A = Slots[From];
     auto& B = Slots[To];
-    if (Amount > A.Count) return false;
     if (IsWearSlot(From) || IsWearSlot(To))
     {
         if (Amount != 1 || A.Count != 1 || (IsWearSlot(From) && IsWearSlot(To)) ||
-            !CanChangeEquipment(Slots,From,To)) return false;
-        auto Next = Slots;
-        Swap(Next[From],Next[To]);
-        // 先放入换下的装备，再收拢失效的扩展格。全过程可以无损拒绝。
-        const int32 PackSlot = WearSlot(EEntry::Pack);
-        if (!Next.IsValidIndex(PackSlot)) return false;
-        if (Next[PackSlot].Item() != EEntry::SurveyPack)
+            !CanChangeEquipment(Slots,From,To)) return EChange::Invalid;
+        const int32 WornSlot = IsWearSlot(From) ? From : To;
+        const int32 Ordinary = IsWearSlot(From) ? To : From;
+        if (Slots[WornSlot].Item() == EEntry::SurveyPack)
         {
-            for (int32 I = Cells + Wearables; I < Total; ++I)
-            {
-                if (!Next[I].Count) continue;
-                const int32 Empty = FindFree(Next,Cells);
-                if (Empty == INDEX_NONE) return false;
-                Swap(Next[I],Next[Empty]);
-            }
+            // 卸下的背包也占一个格，先放入候选再试算缩容。
+            auto Next = ReadBag(Slots);
+            Next[Ordinary < Cells ? Ordinary : Ordinary - Wearables] = ReadSlot(Slots[WornSlot]);
+            const auto Result = Inv::shrink_slots(Next, Cells);
+            if (Result == Inv::SlotStatus::NoCapacity) return EChange::NoSlot;
+            if (Result != Inv::SlotStatus::Success) return EChange::Invalid;
+            Slots[WornSlot] = Slots[Ordinary];
+            WriteBag(Slots, Next);
         }
-        Slots = MoveTemp(Next);
-    }
-    else if (MaterialIndex(A.Item()) == GH::Inventory::ResourceCount || (B.Count && A.Type != B.Type) ||
-        (!B.Count && Amount == A.Count))
-    {
-        if (Amount != A.Count) return false;
-        Swap(A,B);
+        else Swap(A,B);
     }
     else
     {
-        if (Amount > MAX_int32 - B.Count) return false;
-        // 分类布局按堆跟踪物品。整堆移动保留编号，合并保留目标编号，只有拆出新堆才分配。
-        if (!B.Count)
+        auto Source = ReadSlot(A);
+        auto Target = ReadSlot(B);
+        const auto Result = Inv::move_slot(Source, Target, Amount);
+        if (Result == Inv::SlotStatus::Overflow) return EChange::NoCapacity;
+        if (Result != Inv::SlotStatus::Success) return EChange::Invalid;
+        if (!B.Count && Source.count)
         {
-            if (!NextInstance || NextInstance == MAX_uint64) return false;
-            B.InstanceId = NextInstance++;
+            if (!NextInstance || NextInstance == MAX_uint64) return EChange::Exhausted;
+            Target.instance = NextInstance++;
         }
-        B.Type = A.Type;
-        B.Count += Amount;
-        A.Count -= Amount;
-        if (!A.Count) A = {};
+        A = WriteSlot(Source);
+        B = WriteSlot(Target);
     }
     ++Version;
-    return true;
+    return EChange::Success;
 }
 
 bool FGHBagLayout::Sort(int32 ExpectedVersion)
 {
     using namespace GH::Pack;
-    if (Version != ExpectedVersion || Version == MAX_int32 || Slots.Num() != Total) return false;
-    TArray<FGHBagSlot> Items;
-    const int32 Limit = Capacity();
-    for (int32 I = 0; I < Limit; ++I)
-    {
-        const auto Slot = Slots[BagSlot(I)];
-        if (!Slot.Count) continue;
-        auto* Match = MaterialIndex(Slot.Item()) != GH::Inventory::ResourceCount ?
-            Items.FindByPredicate([Slot](const FGHBagSlot& Other){ return Other.Type == Slot.Type; }) : nullptr;
-        if (Match) Match->Count += Slot.Count;
-        else Items.Add(Slot);
-    }
-    Items.Sort([](const FGHBagSlot& A, const FGHBagSlot& B){ return A.Type < B.Type; });
-    for (int32 I = 0; I < Limit; ++I) Slots[BagSlot(I)] = Items.IsValidIndex(I) ? Items[I] : FGHBagSlot();
+    if (Version != ExpectedVersion || Version >= GH::Inventory::LastRegularVersion || Slots.Num() != Total) return false;
+    auto Next = ReadBag(Slots);
+    auto Bag = std::span(Next).first(Capacity());
+    if (Inv::sort_slots(Bag) != Inv::SlotStatus::Success) return false;
+    WriteBag(Slots, Bag);
     ++Version;
     return true;
 }

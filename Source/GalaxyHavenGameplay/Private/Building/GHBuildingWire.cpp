@@ -128,7 +128,7 @@ namespace GH::Building
                     if (Ar.IsLoading()) Values = Source;
                     return true;
                 };
-                if (Ar.IsLoading()) P.Kind = uint8(EPart::Module);
+                if (Ar.IsLoading()) P.Kind = EPart::Module;
                 Field(P.Revision,Page.Revision);
                 Field(P.FloorId,FloorId);
                 if (Changed(P.Floor.GetLocation()!=Frame.Floor.GetLocation() ||
@@ -142,7 +142,7 @@ namespace GH::Building
                 if (Changed(P.Spec!=Ref.Spec))
                 {
                     auto& S = P.Spec;
-                    Ar << S.Shape << S.Material << S.Finish << S.StartCm << S.EndCm << S.StartSlope << S.EndSlope;
+                    Ar << S.Shape << S.Material << S.Finish << S.StartCm << S.EndCm;
                 }
                 else if (Ar.IsLoading()) P.Spec = Ref.Spec;
                 Field(P.HostId,HostId);

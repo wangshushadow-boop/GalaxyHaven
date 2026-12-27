@@ -2,10 +2,7 @@
 #include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Components/BoxComponent.h"
-#include "Components/StaticMeshComponent.h"
-#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
-#include "Materials/MaterialInstanceDynamic.h"
 
 AGHStorageChest::AGHStorageChest()
 {
@@ -54,29 +51,4 @@ bool AGHStorageChest::InReach(const AGHPlanetCharacter& Character) const
     FCollisionQueryParams Query(SCENE_QUERY_STAT(ChestAccess),false,&Character);
     Query.AddIgnoredActor(this);
     return !GetWorld()->LineTraceTestByChannel(Start,GetActorLocation(),ECC_Visibility,Query);
-}
-
-void AGHStorageChest::BeginPlay()
-{
-    Super::BeginPlay();
-    if (GetNetMode() == NM_DedicatedServer) return;
-    auto* Cube = LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube"));
-    if (!Cube) return;
-    const auto Piece = [&](FVector Offset, FVector Size, FColor Color)
-    {
-        auto* Part = NewObject<UStaticMeshComponent>(this);
-        Part->SetStaticMesh(Cube);
-        Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Part->SetupAttachment(GetRootComponent());
-        Part->SetRelativeLocation(Offset);
-        Part->SetRelativeScale3D(Size/100.);
-        if (auto* Material = Part->CreateDynamicMaterialInstance(0))
-            Material->SetVectorParameterValue(TEXT("Color"),FLinearColor(Color));
-        Part->RegisterComponent();
-    };
-    Piece({0,0,-8},{57,98,45},FColor(152,83,42));
-    Piece({0,0,23},{60,100,15},FColor(194,123,62));
-    for (double Y : {-36.,36.}) Piece({0,Y,0},{61,7,63},FColor(38,62,76));
-    Piece({-30,0,13},{5,16,18},FColor(251,177,61));
-    Piece({-33,0,13},{2,5,8},FColor(36,54,69));
 }

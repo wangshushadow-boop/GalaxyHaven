@@ -16,7 +16,6 @@ namespace GH::Planet
         static bool BackRoll(USkeletalMeshComponent& Mesh, TArray<FTransform>& Pose, float Phase,
             Animation::FPoseTrace& Trace);
         int32 Life = 0, GestureId = 0, Suppressed = 0;
-        float CarryWeight = 0, LastToolPhase = -1;
-        float BlendIn = 0, MineOut = 0, Rate = 1;
+        float CarryWeight = 0, BlendIn = 0;
     };
 }

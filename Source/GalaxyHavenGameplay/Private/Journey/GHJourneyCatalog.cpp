@@ -128,6 +128,23 @@ namespace GH::Journey
             return nullptr;
         }
 
+        // 基础商品、配方和锯木厂的编号约定只在加载目录时检查。
+        static bool ValidFixedEntry(const FGHJourneyDefinition& Entry)
+        {
+            switch (Entry.Id)
+            {
+            case 1001: return Entry.Kind == K::Sell && Entry.Item == Metal;
+            case 1002: return Entry.Kind == K::Sell && Entry.Item == Wood;
+            case 1003: return Entry.Kind == K::Buy && Entry.Item == Brick;
+            case 1004: return Entry.Kind == K::Buy && Entry.Item == Metal;
+            case 2001: return Entry.Kind == K::Work && !Entry.FacilityId && Entry.Item == Plank &&
+                Entry.Inputs.Num() == 1 && Entry.Inputs[0].Item == Wood;
+            case 2002: return Entry.Kind == K::Craft;
+            case 8001: return Entry.Kind == K::Facility;
+            default: return true;
+            }
+        }
+
         // 对已排序的生效条目和调参绑定求版本。行名、源文件顺序、F10 本局报价均不参与。
         static int32 Version(const TArray<FGHJourneyDefinition>& Entries)
         {
@@ -218,13 +235,11 @@ namespace GH::Journey
             Entry.Inputs.Sort([](const auto& L, const auto& R){ return L.Item < R.Item; });
 
             // 主表、投入、设施引用全部到齐后，再核对固定编号与专用工位。
-            using A = EGHAction;
-            if (Entry.FacilityId && (!ResolveDefinition(A::BuildMill, Entry.FacilityId, Candidate) ||
+            if (Entry.FacilityId && (!ResolveDefinition(EGHAction::BuildMill, Entry.FacilityId, Candidate) ||
                 (!Disabled.Contains(Entry.Id) && Disabled.Contains(Entry.FacilityId))))
                 return FString::Printf(TEXT("Recipes Id=%d 字段 Station=%d 设施无效或已停用"), Entry.Id, Entry.FacilityId);
-            for (A Action : {A::SellMetal, A::SellWood, A::BuyBrick, A::BuyMetal, A::Start, A::Craft, A::BuildMill})
-                if (Entry.Id == DefaultId(Action) && !ResolveDefinition(Action, Entry.Id, Candidate))
-                    return FString::Printf(TEXT("Shops/Recipes/Facilities Id=%d 字段 Kind/Item 与固定编号不符"), Entry.Id);
+            if (!Catalog::ValidFixedEntry(Entry))
+                return FString::Printf(TEXT("Shops/Recipes/Facilities Id=%d 字段 Kind/Item 与固定编号不符"), Entry.Id);
         }
         // 导入时连停用行也检查。数量键必须按本次 CSV 基线解析，不能取到上次发布的值。
         if (auto Error = CheckQuantities(Candidate, Data::ParameterDefaults()); !Error.IsEmpty()) return Error;

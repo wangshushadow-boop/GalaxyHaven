@@ -5,7 +5,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Galaxy/GHGalaxyGameState.h"
-#include "Journey/GHJourneyService.h"
+#include "Rewards/GHQuestRewards.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHHomeTerrain.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -43,19 +43,19 @@ void UGHWildlife::OnWorldBeginPlay(UWorld& World)
     Super::OnWorldBeginPlay(World);
     if (World.GetNetMode() != NM_DedicatedServer) return;
     if (auto* State = World.GetGameState<AGHGalaxyGameState>())
-        State->OnHomeGenerationFinished.AddUObject(this, &ThisClass::Start);
+        State->Home().OnGenerated.AddUObject(this, &ThisClass::Start);
 }
 
 void UGHWildlife::Start()
 {
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* Home = State ? State->GetHomeScene() : nullptr;
+    auto* Home = State ? State->Home().Scene() : nullptr;
     if (!Home || !Home->IsReady() || Scene.IsValid()) return;
-    const int32 SpeciesCount = State->GetQuestCatalog().WildMonsterIds.Num();
+    const int32 SpeciesCount = State->Catalogs().Quests().WildMonsterIds.Num();
     if (!SpeciesCount) return;
     Scene = Home;
     Home->OnDestroyed.AddDynamic(this, &ThisClass::Stop);
-    Radius = State->GetHomeTerrain()->Radius() * 100.;
+    Radius = State->Home().Terrain()->Radius() * 100.;
     Random.Initialize(int32(FGuid::NewGuid().A));
     const FGuid Seed = FGuid::NewGuid();
     LootSeed = (uint64(Seed.A) << 32) | Seed.B;
@@ -85,7 +85,7 @@ void UGHWildlife::OnDefeated(AGHWildBeast& Beast, AGHPlanetCharacter& Killer)
     const auto* Identity = Killer.GetPlayerState();
     if (!Game || !Identity || !Session || PC->GetPawn() != &Killer || DefeatSerial == MAX_int32) return;
     // 各只野兽的生命代次会重复，按本世界内的击败次序分配独立票号。
-    if (FGHJourneyService::GrantDefeat(*Session, Game->GetQuestCatalog(), Beast.MonsterId(),
+    if (FGHQuestRewards::GrantDefeat(*Session, Game->Catalogs().Quests(), Beast.MonsterId(),
         ++DefeatSerial, Identity->GetPlayerId(), LootSeed, true))
         PC->ForceNetUpdate();
 }
@@ -175,8 +175,8 @@ bool UGHWildlife::Place(FWalker& Walker, int32 Index, const APawn* Near)
         if (!Beast)
         {
             const auto* Game = World.GetGameState<AGHGalaxyGameState>();
-            if (!Game || Game->GetQuestCatalog().WildMonsterIds.IsEmpty()) return false;
-            const auto& Species = Game->GetQuestCatalog().WildMonsterIds;
+            if (!Game || Game->Catalogs().Quests().WildMonsterIds.IsEmpty()) return false;
+            const auto& Species = Game->Catalogs().Quests().WildMonsterIds;
             const FTransform Transform(Facing, Point);
             Beast = World.SpawnActorDeferred<AGHWildBeast>(AGHWildBeast::StaticClass(), Transform);
             if (!Beast) return false;

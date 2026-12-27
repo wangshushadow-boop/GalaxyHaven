@@ -3,7 +3,6 @@
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Planet/GHWildBeast.h"
 #include <gametools/combat/strike.hpp>
 
 AGHBeast::AGHBeast()
@@ -30,19 +29,9 @@ bool AGHBeast::HasSight(const AGHPlanetCharacter& Character, double Range) const
     return !GetWorld()->LineTraceTestByChannel(Eye, GetActorLocation(), ECC_Visibility, Query);
 }
 
-bool AGHPlanetCharacter::CommitMelee(AGHBeast& Target, int32 Power, FGHImpactEvent& Event,
-    const FGHMeleeControl& Control)
+bool AGHBeast::IsRanged(EGHImpactSource Source)
 {
-    if (!HasAuthority() || Power <= 0 || Target.Health() <= 0) return false;
-    using namespace gametools::combat;
-    const DamagePart Parts[]{{Power}};
-    const auto Hit = resolve_strike({Parts}, {Target.Health()});
-    if (Hit.status != HitStatus::Success) return false;
-    Event.Damage(Hit);
-    Target.HitBy(*this, Hit);
-    if (Hit.applied > 0 && !Hit.downed_now)
-        if (auto* Wild = Cast<AGHWildBeast>(&Target)) Wild->TryApplyMeleeReaction(*this, Control);
-    return true;
+    return Source == EGHImpactSource::Arrow || Source == EGHImpactSource::Firearm;
 }
 
 void AGHBeast::RangedHit(AGHPlanetCharacter& Pawn, FVector Point,
@@ -64,7 +53,7 @@ void AGHBeast::RangedHit(AGHPlanetCharacter& Pawn, FVector Point,
     RangedChainUntil = Now + 1.25;
     Event.Tier = bHeavy ? 2 : RangedChain;
     RangedChain = Event.Tier == 2 ? 0 : Event.Tier + 1;
-    HitByArrow(Pawn,Result);
+    ApplyHit(Pawn,Result,Source);
     if (!Result.downed_now) ApplyRangedReaction(Direction,Event.Tier);
     Pawn.Actions().PublishImpact(Event);
 }

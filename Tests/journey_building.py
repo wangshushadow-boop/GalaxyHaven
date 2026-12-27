@@ -22,7 +22,7 @@ def verify_race(session):
     roles = {}
     for text in peers:
         result = re.findall(r"NetworkUnifiedRace OK player=(\d+) first=([01]) won=([01]) revision=2 parts=2 "
-                            r"cubes=([01]) replay=1 tamper=1 stale=1 recovered=([01]) inventory_stale=1 blocked=1 range=1\b", text)
+                            r"cubes=([01]) replay=1 tamper=1 stale=1 recovered=([01]) inventory_stale=1 hit_stale=1 range=1\b", text)
         if len(result) != 1:
             return False
         player, builder, won, cubes, recovered = map(int, result[0])
@@ -45,14 +45,17 @@ def verify_race(session):
             sorted((status, part) for _, _, status, part in first) != [("0", "2"), ("9", "0"), ("9", "0"), ("9", "0")] or
             server.count("building committed id=2 ") != 1):
         return False
-    denials = re.findall(r"building decision player=(\S+) op=\d+ target=2 .* expected=2 terrain=\d+ "
+    denials = re.findall(r"building decision player=(\S+) op=(\d+) target=(\d+) kind=1 expected=2 terrain=\d+ "
                          r"result=(\d+) id=0 rev=2 replay=0\b", server)
     if len(denials) != 6:
         return False
     for p in {p for p, *_ in first}:
-        if sorted(int(result) for player, result in denials if player == p) != [2, 3, 9]:
-            return False
         original = next(row for row in first if row[0] == p)
+        # 竞建后新号重提旧版占用一号。重放和查询不占号，随后依次拒绝库存、命中点和界外地面。
+        op = int(original[1])
+        if [(int(n)-op, int(target), int(result)) for player, n, target, result in denials if player == p] != [
+                (2, 2, 9), (3, 2, 9), (4, 0, 2)]:
+            return False
         if decisions.count((*original, "1")) != 1 or decisions.count((*original[:2], "10", "0", "1")) != 1:
             return False
     return sorted(roles.values()) == [0, 1]

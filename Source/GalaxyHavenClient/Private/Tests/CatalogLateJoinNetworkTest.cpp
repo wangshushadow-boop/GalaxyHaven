@@ -7,6 +7,8 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Journey/GHJourney.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -42,21 +44,21 @@ namespace GH::CatalogLateJoin
             auto* PC = World ? World->GetFirstPlayerController() : nullptr;
             auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
             const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-            if (!Pawn || !Game || !Game->GetHomeScene() || !Game->GetHomeScene()->IsReady()) return false;
+            if (!Pawn || !Game || !Game->Home().Scene() || !Game->Home().Scene()->IsReady()) return false;
             auto* Service = PC->FindComponentByClass<UGHDebugComponent>();
             auto* Session = PC->FindComponentByClass<UGHJourney>();
             const auto* Stock = PC->FindComponentByClass<UGHInventoryComponent>();
             if (!Service || !Service->SessionId() || !Session || !Stock || !Stock->GetSnapshot().Revision) return false;
-            const auto& Catalog = Game->GetJourneyCatalog();
+            const auto& Catalog = Game->Catalogs().Journey();
             if (!Catalog.Version) return false;
             if (!Catalog.Find(1091) || !Catalog.Find(2091)) return Fail(TEXT("未收到专服附加目录"));
             const auto& J = Session->State();
             const auto& Reply = Session->Last();
             const auto& Bag = Stock->GetSnapshot();
             const bool bWriter = Service->CanWrite();
-            const int32 RecipeId = Journey::DefaultId(A::Start);
-            const int32 MetalId = Journey::DefaultId(A::BuyMetal);
-            const auto Price = Journey::Price(MetalId, World);
+            constexpr int32 RecipeId = 2001;
+            constexpr int32 MetalId = 1004;
+            const auto Price = Journey::Price(Catalog.Find(MetalId), World);
             const auto* Recipe = Journey::ResolveDefinition(A::StartRecipe, RecipeId, World);
             if (!Price || !Recipe) return Fail(TEXT("缺失基础价格或配方"));
 
@@ -95,7 +97,7 @@ namespace GH::CatalogLateJoin
             }
             if (Step == EStep::Tune)
             {
-                if (J.Order != EGHOrder::Running || J.OrderId != 1 || J.OrderDefinitionId != RecipeId || J.Produced(Inventory::Plank) != 1)
+                if (J.Order.Stage != EGHOrder::Running || J.Order.Id != 1 || J.Order.DefinitionId != RecipeId || J.Order.Produced(Inventory::Plank) != 1)
                     return Fail(TEXT("旧工单未按开工时配方锁定"));
                 Edit = Service->Submit({{P::BuyMetalPrice,18}});
                 if (!Edit) return Fail(TEXT("调参提交失败"));
@@ -142,8 +144,8 @@ namespace GH::CatalogLateJoin
 
             if (!bWriter)
             {
-                if (J.Order != EGHOrder::Idle || J.OrderId || J.OrderDefinitionId || J.Produced(Inventory::Plank) || J.Balance ||
-                    J.Quest != EGHQuest::Available || J.PendingLoot || Bag.Quantity(Inventory::Wood) != InitialWood ||
+                if (J.Order.Stage != EGHOrder::Idle || J.Order.Id || J.Order.DefinitionId || J.Order.Produced(Inventory::Plank) || J.Wallet.Balance ||
+                    J.Quest.Stage != EGHQuest::Available || J.Loot.Pending || Bag.Quantity(Inventory::Wood) != InitialWood ||
                     Bag.Quantity(Inventory::Plank) != InitialPlanks || Bag.Quantity(Inventory::Metal))
                     return Fail(TEXT("晚加入者收到他人进度或拒绝时库存变化"));
                 if (Step == EStep::Sync)
@@ -183,7 +185,7 @@ namespace GH::CatalogLateJoin
                 // 第二单开工时恰好能装下。加工期间交易买入一块木板，让实际领取空间不足。
                 if (Step == EStep::Mine)
                 {
-                    if (J.OrderId != 2 || Bag.MaterialLimit != 4 || Bag.Quantity(Inventory::Plank) != InitialPlanks + 1)
+                    if (J.Order.Id != 2 || Bag.MaterialLimit != 4 || Bag.Quantity(Inventory::Plank) != InitialPlanks + 1)
                         return Fail(TEXT("第二单开工时库存错误"));
                     Pending = Session->Send(A::Mine);
                     Step = EStep::Sell;
@@ -191,7 +193,8 @@ namespace GH::CatalogLateJoin
                 }
                 if (Step == EStep::Sell)
                 {
-                    Pending = Session->Send(A::SellMetal);
+                    Pending = Session->SendDefinition(A::Trade, 1001);
+                    if (!Pending) return Fail(TEXT("未能提交卖出金属请求"));
                     Step = EStep::Buy;
                     return false;
                 }
@@ -205,9 +208,9 @@ namespace GH::CatalogLateJoin
                 if (Step == EStep::WaitPeer || Step == EStep::SecondOrder)
                 {
                     const int32 Order = Step == EStep::WaitPeer ? 1 : 2;
-                    if (J.OrderId != Order || J.Produced(Inventory::Plank) != (Order == 1 ? 1 : 3) || J.OrderDefinitionId != RecipeId)
+                    if (J.Order.Id != Order || J.Order.Produced(Inventory::Plank) != (Order == 1 ? 1 : 3) || J.Order.DefinitionId != RecipeId)
                         return Fail(TEXT("新旧工单产量或编号错误"));
-                    if (Game->PlayerArray.Num() < 2 || J.Order != EGHOrder::Ready) return false;
+                    if (Game->PlayerArray.Num() < 2 || J.Order.Stage != EGHOrder::Ready) return false;
                     Pending = Session->Send(A::Collect);
                     Step = Order == 1 ? EStep::FirstPickup : EStep::Full;
                     return false;
@@ -215,7 +218,7 @@ namespace GH::CatalogLateJoin
                 if (Step == EStep::Full)
                 {
                     const auto& Request = Session->LastRequest();
-                    if (J.Order != EGHOrder::Ready || J.OrderId != 2 || J.Produced(Inventory::Plank) != 3 ||
+                    if (J.Order.Stage != EGHOrder::Ready || J.Order.Id != 2 || J.Order.Produced(Inventory::Plank) != 3 ||
                         Bag.Quantity(Inventory::Plank) != InitialPlanks + 2 || Request.Inventory != Bag.Revision ||
                         Request.Layout != Bag.Layout.Version || Request.Journal != J.Revision)
                         return Fail(TEXT("满包拒绝后工单或物品变化"));
@@ -234,7 +237,7 @@ namespace GH::CatalogLateJoin
                     return false;
                 }
                 const bool bFirst = Step == EStep::FirstPickup;
-                if (J.Order != EGHOrder::Collected || Bag.Quantity(Inventory::Plank) != InitialPlanks + (bFirst ? 1 : 5) ||
+                if (J.Order.Stage != EGHOrder::Collected || Bag.Quantity(Inventory::Plank) != InitialPlanks + (bFirst ? 1 : 5) ||
                     Bag.Quantity(Inventory::Wood) != InitialWood - (bFirst ? 2 : 4))
                     return Fail(TEXT("领取数量或开工扣料错误"));
                 if (bFirst)
@@ -245,7 +248,7 @@ namespace GH::CatalogLateJoin
                 }
             }
             UE_LOG(LogTemp, Display, TEXT("NetworkCatalogLateJoin OK writer=%d price=18 planks=%d order=%d"),
-                bWriter, Bag.Quantity(Inventory::Plank), J.OrderId);
+                bWriter, Bag.Quantity(Inventory::Plank), J.Order.Id);
             return true;
         }
     };

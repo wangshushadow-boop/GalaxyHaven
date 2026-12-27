@@ -15,7 +15,7 @@ namespace
     constexpr int32 MaxMarks = 48;
     constexpr double MarkLife = 30.;
 
-    EGHShotSurface PieceSurface(const GH::Building::FPiece& Piece)
+    EGHShotSurface PieceSurface(const GH::Building::FPartGeometry& Piece)
     {
         using namespace GH::Building;
         using S = EGHShotSurface;
@@ -31,7 +31,7 @@ namespace
         const auto* Body = Hit.GetComponent();
         if (State && Body->ComponentHasTag(TEXT("HomeSurface")))
         {
-            const auto Terrain = State->GetHomeTerrain();
+            const auto Terrain = State->Home().Terrain();
             if (Terrain)
             {
                 const auto Resource = Terrain->SurfaceMaterial((Hit.ImpactPoint-GH::Planet::HomeCenter)/100.,Hit.ImpactNormal);
@@ -40,9 +40,9 @@ namespace
             }
             return S::Rock;
         }
-        if (const auto* Box = Cast<UGHBuildingBox>(Body); Box && State && State->GetHomePieces().IsValidIndex(Box->PieceIndex))
+        if (const auto* Box = Cast<UGHBuildingBox>(Body); Box && State && State->Structures().Pieces().IsValidIndex(Box->PieceIndex))
         {
-            const auto& Piece = State->GetHomePieces()[Box->PieceIndex];
+            const auto& Piece = State->Structures().Pieces()[Box->PieceIndex];
             return PieceSurface(Piece);
         }
         // 脱落后整组共用一个碰撞体，需要在成员自己的局部空间辨认被打中的面。
@@ -52,10 +52,7 @@ namespace
             {
                 const auto Frame = Member.Relative*Group->GetActorTransform();
                 const FVector Point = Frame.InverseTransformPosition(Hit.ImpactPoint);
-                const auto Piece = Member.Piece();
-                for (const auto& Box : Piece.CollisionBoxes())
-                    if (FBox::BuildAABB(Box.Center,Box.Extent).ComputeSquaredDistanceToPoint(Point)<.01)
-                        return PieceSurface(Piece);
+                if (Member.LocalDistanceSquared(Point,true) < .01) return PieceSurface(Member);
             }
         }
         return Cast<AGHFallenRock>(Hit.GetActor()) ? S::Rock : S::Metal;
@@ -167,8 +164,8 @@ void UGHImpactRouter::HitSurface(AGHPlanetCharacter& Pawn, FVector Point, FVecto
 void UGHImpactRouter::UpdateMarks(double Now)
 {
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    const bool Edited = State && State->GetTerrainRevision()!=TerrainRevision;
-    if (Edited) TerrainRevision = State->GetTerrainRevision();
+    const bool Edited = State && State->Home().Revision()!=TerrainRevision;
+    if (Edited) TerrainRevision = State->Home().Revision();
     Marks.RemoveAll([&](const FMark& Mark)
     {
         auto* Mesh = Mark.Mesh.Get();

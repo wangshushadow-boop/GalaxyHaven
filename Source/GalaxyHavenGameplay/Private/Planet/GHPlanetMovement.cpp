@@ -428,7 +428,7 @@ FRotator UGHPlanetMovement::ComputeOrientToMovementRotation(const FRotator& Curr
                 return Action.Frame.StrikeForward(-GetGravityDirection()).Rotation();
             if (Motion == EGHMotion::Guard && Item == EGHHeldItem::Sword) return Pawn->GetControlRotation();
         }
-        if ((bAiming || Pawn->Hands().DrawingBow() || Item == EGHHeldItem::Firearm) && !Pawn->Mount().IsMounted())
+        if ((bAiming || Pawn->Ranged().DrawingBow() || Item == EGHHeldItem::Firearm) && !Pawn->Mount().IsMounted())
             return Pawn->GetControlRotation();
     }
     return Super::ComputeOrientToMovementRotation(Current,Delta,DeltaRot);

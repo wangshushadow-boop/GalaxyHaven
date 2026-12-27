@@ -5,7 +5,7 @@
 FReply SGHPlanetView::ResumeGame()
 {
     const bool bCursor=Preferences->On(GH::Options::EId::Cursor);
-    return MouseLook(bWalking && (bCursor!=bInitialCursor ? !bCursor : bMenuLook));
+    return MouseLook(bWalking && Modes.ResumeSettings(bCursor));
 }
 
 // 背包直接接收指针事件，开包前的鼠标绑定不会再经由 Dispatch 收到松键。
@@ -23,56 +23,56 @@ void GH::Planet::FInputBindings::ReleasePointer(TFunctionRef<void(FKey)> Release
 TOptional<GH::Planet::FLogicalKey> GH::Planet::FInputBindings::Resolve(const UGHPlayerSettings& Settings,
     FKey Physical, const FModifierKeysState& Mods, bool bDown, bool bRepeat, EBindingContext Context)
 {
-    FKey Key = Settings.Resolve(Physical, Mods);
-    // 键盘映射的攻击或瞄准不能模拟背包点击。已按下的移动键仍按原映射松开。
-    if (Context == EBindingContext::Bag && Key.IsMouseButton() && !Pressed.Contains(Physical)) return {};
-
-    // 注册了 Ctrl 组合键时，先记下待定的单键翻滚。命中组合键后不再触发翻滚。
-    if (Physical == EKeys::LeftControl || Physical == EKeys::RightControl)
+    const FKey Mapped = Settings.Resolve(Physical, Mods);
+    // 已取消的绑定不能交给新工具，未绑定键仍交回 Slate。
+    if (!bDown || bRepeat)
     {
-        const auto* Ctrl = Pressed.Find(Physical);
-        if (!bDown && Ctrl && !Ctrl->IsValid())
+        const auto* Active = Pressed.Find(Physical);
+        if (!Active)
         {
-            Pressed.Remove(Physical);
-            return FLogicalKey{EKeys::LeftControl, true};
+            if (Mapped.IsValid()) return {};
+            return FLogicalKey{Mapped, bDown};
         }
-        if (bDown && Key == EKeys::LeftControl && Context == EBindingContext::World)
+        const FKey Key = *Active;
+        if (bDown)
         {
-            for (int32 I = 0; I < GH::Options::Actions().Num() * 2; ++I)
-                if (Settings.Binding(I).bCtrl)
-                {
-                    if (!bRepeat) Pressed.Add(Physical, EKeys::Invalid);
-                    return {};
-                }
+            if (!Key.IsValid() || Key.IsMouseButton()) return {};
+            return FLogicalKey{Key, true};
         }
+        Pressed.Remove(Physical);
+        if (!Key.IsValid()) return FLogicalKey{EKeys::LeftControl, true};
+        if (Pressed.FindKey(Key)) return {};
+        return FLogicalKey{Key, false};
     }
-    else if (bDown && Mods.IsControlDown() && Settings.Conflict(
+
+    if (Context == EBindingContext::Bag && Mapped.IsMouseButton()) return {};
+    // 注册了 Ctrl 组合键时，先记下待定的单键翻滚。命中组合键后不再触发翻滚。
+    const bool bCtrl = Physical == EKeys::LeftControl || Physical == EKeys::RightControl;
+    if (bCtrl && Mapped == EKeys::LeftControl && Context == EBindingContext::World)
+    {
+        for (int32 I = 0; I < GH::Options::Actions().Num() * 2; ++I)
+            if (Settings.Binding(I).bCtrl)
+            {
+                Pressed.Add(Physical, EKeys::Invalid);
+                return {};
+            }
+    }
+    else if (!bCtrl && Mods.IsControlDown() && Settings.Conflict(
         FInputChord(Physical, Mods.IsShiftDown(), true, Mods.IsAltDown(), Mods.IsCommandDown())) != INDEX_NONE)
     {
         for (const auto& Ctrl : {EKeys::LeftControl, EKeys::RightControl})
             if (Pressed.FindRef(Ctrl) == EKeys::Invalid) Pressed.Remove(Ctrl);
     }
 
-    // 先松修饰键时，重复和松键仍沿用按下时的映射。最后一个别名松开才结束动作。
-    const auto* Active = Pressed.Find(Physical);
-    if (!bDown)
-    {
-        if (Active) Key = *Active;
-        Pressed.Remove(Physical);
-        if (Pressed.FindKey(Key)) return {};
-    }
-    else if (bRepeat && Active) Key = *Active;
-    else if (Key.IsValid()) Pressed.Add(Physical, Key);
-    if (bDown && bRepeat && Key.IsMouseButton()) return {};
-    return FLogicalKey{Key, bDown};
+    if (Mapped.IsValid()) Pressed.Add(Physical, Mapped);
+    return FLogicalKey{Mapped, true};
 }
 
 FReply SGHPlanetView::Dispatch(FKey Physical, const FInputEvent& Event, bool bDown, const FPointerEvent* Mouse)
 {
     if (Menu->Active()) return FReply::Handled();
-    using GH::Planet::EBindingContext;
-    const auto Context = bBagOpen ? EBindingContext::Bag :
-        (bBuilding || BlueprintActive() ? EBindingContext::Tool : EBindingContext::World);
+    if (Mouse && Modes.PanelOpen()) return bDown ? PointerDown(*Mouse) : PointerUp(*Mouse);
+    const auto Context = Modes.Bindings(BlueprintActive());
     const auto Logical = InputBindings.Resolve(*Preferences, Physical, Event.GetModifierKeys(), bDown, Event.IsRepeat(), Context);
     if (!Logical) return FReply::Handled();
     const FKey Key = Logical->Key;
@@ -104,14 +104,10 @@ FReply SGHPlanetView::OnKeyUp(const FGeometry&,const FKeyEvent& Event)
 
 FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&,const FPointerEvent& Mouse)
 {
-    if (Menu->Active()) return FReply::Handled();
-    if (bBagOpen || bCampOpen) return PointerDown(Mouse);
     return Dispatch(Mouse.GetEffectingButton(),Mouse,true,&Mouse);
 }
 
 FReply SGHPlanetView::OnMouseButtonUp(const FGeometry&,const FPointerEvent& Mouse)
 {
-    if (Menu->Active()) return FReply::Handled();
-    if (bBagOpen || bCampOpen) return PointerUp(Mouse);
     return Dispatch(Mouse.GetEffectingButton(),Mouse,false,&Mouse);
 }

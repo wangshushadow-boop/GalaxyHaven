@@ -13,14 +13,14 @@ namespace GH::Building::Module
             {EGHShape::Rod2, INVTEXT("2 m"), Size(10)},
             {EGHShape::Rod4, INVTEXT("4 m"), Size(20)}
         };
+        static_assert(UE_ARRAY_COUNT(List) == Stock::LengthCount);
         return MakeArrayView(List);
     }
 
     const FShapeDefinition* Find(EGHShape Shape)
     {
-        const auto List = Catalog();
-        const int32 Index = int32(Shape)-1;
-        return List.IsValidIndex(Index) && List[Index].Shape == Shape ? &List[Index] : nullptr;
+        const int32 Index = ShapeIndex(Shape);
+        return Index == INDEX_NONE ? nullptr : &Catalog()[Index];
     }
 
     double StockCm(EGHShape Shape)
@@ -39,17 +39,11 @@ namespace GH::Building::Module
         return EndCm(Spec)-Spec.StartCm;
     }
 
-    double RequiredCm(const FGHPartSpec& Spec)
-    {
-        return SpanCm(Spec);
-    }
-
     bool ValidSpec(const FGHPartSpec& Spec)
     {
         const double StockLength = StockCm(Spec.Shape);
         return StockLength > 0. && Stock::ValidMaterial(Spec.Material) && Spec.Finish <= 1 &&
             FMath::IsFinite(Spec.StartCm) && FMath::IsFinite(Spec.EndCm) &&
-            Spec.StartSlope.IsZero() && Spec.EndSlope.IsZero() &&
             Spec.StartCm >= 0. && EndCm(Spec) <= StockLength && SpanCm(Spec) > ContactToleranceCm;
     }
 
@@ -82,20 +76,9 @@ namespace GH::Building::Module
         return Yaw[(Rotation/6)%4]*Face[Rotation%6];
     }
 
-    FQuat Orientation(const FPiece& Part)
+    FQuat Orientation(const FPieceState& Part)
     {
         return Orientation(Part.Rotation)*Part.Twist;
-    }
-
-    FVector OrientedExtent(const FPiece& Part)
-    {
-        return Solid::Bounds(Part.Spec).TransformBy(FTransform(Orientation(Part))).GetExtent();
-    }
-
-    FTransform Pose(const FPiece& Part)
-    {
-        return {Part.Floor.GetRotation()*Orientation(Part),
-                Part.Floor.TransformPosition(FVector(Part.LocalCm)+Part.SubCm)};
     }
 
     bool SetCenter(FPiece& Part, FVector LocalCenter)
@@ -105,12 +88,6 @@ namespace GH::Building::Module
             FMath::RoundToInt(LocalCenter.Z));
         Part.SubCm = LocalCenter-FVector(Part.LocalCm);
         return true;
-    }
-
-    TArray<FBoxPart> Boxes(const FPiece& Part)
-    {
-        const FBox Region = Solid::Bounds(Part.Spec);
-        return {{Region.GetCenter(),Region.GetExtent()}};
     }
 
     bool MeasureSpan(FGHPartSpec& Spec, FQuat& WorldRotation, FVector Start, FVector End,
@@ -130,7 +107,6 @@ namespace GH::Building::Module
         Spec.StartCm = 0.;
         const double Whole = FMath::RoundToDouble(Length);
         Spec.EndCm = FMath::IsNearlyEqual(Length,Whole,UE_DOUBLE_SMALL_NUMBER) ? Whole : Length;
-        Spec.StartSlope = Spec.EndSlope = FVector2D::ZeroVector;
         return true;
     }
 

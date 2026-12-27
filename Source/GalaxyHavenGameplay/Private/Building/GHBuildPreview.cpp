@@ -1,7 +1,6 @@
 #include "Building/GHBuildPreview.h"
 #include "Building/GHModulePlacement.h"
 #include "Building/GHStockSolid.h"
-#include "Building/GHConstructionInternal.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Building/GHBuildGeometry.h"
 #include "Building/GHBuildingDebris.h"
@@ -25,11 +24,11 @@ namespace GH::Building
         }
     }
 
-    // 仅用于需要放置参数版本的预览。绞盘有独立的代次检查。
+    // 挂点也需复核这三项版本，收绳和松绳只核对绞盘代次。
     void CapturePlacementVersions(FGHBuildRequest& Request, const AGHGalaxyGameState& State, const UWorld& World)
     {
-        Request.Revision = State.GetBuildRevision();
-        Request.TerrainRevision = State.GetTerrainRevision();
+        Request.Revision = State.Structures().Revision();
+        Request.TerrainRevision = State.Home().Revision();
         Request.PlacementRevision = PlacementVersion(World);
     }
 }
@@ -64,18 +63,20 @@ namespace
     }
 }
 
-GH::Building::EPlacement AGHPlanetCharacter::TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit,
+GH::Building::EPlacement UGHConstructionComponent::TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit,
     bool bFreeAlign, bool bPreferEnd) const
 {
     using namespace GH::Building;
-    const auto Ray = PlacementFromTrace(TraceSite(Eye,Aim,Hit,ESiteTrace::Construction));
+    const auto& Pawn = Character();
+    constexpr auto Mode = AGHPlanetCharacter::ESiteTrace::Construction;
+    const auto Ray = PlacementFromTrace(Pawn.TraceSite(Eye,Aim,Hit,Mode));
     const auto* World = GetWorld();
     if (bFreeAlign || !World || !Aim.IsNormalized()) return Ray;
     const auto Area = GetBuildArea();
     if (!Area.Contains(Eye)) return Ray;
     const auto* State = World->GetGameState<AGHGalaxyGameState>();
-    if (!State || !State->IsBuildingReady()) return Ray;
-    const auto& Parts = State->GetHomePieces();
+    if (!State || !State->Structures().IsReady()) return Ray;
+    const auto& Parts = State->Structures().Pieces();
     const double Range = Tuning(*World).SnapEnterCm;
     if (Range <= 0. || Parts.IsEmpty()) return Ray;
     const auto HostOf = [&](const UPrimitiveComponent* Component) -> const FPiece*
@@ -132,7 +133,7 @@ GH::Building::EPlacement AGHPlanetCharacter::TracePlacement(FVector Eye, FVector
                 Sign*(Half-FMath::Min(.1,Half*.5)));
             FHitResult Verified;
             const FVector ProbeAim = (Pose.TransformPosition(Probe)-Eye).GetSafeNormal();
-            auto Status = PlacementFromTrace(TraceSite(Eye,ProbeAim,Verified,ESiteTrace::Construction));
+            auto Status = PlacementFromTrace(Pawn.TraceSite(Eye,ProbeAim,Verified,Mode));
             if (!Verified.bBlockingHit || HostOf(Verified.GetComponent()) != Host ||
                 !SnapStockEnd(*Host,Verified,Range) || !Verified.ImpactPoint.Equals(Eye+ToTip,.01)) continue;
             if (Status == EPlacement::Ready && !Area.Contains(Verified.ImpactPoint))
@@ -147,56 +148,41 @@ GH::Building::EPlacement AGHPlanetCharacter::TracePlacement(FVector Eye, FVector
     return Result;
 }
 
-GH::Building::EPlacement AGHPlanetCharacter::PreviewBuild(FVector Eye, FVector Aim, FGHPartSpec Spec,
-    int32 Turns, GH::Building::FPiece& Plan, FGHBuildRequest& Request, FText* Hint,
-    FIntPoint FaceOffset, GH::Building::FConstructionPlan* Accepted) const
-{
-    using namespace GH::Building;
-    if (Turns < 0 || Turns >= 24) return EPlacement::Invalid;
-    FGHBuildRequest Intent;
-    Intent.Eye = Eye;
-    Intent.Aim = Aim;
-    Intent.Spec = Spec;
-    Intent.Turns = uint8(Turns);
-    Intent.FaceOffset = FaceOffset;
-    FConstructionPlan Pending;
-    const auto Result = PreviewStock(Intent,Pending,Request,Hint);
-    Plan = !Pending.Added.IsEmpty() ? Pending.Added[0] : FPiece{};
-    if (Accepted) *Accepted = MoveTemp(Pending);
-    return Result;
-}
-
-GH::Building::EPlacement AGHPlanetCharacter::PreviewDismantle(FVector Eye, FVector Aim,
+GH::Building::EPlacement UGHConstructionComponent::PreviewDismantle(FVector Eye, FVector Aim,
     GH::Building::FPiece& Plan, FGHBuildRequest& Request) const
 {
-    return PreviewTarget(Eye, Aim, Plan, Request, ESiteTrace::Construction);
+    return PreviewTarget(Eye, Aim, Plan, Request, EGHBuildAction::Dismantle);
 }
 
-GH::Building::EPlacement AGHPlanetCharacter::PreviewTarget(FVector Eye, FVector Aim,
-    GH::Building::FPiece& Plan, FGHBuildRequest& Request, ESiteTrace Mode) const
+GH::Building::EPlacement UGHConstructionComponent::PreviewTarget(FVector Eye, FVector Aim,
+    GH::Building::FPiece& Plan, FGHBuildRequest& Request, EGHBuildAction Action) const
 {
     using namespace GH::Building;
     Request = {};
     Plan = {};
     FHitResult Hit;
-    const auto Ray = PlacementFromTrace(TraceSite(Eye, Aim, Hit, Mode));
+    using ESiteTrace = AGHPlanetCharacter::ESiteTrace;
+    const auto Mode = Action == EGHBuildAction::Dismantle ? ESiteTrace::Construction : ESiteTrace::Tool;
+    const auto& Pawn = Character();
+    const auto Ray = PlacementFromTrace(Pawn.TraceSite(Eye, Aim, Hit, Mode));
     // 超出施工区时客户端仍需目标几何画红框，服务端直接拒绝。
-    if (Ray != EPlacement::Ready && (HasAuthority() || Mode != ESiteTrace::Construction ||
+    if (Ray != EPlacement::Ready && (Pawn.HasAuthority() || Mode != ESiteTrace::Construction ||
         Ray != EPlacement::TooFar || !Hit.bBlockingHit)) return Ray;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State || !State->HomeTerrain || !State->IsBuildingReady() || State->TerrainRevision < 0) return EPlacement::Stale;
+    if (!State || !State->Home().Terrain() || !State->Structures().IsReady() || State->Home().Revision() < 0) return EPlacement::Stale;
     if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent()))
     {
-        if (!State->HomePieces.IsValidIndex(Box->PieceIndex)) return EPlacement::Miss;
-        const auto& Target = State->HomePieces[Box->PieceIndex];
+        if (!State->Structures().Pieces().IsValidIndex(Box->PieceIndex)) return EPlacement::Miss;
+        const auto& Target = State->Structures().Pieces()[Box->PieceIndex];
         if (!Target.Fixed() || !Target.Owns(Box)) return EPlacement::Stale;
         Plan = Target;
         Request.Action = EGHBuildAction::Dismantle;
     }
     else if (const auto* Group = Cast<AGHBuildingDebris>(Hit.GetActor()); Group && Group->IsActiveGroup())
     {
-        Plan = Group->GetMembers()[0].Piece();
-        Plan.GroupId = Group->GetGroupId();
+        // 清理按整组结算，几何和返料由各成员提供。
+        Plan.Id = Plan.GroupId = Group->GetGroupId();
+        Plan.Kind = Group->GetMembers()[0].Kind;
         Request.GroupId = Plan.GroupId;
         Request.Action = EGHBuildAction::Clear;
     }
@@ -204,7 +190,7 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewTarget(FVector Eye, FVector 
     Request.Eye = Eye;
     Request.Aim = Aim;
     Request.Hit = Hit.ImpactPoint;
-    if (auto* OwnerPC = GetController())
+    if (auto* OwnerPC = Pawn.GetController())
         if (auto* Bag = OwnerPC->FindComponentByClass<UGHInventoryComponent>())
             Request.InventoryRevision = Bag->GetSnapshot().Revision;
     Request.TargetId = Plan.Id;
@@ -213,27 +199,42 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewTarget(FVector Eye, FVector 
     return Ray;
 }
 
-GH::Building::EPlacement AGHPlanetCharacter::PreviewJoint(FVector Eye, FVector Aim, int32 JointIndex,
-    GH::Building::FPiece& Plan, FGHBuildRequest& Request, FVector* Marker) const
+GH::Building::EPlacement UGHConstructionComponent::PreviewJoint(FVector Eye, FVector Aim, int32 JointIndex,
+    GH::Building::FPiece& Plan, FGHBuildRequest& Request, FVector* Marker, int32* Total) const
 {
     using namespace GH::Building;
-    const auto Result = PreviewTarget(Eye, Aim, Plan, Request, ESiteTrace::Tool);
+    if (Total) *Total = 0;
+    const auto Result = PreviewTarget(Eye, Aim, Plan, Request, EGHBuildAction::StrikeJoint);
     if (Result != EPlacement::Ready) return Result;
-    if (Request.Action != EGHBuildAction::Dismantle) return EPlacement::NeedPost;
-    if (JointIndex < 0) return EPlacement::Invalid;
-    Request.Action = EGHBuildAction::StrikeJoint;
-    Request.JointIndex = JointIndex;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    return SelectJoint(State->GetHomePieces(), Plan, Request.JointIndex, Request.LowerId, Marker);
+    if (Request.Action != EGHBuildAction::Dismantle)
+    {
+        // 残件不可断接头，但工具仍按根件局部接面数保留轮换序号。
+        const auto Members = State->Structures().DebrisMembers(Plan.GroupId);
+        if (!Members.IsEmpty())
+        {
+            Plan = State->Structures().Pieces()[Members[0]];
+            Plan.Floor = FTransform::Identity;
+            Plan.FloorId = 0;
+            if (Total) *Total = JointCount(State->Structures().Pieces(),Plan);
+        }
+        return EPlacement::NeedPost;
+    }
+    if (!Total && JointIndex < 0) return EPlacement::Invalid;
+    Request.Action = EGHBuildAction::StrikeJoint;
+    Request.JointIndex = FMath::Max(0,JointIndex);
+    const auto Selected = SelectJoint(State->Structures().Pieces(),Plan,Request.JointIndex,Request.LowerId,Marker,nullptr,Total);
+    if (Total && Request.JointIndex >= *Total) Request.JointIndex = 0;
+    return Selected;
 }
 
-GH::Building::EPlacement AGHPlanetCharacter::PreviewBlast(FVector Eye, FVector Aim,
+GH::Building::EPlacement UGHConstructionComponent::PreviewBlast(FVector Eye, FVector Aim,
     GH::Building::FPiece& Plan, FGHBuildRequest& Request, TArray<int32>* Targets) const
 {
     using namespace GH::Building;
     if (Targets) Targets->Reset();
     // 爆破仍检查角色视线，已脱落的残件不能作为引爆目标。
-    const auto Result = PreviewTarget(Eye, Aim, Plan, Request, ESiteTrace::Tool);
+    const auto Result = PreviewTarget(Eye, Aim, Plan, Request, EGHBuildAction::Blast);
     if (Result != EPlacement::Ready) return Result;
     if (Request.Action != EGHBuildAction::Dismantle)
     {
@@ -243,9 +244,9 @@ GH::Building::EPlacement AGHPlanetCharacter::PreviewBlast(FVector Eye, FVector A
     }
     Request.Action = EGHBuildAction::Blast;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    const double Radius = State->GetBlastRadius();
+    const double Radius = State->Structures().BlastRadius();
     if (Radius <= 0 || !FMath::IsFinite(Radius)) return EPlacement::Stale;
-    for (const auto& Part : State->GetHomePieces())
+    for (const auto& Part : State->Structures().Pieces())
     {
         if (!Geometry::BlastHits(Part, Request.Hit, Radius)) continue;
         if (!Targets) return EPlacement::Ready;

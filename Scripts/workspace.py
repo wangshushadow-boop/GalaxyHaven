@@ -1,5 +1,6 @@
 """GalaxyHaven 开发入口。依赖路径相对于项目根目录，不改变已有仓库的分支。"""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -29,7 +30,6 @@ class Win64:
     build_script = "Build.bat"
     # UBT 按安装目录匹配工具集系列，实际补丁版本由 UBT 校验。
     msvc = "14.44.35207"
-    toolchain = f"MSVC-{msvc}"
     build_options = ("-2022", f"-CompilerVersion={msvc}")
 
     @classmethod
@@ -145,36 +145,75 @@ def install_tools(build, install, host):
         if not file.is_file() or file.is_symlink():
             continue
         current = file.stat()
-        if current.st_mtime_ns != mtime and hashlib.sha256(file.read_bytes()).digest() == digest:
+        if hashlib.sha256(file.read_bytes()).digest() != digest:
+            file.touch()
+        elif current.st_mtime_ns != mtime:
             os.utime(file, ns=(current.st_atime_ns, mtime))
 
 
-def build_tools(path, host, unreal, revision):
-    options = host.cmake_options(unreal)
-    # CMake 只在首次配置时读取部分环境参数。按源码、SDK 参数和环境隔离缓存。
+@contextmanager
+def build_lock(host):
+    # 快速启动和完整构建共用缓存与安装包，直到 UBT 使用完安装包才能释放。
+    directory = ROOT / "Intermediate" / "GameTools" / host.name
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / ".build.lock").open("a+b") as lock:
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise ValueError(f"无法取得构建锁，请检查是否正在构建 {host.name}") from exc
+        yield
+
+
+def tools_build_dir(path, host, options):
+    # 每个平台复用一个目录。只有 CMake 首次配置读取的参数变化时才重建。
     env = {name: os.environ.get(name, "") for name in (
-        "CXX", "CXXFLAGS", "LDFLAGS", "CL", "_CL_", "CMAKE_TOOLCHAIN_FILE", "CMAKE_GENERATOR")}
-    inputs = json.dumps([str(path), options, env], sort_keys=True)
-    cache = hashlib.sha256(inputs.encode()).hexdigest()[:12]
-    build = ROOT / "Intermediate" / "GameTools" / host.name / host.toolchain / cache
+        "CXX", "CXXFLAGS", "LDFLAGS", "CL", "_CL_", "CMAKE_TOOLCHAIN_FILE",
+        "CMAKE_GENERATOR", "CMAKE_GENERATOR_PLATFORM", "CMAKE_GENERATOR_TOOLSET")}
+    inputs = json.dumps([str(path), options, env, shutil.which("cmake")], sort_keys=True)
+    signature = hashlib.sha256(inputs.encode()).hexdigest()
+    build = ROOT / "Intermediate" / "GameTools" / host.name / "current"
+    marker = build / ".galaxyhaven-build"
+    if build.resolve() != build or marker.is_symlink() or (build / ".git").exists():
+        raise ValueError(f"构建路径异常，已保留 {build}")
+    if build.exists():
+        previous = marker.read_text(encoding="ascii") if marker.is_file() else ""
+        if not re.fullmatch("[0-9a-f]{64}", previous):
+            raise ValueError(f"无法确认构建目录归属，已保留 {build}")
+        if previous == signature:
+            return build
+        shutil.rmtree(build)
+    build.mkdir(parents=True)
+    marker.write_text(signature, encoding="ascii")
+    return build
+
+
+def build_tools(path, host, unreal, revision, *, verify=True):
+    options = host.cmake_options(unreal)
+    bundled = unreal / "Engine/Extras/ThirdPartyNotUE/CMake/bin"
+    if not shutil.which("cmake"):
+        if not shutil.which("cmake", path=str(bundled)):
+            raise ValueError("找不到 CMake，请安装 CMake 或检查 UE_ROOT")
+        os.environ["PATH"] = str(bundled) + os.pathsep + os.environ.get("PATH", "")
+    build = tools_build_dir(path, host, options)
     install = ROOT / "BuildArtifacts" / "GameTools" / host.name
 
     def build_and_test(source, output, *args):
         run("cmake", "-S", source, "-B", output, *options, "-DCMAKE_CXX_STANDARD=20", *args)
         run("cmake", "--build", output, "--config", TOOLS_CONFIG, "--parallel")
-        run("ctest", "--test-dir", output, "-C", TOOLS_CONFIG, "--output-on-failure", "--no-tests=error")
+        if verify:
+            run("ctest", "--test-dir", output, "-C", TOOLS_CONFIG, "--output-on-failure", "--no-tests=error")
 
-    build_and_test(path, build, "-DBUILD_TESTING=ON",
-                   "-DGAMETOOLS_BUILD_INVENTORY=ON", "-DGAMETOOLS_BUILD_MATH=ON",
-                   "-DGAMETOOLS_BUILD_BUILDING=ON", "-DGAMETOOLS_BUILD_DESTRUCTION=ON",
-                   "-DGAMETOOLS_BUILD_VOXEL=ON",
-                   "-DGAMETOOLS_BUILD_CRAFTING=ON", "-DGAMETOOLS_BUILD_ATTRIBUTES=ON",
-                   "-DGAMETOOLS_BUILD_EQUIPMENT=ON", "-DGAMETOOLS_BUILD_COMBAT=ON",
-                   "-DGAMETOOLS_BUILD_RESOURCE=ON", "-DGAMETOOLS_BUILD_SKILL=ON",
-                   "-DGAMETOOLS_BUILD_QUEST=ON", "-DGAMETOOLS_BUILD_ECONOMY=ON",
-                   "-DGAMETOOLS_BUILD_LOOT=ON", "-DGAMETOOLS_BUILD_ACTION=ON")
+    # 清除模块开关覆盖，沿用 GameTools 默认的全部模块。
+    build_and_test(path, build, "-UGAMETOOLS_BUILD_*", f"-DBUILD_TESTING={'ON' if verify else 'OFF'}")
     install_tools(build, install, host)
     check_tools_install(path, install, build / "install_manifest.txt", revision)
+    if not verify:
+        return
     # 让 CMake 的缓存也指向这次安装的聚合库，提前验证 UE 用到的接口。
     build_and_test(ROOT / "Tests", build / "GameTests", f"-DGAMETOOLS_INSTALL={install}",
                    f"-DGameTools_DIR={install / 'lib/cmake/GameTools'}")
@@ -399,7 +438,7 @@ def main():
     build.add_argument("target", nargs="?", default="all", choices=["tools", "all", *TARGETS])
     launch = commands.add_parser("run")
     launch.add_argument("mode", choices=["play", "editor", "client", "server", "multiplayer", "building"])
-    launch.add_argument("--build-if-needed", action="store_true", help="启动前检查并增量编译游戏模块")
+    launch.add_argument("--build-if-needed", action="store_true", help="启动前增量编译 GameTools 和游戏模块")
     launch.add_argument("--debug-web", action="store_true", help="额外开启本机 Web 调参页")
     launch.add_argument("--debug-world", help="从指定预设名提取种子和直径，新建测试世界")
     launch.add_argument("--debug-record", action="store_true", help="录制首端已确认的参数修改")
@@ -453,11 +492,15 @@ def main():
             raise ValueError("请先编译 UnrealEditor 和 GalaxyHavenEditor")
         if args.build_if_needed:
             # 本机专服和客户端共用 Editor 目标。由 UBT 检查依赖，失败时 run 会抛错并阻止启动。
-            print("正在检查游戏代码，有改动时自动增量编译……", flush=True)
+            print("正在增量编译 GameTools 和游戏模块……", flush=True)
+            cfg = config["gametools"]
+            tools = prepare_tools(cfg, locked=False, setup=False)
             project = json.loads(PROJECT.read_text(encoding="utf-8-sig"))
             modules = [f"-Module={item['Name']}" for item in project["Modules"]
                        if "Editor" in item.get("TargetAllowList", ["Editor"])]
-            build_target(root, host, TARGETS["editor"], "-NoHotReloadFromIDE", "-NoEngineChanges", *modules)
+            with build_lock(host):
+                build_tools(tools, host, unreal, cfg["revision"], verify=False)
+                build_target(root, host, TARGETS["editor"], "-NoHotReloadFromIDE", "-NoEngineChanges", *modules)
             print("游戏模块已就绪。", flush=True)
         entry = "/Engine/Maps/Entry" + (f"?GalaxySeed={args.seed}" if args.seed else "")
         modes = {"editor": [],
@@ -483,21 +526,22 @@ def main():
         prepare_noise()
         print("GameTools 和 FastNoiseLite 就绪。UE 源码路径", unreal)
         return
-    binaries = build_tools(tools, host, unreal, config["gametools"]["revision"])
-    if args.action == "galaxy":
-        export_galaxy(binaries, host, args.seed, args.homes)
-        return
-    if args.target == "tools":
-        return
-    root = engine(unreal, config["unreal"])
-    prepare_noise()
-    if args.target != "client":
-        prepare_random123()
-    if args.target != "server":
-        prepare_mannequin(unreal)
-    selected = TARGETS.values() if args.target == "all" else [TARGETS[args.target]]
-    for name in selected:
-        build_target(root, host, name)
+    with build_lock(host):
+        binaries = build_tools(tools, host, unreal, config["gametools"]["revision"])
+        if args.action == "galaxy":
+            export_galaxy(binaries, host, args.seed, args.homes)
+            return
+        if args.target == "tools":
+            return
+        root = engine(unreal, config["unreal"])
+        prepare_noise()
+        if args.target != "client":
+            prepare_random123()
+        if args.target != "server":
+            prepare_mannequin(unreal)
+        selected = TARGETS.values() if args.target == "all" else [TARGETS[args.target]]
+        for name in selected:
+            build_target(root, host, name)
 
 
 if __name__ == "__main__":

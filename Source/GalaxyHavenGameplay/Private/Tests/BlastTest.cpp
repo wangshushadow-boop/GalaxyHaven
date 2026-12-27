@@ -1,8 +1,9 @@
 #include "Building/GHBuildGeometry.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "Building/GHSupportIndex.h"
+#include "Building/GHPartShape.h"
 #include "Misc/AutomationTest.h"
+#include "Tests/GHSupportTest.h"
 #include <limits>
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHBlastTest, "GalaxyHaven.GameTools.Blast",
@@ -55,15 +56,16 @@ bool FGHBlastTest::RunTest(const FString&)
         PlanBlast({Foot,Top,Side},Center,1000.,Edit) == EPlacement::Ready &&
         Edit.Changed == TArray<int32>{0} && Edit.Pending[1].GroupId == 2 && !Edit.Pending[1].bRemoved);
     auto Angled = Foot;
-    Angled.Spec.EndCm = 80.;
-    Angled.Spec.EndSlope = FVector2D(1.,0.);
     Angled.Floor = FTransform(FQuat(FVector::RightVector,1.9),FVector(1500,0,95500));
     Angled.Twist = FQuat(FVector::ForwardVector,.23);
+    if (!TestTrue(TEXT("倾斜方材截短后钻去尾端一角"),
+        Module::Shorten(Angled,false,80.) && Angled.CutLocal(FVector(-10.,0.,40.),22.) &&
+        Angled.Drill.Connected())) return false;
     const auto Pose = Angled.Pose();
-    const FVector Empty = Pose.TransformPosition(FVector(-9.,0.,49.));
-    const FVector Plane = Pose.TransformPosition(FVector(6.,0.,46.));
-    const FVector Normal = Pose.TransformVectorNoScale(FVector(-1.,0.,1.).GetSafeNormal());
-    TestTrue(TEXT("斜切空角不会误爆，球到真实斜面距离决定命中"),
+    const FVector Empty = Pose.TransformPosition(FVector(-9.,0.,39.));
+    const FVector Plane = Pose.TransformPosition(FVector(6.,0.,40.));
+    const FVector Normal = Pose.GetUnitAxis(EAxis::Z);
+    TestTrue(TEXT("钻空处不会误爆，球到倾斜端面余料的距离决定命中"),
         !Geometry::BlastHits(Angled,Empty,2.) && PlanBlast({Angled},Empty,2.,Edit) == EPlacement::Miss &&
         !Geometry::BlastHits(Angled,Plane+Normal*2.,1.99) &&
         Geometry::BlastHits(Angled,Plane+Normal*2.,2.01) &&

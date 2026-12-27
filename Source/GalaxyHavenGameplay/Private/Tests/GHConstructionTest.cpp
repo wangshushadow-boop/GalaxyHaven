@@ -47,6 +47,15 @@ bool FGHConstructionTest::RunTest(const FString&)
         TestTrue(TEXT("相同位置拒绝第二份"),Validation::HasDuplicate(Model,MakeArrayView(&Conflict,1)));
         for (const auto& P : Model)
             TestTrue(TEXT("叠层具有实际支撑"),P.GroundModule() || P.HostId>0);
+
+        TestTrue(TEXT("批量查重不命中自身"),!Validation::HasDuplicate({},Model));
+        const int32 Duplicate = Model.Add(Conflict);
+        int32 Rejected = 0;
+        TestTrue(TEXT("批内同位时拒绝后加入的件"),
+            Validation::HasDuplicate({},Model,&Rejected) && Rejected == Conflict.Id);
+        const auto Matches = Validation::MatchExisting(MakeArrayView(&Conflict,1),Model);
+        TestTrue(TEXT("现场件只复用给第一个同位成员"),
+            Matches.Num() == Model.Num() && Matches[Duplicate-1] == &Conflict && !Matches[Duplicate]);
     }
     return true;
 }

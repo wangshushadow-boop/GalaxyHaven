@@ -9,6 +9,8 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "Inventory/GHInventoryComponent.h"
+#include "Journey/GHJourney.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
@@ -84,6 +86,10 @@ namespace GH::CatalogTests
             const auto& J = Session.State();
             if (Step == 1)
             {
+                const auto LastId = Session.LastRequest().Id;
+                for (const auto Action : {A::Accept, A::Learn, A::Dash, A::Trade, A::BuildMill, A::StartRecipe, A::CraftRecipe})
+                    if (Session.Send(Action) || Session.SendDefinition(Action, 0) || Session.LastRequest().Id != LastId)
+                        return Fail(TEXT("缺少目录编号时不应发起请求"));
                 Before = Bag;
                 Original = J;
                 Invalid = Session.LastRequest();
@@ -93,8 +99,8 @@ namespace GH::CatalogTests
                 Invalid.PriceVersion = Journey::QuoteVersion(A::Trade, Session.GetWorld());
             }
             if (Before.Revision != Bag.Revision || Before.Layout.Version != Bag.Layout.Version ||
-                Before.Bag != Bag.Bag || Original.Balance != J.Balance || Original.Revision != J.Revision ||
-                J.Order != EGHOrder::Idle || J.OrderId) return Fail(TEXT("拒绝后库存、钱包或工单发生变化"));
+                Before.Bag != Bag.Bag || Original.Wallet.Balance != J.Wallet.Balance || Original.Revision != J.Revision ||
+                J.Order.Stage != EGHOrder::Idle || J.Order.Id) return Fail(TEXT("拒绝后库存、钱包或工单发生变化"));
 
             // 同一个请求号连续更换定义，必须先命中冲突检查，不能用新报价重新执行。
             auto Request = Invalid;
@@ -108,14 +114,15 @@ namespace GH::CatalogTests
             case 3: Request.DefinitionId = 2091; break;
             case 4: --Request.CatalogVersion; Denial = R::Stale; break;
             case 5: --Request.PriceVersion; Denial = R::Stale; break;
-            case 6: Request.Action = A::BuyBrick; break;
+            case 6: Request.Action = A::CraftRecipe; Request.DefinitionId = 0; break;
             case 7: Request.Action = A::StartRecipe; break;
             case 8: Request.DefinitionId = 0; break;
             case 9: Request.DefinitionId = 1002; --Request.Inventory; Denial = R::Stale; break;
             case 10: Request.DefinitionId = 1002; --Request.Layout; Denial = R::Stale; break;
             case 11:
-                Request.Action = A::Attack;
-                Request.DefinitionId = Request.CatalogVersion = Request.PriceVersion = 0;
+                Request.Action = A(11); // 未分配的命令编号。
+                Request.DefinitionId = Request.CatalogVersion = 0;
+                Request.PriceVersion = 0;
                 break;
             default:
                 UE_LOG(LogTemp, Display, TEXT("NetworkCatalogReject OK driver=%d rejected=11 version=%d"), !bObserver, Version);
@@ -137,7 +144,7 @@ namespace GH::CatalogTests
             if (!Pawn || !Inventory || !Session || !State || World->GetNetMode() != NM_Client) return false;
             const auto& Bag = Inventory->GetSnapshot();
             const auto& J = Session->State();
-            const auto& Catalog = State->GetJourneyCatalog();
+            const auto& Catalog = State->Catalogs().Journey();
             if (!Catalog.Version || !Bag.Revision || !Bag.Layout.Version) return false;
             if (Pending)
             {
@@ -157,15 +164,15 @@ namespace GH::CatalogTests
                     if (Other->GetLocalRole() == ROLE_SimulatedProxy)
                         bPeer = Pair.Ready(*Pawn, *Other, !bObserver);
                 if (!bPeer) return false;
-                const auto Price = Journey::Price(1091, World);
+                const auto Price = Journey::Price(Catalog.Find(1091), World);
                 if (!Price || Price->Coins != -7 || Price->Item != Plank || Price->Quantity != 1 ||
                     !Catalog.Find(2091) || Catalog.Find(2091)->DurationMs.Get(World) != 2000)
                     return Fail(TEXT("没有收到服务端独有的商品和配方"));
                 if (!bReject)
                 {
                     // 专服测试 INI 故意保留冲突的旧键。无调试权限的客户端仍应看到 CSV 基线。
-                    const auto MetalPrice = Journey::Price(Journey::DefaultId(A::BuyMetal), World);
-                    const auto* Basic = Catalog.Find(Journey::DefaultId(A::Start));
+                    const auto MetalPrice = Journey::Price(Catalog.Find(1004), World);
+                    const auto* Basic = Catalog.Find(2001);
                     if (!MetalPrice || MetalPrice->Coins != -GH::Debug::Read(nullptr, EGHParam::BuyMetalPrice) ||
                         !Basic || Basic->Quantity.Get(World) != GH::Debug::Read(nullptr, EGHParam::OrderPlanks))
                         return Fail(TEXT("旧 INI 覆盖了 CSV 业务基线"));
@@ -189,7 +196,7 @@ namespace GH::CatalogTests
                 bSawProduction |= J.Camp->IsOperating();
                 if (Step == 2) return Click(*Session, 1091, R::Funds);
                 if (!bSawProduction || J.Camp->IsOperating()) return false;
-                if (J.Balance || J.OrderId || Bag.Quantity(Plank) || Bag.Quantity(Wood) != InitialWood)
+                if (J.Wallet.Balance || J.Order.Id || Bag.Quantity(Plank) || Bag.Quantity(Wood) != InitialWood)
                     return Fail(TEXT("其他玩家的交易影响了观察者"));
             }
             else
@@ -199,25 +206,25 @@ namespace GH::CatalogTests
                 case 2: return Wait(Session->Send(A::Mine));
                 case 3: return Click(*Session, 1001);
                 case 4:
-                    if (J.Balance != 20 || Bag.Quantity(Metal) != 1) return Fail(TEXT("原有交易不等价"));
+                    if (J.Wallet.Balance != 20 || Bag.Quantity(Metal) != 1) return Fail(TEXT("原有交易不等价"));
                     return Click(*Session, 1091);
                 case 5:
-                    if (J.Balance != 13 || Bag.Quantity(Plank) != 1) return Fail(TEXT("新增商品扣费或入包错误"));
+                    if (J.Wallet.Balance != 13 || Bag.Quantity(Plank) != 1) return Fail(TEXT("新增商品扣费或入包错误"));
                     return Click(*Session, 2091);
                 case 6:
-                    if (J.OrderDefinitionId != 2091 || J.OrderDurationMs != 2000 || J.Consumed(Wood) != 3 ||
-                        J.Produced(Plank) != 2 || InitialWood != 4 || Bag.Quantity(Wood) != 1)
+                    if (J.Order.DefinitionId != 2091 || J.Order.DurationMs != 2000 || J.Order.Consumed(Wood) != 3 ||
+                        J.Order.Produced(Plank) != 2 || InitialWood != 4 || Bag.Quantity(Wood) != 1)
                         return Fail(TEXT("批量配方未按定义扣料或封存产量"));
-                    if (J.Order != EGHOrder::Ready) return false;
+                    if (J.Order.Stage != EGHOrder::Ready) return false;
                     return Wait(Session->Send(A::Collect));
                 case 7: return Wait(Session->Send(A::Collect), 0, R::NotReady);
                 default:
-                    if (J.Order != EGHOrder::Collected || Bag.Quantity(Plank) != 3 || J.Balance != 13)
+                    if (J.Order.Stage != EGHOrder::Collected || Bag.Quantity(Plank) != 3 || J.Wallet.Balance != 13)
                         return Fail(TEXT("成品丢失或重复领取"));
                 }
             }
             UE_LOG(LogTemp, Display, TEXT("NetworkCatalog OK driver=%d balance=%lld planks=%d version=%d"),
-                !bObserver, J.Balance, Bag.Quantity(Plank), Catalog.Version);
+                !bObserver, J.Wallet.Balance, Bag.Quantity(Plank), Catalog.Version);
             return true;
         }
 

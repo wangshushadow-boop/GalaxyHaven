@@ -1,43 +1,27 @@
 #pragma once
 
-#include "Math/Quat.h"
+#include "Math/Box.h"
 #include "Math/Vector.h"
-#include <gametools/math/space.hpp>
+#include <gametools/math/aabb_index.hpp>
+#include <gametools/math/geometry.hpp>
 
-namespace GalaxyHaven::GameToolsSpace
+// 相交和距离只在同一个空间中比较，保留输入的轴序和单位，避免换算改变临界命中。
+namespace GH
 {
-    // UE 的前、右、上为 +X、+Y、+Z，GameTools 为 -Z、+X、+Y。
-    // 方向只换基，保留长度。只有位置需要在厘米与米之间转换。
-    inline gametools::math::Vec3 ToGameToolsDirection(const FVector& Direction)
+    using gametools::math::Aabb;
+    using gametools::math::AabbIndex;
+
+    inline std::array<double,3> Axes(const FVector& V) { return {V.X,V.Y,V.Z}; }
+    inline Aabb ToAabb(const FBox& Box)
     {
-        return {Direction.Y, Direction.Z, -Direction.X};
+        // ForceInit 的坐标全为零，但它不代表原点处的有效点盒。
+        return Box.IsValid ? Aabb{Axes(Box.Min),Axes(Box.Max)} : Aabb{{1,1,1},{}};
     }
 
-    inline FVector ToUnrealDirection(const gametools::math::Vec3& Direction)
+    inline FBox ToBox(const std::optional<Aabb>& Box)
     {
-        return FVector(-Direction.z, Direction.x, Direction.y);
-    }
-
-    inline constexpr double CentimetersPerMeter = 100.0;
-
-    inline gametools::math::Vec3 ToGameToolsPosition(const FVector& Position)
-    {
-        return ToGameToolsDirection(Position / CentimetersPerMeter);
-    }
-
-    inline FVector ToUnrealPosition(const gametools::math::Vec3& Position)
-    {
-        return ToUnrealDirection(Position) * CentimetersPerMeter;
-    }
-
-    // 换基改变手性。四元数的虚部是轴向量，需在方向换基后再取反，实部不变。
-    inline gametools::math::Quat ToGameToolsRotation(const FQuat& Rotation)
-    {
-        return {-Rotation.Y, -Rotation.Z, Rotation.X, Rotation.W};
-    }
-
-    inline FQuat ToUnrealRotation(const gametools::math::Quat& Rotation)
-    {
-        return FQuat(Rotation.z, -Rotation.x, -Rotation.y, Rotation.w);
+        if (!Box) return FBox(ForceInit);
+        return FBox(FVector(Box->min[0],Box->min[1],Box->min[2]),
+                    FVector(Box->max[0],Box->max[1],Box->max[2]));
     }
 }

@@ -99,6 +99,7 @@ namespace GH::MeleeInput
             auto* Fighter = bDriver ? Local : Peer;
             const auto& Moves = Fighter->Actions();
             const auto& Frame = Moves.AuthorityFrame();
+            const auto ActionView = Moves.View();
             if (Fighter->HeldItem()!=EGHHeldItem::Empty) return Fail(TEXT("操作端未保持空手"));
 
             // 生命与角色通过不同通道复制，各自验证顺序，不假设同帧到达。
@@ -117,7 +118,7 @@ namespace GH::MeleeInput
                 LastCombo = Frame.Combo;
                 Origin = Frame.OriginPress;
             }
-            if (Moves.Current()==EGHMotion::Charge)
+            if (ActionView.Frame.Motion==EGHMotion::Charge)
             {
                 if (!HoldAt.IsSet()) HoldAt = Fighter->GetActorLocation();
                 Distance = FMath::Max(Distance,FVector::Dist(HoldAt.GetValue(),Fighter->GetActorLocation()));
@@ -126,7 +127,7 @@ namespace GH::MeleeInput
                 const FVector Tangent = FVector::VectorPlaneProject(Velocity,Fighter->GetActorUpVector());
                 PeakSpeed = FMath::Max(PeakSpeed,Tangent.Size());
             }
-            if (!bFull && Moves.Current()==EGHMotion::Charge && Moves.ChargePercent()==100)
+            if (!bFull && ActionView.Frame.Motion==EGHMotion::Charge && Moves.ChargePercent()==100)
             {
                 bFull = true;
                 PoseTests::CaptureFrame(TEXT("MeleeFull"),true);
@@ -165,14 +166,14 @@ namespace GH::MeleeInput
                     return false;
                 case EStep::Third:
                     // 以第二击的权威起点安排下一次按压，血量复制另行校验。
-                    if (Moves.View().AgeMs < Frame.ComboOpenMs-100) return false;
+                    if (ActionView.AgeMs < Frame.ComboOpenMs-100) return false;
                     if (!Press(Moves,*Journal,true)) return Fail(TEXT("第三次轻点失败"));
                     Step = EStep::Hold;
                     return false;
                 case EStep::Hold:
-                    if (LastCombo!=3 || Moves.View().AgeMs < Frame.EndMs) return false;
-                    if (Moves.Current()!=EGHMotion::Strike || !Press(Moves,*Journal,false) ||
-                        Moves.Combo()!=3) return Fail(TEXT("收招中按住覆盖了第三击"));
+                    if (LastCombo!=3 || ActionView.AgeMs < Frame.EndMs) return false;
+                    if (ActionView.Frame.Motion!=EGHMotion::Strike || !Press(Moves,*Journal,false) ||
+                        Moves.View().ActiveCombo()!=3) return Fail(TEXT("收招中按住覆盖了第三击"));
                     Step = EStep::Strafe;
                     return false;
                 case EStep::Strafe:
@@ -202,7 +203,7 @@ namespace GH::MeleeInput
                         return false;
                     }
                 case EStep::Finish:
-                    if (Moves.IsPredicting() || Moves.HeldMs()>=0 || Moves.HasBuffer()) return false;
+                    if (ActionView.bPredicted || ActionView.HeldMs>=0 || ActionView.bHasBuffer) return false;
                     break;
                 default: return Fail(TEXT("未知操作"));
                 }
@@ -324,8 +325,8 @@ bool FGHAirComboTest::RunTest(const FString&)
                 (!Run->Sent || Moves.View().AgeMs >= Moves.AuthorityFrame().ComboOpenMs - 100))
             {
                 if (!TestTrue(TEXT("无目标左键轻点"), GH::MeleeInput::FRun::Press(Moves, *Journal, true) &&
-                    !Journal->LastRequest().Encounter && !Journal->LastRequest().TrainingTarget &&
-                    !Journal->LastRequest().WildTarget)) return true;
+                    !Journal->LastRequest().Motion.Encounter && !Journal->LastRequest().Motion.TrainingTarget &&
+                    !Journal->LastRequest().Motion.WildTarget)) return true;
                 ++Run->Sent;
             }
             const auto& Blade = Sword ? Moves : Peer->Actions();

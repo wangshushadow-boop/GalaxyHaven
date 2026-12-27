@@ -288,7 +288,7 @@ namespace GH::HitFeedbackTests
                 if (!Mouse(EKeys::LeftMouseButton,true) || Journal->LastRequest().Action!=EGHAction::Charge ||
                     Moves.HeldMs()<0 || !Mouse(EKeys::LeftMouseButton,false)) return Fail(TEXT("真实轻点失败"));
                 Press = Moves.View().Frame.PressId;
-                if (!Press) Press = Journal->LastRequest().ChargeId;
+                if (!Press) Press = Journal->LastRequest().Motion.ChargeId;
                 Step = EStep::Result;
                 return false;
             case EStep::Result:

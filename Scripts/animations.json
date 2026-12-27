@@ -4,20 +4,6 @@
   "rate": 30,
   "clips": [
     {
-      "id": "Mine",
-      "sourcePack": "TheImmersiveTemplate",
-      "source": "GatheringResourcesSystem/Animations/A_Gathering",
-      "sourceSkeleton": "GatheringResourcesSystem/Demo/Mannequins/Meshes/SK_Mannequin",
-      "type": "AnimSequence",
-      "retarget": "QuinnLocal",
-      "mask": "Upper",
-      "loop": false,
-      "contact": null,
-      "output": "Characters/Mannequins/Anims/Construction/GH_Mine",
-      "fallback": "程序挥镐",
-      "range": [0, 1]
-    },
-    {
       "id": "Pickup",
       "blendOut": 0.30,
       "sourcePack": "TheImmersiveTemplate",

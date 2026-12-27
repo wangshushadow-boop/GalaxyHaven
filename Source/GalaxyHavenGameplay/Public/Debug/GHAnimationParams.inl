@@ -4,8 +4,6 @@ GH_PARAM(AnimGuardRaiseMs, TEXT("Animation.GuardRaiseMs"), TEXT("举臂到位时
 GH_PARAM(AnimReactWeight, TEXT("Animation.ReactWeight"), TEXT("受击幅度"), TEXT("Presentation"), TEXT("比例"), 0.35, 0, 1, 0.05, false, TEXT("本机"))
 GH_PARAM(AnimCorrectionMs, TEXT("Animation.CorrectionMs"), TEXT("动作纠偏时长"), TEXT("Presentation"), TEXT("ms"), 80, 0, 200, 5, true, TEXT("本机"))
 GH_PARAM(AnimWorkBlendIn, TEXT("Animation.WorkBlendIn"), TEXT("工作动作混入"), TEXT("Presentation"), TEXT("比例"), 0.12, 0, 0.4, 0.01, false, TEXT("本机"))
-GH_PARAM(AnimMineBlendOut, TEXT("Animation.MineBlendOut"), TEXT("挥镐混出"), TEXT("Presentation"), TEXT("比例"), 0.18, 0, 0.5, 0.01, false, TEXT("本机"))
-GH_PARAM(AnimMineRate, TEXT("Animation.MineRate"), TEXT("挥镐采样速率"), TEXT("Presentation"), TEXT("倍"), 1.13, 0.6, 1.6, 0.01, false, TEXT("本机"))
 GH_PARAM(AnimPickupMs, TEXT("Animation.PickupMs"), TEXT("拾取动作时长"), TEXT("Presentation"), TEXT("ms"), 920, 250, 1800, 10, true, TEXT("本机"))
 GH_PARAM(AnimPlaceMs, TEXT("Animation.PlaceMs"), TEXT("放置动作时长"), TEXT("Presentation"), TEXT("ms"), 650, 200, 1500, 10, true, TEXT("本机"))
 GH_PARAM(AnimCarrySpeed, TEXT("Animation.CarrySpeed"), TEXT("搬运混合速度"), TEXT("Presentation"), TEXT("每秒"), 6, 1, 15, 0.5, false, TEXT("本机"))

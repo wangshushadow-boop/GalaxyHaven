@@ -2083,7 +2083,7 @@
       "definition": "GHCombatParams.inl",
       "scenario": "Guard",
       "consumers": [
-        "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp"
+        "GalaxyHavenGameplay/Private/Combat/GHCharacterCombat.cpp"
       ]
     },
     {
@@ -2100,7 +2100,7 @@
         "GalaxyHavenClient/Private/Planet/GHFlightHUD.cpp",
         "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
-        "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp",
+        "GalaxyHavenGameplay/Private/Combat/GHCharacterCombat.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingRules.cpp"
       ]
     },
@@ -2626,34 +2626,6 @@
       "label": "工作动作混入",
       "domain": "Presentation",
       "unit": "比例",
-      "policy": "本机",
-      "definition": "GHAnimationParams.inl",
-      "scenario": "DebugAnimation",
-      "consumers": [
-        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenClient/Private/Planet/GHWorkPose.cpp"
-      ]
-    },
-    {
-      "id": "AnimMineBlendOut",
-      "key": "Animation.MineBlendOut",
-      "label": "挥镐混出",
-      "domain": "Presentation",
-      "unit": "比例",
-      "policy": "本机",
-      "definition": "GHAnimationParams.inl",
-      "scenario": "DebugAnimation",
-      "consumers": [
-        "GalaxyHavenClient/Private/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenClient/Private/Planet/GHWorkPose.cpp"
-      ]
-    },
-    {
-      "id": "AnimMineRate",
-      "key": "Animation.MineRate",
-      "label": "挥镐采样速率",
-      "domain": "Presentation",
-      "unit": "倍",
       "policy": "本机",
       "definition": "GHAnimationParams.inl",
       "scenario": "DebugAnimation",

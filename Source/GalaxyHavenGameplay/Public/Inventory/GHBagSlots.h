@@ -9,16 +9,16 @@ namespace GH::Pack
     {
         Wood, Soil, Stone, Iron, Copper,
         Stock, Assembly, Trim, Blast = 14,
-        Winch, Dig = 17, Fill, Tunnel, Gun, Empty,
+        Winch, Fill = 18, Tunnel, Gun, Empty,
         Chest, Helmet, Armor, Gloves, Guards, Pendant, Pack, Shield, Boots,
         Plank, Metal, Brick, SurveyPack,
         Sword = 40, Bow,
         Rifle = 142, Pistol, LongPistol
     };
     // 存量编号也是配置表主键。128 至 191 留作同类装备变体，不占用建造编号。
-    static_assert(uint8(EEntry::Dig) == 17 && uint8(EEntry::Helmet) == 23 &&
+    static_assert(uint8(EEntry::Tunnel) == 19 && uint8(EEntry::Helmet) == 23 &&
         uint8(EEntry::SurveyPack) == 34 && uint8(EEntry::Sword) == 40 && uint8(EEntry::Bow) == 41);
-    // 快照按材料索引排列，物品编号保持兼容原来的建造、手持和穿戴条目。
+    // 材料快照使用连续索引，背包按物品表编号存放。
     inline constexpr EEntry MaterialEntries[] = {
         EEntry::Wood, EEntry::Soil, EEntry::Stone, EEntry::Iron, EEntry::Copper,
         EEntry::Plank, EEntry::Metal, EEntry::Brick
@@ -68,6 +68,7 @@ struct FGHBagSlot
         : Type(uint8(Entry)), Count(Amount), InstanceId(Id) {}
     bool operator==(const FGHBagSlot&) const = default;
     GH::Pack::EEntry Item() const { return GH::Pack::EEntry(Type); }
+    GALAXYHAVENGAMEPLAY_API int32 SelectQuantity(int64 Requested, int32 Reserve = 0) const;
 };
 
 // 穿戴位与扩展格各自保留固定下标。扩展格只有穿上勘探背包后才可用。
@@ -84,8 +85,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHBagLayout
     uint64 NextInstance = 1;
 
     void Initialize(const TArray<int32>& Totals);
-    bool Reconcile(const TArray<int32>& Totals);
-    bool Move(int32 From, int32 To, int32 Amount, int32 ExpectedVersion);
+    // 同一笔材料结算和装备产出共用候选格位，失败时保留原布局和实例序号。
+    GH::Inventory::EChange Reconcile(TConstArrayView<int32> Totals, bool bCraftSurveyPack = false);
+    GH::Inventory::EChange Move(int32 From, int32 To, int32 Amount, int32 ExpectedVersion);
     bool Sort(int32 ExpectedVersion);
     uint8 Worn() const;
     bool SurveyEquipped() const;

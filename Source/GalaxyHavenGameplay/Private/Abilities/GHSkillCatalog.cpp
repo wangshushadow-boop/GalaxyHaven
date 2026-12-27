@@ -116,7 +116,7 @@ namespace GH::Skills
     const FGHSkillDefinition* Resolve(const UWorld* World, int32 Id)
     {
         const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        return State ? State->GetSkillCatalog().Find(Id) : nullptr;
+        return State ? State->Catalogs().Skills().Find(Id) : nullptr;
     }
 
     FString BuildCatalog(const FSkillRows& Rows, FGHSkillCatalog& Out, const UWorld* World)

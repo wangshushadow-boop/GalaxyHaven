@@ -93,7 +93,7 @@ namespace GH::Debug
                 if (Scenario == 2)
                 {
                     Input.bUsing = true;
-                    Input.Item = (Ms/700)%2 ? EGHHeldItem::Pickaxe : EGHHeldItem::Shovel;
+                    Input.Item = (Ms/700)%2 ? EGHHeldItem::Drill : EGHHeldItem::Shovel;
                     Input.Target = Mesh.GetComponentTransform().TransformPosition(FVector(0,400,130));
                     Input.ToolPhase = float(Ms%700)/700.f;
                 }

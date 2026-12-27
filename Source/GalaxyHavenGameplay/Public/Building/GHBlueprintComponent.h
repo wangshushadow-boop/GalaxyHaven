@@ -5,6 +5,8 @@
 #include "Building/GHBlueprintTypes.h"
 #include "GHBlueprintComponent.generated.h"
 
+struct FGHStockPayment;
+
 // 缓存归当前控制器。只有最近一次经专服确认的设计和现场选区可用于施工。
 UCLASS()
 class GALAXYHAVENGAMEPLAY_API UGHBlueprintComponent : public UActorComponent
@@ -24,7 +26,7 @@ public:
         GH::Building::FConstructionPlan& Out, FGHBuildRequest& Request,
         FVector EndAim = FVector::ZeroVector, FIntPoint FaceOffset = FIntPoint::ZeroValue,
         FQuat Twist = FQuat::Identity, bool bFreeAlign = false,
-        EGHBuildPattern Pattern = EGHBuildPattern::Plane, int32 Layers = 1) const;
+        EGHBuildPattern Pattern = EGHBuildPattern::Plane, int32 Layers = 1, FGHStockPayment* Payment = nullptr) const;
     GH::Building::EPlacement Decide(const FGHBuildRequest& Request, int32& PieceId);
 private:
     UFUNCTION(Server, Reliable)

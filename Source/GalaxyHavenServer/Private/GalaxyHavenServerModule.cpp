@@ -1,7 +1,8 @@
 #include "Modules/ModuleManager.h"
+#include "Rewards/GHQuestRewards.h"
 #include "Building/GHBuildAuthority.h"
 #include "Debug/GHDebugAuthority.h"
-#include "Planet/GHPlanetCharacter.h"
+#include "Building/GHConstructionComponent.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Journey/GHJourneyService.h"
 
@@ -11,15 +12,15 @@ public:
     virtual void StartupModule() override
     {
         GH::Debug::StartAuthority();
-        AGHPlanetCharacter::BuildAuthority.BindStatic(&FGHBuildAuthority::Decide);
+        UGHConstructionComponent::BuildAuthority.BindStatic(&FGHBuildAuthority::Decide);
         UGHJourney::Authority.BindStatic(&FGHJourneyService::Decide);
-        DefeatHandle = AGHTrainingBeast::Defeated.AddStatic(&FGHJourneyService::Defeated);
+        DefeatHandle = AGHTrainingBeast::Defeated.AddStatic(&FGHQuestRewards::Defeated);
     }
 
     virtual void ShutdownModule() override
     {
         GH::Debug::StopAuthority();
-        AGHPlanetCharacter::BuildAuthority.Unbind();
+        UGHConstructionComponent::BuildAuthority.Unbind();
         UGHJourney::Authority.Unbind();
         AGHTrainingBeast::Defeated.Remove(DefeatHandle);
     }

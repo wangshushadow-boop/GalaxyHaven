@@ -1,4 +1,5 @@
 #include "Building/GHBuildText.h"
+#include "Inventory/GHInventoryComponent.h"
 #include "Internationalization/Culture.h"
 #include "Internationalization/Internationalization.h"
 
@@ -9,9 +10,14 @@ namespace GH::Building::BuildText
         return FInternationalization::Get().GetCurrentLanguage()->GetTwoLetterISOLanguageName() == TEXT("en");
     }
 
+    FString String(const TCHAR* Chinese, const TCHAR* EnglishText)
+    {
+        return English() ? EnglishText : Chinese;
+    }
+
     FText Label(const TCHAR* Chinese, const TCHAR* EnglishText)
     {
-        return FText::FromString(English() ? EnglishText : Chinese);
+        return FText::FromString(String(Chinese,EnglishText));
     }
 
     FText Shape(const Module::FShapeDefinition& Def)
@@ -34,14 +40,33 @@ namespace GH::Building::BuildText
         return English() ? Names[Index] : Inventory::MaterialName(Index);
     }
 
-    FString Loss(const FConstructionCost& Cost,double UsedCm)
+    FString Quote(const FConstructionCost& Cost, double UsedCm, const FGHInventorySnapshot* Bag)
     {
+        if (!Cost.HasCharge()) return String(TEXT("无需建材"),TEXT("No materials required"));
+        FString Text;
         double StockCm = 0.;
         for (uint8 M=1; M<=Stock::MaterialCount; ++M)
             for (const auto& Def : Module::Catalog())
-                StockCm += Module::StockCm(Def.Shape) * Cost.Required(Stock::Index(M,Def.Shape));
-        if (StockCm-UsedCm < .001) return {};
-        return FText::Format(Label(TEXT("   损耗 {0} cm"),TEXT("   Offcuts {0} cm")),StockCm-UsedCm).ToString();
+            {
+                const int32 Index = Stock::Index(M,Def.Shape);
+                const int32 Count = Index == INDEX_NONE ? 0 : Cost.Required(Index);
+                if (!Count) continue;
+                StockCm += Module::StockCm(Def.Shape) * Count;
+                if (!Text.IsEmpty()) Text += TEXT("   ");
+                Text += FString::Printf(TEXT("%s %s ×%d"),*Material(M).ToString(),*Shape(Def).ToString(),Count);
+                if (Bag && Bag->StockCount(M,Def.Shape) < Count)
+                    Text += String(TEXT(" (缺料)"),TEXT(" (short)"));
+            }
+        for (int32 I=0; I<int32(Cost.Returns.size()); ++I)
+        {
+            if (!Cost.Returns[I]) continue;
+            if (!Text.IsEmpty()) Text += TEXT("   ");
+            Text += String(TEXT("返还 "),TEXT("Refund ")) + FString::Printf(TEXT("%s × %g"),
+                Ingredient(I),double(Cost.Returns[I])/Stock::UnitsPerItem);
+        }
+        if (StockCm-UsedCm >= .001)
+            Text += FText::Format(Label(TEXT("   损耗 {0} cm"),TEXT("   Offcuts {0} cm")),StockCm-UsedCm).ToString();
+        return Text;
     }
 
     FText Reason(EPlacement Result)

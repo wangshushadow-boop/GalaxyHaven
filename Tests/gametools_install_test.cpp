@@ -1,6 +1,13 @@
+#include <gametools/action/combo.hpp>
 #include <gametools/building/snap.hpp>
+#include <gametools/building/stock.hpp>
 #include <gametools/combat/hit_window.hpp>
+#include <gametools/combat/magazine.hpp>
+#include <gametools/crafting/order.hpp>
 #include <gametools/destruction/footprint.hpp>
+#include <gametools/economy/trade.hpp>
+#include <gametools/inventory/slots.hpp>
+#include <gametools/skill/eligibility.hpp>
 #include <gametools/voxel/footprint.hpp>
 #include <cstdio>
 
@@ -8,6 +15,55 @@
 int main()
 {
     using namespace gametools;
+    constexpr std::int64_t Price = 3;
+    const auto Wallet = economy::plan_balance(10, -Price);
+    if (skill::check_learn(false, true, Price) != skill::LearnStatus::Success ||
+        Wallet.status != economy::TradeStatus::Success || Wallet.balance_after != 7)
+    {
+        std::fputs("check_learn or plan_balance failed\n", stderr);
+        return 1;
+    }
+
+    combat::Magazine Gun{1, 0, 1};
+    if (Gun.can_reload() || Gun.use(false) != combat::MagazineAction::Fire ||
+        !Gun.auto_reload() || Gun.finish_reload() != 1)
+    {
+        std::fputs("magazine failed\n", stderr);
+        return 1;
+    }
+
+    const auto Combo = action::plan_combo({100, 300, 200, 350, 1, 3}, 300);
+    if (!Combo.has_window || Combo.next_step != 2 ||
+        action::charge_stage(200, 200, 600, 1200) != action::ChargeStage::Light ||
+        action::charged_power(200, 1200, 30, 40) != 35)
+    {
+        std::fputs("combo or charge failed\n", stderr);
+        return 1;
+    }
+
+    // 一格背包先耗尽原料，再接收工单产物。
+    inventory::Slot Bag[]{{0, 2, 1}};
+    const crafting::RecipeLine Lines[]{{2, 0, 0}, {0, 1, 0}};
+    const std::int32_t Counts[]{2, 0}, Limits[]{2, 1};
+    std::int32_t Inputs[2]{}, Outputs[2]{}, Received[2]{};
+    const auto Start = crafting::plan_order_start(crafting::OrderStage::Idle, Lines, Counts, Limits, Inputs, Outputs);
+    const auto Collect = crafting::plan_collection(crafting::finish_order(Start.next, true), Inputs, Outputs, Received);
+    const inventory::Slot Targets[]{{0, Counts[0] - Inputs[0]}, {1, Received[1]}};
+    if (Start.status != crafting::OrderStatus::Success || Collect.status != crafting::OrderStatus::Success ||
+        inventory::reconcile_slots(Bag, Targets) != inventory::SlotStatus::Success || Bag[0] != inventory::Slot{1, 1})
+    {
+        std::fputs("order or slot planning failed\n", stderr);
+        return 1;
+    }
+
+    const std::int32_t Lengths[]{1, 5, 10, 20}, Stock[]{0, 0, 1, 1};
+    std::int32_t Used[4]{};
+    if (!building::plan_stock_span({Lengths, Stock}, {0, 30}, 2, Used) || Used[2] != 1 || Used[3] != 1)
+    {
+        std::fputs("plan_stock_span failed\n", stderr);
+        return 1;
+    }
+
     const combat::HitWindow Window[]{{120, 180}};
     combat::HitSlice Slice[1]{};
     const auto Hit = combat::collect_hit_slices(Window, 300, 100, 140, Slice);

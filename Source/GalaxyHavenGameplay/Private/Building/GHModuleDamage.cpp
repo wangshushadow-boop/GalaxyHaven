@@ -1,13 +1,7 @@
 #include "Building/GHModuleDamage.h"
-#include "Building/GHBuildingLoad.h"
-#include "Building/GHBuildValidation.h"
 #include "Building/GHBlockMaterial.h"
 #include "Building/GHPartShape.h"
-#include "Engine/World.h"
-#include "Galaxy/GHGalaxyGameState.h"
-#include "GameFramework/Controller.h"
-#include "Inventory/GHInventoryComponent.h"
-#include "Planet/GHPlanetCharacter.h"
+#include "Building/GHBuildGeometry.h"
 
 namespace GH::Building
 {
@@ -19,16 +13,10 @@ namespace GH::Building
         const double Limit = Radius*Radius+1.e-6;
         if (Part.Spec.Shape == EGHShape::Cube && Target.Spec.Shape == EGHShape::Cube)
             return FVector::DistSquared(Part.Pose().GetLocation(),Target.Pose().GetLocation()) <= Limit;
-        const FVector Local = Part.Pose().InverseTransformPosition(Point);
-        if (FBox::BuildAABB(FVector::ZeroVector,Part.Extent()).ComputeSquaredDistanceToPoint(Local) > Limit)
-            return false;
-        for (const auto& Box : Part.CollisionBoxes())
-            if (FBox::BuildAABB(Box.Center,Box.Extent).ComputeSquaredDistanceToPoint(Local) <= Limit)
-                return true;
-        return false;
+        return Geometry::WithinDistanceSquared(Part,Point,Limit,true);
     }
 
-    EPlacement PlanModuleRepair(const FPiece& Target, FPiece& Repaired, FConstructionCost& Quote, const UWorld* World)
+    EPlacement PlanModuleRepair(const FPiece& Target, FPiece* Repaired, FConstructionCost& Quote, const UWorld* World)
     {
         if (!Target.Fixed() || Target.Id <= 0) return EPlacement::Stale;
         if (Target.Kind != EPart::Module || !Module::ValidSpec(Target.Spec) || !Target.Drill.Valid() ||
@@ -41,8 +29,11 @@ namespace GH::Building
         Unit.Material = Target.Spec.Material;
         Unit.Shape = EGHShape::Cube;
         if (!Cost.AddModule(Unit) || !Cost.HasCharge()) return EPlacement::Invalid;
-        Repaired = Target;
-        Repaired.ModuleDamage = 0;
+        if (Repaired)
+        {
+            *Repaired = Target;
+            Repaired->ModuleDamage = 0;
+        }
         Quote = Cost;
         return EPlacement::Ready;
     }

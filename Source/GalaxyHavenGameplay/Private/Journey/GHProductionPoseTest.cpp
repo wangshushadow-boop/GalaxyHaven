@@ -36,11 +36,26 @@ bool FGHProductionPoseTest::RunTest(const FString&)
     const auto Covered = [&] {return AGHFieldStation::MillSupport(*Pose,Platform,Supports);};
     TestTrue(TEXT("七根并排方材提供完整的安装足迹"),Covered() && Supports.Num()==7);
     const auto OriginalSupports = Supports;
+    auto Overlap = Platform[3];
+    Overlap.Id = Overlap.FloorId = 19;
+    Platform.Add(Overlap);
+    TestTrue(TEXT("覆盖完整后仍登记重叠支点"),Covered() && Supports.Num() == 8 && Supports.Last() == 19);
+    const auto AllSupports = Supports;
+    Platform[0].Contacts = 0;
+    TestTrue(TEXT("重叠区域不能抵消另一侧的缺口"),!Covered() && Supports == AllSupports);
+    Platform[0].Contacts = 1;
+    Platform.Pop();
+    TestTrue(TEXT("移除重叠件后恢复原支点"),Covered() && Supports == OriginalSupports);
     auto& Edge = Platform[0];
     const auto FullEdge = Edge;
     Edge.Spec.EndCm = 139.;
     TestTrue(TEXT("边缘补料差一厘米也无法安装，旧支点不变"),
         !Covered() && Supports == OriginalSupports);
+    // 边缘方材与安装面重叠宽 5 cm，两端缺口的总面积分别为 0.0015 和 0.0005 cm²。
+    Edge.Spec.EndCm = 140. - .0003;
+    TestTrue(TEXT("缺口总和超限时保留旧支点"),!Covered() && Supports == OriginalSupports);
+    Edge.Spec.EndCm = 140. - .0001;
+    TestTrue(TEXT("缺口总和在容差内时仍可支撑"),Covered() && Supports == OriginalSupports);
     Edge.Spec.EndCm = 140.;
     TestTrue(TEXT("端头齐平刚好覆盖时可以支撑"),Covered() && Supports == OriginalSupports);
     Edge.Id = Edge.FloorId = 18;
@@ -91,33 +106,33 @@ bool FGHProductionPoseTest::RunTest(const FString&)
         auto* Job = NewObject<UGHJourney>(Owner);
         Job->RegisterComponent();
         Job->Journal.Camp = Camp;
-        Job->Journal.Order = EGHOrder::Running;
-        Job->Journal.OrderId = 1;
-        Job->SetOperating(true);
+        Job->Journal.Order.Stage = EGHOrder::Running;
+        Job->Journal.Order.Id = 1;
+        Job->Production.SetOperating(*Job, true);
         return Job;
     };
     const int32 Revision = Camp->Revision;
     auto* A = Start(First);
     const double Started = Camp->OperationStart();
-    A->SetOperating(true);
+    A->Production.SetOperating(*A, true);
     auto* B = Start(Second);
     TestTrue(TEXT("重入与两人的同号工单都不重启"), Camp->IsOperating() && Camp->OperationStart() == Started);
-    A->FinishOrder();
-    A->FinishOrder();
-    TestTrue(TEXT("一人完工不影响另一人"), Camp->IsOperating() && B->Journal.Order == EGHOrder::Running &&
-        A->Journal.Order == EGHOrder::Ready && A->Journal.Revision == 2);
+    A->Production.Finish(*A);
+    A->Production.Finish(*A);
+    TestTrue(TEXT("一人完工不影响另一人"), Camp->IsOperating() && B->Journal.Order.Stage == EGHOrder::Running &&
+        A->Journal.Order.Stage == EGHOrder::Ready && A->Journal.Revision == 2);
     Second->Destroy();
     TestTrue(TEXT("末名用户离开停机且不改变资源版本"), !Camp->IsOperating() && Camp->Revision == Revision);
 
     // 支撑先消失的工单只退料一次。将该测试设施切换成无支撑锯木厂。
     Camp->FloorId = MAX_int32;
     A->Journal.Mill = Camp;
-    A->bAtMill = true;
-    A->Journal.Order = EGHOrder::Running;
-    ++A->Journal.OrderId;
-    A->SetOperating(true);
-    A->FinishOrder();
-    TestTrue(TEXT("失去支撑停机"), !Camp->IsOperating() && A->Journal.Order == EGHOrder::Refund);
+    A->Journal.Order.FacilityId = 8001;
+    A->Journal.Order.Stage = EGHOrder::Running;
+    ++A->Journal.Order.Id;
+    A->Production.SetOperating(*A, true);
+    A->Production.Finish(*A);
+    TestTrue(TEXT("失去支撑停机"), !Camp->IsOperating() && A->Journal.Order.Stage == EGHOrder::Refund);
     FGHWorkCue Cue;
     Cue.Gesture = EGHWorkGesture::Harvest;
     Cue.Life = 2;

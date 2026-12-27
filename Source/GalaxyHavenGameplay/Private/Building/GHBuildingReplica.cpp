@@ -9,30 +9,20 @@
 
 namespace GH::Building
 {
-    FPiece RestorePiece(const FGHPlacedPart& Record)
+    static bool SamePieceAndLinks(const FPieceState& A, const FPieceState& B)
     {
-        FPiece Part;
-        Part.Id = Record.Id;
-        Part.FloorId = Record.FloorId;
-        Part.Kind = static_cast<EPart>(Record.Kind);
-        Part.Rotation = Record.Rotation;
-        Part.HostId = Record.HostId;
-        Part.LinkId = Record.LinkId;
-        Part.ExtraSupports = Record.ExtraSupports;
-        Part.Spec = Record.Spec;
-        Part.Twist = Record.Twist;
-        Part.SubCm = Record.SubCm;
-        Part.ModuleDamage = Record.ModuleDamage;
-        Part.LocalCm = Record.LocalCm;
-        Part.Floor = Record.Floor;
-        Part.Contacts = Record.Contacts;
-        Part.bRemoved = Record.bRemoved;
-        Part.GroupId = Record.GroupId;
-        Part.Drill = Record.Drill;
-        Part.AssemblyPath = Record.AssemblyPath;
-        Part.BrokenSupports = Record.BrokenSupports;
-        Part.BrokenFaces = Record.BrokenFaces;
-        return Part;
+        return A.Spec == B.Spec && A.LocalCm == B.LocalCm && A.SubCm == B.SubCm &&
+            A.Twist == B.Twist && A.ModuleDamage == B.ModuleDamage && A.HostId == B.HostId &&
+            A.LinkId == B.LinkId && A.ExtraSupports == B.ExtraSupports;
+    }
+
+    bool SameRecord(const FGHPlacedPart& A, const FGHPlacedPart& B, double FloorTolerance)
+    {
+        return A.Id == B.Id && A.Revision == B.Revision && A.Kind == B.Kind && A.Rotation == B.Rotation &&
+            A.FloorId == B.FloorId && A.Floor.Equals(B.Floor,FloorTolerance) && SamePieceAndLinks(A,B) &&
+            A.bRemoved == B.bRemoved && A.GroupId == B.GroupId && A.Contacts == B.Contacts &&
+            A.Drill == B.Drill && A.AssemblyPath == B.AssemblyPath &&
+            A.BrokenSupports == B.BrokenSupports && A.BrokenFaces == B.BrokenFaces;
     }
 
     namespace
@@ -40,7 +30,7 @@ namespace GH::Building
         bool ValidRecord(const FGHPlacedPart& Part)
         {
             // 接面归一侧持有，只有入边的构件也可能得到支撑。收齐引用后再检查连通性。
-            if (Part.Kind != uint8(EPart::Module) || !Blueprint::ValidPath(Part.AssemblyPath) ||
+            if (!Blueprint::ValidPath(Part.AssemblyPath) ||
                 Part.GroupId < 0 || Part.GroupId > Part.Id || (Part.bRemoved && Part.GroupId) ||
                 Part.Contacts > FMath::Max(1,Part.Drill.Boxes.Num()) ||
                 Part.ModuleDamage < 0 || Part.ModuleDamage >= 10000 ||
@@ -59,42 +49,29 @@ namespace GH::Building
                     Used.Add(Lower);
                 }
             }
-            return Validation::ValidPlacement(RestorePiece(Part));
+            return Validation::ValidPlacement(Part);
         }
 
         bool ValidTransition(const FGHPlacedPart& Old, const FGHPlacedPart& Part, bool bAcrossVersions = false)
         {
-            // 连续版本按单次移动校验。补齐快照可能跨多次移动和损伤，最终坐标仍需匹配真实地锚。
-            if (Part.FloorId != Old.FloorId || !Part.Floor.Equals(Old.Floor))
-            {
-                if (Old.bRemoved || Old.GroupId || Part.Revision <= Old.Revision ||
-                    (!bAcrossVersions && !Blueprint::MayReanchor(RestorePiece(Old),RestorePiece(Part))))
-                    return false;
-            }
+            if (Part.Revision == Old.Revision) return SameRecord(Old,Part,UE_KINDA_SMALL_NUMBER);
             if (Part.Revision < Old.Revision || Part.Rotation != Old.Rotation || Part.Spec.Shape != Old.Spec.Shape ||
                 Part.Spec.Material != Old.Spec.Material || Part.Spec.Finish != Old.Spec.Finish ||
                 Part.Spec.StartCm < Old.Spec.StartCm ||
                 Module::EndCm(Part.Spec) > Module::EndCm(Old.Spec) + UE_DOUBLE_SMALL_NUMBER) return false;
 
-            const bool bSameLinks = Part.HostId == Old.HostId && Part.LinkId == Old.LinkId &&
-                Part.ExtraSupports == Old.ExtraSupports;
-            const bool bSamePiece = Part.Spec == Old.Spec && Part.LocalCm == Old.LocalCm &&
-                Part.SubCm == Old.SubCm && Part.Twist == Old.Twist && Part.ModuleDamage == Old.ModuleDamage;
-            if (Part.Revision == Old.Revision)
-                return bSamePiece && bSameLinks && Part.bRemoved == Old.bRemoved && Part.GroupId == Old.GroupId &&
-                    Part.Contacts == Old.Contacts && Part.Drill == Old.Drill && Part.AssemblyPath == Old.AssemblyPath &&
-                    Part.BrokenSupports == Old.BrokenSupports && Part.BrokenFaces == Old.BrokenFaces;
+            // 连续版本按单次移动校验。补齐快照可能跨多次移动和损伤，最终坐标仍需匹配真实地锚。
+            if ((Part.FloorId != Old.FloorId || !Part.Floor.Equals(Old.Floor)) &&
+                (Old.bRemoved || Old.GroupId || (!bAcrossVersions && !Blueprint::MayReanchor(Old,Part))))
+                return false;
+
             // 已移交物理的组可以继续断裂拆分，组首只能向更大的成员编号推进。
-            if ((Old.bRemoved || Old.GroupId) && (!bSamePiece || !bSameLinks)) return false;
+            if ((Old.bRemoved || Old.GroupId) && !SamePieceAndLinks(Old,Part)) return false;
             if (!Part.bRemoved && (Old.bRemoved || Part.GroupId < Old.GroupId)) return false;
 
             // 截短可以移走整个接面。保留原引用时不能借移动、钻孔或补柱消除断口。
-            const auto Retained = [&](int32 Id)
-            {
-                return Part.HostId == Id || Part.LinkId == Id || Part.ExtraSupports.Contains(Id);
-            };
             for (int32 Id : Old.BrokenSupports)
-                if (Retained(Id) && !Part.BrokenSupports.Contains(Id)) return false;
+                if (Part.ReferencesSupport(Id) && !Part.BrokenSupports.Contains(Id)) return false;
             return true;
         }
 
@@ -105,11 +82,10 @@ namespace GH::Building
         {
             TArray<FPiece> Parts;
             Parts.Reserve(Records.Num());
-            for (const auto* Record : Records) Parts.Add(RestorePiece(*Record));
+            for (const auto* Record : Records) Parts.Add(FPiece{*Record});
             // 只有沿原轴截短才能改变仍在引用的旧断口，不能借挪动、转向消除断口。
-            const auto SameAxis = [](const FGHPlacedPart& Before, const FPiece& After)
+            const auto SameAxis = [](const FPieceState& Old, const FPieceState& After)
             {
-                const auto Old = RestorePiece(Before);
                 const double Shift = .5*(After.Spec.StartCm+Module::EndCm(After.Spec)-
                     Old.Spec.StartCm-Module::EndCm(Old.Spec));
                 return After.Twist == Old.Twist && After.Pose().GetLocation().Equals(
@@ -193,21 +169,13 @@ namespace GH::Building
                     const bool bKnown = Records[I]->Revision <= BaseRevision && Records[J]->Revision <= BaseRevision &&
                         !P.Drill.Edited() && !Q.Drill.Edited() && P.BrokenFaces.IsEmpty() && Q.BrokenFaces.IsEmpty() &&
                         P.BrokenSupports.IsEmpty() && Q.BrokenSupports.IsEmpty();
-                    FVector Point;
-                    int32 Direction;
-                    if (!bKnown && !Module::ContactFace(Q,P,Point,Direction))
+                    if (!bKnown && !Module::ContactFace(Q,P))
                     {
                         // 断裂、钻损后失效的接点只保留历史身份，不能以历史边提供支撑。
                         if (!P.Drill.Edited() && !Q.Drill.Edited() && P.BrokenFaces.IsEmpty() &&
                             Q.BrokenFaces.IsEmpty() && !P.BrokenSupports.Contains(Q.Id) &&
                             !Q.BrokenSupports.Contains(P.Id)) return false;
-                        auto Original = P, Base = Q;
-                        Original.Drill = Base.Drill = {};
-                        Original.BrokenFaces.Reset();
-                        Base.BrokenFaces.Reset();
-                        Original.BrokenSupports.Reset();
-                        Base.BrokenSupports.Reset();
-                        if (!Module::ContactFace(Base,Original,Point,Direction)) return false;
+                        if (!Module::HasContactGeometry(Q,P,true)) return false;
                         continue;
                     }
                     if (!Q.Fixed()) continue;
@@ -237,7 +205,7 @@ namespace GH::Building
         if (!bSnapshot && (BaseRevision != CurrentRevision || BaseRevision != Revision - 1 || Records.IsEmpty()))
             return EApply::NeedSnapshot;
 
-        // 先用指针拼出候选版本。验证期间不改现场，也不深拷贝未变零件的接点和钻孔。
+        // 先用指针拼出候选版本，不修改已提交记录。整批复核接点时再构造可修改的副本。
         const int32 Capacity = (bSnapshot ? 0 : Current.Num()) + Records.Num();
         TArray<const FGHPlacedPart*> Next;
         Next.Reserve(Capacity);

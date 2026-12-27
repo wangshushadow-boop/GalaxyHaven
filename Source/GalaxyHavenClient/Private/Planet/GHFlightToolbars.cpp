@@ -17,20 +17,20 @@ TSharedRef<SWidget> SGHPlanetView::BuildPartBar()
     const auto Tool = [this](EGHBuildAction Mode, FName Name, FText Label)
     {
         return SNew(SButton).Tag(Name).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(8,10))
-            .IsFocusable(false).ButtonColorAndOpacity_Lambda([this,Mode]() -> FSlateColor { return ActionMode == Mode ? Gold : Ink; })
-            .ForegroundColor_Lambda([this,Mode]() -> FSlateColor { return ActionMode == Mode ? Ink : Cyan; }).Text(Label)
+            .IsFocusable(false).ButtonColorAndOpacity_Lambda([this,Mode]() -> FSlateColor { return Modes.Action() == Mode ? Gold : Ink; })
+            .ForegroundColor_Lambda([this,Mode]() -> FSlateColor { return Modes.Action() == Mode ? Ink : Cyan; }).Text(Label)
             .OnClicked_Lambda([this,Mode]
             {
                 return SelectAction(Mode);
             });
     };
     return SNew(SHorizontalBox)
-        .Visibility_Lambda([this] { return bBuilding ?
+        .Visibility_Lambda([this] { return Modes.Building() ?
             EVisibility::SelfHitTestInvisible : EVisibility::Collapsed; })
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(12,0)
         [
             SNew(SButton).Tag(TEXT("ChooseBuildItem")).ButtonStyle(Button()).TextStyle(Action())
-            .Visibility_Lambda([this] { return ActionMode == EGHBuildAction::Place ? EVisibility::Collapsed : EVisibility::Visible; })
+            .Visibility_Lambda([this] { return Modes.Action() == EGHBuildAction::Place ? EVisibility::Collapsed : EVisibility::Visible; })
             .IsFocusable(false).ButtonColorAndOpacity(Panel).ForegroundColor(Cyan).ContentPadding(FMargin(9,10))
             .Text_Lambda([this] { return FText::Format(GH::Building::BuildText::Label(TEXT("{0}  ·  换件"),TEXT("{0}  ·  Change")), ActiveTool()); })
             .OnClicked(this,&SGHPlanetView::ToggleConstruction)
@@ -39,19 +39,19 @@ TSharedRef<SWidget> SGHPlanetView::BuildPartBar()
         [
             SNew(SButton).Tag(TEXT("BuildAction")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(6,10))
             .IsFocusable(false).ButtonColorAndOpacity(Ink).ForegroundColor(Cyan)
-            .Visibility_Lambda([this] { return (ActionMode == EGHBuildAction::StrikeJoint && JointCount > 1) || ActionMode == EGHBuildAction::Winch ?
+            .Visibility_Lambda([this] { return (Modes.Action() == EGHBuildAction::StrikeJoint && Construction.Joints() > 1) || Modes.Action() == EGHBuildAction::Winch ?
                 EVisibility::Visible : EVisibility::Collapsed; })
-            .IsEnabled_Lambda([this] { return ActionMode != EGHBuildAction::Winch ||
-                (Walker.IsValid() && Walker->GetWinch().B.Id); })
+            .IsEnabled_Lambda([this] { return Modes.Action() != EGHBuildAction::Winch ||
+                (Walker.IsValid() && Walker->WinchTool().State().B.Id); })
             .Text_Lambda([this]
             {
                 FText Action;
-                if (ActionMode == EGHBuildAction::Winch)
-                    Action = Walker.IsValid() && Walker->GetWinch().bReeling ? INVTEXT("暂停") : INVTEXT("收绳");
+                if (Modes.Action() == EGHBuildAction::Winch)
+                    Action = Walker.IsValid() && Walker->WinchTool().State().bReeling ? INVTEXT("暂停") : INVTEXT("收绳");
                 else Action = GH::Building::BuildText::Label(TEXT("下个接头"),TEXT("Next joint"));
                 return FText::Format(INVTEXT("{0} {1}"),Preferences->Label(EKeys::R),Action);
             })
-            .OnClicked_Lambda([this] { return ActionMode == EGHBuildAction::Winch ?
+            .OnClicked_Lambda([this] { return Modes.Action() == EGHBuildAction::Winch ?
                 ControlWinch(EGHBuildAction::Reel) : NextJoint(); })
         ]
         + SHorizontalBox::Slot().AutoWidth()
@@ -64,8 +64,8 @@ TSharedRef<SWidget> SGHPlanetView::BuildPartBar()
         + SHorizontalBox::Slot().AutoWidth()
         [
             SNew(SButton).Tag(TEXT("ReleaseWinch")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(5,10))
-            .Visibility_Lambda([this] { return ActionMode == EGHBuildAction::Winch ? EVisibility::Visible : EVisibility::Collapsed; })
-            .IsEnabled_Lambda([this] { return Walker.IsValid() && Walker->GetWinch().A.Id; })
+            .Visibility_Lambda([this] { return Modes.Action() == EGHBuildAction::Winch ? EVisibility::Visible : EVisibility::Collapsed; })
+            .IsEnabled_Lambda([this] { return Walker.IsValid() && Walker->WinchTool().State().A.Id; })
             .IsFocusable(false).ButtonColorAndOpacity(Ink).ForegroundColor(Alert).Text_Lambda([this]{return Preferences->Hint(INVTEXT("X 解除"),true);})
             .OnClicked_Lambda([this] { return ControlWinch(EGHBuildAction::Release); })
         ];

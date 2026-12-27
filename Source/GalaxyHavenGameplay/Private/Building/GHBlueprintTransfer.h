@@ -5,7 +5,7 @@
 
 namespace GH::Building::Blueprint
 {
-    inline constexpr uint16 Format = 9, Catalog = 2;
+    inline constexpr uint16 Format = 10, Catalog = 2;
     inline constexpr int32 PageBytes = 4096;
     inline constexpr int32 HandleBytes = 4 * sizeof(uint32);
     inline constexpr int32 FooterBytes = 4 * sizeof(int32) + 1;

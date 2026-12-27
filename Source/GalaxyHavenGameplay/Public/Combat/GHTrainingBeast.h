@@ -28,6 +28,7 @@ public:
     virtual bool CanReach(const AGHPlanetCharacter& Character) const override;
     virtual bool CanReceiveArrow(const AGHPlanetCharacter& Shooter) const override;
     int32 Counterattacks() const { return VolleyCount; }
+    FGHTrainingSnapshot CounterRules() const;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
 
     DECLARE_MULTICAST_DELEGATE_TwoParams(FOnDefeated, AGHTrainingBeast&, const TArray<AGHPlanetCharacter*>&);
@@ -41,17 +42,15 @@ private:
     UPROPERTY(Replicated) int32 DefinitionId = GH::Quests::DefaultMonster;
     // 首次生成及复活由服务端按怪物目录填入，再与本次生命一起同步。
     UPROPERTY(Replicated) int32 LifeHealth = 0;
-    friend class AGHPlanetCharacter;
     friend class FGHTrainingTest;
     friend struct FGHDebugCommands;
     friend struct FGHBeastTask;
     friend struct FGHBeastCondition;
     friend class UGHActions;
-    virtual void HitBy(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
-    virtual void HitByArrow(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit) override;
+    virtual void ApplyHit(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit,
+        EGHImpactSource Source) override;
     virtual void ApplyRangedReaction(FVector Direction, uint8 Tier) override;
     double StaggerUntil = 0.;
-    void ApplyHit(AGHPlanetCharacter& Character, const gametools::combat::StrikeResult& Hit, bool bArrow);
     void SensePlayers();
     const FGHMonsterDefinition* Definition() const;
     void StartWarning();
@@ -74,9 +73,9 @@ private:
     {
         TWeakObjectPtr<AGHPlanetCharacter> Pawn;
         int32 Life;
-        // 同一生命只登记一次。近战须持续在场，箭矢按命中时限独立保留。
+        // 同一生命只登记一次。近战须持续在场，弓箭和枪械按远程命中时限保留。
         bool bMelee;
-        double ArrowUntil = 0.;
+        double RangedUntil = 0.;
         AGHPlanetCharacter* Get() const;
         bool operator==(const FParticipant& Other) const { return Pawn == Other.Pawn && Life == Other.Life; }
     };

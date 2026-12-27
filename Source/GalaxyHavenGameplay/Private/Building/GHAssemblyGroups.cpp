@@ -65,23 +65,24 @@ namespace GH::Building::Blueprint
         }
     }
 
-    bool CaptureGroups(TConstArrayView<FPiece> Original, FBlueprintDesign& Result)
+    bool CaptureGroups(TConstArrayView<FPiece> Parts, TConstArrayView<int32> Indices, FBlueprintDesign& Result)
     {
-        if (Original.IsEmpty() || Original.Num() != Result.Parts.Num()) return false;
-        const auto& First = Original[0].AssemblyPath;
+        if (Indices.IsEmpty() || Indices.Num() != Result.Parts.Num()) return false;
+        const auto& First = Parts[Indices[0]].AssemblyPath;
         bool bSingle = !First.IsEmpty();
         int64 Entries = 0;
-        for (const auto& P : Original)
+        for (int32 Index : Indices)
         {
-            Entries += P.AssemblyPath.Num();
-            if (Entries > MaxPathEntries || !ValidPath(P.AssemblyPath)) return false;
-            bSingle = bSingle && !P.AssemblyPath.IsEmpty() && P.AssemblyPath[0] == First[0];
+            const auto& Path = Parts[Index].AssemblyPath;
+            Entries += Path.Num();
+            if (Entries > MaxPathEntries || !ValidPath(Path)) return false;
+            bSingle = bSingle && !Path.IsEmpty() && Path[0] == First[0];
         }
         // 同一实例重存时不增加层级。多个实例合并时每个实例成为独立子组。
         TMap<TPair<int32,int32>,int32> Nodes;
-        for (int32 I = 0; I < Original.Num(); ++I)
+        for (int32 I = 0; I < Indices.Num(); ++I)
         {
-            const auto& Path = Original[I].AssemblyPath;
+            const auto& Path = Parts[Indices[I]].AssemblyPath;
             int32 Parent = 0;
             for (int32 J = int32(bSingle); J < Path.Num(); ++J)
             {

@@ -131,7 +131,7 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 | 字段 | 含义 |
 |---|---|
 | `Slot` | `Bag` 为材料，`Hand` 为手持物。穿戴槽有 `Helmet` 头盔、`Armor` 护甲、`Gloves` 手套、`Guards` 护腿、`Pendant` 饰品、`Pack` 背包、`Shield` 护盾、`Boots` 靴子 |
-| `Hand` | 手持行为。现有工具和武器用 `Pickaxe`、`Shovel`、`Drill`、`BlockGun`、`Sword`、`Bow`、`Firearm`。非手持物填 `-` |
+| `Hand` | 手持行为。现有工具和武器用 `Shovel`、`Drill`、`BlockGun`、`Sword`、`Bow`、`Firearm`。非手持物填 `-` |
 | `Attack` | 剑的攻击参数键，指向 Weapons 的 `Key`。其他类型填 `-` |
 | `Visual` | 剑和弓的外观键，指向 WeaponVisuals 的 `Key`，且两边的 `Hand` 必须相符。其他类型填 `-` |
 | `bStarter` | 小写 `true` 表示初始化装备时发放，`false` 表示不自动发放。材料和勘探背包填 `false` |

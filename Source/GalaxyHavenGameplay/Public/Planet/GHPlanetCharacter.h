@@ -3,17 +3,14 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "AbilitySystemInterface.h"
-#include "Abilities/GHSkillCatalog.h"
-#include "Planet/GHHomeTerrain.h"
+#include "Planet/GHTerrainToolComponent.h"
 #include "Planet/GHEquipment.h"
+#include "Combat/GHRangedComponent.h"
 #include "Action/GHActions.h"
 #include "Mount/GHMountComponent.h"
-#include "Building/GHBlockTypes.h"
-#include "Building/GHConstruction.h"
-#include "Building/GHWinch.h"
+#include "Building/GHConstructionComponent.h"
+#include "Building/GHWinchComponent.h"
 #include "GHPlanetCharacter.generated.h"
-
-namespace GH::Building { struct FBlueprintDesign; }
 
 UENUM()
 enum class EGHTraversal : uint8 { None, Roll, Slide };
@@ -39,15 +36,10 @@ struct FGHTraversalState
     }
 };
 
-class AGHGalaxyGameState;
 class AGHBeast;
+class AGHGroundItem;
 class UGHVitals;
 struct FGHDashCast;
-namespace GH::Building { struct FImpact; struct FBlockPlan; }
-namespace GH::Planet
-{
-    enum class EBrushResult { Ready, Miss, TooFar, Overlap, Blocked };
-}
 
 // 角色移动使用 UE 厘米坐标。地表碰撞来自当前家园，重力方向只取决于球心。
 UCLASS()
@@ -62,17 +54,21 @@ public:
     virtual void OnRep_Controller() override;
     int32 Health() const;
     int32 Stamina() const;
-    bool KnowsDash(int32 SkillId = GH::Skills::DefaultDash) const;
-    int64 DashCooldownMs(int32 SkillId = GH::Skills::DefaultDash) const;
-    bool LearnDash(int32 SkillId = GH::Skills::DefaultDash);
-    bool TryDash(int32 SkillId = GH::Skills::DefaultDash, bool* bInsufficientStamina = nullptr);
+    bool KnowsDash(int32 SkillId) const;
+    int64 DashCooldownMs(int32 SkillId) const;
+    bool LearnDash(int32 SkillId);
+    bool TryDash(int32 SkillId, bool* bInsufficientStamina = nullptr);
     UGHActions& Actions() const { return *ActionState; }
     UGHMountComponent& Mount() const { return *Vehicle; }
+    UGHConstructionComponent& Construction() const { return *ConstructionState; }
+    UGHWinchComponent& WinchTool() const { return *Winch; }
+    UGHTerrainToolComponent& TerrainTool() const { return *Terrain; }
     void CancelActions();
+    UFUNCTION(Server, Reliable)
+    void ServerPickUp(AGHGroundItem* Item, int32 DrawRequest = 0);
     EGHHeldItem HeldItem() const { return Equipment->HeldItem(); }
     UGHEquipmentComponent& Hands() const { return *Equipment; }
-    void Equip(EGHHeldItem Item);
-    void EquipEntry(uint8 Entry);
+    UGHRangedComponent& Ranged() const { return *RangedWeapons; }
     void SetSprinting(bool bSprint);
     void SetDebugSprint(float Value);
     float DebugSprint() const { return SprintOverride; }
@@ -83,59 +79,14 @@ public:
     float GetTraversalDuration() const;
     EGHTraversal GetTraversal(float* Phase = nullptr) const;
     bool GetBackRoll(float Phase, float& Yaw, float& Progress) const;
-    GH::Planet::EBrushResult TraceBrush(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim, FHitResult& Hit) const;
-    UFUNCTION(Server, Reliable)
-    void ServerEditTerrain(uint8 Tool, FVector_NetQuantize10 Eye, FVector_NetQuantizeNormal Aim,
-        FVector_NetQuantize10 ExpectedHit, int32 InventoryRevision, uint8 RadiusSteps, int32 TuningRevision=0,
-        int32 TargetPiece=0, AActor* MovingTarget=nullptr, int32 BuildVersion=0);
-
-    FText GetBrushFeedback() const;
-    bool WasBrushRejected() const { return bRejected; }
-    TArray<FIntVector> EditTerrain(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim,
-        const FVector* ExpectedHit = nullptr, FText* Feedback = nullptr);
-    void SetBuildMode(bool bActive);
-    GH::Building::FBuildArea GetBuildArea() const;
-    GH::Building::EPlacement PreviewSpanPoint(FVector Eye, FVector Aim, FGHBuildRequest& Anchor,
-        bool bFreeAlign = false, GH::Building::Module::FSnapGuide* Guide = nullptr) const;
-    GH::Building::EPlacement PreviewStock(const FGHBuildRequest& Intent, GH::Building::FConstructionPlan& Plan,
-        FGHBuildRequest& Actual, FText* Hint = nullptr) const;
-    GH::Building::EPlacement PreviewBuild(FVector Eye, FVector Aim, FGHPartSpec Spec, int32 Turns,
-        GH::Building::FPiece& Plan, FGHBuildRequest& Request, FText* Hint = nullptr,
-        FIntPoint FaceOffset = FIntPoint::ZeroValue, GH::Building::FConstructionPlan* Accepted = nullptr) const;
-    GH::Building::EPlacement PreviewDismantle(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
-        FGHBuildRequest& Request) const;
-    GH::Building::EPlacement PreviewJoint(FVector Eye, FVector Aim, int32 JointIndex,
-        GH::Building::FPiece& Plan, FGHBuildRequest& Request, FVector* Marker = nullptr) const;
-    GH::Building::EPlacement PreviewBlast(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
-        FGHBuildRequest& Request, TArray<int32>* Targets = nullptr) const;
-    GH::Building::EPlacement PreviewBlock(FVector Eye, FVector Aim, GH::Building::Block::ETool Tool,
-        GH::Building::FPiece& Plan, FGHBuildRequest& Request) const;
-    // 只向瞄准此格的玩家返回耐久。未收到当前构件和格子的有效结果时返回 false。
-    bool InspectBlock(const FGHBuildRequest& Request, int32& HP, int32& MaxHP);
-    int32 SubmitBuild(const FGHBuildRequest& Request);
-    GH::Building::EPlacement PreviewWinch(FVector Eye, FVector Aim, FGHBuildRequest& Request,
-        FGHWinchPoint* Point = nullptr) const;
-    int32 SubmitWinchControl(EGHBuildAction Action);
-    const FGHWinchState& GetWinch() const { return Winch; }
-    int32 GetWinchPoints(FVector& A, FVector& B) const;
-    const FGHBuildReply& GetBuildReply() const { return LastBuildReply; }
-
-    UFUNCTION(Server, Reliable)
-    void ServerBuild(const FGHBuildRequest& Request, int32 Operation);
-
-    UFUNCTION(Server, Reliable)
-    void ServerQueryBuild(int32 Operation);
-
-    // 由服务端模块注册。共享模块不依赖专属模块。
-    DECLARE_DELEGATE_RetVal_ThreeParams(GH::Building::EPlacement, FBuildDecision,
-        AGHPlanetCharacter&, const FGHBuildRequest&, int32&);
-    static FBuildDecision BuildAuthority;
-
-    GH::Building::EPlacement Dismantle(FVector Eye, FVector Aim, GH::Building::FPiece& Plan, bool bCommit);
+    enum class ESiteTrace { Tool, Terrain, Construction, Shot };
+    GH::Planet::EBrushResult TraceSite(FVector Eye, FVector Aim, FHitResult& Hit, ESiteTrace Mode = ESiteTrace::Tool) const;
+    void ShowToolFeedback(bool bSuccess, const FText& Message, double Duration);
+    FText GetToolFeedback() const;
+    bool WasToolRejected() const { return bRejected; }
     virtual void BeginPlay() override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     virtual void UnPossessed() override;
-    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
     friend class UGHDashAbility;
@@ -160,14 +111,13 @@ private:
     bool CommitMelee(AGHBeast& Target, int32 Power, FGHImpactEvent& Event, const FGHMeleeControl& Control);
     UPROPERTY() TObjectPtr<UGHActions> ActionState;
     UPROPERTY() TObjectPtr<UGHMountComponent> Vehicle;
+    UPROPERTY() TObjectPtr<UGHConstructionComponent> ConstructionState;
+    UPROPERTY() TObjectPtr<UGHWinchComponent> Winch;
+    UPROPERTY() TObjectPtr<UGHTerrainToolComponent> Terrain;
 
     UPROPERTY()
     TObjectPtr<UGHEquipmentComponent> Equipment;
-    uint16 EquipRequest = 0;
-    UFUNCTION(Server, Reliable)
-    void ServerEquip(uint8 Entry, int32 CatalogVersion, uint16 Request);
-    UFUNCTION(Client, Reliable)
-    void ClientRestoreHands(uint8 Entry, uint16 Request);
+    UPROPERTY() TObjectPtr<UGHRangedComponent> RangedWeapons;
     friend class UGHPlanetMovement;
     UPROPERTY(ReplicatedUsing=OnRep_DebugSprint)
     float SprintOverride = 0.f;
@@ -178,59 +128,9 @@ private:
     UFUNCTION()
     void OnRep_Traversal();
 
-    TOptional<FVector> BuildCenter;
-    uint32 BuildSession = 0;
-    UFUNCTION(Server, Reliable)
-    void ServerSetBuildMode(bool bActive, uint32 Session);
-    UFUNCTION(Client, Reliable)
-    void ClientBuildCenter(uint32 Session, FVector Center);
-
-    friend class FGHBuildAuthority;
-    GH::Building::EPlacement CommitPlacement(const FGHBuildRequest& Request,
-        GH::Building::FConstructionPlan& Plan, int32& PieceId);
-    friend class UGHBlueprintComponent;
-    GH::Building::EPlacement DecideBlock(const FGHBuildRequest& Request, int32& PieceId);
-    double NextBlockShot = 0;
-    GH::Building::EPlacement PlanBlocks(FVector Eye, FVector Aim, GH::Building::Block::ETool Tool,
-        GH::Building::FPiece& Preview, FGHBuildRequest& Actual, GH::Building::FBlockPlan& Out) const;
-    friend class AGHGalaxyGameState;
-    UPROPERTY(Replicated)
-    FGHWinchState Winch;
-    double CableLength = 0;
-    GH::Building::EPlacement DecideWinch(const FGHBuildRequest& Request, int32& PieceId);
-    void RefreshWinch(const TArray<GH::Building::FPiece>& Parts, TConstArrayView<int32> Changed);
-    bool StepWinch(const AGHGalaxyGameState& State, double Seconds, int32 Budget, TArray<GH::Building::FImpact>& Batch);
-    void ReleaseWinch(const TCHAR* Reason);
-    void PublishWinch();
-
-    UFUNCTION(Client, Reliable)
-    void ClientBuildResult(int32 Operation, int32 PieceId, int32 Revision, uint8 Result, bool bReplay, EGHBuildAction Action, int32 InventoryRevision);
-
-    int32 NextBuildOperation = 0;
-    int32 LastProcessedBuild = 0;
-    struct FBuildReceipt
-    {
-        FGHBuildReply Reply;
-        FGHBuildRequest Request;
-    };
-    TMap<int32, FBuildReceipt> BuildReceipts;
-    FGHBuildReply LastBuildReply;
-
-    UFUNCTION(Client, Reliable)
-    void ClientBrushResult(bool bSuccess, const FText& Message);
-
-    double NextEditTime = 0;
-    bool DrillObject(const FHitResult& Hit, int32 TargetPiece, AActor* MovingTarget, int32 BuildVersion,
-        const GH::Planet::FTerrainBrush& Brush, FText& Feedback);
     double FeedbackUntil = 0;
     bool bRejected = false;
-    FText BrushFeedback;
+    FText ToolFeedback;
     friend class AGHHomeScene;
     static AGHPlanetCharacter* Land(APlayerController& Player, FVector Origin, double RadiusCm);
-    GH::Building::EPlacement TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit, bool bFreeAlign,
-        bool bPreferEnd = false) const;
-    enum class ESiteTrace { Tool, Terrain, Construction, Shot };
-    GH::Planet::EBrushResult TraceSite(FVector Eye, FVector Aim, FHitResult& Hit, ESiteTrace Mode = ESiteTrace::Tool) const;
-    GH::Building::EPlacement PreviewTarget(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
-        FGHBuildRequest& Request, ESiteTrace Mode) const;
 };
