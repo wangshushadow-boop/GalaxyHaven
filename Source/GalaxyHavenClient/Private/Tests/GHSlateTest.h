@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Planet/SGHPlanetView.h"
+#include "UI/Surface/SGHPlanetView.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Layout/WidgetPath.h"
 #include "Widgets/SViewport.h"

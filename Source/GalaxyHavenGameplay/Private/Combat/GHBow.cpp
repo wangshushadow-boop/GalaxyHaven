@@ -266,6 +266,8 @@ bool UGHRangedComponent::Shoot(FVector Direction)
     if (!Bag || !Bag->GetSnapshot().Layout.Has(GH::Pack::EEntry::Bow) || Shots==MAX_int32 ||
         GetWorld()->GetTimeSeconds() < NextShot) return false;
     const FTransform Launch(Direction.Rotation(),ShotOrigin());
+    if (!GH::Archery::EnsureShot(*GetWorld(), Launch.GetLocation(), Direction, BowRules.Range, BowRules.Radius))
+        return false;
     auto* Arrow = GetWorld()->SpawnActorDeferred<AGHArrow>(AGHArrow::StaticClass(),Launch,Pawn,Pawn,
         ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
     if (!Arrow) return false;

@@ -1,5 +1,6 @@
 #include "Combat/GHTrainingBeast.h"
 #include "Combat/GHArrow.h"
+#include "Combat/GHArrowTicks.h"
 #include "Combat/GHBeastAI.h"
 #include "Components/PrimitiveComponent.h"
 #include "Debug/GHDebug.h"
@@ -171,8 +172,8 @@ void AGHTrainingBeast::Tick(float DeltaSeconds)
     if (!Brain) return;
     if (Health() && GetWorld()->GetTimeSeconds() < StaggerUntil) return;
     if (GH::Combat::PrepareSight(*GetWorld()) && (!IsValid(this) || !Brain)) return;
-    // 进入反击前补齐更早的毒伤。必须在状态树外处理，因为击败会同步中断状态树。
-    if (CurrentPhase == EGHBeastPhase::Windup && !SettlePoison()) return;
+    // 感知和反击都会移除过期贡献。在状态树外先结清旧跳，倒地后仍由状态树推进复活。
+    if (Health() && !SettlePoison()) return;
     if (!TickBrain(DeltaSeconds)) Destroy();
 }
 
@@ -219,12 +220,12 @@ AGHTrainingBeast::FParticipant::FParticipant(AGHPlanetCharacter& Character, bool
 {
 }
 
-AGHPlanetCharacter* AGHTrainingBeast::FParticipant::Get() const
+AGHPlanetCharacter* AGHTrainingBeast::FParticipant::Get(TOptional<double> At) const
 {
     auto* Character = Pawn.Get();
     if (!Character || !Character->IsPlayerControlled() || Character->GetController() != Controller.Get() ||
         Character->Health() <= 0 || Character->Actions().Life() != Life) return nullptr;
-    return bMelee || Character->GetWorld()->GetTimeSeconds() < RangedUntil ? Character : nullptr;
+    return bMelee || At.Get(Character->GetWorld()->GetTimeSeconds()) < RangedUntil ? Character : nullptr;
 }
 
 void AGHTrainingBeast::ApplyRangedReaction(FVector Direction, uint8 Tier)
@@ -239,24 +240,28 @@ void AGHTrainingBeast::RecordHit(AGHPlanetCharacter& Character, int32 Applied, b
 {
     const int32 Index = Participants.AddUnique(FParticipant{Character, !bRanged});
     auto& Member = Participants[Index];
-    if (bRanged) Member.RangedUntil = GetWorld()->GetTimeSeconds() +
-        GH::Debug::Read(GetWorld(), EGHParam::TrainContribution) * .001;
+    if (bRanged)
+    {
+        // 与毒跳共用毫秒时间轴，恰好到期的跳点不再享有远程贡献。
+        const int64 DurationMs = int64(GH::Debug::Read(GetWorld(), EGHParam::TrainContribution));
+        Member.RangedUntil = (GH::Archery::TimeMs(*GetWorld()) + DurationMs) / 1000.;
+    }
     else Member.bMelee = true;
     UE_LOG(LogTemp, Verbose, TEXT("Training strike encounter=%d serial=%d applied=%d hp=%d down=%d"),
         Generation, Character.Actions().AuthorityFrame().Serial, Applied, HitPoints, !HitPoints);
     ForceNetUpdate();
 }
 
-void AGHTrainingBeast::NotifyDefeat(AGHPlanetCharacter&)
+void AGHTrainingBeast::NotifyDefeat(AGHPlanetCharacter&, double DefeatTime)
 {
     TArray<AGHPlanetCharacter*> Eligible;
-    // 飞行期间射手可能已离开现场。补刀者和其他贡献者按同一时刻的距离与生命代次结算。
+    // 贡献时限按致命伤时刻判断，控制权、生命代次和距离按结算现场复核。
     const double RewardSq = FMath::Square(GH::Debug::Read(GetWorld(), EGHParam::TrainReward));
     for (const auto& Player : Participants)
     {
-        auto* Pawn = Player.Get();
+        auto* Pawn = Player.Get(DefeatTime);
         if (!Pawn) continue;
-        const bool bRangedCredit = Player.RangedUntil > GetWorld()->GetTimeSeconds() &&
+        const bool bRangedCredit = Player.RangedUntil > DefeatTime &&
             FVector::DistSquared(Pawn->GetActorLocation(), GetActorLocation()) <= RewardSq;
         if (bRangedCredit || (Player.bMelee && CanReach(*Pawn))) Eligible.Add(Pawn);
     }

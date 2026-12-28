@@ -25,7 +25,8 @@ namespace
 void FGHFieldHunt::Start(const TOptional<FGHFieldHuntRules>& SceneRules)
 {
     Rules = SceneRules;
-    // 玩家会话可跨场景存续，切换场景不能重用已发放的击败序号。
+    // 种群和击败序号属于同一专服会话，空服重新开场沿用同一掉落种子。
+    if (LootSeed) return;
     const FGuid Seed = FGuid::NewGuid();
     LootSeed = (uint64(Seed.A) << 32) | Seed.B;
 }
@@ -55,11 +56,13 @@ void FGHFieldHunt::Prune(FEncounter& Encounter, const AGHWildBeast* Beast, doubl
         Encounter.Contributions.Reset();
         return;
     }
+    // 日常清理不能越过待补算的致命毒跳。击败时直接按本击的原定时刻复核。
+    const double CreditTime = DefeatPoint ? Now : FMath::Min(Now, Beast->NextPoisonTime().Get(Now));
     Encounter.Contributions.RemoveAllSwap([&](const FContribution& Hit)
     {
         auto* Pawn = Hit.Pawn.Get();
         auto* Session = Hit.Session.Get();
-        if (Now - Hit.LastHitTime > Rules->CreditSeconds || !Session ||
+        if (CreditTime > Hit.LastHitTime + Rules->CreditSeconds || !Session ||
             FieldSession(Pawn, Beast->GetWorld()) != Session || Pawn->Actions().Life() != Hit.Life ||
             !HasFieldQuest(*Session, Beast->MonsterId()) || Session->State().Quest.Id != Hit.QuestId) return true;
         // 只在击败时检查距离。有效期内短暂离开后返回仍算贡献。
@@ -69,13 +72,13 @@ void FGHFieldHunt::Prune(FEncounter& Encounter, const AGHWildBeast* Beast, doubl
 }
 
 void FGHFieldHunt::Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, AGHPlanetCharacter& Killer,
-    const FGHQuestCatalog& Catalog)
+    double DefeatTime, const FGHQuestCatalog& Catalog)
 {
     if (!Encounter.Generation || Encounter.Generation != Beast.Encounter() || Beast.Health() != 0 ||
         Beast.Phase() != EGHWildPhase::Down) return;
 
     // 在任何奖励写入之前封存本次生命。重复通知不能再分配世界序号。
-    Prune(Encounter, &Beast, Beast.GetWorld()->GetTimeSeconds(), Beast.GetActorLocation());
+    Prune(Encounter, &Beast, DefeatTime, Beast.GetActorLocation());
     auto Hits = MoveTemp(Encounter.Contributions);
     Encounter.Generation = 0;
     if (DefeatSerial == MAX_int32) return;

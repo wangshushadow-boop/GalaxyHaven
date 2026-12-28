@@ -1,9 +1,9 @@
-#include "Debug/SGHDebugPanel.h"
+#include "UI/Debug/SGHDebugPanel.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "Debug/GHDebugWindowSubsystem.h"
-#include "Debug/GHDebugRelated.h"
-#include "Debug/GHDebugKeys.h"
+#include "UI/Debug/GHDebugWindowSubsystem.h"
+#include "UI/Debug/GHDebugRelated.h"
+#include "UI/Debug/GHDebugKeys.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"

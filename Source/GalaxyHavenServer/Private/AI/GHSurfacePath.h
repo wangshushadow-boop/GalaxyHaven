@@ -33,7 +33,7 @@ namespace GH::AI
         int32 NodeBudget = DefaultNodes;
     };
 
-    enum class EPathStatus : uint8 { Found, NoPath, BudgetExceeded, Stale };
+    enum class EPathStatus : uint8 { Found, NoPath, BudgetExceeded, Stale, Pending };
     enum class EPathReject : uint8 { None, Scene, Terrain, Building, Beast, Encounter, Request, Target, Goal, Blocked };
 
     struct FPathResult
@@ -43,6 +43,7 @@ namespace GH::AI
         EPathReject Reject = EPathReject::None;
         TArray<FVector> PointsCm; // 仅存真实路点，起点已满足目标时成功且为空
         int32 Expanded = 0; // 本次从世界预算中扣除的节点数
+        FBox PendingArea{ForceInit}; // 缺块时只保留待查区域，重试从新位置和最新修订重新规划。
     };
 
     // 排队和直接移动尚未发起搜索，只核对实体、生命代次和行为阶段。

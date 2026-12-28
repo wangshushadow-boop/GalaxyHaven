@@ -47,7 +47,7 @@ namespace GH::Planet
             }
 
             // 两圈顶点共用一套拓扑。树干收尖，树冠的下缘、明暗和偏心由稳定编号决定。
-            void Tree(const FTree& Item, const FEnvironment& Climate, uint32 Seed)
+            void Tree(const FTree& Item, const FEnvironment& Climate, uint32 Seed, bool bDetailed)
             {
                 FRandomStream Random(int32(HashCombineFast(Seed, uint32(Item.Id))));
                 const FVector Root = Item.RootM;
@@ -60,7 +60,7 @@ namespace GH::Planet
                 const auto Layer = [&](FVector Base, double Height, double Radius, double Taper,
                     FLinearColor Tint, bool bCrown)
                 {
-                    constexpr int32 Sides = 7;
+                    const int32 Sides = bDetailed ? 7 : (bCrown ? 4 : 3);
                     const FVector Top = Base + Up*Height;
                     const int32 Bottom = Vertex(Base,Lighting*Tint*.27f);
                     const int32 Peak = Vertex(Top,Lighting*Tint);
@@ -82,12 +82,20 @@ namespace GH::Planet
                         Face(Peak,B+1,A+1);
                     }
                 };
-                Layer(Root-Up*.38,H*.62+.38,Item.RadiusM*1.12,.78,FColor(129,76,48),false);
+                // 粗球面和真实根点之间有插值误差，远景只往下延长树干，树顶保持原高度。
+                const double Buried = bDetailed ? .38 : 1.;
+                Layer(Root-Up*Buried,H*.62+Buried,Item.RadiusM*1.12,.78,FColor(129,76,48),false);
                 const bool bPine = Climate.TemperatureC < 10.;
                 const float Wet = FMath::Clamp(float(Climate.Moisture)+Random.FRand()*.2f,0.f,1.f);
                 const auto Leaf = FMath::Lerp(FLinearColor(FColor(189,151,56)),
                     FLinearColor(bPine ? FColor(32,111,98) : FColor(48,145,76)),Wet);
-                if (bPine)
+                if (!bDetailed)
+                {
+                    // 远景用单层树冠保留树种轮廓。朝向和叶色与近景共用同一颗树的随机序列。
+                    const double Base = bPine ? .32 : .39;
+                    Layer(Root+Up*(Base*H),(1.-Base)*H,(bPine ? .25 : .30)*H,bPine ? .39 : .78,Leaf,true);
+                }
+                else if (bPine)
                 {
                     for (int32 I = 0; I < 3; ++I)
                         Layer(Root+Up*(H*(.32+.16*I)),.36*H,H*(.25-.045*I),.39,Leaf*(.80f+.13f*I),true);
@@ -103,7 +111,6 @@ namespace GH::Planet
             // 一个候选只属于一个真实地表三角形。用重心定位，改动同块其他三角形时草丛不会跳位。
             void Grass(const FDynamicMesh3& Surface, const FHomeTerrain& Field, double Density)
             {
-                if (Density <= 0.) return;
                 const auto Seed = Field.DecorationSeed();
                 const auto* Normals = Surface.Attributes()->PrimaryNormals();
                 for (int32 I : Surface.TriangleIndicesItr())
@@ -152,22 +159,35 @@ namespace GH::Planet
                 TArray<int32> Indices;
                 FVisual Visual;
             };
+            enum class EDetail : uint8 { Removed, Distant, Detailed };
+            struct FTreeView
+            {
+                int32 Grove;
+                EDetail Detail = EDetail::Removed;
+            };
             TWeakObjectPtr<AGHHomeScene> Scene;
             TSharedRef<const FHomeTerrain> Field;
             TStrongObjectPtr<UMaterialInterface> Material;
-            TMap<FIntVector,FGrove> Groves;
-            TBitArray<> Removed;
+            TArray<FGrove> Groves;
+            TArray<FTreeView> TreeViews;
             TMap<FVisual,FVisual> GrassBySurface;
 
             FVegetation(AGHHomeScene& Owner, TSharedRef<const FHomeTerrain> Terrain, UMaterialInterface* Colors)
                 : Scene(&Owner), Field(MoveTemp(Terrain)), Material(Colors)
             {
                 const auto Trees = Field->Trees();
+                TMap<FIntVector,int32> ByCell;
+                TreeViews.Reserve(Trees.Num());
+                // 一组覆盖四个区块的边长，远处的稀疏林地也只提交一份网格。
+                constexpr double GroveSizeM = 4.*FHomeTerrain::ChunkSize;
                 for (int32 I = 0; I < Trees.Num(); ++I)
                 {
-                    const FVector P = Trees[I].RootM / (2.*FHomeTerrain::ChunkSize);
+                    const FVector P = Trees[I].RootM / GroveSizeM;
                     const FIntVector Key(FMath::FloorToInt(P.X),FMath::FloorToInt(P.Y),FMath::FloorToInt(P.Z));
-                    Groves.FindOrAdd(Key).Indices.Add(I);
+                    const int32 Index = ByCell.FindOrAdd(Key, Groves.Num());
+                    if (Index == Groves.Num()) Groves.AddDefaulted();
+                    Groves[Index].Indices.Add(I);
+                    TreeViews.Add(FTreeView{Index});
                 }
             }
 
@@ -182,61 +202,78 @@ namespace GH::Planet
                 }
                 if (!Visual)
                 {
-                    Visual = NewObject<UDynamicMeshComponent>(Scene.Get());
-                    Visual->SetCanEverAffectNavigation(false);
-                    Visual->SetGenerateOverlapEvents(false);
-                    Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-                    Visual->SetCastShadow(false);
+                    Visual = MakeScenery(*Scene.Get(), Material.Get());
                     Visual->SetCullDistance(CullDistance);
-                    Visual->SetWorldLocation(HomeCenter);
-                    Visual->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
-                    Visual->SetMaterial(0,Material.Get());
                     Ref = Visual;
                 }
                 Visual->SetMesh(MoveTemp(Mesh));
                 if (!Visual->IsRegistered()) Visual->RegisterComponent();
             }
 
-            void Sync()
+            void DrawGrove(FGrove& Grove)
             {
-                for (auto It = GrassBySurface.CreateIterator(); It; ++It)
-                {
-                    if (It.Key().IsValid()) continue;
-                    if (It.Value().IsValid()) It.Value()->DestroyComponent();
-                    It.RemoveCurrent();
-                }
                 const auto Trees = Field->Trees();
-                const bool bFirst = Removed.IsEmpty();
-                if (bFirst) Removed.Init(false,Trees.Num());
-                for (auto& Pair : Groves)
+                FPlants Batch;
+                for (const int32 I : Grove.Indices)
                 {
-                    auto& Grove = Pair.Value;
-                    bool bDirty = bFirst;
-                    for (int32 I : Grove.Indices)
-                    {
-                        const bool bCut = Field->TreeRemoved(Trees[I].Id);
-                        bDirty |= Removed[I] != bCut;
-                        Removed[I] = bCut;
-                    }
-                    if (!bDirty) continue;
-                    FPlants Batch;
-                    for (int32 I : Grove.Indices)
-                        if (!Removed[I]) Batch.Tree(Trees[I],Field->Environment(Trees[I].RootM),Field->DecorationSeed());
-                    Install(Grove.Visual,MoveTemp(Batch.Mesh),0.f);
+                    const auto Detail = TreeViews[I].Detail;
+                    if (Detail == EDetail::Removed) continue;
+                    const auto& Tree = Trees[I];
+                    Batch.Tree(Tree,Field->Environment(Tree.RootM),Field->DecorationSeed(),Detail == EDetail::Detailed);
                 }
+                Install(Grove.Visual,MoveTemp(Batch.Mesh),0.f);
+            }
+
+            void SyncTrees(TConstArrayView<int32> Slots)
+            {
+                const auto* Owner = Scene.Get();
+                if (!Owner) return;
+                // 只有开场和整批快照需要检查所有树木。进出区块和砍伐只访问变更槽位。
+                const auto Trees = Field->Trees();
+                TSet<int32> Dirty;
+                const int32 Count = Slots.IsEmpty() ? Trees.Num() : Slots.Num();
+                for (int32 N = 0; N < Count; ++N)
+                {
+                    const int32 I = Slots.IsEmpty() ? N : Slots[N];
+                    const int32 Id = Trees[I].Id;
+                    const auto Detail = Field->TreeRemoved(Id) ? EDetail::Removed :
+                        Owner->IsTreeActive(Id) ? EDetail::Detailed : EDetail::Distant;
+                    if (TreeViews[I].Detail == Detail) continue;
+                    TreeViews[I].Detail = Detail;
+                    Dirty.Add(TreeViews[I].Grove);
+                }
+                for (const int32 Index : Dirty) DrawGrove(Groves[Index]);
+            }
+
+            void RemoveGrass(UDynamicMeshComponent& Component)
+            {
+                FVisual Visual;
+                if (GrassBySurface.RemoveAndCopyValue(&Component, Visual) && Visual.IsValid())
+                    Visual->DestroyComponent();
             }
 
             void UpdateGrass(UDynamicMeshComponent& Component, const FDynamicMesh3& Surface)
             {
-                if (!Component.ComponentHasTag(TEXT("HomeSurface"))) return;
+                // 只在已安装的真实地表上采样，远景外壳和全景补片不生成草。
+                const float Density = FMath::Clamp(GrassDensity.GetValueOnGameThread(),0.f,1.f);
+                if (Density <= 0.f || !Component.ComponentHasTag(TEXT("HomeSurface"))) return;
                 FPlants Batch;
-                Batch.Grass(Surface,*Field,FMath::Clamp(GrassDensity.GetValueOnGameThread(),0.f,1.f));
-                Install(GrassBySurface.FindOrAdd(&Component),MoveTemp(Batch.Mesh),4100.f);
+                Batch.Grass(Surface,*Field,Density);
+                auto& Visual = GrassBySurface.FindOrAdd(&Component);
+                Install(Visual,MoveTemp(Batch.Mesh),4100.f);
+                if (!Visual.IsValid()) GrassBySurface.Remove(&Component);
             }
 
             void RefreshGrass(IConsoleVariable*)
             {
                 if (!Scene.IsValid()) return;
+                if (GrassDensity.GetValueOnGameThread() <= 0.f)
+                {
+                    for (const auto& Pair : GrassBySurface)
+                        if (auto* Visual = Pair.Value.Get()) Visual->DestroyComponent();
+                    GrassBySurface.Reset();
+                    return;
+                }
                 TInlineComponentArray<UDynamicMeshComponent*> Components(Scene.Get());
                 for (auto* Component : Components)
                     if (Component->ComponentHasTag(TEXT("HomeSurface")))
@@ -248,18 +285,20 @@ namespace GH::Planet
     void BindVegetation(AGHHomeScene& Scene, TSharedRef<const FHomeTerrain> Field, UMaterialInterface* Material)
     {
         // 场景持有显示批次。重返星球复用同一份订阅，首次绑定较晚时主动补齐。
-        if (Scene.OnVegetationChanged.IsBound()) return;
+        if (Scene.OnTreeSlotsChanged.IsBound()) return;
         auto View = MakeShared<FVegetation>(Scene,MoveTemp(Field),Material);
-        Scene.OnVegetationChanged.AddLambda([View] { View->Sync(); });
+        Scene.OnTreeSlotsChanged.AddSP(View, &FVegetation::SyncTrees);
+        Scene.OnSurfaceRemoved.AddLambda([View](FIntVector, UDynamicMeshComponent& Surface)
+        {
+            View->RemoveGrass(Surface);
+        });
         Scene.OnSurfaceBuilt.AddLambda([View](UDynamicMeshComponent& Component, FDynamicMesh3& Mesh, FIntVector)
         {
             View->UpdateGrass(Component,Mesh);
         });
         GrassDensity->OnChangedDelegate().AddSP(View,&FVegetation::RefreshGrass);
-        if (Scene.IsReady())
-        {
-            View->Sync();
-            View->RefreshGrass(nullptr);
-        }
+        if (Scene.IsReady()) View->SyncTrees({});
+        // 分帧安装期间也可能首次打开视图，补齐订阅前已经装好的地表。
+        View->RefreshGrass(nullptr);
     }
 }

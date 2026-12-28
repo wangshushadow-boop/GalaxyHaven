@@ -1,7 +1,41 @@
 #include "Planet/GHHomeScene.h"
+#include "Algo/BinarySearch.h"
 #include "Components/CapsuleComponent.h"
+#include "Planet/GHChunkStreaming.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
+
+namespace
+{
+    // 只索引阻挡移动和工具的树干。胶囊轴两端各缩进一个半径。
+    struct FTrunk
+    {
+        FVector Center;
+        FVector Up;
+        double Radius;
+        double HalfHeight;
+
+        explicit FTrunk(const GH::Planet::FTree& Tree)
+        {
+            Up = Tree.RootM.GetSafeNormal();
+            const double Top = Tree.HeightM * 60.;
+            constexpr double Buried = 30.;
+            Center = GH::Planet::HomeCenter + Tree.RootM * 100. + Up * ((Top - Buried) * .5);
+            Radius = Tree.RadiusM * 100.;
+            HalfHeight = FMath::Max(Radius, (Top + Buried) * .5);
+        }
+
+        FBox Bounds() const
+        {
+            return FBox::BuildAABB(Center, Up.GetAbs() * (HalfHeight - Radius) + FVector(Radius));
+        }
+    };
+}
+
+bool AGHHomeScene::IsTreeActive(int32 Id) const
+{
+    return Trunks.FindRef(Id).IsValid();
+}
 
 int32 AGHHomeScene::TreeId(const UPrimitiveComponent* Body) const
 {
@@ -11,29 +45,62 @@ int32 AGHHomeScene::TreeId(const UPrimitiveComponent* Body) const
     return INDEX_NONE;
 }
 
-void AGHHomeScene::SyncTrees()
+void AGHHomeScene::RemoveTrees(TConstArrayView<int32> Ids)
+{
+    if (Ids.IsEmpty()) return;
+    const auto Trees = State->Home().Terrain()->Trees();
+    TArray<int32> Changed;
+    for (int32 Id : Ids)
+    {
+        if (auto* Old = Trunks.FindRef(Id).Get()) Old->DestroyComponent();
+        Trunks.Remove(Id);
+        // 即使本端没有树干碰撞，也必须移除远景树。
+        const int32 Index = Algo::BinarySearchBy(Trees, Id, &GH::Planet::FTree::Id);
+        if (Index != INDEX_NONE) Changed.Add(Index);
+    }
+    if (!Changed.IsEmpty()) OnTreeSlotsChanged.Broadcast(Changed);
+}
+
+bool AGHHomeScene::SyncTrees(TConstArrayView<FIntVector> ChangedKeys)
 {
     const auto Field = State->Home().Terrain();
-    for (const auto& Tree : Field->Trees())
+    const auto Trees = Field->Trees();
+    // 天然位置在本次访问内不变。索引只存槽位，砍伐和冲毁记录始终按编号查询。
+    if (TreeSlots.IsEmpty())
     {
-        if (Field->TreeRemoved(Tree.Id))
+        for (int32 I = 0; I < Trees.Num(); ++I)
+        {
+            const auto Range = GH::Planet::FChunkBox::FromWorld(FTrunk(Trees[I]).Bounds());
+            if (Range) Range->Visit([&](FIntVector Key) { TreeSlots.FindOrAdd(Key).Add(I); });
+        }
+    }
+    TSet<int32> Candidates;
+    if (ChangedKeys.IsEmpty())
+    {
+        for (int32 I = 0; I < Trees.Num(); ++I) Candidates.Add(I);
+    }
+    else
+    {
+        for (const auto Key : ChangedKeys)
+            if (const auto* Slots = TreeSlots.Find(Key)) Candidates.Append(*Slots);
+    }
+    TArray<int32> Changed;
+    for (const int32 I : Candidates)
+    {
+        const auto& Tree = Trees[I];
+        const FTrunk Trunk(Tree);
+        if (Field->TreeRemoved(Tree.Id) || !WantsCollision(Trunk.Bounds()))
         {
             if (auto* Old = Trunks.FindRef(Tree.Id).Get()) Old->DestroyComponent();
-            Trunks.Remove(Tree.Id);
+            if (Trunks.Remove(Tree.Id)) Changed.Add(I);
             continue;
         }
-        if (Trunks.FindRef(Tree.Id).IsValid()) continue;
-
-        // 只有树干阻挡角色、工具和建筑。树冠、草丛不参与碰撞。
-        const FVector Up = Tree.RootM.GetSafeNormal();
-        const double Top = Tree.HeightM * .6;
-        constexpr double Buried = .3;
+        if (IsTreeActive(Tree.Id)) continue;
         auto* Body = NewObject<UCapsuleComponent>(this);
         Body->ComponentTags.Add(TEXT("HomeTree"));
         Body->SetMobility(EComponentMobility::Static);
-        Body->InitCapsuleSize(float(Tree.RadiusM * 100.), float((Top + Buried) * 50.));
-        Body->SetWorldLocationAndRotation(GH::Planet::HomeCenter + Tree.RootM * 100. + Up * ((Top - Buried) * 50.),
-            FQuat::FindBetweenNormals(FVector::UpVector, Up));
+        Body->InitCapsuleSize(float(Trunk.Radius), float(Trunk.HalfHeight));
+        Body->SetWorldLocationAndRotation(Trunk.Center, FQuat::FindBetweenNormals(FVector::UpVector, Trunk.Up));
         Body->SetGenerateOverlapEvents(false);
         Body->SetCollisionObjectType(ECC_WorldDynamic);
         Body->SetCollisionResponseToAllChannels(ECR_Block);
@@ -43,17 +110,20 @@ void AGHHomeScene::SyncTrees()
         {
             bReady = false;
             State->Home().Fail(INVTEXT("树木碰撞创建失败，请重新连接服务器。"));
-            return;
+            return false;
         }
         Trunks.Add(Tree.Id, Body);
+        Changed.Add(I);
     }
+    if (!ChangedKeys.IsEmpty() && !Changed.IsEmpty()) OnTreeSlotsChanged.Broadcast(Changed);
+    return !Changed.IsEmpty();
 }
 
-TArray<int32> AGHHomeScene::UnsupportedTrees(const TSet<FIntVector>& Points) const
+bool AGHHomeScene::PrepareTrees(const TMap<FIntVector, float>& Samples, TArray<int32>& Roots)
 {
     // 先用切口与断面的包围盒筛选。只有根部射线周围的网格角点发生过变化才查碰撞。
     FBox Bounds(ForceInit);
-    for (const auto& P : Points) Bounds += FVector(P);
+    for (const auto& Sample : Samples) Bounds += FVector(Sample.Key);
     Bounds = Bounds.ExpandBy(1.5);
     const auto Changed = [&](FVector Root)
     {
@@ -61,16 +131,33 @@ TArray<int32> AGHHomeScene::UnsupportedTrees(const TSet<FIntVector>& Points) con
         for (int32 Z = FMath::CeilToInt(Root.Z - 1.5); Z <= Root.Z + 1.5; ++Z)
         for (int32 Y = FMath::CeilToInt(Root.Y - 1.5); Y <= Root.Y + 1.5; ++Y)
         for (int32 X = FMath::CeilToInt(Root.X - 1.5); X <= Root.X + 1.5; ++X)
-            if (Points.Contains(FIntVector(X,Y,Z))) return true;
+            if (Samples.Contains(FIntVector(X,Y,Z))) return true;
         return false;
     };
 
+    const auto Field = State->Home().Terrain();
+    const auto Trees = Field->Trees();
+    bool bComplete = true;
+    for (int32 I = 0; I < Trees.Num(); ++I)
+    {
+        const auto& Tree = Trees[I];
+        if (Field->TreeRemoved(Tree.Id) || !Changed(Tree.RootM)) continue;
+        Roots.Add(I);
+        const FVector Root = GH::Planet::HomeCenter + Tree.RootM * 100.;
+        if (!EnsureMovement(Root, Root, 50.)) bComplete = false;
+    }
+    return bComplete;
+}
+
+TArray<int32> AGHHomeScene::UnsupportedTrees(TConstArrayView<int32> Roots) const
+{
     TArray<int32> Lost;
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(TreeRoot), true);
     const FCollisionObjectQueryParams Ground(ECC_WorldStatic);
-    for (const auto& Tree : State->Home().Terrain()->Trees())
+    const auto Trees = State->Home().Terrain()->Trees();
+    for (int32 I : Roots)
     {
-        if (!Trunks.Contains(Tree.Id) || !Changed(Tree.RootM)) continue;
+        const auto& Tree = Trees[I];
         const FVector Root = GH::Planet::HomeCenter + Tree.RootM * 100.;
         const FVector Up = Tree.RootM.GetSafeNormal();
         FHitResult Hit;

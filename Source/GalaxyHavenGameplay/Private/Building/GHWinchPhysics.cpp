@@ -4,6 +4,7 @@
 #include "Net/UnrealNetwork.h"
 #include "Building/GHBuildPreview.h"
 #include "Building/GHBuildingDebris.h"
+#include "Building/GHModuleGround.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
@@ -38,7 +39,7 @@ namespace
             if (!Part || !HasWinchMaterial(*Part, Point)) return false;
             if (!Point.GroupId)
             {
-                if (!Part->Fixed() || !Part->Body.IsValid()) return false;
+                if (!Part->Active()) return false;
                 Position = Part->Pose().TransformPosition(Point.LocalPoint(Part->Spec));
                 return true;
             }
@@ -50,7 +51,7 @@ namespace
                 if (Member.Id != Point.Id) continue;
                 Body = Cast<UPrimitiveComponent>(Group->GetRootComponent());
                 Position = Group->GetActorTransform().TransformPosition(Member.Relative.TransformPosition(Point.LocalPoint(Part->Spec)));
-                return Body && Body->IsSimulatingPhysics();
+                return Body && (Body->IsSimulatingPhysics() || Group->IsWaitingForTerrain());
             }
             return false;
         }
@@ -117,6 +118,7 @@ EPlacement UGHWinchComponent::Preview(FVector Eye, FVector Aim, FGHBuildRequest&
         if (!Parts.IsValidIndex(Box->PieceIndex)) return EPlacement::Stale;
         Target = &Parts[Box->PieceIndex];
         if (!Target->Fixed() || !Target->Owns(Box) || !Capture(*Target, Target->Pose())) return EPlacement::Stale;
+        if (!Module::EnsurePart(WorldState->Home().Scene(), *Target)) return EPlacement::Pending;
     }
     else if (const auto* Group = Cast<AGHBuildingDebris>(Hit.GetActor()))
     {
@@ -141,6 +143,7 @@ EPlacement UGHWinchComponent::Preview(FVector Eye, FVector Aim, FGHBuildRequest&
         FCableEnd First;
         if (!First.Resolve(*WorldState, Winch.A)) return EPlacement::Stale;
         if (FVector::DistSquared(First.Position, Hit.ImpactPoint) > FMath::Square(1800.)) return EPlacement::TooFar;
+        if (!WorldState->Home().Scene()->EnsureSight(First.Position, Hit.ImpactPoint, 1.)) return EPlacement::Pending;
     }
     Request.Action = EGHBuildAction::Winch;
     Request.Eye = Eye;
@@ -192,7 +195,7 @@ EPlacement UGHWinchComponent::Decide(const FGHBuildRequest& Request, int32& Piec
             if (!First.Resolve(*WorldState, Winch.A)) return EPlacement::Stale;
             Winch.B = Point;
             CableLength = FVector::Dist(First.Position, Actual.Hit);
-            WorldState->Home().Scene()->SetActorTickEnabled(true);
+            WorldState->Home().Scene()->bStepStructures = true;
         }
         PieceId = Point.Id;
     }
@@ -255,6 +258,11 @@ bool UGHWinchComponent::Step(const AGHGalaxyGameState& WorldState, double Second
         Release(TEXT("invalid body"));
         return false;
     }
+
+    // 端点有效但沿途缺块时保留挂点，本步不收绳也不施力。
+    auto* Scene = WorldState.Home().Scene();
+    if ((A.Body && !A.Body->IsSimulatingPhysics()) || (B.Body && !B.Body->IsSimulatingPhysics()) ||
+        !Scene || !Scene->EnsureSight(A.Position, B.Position, 1.)) return true;
 
     // 单向距离约束。暂停锁住放绳长度，绳松弛时不推开物体。阻尼使用挂点处速度，含角速度。
     const double ReelSpeed = GH::Debug::Read(GetWorld(), EGHParam::WinchSpeed);

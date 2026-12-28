@@ -33,40 +33,11 @@ namespace GH::Planet
             return Building() || bBlueprint ? EBindingContext::Tool : EBindingContext::World;
         }
 
-        // 开包后鼠标交给背包，镜头和松手后待发的攻击继续使用开包前的视角。
-        bool UsesLookCamera(bool bLook) const { return BagOpen() ? bResumeLook : bLook; }
-        void RememberLook(bool bLook) { if (!PanelOpen()) bResumeLook = bLook; }
-        void OpenPanel(EPanel Next, bool bLook)
-        {
-            RememberLook(bLook);
-            Panel = Next;
-        }
-        bool ClosePanel()
-        {
-            Panel = EPanel::None;
-            return bResumeLook;
-        }
-
-        // 蓝图接管普通建造工具。切换蓝图子模式不覆盖最初的镜头选择。
-        bool SwitchBlueprint(bool bRestoreLook)
-        {
-            Tool.Reset();
-            const bool bLook = ClosePanel();
-            return bRestoreLook && bLook;
-        }
-
-        void OpenSettings(bool bLook, bool bCursor)
-        {
-            bMenuLook = bLook;
-            bInitialCursor = bCursor;
-        }
-        bool ResumeSettings(bool bCursor) const { return bCursor == bInitialCursor ? bMenuLook : !bCursor; }
+        void OpenPanel(EPanel Next) { Panel = Next; }
+        void ClosePanel() { Panel = EPanel::None; }
 
     private:
         EPanel Panel = EPanel::None;
         TOptional<EGHBuildAction> Tool;
-        bool bResumeLook = false;
-        bool bMenuLook = false;
-        bool bInitialCursor = false;
     };
 }

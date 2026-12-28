@@ -51,6 +51,7 @@ namespace GH::Journey
         FGHInventorySnapshot& Bag, FGHProductionOrder& Order, const UWorld* World);
     GALAXYHAVENGAMEPLAY_API EGHResult CollectOrder(FGHProductionOrder& Order, FGHInventorySnapshot& Bag);
 
+    GALAXYHAVENGAMEPLAY_API EGHResult CheckAcceptQuest(const FGHQuestProgress& Quest, int32 OfferId);
     GALAXYHAVENGAMEPLAY_API EGHResult AcceptQuest(FGHQuestProgress& Quest, const FGHQuestDefinition* Offer);
     GALAXYHAVENGAMEPLAY_API bool CreditDefeat(FGHQuestProgress& Quest, EGHQuestKind Kind, int32 MonsterId);
     GALAXYHAVENGAMEPLAY_API EGHResult TurnIn(FGHQuestProgress& Quest, FGHWallet& Wallet);

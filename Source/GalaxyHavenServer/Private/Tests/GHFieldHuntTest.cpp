@@ -147,7 +147,7 @@ bool FGHFieldHuntTest::RunTest(const FString&)
                 K.LootChanged == K.Revision && A.LootChanged == AssistLoot && A.Loot.Pending == I &&
                 K.Loot.Pending == 1 && K.Loot.TableId == 7101 && K.Loot.Version > 0 && K.Loot.Amount == 1 &&
                 (K.Loot.Material == GH::Inventory::Wood || K.Loot.Material == GH::Inventory::Stone))) return true;
-            AI->OnDefeated(Wolf, *Killer.Pawn);
+            AI->OnDefeated(Wolf, *Killer.Pawn, World->GetTimeSeconds());
             if (!TestTrue(TEXT("重复击败通知不再分配序号或改写个人日志"),
                 AI->FieldHunt.DefeatSerial == I + 1 && K.Revision == BeforeK + 1 && A.Revision == BeforeA + 1 &&
                 K.Quest.Progress == I + 1 && A.Quest.Progress == I + 1 && K.Loot.Pending == 1 && A.Loot.Pending == I)) return true;

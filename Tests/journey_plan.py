@@ -7,6 +7,8 @@ from typing import NamedTuple
 
 from journey_building import BUILDING, GROUPS
 
+EFFECT_CASES = ("RiposteKill", "PoisonArchery", "FireArchery")
+
 
 class _Suite(NamedTuple):
     tools: tuple[str, ...]
@@ -27,7 +29,7 @@ SUITES = {
         ("MeleeInput", "ArcheryInput"),
         ("SkillServer", "WildServer", "AirCombo", "MeleeCancel", "Guard", "MultiHit", "HitControl",
          "HitFeedback", "HitRace", "Actions", "WeaponArt", "Archery", "ArcheryParty", "ArcheryQuiver",
-         "ArcheryInterrupt", "Firearms", "WildArchery", "WildCombat")),
+         "ArcheryInterrupt", "Firearms", "WildArchery", "WildCombat", *EFFECT_CASES)),
     "inventory": _Suite(
         ("Inventory", "Equipment", "Crafting", "Economy"),
         ("Server", "ItemServer"),

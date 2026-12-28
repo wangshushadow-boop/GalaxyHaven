@@ -76,24 +76,26 @@ namespace GH::Building
     };
 }
 
-// 每个玩家只有一个包在途。快照传完后从共享的最近版本中逐笔追平。
+// 每个连接只冻结一批数据。先确认本批地形，再发建筑，期间产生的改动留给下一批。
 UCLASS()
 class UGHBuildingSync : public UActorComponent
 {
     GENERATED_BODY()
 public:
     UGHBuildingSync();
-    void BeginSync(UGHTerrainSync& Terrain, FSimpleDelegate WhenReady);
+    void BeginSync(UGHTerrainSync& Terrain);
+    void StopSync();
+    // 专服确认末页已回执。区域碰撞与最终落地由玩家控制器另行核对。
+    bool Confirmed(int32 Building, int32 Terrain) const;
     virtual void TickComponent(float DeltaTime, ELevelTick Type, FActorComponentTickFunction* Tick) override;
 
 private:
     void SendNext();
     void SendPage();
     void CheckScene();
-    void TryLand();
 
     UFUNCTION(Client, Reliable)
-    void ClientPage(uint32 InSequence, int32 Base, int32 Revision, const TArray<uint8>& Packet);
+    void ClientPage(uint32 InSequence, int32 TerrainRevision, int32 Base, int32 Revision, const TArray<uint8>& Packet);
 
     UFUNCTION(Server, Reliable)
     void ServerAck(uint32 InSequence, int32 AppliedRevision, bool bRejected);
@@ -101,17 +103,16 @@ private:
     UFUNCTION(Client, Reliable)
     void ClientSyncFailed(int32 InRevision);
 
-    UFUNCTION(Server, Reliable)
-    void ServerSceneReady(int32 Build, int32 Terrain);
-
-    FSimpleDelegate OnCaughtUp;
-    bool bFailed = false;
+    bool bStopped = false;
+    TWeakObjectPtr<UGHTerrainSync> TerrainSync;
+    TWeakObjectPtr<UGHBuildingState> BoundStructures;
+    int32 RequiredTerrain = INDEX_NONE;
+    int32 AcceptedTerrain = INDEX_NONE;
+    int32 AcceptedBuilding = INDEX_NONE;
     TSharedPtr<const GH::Building::FBuildingBatch> Outgoing;
     GH::Building::FDelivery Delivery;
     int32 PacketIndex = 0;
     uint32 Sequence = 0;
 
     GH::Building::FInbox Inbox;
-    int32 ConfirmedBuild = INDEX_NONE;
-    int32 ConfirmedTerrain = INDEX_NONE;
 };

@@ -11,7 +11,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Framework/Application/SlateApplication.h"
-#include "Planet/SGHPlanetView.h"
+#include "UI/Surface/SGHPlanetView.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Combat/GHArrow.h"
 #include "Galaxy/GHGalaxyGameState.h"

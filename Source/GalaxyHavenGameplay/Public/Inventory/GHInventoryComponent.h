@@ -28,7 +28,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
     UPROPERTY() TArray<int32> Fractions;
     int32 StockCount(uint8 Material, EGHShape Shape) const;
     int32 StockPickupQuantity(int32 Slot, int32 Count) const;
-    int32 MaxStockCraft(uint8 Material, EGHShape Shape, GH::Inventory::FAmounts* OutUnits = nullptr) const;
+    GH::Stock::FCraftQuote QuoteStockCraft(uint8 Material, EGHShape Shape, int32 Count) const;
     GH::Inventory::EChange PlanStockCraft(uint8 Material, EGHShape Shape, int32 Count);
 
     UPROPERTY()

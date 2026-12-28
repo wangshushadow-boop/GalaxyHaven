@@ -7,10 +7,18 @@
 namespace GH::AI
 {
     using GH::Planet::HomeCenter;
+    constexpr double ProjectionSpanCm = 100.;
 
     double FSurfaceGoal::Range() const
     {
         return Type == EWildGoal::Home ? WildHomeRange : Type == EWildGoal::Bite ? BiteRangeCm : PointTolerance;
+    }
+
+    FBox FSurfaceGoal::ProjectionBounds() const
+    {
+        const FVector Up = (CenterCm - HomeCenter).GetSafeNormal();
+        const FVector Foot = CenterCm - Up * AGHWildBeast::BodyHeight;
+        return FBox(ForceInit) + (Foot + Up * ProjectionSpanCm) + (Foot - Up * ProjectionSpanCm);
     }
 
     bool FSurfaceGoal::ProjectPoint(const FTraversalContext& Context)
@@ -19,7 +27,7 @@ namespace GH::AI
         const FVector Offset = CenterCm - HomeCenter;
         const double Floor = Offset.Size() - AGHWildBeast::BodyHeight;
         FVector Point;
-        if (!Ground(Context.World, Offset.GetSafeNormal(), Floor + 100., Floor - 100., Point) ||
+        if (!Ground(Context.World, Offset.GetSafeNormal(), Floor + ProjectionSpanCm, Floor - ProjectionSpanCm, Point) ||
             FVector::DistSquared(Point, Context.HomeCm) > FMath::Square(Context.LeashCm)) return false;
         CenterCm = Point;
         return true;

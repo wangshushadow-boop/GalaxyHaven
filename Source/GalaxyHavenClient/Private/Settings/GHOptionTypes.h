@@ -46,5 +46,7 @@ namespace GH::Options
     };
     TConstArrayView<FOption> Registry();
     TConstArrayView<FAction> Actions();
+    // 按快捷栏从左到右排列，键位设置、输入分派和按键提示共用。
+    TConstArrayView<FAction> HotbarActions();
     FLinearColor Swatch(int32 Index);
 }

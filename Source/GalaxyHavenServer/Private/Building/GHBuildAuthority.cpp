@@ -2,6 +2,7 @@
 #include "Algo/Count.h"
 #include "Building/GHPartShape.h"
 #include "Building/GHBlockMaterial.h"
+#include "Debug/GHDebug.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -28,7 +29,7 @@ EPlacement FGHBuildAuthority::Decide(AGHPlanetCharacter& Player, const FGHBuildR
     auto* Scene = State ? State->Home().Scene() : nullptr;
     if (!Player.HasAuthority() || Player.GetNetMode() != NM_DedicatedServer ||
         !Controller || Controller->GetPawn() != &Player || !Scene || !Scene->IsReady() ||
-        Request.Hit.ContainsNaN() || Request.ExpectedFloor.ContainsNaN() ||
+        Request.Eye.ContainsNaN() || Request.Hit.ContainsNaN() || Request.ExpectedFloor.ContainsNaN() ||
         Request.Aim.ContainsNaN() || !Request.Aim.IsNormalized()) return EPlacement::Invalid;
     const bool bBlueprint = Request.Action == EGHBuildAction::Blueprint;
     if (!Request.ValidOffset()) return EPlacement::Invalid;
@@ -42,9 +43,11 @@ EPlacement FGHBuildAuthority::Decide(AGHPlanetCharacter& Player, const FGHBuildR
     State->Structures().AdvanceBurns();
     if (Request.PlacementRevision != PlacementVersion(*Player.GetWorld())) return EPlacement::Stale;
     if (State->Structures().Revision() == MAX_int32) return EPlacement::Invalid;
-    if (!State->Structures().FootingsReady() || Request.Revision != State->Structures().Revision() ||
-        Request.TerrainRevision != State->Home().Revision())
-        return EPlacement::Stale;
+    // 先检查射线和作用半径。各工具仍要复核真实命中，组合和跨距在提交前再检查全部构件。
+    const double Radius = Request.Action == EGHBuildAction::Blast ? State->Structures().BlastRadius() :
+        Request.Action == EGHBuildAction::Block ? GH::Debug::Read(Player.GetWorld(), EGHParam::ShellRadiusCm) : 0.;
+    const FBox Bounds = (FBox(ForceInit) + Request.Eye + Request.Hit).ExpandBy(Radius + 2.);
+    if (!State->Home().IsCurrentSite(Request.TerrainRevision, Request.Revision, Bounds)) return EPlacement::Stale;
     if (bBlueprint)
     {
         auto* Blueprints = Controller->FindComponentByClass<UGHBlueprintComponent>();
@@ -76,7 +79,8 @@ EPlacement FGHBuildAuthority::StrikeJoint(int32& PieceId) const
     if (Result != EPlacement::Ready) return Result;
     if (!SameBuildHit(Actual, Request) || Actual.LowerId != Request.LowerId ||
         Actual.Kind != Request.Kind || Actual.JointIndex != Request.JointIndex) return EPlacement::Stale;
-    if (!State.Structures().BreakJoint(Actual.TargetId, Actual.LowerId, Actual.JointIndex)) return EPlacement::Stale;
+    const auto Status = State.Structures().BreakJoint(Actual.TargetId, Actual.LowerId, Actual.JointIndex);
+    if (Status != EPlacement::Ready) return Status;
     PieceId = Actual.TargetId;
     return EPlacement::Ready;
 }
@@ -109,6 +113,6 @@ EPlacement FGHBuildAuthority::Place(int32& PieceId) const
         (!Actual.GroupId && !SameBuildHit(Actual, Request))) return EPlacement::Stale;
     Actual.Hit = Request.Hit;
     Actual.ExpectedFloor = Request.ExpectedFloor;
-    if (!FGHBuildRequest::StaticStruct()->CompareScriptStruct(&Actual, &Request, 0)) return EPlacement::Invalid;
-    return Player.Construction().CommitPlacement(Actual,Plan,MoveTemp(Payment),PieceId);
+    if (!Request.MatchesIntent(MoveTemp(Actual))) return EPlacement::Invalid;
+    return Player.Construction().CommitPlacement(Request,Plan,MoveTemp(Payment),PieceId);
 }

@@ -21,18 +21,7 @@ namespace GH::Building::Module
             const auto* State = World.GetGameState<AGHGalaxyGameState>();
             if (!State) return false;
             const auto Terrain = State->Home().Terrain();
-            if (!Terrain) return false;
-            const FVector P = (Center-Planet::HomeCenter)*.01;
-            if (P.Size() > Terrain->OuterRadius() + 2.) return false;
-            const FIntVector Base(FMath::FloorToInt(P.X),FMath::FloorToInt(P.Y),FMath::FloorToInt(P.Z));
-            const FVector T = P-FVector(Base);
-            double Density = 0.;
-            for (int32 Z = 0; Z <= 1; ++Z)
-            for (int32 Y = 0; Y <= 1; ++Y)
-            for (int32 X = 0; X <= 1; ++X)
-                Density += Terrain->Density(Base+FIntVector(X,Y,Z)) *
-                    (X ? T.X : 1.-T.X)*(Y ? T.Y : 1.-T.Y)*(Z ? T.Z : 1.-T.Z);
-            return Density < 0.;
+            return Terrain && Terrain->IsSolid((Center - Planet::HomeCenter) * .01);
         }
 
         // 从底部开始找离光标最近的接触点。只沿仍可移动的局部轴修正嵌入量，
@@ -204,6 +193,21 @@ namespace GH::Building::Module
         for (auto It = Slots.CreateIterator(); It; ++It)
             if (!GroundChanged(Parts[*It],Center,Points)) It.RemoveCurrent();
         return Slots;
+    }
+
+    bool EnsurePart(AGHHomeScene* Scene, const FPiece& Part)
+    {
+        // 长杆另一端也可能接地，余量覆盖接触盒旋转后的外扩。
+        return Scene && Scene->EnsureArea(Part.WorldBounds(), 2.*TerrainSkinCm);
+    }
+
+    bool EnsureFootingAreas(AGHHomeScene& Scene, TConstArrayView<FPiece> Parts, const TSet<int32>& Slots)
+    {
+        // 一次申请所有缺区。
+        bool bReady = true;
+        for (int32 Index : Slots)
+            if (!EnsurePart(&Scene, Parts[Index])) bReady = false;
+        return bReady;
     }
 
     uint16 GroundContacts(const UWorld& World, const FPiece& Part)

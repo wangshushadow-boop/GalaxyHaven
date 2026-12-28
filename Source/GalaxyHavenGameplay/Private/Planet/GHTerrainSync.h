@@ -5,6 +5,9 @@
 #include "Inventory/GHMaterials.h"
 #include "GHTerrainSync.generated.h"
 
+class AGHHomeScene;
+class UGHHomeState;
+
 USTRUCT()
 struct FGHTerrainSample
 {
@@ -22,6 +25,7 @@ struct FGHTerrainPage
 
     UPROPERTY() int32 Base = INDEX_NONE;
     UPROPERTY() int32 Revision = INDEX_NONE;
+    UPROPERTY() int32 Building = 0;
     UPROPERTY() int32 Offset = 0;
     UPROPERTY() int32 Total = 0;
     UPROPERTY() TArray<FGHTerrainSample> Samples;
@@ -32,16 +36,20 @@ struct FGHTerrainPage
     UPROPERTY() uint32 RockHash = 0;
 };
 
-// 收齐同一版本的全部采样后才替换碰撞。缺页或基线不符时丢弃暂存并请求当前快照。
+// 收齐地形后先暂存，所配对的建筑完整到达时在同一个游戏线程调用中提交。
 namespace GH::Planet
 {
     struct FTerrainInbox
     {
         int32 Base = INDEX_NONE;
         int32 Revision = INDEX_NONE;
+        int32 Building = INDEX_NONE;
         int32 Total = 0;
         TMap<FIntVector, float> Values;
         TMap<FIntVector, Inventory::EResource> Fills;
+        TArray<int32> RemovedTrees;
+        int32 RockCount = 0;
+        uint32 RockHash = 0;
 
         bool Append(const FGHTerrainPage& Page, int32 Current);
     };
@@ -53,13 +61,18 @@ class UGHTerrainSync : public UActorComponent
     GENERATED_BODY()
 public:
     UGHTerrainSync();
-    void BeginSync(FSimpleDelegate WhenCurrent);
+    void BeginSync(FSimpleDelegate Schedule);
+    void StopSync();
+    bool CanSend(const UGHHomeState& Home) const;
+    void SendNext(int32 Building);
+    void RequestSnapshot();
     bool Confirmed(int32 Revision) const;
+    bool ReadyFor(const UGHHomeState& Home, int32 Terrain, int32 Building) const;
+    bool InstallReceived(UGHHomeState& Home);
     bool CollisionReady(int32 Revision) const;
 
 private:
     void Queue(const TSet<FIntVector>& Points, TConstArrayView<int32> RemovedTrees);
-    void SendNext();
     void SendPage();
 
     UFUNCTION(Client, Reliable)
@@ -70,13 +83,17 @@ private:
     void ClientSyncFailed();
 
     // 专服只冻结一笔在途数据。后续施工合并点坐标，发送时读取最终值。
-    FSimpleDelegate OnCurrent;
+    FSimpleDelegate OnPending;
+    TWeakObjectPtr<AGHHomeScene> BoundScene;
+    int32 QueuedRevision = INDEX_NONE;
     TSet<FIntVector> Pending;
     TArray<int32> PendingTrees, OutgoingTrees;
     TArray<FGHTerrainSample> Outgoing;
     int32 Offset = 0;
     int32 Sending = INDEX_NONE;
+    int32 RequiredBuilding = INDEX_NONE;
     bool bRetried = false;
+    bool bStopped = false;
 
     GH::Planet::FTerrainInbox Inbox;
     int32 Applied = INDEX_NONE;

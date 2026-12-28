@@ -1,4 +1,5 @@
 #include "Planet/GHHomeLayout.h"
+#include "Planet/GHChunkStreaming.h"
 #include "Planet/GHHomeGeometry.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -15,30 +16,24 @@ namespace GH::Planet
     {
         FVector WorldPoint(FVector P) { return HomeCenter + P * 100.; }
 
-        TArray<FIntVector> SurveyChunks(const FHomeLayout& Layout, TConstArrayView<FResourceRoute> Routes)
+        bool SurveyChunks(const FHomeLayout& Layout, TConstArrayView<FResourceRoute> Routes, FChunkDemand& Demand)
         {
-            TSet<FIntVector> Keys;
             const auto Include = [&](FVector A, FVector B, double Margin)
             {
-                const FBox Area = (FBox(ForceInit) + A + B).ExpandBy(Margin);
-                const auto Index = [](double V) { return FMath::FloorToInt(V / FHomeTerrain::ChunkSize); };
-                for (int32 Z = Index(Area.Min.Z); Z <= Index(Area.Max.Z); ++Z)
-                for (int32 Y = Index(Area.Min.Y); Y <= Index(Area.Max.Y); ++Y)
-                for (int32 X = Index(Area.Min.X); X <= Index(Area.Max.X); ++X)
-                    Keys.Add(FIntVector(X, Y, Z));
+                return Demand.AddBox(FBox(ForceInit) + A + B, Margin);
             };
-            Include(Layout.Sites.Plateau, Layout.Sites.Plateau, 8.);
+            if (!Demand.RequireSphere(Layout.Sites.Plateau, 8.)) return false;
             for (int32 I = 1; I < Layout.Trail.Num(); ++I)
-                Include(Layout.Trail[I - 1], Layout.Trail[I], 4.);
+                if (!Include(Layout.Trail[I - 1], Layout.Trail[I], 4.)) return false;
             for (const auto& Adit : Layout.Adit)
-                Include(FromPointM(Adit.Axis[0]), FromPointM(Adit.Axis.Last()), 6.);
+                if (!Include(FromPointM(Adit.Axis[0]), FromPointM(Adit.Axis.Last()), 6.)) return false;
             for (int32 I = 1; I < Layout.MineFloor.Num(); ++I)
-                Include(Layout.MineFloor[I - 1], Layout.MineFloor[I], Layout.Cave.Radius + 3.);
+                if (!Include(Layout.MineFloor[I - 1], Layout.MineFloor[I], Layout.Cave.Radius + 3.)) return false;
             for (const auto& Route : Routes)
                 if (Route.Kind == EResourceRoute::Wood)
                     for (int32 I = 1; I < Route.PointsM.Num(); ++I)
-                        Include(Route.PointsM[I - 1], Route.PointsM[I], 4.);
-            return SortedChunks(Keys);
+                        if (!Include(Route.PointsM[I - 1], Route.PointsM[I], 4.)) return false;
+            return true;
         }
 
         bool Trace(const UWorld& World, FVector A, FVector B, FHitResult& Hit)
@@ -49,7 +44,7 @@ namespace GH::Planet
         }
 
         // 逐米找真实地面，并用角色默认胶囊扫过相邻落脚点，防止只检查端点漏掉悬崖或洞顶。
-        bool Walk(const UWorld& World, TConstArrayView<FVector> Path, double MinUp = .8)
+        bool Walk(const UWorld& World, TConstArrayView<FVector> Path, double MinUp = .8, TArray<FVector>* Samples = nullptr)
         {
             const auto* Capsule = GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent();
             const FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeWalk), true);
@@ -75,6 +70,7 @@ namespace GH::Planet
                         World.SweepTestByChannel(Previous, Center, Pose, Channel, Capsule->GetCollisionShape(), Query)))
                         return false;
                     Previous = Center;
+                    if (Samples) Samples->Add(Hit.ImpactPoint + Up * Capsule->GetScaledCapsuleHalfHeight());
                 }
             }
             return true;
@@ -146,6 +142,13 @@ namespace GH::Planet
         }
     }
 
+    TArray<FVector> SampleWalkablePath(const UWorld& World, TConstArrayView<FVector> PathM)
+    {
+        TArray<FVector> Samples;
+        if (!Walk(World, PathM, .8, &Samples)) return {};
+        return Samples;
+    }
+
     FString CheckHomeCandidate(const UWorld& World, const FHomeTerrain& Field, const FHomeLayout& Layout,
         const FGHPlanetTemplateRow& Config)
     {
@@ -153,11 +156,14 @@ namespace GH::Planet
         if (!Owner || !Owner->HasAuthority()) return TEXT("缺少专服游戏状态");
 
         // 候选只持有临时组件，不发布星图、场景、地形修订或建筑。离开作用域即撤下碰撞。
+        FChunkDemand Demand;
+        if (!SurveyChunks(Layout, Field.Routes(), Demand)) return TEXT("候选区块范围无效");
         TArray<UDynamicMeshComponent*> Surfaces;
         ON_SCOPE_EXIT { for (auto* Surface : Surfaces) Surface->DestroyComponent(); };
-        for (auto& Chunk : BuildChunks(Field, SurveyChunks(Layout, Field.Routes())))
+        for (auto& Chunk : BuildChunks(Field, Demand.Keys(EChunkTier::Required)))
         {
-            if (!Chunk.Mesh.TriangleCount()) continue;
+            if (Chunk.Result == EChunkResult::Failed) return TEXT("候选地形生成失败");
+            if (Chunk.Result == EChunkResult::Empty) continue;
             auto* Surface = NewHomeSurface(*Owner);
             Surfaces.Add(Surface);
             Surface->SetMesh(MoveTemp(Chunk.Mesh));

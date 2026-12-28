@@ -71,6 +71,8 @@ namespace GH::Building::Construction
             // 每个格只生成一次，同批查重和接点在整批展开后统一计算。
             const auto Status = Area.Contains(Part.Pose().GetLocation()) ?
                 CheckWorld(Pawn,Parts,Settings,Part,Plan.OccupiedHint) : EPlacement::TooFar;
+            // 缺块不能按占用跳格，否则相同一笔拖建会随加载顺序改变。
+            if (Status == EPlacement::Pending) return Status;
             if (Status != EPlacement::Ready)
             {
                 Failure = Status;
@@ -209,6 +211,7 @@ EPlacement UGHConstructionComponent::PreviewSpanPoint(FVector Eye, FVector Aim, 
     if (Guide) Guide->Points.Reset();
     FHitResult Hit;
     const auto Ray = TracePlacement(Eye,Aim,Hit,bFreeAlign);
+    if (Ray == EPlacement::Pending) return Ray;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || !Hit.bBlockingHit || !Hit.GetComponent()) return EPlacement::Miss;
     FVector Point;
@@ -270,6 +273,7 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
         }
         else
         {
+            if (!Part.Active()) return EPlacement::Stale;
             const int32 Index = Part.Body->PieceIndex;
             if (Intent.IsRemoval())
             {

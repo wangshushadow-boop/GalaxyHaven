@@ -29,27 +29,6 @@ namespace GH::Planet
         TMap<FKey, FKey> Pressed;
     };
 
-    // 只记录视图捕获的用途，实际捕获归属始终由 Slate 提供。
-    class FPointerCapture
-    {
-    public:
-        bool IsLook(bool bCaptured) const { return bCaptured && Mode == EMode::Idle; }
-        bool IsOrbiting() const { return Mode == EMode::Orbit; }
-        bool IsPressed() const { return Mode == EMode::Press || IsDragging(); }
-        bool IsDragging() const { return Mode == EMode::Drag; }
-        bool CanClick(double DistanceSquared) const { return Mode == EMode::Press && DistanceSquared <= ClickToleranceSquared; }
-        void Press() { Mode = EMode::Press; }
-        void Orbit() { Mode = EMode::Orbit; }
-        void Move(double DistanceSquared) { if (DistanceSquared > ClickToleranceSquared) CancelClick(); }
-        void CancelClick() { if (IsPressed()) Mode = EMode::Drag; }
-        void Reset() { Mode = EMode::Idle; }
-
-    private:
-        static constexpr double ClickToleranceSquared = 16.;
-        enum class EMode { Idle, Press, Drag, Orbit };
-        EMode Mode = EMode::Idle;
-    };
-
     // 请求可能提前失效，物理按键仍须等到松开。反过来，松开后也可能还在等同帧的闪避输入。
     class FMeleeInput
     {

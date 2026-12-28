@@ -1,7 +1,7 @@
 #include "Settings/GHPlayerSettings.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "Settings/SGHSettingsMenu.h"
+#include "UI/Settings/SGHSettingsMenu.h"
 #include "Tests/GHSlateTest.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
@@ -24,7 +24,7 @@ bool FGHSettingsTest::RunTest(const FString&)
 {
     using namespace GH::Options;
     using namespace GH::SlateTests;
-    GH::Planet::FPointerCapture Pointer;
+    FGHCameraControls Pointer;
     TestTrue(TEXT("环视以 Slate 捕获为准"), Pointer.IsLook(true) && !Pointer.IsLook(false));
     Pointer.Press();
     Pointer.Move(16.);
@@ -37,6 +37,19 @@ bool FGHSettingsTest::RunTest(const FString&)
     TestTrue(TEXT("临时转镜不算环视或左键按压"), Pointer.IsOrbiting() && !Pointer.IsLook(true) && !Pointer.IsPressed());
     Pointer.Reset();
     TestTrue(TEXT("归还捕获不残留转镜和拖动"), !Pointer.IsOrbiting() && !Pointer.IsDragging() && Pointer.IsLook(true));
+
+    Pointer.BeginDrag(true, true, 4.);
+    FVector2D Delta(3.,0.);
+    TestTrue(TEXT("施工平移保留拖动阈值内的位移"), Pointer.IsPanning() && !Pointer.MoveDrag(Delta));
+    TestTrue(TEXT("越过阈值后一次补足累计位移"), Pointer.MoveDrag(Delta) && Delta.X == 6.);
+    Pointer.Reset();
+    Pointer.BeginDrag(false, false, 4.);
+    TestTrue(TEXT("自由飞行与平移互斥"), Pointer.IsFlying() && !Pointer.IsPanning());
+    Pointer.Reset();
+    TestTrue(TEXT("中断后不保留自由飞行和转镜"), !Pointer.IsBuildDrag() && !Pointer.IsOrbiting());
+    Pointer.RememberLook(true);
+    Pointer.OpenSettings(false, true);
+    TestTrue(TEXT("面板与设置独立恢复环视"), Pointer.ResumeLook() && !Pointer.ResumeSettings(true) && Pointer.ResumeSettings(false));
 
     using GH::Planet::EInputLoss;
     using GH::Planet::FAttackInput;
@@ -112,7 +125,7 @@ bool FGHSettingsTest::RunTest(const FString&)
         if (Now < Run->Next || FScreenshotRequest::IsScreenshotRequested()) return false;
         const auto View = PlanetView();
         auto* World = GEngine->GameViewport->GetWorld();
-        if (!View || !View->bWalking || !View->Walker.IsValid() || !View->Camera.IsValid() ||
+        if (!View || !View->Camera.OnSurface() || !View->Walker.IsValid() || !View->Camera.Actor() ||
             !World || !World->GetGameState() || World->GetGameState()->PlayerArray.Num()<2) return false;
         auto* Settings = View->Preferences;
         auto& Slate = FSlateApplication::Get();
@@ -284,7 +297,7 @@ bool FGHSettingsTest::RunTest(const FString&)
         case 11:
         {
             TestTrue(TEXT("回到原鼠标模式"),!View->Menu->Active() && View->IsMouseLook()==Run->bLook);
-            TestEqual(TEXT("相机实际视野"),View->Camera->GetCameraComponent()->FieldOfView,float(Fov));
+            TestEqual(TEXT("相机实际视野"),CastChecked<ACameraActor>(View->Camera.Actor())->GetCameraComponent()->FieldOfView,float(Fov));
             SendWalkKey(Forward,true);
             TestTrue(TEXT("改绑后驱动角色"),View->HeldKeys.Contains(EKeys::W));
             SendWalkKey(Forward,false);
@@ -329,15 +342,15 @@ bool FGHSettingsTest::RunTest(const FString&)
                 Plate.Spec = View->Construction.Part();
                 Plate.Spec.Shape = EGHShape::Rod4;
                 Plate.LocalCm = FIntVector(0,0,10);
-                View->Buildings.ShowPreview(*View->Camera.Get(),View->TerrainMaterial.Get(),Plate,GH::Building::EOutline::Ready);
+                View->Buildings.ShowPreview(*View->Camera.Actor(),View->TerrainMaterial.Get(),Plate,GH::Building::EOutline::Ready);
                 View->Buildings.Outlines.MarkSurface(Plate,{},Settings->On(EId::Grid),Settings->On(EId::Guides));
-                View->Buildings.Outlines.Show(*View->Camera.Get());
+                View->Buildings.Outlines.Show(*View->Camera.Actor());
             };
             Show();
-            auto* Mesh = View->Camera->FindComponentByTag<UDynamicMeshComponent>(TEXT("HomeBuildingPreview"));
+            auto* Mesh = View->Camera.Actor()->FindComponentByTag<UDynamicMeshComponent>(TEXT("HomeBuildingPreview"));
             auto* Material = Mesh ? Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(0)) : nullptr;
             if (!TestTrue(TEXT("半透明材质生效"),Material && Material->K2_GetScalarParameterValue("PreviewOpacity")==.5f)) return true;
-            auto* Grid = View->Camera->FindComponentByClass<ULineBatchComponent>();
+            auto* Grid = View->Camera.Actor()->FindComponentByClass<ULineBatchComponent>();
             if (!TestTrue(TEXT("四米杆共 19 处内部刻度，每处四条边"),Grid && Grid->BatchedLines.Num() == 19*4))
                 return true;
             Settings->Set(EId::Grid,0);
@@ -354,7 +367,11 @@ bool FGHSettingsTest::RunTest(const FString&)
             TestEqual(TEXT("反向旋转木方一个四分之一圈"),View->Construction.Alignment.OrientationIndex(),3);
             Tap(EKeys::Four);
             Tap(EKeys::R);
-            TestTrue(TEXT("石方也使用相同四向旋转"),View->Construction.Part().Material == 2 && View->Construction.Alignment.OrientationIndex() == 3);
+            // 换材料后回到方材默认轴。绕此轴的角度记在四元数中，不能用 Z 轴的四向编号判断。
+            const auto& Alignment = View->Construction.Alignment;
+            TestTrue(TEXT("石方沿默认轴反向旋转四分之一圈"),View->Construction.Part().Material == 2 &&
+                Alignment.AxisIndex() == GH::Building::FBuildAlignment::StockAxis &&
+                FMath::IsNearlyEqual(Alignment.AngleDegrees(),-90.,.001));
             Settings->Reset(EId::Reverse);
             if (View->IsMouseLook()) Tap(EKeys::Escape);
             if (View->Modes.Building()) Tap(EKeys::Escape);

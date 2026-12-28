@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Building/GHHomeBuilding.h"
 #include "GameFramework/Actor.h"
+#include "Planet/GHContactMotion.h"
 #include "GHBuildingDebris.generated.h"
 
 class AGHHomeScene;
@@ -41,6 +42,7 @@ public:
     int32 GetGroupId() const { return Release.GroupId; }
     const TArray<FGHDebrisMember>& GetMembers() const { return Members; }
     bool IsActiveGroup() const { return bActive; }
+    bool IsWaitingForTerrain() const { return Motion.Held.IsSet(); }
     bool FromFire() const { return Release.bFromFire; }
 
 private:
@@ -58,6 +60,7 @@ private:
     FGHDebrisRelease Release;
 
     TArray<FGHDebrisMember> Members;
+    GH::Planet::FContactMotion Motion;
 
     UFUNCTION()
     void OnDebrisHit(UPrimitiveComponent* Body, AActor* OtherActor, UPrimitiveComponent* OtherBody,

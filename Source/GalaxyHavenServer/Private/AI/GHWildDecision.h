@@ -33,7 +33,7 @@ namespace GH::AI
     // 记忆点和编组站位只给坐标。只有亲眼看到目标时才搜索能发起预警的站位。
     enum class EWildGoal : uint8 { Point, Home, Bite };
     enum class EWildReason : uint8 { Patrol, Sighted, Tracking, InReach, LostSight, Leash, Home, Committed, Withdraw };
-    enum class EStep : uint8 { Applied, Blocked, Stale, Arrived };
+    enum class EStep : uint8 { Applied, Blocked, Stale, Arrived, Pending };
 
     struct FWildIntent
     {

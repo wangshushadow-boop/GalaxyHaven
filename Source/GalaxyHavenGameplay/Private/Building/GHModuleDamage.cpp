@@ -5,6 +5,13 @@
 
 namespace GH::Building
 {
+    FBox ShellBounds(const FPiece& Target, FVector Point, double Radius)
+    {
+        FBox Region(Point,Point);
+        if (Target.Spec.Shape == EGHShape::Cube) Region += Target.Pose().GetLocation();
+        return Region.ExpandBy(Radius+Module::ContactToleranceCm);
+    }
+
     // 小方块按中心距离计算。其他形状按真实受击点裁剪剩余实体，洞内空隙不参与。
     bool ModuleInShell(const FPiece& Part, const FPiece& Target, FVector Point, double Radius)
     {

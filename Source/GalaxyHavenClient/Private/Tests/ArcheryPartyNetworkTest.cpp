@@ -1,9 +1,7 @@
 #include "Planet/GHPlanetCharacter.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "Combat/GHArrow.h"
 #include "Combat/GHTrainingBeast.h"
-#include "Debug/GHDebug.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "EngineUtils.h"
@@ -169,19 +167,6 @@ namespace GH::ArcheryParty
 
             // 以双方都能看到的生命作为轮次屏障。甲、乙、甲各射一箭，第三箭前必须都受过反击。
             const bool OnTarget = Aim(*PC, Target, 6.);
-            // 准星对准时弓口仍可能被摊位或坡面遮挡。用客户端的出箭方向预检，仍由专服结算实箭。
-            const auto ClearShot = [&]
-            {
-                double Distance;
-                const FVector Origin = Ranged.ShotOrigin();
-                const FVector Direction = Ranged.BowPoseDirection().GetSafeNormal();
-                const auto* Hit = GH::Archery::Trace(*Local, Origin, Direction,
-                    GH::Debug::Read(World, EGHParam::BowRange), GH::Debug::Read(World, EGHParam::BowRadius), Distance);
-                if (Hit == Beast) return true;
-                UE_LOG(LogTemp, Display, TEXT("ArcheryParty blocked first=%d range=%.1f stop=%.1f miss=%.1f"),
-                    bFirst, FVector::Dist(Origin, Target), Distance, (Target-Origin).Cross(Direction).Size());
-                return false;
-            };
             if (Hp != 120 && Hp != 80 && Hp != 40) return Fail(TEXT("满蓄未按四十点结算"));
             if (Pressed)
             {
@@ -192,7 +177,7 @@ namespace GH::ArcheryParty
                     bCaptured = true;
                 }
                 if (Now - Pressed < 1.1 || !OnTarget || Ranged.BowCharge() < 1.f) return false;
-                if (!ClearShot()) return Fail(TEXT("松弦前出箭路径被遮挡"));
+                if (!ClearShot(*Local,*Beast)) return Fail(TEXT("松弦前出箭路径被遮挡"));
                 UE_LOG(LogTemp, Display, TEXT("ArcheryParty release first=%d target_hp=%d counters=%d"),
                     bFirst, Hp, Beast->Counterattacks());
                 if (!Mouse(EKeys::LeftMouseButton, false) || Ranged.DrawingBow()) return Fail(TEXT("松弦失败"));
@@ -209,7 +194,7 @@ namespace GH::ArcheryParty
             else if (!Focused) Focused = Now;
             else if (Now - Focused > .25)
             {
-                if (!ClearShot())
+                if (!ClearShot(*Local,*Beast))
                 {
                     if (++Sidesteps > 4 || !Key(EKeys::D,true)) return Fail(TEXT("横移后仍无法取得射界"));
                     Stand = Local->GetActorLocation();

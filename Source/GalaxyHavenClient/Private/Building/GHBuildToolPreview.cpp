@@ -2,10 +2,10 @@
 #include "Building/GHBuildingView.h"
 #include "Building/GHPlacementSequence.h"
 #include "Settings/GHPlayerSettings.h"
-#include "Building/GHBuildText.h"
+#include "UI/Building/GHBuildText.h"
 #include "Building/GHWinch.h"
 #include "Building/GHPartShape.h"
-#include "Camera/CameraActor.h"
+#include "Camera/GHCamera.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Materials/MaterialInterface.h"
@@ -75,7 +75,7 @@ void FConstructionTarget::AimWinch(FVector Eye, FVector Aim)
                        : LOCTEXT("WinchA","瞄准建筑或残件，左键选择绞盘 A 点");
     if (Result != EPlacement::Ready) return Buildings.HidePreview();
     Tool.Show(Request);
-    Buildings.ShowWinchPoint(Camera, Material, Request.Hit, Points ? &A : nullptr);
+    Buildings.ShowWinchPoint(*Camera.Actor(), Material, Request.Hit, Points ? &A : nullptr);
 }
 
 void FConstructionTarget::AimJoint(FVector Eye, FVector Aim)
@@ -100,7 +100,7 @@ void FConstructionTarget::AimJoint(FVector Eye, FVector Aim)
         TEXT("Joint {0}/{1}  ·  Support #{2}  ·  {3}")),Request.JointIndex+1,Tool.Joints(),Request.LowerId,
         bReady ? FText::Format(BuildText::Label(TEXT("{0} 断开连接"),TEXT("{0} to disconnect")),
             Settings.Label(EKeys::LeftMouseButton)) : BuildText::Reason(Result));
-    Buildings.ShowConnection(Camera, Material, Marker, bReady);
+    Buildings.ShowConnection(*Camera.Actor(), Material, Marker, bReady);
 }
 
 void FConstructionTarget::AimBlast(FVector Eye, FVector Aim)
@@ -130,7 +130,7 @@ void FConstructionTarget::AimBlast(FVector Eye, FVector Aim)
     if (Targets.Num() > 3) Affected += TEXT(" …");
     BrushHint = FText::Format(LOCTEXT("BlastRange","左键引爆  ·  半径 {0} 厘米  ·  命中 {1} 件{2}  ·  可能坍塌"),
         Radius, Targets.Num(), FText::FromString(Affected));
-    Buildings.ShowBlast(Camera, Material,
+    Buildings.ShowBlast(*Camera.Actor(), Material,
         FTransform(Plan.Pose().GetRotation(), Request.Hit, FVector(Radius)));
 }
 

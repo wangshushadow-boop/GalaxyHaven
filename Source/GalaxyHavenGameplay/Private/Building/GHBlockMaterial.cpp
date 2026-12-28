@@ -1,8 +1,8 @@
 #include "Building/GHBlockMaterial.h"
-#include "Building/GHMaterialDamage.h"
 #include "Building/GHPartShape.h"
 #include "Inventory/GHStock.h"
 #include "Debug/GHDebug.h"
+#include <gametools/destruction/damage.hpp>
 
 namespace GH::Building::Block
 {
@@ -38,6 +38,7 @@ namespace GH::Building::Block
     int32 RemainingHP(uint8 Material, int32 HP, int32 Damage, const UWorld* World)
     {
         if (HP <= 0 || HP > MaxHP(Material, World) || Damage < 0) return -1;
-        return ApplyMaterialDamage(HP, Damage, DamageReduction(Material));
+        return int32(gametools::destruction::remaining_durability(
+            uint32(HP), uint32(Damage), uint32(DamageReduction(Material))));
     }
 }

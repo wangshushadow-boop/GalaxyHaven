@@ -2,7 +2,6 @@
 #include "Algo/BinarySearch.h"
 #include "Building/GHBuildBaseline.h"
 #include "Building/GHConstructionComponent.h"
-#include "Planet/GHHomeScene.h"
 #include "GameFramework/Controller.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -32,6 +31,7 @@ FText GH::Building::PlacementMessage(EPlacement Result)
     case EPlacement::NeedPost: return NSLOCTEXT("GHBuilding", "NeedPost", "请瞄准固定方材的连接处");
     case EPlacement::BrokenJoint: return NSLOCTEXT("GHBuilding", "BrokenJoint", "该接头已断开，请切换接头");
     case EPlacement::Stale: return NSLOCTEXT("GHBuilding", "Stale", "现场已变化，请重新瞄准");
+    case EPlacement::Pending: return NSLOCTEXT("GHBuilding", "Pending", "施工区域正在加载，请稍后再试");
     default: return NSLOCTEXT("GHBuilding", "Invalid", "无效的建造请求");
     }
 }
@@ -72,11 +72,28 @@ GH::Building::EPlacement UGHConstructionComponent::CommitPlacement(const FGHBuil
 {
     using namespace GH::Building;
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* Scene = State ? State->Home().Scene() : nullptr;
     auto* Controller = Character().GetController();
-    if (!GetOwner()->HasAuthority() || GetNetMode() != NM_DedicatedServer || !Scene || !Scene->IsReady() ||
-        !Controller || Controller->GetPawn() != GetOwner() || Request.Revision != State->Structures().Revision())
+    if (!GetOwner()->HasAuthority() || GetNetMode() != NM_DedicatedServer || !State ||
+        !Controller || Controller->GetPawn() != GetOwner())
         return EPlacement::Stale;
+    FBox Area(ForceInit);
+    if (Request.TerrainRevision != State->Home().Revision() || Request.Revision != State->Structures().Revision())
+    {
+        // 只使用专服复算的各件及退料前原位，防止第二条射线或蓝图末端越过首击范围。
+        const auto& Pieces = State->Structures().Pieces();
+        if (!Request.EndAim.IsZero()) Area += Request.Eye;
+        for (const auto& Part : Plan.Added) Area += Part.WorldBounds();
+        for (const auto& Part : Plan.Updated) Area += Part.WorldBounds();
+        for (const auto& Part : Plan.Kept) Area += Part.WorldBounds();
+        for (const auto& Part : Plan.Skipped) Area += Part.WorldBounds();
+        for (const int32 I : Plan.Retired)
+        {
+            if (!Pieces.IsValidIndex(I)) return EPlacement::Stale;
+            Area += Pieces[I].WorldBounds();
+        }
+        if (Area.IsValid) Area = Area.ExpandBy(2.);
+    }
+    if (!State->Home().IsCurrentSite(Request.TerrainRevision, Request.Revision, Area)) return EPlacement::Stale;
     auto* Bag = Controller->FindComponentByClass<UGHInventoryComponent>();
     if (!Bag || Bag->GetSnapshot().Revision != Request.InventoryRevision) return EPlacement::Stale;
     const auto Pay = [&]()
@@ -87,7 +104,9 @@ GH::Building::EPlacement UGHConstructionComponent::CommitPlacement(const FGHBuil
     {
         const auto& Parts = State->Structures().Pieces();
         const int32 Slot = Algo::BinarySearchBy(Parts,Request.TargetId,&FPiece::Id);
-        if (Slot == INDEX_NONE || !State->Structures().Dismantle(Parts[Slot],Pay)) return EPlacement::Stale;
+        if (Slot == INDEX_NONE) return EPlacement::Stale;
+        const auto Status = State->Structures().Dismantle(Parts[Slot], Pay);
+        if (Status != EPlacement::Ready) return Status;
         PieceId = Request.TargetId;
         return EPlacement::Ready;
     }
@@ -97,8 +116,9 @@ GH::Building::EPlacement UGHConstructionComponent::CommitPlacement(const FGHBuil
     const int32 First = Plan.Added.IsEmpty() ? Request.TargetId : Plan.Added[0].Id;
     const int32 Index = State->Structures().Pieces().Num();
     const int32 Added = Plan.Added.Num();
-    if (!State->Structures().CommitConstruction({MoveTemp(Plan.Added), Plan.Updated, Plan.Kept, Plan.Retired}, Pay))
-        return EPlacement::Stale;
+    const auto Status = State->Structures().CommitConstruction(
+        {MoveTemp(Plan.Added), Plan.Updated, Plan.Kept, Plan.Retired}, Pay);
+    if (Status != EPlacement::Ready) return Status;
     PieceId = First;
     if (Request.Action == EGHBuildAction::Place && Request.Pattern == EGHBuildPattern::One)
     {

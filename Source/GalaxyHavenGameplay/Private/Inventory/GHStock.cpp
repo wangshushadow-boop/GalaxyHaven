@@ -9,35 +9,41 @@ int32 FGHInventorySnapshot::StockCount(uint8 Material, EGHShape Shape) const
     return Stock.IsValidIndex(Slot) ? Stock[Slot] : 0;
 }
 
-int32 FGHInventorySnapshot::MaxStockCraft(uint8 Material, EGHShape Shape, GH::Inventory::FAmounts* OutUnits) const
+GH::Stock::FCraftQuote FGHInventorySnapshot::QuoteStockCraft(uint8 Material, EGHShape Shape, int32 Count) const
 {
-    GH::Inventory::FAmounts Units{};
-    const bool bValid = GH::Stock::GetIngredients(Material,Shape,Units);
-    // 缺料、满仓或背包还没同步时，营地面板仍需显示每根方材的用料。
-    if (OutUnits) *OutUnits = Units;
-    if (!bValid || Bag.Num() != GH::Inventory::ResourceCount || Stock.Num() != GH::Stock::SlotCount) return 0;
+    using namespace GH::Inventory;
+    FAmounts Units{};
+    if (Count <= 0 || Count > GH::Stock::Capacity || !GH::Stock::GetIngredients(Material,Shape,Units)) return {};
+
+    // 缺料、满仓或背包尚未同步时，面板仍需显示整批用料。
+    GH::Stock::FCraftQuote Quote;
+    for (int32 I = 0; I < ResourceCount; ++I)
+    {
+        const int64 Amount = int64(Units[I]) * Count;
+        if (Amount > MAX_int32) return {};
+        Quote.Cost[I] = int32(Amount);
+    }
+    if (Bag.Num() != ResourceCount || Stock.Num() != GH::Stock::SlotCount) return Quote;
     const int32 Current = StockCount(Material,Shape);
-    if (Current < 0 || Current >= GH::Stock::Capacity) return 0;
-    int32 Count = GH::Stock::Capacity - Current;
-    for (int32 I = 0; I < GH::Inventory::ResourceCount; ++I)
-        if (Units[I]) Count = FMath::Min(Count,Bag[I] / Units[I]);
-    return FMath::Max(0,Count);
+    if (Current < 0 || Current > GH::Stock::Capacity) return Quote;
+    const int32 Room = GH::Stock::Capacity - Current;
+    Quote.Maximum = Room;
+    for (int32 I = 0; I < ResourceCount; ++I)
+        if (Units[I]) Quote.Maximum = FMath::Min(Quote.Maximum,FMath::Max(0,Bag[I]) / Units[I]);
+    if (Count > Room) Quote.Status = EChange::NoCapacity;
+    else if (Count > Quote.Maximum) Quote.Status = EChange::Insufficient;
+    else Quote.Status = EChange::Success;
+    return Quote;
 }
 
 GH::Inventory::EChange FGHInventorySnapshot::PlanStockCraft(uint8 Material, EGHShape Shape, int32 Count)
 {
     using namespace GH::Inventory;
-    const int32 Slot = GH::Stock::Index(Material,Shape);
-    if (Slot == INDEX_NONE || Count <= 0 || Count > GH::Stock::Capacity ||
-        Stock.Num() != GH::Stock::SlotCount || Bag.Num() != ResourceCount ||
-        Stock[Slot] < 0 || Stock[Slot] > GH::Stock::Capacity) return EChange::Invalid;
-    FAmounts Deltas{};
-    if (Count > MaxStockCraft(Material,Shape,&Deltas))
-        return Count > GH::Stock::Capacity - Stock[Slot] ? EChange::NoCapacity : EChange::Insufficient;
-    // 每批只产一根入专用仓。上限已逐项按库存取整，乘积不会超过该项库存。
-    for (int32& Amount : Deltas) Amount *= -Count;
-    const auto Result = PlanMaterials(Deltas);
-    if (Result == EChange::Success) Stock[Slot] += Count;
+    auto Quote = QuoteStockCraft(Material,Shape,Count);
+    if (Quote.Status != EChange::Success) return Quote.Status;
+    for (int32& Amount : Quote.Cost) Amount = -Amount;
+    const auto Result = PlanMaterials(Quote.Cost);
+    if (Result == EChange::Success) Stock[GH::Stock::Index(Material,Shape)] += Count;
     return Result;
 }
 

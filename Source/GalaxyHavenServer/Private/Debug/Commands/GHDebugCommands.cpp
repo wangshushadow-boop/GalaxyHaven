@@ -15,7 +15,7 @@
 #include "GameFramework/WorldSettings.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHJourney.h"
-#include "Planet/GHHomeScene.h"
+#include "Planet/GHGroundTransfer.h"
 #include "Planet/GHPlanetCharacter.h"
 
 namespace
@@ -50,26 +50,6 @@ namespace
         if (FGHBuildAuthority::Decide(Pawn,Request,RemovedId) != EPlacement::Ready)
             return Result(TEXT("Busy"),TEXT("服务端拆除复核未通过"));
         return Result(TEXT("Applied"),TEXT("已拆除选定构件"));
-    }
-
-    bool MoveToGround(AGHPlanetCharacter& Pawn, const FTransform& Anchor, bool bSelf)
-    {
-        const FVector Up = (Anchor.GetLocation()-GH::Planet::HomeCenter).GetSafeNormal();
-        const FCollisionQueryParams Query(SCENE_QUERY_STAT(DebugLanding),true,&Pawn);
-        for (int32 I = bSelf ? 0 : 1; I <= 16; ++I)
-        {
-            const auto Side = Anchor.GetRotation().GetRightVector().RotateAngleAxis(45.*I,Up);
-            const auto Point = Anchor.GetLocation() + Side * (I == 0 ? 0. : I <= 8 ? 220. : 500.);
-            FHitResult Hit;
-            if (!Pawn.GetWorld()->LineTraceSingleByChannel(Hit,Point+Up*1000.,Point-Up*1000.,ECC_Visibility,Query) ||
-                Up.Dot(Hit.ImpactNormal) < .8) continue;
-            const FVector Target = Hit.ImpactPoint + Up * 102.;
-            if (!Pawn.TeleportTo(Target,Anchor.Rotator())) continue;
-            Pawn.GetCharacterMovement()->StopMovementImmediately();
-            Pawn.ForceNetUpdate();
-            return true;
-        }
-        return false;
     }
 }
 
@@ -201,7 +181,10 @@ FGHDebugReply FGHDebugCommands::Run(APlayerController& Operator, const FGHDebugB
         if (!Host || !Host->Health() || Pawn->Mount().IsMounted() || !Moves.Allows(EGHMotion::Interact))
             return Result(TEXT("Busy"),TEXT("请先结束战斗或离开坐骑"));
         const auto Anchor = Host == Pawn ? Pawn->LandingPose : Host->GetActorTransform();
-        return MoveToGround(*Pawn,Anchor,Host == Pawn) ? Result(TEXT("Applied"),TEXT("已传送至安全地表")) :
+        const auto Transfer = GH::Planet::TransferToGround(*Pawn, Anchor, Host == Pawn);
+        if (Transfer == GH::Planet::EGroundTransfer::Waiting)
+            return Result(TEXT("Busy"), TEXT("正在准备目标区地形，请稍后重试"));
+        return Transfer == GH::Planet::EGroundTransfer::Moved ? Result(TEXT("Applied"),TEXT("已传送至安全地表")) :
             Result(TEXT("Invalid"),TEXT("未找到可通行的落点"));
     }
     if (Is(TEXT("SpawnBeast")) || Is(TEXT("RefreshBeast")))

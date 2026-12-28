@@ -1,4 +1,4 @@
-#include "Planet/SGHPlanetView.h"
+#include "UI/Surface/SGHPlanetView.h"
 #include "Combat/GHTrainingBeast.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -93,16 +93,16 @@ void SGHPlanetView::SetCombatTarget(AGHBeast* Target)
     if (!Walker.IsValid()) return;
     // 只借用移动组件已有的朝向同步和侧移，不触发右键变焦。
     Walker->SetAiming(bAiming || bGuardConfirmed || Target != nullptr);
-    if (Player.IsValid()) Player->SetControlRotation(CombatForward().Rotation());
+    Camera.SyncFacing(CombatForward());
 }
 
 FVector SGHPlanetView::CombatForward() const
 {
     const auto* Target = LockedTarget.Get();
-    if (!Target || !Walker.IsValid()) return Heading;
+    if (!Target || !Walker.IsValid()) return Camera.Forward();
     const FVector Up = -Walker->GetCharacterMovement()->GetGravityDirection();
     return FVector::VectorPlaneProject(Target->GetActorLocation()-Walker->GetActorLocation(),Up)
-        .GetSafeNormal(UE_SMALL_NUMBER,Heading);
+        .GetSafeNormal(UE_SMALL_NUMBER,Camera.Forward());
 }
 
 bool SGHPlanetView::CycleCombatTarget()
@@ -133,7 +133,7 @@ bool SGHPlanetView::CycleCombatTarget()
     {
         const FVector Offset = Beast->GetActorLocation() - Walker->GetActorLocation();
         const double Distance = Offset.Size();
-        const double Score = Heading.Dot(Offset.GetSafeNormal()) - Distance/FocusRangeCm;
+        const double Score = Camera.Forward().Dot(Offset.GetSafeNormal()) - Distance/FocusRangeCm;
         if (Score > BestScore)
         {
             BestScore = Score;

@@ -133,7 +133,8 @@ bool AGHPlanetCharacter::GetBackRoll(float Phase, float& Yaw, float& Progress) c
     return Read(CastChecked<UGHPlanetMovement>(GetCharacterMovement())->Step);
 }
 
-AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const GH::Planet::FHomeTerrain& Field)
+AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const GH::Planet::FHomeTerrain& Field,
+    FVector FocusCm)
 {
     using GH::Planet::HomeCenter;
     auto* World = Player.GetWorld();
@@ -153,7 +154,7 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const GH
     {
         if (!It->IsValid()) continue;
         const auto* Peer = It->Get()->GetPawn<AGHPlanetCharacter>();
-        if (Peer && Peer->Health() > 0)
+        if (Peer && Peer->Health() > 0 && FVector::DistSquared(Peer->GetActorLocation(), FocusCm) <= FMath::Square(400.))
         {
             Neighbor = Peer;
             break;
@@ -182,8 +183,13 @@ AGHPlanetCharacter* AGHPlanetCharacter::Land(APlayerController& Player, const GH
         // 只选外层地表。采空后射线不得穿过洞口，把角色放到远低于天然表面的洞底。
         const double Floor = Field.Radius() + Field.SurfaceHeight(Up);
         FHitResult Hit;
-        if (!World->LineTraceSingleByChannel(Hit, HomeCenter + Up * ((Field.OuterRadius() + 1.) * 100.),
-            HomeCenter + Up * ((Floor - 2.) * 100.), ECC_Visibility, Query) ||
+        // 只在双方已核对的球内探地，给胶囊留余量。远端高空填土不扩大本次射线。
+        const FVector Top = HomeCenter + Up * (FMath::Min(Field.OuterRadius() + 1., Floor + 16.) * 100.);
+        const FVector Bottom = HomeCenter + Up * ((Floor - 2.) * 100.);
+        constexpr double Limit = (GH::Planet::LandingRadiusM - 3.) * 100.;
+        if (FVector::DistSquared(Top, FocusCm) > Limit * Limit ||
+            FVector::DistSquared(Bottom, FocusCm) > Limit * Limit) continue;
+        if (!World->LineTraceSingleByChannel(Hit, Top, Bottom, ECC_Visibility, Query) ||
             !Hit.GetComponent() || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) ||
             Up.Dot(Hit.ImpactNormal) < .95) continue;
         const FVector Start = Hit.ImpactPoint + Up * (Height + 12);
@@ -279,7 +285,7 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
     const bool bTerrain = Mode == ESiteTrace::Terrain;
     const UWorld* World = GetWorld();
     const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-    const auto* Scene = State ? State->Home().Scene() : nullptr;
+    auto* Scene = State ? State->Home().Scene() : nullptr;
     if (!Scene || !Scene->IsReady() || (!HasAuthority() && !IsLocallyControlled()) || !IsPlayerControlled() ||
         Eye.ContainsNaN() || Aim.ContainsNaN() || !Aim.Normalize()) return EBrushResult::Miss;
     const FVector Body = GetActorLocation();
@@ -307,13 +313,38 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
     }
     // 地表用三角面作为简单碰撞，活动岩块与残件用组合盒。射线和遮挡检查必须一致。
     FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeBrush), !bTerrain, this);
-    if (!World->LineTraceSingleByChannel(Hit, Eye, Eye + Aim * RayLength, ECC_Visibility, Query)) return EBrushResult::Miss;
+    const bool bHit = World->LineTraceSingleByChannel(Hit, Eye, Eye + Aim * RayLength, ECC_Visibility, Query);
+    // 未命中或仅命中越界红框时，最多预留到合法施工球的出口。
+    FVector Limit = Hit.ImpactPoint;
+    if (!bHit || !Area.Contains(Limit))
+    {
+        const auto Miss = bHit ? EBrushResult::TooFar : EBrushResult::Miss;
+        const FVector ToCenter = Area.Center - Eye;
+        const double Along = ToCenter.Dot(Aim);
+        const double ChordSq = FMath::Square(Area.RadiusCm) - (ToCenter - Along * Aim).SizeSquared();
+        if (ChordSq < 0.) return Miss;
+        const double Exit = Along + FMath::Sqrt(ChordSq);
+        if (Exit <= 0.) return Miss;
+        Limit = Eye + Aim * FMath::Min(bHit ? double(Hit.Distance) : RayLength, Exit);
+    }
+    const double Margin = Mode == ESiteTrace::Construction ? GH::Debug::Read(World,EGHParam::SnapEnter) + 1. : 1.;
+    if (!Scene->EnsureSight(Eye,Limit,Margin))
+    {
+        Hit = {};
+        return EBrushResult::Pending;
+    }
+    if (!bHit) return EBrushResult::Miss;
     const FVector Target = Hit.ImpactPoint;
     if (!Area.Contains(Target)) return EBrushResult::TooFar;
     // 建造以鼠标命中的表面为准，不再从角色肩部向墙顶等落点补射。
     if (Mode == ESiteTrace::Construction) return EBrushResult::Ready;
     // 地形和其他工具仍须从角色位置看得到目标。
     const FVector From = Body + GetActorUpVector() * 50;
+    if (!Scene->EnsureSight(From,Target,1.))
+    {
+        Hit = {};
+        return EBrushResult::Pending;
+    }
     // 镜头与肩膀可能看到同一块碎石的不同面，避免目标本身挡住第二条射线。
     if (bTerrain && (Cast<AGHFallenRock>(Hit.GetActor()) || Cast<AGHBuildingDebris>(Hit.GetActor())))
         Query.AddIgnoredActor(Hit.GetActor());

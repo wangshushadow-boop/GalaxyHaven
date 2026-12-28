@@ -2,6 +2,7 @@
 
 #include "Building/GHHomeBuilding.h"
 
+class AGHHomeScene;
 namespace GH::Building { class FBuildingGrid; }
 
 namespace GH::Building::Module
@@ -17,5 +18,7 @@ namespace GH::Building::Module
     EPlacement CheckGround(const UWorld& World, FPiece& Part);
     TSet<int32> AffectedFootings(const FBuildingGrid* Grid, TConstArrayView<FPiece> Parts, FVector Center,
         const TSet<FIntVector>& Points);
+    bool EnsurePart(AGHHomeScene* Scene, const FPiece& Part);
+    bool EnsureFootingAreas(AGHHomeScene& Scene, TConstArrayView<FPiece> Parts, const TSet<int32>& Slots);
     uint16 GroundContacts(const UWorld& World, const FPiece& Part);
 }

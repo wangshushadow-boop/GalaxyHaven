@@ -2,14 +2,16 @@
 #include "Algo/BinarySearch.h"
 #include "Building/GHAssemblyRefit.h"
 #include "Building/GHBuildValidation.h"
+#include "Building/GHModuleGround.h"
 #include "Building/GHPartShape.h"
 
 using namespace GH::Building;
 
-bool UGHBuildingState::CommitConstruction(FConstructionEdit Edit, TFunctionRef<bool()> Charge)
+EPlacement UGHBuildingState::CommitConstruction(FConstructionEdit Edit, TFunctionRef<bool()> Charge)
 {
     if (!GetOwner()->HasAuthority() || (Edit.Added.IsEmpty() && Edit.Retired.IsEmpty() &&
-        Edit.Kept.IsEmpty() && Edit.Updated.IsEmpty())) return false;
+        Edit.Kept.IsEmpty() && Edit.Updated.IsEmpty())) return EPlacement::Stale;
+    auto* Scene = ActiveScene();
     const auto& Pieces = HomePieces;
     FStructureEdit Batch;
     const int32 Count = Edit.Retired.Num()+Edit.Kept.Num()+Edit.Updated.Num()+Edit.Added.Num();
@@ -20,9 +22,10 @@ bool UGHBuildingState::CommitConstruction(FConstructionEdit Edit, TFunctionRef<b
     int32 Previous = INDEX_NONE;
     for (int32 Index : Edit.Retired)
     {
-        if (Index <= Previous || !Pieces.IsValidIndex(Index) || !Pieces[Index].Fixed() ||
-            CheckDismantle(*GetWorld(),Pieces[Index]) != EPlacement::Ready)
-            return false;
+        if (Index <= Previous || !Pieces.IsValidIndex(Index) || !Pieces[Index].Fixed()) return EPlacement::Stale;
+        if (!Module::EnsurePart(Scene,Pieces[Index])) return EPlacement::Pending;
+        const auto Status = CheckDismantle(*GetWorld(),Pieces[Index]);
+        if (Status != EPlacement::Ready) return Status;
         Previous = Index;
         Batch.Add(Index,Pieces[Index]).bRemoved = true;
         Batch.ContactIds.Add(Pieces[Index].Id);
@@ -30,26 +33,29 @@ bool UGHBuildingState::CommitConstruction(FConstructionEdit Edit, TFunctionRef<b
     for (const auto& P : Edit.Kept)
     {
         const int32 Index = Algo::BinarySearchBy(Pieces,P.Id,&FPiece::Id);
-        if (Index == INDEX_NONE || !Pieces[Index].Fixed()) return false;
+        if (Index == INDEX_NONE || !Pieces[Index].Fixed()) return EPlacement::Stale;
         Batch.Add(Index,Pieces[Index]).AssemblyPath = P.AssemblyPath;
     }
     for (const auto& P : Edit.Updated)
     {
         const int32 Index = Algo::BinarySearchBy(Pieces,P.Id,&FPiece::Id);
         if (Index == INDEX_NONE || !Pieces[Index].Fixed() || !P.Fixed() || !Validation::ValidPlacement(P))
-            return false;
+            return EPlacement::Stale;
         const auto& Old = Pieces[Index];
         if (P.FloorId != Old.FloorId)
         {
-            if (!GH::Building::Blueprint::MayReanchor(Old,P)) return false;
+            if (!GH::Building::Blueprint::MayReanchor(Old,P)) return EPlacement::Stale;
         }
-        else if (!P.Floor.Equals(Old.Floor)) return false;
+        else if (!P.Floor.Equals(Old.Floor)) return EPlacement::Stale;
         if (P.Rotation != Old.Rotation ||
             P.Spec.Shape != Old.Spec.Shape || P.Spec.Material != Old.Spec.Material ||
-            P.Spec.StartCm < Old.Spec.StartCm || Module::EndCm(P.Spec)>Module::EndCm(Old.Spec)) return false;
+            P.Spec.StartCm < Old.Spec.StartCm || Module::EndCm(P.Spec)>Module::EndCm(Old.Spec)) return EPlacement::Stale;
         if (P.Spec != Old.Spec || !P.Pose().Equals(Old.Pose()) || P.Drill != Old.Drill)
         {
-            if (CheckDismantle(*GetWorld(),Old) != EPlacement::Ready) return false;
+            // 改组可能迁移原件，旧址和新址须同时可用。只改分组或耐久不改变占位。
+            if (!Module::EnsurePart(Scene,Old) || !Module::EnsurePart(Scene,P)) return EPlacement::Pending;
+            const auto Status = CheckDismantle(*GetWorld(),Old);
+            if (Status != EPlacement::Ready) return Status;
             Batch.bRejectDuplicate = true;
         }
         Batch.Add(Index,P);
@@ -58,7 +64,8 @@ bool UGHBuildingState::CommitConstruction(FConstructionEdit Edit, TFunctionRef<b
     for (int32 N = 0; N < Edit.Added.Num(); ++N)
     {
         const auto& P = Edit.Added[N];
-        if (!P.Fixed() || P.Body.IsValid() || !Validation::ValidPlacement(P)) return false;
+        if (!P.Fixed() || P.Body.IsValid() || !Validation::ValidPlacement(P)) return EPlacement::Stale;
+        if (!Module::EnsurePart(Scene,P)) return EPlacement::Pending;
         Batch.Changed.Add(Pieces.Num()+N);
         Batch.ContactIds.Add(P.Id);
     }

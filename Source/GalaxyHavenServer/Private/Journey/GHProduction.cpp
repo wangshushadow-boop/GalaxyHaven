@@ -3,6 +3,7 @@
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 
 namespace GH::Journey::Server
@@ -11,10 +12,15 @@ namespace GH::Journey::Server
     using R = EGHResult;
 
     // 先限定候选的距离，再检查整个工作台足迹。偶数根并排时允许落在两件的接缝上。
-    static bool SelectMillSite(AGHPlanetCharacter& Player, const AGHGalaxyGameState& State, FMillSite& Site)
+    static R SelectMillSite(AGHPlanetCharacter& Player, const AGHGalaxyGameState& State, FMillSite& Site)
     {
+        if (!State.Structures().FootingsReady()) return R::NotReady;
+        auto* Scene = State.Home().Scene();
         double Distance = FMath::Square(GH::Debug::Read(Player.GetWorld(),EGHParam::MillReach));
+        double MissingDistance = TNumericLimits<double>::Max();
         const FVector Eye = Player.GetActorLocation() + Player.GetActorUpVector() * 50;
+        const FVector Half = AGHFieldStation::WorkExtent();
+        const FBox Workspace(FVector(-Half.X,-Half.Y,0.), FVector(Half.X,Half.Y,AGHFieldStation::WorkHeight+Half.Z));
         const auto* World = Player.GetWorld();
         FCollisionObjectQueryParams Objects;
         Objects.AddObjectTypesToQuery(ECC_Pawn);
@@ -32,9 +38,15 @@ namespace GH::Journey::Server
                 const FVector P = Pose.GetLocation();
                 const double D = FVector::DistSquared(Player.GetActorLocation(),P);
                 if (D > Distance) continue;
+                // 一次覆盖支撑面、设备和视线。缺块时不能把较远的候选当成最近的空位。
+                if (Scene && !Scene->EnsureArea(Workspace.TransformBy(Pose) + Eye, 1.))
+                {
+                    MissingDistance = FMath::Min(MissingDistance, D);
+                    continue;
+                }
                 const FVector Center = P + Pose.GetUnitAxis(EAxis::Z)*AGHFieldStation::WorkHeight;
                 if (World->OverlapAnyTestByObjectType(Center,Pose.GetRotation(),Objects,
-                    FCollisionShape::MakeBox(AGHFieldStation::WorkExtent())) ||
+                    FCollisionShape::MakeBox(Half)) ||
                     World->LineTraceTestByChannel(Eye,Center,ECC_Visibility,
                         FCollisionQueryParams(SCENE_QUERY_STAT(ReachMill),true,&Player))) continue;
                 TArray<int32> Supports;
@@ -46,7 +58,8 @@ namespace GH::Journey::Server
                 Site.Supports = MoveTemp(Supports);
             }
         }
-        return Site.FloorId != 0;
+        if (MissingDistance <= Distance) return R::NotReady;
+        return Site.FloorId ? R::Success : R::NoFloor;
     }
 
     AGHFieldStation* SelectOrderStation(const FGHJournal& Journal, EGHAction Action)
@@ -63,7 +76,12 @@ namespace GH::Journey::Server
         const FGHJournal& Journal, int32 OrderId, EGHOrder Stage)
     {
         if (!IsValid(Station) || !Station->InReach(Actor)) return R::TooFar;
-        if (Station == Journal.Mill.Get() && !Station->HasSupport()) return R::Stale;
+        if (Station == Journal.Mill.Get())
+        {
+            const auto* State = Actor.GetWorld()->GetGameState<AGHGalaxyGameState>();
+            if (State && !State->Structures().FootingsReady()) return R::NotReady;
+            if (!Station->HasSupport()) return R::Stale;
+        }
         if (OrderId != Journal.Order.Id || Stage != Journal.Order.Stage) return R::Stale;
         return R::Success;
     }
@@ -96,7 +114,8 @@ namespace GH::Journey::Server
             if (J.Mill) return R::Already;
             if (!CanStartOrder(J.Order.Stage)) return R::Busy;
             if (Intent.Building != C.State.Structures().Revision()) return R::Stale;
-            if (!SelectMillSite(C.Player, C.State, Change.Mill.Emplace())) return R::NoFloor;
+            const auto Status = SelectMillSite(C.Player, C.State, Change.Mill.Emplace());
+            if (Status != R::Success) return Status;
             return Recipe(C.Selection.Line, Bag, World);
         }
 

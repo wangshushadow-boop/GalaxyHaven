@@ -10,7 +10,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "HAL/FileManager.h"
-#include "Planet/SGHPlanetView.h"
+#include "UI/Surface/SGHPlanetView.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "GameFramework/PlayerController.h"
 #include "Tests/AutomationCommon.h"

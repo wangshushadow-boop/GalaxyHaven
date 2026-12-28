@@ -216,6 +216,8 @@ namespace GH::Building
         bool Owns(const UGHBuildingBox* Box) const;
         bool CanReuseBody(const FPiece& Previous) const;
         bool Fixed() const { return !bRemoved && !GroupId && !Motion; }
+        // 支撑和库存只依赖固定记录，现场交互还要求本端已激活碰撞。
+        bool Active() const { return Fixed() && Body.IsValid(); }
         bool Supports(const FPiece& Upper) const;
         FBox WorldBounds() const; // 按完整规格计算，钻孔只影响余料精确判定。
     };
@@ -238,7 +240,7 @@ namespace GH::Building
     // 只读试算。仅当移除指定下标后其余构件都能保持固定时允许拆除。
     GALAXYHAVENGAMEPLAY_API bool CanRemoveWithoutCollapse(const TArray<FPiece>& Pieces, int32 Index, FLoadRules Rules);
 
-    enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Buried, Occupied, Overload, Stale, Invalid, Shortage, Undamaged, Cooldown, BrokenJoint, NeedPost, NoChange, Limit, Conflict, MillInUse };
+    enum class EPlacement : uint8 { Ready, Miss, TooFar, Blocked, NeedFloor, NeedSupport, Buried, Occupied, Overload, Stale, Invalid, Shortage, Undamaged, Cooldown, BrokenJoint, NeedPost, NoChange, Limit, Conflict, MillInUse, Pending };
 
     struct FStructureEdit
     {

@@ -7,6 +7,7 @@
 #include "Net/UnrealNetwork.h"
 #include "PhysicsEngine/AggregateGeom.h"
 #include "Planet/GHHomeScene.h"
+#include "Planet/GHChunkStreaming.h"
 
 AGHBuildingDebris::AGHBuildingDebris()
 {
@@ -54,7 +55,11 @@ void AGHBuildingDebris::OnRep_Release()
 
 void AGHBuildingDebris::OnRep_ReplicatedMovement()
 {
-    if (bActive) Super::OnRep_ReplicatedMovement();
+    if (!bActive) return;
+    if (Motion.Held && GetReplicatedMovement().bRepPhysics) return;
+    Motion.Held.Reset();
+    SyncReplicatedPhysicsSimulation();
+    Super::OnRep_ReplicatedMovement();
 }
 
 void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
@@ -72,6 +77,7 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
         if (bActive)
         {
             bActive = false;
+            Motion.Held.Reset();
             if (Scene.FindDebris(GroupId) == this) Scene.Debris.Remove(GroupId);
             Body.SetSimulatePhysics(false);
             Body.SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -102,6 +108,18 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
             bReshape = true;
         }
     }
+    if (!bActive && !HasAuthority())
+    {
+        const auto Pose = GH::Planet::PendingPose(*this);
+        bool bComplete = true;
+        for (const auto& Member : Members)
+        {
+            const auto Bounds = Member.StockBounds().TransformBy(Member.Relative * Pose);
+            if (!Scene.EnsureArea(Bounds, GH::Planet::ContactMarginCm)) bComplete = false;
+        }
+        if (!bComplete) return;
+        SetActorTransform(Pose, false, nullptr, ETeleportType::TeleportPhysics);
+    }
     Scene.Debris.Add(GroupId, this);
     if (bActive && !bReshape) return;
 
@@ -122,8 +140,7 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
         }
         Mass += Member.MassKg();
     }
-    const FVector Velocity = bActive ? Body.GetPhysicsLinearVelocity() : FVector::ZeroVector;
-    const FVector Spin = bActive ? Body.GetPhysicsAngularVelocityInRadians() : FVector::ZeroVector;
+    const auto Velocity = bActive ? Motion.Read(Body) : GH::Planet::FRigidVelocity{};
     // 两端保留落地和自身断裂，但不向其他残件或岩块传递冲量。
     if (FromFire()) Body.SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Ignore);
     Body.SetSimpleCollisionShapes(Collision, true);
@@ -131,16 +148,19 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
     SetActorHiddenInGame(false);
     Body.SetMassOverrideInKg(NAME_None, Mass);
     Body.SetMaxDepenetrationVelocity(NAME_None, 150);
-    Body.SetSimulatePhysics(true);
+    Body.SetSimulatePhysics(!Motion.Held);
     Body.SetUseCCD(true);
     Body.SetNotifyRigidBodyCollision(HasAuthority() && Members.Num() > 1);
-    if (bActive && HasAuthority())
+    if (bActive && HasAuthority() && !Motion.Held)
     {
-        Body.SetPhysicsLinearVelocity(Velocity);
-        Body.SetPhysicsAngularVelocityInRadians(Spin);
+        Body.SetPhysicsLinearVelocity(Velocity.Linear);
+        Body.SetPhysicsAngularVelocityInRadians(Velocity.Angular);
     }
     bActive = true;
-    if (HasAuthority()) Body.WakeAllRigidBodies();
+    if (HasAuthority())
+    {
+        if (!Motion.Held) Body.WakeAllRigidBodies();
+    }
     else OnRep_ReplicatedMovement();
     Scene.OnDebrisAdded.Broadcast(*this);
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven debris active group=%d boxes=%d mass=%.1f collision=%d sim=%d pose=%s"),
@@ -164,7 +184,11 @@ void AGHBuildingDebris::OnDebrisHit(UPrimitiveComponent* Body, AActor*, UPrimiti
 void AGHBuildingDebris::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
-    if (!bActive) return;
+    if (!bActive)
+    {
+        if (!HasAuthority()) OnRep_Release();
+        return;
+    }
     if (PendingSpeed > 0.)
     {
         const double Speed = PendingSpeed;
@@ -174,7 +198,7 @@ void AGHBuildingDebris::Tick(float DeltaSeconds)
     }
     auto* Body = CastChecked<UPrimitiveComponent>(GetRootComponent());
     // 客户端按相同球形重力模拟，专服在睡眠和唤醒的切换帧立即同步根刚体。
-    const bool bAwake = Body->IsAnyRigidBodyAwake();
+    const bool bAwake = Motion.PrepareStep(*Body, DeltaSeconds);
     if (HasAuthority())
     {
         const float Frequency = bAwake ? MovingHz : SleepingHz;

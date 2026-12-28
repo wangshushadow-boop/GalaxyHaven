@@ -60,6 +60,10 @@ public:
     virtual void ResetPredictionData_Server() override;
 
 private:
+    bool EnsureSweep(FVector From, FVector To, double ExtraCm) const;
+    virtual bool MoveUpdatedComponentImpl(const FVector& Delta, const FQuat& NewRotation, bool bSweep,
+        FHitResult* OutHit, ETeleportType Teleport) override;
+    FBox ReadyCenters{ForceInit};
     void ApplyRules();
     void OnTuned(EGHParam Id);
     TSharedPtr<const FGHMoveRules> Active;

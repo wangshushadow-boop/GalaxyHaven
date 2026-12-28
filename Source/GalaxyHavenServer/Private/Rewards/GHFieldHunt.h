@@ -37,7 +37,7 @@ public:
     void Record(FEncounter& Encounter, const AGHWildBeast& Beast, AGHPlanetCharacter& Player) const;
     void Prune(FEncounter& Encounter, const AGHWildBeast* Beast, double Now, TOptional<FVector> DefeatPoint = {}) const;
     void Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, AGHPlanetCharacter& Killer,
-        const FGHQuestCatalog& Catalog);
+        double DefeatTime, const FGHQuestCatalog& Catalog);
 
 private:
     friend class FGHFieldHuntTest;

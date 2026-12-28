@@ -149,26 +149,34 @@ bool UGHWildlife::PrepareCostScene(TArray<AGHPlanetCharacter*, TInlineAllocator<
             return false;
         }
         const FVector Center = Frame.GetLocation();
-        const int32 NearCount = CostRun.Mode == TEXT("Patrol") ? 0 : CostRun.Count - 1;
+        const auto* Active = Scene.Get();
+        const int32 Count = CostRun.Count;
+        const int32 NearCount = CostRun.Mode == TEXT("Patrol") ? 0 : Count - 1;
+        // 创建、销毁和移动都能触发切场。回调之后重新确认槽位，不跨调用保留 Walker 引用。
+        const auto Current = [&] { return IsCurrent(Active) && CostRun.Count == Count && Herd.Num() == Count; };
         Random.Initialize(CostRun.Seed);
         FirstSpecies = 0;
-        Herd.SetNum(CostRun.Count);
+        Herd.SetNum(Count);
         uint32 HerdCRC = 0;
-        for (int32 I = 0; I < Herd.Num(); ++I)
+        for (int32 I = 0; I < Count; ++I)
         {
-            auto& Walker = Herd[I];
+            AGHWildBeast* Beast = nullptr;
             // 复用正常创建、绑定和生命初始化。巡游与远景个体的领地远离两人整条路线。
-            for (int32 Attempt = 0; !Walker.Beast.IsValid() && Attempt < 8; ++Attempt)
+            for (int32 Attempt = 0; Attempt < 8; ++Attempt)
             {
-                if (!Place(Walker, I, nullptr)) continue;
-                if (I >= NearCount && (FVector::DistSquared(Walker.Home, Center) < FMath::Square(6000.) ||
-                    FVector::DistSquared(Walker.Home, Landing) < FMath::Square(6000.)))
-                {
-                    Walker.Beast->Destroy();
-                    Walker.Beast.Reset();
-                }
+                const bool bPlaced = PlaceFixture(I, nullptr);
+                if (!Current()) return false;
+                if (!bPlaced) continue;
+                Beast = Herd[I].Beast.Get();
+                if (!Beast || I < NearCount) break;
+                const FVector Home = Herd[I].Home;
+                if (FVector::DistSquared(Home, Center) >= FMath::Square(6000.) &&
+                    FVector::DistSquared(Home, Landing) >= FMath::Square(6000.)) break;
+                const bool bRemoved = Beast->Destroy();
+                if (!Current()) return false;
+                Beast = nullptr;
+                if (!bRemoved || Herd[I].Beast.IsValid()) break;
             }
-            auto* Beast = Walker.Beast.Get();
             if (!Beast)
             {
                 FailCost(TEXT("无法按指定数量创建固定种群"));
@@ -176,10 +184,17 @@ bool UGHWildlife::PrepareCostScene(TArray<AGHPlanetCharacter*, TInlineAllocator<
             }
             if (I < NearCount)
             {
-                Walker.Home = Starts[I];
-                const FVector Up = (Walker.Home - GH::Planet::HomeCenter).GetSafeNormal();
-                Beast->SetActorLocationAndRotation(Walker.Home,
-                    FRotationMatrix::MakeFromZX(Up, Center - Walker.Home).ToQuat());
+                const FVector Start = Starts[I];
+                const FVector Up = (Start - GH::Planet::HomeCenter).GetSafeNormal();
+                const bool bMoved = Beast->SetActorLocationAndRotation(Start,
+                    FRotationMatrix::MakeFromZX(Up, Center - Start).ToQuat());
+                if (!Current()) return false;
+                if (!bMoved || Herd[I].Beast.Get() != Beast || !Beast->GetActorLocation().Equals(Start, .1))
+                {
+                    FailCost(TEXT("野兽未到达近场指定站位"));
+                    return false;
+                }
+                Herd[I].Home = Start;
             }
             const int32 Identity[] = {Beast->GetNumber(), Beast->MonsterId()};
             HerdCRC = FCrc::MemCrc32(Identity, sizeof(Identity), HerdCRC);

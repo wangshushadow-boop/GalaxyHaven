@@ -1,0 +1,26 @@
+#pragma once
+
+#include "CoreMinimal.h"
+
+class UPrimitiveComponent;
+
+namespace GH::Planet
+{
+    struct FRigidVelocity
+    {
+        FVector Center, Linear, Angular;
+        static FRigidVelocity Capture(const UPrimitiveComponent& Body);
+        FVector At(FVector Point) const { return Linear + Angular.Cross(Point - Center); }
+    };
+
+    // 临时停止模拟时仍保留碰撞与动量。分裂和关闭场景也从这里读取速度。
+    struct FContactMotion
+    {
+        TOptional<FRigidVelocity> Held;
+        FRigidVelocity Read(const UPrimitiveComponent& Body) const
+        {
+            return Held ? *Held : FRigidVelocity::Capture(Body);
+        }
+        bool PrepareStep(UPrimitiveComponent& Body, double Seconds);
+    };
+}

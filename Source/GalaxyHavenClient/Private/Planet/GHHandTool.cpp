@@ -210,7 +210,6 @@ namespace GH::Planet
             if (Part)
             {
                 Part->SetVisibility(bWorn);
-                Part->SetHiddenInGame(Mesh->bHiddenInGame);
             }
         }
     }
@@ -304,7 +303,6 @@ namespace GH::Planet
         const FQuat Align = FRotator(0,90,0).Quaternion();
         Gun->SetStaticMesh(Mesh);
         Gun->SetRelativeTransform(FTransform(Align,Align.RotateVector(-Pivot*Scale),FVector(Scale))*Grip);
-        Gun->SetHiddenInGame(Body->bHiddenInGame);
         Gun->SetVisibility(true);
     }
 
@@ -340,7 +338,6 @@ namespace GH::Planet
             }
             if (Model)
             {
-                Model->SetHiddenInGame(Body->bHiddenInGame);
                 Model->SetVisibility(bActive);
             }
         }
@@ -348,7 +345,6 @@ namespace GH::Planet
         if (!Arrow && Item == EGHHeldItem::Bow) Arrow = MakeWeapon(Character, Body, ArrowPart);
         if (Arrow)
         {
-            Arrow->SetHiddenInGame(Body->bHiddenInGame);
             Arrow->SetVisibility(false);
         }
 
@@ -382,7 +378,6 @@ namespace GH::Planet
         if (!Model) Model = NewPart(Character,TEXT("HandTool"),Mesh,TEXT("hand_r"));
         // 握点固定在手骨的局部空间。不依赖换装那一帧刚好处于跑步还是站立。
         Model->SetRelativeTransform(Grip(Item));
-        Model->SetHiddenInGame(Mesh->bHiddenInGame);
         Model->SetMesh(BuildHandTool(Item));
         Model->SetVisibility(true);
         if (Item == EGHHeldItem::Drill)
@@ -393,7 +388,6 @@ namespace GH::Planet
                 Bit->SetMesh(BuildHandTool(Item,true));
             }
             Bit->SetRelativeLocationAndRotation(FVector(19,0,8),FQuat::Identity);
-            Bit->SetHiddenInGame(Mesh->bHiddenInGame);
             Bit->SetVisibility(true);
         }
     }

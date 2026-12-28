@@ -71,6 +71,15 @@ namespace GH::Building
         for (const auto& Edge : Edges) Draw(Vertices[Edge.Key.X],Vertices[Edge.Key.Y]);
     }
 
+    FLinearColor FBuildingView::Paint(const FGHPartSpec& Spec)
+    {
+        static const FColor Palette[] = {FColor::White, FColor(174,112,67), FColor(157,161,169),
+            FColor(97,122,146), FColor(190,104,70), FColor(209,168,112), FColor(138,157,169),
+            FColor(164,78,57), FColor(142,214,223), FColor(79,110,140)};
+        const FColor Tint = Palette[FMath::Min<int32>(Spec.Material, UE_ARRAY_COUNT(Palette)-1)];
+        return FLinearColor::FromSRGBColor(Tint).Desaturate(Spec.Finish ? .6f : 0.f);
+    }
+
     static FDynamicMesh3 MakeMesh(const FPartGeometry& Part, TOptional<EOutline> Preview, const AGHBuildingDebris* Group = nullptr)
     {
         FDynamicMesh3 Mesh;
@@ -174,17 +183,13 @@ namespace GH::Building
 
         if (Part.Kind == EPart::Module)
         {
-            const FColor Palette[] = {FColor::White, FColor(174,112,67), FColor(157,161,169),
-                FColor(97,122,146), FColor(190,104,70), FColor(209,168,112), FColor(138,157,169),
-                FColor(164,78,57), FColor(142,214,223), FColor(79,110,140)};
-            const FColor Tint = Palette[FMath::Min<int32>(Part.Spec.Material, UE_ARRAY_COUNT(Palette)-1)];
             TArray<FVector> Vertices;
             TArray<int32> Indices;
             Module::Mesh(Part,Vertices,Indices);
             Mesh.EnableAttributes();
             Mesh.Attributes()->EnablePrimaryColors();
             auto* Colors = Mesh.Attributes()->PrimaryColors();
-            const FLinearColor Paint = FLinearColor::FromSRGBColor(Tint).Desaturate(Part.Spec.Finish ? .6f : 0.f);
+            const FLinearColor Paint = FBuildingView::Paint(Part.Spec);
             for (int32 I = 0; I < Indices.Num(); I+=3)
             {
                 const auto A = Vertices[Indices[I]], B = Vertices[Indices[I+1]], C = Vertices[Indices[I+2]];
@@ -213,7 +218,10 @@ namespace GH::Building
     {
         auto* Visual = NewObject<UDynamicMeshComponent>(&Scene);
         Visual->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
+        Visual->SetCanEverAffectNavigation(false);
+        Visual->SetGenerateOverlapEvents(false);
         Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Visual->SetDeferredCollisionUpdatesEnabled(true, false);
         Visual->SetCastShadow(false);
         Visual->SetMaterial(0, Material);
         return Visual;

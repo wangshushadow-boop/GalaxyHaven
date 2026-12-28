@@ -7,7 +7,10 @@
 #include "Building/GHConstruction.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHModuleGround.h"
+#include "Building/GHModuleDamage.h"
 #include "Building/GHPartShape.h"
+#include "Combat/GHArrow.h"
+#include "Combat/GHArrowTicks.h"
 #include "Components/CapsuleComponent.h"
 #include "Galaxy/GalaxyMap.h"
 #include "PhysicsEngine/BodySetup.h"
@@ -24,6 +27,7 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHTerrainSync.h"
 #include "Planet/GHHomeLayout.h"
+#include "Planet/GHWildBeast.h"
 #include "Tests/AutomationCommon.h"
 
 namespace GH::Building
@@ -333,6 +337,171 @@ namespace GH::Planet
     }
 }
 
+struct FGHBuildingFireTest
+{
+    static bool Enabled()
+    {
+        FString Floor;
+        return FParse::Value(FCommandLine::Get(), TEXT("GHFireFloor="), Floor) && Floor == TEXT("1");
+    }
+
+    static bool Check(FAutomationTestBase& Test, UGHBuildingState& State, AGHHomeScene& Scene, AGHPlanetCharacter& Walker)
+    {
+        using namespace GH::Building;
+        using EKind = FGHArrowEffect::EKind;
+        const FGHArrowEffect Fire{EKind::Fire, 9, 4000, 1000};
+        const FGHArrowSource Source(Walker);
+        auto& World = *State.GetWorld();
+        const auto& Parts = State.Pieces();
+        const auto Pose = Parts[0].Pose();
+        const auto Start = Pose.TransformPosition(FVector(-18., 0., 7.));
+        const auto Direction = Pose.GetUnitAxis(EAxis::X);
+        auto* Beast = World.SpawnActor<AGHWildBeast>(Start + Direction * 36., FRotator::ZeroRotator);
+        if (!Test.TestTrue(TEXT("墙后放置活兽"), IsValid(Beast) && Beast->Health() > 0)) return false;
+        ON_SCOPE_EXIT { Beast->Destroy(); };
+        double Distance = 0.;
+        FHitResult Hit;
+        const auto Trace = [&] { return GH::Archery::TraceShot(Source, {}, Start, Direction, 45., 2., Distance, Hit); };
+        const int32 Revision = State.Revision();
+        const auto Idle = [&] { return State.Burns.IsEmpty() && !World.GetTimerManager().TimerExists(State.BurnTimer); };
+        if (!Test.TestTrue(TEXT("首个箭面是下层木墙，墙后兽未命中"),
+            !Trace() && Hit.IsValidBlockingHit() && Hit.GetComponent() == Parts[0].Body.Get())) return false;
+        State.Ignite(Hit, {}, Fire);
+        State.Ignite(Hit, Source, {EKind::Poison, 3, 3000, 1000});
+        auto Forged = Hit;
+        Forged.ImpactPoint = Pose.GetLocation();
+        State.Ignite(Forged, Source, Fire);
+        if (!Test.TestTrue(TEXT("无射手、非火箭和伪造接触不点燃"), Idle() && State.Revision() == Revision)) return false;
+        State.Ignite(Hit, Source, Fire);
+        if (!Enabled()) return Test.TestTrue(TEXT("未授权地基不点燃"), Idle() && State.Revision() == Revision);
+
+        const int64 Now = GH::Archery::TimeMs(World);
+        if (!Test.TestTrue(TEXT("授权木墙点燃一次并启动计时器，命中时不扣损"),
+            Now >= 4000 && State.Burns.Num() == 1 && World.GetTimerManager().TimerExists(State.BurnTimer) &&
+            State.Burns[0].NextMs == Now + 1000 && State.Burns[0].EndMs == Now + 4000 &&
+            !Parts[0].ModuleDamage && State.Revision() == Revision)) return false;
+        auto Denied = Parts[0];
+        Denied.Spec.Material = Block::Stone;
+        Test.TestFalse(TEXT("石墙拒绝燃烧"), State.CanBurn(Denied, Source, Fire.Power));
+        Denied = Parts[0];
+        ++Denied.FloorId;
+        Test.TestFalse(TEXT("其他地基拒绝燃烧"), State.CanBurn(Denied, Source, Fire.Power));
+
+        auto* Peer = World.SpawnActor<AGHInventoryPlayerController>();
+        if (!Test.TestNotNull(TEXT("第二名射手的控制器"), Peer)) return false;
+        ON_SCOPE_EXIT { Peer->Destroy(); };
+        auto* Archer = Scene.Land(*Peer);
+        if (!Test.TestNotNull(TEXT("第二名射手降落"), Archer)) return false;
+        // 同帧平移整条时间轴，保留真实专服世界和碰撞。每次推进均经过生产的周期结算。
+        const auto Elapse = [&](int64 Delta)
+        {
+            auto& Burn = State.Burns[0];
+            Burn.StartMs -= Delta;
+            Burn.NextMs -= Delta;
+            Burn.EndMs -= Delta;
+            State.LastBurnAdvanceMs = -1;
+        };
+        const auto Instance = State.Burns[0].Instance;
+        Elapse(1000);
+        State.Ignite(Hit, FGHArrowSource(*Archer), Fire);
+        if (!Test.TestTrue(TEXT("同刻第二名射手只续期，首跳、来源和实例不变"),
+            State.Burns.Num() == 1 && State.Burns[0].Instance == Instance && State.Burns[0].Source == Source &&
+            State.Burns[0].Stacks == 1 && State.Burns[0].NextMs == Now && State.Burns[0].EndMs == Now + 4000 &&
+            State.Revision() == Revision && !Parts[0].ModuleDamage)) return false;
+
+        const auto Repair = [&]
+        {
+            FPiece Repaired;
+            FConstructionCost Cost;
+            const auto Timer = State.BurnTimer;
+            return PlanModuleRepair(Parts[0], &Repaired, Cost, &World) == EPlacement::Ready &&
+                State.CommitConstruction({.Updated = MakeArrayView(&Repaired, 1)}, [] { return true; }) == GH::Building::EPlacement::Ready &&
+                Parts[0].Body.Get() == Hit.GetComponent() && !Parts[0].ModuleDamage &&
+                Idle() && !World.GetTimerManager().TimerExists(Timer);
+        };
+        TArray<double> Samples;
+        for (int32 I = 0; I < 21; ++I)
+        {
+            if (I) State.Ignite(Hit, Source, Fire);
+            if (!Test.TestTrue(TEXT("修复后能重新点燃"), State.Burns.Num() == 1)) return false;
+            Elapse(I ? 1001 : 1);
+            const int32 Before = State.Revision();
+            const double Begin = FPlatformTime::Seconds();
+            const bool bAdvanced = GH::Combat::PrepareSight(World);
+            Samples.Add((FPlatformTime::Seconds() - Begin) * 1.e6);
+            if (!Test.TestTrue(TEXT("首跳扣除木材减伤且同毫秒视线不重复扣损"),
+                bAdvanced && !GH::Combat::PrepareSight(World) && State.Revision() == Before + 1 &&
+                Parts[0].ModuleDamage == 7 && !Parts[1].ModuleDamage && State.Burns.Num() == 1)) return false;
+            if (!Test.TestTrue(TEXT("修复复用原碰撞并撤销旧火和计时器"), Repair())) return false;
+        }
+        Samples.Sort();
+        UE_LOG(LogTemp, Display, TEXT("BuildingFire single tick parts=2 n=21 median_us=%.2f p95_us=%.2f active=1 interval_ms=%d timers_after=%d"),
+            Samples[10], Samples[19], Fire.IntervalMs, int32(World.GetTimerManager().TimerExists(State.BurnTimer)));
+
+        State.Ignite(Hit, Source, {EKind::Fire, 3, 4000, 1000});
+        if (!Test.TestTrue(TEXT("低威力火箭也可有效点燃"), State.Burns.Num() == 1)) return false;
+        Elapse(4000);
+        const int32 Expiry = State.Revision();
+        State.WakeBurns();
+        if (!Test.TestTrue(TEXT("到期同刻只补前三跳并解除计时器"),
+            State.Revision() == Expiry + 3 && Parts[0].ModuleDamage == 3 && Idle() && Repair())) return false;
+        const FGHArrowSource PeerSource(*Archer);
+        State.Ignite(Hit, PeerSource, Fire);
+        if (!Test.TestTrue(TEXT("第二名射手单独点燃"), State.Burns.Num() == 1)) return false;
+        Elapse(1001);
+        Peer->UnPossess();
+        State.Ignite(Hit, PeerSource, Fire);
+        if (!Test.TestTrue(TEXT("失控前结清上一跳，旧射手不能续火"),
+            !PeerSource.Get() && Parts[0].ModuleDamage == 7 && Idle() && Repair())) return false;
+
+        // 上层即使恰好触坡，也只保留下层一个支点。
+        auto Upper = Parts[1];
+        Upper.Contacts = 0;
+        if (!Test.TestTrue(TEXT("上层只靠下层木墙支撑"),
+            State.CommitConstruction({.Updated = MakeArrayView(&Upper, 1)}, [] { return true; }) == GH::Building::EPlacement::Ready && Parts[1].Fixed())) return false;
+        TArray<FPiece> Rebuild{Parts[0], Parts[1]};
+        State.Ignite(Hit, Source, Fire);
+        if (!Test.TestTrue(TEXT("重新点燃支点"), State.Burns.Num() == 1)) return false;
+        Elapse(3000);
+        const int32 Before = State.Revision();
+        State.AdvanceBurns();
+        if (!Test.TestTrue(TEXT("跨帧补算只提交严格早于当前毫秒的两跳"),
+            State.Revision() == Before + 2 && Parts[0].ModuleDamage == 14 && State.Burns.Num() == 1)) return false;
+        {
+            TGuardValue<bool> Fail(State.bFailDebrisSpawn, true);
+            Elapse(1);
+            State.WakeBurns();
+            if (!Test.TestTrue(TEXT("脱落提交失败不发版本，不扣损，不遗留燃烧"),
+                State.Revision() == Before + 2 && Parts[0].ModuleDamage == 14 && Parts[1].Fixed() &&
+                !Scene.FindDebris(Upper.Id) && Idle())) return false;
+        }
+        State.Ignite(Hit, Source, Fire);
+        if (!Test.TestTrue(TEXT("失败后新命中可再次点燃"), State.Burns.Num() == 1)) return false;
+        Elapse(4000);
+        if (!Test.TestTrue(TEXT("下一箭先结清旧火，墙毁后才命中原来被挡的兽"),
+            Trace() == Beast && !Hit.bBlockingHit && Parts[0].bRemoved && Idle())) return false;
+        const auto* Group = Scene.FindDebris(Upper.Id);
+        State.AdvanceBurns();
+        if (!Test.TestTrue(TEXT("最后支点烧毁只脱落一次，残件标记来源"),
+            State.Revision() == Before + 3 && Group && Group->FromFire() && Group->GetMembers().Num() == 1 &&
+            Parts[1].GroupId == Upper.Id && State.Dismantle(Parts[1]) == GH::Building::EPlacement::Ready)) return false;
+
+        // 复原原址给后续挖地测试，使用新编号，拒绝沿用旧地基的点燃权限。
+        for (auto& Part : Rebuild)
+        {
+            Part.Body.Reset();
+            Part.Id += 2;
+            Part.FloorId += 2;
+            if (Part.HostId) Part.HostId += 2;
+        }
+        if (!Test.TestTrue(TEXT("原址重建两件木材"), State.CommitConstruction({MoveTemp(Rebuild)}, [] { return true; }) == GH::Building::EPlacement::Ready &&
+            Parts.Num() == 4 && Parts[2].Fixed() && Parts[3].Fixed() && !Trace() && Hit.GetComponent() == Parts[2].Body.Get()))
+            return false;
+        State.Ignite(Hit, Source, Fire);
+        return Test.TestTrue(TEXT("换件不继承燃烧或旧地基授权"), Idle() && !Parts[2].ModuleDamage);
+    }
+};
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHHomeSceneTest, "GalaxyHaven.Server.HomeScene",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
 
@@ -370,13 +539,15 @@ bool FGHHomeSceneTest::RunTest(const FString&)
     for (auto& Delta : State->Structures().BuildHistory) SavedHistory->Add(MoveTemp(Delta));
     const int32 SavedRevision = State->Structures().BuildRevision;
     const int32 SavedTerrainRevision = State->Home().TerrainRevision;
-    const auto SavedCRC = State->Home().InitialSurfaceCRC;
+    const auto SavedGroundHistory = MoveTemp(State->Home().GroundHistory);
+    const auto SavedStructureHistory = MoveTemp(State->Home().StructureHistory);
+    const bool bSavedOpen = State->Home().bOpenedBefore;
     State->Structures().BuildRevision = State->Home().TerrainRevision = 0;
     const auto Restore = [State, SavedTerrain, SavedPieces, SavedBuildings, SavedHistory, SavedRevision,
-        SavedTerrainRevision, SavedCRC, SavedGrid, SavedSamples, SavedSnapshot]
+        SavedTerrainRevision, SavedGroundHistory, SavedStructureHistory, bSavedOpen, SavedGrid, SavedSamples, SavedSnapshot]
     {
         State->Home().Close();
-        State->Home().InitialSurfaceCRC = SavedCRC;
+        State->Home().bOpenedBefore = bSavedOpen;
         State->Home().HomeTerrain = SavedTerrain;
         State->Structures().HomePieces = SavedPieces;
         State->Structures().Buildings = SavedBuildings;
@@ -386,9 +557,11 @@ bool FGHHomeSceneTest::RunTest(const FString&)
         for (int32 I = 0; I < SavedHistory->Num(); ++I) State->Structures().BuildHistory[I] = MoveTemp((*SavedHistory)[I]);
         State->Structures().BuildRevision = SavedRevision;
         State->Home().TerrainRevision = SavedTerrainRevision;
+        State->Home().GroundHistory = SavedGroundHistory;
+        State->Home().StructureHistory = SavedStructureHistory;
         return true;
     };
-    State->Home().InitialSurfaceCRC.Reset();
+    State->Home().bOpenedBefore = false;
     State->Home().HomeTerrain = FreshTerrain;
 
     // 未生成完就离开。迟到的异步结果不能覆盖重新打开的场景。
@@ -415,11 +588,32 @@ bool FGHHomeSceneTest::RunTest(const FString&)
     {
         auto* Scene = State->Home().Open();
         if (!TestNotNull(TEXT("进入家园"), Scene)) return true;
+        if (!bMissingBag && FGHBuildingFireTest::Enabled() && GH::Archery::TimeMs(*State->GetWorld()) < 4000 &&
+            FPlatformTime::Seconds() - Visit->Start < 40) return false;
         if (Scene->IsLoading() && FPlatformTime::Seconds() - Visit->Start < 40) return false;
         if (!TestTrue(TEXT("无客户端时地形碰撞就绪"), Scene->IsReady()))
         {
             State->Home().Close();
             return true;
+        }
+        // 同帧施工会用到首棵树及赤道岩柱。两处可能都在初始台地以外，先等真实碰撞就绪。
+        if (!bMissingBag)
+        {
+            const auto Field = State->Home().Terrain();
+            const FVector Axis = FVector::ForwardVector;
+            const FVector Foot = HomeCenter + Axis * (Field->Radius() + Field->SurfaceHeight(Axis)) * 100.;
+            bool bLoaded = Scene->EnsureMovement(Foot, Foot + Axis * 1000., 1600.);
+            if (!Field->Trees().IsEmpty())
+            {
+                const FVector Root = HomeCenter + Field->Trees()[0].RootM * 100.;
+                bLoaded &= Scene->EnsureMovement(Root, Root, 1200.);
+            }
+            if (!bLoaded && FPlatformTime::Seconds() - Visit->Start < 40.) return false;
+            if (!TestTrue(TEXT("远处树根和岩柱区域可施工"), bLoaded))
+            {
+                State->Home().Close();
+                return true;
+            }
         }
         auto* Player = State->GetWorld()->SpawnActor<AGHInventoryPlayerController>();
         ON_SCOPE_EXIT
@@ -543,7 +737,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 auto Invalid = Trial;
                 Invalid[1].Spec.StartCm = Invalid[1].Spec.EndCm;
                 TestFalse(TEXT("批量中有零长度方材时整笔拒绝"),
-                    State->Structures().CommitConstruction({Invalid},[]{ return true; }));
+                    State->Structures().CommitConstruction({Invalid},[]{ return true; }) == GH::Building::EPlacement::Ready);
                 for (const bool bFailShape : {true,false})
                 {
                     TGuardValue<int32> Failure(Scene->FailBlueprintPart,bFailShape ? 1 : INDEX_NONE);
@@ -573,7 +767,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                         }
                         return false;
                     };
-                    const bool bApplied = State->Structures().CommitConstruction({Trial},Pay);
+                    const bool bApplied = State->Structures().CommitConstruction({Trial},Pay) == GH::Building::EPlacement::Ready;
                     TInlineComponentArray<UGHBuildingBox*> Remains;
                     Scene->GetComponents(Remains);
                     if (!TestTrue(bFailShape ? TEXT("创建第二件失败回滚第一件且不扣款") :
@@ -598,12 +792,14 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 Bag->GetSnapshot().StockCount(1,EGHShape::Cube)==Initial &&
                 State->Structures().HomePieces[1].Pose().GetLocation().Equals(FirstPose.TransformPosition(FVector(0.,0.,20.)),.01)))
                 return true;
+            if (!FGHBuildingFireTest::Check(*this, State->Structures(), *Scene, *Walker)) return true;
             const auto& SceneParts = State->Structures().HomePieces;
             const int32 InitialCount = SceneParts.Num();
-            const int32 Floor = 0;
+            const int32 Floor = InitialCount - 2;
+            Id = SceneParts[Floor].Id;
             // 挖填后的坡面也可能碰到上层。模拟整段地面移除，逐件清掉所有实际地锚。
             FStructureEdit LostGround;
-            for (int32 I = 0; I < InitialCount; ++I)
+            for (int32 I = Floor; I < InitialCount; ++I)
                 if (SceneParts[I].Contacts) LostGround.Add(I,SceneParts[I]).Contacts = 0;
             const auto OldBody = State->Structures().HomePieces[Floor].Body;
             const int32 OldRevision = State->Structures().BuildRevision;
@@ -612,7 +808,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 TGuardValue<bool> SpawnFailure(State->Structures().bFailDebrisSpawn, bFailSpawn);
                 bool bCostCalled = false;
                 const bool bApplied = State->Structures().ResolveSupports(LostGround, {}, nullptr,
-                    [&] { bCostCalled = true; return false; });
+                    [&] { bCostCalled = true; return false; }) == GH::Building::EPlacement::Ready;
                 TestTrue(bFailSpawn ? TEXT("残件创建失败不触发扣料") : TEXT("扣料失败销毁暂存残件"),
                     !bApplied && bCostCalled != bFailSpawn && State->Structures().BuildRevision == OldRevision &&
                     !Scene->FindDebris(Id) && State->Structures().HomePieces.Num() == InitialCount &&
@@ -638,7 +834,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
             const auto Relative = Group->GetMembers()[1].Relative;
             const auto BuildRev = State->Structures().BuildRevision;
             const auto TerrainRev = State->Home().TerrainRevision;
-            const auto CRC = Scene->GetSurfaceCRC();
+            const auto CRC = Scene->PlateauCRC();
             // 在下一次物理积分前核对，避免帧长影响速度和姿态断言。
             Visit->Ready = State->Home().OnGenerated.AddLambda(
                 [this, State, Visit, Id, Pose, Relative, BuildRev, TerrainRev, CRC, Up]
@@ -649,7 +845,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                     NewGroup && NewGroup->IsActiveGroup() && NewGroup->GetMembers().Num() == 2)) return;
                 auto* NewBody = CastChecked<UPrimitiveComponent>(NewGroup->GetRootComponent());
                 Visit->bRestored = TestTrue(TEXT("保留地形基线、版本、刚体、成员和运动"),
-                    Reopened->GetSurfaceCRC() == CRC && TerrainRev > 0 && State->Home().TerrainRevision == TerrainRev &&
+                    Reopened->PlateauCRC() == CRC && TerrainRev > 0 && State->Home().TerrainRevision == TerrainRev &&
                     State->Structures().BuildRevision == BuildRev && NewBody->IsSimulatingPhysics() &&
                     NewGroup->GetActorTransform().Equals(Pose, .01) && NewGroup->GetMembers()[1].Relative.Equals(Relative) &&
                     NewBody->GetPhysicsLinearVelocity().Equals(Up * 50, .01) &&
@@ -697,7 +893,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                     if (TestNotNull(TEXT("重开后玩家库存存在"),Bag))
                         TestTrue(TEXT("服务端方材线面体建造"),GH::Building::VerifyStockBatch(*this,*State,*Walker,*Bag,
                             [&](const GH::Building::FPiece& Target,TFunctionRef<bool()> Charge)
-                            { return State->Structures().Dismantle(Target,Charge); }));
+                            { return State->Structures().Dismantle(Target,Charge) == GH::Building::EPlacement::Ready; }));
                 }
                 State->Home().Close();
                 Visitor->Destroy();
@@ -722,7 +918,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 if (!TestTrue(TEXT("追平期间开挖隧道"), !Home.CommitBrush(Plan, [] { return true; }).IsEmpty())) return true;
                 UE_LOG(LogTemp, Display, TEXT("ServerReopen final rev=%d terrain=%d samples=%d surface=%08x rocks=%d"),
                     State->Structures().Revision(), Home.Revision(), Home.Terrain()->GetChanges().Num(),
-                    Scene->GetSurfaceCRC(), Scene->GetRocks().Num());
+                    Scene->PlateauCRC(), Scene->GetRocks().Num());
                 return true;
             }
             if (FPlatformTime::Seconds() - Visit->Start < 90.) return false;

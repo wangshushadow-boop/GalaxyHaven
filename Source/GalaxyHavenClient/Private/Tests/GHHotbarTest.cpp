@@ -3,6 +3,8 @@
 #include "Building/GHBuildPresets.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/AutomationCommon.h"
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHHotbarTest, "GalaxyHaven.Network.Hotbar",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 
@@ -38,6 +40,54 @@ bool FGHHotbarTest::RunTest(const FString&)
     TestTrue(TEXT("自定义构件失效不影响预设快捷格"),
         Bar.State(Bar.Get(9),Layout) == EBindingState::StaleDesign &&
         Bar.State(Bar.Get(7),Layout) == EBindingState::Ready);
-    return FGHStockUITestRun::Start(*this,TEXT("Hotbar"));
+    using namespace GH::SlateTests;
+    FGHStockUITestRun::Start(*this,TEXT("Hotbar"));
+
+    // 两端绑定的方材不同。离开地表时不保留控件，重新进入后核对各自的快捷格。
+    const auto Saved = MakeShared<FBinding>();
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this,Saved]
+    {
+        if (HasAnyErrors()) return true;
+        const auto View = PlanetView();
+        if (!TestTrue(TEXT("地表已绑定快捷栏"), View && View->Hotbar)) return true;
+        *Saved = View->Hotbar->Model().Get(7);
+        TestTrue(TEXT("从地表返回星图"), ClickButton("LeaveHome"));
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.25f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]
+    {
+        if (HasAnyErrors()) return true;
+        TestFalse(TEXT("返回星图后地表已离开活动控件树"), PlanetView().IsValid());
+        TestTrue(TEXT("打开星图背包"), ClickButton("ToggleBag"));
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.25f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]
+    {
+        if (HasAnyErrors()) return true;
+        const auto Root = FSlateApplication::Get().GetGameViewport().ToSharedRef();
+        TestFalse(TEXT("星图背包独占页面"), FindWidget(Root,"SGHGalaxyCanvas").IsValid());
+        SendWalkKey(EKeys::Escape,true);
+        SendWalkKey(EKeys::Escape,false);
+        const auto Button = FindWidget(Root,"ToggleBag");
+        TestTrue(TEXT("关闭背包后焦点回到星图按钮"), Button && Button->HasKeyboardFocus());
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.25f));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]
+    {
+        if (!HasAnyErrors()) TestTrue(TEXT("由星图重新进入地表"), ClickButton("EnterHome"));
+        return true;
+    }));
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this,Saved]
+    {
+        if (HasAnyErrors()) return true;
+        const auto View = PlanetView();
+        if (!View || !View->Camera.OnSurface() || !View->Hotbar) return false;
+        TestTrue(TEXT("重建地表视图后保持本地快捷格绑定"), View->Hotbar->Model().Get(7) == *Saved);
+        return true;
+    }));
+    return true;
 }
 #endif

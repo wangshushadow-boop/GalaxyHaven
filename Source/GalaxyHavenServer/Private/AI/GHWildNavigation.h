@@ -8,6 +8,7 @@ namespace GH::AI
     struct FDirect { int32 StalledSteps = 0; };
     struct FQueued { double Since; };
     struct FBackoff { double RetryAt; };
+    struct FWaitingArea { FBox Bounds; };
     struct FFollowing
     {
         TArray<FVector> PointsCm;
@@ -29,7 +30,7 @@ namespace GH::AI
         FSurfaceGoal Anchor;
         FVector HomeCm = FVector::ZeroVector;
         double LeashCm = 0.;
-        TVariant<FDirect, FQueued, FBackoff, FFollowing> State{};
+        TVariant<FDirect, FQueued, FBackoff, FFollowing, FWaitingArea> State{};
 
         // 同一任务允许目标移动。只有复用已生成的路线时才检查坐标偏移。
         bool MatchesGoal(const FSurfaceGoal& Goal, const FVector& Home, double Leash) const

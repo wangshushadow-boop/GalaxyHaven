@@ -44,6 +44,7 @@ namespace GH::Building
             const FBlueprintDesign& Design;
             TConstArrayView<FPiece> Fitted;
             FLayout* const Layout;
+            const FBuildArea* Area = nullptr; // 现场施工由角色提供，离线编辑不访问区块。
             FVector Shift = FVector::ZeroVector;
             bool bMirror = false;
 

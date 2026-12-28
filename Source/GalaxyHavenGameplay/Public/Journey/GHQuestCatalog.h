@@ -40,6 +40,10 @@ struct GALAXYHAVENGAMEPLAY_API FGHMonsterDefinition
     UPROPERTY() int32 Power = 0;
     UPROPERTY() int32 RespawnMs = 0;
     UPROPERTY() int32 TableId = 0;
+    UPROPERTY(NotReplicated) int32 OpenWeight = 0;
+    UPROPERTY(NotReplicated) int32 GroveWeight = 0;
+    UPROPERTY(NotReplicated) int32 BankWeight = 0;
+    UPROPERTY(NotReplicated) int32 HighlandWeight = 0;
     UPROPERTY(NotReplicated) uint8 Bindings = 0;
 };
 

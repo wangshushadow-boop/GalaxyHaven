@@ -7,9 +7,17 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHHomeScene.h"
 #include "GameToolsSpace.h"
 
 AGHArrow::FOnAppeared AGHArrow::Appeared;
+
+bool GH::Archery::EnsureShot(const UWorld& World, FVector Start, FVector Direction, double Length, double Radius)
+{
+    const auto* Game = World.GetGameState<AGHGalaxyGameState>();
+    auto* Scene = Game ? Game->Home().Scene() : nullptr;
+    return Scene && Scene->EnsureSight(Start, Start + Direction * Length, Radius);
+}
 
 static AGHBeast* TraceArrowSegment(const AGHPlanetCharacter& Shooter, const FGHTrainingEncounter* Training, FVector Start,
     FVector Direction, double Length, double Radius, double& Distance, FHitResult* Surface,
@@ -41,6 +49,8 @@ static AGHBeast* TraceArrowSegment(const AGHPlanetCharacter& Shooter, const FGHT
 AGHBeast* GH::Archery::Trace(const AGHPlanetCharacter& Shooter, FVector Start,
     FVector Direction, double Length, double Radius, double& Distance)
 {
+    Distance = Length;
+    if (!EnsureShot(*Shooter.GetWorld(), Start, Direction, Length, Radius)) return nullptr;
     return TraceArrowSegment(Shooter, nullptr, Start, Direction, Length, Radius, Distance, nullptr, {});
 }
 
@@ -112,6 +122,13 @@ void AGHArrow::Tick(float DeltaSeconds)
 
     const float End = FMath::Min(Range,float((GetWorld()->GetTimeSeconds()-Fired)*Speed));
     if (End <= Travel) return;
+    if (!Source.Get())
+    {
+        Destroy();
+        return;
+    }
+    // 暂停时不更新 Travel。恢复后从上个安全位置补查整段，不能跳过途中障碍。
+    if (!GH::Archery::EnsureShot(*GetWorld(), GetActorLocation(), Direction, End - Travel, Radius)) return;
     TGuardValue<bool> Tracing(bTracing, true);
     double Step = 0.;
     FHitResult Surface;

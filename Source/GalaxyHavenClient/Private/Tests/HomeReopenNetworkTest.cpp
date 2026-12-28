@@ -134,7 +134,7 @@ bool FGHHomeReopenNetworkTest::RunTest(const FString&)
         const int32 Rocks = GH::Planet::CountReadyRocks(*World);
         if (Rocks <= 0) return Fail(TEXT("落石缺少复制形状或碰撞"));
         UE_LOG(LogTemp, Display, TEXT("NetworkHomeReopen OK player=%d peer=%d rev=%d terrain=%d samples=%d surface=%08x rocks=%d records=%d group=%d base=%d next=%d cubes=2 boxes=2 landed=2"),
-            Player, Peer, Rev, Terrain, Samples, Scene->GetSurfaceCRC(), Rocks, Parts.Num(), Group->GetGroupId(), Base.Id, Next.Id);
+            Player, Peer, Rev, Terrain, Samples, Scene->PlateauCRC(), Rocks, Parts.Num(), Group->GetGroupId(), Base.Id, Next.Id);
         Run->Done = Now;
         return false;
     }));

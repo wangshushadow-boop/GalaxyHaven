@@ -62,7 +62,7 @@ bool FGHBrushTest::RunTest(const FString&)
         if (!TestTrue(TEXT("全段连通"), Field.Density(FIntVector(X, 24, Z)) > 0)) return false;
     }
     TestTrue(TEXT("隧道外侧保留岩壁"), Field.Density(FIntVector(0, 24, 4)) < 0);
-    TestTrue(TEXT("再次进入会重建深层区块"), Field.Chunks().Contains(FIntVector(0, 0, 0)));
+    TestTrue(TEXT("再次进入会重建深层区块"), Field.IsEdited(FIntVector(0, 0, 0)));
     return true;
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHMaterialTest, "GalaxyHaven.Chart.Materials",

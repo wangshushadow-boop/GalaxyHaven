@@ -4,6 +4,7 @@
 #include "Misc/TVariant.h"
 
 class UWorld;
+struct FCollisionResponseParams;
 
 namespace GH::AI
 {
@@ -12,6 +13,9 @@ namespace GH::AI
     inline constexpr double WildLookAhead = 40.;
     inline constexpr double MaxSampleInterval = 30.;
     inline constexpr double MaxStepHeight = 30.;
+
+    // 从一处起点向任意切向试步时，覆盖探地、扫掠和落点前探的保守半径。
+    double StepRadius(double TravelCm, double ClearanceCm = WildClearance);
 
     struct FTraversalContext
     {
@@ -39,6 +43,7 @@ namespace GH::AI
     using FTraceResult = TVariant<FSurfaceSegment, FTraceFailure>;
 
     bool Ground(UWorld& World, const FVector& Up, double Start, double End, FVector& Point, double MinUp = .88);
+    const FCollisionResponseParams& FixedSurfaceResponses();
 
     // 同一径向的位移为零，目标径向与当前切面无交点时返回空值。
     TOptional<FVector> SurfaceDelta(const FVector& From, const FVector& TargetUp);

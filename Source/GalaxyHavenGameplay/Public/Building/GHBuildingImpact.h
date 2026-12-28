@@ -19,8 +19,10 @@ namespace GH::Building
     {
     public:
         bool Enqueue(const FPiece& Part, int32 Index, FVector Impulse, double SpeedLimit);
+        void Retain(const FImpact& Hit);
         void Take(int32 Budget, TArray<FImpact>& Out);
         int32 Num() const { return Targets.Num(); }
+        const auto& Pending() const { return Targets; }
 
     private:
         TQueue<int32> Order;

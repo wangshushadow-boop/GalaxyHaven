@@ -5,6 +5,7 @@
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
+#include "Galaxy/GHGalaxyGameState.h"
 
 namespace GH::Building
 {
@@ -12,6 +13,10 @@ namespace GH::Building
         const FGHBuildTuning& Settings, TConstArrayView<int32> Retired, FText* Hint)
     {
         if (!Part.Fixed() || !ValidPlacement(Part)) return EPlacement::Invalid;
+        // 首次选星使用独立的候选地表。正式场景须先补齐碰撞，避免把缺块判成空地。
+        const auto* State = World.GetGameState<AGHGalaxyGameState>();
+        if (auto* Scene = State ? State->Home().Scene() : nullptr; Scene && !Module::EnsurePart(Scene,Part))
+            return EPlacement::Pending;
         FCollisionObjectQueryParams Objects;
         for (const auto Channel : {ECC_Pawn,ECC_PhysicsBody,ECC_WorldDynamic,ECC_WorldStatic})
             Objects.AddObjectTypesToQuery(Channel);

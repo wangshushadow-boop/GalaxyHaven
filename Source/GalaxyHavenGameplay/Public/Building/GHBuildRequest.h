@@ -133,6 +133,14 @@ struct FGHBuildRequest
 
     bool operator==(const FGHBuildRequest&) const = default;
 
+    // 比对专服复算结果时，现场修订另按实际影响范围复核。重放去重仍比较原请求全部字段。
+    bool MatchesIntent(FGHBuildRequest Computed) const
+    {
+        Computed.Revision = Revision;
+        Computed.TerrainRevision = TerrainRevision;
+        return StaticStruct()->CompareScriptStruct(&Computed, this, 0);
+    }
+
     bool IsBlueprintAction() const
     {
         return Action == EGHBuildAction::Blueprint;

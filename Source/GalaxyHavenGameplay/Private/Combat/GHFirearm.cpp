@@ -114,6 +114,10 @@ void UGHRangedComponent::ServerFirearm_Implementation(uint8 Entry, int32 Life, u
 
     if (bReload) return StartReload(*Gun,Entry,Life);
     const FVector Ray = Direction.GetSafeNormal();
+    const double Range = GH::Debug::Read(GetWorld(), Gun->RangeCm);
+    const double Radius = GH::Debug::Read(GetWorld(), Gun->RadiusCm);
+    if (!GH::Archery::EnsureShot(*GetWorld(), ShotOrigin(Gun), Ray, Range, Radius))
+        return ClientRejectFirearm(Request);
     const FVector Origin = StartFirearm(*Gun,Ray,false);
     Spent[GunIndex(Entry)] = uint8(Magazine.spent);
     const int32 ShotId = ++GunShots;
@@ -123,7 +127,7 @@ void UGHRangedComponent::ServerFirearm_Implementation(uint8 Entry, int32 Life, u
     double Distance = 0.;
     FHitResult Surface;
     auto* Beast = GH::Archery::TraceShot(Source, FGHTrainingEncounter(Pawn), Origin, Ray,
-        GH::Debug::Read(GetWorld(),Gun->RangeCm), GH::Debug::Read(GetWorld(),Gun->RadiusCm), Distance, Surface);
+        Range, Radius, Distance, Surface);
     if (!IsValid(this) || !Source.Get()) return;
     if (Beast) Beast->RangedHit(Pawn,Origin + Ray*Distance,Power,
         ShotId,EGHImpactSource::Firearm,Ray,GH::Pack::EEntry(Entry)==GH::Pack::EEntry::LongPistol);

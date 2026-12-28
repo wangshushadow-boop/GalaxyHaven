@@ -1,7 +1,9 @@
 #include "Building/GHBuildingState.h"
 #include "Building/GHBuildBaseline.h"
+#include "Building/GHBuildingDebris.h"
 #include "Building/GHBuildingReplica.h"
 #include "Building/GHBuildingWire.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
 
 void UGHBuildingState::RecordDelta(TConstArrayView<int32> Indices)
@@ -9,8 +11,23 @@ void UGHBuildingState::RecordDelta(TConstArrayView<int32> Indices)
     TArray<FGHPlacedPart> Delta;
     Delta.Reserve(Indices.Num());
     // 同一笔拆除、断裂或地形更新只提交一个版本。删除记录保留原 ID。
+    FBox Bounds(ForceInit);
+    bool bMoving = false;
     for (int32 Index : Indices)
+    {
+        // 既要包括移动、拆除前的旧占位，也要包括新占位。动态组坐标已脱离固定记录。
+        if (Buildings.IsValidIndex(Index))
+        {
+            const auto& Before = Buildings[Index];
+            Bounds += Before.StockBounds().TransformBy(Before.Pose());
+            bMoving |= Before.GroupId != 0;
+        }
+        Bounds += HomePieces[Index].WorldBounds();
+        bMoving |= HomePieces[Index].GroupId != 0;
         Delta.Add(FGHPlacedPart{HomePieces[Index],BuildRevision});
+    }
+    if (auto* State = Cast<AGHGalaxyGameState>(GetOwner()))
+        State->Home().StructureHistory.Record(BuildRevision, bMoving ? FBox(ForceInit) : Bounds);
     // 先对照上一版本编码一次，再更新基线。所有连接共享不可变的增量。
     BuildHistory[BuildRevision % HistorySize] = GH::Building::EncodeBuildings(
         BuildRevision-1, BuildRevision, Delta, Buildings, &AssemblySamples);
@@ -30,10 +47,12 @@ int32 GH::Building::NextBase(int32 Confirmed, int32 Latest, int32 Capacity)
     return Confirmed < 0 || Latest - Confirmed > Capacity ? INDEX_NONE : Confirmed;
 }
 
-TSharedPtr<const GH::Building::FBuildingBatch> UGHBuildingState::NextBatch(int32& Base, int32& Revision)
+TSharedPtr<const GH::Building::FBuildingBatch> UGHBuildingState::NextBatch(int32& Base, int32& Revision,
+    bool bPairWithTerrain)
 {
     Base = GH::Building::NextBase(Revision, BuildRevision, HistorySize);
-    if (Base != INDEX_NONE)
+    // 地形合并到最新值时，不能将历史建筑安装在新地形上。跨多版直接取共同终点的快照。
+    if (Base != INDEX_NONE && (!bPairWithTerrain || Base == BuildRevision - 1))
     {
         if (auto Delta = BuildHistory[(Base + 1) % HistorySize])
         {
@@ -143,6 +162,9 @@ GH::Building::EApply UGHBuildingState::ReceiveBuildings(int32 Base, int32 Revisi
 
     // 删除记录仍占用原槽位。正常增量只还原变更件，保留姿态和形状未变的碰撞体。
     auto* Scene = ActiveScene();
+    if (Scene)
+        for (int32 I = Buildings.Num(); I < HomePieces.Num(); ++I)
+            if (auto* Old = HomePieces[I].Body.Get()) Scene->RemoveBuilding(*Old);
     HomePieces.SetNum(Buildings.Num());
     const auto Install = [&](int32 I)
     {
@@ -179,13 +201,35 @@ GH::Building::EApply UGHBuildingState::ReceiveBuildings(int32 Base, int32 Revisi
 
 bool UGHBuildingState::CheckSceneReady()
 {
-    // 新的动态组可能还在另一个通道上。碰撞未就绪时不允许本地试放或拆除。
+    // 数据收件已单独确认。旧组分裂后可能沿用原编号，要等独立的 Actor 通道追平实际成员。
+    bWaitingForBuildings = true;
     const auto* Scene = ActiveScene();
-    bWaitingForBuildings = !Scene || !Scene->IsReady() || HomePieces.ContainsByPredicate([Scene](const auto& Part)
+    if (BuildRevision < 0 || !Scene || !Scene->IsReady()) return false;
+    const auto HasCollision = [](const USceneComponent* Body)
     {
-        return (Part.Fixed() && !Part.Body.IsValid()) || (Part.GroupId && !Scene->FindDebris(Part.GroupId));
-    });
-    return !bWaitingForBuildings;
+        return Body && Body->IsRegistered() && Body->IsPhysicsStateCreated() && Body->IsCollisionEnabled();
+    };
+    for (const auto& [Id, Indices] : DebrisIndices)
+    {
+        const auto* Group = Scene->FindDebris(Id);
+        if (!Group || !Group->IsActiveGroup() || !HasCollision(Group->GetRootComponent())) return false;
+        const auto& Members = Group->GetMembers();
+        if (Members.Num() != Indices.Num()) return false;
+        for (int32 I = 0; I < Indices.Num(); ++I)
+            if (Members[I].Id != HomePieces[Indices[I]].Id) return false;
+    }
+    // 远端只需要记录。未激活的固定件不能阻塞不同区域的玩家入场。
+    for (const auto& Part : HomePieces)
+    {
+        if (!Part.Fixed()) continue;
+        if (const auto* Body = Part.Body.Get())
+        {
+            if (Body->GetOwner() != Scene || !HasCollision(Body)) return false;
+        }
+        else if (Scene->WantsCollision(Part.WorldBounds())) return false;
+    }
+    bWaitingForBuildings = false;
+    return true;
 }
 
 #if WITH_DEV_AUTOMATION_TESTS

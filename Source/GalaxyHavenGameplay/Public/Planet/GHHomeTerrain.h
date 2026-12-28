@@ -5,16 +5,52 @@
 #include "Planet/GHEnvironment.h"
 #include "Planet/GHPlanetGeneration.h"
 #include "Planet/GHResourceRoutes.h"
+#include "Planet/GHSurfaceSites.h"
 #include "Settings/GHRuleDefaults.h"
 
 struct FHitResult;
 class AGHFallenRock;
+class AGHHomeScene;
 class UGHHomeState;
 class FGHSupportTest;
 
 namespace GH::Planet
 {
     struct FInitialTerrain;
+    enum class ESurfaceSource : uint8 { Natural, Geometry, Colored };
+
+    // 区块键使用游戏轴序，每轴向下取整。格点坐标与块键不能直接相加。
+    using FChunkKey = FIntVector;
+    struct GALAXYHAVENGAMEPLAY_API FChunkBox
+    {
+        FChunkKey Min, Max;
+        static TOptional<FChunkBox> Query(const FBox& BoundsM, double MarginM);
+        static TOptional<FChunkBox> FromWorld(const FBox& BoundsCm, double MarginCm = 0.);
+        void Visit(TFunctionRef<void(FChunkKey)> Visitor) const
+        {
+            for (int32 X = Min.X; X <= Max.X; ++X)
+            for (int32 Y = Min.Y; Y <= Max.Y; ++Y)
+            for (int32 Z = Min.Z; Z <= Max.Z; ++Z)
+                Visitor(FChunkKey(X, Y, Z));
+        }
+    };
+
+    // 全局格点闭区间，含共享边界和两侧法线邻点。
+    struct GALAXYHAVENGAMEPLAY_API FChunkSamples
+    {
+        FChunkKey Key;
+        FIntVector Min, Max;
+        static TOptional<FChunkSamples> ForKey(FChunkKey InKey);
+    };
+
+    // 同一笔笔刷和断裂的最终格点。先构建本批网格，准备失败时不改写会话。
+    struct FChunkEdit
+    {
+        TMap<FIntVector, float> Samples;
+        TArray<FChunkKey> Keys;
+        TArray<FBox> RockBoundsCm;
+    };
+
     // 初始地标使用星心局部米制坐标。台地中心留给建造，两处落点靠近外沿。
     struct FHomeLandmarks
     {
@@ -81,12 +117,14 @@ namespace GH::Planet
         static constexpr int32 Side = 6;
         TArray<FIntVector> Cells;
         FIntVector Origin;
+        FBox WorldBounds(const FTransform& Transform) const;
 
         // 局部命中点和半径使用厘米。成功但没有剩余碎块表示整块被钻掉。
         bool PlanChip(FVector LocalPoint, double Radius, TArray<TSharedRef<FFallenRock>>& Parts) const;
 
     private:
         friend class ::AGHFallenRock;
+        friend class ::AGHHomeScene;
         mutable TOptional<FTransform> Pose;
         mutable FVector Velocity = FVector::ZeroVector;
         mutable FVector AngularVelocity = FVector::ZeroVector;
@@ -103,31 +141,43 @@ namespace GH::Planet
         static TOptional<FGHPlanetGeneration> SelectPlanet(const UWorld& World, const FString& PlanetId,
             int32 DiameterM, uint32 TerrainSeed, const FString& TemplateId);
         double Density(FIntVector Point) const;
+        // 星心局部米制坐标。空心碰撞网格无法识别完全埋入地形的物体。
+        bool IsSolid(FVector LocalM) const;
         Inventory::EResource MaterialAt(FIntVector Point) const;
         Inventory::EResource SurfaceMaterial(FVector Point, FVector Normal) const;
         Inventory::EResource FillAt(FIntVector Point) const;
         FBrushPlan PlanBrush(FTerrainBrush Brush, FVector Point, FVector Direction, int32 SoilAvailable) const;
-        TArray<FIntVector> CommitBrush(const FBrushPlan& Plan, TSet<FIntVector>& Changed,
-            TFunctionRef<bool(int32)> Prepare = [](int32) { return true; });
+        TArray<FChunkKey> CommitBrush(const FBrushPlan& Plan, TSet<FIntVector>& Changed,
+            TFunctionRef<bool(const FChunkEdit&)> Prepare = [](const FChunkEdit&) { return true; });
         double SurfaceHeight(FVector Direction) const;
+        // 复用气候球网。只提供天然地表的局部米制顶点和拓扑，不读取施工或驻留状态。
+        void SampleSurfaceGrid(TArray<FVector>& PointsM, TArray<FIntVector>& Faces) const;
         FEnvironment Environment(FVector Direction) const;
         TConstArrayView<FTree> Trees() const;
         bool TreeRemoved(int32 Id) const { return RemovedTrees.Contains(Id); }
         int32 TreeWood() const;
         uint32 DecorationSeed() const;
+        uint32 WildlifeSeed() const;
+        TArray<FSurfaceSite> BuildSurfaceSites() const;
         uint32 EnvironmentCRC() const;
         double Radius() const;
         double OuterRadius() const;
         const FHomeLandmarks& Landmarks() const;
+        TConstArrayView<FVector> ApproachTrail() const;
         TConstArrayView<FResourceRoute> Routes() const;
         bool IsReserved(FVector LocalPointM) const;
         uint32 MaterialCRC() const;
         uint32 LandmarkCRC() const;
         static constexpr int32 ChunkSize = 24;
-        static FBox ChunkBounds(FVector Center, FIntVector Key);
-        static bool IntersectsChunk(FVector Center, FIntVector Key, const FBox& WorldBounds);
+        static constexpr int32 ChunkHalo = 1;
+        static FBox ChunkBounds(FVector Center, FChunkKey Key);
+        static bool IntersectsChunk(FVector Center, FChunkKey Key, const FBox& WorldBounds);
         static constexpr double TunnelLength = Defaults::TerrainDepth;
-        TArray<FIntVector> Chunks() const;
+        bool MayHaveSurface(const FChunkSamples& Samples) const;
+        // 天然数据始终共享。现场构网只复制密度变化，后台着色还需复制回填材料。
+        FHomeTerrain GeometrySnapshot(ESurfaceSource Source) const;
+        bool IsEdited(FChunkKey Key) const { return EditedChunks.Contains(Key); }
+        uint32 RegionEditsCRC(const TSet<FChunkKey>& Keys, uint32 CRC) const;
         const TArray<TSharedRef<const FFallenRock>>& Rocks() const { return Fallen; }
         // 调用方验证权限和射线。只返回采样值发生变化的区块及其共享边界。
         TArray<FIntVector> Apply(FTerrainBrush Brush, FVector Point, FVector Direction, TSet<FIntVector>* Changed = nullptr);
@@ -140,7 +190,7 @@ namespace GH::Planet
             const TMap<FIntVector, Inventory::EResource>& Fills);
 
     private:
-        TArray<FIntVector> MarkChunks(const TSet<FIntVector>& Points);
+        static TArray<FChunkKey> AffectedChunks(const TMap<FIntVector, float>& Samples);
         TArray<TSharedRef<const FFallenRock>> PlanCollapse(const FBrushPlan& Plan) const;
         friend class ::FGHSupportTest;
         friend class ::UGHHomeState;
@@ -151,7 +201,7 @@ namespace GH::Planet
         TSharedRef<const FInitialTerrain> Initial;
         TMap<FIntVector, float> Changes;
         TMap<FIntVector, Inventory::EResource> Placed;
-        TSet<FIntVector> EditedChunks;
+        TSet<FChunkKey> EditedChunks;
         double EditedRadiusM = 0;
     };
 }

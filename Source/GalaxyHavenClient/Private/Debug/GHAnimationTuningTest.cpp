@@ -1,4 +1,4 @@
-#include "Debug/GHDebugRelated.h"
+#include "UI/Debug/GHDebugRelated.h"
 #include "Engine/World.h"
 #include "Misc/AutomationTest.h"
 #include <limits>

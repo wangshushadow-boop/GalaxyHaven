@@ -2,8 +2,9 @@
 #include "Building/GHBuildGesture.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "Building/SGHBlueprintPanel.h"
+#include "UI/Building/SGHBlueprintPanel.h"
 #include "Building/GHBlueprintComponent.h"
+#include "Components/LineBatchComponent.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/SViewport.h"
 #include "Tests/AutomationCommon.h"
@@ -16,6 +17,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "UI/Settings/SGHSettingsMenu.h"
 #include "UnrealClient.h"
 
 bool FGHStockUITestRun::Start(FAutomationTestBase& Test,const TCHAR* Scenario)
@@ -45,7 +47,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
     auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
     const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
     const auto View = PlanetView();
-    if (!View || !View->bWalking || !View->Hotbar || !Pawn || !Pawn->GetPlayerState() || !Bag ||
+    if (!View || !View->Camera.OnSurface() || !View->Hotbar || !Pawn || !Pawn->GetPlayerState() || !Bag ||
         !Bag->GetSnapshot().Revision || !State || !State->Structures().IsReady() ||
         !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
     const auto& Stock = Bag->GetSnapshot();
@@ -107,14 +109,27 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
                 TSet<FKey>{EKeys::RightMouseButton},EKeys::Invalid,0,{}),false);
         };
         const FVector2D End = Point + FVector2D(24,0);
-        const FVector Before = View->Heading;
+        const FVector Before = View->Camera.Forward();
+        if (bGUI && Step == 4)
+        {
+            // 材料页外的右键只临时捕获，改绑成滚轮后同一条事件也要完成释放。
+            auto* Settings = View->Preferences;
+            const FInputChord Right(EKeys::RightMouseButton);
+            const int32 Slot = Settings->Conflict(Right);
+            if (View->Blueprints->OverPanel(Point) || !Settings->Bind(Slot,FInputChord(EKeys::MouseScrollUp))) return false;
+            const auto Path = Slate.LocateWindowUnderMouse(Point,{Window.ToSharedRef()});
+            const auto Reply = Slate.RouteMouseWheelOrGestureEvent(Path,FPointerEvent(FSlateApplication::CursorPointerIndex,
+                Point,Point,{},EKeys::MouseWheelAxis,1.f,{}));
+            if (!Settings->Bind(Slot,Right) || !Reply.IsEventHandled() || View->HasMouseCapture() || View->Camera.Controls.IsOrbiting())
+                return false;
+        }
         Press(Point,true,EKeys::RightMouseButton);
         Drag(Point,End);
-        const bool bTurning = View->PointerState.IsOrbiting() && View->HasMouseCapture() &&
-            View->GetCursor() == EMouseCursor::Default && !View->Heading.Equals(Before);
+        const bool bTurning = View->Camera.Controls.IsOrbiting() && View->HasMouseCapture() &&
+            View->GetCursor() == EMouseCursor::Default && !View->Camera.Forward().Equals(Before);
         Drag(End,Point);
         Press(Point,false,EKeys::RightMouseButton);
-        return bTurning && !View->PointerState.IsOrbiting() && !View->HasMouseCapture() && !View->IsMouseLook() &&
+        return bTurning && !View->Camera.Controls.IsOrbiting() && !View->HasMouseCapture() && !View->IsMouseLook() &&
             View->GetCursor() == EMouseCursor::Default && !View->Modes.Building() &&
             (bBag ? View->Modes.BagOpen() : View->Blueprints->Browsing());
     };
@@ -189,6 +204,68 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
             return Fail(TEXT("材料页应能直接切换到拆除工具"));
         return Advance(88);
     case 88:
+    {
+        const auto& Geo = View->GetCachedGeometry();
+        const auto Point = Geo.LocalToAbsolute(Geo.GetLocalSize()*.5f);
+        const FKey Right = EKeys::RightMouseButton;
+        // 施工工具仍在手上时，全景拖动也应优先交给相机。
+        View->ToggleLanding();
+        const auto Orbit = PC->GetViewTarget()->GetActorQuat();
+        A = Point;
+        B = A + FVector2D(32,0);
+        Press(A,true);
+        Move(B,true);
+        Press(B,false);
+        if (View->Camera.OnSurface() || Orbit.Equals(PC->GetViewTarget()->GetActorQuat()))
+            return Fail(TEXT("拆除工具拦截了全景拖动"));
+        View->ToggleLanding();
+        View->UpdateFollowCamera(2.);
+        const auto Before = PC->GetViewTarget()->GetActorTransform();
+        const auto StartFlight = [&]
+        {
+            View->RotateView(FVector2D(0,55));
+            View->ZoomCamera(1.);
+            Press(Point,true,Right);
+        };
+        const auto Reset = [&]
+        {
+            Key(EKeys::Home);
+            View->UpdateFollowCamera(2.);
+            return !View->Camera.Building() && !View->IsBuildFlying() &&
+                Before.Equals(PC->GetViewTarget()->GetActorTransform(),.05);
+        };
+        StartFlight();
+        if (!View->IsBuildFlying()) return Fail(TEXT("施工右键未进入自由飞行"));
+        SendWalkKey(EKeys::E,true);
+        View->UpdateFollowCamera(.05);
+        SendWalkKey(EKeys::E,false);
+        Press(Point,false,Right);
+        const FVector Moved = PC->GetViewTarget()->GetActorLocation();
+        if (!View->Camera.Detached() || Before.GetLocation().Equals(Moved) || !Pawn->Construction().GetBuildArea().Contains(Moved))
+            return Fail(TEXT("施工飞行未移动或越界"));
+        View->UpdateFollowCamera(.05);
+        if (!Moved.Equals(PC->GetViewTarget()->GetActorLocation(),.01))
+            return Fail(TEXT("松开右键后机位仍在滑动"));
+        if (!Reset()) return Fail(TEXT("松开右键再按 Home 未复位跟随距离和俯角"));
+        StartFlight();
+        SendWalkKey(EKeys::W,true);
+        if (!View->IsBuildFlying() || !Reset()) return Fail(TEXT("按住右键时 Home 未复位跟随距离和俯角"));
+        Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::W,{},0,true,0,0));
+        if (View->HeldKeys.Contains(EKeys::W)) return Fail(TEXT("退出飞行后按键连发触发了角色行走"));
+        SendWalkKey(EKeys::W,false);
+        Press(Point,false,Right);
+        View->RotateView(FVector2D(0,55));
+        Key(EKeys::V);
+        if (View->Camera.OnSurface()) return Fail(TEXT("施工中按 V 未进入全景"));
+        Key(EKeys::Home);
+        // 环视会抬高施工镜头，比较机位时两次均使用自由光标。
+        if (View->IsMouseLook()) Key(EKeys::Escape);
+        View->UpdateFollowCamera(2.);
+        if (!View->Camera.OnSurface() || !Before.Equals(PC->GetViewTarget()->GetActorTransform(),.05))
+            return Fail(TEXT("施工全景返回时 Home 未复位跟随机位"));
+        return Advance(89);
+    }
+    case 89:
         if (!ClickButton("ResumeLook") || !View->IsMouseLook()) return Fail(TEXT("拆除时无法恢复环视"));
         Key(EKeys::Escape);
         if (View->IsMouseLook() || View->Modes.Action() != EGHBuildAction::Dismantle)
@@ -297,7 +374,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         if (!ClickButton("BuildSets")) return Fail(TEXT("无法打开构件列表"));
         return Advance(80);
     case 80:
-        if (!ClickButton("BuildPreset1",EKeys::RightMouseButton) || View->IsMouseLook() || View->PointerState.IsOrbiting())
+        if (!ClickButton("BuildPreset1",EKeys::RightMouseButton) || View->IsMouseLook() || View->Camera.Controls.IsOrbiting())
             return Fail(TEXT("右键门框应只打开材质选择"));
         return Advance(81);
     case 81:
@@ -375,6 +452,16 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
     case 35:
         if (!View->Construction.Shown() || View->Construction.Shown()->Layers != 2 || View->Placements.Pending() || Rev)
             return Fail(TEXT("加层后未重新报价"));
+        Key(EKeys::V);
+        Key(EKeys::Enter);
+        Key(EKeys::Enter);
+        if (View->Camera.OnSurface() || !View->Construction.Draft().Frozen || View->Construction.Shown() || View->Placements.Pending())
+            return Fail(TEXT("全景确认键不应恢复或提交地表草稿"));
+        Key(EKeys::Escape);
+        if (!View->Menu->Active() || !View->Construction.Draft().Frozen) return Fail(TEXT("全景 Esc 应打开菜单并保留草稿"));
+        Key(EKeys::Escape);
+        Key(EKeys::Home);
+        if (!View->Camera.OnSurface() || !View->Construction.Draft().Frozen) return Fail(TEXT("返回地表时草稿丢失"));
         Key(EKeys::Escape);
         if (View->Construction.Draft().Frozen || !View->Modes.Building() || Available != StockBefore)
             return Fail(TEXT("取消立体拖建时误退出或误扣库存"));
@@ -511,6 +598,27 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         return Advance(45);
     case 45:
     {
+        // 选区轮廓是世界线，检查实际注册的线段，不能只检查 Slate 面板是否隐藏。
+        auto* Lens = PC->GetViewTarget();
+        if (!View->Camera.Active() || Lens == Pawn) return Fail(TEXT("框选时主镜头未接管"));
+        const auto PreviewLines = [Lens]
+        {
+            int32 Count = 0;
+            for (const auto* Batch : TInlineComponentArray<ULineBatchComponent*>(Lens))
+                if (Batch->IsRegistered()) Count += Batch->BatchedLines.Num();
+            return Count;
+        };
+        const int32 Lines = PreviewLines();
+        if (!Lines) return Fail(TEXT("切镜前未生成蓝图选区轮廓"));
+        const auto& Geo = View->GetCachedGeometry();
+        PC->SetViewTarget(Pawn);
+        View->Tick(Geo,Now,0.f);
+        const bool bClean = PC->GetViewTarget() == Pawn && View->BlueprintActive() && PreviewLines() == 0;
+        PC->SetViewTarget(Lens);
+        View->Tick(Geo,Now,0.f);
+        if (!bClean) return Fail(TEXT("外部镜头接管时选区丢失或轮廓残留"));
+        if (!View->Camera.Active() || !View->BlueprintActive() || PreviewLines() != Lines)
+            return Fail(TEXT("交还主镜头后未重绘选区轮廓"));
         auto Name = StaticCastSharedPtr<SEditableTextBox>(FindWidget(View.ToSharedRef(),"BlueprintName"));
         if (!Name || !ClickButton("BlueprintName") || !View->Blueprints->Typing())
             return Fail(TEXT("组合名称输入框未获取焦点"));

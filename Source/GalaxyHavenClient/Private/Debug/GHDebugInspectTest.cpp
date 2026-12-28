@@ -1,4 +1,4 @@
-#include "Debug/Inspect/SGHDebugInspect.h"
+#include "UI/Debug/Inspect/SGHDebugInspect.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Animation/GHAnimLibrary.h"
@@ -6,8 +6,8 @@
 #include "Planet/GHWorkPose.h"
 #include "Planet/GHToolPose.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "Debug/GHDebugWindowSubsystem.h"
-#include "Debug/SGHDebugPanel.h"
+#include "UI/Debug/GHDebugWindowSubsystem.h"
+#include "UI/Debug/SGHDebugPanel.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"

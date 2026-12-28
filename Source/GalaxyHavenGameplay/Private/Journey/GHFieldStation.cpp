@@ -7,6 +7,7 @@
 #include "EngineUtils.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Net/UnrealNetwork.h"
+#include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include <gametools/resource/harvest.hpp>
 
@@ -45,7 +46,9 @@ void AGHFieldStation::BeginPlay()
         Wood = int32(GH::Debug::Read(GetWorld(),EGHParam::WoodYield));
         Metal = int32(GH::Debug::Read(GetWorld(),EGHParam::MetalYield));
     }
-    RefreshDisplay();
+    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (auto* Scene = State ? State->Home().Scene() : nullptr) SetAreaActive(Scene->WantsCollision(AreaBounds()));
+    if (bAreaActive) RefreshDisplay();
     if (!HasAuthority()) SetActorTickEnabled(false);
 }
 
@@ -108,6 +111,15 @@ void AGHFieldStation::SetMillFloor(UGHJourney& Session, int32 Id, int32 Definiti
     RefreshWorkArea();
 }
 
+void AGHFieldStation::SetAreaActive(bool bActive)
+{
+    if (bAreaActive == bActive) return;
+    // 驻留只影响本机的占地碰撞和外观，支撑与工单继续按全局记录处理。
+    bAreaActive = bActive;
+    if (WorkArea) WorkArea->SetCollisionEnabled(bActive ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
+    RefreshDisplay();
+}
+
 void AGHFieldStation::RefreshWorkArea()
 {
     if (!FloorId || WorkArea) return;
@@ -119,7 +131,7 @@ void AGHFieldStation::RefreshWorkArea()
     WorkArea->SetCollisionObjectType(ECC_WorldDynamic);
     WorkArea->SetCollisionResponseToAllChannels(ECR_Ignore);
     WorkArea->SetCollisionResponseToChannel(ECC_WorldDynamic, ECR_Overlap);
-    WorkArea->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    WorkArea->SetCollisionEnabled(bAreaActive ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
     WorkArea->SetGenerateOverlapEvents(false);
     WorkArea->RegisterComponent();
 }
@@ -143,9 +155,13 @@ bool AGHFieldStation::InReach(const APawn& Player) const
 {
     const FVector Eye = Player.GetActorLocation() + Player.GetActorUpVector() * 50;
     const FVector Target = GetActorLocation() + GetActorUpVector() * 95;
-    return FVector::DistSquared(Eye, Target) <= FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::CampReach)) &&
-        !GetWorld()->LineTraceTestByChannel(Eye, Target, ECC_Visibility,
-            FCollisionQueryParams(SCENE_QUERY_STAT(JourneyReach), true, &Player));
+    if (FVector::DistSquared(Eye, Target) > FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::CampReach))) return false;
+    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (auto* Scene = State ? State->Home().Scene() : nullptr;
+        Scene && !Scene->EnsureArea(FBox(ForceInit) + Eye + Target + GetActorLocation(), 1.)) return false;
+    if (!bAreaActive) return false;
+    return !GetWorld()->LineTraceTestByChannel(Eye, Target, ECC_Visibility,
+        FCollisionQueryParams(SCENE_QUERY_STAT(JourneyReach), true, &Player));
 }
 
 void AGHFieldStation::SetInUse(bool bInUse)

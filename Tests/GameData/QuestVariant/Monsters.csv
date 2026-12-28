@@ -1,2 +1,2 @@
-Name,Id,Site,Brain,Label,Health,Power,RespawnMs,TableId,Comment
-Monster_6091,6091,Camp,Counter,巡猎兽,80,5,8000,7091,巡猎专属目标，使用独立的砖块掉落表
+Name,Id,Site,Brain,Label,Health,Power,RespawnMs,TableId,OpenWeight,GroveWeight,BankWeight,HighlandWeight,Comment
+Monster_6091,6091,Camp,Counter,巡猎兽,80,5,8000,7091,0,0,0,0,巡猎专属目标，使用独立的砖块掉落表

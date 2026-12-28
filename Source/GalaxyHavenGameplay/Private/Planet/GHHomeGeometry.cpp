@@ -1,9 +1,12 @@
 #include "Planet/GHHomeGeometry.h"
+#include "Planet/GHChunkStreaming.h"
 #include "Planet/GHHomeScene.h"
+#include "Algo/Unique.h"
 #include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Async/ParallelFor.h"
 #include "Generators/MarchingCubes.h"
+#include "Misc/Crc.h"
 #include "PhysicsEngine/AggregateGeom.h"
 
 namespace GH::Planet
@@ -26,29 +29,33 @@ namespace GH::Planet
         return Surface;
     }
 
-    static void BuildSurface(FDynamicMesh3& Mesh, int32 N, FIntVector Base, FIntVector Origin,
+    static EChunkResult BuildSurface(FDynamicMesh3& Mesh, int32 N, FIntVector Base, FIntVector Origin,
         TFunctionRef<double(FIntVector)> Density)
     {
-        const int32 Stride = N + 3;
+        constexpr int32 Border = FHomeTerrain::ChunkHalo;
+        const int32 Stride = N + 1 + 2 * Border;
         // 在块外多采样一层，使共享边的插值位置和法线两侧一致。
         TArray<float> Samples;
         Samples.SetNumUninitialized(Stride * Stride * Stride);
         const auto At = [&](FIntVector I) -> float&
         {
-            return Samples[(I.X+1) + Stride * ((I.Y+1) + Stride * (I.Z+1))];
+            return Samples[(I.X+Border) + Stride * ((I.Y+Border) + Stride * (I.Z+Border))];
         };
         bool bSolid = false, bAir = false;
-        for (int32 Z = -1; Z <= N + 1; ++Z)
-        for (int32 Y = -1; Y <= N + 1; ++Y)
-        for (int32 X = -1; X <= N + 1; ++X)
+        for (int32 Z = -Border; Z <= N + Border; ++Z)
+        for (int32 Y = -Border; Y <= N + Border; ++Y)
+        for (int32 X = -Border; X <= N + Border; ++X)
         {
             const FIntVector I(X,Y,Z);
             const float Value = float(Density(Base + I));
+            if (!FMath::IsFinite(Value)) return EChunkResult::Failed;
             At(I) = Value;
+            // 只有块内单元的角点参与提面。外层异号只影响法线。
+            if (I.GetMin() < 0 || I.GetMax() > N) continue;
             bSolid |= Value < 0;
             bAir |= Value >= 0;
         }
-        if (!bSolid || !bAir) return;
+        if (!bSolid || !bAir) return EChunkResult::Empty;
         const auto Gradient = [&](FIntVector I)
         {
             return FVector(At(I + FIntVector(1,0,0)) - At(I - FIntVector(1,0,0)),
@@ -65,8 +72,8 @@ namespace GH::Planet
         // 负密度在内部，调整三角形绕序，使外表面朝外、洞壁朝向空气。
         Cubes.bReverseOrientation = true;
         Cubes.Generate();
-        if (Cubes.Triangles.IsEmpty()) return;
-        Mesh.Copy(&Cubes);
+        if (Cubes.Triangles.IsEmpty()) return EChunkResult::Empty;
+        const bool bComplete = Mesh.Copy(&Cubes);
         Mesh.EnableAttributes();
         auto* Normals = Mesh.Attributes()->PrimaryNormals();
         for (int32 I : Mesh.VertexIndicesItr())
@@ -83,20 +90,78 @@ namespace GH::Planet
         {
             Normals->SetTriangle(I, Mesh.GetTriangle(I));
         }
+        // 复制时 UE 可能跳过无效三角形。残缺的网格不能替换地形碰撞。
+        return bComplete ? EChunkResult::Surface : EChunkResult::Failed;
     }
 
-    TArray<FChunkMesh> BuildChunks(const FHomeTerrain& Terrain, const TArray<FIntVector>& Keys)
+    static uint32 ChunkHash(const FChunkMesh& Chunk)
     {
+        uint32 CRC = 0;
+        CRC = FCrc::MemCrc32(&Chunk.Key, sizeof(Chunk.Key), CRC);
+        CRC = FCrc::MemCrc32(&Chunk.Result, sizeof(Chunk.Result), CRC);
+        for (int32 Index : Chunk.Mesh.VertexIndicesItr())
+        {
+            const FVector V = Chunk.Mesh.GetVertex(Index) * 10.;
+            const FIntVector Millimeters(FMath::RoundToInt(V.X), FMath::RoundToInt(V.Y), FMath::RoundToInt(V.Z));
+            CRC = FCrc::MemCrc32(&Millimeters, sizeof(Millimeters), CRC);
+        }
+        for (int32 Index : Chunk.Mesh.TriangleIndicesItr())
+        {
+            const auto Triangle = Chunk.Mesh.GetTriangle(Index);
+            CRC = FCrc::MemCrc32(&Triangle, sizeof(Triangle), CRC);
+        }
+        return CRC;
+    }
+
+    TArray<FChunkKey> ViewChunks(FVector CenterM, double RadiusM)
+    {
+        FChunkDemand View;
+        if (!View.RequireSphere(CenterM, RadiusM)) return {};
+        return View.Keys(EChunkTier::Required);
+    }
+
+    FChunkMesh BuildChunk(const FHomeTerrain& Terrain, FChunkKey Key, const TMap<FIntVector, float>* Pending)
+    {
+        FChunkMesh Chunk;
+        Chunk.Key = Key;
+        const auto Samples = FChunkSamples::ForKey(Key);
+        if (!Samples) return Chunk;
+        if (!Pending && !Terrain.MayHaveSurface(*Samples))
+        {
+            Chunk.Result = EChunkResult::Empty;
+            Chunk.SurfaceHash = ChunkHash(Chunk);
+            return Chunk;
+        }
+        const FIntVector Base = Samples->Min + FIntVector(FHomeTerrain::ChunkHalo);
+        Chunk.Result = BuildSurface(Chunk.Mesh, FHomeTerrain::ChunkSize, Base, FIntVector(0), [&](FIntVector P)
+        {
+            if (const float* Value = Pending ? Pending->Find(P) : nullptr) return double(*Value);
+            return Terrain.Density(P);
+        });
+        if (Chunk.Result == EChunkResult::Failed) Chunk.Mesh.Clear();
+        else Chunk.SurfaceHash = ChunkHash(Chunk);
+        return Chunk;
+    }
+
+    TArray<FChunkMesh> BuildChunks(const FHomeTerrain& Terrain, TArray<FChunkKey> Keys,
+        const TMap<FIntVector, float>* Pending)
+    {
+        Keys.Sort(ChunkKeyLess);
+        Keys.SetNum(Algo::Unique(Keys), EAllowShrinking::No);
         TArray<FChunkMesh> Result;
         Result.SetNum(Keys.Num());
         ParallelFor(Keys.Num(), [&](int32 I)
         {
-            Result[I].Key = Keys[I];
-            constexpr int32 N = FHomeTerrain::ChunkSize;
-            BuildSurface(Result[I].Mesh, N, Keys[I] * N, FIntVector(0),
-                [&](FIntVector P) { return Terrain.Density(P); });
+            Result[I] = BuildChunk(Terrain, Keys[I], Pending);
         });
         return Result;
+    }
+
+    bool ChunksComplete(TConstArrayView<FChunkMesh> Built)
+    {
+        for (const auto& Chunk : Built)
+            if (Chunk.Result == EChunkResult::Failed) return false;
+        return true;
     }
 
     void BuildRock(const FFallenRock& Rock, FDynamicMesh3& Mesh, FKAggregateGeom& Collision)

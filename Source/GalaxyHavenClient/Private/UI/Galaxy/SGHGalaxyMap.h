@@ -1,0 +1,30 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Widgets/SCompoundWidget.h"
+
+struct FGHChartPlanet;
+class APlayerController;
+class SBox;
+class SGHGalaxyCanvas;
+
+class SGHGalaxyMap : public SCompoundWidget
+{
+public:
+    DECLARE_DELEGATE_TwoParams(FOnVisit, const FGHChartPlanet&, bool);
+    SLATE_BEGIN_ARGS(SGHGalaxyMap) {}
+        SLATE_EVENT(FOnVisit, OnVisit)
+    SLATE_END_ARGS()
+
+    void Construct(const FArguments& Args, APlayerController* Controller);
+    virtual void Tick(const FGeometry& Geometry, double CurrentTime, float DeltaTime) override;
+
+private:
+    void UpdateDetails();
+    FReply EnterHome();
+    void VisitHome(bool bLand);
+    FOnVisit OnVisit;
+    TWeakObjectPtr<APlayerController> Player;
+    TSharedPtr<SGHGalaxyCanvas> Canvas;
+    TSharedPtr<SBox> Details;
+};

@@ -73,7 +73,8 @@ void UGHBuildingState::Ignite(const FHitResult& Hit, const FGHArrowSource& Shoot
     const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
     if (!Box || !HomePieces.IsValidIndex(Box->PieceIndex)) return;
     const auto& Part = HomePieces[Box->PieceIndex];
-    if (!Part.Owns(Box) || Part.Id <= 0 || !CanBurn(Part, Shooter, Effect.Power)) return;
+    if (!Part.Owns(Box) || Part.Id <= 0 || !CanBurn(Part, Shooter, Effect.Power) ||
+        !ActiveScene()->EnsureArea(Part.WorldBounds(), 1.)) return;
     const FVector Local = Box->GetComponentTransform().InverseTransformPosition(Hit.ImpactPoint);
     if (FMath::Abs((Local.GetAbs() - Box->GetUnscaledBoxExtent()).GetMax()) > 1.) return;
 
@@ -106,12 +107,14 @@ void UGHBuildingState::AdvanceBurns(const FGHArrowSource* Ending)
     TGuardValue<bool> Advancing(bAdvancingBurns, true);
     GH::Archery::Advance(Burns, Now, Ending, [this](const FBurn& Fire)
     {
+        using GH::Archery::ETickResult;
         const int32 Index = Algo::BinarySearchBy(HomePieces, Fire.PieceId, &FPiece::Id);
         if (Index == INDEX_NONE || !Fire.Body.IsValid() || HomePieces[Index].Body != Fire.Body ||
-            !CanBurn(HomePieces[Index], Fire.Source, Fire.Rules.Power)) return false;
+            !CanBurn(HomePieces[Index], Fire.Source, Fire.Rules.Power)) return ETickResult::Expired;
         // 单件战损按当前材质扣减，与方块枪共用支撑复核、原子提交和结构增量。
-        return HitModules(Index, HomePieces[Index].Pose().GetLocation(), Fire.Rules.Power, 0., nullptr)
-            == EPlacement::Ready;
+        const auto Result = HitModules(Index, HomePieces[Index].Pose().GetLocation(), Fire.Rules.Power, 0., nullptr);
+        if (Result == EPlacement::Pending) return ETickResult::Pending;
+        return Result == EPlacement::Ready ? ETickResult::Applied : ETickResult::Expired;
     });
     if (IsValid(this) && Burns.IsEmpty()) GetWorld()->GetTimerManager().ClearTimer(BurnTimer);
 }

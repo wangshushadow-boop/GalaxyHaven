@@ -14,6 +14,7 @@ namespace
     using GH::AI::FBackoff;
     using GH::AI::FDirect;
     using GH::AI::FFollowing;
+    using GH::AI::FWaitingArea;
     using GH::AI::FNavTask;
     using GH::AI::FSurfaceGoal;
     using GH::AI::FSurfaceStep;
@@ -173,8 +174,11 @@ EStep UGHWildlife::FollowRoute(FStepContext& Frame, FSurfaceGoal Goal, double St
     Frame.NavEvent.Stamp = Task.Stamp;
     const FTraversalContext Surface{*GetWorld(), Walker.Home, Frame.Leash, GH::AI::WildClearance, Cost};
     auto Reject = CheckRoute(Frame, Goal);
-    if (Reject == EPathReject::None && Goal.Type == EWildGoal::Point && !Goal.ProjectPoint(Surface))
-        Reject = EPathReject::Goal;
+    if (Reject == EPathReject::None && Goal.Type == EWildGoal::Point)
+    {
+        if (!Scene->EnsureArea(Goal.ProjectionBounds(), 0.)) return EStep::Pending;
+        if (!Goal.ProjectPoint(Surface)) Reject = EPathReject::Goal;
+    }
     if (Reject != EPathReject::None)
     {
         if (Cost) ++Cost->Invalidated;
@@ -251,6 +255,11 @@ EStep UGHWildlife::RequestRoute(FStepContext& Frame, const FSurfaceGoal& Goal, d
         Frame.NavEvent.Reject = EPathReject::Request;
         return EStep::Stale;
     }
+    if (Result.Status == EPathStatus::Pending)
+    {
+        Task.State.Set<FWaitingArea>({Result.PendingArea});
+        return EStep::Pending;
+    }
     if (Result.Status == EPathStatus::Stale)
     {
         Nav.Reset();
@@ -288,14 +297,25 @@ EStep UGHWildlife::Navigate(FStepContext& Frame, const GH::AI::FWildIntent& Inte
     }
 
     auto& Task = *Nav.Task;
+    if (const auto* Waiting = Task.State.TryGet<FWaitingArea>())
+    {
+        // 缺块不累计受阻步数，也不占下一步的排队预算。目标或修订变化后直接重新判断。
+        if (CheckRoute(Frame, *Goal) == EPathReject::None && !Scene->EnsureArea(Waiting->Bounds, 0.))
+            return EStep::Pending;
+        Task.Direct(FNavTask::StallLimit);
+    }
     // 追踪远处记忆点仅用其径向，临近时再查询真实站位。原始坐标留给新请求。
     FSurfaceGoal Current = *Goal;
     bool bCanStep = true;
     if (Current.Type == EWildGoal::Point)
     {
         const auto Delta = GH::AI::SurfaceDelta(Frame.Here, (Current.CenterCm - HomeCenter).GetSafeNormal());
-        bCanStep = Delta && (Delta->Size() > StrideCm + FSurfaceGoal::PointTolerance ||
-            Current.ProjectPoint({*GetWorld(), Walker.Home, Frame.Leash, GH::AI::WildClearance, Cost}));
+        bCanStep = Delta.IsSet();
+        if (Delta && Delta->Size() <= StrideCm + FSurfaceGoal::PointTolerance)
+        {
+            if (!Scene->EnsureArea(Current.ProjectionBounds(), 0.)) return EStep::Pending;
+            bCanStep = Current.ProjectPoint({*GetWorld(), Walker.Home, Frame.Leash, GH::AI::WildClearance, Cost});
+        }
     }
     if (bCanStep && Current.Reached(Frame.Here, Frame.Beast, Cost))
     {

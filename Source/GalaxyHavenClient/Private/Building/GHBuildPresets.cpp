@@ -1,6 +1,6 @@
 #include "Building/GHBuildPresets.h"
 #include "Building/GHPartShape.h"
-#include "Building/GHBuildText.h"
+#include "UI/Building/GHBuildText.h"
 #include "Inventory/GHStock.h"
 
 namespace GH::Building::BuildPresets

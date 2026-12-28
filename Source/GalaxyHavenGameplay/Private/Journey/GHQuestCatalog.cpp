@@ -98,8 +98,20 @@ namespace GH::Quests::Catalog
         }
         else return TEXT("Site");
         if (Row.Label.TrimStartAndEnd().IsEmpty() || Row.Label.Len() > 32) return TEXT("Label");
+        const auto ValidWeight = [Site = Monster.Site](int32 Weight)
+        {
+            return Site == EGHMonsterSite::Field ? Weight >= 1 && Weight <= 100 : Weight == 0;
+        };
+        if (!ValidWeight(Row.OpenWeight)) return TEXT("OpenWeight");
+        if (!ValidWeight(Row.GroveWeight)) return TEXT("GroveWeight");
+        if (!ValidWeight(Row.BankWeight)) return TEXT("BankWeight");
+        if (!ValidWeight(Row.HighlandWeight)) return TEXT("HighlandWeight");
         Monster.Label = Row.Label;
         Monster.TableId = Row.TableId;
+        Monster.OpenWeight = Row.OpenWeight;
+        Monster.GroveWeight = Row.GroveWeight;
+        Monster.BankWeight = Row.BankWeight;
+        Monster.HighlandWeight = Row.HighlandWeight;
         const auto Keys = MonsterKeys(Monster.Site);
         if (!Number(Row.Health, Keys.Health, Health, Monster.Health, Monster.Bindings)) return TEXT("Health");
         if (!Number(Row.Power, Keys.Power, Power, Monster.Power, Monster.Bindings)) return TEXT("Power");
@@ -202,7 +214,8 @@ bool FGHQuestCatalog::CaptureValues(const UWorld* World)
         if (Monster.Bindings & Power) Monster.Power = Read(Keys.Power);
         if (Monster.Bindings & Respawn) Monster.RespawnMs = Read(Keys.Respawn);
         const int32 Fields[] = {Monster.Id, int32(Monster.Site), int32(Monster.Brain), Monster.Health,
-            Monster.Power, Monster.RespawnMs, Monster.TableId};
+            Monster.Power, Monster.RespawnMs, Monster.TableId, Monster.OpenWeight, Monster.GroveWeight,
+            Monster.BankWeight, Monster.HighlandWeight};
         Hash = FCrc::MemCrc32(Fields, sizeof(Fields), Hash);
         Hash = FCrc::StrCrc32(*Monster.Label, Hash);
     }

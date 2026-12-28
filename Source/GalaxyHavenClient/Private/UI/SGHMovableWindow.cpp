@@ -1,5 +1,5 @@
 #include "UI/SGHMovableWindow.h"
-#include "Galaxy/GHChartStyle.h"
+#include "UI/GHUIStyle.h"
 #include "Layout/ArrangedChildren.h"
 #include "Settings/GHPlayerSettings.h"
 #include "Widgets/Input/SButton.h"
@@ -45,7 +45,7 @@ void SGHMovableWindow::Construct(const FArguments& Args, UGHPlayerSettings* InSe
         return;
     }
 
-    using namespace GH::ChartStyle;
+    using namespace GH::UIStyle;
     static const FSlateRoundedBoxBrush Shell(FLinearColor(FColor(6,24,39,250)),12.f,Cyan.CopyWithNewOpacity(.62f),1.f);
     ChildSlot
     [
@@ -76,7 +76,7 @@ void SGHMovableWindow::Construct(const FArguments& Args, UGHPlayerSettings* InSe
 TSharedRef<SWidget> SGHMovableWindow::TitleBar(const TSharedRef<SWidget>& Content, FOnClicked Close,
     FName CloseTag, const FText& CloseLabel)
 {
-    using namespace GH::ChartStyle;
+    using namespace GH::UIStyle;
     return SNew(SHorizontalBox)
         + SHorizontalBox::Slot().VAlign(VAlign_Center)[Content]
         + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)

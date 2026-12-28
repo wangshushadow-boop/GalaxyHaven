@@ -2,7 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Tests/GHSlateTest.h"
-#include "Inventory/SGHHotbar.h"
+#include "UI/Inventory/SGHHotbar.h"
 #include "Misc/AutomationTest.h"
 
 // 共享真实的 Slate 事件、场景命中与双端库存核对。每个用例独立启动和计时。

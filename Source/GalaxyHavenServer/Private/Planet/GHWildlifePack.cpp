@@ -27,6 +27,8 @@ void UGHWildlife::CoordinatePack(double Now)
         const auto& Beast = *Member.Beast.Get();
         auto* Target = Beast.Target();
         if (!Member.bAvailable || !IsValid(Target) || Target->Actions().Life() != Beast.TargetLife() ||
+            FVector::DistSquared(Member.PositionCm, Target->GetActorLocation()) > FMath::Square(SightRange) ||
+            !Scene->EnsureMovement(Member.PositionCm, Target->GetActorLocation(), 50.) ||
             !Beast.HasSight(*Target, SightRange, Cost ? &Cost->Sight : nullptr)) continue;
         Pack.Report({{Target, Beast.TargetLife()}, Target->GetActorLocation(), Now, Member});
     }
@@ -81,7 +83,7 @@ void UGHWildlife::CoordinatePack(double Now)
             const auto Route = FindRoute(Query, Cost);
             MemberBudget -= Route.Expanded;
             RemainingRouteNodes -= Route.Expanded;
-            if (Route.Status == EPathStatus::BudgetExceeded && !bChanged && bOldRole &&
+            if ((Route.Status == EPathStatus::BudgetExceeded || Route.Status == EPathStatus::Pending) && !bChanged && bOldRole &&
                 FVector::DistSquared(Member.PositionCm, Walker.Home) <= FMath::Square(Leash) &&
                 FVector::DistSquared(Old->GoalCm, Walker.Home) <= FMath::Square(Leash))
             {

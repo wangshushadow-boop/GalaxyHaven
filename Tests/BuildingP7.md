@@ -164,8 +164,8 @@ P6 截短一件的首样为 24.15 ms，稳定 P95 为 23.33 ms。按原分段计
 
 | 文件 | 发现与处理 |
 |---|---|
-| [材料栏](../Source/GalaxyHavenClient/Private/Building/GHBuildMaterials.cpp) | 普通点击时容器取得键盘焦点，游戏视图失焦会清掉走路按键。容器仅在选择丢弃数量时可聚焦。 |
-| [施工工具栏](../Source/GalaxyHavenClient/Private/Planet/GHFlightHUD.cpp) | 修复焦点后，原 GUI 测试在从拆除切回放置时命中了场景。缩放容器跳过已折叠子项的布局预处理，改用保持可见的直接子项，让工具栏可以重新求值。保留原点击断言。 |
+| [材料栏](../Source/GalaxyHavenClient/Private/UI/Building/GHBuildMaterials.cpp) | 普通点击时容器取得键盘焦点，游戏视图失焦会清掉走路按键。容器仅在选择丢弃数量时可聚焦。 |
+| [施工工具栏](../Source/GalaxyHavenClient/Private/UI/Surface/GHFlightHUD.cpp) | 修复焦点后，原 GUI 测试在从拆除切回放置时命中了场景。缩放容器跳过已折叠子项的布局预处理，改用保持可见的直接子项，让工具栏可以重新求值。保留原点击断言。 |
 | [整屋测试](../Source/GalaxyHavenClient/Private/Tests/GHStockHouseFullTest.cpp) | 旧图纸底梁和地板格心错开 10 cm。384 次预览有 337 次进入结构检查，均为 265 节点、246 边。调整测试图纸，按实际落点和朝向定位窗框、台阶与门楣。选址时检查门前地面高度与两人通路，补回时沿用原件方向。仍走正式预览、扣费、真实角色通行与拆补，未放宽接触和承载规则。 |
 | [采样脚本](building_baseline.py) | 客户端通过后仍可能写入预览，读取时最后一条可能只有半行。仅消费换行符之前的完整记录，完整行缺字段和缺少必要样本仍报错。 |
 

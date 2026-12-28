@@ -14,6 +14,13 @@ namespace GH::Stock
     using FCounts = std::array<int32, SlotCount>;
     using FReturns = std::array<int64, Inventory::ResourceCount>;
 
+    struct FCraftQuote
+    {
+        Inventory::EChange Status = Inventory::EChange::Invalid;
+        int32 Maximum = 0;
+        Inventory::FAmounts Cost{};
+    };
+
     struct GALAXYHAVENGAMEPLAY_API FDelta
     {
         FCounts Changes{};

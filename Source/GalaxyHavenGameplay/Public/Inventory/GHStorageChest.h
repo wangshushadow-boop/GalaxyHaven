@@ -12,6 +12,8 @@ class GALAXYHAVENGAMEPLAY_API AGHStorageChest : public AActor
     GENERATED_BODY()
 public:
     AGHStorageChest();
+    virtual void BeginPlay() override;
+    void SyncArea(class AGHHomeScene& Scene);
     static AGHStorageChest* Build(AGHPlanetCharacter& Builder);
     bool InReach(const AGHPlanetCharacter& Character) const;
 };

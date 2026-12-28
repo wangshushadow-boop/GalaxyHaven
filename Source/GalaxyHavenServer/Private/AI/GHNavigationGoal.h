@@ -18,6 +18,7 @@ namespace GH::AI
         double BiteRangeCm = 0.;
 
         double Range() const;
+        FBox ProjectionBounds() const;
         bool ProjectPoint(const FTraversalContext& Context);
         bool Reached(const FVector& Position, const AGHWildBeast& Beast, FWildCostStep* Cost) const;
 

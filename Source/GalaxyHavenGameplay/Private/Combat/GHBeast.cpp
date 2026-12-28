@@ -44,9 +44,15 @@ bool AGHBeast::HasSightFrom(const FVector& Position, const AGHPlanetCharacter& C
         FVector::DistSquared(Character.GetActorLocation(), Position) > FMath::Square(Range)) return false;
     FCollisionQueryParams Query(SCENE_QUERY_STAT(BeastSight), true, &Character);
     Query.AddIgnoredActor(this);
-    const FVector Eye = Character.GetActorLocation() + Character.GetActorUpVector() * 50.;
     if (Stats) ++Stats->Rays;
-    return !GetWorld()->LineTraceTestByChannel(Eye, Position, ECC_Visibility, Query);
+    return GH::Combat::HasSightLine(*GetWorld(), Position, Character.GetActorLocation(), Character.GetActorUpVector(), Query);
+}
+
+bool GH::Combat::HasSightLine(UWorld& World, const FVector& BeastCenter,
+    const FVector& PlayerCenter, const FVector& PlayerUp, const FCollisionQueryParams& Query)
+{
+    const FVector Eye = PlayerCenter + PlayerUp * 50.;
+    return !World.LineTraceTestByChannel(Eye, BeastCenter, ECC_Visibility, Query);
 }
 
 bool AGHBeast::Strike(AGHPlanetCharacter& Pawn, int32 Power, FGHImpactEvent& Event, int32 DrainBp)
@@ -66,7 +72,8 @@ void AGHBeast::CommitHit(AGHPlanetCharacter& Pawn, const gametools::combat::Stri
 {
     Event.Damage(Hit);
     HitPoints = Hit.after.hp;
-    if (Event.Source == EGHImpactSource::Poison)
+    const bool bPoison = Event.Source == EGHImpactSource::Poison;
+    if (bPoison)
         ForceNetUpdate();
     else if (Hit.applied || Hit.absorbed)
         RecordHit(Pawn, Hit.applied, Event.Source == EGHImpactSource::Arrow || Event.Source == EGHImpactSource::Firearm);
@@ -78,7 +85,7 @@ void AGHBeast::CommitHit(AGHPlanetCharacter& Pawn, const gametools::combat::Stri
     if (Hit.downed_now)
     {
         ClearPoison();
-        NotifyDefeat(Pawn);
+        NotifyDefeat(Pawn, bPoison ? Event.ServerMs / 1000. : GetWorld()->GetTimeSeconds());
     }
 }
 
@@ -118,6 +125,15 @@ void AGHBeast::ApplyPoison(AGHPlanetCharacter& Shooter, const FGHArrowEffect& Ef
     GH::Archery::Schedule(*this, PoisonTimer, Poisons, &AGHBeast::AdvancePoison);
 }
 
+TOptional<double> AGHBeast::NextPoisonTime() const
+{
+    int64 NextMs = MAX_int64;
+    for (const auto& Poison : Poisons)
+        if (Poison.NextMs < Poison.EndMs) NextMs = FMath::Min(NextMs, Poison.NextMs);
+    if (NextMs == MAX_int64) return {};
+    return NextMs / 1000.;
+}
+
 // 新接触和自然回血都要让已到期的毒跳先结算。死亡通知可销毁或重置目标。
 bool AGHBeast::SettlePoison(const FGHArrowSource* Ending)
 {
@@ -126,14 +142,18 @@ bool AGHBeast::SettlePoison(const FGHArrowSource* Ending)
     const int32 Before = Encounter();
     GH::Archery::Advance(Poisons, GH::Archery::TimeMs(*GetWorld()), Ending, [this](const FPoison& Poison)
     {
+        using GH::Archery::ETickResult;
         auto* Shooter = Poison.Source.Get();
-        if (!Shooter || Poison.Encounter != Encounter()) return false;
+        if (!Shooter || Poison.Encounter != Encounter()) return ETickResult::Expired;
         // 共用实伤和击败出口，不发布直击反馈，也不更新仇恨、参战期限或连击。
         FGHImpactEvent Event;
         Event.Source = EGHImpactSource::Poison;
+        // 补算使用本跳的原定时刻，不能把贡献判定推迟到唤醒帧。
+        Event.ServerMs = Poison.NextMs;
         Event.Life = Shooter->Actions().Life();
         Event.Encounter = Poison.Encounter;
-        return Strike(*Shooter, Poison.Stacks * Poison.Rules.Power, Event) && !Event.bDowned;
+        return Strike(*Shooter, Poison.Stacks * Poison.Rules.Power, Event) && !Event.bDowned ?
+            ETickResult::Applied : ETickResult::Expired;
     });
     if (!IsValid(this) || !Health() || Encounter() != Before) return false;
     if (Poisons.IsEmpty()) GetWorldTimerManager().ClearTimer(PoisonTimer);

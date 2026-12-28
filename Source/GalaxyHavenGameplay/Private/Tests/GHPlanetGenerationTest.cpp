@@ -5,10 +5,9 @@
 #include "Engine/World.h"
 #include "Galaxy/GalaxyMap.h"
 #include "Misc/AutomationTest.h"
-#include "Planet/GHHomeClimate.h"
 #include "Planet/GHHomeTerrain.h"
 #include "Planet/GHPlanetSpace.h"
-#include <algorithm>
+#include <gametools/planet/drainage.hpp>
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHPlanetSamplingTest, "GalaxyHaven.Chart.Generation.Sampling",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter)
@@ -72,39 +71,25 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHPlanetDrainageTest, "GalaxyHaven.Chart.Gener
 
 bool FGHPlanetDrainageTest::RunTest(const FString&)
 {
-    using namespace GH::Planet;
-    const auto Grid = gametools::planet::SphereGrid::build(0);
-    if (!TestTrue(TEXT("正二十面体有十二个汇水点"), Grid && Grid->directions().size() == 12)) return false;
-    TArray<Hydrology::FCatchment> Cells;
-    for (const auto& Direction : Grid->directions())
-        Cells.AddDefaulted_GetRef().Unit = FromPointM(Direction);
-    Hydrology::AssignArea(*Grid, 3., Cells);
-    for (const auto& Cell : Cells)
-        TestTrue(TEXT("半径三米时每个点平分球面积为 3π 平方米"), FMath::Abs(Cell.Area - 3. * UE_DOUBLE_PI) < 1.e-8);
-
-    // 湖自身一升。相邻的低谷二升、平原八升，低谷背面另有四升只能先流入低谷。
-    const auto Ring = Grid->neighbors(0);
-    const int32 Valley = Ring[0], Plain = Ring[1];
-    Cells[0].HeightMm = -2;
-    Cells[Valley].HeightMm = -1;
-    Cells[0].Liters = 1;
-    Cells[Valley].Liters = 2;
-    Cells[Plain].Liters = 8;
-    for (uint32 I : Grid->neighbors(Valley))
-        if (I && std::find(Ring.begin(), Ring.end(), I) == Ring.end())
-        {
-            Cells[I].Liters = 4;
-            break;
-        }
-    if (!TestTrue(TEXT("汇流成功"), Hydrology::Drain(*Grid, Cells, 0))) return false;
-    TestTrue(TEXT("支流在汇点只计一次"), Cells[Valley].Liters == 6 && Cells[Plain].Liters == 8 &&
-        Cells[0].Liters == 15 && Cells[0].Downstream == INDEX_NONE);
-    for (int32 Source = 1; Source < Cells.Num(); ++Source)
+    using namespace gametools::planet;
+    const auto Grid = SphereGrid::build(0);
+    if (!Grid) return false;
+    // 正二十面体上 1 和 5 邻接湖点 0，8 位于低谷 1 的背面。
+    std::vector<Catchment> Cells(Grid->directions().size());
+    Cells[0] = {-2, false, 1};
+    Cells[1] = {-1, false, 2};
+    Cells[5].runoff_l = 8;
+    Cells[8].runoff_l = 4;
+    const auto Flows = drainage(*Grid, Cells, 0);
+    if (!TestTrue(TEXT("汇流成功"), Flows.has_value())) return false;
+    TestTrue(TEXT("支流在汇点只计一次"), (*Flows)[1].liters == 6 && (*Flows)[5].liters == 8 &&
+        (*Flows)[0].liters == 15 && !(*Flows)[0].downstream);
+    for (uint32 Source = 1; Source < Flows->size(); ++Source)
     {
-        int32 I = Source;
-        for (int32 Step = 0; Step < Cells.Num() && Cells.IsValidIndex(I) && I; ++Step)
-            I = Cells[I].Downstream;
-        TestEqual(TEXT("平地也无环且都汇入指定湖"), I, 0);
+        uint32 I = Source;
+        for (size_t Step = 0; Step < Flows->size() && I && I < Flows->size(); ++Step)
+            I = (*Flows)[I].downstream.value_or(MAX_uint32);
+        TestEqual(TEXT("平地也无环且都汇入指定湖"), I, 0u);
     }
     return !HasAnyErrors();
 }

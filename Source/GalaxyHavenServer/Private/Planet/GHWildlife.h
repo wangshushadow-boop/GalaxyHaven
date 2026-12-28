@@ -3,8 +3,10 @@
 #include "CoreMinimal.h"
 #include "AI/GHPackCoordinator.h"
 #include "AI/GHSurfaceMovement.h"
+#include "AI/GHWildDistribution.h"
 #include "AI/GHWildNavigation.h"
 #include "AI/GHWildCost.h"
+#include "Misc/TVariant.h"
 #include "Rewards/GHFieldHunt.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "AI/GHWildCostRun.h"
@@ -16,7 +18,14 @@ class AGHWildBeast;
 class AGHHomeScene;
 class AGHPlanetCharacter;
 
-// 一颗共享星球只运行一份种群模拟。切换场景时撤销旧计时器和复制实体。
+namespace GH::AI
+{
+    enum class ESpawnReject : uint8 { Invalid, Support, Reserved, Water, Fixed, Crowd, Overlap, Pending };
+    struct FSpawnPose { FVector CenterCm, Forward; };
+    using FSpawnResult = TVariant<FSpawnPose, ESpawnReject>;
+}
+
+// 专服会话持有唯一种群，场景只持有当前活动的复制实体。
 UCLASS()
 class UGHWildlife final : public UWorldSubsystem
 {
@@ -26,6 +35,7 @@ public:
 
 private:
     friend class FGHWildFightTest;
+    friend class FGHWildPopulationTest;
     friend class FGHWildTacticTest;
     friend class FGHSurfacePathTest;
     friend class FGHFieldHuntTest;
@@ -33,8 +43,20 @@ private:
     friend class FGHDebugWorldTest;
     static constexpr int32 MaxRouteNodes = GH::AI::FPathQuery::MaxNodes;
     static constexpr double StepSeconds = .1;
+    struct FRest
+    {
+        TOptional<GH::AI::FSpawnPose> Pose;
+        int32 Health = 0, Generation = 0;
+        EGHWildPhase Phase = EGHWildPhase::Roam;
+        double PhaseStart = 0., PhaseDuration = 0.;
+        TOptional<double> HealAfter;
+    };
     struct FWalker
     {
+        // 天然巢位一旦分配，远离玩家时无需生成实体。休眠只保存同一生命，不能触发重生。
+        int32 MonsterId = 0;
+        int32 SiteId = INDEX_NONE;
+        TOptional<FRest> Rest;
         TWeakObjectPtr<AGHWildBeast> Beast;
         FGHFieldHunt::FEncounter Encounter;
         bool bInPack = false;
@@ -49,6 +71,8 @@ private:
         TOptional<EGHWildChoice> Choice;
         double CommitUntil = 0.;
         GH::AI::FWildNavigation Navigation;
+
+        bool NeedsSite(double Now) const { return SiteId == INDEX_NONE && !Beast.IsValid() && Now >= RetryAt; }
 
         void ClearChoice()
         {
@@ -79,10 +103,31 @@ private:
     TArray<AGHPlanetCharacter*, TInlineAllocator<8>> LivingPlayers() const;
     FWalker* FindWalker(const AGHWildBeast& Beast);
     void OnDirectHit(AGHWildBeast& Beast, AGHPlanetCharacter& Player);
-    void OnDefeated(AGHWildBeast& Beast, AGHPlanetCharacter& Killer);
+    void OnDefeated(AGHWildBeast& Beast, AGHPlanetCharacter& Killer, double DefeatTime);
     void CoordinatePack(double Now);
     void OnWindupEnded(AGHWildBeast& Beast);
-    bool Place(FWalker& Walker, int32 Index, const APawn* Near);
+    enum class ESpawnSite : uint8 { Natural, Fixture, Target };
+    enum class EHomeStatus : uint8 { Valid, Rebind, Occupied, Exhausted, Invalid, Pending };
+    bool IsCurrent(const AGHHomeScene* Expected) const;
+    bool StartPopulation();
+    void Sleep(FWalker& Walker);
+    bool UpdateActivity(int32 Index, double Now);
+    bool PrepareStep(const FWalker& Walker, TConstArrayView<AGHPlanetCharacter*> Players) const;
+    void PrepareBatch(GH::AI::FPlacementBatch& Batch, double Now);
+    bool ReserveSite(int32 Index, GH::AI::FPlacementBatch& Batch);
+    void RetryHome(FWalker& Walker, EHomeStatus Status);
+    void ReportPopulation(const GH::AI::FPlacementBatch& Batch) const;
+    GH::AI::FSpawnResult ProbeSurface(FVector Up, FVector Heading, ESpawnSite Site) const;
+    GH::AI::FSpawnResult CheckSpace(GH::AI::FSpawnResult Surface, const AGHWildBeast* Self) const;
+    GH::AI::FSpawnResult ProbeSpawn(FVector Up, FVector Heading, const AGHWildBeast* Self,
+        ESpawnSite Site = ESpawnSite::Natural) const;
+    EHomeStatus InspectRest(const FRest& Rest) const;
+    TOptional<GH::AI::FSpawnPose> FindHome(const FWalker& Walker, int32 Index, int32 Generation, EHomeStatus& Status) const;
+    bool CommitBirth(int32 Index, int32 MonsterId, const GH::AI::FSpawnPose& Pose);
+    bool TryRespawn(FWalker& Walker);
+    bool CommitRespawn(AGHWildBeast& Beast, const GH::AI::FSpawnPose& Pose, bool bRebind);
+    void BeginLife(FWalker& Walker);
+    float PatrolSpeed() const;
     bool Clear(const FVector& Point, const AGHWildBeast* Self, double Spacing) const;
     void Walk(FWalker& Walker);
     TOptional<GH::AI::FSurfaceStep> ProbeMove(const GH::AI::FTraversalContext& Surface,
@@ -120,6 +165,7 @@ private:
         TOptional<GH::AI::FSurfaceGoal> MakeGoal(const GH::AI::FWildIntent& Intent) const;
     };
     static AGHPlanetCharacter* ResolvePlayer(const GH::AI::FPlayerRef& Ref, const UWorld* World);
+    double HomeDetectionCm() const;
     void Simulate(FWalker& Walker, TConstArrayView<AGHPlanetCharacter*> Players);
     bool AdvanceBody(FStepContext& Frame);
     bool KeepTarget(FStepContext& Frame);
@@ -145,6 +191,7 @@ private:
     FTimerHandle Timer;
     FRandomStream Random;
     int32 FirstSpecies = 0;
+    uint32 PlacementRound = 0;
     TArray<FWalker> Herd;
     FGHFieldHunt FieldHunt;
     GH::AI::FPackCoordinator Pack;
@@ -164,6 +211,7 @@ private:
 #endif
 #if WITH_DEV_AUTOMATION_TESTS
     void AdvanceCost();
+    bool PlaceFixture(int32 Index, const AGHPlanetCharacter* Near);
     void OnCostPostFlush();
     void StopCost();
     void FailCost(const TCHAR* Reason);

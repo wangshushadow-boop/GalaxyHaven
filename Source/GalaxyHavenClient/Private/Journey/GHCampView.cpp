@@ -97,6 +97,13 @@ namespace
 
 void GH::Camp::DrawStation(AGHFieldStation& Station, bool bOperationOnly)
 {
+    if (!Station.IsAreaActive())
+    {
+        if (auto* Motor = Station.FindComponentByClass<URotatingMovementComponent>()) Motor->DestroyComponent();
+        if (auto* Wheel = Station.FindComponentByTag<UDynamicMeshComponent>(TEXT("StationWheel"))) Wheel->DestroyComponent();
+        if (auto* Base = Station.FindComponentByTag<UDynamicMeshComponent>(TEXT("StationBase"))) Base->DestroyComponent();
+        return;
+    }
     // 采集点只在首次显示或余量变化时重建。运转切换只改变锯片或营地指示轮的本地转速。
     auto* Model = Station.FindComponentByTag<UDynamicMeshComponent>(TEXT("StationBase"));
     if (!Model || !bOperationOnly)

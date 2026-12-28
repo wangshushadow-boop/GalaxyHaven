@@ -57,7 +57,24 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
         RockWolf && RockWolf->Site == Site::Field && RockWolf->Brain == Brain::Hunter &&
         RockWolf->Health == 120 && RockWolf->Power == 16 && RockWolf->RespawnMs == 18000 &&
         RockWolf->TableId == 7102)) return false;
+    TestTrue(TEXT("营地无栖息偏好，野兽分别读取开阔地、林地、岸带和高地的权重"),
+        !Beast->OpenWeight && !Beast->GroveWeight && !Beast->BankWeight && !Beast->HighlandWeight &&
+        Wolf->OpenWeight == 3 && Wolf->GroveWeight == 4 && Wolf->BankWeight == 4 && Wolf->HighlandWeight == 1 &&
+        RockWolf->OpenWeight == 2 && RockWolf->GroveWeight == 2 && RockWolf->BankWeight == 1 && RockWolf->HighlandWeight == 5);
     const int32 DefaultVersion = Catalog.Version;
+    for (auto Weight : {&FGHMonsterRow::OpenWeight, &FGHMonsterRow::GroveWeight,
+        &FGHMonsterRow::BankWeight, &FGHMonsterRow::HighlandWeight})
+    {
+        auto Variant = Rows;
+        for (auto& Row : Variant.Monsters)
+            if (Row.Id == Wolf->Id) Row.*Weight = 100;
+        FGHQuestCatalog Changed;
+        if (!TestTrue(TEXT("单项偏好调至上限只更新目录版本，保留物种和掉落表"),
+            BuildCatalog(Variant, Changed).IsEmpty() && Changed.Version != DefaultVersion &&
+            !Changed.CaptureValues(nullptr) && Changed.WildMonsterIds == Catalog.WildMonsterIds &&
+            Changed.FindTable(Wolf->TableId) && Catalog.FindTable(Wolf->TableId) &&
+            Changed.FindTable(Wolf->TableId)->Version == Catalog.FindTable(Wolf->TableId)->Version)) return false;
+    }
     {
         using GH::Journey::AcceptQuest;
         using GH::Journey::CreditDefeat;
@@ -198,6 +215,22 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     Invalid(TEXT("Brain"), [](auto& Bad)
     {
         for (auto& Row : Bad.Monsters) if (Row.Id == 6101) Row.Brain = TEXT("Counter");
+    });
+    Invalid(TEXT("OpenWeight"), [](auto& Bad)
+    {
+        for (auto& Row : Bad.Monsters) if (Row.Id == DefaultMonster) Row.OpenWeight = 1;
+    });
+    Invalid(TEXT("GroveWeight"), [](auto& Bad)
+    {
+        for (auto& Row : Bad.Monsters) if (Row.Id == 6101) Row.GroveWeight = 0;
+    });
+    Invalid(TEXT("BankWeight"), [](auto& Bad)
+    {
+        for (auto& Row : Bad.Monsters) if (Row.Id == 6101) Row.BankWeight = -1;
+    });
+    Invalid(TEXT("HighlandWeight"), [](auto& Bad)
+    {
+        for (auto& Row : Bad.Monsters) if (Row.Id == 6101) Row.HighlandWeight = 101;
     });
     Invalid(TEXT("Id=6001"), [](auto& Bad)
     {

@@ -177,8 +177,6 @@ namespace GH::MeleeCancel
                         if (Sent.Action!=EGHAction::CancelCharge || Sent.Motion.ChargeId!=Request)
                             return Fail(TEXT("失焦未取消按压"));
                         Slate.SetKeyboardFocus(View,EFocusCause::SetDirectly);
-                        if (!View->HasMouseCapture() && !SlateTests::ClickButton("SGHPlanetView",EKeys::RightMouseButton))
-                            return Fail(TEXT("恢复环视失败"));
                         Next = Now+.35;
                         Step = EStep::Up;
                         return false;
@@ -201,8 +199,12 @@ namespace GH::MeleeCancel
                         if (!bRestored || (Sent.Action==EGHAction::Charge && Sent.Id!=Request))
                             return Fail(TEXT("取消后自动重新蓄力"));
                         const auto View = FSlateApplication::Get().GetKeyboardFocusedWidget();
-                        if (!View || !View->HasMouseCapture() || View->GetType()!=TEXT("SGHPlanetView")) return false;
-                        Mouse(EKeys::LeftMouseButton,false);
+                        if (!View || View->GetType()!=TEXT("SGHPlanetView")) return false;
+                        // 失焦会释放捕获。命中网格更新后在地表右击，后续松键必须由恢复环视的视口接收。
+                        if (!View->HasMouseCapture() && (!PointerAt({.42,.45},true,EKeys::RightMouseButton) ||
+                            !Mouse(EKeys::RightMouseButton,false) || !SlateTests::PlanetView()->IsMouseLook()))
+                            return Fail(TEXT("恢复环视失败"));
+                        if (!Mouse(EKeys::LeftMouseButton,false)) return Fail(TEXT("未收到失效按压的松键"));
                         Step = EStep::Press;
                         Next = Now+.35;
                         return false;

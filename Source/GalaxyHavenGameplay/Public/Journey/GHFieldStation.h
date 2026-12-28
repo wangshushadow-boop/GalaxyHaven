@@ -30,10 +30,16 @@ public:
     UPROPERTY(Replicated) int32 FacilityId = 0;
     static constexpr double WorkHeight = 65.;
     static FVector WorkExtent() { return FVector(70,55,60); }
+    FBox AreaBounds() const
+    {
+        return FBox::BuildAABB(FVector(0., 0., WorkHeight), WorkExtent()).TransformBy(GetActorTransform());
+    }
     // 选址只产生候选台面。施工和服役都需要校验整个足迹的实际接地覆盖。
     static TOptional<FTransform> MillPose(const GH::Building::FPiece& Base);
     static bool MillSupport(const FTransform& Pose, TConstArrayView<GH::Building::FPiece> Parts, TArray<int32>& Supports);
     void SetMillFloor(UGHJourney& Session, int32 Id, int32 DefinitionId, TArray<int32> Supports);
+    void SetAreaActive(bool bActive);
+    bool IsAreaActive() const { return bAreaActive; }
     EGHResult SummonBeast(AGHPlanetCharacter& Player, int32 MonsterId);
     UPROPERTY(Replicated) TObjectPtr<AGHTrainingBeast> Beast;
     bool IsOperating() const { return OperatingSince >= 0.; }
@@ -67,5 +73,6 @@ private:
     int64 MetalDelayMs = 5000;
     UFUNCTION() void RefreshDisplay();
     UFUNCTION() void RefreshWorkArea();
+    bool bAreaActive = true;
     UPROPERTY() TObjectPtr<class UBoxComponent> WorkArea;
 };

@@ -138,5 +138,5 @@ private:
     bool bRejected = false;
     FText ToolFeedback;
     friend class AGHHomeScene;
-    static AGHPlanetCharacter* Land(APlayerController& Player, const GH::Planet::FHomeTerrain& Field);
+    static AGHPlanetCharacter* Land(APlayerController& Player, const GH::Planet::FHomeTerrain& Field, FVector FocusCm);
 };

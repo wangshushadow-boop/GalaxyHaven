@@ -9,6 +9,7 @@
 #include "Building/GHSupportIndex.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Planet/GHHomeScene.h"
 #include <gametools/destruction/collapse.hpp>
 
 namespace GH::Building::VoxelDrill
@@ -53,6 +54,8 @@ namespace GH::Building::VoxelDrill
 
         // 两份副本仅钻孔形状可能不同。完全相同时无需重复现场查询与承载结算。
         if (Reference.Drill == Rebuilt.Drill) return 0;
+        auto* Scene = Game->Home().Scene();
+        if (!Module::EnsurePart(Scene, Source)) return -1;
         for (FPiece* Part : {&Reference,&Rebuilt})
         {
             Part->bRemoved = !Part->BoxCount();

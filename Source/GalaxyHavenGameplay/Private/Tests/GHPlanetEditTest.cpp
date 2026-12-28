@@ -24,6 +24,7 @@ bool FGHPlanetEditTest::RunTest(const FString&)
     FGHTerrainPage Head;
     Head.Base = 3;
     Head.Revision = 5;
+    Head.Building = 7;
     Head.Total = 1025;
     for (int32 I = 0; I < 1024; ++I)
     {
@@ -35,6 +36,7 @@ bool FGHPlanetEditTest::RunTest(const FString&)
     FGHTerrainPage Tail;
     Tail.Base = Head.Base;
     Tail.Revision = Head.Revision;
+    Tail.Building = Head.Building;
     Tail.Total = Head.Total;
     Tail.Offset = Head.Samples.Num();
     Tail.Samples.AddDefaulted_GetRef().Point = Corner;
@@ -68,6 +70,12 @@ bool FGHPlanetEditTest::RunTest(const FString&)
     auto Bad = Tail;
     ++Bad.Revision;
     Reject(TEXT("跨修订拼接"), Bad, true);
+    Bad = Tail;
+    ++Bad.Building;
+    Reject(TEXT("同一地形批次不能跨建筑版本拼接"), Bad, true);
+    Bad = Head;
+    Bad.Building = INDEX_NONE;
+    Reject(TEXT("无效的配对建筑版本"), Bad);
     Bad = Tail;
     Bad.Samples[0].Point = Filled;
     Reject(TEXT("跨页重复点"), Bad, true);

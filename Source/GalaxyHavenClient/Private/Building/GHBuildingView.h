@@ -18,6 +18,7 @@ namespace GH::Building
     {
     public:
         static void VisitEdges(const FPartGeometry& Piece,TFunctionRef<void(FVector,FVector)> Draw);
+        static FLinearColor Paint(const FGHPartSpec& Spec);
         static UE::Geometry::FDynamicMesh3 BodyMesh(const FPartGeometry& Piece);
         static UDynamicMeshComponent* MakeVisual(AActor& Owner, UMaterialInterface* Material);
         static constexpr int32 BatchSize = 32;

@@ -10,6 +10,13 @@ namespace GH::AI
 {
     using GH::Planet::HomeCenter;
 
+    double StepRadius(double TravelCm, double ClearanceCm)
+    {
+        const double Samples = FMath::Max(1., FMath::CeilToDouble(TravelCm / MaxSampleInterval));
+        const double Probe = FMath::Max(AGHWildBeast::BodyHeight, ClearanceCm + WildLookAhead);
+        return TravelCm + Samples * MaxStepHeight + Probe;
+    }
+
     bool Ground(UWorld& World, const FVector& Up, double Start, double End, FVector& Point, double MinUp)
     {
         if (!Up.IsNormalized() || !FMath::IsFinite(Start) || !FMath::IsFinite(End) ||
@@ -35,7 +42,7 @@ namespace GH::AI
         return Delta.IsNearlyZero(UE_DOUBLE_SMALL_NUMBER) ? FVector::ZeroVector : Delta;
     }
 
-    static bool SurfaceBlocked(const FTraversalContext& Context, const FVector& Start, const FVector& End, bool bPlan)
+    const FCollisionResponseParams& FixedSurfaceResponses()
     {
         // 建筑使用 WorldDynamic。活动碎块、玩家和其它兽留到实际迈步时检查。
         static const FCollisionResponseParams Fixed = []
@@ -45,10 +52,15 @@ namespace GH::AI
             Params.CollisionResponse.SetResponse(ECC_WorldDynamic, ECR_Block);
             return Params;
         }();
+        return Fixed;
+    }
+
+    static bool SurfaceBlocked(const FTraversalContext& Context, const FVector& Start, const FVector& End, bool bPlan)
+    {
         if (Context.Cost) ++Context.Cost->Sweeps;
         return Context.World.SweepTestByChannel(Start, End, FQuat::Identity, ECC_Pawn,
             FCollisionShape::MakeSphere(Context.ClearanceCm), FCollisionQueryParams(SCENE_QUERY_STAT(WildStep), true),
-            bPlan ? Fixed : FCollisionResponseParams::DefaultResponseParam);
+            bPlan ? FixedSurfaceResponses() : FCollisionResponseParams::DefaultResponseParam);
     }
 
     FTraceResult TraceSegment(const FTraversalContext& Context, const FVector& From, const FVector& Forward,

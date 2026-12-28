@@ -6,6 +6,7 @@
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Planet/GHGroundTransfer.h"
 #include "Planet/GHHomeScene.h"
 #include "TimerManager.h"
 #include <gametools/attributes/value.hpp>
@@ -135,24 +136,22 @@ EGHDefenseOutcome AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast
 void AGHPlanetCharacter::ReturnToLanding()
 {
     if (!HasAuthority() || Health() || Actions().LifeId == MAX_int32) return;
+    using namespace GH::Planet;
+    // 目标区未就绪时保持倒地和原生命代次。原落点确已封死才尝试倒地处附近。
+    auto Transfer = TransferToGround(*this, LandingPose, true);
+    if (Transfer == EGroundTransfer::Blocked) Transfer = TransferToGround(*this, GetActorTransform(), true);
+    if (Transfer != EGroundTransfer::Moved)
+    {
+        GetWorldTimerManager().SetTimer(ReturnTimer, this, &AGHPlanetCharacter::ReturnToLanding,
+            Transfer == EGroundTransfer::Waiting ? .2f : 1.f, false);
+        return;
+    }
     GetWorldTimerManager().ClearTimer(ReturnTimer);
     if (DebugSprint() != 0.f) SetDebugSprint(0.f);
     ++Actions().LifeId;
+    Actions().NextSwordParryMs = 0;
     Actions().Poise = INDEX_NONE;
     Actions().Counter = {};
-    // 在原安全落点附近重新检查地表，避开交战后新建的墙体、被挖空的落点和玩家。
-    const FVector Origin = LandingPose.GetLocation();
-    const FVector Up = (Origin - GH::Planet::HomeCenter).GetSafeNormal();
-    const FCollisionQueryParams Query(SCENE_QUERY_STAT(TrainingReturn), true, this);
-    for (int32 I = 0; I <= 16; ++I)
-    {
-        const FVector ProbeDirection = LandingPose.GetRotation().GetRightVector().RotateAngleAxis(45 * I, Up);
-        const FVector Base = Origin + ProbeDirection * (I == 0 ? 0. : I <= 8 ? 220. : 500.);
-        FHitResult Ground;
-        if (!GetWorld()->LineTraceSingleByChannel(Ground, Base + Up * 1000., Base - Up * 1000., ECC_Visibility, Query) ||
-            Up.Dot(Ground.ImpactNormal) < .8) continue;
-        if (TeleportTo(Ground.ImpactPoint + Up * 102., LandingPose.Rotator())) break;
-    }
     Abilities->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), float(GH::Debug::Read(GetWorld(),EGHParam::HealthLimit)));
     GetCharacterMovement()->SetMovementMode(MOVE_Falling);
     ForceNetUpdate();

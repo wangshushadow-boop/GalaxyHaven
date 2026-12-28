@@ -3,7 +3,7 @@
 
 #include "Building/GHConstructionTool.h"
 
-class ACameraActor;
+class FGHCamera;
 class AGHPlanetCharacter;
 class UMaterialInterface;
 class UGHPlayerSettings;
@@ -18,7 +18,7 @@ namespace GH::Building
         FConstructionTool& Tool;
         FBuildFocus& Focus;
         AGHPlanetCharacter& Pawn;
-        ACameraActor& Camera;
+        const FGHCamera& Camera;
         const UGHPlayerSettings& Settings;
         FBuildingView& Buildings;
         UMaterialInterface* Material;

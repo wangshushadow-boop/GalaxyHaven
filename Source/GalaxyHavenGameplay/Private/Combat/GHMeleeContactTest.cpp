@@ -355,13 +355,24 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     Moves.AdvanceMelee(Time + 250);
     TestTrue(TEXT("空挥结束不返还机会"), !Left->RiposteReady() && !Moves.Active.Instance);
     Counter(*Training, 0);
-    Effects = System->GetActiveEffects(Riposte);
-    if (!TestTrue(TEXT("持有机会时按下"), Effects.Num() == 1 && Moves.Press(72,nullptr))) return false;
+    if (!TestTrue(TEXT("反击起招后立即闪避"), Moves.Press(73,nullptr) && Moves.Release(73,0,nullptr) &&
+        Moves.Active.Power == 30)) return false;
+    Moves.InterruptForEvade();
+    TestTrue(TEXT("前摇被打断不返还机会"), !Moves.Active.Instance && System->GetActiveEffects(Riposte).IsEmpty());
     // 只移动夹具中的起点，模拟本帧到期、GAS 尚未清除标签的瞬间。
-    auto* Expired = const_cast<FActiveGameplayEffect*>(System->GetActiveGameplayEffect(Effects[0]));
-    Expired->StartWorldTime = World->GetTimeSeconds() - Expired->GetDuration();
-    TestTrue(TEXT("出手时已到期，效果尚未清除也不提示或加成"), System->GetActiveGameplayEffect(Effects[0]) &&
-        !Left->RiposteReady() && Moves.Release(72,0,nullptr) && Moves.Active.Power == 20);
+    const auto ExpireRiposte = [&]
+    {
+        const auto Handles = System->GetActiveEffects(Riposte);
+        if (Handles.Num() != 1) return false;
+        auto* Effect = const_cast<FActiveGameplayEffect*>(System->GetActiveGameplayEffect(Handles[0]));
+        if (!Effect) return false;
+        Effect->StartWorldTime = World->GetTimeSeconds() - Effect->GetDuration();
+        return !Left->RiposteReady() && System->GetActiveGameplayEffect(Handles[0]);
+    };
+    Counter(*Training, 0);
+    if (!TestTrue(TEXT("持有机会时按下"), Left->RiposteReady() && Moves.Press(72,nullptr))) return false;
+    TestTrue(TEXT("出手时已到期，效果尚未清除也不提示或加成"), ExpireRiposte() &&
+        Moves.Release(72,0,nullptr) && Moves.Active.Power == 20);
     Counter(*Training, 0);
     if (!TestTrue(TEXT("换装移除反击机会"), Left->Hands().SetHeldEntry(EEntry::Empty) &&
         System->GetActiveEffects(Riposte).IsEmpty())) return false;
@@ -426,6 +437,16 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         Sparring->SetActorLocation(NearPoint);
         Moves.AdvanceMelee(Time + 250);
         TestTrue(TEXT("同代训练兽中途进入剑路仍可命中"), Sparring->Health() == Sparring->HealthLimit() - 20);
+        // 模拟第一刀之后获得机会，排队时有效，真正出队时刚好过期。
+        GH::Combat::GrantRiposte(*Left, FGHGuardRules{});
+        if (!TestTrue(TEXT("预输入不消费反击机会"), Moves.Press(74,nullptr) && Moves.Release(74,0,nullptr) &&
+            Moves.AuthorityFrame().QueuedId == 74 && Left->RiposteReady())) return false;
+        if (!TestTrue(TEXT("出队前反击机会到期"), ExpireRiposte())) return false;
+        const int32 SecondPower = Moves.Queued.Rules.TapPower(2);
+        Moves.AdvanceMeleeInputs(Moves.Queued.ReadyMs);
+        TestTrue(TEXT("出队按连段原威力起招"), Moves.AuthorityFrame().OriginPress == 74 &&
+            Moves.AuthorityFrame().Combo == 2 && Moves.Active.Power == SecondPower);
+        GH::Combat::ClearRiposte(*Left);
         Moves.Clear();
     }
 
@@ -485,6 +506,11 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         System->SetNumericAttributeBase(UGHVitals::GetHealthAttribute(), 80);
         if (!TestTrue(TEXT("普通剑击准备"), Moves.Press(82,nullptr) && Moves.Release(82,0,nullptr) &&
             Moves.Active.Power == 20 && Moves.Active.DrainBp == 2000)) return false;
+        Moves.Active.DrainBp = 10001;
+        Moves.AdvanceMelee(Time+150);
+        TestTrue(TEXT("无效吸血率不扣血、不回血、不占用本刀命中机会"), Moves.Active.HitBeasts.IsEmpty() &&
+            Group[0]->Health() == 4 && Group[1]->Health() == 4 && Left->Health() == 80);
+        Moves.Active.DrainBp = 2000;
         Moves.AdvanceMelee(Time+250);
         TestTrue(TEXT("两个目标各扣4，分别取整都不回血"), !Group[0]->Health() && !Group[1]->Health() &&
             Left->Health() == 80);

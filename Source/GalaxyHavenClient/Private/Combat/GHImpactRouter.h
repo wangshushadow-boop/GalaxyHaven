@@ -12,12 +12,15 @@ class UDynamicMeshComponent;
 class UPrimitiveComponent;
 class UMaterialInterface;
 class USoundAttenuation;
-class FSlateWindowElementList;
-class FGHImpactCamera;
-struct FGeometry;
 struct FGHActionView;
 enum class EGHParam : uint16;
 enum class EGHShotSurface : uint8 { Rock, Soil, Metal, Wood };
+
+struct FGHImpactShake
+{
+    double Degrees = 0., Duration = 0., Side = 0.;
+    bool bPlayed = false;
+};
 
 struct FGHImpactStats
 {
@@ -50,8 +53,8 @@ public:
     static constexpr int32 ChargeFlashMs = 220;
     void Blade(AGHPlanetCharacter& Pawn, const FGHActionView& View, FVector Base, FVector Tip);
     void TraceContact(AGHPlanetCharacter& Pawn, const FGHActionView& View, FVector Start, FVector End);
-    void Draw(APlayerController& Player, const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
-    void AllowCamera(bool bAllow);
+    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnImpactShake, const AActor&, FGHImpactShake&);
+    FOnImpactShake OnImpactShake;
     float ComfortScale() const;
     FText CycleComfort();
     bool TakeArrow() { return std::exchange(bArrow,false); }
@@ -60,12 +63,6 @@ public:
     FString Summary() const;
     const FGHImpactStats& Stats() const { return Counts; }
 
-private:
-#if WITH_DEV_AUTOMATION_TESTS
-    friend class FGHHitRaceTest;
-    friend struct GH::HitFeedbackTests::FRun;
-#endif
-    enum class EAudio : uint8 { Swing, Slash, Punch, Slice, Block, Break, Ranged, Rock, Soil, Metal, Wood };
     struct FMark
     {
         TWeakObjectPtr<UDynamicMeshComponent> Mesh;
@@ -74,6 +71,70 @@ private:
         FVector Point, Normal;
         double At;
     };
+    struct FCue
+    {
+        TWeakObjectPtr<AGHPlanetCharacter> Pawn;
+        TWeakObjectPtr<AGHBeast> Beast;
+        int32 Life = 0, Encounter = 0, Lane = 0, Grade = 0;
+        FVector LocalPoint = FVector::ZeroVector, Normal = FVector::ZeroVector;
+        FVector Slash = FVector::ZeroVector;
+        bool bIncoming = false, bSword = false, bGuard = false, bDowned = false, bHeavy = false;
+        EGHImpactSource Source = EGHImpactSource::Melee;
+        double Start = 0;
+        float Burst = 0, Number = 0, Rise = 0, Size = 0;
+        FString Label;
+    };
+    struct FBlade
+    {
+        TWeakObjectPtr<AGHPlanetCharacter> Pawn;
+        int32 Life, Instance;
+        double At, Duration;
+        FVector Base, Tip;
+        bool bHeavy, bFinisher;
+        int32 ChargePress = 0;
+    };
+    struct FContact
+    {
+        TWeakObjectPtr<AGHPlanetCharacter> Pawn;
+        int32 Life, Press, OffsetMs;
+        FVector Start, End;
+    };
+    struct FSample
+    {
+        TWeakObjectPtr<AGHPlanetCharacter> Pawn;
+        TWeakObjectPtr<AGHBeast> Beast;
+        int32 Life = 0, Encounter = 0, Press = 0, Instance = 0, Revision = 0, Applied = 0;
+        int64 Sequence = 0, Server = 0, Age = 0;
+        float Distance = 0, Angle = 0, Height = 0;
+        FVector Point = FVector::ZeroVector, Origin = FVector::ZeroVector, Forward = FVector::ZeroVector;
+        FVector Center = FVector::ZeroVector, Up = FVector::ZeroVector;
+        float Reach = 0, Radius = 0, HalfAngle = 0;
+        EGHImpactOutcome Outcome{};
+        EGHMissReason Reason{};
+
+        bool Matches(const FContact& Contact) const
+        {
+            return Pawn == Contact.Pawn && Life == Contact.Life && Press == Contact.Press;
+        }
+    };
+
+    // 仅借用当前帧的反馈记录。生命周期、采样和过期清理仍由战斗子系统管理。
+    struct FVisuals
+    {
+        TConstArrayView<FMark> Marks;
+        TConstArrayView<FCue> Cues;
+        TConstArrayView<FBlade> Blades;
+        TConstArrayView<FContact> Contacts;
+        const FSample* Debug;
+    };
+    FVisuals Visuals() const { return {Marks, Cues, Blades, Contacts, SelectedSample()}; }
+
+private:
+#if WITH_DEV_AUTOMATION_TESTS
+    friend class FGHHitRaceTest;
+    friend struct GH::HitFeedbackTests::FRun;
+#endif
+    enum class EAudio : uint8 { Swing, Slash, Punch, Slice, Block, Break, Ranged, Rock, Soil, Metal, Wood };
     TArray<FMark> Marks;
     UPROPERTY(Transient) TObjectPtr<UMaterialInterface> MarkMaterial;
     int32 TerrainRevision = INDEX_NONE;
@@ -100,28 +161,6 @@ private:
         FVector2f Reaction = FVector2f::ZeroVector;
         FName ReactionClip;
     };
-    struct FCue
-    {
-        TWeakObjectPtr<AGHPlanetCharacter> Pawn;
-        TWeakObjectPtr<AGHBeast> Beast;
-        int32 Life = 0, Encounter = 0, Lane = 0, Grade = 0;
-        FVector LocalPoint = FVector::ZeroVector, Normal = FVector::ZeroVector;
-        FVector Slash = FVector::ZeroVector;
-        bool bIncoming = false, bSword = false, bGuard = false, bDowned = false, bHeavy = false;
-        EGHImpactSource Source = EGHImpactSource::Melee;
-        double Start = 0;
-        float Burst = 0, Number = 0, Rise = 0, Size = 0;
-        FString Label;
-    };
-    struct FBlade
-    {
-        TWeakObjectPtr<AGHPlanetCharacter> Pawn;
-        int32 Life, Instance;
-        double At, Duration;
-        FVector Base, Tip;
-        bool bHeavy, bFinisher;
-        int32 ChargePress = 0;
-    };
     struct FPending
     {
         TWeakObjectPtr<AGHPlanetCharacter> Pawn;
@@ -135,32 +174,11 @@ private:
     TArray<FBlade> Blades;
     TArray<FVoice> Voices;
     UPROPERTY(Transient) TObjectPtr<USoundAttenuation> Falloff;
-    TSharedPtr<FGHImpactCamera,ESPMode::ThreadSafe> Camera;
-    struct FSample
-    {
-        TWeakObjectPtr<AGHPlanetCharacter> Pawn;
-        TWeakObjectPtr<AGHBeast> Beast;
-        int32 Life = 0, Encounter = 0, Press = 0, Instance = 0, Revision = 0, Applied = 0;
-        int64 Sequence = 0, Server = 0, Age = 0;
-        float Distance = 0, Angle = 0, Height = 0;
-        FVector Point = FVector::ZeroVector, Origin = FVector::ZeroVector, Forward = FVector::ZeroVector;
-        FVector Center = FVector::ZeroVector, Up = FVector::ZeroVector;
-        float Reach = 0, Radius = 0, HalfAngle = 0;
-        EGHImpactOutcome Outcome{};
-        EGHMissReason Reason{};
-    };
-    struct FContact
-    {
-        TWeakObjectPtr<AGHPlanetCharacter> Pawn;
-        int32 Life, Press, OffsetMs;
-        FVector Start, End;
-    };
     TArray<FContact> Contacts;
     TArray<FSample> Samples;
     void Record(AGHPlanetCharacter& Pawn, const FGHImpactEvent& Event);
     const FSample* SelectedSample() const;
     float ClosestGap(const FSample& Sample, int32& Offset) const;
-    bool Matches(const FSample& Sample, const FContact& Contact) const;
     FGHImpactStats Counts;
     bool bArrow = false, bFirearm = false, bTooFar = false;
     int32 Comfort = 0;

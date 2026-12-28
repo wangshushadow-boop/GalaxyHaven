@@ -3,6 +3,7 @@
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHFallenRock.h"
 #include "Building/GHBuildingDebris.h"
+#include "Building/GHModuleGround.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -52,14 +53,21 @@ GH::Planet::EBrushResult UGHTerrainToolComponent::TraceBrush(GH::Planet::FTerrai
             return Group->IsActiveGroup() ? EBrushResult::Ready : EBrushResult::Miss;
         if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent()))
         {
-            const auto& Parts = GetWorld()->GetGameState<AGHGalaxyGameState>()->Structures().Pieces();
+            const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+            const auto& Parts = State->Structures().Pieces();
             if (!Parts.IsValidIndex(Box->PieceIndex)) return EBrushResult::Miss;
             const auto& Part = Parts[Box->PieceIndex];
-            return Part.Fixed() && Part.Owns(Box) && GH::Building::CheckDismantle(*GetWorld(),Part) ==
+            if (!Part.Active() || !Part.Owns(Box)) return EBrushResult::Miss;
+            if (!GH::Building::Module::EnsurePart(State->Home().Scene(), Part)) return EBrushResult::Pending;
+            return GH::Building::CheckDismantle(*GetWorld(),Part) ==
                 GH::Building::EPlacement::Ready ? EBrushResult::Ready : EBrushResult::Blocked;
         }
     }
     if (!Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) return EBrushResult::Miss;
+    auto* Scene = Cast<AGHHomeScene>(Hit.GetActor());
+    const double Radius = Brush.RadiusCm() + (Brush.Tool == ETool::Fill ?
+        GH::Debug::Read(GetWorld(), EGHParam::TerrainClearance) : 0.);
+    if (!Scene || !Scene->EnsureMovement(Hit.ImpactPoint, Hit.ImpactPoint, Radius)) return EBrushResult::Pending;
 
     // 填土时为胶囊和插值误差留出空间，防止角色被埋进新网格。
     if (Brush.Tool == ETool::Fill)
@@ -67,7 +75,7 @@ GH::Planet::EBrushResult UGHTerrainToolComponent::TraceBrush(GH::Planet::FTerrai
         const FVector Target = Hit.ImpactPoint;
         // 检查现场所有玩家，包括发起者和正在经过施工区域的其他玩家。
         if (GetWorld()->OverlapAnyTestByObjectType(Target, FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn),
-            FCollisionShape::MakeSphere(Brush.RadiusCm() + GH::Debug::Read(GetWorld(), EGHParam::TerrainClearance)))) return EBrushResult::Overlap;
+            FCollisionShape::MakeSphere(Radius))) return EBrushResult::Overlap;
         // 填土不能覆盖已落地的岩块、树干或建筑。
         FCollisionObjectQueryParams Objects(ECC_PhysicsBody);
         Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
@@ -125,11 +133,14 @@ void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHTerrainR
     const double Now = GetWorld()->GetTimeSeconds();
     if (Now < NextEditTime) return;
     NextEditTime = Now + GH::Debug::Read(GetWorld(), EGHParam::TerrainInterval) / 1000.;
-    // 烧断支撑也会改变命中和占用。地表及物体都必须匹配瞄准时的两份修订。
+    // 由角色和当前工具限定作用区。区外修改不影响射线，区内仍须重新瞄准。
     auto& Structures = State->Structures();
     Structures.AdvanceBurns();
-    if (!Structures.FootingsReady() || Request.TerrainRevision < 0 || Request.TerrainRevision != State->Home().Revision() ||
-        Request.BuildRevision != Structures.Revision() || Structures.Revision() == MAX_int32)
+    const double Extra = Brush.Tool == GH::Planet::ETool::Tunnel ? Brush.LengthM * 100. :
+        GH::Debug::Read(GetWorld(), EGHParam::TerrainClearance);
+    const FBox Area = FBox::BuildAABB(Walker.GetActorLocation(), FVector(Brush.RangeCm + Brush.RadiusCm() + Extra)) +
+        Request.Eye;
+    if (!State->Home().IsCurrentSite(Request.TerrainRevision, Request.BuildRevision, Area) || Structures.Revision() == MAX_int32)
     {
         ClientBrushResult(false, INVTEXT("施工现场已改变，请重新瞄准"));
         return;
@@ -140,8 +151,10 @@ void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHTerrainR
         FText Feedback;
         // 先复核真实射线与命中偏差。由 DrillObject 核对对象和设施保护，保留具体拒绝原因。
         auto* MovingTarget = Request.MovingTarget.Get();
-        const bool bApplied = Walker.HeldItem() == EGHHeldItem::Drill &&
-            Walker.TraceSite(Request.Eye,Request.Aim,Hit,AGHPlanetCharacter::ESiteTrace::Terrain) == GH::Planet::EBrushResult::Ready &&
+        const auto Result = Walker.TraceSite(Request.Eye,Request.Aim,Hit,AGHPlanetCharacter::ESiteTrace::Terrain);
+        if (Result == GH::Planet::EBrushResult::Pending)
+            Feedback = GH::Building::PlacementMessage(GH::Building::EPlacement::Pending);
+        const bool bApplied = Walker.HeldItem() == EGHHeldItem::Drill && Result == GH::Planet::EBrushResult::Ready &&
             FVector::DistSquared(Request.ImpactPoint,Hit.ImpactPoint) <= FMath::Square(MovingTarget ? 60. : 2.) &&
             DrillObject(Hit,Request,Brush,Feedback);
         if (bApplied) Walker.Hands().StartUse(Hit.ImpactPoint);
@@ -180,6 +193,8 @@ TArray<FIntVector> UGHTerrainToolComponent::EditTerrain(GH::Planet::FTerrainBrus
     const auto Result = TraceBrush(Brush, Eye, Aim, Hit);
     if (Result != GH::Planet::EBrushResult::Ready || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")))
     {
+        if (Feedback && Result == GH::Planet::EBrushResult::Pending)
+            *Feedback = GH::Building::PlacementMessage(GH::Building::EPlacement::Pending);
         UE_LOG(LogTemp, Verbose, TEXT("GalaxyHaven terrain rejected tool=%d result=%d"), int32(Brush.Tool), int32(Result));
         return {};
     }
@@ -196,7 +211,7 @@ TArray<FIntVector> UGHTerrainToolComponent::EditTerrain(GH::Planet::FTerrainBrus
     auto* Bag = InventoryOf(Walker);
     if (!Bag) return {};
     using namespace GH::Inventory;
-    const auto& Stock = Bag->GetSnapshot();
+    const int32 InventoryRevision = Bag->GetSnapshot().Revision;
     // 测试阶段所有服都直接回填泥土。填土不读材料余额，不改背包或库存版本。
     const bool bFreeFill = Tool == GH::Planet::ETool::Fill;
     const auto Plan = State->Home().Terrain()->PlanBrush(Brush, (Hit.ImpactPoint - GH::Planet::HomeCenter) / 100.0,
@@ -205,8 +220,8 @@ TArray<FIntVector> UGHTerrainToolComponent::EditTerrain(GH::Planet::FTerrainBrus
     FText Error;
     auto Dirty = State->Home().CommitBrush(Plan, [&]
     {
-        return bFreeFill || Brush.Harvest <= 0 || Bag->ApplyMaterials(Plan.Amounts, Stock.Revision, Error);
-    });
+        return bFreeFill || Brush.Harvest <= 0 || Bag->ApplyMaterials(Plan.Amounts, InventoryRevision, Error);
+    }, &Error);
     if (Dirty.IsEmpty())
     {
         if (Feedback && !Error.IsEmpty()) *Feedback = Error;
@@ -266,6 +281,7 @@ bool UGHTerrainToolComponent::DrillObject(const FHitResult& Hit, const FGHTerrai
     const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
     if (!Box) return false;
     const auto Status = Structures.Drill(*Box, TargetPiece, Point, Radius);
+    if (Status == EPlacement::Pending) Feedback = PlacementMessage(Status);
     if (Status == EPlacement::MillInUse) Feedback = INVTEXT("请先完成支撑上的生产工单");
     return Status == EPlacement::Ready;
 }

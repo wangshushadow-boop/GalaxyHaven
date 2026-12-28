@@ -1,9 +1,9 @@
 #include "Building/GHConstructionTarget.h"
 #include "Building/GHBuildingView.h"
 #include "Settings/GHPlayerSettings.h"
-#include "Building/GHBuildText.h"
+#include "UI/Building/GHBuildText.h"
 #include "Debug/Inspect/GHDebugPlacement.h"
-#include "Camera/CameraActor.h"
+#include "Camera/GHCamera.h"
 #include "Engine/World.h"
 #include "Misc/ScopeExit.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -62,13 +62,13 @@ void FConstructionTarget::AimPart(EGHBuildAction Action, FVector Eye, FVector Ai
                 const bool bValid = Result == EPlacement::Ready;
                 BrushHint = bValid || Result == EPlacement::Miss ?
                     BuildText::Label(TEXT("单击第一个接点"),TEXT("Pick first connection")) : BuildText::Reason(Result);
-                if (Result == EPlacement::Miss) return Clear();
+                if (Result == EPlacement::Miss || Result == EPlacement::Pending) return Clear();
                 Focus.Track(Eye, Aim, Point);
                 Buildings.PreviewHint = BrushHint;
                 if (bValid && !Snap.Points.IsEmpty()) Buildings.Outlines.MarkSnap(Snap,Camera);
                 else Buildings.Outlines.MarkPoint(Point.Hit,bValid ? FLinearColor::Green : FLinearColor::Red);
                 Buildings.Outlines.ReportPreview(!bValid,TEXT("SpanPoint"),Result,{},Point);
-                return Buildings.Outlines.Show(Camera,true);
+                return Buildings.Outlines.Show(*Camera.Actor(),true);
             }
             // 第一个接点已锁定。整段沿用选中它时的吸附模式，避免起点在复算时移动。
             Request.bFreeAlign = Tool.Draft().Anchor->bFreeAlign;
@@ -175,7 +175,8 @@ int32 FConstructionTarget::DrawStock(const FGHBuildRequest& Intent, const FGHBui
         if (!bReady && Plan.Skipped.IsEmpty() && Plan.Added.IsEmpty())
         {
             FGHBuildRequest End;
-            if (Pawn.Construction().PreviewSpanPoint(Intent.Eye,Intent.EndAim,End,Intent.bFreeAlign) != EPlacement::Miss)
+            const auto Result = Pawn.Construction().PreviewSpanPoint(Intent.Eye,Intent.EndAim,End,Intent.bFreeAlign);
+            if (Result != EPlacement::Miss && Result != EPlacement::Pending)
                 Buildings.Outlines.MarkRejectedSpan(Tool.Draft().Anchor->Hit,End.Hit);
         }
     }
@@ -188,13 +189,13 @@ int32 FConstructionTarget::DrawStock(const FGHBuildRequest& Intent, const FGHBui
         Buildings.Outlines.MarkPoint(Pose.TransformPosition(FVector(0.,0.,Tip)),FLinearColor::Yellow);
         for (const auto& Old : Parts)
         {
-            if (Old.Id == Kept.Id)
+            if (Old.Id == Kept.Id && Old.Active())
                 Buildings.Outlines.Add(Old,FLinearColor::Red);
             else if (Old.Fixed() && (Kept.ReferencesSupport(Old.Id) || Old.ReferencesSupport(Kept.Id)) &&
                 !Module::Supports(Kept,Old) && !Module::Supports(Old,Kept))
             {
                 ++Lost;
-                Buildings.Outlines.Add(Old,FLinearColor(1.f,.48f,.02f));
+                if (Old.Active()) Buildings.Outlines.Add(Old,FLinearColor(1.f,.48f,.02f));
             }
         }
     }
@@ -226,7 +227,7 @@ int32 FConstructionTarget::DrawStock(const FGHBuildRequest& Intent, const FGHBui
         if (bRotating) Buildings.Outlines.MarkAxes(Shown[0].Floor,Actual,Plan.Snap,Tool.Alignment.AxisIndex());
     }
     if (bSnap) Buildings.Outlines.MarkSnap(Plan.Snap,Camera);
-    Buildings.Outlines.Show(Camera,bPlacing);
+    Buildings.Outlines.Show(*Camera.Actor(),bPlacing);
     return Lost;
 }
 

@@ -20,7 +20,7 @@
 | 技能学习价格、位移速度和时长 | [Skills.csv](Combat/Skills.csv) | [Effects.csv](Combat/Effects.csv) 控制施放消耗和冷却 |
 | H1、A1 地貌、水系、气候、树木和选图条件 | [PlanetTemplates.csv](World/PlanetTemplates.csv) | 专服与客户端使用同一份模板，单位见字段说明 |
 | 委托目标、击败次数、交单奖励 | [Quests.csv](World/Quests.csv) | [Monsters.csv](World/Monsters.csv) 控制目标的生命、反击和刷新 |
-| 野外物种、生命、伤害和复活时间 | [Monsters.csv](World/Monsters.csv) | `Behavior=Wild`，用 `TableId` 指定掉落组 |
+| 野外物种、栖息偏好、生命、伤害和复活时间 | [Monsters.csv](World/Monsters.csv) | `Site=Field`，用 `TableId` 指定掉落组 |
 | 击败怪物后掉什么、掉多少、概率多大 | [LootEntries.csv](World/LootEntries.csv) | [LootTables.csv](World/LootTables.csv) 定义掉落组，怪物通过 `TableId` 选择一组 |
 
 <a id="import"></a>
@@ -361,21 +361,25 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 
 ### [Quests.csv](World/Quests.csv)　接什么委托、怎样完成、交单给多少星币
 
-- `Behavior` 当前支持 `Defeat`，即击败指定怪物。`MonsterId` 只能指向 Monsters 中的 `Training` 目标。
+- `Behavior=Defeat` 的 `MonsterId` 指向 `Site=Camp` 的目标。`FieldHunt` 指向 `Site=Field` 的野兽，启用时需要配套的野外狩猎贡献规则。
 - `Target` 是完成所需的击败次数，范围 1–100。`Reward` 是交单时发放的星币，范围 1–1000000。玩家接单时会保存目标和报酬。
 - 「矿道守卫」要求击败 1 只铁背兽，交单获得 160 星币。改成击败 2 只就把 `Target` 改为 `2`。若要调整击败时得到的矿石，去改 LootEntries。
 
-### [Monsters.csv](World/Monsters.csv)　训练兽与野外生物的战斗数值和刷新
+### [Monsters.csv](World/Monsters.csv)　怪物的战斗数值、刷新与栖息偏好
 
 | 字段 | 含义 | 铁背兽 `6003` 的例子 |
 |---|---|---|
-| `Behavior` | 营地召唤填 `Training`，野外游荡填 `Wild` | `Training` |
+| `Site` | 营地召唤填 `Camp`，野外游荡填 `Field` | `Camp` |
+| `Brain` | 营地用 `Counter`，野外用 `Hunter` 或 `CautiousHunter` | `Counter` |
 | `Health` | 生命上限，1–100000 | `180` |
 | `Power` | 训练反击力 0–10000，野外撕咬伤害 0–1000 | `16` |
 | `RespawnMs` | 倒地后再次刷新的等待时间，100–300000 毫秒 | `12000`，即 12 秒 |
 | `TableId` | 引用 LootTables 中的掉落组 | `7003` |
+| `OpenWeight`、`GroveWeight`、`BankWeight`、`HighlandWeight` | 依次对应开阔地、林地、岸带、高地。营地全部填 0，野外每列填 1–100 的整数 | `0,0,0,0` |
 
-保留训练兽 `6001` 和至少一种 `Wild`。添加野外变体时可复制岩背狼，改行名、编号、显示名、战斗数值和掉落组。服务端生成种群时从野外定义中选取物种。增加定义不会直接提高每个区域的数量上限。
+保留训练兽 `6001` 和至少一种 `Field` 野兽。添加野外变体时可复制岩背狼，改行名、编号、显示名、战斗数值、掉落组和栖息偏好。服务端先确定总数并轮流分配物种，再按各物种的权重选出生点。四列权重只调整同一物种的选点顺序，不能指定各区域数量，也不接入 F10。
+
+选点先排除保留区和河湖床，再依次判断岸带、天然高程至少 5 米的高地、距初始树根 8 米以内的林地，其余归入开阔地。每个点只用第一个匹配类别的权重。砍树不会改变林地分类。荒原狼填 `3,4,4,1`，偏好林地和岸带。岩背狼填 `2,2,1,5`，偏好高地。实际分布还受地形、占用和间距限制。
 
 - 荒原狼 `6101` 默认生命 80，伤害 12，倒地 12 秒后刷新。F10 可调，分别在下次出生、下次预警、下次倒地时锁定。组 `7101` 掉落 1 份木材或石材。
 - 岩背狼 `6102` 直接填 `120,16,18000`，调整荒原狼的键不影响它。组 `7102` 掉落 2 份铁矿或铜矿。

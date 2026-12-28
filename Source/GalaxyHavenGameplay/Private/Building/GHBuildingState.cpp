@@ -7,6 +7,7 @@
 #include "Debug/GHDebug.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHHomeScene.h"
+#include "Planet/GHHomeTerrain.h"
 #include "TimerManager.h"
 
 AGHHomeScene* UGHBuildingState::ActiveScene() const
@@ -19,20 +20,25 @@ double UGHBuildingState::BlastRadius() const
     return GH::Debug::Read(GetWorld(), EGHParam::BlastRadius);
 }
 
-void UGHBuildingState::SaveMotion(const AGHHomeScene& Scene)
+void UGHBuildingState::CloseScene(const AGHHomeScene& Scene)
 {
+    // 停掉旧场景回调。保留地基待办，重开后再以新碰撞复核。旧玩家的点燃授权随离场结束。
     GetWorld()->GetTimerManager().ClearTimer(FootingRetryTimer);
+    GetWorld()->GetTimerManager().ClearTimer(BurnTimer);
+    Burns.Reset();
     for (auto& Part : HomePieces)
     {
+        Part.Body.Reset();
         if (Part.bRemoved || !Part.GroupId || Part.Id != Part.GroupId) continue;
         auto* Group = Scene.FindDebris(Part.GroupId);
         if (!Group || !Group->IsActiveGroup()) continue;
         auto* Body = CastChecked<UPrimitiveComponent>(Group->GetRootComponent());
         Part.Motion = MakeShared<GH::Building::FMotion>();
         Part.Motion->Pose = Group->GetActorTransform();
-        Part.Motion->Velocity = Body->GetPhysicsLinearVelocity();
-        Part.Motion->Spin = Body->GetPhysicsAngularVelocityInRadians();
-        Part.Motion->bSleeping = !Body->IsAnyRigidBodyAwake();
+        const auto Velocity = Group->Motion.Read(*Body);
+        Part.Motion->Velocity = Velocity.Linear;
+        Part.Motion->Spin = Velocity.Angular;
+        Part.Motion->bSleeping = !Group->IsWaitingForTerrain() && !Body->IsAnyRigidBodyAwake();
         Part.Motion->bFromFire = Group->FromFire();
     }
 }
@@ -55,6 +61,31 @@ TConstArrayView<int32> UGHBuildingState::DebrisMembers(int32 GroupId) const
     return {};
 }
 
+bool UGHBuildingState::SyncActiveBuildings(AGHHomeScene& Scene, TConstArrayView<FIntVector> ChangedKeys)
+{
+    if (HomePieces.IsEmpty()) return true;
+    // 只查进出安装集的块。一个编号只对应一个槽位，最终需求按新集合的全部覆盖块判定。
+    TSet<int32> Candidates;
+    for (const auto Key : ChangedKeys)
+    {
+        const FBox Region = GH::Planet::FHomeTerrain::ChunkBounds(GH::Planet::HomeCenter, Key);
+        GH::Building::FBuildingGrid::Visit(Grid(), HomePieces, Region, [&](const auto& Part)
+        {
+            if (Part.WorldBounds().Intersect(Region)) Candidates.Add(int32(&Part - HomePieces.GetData()));
+        });
+    }
+    TArray<int32> Changed;
+    for (const int32 I : Candidates)
+    {
+        const auto& Part = HomePieces[I];
+        if (Part.Active() != Scene.WantsCollision(Part.WorldBounds())) Changed.Add(I);
+    }
+    if (Changed.IsEmpty()) return true;
+    Changed.Sort();
+    // 只更新现场及表现，不写修订、库存或接头，不触发结构变化事件。
+    return SyncBuildings(Scene, Changed);
+}
+
 bool UGHBuildingState::SyncBuildings(AGHHomeScene& Scene, TConstArrayView<int32> Changed)
 {
     const bool bAll = Changed.IsEmpty();
@@ -65,7 +96,7 @@ bool UGHBuildingState::SyncBuildings(AGHHomeScene& Scene, TConstArrayView<int32>
     {
         const int32 I = bAll ? Slot : Changed[Slot];
         auto& Part = HomePieces[I];
-        if (Part.Fixed() && Part.Kind == GH::Building::EPart::Module)
+        if (Part.Fixed() && Part.Kind == GH::Building::EPart::Module && Scene.WantsCollision(Part.WorldBounds()))
         {
             if (!Part.Body.IsValid()) Part.Body = Scene.MakeStockBody(Part);
             auto* Body = Part.Body.Get();
@@ -75,6 +106,11 @@ bool UGHBuildingState::SyncBuildings(AGHHomeScene& Scene, TConstArrayView<int32>
                 return false;
             }
             if (Body->PieceIndex != I) Scene.ActivateBuilding(*Body, I);
+        }
+        else if (auto* Body = Part.Body.Get())
+        {
+            Scene.RemoveBuilding(*Body);
+            Part.Body.Reset();
         }
         // 组只会缩小。分裂或整组清理都会涉及旧组首件，原组号仍可用于清理索引。
         if (!bAll && DebrisIndices.Contains(Part.Id)) Groups.Add(Part.Id);

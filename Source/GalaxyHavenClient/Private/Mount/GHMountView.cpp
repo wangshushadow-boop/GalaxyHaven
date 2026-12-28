@@ -150,7 +150,6 @@ namespace GH::Mount
                 // 直接跟随网格上的网络平滑，避免远端骑手和车辆在修正位置时短暂分离。
                 Body = Part(TEXT("MountFrame"),Player.GetMesh(),Frame(),FTransform(FRotator(0,90,0)));
                 Part(TEXT("MountWheel"),Body,Wheel(),FTransform(FVector(0,0,29)));
-                Body->SetHiddenInGame(Player.GetMesh()->bHiddenInGame,true);
             }
             if (Body) Body->SetVisibility(bMounted,true);
         }

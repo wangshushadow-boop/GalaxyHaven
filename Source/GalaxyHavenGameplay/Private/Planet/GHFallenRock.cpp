@@ -5,6 +5,7 @@
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHHomeGeometry.h"
 #include "Planet/GHHomeScene.h"
+#include "Planet/GHChunkStreaming.h"
 #include "PhysicsEngine/AggregateGeom.h"
 #include "Engine/World.h"
 #include "Misc/Crc.h"
@@ -44,19 +45,26 @@ void AGHFallenRock::Start(TSharedRef<const GH::Planet::FFallenRock> Source, int3
 
 void AGHFallenRock::OnRep_ReplicatedMovement()
 {
-    if (Rock) Super::OnRep_ReplicatedMovement();
+    if (!Rock) return;
+    if (Motion.Held && GetReplicatedMovement().bRepPhysics) return;
+    Motion.Held.Reset();
+    SyncReplicatedPhysicsSimulation();
+    Super::OnRep_ReplicatedMovement();
 }
 
 void AGHFallenRock::Reconcile()
 {
     if (Rock || HasAuthority() || Release.Cells.IsEmpty()) return;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    const auto* Scene = State ? State->Home().Scene() : nullptr;
+    auto* Scene = State ? State->Home().Scene() : nullptr;
     if (!Scene || !Scene->IsReady() || State->Home().Revision() < Release.TerrainRevision) return;
     auto Data = MakeShared<GH::Planet::FFallenRock>();
     Data->Cells = Release.Cells;
     Data->Origin = Data->Cells[0];
     for (const auto& P : Data->Cells) Data->Origin = Data->Origin.ComponentMin(P);
+    const auto Pose = GH::Planet::PendingPose(*this);
+    if (!Scene->EnsureArea(Data->WorldBounds(Pose), GH::Planet::ContactMarginCm)) return;
+    SetActorTransform(Pose, false, nullptr, ETeleportType::TeleportPhysics);
     Rock = Data;
     BuildShape();
     OnRep_ReplicatedMovement();
@@ -67,13 +75,13 @@ void AGHFallenRock::TransferMotion(TConstArrayView<TSharedRef<GH::Planet::FFalle
     // 新刚体从各自原点继承速度，保留原岩块旋转造成的切向分量。
     auto* Body = CastChecked<UPrimitiveComponent>(GetRootComponent());
     const FTransform Pose = GetActorTransform();
-    const FVector AngularVelocity = Body->GetPhysicsAngularVelocityInRadians();
+    const auto Velocity = Motion.Read(*Body);
     for (const auto& Part : Parts)
     {
         const FVector Origin = Pose.TransformPosition(FVector(Part->Origin - Rock->Origin) * 100.);
         Part->Pose = FTransform(Pose.GetRotation(),Origin);
-        Part->Velocity = Body->GetPhysicsLinearVelocityAtPoint(Origin);
-        Part->AngularVelocity = AngularVelocity;
+        Part->Velocity = Velocity.At(Origin);
+        Part->AngularVelocity = Velocity.Angular;
     }
     Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 }
@@ -103,8 +111,13 @@ void AGHFallenRock::BuildShape()
 void AGHFallenRock::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+    if (!Rock)
+    {
+        if (!HasAuthority()) Reconcile();
+        return;
+    }
     auto* Body = Cast<UPrimitiveComponent>(GetRootComponent());
-    if (!Body || !Body->IsAnyRigidBodyAwake()) return;
+    if (!Body || !Motion.PrepareStep(*Body, DeltaSeconds)) return;
     const FVector Down = (GH::Planet::HomeCenter - Body->GetCenterOfMass()).GetSafeNormal();
     Body->AddForce(Down * FMath::Abs(GetWorld()->GetGravityZ()), NAME_None, true);
 }
@@ -114,8 +127,9 @@ void AGHFallenRock::SaveMotion()
     if (auto* Body = Cast<UPrimitiveComponent>(GetRootComponent()); HasAuthority() && Body && Rock)
     {
         Rock->Pose = Body->GetComponentTransform();
-        Rock->Velocity = Body->GetPhysicsLinearVelocity();
-        Rock->AngularVelocity = Body->GetPhysicsAngularVelocityInRadians();
-        Rock->bSleeping = !Body->IsAnyRigidBodyAwake();
+        const auto Velocity = Motion.Read(*Body);
+        Rock->Velocity = Velocity.Linear;
+        Rock->AngularVelocity = Velocity.Angular;
+        Rock->bSleeping = !Motion.Held && !Body->IsAnyRigidBodyAwake();
     }
 }

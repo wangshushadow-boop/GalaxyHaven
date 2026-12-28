@@ -10,7 +10,7 @@ class AGHGalaxyGameState;
 
 namespace GH::Planet
 {
-    enum class EBrushResult { Ready, Miss, TooFar, Overlap, Blocked };
+    enum class EBrushResult { Ready, Miss, TooFar, Overlap, Blocked, Pending };
 }
 
 // 射线和版本来自同一次预览。专服根据命中法线决定挖球还是钻洞。

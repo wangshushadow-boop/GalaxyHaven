@@ -26,14 +26,20 @@ namespace GH::Journey
         return Kind == EGHQuestKind::Defeat || Kind == EGHQuestKind::FieldHunt;
     }
 
+    EGHResult CheckAcceptQuest(const FGHQuestProgress& Quest, int32 OfferId)
+    {
+        if (Quest.Claimed.Contains(OfferId)) return EGHResult::Already;
+        if (Quest.Stage == EGHQuest::Active || Quest.Stage == EGHQuest::Ready)
+            return Quest.Id == OfferId ? EGHResult::Already : EGHResult::Busy;
+        if (Quest.Stage != EGHQuest::Available && Quest.Stage != EGHQuest::Claimed) return EGHResult::Invalid;
+        return EGHResult::Success;
+    }
+
     EGHResult AcceptQuest(FGHQuestProgress& Quest, const FGHQuestDefinition* Offer)
     {
         using namespace quest;
         if (!Offer || !IsDefeatQuest(Offer->Kind)) return EGHResult::Invalid;
-        if (Quest.Claimed.Contains(Offer->Id)) return EGHResult::Already;
-        if (Quest.Stage == EGHQuest::Active || Quest.Stage == EGHQuest::Ready)
-            return Quest.Id == Offer->Id ? EGHResult::Already : EGHResult::Busy;
-        if (Quest.Stage != EGHQuest::Available && Quest.Stage != EGHQuest::Claimed) return EGHResult::Invalid;
+        if (const auto Result = CheckAcceptQuest(Quest, Offer->Id); Result != EGHResult::Success) return Result;
         const auto Plan = advance(Offer->Target, {}, {EventKind::Accept});
         const auto Next = QuestStage(Plan);
         if (!Next) return EGHResult::Invalid;

@@ -1,12 +1,18 @@
-#include "Galaxy/SGHGalaxyCanvas.h"
+#include "UI/Galaxy/SGHGalaxyCanvas.h"
 #include "Galaxy/GHGalaxyGameState.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Camera/CameraActor.h"
+#include "Camera/GHCameraProjection.h"
+#include "Camera/CameraComponent.h"
+#include "SceneView.h"
+#include "SceneViewExtension.h"
+#include "Engine/LocalPlayer.h"
+#include "Combat/GHImpactRouter.h"
 #include "Building/GHPlacementSequence.h"
 #include "Building/GHPartShape.h"
 #include "Building/GHWinch.h"
-#include "Galaxy/GHChartStyle.h"
+#include "UI/GHUIStyle.h"
 #include "Misc/Crc.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Tests/GHSlateTest.h"
@@ -28,7 +34,7 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHHomeTerrain.h"
 #include "PlanetNetworkChecks.h"
-#include "Planet/SGHPlanetView.h"
+#include "UI/Surface/SGHPlanetView.h"
 #include "Tests/AutomationCommon.h"
 #include "UnrealClient.h"
 #include "Engine/Engine.h"
@@ -51,20 +57,25 @@ bool FGHStarViewTest::RunTest(const FString&)
     Chart.Planets[1].Position = FVector2f(.25f, .5f);
     const FVector2f Size(800, 600);
     FGHStarView View;
-    const auto Anchor = View.Project(Chart.Planets[1].Position, Size);
+    auto& ChartCamera = View.Camera;
+    const auto Anchor = ChartCamera.Project(Chart.Planets[1].Position, Size);
     TestTrue(TEXT("中心和纵轴方向"), Anchor.Equals(FVector2f(469, 162), .01f));
-    View.ZoomAt(2, Anchor, Size);
-    TestTrue(TEXT("缩放保持指针下的星球位置"), View.Project(Chart.Planets[1].Position, Size).Equals(Anchor, .01f));
+    ChartCamera.ZoomAt(2, Anchor, Size);
+    TestTrue(TEXT("缩放保持指针下的星球位置"), ChartCamera.Project(Chart.Planets[1].Position, Size).Equals(Anchor, .01f));
     const FVector2f Shift(83, -32);
-    View.Pan(Shift, Size);
+    ChartCamera.Pan(Shift, Size);
     TestEqual(TEXT("平移后仍能点选"), View.Hit(Chart, Anchor + Shift, Size), 1);
     TestEqual(TEXT("原位置变为空白"), View.Hit(Chart, Anchor, Size), INDEX_NONE);
-    View.ZoomAt(100, Anchor, Size);
-    TestEqual(TEXT("最大倍率"), View.Zoom, 6.f);
-    View.ZoomAt(-100, Anchor, Size);
-    TestEqual(TEXT("最小倍率"), View.Zoom, .65f);
-    View.Pan(FVector2f(1e5f), Size);
-    TestTrue(TEXT("平移受限"), View.Offset.Equals(FVector2f(1.f)));
+    ChartCamera.ZoomAt(100, Anchor, Size);
+    TestEqual(TEXT("最大倍率"), ChartCamera.Magnification(), 6.f);
+    ChartCamera.ZoomAt(-100, Anchor, Size);
+    TestEqual(TEXT("最小倍率"), ChartCamera.Magnification(), .65f);
+    ChartCamera.Pan(FVector2f(1e5f), Size);
+    TestTrue(TEXT("平移受限"), ChartCamera.Project(FVector2f::ZeroVector, Size).Equals(Size * .5f + FVector2f(ChartCamera.Radius(Size))));
+    ChartCamera.Center(Chart.Planets[1].Position);
+    TestTrue(TEXT("聚焦星球时居中"), ChartCamera.Project(Chart.Planets[1].Position, Size).Equals(Size * .5f));
+    ChartCamera.Reset();
+    TestTrue(TEXT("重置恢复默认星图"), ChartCamera.Project(Chart.Planets[1].Position, Size).Equals(Anchor));
     return true;
 }
 
@@ -289,11 +300,44 @@ bool FGHSharedPlanetTest::RunTest(const FString&)
     return true;
 }
 
+// 使用同一个角色和视点，只有主玩家视图应隐藏贴身模型，预览捕获不受影响。
+static bool CheckCloseViews(APlayerController& PC, USkeletalMeshComponent& Mesh)
+{
+    auto* Local = PC.GetLocalPlayer();
+    auto* Viewport = GEngine->GameViewport->Viewport;
+    if (!Local || !Viewport || Mesh.bHiddenInGame) return false;
+    FSceneViewFamilyContext Family(FSceneViewFamily::ConstructionValues(Viewport, PC.GetWorld()->Scene,
+        GEngine->GameViewport->EngineShowFlags));
+    FSceneViewInitOptions Init;
+    if (!Local->GetProjectionData(Viewport, Init)) return false;
+    Init.ViewFamily = &Family;
+    Init.ViewActor = PC.GetViewTarget();
+    Init.PlayerIndex = Local->GetControllerId();
+    const auto Extensions = GEngine->ViewExtensions->GatherActiveExtensions(FSceneViewExtensionContext(Viewport));
+    for (const bool bCapture : {false, true})
+    {
+        Init.bIsSceneCapture = bCapture;
+        FSceneView Scene(Init);
+        for (const auto& Extension : Extensions) Extension->SetupView(Family, Scene);
+        if (Scene.HiddenPrimitives.Contains(Mesh.GetPrimitiveSceneId()) == bCapture) return false;
+    }
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHTraversalTest, "GalaxyHaven.Network.Traversal",
     EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
 
 bool FGHTraversalTest::RunTest(const FString&)
 {
+    // 同一条经线越过北极，前方应始终沿切线连续变化。
+    FGHCamera Probe;
+    for (double Angle : {-.1, 0., .1})
+    {
+        const FVector Up(FMath::Sin(Angle),0,FMath::Cos(Angle));
+        Probe.AlignToGravity(Up);
+        TestTrue(TEXT("过极点保持朝向"), Probe.Forward().Equals(FVector(Up.Z,0,-Up.X),1.e-6));
+    }
+
     struct FRun
     {
         double Start = FPlatformTime::Seconds(), Next = 0;
@@ -350,17 +394,86 @@ bool FGHTraversalTest::RunTest(const FString&)
             break;
         case 1:
         {
+            auto* Lens = Cast<ACameraActor>(View->Camera.Actor());
+            if (!Lens) return Fail(TEXT("缺少本地相机"));
+            const FTransform Before = Lens->GetActorTransform();
+            auto* FX = World->GetSubsystem<UGHImpactRouter>();
+            FGHImpactShake Shake{1., .1, .5};
+            if (!FX) return Fail(TEXT("缺少战斗反馈"));
+            FX->OnImpactShake.Broadcast(*Other, Shake);
+            if (Shake.bPlayed) return Fail(TEXT("旁观他人时触发镜震"));
+            FX->OnImpactShake.Broadcast(*Local, Shake);
+            if (!Shake.bPlayed) return Fail(TEXT("本地跟随未接收镜震"));
+            View->ToggleLanding();
+            Shake.bPlayed = false;
+            FX->OnImpactShake.Broadcast(*Local, Shake);
+            if (Shake.bPlayed) return Fail(TEXT("全景仍接收地表镜震"));
+            const FVector Orbit = Lens->GetActorLocation();
+            const double Radius = View->Terrain->Radius()*100.;
+            // 用 UE 的实际投影检验方形窗口能容纳整颗星球，不能只比较镜头上的横向 FOV。
+            View->Camera.Resize(1.);
+            FMinimalViewInfo Info;
+            Lens->GetCameraComponent()->GetCameraView(0.f,Info);
+            FSceneViewProjectionData Projection;
+            const FIntRect Square(0,0,800,800);
+            Projection.SetViewRectangle(Square);
+            FMinimalViewInfo::CalculateProjectionMatrixGivenViewRectangle(Info,AspectRatio_MaintainYFOV,Square,Projection);
+            const double HalfAngle = FMath::Asin(Radius / FVector::Dist(Orbit,GH::Planet::HomeCenter));
+            if (FMath::Tan(HalfAngle) * Projection.ProjectionMatrix.M[1][1] >= 1.)
+                return Fail(TEXT("方形窗口裁掉了星球边缘"));
+            View->Camera.Resize(Geo.GetLocalSize().X / Geo.GetLocalSize().Y);
+            View->ZoomCamera(1.);
+            if (View->Camera.OnSurface() || Orbit.Equals(Lens->GetActorLocation()) ||
+                FVector::Dist(Orbit,Local->GetActorLocation()) < 1000.)
+                return Fail(TEXT("全景未立即响应缩放"));
+            View->ZoomCamera(80.);
+            const double Minimum = FVector::Dist(Lens->GetActorLocation(), GH::Planet::HomeCenter);
+            View->ZoomCamera(-1.);
+            if (FVector::Dist(Lens->GetActorLocation(), GH::Planet::HomeCenter) <= Minimum + 1.)
+                return Fail(TEXT("全景触底后反向一格未拉远"));
+            View->ToggleLanding();
+            if (!View->Camera.OnSurface() || PC->GetPawn() != Local || PC->GetViewTarget() != Lens ||
+                !Before.Equals(Lens->GetActorTransform(),.01))
+                return Fail(TEXT("全景返回后未恢复原角色和跟随机位"));
+
+            PC->ClientSetViewTarget(Local);
+            if (PC->GetViewTarget() != Lens || PC->bAutoManageActiveCameraTarget)
+                return Fail(TEXT("延迟到达的视点同步覆盖了本地相机"));
+
+            // 推进固定时间，让缩放收敛到 8.5 米以外，仰视时地面仍应挡住镜头。
+            View->RotateView(FVector2D(0,-400));
+            View->ZoomCamera(-4.);
+            View->UpdateFollowCamera(2.);
+            if (View->Camera.NearView() || FVector::Dist(Lens->GetActorLocation(),Local->GetActorLocation()) > 350.)
+                return Fail(TEXT("仰视拉远时镜头穿地"));
+            Tap(EKeys::Home);
+            View->UpdateFollowCamera(2.);
+
             // 在镜头臂中间放一块仅阻挡视线的墙，检验收近和恢复。
-            auto* Wall = NewObject<UBoxComponent>(View->Camera.Get());
+            auto* Wall = NewObject<UBoxComponent>(Lens);
             Wall->SetBoxExtent(FVector(40.));
             Wall->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
             Wall->SetCollisionResponseToAllChannels(ECR_Ignore);
             Wall->SetCollisionResponseToChannel(ECC_Visibility,ECR_Block);
-            Wall->SetWorldLocation((Local->GetActorLocation()+View->Camera->GetActorLocation())*.5);
+            Wall->SetWorldLocation((Local->GetActorLocation()+Lens->GetActorLocation())*.5);
             Wall->RegisterComponent();
-            View->FollowCharacter(.016);
+            View->UpdateFollowCamera(.016);
+            if (View->Camera.ArmFraction >= .55) return Fail(TEXT("墙面未挡住镜头"));
+            const double Start = 3500.*FMath::Max(1., View->Terrain->Radius()/30.);
+            for (const double Offset : {-10., 10., -10.})
+            {
+                View->Camera.CurrentDistance = View->Camera.TargetDistance = Start + Offset;
+                View->UpdateFollowCamera(1./60.);
+                if (FVector::Dist(Lens->GetActorLocation(), Local->GetActorLocation()) > 350.)
+                    return Fail(TEXT("越过整星过渡起点时镜头突然穿墙"));
+            }
+            View->Camera.ResetFollow();
+            View->UpdateFollowCamera(2.);
             Wall->DestroyComponent();
-            if (View->ArmFraction >= .55) return Fail(TEXT("墙面未挡住镜头"));
+            const double Blocked = View->Camera.ArmFraction;
+            View->UpdateFollowCamera(.005);
+            if (View->Camera.ArmFraction <= Blocked || View->Camera.ArmFraction >= 1.)
+                return Fail(TEXT("解除遮挡后镜头应逐步拉远"));
             for (const auto Entry : {GH::Pack::EEntry::Empty, GH::Pack::EEntry::Tunnel})
             {
                 Local->Hands().EquipEntry(Entry);
@@ -371,31 +484,75 @@ bool FGHTraversalTest::RunTest(const FString&)
             }
             Local->Hands().EquipEntry(GH::Pack::EEntry::Gun);
             if (Local->HeldItem() != EGHHeldItem::BlockGun) return Fail(TEXT("未能装备试射枪"));
+            Tap(EKeys::V);
+            View->UpdateFollowCamera(2.);
+            if (FVector::Dist(Lens->GetActorLocation(),GH::Planet::HomeCenter) < Radius*3.)
+                return Fail(TEXT("整星视角未拉远到球外"));
+            Shake.bPlayed = false;
+            FX->OnImpactShake.Broadcast(*Local, Shake);
+            if (Shake.bPlayed) return Fail(TEXT("整星构图仍接收镜震"));
+            const double Wide = View->Camera.TargetDistance;
+            View->Camera.Resize(.35);
+            View->UpdateFollowCamera(2.);
+            const double Narrow = View->Camera.TargetDistance;
+            constexpr auto Fov = GH::Options::EId::Fov;
+            const double Original = View->Preferences->Get(Fov);
+            View->Preferences->Set(Fov, 45., false);
+            View->UpdateFollowCamera(2.);
+            const double Tight = View->Camera.TargetDistance;
+            View->Preferences->Set(Fov, Original, false);
+            if (Narrow <= Wide || Tight <= Narrow) return Fail(TEXT("整星构图未适配窄屏和视野变化"));
+            View->ZoomCamera(1.);
+            const double Manual = View->Camera.TargetDistance;
+            View->Camera.Resize(Geo.GetLocalSize().X / Geo.GetLocalSize().Y);
+            View->UpdateFollowCamera(2.);
+            if (Manual >= Tight || View->Camera.TargetDistance != Manual) return Fail(TEXT("手动缩放后仍自动构图"));
+            Tap(EKeys::Home);
+            View->OnMouseButtonDown(Geo,FPointerEvent(0,Point,Point,{Right},Right,0,FModifierKeysState()));
+            if (View->bAiming) return Fail(TEXT("镜头尚未回到近景就允许瞄准"));
+            View->OnMouseButtonUp(Geo,FPointerEvent(0,Point,Point,{},Right,0,FModifierKeysState()));
+            View->UpdateFollowCamera(2.);
             View->OnMouseButtonDown(Geo,FPointerEvent(0,Point,Point,{Right},Right,0,FModifierKeysState()));
         }
             break;
         case 2:
-            if (!View->bAiming || !View->IsMouseLook() || View->ArmFraction < .90 || PC->PlayerCameraManager->GetFOVAngle() > 72 ||
-                FVector::Dist(View->Camera->GetActorLocation(),Local->GetActorLocation()) > 280)
+            if (!View->bAiming || !View->IsMouseLook() || View->Camera.ArmFraction < .90 || PC->PlayerCameraManager->GetFOVAngle() > 72 ||
+                FVector::Dist(View->Camera.Actor()->GetActorLocation(),Local->GetActorLocation()) > 280)
                 return Fail(TEXT("右键未进入过肩瞄准"));
             FVector Eye, Ray;
             if (!View->LocalPointer(Point).Equals(FVector2f(Geo.GetLocalSize() * .5f), .5f) ||
                 !View->AimRay(Point, Eye, Ray) || Ray.Dot(PC->PlayerCameraManager->GetCameraRotation().Vector()) < .99999)
                 return Fail(TEXT("锁定准星未对准视口中心"));
+            {
+                const auto Visible = View->Camera.Projection();
+                const FVector WorldPoint = Eye + Ray * 1000.;
+                FVector2D Screen;
+                FVector Origin, Direction;
+                if (!Visible.ProjectAbsolute(WorldPoint, Screen) || !Screen.Equals(Point, 1.5) ||
+                    !Visible.Ray(Screen, Origin, Direction) || Direction.Dot(Ray) < .99999 ||
+                    Visible.Depth(WorldPoint) <= 0. || Visible.AbsolutePixelsPerDepth() <= 0. ||
+                    Visible.ProjectAbsolute(Visible.Eye - Ray * 100., Screen) ||
+                    Visible.Ray(Geo.LocalToAbsolute(FVector2f(-10,-10)), Origin, Direction))
+                    return Fail(TEXT("可见视图投影、反投影或边界判断不一致"));
+            }
             CaptureHome(TEXT("ThirdAim"));
             SendWalkKey(EKeys::A,true);
             break;
         case 3:
             SendWalkKey(EKeys::A,false);
-            if (Local->GetActorForwardVector().Dot(View->Heading) < .95 || Local->GetVelocity().Size() > 325)
+            if (Local->GetActorForwardVector().Dot(View->Camera.Forward()) < .95 || Local->GetVelocity().Size() > 325)
                 return Fail(TEXT("瞄准侧移改变朝向或超速"));
             View->OnMouseButtonUp(Geo,FPointerEvent(0,Point,Point,{},Right,0,FModifierKeysState()));
             Local->Hands().EquipEntry(GH::Pack::EEntry::Empty);
+            View->ZoomCamera(9.);
+            View->UpdateFollowCamera(2.);
             Tap(EKeys::Tab);
             break;
         case 4:
+            if (!CheckCloseViews(*PC, *Local->GetMesh())) return Fail(TEXT("贴身隐藏影响了背包捕获或主视图未隐藏"));
             if (!View->Modes.BagOpen() || View->bAiming || View->IsMouseLook()) return Fail(TEXT("背包未释放鼠标"));
             Tap(EKeys::Tab);
+            Tap(EKeys::Home);
             Tap(EKeys::C);
             break;
         case 5:
@@ -456,6 +613,30 @@ bool FGHTraversalTest::RunTest(const FString&)
             break;
         default:
             if (Action != EGHTraversal::None) return Fail(TEXT("翻滚冷却期间再次发动"));
+            // 临时切镜后，下一帧和退出场景都不能夺回视角。
+            PC->SetViewTarget(Other);
+            const auto External = FRotator(13.,42.,0.);
+            PC->SetControlRotation(External);
+            const auto Pose = View->Camera.Actor()->GetActorTransform();
+            View->Tick(Geo,Now,.1f);
+            View->ZoomCamera(1.);
+            View->UpdateFollowCamera(1.);
+            FGHImpactShake Inactive{1., .1, .5};
+            World->GetSubsystem<UGHImpactRouter>()->OnImpactShake.Broadcast(*Local, Inactive);
+            if (PC->GetViewTarget() != Other || View->Camera.Projection() || !PC->GetControlRotation().Equals(External) ||
+                !View->Camera.Actor()->GetActorTransform().Equals(Pose) || Inactive.bPlayed)
+                return Fail(TEXT("外部镜头接管后仍更新控制方向、镜头或镜震"));
+            PC->SetViewTarget(View->Camera.Actor());
+            View->Tick(Geo,Now,.1f);
+            if (!View->Camera.Active() || !View->IsMouseLook()) return Fail(TEXT("交还主镜头后未恢复环视"));
+            PC->SetViewTarget(Other);
+            View->Tick(Geo,Now,.1f);
+            const bool bAutoManage = View->Camera.bAutoManage;
+            const bool bClientView = View->Camera.bClientView;
+            View->LeaveHome();
+            if (PC->GetViewTarget() != Other || PC->bAutoManageActiveCameraTarget != bAutoManage ||
+                PC->PlayerCameraManager->bClientSimulatingViewTarget != bClientView)
+                return Fail(TEXT("退出时覆盖了外部镜头或未恢复 UE 视角设置"));
             UE_LOG(LogTemp,Display,TEXT("NetworkTraversal local OK roll=%.1f"),FVector::Dist(Run->Before,Local->GetActorLocation()));
             return true;
         }
@@ -820,18 +1001,18 @@ bool FGHArrivalTest::RunTest(const FString&)
         const FVector2D Delta(180,420);
         const FPointerEvent Motion(0,P+Delta,P,TSet<FKey>{},EKeys::Invalid,0,FModifierKeysState());
         View->OnMouseMove(Geo,Motion);
-        TestTrue(TEXT("大幅移动鼠标时俯角止于地表，画面不会倒转"), View->Elevation == -78.);
+        TestTrue(TEXT("大幅移动鼠标时俯角止于地表，画面不会倒转"), View->Camera.Elevation == -78.);
         SendWalkKey(EKeys::Home,true);
         SendWalkKey(EKeys::Home,false);
         const FPointerEvent Zoom(0,P,P,TSet<FKey>{},EKeys::MouseScrollUp,6,FModifierKeysState());
         View->OnMouseWheel(Geo,Zoom);
-        TestTrue(TEXT("拉近突破旧下限并保留阻尼"), View->CameraDistance < 200 && View->CurrentDistance > 300);
+        TestTrue(TEXT("拉近突破旧下限并保留阻尼"), View->Camera.TargetDistance < 200 && View->Camera.CurrentDistance > 300);
         return true;
     }));
     ADD_LATENT_AUTOMATION_COMMAND(FWaitLatentCommand(.75f));
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this]
     {
-        if (auto View = PlanetView()) TestTrue(TEXT("滚轮缩放收敛"), View->CurrentDistance < 150);
+        if (auto View = PlanetView()) TestTrue(TEXT("滚轮缩放收敛"), View->Camera.CurrentDistance < 150);
         SendWalkKey(EKeys::V,true);
         SendWalkKey(EKeys::V,false);
         return true;
@@ -840,7 +1021,7 @@ bool FGHArrivalTest::RunTest(const FString&)
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this,PC]
     {
         auto View = PlanetView();
-        TestTrue(TEXT("整星视角保持控制原地表角色"), View && View->CurrentDistance > 40000 &&
+        TestTrue(TEXT("整星视角保持控制原地表角色"), View && View->Camera.CurrentDistance > 40000 &&
             Cast<AGHPlanetCharacter>(PC->GetPawn()));
         CaptureHome(TEXT("OrbitZoom"));
         return true;
@@ -858,7 +1039,7 @@ bool FGHArrivalTest::RunTest(const FString&)
         SendWalkKey(EKeys::Escape,true);
         SendWalkKey(EKeys::Escape,false);
         auto View = PlanetView();
-        TestTrue(TEXT("Home 回到地表，Esc 释放鼠标"), View && FMath::Abs(View->CurrentDistance - 400) < 2 &&
+        TestTrue(TEXT("Home 回到地表，Esc 释放鼠标"), View && FMath::Abs(View->Camera.CurrentDistance - 400) < 2 &&
             !View->IsMouseLook() && !View->HasMouseCapture());
         if (!View) return true;
         auto& Slate = FSlateApplication::Get();
@@ -871,11 +1052,11 @@ bool FGHArrivalTest::RunTest(const FString&)
         };
         const auto CheckLook = [&](const TCHAR* Step)
         {
-            const auto Before = View->Camera->GetActorQuat();
+            const auto Before = View->Camera.Actor()->GetActorQuat();
             Slate.RoutePointerMoveEvent(Path, Mouse(EKeys::Invalid, {}, FVector2D(45,0)), false);
-            View->FollowCharacter();
+            View->UpdateFollowCamera();
             TestTrue(Step, View->IsMouseLook() && View->HasKeyboardFocus() && View->HasMouseCapture() &&
-                View->GetCursor() == EMouseCursor::None && !View->Camera->GetActorQuat().Equals(Before));
+                View->GetCursor() == EMouseCursor::None && !View->Camera.Actor()->GetActorQuat().Equals(Before));
         };
         const auto Right = EKeys::RightMouseButton;
         Slate.RoutePointerDownEvent(Path, Mouse(Right, {Right}));
@@ -901,13 +1082,13 @@ bool FGHArrivalTest::RunTest(const FString&)
     {
         auto View = PlanetView();
         if (!View) return true;
-        const auto Before = View->Camera->GetActorQuat();
-        const double Distance = View->CameraDistance;
+        const auto Before = View->Camera.Actor()->GetActorQuat();
+        const double Distance = View->Camera.TargetDistance;
         TestTrue(TEXT("点击恢复环视取回焦点和鼠标"), ClickButton(TEXT("ResumeLook")) &&
             View->HasKeyboardFocus() && View->IsMouseLook());
-        View->FollowCharacter();
-        TestTrue(TEXT("恢复环视保留朝向和缩放"), View->Camera->GetActorQuat().Equals(Before) &&
-            View->CameraDistance == Distance);
+        View->UpdateFollowCamera();
+        TestTrue(TEXT("恢复环视保留朝向和缩放"), View->Camera.Actor()->GetActorQuat().Equals(Before) &&
+            View->Camera.TargetDistance == Distance);
         TestTrue(TEXT("从地表返回星图"), ClickButton(TEXT("LeaveHome")));
         return true;
     }));
@@ -986,7 +1167,7 @@ bool FGHChartMouseTest::RunTest(const FString&)
         const auto Geometry = Canvas->GetCachedGeometry();
         const FVector2f Size(Geometry.GetLocalSize());
         const auto& First = State->GetChart().Planets[1];
-        const auto Star = FGHStarView().Project(First.Position, Size);
+        const auto Star = FGHChartCamera().Project(First.Position, Size);
         const auto Center = Size * .5f;
         const auto Left = EKeys::LeftMouseButton;
         const auto Window = Slate.FindWidgetWindow(Canvas.ToSharedRef());
@@ -1030,7 +1211,7 @@ bool FGHChartMouseTest::RunTest(const FString&)
         Canvas->ResetView();
         if (State->Home().Planet())
         {
-            Click(FGHStarView().Project(State->Home().Planet()->Position, Size));
+            Click(FGHChartCamera().Project(State->Home().Planet()->Position, Size));
             TestEqual(TEXT("点击私人家园"), Canvas->Selected().Id, FString(TEXT("H1")));
         }
         return true;
@@ -1847,6 +2028,11 @@ bool FGHBrushTargetTest::RunTest(const FString&)
             const FVector2D At = View->AimPoint();
             View->OnMouseWheel(View->GetCachedGeometry(), FPointerEvent(0,At,At,{},EKeys::MouseWheelAxis,Delta,Mods));
         };
+        // UE 反投影会截断小数像素。远处斜坡上一个像素可跨数厘米，两次远景取点都选最近像素。
+        const auto NearestPixel = [](FVector2D P)
+        {
+            return FVector2D(FMath::RoundToDouble(P.X),FMath::RoundToDouble(P.Y));
+        };
         const auto Radius = [&]() { return View->GroundMaterial->K2_GetScalarParameterValue("BrushRadius"); };
         if (Run->Step == 0)
         {
@@ -1890,16 +2076,16 @@ bool FGHBrushTargetTest::RunTest(const FString&)
         else if (Run->Step == 5)
         {
             if (!TestTrue(TEXT("钻机默认半径 1.5 米"),Hover(Run->Point) && Radius() == 150)) return true;
-            const double Zoom = View->CameraDistance;
+            const double Zoom = View->Camera.TargetDistance;
             for (int I=0; I<5; ++I) Wheel(1,true);
-            if (!TestTrue(TEXT("Shift 滚轮上限 3 米，镜头不动"),Radius() == 300 && Zoom == View->CameraDistance)) return true;
+            if (!TestTrue(TEXT("Shift 滚轮上限 3 米，镜头不动"),Radius() == 300 && Zoom == View->Camera.TargetDistance)) return true;
             for (int I=0; I<5; ++I) Wheel(-1,true);
             if (!TestTrue(TEXT("Shift 滚轮下限 1 米"),Radius() == 100)) return true;
             Wheel(1,true);
             FGHTerrainRequest Request(*State, FTerrainBrush(ETool::Dig, 255), Run->Eye, Run->Aim, Run->P);
             Request.InventoryRevision = Bag->GetSnapshot().Revision;
             Pawn->TerrainTool().SubmitTerrain(Request);
-            View->Elevation = -35;
+            View->Camera.Elevation = -35;
             if (!TestTrue(TEXT("使用钻机时恢复环视"),ClickButton("ResumeLook") && View->IsMouseLook())) return true;
         }
         else if (Run->Step == 6)
@@ -1908,20 +2094,20 @@ bool FGHBrushTargetTest::RunTest(const FString&)
             if (!TestTrue(TEXT("专服拒绝越界半径，未修改地形"),!State->Home().Revision())) return true;
             if (!TestTrue(TEXT("锁定时中心准星有高亮"),View->IsMouseLook() && View->bCanBrush && View->BrushHit &&
                 View->BrushHit->Pointer.Equals(View->AimPoint(),.5) && Radius() == 150)) return true;
-            const double Reach = (View->BrushHit->ImpactPoint - Pawn->GetActorLocation()).Dot(View->Heading);
+            const double Reach = (View->BrushHit->ImpactPoint - Pawn->GetActorLocation()).Dot(View->Camera.Forward());
             if (Run->NearReach == 0.)
             {
                 // 对同一片坡地、相同俯角做对照，比较原肩高射线与施工镜头的实际命中。
                 const FVector Up = -Pawn->GetCharacterMovement()->GetGravityDirection();
                 const FVector Aim = View->BrushHit->Aim;
                 if (!FMath::IsNearlyEqual(-Aim.Dot(Up),FMath::Sin(FMath::DegreesToRadians(35.)),.005)) return false;
-                const FVector Shoulder = Pawn->GetActorLocation() + Up*25. + Up.Cross(View->Heading)*50.;
+                const FVector Shoulder = Pawn->GetActorLocation() + Up*25. + Up.Cross(View->Camera.Forward())*50.;
                 FHitResult Plain;
                 if (!TestTrue(TEXT("原肩高视线命中地面"),
-                    Pawn->TerrainTool().TraceBrush(ETool::Dig,Shoulder-Aim*View->DefaultDistance,Aim,Plain) == EBrushResult::Ready)) return true;
-                const double Base = (Plain.ImpactPoint-Pawn->GetActorLocation()).Dot(View->Heading);
+                    Pawn->TerrainTool().TraceBrush(ETool::Dig,Shoulder-Aim*View->Camera.DefaultDistance,Aim,Plain) == EBrushResult::Ready)) return true;
+                const double Base = (Plain.ImpactPoint-Pawn->GetActorLocation()).Dot(View->Camera.Forward());
                 UE_LOG(LogTemp,Display,TEXT("WorkAim pitch=35 original=%.1fcm current=%.1fcm arm=%.2f"),
-                    Base,Reach,View->ArmFraction);
+                    Base,Reach,View->Camera.ArmFraction);
                 if (!TestTrue(TEXT("同一俯角下，施工准星比原肩高落点更靠前"),Reach > Base + 70.)) return true;
                 Run->NearReach = Reach;
                 View->RotateView(FVector2D(0,-24));
@@ -1932,9 +2118,9 @@ bool FGHBrushTargetTest::RunTest(const FString&)
             if (!Run->Frames++)
             {
                 UE_LOG(LogTemp,Display,TEXT("WorkAim pitch=%.1f forward=%.1fcm moved=%.1fcm"),
-                    -View->Elevation,Reach,Reach-Run->NearReach);
+                    -View->Camera.Elevation,Reach,Reach-Run->NearReach);
                 if (!TestTrue(TEXT("向前轻推鼠标后落点前移，仍在中心射线上"),
-                    Reach > Run->NearReach + 30. && View->Elevation < -20.)) return true;
+                    Reach > Run->NearReach + 30. && View->Camera.Elevation < -20.)) return true;
                 CaptureHome(TEXT("BrushLocked"));
                 return false;
             }
@@ -1955,7 +2141,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
                 !View->HasMouseCapture() && View->GetCursor() == EMouseCursor::Default && View->bCanBrush &&
                 View->BrushHit && !Run->Locked.Equals(View->BrushHit->ImpactPoint,1.) && Radius() == 150)) return true;
             Wheel(-6,false);
-            if (!TestTrue(TEXT("普通滚轮拉远镜头，不改半径"),View->CameraDistance > 900 && Radius() == 150)) return true;
+            if (!TestTrue(TEXT("普通滚轮拉远镜头，不改半径"),View->Camera.TargetDistance > 900 && Radius() == 150)) return true;
             Run->Next = Now + .65;
             ++Run->Step;
             return false;
@@ -1963,8 +2149,12 @@ bool FGHBrushTargetTest::RunTest(const FString&)
         else if (Run->Step == 8)
         {
             FVector2D Screen;
-            if (!TestTrue(TEXT("远镜头仍能指定同一地面，半径不变"),View->CurrentDistance > 900 &&
-                PC->ProjectWorldLocationToScreen(Run->Locked,Screen) && Hover(Screen/Size) &&
+            if (View->Camera.CurrentDistance <= 900 || !PC->ProjectWorldLocationToScreen(Run->Locked,Screen))
+            {
+                AddError(TEXT("远景未拉远或无法投影原落点"));
+                return true;
+            }
+            if (!TestTrue(TEXT("远镜头仍能指定同一地面，半径不变"),Hover(NearestPixel(Screen)/Size) &&
                 View->BrushHit->ImpactPoint.Equals(Run->Locked,2.) && Radius() == 150)) return true;
             bool bDistant = false;
             for (double Y : {.08,.14,.20,.26,.32,.38,.44,.50,.56,.62,.68,.74,.80,.86,.92})
@@ -1973,12 +2163,12 @@ bool FGHBrushTargetTest::RunTest(const FString&)
                 if (!View->BrushHit || !View->BrushHit->bTerrain ||
                     FVector::Dist(View->BrushHit->ImpactPoint,Pawn->GetActorLocation()) <= FTerrainBrush::ReachCm) continue;
                 bDistant = !View->bCanBrush && Radius() == 150 &&
-                    View->GroundMaterial->K2_GetVectorParameterValue("BrushTint").Equals(GH::ChartStyle::Alert);
+                    View->GroundMaterial->K2_GetVectorParameterValue("BrushTint").Equals(GH::UIStyle::Alert);
                 break;
             }
             if (!TestTrue(TEXT("超过施工距离只显示红色地表预览"),bDistant)) return true;
             Key(EKeys::Home);
-            View->CurrentDistance = View->CameraDistance;
+            View->Camera.CurrentDistance = View->Camera.TargetDistance;
         }
         else if (Run->Step == 9)
         {
@@ -1988,9 +2178,9 @@ bool FGHBrushTargetTest::RunTest(const FString&)
             const FVector2D Point = View->AimPoint();
             const auto Right = EKeys::RightMouseButton;
             View->OnMouseButtonDown(Geo,FPointerEvent(0,Point,Point,{Right},Right,0,FModifierKeysState()));
-            if (!TestTrue(TEXT("自由光标按住右键临时转镜"),View->PointerState.IsOrbiting() && !View->IsMouseLook())) return true;
+            if (!TestTrue(TEXT("自由光标按住右键临时转镜"),View->Camera.Controls.IsOrbiting() && !View->IsMouseLook())) return true;
             View->OnMouseButtonUp(Geo,FPointerEvent(0,Point,Point,{},Right,0,FModifierKeysState()));
-            if (!TestTrue(TEXT("松开右键后保留光标和高亮"),!View->PointerState.IsOrbiting() && !View->IsMouseLook() &&
+            if (!TestTrue(TEXT("松开右键后保留光标和高亮"),!View->Camera.Controls.IsOrbiting() && !View->IsMouseLook() &&
                 View->AimPoint().Equals(Point,.5) && Radius() == 150)) return true;
         }
         else if (Run->Step == 10 || Run->Step == 11)
@@ -2003,8 +2193,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
                 if (FScreenshotRequest::IsScreenshotRequested() ||
                     FVector::Dist(PC->PlayerCameraManager->GetCameraLocation(),Pawn->GetActorLocation()) < 1000. ||
                     !PC->ProjectWorldLocationToScreen(Run->P,Pixel)) return false;
-                // UE 反投影会截断小数像素。远处斜坡上一个像素可跨数厘米，以最近像素的真实命中为准。
-                Pixel = FVector2D(FMath::RoundToDouble(Pixel.X),FMath::RoundToDouble(Pixel.Y));
+                Pixel = NearestPixel(Pixel);
                 FVector Eye, Aim;
                 FHitResult Hit;
                 if (!TestTrue(TEXT("远景鼠标像素独立射线命中地面"),
@@ -2027,7 +2216,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
             {
                 CaptureHome(TEXT("BrushSlope"));
                 Run->Frames = 0;
-                View->CameraDistance = View->CurrentDistance = 1100.;
+                View->Camera.TargetDistance = View->Camera.CurrentDistance = 1100.;
             }
             else
             {
@@ -2041,7 +2230,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
         else if (Run->Step == 12)
         {
             if (State->Home().Revision() < 1) return false;
-            View->CurrentDistance = View->CameraDistance = View->DefaultDistance;
+            View->Camera.CurrentDistance = View->Camera.TargetDistance = View->Camera.DefaultDistance;
             int32 Misses = 0;
             for (const auto& P : Run->Cut)
                 if (State->Home().Terrain()->Density(P) < -.02) ++Misses;

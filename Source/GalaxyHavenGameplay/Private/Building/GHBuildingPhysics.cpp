@@ -11,11 +11,29 @@
 
 using namespace GH::Building;
 
+bool UGHBuildingState::PrepareFootings(const TMap<FIntVector, float>& Samples)
+{
+    auto* Scene = ActiveScene();
+    if (!GetOwner()->HasAuthority() || !Scene || !Scene->IsReady() || !FootingsReady()) return false;
+    if (HomePieces.IsEmpty()) return true;
+    // 结算前按含断裂的最终格点查全局索引，未驻留的固定件也参与筛选。
+    TSet<FIntVector> Points;
+    Samples.GetKeys(Points);
+    const auto Candidates = Module::AffectedFootings(Grid(), HomePieces, GH::Planet::HomeCenter, Points);
+    return Module::EnsureFootingAreas(*Scene, HomePieces, Candidates);
+}
+
 void UGHBuildingState::RefreshFootings(FVector Center, const TArray<FIntVector>& Dirty, const TSet<FIntVector>& Points)
 {
     auto* Scene = ActiveScene();
-    if (!GetOwner()->HasAuthority() || !Scene || !Scene->IsReady() || Center.ContainsNaN() ||
-        (Points.IsEmpty() && FootingsReady())) return;
+    if (!GetOwner()->HasAuthority() || Center.ContainsNaN() || (Points.IsEmpty() && FootingsReady())) return;
+    if (!Scene || !Scene->IsReady())
+    {
+        // 施工已经结算但碰撞安装失败时，把本次地锚留给重开后的现场复核。
+        for (int32 Index : Module::AffectedFootings(Grid(), HomePieces, Center, Points))
+            PendingFootings.Add(HomePieces[Index].Id);
+        return;
+    }
     AdvanceBurns();
     // 只保留待复核的方材编号，不重放旧构件或旧地形快照。
     auto Retry = MoveTemp(PendingFootings);
@@ -40,15 +58,31 @@ void UGHBuildingState::RefreshFootings(FVector Center, const TArray<FIntVector>&
     for (const int32 Id : Retry)
     {
         const int32 Index = Algo::BinarySearchBy(HomePieces,Id,&FPiece::Id);
-        if (Index != INDEX_NONE) Candidates.Add(Index);
+        if (Index != INDEX_NONE && HomePieces[Index].Fixed()) Candidates.Add(Index);
     }
+    const auto Defer = [&](const auto& Slots)
+    {
+        for (int32 Index : Slots) PendingFootings.Add(HomePieces[Index].Id);
+        if (Retry.IsEmpty())
+            UE_LOG(LogTemp, Warning, TEXT("GalaxyHaven footing retry pieces=%d rev=%d"), PendingFootings.Num(), BuildRevision);
+        GetWorld()->GetTimerManager().SetTimer(FootingRetryTimer, this, &ThisClass::RetryFootings,
+            float(GH::Debug::Read(GetWorld(), EGHParam::FootingRetry)), false);
+    };
+    // 重开或重试时可能尚未恢复全部地形。整批等齐，避免用部分接触错误触发坍塌。
+    if (!Module::EnsureFootingAreas(*Scene, HomePieces, Candidates))
+    {
+        Defer(Candidates);
+        return;
+    }
+    // 地基已到齐，重新求解后只保留仍待移交的接触区。重试间隔可长于普通操作的临时保留期。
+    PendingReleaseChunks.Reset();
     auto Indices = Candidates.Array();
     Indices.Sort();
     FStructureEdit Edit;
     for (int32 Index : Indices)
     {
         const auto& Part = HomePieces[Index];
-        if (!Part.Fixed() || !Part.Body.IsValid()) continue;
+        // 接触由构件余料几何和地形决定，无需依赖构件的现场碰撞体。
         const uint16 Contacts = Module::GroundContacts(*GetWorld(),Part);
         if (Part.Contacts == Contacts) continue;
         Edit.Add(Index,Part).Contacts = Contacts;
@@ -58,17 +92,13 @@ void UGHBuildingState::RefreshFootings(FVector Center, const TArray<FIntVector>&
     if (Edit.Changed.IsEmpty()) return;
     const auto Changed = Edit.Changed;
     // 只改地锚，保留断口。支撑求解沿构件连接跨区块传播，全部失稳组一次提交。
-    if (ResolveSupports(MoveTemp(Edit)))
+    if (ResolveSupports(MoveTemp(Edit), {}, nullptr, [] { return true; }, &PendingReleaseChunks) == EPlacement::Ready)
     {
         if (!Retry.IsEmpty())
             UE_LOG(LogTemp, Display, TEXT("GalaxyHaven footing recovered rev=%d"), BuildRevision);
         return;
     }
-    for (const int32 Index : Changed) PendingFootings.Add(HomePieces[Index].Id);
-    if (Retry.IsEmpty())
-        UE_LOG(LogTemp, Warning, TEXT("GalaxyHaven footing retry pieces=%d rev=%d"), PendingFootings.Num(), BuildRevision);
-    GetWorld()->GetTimerManager().SetTimer(FootingRetryTimer, this, &ThisClass::RetryFootings,
-        float(GH::Debug::Read(GetWorld(), EGHParam::FootingRetry)), false);
+    Defer(Changed);
 }
 
 void UGHBuildingState::RetryFootings()
@@ -104,7 +134,7 @@ void UGHBuildingBox::Impact(UPrimitiveComponent*, AActor* OtherActor, UPrimitive
         Group ? EGHParam::ImpactSpeed : EGHParam::RockImpactSpeed;
     const double Speed = GH::Debug::Read(GetWorld(), Limit);
     const bool bQueued = Scene->Impacts.Enqueue(Target, PieceIndex, Impulse, Speed);
-    if (bQueued) Scene->SetActorTickEnabled(true);
+    if (bQueued) Scene->bStepStructures = true;
 #if WITH_DEV_AUTOMATION_TESTS
     if (Group && FMath::IsFinite(Impulse.SizeSquared()) && Impulse.SizeSquared() > 1000000. &&
         FParse::Param(FCommandLine::Get(), TEXT("GHTraceBuildSync")))

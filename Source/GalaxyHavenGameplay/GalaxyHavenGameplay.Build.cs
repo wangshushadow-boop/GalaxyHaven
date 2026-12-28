@@ -6,9 +6,9 @@ public class GalaxyHavenGameplay : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new string[] {
-            "Core", "CoreUObject", "Engine", "GameplayAbilities", "GameplayTags", "GameplayTasks"
+            "Core", "CoreUObject", "Engine", "GameplayAbilities", "GameplayTags", "GameplayTasks", "GeometryCore"
         });
-        PrivateDependencyModuleNames.AddRange(new string[] { "GameTools", "GeometryFramework", "GeometryCore", "StateTreeModule", "Chaos", "ChaosCore", "PhysicsCore" });
+        PrivateDependencyModuleNames.AddRange(new string[] { "GameTools", "GeometryFramework", "StateTreeModule", "Chaos", "ChaosCore", "PhysicsCore" });
         if (Target.bBuildEditor)
             PrivateDependencyModuleNames.Add("StateTreeEditorModule");
         PrivateIncludePaths.Add(System.IO.Path.Combine(ModuleDirectory, "../../BuildArtifacts/FastNoiseLite"));

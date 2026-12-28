@@ -149,8 +149,8 @@ class WebTest(unittest.TestCase):
 class ShippingSourceTest(unittest.TestCase):
     """静态检查只核对源码门禁，无法证明实际 Shipping 二进制已通过验收。"""
     def test_entry_points(self):
-        def source(module, path):
-            return (ROOT / "Source" / ("GalaxyHaven" + module) / "Private/Debug" / path).read_text(encoding="utf-8")
+        def source(module, path, folder="Debug"):
+            return (ROOT / "Source" / ("GalaxyHaven" + module) / "Private" / folder / path).read_text(encoding="utf-8")
 
         rules = source("Gameplay", "GHDebugTuning.cpp")
         self.assertRegex(rules, r"bool Enabled\(\)\s*\{\s*#if UE_BUILD_SHIPPING \|\| UE_BUILD_TEST\s*return false;")
@@ -160,7 +160,7 @@ class ShippingSourceTest(unittest.TestCase):
             body = component.split("::" + method + "_Implementation", 1)[1].split("\n}", 1)[0]
             self.assertIn("!GH::Debug::Enabled()", body)
             self.assertIn("NM_DedicatedServer", body)
-        self.assertIn("!GH::Debug::Enabled()", source("Client", "GHDebugWindowSubsystem.cpp"))
+        self.assertIn("!GH::Debug::Enabled()", source("Client", "GHDebugWindowSubsystem.cpp", "UI/Debug"))
         self.assertRegex(source("Client", "Bridge/GHDebugBridge.cpp"),
                          r"void StartBridge\(\)\s*\{\s*#if !UE_BUILD_SHIPPING")
         self.assertRegex(source("Server", "GHDebugAuthority.cpp"),

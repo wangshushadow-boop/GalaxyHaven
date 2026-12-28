@@ -186,7 +186,7 @@ namespace GH::FirearmTest
                     if (Width <= 0 || Height <= 0 || !PC->ProjectWorldLocationToScreen(Beast->GetActorLocation(),Pixel) ||
                         FMath::Abs(Pixel.X / Width - .5) < .04) return Fail(TEXT("目标未偏离中心"));
                     const FVector2D UV = Pixel / FVector2D(Width,Height);
-                    if (!PointerLeft(UV,true) || !PointerLeft(UV,false) || SlateTests::PlanetView()->IsMouseLook())
+                    if (!PointerAt(UV,true) || !PointerAt(UV,false) || SlateTests::PlanetView()->IsMouseLook())
                         return Fail(TEXT("自由光标开火失败"));
                 }
                 else if (!Mouse(EKeys::LeftMouseButton,true) || !Mouse(EKeys::LeftMouseButton,false))

@@ -32,11 +32,23 @@ bool FGHQuestRewardsTest::RunTest(const FString&)
     TestTrue(TEXT("未知怪物和代次不符的营地结算不占用遭遇编号"), !Grant(0, 1) &&
         !FGHQuestRewards::GrantDefeat(*Session, Catalog, {Site::Camp, 6001, 2, 1}, 13, Both, 2026) &&
         !State.Loot.Pending && State.Revision == 1);
+    const auto* CampQuest = Catalog.Find(5001);
     TestTrue(TEXT("训练兽同时推进委托并保存掉落表和实际材料"),
-        AcceptQuest(Session->Journal.Quest, Catalog.Find(5001)) == R::Success &&
+        CheckAcceptQuest(State.Quest, 5001) == R::Success && AcceptQuest(Session->Journal.Quest, CampQuest) == R::Success &&
         Grant(6001, 1) && State.Loot.Pending == 1 && State.Quest.Stage == EGHQuest::Ready &&
         State.QuestChanged == 2 && State.LootChanged == 2 &&
         State.Loot.Material == GH::Inventory::Metal && State.Loot.TableId == 7001 && State.Loot.Version > 0);
+    {
+        auto Quest = State.Quest;
+        TestTrue(TEXT("待交单时重接原单保留进度"),
+            CheckAcceptQuest(Quest, 5001) == R::Already && AcceptQuest(Quest, CampQuest) == R::Already &&
+            Quest.Id == 5001 && Quest.Progress == State.Quest.Progress &&
+            Quest.Stage == EGHQuest::Ready && Quest.Claimed.IsEmpty());
+        Quest.Stage = static_cast<EGHQuest>(255);
+        TestTrue(TEXT("非法阶段拒绝接单且不重置任务"),
+            CheckAcceptQuest(Quest, 5001) == R::Invalid && AcceptQuest(Quest, CampQuest) == R::Invalid &&
+            Quest.Stage == static_cast<EGHQuest>(255) && Quest.Progress == State.Quest.Progress);
+    }
     const int32 Original = State.Loot.Amount, Version = State.Loot.Version;
     TestTrue(TEXT("重复击败不重抽也不改版本"), !Grant(6001, 1) && State.Revision == 2 &&
         State.Loot.Pending == 1 && State.Loot.Amount == Original);
@@ -48,14 +60,16 @@ bool FGHQuestRewardsTest::RunTest(const FString&)
         FGHQuestProgress Player;
         FGHWallet Wallet;
         TestTrue(TEXT("委托不能相互覆盖"), AcceptQuest(Player, Catalog.Find(5091)) == R::Success &&
-            AcceptQuest(Player, Catalog.Find(5001)) == R::Busy && !CreditDefeat(Player, Kind::Defeat, 6001) &&
-            CreditDefeat(Player, Kind::Defeat, 6091) && AcceptQuest(Player, Catalog.Find(5001)) == R::Busy);
+            CheckAcceptQuest(Player, 5001) == R::Busy && AcceptQuest(Player, CampQuest) == R::Busy &&
+            !CreditDefeat(Player, Kind::Defeat, 6001) && CreditDefeat(Player, Kind::Defeat, 6091) &&
+            AcceptQuest(Player, CampQuest) == R::Busy && Player.Id == 5091);
         Wallet.Balance = MAX_int64;
         TestTrue(TEXT("余额溢出不消耗交单资格"), TurnIn(Player, Wallet) == R::WalletLimit && Wallet.Balance == MAX_int64 &&
             Player.Stage == EGHQuest::Ready && Player.Claimed.IsEmpty());
         Wallet.Balance = 0;
         TestTrue(TEXT("交单后可接另一单，两份奖励均只发一次"), TurnIn(Player, Wallet) == R::Success &&
-            AcceptQuest(Player, Catalog.Find(5001)) == R::Success && CreditDefeat(Player, Kind::Defeat, 6001) &&
+            CheckAcceptQuest(Player, 5001) == R::Success && AcceptQuest(Player, CampQuest) == R::Success &&
+            CheckAcceptQuest(Player, 5091) == R::Already && CreditDefeat(Player, Kind::Defeat, 6001) &&
             TurnIn(Player, Wallet) == R::Success && AcceptQuest(Player, Catalog.Find(5091)) == R::Already &&
             Player.Claimed.Num() == 2 && Wallet.Balance == 237);
     }

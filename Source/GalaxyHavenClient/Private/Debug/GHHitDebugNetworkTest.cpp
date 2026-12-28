@@ -2,8 +2,8 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Combat/GHTrainingBeast.h"
-#include "Debug/GHDebugWindowSubsystem.h"
-#include "Debug/SGHDebugPanel.h"
+#include "UI/Debug/GHDebugWindowSubsystem.h"
+#include "UI/Debug/SGHDebugPanel.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"

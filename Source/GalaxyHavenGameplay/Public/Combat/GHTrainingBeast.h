@@ -52,7 +52,7 @@ private:
     static EGHResult SpawnNear(AGHPlanetCharacter& Character, int32 Id, int32 InitialEncounter, AGHTrainingBeast*& OutBeast);
     bool TickBrain(float DeltaSeconds);
     virtual void RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged) override;
-    virtual void NotifyDefeat(AGHPlanetCharacter& Killer) override;
+    virtual void NotifyDefeat(AGHPlanetCharacter& Killer, double DefeatTime) override;
     virtual void ApplyRangedReaction(FVector Direction, uint8 Tier) override;
     double StaggerUntil = 0.;
     void SensePlayers();
@@ -83,7 +83,7 @@ private:
         // 同一控制者的同一生命只登记一次。近战须持续在场，弓箭和枪械按远程命中时限保留。
         bool bMelee;
         double RangedUntil = 0.;
-        AGHPlanetCharacter* Get() const;
+        AGHPlanetCharacter* Get(TOptional<double> At = {}) const;
         bool operator==(const FParticipant& Other) const
         {
             return Pawn == Other.Pawn && Controller == Other.Controller && Life == Other.Life;

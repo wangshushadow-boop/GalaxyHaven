@@ -11,7 +11,7 @@ AGHWildBeast::FOnAppeared AGHWildBeast::Appeared;
 
 AGHWildBeast::AGHWildBeast()
 {
-    // 保持全局复制，允许从星球远景看到背面转过来的野怪。
+    // 只为活动个体创建 Actor。多个玩家观察同一只兽时共享同一代次和战斗状态。
     bAlwaysRelevant = true;
     SetNetUpdateFrequency(10.f);
     GetReplicatedMovement_Mutable().RotationQuantizationLevel = ERotatorQuantization::ShortComponents;
@@ -148,10 +148,10 @@ FGHCounterInput AGHWildBeast::CounterInput() const
     return {AttackPower, FGHTrainingSnapshot(GetWorld()).Guard, {}, 0};
 }
 
-void AGHWildBeast::NotifyDefeat(AGHPlanetCharacter& Killer)
+void AGHWildBeast::NotifyDefeat(AGHPlanetCharacter& Killer, double DefeatTime)
 {
     SetPhase(EGHWildPhase::Down);
-    Defeated.ExecuteIfBound(*this, Killer);
+    Defeated.ExecuteIfBound(*this, Killer, DefeatTime);
 }
 
 void AGHWildBeast::RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged)

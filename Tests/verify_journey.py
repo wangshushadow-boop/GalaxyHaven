@@ -16,7 +16,7 @@ import workspace
 from journey_building import BUILDING, BUILDING_SERVER, GROUPS, SINGLE_BUILDER
 from journey_logs import read_log
 from journey_peers import verify_results
-from journey_plan import SUITES, select_cases, sessions
+from journey_plan import EFFECT_CASES, SUITES, select_cases, sessions
 from journey_session import run_batch, wait_for_tests
 
 QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
@@ -46,7 +46,7 @@ SERVER_CASES = {
     "QuestServer": ("Quests.Catalog", "Server.QuestRewards", "Debug.JourneyRules",
                     "Server.TrainingFight", "Server.Philox", "Server.JourneyRoutes", "Journey.CatalogRules"),
     "WildServer": ("Server.WildFight", "Server.WildTacticTree", "Server.WildTacticSimulation", "Server.SurfacePath",
-                   "Server.PackCoordinator"),
+                   "Server.PackCoordinator", "Planet.SurfaceSites", "Server.WildDistribution", "Server.WildPopulation"),
     "FieldHuntServer": ("Quests.Catalog", "Server.QuestRewards"),
     "BuildingServer": BUILDING_SERVER,
 }
@@ -142,13 +142,13 @@ def server_flags(case, automation, server_tests, build_traffic):
         flags.append("-GHExpandedCatalog")
     if case == "FacilityVariant":
         flags.extend(["-GHFacilityVariantTest", "-GHJourneyTest", "-GHWildPeace"])
-    if case in JOURNEY or case in ("CatalogLateJoin", "SkillVariant", "QuestVariant"):
+    if case in JOURNEY or case in ("CatalogLateJoin", "SkillVariant", "QuestVariant", "PoisonArchery"):
         flags.append("-GHJourneyTest")
     if case == "ArcheryInterrupt":
         flags.append(f"-ExecCmds={automation} ^GalaxyHaven.Server.Archery$")
     if case == "ArcheryParty":
         flags.append("-GHArcheryParty")
-    if case == "ItemVariant":
+    if case in ("ItemVariant", "RiposteKill"):
         # 只放宽本场正式持剑的招架窗，避免双端按网络到达时间猜 100 毫秒边界。
         flags.extend(["-GHArcheryRange",
                       "-ini:Game:[/Script/GalaxyHavenGameplay.GHTrainingRules]:Guard=(DurationMs=4000,ParryMs=4000)"])
@@ -162,8 +162,10 @@ def server_flags(case, automation, server_tests, build_traffic):
         flags.append("-GHFieldHunt")
         if case == "FieldHunt":
             flags.extend(["-GHFieldTargets", f"-ExecCmds={automation} ^GalaxyHaven.Server.FieldHunt$"])
-    elif case == "WildArchery":
+    elif case in ("WildArchery", "PoisonArchery"):
         flags.append("-GHWildArchery")
+    elif case == "FireArchery":
+        flags.extend(["-GHFireFloor=1", "-GHAllItems", "-GHWildPeace", "-GHTraceBuildSync"])
     elif case in ("WildCombat", "HitControl"):
         flags.append("-GHWildCombatTest")
     elif case in ("AirCombo", "HitFeedback", "HitDebug", "HitRace", "MeleeInput", "MeleeCancel", "Actions", "PoseMix", "ArcheryInput", "Firearms", "ArcheryParty", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt"):
@@ -188,6 +190,8 @@ def server_flags(case, automation, server_tests, build_traffic):
             flags.append("-GHBuildPageSize=1")
     if case in ("WorkPose", "DebugPlacement"):
         flags.extend(["-GHFullBag", "-GHWildPeace"])
+    if case == "BuildingServer":
+        flags.append("-GHFireFloor=1")
     if case == "HomeReopen":
         flags.extend(["-GHKeepReopenedHome", "-GHBuildPageSize=2",
                       f"-ExecCmds={automation} ^GalaxyHaven.Server.HomeScene$"])
@@ -218,7 +222,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
     # UE 5.9 要求 Now 独立成句。放在 RunTests 后面会跳过该条测试命令。
     automation = "Automation Now;RunTests" if quick else "Automation RunTests"
     processes = []
-    ticket = secrets.token_hex(32) if case in DEBUG_CASES and case != "DebugDisabled" else None
+    effect_test = case in EFFECT_CASES
+    ticket = secrets.token_hex(32) if effect_test or (case in DEBUG_CASES and case != "DebugDisabled") else None
     second = secrets.token_hex(32) if case == "DebugRace" else None
     server_tests = SERVER_CASES.get(case)
     batch = [case, *following]
@@ -233,7 +238,7 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             args.append("-Multiprocess")
         if following:
             args.append("-GHJourneyBatch=" + "+".join(batch))
-        if case in ("ItemServer", "ItemVariant"):
+        if case in ("ItemServer", "ItemVariant", "RiposteKill"):
             args.append("-GHItemVariantTest")
         if settings and name.startswith("Client"):
             args.append("-GHSettingsTest=" + settings)
@@ -245,7 +250,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             args.append("-GHTestTuning=" + (tuning[name] if isinstance(tuning, dict) else tuning))
         if profiles and name in profiles:
             args.append("-GHBlueprintProfile=" + profiles[name])
-        if case in ("Archery", "ArcheryInterrupt", "ArcheryParty", "ArcheryInput", "WildArchery", "ArcheryQuiver"):
+        if case in ("Archery", "ArcheryInterrupt", "ArcheryParty", "ArcheryInput", "WildArchery", "ArcheryQuiver",
+                    "PoisonArchery", "FireArchery"):
             args.append("-LogCmds=LogGHArchery Verbose")
         if case in ("MeleeInput", "MeleeCancel", "Actions", "TrainingServer", "ContactServer", "HitControl", "HitFeedback", "HitDebug", "HitRace"):
             if case == "HitFeedback" and name == "Server" and os.environ.get("GH_HIT_TRAFFIC") == "1":
@@ -288,9 +294,9 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                 args.append(f"-PktLagVariance={variance_ms}")
         env = None
         if ticket or case in ("QuestServer", "FacilityServer"):
-            extra, env = workspace.debug_launch(name, ticket if name != "Client2" else second)
+            extra, env = workspace.debug_launch(name, ticket if name in ("Server", "Client1") else second)
             args.extend(extra)
-            if name == "Server":
+            if name == "Server" and not effect_test:
                 args.append("-GHWildPeace")
                 if case != "DebugSave":
                     args.append("-GHCombatTraining")
@@ -332,10 +338,18 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                            "HomeReopen": "HomeScene"}.get(case)
             tests = [(log, "GalaxyHaven.Server." + server_case)] if server_case else []
             clients = ("Client1",) if case in SINGLE_BUILDER else ("Client1", "Client2")
+            if case == "FireArchery":
+                clients += ("Client3",)
             limit = f"t.MaxFPS {max_fps}," if max_fps else ""
             late_terrain = case == "Terrain" and os.environ.get("GH_TERRAIN_LATE_JOIN") == "1"
             for client in clients:
                 display = ["-ResX=1000", "-ResY=720"]
+                if client == "Client3":
+                    # 脱落后才连接，独立核对没有收到逐跳增量的客户端。
+                    if not wait_for_tests(tests, processes):
+                        return False
+                    tests.clear()
+                    display.append("-GHFireLate")
                 if baseline and case in GROUPS:
                     # 首端先完成落地，施工者和观察者不会因连接时序交换。
                     if client == "Client2":
@@ -472,7 +486,7 @@ if __name__ == "__main__":
     local = ROOT.parent / "ThirdPart/UnrealEngine"
     if not os.environ.get("UE_ROOT") and not (root / "Engine").is_dir() and (local / "Engine").is_dir():
         root = local
-    scenarios = ("Server", "ContactServer", "TrainingServer", "WildServer", "FieldHuntServer", "WildCombat", *JOURNEY, *PREVIOUS)
+    scenarios = ("Server", "ContactServer", "TrainingServer", "WildServer", "FieldHuntServer", "WildCombat", *JOURNEY, *EFFECT_CASES, *PREVIOUS)
     if args.suite:
         try:
             cases = select_cases(args.suite, args.level, args.changed_since, ROOT, tools)

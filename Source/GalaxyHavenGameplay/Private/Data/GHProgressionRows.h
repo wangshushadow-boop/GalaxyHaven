@@ -60,6 +60,10 @@ struct FGHMonsterRow : public FTableRowBase
     UPROPERTY(EditAnywhere) FString Power;
     UPROPERTY(EditAnywhere) FString RespawnMs;
     UPROPERTY(EditAnywhere) int32 TableId = 0;
+    UPROPERTY(EditAnywhere) int32 OpenWeight = 0;
+    UPROPERTY(EditAnywhere) int32 GroveWeight = 0;
+    UPROPERTY(EditAnywhere) int32 BankWeight = 0;
+    UPROPERTY(EditAnywhere) int32 HighlandWeight = 0;
     UPROPERTY(VisibleAnywhere) FString Comment;
 };
 

@@ -16,6 +16,7 @@
 #include "Tests/AutomationCommon.h"
 #include "Tests/GHMeleeApproach.h"
 #include "Tests/GHPoseReady.h"
+#include "Tests/GHTestTuning.h"
 
 namespace GH::ItemVariantTest
 {
@@ -23,12 +24,13 @@ namespace GH::ItemVariantTest
     constexpr EEntry Practice = EEntry(128);
     constexpr EEntry Helmet = EEntry(129);
     enum class EStep { Meet, Wear, Variant, Press, Swap, Second, Late, Cancel, Return,
-        Camp, Approach, Strike, Drain, Replay, Guard, Lower, Riposte, Stale };
+        Camp, Approach, Strike, Drain, Replay, Guard, RaiseAgain, Riposte, Stale, Kill };
 
     struct FRun
     {
-        explicit FRun(FAutomationTestBase& InTest) : Test(InTest) {}
+        explicit FRun(FAutomationTestBase& InTest, bool bInKill = false) : Test(InTest), bKill(bInKill) {}
         FAutomationTestBase& Test;
+        const bool bKill;
         PoseTests::FReadyPair Pair;
         MeleeTests::FApproach Approach;
         double Started = FPlatformTime::Seconds();
@@ -38,11 +40,54 @@ namespace GH::ItemVariantTest
         int32 Wounded = 0;
         int32 GuardPress = 0;
         bool bDriver = false;
+        int32 TuningRequest = 0, JournalBefore = 0, Deaths = 0, KillingPress = 0;
+        TWeakObjectPtr<AGHTrainingBeast> Defeated;
+        double DownAt = 0.;
+
+        int32 HealthLimit() const { return bKill ? 52 : 120; }
+        int32 TotalHeal() const { return bKill ? 6 : 10; }
 
         bool Fail(const TCHAR* Reason)
         {
-            Test.AddError(FString::Printf(TEXT("ItemVariant %s 操作端=%d 阶段=%d 请求=%d 受击后生命=%d 距离=%.1f"),
-                Reason, bDriver, int32(Step), Pending, Wounded, Approach.Distance));
+            Test.AddError(FString::Printf(TEXT("%s %s 操作端=%d 阶段=%d 请求=%d 受击后生命=%d 距离=%.1f 击败=%d"),
+                bKill ? TEXT("RiposteKill") : TEXT("ItemVariant"), Reason, bDriver, int32(Step), Pending,
+                Wounded, Approach.Distance, Deaths));
+            return true;
+        }
+
+        void RecordKill(AGHPlanetCharacter& Pawn, const FGHImpactEvent& Event)
+        {
+            if (Event.Source != EGHImpactSource::Melee || !Event.bDowned) return;
+            ++Deaths;
+            if (Pawn.IsLocallyControlled() != bDriver || !Event.bSword || Event.Applied != 12 || Event.Encounter != 1)
+                return;
+            KillingPress = Event.OriginPress;
+            Defeated = Cast<AGHTrainingBeast>(Event.Beast.Get());
+        }
+
+        bool CheckKill(const UGHJourney& Journey, const AGHPlanetCharacter& Local)
+        {
+            const auto& Journal = Journey.State();
+            const auto& Loot = Journal.Loot;
+            const int32 Expected = int32(bDriver);
+            if (Deaths > 1 || Loot.Pending > Expected || Journal.Revision > JournalBefore + Expected)
+                return Fail(TEXT("重复击败或旁观者误获掉落"));
+            if (!Deaths) return false;
+            const auto* Beast = Defeated.Get();
+            if (!Beast || KillingPress != First || Beast->HealthLimit() != 52 || Beast->Encounter() != 1)
+                return Fail(TEXT("致命剑击来源、实扣伤害或目标不符"));
+            if (Beast->Health() || Beast->Phase() != EGHBeastPhase::Down) return false;
+            if (!DownAt) DownAt = FPlatformTime::Seconds();
+            // 等待兽、本人掉落与重放回执各自同步，再观察一个完整的攻击窗口。
+            if (FPlatformTime::Seconds() - DownAt < .5 || (bDriver && !Journey.Last().bReplay) ||
+                Loot.Pending != Expected || Journal.Revision != JournalBefore + Expected) return false;
+            if (Beast->Counterattacks() != 2 || Local.Health() != (bDriver ? Wounded + TotalHeal() : 100) ||
+                (bDriver && (Journey.Last().Result != EGHResult::Success || !IsValid(Journal.Camp) ||
+                Journal.Camp->Beast != Beast || Loot.TableId != 7001 || Loot.Version <= 0 ||
+                Loot.Material != Inventory::Metal || Loot.Amount < 1 || Loot.Amount > 3)))
+                return Fail(TEXT("击败重放或个人掉落不符"));
+            UE_LOG(LogTemp, Display, TEXT("NetworkRiposteKill OK driver=%d health=52 applied=12 healed=4+2 loot=%d"),
+                bDriver, Loot.Pending);
             return true;
         }
 
@@ -105,8 +150,13 @@ namespace GH::ItemVariantTest
             }
             else if (Step == EStep::Drain && Peer.Health() == Wounded + 4 &&
                 Peer.Actions().AuthorityFrame().Motion == EGHMotion::Guard) Step = EStep::Riposte;
-            else if (Step == EStep::Riposte && Peer.Health() == Wounded + 10 &&
-                IsStrike(Peer.Actions().AuthorityFrame())) return Finish();
+            else if (Step == EStep::Riposte && Peer.Health() == Wounded + TotalHeal() &&
+                IsStrike(Peer.Actions().AuthorityFrame()))
+            {
+                if (!bKill) return Finish();
+                First = Peer.Actions().AuthorityFrame().OriginPress;
+                Step = EStep::Kill;
+            }
             return false;
         }
 
@@ -121,6 +171,7 @@ namespace GH::ItemVariantTest
             auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
             if (!Game || !Local || !Journey || !Bag || !Local->GetPlayerState() || World->GetNetMode() != NM_Client ||
                 !Game->Catalogs().ItemVersion() || !Bag->GetSnapshot().Revision) return false;
+            if (Step == EStep::Kill) return CheckKill(*Journey, *Local);
             AGHPlanetCharacter* Peer = nullptr;
             for (auto* Other : TActorRange<AGHPlanetCharacter>(World))
                 if (Other->GetLocalRole() == ROLE_SimulatedProxy && Other->GetPlayerState()) { Peer = Other; break; }
@@ -128,12 +179,16 @@ namespace GH::ItemVariantTest
             const auto& Layout = Bag->GetSnapshot().Layout;
             if (Step == EStep::Meet)
             {
+                if (bKill && !TestTuning::Ready(*PC, Test, TuningRequest, {{EGHParam::TrainHealth, 52}}))
+                    return Test.HasAnyErrors();
                 Version = Pack::ItemCatalogVersion();
                 if (Version != Game->Catalogs().ItemVersion() || !Layout.Has(Practice) || !Layout.Has(Helmet))
                     return Fail(TEXT("目录版本或初始物品不一致"));
                 bDriver = Local->GetPlayerState()->GetPlayerId() < Peer->GetPlayerState()->GetPlayerId();
                 if (!Local->GetCharacterMovement()->IsMovingOnGround() || !Pair.Ready(*Local, *Peer, bDriver)) return false;
                 BagVersion = Layout.Version;
+                JournalBefore = Journey->State().Revision;
+                if (Journey->State().Loot.Pending) return Fail(TEXT("开局已有掉落"));
                 if (!bDriver) { Step = EStep::Variant; return false; }
                 HelmetIndex = Layout.Slots.IndexOfByPredicate([](const auto& Cell) { return Cell.Item() == Helmet; });
                 if (!Layout.IsBagSlot(HelmetIndex)) return Fail(TEXT("头盔不在普通背包"));
@@ -216,43 +271,67 @@ namespace GH::ItemVariantTest
             case EStep::Approach:
                 if (Reply.Result != EGHResult::Success) return Fail(TEXT("召唤训练兽失败"));
                 if (!IsValid(Beast) || !Approach.Ready(*Local, *Beast)) return false;
-                if (Local->Health() != 100 || Beast->Health() != 120) return Fail(TEXT("开战生命不符"));
+                if (Local->Health() != 100 || Beast->Health() != HealthLimit()) return Fail(TEXT("开战生命不符"));
+                JournalBefore = Journey->State().Revision;
                 return Strike(*Journey, EStep::Strike);
             case EStep::Strike:
-                if (Beast->Counterattacks() != 1 || Beast->Health() != 100 || Local->Health() == 100 ||
+                if (Beast->Counterattacks() != 1 || Beast->Health() != HealthLimit() - 20 || Local->Health() == 100 ||
                     Peer->HeldItem() != EGHHeldItem::Empty) return false;
                 Wounded = Local->Health();
                 if (Wounded != 100 - (Local->Hands().HasArmor() ? 10 : 12)) return Fail(TEXT("首次反击伤害错误"));
                 return Strike(*Journey, EStep::Drain);
             case EStep::Drain:
-                if (Beast->Health() != 80 || Local->Health() != Wounded + 4) return false;
+                if (Beast->Health() != HealthLimit() - 40 || Local->Health() != Wounded + 4) return false;
                 // 趁仍缺血重放第二刀，避免满血封顶掩盖重复吸血。
                 Journey->ServerAct(Journey->LastRequest());
                 Step = EStep::Replay;
                 break;
             case EStep::Replay:
                 if (!Reply.bReplay) return false;
-                if (Reply.Result != EGHResult::Success || Beast->Health() != 80 || Local->Health() != Wounded + 4)
+                if (Reply.Result != EGHResult::Success || Beast->Health() != HealthLimit() - 40 || Local->Health() != Wounded + 4)
                     return Fail(TEXT("重放改变吸血结果"));
                 // 收招期允许排队举剑。
                 GuardPress = Journey->BeginSwordGuard(*Local);
+                if (!GuardPress) return Fail(TEXT("举剑请求未发出"));
                 Step = EStep::Guard;
                 break;
             case EStep::Guard:
-                if (Moves.AuthorityFrame().Motion != EGHMotion::Guard) return false;
-                if (Moves.AuthorityFrame().ParryMs != 4000) return Fail(TEXT("未启用本场专用招架窗"));
-                if (Beast->Counterattacks() != 2) return false;
-                Journey->EndSwordGuard(*Local, GuardPress, Moves.Life(), Local->Hands().HeldEntry());
-                Step = EStep::Lower;
-                break;
-            case EStep::Lower:
-                if (Moves.AuthorityFrame().Motion != EGHMotion::Idle) return false;
-                if (Local->Health() != Wounded + 4 || Beast->Health() != 80)
+            case EStep::RaiseAgain:
+            {
+                const auto& Ack = Journey->LastGuard();
+                const auto& Frame = Moves.AuthorityFrame();
+                if (Ack.Press < GuardPress) return false;
+                if (Ack.Press != GuardPress || !Ack.Serial) return Fail(TEXT("举剑回执错配或被拒绝"));
+                if (Frame.Serial < Ack.Serial || Frame.bGuardQueued) return false;
+                if (!Frame.bSword || Frame.Motion != EGHMotion::Guard) return Fail(TEXT("本次举剑未生效"));
+                if (Step == EStep::Guard)
+                {
+                    if (Frame.ParryMs != 4000) return Fail(TEXT("未启用本场专用招架窗"));
+                    if (Beast->Counterattacks() != 2) return false;
+                    // 同帧松开再按下，旧按压的迟到松键不能解除新防御。
+                    const int32 Previous = GuardPress;
+                    Journey->EndSwordGuard(*Local, Previous, Moves.Life(), Local->Hands().HeldEntry());
+                    GuardPress = Journey->BeginSwordGuard(*Local);
+                    if (GuardPress <= Previous) return Fail(TEXT("二次举剑复用了旧按压号"));
+                    Journey->EndSwordGuard(*Local, Previous, Moves.Life(), Local->Hands().HeldEntry());
+                    Step = EStep::RaiseAgain;
+                    break;
+                }
+                if (Local->Health() != Wounded + 4 || Beast->Health() != HealthLimit() - 40)
                     return Fail(TEXT("重放或持剑招架改变生命"));
+                // 不等空闲帧复制，专服必须先松防再接受攻击。
+                Journey->EndSwordGuard(*Local, GuardPress, Moves.Life(), Local->Hands().HeldEntry());
                 return Strike(*Journey, EStep::Riposte);
+            }
             case EStep::Riposte:
             {
-                if (Beast->Health() != 50 || Local->Health() != Wounded + 10) return false;
+                if (Beast->Health() != (bKill ? 0 : 50) || Local->Health() != Wounded + TotalHeal()) return false;
+                if (bKill)
+                {
+                    Journey->ServerAct(Journey->LastRequest());
+                    Step = EStep::Kill;
+                    break;
+                }
                 auto Stale = Journey->LastRequest();
                 Stale.Action = EGHAction::Charge;
                 Stale.Motion.ChargeId = 0;
@@ -279,6 +358,17 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHItemVariantNetworkTest, "GalaxyHaven.Network
 bool FGHItemVariantNetworkTest::RunTest(const FString&)
 {
     const auto Run = MakeShared<GH::ItemVariantTest::FRun>(*this);
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Run] { return Run->Tick(); }));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHRiposteKillNetworkTest, "GalaxyHaven.Network.RiposteKill",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHRiposteKillNetworkTest::RunTest(const FString&)
+{
+    const auto Run = MakeShared<GH::ItemVariantTest::FRun>(*this, true);
+    UGHActions::Impact.AddSP(Run, &GH::ItemVariantTest::FRun::RecordKill);
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Run] { return Run->Tick(); }));
     return true;
 }

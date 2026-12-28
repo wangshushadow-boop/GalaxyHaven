@@ -49,11 +49,11 @@ public:
     bool IsReady() const { return BuildRevision >= 0 && !bWaitingForBuildings; }
     void AwaitSnapshot() { BuildRevision = INDEX_NONE; }
     double BlastRadius() const;
-    void SaveMotion(const AGHHomeScene& Scene);
+    void CloseScene(const AGHHomeScene& Scene);
     bool CutDebris(AGHBuildingDebris& Group, int32 TargetPiece, FVector Point, double Radius);
-    bool BreakJoint(int32 UpperId, int32 LowerId, int32 JointIndex);
-    bool Dismantle(const GH::Building::FPiece& Target, TFunctionRef<bool()> CommitCost = [] { return true; });
-    bool CommitConstruction(GH::Building::FConstructionEdit Edit, TFunctionRef<bool()> Charge);
+    GH::Building::EPlacement BreakJoint(int32 UpperId, int32 LowerId, int32 JointIndex);
+    GH::Building::EPlacement Dismantle(const GH::Building::FPiece& Target, TFunctionRef<bool()> CommitCost = [] { return true; });
+    GH::Building::EPlacement CommitConstruction(GH::Building::FConstructionEdit Edit, TFunctionRef<bool()> Charge);
     GH::Building::EPlacement Blast(FVector Center);
     GH::Building::EPlacement HitModules(int32 Index, FVector Point, int32 Power, double Radius, const FVector* BlastCenter);
     void Ignite(const FHitResult& Hit, const FGHArrowSource& Shooter, const FGHArrowEffect& Effect);
@@ -64,6 +64,7 @@ public:
 
     bool RestoreScene(AGHHomeScene& Scene);
     bool FootingsReady() const { return PendingFootings.IsEmpty(); }
+    bool PrepareFootings(const TMap<FIntVector, float>& Samples);
     void RefreshFootings(FVector Center, const TArray<FIntVector>& Dirty, const TSet<FIntVector>& Points);
     TConstArrayView<int32> DebrisMembers(int32 GroupId) const;
 
@@ -71,7 +72,7 @@ public:
     FPartsChanged OnPartsChanged;
     DECLARE_EVENT(UGHBuildingState, FRevisionPublished);
     FRevisionPublished OnRevisionPublished;
-    TSharedPtr<const GH::Building::FBuildingBatch> NextBatch(int32& Base, int32& Revision);
+    TSharedPtr<const GH::Building::FBuildingBatch> NextBatch(int32& Base, int32& Revision, bool bPairWithTerrain);
     GH::Building::FPageResult ReceivePage(GH::Building::FInbox& Inbox, int32 Base, int32 Revision, const TArray<uint8>& Packet);
     bool CheckSceneReady();
 #if WITH_DEV_AUTOMATION_TESTS
@@ -86,10 +87,13 @@ public:
 #endif
 
 private:
+    friend class AGHHomeScene;
+    friend class UGHHomeState;
     friend class FGHHomeTest;
     friend class FGHHomeSceneTest;
     friend class FGHDebugStructureTest;
 #if WITH_DEV_AUTOMATION_TESTS
+    friend struct FGHBuildingFireTest;
     bool bFailDebrisSpawn = false;
 #endif
     AGHHomeScene* ActiveScene() const;
@@ -111,15 +115,19 @@ private:
     TArray<GH::Building::FPiece> HomePieces;
     mutable TSharedPtr<GH::Building::FJointCache> JointCache;
     TSet<int32> PendingFootings;
+    // 地锚和脱落组可能分居不同区块。重试完成前保留整组接触区，跨空服关闭也不丢失。
+    TSet<FIntVector> PendingReleaseChunks;
     FTimerHandle FootingRetryTimer;
     void RetryFootings();
     TMap<int32, TArray<int32>> DebrisIndices;
+    bool SyncActiveBuildings(AGHHomeScene& Scene, TConstArrayView<FIntVector> ChangedKeys);
     bool SyncBuildings(AGHHomeScene& Scene, TConstArrayView<int32> Changed);
+    // 地形和建筑共用游戏线程提交标记，防止暂存实体或结算回调重入另一种施工。
     bool bCommitting = false;
-    bool ResolveSupports(GH::Building::FStructureEdit Edit,
+    GH::Building::EPlacement ResolveSupports(GH::Building::FStructureEdit Edit,
         TConstArrayView<GH::Building::FImpact> Impacts = {}, const FVector* BlastCenter = nullptr,
-        TFunctionRef<bool()> CommitCost = [] { return true; });
-    bool Commit(const GH::Building::FBuildingCommit& Edit, TFunctionRef<bool()> Charge = [] { return true; });
+        TFunctionRef<bool()> CommitCost = [] { return true; }, TSet<FIntVector>* DeferredChunks = nullptr);
+    GH::Building::EPlacement Commit(const GH::Building::FBuildingCommit& Edit, TFunctionRef<bool()> Charge = [] { return true; });
 
     int32 BuildRevision = 0;
     void RecordDelta(TConstArrayView<int32> Indices);

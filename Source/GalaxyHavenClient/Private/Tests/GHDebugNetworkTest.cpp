@@ -1,13 +1,13 @@
 #include "Debug/GHDebug.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
-#include "Debug/GHDebugWindowSubsystem.h"
-#include "Debug/SGHDebugPanel.h"
+#include "UI/Debug/GHDebugWindowSubsystem.h"
+#include "UI/Debug/SGHDebugPanel.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/IConsoleManager.h"
-#include "Planet/SGHPlanetView.h"
+#include "UI/Surface/SGHPlanetView.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
@@ -166,11 +166,11 @@ namespace GH::DebugTests
             if (!Phase)
             {
                 Scene = State->Home().Scene();
-                Surface = Scene->GetSurfaceCRC();
+                Surface = Scene->PlateauCRC();
                 Build = State->Structures().Revision();
                 Terrain = State->Home().Revision();
             }
-            if (Scene.Get() != State->Home().Scene() || Scene->GetSurfaceCRC() != Surface ||
+            if (Scene.Get() != State->Home().Scene() || Scene->PlateauCRC() != Surface ||
                 State->Structures().Revision() != Build || State->Home().Revision() != Terrain)
                 return Fail(TEXT("调参污染了建筑或地形状态"));
 

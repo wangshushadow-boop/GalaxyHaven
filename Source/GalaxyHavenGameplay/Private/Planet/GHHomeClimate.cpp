@@ -2,9 +2,9 @@
 #include "Planet/GHHomeLayout.h"
 #include "Galaxy/GalaxyMap.h"
 #include "Misc/Crc.h"
+#include <gametools/planet/drainage.hpp>
 #include <gametools/terrain/field.hpp>
 #include <cmath>
-#include <queue>
 
 THIRD_PARTY_INCLUDES_START
 #include <FastNoiseLite.h>
@@ -15,60 +15,10 @@ namespace GH::Planet
     namespace
     {
         constexpr double BankM = 7.;
-        constexpr int32 ReserveLevelMm = 30000; // 高于模板最大起伏，预留区只向外排水。
 
         FIntVector RiverCell(FVector P)
         {
             return {FMath::FloorToInt32(P.X / 8.), FMath::FloorToInt32(P.Y / 8.), FMath::FloorToInt32(P.Z / 8.)};
-        }
-    }
-
-    namespace Hydrology
-    {
-        // 每个球面三角形的立体角乘以半径平方得到面积，三顶点各分一份。
-        void AssignArea(const gametools::planet::SphereGrid& Grid, double Radius, TArray<FCatchment>& Cells)
-        {
-            for (const auto& Face : Grid.triangles())
-            {
-                const FVector A = Cells[Face[0]].Unit, B = Cells[Face[1]].Unit, C = Cells[Face[2]].Unit;
-                const double Angle = 2. * std::atan2(FMath::Abs(A.Dot(B.Cross(C))), 1. + A.Dot(B) + B.Dot(C) + C.Dot(A));
-                for (uint32 I : Face) Cells[I].Area += Angle * Radius * Radius / 3.;
-            }
-        }
-
-        bool Drain(const gametools::planet::SphereGrid& Grid, TArray<FCatchment>& Cells, int32 Lake)
-        {
-            // 从内流湖向外填洼。队列先比较排水高程，再比较稳定编号。
-            // 每格只入队一次，下游必然已经出队，因此平地也不会成环。
-            using FEntry = std::pair<int32, int32>;
-            std::priority_queue<FEntry, std::vector<FEntry>, std::greater<>> Queue;
-            Queue.emplace(Cells[Lake].HeightMm, Lake);
-            TArray<int32> Order;
-            while (!Queue.empty())
-            {
-                const auto [Level, I] = Queue.top();
-                Queue.pop();
-                Order.Add(I);
-                for (const uint32 N : Grid.neighbors(I))
-                {
-                    auto& Next = Cells[N];
-                    if (int32(N) == Lake || Next.Downstream != INDEX_NONE) continue;
-                    // 预留区不接收外侧上游。内部按离边界的层数排出，避免在出口截断一条河。
-                    if (Level >= ReserveLevelMm && Next.HeightMm < ReserveLevelMm) return false;
-                    Next.Downstream = I;
-                    const int32 NextLevel = Level >= ReserveLevelMm ? Level + 1 : FMath::Max(Next.HeightMm, Level);
-                    Queue.emplace(NextLevel, int32(N));
-                }
-            }
-            if (Order.Num() != Cells.Num()) return false;
-            int64 Total = 0;
-            for (const auto& Cell : Cells) Total += Cell.Liters;
-            for (int32 I = Order.Num() - 1; I > 0; --I)
-            {
-                const auto& Cell = Cells[Order[I]];
-                Cells[Cell.Downstream].Liters += Cell.Liters;
-            }
-            return Cells[Lake].Liters == Total;
         }
     }
 
@@ -101,39 +51,42 @@ namespace GH::Planet
         TArray<FVector> Protected;
         for (const auto& P : Layout.Trail) Protected.Add(P.GetSafeNormal() * Radius);
         for (const auto& P : Layout.MineFloor) Protected.Add(P.GetSafeNormal() * Radius);
-        TArray<Hydrology::FCatchment> Cells;
-        Cells.SetNum(RainMm.Num());
+        const auto Areas = gametools::planet::vertex_areas(*Grid, Radius);
+        if (!Areas || Config.RiverThresholdM3 <= 0) return false;
+        std::vector<gametools::planet::Catchment> Cells(Directions.size());
         int32 Lake = INDEX_NONE;
-        for (int32 I = 0; I < Cells.Num(); ++I)
+        for (int32 I = 0; I < RainMm.Num(); ++I)
         {
             auto& Cell = Cells[I];
-            Cell.Unit = FromPointM(Directions[I]);
-            const FVector P = Cell.Unit * Radius;
-            if (Protected.ContainsByPredicate([P](FVector Center) { return FVector::DistSquared(P, Center) < 26.*26.; }))
+            // 一毫米降水落在一平方米上等于一升，只在本地产流时取整。
+            Cell.runoff_l = FMath::RoundToInt64((*Areas)[I] * RainMm[I] * Config.RunoffPercent / 100.);
+            const FVector Unit = FromPointM(Directions[I]);
+            const FVector P = Unit * Radius;
+            Cell.outflow_only = Protected.ContainsByPredicate([P](FVector Center)
             {
-                Cell.HeightMm = ReserveLevelMm;
-                continue;
-            }
-            Cell.HeightMm = FMath::RoundToInt32(BaseHeight(Cell.Unit) * 1000.);
-            if (Lake == INDEX_NONE || Cell.HeightMm < Cells[Lake].HeightMm) Lake = I;
+                return FVector::DistSquared(P, Center) < 26.*26.;
+            });
+            if (Cell.outflow_only) continue;
+            Cell.height_mm = FMath::RoundToInt32(BaseHeight(Unit) * 1000.);
+            if (Lake == INDEX_NONE || Cell.height_mm < Cells[Lake].height_mm) Lake = I;
         }
-        if (Lake == INDEX_NONE || Config.RiverThresholdM3 <= 0) return false;
-        Hydrology::AssignArea(*Grid, Radius, Cells);
-        // 1 毫米降水落在 1 平方米上等于 1 升。只在本地产流时取整，之后按升精确累加。
-        for (int32 I = 0; I < Cells.Num(); ++I)
-            Cells[I].Liters = FMath::RoundToInt64(Cells[I].Area * RainMm[I] * Config.RunoffPercent / 100.);
-        if (!Hydrology::Drain(*Grid, Cells, Lake)) return false;
+        if (Lake == INDEX_NONE) return false;
+        const auto Flows = gametools::planet::drainage(*Grid, Cells, Lake);
+        if (!Flows) return false;
 
-        const FVector Sink = Cells[Lake].Unit * Radius;
+        const FVector Sink = FromPointM(Directions[Lake]) * Radius;
         Index({Sink, Sink, 9., 3.5, true});
         const int64 Threshold = int64(Config.RiverThresholdM3) * 1000;
-        for (const auto& Cell : Cells)
+        for (int32 I = 0; I < RainMm.Num(); ++I)
         {
-            Hash = FCrc::MemCrc32(&Cell.Downstream, sizeof(Cell.Downstream), Hash);
-            Hash = FCrc::MemCrc32(&Cell.Liters, sizeof(Cell.Liters), Hash);
-            if (Cell.Downstream == INDEX_NONE || Cell.HeightMm == ReserveLevelMm || Cell.Liters < Threshold) continue;
-            const double Size = FMath::Min(1., .25 * std::sqrt(double(Cell.Liters) / double(Threshold)));
-            Index({Cell.Unit * Radius, Cells[Cell.Downstream].Unit * Radius, 2. + 3.*Size, .8 + 1.4*Size, false});
+            const auto& Flow = (*Flows)[I];
+            const int32 Downstream = Flow.downstream ? int32(*Flow.downstream) : INDEX_NONE;
+            Hash = FCrc::MemCrc32(&Downstream, sizeof(Downstream), Hash);
+            Hash = FCrc::MemCrc32(&Flow.liters, sizeof(Flow.liters), Hash);
+            if (Downstream == INDEX_NONE || Cells[I].outflow_only || Flow.liters < Threshold) continue;
+            const double Size = FMath::Min(1., .25 * std::sqrt(double(Flow.liters) / double(Threshold)));
+            Index({FromPointM(Directions[I]) * Radius, FromPointM(Directions[Downstream]) * Radius,
+                2. + 3.*Size, .8 + 1.4*Size, false});
         }
         return Reaches.Num() > 1;
     }

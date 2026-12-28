@@ -6,6 +6,8 @@
 #include "GameFramework/PlayerController.h"
 #include "EngineUtils.h"
 #include "Planet/GHFallenRock.h"
+#include "Planet/GHChunkStreaming.h"
+#include "Planet/GHHomeGeometry.h"
 #include "Planet/GHHomeScene.h"
 
 namespace
@@ -78,7 +80,12 @@ AGHHomeScene* UGHHomeState::Open()
     FActorSpawnParameters Spawn;
     Spawn.ObjectFlags |= RF_Transient;
     HomeScene = GetWorld()->SpawnActor<AGHHomeScene>(Spawn);
-    if (HomeScene.IsValid()) HomeScene->Start(*CastChecked<AGHGalaxyGameState>(GetOwner()), InitialSurfaceCRC.IsSet());
+    if (HomeScene.IsValid())
+    {
+        if (GetOwner()->HasAuthority()) HomeError = FText::GetEmpty();
+        HomeScene->Start(*CastChecked<AGHGalaxyGameState>(GetOwner()), bOpenedBefore);
+        bOpenedBefore = true;
+    }
     return Scene();
 }
 
@@ -89,68 +96,102 @@ void UGHHomeState::Close()
     for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
         if (auto* Player = It->Get(); Player && Player->GetNetConnection()) return;
     auto& Buildings = CastChecked<AGHGalaxyGameState>(GetOwner())->Structures();
-    // 在销毁碰撞前保存运动。取消正在加载的场景不能覆盖上次关闭时的记录。
-    if (HomeScene->IsReady())
-    {
-        Buildings.SaveMotion(*HomeScene);
-        for (const auto& Rock : HomeScene->GetRocks())
-            if (Rock.IsValid()) Rock->SaveMotion();
-    }
+    // 只保存已激活的刚体。即使后续施工安装失败也要保存，取消加载时没有实体可覆盖旧姿态。
+    Buildings.CloseScene(*HomeScene);
+    for (const auto& Rock : HomeScene->GetRocks())
+        if (Rock.IsValid()) Rock->SaveMotion();
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven home close terrain=%d build=%d samples=%d rocks=%d"),
         TerrainRevision, Buildings.Revision(), HomeTerrain->GetChanges().Num(), HomeTerrain->Rocks().Num());
     HomeScene->Destroy();
     HomeScene.Reset();
 }
 
-uint32 UGHHomeState::SurfaceBaseline(uint32 Generated)
+UGHBuildingState* UGHHomeState::EditableStructures() const
 {
-    if (!InitialSurfaceCRC.IsSet()) InitialSurfaceCRC = Generated;
-    return InitialSurfaceCRC.GetValue();
+    if (!GetOwner()->HasAuthority() || !HomeTerrain || !HomeScene.IsValid() || !HomeScene->IsReady()) return nullptr;
+    auto& Buildings = CastChecked<AGHGalaxyGameState>(GetOwner())->Structures();
+    return Buildings.IsReady() && Buildings.FootingsReady() && !Buildings.bCommitting ? &Buildings : nullptr;
 }
 
-TArray<FIntVector> UGHHomeState::CommitBrush(const GH::Planet::FBrushPlan& Plan, TFunctionRef<bool()> Charge)
+TArray<FIntVector> UGHHomeState::CommitBrush(const GH::Planet::FBrushPlan& Plan, TFunctionRef<bool()> Charge, FText* Feedback)
 {
-    auto& Buildings = CastChecked<AGHGalaxyGameState>(GetOwner())->Structures();
-    if (!GetOwner()->HasAuthority() || !HomeTerrain || !HomeScene.IsValid() || !HomeScene->IsReady() ||
-        !Buildings.FootingsReady() || Buildings.Revision() == MAX_int32 ||
-        TerrainRevision == MAX_int32) return {};
+    auto* Buildings = EditableStructures();
+    if (!Buildings || Buildings->Revision() == MAX_int32 || TerrainRevision == MAX_int32) return {};
+    TGuardValue<bool> Lock(Buildings->bCommitting, true);
     TArray<AGHFallenRock*> Spawned;
     TSet<FIntVector> Points;
+    TArray<int32> Roots;
     const double Start = FPlatformTime::Seconds();
-    auto Dirty = HomeTerrain->CommitBrush(Plan, Points, [&](int32 Count)
+    TArray<GH::Planet::FChunkMesh> Built;
+    auto Dirty = HomeTerrain->CommitBrush(Plan, Points, [&](const GH::Planet::FChunkEdit& Edit)
     {
-        if (!HomeScene->SpawnRocks(Count, Spawned)) return false;
+        // 在扣料和修改权威状态前完成本批构网。失败不撤下旧碰撞，也不触发地基复核。
+        bool bReady = HomeScene->RequireEdit(Edit.Keys);
+        bReady &= HomeScene->PrepareTrees(Edit.Samples, Roots);
+        bReady &= Buildings->PrepareFootings(Edit.Samples);
+        for (const auto& Bounds : Edit.RockBoundsCm)
+            bReady &= HomeScene->EnsureArea(Bounds, GH::Planet::ContactMarginCm);
+        if (!bReady)
+        {
+            if (Feedback) *Feedback = GH::Building::PlacementMessage(GH::Building::EPlacement::Pending);
+            return false;
+        }
+        Built = GH::Planet::BuildChunks(*HomeTerrain, Edit.Keys, &Edit.Samples);
+        if (!GH::Planet::ChunksComplete(Built) || !HomeScene->SpawnRocks(Edit.RockBoundsCm.Num(), Spawned)) return false;
         if (Charge()) return true;
         for (auto* Pending : Spawned) Pending->Destroy();
         return false;
     });
     if (Dirty.IsEmpty()) return {};
     ++TerrainRevision;
-    HomeScene->RefreshTerrain(Dirty);
+    PendingRoots = MoveTemp(Roots);
+    // 缓存和在途结果先失效。已构好的本次权威施工网格可以直接安装。
+    HomeScene->InvalidateChunks(Dirty);
+    if (!HomeScene->InstallChunks(MoveTemp(Built)))
+    {
+        GroundHistory.Record(TerrainRevision, FBox(ForceInit));
+        // 本笔已结算，安装失败的场景停止使用。保留权威记录供重开恢复，不激活暂存刚体。
+        for (auto* Pending : Spawned) Pending->Destroy();
+        Buildings->RefreshFootings(GH::Planet::HomeCenter, Dirty, Points);
+        return Dirty;
+    }
+    HomeScene->RefreshFloors();
     // 树根按最终地表判定。掏空或坍塌造成的损失不额外结算木材。
-    const auto Uprooted = HomeScene->UnsupportedTrees(Points);
-    HomeTerrain->RemovedTrees.Append(Uprooted);
-    if (!Uprooted.IsEmpty()) HomeScene->SyncTrees();
-    HomeScene->OnVegetationChanged.Broadcast();
+    const auto Uprooted = FinishRoots(*HomeScene);
+    RecordGroundChange(Dirty, Uprooted);
+    HomeScene->RemoveTrees(Uprooted);
     HomeScene->ReleaseRocks(Spawned);
-    // 先替换含断裂区的碰撞，地锚才会读到这一次施工的最终现场。
-    Buildings.RefreshFootings(GH::Planet::HomeCenter, Dirty, Points);
+    // 地表和落石都已提交。只在本次复核期间允许结构模块提交连锁脱落。
+    {
+        TGuardValue<bool> AllowFootings(Buildings->bCommitting, false);
+        Buildings->RefreshFootings(GH::Planet::HomeCenter, Dirty, Points);
+    }
     HomeScene->OnTerrainEdited.Broadcast(Points, Uprooted);
     LogPlanetUpdate(*this, TEXT("brush"), Start, Dirty.Num(), Points.Num(), Uprooted.Num());
     return Dirty;
 }
 
+TArray<int32> UGHHomeState::FinishRoots(AGHHomeScene& Scene)
+{
+    auto Uprooted = Scene.UnsupportedTrees(PendingRoots);
+    HomeTerrain->RemovedTrees.Append(Uprooted);
+    PendingRoots.Reset();
+    return Uprooted;
+}
+
 bool UGHHomeState::ChopTree(int32 TreeId, TFunctionRef<bool()> Charge)
 {
     const double Start = FPlatformTime::Seconds();
-    if (!GetOwner()->HasAuthority() || !HomeTerrain || !HomeScene.IsValid() || !HomeScene->IsReady() ||
-        TerrainRevision == MAX_int32 || !HomeScene->Trunks.FindRef(TreeId).IsValid() ||
-        HomeTerrain->TreeRemoved(TreeId) || !Charge()) return false;
+    auto* Buildings = EditableStructures();
+    if (!Buildings || TerrainRevision == MAX_int32 || !HomeScene->IsTreeActive(TreeId) ||
+        HomeTerrain->TreeRemoved(TreeId)) return false;
+    TGuardValue<bool> Lock(Buildings->bCommitting, true);
+    if (!Charge()) return false;
     HomeTerrain->RemovedTrees.Add(TreeId);
     ++TerrainRevision;
-    HomeScene->SyncTrees();
+    RecordGroundChange({}, MakeArrayView(&TreeId, 1));
+    HomeScene->RemoveTrees(MakeArrayView(&TreeId, 1));
     HomeScene->RefreshFloors();
-    HomeScene->OnVegetationChanged.Broadcast();
     HomeScene->OnTerrainEdited.Broadcast({}, MakeArrayView(&TreeId, 1));
     LogPlanetUpdate(*this, TEXT("chop"), Start, 0, 0, 1);
     return true;
@@ -158,8 +199,9 @@ bool UGHHomeState::ChopTree(int32 TreeId, TFunctionRef<bool()> Charge)
 
 bool UGHHomeState::ChipRock(AGHFallenRock& Rock, FVector Point, double Radius)
 {
-    if (!GetOwner()->HasAuthority() || !HomeTerrain || !HomeScene.IsValid() || !HomeScene->IsReady() ||
-        TerrainRevision == MAX_int32 || !Rock.HasAuthority() || Point.ContainsNaN()) return false;
+    auto* Buildings = EditableStructures();
+    if (!Buildings || TerrainRevision == MAX_int32 || !Rock.HasAuthority() || Point.ContainsNaN()) return false;
+    TGuardValue<bool> Lock(Buildings->bCommitting, true);
     auto& Actors = HomeScene->Rocks;
     auto& Fallen = HomeTerrain->Fallen;
     const int32 Index = Actors.IndexOfByPredicate([&Rock](const auto& Actor) { return Actor.Get() == &Rock; });
@@ -179,6 +221,7 @@ bool UGHHomeState::ChipRock(AGHFallenRock& Rock, FVector Point, double Radius)
     Fallen.RemoveAt(Index);
     for (const auto& Part : Parts) Fallen.Add(Part);
     ++TerrainRevision;
+    GroundHistory.Record(TerrainRevision, Rock.GetComponentsBoundingBox());
     HomeScene->ReleaseRocks(Spawned);
     Rock.Destroy();
     // 岩块分裂也改变碰撞。没有密度点变化时，仍须发布新的地形修订。
@@ -187,13 +230,10 @@ bool UGHHomeState::ChipRock(AGHFallenRock& Rock, FVector Point, double Radius)
     return true;
 }
 
-bool UGHHomeState::ApplyTerrain(const TMap<FIntVector, float>& Values,
-    const TMap<FIntVector, GH::Inventory::EResource>& Fills, TConstArrayView<int32> RemovedTrees,
-    int32 Base, int32 Revision)
+bool UGHHomeState::CanApplyTerrain(TConstArrayView<int32> RemovedTrees, int32 Base, int32 Revision) const
 {
     if (GetOwner()->HasAuthority() || !HomeTerrain || !HomeScene.IsValid() || !HomeScene->IsReady() ||
         Revision < TerrainRevision || (Base != INDEX_NONE && (Base != TerrainRevision || Revision <= Base))) return false;
-    const double Start = FPlatformTime::Seconds();
     // 地形和树木共用一笔修订。先校验整份有序编号，再修改本地现场。
     int32 Previous = INDEX_NONE;
     for (int32 Id : RemovedTrees)
@@ -202,14 +242,25 @@ bool UGHHomeState::ApplyTerrain(const TMap<FIntVector, float>& Values,
             (Base != INDEX_NONE && HomeTerrain->TreeRemoved(Id))) return false;
         Previous = Id;
     }
+    return true;
+}
+
+bool UGHHomeState::ApplyTerrain(const TMap<FIntVector, float>& Values,
+    const TMap<FIntVector, GH::Inventory::EResource>& Fills, TConstArrayView<int32> RemovedTrees,
+    int32 Base, int32 Revision)
+{
+    if (!CanApplyTerrain(RemovedTrees, Base, Revision)) return false;
+    const double Start = FPlatformTime::Seconds();
     const auto Dirty = Base == INDEX_NONE ? HomeTerrain->ReplaceSnapshot(Values, Fills) : HomeTerrain->ApplyDelta(Values, Fills);
     if (Base == INDEX_NONE) HomeTerrain->RemovedTrees.Reset();
     for (int32 Id : RemovedTrees) HomeTerrain->RemovedTrees.Add(Id);
     HomeScene->RefreshTerrain(Dirty);
-    if (Base == INDEX_NONE || !RemovedTrees.IsEmpty()) HomeScene->SyncTrees();
+    if (!HomeScene->IsReady()) return false;
+    if (Base == INDEX_NONE) HomeScene->SyncTrees();
+    else HomeScene->RemoveTrees(RemovedTrees);
     if (!HomeScene->IsReady()) return false;
     TerrainRevision = Revision;
-    HomeScene->OnVegetationChanged.Broadcast();
+    if (Base == INDEX_NONE) HomeScene->OnTreeSlotsChanged.Broadcast({});
     // 动态刚体走独立的 Actor 通道，可能早于其下方被挖掉的地表到达。
     for (auto* Rock : TActorRange<AGHFallenRock>(GetWorld())) Rock->Reconcile();
     HomeScene->SyncDebris();

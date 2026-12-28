@@ -11,7 +11,7 @@ class UGHWildBrain;
 UENUM()
 enum class EGHWildPhase : uint8 { Roam, Chase, Windup, Recover, Return, Down };
 
-// 每次进入场景分配一组编号。移动由专用服决定，客户端只接收姿态并挂接模型。
+// 编号归属专服会话中的种群槽位。休眠后重新创建实体时保留编号和生命代次。
 UCLASS()
 class GALAXYHAVENGAMEPLAY_API AGHWildBeast final : public AGHBeast
 {
@@ -40,18 +40,20 @@ public:
 private:
     friend class UGHWildlife;
     friend class FGHWildFightTest;
+    friend class FGHWildPopulationTest;
     friend class FGHWildTacticTest;
     friend class FGHSurfacePathTest;
     friend class FGHPackCoordinatorTest;
     friend class FGHArcheryTest;
     virtual void BeginPlay() override;
     virtual void RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged) override;
-    virtual void NotifyDefeat(AGHPlanetCharacter& Killer) override;
+    virtual void NotifyDefeat(AGHPlanetCharacter& Killer, double DefeatTime) override;
     virtual void ApplyRangedReaction(FVector Direction, uint8 Tier) override;
     void ApplyControl(FVector Direction, const FGHMeleeControl& Rules);
-    DECLARE_DELEGATE_TwoParams(FOnCombatEvent, AGHWildBeast&, AGHPlanetCharacter&);
-    FOnCombatEvent DirectHit;
-    FOnCombatEvent Defeated;
+    DECLARE_DELEGATE_TwoParams(FOnDirectHit, AGHWildBeast&, AGHPlanetCharacter&);
+    FOnDirectHit DirectHit;
+    DECLARE_DELEGATE_ThreeParams(FOnDefeated, AGHWildBeast&, AGHPlanetCharacter&, double);
+    FOnDefeated Defeated;
     DECLARE_DELEGATE_OneParam(FOnWindupEnded, AGHWildBeast&);
     FOnWindupEnded WindupEnded;
     // 仅在索敌或换人时传入目标。攻击阶段之间沿用原来锁定的生命。

@@ -2,10 +2,12 @@
 #include "Building/GHBuildBaseline.h"
 #include "Building/GHBuildingDebris.h"
 #include "Building/GHSupportIndex.h"
+#include "Building/GHModuleGround.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Misc/ScopeExit.h"
 #include "Planet/GHHomeScene.h"
+#include "Planet/GHChunkStreaming.h"
 
 using namespace GH::Building;
 
@@ -25,30 +27,62 @@ namespace GH::Building
 
 bool FPiece::CanReuseBody(const FPiece& Previous) const
 {
-    return Previous.Body.IsValid() && Previous.Fixed() && Fixed() && Previous.Id == Id &&
+    return Previous.Active() && Fixed() && Previous.Id == Id &&
         Previous.Kind == Kind && Previous.Rotation == Rotation && Previous.Spec == Spec &&
         Previous.LocalCm == LocalCm && Previous.Twist == Twist && Previous.SubCm == SubCm &&
         Previous.Floor.Equals(Floor) && Previous.Drill == Drill;
 }
 
-bool UGHBuildingState::ResolveSupports(FStructureEdit Edit, TConstArrayView<FImpact> Impacts,
-    const FVector* BlastCenter, TFunctionRef<bool()> CommitCost)
+EPlacement UGHBuildingState::ResolveSupports(FStructureEdit Edit, TConstArrayView<FImpact> Impacts,
+    const FVector* BlastCenter, TFunctionRef<bool()> CommitCost, TSet<FIntVector>* DeferredChunks)
 {
-    if (!GetOwner()->HasAuthority()) return false;
+    if (!GetOwner()->HasAuthority()) return EPlacement::Stale;
     TArray<TArray<int32>> Groups;
-    if (!PrepareStock(HomePieces,Grid(),Edit,LoadRules(*GetWorld()),Groups) ||
-        !Commit({Edit.Pending, Edit.Changed, Groups, nullptr, Impacts, BlastCenter}, CommitCost)) return false;
+    if (!PrepareStock(HomePieces,Grid(),Edit,LoadRules(*GetWorld()),Groups)) return EPlacement::Stale;
+    const auto Status = Commit({Edit.Pending, Edit.Changed, Groups, nullptr, Impacts, BlastCenter}, CommitCost);
+    if (Status != EPlacement::Ready)
+    {
+        // 仅已结算的地基复核要自动重试。保留接触区而不缓存试算结果，重试时按最新接头再求解。
+        if (DeferredChunks)
+        {
+            for (const auto& Members : Groups)
+            for (int32 Slot : Members)
+            {
+                const auto Range = GH::Planet::FChunkBox::FromWorld(Edit.Pending[Slot].WorldBounds(),
+                    GH::Planet::ContactMarginCm);
+                if (Range) Range->Visit([&](FIntVector Key) { DeferredChunks->Add(Key); });
+            }
+        }
+        return Status;
+    }
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven support rev=%d changes=%d groups=%d"),
         BuildRevision, Edit.Changed.Num(), Groups.Num());
-    return true;
+    return EPlacement::Ready;
 }
 
-bool UGHBuildingState::Commit(const FBuildingCommit& Edit, TFunctionRef<bool()> Charge)
+EPlacement UGHBuildingState::Commit(const FBuildingCommit& Edit, TFunctionRef<bool()> Charge)
 {
     auto* Scene = ActiveScene();
     if (!GetOwner()->HasAuthority() || !Scene || !Scene->IsReady() || bCommitting ||
-        BuildRevision == MAX_int32 || Edit.Indices.IsEmpty() || Edit.Indices.Num() != Edit.Parts.Num()) return false;
+        BuildRevision == MAX_int32 || Edit.Indices.IsEmpty() || Edit.Indices.Num() != Edit.Parts.Num()) return EPlacement::Stale;
     TGuardValue<bool> Lock(bCommitting, true);
+    // 支撑求解可越过视距。移交前先保留整批脱落件的接触区，不能只检查组根。
+    // 二次分裂沿用原动态组已保留的现场，不能再用脱落前的固定坐标。
+    if (!Edit.Source)
+    {
+        bool bReady = true;
+        for (const auto& Members : Edit.Groups)
+            for (int32 Slot : Members)
+                if (!Scene->EnsureArea(Edit.Parts[Slot].WorldBounds(), GH::Planet::ContactMarginCm)) bReady = false;
+        if (!bReady)
+        {
+            // 一次性冲击留到接触区就绪再按原编号和碰撞体核对。绞车的持续拉力由下帧重算。
+            for (const auto& Hit : Edit.Impacts)
+                if (!Hit.Impulse.IsZero()) Scene->Impacts.Retain(Hit);
+            Scene->bStepStructures |= Scene->Impacts.Num() > 0;
+            return EPlacement::Pending;
+        }
+    }
 #if WITH_DEV_AUTOMATION_TESTS
     Baseline::FStage CommitTime(&Baseline::FSample::Commit);
 #endif
@@ -68,10 +102,10 @@ bool UGHBuildingState::Commit(const FBuildingCommit& Edit, TFunctionRef<bool()> 
     for (const auto& Members : Edit.Groups)
     {
 #if WITH_DEV_AUTOMATION_TESTS
-        if (bFailDebrisSpawn) return false;
+        if (bFailDebrisSpawn) return EPlacement::Stale;
 #endif
         auto* Group = GetWorld()->SpawnActor<AGHBuildingDebris>();
-        if (!Group) return false;
+        if (!Group) return EPlacement::Stale;
         Spawned.Add(Group);
         const auto& Root = Edit.Parts[Members[0]];
         Group->Prepare(Root, Members.Num(), Edit.Source ? Edit.Source->FromFire() : bAdvancingBurns);
@@ -86,21 +120,21 @@ bool UGHBuildingState::Commit(const FBuildingCommit& Edit, TFunctionRef<bool()> 
         const int32 I = Edit.Indices[Slot];
         auto& Part = Edit.Parts[Slot];
         Part.Body.Reset();
-        if (!Part.Fixed()) continue;
+        if (!Part.Fixed() || !Scene->WantsCollision(Part.WorldBounds())) continue;
         if (HomePieces.IsValidIndex(I) && Part.CanReuseBody(HomePieces[I]))
         {
             Part.Body = HomePieces[I].Body;
             continue;
         }
 #if WITH_DEV_AUTOMATION_TESTS
-        if (Scene->FailBlueprintPart >= 0 && I - HomePieces.Num() == Scene->FailBlueprintPart) return false;
+        if (Scene->FailBlueprintPart >= 0 && I - HomePieces.Num() == Scene->FailBlueprintPart) return EPlacement::Stale;
 #endif
         auto* Box = Scene->MakeStockBody(Part);
-        if (!Box) return false;
+        if (!Box) return EPlacement::Stale;
         Staged.Add(Box);
         Part.Body = Box;
     }
-    if (!Charge()) return false;
+    if (!Charge()) return EPlacement::Stale;
     bCommitted = true;
 
     // 钻削保留原刚体，清理或二次断裂才移交整组。
@@ -108,9 +142,10 @@ bool UGHBuildingState::Commit(const FBuildingCommit& Edit, TFunctionRef<bool()> 
     if (Edit.Source && (!Spawned.IsEmpty() || Edit.Parts[0].bRemoved))
     {
         auto* Body = CastChecked<UPrimitiveComponent>(Edit.Source->GetRootComponent());
-        Center = Body->GetCenterOfMass();
-        Velocity = Body->GetPhysicsLinearVelocity();
-        Spin = Body->GetPhysicsAngularVelocityInRadians();
+        const auto Motion = Edit.Source->Motion.Read(*Body);
+        Center = Motion.Center;
+        Velocity = Motion.Linear;
+        Spin = Motion.Angular;
         Edit.Source->Destroy();
     }
     for (int32 Slot = 0; Slot < Edit.Indices.Num(); ++Slot)
@@ -138,24 +173,25 @@ bool UGHBuildingState::Commit(const FBuildingCommit& Edit, TFunctionRef<bool()> 
     // 挂点必须在本次提交内复核，不能等下一帧补墙后再判定原材料是否还在。
     OnPartsChanged.Broadcast(HomePieces, Edit.Indices);
     OnRevisionPublished.Broadcast();
-    return true;
+    return EPlacement::Ready;
 }
 
-bool UGHBuildingState::Dismantle(const FPiece& Target, TFunctionRef<bool()> CommitCost)
+EPlacement UGHBuildingState::Dismantle(const FPiece& Target, TFunctionRef<bool()> CommitCost)
 {
-    if (!GetOwner()->HasAuthority() || Target.bRemoved) return false;
+    auto* Scene = ActiveScene();
+    if (!GetOwner()->HasAuthority() || !Scene || !FootingsReady() || Target.bRemoved) return EPlacement::Stale;
     if (!Target.GroupId)
     {
-        if (!Target.Body.IsValid()) return false;
+        if (!Module::EnsurePart(Scene, Target)) return EPlacement::Pending;
+        if (!Target.Active()) return EPlacement::Stale;
         const int32 Index = Target.Body->PieceIndex;
-        if (!HomePieces.IsValidIndex(Index) || HomePieces[Index].Id != Target.Id) return false;
+        if (!HomePieces.IsValidIndex(Index) || HomePieces[Index].Id != Target.Id) return EPlacement::Stale;
         return CommitConstruction({.Retired = MakeArrayView(&Index, 1)}, CommitCost);
     }
-    auto* Scene = ActiveScene();
-    auto* Group = Scene ? Scene->FindDebris(Target.GroupId) : nullptr;
-    if (!Group || !Group->IsActiveGroup()) return false;
+    auto* Group = Scene->FindDebris(Target.GroupId);
+    if (!Group || !Group->IsActiveGroup()) return EPlacement::Stale;
     const auto Changed = DebrisIndices.FindRef(Target.GroupId);
-    if (Changed.Num() != Group->GetMembers().Num()) return false;
+    if (Changed.Num() != Group->GetMembers().Num()) return EPlacement::Stale;
     TArray<FPiece> Parts;
     Parts.Reserve(Changed.Num());
     for (int32 I : Changed)
@@ -194,8 +230,8 @@ bool UGHBuildingState::CutDebris(AGHBuildingDebris& Group, int32 TargetPiece, FV
     if (!Next.CutLocal(CutPoint, Radius)) return false;
     if (!Next.BoxCount() && !Members.ContainsByPredicate([&](int32 I)
         { return I != Index && HomePieces[I].BoxCount(); }))
-        return Dismantle(HomePieces[Index]);
-    return Commit({MakeArrayView(&Next, 1), MakeArrayView(&Index, 1), {}, &Group});
+        return Dismantle(HomePieces[Index]) == EPlacement::Ready;
+    return Commit({MakeArrayView(&Next, 1), MakeArrayView(&Index, 1), {}, &Group}) == EPlacement::Ready;
 }
 
 bool UGHBuildingState::SplitDebris(AGHBuildingDebris& Source, double Speed, FVector LocalPoint)
@@ -221,7 +257,7 @@ bool UGHBuildingState::SplitDebris(AGHBuildingDebris& Source, double Speed, FVec
     }
     TArray<TArray<int32>> Groups;
     if (!PlanDebrisSplit(Parts, TargetId, Speed, GH::Debug::Read(GetWorld(), EGHParam::ImpactSpeed), Groups) ||
-        !Commit({Parts, Changed, Groups, &Source})) return false;
+        Commit({Parts, Changed, Groups, &Source}) != EPlacement::Ready) return false;
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven debris split group=%d target=%d speed=%.1f members=%d groups=%d"),
         Id, TargetId, Speed, Changed.Num(), Groups.Num());
     return true;

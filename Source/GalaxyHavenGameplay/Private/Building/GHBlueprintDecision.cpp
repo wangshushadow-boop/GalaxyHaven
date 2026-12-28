@@ -135,32 +135,29 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     CapturePlacementVersions(R,*State,*GetWorld());
     const auto& Parts = State->Structures().Pieces();
     const auto Area = Pawn->Construction().GetBuildArea();
+    Current.Area = &Area;
     if (Refit.Ids.Num())
     {
         if (Refit.Revision!=R.Revision || Refit.Terrain!=R.TerrainRevision) return EPlacement::Stale;
         R.Aim=FVector::UpVector;
         R.TargetId=Refit.Base;
-        const auto PlacementResult = Blueprint::PlanRefit(*GetWorld(),Parts,Current,Refit.Ids,Refit.Base,
-            Refit.Revision,Bag->GetSnapshot().Stock,Out);
-        if (PlacementResult!=EPlacement::Ready) return PlacementResult;
-        // 现场改组会撤下或移动已有构件，源件及改动后的构件都必须在施工区内。
-        const auto TooFar = [&](const FPiece& P)
-        {
-            return !Area.Contains(P.Pose().GetLocation());
-        };
+        // 先检查原位改组的来源。移动后的范围与普通组合一起在展开时检查。
+        auto* Scene = State->Home().Scene();
         for (int32 Id : Refit.Ids)
         {
             const int32 I = Algo::BinarySearchBy(Parts,Id,&FPiece::Id);
             if (I == INDEX_NONE) return EPlacement::Stale;
-            if (TooFar(Parts[I])) return EPlacement::TooFar;
+            if (!Area.Contains(Parts[I].Pose().GetLocation())) return EPlacement::TooFar;
+            if (!Module::EnsurePart(Scene,Parts[I])) return EPlacement::Pending;
         }
-        if (Out.Added.ContainsByPredicate(TooFar) || Out.Updated.ContainsByPredicate(TooFar))
-            return EPlacement::TooFar;
+        const auto PlacementResult = Blueprint::PlanRefit(*GetWorld(),Parts,Current,Refit.Ids,Refit.Base,
+            Refit.Revision,Bag->GetSnapshot().Stock,Out);
+        if (PlacementResult!=EPlacement::Ready) return PlacementResult;
         return Out.Cost.HasCharge() ? Construction::PaymentStatus(Bag->PrepareConstruction(Out.Cost,Payment)) : EPlacement::Ready;
     }
 
     FHitResult Hit;
-    // 每组只检查放置接点。展开后的零件由 PlanBlueprint 检查碰撞和支撑。
+    // 接点由射线校验，展开后的构件由 PlanBlueprint 检查范围、碰撞和支撑。
     const auto Ray = Pawn->Construction().TracePlacement(Eye,Aim,Hit,bFreeAlign);
     if (Ray!=EPlacement::Ready && (!Hit.bBlockingHit || PC->HasAuthority())) return Ray;
     R.Eye=Eye;
@@ -238,9 +235,9 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         else Seat.Floor.SetLocation(Anchor.Floor.TransformPosition(Offset));
         PlacementResult=PlanBlueprint(*GetWorld(),Parts,Current,Seat,Unit,State->Structures().Grid(),
             Out.Added.IsEmpty() ? nullptr : &Accepted);
-        if (PlacementResult==EPlacement::Overload)
+        if (PlacementResult==EPlacement::Overload || PlacementResult==EPlacement::Pending)
         {
-            // 超载拒绝本次拖放，不能只提交前面已报价的组合。
+            // 超载或现场未就绪时拒绝本次拖放，不能只提交前面已报价的组合。
             auto Snap = MoveTemp(Out.Snap);
             Out = {};
             Out.Snap = MoveTemp(Snap);
@@ -304,7 +301,7 @@ EPlacement UGHBlueprintComponent::Decide(const FGHBuildRequest& Request,int32& P
         return EPlacement::Stale;
     Actual.Hit=Request.Hit;
     Actual.ExpectedFloor=Request.ExpectedFloor;
-    if (!FGHBuildRequest::StaticStruct()->CompareScriptStruct(&Actual,&Request,0)) return EPlacement::Stale;
+    if (!Request.MatchesIntent(MoveTemp(Actual))) return EPlacement::Stale;
     // 改建预演已核对返料空间。普通组合只做过逐组择料，在此结算实际接受的整批。
     if (Refit.Ids.IsEmpty() && Plan.Cost.HasCharge())
     {
@@ -313,5 +310,5 @@ EPlacement UGHBlueprintComponent::Decide(const FGHBuildRequest& Request,int32& P
     }
     auto* PC = Cast<APlayerController>(GetOwner());
     auto* Pawn = PC ? Cast<AGHPlanetCharacter>(PC->GetPawn()) : nullptr;
-    return Pawn ? Pawn->Construction().CommitPlacement(Actual,Plan,MoveTemp(Payment),PieceId) : EPlacement::Stale;
+    return Pawn ? Pawn->Construction().CommitPlacement(Request,Plan,MoveTemp(Payment),PieceId) : EPlacement::Stale;
 }

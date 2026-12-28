@@ -12,16 +12,21 @@ namespace GH::Building
 {
     bool FImpactQueue::Enqueue(const FPiece& Part, int32 Index, FVector Impulse, double SpeedLimit)
     {
-        if (Part.Kind != EPart::Module || !Part.Fixed() || !Part.Body.IsValid() || !FMath::IsFinite(SpeedLimit) ||
+        if (Part.Kind != EPart::Module || !Part.Active() || !FMath::IsFinite(SpeedLimit) ||
             SpeedLimit <= 0 || !FMath::IsFinite(Impulse.SizeSquared()) ||
             Impulse.Size() < Part.MassKg() * SpeedLimit) return false;
-        if (auto* Old = Targets.Find(Part.Id))
-        {
-            if (Old->Body == Part.Body && Old->Impulse.SizeSquared() >= Impulse.SizeSquared()) return true;
-        }
-        else Order.Enqueue(Part.Id);
-        Targets.Add(Part.Id, FImpact{Index, Part.Id, Part.Body, Impulse});
+        Retain({Index, Part.Id, Part.Body, Impulse});
         return true;
+    }
+
+    void FImpactQueue::Retain(const FImpact& Hit)
+    {
+        if (auto* Old = Targets.Find(Hit.Id))
+        {
+            if (Old->Body == Hit.Body && Old->Impulse.SizeSquared() >= Hit.Impulse.SizeSquared()) return;
+        }
+        else Order.Enqueue(Hit.Id);
+        Targets.Add(Hit.Id, Hit);
     }
 
     void FImpactQueue::Take(int32 Budget, TArray<FImpact>& Out)
@@ -124,17 +129,9 @@ namespace GH::Building
     }
 }
 
-AGHHomeScene::AGHHomeScene()
+void AGHHomeScene::StepStructures(float DeltaSeconds)
 {
-    PrimaryActorTick.bCanEverTick = true;
-    PrimaryActorTick.bStartWithTickEnabled = false;
-    PrimaryActorTick.TickGroup = TG_PrePhysics;
-}
-
-void AGHHomeScene::Tick(float DeltaSeconds)
-{
-    Super::Tick(DeltaSeconds);
-    if (!State.IsValid() || !State->HasAuthority() || !IsReady()) return;
+    if (!State.IsValid() || !State->HasAuthority()) return;
     // 按目标限额，不按碰撞盒计数。剩余目标保留原顺序，下一步再用最新结构复核。
     auto& Structures = State->Structures();
     Structures.AdvanceBurns();
@@ -143,10 +140,9 @@ void AGHHomeScene::Tick(float DeltaSeconds)
     Impacts.Take(Budget, Batch);
     // 已换盒的旧撞击不占用本步绞盘的断边预算。
     Batch.RemoveAll([&](const auto& Hit) { return !GH::Building::CurrentHit(Structures.Pieces(), Hit); });
-    bool bTethered = false;
+    bStepStructures = Impacts.Num() != 0;
     for (const auto& Pair : PreviousPawns)
-        if (auto* Player = Pair.Key.Get()) bTethered |= Player->WinchTool().Step(*State.Get(), DeltaSeconds, Budget, Batch);
-    if (!Impacts.Num() && !bTethered) SetActorTickEnabled(false);
+        if (auto* Player = Pair.Key.Get()) bStepStructures |= Player->WinchTool().Step(*State.Get(), DeltaSeconds, Budget, Batch);
     if (Batch.IsEmpty()) return;
     if (const int32 Targets = Structures.ApplyImpacts(Batch))
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven impact step targets=%d pending=%d rev=%d"),
@@ -160,5 +156,5 @@ int32 UGHBuildingState::ApplyImpacts(TArray<GH::Building::FImpact>& Batch)
     // 结构连带脱落不能让已换盒的目标再次收到旧冲量。
     Batch.RemoveAll([&](const auto& Hit) { return !Edit.Changed.Contains(Hit.Index); });
     const int32 Targets = Edit.Changed.Num();
-    return ResolveSupports(MoveTemp(Edit), Batch) ? Targets : 0;
+    return ResolveSupports(MoveTemp(Edit), Batch) == GH::Building::EPlacement::Ready ? Targets : 0;
 }

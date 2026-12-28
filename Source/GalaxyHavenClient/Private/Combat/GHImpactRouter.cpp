@@ -6,40 +6,36 @@
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Settings/GHPlayerSettings.h"
-#include "Framework/Application/SlateApplication.h"
 #include "GameFramework/GameStateBase.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Combat/GHRangedComponent.h"
-#include "SceneView.h"
-#include "SceneViewExtension.h"
 
-// 修改最终渲染视图，不写入相机 Actor、控制器或移动/瞄准使用的朝向。
-static double PlayerShake(const UWorld* World)
+void UGHImpactRouter::Blade(AGHPlanetCharacter& Pawn, const FGHActionView& View, FVector Base, FVector Tip)
 {
-    const auto* Options = UGHPlayerSettings::For(World);
-    return Options ? Options->Get(GH::Options::EId::Shake) : GH::Debug::Read(World,EGHParam::ShakeScale);
-}
-
-class FGHImpactCamera final : public FWorldSceneViewExtension
-{
-public:
-    FGHImpactCamera(const FAutoRegister& AutoReg, UWorld* World) : FWorldSceneViewExtension(AutoReg,World) {}
-    bool bEnabled = false;
-    double Start = 0, Duration = 0, Degrees = 0, Side = 0, Scale = 1;
-    virtual void SetupView(FSceneViewFamily&, FSceneView& View) override
+    const double Now = GetWorld()->GetTimeSeconds();
+    if (View.Frame.Motion == EGHMotion::Charge)
     {
-        if (!bEnabled || Duration <= 0 || !View.bIsGameView || View.bIsSceneCapture ||
-            View.bIsReflectionCapture || View.bIsPlanarReflection || !GetWorld() ||
-            !FSlateApplication::IsInitialized() || !FSlateApplication::Get().IsActive()) return;
-        const double T = (GetWorld()->GetTimeSeconds() - Start)/Duration;
-        if (T < 0 || T >= 1.) return;
-        const double Amount = Scale * PlayerShake(GetWorld()) * Degrees *
-            FMath::Square(1.-T) * FMath::Cos(UE_TWO_PI*T);
-        if (FMath::IsNearlyZero(Amount)) return;
-        View.ViewRotation = (View.ViewRotation.Quaternion()*FRotator(Amount,Side*.55*Amount,0.).Quaternion()).Rotator();
-        View.UpdateViewMatrix();
+        // 一次按压只保留一条随剑身移动的闪光，不把它计入挥砍轨迹和接触检测。
+        if (auto* Light = Blades.FindByPredicate([&](const FBlade& B) {
+            return B.Pawn.Get()==&Pawn && B.Life==View.Life && B.ChargePress==View.Frame.PressId;
+        }))
+        {
+            Light->Base = Base;
+            Light->Tip = Tip;
+            return;
+        }
+        const double Start = Now - .001*(View.HeldMs-View.Frame.Timing.FullMs);
+        Blades.Add(FBlade{&Pawn,View.Life,View.Frame.Instance,Start,.001*ChargeFlashMs,Base,Tip,
+            false,false,View.Frame.PressId});
+        return;
     }
-};
+    if (GH::Debug::Enabled()) TraceContact(Pawn,View,Base,Tip);
+    const double Duration = .001*Value(EGHParam::TrailMs);
+    if (Duration<=0) return;
+    if (Blades.Num()>=64) Blades.RemoveAt(0,1,EAllowShrinking::No);
+    Blades.Add(FBlade{&Pawn,View.Life,View.Frame.Instance,Now,Duration,Base,Tip,
+        View.Frame.Motion==EGHMotion::Heavy,View.Frame.Combo==GH::Melee::SwordSteps});
+}
 
 void UGHImpactRouter::Initialize(FSubsystemCollectionBase& Collection)
 {
@@ -53,7 +49,7 @@ void UGHImpactRouter::Deinitialize()
     UGHActions::Impact.RemoveAll(this);
     UGHRangedComponent::SurfaceHit.RemoveAll(this);
     ClearMarks();
-    Camera.Reset();
+    OnImpactShake.Clear();
     Sources.Reset();
     Cues.Reset();
     Blades.Reset();
@@ -88,19 +84,9 @@ float UGHImpactRouter::ComfortScale() const
 FText UGHImpactRouter::CycleComfort()
 {
     Comfort = (Comfort+1)%3;
-    if (Camera) Camera->Scale = ComfortScale();
     if (Comfort == 1) return INVTEXT("战斗镜震与闪光已减弱");
     if (Comfort == 2) return INVTEXT("战斗镜震与闪光已关闭");
     return INVTEXT("战斗镜震与闪光已恢复");
-}
-
-void UGHImpactRouter::AllowCamera(bool bAllow)
-{
-    if (!Camera && bAllow)
-        Camera = FSceneViewExtensions::NewExtension<FGHImpactCamera>(GetWorld());
-    if (!Camera) return;
-    Camera->bEnabled = bAllow;
-    if (!bAllow) Camera->Duration = 0;
 }
 
 FString UGHImpactRouter::Summary() const
@@ -133,7 +119,7 @@ float UGHImpactRouter::ClosestGap(const FSample& Sample, int32& Offset) const
     float Closest = MAX_flt;
     for (const auto& C : Contacts)
     {
-        if (!Matches(Sample,C)) continue;
+        if (!Sample.Matches(C)) continue;
         const auto Near = FMath::ClosestPointOnSegment(Sample.Center,C.Start,C.End);
         const float Gap = float(FVector::Distance(Near,Sample.Center))-Sample.Radius;
         if (Gap<Closest)
@@ -193,11 +179,6 @@ void UGHImpactRouter::TraceContact(AGHPlanetCharacter& Pawn, const FGHActionView
     if (!View.Frame.OriginPress || View.Frame.BeginMs<=0) return;
     if (Contacts.Num()==256) Contacts.RemoveAt(0,1,EAllowShrinking::No);
     Contacts.Add(FContact{&Pawn,View.Life,View.Frame.OriginPress,int32(View.AgeMs)-View.Frame.BeginMs,Start,End});
-}
-
-bool UGHImpactRouter::Matches(const FSample& Sample, const FContact& Contact) const
-{
-    return Sample.Pawn==Contact.Pawn && Sample.Life==Contact.Life && Sample.Press==Contact.Press;
 }
 
 // 两个 64 位滑动掩码。允许 128 条内的乱序，窗口之外的旧包不重放。
@@ -302,7 +283,6 @@ void UGHImpactRouter::Tick(float DeltaTime)
         return B.ChargePress ? Frame.PressId!=B.ChargePress || Frame.Motion!=EGHMotion::Charge :
             Frame.Instance!=B.Instance;
     });
-    if (Camera && Camera->Duration > 0 && PlayerShake(GetWorld())==0) Camera->Duration = 0;
     if (!Voices.IsEmpty()) UpdateVoices();
 }
 
@@ -403,14 +383,15 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
         Sound(bGuard ? (E.Outcome==O::GuardBroken ? EAudio::Break : EAudio::Block) :
             bRangedHit ? EAudio::Ranged : E.bSword ? EAudio::Slice : EAudio::Punch,Point,Grade,bLocal);
     }
-    if (bLocal && bFresh && Camera && Camera->bEnabled && ComfortScale()>0 && PlayerShake(GetWorld())>0)
+    if (bLocal && bFresh && OnImpactShake.IsBound())
     {
-        Camera->Start = Now;
-        Camera->Degrees = Value(Grade==2 ? P::StrongShakeDeg : Grade==1 ? P::MidShakeDeg : P::WeakShakeDeg);
-        Camera->Duration = Value(Grade==2 ? P::StrongShakeMs : Grade==1 ? P::MidShakeMs : P::WeakShakeMs)*.001;
-        Camera->Side = FMath::Clamp(FVector::DotProduct(Pawn.GetActorRightVector(),E.Normal) +
+        FGHImpactShake Shake;
+        Shake.Degrees = Value(Grade==2 ? P::StrongShakeDeg : Grade==1 ? P::MidShakeDeg : P::WeakShakeDeg);
+        Shake.Duration = Value(Grade==2 ? P::StrongShakeMs : Grade==1 ? P::MidShakeMs : P::WeakShakeMs)*.001;
+        Shake.Side = FMath::Clamp(FVector::DotProduct(Pawn.GetActorRightVector(),E.Normal) +
             (E.Combo==2 ? -.5 : .5),-1.,1.);
-        if (Camera->Duration>0 && Camera->Degrees>0)
+        OnImpactShake.Broadcast(Pawn, Shake);
+        if (Shake.bPlayed)
         {
             ++Counts.Shakes;
             if (!bIncoming) ++Counts.AttackShakes;

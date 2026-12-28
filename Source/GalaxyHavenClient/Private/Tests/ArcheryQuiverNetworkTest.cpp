@@ -128,10 +128,10 @@ namespace GH::QuiverTests
                     const auto& Root = View->GetCachedGeometry();
                     const FVector2D Center = Geo.LocalToAbsolute(Geo.GetLocalSize()*.5f);
                     const FVector2D UV = FVector2D(Root.AbsoluteToLocal(Center))/FVector2D(Root.GetLocalSize());
-                    if (!PointerLeft({.42,.45},true) || !Ranged.DrawingBow() || !PointerLeft(UV,false) ||
+                    if (!PointerAt({.42,.45},true) || !Ranged.DrawingBow() || !PointerAt(UV,false) ||
                         Ranged.DrawingBow() || Ranged.BowCooldown()>0. || View->HasMouseCapture())
                         return Fail(TEXT("拖到营地按钮松手未取消拉弓"));
-                    if (!PointerLeft({.42,.45},true) || !Ranged.DrawingBow() || View->IsMouseLook())
+                    if (!PointerAt({.42,.45},true) || !Ranged.DrawingBow() || View->IsMouseLook())
                         return Fail(TEXT("自由光标开弓失败"));
                     Step = EStep::Shoot;
                     Wait = Now+.3;
@@ -139,7 +139,7 @@ namespace GH::QuiverTests
                 }
                 case EStep::Shoot:
                     if (Ranged.BowDrawWait() > 0.) return false;
-                    if (!PointerLeft({.58,.45},false) || Ranged.DrawingBow() || SlateTests::PlanetView()->HasMouseCapture() ||
+                    if (!PointerAt({.58,.45},false) || Ranged.DrawingBow() || SlateTests::PlanetView()->HasMouseCapture() ||
                         !SlateTests::ClickButton("ResumeLook")) return Fail(TEXT("自由光标松弦或恢复环视失败"));
                     Step = EStep::Empty;
                     Wait = Now+1.;

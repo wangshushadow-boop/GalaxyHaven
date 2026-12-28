@@ -4,11 +4,20 @@
 #include "Debug/GHDebug.h"
 #include "Engine/HitResult.h"
 #include "Engine/World.h"
+#include "Misc/Crc.h"
 #include <gametools/terrain/field.hpp>
+#include <gametools/voxel/chunk.hpp>
 #include <gametools/voxel/components.hpp>
 
 namespace GH::Planet
 {
+    FBox FFallenRock::WorldBounds(const FTransform& Transform) const
+    {
+        FBox Local(ForceInit);
+        for (const auto& Cell : Cells) Local += FVector(Cell - Origin) * 100.;
+        return Local.ExpandBy(50.).TransformBy(Transform);
+    }
+
     bool FFallenRock::PlanChip(FVector LocalPoint, double Radius, TArray<TSharedRef<FFallenRock>>& Parts) const
     {
         if (LocalPoint.ContainsNaN() || !FMath::IsFinite(Radius) || Radius <= 0.) return false;
@@ -51,14 +60,14 @@ namespace GH::Planet
         return true;
     }
 
-    FBox FHomeTerrain::ChunkBounds(FVector Center, FIntVector Key)
+    FBox FHomeTerrain::ChunkBounds(FVector Center, FChunkKey Key)
     {
         constexpr double Size = ChunkSize * 100.;
         const FVector Min = Center + FVector(Key)*Size;
         return FBox(Min,Min+FVector(Size));
     }
 
-    bool FHomeTerrain::IntersectsChunk(FVector Center, FIntVector Key, const FBox& WorldBounds)
+    bool FHomeTerrain::IntersectsChunk(FVector Center, FChunkKey Key, const FBox& WorldBounds)
     {
         if (!WorldBounds.IsValid || WorldBounds.ContainsNaN() || Center.ContainsNaN() ||
             WorldBounds.GetSize().GetMin() < 0.) return false;
@@ -168,45 +177,51 @@ namespace GH::Planet
         return CommitBrush(PlanBrush(Brush, Point, Direction, MAX_int32), Changed ? *Changed : Local);
     }
 
-    TArray<FIntVector> FHomeTerrain::CommitBrush(const FBrushPlan& Plan, TSet<FIntVector>& Points,
-        TFunctionRef<bool(int32)> Prepare)
+    TArray<FChunkKey> FHomeTerrain::CommitBrush(const FBrushPlan& Plan, TSet<FIntVector>& Points,
+        TFunctionRef<bool(const FChunkEdit&)> Prepare)
     {
         Points.Reset();
         if (Plan.Samples.IsEmpty()) return {};
         auto Parts = PlanCollapse(Plan);
-        if (!Prepare(Parts.Num())) return {};
-        for (const auto& [Key, Value] : Plan.Samples)
+        FChunkEdit Edit;
+        Edit.Samples = Plan.Samples;
+        // 断裂可以超出笔刷范围。脱落格点最后覆盖，构网和提交共用这份结果。
+        for (const auto& Part : Parts)
+        {
+            Edit.RockBoundsCm.Add(Part->WorldBounds(FTransform(HomeCenter + FVector(Part->Origin) * 100.)));
+            for (const auto& Cell : Part->Cells) Edit.Samples.Add(Cell, .5f);
+        }
+        Edit.Keys = AffectedChunks(Edit.Samples);
+        if (!Prepare(Edit)) return {};
+
+        for (const auto& [Key, Value] : Edit.Samples)
         {
             Changes.Add(Key, Value);
+            EditedRadiusM = FMath::Max(EditedRadiusM, FVector(Key).Size());
             Points.Add(Key);
         }
         for (const auto& P : Plan.Cut) Placed.Remove(P);
         Placed.Append(Plan.Filled);
-
-        // 断裂可能影响笔刷范围之外的采样，必须随本次施工一起同步。
         for (const auto& Part : Parts)
-        for (const auto& Cell : Part->Cells)
-        {
-            Changes.Add(Cell, .5f);
-            Placed.Remove(Cell);
-            Points.Add(Cell);
-        }
+            for (const auto& Cell : Part->Cells) Placed.Remove(Cell);
         Fallen.Append(MoveTemp(Parts));
-        return MarkChunks(Points);
+        EditedChunks.Append(Edit.Keys);
+        return MoveTemp(Edit.Keys);
     }
 
     TArray<FIntVector> FHomeTerrain::ApplyDelta(const TMap<FIntVector, float>& Samples,
         const TMap<FIntVector, Inventory::EResource>& Fills)
     {
-        TSet<FIntVector> Points;
         for (const auto& [Key, Value] : Samples)
         {
             Changes.Add(Key, Value);
+            EditedRadiusM = FMath::Max(EditedRadiusM, FVector(Key).Size());
             if (const auto* Item = Fills.Find(Key)) Placed.Add(Key, *Item);
             else Placed.Remove(Key);
-            Points.Add(Key);
         }
-        return MarkChunks(Points);
+        auto Dirty = AffectedChunks(Samples);
+        EditedChunks.Append(Dirty);
+        return Dirty;
     }
 
     TArray<FIntVector> FHomeTerrain::ReplaceSnapshot(const TMap<FIntVector, float>& Samples,
@@ -220,26 +235,43 @@ namespace GH::Planet
         return SortedChunks(Dirty);
     }
 
-    TArray<FIntVector> FHomeTerrain::MarkChunks(const TSet<FIntVector>& Points)
+    static void VisitSampleChunks(FIntVector P, TFunctionRef<void(FChunkKey)> Visit)
+    {
+        const auto Range = gametools::voxel::chunks_for_sample({P.X, P.Y, P.Z},
+            FHomeTerrain::ChunkSize, FHomeTerrain::ChunkHalo);
+        check(Range.has_value());
+        for (int32 Z = int32(Range->min[2]); Z <= Range->max[2]; ++Z)
+        for (int32 Y = int32(Range->min[1]); Y <= Range->max[1]; ++Y)
+        for (int32 X = int32(Range->min[0]); X <= Range->max[0]; ++X)
+            Visit(FChunkKey(X, Y, Z));
+    }
+
+    uint32 FHomeTerrain::RegionEditsCRC(const TSet<FChunkKey>& Keys, uint32 CRC) const
+    {
+        // 已安装网格已覆盖密度变化。额外核对区域内（含共享边界）的回填格点和材料。
+        TSet<FIntVector> Points;
+        for (const auto& Pair : Placed)
+        {
+            VisitSampleChunks(Pair.Key, [&](FChunkKey Key)
+            {
+                if (Keys.Contains(Key)) Points.Add(Pair.Key);
+            });
+        }
+        for (const auto& P : SortedChunks(Points))
+        {
+            const auto Material = Placed.FindChecked(P);
+            CRC = FCrc::MemCrc32(&P, sizeof(P), CRC);
+            CRC = FCrc::MemCrc32(&Material, sizeof(Material), CRC);
+        }
+        return CRC;
+    }
+
+    TArray<FChunkKey> FHomeTerrain::AffectedChunks(const TMap<FIntVector, float>& Samples)
     {
         // 一批增量可能横跨星球。只更新采样点邻域，包含共享边界和法线差分所需的一格。
-        const auto Chunk = [](FIntVector P)
-        {
-            return FIntVector(FMath::FloorToInt(double(P.X) / ChunkSize),
-                FMath::FloorToInt(double(P.Y) / ChunkSize), FMath::FloorToInt(double(P.Z) / ChunkSize));
-        };
-        TSet<FIntVector> Dirty;
-        for (const auto& Point : Points)
-        {
-            EditedRadiusM = FMath::Max(EditedRadiusM, FVector(Point).Size());
-            const auto First = Chunk(Point - FIntVector(2));
-            const auto Last = Chunk(Point + FIntVector(1));
-            for (int32 Z = First.Z; Z <= Last.Z; ++Z)
-            for (int32 Y = First.Y; Y <= Last.Y; ++Y)
-            for (int32 X = First.X; X <= Last.X; ++X)
-                Dirty.Add(FIntVector(X,Y,Z));
-        }
-        EditedChunks.Append(Dirty);
+        TSet<FChunkKey> Dirty;
+        for (const auto& Pair : Samples)
+            VisitSampleChunks(Pair.Key, [&](FChunkKey Key) { Dirty.Add(Key); });
         return SortedChunks(Dirty);
     }
 }

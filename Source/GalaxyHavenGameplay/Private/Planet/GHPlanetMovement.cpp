@@ -2,7 +2,9 @@
 #include "Settings/GHRuleDefaults.h"
 #include "Planet/GHHomeScene.h"
 #include "Building/GHHomeBuilding.h"
+#include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/PlayerState.h"
 
@@ -330,12 +332,61 @@ void UGHPlanetMovement::SetBase(FMovementBaseInterfaceData* Base, FName Bone, bo
     Super::SetBase(Base, Bone, bNotifyActor);
 }
 
+bool UGHPlanetMovement::EnsureSweep(FVector From, FVector To, double ExtraCm) const
+{
+    // 模拟代理只跟随复制，不用远端角色的位置扩大本机加载范围。
+    if (!CharacterOwner || CharacterOwner->GetLocalRole() == ROLE_SimulatedProxy || !GetWorld()) return true;
+    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (!State) return true;
+    auto* Scene = State->Home().Scene();
+    // 即使本步从蹲姿站起也要容纳完整胶囊和向下探测台阶的距离。
+    const double Height = GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    return Scene && Scene->EnsureMovement(From, To, Height + MaxStepHeight + MAX_FLOOR_DIST + ExtraCm);
+}
+
+bool UGHPlanetMovement::MoveUpdatedComponentImpl(const FVector& Delta, const FQuat& NewRotation,
+    bool bSweep, FHitResult* OutHit, ETeleportType Teleport)
+{
+    if (UpdatedComponent && !Delta.IsZero())
+    {
+        // 平台带动、贴坡和碰撞滑动可能超出预计的中心轨迹。只对越界的实际位移补查。
+        const FVector From = UpdatedComponent->GetComponentLocation();
+        const FVector To = From + Delta;
+        if ((!ReadyCenters.IsValid || !ReadyCenters.IsInsideOrOn(From) || !ReadyCenters.IsInsideOrOn(To)) &&
+            !EnsureSweep(From, To, 0.))
+        {
+            if (OutHit) OutHit->Init();
+            bForceNextFloorCheck = true;
+            return false;
+        }
+    }
+    return Super::MoveUpdatedComponentImpl(Delta, NewRotation, bSweep, OutHit, Teleport);
+}
+
 void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
 {
     if (UpdatedComponent)
     {
-        const FVector Down = (GH::Planet::HomeCenter - UpdatedComponent->GetComponentLocation()).GetSafeNormal();
+        const FVector From = UpdatedComponent->GetComponentLocation();
+        const FVector Down = (GH::Planet::HomeCenter - From).GetSafeNormal();
         if (!Down.IsNearlyZero()) SetGravityDirection(Down);
+
+        // 起跳已计入速度。给本步急转、下落和新发起的闪避留出余量，缺块时不消耗动作相位。
+        const FVector Speed = PendingLaunchVelocity.IsZero() ?
+            Velocity + PendingImpulseToApply + PendingForceToApply * DeltaSeconds : PendingLaunchVelocity;
+        const FVector To = From + Speed * DeltaSeconds;
+        double TurnSpeed = GetMaxSpeed();
+        if (bRoll) TurnSpeed = FMath::Max(TurnSpeed, double(Rules().MoveRollBase + Rules().MoveRollPeak));
+        if (bSprinting && bWantsToCrouch)
+            TurnSpeed = FMath::Max(TurnSpeed, double(FMath::Max(Rules().MoveSlideStart, Rules().MoveSlideEnd)));
+        const double Extra = MaxStepHeight + (TurnSpeed + FMath::Abs(GetGravityZ()) * DeltaSeconds) * DeltaSeconds;
+        if (!EnsureSweep(From, To, Extra))
+        {
+            bRoll = false; // 本步输入已记录，等待期间不能向专服反复发送同一次翻滚。
+            bForceNextFloorCheck = true;
+            return;
+        }
+        ReadyCenters = (FBox(ForceInit) + From + To).ExpandBy(Extra);
     }
     auto* Rider = Cast<AGHPlanetCharacter>(CharacterOwner);
     // PrepMoveFor 恢复的旧步也可能跨过了已确认的动作边界，不能把校正后的曲线覆盖掉。
@@ -395,6 +446,7 @@ void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
     }
     bRoll = false;
     Super::PerformMovement(DeltaSeconds);
+    ReadyCenters.Init();
     // 预测的短动作可能先于权威时长结束，等待对应回包期间仍推进它的年龄。
     if (Step.Action != EGHTraversal::None ||
         (Rider && Step.MoveTime > 0.f && Rider->Traversal.MoveTime != Step.MoveTime))

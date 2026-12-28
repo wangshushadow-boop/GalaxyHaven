@@ -1,4 +1,4 @@
-#include "Planet/SGHPlanetView.h"
+#include "UI/Surface/SGHPlanetView.h"
 #include "Components/AudioComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"

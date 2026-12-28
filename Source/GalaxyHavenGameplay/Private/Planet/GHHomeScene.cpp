@@ -6,9 +6,7 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHFallenRock.h"
 #include "Galaxy/GHGalaxyGameState.h"
-#include "Async/Async.h"
 #include "HAL/PlatformMemory.h"
-#include "Misc/Crc.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -17,79 +15,59 @@
 
 using GH::Planet::HomeCenter;
 
-void AGHHomeScene::Start(AGHGalaxyGameState& OwnerState, bool bReopen)
+AGHHomeScene::AGHHomeScene()
 {
-    State = &OwnerState;
-    const double SceneStart = FPlatformTime::Seconds();
-    // 工作线程只持有地形副本。提前离开后丢弃旧结果，不影响下一次进入。
-    Async(EAsyncExecution::ThreadPool, [Weak = TWeakObjectPtr<AGHHomeScene>(this), SceneStart, bReopen,
-        Field = *OwnerState.Home().Terrain()]
+    PrimaryActorTick.bCanEverTick = true;
+    PrimaryActorTick.bStartWithTickEnabled = true;
+    PrimaryActorTick.TickGroup = TG_PrePhysics;
+}
+
+void AGHHomeScene::Tick(float DeltaSeconds)
+{
+    Super::Tick(DeltaSeconds);
+    TickStreaming();
+    if (bStepStructures && bReady) StepStructures(DeltaSeconds);
+}
+
+void AGHHomeScene::FinishStart(uint32 MeshCRC, int32 Surfaces, double StartTime, double InstallMs, bool bReopen)
+{
+    bLoading = false;
+    bReady = true;
+    SyncFacilities();
+    const double TreeStart = FPlatformTime::Seconds();
+    if (State->HasAuthority()) State->Home().FinishRoots(*this);
+    SyncTrees();
+    const double TreeMs = (FPlatformTime::Seconds() - TreeStart) * 1000.;
+    if (bReady)
     {
-        auto Built = GH::Planet::BuildChunks(Field, Field.Chunks());
-        // 按固定的区块、顶点与三角形顺序校验几何。忽略浮点尾差和仅在客户端生成的颜色。
-        uint32 CRC = 0;
-        for (const auto& Chunk : Built)
+        TArray<AGHFallenRock*> Spawned;
+        if (!SpawnRocks(State->Home().Terrain()->Rocks().Num(), Spawned))
         {
-            CRC = FCrc::MemCrc32(&Chunk.Key, sizeof(Chunk.Key), CRC);
-            for (int32 Index : Chunk.Mesh.VertexIndicesItr())
-            {
-                const FVector V = Chunk.Mesh.GetVertex(Index) * 10.;
-                const FIntVector Millimeters(FMath::RoundToInt(V.X), FMath::RoundToInt(V.Y), FMath::RoundToInt(V.Z));
-                CRC = FCrc::MemCrc32(&Millimeters, sizeof(Millimeters), CRC);
-            }
-            for (int32 Index : Chunk.Mesh.TriangleIndicesItr())
-            {
-                const auto Triangle = Chunk.Mesh.GetTriangle(Index);
-                CRC = FCrc::MemCrc32(&Triangle, sizeof(Triangle), CRC);
-            }
+            bReady = false;
+            State->Home().Fail(INVTEXT("家园落石恢复失败，请重新连接服务器。"));
         }
-        AsyncTask(ENamedThreads::GameThread, [Weak, CRC, SceneStart, bReopen, Built = MoveTemp(Built)]() mutable
+        else
         {
-            auto* Scene = Weak.Get();
-            if (!Scene || !Scene->State.IsValid() || Scene->State->Home().Scene() != Scene) return;
-            Scene->bLoading = false;
-            const double InstallStart = FPlatformTime::Seconds();
-            Scene->InstallChunks(MoveTemp(Built));
-            const double TreeStart = FPlatformTime::Seconds();
-            Scene->bReady = !Scene->Chunks.IsEmpty();
-            if (Scene->bReady) Scene->SyncTrees();
-            const double TreeMs = (FPlatformTime::Seconds() - TreeStart) * 1000.;
-            if (Scene->bReady)
-            {
-                // 新玩家先生成未编辑的地表，再按地形版本追平。重开后的实际网格可能已被开挖。
-                Scene->SurfaceCRC = Scene->State->Home().SurfaceBaseline(CRC);
-                TArray<AGHFallenRock*> Spawned;
-                if (!Scene->SpawnRocks(Scene->State->Home().Terrain()->Rocks().Num(), Spawned))
-                {
-                    Scene->bReady = false;
-                    Scene->State->Home().Fail(INVTEXT("家园落石恢复失败，请重新连接服务器。"));
-                }
-                else
-                {
-                    Scene->ReleaseRocks(Spawned);
-                    if (!Scene->State->Structures().RestoreScene(*Scene))
-                        Scene->FailBuildingCollision();
-                    else
-                        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven home ready: radius=%.0fm chunks=%d crc=%08x mesh=%08x"),
-                            Scene->State->Home().Terrain()->Radius(), Scene->Chunks.Num(), Scene->SurfaceCRC, CRC);
-                }
-            }
-            if (Scene->bReady)
-            {
-                Scene->OnVegetationChanged.Broadcast();
-                // 场景耗时含后台排队、网格校验和前台安装。峰值是进程自启动以来的高水位。
-                const double SceneMs = (FPlatformTime::Seconds() - SceneStart) * 1000.;
-                const auto& G = Scene->State->GetChart().Generation;
-                const auto Memory = FPlatformMemory::GetStats();
-                constexpr double MiB = 1024. * 1024.;
-                UE_LOG(LogTemp, Display, TEXT("GalaxyHaven planet perf scene id=%s diameter_m=%d seed=%u side=%s reopen=%d rev=%d chunks=%d trunks=%d scene_ms=%.3f install_ms=%.3f tree_ms=%.3f process_mib=%.2f process_peak_mib=%.2f"),
-                    *G.PlanetId, G.DiameterM, G.TerrainSeed, Scene->State->HasAuthority() ? TEXT("server") : TEXT("client"),
-                    int32(bReopen), Scene->State->Home().Revision(), Scene->Chunks.Num(), Scene->Trunks.Num(),
-                    SceneMs, (TreeStart - InstallStart) * 1000., TreeMs, Memory.UsedPhysical / MiB, Memory.PeakUsedPhysical / MiB);
-            }
-            Scene->State->Home().OnGenerated.Broadcast();
-        });
-    });
+            ReleaseRocks(Spawned);
+            if (!State->Structures().RestoreScene(*this)) FailBuildingCollision();
+        }
+    }
+    if (bReady)
+    {
+        OnTreeSlotsChanged.Broadcast({});
+        // 日志只比较固定台地区。每个连接的实际入场区域另行核对。
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven home ready: radius=%.0fm chunks=%d crc=%08x mesh=%08x"),
+            State->Home().Terrain()->Radius(), Surfaces, InitialPlateauCRC, MeshCRC);
+        const double SceneMs = (FPlatformTime::Seconds() - StartTime) * 1000.;
+        const auto& G = State->GetChart().Generation;
+        const auto Memory = FPlatformMemory::GetStats();
+        constexpr double MiB = 1024. * 1024.;
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven planet perf scene id=%s diameter_m=%d seed=%u side=%s reopen=%d rev=%d chunks=%d trunks=%d scene_ms=%.3f install_ms=%.3f tree_ms=%.3f process_mib=%.2f process_peak_mib=%.2f"),
+            *G.PlanetId, G.DiameterM, G.TerrainSeed, State->HasAuthority() ? TEXT("server") : TEXT("client"),
+            int32(bReopen), State->Home().Revision(), Chunks.Num(), Trunks.Num(),
+            SceneMs, InstallMs, TreeMs, Memory.UsedPhysical / MiB, Memory.PeakUsedPhysical / MiB);
+    }
+    State->Home().OnGenerated.Broadcast();
 }
 
 AGHPlanetCharacter* AGHHomeScene::Land(APlayerController& Player)
@@ -97,8 +75,10 @@ AGHPlanetCharacter* AGHHomeScene::Land(APlayerController& Player)
     if (!bReady || !State.IsValid() || !State->HasAuthority() || Player.GetWorld() != GetWorld()) return nullptr;
     if (auto* Existing = Cast<AGHPlanetCharacter>(Player.GetPawn()))
         return PreviousPawns.Contains(Existing) ? Existing : nullptr;
+    const auto Center = LandingCenter(Player);
+    if (!Center) return nullptr;
     APawn* Previous = Player.GetPawn();
-    auto* Walker = AGHPlanetCharacter::Land(Player, *State->Home().Terrain());
+    auto* Walker = AGHPlanetCharacter::Land(Player, *State->Home().Terrain(), *Center);
     if (Walker) PreviousPawns.Add(Walker, Previous);
     return Walker;
 }
@@ -106,6 +86,7 @@ AGHPlanetCharacter* AGHHomeScene::Land(APlayerController& Player)
 void AGHHomeScene::EndPlay(const EEndPlayReason::Type Reason)
 {
     bReady = bLoading = false;
+    Streaming.Reset();
     if (Reason == EEndPlayReason::Destroyed)
     {
         for (const auto& Pair : PreviousPawns)
@@ -132,8 +113,13 @@ void AGHHomeScene::EndPlay(const EEndPlayReason::Type Reason)
 void AGHHomeScene::RefreshTerrain(const TArray<FIntVector>& Dirty)
 {
     if (!bReady || !State.IsValid() || Dirty.IsEmpty()) return;
-    InstallChunks(GH::Planet::BuildChunks(*State->Home().Terrain(), Dirty));
-    RefreshFloors();
+    // 远处只更新改动表。丢弃旧请求和预取，避免快照把全星球的施工区都装进场景。
+    InvalidateChunks(Dirty);
+    TArray<FIntVector> Resident;
+    for (const auto Key : Dirty)
+        if (TerrainInstalled(Key)) Resident.Add(Key);
+    if (!Resident.IsEmpty() && InstallChunks(GH::Planet::BuildChunks(*State->Home().Terrain(), MoveTemp(Resident))))
+        RefreshFloors();
 }
 
 void AGHHomeScene::RefreshFloors()
@@ -142,16 +128,28 @@ void AGHHomeScene::RefreshFloors()
         Pawn->GetCharacterMovement()->bForceNextFloorCheck = true;
 }
 
-void AGHHomeScene::InstallChunks(TArray<GH::Planet::FChunkMesh>&& Built)
+bool AGHHomeScene::InstallChunks(TArray<GH::Planet::FChunkMesh>&& Built)
 {
+    // 整批通过后才能撤下旧组件。无表面是有效结果，失败则保留原碰撞并停止放行。
+    if (!GH::Planet::ChunksComplete(Built))
+    {
+        bReady = false;
+        State->Home().Fail(INVTEXT("地形区块生成失败，请重新连接服务器。"));
+        return false;
+    }
     // 同一帧内更新小块网格和碰撞，下一次射线和角色落地都使用新表面。
     for (auto& Chunk : Built)
     {
         auto* Surface = Chunks.FindRef(Chunk.Key).Get();
-        if (!Chunk.Mesh.TriangleCount())
+        if (Chunk.Result == GH::Planet::EChunkResult::Empty)
         {
-            if (Surface) Surface->DestroyComponent();
+            if (Surface)
+            {
+                OnSurfaceRemoved.Broadcast(Chunk.Key, *Surface);
+                Surface->DestroyComponent();
+            }
             Chunks.Remove(Chunk.Key);
+            RecordInstalled(Chunk);
             continue;
         }
         if (!Surface)
@@ -162,6 +160,13 @@ void AGHHomeScene::InstallChunks(TArray<GH::Planet::FChunkMesh>&& Built)
         OnSurfaceBuilt.Broadcast(*Surface, Chunk.Mesh, FIntVector(0));
         Surface->SetMesh(MoveTemp(Chunk.Mesh));
         if (!Surface->IsRegistered()) Surface->RegisterComponent();
+        if (!Surface->IsRegistered() || !Surface->IsPhysicsStateCreated() || !Surface->IsCollisionEnabled())
+        {
+            bReady = false;
+            State->Home().Fail(INVTEXT("地形区块碰撞创建失败，请重新连接服务器。"));
+            return false;
+        }
+        RecordInstalled(Chunk);
     }
 
     // 先替换旧地表碰撞，再激活失去支撑的刚体，以免与原岩层相互穿透。
@@ -173,8 +178,9 @@ void AGHHomeScene::InstallChunks(TArray<GH::Planet::FChunkMesh>&& Built)
         if (Built.ContainsByPredicate([&](const auto& Chunk)
         {
             return GH::Planet::FHomeTerrain::IntersectsChunk(HomeCenter,Chunk.Key,Bounds);
-        })) Body->WakeAllRigidBodies();
+        }) && Body->IsSimulatingPhysics()) Body->WakeAllRigidBodies();
     }
+    return true;
 }
 
 bool AGHHomeScene::SpawnRocks(int32 Count, TArray<AGHFallenRock*>& Spawned)

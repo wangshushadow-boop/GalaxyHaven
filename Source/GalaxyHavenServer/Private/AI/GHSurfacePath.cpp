@@ -49,6 +49,14 @@ namespace GH::AI
         constexpr double MaxEdgeCm = 96.;
         constexpr int32 StartRef = 0, GoalRef = 1;
 
+        bool PrepareArea(const FBox& Bounds, FPathResult& Result)
+        {
+            if (Result.Stamp.Scene->EnsureArea(Bounds, 0.)) return true;
+            Result.Status = EPathStatus::Pending;
+            Result.PendingArea = Bounds;
+            return false;
+        }
+
         struct FSurfaceGraph
         {
             using FNodeRef = int32;
@@ -171,6 +179,8 @@ namespace GH::AI
 
             const double Limit = Goal.Type == EWildGoal::Point ? MaxEdgeCm : CellCm;
             const int32 Budget = FMath::Clamp(Query.NodeBudget, 0, FPathQuery::MaxNodes);
+            const double Reach = StepRadius(MaxEdgeCm, Context.ClearanceCm);
+            FBox CheckedOrigins(ForceInit);
             int32 Best = INDEX_NONE;
             double BestCost = TNumericLimits<double>::Max();
             while (!Search.OpenList.IsEmpty())
@@ -183,6 +193,12 @@ namespace GH::AI
                 const int32 Index = Search.OpenList.HeapTop();
                 const int32 Ref = Search.NodePool[Index].NodeRef;
                 const FVector From = Graph.Nodes[Ref].Point;
+                // 只申请当前搜索前沿。附近节点复用已检查范围，不为每条候选边重复查询区块。
+                if (!CheckedOrigins.IsValid || !CheckedOrigins.IsInsideOrOn(From))
+                {
+                    CheckedOrigins = FBox::BuildAABB(From, FVector(Reach));
+                    if (!PrepareArea(CheckedOrigins.ExpandBy(Reach), Result)) return;
+                }
                 ++Result.Expanded;
                 const bool bReached = Ref != StartRef && Goal.Reached(From, Beast, Context.Cost);
                 if (bReached || Goal.ForEachFinish(From, Limit, [&](const FVector& Direction, double Distance)
@@ -221,6 +237,7 @@ namespace GH::AI
         switch (Goal.Type)
         {
         case EWildGoal::Point:
+            if (!PrepareArea(Goal.ProjectionBounds(), Result)) return;
             if (!Goal.ProjectPoint(Context))
             {
                 Result.Status = EPathStatus::NoPath;
@@ -248,6 +265,9 @@ namespace GH::AI
                 Result.Status = EPathStatus::NoPath;
                 return;
             }
+            // 只有已在撕咬范围内的候选才会查视线，范围还须覆盖玩家眼位。
+            if (!PrepareArea(FBox::BuildAABB(Goal.CenterCm, FVector(FMath::Max(Goal.BiteRangeCm, 50.))), Result))
+                return;
             break;
         default:
             Result.Reject = EPathReject::Goal;
@@ -269,6 +289,7 @@ namespace GH::AI
             if (const auto Reject = CheckPathStamp(Query.Stamp); Reject != EPathReject::None)
             {
                 Result.PointsCm.Reset();
+                Result.PendingArea.Init();
                 Result.Status = EPathStatus::Stale;
                 Result.Reject = Reject;
             }

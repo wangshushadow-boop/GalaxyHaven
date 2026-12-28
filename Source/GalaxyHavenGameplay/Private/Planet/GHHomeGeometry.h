@@ -1,19 +1,15 @@
 #pragma once
 
-#include "DynamicMesh/DynamicMesh3.h"
-#include "Planet/GHHomeTerrain.h"
+#include "Planet/GHSurfaceMesh.h"
 struct FKAggregateGeom;
 class UDynamicMeshComponent;
 
 namespace GH::Planet
 {
-    // 后台只构造普通网格数据，组件和材质留在游戏线程创建。
-    struct FChunkMesh
-    {
-        FIntVector Key;
-        UE::Geometry::FDynamicMesh3 Mesh;
-    };
-    TArray<FChunkMesh> BuildChunks(const FHomeTerrain& Terrain, const TArray<FIntVector>& Keys);
+    // 同批共享只读地形。每个键只构建一次，按 X/Y/Z 返回，和调度顺序无关。
+    TArray<FChunkMesh> BuildChunks(const FHomeTerrain& Terrain, TArray<FChunkKey> Keys,
+        const TMap<FIntVector, float>* Pending = nullptr);
+    bool ChunksComplete(TConstArrayView<FChunkMesh> Built);
     UDynamicMeshComponent* NewHomeSurface(AActor& Owner);
     void BuildRock(const FFallenRock& Rock, UE::Geometry::FDynamicMesh3& Mesh, FKAggregateGeom& Collision);
 }

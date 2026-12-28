@@ -3,12 +3,12 @@
 #include "Building/GHPlacementSequence.h"
 #include "Settings/GHPlayerSettings.h"
 #include "Building/GHBlockMaterial.h"
-#include "Building/GHBuildText.h"
+#include "UI/Building/GHBuildText.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Misc/ScopeExit.h"
 #include "Debug/GHDebug.h"
-#include "Camera/CameraActor.h"
+#include "Camera/GHCamera.h"
 #include "Materials/MaterialInterface.h"
 #include "Planet/GHPlanetCharacter.h"
 
@@ -60,7 +60,7 @@ void FConstructionTarget::AimBlock(FVector Eye, FVector Aim, bool bShot, FGHBuil
         {
             BrushHint = FText::Format(BuildText::Label(TEXT("耐久 {0}/{1}  ·  {2}"),TEXT("Durability {0}/{1}  ·  {2}")),
                 HP, Maximum, BuildText::Reason(HP == Maximum ? EPlacement::Undamaged : Result));
-            return Buildings.ShowPreview(Camera, Material, Plan, Style);
+            return Buildings.ShowPreview(*Camera.Actor(), Material, Plan, Style);
         }
     }
 
@@ -72,7 +72,7 @@ void FConstructionTarget::AimBlock(FVector Eye, FVector Aim, bool bShot, FGHBuil
             BrushHint = BuildText::Label(TEXT("超出试射射程"),TEXT("Out of firing range"));
         if (bShot || !Request.TargetId || !Module::ValidSpec(Plan.Spec)) return Buildings.HidePreview();
         bShowBlocked = true;
-        return Buildings.ShowPreview(Camera, Material, Plan, EOutline::Blocked);
+        return Buildings.ShowPreview(*Camera.Actor(), Material, Plan, EOutline::Blocked);
     }
 
     Tool.Show(Request);
@@ -91,5 +91,5 @@ void FConstructionTarget::AimBlock(FVector Eye, FVector Aim, bool bShot, FGHBuil
         BrushHint = FText::Format(BuildText::Label(TEXT("目标耐久 {0}/{1}  ·  {2}"),TEXT("Durability {0}/{1}  ·  {2}")),
             HP, Maximum, BrushHint);
     if (bShot) return Buildings.HidePreview();
-    Buildings.ShowPreview(Camera, Material, Plan, Style);
+    Buildings.ShowPreview(*Camera.Actor(), Material, Plan, Style);
 }

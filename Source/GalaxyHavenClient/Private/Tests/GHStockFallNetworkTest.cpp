@@ -10,17 +10,21 @@
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHTestTuning.h"
 
 namespace GH::Building::FallTest
 {
     // 低、高支撑上各有两个侧面相连的方块。只提交玩家组合，拆除和后续碰撞都走实际专服。
-    static FBlueprintDesign Design()
+    static FBlueprintDesign Design(bool bFire)
     {
         FBlueprintDesign Result;
+        // 火箭只开放一个独立地基，避免两柱的蓝图坐标引用形成跨地基连接。
         for (int32 Height : {20,400})
         for (int32 K = 0; K < 3; ++K)
         {
+            if (bFire && Height == 400) return Result;
             auto& P = Result.Parts.AddDefaulted_GetRef();
             P.Kind = EPart::Module;
             P.Id = Result.Parts.Num();
@@ -29,6 +33,16 @@ namespace GH::Building::FallTest
             P.LocalCm = FIntVector(Height == 20 ? 0 : 80,K == 2 ? 20 : 0,K ? Height+10 : Height/2);
         }
         return Result;
+    }
+
+    static bool Burned(const AGHGalaxyGameState& State)
+    {
+        const auto& Parts = State.Structures().Pieces();
+        const auto* Group = State.Home().Scene()->FindDebris(2);
+        double Movement = 0.;
+        return Parts.Num() == 3 && Parts[0].bRemoved && Parts[1].GroupId == 2 && Parts[2].GroupId == 2 &&
+            !Parts[1].ModuleDamage && !Parts[2].ModuleDamage && NetworkChecks::StaticScene(State, 0) &&
+            Group && Group->IsActiveGroup() && Group->FromFire() && NetworkChecks::Shape(*Group, Parts, 2, Movement);
     }
 
     // 实际拆除瞄准支撑中心。预选时排除被另一根支撑或台面挡住的方向。
@@ -61,10 +75,7 @@ namespace GH::Building::FallTest
     }
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHStockFallNetworkTest,"GalaxyHaven.Network.StockFall",
-    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
-
-bool FGHStockFallNetworkTest::RunTest(const FString&)
+static bool RunStockFall(FAutomationTestBase& Test, bool bFire)
 {
     using namespace GH::Building;
     struct FRun
@@ -72,10 +83,11 @@ bool FGHStockFallNetworkTest::RunTest(const FString&)
         double Begin = FPlatformTime::Seconds(), Next = 0., Done = 0.;
         int32 Upload = 0, Checked = INDEX_NONE, Operation = 0, Expected = 0;
         int32 Cubes = 0, Rods = 0, Wood = 0;
-        bool bFalling = false;
+        int32 Tuning = 0, Arrows = 0;
+        bool bFalling = false, bDrawing = false, bReleased = false;
     };
     const auto Run = MakeShared<FRun>();
-    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this,Run]
+    ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([&Test,Run,bFire]
     {
         const double Now = FPlatformTime::Seconds();
         auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
@@ -83,8 +95,8 @@ bool FGHStockFallNetworkTest::RunTest(const FString&)
         const int32 Rev = State ? State->Structures().Revision() : INDEX_NONE;
         const auto Fail = [&](const TCHAR* Why,int32 Code = 0)
         {
-            AddError(FString::Printf(TEXT("NetworkStockFall %s 版本=%d 已查=%d 操作=%d 代号=%d"),
-                Why,Rev,Run->Checked,Run->Operation,Code));
+            Test.AddError(FString::Printf(TEXT("%s %s 版本=%d 已查=%d 操作=%d 代号=%d"),
+                bFire ? TEXT("NetworkFireArchery") : TEXT("NetworkStockFall"),Why,Rev,Run->Checked,Run->Operation,Code));
             return true;
         };
         if (Now-Run->Begin > 85.) return Fail(TEXT("超时"));
@@ -97,11 +109,19 @@ bool FGHStockFallNetworkTest::RunTest(const FString&)
         if (!Scene || !Scene->IsReady() || !State->Structures().IsReady() || World->GetNetMode() != NM_Client ||
             !Pawn || !Pawn->GetPlayerState() || !Pawn->GetCharacterMovement()->IsMovingOnGround() ||
             !Book || !Inventory || !Inventory->GetSnapshot().Revision) return false;
+        const int32 Player = Pawn->GetPlayerState()->GetPlayerId();
+        if (bFire && FParse::Param(FCommandLine::Get(),TEXT("GHFireLate")))
+        {
+            if (Rev != 4 || !FallTest::Burned(*State)) return false;
+            UE_LOG(LogTemp,Display,TEXT("NetworkFireArchery late player=%d revision=4 group=2 members=2"),Player);
+            return true;
+        }
+        if (bFire && !Rev && !GH::TestTuning::Ready(*PC,Test,Run->Tuning,{{EGHParam::BowArrowEffect,2}}))
+            return Test.HasAnyErrors();
         AGHPlanetCharacter* Peer = nullptr;
         for (auto* P : TActorRange<AGHPlanetCharacter>(World))
             if (P->GetLocalRole() == ROLE_SimulatedProxy) Peer = P;
         if (!Peer || !Peer->GetPlayerState()) return false;
-        const int32 Player = Pawn->GetPlayerState()->GetPlayerId();
         const int32 Other = Peer->GetPlayerState()->GetPlayerId();
         if (Player == Other) return false;
         const bool bBuilder = Player < Other;
@@ -127,18 +147,41 @@ bool FGHStockFallNetworkTest::RunTest(const FString&)
             Run->Cubes = Cubes;
             Run->Rods = Rods;
             Run->Wood = Wood;
+            Run->Arrows = Inventory->ArrowCount();
+            if (bFire && !Run->Arrows) return false;
             if (!bBuilder && Pawn->HeldItem() != EGHHeldItem::Drill) Pawn->Hands().EquipEntry(GH::Pack::EEntry::Tunnel);
+        }
+        const int32 Size = bFire ? 3 : 6;
+        if (Rev && Parts.Num() != Size) return Fail(TEXT("结构成员缺失"));
+        if (bFire && Rev > 1)
+        {
+            if (Rev == Run->Checked) return false;
+            const int32 Spent = Run->Arrows-Inventory->ArrowCount();
+            const int32 Shots = (bBuilder ? Pawn : Peer)->Ranged().BowShots();
+            if (Spent != int32(bBuilder) || Shots != 1 || Wood != Run->Wood || Run->Cubes-Cubes != 3*int32(bBuilder))
+                return Fail(TEXT("火箭扣费、出箭次数或破坏返料错误"),Spent);
+            if (Rev < 4)
+            {
+                if (!Parts[0].Fixed() || Parts[0].ModuleDamage != (Rev-1)*7 || Parts[1].ModuleDamage || Parts[2].ModuleDamage)
+                    return Fail(TEXT("燃烧未按跳单件扣损"),Parts[0].ModuleDamage);
+                Run->Checked = Rev;
+                return false;
+            }
+            if (!FallTest::Burned(*State)) return false;
+            UE_LOG(LogTemp,Display,TEXT("NetworkFireArchery OK player=%d builder=%d revision=4 shots=1 spent=%d ticks=3 group=2 members=2"),
+                Player,int32(bBuilder),Spent);
+            Run->Done = Now;
+            return false;
         }
         if (Run->Checked != Rev)
         {
-            if (Rev && Parts.Num() != 6) return Fail(TEXT("结构成员缺失"));
-            if (!NetworkChecks::StaticScene(*State,Rev == 1 ? 6 : Rev == 2 ? 3 : 0)) return false;
+            if (!NetworkChecks::StaticScene(*State,Rev == 1 ? Size : Rev == 2 ? 3 : 0)) return false;
             const int32 Paid = bBuilder && Rev ? 1 : 0;
             const int32 Refund = bBuilder ? (Rev >= 3 ? 21 : Rev == 2 ? 1 : 0) : 0;
-            if (Run->Cubes-Cubes != 5*Paid || Run->Rods-Rods != Paid || Wood-Run->Wood != Refund) return false;
-            if (Rev == 1 && (!Parts[0].GroundModule() || !Parts[3].GroundModule() ||
+            if (Run->Cubes-Cubes != (bFire ? 3 : 5)*Paid || Run->Rods-Rods != (bFire ? 0 : Paid) || Wood-Run->Wood != Refund) return false;
+            if (Rev == 1 && (!Parts[0].GroundModule() ||
                 !Parts[1].ReferencesSupport(1) || !Parts[2].ReferencesSupport(2) ||
-                !Parts[4].ReferencesSupport(4) || !Parts[5].ReferencesSupport(5)))
+                (!bFire && (!Parts[3].GroundModule() || !Parts[4].ReferencesSupport(4) || !Parts[5].ReferencesSupport(5)))))
                 return Fail(TEXT("初始支点或平台连接缺失"));
             const auto Moving = [&](int32 Id,int32 Count,double Minimum)
             {
@@ -184,7 +227,7 @@ bool FGHStockFallNetworkTest::RunTest(const FString&)
             if (Peer->HeldItem() != EGHHeldItem::Drill) return false;
             if (!Run->Upload)
             {
-                Run->Upload = Book->Register(FallTest::Design());
+                Run->Upload = Book->Register(FallTest::Design(bFire));
                 return Run->Upload ? false : Fail(TEXT("未发送组合登记"));
             }
             if (Book->Completed() != Run->Upload) return false;
@@ -192,11 +235,12 @@ bool FGHStockFallNetworkTest::RunTest(const FString&)
                 return Fail(TEXT("专服拒绝组合"),int32(Book->Result()));
             const auto Up = Pawn->GetActorUpVector();
             const auto Eye = Pawn->GetActorLocation()+Up*50.;
-            const auto Forward = FVector::VectorPlaneProject(Pawn->GetActorForwardVector(),Up).GetSafeNormal();
+            const auto Facing = bFire ? Pawn->GetControlRotation().Vector() : Pawn->GetActorForwardVector();
+            const auto Forward = FVector::VectorPlaneProject(Facing,Up).GetSafeNormal();
             bool bFound = false;
             TMap<int32,int32> Rejected;
             int32 Risk = 0, Hidden = 0;
-            // 星球地表有坡度和局部起伏。围绕同一站位寻找两个独立支点都能落地的朝向。
+            // 星球地表有坡度和局部起伏。围绕同一站位寻找支点能落地、上层不触地的朝向。
             for (int32 Angle = 0; Angle < 360 && !bFound; Angle += 15)
             for (int32 Turns = 0; Turns < 4 && !bFound; ++Turns)
             for (double Range : {280.,340.,220.,400.,460.,530.,590.})
@@ -207,8 +251,9 @@ bool FGHStockFallNetworkTest::RunTest(const FString&)
                     FVector::ZeroVector,FIntPoint::ZeroValue,FQuat::Identity,false,EGHBuildPattern::One);
                 if (Result != EPlacement::Ready) { ++Rejected.FindOrAdd(int32(Result)); continue; }
                 if (Plan.bRisk) { ++Risk; continue; }
-                if (Plan.Added.Num() != 6) return Fail(TEXT("预览有缺件"));
-                if (!FallTest::Visible(Eye,Plan.Added,0) || !FallTest::Visible(Eye,Plan.Added,3))
+                if (Plan.Added.Num() != Size) return Fail(TEXT("预览有缺件"));
+                if (bFire && (Plan.Added[1].Contacts || Plan.Added[2].Contacts || Aim.Dot(Forward) < .1)) continue;
+                if (!FallTest::Visible(Eye,Plan.Added,0) || (!bFire && !FallTest::Visible(Eye,Plan.Added,3)))
                 {
                     ++Hidden;
                     continue;
@@ -219,11 +264,35 @@ bool FGHStockFallNetworkTest::RunTest(const FString&)
             }
             if (!bFound)
             {
-                FString Detail = FString::Printf(TEXT("未找到两柱可见且完整接地的位置 风险=%d 遮挡=%d"),Risk,Hidden);
+                FString Detail = FString::Printf(TEXT("未找到支柱可见且完整接地的位置 风险=%d 遮挡=%d"),Risk,Hidden);
                 for (const auto& Pair : Rejected)
                     Detail += FString::Printf(TEXT(" 状态%d=%d"),Pair.Key,Pair.Value);
                 return Fail(*Detail);
             }
+        }
+        else if (bFire)
+        {
+            if (Run->bReleased) return false;
+            if (Pawn->HeldItem() != EGHHeldItem::Bow)
+            {
+                Pawn->Hands().EquipEntry(GH::Pack::EEntry::Bow);
+                Run->Next = Now+.3;
+                return false;
+            }
+            auto& Ranged = Pawn->Ranged();
+            const FVector Direction = (Parts[0].Pose().GetLocation()-Ranged.ShotOrigin()).GetSafeNormal();
+            if (!Run->bDrawing)
+            {
+                if (!Ranged.BeginBow(Direction)) return Fail(TEXT("未能朝支点拉弓"));
+                Run->bDrawing = true;
+                return false;
+            }
+            Ranged.AimBow(Direction);
+            if (!Ranged.DrawingBow()) return Fail(TEXT("拉弓意外中断"));
+            if (Ranged.BowCharge()<1.f) return false;
+            Ranged.ReleaseBow(Direction);
+            Run->bReleased = true;
+            return false;
         }
         else
         {
@@ -235,5 +304,21 @@ bool FGHStockFallNetworkTest::RunTest(const FString&)
         return Run->Operation ? false : Fail(TEXT("操作未发出"));
     }));
     return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHStockFallNetworkTest,"GalaxyHaven.Network.StockFall",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHStockFallNetworkTest::RunTest(const FString&)
+{
+    return RunStockFall(*this, false);
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHFireArcheryNetworkTest,"GalaxyHaven.Network.FireArchery",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::NonNullRHI | EAutomationTestFlags::EngineFilter)
+
+bool FGHFireArcheryNetworkTest::RunTest(const FString&)
+{
+    return RunStockFall(*this, true);
 }
 #endif

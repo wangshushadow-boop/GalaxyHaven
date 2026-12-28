@@ -1,42 +1,36 @@
-#include "Planet/SGHPlanetView.h"
+#include "UI/Surface/SGHPlanetView.h"
 #include "Building/GHConstructionTarget.h"
 #include "Building/GHBuildingDebris.h"
-#include "Building/GHBuildText.h"
-#include "Camera/CameraActor.h"
-#include "Engine/GameViewportClient.h"
+#include "UI/Building/GHBuildText.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
-#include "Inventory/SGHHotbar.h"
+#include "UI/Inventory/SGHHotbar.h"
 #include "Misc/ScopeExit.h"
 #include "Planet/GHFallenRock.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Widgets/SViewport.h"
+#include "Camera/GHCameraProjection.h"
 
 #define LOCTEXT_NAMESPACE "GHPlanet"
 
 bool SGHPlanetView::HasTerrainTool() const
 {
-    return bWalking && !Modes.Building() && Walker.IsValid() && GH::Planet::TerrainTool(Walker->HeldItem()).IsSet();
+    return Camera.OnSurface() && !Modes.Building() && Walker.IsValid() && GH::Planet::TerrainTool(Walker->HeldItem()).IsSet();
 }
 
 bool SGHPlanetView::AimRay(FVector2D Position, FVector& Eye, FVector& Aim) const
 {
-    // 用实际游戏视口换算物理像素，兼容编辑器嵌入窗口和桌面缩放。
-    auto* Client = Player->GetWorld()->GetGameViewport();
-    const auto View = Client ? Client->GetGameViewportWidget() : nullptr;
-    if (!View) return false;
-    const auto& Geo = View->GetCachedGeometry();
-    if (!Geo.IsUnderLocation(Position)) return false;
-    FVector2D Pixels;
-    Client->GetViewportSize(Pixels);
-    const FVector2D Pixel = FVector2D(Geo.AbsoluteToLocal(Position)) * Pixels / FVector2D(Geo.GetLocalSize());
-    if (!Player->DeprojectScreenPositionToWorld(Pixel.X, Pixel.Y, Eye, Aim)) return false;
-    // 临界位置的近裁面可能已越界。施工从实际眼位发射，保留球外命中供红框预览。
-    if (!EntryDrag().Pulling() && (Modes.Building() || BlueprintControlsInput()) && Camera.IsValid()) Eye = Camera->GetActorLocation();
+    const auto Projection = Camera.Projection();
+    if (!Projection.Ray(Position, Eye, Aim)) return false;
+    if (!EntryDrag().Pulling() && (Modes.Building() || BlueprintControlsInput()))
+    {
+        // 临界位置的近裁面可能已越界。施工用眼位判定，仍保留球外命中供红框预览。
+        Eye = Projection.Eye;
+        return Walker.IsValid() && Walker->Construction().GetBuildArea().Contains(Eye);
+    }
     return true;
 }
 
@@ -68,11 +62,11 @@ void SGHPlanetView::AimBrush(FVector2D Position, FGHBuildRequest* Start)
     BrushHint = FText::GetEmpty();
     const bool bShot = IsShooting();
     ON_SCOPE_EXIT { UpdateBrushMaterial(); };
-    if (!Player.IsValid() || !Walker.IsValid() || (PointerState.IsDragging() && !Construction.Draft().Stroke && !HasTerrainTool())) return ClearBuildPreview();
+    if (!Player.IsValid() || !Walker.IsValid() || (Camera.Controls.IsDragging() && !Construction.Draft().Stroke && !HasTerrainTool())) return ClearBuildPreview();
     // 拖出的泥土只改变当前射线的用途，不能改掉背包下面的工具选择。
     const bool bSoil = Modes.BagOpen() && EntryDrag().Pressed() && GH::Pack::Draggable(EntryDrag().Item);
     const bool bBuildTarget = Modes.Building() && !bSoil;
-    if ((bBuildTarget || bShot) && !Camera.IsValid()) return ClearBuildPreview();
+    if ((bBuildTarget || bShot) && !Camera.Actor()) return ClearBuildPreview();
     if (bBuildTarget && Construction.Draft().Frozen) return BuildTarget().PreviewStock(*Construction.Draft().Frozen);
     const auto Active = bSoil ? TOptional<ETool>(ETool::Fill) : TerrainTool(Walker->HeldItem());
     if (!bBuildTarget && !bShot && !Active) return ClearBuildPreview();
@@ -85,7 +79,7 @@ void SGHPlanetView::AimBrush(FVector2D Position, FGHBuildRequest* Start)
     }
     if (bBuildTarget && Modes.Action() == EGHBuildAction::Place && !EntryDrag().Pulling() && !Construction.Draft().Stroke)
         LastBuildPoint = Position;
-    if (CurrentDistance > NearCameraCm && bShot)
+    if (!Camera.NearView() && bShot)
     {
         BrushHint = LOCTEXT("ReturnToShot","拉近镜头后射击");
         return ClearBuildPreview();
@@ -112,10 +106,10 @@ GH::Planet::EBrushResult SGHPlanetView::TraceTerrain(FVector& Eye, FVector Aim,
     const FVector Body = Walker->GetActorLocation();
     const double CameraRange = FVector::Dist(Eye, Body);
     EBrushResult Result = EBrushResult::Miss;
-    if (CameraRange <= NearCameraCm)
+    if (CameraRange <= FGHCamera::NearCameraCm)
     {
         Result = Walker->TerrainTool().TraceBrush(Settings, Eye, Aim, Hit);
-        if (Hit.bBlockingHit) return Result;
+        if (Hit.bBlockingHit || Result == EBrushResult::Pending) return Result;
     }
 
     // 用实际镜头找到最前方的面。远景只回传该面之前的短射线，避免大坐标在网络量化后偏离。
@@ -160,6 +154,7 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
     case EBrushResult::TooFar: BrushHint = FText::Format(LOCTEXT("TooFar", "请靠近目标，施工距离为 {0} 米"), FText::AsNumber(Settings.RangeCm / 100.)); return;
     case EBrushResult::Overlap: BrushHint = LOCTEXT("Overlap", "填土会覆盖角色、树干、岩块或建筑，请调整位置"); return;
     case EBrushResult::Blocked: BrushHint = LOCTEXT("Blocked", "前方有遮挡，请调整位置"); return;
+    case EBrushResult::Pending: BrushHint = LOCTEXT("Pending", "施工区域正在加载，请稍后再试"); return;
     case EBrushResult::Ready: break;
     }
     if (!BrushHit) { bCanBrush = false; return; }
@@ -183,7 +178,9 @@ void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTe
         else if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
             Box && State->Structures().Pieces().IsValidIndex(Box->PieceIndex))
         {
-            BrushHit->TargetPiece = State->Structures().Pieces()[Box->PieceIndex].Id;
+            const auto& Part = State->Structures().Pieces()[Box->PieceIndex];
+            if (!Part.Fixed() || !Part.Owns(Box)) { bCanBrush = false; return; }
+            BrushHit->TargetPiece = Part.Id;
             BrushHint = INVTEXT("局部拆除");
         }
         else bCanBrush = false;

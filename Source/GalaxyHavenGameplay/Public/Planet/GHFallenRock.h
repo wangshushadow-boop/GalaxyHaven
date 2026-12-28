@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Planet/GHContactMotion.h"
 #include "GHFallenRock.generated.h"
 
 namespace GH::Planet { struct FFallenRock; }
@@ -24,6 +25,7 @@ public:
     AGHFallenRock();
     void Start(TSharedRef<const GH::Planet::FFallenRock> Source, int32 TerrainRevision);
     uint32 ShapeCRC() const { return ShapeHash; }
+    int32 ReleaseRevision() const { return Release.TerrainRevision; }
     UFUNCTION()
     void Reconcile();
     virtual void OnRep_ReplicatedMovement() override;
@@ -34,6 +36,7 @@ public:
     void SaveMotion();
 
 private:
+    GH::Planet::FContactMotion Motion;
     TSharedPtr<const GH::Planet::FFallenRock> Rock;
     void BuildShape();
 

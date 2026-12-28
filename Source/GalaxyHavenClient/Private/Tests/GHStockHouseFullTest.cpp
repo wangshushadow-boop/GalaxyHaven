@@ -265,7 +265,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
         const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
         const auto View = GH::SlateTests::PlanetView();
         if (!Pawn || !Bag || !Bag->GetSnapshot().Revision || !State || !State->Structures().IsReady() ||
-            !View || !View->bWalking || !Pawn->GetPlayerState() || !Library ||
+            !View || !View->Camera.OnSurface() || !Pawn->GetPlayerState() || !Library ||
             (Run->Step < 4 && !Pawn->GetCharacterMovement()->IsMovingOnGround())) return false;
         AGHPlanetCharacter* Peer = nullptr;
         for (auto* P : TActorRange<AGHPlanetCharacter>(World))
@@ -328,7 +328,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
                     int32 Need = -Inv.StockCount(1,Def.Shape);
                     for (const auto& P : Run->Design.Parts) Need += int32(P.Spec.Shape == Def.Shape);
                     if (Need <= 0) continue;
-                    const int32 Count = FMath::Min(Need,Inv.MaxStockCraft(1,Def.Shape));
+                    const int32 Count = FMath::Min(Need,Inv.QuoteStockCraft(1,Def.Shape,Need).Maximum);
                     if (Count > 0) Run->Request = Journey->SendStockCraft(1,Def.Shape,Count);
                     else if (Journal.Camp->Wood > 0) Run->Request = Journey->Send(EGHAction::Harvest);
                     Run->Next = Now+.15;
@@ -401,9 +401,9 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
                 UE_LOG(LogTemp,Display,TEXT("House site=%d localUp=%s entry=%.2f"),N,*Vertical.ToString(),StepHeight);
                 for (const auto& Part : Plan.Added)
                     --Run->Expected[GH::Stock::Index(Part.Spec.Material,Part.Spec.Shape)];
-                View->Heading = Offset.GetSafeNormal();
-                View->Elevation = 5.;
-                View->CameraDistance = 760.;
+                View->Camera.Heading = Offset.GetSafeNormal();
+                View->Camera.Elevation = 5.;
+                View->Camera.TargetDistance = 760.;
                 Run->Operation = View->SubmitPlacement(Request);
                 if (!Run->Operation) return Fail(TEXT("无法提交"));
                 Run->Step = 3;
@@ -465,8 +465,8 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
         {
             // 两人通过复制角色观察彼此上楼和返回，避免同时挤在 1 m 的楼梯上。
             if (!bBuild && !bPeerReturned) return false;
-            View->CameraDistance = 45.;
-            View->Elevation = -8.;
+            View->Camera.TargetDistance = 45.;
+            View->Camera.Elevation = -8.;
             auto& Route = Run->Route;
             const double Side = Here.X >= 0. ? 290. : -290.;
             if (Here.Y > -250.)
@@ -502,8 +502,8 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
                 if (Target.Z==280. && !Target.X && bBuild && !Run->Frames.IsEmpty() && !Run->bLookDown)
                 {
                     // 从二层平台回望梯井，用正常贴身镜头避免人物背包遮住楼梯。
-                    View->Heading = Base.TransformVectorNoScale(FVector(.44,-1.,0.)).GetSafeNormal();
-                    View->Elevation = -42.;
+                    View->Camera.Heading = Base.TransformVectorNoScale(FVector(.44,-1.,0.)).GetSafeNormal();
+                    View->Camera.Elevation = -42.;
                     Run->bLookDown = true;
                     Run->Next = Now+.4;
                     return false;
@@ -540,7 +540,7 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
             if (!Along.IsNearlyZero())
             {
                 const auto Forward = Along.GetSafeNormal();
-                View->Heading = Forward;
+                View->Camera.Heading = Forward;
                 Pawn->AddMovementInput(Forward,float(Strength));
             }
             return false;

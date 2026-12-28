@@ -76,6 +76,8 @@ namespace GH::Building::Blueprint
             P.Body.Reset();
             if (!P.Fixed() || !Module::ValidSpec(P.Spec) || !Module::SetCenter(P,Center))
                 return EPlacement::Invalid;
+            // 设计可以包含任意相对偏移。先校验展开后的各件中心，再查询现场、请求区块。
+            if (Placement.Area && !Placement.Area->Contains(P.Pose().GetLocation())) return EPlacement::TooFar;
             P.FloorId = bOnWorld && FMath::Abs(Center.Z+Module::SolidBounds(P).Min.Z)<.01 ? P.Id : 0;
         }
 

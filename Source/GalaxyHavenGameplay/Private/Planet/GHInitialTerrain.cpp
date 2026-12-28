@@ -5,9 +5,11 @@
 #include "Planet/GHResourcePlanner.h"
 #include "Galaxy/GalaxyMap.h"
 #include "Misc/Crc.h"
+#include <gametools/planet/path.hpp>
 #include <gametools/planet/sphere.hpp>
 #include <gametools/terrain/field.hpp>
 #include <cmath>
+#include <limits>
 
 THIRD_PARTY_INCLUDES_START
 #include <FastNoiseLite.h>
@@ -220,6 +222,13 @@ namespace GH::Planet
 
     double FHomeTerrain::Radius() const { return Initial->RadiusM; }
     const FHomeLandmarks& FHomeTerrain::Landmarks() const { return Initial->Layout.Sites; }
+    TConstArrayView<FVector> FHomeTerrain::ApproachTrail() const
+    {
+        const auto& Trail = Initial->Layout.Trail;
+        const int32 Pass = Trail.IndexOfByKey(Landmarks().Pass);
+        if (Pass < 1 || Trail[0] != Landmarks().Plateau) return {};
+        return {Trail.GetData(), Pass + 1};
+    }
     TConstArrayView<FResourceRoute> FHomeTerrain::Routes() const { return Initial->Routes; }
     bool FHomeTerrain::IsReserved(FVector P) const
     {
@@ -234,8 +243,59 @@ namespace GH::Planet
     uint32 FHomeTerrain::LandmarkCRC() const { return Initial->Landmarks; }
     uint32 FHomeTerrain::EnvironmentCRC() const { return Initial->Ecology; }
     uint32 FHomeTerrain::DecorationSeed() const { return Galaxy::Sample(Initial->Seed, "decoration"); }
+    uint32 FHomeTerrain::WildlifeSeed() const { return Galaxy::Sample(Initial->Seed, "wildlife/v1"); }
     TConstArrayView<FTree> FHomeTerrain::Trees() const { return Initial->Forest; }
     int32 FHomeTerrain::TreeWood() const { return Initial->Config.TreeWood; }
+
+    TArray<FSurfaceSite> FHomeTerrain::BuildSurfaceSites() const
+    {
+        auto Directions = Initial->Climate.SurfaceGrid().directions();
+        if (Directions.size() != 2562)
+        {
+            // 初林气候网更密，独立选取四级球网，不依赖不同细分层的编号关系。
+            static const auto Grid = Sphere::SphereGrid::build(4);
+            if (!Grid) return {};
+            Directions = Grid->directions();
+        }
+
+        // 首次探索只走到山口，完整主路和木材路线仍由 IsReserved 保护。
+        TArray<FPointM> Approach;
+        for (const FVector& P : ApproachTrail()) Approach.Add(ToPointM(P));
+
+        const uint32 Seed = WildlifeSeed();
+        const double R = Radius();
+        const auto Plateau = ToPointM(Landmarks().Plateau);
+        TArray<FSurfaceSite> Sites;
+        Sites.Reserve(int32(Directions.size()));
+        for (const auto& Direction : Directions)
+        {
+            const int32 Id = Sites.Num();
+            const auto Jitter = [Seed, Id](uint32 Axis)
+            {
+                return (SiteTicket(Seed, "jitter", {uint32(Id), Axis}) + .5) / 2147483648. - 1.;
+            };
+            const auto Frame = Sphere::local_frame(Direction);
+            if (!Frame) return {};
+            const FVector Up = (FromPointM(Direction) + .015 *
+                (Jitter(0) * FromPointM(Frame->right) + Jitter(1) * FromPointM(Frame->back))).GetSafeNormal();
+            const auto V = ToPointM(Up);
+            const auto PlateauArc = Sphere::arc_length(V, Plateau, R);
+            if (!PlateauArc) return {};
+            double Arc = std::numeric_limits<double>::infinity();
+            FVector Closest = FVector::ZeroVector;
+            if (!Approach.IsEmpty())
+            {
+                const auto Nearest = Sphere::closest_on_path(V, {Approach.GetData(), size_t(Approach.Num())}, R);
+                if (!Nearest) return {};
+                Arc = Nearest->distance;
+                Closest = FromPointM(Nearest->closest);
+            }
+            const double Height = R + SurfaceHeight(Up);
+            if (!FMath::IsFinite(Height) || Height <= 0.) return {};
+            Sites.Add({Id, Up * Height, *PlateauArc, Arc, Closest});
+        }
+        return Sites;
+    }
 
     FEnvironment FHomeTerrain::Environment(FVector Direction) const
     {
@@ -254,10 +314,35 @@ namespace GH::Planet
         return Unit ? Initial->Height(*Unit) : 0.;
     }
 
+    void FHomeTerrain::SampleSurfaceGrid(TArray<FVector>& PointsM, TArray<FIntVector>& Faces) const
+    {
+        const auto& Grid = Initial->Climate.SurfaceGrid();
+        PointsM.Reset(int32(Grid.directions().size()));
+        Faces.Reset(int32(Grid.triangles().size()));
+        for (const auto& Up : Grid.directions())
+            PointsM.Add(FromPointM(Up) * (Radius() + Initial->Height(Up)));
+        for (const auto& Face : Grid.triangles())
+            Faces.Emplace(int32(Face[0]), int32(Face[1]), int32(Face[2]));
+    }
+
     double FHomeTerrain::Density(FIntVector Point) const
     {
         if (const float* Value = Changes.Find(Point)) return *Value;
         return Initial->Density(FVector(Point));
+    }
+
+    bool FHomeTerrain::IsSolid(FVector LocalM) const
+    {
+        if (LocalM.ContainsNaN() || LocalM.Size() > OuterRadius() + 2.) return false;
+        const FIntVector Base(FMath::FloorToInt(LocalM.X), FMath::FloorToInt(LocalM.Y), FMath::FloorToInt(LocalM.Z));
+        const FVector T = LocalM - FVector(Base);
+        double Value = 0.;
+        for (int32 Z = 0; Z <= 1; ++Z)
+        for (int32 Y = 0; Y <= 1; ++Y)
+        for (int32 X = 0; X <= 1; ++X)
+            Value += Density(Base + FIntVector(X,Y,Z)) *
+                (X ? T.X : 1.-T.X) * (Y ? T.Y : 1.-T.Y) * (Z ? T.Z : 1.-T.Z);
+        return Value < 0.;
     }
 
     Inventory::EResource FHomeTerrain::MaterialAt(FIntVector Point) const
@@ -267,27 +352,32 @@ namespace GH::Planet
         return Initial->Material(FVector(Point));
     }
 
-    TArray<FIntVector> FHomeTerrain::Chunks() const
+    bool FHomeTerrain::MayHaveSurface(const FChunkSamples& Samples) const
     {
-        TSet<FIntVector> Keys = EditedChunks;
+        // 深层隧道和高空填土独立于天然球壳。外扩范围也覆盖洞壁法线。
+        if (EditedChunks.Contains(Samples.Key)) return true;
+        const FBox Block(FVector(Samples.Min), FVector(Samples.Max));
+        const auto& Layout = Initial->Layout;
+        if (Layout.Cave.Box.Intersect(Block)) return true;
+        for (const auto& Adit : Layout.Adit)
+            if (Adit.Box.Intersect(Block)) return true;
+
         const double Relief = Initial->Config.ReliefM;
-        const double Outer = Radius() + Relief;
-        const int32 N = FMath::CeilToInt((Outer + 1) / ChunkSize);
-        const double Padding = FMath::Sqrt(3.) * (ChunkSize * .5 + 1.);
-        for (int32 Z = -N; Z < N; ++Z)
-        for (int32 Y = -N; Y < N; ++Y)
-        for (int32 X = -N; X < N; ++X)
+        const FVector Farthest = Block.GetCenter().GetAbs() + Block.GetExtent();
+        return Block.ComputeSquaredDistanceToPoint(FVector::ZeroVector) <= FMath::Square(Radius() + Relief) &&
+            Farthest.SizeSquared() >= FMath::Square(Radius() - Relief);
+    }
+
+    FHomeTerrain FHomeTerrain::GeometrySnapshot(ESurfaceSource Source) const
+    {
+        FHomeTerrain Field(Initial);
+        if (Source != ESurfaceSource::Natural)
         {
-            const FIntVector Key(X, Y, Z);
-            const FVector Center = FVector(X + .5, Y + .5, Z + .5) * ChunkSize;
-            const double R = Center.Size();
-            // 外壳和洞穴分别覆盖法线所需的块外一层。高处填土和深层施工由 EditedChunks 补充。
-            const FBox Block = FBox::BuildAABB(Center, FVector(ChunkSize * .5 + 1.));
-            const auto& Layout = Initial->Layout;
-            if ((R <= Outer + Padding && R >= Radius() - Relief - Padding) ||
-                Layout.Cave.Box.Intersect(Block) || Layout.Adit[0].Box.Intersect(Block) || Layout.Adit[1].Box.Intersect(Block))
-                Keys.Add(Key);
+            Field.Changes = Changes;
+            Field.EditedChunks = EditedChunks;
+            Field.EditedRadiusM = EditedRadiusM;
+            if (Source == ESurfaceSource::Colored) Field.Placed = Placed;
         }
-        return SortedChunks(Keys);
+        return Field;
     }
 }

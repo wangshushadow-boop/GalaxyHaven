@@ -6,7 +6,9 @@ namespace GH::Building
 {
     bool FBlueprintSelection::Matches(const AGHGalaxyGameState& Scene) const
     {
-        return Scene.Structures().Revision() == Revision && Scene.Home().Revision() == TerrainRevision;
+        // 区块卸载不改权威修订。选区失去现场碰撞后，只能作为本地草稿读取。
+        return Scene.Structures().Revision() == Revision && Scene.Home().Revision() == TerrainRevision &&
+            !Source.Parts.ContainsByPredicate([](const FPiece& P){ return !P.Active(); });
     }
 
     void FBlueprintSelection::RecordSite(const AGHGalaxyGameState& Scene)
@@ -101,11 +103,14 @@ namespace GH::Building
     EPlacement FBlueprintSelection::Sample(const FPiece& Part, const TArray<FPiece>& Scene, FBlueprintDesign& Design)
     {
         if (Part.AssemblyPath.IsEmpty()) return EPlacement::Invalid;
-        // 只采集同一现场实例仍在位的成员，保留内部子组。
+        // 部分成员尚未加载时拒绝整组采样，避免把半个跨区块组合存成完整设计。
         TArray<int32> Members;
         for (const auto& Piece : Scene)
-            if (Piece.Fixed() && !Piece.AssemblyPath.IsEmpty() && Piece.AssemblyPath[0] == Part.AssemblyPath[0])
-                Members.Add(Piece.Id);
+        {
+            if (!Piece.Fixed() || Piece.AssemblyPath.IsEmpty() || Piece.AssemblyPath[0] != Part.AssemblyPath[0]) continue;
+            if (!Piece.Active()) return EPlacement::Stale;
+            Members.Add(Piece.Id);
+        }
         return CaptureBlueprint(Scene,Members,Part.Id,Design);
     }
 

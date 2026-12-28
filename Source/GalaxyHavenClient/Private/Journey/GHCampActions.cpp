@@ -41,9 +41,7 @@ namespace GH::Camp
         const auto* Game = World->GetGameState<AGHGalaxyGameState>();
         if (!Game || CatalogVersion(Command, Game) != Version) return false;
         if (Command == A::Learn || Command == A::Dash) return true;
-        if (Command == A::Accept)
-            return (Progress.Quest.Stage == EGHQuest::Available || Progress.Quest.Stage == EGHQuest::Claimed) &&
-                !Progress.Quest.Claimed.Contains(Id);
+        if (Command == A::Accept) return Journey::CheckAcceptQuest(Progress.Quest, Id) == EGHResult::Success;
         return Journey::QuoteVersion(Command, World) == Quote;
     }
 

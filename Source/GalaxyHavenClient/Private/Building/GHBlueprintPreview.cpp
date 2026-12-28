@@ -1,4 +1,6 @@
 #include "Building/GHBlueprintPreview.h"
+#include "Camera/GHCamera.h"
+#include "Camera/GHCameraProjection.h"
 #include "Components/LineBatchComponent.h"
 #include "Building/GHPartShape.h"
 #include "Building/GHBuildingView.h"
@@ -101,7 +103,7 @@ namespace GH::Building
         bool bFound = false;
         for (int32 Index : Indices)
         {
-            if (!Scene.IsValidIndex(Index)) continue;
+            if (!Scene.IsValidIndex(Index) || !Scene[Index].Active()) continue;
             Add(Scene[Index],Tint);
             bFound = true;
         }
@@ -116,13 +118,15 @@ namespace GH::Building
             FRotationMatrix::MakeFromZ(Delta).ToQuat(),FLinearColor::Red});
     }
 
-    void FBlueprintPreview::MarkSnap(const Module::FSnapGuide& Snap, const AActor& Camera)
+    void FBlueprintPreview::MarkSnap(const Module::FSnapGuide& Snap, const FGHCamera& Camera)
     {
         if (Snap.Points.IsEmpty()) return;
+        const auto View = Camera.Projection();
+        if (!View) return;
         // 标记始终朝向镜头。只画求解时留下的接点，钻掉的格子不再出现。
-        const double Size = FMath::Clamp(FVector::Dist(Camera.GetActorLocation(),Snap.Selected)*.009,1.,Module::HalfWidth*.45);
-        const FVector Right = Camera.GetActorRightVector()*Size;
-        const FVector Up = Camera.GetActorUpVector()*Size;
+        const double Size = FMath::Clamp(FVector::Dist(View.Eye,Snap.Selected)*.009,1.,Module::HalfWidth*.45);
+        const FVector Right = View.Right*Size;
+        const FVector Up = View.Up*Size;
         const FLinearColor Cyan(.05f,.86f,1.f);
         for (const auto& P : Snap.Points)
         {
@@ -146,7 +150,7 @@ namespace GH::Building
             for (int32 I = 0; I < Piece.SupportCount(); ++I)
             {
                 const int32 Index = Algo::BinarySearchBy(Scene,Piece.SupportAt(I),&FPiece::Id);
-                if (Index == INDEX_NONE) continue;
+                if (Index == INDEX_NONE || !Scene[Index].Active()) continue;
                 Markers.Reset();
                 JointMarkers(Scene[Index],Piece,Markers);
                 for (const auto& World : Markers)
@@ -199,11 +203,11 @@ namespace GH::Building
         }
     }
 
-    void FBlueprintPreview::Show(AActor& Camera, bool bPlacement)
+    void FBlueprintPreview::Show(AActor& Owner, bool bPlacement)
     {
         if (!Lines.IsValid() && (!Boxes.IsEmpty() || !Edges.IsEmpty()))
         {
-            Lines = NewObject<ULineBatchComponent>(&Camera);
+            Lines = NewObject<ULineBatchComponent>(&Owner);
             Lines->SetCollisionEnabled(ECollisionEnabled::NoCollision);
             Lines->SetGenerateOverlapEvents(false);
             Lines->SetCanEverAffectNavigation(false);
@@ -215,7 +219,7 @@ namespace GH::Building
         TArray<FBatchedLine> Batch;
         Batch.Reserve(Boxes.Num() * 12 + Edges.Num());
         // 放置轮廓用前景线，旋转轴和吸附标记保持独立配色。
-        const auto* Options = bPlacement ? UGHPlayerSettings::For(Camera.GetWorld()) : nullptr;
+        const auto* Options = bPlacement ? UGHPlayerSettings::For(Owner.GetWorld()) : nullptr;
         const float Opacity = Options ? float(Options->Get(GH::Options::EId::Opacity)) : 1.f;
         const auto Depth = bPlacement ? SDPG_Foreground : SDPG_World;
         for (const auto& Edge : Edges)

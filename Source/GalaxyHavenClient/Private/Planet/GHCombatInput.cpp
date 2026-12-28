@@ -1,4 +1,4 @@
-#include "Planet/SGHPlanetView.h"
+#include "UI/Surface/SGHPlanetView.h"
 #include "Combat/GHImpactRouter.h"
 #include "Combat/GHMeleeContact.h"
 #include "Combat/GHTrainingBeast.h"
@@ -11,7 +11,7 @@
 
 bool SGHPlanetView::CanAttackWithPointer() const
 {
-    if (!bWalking || !bNetworkPlayer || Modes.Building() || !Walker.IsValid() || !Player.IsValid()) return false;
+    if (!Camera.OnSurface() || !bNetworkPlayer || Modes.Building() || !Walker.IsValid() || !Player.IsValid()) return false;
     const auto Item = Walker->HeldItem();
     return GH::Planet::IsRanged(Item) || (IsMouseLook() && GH::Planet::CanMelee(Item));
 }
@@ -108,7 +108,7 @@ FReply SGHPlanetView::ReloadWeapon()
     {
         BlockGun.SwitchMode();
         ClearBuildPreview();
-        PointerState.CancelClick();
+        Camera.Controls.CancelClick();
     }
     else return FReply::Unhandled();
     return FReply::Handled();
@@ -140,13 +140,12 @@ void SGHPlanetView::UpdateAimFeedback(float DeltaSeconds)
         if (!bOutsideBowSeat) BowTarget = Target;
         if (HeldItem == EGHHeldItem::Firearm)
             Walker->Ranged().AimFirearm(bAiming ? Direction : FVector::ZeroVector);
-        else Walker->Ranged().PreviewBow(Direction, float(AimAlpha), Point);
+        else Walker->Ranged().PreviewBow(Direction, float(Camera.AimWeight()), Point);
         if (bBowHeld) Walker->Ranged().AimBow(Direction);
     }
     RangedFlash = FMath::Max(0.f, RangedFlash - DeltaSeconds);
     if (auto* FX = Walker->GetWorld()->GetSubsystem<UGHImpactRouter>())
     {
-        FX->AllowCamera(IsMouseLook() && !bAiming && !Modes.Building() && !bBowHeld && HasKeyboardFocus());
         // 箭可能在换枪后才命中，以服务端回执区分来源，锁定本次提示的时长。
         const bool bArrowHit = FX->TakeArrow();
         const bool bFirearmHit = FX->TakeFirearm();

@@ -1,6 +1,8 @@
 #include "Planet/GHPlanetMesh.h"
 #include "Planet/GHEnvironment.h"
 #include "Planet/GHHomeTerrain.h"
+#include "Planet/GHHomeScene.h"
+#include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Generators/SphereGenerator.h"
 
@@ -8,7 +10,21 @@ namespace GH::Planet
 {
     using namespace UE::Geometry;
 
-    static FVector4f Shade(FVector P, FVector Normal, const FHomeTerrain& Field, Inventory::EResource Material)
+    UDynamicMeshComponent* MakeScenery(AGHHomeScene& Scene, UMaterialInterface* Material)
+    {
+        auto* Visual = NewObject<UDynamicMeshComponent>(&Scene, NAME_None, RF_Transient);
+        Visual->SetCanEverAffectNavigation(false);
+        Visual->SetGenerateOverlapEvents(false);
+        Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Visual->SetDeferredCollisionUpdatesEnabled(true, false);
+        Visual->SetCastShadow(false);
+        Visual->SetWorldLocation(HomeCenter);
+        Visual->SetTangentsType(EDynamicMeshComponentTangentsMode::NoTangents);
+        Visual->SetMaterial(0, Material);
+        return Visual;
+    }
+
+    FVector4f ShadeSurface(FVector P, FVector Normal, const FHomeTerrain& Field, Inventory::EResource Material)
     {
         const FVector Up = P.GetSafeNormal();
         const double Height = P.Size() - Field.Radius();
@@ -57,7 +73,7 @@ namespace GH::Planet
             const FVector P = Mesh.GetVertex(I) * .01 + FVector(Origin);
             const FVector Normal(Normals->GetElement(I));
             const auto Material = bGround ? Field.SurfaceMaterial(P, Normal) : Inventory::ResourceCount;
-            Colors->AppendElement(Shade(P, Normal, Field, Material));
+            Colors->AppendElement(ShadeSurface(P, Normal, Field, Material));
         }
         for (int32 I : Mesh.TriangleIndicesItr()) Colors->SetTriangle(I, Mesh.GetTriangle(I));
     }

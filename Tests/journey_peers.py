@@ -6,6 +6,7 @@ import re
 from journey_building import BUILDING, verify_building
 from journey_catalog import VERSION_ERRORS, published_version, verify_version
 from journey_logs import read_log, report_hit_samples, report_hit_traffic, report_page_bytes, verify_debug
+from journey_plan import EFFECT_CASES
 
 ROLES = {
     "AllItems": (r"NetworkAllItems OK capacity=(\d+)", ["35", "35"]),
@@ -13,6 +14,7 @@ ROLES = {
     "QuestVariant": (r"NetworkQuestVariant OK first=(\d) hits=2 quest=5091 monster=6091 table=7091 brick=2 balance=137\b", ["0", "1"]),
     "SkillVariant": (r"NetworkSkillVariant OK driver=(\d) balance=(\d+) skill=3091", [("0", "0"), ("1", "11")]),
     "ItemVariant": (r"NetworkItemVariant OK driver=(\d) entry=128 window=110-230 healed=4\+6\b", ["0", "1"]),
+    "RiposteKill": (r"NetworkRiposteKill OK driver=(\d) health=52 applied=12 healed=4\+2 loot=(\d)", [("0", "0"), ("1", "1")]),
     "JourneyIsolation": (r"NetworkJourneyIsolation OK driver=(\d) hp=60 order=(\d)", [("0", "0"), ("1", "1")]),
     "Catalog": (r"NetworkCatalog OK driver=(\d) balance=(\d+) planks=(\d+)", [("0", "0", "0"), ("1", "13", "3")]),
     "CatalogReject": (r"NetworkCatalogReject OK driver=(\d) rejected=11", ["0", "1"]),
@@ -36,6 +38,9 @@ ROLES = {
     "ArcheryInput": (r"NetworkArcheryInput OK driver=(\d) shots=1 hp=80", ["0", "1"]),
     "ArcheryParty": (r"NetworkArcheryParty OK first=(\d) shots=3 loot=1", ["0", "1"]),
     "WildArchery": (r"NetworkWildArchery OK driver=(\d) shots=2 hp=0", ["0", "1"]),
+    "PoisonArchery": (r"NetworkPoisonArchery OK driver=(\d) shots=1 ticks=2 hp=0 loot=(\d)", [("0", "0"), ("1", "1")]),
+    "FireArchery": (r"NetworkFireArchery OK player=\d+ builder=(\d) revision=4 shots=1 spent=(\d) ticks=3 group=2 members=2\b",
+                    [("0", "0"), ("1", "1")]),
     "PackHunt": (r"NetworkPackHunt OK victim=(\d) target=\d+ warned=2\b", ["0", "1"]),
     "FieldHunt": (r"NetworkFieldHunt OK first=(\d) quest=5191 ready=2 loot=1 table=7101 down=2 generation=\d+ retry=1\b", ["0", "1"]),
     "WorkOrder": (r"NetworkWorkOrder OK first=(\d) owner=\d+ order=(\d+) wood=(\d+) plank=(\d+) cycle=1\b",
@@ -51,36 +56,164 @@ ROLES = {
 }
 
 
+WILD_ID = r"id=(\d+) monster=(\d+) generation=(\d+)"
+WILD_XYZ = r"(-?\d+\.\d+,-?\d+\.\d+,-?\d+\.\d+)"
+
+
+def wildlife_report(data):
+    """核对整球预留巢位与本批已激活数量。晚加入不能重抽名额。"""
+    targets = re.findall(r"GalaxyHaven wildlife target=(\d+)", data)
+    reports = re.findall(r"\bWildPopulation [^\r\n]+", data)
+    if len(targets) != 1 or not 20 <= int(targets[0]) <= 30 or not reports:
+        print("种群名额或分配记录异常", targets)
+        return None
+    count = int(targets[0])
+    # 补位时每轮只统计新建的外围名额，存活总量则是全场快照。
+    quota = min(5, math.ceil(.15 * count))
+    priority = near = present = 0
+    reach = 0.
+    for line in reports:
+        batch = dict(re.findall(r"\b(\w+)=(\S+)", line))
+        try:
+            placed, total = map(int, batch["priority"].split("/"))
+            selected = int(batch["selected"])
+            present += selected
+            priority += placed
+            trail = int(batch["trail"])
+            near += trail
+            if trail:
+                reach = float(batch["detectionCm"]) / 100
+            if (total != quota or not 0 <= trail <= placed or near > 1 or
+                    not trail <= int(batch["trailChecks"]) <= 4 or
+                    not 0 <= placed <= selected <= int(batch["eligible"]) <= int(batch["candidates"]) or
+                    not 0 <= int(batch["active"]) <= present or
+                    int(batch["target"]) != count or present + int(batch["missing"]) != count or
+                    int(batch["present"]) != present or int(batch["alive"]) != present or int(batch["down"])):
+                print("野怪分配统计异常", line)
+                return None
+        except (KeyError, ValueError):
+            print("野怪分配摘要无效", line)
+            return None
+    if present != count or not re.fullmatch(WILD_XYZ, batch.get("plateau", "")):
+        print("普通地形未满员或缺少台地坐标", reports[-1])
+        return None
+    print(reports[-1], flush=True)
+    return count, quota, priority, near, reach, batch["plateau"]
+
+
+def wildlife_spawns(data, diameter):
+    """用天然巢位复核外围和巢距，再独立核对现场初生实体。"""
+    report = wildlife_report(data)
+    if not report:
+        return None
+    count, quota, priority, near, reach, center = report
+    rows = re.findall(r"Wildlife site id=(\d+) monster=(\d+) site=(\d+) home=" + WILD_XYZ +
+                      r" approachM=(-?\d+\.\d+) sight=([01])", data)
+    sites = {int(number): (int(monster), int(site)) for number, monster, site, *_ in rows}
+    species = [sites[number][0] for number in sorted(sites)]
+    if (len(rows) != count or sorted(sites) != list(range(1, count + 1)) or
+            len({site for _, site in sites.values()}) != count or set(species) != {6101, 6102} or
+            any(a == b for a, b in zip(species, species[1:]))):
+        print("天然巢位编号或物种轮换异常", sites)
+        return None
+
+    def radial(xyz):
+        # 世界坐标减 GH::Planet::HomeCenter，长度仍为厘米。
+        x, y, z = map(float, xyz.split(","))
+        point = x, y, z - 100000
+        radius = math.hypot(*point)
+        return tuple(v / radius for v in point) if radius else None
+
+    def arc(a, b):
+        # 短弧米数 = 基准球直径 × 半圆心角。
+        return diameter * math.asin(min(1., math.dist(a, b) / 2))
+
+    plateau = radial(center)
+    homes = []
+    minimum = maximum = 0
+    for number, _, _, xyz, approach, sight in rows:
+        direction = radial(xyz)
+        if not direction or not plateau:
+            return None
+        if int(sight) != (near if number == "1" else 0):
+            print("主路视线记录与首槽统计不符", number, sight, near)
+            return None
+        # 坐标按毫米取整，给距离留 2 mm 误差。外围和靠路是软目标，只核实实际达成数。
+        if int(number) <= quota:
+            distance = arc(direction, plateau)
+            inside = 30.002 <= distance <= 44.998
+            possible = 29.998 <= distance <= 45.002
+            minimum += inside
+            maximum += possible
+            # 距主路近也可能被遮挡。仅对成功通过视线判定的落点核实弧长上限。
+            if int(sight) and not (possible and 0 <= float(approach) <= reach + .001):
+                print("首槽主路优先超出外围或发现距离", distance, approach, reach)
+                return None
+        for unit in homes:
+            spacing = arc(direction, unit)
+            if spacing < 14.998:
+                print("天然巢心短弧不足", number, f"{spacing:.3f} m")
+                return None
+        homes.append(direction)
+    if not minimum <= priority <= maximum:
+        print("外围统计与落地记录不符", minimum, maximum, priority)
+        return None
+    # 该用例两人停留在同一落地区。远处只有巢位，现场生命只发布一次。
+    events = re.findall(r"Wildlife (?:birth " + WILD_ID + r" site=(\d+)|pose id=(\d+)) xyz=" + WILD_XYZ, data)
+    active, positions = {}, {}
+    for number, monster, generation, site, moved, xyz in events:
+        point = tuple(map(float, xyz.split(",")))
+        if moved:
+            positions[int(moved)] = point
+            continue
+        key = int(number)
+        if key in active or sites.get(key) != (int(monster), int(site)) or int(generation) != 1:
+            print("活动实体重复或不符合预留槽位", number, monster, site, generation)
+            return None
+        # 后激活的个体要避开其他兽当前的位置，而非它们最早的出生点。
+        if any(math.dist(point, other) < 799.8 for other in positions.values()):
+            print("野怪初生间距不足", number, xyz)
+            return None
+        active[key] = int(monster)
+        positions[key] = point
+    if not 0 < len(active) < count or re.search(r"Wildlife wake |Wild sleep ", data):
+        print("落地区活动数量异常或出现重复唤醒", len(active), count)
+        return None
+    return sorted((key, monster, 1) for key, monster in active.items())
+
+
 def verify_wildlife(session):
     """按编号依次匹配权威轨迹。客户端可以跳过服务端采样，但是不能自行生成位置。"""
     routes = {}
     surfaces = set()
     for actor in ("Server", "Client1", "Client2"):
         data = read_log(session / f"{actor}.log")
+        planet = re.search(r"GalaxyHaven planet (id=\S+ version=\d+ seed=\d+ diameter=(\d+) template=[^\r\n]+)", data)
         surface = re.search(r"GalaxyHaven home ready: (radius=\d+m chunks=\d+ crc=\w+ mesh=\w+)", data)
-        if not surface:
+        if not planet or not surface:
             return False
-        surfaces.add(surface[1])
+        surfaces.add((planet[1], surface[1]))
         if actor == "Server":
-            targets = re.findall(r"GalaxyHaven wildlife target=(\d+)", data)
-            if len(targets) != 1 or not 20 <= int(targets[0]) <= 30:
+            population = wildlife_spawns(data, int(planet[2]))
+            if not population:
                 return False
-            count = int(targets[0])
-        elif f"NetworkWildlife OK count={count}" not in data:
-            return False
+            count = len(population)
+        else:
+            observed = sorted(tuple(map(int, row)) for row in re.findall(r"Wildlife observed " + WILD_ID, data))
+            if (observed != population or data.count("NetworkWildlife ready count=") != 1 or
+                    f"NetworkWildlife OK count={count}" not in data):
+                print(actor, "种群与专服落地记录不一致", observed, population)
+                return False
         tracks = {}
-        for number, xyz in re.findall(r"Wildlife pose id=(\d+) xyz=([0-9.,-]+)", data):
+        for number, xyz in re.findall(r"Wildlife pose id=(\d+) xyz=" + WILD_XYZ, data):
             tracks.setdefault(int(number), []).append(tuple(map(float, xyz.split(","))))
-        if set(tracks) != set(range(1, count + 1)):
+        if set(tracks) != {number for number, _, _ in population}:
             print(actor, "野怪编号不完整", tracks.keys())
             return False
         if actor == "Server":
             routes = tracks
             # 本用例不改地形，不能靠重新选点或瞬移通过行走检查。坐标按毫米记录。
             for number, points in routes.items():
-                if any(math.dist(points[0], route[0]) < 799.8 for i, route in routes.items() if i < number):
-                    print("野怪出生间距不足", number)
-                    return False
                 steps = list(map(math.dist, points, points[1:]))
                 if sum(steps) < 150 or max(steps) > 40:
                     print("野怪未游荡或发生位置跳变", number)
@@ -295,6 +428,23 @@ def verify_peers(session, case):
                 if not re.search(rf"Network{case} OK .* {key}={serial}\b", data):
                     print(actor, case, "客户端与专服的预警对象或野兽代次不符")
                     return False
+        if actor == "Server" and case in ("PoisonArchery", "FireArchery"):
+            if re.findall(r"LogGHArchery: Verbose: shoot id=(\d+) power=(\d+)", data) != [("1", "40")]:
+                print(case, "专服未确认唯一满蓄射击")
+                return False
+            if case == "FireArchery":
+                late = read_log(session / "Client3.log")
+                if (scene[1] not in late or not re.search(r"NetworkFireArchery late player=\d+ revision=4 group=2 members=2\b", late)
+                        or not re.search(r"building page player=\S+ seq=1 base=-1 rev=4 offset=0 count=3 total=3\b", data)):
+                    print(case, "晚加入端未取得脱落后的完整结构")
+                    return False
+        if actor == "Server" and case in ("PoisonArchery", "RiposteKill"):
+            monster, table = (6101, 7101) if case == "PoisonArchery" else (6001, 7001)
+            defeats = re.findall(r"Quest defeat player=\d+ encounter=\d+ monster=(\d+) table=(\d+) version=\d+ "
+                                 r"quest=\d+ progress=\d+ pending=(\d+) serial=(\d+) drop=(\d) credit=(\d)", data)
+            if defeats != [(str(monster), str(table), "1", "1", "1", "0")]:
+                print(case, "击败或掉落次数错误", defeats)
+                return False
         if case == "WildCombat" and actor == "Server":
             bites = re.findall(r"Wild bite id=1 generation=1 hp=(\d+)", data)
             if not bites or int(bites[-1]) >= 100:
@@ -388,6 +538,11 @@ def verify_results(session, case, clients, *, ticket=None, second=None, build_tr
         return all(f"NetworkSharedRules OK walk=615 cost=3 fov={fov}" in
                    read_log(session / f"{client}.log")
                    for client, fov in (("Client1", 97), ("Client2", 101)))
+    if case in EFFECT_CASES:
+        if not ticket or read_log(log).count("GHDebug grant session=") != 1 or any(
+                ticket in read_log(session / f"{actor}.log") for actor in ("Server", *clients)):
+            return False
+        return verify_peers(session, case)
     if ticket or case in ("TuningRestart", "DebugDisabled", "DebugServer"):
         return verify_debug(session, case, clients, ticket, second)
     if case == "HitFeedback" and os.environ.get("GH_HIT_TRAFFIC") == "1" and not report_hit_traffic(log):

@@ -8,6 +8,7 @@
 #include "GHBeast.generated.h"
 
 class AGHPlanetCharacter;
+struct FCollisionQueryParams;
 struct FGHImpactEvent;
 enum class EGHImpactSource : uint8;
 namespace gametools::combat { struct StrikeResult; }
@@ -23,6 +24,9 @@ namespace GH::Combat
 
     // 专服在一批战斗视线判定前结清旧火。结构变化会同步通知，调用方需复核持有的动作。
     GALAXYHAVENGAMEPLAY_API bool PrepareSight(UWorld& World);
+    // 实体感知和出生前的主路采样共用玩家眼高、射线方向及遮挡通道。
+    GALAXYHAVENGAMEPLAY_API bool HasSightLine(UWorld& World, const FVector& BeastCenter,
+        const FVector& PlayerCenter, const FVector& PlayerUp, const FCollisionQueryParams& Query);
 }
 
 // 反击只提供攻击方的规则。护甲是否穿戴、格挡和闪避仍由角色在接触时判断。
@@ -45,6 +49,8 @@ public:
         FVector Direction, bool bHeavy, const FGHArrowEffect& Effect = {});
     int32 Health() const { return HitPoints; }
     int32 Encounter() const { return Generation; }
+    // 最早尚未结算的毒跳时刻（世界秒），可能早于当前帧。
+    TOptional<double> NextPoisonTime() const;
     // 返回 false 时本次接触的目标已倒地、换代或销毁。
     bool SettlePoison(const FGHArrowSource* Ending = nullptr);
     virtual bool CanReceiveArrow(const AGHPlanetCharacter&, const FGHTrainingEncounter*) const { return true; }
@@ -65,7 +71,7 @@ protected:
         FGHImpactEvent& Event, int32 DrainBp = 0);
     virtual void ApplyRangedReaction(FVector Direction, uint8 Tier) PURE_VIRTUAL(AGHBeast::ApplyRangedReaction, );
     virtual void RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged) PURE_VIRTUAL(AGHBeast::RecordHit, );
-    virtual void NotifyDefeat(AGHPlanetCharacter& Killer) PURE_VIRTUAL(AGHBeast::NotifyDefeat, );
+    virtual void NotifyDefeat(AGHPlanetCharacter& Killer, double DefeatTime) PURE_VIRTUAL(AGHBeast::NotifyDefeat, );
     UPROPERTY(Replicated) int32 HitPoints = 0;
     UPROPERTY(Replicated) int32 Generation = 1;
 

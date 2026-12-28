@@ -1,14 +1,13 @@
-#include "Planet/SGHPlanetView.h"
-#include "Building/GHBuildText.h"
+#include "UI/Surface/SGHPlanetView.h"
+#include "UI/Building/GHBuildText.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Materials/MaterialInterface.h"
-#include "Camera/CameraActor.h"
 #include "Building/GHConstructionTarget.h"
 #include "HAL/IConsoleManager.h"
 #include "Settings/GHRuleDefaults.h"
 #include "Building/GHWinch.h"
 #include "Building/GHPartShape.h"
-#include "Building/SGHBlueprintPanel.h"
+#include "UI/Building/SGHBlueprintPanel.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -59,7 +58,7 @@ void SGHPlanetView::SetBuildAction(TOptional<EGHBuildAction> Action, TOptional<F
     if (BlueprintActive() && (Action || !Blueprints->Browsing())) Blueprints->Close();
     ClearSelection();
     Modes.SetTool(Action);
-    PointerState.CancelClick();
+    Camera.Controls.CancelClick();
     ResetBuildView(Modes.Building());
     BlockGun = {};
     if (Part) Construction.SelectPart(*Part, PreviousLength);
@@ -90,7 +89,7 @@ FReply SGHPlanetView::ControlWinch(EGHBuildAction Action)
     const auto& Winch = Walker->WinchTool().State();
     if (Winch.A.Id && (Action == EGHBuildAction::Release || Winch.B.Id))
     {
-        PointerState.CancelClick();
+        Camera.Controls.CancelClick();
         Walker->Construction().SubmitWinchControl(Action);
         ClearBuildPreview();
     }
@@ -99,10 +98,10 @@ FReply SGHPlanetView::ControlWinch(EGHBuildAction Action)
 
 GH::Building::FBuildAlignment* SGHPlanetView::RotationTarget()
 {
-    if (!bWalking || !Walker.IsValid() || Modes.PanelOpen() || PointerState.IsOrbiting()) return nullptr;
+    if (!Camera.OnSurface() || !Walker.IsValid() || Modes.PanelOpen() || Camera.Controls.IsOrbiting()) return nullptr;
     if (BlueprintActive()) return Blueprints->RotationTarget();
     return Modes.Placing() && Construction.Alignment.Mode() != EGHBuildPattern::Span &&
-        !Construction.Draft().Stroke && !Construction.Draft().Frozen && !PointerState.IsPressed() ? &Construction.Alignment : nullptr;
+        !Construction.Draft().Stroke && !Construction.Draft().Frozen && !Camera.Controls.IsPressed() ? &Construction.Alignment : nullptr;
 }
 
 bool SGHPlanetView::HandleRotationKey(const FKeyEvent& Event)
@@ -176,7 +175,7 @@ int32 SGHPlanetView::SubmitPlacement(const FGHBuildRequest& Request)
 
 GH::Building::FConstructionTarget SGHPlanetView::BuildTarget()
 {
-    return {Construction, BuildFocus, *Walker.Get(), *Camera.Get(), *Preferences, Buildings,
+    return {Construction, BuildFocus, *Walker.Get(), Camera, *Preferences, Buildings,
         TerrainMaterial.Get(), BrushHint, bPassivePreview, IsBuildRotating(), BlockGun.Shell()};
 }
 
@@ -190,7 +189,7 @@ void SGHPlanetView::ClearBuildPreview()
 FReply SGHPlanetView::SampleConstruction()
 {
     using namespace GH::Building;
-    if (!Walker.IsValid() || Construction.Draft().Stroke || EntryDrag().Pulling() || PointerState.IsPressed() ||
+    if (!Walker.IsValid() || Construction.Draft().Stroke || EntryDrag().Pulling() || Camera.Controls.IsPressed() ||
         (BlueprintActive() && (!Blueprints->Quick() || Blueprints->Held()))) return FReply::Handled();
     FVector Eye, Aim;
     FHitResult Hit;
@@ -223,7 +222,7 @@ FReply SGHPlanetView::SampleConstruction()
 FReply SGHPlanetView::BeginConstruction(const FPointerEvent& Mouse)
 {
     using namespace GH::Building;
-    if (!Walker.IsValid() || !Camera.IsValid() || Construction.Draft().Stroke || Placements.Pending() ||
+    if (!Walker.IsValid() || !Camera.Actor() || Construction.Draft().Stroke || Placements.Pending() ||
         (!IsMouseLook() && !IsWorldPoint(Mouse.GetScreenSpacePosition()))) return FReply::Handled();
     const bool bLook = BeginToolPress(Mouse);
     if (Construction.Draft().Frozen) return ConfirmStock();
@@ -262,7 +261,7 @@ FReply SGHPlanetView::EndConstruction(const FPointerEvent& Mouse)
 
 FReply SGHPlanetView::ConfirmStock()
 {
-    if (!Walker.IsValid() || !Camera.IsValid() || Placements.Pending()) return FReply::Handled();
+    if (!Camera.Active() || !UsingBuildView() || Placements.Pending()) return FReply::Handled();
     if (Construction.Confirm([this](const FGHBuildRequest& Request) { BuildTarget().PreviewStock(Request); }) &&
         SubmitPlacement(*Construction.Shown()))
     {

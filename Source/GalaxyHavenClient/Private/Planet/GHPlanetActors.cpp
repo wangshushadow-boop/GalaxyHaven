@@ -1,4 +1,4 @@
-#include "Planet/SGHPlanetView.h"
+#include "UI/Surface/SGHPlanetView.h"
 #include "Inventory/GHGroundItem.h"
 #include "Inventory/GHStorageChest.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -15,6 +15,13 @@ void SGHPlanetView::DecorateActor(AActor* Actor)
     }
     const bool bChest = Actor->IsA<AGHStorageChest>();
     if (!bChest && !Actor->IsA<AGHGroundItem>()) return;
+    if (bChest && !Actor->GetRootComponent()->IsCollisionEnabled())
+    {
+        TInlineComponentArray<UStaticMeshComponent*> Parts(Actor);
+        for (auto* Part : Parts)
+            if (Part->ComponentHasTag(TEXT("ChestView"))) Part->DestroyComponent();
+        return;
+    }
     // 重回星球时物件可能还在，外观随物件保留。
     if (Actor->FindComponentByClass<UStaticMeshComponent>()) return;
     auto* Cube = LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube"));
@@ -22,6 +29,7 @@ void SGHPlanetView::DecorateActor(AActor* Actor)
     const auto Piece = [&](FVector Size, FColor Color, FVector Offset = FVector::ZeroVector)
     {
         auto* Part = NewObject<UStaticMeshComponent>(Actor);
+        if (bChest) Part->ComponentTags.Add(TEXT("ChestView"));
         Part->SetStaticMesh(Cube);
         Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Part->SetupAttachment(Actor->GetRootComponent());

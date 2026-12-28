@@ -1,5 +1,6 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Building/GHBuildPreview.h"
+#include "Building/GHModuleGround.h"
 #include "Building/GHBlockMaterial.h"
 #include "Building/GHModuleDamage.h"
 #include "Debug/GHDebug.h"
@@ -7,6 +8,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/Controller.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Planet/GHHomeScene.h"
 
 namespace GH::Building
 {
@@ -47,6 +49,13 @@ GH::Building::EPlacement UGHConstructionComponent::PlanBlocks(FVector Eye, FVect
         return EPlacement::Miss;
     const auto& P = State->Structures().Pieces()[Box->PieceIndex];
     if (!P.Fixed() || !P.Owns(Box) || P.Kind!=EPart::Module) return EPlacement::Stale;
+    if (Ray == EPlacement::Ready)
+    {
+        auto* Scene = State->Home().Scene();
+        if (!Module::EnsurePart(Scene,P)) return EPlacement::Pending;
+        if (Tool == ETool::Shell && !Scene->EnsureArea(ShellBounds(P,Hit.ImpactPoint,
+            GH::Debug::Read(GetWorld(),EGHParam::ShellRadiusCm)), 0.)) return EPlacement::Pending;
+    }
     if (!Out || Tool != ETool::Repair) Preview = P;
     Request.Action = EGHBuildAction::Block;
     Request.Kind = uint8(EPart::Module);
@@ -91,16 +100,16 @@ GH::Building::EPlacement UGHConstructionComponent::DecideBlock(const FGHBuildReq
     // 范围判定只用专服射线的交点。请求点通过容差后仍用于原有的残件冲量。
     const FVector ImpactPoint = Actual.Hit;
     Actual.Hit = Request.Hit;
-    if (!FGHBuildRequest::StaticStruct()->CompareScriptStruct(&Actual,&Request,0)) return EPlacement::Invalid;
+    if (!Request.MatchesIntent(MoveTemp(Actual))) return EPlacement::Invalid;
     if (Tool == ETool::Repair)
     {
         auto* Bag = Pawn.GetController()->FindComponentByClass<UGHInventoryComponent>();
         const auto Pay = [&]()
         {
-            return Bag && Bag->CommitConstruction(MoveTemp(Plan.Payment),Actual.InventoryRevision);
+            return Bag && Bag->CommitConstruction(MoveTemp(Plan.Payment),Request.InventoryRevision);
         };
-        if (!State->Structures().CommitConstruction({.Updated = MakeArrayView(&Plan.Repaired, 1)}, Pay))
-            return EPlacement::Stale;
+        const auto Status = State->Structures().CommitConstruction({.Updated = MakeArrayView(&Plan.Repaired, 1)}, Pay);
+        if (Status != EPlacement::Ready) return Status;
     }
     else
     {
@@ -112,6 +121,6 @@ GH::Building::EPlacement UGHConstructionComponent::DecideBlock(const FGHBuildReq
         if (Status != EPlacement::Ready) return Status;
         NextBlockShot = Now + GH::Debug::Read(GetWorld(), bShell ? EGHParam::ShellInterval : EGHParam::ShotInterval);
     }
-    PieceId = Actual.TargetId;
+    PieceId = Request.TargetId;
     return EPlacement::Ready;
 }

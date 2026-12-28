@@ -1,12 +1,12 @@
-Name,Id,Site,Brain,Label,Health,Power,RespawnMs,TableId,Comment
-Monster_6001,6001,Camp,Counter,训练兽,Training.MaxHealth,Combat.CounterPower,Training.RespawnMs,7001,林地清障的狩猎目标，击败后按配置计时刷新
-Monster_6002,6002,Camp,Counter,掘土兽,80,7,6000,7002,窑场驱兽的目标，掉落烧砖和建造材料
-Monster_6003,6003,Camp,Counter,铁背兽,180,16,12000,7003,矿道守卫的目标，反击较强并掉落矿物
-Monster_6004,6004,Camp,Counter,啃木獾,60,5,5000,7004,锯木场附近的初级目标，反击较弱
-Monster_6005,6005,Camp,Counter,砂脊蜥,95,9,6500,7005,筛石场的委托目标，掉落砂土和碎石
-Monster_6006,6006,Camp,Counter,斑铜甲虫,130,14,8500,7006,铜矿相关委托的目标，可获得包铜和制釉原料
-Monster_6007,6007,Camp,Counter,窑火蜥,145,17,9000,7007,砖窑委托的目标，掉落砖坯和燃料
-Monster_6008,6008,Camp,Counter,岩甲犀,220,18,12000,7008,板岩采场的耐打目标，主要掉落石材
-Monster_6009,6009,Camp,Counter,熔铁巨兽,280,22,15000,7009,熔炉委托的高生命目标，掉落铁矿或金属
-Monster_6101,6101,Field,Hunter,荒原狼,Wildlife.MaxHealth,Wildlife.BitePower,Wildlife.RespawnMs,7101,野外群落的普通猎食者，生命、撕咬与复活时间可通过 F10 调整
-Monster_6102,6102,Field,Hunter,岩背狼,120,16,18000,7102,野外群落的强壮变体，独立数值，击败后掉落矿石
+Name,Id,Site,Brain,Label,Health,Power,RespawnMs,TableId,OpenWeight,GroveWeight,BankWeight,HighlandWeight,Comment
+Monster_6001,6001,Camp,Counter,训练兽,Training.MaxHealth,Combat.CounterPower,Training.RespawnMs,7001,0,0,0,0,林地清障的狩猎目标，击败后按配置计时刷新
+Monster_6002,6002,Camp,Counter,掘土兽,80,7,6000,7002,0,0,0,0,窑场驱兽的目标，掉落烧砖和建造材料
+Monster_6003,6003,Camp,Counter,铁背兽,180,16,12000,7003,0,0,0,0,矿道守卫的目标，反击较强并掉落矿物
+Monster_6004,6004,Camp,Counter,啃木獾,60,5,5000,7004,0,0,0,0,锯木场附近的初级目标，反击较弱
+Monster_6005,6005,Camp,Counter,砂脊蜥,95,9,6500,7005,0,0,0,0,筛石场的委托目标，掉落砂土和碎石
+Monster_6006,6006,Camp,Counter,斑铜甲虫,130,14,8500,7006,0,0,0,0,铜矿相关委托的目标，可获得包铜和制釉原料
+Monster_6007,6007,Camp,Counter,窑火蜥,145,17,9000,7007,0,0,0,0,砖窑委托的目标，掉落砖坯和燃料
+Monster_6008,6008,Camp,Counter,岩甲犀,220,18,12000,7008,0,0,0,0,板岩采场的耐打目标，主要掉落石材
+Monster_6009,6009,Camp,Counter,熔铁巨兽,280,22,15000,7009,0,0,0,0,熔炉委托的高生命目标，掉落铁矿或金属
+Monster_6101,6101,Field,Hunter,荒原狼,Wildlife.MaxHealth,Wildlife.BitePower,Wildlife.RespawnMs,7101,3,4,4,1,野外群落的普通猎食者，生命、撕咬与复活时间可通过 F10 调整
+Monster_6102,6102,Field,Hunter,岩背狼,120,16,18000,7102,2,2,1,5,野外群落的强壮变体，独立数值，击败后掉落矿石

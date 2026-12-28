@@ -2,10 +2,14 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Camera/CameraActor.h"
+#include "Combat/GHArrow.h"
+#include "Combat/GHBeast.h"
+#include "Debug/GHDebug.h"
+#include "Planet/GHPlanetCharacter.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Pawn.h"
-#include "Planet/SGHPlanetView.h"
+#include "UI/Surface/SGHPlanetView.h"
 #include "Tests/GHSlateTest.h"
 
 namespace GH::ArcheryInput
@@ -45,7 +49,7 @@ namespace GH::ArcheryInput
         return Pointer(Button,bDown,FVector2D::ZeroVector);
     }
 
-    bool PointerLeft(FVector2D UV, bool bDown)
+    bool PointerAt(FVector2D UV, bool bDown, FKey Button)
     {
         auto& Slate = FSlateApplication::Get();
         const auto View = SlateTests::PlanetView();
@@ -56,18 +60,27 @@ namespace GH::ArcheryInput
         const FVector2D Point = Geo.LocalToAbsolute(FVector2D(Geo.GetLocalSize())*UV);
         auto Path = Slate.LocateWindowUnderMouse(Point,{Window.ToSharedRef()});
         if (!Path.ContainsWidget(View.Get())) return false;
-        const FKey Left = EKeys::LeftMouseButton;
         const uint32 Cursor = FSlateApplication::CursorPointerIndex;
         if (bDown)
-            Slate.RoutePointerDownEvent(Path,FPointerEvent(Cursor,Point,Point,{Left},Left,0,FModifierKeysState()));
+            Slate.RoutePointerDownEvent(Path,FPointerEvent(Cursor,Point,Point,{Button},Button,0,FModifierKeysState()));
         else
-            Slate.RoutePointerUpEvent(Path,FPointerEvent(Cursor,Point,Point,{},Left,0,FModifierKeysState()));
+            Slate.RoutePointerUpEvent(Path,FPointerEvent(Cursor,Point,Point,{},Button,0,FModifierKeysState()));
         return true;
     }
 
     bool Move(FVector2D Delta)
     {
         return Pointer(EKeys::Invalid,false,Delta);
+    }
+
+    // 准星对准时弓口仍可能被遮挡。只预检本地出箭方向，实箭仍由专服结算。
+    bool ClearShot(const AGHPlanetCharacter& Shooter, const AGHBeast& Target)
+    {
+        const auto& Bow = Shooter.Ranged();
+        const auto* World = Shooter.GetWorld();
+        double Distance;
+        return GH::Archery::Trace(Shooter, Bow.ShotOrigin(), Bow.BowPoseDirection().GetSafeNormal(),
+            GH::Debug::Read(World, EGHParam::BowRange), GH::Debug::Read(World, EGHParam::BowRadius), Distance) == &Target;
     }
 
     bool Aim(APlayerController& PC, FVector Target, double ToleranceCm)

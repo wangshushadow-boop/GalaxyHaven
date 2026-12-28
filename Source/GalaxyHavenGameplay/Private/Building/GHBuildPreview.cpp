@@ -1,4 +1,6 @@
 #include "Building/GHBuildPreview.h"
+#include "Algo/BinarySearch.h"
+#include "Building/GHModuleGround.h"
 #include "Building/GHModulePlacement.h"
 #include "Building/GHStockSolid.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -19,6 +21,7 @@ namespace GH::Building
         {
         case Planet::EBrushResult::Ready: return EPlacement::Ready;
         case Planet::EBrushResult::Blocked: return EPlacement::Blocked;
+        case Planet::EBrushResult::Pending: return EPlacement::Pending;
         case Planet::EBrushResult::TooFar: return EPlacement::TooFar;
         default: return EPlacement::Miss;
         }
@@ -71,7 +74,7 @@ GH::Building::EPlacement UGHConstructionComponent::TracePlacement(FVector Eye, F
     constexpr auto Mode = AGHPlanetCharacter::ESiteTrace::Construction;
     const auto Ray = PlacementFromTrace(Pawn.TraceSite(Eye,Aim,Hit,Mode));
     const auto* World = GetWorld();
-    if (bFreeAlign || !World || !Aim.IsNormalized()) return Ray;
+    if (Ray == EPlacement::Pending || bFreeAlign || !World || !Aim.IsNormalized()) return Ray;
     const auto Area = GetBuildArea();
     if (!Area.Contains(Eye)) return Ray;
     const auto* State = World->GetGameState<AGHGalaxyGameState>();
@@ -134,6 +137,11 @@ GH::Building::EPlacement UGHConstructionComponent::TracePlacement(FVector Eye, F
             FHitResult Verified;
             const FVector ProbeAim = (Pose.TransformPosition(Probe)-Eye).GetSafeNormal();
             auto Status = PlacementFromTrace(Pawn.TraceSite(Eye,ProbeAim,Verified,Mode));
+            if (Status == EPlacement::Pending)
+            {
+                Hit = {};
+                return Status;
+            }
             if (!Verified.bBlockingHit || HostOf(Verified.GetComponent()) != Host ||
                 !SnapStockEnd(*Host,Verified,Range) || !Verified.ImpactPoint.Equals(Eye+ToTip,.01)) continue;
             if (Status == EPlacement::Ready && !Area.Contains(Verified.ImpactPoint))
@@ -175,12 +183,15 @@ GH::Building::EPlacement UGHConstructionComponent::PreviewTarget(FVector Eye, FV
         if (!State->Structures().Pieces().IsValidIndex(Box->PieceIndex)) return EPlacement::Miss;
         const auto& Target = State->Structures().Pieces()[Box->PieceIndex];
         if (!Target.Fixed() || !Target.Owns(Box)) return EPlacement::Stale;
+        if (Ray == EPlacement::Ready && !Module::EnsurePart(State->Home().Scene(),Target))
+            return EPlacement::Pending;
         Plan = Target;
         Request.Action = EGHBuildAction::Dismantle;
     }
     else if (const auto* Group = Cast<AGHBuildingDebris>(Hit.GetActor()); Group && Group->IsActiveGroup())
     {
         // 清理按整组结算，几何和返料由各成员提供。
+        if (Group->GetMembers().IsEmpty()) return EPlacement::Stale;
         Plan.Id = Plan.GroupId = Group->GetGroupId();
         Plan.Kind = Group->GetMembers()[0].Kind;
         Request.GroupId = Plan.GroupId;
@@ -223,8 +234,15 @@ GH::Building::EPlacement UGHConstructionComponent::PreviewJoint(FVector Eye, FVe
     if (!Total && JointIndex < 0) return EPlacement::Invalid;
     Request.Action = EGHBuildAction::StrikeJoint;
     Request.JointIndex = FMath::Max(0,JointIndex);
-    const auto Selected = SelectJoint(State->Structures().Pieces(),Plan,Request.JointIndex,Request.LowerId,Marker,nullptr,Total);
+    const auto& Parts = State->Structures().Pieces();
+    const auto Selected = SelectJoint(Parts,Plan,Request.JointIndex,Request.LowerId,Marker,nullptr,Total);
     if (Total && Request.JointIndex >= *Total) Request.JointIndex = 0;
+    if (Selected == EPlacement::Ready)
+    {
+        const int32 Lower = Algo::BinarySearchBy(Parts,Request.LowerId,&FPiece::Id);
+        if (Lower == INDEX_NONE) return EPlacement::Stale;
+        if (!Module::EnsurePart(State->Home().Scene(),Parts[Lower])) return EPlacement::Pending;
+    }
     return Selected;
 }
 
@@ -247,9 +265,25 @@ GH::Building::EPlacement UGHConstructionComponent::PreviewBlast(FVector Eye, FVe
     const auto& Structures = State->Structures();
     const double Radius = Structures.BlastRadius();
     if (Radius <= 0 || !FMath::IsFinite(Radius)) return EPlacement::Stale;
+    auto* Scene = State->Home().Scene();
+    if (!Scene || !Scene->EnsureArea(FBox::BuildAABB(Request.Hit,FVector(Radius)),Module::ContactToleranceCm))
+        return EPlacement::Pending;
     const auto& Parts = Structures.Pieces();
     if (!Geometry::FindBlastTargets(Structures.Grid(),Parts,Request.Hit,Radius,Targets)) return EPlacement::NoChange;
     if (Targets)
-        for (int32& Index : *Targets) Index = Parts[Index].Id;
+    {
+        bool bReady = true;
+        for (int32& Index : *Targets)
+        {
+            const auto& Part = Parts[Index];
+            if (!Module::EnsurePart(Scene,Part)) bReady = false;
+            Index = Part.Id;
+        }
+        if (!bReady)
+        {
+            Targets->Reset();
+            return EPlacement::Pending;
+        }
+    }
     return EPlacement::Ready;
 }

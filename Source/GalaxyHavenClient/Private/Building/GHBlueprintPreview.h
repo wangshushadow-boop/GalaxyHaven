@@ -2,6 +2,7 @@
 
 #include "Building/GHBlueprintTypes.h"
 
+class FGHCamera;
 class AGHPlanetCharacter;
 class ULineBatchComponent;
 
@@ -26,14 +27,14 @@ namespace GH::Building
         void MarkRejectedSpan(FVector Start,FVector End);
         void MarkOrigin(const FTransform& Floor);
         void MarkAxes(const FTransform& Floor, const FGHBuildRequest& Request, const Module::FSnapGuide& Snap, int32 Axis);
-        void MarkSnap(const Module::FSnapGuide& Snap, const AActor& Camera);
+        void MarkSnap(const Module::FSnapGuide& Snap, const FGHCamera& Camera);
         void MarkPoint(FVector Position,FLinearColor Tint)
         {
             Boxes.Add({Position,FVector(4.),FQuat::Identity,Tint});
         }
         void MarkSurface(const FPiece& Piece, const TArray<FPiece>& Scene, bool bGrid, bool bGuides,
             FLinearColor Tint = FLinearColor::Green);
-        void Show(AActor& Camera, bool bPlacement = false);
+        void Show(AActor& Owner, bool bPlacement = false);
 
     private:
         // 只记求解输入，原有轮廓、报价和提示留在各自的展示对象上。
