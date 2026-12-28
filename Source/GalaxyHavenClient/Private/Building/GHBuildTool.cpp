@@ -126,10 +126,10 @@ bool SGHPlanetView::HandleAlignmentKey(const FKeyEvent& Event)
     return true;
 }
 
-void SGHPlanetView::MoveBuildAdjustment(FVector2D Delta, bool bFine)
+void SGHPlanetView::MoveBuildAdjustment(FVector2D Delta, bool bFine, double Wheel)
 {
     auto* Target = AlignmentTarget();
-    if (!Target || Delta.IsNearlyZero()) return;
+    if (!Target || (Delta.IsNearlyZero() && Wheel == 0.)) return;
     auto& Gesture = *BuildAdjustment;
     Gesture.Travel += Delta;
     if (Gesture.Key == EKeys::G)
@@ -149,11 +149,15 @@ void SGHPlanetView::MoveBuildAdjustment(FVector2D Delta, bool bFine)
     }
     else
     {
-        constexpr double Pixels = 16.;
-        const int32 Steps = FMath::TruncToInt(Gesture.Travel.X / Pixels);
+        // 滚轮和横拖各自累积余量，轻微晃动不会抵消下一格滚轮。
+        Gesture.Wheel += Wheel;
+        const bool bScroll = Wheel != 0.;
+        double& Pending = bScroll ? Gesture.Wheel : Gesture.Travel.X;
+        const double Step = bScroll ? 1. : 16.;
+        const int32 Steps = FMath::TruncToInt(Pending / Step);
+        if (bScroll || Steps) Gesture.TapUntil = 0.;
         if (!Steps) return;
-        Gesture.Travel.X -= Steps * Pixels;
-        Gesture.TapUntil = 0.;
+        Pending -= Steps * Step;
         const int32 Degrees = Steps * (bFine ? 1 : 15);
         Target->Tilt(Gesture.TiltAxis,Preferences->On(GH::Options::EId::Reverse) ? -Degrees : Degrees);
     }

@@ -323,6 +323,22 @@ bool FGHSettingsTest::RunTest(const FString&)
             Alignment.ApplyTo(Request,{});
             TestTrue(TEXT("向上拖动木方，锁定下方抓点且姿态不变"),Request.Grip.bManual && Request.Grip.Local.Z<0. &&
                 Request.Twist.IsIdentity() && View->AimPoint().Equals(Origin));
+            const auto Scroll = [&](float Delta, bool bFine = false)
+            {
+                const FModifierKeysState Mods(bFine,false,false,false,false,false,false,false,false);
+                View->OnMouseWheel(View->GetCachedGeometry(),FPointerEvent(FSlateApplication::CursorPointerIndex,
+                    Origin,Origin,{},EKeys::Invalid,Delta,Mods));
+            };
+            SendWalkKey(EKeys::R,true);
+            Scroll(.5f);
+            Scroll(.5f);
+            TestTrue(TEXT("按住 R 滚动一格调角 15 度"),FMath::IsNearlyEqual(Alignment.TiltDegrees(),15.,.001));
+            Scroll(-1.f,true);
+            SendWalkKey(EKeys::R,false);
+            Scroll(1.f);
+            TestTrue(TEXT("Shift 反向微调一度，松开 R 不切姿态，普通滚轮不再调角"),
+                FMath::IsNearlyEqual(Alignment.TiltDegrees(),14.,.001));
+            Scroll(-1.f);
             Tap(EKeys::R);
             Tap(EKeys::RightAlt);
             Alignment.ApplyTo(Request,{});

@@ -459,6 +459,11 @@ bool FGHTraversalTest::RunTest(const FString&)
             Wall->RegisterComponent();
             View->UpdateFollowCamera(.016);
             if (View->Camera.ArmFraction >= .55) return Fail(TEXT("墙面未挡住镜头"));
+            const double VisibleDistance = View->Camera.CurrentDistance * View->Camera.ArmFraction;
+            View->ZoomCamera(-3.);
+            View->ZoomCamera(1.);
+            if (View->Camera.TargetDistance >= VisibleDistance)
+                return Fail(TEXT("贴墙后反向一格应从实际可见距离拉近"));
             const double Start = 3500.*FMath::Max(1., View->Terrain->Radius()/30.);
             for (const double Offset : {-10., 10., -10.})
             {

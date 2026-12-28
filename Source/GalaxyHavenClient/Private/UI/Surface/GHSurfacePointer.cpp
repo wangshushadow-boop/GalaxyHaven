@@ -286,6 +286,11 @@ FReply SGHPlanetView::OnMouseWheel(const FGeometry&, const FPointerEvent& Mouse)
         return FReply::Handled();
     if (UsingBuildView())
     {
+        if (IsBuildAdjusting(EKeys::R))
+        {
+            MoveBuildAdjustment(FVector2D::ZeroVector,Mouse.IsShiftDown(),Mouse.GetWheelDelta());
+            return FReply::Handled();
+        }
         if (!HoldingStroke()) BuildFocus.PinTarget();
         return ZoomCamera(Mouse.GetWheelDelta());
     }

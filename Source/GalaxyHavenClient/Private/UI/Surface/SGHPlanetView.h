@@ -182,12 +182,13 @@ private:
         double TapUntil;
         FVector TiltAxis;
         FVector2D Travel = FVector2D::ZeroVector;
+        double Wheel = 0.;
     };
     TOptional<FBuildAdjustment> BuildAdjustment;
     bool UsingBuildView() const;
     GH::Building::FBuildAlignment* AlignmentTarget();
     bool HandleAlignmentKey(const FKeyEvent& Event);
-    void MoveBuildAdjustment(FVector2D Delta, bool bFine);
+    void MoveBuildAdjustment(FVector2D Delta, bool bFine, double Wheel = 0.);
     void RefreshAlignment();
     TWeakObjectPtr<AGHBeast> LockedTarget;
     int32 LockedEncounter = 0;

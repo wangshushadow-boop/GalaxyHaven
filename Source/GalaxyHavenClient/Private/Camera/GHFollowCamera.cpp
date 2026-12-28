@@ -48,14 +48,25 @@ void FGHCamera::UpdatePlanetDistance()
 void FGHCamera::ResetFollow()
 {
     bFramePlanet = false;
+    bZoomBlocked = false;
     TargetDistance = DefaultDistance;
     Elevation = DefaultElevation;
 }
 
 void FGHCamera::ZoomFollow(double Delta)
 {
+    // 贴墙时从眼前的距离拉近，保留同一帧已输入的缩放量。未主动拉近时仍可自动回位。
+    constexpr double MinDistance = 5.;
+    if (Delta > 0. && bZoomBlocked && !bFramePlanet)
+    {
+        CurrentDistance = FMath::Max(MinDistance,CurrentDistance * ArmFraction);
+        TargetDistance = FMath::Min(TargetDistance,CurrentDistance);
+        ShoulderFraction *= ArmFraction;
+        ArmFraction = 1.;
+        bZoomBlocked = false;
+    }
     bFramePlanet = false;
-    TargetDistance = FMath::Clamp(TargetDistance * ZoomScale(Delta), 5., MaxZoomMeters * 100);
+    TargetDistance = FMath::Clamp(TargetDistance * ZoomScale(Delta), MinDistance, MaxZoomMeters * 100);
 }
 
 void FGHCamera::Rotate(FVector2D Delta, FVector Up, bool bAiming, bool bLocked, bool bWork)
@@ -145,19 +156,48 @@ void FGHCamera::Follow(const AActor& Walker, const FFollowInput& Input, double D
         Lift = Tune(EGHParam::WorkLift) * FMath::SmoothStep(-.45,.35,Down) * Look.GetUpVector().Dot(Up) *
             FMath::SmoothStep(110.,360.,Distance);
     }
-    const FVector Pivot = Target + Look.GetRightVector()*Shoulder + Look.GetUpVector()*Lift;
+    const double RecoverSpeed = Tune(EGHParam::CameraRecover);
+    ShoulderFraction = FMath::FInterpTo(ShoulderFraction,1.,DeltaSeconds,RecoverSpeed);
+    const FVector Side = Look.GetRightVector()*Shoulder;
+    const FVector Pivot = Target + Side*ShoulderFraction + Look.GetUpVector()*Lift;
     FVector Desired = Pivot - Look.GetForwardVector()*Distance;
     // 沿跟随方向做扫掠，避免把转向球心后的星球本身当作遮挡。往返时按同一权重释放碰撞。
+    const bool bFollowZoom = Focus == 0. && !Input.bAiming && AimAlpha < UE_KINDA_SMALL_NUMBER;
     double Limit = 1.;
     if (Focus < 1.)
     {
+        const auto Probe = FCollisionShape::MakeSphere(float(Tune(EGHParam::CameraProbe)));
+        const FCollisionQueryParams Query(SCENE_QUERY_STAT(ExplorerCamera),false,&Walker);
         FHitResult Hit;
-        if (Camera->GetWorld()->SweepSingleByChannel(Hit,Target,Desired,FQuat::Identity,ECC_Visibility,
-            FCollisionShape::MakeSphere(float(Tune(EGHParam::CameraProbe))),FCollisionQueryParams(SCENE_QUERY_STAT(ExplorerCamera),false,&Walker)))
-            Limit = FMath::Lerp(double(Hit.Time),1.,Focus);
+        const auto Sweep = [&](FVector Eye)
+        {
+            return Camera->GetWorld()->SweepSingleByChannel(Hit,Target,Eye,FQuat::Identity,ECC_Visibility,Probe,Query)
+                ? double(Hit.Time) : 1.;
+        };
+        Limit = Sweep(Desired);
+        // 肩位擦到墙边或梁侧时，计算沿横向退到接触平面所需的距离。
+        // 正面遮挡无法靠收肩避开，仍按原路径收近镜头。
+        const double IntoWall = -Side.Dot(Hit.Normal);
+        if (Limit < 1. && bFollowZoom && !Input.LockPoint && !Hit.bStartPenetrating && IntoWall > UE_KINDA_SMALL_NUMBER)
+        {
+            const double Pull = (Hit.Location-Desired).Dot(Hit.Normal)/IntoWall;
+            if (Pull > 0. && Pull <= ShoulderFraction)
+            {
+                const FVector Eye = Desired - Side*Pull;
+                const double Clear = Sweep(Eye);
+                if (Clear > Limit)
+                {
+                    ShoulderFraction -= Pull;
+                    Desired = Eye;
+                    Limit = Clear;
+                }
+            }
+        }
+        Limit = FMath::Lerp(Limit,1.,Focus);
     }
-    const double Recovery = FMath::FInterpTo(ArmFraction,1.,DeltaSeconds,Tune(EGHParam::CameraRecover));
+    const double Recovery = FMath::FInterpTo(ArmFraction,1.,DeltaSeconds,RecoverSpeed);
     ArmFraction = FMath::Min(Limit,FMath::Max(Recovery,Focus));
+    bZoomBlocked = bFollowZoom && ArmFraction < 1.;
     if (Focus > 0.)
     {
         // 遮挡压短镜头臂时延后恢复仰角，以免眼位穿入地表。

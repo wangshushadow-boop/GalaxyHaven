@@ -84,8 +84,8 @@ namespace GH::Building
                                     TEXT("Move mouse to adjust grip    Release to lock    Tap for auto")) :
                                 BuildText::Label(TEXT("请先瞄准放置位置    轻按恢复自动"),TEXT("Aim at a placement first    Tap for auto"));
                         if (View->IsBuildAdjusting(EKeys::R))
-                            return BuildText::Label(TEXT("鼠标左右 调角 15°    Shift 微调 1°    滚轮 缩放"),
-                                TEXT("Move mouse left/right to tilt 15°    Shift for 1°    Wheel Zoom"));
+                            return BuildText::Label(TEXT("滚轮或鼠标左右 调角 15°    Shift 微调 1°"),
+                                TEXT("Wheel or move left/right to tilt 15°    Shift for 1°"));
                         if (Alignment.Mode() == EGHBuildPattern::Span)
                             return FText::Format(BuildText::Label(TEXT("{0} 选两端    {1} 环视    滚轮 缩放    Esc 取消"),
                                 TEXT("{0} Pick ends    {1} Look    Wheel Zoom    Esc Cancel")),

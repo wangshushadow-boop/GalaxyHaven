@@ -116,4 +116,6 @@ private:
     double AimAlpha = 0;
     double RangedAlpha = 0;
     double ArmFraction = 1;
+    double ShoulderFraction = 1;
+    bool bZoomBlocked = false;
 };
