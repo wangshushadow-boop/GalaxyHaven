@@ -25,7 +25,9 @@ namespace GH::Building::Module::Solid
     FVector FaceNormal(int32 Side);
     int32 FaceOf(FVector LocalNormal);
     std::optional<gametools::building::AnchorRow> Anchors(const FGHPartSpec& Spec, int32 Side);
-    bool SnapFace(const FPiece& Host, int32 Face, FVector Hit, FVector& Seat);
+    std::optional<gametools::building::AnchorRow> HostAnchors(const FPiece& Host, int32 Side);
+    std::optional<gametools::building::LocalPoint> NearestSeat(const FPiece& Host,
+        const gametools::building::AnchorRow& Row, double Z);
     int32 PrimarySide(FVector Normal);
     bool RestrictDrill(FPartGeometry& Part);
 }

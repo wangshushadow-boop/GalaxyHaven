@@ -31,7 +31,7 @@ namespace GH::Building
         if (!Aiming()) return FReply::Handled();
         if (K == EKeys::Enter && Session.NeedsConfirmation())
             return Event.IsRepeat() ? FReply::Handled() : Confirm();
-        if ((K == EKeys::LeftAlt || K == EKeys::RightAlt) && !Event.IsRepeat() && RotationTarget())
+        if ((K == EKeys::LeftAlt || K == EKeys::RightAlt) && !Event.IsRepeat() && AlignmentTarget())
         {
             Session.Alignment.ResetRotation();
             InvalidateCandidate();
@@ -54,7 +54,7 @@ namespace GH::Building
         return FReply::Handled().SetUserFocus(View->AsShared());
     }
 
-    FBuildAlignment* SBlueprintPanel::RotationTarget()
+    FBuildAlignment* SBlueprintPanel::AlignmentTarget()
     {
         return Mode == EMode::Place && !Held() && !Session.NeedsConfirmation() && !Session.Submitted() && !Typing()
             ? &Session.Alignment : nullptr;
@@ -187,7 +187,7 @@ namespace GH::Building
         if (Session.RefitId()) return UpdatePlacement(*Component,*Scene,FVector::ZeroVector,FVector::UpVector,Probe);
         if (Session.Volume())
         {
-            if (Walker->Construction().GetBuildArea().Contains(Session.Volume()->Eye))
+            if (Walker->Construction().GetBuildArea().Contains(Session.Volume()->Hit))
                 return UpdatePlacement(*Component,*Scene,Session.Volume()->Eye,Session.Volume()->Aim,Probe);
             Session.ResetPlacement();
             Notice = BuildText::Reason(EPlacement::TooFar).ToString();
@@ -201,8 +201,8 @@ namespace GH::Building
         }
         else if (!Held()) SurfacePoint = Point;
         FVector Eye, Direction;
-        const bool bDrag = Held() && FBuildGesture::Moved(PressPoint,Point,
-            Debug::Read(Scene->GetWorld(),EGHParam::BuildPixels),Preferences->Get(Options::EId::Scale));
+        const bool bDrag = Session.Dragging() || (Held() && FBuildGesture::Moved(PressPoint,Point,
+            Debug::Read(Scene->GetWorld(),EGHParam::BuildPixels),Preferences->Get(Options::EId::Scale)));
         if (!View->PlacementRay(Point,Eye,Direction,bDrag))
         {
             Focus->ClearUnpinned();
@@ -220,14 +220,15 @@ namespace GH::Building
     {
         const auto& Locked = Session.Locked();
         const bool bVolume = Session.Volume().IsSet();
-        const FVector EndAim = Locked && bDrag ? Direction : FVector::ZeroVector;
-        const auto Intent = Session.Intent(Component.Handle(),Eye,Direction,EndAim);
+        auto Intent = Session.Intent(Component.Handle(),Eye,Direction,bDrag ? TOptional<FVector2D>(View->AimPoint()) : NullOpt);
+        if (!Locked && !bVolume) Intent.SnapEnds.X = Focus->SnapEnd();
         if (Preview.Reuse(Probe == EProbe::Tick && Session.Shown().IsSet(),*Walker.Get(),Intent,
             bVolume || Locked,Session.RefitId())) return;
 
         FConstructionPlan Plan;
         FGHBuildRequest Request;
         const auto Check = Session.Preview(Component,Intent,*Focus,!Session.RefitId() || Selected.Matches(Scene),Plan,Request);
+        Session.Alignment.ObserveGrip(Plan.Grip);
         const bool bReady = Check == EPlacement::Ready;
         const auto Color = bReady ? FLinearColor::White : FLinearColor::Red;
         const auto& Parts = Plan.BlueprintDraft.IsEmpty() ? Plan.Added : Plan.BlueprintDraft;
@@ -240,12 +241,11 @@ namespace GH::Building
         Preview.ReportPreview(bHasRed,Session.RefitId() ? TEXT("Refit") : TEXT("Blueprint"),Check,Plan,Request);
         const auto& Shown = Parts.IsEmpty() ? Plan.Skipped : Parts;
         const bool bGuides = Preferences->On(Options::EId::Guides);
-        Session.Alignment.ClearPreview();
         if (!Shown.IsEmpty())
         {
             const auto Facing = Module::PlacementRotation(Request.Turns,Request.Twist);
             const auto ViewRotation = Shown[0].Floor.GetRotation()*Facing;
-            Session.Alignment.Preview(Facing,ViewRotation.UnrotateVector(Walker->GetActorLocation()-Request.Hit));
+            Session.Alignment.ObserveView(ViewRotation.UnrotateVector(Walker->GetActorLocation()-Request.Hit));
             Preview.MarkSurface(Shown[0],Scene.Structures().Pieces(),Preferences->On(Options::EId::Grid),
                 bGuides && !Plan.Snap,Color);
         }

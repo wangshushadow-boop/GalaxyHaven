@@ -71,7 +71,6 @@ bool FGHPackHuntTest::RunTest(const FString&)
             Input.Aim = (Flank->GoalCm - Up * AGHWildBeast::BodyHeight - Input.Eye).GetSafeNormal();
             Input.Spec.Material = 1;
             Input.Spec.Shape = EGHShape::Rod2;
-            Input.bManualRotation = true;
             if (!TestTrue(TEXT("封锁侧翼位置"), Player.Construction().PreviewStock(Input, Plan, Quote) == EPlacement::Ready &&
                 Plan.Added.Num() == 1 && Authority.Execute(Player, Quote, PieceId) == EPlacement::Ready)) return true;
             Run->Wall = Plan.Added[0].Pose().GetLocation();

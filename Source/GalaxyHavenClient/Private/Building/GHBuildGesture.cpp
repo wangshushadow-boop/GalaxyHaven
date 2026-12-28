@@ -1,8 +1,4 @@
 #include "Building/GHBuildGesture.h"
-#include "Engine/World.h"
-#include "Planet/GHPlanetCharacter.h"
-#include "Building/GHConstruction.h"
-#include "Building/GHPartShape.h"
 
 namespace GH::Building
 {
@@ -15,7 +11,6 @@ namespace GH::Building
         Poses.Reset();
         for (uint8 Index : Order)
             if (Mask & (1u << Index)) Poses.Add(Index);
-        ClearPreview();
     }
 
     void FBuildAlignment::SetStock(const FGHPartSpec& Spec)
@@ -31,18 +26,18 @@ namespace GH::Building
     void FBuildAlignment::ToggleMirror()
     {
         if (Basis) SetRotation(Visible());
+        if (Grip.bManual) Grip.Local.Y = -Grip.Local.Y;
         bMirror = !bMirror;
     }
 
-    void FBuildAlignment::Preview(FQuat Facing, FVector LocalView)
+    void FBuildAlignment::ObserveView(FVector LocalView)
     {
-        Shown = Facing;
         if (!Basis) bPreferY = FMath::Abs(LocalView.X) > FMath::Abs(LocalView.Y);
     }
 
     FQuat FBuildAlignment::Visible() const
     {
-        if (!Basis) return Shown.Get(FQuat::Identity);
+        if (!Basis) return FQuat::Identity;
         if (!PoseIndex) return *Basis;
         const int32 Index = bPreferY && PoseIndex <= 2 && Poses.Num() > 2 ? 3-PoseIndex : PoseIndex;
         auto Relative = Module::Orientation(Poses[Index]);
@@ -55,14 +50,13 @@ namespace GH::Building
     {
         Basis = Facing;
         PoseIndex = 0;
-        ClearPreview();
     }
 
     void FBuildAlignment::CyclePose(bool bReverse)
     {
         if (Poses.Num() < 2) return;
-        // 按下第一下时固定接面的基准。后续姿态从原基准直接算，走动和多次轮换都不积累误差。
-        if (!Basis) SetRotation(Visible());
+        // 第一次按键锁定切换顺序。后续姿态从原基准直接算，不累积旋转误差。
+        if (!Basis) SetRotation(FQuat::Identity);
         PoseIndex = (PoseIndex + (bReverse ? Poses.Num()-1 : 1)) % Poses.Num();
     }
 
@@ -86,6 +80,7 @@ namespace GH::Building
 
     void FBuildAlignment::Sample(const FPiece& Piece)
     {
+        ResetGrip();
         SetStock(Piece.Spec);
         SetRotation(Module::Orientation(Piece));
     }
@@ -94,8 +89,15 @@ namespace GH::Building
     {
         Basis.Reset();
         PoseIndex = 0;
-        ClearPreview();
-        bPreferY = bFree = false;
+        bPreferY = false;
+    }
+
+    void FBuildAlignment::AdjustGrip(FVector WorldDelta)
+    {
+        if (!CanGrip()) return;
+        // 只在首次拖动时读取实际接点。随后累积未取整的意图，小幅移动也能跨过一格。
+        Grip.Local = Frame->Slide(HasGrip() ? Grip.Local : Frame->Local,WorldDelta);
+        Grip.bManual = true;
     }
 
     void FBuildAlignment::ChangeLayers(int32 Step)
@@ -105,37 +107,22 @@ namespace GH::Building
 
     void FBuildAlignment::ApplyTo(FGHBuildRequest& Input, const TOptional<FGHBuildRequest>& Base) const
     {
-        Input.bFreeAlign = Base ? Base->bFreeAlign : Free();
+        if (Base) Input.SnapEnds = Base->SnapEnds;
         if (Pattern == EGHBuildPattern::Span) return;
-        Input.Twist = Base ? Base->Twist : Basis ? Visible() : FQuat::Identity;
-        Input.bManualRotation = Base ? Base->bManualRotation : Basis.IsSet();
+        Input.Grip = Base ? Base->Grip : Grip;
+        Input.Twist = Base ? Base->Twist : Visible();
         Input.bMirror = Base ? Base->bMirror : bMirror;
     }
 
-    FVector FBuildGesture::BatchAim(FVector Start, FVector End, EGHBuildPattern Pattern)
+    FGHDragRay FBuildGesture::Sample(FVector2D Point, FVector Eye, FVector Aim)
     {
-        if (Pattern != EGHBuildPattern::Line) return End;
-        // 末端射线只能沿首次拖向伸缩。客户端和专服据此独立复算同一条构件轴。
-        if (DragNormal.IsZero()) DragNormal = Start.Cross(End).GetSafeNormal(1.e-12);
-        return FVector::VectorPlaneProject(End,DragNormal).GetSafeNormal(1.e-12,Start);
-    }
-
-    FVector FBuildGesture::DragEndAim(AGHPlanetCharacter& Pawn, const FGHBuildRequest& Start, FVector Eye, FVector Aim)
-    {
-        // 移动镜头后，把终点折回首次选点的视点。
-        if (Eye.Equals(Start.Eye,1.)) return Aim;
-        if (Start.Pattern == EGHBuildPattern::Span && !Start.bFreeAlign)
+        // 走位、缩放和环视都不移动施工终点。下一次真实拖动才采样新视角。
+        if (!Active() || Point.IntPoint() != LastPoint.IntPoint())
         {
-            FGHBuildRequest Point;
-            const auto Result = Pawn.Construction().PreviewSpanPoint(Eye,Aim,Point);
-            if (Result == EPlacement::Ready || Result == EPlacement::TooFar)
-                return (Point.Hit-Start.Eye).GetSafeNormal();
+            LastPoint = Point;
+            Ray.Eye = Eye;
+            Ray.Aim = Aim;
         }
-        FHitResult End;
-        const FVector RayEnd = Eye + Aim * Pawn.Construction().GetBuildArea().TraceLengthCm();
-        const bool bHit = Pawn.GetWorld()->LineTraceSingleByChannel(End, Eye, RayEnd, ECC_Visibility,
-            FCollisionQueryParams(SCENE_QUERY_STAT(BuildDrag),true,&Pawn));
-        const FVector Target = bHit ? End.ImpactPoint : Eye + Aim * (Start.Hit - Eye).Dot(Aim);
-        return (Target - Start.Eye).GetSafeNormal();
+        return Ray;
     }
 }

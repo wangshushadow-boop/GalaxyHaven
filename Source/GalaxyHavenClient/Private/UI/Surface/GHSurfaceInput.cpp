@@ -88,7 +88,9 @@ bool SGHPlanetView::IsWorldPoint(FVector2D Position) const
 
 FReply SGHPlanetView::CapturePress()
 {
-    Camera.Controls.Press();
+    // 拖建只需要 Slate 接收窗口外的松键，不占用相机的按键状态。
+    bBuildCapture = HoldingStroke();
+    if (!bBuildCapture) Camera.Controls.Press();
     return FReply::Handled().SetUserFocus(SharedThis(this)).CaptureMouse(SharedThis(this));
 }
 
@@ -104,6 +106,7 @@ FReply SGHPlanetView::SetViewCapture(bool bEnable)
 
 void SGHPlanetView::OnMouseCaptureLost(const FCaptureLostEvent&)
 {
+    bBuildCapture = false;
     InterruptInput(Modes.BagOpen() ? EInputLoss::BagCapture : EInputLoss::WorldCapture);
 }
 
@@ -127,7 +130,7 @@ void SGHPlanetView::OnFocusLost(const FFocusEvent& Event)
 void SGHPlanetView::ResetPointerInput()
 {
     Camera.InterruptInput();
-    BuildRotation.Reset();
+    BuildAdjustment.Reset();
     bDrillHeld = false;
     if (Blueprints) Blueprints->CancelPress();
     SetSwordGuard(false);

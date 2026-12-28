@@ -1,7 +1,6 @@
 #include "Camera/GHCamera.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
-#include "Building/GHHomeBuilding.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Planet/GHHomeScene.h"
@@ -46,11 +45,6 @@ void FGHCamera::UpdatePlanetDistance()
     TargetDistance = FMath::Min(Meters, MaxZoomMeters) * 100.;
 }
 
-bool FGHCamera::InBuildArea(const GH::Building::FBuildArea& Area) const
-{
-    return Camera.IsValid() && Area.Contains(Camera->GetActorLocation());
-}
-
 void FGHCamera::ResetFollow()
 {
     bFramePlanet = false;
@@ -75,7 +69,7 @@ void FGHCamera::Rotate(FVector2D Delta, FVector Up, bool bAiming, bool bLocked, 
         (bAiming ? Preferences->Get(Setting::AimSensitivity) : 1.);
     if (!bLocked)
         Heading = Heading.RotateAngleAxis(FMath::RadiansToDegrees(Delta.X * .006 * Sensitivity), Up);
-    // 施工时远处的落点对俯角更敏感，浅俯角放慢微调，近处加快向前推的响应。
+    // 地形工具瞄准远处时放慢俯角微调，近处加快向前推的响应。
     double PitchScale = Preferences->Get(Setting::Vertical);
     if (bWork && NearView())
     {
@@ -108,14 +102,7 @@ void FGHCamera::Follow(const AActor& Walker, const FFollowInput& Input, double D
         return !Preferences->On(Setting::Smooth) || FMath::Abs(LogDelta) < .0001 ? Goal :
             Current * FMath::Exp(LogDelta * (1 - FMath::Exp(-Preferences->Get(Setting::Follow) * DeltaSeconds)));
     };
-    if (Input.Area)
-    {
-        // 施工边界处也要能立即反向缩放，避免积累不可见的镜头臂长。
-        bFramePlanet = false;
-        TargetDistance = FMath::Min(TargetDistance, Input.Area->RadiusCm);
-        CurrentDistance = FMath::Min(CurrentDistance, Input.Area->RadiusCm);
-    }
-    else if (bFramePlanet) UpdatePlanetDistance();
+    if (bFramePlanet) UpdatePlanetDistance();
     CurrentDistance = SmoothZoom(CurrentDistance, TargetDistance);
     const double AimSpeed = Tune(EGHParam::AimInterp);
     AimAlpha = FMath::FInterpTo(AimAlpha,Input.bAiming && CanAim() ? 1. : 0.,DeltaSeconds,AimSpeed);
@@ -141,17 +128,11 @@ void FGHCamera::Follow(const AActor& Walker, const FFollowInput& Input, double D
         Turn = FMath::UnwindRadians(Turn) * (1. - FMath::Exp(-AimSpeed*DeltaSeconds));
         Heading = FQuat(Up,Turn).RotateVector(Heading);
     }
-    const auto SetEye = [&](FVector Eye, FQuat Rotation, bool bClose)
-    {
-        Camera->SetActorLocationAndRotation(Eye,Rotation);
-        Camera->GetCameraComponent()->SetFieldOfView(float(FMath::Max(1.,Preferences->Get(Setting::Fov) - Tune(EGHParam::AimFov)*AimAlpha)));
-        UpdateEffects(Input,bClose);
-    };
     const FQuat Frame = FRotationMatrix::MakeFromXZ(Heading, Up).ToQuat();
     // 臂长、焦点和碰撞共用瞄准后的距离。整星过渡前逐渐消除仰角，避免从星球内部穿过。
     const double Scale = FMath::Max(1., Terrain->Radius()/30.);
     const double Start = 3500.*Scale;
-    const double Focus = Input.Area ? 0. : FMath::SmoothStep(Start,12500.*Scale,Distance);
+    const double Focus = FMath::SmoothStep(Start,12500.*Scale,Distance);
     const double Level = FMath::SmoothStep(NearCameraCm,Start,Distance);
     const double Pitch = FMath::Lerp(Elevation,FMath::Min(Elevation,DefaultElevation),Level);
     FQuat Look = Frame * FRotator(Pitch,0,0).Quaternion();
@@ -166,19 +147,12 @@ void FGHCamera::Follow(const AActor& Walker, const FFollowInput& Input, double D
     }
     const FVector Pivot = Target + Look.GetRightVector()*Shoulder + Look.GetUpVector()*Lift;
     FVector Desired = Pivot - Look.GetForwardVector()*Distance;
-    FVector Origin = Target;
-    if (Input.Area)
-    {
-        // 玩家走到作业区边缘时，相机仍须处于服务端允许的范围内。
-        Desired = Input.Area->Clamp(Desired);
-        if (!Input.Area->Contains(Origin)) Origin = Input.Area->Center;
-    }
     // 沿跟随方向做扫掠，避免把转向球心后的星球本身当作遮挡。往返时按同一权重释放碰撞。
     double Limit = 1.;
     if (Focus < 1.)
     {
         FHitResult Hit;
-        if (Camera->GetWorld()->SweepSingleByChannel(Hit,Origin,Desired,FQuat::Identity,ECC_Visibility,
+        if (Camera->GetWorld()->SweepSingleByChannel(Hit,Target,Desired,FQuat::Identity,ECC_Visibility,
             FCollisionShape::MakeSphere(float(Tune(EGHParam::CameraProbe))),FCollisionQueryParams(SCENE_QUERY_STAT(ExplorerCamera),false,&Walker)))
             Limit = FMath::Lerp(double(Hit.Time),1.,Focus);
     }
@@ -190,8 +164,7 @@ void FGHCamera::Follow(const AActor& Walker, const FFollowInput& Input, double D
         Look = Frame * FRotator(FMath::Lerp(Pitch,Elevation,Focus * ArmFraction),0,0).Quaternion();
         Desired = FMath::Lerp(Pivot,HomeCenter,Focus) - Look.GetForwardVector()*Distance;
     }
-    const FVector CameraPoint = FMath::Lerp(Origin,Desired,ArmFraction);
-    const bool bClose = Input.Area ? FMath::PointDistToSegment(CameraPoint,Walker.GetActorLocation(),Target) <= 75. :
-        ArmFraction * Distance <= 75.;
-    return SetEye(CameraPoint,Look,bClose);
+    Camera->SetActorLocationAndRotation(FMath::Lerp(Target,Desired,ArmFraction),Look);
+    Camera->GetCameraComponent()->SetFieldOfView(float(FMath::Max(1.,Preferences->Get(Setting::Fov) - Tune(EGHParam::AimFov)*AimAlpha)));
+    UpdateEffects(Input,ArmFraction * Distance <= 75.);
 }

@@ -59,7 +59,7 @@ bool SGHPlanetView::HandleMovementKey(const FKeyEvent& Event)
     if (Key == EKeys::W || Key == EKeys::A || Key == EKeys::S || Key == EKeys::D ||
         Key == EKeys::Up || Key == EKeys::Down || Key == EKeys::Left || Key == EKeys::Right)
     {
-        if (!Event.IsRepeat() && UsingBuildView() && !HoldingStroke()) BuildFocus.PinCamera();
+        if (!Event.IsRepeat() && UsingBuildView() && !HoldingStroke()) BuildFocus.PinTarget();
         if (!Event.IsRepeat() && (Key==EKeys::W || Key==EKeys::S))
         {
             const auto Now=FPlatformTime::Seconds();

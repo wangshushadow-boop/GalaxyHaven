@@ -230,7 +230,7 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
             if (!Reply.bReplay) return false;
             if (Reply.Result != Result || Reply.PieceId != Id) return Fail(TEXT("原号重放丢失首次裁决"));
             auto Forged = Run->Race;
-            ++Forged.FaceOffset.X;
+            Forged.Grip.bManual = true;
             Pawn->Construction().ServerBuild(Forged,Run->Operation);
             Run->Stage = EStage::Tamper;
             return false;
@@ -281,7 +281,7 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
             }
             else
             {
-                // 镜头越界会直接判为未命中。用同一界内机位先垂直命中可施工地面，再斜射到界外。
+                // 施工范围按实际落点判断。用同一机位先垂直命中界内地面，再斜射到界外。
                 const auto Area = Pawn->Construction().GetBuildArea();
                 bool bFound = false;
                 for (double Angle : {0.,90.,180.,270.})

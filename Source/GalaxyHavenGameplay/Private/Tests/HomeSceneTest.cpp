@@ -165,7 +165,7 @@ namespace GH::Building
             Intent.Eye = Origin+Up*200.;
             Intent.Aim = -Up;
             const auto End = DragPlane.TransformPosition(FVector((Width-1)*20.,(Depth-1)*20.,0.));
-            Intent.EndAim = (End-Intent.Eye).GetSafeNormal();
+            Intent.Drag = {Intent.Eye,(End-Intent.Eye).GetSafeNormal()};
             Intent.Pattern = Pattern;
             Intent.Layers = Layers;
             Intent.Spec.Shape = EGHShape::Cube;
@@ -240,7 +240,7 @@ namespace GH::Building
             Pawn.Construction().PreviewStock(Intent,Plan,Actual)==EPlacement::Ready && Actual.TargetId==FootId &&
             !Plan.bRisk && Plan.Added.Num()==1 && Plan.Added[0].HostId==FootId)) return false;
         Intent.Pattern = EGHBuildPattern::Volume;
-        Intent.EndAim = Intent.Aim;
+        Intent.Drag = {Intent.Eye,Intent.Aim};
         Intent.Layers = 2;
         const int32 Version = State.Structures().Revision();
         const int32 StockRevision = Bag.GetSnapshot().Revision;

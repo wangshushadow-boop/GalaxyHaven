@@ -600,11 +600,10 @@ bool FGHStockHouseFullTest::RunTest(const FString& Scenario)
                 const FVector Face = Rev==1 ? FVector(-90,-190,250) : FVector(-90,-180,260);
                 Intent.Aim = (Base.TransformPosition(Face)-Intent.Eye).GetSafeNormal();
                 Intent.Spec = Old.Spec;
-                Intent.bFreeAlign = true;
                 if (Rev==2)
                 {
-                    Intent.bManualRotation = true;
                     Intent.Twist = Module::Orientation(Old);
+                    Intent.Grip.bManual = true; // 门楣短料只有一格，抓点就是局部中心。
                 }
                 Run->Status = Pawn->Construction().PreviewStock(Intent,Plan,Request);
                 if (Run->Status!=EPlacement::Ready || Plan.bRisk ||

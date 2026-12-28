@@ -36,8 +36,19 @@ namespace GH::Building
         bool Refund(const FPiece& Part);
     };
 
+    // 仅用于预览。Point 与 Normal 在世界空间，Local 与 Half 在整件局部空间。
+    struct FGripFrame
+    {
+        FVector Point, Normal;
+        FQuat Rotation;
+        FVector Local, Half;
+
+        GALAXYHAVENGAMEPLAY_API FVector Slide(FVector Start, FVector WorldDelta) const;
+    };
+
     struct FConstructionPlan
     {
+        TOptional<FGripFrame> Grip;
         TOptional<FVector> Snap; // 仅显示最终接点，无需保存或传输候选格。
         TArray<FPiece> BlueprintDraft; // 改建比对和展开失败反馈。普通展开成功后直接移交 Added。
         FConstructionCost Cost;
@@ -52,6 +63,12 @@ namespace GH::Building
         int32 ReusedCount = 0;
         uint32 ReuseDigest = 0; // 组合中复用的设计序号和现场编号，随本次放置一同复核。
         bool bRisk = false;
+
+        void SetGrip(const FGripFrame& Match, const FGHBuildRequest& Request)
+        {
+            Grip = Match;
+            if (Request.TargetId || Request.Grip.bManual) Snap = Match.Point;
+        }
 
         // 允许部分放置时，整笔结果可能为 Ready。保留红框的各类原因以及首个占用详情。
         TArray<EPlacement, TInlineAllocator<4>> SkipReasons;

@@ -248,7 +248,7 @@ static bool RunStockFall(FAutomationTestBase& Test, bool bFire)
                 const auto Aim = (Forward.RotateAngleAxis(Angle,Up)*Range-Up*140.).GetSafeNormal();
                 FConstructionPlan Plan;
                 const auto Result = Book->Preview(Eye,Aim,Turns,false,Plan,Request,
-                    FVector::ZeroVector,FIntPoint::ZeroValue,FQuat::Identity,false,EGHBuildPattern::One);
+                    {},{},FQuat::Identity,EGHBuildPattern::One);
                 if (Result != EPlacement::Ready) { ++Rejected.FindOrAdd(int32(Result)); continue; }
                 if (Plan.bRisk) { ++Risk; continue; }
                 if (Plan.Added.Num() != Size) return Fail(TEXT("预览有缺件"));

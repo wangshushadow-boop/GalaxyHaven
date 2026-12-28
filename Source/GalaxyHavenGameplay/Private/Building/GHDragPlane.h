@@ -1,7 +1,9 @@
 #pragma once
 
 #include "Building/GHBuildRequest.h"
+#include "GameToolsSpace.h"
 #include <gametools/building/pattern.hpp>
+#include <gametools/building/projection.hpp>
 
 namespace GH::Building::Construction
 {
@@ -12,50 +14,34 @@ namespace GH::Building::Construction
             const FBuildArea& Area, gametools::building::PatternLimits Limits)
         {
             if (Size.GetMin() <= 0.) return EPlacement::Miss;
-            const auto Eye = Frame.InverseTransformVectorNoScale(Request.Eye-Request.Hit);
-            const auto Aim = Frame.InverseTransformVectorNoScale(Request.Aim);
-            const auto End = Frame.InverseTransformVectorNoScale(Request.EndAim);
-            W = ContactAxis;
-            FVector Delta = FVector::ZeroVector;
-            const bool bMoved = !Aim.Equals(End,1.e-6);
-            if (bMoved && Request.Pattern == EGHBuildPattern::Line)
+            using namespace gametools::building;
+            const auto LocalRay = [&](FVector Eye, FVector Aim)
             {
-                const auto Result = ProjectLine(Eye,Aim,End,Area,Delta);
-                if (Result != EPlacement::Ready) return Result;
-            }
-            else if (bMoved)
+                return DragRay{Axes(Frame.InverseTransformVectorNoScale(Eye-Request.Hit)),
+                    Axes(Frame.InverseTransformVectorNoScale(Aim))};
+            };
+            const double StartLimit = Area.TraceLengthCm(Request.Eye);
+            const double EndLimit = Area.TraceLengthCm(Request.Drag.Eye);
+            if (StartLimit <= 0. || EndLimit <= 0.) return EPlacement::TooFar;
+            const auto Start = LocalRay(Request.Eye,Request.Aim);
+            const auto End = LocalRay(Request.Drag.Eye,Request.Drag.Aim);
+            const auto Projected = project_drag(Start,End,ContactAxis,Request.Pattern == EGHBuildPattern::Line,
+                FMath::Max(StartLimit,EndLimit),Request.Drag.Axis);
+            switch (Projected.status)
             {
-                const auto Drag = FVector::VectorPlaneProject(End,Aim).GetSafeNormal(1.e-12);
-                double Best = -1.;
-                EPlacement Failure = EPlacement::Miss;
-                for (int32 I = 0; I < 3; ++I)
-                {
-                    // 先评估接面，同分时保留它。两条射线都要正向穿过候选面。
-                    const int32 Axis = (ContactAxis+I)%3;
-                    if (FMath::Min(FMath::Abs(Aim[Axis]),FMath::Abs(End[Axis])) < 1.e-6) continue;
-                    const double From = -Eye[Axis]/Aim[Axis];
-                    const double To = -Eye[Axis]/End[Axis];
-                    if (From <= 0. || To <= 0.) continue;
-                    if (FMath::Max(From,To) > Area.TraceLengthCm())
-                    {
-                        Failure = EPlacement::TooFar;
-                        continue;
-                    }
-                    // 优先让平面包含拖动方向，同时避免从侧面看几乎只剩一条线的平面。
-                    const double Score = (1.-FMath::Square(Drag[Axis])) * FMath::Square(Aim[Axis]);
-                    if (Score <= Best + UE_DOUBLE_SMALL_NUMBER) continue;
-                    Best = Score;
-                    W = Axis;
-                    // 吸附后的命中点可能偏离起始射线。取两交点之差，不把吸附偏差计入格数。
-                    Delta = To*End - From*Aim;
-                }
-                if (Best < 0.) return Failure;
+            case DragStatus::Ready: break;
+            case DragStatus::TooFar: return EPlacement::TooFar;
+            case DragStatus::Miss: return EPlacement::Miss;
+            default: return EPlacement::Invalid;
             }
+            W = Projected.normal_axis;
+            Request.Drag.Axis = int8(Projected.locked_axis);
+            const auto& Delta = Projected.delta;
 
             U = W == 0 ? 1 : 0;
             V = W == 2 ? 1 : 2;
             Step = Size;
-            if (Aim[W] >= 0.) Step[W] = -Step[W];
+            if (Start.aim[W] >= 0.) Step[W] = -Step[W];
             Request.DragFace = int8(Step[W] > 0. ? W+1 : -W-1);
             if (FMath::Abs(Delta[U]) > Step[U]*Limits.max_pieces ||
                 FMath::Abs(Delta[V]) > Step[V]*Limits.max_pieces) return EPlacement::Limit;
@@ -80,38 +66,6 @@ namespace GH::Building::Construction
         }
 
     private:
-        EPlacement ProjectLine(FVector Eye, FVector Aim, FVector End, const FBuildArea& Area, FVector& Delta)
-        {
-            // 比较局部轴在视平面上的方向，避免短边因格数多抢走长边。近乎正对视线的轴不参与。
-            const auto Drag = FVector::VectorPlaneProject(End,Aim).GetSafeNormal(1.e-12);
-            int32 Axis = 0;
-            double Best = -1.;
-            for (int32 I = 0; I < 3; ++I)
-            {
-                const double Visible = 1.-FMath::Square(Aim[I]);
-                if (Visible < FMath::Square(.2)) continue;
-                const double Score = FMath::Square(Drag[I])/Visible;
-                if (Score > Best + UE_DOUBLE_SMALL_NUMBER ||
-                    (FMath::IsNearlyEqual(Score,Best,UE_DOUBLE_SMALL_NUMBER) && FMath::Abs(Aim[I]) < FMath::Abs(Aim[Axis])))
-                {
-                    Best = Score;
-                    Axis = I;
-                }
-            }
-            // 过起始射线上的同深度点，取包含选中轴且最朝向相机的平面。接近消失点时拒绝，不能换轴。
-            FVector Normal = Aim;
-            Normal[Axis] = 0.;
-            const double From = -Eye.Dot(Aim);
-            const double Denominator = End.Dot(Normal);
-            if (From <= 0. || Denominator <= 1.e-6) return EPlacement::Miss;
-            const double To = From*Aim.Dot(Normal)/Denominator;
-            if (FMath::Max(From,To) > Area.TraceLengthCm()) return EPlacement::TooFar;
-            Delta[Axis] = To*End[Axis] - From*Aim[Axis];
-            W = (Axis+1)%3;
-            if (FMath::Abs(Aim[(Axis+2)%3]) > FMath::Abs(Aim[W])) W = (Axis+2)%3;
-            return EPlacement::Ready;
-        }
-
         // 单次放置就是只有原点的阵列，无需预先生成所有偏移。
         gametools::building::PatternPlan Grid{0,0,1};
         int32 U = 0, V = 1, W = 2;

@@ -28,16 +28,10 @@ namespace GH::Building
                 .OnClicked_Lambda([Click]{ return Click(); })
             ];
         };
-        Add("BuildAlign",[]{ return BuildText::Label(TEXT("自动对齐"),TEXT("Auto align")); },[&Alignment,Update]
+        Add("BuildAlign",[]{ return BuildText::Label(TEXT("复位朝向与抓取点"),TEXT("Reset rotation and grip")); },[&Alignment,Update]
         {
             Alignment.ResetRotation();
-            Update();
-            return FReply::Handled();
-        });
-        Add("BuildFree",[&Alignment]{ return Alignment.Free() ? BuildText::Label(TEXT("自由"),TEXT("Free")) :
-            BuildText::Label(TEXT("吸附"),TEXT("Snap")); },[&Alignment,Update]
-        {
-            Alignment.ToggleSnap();
+            Alignment.ResetGrip();
             Update();
             return FReply::Handled();
         });
@@ -84,17 +78,25 @@ namespace GH::Building
                     .Text_Lambda([&Alignment,View,Preferences]
                     {
                         if (!Preferences->On(Options::EId::Hints)) return FText::GetEmpty();
-                        if (View->IsBuildRotating())
-                            return BuildText::Label(TEXT("滚轮 调角    Shift + 滚轮 微调"),TEXT("Wheel Tilt    Shift + Wheel Fine tilt"));
+                        if (View->IsBuildAdjusting(EKeys::G))
+                            return Alignment.CanGrip() ?
+                                BuildText::Label(TEXT("移动鼠标调整抓取点    松开锁定    轻按恢复自动"),
+                                    TEXT("Move mouse to adjust grip    Release to lock    Tap for auto")) :
+                                BuildText::Label(TEXT("请先瞄准放置位置    轻按恢复自动"),TEXT("Aim at a placement first    Tap for auto"));
+                        if (View->IsBuildAdjusting(EKeys::R))
+                            return BuildText::Label(TEXT("鼠标左右 调角 15°    Shift 微调 1°    滚轮 缩放"),
+                                TEXT("Move mouse left/right to tilt 15°    Shift for 1°    Wheel Zoom"));
                         if (Alignment.Mode() == EGHBuildPattern::Span)
                             return FText::Format(BuildText::Label(TEXT("{0} 选两端    {1} 环视    滚轮 缩放    Esc 取消"),
                                 TEXT("{0} Pick ends    {1} Look    Wheel Zoom    Esc Cancel")),
                                 Preferences->Label(EKeys::LeftMouseButton),Preferences->Label(EKeys::RightMouseButton));
                         return FText::Format(BuildText::Label(
-                            TEXT("{0} 放置 / 拖建    {1} 环视    滚轮 缩放    {2} 换姿态 / 按住调角    {3} 取样    Esc 取消"),
-                            TEXT("{0} Place / drag    {1} Look    Wheel Zoom    {2} Cycle pose / hold to tilt    {3} Sample    Esc Cancel")),
+                            TEXT("{0} 放置/拖建   {1} 环视   滚轮 缩放   {2} 换姿态/按住调角   {3} {4}   {5} 取样   Esc 取消"),
+                            TEXT("{0} Place/drag   {1} Look   Wheel Zoom   {2} Pose/hold to tilt   {3} {4}   {5} Sample   Esc Cancel")),
                             Preferences->Label(EKeys::LeftMouseButton),Preferences->Label(EKeys::RightMouseButton),
-                            Preferences->Label(EKeys::R),Preferences->Label(EKeys::MiddleMouseButton));
+                            Preferences->Label(EKeys::R),Preferences->Label(EKeys::G),
+                            Alignment.HasGrip() ? BuildText::Label(TEXT("恢复自动"),TEXT("Auto grip")) :
+                                BuildText::Label(TEXT("按住调抓取点"),TEXT("Hold to grip")),Preferences->Label(EKeys::MiddleMouseButton));
                     })
                 ]
                 + SHorizontalBox::Slot().AutoWidth()
@@ -146,7 +148,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildConstructionBar()
                 SNew(SBox).Visibility_Lambda([this]{ return Construction.Draft().Frozen ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible; })
                 [AlignmentToolbar(Construction.Alignment, this,Preferences,[this]
                 {
-                    if (IsBuildRotating())
+                    if (IsBuildAdjusting(EKeys::R))
                         return FText::Format(BuildText::Label(TEXT("倾角 {0}°"),TEXT("Tilt {0}°")),
                             FText::FromString(FString::Printf(TEXT("%.1f"),Construction.Alignment.TiltDegrees())));
                     if (Construction.Alignment.Mode() == EGHBuildPattern::Span) return BuildText::Label(TEXT("两点连接"),TEXT("Span"));

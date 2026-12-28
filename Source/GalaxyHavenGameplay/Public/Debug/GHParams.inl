@@ -14,7 +14,7 @@ GH_PARAM(PitchLow, TEXT("Camera.PitchMinDeg"), TEXT("俯视下限"), TEXT("Camer
 GH_PARAM(PitchHigh, TEXT("Camera.PitchMaxDeg"), TEXT("仰视上限"), TEXT("Camera"), TEXT("°"), 70, 1, 89, 1, false, TEXT("本机"))
 GH_PARAM(ZoomSpeed, TEXT("Camera.ZoomSpeed"), TEXT("远近跟随速度"), TEXT("Camera"), TEXT("/s"), 9, 0.1, 60, 0.5, false, TEXT("本机"))
 GH_PARAM(ZoomRatio, TEXT("Camera.ZoomRatio"), TEXT("滚轮缩放比例"), TEXT("Camera"), TEXT("倍"), 0.82, 0.25, 0.99, 0.01, false, TEXT("本机"))
-GH_PARAM(WorkLift, TEXT("Camera.WorkLiftCm"), TEXT("施工机位抬高"), TEXT("Camera"), TEXT("cm"), 100, 0, 240, 5, false, TEXT("本机"))
+GH_PARAM(WorkLift, TEXT("Camera.WorkLiftCm"), TEXT("地形工具机位抬高"), TEXT("Camera"), TEXT("cm"), 100, 0, 240, 5, false, TEXT("本机"))
 GH_PARAM(HudScale, TEXT("UI.SurfaceScale"), TEXT("地表界面缩放"), TEXT("Presentation"), TEXT("倍"), 1, 0.6, 1.5, 0.05, false, TEXT("本机"))
 GH_PARAM(TravelBlend, TEXT("Animation.EvadeBlend"), TEXT("程序闪避混入占比"), TEXT("Presentation"), TEXT("比例"), 0.22, 0.01, 0.5, 0.01, false, TEXT("本机"))
 GH_PARAM(StrikeReach, TEXT("Animation.StrikeReach"), TEXT("出拳姿态幅度"), TEXT("Presentation"), TEXT("倍"), 1, 0, 1.5, 0.05, false, TEXT("本机"))

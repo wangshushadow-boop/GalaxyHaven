@@ -66,12 +66,11 @@ void FConstructionTool::AdjustLayers(int32 Step)
 void FConstructionTool::ClearPreview()
 {
     Candidate.Reset();
-    Alignment.ClearPreview();
 }
 
 void FConstructionTool::CheckArea(const FBuildArea& Area)
 {
-    if ((Edit.Anchor && !Area.Contains(Edit.Anchor->Eye)) || (Edit.Frozen && !Area.Contains(Edit.Frozen->Eye)))
+    if ((Edit.Anchor && !Area.Contains(Edit.Anchor->Hit)) || (Edit.Frozen && !Area.Contains(Edit.Frozen->Hit)))
         ResetIntent();
 }
 
@@ -119,6 +118,7 @@ bool FConstructionTool::Confirm(TFunctionRef<void(const FGHBuildRequest&)> Probe
 
 EPlacement FConstructionTool::CheckTarget(const FGHBuildRequest& Actual, EPlacement Result, int32 Revision, int32 TerrainRevision)
 {
+    if (Edit.Stroke) Gesture.Lock(Actual.Drag);
     if (Edit.Anchor && (Edit.Anchor->Revision != Revision || Edit.Anchor->TerrainRevision != TerrainRevision))
     {
         Edit.Anchor.Reset();
@@ -129,12 +129,12 @@ EPlacement FConstructionTool::CheckTarget(const FGHBuildRequest& Actual, EPlacem
     return Result;
 }
 
-FGHBuildRequest FConstructionTool::Batch(FVector Aim)
+FGHBuildRequest FConstructionTool::Batch(FVector2D Point, FVector Eye, FVector Aim)
 {
     FGHBuildRequest Intent = *Edit.Stroke;
     Intent.Pattern = Alignment.Mode();
     Intent.Layers = Intent.Pattern == EGHBuildPattern::Volume ? Alignment.LayerCount() : 1;
-    Intent.EndAim = Gesture.BatchAim(Intent.Aim,Aim,Intent.Pattern);
+    Intent.Drag = Gesture.Sample(Point,Eye,Aim);
     return Intent;
 }
 
@@ -170,7 +170,7 @@ void FConstructionTool::AdjustSeam(TOptional<float> Fraction)
     const auto Range = SeamRange();
     if (!Range.IsValid() || !Seams.IsValidIndex(Edit.Segment)) return;
     const double Position = Fraction ? Range.Interpolate(*Fraction) : Seams[Edit.Segment];
-    GH::Stock::MoveSeam(Edit.Frozen->SeamsCm[Edit.Segment], Range, Position, Fraction && !Alignment.Free());
+    GH::Stock::MoveSeam(Edit.Frozen->SeamsCm[Edit.Segment], Range, Position, Fraction.IsSet());
     ClearPreview();
 }
 

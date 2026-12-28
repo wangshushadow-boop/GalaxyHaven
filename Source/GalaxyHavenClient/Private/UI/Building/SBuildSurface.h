@@ -19,7 +19,7 @@ namespace GH::Building
         virtual FReply SwitchBlueprintMode(bool bRestoreLook) = 0;
 
         virtual const FGHCamera& BuildCamera() const = 0;
-        virtual bool IsBuildRotating() const = 0;
+        virtual bool IsBuildAdjusting(const FKey& Key) const = 0;
         virtual FVector2D AimPoint() const = 0;
         virtual bool PlacementRay(FVector2D Position, FVector& Eye, FVector& Aim, bool bDrag) const = 0;
         virtual void ResetBuildView() = 0;

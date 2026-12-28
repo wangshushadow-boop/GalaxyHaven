@@ -3,6 +3,7 @@
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Engine/Texture2D.h"
+#include "GameFramework/Actor.h"
 #include "Inventory/GHStock.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UI/GHUIDrawing.h"
@@ -41,8 +42,10 @@ namespace GH::Building
                 H = Face < 4 ? (Rows[Length+1]-Rows[Length])*Tile : Tile;
             }
 
-            FVector2f UV(float U, float V) const
+            FVector2f UV(const FVector& UVW, int32 Axis) const
             {
+                const float U = float(Axis == 0 ? UVW.Y : UVW.X);
+                const float V = float(Axis == 2 ? UVW.Y : UVW.Z);
                 return {(X+.5f+U*(Tile-1))/Width,(Y+.5f+V*(H-1))/Height};
             }
         };
@@ -66,8 +69,10 @@ namespace GH::Building
             return 1.f+.04f*Noise+.32f*FMath::Max(0.f,1.f-7.f*FMath::Abs(U-.3f));
         }
 
-        UTexture2D* MakeAtlas()
+        UTexture2D* Texture()
         {
+            static TWeakObjectPtr<UTexture2D> Atlas;
+            if (Atlas.IsValid()) return Atlas.Get();
             TArray<FColor> Pixels;
             Pixels.SetNumUninitialized(Width*Height);
             FGHPartSpec Spec;
@@ -87,7 +92,8 @@ namespace GH::Building
                     Pixels[(Panel.Y+Y)*Width+Panel.X+X] = (Tint*Shade).CopyWithNewOpacity(1.f).ToFColorSRGB();
                 }
             }
-            return UI::MakeTexture(FIntPoint(Width,Height),Pixels);
+            Atlas = UI::MakeTexture(FIntPoint(Width,Height),Pixels);
+            return Atlas.Get();
         }
     }
 
@@ -103,11 +109,62 @@ namespace GH::Building
         TArray<FGuid> Ids;
         Parent->GetAllTextureParameterInfo(Textures,Ids);
         if (Textures.Num() != 1) return VertexColor;
-        auto* Atlas = StockAtlas::MakeAtlas();
+        auto* Atlas = StockAtlas::Texture();
         if (!Atlas) return VertexColor;
         Shared = UMaterialInstanceDynamic::Create(Parent,GetTransientPackage());
         Shared->SetTextureParameterValue(Textures[0].Name,Atlas);
         return Shared.Get();
+    }
+
+    UMaterialInstanceDynamic* FBuildingView::PlacementMaterial(AActor& Owner)
+    {
+        // 引擎自带的单面透明贴图材质可独立调节色调与不透明度，背面不重复混色。
+        auto* Parent = LoadObject<UMaterialInterface>(nullptr,
+            TEXT("/Engine/EngineMaterials/Widget3DPassThrough_Translucent_OneSided.Widget3DPassThrough_Translucent_OneSided"));
+        auto* Atlas = StockAtlas::Texture();
+        if (!Parent || !Atlas) return nullptr;
+        auto* Material = UMaterialInstanceDynamic::Create(Parent,&Owner);
+        Material->SetTextureParameterValue(TEXT("SlateUI"),Atlas);
+        return Material;
+    }
+
+    void FBuildingView::AppendBox(FDynamicMesh3& Mesh, FVector P, FVector E, FLinearColor Tint,
+        const FTransform* Frame, const FGHPartSpec* Spec)
+    {
+        if (Spec && !Module::ValidSpec(*Spec)) return;
+        if (!Mesh.HasAttributes())
+        {
+            Mesh.EnableAttributes();
+            Mesh.Attributes()->EnablePrimaryColors();
+        }
+        auto* Colors = Mesh.Attributes()->PrimaryColors();
+        auto* UVs = Mesh.Attributes()->PrimaryUV();
+        const int32 Length = Spec ? Module::ShapeIndex(Spec->Shape) : INDEX_NONE;
+        const FVector Size(Module::PitchCm,Module::PitchCm,Spec ? Module::SpanCm(*Spec) : 0.);
+        for (int32 Axis = 0; Axis < 3; ++Axis)
+        for (int32 Sign : {-1, 1})
+        {
+            const int32 A = (Axis + 1) % 3, B = (Axis + 2) % 3;
+            FVector Face = P, U(0), V(0);
+            Face[Axis] += Sign * E[Axis];
+            U[A] = E[A] * Sign;
+            V[B] = E[B];
+            TOptional<StockAtlas::FPanel> Panel;
+            if (Spec) Panel.Emplace(*Spec,2*Axis+int32(Sign > 0),Length);
+            const int32 I = Mesh.VertexCount();
+            for (const FVector& Corner : {Face-U-V, Face-U+V, Face+U+V, Face+U-V})
+            {
+                Mesh.AppendVertex(Frame ? Frame->TransformPosition(Corner) : Corner);
+                Colors->AppendElement(FVector4f(Tint.R,Tint.G,Tint.B,1));
+                if (Panel) UVs->AppendElement(Panel->UV(Corner/Size + FVector(.5),Axis));
+            }
+            for (const auto& T : {FIndex3i(I,I+1,I+2), FIndex3i(I,I+2,I+3)})
+            {
+                const int32 Triangle = Mesh.AppendTriangle(T);
+                Colors->SetTriangle(Triangle,T);
+                if (Panel) UVs->SetTriangle(Triangle,T);
+            }
+        }
     }
 
     FDynamicMesh3 FBuildingView::BodyMesh(const FPartGeometry& Part)
@@ -138,7 +195,7 @@ namespace GH::Building
             {
                 Mesh.AppendVertex(P);
                 const FVector UVW = (P-Bounds.Min)/Bounds.GetSize();
-                UVs->AppendElement(Panel.UV(float(Axis == 0 ? UVW.Y : UVW.X),float(Axis == 2 ? UVW.Y : UVW.Z)));
+                UVs->AppendElement(Panel.UV(UVW,Axis));
                 Colors->AppendElement(FVector4f(Shade.R,Shade.G,Shade.B,1.f));
             }
             const FIndex3i Corners(First,First+1,First+2);

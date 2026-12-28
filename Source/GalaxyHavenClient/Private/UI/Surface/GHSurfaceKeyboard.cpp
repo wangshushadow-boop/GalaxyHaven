@@ -11,16 +11,18 @@
 FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
 {
     const auto Key = Event.GetKey();
+    if ((Key == EKeys::Home || Key == EKeys::V) && !Event.IsRepeat() && UsingBuildView() && !HoldingStroke())
+        BuildFocus.PinTarget();
     if (Key == EKeys::Home && !Modes.PanelOpen() && !EntryDrag().Pressed())
         return Event.IsRepeat() ? FReply::Handled() : RestoreFollow();
     if (Key == EKeys::Escape) return HandleSurfaceBack(Event);
-    if (HandleRotationKey(Event)) return FReply::Handled();
+    if (HandleAlignmentKey(Event)) return FReply::Handled();
     if (Construction.Draft().Frozen && Modes.UsingTool() && Key == EKeys::Enter)
         return Event.IsRepeat() ? FReply::Handled() : ConfirmStock();
     if ((Key == EKeys::LeftAlt || Key == EKeys::RightAlt) && UsingBuildView() && !Event.IsRepeat())
     {
-        // 复位也结束正在按住的旋转，随后松开 R 不应再次切换姿态。
-        BuildRotation.Reset();
+        // 复位结束当前手势，随后松键不再触发轻按。
+        BuildAdjustment.Reset();
         if (Modes.Placing() && !Construction.Draft().Stroke && !Construction.Draft().Frozen)
         {
             Construction.Alignment.ResetRotation();
@@ -117,11 +119,16 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
 
 FReply SGHPlanetView::KeyUp(FKey Key)
 {
-    if (Key == EKeys::R && BuildRotation)
+    if (IsBuildAdjusting(Key))
     {
-        const bool bTap = FPlatformTime::Seconds() <= BuildRotation->TapUntil;
-        BuildRotation.Reset();
-        if (bTap) RotateBuild();
+        const bool bTap = FPlatformTime::Seconds() <= BuildAdjustment->TapUntil;
+        BuildAdjustment.Reset();
+        if (auto* Target = AlignmentTarget(); bTap && Target)
+        {
+            if (Key == EKeys::G) Target->ResetGrip();
+            else Target->CyclePose(Preferences->On(GH::Options::EId::Reverse));
+            RefreshAlignment();
+        }
         return FReply::Handled();
     }
     if (Key == EKeys::Escape) return FReply::Handled();

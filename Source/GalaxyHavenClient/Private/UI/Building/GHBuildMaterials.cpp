@@ -34,17 +34,14 @@ namespace GH::Building
         void Construct(const FArguments&, SBlueprintPanel* Owner)
         {
             Panel = Owner;
+            List = CatalogList("BuildMaterials",Panel->StockScrollOffset,
+                SAssignNew(Grid,SUniformGridPanel).SlotPadding(FMargin(3)));
             ChildSlot
             [
                 SNew(SBox).HeightOverride(3 * (TileHeight + 6))
                 [
                     SNew(SOverlay)
-                    + SOverlay::Slot()
-                    [
-                        SAssignNew(List,SScrollBox).Tag("BuildMaterials")
-                        .ConsumeMouseWheel(EConsumeMouseWheel::Always).AllowOverscroll(EAllowOverscroll::No)
-                        + SScrollBox::Slot()[SAssignNew(Grid,SUniformGridPanel).SlotPadding(FMargin(3))]
-                    ]
+                    + SOverlay::Slot()[List.ToSharedRef()]
                     + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
                     [SAssignNew(DragIcon,SBox).Visibility(EVisibility::Collapsed)]
                     + SOverlay::Slot().VAlign(VAlign_Center)
@@ -160,6 +157,7 @@ namespace GH::Building
                     SNew(SBox).HeightOverride(TileHeight)
                     [
                         SNew(SBuildTile).Tag(FName(*FString::Printf(TEXT("StockMaterial%d"),Code)))
+                        .Selected(Panel->LastChoice.IsStock() && Panel->LastChoice.Spec.Material == Code)
                         .Label(FText::Format(INVTEXT("{0}\n×{1}"),BuildText::Material(Code),Total))
                         .OnPress_Lambda([this,Code](const FPointerEvent& Mouse) {
                             if (!Current() || Dropping) return FReply::Handled();

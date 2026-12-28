@@ -63,8 +63,8 @@ namespace GH::Building
         bool Prepare(const Pack::FBinding& Choice);
         FReply Equip(const Pack::FBinding& Choice = {});
         FReply SampleGroup(const FPiece& Base);
-        FBuildAlignment* RotationTarget();
-        void RefreshRotation() { NextUpdate = 0; }
+        FBuildAlignment* AlignmentTarget();
+        void RefreshAlignment() { NextUpdate = 0; }
 
     private:
         enum class EMode { Closed, Browse, Capture, Edit, Place, Plate };
@@ -80,15 +80,15 @@ namespace GH::Building
         FVector2D PressPoint = FVector2D::ZeroVector;
         EMode Mode = EMode::Closed;
         ETab Tab = ETab::Stock;
-        uint8 Material = 1;
-        EGHShape StockShape = EGHShape::Rod2;
+        // 仅用于目录高亮和手持规格菜单，重开时不自动激活施工工具。
+        Pack::FBinding LastChoice;
         TSharedPtr<SBox> Badge;
         TSharedRef<SWidget> LengthMenu();
         // 内置构件各自记住材质。个人设计的材质保存在设计内容中。
         TArray<uint8> PartMaterials;
         int32 Replacing = INDEX_NONE;
-        float PartScrollOffset = 0.f;
-        TWeakPtr<SScrollBox> PartScroll;
+        float StockScrollOffset = 0.f, PartScrollOffset = 0.f, MaterialScrollOffset = 0.f;
+        static TSharedRef<SScrollBox> CatalogList(FName TagName, float& Offset, TSharedRef<SWidget> Content);
         FReply ChangeMaterial(uint8 Code);
         TSharedRef<SWidget> MaterialChoices();
         Pack::FBinding BuiltIn(int32 Index) const;

@@ -1586,9 +1586,12 @@ bool FGHContinuousPlacementTest::RunTest(const FString&)
         Next.Aim = FVector::RightVector;
         Next.Hit.X = 100.;
         TestTrue(TEXT("确认时允许准星在同一实际落点内移动"), FPlacementSequence::SamePlacement(First, Next));
-        Next.FaceOffset.X = 1;
-        TestFalse(TEXT("沿接面错位必须重新确认"), FPlacementSequence::SamePlacement(First, Next));
-        Next.FaceOffset.X = 0;
+        Next.Grip.bManual = true;
+        TestFalse(TEXT("自动切换到手动抓取必须重新确认"), FPlacementSequence::SamePlacement(First, Next));
+        auto End = Next;
+        End.Grip.Local.Z = 1.;
+        TestFalse(TEXT("中点改为端部抓取必须重新确认"), FPlacementSequence::SamePlacement(Next, End));
+        Next.Grip = {};
         auto Span = First;
         Span.Pattern = EGHBuildPattern::Span;
         Span.SeamsCm = {400.};

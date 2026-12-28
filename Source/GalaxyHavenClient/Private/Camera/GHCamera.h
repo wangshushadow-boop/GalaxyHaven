@@ -11,10 +11,9 @@ class UGHPlayerSettings;
 class FGHCameraEffects;
 struct FGHCameraProjection;
 struct FGeometry;
-namespace GH::Building { struct FBuildArea; }
 namespace GH::Planet { class FHomeTerrain; }
 
-// 每个本地视图持有一份。输入层决定何时推进，拖建锁定时保留上一帧的真实眼位。
+// 每个本地视图持有一份，场景工具通过 Projection 读取当前视角。
 class FGHCamera
 {
 public:
@@ -29,7 +28,6 @@ public:
         bool bCombatView = false;
         bool bBowHeld = false;
         double RecoilDegrees = 0.;
-        const GH::Building::FBuildArea* Area = nullptr;
         TOptional<FVector> LockPoint;
         FVector Facing = FVector::ForwardVector;
     };
@@ -68,8 +66,6 @@ public:
     double AimWeight() const { return AimAlpha; }
     bool CanAim() const { return Mode == EMode::Follow && NearView() && TargetDistance <= NearCameraCm; }
     bool NearView() const { return CurrentDistance <= NearCameraCm; }
-
-    bool InBuildArea(const GH::Building::FBuildArea& Area) const;
 
 private:
     friend class FGHTraversalTest;

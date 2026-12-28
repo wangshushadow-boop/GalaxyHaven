@@ -93,8 +93,8 @@ namespace
     EPlacement PlanOffsets(TConstArrayView<FPiece> Fitted,const FPiece& Anchor,const FHitResult& Hit,
         FGHBuildRequest& R,Construction::FDragPlane& Plane,const FBuildArea& Area,FBox& Centers)
     {
-        if (R.EndAim.IsZero()) return EPlacement::Ready;
-        if (!R.EndAim.IsNormalized() || R.Pattern==EGHBuildPattern::Span) return EPlacement::Invalid;
+        if (R.Drag == FGHDragRay{}) return EPlacement::Ready;
+        if (!R.Drag.Valid() || R.Pattern==EGHBuildPattern::One || R.Pattern==EGHBuildPattern::Span) return EPlacement::Invalid;
         FBox Bounds(ForceInit);
         for (const auto& P : Fitted)
         {
@@ -110,8 +110,8 @@ namespace
 }
 
 EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bool bMirror,
-    FConstructionPlan& Out,FGHBuildRequest& R,FVector EndAim,FIntPoint FaceOffset,
-    FQuat Twist,bool bFreeAlign,EGHBuildPattern Pattern,int32 Layers,bool bManualRotation,FGHStockPayment* Payment) const
+    FConstructionPlan& Out,FGHBuildRequest& R,FGHDragRay Drag,FGHGrip Grip,
+    FQuat Twist,EGHBuildPattern Pattern,int32 Layers,int32 PreviousEnd,FGHStockPayment* Payment) const
 {
     Out = {};
     R = {};
@@ -122,11 +122,12 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     if (!Pawn || !Bag || !State || !State->Structures().IsReady() || !Key.IsValid() || Designs.IsEmpty())
         return EPlacement::Stale;
     Blueprint::FPlacement Current(*Designs.Last().Layout);
-    R.FaceOffset = FaceOffset;
+    R.Grip = Grip;
 #if WITH_DEV_AUTOMATION_TESTS
     Baseline::FPreview BaselinePreview{{},EGHBuildAction::Blueprint,Pattern,Out,R,State->Structures().Pieces().Num()};
 #endif
-    if (!R.ValidOffset() || Turns<0 || Turns>=24 || Twist.ContainsNaN() || !Twist.IsNormalized() ||
+    if (!Grip.Valid() || (Grip.bManual && !Refit.Ids.IsEmpty()) ||
+        Turns<0 || Turns>=24 || Twist.ContainsNaN() || !Twist.IsNormalized() ||
         Layers<1 || Layers>Construction::MaxSide || Pattern>EGHBuildPattern::Volume ||
         (Layers!=1 && Pattern!=EGHBuildPattern::Volume)) return EPlacement::Invalid;
     R.Action=EGHBuildAction::Blueprint;
@@ -158,24 +159,23 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
 
     FHitResult Hit;
     // 接点由射线校验，展开后的构件由 PlanBlueprint 检查范围、碰撞和支撑。
-    const auto Ray = Pawn->Construction().TracePlacement(Eye,Aim,Hit,bFreeAlign);
+    R.SnapEnds.X = PreviousEnd;
+    const auto Ray = Pawn->Construction().TracePlacement(Eye,Aim,Hit,R.SnapEnds.X);
     if (Ray!=EPlacement::Ready && (!Hit.bBlockingHit || PC->HasAuthority())) return Ray;
     R.Eye=Eye;
     R.Aim=Aim;
-    R.EndAim=EndAim;
+    R.Drag=Drag;
     R.Hit=Hit.ImpactPoint;
     R.Turns=uint8(Turns);
     R.Twist=Twist;
-    R.bFreeAlign=bFreeAlign;
-    R.bManualRotation=bManualRotation;
     R.Pattern=Pattern;
     R.Layers=Layers;
     R.bMirror=bMirror;
     Current.bMirror = bMirror;
     TArray<FPiece> Fitted;
     FPiece Anchor;
-    FVector Contact;
-    auto PlacementResult = Blueprint::FitAssembly(Parts,Hit,Current,R,Anchor,Fitted,Contact,State->Structures().Grid());
+    FGripFrame Match;
+    auto PlacementResult = Blueprint::FitAssembly(Parts,Hit,Current,R,Anchor,Fitted,Match,State->Structures().Grid());
     if (PlacementResult!=EPlacement::Ready)
     {
         if (!PC->HasAuthority() && R.TargetId && PlacementResult==EPlacement::NeedSupport)
@@ -187,7 +187,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         return Ray==EPlacement::Ready ? PlacementResult : Ray;
     }
 
-    if (R.TargetId) Out.Snap = Contact;
+    Out.SetGrip(Match,R);
     // 只把已对齐的设计投到现场绘制红框，不计入可施工清单和报价。
     const auto ShowRejected = [&](const FVector& Offset)
     {
@@ -214,7 +214,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     for (int32 I=0; I<Plane.Num(); ++I)
     {
         const auto Offset = Plane.Offset(I);
-        if (!Area.Contains(Contact + Anchor.Floor.TransformVectorNoScale(Offset)))
+        if (!Area.Contains(Match.Point + Anchor.Floor.TransformVectorNoScale(Offset)))
         {
             Failure = EPlacement::TooFar;
             Out.RecordSkip(Failure);
@@ -240,7 +240,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         {
             // 超载或现场未就绪时拒绝本次拖放，不能只提交前面已报价的组合。
             Out = {};
-            if (R.TargetId) Out.Snap = Contact;
+            Out.SetGrip(Match,R);
             Out.Problem = Unit.Problem;
             Out.RecordSkip(PlacementResult,Plane.Num());
             if (PC->IsLocalController())
@@ -294,8 +294,8 @@ EPlacement UGHBlueprintComponent::Decide(const FGHBuildRequest& Request,int32& P
     FConstructionPlan Plan;
     FGHBuildRequest Actual;
     FGHStockPayment Payment;
-    const auto Result=Preview(Request.Eye,Request.Aim,Request.Turns,Request.bMirror,Plan,Actual,Request.EndAim,
-        Request.FaceOffset,Request.Twist,Request.bFreeAlign,Request.Pattern,Request.Layers,Request.bManualRotation,&Payment);
+    const auto Result=Preview(Request.Eye,Request.Aim,Request.Turns,Request.bMirror,Plan,Actual,Request.Drag,
+        Request.Grip,Request.Twist,Request.Pattern,Request.Layers,Request.SnapEnds.X,&Payment);
     if (Result!=EPlacement::Ready) return Result;
     if (!Actual.Hit.Equals(Request.Hit,1.) || !Actual.ExpectedFloor.Equals(Request.ExpectedFloor,1.))
         return EPlacement::Stale;

@@ -68,7 +68,8 @@ namespace GH::Building
 
     FReply SBlueprintPanel::Open(bool bCapture)
     {
-        Tab = bCapture || Quick() ? ETab::Parts : ETab::Stock;
+        // 普通开关保留目录位置，只有显式框选才指定返回构件页。
+        if (bCapture) Tab = ETab::Parts;
         Notice.Reset();
         return bCapture ? Record() : Switch(EMode::Browse);
     }
@@ -86,7 +87,6 @@ namespace GH::Building
         Picking.Reset();
         Mode = EMode::Closed;
         HeldPlate = {};
-        Replacing = INDEX_NONE;
         if (Hotbar)
         {
             Hotbar->Model().Select({});
@@ -154,7 +154,7 @@ namespace GH::Building
     {
         const bool bFromCatalog = Browsing();
         Mode = Next;
-        Replacing = INDEX_NONE;
+        if (!Browsing()) Replacing = INDEX_NONE;
         Picking.Reset();
         if (Placing()) Session.ResetPlacement();
         else Session.Close(Service());
@@ -173,7 +173,15 @@ namespace GH::Building
         {
             Hotbar->Model().Select({});
             Hotbar->Model().ClearTarget();
+            // 目录关闭期间设计可能被改名、重排或删除。换材页按设计身份恢复。
+            const int32 Row = Replacing-PartMaterials.Num();
+            const FGuid Id = Entries.IsValidIndex(Row) ? Entries[Row].Id : FGuid{};
             Entries = Library.List();
+            if (Row >= 0)
+            {
+                const int32 Found = Entries.IndexOfByPredicate([Id](const auto& Entry){ return Entry.Id == Id; });
+                Replacing = Found == INDEX_NONE ? INDEX_NONE : PartMaterials.Num()+Found;
+            }
             Selected = {};
             Hotbar->Model().ReloadDesigns(Entries);
         }
@@ -249,7 +257,6 @@ namespace GH::Building
 
     FReply SBlueprintPanel::SelectTab(ETab Next)
     {
-        if (const auto Scroll = PartScroll.Pin()) PartScrollOffset = Scroll->GetScrollOffset();
         Tab = Next;
         Replacing = INDEX_NONE;
         ConfirmDelete.Invalidate();

@@ -18,6 +18,7 @@ using namespace GH::Building;
 void FConstructionTarget::Clear()
 {
     Focus.ClearUnpinned();
+    Tool.Alignment.ObserveGrip({});
     Tool.ClearPreview();
     Buildings.ClearPreview();
 }
@@ -30,7 +31,7 @@ void FConstructionTarget::Aim(EGHBuildAction Action, FVector Eye, FVector Direct
     else if (Action == EGHBuildAction::Winch) AimWinch(Eye, Direction);
     else if (Action == EGHBuildAction::StrikeJoint) AimJoint(Eye, Direction);
     else if (Action == EGHBuildAction::Blast) AimBlast(Eye, Direction);
-    else if (bDrag) PreviewStock(Tool.Batch(Direction));
+    else if (bDrag) PreviewStock(Tool.Batch(Position,Eye,Direction));
     else if (Tool.Draft().Stroke)
     {
         AimPart(Action, Tool.Draft().Stroke->Eye, Tool.Draft().Stroke->Aim, nullptr);

@@ -6,7 +6,7 @@
 
 FVector2D SGHPlanetView::AimPoint() const
 {
-    if (BuildRotation) return BuildRotation->Point;
+    if (BuildAdjustment) return BuildAdjustment->Point;
     const auto& Geo = GetTickSpaceGeometry();
     if (!IsMouseLook()) return LastPoint;
     // 弓和枪的绘制、预览和发射共用偏上的准星，其他工具仍走视口中心。
@@ -23,9 +23,9 @@ bool SGHPlanetView::HasFreeAimPoint() const
 
 FReply SGHPlanetView::FinishToolPress(bool bFreeze)
 {
+    // 先松左键只结束这一笔。右键仍按住时继续环视，最后松键的一方释放捕获。
+    if (Camera.Controls.IsOrbiting()) return FReply::Handled();
     if (bFreeze) return MouseLook(false);
-    if (IsMouseLook()) return FReply::Handled();
-    Camera.Controls.Reset();
     return FReply::Handled().ReleaseMouseCapture();
 }
 
@@ -48,21 +48,24 @@ FReply SGHPlanetView::OnMouseButtonDoubleClick(const FGeometry& Geo, const FPoin
 FReply SGHPlanetView::PointerDown(const FPointerEvent& Mouse)
 {
     if (Camera.Controls.IsOrbiting()) return FReply::Handled();
-    // 指针操作接管当前预览。之后松开旋转键不能再多转一次。
-    BuildRotation.Reset();
+    // 指针接管预览，随后松开手势键不再触发轻按。
+    BuildAdjustment.Reset();
     const auto Button = Mouse.GetEffectingButton();
     if (UsingBuildView())
     {
-        // 先按下的手势独占指针，拖建期间不抢捕获，也不提交或取消这一笔。
-        if (Camera.Controls.IsPressed() || HoldingStroke()) return FReply::Handled();
-        LastPoint = Mouse.GetScreenSpacePosition();
-        if (Button == EKeys::MiddleMouseButton) return SampleConstruction();
+        if (Camera.Controls.IsPressed()) return FReply::Handled();
         if (Button == EKeys::RightMouseButton)
         {
-            BuildFocus.PinCamera();
             Camera.Controls.Orbit();
+            // 左键已有捕获。重复申请会触发 Slate 的失去捕获回调并取消拖建。
+            if (HoldingStroke()) return FReply::Handled();
+            LastPoint = Mouse.GetScreenSpacePosition();
+            BuildFocus.PinTarget();
             return SetViewCapture(true);
         }
+        if (HoldingStroke()) return FReply::Handled();
+        LastPoint = Mouse.GetScreenSpacePosition();
+        if (Button == EKeys::MiddleMouseButton) return SampleConstruction();
         if (Button != EKeys::LeftMouseButton) return FReply::Handled();
         PressPoint = LastPoint;
         if (BlueprintControlsInput()) return Blueprints->BeginPress(PressPoint) ? CapturePress() : FReply::Handled();
@@ -127,12 +130,19 @@ FReply SGHPlanetView::PointerUp(const FPointerEvent& Mouse)
 {
     const bool bLeft = Mouse.GetEffectingButton() == EKeys::LeftMouseButton;
     const bool bRight = Mouse.GetEffectingButton() == EKeys::RightMouseButton;
+    if (bLeft && bBuildCapture)
+    {
+        if (!HoldingStroke()) return FinishToolPress(false);
+        if (!Camera.Controls.IsOrbiting()) LastPoint = Mouse.GetScreenSpacePosition();
+        return Construction.Draft().Stroke ? EndConstruction() : FinishToolPress(Blueprints->EndPress());
+    }
     // 临时转镜先归还光标，避免背包提前消费松键。只有发起转镜的右键可以结束捕获。
     if (Camera.Controls.IsOrbiting())
     {
         if (!bRight) return FReply::Handled();
         Camera.Controls.Reset();
-        auto Reply = FReply::Handled().ReleaseMouseCapture().ReleaseMouseLock();
+        auto Reply = FReply::Handled();
+        if (!HoldingStroke()) Reply.ReleaseMouseCapture().ReleaseMouseLock();
         if (!FApp::IsUnattended()) Reply.SetMousePos(LastPoint.IntPoint());
         return Reply;
     }
@@ -142,11 +152,6 @@ FReply SGHPlanetView::PointerUp(const FPointerEvent& Mouse)
         if (!Camera.Controls.IsPressed()) return FReply::Handled();
         Camera.Controls.Reset();
         return FReply::Handled().ReleaseMouseCapture();
-    }
-    if (bLeft && HoldingStroke())
-    {
-        LastPoint = Mouse.GetScreenSpacePosition();
-        return Construction.Draft().Stroke ? EndConstruction() : FinishToolPress(Blueprints->EndPress());
     }
     if (BlueprintControlsInput()) return FReply::Handled();
     if (bRight && GuardLife)
@@ -194,12 +199,14 @@ FReply SGHPlanetView::OnMouseMove(const FGeometry&, const FPointerEvent& Mouse)
         RotateFromPointer();
         return FReply::Handled();
     }
-    if (BuildRotation)
+    if (BuildAdjustment)
     {
         auto Reply = FReply::Handled();
-        if (!FApp::IsUnattended() &&
-            !BuildRotation->Point.Equals(FVector2D(Mouse.GetScreenSpacePosition()), 1.))
-            Reply.SetMousePos(BuildRotation->Point.IntPoint());
+        const auto Origin = BuildAdjustment->Point.IntPoint();
+        // 固定落点，归还光标的事件不参与累积。
+        if (FVector2D(Mouse.GetScreenSpacePosition()).IntPoint() == Origin) return Reply;
+        MoveBuildAdjustment(FVector2D(Mouse.GetCursorDelta()), Mouse.IsShiftDown());
+        if (!FApp::IsUnattended()) Reply.SetMousePos(Origin);
         return Reply;
     }
     if (Modes.CampOpen()) return FReply::Unhandled();
@@ -209,6 +216,15 @@ FReply SGHPlanetView::OnMouseMove(const FGeometry&, const FPointerEvent& Mouse)
         UpdateEntryDrag(Mouse.GetScreenSpacePosition());
         // 每帧只在 Tick 计算最后一次移动的预览，避免高回报率鼠标重复求解同一片积木。
         return FReply::Handled();
+    }
+    if (Camera.Controls.IsOrbiting() && bBuildCapture)
+    {
+        // 拖建使用普通指针捕获。环视时维持光标位置，避免窗口边缘截断旋转。
+        auto Reply = FReply::Handled();
+        if (FVector2D(Mouse.GetScreenSpacePosition()).IntPoint() == LastPoint.IntPoint()) return Reply;
+        RotateView(Mouse.GetCursorDelta());
+        if (!FApp::IsUnattended()) Reply.SetMousePos(LastPoint.IntPoint());
+        return Reply;
     }
     if (HoldingStroke())
     {
@@ -268,15 +284,9 @@ FReply SGHPlanetView::OnMouseWheel(const FGeometry&, const FPointerEvent& Mouse)
     if (!Camera.Active()) return FReply::Unhandled();
     if (!HasMouseCapture() && Blueprints && Blueprints->Browsing() && Blueprints->OverPanel(Mouse.GetScreenSpacePosition()))
         return FReply::Handled();
-    if (BuildRotation)
-    {
-        const int32 Degrees = Mouse.IsShiftDown() ? 1 : 15;
-        if (Mouse.GetWheelDelta()) RotateBuild(Mouse.GetWheelDelta() > 0 ? Degrees : -Degrees);
-        return FReply::Handled();
-    }
     if (UsingBuildView())
     {
-        if (HoldingStroke()) return FReply::Handled();
+        if (!HoldingStroke()) BuildFocus.PinTarget();
         return ZoomCamera(Mouse.GetWheelDelta());
     }
     if (EntryDrag().Pulling()) return ZoomCamera(Mouse.GetWheelDelta());
@@ -309,7 +319,7 @@ FReply SGHPlanetView::OnMouseWheel(const FGeometry&, const FPointerEvent& Mouse)
             }
             return FReply::Handled();
         }
-        if (bAiming || Construction.Draft().Stroke || (Camera.Controls.IsPressed() && HasTerrainTool())) return FReply::Handled();
+        if (bAiming || (Camera.Controls.IsPressed() && HasTerrainTool())) return FReply::Handled();
     }
     return ZoomCamera(Mouse.GetWheelDelta());
 }

@@ -3,7 +3,6 @@
 #include "Building/GHPartShape.h"
 #include "Building/GHWinch.h"
 #include "Components/DynamicMeshComponent.h"
-#include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Materials/MaterialInterface.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Settings/GHPlayerSettings.h"
@@ -13,39 +12,6 @@
 namespace GH::Building
 {
     using namespace UE::Geometry;
-
-    void FBuildingView::AppendBox(FDynamicMesh3& Mesh, FVector P, FVector E, FLinearColor Tint,
-        const FTransform* Frame, bool bShade)
-    {
-        if (!Mesh.HasAttributes())
-        {
-            Mesh.EnableAttributes();
-            Mesh.Attributes()->EnablePrimaryColors();
-        }
-        auto* Colors = Mesh.Attributes()->PrimaryColors();
-        for (int32 Axis = 0; Axis < 3; ++Axis)
-        for (int32 Sign : {-1, 1})
-        {
-            const int32 A = (Axis + 1) % 3, B = (Axis + 2) % 3;
-            FVector Face = P, U(0), V(0);
-            Face[Axis] += Sign * E[Axis];
-            U[A] = E[A] * Sign;
-            V[B] = E[B];
-            const float Shade = bShade ? (Axis == 2 ? .8f+.16f*Sign : Axis ? .68f : .84f) : 1.f;
-            const auto Color = Tint * Shade;
-            const int32 I = Mesh.VertexCount();
-            for (const FVector& Corner : {Face-U-V, Face-U+V, Face+U+V, Face+U-V})
-            {
-                Mesh.AppendVertex(Frame ? Frame->TransformPosition(Corner) : Corner);
-                Colors->AppendElement(FVector4f(Color.R, Color.G, Color.B, 1));
-            }
-            for (const auto& T : {FIndex3i(I,I+1,I+2), FIndex3i(I,I+2,I+3)})
-            {
-                const int32 Triangle = Mesh.AppendTriangle(T);
-                Colors->SetTriangle(Triangle, T);
-            }
-        }
-    }
 
     // 预览只画棱线，跳过共面三角形之间的对角线。
     void FBuildingView::VisitEdges(const FPartGeometry& Piece, TFunctionRef<void(FVector,FVector)> Draw)
@@ -79,7 +45,7 @@ namespace GH::Building
         FDynamicMesh3 Mesh;
         const auto Box = [&](FVector P, FVector E, FColor Tint, const FTransform* Frame = nullptr)
         {
-            FBuildingView::AppendBox(Mesh,P,E,FLinearColor(Tint),Frame,false);
+            FBuildingView::AppendBox(Mesh,P,E,FLinearColor(Tint),Frame);
         };
 
         // 青色实线代表已确认的绳索，黄色虚线只表示本地选点。
@@ -202,7 +168,7 @@ namespace GH::Building
         }
     }
 
-    UMaterialInstanceDynamic* FBuildingView::PreviewMaterial(AActor& Owner)
+    static UMaterialInstanceDynamic* PreviewMaterial(AActor& Owner)
     {
         auto* Parent = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/GalaxyHaven/Terrain/M_GHBuildPreview.M_GHBuildPreview"));
         return Parent ? UMaterialInstanceDynamic::Create(Parent,&Owner) : nullptr;

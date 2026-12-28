@@ -81,7 +81,11 @@ GH::Building::EPlacement UGHConstructionComponent::CommitPlacement(const FGHBuil
     {
         // 只使用专服复算的各件及退料前原位，防止第二条射线或蓝图末端越过首击范围。
         const auto& Pieces = State->Structures().Pieces();
-        if (!Request.EndAim.IsZero()) Area += Request.Eye;
+        if (!Request.Drag.Aim.IsZero())
+        {
+            Area += Request.Eye;
+            Area += Request.Drag.Eye;
+        }
         for (const auto& Part : Plan.Added) Area += Part.WorldBounds();
         for (const auto& Part : Plan.Updated) Area += Part.WorldBounds();
         for (const auto& Part : Plan.Kept) Area += Part.WorldBounds();

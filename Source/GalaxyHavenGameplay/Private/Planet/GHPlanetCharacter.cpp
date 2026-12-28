@@ -5,6 +5,8 @@
 #include "Planet/GHHomeTerrain.h"
 #include "Planet/GHFallenRock.h"
 #include "Building/GHBuildingDebris.h"
+#include "Building/GHBuildingGrid.h"
+#include "Building/GHBuildPreview.h"
 #include "Planet/GHPlanetMovement.h"
 #include "Planet/GHCharacterMesh.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -279,7 +281,36 @@ void AGHPlanetCharacter::UnPossessed()
     Super::UnPossessed();
 }
 
-GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim, FHitResult& Hit, ESiteTrace Mode) const
+// 球外观察仍从真实视点检查首击。仅跳过不可能有地形、树干和固定件的远空区块。
+static bool EnsureDistantSight(AGHHomeScene& Scene, const AGHGalaxyGameState& State,
+    FVector Eye, FVector Limit, double Margin)
+{
+    using namespace GH::Planet;
+    const auto Terrain = State.Home().Terrain();
+    const auto* Grid = State.Structures().Grid();
+    if (!Terrain || (!Grid && !State.Structures().Pieces().IsEmpty())) return false;
+    constexpr double Chunk = FHomeTerrain::ChunkSize*100.;
+    const FVector Direction = (Limit-Eye).GetSafeNormal();
+    const double Length = (Limit-Eye).Size();
+    double Front = (HomeCenter-Eye).Dot(Direction) - Terrain->OuterRadius()*100.;
+    if (Grid && Grid->Bounds().IsValid)
+    {
+        const FBox& Box = Grid->Bounds();
+        Front = FMath::Min(Front,(Box.GetCenter()-Eye).Dot(Direction)-Box.GetExtent().Dot(Direction.GetAbs()));
+    }
+    // 额外留一块覆盖树干和临界面。近侧尚未就绪时先等待，避免穿过整颗星球申请背面区块。
+    constexpr double Batch = 4.*Chunk;
+    double Start = FMath::Max(0.,FMath::Min(Length,Front)-Chunk);
+    while (Start+Batch < Length)
+    {
+        if (!Scene.EnsureSight(Eye+Direction*Start,Eye+Direction*(Start+Batch),Margin)) return false;
+        Start += Batch;
+    }
+    return Scene.EnsureSight(Eye+Direction*Start,Limit,Margin);
+}
+
+GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim, FHitResult& Hit,
+    ESiteTrace Mode, int32* SnapEnd) const
 {
     using namespace GH::Planet;
     const bool bTerrain = Mode == ESiteTrace::Terrain;
@@ -287,10 +318,11 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
     const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
     auto* Scene = State ? State->Home().Scene() : nullptr;
     if (!Scene || !Scene->IsReady() || (!HasAuthority() && !IsLocallyControlled()) || !IsPlayerControlled() ||
-        Eye.ContainsNaN() || Aim.ContainsNaN() || !Aim.Normalize()) return EBrushResult::Miss;
+        Eye.ContainsNaN() || Aim.ContainsNaN() || !Aim.Normalize() || !Aim.IsNormalized()) return EBrushResult::Miss;
     const FVector Body = GetActorLocation();
     GH::Building::FBuildArea Area{Body, 0.};
     double RayLength = 3000.;
+    bool bDistant = false;
     if (bTerrain)
     {
         // 远景地形仍使用命中点前的短射线，距离始终相对当前角色。
@@ -308,12 +340,34 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
     else
     {
         Area = Construction().GetBuildArea();
-        if (!Area.Contains(Eye)) return EBrushResult::Miss;
-        RayLength = Area.TraceLengthCm();
+        RayLength = Area.TraceLengthCm(Eye);
+        if (RayLength <= 0.) return EBrushResult::Miss;
+        bDistant = !Area.Contains(Eye);
+        if (bDistant)
+        {
+            // 准星连越界预览区都不经过时，不做远景物理查询或申请碰撞。
+            const FVector Relative = Area.Center-Eye;
+            const double Depth = FMath::Max(0.,Relative.Dot(Aim));
+            if ((Relative-Depth*Aim).SizeSquared() > FMath::Square(Area.RadiusCm+Area.PreviewMarginCm))
+                return EBrushResult::TooFar;
+        }
     }
     // 地表用三角面作为简单碰撞，活动岩块与残件用组合盒。射线和遮挡检查必须一致。
     FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeBrush), !bTerrain, this);
-    const bool bHit = World->LineTraceSingleByChannel(Hit, Eye, Eye + Aim * RayLength, ECC_Visibility, Query);
+    const bool bConstruction = Mode == ESiteTrace::Construction;
+    double Margin = bConstruction ? GH::Debug::Read(World,EGHParam::SnapEnter) + 1. : 1.;
+    bool bHit = World->LineTraceSingleByChannel(Hit, Eye, Eye + Aim * RayLength, ECC_Visibility, Query);
+    // 擦过墙顶时，先选端头，避免为端头后方的整段空射线申请区块。
+    if (bConstruction && SnapEnd && GH::Building::TrySnapStockEnd(
+        *State,Eye,Aim,bHit ? double(Hit.Distance) : RayLength,Query,Area,*SnapEnd,Hit))
+    {
+        bHit = true;
+        const FVector Tip = Hit.ImpactPoint;
+        if (!Area.Contains(Tip) || !Area.Contains(Hit.Location)) return EBrushResult::TooFar;
+        // 三条线共用起点。按终点最大轴差扩展各段包围盒，一次覆盖准星、补射实际命中点和端心。
+        const FVector Projected = Eye + Aim * (Tip - Eye).Dot(Aim);
+        Margin = FMath::Max3(Margin, (Projected - Tip).GetAbsMax() + 1., (Hit.Location - Tip).GetAbsMax() + 1.);
+    }
     // 未命中或仅命中越界红框时，最多预留到合法施工球的出口。
     FVector Limit = Hit.ImpactPoint;
     if (!bHit || !Area.Contains(Limit))
@@ -327,8 +381,8 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
         if (Exit <= 0.) return Miss;
         Limit = Eye + Aim * FMath::Min(bHit ? double(Hit.Distance) : RayLength, Exit);
     }
-    const double Margin = Mode == ESiteTrace::Construction ? GH::Debug::Read(World,EGHParam::SnapEnter) + 1. : 1.;
-    if (!Scene->EnsureSight(Eye,Limit,Margin))
+    const bool bReady = bDistant ? EnsureDistantSight(*Scene,*State,Eye,Limit,Margin) : Scene->EnsureSight(Eye,Limit,Margin);
+    if (!bReady)
     {
         Hit = {};
         return EBrushResult::Pending;
@@ -337,7 +391,7 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
     const FVector Target = Hit.ImpactPoint;
     if (!Area.Contains(Target)) return EBrushResult::TooFar;
     // 建造以鼠标命中的表面为准，不再从角色肩部向墙顶等落点补射。
-    if (Mode == ESiteTrace::Construction) return EBrushResult::Ready;
+    if (bConstruction) return EBrushResult::Ready;
     // 地形和其他工具仍须从角色位置看得到目标。
     const FVector From = Body + GetActorUpVector() * 50;
     if (!Scene->EnsureSight(From,Target,1.))

@@ -198,8 +198,8 @@ bool FGHStockGroupTest::RunTest(const FString& Scenario)
             {
                 FConstructionPlan Stack;
                 FGHBuildRequest Intent;
-                const auto Result = Book->Preview(Eye,Aim,0,false,Stack,Intent,Aim,FIntPoint::ZeroValue,
-                    FQuat::Identity,false,EGHBuildPattern::Volume,Layers);
+                const auto Result = Book->Preview(Eye,Aim,0,false,Stack,Intent,{Eye,Aim},{},
+                    FQuat::Identity,EGHBuildPattern::Volume,Layers);
                 UE_LOG(LogTemp,Display,TEXT("StockPerf stack layers=%d result=%d added=%d skipped=%d shortage=%d problem=%d partition=%u"),
                     Layers,int32(Result),Stack.Added.Num(),Stack.SkippedCount,Stack.Shortage,Stack.Problem,Intent.PartitionDigest);
             }

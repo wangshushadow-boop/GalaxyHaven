@@ -67,30 +67,19 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
 
 void SGHPlanetView::UpdateWalking(float DeltaSeconds)
 {
-    // 拖动和旋转共用按下时的视点，避免相机跟随或缩放让拼接点漂移。
+    // 建造手势只保存落点。相机照常跟随，地形笔刷仍按原规则固定视点。
     if (bDrillHeld && (!HasMouseCapture() || !HasKeyboardFocus() || Modes.Building() ||
         Walker->HeldItem() != EGHHeldItem::Drill || Walker->GetTraversal() != EGHTraversal::None))
         bDrillHeld = false;
-    const bool bHoldingBrush = Camera.Controls.IsPressed() && !bDrillHeld && !Modes.Building() && !Camera.Controls.IsDragging() && BrushHit.IsSet();
-    if (BuildRotation && !RotationTarget()) BuildRotation.Reset();
-    bool bHoldView = BuildRotation || HoldingStroke() || bHoldingBrush;
-    if (UsingBuildView() && Camera.Actor() && (bHoldView || BuildFocus.Pinned() || Construction.Draft().Anchor || Construction.Draft().Frozen))
+    const bool bHoldingBrush = Camera.Controls.IsPressed() && !bDrillHeld && !UsingBuildView() && !Camera.Controls.IsDragging() && BrushHit.IsSet();
+    if (BuildAdjustment && !AlignmentTarget()) BuildAdjustment.Reset();
+    if (UsingBuildView() && (BuildFocus.Pinned() || Construction.Draft().Anchor || Construction.Draft().Frozen))
     {
-        // F10 缩小范围或专服校正球心后，不再沿越界的旧视点提交。
         const auto Area = Walker->Construction().GetBuildArea();
-        if (BuildFocus.Pinned() && !Area.Contains(BuildFocus.Target()->Eye))
-            UnlockPlacement();
+        if (BuildFocus.Pinned() && !Area.Contains(BuildFocus.Target()->Point)) UnlockPlacement();
         Construction.CheckArea(Area);
-        if (bHoldView && !Camera.InBuildArea(Area))
-        {
-            Camera.Controls.CancelClick();
-            Construction.CancelStroke();
-            BuildRotation.Reset();
-            if (Blueprints) Blueprints->CancelPress();
-            bHoldView = false;
-        }
     }
-    if (bHoldView) Camera.StopFeedback();
+    if (bHoldingBrush) Camera.StopFeedback();
     else UpdateFollowCamera(DeltaSeconds);
     UpdateAimFeedback(DeltaSeconds);
     Placements.Update(*Walker.Get(), Player.Get());
@@ -123,7 +112,7 @@ void SGHPlanetView::UpdateWalking(float DeltaSeconds)
     if (!bTraversing)
     {
         // 走位只改变观察视角。鼠标重新选点后，下一帧继续沿用新落点。
-        if (UsingBuildView() && !HoldingStroke() && !Walker->GetVelocity().IsNearlyZero()) BuildFocus.PinCamera();
+        if (UsingBuildView() && !HoldingStroke() && !Walker->GetVelocity().IsNearlyZero()) BuildFocus.PinTarget();
         ApplyWalkInput();
     }
 }

@@ -10,50 +10,114 @@
 #include "Planet/GHPlanetCharacter.h"
 #include <algorithm>
 
+FVector GH::Building::FGripFrame::Slide(FVector Start, FVector WorldDelta) const
+{
+    return FromAxes(gametools::building::slide_grip({Axes(Start),Axes(Half)},
+        Axes(Rotation.UnrotateVector(WorldDelta)),Axes(Rotation.UnrotateVector(Normal))));
+}
+
 namespace GH::Building::Module
 {
-    EPlacement AlignFace(const FPiece& Host, FVector Point, FVector Normal,
-        std::span<const gametools::building::PoseMember> Held, FIntPoint FaceOffset,
-        bool bFreeAlign, FVector& Offset, FVector& Contact)
+    static std::optional<gametools::building::LocalPoint> RequestedGrip(const FGHGrip& Grip)
+    {
+        if (Grip.bManual) return Axes(Grip.Local);
+        return std::nullopt;
+    }
+
+    EPlacement FRigidPlacement::OnFace(const FPiece& Host, FVector Point, FVector Normal,
+        FVector& Offset, FGripFrame& Match) const
     {
         if (Point.ContainsNaN() || !Normal.IsNormalized() || Held.empty()) return EPlacement::Invalid;
         const auto Frame = Host.Pose();
         const int32 Side = Solid::FaceOf(Frame.InverseTransformVectorNoScale(Normal));
         const auto Hit = Frame.InverseTransformPosition(Point);
-        FVector Seat;
-        if (!Solid::SnapFace(Host,Side,Hit,Seat)) return EPlacement::NeedSupport;
-        const bool bOffset = FaceOffset != FIntPoint::ZeroValue;
-        if (bOffset)
+        gametools::building::MountFace Face{
+            ReadPose(FVector(Host.LocalCm)+Host.SubCm,Orientation(Host)),Axes(Host.Extent()),Side,Axes(Hit),{}};
+        const auto Row = Solid::HostAnchors(Host,Side);
+        if (!Row) return EPlacement::NeedSupport;
+        TArray<gametools::building::LocalPoint,TInlineAllocator<20>> Remaining;
+        if (!Host.Drill.Edited()) Face.row = &*Row;
+        else
         {
-            const FQuat Grid = Orientation(Host.Rotation);
-            const int32 Axis = FMath::Abs(Solid::PrimarySide(Grid.RotateVector(Solid::FaceNormal(Side))))-1;
-            Seat += Grid.UnrotateVector(FaceDelta(Axis,FaceOffset));
+            // 只在钻损时枚举剩余格，完整侧面由等距格列直接投影。
+            for (int32 I=0; I<Row->count; ++I)
+            {
+                const auto P = Row->at(I);
+                if (Host.ContainsLocal(FromAxes(P))) Remaining.Add(P);
+            }
+            if (Remaining.IsEmpty()) return EPlacement::NeedSupport;
+            Face.seats = {Remaining.GetData(),size_t(Remaining.Num())};
         }
-
-        // 宿主的有效实体、格距和磁吸范围由游戏提供，单件与组合共享一次求解。
-        const auto Shift = gametools::building::align_face(Held,
-            {ReadPose(FVector(Host.LocalCm)+Host.SubCm,Orientation(Host)),Axes(Host.Extent()),Side,Axes(Hit),Axes(Seat)},
-            {PitchCm,HalfWidth*1.25,ContactToleranceCm,UE_DOUBLE_SMALL_NUMBER,bFreeAlign || bOffset,Solid::Epsilon});
+        // 只在可能向外展开时查询棱边，相邻构件的内部接缝保持连续。
+        if (!Scene.IsEmpty())
+        {
+            constexpr double Step = 2.*ContactToleranceCm;
+            for (int32 I=0; I<3; ++I)
+            {
+                if (I == FMath::Abs(Side)-1 ||
+                    FMath::Abs(Hit[I]) <= gametools::building::slide_start(Face.half[I],PitchCm)) continue;
+                FVector Across = Hit-Solid::FaceNormal(Side)*Step;
+                Across[I] = FMath::Sign(Hit[I])*(Face.half[I]+Step);
+                Face.joined[I] = FBuildingGrid::OccupiedAt(Grid,Scene,Frame.TransformPosition(Across),Host.Id);
+            }
+        }
+        gametools::building::LocalPoint ContactLocal;
+        gametools::building::Grip Pin;
+        const auto Shift = gametools::building::align_face(Held,Face,
+            {PitchCm,HalfWidth*1.25,ContactToleranceCm,UE_DOUBLE_SMALL_NUMBER,Solid::Epsilon,
+                ReadRotation(Rotation),RequestedGrip(Grip)},&ContactLocal,&Pin);
         if (!Shift) return EPlacement::NeedSupport;
         Offset = FromAxes(*Shift);
-        Contact = Frame.TransformPosition(Seat);
+        Match = {Frame.TransformPosition(FromAxes(ContactLocal)),Normal,Host.Floor.GetRotation()*Rotation,
+            FromAxes(Pin.point),FromAxes(Pin.half)};
         return EPlacement::Ready;
     }
 
+    EPlacement FRigidPlacement::OnGround(const FHitResult& Hit, TConstArrayView<FPiece> Parts, int32 Turns,
+        FPiece& Pivot, FVector& Offset, FGripFrame& Match) const
+    {
+        if (!Scene.IsEmpty() && Scene.Last().Id == MAX_int32) return EPlacement::Limit;
+        const auto Normal = GravityFrame(Hit.ImpactPoint).UnrotateVector(Hit.ImpactNormal).GetSafeNormal();
+        const auto Seat = gametools::building::ground_grip(Held,Axes(Normal),ContactToleranceCm,
+            ReadRotation(Rotation),RequestedGrip(Grip));
+        if (!Seat || Held.size() != size_t(Parts.Num())) return EPlacement::Invalid;
+        const auto& Source = Parts[int32(Seat->member)];
+        Pivot.Kind = EPart::Module;
+        Pivot.Id = Scene.IsEmpty() ? 1 : Scene.Last().Id+1;
+        Pivot.Spec = Source.Spec;
+        const auto Result = Ground(Hit,Turns,Pivot,Source.Twist);
+        if (Result != EPlacement::Ready) return Result;
+        AlignGround(Scene,Pivot,&Hit,Grid);
+        Match = {Pivot.Floor.GetLocation(),Hit.ImpactNormal,Pivot.Floor.GetRotation()*Rotation,
+            FromAxes(Seat->grip.point),FromAxes(Seat->grip.half)};
+        // 先对齐落点，再沿真实地表滑动。附近建筑的网格基准可能与当前重力方向略有差异。
+        Pivot.Floor.AddToTranslation(-FVector::VectorPlaneProject(
+            Pivot.Floor.TransformVectorNoScale(FromAxes(Seat->offset)),Hit.ImpactNormal));
+        Offset = FVector(Pivot.LocalCm)+Pivot.SubCm-FromAxes(Held[Seat->member].pose.center);
+        return EPlacement::Ready;
+    }
+
+    static gametools::building::PoseMember Single(const FPiece& Part, FQuat Rotation)
+    {
+        return {ReadPose(FVector::ZeroVector,Rotation),Axes(Part.StockBounds().GetExtent()),Part.Spec.StartCm};
+    }
+
     EPlacement Fit(const FPiece& Host, FVector Point, FVector Normal, int32 Turns, FPiece& Part,
-        FIntPoint FaceOffset, FQuat Twist, bool bFreeAlign, bool bManualRotation, FVector* Contact)
+        FGHGrip Grip, FQuat Twist, FGripFrame* Match,
+        TConstArrayView<FPiece> Scene, const FBuildingGrid* Grid)
     {
         if (!Host.Fixed() || Host.Kind != EPart::Module || !ValidSpec(Part.Spec) || Turns < 0 || Turns >= 24 ||
-            !Twist.IsNormalized()) return EPlacement::Invalid;
-        Twist = FaceTwist(Host,Turns,Twist.GetNormalized(),bFreeAlign,bManualRotation);
-        const gametools::building::PoseMember Local{
-            ReadPose(FVector::ZeroVector,PlacementRotation(Turns,Twist)),
-            Axes(Part.StockBounds().GetExtent()),Part.Spec.StartCm};
-        FVector Offset, Seat;
-        const auto Result = AlignFace(Host,Point,Normal,{&Local,1},FaceOffset,bFreeAlign,Offset,Seat);
+            !Twist.IsNormalized() || !Grip.Valid()) return EPlacement::Invalid;
+        Twist.Normalize();
+        const auto Rotation = PlacementRotation(Turns,Twist);
+        const auto Local = Single(Part,Rotation);
+        const FRigidPlacement Placement{{&Local,1},Rotation,Grip,Scene,Grid};
+        FVector Offset;
+        FGripFrame Seat;
+        const auto Result = Placement.OnFace(Host,Point,Normal,Offset,Seat);
         if (Result != EPlacement::Ready) return Result;
         if (!SetCenter(Part,Offset)) return EPlacement::Limit;
-        if (Contact) *Contact = Seat;
+        if (Match) *Match = Seat;
         Part.Kind = EPart::Module;
         Part.FloorId = Host.FloorId;
         Part.Floor = Host.Floor;
@@ -163,11 +227,10 @@ namespace GH::Building::Module
 
     EPlacement Preview(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts, const FHitResult& Hit,
         FGHPartSpec Spec, FPiece& Part, FGHBuildRequest& Request, FText* Hint,
-        const FBuildingGrid* Grid, TOptional<FVector>& Snap)
+        const FBuildingGrid* Grid, FConstructionPlan& Plan)
     {
         const int32 Turns = Request.Turns;
         const auto Twist = Request.Twist;
-        const bool bFreeAlign = Request.bFreeAlign;
         const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
         const int32 Last = Parts.IsEmpty() ? 0 : Parts.Last().Id;
         if (Last >= MAX_int32) return EPlacement::Limit;
@@ -177,7 +240,7 @@ namespace GH::Building::Module
         Part.Spec = Spec;
         if (!ValidSpec(Spec)) return EPlacement::Invalid;
         EPlacement Result;
-        FVector Contact = Hit.ImpactPoint;
+        FGripFrame Match;
         if (Box)
         {
             if (!Parts.IsValidIndex(Box->PieceIndex)) return EPlacement::Stale;
@@ -185,34 +248,34 @@ namespace GH::Building::Module
             if (!Host.Owns(Box)) return EPlacement::Stale;
             Request.TargetId = Host.Id;
             // 射线选定对齐基准，错位后的实际支撑可以来自任意相邻方材。
-            Result = Fit(Host,Hit.ImpactPoint,Hit.ImpactNormal,Turns,Part,Request.FaceOffset,Twist,
-                bFreeAlign,Request.bManualRotation,&Contact);
-            if (Part.FloorId) Snap = Contact;
+            Result = Fit(Host,Hit.ImpactPoint,Hit.ImpactNormal,Turns,Part,Request.Grip,Twist,&Match,Parts,Grid);
             if (Result == EPlacement::NeedSupport && Part.FloorId > 0)
                 Result = EPlacement::Ready; // 已定位的件由下方 AutoLink 和整批承重检查确定支撑。
         }
         else
         {
-            Result = Ground(Hit,Turns,Part,Twist);
-            if (Result == EPlacement::Ready)
-            {
-                if (!bFreeAlign) AlignGround(Parts,Part,&Hit,Grid,!Request.bManualRotation && !Turns);
-                OffsetOnSurface(Part,Request.FaceOffset);
-                Contact = Part.Floor.GetLocation();
-            }
+            Part.Twist = Twist;
+            const auto Rotation = PlacementRotation(Turns,Twist.GetNormalized());
+            const auto Local = Single(Part,Rotation);
+            const FRigidPlacement Placement{{&Local,1},Rotation,Request.Grip,Parts,Grid};
+            FVector Offset;
+            Result = Placement.OnGround(Hit,{&Part,1},Turns,Part,Offset,Match);
         }
-        if ((Result == EPlacement::Ready || Result == EPlacement::Occupied) &&
-            !Pawn.Construction().GetBuildArea().Contains(Contact)) return EPlacement::TooFar;
+        if (Result != EPlacement::Ready && Result != EPlacement::Occupied) return Result;
+        Plan.SetGrip(Match,Request);
+        if (!Pawn.Construction().GetBuildArea().Contains(Match.Point)) return EPlacement::TooFar;
         if (Result != EPlacement::Ready) return Result;
         const auto Settings = Tuning(World);
         AutoLink(Parts,Part,{},Grid);
         Result = Validation::CheckSpace(World,Parts,Part,Settings,{},Hint);
         // 贴合网格后若悬在曲面上方，退回本次命中的真实落点。手动偏移和已连接的姿态不改。
-        if (!Box && !bFreeAlign && Request.FaceOffset == FIntPoint::ZeroValue && !Part.SupportCount() &&
+        if (!Box && !Request.Grip.bManual && !Part.SupportCount() &&
             (Result == EPlacement::Buried || (Result == EPlacement::Ready && !Part.Contacts)))
         {
             Result = Ground(Hit,Turns,Part,Twist);
             if (Result != EPlacement::Ready) return Result;
+            Plan.Grip->Point = Part.Floor.GetLocation();
+            Plan.Grip->Rotation = Part.Floor.GetRotation()*Orientation(Part);
             AutoLink(Parts,Part,{},Grid);
             Result = Validation::CheckSpace(World,Parts,Part,Settings,{},Hint);
         }

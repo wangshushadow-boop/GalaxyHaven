@@ -107,19 +107,29 @@ namespace GH::Building
 
     void FBlueprintPreview::AddPlacement(TConstArrayView<FPiece> Pieces, bool bValid, int32 Selected)
     {
-        // 冲突格可能完全埋进已有构件，保留前景红框。正常放置只强调手动选中的一段。
+        // 冲突格保留红框。同材质贴面时用细亮边辨认单件，拖铺和组合不逐件画线。
         if (!bValid) return AddPieces(Pieces,FLinearColor::Red,Selected);
         if (Pieces.IsEmpty()) return;
-        if (Pieces.IsValidIndex(Selected)) Add(Pieces[Selected],FLinearColor::White,true);
         if (Pending.IsEmpty()) Origin = Pieces[0].Pose();
+        if (Pieces.IsValidIndex(Selected)) Add(Pieces[Selected],FLinearColor::White,true);
+        else if (Pieces.Num() == 1)
+        {
+            const FLinearColor Rim(.32f,1.f,1.f);
+            const auto& Piece = Pieces[0];
+            if (Piece.Drill.Edited()) Add(Piece,Rim);
+            else
+            {
+                const auto Pose = Piece.Pose();
+                Boxes.Add({Pose.GetLocation(),Piece.Extent(),Pose.GetRotation(),Rim});
+            }
+        }
         Pending.Reserve(Pending.Num()+Pieces.Num());
         for (const auto& Piece : Pieces)
         {
             const auto Pose = Piece.Pose().GetRelativeTransform(Origin);
-            const auto Tint = FBuildingView::Paint(Piece.Spec);
             FBox Stock;
             for (const FBox& Region : Piece.Regions(Stock))
-                Pending.Add({Pose.TransformPosition(Region.GetCenter()),Region.GetExtent(),Pose.GetRotation(),Tint});
+                Pending.Add({Pose,Region,Piece.Spec});
         }
     }
 
@@ -132,14 +142,14 @@ namespace GH::Building
         }
         if (!Ghost.IsValid())
         {
-            auto* Material = FBuildingView::PreviewMaterial(Owner);
+            auto* Material = FBuildingView::PlacementMaterial(Owner);
             if (!Material)
             {
-                for (auto& Box : Pending)
+                for (const auto& Box : Pending)
                 {
-                    Box.Center = Origin.TransformPosition(Box.Center);
-                    Box.Rotation = Origin.GetRotation()*Box.Rotation;
-                    Boxes.Add(Box);
+                    const auto Frame = Box.Pose*Origin;
+                    Boxes.Add({Frame.TransformPosition(Box.Region.GetCenter()),Box.Region.GetExtent(),
+                        Frame.GetRotation(),FLinearColor::White});
                 }
                 Pending.Reset();
                 return;
@@ -153,15 +163,14 @@ namespace GH::Building
         {
             UE::Geometry::FDynamicMesh3 Mesh;
             for (const auto& Box : Pending)
-            {
-                const FTransform Frame(Box.Rotation,Box.Center);
-                FBuildingView::AppendBox(Mesh,FVector::ZeroVector,Box.Extent,Box.Color,&Frame,true);
-            }
+                FBuildingView::AppendBox(Mesh,Box.Region.GetCenter(),Box.Region.GetExtent(),
+                    FLinearColor::White,&Box.Pose,&Box.Spec);
             Ghost->SetMesh(MoveTemp(Mesh));
             Swap(Pending,Displayed);
         }
         Pending.Reset();
-        CastChecked<UMaterialInstanceDynamic>(Ghost->GetMaterial(0))->SetScalarParameterValue(TEXT("PreviewOpacity"),Opacity);
+        CastChecked<UMaterialInstanceDynamic>(Ghost->GetMaterial(0))->SetVectorParameterValue(
+            TEXT("TintColorAndOpacity"),FLinearColor(1.2f,1.55f,1.8f,Opacity));
         Ghost->SetWorldTransform(Origin);
         Ghost->SetVisibility(true);
     }

@@ -11,6 +11,7 @@ namespace GH::Building
     {
     public:
         int32 Num() const { return Slots.Num(); }
+        const FBox& Bounds() const { return FixedBounds; }
         int32 FindSlot(int32 Id) const { return ById.FindRef(Id,INDEX_NONE); }
         void Reset(TConstArrayView<FPiece> Parts);
         void Update(TConstArrayView<FPiece> Parts, TConstArrayView<int32> ChangedIndices);
@@ -21,6 +22,7 @@ namespace GH::Building
         // 按现场顺序返回可能相交的固定件，精确接触和复用仍由调用方判定。
         static void Visit(const FBuildingGrid* Grid, TConstArrayView<FPiece> Parts, const FBox& Region,
             TFunctionRef<void(const FPiece&)> Candidate, const FPendingParts* Accepted = nullptr);
+        static bool OccupiedAt(const FBuildingGrid* Grid, TConstArrayView<FPiece> Parts, FVector Point, int32 IgnoreId);
 
         void ExpandFloors(TConstArrayView<FPiece> Parts, TSet<int32>& Roots, TArray<int32>& Indices,
             const FPendingParts* Accepted = nullptr) const;
@@ -39,6 +41,8 @@ namespace GH::Building
             bool bFixed = false;
             TArray<int32,TInlineAllocator<2>> Supports;
         };
+        // 覆盖未加载碰撞的固定件。拆除时允许保守偏大，重建索引时收紧。
+        FBox FixedBounds{ForceInit};
         TArray<FSlot> Slots;
         TMap<FIntVector,TArray<int32>> Cells;
         TMap<int32,int32> ById;

@@ -26,6 +26,7 @@ namespace GH::Building
 
     void FBuildingGrid::Reset(TConstArrayView<FPiece> Parts)
     {
+        FixedBounds.Init();
         Cells.Reset();
         Slots.Reset();
         ById.Reset();
@@ -108,6 +109,7 @@ namespace GH::Building
             if (bFixed && P.Kind == EPart::Module)
             {
                 auto Box = P.WorldBounds();
+                FixedBounds += Box;
                 // 斜放的方材在重力坐标系下的底面中心可能落在世界包围盒之外。
                 if (P.GroundModule()) Box += Module::GroundOrigin(P);
                 Next = {GridCell(Box.Min),GridCell(Box.Max)};
@@ -207,6 +209,21 @@ namespace GH::Building
             Collect(Pending[I],*this,Parts,0);
             if (Accepted) Collect(Pending[I],Accepted->Grid,Accepted->Parts,Parts.Num());
         }
+    }
+
+    bool FBuildingGrid::OccupiedAt(const FBuildingGrid* Grid, TConstArrayView<FPiece> Parts, FVector Point, int32 IgnoreId)
+    {
+        const auto Covers = [&](const FPiece& Part)
+        {
+            return Part.Id != IgnoreId && Part.Fixed() && Part.Kind == EPart::Module &&
+                Part.ContainsLocal(Part.Pose().InverseTransformPosition(Point));
+        };
+        if (!Grid || Grid->Num() != Parts.Num()) return Parts.ContainsByPredicate(Covers);
+        // 单点只落在一个网格中。只问是否有实体，无需收集、去重或排序。
+        if (const auto* Members = Grid->Cells.Find(GridCell(Point)))
+            for (int32 I : *Members)
+                if (Covers(Parts[I])) return true;
+        return false;
     }
 
     void FBuildingGrid::Visit(const FBuildingGrid* Grid, TConstArrayView<FPiece> Parts, const FBox& Region,

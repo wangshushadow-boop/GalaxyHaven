@@ -12,16 +12,18 @@ namespace GH::Building
         {
             FVector Eye, Aim, Point;
             int32 TargetId;
+            int32 SnapEnd;
         };
 
         const TOptional<FTarget>& Target() const { return Current; }
+        int32 SnapEnd() const { return Current ? Current->SnapEnd : 0; }
         bool Pinned() const { return bPinned; }
         void Reset() { Unlock(); Current.Reset(); }
         void ClearUnpinned() { if (!Pinned()) Current.Reset(); }
         void Unlock() { bPinned = false; }
-        void PinCamera() { bPinned = Current.IsSet(); }
+        void PinTarget() { bPinned = Current.IsSet(); }
         void Stabilize(FVector Eye, FVector& Aim) const;
-        void Track(FVector Eye, FVector Aim, const FGHBuildRequest& Hit);
+        void Track(const FTarget& Next);
         void Update(const FGHBuildRequest& Request, EPlacement& Result);
 
     private:

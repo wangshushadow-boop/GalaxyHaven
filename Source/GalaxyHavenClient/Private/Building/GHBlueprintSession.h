@@ -52,14 +52,15 @@ namespace GH::Building
         bool NeedsConfirmation() const { return RefitBase || Footprint; }
         bool CanConfirm() const { return Candidate && bReady && !Busy() && !bRefitSent; }
         void Show(const FGHBuildRequest& Request, EPlacement Result);
-        void Invalidate() { Candidate.Reset(); }
+        void Invalidate() { Candidate.Reset(); Alignment.ObserveGrip({}); }
         bool MatchesPreview(const FGHBuildRequest& Request) const;
         bool Lock(const FGHBuildRequest& ShownAtPress);
         void CancelPress() { Anchor.Reset(); }
         bool AdjustLayers(int32 Step);
         void ResetPlacement();
 
-        FGHBuildRequest Intent(FGuid Handle, FVector Eye, FVector Aim, FVector EndAim);
+        bool Dragging() const { return Anchor && Gesture.Active(); }
+        FGHBuildRequest Intent(FGuid Handle, FVector Eye, FVector Aim, TOptional<FVector2D> DragPoint);
         EPlacement Preview(const UGHBlueprintComponent& Component, const FGHBuildRequest& Input,
             FBuildFocus& Focus, bool bSourceCurrent, FConstructionPlan& Plan, FGHBuildRequest& Request) const;
         enum class EDecision { Preview, Changed, VolumeLocked, Submitted };

@@ -134,8 +134,8 @@ bool FGHSettingsTest::RunTest(const FString&)
             for (const TCHAR* Suffix : {TEXT("靠左"), TEXT("装填中"), TEXT("靠右")})
                 TestEqual(TEXT("提示末字不能被当作鼠标按键"),Settings->Hint(FText::FromString(Suffix),true).ToString(),FString(Suffix));
             TestTrue(TEXT("独立 HUD 偏好"),Settings->On(EId::FPS)==Run->bSecond);
-            TestTrue(TEXT("移除旧模式快捷键，保留蹲伏与旋转"),
-                !Settings->Resolve(EKeys::G,{}).IsValid() && Settings->Resolve(EKeys::C,{}) == EKeys::C &&
+            TestTrue(TEXT("抓取点、蹲伏与旋转独立绑定"),
+                Settings->Resolve(EKeys::G,{}) == EKeys::G && Settings->Resolve(EKeys::C,{}) == EKeys::C &&
                 Settings->Resolve(EKeys::R,{}) == EKeys::R);
             TestTrue(TEXT("建造偏好与重置键独立保存"), Settings->On(EId::Grid) && !Settings->On(EId::Guides) &&
                 Settings->Get(EId::Opacity)==.5 && Settings->Resolve(EKeys::RightAlt,{})==EKeys::LeftAlt);
@@ -309,9 +309,26 @@ bool FGHSettingsTest::RunTest(const FString&)
             View->ApplyViewReply(View->UseChoice(Stock));
             TestTrue(TEXT("选择木方后释放光标，默认按线拖建"),!View->IsMouseLook() &&
                 View->Construction.Alignment.Mode() == EGHBuildPattern::Line);
-            View->Construction.Alignment.ToggleSnap();
+            // 让木方长轴朝屏幕上方，验证手势锁定、方向和复位，无需依赖随机出生点附近的地形。
+            auto& Alignment = View->Construction.Alignment;
+            const auto Axes = View->Camera.Actor()->GetActorQuat();
+            Alignment.ObserveGrip(GH::Building::FGripFrame{View->Camera.Actor()->GetActorLocation()+Axes.GetAxisX()*500.,
+                Axes.GetAxisX(),Axes,FVector::ZeroVector,FVector(10,10,50)});
+            const auto Origin = View->AimPoint();
+            SendWalkKey(EKeys::G,true);
+            View->OnMouseMove(View->GetCachedGeometry(),FPointerEvent(FSlateApplication::CursorPointerIndex,
+                Origin-FVector2D(0,48),Origin,{},EKeys::Invalid,0,{}));
+            SendWalkKey(EKeys::G,false);
+            FGHBuildRequest Request;
+            Alignment.ApplyTo(Request,{});
+            TestTrue(TEXT("向上拖动木方，锁定下方抓点且姿态不变"),Request.Grip.bManual && Request.Grip.Local.Z<0. &&
+                Request.Twist.IsIdentity() && View->AimPoint().Equals(Origin));
+            Tap(EKeys::R);
             Tap(EKeys::RightAlt);
-            TestTrue(TEXT("备用键复位吸附，保留规格"),!View->Construction.Alignment.Free() &&
+            Alignment.ApplyTo(Request,{});
+            TestTrue(TEXT("复位朝向保留手动抓点"),Request.Twist.IsIdentity() && Request.Grip.bManual && Request.Grip.Local.Z<0.);
+            Tap(EKeys::G);
+            TestTrue(TEXT("轻按恢复自动抓取，保留规格且未施工"),!Alignment.HasGrip() &&
                 View->Construction.Part() == Stock.Spec && !View->Placements.Pending());
             SendWalkKey(Forward,true);
             SendWalkKey(EKeys::LeftShift,true);
@@ -350,14 +367,12 @@ bool FGHSettingsTest::RunTest(const FString&)
             Settings->Set(EId::Grid,1);
             Settings->Set(EId::Opacity,.5);
             View->Buildings.HidePreview();
-            auto& Alignment = View->Construction.Alignment;
             Alignment.ResetRotation();
             Settings->Set(EId::Reverse,1);
             Tap(EKeys::R);
-            FGHBuildRequest Request;
             Request.Action = EGHBuildAction::Place;
             Alignment.ApplyTo(Request,{});
-            TestTrue(TEXT("反向切换木方姿态"),Request.bManualRotation && Request.Twist.GetAxisZ().Equals(FVector::RightVector));
+            TestTrue(TEXT("反向切换木方姿态"),Request.Twist.GetAxisZ().Equals(FVector::RightVector));
             Tap(EKeys::R);
             Tap(EKeys::R);
             TestTrue(TEXT("切换三次回到直立姿态"),FMath::IsNearlyZero(Alignment.TiltDegrees(),.001));

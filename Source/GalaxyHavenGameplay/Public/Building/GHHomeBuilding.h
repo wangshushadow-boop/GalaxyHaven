@@ -90,7 +90,7 @@ namespace GH::Building
 
     GALAXYHAVENGAMEPLAY_API FLoadRules LoadRules(const UWorld& World);
 
-    // 相机和施工接点共用进入建造时确定的球心。半径随专服调参实时更新。
+    // 施工位置以进入建造时确定的球心为准，观察视点可在球外。
     struct FBuildArea
     {
         FVector Center;
@@ -101,13 +101,13 @@ namespace GH::Building
             return !Point.ContainsNaN() && FVector::DistSquared(Point,Center) <= FMath::Square(RadiusCm + .001);
         }
 
-        FVector Clamp(FVector Point) const
+        // 覆盖球的远端并多探测一段供越界红框使用。拒绝超出厘米精度的异常射线。
+        static constexpr double PreviewMarginCm = 3000.;
+        double TraceLengthCm(FVector Eye) const
         {
-            return Center + (Point - Center).GetClampedToMaxSize(RadiusCm);
+            const double Distance = FVector::Dist(Eye,Center);
+            return Distance <= (1 << 23) ? FMath::Max(Distance,RadiusCm)+RadiusCm+PreviewMarginCm : 0.;
         }
-
-        // 镜头可在球面上瞄向对侧，额外探测一段以显示越界红框。
-        double TraceLengthCm() const { return 2. * RadiusCm + 3000.; }
     };
 
     enum class EPart : uint8 { None, Module };

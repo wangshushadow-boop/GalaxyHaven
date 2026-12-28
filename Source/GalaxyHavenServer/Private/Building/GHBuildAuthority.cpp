@@ -32,7 +32,8 @@ EPlacement FGHBuildAuthority::Decide(AGHPlanetCharacter& Player, const FGHBuildR
         Request.Eye.ContainsNaN() || Request.Hit.ContainsNaN() || Request.ExpectedFloor.ContainsNaN() ||
         Request.Aim.ContainsNaN() || !Request.Aim.IsNormalized()) return EPlacement::Invalid;
     const bool bBlueprint = Request.Action == EGHBuildAction::Blueprint;
-    if (!Request.ValidOffset()) return EPlacement::Invalid;
+    if (!Request.Grip.Valid() || (Request.Grip.bManual && Request.Action != EGHBuildAction::Place && !bBlueprint))
+        return EPlacement::Invalid;
     // 始终允许松绳，其他施工动作要与战斗及骑乘互斥。
     if (Request.Action != EGHBuildAction::Release && !Player.Actions().Allows(EGHMotion::Tool))
         return EPlacement::Blocked;
@@ -74,7 +75,7 @@ EPlacement FGHBuildAuthority::StrikeJoint(int32& PieceId) const
     FPiece Plan;
     FGHBuildRequest Actual;
     if (Request.JointIndex < 0 || Request.LowerId <= 0 || Request.GroupId || Request.Turns ||
-        !Request.EndAim.IsZero()) return EPlacement::Invalid;
+        Request.Drag != FGHDragRay{}) return EPlacement::Invalid;
     const auto Result = Player.Construction().PreviewJoint(Request.Eye, Request.Aim, Request.JointIndex, Plan, Actual);
     if (Result != EPlacement::Ready) return Result;
     if (!SameBuildHit(Actual, Request) || Actual.LowerId != Request.LowerId ||
@@ -89,7 +90,7 @@ EPlacement FGHBuildAuthority::Blast(int32& PieceId) const
 {
     FPiece Plan;
     FGHBuildRequest Actual;
-    if (Request.GroupId || Request.Turns || !Request.EndAim.IsZero()) return EPlacement::Invalid;
+    if (Request.GroupId || Request.Turns || Request.Drag != FGHDragRay{}) return EPlacement::Invalid;
     const auto Result = Player.Construction().PreviewBlast(Request.Eye, Request.Aim, Plan, Actual);
     if (Result != EPlacement::Ready) return Result;
     if (!SameBuildHit(Actual, Request) || Actual.Kind != Request.Kind) return EPlacement::Stale;

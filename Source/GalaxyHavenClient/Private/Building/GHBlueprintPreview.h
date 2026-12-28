@@ -61,10 +61,17 @@ namespace GH::Building
             FVector Center, Extent;
             FQuat Rotation;
             FLinearColor Color;
-            bool operator==(const FBoxOutline& Other) const
+        };
+        struct FPreviewBox
+        {
+            FTransform Pose;
+            FBox Region;
+            FGHPartSpec Spec;
+            bool operator==(const FPreviewBox& Other) const
             {
-                return Center.Equals(Other.Center,.001) && Extent == Other.Extent &&
-                    Rotation.Equals(Other.Rotation,1.e-7) && Color == Other.Color;
+                return Region == Other.Region && Spec == Other.Spec &&
+                    Pose.GetLocation().Equals(Other.Pose.GetLocation(),.001) &&
+                    Pose.GetRotation().Equals(Other.Pose.GetRotation(),1.e-7);
             }
         };
         struct FEdge
@@ -77,7 +84,7 @@ namespace GH::Building
         TArray<FEdge> Edges;
         TArray<FBoxOutline> Boxes;
         TWeakObjectPtr<UDynamicMeshComponent> Ghost;
-        TArray<FBoxOutline> Pending, Displayed;
+        TArray<FPreviewBox> Pending, Displayed;
         FTransform Origin = FTransform::Identity;
         void ShowPlacement(AActor& Owner, float Opacity);
     };

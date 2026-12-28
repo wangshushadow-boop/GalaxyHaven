@@ -16,15 +16,16 @@ namespace GH::Building::Module
         return Row ? FVector2D(Row->first[2],Row->at(Row->count-1)[2]) : FVector2D::ZeroVector;
     }
 
-    bool Solid::SnapFace(const FPiece& Host, int32 Face, FVector Hit, FVector& Seat)
+    std::optional<gametools::building::AnchorRow> Solid::HostAnchors(const FPiece& Host, int32 Side)
     {
-        if (!Face || !Host.Fixed() || Host.Kind != EPart::Module || !ValidSpec(Host.Spec)) return false;
-        const auto Grid = Anchors(Host.Spec,Face);
-        if (!Grid) return false;
-        const auto Nearest = Grid->nearest_if(Hit.Z,[&Host](const auto& P){ return Host.ContainsLocal(FromAxes(P)); });
-        if (!Nearest) return false;
-        Seat = FromAxes(*Nearest);
-        return true;
+        if (!Side || !Host.Fixed() || Host.Kind != EPart::Module || !ValidSpec(Host.Spec)) return std::nullopt;
+        return Anchors(Host.Spec,Side);
+    }
+
+    std::optional<gametools::building::LocalPoint> Solid::NearestSeat(const FPiece& Host,
+        const gametools::building::AnchorRow& Row, double Z)
+    {
+        return Row.nearest_if(Z,[&Host](const auto& P){ return Host.ContainsLocal(FromAxes(P)); });
     }
 
     bool SnapPoint(const FPiece& Host, FVector WorldPoint, FVector WorldNormal, FVector& OutWorld)
@@ -32,9 +33,11 @@ namespace GH::Building::Module
         if (WorldPoint.ContainsNaN() || !WorldNormal.IsNormalized()) return false;
         const auto Transform = Host.Pose();
         const int32 Face = Solid::FaceOf(Transform.InverseTransformVectorNoScale(WorldNormal));
-        FVector Seat;
-        if (!Solid::SnapFace(Host,Face,Transform.InverseTransformPosition(WorldPoint),Seat)) return false;
-        OutWorld = Transform.TransformPosition(Seat);
+        const auto Row = Solid::HostAnchors(Host,Face);
+        if (!Row) return false;
+        const auto Seat = Solid::NearestSeat(Host,*Row,Transform.InverseTransformPosition(WorldPoint).Z);
+        if (!Seat) return false;
+        OutWorld = Transform.TransformPosition(FromAxes(*Seat));
         return true;
     }
 

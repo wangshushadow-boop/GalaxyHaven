@@ -94,13 +94,11 @@ FReply SGHPlanetView::RestoreFollow()
 {
     Camera.ResetFollow();
     if (!Camera.OnSurface()) return ToggleLanding();
-    if (UsingBuildView()) BuildFocus.PinCamera();
     return FReply::Handled();
 }
 
 FReply SGHPlanetView::ShowPlanet()
 {
-    if (UsingBuildView()) return ToggleLanding();
     SetAim(false);
     Camera.FramePlanet();
     return FReply::Handled();
@@ -141,12 +139,11 @@ void SGHPlanetView::RotateView(FVector2D Delta)
 {
     if (Camera.OnSurface() && !Walker.IsValid()) return;
     const FVector Up = Walker.IsValid() ? -Walker->GetCharacterMovement()->GetGravityDirection() : FVector::UpVector;
-    Camera.Rotate(Delta, Up, bAiming, LockedTarget.IsValid(), UsingBuildView() || (IsMouseLook() && HasTerrainTool()));
+    Camera.Rotate(Delta, Up, bAiming, LockedTarget.IsValid(), IsMouseLook() && HasTerrainTool());
 }
 
 FReply SGHPlanetView::ZoomCamera(double Delta)
 {
-    if (UsingBuildView()) BuildFocus.PinCamera();
     Camera.Zoom(Delta);
     return FReply::Handled();
 }
@@ -164,15 +161,8 @@ void SGHPlanetView::UpdateFollowCamera(double DeltaSeconds)
     }
     Input.bAiming = bAiming;
     Input.bRangedView = UsesLookCamera() && HasAimWeapon();
-    const bool bBuild = UsingBuildView();
-    Input.bWorkLift = bBuild || (UsesLookCamera() && HasTerrainTool());
-    GH::Building::FBuildArea Area;
-    if (bBuild)
-    {
-        Area = Walker->Construction().GetBuildArea();
-        Input.Area = &Area;
-    }
-    Input.bCombatView = IsMouseLook() && HasKeyboardFocus() && !Modes.Building();
+    Input.bWorkLift = UsesLookCamera() && HasTerrainTool();
+    Input.bCombatView = IsMouseLook() && HasKeyboardFocus();
     Input.bBowHeld = bBowHeld;
     if (Input.bCombatView) Input.RecoilDegrees = GH::Planet::GunRecoil(*Walker).CameraDeg;
     Camera.Follow(*Walker.Get(), Input, DeltaSeconds);

@@ -42,9 +42,9 @@ public:
         const TSharedRef<GH::Pack::FPackMemory>& Memory, const TSharedRef<GH::Pack::FHotbar>& Bindings);
     virtual ~SGHPlanetView() override;
     static constexpr float BowReticleY = .45f;
-    bool IsMouseLook() const { return Camera.OnSurface() && !Modes.PanelOpen() && Camera.Controls.IsLook(HasMouseCapture()); }
+    bool IsMouseLook() const { return Camera.OnSurface() && !Modes.PanelOpen() && !bBuildCapture && Camera.Controls.IsLook(HasMouseCapture()); }
     const FGHCamera& BuildCamera() const override { return Camera; }
-    bool IsBuildRotating() const override { return BuildRotation.IsSet(); }
+    bool IsBuildAdjusting(const FKey& Key) const override { return BuildAdjustment && BuildAdjustment->Key == Key; }
     FReply ToggleBag(GH::Pack::EPage Page = GH::Pack::EPage::Resume);
     GH::Pack::EEntry HeldEntry() const;
     virtual void Tick(const FGeometry& Geometry, double CurrentTime, float DeltaTime) override;
@@ -80,6 +80,8 @@ private:
     bool BlueprintActive() const;
     bool BlueprintControlsInput() const;
     bool HoldingStroke() const;
+    // 左键松开后仍可能按着右键。捕获持续到最后一个按键释放或窗口失焦。
+    bool bBuildCapture = false;
     FReply OpenBlueprints();
     void PrepareDesignInput();
     FReply ToggleConstruction();
@@ -173,17 +175,20 @@ private:
     GH::Planet::FNearbyPickup Pickup;
     FText SelectionNotice;
     double SelectionNoticeUntil = 0.;
-    struct FBuildRotation
+    struct FBuildAdjustment
     {
+        FKey Key;
         FVector2D Point;
         double TapUntil;
         FVector TiltAxis;
+        FVector2D Travel = FVector2D::ZeroVector;
     };
-    TOptional<FBuildRotation> BuildRotation;
+    TOptional<FBuildAdjustment> BuildAdjustment;
     bool UsingBuildView() const;
-    GH::Building::FBuildAlignment* RotationTarget();
-    bool HandleRotationKey(const FKeyEvent& Event);
-    void RotateBuild(int32 TiltDegrees = 0);
+    GH::Building::FBuildAlignment* AlignmentTarget();
+    bool HandleAlignmentKey(const FKeyEvent& Event);
+    void MoveBuildAdjustment(FVector2D Delta, bool bFine);
+    void RefreshAlignment();
     TWeakObjectPtr<AGHBeast> LockedTarget;
     int32 LockedEncounter = 0;
     int32 GuardLife = 0;

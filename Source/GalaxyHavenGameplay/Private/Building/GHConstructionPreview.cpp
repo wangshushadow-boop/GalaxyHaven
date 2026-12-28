@@ -205,11 +205,12 @@ namespace GH::Building::Construction
 }
 
 EPlacement UGHConstructionComponent::PreviewSpanPoint(FVector Eye, FVector Aim, FGHBuildRequest& Anchor,
-    bool bFreeAlign) const
+    int32 PreviousEnd) const
 {
     Anchor = {};
     FHitResult Hit;
-    const auto Ray = TracePlacement(Eye,Aim,Hit,bFreeAlign);
+    Anchor.SnapEnds.X = PreviousEnd;
+    const auto Ray = TracePlacement(Eye,Aim,Hit,Anchor.SnapEnds.X);
     if (Ray == EPlacement::Pending) return Ray;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || !Hit.bBlockingHit || !Hit.GetComponent()) return EPlacement::Miss;
@@ -218,7 +219,6 @@ EPlacement UGHConstructionComponent::PreviewSpanPoint(FVector Eye, FVector Aim, 
     if (!Host && !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) &&
         !Cast<UGHBuildingBox>(Hit.GetComponent())) return EPlacement::Miss;
     Anchor.Pattern = EGHBuildPattern::Span;
-    Anchor.bFreeAlign = bFreeAlign;
     Anchor.Eye = Eye;
     Anchor.Aim = Aim;
     Anchor.TargetId = Host ? Host->Id : 0;
@@ -301,13 +301,14 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
     const bool bSpan = Intent.Pattern == EGHBuildPattern::Span;
     R.Spec = Intent.Spec;
     if (Intent.bAutoStock && R.Spec.Shape == EGHShape::None) R.Spec.Shape = Module::Catalog()[0].Shape;
-    if (Intent.Action != EGHBuildAction::Place || Intent.Turns>=24 || !Intent.ValidOffset() ||
+    if (Intent.Action != EGHBuildAction::Place || Intent.Turns>=24 || !Intent.Grip.Valid() ||
         Intent.Twist.ContainsNaN() || !Intent.Twist.IsNormalized() ||
         Intent.Pattern > EGHBuildPattern::Span || Intent.Layers<1 || Intent.Layers>Construction::MaxSide ||
         (Intent.Layers!=1 && Intent.Pattern!=EGHBuildPattern::Volume) ||
         Intent.SeamsCm.Num()>=Construction::MaxPieces || Intent.SegmentMaterials.Num()>Construction::MaxPieces ||
         (!bSpan && (!Intent.SeamsCm.IsEmpty() || !Intent.SegmentMaterials.IsEmpty())) ||
-        (Intent.Pattern!=EGHBuildPattern::One && (!Intent.EndAim.IsNormalized() || Intent.EndAim.ContainsNaN())) ||
+        (Intent.Pattern == EGHBuildPattern::One ? Intent.Drag != FGHDragRay{} : !Intent.Drag.Valid()) ||
+        (bSpan && (Intent.Grip.bManual || Intent.Drag.Axis != -1)) ||
         !Module::ValidSpec(R.Spec) || R.Spec.StartCm || R.Spec.EndCm) return EPlacement::Invalid;
 
     // 首次自动选料即使未命中也要给工具条返回整根长度。跨接按实际端点另行选段。
@@ -325,22 +326,21 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
     }
 
     FHitResult Hit;
-    const auto Ray = TracePlacement(Intent.Eye,Intent.Aim,Hit,Intent.bFreeAlign);
+    R.SnapEnds.X = Intent.SnapEnds.X;
+    const auto Ray = TracePlacement(Intent.Eye,Intent.Aim,Hit,R.SnapEnds.X);
     // 相机命中但超距时，客户端仍计算红框。服务端直接拒绝。
     if (Ray != EPlacement::Ready && (!Hit.bBlockingHit || Pawn.HasAuthority() || bSpan)) return Ray;
     auto Status = Ray;
     R.Eye = Intent.Eye;
     R.Aim = Intent.Aim;
-    R.EndAim = Intent.EndAim;
-    R.FaceOffset = Intent.FaceOffset;
+    R.Drag = Intent.Drag;
+    R.Grip = Intent.Grip;
     R.Hit = Hit.ImpactPoint;
     R.Kind = uint8(EPart::Module);
     R.Pattern = Intent.Pattern;
     R.Turns = Intent.Turns;
     R.Layers = Intent.Layers;
     R.Twist = Intent.Twist;
-    R.bFreeAlign = Intent.bFreeAlign;
-    R.bManualRotation = Intent.bManualRotation;
     R.bAutoStock = Intent.bAutoStock;
     R.SeamsCm = Intent.SeamsCm;
     R.SegmentMaterials = Intent.SegmentMaterials;
@@ -351,7 +351,8 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
     if (bSpan)
     {
         FHitResult End;
-        Status = TracePlacement(R.Eye,R.EndAim,End,R.bFreeAlign);
+        R.SnapEnds.Y = Intent.SnapEnds.Y;
+        Status = TracePlacement(R.Drag.Eye,R.Drag.Aim,End,R.SnapEnds.Y);
         if (Status != EPlacement::Ready) return Status;
         const auto Area = GetBuildArea();
         Status = Construction::Span(Parts,Bag,R,Hit,End,Plan,State->Structures().Grid(),&Area);
@@ -383,7 +384,7 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
             Spec.EndCm = R.LengthCm;
         }
         FPiece Origin;
-        Status = Module::Preview(Pawn,Parts,Hit,Spec,Origin,R,Hint,State->Structures().Grid(),Plan.Snap);
+        Status = Module::Preview(Pawn,Parts,Hit,Spec,Origin,R,Hint,State->Structures().Grid(),Plan);
         if (Ray != EPlacement::Ready || bMissingStock)
         {
             if (Hint) *Hint = FText::GetEmpty();

@@ -107,7 +107,10 @@ FReply SGHSettingsMenu::ShowPage(GH::Options::EPage Index)
         if (Row.Page==Page) Rows->AddSlot().Padding(0,2,6,2)[Option(Row)];
     FText Help=Tr(TEXT("更改即时生效，恢复默认后跟随项目配置。"),TEXT("Changes apply immediately. Reset to follow project defaults."));
     if (Page==EPage::Keys) Help=Tr(TEXT("主键  /  备用键     点击录入组合键，退格清除，Esc 取消。"),TEXT("Primary / secondary     Click to bind. Backspace clears. Esc cancels."));
-    if (Page==EPage::Build) Help=Tr(TEXT("单件和组合每次旋转 90°，沿接面每格 20 厘米。可在按键页绑定重置错位。"),TEXT("Parts and sets turn 90° and move in 20 cm steps. Bind Reset offset in Key bindings."));
+    if (Page==EPage::Build) Help=FText::Format(Tr(
+        TEXT("单件和组合默认自动吸附。按住 {0} 移动鼠标调整抓取点，松开锁定，轻按恢复自动。{1} 单独控制旋转。"),
+        TEXT("Parts and sets snap automatically. Hold {0} and move to adjust grip, release to lock, tap for auto. Rotate with {1}.")),
+        Settings->Label(EKeys::G),Settings->Label(EKeys::R));
     if (Page==EPage::HUD) Help=Tr(TEXT("拖动标题栏移动背包和建造窗口，拖动右下角等比缩放。松开后自动保存。"),TEXT("Drag the title bar to move a backpack or building window. Drag its lower-right corner to resize. Release to save."));
     Body->SetContent(SNew(SBox).WidthOverride(920).HeightOverride(604)
         [

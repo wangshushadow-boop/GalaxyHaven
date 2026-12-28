@@ -3,6 +3,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Materials/MaterialInterface.h"
 #include "Building/GHConstructionTarget.h"
+#include "Camera/GHCameraProjection.h"
 #include "HAL/IConsoleManager.h"
 #include "Settings/GHRuleDefaults.h"
 #include "Building/GHWinch.h"
@@ -97,45 +98,71 @@ FReply SGHPlanetView::ControlWinch(EGHBuildAction Action)
     return FReply::Handled();
 }
 
-GH::Building::FBuildAlignment* SGHPlanetView::RotationTarget()
+GH::Building::FBuildAlignment* SGHPlanetView::AlignmentTarget()
 {
     if (!Camera.OnSurface() || !Walker.IsValid() || Modes.PanelOpen() || Camera.Controls.IsOrbiting()) return nullptr;
-    if (BlueprintActive()) return Blueprints->RotationTarget();
+    if (BlueprintActive()) return Blueprints->AlignmentTarget();
     return Modes.Placing() && Construction.Alignment.Mode() != EGHBuildPattern::Span &&
         !Construction.Draft().Stroke && !Construction.Draft().Frozen && !Camera.Controls.IsPressed() ? &Construction.Alignment : nullptr;
 }
 
-bool SGHPlanetView::HandleRotationKey(const FKeyEvent& Event)
+bool SGHPlanetView::HandleAlignmentKey(const FKeyEvent& Event)
 {
-    if (BuildRotation && (Event.GetKey() == EKeys::LeftShift || Event.GetKey() == EKeys::RightShift))
+    const auto Key = Event.GetKey();
+    if (IsBuildAdjusting(EKeys::R) && (Key == EKeys::LeftShift || Key == EKeys::RightShift))
     {
-        BuildRotation->TapUntil = 0.;
+        BuildAdjustment->TapUntil = 0.;
         return true;
     }
-    if (Event.GetKey() != EKeys::R) return false;
-    if (BuildRotation) return true;
-    const auto* Target = RotationTarget();
+    if (Key != EKeys::R && Key != EKeys::G) return false;
+    if (BuildAdjustment) return true;
+    const auto* Target = AlignmentTarget();
     if (!Target) return false;
     if (!Event.IsRepeat())
     {
-        BuildFocus.PinCamera();
-        BuildRotation = FBuildRotation{AimPoint(), FPlatformTime::Seconds() + .3, Target->TiltAxis()};
+        BuildFocus.PinTarget();
+        BuildAdjustment = FBuildAdjustment{Key, AimPoint(), FPlatformTime::Seconds() + .3, Target->TiltAxis()};
     }
     return true;
 }
 
-void SGHPlanetView::RotateBuild(int32 TiltDegrees)
+void SGHPlanetView::MoveBuildAdjustment(FVector2D Delta, bool bFine)
 {
-    auto* Target = RotationTarget();
-    if (!Target) return;
-    const bool bReverse = Preferences->On(GH::Options::EId::Reverse);
-    if (TiltDegrees && BuildRotation)
+    auto* Target = AlignmentTarget();
+    if (!Target || Delta.IsNearlyZero()) return;
+    auto& Gesture = *BuildAdjustment;
+    Gesture.Travel += Delta;
+    if (Gesture.Key == EKeys::G)
     {
-        BuildRotation->TapUntil = 0.;
-        Target->Tilt(BuildRotation->TiltAxis,bReverse ? -TiltDegrees : TiltDegrees);
+        if (FPlatformTime::Seconds() <= Gesture.TapUntil && Gesture.Travel.SizeSquared() < 9.) return;
+        Gesture.TapUntil = 0.;
+        if (!Target->CanGrip()) return;
+        // 在抓取点深度把鼠标位移换算成构件位移，接触约束由单件与组合共用的对齐逻辑处理。
+        const auto View = Camera.Projection();
+        if (!View) return;
+        const double Depth = View.Depth(Target->GetGripPoint());
+        const double Pixels = View.AbsolutePixelsPerDepth();
+        if (Depth <= 0. || Pixels <= 0.) return;
+        Target->AdjustGrip((View.Right * Gesture.Travel.X - View.Up * Gesture.Travel.Y) *
+            (Depth / Pixels));
+        Gesture.Travel = FVector2D::ZeroVector;
     }
-    else Target->CyclePose(bReverse);
-    if (BlueprintActive()) Blueprints->RefreshRotation();
+    else
+    {
+        constexpr double Pixels = 16.;
+        const int32 Steps = FMath::TruncToInt(Gesture.Travel.X / Pixels);
+        if (!Steps) return;
+        Gesture.Travel.X -= Steps * Pixels;
+        Gesture.TapUntil = 0.;
+        const int32 Degrees = Steps * (bFine ? 1 : 15);
+        Target->Tilt(Gesture.TiltAxis,Preferences->On(GH::Options::EId::Reverse) ? -Degrees : Degrees);
+    }
+    RefreshAlignment();
+}
+
+void SGHPlanetView::RefreshAlignment()
+{
+    if (BlueprintActive()) Blueprints->RefreshAlignment();
     else
     {
         Buildings.Outlines.Invalidate();
@@ -166,6 +193,7 @@ GH::Building::FConstructionTarget SGHPlanetView::BuildTarget()
 void SGHPlanetView::ClearBuildPreview()
 {
     if (!BlueprintControlsInput()) BuildFocus.ClearUnpinned();
+    Construction.Alignment.ObserveGrip({});
     Construction.ClearPreview();
     Buildings.ClearPreview();
 }
@@ -180,9 +208,10 @@ FReply SGHPlanetView::SampleConstruction()
     auto* World = Walker->GetWorld();
     const auto* State = World->GetGameState<AGHGalaxyGameState>();
     const auto Area = Walker->Construction().GetBuildArea();
-    if (!State || !State->Structures().IsReady() || !AimRay(AimPoint(), Eye, Aim) ||
-        !World->LineTraceSingleByChannel(Hit, Eye, Eye + Area.TraceLengthCm() * Aim, ECC_Visibility,
-            FCollisionQueryParams(SCENE_QUERY_STAT(BuildSample),true,Walker.Get()))) return FReply::Handled();
+    if (!State || !State->Structures().IsReady() || !AimRay(AimPoint(), Eye, Aim)) return FReply::Handled();
+    const auto Ray = Walker->TraceSite(Eye,Aim,Hit,AGHPlanetCharacter::ESiteTrace::Construction);
+    if (Ray == GH::Planet::EBrushResult::Pending) return SelectUnavailable(BuildText::Reason(EPlacement::Pending));
+    if (Ray != GH::Planet::EBrushResult::Ready && Ray != GH::Planet::EBrushResult::TooFar) return FReply::Handled();
     const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
     if (!Box || !State->Structures().Pieces().IsValidIndex(Box->PieceIndex)) return FReply::Handled();
     if (!Area.Contains(Hit.ImpactPoint)) return SelectUnavailable(BuildText::Reason(EPlacement::TooFar));

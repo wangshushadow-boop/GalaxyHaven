@@ -69,16 +69,15 @@ namespace GH::Building
         // 拖动期间只锁定基准，确认时才核对终点、层数与分区摘要。
         static bool SameAnchor(const FGHBuildRequest& A, const FGHBuildRequest& B)
         {
-            return SameTarget(A,B) && A.Action == B.Action && A.FaceOffset == B.FaceOffset &&
-                A.Twist.Equals(B.Twist,1.e-6) && A.bFreeAlign == B.bFreeAlign && A.Turns == B.Turns &&
-                A.bManualRotation == B.bManualRotation &&
+            return SameTarget(A,B) && A.Action == B.Action && A.Grip == B.Grip && A.SnapEnds == B.SnapEnds &&
+                A.Twist.Equals(B.Twist,1.e-6) && A.Turns == B.Turns &&
                 A.HostId == B.HostId && A.LinkId == B.LinkId && A.SupportDigest == B.SupportDigest &&
                 A.LocalCm == B.LocalCm && A.ExpectedFloor.Equals(B.ExpectedFloor,1.);
         }
 
         static bool SameBatch(const FGHBuildRequest& A, const FGHBuildRequest& B)
         {
-            return A.Pattern == B.Pattern && A.DragFace == B.DragFace && A.EndOffset == B.EndOffset &&
+            return A.Pattern == B.Pattern && A.Drag.Axis == B.Drag.Axis && A.DragFace == B.DragFace && A.EndOffset == B.EndOffset &&
                 A.Layers == B.Layers && A.PartitionDigest == B.PartitionDigest;
         }
 

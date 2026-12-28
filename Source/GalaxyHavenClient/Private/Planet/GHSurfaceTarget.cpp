@@ -27,9 +27,9 @@ bool SGHPlanetView::AimRay(FVector2D Position, FVector& Eye, FVector& Aim) const
     if (!Projection.Ray(Position, Eye, Aim)) return false;
     if (!EntryDrag().Pulling() && (Modes.Building() || BlueprintControlsInput()))
     {
-        // 临界位置的近裁面可能已越界。施工用眼位判定，仍保留球外命中供红框预览。
+        // 施工射线统一从真实视点出发。范围由命中点和放置结果判定。
         Eye = Projection.Eye;
-        return Walker.IsValid() && Walker->Construction().GetBuildArea().Contains(Eye);
+        return Walker.IsValid();
     }
     return true;
 }
@@ -85,8 +85,8 @@ void SGHPlanetView::AimBrush(FVector2D Position, FGHBuildRequest* Start)
         return ClearBuildPreview();
     }
     FVector Eye, Aim;
-    const bool bDrag = Construction.Draft().Stroke && GH::Building::FBuildGesture::Moved(PressPoint,Position,
-        GH::Debug::Read(Player->GetWorld(),EGHParam::BuildPixels),Preferences->Get(GH::Options::EId::Scale));
+    const bool bDrag = Construction.Draft().Stroke && (Construction.Dragging() || GH::Building::FBuildGesture::Moved(
+        PressPoint,Position,GH::Debug::Read(Player->GetWorld(),EGHParam::BuildPixels),Preferences->Get(GH::Options::EId::Scale)));
     const bool bPlacement = bBuildTarget && !EntryDrag().Pulling();
     if (!(bPlacement ? PlacementRay(Position,Eye,Aim,bDrag) : AimRay(Position,Eye,Aim)))
     {

@@ -54,8 +54,9 @@ bool FGHBlueprintLibraryTest::RunTest(const FString&)
         Changed.Turns++;
         TestFalse(TEXT("旋转后重新确认"), Session.MatchesPreview(Changed));
         Changed = Request;
-        Changed.FaceOffset = FIntPoint(-1,0);
-        TestFalse(TEXT("面内错位后必须重新确认"), Session.MatchesPreview(Changed));
+        Changed.Grip.bManual = true;
+        Changed.Grip.Local.X = -1.;
+        TestFalse(TEXT("组合改用端部抓取后必须重新确认"), Session.MatchesPreview(Changed));
         Changed = Request;
         Changed.bMirror = true;
         TestFalse(TEXT("镜像后重新确认"), Session.MatchesPreview(Changed));

@@ -10,6 +10,46 @@ enum class EGHBuildAction : uint8 { Place, Dismantle, Clear, Shorten, Blast, Win
 UENUM()
 enum class EGHBuildPattern : uint8 { One, Line, Plane, Volume, Span };
 
+// 终点可来自另一个视角。方向确定后，直线锁延伸轴，平面和体积锁展开面法向。
+USTRUCT()
+struct FGHDragRay
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    FVector Eye = FVector::ZeroVector;
+
+    UPROPERTY()
+    FVector Aim = FVector::ZeroVector;
+
+    UPROPERTY()
+    int8 Axis = -1;
+
+    FGHDragRay() = default;
+    FGHDragRay(FVector Origin, FVector Direction) : Eye(Origin), Aim(Direction) {}
+    bool operator==(const FGHDragRay&) const = default;
+    bool Valid() const
+    {
+        return Axis >= -1 && Axis < 3 && !Eye.ContainsNaN() && !Aim.ContainsNaN() && Aim.IsNormalized();
+    }
+};
+
+// 手调只传整件旋转前的归一化抓点。宿主接点和可用格位均从现场重算。
+USTRUCT()
+struct FGHGrip
+{
+    GENERATED_BODY()
+
+    UPROPERTY() bool bManual = false;
+    UPROPERTY() FVector Local = FVector::ZeroVector;
+
+    bool operator==(const FGHGrip&) const = default;
+    bool Valid() const
+    {
+        return bManual ? !Local.ContainsNaN() && Local.GetAbsMax() <= 1. : Local.IsZero();
+    }
+};
+
 // 只描述射线、构件选择和预览所见。命中与接面供复核，不能指定新构件的姿态和 ID。
 USTRUCT()
 struct FGHBuildRequest
@@ -22,9 +62,13 @@ struct FGHBuildRequest
     UPROPERTY()
     FVector Aim = FVector::ZeroVector;
 
-    // 两点跨接使用同一视点的两条射线，由服务端重新求交。
     UPROPERTY()
-    FVector EndAim = FVector::ZeroVector;
+    FGHDragRay Drag;
+
+    // 两条射线各自吸附的端头。绝对值为构件编号，正负对应局部 ±Z，零为未吸附。
+    // 只允许在退出半径内保留同一端，专服重新计算投影、首击与合法性。
+    UPROPERTY()
+    FIntPoint SnapEnds = FIntPoint::ZeroValue;
 
     UPROPERTY()
     FVector Hit = FVector::ZeroVector;
@@ -53,9 +97,7 @@ struct FGHBuildRequest
     FGHPartSpec Spec;
 
     UPROPERTY() FQuat Twist = FQuat::Identity;
-    UPROPERTY() bool bFreeAlign = false;
-    // 手动转回零度也要保留玩家指定的朝向，不影响端点的位置吸附。
-    UPROPERTY() bool bManualRotation = false;
+    UPROPERTY() FGHGrip Grip;
     UPROPERTY() bool bAutoStock = false;
     UPROPERTY() bool bCutStart = false;
     UPROPERTY() int32 Layers = 1;
@@ -65,17 +107,6 @@ struct FGHBuildRequest
 
     UPROPERTY()
     FIntVector LocalCm = FIntVector::ZeroValue;
-
-    // 按接触面的两条切轴记录厘米偏移。服务端独立求交并复算落点。
-    UPROPERTY()
-    FIntPoint FaceOffset = FIntPoint::ZeroValue;
-
-    static constexpr int32 MaxOffsetCm = 1024 * GH::Building::Module::PitchCm;
-    bool ValidOffset() const
-    {
-        return FaceOffset.X >= -MaxOffsetCm && FaceOffset.X <= MaxOffsetCm &&
-            FaceOffset.Y >= -MaxOffsetCm && FaceOffset.Y <= MaxOffsetCm;
-    }
 
     UPROPERTY()
     int32 TargetId = 0;

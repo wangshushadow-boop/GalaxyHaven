@@ -234,19 +234,20 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         View->UpdateFollowCamera(.05);
         Press(Point,false,Right);
         const auto Moved = PC->GetViewTarget()->GetActorTransform();
-        if (View->HasMouseCapture() || Before.GetRotation().Equals(Moved.GetRotation()) ||
-            !Pawn->Construction().GetBuildArea().Contains(Moved.GetLocation()))
-            return Fail(TEXT("施工转镜未生效、越界或未归还光标"));
+        if (View->HasMouseCapture() || Before.GetRotation().Equals(Moved.GetRotation()))
+            return Fail(TEXT("施工转镜未生效或未归还光标"));
         Key(EKeys::Home);
         View->UpdateFollowCamera(2.);
         if (!Before.Equals(PC->GetViewTarget()->GetActorTransform(),.05)) return Fail(TEXT("Home 未复位跟随机位"));
         View->RotateView(FVector2D(0,55));
         Key(EKeys::V);
-        if (View->Camera.OnSurface()) return Fail(TEXT("施工中按 V 未进入全景"));
+        View->UpdateFollowCamera(2.);
+        if (!View->Camera.OnSurface() || View->Camera.NearView() || !View->Modes.Building())
+            return Fail(TEXT("施工中按 V 应沿用跟随镜头拉远查看整星"));
         Key(EKeys::Home);
         View->UpdateFollowCamera(2.);
         if (!View->Camera.OnSurface() || !Before.Equals(PC->GetViewTarget()->GetActorTransform(),.05))
-            return Fail(TEXT("施工全景返回时 Home 未复位跟随机位"));
+            return Fail(TEXT("整星观察后 Home 未复位跟随机位"));
         return Advance(89);
     }
     case 89:
@@ -403,9 +404,10 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         }
         return Advance(36);
     case 30:
-        if (!ClickButton("BuildFree") || !View->Construction.Alignment.Free()) return Fail(TEXT("关闭吸附失败"));
-        Key(EKeys::LeftAlt);
-        if (View->Construction.Alignment.Free()) return Fail(TEXT("重置吸附失败"));
+        SendWalkKey(EKeys::G,true);
+        if (View->IsBuildAdjusting(EKeys::G)) return Fail(TEXT("两点搭接不应调整抓取点"));
+        SendWalkKey(EKeys::G,false);
+        if (!ClickButton("BuildAlign") || View->Construction.Alignment.HasGrip()) return Fail(TEXT("复位抓取点失败"));
         if (!ClickButton("BuildPlane") || View->Construction.Alignment.Mode() != EGHBuildPattern::Plane)
             return Fail(TEXT("切回面拖建失败"));
         return Advance(31);
@@ -434,7 +436,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
     case 35:
         if (!View->Construction.Shown() || View->Construction.Shown()->Layers != 2 || View->Placements.Pending() || Rev)
             return Fail(TEXT("加层后未重新报价"));
-        Key(EKeys::V);
+        View->ToggleLanding();
         Key(EKeys::Enter);
         Key(EKeys::Enter);
         if (View->Camera.OnSurface() || !View->Construction.Draft().Frozen || View->Construction.Shown() || View->Placements.Pending())
@@ -482,7 +484,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
                     if (!View->IsWorldPoint(End) || !View->AimRay(End,Eye,Aim)) continue;
                     auto Input = StartIntent;
                     Input.Pattern = View->Construction.Alignment.Mode();
-                    Input.EndAim = GH::Building::FBuildGesture::DragEndAim(*View->Walker.Get(),Input,Eye,Aim);
+                    Input.Drag = {Eye,Aim};
                     FConstructionPlan Plan;
                     FGHBuildRequest Actual;
                     if (Pawn->Construction().PreviewStock(Input,Plan,Actual) == EPlacement::Ready && Plan.Added.Num()>1)
@@ -507,6 +509,32 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         if (Qty > 1) Move(B,true);
         View->AimBrush(B);
         if (!View->Construction.Shown()) return Fail(TEXT("拖动没有有效预览"));
+        if (bBatch)
+        {
+            // 相机与拖建分别接收输入，观察期间不能重新取终点或提前提交。
+            const auto Draft = *View->Construction.Shown();
+            const auto Before = View->Camera.Forward();
+            const auto Right = EKeys::RightMouseButton;
+            Press(B,true,Right);
+            SendWalkKey(EKeys::W,true);
+            const bool bWalking = View->HeldKeys.Contains(EKeys::W);
+            SendWalkKey(EKeys::W,false);
+            View->OnMouseMove(View->GetCachedGeometry(),FPointerEvent(FSlateApplication::CursorPointerIndex,
+                B+FVector2D(24,0),B,TSet<FKey>{Left,Right},EKeys::Invalid,0,{}));
+            if (!bWalking || Before.Equals(View->Camera.Forward())) return Fail(TEXT("拖建期间未响应行走或右键环视"));
+            Press(B,false,Right);
+            if (!View->HasMouseCapture() || !View->Construction.Draft().Stroke || View->Camera.Controls.IsOrbiting())
+                return Fail(TEXT("松右键须保留左键拖建"));
+            View->UpdateFollowCamera(2.);
+            const auto Eye = PC->GetViewTarget()->GetActorLocation();
+            View->OnMouseWheel(View->GetCachedGeometry(),FPointerEvent(FSlateApplication::CursorPointerIndex,
+                B,B,TSet<FKey>{Left},EKeys::MouseWheelAxis,-1.f,{}));
+            View->UpdateFollowCamera(2.);
+            View->AimBrush(B);
+            if (Eye.Equals(PC->GetViewTarget()->GetActorLocation(),.01) || !View->Construction.Shown() ||
+                *View->Construction.Shown() != Draft || View->Placements.Pending())
+                return Fail(TEXT("拖建缩放未生效或观察时施工范围发生变化"));
+        }
         if (bContinue && !Revision)
         {
             if (Rev || Available != StockBefore) return Fail(TEXT("按下即误提交"));
@@ -519,7 +547,16 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
     case 13:
         Move(B,true);
         View->AimBrush(B);
+        if (bBatch) Press(B,true,EKeys::RightMouseButton);
         Press(B,false);
+        if (bBatch)
+        {
+            if (View->Construction.Draft().Stroke || !View->Camera.Controls.IsOrbiting() || !View->HasMouseCapture())
+                return Fail(TEXT("先松左键应结束拖建并保持环视"));
+            Press(B,false,EKeys::RightMouseButton);
+            if (View->HasMouseCapture() || View->Camera.Controls.IsOrbiting() || View->bBuildCapture)
+                return Fail(TEXT("最后松右键未归还指针"));
+        }
         if (bBatch && View->Construction.Alignment.Mode() == EGHBuildPattern::Volume) return Advance(34);
         Paid += Qty;
         ++Revision;

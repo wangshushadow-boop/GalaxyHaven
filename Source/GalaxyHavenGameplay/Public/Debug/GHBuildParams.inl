@@ -5,7 +5,7 @@ GH_PARAM(NewSeed, TEXT("World.TerrainSeed"), TEXT("下局地表种子"), TEXT("W
 GH_PARAM(NewDiameter, TEXT("World.DiameterM"), TEXT("下局星球直径"), TEXT("World"), TEXT("m"), 200, 180, 240, 2, true, TEXT("新世界"))
 GH_PARAM(BuildReply, TEXT("Building.ReplySeconds"), TEXT("回执超时"), TEXT("BuildInput"), TEXT("s"), 5, 0.5, 60, 0.5, false, TEXT("本机"))
 GH_PARAM(BuildPixels, TEXT("Building.MovePixels"), TEXT("移动阈值"), TEXT("BuildInput"), TEXT("px"), 4, 0, 500, 1, false, TEXT("本机"))
-GH_PARAM(Reach, TEXT("Building.ReachCm"), TEXT("建造相机与施工共用半径"), TEXT("Placement"), TEXT("cm"), 20000, 100, 100000, 100, false, TEXT("下次选位"))
+GH_PARAM(Reach, TEXT("Building.ReachCm"), TEXT("施工半径"), TEXT("Placement"), TEXT("cm"), 20000, 100, 100000, 100, false, TEXT("下次选位"))
 GH_PARAM(ShotDamage, TEXT("Building.ShotDamage"), TEXT("试射威力"), TEXT("Building"), TEXT("点"), 12, 1, 1000, 1, true, TEXT("下次命中"))
 GH_PARAM(ShotInterval, TEXT("Building.ShotInterval"), TEXT("连射间隔"), TEXT("Building"), TEXT("s"), 0.2, 0.02, 10, 0.01, false, TEXT("下次命中"))
 GH_PARAM(BlueprintRefresh, TEXT("Building.BlueprintRefresh"), TEXT("蓝图复查间隔"), TEXT("BuildInput"), TEXT("s"), 0.08, 0.01, 0.5, 0.01, false, TEXT("本机"))

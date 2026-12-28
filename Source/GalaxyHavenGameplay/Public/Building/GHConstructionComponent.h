@@ -22,7 +22,7 @@ public:
     void ResetSession() { BuildCenter.Reset(); }
     GH::Building::FBuildArea GetBuildArea() const;
     GH::Building::EPlacement PreviewSpanPoint(FVector Eye, FVector Aim, FGHBuildRequest& Anchor,
-        bool bFreeAlign = false) const;
+        int32 PreviousEnd = 0) const;
     GH::Building::EPlacement PreviewStock(const FGHBuildRequest& Intent, GH::Building::FConstructionPlan& Plan,
         FGHBuildRequest& Actual, FText* Hint = nullptr, FGHStockPayment* Payment = nullptr) const;
     GH::Building::EPlacement PreviewDismantle(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
@@ -60,7 +60,7 @@ private:
 
     friend class FGHBuildAuthority;
     friend class UGHBlueprintComponent;
-    GH::Building::EPlacement TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit, bool bFreeAlign) const;
+    GH::Building::EPlacement TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit, int32& SnapEnd) const;
     GH::Building::EPlacement PreviewTarget(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request, EGHBuildAction Action) const;
     GH::Building::EPlacement CommitPlacement(const FGHBuildRequest& Request,

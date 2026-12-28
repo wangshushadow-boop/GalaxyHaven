@@ -57,6 +57,7 @@ namespace GH::Building
 
     FReply SBlueprintPanel::Equip(const Pack::FBinding& Choice)
     {
+        LastChoice = Choice;
         Hotbar->Model().Select(Choice);
         return Switch(EMode::Place);
     }

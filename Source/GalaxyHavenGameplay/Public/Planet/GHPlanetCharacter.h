@@ -81,7 +81,8 @@ public:
     EGHTraversal GetTraversal(float* Phase = nullptr) const;
     bool GetBackRoll(float Phase, float& Yaw, float& Progress) const;
     enum class ESiteTrace { Tool, Terrain, Construction, Shot };
-    GH::Planet::EBrushResult TraceSite(FVector Eye, FVector Aim, FHitResult& Hit, ESiteTrace Mode = ESiteTrace::Tool) const;
+    GH::Planet::EBrushResult TraceSite(FVector Eye, FVector Aim, FHitResult& Hit,
+        ESiteTrace Mode = ESiteTrace::Tool, int32* SnapEnd = nullptr) const;
     void ShowToolFeedback(bool bSuccess, const FText& Message, double Duration);
     FText GetToolFeedback() const;
     bool WasToolRejected() const { return bRejected; }
