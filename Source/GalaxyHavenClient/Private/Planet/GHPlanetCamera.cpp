@@ -5,7 +5,6 @@
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
-#include "UI/Inventory/SGHHotbar.h"
 #include "Materials/MaterialInterface.h"
 #include "Planet/GHGunRecoil.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -43,7 +42,7 @@ void SGHPlanetView::UpdateSceneCamera(const FGeometry& Geometry)
     if (Camera.Actor())
     {
         Camera.Resize(Aspect);
-        if (Change == FGHCamera::EOwnership::ResumeLook && HasKeyboardFocus()) ApplyViewReply(SetViewCapture(true));
+        if (Change == FGHCamera::EOwnership::ResumeLook && HasAnyUserFocus().IsSet()) ApplyViewReply(SetViewCapture(true));
         return;
     }
     if (!Scene.IsValid() || !Scene->IsReady() || !Player.IsValid()) return;
@@ -73,27 +72,29 @@ void SGHPlanetView::UpdateSceneCamera(const FGeometry& Geometry)
         // 资源错误时停在全景，允许手动重试，不在每帧重建场景。
         Camera.RequestLanding(false);
         const FReply Reply = ToggleLanding();
-        if (Camera.OnSurface()) ApplyViewReply(Reply);
+        // 等待场景或新角色期间，玩家可能已转到设置或调试窗口。
+        if (Camera.OnSurface() && HasAnyUserFocus().IsSet()) ApplyViewReply(Reply);
     }
 }
 
 void SGHPlanetView::ReleaseCamera()
 {
     if (Blueprints) Blueprints->Close();
+    DismissPanel();
     Modes = {};
     SyncBuildSession();
     InterruptInput(GH::Planet::EInputLoss::SwitchMode);
     if (Walker.IsValid()) Walker->Hands().PreviewCarry(false);
+    Pickup = {};
     Walker.Reset();
     Camera.Close();
 }
 
 FReply SGHPlanetView::RestoreFollow()
 {
-    const bool bRelease = Camera.ResetFollow();
+    Camera.ResetFollow();
     if (!Camera.OnSurface()) return ToggleLanding();
-    if (bRelease) return MouseLook(false, true);
-    ResetBuildView();
+    if (UsingBuildView()) BuildFocus.PinCamera();
     return FReply::Handled();
 }
 
@@ -124,8 +125,7 @@ FReply SGHPlanetView::ToggleLanding()
     if (Camera.OnSurface())
     {
         if (BlueprintActive()) Blueprints->Close();
-        Modes.ClosePanel();
-        if (Hotbar) Hotbar->Model().CancelPending();
+        DismissPanel();
         Camera.LeaveSurface(*Walker.Get());
         SyncBuildSession();
     }
@@ -141,16 +141,13 @@ void SGHPlanetView::RotateView(FVector2D Delta)
 {
     if (Camera.OnSurface() && !Walker.IsValid()) return;
     const FVector Up = Walker.IsValid() ? -Walker->GetCharacterMovement()->GetGravityDirection() : FVector::UpVector;
-    Camera.Rotate(Delta, Up, bAiming,
-        LockedTarget.IsValid(), IsMouseLook() && (Modes.Building() || HasTerrainTool()));
+    Camera.Rotate(Delta, Up, bAiming, LockedTarget.IsValid(), UsingBuildView() || (IsMouseLook() && HasTerrainTool()));
 }
 
 FReply SGHPlanetView::ZoomCamera(double Delta)
 {
-    const auto& Target = BuildFocus.Target();
-    TOptional<GH::Building::FBuildArea> Area;
-    if (Camera.Building() && Walker.IsValid()) Area = Walker->Construction().GetBuildArea();
-    Camera.Zoom(Delta, Area.GetPtrOrNull(), Target ? &Target->Point : nullptr);
+    if (UsingBuildView()) BuildFocus.PinCamera();
+    Camera.Zoom(Delta);
     return FReply::Handled();
 }
 
@@ -167,9 +164,10 @@ void SGHPlanetView::UpdateFollowCamera(double DeltaSeconds)
     }
     Input.bAiming = bAiming;
     Input.bRangedView = UsesLookCamera() && HasAimWeapon();
-    Input.bWorkLift = UsesLookCamera() && (Modes.Building() || HasTerrainTool());
+    const bool bBuild = UsingBuildView();
+    Input.bWorkLift = bBuild || (UsesLookCamera() && HasTerrainTool());
     GH::Building::FBuildArea Area;
-    if (UsingBuildView() || Camera.Building())
+    if (bBuild)
     {
         Area = Walker->Construction().GetBuildArea();
         Input.Area = &Area;
@@ -177,14 +175,5 @@ void SGHPlanetView::UpdateFollowCamera(double DeltaSeconds)
     Input.bCombatView = IsMouseLook() && HasKeyboardFocus() && !Modes.Building();
     Input.bBowHeld = bBowHeld;
     if (Input.bCombatView) Input.RecoilDegrees = GH::Planet::GunRecoil(*Walker).CameraDeg;
-    if (IsBuildFlying() && Camera.Building())
-    {
-        const auto Axis = [this](FKey Positive, FKey Negative)
-        {
-            return int32(InputBindings.IsDown(Positive)) - int32(InputBindings.IsDown(Negative));
-        };
-        Input.Flight = FVector(Axis(EKeys::W,EKeys::S), Axis(EKeys::D,EKeys::A), Axis(EKeys::E,EKeys::Q));
-        Input.bFastFlight = InputBindings.IsDown(EKeys::LeftShift);
-    }
     Camera.Follow(*Walker.Get(), Input, DeltaSeconds);
 }

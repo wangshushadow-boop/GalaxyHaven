@@ -1,6 +1,7 @@
 #include "Settings/GHPlayerSettings.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "UI/Inventory/GHHotbar.h"
 #include "UI/Settings/SGHSettingsMenu.h"
 #include "Tests/GHSlateTest.h"
 #include "Camera/CameraActor.h"
@@ -38,15 +39,6 @@ bool FGHSettingsTest::RunTest(const FString&)
     Pointer.Reset();
     TestTrue(TEXT("归还捕获不残留转镜和拖动"), !Pointer.IsOrbiting() && !Pointer.IsDragging() && Pointer.IsLook(true));
 
-    Pointer.BeginDrag(true, true, 4.);
-    FVector2D Delta(3.,0.);
-    TestTrue(TEXT("施工平移保留拖动阈值内的位移"), Pointer.IsPanning() && !Pointer.MoveDrag(Delta));
-    TestTrue(TEXT("越过阈值后一次补足累计位移"), Pointer.MoveDrag(Delta) && Delta.X == 6.);
-    Pointer.Reset();
-    Pointer.BeginDrag(false, false, 4.);
-    TestTrue(TEXT("自由飞行与平移互斥"), Pointer.IsFlying() && !Pointer.IsPanning());
-    Pointer.Reset();
-    TestTrue(TEXT("中断后不保留自由飞行和转镜"), !Pointer.IsBuildDrag() && !Pointer.IsOrbiting());
     Pointer.RememberLook(true);
     Pointer.OpenSettings(false, true);
     TestTrue(TEXT("面板与设置独立恢复环视"), Pointer.ResumeLook() && !Pointer.ResumeSettings(true) && Pointer.ResumeSettings(false));
@@ -283,7 +275,8 @@ bool FGHSettingsTest::RunTest(const FString&)
                 FindWidget(View.ToSharedRef(),"Reverse").IsValid() &&
                 !FindWidget(View.ToSharedRef(),"Snap") && !FindWidget(View.ToSharedRef(),"WallTurn") &&
                 !FindWidget(View.ToSharedRef(),"BaseTurn"))) return true;
-            TestTrue(TEXT("新档开启拼装网格和接面标记"),Settings->On(EId::Grid) && Settings->On(EId::Guides));
+            TestTrue(TEXT("新档仅开启接面标记"),!Settings->On(EId::Grid) && Settings->On(EId::Guides));
+            Settings->Set(EId::Grid,1);
             Settings->Set(EId::Guides,0);
             Settings->Set(EId::Opacity,.5);
             if (!Page(4)) return false;
@@ -312,18 +305,14 @@ bool FGHSettingsTest::RunTest(const FString&)
             TestTrue(TEXT("修饰键松开后，重复事件仍沿用按下时的移动绑定"),View->HeldKeys.Contains(EKeys::W));
             SendWalkKey(EKeys::O,false);
             TestTrue(TEXT("先松 Ctrl 也能停止移动"),View->HeldKeys.IsEmpty());
-            Tap(EKeys::Three);
-            SendWalkKey(EKeys::Z,true);
-            TestTrue(TEXT("按住解除吸附"),View->Construction.Alignment.Free() && !View->Construction.Alignment.FreeByDefault());
-            SendWalkKey(EKeys::Z,false);
-            TestFalse(TEXT("松开恢复吸附"),View->Construction.Alignment.Free());
-            View->AlignBuild(GH::Building::EAlignmentCommand::Right);
-            View->AlignBuild(GH::Building::EAlignmentCommand::Down);
-            TestTrue(TEXT("方材使用 20 cm 错位步进"),View->Construction.Part().Shape == EGHShape::None &&
-                View->Construction.Alignment.Offset() == FIntPoint(20,-20));
+            const auto Stock = GH::Pack::FBinding::Stock(1,EGHShape::Rod1);
+            View->ApplyViewReply(View->UseChoice(Stock));
+            TestTrue(TEXT("选择木方后释放光标，默认按线拖建"),!View->IsMouseLook() &&
+                View->Construction.Alignment.Mode() == EGHBuildPattern::Line);
+            View->Construction.Alignment.ToggleSnap();
             Tap(EKeys::RightAlt);
-            TestTrue(TEXT("备用键复位朝向和错位，保留规格"),View->Construction.Alignment.Offset() == FIntPoint::ZeroValue &&
-                View->Construction.Part().Shape == EGHShape::None && !View->Placements.Pending());
+            TestTrue(TEXT("备用键复位吸附，保留规格"),!View->Construction.Alignment.Free() &&
+                View->Construction.Part() == Stock.Spec && !View->Placements.Pending());
             SendWalkKey(Forward,true);
             SendWalkKey(EKeys::LeftShift,true);
             Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::LeftControl,Ctrl,0,false,0,0));
@@ -354,24 +343,24 @@ bool FGHSettingsTest::RunTest(const FString&)
             if (!TestTrue(TEXT("四米杆共 19 处内部刻度，每处四条边"),Grid && Grid->BatchedLines.Num() == 19*4))
                 return true;
             Settings->Set(EId::Grid,0);
-            Settings->Reset(EId::Opacity);
+            Settings->Set(EId::Opacity,1.);
             Show();
-            TestTrue(TEXT("关闭面内网格并还原材质"),Grid->BatchedLines.IsEmpty() &&
+            TestTrue(TEXT("关闭面内网格并使用不透明材质"),Grid->BatchedLines.IsEmpty() &&
                 Mesh->GetMaterial(0)==View->TerrainMaterial.Get());
-            Settings->Reset(EId::Grid);
+            Settings->Set(EId::Grid,1);
             Settings->Set(EId::Opacity,.5);
             View->Buildings.HidePreview();
-            View->Construction.Alignment.Adjust(GH::Building::EAlignmentCommand::Auto);
+            auto& Alignment = View->Construction.Alignment;
+            Alignment.ResetRotation();
             Settings->Set(EId::Reverse,1);
             Tap(EKeys::R);
-            TestEqual(TEXT("反向旋转木方一个四分之一圈"),View->Construction.Alignment.OrientationIndex(),3);
-            Tap(EKeys::Four);
+            FGHBuildRequest Request;
+            Request.Action = EGHBuildAction::Place;
+            Alignment.ApplyTo(Request,{});
+            TestTrue(TEXT("反向切换木方姿态"),Request.bManualRotation && Request.Twist.GetAxisZ().Equals(FVector::RightVector));
             Tap(EKeys::R);
-            // 换材料后回到方材默认轴。绕此轴的角度记在四元数中，不能用 Z 轴的四向编号判断。
-            const auto& Alignment = View->Construction.Alignment;
-            TestTrue(TEXT("石方沿默认轴反向旋转四分之一圈"),View->Construction.Part().Material == 2 &&
-                Alignment.AxisIndex() == GH::Building::FBuildAlignment::StockAxis &&
-                FMath::IsNearlyEqual(Alignment.AngleDegrees(),-90.,.001));
+            Tap(EKeys::R);
+            TestTrue(TEXT("切换三次回到直立姿态"),FMath::IsNearlyZero(Alignment.TiltDegrees(),.001));
             Settings->Reset(EId::Reverse);
             if (View->IsMouseLook()) Tap(EKeys::Escape);
             if (View->Modes.Building()) Tap(EKeys::Escape);

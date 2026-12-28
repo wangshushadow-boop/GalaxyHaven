@@ -4,10 +4,12 @@
 #include "Widgets/SCompoundWidget.h"
 
 class APlayerController;
+class SBorder;
 class SBox;
 class SButton;
 class SWidgetSwitcher;
 class UGHInventoryComponent;
+class UGHPlayerSettings;
 struct FGHChartPlanet;
 namespace GH::Pack { class SFieldPack; }
 
@@ -19,15 +21,20 @@ public:
     SLATE_END_ARGS()
     void Construct(const FArguments&, APlayerController* Controller, UGHInventoryComponent* Inventory);
 
+    TSharedRef<SWidget> ChartFocus() const;
+    void OnFocusChanging(const FWeakWidgetPath& Previous, const FWidgetPath& Next, const FFocusEvent& Event) override;
+    FReply OnPreviewKeyDown(const FGeometry&, const FKeyEvent& Event) override;
+
 private:
     enum EPage { ChartPage, BagPage, PlanetPage };
     FReply ToggleChartBag();
     FReply ShowChart();
     void VisitPlanet(const FGHChartPlanet& Home, bool bLand);
-    void LeavePlanet();
 
     TWeakObjectPtr<APlayerController> Player;
     TSharedPtr<SWidgetSwitcher> Pages;
+    TWeakObjectPtr<UGHPlayerSettings> Settings;
+    TSharedPtr<SBorder> Header;
     TSharedPtr<SButton> BagButton;
     TSharedPtr<SBox> PlanetSlot;
     TSharedPtr<GH::Pack::SFieldPack> ChartPack;

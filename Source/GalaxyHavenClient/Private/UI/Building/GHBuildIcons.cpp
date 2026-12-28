@@ -1,5 +1,7 @@
 #include "UI/Building/GHBuildIcons.h"
+#include "UI/GHUIDrawing.h"
 #include "Building/GHBlueprintTypes.h"
+#include "Building/GHBuildingView.h"
 #include "Inventory/GHStock.h"
 #include "UI/Inventory/SGHItemArt.h"
 #include "Engine/Texture2D.h"
@@ -62,7 +64,7 @@ namespace GH::Building::BuildIcons
                 FBox Bounds(ForceInit);
                 double Scale = 0.;
                 FVector Offset = FVector::ZeroVector;
-                const auto Box = [&](const FTransform& Pose, FVector Half, FColor Color, bool bPainted)
+                const auto Box = [&](const FTransform& Pose, FVector Half, FLinearColor Base)
                 {
                     const FVector Center = Project(Pose.GetLocation());
                     const FVector Axis[] = {Pose.GetUnitAxis(EAxis::X),Pose.GetUnitAxis(EAxis::Y),Pose.GetUnitAxis(EAxis::Z)};
@@ -76,7 +78,6 @@ namespace GH::Building::BuildIcons
                         Bounds += Center+Radius;
                         return;
                     }
-                    const auto Base = FLinearColor::FromSRGBColor(Color).Desaturate(bPainted ? .6f : 0.f);
                     for (int32 I = 0; I < 3; ++I)
                     {
                         const double Sign = Ext[I].Z >= 0. ? 1. : -1.;
@@ -118,10 +119,7 @@ namespace GH::Building::BuildIcons
 
         TSharedRef<SWidget> MakeImage(FVector2f Display, const FThumbnail& Icon, TSharedPtr<SWidget>* Hover = nullptr)
         {
-            auto* Texture = UTexture2D::CreateTransient(Icon.Size.X,Icon.Size.Y,PF_B8G8R8A8,NAME_None,
-                TConstArrayView64<uint8>(reinterpret_cast<const uint8*>(Icon.Pixels.GetData()),Icon.Pixels.Num()*sizeof(FColor)));
-            Texture->NeverStream = true;
-            Texture->UpdateResource();
+            auto* Texture = UI::MakeTexture(Icon.Size,Icon.Pixels);
             if (Hover)
             {
                 const float Scale = FMath::Min(86.f/Display.X,76.f/Display.Y);
@@ -134,17 +132,13 @@ namespace GH::Building::BuildIcons
 
     TSharedRef<SWidget> Design(const FBlueprintDesign& Blueprint, float Width, float Height, TSharedPtr<SWidget>* Hover)
     {
-        static const FColor Palette[] = {
-            FColor(185,111,59),FColor(157,161,169),FColor(97,122,146),FColor(190,104,70),FColor(209,168,112),
-            FColor(138,157,169),FColor(164,78,57),FColor(128,216,232),FColor(122,139,190)};
-        static_assert(UE_ARRAY_COUNT(Palette) == Stock::MaterialCount);
         const FVector2f Display(Width,Height);
         FThumbnail Icon;
         Icon.Render(Display,[&](auto Box)
         {
             for (const FPiece& Part : Blueprint.Parts)
                 if (Stock::ValidMaterial(Part.Spec.Material))
-                    Box(Part.Pose(),Part.Extent(),Palette[Part.Spec.Material-1],Part.Spec.Finish != 0);
+                    Box(Part.Pose(),Part.Extent(),FBuildingView::Paint(Part.Spec));
         });
         return MakeImage(Display,Icon,Hover);
     }
@@ -164,12 +158,12 @@ namespace GH::Building::BuildIcons
         {
             if (Index == 8)
                 for (int32 I = 0; I < 3; ++I)
-                    Box(FTransform(FVector(I*8,0,0)),FVector(2,14,13),FColor(125,221,245),false);
+                    Box(FTransform(FVector(I*8,0,0)),FVector(2,14,13),FLinearColor(FColor(125,221,245)));
             else
             {
                 for (int32 I = 0; I < 2; ++I)
-                    Box(FTransform(FVector(0,0,I*11)),FVector(9,17,5),FColor(134,146,212),false);
-                Box(FTransform(FVector(0,0,16)),FVector(3,12,.5),FColor(69,229,245),false);
+                    Box(FTransform(FVector(0,0,I*11)),FVector(9,17,5),FLinearColor(FColor(134,146,212)));
+                Box(FTransform(FVector(0,0,16)),FVector(3,12,.5),FLinearColor(FColor(69,229,245)));
             }
         });
         return MakeImage(Display,Icon);

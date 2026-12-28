@@ -1,5 +1,6 @@
 #include "UI/Inventory/GHFieldPack.h"
 #include "Inventory/GHItemCatalog.h"
+#include "Framework/Application/SlateApplication.h"
 
 namespace GH::Pack
 {
@@ -155,6 +156,11 @@ namespace GH::Pack
             }
         }
         return EResult::Submit;
+    }
+
+    bool Dragged(FVector2D Start, FVector2D Point)
+    {
+        return (Point - Start).SizeSquared() >= FSlateApplication::Get().GetDragTriggerDistanceSquared();
     }
 
     void FBagDrag::Begin(int32 Index, const FGHBagSlot& Slot, FVector2D Point, bool bHalf, bool bSingle)

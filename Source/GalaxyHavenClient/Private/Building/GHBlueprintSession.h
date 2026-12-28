@@ -45,7 +45,6 @@ namespace GH::Building
             FObjectKey Character, bool bSceneAndBagReady);
 
         FBuildAlignment Alignment;
-        bool bMirror = false;
 
         const TOptional<FGHBuildRequest>& Shown() const { return Candidate; }
         const TOptional<FGHBuildRequest>& Locked() const { return Anchor; }
@@ -60,7 +59,7 @@ namespace GH::Building
         bool AdjustLayers(int32 Step);
         void ResetPlacement();
 
-        FGHBuildRequest Intent(FGuid Handle, FVector Eye, FVector Aim, FVector EndAim) const;
+        FGHBuildRequest Intent(FGuid Handle, FVector Eye, FVector Aim, FVector EndAim);
         EPlacement Preview(const UGHBlueprintComponent& Component, const FGHBuildRequest& Input,
             FBuildFocus& Focus, bool bSourceCurrent, FConstructionPlan& Plan, FGHBuildRequest& Request) const;
         enum class EDecision { Preview, Changed, VolumeLocked, Submitted };
@@ -80,6 +79,7 @@ namespace GH::Building
         double Deadline = 0.;
         int32 Operation = 0;
         TOptional<FGHBuildRequest> Candidate, Anchor, Footprint;
+        FBuildGesture Gesture;
         bool bReady = false;
     };
 }

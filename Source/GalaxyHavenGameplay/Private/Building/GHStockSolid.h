@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Building/GHPartShape.h"
+#include <gametools/building/anchors.hpp>
 #include <gametools/math/obb.hpp>
 
 namespace GH::Building::Module::Solid
@@ -15,16 +16,16 @@ namespace GH::Building::Module::Solid
         // 对应局部 -X、+X、-Y、+Y、-Z、+Z。钻孔新面编号为零，不产生装配格点。
         std::array<int32,6> Sides{};
     };
-    using FGrid = TArray<FVector,TInlineAllocator<24>>;
 
     FCell Cell(const FBox& Stock, const FBox& Region, const FTransform* Into = nullptr);
     inline constexpr double Epsilon = 1.e-8;
     inline constexpr double MinAxisSquared = 1.e-16;
     void Clip(FOutline& Loop, const FVector& Normal, double Max, FOutline* Outside = nullptr);
     bool Intersects(const FPiece& A, const FPiece& B);
-    void Anchors(const FGHPartSpec& Spec, int32 Side, FGrid& Result);
     FVector FaceNormal(int32 Side);
     int32 FaceOf(FVector LocalNormal);
+    std::optional<gametools::building::AnchorRow> Anchors(const FGHPartSpec& Spec, int32 Side);
+    bool SnapFace(const FPiece& Host, int32 Face, FVector Hit, FVector& Seat);
     int32 PrimarySide(FVector Normal);
     bool RestrictDrill(FPartGeometry& Part);
 }

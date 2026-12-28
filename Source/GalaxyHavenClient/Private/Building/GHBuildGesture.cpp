@@ -6,54 +6,96 @@
 
 namespace GH::Building
 {
-    // 选轴固定在建筑坐标系。把增量转回预设姿态的局部空间，换轴时无需分解欧拉角。
-    static FQuat Preset(int32 Turns)
+    void FBuildAlignment::SetShape(TConstArrayView<FPiece> Parts)
     {
-        return Module::Orientation(Module::EncodeRotation(Turns));
+        if (Basis) SetRotation(Visible());
+        // 优先翻到相邻面，再补反面与面内旋转。等价姿态只保留此顺序下的首项。
+        constexpr uint8 Order[]{0,2,5,1,3,4,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23};
+        const auto Mask = Module::DistinctPoses(Parts,Order);
+        Poses.Reset();
+        for (uint8 Index : Order)
+            if (Mask & (1u << Index)) Poses.Add(Index);
+        ClearPreview();
     }
 
-    static FVector RotationAxis(int32 Axis)
+    void FBuildAlignment::SetStock(const FGHPartSpec& Spec)
     {
-        FVector Unit = FVector::ZeroVector;
-        Unit[Axis] = 1.;
-        return Unit;
+        if (Stock == Spec) return;
+        Stock = Spec;
+        FPiece Local;
+        Local.Kind = EPart::Module;
+        Local.Spec = Spec;
+        SetShape({&Local,1});
     }
 
-    void FBuildAlignment::RotateDegrees(int32 Degrees)
+    void FBuildAlignment::ToggleMirror()
     {
-        // 旋转从可见姿态开始，单独选轴不打断自动拼接。
-        Twist = VisibleTwist();
-        PreviewTwist.Reset();
-        bManualRotation = true;
-        if (Axis == 2 && Degrees % 90 == 0)
-        {
-            Turns = Turns / 4 * 4 + (Turns % 4 + Degrees / 90 % 4 + 4) % 4;
-            return;
-        }
-        const FVector Local = Preset(Turns).UnrotateVector(RotationAxis(Axis));
-        Twist = (FQuat(Local, FMath::DegreesToRadians(double(Degrees))) * Twist).GetNormalized();
+        if (Basis) SetRotation(Visible());
+        bMirror = !bMirror;
     }
 
-    double FBuildAlignment::AngleDegrees() const
+    void FBuildAlignment::Preview(FQuat Facing, FVector LocalView)
     {
-        const FQuat Offset = Module::PlacementRotation(Turns,VisibleTwist()) * Module::Orientation(uint8(Turns / 4)).Inverse();
-        return FRotator::NormalizeAxis(FMath::RadiansToDegrees(Offset.GetTwistAngle(RotationAxis(Axis))));
+        Shown = Facing;
+        if (!Basis) bPreferY = FMath::Abs(LocalView.X) > FMath::Abs(LocalView.Y);
+    }
+
+    FQuat FBuildAlignment::Visible() const
+    {
+        if (!Basis) return Shown.Get(FQuat::Identity);
+        if (!PoseIndex) return *Basis;
+        const int32 Index = bPreferY && PoseIndex <= 2 && Poses.Num() > 2 ? 3-PoseIndex : PoseIndex;
+        auto Relative = Module::Orientation(Poses[Index]);
+        // 镜像后的等价姿态由同一个相对旋转关于 Y 反射得到。
+        if (bMirror) Relative = Module::MirrorY(Relative);
+        return (*Basis*Relative).GetNormalized();
+    }
+
+    void FBuildAlignment::SetRotation(FQuat Facing)
+    {
+        Basis = Facing;
+        PoseIndex = 0;
+        ClearPreview();
+    }
+
+    void FBuildAlignment::CyclePose(bool bReverse)
+    {
+        if (Poses.Num() < 2) return;
+        // 按下第一下时固定接面的基准。后续姿态从原基准直接算，走动和多次轮换都不积累误差。
+        if (!Basis) SetRotation(Visible());
+        PoseIndex = (PoseIndex + (bReverse ? Poses.Num()-1 : 1)) % Poses.Num();
+    }
+
+    FVector FBuildAlignment::TiltAxis() const
+    {
+        // 绕水平横轴调坡度。整次按住 R 复用同一轴，越过竖直方向也不会反转。
+        const auto Pose = Visible();
+        return FVector::UpVector.Cross(Pose.GetAxisZ()).GetSafeNormal(1.e-8,
+            bPreferY ? -Pose.GetAxisX() : Pose.GetAxisY());
+    }
+
+    void FBuildAlignment::Tilt(FVector Axis, int32 Degrees)
+    {
+        SetRotation((FQuat(Axis,FMath::DegreesToRadians(double(Degrees)))*Visible()).GetNormalized());
     }
 
     double FBuildAlignment::TiltDegrees() const
     {
-        // 方材长轴为自身 Z 轴。取与建筑竖直方向的锐角，调换两端不改变倾角。
-        const double Vertical = (Module::PlacementRotation(Turns,VisibleTwist())).GetAxisZ().Z;
-        return FMath::RadiansToDegrees(FMath::Acos(FMath::Min(1.,FMath::Abs(Vertical))));
+        return FMath::RadiansToDegrees(FMath::Acos(FMath::Min(1.,FMath::Abs(Visible().GetAxisZ().Z))));
     }
 
     void FBuildAlignment::Sample(const FPiece& Piece)
     {
-        Turns = Module::DecodeRotation(Piece.Rotation);
-        Twist = Piece.Twist;
-        bManualRotation = true;
-        PreviewTwist.Reset();
-        ClearOffset();
+        SetStock(Piece.Spec);
+        SetRotation(Module::Orientation(Piece));
+    }
+
+    void FBuildAlignment::ResetRotation()
+    {
+        Basis.Reset();
+        PoseIndex = 0;
+        ClearPreview();
+        bPreferY = bFree = false;
     }
 
     void FBuildAlignment::ChangeLayers(int32 Step)
@@ -63,46 +105,19 @@ namespace GH::Building
 
     void FBuildAlignment::ApplyTo(FGHBuildRequest& Input, const TOptional<FGHBuildRequest>& Base) const
     {
-        Input.Turns = uint8(Turns);
-        Input.Twist = Twist;
-        Input.FaceOffset = Base ? Base->FaceOffset : FaceOffset;
         Input.bFreeAlign = Base ? Base->bFreeAlign : Free();
-        Input.bManualRotation = Input.Action == EGHBuildAction::Place && Pattern != EGHBuildPattern::Span && bManualRotation;
+        if (Pattern == EGHBuildPattern::Span) return;
+        Input.Twist = Base ? Base->Twist : Basis ? Visible() : FQuat::Identity;
+        Input.bManualRotation = Base ? Base->bManualRotation : Basis.IsSet();
+        Input.bMirror = Base ? Base->bMirror : bMirror;
     }
 
-    void FBuildAlignment::Adjust(EAlignmentCommand Command, int32 ResetAxis, int32 StepCm)
+    FVector FBuildGesture::BatchAim(FVector Start, FVector End, EGHBuildPattern Pattern)
     {
-        constexpr int32 Limit = FGHBuildRequest::MaxOffsetCm;
-        switch (Command)
-        {
-        case EAlignmentCommand::Axis: Turns = (Turns + 8) % 24; break;
-        case EAlignmentCommand::Flip: Turns ^= 4; break;
-        case EAlignmentCommand::Left:  FaceOffset.X = FMath::Max(-Limit,FaceOffset.X - StepCm); break;
-        case EAlignmentCommand::Right: FaceOffset.X = FMath::Min(Limit,FaceOffset.X + StepCm); break;
-        case EAlignmentCommand::Up:    FaceOffset.Y = FMath::Min(Limit,FaceOffset.Y + StepCm); break;
-        case EAlignmentCommand::Down:  FaceOffset.Y = FMath::Max(-Limit,FaceOffset.Y - StepCm); break;
-        case EAlignmentCommand::Auto:
-            FaceOffset = FIntPoint::ZeroValue;
-            PreviewTwist.Reset();
-            Twist = FQuat::Identity;
-            Turns = 0;
-            Axis = ResetAxis;
-            bManualRotation = bFree = false;
-            break;
-        }
-    }
-
-    void FBuildAlignment::AdjustStock(EAlignmentCommand Command)
-    {
-        const auto Previous = Preset(Turns);
-        Adjust(Command, StockAxis);
-        if (Command == EAlignmentCommand::Axis || Command == EAlignmentCommand::Flip)
-        {
-            // 在当前可见方材的局部坐标中换向，水平或斜接的方材也能正确调换两端。
-            const auto Delta = Previous.Inverse()*Preset(Turns);
-            Twist = (Delta.Inverse()*VisibleTwist()*Delta).GetNormalized();
-            bManualRotation = true;
-        }
+        if (Pattern != EGHBuildPattern::Line) return End;
+        // 末端射线只能沿首次拖向伸缩。客户端和专服据此独立复算同一条构件轴。
+        if (DragNormal.IsZero()) DragNormal = Start.Cross(End).GetSafeNormal(1.e-12);
+        return FVector::VectorPlaneProject(End,DragNormal).GetSafeNormal(1.e-12,Start);
     }
 
     FVector FBuildGesture::DragEndAim(AGHPlanetCharacter& Pawn, const FGHBuildRequest& Start, FVector Eye, FVector Aim)

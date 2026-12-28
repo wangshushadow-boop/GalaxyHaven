@@ -1,4 +1,5 @@
 #include "UI/Inventory/SGHFieldPack.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "UI/Inventory/GHItemControls.h"
 #include "UI/Building/GHBuildText.h"
 #include "Inventory/GHItemCatalog.h"
@@ -144,8 +145,7 @@ namespace GH::Pack
                 .Visibility_Lambda([this]{ return bMenu ? EVisibility::Visible : EVisibility::Collapsed; })
                 .OnMouseButtonDown_Lambda([this](const FGeometry&,const FPointerEvent&){ return ClosePopup(); })
             ]
-            + SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top)
-            [SAssignNew(Popup,SBox).Visibility(EVisibility::Collapsed)]
+            + SOverlay::Slot()[SAssignNew(Popup,SBox).Visibility(EVisibility::Collapsed)]
             + SOverlay::Slot()[Surface.IsValid() ? SNullWidget::NullWidget : DragLayer()]
         ];
         FillGrid();
@@ -274,6 +274,7 @@ namespace GH::Pack
 
     void SFieldPack::FillGrid()
     {
+        TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_PackGrid);
         Version = LayoutVersion(Layout());
         HidePopup();
         Grid->ClearChildren();
@@ -480,7 +481,7 @@ namespace GH::Pack
             + SVerticalBox::Slot().AutoHeight()
             [
                 SNew(SBox).HeightOverride(37)
-                [SGHMovableWindow::TitleBar(Header,FOnClicked::CreateSP(this,&SFieldPack::Close),
+                [SGHMovableWindow::TitleBar(Header,OnClose,
                     "CloseMaterials",Building::BuildText::Label(TEXT("Esc  关闭"),TEXT("Esc  Close")))]
             ]
             + SVerticalBox::Slot().AutoHeight()[Divider()]

@@ -19,7 +19,11 @@ namespace GH::Building
     public:
         static void VisitEdges(const FPartGeometry& Piece,TFunctionRef<void(FVector,FVector)> Draw);
         static FLinearColor Paint(const FGHPartSpec& Spec);
+        static UMaterialInterface* BodyMaterial(UMaterialInterface* VertexColor);
         static UE::Geometry::FDynamicMesh3 BodyMesh(const FPartGeometry& Piece);
+        static UMaterialInstanceDynamic* PreviewMaterial(AActor& Owner);
+        static void AppendBox(UE::Geometry::FDynamicMesh3& Mesh, FVector Center, FVector Extent, FLinearColor Tint,
+            const FTransform* Frame, bool bShade);
         static UDynamicMeshComponent* MakeVisual(AActor& Owner, UMaterialInterface* Material);
         static constexpr int32 BatchSize = 32;
         static void BindScene(AGHHomeScene& Scene, TConstArrayView<FPiece> Pieces, UMaterialInterface* Material);

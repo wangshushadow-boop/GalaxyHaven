@@ -5,25 +5,23 @@
 #include "Building/GHBuildingGrid.h"
 #include "Building/GHModuleGround.h"
 #include "Building/GHModulePlacement.h"
+#include "Building/GHRigidPlacement.h"
 #include "Building/GHPartShape.h"
 #include "Engine/World.h"
 
 namespace GH::Building::Blueprint
 {
-    void Orient(FPiece& P,const FTransform& Pose,int32 Quarters,bool bMirror)
+    bool Orient(FPiece& P,const FTransform& Pose,FQuat Rotation,bool bMirror)
     {
-        auto Center = Pose.GetLocation();
-        auto Facing = Pose.GetRotation();
-        if (bMirror)
-        {
-            Center.Y *= -1.;
-            Facing = FQuat(-Facing.X,Facing.Y,-Facing.Z,Facing.W);
-        }
-        const auto Spin = Module::Orientation(uint8((Quarters & 3)*6));
+        const auto Placed = gametools::building::transform_pose(
+            Module::ReadPose(Pose.GetLocation(),Pose.GetRotation()),
+            Module::ReadPose(FVector::ZeroVector,Rotation),bMirror);
+        if (!Placed || !Module::SetCenter(P,FromAxes(Placed->center))) return false;
         P.Floor = FTransform::Identity;
         P.Rotation = 0;
-        P.Twist = (Spin*Facing).GetNormalized();
-        Module::SetCenter(P,Spin.RotateVector(Center));
+        const auto& Q = Placed->rotation;
+        P.Twist = FQuat(Q[0],Q[1],Q[2],Q[3]).GetNormalized();
+        return true;
     }
 
     // 展开稿的基准转角已归零。更换地脚只改变局部坐标，保持世界姿态。

@@ -81,7 +81,7 @@ FReply SGHPlanetView::EndAttack(const FPointerEvent& Mouse)
             else ReleaseArrow(BowAim());
         }
         else CancelBowInput();
-        return FinishToolPress(bLook, Construction.Draft().Frozen.IsSet());
+        return FinishToolPress(Construction.Draft().Frozen.IsSet());
     }
 
     Melee.Release();

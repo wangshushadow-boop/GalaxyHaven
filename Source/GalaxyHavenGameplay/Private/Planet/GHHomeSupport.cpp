@@ -5,7 +5,7 @@ namespace GH::Planet
 {
     namespace
     {
-        const FIntVector Faces[] = {{1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}};
+        const FIntVector FaceOffsets[] = {{1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}};
 
         struct FLoad
         {
@@ -52,7 +52,7 @@ namespace GH::Planet
                 for (int32 I = 0; I < Order.Num(); ++I)
                 {
                     const FIntVector P = Order[I];
-                    for (const auto& D : Faces)
+                    for (const auto& D : FaceOffsets)
                     {
                         const auto Q = P + D;
                         if (Q.X < 0 || Q.Y < 0 || Q.Z < 0 || Q.X >= Size.X || Q.Y >= Size.Y || Q.Z >= Size.Z) continue;
@@ -71,7 +71,7 @@ namespace GH::Planet
                     const auto World = Lo + P;
                     const FVector Down = -FVector(World).GetSafeNormal();
                     int32 Supports = 0;
-                    for (const auto& D : Faces)
+                    for (const auto& D : FaceOffsets)
                         Supports += Cells[Index(P + D)].Depth == Cell.Depth - 1;
 
                     // 单位方截面 A=1 m²，截面模量 W=1/6 m³。裂缝从切口附近沿断面向外延伸。
@@ -81,7 +81,7 @@ namespace GH::Planet
                         Broken.Add(World);
                         continue;
                     }
-                    for (const auto& D : Faces)
+                    for (const auto& D : FaceOffsets)
                     {
                         auto& Below = Cells[Index(P + D)];
                         if (Below.Depth != Cell.Depth - 1) continue;
@@ -101,7 +101,7 @@ namespace GH::Planet
                 {
                     const FIntVector P = Broken[I] - Lo;
                     Cells[Index(P)].Weight = 0;
-                    for (const auto& D : Faces) Cells[Index(P + D)].bCracked = true;
+                    for (const auto& D : FaceOffsets) Cells[Index(P + D)].bCracked = true;
                 }
                 Order.SetNum(Border, EAllowShrinking::No);
             }
@@ -125,7 +125,7 @@ namespace GH::Planet
             const auto Seed = [&](const TArray<FIntVector>& Removed)
             {
                 for (const auto& P : Removed)
-                for (const auto& D : Faces)
+                for (const auto& D : FaceOffsets)
                 {
                     const auto Q = P + D;
                     if (Owner.Contains(Q) || !Solid(Q)) continue;
@@ -166,7 +166,7 @@ namespace GH::Planet
                     auto& Source = Regions[Id];
                     if (Source.Parent != INDEX_NONE) continue;
                     const auto P = Source.Queue[Source.Next++];
-                    for (const auto& D : Faces)
+                    for (const auto& D : FaceOffsets)
                     {
                         const auto Q = P + D;
                         if (const auto* Found = Owner.Find(Q))
@@ -229,7 +229,7 @@ namespace GH::Planet
             for (int32 I = 0; I < Rock->Cells.Num(); ++I)
             {
                 const FIntVector P = Rock->Cells[I];
-                for (const auto& D : Faces)
+                for (const auto& D : FaceOffsets)
                 {
                     const auto Q = P + D;
                     if (!Loose.Contains(Q)) continue;

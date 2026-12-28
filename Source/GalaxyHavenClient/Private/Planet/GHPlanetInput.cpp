@@ -50,8 +50,7 @@ TOptional<GH::Planet::FLogicalKey> GH::Planet::FInputBindings::Resolve(const UGH
                 return {};
             }
     }
-    else if (!bCtrl && Mods.IsControlDown() && Settings.Conflict(
-        FInputChord(Physical, Mods.IsShiftDown(), true, Mods.IsAltDown(), Mods.IsCommandDown())) != INDEX_NONE)
+    else if (!bCtrl && Mods.IsControlDown() && Settings.Conflict(UGHPlayerSettings::MakeChord(Physical, Mods)) != INDEX_NONE)
     {
         for (const auto& Ctrl : {EKeys::LeftControl, EKeys::RightControl})
             if (Pressed.FindRef(Ctrl) == EKeys::Invalid) Pressed.Remove(Ctrl);

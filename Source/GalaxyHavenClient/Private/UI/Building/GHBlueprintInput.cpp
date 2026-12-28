@@ -1,4 +1,5 @@
 #include "UI/Building/SGHBlueprintPanel.h"
+#include "UI/GHUIFocus.h"
 #include "Settings/GHPlayerSettings.h"
 #include "Building/GHBuildFocus.h"
 #include "UI/Building/GHBuildText.h"
@@ -16,34 +17,27 @@ namespace GH::Building
     FReply SBlueprintPanel::Key(const FKeyEvent& Event)
     {
         const FKey K = Event.GetKey();
-        if (Typing())
-            return K == EKeys::Escape ? FReply::Handled().SetUserFocus(View->AsShared()) : FReply::Handled();
         if (K == EKeys::Escape)
         {
             if (Event.IsRepeat()) return FReply::Handled();
+            if (Typing()) return GH::UI::FocusPanel(View->AsShared());
             const auto Inventory = StockInventory.Pin();
             if (Picking || (Inventory && Inventory->HasMouseCapture()))
-                return FReply::Handled().ReleaseMouseCapture();
+                return GH::UI::FocusPanel(View->AsShared());
             return Back();
         }
+        if (Typing()) return FReply::Handled();
         if (Browsing()) return FReply::Unhandled();
         if (!Aiming()) return FReply::Handled();
         if (K == EKeys::Enter && Session.NeedsConfirmation())
             return Event.IsRepeat() ? FReply::Handled() : Confirm();
-        if (K == EKeys::Z && !Event.IsRepeat()) { HoldFree(true); return FReply::Handled(); }
         if ((K == EKeys::LeftAlt || K == EKeys::RightAlt) && !Event.IsRepeat() && RotationTarget())
         {
-            Session.Alignment.Adjust(EAlignmentCommand::Auto);
+            Session.Alignment.ResetRotation();
             InvalidateCandidate();
             return FReply::Handled();
         }
         return FReply::Unhandled();
-    }
-
-    void SBlueprintPanel::HoldFree(bool bHeld)
-    {
-        if (!Session.Alignment.HoldFree(bHeld)) return;
-        if (Mode == EMode::Place && !Held() && !Session.NeedsConfirmation()) InvalidateCandidate();
     }
 
     FReply SBlueprintPanel::AdjustLayers(int32 Step)
@@ -66,11 +60,11 @@ namespace GH::Building
             ? &Session.Alignment : nullptr;
     }
 
-    bool SBlueprintPanel::BeginPress(FVector2D Point, bool bLook)
+    bool SBlueprintPanel::BeginPress(FVector2D Point)
     {
         if (!Aiming() || Held() || Session.NeedsConfirmation()) return false;
         PressPoint = Point;
-        if (OverPanel(PressPoint) || (!bLook && OverBadge(PressPoint))) return false;
+        if (OverPanel(PressPoint) || OverBadge(PressPoint)) return false;
         if (Mode == EMode::Place)
         {
             if (!Session.CanConfirm()) return false;
@@ -200,7 +194,7 @@ namespace GH::Building
             Refresh();
         }
         FVector2D Point = View->AimPoint();
-        if (!View->IsMouseLook() && !Held() && OverPanel(Point))
+        if (!Held() && OverPanel(Point))
         {
             if (!SurfacePoint || Mode != EMode::Place) return;
             Point = *SurfacePoint;
@@ -226,19 +220,18 @@ namespace GH::Building
     {
         const auto& Locked = Session.Locked();
         const bool bVolume = Session.Volume().IsSet();
-        const FVector EndAim = Locked && bDrag ? FBuildGesture::DragEndAim(*Walker.Get(),*Locked,Eye,Direction)
-            : FVector::ZeroVector;
+        const FVector EndAim = Locked && bDrag ? Direction : FVector::ZeroVector;
         const auto Intent = Session.Intent(Component.Handle(),Eye,Direction,EndAim);
         if (Preview.Reuse(Probe == EProbe::Tick && Session.Shown().IsSet(),*Walker.Get(),Intent,
-            View->IsBuildRotating() ? Session.Alignment.AxisIndex() : INDEX_NONE,bVolume || Locked,Session.RefitId())) return;
+            bVolume || Locked,Session.RefitId())) return;
 
         FConstructionPlan Plan;
         FGHBuildRequest Request;
         const auto Check = Session.Preview(Component,Intent,*Focus,!Session.RefitId() || Selected.Matches(Scene),Plan,Request);
         const bool bReady = Check == EPlacement::Ready;
-        const auto Color = bReady ? FLinearColor::Green : FLinearColor::Red;
+        const auto Color = bReady ? FLinearColor::White : FLinearColor::Red;
         const auto& Parts = Plan.BlueprintDraft.IsEmpty() ? Plan.Added : Plan.BlueprintDraft;
-        Preview.AddPieces(Parts,Color);
+        Preview.AddPlacement(Parts,bReady);
         Preview.AddPieces(Plan.Updated,Color);
         Preview.AddPieces(Plan.Skipped,FLinearColor::Red);
         const bool bRetired = Preview.AddRetired(Plan.Retired,Scene.Structures().Pieces(),FLinearColor::Red);
@@ -247,13 +240,16 @@ namespace GH::Building
         Preview.ReportPreview(bHasRed,Session.RefitId() ? TEXT("Refit") : TEXT("Blueprint"),Check,Plan,Request);
         const auto& Shown = Parts.IsEmpty() ? Plan.Skipped : Parts;
         const bool bGuides = Preferences->On(Options::EId::Guides);
+        Session.Alignment.ClearPreview();
         if (!Shown.IsEmpty())
         {
+            const auto Facing = Module::PlacementRotation(Request.Turns,Request.Twist);
+            const auto ViewRotation = Shown[0].Floor.GetRotation()*Facing;
+            Session.Alignment.Preview(Facing,ViewRotation.UnrotateVector(Walker->GetActorLocation()-Request.Hit));
             Preview.MarkSurface(Shown[0],Scene.Structures().Pieces(),Preferences->On(Options::EId::Grid),
-                bGuides && Plan.Snap.Points.IsEmpty(),Color);
-            if (View->IsBuildRotating()) Preview.MarkAxes(Shown[0].Floor,Request,Plan.Snap,Session.Alignment.AxisIndex());
+                bGuides && !Plan.Snap,Color);
         }
-        if (bGuides) Preview.MarkSnap(Plan.Snap,View->BuildCamera());
+        if (bGuides && Plan.Snap) Preview.MarkSnap(*Plan.Snap,View->BuildCamera());
         Preview.Show(*View->BuildCamera().Actor(),true);
         Hint = FText::Format(BuildText::Label(TEXT("可放 {0} 组"),TEXT("Ready {0} sets")),bReady ? Session.Sets(Plan) : 0).ToString();
         if (Plan.SkippedCount)

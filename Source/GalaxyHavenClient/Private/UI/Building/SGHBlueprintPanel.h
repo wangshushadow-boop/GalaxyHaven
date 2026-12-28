@@ -36,11 +36,7 @@ namespace GH::Building
         TSharedRef<SWidget> HandBadge(TFunction<bool()> Show);
         void SetStock(const FGHPartSpec& Spec);
         bool OverBadge(FVector2D Point) const;
-        bool OverPanel(FVector2D Point) const
-        {
-            const auto Body = PanelBody.Pin();
-            return Body && Body->GetCachedGeometry().IsUnderLocation(Point);
-        }
+        bool OverPanel(FVector2D Point) const;
         void Report(const FText& Text) { Notice = Text.ToString(); }
         bool Browsing() const { return Mode == EMode::Browse; }
         bool Typing() const;
@@ -56,7 +52,7 @@ namespace GH::Building
         void SuspendPreview() { Preview.Clear(); InvalidateCandidate(); }
         FReply Key(const FKeyEvent& Event);
         FReply Back();
-        bool BeginPress(FVector2D Point, bool bLook);
+        bool BeginPress(FVector2D Point);
         bool EndPress();
         void CancelPress() { bSelecting = false; Session.CancelPress(); }
         bool Selecting() const { return bSelecting; }
@@ -67,8 +63,6 @@ namespace GH::Building
         bool Prepare(const Pack::FBinding& Choice);
         FReply Equip(const Pack::FBinding& Choice = {});
         FReply SampleGroup(const FPiece& Base);
-        void ClearNudge() { Session.Alignment.ClearOffset(); NextUpdate = 0; }
-        void HoldFree(bool bHeld);
         FBuildAlignment* RotationTarget();
         void RefreshRotation() { NextUpdate = 0; }
 

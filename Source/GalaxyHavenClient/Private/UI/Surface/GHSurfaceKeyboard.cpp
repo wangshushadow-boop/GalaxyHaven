@@ -3,8 +3,6 @@
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
-#include "Inventory/GHGroundItem.h"
-#include "Inventory/GHInventoryComponent.h"
 #include "Journey/GHJourney.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "UI/Building/SGHBlueprintPanel.h"
@@ -13,41 +11,24 @@
 FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
 {
     const auto Key = Event.GetKey();
-    if (Key == EKeys::Home && !Modes.PanelOpen() && !EntryDrag().Pressed() &&
-        (!BlueprintActive() || !Blueprints->Typing()))
+    if (Key == EKeys::Home && !Modes.PanelOpen() && !EntryDrag().Pressed())
         return Event.IsRepeat() ? FReply::Handled() : RestoreFollow();
     if (Key == EKeys::Escape) return HandleSurfaceBack(Event);
-    if (IsBuildFlying())
-    {
-        // 移动键由镜头逐帧读取。阻止 Q/E、冲刺和切换工具穿透到角色或组合面板。
-        Camera.Controls.MarkMoved();
-        return FReply::Handled();
-    }
     if (HandleRotationKey(Event)) return FReply::Handled();
-    if (Camera.Detached() && (Key == EKeys::W || Key == EKeys::A || Key == EKeys::S || Key == EKeys::D ||
-        Key == EKeys::Q || Key == EKeys::E || Key == EKeys::LeftShift || Key == EKeys::RightShift ||
-        Key == EKeys::SpaceBar || Key == EKeys::C || Key == EKeys::LeftControl || Key == EKeys::RightControl ||
-        Key == EKeys::L || Key == EKeys::H)) return FReply::Handled();
-    if (UsingBuildView() && Key == EKeys::F)
-    {
-        if (!Event.IsRepeat() && RotationTarget())
-        {
-            if (IsBuildLocked()) UnlockPlacement();
-            else BuildFocus.Lock();
-        }
-        return FReply::Handled();
-    }
     if (Construction.Draft().Frozen && Modes.UsingTool() && Key == EKeys::Enter)
         return Event.IsRepeat() ? FReply::Handled() : ConfirmStock();
-    if (auto Reply = RoutePanelKey(Event); Reply.IsEventHandled()) return Reply;
-    if (Modes.UsingTool() && Key == EKeys::Z)
+    if ((Key == EKeys::LeftAlt || Key == EKeys::RightAlt) && UsingBuildView() && !Event.IsRepeat())
     {
-        if (!Event.IsRepeat()) Construction.Alignment.HoldFree(true);
-        return FReply::Handled();
+        // 复位也结束正在按住的旋转，随后松开 R 不应再次切换姿态。
+        BuildRotation.Reset();
+        if (Modes.Placing() && !Construction.Draft().Stroke && !Construction.Draft().Frozen)
+        {
+            Construction.Alignment.ResetRotation();
+            ClearBuildPreview();
+            return FReply::Handled();
+        }
     }
-    if ((Key == EKeys::LeftAlt || Key == EKeys::RightAlt) && !Event.IsRepeat() &&
-        Modes.Placing() && !Modes.BagOpen())
-        return AlignBuild(GH::Building::EAlignmentCommand::Auto);
+    if (auto Reply = RoutePanelKey(Event); Reply.IsEventHandled()) return Reply;
     // 移动键在背包和拖放期间仍交给角色，Ctrl 留给物品拆分。
     if (Walker.IsValid() && !Modes.CampOpen() && HandleMovementKey(Event)) return FReply::Handled();
     // 组合瞄准只透传移动和视角键，不能同时发动武器、疾步或翻滚。
@@ -76,13 +57,7 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     if (Modes.CampOpen() && Key != EKeys::LeftControl && Key != EKeys::RightControl) return FReply::Handled();
     if (!Modes.BagOpen() && Key == EKeys::F && !Event.IsRepeat())
     {
-        if (auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>())
-            if (auto* Item = Bag->NearestItem())
-            {
-                const int32 Request = Walker->Ranged().BowRequest();
-                CancelBowInput();
-                Walker->ServerPickUp(Item,Request);
-            }
+        Pickup.Request(Walker.Get(), [this] { CancelBowInput(); });
         return FReply::Handled();
     }
     if (!Modes.BagOpen() && Key == EKeys::Q && !Event.IsRepeat() && CycleCombatTarget())
@@ -146,14 +121,7 @@ FReply SGHPlanetView::KeyUp(FKey Key)
     {
         const bool bTap = FPlatformTime::Seconds() <= BuildRotation->TapUntil;
         BuildRotation.Reset();
-        if (bTap) RotateBuild(90);
-        else if (BlueprintActive()) Blueprints->RefreshRotation();
-        return FReply::Handled();
-    }
-    if (Key == EKeys::Z)
-    {
-        Construction.Alignment.HoldFree(false);
-        if (Blueprints) Blueprints->HoldFree(false);
+        if (bTap) RotateBuild();
         return FReply::Handled();
     }
     if (Key == EKeys::Escape) return FReply::Handled();

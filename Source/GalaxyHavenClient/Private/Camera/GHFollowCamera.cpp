@@ -46,14 +46,16 @@ void FGHCamera::UpdatePlanetDistance()
     TargetDistance = FMath::Min(Meters, MaxZoomMeters) * 100.;
 }
 
-bool FGHCamera::ResetFollow()
+bool FGHCamera::InBuildArea(const GH::Building::FBuildArea& Area) const
 {
-    const bool bRelease = Controls.IsBuildDrag() || Detached();
-    ResetBuild();
+    return Camera.IsValid() && Area.Contains(Camera->GetActorLocation());
+}
+
+void FGHCamera::ResetFollow()
+{
     bFramePlanet = false;
     TargetDistance = DefaultDistance;
     Elevation = DefaultElevation;
-    return bRelease;
 }
 
 void FGHCamera::ZoomFollow(double Delta)
@@ -71,20 +73,17 @@ void FGHCamera::Rotate(FVector2D Delta, FVector Up, bool bAiming, bool bLocked, 
     if (Preferences->On(Setting::InvertY)) Delta.Y=-Delta.Y;
     const double Sensitivity = Preferences->Get(Setting::Sensitivity) *
         (bAiming ? Preferences->Get(Setting::AimSensitivity) : 1.);
-    FVector& Direction = Building() ? Build.Heading : Heading;
-    double& Tilt = Building() ? Build.Elevation : Elevation;
-    if (Building() || !bLocked)
-        Direction = Direction.RotateAngleAxis(FMath::RadiansToDegrees(Delta.X * .006 * Sensitivity), Up);
+    if (!bLocked)
+        Heading = Heading.RotateAngleAxis(FMath::RadiansToDegrees(Delta.X * .006 * Sensitivity), Up);
     // 施工时远处的落点对俯角更敏感，浅俯角放慢微调，近处加快向前推的响应。
     double PitchScale = Preferences->Get(Setting::Vertical);
-    if (!Building() && bWork && NearView())
+    if (bWork && NearView())
     {
         const double Down = -Elevation;
         const double Fine = FMath::SmoothStep(0.,7.,Down) * (1. - FMath::SmoothStep(10.,21.,Down));
         PitchScale *= 1. - .65*Fine + .35*FMath::SmoothStep(21.,36.,Down);
     }
-    const double Requested = Tilt - FMath::RadiansToDegrees(Delta.Y * .005 * Sensitivity * PitchScale);
-    Tilt = Building() ? FMath::Clamp(Requested,-89.,89.) : ClampElevation(World,Requested);
+    Elevation = ClampElevation(World,Elevation - FMath::RadiansToDegrees(Delta.Y * .005 * Sensitivity * PitchScale));
 }
 
 void FGHCamera::AlignToGravity(FVector Up)
@@ -92,7 +91,6 @@ void FGHCamera::AlignToGravity(FVector Up)
     // 先沿球面平移朝向，再由角色计算本帧移动与锁定方向。
     const auto Transport = FQuat::FindBetweenNormals(PreviousUp,Up);
     Heading = FVector::VectorPlaneProject(Transport.RotateVector(Heading),Up).GetSafeNormal();
-    if (Building()) Build.Heading = Transport.RotateVector(Build.Heading).GetSafeNormal();
     PreviousUp = Up;
 }
 
@@ -110,7 +108,14 @@ void FGHCamera::Follow(const AActor& Walker, const FFollowInput& Input, double D
         return !Preferences->On(Setting::Smooth) || FMath::Abs(LogDelta) < .0001 ? Goal :
             Current * FMath::Exp(LogDelta * (1 - FMath::Exp(-Preferences->Get(Setting::Follow) * DeltaSeconds)));
     };
-    if (bFramePlanet) UpdatePlanetDistance();
+    if (Input.Area)
+    {
+        // 施工边界处也要能立即反向缩放，避免积累不可见的镜头臂长。
+        bFramePlanet = false;
+        TargetDistance = FMath::Min(TargetDistance, Input.Area->RadiusCm);
+        CurrentDistance = FMath::Min(CurrentDistance, Input.Area->RadiusCm);
+    }
+    else if (bFramePlanet) UpdatePlanetDistance();
     CurrentDistance = SmoothZoom(CurrentDistance, TargetDistance);
     const double AimSpeed = Tune(EGHParam::AimInterp);
     AimAlpha = FMath::FInterpTo(AimAlpha,Input.bAiming && CanAim() ? 1. : 0.,DeltaSeconds,AimSpeed);
@@ -142,13 +147,6 @@ void FGHCamera::Follow(const AActor& Walker, const FFollowInput& Input, double D
         Camera->GetCameraComponent()->SetFieldOfView(float(FMath::Max(1.,Preferences->Get(Setting::Fov) - Tune(EGHParam::AimFov)*AimAlpha)));
         UpdateEffects(Input,bClose);
     };
-    if (Building())
-    {
-        const FQuat Look = FRotationMatrix::MakeFromXZ(Build.Heading,Up).ToQuat() *
-            FRotator(Build.Elevation,0,0).Quaternion();
-        const FVector Eye = BuildPosition(Input,DeltaSeconds,Look);
-        return SetEye(Eye,Look,FMath::PointDistToSegment(Eye, Walker.GetActorLocation(), Target) <= 75.);
-    }
     const FQuat Frame = FRotationMatrix::MakeFromXZ(Heading, Up).ToQuat();
     // 臂长、焦点和碰撞共用瞄准后的距离。整星过渡前逐渐消除仰角，避免从星球内部穿过。
     const double Scale = FMath::Max(1., Terrain->Radius()/30.);
@@ -157,7 +155,6 @@ void FGHCamera::Follow(const AActor& Walker, const FFollowInput& Input, double D
     const double Level = FMath::SmoothStep(NearCameraCm,Start,Distance);
     const double Pitch = FMath::Lerp(Elevation,FMath::Min(Elevation,DefaultElevation),Level);
     FQuat Look = Frame * FRotator(Pitch,0,0).Quaternion();
-    // 施工机位只随环视生效，退出后恢复普通机位，仍可用鼠标选点。
     double Lift = 0.;
     if (Input.bWorkLift)
     {
@@ -172,7 +169,7 @@ void FGHCamera::Follow(const AActor& Walker, const FFollowInput& Input, double D
     FVector Origin = Target;
     if (Input.Area)
     {
-        // 刚进入施工、还未接管自由相机时，跟随机位也不能越过施工边界。
+        // 玩家走到作业区边缘时，相机仍须处于服务端允许的范围内。
         Desired = Input.Area->Clamp(Desired);
         if (!Input.Area->Contains(Origin)) Origin = Input.Area->Center;
     }

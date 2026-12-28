@@ -1,9 +1,19 @@
 #include "UI/GHUIStyle.h"
+#include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SSeparator.h"
 #include "Widgets/Text/STextBlock.h"
 
 namespace GH::UIStyle
 {
+    TSharedRef<SButton> ActionButton(FName Tag, TAttribute<FText> Text, TFunction<FReply()> Click,
+        TOptional<FLinearColor> Accent, FMargin Padding)
+    {
+        return SNew(SButton).Tag(Tag).ButtonStyle(Button()).TextStyle(Action()).IsFocusable(false)
+            .HAlign(HAlign_Center).VAlign(VAlign_Center).ContentPadding(Padding).Cursor(EMouseCursor::Hand)
+            .ButtonColorAndOpacity(Accent.Get(Panel)).ForegroundColor(Accent ? Ink : Light)
+            .Text(Text).OnClicked_Lambda(MoveTemp(Click));
+    }
+
     TSharedRef<SWidget> Divider(FLinearColor Tint)
     {
         return SNew(SSeparator).Thickness(1.f).SeparatorImage(FCoreStyle::Get().GetBrush("WhiteBrush"))

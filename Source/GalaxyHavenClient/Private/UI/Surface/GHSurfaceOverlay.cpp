@@ -1,4 +1,5 @@
 #include "UI/Surface/SGHPlanetView.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "UI/Building/GHBuildText.h"
 #include "UI/GHUIStyle.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -31,11 +32,16 @@ int32 SGHPlanetView::OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const
 
 void SGHPlanetView::DrawWildlife(const FGHCameraProjection& Projection, const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_DrawWildlife);
     using namespace GH::UIStyle;
     const bool bRanged = GH::Planet::IsRanged(Walker->HeldItem());
     const auto* Locked = LockedTarget.Get();
-    const auto* Selected = Locked ? Cast<AGHWildBeast>(Locked) :
-        bRanged ? Cast<AGHWildBeast>(BowTarget.Get()) : AGHWildBeast::Nearest(*Walker.Get());
+    const AGHWildBeast* Selected;
+    {
+        TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_WildlifeSelection);
+        Selected = Locked ? Cast<AGHWildBeast>(Locked) :
+            bRanged ? Cast<AGHWildBeast>(BowTarget.Get()) : AGHWildBeast::Nearest(*Walker.Get());
+    }
     constexpr double LabelHeightCm = 135.;
     // 只标记 Q 锁定的目标。野怪的双箭头紧贴血条下沿，训练兽没有血条，直接指向头顶。
     if (Locked && Locked->Health() > 0 && Locked->Encounter() == LockedEncounter)
@@ -59,15 +65,20 @@ void SGHPlanetView::DrawWildlife(const FGHCameraProjection& Projection, const FG
     }
     const auto Font = FCoreStyle::GetDefaultFontStyle("Bold",10);
     const auto Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+    TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_WildlifeTraversal);
     for (auto* Beast : TActorRange<AGHWildBeast>(Walker->GetWorld()))
     {
         const FVector P = Beast->GetActorLocation();
         // 保留近处威胁的标签，远处仅显示实际出箭射线首先碰到的野兽。
         if (Beast != Selected && FVector::DistSquared(P, Walker->GetActorLocation()) > FMath::Square(1600.)) continue;
         FVector2f Center;
-        if (!Projection.Project(P + Beast->GetActorUpVector() * LabelHeightCm, Center) ||
-            Walker->GetWorld()->LineTraceTestByChannel(Projection.Eye, P, ECC_Visibility,
+        if (!Projection.Project(P + Beast->GetActorUpVector() * LabelHeightCm, Center)) continue;
+        {
+            TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_WildlifeOcclusion);
+            if (Walker->GetWorld()->LineTraceTestByChannel(Projection.Eye, P, ECC_Visibility,
                 FCollisionQueryParams(SCENE_QUERY_STAT(WildLabel), true, Walker.Get()))) continue;
+        }
+        TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_WildlifeLabel);
         const bool bThreat = Beast->Target() == Walker.Get();
         const bool bWarn = Beast->Phase() == EGHWildPhase::Windup;
         const FLinearColor Color = bWarn ? Alert : Beast == Selected ? Cyan : Gold;
@@ -77,12 +88,18 @@ void SGHPlanetView::DrawWildlife(const FGHCameraProjection& Projection, const FG
                 FSlateLayoutTransform(Center + FVector2f(X,Y))), FCoreStyle::Get().GetBrush("WhiteBrush"),
                 ESlateDrawEffect::None, Tint);
         };
+        FString ActionHint;
+        const auto KeyHint = [this,&ActionHint](const FText& Text)
+        {
+            ActionHint = Preferences->Hint(Text,true).ToString();
+            return *ActionHint;
+        };
         const TCHAR* Label = !Beast->Health() ? TEXT("已击杀") :
-            bWarn ? (bThreat ? TEXT("即将扑咬！Ctrl 翻滚") : TEXT("准备扑咬")) :
+            bWarn ? (bThreat ? KeyHint(INVTEXT("即将扑咬！Ctrl 翻滚")) : TEXT("准备扑咬")) :
             Beast->Phase() == EGHWildPhase::Return ? TEXT("返回领地") :
             Beast == Locked ? TEXT("已锁定") :
             Beast == Selected && bRanged ? TEXT("射击目标") :
-            Beast == Selected ? (GH::Planet::CanMelee(Walker->HeldItem()) ? TEXT("左键攻击") : TEXT("X 收起工具")) :
+            Beast == Selected ? KeyHint(GH::Planet::CanMelee(Walker->HeldItem()) ? INVTEXT("左键攻击") : INVTEXT("X 收起工具")) :
             bThreat ? TEXT("追击中") : TEXT("");
         const auto* Species = Beast->Definition();
         const FString Info = FString::Printf(TEXT("%s %s   %d/%d"), Species ? *Species->Label : TEXT("野怪"),

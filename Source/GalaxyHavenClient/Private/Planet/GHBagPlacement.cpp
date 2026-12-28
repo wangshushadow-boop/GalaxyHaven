@@ -78,16 +78,6 @@ void SGHPlanetView::ClearSelection()
     bDrillHeld = false;
 }
 
-FReply SGHPlanetView::CloseForTool(bool bLook)
-{
-    if (Modes.BagOpen())
-    {
-        ResetEntryDrag();
-        Modes.ClosePanel();
-    }
-    return MouseLook(bLook);
-}
-
 GH::Pack::EEntry SGHPlanetView::HeldEntry() const
 {
     using GH::Pack::EEntry;

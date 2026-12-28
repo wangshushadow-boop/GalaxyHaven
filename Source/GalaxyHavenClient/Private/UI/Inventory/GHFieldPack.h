@@ -32,7 +32,7 @@ namespace GH::Pack
 
     EPage Category(EEntry Item);
 
-    inline bool Dragged(FVector2D Start, FVector2D Point) { return (Point - Start).SizeSquared() > 64; }
+    bool Dragged(FVector2D Start, FVector2D Point);
 
     // 拖拽只有一个来源。拆堆松手后仍在搬运，但不再占用地表的鼠标捕获。
     struct FBagDrag

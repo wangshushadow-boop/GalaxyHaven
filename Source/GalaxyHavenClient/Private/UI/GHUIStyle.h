@@ -1,9 +1,12 @@
 #pragma once
 
 #include "Brushes/SlateRoundedBoxBrush.h"
+#include "Input/Reply.h"
+#include "Misc/Attribute.h"
 #include "Styling/SlateTypes.h"
 #include "Styling/CoreStyle.h"
 
+class SButton;
 class STextBlock;
 class SWidget;
 
@@ -19,6 +22,9 @@ namespace GH::UIStyle
 
     TSharedRef<SWidget> Divider(FLinearColor Tint = Cyan.CopyWithNewOpacity(.55f));
     TSharedRef<STextBlock> MakeCaption(const FText& Text, int32 Size = 12, FLinearColor Tint = Light, bool bBold = true);
+
+    TSharedRef<SButton> ActionButton(FName Tag, TAttribute<FText> Text, TFunction<FReply()> Click,
+        TOptional<FLinearColor> Accent = {}, FMargin Padding = FMargin(13,7));
 
     inline const FSlateBrush* Frame()
     {

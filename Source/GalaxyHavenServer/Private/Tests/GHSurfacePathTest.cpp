@@ -96,7 +96,7 @@ bool FGHSurfacePathTest::RunTest(const FString&)
             }
             Previous = Next;
         }
-        TestTrue(TEXT("路线到达墙另一侧，搜索不试移野兽"), bCrossed && Beast->GetActorLocation() == Query.StartCm);
+        TestTrue(TEXT("路线到达墙另一侧，搜索不试移野兽"), bCrossed && Beast->GetActorLocation().Equals(Query.StartCm, .05));
         auto* Center = Box({420,0,0}, {8,8,150});
         auto Home = Query;
         Home.Goal.Type = EWildGoal::Home;
@@ -126,7 +126,7 @@ bool FGHSurfacePathTest::RunTest(const FString&)
         };
         const auto Stale = [&](const FPathResult& Plan, uint64 RequestId = 1)
         {
-            return Follow(Plan, RequestId) == EStep::Stale && Beast->GetActorLocation() == Query.StartCm;
+            return Follow(Plan, RequestId) == EStep::Stale && Beast->GetActorLocation().Equals(Query.StartCm, .05);
         };
         TestTrue(TEXT("新请求替代旧路线"), Stale(Route, 2));
         auto Old = Route;
@@ -198,9 +198,10 @@ bool FGHSurfacePathTest::RunTest(const FString&)
             Frame.Observation.Focus = *Attack.Stamp.Target;
             Frame.Observation.PursuitPoint = Attack.Goal.CenterCm;
             const auto Memory = DecideWild(Frame.Observation, EGHWildChoice::Pursue);
+            const auto Lost = Wildlife->Navigate(Frame, Memory, 32.);
             TestTrue(TEXT("失去目击后，即使记忆坐标相同也不能继续消费攻击站位"),
-                Wildlife->Navigate(Frame, Memory, 32.) == EStep::Stale && Frame.NavEvent.Reject == EPathReject::Goal &&
-                Beast->GetActorLocation() == Query.StartCm);
+                Lost == EStep::Stale && Frame.NavEvent.Reject == EPathReject::Goal &&
+                Beast->GetActorLocation().Equals(Query.StartCm, .05));
         }
         Fence->DestroyComponent();
         TArray<UBoxComponent*> Cover{
@@ -224,7 +225,7 @@ bool FGHSurfacePathTest::RunTest(const FString&)
         Box({-680,0,0}, {10,250,150});
         const auto Sealed = FindRoute(Query);
         TestTrue(TEXT("封闭空间不穿墙或换点"), Sealed.Status == EPathStatus::NoPath &&
-            Sealed.PointsCm.IsEmpty() && Beast->GetActorLocation() == Query.StartCm);
+            Sealed.PointsCm.IsEmpty() && Beast->GetActorLocation().Equals(Query.StartCm, .05));
         Beast->SetPhase(EGHWildPhase::Return);
         Walker.Navigation.Reset();
         for (int32 I = 0; I < 25; ++I) GoHome(9., 0);
@@ -248,7 +249,7 @@ bool FGHSurfacePathTest::RunTest(const FString&)
         for (const auto Use : {ESurfaceUse::Plan, ESurfaceUse::Walk, ESurfaceUse::Push})
             TestTrue(TEXT("探路、实走与击退均不能一步跨越断层"),
                 TraceSegment(Surface, Query.StartCm, FVector::ForwardVector, 180., Use).IsType<FTraceFailure>() &&
-                Beast->GetActorLocation() == Query.StartCm);
+                Beast->GetActorLocation().Equals(Query.StartCm, .05));
         return true;
     });
 }

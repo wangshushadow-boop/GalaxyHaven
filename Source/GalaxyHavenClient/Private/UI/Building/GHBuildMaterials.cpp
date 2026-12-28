@@ -1,9 +1,11 @@
 #include "UI/Building/SGHBlueprintPanel.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "UI/Building/GHBuildIcons.h"
 #include "UI/Building/GHBuildText.h"
 #include "UI/Building/SBuildSurface.h"
 #include "UI/Building/SGHBuildTile.h"
-#include "Framework/Application/SlateApplication.h"
+#include "UI/GHUIFocus.h"
+#include "UI/GHUILayout.h"
 #include "UI/GHUIStyle.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -11,8 +13,6 @@
 #include "UI/Inventory/GHItemControls.h"
 #include "Widgets/Input/SButton.h"
 #include "UI/Inventory/SGHHotbar.h"
-#include "Widgets/Input/SSlider.h"
-#include "Widgets/Input/SSpinBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
@@ -60,7 +60,8 @@ namespace GH::Building
 
         FReply OnPreviewKeyDown(const FGeometry&, const FKeyEvent& Key) override
         {
-            return Dropping && Key.GetKey() == EKeys::Escape ? Finish(false) : FReply::Unhandled();
+            if (!Dropping || Key.GetKey() != EKeys::Escape) return FReply::Unhandled();
+            return Key.IsRepeat() ? FReply::Handled() : Finish(false);
         }
 
         FReply OnMouseMove(const FGeometry&, const FPointerEvent& Mouse) override
@@ -89,11 +90,11 @@ namespace GH::Building
         {
             if (!HasMouseCapture() || Mouse.GetEffectingButton() != EKeys::LeftMouseButton)
                 return FReply::Unhandled();
-            auto Reply = FReply::Handled().ReleaseMouseCapture().SetUserFocus(Panel->View->AsShared());
+            auto Reply = GH::UI::FocusPanel(Panel->View->AsShared());
             const FVector2D Point = Mouse.GetScreenSpacePosition();
             if (!Dragging || !Current() || !Pack::Dragged(Start,Point) ||
                 Panel->OverPanel(Point) ||
-                (Panel->Hotbar && Panel->Hotbar->GetCachedGeometry().IsUnderLocation(Point))) return Reply;
+                UI::VisibleAt(Panel->Hotbar,Point,Panel->View)) return Reply;
 
             for (const auto& Def : Module::Catalog())
             {
@@ -138,14 +139,15 @@ namespace GH::Building
             bSubmitted = false;
             if (Dropping)
             {
-                if (HasKeyboardFocus() || HasFocusedDescendants())
-                    FSlateApplication::Get().SetKeyboardFocus(Panel->View->AsShared());
-                Finish(false);
+                const bool bRestoreFocus = HasAnyUserFocusOrFocusedDescendants();
+                const auto Reply = Finish(false);
+                if (bRestoreFocus) GH::UI::ApplyReply(Panel->Player.Get(), AsShared(), Reply);
                 Panel->Report(BuildText::Label(TEXT("库存已更新，请重新选择"),TEXT("Inventory changed. Select again.")));
             }
             Dragging = 0;
             DragIcon->SetVisibility(EVisibility::Collapsed);
             Revision = Next;
+            TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_StockGrid);
             Grid->ClearChildren();
             int32 Position = 0;
             for (uint8 Code = 1; Snapshot && Code <= Stock::MaterialCount; ++Code)
@@ -235,15 +237,11 @@ namespace GH::Building
                 if (Snapshot.StockCount(Dropping,Def.Shape) <= 0) continue;
                 Lengths->AddSlot().Padding(1,0)
                 [
-                    SNew(SButton).Tag(FName(*FString::Printf(TEXT("DropLength%d"),Def.Size.Z)))
-                    .ButtonStyle(Button()).IsFocusable(false).HAlign(HAlign_Center).Text(Def.Label)
-                    .ButtonColorAndOpacity(Shape == Def.Shape ? Cyan : UIStyle::Panel)
-                    .ForegroundColor(Shape == Def.Shape ? Ink : Light).ContentPadding(FMargin(2,5))
-                    .OnClicked(this,&SMaterialInventory::SelectLength,Def.Shape)
+                    ActionButton(FName(*FString::Printf(TEXT("DropLength%d"),Def.Size.Z)),Def.Label,
+                        [this,Length=Def.Shape]{ return SelectLength(Length); },
+                        Shape == Def.Shape ? TOptional<FLinearColor>(Cyan) : TOptional<FLinearColor>(),FMargin(2,5))
                 ];
             }
-            // 只有一件时锁定数量。Slate 滑条的绘制区间仍需有长度。
-            const int32 SliderMax = FMath::Max(2,Count);
             Prompt->SetContent(SNew(SVerticalBox)
                 + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
                 [
@@ -251,48 +249,21 @@ namespace GH::Building
                     .Text(FText::Format(BuildText::Label(TEXT("丢下{0}"),TEXT("Drop {0}")),BuildText::Material(Dropping)))
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0,10)[Lengths]
-                + SVerticalBox::Slot().AutoHeight().HAlign(HAlign_Center)
-                [
-                    SNew(SHorizontalBox)
-                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-                    [SNew(STextBlock).ColorAndOpacity(Light).Text(BuildText::Label(TEXT("数量"),TEXT("Quantity")))]
-                    + SHorizontalBox::Slot().AutoWidth().Padding(9,0)
-                    [
-                        SNew(SSpinBox<int32>).Tag("StockDropCount").IsEnabled(Count > 1)
-                        .MinValue(1).MaxValue(Count).MaxSliderValue(SliderMax).Delta(1)
-                        .MinDesiredWidth(90).Justification(ETextJustify::Center).BroadcastValueChangesPerKey(true)
-                        .Value_Lambda([this]{ return Amount; })
-                        .OnValueChanged_Lambda([this,Count](int32 N){ Amount = FMath::Clamp(N,1,Count); })
-                    ]
-                    + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-                    [SNew(STextBlock).ColorAndOpacity(Gold).Text(FText::Format(INVTEXT("/ {0}"),Count))]
-                ]
-                + SVerticalBox::Slot().AutoHeight().Padding(0,8)
-                [
-                    SNew(SSlider).IsFocusable(false).IsEnabled(Count > 1)
-                    .MinValue(1).MaxValue(float(SliderMax)).StepSize(1)
-                    .Value_Lambda([this]{ return float(Amount); })
-                    .OnValueChanged_Lambda([this,Count](float Value){ Amount = FMath::Clamp(FMath::RoundToInt(Value),1,Count); })
-                ]
                 + SVerticalBox::Slot().AutoHeight()
                 [
-                    Pack::QuantityButtons(Count,TAttribute<int32>::CreateLambda([this]{ return Amount; }),
-                        [this,Count](int64 Value) {
-                            Amount = FGHBagSlot(Pack::EEntry::Stock,Count).SelectQuantity(Value);
-                            return FReply::Handled();
-                        })
+                    Pack::QuantityPicker(FGHBagSlot(Pack::EEntry::Stock, Count),
+                        TAttribute<int32>::CreateLambda([this]{ return Amount; }),
+                        [this](int32 Value){ Amount = Value; }, "StockDropCount")
                 ]
                 + SVerticalBox::Slot().AutoHeight().Padding(0,14,0,0)
                 [
                     SNew(SHorizontalBox)
                     + SHorizontalBox::Slot().Padding(1,0)
-                    [SNew(SButton).Tag("StockDropCancel").ButtonStyle(Button()).HAlign(HAlign_Center)
-                        .ButtonColorAndOpacity(UIStyle::Panel).ForegroundColor(Light).ContentPadding(FMargin(5,6))
-                        .Text(BuildText::Label(TEXT("取消"),TEXT("Cancel"))).OnClicked(this,&SMaterialInventory::Finish,false)]
+                    [ActionButton("StockDropCancel",BuildText::Label(TEXT("取消"),TEXT("Cancel")),
+                        [this]{ return Finish(false); },{},FMargin(5,6))]
                     + SHorizontalBox::Slot().Padding(1,0)
-                    [SNew(SButton).Tag("StockDropConfirm").ButtonStyle(Button()).HAlign(HAlign_Center)
-                        .ButtonColorAndOpacity(Cyan).ForegroundColor(Ink).ContentPadding(FMargin(5,6))
-                        .Text(BuildText::Label(TEXT("确认丢下"),TEXT("Drop"))).OnClicked(this,&SMaterialInventory::Finish,true)]
+                    [ActionButton("StockDropConfirm",BuildText::Label(TEXT("确认丢下"),TEXT("Drop")),
+                        [this]{ return Finish(true); },Cyan,FMargin(5,6))]
                 ]);
             return FReply::Handled().SetUserFocus(AsShared());
         }
@@ -312,7 +283,7 @@ namespace GH::Building
             Prompt->SetVisibility(EVisibility::Collapsed);
             Prompt->SetContent(SNullWidget::NullWidget);
             List->SetVisibility(EVisibility::Visible);
-            return FReply::Handled().SetUserFocus(Panel->View->AsShared());
+            return GH::UI::FocusPanel(Panel->View->AsShared());
         }
     };
 

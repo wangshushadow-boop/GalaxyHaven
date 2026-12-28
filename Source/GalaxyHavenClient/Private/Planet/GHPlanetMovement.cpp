@@ -22,7 +22,6 @@ bool SGHPlanetView::HandleMovementKey(const FKeyEvent& Event)
     const auto Key = Event.GetKey();
     if (Key == EKeys::LeftShift || Key == EKeys::RightShift)
     {
-        if (IsBuildLocked()) return true;
         HeldKeys.Add(Key);
         if (!Event.IsRepeat() && Preferences->On(Setting::SprintToggle)) bSprintLocked=!bSprintLocked;
         Walker->SetSprinting(bSprintLocked || !Preferences->On(Setting::SprintToggle) || bRunLocked);
@@ -60,11 +59,7 @@ bool SGHPlanetView::HandleMovementKey(const FKeyEvent& Event)
     if (Key == EKeys::W || Key == EKeys::A || Key == EKeys::S || Key == EKeys::D ||
         Key == EKeys::Up || Key == EKeys::Down || Key == EKeys::Left || Key == EKeys::Right)
     {
-        if (!Camera.Controls.IsBuildDrag() && Camera.Building())
-        {
-            Camera.ResetBuild();
-            if (!IsBuildLocked()) UnlockPlacement();
-        }
+        if (!Event.IsRepeat() && UsingBuildView() && !HoldingStroke()) BuildFocus.PinCamera();
         if (!Event.IsRepeat() && (Key==EKeys::W || Key==EKeys::S))
         {
             const auto Now=FPlatformTime::Seconds();

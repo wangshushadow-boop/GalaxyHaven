@@ -3,6 +3,7 @@
 #include "Building/GHBuildBaseline.h"
 #include "Building/GHBuildingGrid.h"
 #include "Building/GHModuleGround.h"
+#include "Building/GHRigidPlacement.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHStockSolid.h"
 #include "GameToolsSpace.h"
@@ -11,74 +12,54 @@
 
 namespace GH::Building::Module
 {
-    void AlignHeading(const FPiece& Anchor, FPiece& Part)
+    EPlacement AlignFace(const FPiece& Host, FVector Point, FVector Normal,
+        std::span<const gametools::building::PoseMember> Held, FIntPoint FaceOffset,
+        bool bFreeAlign, FVector& Offset, FVector& Contact)
     {
-        if (!Part.Twist.IsIdentity() || Anchor.Twist.IsIdentity()) return;
-        // 吸附只借用绕竖直轴的旋转，不把邻件的倾角叠加到玩家选择的姿态上。
-        const FQuat Relative = Orientation(Anchor)*Orientation(Anchor.Rotation).Inverse();
-        if (!Relative.GetAxisZ().Equals(FVector::UpVector,1.e-6)) return;
-        const FQuat Base = Orientation(Part.Rotation);
-        Part.Twist = (Base.Inverse()*Relative*Base).GetNormalized();
+        if (Point.ContainsNaN() || !Normal.IsNormalized() || Held.empty()) return EPlacement::Invalid;
+        const auto Frame = Host.Pose();
+        const int32 Side = Solid::FaceOf(Frame.InverseTransformVectorNoScale(Normal));
+        const auto Hit = Frame.InverseTransformPosition(Point);
+        FVector Seat;
+        if (!Solid::SnapFace(Host,Side,Hit,Seat)) return EPlacement::NeedSupport;
+        const bool bOffset = FaceOffset != FIntPoint::ZeroValue;
+        if (bOffset)
+        {
+            const FQuat Grid = Orientation(Host.Rotation);
+            const int32 Axis = FMath::Abs(Solid::PrimarySide(Grid.RotateVector(Solid::FaceNormal(Side))))-1;
+            Seat += Grid.UnrotateVector(FaceDelta(Axis,FaceOffset));
+        }
+
+        // 宿主的有效实体、格距和磁吸范围由游戏提供，单件与组合共享一次求解。
+        const auto Shift = gametools::building::align_face(Held,
+            {ReadPose(FVector(Host.LocalCm)+Host.SubCm,Orientation(Host)),Axes(Host.Extent()),Side,Axes(Hit),Axes(Seat)},
+            {PitchCm,HalfWidth*1.25,ContactToleranceCm,UE_DOUBLE_SMALL_NUMBER,bFreeAlign || bOffset,Solid::Epsilon});
+        if (!Shift) return EPlacement::NeedSupport;
+        Offset = FromAxes(*Shift);
+        Contact = Frame.TransformPosition(Seat);
+        return EPlacement::Ready;
     }
 
-    EPlacement AlignFace(const FPiece& Host, FVector Point, FVector Normal, int32 Turns, FPiece& Part,
-        FIntPoint FaceOffset, FQuat Twist, bool bFreeAlign, bool bManualRotation, FVector* Contact, FSnapGuide* Guide)
+    EPlacement Fit(const FPiece& Host, FVector Point, FVector Normal, int32 Turns, FPiece& Part,
+        FIntPoint FaceOffset, FQuat Twist, bool bFreeAlign, bool bManualRotation, FVector* Contact)
     {
         if (!Host.Fixed() || Host.Kind != EPart::Module || !ValidSpec(Part.Spec) || Turns < 0 || Turns >= 24 ||
-            Point.ContainsNaN() || !Normal.IsNormalized() || !Twist.IsNormalized()) return EPlacement::Invalid;
-        const auto HostPose = Host.Pose();
-        const int32 Source = Solid::FaceOf(HostPose.InverseTransformVectorNoScale(Normal));
-        if (!Source) return EPlacement::NeedSupport;
-        // 射线来自物理引擎，用真实安装面的法线消除碰撞近似误差。
-        Normal = HostPose.TransformVectorNoScale(Solid::FaceNormal(Source));
-        FVector Seat;
-        if (!SnapPoint(Host,Point,Normal,Seat,Guide)) return EPlacement::NeedSupport;
+            !Twist.IsNormalized()) return EPlacement::Invalid;
+        Twist = FaceTwist(Host,Turns,Twist.GetNormalized(),bFreeAlign,bManualRotation);
+        const gametools::building::PoseMember Local{
+            ReadPose(FVector::ZeroVector,PlacementRotation(Turns,Twist)),
+            Axes(Part.StockBounds().GetExtent()),Part.Spec.StartCm};
+        FVector Offset, Seat;
+        const auto Result = AlignFace(Host,Point,Normal,{&Local,1},FaceOffset,bFreeAlign,Offset,Seat);
+        if (Result != EPlacement::Ready) return Result;
+        if (!SetCenter(Part,Offset)) return EPlacement::Limit;
+        if (Contact) *Contact = Seat;
         Part.Kind = EPart::Module;
         Part.FloorId = Host.FloorId;
         Part.Floor = Host.Floor;
         Part.Rotation = EncodeRotation(Turns);
-        Part.Twist = Twist.GetNormalized();
-        const FQuat Base = Part.Floor.GetRotation();
-        const auto N = Base.UnrotateVector(Normal);
-        Part.GuideAxis = FMath::Abs(Solid::PrimarySide(N))-1;
-        // 端对端复制目标的完整局部姿态，正反两端由下方的接点选择向外延伸。
-        const bool bEnd = FMath::Abs(Source) == 3;
-        if (bEnd && !bFreeAlign && !bManualRotation && !Turns && Twist.IsIdentity())
-            Part.Twist = Orientation(Host).GetNormalized();
-        else if (!bFreeAlign && !bManualRotation) AlignHeading(Host,Part);
-        const auto Facing = Base*Orientation(Part);
-        const FVector LocalNormal = Facing.UnrotateVector(-Normal);
-        // 横放在端面上时，让新方材的侧面贴住端面。直线延伸仍用两端的面心。
-        const int32 Side = FMath::Abs(LocalNormal.Z) < 1.e-6 ?
-            Solid::PrimarySide(LocalNormal) : (LocalNormal.Z > 0. ? 3 : -3);
-        Solid::FGrid Points;
-        Solid::Anchors(Part.Spec,Side,Points);
-        if (Points.IsEmpty()) return EPlacement::NeedSupport;
-        // 只有目标格随鼠标移动。手持件侧面固定用第一格，端面只有一个面心。
-        const FVector Pin = Points[0];
-
-        // 整格和精细移动都沿目标自身的两条切轴，吸附后再叠加厘米偏移。
-        const FQuat Grid = Orientation(Host)*Orientation(Host.Rotation).Inverse();
-        const FVector GridNormal = Grid.UnrotateVector(N);
-        const int32 Axis = FMath::Abs(Solid::PrimarySide(GridNormal))-1;
-        FVector U = FVector::ZeroVector;
-        U[Axis == 0 ? 1 : 0] = 1.;
-        U = FVector::VectorPlaneProject(U,GridNormal).GetSafeNormal();
-        FVector V = GridNormal.Cross(U);
-        if (V[Axis == 2 ? 1 : 2] < 0.) V *= -1.;
-        const FVector Delta = Grid.RotateVector(double(FaceOffset.X)*U+double(FaceOffset.Y)*V);
-        const FVector Anchor = Seat + Base.RotateVector(Delta);
-        if (Contact) *Contact = Anchor;
-        if (Guide) Guide->Selected = Anchor;
-        return SetCenter(Part,Part.Floor.InverseTransformPosition(Anchor-Facing.RotateVector(Pin)))
-            ? EPlacement::Ready : EPlacement::Limit;
-    }
-
-    EPlacement Fit(const FPiece& Host, FVector Point, FVector Normal, int32 Turns, FPiece& Part,
-        FIntPoint FaceOffset, FQuat Twist, bool bFreeAlign, bool bManualRotation, FVector* Contact, FSnapGuide* Guide)
-    {
-        const auto Result = AlignFace(Host,Point,Normal,Turns,Part,FaceOffset,Twist,bFreeAlign,bManualRotation,Contact,Guide);
-        if (Result != EPlacement::Ready) return Result;
+        Part.Twist = Twist;
+        Part.GuideAxis = FMath::Abs(Solid::PrimarySide(Host.Floor.InverseTransformVectorNoScale(Normal)))-1;
         if (Validation::IsDuplicate(Host,Part)) return EPlacement::Occupied;
         Part.HostId = Host.Id;
         if (Supports(Host,Part)) return EPlacement::Ready;
@@ -181,9 +162,12 @@ namespace GH::Building::Module
     }
 
     EPlacement Preview(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts, const FHitResult& Hit,
-        FGHPartSpec Spec, int32 Turns, FPiece& Part, FGHBuildRequest& Request, FText* Hint,
-        FQuat Twist, bool bFreeAlign, const FBuildingGrid* Grid, FSnapGuide* Guide)
+        FGHPartSpec Spec, FPiece& Part, FGHBuildRequest& Request, FText* Hint,
+        const FBuildingGrid* Grid, TOptional<FVector>& Snap)
     {
+        const int32 Turns = Request.Turns;
+        const auto Twist = Request.Twist;
+        const bool bFreeAlign = Request.bFreeAlign;
         const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
         const int32 Last = Parts.IsEmpty() ? 0 : Parts.Last().Id;
         if (Last >= MAX_int32) return EPlacement::Limit;
@@ -202,7 +186,8 @@ namespace GH::Building::Module
             Request.TargetId = Host.Id;
             // 射线选定对齐基准，错位后的实际支撑可以来自任意相邻方材。
             Result = Fit(Host,Hit.ImpactPoint,Hit.ImpactNormal,Turns,Part,Request.FaceOffset,Twist,
-                bFreeAlign,Request.bManualRotation,&Contact,Guide);
+                bFreeAlign,Request.bManualRotation,&Contact);
+            if (Part.FloorId) Snap = Contact;
             if (Result == EPlacement::NeedSupport && Part.FloorId > 0)
                 Result = EPlacement::Ready; // 已定位的件由下方 AutoLink 和整批承重检查确定支撑。
         }
@@ -211,7 +196,7 @@ namespace GH::Building::Module
             Result = Ground(Hit,Turns,Part,Twist);
             if (Result == EPlacement::Ready)
             {
-                if (!bFreeAlign) AlignGround(Parts,Part,&Hit,Grid);
+                if (!bFreeAlign) AlignGround(Parts,Part,&Hit,Grid,!Request.bManualRotation && !Turns);
                 OffsetOnSurface(Part,Request.FaceOffset);
                 Contact = Part.Floor.GetLocation();
             }

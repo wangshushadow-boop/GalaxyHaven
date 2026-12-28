@@ -4,68 +4,51 @@
 
 namespace GH::Building::Module
 {
-    void Solid::Anchors(const FGHPartSpec& Spec, int32 Side, FGrid& Result)
+    std::optional<gametools::building::AnchorRow> Solid::Anchors(const FGHPartSpec& Spec, int32 Side)
     {
-        Result.Reset();
-        const double Half = SpanCm(Spec)*.5;
-        if (FMath::Abs(Side) == 3)
-        {
-            Result.Add(FVector(0.,0.,Side > 0 ? Half : -Half));
-            return;
-        }
-        if (!Side) return;
-        const FVector P = FaceNormal(Side)*HalfWidth;
-        // 侧面取原料每格的中心。截短只移除被切掉的格点，保留段不重新排格。
-        const double Origin = Spec.StartCm+Half;
-        const double First = FMath::FloorToInt(Spec.StartCm/PitchCm)*PitchCm+HalfWidth;
-        const double End = EndCm(Spec);
-        for (double Center = First; Center < End-UE_DOUBLE_SMALL_NUMBER; Center += PitchCm)
-            if (Center > Spec.StartCm+UE_DOUBLE_SMALL_NUMBER)
-                Result.Add(FVector(P.X,P.Y,Center-Origin));
-        // 短料没有留下格心时，使用剩余侧面的中心。
-        if (Result.IsEmpty()) Result.Add(P);
+        return gametools::building::face_anchors({HalfWidth,HalfWidth,SpanCm(Spec)*.5},
+            Spec.StartCm,Side,PitchCm,UE_DOUBLE_SMALL_NUMBER);
     }
 
-    bool SnapPoint(const FPiece& Host, FVector WorldPoint, FVector WorldNormal, FVector& OutWorld, FSnapGuide* Guide)
+    FVector2D SideGrid(const FGHPartSpec& Spec)
     {
-        if (Guide) Guide->Points.Reset();
-        if (!Host.Fixed() || Host.Kind != EPart::Module || !ValidSpec(Host.Spec) ||
-            WorldPoint.ContainsNaN() || !WorldNormal.IsNormalized()) return false;
-        const auto Transform = Host.Pose();
-        const auto Hit = Transform.InverseTransformPosition(WorldPoint);
-        const int32 Face = Solid::FaceOf(Transform.InverseTransformVectorNoScale(WorldNormal));
-        Solid::FGrid Points;
-        Solid::Anchors(Host.Spec,Face,Points);
-        if (Guide) Guide->Points.Reserve(Points.Num());
-        double Best = DBL_MAX;
-        const FVector* Nearest = nullptr;
-        for (const FVector& P : Points)
-        {
-            if (!Host.ContainsLocal(P)) continue;
-            if (Guide) Guide->Points.Add(Transform.TransformPosition(P));
-            // 端头优先级已在选面时处理，侧面只按实际距离选择最近的格点。
-            const double Score = FVector::DistSquared(Hit,P);
-            if (Score >= Best) continue;
-            Best = Score;
-            Nearest = &P;
-        }
+        const auto Row = Solid::Anchors(Spec,1);
+        return Row ? FVector2D(Row->first[2],Row->at(Row->count-1)[2]) : FVector2D::ZeroVector;
+    }
+
+    bool Solid::SnapFace(const FPiece& Host, int32 Face, FVector Hit, FVector& Seat)
+    {
+        if (!Face || !Host.Fixed() || Host.Kind != EPart::Module || !ValidSpec(Host.Spec)) return false;
+        const auto Grid = Anchors(Host.Spec,Face);
+        if (!Grid) return false;
+        const auto Nearest = Grid->nearest_if(Hit.Z,[&Host](const auto& P){ return Host.ContainsLocal(FromAxes(P)); });
         if (!Nearest) return false;
-        OutWorld = Transform.TransformPosition(*Nearest);
-        if (Guide) Guide->Selected = OutWorld;
+        Seat = FromAxes(*Nearest);
+        return true;
+    }
+
+    bool SnapPoint(const FPiece& Host, FVector WorldPoint, FVector WorldNormal, FVector& OutWorld)
+    {
+        if (WorldPoint.ContainsNaN() || !WorldNormal.IsNormalized()) return false;
+        const auto Transform = Host.Pose();
+        const int32 Face = Solid::FaceOf(Transform.InverseTransformVectorNoScale(WorldNormal));
+        FVector Seat;
+        if (!Solid::SnapFace(Host,Face,Transform.InverseTransformPosition(WorldPoint),Seat)) return false;
+        OutWorld = Transform.TransformPosition(Seat);
         return true;
     }
 
     static bool ContactPoint(const FGHPartSpec& A, const FGHPartSpec& B,
         const Solid::FFace& X, int32 SideX, const Solid::FFace& Y, int32 SideY, const FTransform& IntoA)
     {
-        Solid::FGrid Left, Right;
-        Solid::Anchors(A,SideX,Left);
-        Solid::Anchors(B,SideY,Right);
-        for (auto& P : Right) P = IntoA.TransformPosition(P);
-        for (const auto& P : Left)
+        const auto Left = Solid::Anchors(A,SideX), Right = Solid::Anchors(B,SideY);
+        if (!Left || !Right) return false;
+        for (int32 I=0; I<Left->count; ++I)
         {
+            const auto P = FromAxes(Left->at(I));
             if (!X.contains_projection(P,ContactToleranceCm) || !Y.contains_projection(P,ContactToleranceCm)) continue;
-            if (Right.ContainsByPredicate([&](FVector Q){ return P.Equals(Q,ContactToleranceCm); })) return true;
+            const auto Q = FromAxes(Right->nearest(IntoA.InverseTransformPosition(P).Z));
+            if (P.Equals(IntoA.TransformPosition(Q),ContactToleranceCm)) return true;
         }
         return false;
     }

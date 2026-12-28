@@ -48,7 +48,7 @@ void FConstructionTarget::AimPart(EGHBuildAction Action, FVector Eye, FVector Ai
             Request.Pattern = EGHBuildPattern::Span;
             if (!Tool.Draft().Anchor)
             {
-                if (Buildings.Outlines.Reuse(bPassivePreview && !Start,Pawn,Request,INDEX_NONE,false))
+                if (Buildings.Outlines.Reuse(bPassivePreview && !Start,Pawn,Request,false))
                 {
                     BrushHint = Buildings.PreviewHint;
                     return;
@@ -56,17 +56,15 @@ void FConstructionTarget::AimPart(EGHBuildAction Action, FVector Eye, FVector Ai
                 Tool.ClearPreview();
                 Buildings.HidePreview();
                 FGHBuildRequest Point;
-                Module::FSnapGuide Snap;
-                const auto Result = Pawn.Construction().PreviewSpanPoint(Eye,Aim,Point,Tool.Alignment.Free(),
-                    Settings.On(GH::Options::EId::Guides) ? &Snap : nullptr);
+                const auto Result = Pawn.Construction().PreviewSpanPoint(Eye,Aim,Point,Tool.Alignment.Free());
                 const bool bValid = Result == EPlacement::Ready;
                 BrushHint = bValid || Result == EPlacement::Miss ?
                     BuildText::Label(TEXT("单击第一个接点"),TEXT("Pick first connection")) : BuildText::Reason(Result);
                 if (Result == EPlacement::Miss || Result == EPlacement::Pending) return Clear();
                 Focus.Track(Eye, Aim, Point);
                 Buildings.PreviewHint = BrushHint;
-                if (bValid && !Snap.Points.IsEmpty()) Buildings.Outlines.MarkSnap(Snap,Camera);
-                else Buildings.Outlines.MarkPoint(Point.Hit,bValid ? FLinearColor::Green : FLinearColor::Red);
+                if (bValid && Settings.On(GH::Options::EId::Guides)) Buildings.Outlines.MarkSnap(Point.Hit,Camera);
+                else Buildings.Outlines.MarkPoint(Point.Hit,bValid ? FLinearColor::White : FLinearColor::Red);
                 Buildings.Outlines.ReportPreview(!bValid,TEXT("SpanPoint"),Result,{},Point);
                 return Buildings.Outlines.Show(*Camera.Actor(),true);
             }
@@ -98,7 +96,7 @@ void FConstructionTarget::PreviewStock(const FGHBuildRequest& Input, FGHBuildReq
     }
     const bool bPlacing = Intent.Action == EGHBuildAction::Place;
     if (Buildings.Outlines.Reuse(bPassivePreview && !Start && bPlacing,Pawn,Intent,
-        bRotating ? Tool.Alignment.AxisIndex() : INDEX_NONE,Tool.Draft().Stroke.IsSet() || Tool.Draft().Anchor.IsSet(),
+        Tool.Draft().Stroke.IsSet() || Tool.Draft().Anchor.IsSet(),
         Tool.Draft().Frozen ? Tool.Draft().Segment : INDEX_NONE))
     {
         BrushHint = Buildings.PreviewHint;
@@ -165,7 +163,7 @@ int32 FConstructionTarget::DrawStock(const FGHBuildRequest& Intent, const FGHBui
 {
     const bool bPlacing = Intent.Action == EGHBuildAction::Place;
     const bool bSpan = Intent.Pattern == EGHBuildPattern::Span;
-    auto Color = bReady ? FLinearColor::Green : FLinearColor::Red;
+    auto Color = bReady ? FLinearColor::White : FLinearColor::Red;
     if (!bPlacing)
         Color = !bReady ? FLinearColor(1.f,.18f,.08f) : Plan.bRisk ? FLinearColor(1.f,.68f,.12f) : FLinearColor(.15f,1.f,.57f);
     Buildings.Outlines.AddPieces(Plan.Skipped,FLinearColor::Red);
@@ -202,12 +200,12 @@ int32 FConstructionTarget::DrawStock(const FGHBuildRequest& Intent, const FGHBui
     Buildings.Outlines.AddPieces(Plan.Updated,Color);
     Buildings.Outlines.AddRetired(Plan.Retired,Parts,Color);
     const bool bGuides = Settings.On(GH::Options::EId::Guides);
-    const bool bSnap = bGuides && !Plan.Snap.Points.IsEmpty();
+    const bool bSnap = bGuides && Plan.Snap.IsSet();
     if (!Plan.Added.IsEmpty())
     {
         const auto& First = Plan.Added[0];
         GH::Debug::ObservePlacement(*Pawn.GetWorld(),First.HostId,First.Pose().GetLocation());
-        Buildings.Outlines.AddPieces(Plan.Added,Color,Tool.Draft().Frozen && bSpan ? Tool.Draft().Segment : INDEX_NONE);
+        Buildings.Outlines.AddPlacement(Plan.Added,bReady,Tool.Draft().Frozen && bSpan ? Tool.Draft().Segment : INDEX_NONE);
         if (bSpan)
         {
             const auto& Last = Plan.Added.Last();
@@ -223,10 +221,11 @@ int32 FConstructionTarget::DrawStock(const FGHBuildRequest& Intent, const FGHBui
             bGuides && !bSnap,Plan.Added.IsEmpty() ? FLinearColor::Red : Color);
     if (bPlacing && !bSpan && !Shown.IsEmpty() && Shown[0].FloorId)
     {
-        Tool.Alignment.Preview(Shown[0].Twist);
-        if (bRotating) Buildings.Outlines.MarkAxes(Shown[0].Floor,Actual,Plan.Snap,Tool.Alignment.AxisIndex());
+        const auto& Piece = Shown[0];
+        Tool.Alignment.SetStock(Piece.Spec);
+        Tool.Alignment.Preview(Module::Orientation(Piece),Piece.Pose().InverseTransformPosition(Pawn.GetActorLocation()));
     }
-    if (bSnap) Buildings.Outlines.MarkSnap(Plan.Snap,Camera);
+    if (bSnap) Buildings.Outlines.MarkSnap(*Plan.Snap,Camera);
     Buildings.Outlines.Show(*Camera.Actor(),bPlacing);
     return Lost;
 }

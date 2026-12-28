@@ -3,8 +3,12 @@
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
 
+class UTexture2D;
+
 namespace GH::UI
 {
+    UTexture2D* MakeTexture(FIntPoint Size, TConstArrayView<FColor> Pixels);
+
     inline TArray<FVector2f> RingPoints(FVector2f Center, float Radius, int32 Sides)
     {
         TArray<FVector2f> Points;

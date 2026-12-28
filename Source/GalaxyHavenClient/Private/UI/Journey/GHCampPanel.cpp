@@ -1,4 +1,5 @@
 #include "UI/Surface/SGHPlanetView.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Journey/GHCampActions.h"
 #include "Abilities/GHSkillCatalog.h"
 #include "Combat/GHTrainingBeast.h"
@@ -537,6 +538,7 @@ namespace GH::Camp
             const int32 Current = CatalogVersion(Command, Game);
             const int64 CurrentQuote = bSkills || bQuests ? 0 : Journey::QuoteVersion(Command, World);
             if (Current == Version && CurrentQuote == Quote) return;
+            TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_CampList);
             Version = Current;
             Quote = CurrentQuote;
             if (!Version)

@@ -27,7 +27,8 @@ public:
         GH::Building::FConstructionPlan& Out, FGHBuildRequest& Request,
         FVector EndAim = FVector::ZeroVector, FIntPoint FaceOffset = FIntPoint::ZeroValue,
         FQuat Twist = FQuat::Identity, bool bFreeAlign = false,
-        EGHBuildPattern Pattern = EGHBuildPattern::Plane, int32 Layers = 1, FGHStockPayment* Payment = nullptr) const;
+        EGHBuildPattern Pattern = EGHBuildPattern::Plane, int32 Layers = 1, bool bManualRotation = false,
+        FGHStockPayment* Payment = nullptr) const;
     GH::Building::EPlacement Decide(const FGHBuildRequest& Request, int32& PieceId);
 private:
     UFUNCTION(Server, Reliable)

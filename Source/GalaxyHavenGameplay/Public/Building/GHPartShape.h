@@ -27,15 +27,22 @@ namespace GH::Building::Module
     GALAXYHAVENGAMEPLAY_API double StockCm(EGHShape Shape);
     GALAXYHAVENGAMEPLAY_API double EndCm(const FGHPartSpec& Spec);
     GALAXYHAVENGAMEPLAY_API double SpanCm(const FGHPartSpec& Spec);
+    // 侧面首末格心的局部 Z。截短保留原网格，无完整格心时取剩余段中心。
+    GALAXYHAVENGAMEPLAY_API FVector2D SideGrid(const FGHPartSpec& Spec);
     GALAXYHAVENGAMEPLAY_API bool ValidSpec(const FGHPartSpec& Spec);
     GALAXYHAVENGAMEPLAY_API FText MaterialName(uint8 Material);
     GALAXYHAVENGAMEPLAY_API double CapacityKN(const FPartGeometry& Part);
 
-    inline uint8 EncodeRotation(int32 Turns) { return uint8(Turns%4 * 6 + Turns/4); }
-    inline int32 DecodeRotation(uint8 Rotation) { return Rotation%6 * 4 + Rotation/6; }
+    GALAXYHAVENGAMEPLAY_API uint8 EncodeRotation(int32 Turns);
     GALAXYHAVENGAMEPLAY_API FQuat Orientation(uint8 Rotation);
-    inline FQuat PlacementRotation(int32 Turns, const FQuat& Twist) { return Orientation(EncodeRotation(Turns))*Twist; }
+    // 按给定顺序保留每种不同姿态的首个旋转编号，位号与 Orientation 对应。
+    GALAXYHAVENGAMEPLAY_API uint32 DistinctPoses(TConstArrayView<FPiece> Parts, TConstArrayView<uint8> Order);
+    inline FQuat PlacementRotation(int32 Turns, const FQuat& Twist)
+    {
+        return Turns ? Orientation(EncodeRotation(Turns))*Twist : Twist;
+    }
     GALAXYHAVENGAMEPLAY_API FQuat Orientation(const FPieceState& Part);
+    GALAXYHAVENGAMEPLAY_API FQuat MirrorY(FQuat Q);
     inline bool ValidCenter(FVector Center)
     {
         return !Center.ContainsNaN() && Center.GetAbsMax() <= MAX_int32-1024.;
@@ -48,14 +55,8 @@ namespace GH::Building::Module
     GALAXYHAVENGAMEPLAY_API bool Span(FPiece& Part, FVector Start, FVector End,
         FVector StartNormal, FVector EndNormal, FVector SideHint = FVector::ZeroVector);
     GALAXYHAVENGAMEPLAY_API bool Shorten(FPiece& Part, bool bCutStart, double NewLengthCm);
-    // 仅在本地预览时收集本次选面的有效格点，不写入构件或网络请求。
-    struct FSnapGuide
-    {
-        TArray<FVector> Points;
-        FVector Selected = FVector::ZeroVector;
-    };
     GALAXYHAVENGAMEPLAY_API bool SnapPoint(const FPiece& Host, FVector WorldPoint, FVector WorldNormal,
-        FVector& OutWorld, FSnapGuide* Guide = nullptr);
+        FVector& OutWorld);
 
     // 完整方材使用一个长方体。钻损后的碰撞、绘制和体积由剩余实体决定。
     GALAXYHAVENGAMEPLAY_API void Mesh(const FPartGeometry& Part, TArray<FVector>& Vertices, TArray<int32>& Indices);

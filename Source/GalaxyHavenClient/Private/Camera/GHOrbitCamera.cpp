@@ -43,7 +43,6 @@ void FGHCamera::ResetOrbit()
 void FGHCamera::LeaveSurface(AActor& Walker)
 {
     ClearEffects();
-    ResetBuild();
     Mode = EMode::Orbit;
     SetOrbit((Walker.GetActorLocation() - GH::Planet::HomeCenter).Rotation(), OrbitAltitude());
 }

@@ -71,6 +71,7 @@ namespace GH::Building
         {
             return SameTarget(A,B) && A.Action == B.Action && A.FaceOffset == B.FaceOffset &&
                 A.Twist.Equals(B.Twist,1.e-6) && A.bFreeAlign == B.bFreeAlign && A.Turns == B.Turns &&
+                A.bManualRotation == B.bManualRotation &&
                 A.HostId == B.HostId && A.LinkId == B.LinkId && A.SupportDigest == B.SupportDigest &&
                 A.LocalCm == B.LocalCm && A.ExpectedFloor.Equals(B.ExpectedFloor,1.);
         }
@@ -84,7 +85,7 @@ namespace GH::Building
         static bool SamePlacement(const FGHBuildRequest& A, const FGHBuildRequest& B)
         {
             return SameAnchor(A,B) && SameBatch(A,B) && A.Spec == B.Spec && A.Kind == B.Kind &&
-                A.bManualRotation == B.bManualRotation && A.bAutoStock == B.bAutoStock && A.bCutStart == B.bCutStart &&
+                A.bAutoStock == B.bAutoStock && A.bCutStart == B.bCutStart &&
                 A.LengthCm == B.LengthCm && A.SeamsCm == B.SeamsCm && A.SegmentMaterials == B.SegmentMaterials &&
                 A.BlockTool == B.BlockTool;
         }

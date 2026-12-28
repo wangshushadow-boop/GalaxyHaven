@@ -2,7 +2,6 @@
 #include "Algo/BinarySearch.h"
 #include "Building/GHModuleGround.h"
 #include "Building/GHModulePlacement.h"
-#include "Building/GHStockSolid.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Building/GHBuildGeometry.h"
 #include "Building/GHBuildingDebris.h"
@@ -40,8 +39,8 @@ namespace
 {
     using namespace GH::Building;
 
-    // 不改变通用瞄准射线。只有建造会把靠近端头的侧面命中提升为端面中心。
-    bool SnapStockEnd(const FPiece& Host, FHitResult& Hit, double Range, bool bPreferEnd = true)
+    // 仅在原射线错过端头时，复核补射能否接到端面。
+    bool SnapStockEnd(const FPiece& Host, FHitResult& Hit, double Range)
     {
         const auto Pose = Host.Pose();
         const double Z = Pose.InverseTransformPosition(Hit.ImpactPoint).Z;
@@ -52,11 +51,10 @@ namespace
         if (FMath::Abs(Pose.GetUnitAxis(EAxis::Z).Dot(Hit.ImpactNormal)) < 1.-1.e-6)
         {
             // 端头吸附不能覆盖侧面首末格的中心，截短件也沿用自身留下的格点。
-            if (!bPreferEnd || Half <= Module::HalfWidth) return false;
-            Module::Solid::FGrid Cells;
-            Module::Solid::Anchors(Host.Spec,1,Cells);
-            const double Last = Sign > 0. ? Cells.Last().Z : Cells[0].Z;
-            if (Sign*(Z-Last) <= Module::ContactToleranceCm) return false;
+            if (Half <= Module::HalfWidth) return false;
+            const auto Grid = Module::SideGrid(Host.Spec);
+            const double Last = Sign > 0. ? Grid.Y : Grid.X;
+            if (Sign*(Z-Last) <= (Half-Sign*Last)*.5 + Module::ContactToleranceCm) return false;
         }
         const FVector Tip(0.,0.,Sign*Half);
         if (!Host.ContainsLocal(Tip)) return false;
@@ -67,7 +65,7 @@ namespace
 }
 
 GH::Building::EPlacement UGHConstructionComponent::TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit,
-    bool bFreeAlign, bool bPreferEnd) const
+    bool bFreeAlign) const
 {
     using namespace GH::Building;
     const auto& Pawn = Character();
@@ -89,13 +87,8 @@ GH::Building::EPlacement UGHConstructionComponent::TracePlacement(FVector Eye, F
         const auto& Host = Parts[Box->PieceIndex];
         return Host.Kind == EPart::Module && Host.Fixed() && Host.Owns(Box) ? &Host : nullptr;
     };
-    // 直接指向的方材优先，不能被旁边另一根的端点抢走。
-    if (const auto* Host = HostOf(Hit.GetComponent()))
-    {
-        if (SnapStockEnd(*Host,Hit,Range,bPreferEnd) && Ray == EPlacement::Ready && !Area.Contains(Hit.ImpactPoint))
-            return EPlacement::TooFar;
-        return Ray;
-    }
+    // 直接命中哪个面就在哪个面滑动，首末格也不跳到端面。
+    if (HostOf(Hit.GetComponent())) return Ray;
 
     // 略过端头时只查第一处遮挡之前的窄区域。候选必须落在方材截面向外延伸的短柱内。
     const double Length = Hit.bBlockingHit ? Hit.Distance : Area.TraceLengthCm();

@@ -1,6 +1,7 @@
 #include "UI/Surface/SGHPlanetView.h"
-#include "Framework/Application/SlateApplication.h"
-#include "Layout/WidgetPath.h"
+#include "UI/GHUIFocus.h"
+#include "UI/GHUILayout.h"
+#include "GameFramework/PlayerController.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "UI/Building/SGHBlueprintPanel.h"
 #include "UI/Inventory/SGHHotbar.h"
@@ -52,8 +53,8 @@ FReply SGHPlanetView::Dispatch(FKey Physical, const FInputEvent& Event, bool bDo
 
 FReply SGHPlanetView::OnKeyDown(const FGeometry&,const FKeyEvent& Event)
 {
-    // 方向键默认也是 WASD 的别名，锁定时先按物理键处理，保留 WASD 行走。
-    if (!Menu->Active() && Camera.Active() && Camera.OnSurface() && NudgePlacement(Event)) return FReply::Handled();
+    // 文本编辑先于改键映射，避免把文字输入转换为场景操作。
+    if (BlueprintActive() && Blueprints->Typing()) return Blueprints->Key(Event);
     return Dispatch(Event.GetKey(),Event,true);
 }
 
@@ -74,16 +75,9 @@ FReply SGHPlanetView::OnMouseButtonUp(const FGeometry&,const FPointerEvent& Mous
 
 bool SGHPlanetView::IsWorldPoint(FVector2D Position) const
 {
-    // 子控件折叠后仍可能保留上次的几何。只有指针落在范围内时才沿 Slate 父链检查可见性。
-    const auto Over = [this, Position](TSharedPtr<SWidget> Widget)
+    const auto Over = [this, Position](const TSharedPtr<SWidget>& Widget)
     {
-        if (!Widget || !Widget->GetTickSpaceGeometry().IsUnderLocation(Position)) return false;
-        while (Widget && Widget.Get() != this)
-        {
-            if (!Widget->GetVisibility().IsVisible()) return false;
-            Widget = Widget->GetParentWidget();
-        }
-        return Widget.IsValid();
+        return GH::UI::VisibleAt(Widget, Position, this);
     };
     return GetTickSpaceGeometry().IsUnderLocation(Position) &&
         !Over(ConstructionBar.Pin()) && !Over(EditingBar.Pin()) &&
@@ -100,8 +94,9 @@ FReply SGHPlanetView::CapturePress()
 
 FReply SGHPlanetView::SetViewCapture(bool bEnable)
 {
-    auto Reply = FReply::Handled().SetUserFocus(SharedThis(this));
-    if (!bEnable) return Reply.ReleaseMouseCapture().ReleaseMouseLock();
+    // 从快捷栏、目录或背包进入施工都释放光标，只有按住右键时临时接管。
+    if (!bEnable || (UsingBuildView() && !Camera.Controls.IsOrbiting())) return GH::UI::FocusPanel(AsShared());
+    auto Reply = FReply::Handled().SetUserFocus(AsShared());
     // 后台自动化仅在 Slate 内捕获，避免锁定开发者的系统光标。
     if (FApp::IsUnattended()) return Reply.CaptureMouse(SharedThis(this));
     return Reply.UseHighPrecisionMouseMovement(SharedThis(this)).LockMouseToWidget(SharedThis(this));
@@ -115,10 +110,7 @@ void SGHPlanetView::OnMouseCaptureLost(const FCaptureLostEvent&)
 // 自动降落、角色更换和失焦都可能发生在按键回调之外。
 void SGHPlanetView::ApplyViewReply(const FReply& Reply)
 {
-    FWidgetPath Path;
-    auto& Slate = FSlateApplication::Get();
-    if (Slate.GeneratePathToWidgetUnchecked(SharedThis(this), Path))
-        Slate.ProcessReply(Path, Reply, nullptr, nullptr);
+    GH::UI::ApplyReply(Player.Get(), AsShared(), Reply);
 }
 
 void SGHPlanetView::ReleaseViewCapture()
@@ -129,7 +121,6 @@ void SGHPlanetView::ReleaseViewCapture()
 void SGHPlanetView::OnFocusLost(const FFocusEvent& Event)
 {
     InterruptInput(EInputLoss::Focus);
-    ReleaseViewCapture();
     SCompoundWidget::OnFocusLost(Event);
 }
 
@@ -147,6 +138,7 @@ void SGHPlanetView::ResetPointerInput()
 
 FReply SGHPlanetView::MouseLook(bool bEnable, bool bSwitchMode)
 {
+    if (UsingBuildView()) bEnable = false;
     const bool bUnlock = !bEnable && !Modes.PanelOpen() && (IsMouseLook() || Camera.Controls.IsOrbiting());
     if (bUnlock) LastPoint = AimPoint();
     if (bSwitchMode) InterruptInput(EInputLoss::SwitchMode);
@@ -185,19 +177,17 @@ void SGHPlanetView::InterruptInput(EInputLoss Reason)
     if (Reason == EInputLoss::WorldCapture)
     {
         // 正常转镜结束不应抹掉已锁定的预览。
-        if (BuildFocus.Pinned() && !Camera.Controls.IsBuildDrag() && !HoldingStroke() &&
+        if (BuildFocus.Pinned() && !Camera.Controls.IsOrbiting() && !HoldingStroke() &&
             !Camera.Controls.IsPressed() && HasKeyboardFocus()) return;
         if (!HasTerrainTool() || !HasKeyboardFocus()) ClearBrush();
         ResetPointerInput();
         return;
     }
 
-    // 开包仍允许行走。切换模式和失焦都停止移动，切到调试窗口时保留自由机位。
+    // 开包仍允许行走。切换模式和失焦都停止移动。
     if (Reason != EInputLoss::OpenBag)
     {
-        ResetBuildView(Reason == EInputLoss::Focus && UsingBuildView());
-        Construction.Alignment.HoldFree(false);
-        if (Blueprints) Blueprints->HoldFree(false);
+        ResetBuildView();
         LastBuildPoint.Reset();
         if (Walker.IsValid()) Walker->Actions().ClearBuffer();
         ResetEntryDrag();
@@ -206,4 +196,5 @@ void SGHPlanetView::InterruptInput(EInputLoss Reason)
     }
     ResetPointerInput();
     ClearBrush();
+    if (Reason == EInputLoss::Focus) ReleaseViewCapture();
 }

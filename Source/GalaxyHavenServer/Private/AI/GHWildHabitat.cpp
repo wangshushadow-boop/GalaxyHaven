@@ -1,4 +1,5 @@
 #include "AI/GHWildHabitat.h"
+#include "AI/GHSurfaceTraversal.h"
 #include "Journey/GHQuestCatalog.h"
 #include "Planet/GHHomeTerrain.h"
 
@@ -30,6 +31,24 @@ namespace GH::AI
         }
     }
 
+    double FieldSupport(const Planet::FHomeTerrain& Field, FVector FootM)
+    {
+        const FVector Up = FootM.GetSafeNormal();
+        if (!Up.IsNormalized() || FootM.ContainsNaN()) return 0.;
+        FVector X, Y;
+        Up.FindBestAxisVectors(X, Y);
+        double Support = 1.;
+        for (int32 Sample = 0; Sample < 4; ++Sample)
+        {
+            const FVector Side = (Sample < 2 ? X : Y) * (Sample % 2 ? 1. : -1.);
+            const FVector NextUp = (FootM + Side).GetSafeNormal();
+            const FVector NextM = NextUp * (Field.Radius() + Field.SurfaceHeight(NextUp));
+            const FVector Normal = FVector::CrossProduct(Sample < 2 ? Y : X, NextM - FootM).GetSafeNormal();
+            Support = FMath::Min(Support, FMath::Abs(Up.Dot(Normal)));
+        }
+        return Support;
+    }
+
     TArray<FWildSite> BuildHabitats(const Planet::FHomeTerrain& Field,
         TConstArrayView<Planet::FSurfaceSite> Samples, FHabitatStats* Stats)
     {
@@ -55,6 +74,11 @@ namespace GH::AI
             if (Env.River > 0. || Env.Lake > 0.)
             {
                 ++Rejected.Water;
+                continue;
+            }
+            if (FieldSupport(Field, FootM) < .88)
+            {
+                ++Rejected.Steep;
                 continue;
             }
 

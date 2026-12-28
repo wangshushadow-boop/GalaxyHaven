@@ -33,8 +33,7 @@ namespace GH::Pack
         virtual FReply OnMouseButtonUp(const FGeometry&, const FPointerEvent&) override;
         virtual FReply OnMouseMove(const FGeometry&, const FPointerEvent&) override;
         virtual void OnMouseCaptureLost(const FCaptureLostEvent&) override { if (!Drag.Carrying()) ResetDrag(); }
-        virtual FReply OnKeyDown(const FGeometry&,const FKeyEvent&) override;
-        // 地表背包沿用角色视图的按键映射，星图背包自行处理关闭键。
+        // 星图由根布局分派快捷键，地表由角色视图保留移动键和松键映射。
         virtual bool SupportsKeyboardFocus() const override { return !Surface.IsValid(); }
         TSharedRef<SWidget> DragLayer();
         FText HotbarLabel(int32 Slot) const;
@@ -70,7 +69,7 @@ namespace GH::Pack
         TSharedRef<SWidget> BindingMenu();
         TSharedRef<SWidget> ItemInfo(EEntry Item, int32 Index);
         void UpdateHover();
-        void ShowPopup(TSharedRef<SWidget> Content, FVector2D Anchor, bool bInteractive);
+        void ShowPopup(TSharedRef<SWidget> Content, bool bInteractive);
         void HidePopup();
         FReply ClosePopup();
         FReply UseMenuItem();
@@ -99,7 +98,6 @@ namespace GH::Pack
         int32 Hit(FVector2D Point) const;
         int32 BlankAt(FVector2D Point) const;
         FReply Begin(int32 Index, const FPointerEvent& Mouse);
-        FReply Close();
         FReply Move(int32 From, int32 To, int32 Amount, int32 Version, int32 Blank = INDEX_NONE);
         EEntry Held() const;
         int32 HeldSlot() const;

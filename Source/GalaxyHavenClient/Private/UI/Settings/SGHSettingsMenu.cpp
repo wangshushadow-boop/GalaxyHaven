@@ -1,4 +1,6 @@
 #include "UI/Settings/SGHSettingsMenu.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
+#include "UI/GHUIFocus.h"
 #include "UI/GHUIStyle.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Widgets/Input/SButton.h"
@@ -10,20 +12,6 @@
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
-
-namespace GH::Options
-{
-    using namespace GH::UIStyle;
-
-    static TSharedRef<SButton> ActionButton(FName Tag,FText Text,TFunction<FReply()> Click,bool bAccent=false)
-    {
-        return SNew(SButton).Tag(Tag).ButtonStyle(Button()).IsFocusable(false).HAlign(HAlign_Center)
-            .VAlign(VAlign_Center).ContentPadding(FMargin(13,7)).Cursor(EMouseCursor::Hand)
-            .ButtonColorAndOpacity(bAccent ? Cyan : FLinearColor(.035f,.09f,.14f))
-            .ForegroundColor(bAccent ? Ink : Light).TextStyle(Action()).Text(Text)
-            .OnClicked_Lambda([Click=MoveTemp(Click)]{return Click();});
-    }
-}
 
 FText SGHSettingsMenu::Tr(const TCHAR* CN,const TCHAR* EN) const
 {
@@ -50,12 +38,20 @@ void SGHSettingsMenu::Construct(const FArguments& Args,UGHPlayerSettings* InSett
     ];
 }
 
-void SGHSettingsMenu::Open()
+void SGHSettingsMenu::ResetPageInput()
+{
+    // 换页可能先于滑块的松键回调，先保存当前值再替换控件。
+    bSliding=false;
+    Settings->Flush();
+    Listening=Replacing=INDEX_NONE;
+    Notice=FText::GetEmpty();
+}
+
+FReply SGHSettingsMenu::Open()
 {
     using namespace GH::UIStyle;
     using namespace GH::Options;
-    Listening=Replacing=INDEX_NONE;
-    Notice=FText::GetEmpty();
+    ResetPageInput();
     bEditing=false;
     SetVisibility(EVisibility::Visible);
     Body->SetContent(SNew(SBox).WidthOverride(360)
@@ -68,27 +64,28 @@ void SGHSettingsMenu::Open()
                 + SVerticalBox::Slot().AutoHeight().Padding(0,0,0,26)
                 [MakeCaption(Tr(TEXT("联机世界仍在运行"),TEXT("The online world is still running")),11,Muted)]
                 + SVerticalBox::Slot().AutoHeight().Padding(0,4)
-                [ActionButton("Resume",Tr(TEXT("继续游戏"),TEXT("Resume")),[this]{return Close();},true)]
+                [ActionButton("Resume",Tr(TEXT("继续游戏"),TEXT("Resume")),[this]{return Close();},Cyan)]
                 + SVerticalBox::Slot().AutoHeight().Padding(0,4)
-                [ActionButton("Settings",Tr(TEXT("设置"),TEXT("Settings")),[this]{ ShowPage(Page); return FReply::Handled(); })]
+                [ActionButton("Settings",Tr(TEXT("设置"),TEXT("Settings")),[this]{ return ShowPage(Page); })]
             ]
         ]);
+    return GH::UI::FocusPanel(AsShared());
 }
 
 FReply SGHSettingsMenu::Close()
 {
-    Settings->Flush();
+    ResetPageInput();
     SetVisibility(EVisibility::Collapsed);
     return Resume.Execute();
 }
 
-void SGHSettingsMenu::ShowPage(GH::Options::EPage Index)
+FReply SGHSettingsMenu::ShowPage(GH::Options::EPage Index)
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_SettingsPage);
     using namespace GH::UIStyle;
     using namespace GH::Options;
     bEditing=true;
-    Listening=Replacing=INDEX_NONE;
-    Notice=FText::GetEmpty();
+    ResetPageInput();
     Page=Index;
     const FText Names[]={
         Tr(TEXT("游戏设置"),TEXT("Gameplay")),Tr(TEXT("操作设置"),TEXT("Controls")),
@@ -98,7 +95,7 @@ void SGHSettingsMenu::ShowPage(GH::Options::EPage Index)
     for (int32 I=0; I<int32(EPage::Count); ++I)
         Tabs->AddSlot().AutoHeight().Padding(0,3)
         [ActionButton(FName(*FString::Printf(TEXT("SettingsPage%d"),I)),Names[I],
-            [this,I]{ShowPage(EPage(I)); return FReply::Handled();},EPage(I)==Page)];
+            [this,I]{return ShowPage(EPage(I));},EPage(I)==Page ? TOptional<FLinearColor>(Cyan) : TOptional<FLinearColor>())];
 
     const auto Rows=SNew(SScrollBox);
     if (Page==EPage::Keys)
@@ -138,6 +135,7 @@ void SGHSettingsMenu::ShowPage(GH::Options::EPage Index)
                 + SVerticalBox::Slot().AutoHeight()[Footer()]
             ]
         ]);
+    return GH::UI::FocusPanel(AsShared());
 }
 
 TSharedRef<SWidget> SGHSettingsMenu::Option(const GH::Options::FOption& D)
@@ -181,7 +179,7 @@ TSharedRef<SWidget> SGHSettingsMenu::Option(const GH::Options::FOption& D)
                     [this,Id,I]{
                         FSlateApplication::Get().DismissAllMenus();
                         Settings->Set(Id,I);
-                        if (Id==EId::Language) ShowPage(Page);
+                        if (Id==EId::Language) return ShowPage(Page);
                         return FReply::Handled().SetUserFocus(SharedThis(this));
                     })];
             Editor=SNew(SBox).WidthOverride(204)[SNew(SComboButton).Tag(ItemTag)
@@ -219,7 +217,7 @@ TSharedRef<SWidget> SGHSettingsMenu::Option(const GH::Options::FOption& D)
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(12,0,0,0)
             [ActionButton(FName(*FString::Printf(TEXT("Reset%s"),D.Key)),Tr(TEXT("恢复"),TEXT("Reset")),[this,Id]{
                 Settings->Reset(Id);
-                if (Id==EId::Language) ShowPage(Page);
+                if (Id==EId::Language) return ShowPage(Page);
                 return FReply::Handled();})]
         ];
 }
@@ -249,7 +247,7 @@ TSharedRef<SWidget> SGHSettingsMenu::BindingRow(int32 Index)
                         .Text_Lambda([this,Slot]{
                             if (Listening==Slot) return Tr(TEXT("录入中…"),TEXT("Listening…"));
                             const auto& C=Settings->Binding(Slot);
-                            return C.Key.IsValid() ? C.GetInputText(false) : Tr(TEXT("未绑定"),TEXT("Unbound"));
+                            return C.Key.IsValid() ? Settings->ChordLabel(C) : Tr(TEXT("未绑定"),TEXT("Unbound"));
                         })]]]];
     }
     Box->AddSlot().AutoWidth().Padding(8,0,0,0)
@@ -277,7 +275,7 @@ TSharedRef<SWidget> SGHSettingsMenu::Footer()
             + SHorizontalBox::Slot().AutoWidth().Padding(4,0)
             [ActionButton("ReplaceBinding",Tr(TEXT("替换"),TEXT("Replace")),[this]{
                 Settings->Bind(Replacing,Candidate,true);
-                Replacing=INDEX_NONE; Notice=FText::GetEmpty(); return FReply::Handled();},true)]
+                Replacing=INDEX_NONE; Notice=FText::GetEmpty(); return FReply::Handled();},Cyan)]
             + SHorizontalBox::Slot().AutoWidth().Padding(4,0)
             [ActionButton("CancelBinding",Tr(TEXT("取消"),TEXT("Cancel")),[this]{
                 Replacing=INDEX_NONE; Notice=FText::GetEmpty(); return FReply::Handled();})]]
@@ -287,9 +285,9 @@ TSharedRef<SWidget> SGHSettingsMenu::Footer()
                 Settings->ResetWindowLayouts(); return FReply::Handled();})]]
         + SHorizontalBox::Slot().AutoWidth().Padding(10,0)
         [ActionButton("ResetPage",Tr(TEXT("恢复本页默认"),TEXT("Reset page")),[this]{
-            Settings->ResetPage(Page); ShowPage(Page); return FReply::Handled();})]
+            Settings->ResetPage(Page); return ShowPage(Page);})]
         + SHorizontalBox::Slot().AutoWidth()
-        [ActionButton("Done",Tr(TEXT("完成"),TEXT("Done")),[this]{return Close();},true)];
+        [ActionButton("Done",Tr(TEXT("完成"),TEXT("Done")),[this]{return Close();},Cyan)];
 }
 
 FReply SGHSettingsMenu::Record(const FInputChord& Chord)
@@ -304,7 +302,7 @@ FReply SGHSettingsMenu::Record(const FInputChord& Chord)
         Candidate=Chord;
         const auto& D=Actions()[Other/2];
         Notice=FText::Format(Tr(TEXT("{0} 已用于「{1}」，是否替换？"),TEXT("{0} belongs to {1}. Replace?")),
-            Chord.GetInputText(false),Tr(D.Label,D.English));
+            Settings->ChordLabel(Chord),Tr(D.Label,D.English));
     }
     else Notice=Settings->Bind(Slot,Chord) ? FText::GetEmpty() :
         Tr(TEXT("按键被系统或调试工具保留"),TEXT("Reserved key"));
@@ -319,19 +317,15 @@ FReply SGHSettingsMenu::OnPreviewKeyDown(const FGeometry&, const FKeyEvent& Even
         if (Event.IsRepeat()) return FReply::Handled();
         if (Listening>=0 || Replacing>=0)
         {
-            Listening=Replacing=INDEX_NONE;
-            Notice=FText::GetEmpty();
-            return FReply::Handled();
+            ResetPageInput();
+            return GH::UI::FocusPanel(AsShared());
         }
-        if (!bEditing) return Close();
-        Settings->Flush();
-        Open();
-        return FReply::Handled().SetUserFocus(SharedThis(this));
+        return bEditing ? Open() : Close();
     }
     if (Listening<0) return FReply::Unhandled();
     if (Event.IsRepeat() || Key.IsModifierKey()) return FReply::Handled();
     if (Key==EKeys::BackSpace) return Record(FInputChord());
-    return Record(FInputChord(Key,Event.IsShiftDown(),Event.IsControlDown(),Event.IsAltDown(),Event.IsCommandDown()));
+    return Record(UGHPlayerSettings::MakeChord(Key,Event.GetModifierKeys()));
 }
 
 FReply SGHSettingsMenu::OnKeyUp(const FGeometry&, const FKeyEvent& Event)
@@ -343,12 +337,13 @@ FReply SGHSettingsMenu::OnKeyUp(const FGeometry&, const FKeyEvent& Event)
 FReply SGHSettingsMenu::OnPreviewMouseButtonDown(const FGeometry&,const FPointerEvent& Event)
 {
     if (Listening<0) return FReply::Unhandled();
-    return Record(FInputChord(Event.GetEffectingButton(),Event.IsShiftDown(),Event.IsControlDown(),Event.IsAltDown(),Event.IsCommandDown()));
+    return Record(UGHPlayerSettings::MakeChord(Event.GetEffectingButton(),Event.GetModifierKeys()));
 }
 
 FReply SGHSettingsMenu::OnMouseWheel(const FGeometry&,const FPointerEvent& Event)
 {
-    if (Listening>=0) return Record(FInputChord(Event.GetWheelDelta()>0 ? EKeys::MouseScrollUp : EKeys::MouseScrollDown,
-        Event.IsShiftDown(),Event.IsControlDown(),Event.IsAltDown(),Event.IsCommandDown()));
+    if (Listening>=0 && Event.GetWheelDelta()!=0)
+        return Record(UGHPlayerSettings::MakeChord(Event.GetWheelDelta()>0 ? EKeys::MouseScrollUp : EKeys::MouseScrollDown,
+            Event.GetModifierKeys()));
     return FReply::Handled();
 }

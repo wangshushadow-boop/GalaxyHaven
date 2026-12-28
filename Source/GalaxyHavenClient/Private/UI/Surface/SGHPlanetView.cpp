@@ -4,8 +4,6 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
-#include "Inventory/GHGroundItem.h"
-#include "Inventory/GHInventoryComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Planet/GHDistantPlanet.h"
@@ -103,11 +101,7 @@ void SGHPlanetView::UpdateWalking(float DeltaSeconds)
     TGuardValue<bool> PassivePreview(bPassivePreview,true);
     if (Blueprints) Blueprints->Update(Walker);
     if (Modes.CampOpen() || (BlueprintControlsInput() && !Blueprints->Aiming())) return;
-    if (!Modes.BagOpen() && FPlatformTime::Seconds() >= NextPickupScan)
-    {
-        NextPickupScan = FPlatformTime::Seconds() + .2;
-        if (auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>()) NearbyItem = Bag->NearestItem();
-    }
+    if (!Modes.BagOpen()) Pickup.Update(*Walker.Get());
     // 背包只接管指针。移动与相机继续更新，场景操作仅允许主动拖出的物品预览。
     const bool bTraversing = Walker->GetTraversal() != EGHTraversal::None;
     if (Modes.BagOpen())
@@ -126,7 +120,12 @@ void SGHPlanetView::UpdateWalking(float DeltaSeconds)
         ClearBuildPreview();
         ClearBrush();
     }
-    if (!bTraversing && !IsBuildFlying() && !Camera.Detached()) ApplyWalkInput();
+    if (!bTraversing)
+    {
+        // 走位只改变观察视角。鼠标重新选点后，下一帧继续沿用新落点。
+        if (UsingBuildView() && !HoldingStroke() && !Walker->GetVelocity().IsNearlyZero()) BuildFocus.PinCamera();
+        ApplyWalkInput();
+    }
 }
 
 SGHPlanetView::~SGHPlanetView()

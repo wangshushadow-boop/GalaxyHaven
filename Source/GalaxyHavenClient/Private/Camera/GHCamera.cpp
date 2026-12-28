@@ -91,20 +91,15 @@ void FGHCamera::Close()
 
 void FGHCamera::SyncFacing(FVector Facing) const
 {
-    // 朝向随 UE 移动包发送，镜头的肩偏、后坐力和自由飞行不写回角色方向。
+    // 朝向随 UE 移动包发送，镜头的肩偏和后坐力不写回角色方向。
     if (Active() && OnSurface()) Owner->SetControlRotation(Facing.Rotation());
 }
 
-void FGHCamera::Zoom(double Delta, const GH::Building::FBuildArea* Area, const FVector* Point)
+void FGHCamera::Zoom(double Delta)
 {
     if (!Active()) return;
     if (!OnSurface()) UpdateOrbit(Delta);
-    else if (!Building()) ZoomFollow(Delta);
-    else if (Area)
-    {
-        Controls.MarkMoved();
-        ZoomBuild(*Area, Delta, Point);
-    }
+    else ZoomFollow(Delta);
 }
 
 double FGHCamera::ZoomScale(double Delta) const

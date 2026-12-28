@@ -97,7 +97,7 @@ namespace GH::Building::Module
     }
 
     void AlignGround(TConstArrayView<FPiece> Parts, FPiece& Part, const FHitResult* Surface,
-        const FBuildingGrid* Index)
+        const FBuildingGrid* Index, bool bInherit)
     {
         if (!Part.GroundModule()) return;
         constexpr double Radius = 600.;
@@ -120,7 +120,9 @@ namespace GH::Building::Module
 
         // 同一建筑共用起点的重力基准，避免水平拼接时每根各自沿球面偏转。
         const auto Frame = FTransform(Anchor->Floor.GetRotation(),GroundOrigin(*Anchor));
-        AlignHeading(*Anchor,Part);
+        // 远处的地脚只提供网格，紧邻的地脚才决定首件方向。手动旋转和组合保持自身姿态。
+        if (bInherit && Anchor->WorldBounds().ExpandBy(PitchCm).IsInsideOrOn(Point))
+            Part.Twist = Orientation(*Anchor).GetNormalized();
         FVector GridX = Frame.GetUnitAxis(EAxis::X);
         const FVector Z = Frame.GetUnitAxis(EAxis::Z);
         const FQuat Rotation = Anchor->Pose().GetRotation();
@@ -151,9 +153,7 @@ namespace GH::Building::Module
 
     void OffsetOnSurface(FPiece& Part, FIntPoint OffsetCm)
     {
-        FVector Delta = FVector::ZeroVector;
-        Delta[Part.GuideAxis == 0 ? 1 : 0] = OffsetCm.X;
-        Delta[Part.GuideAxis == 2 ? 1 : 2] = OffsetCm.Y;
+        const auto Delta = FaceDelta(Part.GuideAxis,OffsetCm);
         Part.Floor.AddToTranslation(Part.Floor.TransformVectorNoScale(Delta));
     }
 

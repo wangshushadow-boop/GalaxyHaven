@@ -24,18 +24,16 @@ bool SGHPlanetView::BlueprintControlsInput() const
 
 FReply SGHPlanetView::LeaveHome()
 {
-    auto Reply = FReply::Handled().ReleaseMouseCapture().ReleaseMouseLock();
     CloseScene();
-    ReturnToChart.ExecuteIfBound();
-    return Reply;
+    return ReturnToChart.IsBound() ? ReturnToChart.Execute() : FReply::Handled().ReleaseMouseCapture().ReleaseMouseLock();
 }
 
 FReply SGHPlanetView::OpenSettings()
 {
+    if (Menu->Active()) return FReply::Handled();
     Camera.Controls.OpenSettings(IsMouseLook(), Preferences->On(GH::Options::EId::Cursor));
     InterruptInput(EInputLoss::SwitchMode);
-    Menu->Open();
-    return FReply::Handled().ReleaseMouseCapture().ReleaseMouseLock().SetUserFocus(Menu.ToSharedRef());
+    return Menu->Open();
 }
 
 FReply SGHPlanetView::ResumeGame()
@@ -44,55 +42,88 @@ FReply SGHPlanetView::ResumeGame()
     return MouseLook(Camera.Active() && Camera.OnSurface() && Camera.Controls.ResumeSettings(bCursor));
 }
 
-FReply SGHPlanetView::ToggleBag(GH::Pack::EPage Page)
+bool SGHPlanetView::CanSwitchPanel() const
 {
-    if (BlueprintControlsInput() || Modes.CampOpen()) return FReply::Handled();
+    return Camera.Active() && Camera.OnSurface() && !Menu->Active() &&
+        (!BlueprintActive() || !Blueprints->Typing());
+}
+
+void SGHPlanetView::OpenPanel(FSurfaceInteraction::EPanel Panel)
+{
+    // 从蓝图转入另一面板时沿用进入蓝图前的环视选择。
     if (BlueprintActive()) Blueprints->Close();
-    if (!Modes.BagOpen())
+    else Camera.Controls.RememberLook(IsMouseLook());
+
+    if (Panel == FSurfaceInteraction::EPanel::Bag) InterruptInput(EInputLoss::OpenBag);
+    else Construction.ResetIntent();
+    Modes.OpenPanel(Panel);
+}
+
+void SGHPlanetView::DismissPanel()
+{
+    if (Modes.BagOpen())
     {
-        Camera.Controls.RememberLook(IsMouseLook());
-        InterruptInput(EInputLoss::OpenBag);
-        Modes.OpenPanel(FSurfaceInteraction::EPanel::Bag);
-        if (auto Pack = PackWidget.Pin()) Pack->Open(Page);
-        return SetViewCapture(false);
+        ResetEntryDrag();
+        if (Hotbar) Hotbar->Model().CancelPending();
     }
+    Modes.ClosePanel();
+}
+
+FReply SGHPlanetView::CloseForTool(bool bLook)
+{
+    DismissPanel();
+    return MouseLook(bLook);
+}
+
+FReply SGHPlanetView::ClosePanel()
+{
+    const bool bBag = Modes.BagOpen();
+    if (bBag && EntryDrag().Pressed()) return CancelEntry();
 
     // 右键仍按住时也可以关包，恢复镜头前先结束临时转镜。
     Camera.Controls.Reset();
-    ResetEntryDrag();
-    if (!Hotbar || !Hotbar->Model().PendingDesign())
+    if (bBag && Hotbar && Hotbar->Model().PendingDesign())
     {
-        Modes.ClosePanel();
-        return SetViewCapture(Camera.Controls.ResumeLook());
+        // 只有普通关包才尝试登记。成功时由蓝图接管输入，失败时留在背包显示原因。
+        const auto Choice = Hotbar->Model().Selected();
+        Hotbar->Model().CancelPending();
+        auto Reply = UseChoice(Choice);
+        if (!Modes.BagOpen()) return Reply;
+        ResetEntryDrag();
+        return SetViewCapture(false);
     }
-    // 只有普通关包才应用待选组合，登记失败时留在背包显示原因。
-    const auto Choice = Hotbar->Model().Selected();
-    Hotbar->Model().CancelPending();
-    return UseChoice(Choice);
+    DismissPanel();
+    const bool bLook = Camera.Controls.ResumeLook();
+    return bBag ? SetViewCapture(bLook) : MouseLook(bLook);
+}
+
+FReply SGHPlanetView::ToggleBag(GH::Pack::EPage Page)
+{
+    if (Modes.BagOpen()) return ClosePanel();
+    const auto Pack = PackWidget.Pin();
+    if (!CanSwitchPanel() || Modes.PanelOpen() || !Pack) return FReply::Handled();
+    const bool bTurning = Camera.Controls.IsOrbiting();
+    OpenPanel(FSurfaceInteraction::EPanel::Bag);
+    Pack->Open(Page);
+    auto Reply = SetViewCapture(false);
+    if (bTurning && !FApp::IsUnattended()) Reply.SetMousePos(LastPoint.IntPoint());
+    return Reply;
 }
 
 FReply SGHPlanetView::ToggleCamp()
 {
-    if (BlueprintControlsInput() || !Camera.OnSurface() || !bNetworkPlayer || Modes.BagOpen() || !Player.IsValid()) return FReply::Handled();
-    if (Modes.CampOpen())
-    {
-        Modes.ClosePanel();
-        return MouseLook(Camera.Controls.ResumeLook());
-    }
+    if (Modes.CampOpen()) return ClosePanel();
+    if (!CanSwitchPanel() || Modes.PanelOpen() || !bNetworkPlayer || !Player.IsValid()) return FReply::Handled();
     auto* Journey = Player->FindComponentByClass<UGHJourney>();
     if (!Journey) return FReply::Handled();
-    if (BlueprintActive()) Blueprints->Close();
+    OpenPanel(FSurfaceInteraction::EPanel::Camp);
     if (!IsValid(Journey->State().Camp)) Journey->Send(EGHAction::Open);
-    Camera.Controls.RememberLook(IsMouseLook());
-    Modes.OpenPanel(FSurfaceInteraction::EPanel::Camp);
-    Construction.ResetIntent();
-    return MouseLook(false,true);
+    return MouseLook(false, true);
 }
 
 void SGHPlanetView::PrepareDesignInput()
 {
     if (!Modes.PanelOpen()) Camera.Controls.RememberLook(IsMouseLook());
-    if (Hotbar) Hotbar->Model().CancelPending();
     Construction.ResetIntent(Modes.Placing());
 }
 
@@ -101,11 +132,10 @@ FReply SGHPlanetView::SwitchBlueprintMode(bool bRestoreLook)
     if (bRestoreLook && BlueprintActive() && Blueprints->Quick()) PrepareDesignInput();
     if (Blueprints && Blueprints->Placing() && Walker.IsValid())
         Walker->Hands().EquipEntry(GH::Pack::EEntry::Empty);
-    if (Modes.BagOpen()) ResetEntryDrag();
     // 仅开关目录时切换光标即可，保留正在按住的移动键及其松键映射。
     const bool bSwitchTool = Modes.Building() || BlueprintControlsInput();
     Modes.SetTool({});
-    Modes.ClosePanel();
+    DismissPanel();
     const bool bLook = bRestoreLook && Camera.Controls.ResumeLook();
     SyncBuildSession();
     if (bSwitchTool)
@@ -120,7 +150,7 @@ FReply SGHPlanetView::SwitchBlueprintMode(bool bRestoreLook)
 
 FReply SGHPlanetView::OpenBlueprints()
 {
-    if (!bNetworkPlayer || (!Modes.BagOpen() && !Modes.Building()) || !Walker.IsValid() || !Blueprints ||
+    if (!CanSwitchPanel() || !bNetworkPlayer || (!Modes.BagOpen() && !Modes.Building()) || !Walker.IsValid() || !Blueprints ||
         EntryDrag().Active() || Construction.Draft().Stroke || Placements.Pending()) return FReply::Handled();
     PrepareDesignInput();
     return Blueprints->Open(true);
@@ -128,36 +158,27 @@ FReply SGHPlanetView::OpenBlueprints()
 
 FReply SGHPlanetView::ToggleConstruction()
 {
-    if (!bNetworkPlayer || !Camera.OnSurface() || !Walker.IsValid() || !Blueprints || EntryDrag().Active()) return FReply::Handled();
+    if (!CanSwitchPanel() || !bNetworkPlayer || !Walker.IsValid() || !Blueprints || EntryDrag().Active()) return FReply::Handled();
     if (BlueprintActive()) return Blueprints->Quick() ? Blueprints->Open() : Blueprints->Exit();
 
     PrepareDesignInput();
-    Construction.Alignment.SelectAxis(GH::Building::FBuildAlignment::StockAxis);
     return Blueprints->Open();
 }
 
 // 每次只撤销当前操作。全景和设置菜单在进入地表按键分派前已处理返回。
 FReply SGHPlanetView::HandleSurfaceBack(const FKeyEvent& Event)
 {
-    if (IsBuildFlying()) return MouseLook(false, true);
     if (Event.IsRepeat()) return FReply::Handled();
-    if (IsBuildLocked() && RotationTarget())
-    {
-        UnlockPlacement();
-        return IsMouseLook() ? MouseLook(false) : FReply::Handled();
-    }
-    // 有草稿时只取消这一笔。普通环视先释放鼠标，保留工具供光标操作。
-    if (Modes.UsingTool() && Construction.Draft().Active()) return CancelConstruction();
-    if (IsMouseLook() || Camera.Controls.IsOrbiting()) return MouseLook(false);
+    // Esc 先取消手上的一笔，右键观察期间也不需要先退出环视。
     if (Modes.UsingTool()) return CancelConstruction();
+    if (BlueprintActive() && Blueprints->Held()) return MouseLook(false);
     if (BlueprintActive()) return Blueprints->Key(Event);
-    if (EntryDrag().Pressed()) return CancelEntry();
-    if (Modes.CampOpen()) return ToggleCamp();
+    if (IsMouseLook() || Camera.Controls.IsOrbiting()) return MouseLook(false);
     if (Modes.BagOpen())
     {
-        if (auto Pack = PackWidget.Pin(); Pack && Pack->DismissSplit()) return FReply::Handled();
-        return ToggleBag();
+        if (auto Pack = PackWidget.Pin(); Pack && Pack->DismissSplit()) return SetViewCapture(false);
     }
+    if (Modes.PanelOpen()) return ClosePanel();
     if (LockedEncounter)
     {
         SetCombatTarget(nullptr);
@@ -170,38 +191,29 @@ FReply SGHPlanetView::HandleSurfaceBack(const FKeyEvent& Event)
 FReply SGHPlanetView::RoutePanelKey(const FKeyEvent& Event)
 {
     const FKey Key = Event.GetKey();
-    if (bNetworkPlayer && Key == EKeys::B && (!BlueprintActive() || !Blueprints->Typing()))
+    if (Key == EKeys::Tab)
+        return Event.IsRepeat() ? FReply::Handled() : ToggleBag();
+    if (bNetworkPlayer && Key == EKeys::J)
+        return Event.IsRepeat() ? FReply::Handled() : ToggleCamp();
+    if (bNetworkPlayer && Key == EKeys::B)
         return Event.IsRepeat() ? FReply::Handled() : ToggleConstruction();
 
     // 地表、背包和建造目录共用数字键映射。
-    if (ShowsHotbar() && (!BlueprintActive() || !Blueprints->Typing()))
+    if (ShowsHotbar())
     {
         const int32 Slot = GH::Options::HotbarActions().IndexOfByPredicate(
             [Key](const GH::Options::FAction& Action) { return Action.Key == Key; });
         if (Slot != INDEX_NONE) return Event.IsRepeat() ? FReply::Handled() : UseHotbar(Slot);
     }
 
-    const bool bBagKey = Key == EKeys::Tab || Key == EKeys::I;
     if (BlueprintActive())
     {
-        if (!Blueprints->Browsing() && !Blueprints->Typing() && !Event.IsRepeat() && (bBagKey || Key == EKeys::J))
-        {
-            Blueprints->Close();
-            return bBagKey ? ToggleBag() : ToggleCamp();
-        }
         // 编辑和瞄准模式允许未消费的移动键传给角色，但不再触发其他面板。
         auto Reply = Blueprints->Key(Event);
         if (Reply.IsEventHandled() || BlueprintControlsInput()) return Reply;
     }
 
-    if (bBagKey)
-    {
-        if (EntryDrag().Pressed()) return CancelEntry();
-        return Event.IsRepeat() ? FReply::Handled() : ToggleBag();
-    }
-    if (Event.IsRepeat() || EntryDrag().Pressed() || Modes.BagOpen()) return FReply::Unhandled();
-    if (Key == EKeys::J && bNetworkPlayer) return ToggleCamp();
-    if (Modes.CampOpen()) return FReply::Unhandled();
+    if (Event.IsRepeat() || EntryDrag().Pressed() || Modes.PanelOpen()) return FReply::Unhandled();
     if (Key == EKeys::M) return LeaveHome();
     if (Key == EKeys::E)
     {

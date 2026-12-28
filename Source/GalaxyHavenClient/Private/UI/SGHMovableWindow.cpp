@@ -1,5 +1,6 @@
 #include "UI/SGHMovableWindow.h"
 #include "UI/GHUIStyle.h"
+#include "UI/GHUILayout.h"
 #include "Layout/ArrangedChildren.h"
 #include "Settings/GHPlayerSettings.h"
 #include "Widgets/Input/SButton.h"
@@ -22,7 +23,7 @@ namespace
         FWindowSpace(const FGeometry& Geo, const FMargin& Inset, float Slack, const SWidget& Body)
             : Room(FVector2D(Geo.GetLocalSize()) - FVector2D(Inset.GetDesiredSize())),
               Size(Body.GetDesiredSize()),
-              Fit(FMath::Min(Room.X / FMath::Max(1.,Size.X),(Room.Y-Slack) / FMath::Max(1.,Size.Y))) {}
+              Fit(GH::UI::FitScale(Room - FVector2D(0,Slack), Size)) {}
 
         double Scale(float Zoom) const { return FMath::Min(Fit,FMath::Min(1.,Fit)*Zoom); }
         FVector2D Travel(float Zoom) const { return (Room - Size*Scale(Zoom)).ComponentMax(FVector2D::ZeroVector); }
@@ -106,13 +107,14 @@ void SGHMovableWindow::OnArrangeChildren(const FGeometry& Geo, FArrangedChildren
 
 bool SGHMovableWindow::Contains(FVector2D Screen) const
 {
-    return ChildSlot.GetWidget()->GetCachedGeometry().IsUnderLocation(Screen);
+    // 拖出泥土时背包会暂时隐藏，仍需按隐藏前的窗口范围判断拖动位置。
+    return ChildSlot.GetWidget()->GetTickSpaceGeometry().IsUnderLocation(Screen);
 }
 
 SGHMovableWindow::EHandle SGHMovableWindow::HandleAt(FVector2D Screen) const
 {
     if (!Contains(Screen) || (Settings.IsValid() && Settings->On(GH::Options::EId::LockWindows))) return EHandle::None;
-    const auto& Geo = ChildSlot.GetWidget()->GetCachedGeometry();
+    const auto& Geo = ChildSlot.GetWidget()->GetTickSpaceGeometry();
     const FVector2D Point = Geo.AbsoluteToLocal(Screen);
     const auto Corner = FVector2D(Geo.GetLocalSize()) - Point;
     if (Settings.IsValid() && Corner.X <= GripSize && Corner.Y <= GripSize) return EHandle::Corner;

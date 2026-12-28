@@ -1,4 +1,5 @@
 #include "UI/Surface/SGHPlanetView.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Combat/GHImpactRouter.h"
 #include "Combat/GHHitProfile.h"
 #include "Action/GHActions.h"
@@ -119,6 +120,7 @@ namespace
 
 void SGHPlanetView::DrawImpacts(const FGHCameraProjection& Projection, const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_DrawImpacts);
     auto& Observer = *Walker.Get();
     auto* World = Observer.GetWorld();
     const auto* Router = World->GetSubsystem<UGHImpactRouter>();
@@ -128,6 +130,7 @@ void SGHPlanetView::DrawImpacts(const FGHCameraProjection& Projection, const FGe
     const double Now = World->GetTimeSeconds();
     constexpr float ChipLife = .38f;
     if (!Debug && Cues.IsEmpty() && Blades.IsEmpty() && (Marks.IsEmpty() || Now-Marks.Last().At>=ChipLife)) return;
+    TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_ActiveImpacts);
     const FVector Eye = Projection.Eye;
     const float Range = float(GH::Debug::Read(World, EGHParam::DrawRangeCm));
     const float Flash = float(GH::Debug::Read(World, EGHParam::FlashScale)) * Router->ComfortScale();

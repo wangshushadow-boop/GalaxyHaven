@@ -1,5 +1,6 @@
 #include "UI/Inventory/SGHFieldPack.h"
 #include "UI/Inventory/GHItemControls.h"
+#include "Settings/GHPlayerSettings.h"
 #include "UI/Building/GHBuildText.h"
 #include "UI/Inventory/GHHotbar.h"
 #include "Framework/Application/SlateApplication.h"
@@ -7,6 +8,9 @@
 #include "Inventory/GHItemCatalog.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "UI/GHUIStyle.h"
+#include "UI/GHUILayout.h"
+#include "Layout/ArrangedChildren.h"
+#include "Layout/LayoutUtils.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScaleBox.h"
@@ -20,6 +24,56 @@ namespace GH::Pack
 
     namespace Detail
     {
+        // 与窗口同样在布局阶段缩放，菜单按点击点定位，提示卡跟随当前格子。
+        class SItemPopup final : public SCompoundWidget
+        {
+        public:
+            SLATE_BEGIN_ARGS(SItemPopup) {}
+            SLATE_END_ARGS()
+
+            void Construct(const FArguments&, TSharedRef<SWidget> Content, FVector2D InPoint, TWeakPtr<SBorder> InTile)
+            {
+                Point = InPoint;
+                Tile = InTile;
+                SetVisibility(EVisibility::SelfHitTestInvisible);
+                ChildSlot[Content];
+            }
+
+            FVector2D ComputeDesiredSize(float) const override { return FVector2D::ZeroVector; }
+
+            void OnArrangeChildren(const FGeometry& Geo, FArrangedChildren& Children) const override
+            {
+                const FVector2D Margin(8,8);
+                const FVector2D Limit = FVector2D(Geo.GetLocalSize()) - Margin;
+                const auto& Body = ChildSlot.GetWidget();
+                const FVector2D Size = Body->GetDesiredSize();
+                const double Scale = FMath::Min(1.,UI::FitScale(Limit - Margin, Size));
+                if (Scale <= 0.) return;
+
+                const FVector2D Extent = Size * Scale;
+                FVector2D Origin = Point - FVector2D(0,12);
+                double Left = Origin.X;
+                if (const auto Cell = Tile.Pin())
+                {
+                    const auto& CellGeo = Cell->GetTickSpaceGeometry();
+                    const auto& Layer = GetTickSpaceGeometry();
+                    const FVector2f Edge(CellGeo.GetLocalSize());
+                    Left = Layer.AbsoluteToLocal(CellGeo.LocalToAbsolute(FVector2f::ZeroVector)).X;
+                    Origin = Layer.AbsoluteToLocal(CellGeo.LocalToAbsolute(FVector2f(Edge.X,Edge.Y * .5f)));
+                    Origin.Y -= Extent.Y * .45;
+                }
+                Origin.X += 10.;
+                const FSlateRect Anchor(FVector2D(Left - 10.,Origin.Y),Origin);
+                const FVector2D Position = ComputePopupFitInRect(Anchor,FSlateRect(Origin,Origin + Extent),
+                    Orient_Horizontal,FSlateRect(Margin,Limit));
+                Children.AddWidget(Geo.MakeChild(Body,Size,FSlateLayoutTransform(float(Scale),FVector2f(Position))));
+            }
+
+        private:
+            FVector2D Point;
+            TWeakPtr<SBorder> Tile;
+        };
+
         static const FSlateBrush* Surface(bool bInteractive)
         {
             static const FSlateRoundedBoxBrush Tooltip(FLinearColor(FColor(5,22,34,233)),10.f,
@@ -96,27 +150,11 @@ namespace GH::Pack
         return FReply::Handled();
     }
 
-    void SFieldPack::ShowPopup(TSharedRef<SWidget> Content, FVector2D Anchor, bool bInteractive)
+    void SFieldPack::ShowPopup(TSharedRef<SWidget> Content, bool bInteractive)
     {
         bMenu = bInteractive;
-        Popup->SetContent(Content);
-        Popup->SetVisibility(bMenu ? EVisibility::Visible : EVisibility::HitTestInvisible);
-        const auto& Geo = GetCachedGeometry();
-        Popup->SlatePrepass(Geo.GetAccumulatedLayoutTransform().GetScale());
-        const FVector2D Room(Geo.GetLocalSize());
-        const FVector2D Size = Popup->GetDesiredSize();
-        FVector2D P = Geo.AbsoluteToLocal(Anchor);
-        // 提示卡贴在格子外侧，操作菜单紧邻点击点。两者都用视口坐标，避免跟随背包缩放。
-        if (P.X + Size.X + 18. <= Room.X) P.X += 10.;
-        else
-        {
-            if (const auto Tile = HoveredTile.Pin(); !bMenu && Tile)
-                P.X = Geo.AbsoluteToLocal(Tile->GetCachedGeometry().LocalToAbsolute(FVector2f(0,0))).X;
-            P.X -= Size.X + 10.;
-        }
-        P.Y -= bMenu ? 12. : Size.Y * .45;
-        P = P.ComponentMin(Room - Size - FVector2D(8,8)).ComponentMax(FVector2D(8,8));
-        Popup->SetRenderTransform(FSlateRenderTransform(FVector2f(P)));
+        Popup->SetContent(SNew(Detail::SItemPopup,Content,MenuAnchor,HoveredTile));
+        Popup->SetVisibility(bMenu ? EVisibility::SelfHitTestInvisible : EVisibility::HitTestInvisible);
     }
 
     void SFieldPack::UpdateHover()
@@ -152,10 +190,7 @@ namespace GH::Pack
             HoverSince = FPlatformTime::Seconds();
         }
         if (!Tile || Popup->GetVisibility().IsVisible() || FPlatformTime::Seconds() - HoverSince < .18) return;
-        const auto& Geo = Tile->GetCachedGeometry();
-        const auto Size = Geo.GetLocalSize();
-        const FVector2D Edge = Geo.LocalToAbsolute(FVector2f(Size.X,Size.Y * .5f));
-        ShowPopup(ItemInfo(Item,Index), Edge, false);
+        ShowPopup(ItemInfo(Item,Index),false);
     }
 
     TSharedRef<SWidget> SFieldPack::ItemInfo(EEntry Item, int32 Index)
@@ -204,9 +239,12 @@ namespace GH::Pack
             if (Bag->HasChest()) Stat(TEXT("建造状态"),INVTEXT("已建造"));
             else Stat(TEXT("建造消耗"),FText::Format(INVTEXT("{0} × {1}"),Label(EEntry::Wood),Bag->ChestCost()));
         }
+        // 说明中的玩法键跟随改键。下方的双击、右键菜单是 Slate 的固定手势。
+        const FText Description = Detail::Description(Item);
         Rows->AddSlot().AutoHeight().Padding(0,10)
         [
-            SNew(STextBlock).Text(Detail::Description(Item)).WrapTextAt(256).LineHeightPercentage(1.18f)
+            SNew(STextBlock).Text(Preferences.IsValid() ? Preferences->Hint(Description,true) : Description)
+                .WrapTextAt(256).LineHeightPercentage(1.18f)
                 .ColorAndOpacity(Light).Font(FCoreStyle::GetDefaultFontStyle("Regular",11))
         ];
         FText Hint = INVTEXT("右键查看操作");
@@ -243,10 +281,10 @@ namespace GH::Pack
         HidePopup();
         SelectSlot(Index,Item);
         MenuItem = Item;
-        MenuAnchor = Mouse.GetScreenSpacePosition();
+        MenuAnchor = GetTickSpaceGeometry().AbsoluteToLocal(Mouse.GetScreenSpacePosition());
         MenuAmount = Mouse.IsShiftDown() && Index != INDEX_NONE ?
             Layout().Slots[Index].SelectQuantity(Layout().Slots[Index].Count / 2) : 1;
-        ShowPopup(ItemMenu(false),MenuAnchor,true);
+        ShowPopup(ItemMenu(false),true);
         return FReply::Handled().SetUserFocus(InputTarget());
     }
 
@@ -271,7 +309,7 @@ namespace GH::Pack
             return ClosePopup();
         if (bDiscard && !bConfirm)
         {
-            ShowPopup(ItemMenu(true),MenuAnchor,true);
+            ShowPopup(ItemMenu(true),true);
             return FReply::Handled();
         }
         Bag->ServerDrop(Selected,MenuAmount,Version,bDiscard);
@@ -317,24 +355,19 @@ namespace GH::Pack
             {
                 Add("BagBind",TEXT("绑定快捷栏"),Light,FOnClicked::CreateLambda([this] {
                     if (!ValidMenu()) return ClosePopup();
-                    ShowPopup(BindingMenu(),MenuAnchor,true);
+                    ShowPopup(BindingMenu(),true);
                     return FReply::Handled();
                 }));
             }
             if (bMaterial && Count > 1)
             {
-                Rows->AddSlot().AutoHeight().Padding(5,6,5,4)
-                [
-                    SNew(STextBlock).ColorAndOpacity(Gold).Font(FCoreStyle::GetDefaultFontStyle("Bold",11))
-                    .Text_Lambda([this,Count] { return FText::Format(INVTEXT("操作数量    {0} / {1}"),MenuAmount,Count); })
-                ];
                 Rows->AddSlot().AutoHeight().Padding(0,0,0,5)
                 [
-                    QuantityButtons(Count,TAttribute<int32>::CreateLambda([this]{ return MenuAmount; }),[this](int64 Value) {
-                        if (!ValidMenu()) return ClosePopup();
-                        MenuAmount = Layout().Slots[Selected].SelectQuantity(Value);
-                        return FReply::Handled();
-                    })
+                    QuantityPicker(Layout().Slots[Selected], TAttribute<int32>::CreateLambda([this]{ return MenuAmount; }),
+                        [this](int32 Value) {
+                            if (ValidMenu()) MenuAmount = Value;
+                            else HidePopup();
+                        })
                 ];
                 Add("BagSplit",TEXT("拆分"),Light,FOnClicked::CreateSP(this,&SFieldPack::SplitStack))
                     ->SetEnabled(TAttribute<bool>::CreateLambda([this,Count]{ return MenuAmount < Count; }));
@@ -359,16 +392,17 @@ namespace GH::Pack
         {
             const EEntry Previous = Bindings->Get(I).Item;
             auto Icon = SNew(SVerticalBox);
-            Icon->AddSlot().AutoHeight().HAlign(HAlign_Center)
+            Icon->AddSlot().AutoHeight()
             [
-                SNew(SScaleBox).StretchDirection(EStretchDirection::DownOnly)
-                [MakeCaption(HotbarLabel(I),11,Previous == MenuItem ? Cyan : Light)]
+                SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly).HAlign(HAlign_Center)
+                [SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",11)).ColorAndOpacity(Previous == MenuItem ? Cyan : Light)
+                    .Text(this,&SFieldPack::HotbarLabel,I)]
             ];
             if (Previous != EEntry::Empty)
                 Icon->AddSlot().AutoHeight().HAlign(HAlign_Center)[Art(Previous,22)];
             GridKeys->AddSlot(I%5,I/5)
             [
-                SNew(SButton).ButtonStyle(Button()).IsFocusable(false).HAlign(HAlign_Center)
+                SNew(SButton).ButtonStyle(Button()).IsFocusable(false).HAlign(HAlign_Fill)
                     .ButtonColorAndOpacity(Panel).ContentPadding(FMargin(3,5))
                     .OnClicked_Lambda([this,I] {
                         if (ValidMenu() && Bindings->BindSlot(I,FBinding{MenuItem},Layout()))

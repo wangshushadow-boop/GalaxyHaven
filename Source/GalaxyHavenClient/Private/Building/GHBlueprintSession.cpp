@@ -9,8 +9,10 @@ namespace GH::Building
         const FBlueprintDesign& Design, EPrepare How)
     {
         // 快捷栏允许替换正在上传的组合。组件先校验并编码新设计，成功后才撤销上一笔上传。
-        return CanRegister(Sequence,How == EPrepare::Replace) &&
-            Start(Component,Component.Register(Design),Design.Parts.Num(),0,How == EPrepare::AdjustPlate);
+        if (!CanRegister(Sequence,How == EPrepare::Replace) ||
+            !Start(Component,Component.Register(Design),Design.Parts.Num(),0,How == EPrepare::AdjustPlate)) return false;
+        Alignment.SetShape(Design.Parts);
+        return true;
     }
 
     bool FBlueprintSession::RegisterRefit(UGHBlueprintComponent& Component, const FPlacementSequence& Sequence,
@@ -23,11 +25,7 @@ namespace GH::Building
     {
         if (!Id) return false;
         // 板件原地调整保留当前朝向、镜像及对齐方式。
-        if (!bKeepAlignment)
-        {
-            Alignment = {};
-            bMirror = false;
-        }
+        if (!bKeepAlignment) Alignment = {};
         Serial = Id;
         SetSize = Parts;
         RefitBase = BaseId;
@@ -132,6 +130,7 @@ namespace GH::Building
     bool FBlueprintSession::Lock(const FGHBuildRequest& ShownAtPress)
     {
         if (Anchor || Footprint || RefitBase || !MatchesPreview(ShownAtPress)) return false;
+        Gesture = {};
         Anchor = Candidate;
         return true;
     }
@@ -151,7 +150,7 @@ namespace GH::Building
         Invalidate();
     }
 
-    FGHBuildRequest FBlueprintSession::Intent(FGuid Handle, FVector Eye, FVector Aim, FVector EndAim) const
+    FGHBuildRequest FBlueprintSession::Intent(FGuid Handle, FVector Eye, FVector Aim, FVector EndAim)
     {
         // 按下锁基准，体积锁底面。每次都用当时的对齐方式重算，不能因临时按键改变接面。
         const auto& Base = Footprint ? Footprint : Anchor;
@@ -160,9 +159,9 @@ namespace GH::Building
         Input.BlueprintId = Handle;
         Input.Eye = Base ? Base->Eye : Eye;
         Input.Aim = Base ? Base->Aim : Aim;
-        Input.EndAim = Footprint ? Footprint->EndAim : EndAim;
+        if (Footprint) Input.EndAim = Footprint->EndAim;
+        else if (!EndAim.IsZero()) Input.EndAim = Gesture.BatchAim(Input.Aim,EndAim,Alignment.Mode());
         Alignment.ApplyTo(Input, Base);
-        Input.bMirror = bMirror;
         Input.Pattern = Alignment.Mode();
         Input.Layers = Footprint ? Footprint->Layers : 1;
         return Input;
@@ -172,7 +171,7 @@ namespace GH::Building
         FBuildFocus& Focus, bool bSourceCurrent, FConstructionPlan& Plan, FGHBuildRequest& Request) const
     {
         auto Result = Component.Preview(Input.Eye,Input.Aim,Input.Turns,Input.bMirror,Plan,Request,Input.EndAim,
-            Input.FaceOffset,Input.Twist,Input.bFreeAlign,Input.Pattern,Input.Layers);
+            Input.FaceOffset,Input.Twist,Input.bFreeAlign,Input.Pattern,Input.Layers,Input.bManualRotation);
         if (!RefitBase) Focus.Update(Request,Result);
         else if (!bSourceCurrent) return EPlacement::Stale;
         return Result == EPlacement::Ready && !MatchesBase(Request) ? EPlacement::Stale : Result;

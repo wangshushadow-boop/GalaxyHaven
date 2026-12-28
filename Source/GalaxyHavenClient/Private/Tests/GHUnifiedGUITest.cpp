@@ -221,55 +221,37 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         View->ToggleLanding();
         View->UpdateFollowCamera(2.);
         const auto Before = PC->GetViewTarget()->GetActorTransform();
-        const auto StartFlight = [&]
-        {
-            View->RotateView(FVector2D(0,55));
-            View->ZoomCamera(1.);
-            Press(Point,true,Right);
-        };
-        const auto Reset = [&]
-        {
-            Key(EKeys::Home);
-            View->UpdateFollowCamera(2.);
-            return !View->Camera.Building() && !View->IsBuildFlying() &&
-                Before.Equals(PC->GetViewTarget()->GetActorTransform(),.05);
-        };
-        StartFlight();
-        if (!View->IsBuildFlying()) return Fail(TEXT("施工右键未进入自由飞行"));
-        SendWalkKey(EKeys::E,true);
-        View->UpdateFollowCamera(.05);
-        SendWalkKey(EKeys::E,false);
+        Press(Point,true,Right);
         Press(Point,false,Right);
-        const FVector Moved = PC->GetViewTarget()->GetActorLocation();
-        if (!View->Camera.Detached() || Before.GetLocation().Equals(Moved) || !Pawn->Construction().GetBuildArea().Contains(Moved))
-            return Fail(TEXT("施工飞行未移动或越界"));
-        View->UpdateFollowCamera(.05);
-        if (!Moved.Equals(PC->GetViewTarget()->GetActorLocation(),.01))
-            return Fail(TEXT("松开右键后机位仍在滑动"));
-        if (!Reset()) return Fail(TEXT("松开右键再按 Home 未复位跟随距离和俯角"));
-        StartFlight();
+        if (!View->Modes.Building() || View->HasMouseCapture()) return Fail(TEXT("右键单击不应退出施工或保留捕获"));
+        Press(Point,true,Right);
+        if (!View->Camera.Controls.IsOrbiting() || !View->HasMouseCapture()) return Fail(TEXT("施工右键未接管转镜"));
         SendWalkKey(EKeys::W,true);
-        if (!View->IsBuildFlying() || !Reset()) return Fail(TEXT("按住右键时 Home 未复位跟随距离和俯角"));
-        Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::W,{},0,true,0,0));
-        if (View->HeldKeys.Contains(EKeys::W)) return Fail(TEXT("退出飞行后按键连发触发了角色行走"));
+        if (!View->HeldKeys.Contains(EKeys::W)) return Fail(TEXT("施工转镜期间无法行走"));
         SendWalkKey(EKeys::W,false);
+        View->RotateView(FVector2D(0,55));
+        View->ZoomCamera(1.);
+        View->UpdateFollowCamera(.05);
         Press(Point,false,Right);
+        const auto Moved = PC->GetViewTarget()->GetActorTransform();
+        if (View->HasMouseCapture() || Before.GetRotation().Equals(Moved.GetRotation()) ||
+            !Pawn->Construction().GetBuildArea().Contains(Moved.GetLocation()))
+            return Fail(TEXT("施工转镜未生效、越界或未归还光标"));
+        Key(EKeys::Home);
+        View->UpdateFollowCamera(2.);
+        if (!Before.Equals(PC->GetViewTarget()->GetActorTransform(),.05)) return Fail(TEXT("Home 未复位跟随机位"));
         View->RotateView(FVector2D(0,55));
         Key(EKeys::V);
         if (View->Camera.OnSurface()) return Fail(TEXT("施工中按 V 未进入全景"));
         Key(EKeys::Home);
-        // 环视会抬高施工镜头，比较机位时两次均使用自由光标。
-        if (View->IsMouseLook()) Key(EKeys::Escape);
         View->UpdateFollowCamera(2.);
         if (!View->Camera.OnSurface() || !Before.Equals(PC->GetViewTarget()->GetActorTransform(),.05))
             return Fail(TEXT("施工全景返回时 Home 未复位跟随机位"));
         return Advance(89);
     }
     case 89:
-        if (!ClickButton("ResumeLook") || !View->IsMouseLook()) return Fail(TEXT("拆除时无法恢复环视"));
-        Key(EKeys::Escape);
         if (View->IsMouseLook() || View->Modes.Action() != EGHBuildAction::Dismantle)
-            return Fail(TEXT("首次 Esc 应释放鼠标并保留拆除工具"));
+            return Fail(TEXT("返回施工后应保留光标和拆除工具"));
         Key(EKeys::Escape);
         if (View->Modes.Building() || Rev || Available != StockBefore || View->Placements.Pending())
             return Fail(TEXT("退出拆除时误提交或未退出"));

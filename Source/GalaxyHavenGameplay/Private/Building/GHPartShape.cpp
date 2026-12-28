@@ -1,6 +1,10 @@
 #include "Building/GHPartShape.h"
+#include "Building/GHRigidPlacement.h"
 #include "Building/GHStockSolid.h"
 #include "Inventory/GHStock.h"
+#include "GameToolsSpace.h"
+#include <map>
+#include <tuple>
 
 namespace GH::Building::Module
 {
@@ -47,22 +51,39 @@ namespace GH::Building::Module
             Spec.StartCm >= 0. && EndCm(Spec) <= StockLength && SpanCm(Spec) > ContactToleranceCm;
     }
 
+    uint8 EncodeRotation(int32 Turns)
+    {
+        return uint8(gametools::math::orthogonal_index(Turns));
+    }
+
     FQuat Orientation(uint8 Rotation)
     {
-        // 这些基准姿态只给换轴和整转快捷操作使用，连续旋转始终叠加在该姿态上。
-        static const FQuat Face[] = {
-            FQuat::Identity,
-            FQuat(FVector::ForwardVector,UE_DOUBLE_PI),
-            FQuat(FVector::RightVector,UE_DOUBLE_HALF_PI),
-            FQuat(FVector::RightVector,-UE_DOUBLE_HALF_PI),
-            FQuat(FVector::ForwardVector,-UE_DOUBLE_HALF_PI),
-            FQuat(FVector::ForwardVector,UE_DOUBLE_HALF_PI)
-        };
-        static const FQuat Yaw[] = {
-            FQuat::Identity, FQuat(FVector::UpVector,UE_DOUBLE_HALF_PI),
-            FQuat(FVector::UpVector,UE_DOUBLE_PI), FQuat(FVector::UpVector,-UE_DOUBLE_HALF_PI)
-        };
-        return Yaw[(Rotation/6)%4]*Face[Rotation%6];
+        return ToRotation(gametools::math::orthogonal_rotation(Rotation));
+    }
+
+    FQuat MirrorY(FQuat Q)
+    {
+        return ToRotation(gametools::math::mirror_y(ToMath(Q)));
+    }
+
+    uint32 DistinctPoses(TConstArrayView<FPiece> Parts, TConstArrayView<uint8> Order)
+    {
+        // 只在更换设计时按完整规格编号，材质和截断位置不靠哈希值判等。
+        std::map<std::tuple<EGHShape,uint8,uint8,double,double>,uint64> Kinds;
+        TArray<gametools::building::PoseMember,TInlineAllocator<8>> Members;
+        Members.Reserve(Parts.Num());
+        for (const auto& Part : Parts)
+        {
+            const auto& Spec = Part.Spec;
+            const auto Key = std::tuple{Spec.Shape,Spec.Material,Spec.Finish,Spec.StartCm,Spec.EndCm};
+            const auto Grid = SideGrid(Spec);
+            const auto Pose = Part.Pose();
+            const auto Kind = Kinds.try_emplace(Key,Kinds.size()).first->second;
+            Members.Add({ReadPose(Pose.GetLocation(),Pose.GetRotation()),Axes(Part.StockBounds().GetExtent()),
+                Spec.StartCm,Kind,FMath::Abs(Grid.X+Grid.Y) > ContactToleranceCm});
+        }
+        return gametools::building::distinct_poses({Members.GetData(),size_t(Members.Num())},
+            {Order.GetData(),size_t(Order.Num())},ContactToleranceCm);
     }
 
     FQuat Orientation(const FPieceState& Part)

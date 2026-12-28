@@ -25,7 +25,6 @@ void FConstructionTarget::Clear()
 void FConstructionTarget::Aim(EGHBuildAction Action, FVector Eye, FVector Direction, FVector2D Position,
     bool bDrag, bool bShot, FGHBuildRequest* Start)
 {
-    if (Tool.Draft().Stroke) Direction = FBuildGesture::DragEndAim(Pawn, *Tool.Draft().Stroke, Eye, Direction);
     if (Action != EGHBuildAction::Place || bShot) Tool.ClearPreview();
     if (bShot || Action == EGHBuildAction::Block) AimBlock(Eye, Direction, bShot, Start);
     else if (Action == EGHBuildAction::Winch) AimWinch(Eye, Direction);

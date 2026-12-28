@@ -273,6 +273,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                 args.append("-GHDebugTools")
         if name.startswith("Client") and os.environ.get("GH_PROFILE_POSE") == "1":
             args.append("-GHProfilePose")
+        if name.startswith("Client") and os.environ.get("GH_PROFILE_UI") == "1":
+            args.extend(["-trace=cpu,frame,bookmark,slate", f"-tracefile={session / name}.utrace"])
         if case in ("DebugDisabled", "DebugInspect", "DebugLocal", "DebugPlacement"):
             args.append("-LogCmds=LogNetTraffic Log")
         if case in BUILDING or case == "BuildingServer":

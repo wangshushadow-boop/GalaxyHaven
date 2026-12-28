@@ -27,7 +27,7 @@ void FConstructionTool::SelectPart(const FGHPartSpec& Part, double PreviousLengt
     const double Full = Module::StockCm(Spec.Shape);
     Spec = Part;
     Alignment = {};
-    Alignment.SelectAxis(FBuildAlignment::StockAxis);
+    if (Spec.Shape != EGHShape::None) Alignment.SetStock(Spec);
     ResetIntent();
     if (Spec.Shape == EGHShape::None) Edit.LengthCm = PreviousLength ? PreviousLength : Full;
 }
@@ -66,7 +66,7 @@ void FConstructionTool::AdjustLayers(int32 Step)
 void FConstructionTool::ClearPreview()
 {
     Candidate.Reset();
-    Alignment.Preview({});
+    Alignment.ClearPreview();
 }
 
 void FConstructionTool::CheckArea(const FBuildArea& Area)
@@ -91,6 +91,7 @@ EStrokeResult FConstructionTool::Press(EGHBuildAction Action, FVector2D Point, T
         Edit.Frozen = MoveTemp(Start);
         return EStrokeResult::Freeze;
     }
+    Gesture = {};
     Edit.Stroke = MoveTemp(Start);
     return EStrokeResult::Drag;
 }
@@ -128,12 +129,12 @@ EPlacement FConstructionTool::CheckTarget(const FGHBuildRequest& Actual, EPlacem
     return Result;
 }
 
-FGHBuildRequest FConstructionTool::Batch(FVector Aim) const
+FGHBuildRequest FConstructionTool::Batch(FVector Aim)
 {
     FGHBuildRequest Intent = *Edit.Stroke;
     Intent.Pattern = Alignment.Mode();
     Intent.Layers = Intent.Pattern == EGHBuildPattern::Volume ? Alignment.LayerCount() : 1;
-    Intent.EndAim = Aim;
+    Intent.EndAim = Gesture.BatchAim(Intent.Aim,Aim,Intent.Pattern);
     return Intent;
 }
 

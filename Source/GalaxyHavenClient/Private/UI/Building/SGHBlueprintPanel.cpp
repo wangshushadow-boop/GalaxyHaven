@@ -1,4 +1,5 @@
 #include "UI/Building/SGHBlueprintPanel.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "UI/SGHMovableWindow.h"
 #include "Settings/GHPlayerSettings.h"
 #include "UI/Building/GHConstructionBar.h"
@@ -166,7 +167,7 @@ namespace GH::Building
         Hint.Reset();
         SurfacePoint.Reset();
         NextUpdate = 0;
-        // 点击目录后保留光标，数字键快捷切换则沿用原镜头模式。
+        // 施工使用自由指针，快捷栏进入时记下离开目录后恢复的镜头模式。
         auto Reply = View->SwitchBlueprintMode(!bFromCatalog && Quick());
         if (Mode == EMode::Browse)
         {
@@ -182,6 +183,7 @@ namespace GH::Building
 
     void SBlueprintPanel::Refresh()
     {
+        TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_BlueprintPanel);
         using namespace GH::UIStyle;
         StockAmount.Reset();
         TitleBox.Reset();
@@ -287,8 +289,14 @@ namespace GH::Building
     FReply SBlueprintPanel::OnMouseMove(const FGeometry&,const FPointerEvent& Mouse)
     {
         if (!Picking) return FReply::Unhandled();
-        if (!Pack::Dragged(PickStart,Mouse.GetScreenSpacePosition())) return FReply::Handled();
-        Hotbar->PointAt(Mouse.GetScreenSpacePosition(),*Picking);
+        const FVector2D Point = Mouse.GetScreenSpacePosition();
+        if (!Pack::Dragged(PickStart,Point) || OverPanel(Point))
+        {
+            Hotbar->Model().ClearTarget();
+            Hint.Reset();
+            return FReply::Handled();
+        }
+        Hotbar->PointAt(Point,*Picking);
         Hint = Hotbar->Model().CanDropHere() ? BuildText::String(TEXT("松开绑定快捷格"),TEXT("Release to bind")) :
             BuildText::String(TEXT("拖到下方数字格，或点选后在场景中预览"),TEXT("Drag to a number slot or click to preview"));
         return FReply::Handled();
@@ -310,16 +318,16 @@ namespace GH::Building
         const FVector2D Point = Mouse.GetScreenSpacePosition();
         auto Reply = FReply::Handled().ReleaseMouseCapture().SetUserFocus(View->AsShared());
         if (!HasMouseCapture() || !Browsing()) return Reply;
-        if (Hotbar->PointAt(Point,Choice))
+        // 可移动目录可能覆盖快捷栏。单击只选中目录项，拖出目录后才允许绑定。
+        if (!Pack::Dragged(PickStart,Point)) return View->UseChoice(Choice).ReleaseMouseCapture();
+        if (!OverPanel(Point) && Hotbar->PointAt(Point,Choice))
         {
             const bool bBound = Hotbar->BindChoice(Choice);
             Hotbar->Model().ClearTarget();
             Notice = bBound ? BuildText::String(TEXT("已绑定快捷栏"),TEXT("Bound to hotbar")) :
                 BuildText::String(TEXT("请拖入数字格内"),TEXT("Drop inside a slot"));
-            return Reply;
         }
-        if (Pack::Dragged(PickStart,Point)) return Reply;
-        return View->UseChoice(Choice).ReleaseMouseCapture();
+        return Reply;
     }
 
     int32 SBlueprintPanel::PageStart(const TSharedRef<SScrollBox>& Rows,int32 Count,bool bGroups)
@@ -463,37 +471,32 @@ namespace GH::Building
                 return FReply::Handled();
             }, Cyan,"BlueprintCaptureEdit")];
         }
-        else if (Session.Volume())
+        else if (Session.NeedsConfirmation())
         {
-            Bar->AddSlot().AutoWidth()[BlueprintButton(TEXT("−"),[this]{ return AdjustLayers(-1); },Cyan,"LayersMinus")];
-            Bar->AddSlot().AutoWidth().Padding(5,0)[BlueprintButton(
-                FText::Format(BuildText::Label(TEXT("{0} 层 +"),TEXT("{0} layers +")),Session.Volume()->Layers).ToString(),
-                [this]{ return AdjustLayers(1); },Cyan,"LayersPlus")];
-            Bar->AddSlot().AutoWidth().Padding(5,0)[BlueprintButton(
-                FText::Format(BuildText::Label(TEXT("{0} 确认"),TEXT("{0} Confirm")),Preferences->Label(EKeys::Enter)).ToString(),
-                [this]{ return Confirm(); },Gold,"BuildConfirm")];
-        }
-        else if (Session.RefitId())
-        {
-            Bar->AddSlot().AutoWidth().Padding(5,0)[BlueprintButton(
-                FText::Format(BuildText::Label(TEXT("{0} 确认改造"),TEXT("{0} Apply changes")),Preferences->Label(EKeys::Enter)).ToString(),
-                [this]{ return Confirm(); },Gold,"BuildRefitConfirm")];
+            const bool bVolume = Session.Volume().IsSet();
+            if (bVolume)
+            {
+                Bar->AddSlot().AutoWidth()[BlueprintButton(TEXT("−"),[this]{ return AdjustLayers(-1); },Cyan,"LayersMinus")];
+                Bar->AddSlot().AutoWidth().Padding(5,0)[BlueprintButton(
+                    FText::Format(BuildText::Label(TEXT("{0} 层 +"),TEXT("{0} layers +")),Session.Volume()->Layers).ToString(),
+                    [this]{ return AdjustLayers(1); },Cyan,"LayersPlus")];
+            }
+            const auto ConfirmText = TAttribute<FText>::CreateLambda([this,bVolume] {
+                const auto Format = bVolume ? BuildText::Label(TEXT("{0} 确认"),TEXT("{0} Confirm")) :
+                    BuildText::Label(TEXT("{0} 确认改造"),TEXT("{0} Apply changes"));
+                return FText::Format(Format,Preferences->Label(EKeys::Enter));
+            });
+            Bar->AddSlot().AutoWidth().Padding(5,0)[ActionButton(bVolume ? "BuildConfirm" : "BuildRefitConfirm",
+                ConfirmText,[this]{ return Confirm(); },Gold,FMargin(10,6))];
         }
         else
         {
-            Bar->AddSlot().AutoWidth()[AlignmentControls(Session.Alignment, false, [this](EAlignmentCommand Command)
-            {
-                if (Session.Busy() || Held()) return FReply::Handled();
-                Session.Alignment.Adjust(Command);
-                InvalidateCandidate();
-                Aim();
-                return FReply::Handled().SetUserFocus(View->AsShared());
-            },[this]{ InvalidateCandidate(); })];
-            Bar->AddSlot().AutoWidth().Padding(4,0)[BlueprintButton(Session.bMirror ? BuildText::String(TEXT("取消镜像"),TEXT("Unmirror")) :
+            Bar->AddSlot().AutoWidth()[AlignmentControls(Session.Alignment, false, [this]{ InvalidateCandidate(); })];
+            Bar->AddSlot().AutoWidth().Padding(4,0)[BlueprintButton(Session.Alignment.Mirrored() ? BuildText::String(TEXT("取消镜像"),TEXT("Unmirror")) :
                 BuildText::String(TEXT("镜像"),TEXT("Mirror")), [this]
             {
                 if (Session.Submitted() || Held()) return FReply::Handled();
-                Session.bMirror = !Session.bMirror;
+                Session.Alignment.ToggleMirror();
                 InvalidateCandidate();
                 Refresh();
                 return FReply::Handled();
@@ -504,7 +507,7 @@ namespace GH::Building
         if (Mode != EMode::Place || Session.RefitId() || Session.Volume()) return Bar;
         return AlignmentToolbar(Session.Alignment, View,Preferences,[this]
         {
-            return Session.bMirror ? BuildText::Label(TEXT("镜像组合"),TEXT("Mirrored set")) :
+            return Session.Alignment.Mirrored() ? BuildText::Label(TEXT("镜像组合"),TEXT("Mirrored set")) :
                 BuildText::Label(TEXT("组合件"),TEXT("Set"));
         },Bar);
     }

@@ -14,23 +14,6 @@
 
 namespace GH::Building
 {
-    namespace
-    {
-        template<class F>
-        TSharedRef<SButton> PlateButton(FText Text, F Click, bool bPrimary = false)
-        {
-            static const FButtonStyle Style = FButtonStyle()
-                .SetNormal(FSlateRoundedBoxBrush(FLinearColor::White,9.f))
-                .SetHovered(FSlateRoundedBoxBrush(FLinearColor::White,9.f,UIStyle::Cyan,1.f))
-                .SetPressed(FSlateRoundedBoxBrush(FLinearColor(.72f,.85f,.9f),9.f));
-            static const FLinearColor Accent(FColor(101,239,212));
-            static const FLinearColor Dark(FColor(27,49,69));
-            return SNew(SButton).ButtonStyle(&Style).TextStyle(UIStyle::Action()).IsFocusable(false)
-                .ButtonColorAndOpacity(bPrimary ? Accent : Dark).ForegroundColor(bPrimary ? UIStyle::Ink : Accent)
-                .HAlign(HAlign_Center).ContentPadding(FMargin(12,7)).Text(Text).OnClicked_Lambda(MoveTemp(Click));
-        }
-    }
-
     void SBlueprintPanel::ShowSet(const FBlueprintDesign& Design,const FString& Name)
     {
         HeldPlate = {};
@@ -53,7 +36,7 @@ namespace GH::Building
                 .Text(Label).OverflowPolicy(ETextOverflowPolicy::Ellipsis)]];
         if (HeldPlate.Rows)
         {
-            const auto Adjust = PlateButton(BuildText::Label(TEXT("调整"),TEXT("Adjust")),[this]{ return EditPlate(); });
+            const auto Adjust = UIStyle::ActionButton(NAME_None, BuildText::Label(TEXT("调整"),TEXT("Adjust")),[this]{ return EditPlate(); });
             Adjust->SetVisibility(TAttribute<EVisibility>::CreateLambda([this]{ return Quick() ? EVisibility::Visible : EVisibility::Collapsed; }));
             Adjust->SetEnabled(TAttribute<bool>::CreateLambda([this]{ return Session.CanRegister(*Placements); }));
             Row->AddSlot().AutoWidth().VAlign(VAlign_Center)
@@ -89,8 +72,8 @@ namespace GH::Building
             Refresh();
             return FReply::Handled();
         };
-        const auto Less = PlateButton(INVTEXT("−"),[Change]{ return Change(-1); });
-        const auto More = PlateButton(INVTEXT("+"),[Change]{ return Change(1); });
+        const auto Less = UIStyle::ActionButton(NAME_None, INVTEXT("−"),[Change]{ return Change(-1); });
+        const auto More = UIStyle::ActionButton(NAME_None, INVTEXT("+"),[Change]{ return Change(1); });
         Less->SetEnabled(P.Rows > 1);
         More->SetEnabled(P.Rows < 20);
         TArray<uint8> Data;
@@ -101,7 +84,7 @@ namespace GH::Building
             TArray<uint8> Other;
             return Entry.Digest == Digest && EncodeBlueprint(Entry.Design,Other) && Data == Other;
         });
-        const auto Copy = PlateButton(bSaved ? Label(TEXT("已保存"),TEXT("Saved")) :
+        const auto Copy = UIStyle::ActionButton(NAME_None, bSaved ? Label(TEXT("已保存"),TEXT("Saved")) :
             Label(TEXT("保存构件"),TEXT("Save part")),[this,Draft,Kind,Width]
         {
             if (Mode != EMode::Plate) return FReply::Handled();
@@ -120,7 +103,7 @@ namespace GH::Building
             return FReply::Handled();
         });
         Copy->SetEnabled(!bSaved);
-        const auto Done = PlateButton(Label(TEXT("完成"),TEXT("Done")),[this,Draft,Caption]
+        const auto Done = UIStyle::ActionButton(NAME_None, Label(TEXT("完成"),TEXT("Done")),[this,Draft,Caption]
         {
             if (Mode != EMode::Plate) return FReply::Handled();
             if (HeldPlate.Rows == DraftPlate.Rows && HeldPlate.bVertical == DraftPlate.bVertical) return Back();
@@ -131,7 +114,7 @@ namespace GH::Building
             }
             HeldPlate = DraftPlate;
             return Equip();
-        },true);
+        },UIStyle::Cyan);
         return SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight()
             [
@@ -159,7 +142,7 @@ namespace GH::Building
                 + SHorizontalBox::Slot().VAlign(VAlign_Center).Padding(0,0,6,0)
                 [SNew(STextBlock).AutoWrapText(true).Text(FText::FromString(Summary(Draft->Parts))).ColorAndOpacity(UIStyle::Muted)]
                 + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-                [PlateButton(P.bVertical ? Label(TEXT("平铺"),TEXT("Lay flat")) : Label(TEXT("竖放"),TEXT("Stand up")),
+                [UIStyle::ActionButton(NAME_None, P.bVertical ? Label(TEXT("平铺"),TEXT("Lay flat")) : Label(TEXT("竖放"),TEXT("Stand up")),
                     [Change]{ return Change(0); })]
             ]
             + SVerticalBox::Slot().AutoHeight()

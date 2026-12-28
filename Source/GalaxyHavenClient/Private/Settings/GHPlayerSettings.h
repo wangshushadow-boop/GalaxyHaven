@@ -25,7 +25,9 @@ public:
     void ResetWindowLayouts();
     bool Flush();
     bool Failed() const { return bFailed; }
+    static FInputChord MakeChord(FKey Key, const FModifierKeysState& Mods);
     FKey Resolve(FKey Key, const FModifierKeysState& Mods) const;
+    FText ChordLabel(const FInputChord& Chord) const;
     FText Label(FKey Logical) const;
     FText Hint(const FText& Text,bool bAlways=false) const;
     const FInputChord& Binding(int32 Slot) const { return Bindings[Slot]; }

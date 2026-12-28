@@ -1,10 +1,12 @@
 #include "UI/Inventory/SGHHotbar.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "UI/Building/GHBuildIcons.h"
 #include "UI/Building/GHBuildText.h"
 #include "Widgets/Layout/SScaleBox.h"
 #include "UI/Inventory/SGHFieldPack.h"
 #include "Building/GHBlueprintLibrary.h"
 #include "UI/GHUIStyle.h"
+#include "UI/GHUILayout.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
@@ -106,6 +108,7 @@ namespace GH::Pack
         const bool bNowEnglish = Building::BuildText::English();
         const int32 Snapshot = LayoutVersion(Layout);
         if (Version == Snapshot && bEnglish == bNowEnglish && CachedRevision == Bindings->Revision()) return;
+        TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_Hotbar);
         bEnglish = bNowEnglish;
         CachedRevision = Bindings->Revision();
         Version = Snapshot;
@@ -154,7 +157,7 @@ namespace GH::Pack
 
     bool SHotbar::PointAt(FVector2D Point, const FBinding& Choice)
     {
-        if (!GetCachedGeometry().IsUnderLocation(Point))
+        if (!UI::VisibleAt(AsShared(),Point))
         {
             Bindings->ClearTarget();
             return false;
@@ -162,7 +165,7 @@ namespace GH::Pack
         int32 Target = INDEX_NONE;
         for (int32 I = 0; I < FHotbar::Count; ++I)
         {
-            if (!Cells[I]->GetCachedGeometry().IsUnderLocation(Point)) continue;
+            if (!Cells[I]->GetTickSpaceGeometry().IsUnderLocation(Point)) continue;
             Target = I;
             break;
         }

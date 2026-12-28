@@ -1,4 +1,5 @@
 #include "Building/GHStockSolid.h"
+#include "GameToolsSpace.h"
 
 namespace GH::Building::Module::Solid
 {
@@ -9,16 +10,12 @@ namespace GH::Building::Module::Solid
 
     int32 PrimarySide(FVector Normal)
     {
-        int32 Axis = FMath::Abs(Normal.X) >= FMath::Abs(Normal.Y) ? 0 : 1;
-        if (FMath::Abs(Normal.Z) > FMath::Abs(Normal[Axis])) Axis = 2;
-        return Normal[Axis] > 0. ? Axis+1 : -Axis-1;
+        return gametools::building::primary_side(Axes(Normal));
     }
 
     FVector FaceNormal(int32 Side)
     {
-        FVector N = FVector::ZeroVector;
-        if (Side != 0) N[FMath::Abs(Side)-1] = Side > 0 ? 1. : -1.;
-        return N;
+        return FromAxes(gametools::building::face_normal(Side));
     }
 
     int32 FaceOf(FVector LocalNormal)

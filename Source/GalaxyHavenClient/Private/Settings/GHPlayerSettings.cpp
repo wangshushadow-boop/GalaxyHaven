@@ -49,27 +49,26 @@ namespace GH::Options
                 {EKeys::A,TEXT("左移"),TEXT("Move left"),EKeys::Left},
                 {EKeys::D,TEXT("右移"),TEXT("Move right"),EKeys::Right},
                 {EKeys::SpaceBar,TEXT("跳跃"),TEXT("Jump")},
-                {EKeys::LeftShift,TEXT("快跑 / 飞行加速"),TEXT("Sprint / flight boost"),EKeys::RightShift},
+                {EKeys::LeftShift,TEXT("快跑"),TEXT("Sprint"),EKeys::RightShift},
                 {EKeys::LeftControl,TEXT("翻滚"),TEXT("Roll"),EKeys::RightControl},
                 {EKeys::C,TEXT("蹲下"),TEXT("Crouch")},
                 {EKeys::LeftMouseButton,TEXT("使用 / 攻击 / 放置"),TEXT("Use / attack / place")},
-                {EKeys::RightMouseButton,TEXT("瞄准 / 防御 / 按住飞行"),TEXT("Aim / guard / hold to fly")},
-                {EKeys::R,TEXT("旋转 / 工具模式"),TEXT("Rotate / tool mode")},
+                {EKeys::RightMouseButton,TEXT("瞄准 / 防御 / 建造环视"),TEXT("Aim / guard / look around while building")},
+                {EKeys::R,TEXT("切换姿态 / 工具模式"),TEXT("Cycle pose / tool mode")},
                 {EKeys::LeftAlt,TEXT("复位朝向与对齐"),TEXT("Reset orientation and alignment"),EKeys::RightAlt},
                 {EKeys::T,TEXT("绞盘"),TEXT("Winch")},
                 {EKeys::Y,TEXT("敲击接头"),TEXT("Strike joint")},
                 {EKeys::X,TEXT("收起 / 解除"),TEXT("Stow / release")},
                 {EKeys::Tab,TEXT("背包"),TEXT("Backpack"),EKeys::I},
-                {EKeys::Z,TEXT("按住暂时解除吸附"),TEXT("Hold to disable snapping")},
                 {EKeys::B,TEXT("建造"),TEXT("Build")},
                 {EKeys::Enter,TEXT("确认建造"),TEXT("Confirm build")},
                 {EKeys::M,TEXT("星图"),TEXT("Star chart")},
                 {EKeys::J,TEXT("营地"),TEXT("Camp")},
-                {EKeys::F,TEXT("拾取 / 锁定放置点"),TEXT("Pick up / lock placement")},
-                {EKeys::E,TEXT("私人箱子 / 镜头上升"),TEXT("Chest / camera up")},
+                {EKeys::F,TEXT("拾取"),TEXT("Pick up")},
+                {EKeys::E,TEXT("私人箱子"),TEXT("Chest")},
                 {EKeys::K,TEXT("长剑"),TEXT("Sword")},
                 {EKeys::U,TEXT("弓箭"),TEXT("Bow")},
-                {EKeys::Q,TEXT("选择目标 / 镜头下降"),TEXT("Select target / camera down")},
+                {EKeys::Q,TEXT("选择目标"),TEXT("Select target")},
                 {EKeys::H,TEXT("上车 / 下车"),TEXT("Mount / dismount")},
                 {EKeys::L,TEXT("疾步"),TEXT("Dash")},
                 {EKeys::Home,TEXT("复位镜头 / 恢复跟随"),TEXT("Reset camera / follow")},
@@ -78,7 +77,7 @@ namespace GH::Options
             };
             const auto Slots = HotbarActions();
             Rows.Append(Slots.GetData(), Slots.Num());
-            Rows.Add(FAction{EKeys::MiddleMouseButton,TEXT("取样 / 平移建造镜头"),TEXT("Sample / pan build camera")});
+            Rows.Add(FAction{EKeys::MiddleMouseButton,TEXT("建造取样"),TEXT("Sample building piece")});
             return Rows;
         }();
         return Table;
@@ -332,10 +331,15 @@ void UGHPlayerSettings::ResetAction(int32 Index)
     Flush();
 }
 
+FInputChord UGHPlayerSettings::MakeChord(FKey Key, const FModifierKeysState& Mods)
+{
+    return FInputChord(Key, Mods.IsShiftDown(), Mods.IsControlDown(), Mods.IsAltDown(), Mods.IsCommandDown());
+}
+
 FKey UGHPlayerSettings::Resolve(FKey Key,const FModifierKeysState& Mods) const
 {
     if (Key==EKeys::Escape) return Key;
-    int32 Slot=Conflict(FInputChord(Key,Mods.IsShiftDown(),Mods.IsControlDown(),Mods.IsAltDown(),Mods.IsCommandDown()));
+    int32 Slot=Conflict(MakeChord(Key,Mods));
     if (Slot==INDEX_NONE) Slot=Conflict(FInputChord(Key));
     return Slot==INDEX_NONE ? EKeys::Invalid : GH::Options::Actions()[Slot/2].Key;
 }
@@ -345,14 +349,19 @@ FText UGHPlayerSettings::Label(FKey Logical) const
     const int32 Index=GH::Options::Actions().IndexOfByPredicate([Logical](const GH::Options::FAction& A){return A.Key==Logical;});
     if (Index==INDEX_NONE) return Logical.GetDisplayName(false);
     const auto& Primary=Bindings[2*Index];
-    const auto& C=Primary.Key.IsValid() ? Primary : Bindings[2*Index+1];
+    return ChordLabel(Primary.Key.IsValid() ? Primary : Bindings[2*Index+1]);
+}
+
+FText UGHPlayerSettings::ChordLabel(const FInputChord& C) const
+{
     if (!C.Key.IsValid()) return INVTEXT("—");
+    if (C.HasAnyModifierKeys()) return C.GetInputText(false);
     if (C.Key==EKeys::LeftAlt) return INVTEXT("Alt");
     if (C.Key==EKeys::LeftShift) return INVTEXT("Shift");
     if (C.Key==EKeys::LeftControl) return INVTEXT("Ctrl");
-    if (C.Key==EKeys::MiddleMouseButton && !C.HasAnyModifierKeys()) return English() ? INVTEXT("MMB") : INVTEXT("中键");
-    if (C.Key==EKeys::LeftMouseButton && !C.HasAnyModifierKeys()) return English() ? INVTEXT("LMB") : INVTEXT("左键");
-    if (C.Key==EKeys::RightMouseButton && !C.HasAnyModifierKeys()) return English() ? INVTEXT("RMB") : INVTEXT("右键");
+    if (C.Key==EKeys::MiddleMouseButton) return English() ? INVTEXT("MMB") : INVTEXT("中键");
+    if (C.Key==EKeys::LeftMouseButton) return English() ? INVTEXT("LMB") : INVTEXT("左键");
+    if (C.Key==EKeys::RightMouseButton) return English() ? INVTEXT("RMB") : INVTEXT("右键");
     return C.GetInputText(false);
 }
 

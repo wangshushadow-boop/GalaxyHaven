@@ -14,7 +14,7 @@ namespace GH::Building::Module
     EPlacement Ground(const FHitResult& Hit, int32 Turns, FPiece& Part, FQuat Twist = FQuat::Identity);
     FVector GroundOrigin(const FPiece& P);
     void AlignGround(TConstArrayView<FPiece> Parts, FPiece& Part, const FHitResult* Surface = nullptr,
-        const FBuildingGrid* Index = nullptr);
+        const FBuildingGrid* Index = nullptr, bool bInherit = false);
     EPlacement CheckGround(const UWorld& World, FPiece& Part);
     TSet<int32> AffectedFootings(const FBuildingGrid* Grid, TConstArrayView<FPiece> Parts, FVector Center,
         const TSet<FIntVector>& Points);

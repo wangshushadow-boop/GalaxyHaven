@@ -12,6 +12,7 @@
 #include "Planet/GHHomeState.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
+#include "AI/GHSurfaceTraversal.h"
 #include "Tests/AutomationCommon.h"
 
 namespace

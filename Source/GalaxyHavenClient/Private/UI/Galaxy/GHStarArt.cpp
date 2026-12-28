@@ -1,4 +1,5 @@
 #include "UI/Galaxy/GHStarArt.h"
+#include "UI/GHUIDrawing.h"
 
 namespace GH::StarArt
 {
@@ -21,10 +22,7 @@ namespace GH::StarArt
 
     void FSprite::SetPixels(int32 Width, const TArray<FColor>& Pixels)
     {
-        Texture.Reset(UTexture2D::CreateTransient(Width, Width, PF_B8G8R8A8, NAME_None,
-            TConstArrayView64<uint8>(reinterpret_cast<const uint8*>(Pixels.GetData()), Pixels.Num() * sizeof(FColor))));
-        Texture->NeverStream = true;
-        Texture->UpdateResource();
+        Texture.Reset(UI::MakeTexture(FIntPoint(Width, Width), Pixels));
         Brush.SetResourceObject(Texture.Get());
     }
 

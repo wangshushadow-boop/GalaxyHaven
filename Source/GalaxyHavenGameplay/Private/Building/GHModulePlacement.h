@@ -51,13 +51,22 @@ namespace GH::Building::Module
     void AutoLinkBatch(TConstArrayView<FPiece> Parts, TArrayView<FPiece> Added, const FBuildingGrid* Grid = nullptr,
         const TMap<int32,int32>* Excluded = nullptr, const FPendingParts* Accepted = nullptr,
         const Blueprint::FNeighborhood* Cached = nullptr, TConstArrayView<FBox> Bounds = {});
-    void AlignHeading(const FPiece& Anchor, FPiece& Part);
-    EPlacement AlignFace(const FPiece& Host, FVector Point, FVector Normal, int32 Turns, FPiece& Part,
-        FIntPoint FaceOffset, FQuat Twist, bool bFreeAlign, bool bManualRotation, FVector* Contact, FSnapGuide* Guide);
+    inline FQuat FaceTwist(const FPiece& Host, int32 Turns, FQuat Twist, bool bFreeAlign, bool bManualRotation)
+    {
+        // 自动姿态由两端各自从宿主求出。手动转回零度仍按手动姿态放置。
+        return !bFreeAlign && !bManualRotation && !Turns ? Orientation(Host).GetNormalized() : Twist;
+    }
+    inline FVector FaceDelta(int32 Axis, FIntPoint Cm)
+    {
+        FVector Delta = FVector::ZeroVector;
+        Delta[Axis == 0 ? 1 : 0] = Cm.X;
+        Delta[Axis == 2 ? 1 : 2] = Cm.Y;
+        return Delta;
+    }
     EPlacement Fit(const FPiece& Host, FVector Point, FVector Normal, int32 Turns, FPiece& Part,
         FIntPoint FaceOffset = FIntPoint::ZeroValue, FQuat Twist = FQuat::Identity, bool bFreeAlign = false,
-        bool bManualRotation = false, FVector* Contact = nullptr, FSnapGuide* Guide = nullptr);
+        bool bManualRotation = false, FVector* Contact = nullptr);
     EPlacement Preview(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts, const FHitResult& Hit,
-        FGHPartSpec Spec, int32 Turns, FPiece& Part, FGHBuildRequest& Request, FText* Hint,
-        FQuat Twist = FQuat::Identity, bool bFreeAlign = false, const FBuildingGrid* Grid = nullptr, FSnapGuide* Guide = nullptr);
+        FGHPartSpec Spec, FPiece& Part, FGHBuildRequest& Request, FText* Hint,
+        const FBuildingGrid* Grid, TOptional<FVector>& Snap);
 }

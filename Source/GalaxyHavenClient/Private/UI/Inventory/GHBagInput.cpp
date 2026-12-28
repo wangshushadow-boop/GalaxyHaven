@@ -81,12 +81,6 @@ namespace GH::Pack
         FillGrid();
     }
 
-    FReply SFieldPack::Close()
-    {
-        ResetDrag();
-        return OnClose.IsBound() ? OnClose.Execute() : FReply::Handled();
-    }
-
     void SFieldPack::Tick(const FGeometry&, double, float)
     {
         if (Version != LayoutVersion(Layout()))
@@ -324,13 +318,6 @@ namespace GH::Pack
     {
         return HasMouseCapture() && Mouse.GetEffectingButton() == EKeys::LeftMouseButton ?
             Finish(Mouse.GetScreenSpacePosition()) : FReply::Unhandled();
-    }
-
-    FReply SFieldPack::OnKeyDown(const FGeometry&, const FKeyEvent& Event)
-    {
-        if (Event.GetKey() == EKeys::Escape || Event.GetKey() == EKeys::Tab || Event.GetKey() == EKeys::I)
-            return DismissSplit() ? FReply::Handled() : Close();
-        return FReply::Unhandled();
     }
 
     TSharedRef<SWidget> SFieldPack::DragLayer()

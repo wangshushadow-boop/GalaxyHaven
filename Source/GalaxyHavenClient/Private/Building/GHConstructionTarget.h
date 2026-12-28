@@ -24,7 +24,6 @@ namespace GH::Building
         UMaterialInterface* Material;
         FText& BrushHint;
         bool bPassivePreview;
-        bool bRotating;
         bool bShell;
 
         void Aim(EGHBuildAction Action, FVector Eye, FVector Direction, FVector2D Position, bool bDrag,

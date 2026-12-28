@@ -28,28 +28,29 @@ namespace GH::Building
         TBitArray<> DistantSlots;
         TArray<FVector> Corners;
         TArray<int32> Indices;
-        TMap<FIntPoint,TUniquePtr<FDynamicMesh3>> Cubes;
+        TMap<FIntVector,TUniquePtr<FDynamicMesh3>> StockMeshes;
         TStrongObjectPtr<UMaterialInterface> Material;
+        TStrongObjectPtr<UMaterialInterface> DistantMaterial;
 
-        // 所有方材的横截面相同。复用标准方块的拓扑与局部面色，截短只改变轴向比例。
+        // 每档方材复用相同的拓扑与纹理坐标，截短只改变轴向比例。
         void Append(FDynamicMesh3& Mesh, const FPiece& Part, FVector Origin)
         {
-            auto& Cube = Cubes.FindOrAdd(FIntPoint(Part.Spec.Material,Part.Spec.Finish));
-            if (!Cube)
+            auto& Stock = StockMeshes.FindOrAdd(FIntVector(Part.Spec.Material,Part.Spec.Finish,int32(Part.Spec.Shape)));
+            if (!Stock)
             {
                 FPartGeometry Block;
                 Block.Kind = EPart::Module;
-                Block.Spec.Shape = EGHShape::Cube;
+                Block.Spec.Shape = Part.Spec.Shape;
                 Block.Spec.Material = Part.Spec.Material;
                 Block.Spec.Finish = Part.Spec.Finish;
-                Cube = MakeUnique<FDynamicMesh3>(FBuildingView::BodyMesh(Block));
+                Stock = MakeUnique<FDynamicMesh3>(FBuildingView::BodyMesh(Block));
             }
-            if (!Mesh.HasAttributes()) Mesh.EnableMatchingAttributes(*Cube);
+            if (!Mesh.HasAttributes()) Mesh.EnableMatchingAttributes(*Stock);
             FDynamicMesh3::FAppendInfo Info;
-            Mesh.AppendWithOffsets(*Cube,&Info);
+            Mesh.AppendWithOffsets(*Stock,&Info);
             auto Pose = Part.Pose();
             Pose.AddToTranslation(-Origin);
-            Pose.MultiplyScale3D(FVector(1.,1.,Module::SpanCm(Part.Spec)/Module::PitchCm));
+            Pose.MultiplyScale3D(FVector(1.,1.,Module::SpanCm(Part.Spec)/Module::StockCm(Part.Spec.Shape)));
             for (int32 I = Info.VertexOffset; I < Info.VertexOffset+Info.NumVertex; ++I)
                 Mesh.SetVertex(I,Pose.TransformPosition(Mesh.GetVertex(I)),false);
         }
@@ -122,7 +123,7 @@ namespace GH::Building
                 if (!bVisible) continue;
                 if (!Visual)
                 {
-                    Visual = FBuildingView::MakeVisual(Scene,Material.Get());
+                    Visual = FBuildingView::MakeVisual(Scene,bDistant ? DistantMaterial.Get() : Material.Get());
                     Visual->ComponentTags.Add(bDistant ? TEXT("HomeBuildingDistant") : TEXT("HomeBuildingBatch"));
                     Origin = Part.Pose().GetLocation();
                     Visual->SetWorldLocation(Origin);
@@ -198,7 +199,8 @@ namespace GH::Building
         // 现场持有批次。切回星图时仍同步，重新进入同一现场无需重建或重复订阅。
         if (Scene.OnBuildingsChanged.IsBound()) return;
         auto Display = MakeShared<FBuildingBatches>();
-        Display->Material.Reset(Material);
+        Display->Material.Reset(BodyMaterial(Material));
+        Display->DistantMaterial.Reset(Material);
         Scene.OnBuildingsChanged.BindLambda([&Scene,Display](TConstArrayView<FPiece> Parts, TConstArrayView<int32> Changed)
         {
             Display->Sync(Scene,Parts,Changed);

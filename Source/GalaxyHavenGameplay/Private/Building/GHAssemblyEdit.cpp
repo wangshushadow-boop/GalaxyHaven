@@ -10,10 +10,9 @@ namespace GH::Building::Assembly
         // 偶数格方材的几何中心在两格之间。选靠近中间的一格作为组合编辑的旋转和拼接基准。
         FTransform CellPose(const FPiece& Part)
         {
-            Module::Solid::FGrid Points;
-            Module::Solid::Anchors(Part.Spec,1,Points);
             auto Pose = Part.Pose();
-            Pose.AddToTranslation(Pose.GetUnitAxis(EAxis::Z)*Points[(Points.Num()-1)/2].Z);
+            if (const auto Row = Module::Solid::Anchors(Part.Spec,1))
+                Pose.AddToTranslation(Pose.GetUnitAxis(EAxis::Z)*Row->at((Row->count-1)/2)[2]);
             return Pose;
         }
 
@@ -76,7 +75,7 @@ namespace GH::Building::Assembly
         if (!Turns && DeltaCm == FIntVector::ZeroValue) return EPlacement::NoChange;
         auto Draft = Design;
         const FVector Pivot = CellPose(Draft.Parts[Ids[0]-1]).GetLocation();
-        const FQuat Rotation(FVector::UpVector,UE_DOUBLE_HALF_PI*Turns);
+        const auto Rotation = Module::PlacementRotation(Turns,FQuat::Identity);
         const FTransform Delta(Rotation,Pivot-Rotation.RotateVector(Pivot)+FVector(DeltaCm));
         for (const int32 Id : Ids)
         {

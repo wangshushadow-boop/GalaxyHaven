@@ -32,13 +32,14 @@ bool FGHWildDistributionTest::RunTest(const FString&)
         const auto Samples = Field->BuildSurfaceSites();
         FHabitatStats Stats;
         const auto Eligible = BuildHabitats(*Field, Samples, &Stats);
-        int32 Reserved = 0, Water = 0, Land = 0, Grove = 0;
+        int32 Reserved = 0, Water = 0, Steep = 0, Land = 0, Grove = 0;
         for (const auto& Sample : Samples)
         {
             const FVector P = Sample.FootM;
             if (Field->IsReserved(P)) { ++Reserved; continue; }
             const auto Env = Field->Environment(P);
             if (Env.River > 0. || Env.Lake > 0.) { ++Water; continue; }
+            if (FieldSupport(*Field, P) < .88) { ++Steep; continue; }
             const bool NearRoot = Field->Trees().ContainsByPredicate(
                 [P](const FTree& Tree) { return FVector::Dist(P, Tree.RootM) <= 8.; });
             const auto Expected = Env.Bank > 0. ? EHabitat::Bank : P.Size() >= Field->Radius() + 5. ?
@@ -51,8 +52,8 @@ bool FGHWildDistributionTest::RunTest(const FString&)
             ++Land;
             if (Expected == EHabitat::Grove) ++Grove;
         }
-        TestTrue(TEXT("保留区和河湖床各计一次，林地按初始树根识别"), Reserved > 0 && Water > 0 && Grove > 0 &&
-            Stats.Reserved == Reserved && Stats.Water == Water && Land == Eligible.Num());
+        TestTrue(TEXT("保留区、河湖床和陡坡各计一次，林地按初始树根识别"), Reserved > 0 && Water > 0 && Steep > 0 && Grove > 0 &&
+            Stats.Reserved == Reserved && Stats.Water == Water && Stats.Steep == Steep && Land == Eligible.Num());
     }
 
     const int32 Repeated[] = {6101, 6101}, Descending[] = {6102, 6101};

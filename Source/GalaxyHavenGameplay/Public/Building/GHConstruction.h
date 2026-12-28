@@ -38,7 +38,7 @@ namespace GH::Building
 
     struct FConstructionPlan
     {
-        Module::FSnapGuide Snap;
+        TOptional<FVector> Snap; // 仅显示最终接点，无需保存或传输候选格。
         TArray<FPiece> BlueprintDraft; // 改建比对和展开失败反馈。普通展开成功后直接移交 Added。
         FConstructionCost Cost;
         TArray<FPiece> Added;

@@ -12,7 +12,7 @@ public:
         SLATE_EVENT(FOnClicked, OnResume)
     SLATE_END_ARGS()
     void Construct(const FArguments& Args, UGHPlayerSettings* InSettings);
-    void Open();
+    FReply Open();
     bool Active() const { return GetVisibility()!=EVisibility::Collapsed; }
     bool SupportsKeyboardFocus() const override { return true; }
     FReply OnPreviewKeyDown(const FGeometry&, const FKeyEvent& Event) override;
@@ -35,7 +35,8 @@ private:
     FText Tr(const TCHAR* CN, const TCHAR* EN) const;
     FReply Close();
     FReply Record(const FInputChord& Chord);
-    void ShowPage(GH::Options::EPage Index);
+    void ResetPageInput();
+    FReply ShowPage(GH::Options::EPage Index);
     TSharedRef<SWidget> Option(const GH::Options::FOption& Row);
     TSharedRef<SWidget> BindingRow(int32 Index);
     TSharedRef<SWidget> Footer();

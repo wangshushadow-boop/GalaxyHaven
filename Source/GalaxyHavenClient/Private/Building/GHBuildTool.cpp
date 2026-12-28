@@ -59,7 +59,7 @@ void SGHPlanetView::SetBuildAction(TOptional<EGHBuildAction> Action, TOptional<F
     ClearSelection();
     Modes.SetTool(Action);
     Camera.Controls.CancelClick();
-    ResetBuildView(Modes.Building());
+    ResetBuildView();
     BlockGun = {};
     if (Part) Construction.SelectPart(*Part, PreviousLength);
     else
@@ -80,6 +80,7 @@ FReply SGHPlanetView::SelectAction(EGHBuildAction Action, bool bKeepBagOpen)
     SetBuildAction(Action);
     if (bKeepBagOpen) return FReply::Handled();
     if (Modes.BagOpen()) return CloseForTool(UsesLookCamera());
+    if (IsMouseLook()) return MouseLook(false);
     return FReply::Handled().SetUserFocus(SharedThis(this));
 }
 
@@ -106,57 +107,40 @@ GH::Building::FBuildAlignment* SGHPlanetView::RotationTarget()
 
 bool SGHPlanetView::HandleRotationKey(const FKeyEvent& Event)
 {
-    const FKey Key = Event.GetKey();
-    if (Key == EKeys::R)
-    {
-        if (BuildRotation) return true;
-        if (!RotationTarget()) return false;
-        if (!Event.IsRepeat())
-        {
-            BuildRotation = FBuildRotation{AimPoint(), FPlatformTime::Seconds() + .3};
-            if (BlueprintActive()) Blueprints->RefreshRotation();
-        }
-        return true;
-    }
-    if (!BuildRotation) return false;
-    if (Key == EKeys::LeftShift || Key == EKeys::RightShift)
+    if (BuildRotation && (Event.GetKey() == EKeys::LeftShift || Event.GetKey() == EKeys::RightShift))
     {
         BuildRotation->TapUntil = 0.;
         return true;
     }
-    const int32 Axis = Key == EKeys::X ? 0 : Key == EKeys::Y ? 1 : Key == EKeys::Z ? 2 : INDEX_NONE;
-    if (Axis == INDEX_NONE) return false;
+    if (Event.GetKey() != EKeys::R) return false;
+    if (BuildRotation) return true;
+    const auto* Target = RotationTarget();
+    if (!Target) return false;
     if (!Event.IsRepeat())
     {
-        BuildRotation->TapUntil = 0.;
-        if (auto* Target = RotationTarget()) Target->SelectAxis(Axis);
-        if (BlueprintActive()) Blueprints->RefreshRotation();
+        BuildFocus.PinCamera();
+        BuildRotation = FBuildRotation{AimPoint(), FPlatformTime::Seconds() + .3, Target->TiltAxis()};
     }
     return true;
 }
 
-void SGHPlanetView::RotateBuild(int32 Degrees)
+void SGHPlanetView::RotateBuild(int32 TiltDegrees)
 {
     auto* Target = RotationTarget();
-    if (!Target || !Degrees) return;
-    if (BuildRotation) BuildRotation->TapUntil = 0.;
-    Target->RotateDegrees(Preferences->On(GH::Options::EId::Reverse) ? -Degrees : Degrees);
+    if (!Target) return;
+    const bool bReverse = Preferences->On(GH::Options::EId::Reverse);
+    if (TiltDegrees && BuildRotation)
+    {
+        BuildRotation->TapUntil = 0.;
+        Target->Tilt(BuildRotation->TiltAxis,bReverse ? -TiltDegrees : TiltDegrees);
+    }
+    else Target->CyclePose(bReverse);
     if (BlueprintActive()) Blueprints->RefreshRotation();
     else
     {
         Buildings.Outlines.Invalidate();
         Construction.ClearPreview();
     }
-}
-
-FReply SGHPlanetView::AlignBuild(GH::Building::EAlignmentCommand Command)
-{
-    if (Construction.Draft().Stroke || Construction.Draft().Frozen || (!EntryDrag().Pulling() && Modes.Action() != EGHBuildAction::Place)) return FReply::Handled();
-    Construction.Alignment.AdjustStock(Command);
-    ClearBuildPreview();
-    if (EntryDrag().Pulling()) AimEntry(LastPoint);
-    else if (LastBuildPoint) AimBrush(*LastBuildPoint);
-    return FReply::Handled().SetUserFocus(SharedThis(this));
 }
 
 FReply SGHPlanetView::NextJoint()
@@ -176,7 +160,7 @@ int32 SGHPlanetView::SubmitPlacement(const FGHBuildRequest& Request)
 GH::Building::FConstructionTarget SGHPlanetView::BuildTarget()
 {
     return {Construction, BuildFocus, *Walker.Get(), Camera, *Preferences, Buildings,
-        TerrainMaterial.Get(), BrushHint, bPassivePreview, IsBuildRotating(), BlockGun.Shell()};
+        TerrainMaterial.Get(), BrushHint, bPassivePreview, BlockGun.Shell()};
 }
 
 void SGHPlanetView::ClearBuildPreview()
@@ -219,12 +203,11 @@ FReply SGHPlanetView::SampleConstruction()
     return Reply;
 }
 
-FReply SGHPlanetView::BeginConstruction(const FPointerEvent& Mouse)
+FReply SGHPlanetView::BeginConstruction()
 {
     using namespace GH::Building;
-    if (!Walker.IsValid() || !Camera.Actor() || Construction.Draft().Stroke || Placements.Pending() ||
-        (!IsMouseLook() && !IsWorldPoint(Mouse.GetScreenSpacePosition()))) return FReply::Handled();
-    const bool bLook = BeginToolPress(Mouse);
+    if (!Walker.IsValid() || !Camera.Actor() || Placements.Pending() || !IsWorldPoint(PressPoint))
+        return FReply::Handled();
     if (Construction.Draft().Frozen) return ConfirmStock();
     if (Modes.Placing() && Construction.Alignment.Mode() == EGHBuildPattern::Span)
     {
@@ -242,21 +225,19 @@ FReply SGHPlanetView::BeginConstruction(const FPointerEvent& Mouse)
     const auto Result = Construction.Press(Modes.Action(), PressPoint,
         [this](FGHBuildRequest& Start) { AimBrush(PressPoint, &Start); });
     if (Result == EStrokeResult::Freeze) return MouseLook(false);
-    return Result == EStrokeResult::Drag && !bLook ? CapturePress() : FReply::Handled();
+    return Result == EStrokeResult::Drag ? CapturePress() : FReply::Handled();
 }
 
-FReply SGHPlanetView::EndConstruction(const FPointerEvent& Mouse)
+FReply SGHPlanetView::EndConstruction()
 {
     using namespace GH::Building;
-    const bool bLook = IsMouseLook();
-    const FVector2D End = bLook ? LastPoint : FVector2D(Mouse.GetScreenSpacePosition());
     const auto Result = Construction.Release(HasMouseCapture() && Walker.IsValid(),
-        [this, End] { AimBrush(End); });
+        [this] { AimBrush(LastPoint); });
     if (Result == EStrokeResult::Submit) SubmitPlacement(*Construction.Shown());
     else if (Result == EStrokeResult::Freeze) UnlockPlacement();
     else if (Result == EStrokeResult::Stale) BrushHint = BuildText::Reason(EPlacement::Stale);
     ClearBuildPreview();
-    return FinishToolPress(bLook, Result == EStrokeResult::Freeze);
+    return FinishToolPress(Result == EStrokeResult::Freeze);
 }
 
 FReply SGHPlanetView::ConfirmStock()

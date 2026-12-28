@@ -45,7 +45,7 @@ namespace GH::Building
         EStrokeResult Press(EGHBuildAction Action, FVector2D Point, TFunctionRef<void(FGHBuildRequest&)> Probe);
         EStrokeResult Release(bool bCaptured, TFunctionRef<void()> Probe);
         bool Confirm(TFunctionRef<void(const FGHBuildRequest&)> Probe);
-        FGHBuildRequest Batch(FVector Aim) const;
+        FGHBuildRequest Batch(FVector Aim);
         EPlacement CheckTarget(const FGHBuildRequest& Actual, EPlacement Result, int32 Revision, int32 TerrainRevision);
 
         void MeasureTrim(const FPiece& Target, int32 Revision);
@@ -64,6 +64,7 @@ namespace GH::Building
 
     private:
         FGHPartSpec Spec;
+        FBuildGesture Gesture;
         FConstructionDraft Edit;
         TOptional<FGHBuildRequest> Candidate;
         FVector2D PreviewPoint = FVector2D::ZeroVector;

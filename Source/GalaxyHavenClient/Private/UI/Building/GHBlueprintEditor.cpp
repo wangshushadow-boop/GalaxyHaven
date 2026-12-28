@@ -1,5 +1,6 @@
 #include "UI/Building/SGHBlueprintPanel.h"
 #include "UI/Building/GHBuildText.h"
+#include "Settings/GHPlayerSettings.h"
 #include "UI/Building/SBuildSurface.h"
 #include "Camera/GHCamera.h"
 #include "Camera/GHCameraProjection.h"
@@ -127,7 +128,7 @@ namespace GH::Building
         }
         if (Selected.FromSite() && !Selected.Matches(Scene))
         {
-            Hint = TEXT("现场已变化。左键重新选取，或保留旧草稿仅在本机保存");
+            Hint = Preferences->Hint(INVTEXT("现场已变化。左键重新选取，或保留旧草稿仅在本机保存"),true).ToString();
             Preview.Clear();
             return;
         }

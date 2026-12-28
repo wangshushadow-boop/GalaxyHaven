@@ -15,8 +15,7 @@
 
 namespace GH::Building
 {
-    TSharedRef<SWidget> AlignmentControls(FBuildAlignment& Alignment, bool bStock,
-        TFunction<FReply(EAlignmentCommand)> Align, TFunction<void()> Update)
+    TSharedRef<SWidget> AlignmentControls(FBuildAlignment& Alignment, bool bStock, TFunction<void()> Update)
     {
         using namespace GH::UIStyle;
         const auto Bar = SNew(SHorizontalBox);
@@ -29,13 +28,12 @@ namespace GH::Building
                 .OnClicked_Lambda([Click]{ return Click(); })
             ];
         };
-        const auto Orientation = [&](EAlignmentCommand Command, FName Name, FText Title)
+        Add("BuildAlign",[]{ return BuildText::Label(TEXT("自动对齐"),TEXT("Auto align")); },[&Alignment,Update]
         {
-            Add(Name,[Title]{ return Title; },[Align,Command]{ return Align(Command); });
-        };
-        Orientation(EAlignmentCommand::Axis,"BuildAxis",BuildText::Label(TEXT("换向"),TEXT("Orient")));
-        Orientation(EAlignmentCommand::Flip,"BuildFlip",BuildText::Label(TEXT("翻面"),TEXT("Flip")));
-        Orientation(EAlignmentCommand::Auto,"BuildAlign",BuildText::Label(TEXT("自动对齐"),TEXT("Align")));
+            Alignment.ResetRotation();
+            Update();
+            return FReply::Handled();
+        });
         Add("BuildFree",[&Alignment]{ return Alignment.Free() ? BuildText::Label(TEXT("自由"),TEXT("Free")) :
             BuildText::Label(TEXT("吸附"),TEXT("Snap")); },[&Alignment,Update]
         {
@@ -78,17 +76,7 @@ namespace GH::Building
                 + SHorizontalBox::Slot().AutoWidth().Padding(7,0).VAlign(VAlign_Center)
                 [
                     SNew(STextBlock).ColorAndOpacity(Gold).Font(FCoreStyle::GetDefaultFontStyle("Bold",10))
-                    .Text_Lambda([&Alignment,View,Item]
-                    {
-                        if (View->IsBuildFlying()) return BuildText::Label(TEXT("自由飞行"),TEXT("Free camera"));
-                        if (View->IsBuildRotating())
-                            return FText::Format(INVTEXT("{0}  ·  {1}"),Item(),
-                                FText::FromString(FString::Printf(TEXT("%c  %.1f°"),TEXT("XYZ")[Alignment.AxisIndex()],Alignment.AngleDegrees())));
-                        if (View->IsBuildLocked())
-                            return FText::Format(BuildText::Label(TEXT("已锁定  {0}"),TEXT("Locked  {0}")),
-                                FText::FromString(FString::Printf(TEXT("(%+d, %+d) cm"),Alignment.Offset().X,Alignment.Offset().Y)));
-                        return Item();
-                    })
+                    .Text_Lambda([Item]{ return Item(); })
                 ]
                 + SHorizontalBox::Slot().FillWidth(1.f).Padding(4,0,10,0).VAlign(VAlign_Center)
                 [
@@ -96,30 +84,17 @@ namespace GH::Building
                     .Text_Lambda([&Alignment,View,Preferences]
                     {
                         if (!Preferences->On(Options::EId::Hints)) return FText::GetEmpty();
-                        if (View->IsBuildFlying())
-                            return FText::Format(BuildText::Label(
-                                TEXT("鼠标转向    {0}{1}{2}{3} 移动    {4} 降  {5} 升    {6} 加速    滚轮推拉    松开{7}停留    {8} 跟随"),
-                                TEXT("Mouse Look    {0}{1}{2}{3} Move    {4} Down  {5} Up    {6} Boost    Wheel Dolly    Release {7} to stay    {8} Follow")),
-                                Preferences->Label(EKeys::W),Preferences->Label(EKeys::A),Preferences->Label(EKeys::S),Preferences->Label(EKeys::D),
-                                Preferences->Label(EKeys::Q),Preferences->Label(EKeys::E),Preferences->Label(EKeys::LeftShift),
-                                Preferences->Label(EKeys::RightMouseButton),Preferences->Label(EKeys::Home));
                         if (View->IsBuildRotating())
-                            return FText::Format(BuildText::Label(TEXT("{0}+{1}/{2}/{3} 选轴    滚轮 ±15°    Shift + 滚轮 ±1°"),
-                                TEXT("{0}+{1}/{2}/{3} Axis    Wheel ±15°    Shift + Wheel ±1°")),
-                                Preferences->Label(EKeys::R),Preferences->Label(EKeys::X),Preferences->Label(EKeys::Y),Preferences->Label(EKeys::Z));
-                        if (View->IsBuildLocked())
-                            return FText::Format(BuildText::Label(TEXT("方向键 20 cm    Shift + 方向键 1 cm    {0} 确认    {1} 解锁"),
-                                TEXT("Arrows 20 cm    Shift + Arrows 1 cm    {0} Place    {1} Unlock")),
-                                Preferences->Label(EKeys::LeftMouseButton),Preferences->Label(EKeys::F));
+                            return BuildText::Label(TEXT("滚轮 调角    Shift + 滚轮 微调"),TEXT("Wheel Tilt    Shift + Wheel Fine tilt"));
                         if (Alignment.Mode() == EGHBuildPattern::Span)
-                            return FText::Format(BuildText::Label(TEXT("{0} 选两端    {1} 取消 / 按住飞行    滚轮 缩放"),
-                                TEXT("{0} Pick ends    {1} Cancel / hold to fly    Wheel Zoom")),
+                            return FText::Format(BuildText::Label(TEXT("{0} 选两端    {1} 环视    滚轮 缩放    Esc 取消"),
+                                TEXT("{0} Pick ends    {1} Look    Wheel Zoom    Esc Cancel")),
                                 Preferences->Label(EKeys::LeftMouseButton),Preferences->Label(EKeys::RightMouseButton));
                         return FText::Format(BuildText::Label(
-                            TEXT("{0} 放置 / 拖铺    {1} 取消 / 按住飞行    滚轮 缩放    {2} 转90° / 按住调角    {3} 锁定    {4} 取样 / 拖移"),
-                            TEXT("{0} Place / drag    {1} Cancel / hold to fly    Wheel Zoom    {2} 90° / hold to turn    {3} Lock    {4} Sample / pan")),
+                            TEXT("{0} 放置 / 拖建    {1} 环视    滚轮 缩放    {2} 换姿态 / 按住调角    {3} 取样    Esc 取消"),
+                            TEXT("{0} Place / drag    {1} Look    Wheel Zoom    {2} Cycle pose / hold to tilt    {3} Sample    Esc Cancel")),
                             Preferences->Label(EKeys::LeftMouseButton),Preferences->Label(EKeys::RightMouseButton),
-                            Preferences->Label(EKeys::R),Preferences->Label(EKeys::F),Preferences->Label(EKeys::MiddleMouseButton));
+                            Preferences->Label(EKeys::R),Preferences->Label(EKeys::MiddleMouseButton));
                     })
                 ]
                 + SHorizontalBox::Slot().AutoWidth()
@@ -128,9 +103,6 @@ namespace GH::Building
                     .IsFocusable(false).ButtonColorAndOpacity(Ink).ForegroundColor(Cyan)
                     .Text_Lambda([&Alignment]{ return Alignment.Expanded() ? BuildText::Label(TEXT("收起"),TEXT("Less")) :
                         BuildText::Label(TEXT("工具"),TEXT("Tools")); })
-                    .ToolTipText_Lambda([Preferences]{ return FText::Format(BuildText::Label(
-                        TEXT("{0} 取消    按住 {1} 自由放置    Esc 释放鼠标"),TEXT("{0} Cancel    Hold {1} Free    Esc Release cursor")),
-                        Preferences->Label(EKeys::RightMouseButton),Preferences->Label(EKeys::Z)); })
                     .OnClicked_Lambda([&Alignment]{ Alignment.ToggleTools(); return FReply::Handled(); })
                 ]
             ];
@@ -144,7 +116,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildConstructionBar()
     const auto Tools = SNew(SHorizontalBox)
         + SHorizontalBox::Slot().AutoWidth()
         [
-            AlignmentControls(Construction.Alignment, true, [this](EAlignmentCommand Command){ return AlignBuild(Command); },[this]
+            AlignmentControls(Construction.Alignment, true, [this]
             {
                 if (Construction.Alignment.Mode() == EGHBuildPattern::Span) UnlockPlacement();
                 Construction.ChangePattern();

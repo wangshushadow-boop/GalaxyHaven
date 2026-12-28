@@ -2,6 +2,9 @@
 #include "Camera/GHCamera.h"
 #include "Camera/GHCameraProjection.h"
 #include "Components/LineBatchComponent.h"
+#include "Components/DynamicMeshComponent.h"
+#include "DynamicMesh/DynamicMesh3.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Building/GHPartShape.h"
 #include "Building/GHBuildingView.h"
 #include "Settings/GHPlayerSettings.h"
@@ -41,7 +44,7 @@ namespace GH::Building
         if (Plan.Shortage) AddReason(EPlacement::Shortage);
         if (Result == EPlacement::Ready && !Plan.Retired.IsEmpty()) Reasons.Add(TEXT("改造时将拆除标红的构件"));
 
-        // 只要目标和原因相同，鼠标在同一表面微移不重复写日志。转绿或清除预览后重新记录。
+        // 只要目标和原因相同，鼠标在同一表面微移不重复写日志。恢复有效或清除预览后重新记录。
         const auto Summary = FString::Printf(TEXT("source=%s action=%d pattern=%d target=%d result=%d reason=\"%s\""),
             Source,int32(Request.Action),int32(Request.Pattern),Request.TargetId,int32(Result),
             *FString::Join(Reasons,TEXT(" / ")));
@@ -52,7 +55,7 @@ namespace GH::Building
     }
 
     bool FBlueprintPreview::Reuse(bool bPassive, const AGHPlanetCharacter& Pawn, const FGHBuildRequest& Input,
-        int32 Axis, bool bLocked, int32 Detail)
+        bool bLocked, int32 Detail)
     {
         const auto* World = Pawn.GetWorld();
         const auto* State = bPassive && World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
@@ -67,10 +70,10 @@ namespace GH::Building
 
         const auto Area = Pawn.Construction().GetBuildArea();
         const FContext Next{Pawn.GetUniqueID(),Pawn.GetActorLocation(),Area.Center,Area.RadiusCm,State->Structures().Revision(),
-            State->Home().Revision(),Bag->GetSnapshot().Revision,PlacementVersion(*World),Axis,Detail,bLocked,
+            State->Home().Revision(),Bag->GetSnapshot().Revision,PlacementVersion(*World),Detail,bLocked,
             Settings->On(Options::EId::Grid),Settings->On(Options::EId::Guides),Settings->Get(Options::EId::Opacity)};
         const double Now = FPlatformTime::Seconds();
-        if (Now < Expires && Lines.IsValid() && Context == Next && LastInput == Input) return true;
+        if (Now < Expires && (Lines.IsValid() || Ghost.IsValid()) && Context == Next && LastInput == Input) return true;
 
         // 动态物体移动不会刷新建筑版本，命中缓存时不延长复查间隔。
         Expires = Now + .15;
@@ -85,6 +88,10 @@ namespace GH::Building
         LastRed.Reset();
         Edges.Reset();
         Boxes.Reset();
+        Pending.Reset();
+        Displayed.Reset();
+        if (Ghost.IsValid()) Ghost->DestroyComponent();
+        Ghost.Reset();
         if (Lines.IsValid()) Lines->DestroyComponent();
         Lines.Reset();
     }
@@ -96,6 +103,67 @@ namespace GH::Building
         {
             Edges.Add({Pose.TransformPosition(A),Pose.TransformPosition(B),Tint,bSelected ? 3.6f : 1.8f});
         });
+    }
+
+    void FBlueprintPreview::AddPlacement(TConstArrayView<FPiece> Pieces, bool bValid, int32 Selected)
+    {
+        // 冲突格可能完全埋进已有构件，保留前景红框。正常放置只强调手动选中的一段。
+        if (!bValid) return AddPieces(Pieces,FLinearColor::Red,Selected);
+        if (Pieces.IsEmpty()) return;
+        if (Pieces.IsValidIndex(Selected)) Add(Pieces[Selected],FLinearColor::White,true);
+        if (Pending.IsEmpty()) Origin = Pieces[0].Pose();
+        Pending.Reserve(Pending.Num()+Pieces.Num());
+        for (const auto& Piece : Pieces)
+        {
+            const auto Pose = Piece.Pose().GetRelativeTransform(Origin);
+            const auto Tint = FBuildingView::Paint(Piece.Spec);
+            FBox Stock;
+            for (const FBox& Region : Piece.Regions(Stock))
+                Pending.Add({Pose.TransformPosition(Region.GetCenter()),Region.GetExtent(),Pose.GetRotation(),Tint});
+        }
+    }
+
+    void FBlueprintPreview::ShowPlacement(AActor& Owner, float Opacity)
+    {
+        if (Pending.IsEmpty())
+        {
+            if (Ghost.IsValid()) Ghost->SetVisibility(false);
+            return;
+        }
+        if (!Ghost.IsValid())
+        {
+            auto* Material = FBuildingView::PreviewMaterial(Owner);
+            if (!Material)
+            {
+                for (auto& Box : Pending)
+                {
+                    Box.Center = Origin.TransformPosition(Box.Center);
+                    Box.Rotation = Origin.GetRotation()*Box.Rotation;
+                    Boxes.Add(Box);
+                }
+                Pending.Reset();
+                return;
+            }
+            Ghost = FBuildingView::MakeVisual(Owner,Material);
+            Ghost->RegisterComponent();
+            Displayed.Reset();
+        }
+        // 单件和组合均以首件为原点。整体平移、转向只更新一次组件变换。
+        if (Pending != Displayed)
+        {
+            UE::Geometry::FDynamicMesh3 Mesh;
+            for (const auto& Box : Pending)
+            {
+                const FTransform Frame(Box.Rotation,Box.Center);
+                FBuildingView::AppendBox(Mesh,FVector::ZeroVector,Box.Extent,Box.Color,&Frame,true);
+            }
+            Ghost->SetMesh(MoveTemp(Mesh));
+            Swap(Pending,Displayed);
+        }
+        Pending.Reset();
+        CastChecked<UMaterialInstanceDynamic>(Ghost->GetMaterial(0))->SetScalarParameterValue(TEXT("PreviewOpacity"),Opacity);
+        Ghost->SetWorldTransform(Origin);
+        Ghost->SetVisibility(true);
     }
 
     bool FBlueprintPreview::AddRetired(TConstArrayView<int32> Indices, TConstArrayView<FPiece> Scene, FLinearColor Tint)
@@ -118,25 +186,17 @@ namespace GH::Building
             FRotationMatrix::MakeFromZ(Delta).ToQuat(),FLinearColor::Red});
     }
 
-    void FBlueprintPreview::MarkSnap(const Module::FSnapGuide& Snap, const FGHCamera& Camera)
+    void FBlueprintPreview::MarkSnap(FVector Point, const FGHCamera& Camera)
     {
-        if (Snap.Points.IsEmpty()) return;
         const auto View = Camera.Projection();
         if (!View) return;
-        // 标记始终朝向镜头。只画求解时留下的接点，钻掉的格子不再出现。
-        const double Size = FMath::Clamp(FVector::Dist(View.Eye,Snap.Selected)*.009,1.,Module::HalfWidth*.45);
+        // 只提示当前接点，不在整根方材上铺候选网格。
+        const double Size = FMath::Clamp(FVector::Dist(View.Eye,Point)*.006,1.,Module::HalfWidth*.45);
         const FVector Right = View.Right*Size;
         const FVector Up = View.Up*Size;
-        const FLinearColor Cyan(.05f,.86f,1.f);
-        for (const auto& P : Snap.Points)
-        {
-            if (P.Equals(Snap.Selected,Module::ContactToleranceCm)) continue;
-            Edges.Add({P-Right*.4,P+Right*.4,Cyan,2.f,true});
-            Edges.Add({P-Up*.4,P+Up*.4,Cyan,2.f,true});
-        }
         const FVector Corners[] = {Right,Up,-Right,-Up};
         for (int32 I=0; I<4; ++I)
-            Edges.Add({Snap.Selected+Corners[I],Snap.Selected+Corners[(I+1)%4],FLinearColor::Yellow,3.f,true});
+            Edges.Add({Point+Corners[I],Point+Corners[(I+1)%4],FLinearColor::White,1.6f,true});
     }
 
     void FBlueprintPreview::MarkSurface(const FPiece& Piece, const TArray<FPiece>& Scene, bool bGrid, bool bGuides,
@@ -179,32 +239,11 @@ namespace GH::Building
         Boxes.Add({Floor.TransformPosition(FVector(0,0,32)), FVector(4,4,32), Floor.GetRotation(), FLinearColor::Yellow});
     }
 
-    void FBlueprintPreview::MarkAxes(const FTransform& Floor, const FGHBuildRequest& Request,
-        const Module::FSnapGuide& Snap, int32 Axis)
-    {
-        const FVector Pivot = Snap.Points.IsEmpty() ? (Request.TargetId ? Request.Hit : Floor.GetLocation()) : Snap.Selected;
-        const FQuat Rotation = Floor.GetRotation();
-        const FVector Basis[] = {Rotation.GetAxisX(), Rotation.GetAxisY(), Rotation.GetAxisZ()};
-        const FLinearColor Colors[] = {{1.f,.08f,.05f}, {.08f,1.f,.18f}, {.08f,.4f,1.f}};
-        for (int32 I = 0; I < 3; ++I)
-        {
-            const double Length = I == Axis ? 55. : 36.;
-            const float Width = I == Axis ? 4.5f : 2.f;
-            const FVector Tip = Pivot + Basis[I] * Length;
-            Edges.Add({Pivot,Tip,Colors[I],Width,true});
-            // 两个互相垂直的箭头侧面，斜视时也能分辨正方向。
-            const FVector Base = Tip - Basis[I] * (Length * .20);
-            for (int32 J = 1; J <= 2; ++J)
-            {
-                const FVector Side = Basis[(I+J)%3] * (Length * .09);
-                Edges.Add({Tip,Base+Side,Colors[I],Width,true});
-                Edges.Add({Tip,Base-Side,Colors[I],Width,true});
-            }
-        }
-    }
-
     void FBlueprintPreview::Show(AActor& Owner, bool bPlacement)
     {
+        const auto* Options = bPlacement ? UGHPlayerSettings::For(Owner.GetWorld()) : nullptr;
+        const float Opacity = Options ? float(Options->Get(GH::Options::EId::Opacity)) : 1.f;
+        ShowPlacement(Owner,Opacity);
         if (!Lines.IsValid() && (!Boxes.IsEmpty() || !Edges.IsEmpty()))
         {
             Lines = NewObject<ULineBatchComponent>(&Owner);
@@ -218,13 +257,12 @@ namespace GH::Building
         Lines->Flush();
         TArray<FBatchedLine> Batch;
         Batch.Reserve(Boxes.Num() * 12 + Edges.Num());
-        // 放置轮廓用前景线，旋转轴和吸附标记保持独立配色。
-        const auto* Options = bPlacement ? UGHPlayerSettings::For(Owner.GetWorld()) : nullptr;
-        const float Opacity = Options ? float(Options->Get(GH::Options::EId::Opacity)) : 1.f;
+        // 放置轮廓用前景线，吸附标记始终清晰。
         const auto Depth = bPlacement ? SDPG_Foreground : SDPG_World;
         for (const auto& Edge : Edges)
         {
-            const auto Tint = Edge.bForeground ? Edge.Tint : Edge.Tint.CopyWithNewOpacity(Edge.Tint.A*Opacity);
+            const auto Tint = Edge.bForeground || Edge.Tint == FLinearColor::Red ? Edge.Tint :
+                Edge.Tint.CopyWithNewOpacity(Edge.Tint.A*Opacity);
             Batch.Emplace(Edge.A,Edge.B,Tint,-1.f,Edge.Width,Edge.bForeground ? SDPG_Foreground : Depth);
         }
         for (const auto& Box : Boxes)

@@ -1,6 +1,9 @@
 #include "UI/SGHRootLayout.h"
 #include "UI/Galaxy/SGHGalaxyMap.h"
 #include "UI/GHUIStyle.h"
+#include "UI/GHUIFocus.h"
+#include "Framework/Application/SlateUser.h"
+#include "Layout/WidgetPath.h"
 #include "UI/Inventory/SGHFieldPack.h"
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/PlayerController.h"
@@ -22,7 +25,7 @@ void SGHRootLayout::Construct(const FArguments&, APlayerController* Controller, 
 {
     using namespace GH::UIStyle;
     Player = Controller;
-    const TWeakObjectPtr<UGHPlayerSettings> Settings = Controller->GetLocalPlayer()->GetSubsystem<UGHPlayerSettings>();
+    Settings = Controller->GetLocalPlayer()->GetSubsystem<UGHPlayerSettings>();
     // 地表对整个 HUD 应用玩家缩放，星图只对背包应用一次。
     Pages = SNew(SWidgetSwitcher)
         + SWidgetSwitcher::Slot()
@@ -31,11 +34,11 @@ void SGHRootLayout::Construct(const FArguments&, APlayerController* Controller, 
         ]
         + SWidgetSwitcher::Slot()
         [
-            SNew(SDPIScaler).DPIScale_Lambda([Settings] {
+            SNew(SDPIScaler).DPIScale_Lambda([this] {
                 return Settings.IsValid() ? float(Settings->Get(GH::Options::EId::Scale)) : 1.f;
             })
             [
-                SAssignNew(ChartPack, GH::Pack::SFieldPack, Inventory, Memory, Settings.Get()).OnClose(this, &SGHRootLayout::ShowChart)
+                SAssignNew(ChartPack, GH::Pack::SFieldPack, Inventory, Memory, Settings.Get()).OnClose(this, &SGHRootLayout::ToggleChartBag)
             ]
         ]
         + SWidgetSwitcher::Slot()[SAssignNew(PlanetSlot, SBox)];
@@ -51,10 +54,7 @@ void SGHRootLayout::Construct(const FArguments&, APlayerController* Controller, 
             SNew(SVerticalBox)
             + SVerticalBox::Slot().AutoHeight()
             [
-                SNew(SBorder).BorderImage(Frame()).Padding(24, 13).Visibility_Lambda([this]
-                {
-                    return Pages->GetActiveWidgetIndex() == PlanetPage ? EVisibility::Collapsed : EVisibility::Visible;
-                })
+                SAssignNew(Header, SBorder).BorderImage(Frame()).Padding(24, 13)
                 [
                     SNew(SHorizontalBox)
                     + SHorizontalBox::Slot().VAlign(VAlign_Center)
@@ -92,36 +92,73 @@ void SGHRootLayout::Construct(const FArguments&, APlayerController* Controller, 
     ];
 }
 
+TSharedRef<SWidget> SGHRootLayout::ChartFocus() const
+{
+    return BagButton.ToSharedRef();
+}
+
+void SGHRootLayout::OnFocusChanging(const FWeakWidgetPath& Previous, const FWidgetPath& Next, const FFocusEvent& Event)
+{
+    SCompoundWidget::OnFocusChanging(Previous, Next, Event);
+    // 窗口停用时 Slate 会归还指针。同一窗口内焦点离开玩家界面时也要结束子控件的捕获。
+    if (!Previous.ContainsWidget(this) || Next.ContainsWidget(this)) return;
+    auto* Local = Player.IsValid() ? Player->GetLocalPlayer() : nullptr;
+    const auto User = Local ? Local->GetSlateUser() : nullptr;
+    if (User && uint32(User->GetUserIndex()) == Event.GetUser() && User->GetWeakCursorCapturePath().ContainsWidget(this))
+        GH::UI::ApplyReply(Player.Get(), AsShared(), FReply::Handled().ReleaseMouseCapture().ReleaseMouseLock());
+}
+
+FReply SGHRootLayout::OnPreviewKeyDown(const FGeometry&, const FKeyEvent& Event)
+{
+    if (Pages->GetActiveWidgetIndex() == PlanetPage || !Settings.IsValid()) return FReply::Unhandled();
+    const auto Key = Settings->Resolve(Event.GetKey(), Event.GetModifierKeys());
+    if (Key == EKeys::Escape && Pages->GetActiveWidgetIndex() == BagPage)
+    {
+        if (Event.IsRepeat()) return FReply::Handled();
+        if (ChartPack->DismissSplit()) return GH::UI::FocusPanel(ChartPack.ToSharedRef());
+        return ToggleChartBag();
+    }
+    if (Key != EKeys::Tab) return FReply::Unhandled();
+    return Event.IsRepeat() ? FReply::Handled() : ToggleChartBag();
+}
+
 FReply SGHRootLayout::ToggleChartBag()
 {
+    if (Pages->GetActiveWidgetIndex() == PlanetPage) return FReply::Handled();
     if (Pages->GetActiveWidgetIndex() == BagPage)
     {
-        ChartPack->ResetDrag();
+        if (ChartPack->DragState().Pressed())
+        {
+            ChartPack->ResetDrag();
+            return GH::UI::FocusPanel(ChartPack.ToSharedRef());
+        }
         return ShowChart();
     }
     Pages->SetActiveWidgetIndex(BagPage);
     ChartPack->Open();
-    return FReply::Handled().SetUserFocus(ChartPack.ToSharedRef());
+    return GH::UI::FocusPanel(ChartPack.ToSharedRef());
 }
 
 FReply SGHRootLayout::ShowChart()
 {
+    const int32 Previous = Pages->GetActiveWidgetIndex();
+    if (Previous == BagPage) ChartPack->ResetDrag();
     Pages->SetActiveWidgetIndex(ChartPage);
-    return FReply::Handled().SetUserFocus(BagButton.ToSharedRef());
+    if (Previous == PlanetPage) PlanetSlot->SetContent(SNullWidget::NullWidget);
+    // Slate 在处理本次回复时就要能找到焦点目标。
+    Header->SetVisibility(EVisibility::Visible);
+    return GH::UI::FocusPanel(ChartFocus());
 }
 
 void SGHRootLayout::VisitPlanet(const FGHChartPlanet& Home, bool bLand)
 {
     if (!Player.IsValid() || Pages->GetActiveWidgetIndex() != ChartPage) return;
-    PlanetSlot->SetContent(SNew(SGHPlanetView, Player.Get(), Home, Memory, Hotbar)
-        .AutoLand(bLand).OnReturn(this, &SGHRootLayout::LeavePlanet));
+    const auto Surface = SNew(SGHPlanetView, Player.Get(), Home, Memory, Hotbar)
+        .AutoLand(bLand).OnReturn(this, &SGHRootLayout::ShowChart);
+    PlanetSlot->SetContent(Surface);
+    Header->SetVisibility(EVisibility::Collapsed);
     Pages->SetActiveWidgetIndex(PlanetPage);
-}
-
-void SGHRootLayout::LeavePlanet()
-{
-    Pages->SetActiveWidgetIndex(ChartPage);
-    PlanetSlot->SetContent(SNullWidget::NullWidget);
+    GH::UI::ApplyReply(Player.Get(), AsShared(), GH::UI::FocusPanel(Surface));
 }
 
 #undef LOCTEXT_NAMESPACE

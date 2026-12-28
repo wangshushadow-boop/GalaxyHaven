@@ -18,7 +18,7 @@ bool SGHPlanetView::HoldingStroke() const
 FReply SGHPlanetView::CancelConstruction()
 {
     const bool bContinue = Construction.Draft().Active();
-    ResetBuildView(bContinue);
+    ResetBuildView();
     Construction.ResetIntent();
     LastBuildPoint.Reset();
     if (!bContinue)

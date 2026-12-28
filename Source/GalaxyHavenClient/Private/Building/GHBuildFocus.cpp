@@ -2,15 +2,14 @@
 
 using namespace GH::Building;
 
-void FBuildFocus::PinCamera(const FGHBuildRequest* End)
+void FBuildFocus::Stabilize(FVector Eye, FVector& Aim) const
 {
-    if (!Current || Locked()) return;
-    if (End)
-    {
-        Current->Point = End->Hit;
-        Current->TargetId = End->TargetId;
-    }
-    Pin = EPin::Camera;
+    // 只过滤同一视点下的接缝抖动。沿用旧射线让预览和专服仍以同一命中复算。
+    if (!Current || !Current->TargetId || !Eye.Equals(Current->Eye,.01)) return;
+    constexpr double Tolerance = Module::PitchCm * .1;
+    const double Depth = (Current->Point-Eye).Dot(Current->Aim);
+    if (Depth > 0. && (Aim-Current->Aim).SizeSquared()*Depth*Depth < Tolerance*Tolerance)
+        Aim = Current->Aim;
 }
 
 void FBuildFocus::Track(FVector Eye, FVector Aim, const FGHBuildRequest& Hit)

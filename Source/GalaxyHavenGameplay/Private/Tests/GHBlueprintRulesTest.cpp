@@ -69,9 +69,10 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
     {
         auto P = Design.Parts[0];
         const auto Pose = P.Pose();
-        Orient(P,P.Pose(),I,true);
+        const auto Rotation = Module::PlacementRotation(I,FQuat::Identity);
+        Orient(P,P.Pose(),Rotation,true);
         TestTrue(TEXT("镜像保持平端规格与长度"),P.Spec == A.Spec);
-        Orient(P,P.Pose(),I,true);
+        Orient(P,P.Pose(),Rotation,true);
         TestTrue(TEXT("两次相同镜像还原"),P.Pose().Equals(Pose,1.e-6) && P.Spec == A.Spec);
     }
     auto Invalid = Design;

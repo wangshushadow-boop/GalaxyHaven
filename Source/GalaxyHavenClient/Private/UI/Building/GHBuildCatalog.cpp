@@ -7,6 +7,7 @@
 #include "Brushes/SlateNoResource.h"
 #include "Framework/Application/SlateApplication.h"
 #include "UI/GHUIStyle.h"
+#include "UI/GHUILayout.h"
 #include "UI/SGHMovableWindow.h"
 #include "Inventory/GHStock.h"
 #include "UI/Inventory/SGHHotbar.h"
@@ -154,7 +155,7 @@ namespace GH::Building
         {
             if (!Show())
                 return EVisibility::Collapsed;
-            return View->IsMouseLook() || Held() || Session.Volume() ?
+            return Held() || Session.Volume() ?
                 EVisibility::HitTestInvisible : EVisibility::SelfHitTestInvisible;
         });
         return Result;
@@ -162,7 +163,12 @@ namespace GH::Building
 
     bool SBlueprintPanel::OverBadge(FVector2D Point) const
     {
-        return Badge && Badge->GetVisibility().IsVisible() && Badge->GetCachedGeometry().IsUnderLocation(Point);
+        return UI::VisibleAt(Badge,Point,View);
+    }
+
+    bool SBlueprintPanel::OverPanel(FVector2D Point) const
+    {
+        return UI::VisibleAt(PanelBody.Pin(),Point,this);
     }
 
     void SBlueprintPanel::SetStock(const FGHPartSpec& Spec)

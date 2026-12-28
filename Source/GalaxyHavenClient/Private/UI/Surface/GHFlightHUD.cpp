@@ -135,7 +135,7 @@ namespace
             ];
     }
 
-    TSharedRef<SWidget> Hint(const FText& Key, TAttribute<FText> ActionText)
+    TSharedRef<SWidget> Hint(TAttribute<FText> Key, const FText& ActionText)
     {
         using namespace GH::UIStyle;
         static const FSlateRoundedBoxBrush Keycap(Ink.CopyWithNewOpacity(.76f), 2.f, Muted.CopyWithNewOpacity(.45f), 1.f);
@@ -264,20 +264,10 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
         + SHorizontalBox::Slot().AutoWidth().Padding(0,0,7,0)
         [
             SNew(SButton).Tag(TEXT("ResumeLook")).ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(14,10))
-            .Visibility_Lambda([this] { return Camera.OnSurface() && !IsMouseLook() && !Modes.BagOpen() ? EVisibility::Visible : EVisibility::Collapsed; })
+            .Visibility_Lambda([this] { return Camera.OnSurface() && !IsMouseLook() && !Modes.PanelOpen() && !UsingBuildView() ? EVisibility::Visible : EVisibility::Collapsed; })
             .IsFocusable(false).ForegroundColor(Ink).ButtonColorAndOpacity(Cyan)
-            .Text_Lambda([this]
-            {
-                return Camera.Detached() ?
-                    FText::Format(GH::Building::BuildText::Label(TEXT("{0}  跟随人物"),TEXT("{0}  Follow")),Preferences->Label(EKeys::Home)) :
-                    GH::Building::BuildText::Label(TEXT("恢复环视"),TEXT("Look"));
-            })
-            .OnClicked_Lambda([this]
-            {
-                if (Camera.Detached()) return RestoreFollow();
-                ResetBuildView();
-                return MouseLook(true);
-            })
+            .Text_Lambda([] { return GH::Building::BuildText::Label(TEXT("恢复环视"),TEXT("Look")); })
+            .OnClicked_Lambda([this] { return MouseLook(true); })
         ]
         + SHorizontalBox::Slot().AutoWidth().Padding(0,0,7,0)
         [
@@ -305,7 +295,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
         ]
         + SHorizontalBox::Slot().AutoWidth().Padding(0,0,7,0)
         [
-            SNew(SButton).Tag(TEXT("Land")).ButtonStyle(Button()).ContentPadding(FMargin(14,10))
+            SNew(SButton).Tag(TEXT("Land")).IsFocusable(false).ButtonStyle(Button()).ContentPadding(FMargin(14,10))
             .IsEnabled_Lambda([this] { return Camera.Actor() != nullptr; })
             .ForegroundColor(Light).ButtonColorAndOpacity(Panel).OnClicked(this,&SGHPlanetView::ToggleLanding)
             [
@@ -318,8 +308,9 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
         ]
         + SHorizontalBox::Slot().AutoWidth()
         [
-            SNew(SButton).Tag(TEXT("LeaveHome")).ButtonStyle(Button()).ContentPadding(FMargin(14,10))
+            SNew(SButton).Tag(TEXT("LeaveHome")).IsFocusable(false).ButtonStyle(Button()).ContentPadding(FMargin(14,10))
             .ButtonColorAndOpacity(Panel).ForegroundColor(Cyan)
+            .IsEnabled_Lambda([this] { return !Modes.PanelOpen() && !BlueprintControlsInput() && !EntryDrag().Pressed(); })
             .OnClicked(this,&SGHPlanetView::LeaveHome)[IconLabel(ESymbol::Chart, GH::Building::BuildText::Label(TEXT("星图"),TEXT("Map")))]
         ];
 
@@ -402,13 +393,15 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
             .ShadowOffset(FVector2D(1,1)).ShadowColorAndOpacity(Ink).Visibility(EVisibility::HitTestInvisible)
             .Text_Lambda([this]
             {
-                if (!Preferences->On(HUDOption::Names) || Modes.BagOpen() || Modes.Building() || BlueprintControlsInput() ||
-                    !Camera.OnSurface() || !NearbyItem.IsValid() || !NearbyItem->Contents.Count) return FText::GetEmpty();
-                const auto Item = NearbyItem->Contents.Item();
-                const FText Name = Item == GH::Pack::EEntry::Stock ?
-                    GH::Pack::FBinding::Stock(NearbyItem->StockMaterial,NearbyItem->StockShape).Name() : GH::Pack::Label(Item);
-                return FText::Format(INVTEXT("{2}{0} × {1}"),Name,
-                    FText::AsNumber(NearbyItem->Contents.Count),Preferences->Hint(INVTEXT("F   拾取 ")));
+                if (!Preferences->On(HUDOption::Names) || !Camera.OnSurface() || !Camera.Active() || Menu->Active() ||
+                    Modes.PanelOpen() || Modes.Building() || BlueprintControlsInput()) return FText::GetEmpty();
+                const auto Candidate = Pickup.Candidate();
+                if (!Candidate) return FText::GetEmpty();
+                const FText Name = Candidate->Item == GH::Pack::EEntry::Stock ?
+                    GH::Pack::FBinding::Stock(Candidate->StockMaterial, Candidate->StockShape).Name() :
+                    GH::Pack::Label(Candidate->Item);
+                return FText::Format(INVTEXT("{2}{0} × {1}"), Name,
+                    FText::AsNumber(Candidate->Count), Preferences->Hint(INVTEXT("F   拾取 ")));
             })
         ]
         + SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Bottom).Padding(0,114)
@@ -505,7 +498,9 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
                         [
                         SNew(SHorizontalBox)
                         + SHorizontalBox::Slot().AutoWidth().Padding(0,0,18,0)
-                        [Hint(LOCTEXT("Drag","左键拖动"),LOCTEXT("Turn","转向"))]
+                        [Hint(TAttribute<FText>::CreateLambda([this] {
+                            return FText::Format(LOCTEXT("Drag","{0}拖动"),Preferences->Label(EKeys::LeftMouseButton));
+                        }),LOCTEXT("Turn","转向"))]
                         + SHorizontalBox::Slot().AutoWidth()
                         [Hint(LOCTEXT("Wheel","滚轮"),LOCTEXT("Zoom","调距"))]
                         ]
@@ -556,7 +551,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
                 SNew(STextBlock).ColorAndOpacity(Light).Font(FCoreStyle::GetDefaultFontStyle("Bold",12))
                 .AutoWrapText(true).Justification(ETextJustify::Center)
                 .Text_Lambda([this] { return FText::Format(GH::Building::BuildText::Label(TEXT("{0}  ·  {1} 取消"),
-                    TEXT("{0}  ·  {1} Cancel")),BrushHint,Preferences->Label(EKeys::RightMouseButton)); })
+                    TEXT("{0}  ·  {1} Cancel")),BrushHint,Preferences->ChordLabel(EKeys::RightMouseButton)); })
             ]
         ];
     return SNew(SDPIScaler).DPIScale_Lambda([this]
@@ -601,9 +596,7 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
             Stroke({Aim+D*5,Aim+D*(13.f - 3.f*Alpha)}, Gold.CopyWithNewOpacity(Alpha), 2.5f);
     }
     const bool bRanged = HasAimWeapon();
-    const bool bWorkPointer = HasTerrainTool() || Camera.Building() ||
-        (UsingBuildView() && Camera.NearView());
-    if (!BrushHit && IsMouseLook() && (bRanged || bWorkPointer))
+    if (!BrushHit && IsMouseLook() && (bRanged || HasTerrainTool()))
     {
         const FVector2f Aim(LocalPointer(AimPoint()));
         // 目标高亮是准星预览，白色斜角来自服务端确认的远程命中。
@@ -656,7 +649,7 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
     const auto Up = Walker->GetActorUpVector();
     const FVector North = FVector::VectorPlaneProject(FVector::UpVector, Up).GetSafeNormal();
     if (North.IsNearlyZero()) return;
-    const FVector& ViewHeading = Camera.ViewHeading();
+    const FVector& ViewHeading = Camera.Forward();
     const float Bearing = FMath::UnwindDegrees(float(FMath::RadiansToDegrees(
         FMath::Atan2(ViewHeading.Dot(Up.Cross(North)), ViewHeading.Dot(North)))));
     const float Center = Size.X * .5f;

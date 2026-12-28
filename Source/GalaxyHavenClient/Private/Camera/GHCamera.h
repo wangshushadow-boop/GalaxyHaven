@@ -30,8 +30,6 @@ public:
         bool bBowHeld = false;
         double RecoilDegrees = 0.;
         const GH::Building::FBuildArea* Area = nullptr;
-        FVector Flight = FVector::ZeroVector; // 前、右、当地上方
-        bool bFastFlight = false;
         TOptional<FVector> LockPoint;
         FVector Facing = FVector::ForwardVector;
     };
@@ -63,23 +61,15 @@ public:
     void SyncFacing(FVector Facing) const;
     void Follow(const AActor& Walker, const FFollowInput& Input, double DeltaSeconds);
     void Rotate(FVector2D Delta, FVector Up, bool bAiming, bool bLocked, bool bWork);
-    void Zoom(double Delta, const GH::Building::FBuildArea* Area, const FVector* Point);
+    void Zoom(double Delta);
     void FramePlanet();
-    bool ResetFollow();
+    void ResetFollow();
     const FVector& Forward() const { return Heading; }
-    const FVector& ViewHeading() const { return Building() ? Build.Heading : Heading; }
     double AimWeight() const { return AimAlpha; }
     bool CanAim() const { return Mode == EMode::Follow && NearView() && TargetDistance <= NearCameraCm; }
     bool NearView() const { return CurrentDistance <= NearCameraCm; }
 
-    void StartBuild(FVector Up);
-    void PanBuild(FVector2D Delta, const FVector* Point);
-    void ResetBuild(bool bKeepDetached = false);
-    struct FDragResult { bool bLook, bMoved, bDetached; };
-    FDragResult EndBuildDrag();
     bool InBuildArea(const GH::Building::FBuildArea& Area) const;
-    bool Detached() const { return Mode == EMode::Detached; }
-    bool Building() const { return Mode == EMode::Build || Detached(); }
 
 private:
     friend class FGHTraversalTest;
@@ -95,12 +85,10 @@ private:
     void UpdateOrbit(double ZoomDelta = 0.);
     void UpdatePlanetDistance();
     void ZoomFollow(double Delta);
-    void ZoomBuild(const GH::Building::FBuildArea& Area, double Delta, const FVector* Point);
-    FVector BuildPosition(const FFollowInput& Input, double DeltaSeconds, const FQuat& Look);
     double ZoomScale(double Delta) const;
     double OrbitAltitude() const;
 
-    enum class EMode : uint8 { Orbit, Follow, Build, Detached };
+    enum class EMode : uint8 { Orbit, Follow };
     EMode Mode = EMode::Orbit;
 
     TWeakObjectPtr<ACameraActor> Camera;
@@ -132,13 +120,4 @@ private:
     double AimAlpha = 0;
     double RangedAlpha = 0;
     double ArmFraction = 1;
-
-    // 施工视角独立于角色朝向，拖动和推拉按帧合并后统一探测。
-    struct FBuild
-    {
-        FVector Heading = FVector::ZeroVector;
-        double Elevation = 0.;
-        FVector PendingMove = FVector::ZeroVector;
-        FVector ZoomTravel = FVector::ZeroVector;
-    } Build;
 };

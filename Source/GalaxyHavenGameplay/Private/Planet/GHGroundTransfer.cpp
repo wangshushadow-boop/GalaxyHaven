@@ -24,9 +24,9 @@ namespace GH::Planet
         const double Lift = HalfHeight + 12.;
         const auto* State = World->GetGameState<AGHGalaxyGameState>();
         auto* Scene = State ? State->Home().Scene() : nullptr;
-        if (!Scene || !Scene->IsReady() ||
-            !Scene->EnsureMovement(Origin + Probe, Origin - Probe, OuterCm + Lift + HalfHeight))
-            return EGroundTransfer::Waiting;
+        // 训练场等已安装的 HomeSurface 不依赖星球区块。先请求目的地区块，再检查当前碰撞。
+        const bool bAreaReady = Scene && Scene->IsReady() &&
+            Scene->EnsureMovement(Origin + Probe, Origin - Probe, OuterCm + Lift + HalfHeight);
 
         const FCollisionQueryParams Query(SCENE_QUERY_STAT(GroundTransfer), true, &Pawn);
         for (int32 I = bIncludeCenter ? 0 : 1; I <= 16; ++I)
@@ -48,6 +48,6 @@ namespace GH::Planet
             Pawn.ForceNetUpdate();
             return EGroundTransfer::Moved;
         }
-        return EGroundTransfer::Blocked;
+        return bAreaReady ? EGroundTransfer::Blocked : EGroundTransfer::Waiting;
     }
 }

@@ -54,7 +54,7 @@ FReply SGHPlanetView::CancelEntry()
     ResetEntryDrag();
     ClearBuildPreview();
     ClearBrush();
-    return FReply::Handled().SetUserFocus(SharedThis(this)).ReleaseMouseCapture();
+    return SetViewCapture(false);
 }
 
 FReply SGHPlanetView::SelectUnavailable(FText Reason)

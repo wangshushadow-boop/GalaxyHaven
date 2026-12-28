@@ -15,20 +15,17 @@ namespace GH::Building
         };
 
         const TOptional<FTarget>& Target() const { return Current; }
-        bool Pinned() const { return Pin != EPin::None; }
-        bool Locked() const { return Pin == EPin::Manual; }
-        bool FollowsCamera() const { return Pin == EPin::Camera; }
-        void Reset() { Pin = EPin::None; Current.Reset(); }
+        bool Pinned() const { return bPinned; }
+        void Reset() { Unlock(); Current.Reset(); }
         void ClearUnpinned() { if (!Pinned()) Current.Reset(); }
-        void Unlock() { Pin = EPin::None; }
-        void Lock() { if (Current) Pin = EPin::Manual; }
-        void PinCamera(const FGHBuildRequest* End = nullptr);
+        void Unlock() { bPinned = false; }
+        void PinCamera() { bPinned = Current.IsSet(); }
+        void Stabilize(FVector Eye, FVector& Aim) const;
         void Track(FVector Eye, FVector Aim, const FGHBuildRequest& Hit);
         void Update(const FGHBuildRequest& Request, EPlacement& Result);
 
     private:
-        enum class EPin : uint8 { None, Camera, Manual };
-        EPin Pin = EPin::None;
+        bool bPinned = false;
         TOptional<FTarget> Current;
     };
 }

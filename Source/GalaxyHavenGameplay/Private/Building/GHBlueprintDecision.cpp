@@ -111,7 +111,7 @@ namespace
 
 EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bool bMirror,
     FConstructionPlan& Out,FGHBuildRequest& R,FVector EndAim,FIntPoint FaceOffset,
-    FQuat Twist,bool bFreeAlign,EGHBuildPattern Pattern,int32 Layers,FGHStockPayment* Payment) const
+    FQuat Twist,bool bFreeAlign,EGHBuildPattern Pattern,int32 Layers,bool bManualRotation,FGHStockPayment* Payment) const
 {
     Out = {};
     R = {};
@@ -167,6 +167,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     R.Turns=uint8(Turns);
     R.Twist=Twist;
     R.bFreeAlign=bFreeAlign;
+    R.bManualRotation=bManualRotation;
     R.Pattern=Pattern;
     R.Layers=Layers;
     R.bMirror=bMirror;
@@ -174,8 +175,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     TArray<FPiece> Fitted;
     FPiece Anchor;
     FVector Contact;
-    auto PlacementResult = Blueprint::FitAssembly(Parts,Hit,Current,R,Anchor,Fitted,Contact,State->Structures().Grid(),
-        PC->HasAuthority() ? nullptr : &Out.Snap);
+    auto PlacementResult = Blueprint::FitAssembly(Parts,Hit,Current,R,Anchor,Fitted,Contact,State->Structures().Grid());
     if (PlacementResult!=EPlacement::Ready)
     {
         if (!PC->HasAuthority() && R.TargetId && PlacementResult==EPlacement::NeedSupport)
@@ -187,6 +187,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         return Ray==EPlacement::Ready ? PlacementResult : Ray;
     }
 
+    if (R.TargetId) Out.Snap = Contact;
     // 只把已对齐的设计投到现场绘制红框，不计入可施工清单和报价。
     const auto ShowRejected = [&](const FVector& Offset)
     {
@@ -238,9 +239,8 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         if (PlacementResult==EPlacement::Overload || PlacementResult==EPlacement::Pending)
         {
             // 超载或现场未就绪时拒绝本次拖放，不能只提交前面已报价的组合。
-            auto Snap = MoveTemp(Out.Snap);
             Out = {};
-            Out.Snap = MoveTemp(Snap);
+            if (R.TargetId) Out.Snap = Contact;
             Out.Problem = Unit.Problem;
             Out.RecordSkip(PlacementResult,Plane.Num());
             if (PC->IsLocalController())
@@ -295,7 +295,7 @@ EPlacement UGHBlueprintComponent::Decide(const FGHBuildRequest& Request,int32& P
     FGHBuildRequest Actual;
     FGHStockPayment Payment;
     const auto Result=Preview(Request.Eye,Request.Aim,Request.Turns,Request.bMirror,Plan,Actual,Request.EndAim,
-        Request.FaceOffset,Request.Twist,Request.bFreeAlign,Request.Pattern,Request.Layers,&Payment);
+        Request.FaceOffset,Request.Twist,Request.bFreeAlign,Request.Pattern,Request.Layers,Request.bManualRotation,&Payment);
     if (Result!=EPlacement::Ready) return Result;
     if (!Actual.Hit.Equals(Request.Hit,1.) || !Actual.ExpectedFloor.Equals(Request.ExpectedFloor,1.))
         return EPlacement::Stale;

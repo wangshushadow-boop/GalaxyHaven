@@ -87,8 +87,8 @@ void SGHPlanetView::AimBrush(FVector2D Position, FGHBuildRequest* Start)
     FVector Eye, Aim;
     const bool bDrag = Construction.Draft().Stroke && GH::Building::FBuildGesture::Moved(PressPoint,Position,
         GH::Debug::Read(Player->GetWorld(),EGHParam::BuildPixels),Preferences->Get(GH::Options::EId::Scale));
-    const bool bUsePin = bBuildTarget && !EntryDrag().Pulling() && !bDrag;
-    if (!(bUsePin ? PlacementRay(Position,Eye,Aim) : AimRay(Position,Eye,Aim)))
+    const bool bPlacement = bBuildTarget && !EntryDrag().Pulling();
+    if (!(bPlacement ? PlacementRay(Position,Eye,Aim,bDrag) : AimRay(Position,Eye,Aim)))
     {
         if (bBuildTarget) BrushHint = GH::Building::BuildText::Label(TEXT("请瞄准可见表面  ·  滚轮缩放"),
             TEXT("Aim at a visible surface  ·  Wheel to zoom"));

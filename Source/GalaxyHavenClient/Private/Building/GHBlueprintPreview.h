@@ -5,20 +5,22 @@
 class FGHCamera;
 class AGHPlanetCharacter;
 class ULineBatchComponent;
+class UDynamicMeshComponent;
 
 namespace GH::Building
 {
-    // 所有子盒共用一个线段批次。组件归相机，不挂到建筑上，不参与射线或物理。
+    // 所有子盒共用一个实体预览和一个线段批次。组件归相机，不参与射线或物理。
     class FBlueprintPreview
     {
     public:
         void Clear();
         bool Reuse(bool bPassive, const AGHPlanetCharacter& Pawn, const FGHBuildRequest& Input,
-            int32 Axis, bool bLocked, int32 Detail = INDEX_NONE);
+            bool bLocked, int32 Detail = INDEX_NONE);
         void Invalidate() { Expires = 0.; }
         void ReportPreview(bool bRed, const TCHAR* Source, EPlacement Result, const FConstructionPlan& Plan,
             const FGHBuildRequest& Request, const FText& Hint = FText::GetEmpty());
         void Add(const FPiece& Piece, FLinearColor Tint, bool bSelected = false);
+        void AddPlacement(TConstArrayView<FPiece> Pieces, bool bValid, int32 Selected = INDEX_NONE);
         void AddPieces(TConstArrayView<FPiece> Pieces, FLinearColor Tint, int32 Selected = INDEX_NONE)
         {
             for (int32 I = 0; I < Pieces.Num(); ++I) Add(Pieces[I],Tint,I == Selected);
@@ -26,14 +28,13 @@ namespace GH::Building
         bool AddRetired(TConstArrayView<int32> Indices, TConstArrayView<FPiece> Scene, FLinearColor Tint);
         void MarkRejectedSpan(FVector Start,FVector End);
         void MarkOrigin(const FTransform& Floor);
-        void MarkAxes(const FTransform& Floor, const FGHBuildRequest& Request, const Module::FSnapGuide& Snap, int32 Axis);
-        void MarkSnap(const Module::FSnapGuide& Snap, const FGHCamera& Camera);
+        void MarkSnap(FVector Point, const FGHCamera& Camera);
         void MarkPoint(FVector Position,FLinearColor Tint)
         {
             Boxes.Add({Position,FVector(4.),FQuat::Identity,Tint});
         }
         void MarkSurface(const FPiece& Piece, const TArray<FPiece>& Scene, bool bGrid, bool bGuides,
-            FLinearColor Tint = FLinearColor::Green);
+            FLinearColor Tint = FLinearColor::White);
         void Show(AActor& Owner, bool bPlacement = false);
 
     private:
@@ -45,7 +46,7 @@ namespace GH::Building
             FVector BuildCenter;
             double RadiusCm;
             int32 Building, Terrain, Inventory, Tuning;
-            int32 Axis, Detail;
+            int32 Detail;
             bool bLocked, bGrid, bGuides;
             double Opacity;
             bool operator==(const FContext&) const = default;
@@ -60,6 +61,11 @@ namespace GH::Building
             FVector Center, Extent;
             FQuat Rotation;
             FLinearColor Color;
+            bool operator==(const FBoxOutline& Other) const
+            {
+                return Center.Equals(Other.Center,.001) && Extent == Other.Extent &&
+                    Rotation.Equals(Other.Rotation,1.e-7) && Color == Other.Color;
+            }
         };
         struct FEdge
         {
@@ -70,5 +76,9 @@ namespace GH::Building
         };
         TArray<FEdge> Edges;
         TArray<FBoxOutline> Boxes;
+        TWeakObjectPtr<UDynamicMeshComponent> Ghost;
+        TArray<FBoxOutline> Pending, Displayed;
+        FTransform Origin = FTransform::Identity;
+        void ShowPlacement(AActor& Owner, float Opacity);
     };
 }

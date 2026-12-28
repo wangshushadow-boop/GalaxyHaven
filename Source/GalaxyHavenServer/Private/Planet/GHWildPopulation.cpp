@@ -153,8 +153,8 @@ void UGHWildlife::ReportPopulation(const FPlacementBatch& B) const
         B.Round, B.Count, B.Candidates, B.Orders ? B.Orders->Sites.Num() : 0, Stats.Selected,
         Present, Present - Down, Down, B.Count - Present, Active, Stats.Priority, B.Quota(), Stats.Trail, Stats.TrailChecks, B.DetectionCm, B.Seed,
         *Game->Home().Planet()->Id, *Species, Stats.Elapsed * 1.e6, Plateau.X, Plateau.Y, Plateau.Z);
-    UE_LOG(LogTemp, Display, TEXT("WildReject reserved=%d water=%d spacing=%d invalid=%d"),
-        Stats.Habitat.Reserved, Stats.Habitat.Water, Stats.Spacing, Stats.Invalid);
+    UE_LOG(LogTemp, Display, TEXT("WildReject reserved=%d water=%d steep=%d spacing=%d invalid=%d"),
+        Stats.Habitat.Reserved, Stats.Habitat.Water, Stats.Habitat.Steep, Stats.Spacing, Stats.Invalid);
 }
 
 bool UGHWildlife::TryRespawn(FWalker& Walker)
