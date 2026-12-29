@@ -70,6 +70,7 @@ AGHStorageChest* AGHStorageChest::Build(AGHPlanetCharacter& Builder)
 
 bool AGHStorageChest::InReach(const AGHPlanetCharacter& Character) const
 {
+    if (!GetOwner() || GetOwner() != Character.GetController()) return false;
     const FVector Start = Character.GetActorLocation();
     if (FVector::DistSquared(Start,GetActorLocation()) > FMath::Square(GH::Debug::Read(GetWorld(),EGHParam::ChestReach))) return false;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();

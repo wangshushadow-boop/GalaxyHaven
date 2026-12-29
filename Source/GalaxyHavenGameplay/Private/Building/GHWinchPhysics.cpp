@@ -224,13 +224,14 @@ void UGHWinchComponent::Release(const TCHAR* Reason)
     Publish();
 }
 
-void UGHWinchComponent::RefreshAnchors(const TArray<FPiece>& Parts, TConstArrayView<int32> Changed)
+void UGHWinchComponent::RefreshAnchors(const TArray<FPiece>& Parts, TConstArrayView<int32> Changed,
+    const TMap<int32,int32>* FragmentSources)
 {
     if (!Winch.A.Id) return;
     auto A = Winch.A;
     auto B = Winch.B;
-    if (!RemapWinchPoint(Parts, A, Changed) ||
-        (B.Id && (!RemapWinchPoint(Parts, B, Changed) || SameBody(A, B))))
+    if (!RemapWinchPoint(Parts, A, Changed, FragmentSources) ||
+        (B.Id && (!RemapWinchPoint(Parts, B, Changed, FragmentSources) || SameBody(A, B))))
     {
         Release(TEXT("lost anchor"));
         return;

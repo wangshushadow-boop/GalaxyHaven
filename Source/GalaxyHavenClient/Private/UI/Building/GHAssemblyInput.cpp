@@ -44,14 +44,15 @@ namespace GH::Building
     FReply SBlueprintPanel::SampleGroup(const FPiece& Base)
     {
         const auto* Scene = State();
-        if (!Scene || !Scene->Structures().IsReady() || Base.AssemblyPath.IsEmpty() ||
+        if (!Scene || !Scene->Structures().IsReady() ||
             (Active() && !Quick()) || Held() || Session.Volume()) return FReply::Handled();
 
         FBlueprintDesign Design;
-        const auto Result = FBlueprintSelection::Sample(Base,Scene->Structures().Pieces(),Design);
+        const auto Result = FBlueprintSelection::Sample(Base,*Scene,Design);
         if (Result != EPlacement::Ready) return View->SelectUnavailable(BuildText::Reason(Result));
         if (!PrepareDesign(Design,BuildText::String(TEXT("现场取样"),TEXT("Sampled set"))))
             return View->SelectUnavailable(BuildText::Label(TEXT("暂时无法取样，请稍后重试"),TEXT("Cannot sample yet. Try again shortly.")));
+        Session.Alignment.SetHeading(Base.Floor.GetRotation());
         return Equip();
     }
 

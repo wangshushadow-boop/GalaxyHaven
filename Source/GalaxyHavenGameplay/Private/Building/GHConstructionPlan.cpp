@@ -3,7 +3,6 @@
 #include "Building/GHBuildingLoad.h"
 #include "Building/GHBuildingGrid.h"
 #include "Building/GHBuildValidation.h"
-#include "Building/GHBuildGeometry.h"
 #include "GameToolsSpace.h"
 #include "Building/GHSupportIndex.h"
 #include "Algo/BinarySearch.h"
@@ -29,23 +28,55 @@ namespace GH::Building::Construction
 
     EPlacement CheckCut(const TArray<FPiece>& Parts, FConstructionPlan& Plan, FLoadRules Rules)
     {
+        Plan.LostConnections.Reset();
+        const auto* Grid = Load::GridFor(Parts,Rules);
+        FBuildingGrid Local;
         TSet<int32> Roots;
-        const FPiece* Shortened = Plan.Updated.IsEmpty() ? nullptr : &Plan.Updated[0];
-        if (Shortened) Roots.Add(Shortened->FloorId);
-        const auto Members = SelectMembers(Roots,Parts,Load::GridFor(Parts,Rules),Plan.Retired);
-        if (Members.IsEmpty()) return EPlacement::Ready;
         FStructureEdit Edit;
         FStockModel Model{Parts,Edit,{}};
-        if (Shortened)
+        int32 Slot = INDEX_NONE;
+        if (!Plan.Updated.IsEmpty())
         {
-            const int32 Slot = Algo::BinarySearchBy(Parts,Shortened->Id,&FPiece::Id);
+            if (!Grid || Grid->Num() != Parts.Num())
+            {
+                Local.Reset(Parts);
+                Grid = &Local;
+            }
+            const auto& Shortened = Plan.Updated[0];
+            Slot = Grid->FindSlot(Shortened.Id);
             if (Slot == INDEX_NONE) return EPlacement::Invalid;
-            Edit.Add(Slot,*Shortened);
-            Model.Rows.Add(Slot,0);
-            Edit.ContactIds.Add(Shortened->Id);
+            Edit.Add(Slot,Shortened);
+            Edit.ContactIds.Add(Shortened.Id);
+            for (int32 N = 0; N < Plan.Added.Num(); ++N)
+            {
+                const auto& Piece = Plan.Added[N];
+                Edit.Add(Parts.Num()+N,Piece);
+                Edit.ContactIds.Add(Piece.Id);
+                Edit.FragmentSources.Add(Piece.Id,Shortened.Id);
+            }
             Edit.bRejectDuplicate = true;
-            if (!Model.Relink(Members)) return EPlacement::Occupied;
+            // 与提交共用接头迁移和邻域重建，避免预览时将转给新片的支撑误判为丢失。
+            if (!Model.Prepare(*Grid)) return EPlacement::Occupied;
+            for (int32 I : Edit.Changed) Load::Include(Roots,Model[I],Parts,Grid);
         }
+        auto Members = SelectMembers(Roots,Parts,Grid,Plan.Retired);
+        if (Slot != INDEX_NONE)
+        {
+            const auto& Before = Parts[Slot];
+            // Prepare 只追加受影响的邻件，前面仍是原件和各新片。
+            const auto Kept = MakeArrayView(Edit.Pending).Left(1+Plan.Added.Num());
+            for (int32 I : Members)
+            {
+                if (!Before.Supports(Parts[I]) && !Parts[I].Supports(Before)) continue;
+                const auto& Other = Model[I];
+                if (!Kept.ContainsByPredicate([&](const FPiece& Piece)
+                {
+                    return Other.Supports(Piece) || Piece.Supports(Other);
+                })) Plan.LostConnections.Add(I);
+            }
+            for (int32 N = 0; N < Plan.Added.Num(); ++N) Members.Add(Parts.Num()+N);
+        }
+        if (Members.IsEmpty()) return EPlacement::Ready;
         const auto Status = Model.Inspect(Members,Rules,Plan.Problem);
         if (Status != EPlacement::Ready && Status != EPlacement::NeedSupport) return Status;
         Plan.bRisk = Status == EPlacement::NeedSupport || Plan.Problem > 0;

@@ -5,14 +5,14 @@
 #include "Settings/GHRuleDefaults.h"
 #include "Planet/GHHomeTerrain.h"
 
-void FGHGalaxyChart::Generate(const UWorld& World)
+TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& World)
 {
     const auto* Galaxy = World.GetSubsystem<UGHGalaxySubsystem>();
     const auto* Map = Galaxy ? Galaxy->GetPublicMap() : nullptr;
     if (!Map)
     {
         bFailed = true;
-        return;
+        return nullptr;
     }
 
     Seed = Map->Seed;
@@ -63,7 +63,7 @@ void FGHGalaxyChart::Generate(const UWorld& World)
         if (!GH::Galaxy::TryAddHome(LocalMap, 1))
         {
             bFailed = true;
-            return;
+            return nullptr;
         }
         const auto& Source = LocalMap.Planets.back();
         TerrainSeed = Source.TerrainSeed;
@@ -87,7 +87,7 @@ void FGHGalaxyChart::Generate(const UWorld& World)
     {
         UE_LOG(LogTemp, Error, TEXT("无法创建星球 %s，支持 H1 或 A1"), *Id);
         bFailed = true;
-        return;
+        return nullptr;
     }
     // 显式指定的测试世界优先。热改候选值不能触碰当前世界。
     if (GH::Debug::Enabled())
@@ -100,12 +100,12 @@ void FGHGalaxyChart::Generate(const UWorld& World)
             DiameterM = Diameter;
     }
     FParse::Value(FCommandLine::Get(), TEXT("GHPlanetDiameter="), DiameterM);
-    const auto Description = GH::Planet::FHomeTerrain::SelectPlanet(World, Id, DiameterM, TerrainSeed, TemplateId);
-    if (!Description)
+    auto Field = GH::Planet::FHomeTerrain::SelectPlanet(World, Id, DiameterM, TerrainSeed, TemplateId, Generation);
+    if (!Field)
     {
         bFailed = true;
-        return;
+        return nullptr;
     }
     if (!bHome) Planets[Indices.FindChecked(Id)].DiameterM = DiameterM;
-    Generation = *Description;
+    return Field;
 }

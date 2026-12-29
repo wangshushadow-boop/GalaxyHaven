@@ -1,4 +1,5 @@
 #include "Camera/GHCamera.h"
+#include "Camera/GHCameraProjection.h"
 #include "Camera/CameraActor.h"
 #include "Combat/GHImpactRouter.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -38,20 +39,34 @@ public:
 
     void Play(const AActor& Source, FGHImpactShake& Shake)
     {
-        if (!bImpact || Subject.Get() != &Source || !Owner.IsValid() || !Lens.IsValid() ||
-            Owner->GetViewTarget() != Lens.Get() || Shake.Duration <= 0. || Shake.Degrees <= 0.) return;
+        if (!bImpact || Subject.Get() != &Source || Shake.Duration <= 0. || Shake.Degrees <= 0. ||
+            !FGHCamera::OwnsView(Owner.Get(), Lens.Get())) return;
         Start = Source.GetWorld()->GetTimeSeconds();
         Impact = Shake;
         Shake.bPlayed = true;
     }
 
+    FGHRenderedView Rendered;
+
+    bool IsMainView(const FSceneView& View) const
+    {
+        if (!View.bIsGameView || View.bIsSceneCapture || View.bIsReflectionCapture || View.bIsPlanarReflection ||
+            !FGHCamera::OwnsView(Owner.Get(), Lens.Get()) || View.ViewActor.ActorUniqueId != Lens->GetUniqueID()) return false;
+        const auto* Local = Owner->GetLocalPlayer();
+        return Local && View.PlayerIndex == Local->GetControllerId();
+    }
+
+    void BeginRenderViewFamily(FSceneViewFamily& Family) override
+    {
+        if (!Family.bIsMainViewFamily) return;
+        for (const auto* View : Family.Views)
+            if (IsMainView(*View)) return Rendered.Capture(*View);
+    }
+
     void SetupView(FSceneViewFamily&, FSceneView& View) override
     {
         if (!bClose && Impact.Duration <= 0. && Recoil == 0.) return;
-        if (!Subject.IsValid() || !Lens.IsValid() || !View.bIsGameView || View.bIsSceneCapture ||
-            View.bIsReflectionCapture || View.bIsPlanarReflection || View.ViewActor.ActorUniqueId != Lens->GetUniqueID()) return;
-        const auto* Local = Owner.IsValid() ? Owner->GetLocalPlayer() : nullptr;
-        if (!Local || View.PlayerIndex != Local->GetControllerId()) return;
+        if (!Subject.IsValid() || !IsMainView(View)) return;
         if (bClose && Subject->GetMesh()) HideBranch(View, *Subject->GetMesh());
 
         // 后坐力与命中镜震只作用于渲染，不改变控制朝向和瞄准射线。
@@ -72,6 +87,12 @@ public:
     }
 };
 
+FGHCameraProjection FGHCamera::RenderProjection(const FGeometry& Geometry) const
+{
+    if (!Effects || !Active()) return {};
+    return Effects->Rendered.Projection(Geometry);
+}
+
 void FGHCamera::OpenEffects()
 {
     Effects = FSceneViewExtensions::NewExtension<FGHCameraEffects>(Owner.Get(), Camera.Get());
@@ -82,6 +103,7 @@ void FGHCamera::OpenEffects()
 void FGHCamera::ClearEffects()
 {
     if (!Effects) return;
+    Effects->Rendered.Reset();
     Effects->Subject.Reset();
     Effects->bClose = false;
     StopFeedback();

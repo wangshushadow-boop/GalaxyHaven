@@ -34,6 +34,7 @@ namespace GH::Building
     {
         Request.Revision = State.Structures().Revision();
         Request.TerrainRevision = State.Home().Revision();
+        Request.CoverageGeneration = State.Home().LocalCoverage();
         Request.PlacementRevision = PlacementVersion(World);
     }
 }
@@ -266,7 +267,7 @@ GH::Building::EPlacement UGHConstructionComponent::PreviewBlast(FVector Eye, FVe
     if (!Scene || !Scene->EnsureArea(FBox::BuildAABB(Request.Hit,FVector(Radius)),Module::ContactToleranceCm))
         return EPlacement::Pending;
     const auto& Parts = Structures.Pieces();
-    if (!Geometry::FindBlastTargets(Structures.Grid(),Parts,Request.Hit,Radius,Targets)) return EPlacement::NoChange;
+    if (!Geometry::FindSolidTargets(Structures.Grid(),Parts,Request.Hit,Radius,Targets)) return EPlacement::NoChange;
     if (Targets)
     {
         bool bReady = true;

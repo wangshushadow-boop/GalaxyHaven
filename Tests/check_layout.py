@@ -82,14 +82,20 @@ class ToolsDependencyTest(unittest.TestCase):
         self.tools = self.root / "GameTools"
         (self.tools / ".git").mkdir(parents=True)
         (self.tools / "CMakeLists.txt").touch()
-        self.config = {"path": str(self.tools), "revision": "a" * 40, "build_type": "static"}
+        self.config = {"path": str(self.tools), "revision": "a" * 40, "build_type": "static", "repository": "remote"}
+        self.file = self.root / "dependencies.yaml"
+        self.dependencies = {"unreal": {"path": "UE", "revision": "a" * 40}, "gametools": self.config}
+        self.original = (json.dumps(self.dependencies) + "\r\n").encode()
+        self.file.write_bytes(self.original)
+        self.candidate = "b" * 40
+        self.clean = [self.candidate, ""]
         self.install = self.root / "install"
         self.manifest = self.root / "install_manifest.txt"
         self.source = self.root / "Source"
         self.source.mkdir()
 
     def test_lock(self):
-        with patch.dict(os.environ, GAMETOOLS_ROOT=str(self.tools)), redirect_stdout(StringIO()):
+        with patch.object(workspace, "resolve", return_value=self.tools), redirect_stdout(StringIO()):
             with self.assertRaisesRegex(ValueError, "完整提交号"):
                 workspace.prepare_tools(dict(self.config, revision="abc"), True, False)
             for head, dirty in (("b" * 40, ""), ("a" * 40, " M README.md")):
@@ -97,10 +103,99 @@ class ToolsDependencyTest(unittest.TestCase):
                      self.assertRaisesRegex(ValueError, "锁定模式"):
                     workspace.prepare_tools(self.config, True, False)
                 with patch.object(workspace, "git", side_effect=[head, dirty]), redirect_stderr(StringIO()) as err:
-                    self.assertEqual(workspace.prepare_tools(self.config, False, False), self.tools)
+                    self.assertEqual(workspace.prepare_tools(self.config, False), (self.tools, "a" * 40))
                     self.assertIn("开发模式", err.getvalue())
             with patch.object(workspace, "git", side_effect=["a" * 40, ""]):
-                self.assertEqual(workspace.prepare_tools(self.config, True, False), self.tools)
+                self.assertEqual(workspace.prepare_tools(self.config, True), (self.tools, "a" * 40))
+
+    def test_published_branch(self):
+        # 临时本地远端。候选可以是分支祖先，仅存在于本地或标签中不能锁定。
+        def git(*args):
+            return workspace.git(self.tools, *args)
+
+        git("init", "-q")
+        commit = ("-c", "user.name=Test", "-c", "user.email=test@example.org",
+                  "commit", "--no-gpg-sign", "--allow-empty", "-qm")
+        git("add", "CMakeLists.txt")
+        git(*commit, "base")
+        base = git("rev-parse", "HEAD")
+        git(*commit, "published")
+        remote = self.root / "remote.git"
+        git("clone", "-q", "--bare", ".", remote)
+        git(*commit, "local")
+        local = git("rev-parse", "HEAD")
+        checkout = self.root / "fresh"
+        with patch.object(workspace, "ROOT", self.root), patch.object(workspace, "resolve", return_value=checkout), \
+                redirect_stdout(StringIO()):
+            cfg = dict(self.config, repository=remote.name, revision=base)
+            workspace.check_published(self.tools, remote.name, base)
+            self.assertEqual(workspace.prepare_tools(cfg, locked=True, setup=True), (checkout, base))
+        with self.assertRaisesRegex(ValueError, "远端分支"):
+            workspace.check_published(self.tools, remote, local)
+        git("push", "-q", remote, "HEAD:refs/tags/only")
+        with self.assertRaisesRegex(ValueError, "远端分支"):
+            workspace.check_published(self.tools, remote, local)
+
+    def test_update_lock_arguments(self):
+        for args in (["build"], ["build", "tools"], ["build", "client"], ["setup"],
+                     ["galaxy"], ["build", "all", "--locked"]):
+            with patch.object(sys, "argv", ["workspace.py", *args, "--update-lock"]), \
+                    redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+                workspace.main()
+            self.assertEqual(error.exception.code, 2)
+
+    def build_all(self, states, *, publish=None, build=None, target=None):
+        with patch.object(sys, "argv", ["workspace.py", "build", "all", "--update-lock"]), \
+             patch.object(workspace, "resolve", return_value=self.tools), redirect_stdout(StringIO()), \
+             patch.multiple(workspace, ROOT=self.root, engine=Mock(), prepare_noise=Mock(),
+                            prepare_random123=Mock(), prepare_mannequin=Mock()), \
+             patch.object(workspace, "git", side_effect=states), \
+             patch.object(workspace, "check_published", side_effect=publish) as remote, \
+             patch.object(workspace, "build_tools", side_effect=build) as tools, \
+             patch.object(workspace, "build_target", side_effect=target) as targets:
+            workspace.main()
+        remote.assert_called_once_with(self.tools, "remote", self.candidate)
+        self.assertEqual(tools.call_args.args[-1], self.candidate)
+        self.assertEqual([c.args[2] for c in targets.call_args_list], list(workspace.TARGETS.values()))
+
+    def test_update_lock(self):
+        self.build_all(self.clean * 2)
+        self.config["revision"] = self.candidate
+        expected = (json.dumps(self.dependencies) + "\r\n").encode()
+        self.assertEqual(self.file.read_bytes(), expected)
+        with patch.object(Path, "replace") as replace:
+            self.build_all(self.clean * 2)
+            replace.assert_not_called()
+
+    def test_failed_build_keeps_lock(self):
+        for reason, states, steps in (
+            ("干净", [self.candidate, "?? new.hpp"], {}),
+            ("未推送", self.clean, {"publish": ValueError("未推送")}),
+            ("缺少头文件", self.clean, {"build": ValueError("缺少头文件")}),
+            ("锁定模式", self.clean + ["c" * 40, ""], {}),
+            ("锁定模式", self.clean + [self.candidate, " M header.hpp"], {}),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                self.build_all(states, **steps)
+            self.assertEqual(self.file.read_bytes(), self.original)
+        for i, name in enumerate(workspace.TARGETS):
+            with self.subTest(target=name), self.assertRaisesRegex(ValueError, "目标失败"):
+                self.build_all(self.clean, target=[None] * i + [ValueError("目标失败")])
+            self.assertEqual(self.file.read_bytes(), self.original)
+
+    def test_concurrent_edit_kept(self):
+        pending = self.root / "dependencies.yaml.lock"
+        pending.write_bytes(b"other")
+        with self.assertRaises(FileExistsError):
+            workspace.update_tools_lock(self.file, self.original, self.candidate)
+        self.assertEqual(self.file.read_bytes(), self.original)
+        self.assertEqual(pending.read_bytes(), b"other")
+        pending.unlink()
+        new = self.original + b"\n"
+        with self.assertRaisesRegex(ValueError, "配置已变化"):
+            self.build_all(self.clean * 2, build=lambda *args: self.file.write_bytes(new))
+        self.assertEqual(self.file.read_bytes(), new)
+        self.assertFalse(pending.exists())
 
     def test_installed_headers(self):
         (self.source / "Attack.cpp").write_text('#include <gametools/combat/hit_window.hpp>\n')
@@ -173,7 +268,7 @@ class WorkspaceTest(unittest.TestCase):
         with patch.object(sys, "argv", ["workspace.py", "run", "editor", "--build-if-needed"]), \
                 patch.object(workspace, "engine", return_value=ROOT / "Engine"), \
                 patch.object(Path, "is_file", return_value=True), \
-                patch.object(workspace, "prepare_tools", return_value=ROOT), \
+                patch.object(workspace, "prepare_tools", return_value=(ROOT, "a" * 40)), \
                 patch.object(workspace, "build_lock"), \
                 patch.object(workspace, "build_tools", side_effect=lambda *a, **kw: steps.append("tools")) as tools, \
                 patch.object(workspace, "build_target", side_effect=lambda *a: steps.append("editor")), \

@@ -9,7 +9,8 @@ int32 FGHInventorySnapshot::StockCount(uint8 Material, EGHShape Shape) const
     return Stock.IsValidIndex(Slot) ? Stock[Slot] : 0;
 }
 
-GH::Stock::FCraftQuote FGHInventorySnapshot::QuoteStockCraft(uint8 Material, EGHShape Shape, int32 Count) const
+static GH::Stock::FCraftQuote QuoteCraft(const FGHInventorySnapshot& Source,
+    const TOptional<GH::Inventory::FAmounts>& Totals, uint8 Material, EGHShape Shape, int32 Count)
 {
     using namespace GH::Inventory;
     FAmounts Units{};
@@ -23,28 +24,36 @@ GH::Stock::FCraftQuote FGHInventorySnapshot::QuoteStockCraft(uint8 Material, EGH
         if (Amount > MAX_int32) return {};
         Quote.Cost[I] = int32(Amount);
     }
-    if (Bag.Num() != ResourceCount || Stock.Num() != GH::Stock::SlotCount) return Quote;
-    const int32 Current = StockCount(Material,Shape);
+    if (!Totals || Source.Stock.Num() != GH::Stock::SlotCount) return Quote;
+    const int32 Current = Source.StockCount(Material,Shape);
     if (Current < 0 || Current > GH::Stock::Capacity) return Quote;
     const int32 Room = GH::Stock::Capacity - Current;
     Quote.Maximum = Room;
     for (int32 I = 0; I < ResourceCount; ++I)
-        if (Units[I]) Quote.Maximum = FMath::Min(Quote.Maximum,FMath::Max(0,Bag[I]) / Units[I]);
+        if (Units[I]) Quote.Maximum = FMath::Min(Quote.Maximum,(*Totals)[I] / Units[I]);
     if (Count > Room) Quote.Status = EChange::NoCapacity;
     else if (Count > Quote.Maximum) Quote.Status = EChange::Insufficient;
     else Quote.Status = EChange::Success;
     return Quote;
 }
 
+GH::Stock::FCraftQuote FGHInventorySnapshot::QuoteStockCraft(uint8 Material, EGHShape Shape, int32 Count) const
+{
+    return QuoteCraft(*this,Layout.Materials(),Material,Shape,Count);
+}
+
 GH::Inventory::EChange FGHInventorySnapshot::PlanStockCraft(uint8 Material, EGHShape Shape, int32 Count)
 {
     using namespace GH::Inventory;
-    auto Quote = QuoteStockCraft(Material,Shape,Count);
+    const auto Totals = Layout.Materials();
+    auto Quote = QuoteCraft(*this,Totals,Material,Shape,Count);
     if (Quote.Status != EChange::Success) return Quote.Status;
     for (int32& Amount : Quote.Cost) Amount = -Amount;
-    const auto Result = PlanMaterials(Quote.Cost);
-    if (Result == EChange::Success) Stock[GH::Stock::Index(Material,Shape)] += Count;
-    return Result;
+    const auto Result = PrepareMaterials(Totals, Quote.Cost, EGrant::Materials, Layout);
+    if (Result != EChange::Success) return Result;
+    Stock[GH::Stock::Index(Material,Shape)] += Count;
+    ++Revision;
+    return EChange::Success;
 }
 
 GH::Inventory::EChange FGHStockPayment::Prepare(const FGHInventorySnapshot& Source, const GH::Stock::FDelta& Cost)
@@ -82,7 +91,7 @@ GH::Inventory::EChange FGHStockPayment::Prepare(const FGHInventorySnapshot& Sour
     Layout = {};
     if (Gains != FAmounts{})
     {
-        const auto Result = Source.PrepareMaterials(Gains, EGrant::Materials, Bag, Layout);
+        const auto Result = Source.PrepareMaterials(Source.Layout.Materials(), Gains, EGrant::Materials, Layout);
         if (Result != EChange::Success) return Result;
     }
     PreparedFor = &Source;
@@ -96,11 +105,7 @@ bool FGHStockPayment::Apply(FGHInventorySnapshot& Target)
     if (PreparedFor != &Target || Revision != Target.Revision || LayoutVersion != Target.Layout.Version) return false;
     std::copy(Stock.begin(), Stock.end(), Target.Stock.GetData());
     std::copy(Fractions.begin(), Fractions.end(), Target.Fractions.GetData());
-    if (Layout.Version)
-    {
-        std::copy(Bag.begin(), Bag.end(), Target.Bag.GetData());
-        Target.Layout = MoveTemp(Layout);
-    }
+    if (Layout.Version) Target.Layout = MoveTemp(Layout);
     ++Target.Revision;
     PreparedFor = nullptr;
     return true;

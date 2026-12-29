@@ -1,4 +1,5 @@
 #include "Building/GHModuleDamage.h"
+#include "Building/GHBuildGeometry.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHBlockMaterial.h"
@@ -37,18 +38,18 @@ bool FGHStockDamageTest::RunTest(const FString&)
         Angled.WorldBounds().GetCenter() == Angled.Pose().GetLocation());
     auto Drilled = Target;
     Drilled.Drill.Remaining = .5f;
-    Drilled.Drill.Boxes = {FBox(FVector(-10.,-10.,-130.),FVector(10.,10.,-65.)),
+    Drilled.Drill.Materialize() = {FBox(FVector(-10.,-10.,-130.),FVector(10.,10.,-65.)),
                            FBox(FVector(-10.,-10.,65.),FVector(10.,10.,130.))};
     TestTrue(TEXT("按余料原顺序取盒，孔内距离取近端"),Drilled.BoxCount() == 2 &&
         Drilled.LocalBox(0).Max.Z == -65. && Drilled.LocalDistanceSquared(FVector(0.,0.,62.),true) == 9.);
-    Drilled.Drill.Boxes.Reset();
+    Drilled.Drill.Materialize().Reset();
     Drilled.Drill.Remaining = 0.f;
     TestTrue(TEXT("钻孔不缩小粗筛范围"),Drilled.WorldBounds() == Target.WorldBounds());
     TestTrue(TEXT("空余料不退回完整方材"),Drilled.BoxCount() == 0 &&
         Drilled.LocalDistanceSquared(FVector::ZeroVector) == DBL_MAX &&
-        !ModuleInShell(Drilled,Target,FVector::ZeroVector,200.));
+        !Geometry::BlastHits(Drilled,FVector::ZeroVector,200.));
     Drilled.Drill.Remaining = .5f;
-    Drilled.Drill.Boxes = {FBox(ForceInit),FBox(FVector(1.),FVector::ZeroVector)};
+    Drilled.Drill.Materialize() = {FBox(ForceInit),FBox(FVector(1.),FVector::ZeroVector)};
     TestTrue(TEXT("无效盒和倒置盒不参与测距"),Drilled.LocalDistanceSquared(FVector::ZeroVector) == DBL_MAX);
     FVector Invalid = FVector::ZeroVector;
     Invalid.X = std::numeric_limits<double>::quiet_NaN();
@@ -73,7 +74,7 @@ bool FGHStockDamageTest::RunTest(const FString&)
         auto Other=Target;
         Other.Id=I+2;
         Other.LocalCm.X=20*(I+1);
-        TestEqual(TEXT("半径覆盖边界按实际杆面计算"),ModuleInShell(Other,Target,FVector::ZeroVector,70.),I<4);
+        TestEqual(TEXT("爆炸球与实际杆面相切不破坏"),Geometry::BlastHits(Other,FVector::ZeroVector,70.),I<3);
     }
     return true;
 }

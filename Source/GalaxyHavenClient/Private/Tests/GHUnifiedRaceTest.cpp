@@ -193,7 +193,8 @@ bool FGHUnifiedRaceTest::RunTest(const FString&)
         for (auto* Group : TActorRange<AGHBuildingDebris>(World))
             if (Group->IsActiveGroup()) return Fail(TEXT("拒绝或重放产生了残件"));
         if (Stock.Revision != Run->Before.Revision + int32(Run->bWon) || Stock.Chest != Run->Before.Chest ||
-            Stock.Bag != Run->Before.Bag || Stock.Stock.Num()!=Run->Before.Stock.Num()) return Fail(TEXT("拒绝或重放改变库存版本"));
+            !FGHBagLayout::StaticStruct()->CompareScriptStruct(&Stock.Layout,&Run->Before.Layout,0) ||
+            Stock.Stock.Num()!=Run->Before.Stock.Num()) return Fail(TEXT("拒绝或重放改变库存版本"));
         for (int32 I = 0; I < Stock.Stock.Num(); ++I)
         {
             const int32 Cost = int32(Run->bWon && I == GH::Stock::Index(1,EGHShape::Cube));

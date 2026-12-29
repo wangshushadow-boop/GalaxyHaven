@@ -30,6 +30,18 @@ namespace GH::Building
             return !Parts.IsEmpty() && !Parts.ContainsByPredicate([](const FPiece& P)
                 { return P.Kind != EPart::Module; });
         }
+        // 本地库允许保存大型设计。登记施工时双端按实际碰撞盒数核对同一笔预算。
+        bool FitsConstruction() const
+        {
+            if (Parts.Num() > Construction::MaxPieces) return false;
+            int32 Remaining = Construction::MaxPieces;
+            for (const auto& P : Parts)
+            {
+                Remaining -= P.BoxCount();
+                if (Remaining < 0) return false;
+            }
+            return true;
+        }
         TArray<FPiece> Parts;
         TArray<FAssemblyGroup> Groups;
     };

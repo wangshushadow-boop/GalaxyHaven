@@ -144,6 +144,13 @@ namespace GH::Planet
         return true;
     }
 
+    void FChunkDemand::Subscribe(const TSet<FChunkKey>& Previous, TSet<FChunkKey>& Keys) const
+    {
+        // 内圈提前取数，缓存圈只续订已收到的块。网络集合不需要按距离排序。
+        for (const auto& [Key, Request] : Requests)
+            if (Request.Tier <= EChunkTier::Preload || Previous.Contains(Key)) Keys.Add(Key);
+    }
+
     TArray<FChunkRequest> FChunkDemand::Ordered() const
     {
         TArray<FChunkRequest> Result;

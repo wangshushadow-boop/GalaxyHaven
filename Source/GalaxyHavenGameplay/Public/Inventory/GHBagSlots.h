@@ -18,7 +18,7 @@ namespace GH::Pack
     // 存量编号也是配置表主键。128 至 191 留作同类装备变体，不占用建造编号。
     static_assert(uint8(EEntry::Tunnel) == 19 && uint8(EEntry::Helmet) == 23 &&
         uint8(EEntry::SurveyPack) == 34 && uint8(EEntry::Sword) == 40 && uint8(EEntry::Bow) == 41);
-    // 材料快照使用连续索引，背包按物品表编号存放。
+    // 材料结算使用连续索引，背包按物品表编号存放。
     inline constexpr EEntry MaterialEntries[] = {
         EEntry::Wood, EEntry::Soil, EEntry::Stone, EEntry::Iron, EEntry::Copper,
         EEntry::Plank, EEntry::Metal, EEntry::Brick
@@ -84,9 +84,11 @@ struct GALAXYHAVENGAMEPLAY_API FGHBagLayout
     UPROPERTY()
     uint64 NextInstance = 1;
 
-    void Initialize(const TArray<int32>& Totals);
+    void Initialize(const GH::Inventory::FAmounts& Totals);
+    // 只统计当前可用背包格。未同步或数量损坏的布局不能参与结算。
+    TOptional<GH::Inventory::FAmounts> Materials() const;
     // 同一笔材料结算和装备产出共用候选格位，失败时保留原布局和实例序号。
-    GH::Inventory::EChange Reconcile(TConstArrayView<int32> Totals, bool bCraftSurveyPack = false);
+    GH::Inventory::EChange Reconcile(const GH::Inventory::FAmounts& Totals, bool bCraftSurveyPack = false);
     GH::Inventory::EChange Move(int32 From, int32 To, int32 Amount, int32 ExpectedVersion);
     bool Sort(int32 ExpectedVersion);
     uint8 Worn() const;

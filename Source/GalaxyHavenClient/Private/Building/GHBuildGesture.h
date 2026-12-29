@@ -14,7 +14,9 @@ namespace GH::Building
         bool HasGrip() const { return Grip.bManual; }
         bool CanGrip() const { return Frame.IsSet() && Pattern != EGHBuildPattern::Span; }
         FVector GetGripPoint() const { return Frame->Point; }
-        void ObserveGrip(const TOptional<FGripFrame>& Next) { Frame = Next; }
+        void ObserveGrip(const TOptional<FGripFrame>& Next);
+        const FQuat* Heading() const { return Reference ? &Reference.GetValue() : nullptr; }
+        void SetHeading(FQuat Floor) { Reference = Floor; }
         void AdjustGrip(FVector WorldDelta);
         void ResetGrip() { Grip = {}; }
         bool Mirrored() const { return bMirror; }
@@ -30,14 +32,14 @@ namespace GH::Building
         void Sample(const FPiece& Piece);
         void ResetRotation();
         void CyclePose(bool bReverse);
-        FVector TiltAxis() const;
-        void Tilt(FVector Axis, int32 Degrees);
+        void Tilt(int32 Degrees);
         void ApplyTo(FGHBuildRequest& Input, const TOptional<FGHBuildRequest>& Base) const;
 
     private:
         FQuat Visible() const;
         void SetRotation(FQuat Facing);
-        TOptional<FQuat> Basis;
+        TOptional<FQuat> Basis, Reference;
+        FVector TiltAxis = FVector::ZeroVector;
         TArray<uint8,TInlineAllocator<24>> Poses{0};
         int32 PoseIndex = 0;
         FGHPartSpec Stock;
@@ -51,10 +53,13 @@ namespace GH::Building
     // 每次按下重新选向，方向只在越过拖动阈值后确定。
     struct FBuildGesture
     {
-        FGHDragRay Sample(FVector2D Point, FVector Eye, FVector Aim);
-        void Lock(const FGHDragRay& Result)
+        void Begin(FVector2D Point, const FGHBuildRequest& Start);
+        FVector2D Consume(FVector2D Point, double Pixels, double Scale);
+        void Observe(const FGHDragRay& Result, const TOptional<FDragFrame>& Next)
         {
-            if (Ray.Axis < 0 && Result.Axis >= 0) Ray.Axis = Result.Axis;
+            if (!Next) return;
+            Frame = *Next;
+            Ray.Axis = Result.Axis;
         }
         bool Active() const { return !Ray.Aim.IsZero(); }
         static bool Moved(FVector2D A, FVector2D B, double Pixels, double Scale)
@@ -62,8 +67,10 @@ namespace GH::Building
             return (B - A).SizeSquared() > FMath::Square(Pixels * Scale);
         }
 
+        FDragFrame Frame;
+        FGHDragRay Ray;
+
     private:
         FVector2D LastPoint = FVector2D::ZeroVector;
-        FGHDragRay Ray;
     };
 }

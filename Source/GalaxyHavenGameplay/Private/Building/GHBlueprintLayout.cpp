@@ -8,7 +8,8 @@ namespace GH::Building::Blueprint
     FLayout::FLayout(FBlueprintDesign&& Source) : Design(MoveTemp(Source))
     {
         Bytes = sizeof(*this) + Design.Parts.GetAllocatedSize() + Design.Groups.GetAllocatedSize();
-        for (const auto& P : Design.Parts) Bytes += P.ExtraSupports.GetAllocatedSize();
+        for (const auto& P : Design.Parts)
+            Bytes += P.ExtraSupports.GetAllocatedSize()+P.Drill.GetAllocatedSize();
         for (const auto& G : Design.Groups) Bytes += G.Members.GetAllocatedSize();
 #if WITH_DEV_AUTOMATION_TESTS
         if (FPlatformMisc::GetEnvironmentVariable(TEXT("GH_NO_BLUEPRINT_CACHE")) == TEXT("1")) return;

@@ -36,7 +36,6 @@ namespace GH::Pack
 
     void SFieldPack::Notify(FText Text)
     {
-        if (Bag.IsValid()) Bag->DropFeedback = FText::GetEmpty();
         Message = MoveTemp(Text);
     }
 
@@ -98,6 +97,8 @@ namespace GH::Pack
         }
         if (Drag.Carrying() && Layout().Slots.IsValidIndex(Drag.Source))
             ShowDrag(FSlateApplication::Get().GetCursorPos(),Layout().Slots[Drag.Source].Item());
+        if (!bChest && !bMenu && !Drag.Active() && Bag.IsValid() && Bag->ConsumeDropFailure(EGHDropSource::Bag))
+            Notify(INVTEXT("物品或位置已变化，操作未完成"));
         const FText Current = Notice();
         if (!Current.EqualTo(LastNotice))
         {

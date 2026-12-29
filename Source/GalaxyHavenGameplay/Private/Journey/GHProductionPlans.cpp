@@ -65,6 +65,7 @@ namespace GH::Journey
     // 最后一项代表独立产物。勘探背包由格位布局创建，设施由专服提交时放置。
     struct FRecipePlan
     {
+        int32 Counts[ResourceCount + 1]{};
         crafting::RecipeLine Lines[ResourceCount + 1]{};
         FAmounts Deltas{};
     };
@@ -73,7 +74,8 @@ namespace GH::Journey
         const UWorld* World, FRecipePlan& Plan)
     {
         using namespace crafting;
-        if (Bag.Bag.Num() != ResourceCount || Line.Inputs.Num() > ResourceCount) return EGHResult::Invalid;
+        const auto Materials = Bag.Layout.Materials();
+        if (!Materials || Line.Inputs.Num() > ResourceCount) return EGHResult::Invalid;
         if (Line.Kind == EGHJourneyKind::Craft && Bag.Layout.Has(Pack::EEntry::SurveyPack)) return EGHResult::Already;
         Ingredient Inputs[ResourceCount]{};
         int32 Size = 0;
@@ -85,9 +87,8 @@ namespace GH::Journey
         }
         const uint32 Product = Line.Kind == EGHJourneyKind::Work ? uint32(Line.Item) : uint32(ResourceCount);
         const Ingredient Result[]{{Product, Line.Quantity.Get(World)}};
-        int32 Counts[ResourceCount + 1]{};
-        for (int32 I = 0; I < ResourceCount; ++I) Counts[I] = Bag.Bag[I];
-        const auto Status = plan_recipe({Inputs, size_t(Size)}, Result, 1, Counts, Plan.Lines).status;
+        for (int32 I = 0; I < ResourceCount; ++I) Plan.Counts[I] = (*Materials)[I];
+        const auto Status = plan_recipe({Inputs, size_t(Size)}, Result, 1, Plan.Counts, Plan.Lines).status;
         if (Status == RecipeStatus::InsufficientMaterials) return EGHResult::Missing;
         if (Status != RecipeStatus::Success) return EGHResult::Invalid;
         for (int32 I = 0; I < ResourceCount; ++I) Plan.Deltas[I] = -Plan.Lines[I].consume;
@@ -118,7 +119,7 @@ namespace GH::Journey
         FAmounts Limits, Consumed, Produced;
         for (int32 I = 0; I < ResourceCount; ++I) Limits[I] = Bag.Limit(I);
         const auto Start = plan_order_start(*Rule, {Plan.Lines, ResourceCount},
-            {Bag.Bag.GetData(), ResourceCount}, Limits, Consumed, Produced);
+            {Plan.Counts, ResourceCount}, Limits, Consumed, Produced);
         if (Start.status == OrderStatus::NoCapacity) return EGHResult::NoRoom;
         const auto Next = ToOrderStage(Start.next);
         if (Start.status != OrderStatus::Success || !Next) return EGHResult::Invalid;

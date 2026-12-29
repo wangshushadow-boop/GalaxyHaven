@@ -32,7 +32,7 @@ EPlacement FGHBuildAuthority::Decide(AGHPlanetCharacter& Player, const FGHBuildR
         Request.Eye.ContainsNaN() || Request.Hit.ContainsNaN() || Request.ExpectedFloor.ContainsNaN() ||
         Request.Aim.ContainsNaN() || !Request.Aim.IsNormalized()) return EPlacement::Invalid;
     const bool bBlueprint = Request.Action == EGHBuildAction::Blueprint;
-    if (!Request.Grip.Valid() || (Request.Grip.bManual && Request.Action != EGHBuildAction::Place && !bBlueprint))
+    if (!Request.Grip.Valid() || (Request.Grip != FGHGrip{} && Request.Action != EGHBuildAction::Place && !bBlueprint))
         return EPlacement::Invalid;
     // 始终允许松绳，其他施工动作要与战斗及骑乘互斥。
     if (Request.Action != EGHBuildAction::Release && !Player.Actions().Allows(EGHMotion::Tool))

@@ -5,7 +5,6 @@
 #include "UI/Building/SBuildSurface.h"
 #include "UI/Building/SGHBuildTile.h"
 #include "UI/GHUIFocus.h"
-#include "UI/GHUILayout.h"
 #include "UI/GHUIStyle.h"
 #include "GameFramework/PlayerController.h"
 #include "Inventory/GHInventoryComponent.h"
@@ -51,14 +50,19 @@ namespace GH::Building
             UpdateInventory();
         }
 
-        void Tick(const FGeometry&, double, float) override { UpdateInventory(); }
+        void Tick(const FGeometry&, double, float) override
+        {
+            UpdateInventory();
+            if (!Dropping && Bag.IsValid() && Bag->ConsumeDropFailure(EGHDropSource::Stock))
+                Panel->Report(BuildText::Label(TEXT("建材或位置已变化，丢下失败"),TEXT("Stock or location changed. Drop failed.")));
+        }
 
         bool SupportsKeyboardFocus() const override { return Dropping != 0; }
 
         FReply OnPreviewKeyDown(const FGeometry&, const FKeyEvent& Key) override
         {
             if (!Dropping || Key.GetKey() != EKeys::Escape) return FReply::Unhandled();
-            return Key.IsRepeat() ? FReply::Handled() : Finish(false);
+            return Panel->Key(Key);
         }
 
         FReply OnMouseMove(const FGeometry&, const FPointerEvent& Mouse) override
@@ -91,13 +95,14 @@ namespace GH::Building
             const FVector2D Point = Mouse.GetScreenSpacePosition();
             if (!Dragging || !Current() || !Pack::Dragged(Start,Point) ||
                 Panel->OverPanel(Point) ||
-                UI::VisibleAt(Panel->Hotbar,Point,Panel->View)) return Reply;
+                Panel->Hotbar->Contains(Point)) return Reply;
 
             for (const auto& Def : Module::Catalog())
             {
                 if (Bag->GetSnapshot().StockCount(Dragging,Def.Shape) <= 0) continue;
                 Dropping = Dragging;
-                Panel->StockAmount = Prompt;
+                // 焦点移到场景后，面板仍能取消同一笔丢下操作。
+                Panel->CancelStockDrop.BindSP(this, &SMaterialInventory::Finish, false);
                 List->SetVisibility(EVisibility::Collapsed);
                 Prompt->SetVisibility(EVisibility::Visible);
                 SelectLength(Def.Shape);
@@ -117,7 +122,6 @@ namespace GH::Building
         uint8 Dragging = 0, Dropping = 0;
         EGHShape Shape = EGHShape::None;
         int32 Revision = INDEX_NONE, Amount = 1;
-        bool bSubmitted = false;
 
         bool Current() const { return Bag.IsValid() && Revision == Bag->GetSnapshot().Revision; }
 
@@ -125,15 +129,9 @@ namespace GH::Building
         {
             if (!Bag.IsValid() && Panel->Player.IsValid())
                 Bag = Panel->Player->FindComponentByClass<UGHInventoryComponent>();
-            if (bSubmitted && Bag.IsValid() && !Bag->DropFeedback.IsEmpty())
-            {
-                Panel->Report(Bag->DropFeedback);
-                bSubmitted = false;
-            }
             const auto* Snapshot = Bag.IsValid() ? &Bag->GetSnapshot() : nullptr;
             const int32 Next = Snapshot ? Snapshot->Revision : 0;
             if (Next == Revision) return;
-            bSubmitted = false;
             if (Dropping)
             {
                 const bool bRestoreFocus = HasAnyUserFocusOrFocusedDescendants();
@@ -271,13 +269,9 @@ namespace GH::Building
             if (bConfirm && !Current())
                 Panel->Report(BuildText::Label(TEXT("库存已更新，请重新选择"),TEXT("Inventory changed. Select again.")));
             else if (bConfirm && Dropping && Amount > 0 && Amount <= Bag->GetSnapshot().StockCount(Dropping,Shape))
-            {
-                Bag->DropFeedback = FText::GetEmpty();
-                bSubmitted = true;
                 Bag->ServerDropStock(Dropping,Shape,Amount,Revision);
-            }
             Dropping = 0;
-            Panel->StockAmount.Reset();
+            Panel->CancelStockDrop.Unbind();
             Prompt->SetVisibility(EVisibility::Collapsed);
             Prompt->SetContent(SNullWidget::NullWidget);
             List->SetVisibility(EVisibility::Visible);

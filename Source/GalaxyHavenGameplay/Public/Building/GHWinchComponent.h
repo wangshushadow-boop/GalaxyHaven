@@ -27,7 +27,8 @@ private:
     friend class FGHBuildAuthority;
     friend class AGHHomeScene;
     GH::Building::EPlacement Decide(const FGHBuildRequest& Request, int32& PieceId);
-    void RefreshAnchors(const TArray<GH::Building::FPiece>& Parts, TConstArrayView<int32> Changed);
+    void RefreshAnchors(const TArray<GH::Building::FPiece>& Parts, TConstArrayView<int32> Changed,
+        const TMap<int32,int32>* FragmentSources);
     bool Step(const AGHGalaxyGameState& WorldState, double Seconds, int32 Budget, TArray<GH::Building::FImpact>& Batch);
     void Publish();
     UPROPERTY(Replicated)

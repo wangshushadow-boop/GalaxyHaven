@@ -6,15 +6,17 @@ using Setting = GH::Options::EId;
 
 void SGHPlanetView::ApplyWalkInput()
 {
-    const auto Held = [this](FKey Key, FKey Arrow) { return HeldKeys.Contains(Key) || HeldKeys.Contains(Arrow); };
-    const double Forward = (bRunLocked || Held(EKeys::W,EKeys::Up)) - Held(EKeys::S,EKeys::Down);
-    const double Right = Held(EKeys::D,EKeys::Right) - Held(EKeys::A,EKeys::Left);
     const auto* Movement = Walker->GetCharacterMovement();
     const FVector Up = -Movement->GetGravityDirection();
-    const double Vertical = Movement->IsFlying() ?
-        HeldKeys.Contains(EKeys::SpaceBar) - HeldKeys.Contains(EKeys::C) : 0.;
+    const FVector Input = Walk.Axes(Movement->IsFlying());
     const FVector Facing = CombatForward();
-    Walker->AddMovementInput((Facing * Forward + Up.Cross(Facing) * Right + Up * Vertical).GetSafeNormal());
+    Walker->AddMovementInput((Facing * Input.X + Up.Cross(Facing) * Input.Y + Up * Input.Z).GetSafeNormal());
+    // 同一帧松开前进并按空格时，跳离方向取本次移动输入。
+    if (Walk.bClimbJumpQueued)
+    {
+        Walker->RequestClimbJump(Walker->GetTraversal() == EGHTraversal::Climb);
+        Walk.bClimbJumpQueued = false;
+    }
 }
 
 bool SGHPlanetView::HandleMovementKey(const FKeyEvent& Event)
@@ -22,14 +24,12 @@ bool SGHPlanetView::HandleMovementKey(const FKeyEvent& Event)
     const auto Key = Event.GetKey();
     if (Key == EKeys::LeftShift || Key == EKeys::RightShift)
     {
-        HeldKeys.Add(Key);
-        if (!Event.IsRepeat() && Preferences->On(Setting::SprintToggle)) bSprintLocked=!bSprintLocked;
-        Walker->SetSprinting(bSprintLocked || !Preferences->On(Setting::SprintToggle) || bRunLocked);
+        Walker->SetSprinting(Walk.Shift(Key, Preferences->On(Setting::SprintToggle), Event.IsRepeat()));
         return true;
     }
     if ((Key == EKeys::C || Key == EKeys::SpaceBar) && Walker->GetCharacterMovement()->IsFlying())
     {
-        HeldKeys.Add(Key);
+        Walk.HeldKeys.Add(Key);
         return true;
     }
     if (Key == EKeys::C)
@@ -39,7 +39,7 @@ bool SGHPlanetView::HandleMovementKey(const FKeyEvent& Event)
             if (Walker->GetCharacterMovement()->bWantsToCrouch) Walker->UnCrouch();
             else if (Walker->GetCharacterMovement()->IsMovingOnGround())
             {
-                SlideInputFrame = GFrameCounter;
+                Walk.SlideInputFrame = GFrameCounter;
                 Walker->Crouch();
             }
         }
@@ -47,13 +47,10 @@ bool SGHPlanetView::HandleMovementKey(const FKeyEvent& Event)
     }
     if (Key == EKeys::SpaceBar)
     {
-        if (!Walker->Actions().Allows(EGHMotion::Jump)) return true;
-        if (Walker->bIsCrouched)
-        {
-            Walker->UnCrouch();
-            return true;
-        }
-        if (!Event.IsRepeat() && Walker->GetCharacterMovement()->IsMovingOnGround()) Walker->Jump();
+        if (Event.IsRepeat()) return true;
+        if (Walker->GetTraversal() == EGHTraversal::Climb) Walk.bClimbJumpQueued = true;
+        else if (Walker->bIsCrouched && Walker->Actions().Allows(EGHMotion::Jump)) Walker->UnCrouch();
+        else if (Walker->CanJump()) Walker->Jump();
         return true;
     }
     if (Key == EKeys::W || Key == EKeys::A || Key == EKeys::S || Key == EKeys::D ||
@@ -62,14 +59,10 @@ bool SGHPlanetView::HandleMovementKey(const FKeyEvent& Event)
         if (!Event.IsRepeat() && UsingBuildView() && !HoldingStroke()) BuildFocus.PinTarget();
         if (!Event.IsRepeat() && (Key==EKeys::W || Key==EKeys::S))
         {
-            const auto Now=FPlatformTime::Seconds();
-            bRunLocked=Key==EKeys::W && Preferences->On(Setting::AutoRun) && !bRunLocked && Now-LastForward<.32;
-            LastForward=Key==EKeys::W && !bRunLocked ? Now : -1.;
-            Walker->SetSprinting(bRunLocked || bSprintLocked ||
-                (!Preferences->On(Setting::SprintToggle) &&
-                 (HeldKeys.Contains(EKeys::LeftShift) || HeldKeys.Contains(EKeys::RightShift))));
+            Walk.Forward(Key == EKeys::W, Preferences->On(Setting::AutoRun));
+            Walker->SetSprinting(Walk.Sprinting());
         }
-        HeldKeys.Add(Key);
+        Walk.HeldKeys.Add(Key);
         return true;
     }
     return false;
@@ -77,12 +70,11 @@ bool SGHPlanetView::HandleMovementKey(const FKeyEvent& Event)
 
 void SGHPlanetView::StopWalkInput()
 {
-    HeldKeys.Reset();
-    bRunLocked=bSprintLocked=false;
-    LastForward=-1.;
+    Walk = {};
     if (Walker.IsValid())
     {
         Walker->StopJumping();
+        Walker->RequestClimbJump(false);
         Walker->RequestRoll(false);
         Walker->SetSprinting(false);
     }

@@ -14,6 +14,7 @@ namespace GH::AI
     {
         Planet::FSurfaceSite Surface;
         EHabitat Habitat = EHabitat::Open;
+        double Suitability = 0.; // 天然生境的连续评分，各物种共用。
     };
 
     struct FHabitatStats

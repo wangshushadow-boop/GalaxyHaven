@@ -22,7 +22,7 @@ from journey_session import run_batch, wait_for_tests
 QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
 JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill",
            "Actions", "Mount", "BeastAI", "PackHunt", "FieldHunt", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
-PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "PackActions", "Terrain", "FieldPack", "Hotbar", "Wildlife")
+PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "Climb", "PackActions", "Terrain", "FieldPack", "Hotbar", "Wildlife")
 SERVER = ("Inventory.Layout", "Inventory.SurveyPack", "Server.Philox", "Server.TrainingFight", "Server.OrderLoss",
           "Server.ProductionPose", "Server.JourneyRoutes", "Journey.CatalogRules")
 
@@ -188,7 +188,7 @@ def server_flags(case, automation, server_tests, build_traffic):
             flags.append("-ini:Game:[/Script/GalaxyHavenGameplay.GHGalaxyGameState]:ImpactSpeed=300")
         if case in ("UnifiedRace", "StockEdit"):
             flags.append("-GHBuildPageSize=1")
-    if case in ("WorkPose", "DebugPlacement"):
+    if case in ("WorkPose", "DebugPlacement", "Climb"):
         flags.extend(["-GHFullBag", "-GHWildPeace"])
     if case == "BuildingServer":
         flags.append("-GHFireFloor=1")
@@ -226,6 +226,10 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
     ticket = secrets.token_hex(32) if effect_test or (case in DEBUG_CASES and case != "DebugDisabled") else None
     second = secrets.token_hex(32) if case == "DebugRace" else None
     server_tests = SERVER_CASES.get(case)
+    clients = () if server_tests else ("Client1",) if case in SINGLE_BUILDER else ("Client1", "Client2")
+    if case == "FireArchery":
+        clients += ("Client3",)
+    players = workspace.player_tickets(len(clients))
     batch = [case, *following]
 
     def start(name, *flags):
@@ -294,9 +298,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             args.append(f"-PktLag={lag_ms}")
             if variance_ms:
                 args.append(f"-PktLagVariance={variance_ms}")
-        env = None
         if ticket or case in ("QuestServer", "FacilityServer"):
-            extra, env = workspace.debug_launch(name, ticket if name in ("Server", "Client1") else second)
+            extra, env = workspace.debug_launch(name, players, ticket if name in ("Server", "Client1") else second)
             args.extend(extra)
             if name == "Server" and not effect_test:
                 args.append("-GHWildPeace")
@@ -305,6 +308,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                 if second:
                     env["GH_DEBUG_TICKET_2"] = second
                     args.append("-GHDebugRace")
+        else:
+            env = workspace.player_env(name, players)
         process = subprocess.Popen(args, cwd=ROOT, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         processes.append(process)
         return process, path
@@ -330,7 +335,6 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             else:
                 print(case, "专服现场未准备好")
                 return False
-        clients = ()
         if server_tests:
             tests = [(log, "GalaxyHaven." + t) for t in server_tests]
         else:
@@ -339,9 +343,6 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
                            "FieldHunt": "FieldHunt", "PackHunt": "PackHunt", "WorkOrder": "WorkBoard",
                            "HomeReopen": "HomeScene"}.get(case)
             tests = [(log, "GalaxyHaven.Server." + server_case)] if server_case else []
-            clients = ("Client1",) if case in SINGLE_BUILDER else ("Client1", "Client2")
-            if case == "FireArchery":
-                clients += ("Client3",)
             limit = f"t.MaxFPS {max_fps}," if max_fps else ""
             late_terrain = case == "Terrain" and os.environ.get("GH_TERRAIN_LATE_JOIN") == "1"
             for client in clients:

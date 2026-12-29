@@ -16,7 +16,6 @@
 #include "UI/GHUIDrawing.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
-#include "Widgets/Layout/SSpacer.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/Layout/SDPIScaler.h"
@@ -347,6 +346,7 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
         .OnUse(this,&SGHPlanetView::UseEntry,false,TOptional<FGHPartSpec>{});
     PackWidget = Pack;
     Hotbar = SNew(GH::Pack::SHotbar, Bindings, Pack)
+        .Visibility_Lambda([Bindings] { return Bindings->IsHidden() ? EVisibility::Hidden : EVisibility::Visible; })
         .OnUse(this,&SGHPlanetView::UseHotbar);
     const auto Catalog = SAssignNew(Blueprints, GH::Building::SBlueprintPanel, this)
         .Player(Player).Preferences(Preferences).Hotbar(Hotbar).Placements(&Placements).Focus(&BuildFocus);
@@ -522,13 +522,16 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
             + SVerticalBox::Slot().FillHeight(.13f)
             [
                 SNew(SHorizontalBox).Visibility_Lambda(BarVisibility)
-                + SHorizontalBox::Slot().FillWidth(TAttribute<float>::CreateLambda(SideWidth)).Padding(16,0,12,0)
+                + SHorizontalBox::Slot().FillWidth(TAttribute<float>::CreateLambda(SideWidth))
                 [
-                    SNew(SScaleBox).HAlign(HAlign_Left).VAlign(VAlign_Center).Stretch(EStretch::ScaleToFit)
+                    SNew(SBox).Padding(16,0,12,0)
                     [
-                        SNew(SVerticalBox)
-                        + SVerticalBox::Slot().AutoHeight().Padding(0,4)[BuildVitals(true)]
-                        + SVerticalBox::Slot().AutoHeight().Padding(0,4)[BuildVitals(false)]
+                        SNew(SScaleBox).HAlign(HAlign_Left).VAlign(VAlign_Center).Stretch(EStretch::ScaleToFit)
+                        [
+                            SNew(SVerticalBox)
+                            + SVerticalBox::Slot().AutoHeight().Padding(0,4)[BuildVitals(true)]
+                            + SVerticalBox::Slot().AutoHeight().Padding(0,4)[BuildVitals(false)]
+                        ]
                     ]
                 ]
                 + SHorizontalBox::Slot().FillWidth(TAttribute<float>::CreateLambda(BarWidth))
@@ -538,7 +541,12 @@ TSharedRef<SWidget> SGHPlanetView::BuildHUD(const FGHChartPlanet& Home,
                 ]
                 + SHorizontalBox::Slot().FillWidth(TAttribute<float>::CreateLambda(SideWidth))[SNullWidget::NullWidget]
             ]
-            + SVerticalBox::Slot().FillHeight(.04f)[SNew(SSpacer).Visibility_Lambda(BarVisibility)]
+            + SVerticalBox::Slot().FillHeight(.04f).HAlign(HAlign_Center).Padding(0,0,0,2)
+            [
+                SNew(SScaleBox).Visibility_Lambda(BarVisibility).VAlign(VAlign_Center)
+                .Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)
+                [Hotbar->ToggleButton()]
+            ]
         ]
         + SOverlay::Slot()[Pack->DragLayer()]
         + SOverlay::Slot()[BuildCampPanel()]
@@ -584,7 +592,7 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
     };
     if (BlueprintActive() && Blueprints->Selecting())
     {
-        const FVector2f A(LocalPointer(PressPoint)), B(LocalPointer(LastPoint));
+        const FVector2f A(LocalPointer(PointerInput.PressPoint)), B(LocalPointer(LastPoint));
         Stroke({A,FVector2f(B.X,A.Y),B,FVector2f(A.X,B.Y),A},Cyan,1.5f);
     }
     // 仅在收到服务端的试射成功回执后，短暂点亮准星四角。
@@ -596,7 +604,7 @@ void SGHPlanetView::DrawInstruments(const FGeometry& Geo, FSlateWindowElementLis
             Stroke({Aim+D*5,Aim+D*(13.f - 3.f*Alpha)}, Gold.CopyWithNewOpacity(Alpha), 2.5f);
     }
     const bool bRanged = HasAimWeapon();
-    if (!BrushHit && IsMouseLook() && (bRanged || HasTerrainTool()))
+    if (!BrushInput.Target() && IsMouseLook() && (bRanged || HasTerrainTool()))
     {
         const FVector2f Aim(LocalPointer(AimPoint()));
         // 目标高亮是准星预览，白色斜角来自服务端确认的远程命中。

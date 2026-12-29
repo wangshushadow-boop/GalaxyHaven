@@ -3,7 +3,9 @@
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHFallenRock.h"
 #include "Building/GHBuildingDebris.h"
-#include "Building/GHModuleGround.h"
+#include "Building/GHBuildingSync.h"
+#include "Building/GHBuildGeometry.h"
+#include "Building/GHPartShape.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -19,10 +21,80 @@ namespace
     }
 }
 
+double GH::Planet::FTerrainBrush::CuttingRadiusCm() const
+{
+    // 最小档只在建筑上改为一格半径，可在单根方材内留出孔壁。
+    return HalfMeters == MinSteps ? Building::Geometry::DrillStepCm : FMath::Clamp(RadiusCm() * .4,20.,100.);
+}
+
+FTransform GH::Planet::FDrillStroke::Frame() const
+{
+    const auto* Actor = Moving.Get();
+    return Actor ? Actor->GetActorTransform() : FTransform::Identity;
+}
+
+bool GH::Planet::FDrillStroke::Project(FVector Eye, FVector Aim, double Length, FHitResult& Hit) const
+{
+    if (!Id || !TargetId || Moving.IsStale() || Hit.bStartPenetrating) return false;
+    const auto Pose = Frame();
+    const auto Axis = Pose.TransformVectorNoScale(Inward);
+    const auto Last = Pose.TransformPosition(End);
+    const double Cos = Aim.Dot(Axis);
+    if (Cos <= UE_KINDA_SMALL_NUMBER) return false;
+    const double T = (Last-Eye).Dot(Axis)/Cos;
+    if (T < 0. || T > Length || (Hit.bBlockingHit && Hit.Distance <= T+.1)) return false;
+    const auto Point = Eye+Aim*T;
+    const double Shift = FVector::DistSquared(Last,Point);
+    // 只借用上次已切开的圆盘。正对紧邻的实层时保留真实落点，按住可继续钻深。
+    if (Shift > Radius*Radius || (Hit.bBlockingHit && Shift < FMath::Square(Building::Geometry::DrillStepCm*.5) &&
+        FMath::IsNearlyEqual((Hit.ImpactPoint-Last).Dot(Axis),Depth,.1))) return false;
+    Hit = FHitResult(Moving.Get(),nullptr,Point,-Axis);
+    Hit.bBlockingHit = true;
+    Hit.Distance = float(T);
+    return true;
+}
+
+bool GH::Planet::FDrillStroke::Advance(uint32 StrokeId, const FHitResult& Hit, double RadiusCm)
+{
+    if (!Hit.bBlockingHit || Hit.bStartPenetrating || Hit.ImpactPoint.ContainsNaN() ||
+        !FMath::IsFinite(RadiusCm) || RadiusCm <= 0.) return false;
+    auto* Group = Cast<AGHBuildingDebris>(Hit.GetActor());
+    const auto Pose = Group ? Group->GetActorTransform() : FTransform::Identity;
+    const FVector Point = Pose.InverseTransformPosition(Hit.ImpactPoint);
+    FVector Axis = Pose.InverseTransformVectorNoScale(-Hit.ImpactNormal);
+    if (!Axis.Normalize()) return false;
+    FVector From = Point, To = Point;
+    if (StrokeId && Id == StrokeId)
+    {
+        // 一笔可以跨越多个构件，但不能跳到另一刚体或穿过空隙误切后墙。
+        if (Moving.IsStale() || Moving.Get() != Group) return false;
+        const double Along = (Point-End).Dot(Inward);
+        constexpr double Skin = Building::Geometry::DrillStepCm * .5;
+        if (Along < -Skin || Along > Depth+.1) return false;
+        // 持续钻进相邻实层时另起截面。扫过孔壁时仍沿本笔的原平面移动。
+        if (Along < Depth-.1 || Axis.Dot(Inward) < 1.-UE_KINDA_SMALL_NUMBER)
+        {
+            Axis = Inward;
+            To = Point-Axis*Along;
+            const double Span = 2.*FMath::Max(Radius,Depth);
+            From = Radius == RadiusCm && FVector::DistSquared(End,To) <= Span*Span ? End : To;
+        }
+    }
+    Id = StrokeId;
+    Moving = Group;
+    Start = From;
+    End = To;
+    Inward = Axis;
+    Radius = RadiusCm;
+    Depth = Building::Module::PitchCm;
+    return true;
+}
+
 FGHTerrainRequest::FGHTerrainRequest(const AGHGalaxyGameState& State, const GH::Planet::FTerrainBrush& Brush,
     FVector Origin, FVector Direction, FVector Hit)
     : Eye(Origin), Aim(Direction), ImpactPoint(Hit), Tool(uint8(Brush.Tool)), RadiusSteps(Brush.HalfMeters),
-      TerrainRevision(State.Home().Revision()), BuildRevision(State.Structures().Revision()), TuningRevision(Brush.Revision)
+      TerrainRevision(State.Home().Revision()), BuildRevision(State.Structures().Revision()),
+      CoverageGeneration(State.Home().LocalCoverage()), TuningRevision(Brush.Revision)
 {
 }
 
@@ -37,13 +109,14 @@ AGHPlanetCharacter& UGHTerrainToolComponent::Character() const
 }
 
 GH::Planet::EBrushResult UGHTerrainToolComponent::TraceBrush(GH::Planet::FTerrainBrush Brush,
-    FVector Eye, FVector Aim, FHitResult& Hit) const
+    FVector Eye, FVector Aim, FHitResult& Hit, const GH::Planet::FDrillStroke* Stroke) const
 {
     using namespace GH::Planet;
     Brush.Tune(GetWorld());
     if (!Brush.IsValid()) return EBrushResult::Miss;
-    const auto Result = Character().TraceSite(Eye, Aim, Hit, AGHPlanetCharacter::ESiteTrace::Terrain);
+    const auto Result = Character().TraceSite(Eye,Aim,Hit,AGHPlanetCharacter::ESiteTrace::Terrain,nullptr,Stroke);
     if (Result != EBrushResult::Ready) return Result;
+    if (!Hit.GetComponent()) return Stroke && Brush.Tool == ETool::Dig ? EBrushResult::Ready : EBrushResult::Miss;
     if (Brush.Tool == ETool::Dig)
     {
         if (const auto* Scene = Cast<AGHHomeScene>(Hit.GetActor()); Scene && Scene->TreeId(Hit.GetComponent()) != INDEX_NONE)
@@ -58,9 +131,8 @@ GH::Planet::EBrushResult UGHTerrainToolComponent::TraceBrush(GH::Planet::FTerrai
             if (!Parts.IsValidIndex(Box->PieceIndex)) return EBrushResult::Miss;
             const auto& Part = Parts[Box->PieceIndex];
             if (!Part.Active() || !Part.Owns(Box)) return EBrushResult::Miss;
-            if (!GH::Building::Module::EnsurePart(State->Home().Scene(), Part)) return EBrushResult::Pending;
-            return GH::Building::CheckDismantle(*GetWorld(),Part) ==
-                GH::Building::EPlacement::Ready ? EBrushResult::Ready : EBrushResult::Blocked;
+            // 完整刀具由本次按压和命中面确定。CheckOpening 对所有实际切中的构件统一预检。
+            return EBrushResult::Ready;
         }
     }
     if (!Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) return EBrushResult::Miss;
@@ -138,9 +210,15 @@ void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHTerrainR
     Structures.AdvanceBurns();
     const double Extra = Brush.Tool == GH::Planet::ETool::Tunnel ? Brush.LengthM * 100. :
         GH::Debug::Read(GetWorld(), EGHParam::TerrainClearance);
-    const FBox Area = FBox::BuildAABB(Walker.GetActorLocation(), FVector(Brush.RangeCm + Brush.RadiusCm() + Extra)) +
+    const double Margin = Request.TargetPiece > 0 ?
+        Brush.CuttingRadiusCm() + GH::Building::Module::PitchCm + GH::Building::Geometry::DrillStepCm :
+        Brush.RadiusCm() + Extra;
+    const FBox Area = FBox::BuildAABB(Walker.GetActorLocation(), FVector(Brush.RangeCm + Margin)) +
         Request.Eye;
-    if (!State->Home().IsCurrentSite(Request.TerrainRevision, Request.BuildRevision, Area) || Structures.Revision() == MAX_int32)
+    const auto* Sync = Controller->FindComponentByClass<UGHBuildingSync>();
+    if (!Sync || !Sync->CanEdit(Request.TerrainRevision, Request.BuildRevision, Request.CoverageGeneration) ||
+        !Sync->Covers(Area) || !State->Home().IsCurrentSite(Request.TerrainRevision, Request.BuildRevision, Area) ||
+        Structures.Revision() == MAX_int32)
     {
         ClientBrushResult(false, INVTEXT("施工现场已改变，请重新瞄准"));
         return;
@@ -151,10 +229,14 @@ void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHTerrainR
         FText Feedback;
         // 先复核真实射线与命中偏差。由 DrillObject 核对对象和设施保护，保留具体拒绝原因。
         auto* MovingTarget = Request.MovingTarget.Get();
-        const auto Result = Walker.TraceSite(Request.Eye,Request.Aim,Hit,AGHPlanetCharacter::ESiteTrace::Terrain);
+        const auto* Stroke = Request.DrillStroke && Request.DrillStroke == LastCut.Id &&
+            Request.TargetPiece == LastCut.TargetId && !Request.MovingTarget.IsStale() &&
+            Request.MovingTarget == LastCut.Moving && Request.TreeId == INDEX_NONE ? &LastCut : nullptr;
+        const auto Result = Walker.TraceSite(Request.Eye,Request.Aim,Hit,AGHPlanetCharacter::ESiteTrace::Terrain,nullptr,Stroke);
         if (Result == GH::Planet::EBrushResult::Pending)
             Feedback = GH::Building::PlacementMessage(GH::Building::EPlacement::Pending);
         const bool bApplied = Walker.HeldItem() == EGHHeldItem::Drill && Result == GH::Planet::EBrushResult::Ready &&
+            (Hit.GetComponent() || Stroke) &&
             FVector::DistSquared(Request.ImpactPoint,Hit.ImpactPoint) <= FMath::Square(MovingTarget ? 60. : 2.) &&
             DrillObject(Hit,Request,Brush,Feedback);
         if (bApplied) Walker.Hands().StartUse(Hit.ImpactPoint);
@@ -271,17 +353,29 @@ bool UGHTerrainToolComponent::DrillObject(const FHitResult& Hit, const FGHTerrai
     }
     auto& Structures = State->Structures();
     if (TargetPiece <= 0) return false;
-    const double Radius = Brush.CuttingRadiusCm();
+    auto Cut = LastCut;
+    if (!Cut.Advance(Request.DrillStroke,Hit,Brush.CuttingRadiusCm())) return false;
+    // 笔画只连接服务端已确认且仍在当前施工范围内的落点。
+    if (FVector::DistSquared(Character().GetActorLocation(),Cut.Frame().TransformPosition(Cut.Start)) >
+        FMath::Square(Brush.RangeCm)) Cut.Start = Cut.End;
+    EPlacement Status;
     if (MovingTarget)
     {
         auto* Group = Cast<AGHBuildingDebris>(MovingTarget);
-        return Group && Structures.CutDebris(*Group, TargetPiece, Point, Radius);
+        if (!Group) return false;
+        Status = Structures.CutDebris(*Group,TargetPiece,Cut);
     }
-
-    const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
-    if (!Box) return false;
-    const auto Status = Structures.Drill(*Box, TargetPiece, Point, Radius);
-    if (Status == EPlacement::Pending) Feedback = PlacementMessage(Status);
-    if (Status == EPlacement::MillInUse) Feedback = INVTEXT("请先完成支撑上的生产工单");
+    else
+    {
+        const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
+        if (Hit.GetComponent() && !Box) return false;
+        Status = Structures.Drill(Box,TargetPiece,Cut);
+    }
+    if (Status == EPlacement::Ready)
+    {
+        Cut.TargetId = TargetPiece;
+        LastCut = Cut;
+    }
+    else Feedback = Status == EPlacement::MillInUse ? INVTEXT("请先完成支撑上的生产工单") : PlacementMessage(Status);
     return Status == EPlacement::Ready;
 }

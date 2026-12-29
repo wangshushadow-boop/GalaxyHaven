@@ -33,6 +33,7 @@ bool FGHWildDistributionTest::RunTest(const FString&)
         FHabitatStats Stats;
         const auto Eligible = BuildHabitats(*Field, Samples, &Stats);
         int32 Reserved = 0, Water = 0, Steep = 0, Land = 0, Grove = 0;
+        double MinSuitability = 1., MaxSuitability = 0.;
         for (const auto& Sample : Samples)
         {
             const FVector P = Sample.FootM;
@@ -49,11 +50,15 @@ bool FGHWildDistributionTest::RunTest(const FString&)
                 AddError(FString::Printf(TEXT("地表候选 %d 筛选或栖息地分类错误"), Sample.Id));
                 return false;
             }
+            MinSuitability = FMath::Min(MinSuitability, Eligible[Land].Suitability);
+            MaxSuitability = FMath::Max(MaxSuitability, Eligible[Land].Suitability);
             ++Land;
             if (Expected == EHabitat::Grove) ++Grove;
         }
         TestTrue(TEXT("保留区、河湖床和陡坡各计一次，林地按初始树根识别"), Reserved > 0 && Water > 0 && Steep > 0 && Grove > 0 &&
             Stats.Reserved == Reserved && Stats.Water == Water && Stats.Steep == Steep && Land == Eligible.Num());
+        TestTrue(TEXT("不同地貌的巢位适宜度有差异且保留低分候选"),
+            .5 <= MinSuitability && MinSuitability < MaxSuitability && MaxSuitability <= 1.);
     }
 
     const int32 Repeated[] = {6101, 6101}, Descending[] = {6102, 6101};
@@ -74,7 +79,8 @@ bool FGHWildDistributionTest::RunTest(const FString&)
     {
         const double Angle = 2. * UE_DOUBLE_PI * I / 64.;
         const FVector P = 200. * FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.);
-        Sites.Add({{3 * I + 1, P, I < 5 ? 30. : 60., I == 0 ? 10. : 20., P.GetSafeNormal()}, EHabitat::Open});
+        Sites.Add({{3 * I + 1, P, I < 5 ? 30. : 60., I == 0 ? 10. : 20., P.GetSafeNormal(), 1.},
+            EHabitat::Open, 1.});
     }
     FPlacementBatch Base;
     Base.Count = 24;
@@ -101,6 +107,11 @@ bool FGHWildDistributionTest::RunTest(const FString&)
     const int32 Unknown[] = {9999};
     TestTrue(TEXT("编号冲突或物种缺失不发布部分排名"),
         !BuildOrders(Shuffled, Catalog, Species, Seed, 0) && !BuildOrders(Sites, Catalog, Unknown, Seed, 0));
+    auto Invalid = Sites;
+    Invalid[0].Surface.AreaM2 = 0.;
+    Invalid[1].Suitability = 1.5;
+    TestTrue(TEXT("拒绝无面积或适宜度越界的候选"),
+        !BuildOrders({Invalid[0]}, Catalog, Species, Seed, 0) && !BuildOrders({Invalid[1]}, Catalog, Species, Seed, 0));
 
     const auto Visible = [](const FSurfaceSite&) { return true; };
     struct FCountCase { int32 Count, Quota; };
@@ -195,7 +206,7 @@ bool FGHWildDistributionTest::RunTest(const FString&)
     {
         const EHabitat Habitats[] = {EHabitat::Open, EHabitat::Grove, EHabitat::Bank, EHabitat::Highland};
         TArray<FWildSite> Choices;
-        for (int32 I = 0; I < 4; ++I) Choices.Add({Sites[I * 16].Surface, Habitats[I]});
+        for (int32 I = 0; I < 4; ++I) Choices.Add({Sites[I * 16].Surface, Habitats[I], 1.});
         auto Example = Catalog.Monsters[0];
         Example.GroveWeight = 2;
         Example.BankWeight = 3;
@@ -204,16 +215,27 @@ bool FGHWildDistributionTest::RunTest(const FString&)
             TestEqual(TEXT("每类只取对应列"), WeightFor(Habitats[I], Example), double(I + 1));
         auto Biased = Catalog;
         Biased.Monsters[0].HighlandWeight = 5;
+        // 高地面积十倍、适宜度减半，与物种高地偏好提高五倍使用完全相同的抽样权重。
+        auto Terrain = Choices;
+        Terrain[3].Surface.AreaM2 = 10.;
+        Terrain[3].Suitability = .5;
+        auto Banned = Catalog;
+        Banned.Monsters[0].HighlandWeight = 0;
+        const auto Filtered = BuildOrders(Terrain, Banned, Species, Seed, 0);
+        TestTrue(TEXT("面积和适宜度不能恢复零权重巢位"), Filtered &&
+            !Filtered->ByMonster.FindChecked(6101).Contains(3) && Filtered->ByMonster.FindChecked(6102).Contains(3));
         constexpr int32 Trials = 1024;
         int32 Equal[4] = {}, Highland = 0;
         for (int32 Round = 0; Round < Trials; ++Round)
         {
             const auto A = BuildOrders(Choices, Catalog, Species, Seed, Round);
             const auto B = BuildOrders(Choices, Biased, Species, Seed, Round);
-            if (!A || !B || A->ByMonster.FindChecked(6102) != B->ByMonster.FindChecked(6102) ||
+            const auto C = BuildOrders(Terrain, Catalog, Species, Seed, Round);
+            if (!A || !B || !C || B->ByMonster.FindChecked(6101) != C->ByMonster.FindChecked(6101) ||
+                A->ByMonster.FindChecked(6102) != B->ByMonster.FindChecked(6102) ||
                 A->ByMonster.FindChecked(6101).Num() != 4 || B->ByMonster.FindChecked(6101).Num() != 4)
             {
-                AddError(TEXT("栖息偏好不应减少候选或改变其他物种排名"));
+                AddError(TEXT("面积、适宜度与物种偏好应按乘积排序，物种间相互独立"));
                 return false;
             }
             ++Equal[A->ByMonster.FindChecked(6101)[0]];

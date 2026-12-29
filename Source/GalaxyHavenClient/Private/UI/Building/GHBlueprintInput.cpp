@@ -11,6 +11,7 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "UI/Building/SBuildSurface.h"
+#include "Building/GHBuildingView.h"
 
 namespace GH::Building
 {
@@ -20,6 +21,7 @@ namespace GH::Building
         if (K == EKeys::Escape)
         {
             if (Event.IsRepeat()) return FReply::Handled();
+            if (CancelStockDrop.IsBound()) return CancelStockDrop.Execute();
             if (Typing()) return GH::UI::FocusPanel(View->AsShared());
             const auto Inventory = StockInventory.Pin();
             if (Picking || (Inventory && Inventory->HasMouseCapture()))
@@ -64,14 +66,13 @@ namespace GH::Building
     {
         if (!Aiming() || Held() || Session.NeedsConfirmation()) return false;
         PressPoint = Point;
-        if (OverPanel(PressPoint) || OverBadge(PressPoint)) return false;
         if (Mode == EMode::Place)
         {
             if (!Session.CanConfirm()) return false;
             // 按下时重新确认当前光标对应的宿主，不能锁定刷新间隔内的旧预览。
             const auto Shown = *Session.Shown();
             Aim();
-            if (!Session.Lock(Shown)) return false;
+            if (!Session.Lock(Shown,Point)) return false;
             NextUpdate = 0;
         }
         else bSelecting = true;
@@ -137,13 +138,17 @@ namespace GH::Building
         if (!Active() && !Session.Busy()) return;
         if (!HasBuilder())
         {
-            Close();
+            if (Active())
+            {
+                Close();
+                View->SwitchBlueprintMode(false);
+            }
             Session.Discard(*Placements,Walker.Get());
             return;
         }
         auto* Component = Service();
         const auto* Scene = State();
-        const bool bSceneReady = Scene && Scene->Structures().IsReady();
+        const bool bSceneReady = Scene && Scene->Home().LocalCoverage() && Scene->Structures().IsReady();
         if (Session.Busy())
         {
             const bool bReady = Session.Submitted() && bSceneReady && Player->FindComponentByClass<UGHInventoryComponent>();
@@ -176,7 +181,7 @@ namespace GH::Building
     {
         const auto* Scene = State();
         const auto* Component = Service();
-        if (!Component || !HasBuilder() || !Scene || !Scene->Structures().IsReady() ||
+        if (!Component || !HasBuilder() || !Scene || !Scene->Home().LocalCoverage() || !Scene->Structures().IsReady() ||
             Walker->GetTraversal() != EGHTraversal::None ||
             !Walker->Actions().Allows(EGHMotion::Tool) || (Mode == EMode::Place && !Session.CanPreview(*Component)))
         {
@@ -201,9 +206,14 @@ namespace GH::Building
         }
         else if (!Held()) SurfacePoint = Point;
         FVector Eye, Direction;
-        const bool bDrag = Session.Dragging() || (Held() && FBuildGesture::Moved(PressPoint,Point,
-            Debug::Read(Scene->GetWorld(),EGHParam::BuildPixels),Preferences->Get(Options::EId::Scale)));
-        if (!View->PlacementRay(Point,Eye,Direction,bDrag))
+        if (const auto& Anchor = Session.Locked())
+        {
+            View->SampleDrag(Session.Gesture,Point);
+            return UpdatePlacement(*Component,*Scene,Anchor->Eye,Anchor->Aim,Probe);
+        }
+        const bool bBox = Selecting() && FBuildGesture::Moved(PressPoint,Point,
+            Debug::Read(Scene->GetWorld(),EGHParam::BuildPixels),Preferences->Get(Options::EId::Scale));
+        if (!View->PlacementRay(Point,Eye,Direction,bBox))
         {
             Focus->ClearUnpinned();
             Session.Invalidate();
@@ -212,15 +222,15 @@ namespace GH::Building
             return;
         }
         if (Mode == EMode::Capture) UpdateCapture(*Scene, Eye, Direction, Probe == EProbe::Confirm);
-        else UpdatePlacement(*Component,*Scene,Eye,Direction,Probe,bDrag);
+        else UpdatePlacement(*Component,*Scene,Eye,Direction,Probe);
     }
 
     void SBlueprintPanel::UpdatePlacement(const UGHBlueprintComponent& Component, const AGHGalaxyGameState& Scene,
-        FVector Eye, FVector Direction, EProbe Probe, bool bDrag)
+        FVector Eye, FVector Direction, EProbe Probe)
     {
         const auto& Locked = Session.Locked();
         const bool bVolume = Session.Volume().IsSet();
-        auto Intent = Session.Intent(Component.Handle(),Eye,Direction,bDrag ? TOptional<FVector2D>(View->AimPoint()) : NullOpt);
+        auto Intent = Session.Intent(Component.Handle(),Eye,Direction);
         if (!Locked && !bVolume) Intent.SnapEnds.X = Focus->SnapEnd();
         if (Preview.Reuse(Probe == EProbe::Tick && Session.Shown().IsSet(),*Walker.Get(),Intent,
             bVolume || Locked,Session.RefitId())) return;
@@ -228,6 +238,7 @@ namespace GH::Building
         FConstructionPlan Plan;
         FGHBuildRequest Request;
         const auto Check = Session.Preview(Component,Intent,*Focus,!Session.RefitId() || Selected.Matches(Scene),Plan,Request);
+        if (Locked) Session.Gesture.Observe(Request.Drag,Plan.Drag);
         Session.Alignment.ObserveGrip(Plan.Grip);
         const bool bReady = Check == EPlacement::Ready;
         const auto Color = bReady ? FLinearColor::White : FLinearColor::Red;
@@ -250,7 +261,7 @@ namespace GH::Building
                 bGuides && !Plan.Snap,Color);
         }
         if (bGuides && Plan.Snap) Preview.MarkSnap(*Plan.Snap,View->BuildCamera());
-        Preview.Show(*View->BuildCamera().Actor(),true);
+        View->BuildingView().ShowPreview(Preview,true);
         Hint = FText::Format(BuildText::Label(TEXT("可放 {0} 组"),TEXT("Ready {0} sets")),bReady ? Session.Sets(Plan) : 0).ToString();
         if (Plan.SkippedCount)
             Hint += FText::Format(BuildText::Label(TEXT("   跳过 {0}"),TEXT("   Skipped {0}")),Plan.SkippedCount).ToString();

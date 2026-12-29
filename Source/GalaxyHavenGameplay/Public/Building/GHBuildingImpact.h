@@ -35,4 +35,6 @@ namespace GH::Building
     // 二次撞击只允许移除当前组内既有接头。预演成功后才替换旧刚体，所有下标相对本组。
     bool PlanDebrisSplit(TArray<FPiece>& Group, int32 TargetId, double Speed, double Threshold,
         TArray<TArray<int32>>& OutGroups);
+    // 无主动断边时只按剩余接面分组。清空的成员保留历史编号，不参与分组。
+    bool RegroupDebris(TArray<FPiece>& Group, TArray<TArray<int32>>& OutGroups, int32 IsolateId = 0);
 }

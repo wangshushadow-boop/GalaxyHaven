@@ -22,14 +22,26 @@ void FConstructionTool::ResetIntent(bool bKeepLength)
     ClearPreview();
 }
 
-void FConstructionTool::SelectPart(const FGHPartSpec& Part, double PreviousLength)
+bool FConstructionTool::CancelDraft()
 {
-    const double Full = Module::StockCm(Spec.Shape);
-    Spec = Part;
-    Alignment = {};
-    if (Spec.Shape != EGHShape::None) Alignment.SetStock(Spec);
+    if (!Edit.Active()) return false;
     ResetIntent();
-    if (Spec.Shape == EGHShape::None) Edit.LengthCm = PreviousLength ? PreviousLength : Full;
+    return true;
+}
+
+void FConstructionTool::Select(TOptional<FGHPartSpec> Part, bool bKeepLength)
+{
+    ResetIntent(bKeepLength);
+    Alignment = {};
+    if (!Part) return;
+    const double Full = Module::StockCm(Spec.Shape);
+    Spec = *Part;
+    if (Spec.Shape != EGHShape::None)
+    {
+        Edit.LengthCm = 0.;
+        Alignment.SetStock(Spec);
+    }
+    else if (!Edit.LengthCm) Edit.LengthCm = Full;
 }
 
 void FConstructionTool::Sample(const FPiece& Piece)
@@ -90,7 +102,7 @@ EStrokeResult FConstructionTool::Press(EGHBuildAction Action, FVector2D Point, T
         Edit.Frozen = MoveTemp(Start);
         return EStrokeResult::Freeze;
     }
-    Gesture = {};
+    Gesture.Begin(Point,Start);
     Edit.Stroke = MoveTemp(Start);
     return EStrokeResult::Drag;
 }
@@ -118,7 +130,6 @@ bool FConstructionTool::Confirm(TFunctionRef<void(const FGHBuildRequest&)> Probe
 
 EPlacement FConstructionTool::CheckTarget(const FGHBuildRequest& Actual, EPlacement Result, int32 Revision, int32 TerrainRevision)
 {
-    if (Edit.Stroke) Gesture.Lock(Actual.Drag);
     if (Edit.Anchor && (Edit.Anchor->Revision != Revision || Edit.Anchor->TerrainRevision != TerrainRevision))
     {
         Edit.Anchor.Reset();
@@ -129,12 +140,12 @@ EPlacement FConstructionTool::CheckTarget(const FGHBuildRequest& Actual, EPlacem
     return Result;
 }
 
-FGHBuildRequest FConstructionTool::Batch(FVector2D Point, FVector Eye, FVector Aim)
+FGHBuildRequest FConstructionTool::Batch() const
 {
     FGHBuildRequest Intent = *Edit.Stroke;
     Intent.Pattern = Alignment.Mode();
     Intent.Layers = Intent.Pattern == EGHBuildPattern::Volume ? Alignment.LayerCount() : 1;
-    Intent.Drag = Gesture.Sample(Point,Eye,Aim);
+    Intent.Drag = Gesture.Ray;
     return Intent;
 }
 

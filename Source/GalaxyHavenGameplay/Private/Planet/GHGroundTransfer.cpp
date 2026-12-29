@@ -1,10 +1,42 @@
 #include "Planet/GHGroundTransfer.h"
+#include "Building/GHBuildingSync.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/Controller.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
+
+bool AGHPlanetCharacter::PrepareTransfer(const FBox& Area)
+{
+    if (!HasAuthority() || !GetController()) return false;
+    if (TransferUntil <= GetWorld()->GetTimeSeconds() || !TransferArea.IsInsideOrOn(Area))
+    {
+        // 为移动中的同伴留一米余量。每次尝试仍按实际目标重查落点和重叠。
+        TransferArea = Area.ExpandBy(100.);
+        TransferUntil = GetWorld()->GetTimeSeconds() + 10.;
+        bTransferReady = false;
+        ClientPrepareTransfer(++TransferId, TransferArea.Min, TransferArea.Max);
+    }
+    const auto* Sync = GetController()->FindComponentByClass<UGHBuildingSync>();
+    const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    return bTransferReady && Sync && Sync->Ready() && Sync->Covers(Area) && State &&
+        State->Home().IsCurrentSite(Sync->TerrainRevision(), Sync->BuildingRevision(), Area);
+}
+
+void AGHPlanetCharacter::ClientPrepareTransfer_Implementation(uint32 Id, FVector Min, FVector Max)
+{
+    TransferId = Id;
+    TransferArea = FBox(Min, Max);
+    TransferUntil = GetWorld()->GetTimeSeconds() + 10.;
+    bTransferReady = false;
+}
+
+void AGHPlanetCharacter::ServerTransferReady_Implementation(uint32 Id)
+{
+    if (Id == TransferId && TransferUntil > GetWorld()->GetTimeSeconds()) bTransferReady = true;
+}
 
 namespace GH::Planet
 {
@@ -24,9 +56,10 @@ namespace GH::Planet
         const double Lift = HalfHeight + 12.;
         const auto* State = World->GetGameState<AGHGalaxyGameState>();
         auto* Scene = State ? State->Home().Scene() : nullptr;
-        // 训练场等已安装的 HomeSurface 不依赖星球区块。先请求目的地区块，再检查当前碰撞。
-        const bool bAreaReady = Scene && Scene->IsReady() &&
-            Scene->EnsureMovement(Origin + Probe, Origin - Probe, OuterCm + Lift + HalfHeight);
+        const FBox Area = (FBox(ForceInit) + (Origin + Probe) + (Origin - Probe)).ExpandBy(OuterCm + Lift + HalfHeight);
+        const bool bAreaReady = Scene && Scene->EnsureArea(Area, 0.);
+        if (Pawn.GetController() && Pawn.GetController()->GetNetConnection() &&
+            (!Pawn.PrepareTransfer(Area) || !bAreaReady)) return EGroundTransfer::Waiting;
 
         const FCollisionQueryParams Query(SCENE_QUERY_STAT(GroundTransfer), true, &Pawn);
         for (int32 I = bIncludeCenter ? 0 : 1; I <= 16; ++I)

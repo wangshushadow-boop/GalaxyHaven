@@ -3,11 +3,13 @@
 #include "Building/GHBlueprintTypes.h"
 #include "Building/GHBuildRequest.h"
 
+namespace GH::Building::Module { struct FPlacementSeats; }
+
 namespace GH::Building::Blueprint
 {
     EPlacement FitAssembly(TConstArrayView<FPiece> Scene,const FHitResult& Hit,
         const FPlacement& Source,FGHBuildRequest& Request,FPiece& Anchor,TArray<FPiece>& Fitted,
-        FGripFrame& Match, const FBuildingGrid* Grid);
+        Module::FPlacementSeats& Seats, const FBuildingGrid* Grid, const FQuat* Heading);
     bool Orient(FPiece& Part, const FTransform& Pose, FQuat Rotation, bool bMirror);
     bool RebaseDraft(FPiece& Part, const FTransform& Floor);
     bool ValidGroups(const FBlueprintDesign& Design);

@@ -17,6 +17,8 @@ namespace GH::Building::Blueprint
             Module::ReadPose(Pose.GetLocation(),Pose.GetRotation()),
             Module::ReadPose(FVector::ZeroVector,Rotation),bMirror);
         if (!Placed || !Module::SetCenter(P,FromAxes(Placed->center))) return false;
+        // 镜像姿态保留右手坐标系，局部切口也要沿 Y 轴反射。
+        if (bMirror) P.MirrorY();
         P.Floor = FTransform::Identity;
         P.Rotation = 0;
         const auto& Q = Placed->rotation;
@@ -59,8 +61,13 @@ namespace GH::Building::Blueprint
         int32 BaseId = Anchor.FloorId;
         auto& Expanded = Out.BlueprintDraft;
         Expanded.Reserve(Design.Parts.Num());
+        int32 Remaining = Construction::MaxPieces;
         for (const auto& Item : Items)
         {
+            Remaining -= Item.BoxCount();
+            if (Remaining < 0) return EPlacement::Limit;
+            if (!Item.Intact() || !Item.BoxCount() || (!Placement.Layout && !Item.ValidGeometry()))
+                return EPlacement::Invalid;
             const auto Local = Placement.Layout && bOriginal ?
                 Placement.Layout->Members[Expanded.Num()].Pose : Item.Pose();
             const auto Center = Local.GetLocation()+Placement.Shift;
@@ -87,13 +94,15 @@ namespace GH::Building::Blueprint
         if (!Refit && !Tail.IsEmpty())
         {
             Matches = Validation::MatchExisting(Parts,Expanded,Grid,Accepted,Nearby);
+            if (Matches.Num() != Expanded.Num()) return EPlacement::Occupied;
             for (int32 I = 0; I < Matches.Num(); ++I)
             {
                 const auto* Old = Matches[I];
                 if (!Old) continue;
                 if (!SharedBase && Expanded[I].GroundModule()) SharedBase = Old;
                 ++Out.ReusedCount;
-                Out.ReuseDigest = HashCombineFast(Out.ReuseDigest,HashCombineFast(GetTypeHash(I+1),GetTypeHash(Old->Id)));
+                const int32 Ref = Construction::PreviewId(Parts,Old->Id);
+                Out.ReuseDigest = HashCombineFast(Out.ReuseDigest,HashCombineFast(GetTypeHash(I+1),GetTypeHash(Ref)));
             }
             if (Out.ReusedCount == Expanded.Num()) return EPlacement::NoChange;
         }

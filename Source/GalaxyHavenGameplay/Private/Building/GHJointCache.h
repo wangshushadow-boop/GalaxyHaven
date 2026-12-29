@@ -75,7 +75,7 @@ namespace GH::Building
             TArray<FGHBrokenFace> Faces;
             uint64 Stamp = 0;
 
-            SIZE_T Bytes() const { return Drill.Boxes.GetAllocatedSize()+Faces.GetAllocatedSize(); }
+            SIZE_T Bytes() const { return Drill.GetAllocatedSize()+Faces.GetAllocatedSize(); }
         };
         TLruCache<int32,FShape> Shapes{16384};
         uint64 Serial = 0;

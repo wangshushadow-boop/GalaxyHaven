@@ -70,7 +70,11 @@ namespace GH::Building
                 + SHorizontalBox::Slot().AutoWidth().Padding(7,0).VAlign(VAlign_Center)
                 [
                     SNew(STextBlock).ColorAndOpacity(Gold).Font(FCoreStyle::GetDefaultFontStyle("Bold",10))
-                    .Text_Lambda([Item]{ return Item(); })
+                    .Text_Lambda([Item,View,&Alignment]
+                    {
+                        return View->IsBuildAdjusting(EKeys::R) ?
+                            FText::FromString(BuildText::Tilt(Alignment.TiltDegrees())) : Item();
+                    })
                 ]
                 + SHorizontalBox::Slot().FillWidth(1.f).Padding(4,0,10,0).VAlign(VAlign_Center)
                 [
@@ -148,9 +152,6 @@ TSharedRef<SWidget> SGHPlanetView::BuildConstructionBar()
                 SNew(SBox).Visibility_Lambda([this]{ return Construction.Draft().Frozen ? EVisibility::Collapsed : EVisibility::SelfHitTestInvisible; })
                 [AlignmentToolbar(Construction.Alignment, this,Preferences,[this]
                 {
-                    if (IsBuildAdjusting(EKeys::R))
-                        return FText::Format(BuildText::Label(TEXT("倾角 {0}°"),TEXT("Tilt {0}°")),
-                            FText::FromString(FString::Printf(TEXT("%.1f"),Construction.Alignment.TiltDegrees())));
                     if (Construction.Alignment.Mode() == EGHBuildPattern::Span) return BuildText::Label(TEXT("两点连接"),TEXT("Span"));
                     if (Construction.Draft().LengthCm)
                         return FText::Format(INVTEXT("{0} · {1} cm"),BuildText::Material(Construction.Part().Material),Construction.Draft().LengthCm);

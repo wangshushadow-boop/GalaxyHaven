@@ -1,5 +1,6 @@
 #include "Building/GHConstructionInternal.h"
 #include "Building/GHBuildBaseline.h"
+#include "Building/GHBuildGeometry.h"
 #include "Building/GHBuildPreview.h"
 #include "Building/GHBuildValidation.h"
 #include "Building/GHDragPlane.h"
@@ -13,6 +14,20 @@
 #include "Planet/GHHomeScene.h"
 
 using namespace GH::Building;
+
+FDragFrame FDragFrame::AtPress(const FGHBuildRequest& Start)
+{
+    const gametools::building::DragRay Ray{GH::Axes(Start.Eye-Start.Hit),GH::Axes(Start.Aim)};
+    return {Start.Hit + GH::FromAxes(Ray.focus())};
+}
+
+void FDragFrame::Advance(FGHDragRay& Ray, FVector Eye, FVector Shift) const
+{
+    const auto Aim = gametools::building::drag_aim(GH::Axes(End-Eye),GH::Axes(Shift),GH::Axes(Axis),bLine);
+    if (!Aim) return;
+    Ray.Eye = Eye;
+    Ray.Aim = GH::FromAxes(*Aim);
+}
 
 namespace GH::Building::Construction
 {
@@ -41,6 +56,7 @@ namespace GH::Building::Construction
         const auto Area = Pawn.Construction().GetBuildArea();
         FDragPlane Plane;
         const auto Projection = Plane.Plan(R,Origin.Pose(),Origin.StockBounds().GetSize(),Axis,Area,{MaxPieces,1,MaxSide});
+        Plan.Drag = Plane.Drag;
         if (Projection != EPlacement::Ready) return Projection;
         if (Origin.Id > MAX_int32 - Plane.Num()) return EPlacement::Limit;
         const auto Settings = Tuning(*Pawn.GetWorld());
@@ -230,7 +246,7 @@ EPlacement UGHConstructionComponent::PreviewSpanPoint(FVector Eye, FVector Aim, 
 }
 
 EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,FConstructionPlan& Plan,
-    FGHBuildRequest& R,FText* Hint,FGHStockPayment* Payment) const
+    FGHBuildRequest& R,FText* Hint,FGHStockPayment* Payment,const FQuat* Heading) const
 {
     Plan = {};
     if (Hint) *Hint = FText::GetEmpty();
@@ -286,9 +302,15 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
                 R.bCutStart = Intent.bCutStart;
                 if (R.LengthCm<=0. || !FMath::IsNearlyZero(FMath::Fmod(R.LengthCm,double(Module::PitchCm)),.0001) ||
                     !Module::Shorten(Part,R.bCutStart,R.LengthCm)) return EPlacement::Invalid;
-                Status = Module::CheckGround(*GetWorld(),Part);
-                if (Status != EPlacement::Ready && Status != EPlacement::NeedSupport) return Status;
-                Plan.Updated.Add(Part);
+                Status = Geometry::Separate(Parts,Part,Plan.Added);
+                if (Status != EPlacement::Ready) return Status;
+                Plan.Updated.Add(MoveTemp(Part));
+                for (auto* Group : {&Plan.Updated,&Plan.Added})
+                for (auto& Piece : *Group)
+                {
+                    Status = Module::CheckGround(*GetWorld(),Piece);
+                    if (Status != EPlacement::Ready && Status != EPlacement::NeedSupport) return Status;
+                }
             }
             Status = Construction::CheckCut(Parts,Plan,LoadRules(*GetWorld()));
             if (Status != EPlacement::Ready) return Status;
@@ -308,7 +330,7 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
         Intent.SeamsCm.Num()>=Construction::MaxPieces || Intent.SegmentMaterials.Num()>Construction::MaxPieces ||
         (!bSpan && (!Intent.SeamsCm.IsEmpty() || !Intent.SegmentMaterials.IsEmpty())) ||
         (Intent.Pattern == EGHBuildPattern::One ? Intent.Drag != FGHDragRay{} : !Intent.Drag.Valid()) ||
-        (bSpan && (Intent.Grip.bManual || Intent.Drag.Axis != -1)) ||
+        (bSpan && (Intent.Grip != FGHGrip{} || Intent.Drag.Axis != -1)) ||
         !Module::ValidSpec(R.Spec) || R.Spec.StartCm || R.Spec.EndCm) return EPlacement::Invalid;
 
     // 首次自动选料即使未命中也要给工具条返回整根长度。跨接按实际端点另行选段。
@@ -384,25 +406,17 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
             Spec.EndCm = R.LengthCm;
         }
         FPiece Origin;
-        Status = Module::Preview(Pawn,Parts,Hit,Spec,Origin,R,Hint,State->Structures().Grid(),Plan);
-        if (Ray != EPlacement::Ready || bMissingStock)
-        {
-            if (Hint) *Hint = FText::GetEmpty();
-            Status = Ray != EPlacement::Ready ? Ray : EPlacement::Shortage;
-        }
-        if (R.Pattern == EGHBuildPattern::One && Status == EPlacement::Ready)
-        {
-            if (!GetBuildArea().Contains(Origin.Pose().GetLocation())) Status = EPlacement::TooFar;
-            else Plan.Added.Add(Origin);
-        }
-        else if (R.Pattern != EGHBuildPattern::One && Origin.FloorId &&
+        const auto Prerequisite = Ray != EPlacement::Ready ? Ray : bMissingStock ? EPlacement::Shortage : EPlacement::Ready;
+        Status = Module::Preview(Pawn,Parts,Hit,Spec,Origin,R,Prerequisite,State->Structures().Grid(),Plan,Heading);
+        if (Prerequisite != EPlacement::Ready) Status = Prerequisite;
+        if (R.Pattern != EGHBuildPattern::One && Origin.FloorId &&
             (Status == EPlacement::Ready || Status == EPlacement::Occupied))
         {
             // 拖建可以跳过起点，不能用起点的占用提示覆盖整批的拒绝原因。
-            if (Hint) *Hint = FText::GetEmpty();
+            Plan.OccupiedHint = FText::GetEmpty();
             Status = Construction::Repeat(Pawn,Parts,Origin,Bag,R,Plan);
-            if (Status == EPlacement::Occupied && Hint) *Hint = Plan.OccupiedHint;
         }
+        if (Status == EPlacement::Occupied && Hint) *Hint = Plan.OccupiedHint;
 
         // 仅保留本次实际求出姿态的候选。投影平行、拖建超限等也不能清空起点框。
         if (Status != EPlacement::Ready && Plan.Added.IsEmpty() && Plan.Skipped.IsEmpty())
@@ -428,8 +442,11 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
     Plan.Problem = 0;
     const bool bDrag = !bSpan && R.Pattern != EGHBuildPattern::One;
     if (bDrag) Module::AutoLinkBatch(Parts,Plan.Added,State->Structures().Grid());
-    Status = Construction::CheckStructure(Parts,Plan,LoadRules(*GetWorld()),bDrag);
-    if (Status != EPlacement::Ready) return Status;
+    if (bSpan || bDrag)
+    {
+        Status = Construction::CheckStructure(Parts,Plan,LoadRules(*GetWorld()),bDrag);
+        if (Status != EPlacement::Ready) return Status;
+    }
     // 跨接按每段选定的毛坯报价。其余放置只结算真正获得支撑的零件。
     if (!bSpan)
         for (const auto& P : Plan.Added)
@@ -438,15 +455,16 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
     if (Status != EPlacement::Ready) return Status;
     const auto& Front = Plan.Added[0];
     R.ExpectedFloor = Front.Floor.GetLocation();
-    R.HostId = Front.HostId;
-    R.LinkId = Front.LinkId;
+    R.HostId = Construction::PreviewId(Parts,Front.HostId);
+    R.LinkId = Construction::PreviewId(Parts,Front.LinkId);
     R.LocalCm = Front.LocalCm;
     // 同一版本仍可能遇到活动障碍物。确认必须对应玩家看到的成员与扣料。
     uint32 Digest = 0;
     for (const auto& Part : Plan.Added)
     {
-        Digest = HashCombineFast(Digest,GetTypeHash(Part.Id));
-        Digest = HashCombineFast(Digest,GetTypeHash(Part.HostId));
+        Digest = HashCombineFast(Digest,GetTypeHash(Construction::PreviewId(Parts,Part.Id)));
+        for (int32 K = 0; K < Part.SupportCount(); ++K)
+            Digest = HashCombineFast(Digest,GetTypeHash(Construction::PreviewId(Parts,Part.SupportAt(K))));
         Digest = HashCombineFast(Digest,GetTypeHash(Part.Pose().GetLocation().GridSnap(.01)));
         Digest = HashCombineFast(Digest,GetTypeHash(uint8(Part.Spec.Shape)));
     }

@@ -20,6 +20,8 @@ namespace GH::Pack
         SLATE_END_ARGS()
 
         void Construct(const FArguments&, TSharedRef<FHotbar> InModel, TSharedRef<SFieldPack> Backpack);
+        TSharedRef<SWidget> ToggleButton();
+        bool Contains(FVector2D Point) const;
         void Refresh(EEntry Active, FGHPartSpec Spec = {});
         FHotbar& Model() const { return *Bindings; }
         EBindingState State(const FBinding& Choice) const;
@@ -31,6 +33,7 @@ namespace GH::Pack
         const FSlateBrush* Background(int32 Index) const;
         TSharedPtr<FHotbar> Bindings;
         TSharedPtr<SFieldPack> Pack;
+        TWeakPtr<SWidget> Toggle;
         TSharedPtr<SBorder> Cells[FHotbar::Count];
         TSharedPtr<SBox> Icons[FHotbar::Count];
         bool bEnglish = false;

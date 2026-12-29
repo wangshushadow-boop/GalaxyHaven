@@ -14,15 +14,19 @@ namespace GH::Building::Blueprint
     {
         struct FStockKey
         {
-            FGHPartSpec Spec;
-            bool operator==(const FStockKey&) const = default;
+            const FPartGeometry* Part;
+            bool operator==(const FStockKey& Other) const
+            {
+                return Part->Spec == Other.Part->Spec && Part->DesignShape() == Other.Part->DesignShape();
+            }
             friend uint32 GetTypeHash(const FStockKey& Key)
             {
                 // 哈希只负责分桶，复用必须逐字段相同，包含切口与实际有效区间。
-                const auto& S = Key.Spec;
+                const auto& S = Key.Part->Spec;
                 const uint32 Stock = uint32(S.Shape) | (uint32(S.Material)<<8) | (uint32(S.Finish)<<16);
                 const auto Cut = [](double Cm) { return Cm == 0. ? 0u : ::GetTypeHash(Cm); };
-                return HashCombineFast(Stock,HashCombineFast(Cut(S.StartCm),Cut(S.EndCm)));
+                const auto Span = HashCombineFast(Cut(S.StartCm),Cut(S.EndCm));
+                return HashCombineFast(Stock,HashCombineFast(Span,Key.Part->DesignShape().NumBoxes()));
             }
         };
 
@@ -36,7 +40,7 @@ namespace GH::Building::Blueprint
     bool MayReanchor(const FPieceState& Old, const FPieceState& Moved)
     {
         if (Old.bRemoved || Old.GroupId || Old.Id != Moved.Id || Old.GroundModule() == Moved.GroundModule() ||
-            Old.Spec != Moved.Spec || Old.Drill != Moved.Drill || Old.ModuleDamage != Moved.ModuleDamage ||
+            !Old.SameGeometry(Moved) || Old.ModuleDamage != Moved.ModuleDamage ||
             !Old.BrokenSupports.IsEmpty() || !Old.BrokenFaces.IsEmpty() ||
             Old.Pose().Equals(Moved.Pose(),1.e-6)) return false;
         // 更换坐标基准不会改变接地资格。新的参考件及其坐标系由完整场景复核。
@@ -97,7 +101,7 @@ namespace GH::Building::Blueprint
             for (int32 I = 0; I < Draft.Num(); ++I)
             {
                 const auto& Old = Parts[Source[I]];
-                if (Draft[I].Spec != Old.Spec) continue;
+                if (FStockKey{&Draft[I]} != FStockKey{&Old}) continue;
                 Remap[I] = Old.Id;
                 Matched.Add(Old.Id);
             }
@@ -117,7 +121,7 @@ namespace GH::Building::Blueprint
                 for (auto It = At.CreateConstKeyIterator(Position); It; ++It)
                 {
                     const auto& Old = Parts[It.Value()];
-                    if (Matched.Contains(Old.Id) || P.Spec != Old.Spec || !Old.Pose().Equals(P.Pose(),1.e-6)) continue;
+                    if (Matched.Contains(Old.Id) || FStockKey{&P} != FStockKey{&Old} || !Old.Pose().Equals(P.Pose(),1.e-6)) continue;
                     Matched.Add(Old.Id);
                     Id = Old.Id;
                     break;
@@ -132,14 +136,14 @@ namespace GH::Building::Blueprint
             for (int32 I = Source.Num()-1; I >= 0; --I)
             {
                 const auto& P = Parts[Source[I]];
-                if (!Matched.Contains(P.Id)) Reusable.FindOrAdd(FStockKey{P.Spec}).Add(P.Id);
+                if (!Matched.Contains(P.Id)) Reusable.FindOrAdd(FStockKey{&P}).Add(P.Id);
             }
             int32 Last = Parts.Last().Id;
             for (const auto& P : Draft)
             {
                 auto& Id = Remap[P.Id-FirstId];
                 if (Id) continue;
-                auto* Same = Reusable.Find(FStockKey{P.Spec});
+                auto* Same = Reusable.Find(FStockKey{&P});
                 if (Same && !Same->IsEmpty())
                 {
                     Id = Same->Pop(EAllowShrinking::No);

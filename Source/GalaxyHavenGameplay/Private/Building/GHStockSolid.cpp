@@ -47,7 +47,7 @@ namespace GH::Building::Module::Solid
         return Result;
     }
 
-    bool Intersects(const FPiece& A, const FPiece& B)
+    bool Intersects(const FPiece& A, const FPiece& B, double MinDepth)
     {
         const auto Relative = B.Pose().GetRelativeTransform(A.Pose());
         FBox FullA, FullB;
@@ -60,17 +60,17 @@ namespace GH::Building::Module::Solid
             for (const auto& BoxB : Right)
             {
                 const auto Y = Cell(FullB,BoxB,&Relative);
-                if (X.Box.penetrates(Y.Box,ContactToleranceCm,MinAxisSquared)) return true;
+                if (X.Box.penetrates(Y.Box,MinDepth,MinAxisSquared)) return true;
             }
         }
         return false;
     }
 
-    bool RestrictDrill(FPartGeometry& Part)
+    bool RestrictDrill(FGHDrillShape& Shape, const FBox& Raw)
     {
-        const FBox Raw = Part.StockBounds();
         double Volume = 0.;
-        Part.Drill.Boxes.RemoveAll([&](FBox& Region)
+        auto& Boxes = Shape.Materialize();
+        Boxes.RemoveAll([&](FBox& Region)
         {
             Region = StockOverlap(Raw,Region);
             if (!Region.IsValid) return true;
@@ -79,10 +79,14 @@ namespace GH::Building::Module::Solid
         });
         const double Full = Raw.GetVolume();
         if (Volume > Full+Epsilon) return false;
-        if (Part.Drill.Boxes.IsEmpty()) Part.Drill.Remaining = 0.f;
-        else if (Volume >= Full-Epsilon) Part.Drill = {};
-        else Part.Drill.Remaining = FMath::Min(.99999994f,float(Volume/Full));
-        return Part.Drill.Valid();
+        if (Boxes.IsEmpty() || Volume >= Full-Epsilon)
+        {
+            Shape = {};
+            Shape.Remaining = Volume > 0. ? 1.f : 0.f;
+            return true;
+        }
+        Shape.Remaining = FMath::Min(.99999994f,float(Volume/Full));
+        return Shape.Optimize(Raw);
     }
 }
 

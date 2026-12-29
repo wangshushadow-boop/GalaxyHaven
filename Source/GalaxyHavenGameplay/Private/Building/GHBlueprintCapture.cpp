@@ -1,25 +1,20 @@
 #include "Building/GHAssemblyGroups.h"
 #include "Building/GHBuildingGrid.h"
 #include "Building/GHBuildValidation.h"
+#include "Building/GHBuildGeometry.h"
 #include "Building/GHPartShape.h"
 
 namespace GH::Building
 {
+    // 按展开为六个坐标的余盒计预算，避免紧凑体素解码后超出几何处理上限。
+    static constexpr int32 MaxDesignBoxes = MaxDesignBytes/(6*sizeof(double));
+
     FPiece Blueprint::GeometryOnly(const FPiece& Source)
     {
-        FPiece P;
-        P.Kind = EPart::Module;
-        P.Id = Source.Id;
-        P.FloorId = Source.FloorId;
-        P.Floor = Source.Floor;
+        auto P = Geometry::PlacedShape(Source,Source.DesignShape());
         P.HostId = Source.HostId;
         P.LinkId = Source.LinkId;
         P.ExtraSupports = Source.ExtraSupports;
-        P.Spec = Source.Spec;
-        P.LocalCm = Source.LocalCm;
-        P.SubCm = Source.SubCm;
-        P.Rotation = Source.Rotation;
-        P.Twist = Source.Twist;
         return P;
     }
 
@@ -48,11 +43,14 @@ namespace GH::Building
         const int32 Count = Design.Parts.Num();
         if (Count > MaxDesignParts) return EPlacement::Limit;
         if (!Design.CanPlace() || !ValidGroups(Design)) return EPlacement::Invalid;
+        int32 Boxes = MaxDesignBoxes;
         for (int32 I = 0; I < Count; ++I)
         {
             const auto& P = Design.Parts[I];
+            Boxes -= P.Drill.NumBoxes();
+            if (Boxes < 0) return EPlacement::Limit;
             if (P.Id != I+1 || P.FloorId < 0 || P.FloorId > Count ||
-                !P.Fixed() || !P.Intact() || P.Body.IsValid() || !Module::ValidSpec(P.Spec) ||
+                !P.Fixed() || !P.Intact() || P.Body.IsValid() || !P.ValidGeometry() || !P.BoxCount() ||
                 P.Rotation >= 24 || !P.Twist.IsNormalized() || P.Twist.ContainsNaN() ||
                 P.SubCm.ContainsNaN() || P.SubCm.GetAbsMax() > .5+UE_DOUBLE_SMALL_NUMBER ||
                 P.LocalCm.GetMin() < MIN_int32+1024 || P.LocalCm.GetMax() > MAX_int32-1024 ||
@@ -120,7 +118,7 @@ namespace GH::Building
         const auto& Base = WorldParts[Indices[0]].Floor;
         FBlueprintDesign Result;
         Result.Parts.Reserve(Indices.Num());
-        int32 Paths = MaxPathEntries, Edges = MaxSupportEntries;
+        int32 Paths = MaxPathEntries, Edges = MaxSupportEntries, Boxes = MaxDesignBoxes;
         for (int32 Index : Indices)
         {
             if (Index == INDEX_NONE) return EPlacement::Stale;
@@ -128,7 +126,8 @@ namespace GH::Building
             if (P.Kind != EPart::Module || !P.Floor.IsValid()) return EPlacement::Invalid;
             Paths -= P.AssemblyPath.Num();
             Edges -= P.ExtraSupports.Num();
-            if (Paths < 0 || Edges < 0) return EPlacement::Limit;
+            Boxes -= P.DesignShape().NumBoxes();
+            if (Paths < 0 || Edges < 0 || Boxes < 0) return EPlacement::Limit;
             auto& Local = Result.Parts.Add_GetRef(Blueprint::GeometryOnly(P));
             Blueprint::RemapPart(Local,Map);
             Local.Floor = P.Floor.GetRelativeTransform(Base);

@@ -15,7 +15,7 @@ namespace GH::Building::Blueprint
     {
         constexpr int32 Warmup = 3, Samples = 40;
         TArray<uint8> Wire = Encoded;
-        Wire.AddZeroed(17); // 普通登记，零个现场成员，基准、建筑和地形版本均为零。
+        Wire.AddZeroed(FooterBytes); // 普通登记，零个现场成员，基准、建筑和地形版本均为零。
         if (Wire.Num() <= WindowBytes) return false;
         const uint32 Digest = FCrc::MemCrc32(Wire.GetData(),Wire.Num());
         TArray<double> Transfer, Expansion;
@@ -152,7 +152,7 @@ bool FGHAssemblyBoundsTest::RunTest(const FString&)
             P.LocalCm = FIntVector(I*20,0,10);
         }
         if (!TestTrue(TEXT("无根拼装超过字节编号仍保留成员、内部引用与形状"),
-            EncodeBlueprint(Design,Data) && Data.Num() == 12+184*N &&
+            EncodeBlueprint(Design,Data) && Data.Num() == 12+BasePartBytes*N &&
             DecodeBlueprint(Data,ReadBack) && ReadBack.Parts.Num() == N &&
             ReadBack.Parts.Last().HostId == N-1 && ReadBack.Parts.Last().Spec == Design.Parts.Last().Spec &&
             ReadBack.Parts.Last().LocalCm == FIntVector((N-1)*20,0,10))) return false;

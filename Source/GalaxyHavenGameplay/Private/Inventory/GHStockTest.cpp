@@ -25,11 +25,11 @@ bool FGHStockTest::RunTest(const FString&)
     {
         FGHInventorySnapshot State;
         State.Revision = 1;
-        State.Bag.Init(0,ResourceCount);
-        State.Bag[Wood] = WoodCount;
+        FAmounts Initial{};
+        Initial[Wood] = WoodCount;
         State.Stock.Init(0,S::SlotCount);
         State.Fractions.Init(0,ResourceCount);
-        State.Layout.Initialize(State.Bag);
+        State.Layout.Initialize(Initial);
         return State;
     };
     auto Full = Make(GH::Defaults::WoodLimit);
@@ -38,8 +38,8 @@ bool FGHStockTest::RunTest(const FString&)
     auto State = Make(20);
     auto Same = [&](const FGHInventorySnapshot& Previous)
     {
-        return State.Bag == Previous.Bag && State.Stock == Previous.Stock &&
-            State.Fractions == Previous.Fractions && State.Revision == Previous.Revision &&
+        return State.Stock == Previous.Stock && State.Fractions == Previous.Fractions &&
+            State.Revision == Previous.Revision && State.Layout.NextInstance == Previous.Layout.NextInstance &&
             State.Layout.Version == Previous.Layout.Version && State.Layout.Slots == Previous.Layout.Slots;
     };
 
@@ -78,6 +78,8 @@ bool FGHStockTest::RunTest(const FString&)
         Blocked.Maximum == 0 && Blocked.Cost[Wood] == 40 && Same(Old));
     TestTrue(TEXT("仓满不扣料"), State.PlanStockCraft(1,EGHShape::Rod4,2) == EChange::NoCapacity && Same(Old));
     State = Make(0);
+    TestTrue(TEXT("已同步的空包可报价但缺料"), State.Layout.Materials() == FAmounts{} &&
+        State.QuoteStockCraft(1,EGHShape::Rod4,1).Status == EChange::Insufficient);
     FAmounts Materials{};
     Materials[Metal] = 15;
     Materials[IronOre] = 14;
@@ -89,14 +91,18 @@ bool FGHStockTest::RunTest(const FString&)
     TestTrue(TEXT("任一原料差一份，整批不扣"), State.PlanStockCraft(9,EGHShape::Rod1,3) == EChange::Insufficient && Same(Old));
     TestTrue(TEXT("两种用料与报价一致，只提交一次"), State.PlanStockCraft(9,EGHShape::Rod1,2) == EChange::Success &&
         State.Quantity(Metal) == 5 && State.Quantity(IronOre) == 4 && State.StockCount(9,EGHShape::Rod1) == 2 &&
-        State.Revision == Old.Revision + 1);
+        State.Revision == Old.Revision + 1 && State.Layout.Version == Old.Layout.Version + 1);
     Old = State;
     TestTrue(TEXT("库存变化后重新报价，旧报价不能再扣"), State.PlanStockCraft(9,EGHShape::Rod1,2) == EChange::Insufficient && Same(Old));
     State = Make(19);
     Old = State;
     TestTrue(TEXT("少一份不扣料"), State.PlanStockCraft(1,EGHShape::Rod4,1) == EChange::Insufficient && Same(Old));
     State = Make(20);
-    TestTrue(TEXT("批量加工"),State.PlanStockCraft(1,EGHShape::Rod2,2) == EChange::Success &&
+    Old = State;
+    if (!TestTrue(TEXT("木材拆堆只推进布局版本"), State.MoveSlot(0,State.Layout.FreeSlot(),7,State.Layout.Version) == EChange::Success &&
+        State.Revision == Old.Revision && State.Layout.Version == Old.Layout.Version+1)) return false;
+    TestTrue(TEXT("跨堆报价并批量加工"),State.QuoteStockCraft(1,EGHShape::Rod2,2).Maximum == 2 &&
+        State.PlanStockCraft(1,EGHShape::Rod2,2) == EChange::Success &&
         State.Quantity(Wood) == 0 && State.Stock[Short] == 2);
     State = Make(20);
     TestTrue(TEXT("4 米毛坯只进入专用仓"),State.PlanStockCraft(1,EGHShape::Rod4,1) == EChange::Success &&
@@ -112,7 +118,8 @@ bool FGHStockTest::RunTest(const FString&)
     Old = State;
     TestTrue(TEXT("截成 2.6 米也要扣整根，背包版本不动"), Pay.AddPiece(Beam) &&
         Payment.Prepare(State,Pay) == EChange::Success && Same(Old) && Payment.Apply(State) &&
-        State.Stock[Rod] == 0 && State.Layout.Version == Old.Layout.Version && State.Revision == Old.Revision+1);
+        !Payment.Apply(State) && State.Stock[Rod] == 0 && State.Layout.Version == Old.Layout.Version &&
+        State.Layout.NextInstance == Old.Layout.NextInstance && State.Revision == Old.Revision+1);
     Old = State;
     TestTrue(TEXT("缺成品不扣原料"), Payment.Prepare(State,Pay) == EChange::Insufficient &&
         !Payment.Apply(State) && Same(Old));
@@ -137,7 +144,27 @@ bool FGHStockTest::RunTest(const FString&)
     Beam.Spec.EndCm = 5.;
     FConstructionCost Fraction;
     TestTrue(TEXT("不足一份只动余额"), Fraction.Refund(Beam) && Refund(Fraction) &&
-        State.Layout.Version == Old.Layout.Version && State.Fractions[Wood] == S::UnitsPerItem/4);
+        State.Revision == Old.Revision+1 && State.Layout.Version == Old.Layout.Version &&
+        State.Layout.Slots == Old.Layout.Slots && State.Layout.NextInstance == Old.Layout.NextInstance &&
+        State.Fractions[Wood] == S::UnitsPerItem/4);
+    while (State.Layout.FreeSlot() != INDEX_NONE)
+        if (!TestTrue(TEXT("拆分木材至满格"), State.MoveSlot(0,State.Layout.FreeSlot(),1,State.Layout.Version) == EChange::Success))
+            return false;
+    FConstructionCost Carry;
+    Carry.Returns[Stone] = S::UnitsPerItem-1;
+    if (!TestTrue(TEXT("满格仍可累计不足一份的返料"), Refund(Carry))) return false;
+    Carry.Returns[Stone] = 1;
+    Old = State;
+    TestTrue(TEXT("满格进位失败，余数与各堆不变"), Payment.Prepare(State,Carry) == EChange::NoSlot &&
+        !Payment.Apply(State) && Same(Old));
+    if (!TestTrue(TEXT("整理腾位后重新试算"), State.Layout.Sort(State.Layout.Version) &&
+        Payment.Prepare(State,Carry) == EChange::Success)) return false;
+    if (!TestTrue(TEXT("试算后拆堆"), State.MoveSlot(0,State.Layout.FreeSlot(),1,State.Layout.Version) == EChange::Success)) return false;
+    Old = State;
+    TestTrue(TEXT("只变布局也不能覆盖新堆"), !Payment.Apply(State) && Same(Old));
+    TestTrue(TEXT("重新结算进位恰好一份，新堆只编号一次"), Refund(Carry) && State.Quantity(Stone) == 1 &&
+        State.Fractions[Stone] == 0 && State.Layout.NextInstance == Old.Layout.NextInstance+1 &&
+        State.Layout.Version == Old.Layout.Version+1 && State.Revision == Old.Revision+1);
     Beam.Spec.EndCm = 270.;
     Beam.Spec.Material = 8;
     FConstructionCost Mixed;

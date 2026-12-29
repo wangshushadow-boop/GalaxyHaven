@@ -5,13 +5,20 @@
 #include "Engine/NetConnection.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
-#include "Inventory/GHInventoryComponent.h"
-#include "Journey/GHJourney.h"
+#include "Galaxy/GHPlayerIdentity.h"
+#include "HAL/PlatformMisc.h"
 #include "Planet/GHHomeScene.h"
-#include "Planet/GHFallenRock.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Planet/GHTerrainSync.h"
 #include "TimerManager.h"
+
+GH::Players::FIdentify GH::Players::Identify;
+
+bool GH::Players::IsLoopback(UNetConnection* Connection)
+{
+    if (!Connection) return false;
+    const FString Address = Connection->LowLevelGetRemoteAddress(false);
+    return Address == TEXT("127.0.0.1") || Address == TEXT("::1") || Address == TEXT("::ffff:127.0.0.1");
+}
 
 AGHInventoryGameMode::AGHInventoryGameMode()
 {
@@ -21,18 +28,40 @@ AGHInventoryGameMode::AGHInventoryGameMode()
 
 void AGHInventoryGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
 {
-    // 等待两端的地表碰撞就绪，避免先生成一个悬空的默认角色。
-    if (GetNetMode() == NM_DedicatedServer)
-    {
-        auto* Player = CastChecked<AGHInventoryPlayerController>(NewPlayer);
-        if (!Player->GetPawn() && !Player->LastRegion)
-        {
-            if (auto* State = GetGameState<AGHGalaxyGameState>()) State->Home().Open();
-            Player->ChooseLanding(true);
-        }
-        return;
-    }
-    Super::HandleStartingNewPlayer_Implementation(NewPlayer);
+    if (GetNetMode() != NM_DedicatedServer) return Super::HandleStartingNewPlayer_Implementation(NewPlayer);
+    // 登录完成前不发物资、不打开场景。登录超时也走同一个断开入口。
+    auto* Player = CastChecked<AGHInventoryPlayerController>(NewPlayer);
+    if (!Player->Journey->IsBound())
+        GetWorldTimerManager().SetTimer(Player->LoginTimer, Player, &AGHInventoryPlayerController::Disconnect, 30.f, false);
+}
+
+bool AGHInventoryGameMode::Join(AGHInventoryPlayerController& Player, const FString& Ticket)
+{
+    if (!GH::Players::Identify.IsBound()) return false;
+    const int32 Id = GH::Players::Identify.Execute(Player,Ticket);
+    if (Id == INDEX_NONE) return false;
+    auto& Slot = Players.FindOrAdd(Id);
+    if (!Slot.Online.IsExplicitlyNull()) return false;
+
+    Slot.Online = &Player;
+    Player.PlayerSlot = Id;
+    auto Data = Slot.Offline ? MoveTemp(*Slot.Offline) : FGHOfflinePlayer{};
+    Slot.Offline.Reset();
+    Player.Inventory->RestorePlayer(MoveTemp(Data.Inventory));
+    Player.Journey->RestorePlayer(MoveTemp(Data.Journey));
+    return true;
+}
+
+void AGHInventoryGameMode::Leave(AGHInventoryPlayerController& Player)
+{
+    auto* Slot = Players.Find(Player.PlayerSlot);
+    if (!Slot || Slot->Online.Get(true) != &Player) return;
+    Player.PlayerSlot = INDEX_NONE;
+    Player.StopSync();
+    auto& Data = Slot->Offline.Emplace();
+    Player.Journey->ReleasePlayer(Data.Journey);
+    Player.Inventory->ReleasePlayer(Data.Inventory);
+    Slot->Online.Reset();
 }
 
 bool AGHInventoryGameMode::PlayerCanRestart_Implementation(APlayerController* Player)
@@ -43,7 +72,7 @@ bool AGHInventoryGameMode::PlayerCanRestart_Implementation(APlayerController* Pl
 
 void AGHInventoryGameMode::Logout(AController* Exiting)
 {
-    if (auto* Player = Cast<AGHInventoryPlayerController>(Exiting)) Player->StopSync();
+    if (auto* Player = Cast<AGHInventoryPlayerController>(Exiting)) Leave(*Player);
     Super::Logout(Exiting);
     if (GetNetMode() != NM_DedicatedServer) return;
     // Logout 内离开的控制器可能仍在世界列表里。下一帧再看现场，期间新连接也会阻止卸载。
@@ -62,11 +91,25 @@ AGHInventoryPlayerController::AGHInventoryPlayerController()
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     CreateDefaultSubobject<UGHDebugComponent>(TEXT("DebugTools"));
 #endif
-    TerrainSync = CreateDefaultSubobject<UGHTerrainSync>(TEXT("TerrainSync"));
     BuildingSync = CreateDefaultSubobject<UGHBuildingSync>(TEXT("BuildingSync"));
     CreateDefaultSubobject<UGHBlueprintComponent>(TEXT("Blueprints"));
-    CreateDefaultSubobject<UGHInventoryComponent>(TEXT("Inventory"));
-    CreateDefaultSubobject<UGHJourney>(TEXT("Journey"));
+    Inventory = CreateDefaultSubobject<UGHInventoryComponent>(TEXT("Inventory"));
+    Journey = CreateDefaultSubobject<UGHJourney>(TEXT("Journey"));
+}
+
+void AGHInventoryPlayerController::BeginPlay()
+{
+    if (GetNetMode() == NM_Client && IsLocalController())
+    {
+        // 凭据不进连接 URL、命令行和日志，也不发往远程服务器。
+        FString Ticket;
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+        if (GH::Players::IsLoopback(GetNetConnection()))
+            Ticket = FPlatformMisc::GetEnvironmentVariable(TEXT("GH_PLAYER_TICKET"));
+#endif
+        ServerIdentify(Ticket);
+    }
+    Super::BeginPlay();
 }
 
 void AGHInventoryPlayerController::ReceivedPlayer()
@@ -79,6 +122,32 @@ void AGHInventoryPlayerController::ReceivedPlayer()
         JoinOutBytes = uint32(Connection->OutTotalBytes);
         JoinInBytes = uint32(Connection->InTotalBytes);
     }
+}
+
+void AGHInventoryPlayerController::ServerIdentify_Implementation(const FString& Ticket)
+{
+    if (!LoginTimer.IsValid()) return;
+    GetWorldTimerManager().ClearTimer(LoginTimer);
+    auto* Mode = GetWorld()->GetAuthGameMode<AGHInventoryGameMode>();
+    if (!Mode || !Mode->Join(*this,Ticket))
+        return RejectLanding(INVTEXT("玩家身份无效或已在线，请检查本局玩家槽。"));
+    if (auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>()) State->Home().Open();
+    ChooseLanding(true);
+}
+
+void AGHInventoryPlayerController::Disconnect()
+{
+    if (!HasAuthority()) return;
+    GetWorldTimerManager().ClearTimer(LoginTimer);
+    if (auto* Mode = GetWorld()->GetAuthGameMode<AGHInventoryGameMode>()) Mode->Leave(*this);
+    if (auto* Connection = GetNetConnection()) Connection->Close();
+}
+
+void AGHInventoryPlayerController::Destroyed()
+{
+    // APlayerController 会先销毁角色再调用 GameMode::Logout，在此之前完成交接。
+    if (auto* Mode = GetWorld()->GetAuthGameMode<AGHInventoryGameMode>()) Mode->Leave(*this);
+    Super::Destroyed();
 }
 
 void AGHInventoryPlayerController::ChooseLanding(bool bTryPeer)
@@ -123,6 +192,7 @@ void AGHInventoryPlayerController::BeginRegion(int32 InRegion, FVector FocusCm)
     NaturalCRC.Reset();
     bNaturalVerified = false;
     ConfirmedBuild = ConfirmedTerrain = INDEX_NONE;
+    ConfirmedBatch = 0;
     // 区域指令、星图、初始场景与各 Actor 的碰撞可按任意顺序到达。
     GetWorldTimerManager().SetTimer(LandingTimer, this, &ThisClass::PollLanding, .05f, true, 0.f);
 }
@@ -139,7 +209,6 @@ void AGHInventoryPlayerController::StopSync()
 {
     ReleaseRegion();
     BuildingSync->StopSync();
-    TerrainSync->StopSync();
 }
 
 void AGHInventoryPlayerController::EndPlay(const EEndPlayReason::Type Reason)
@@ -206,13 +275,14 @@ void AGHInventoryPlayerController::PollLanding()
             ServerSurfaceReady(LandingRegion, State->GetChart().Generation, CRC, Field->MaterialCRC(),
                 Field->LandmarkCRC(), Field->EnvironmentCRC());
         }
-        if ((ConfirmedBuild == Build && ConfirmedTerrain == Terrain) || !State->Structures().IsReady() ||
-            !TerrainSync->CollisionReady(Terrain) || !Scene->LandingDigest(*this, LandingRegion, false, CRC)) return;
-        ConfirmedBuild = Build;
-        ConfirmedTerrain = Terrain;
+        const uint32 Batch = BuildingSync->ReadyBatch();
+        if (!Batch || ConfirmedBatch == Batch || !State->Structures().IsReady() ||
+            !Scene->LandingCovered(*this, BuildingSync->ConfirmedKeys()) ||
+            !Scene->LandingDigest(*this, LandingRegion, false, CRC)) return;
+        ConfirmedBatch = Batch;
         UE_LOG(LogTemp, Display, TEXT("GalaxyHaven landing confirmed region=%d rev=%d terrain=%d crc=%08x"),
             LandingRegion, Build, Terrain, CRC);
-        ServerSceneReady(LandingRegion, Build, Terrain, CRC);
+        ServerSceneReady(LandingRegion, Batch, CRC);
         return;
     }
 
@@ -231,25 +301,17 @@ void AGHInventoryPlayerController::PollLanding()
         {
             bSyncStarted = true;
             if (const auto* Connection = GetNetConnection()) CatchUpOutBytes = uint32(Connection->OutTotalBytes);
-            BuildingSync->BeginSync(*TerrainSync);
+            BuildingSync->BeginSync();
         }
     }
 
     // 每轴向外多保留一个块长，覆盖所有与落地球相交的整块。只允许无关施工与落地并行。
     constexpr double Radius = (GH::Planet::LandingRadiusM + GH::Planet::FHomeTerrain::ChunkSize) * 100.;
     const FBox Area = FBox::BuildAABB(LandingFocus, FVector(Radius));
-    if (!State->Home().IsCurrentSite(ConfirmedTerrain, ConfirmedBuild, Area) ||
+    if (!ConfirmedBatch || ConfirmedBatch != BuildingSync->ReadyBatch() ||
+        !Scene->LandingCovered(*this, BuildingSync->ConfirmedKeys()) ||
+        !State->Home().IsCurrentSite(ConfirmedTerrain, ConfirmedBuild, Area) ||
         !Scene->LandingDigest(*this, LandingRegion, false, CRC)) return;
-    if (ConfirmedTerrain != Terrain)
-    {
-        // 落石会离开最初施工的区块。只要更新的刚体已经进入落地区，仍要等该连接追平。
-        for (const auto& Ref : Scene->GetRocks())
-        {
-            const auto* Rock = Ref.Get();
-            if (!Rock || (Rock->ReleaseRevision() > ConfirmedTerrain &&
-                Rock->GetComponentsBoundingBox().Intersect(Area))) return;
-        }
-    }
     if (ConfirmedCRC != CRC)
     {
         RejectLanding(INVTEXT("降落区域的地形、树木、建筑或残件不一致，请重新连接。"));
@@ -274,15 +336,14 @@ void AGHInventoryPlayerController::ServerSurfaceReady_Implementation(int32 InReg
     NaturalCRC = GeometryCRC;
 }
 
-void AGHInventoryPlayerController::ServerSceneReady_Implementation(int32 InRegion, int32 Build, int32 Terrain,
-    uint32 RegionCRC)
+void AGHInventoryPlayerController::ServerSceneReady_Implementation(int32 InRegion, uint32 Batch, uint32 RegionCRC)
 {
-    if (!LandingRegion || InRegion != LandingRegion || !NaturalCRC || GetPawn() ||
-        (ConfirmedBuild == Build && ConfirmedTerrain == Terrain)) return;
-    // 两个同步组件和控制器共用可靠通道。只接受这条连接确已收齐的版本对，落地前再复核区域。
-    if (!BuildingSync->Confirmed(Build, Terrain)) return;
-    ConfirmedBuild = Build;
-    ConfirmedTerrain = Terrain;
+    if (!LandingRegion || InRegion != LandingRegion || !NaturalCRC || GetPawn() || !Batch ||
+        Batch == ConfirmedBatch || Batch != BuildingSync->ReadyBatch()) return;
+    // 版本对来自专服冻结的批次。同修订换区时，上一批的落点确认不能复用。
+    ConfirmedBatch = Batch;
+    ConfirmedBuild = BuildingSync->BuildingRevision();
+    ConfirmedTerrain = BuildingSync->TerrainRevision();
     ConfirmedCRC = RegionCRC;
 }
 
@@ -315,15 +376,19 @@ void AGHInventoryPlayerController::RejectLanding(const FText& Reason)
 {
     UE_LOG(LogTemp, Warning, TEXT("GalaxyHaven landing rejected player=%s region=%d reason=%s"),
         *GetName(), LandingRegion, *Reason.ToString());
-    if (!HasAuthority() && LandingRegion) ServerCancelLanding(LandingRegion);
+    if (HasAuthority())
+    {
+        ClientLandingFailed(Reason);
+        return Disconnect();
+    }
+    if (LandingRegion) ServerCancelLanding(LandingRegion);
     StopSync();
-    if (HasAuthority()) ClientLandingFailed(Reason);
-    else if (auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>()) State->Home().Fail(Reason);
+    if (auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>()) State->Home().Fail(Reason);
 }
 
 void AGHInventoryPlayerController::ServerCancelLanding_Implementation(int32 InRegion)
 {
-    if (LandingRegion && InRegion == LandingRegion && !GetPawn()) StopSync();
+    if (LandingRegion && InRegion == LandingRegion && !GetPawn()) Disconnect();
 }
 
 void AGHInventoryPlayerController::ClientLandingFailed_Implementation(const FText& Reason)

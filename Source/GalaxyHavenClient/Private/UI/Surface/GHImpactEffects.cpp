@@ -6,6 +6,7 @@
 #include "Combat/GHBeast.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
+#include "Galaxy/GHGalaxyGameState.h"
 #include "Camera/GHCameraProjection.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHHomeScene.h"
@@ -90,6 +91,32 @@ namespace
                 SlateIndex(I),SlateIndex(I+2),SlateIndex(I+3)});
         }
 
+        // 同一四面体沿主轴拉长成木刺。用世界空间顶点投影，镜头转动时保留翻滚姿态。
+        void Fragment(const FGHCameraProjection& View, FVector P, const FQuat& Spin,
+            float Size, bool bWood, float Alpha)
+        {
+            const FVector X = Spin.GetAxisX()*(Size*(bWood ? 3.f : 1.2f));
+            const FVector Y = Spin.GetAxisY()*(Size*(bWood ? .42f : 1.f));
+            const FVector Z = Spin.GetAxisZ()*(Size*(bWood ? .28f : .85f));
+            const FVector Corners[] = {P+X,P-X+Y-Z,P-X-Y-Z,P-X*.6+Z};
+            FVector2f Screen[4];
+            for (int32 I=0; I<4; ++I)
+                if (!View.Project(Corners[I],Screen[I])) return;
+            static constexpr int32 Faces[][3] = {{0,2,1},{0,3,2},{0,1,3},{1,2,3}};
+            for (const auto& Face : Faces)
+            {
+                const auto [A,B,C] = Face;
+                const FVector N = (Corners[B]-Corners[A]).Cross(Corners[C]-Corners[A]);
+                if (N.Dot(View.Eye-Corners[A]) <= 0.) continue;
+                const float Shade = .72f+.28f*float(N.GetSafeNormal().Dot(View.Up));
+                const FColor Tint = bWood ? FColor(uint8(249*Shade),uint8(175*Shade),uint8(94*Shade)) :
+                    FColor(uint8(207*Shade),uint8(203*Shade),uint8(191*Shade));
+                const int32 First = Vertices.Num();
+                for (int32 Index : Face) Point(Screen[Index],Tint,Alpha);
+                Indices.Append({SlateIndex(First),SlateIndex(First+1),SlateIndex(First+2)});
+            }
+        }
+
         void Impact(FVector2f Center, float Angle, float Size, float T, float Flash, bool bHeavy, int32 Grade)
         {
             const FVector2f Along(FMath::Cos(Angle),FMath::Sin(Angle));
@@ -126,10 +153,15 @@ void SGHPlanetView::DrawImpacts(const FGHCameraProjection& Projection, const FGe
     const auto* Router = World->GetSubsystem<UGHImpactRouter>();
     if (!Router) return;
     GH::Hit::FSample Sample(TEXT("Draw"));
-    const auto [Marks, Cues, Blades, Contacts, Debug] = Router->Visuals();
+    const auto [Marks, Cues, Blades, Contacts, Debug] = Modes.Building() ?
+        UGHImpactRouter::FVisuals{} : Router->Visuals();
     const double Now = World->GetTimeSeconds();
     constexpr float ChipLife = .38f;
-    if (!Debug && Cues.IsEmpty() && Blades.IsEmpty() && (Marks.IsEmpty() || Now-Marks.Last().At>=ChipLife)) return;
+    constexpr float BlastLife = 1.65f;
+    const auto* State = World->GetGameState<AGHGalaxyGameState>();
+    const auto Blasts = State ? State->RecentBlasts() : TConstArrayView<AGHGalaxyGameState::FBlastCue>{};
+    if (!Debug && Cues.IsEmpty() && Blades.IsEmpty() && (Marks.IsEmpty() || Now-Marks.Last().At>=ChipLife) &&
+        (Blasts.IsEmpty() || Now-Blasts.Last().Time>=BlastLife)) return;
     TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_ActiveImpacts);
     const FVector Eye = Projection.Eye;
     const float Range = float(GH::Debug::Read(World, EGHParam::DrawRangeCm));
@@ -195,6 +227,47 @@ void SGHPlanetView::DrawImpacts(const FGHCameraProjection& Projection, const FGe
     }
 
     FImpactLight Light(Geo);
+    // 一次爆破只同步一个事件。按固定种子重建世界空间弹道，不给碎屑创建刚体或网络实体。
+    for (const auto& Blast : Blasts)
+    {
+        const float Age = float(Now-Blast.Time);
+        FVector2f Center;
+        if (Age < 0.f || Age >= BlastLife || !Visible(Blast.Center,&Observer) ||
+            !Projection.Project(Blast.Center,Center)) continue;
+        const FVector Up = (Blast.Center-GH::Planet::HomeCenter).GetSafeNormal();
+        const float Scale = FMath::Min(3.f,float(Projection.PixelsPerDepth(Geo.GetLocalSize().X)/Projection.Depth(Blast.Center)));
+        const float Size = FMath::Clamp(Blast.Radius,5.f,150.f);
+        const float Fade = 1.f-Age/BlastLife;
+        FRandomStream Scatter(int32(GetTypeHash(Blast.Center)));
+        const int32 Count = 12+int32(Size*.32f);
+        for (int32 I=0; I<Count/4; ++I)
+        {
+            const FVector Drift = Scatter.VRand()*(Size*2.)+Up*45.;
+            const FColor Dust = Scatter.FRand() < Blast.Wood ? FColor(205,158,105) : FColor(188,185,179);
+            const float Haze = Scale*Size*Scatter.FRandRange(.45f,.9f)*(.4f+Age);
+            FVector2f P;
+            if (Projection.Project(Blast.Position(Drift,Up*55.,Age,3.),P))
+                Light.Glint(P,{1,0},Haze,Haze*.86f,Dust,.24f*Fade*Fade);
+        }
+        if (Age < .14f)
+            Light.Glint(Center,{1,0},Scale*Size,Scale*Size*.6f,FColor(255,201,116),Flash*(1.f-Age/.14f));
+        if (Age >= 1.1f) continue;
+        for (int32 I=0; I<Count; ++I)
+        {
+            const bool bWood = Scatter.FRand() < Blast.Wood;
+            const FVector Direction = Scatter.VRand();
+            const FVector Speed = Direction*Scatter.FRandRange(150.f,420.f+Size*2.f)+Up*240.;
+            const FVector Axis = Scatter.VRand();
+            const float Angle = Scatter.FRandRange(10.f,28.f)*(Age+.2f);
+            const float Width = Scatter.FRandRange(.7f,1.6f)*FMath::Min(4.f,Size*.12f);
+            const float Life = Scatter.FRandRange(.48f,1.1f);
+            // 取完随机数再裁剪，避免其它碎片随可见性和寿命跳变。
+            if (Age >= Life) continue;
+            const FVector P = Blast.Position(Speed,-Up*980.,Age,bWood ? 1.5 : .45);
+            if (Projection.Depth(P) <= Width*4.f) continue;
+            Light.Fragment(Projection,P,FQuat(Axis,Angle),Width,bWood,FMath::Min(1.f,(Life-Age)*4.f));
+        }
+    }
     // 每把剑单独接带。远端跳帧、切招、卸装或传送期间不能跨帧拉出长线。
     if (Flash>0)
     {

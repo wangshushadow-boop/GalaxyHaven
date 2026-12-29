@@ -99,7 +99,7 @@ FReply SGHPlanetView::KeyDown(const FKeyEvent& Event)
     if (Key == EKeys::LeftControl || Key == EKeys::RightControl)
     {
         if (Modes.Building()) return FReply::Handled();
-        if (!Event.IsRepeat() && !Construction.Draft().Stroke && (!Camera.Controls.IsPressed() || bBowHeld) && Walker->GetTraversal() == EGHTraversal::None &&
+        if (!Event.IsRepeat() && !Construction.Draft().Stroke && (!PointerInput.IsPressed() || Bow.Held()) && Walker->GetTraversal() == EGHTraversal::None &&
             Walker->GetCharacterMovement()->IsMovingOnGround() && !Walker->bIsCrouched)
         {
             if (Melee.HasRequest() && Walker->RollCooldown() > 0.f)
@@ -134,12 +134,12 @@ FReply SGHPlanetView::KeyUp(FKey Key)
     if (Key == EKeys::Escape) return FReply::Handled();
     if (Walker.IsValid() && Key == EKeys::SpaceBar)
     {
-        HeldKeys.Remove(EKeys::SpaceBar);
-        Walker->StopJumping();
+        // 松键只结束飞行上升。单次起跳由 UE 在移动步消费后清除，避免短按被提前取消。
+        Walk.HeldKeys.Remove(EKeys::SpaceBar);
         return FReply::Handled();
     }
-    if (!HeldKeys.Remove(Key)) return FReply::Unhandled();
-    if (Walker.IsValid() && !bRunLocked && !bSprintLocked && !HeldKeys.Contains(EKeys::LeftShift) && !HeldKeys.Contains(EKeys::RightShift))
+    if (!Walk.HeldKeys.Remove(Key)) return FReply::Unhandled();
+    if (Walker.IsValid() && !Walk.Sprinting())
         Walker->SetSprinting(false);
     return FReply::Handled();
 }

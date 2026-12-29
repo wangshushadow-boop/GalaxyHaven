@@ -13,7 +13,7 @@ namespace GH::Building::Validation
 
     // 穿插可以形成支撑。查重按成品在世界中的实际位置、尺寸和方向判断。
     bool IsDuplicate(const FPiece& A, const FPiece& B);
-    // 结果按待放置成员排列，未重合的项为 nullptr。只引用仍固定在场的方材。
+    // 按待放置成员返回设计相同的固定件，保留现场战损。无重叠为 nullptr，冲突时整组返回空数组。
     TArray<const FPiece*> MatchExisting(TConstArrayView<FPiece> Existing, TConstArrayView<FPiece> Added,
         const FBuildingGrid* Grid = nullptr, const FPendingParts* Accepted = nullptr,
         const Blueprint::FNeighborhood* Cached = nullptr);

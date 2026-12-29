@@ -28,7 +28,7 @@ namespace
     }
 }
 
-bool AGHHomeScene::LandingCollision(const TSet<FIntVector>& Keys, uint32& CRC) const
+bool AGHHomeScene::LandingCollision(const TSet<FIntVector>& Keys, const TSet<int32>& Groups, uint32& CRC) const
 {
     const auto& Structures = State->Structures();
     const auto& Parts = Structures.Pieces();
@@ -69,12 +69,11 @@ bool AGHHomeScene::LandingCollision(const TSet<FIntVector>& Keys, uint32& CRC) c
         Add(Part.BoxCount());
     }
 
-    // 残件仍全量复制。组内只核对成员身份和形状数量，不要求两端在同一物理帧。
-    TArray<int32> Groups;
-    Debris.GenerateKeyArray(Groups);
-    Groups.Sort();
-    Add(Groups.Num());
-    for (int32 Id : Groups)
+    // 比对同一批服务端冻结的组，避免两端运动姿态在块边界的时间差。
+    auto Ordered = Groups.Array();
+    Ordered.Sort();
+    Add(Ordered.Num());
+    for (int32 Id : Ordered)
     {
         const auto* Group = FindDebris(Id);
         const auto Indices = Structures.DebrisMembers(Id);

@@ -2,6 +2,7 @@
 #include "UI/Building/GHBuildText.h"
 #include "Settings/GHPlayerSettings.h"
 #include "UI/Building/SBuildSurface.h"
+#include "Building/GHBuildingView.h"
 #include "Camera/GHCamera.h"
 #include "Camera/GHCameraProjection.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -102,7 +103,7 @@ namespace GH::Building
             if (Marked.Contains(Part.Id)) Preview.Add(Part, FLinearColor::Green);
         }
         if (Hover && !Marked.Contains(Hover->Id)) Preview.Add(*Hover, FLinearColor::Yellow);
-        Preview.Show(*View->BuildCamera().Actor());
+        View->BuildingView().ShowPreview(Preview);
     }
 
     void SBlueprintPanel::UpdateCapture(const AGHGalaxyGameState& Scene, FVector Eye, FVector Direction, bool bClick)

@@ -2,7 +2,7 @@
 #include "Building/GHBlueprintLayout.h"
 #include "Building/GHBuildingGrid.h"
 #include "Building/GHSupportIndex.h"
-#include "Building/GHPartShape.h"
+#include "Building/GHStockSolid.h"
 #include "GameToolsSpace.h"
 
 namespace GH::Building::Validation
@@ -21,16 +21,27 @@ namespace GH::Building::Validation
     bool IsDuplicate(const FPiece& A, const FPiece& B)
     {
         constexpr double Tolerance = Module::ContactToleranceCm;
-        if (A.Kind != EPart::Module || B.Kind != EPart::Module ||
+        if (!A.BoxCount() || !B.BoxCount() ||
             !FMath::IsNearlyEqual(Module::SpanCm(A.Spec),Module::SpanCm(B.Spec),Tolerance)) return false;
         const auto Left = A.Pose(), Right = B.Pose();
         if (!Left.GetLocation().Equals(Right.GetLocation(),Tolerance)) return false;
 
-        // 两件等长等截面，在第一件的局部坐标中比较包围盒。反向、方截面转 90°、
-        // 换材质或换用另一种毛坯都不能重复占用同一位置。钻损不改变安装位置。
+        // 先判定毛坯是否同位，保留不同安装位之间的穿插接头。
         const auto Relative = Left.GetRotation().Inverse()*Right.GetRotation();
         const auto Projected = B.StockBounds().TransformBy(FTransform(Relative));
-        return Projected.GetExtent().Equals(A.Extent(),Tolerance);
+        if (!Projected.GetExtent().Equals(A.Extent(),Tolerance)) return false;
+
+        // 分片共用原安装位，只有实际余料重叠才重复占料。
+        return (!A.Drill.Edited() && !B.Drill.Edited()) || Module::Solid::Intersects(A,B,Module::Solid::Epsilon);
+    }
+
+    static bool SameDesignAtPose(const FPiece& A, const FPiece& B)
+    {
+        const auto& Left = A.DesignShape();
+        const auto& Right = B.DesignShape();
+        if (!Left.Edited() || !Right.Edited()) return Left.Edited() == Right.Edited();
+        const auto Into = A.Pose().GetRotation().Inverse()*B.Pose().GetRotation();
+        return Left.Covers(Right,Into) && Right.Covers(Left,Into.Inverse());
     }
 
     static Aabb CenterBox(const FPiece& P, FVector Origin = FVector::ZeroVector)
@@ -83,8 +94,11 @@ namespace GH::Building::Validation
         std::vector<int32> Hits;
         FBuildingGrid::Visit(Grid,Existing,Region,[&](const FPiece& P)
         {
+            if (Matches.IsEmpty()) return;
             const int32 I = MatchIndex(P,Added,Index,Hits,INDEX_NONE,Origin);
-            if (I != INDEX_NONE && !Matches[I]) Matches[I] = &P;
+            if (I == INDEX_NONE) return;
+            if (Matches[I] || !SameDesignAtPose(P,Added[I])) Matches.Reset();
+            else Matches[I] = &P;
         },Accepted);
         return Matches;
     }

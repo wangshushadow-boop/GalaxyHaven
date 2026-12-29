@@ -177,7 +177,7 @@ namespace GH::Building::StockBaseline
         uint64 Total = Model.GetAllocatedSize()+Changed.GetAllocatedSize()+Groups.GetAllocatedSize();
         for (const auto& P : Model)
             Total += P.ExtraSupports.GetAllocatedSize()+P.BrokenSupports.GetAllocatedSize()+
-                P.BrokenFaces.GetAllocatedSize()+P.Drill.Boxes.GetAllocatedSize()+P.AssemblyPath.GetAllocatedSize();
+                P.BrokenFaces.GetAllocatedSize()+P.Drill.GetAllocatedSize()+P.AssemblyPath.GetAllocatedSize();
         for (const auto& G : Groups) Total += G.GetAllocatedSize();
         return Total;
     }

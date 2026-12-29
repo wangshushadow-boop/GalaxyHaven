@@ -1,5 +1,6 @@
 #include "Planet/GHPlanetShell.h"
 #include "Planet/GHPlanetMesh.h"
+#include "Async/ParallelFor.h"
 #include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 
@@ -7,14 +8,37 @@ namespace GH::Planet
 {
     using namespace UE::Geometry;
 
+    // 只在粗面明显切平山脊或跨过河谷时补一个地表点。保留三条共边，邻面无需同步细分。
+    static void SampleShell(const FHomeTerrain& Field, TArray<FVector>& Points, TArray<FIntVector>& Faces)
+    {
+        TArray<FIntVector> Coarse;
+        Field.SampleSurfaceGrid(Points, Coarse);
+        Faces.Reserve(Coarse.Num());
+        for (const auto& F : Coarse)
+        {
+            const FVector Center = (Points[F.X] + Points[F.Y] + Points[F.Z]) / 3.;
+            const FVector Up = Center.GetSafeNormal();
+            const double Radius = Field.Radius() + Field.SurfaceHeight(Up);
+            // 半个近景格点以内的高差留给近景网格。
+            if (FMath::Abs(Radius - Center.Size()) <= .5)
+            {
+                Faces.Add(F);
+                continue;
+            }
+            const int32 Mid = Points.Add(Up * Radius);
+            Faces.Emplace(F.X, F.Y, Mid);
+            Faces.Emplace(F.Y, F.Z, Mid);
+            Faces.Emplace(F.Z, F.X, Mid);
+        }
+    }
+
     FPlanetShell::FPlanetShell(const FHomeTerrain& Field, TSet<FChunkKey> Installed)
         : Covered(MoveTemp(Installed))
     {
-        Field.SampleSurfaceGrid(Points, Faces);
+        SampleShell(Field, Points, Faces);
         // 球网细分时同一父面的子面连续存放。每批只需更新与进出区块相交的部分。
         PatchSize = FMath::Clamp(Faces.Num() / 80, 256, 1024);
-        TArray<FVector> Normals;
-        Normals.Init(FVector::ZeroVector, Points.Num());
+        Normals.Init(FVector3f::ZeroVector, Points.Num());
         Missing.SetNumZeroed(Faces.Num());
         for (int32 I = 0; I < Faces.Num(); ++I)
         {
@@ -27,9 +51,9 @@ namespace GH::Planet
                 Swap(F.Y, F.Z);
                 N = -N;
             }
-            Normals[F.X] += N;
-            Normals[F.Y] += N;
-            Normals[F.Z] += N;
+            Normals[F.X] += FVector3f(N);
+            Normals[F.Y] += FVector3f(N);
+            Normals[F.Z] += FVector3f(N);
 
             // 整面外扩一段重叠带，避免用面心或单个角点判断时切开跨块山脊。
             constexpr double OverlapM = 1.5;
@@ -45,14 +69,17 @@ namespace GH::Planet
                 if (!Covered.Contains(Key)) ++Missing[I];
             });
         }
-        Colors.Reserve(Points.Num());
-        for (int32 I = 0; I < Points.Num(); ++I)
+        Colors.SetNumUninitialized(Points.Num());
+        ParallelFor(Points.Num(), [&](int32 I)
         {
             auto& P = Points[I];
-            Colors.Add(ShadeSurface(P, Normals[I].GetSafeNormal(), Field, Inventory::Soil));
+            Normals[I].Normalize();
+            const FVector Normal(Normals[I]);
+            // 材料探针在回缩之前读取天然实体，和近景共用同一套坡度及土层过渡。
+            Colors[I] = ShadeSurface(P, Normal, Field, Field.SurfaceMaterial(P, Normal));
             // 粗面略低于近景，平坦台地的重叠部分由真实地表遮住。
             P = P * 100. - P.GetSafeNormal() * 25.;
-        }
+        });
         const int32 Count = FMath::DivideAndRoundUp(Faces.Num(), PatchSize);
         Initial.Reserve(Count);
         for (int32 I = 0; I < Count; ++I) Initial.Add(BuildPatch(I));
@@ -92,6 +119,7 @@ namespace GH::Planet
         Mesh.EnableAttributes();
         Mesh.Attributes()->EnablePrimaryColors();
         auto* Paint = Mesh.Attributes()->PrimaryColors();
+        auto* Shading = Mesh.Attributes()->PrimaryNormals();
         TMap<int32, int32> Vertices;
         const auto Vertex = [&](int32 Id)
         {
@@ -99,6 +127,7 @@ namespace GH::Planet
             const int32 V = Mesh.AppendVertex(Points[Id]);
             Vertices.Add(Id, V);
             Paint->AppendElement(Colors[Id]);
+            Shading->AppendElement(Normals[Id]);
             return V;
         };
         const int32 End = FMath::Min((Index + 1) * PatchSize, Faces.Num());
@@ -107,7 +136,9 @@ namespace GH::Planet
             if (!Missing[I]) continue;
             const auto& F = Faces[I];
             const FIndex3i T{Vertex(F.X), Vertex(F.Y), Vertex(F.Z)};
-            Paint->SetTriangle(Mesh.AppendTriangle(T), T);
+            const int32 Face = Mesh.AppendTriangle(T);
+            Paint->SetTriangle(Face, T);
+            Shading->SetTriangle(Face, T);
         }
         return Mesh;
     }
@@ -124,7 +155,7 @@ namespace GH::Planet
             {
                 if (Visual) Visual->DestroyComponent();
                 Ref.Reset();
-                return;
+                return true;
             }
             if (!Visual)
             {
@@ -134,6 +165,12 @@ namespace GH::Planet
             }
             Visual->SetMesh(MoveTemp(Mesh));
             if (!Visual->IsRegistered()) Visual->RegisterComponent();
+            // 只有实际注册的批次才能接手近景。失败时保留旧面，下一帧重建该批次。
+            if (Visual->IsRegistered()) return true;
+            Visual->DestroyComponent();
+            Ref.Reset();
+            Dirty.Add(Index);
+            return false;
         };
         // 客户端组件每帧只提交一次。首次安装和增量共用限额，单个网格提交不可中断。
         if (Visuals.IsEmpty()) Visuals.SetNum(Initial.Num());
@@ -144,15 +181,15 @@ namespace GH::Planet
             if (!Initial.IsEmpty())
             {
                 const int32 I = Initial.Num() - 1;
-                if (Dirty.Remove(I)) Install(I, BuildPatch(I));
-                else Install(I, MoveTemp(Initial[I]));
+                if (Dirty.Remove(I)) Initial[I] = BuildPatch(I);
+                if (!Install(I, MoveTemp(Initial[I]))) break;
                 Initial.RemoveAt(I, 1, EAllowShrinking::No);
             }
             else if (!Dirty.IsEmpty())
             {
                 // 从上次提交的位置继续轮转，避免反复进出的区域挤掉其他更新。
                 while (!Dirty.Remove(NextDirty)) NextDirty = (NextDirty + 1) % Visuals.Num();
-                Install(NextDirty, BuildPatch(NextDirty));
+                if (!Install(NextDirty, BuildPatch(NextDirty))) break;
                 NextDirty = (NextDirty + 1) % Visuals.Num();
             }
             else break;

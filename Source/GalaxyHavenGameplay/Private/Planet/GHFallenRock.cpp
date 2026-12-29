@@ -6,6 +6,7 @@
 #include "Planet/GHHomeGeometry.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHChunkStreaming.h"
+#include "Building/GHBuildingSync.h"
 #include "PhysicsEngine/AggregateGeom.h"
 #include "Engine/World.h"
 #include "Misc/Crc.h"
@@ -13,7 +14,6 @@
 AGHFallenRock::AGHFallenRock()
 {
     bReplicates = true;
-    bAlwaysRelevant = true;
     SetReplicateMovement(true);
     auto* Shape = CreateDefaultSubobject<UDynamicMeshComponent>(TEXT("RockShape"));
     SetRootComponent(Shape);
@@ -39,8 +39,20 @@ void AGHFallenRock::Start(TSharedRef<const GH::Planet::FFallenRock> Source, int3
     Rock = Source;
     Release.TerrainRevision = TerrainRevision;
     Release.Cells = Rock->Cells;
+    HashRelease();
     SetActorTransform(Rock->Pose.Get(FTransform(GH::Planet::HomeCenter + FVector(Rock->Origin) * 100)));
     BuildShape();
+}
+
+void AGHFallenRock::HashRelease()
+{
+    ShapeHash = FCrc::MemCrc32(Release.Cells.GetData(), Release.Cells.Num() * sizeof(FIntVector), Release.TerrainRevision);
+}
+
+bool AGHFallenRock::IsNetRelevantFor(const AActor* RealViewer, const AActor*, const FVector&) const
+{
+    const auto* Sync = RealViewer ? RealViewer->FindComponentByClass<UGHBuildingSync>() : nullptr;
+    return Sync && Sync->WantsRock(ShapeHash);
 }
 
 void AGHFallenRock::OnRep_ReplicatedMovement()
@@ -54,7 +66,23 @@ void AGHFallenRock::OnRep_ReplicatedMovement()
 
 void AGHFallenRock::Reconcile()
 {
-    if (Rock || HasAuthority() || Release.Cells.IsEmpty()) return;
+    if (HasAuthority() || Release.Cells.IsEmpty()) return;
+    const auto* Sync = GH::Planet::LocalSync(*GetWorld());
+    if (!Sync || !Sync->WantsRock(ShapeHash))
+    {
+        // 退出订阅到网络通道关闭之间仍可能有多帧，也可能在通道关闭前重新进入。
+        if (Rock)
+        {
+            auto* Body = CastChecked<UPrimitiveComponent>(GetRootComponent());
+            Motion.Held.Reset();
+            Body->SetSimulatePhysics(false);
+            Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            SetActorHiddenInGame(true);
+            Rock.Reset();
+        }
+        return;
+    }
+    if (Rock) return;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     auto* Scene = State ? State->Home().Scene() : nullptr;
     if (!Scene || !Scene->IsReady() || State->Home().Revision() < Release.TerrainRevision) return;
@@ -63,7 +91,9 @@ void AGHFallenRock::Reconcile()
     Data->Origin = Data->Cells[0];
     for (const auto& P : Data->Cells) Data->Origin = Data->Origin.ComponentMin(P);
     const auto Pose = GH::Planet::PendingPose(*this);
-    if (!Scene->EnsureArea(Data->WorldBounds(Pose), GH::Planet::ContactMarginCm)) return;
+    const auto Bounds = Data->WorldBounds(Pose);
+    if (!Sync->Covers(Bounds, GH::Planet::ContactMarginCm) ||
+        !Scene->EnsureArea(Bounds, GH::Planet::ContactMarginCm)) return;
     SetActorTransform(Pose, false, nullptr, ETeleportType::TeleportPhysics);
     Rock = Data;
     BuildShape();
@@ -88,7 +118,6 @@ void AGHFallenRock::TransferMotion(TConstArrayView<TSharedRef<GH::Planet::FFalle
 
 void AGHFallenRock::BuildShape()
 {
-    ShapeHash = FCrc::MemCrc32(Release.Cells.GetData(), Release.Cells.Num() * sizeof(FIntVector), Release.TerrainRevision);
     auto& Shape = *CastChecked<UDynamicMeshComponent>(GetRootComponent());
     UE::Geometry::FDynamicMesh3 Mesh;
     FKAggregateGeom Collision;
@@ -98,6 +127,8 @@ void AGHFallenRock::BuildShape()
         Scene->OnSurfaceBuilt.Broadcast(Shape, Mesh, Rock->Origin);
     Shape.SetMesh(MoveTemp(Mesh));
     Shape.SetSimpleCollisionShapes(Collision, true);
+    Shape.SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+    SetActorHiddenInGame(false);
     Shape.SetMassOverrideInKg(NAME_None, Rock->Cells.Num() * GH::Planet::FFallenRock::DensityKgM3);
     Shape.SetSimulatePhysics(true);
     Shape.SetUseCCD(true);
@@ -111,13 +142,9 @@ void AGHFallenRock::BuildShape()
 void AGHFallenRock::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
-    if (!Rock)
-    {
-        if (!HasAuthority()) Reconcile();
-        return;
-    }
-    auto* Body = Cast<UPrimitiveComponent>(GetRootComponent());
-    if (!Body || !Motion.PrepareStep(*Body, DeltaSeconds)) return;
+    if (!Rock) return Reconcile();
+    auto* Body = CastChecked<UPrimitiveComponent>(GetRootComponent());
+    if (!Motion.PrepareStep(*Body, DeltaSeconds)) return;
     const FVector Down = (GH::Planet::HomeCenter - Body->GetCenterOfMass()).GetSafeNormal();
     Body->AddForce(Down * FMath::Abs(GetWorld()->GetGravityZ()), NAME_None, true);
 }

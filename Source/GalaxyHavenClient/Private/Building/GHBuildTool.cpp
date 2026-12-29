@@ -1,7 +1,6 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "UI/Building/GHBuildText.h"
 #include "Galaxy/GHGalaxyGameState.h"
-#include "Materials/MaterialInterface.h"
 #include "Building/GHConstructionTarget.h"
 #include "Camera/GHCameraProjection.h"
 #include "HAL/IConsoleManager.h"
@@ -54,25 +53,9 @@ void SGHPlanetView::ConfigureBuildTools(UWorld& World)
 
 void SGHPlanetView::SetBuildAction(TOptional<EGHBuildAction> Action, TOptional<FGHPartSpec> Part)
 {
-    // 左键未松开时切换工具，不能用旧点击提交新工具下一帧的预览。
-    const double PreviousLength = !Modes.Building() || Modes.Placing() ? Construction.Draft().LengthCm : 0.;
     if (BlueprintActive() && (Action || !Blueprints->Browsing())) Blueprints->Close();
     ClearSelection();
-    Modes.SetTool(Action);
-    Camera.Controls.CancelClick();
-    ResetBuildView();
-    BlockGun = {};
-    if (Part) Construction.SelectPart(*Part, PreviousLength);
-    else
-    {
-        Construction.ResetIntent();
-        if (!Action) Construction.Alignment = {};
-    }
-    LastBuildPoint.Reset();
-    ClearBrush();
-    SyncBuildSession();
-    if (Walker.IsValid() && Modes.Building()) Walker->Hands().EquipEntry(GH::Pack::EEntry::Empty);
-    ClearBuildPreview();
+    ChangeTool(Action, Part);
 }
 
 FReply SGHPlanetView::SelectAction(EGHBuildAction Action, bool bKeepBagOpen)
@@ -91,7 +74,7 @@ FReply SGHPlanetView::ControlWinch(EGHBuildAction Action)
     const auto& Winch = Walker->WinchTool().State();
     if (Winch.A.Id && (Action == EGHBuildAction::Release || Winch.B.Id))
     {
-        Camera.Controls.CancelClick();
+        PointerInput.CancelClick();
         Walker->Construction().SubmitWinchControl(Action);
         ClearBuildPreview();
     }
@@ -103,25 +86,21 @@ GH::Building::FBuildAlignment* SGHPlanetView::AlignmentTarget()
     if (!Camera.OnSurface() || !Walker.IsValid() || Modes.PanelOpen() || Camera.Controls.IsOrbiting()) return nullptr;
     if (BlueprintActive()) return Blueprints->AlignmentTarget();
     return Modes.Placing() && Construction.Alignment.Mode() != EGHBuildPattern::Span &&
-        !Construction.Draft().Stroke && !Construction.Draft().Frozen && !Camera.Controls.IsPressed() ? &Construction.Alignment : nullptr;
+        !Construction.Draft().Stroke && !Construction.Draft().Frozen && !PointerInput.IsPressed() ? &Construction.Alignment : nullptr;
 }
 
 bool SGHPlanetView::HandleAlignmentKey(const FKeyEvent& Event)
 {
     const auto Key = Event.GetKey();
-    if (IsBuildAdjusting(EKeys::R) && (Key == EKeys::LeftShift || Key == EKeys::RightShift))
-    {
-        BuildAdjustment->TapUntil = 0.;
-        return true;
-    }
     if (Key != EKeys::R && Key != EKeys::G) return false;
     if (BuildAdjustment) return true;
     const auto* Target = AlignmentTarget();
     if (!Target) return false;
     if (!Event.IsRepeat())
     {
+        if (Key == EKeys::R && Event.IsShiftDown()) InputBindings.ConsumeShift();
         BuildFocus.PinTarget();
-        BuildAdjustment = FBuildAdjustment{Key, AimPoint(), FPlatformTime::Seconds() + .3, Target->TiltAxis()};
+        BuildAdjustment = FBuildAdjustment{Key, AimPoint(), FPlatformTime::Seconds() + .3, Target->TiltDegrees()};
     }
     return true;
 }
@@ -138,14 +117,10 @@ void SGHPlanetView::MoveBuildAdjustment(FVector2D Delta, bool bFine, double Whee
         Gesture.TapUntil = 0.;
         if (!Target->CanGrip()) return;
         // 在抓取点深度把鼠标位移换算成构件位移，接触约束由单件与组合共用的对齐逻辑处理。
-        const auto View = Camera.Projection();
-        if (!View) return;
-        const double Depth = View.Depth(Target->GetGripPoint());
-        const double Pixels = View.AbsolutePixelsPerDepth();
-        if (Depth <= 0. || Pixels <= 0.) return;
-        Target->AdjustGrip((View.Right * Gesture.Travel.X - View.Up * Gesture.Travel.Y) *
-            (Depth / Pixels));
+        const auto Shift = Camera.Projection().WorldDelta(Target->GetGripPoint(),Gesture.Travel);
         Gesture.Travel = FVector2D::ZeroVector;
+        if (Shift.IsZero()) return;
+        Target->AdjustGrip(Shift);
     }
     else
     {
@@ -158,8 +133,11 @@ void SGHPlanetView::MoveBuildAdjustment(FVector2D Delta, bool bFine, double Whee
         if (bScroll || Steps) Gesture.TapUntil = 0.;
         if (!Steps) return;
         Pending -= Steps * Step;
-        const int32 Degrees = Steps * (bFine ? 1 : 15);
-        Target->Tilt(Gesture.TiltAxis,Preferences->On(GH::Options::EId::Reverse) ? -Degrees : Degrees);
+        const int32 Degrees = Steps * (bFine ? 1 : 15) * (Preferences->On(GH::Options::EId::Reverse) ? -1 : 1);
+        Target->Tilt(Degrees);
+        // 倾角只在 0～90° 之间，本次转动量保留方向和越过直角后的累计值。
+        Gesture.TurnDegrees += Degrees;
+        Gesture.TiltDegrees = Target->TiltDegrees();
     }
     RefreshAlignment();
 }
@@ -188,10 +166,10 @@ int32 SGHPlanetView::SubmitPlacement(const FGHBuildRequest& Request)
     return Operation;
 }
 
-GH::Building::FConstructionTarget SGHPlanetView::BuildTarget()
+GH::Building::FConstructionTarget SGHPlanetView::BuildTarget(bool bPassive)
 {
     return {Construction, BuildFocus, *Walker.Get(), Camera, *Preferences, Buildings,
-        TerrainMaterial.Get(), BrushHint, bPassivePreview, BlockGun.Shell()};
+        BrushHint, bPassive, BlockGun.Shell()};
 }
 
 void SGHPlanetView::ClearBuildPreview()
@@ -205,7 +183,7 @@ void SGHPlanetView::ClearBuildPreview()
 FReply SGHPlanetView::SampleConstruction()
 {
     using namespace GH::Building;
-    if (!Walker.IsValid() || Construction.Draft().Stroke || EntryDrag().Pulling() || Camera.Controls.IsPressed() ||
+    if (!Walker.IsValid() || Construction.Draft().Stroke || EntryDrag().Pulling() || PointerInput.IsPressed() ||
         (BlueprintActive() && (!Blueprints->Quick() || Blueprints->Held()))) return FReply::Handled();
     FVector Eye, Aim;
     FHitResult Hit;
@@ -222,7 +200,8 @@ FReply SGHPlanetView::SampleConstruction()
     const auto& Piece = State->Structures().Pieces()[Box->PieceIndex];
     if (!Piece.Fixed() || !Piece.Owns(Box)) return FReply::Handled();
     if (Piece.Kind != EPart::Module) return FReply::Handled();
-    if (!Piece.AssemblyPath.IsEmpty() && Blueprints) return Blueprints->SampleGroup(Piece);
+    if (Blueprints && (!Piece.AssemblyPath.IsEmpty() || Piece.DesignShape().Edited()))
+        return Blueprints->SampleGroup(Piece);
     if (!CanBuild()) return FReply::Handled();
     UnlockPlacement();
     FGHPartSpec Stock;
@@ -239,13 +218,13 @@ FReply SGHPlanetView::SampleConstruction()
 FReply SGHPlanetView::BeginConstruction()
 {
     using namespace GH::Building;
-    if (!Walker.IsValid() || !Camera.Actor() || Placements.Pending() || !IsWorldPoint(PressPoint))
+    if (!Walker.IsValid() || !Camera.Active() || Placements.Pending())
         return FReply::Handled();
     if (Construction.Draft().Frozen) return ConfirmStock();
     if (Modes.Placing() && Construction.Alignment.Mode() == EGHBuildPattern::Span)
     {
         FVector Eye, Direction;
-        if (!PlacementRay(PressPoint, Eye, Direction) || !BuildTarget().PickSpan(Eye, Direction))
+        if (!PlacementRay(PointerInput.PressPoint, Eye, Direction) || !BuildTarget().PickSpan(Eye, Direction))
             return FReply::Handled();
         if (Construction.Draft().Anchor) UnlockPlacement();
         else
@@ -255,8 +234,8 @@ FReply SGHPlanetView::BeginConstruction()
         }
         return FReply::Handled();
     }
-    const auto Result = Construction.Press(Modes.Action(), PressPoint,
-        [this](FGHBuildRequest& Start) { AimBrush(PressPoint, &Start); });
+    const auto Result = Construction.Press(Modes.Action(), PointerInput.PressPoint,
+        [this](FGHBuildRequest& Start) { AimBrush(PointerInput.PressPoint, &Start); });
     if (Result == EStrokeResult::Freeze) return MouseLook(false);
     return Result == EStrokeResult::Drag ? CapturePress() : FReply::Handled();
 }

@@ -8,8 +8,8 @@ class UGHJourney;
 // 一份工单只对应一个专服计时器。由所属会话负责在销毁前停止。
 struct GALAXYHAVENGAMEPLAY_API FGHProductionRuntime
 {
-    void Commit(UGHJourney& Session);
-    void Stop(UGHJourney& Session);
+    void Commit(UGHJourney& Session, TOptional<float> RemainingSeconds = {});
+    float Stop(UGHJourney& Session);
     void MillLost(UGHJourney& Session);
 
 private:

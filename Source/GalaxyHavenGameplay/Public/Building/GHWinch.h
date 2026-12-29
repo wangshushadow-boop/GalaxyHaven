@@ -49,8 +49,8 @@ namespace GH::Building
     GALAXYHAVENGAMEPLAY_API bool MakeWinchPoint(const FPiece& Part, FVector Local, FVector LocalNormal,
         FGHWinchPoint& Out);
 
-    // 在结构提交后传入本次变更的构件下标。固定挂点只能跟随同一根方材转入刚移交的动态组。
+    // Changed 为本次变更下标。切割时传入新片到原件的映射，允许挂点随原材料转移和改组。
     // 返回 false 时保持原值，调用方应立即释放挂点。
     GALAXYHAVENGAMEPLAY_API bool RemapWinchPoint(const TArray<FPiece>& Parts, FGHWinchPoint& Point,
-        TConstArrayView<int32> Changed = {});
+        TConstArrayView<int32> Changed = {}, const TMap<int32,int32>* FragmentSources = nullptr);
 }

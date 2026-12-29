@@ -3,11 +3,38 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
+#include "Galaxy/GHPlayerIdentity.h"
+#include "HAL/PlatformMisc.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Journey/GHJourney.h"
 #include "Planet/GHPlanetCharacter.h"
 
 namespace GH::Journey::Server
 {
+    int32 IdentifyPlayer(const APlayerController& Player, const FString& Ticket)
+    {
+        // 当前只接入本机启动器预分配的槽。未接入可信账号服务时，公开服拒绝登录。
+#if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
+        auto* Connection = Player.GetNetConnection();
+        FString BindAddress;
+        if (Ticket.Len() != 64 || Player.GetNetMode() != NM_DedicatedServer ||
+            !GH::Players::IsLoopback(Connection) || Connection->GetConnectionState() != USOCK_Open ||
+            Connection->PlayerController.Get() != &Player ||
+            !FParse::Value(FCommandLine::Get(),TEXT("MULTIHOME="),BindAddress) ||
+            BindAddress != TEXT("127.0.0.1")) return INDEX_NONE;
+
+        TArray<FString> Tickets;
+        FPlatformMisc::GetEnvironmentVariable(TEXT("GH_PLAYER_TICKETS")).ParseIntoArray(Tickets,TEXT(","),false);
+        return Tickets.IndexOfByPredicate([&](const FString& Allowed)
+        {
+            return Allowed.Equals(Ticket,ESearchCase::CaseSensitive);
+        });
+#else
+        return INDEX_NONE;
+#endif
+    }
+
     UGHJourney* FindOnlineSession(const AGHPlanetCharacter* Player, const UWorld* World)
     {
         if (!World || World->GetNetMode() != NM_DedicatedServer || !IsValid(Player) ||
@@ -24,7 +51,7 @@ namespace GH::Journey::Server
             Owner->GetPlayerState<APlayerState>() != Identity) return nullptr;
 
         auto* Session = Owner->FindComponentByClass<UGHJourney>();
-        return IsValid(Session) && Session->IsRegistered() && Session->GetOwner() == Owner &&
+        return IsValid(Session) && Session->IsBound() && Session->IsRegistered() && Session->GetOwner() == Owner &&
             Session->GetWorld() == World ? Session : nullptr;
     }
 

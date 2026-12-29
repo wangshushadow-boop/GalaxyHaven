@@ -1,5 +1,6 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "UI/Building/SGHBlueprintPanel.h"
+#include "UI/Settings/SGHSettingsMenu.h"
 #include "Combat/GHBeast.h"
 #include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
@@ -20,7 +21,7 @@ void SGHPlanetView::UpdateSceneCamera(const FGeometry& Geometry)
         {
             InterruptInput(GH::Planet::EInputLoss::SwitchMode);
             // 外部镜头仍会渲染世界组件。撤下轮廓和旧报价，保留蓝图编辑会话。
-            if (Blueprints) Blueprints->SuspendPreview();
+            if (Blueprints) Blueprints->Suspend();
             if (Walker.IsValid()) Walker->Hands().PreviewCarry(false);
             SyncBuildSession();
             ReleaseViewCapture();
@@ -41,8 +42,13 @@ void SGHPlanetView::UpdateSceneCamera(const FGeometry& Geometry)
     const double Aspect = Size.X / FMath::Max(1.0, double(Size.Y));
     if (Camera.Actor())
     {
+        if (Change == FGHCamera::EOwnership::ResumeLook || Change == FGHCamera::EOwnership::Resumed)
+            SyncBuildSession();
         Camera.Resize(Aspect);
-        if (Change == FGHCamera::EOwnership::ResumeLook && HasAnyUserFocus().IsSet()) ApplyViewReply(SetViewCapture(true));
+        if (Change == FGHCamera::EOwnership::ResumeLook && HasAnyUserFocus().IsSet())
+            ApplyViewReply(SetViewCapture(true));
+        else if (Change == FGHCamera::EOwnership::Resumed && Menu->Active() && HasKeyboardFocus())
+            ApplyViewReply(FReply::Handled().SetUserFocus(Menu.ToSharedRef()));
         return;
     }
     if (!Scene.IsValid() || !Scene->IsReady() || !Player.IsValid()) return;
@@ -81,8 +87,7 @@ void SGHPlanetView::ReleaseCamera()
 {
     if (Blueprints) Blueprints->Close();
     DismissPanel();
-    Modes = {};
-    SyncBuildSession();
+    ChangeTool({});
     InterruptInput(GH::Planet::EInputLoss::SwitchMode);
     if (Walker.IsValid()) Walker->Hands().PreviewCarry(false);
     Pickup = {};
@@ -124,14 +129,14 @@ FReply SGHPlanetView::ToggleLanding()
     {
         if (BlueprintActive()) Blueprints->Close();
         DismissPanel();
-        Camera.LeaveSurface(*Walker.Get());
-        SyncBuildSession();
+        Camera.SetMode(FGHCamera::EMode::Orbit, *Walker.Get());
     }
     else
     {
-        Camera.Land(*Walker.Get());
+        Camera.SetMode(FGHCamera::EMode::Follow, *Walker.Get());
         UpdateFollowCamera();
     }
+    SyncBuildSession();
     return SetViewCapture(Camera.OnSurface() && !Preferences->On(GH::Options::EId::Cursor));
 }
 
@@ -163,7 +168,7 @@ void SGHPlanetView::UpdateFollowCamera(double DeltaSeconds)
     Input.bRangedView = UsesLookCamera() && HasAimWeapon();
     Input.bWorkLift = UsesLookCamera() && HasTerrainTool();
     Input.bCombatView = IsMouseLook() && HasKeyboardFocus();
-    Input.bBowHeld = bBowHeld;
+    Input.bBowHeld = Bow.Held();
     if (Input.bCombatView) Input.RecoilDegrees = GH::Planet::GunRecoil(*Walker).CameraDeg;
     Camera.Follow(*Walker.Get(), Input, DeltaSeconds);
 }

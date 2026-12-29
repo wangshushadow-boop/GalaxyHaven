@@ -14,6 +14,7 @@ namespace GH::Building
     public:
         enum class EStatus { Waiting, Querying, Syncing, Finished, Replaced };
 
+        static bool InCoverage(const AGHPlanetCharacter& Pawn, const FGHBuildRequest& Request);
         int32 Submit(AGHPlanetCharacter& Pawn, const FGHBuildRequest& Request);
         void Update(AGHPlanetCharacter& Pawn, APlayerController* Player);
         int32 Pending() const { return Phase == EStatus::Finished ? 0 : Id; }
@@ -62,7 +63,8 @@ namespace GH::Building
 
         static bool SameTarget(const FGHBuildRequest& A, const FGHBuildRequest& B)
         {
-            return A.TargetId == B.TargetId && A.Revision == B.Revision && A.TerrainRevision == B.TerrainRevision &&
+            return A.TargetId == B.TargetId && A.CoverageGeneration == B.CoverageGeneration &&
+                A.Revision == B.Revision && A.TerrainRevision == B.TerrainRevision &&
                 A.InventoryRevision == B.InventoryRevision && A.PlacementRevision == B.PlacementRevision;
         }
 

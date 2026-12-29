@@ -28,39 +28,51 @@ namespace GH::Planet
     {
         const FVector Up = P.GetSafeNormal();
         const double Height = P.Size() - Field.Radius();
-        const double Slope = 1 - Up.Dot(Normal);
+        const double Slope = 1. - FMath::Max(0., Up.Dot(Normal));
+        // 在星心局部空间采样，块边与远景外壳共享色带。明暗交给场景光源。
         const float Grain = FMath::PerlinNoise3D(P * .26) + .5f * FMath::PerlinNoise3D(P * .9);
-        // 河床与湖盆只给表土染色，洞壁、落石和开采出的矿脉始终按材料着色。
         const auto Mix = [](FLinearColor A, FLinearColor B, double X, double Min, double Max)
         {
             return FMath::Lerp(A, B, float(FMath::SmoothStep(Min, Max, X)));
         };
         const auto Rock = Mix(FColor(79, 66, 60), FColor(184, 155, 120), Grain, -.6, .6);
         auto Color = Rock;
-        if (Material == Inventory::Soil)
+        double TextureWeight = 1.;
+        if (Material == Inventory::Soil || Material == Inventory::Stone)
         {
-            const auto Climate = Field.Environment(Up);
-            const double Moisture = Climate.Moisture + Grain * .09;
-            Color = Mix(FColor(205, 151, 87), FColor(165, 175, 80), Moisture, .14, .43);
-            Color = Mix(Color, FColor(53, 122, 77), Moisture, .38, .80);
-            Color = Mix(Color, FColor(230, 241, 239), -Climate.TemperatureC, -2., 5.);
-            const double Bed = FMath::Max(Climate.River, Climate.Lake);
-            Color = Mix(Color, FColor(204, 189, 135), Bed, .04, .32);
-            Color = Mix(Color, FColor(42, 133, 131), Bed, .22, .73);
-            Color = Mix(Color, FColor(28, 79, 116), Climate.Lake, .59, 1.);
-            Color = Mix(Color, Rock, Slope, .14, .43);
+            FEnvironment Climate;
+            const double Surface = Field.SurfaceHeight(Up, &Climate);
+            const double Skin = (1. - FMath::SmoothStep(.35, 1.25, FMath::Abs(Height - Surface))) *
+                FMath::SmoothStep(.05, .65, Up.Dot(Normal));
+            if (Material == Inventory::Soil)
+            {
+                const double Moisture = Climate.Moisture + Grain * .09;
+                const double Depth = FMath::SmoothStep(.05, 1.1, Climate.SoilDepthM);
+                const double Gentle = 1. - FMath::SmoothStep(.08, .45, Slope);
+                const double Cover = Skin * Depth * Gentle;
+                const auto Earth = Mix(FColor(196, 141, 86), FColor(109, 76, 54), Moisture, .12, .95);
+                auto Turf = Mix(FColor(192, 166, 87), FColor(64, 127, 75), Moisture, .24, .84);
+                Turf = Mix(Turf, FColor(227, 237, 239), -Climate.TemperatureC, -2., 5.);
+                Color = FMath::Lerp(Earth, Turf, float(Cover));
+                const double Exposed = Skin * (1. - Depth * Gentle);
+                Color = FMath::Lerp(Color, Rock, float(Exposed));
+                TextureWeight = .15 + .85 * Exposed;
+            }
+            // 水面单独裁切。不能蓄水的断面留下湿泥和砾石，洞壁和矿带不染水色。
+            if (Skin > 0.)
+            {
+                const double Bed = FMath::Max(Climate.River, Climate.Lake);
+                const double Wet = Skin * FMath::Max(Climate.Bank * .65, FMath::SmoothStep(0., .45, Bed));
+                const auto Silt = Mix(FColor(166, 143, 99), FColor(68, 71, 56), Bed, .0, .75);
+                Color = FMath::Lerp(Color, Silt, float(Wet));
+                TextureWeight = FMath::Max(TextureWeight, Wet);
+            }
         }
         if (Material == Inventory::IronOre)
             Color = Mix(FColor(66,82,115), FColor(193,227,251), Grain, -.5, .5);
         else if (Material == Inventory::CopperOre)
             Color = Mix(FColor(150,58,29), FColor(255,166,76), Grain, -.5, .5);
-        const FVector Light(.71, .26, .65);
-        const double Day = FMath::SmoothStep(-.38, .35, Up.Dot(Light));
-        const float Sun = float(Day * FMath::Max(0.0, Normal.Dot(Light)));
-        const float Occlusion = float(.5 + .5 * FMath::SmoothStep(-15.0, -5.0, Height));
-        Color *= (FLinearColor(.10f, .17f, .28f) + FLinearColor(1.f, .96f, .84f) * Sun)
-                 * (Occlusion * (1.f + .24f * Grain));
-        return FVector4f(Color.R, Color.G, Color.B, 1);
+        return FVector4f(Color.R, Color.G, Color.B, float(TextureWeight));
     }
 
     void ColorSurface(FDynamicMesh3& Mesh, FIntVector Origin, const FHomeTerrain& Field, bool bGround)
@@ -70,6 +82,7 @@ namespace GH::Planet
         const auto* Normals = Mesh.Attributes()->PrimaryNormals();
         for (int32 I : Mesh.VertexIndicesItr())
         {
+            // 残块颜色在初始岩层坐标中烘入顶点，随后跟随刚体移动。
             const FVector P = Mesh.GetVertex(I) * .01 + FVector(Origin);
             const FVector Normal(Normals->GetElement(I));
             const auto Material = bGround ? Field.SurfaceMaterial(P, Normal) : Inventory::ResourceCount;

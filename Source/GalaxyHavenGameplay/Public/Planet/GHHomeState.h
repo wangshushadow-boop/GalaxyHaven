@@ -8,6 +8,7 @@
 class AGHHomeScene;
 class AGHFallenRock;
 class UGHBuildingState;
+namespace GH::Planet { struct FTerrainUpdate; }
 
 // 持久到世界结束的地形与初始校验值。可卸载的网格和碰撞由 HomeScene 管理。
 UCLASS()
@@ -19,11 +20,12 @@ public:
     const TOptional<FGHChartPlanet>& Planet() const { return LocalHome; }
     TSharedPtr<const GH::Planet::FHomeTerrain> Terrain() const { return HomeTerrain; }
     int32 Revision() const { return TerrainRevision; }
+    uint32 LocalCoverage() const;
     const FText& Error() const { return HomeError; }
     void Fail(const FText& Reason) { HomeError = Reason; }
     FSimpleMulticastDelegate OnGenerated;
 
-    void Initialize(const FGHGalaxyChart& Chart);
+    void Initialize(const FGHGalaxyChart& Chart, TSharedPtr<GH::Planet::FHomeTerrain> Field);
     AGHHomeScene* Scene() const;
     AGHHomeScene* Open();
     void Close();
@@ -32,10 +34,14 @@ public:
     TArray<FIntVector> CommitBrush(const GH::Planet::FBrushPlan& Plan, TFunctionRef<bool()> Charge, FText* Feedback = nullptr);
     bool ChipRock(AGHFallenRock& Rock, FVector Point, double Radius);
     bool ChopTree(int32 TreeId, TFunctionRef<bool()> Charge);
-    bool CanApplyTerrain(TConstArrayView<int32> RemovedTrees, int32 Base, int32 Revision) const;
-    bool ApplyTerrain(const TMap<FIntVector, float>& Values,
+    // 新块自带基线。只有仍在覆盖范围内且发生变化的旧块才需要显式列出。
+    void CollectTerrain(const TSet<FIntVector>& Coverage, const TSet<FIntVector>& Previous, int32 Base,
+        TArray<FIntVector>& Replaced, TSet<FIntVector>& Points, TArray<int32>& RemovedTrees) const;
+    TSharedPtr<GH::Planet::FTerrainUpdate> PrepareTerrain(const TSet<FIntVector>& Coverage, const TSet<FIntVector>& Previous,
+        TConstArrayView<FIntVector> Replaced, const TMap<FIntVector, float>& Values,
         const TMap<FIntVector, GH::Inventory::EResource>& Fills, TConstArrayView<int32> RemovedTrees,
-        int32 Base, int32 Revision);
+        int32 Base, int32 Revision) const;
+    void ApplyTerrain(GH::Planet::FTerrainUpdate& Next);
 
 private:
     friend class AGHHomeScene;
@@ -50,6 +56,13 @@ private:
     // 已结算但地表安装失败时，重开后用最终地表补查同一份天然树表。
     TArray<int32> PendingRoots;
     TArray<int32> FinishRoots(AGHHomeScene& Scene);
+    void RecordTrees(TConstArrayView<int32> TreeIds);
+    struct FGroundChunk
+    {
+        int32 Revision = 0;
+        TArray<int32> RemovedTrees;
+    };
+    TMap<FIntVector, FGroundChunk> GroundChunks;
     UGHBuildingState* EditableStructures() const;
     // 每次修订只保留一份保守包围盒。超出窗口或范围未知时，必须等到最新版本。
     struct FSiteHistory
@@ -61,6 +74,7 @@ private:
     };
     FSiteHistory GroundHistory, StructureHistory;
     void RecordGroundChange(TConstArrayView<FIntVector> Dirty, TConstArrayView<int32> TreeIds);
+    void LogUpdate(const TCHAR* Operation, double Start, int32 Chunks, int32 Samples, int32 Trees) const;
     bool bOpenedBefore = false;
     int32 TerrainRevision = 0;
     FText HomeError;

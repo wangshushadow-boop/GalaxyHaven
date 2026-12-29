@@ -60,11 +60,11 @@ bool FGHStockReplicaTest::RunTest(const FString&)
     Invalid.SubCm.Z = .51;
     TestTrue(TEXT("非法位置余量拒绝"),Refuse(Invalid));
     Invalid = Upper;
-    Invalid.Drill.Boxes.Emplace(FVector(-10.,-10.,-50.),FVector(10.,10.,0.));
+    Invalid.Drill.Materialize().Emplace(FVector(-10.,-10.,-50.),FVector(10.,10.,0.));
     Invalid.Drill.Remaining = .8f;
     TestTrue(TEXT("钻损余量与体积不符不得安装"),Refuse(Invalid));
     Invalid.Drill.Remaining = .5f;
-    Invalid.Drill.Boxes.Add(Invalid.Drill.Boxes[0].ShiftBy(FVector(0.,0.,10.)));
+    Invalid.Drill.Materialize().Add(Invalid.Drill.Box(0).ShiftBy(FVector(0.,0.,10.)));
     TestTrue(TEXT("钻损保留区不得互相穿插"),Refuse(Invalid));
     Invalid = Upper;
     Invalid.Spec.EndCm = 101.;

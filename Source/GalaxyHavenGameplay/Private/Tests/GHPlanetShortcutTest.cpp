@@ -1,6 +1,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Planet/GHHomeLayout.h"
+#include "Planet/GHChunkStreaming.h"
+#include "Planet/GHLandform.h"
 #include "Galaxy/GalaxyMap.h"
 #include "Misc/AutomationTest.h"
 
@@ -11,21 +13,28 @@ bool FGHPlanetShortcutTest::RunTest(const FString&)
 {
     using namespace GH::Planet;
     using namespace GH::Inventory;
-    // 银河种子 2026 下，专服对这四个尺度实际选中的候选。由布局还原洞轴，不固定世界坐标。
-    struct FCase { int32 Diameter, Candidate; };
-    for (const auto [Diameter, Candidate] : {FCase{200,0}, FCase{400,0}, FCase{500,1}, FCase{600,0}})
+    bool bHall = false, bBranch = false;
+    // 按稳定序号重建首个可生成的候选。完整通行验收由专服现场执行。
+    for (int32 Diameter : {200, 400, 500, 600})
     {
         const bool bForest = Diameter != 200;
-        const auto G = DescribePlanet(bForest ? TEXT("A1") : TEXT("H1"), Diameter,
-            GH::Galaxy::Sample(2026, bForest ? "A1/surface" : "H1/surface"), Candidate,
-            bForest ? TEXT("Forest") : TEXT("Home"));
-        if (!G) return false;
-        const auto Field = FHomeTerrain::Create(*G);
+        const auto Template = bForest ? TEXT("Forest") : TEXT("Home");
+        const auto TerrainSeed = GH::Galaxy::Sample(2026, bForest ? "A1/surface" : "H1/surface");
         FGHPlanetTemplateRow Config;
+        if (!GH::Data::ReadPlanetTemplate(Template, Config).IsEmpty()) return false;
+        TSharedPtr<FHomeTerrain> Field;
+        int32 Candidate = 0;
+        for (; Candidate < Config.CandidateLimit; ++Candidate)
+        {
+            const auto G = DescribePlanet(bForest ? TEXT("A1") : TEXT("H1"), Diameter, TerrainSeed, Candidate, Template);
+            if (!G) return false;
+            Field = FHomeTerrain::Create(*G);
+            if (Field) break;
+        }
         FHomeLayout Layout;
-        const auto Seed = GH::Galaxy::Sample(G->TerrainSeed, "candidate/" + std::to_string(G->Candidate));
-        if (!TestTrue(TEXT("捷径与获选地表使用相同地标"), Field &&
-            GH::Data::ReadPlanetTemplate(G->TemplateId, Config).IsEmpty() && Layout.Build(Seed, Field->Radius(), Config) &&
+        const auto Seed = GH::Galaxy::Sample(TerrainSeed, "candidate/" + std::to_string(Candidate));
+        if (!TestTrue(TEXT("捷径与候选地表使用相同地标"), Field &&
+            Layout.Build(Seed, FLandform(Seed, Field->Radius(), Config), Config) &&
             Layout.Fingerprint(Field->Routes()) == Field->LandmarkCRC())) return false;
 
         const auto GridPoint = [](FVector P)
@@ -43,12 +52,29 @@ bool FGHPlanetShortcutTest::RunTest(const FString&)
         TestTrue(TEXT("保持几何时也能检出单个材料探针差异"), Solid < 0. && Other.Density(Probe) == Solid &&
             Before == Field->MaterialCRC() && Layout.SampleMaterials(Other) != Before);
 
-        const auto Eye = [](const FHomeLayout::FOpening& Branch)
+        bool bVariable = false;
+        for (const auto& Section : Layout.Caves.Sections())
         {
-            const FVector Stop = FromPointM(Branch.Axis.Last());
-            return Stop - Stop.GetSafeNormal() * (Branch.Radius - 1.3);
-        };
-        const FVector A = Eye(Layout.Adit[0]), B = Eye(Layout.Adit[1]);
+            bVariable |= Section.Part == ECavePart::Main && Section.RadiusA != Section.RadiusB;
+            bHall |= Section.Part == ECavePart::Chamber;
+            bBranch |= Section.Part == ECavePart::Branch;
+            for (double T : {0., .5, 1.})
+            {
+                const FVector Center = FMath::Lerp(Section.A(), Section.B(), T);
+                const auto Point = GridPoint(Center);
+                const auto Key = ChunkAt(Center);
+                if (!Key) return false;
+                const auto Samples = FChunkSamples::ForKey(*Key);
+                if (!TestTrue(TEXT("每段轴心为空气，不出矿，所在块不会被裁掉"),
+                    Field->Density(Point) > 0. && Field->MaterialAt(Point) == ResourceCount &&
+                    Samples && Field->MayHaveSurface(*Samples))) return false;
+                const auto Env = Field->Environment(Center);
+                if (!TestTrue(TEXT("洞顶投影不被河湖侵蚀"), !Env.WaterBed())) return false;
+            }
+        }
+        TestTrue(TEXT("主洞沿程变径"), bVariable);
+        const auto Eye = [](FVector Floor) { return Floor + Floor.GetSafeNormal() * 1.3; };
+        const FVector A = Eye(Layout.AditFloor[0]), B = Eye(Layout.AditFloor[1]);
         const FVector Aim = (B - A).GetSafeNormal();
         const FVector Mid = (A + B) * .5;
         const FVector Pass = Layout.Sites.Pass;
@@ -67,18 +93,21 @@ bool FGHPlanetShortcutTest::RunTest(const FString&)
         // 沿矿洞含铜一侧逐段提交真实切削，重复开挖同一位置不得再次计铜。
         int32 Copper = 0;
         TSet<FIntVector> Changed;
-        for (const auto& Axis : Layout.Cave.Axis)
+        for (const auto& Section : Layout.Caves.Sections())
         {
-            const FVector Wall = FromPointM(Axis) + Layout.Side * Layout.Cave.Radius;
-            const auto Plan = Field->PlanBrush(ETool::Dig, Wall, Layout.Side, 0);
+            if (Section.Part != ECavePart::Main) continue;
+            const FVector Side = Section.WallDirection();
+            const FVector Wall = Section.B() + Side * Section.RadiusB;
+            const auto Plan = Field->PlanBrush(ETool::Dig, Wall, Side, 0);
             if (!Plan.Amounts[CopperOre]) continue;
             if (!TestTrue(TEXT("洞壁开挖成功"), !Field->CommitBrush(Plan, Changed).IsEmpty())) return false;
             Copper += Plan.Amounts[CopperOre];
-            TestEqual(TEXT("已挖位置不再产铜"), Field->PlanBrush(ETool::Dig, Wall, Layout.Side, 0).Amounts[CopperOre], 0);
+            TestEqual(TEXT("已挖位置不再产铜"), Field->PlanBrush(ETool::Dig, Wall, Side, 0).Amounts[CopperOre], 0);
         }
         AddInfo(FString::Printf(TEXT("diameter_m=%d candidate=%d mined_copper=%d"), Diameter, Candidate, Copper));
         TestTrue(TEXT("洞内实际开挖的铜矿达到模板下限"), Copper >= Config.MinCopper);
     }
+    TestTrue(TEXT("固定样板覆盖洞厅和支洞"), bHall && bBranch);
     return !HasAnyErrors();
 }
 

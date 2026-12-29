@@ -62,9 +62,13 @@ void AGHHomeScene::FinishStart(uint32 MeshCRC, int32 Surfaces, double StartTime,
         const auto& G = State->GetChart().Generation;
         const auto Memory = FPlatformMemory::GetStats();
         constexpr double MiB = 1024. * 1024.;
-        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven planet perf scene id=%s diameter_m=%d seed=%u side=%s reopen=%d rev=%d chunks=%d trunks=%d scene_ms=%.3f install_ms=%.3f tree_ms=%.3f process_mib=%.2f process_peak_mib=%.2f"),
+        const auto Field = State->Home().Terrain();
+        int32 Living = 0;
+        for (const auto& Tree : Field->Trees())
+            if (!Field->TreeRemoved(Tree.Id)) ++Living;
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven planet perf scene id=%s diameter_m=%d seed=%u side=%s reopen=%d rev=%d chunks=%d trunks=%d living=%d scene_ms=%.3f install_ms=%.3f tree_ms=%.3f process_mib=%.2f process_peak_mib=%.2f"),
             *G.PlanetId, G.DiameterM, G.TerrainSeed, State->HasAuthority() ? TEXT("server") : TEXT("client"),
-            int32(bReopen), State->Home().Revision(), Chunks.Num(), Trunks.Num(),
+            int32(bReopen), State->Home().Revision(), Chunks.Num(), Trunks.Num(), Living,
             SceneMs, InstallMs, TreeMs, Memory.UsedPhysical / MiB, Memory.PeakUsedPhysical / MiB);
     }
     State->Home().OnGenerated.Broadcast();
@@ -210,6 +214,7 @@ void AGHHomeScene::ReleaseRocks(TConstArrayView<AGHFallenRock*> Spawned)
     {
         Actor->Start(Fallen[Rocks.Num()], State->Home().Revision());
         Rocks.Add(Actor);
+        TrackContact(*Actor);
     }
 }
 

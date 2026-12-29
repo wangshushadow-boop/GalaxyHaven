@@ -13,15 +13,15 @@ bool FGHSurveyBagTest::RunTest(const FString&)
     using namespace GH::Inventory;
     FGHInventorySnapshot Stock;
     Stock.Revision = 1;
-    Stock.Bag.Init(0,ResourceCount);
     Stock.Chest.Init(0,ResourceCount);
-    Stock.Bag[Soil] = 100;
-    Stock.Bag[Metal] = 1;
-    Stock.Layout.Initialize(Stock.Bag);
+    FAmounts Initial{};
+    Initial[Soil] = 100;
+    Initial[Metal] = 1;
     auto& Bag = Stock.Layout;
+    Bag.Initialize(Initial);
     // 只记录数组长度和实际元素大小。复制量按事务路径推算，不包含分配器余量。
-    UE_LOG(LogTemp, Display, TEXT("Inventory plan arrays bag=%d chest=%d slots=%d amountBytes=%d slotBytes=%d"),
-        Stock.Bag.Num(), Stock.Chest.Num(), Bag.Slots.Num(), int32(sizeof(int32)), int32(sizeof(FGHBagSlot)));
+    UE_LOG(LogTemp, Display, TEXT("Inventory plan arrays chest=%d slots=%d amountBytes=%d slotBytes=%d"),
+        Stock.Chest.Num(), Bag.Slots.Num(), int32(sizeof(int32)), int32(sizeof(FGHBagSlot)));
     const auto Find = [&Bag](EEntry Entry)
     {
         return Bag.Slots.IndexOfByPredicate([Entry](const FGHBagSlot& Slot){return Slot.Item()==Entry;});
@@ -34,7 +34,7 @@ bool FGHSurveyBagTest::RunTest(const FString&)
     };
     const auto Same = [&](const FGHInventorySnapshot& Old)
     {
-        return Old.Bag == Stock.Bag && Old.Chest == Stock.Chest && Old.Revision == Stock.Revision &&
+        return Old.Chest == Stock.Chest && Old.Revision == Stock.Revision &&
             Old.Layout.Version == Bag.Version && Old.Layout.NextInstance == Bag.NextInstance && Old.Layout.Slots == Bag.Slots;
     };
     for (int32 I = 0; I < ResourceCount; ++I)
@@ -51,6 +51,15 @@ bool FGHSurveyBagTest::RunTest(const FString&)
     FAmounts Grant{};
     Grant[Plank] = 1;
     auto Before = Stock;
+    const int32 SoilSlot = Find(EEntry::Soil);
+    for (int32 BadCount : {-1, 0, MAX_int32})
+    {
+        Bag.Slots[SoilSlot].Count = BadCount;
+        const auto Invalid = Stock;
+        TestTrue(TEXT("无效材料堆或多堆合计溢出时拒绝结算"), !Bag.Materials() &&
+            Stock.PlanMaterials(Grant) == EChange::Invalid && Same(Invalid));
+    }
+    Stock = Before;
     TestTrue(TEXT("普通规划拒绝空差量"), Stock.PlanMaterials({}) == EChange::Invalid && Same(Before));
     FAmounts MixedDelta{};
     MixedDelta[Soil] = -1;
@@ -69,7 +78,9 @@ bool FGHSurveyBagTest::RunTest(const FString&)
     Prepare[Plank] = 2;
     Prepare[Metal] = 1;
     if (!TestTrue(TEXT("满格扣料腾位后可新增材料"), Stock.PlanMaterials(Prepare) == EChange::Success && Bag.FreeSlot() == INDEX_NONE &&
-        Stock.Quantity(Plank) == 2 && Stock.Quantity(Metal) == 2 && Bag.NextInstance == Before.Layout.NextInstance + 1))
+        Stock.Quantity(Soil) == 99 && Stock.Quantity(Plank) == 2 && Stock.Quantity(Metal) == 2 &&
+        Stock.Revision == Before.Revision + 1 && Bag.Version == Before.Layout.Version + 1 &&
+        Bag.NextInstance == Before.Layout.NextInstance + 1))
         return false;
     const auto Full = Stock;
     TestTrue(TEXT("扣料后仍满格，拒绝制作并保留双版本和所有堆"), Stock.PlanMaterials(Cost, EGrant::SurveyPack) == EChange::NoSlot && Same(Full));
@@ -118,6 +129,8 @@ bool FGHSurveyBagTest::RunTest(const FString&)
     if (!TestTrue(TEXT("整理后将两份移到扩展格"), Bag.Sort(Bag.Version) &&
         Bag.Move(Find(EEntry::Soil),BagSlot(Cells),1,Bag.Version) == EChange::Success &&
         Bag.Move(Find(EEntry::Soil),BagSlot(Cells+1),1,Bag.Version) == EChange::Success)) return false;
+    const auto Expanded = Bag.Materials();
+    TestTrue(TEXT("两格扩展材料都计入总量"), Expanded && (*Expanded)[Soil] == 100 && Stock.Quantity(Soil) == 100);
     if (!TestTrue(TEXT("缩容后物品搬回可用格"), Stock.PlanSurveyPack(false) == EChange::Success && Bag.Capacity()==Cells &&
         !Bag.Slots[BagSlot(Cells)].Count && !Bag.Slots[BagSlot(Cells+1)].Count && Bag.Worn()==223)) return false;
     for (int32 I = 0; I < 100; ++I)
@@ -129,7 +142,8 @@ bool FGHSurveyBagTest::RunTest(const FString&)
         Stock.Quantity(Soil) == 100 && Bag.Slots[Find(EEntry::SurveyPack)].InstanceId == SurveyId);
     Stock.Revision = Bag.Version = LastRegularVersion;
     Before = Stock;
-    TestTrue(TEXT("最后一次入库留给在途工单"), Stock.PlanMaterials(Grant) == EChange::Exhausted && Same(Before) &&
+    TestTrue(TEXT("最后一次入库留给在途工单"), !Stock.CanReceiveMaterial(Plank) &&
+        Stock.PlanMaterials(Grant) == EChange::Exhausted && Same(Before) &&
         Stock.PlanMaterials(Grant,EGrant::Delivery) == EChange::Success && Stock.Revision == MAX_int32 && Bag.Version == MAX_int32);
     Before = Stock;
     TestTrue(TEXT("版本上限拒绝"), Stock.PlanSurveyPack(true) == EChange::Exhausted &&

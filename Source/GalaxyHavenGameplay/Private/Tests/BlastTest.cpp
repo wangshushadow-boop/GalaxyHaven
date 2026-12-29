@@ -35,16 +35,17 @@ bool FGHBlastTest::RunTest(const FString&)
     const FVector Center(0,0,50);
     FBuildingGrid Grid;
     Grid.Reset(Model);
-    if (!TestTrue(TEXT("闭球恰好接触侧杆，顶杆随后单独失稳，原图不变"),
+    if (!TestTrue(TEXT("中段炸断为两片，切点相切的侧杆保留，原图不变"),
         PlanBlast(Model,Center,10.,Edit,&Grid) == EPlacement::Ready &&
-        Edit.Changed == TArray<int32>{0,2} && Edit.Pending.Num() == 2 &&
-        Edit.Pending[0].bRemoved && Edit.Pending[1].bRemoved && Edit.Pending[1].Id == 3 &&
-        DetachedGroups(AppliedEdit(Model,Edit),1) == TArray<TArray<int32>>{{2}} &&
-        Model[0].Fixed() && Model[2].Fixed())) return false;
+        Edit.Changed == TArray<int32>{0,3} && Edit.Pending.Num() == 2 &&
+        Edit.Pending[0].Id == 1 && Edit.Pending[1].Id == 4 && Edit.FragmentSources.FindRef(4) == 1 &&
+        Edit.Pending[0].Connected() && Edit.Pending[1].Connected() &&
+        Edit.Pending[0].VolumeCm3()+Edit.Pending[1].VolumeCm3() < Foot.VolumeCm3() &&
+        !Model[0].Drill.Edited() && Model[2].Fixed())) return false;
     const auto Reject = [&](const TArray<FPiece>& Parts, FVector Point, double Radius, EPlacement Expected)
     {
-        return PlanBlast(Parts,Point,Radius,Edit) == Expected && Edit.Changed == TArray<int32>{0,2} &&
-            Edit.Pending.Num() == 2 && Edit.Pending[0].bRemoved && Edit.Pending[1].bRemoved;
+        return PlanBlast(Parts,Point,Radius,Edit) == Expected && Edit.Changed == TArray<int32>{0,3} &&
+            Edit.Pending.Num() == 2 && Edit.FragmentSources.FindRef(4) == 1;
     };
     auto Duplicate = Model;
     Duplicate.Last().Id = 1;
@@ -80,7 +81,7 @@ bool FGHBlastTest::RunTest(const FString&)
     TestTrue(TEXT("钻孔内部无命中，擦及余料时只登记一次"),
         !Geometry::BlastHits(Angled,Pose.GetLocation(),9.) &&
         PlanBlast({Angled},Pose.GetLocation(),11.,Edit) == EPlacement::Ready &&
-        Edit.Changed == TArray<int32>{0});
+        !Edit.Changed.IsEmpty() && Edit.Changed[0] == 0 && Edit.Changed.FindLast(0) == 0);
     return true;
 }
 #endif

@@ -1,19 +1,17 @@
 #include "Planet/GHHomeTerrain.h"
+#include "Planet/GHLandform.h"
 #include "Planet/GHHomeLayout.h"
 #include "Planet/GHHomeClimate.h"
 #include "Planet/GHHomeForest.h"
+#include "Planet/GHOreVeins.h"
 #include "Planet/GHResourcePlanner.h"
 #include "Galaxy/GalaxyMap.h"
 #include "Misc/Crc.h"
+#include <gametools/planet/drainage.hpp>
 #include <gametools/planet/path.hpp>
 #include <gametools/planet/sphere.hpp>
 #include <gametools/terrain/field.hpp>
-#include <cmath>
 #include <limits>
-
-THIRD_PARTY_INCLUDES_START
-#include <FastNoiseLite.h>
-THIRD_PARTY_INCLUDES_END
 
 namespace GH::Planet
 {
@@ -23,7 +21,7 @@ namespace GH::Planet
         namespace Terrain = gametools::terrain;
 
         // 算法、坐标约定和量化规则随地表版本更新，独立于星图版本。
-        constexpr int32 SurfaceVersion = 6;
+        constexpr int32 SurfaceVersion = 10;
 
         TOptional<FGHPlanetGeneration> Describe(const FString& Id, int32 Diameter, uint32 Seed,
             int32 Candidate, const FString& TemplateId, FGHPlanetTemplateRow& Config)
@@ -57,24 +55,6 @@ namespace GH::Planet
             Result.Candidate = Candidate;
             return Result;
         }
-
-        double QuantizeM(double Meters)
-        {
-            return std::round(Meters * 1000.) / 1000.;
-        }
-
-        FastNoiseLite MakeNoise(uint32 Seed, const char* Key, double Scale)
-        {
-            FastNoiseLite Noise(static_cast<int32>(Galaxy::Sample(Seed, Key)));
-            Noise.SetFrequency(float(1. / Scale));
-            Noise.SetNoiseType(FastNoiseLite::NoiseType_OpenSimplex2S);
-            return Noise;
-        }
-
-        double NoiseAt(const FastNoiseLite& Noise, FPointM P)
-        {
-            return Noise.GetNoise(float(P[0]), float(P[1]), float(P[2]));
-        }
     }
 
     TOptional<FGHPlanetGeneration> DescribePlanet(const FString& PlanetId, int32 DiameterM, uint32 TerrainSeed,
@@ -87,84 +67,99 @@ namespace GH::Planet
     // 建立时冻结模板、路径和噪声。工作线程只读，不查数据表，也不消费随机流。
     struct FInitialTerrain
     {
-        FGHPlanetTemplateRow Config;
-        double RadiusM = 0;
-        FastNoiseLite Region, Detail, Iron, Copper;
+        const FGHPlanetTemplateRow Config;
+        const uint32 Seed;
+        const FLandform Land;
+        const FOreVeins Veins;
         FHomeLayout Layout;
         FHomeClimate Climate;
         TArray<FTree> Forest;
         TArray<FResourceRoute> Routes;
-        uint32 Seed = 0, Ecology = 0;
-        uint32 Materials = 0, Landmarks = 0;
+        uint32 Ecology = 0, Materials = 0, Landmarks = 0;
 
-        bool Build(const FGHPlanetGeneration& G, const FGHPlanetTemplateRow& Template)
+        FInitialTerrain(const FGHPlanetGeneration& G, const FGHPlanetTemplateRow& Template)
+            : Config(Template), Seed(Galaxy::Sample(G.TerrainSeed, "candidate/" + std::to_string(G.Candidate))),
+              Land(Seed, G.DiameterM * .5, Config), Veins(Seed)
         {
-            Config = Template;
-            RadiusM = G.DiameterM * .5;
-            Seed = Galaxy::Sample(G.TerrainSeed, "candidate/" + std::to_string(G.Candidate));
-            Region = MakeNoise(Seed, "land/region", Config.RegionScaleM);
-            Detail = MakeNoise(Seed, "land/detail", 12);
-            Iron = MakeNoise(Seed, "ore/iron", 7);
-            Copper = MakeNoise(Seed, "ore/copper", 6);
-
-            if (!Layout.Build(Seed, RadiusM, Config)) return false;
-            return Climate.Build(Seed, RadiusM, Config, Layout, [this](FVector Unit) { return BaseHeight(Unit); });
         }
 
-        bool Populate(const FHomeTerrain& Field)
+        // 双端共用构建次序。先筛掉整地量过大的候选，再计算全局环境和采集路线。
+        FString Build(const FHomeTerrain& Field)
         {
+            if (!Layout.Build(Seed, Land, Config)) return TEXT("地貌路径无效");
+            const FVector Site = Layout.Sites.Plateau;
+            const double Change = Site.Size() - Land.Radius - Land.Height(Site.GetSafeNormal(), 1.);
+            if (FMath::Abs(QuantizeM(Change)) > 6.) return TEXT("台地整地量超过六米");
+            if (!Climate.Build(Seed, Land.Radius, Config, Layout, [this](FVector Unit) { return BaseHeight(Unit); }))
+                return TEXT("土层或水文生成无效");
             Forest = GrowForest(Field, Climate, Config, Galaxy::Sample(Seed, "trees"));
-            if (Config.TemplateId != TEXT("Forest")) return true;
-            Routes = PlanResourceRoutes(Field, Climate, Layout);
-            return !Routes.IsEmpty();
+            if (Config.TemplateId == TEXT("Forest"))
+            {
+                Routes = PlanResourceRoutes(Field, Climate, Layout);
+                if (Routes.IsEmpty()) return TEXT("找不到可达的河岸林");
+            }
+            Materials = Layout.SampleMaterials(Field);
+            Landmarks = Layout.Fingerprint(Routes);
+            Ecology = ForestCRC(Forest, Climate.Fingerprint());
+            return {};
         }
 
-        double Natural(FVector Unit) const
+        double BaseHeight(FVector Unit, double DetailWeight = 0.) const
         {
-            const auto P = ToPointM(Unit * RadiusM);
-            return 8 * NoiseAt(Region, P) + 1.4 * NoiseAt(Detail, P);
+            const double H = Layout.Shape(Unit, Land.Height(Unit, DetailWeight), Config);
+            return FMath::Clamp(H, -Land.Relief, Land.Relief);
         }
 
-        double BaseHeight(FVector Unit) const
+        struct FSurface
         {
-            const double Limit = Config.ReliefM;
-            return FMath::Clamp(Layout.Shape(Unit, Natural(Unit), Config), -Limit, Limit);
-        }
+            double HeightM, SoilDepthM;
+        };
 
-        double Height(FPointM Direction) const
+        FSurface Surface(FPointM Direction, FEnvironment* Environment = nullptr) const
         {
             const FVector Unit = FromPointM(Direction);
-            return QuantizeM(FMath::Max(-double(Config.ReliefM), BaseHeight(Unit) - Climate.Incision(Unit)));
+            const auto Change = Climate.Sample(Unit, Environment);
+            const double Ground = BaseHeight(Unit, 1. - Change.BedWeight);
+            // 现场的高差余量可能比粗网更小。地表与土厚共用实际搬运量和实际下切量。
+            const double Delta = FMath::Clamp(Change.SoilDeltaM, -Land.Relief - Ground, Land.Relief - Ground);
+            const double Cut = FMath::Clamp(Ground + Delta + Land.Relief, 0., Change.DepthM);
+            const double Height = QuantizeM(Ground + Delta - Cut);
+            const double Depth = QuantizeM(FMath::Max(0., Config.SoilDepthM + Delta - Cut));
+            if (Environment)
+            {
+                Environment->TemperatureC = Config.BaseTemperatureC - 26. * Unit.Z * Unit.Z - .4 * Height;
+                Environment->SoilDepthM = Depth;
+                if (Cut > 0.) Environment->Bank = 0.;
+                else Environment->River = Environment->Lake = 0.;
+            }
+            return {Height, Depth};
         }
 
         double Density(FVector Position) const
         {
-            if (Position.IsZero()) return -RadiusM;
+            if (Position.IsZero()) return -Land.Radius;
             const FPointM P = ToPointM(Position);
-            const double H = Height(*Sphere::radial_direction(P));
-            double D = *Terrain::shell_density(P, RadiusM, H);
-            D = Layout.Cave.Carve(Position, D);
-            for (const auto& Adit : Layout.Adit) D = Adit.Carve(Position, D);
-            return QuantizeM(D);
+            const double H = Surface(*Sphere::radial_direction(P)).HeightM;
+            const double Shell = *Terrain::shell_density(P, Land.Radius, H);
+            return QuantizeM(Layout.Caves.Carve(Position, Shell));
         }
 
         Inventory::EResource Material(FVector Position) const
         {
             using namespace Inventory;
-            const FPointM P = ToPointM(Position);
             // 天然埋深只看地表起伏。洞壁接近零密度时仍可露出矿脉。
-            if (!Position.IsZero() &&
-                QuantizeM(RadiusM + Height(*Sphere::radial_direction(P)) - Position.Size()) <= Config.SoilDepthM)
-                return Soil;
-            if (Layout.CopperSeam(Position)) return CopperOre;
-            if (std::round(NoiseAt(Iron, P) * 10000.) > 4700) return IronOre;
-            if (std::round(NoiseAt(Copper, P) * 10000.) > 4800) return CopperOre;
-            return Stone;
+            if (Position.IsZero()) return Stone;
+            const FPointM P = ToPointM(Position);
+            const auto Ground = Surface(*Sphere::radial_direction(P));
+            const double Buried = QuantizeM(Land.Radius + Ground.HeightM - Position.Size());
+            if (Ground.SoilDepthM > 0. && Buried < Ground.SoilDepthM) return Soil;
+            if (Layout.Caves.CopperSeam(Position)) return CopperOre;
+            return Veins.Material(P, Buried);
         }
     };
 
-    TOptional<FGHPlanetGeneration> FHomeTerrain::SelectPlanet(const UWorld& World, const FString& PlanetId,
-        int32 DiameterM, uint32 TerrainSeed, const FString& TemplateId)
+    TSharedPtr<FHomeTerrain> FHomeTerrain::SelectPlanet(const UWorld& World, const FString& PlanetId,
+        int32 DiameterM, uint32 TerrainSeed, const FString& TemplateId, FGHPlanetGeneration& OutGeneration)
     {
         const double Start = FPlatformTime::Seconds();
         FGHPlanetTemplateRow Config;
@@ -176,27 +171,17 @@ namespace GH::Planet
         }
         for (; G->Candidate < Config.CandidateLimit; ++G->Candidate)
         {
-            auto InitialWorld = MakeShared<FInitialTerrain>();
-            if (!InitialWorld->Build(*G, Config))
-            {
-                UE_LOG(LogTemp, Display, TEXT("%s 拒绝候选 seed=%u candidate=%d rule=地貌路径或排水无效"), *PlanetId, TerrainSeed, G->Candidate);
-                continue;
-            }
-            const auto& Layout = InitialWorld->Layout;
-            // 先淘汰需要大幅削山或填谷的台地，再为局部现场建立碰撞。
-            const FVector Site = Layout.Sites.Plateau;
-            const double Change = Site.Size() - InitialWorld->RadiusM - InitialWorld->Natural(Site.GetSafeNormal());
-            const FHomeTerrain Field(InitialWorld);
-            FString Reason;
-            if (FMath::Abs(Change) > 6.) Reason = TEXT("台地整地量超过六米");
-            else if (PlanetId == TEXT("A1") && !InitialWorld->Populate(Field)) Reason = TEXT("找不到可达的河岸林");
-            else Reason = CheckHomeCandidate(World, Field, Layout, Config);
+            auto InitialWorld = MakeShared<FInitialTerrain>(*G, Config);
+            TSharedPtr<FHomeTerrain> Field = MakeShareable(new FHomeTerrain(InitialWorld));
+            FString Reason = InitialWorld->Build(*Field);
+            if (Reason.IsEmpty()) Reason = CheckHomeCandidate(World, *Field, InitialWorld->Layout, Config);
             if (Reason.IsEmpty())
             {
                 UE_LOG(LogTemp, Display, TEXT("GalaxyHaven planet perf select id=%s diameter_m=%d seed=%u candidate=%d select_ms=%.3f"),
                     *PlanetId, DiameterM, TerrainSeed, G->Candidate, (FPlatformTime::Seconds() - Start) * 1000.);
-                if (!Field.Routes().IsEmpty()) LogForestDistribution(Field, InitialWorld->Climate);
-                return G;
+                LogForestDistribution(*Field, InitialWorld->Climate);
+                OutGeneration = *G;
+                return Field;
             }
             UE_LOG(LogTemp, Display, TEXT("%s 拒绝候选 seed=%u candidate=%d rule=%s"), *PlanetId, TerrainSeed, G->Candidate, *Reason);
         }
@@ -210,17 +195,12 @@ namespace GH::Planet
         const auto Local = Describe(Generation.PlanetId, Generation.DiameterM, Generation.TerrainSeed,
             Generation.Candidate, Generation.TemplateId, Config);
         if (!Local || !(*Local == Generation)) return {};
-        auto World = MakeShared<FInitialTerrain>();
-        if (!World->Build(Generation, Config)) return {};
+        auto World = MakeShared<FInitialTerrain>(Generation, Config);
         TSharedPtr<FHomeTerrain> Field = MakeShareable(new FHomeTerrain(World));
-        if (!World->Populate(*Field)) return {};
-        World->Materials = World->Layout.SampleMaterials(*Field);
-        World->Landmarks = World->Layout.Fingerprint(World->Routes);
-        World->Ecology = ForestCRC(World->Forest, World->Climate.Fingerprint());
-        return Field;
+        return World->Build(*Field).IsEmpty() ? Field : nullptr;
     }
 
-    double FHomeTerrain::Radius() const { return Initial->RadiusM; }
+    double FHomeTerrain::Radius() const { return Initial->Land.Radius; }
     const FHomeLandmarks& FHomeTerrain::Landmarks() const { return Initial->Layout.Sites; }
     TConstArrayView<FVector> FHomeTerrain::ApproachTrail() const
     {
@@ -249,14 +229,17 @@ namespace GH::Planet
 
     TArray<FSurfaceSite> FHomeTerrain::BuildSurfaceSites() const
     {
-        auto Directions = Initial->Climate.SurfaceGrid().directions();
-        if (Directions.size() != 2562)
+        const auto* SiteGrid = &Initial->Climate.SurfaceGrid();
+        if (SiteGrid->directions().size() != 2562)
         {
             // 初林气候网更密，独立选取四级球网，不依赖不同细分层的编号关系。
             static const auto Grid = Sphere::SphereGrid::build(4);
             if (!Grid) return {};
-            Directions = Grid->directions();
+            SiteGrid = &*Grid;
         }
+        const auto Directions = SiteGrid->directions();
+        const auto Areas = Sphere::vertex_areas(*SiteGrid, Radius());
+        if (!Areas) return {};
 
         // 首次探索只走到山口，完整主路和木材路线仍由 IsReserved 保护。
         TArray<FPointM> Approach;
@@ -292,26 +275,33 @@ namespace GH::Planet
             }
             const double Height = R + SurfaceHeight(Up);
             if (!FMath::IsFinite(Height) || Height <= 0.) return {};
-            Sites.Add({Id, Up * Height, *PlateauArc, Arc, Closest});
+            Sites.Add({Id, Up * Height, *PlateauArc, Arc, Closest, (*Areas)[Id]});
         }
         return Sites;
     }
 
     FEnvironment FHomeTerrain::Environment(FVector Direction) const
     {
-        const auto Unit = Sphere::radial_direction(ToPointM(Direction));
-        return Unit ? Initial->Climate.Environment(FromPointM(*Unit), Initial->Height(*Unit)) : FEnvironment{};
+        FEnvironment Result;
+        SurfaceHeight(Direction, &Result);
+        return Result;
     }
 
     double FHomeTerrain::OuterRadius() const
     {
-        return FMath::Max(Radius() + Initial->Config.ReliefM, EditedRadiusM);
+        return FMath::Max(Initial->Land.Shell().outer, EditedRadiusM);
     }
 
-    double FHomeTerrain::SurfaceHeight(FVector Direction) const
+    double FHomeTerrain::SurfaceHeight(FVector Direction, FEnvironment* OutEnvironment) const
     {
+        if (OutEnvironment) *OutEnvironment = {};
         const auto Unit = Sphere::radial_direction(ToPointM(Direction));
-        return Unit ? Initial->Height(*Unit) : 0.;
+        return Unit ? Initial->Surface(*Unit, OutEnvironment).HeightM : 0.;
+    }
+
+    TConstArrayView<FWaterReach> FHomeTerrain::WaterReaches() const
+    {
+        return Initial->Climate.WaterReaches();
     }
 
     void FHomeTerrain::SampleSurfaceGrid(TArray<FVector>& PointsM, TArray<FIntVector>& Faces) const
@@ -320,7 +310,7 @@ namespace GH::Planet
         PointsM.Reset(int32(Grid.directions().size()));
         Faces.Reset(int32(Grid.triangles().size()));
         for (const auto& Up : Grid.directions())
-            PointsM.Add(FromPointM(Up) * (Radius() + Initial->Height(Up)));
+            PointsM.Add(FromPointM(Up) * (Radius() + Initial->Surface(Up).HeightM));
         for (const auto& Face : Grid.triangles())
             Faces.Emplace(int32(Face[0]), int32(Face[1]), int32(Face[2]));
     }
@@ -357,15 +347,11 @@ namespace GH::Planet
         // 深层隧道和高空填土独立于天然球壳。外扩范围也覆盖洞壁法线。
         if (EditedChunks.Contains(Samples.Key)) return true;
         const FBox Block(FVector(Samples.Min), FVector(Samples.Max));
-        const auto& Layout = Initial->Layout;
-        if (Layout.Cave.Box.Intersect(Block)) return true;
-        for (const auto& Adit : Layout.Adit)
-            if (Adit.Box.Intersect(Block)) return true;
+        if (Initial->Layout.Caves.Intersects(Block)) return true;
 
-        const double Relief = Initial->Config.ReliefM;
-        const FVector Farthest = Block.GetCenter().GetAbs() + Block.GetExtent();
-        return Block.ComputeSquaredDistanceToPoint(FVector::ZeroVector) <= FMath::Square(Radius() + Relief) &&
-            Farthest.SizeSquared() >= FMath::Square(Radius() - Relief);
+        auto Min = ToPointM(Block.Min), Max = ToPointM(Block.Max);
+        Swap(Min[2], Max[2]); // UE 的 X 对应 -Z，闭区间端点也要反向。
+        return Initial->Land.Shell().intersects_box(Min, Max).value_or(true);
     }
 
     FHomeTerrain FHomeTerrain::GeometrySnapshot(ESurfaceSource Source) const
@@ -374,9 +360,18 @@ namespace GH::Planet
         if (Source != ESurfaceSource::Natural)
         {
             Field.Changes = Changes;
-            Field.EditedChunks = EditedChunks;
             Field.EditedRadiusM = EditedRadiusM;
-            if (Source == ESurfaceSource::Colored) Field.Placed = Placed;
+            if (Source == ESurfaceSource::Colored)
+            {
+                Field.Placed = Placed;
+                Field.EditedChunks = EditedChunks;
+            }
+            else
+            {
+                // 碰撞构网只查哪些块有改动，无需为后台任务复制整份分块格点索引。
+                Field.EditedChunks.Reserve(EditedChunks.Num());
+                for (const auto& Pair : EditedChunks) Field.EditedChunks.Add(Pair.Key);
+            }
         }
         return Field;
     }

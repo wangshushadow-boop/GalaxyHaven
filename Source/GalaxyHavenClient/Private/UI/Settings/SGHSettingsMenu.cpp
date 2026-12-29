@@ -43,8 +43,7 @@ void SGHSettingsMenu::ResetPageInput()
     // 换页可能先于滑块的松键回调，先保存当前值再替换控件。
     bSliding=false;
     Settings->Flush();
-    Listening=Replacing=INDEX_NONE;
-    Notice=FText::GetEmpty();
+    Listen(INDEX_NONE);
 }
 
 FReply SGHSettingsMenu::Open()
@@ -100,6 +99,7 @@ FReply SGHSettingsMenu::ShowPage(GH::Options::EPage Index)
     const auto Rows=SNew(SScrollBox);
     if (Page==EPage::Keys)
     {
+        KeyList=Rows;
         for (int32 I=0; I<Actions().Num(); ++I)
             Rows->AddSlot().Padding(0,2,6,2)[BindingRow(I)];
     }
@@ -240,9 +240,7 @@ TSharedRef<SWidget> SGHSettingsMenu::BindingRow(int32 Index)
                 .ButtonStyle(Button()).HAlign(HAlign_Center).IsFocusable(false)
                 .ButtonColorAndOpacity_Lambda([this,Slot]{return Listening==Slot ? Cyan : FLinearColor(.05f,.1f,.15f);})
                 .OnClicked_Lambda([this,Slot]{
-                    Listening=Slot;
-                    Replacing=INDEX_NONE;
-                    Notice=Tr(TEXT("请按下键盘或鼠标按键"),TEXT("Press a key or mouse button"));
+                    Listen(Slot);
                     return FReply::Handled().SetUserFocus(SharedThis(this));
                 })
                 [SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)
@@ -254,8 +252,8 @@ TSharedRef<SWidget> SGHSettingsMenu::BindingRow(int32 Index)
                         })]]]];
     }
     Box->AddSlot().AutoWidth().Padding(8,0,0,0)
-    [ActionButton("RestoreBinding",Tr(TEXT("恢复"),TEXT("Reset")),[this,Index]{
-        Settings->ResetAction(Index); Replacing=INDEX_NONE; Notice=FText::GetEmpty(); return FReply::Handled();})];
+    [ActionButton(FName(*FString::Printf(TEXT("RestoreBinding%d"),Index)),Tr(TEXT("恢复"),TEXT("Reset")),
+        [this,Index]{ return Restore(Index); })];
     return SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor(FLinearColor(.012f,.036f,.061f)).Padding(12,8)[Box];
 }
@@ -266,7 +264,7 @@ TSharedRef<SWidget> SGHSettingsMenu::Footer()
     using namespace GH::Options;
     return SNew(SHorizontalBox)
         + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
-        [SNew(STextBlock).ColorAndOpacity_Lambda([this]{return FSlateColor(Settings->Failed() || Replacing>=0 ? Gold : Muted);})
+        [SNew(STextBlock).ColorAndOpacity_Lambda([this]{return FSlateColor(Settings->Failed() || ReplaceBinding ? Gold : Muted);})
             .AutoWrapText(true).Text_Lambda([this]{
                 if (Settings->Failed()) return Tr(TEXT("无法写入个人配置，请检查文件权限"),TEXT("Cannot save. Check file permissions."));
                 if (!Notice.IsEmpty()) return Notice;
@@ -274,14 +272,14 @@ TSharedRef<SWidget> SGHSettingsMenu::Footer()
                 return Tr(TEXT("已自动保存   ·   仅影响当前玩家"),TEXT("Auto-saved for this player"));
             })]
         + SHorizontalBox::Slot().AutoWidth()
-        [SNew(SHorizontalBox).Visibility_Lambda([this]{return Replacing>=0 ? EVisibility::Visible : EVisibility::Collapsed;})
+        [SNew(SHorizontalBox).Visibility_Lambda([this]{return ReplaceBinding ? EVisibility::Visible : EVisibility::Collapsed;})
             + SHorizontalBox::Slot().AutoWidth().Padding(4,0)
             [ActionButton("ReplaceBinding",Tr(TEXT("替换"),TEXT("Replace")),[this]{
-                Settings->Bind(Replacing,Candidate,true);
-                Replacing=INDEX_NONE; Notice=FText::GetEmpty(); return FReply::Handled();},Cyan)]
+                if (ReplaceBinding) ReplaceBinding();
+                Listen(INDEX_NONE); return FReply::Handled();},Cyan)]
             + SHorizontalBox::Slot().AutoWidth().Padding(4,0)
             [ActionButton("CancelBinding",Tr(TEXT("取消"),TEXT("Cancel")),[this]{
-                Replacing=INDEX_NONE; Notice=FText::GetEmpty(); return FReply::Handled();})]]
+                Listen(INDEX_NONE); return FReply::Handled();})]]
         + SHorizontalBox::Slot().AutoWidth()
         [SNew(SBox).Visibility(Page==EPage::HUD ? EVisibility::Visible : EVisibility::Collapsed)
             [ActionButton("ResetWindowLayouts",Tr(TEXT("恢复窗口布局"),TEXT("Reset window layouts")),[this]{
@@ -293,16 +291,38 @@ TSharedRef<SWidget> SGHSettingsMenu::Footer()
         [ActionButton("Done",Tr(TEXT("完成"),TEXT("Done")),[this]{return Close();},Cyan)];
 }
 
+void SGHSettingsMenu::Listen(int32 Slot)
+{
+    Listening=Slot;
+    ReplaceBinding=nullptr;
+    Notice=Slot>=0 ? Tr(TEXT("请按下键盘或鼠标按键"),TEXT("Press a key or mouse button")) : FText::GetEmpty();
+    // 滚轮从指针下的控件向上冒泡，录入时让列表把事件交给菜单。
+    if (auto List=KeyList.Pin())
+        List->SetConsumeMouseWheel(Slot>=0 ? EConsumeMouseWheel::Never : EConsumeMouseWheel::WhenScrollingPossible);
+}
+
+FReply SGHSettingsMenu::Restore(int32 Index)
+{
+    Listen(INDEX_NONE);
+    if (!Settings->ResetAction(Index) && !Settings->Failed())
+    {
+        const auto& D=GH::Options::Actions()[Index];
+        Notice=FText::Format(Tr(TEXT("恢复「{0}」会解除其他操作占用的默认键，是否替换？"),
+            TEXT("Resetting {0} will unbind its default keys from other actions. Replace?")),Tr(D.Label,D.English));
+        ReplaceBinding=[this,Index]{ Settings->ResetAction(Index,true); };
+    }
+    return FReply::Handled();
+}
+
 FReply SGHSettingsMenu::Record(const FInputChord& Chord)
 {
     using namespace GH::Options;
     const int32 Slot=Listening;
-    Listening=INDEX_NONE;
+    Listen(INDEX_NONE);
     const int32 Other=Settings->Conflict(Chord);
     if (Other!=INDEX_NONE && Other!=Slot)
     {
-        Replacing=Slot;
-        Candidate=Chord;
+        ReplaceBinding=[this,Slot,Chord]{ Settings->Bind(Slot,Chord,true); };
         const auto& D=Actions()[Other/2];
         Notice=FText::Format(Tr(TEXT("{0} 已用于「{1}」，是否替换？"),TEXT("{0} belongs to {1}. Replace?")),
             Settings->ChordLabel(Chord),Tr(D.Label,D.English));
@@ -318,7 +338,7 @@ FReply SGHSettingsMenu::OnPreviewKeyDown(const FGeometry&, const FKeyEvent& Even
     if (Key==EKeys::Escape)
     {
         if (Event.IsRepeat()) return FReply::Handled();
-        if (Listening>=0 || Replacing>=0)
+        if (Listening>=0 || ReplaceBinding)
         {
             ResetPageInput();
             return GH::UI::FocusPanel(AsShared());

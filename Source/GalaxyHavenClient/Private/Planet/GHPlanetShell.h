@@ -21,6 +21,7 @@ namespace GH::Planet
         using FMesh = UE::Geometry::FDynamicMesh3;
         FMesh BuildPatch(int32 Index) const;
         TArray<FVector> Points;
+        TArray<FVector3f> Normals;
         TArray<FVector4f> Colors;
         TArray<FIntVector> Faces;
         TArray<int32> Missing;

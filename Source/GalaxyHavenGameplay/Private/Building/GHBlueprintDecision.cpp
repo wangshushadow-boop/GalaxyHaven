@@ -11,6 +11,7 @@
 #include "Building/GHStockSelection.h"
 #include "Building/GHAssemblyRefit.h"
 #include "Building/GHModuleGround.h"
+#include "Building/GHRigidPlacement.h"
 #include "Building/GHPartShape.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -61,7 +62,7 @@ void UGHBlueprintComponent::Accept(int32 Serial,const TArray<uint8>& Bytes)
         FBlueprintDesign Layout;
         if (Length<=0 || !DecodeBlueprint(MakeArrayView(Bytes).Left(Length),Layout))
             return Reject(EPlacement::Invalid);
-        if (Layout.Parts.Num()>Construction::MaxPieces) return Reject(EPlacement::Limit);
+        if (!Layout.FitsConstruction()) return Reject(EPlacement::Limit);
         Entry.Layout = MakeShared<Blueprint::FLayout>(MoveTemp(Layout));
     }
     FRefitSource Source;
@@ -96,8 +97,10 @@ namespace
         if (R.Drag == FGHDragRay{}) return EPlacement::Ready;
         if (!R.Drag.Valid() || R.Pattern==EGHBuildPattern::One || R.Pattern==EGHBuildPattern::Span) return EPlacement::Invalid;
         FBox Bounds(ForceInit);
+        int32 Boxes = 0;
         for (const auto& P : Fitted)
         {
+            Boxes += P.BoxCount();
             const auto Center = P.Pose().GetLocation();
             Centers += Center;
             Bounds += Module::SolidBounds(P).ShiftBy(Center);
@@ -105,13 +108,13 @@ namespace
         // 组合按重力坐标系的外接尺寸计步，选面和方材共用同一套投影。
         const auto Normal = Anchor.Floor.InverseTransformVectorNoScale(Hit.ImpactNormal).GetAbs();
         const int32 Axis = Normal.Z>Normal.X && Normal.Z>Normal.Y ? 2 : Normal.X>Normal.Y ? 0 : 1;
-        return Plane.Plan(R,Anchor.Floor,Bounds.GetSize(),Axis,Area,{Construction::MaxPieces,Fitted.Num()});
+        return Plane.Plan(R,Anchor.Floor,Bounds.GetSize(),Axis,Area,{Construction::MaxPieces,Boxes});
     }
 }
 
 EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bool bMirror,
     FConstructionPlan& Out,FGHBuildRequest& R,FGHDragRay Drag,FGHGrip Grip,
-    FQuat Twist,EGHBuildPattern Pattern,int32 Layers,int32 PreviousEnd,FGHStockPayment* Payment) const
+    FQuat Twist,EGHBuildPattern Pattern,int32 Layers,int32 PreviousEnd,FGHStockPayment* Payment,const FQuat* Heading) const
 {
     Out = {};
     R = {};
@@ -126,7 +129,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
 #if WITH_DEV_AUTOMATION_TESTS
     Baseline::FPreview BaselinePreview{{},EGHBuildAction::Blueprint,Pattern,Out,R,State->Structures().Pieces().Num()};
 #endif
-    if (!Grip.Valid() || (Grip.bManual && !Refit.Ids.IsEmpty()) ||
+    if (!Grip.Valid() || (Grip != FGHGrip{} && !Refit.Ids.IsEmpty()) ||
         Turns<0 || Turns>=24 || Twist.ContainsNaN() || !Twist.IsNormalized() ||
         Layers<1 || Layers>Construction::MaxSide || Pattern>EGHBuildPattern::Volume ||
         (Layers!=1 && Pattern!=EGHBuildPattern::Volume)) return EPlacement::Invalid;
@@ -174,8 +177,9 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     Current.bMirror = bMirror;
     TArray<FPiece> Fitted;
     FPiece Anchor;
-    FGripFrame Match;
-    auto PlacementResult = Blueprint::FitAssembly(Parts,Hit,Current,R,Anchor,Fitted,Match,State->Structures().Grid());
+    Module::FPlacementSeats Seats(R);
+    const auto* Grid = State->Structures().Grid();
+    auto PlacementResult = Blueprint::FitAssembly(Parts,Hit,Current,R,Anchor,Fitted,Seats,Grid,Heading);
     if (PlacementResult!=EPlacement::Ready)
     {
         if (!PC->HasAuthority() && R.TargetId && PlacementResult==EPlacement::NeedSupport)
@@ -187,6 +191,27 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
         return Ray==EPlacement::Ready ? PlacementResult : Ray;
     }
 
+    // 候选共用已旋转的成员，只改变整组平移。整组复用、碰撞与支撑均通过后才报价。
+    Current.Fitted = Fitted;
+    FConstructionPlan First;
+    const bool bDrag = Drag != FGHDragRay{};
+    const auto FirstResult = Seats.Select(R,First,[&](const Module::FPlacementSeat& Pick, FConstructionPlan& Trial)
+    {
+        if (bDrag || Ray != EPlacement::Ready) return Ray;
+        if (!Area.Contains(Pick.Match.Point)) return EPlacement::TooFar;
+        Anchor.Floor = Pick.Floor;
+        Current.Shift = Pick.Offset;
+        return PlanBlueprint(*GetWorld(),Parts,Current,Anchor,Trial,Grid);
+    });
+    if (!Seats.Items.IsValidIndex(R.Grip.Seat)) return EPlacement::Stale;
+    const auto& Chosen = Seats.Items[R.Grip.Seat];
+    const auto& Match = Chosen.Match;
+    Anchor.Floor = Chosen.Floor;
+    Current.Shift = FVector::ZeroVector;
+    for (auto& Part : Fitted)
+        if (!Module::SetCenter(Part,FVector(Part.LocalCm)+Part.SubCm+Chosen.Offset)) return EPlacement::Limit;
+    R.ExpectedFloor = Anchor.Floor.GetLocation();
+    R.LocalCm = Fitted[0].LocalCm;
     Out.SetGrip(Match,R);
     // 只把已对齐的设计投到现场绘制红框，不计入可施工清单和报价。
     const auto ShowRejected = [&](const FVector& Offset)
@@ -198,6 +223,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     Construction::FDragPlane Plane;
     FBox Centers(ForceInit);
     PlacementResult = Ray==EPlacement::Ready ? PlanOffsets(Fitted,Anchor,Hit,R,Plane,Area,Centers) : Ray;
+    Out.Drag = Plane.Drag;
     if (PlacementResult!=EPlacement::Ready)
     {
         ShowRejected(FVector::ZeroVector);
@@ -208,7 +234,6 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     GH::Stock::FCounts Reserved;
     // 现场只读，后续组合还可复用和承接已通过报价的成员。
     FPendingParts Accepted{Out.Added,{}};
-    Current.Fitted = Fitted;
     FPiece Seat = Anchor;
     EPlacement Failure = EPlacement::NoChange;
     for (int32 I=0; I<Plane.Num(); ++I)
@@ -234,12 +259,19 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
             }
         }
         else Seat.Floor.SetLocation(Anchor.Floor.TransformPosition(Offset));
-        PlacementResult=PlanBlueprint(*GetWorld(),Parts,Current,Seat,Unit,State->Structures().Grid(),
-            Out.Added.IsEmpty() ? nullptr : &Accepted);
+        if (bDrag)
+            PlacementResult = PlanBlueprint(*GetWorld(),Parts,Current,Seat,Unit,Grid,
+                Out.Added.IsEmpty() ? nullptr : &Accepted);
+        else
+        {
+            Unit = MoveTemp(First);
+            PlacementResult = FirstResult;
+        }
         if (PlacementResult==EPlacement::Overload || PlacementResult==EPlacement::Pending)
         {
             // 超载或现场未就绪时拒绝本次拖放，不能只提交前面已报价的组合。
             Out = {};
+            Out.Drag = Plane.Drag;
             Out.SetGrip(Match,R);
             Out.Problem = Unit.Problem;
             Out.RecordSkip(PlacementResult,Plane.Num());

@@ -8,9 +8,15 @@
 
 using namespace GH::Building;
 
+bool FPlacementSequence::InCoverage(const AGHPlanetCharacter& Pawn, const FGHBuildRequest& Request)
+{
+    const auto* State = Pawn.GetWorld()->GetGameState<AGHGalaxyGameState>();
+    return State && Request.CoverageGeneration && Request.CoverageGeneration == State->Home().LocalCoverage();
+}
+
 int32 FPlacementSequence::Submit(AGHPlanetCharacter& Pawn, const FGHBuildRequest& Request)
 {
-    if (Pending()) return 0;
+    if (Pending() || !InCoverage(Pawn, Request)) return 0;
     const int32 Operation = Pawn.Construction().SubmitBuild(Request);
     if (Operation)
         Await(Operation, FPlatformTime::Seconds() + GH::Debug::Read(Pawn.GetWorld(), EGHParam::BuildReply), &Pawn);

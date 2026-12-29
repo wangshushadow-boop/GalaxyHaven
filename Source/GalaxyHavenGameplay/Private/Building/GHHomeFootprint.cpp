@@ -11,7 +11,14 @@ namespace GH::Building
     {
         if (SiteM.ContainsNaN() || SiteM.IsNearlyZero()) return false;
         const FVector Center = Planet::HomeCenter + SiteM * 100.;
-        const FQuat Frame = Module::GravityFrame(Center);
+        // 地图验收沿用固定采样方向，不随玩家建造的朝向基准改变。
+        const auto SiteFrame = [](FVector Point)
+        {
+            const auto Radial = (Point-Planet::HomeCenter).GetSafeNormal();
+            return FRotationMatrix::MakeFromZX(Radial,
+                FMath::Abs(Radial.Z) < .99 ? FVector::UpVector : FVector::ForwardVector).ToQuat();
+        };
+        const FQuat Frame = SiteFrame(Center);
         const FVector Up = Frame.GetAxisZ();
         const FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeFootprint), true);
         TArray<FPiece> Beams;
@@ -34,7 +41,7 @@ namespace GH::Building
             Beam.Spec.Shape = EGHShape::Rod2;
             Beam.Spec.Material = Block::Wood;
             constexpr int32 AlongX = 8;
-            if (Module::Ground(Hit, AlongX, Beam) != EPlacement::Ready) return false;
+            if (Module::Ground(Hit, AlongX, Beam, SiteFrame(Hit.ImpactPoint)) != EPlacement::Ready) return false;
             Module::AlignGround(Beams, Beam, &Hit);
             if (Validation::CheckSpace(World, Beams, Beam, {}) != EPlacement::Ready || !Beam.Anchored()) return false;
             Beams.Add(MoveTemp(Beam));

@@ -10,6 +10,7 @@
 class AGHPlanetCharacter;
 class AGHBeast;
 class UGHInventoryComponent;
+struct FGHAmmunition;
 namespace GH::Pack { struct FRangedProfile; }
 namespace gametools::combat { struct Magazine; }
 namespace GH::FirearmTest { struct FRun; }
@@ -154,8 +155,6 @@ private:
     FVector ShotOrigin(const GH::Pack::FRangedProfile* Profile) const;
     bool AllowsShot(FVector Direction, const GH::Pack::FRangedProfile* Profile) const;
 
-    // 弹匣归角色，按枪型保存，收起或交换枪械都不清空已用弹数。
-    UPROPERTY(Replicated) uint8 Spent[3] = {};
     UPROPERTY(ReplicatedUsing=OnRep_Firearm)
     FGHFirearmPose Firearm;
     UFUNCTION()
@@ -166,7 +165,7 @@ private:
     uint32 GunRequest = 0;
     int32 GunShots = 0;
     float GunDuration() const { return Firearm.Duration; }
-    gametools::combat::Magazine ReadMagazine(const GH::Pack::FRangedProfile* Gun, const UGHInventoryComponent* Bag) const;
+    gametools::combat::Magazine ReadMagazine(const GH::Pack::FRangedProfile* Gun, const FGHAmmunition& Ammo) const;
     UGHInventoryComponent* ValidateFirearm(uint8 Entry, int32 Life) const;
     FVector StartFirearm(const GH::Pack::FRangedProfile& Gun, FVector Direction, bool bReload);
     void QueueAutoReload(const gametools::combat::Magazine& Magazine);

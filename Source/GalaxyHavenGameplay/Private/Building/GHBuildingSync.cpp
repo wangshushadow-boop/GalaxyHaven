@@ -1,8 +1,12 @@
 #include "Building/GHBuildingSync.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Galaxy/GHInventoryGameMode.h"
 #include "Building/GHBuildingWire.h"
 #include "Engine/World.h"
-#include "Planet/GHTerrainSync.h"
+#include "Planet/GHChunkStreaming.h"
+#include "Planet/GHHomeScene.h"
+#include "Planet/GHPlanetCharacter.h"
+#include "Algo/BinarySearch.h"
 
 GH::Building::EAck GH::Building::FDelivery::Confirm(int32 AppliedRevision, bool bMore, bool bRejected)
 {
@@ -24,152 +28,246 @@ UGHBuildingSync::UGHBuildingSync()
     SetIsReplicatedByDefault(true);
     PrimaryComponentTick.bCanEverTick = true;
     PrimaryComponentTick.bStartWithTickEnabled = false;
+    PrimaryComponentTick.TickInterval = .1f;
 }
 
-void UGHBuildingSync::BeginSync(UGHTerrainSync& Terrain)
+void UGHBuildingSync::BeginSync()
 {
     auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (bStopped || BoundStructures.IsValid() || !State || !State->HasAuthority()) return;
-    BoundStructures = &State->Structures();
-    TerrainSync = &Terrain;
-    BoundStructures->OnRevisionPublished.AddUObject(this, &ThisClass::SendNext);
-    Terrain.BeginSync(FSimpleDelegate::CreateUObject(this, &ThisClass::SendNext));
+    if (bStopped || !State || !State->HasAuthority() || BoundScene.IsValid()) return;
+    BoundScene = State->Home().Scene();
+    SetComponentTickEnabled(true);
+    SendNext();
 }
 
 void UGHBuildingSync::StopSync()
 {
     bStopped = true;
     SetComponentTickEnabled(false);
-    if (auto* Structures = BoundStructures.Get()) Structures->OnRevisionPublished.RemoveAll(this);
-    BoundStructures.Reset();
-    TerrainSync.Reset();
+    BoundScene.Reset();
+    Active = {};
+    Target = {};
+    Known.Empty();
+    Targets.Empty();
     Outgoing.Reset();
+    Ground = {};
+    TerrainInbox = {};
     Inbox = {};
 }
 
-bool UGHBuildingSync::Confirmed(int32 Building, int32 Terrain) const
+bool UGHBuildingSync::Covers(const FBox& Bounds, double MarginCm) const
 {
-    return Building >= 0 && Terrain >= 0 && !bStopped && AcceptedBuilding == Building && AcceptedTerrain == Terrain;
+    const auto Box = GH::Planet::FChunkBox::FromWorld(Bounds, MarginCm);
+    if (!Box) return false;
+    bool bAll = true;
+    Box->Visit([&](FIntVector Key) { bAll &= Covers(Key); });
+    return bAll;
 }
 
-void UGHBuildingSync::SendNext()
+bool UGHBuildingSync::WantsDebris(int32 Id) const
 {
-    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    auto* Terrain = TerrainSync.Get();
-    if (bStopped || !State || !Terrain || BoundStructures.Get() != &State->Structures() ||
-        !Terrain->CanSend(State->Home())) return;
-
-    if (Outgoing)
-    {
-        if (PacketIndex) return; // 已发出首页，只能由对应回执推进。
-        if (Terrain->Confirmed(RequiredTerrain)) return SendPage();
-        // 地形被拒收，未发出的建筑批次也退回上一条已确认基线。
-        Delivery.Revision = Delivery.Base;
-        Outgoing.Reset();
-    }
-
-    // 记录完整回执对应的版本对。下一批已出发也不应让上一批的落点确认立即失效。
-    if (Delivery.Revision >= 0 && Terrain->Confirmed(RequiredTerrain))
-    {
-        AcceptedBuilding = Delivery.Revision;
-        AcceptedTerrain = RequiredTerrain;
-    }
-    RequiredTerrain = State->Home().Revision();
-    const bool bNewTerrain = !Terrain->Confirmed(RequiredTerrain);
-    if (Delivery.Revision != State->Structures().Revision())
-    {
-        Outgoing = State->Structures().NextBatch(Delivery.Base, Delivery.Revision, bNewTerrain);
-        PacketIndex = 0;
-    }
-    // 先冻结建筑，再开始地形分页。后续施工不抢占这批建筑，也不改写已发送的页面。
-    if (bNewTerrain) Terrain->SendNext(Delivery.Revision);
-    else if (Outgoing) SendPage();
+    return Active.Groups.Contains(Id) || (Outgoing && Target.Groups.Contains(Id));
 }
 
-void UGHBuildingSync::SendPage()
+bool UGHBuildingSync::WantsRock(uint32 Hash) const
 {
-    const auto& Packet = Outgoing->Packets[PacketIndex++];
-    ++Sequence;
-    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building page player=%s seq=%u base=%d rev=%d offset=%d count=%d total=%d bytes=%d"),
-        *GetOwner()->GetName(), Sequence, Delivery.Base, Delivery.Revision, Packet.Offset, Packet.Count,
-        Outgoing->Total, Packet.Bytes.Num());
-    ClientPage(Sequence, RequiredTerrain, Delivery.Base, Delivery.Revision, Packet.Bytes);
+    return Algo::BinarySearch(Active.Rocks, Hash) != INDEX_NONE ||
+        (Outgoing && Algo::BinarySearch(Target.Rocks, Hash) != INDEX_NONE);
 }
 
-void UGHBuildingSync::ClientPage_Implementation(uint32 InSequence, int32 TerrainRevision, int32 Base, int32 Revision,
-    const TArray<uint8>& Packet)
+bool UGHBuildingSync::CanEdit(int32 Terrain, int32 Building, uint32 CoverageGeneration) const
 {
-    using namespace GH::Building;
-    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (bStopped || !State || InSequence <= Sequence) return;
-    auto* Terrain = GetOwner()->FindComponentByClass<UGHTerrainSync>();
-    if ((InSequence != Sequence + 1 && Base != INDEX_NONE) || !Terrain ||
-        !Terrain->ReadyFor(State->Home(), TerrainRevision, Revision))
-    {
-        Sequence = InSequence;
-        Inbox = {};
-        ServerAck(Sequence, State->Structures().Revision(), true);
-        return;
-    }
-    Sequence = InSequence;
-    const auto Receipt = State->Structures().ReceivePage(Inbox, Base, Revision, Packet);
-    // 同一帧内提交完整现场。建筑校验拒绝时旧地形从未撤下，下一批快照覆盖暂存。
-    if ((Receipt.Status == EReceive::Applied || Receipt.Status == EReceive::Ignored) &&
-        State->Structures().Revision() == Revision && !Terrain->InstallReceived(State->Home()))
-    {
-        ServerAck(Sequence, Receipt.AppliedRevision, true);
-        return;
-    }
-    ServerAck(Sequence, Receipt.AppliedRevision, Receipt.Status == EReceive::Rejected);
-    // 确认接收不等待残件 Actor。若传输期间残件被清理，后续移除版本仍能到达。
-    if (Receipt.Status == EReceive::Applied || (Receipt.Status == EReceive::Ignored && Base == INDEX_NONE)) CheckScene();
-    else if (Receipt.Status != EReceive::Ignored) SetComponentTickEnabled(false);
+    return Ready() && CoverageGeneration == Active.Generation && Terrain >= 0 && Terrain <= AcceptedTerrain &&
+        Building >= 0 && Building <= AcceptedBuilding;
 }
 
-void UGHBuildingSync::ServerAck_Implementation(uint32 InSequence, int32 AppliedRevision, bool bRejected)
+bool UGHBuildingSync::AimAt(FVector Eye, FVector Direction, FVector Hit)
 {
-    using namespace GH::Building;
-    if (bStopped || !Outgoing || !PacketIndex || InSequence != Sequence) return;
-    const auto Result = Delivery.Confirm(AppliedRevision, PacketIndex < Outgoing->Packets.Num(), bRejected);
-    if (Result == EAck::More)
+    const auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn();
+    if (bStopped || !Pawn) return false;
+    const bool bCovered = Covers(FBox(Hit, Hit), 1.);
+    const double Now = GetWorld()->GetTimeSeconds();
+    if (Now >= NextAim && (!bCovered || FVector::DistSquared(Pawn->GetActorLocation(), Hit) >
+        FMath::Square(GH::Planet::HomeRadii.ActiveM * 100.)))
     {
-        SendPage();
-        return;
+        NextAim = Now + (bCovered ? .5 : .15);
+        ServerAim(Eye, Direction);
     }
-    Outgoing.Reset();
-    if (Result == EAck::Snapshot)
-    {
-        if (auto* Terrain = TerrainSync.Get()) Terrain->RequestSnapshot();
-    }
-    if (Result == EAck::Failed)
-    {
-        if (auto* Terrain = TerrainSync.Get()) Terrain->StopSync();
-        StopSync();
-        UE_LOG(LogTemp, Error, TEXT("GalaxyHaven building snapshot rejected rev=%d"), Delivery.Revision);
-        ClientSyncFailed(Delivery.Revision);
-        return;
-    }
-    SendNext();
+    return bCovered && Ready();
 }
 
-void UGHBuildingSync::ClientSyncFailed_Implementation(int32 InRevision)
+void UGHBuildingSync::ServerAim_Implementation(FVector Eye, FVector_NetQuantizeNormal Direction)
 {
-    if (bStopped) return;
-    StopSync();
-    if (auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>())
-        State->Home().Fail(NSLOCTEXT("GHBuilding", "SyncFailed", "建筑快照连续校验失败，请重新连接服务器。"));
-    UE_LOG(LogTemp, Warning, TEXT("GalaxyHaven building sync failed rev=%d"), InRevision);
+    auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
+    const double Now = GetWorld()->GetTimeSeconds();
+    if (!Pawn || bStopped || !Installed || Now < NextAim) return;
+    NextAim = Now + .1;
+    FHitResult Hit;
+    if (Pawn->TraceSite(Eye, Direction, Hit, AGHPlanetCharacter::ESiteTrace::Construction) ==
+        GH::Planet::EBrushResult::Ready)
+        RequireTarget(FBox::BuildAABB(Hit.ImpactPoint, FVector(GH::Planet::FHomeTerrain::ChunkSize * 100.)));
 }
 
-void UGHBuildingSync::CheckScene()
+bool UGHBuildingSync::RequireTarget(const FBox& Bounds)
 {
-    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
-    // 建筑数据传完后，残件可能还在独立的 Actor 通道上。
-    SetComponentTickEnabled(State && State->Home().Error().IsEmpty() && !State->Structures().CheckSceneReady());
+    const auto Box = GH::Planet::FChunkBox::FromWorld(Bounds);
+    if (bStopped || !Box) return false;
+    // 拖建两端各自短时保留。只延长本次实际命中的块，移开准星后自动释放。
+    bool bCovered = true;
+    const double Until = GetWorld()->GetTimeSeconds() + 2.;
+    Box->Visit([&](FIntVector Key)
+    {
+        bCovered &= Covers(Key);
+        Targets.Add(Key, Until);
+    });
+    return bCovered && Ready();
 }
 
 void UGHBuildingSync::TickComponent(float DeltaTime, ELevelTick Type, FActorComponentTickFunction* Tick)
 {
     Super::TickComponent(DeltaTime, Type, Tick);
-    CheckScene();
+    if (GetOwner()->HasAuthority()) SendNext();
+    else CheckScene();
+}
+
+void UGHBuildingSync::SendNext()
+{
+    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    auto* Scene = BoundScene.Get();
+    if (bStopped || Outgoing || !Scene || !State || State->Home().Scene() != Scene) return;
+
+    // 只在游戏线程完整提交后取两份修订。分页期间不清理新施工的变化。
+    const double Start = FPlatformTime::Seconds();
+    const double Now = GetWorld()->GetTimeSeconds();
+    for (auto It = Targets.CreateIterator(); It; ++It)
+        if (It.Value() <= Now) It.RemoveCurrent();
+    const auto& Player = *CastChecked<APlayerController>(GetOwner());
+    if (!Scene->NetworkRange(Player, Active.Keys, Targets, Target.Keys, Target.Groups, Target.Rocks)) return;
+    const bool bChanged = Target.Keys.Num() != Active.Keys.Num() || !Active.Keys.Includes(Target.Keys);
+    if (!bChanged && Delivery.Revision == State->Structures().Revision() &&
+        AcceptedTerrain == State->Home().Revision() && Active.SameActors(Target)) return;
+
+    Target.Generation = Active.Generation + uint32(bChanged);
+    Outgoing = State->Structures().NextBatch(Delivery.Base, Delivery.Revision, Target.Keys, Target.Groups, Known);
+    Ground.Base = Delivery.Base == INDEX_NONE ? INDEX_NONE : AcceptedTerrain;
+    Ground.Building = Delivery.Revision;
+    Ground.Collect(State->Home(), Active, Target);
+    PacketIndex = Offset = 0;
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven region player=%s coverage=%u blocks=%d add=%d drop=%d terrain=%d samples=%d trees=%d build=%d records=%d linked=%d select_ms=%.3f"),
+        *Player.GetName(), Target.Generation, Target.Keys.Num(), Ground.Added.Num(), Ground.Released.Num(),
+        Ground.Revision, Ground.Samples.Num(), Ground.RemovedTrees.Num(), Ground.Building, Outgoing->Total,
+        Outgoing->ExtraParts, (FPlatformTime::Seconds() - Start) * 1000.);
+    SendPage();
+}
+
+void UGHBuildingSync::SendPage()
+{
+    const bool bFirst = !Offset && !PacketIndex;
+    const auto Page = Ground.Slice(Offset);
+    Offset += Page.Num();
+    const auto& Packet = Outgoing->Packets[PacketIndex];
+    // 末页地形可与首段建筑合发，长构件单独占页，避免合包超过引擎的可靠消息上限。
+    const bool bBuild = Offset == Ground.Total && (!Page.Num() || Packet.Bytes.Num() <= 32 * 1024);
+    ++Sequence;
+    if (bBuild)
+    {
+        ++PacketIndex;
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building page player=%s seq=%u base=%d rev=%d offset=%d count=%d total=%d bytes=%d"),
+            *GetOwner()->GetName(), Sequence, Delivery.Base, Delivery.Revision, Packet.Offset, Packet.Count,
+            Outgoing->Total, Packet.Bytes.Num());
+        ClientPage(Sequence, bFirst, PacketIndex == Outgoing->Packets.Num(), Page, Delivery.Base, Packet.Bytes);
+    }
+    else ClientPage(Sequence, bFirst, false, Page, Delivery.Base, {});
+}
+
+void UGHBuildingSync::ClientPage_Implementation(uint32 InSequence, bool bFirst, bool bLast, const FGHTerrainPage& Page,
+    int32 BuildingBase, const TArray<uint8>& Packet)
+{
+    using namespace GH::Building;
+    if (bStopped || !InSequence || InSequence < Sequence) return;
+    if (Sequence == InSequence) return ServerAck(Sequence, Acknowledged, bRejectedPage);
+
+    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    const bool bSnapshot = bFirst && Page.Base == INDEX_NONE && BuildingBase == INDEX_NONE;
+    bool bOK = State && (InSequence == Sequence + 1 || bSnapshot) &&
+        ((Page.Base == INDEX_NONE) == (BuildingBase == INDEX_NONE));
+    Sequence = InSequence;
+    if (bFirst)
+    {
+        bOK &= bSnapshot || (TerrainInbox.Revision == INDEX_NONE && !bRejectedPage);
+        TerrainInbox = {};
+        Inbox = {};
+        if (State && bSnapshot && BoundScene.IsExplicitlyNull()) BoundScene = State->Home().Scene();
+    }
+    else bOK &= TerrainInbox.Revision != INDEX_NONE;
+    bOK = bOK && BoundScene.IsValid() && BoundScene.Get() == State->Home().Scene() &&
+        TerrainInbox.Append(Page, State->Home().Revision()) &&
+        (Packet.IsEmpty() ? Page.Num() > 0 : TerrainInbox.Received == TerrainInbox.Total);
+    if (bOK && bLast)
+        bOK = !Packet.IsEmpty() && TerrainInbox.Prepare(State->Home(), Active);
+
+    Acknowledged = INDEX_NONE;
+    if (bOK && !Packet.IsEmpty())
+    {
+        const auto Receipt = State->Structures().ReceivePage(Inbox, BuildingBase, Page.Building, Packet, [&]
+        {
+            Active = MoveTemp(TerrainInbox.Target);
+            Installed = Sequence;
+            bReady = false;
+            State->Home().ApplyTerrain(*TerrainInbox.Prepared);
+        }, bLast);
+        bOK = bLast ? Receipt.Status == EReceive::Applied && Installed == Sequence :
+            Receipt.Status == EReceive::Waiting;
+        if (bOK && bLast && TerrainInbox.bActors) BoundScene->SyncContacts();
+        Acknowledged = Receipt.AppliedRevision;
+    }
+    if (bLast || !bOK)
+    {
+        TerrainInbox = {};
+        Inbox = {};
+    }
+    bRejectedPage = !bOK;
+    ServerAck(Sequence, Acknowledged, bRejectedPage);
+    // 分页不等 Actor。即使刚体在飞行期间被拆除，后续移除批次也能正常到达。
+    if (bOK && bLast) CheckScene();
+}
+
+void UGHBuildingSync::ServerAck_Implementation(uint32 InSequence, int32 AppliedRevision, bool bRejected)
+{
+    using namespace GH::Building;
+    if (bStopped || !Outgoing || InSequence != Sequence) return;
+    const auto Result = Delivery.Confirm(AppliedRevision, PacketIndex < Outgoing->Packets.Num(), bRejected);
+    if (Result == EAck::More) return SendPage();
+    if (Result == EAck::Complete)
+    {
+        Known = Outgoing->Ids;
+        Active = MoveTemp(Target);
+        AcceptedTerrain = Ground.Revision;
+        AcceptedBuilding = Delivery.Revision;
+        Installed = Sequence;
+        bReady = false;
+    }
+    Outgoing.Reset();
+    Ground = {};
+    if (Result == EAck::Failed)
+    {
+        UE_LOG(LogTemp, Error, TEXT("GalaxyHaven building snapshot rejected rev=%d"), Delivery.Revision);
+        CastChecked<AGHInventoryPlayerController>(GetOwner())->RejectLanding(
+            NSLOCTEXT("GHBuilding", "SyncFailed", "区域快照连续校验失败，请重新连接服务器。"));
+    }
+    else if (Result == EAck::Snapshot) SendNext();
+}
+
+void UGHBuildingSync::CheckScene()
+{
+    auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
+    if (bStopped || !State || !BoundScene.IsValid() || !State->Home().Error().IsEmpty()) return;
+    bReady = State->Structures().CheckSceneReady(Active.Groups) && Active.RocksReady(*GetWorld());
+    SetComponentTickEnabled(!bReady);
+    if (bReady) ServerReady(Installed);
+}
+
+void UGHBuildingSync::ServerReady_Implementation(uint32 Batch)
+{
+    if (!bStopped && Batch && Batch == Installed) bReady = true;
 }

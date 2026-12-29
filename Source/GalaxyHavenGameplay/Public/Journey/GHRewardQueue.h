@@ -14,11 +14,11 @@ struct GALAXYHAVENGAMEPLAY_API FGHRewardQueue
     void Grant(EGHMonsterSite Site, int32 Serial, const TOptional<FDrop>& Drop, FGHLootSummary& Summary);
     bool CanCollect(const FGHLootSummary& Summary) const;
     void Collect(FGHLootSummary& Summary);
+    void Refresh(FGHLootSummary& Summary) const;
 
 private:
     friend class FGHQuestRewardsTest;
     int32 LastCampDefeat = 0;
     int32 LastFieldDefeat = 0;
     TArray<FDrop> Drops;
-    void Refresh(FGHLootSummary& Summary) const;
 };

@@ -13,7 +13,7 @@ namespace GH::Building::Module::Solid
     struct FCell
     {
         FObb Box;
-        // 对应局部 -X、+X、-Y、+Y、-Z、+Z。钻孔新面编号为零，不产生装配格点。
+        // 对应局部 -X、+X、-Y、+Y、-Z、+Z。零表示位于原材内部，贴合时按切面处理。
         std::array<int32,6> Sides{};
     };
 
@@ -21,15 +21,15 @@ namespace GH::Building::Module::Solid
     inline constexpr double Epsilon = 1.e-8;
     inline constexpr double MinAxisSquared = 1.e-16;
     void Clip(FOutline& Loop, const FVector& Normal, double Max, FOutline* Outside = nullptr);
-    bool Intersects(const FPiece& A, const FPiece& B);
+    bool Intersects(const FPiece& A, const FPiece& B, double MinDepth = ContactToleranceCm);
     FVector FaceNormal(int32 Side);
     int32 FaceOf(FVector LocalNormal);
     std::optional<gametools::building::AnchorRow> Anchors(const FGHPartSpec& Spec, int32 Side);
-    std::optional<gametools::building::AnchorRow> HostAnchors(const FPiece& Host, int32 Side);
+    std::optional<gametools::building::AnchorRow> HostAnchors(const FPiece& Host, int32 Side, FVector Hit);
     std::optional<gametools::building::LocalPoint> NearestSeat(const FPiece& Host,
         const gametools::building::AnchorRow& Row, double Z);
     int32 PrimarySide(FVector Normal);
-    bool RestrictDrill(FPartGeometry& Part);
+    bool RestrictDrill(FGHDrillShape& Shape, const FBox& Stock);
 }
 
 // 直接在方材的局部坐标中读写顶点，保留原单位、绕序和内联存储。

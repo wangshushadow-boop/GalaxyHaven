@@ -25,6 +25,7 @@ namespace GH::Building
         TConstArrayView<FPiece> Updated{};
         TConstArrayView<FPiece> Kept{};
         TConstArrayView<int32> Retired{};
+        int32 FragmentSourceId = 0; // 截短分片时，Added 继承此件的接头和附着点。
     };
 }
 
@@ -32,6 +33,9 @@ namespace GH::Building
 struct FGHPlacedPart : GH::Building::FPieceState
 {
     int32 Revision = 0;
+
+    // 仅在传输中使用。离开订阅区只传编号，不能伪装成拆除记录。
+    bool IsRelease() const { return Id > 0 && Kind == GH::Building::EPart::None && Revision == 0; }
 };
 
 // 世界级构件、空间索引和共享历史。每条连接的游标、分包和确认由控制器的同步组件维护。
@@ -50,15 +54,16 @@ public:
     void AwaitSnapshot() { BuildRevision = INDEX_NONE; }
     double BlastRadius() const;
     void CloseScene(const AGHHomeScene& Scene);
-    bool CutDebris(AGHBuildingDebris& Group, int32 TargetPiece, FVector Point, double Radius);
+    GH::Building::EPlacement CutDebris(AGHBuildingDebris& Group, int32 TargetPiece, const GH::Building::FOpening& Cut);
     GH::Building::EPlacement BreakJoint(int32 UpperId, int32 LowerId, int32 JointIndex);
     GH::Building::EPlacement Dismantle(const GH::Building::FPiece& Target, TFunctionRef<bool()> CommitCost = [] { return true; });
     GH::Building::EPlacement CommitConstruction(GH::Building::FConstructionEdit Edit, TFunctionRef<bool()> Charge);
     GH::Building::EPlacement Blast(FVector Center);
-    GH::Building::EPlacement HitModules(int32 Index, FVector Point, int32 Power, double Radius, const FVector* BlastCenter);
+    GH::Building::EPlacement HitModules(int32 Index, FVector Point, int32 Power, double Radius);
     void Ignite(const FHitResult& Hit, const FGHArrowSource& Shooter, const FGHArrowEffect& Effect);
     void AdvanceBurns(const FGHArrowSource* Ending = nullptr);
-    GH::Building::EPlacement Drill(const UGHBuildingBox& Box, int32 TargetId, FVector Point, double Radius);
+    GH::Building::EPlacement CheckOpening(const GH::Building::FOpening& Cut, int32 GroupId) const;
+    GH::Building::EPlacement Drill(const UGHBuildingBox* Box, int32 TargetId, const GH::Building::FOpening& Cut);
     bool SplitDebris(AGHBuildingDebris& Source, double Speed, FVector LocalPoint);
     int32 ApplyImpacts(TArray<GH::Building::FImpact>& Batch);
 
@@ -68,13 +73,15 @@ public:
     void RefreshFootings(FVector Center, const TArray<FIntVector>& Dirty, const TSet<FIntVector>& Points);
     TConstArrayView<int32> DebrisMembers(int32 GroupId) const;
 
-    DECLARE_EVENT_TwoParams(UGHBuildingState, FPartsChanged, const TArray<GH::Building::FPiece>&, TConstArrayView<int32>);
+    using FFragmentSources = TMap<int32,int32>;
+    DECLARE_EVENT_ThreeParams(UGHBuildingState, FPartsChanged, const TArray<GH::Building::FPiece>&,
+        TConstArrayView<int32>, const FFragmentSources*);
     FPartsChanged OnPartsChanged;
-    DECLARE_EVENT(UGHBuildingState, FRevisionPublished);
-    FRevisionPublished OnRevisionPublished;
-    TSharedPtr<const GH::Building::FBuildingBatch> NextBatch(int32& Base, int32& Revision, bool bPairWithTerrain);
-    GH::Building::FPageResult ReceivePage(GH::Building::FInbox& Inbox, int32 Base, int32 Revision, const TArray<uint8>& Packet);
-    bool CheckSceneReady();
+    TSharedPtr<const GH::Building::FBuildingBatch> NextBatch(int32& Base, int32& Revision,
+        const TSet<FIntVector>& Keys, const TSet<int32>& Groups, const TSet<int32>& Known);
+    GH::Building::FPageResult ReceivePage(GH::Building::FInbox& Inbox, int32 Base, int32 Revision,
+        const TArray<uint8>& Packet, TFunctionRef<void()> InstallTerrain, bool bLast);
+    bool CheckSceneReady(const TSet<int32>& Groups);
 #if WITH_DEV_AUTOMATION_TESTS
     void SkipNextBuildDeltaForTest(bool bAfterAck = false)
     {
@@ -124,6 +131,9 @@ private:
     bool SyncBuildings(AGHHomeScene& Scene, TConstArrayView<int32> Changed);
     // 地形和建筑共用游戏线程提交标记，防止暂存实体或结算回调重入另一种施工。
     bool bCommitting = false;
+    GH::Building::EPlacement PlanOpening(const GH::Building::FOpening& Cut, TConstArrayView<int32> Members,
+        GH::Building::FStructureEdit* Edit) const;
+    GH::Building::EPlacement CommitFracture(GH::Building::FStructureEdit Edit, const FVector* Center = nullptr, double Radius = 0.);
     GH::Building::EPlacement ResolveSupports(GH::Building::FStructureEdit Edit,
         TConstArrayView<GH::Building::FImpact> Impacts = {}, const FVector* BlastCenter = nullptr,
         TFunctionRef<bool()> CommitCost = [] { return true; }, TSet<FIntVector>* DeferredChunks = nullptr);
@@ -131,16 +141,21 @@ private:
 
     int32 BuildRevision = 0;
     void RecordDelta(TConstArrayView<int32> Indices);
-    // 服务端和客户端分别维护已提交的记录。网络只通过所属控制器发送快照或连续增量。
+    // 专服保留整个世界。客户端只保存订阅范围及它引用的完整结构。
     TArray<FGHPlacedPart> Buildings;
     static constexpr int32 HistorySize = 32;
-    // 每版只编码一次。慢连接持有不可变的在途批次，不会阻挡历史窗口前进。
-    TSharedPtr<const GH::Building::FBuildingBatch> BuildHistory[HistorySize];
-    TWeakPtr<const GH::Building::FBuildingBatch> BuildSnapshot;
-    TMap<uint32,int32> AssemblySamples;
+    struct FChunkParts
+    {
+        int32 Revision = 0;
+        TSet<int32> Ids;
+    };
+    // 每次提交只索引新旧占位，保留被覆盖的旧值供连接按已确认版本差量编码。
+    TMap<FIntVector,FChunkParts> BuildChunks;
+    TMap<int32,FGHPlacedPart> BuildHistory[HistorySize];
     TSharedPtr<GH::Building::FBuildingGrid> BuildingGrid;
     void UpdateBuildingGrid(TConstArrayView<int32> Changed);
-    GH::Building::EApply ReceiveBuildings(int32 Base, int32 Revision, TConstArrayView<FGHPlacedPart> Records);
+    GH::Building::EApply ReceiveBuildings(int32 Base, int32 Revision, TConstArrayView<FGHPlacedPart> Records,
+        TOptional<uint32> CoverageCRC, TFunctionRef<void()> InstallTerrain);
     bool bWaitingForBuildings = false;
 #if WITH_DEV_AUTOMATION_TESTS
     bool bSkipNextDelta = false;

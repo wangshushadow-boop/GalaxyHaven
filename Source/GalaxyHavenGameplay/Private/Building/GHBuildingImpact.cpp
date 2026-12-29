@@ -48,23 +48,31 @@ namespace GH::Building
     bool PlanDebrisSplit(TArray<FPiece>& Group, int32 TargetId, double Speed, double Threshold,
         TArray<TArray<int32>>& OutGroups)
     {
-        namespace D = gametools::destruction;
         if (Group.Num() < 2 || TargetId <= 0 || !FMath::IsFinite(Speed) ||
             !FMath::IsFinite(Threshold) || Threshold <= 0. || Speed < Threshold) return false;
+        return RegroupDebris(Group,OutGroups,TargetId);
+    }
+
+    bool RegroupDebris(TArray<FPiece>& Group, TArray<TArray<int32>>& OutGroups, int32 IsolateId)
+    {
+        namespace D = gametools::destruction;
+        int32 SourceId = 0;
         TMap<int32,int32> ById;
         std::vector<D::NodeId> Nodes;
         std::vector<D::Connection> Edges;
         for (int32 I = 0; I < Group.Num(); ++I)
         {
             const auto& P = Group[I];
+            if (!IsolateId && P.bRemoved) continue;
+            if (!SourceId) SourceId = P.GroupId;
             if (P.Id <= 0 || P.Kind != EPart::Module || P.bRemoved || P.GroupId <= 0 ||
-                P.GroupId != Group[0].GroupId || ById.Contains(P.Id)) return false;
+                P.GroupId != SourceId || ById.Contains(P.Id)) return false;
             ById.Add(P.Id,I);
             Nodes.push_back(uint64(P.Id));
         }
-        for (int32 I = 0; I < Group.Num(); ++I)
+        for (const auto& P : Group)
         {
-            const auto& P = Group[I];
+            if (P.bRemoved) continue;
             for (int32 K = 0; K < P.SupportCount(); ++K)
             {
                 const auto* J = ById.Find(P.SupportAt(K));
@@ -72,12 +80,19 @@ namespace GH::Building
                 Edges.push_back({JointId(P,Group[*J]), uint64(P.Id), uint64(Group[*J].Id)});
             }
         }
-        const auto Plan = D::isolate_node(Nodes, Edges, uint64(TargetId));
-        if (Plan.status != D::SupportStatus::Success || Plan.cuts.empty()) return false;
+        D::SupportResult Plan;
+        if (IsolateId)
+        {
+            auto Split = D::isolate_node(Nodes,Edges,uint64(IsolateId));
+            if (Split.status != D::SupportStatus::Success || Split.cuts.empty()) return false;
+            for (const auto Joint : Split.cuts)
+                Group[ById.FindChecked(JointUpperId(Joint))].BrokenSupports.AddUnique(JointLowerId(Joint));
+            Plan = {Split.status,MoveTemp(Split.groups)};
+        }
+        else Plan = D::analyze_support(Nodes,{},Edges);
+        if (Plan.status != D::SupportStatus::Success) return false;
         OutGroups.Reset();
-        for (const auto Joint : Plan.cuts)
-            Group[ById.FindChecked(JointUpperId(Joint))].BrokenSupports.AddUnique(JointLowerId(Joint));
-        for (const auto& Component : Plan.groups)
+        for (const auto& Component : Plan.detached_groups)
         {
             // 钻空的成员可能在本次断裂中独立成组。保留原编号，不能生成无碰撞的刚体。
             auto& Root = Group[ById.FindChecked(int32(Component.front()))];

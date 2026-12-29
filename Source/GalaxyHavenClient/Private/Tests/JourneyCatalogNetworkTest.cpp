@@ -98,8 +98,8 @@ namespace GH::CatalogTests
                 Invalid.CatalogVersion = Version;
                 Invalid.PriceVersion = Journey::QuoteVersion(A::Trade, Session.GetWorld());
             }
-            if (Before.Revision != Bag.Revision || Before.Layout.Version != Bag.Layout.Version ||
-                Before.Bag != Bag.Bag || Original.Wallet.Balance != J.Wallet.Balance || Original.Revision != J.Revision ||
+            if (!FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Before, &Bag, 0) ||
+                Original.Wallet.Balance != J.Wallet.Balance || Original.Revision != J.Revision ||
                 J.Order.Stage != EGHOrder::Idle || J.Order.Id) return Fail(TEXT("拒绝后库存、钱包或工单发生变化"));
 
             // 同一个请求号连续更换定义，必须先命中冲突检查，不能用新报价重新执行。

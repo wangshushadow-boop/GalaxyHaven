@@ -56,6 +56,10 @@ bool FGHPoseResolverTest::RunTest(const FString&)
     Input.Item = EGHHeldItem::Bow;
     TestTrue(TEXT("骑射保持座位和上身持弓"), Resolve(Input).Base == EBase::Mounted &&
         Resolve(Input).Upper == EUpper::Tool && Resolve(Input).bEquipment);
+    Input.Base = EBase::Climb;
+    const auto Climb = Resolve(Input);
+    TestTrue(TEXT("攀爬独占四肢，不叠加持弓、格挡和作业"), Climb.Base == EBase::Climb &&
+        Climb.Upper == EUpper::Free && !Climb.bEquipment);
     Input.Base = EBase::Down;
     TestTrue(TEXT("倒地清手"), Resolve(Input).Upper == EUpper::Free);
     Input = {};

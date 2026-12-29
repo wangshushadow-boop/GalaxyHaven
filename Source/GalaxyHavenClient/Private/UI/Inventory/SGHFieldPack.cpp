@@ -317,7 +317,6 @@ namespace GH::Pack
         if (Bindings && Bindings->IsTarget())
             return Bindings->CanDropHere() ? Building::BuildText::Label(TEXT("松开绑定到快捷栏"),TEXT("Release to bind")) : Building::BuildText::Label(TEXT("该物品无法绑定快捷栏"),TEXT("Cannot bind this item"));
         if (bChest) return Bag.IsValid() ? Bag->GetTransferFeedback() : FText::GetEmpty();
-        if (Bag.IsValid() && !Bag->DropFeedback.IsEmpty()) return Bag->DropFeedback;
         if (!Message.IsEmpty()) return Message;
         if (Drag.Carrying()) return INVTEXT("点击空格或同类材料放下，滚轮调整数量，右键取消");
         if (!Bindings) return FText::GetEmpty();

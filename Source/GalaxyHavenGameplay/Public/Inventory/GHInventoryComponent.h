@@ -12,13 +12,13 @@
 enum class EGHParam : uint16;
 enum class EGHShape : uint8;
 
+UENUM()
+enum class EGHDropSource : uint8 { Bag, Stock };
+
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
 {
     GENERATED_BODY()
-
-    UPROPERTY()
-    TArray<int32> Bag;
 
     UPROPERTY()
     TArray<int32> Chest;
@@ -52,21 +52,26 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
 
     int32 Quantity(int32 Item, bool bBag = true) const
     {
-        const auto& Items = bBag ? Bag : Chest;
-        return Items.IsValidIndex(Item) ? Items[Item] : 0;
+        if (!bBag) return Chest.IsValidIndex(Item) ? Chest[Item] : 0;
+        const auto Totals = Layout.Materials();
+        return Totals && Item >= 0 && Item < GH::Inventory::ResourceCount ? (*Totals)[Item] : 0;
     }
 
-    bool CanReceiveMaterial(uint8 Item) const
+    bool CanReceiveMaterial(uint8 Item, int32 Count = 1) const
     {
-        if (!Bag.IsValidIndex(Item)) return false;
-        const int32 Current = Bag[Item];
-        return Current < Limit(Item) && (Current > 0 || Layout.FreeSlot() != INDEX_NONE);
+        using namespace GH::Inventory;
+        if (Item >= ResourceCount || Count <= 0 || Revision <= 0 ||
+            Revision >= LastRegularVersion || Layout.Version >= LastRegularVersion) return false;
+        const auto Totals = Layout.Materials();
+        if (!Totals) return false;
+        const int32 Current = (*Totals)[Item];
+        return int64(Current) + Count <= Limit(Item) && (Current || Layout.FreeSlot() != INDEX_NONE);
     }
 
     bool CanTransfer() const
     {
         using namespace GH::Inventory;
-        return Bag.Num() == ResourceCount && Chest.Num() == ResourceCount &&
+        return Chest.Num() == ResourceCount &&
             Revision > 0 && Revision < LastRegularVersion && Layout.Version > 0 && Layout.Version < LastRegularVersion;
     }
 
@@ -78,8 +83,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
 
 private:
     friend struct FGHStockPayment;
-    GH::Inventory::EChange PrepareMaterials(const GH::Inventory::FAmounts& Deltas, GH::Inventory::EGrant Grant,
-        GH::Inventory::FAmounts& Totals, FGHBagLayout& Candidate) const;
+    GH::Inventory::EChange PrepareMaterials(TOptional<GH::Inventory::FAmounts> Totals,
+        const GH::Inventory::FAmounts& Deltas, GH::Inventory::EGrant Grant, FGHBagLayout& Candidate) const;
 };
 
 // 仅在同一次专服调用中有效。返料凑足整份时才生成背包布局。
@@ -92,13 +97,29 @@ private:
     const FGHInventorySnapshot* PreparedFor = nullptr;
     GH::Stock::FCounts Stock{};
     GH::Inventory::FAmounts Fractions{};
-    GH::Inventory::FAmounts Bag{};
     FGHBagLayout Layout;
     int32 Revision = 0;
     int32 LayoutVersion = 0;
 };
 
-// 绑定在玩家控制器上。建造后才有容器，客户端不能指定其他玩家的箱子。
+// 弹药独立于材料结算，提交工单时不能覆盖期间的射击或装填。
+USTRUCT()
+struct FGHAmmunition
+{
+    GENERATED_BODY()
+    UPROPERTY() int32 Arrows = 0;
+    UPROPERTY() int32 Reserve = 0;
+    UPROPERTY() uint8 Spent[3] = {};
+};
+
+struct FGHPlayerInventory
+{
+    FGHInventorySnapshot Snapshot;
+    FGHAmmunition Ammo;
+    TWeakObjectPtr<AGHStorageChest> Storage;
+};
+
+// 在线时由当前控制器持有，离线时交还专服。箱体留在世界里。
 UCLASS()
 class GALAXYHAVENGAMEPLAY_API UGHInventoryComponent : public UActorComponent
 {
@@ -108,6 +129,8 @@ public:
     UGHInventoryComponent();
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
+    void RestorePlayer(FGHPlayerInventory&& Saved);
+    void ReleasePlayer(FGHPlayerInventory& Out);
     const FGHInventorySnapshot& GetSnapshot() const { return Snapshot; }
     bool CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion);
     // 控制器保留库存。当前角色在接管时订阅，只接收专服提交后的结果。
@@ -120,14 +143,16 @@ public:
     void ServerDrop(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard);
     UFUNCTION(Server, Reliable)
     void ServerDropStock(uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision);
+    bool ConsumeDropFailure(EGHDropSource Source) { return DropFailures.Remove(Source) != 0; }
     bool PickUp(AGHGroundItem* Item);
     AGHGroundItem* NearestItem() const;
-    int32 ArrowCount() const { return Arrows; }
+    int32 ArrowCount() const { return Ammo.Arrows; }
     bool SpendArrow();
     // 一次扣除整批木材，按箭袋余量入袋。返回零时材料和箭数都不变。
     int32 MakeArrows(int32 ExpectedRevision, int32 WoodCost, int32 Bundle, int32 Capacity);
-    int32 AmmoCount() const { return Ammo; }
-    bool SpendAmmo(int32 Count);
+    int32 AmmoCount() const { return Ammo.Reserve; }
+    const FGHAmmunition& Ammunition() const { return Ammo; }
+    bool CommitMagazine(int32 Index, int32 Spent, int32 Loaded = 0);
     bool HasChest() const { return IsValid(Storage); }
     bool CanAccessChest() const;
     int32 ChestCost() const;
@@ -154,9 +179,7 @@ private:
     void PublishLayout();
     bool ApplyMaterial(GH::Inventory::EResource Item, int32 Amount, int32 ExpectedRevision);
 
-    // 箭袋和通用备弹只随控制器同步给自己，独立于材料事务，旧工单不能还原弹药。
-    UPROPERTY(Replicated) int32 Arrows = 0;
-    UPROPERTY(Replicated) int32 Ammo = 0;
+    UPROPERTY(Replicated) FGHAmmunition Ammo;
     void RefreshLimits(EGHParam Id);
     UPROPERTY(Replicated)
     FGHInventorySnapshot Snapshot;
@@ -166,12 +189,15 @@ private:
     UFUNCTION(Client, Reliable)
     void ClientChestResult(bool bBuilt);
 
+    bool TryDrop(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard);
+    bool TryDropStock(uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision);
     UFUNCTION(Client, Reliable)
-    void ClientDropResult(bool bSuccess);
+    void ClientDropResult(EGHDropSource Source, bool bSuccess);
+
+    // 可靠回执按来源保留最近一次未读失败，切页或库存同步不影响消费。
+    TSet<EGHDropSource> DropFailures;
 
 public:
-    FText DropFeedback;
-
     UFUNCTION(Server, Reliable)
     void ServerTransfer(uint8 Item, bool bToChest, int32 ExpectedRevision);
 

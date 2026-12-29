@@ -1,6 +1,6 @@
 """GalaxyHaven 开发入口。依赖路径相对于项目根目录，不改变已有仓库的分支。"""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -79,9 +79,10 @@ def host_platform():
     raise ValueError("仅支持 Windows x64 和 Linux x86_64 原生构建")
 
 
-def run(*args):
+def run(*args, environment=None):
     print("+", *args, flush=True)
-    subprocess.run(args, check=True, cwd=ROOT)
+    with environment or nullcontext() as env:
+        subprocess.run(args, check=True, cwd=ROOT, env=env)
 
 
 def git(path, *args):
@@ -93,7 +94,17 @@ def resolve(config, variable):
     return (ROOT / Path(os.environ.get(variable) or config["path"]).expanduser()).resolve()
 
 
-def prepare_tools(config, locked, setup):
+def check_published(path, repository, revision):
+    # 临时裸仓只使用配置仓库的分支。借用本地对象，既能验证分支祖先，也不改本地引用。
+    with tempfile.TemporaryDirectory() as remote:
+        git(ROOT, "clone", "--quiet", "--bare", "--no-tags", "--no-local", "--reference", path,
+            "--", repository, remote)
+        if not git(remote, "for-each-ref", "--count=1", "--format=%(objectname)",
+                   f"--contains={revision}", "refs/heads/"):
+            raise ValueError(f"GameTools {revision} 不在配置仓库的任何远端分支上")
+
+
+def prepare_tools(config, locked, setup=False, *, update=False):
     path = resolve(config, "GAMETOOLS_ROOT")
     revision = config["revision"]
     if not re.fullmatch("[0-9a-f]{40}", revision) or config["build_type"] != "static":
@@ -107,11 +118,46 @@ def prepare_tools(config, locked, setup):
     head = git(path, "rev-parse", "HEAD")
     dirty = bool(git(path, "status", "--porcelain", "--untracked-files=normal"))
     print(f"GameTools {path} @ {head}" + ("（有本地改动）" if dirty else ""))
-    if head != revision or dirty:
+    if update:
+        if dirty:
+            raise ValueError("更新依赖锁需要干净的 GameTools 工作树")
+        check_published(path, config["repository"], head)
+        revision = head
+    elif head != revision or dirty:
         if locked:
             raise ValueError(f"锁定模式需要干净的 GameTools 工作树及提交 {revision}")
         print("开发模式使用本地工作树，与锁定版本存在差异。", file=sys.stderr)
-    return path
+    return path, revision
+
+
+def update_tools_lock(file, original, revision):
+    # 仅替换目标字段，保留原文件的缩进、换行和其他依赖。
+    config = json.loads(original)
+    old = config["gametools"]["revision"]
+    if old == revision:
+        if file.read_bytes() != original:
+            raise ValueError("构建期间依赖配置已变化，取消更新")
+        return
+    config["gametools"]["revision"] = revision
+    for match in re.finditer(old.encode(), original):
+        updated = original[:match.start()] + revision.encode() + original[match.end():]
+        if json.loads(updated) == config:
+            break
+    else:
+        raise ValueError("无法定位 gametools.revision")
+
+    pending = file.with_name(file.name + ".lock")
+    stream = pending.open("xb")
+    try:
+        with stream:
+            stream.write(updated)
+        if file.read_bytes() != original:
+            raise ValueError("构建期间依赖配置已变化，取消更新")
+        pending.replace(file)
+    except BaseException:
+        pending.unlink(missing_ok=True)
+        raise
+    print(f"GameTools 依赖锁已更新 {old} -> {revision}")
 
 
 def check_tools_install(path, install, manifest, revision):
@@ -152,11 +198,8 @@ def install_tools(build, install, host):
 
 
 @contextmanager
-def build_lock(host):
-    # 快速启动和完整构建共用缓存与安装包，直到 UBT 使用完安装包才能释放。
-    directory = ROOT / "Intermediate" / "GameTools" / host.name
-    directory.mkdir(parents=True, exist_ok=True)
-    with (directory / ".build.lock").open("a+b") as lock:
+def exclusive_lock(path, conflict):
+    with path.open("a+b") as lock:
         try:
             if sys.platform == "win32":
                 import msvcrt
@@ -165,8 +208,15 @@ def build_lock(host):
                 import fcntl
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
-            raise ValueError(f"无法取得构建锁，请检查是否正在构建 {host.name}") from exc
+            raise ValueError(conflict) from exc
         yield
+
+
+def build_lock(host):
+    # 快速启动和完整构建共用缓存与安装包，直到 UBT 使用完安装包才能释放。
+    path = ROOT / "Intermediate" / "GameTools" / host.name / ".build.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return exclusive_lock(path, f"无法取得构建锁，请检查是否正在构建 {host.name}")
 
 
 def tools_build_dir(path, host, options):
@@ -335,11 +385,50 @@ def wait_for_server(server, log, timeout=120):
     raise ValueError(f"等待联调服务端监听超时，请检查 {log}")
 
 
-def debug_launch(name, ticket, *, auto_open=False):
-    """仅本次专服和获授权的进程继承凭据。普通游戏进程不启用调试服务。"""
+def player_tickets(count=2):
+    return {f"Client{i+1}": secrets.token_hex(32) for i in range(count)}
+
+
+def player_env(name, players):
+    # 专服拿本局名单，每个客户端只能继承自己的凭据。调试授权单独分配。
     env = os.environ.copy()
-    env.pop("GH_DEBUG_TICKET", None)
-    env.pop("GH_DEBUG_TICKET_2", None)
+    for key in ("GH_PLAYER_TICKETS", "GH_PLAYER_TICKET", "GH_DEBUG_TICKET", "GH_DEBUG_TICKET_2"):
+        env.pop(key, None)
+    if name == "Server":
+        env["GH_PLAYER_TICKETS"] = ",".join(players.values())
+    else:
+        env["GH_PLAYER_TICKET"] = players[name]
+    return env
+
+
+@contextmanager
+def standalone_env(mode, port, slot):
+    # 分开启动时没有共同的父进程。凭据仅供同一本机用户重连，不进入工程、日志或启动参数。
+    path = Path.home() / ".galaxyhaven" / f"{port}.session"
+    if mode == "client":
+        try:
+            players = json.loads(path.read_text(encoding="ascii"))
+        except FileNotFoundError:
+            raise ValueError(f"本机端口 {port} 没有可用的玩家槽，请先运行 run server") from None
+        yield player_env(f"Client{slot}", players)
+        return
+
+    # 锁随启动器退出释放。只有新服取得锁，才可替换异常退出遗留的旧凭据。
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    with exclusive_lock(path.with_suffix(".lock"), f"本机端口 {port} 已有会话"):
+        players = player_tickets()
+        with tempfile.NamedTemporaryFile("w", encoding="ascii", dir=path.parent, delete=False) as out:
+            json.dump(players, out)
+        Path(out.name).replace(path)
+        try:
+            yield player_env("Server", players)
+        finally:
+            path.unlink(missing_ok=True)
+
+
+def debug_launch(name, players, ticket, *, auto_open=False):
+    """仅本次专服和获授权的进程继承凭据。普通游戏进程不启用调试服务。"""
+    env = player_env(name, players)
     if ticket:
         env["GH_DEBUG_TICKET"] = ticket
     args = ["-GHDebugTools", f"-GHDebugInstance={name}"]
@@ -371,6 +460,7 @@ def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=Fals
     print("本次联调日志", session, flush=True)
     processes = []
 
+    players = player_tickets(play_clients or 2)
     ticket = secrets.token_hex(32)
     bridge = secrets.token_hex(16) if debug_web or replay else None
 
@@ -378,7 +468,7 @@ def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=Fals
         log = session / f"{name}.log"
         # 联调进程不争用同一 MCP 监听端口，保留用户原有编辑器设置。
         no_mcp = "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"
-        flags, env = debug_launch(name, ticket if name != "Client2" else None,
+        flags, env = debug_launch(name, players, ticket if name != "Client2" else None,
                                   auto_open=debug_window and name == "Client1")
         args = (*args, *flags)
         if name == "Client2":
@@ -437,9 +527,11 @@ def main():
     galaxy = commands.add_parser("galaxy", help="生成 JSON 星表和 SVG 预览")
     galaxy.add_argument("--seed", type=seed_value, default="2026", help="世界种子，0～4294967295")
     galaxy.add_argument("--homes", choices=list("01234"), default="0", help="预览家园数，默认只显示公共星图")
-    for command in (setup, build, galaxy):
+    versions = build.add_mutually_exclusive_group()
+    for command in (setup, versions, galaxy):
         command.add_argument("--locked", action="store_true", help="严格校验 GameTools 版本和本地改动")
-    build.add_argument("target", nargs="?", default="all", choices=["tools", "all", *TARGETS])
+    versions.add_argument("--update-lock", action="store_true", help="仅 build all 全部通过后锁定已推送的 GameTools 提交")
+    build.add_argument("target", nargs="?", choices=["tools", "all", *TARGETS])
     launch = commands.add_parser("run")
     launch.add_argument("mode", choices=["play", "editor", "client", "server", "multiplayer", "building"])
     launch.add_argument("--build-if-needed", action="store_true", help="启动前增量编译 GameTools 和游戏模块")
@@ -451,14 +543,20 @@ def main():
     launch.add_argument("--training", action="store_true", help="本机专服启用战斗训练场")
     launch.add_argument("--all-items", action="store_true", help="本机测试服开局发放全部可用物品")
     launch.add_argument("--clients", choices=("1", "2", "ask"), help="本机游戏窗口数量，默认 1 个，ask 在启动前询问")
-    launch.add_argument("--address", default="127.0.0.1:7777", help="客户端连接地址")
+    launch.add_argument("--address", default="127.0.0.1:7777", help="分开启动的本机专服和客户端地址")
+    launch.add_argument("--slot", type=int, choices=(1, 2), help="本机客户端玩家槽，重连时沿用，默认 1")
     launch.add_argument("--seed", type=seed_value, help="服务端的银河种子")
     launch.add_argument("--planet", choices=("H1", "A1"), help="专服活动星球，默认 H1，A1 为初林")
     launch.add_argument("--diameter", type=int, help="指定直径（米），H1 为 180～240，A1 为 400～600")
     args = parser.parse_args()
+    update = args.action == "build" and args.update_lock
+    if update and args.target != "all":
+        parser.error("--update-lock 仅用于 build all")
     host = host_platform()
     # 使用 YAML 1.2 的 JSON 子集，保持 Python 标准库即可读取。
-    config = json.loads((ROOT / "dependencies.yaml").read_text(encoding="utf-8"))
+    dependencies = ROOT / "dependencies.yaml"
+    original = dependencies.read_bytes()
+    config = json.loads(original)
     unreal = resolve(config["unreal"], "UE_ROOT")
     if args.action == "data":
         for source in sorted((ROOT / "GameData").rglob("*.csv")):
@@ -493,6 +591,8 @@ def main():
             server_flags.append("-GHAllItems")
         if args.clients is not None and args.mode != "play":
             parser.error("--clients 仅用于 run play")
+        if args.slot is not None and args.mode != "client":
+            parser.error("--slot 仅用于 run client")
         if args.seed and args.mode not in ("play", "server", "multiplayer", "building"):
             parser.error("只有服务端可以指定银河种子")
         if args.planet or args.diameter is not None:
@@ -514,19 +614,15 @@ def main():
         if args.build_if_needed:
             # 本机专服和客户端共用 Editor 目标。由 UBT 检查依赖，失败时 run 会抛错并阻止启动。
             print("正在增量编译 GameTools 和游戏模块……", flush=True)
-            cfg = config["gametools"]
-            tools = prepare_tools(cfg, locked=False, setup=False)
+            tools, revision = prepare_tools(config["gametools"], locked=False)
             project = json.loads(PROJECT.read_text(encoding="utf-8-sig"))
             modules = [f"-Module={item['Name']}" for item in project["Modules"]
                        if "Editor" in item.get("TargetAllowList", ["Editor"])]
             with build_lock(host):
-                build_tools(tools, host, unreal, cfg["revision"], verify=False)
+                build_tools(tools, host, unreal, revision, verify=False)
                 build_target(root, host, TARGETS["editor"], "-NoHotReloadFromIDE", "-NoEngineChanges", *modules)
             print("游戏模块已就绪。", flush=True)
         entry = "/Engine/Maps/Entry" + (f"?GalaxySeed={args.seed}" if args.seed else "")
-        modes = {"editor": [],
-                 "server": [entry, "-server", "-log", "-port=7777", *server_flags],
-                 "client": [args.address, "-game", "-log"]}
         if args.mode in ("play", "building"):
             server = [entry, "-server", "-nullrhi", "-port=7777", "-nosplash"]
             if args.mode == "building":
@@ -534,24 +630,37 @@ def main():
             clients = choose_clients() if args.clients == "ask" else int(args.clients or 1)
             run_multiplayer(editor, server + server_flags, play_clients=clients, debug_window=args.debug_window)
         elif args.mode == "multiplayer":
+            server = [entry, "-server", "-log", "-port=7777", *server_flags]
             if args.debug_world:
                 import debug_tools
-                modes["server"].extend(debug_tools.world_args(ROOT, args.debug_world))
-            run_multiplayer(editor, modes["server"], debug_window=args.debug_window,
+                server.extend(debug_tools.world_args(ROOT, args.debug_world))
+            run_multiplayer(editor, server, debug_window=args.debug_window,
                             debug_web=args.debug_web, replay=args.debug_replay, record=args.debug_record)
+        elif args.mode in ("client", "server"):
+            match = re.fullmatch(r"127\.0\.0\.1:([1-9][0-9]{0,4})", args.address)
+            if not match or int(match[1]) > 65535:
+                parser.error("本机玩家槽仅支持 127.0.0.1:端口")
+            port = int(match[1])
+            flags = ([args.address, "-game", "-log"] if args.mode == "client" else
+                     [entry, "-server", "-log", f"-port={port}", "-MULTIHOME=127.0.0.1",
+                      "-ini:Engine:[/Script/OnlineSubsystemUtils.IpNetDriver]:MaxPortCountToTry=0", *server_flags])
+            run(editor, PROJECT, *flags, environment=standalone_env(args.mode, port, args.slot or 1))
         else:
-            run(editor, PROJECT, *modes[args.mode])
+            run(editor, PROJECT)
         return
-    tools = prepare_tools(config["gametools"], args.locked, args.action == "setup")
+    cfg = config["gametools"]
     if args.action == "setup":
+        prepare_tools(cfg, args.locked, setup=True)
         prepare_noise()
         print("GameTools 和 FastNoiseLite 就绪。UE 源码路径", unreal)
         return
     with build_lock(host):
-        binaries = build_tools(tools, host, unreal, config["gametools"]["revision"])
+        tools, revision = prepare_tools(cfg, args.locked, update=update)
+        binaries = build_tools(tools, host, unreal, revision)
         if args.action == "galaxy":
             export_galaxy(binaries, host, args.seed, args.homes)
             return
+        args.target = args.target or "all"
         if args.target == "tools":
             return
         root = engine(unreal, config["unreal"])
@@ -563,6 +672,9 @@ def main():
         selected = TARGETS.values() if args.target == "all" else [TARGETS[args.target]]
         for name in selected:
             build_target(root, host, name)
+        if update:
+            prepare_tools(dict(cfg, revision=revision), locked=True)
+            update_tools_lock(dependencies, original, revision)
 
 
 if __name__ == "__main__":

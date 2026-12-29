@@ -112,7 +112,7 @@ bool UGHBuildingState::SyncBuildings(AGHHomeScene& Scene, TConstArrayView<int32>
             Scene.RemoveBuilding(*Body);
             Part.Body.Reset();
         }
-        // 组只会缩小。分裂或整组清理都会涉及旧组首件，原组号仍可用于清理索引。
+        // 重新分组会同时提交旧组首件和新片段。原组号即使不再使用，也要清理索引和刚体。
         if (!bAll && DebrisIndices.Contains(Part.Id)) Groups.Add(Part.Id);
         if (Part.GroupId && !Part.bRemoved)
         {

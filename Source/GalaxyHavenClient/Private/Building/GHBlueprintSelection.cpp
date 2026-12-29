@@ -100,18 +100,21 @@ namespace GH::Building
         return CaptureBlueprint(bCurrent ? Scene->Structures().Pieces() : Source.Parts,Ids,Base,Design);
     }
 
-    EPlacement FBlueprintSelection::Sample(const FPiece& Part, const TArray<FPiece>& Scene, FBlueprintDesign& Design)
+    EPlacement FBlueprintSelection::Sample(const FPiece& Part, const AGHGalaxyGameState& Scene, FBlueprintDesign& Design)
     {
-        if (Part.AssemblyPath.IsEmpty()) return EPlacement::Invalid;
-        // 部分成员尚未加载时拒绝整组采样，避免把半个跨区块组合存成完整设计。
+        const auto& Structures = Scene.Structures();
+        const auto& Parts = Structures.Pieces();
+        // 有设计切口的单件也走蓝图采集，直接按编号定位，无需遍历现场。
+        if (Part.AssemblyPath.IsEmpty())
+            return CaptureBlueprint(Parts,{&Part.Id,1},Part.Id,Design,nullptr,Structures.Grid());
         TArray<int32> Members;
-        for (const auto& Piece : Scene)
+        for (const auto& Piece : Parts)
         {
             if (!Piece.Fixed() || Piece.AssemblyPath.IsEmpty() || Piece.AssemblyPath[0] != Part.AssemblyPath[0]) continue;
             if (!Piece.Active()) return EPlacement::Stale;
             Members.Add(Piece.Id);
         }
-        return CaptureBlueprint(Scene,Members,Part.Id,Design);
+        return CaptureBlueprint(Parts,Members,Part.Id,Design,nullptr,Structures.Grid());
     }
 
     void FAssemblyDraft::TogglePart(int32 Id)

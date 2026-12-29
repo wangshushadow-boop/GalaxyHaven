@@ -182,7 +182,7 @@ FReply SGHPlanetView::DropEntry(FVector2D Point)
     if (!Drag.Pulling()) return Pack->Finish(Point);
     if (!Drag.Moved()) return CancelEntry();
     AimEntry(Point);
-    if (!BrushHit || !bCanBrush)
+    if (!BrushInput.Ready())
     {
         Pack->Notify(BrushHint.IsEmpty() ? LOCTEXT("Retry","请拖到可填土的位置") : BrushHint);
         return CancelEntry();

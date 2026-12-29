@@ -161,9 +161,7 @@ bool FGHItemCatalogTest::RunTest(const FString&)
 
     using GH::Inventory::EChange;
     FGHBagLayout Bag;
-    TArray<int32> Totals;
-    Totals.Init(0,GH::Inventory::ResourceCount);
-    Bag.Initialize(Totals);
+    Bag.Initialize({});
     const bool bVariants = FParse::Param(FCommandLine::Get(),TEXT("GHItemVariantTest"));
     const EEntry Blade = bVariants ? EEntry(128) : EEntry::Sword;
     const int32 Index = Bag.Slots.IndexOfByPredicate([Blade](const auto& Cell){return Cell.Item() == Blade;});

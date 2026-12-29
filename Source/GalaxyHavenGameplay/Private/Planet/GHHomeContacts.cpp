@@ -3,13 +3,28 @@
 #include "Planet/GHContactMotion.h"
 #include "Planet/GHFallenRock.h"
 #include "Building/GHBuildingDebris.h"
+#include "Building/GHBuildingSync.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Inventory/GHStorageChest.h"
 #include "Journey/GHFieldStation.h"
 #include "EngineUtils.h"
+#include "GameFramework/PlayerController.h"
 #include "PhysicsEngine/BodyInstance.h"
 
 using namespace GH::Planet;
+
+const UGHBuildingSync* GH::Planet::LocalSync(const UWorld& World)
+{
+    const auto* Player = World.GetFirstPlayerController();
+    return Player ? Player->FindComponentByClass<UGHBuildingSync>() : nullptr;
+}
+
+void AGHHomeScene::SyncContacts()
+{
+    if (!bReady || !State.IsValid() || State->HasAuthority()) return;
+    SyncDebris();
+    for (auto* Rock : TActorRange<AGHFallenRock>(GetWorld())) Rock->Reconcile();
+}
 
 void AGHHomeScene::SyncFacilities()
 {
@@ -93,9 +108,24 @@ bool FContactMotion::PrepareStep(UPrimitiveComponent& Body, double Seconds)
     if (!Held && (!Body.IsSimulatingPhysics() || !Body.IsAnyRigidBodyAwake())) return false;
     const auto* State = Body.GetWorld()->GetGameState<AGHGalaxyGameState>();
     auto* Scene = State ? State->Home().Scene() : nullptr;
+    const bool bAuthority = Body.GetOwner()->HasAuthority();
+    if (Held && !bAuthority)
+    {
+        // 等待接触区期间专服仍在模拟。按最新复制姿态申请碰撞，不能一直等已离开的旧块。
+        const auto& Rep = Body.GetOwner()->GetReplicatedMovement();
+        if (Rep.bRepPhysics)
+        {
+            Body.SetWorldTransform(PendingPose(*Body.GetOwner()), false, nullptr, ETeleportType::TeleportPhysics);
+            Held = FRigidVelocity{Body.GetCenterOfMass(), Rep.LinearVelocity, FMath::DegreesToRadians(Rep.AngularVelocity)};
+        }
+    }
     const auto Velocity = Read(Body);
+    const auto* Sync = bAuthority ? nullptr : LocalSync(*Body.GetWorld());
     const bool bReady = Scene && VisitContactSweep(Body, Velocity, Seconds,
-        [Scene](const FBox& Box, double Margin) { return Scene->EnsureArea(Box, Margin); });
+        [&](const FBox& Box, double Margin)
+        {
+            return (bAuthority || (Sync && Sync->Covers(Box, Margin))) && Scene->EnsureArea(Box, Margin);
+        });
     if (!bReady && !Held)
     {
         Held = Velocity;
@@ -114,25 +144,83 @@ bool FContactMotion::PrepareStep(UPrimitiveComponent& Body, double Seconds)
     return bReady;
 }
 
-bool AGHHomeScene::KeepRigidBodies(FChunkDemand& Demand) const
+bool AGHHomeScene::TrackContact(const AActor& Actor, FChunkDemand* Demand)
 {
-    // 优先保留当前位置。过大的远期预测不能阻塞其他玩家，下一物理步仍会做完整复核。
-    const auto KeepBody = [&](const AActor& Actor)
+    const auto* Body = Cast<UPrimitiveComponent>(Actor.GetRootComponent());
+    if (!Body || !Body->IsCollisionEnabled() || !Body->IsPhysicsStateCreated()) return true;
+    const bool bIndex = Actor.HasAuthority();
+    TSet<FChunkKey> Keys;
+    const auto Require = [&](const FBox& Box, double Margin)
     {
-        auto* Body = Cast<UPrimitiveComponent>(Actor.GetRootComponent());
-        if (!Body || !Body->IsCollisionEnabled() || !Body->IsPhysicsStateCreated()) return true;
-        const auto Require = [&](const FBox& Box, double Margin) { return Demand.RequireWorld(Box, Margin); };
-        if (Body->IsSimulatingPhysics() && Body->IsAnyRigidBodyAwake())
+        const auto Range = FChunkBox::FromWorld(Box, Margin);
+        if (!Range) return false;
+        Range->Visit([&](FChunkKey Key)
         {
-            auto Motion = FRigidVelocity::Capture(*Body);
-            Motion.Linear = Motion.Linear.GetClampedToMaxSize(12000.);
-            if (VisitContactSweep(*Body, Motion, .5, Require)) return true;
-        }
-        return VisitContactSweep(*Body, {Body->GetComponentLocation(), FVector::ZeroVector, FVector::ZeroVector}, 0., Require);
+            if (Demand) Demand->Require(Key);
+            if (bIndex) Keys.Add(Key);
+        });
+        return true;
     };
-    for (const auto* Rock : TActorRange<AGHFallenRock>(GetWorld()))
-        if (Rock->GetRock() && !KeepBody(*Rock)) return false;
-    for (const auto& Pair : Debris)
-        if (const auto* Group = Pair.Value.Get(); Group && !KeepBody(*Group)) return false;
+    // 休眠体保留当前接触区。过大的预测仍由每步物理复核，不能拖住其他玩家。
+    bool bPredicted = false;
+    if (Body->IsSimulatingPhysics() && Body->IsAnyRigidBodyAwake())
+    {
+        auto Velocity = FRigidVelocity::Capture(*Body);
+        Velocity.Linear = Velocity.Linear.GetClampedToMaxSize(12000.);
+        bPredicted = VisitContactSweep(*Body, Velocity, .5, Require);
+    }
+    if (!bPredicted && !VisitContactSweep(*Body,
+        {Body->GetComponentLocation(), FVector::ZeroVector, FVector::ZeroVector}, 0., Require)) return false;
+    if (bIndex)
+    {
+        // 初建碰撞前客户端只有完整规格，不能按留缝、钻孔后的物理盒截掉边界块。
+        const auto Initial = [&](const FBox& Box)
+        {
+            const double Radius = (Box.GetCenter() - Actor.GetActorLocation()).Size() + Box.GetExtent().Size();
+            return Require(Box, ContactMarginCm + 2. + Radius * .04); // 留出复制姿态的量化误差。
+        };
+        if (const auto* Rock = Cast<AGHFallenRock>(&Actor))
+        {
+            if (Rock->GetRock() && !Initial(Rock->GetRock()->WorldBounds(Actor.GetActorTransform()))) return false;
+        }
+        else if (const auto* Group = Cast<AGHBuildingDebris>(&Actor))
+        {
+            for (const auto& Member : Group->GetMembers())
+                if (!Initial(Member.StockBounds().TransformBy(Member.Relative * Actor.GetActorTransform()))) return false;
+        }
+        const int32 Index = Contacts.Num();
+        for (const auto Key : Keys) ContactsByKey.FindOrAdd(Key).Add(Index);
+        Contacts.Add({&Actor, Keys.Array()});
+    }
     return true;
+}
+
+bool AGHHomeScene::KeepRigidBodies(FChunkDemand& Demand)
+{
+    Contacts.Reset();
+    ContactsByKey.Reset();
+    for (const auto* Rock : TActorRange<AGHFallenRock>(GetWorld()))
+        if (Rock->GetRock() && !TrackContact(*Rock, &Demand)) return false;
+    for (const auto& Pair : Debris)
+        if (const auto* Group = Pair.Value.Get(); Group && !TrackContact(*Group, &Demand)) return false;
+    return true;
+}
+
+void AGHHomeScene::CollectContacts(TSet<FIntVector>& Keys, TSet<int32>& Groups, TArray<uint32>& RocksInRange) const
+{
+    // 以玩家自己的预取范围选刚体，再补足整组接触区。补入的块不递归吸入相邻的其他刚体。
+    TSet<int32> Indices;
+    for (const auto Key : Keys)
+        if (const auto* Hits = ContactsByKey.Find(Key)) Indices.Append(*Hits);
+    for (int32 I : Indices)
+    {
+        const auto& Contact = Contacts[I];
+        const auto* Actor = Contact.Actor.Get();
+        if (const auto* Rock = Cast<AGHFallenRock>(Actor)) RocksInRange.Add(Rock->ShapeCRC());
+        else if (const auto* Group = Cast<AGHBuildingDebris>(Actor); Group && Group->IsActiveGroup())
+            Groups.Add(Group->GetGroupId());
+        else continue;
+        Keys.Append(Contact.Keys);
+    }
+    RocksInRange.Sort();
 }

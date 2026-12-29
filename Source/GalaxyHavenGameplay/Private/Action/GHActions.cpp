@@ -97,5 +97,7 @@ void AGHPlanetCharacter::CancelActions()
     auto* Movement = CastChecked<UGHPlanetMovement>(GetCharacterMovement());
     Movement->Step = {};
     Movement->bRoll = false;
+    Movement->bClimbJump = false;
+    StopJumping();
     Traversal = {};
 }

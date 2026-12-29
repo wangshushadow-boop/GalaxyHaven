@@ -6,17 +6,15 @@
 
 namespace GH::Building
 {
-    // 设计只含方材参数、局部姿态和局部引用。网络与个人库使用相同的字段顺序和预算。
+    // 个人库和上传共用设计几何，实例损伤不进入蓝图。
     static bool ArchiveDesign(FArchive& Ar, FBlueprintDesign& Design)
     {
         uint16 Version = Blueprint::Format, Catalog = Blueprint::Catalog;
         int32 Count = Design.Parts.Num(), Groups = Design.Groups.Num();
         Ar << Version << Catalog << Count << Groups;
-        // 每件还未写入额外支撑编号时，含 4 个字节字段、7 个整数和 19 个双精度数。
-        constexpr int64 PartBytes = 4 + 7*sizeof(int32) + 19*sizeof(double);
         if (Ar.IsError() || Version != Blueprint::Format || Catalog != Blueprint::Catalog ||
             Count <= 0 || Count > MaxDesignParts || Groups < 0 || Groups > MaxDesignGroups ||
-            !Blueprint::HasBytes(Ar,Count*PartBytes+int64(Groups)*8)) return false;
+            !Blueprint::HasBytes(Ar,Count*Blueprint::BasePartBytes+int64(Groups)*8)) return false;
         if (Ar.IsLoading())
         {
             Design.Parts.SetNum(Count);
@@ -35,7 +33,8 @@ namespace GH::Building
             Ar << S.Shape << S.Material << S.Finish << S.StartCm << S.EndCm;
             Ar << P.Floor << P.LocalCm << P.SubCm << P.Rotation << P.Twist;
             Ar << P.FloorId << P.HostId << P.LinkId;
-            if (Ar.IsError() || !Module::ValidSpec(S) || !Blueprint::ArchiveIds(Ar,P.ExtraSupports,Remaining))
+            if (Ar.IsError() || !Module::ValidSpec(S) || !P.Drill.Serialize(Ar) ||
+                !Blueprint::ArchiveIds(Ar,P.ExtraSupports,Remaining))
                 return false;
         }
         Remaining = Count;

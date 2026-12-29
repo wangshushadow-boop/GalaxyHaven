@@ -11,6 +11,8 @@ EPlacement UGHBuildingState::CommitConstruction(FConstructionEdit Edit, TFunctio
 {
     if (!GetOwner()->HasAuthority() || (Edit.Added.IsEmpty() && Edit.Retired.IsEmpty() &&
         Edit.Kept.IsEmpty() && Edit.Updated.IsEmpty())) return EPlacement::Stale;
+    if (Edit.FragmentSourceId && (Edit.Updated.Num() != 1 || Edit.Updated[0].Id != Edit.FragmentSourceId))
+        return EPlacement::Invalid;
     auto* Scene = ActiveScene();
     const auto& Pieces = HomePieces;
     FStructureEdit Batch;
@@ -50,7 +52,7 @@ EPlacement UGHBuildingState::CommitConstruction(FConstructionEdit Edit, TFunctio
         if (P.Rotation != Old.Rotation ||
             P.Spec.Shape != Old.Spec.Shape || P.Spec.Material != Old.Spec.Material ||
             P.Spec.StartCm < Old.Spec.StartCm || Module::EndCm(P.Spec)>Module::EndCm(Old.Spec)) return EPlacement::Stale;
-        if (P.Spec != Old.Spec || !P.Pose().Equals(Old.Pose()) || P.Drill != Old.Drill)
+        if (!P.SameGeometry(Old) || !P.Pose().Equals(Old.Pose()))
         {
             // 改组可能迁移原件，旧址和新址须同时可用。只改分组或耐久不改变占位。
             if (!Module::EnsurePart(Scene,Old) || !Module::EnsurePart(Scene,P)) return EPlacement::Pending;
@@ -68,6 +70,7 @@ EPlacement UGHBuildingState::CommitConstruction(FConstructionEdit Edit, TFunctio
         if (!Module::EnsurePart(Scene,P)) return EPlacement::Pending;
         Batch.Changed.Add(Pieces.Num()+N);
         Batch.ContactIds.Add(P.Id);
+        if (Edit.FragmentSourceId) Batch.FragmentSources.Add(P.Id,Edit.FragmentSourceId);
     }
     // 纯新增直接接管整批，混合改建按旧件在前的槽位顺序移交。扣料仍在实体准备完成后执行。
     if (Batch.Pending.IsEmpty()) Batch.Pending = MoveTemp(Edit.Added);

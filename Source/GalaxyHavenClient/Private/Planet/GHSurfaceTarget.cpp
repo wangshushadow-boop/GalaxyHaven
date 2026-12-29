@@ -1,16 +1,9 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "Building/GHConstructionTarget.h"
-#include "Building/GHBuildingDebris.h"
 #include "UI/Building/GHBuildText.h"
-#include "Debug/GHDebug.h"
-#include "Engine/World.h"
-#include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
-#include "Inventory/GHInventoryComponent.h"
 #include "UI/Inventory/SGHHotbar.h"
 #include "Misc/ScopeExit.h"
-#include "Planet/GHFallenRock.h"
-#include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Camera/GHCameraProjection.h"
 
@@ -40,12 +33,13 @@ void SGHPlanetView::ApplyTool(FVector2D Position)
     if (!Modes.Building() && !bShot)
     {
         // 同一光标处沿用玩家已看到的材料和建筑版本。
-        if (!BrushHit || !BrushHit->Pointer.Equals(Position, .25)) AimBrush(Position);
+        if (!BrushInput.Target() || !BrushInput.Target()->Pointer.Equals(Position, .25)) AimBrush(Position);
         return SubmitBrush();
     }
     // 试射重新取点。绞盘、接头和爆破只允许提交刚才显示的命中。
     if (bShot) AimBrush(Position);
-    if (Walker.IsValid() && Construction.CanApplyAt(Position))
+    if (Walker.IsValid() && Construction.CanApplyAt(Position) &&
+        GH::Building::FPlacementSequence::InCoverage(*Walker.Get(), *Construction.Shown()))
     {
         const int32 Operation = Walker->Construction().SubmitBuild(*Construction.Shown());
         if (bShot) BlockGun.Fired(Operation);
@@ -54,166 +48,52 @@ void SGHPlanetView::ApplyTool(FVector2D Position)
     UpdateBrushMaterial();
 }
 
-void SGHPlanetView::AimBrush(FVector2D Position, FGHBuildRequest* Start)
+void SGHPlanetView::AimBrush(FVector2D Position, FGHBuildRequest* Start, bool bPassive)
 {
     using namespace GH::Planet;
-    BrushHit.Reset();
-    bCanBrush = false;
+    BrushInput.Clear();
     BrushHint = FText::GetEmpty();
     const bool bShot = IsShooting();
     ON_SCOPE_EXIT { UpdateBrushMaterial(); };
-    if (!Player.IsValid() || !Walker.IsValid() || (Camera.Controls.IsDragging() && !Construction.Draft().Stroke && !HasTerrainTool())) return ClearBuildPreview();
+    if (!Player.IsValid() || !Walker.IsValid() || (PointerInput.IsDragging() && !Construction.Draft().Stroke && !HasTerrainTool())) return ClearBuildPreview();
     // 拖出的泥土只改变当前射线的用途，不能改掉背包下面的工具选择。
     const bool bSoil = Modes.BagOpen() && EntryDrag().Pressed() && GH::Pack::Draggable(EntryDrag().Item);
     const bool bBuildTarget = Modes.Building() && !bSoil;
-    if ((bBuildTarget || bShot) && !Camera.Actor()) return ClearBuildPreview();
-    if (bBuildTarget && Construction.Draft().Frozen) return BuildTarget().PreviewStock(*Construction.Draft().Frozen);
+    if ((bBuildTarget || bShot) && !Camera.Active()) return ClearBuildPreview();
+    if (bBuildTarget && Construction.Draft().Frozen) return BuildTarget(bPassive).PreviewStock(*Construction.Draft().Frozen);
     const auto Active = bSoil ? TOptional<ETool>(ETool::Fill) : TerrainTool(Walker->HeldItem());
     if (!bBuildTarget && !bShot && !Active) return ClearBuildPreview();
     // 从世界开始的拖选可跨过工具栏。悬停按钮时不在按钮后取新目标。
     if (!IsMouseLook() && !EntryDrag().Pulling() && !Construction.Draft().Stroke && !IsWorldPoint(Position))
     {
-        if (bBuildTarget && Modes.Action() == EGHBuildAction::Place && LastBuildPoint && !Start)
-            Position = *LastBuildPoint;
+        if (bBuildTarget && Modes.Placing() && Construction.LastPoint && !Start)
+            Position = *Construction.LastPoint;
         else return ClearBuildPreview();
     }
-    if (bBuildTarget && Modes.Action() == EGHBuildAction::Place && !EntryDrag().Pulling() && !Construction.Draft().Stroke)
-        LastBuildPoint = Position;
+    if (bBuildTarget && Modes.Placing() && !EntryDrag().Pulling() && !Construction.Draft().Stroke)
+        Construction.LastPoint = Position;
     if (!Camera.NearView() && bShot)
     {
         BrushHint = LOCTEXT("ReturnToShot","拉近镜头后射击");
         return ClearBuildPreview();
     }
     FVector Eye, Aim;
-    const bool bDrag = Construction.Draft().Stroke && (Construction.Dragging() || GH::Building::FBuildGesture::Moved(
-        PressPoint,Position,GH::Debug::Read(Player->GetWorld(),EGHParam::BuildPixels),Preferences->Get(GH::Options::EId::Scale)));
     const bool bPlacement = bBuildTarget && !EntryDrag().Pulling();
-    if (!(bPlacement ? PlacementRay(Position,Eye,Aim,bDrag) : AimRay(Position,Eye,Aim)))
+    if (const auto& Stroke = Construction.Draft().Stroke; bPlacement && Stroke)
+    {
+        Eye = Stroke->Eye;
+        Aim = Stroke->Aim;
+        SampleDrag(Construction.Gesture,Position);
+    }
+    else if (!(bPlacement ? PlacementRay(Position,Eye,Aim) : AimRay(Position,Eye,Aim)))
     {
         if (bBuildTarget) BrushHint = GH::Building::BuildText::Label(TEXT("请瞄准可见表面  ·  滚轮缩放"),
             TEXT("Aim at a visible surface  ·  Wheel to zoom"));
         return ClearBuildPreview();
     }
     if (!bShot && !bBuildTarget)
-        return AimTerrain(Eye, Aim, Position, Brushes[uint8(Active.GetValue())]);
-    BuildTarget().Aim(Modes.Action(), Eye, Aim, Position, bDrag, bShot, Start);
-}
-
-GH::Planet::EBrushResult SGHPlanetView::TraceTerrain(FVector& Eye, FVector Aim,
-    const FTerrainBrush& Settings, FHitResult& Hit) const
-{
-    using GH::Planet::EBrushResult;
-    const FVector Body = Walker->GetActorLocation();
-    const double CameraRange = FVector::Dist(Eye, Body);
-    EBrushResult Result = EBrushResult::Miss;
-    if (CameraRange <= FGHCamera::NearCameraCm)
-    {
-        Result = Walker->TerrainTool().TraceBrush(Settings, Eye, Aim, Hit);
-        if (Hit.bBlockingHit || Result == EBrushResult::Pending) return Result;
-    }
-
-    // 用实际镜头找到最前方的面。远景只回传该面之前的短射线，避免大坐标在网络量化后偏离。
-    const double Length = CameraRange + 200. * Terrain->OuterRadius();
-    const FCollisionQueryParams Query(SCENE_QUERY_STAT(TerrainPointer), false, Walker.Get());
-    if (!Walker->GetWorld()->LineTraceSingleByChannel(Hit, Eye, Eye + Aim * Length, ECC_Visibility, Query)) return Result;
-    if (FVector::DistSquared(Hit.ImpactPoint, Body) > FMath::Square(Settings.RangeCm)) return EBrushResult::TooFar;
-    Eye = Hit.ImpactPoint - Aim * FMath::Min(double(Hit.Distance), FTerrainBrush::ProbeCm);
-    return Walker->TerrainTool().TraceBrush(Settings, Eye, Aim, Hit);
-}
-
-void SGHPlanetView::AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTerrainBrush Settings)
-{
-    using namespace GH::Planet;
-    const ETool Tool = Settings.Tool;
-    Settings.Tune(Walker->GetWorld());
-    const auto* State = Walker->GetWorld()->GetGameState<AGHGalaxyGameState>();
-    if (!State || State->Home().Revision() < 0 || !State->Structures().IsReady() || Settings.Revision < 0)
-    {
-        BrushHint = INVTEXT("正在同步施工现场");
-        return;
-    }
-    FHitResult Hit;
-    const EBrushResult Result = TraceTerrain(Eye, Aim, Settings, Hit);
-    if (Hit.bBlockingHit)
-    {
-        // 保留实际工具和原始档位，贴壁切换只影响预览，专服会独立复算。
-        const FGHTerrainRequest Request(*State, Settings, Eye, Aim, Hit.ImpactPoint);
-        const bool bSurface = Hit.GetComponent() && Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"));
-        if (bSurface) Settings.FitSurface(Hit,Aim);
-        const uint8 Resource = bSurface ? Terrain->SurfaceMaterial((Hit.ImpactPoint-HomeCenter)/100.,Hit.ImpactNormal)
-                                        : uint8(GH::Inventory::ResourceCount);
-        BrushHit = FBrushTarget{Request, Position, Settings, bSurface, Resource};
-    }
-    bCanBrush = Result == EBrushResult::Ready;
-    switch (Result)
-    {
-    case EBrushResult::Miss:
-        BrushHint = Tool == ETool::Dig ? INVTEXT("请瞄准地形、树干、落石或建筑") :
-            Hit.bBlockingHit ? LOCTEXT("NotGround","请指向地表") : LOCTEXT("NoHit","未对准地面");
-        return;
-    case EBrushResult::TooFar: BrushHint = FText::Format(LOCTEXT("TooFar", "请靠近目标，施工距离为 {0} 米"), FText::AsNumber(Settings.RangeCm / 100.)); return;
-    case EBrushResult::Overlap: BrushHint = LOCTEXT("Overlap", "填土会覆盖角色、树干、岩块或建筑，请调整位置"); return;
-    case EBrushResult::Blocked: BrushHint = LOCTEXT("Blocked", "前方有遮挡，请调整位置"); return;
-    case EBrushResult::Pending: BrushHint = LOCTEXT("Pending", "施工区域正在加载，请稍后再试"); return;
-    case EBrushResult::Ready: break;
-    }
-    if (!BrushHit) { bCanBrush = false; return; }
-    if (!BrushHit->bTerrain && Scene.IsValid()) BrushHit->TreeId = Scene->TreeId(Hit.GetComponent());
-    const bool bTree = BrushHit->TreeId != INDEX_NONE;
-    if (!BrushHit->bTerrain && !bTree)
-    {
-        if (auto* Rock = Cast<AGHFallenRock>(Hit.GetActor()))
-        {
-            BrushHit->TargetPiece = INDEX_NONE;
-            BrushHit->MovingTarget = Rock;
-            BrushHint = INVTEXT("破碎岩块");
-            return;
-        }
-        if (auto* Group = Cast<AGHBuildingDebris>(Hit.GetActor()))
-        {
-            BrushHit->TargetPiece = Group->GetGroupId();
-            BrushHit->MovingTarget = Group;
-            BrushHint = INVTEXT("切削建筑残件");
-        }
-        else if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());
-            Box && State->Structures().Pieces().IsValidIndex(Box->PieceIndex))
-        {
-            const auto& Part = State->Structures().Pieces()[Box->PieceIndex];
-            if (!Part.Fixed() || !Part.Owns(Box)) { bCanBrush = false; return; }
-            BrushHit->TargetPiece = Part.Id;
-            BrushHint = INVTEXT("局部拆除");
-        }
-        else bCanBrush = false;
-        return;
-    }
-    const auto* Bag = Player->FindComponentByClass<UGHInventoryComponent>();
-    const bool bFree = !bTree && Bag && Bag->GetSnapshot().bFreeTerrain;
-    if (!Bag || !Bag->GetSnapshot().Revision || (Tool != ETool::Fill && !bFree && Bag->IsPending()))
-    {
-        bCanBrush = false;
-        BrushHint = LOCTEXT("WaitInventory","正在同步材料");
-        return;
-    }
-    BrushHit->InventoryRevision = Bag->GetSnapshot().Revision;
-    using namespace GH::Inventory;
-    if (bTree)
-    {
-        const auto& Stock = Bag->GetSnapshot();
-        const int32 WoodCount = Terrain->TreeWood();
-        bCanBrush = Stock.CanReceiveMaterial(Wood) && Stock.Limit(Wood) - Stock.Quantity(Wood) >= WoodCount;
-        BrushHint = bCanBrush ? FText::Format(LOCTEXT("ChopTree", "伐木  ·  木材 +{0}"), FText::AsNumber(WoodCount))
-                             : LOCTEXT("WoodFull", "木材存放空间不足");
-    }
-    else if (Tool == ETool::Fill)
-        BrushHint = LOCTEXT("FreeFill","填充  ·  不消耗材料");
-    else
-    {
-        const auto Item = BrushHit->Material;
-        FString Hint = Item < ResourceCount ? GH::Inventory::MaterialName(Item) : TEXT("");
-        if (Settings.Tool == ETool::Tunnel) Hint += FString::Printf(TEXT("   ·   沿瞄准方向开凿 %g 米"),Settings.LengthM);
-        if (bFree) Hint += TEXT("   ·   采集无上限");
-        BrushHint = FText::FromString(Hint);
-    }
+        return BrushInput.Preview(*Walker.Get(), Eye, Aim, Position, *Active, BrushHint);
+    BuildTarget(bPassive).Aim(Modes.Action(), Eye, Aim, Position, bShot, Start);
 }
 
 #undef LOCTEXT_NAMESPACE

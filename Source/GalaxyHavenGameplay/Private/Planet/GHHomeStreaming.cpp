@@ -2,6 +2,7 @@
 #include "Planet/GHChunkStreaming.h"
 #include "Planet/GHChunkQueue.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Building/GHBuildingSync.h"
 #include "Algo/BinarySearch.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Components/DynamicMeshComponent.h"
@@ -67,6 +68,7 @@ namespace GH::Planet
         double StartTime = FPlatformTime::Seconds();
         double InstallMs = 0.;
         bool bReopen = false;
+        bool bContactsReady = false;
     };
 }
 
@@ -106,6 +108,47 @@ void AGHHomeScene::ReleaseLandingRegion(APlayerController& Player)
     Streaming->NextDemand = 0.;
 }
 
+bool AGHHomeScene::LandingCovered(const APlayerController& Player, const TSet<FIntVector>& Keys) const
+{
+    const auto* Region = Streaming ? Streaming->Landings.Find(&Player) : nullptr;
+    if (!Region || !State.IsValid() || !Streaming->bContactsReady) return false;
+    for (const auto Key : Region->Keys)
+        if (!Keys.Contains(Key)) return false;
+    if (!State->HasAuthority()) return true;
+
+    // 睡眠或移动不会推进世界修订。放行前仍要复核刚体是否在回执途中越过落地区边界。
+    const auto* Sync = Player.FindComponentByClass<UGHBuildingSync>();
+    TSet<FChunkKey> Area(Region->Keys);
+    TSet<int32> Groups;
+    TArray<uint32> CurrentRocks;
+    CollectContacts(Area, Groups, CurrentRocks);
+    return Sync && Keys.Includes(Area) && CurrentRocks == Sync->ConfirmedRocks() &&
+        Groups.Num() == Sync->ConfirmedGroups().Num() && Groups.Includes(Sync->ConfirmedGroups());
+}
+
+bool AGHHomeScene::NetworkRange(const APlayerController& Player, const TSet<FIntVector>& Previous,
+    const TMap<FIntVector, double>& Targets, TSet<FIntVector>& OutKeys, TSet<int32>& OutGroups, TArray<uint32>& OutRocks) const
+{
+    if (!bReady || !Streaming || !Streaming->bContactsReady || !State.IsValid() ||
+        !State->HasAuthority() || Player.GetWorld() != GetWorld()) return false;
+    OutKeys.Reset();
+    OutGroups.Reset();
+    OutRocks.Reset();
+    if (const auto* Landing = Streaming->Landings.Find(&Player)) OutKeys.Append(Landing->Keys);
+    if (const auto* Pawn = Player.GetPawn<AGHPlanetCharacter>(); Pawn && Pawn->GetController() == &Player)
+    {
+        // 接管角色的第一帧，流式队列可能还没有收集该角色。保持旧批直到同一份需求可用。
+        if (const auto* Demand = Streaming->Players.Find(Pawn)) Demand->Local.Subscribe(Previous, OutKeys);
+        if (Pawn->TransferUntil > GetWorld()->GetTimeSeconds())
+            if (const auto Range = FChunkBox::FromWorld(Pawn->TransferArea))
+                Range->Visit([&](FChunkKey Key) { OutKeys.Add(Key); });
+    }
+    if (OutKeys.IsEmpty()) return false;
+    for (const auto& Entry : Targets) OutKeys.Add(Entry.Key);
+    CollectContacts(OutKeys, OutGroups, OutRocks);
+    return true;
+}
+
 TOptional<FVector> AGHHomeScene::LandingCenter(const APlayerController& Player) const
 {
     if (!Streaming) return {};
@@ -127,7 +170,8 @@ bool AGHHomeScene::LandingDigest(const APlayerController& Player, int32 RegionId
             if (!ChunkInstalled(Key)) return false;
         const TSet<FChunkKey> Keys(Region->Keys);
         OutCRC = State->Home().Terrain()->RegionEditsCRC(Keys, OutCRC);
-        if (!LandingCollision(Keys, OutCRC)) return false;
+        const auto* Sync = Player.FindComponentByClass<UGHBuildingSync>();
+        if (!Sync || !LandingCollision(Keys, Sync->ConfirmedGroups(), OutCRC)) return false;
     }
     return true;
 }
@@ -260,9 +304,22 @@ bool AGHHomeScene::UpdateDemand()
     {
         const auto* Controller = It->Get();
         if (!Controller || (!State->HasAuthority() && !Controller->IsLocalController())) continue;
-        const auto* Pawn = Controller->GetPawn<AGHPlanetCharacter>();
+        auto* Pawn = Controller->GetPawn<AGHPlanetCharacter>();
         if (!Pawn || Pawn->GetController() != Controller) continue;
         Seen.Add(Pawn);
+        if (Pawn->TransferUntil > Now)
+        {
+            if (!Demand.RequireWorld(Pawn->TransferArea, 0.)) return false;
+            if (!State->HasAuthority() && !Pawn->bTransferReady)
+            {
+                const auto* Sync = Controller->FindComponentByClass<UGHBuildingSync>();
+                if (Sync && Sync->Ready() && Sync->Covers(Pawn->TransferArea) && EnsureArea(Pawn->TransferArea, 0.))
+                {
+                    Pawn->bTransferReady = true;
+                    Pawn->ServerTransferReady(Pawn->TransferId);
+                }
+            }
+        }
         const auto& Winch = Pawn->WinchTool().State();
         if (!KeepPart(Winch.A.Id) || !KeepPart(Winch.B.Id)) return false;
         auto* Previous = S.Players.Find(Pawn);
@@ -293,7 +350,9 @@ bool AGHHomeScene::UpdateDemand()
         else Demand.Require(It.Key());
     }
 
-    if (!KeepRigidBodies(Demand)) return false;
+    // 接触区索引不完整时沿用已确认批次，避免把本轮没能收集的刚体当作退订。
+    S.bContactsReady = KeepRigidBodies(Demand);
+    if (!S.bContactsReady) return false;
 
     S.Queue.UpdateOrder(Demand.Ordered());
     return true;

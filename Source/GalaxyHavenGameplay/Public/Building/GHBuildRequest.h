@@ -34,19 +34,41 @@ struct FGHDragRay
     }
 };
 
-// 手调只传整件旋转前的归一化抓点。宿主接点和可用格位均从现场重算。
+// 自动抓点可能落在光标旁的另一格。手调起步保留格差，只对原构件的同一侧面生效。
+USTRUCT()
+struct FGHSeatBias
+{
+    GENERATED_BODY()
+
+    UPROPERTY() int32 HostId = 0;
+    UPROPERTY() int8 Side = 0;
+    // 接面沿原料轴记录一维格差，地面沿网格记录二维格差。
+    UPROPERTY() int8 U = 0;
+    UPROPERTY() int8 V = 0;
+    bool SurfacePoint() const { return HostId > 0 && !Side && !U && !V; }
+    bool operator==(const FGHSeatBias&) const = default;
+};
+
+// 抓点相对整件旋转前的包围盒归一化。接点与可用格位仍从现场重算。
 USTRUCT()
 struct FGHGrip
 {
     GENERATED_BODY()
 
+    // 自动吸附只记录局部候选序号。拖建复用按下时的解，坐标和合法性始终由现场重算。
+    static constexpr uint8 MaxSeats = 5;
+    UPROPERTY() uint8 Seat = 0;
     UPROPERTY() bool bManual = false;
     UPROPERTY() FVector Local = FVector::ZeroVector;
+    UPROPERTY() FGHSeatBias Bias;
 
     bool operator==(const FGHGrip&) const = default;
     bool Valid() const
     {
-        return bManual ? !Local.ContainsNaN() && Local.GetAbsMax() <= 1. : Local.IsZero();
+        if (!bManual) return Seat < MaxSeats && Local.IsZero() && Bias == FGHSeatBias{};
+        if (Seat || Local.ContainsNaN() || Local.GetAbsMax() > 1.) return false;
+        if (Bias.Side) return Bias.HostId > 0 && Bias.Side >= -2 && Bias.Side <= 2 && Bias.U && !Bias.V;
+        return Bias.HostId >= 0 && Bias.U >= -1 && Bias.U <= 1 && Bias.V >= -1 && Bias.V <= 1;
     }
 };
 
@@ -141,6 +163,9 @@ struct FGHBuildRequest
     int32 TerrainRevision = 0;
 
     UPROPERTY()
+    uint32 CoverageGeneration = 0;
+
+    UPROPERTY()
     int32 PlacementRevision = 0;
 
     // 操作者自己的绞盘代次。旧的收绳或解除请求不能操作下一根绳。
@@ -169,6 +194,7 @@ struct FGHBuildRequest
     {
         Computed.Revision = Revision;
         Computed.TerrainRevision = TerrainRevision;
+        Computed.CoverageGeneration = CoverageGeneration;
         return StaticStruct()->CompareScriptStruct(&Computed, this, 0);
     }
 

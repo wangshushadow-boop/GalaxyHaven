@@ -2,6 +2,7 @@
 #include "Building/GHBuildGesture.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/GHPoseReady.h"
 #include "UI/Building/SGHBlueprintPanel.h"
 #include "Building/GHBlueprintComponent.h"
 #include "Components/LineBatchComponent.h"
@@ -125,7 +126,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         }
         Press(Point,true,EKeys::RightMouseButton);
         Drag(Point,End);
-        const bool bTurning = View->Camera.Controls.IsOrbiting() && View->HasMouseCapture() &&
+        const bool bTurning = View->Camera.Controls.IsOrbiting() && !View->PointerInput.IsPressed() && View->HasMouseCapture() &&
             View->GetCursor() == EMouseCursor::Default && !View->Camera.Forward().Equals(Before);
         Drag(End,Point);
         Press(Point,false,EKeys::RightMouseButton);
@@ -168,9 +169,9 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         }
         SendWalkKey(EKeys::A,true);
         Key(EKeys::B);
-        if (!View->HeldKeys.Contains(EKeys::A)) return Fail(TEXT("打开建造栏打断了行走"));
+        if (!View->Walk.HeldKeys.Contains(EKeys::A)) return Fail(TEXT("打开建造栏打断了行走"));
         SendWalkKey(EKeys::A,false);
-        if (View->HeldKeys.Contains(EKeys::A)) return Fail(TEXT("打开建造栏后未收到移动松键"));
+        if (View->Walk.HeldKeys.Contains(EKeys::A)) return Fail(TEXT("打开建造栏后未收到移动松键"));
         return Advance(4);
     case 1:
         if (!ClickButton("StockMax")) return false;
@@ -227,7 +228,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         Press(Point,true,Right);
         if (!View->Camera.Controls.IsOrbiting() || !View->HasMouseCapture()) return Fail(TEXT("施工右键未接管转镜"));
         SendWalkKey(EKeys::W,true);
-        if (!View->HeldKeys.Contains(EKeys::W)) return Fail(TEXT("施工转镜期间无法行走"));
+        if (!View->Walk.HeldKeys.Contains(EKeys::W)) return Fail(TEXT("施工转镜期间无法行走"));
         SendWalkKey(EKeys::W,false);
         View->RotateView(FVector2D(0,55));
         View->ZoomCamera(1.);
@@ -263,7 +264,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         {
             SendWalkKey(EKeys::D,true);
             const bool bClicked = ClickButton("StockMaterial1");
-            const bool bMoving = View->HeldKeys.Contains(EKeys::D);
+            const bool bMoving = View->Walk.HeldKeys.Contains(EKeys::D);
             SendWalkKey(EKeys::D,false);
             if (!bClicked || !bMoving || !View->Blueprints->Browsing() || View->Modes.Building())
                 return Fail(TEXT("单击材料不得打断行走或开始施工"));
@@ -290,6 +291,19 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
     case 85:
         if (!FindWidget(View.ToSharedRef(),"StockDropCount") || !View->Blueprints->Typing() ||
             !ClickButton("StockDropCancel")) return Fail(TEXT("拖出材料应先选择丢下数量并允许取消"));
+        return Advance(90);
+    case 90:
+        Move(A,false);
+        Press(A,true);
+        Move(B,true);
+        Press(B,false);
+        return Advance(91);
+    case 91:
+        Press(B,true);
+        Press(B,false);
+        if (!View->Blueprints->Typing() || !View->HasKeyboardFocus()) return Fail(TEXT("点击场景后数量选择状态错误"));
+        Key(EKeys::Escape);
+        if (!View->Blueprints->Browsing() || View->Blueprints->Typing()) return Fail(TEXT("失焦后 Esc 应只关闭数量选择"));
         return Advance(86);
     case 86:
         if (View->Blueprints->Typing() || View->Modes.Building() || Available != StockBefore ||
@@ -301,7 +315,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
             if (!FindWidget(View->Blueprints.ToSharedRef(),Tag)) return Fail(TEXT("构件列表缺少内置构件或新建入口"));
         if (!TurnOutsidePanel()) return Fail(TEXT("构件页外右键转镜应保留目录和光标"));
         SendWalkKey(EKeys::D,true);
-        if (!View->HeldKeys.Contains(EKeys::D)) return Fail(TEXT("构件页拦截了移动键"));
+        if (!View->Walk.HeldKeys.Contains(EKeys::D)) return Fail(TEXT("构件页拦截了移动键"));
         SendWalkKey(EKeys::D,false);
         Key(EKeys::Tab);
         return Advance(7);
@@ -311,6 +325,15 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         if (!TurnOutsidePanel()) return Fail(TEXT("背包外右键转镜应保留背包和光标"));
         Key(EKeys::I);
         if (View->Modes.BagOpen()) return Fail(TEXT("I 未关闭背包"));
+        if (bGUI)
+        {
+            const auto Side = EKeys::ThumbMouseButton;
+            const int32 Slot = View->Preferences->Conflict(FInputChord(EKeys::I));
+            if (!View->Preferences->Bind(Slot,FInputChord(Side))) return Fail(TEXT("背包侧键绑定失败"));
+            Press(B,true,Side);
+            Press(B,false,Side);
+            return Advance(92);
+        }
         if (bPack)
         {
             Key(EKeys::J);
@@ -322,6 +345,18 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         }
         Key(EKeys::B);
         return Advance(8);
+    case 92:
+    {
+        if (!View->Modes.BagOpen()) return Fail(TEXT("侧键未打开背包"));
+        const FVector2D SlotPoint = Center("PackResource0");
+        Press(SlotPoint,true,EKeys::ThumbMouseButton);
+        Press(SlotPoint,false,EKeys::ThumbMouseButton);
+        const int32 Slot = View->Preferences->Conflict(FInputChord(EKeys::ThumbMouseButton));
+        if (View->Modes.BagOpen() || !View->Preferences->Bind(Slot,FInputChord(EKeys::I)))
+            return Fail(TEXT("背包内侧键未关闭背包或恢复绑定失败"));
+        Key(EKeys::B);
+        return Advance(8);
+    }
     case 70:
     {
         const auto WindowBox = FindWidget(View.ToSharedRef(),"BagWindow");
@@ -379,9 +414,32 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         Press(B,false);
         if (View->Hotbar->Model().Get(7) != GH::Pack::FBinding::Stock(1,Player == 1 ? EGHShape::Rod1 : EGHShape::Rod4))
             return Fail(TEXT("拖动到第八格未保留材质和规格"));
+        A = Center("HotbarToggle");
+        if (!ClickButton("HotbarToggle")) return Fail(TEXT("快捷栏无法收起"));
+        return Advance(93);
+    case 93:
+    {
+        auto& Bar = View->Hotbar->Model();
+        const auto Choice = Bar.Get(7);
+        if (!Bar.IsHidden() || View->Hotbar->PointAt(B,Choice) || !A.Equals(Center("HotbarToggle"),1.))
+            return Fail(TEXT("收起快捷栏后旧格仍可绑定或按钮发生位移"));
+        if (View->IsWorldPoint(A) || !View->Hotbar->PointAt(A,Choice) || Bar.CanDropHere())
+            return Fail(TEXT("折叠按钮不应穿透场景或接受绑定"));
+        Bar.ClearTarget();
         Key(EKeys::Eight);
-        if (View->BlueprintActive() || !View->Modes.Building() || View->Construction.Part() != View->Hotbar->Model().Get(7).Spec || Rev || Available != StockBefore)
-            return Fail(TEXT("按 8 未仅切换到相应方材"));
+        if (View->BlueprintActive() || !View->Modes.Building() || View->Construction.Part() != Choice.Spec || Rev || Available != StockBefore)
+            return Fail(TEXT("隐藏快捷栏时按 8 未仅切换到相应方材"));
+        GH::PoseTests::CaptureFrame(TEXT("HotbarHidden"),true);
+        return Advance(94);
+    }
+    case 94:
+        if (!View->IsWorldPoint(B) || !ClickButton("HotbarToggle")) return Fail(TEXT("隐藏区域拦截场景输入或无法展开"));
+        GH::PoseTests::CaptureFrame(TEXT("HotbarVisible"),true);
+        return Advance(95);
+    case 95:
+        if (!View->Hotbar->Contains(B) || View->IsWorldPoint(B) ||
+            View->Construction.Part() != View->Hotbar->Model().Get(7).Spec || View->Placements.Pending())
+            return Fail(TEXT("展开后快捷格未恢复或误触发施工"));
         UE_LOG(LogTemp,Display,TEXT("NetworkHotbar OK slot8=%s"),Player == 1 ? TEXT("Rod1") : TEXT("Rod4"));
         return true;
     case 9:
@@ -514,14 +572,17 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
             // 相机与拖建分别接收输入，观察期间不能重新取终点或提前提交。
             const auto Draft = *View->Construction.Shown();
             const auto Before = View->Camera.Forward();
+            const auto EndPoint = View->AimPoint();
             const auto Right = EKeys::RightMouseButton;
             Press(B,true,Right);
             SendWalkKey(EKeys::W,true);
-            const bool bWalking = View->HeldKeys.Contains(EKeys::W);
+            const bool bWalking = View->Walk.HeldKeys.Contains(EKeys::W);
             SendWalkKey(EKeys::W,false);
+            // 到达窗口边缘时屏幕坐标不再变化，原始相对位移仍然有效。
             View->OnMouseMove(View->GetCachedGeometry(),FPointerEvent(FSlateApplication::CursorPointerIndex,
-                B+FVector2D(24,0),B,TSet<FKey>{Left,Right},EKeys::Invalid,0,{}));
-            if (!bWalking || Before.Equals(View->Camera.Forward())) return Fail(TEXT("拖建期间未响应行走或右键环视"));
+                EndPoint,EndPoint,FVector2D(24,0),TSet<FKey>{Left,Right},{}));
+            if (!bWalking || Before.Equals(View->Camera.Forward()) || !View->AimPoint().Equals(EndPoint))
+                return Fail(TEXT("拖建环视应响应相对移动并保持原终点"));
             Press(B,false,Right);
             if (!View->HasMouseCapture() || !View->Construction.Draft().Stroke || View->Camera.Controls.IsOrbiting())
                 return Fail(TEXT("松右键须保留左键拖建"));
@@ -554,7 +615,7 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
             if (View->Construction.Draft().Stroke || !View->Camera.Controls.IsOrbiting() || !View->HasMouseCapture())
                 return Fail(TEXT("先松左键应结束拖建并保持环视"));
             Press(B,false,EKeys::RightMouseButton);
-            if (View->HasMouseCapture() || View->Camera.Controls.IsOrbiting() || View->bBuildCapture)
+            if (View->HasMouseCapture() || View->Camera.Controls.IsOrbiting() || View->PointerInput.IsPressed() || View->bBuildCapture)
                 return Fail(TEXT("最后松右键未归还指针"));
         }
         if (bBatch && View->Construction.Alignment.Mode() == EGHBuildPattern::Volume) return Advance(34);
@@ -620,11 +681,15 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         // 选区轮廓是世界线，检查实际注册的线段，不能只检查 Slate 面板是否隐藏。
         auto* Lens = PC->GetViewTarget();
         if (!View->Camera.Active() || Lens == Pawn) return Fail(TEXT("框选时主镜头未接管"));
-        const auto PreviewLines = [Lens]
+        auto* PreviewHost = View->Scene.Get();
+        if (!PreviewHost || Lens->FindComponentByTag<ULineBatchComponent>(TEXT("HomeBuildingOutline")))
+            return Fail(TEXT("蓝图轮廓应由地表现场承载"));
+        const auto PreviewLines = [PreviewHost]
         {
             int32 Count = 0;
-            for (const auto* Batch : TInlineComponentArray<ULineBatchComponent*>(Lens))
-                if (Batch->IsRegistered()) Count += Batch->BatchedLines.Num();
+            for (const auto* Batch : TInlineComponentArray<ULineBatchComponent*>(PreviewHost))
+                if (Batch->IsRegistered() && Batch->ComponentHasTag(TEXT("HomeBuildingOutline")))
+                    Count += Batch->BatchedLines.Num();
             return Count;
         };
         const int32 Lines = PreviewLines();
@@ -641,6 +706,15 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         auto Name = StaticCastSharedPtr<SEditableTextBox>(FindWidget(View.ToSharedRef(),"BlueprintName"));
         if (!Name || !ClickButton("BlueprintName") || !View->Blueprints->Typing())
             return Fail(TEXT("组合名称输入框未获取焦点"));
+        const auto Title = Name->GetText().ToString();
+        PC->SetViewTarget(Pawn);
+        View->Tick(Geo,Now,0.f);
+        Slate.ProcessKeyCharEvent(FCharacterEvent(TEXT('x'),{},0u,false));
+        const bool bUnchanged = !View->Blueprints->Typing() && Name->GetText().ToString() == Title;
+        PC->SetViewTarget(Lens);
+        View->Tick(Geo,Now,0.f);
+        if (!bUnchanged || !ClickButton("BlueprintName") || !View->Blueprints->Typing())
+            return Fail(TEXT("切镜后名称框仍接收字符或无法恢复编辑"));
         // 分开发送按键和字符事件，检验重绑定逻辑不会截走输入法提交的文本。
         Key(EKeys::B);
         Slate.ProcessKeyCharEvent(FCharacterEvent(TEXT('b'),{},0u,false));
@@ -661,6 +735,32 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
             return Fail(TEXT("保存后构件列表缺少新构件"));
         A = Center("BuildSet0");
         B = Center("Hotbar8");
+        auto* Lens = PC->GetViewTarget();
+        const auto& Geo = View->GetCachedGeometry();
+        const auto Original = View->Hotbar->Model().Get(7);
+        Move(A,false);
+        Press(A,true);
+        Move(B,true);
+        if (!View->Blueprints->HasMouseCapture() || !View->Hotbar->Model().CanDropHere())
+            return Fail(TEXT("蓝图拖动未捕获鼠标或未命中快捷栏"));
+        PC->SetViewTarget(Pawn);
+        View->Tick(Geo,Now,0.f);
+        const bool bReleased = !View->Blueprints->HasMouseCapture() && !View->Hotbar->Model().CanDropHere();
+        Press(B,false);
+        PC->SetViewTarget(Lens);
+        View->Tick(Geo,Now,0.f);
+        if (!bReleased || !View->Blueprints->Browsing() || View->Hotbar->Model().Get(7) != Original)
+            return Fail(TEXT("外部切镜后蓝图拖动未取消或错误绑定"));
+
+        // 切镜与松键之间没有 Tick，也不能进入场景预览。
+        Move(A,false);
+        Press(A,true);
+        PC->SetViewTarget(Pawn);
+        Press(A,false);
+        PC->SetViewTarget(Lens);
+        if (!View->Blueprints->Browsing() || View->Blueprints->HasMouseCapture())
+            return Fail(TEXT("同帧切镜仍选中蓝图或保留了鼠标捕获"));
+
         Move(A,false);
         Press(A,true);
         Move(B,true);
@@ -672,8 +772,10 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
             return Fail(TEXT("组合快捷格或重读内容不符"));
         Key(EKeys::B);
         if (View->BlueprintActive() || View->Modes.Building()) return Fail(TEXT("关闭目录不应进入建造模式"));
+        if (!View->IsMouseLook()) View->ApplyViewReply(View->MouseLook(true));
+        if (!View->IsMouseLook()) return Fail(TEXT("快捷组合切换前未进入环视"));
         Key(EKeys::Eight);
-        if (!View->Blueprints->Quick()) return Fail(TEXT("按 8 未进入组合预览"));
+        if (!View->Blueprints->Quick() || View->IsMouseLook()) return Fail(TEXT("按 8 未进入自由指针组合预览"));
         return Advance(48);
     }
     case 48:
@@ -681,7 +783,25 @@ bool FGHStockUITestRun::Tick(FAutomationTestBase& Test)
         const auto* Library = PC->FindComponentByClass<UGHBlueprintComponent>();
         if (!Library || !Library->Completed()) return false;
         if (Library->Result()!=EPlacement::Ready) return Fail(TEXT("专服未接受个人组合"));
+
+        // 检查场景起按点，避免落点本身不可施工时掩盖双击穿透。
+        const auto Gap = (Center("Hotbar8")+Center("Hotbar9"))*.5;
+        auto Path = Slate.LocateWindowUnderMouse(Gap,{Window.ToSharedRef()});
+        if (!Path.ContainsWidget(View->Hotbar.Get())) return Fail(TEXT("未命中快捷栏间隙"));
+        const auto Before = View->PointerInput.PressPoint;
+        const auto Reply = Slate.RoutePointerDoubleClickEvent(Path,
+            FPointerEvent(FSlateApplication::CursorPointerIndex,Gap,Gap,{Left},Left,0,{}));
+        Press(Gap,false);
+        if (!Reply.IsEventHandled() || !View->PointerInput.PressPoint.Equals(Before) || View->HasMouseCapture())
+            return Fail(TEXT("快捷栏间隙双击穿透到组合施工"));
+
+        auto& Bar = View->Hotbar->Model();
+        const auto Preset = GH::Pack::FBinding::Preset(0,1);
+        if (!Bar.BindSlot(8,Preset,Stock.Layout)) return Fail(TEXT("绑定第二个快捷组合失败"));
+        Key(EKeys::Nine);
+        if (!View->Blueprints->Quick() || Bar.Selected()!=Preset) return Fail(TEXT("更换快捷组合失败"));
         Key(EKeys::Escape);
+        if (!View->IsMouseLook()) return Fail(TEXT("连续更换快捷组合后未恢复环视"));
         if (View->BlueprintActive() || Rev != Revision || Available != StockBefore-Paid || View->Placements.Pending())
             return Fail(TEXT("取消组合发生误提交"));
         return Advance(21);

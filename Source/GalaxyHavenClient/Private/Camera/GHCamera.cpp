@@ -6,15 +6,23 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Settings/GHPlayerSettings.h"
+#include "Planet/GHHomeScene.h"
 
 AActor* FGHCamera::Actor() const
 {
     return Camera.Get();
 }
 
+bool FGHCamera::OwnsView(const APlayerController* Player, const ACameraActor* Lens)
+{
+    // 混合期间 GetViewTarget 已指向目标镜头，画面和输入要等 UE 完成交接。
+    const auto* View = Player ? Player->PlayerCameraManager.Get() : nullptr;
+    return Lens && View && !View->PendingViewTarget.Target && View->ViewTarget.Target == Lens;
+}
+
 bool FGHCamera::Active() const
 {
-    return Camera.IsValid() && Owner.IsValid() && Owner->GetViewTarget() == Camera.Get();
+    return OwnsView(Owner.Get(), Camera.Get());
 }
 
 FGHCamera::EOwnership FGHCamera::SyncOwnership(bool bLook)
@@ -24,6 +32,7 @@ FGHCamera::EOwnership FGHCamera::SyncOwnership(bool bLook)
     bSuspended = bNowSuspended;
     if (!bSuspended) return bResumeLook ? EOwnership::ResumeLook : EOwnership::Resumed;
     bResumeLook = bLook;
+    Controls.Reset();
     ClearEffects();
     return EOwnership::Suspended;
 }
@@ -87,6 +96,25 @@ void FGHCamera::Close()
     }
     if (auto* Actor = Camera.Get()) Actor->Destroy();
     *this = {};
+}
+
+void FGHCamera::SetMode(EMode Next, AActor& Walker)
+{
+    if (!Active() || (Next == Mode && Subject.Get() == &Walker)) return;
+    Controls.Reset();
+    ClearEffects();
+    Mode = Next;
+    if (Next == EMode::Orbit)
+    {
+        SetOrbit((Walker.GetActorLocation() - GH::Planet::HomeCenter).Rotation(), OrbitAltitude());
+        return;
+    }
+
+    bPendingLanding = false;
+    if (Subject.Get() == &Walker) return;
+    Subject = &Walker;
+    Heading = Walker.GetActorForwardVector();
+    PreviousUp = Walker.GetActorUpVector();
 }
 
 void FGHCamera::SyncFacing(FVector Facing) const

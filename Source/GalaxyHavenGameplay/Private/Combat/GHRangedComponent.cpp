@@ -28,7 +28,6 @@ void UGHRangedComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(UGHRangedComponent, Shots);
-    DOREPLIFETIME_CONDITION(UGHRangedComponent, Spent, COND_OwnerOnly);
     DOREPLIFETIME_CONDITION(UGHRangedComponent, Bow, COND_SimulatedOnly);
     DOREPLIFETIME_CONDITION(UGHRangedComponent, Firearm, COND_SimulatedOnly);
 }
@@ -40,8 +39,11 @@ AGHPlanetCharacter& UGHRangedComponent::Character() const
 
 UGHInventoryComponent* UGHRangedComponent::Inventory() const
 {
-    auto* Controller = Character().GetController();
-    return Controller ? Controller->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+    const auto& Pawn = Character();
+    auto* Controller = Pawn.GetController();
+    if (!Controller || Controller->GetPawn() != &Pawn) return nullptr;
+    auto* Bag = Controller->FindComponentByClass<UGHInventoryComponent>();
+    return Bag && Bag->GetSnapshot().Revision ? Bag : nullptr;
 }
 
 const GH::Pack::FRangedProfile* UGHRangedComponent::RangedProfile() const
@@ -109,7 +111,7 @@ void UGHRangedComponent::Reload()
 void UGHRangedComponent::Equipped(const UGHInventoryComponent& Bag)
 {
     if (Character().HeldItem() == EGHHeldItem::Firearm)
-        QueueAutoReload(ReadMagazine(RangedProfile(), &Bag));
+        QueueAutoReload(ReadMagazine(RangedProfile(), Bag.Ammunition()));
 }
 
 void UGHRangedComponent::StopUse()

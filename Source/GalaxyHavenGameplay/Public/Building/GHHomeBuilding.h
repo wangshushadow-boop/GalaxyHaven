@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/BoxComponent.h"
+#include "Misc/TVariant.h"
 #include "Settings/GHRuleDefaults.h"
 #include "GHHomeBuilding.generated.h"
 
@@ -20,16 +21,57 @@ struct GALAXYHAVENGAMEPLAY_API FGHBrokenFace
     bool operator==(const FGHBrokenFace&) const = default;
 };
 
-// 未切削时沿用原始构件，首刀后只传剩余的局部实体。动态组允许单个成员被完全清空。
+struct FGHVoxelSolid;
+struct FGHRegionView;
+
+// 每层只有一种表示。完整件和空件不分配内存，复杂件的只读位图在快照之间共享。
 struct GALAXYHAVENGAMEPLAY_API FGHDrillShape
 {
     static constexpr int32 MaxBoxes = 128;
-    TArray<FBox> Boxes;
     float Remaining = 1.f;
-    bool operator==(const FGHDrillShape&) const = default;
+    bool operator==(const FGHDrillShape& Other) const;
     bool Edited() const { return Remaining < 1.f; }
-    bool Valid() const;
+    int32 NumBoxes() const;
+    FBox Box(int32 Index) const;
+    FGHRegionView Regions() const;
+    SIZE_T GetAllocatedSize() const;
+    bool Voxelized() const { return Storage.IsType<FGrid>(); }
+    int32 VoxelBytes() const;
+    // 仅在修改边界时展开，完成编辑后按成本重新选择表示。
+    TArray<FBox>& Materialize();
+    bool Optimize(const FBox& Stock);
+    bool Valid(const FBox* Stock = nullptr) const;
+    bool Serialize(FArchive& Ar);
+    // 两个形状已经过校验且具有相同毛坯范围。Rotation 将另一件转入本件局部轴。
+    bool Covers(const FGHDrillShape& Other, FQuat Rotation = FQuat::Identity) const;
+
+private:
+    friend struct FGHVoxelSolid;
+    using FGrid = TSharedRef<const FGHVoxelSolid>;
+    TVariant<TArray<FBox>,FGrid> Storage;
 };
+
+// 逐个读取局部盒。体素只展开当前访问的区域，不在每次碰撞、吸附或渲染时重建集合。
+struct FGHRegionView
+{
+    const FGHDrillShape* Shape;
+    const FBox* Stock = nullptr;
+    int32 Num() const { return Stock ? 1 : Shape->NumBoxes(); }
+    bool IsEmpty() const { return Num() == 0; }
+    FBox operator[](int32 I) const { return Stock ? *Stock : Shape->Box(I); }
+    struct FIterator
+    {
+        const FGHRegionView* View;
+        int32 Index;
+        FBox operator*() const { return (*View)[Index]; }
+        void operator++() { ++Index; }
+        bool operator!=(const FIterator& Other) const { return Index != Other.Index; }
+    };
+    FIterator begin() const { return {this,0}; }
+    FIterator end() const { return {this,Num()}; }
+};
+
+inline FGHRegionView FGHDrillShape::Regions() const { return {this}; }
 
 // 长度是库存规格，成品的用途由姿态和接触决定。
 UENUM()
@@ -111,6 +153,23 @@ namespace GH::Building
     };
 
     enum class EPart : uint8 { None, Module };
+    enum class EGeometryEdit : uint8 { Design, Damage };
+
+    // 共用入钻平面。起终点重合为圆孔，连续采样形成扫掠槽。尺寸单位为厘米。
+    struct GALAXYHAVENGAMEPLAY_API FOpening
+    {
+        FVector Start = FVector::ZeroVector;
+        FVector End = FVector::ZeroVector;
+        FVector Inward = FVector::ZeroVector;
+        double Radius = 0.;
+        double Depth = 0.;
+
+        FOpening TransformBy(const FTransform& Into) const
+        {
+            return {Into.TransformPosition(Start),Into.TransformPosition(End),
+                Into.TransformVectorNoScale(Inward),Radius,Depth};
+        }
+    };
 
     struct FMotion
     {
@@ -126,14 +185,25 @@ namespace GH::Building
     {
         EPart Kind = EPart::None;
         FGHPartSpec Spec;
+        // 现场只读实际余料。仅当战损改变实体时保留设计基线，完好件无需维护两份形状。
         FGHDrillShape Drill;
+        TOptional<FGHDrillShape> Undamaged{};
+
+        const FGHDrillShape& DesignShape() const { return Undamaged.IsSet() ? Undamaged.GetValue() : Drill; }
+        bool SameGeometry(const FPartGeometry& Other) const
+        {
+            return Kind == Other.Kind && Spec == Other.Spec && Drill == Other.Drill && Undamaged == Other.Undamaged;
+        }
+        void MirrorY();
 
         // 规格决定保守范围。绘制可以只给规格，现场碰撞还要求已指定构件类型。
         FBox StockBounds() const;
+        // 施工、落地与展示使用余料的实际投影。空间索引仍以原材保守筛选。
+        FBox SolidBoundsIn(const FTransform& Into) const;
         FVector Extent() const;
         // 返回的视图借用 Stock 或本件的有序余盒。断口追溯可指定使用未钻孔的原材。
-        TConstArrayView<FBox> Regions(FBox& Stock, bool bUndrilled = false) const;
-        int32 BoxCount() const { return Kind == EPart::Module ? (Drill.Edited() ? Drill.Boxes.Num() : 1) : 0; }
+        FGHRegionView Regions(FBox& Stock, bool bUndrilled = false) const;
+        int32 BoxCount() const { return Kind == EPart::Module ? (Drill.Edited() ? Drill.NumBoxes() : 1) : 0; }
         FBox LocalBox(int32 Index) const;
         bool ContainsLocal(const FVector& Point) const;
         // 碰撞查询沿用中心和半尺寸重建边界，实体查询直接读取钻孔余料。
@@ -194,10 +264,10 @@ namespace GH::Building
         // 是否持有建造坐标系。拼接件和基准件都按实际接触判定支撑。
         bool GroundModule() const { return Kind == EPart::Module && Id > 0 && Id == FloorId; }
         bool Anchored() const { return Contacts && Connected(); }
-        // 截短只改变规格。钻损、材料伤害和断口都会阻止按完好件复用。
+        // 主动加工的缺口属于设计。实例战损、材料伤害和断口不能作为设计复用。
         bool Intact() const
         {
-            return Drill == FGHDrillShape{} && !ModuleDamage && BrokenSupports.IsEmpty() && BrokenFaces.IsEmpty();
+            return !Undamaged.IsSet() && !ModuleDamage && BrokenSupports.IsEmpty() && BrokenFaces.IsEmpty();
         }
         FTransform Pose() const;
     };
@@ -211,7 +281,7 @@ namespace GH::Building
         TWeakObjectPtr<UGHBuildingBox> Body{};
 
         FVector Footing(int32 Index) const;
-        bool CutLocal(FVector Point, double Radius);
+        bool CutLocal(FVector Point, double Radius, EGeometryEdit Edit = EGeometryEdit::Design);
         bool HasFooting(int32 Index) const;
         bool Owns(const UGHBuildingBox* Box) const;
         bool CanReuseBody(const FPiece& Previous) const;
@@ -249,17 +319,21 @@ namespace GH::Building
         TArray<int32> Changed;
         FPiece& Add(int32 Index, const FPiece& Part);
 
-        // 只有施工会改变接头几何。破坏和失锚直接依据保留的接头结算。
+        // 施工和几何编辑按实际接触重算。仅失锚或断开接头时沿用原图。
         TSet<int32> ContactIds;
         bool bRejectDuplicate = false;
+        // 新片编号到原件编号，仅在本次提交时迁移接头和附着点。
+        TMap<int32,int32> FragmentSources;
     };
 
-    // 仅已校验的现场可以传入配套网格。独立输入先检查整表，再按球与剩余实体的交集移除。
+    // 仅已校验的现场可以传入配套网格。独立输入先检查整表，再对球内余料切削分片。
     GALAXYHAVENGAMEPLAY_API EPlacement PlanBlast(const TArray<FPiece>& Pieces, FVector Center,
         double Radius, FStructureEdit& Edit, const FBuildingGrid* Grid = nullptr);
 
     // 仅对主动拆除生效。接头、爆破和组合框选仍可选中同一构件。
     GALAXYHAVENGAMEPLAY_API EPlacement CheckDismantle(UWorld& World, const FPiece& Target);
+    // 批量拆改每笔仅遍历一次在用设施。
+    GALAXYHAVENGAMEPLAY_API TSet<int32> ProtectedSupports(UWorld& World);
     GALAXYHAVENGAMEPLAY_API FText PlacementMessage(EPlacement Result);
 
 }

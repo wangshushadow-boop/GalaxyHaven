@@ -513,13 +513,16 @@ namespace GH::JourneyTests
                 Planet::FTerrainBrush Brush(Planet::ETool::Dig, 6);
                 Brush.Tune(World);
                 FHitResult Hit;
-                const auto Trace = Local.TerrainTool().TraceBrush(Brush, Eye, -Up, Hit);
-                if (!Part.Owns(Cast<UGHBuildingBox>(Hit.GetComponent()))) return Fail(TEXT("钻机未命中同一台面"));
+                Planet::FDrillStroke Cut;
+                if (Local.TerrainTool().TraceBrush(Brush,Eye,-Up,Hit) != Planet::EBrushResult::Ready ||
+                    !Part.Owns(Cast<UGHBuildingBox>(Hit.GetComponent())) || !Cut.Advance(0,Hit,Brush.CuttingRadiusCm()))
+                    return Fail(TEXT("钻机未命中同一台面"));
+                const auto Opening = Galaxy->Structures().CheckOpening(Cut,0);
                 if (Step == 3)
                 {
                     if (Bag.StockCount(1,EGHShape::Rod2) != 0 || Bag.Revision != Placed.InventoryRevision)
                         return Fail(TEXT("台面应一次扣完七根方材"));
-                    if (Trace != Planet::EBrushResult::Ready || CheckDismantle(*World, Part) != EPlacement::Ready)
+                    if (Opening != EPlacement::Ready || CheckDismantle(*World, Part) != EPlacement::Ready)
                         return Fail(TEXT("未建厂就禁止钻切台面"));
                     // 先登记并报价真实改造，确认替换平台木方的唯一阻碍是后来开工的设施。
                     if (!RefitUpload)
@@ -551,7 +554,7 @@ namespace GH::JourneyTests
                             Bag.StockCount(2,EGHShape::Rod2),Plan.Cost.Required(Stock::Index(2,EGHShape::Rod2))));
                     return Wait(Journey, Journey.SendDefinition(Action::BuildMill, 8001), 4);
                 }
-                if (Trace != Planet::EBrushResult::Blocked || CheckDismantle(*World, Part) != EPlacement::MillInUse)
+                if (Opening != EPlacement::MillInUse || CheckDismantle(*World, Part) != EPlacement::MillInUse)
                     return Fail(TEXT("本地预览未保护工单台面"));
                 FGHBuildRequest Intent, Build;
                 Intent.Eye = Eye;

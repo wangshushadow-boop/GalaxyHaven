@@ -137,8 +137,14 @@ namespace GH::Building::BuildIcons
         Icon.Render(Display,[&](auto Box)
         {
             for (const FPiece& Part : Blueprint.Parts)
-                if (Stock::ValidMaterial(Part.Spec.Material))
-                    Box(Part.Pose(),Part.Extent(),FBuildingView::Paint(Part.Spec));
+            {
+                if (!Stock::ValidMaterial(Part.Spec.Material)) continue;
+                const auto Pose = Part.Pose();
+                const auto Color = FBuildingView::Paint(Part.Spec);
+                FBox StockBox;
+                for (const auto& Region : Part.Regions(StockBox))
+                    Box(FTransform(Pose.GetRotation(),Pose.TransformPosition(Region.GetCenter())),Region.GetExtent(),Color);
+            }
         });
         return MakeImage(Display,Icon,Hover);
     }

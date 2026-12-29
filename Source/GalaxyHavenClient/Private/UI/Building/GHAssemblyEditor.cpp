@@ -24,18 +24,24 @@ namespace GH::Building
             SLATE_END_ARGS()
             void Construct(const FArguments&, const FBlueprintDesign& Design, const TArray<int32>& Marked, int32 Plane)
             {
+                const auto Project = [Plane](FVector P)
+                {
+                    return FVector2D(Plane == 2 ? P.Y : P.X, Plane ? -P.Z : -P.Y);
+                };
                 for (const auto& Part : Design.Parts)
                 {
-                    const FBox B = Part.WorldBounds();
-                    const auto Project = [Plane](FVector P)
+                    const auto Pose = Part.Pose();
+                    const bool bSelected = Marked.Contains(Part.Id);
+                    FBox StockBox;
+                    for (const auto& Region : Part.Regions(StockBox))
                     {
-                        return FVector2D(Plane == 2 ? P.Y : P.X, Plane ? -P.Z : -P.Y);
-                    };
-                    FBox2D Rect(ForceInit);
-                    Rect += Project(B.Min);
-                    Rect += Project(B.Max);
-                    Bounds += Rect;
-                    Rects.Add({Rect, Marked.Contains(Part.Id)});
+                        const FBox B = Region.TransformBy(Pose);
+                        FBox2D Rect(ForceInit);
+                        Rect += Project(B.Min);
+                        Rect += Project(B.Max);
+                        Bounds += Rect;
+                        Rects.Add({Rect,bSelected});
+                    }
                 }
             }
             virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D(180,104); }

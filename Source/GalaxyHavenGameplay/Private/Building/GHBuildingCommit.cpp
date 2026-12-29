@@ -22,6 +22,7 @@ namespace GH::Building
         AGHBuildingDebris* Source = nullptr;
         TConstArrayView<FImpact> Impacts{};
         const FVector* BlastCenter = nullptr;
+        const TMap<int32,int32>* FragmentSources = nullptr;
     };
 }
 
@@ -39,7 +40,8 @@ EPlacement UGHBuildingState::ResolveSupports(FStructureEdit Edit, TConstArrayVie
     if (!GetOwner()->HasAuthority()) return EPlacement::Stale;
     TArray<TArray<int32>> Groups;
     if (!PrepareStock(HomePieces,Grid(),Edit,LoadRules(*GetWorld()),Groups)) return EPlacement::Stale;
-    const auto Status = Commit({Edit.Pending, Edit.Changed, Groups, nullptr, Impacts, BlastCenter}, CommitCost);
+    const auto* Sources = Edit.FragmentSources.IsEmpty() ? nullptr : &Edit.FragmentSources;
+    const auto Status = Commit({Edit.Pending, Edit.Changed, Groups, nullptr, Impacts, BlastCenter, Sources}, CommitCost);
     if (Status != EPlacement::Ready)
     {
         // 仅已结算的地基复核要自动重试。保留接触区而不缓存试算结果，重试时按最新接头再求解。
@@ -137,7 +139,7 @@ EPlacement UGHBuildingState::Commit(const FBuildingCommit& Edit, TFunctionRef<bo
     if (!Charge()) return EPlacement::Stale;
     bCommitted = true;
 
-    // 钻削保留原刚体，清理或二次断裂才移交整组。
+    // 成员不变的钻削复用原刚体。换组时从同一份运动状态释放所有新组。
     FVector Center{}, Velocity{}, Spin{};
     if (Edit.Source && (!Spawned.IsEmpty() || Edit.Parts[0].bRemoved))
     {
@@ -171,8 +173,7 @@ EPlacement UGHBuildingState::Commit(const FBuildingCommit& Edit, TFunctionRef<bo
         else Group->ApplyReleaseImpulse(HomePieces, Edit.Impacts, Edit.BlastCenter);
     }
     // 挂点必须在本次提交内复核，不能等下一帧补墙后再判定原材料是否还在。
-    OnPartsChanged.Broadcast(HomePieces, Edit.Indices);
-    OnRevisionPublished.Broadcast();
+    OnPartsChanged.Broadcast(HomePieces, Edit.Indices, Edit.FragmentSources);
     return EPlacement::Ready;
 }
 
@@ -203,35 +204,36 @@ EPlacement UGHBuildingState::Dismantle(const FPiece& Target, TFunctionRef<bool()
     return Commit({Parts, Changed, {}, Group}, CommitCost);
 }
 
-bool UGHBuildingState::CutDebris(AGHBuildingDebris& Group, int32 TargetPiece, FVector Point, double Radius)
+EPlacement UGHBuildingState::CutDebris(AGHBuildingDebris& Group, int32 TargetPiece, const FOpening& Cut)
 {
     auto* Scene = ActiveScene();
     if (!GetOwner()->HasAuthority() || !Scene || !Group.IsActiveGroup() ||
-        Scene->FindDebris(TargetPiece) != &Group) return false;
+        Scene->FindDebris(TargetPiece) != &Group) return EPlacement::Stale;
     const auto Members = DebrisMembers(TargetPiece);
-    const auto& Shapes = Group.GetMembers();
-    if (Members.Num() != Shapes.Num()) return false;
-    const FVector Local = Group.GetActorTransform().InverseTransformPosition(Point);
-    int32 Index = INDEX_NONE;
-    FVector CutPoint = FVector::ZeroVector;
-    double Best = 4.;
-    for (int32 I = 0; I < Shapes.Num(); ++I)
+    if (Members.IsEmpty() || Members.Num() != Group.GetMembers().Num() || !Grid()) return EPlacement::Stale;
+    FStructureEdit Edit;
+    const auto Result = PlanOpening(Cut,Members,&Edit);
+    if (Result != EPlacement::Ready) return Result;
+    FStockModel Model{HomePieces,Edit,{}};
+    TArray<TArray<int32>> Groups;
+    if (!Edit.FragmentSources.IsEmpty() && !Model.Prepare(*Grid())) return EPlacement::Stale;
+    if (!RegroupDebris(Edit.Pending,Groups)) return EPlacement::Stale;
+    if (Groups.Num() == 1 && Groups[0].Num() == Members.Num() && Edit.FragmentSources.IsEmpty())
     {
-        const auto& Member = Shapes[I];
-        const FVector P = Member.Relative.InverseTransformPosition(Local);
-        const double Distance = Member.LocalDistanceSquared(P);
-        if (Distance >= Best) continue;
-        Best = Distance;
-        Index = Members[I];
-        CutPoint = P;
+        // 只改变局部形状时保留原刚体，未命中的同组成员不重复发布。
+        Groups.Reset();
+        int32 Write = 0;
+        for (int32 I = 0; I < Members.Num(); ++I)
+        {
+            if (Edit.Pending[I].Drill == HomePieces[Members[I]].Drill) continue;
+            Edit.Changed[Write] = Members[I];
+            if (Write != I) Edit.Pending[Write] = MoveTemp(Edit.Pending[I]);
+            ++Write;
+        }
+        Edit.Changed.SetNum(Write,EAllowShrinking::No);
+        Edit.Pending.SetNum(Write,EAllowShrinking::No);
     }
-    if (Index == INDEX_NONE) return false;
-    FPiece Next = HomePieces[Index];
-    if (!Next.CutLocal(CutPoint, Radius)) return false;
-    if (!Next.BoxCount() && !Members.ContainsByPredicate([&](int32 I)
-        { return I != Index && HomePieces[I].BoxCount(); }))
-        return Dismantle(HomePieces[Index]) == EPlacement::Ready;
-    return Commit({MakeArrayView(&Next, 1), MakeArrayView(&Index, 1), {}, &Group}) == EPlacement::Ready;
+    return Commit({Edit.Pending,Edit.Changed,Groups,&Group,{},nullptr,&Edit.FragmentSources});
 }
 
 bool UGHBuildingState::SplitDebris(AGHBuildingDebris& Source, double Speed, FVector LocalPoint)

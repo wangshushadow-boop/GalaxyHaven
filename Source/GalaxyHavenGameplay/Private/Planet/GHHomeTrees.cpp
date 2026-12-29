@@ -1,3 +1,4 @@
+#include "Planet/GHHomeTrees.h"
 #include "Planet/GHHomeScene.h"
 #include "Algo/BinarySearch.h"
 #include "Components/CapsuleComponent.h"
@@ -5,31 +6,49 @@
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 
-namespace
+namespace GH::Planet
 {
-    // 只索引阻挡移动和工具的树干。胶囊轴两端各缩进一个半径。
-    struct FTrunk
+    bool TreeHasGround(const UWorld& World, const AActor& Owner, const FTree& Tree)
     {
-        FVector Center;
-        FVector Up;
-        double Radius;
-        double HalfHeight;
+        const FVector Root = HomeCenter + Tree.RootM * 100.;
+        const FVector Up = Tree.RootM.GetSafeNormal();
+        FHitResult Hit;
+        return World.LineTraceSingleByObjectType(Hit, Root + Up * 50., Root - Up * 35.,
+            FCollisionObjectQueryParams(ECC_WorldStatic), FCollisionQueryParams(SCENE_QUERY_STAT(TreeRoot), true)) &&
+            Hit.GetActor() == &Owner && Hit.GetComponent() && Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"));
+    }
 
-        explicit FTrunk(const GH::Planet::FTree& Tree)
-        {
-            Up = Tree.RootM.GetSafeNormal();
-            const double Top = Tree.HeightM * 60.;
-            constexpr double Buried = 30.;
-            Center = GH::Planet::HomeCenter + Tree.RootM * 100. + Up * ((Top - Buried) * .5);
-            Radius = Tree.RadiusM * 100.;
-            HalfHeight = FMath::Max(Radius, (Top + Buried) * .5);
-        }
+    FTrunk::FTrunk(const FTree& Tree)
+    {
+        Up = Tree.RootM.GetSafeNormal();
+        const double Top = Tree.HeightM * 60.;
+        constexpr double Buried = 30.;
+        Center = HomeCenter + Tree.RootM * 100. + Up * ((Top - Buried) * .5);
+        Radius = Tree.RadiusM * 100.;
+        HalfHeight = FMath::Max(Radius, (Top + Buried) * .5);
+    }
 
-        FBox Bounds() const
-        {
-            return FBox::BuildAABB(Center, Up.GetAbs() * (HalfHeight - Radius) + FVector(Radius));
-        }
-    };
+    FBox FTrunk::Bounds() const
+    {
+        return FBox::BuildAABB(Center, Up.GetAbs() * (HalfHeight - Radius) + FVector(Radius));
+    }
+
+    UCapsuleComponent* FTrunk::Install(AActor& Owner) const
+    {
+        auto* Body = NewObject<UCapsuleComponent>(&Owner, NAME_None, RF_Transient);
+        Body->ComponentTags.Add(TEXT("HomeTree"));
+        Body->SetMobility(EComponentMobility::Static);
+        Body->InitCapsuleSize(float(Radius), float(HalfHeight));
+        Body->SetWorldLocationAndRotation(Center, FQuat::FindBetweenNormals(FVector::UpVector, Up));
+        Body->SetGenerateOverlapEvents(false);
+        Body->SetCollisionObjectType(ECC_WorldDynamic);
+        Body->SetCollisionResponseToAllChannels(ECR_Block);
+        Body->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+        Body->RegisterComponent();
+        if (Body->IsRegistered() && Body->IsPhysicsStateCreated()) return Body;
+        Body->DestroyComponent();
+        return nullptr;
+    }
 }
 
 bool AGHHomeScene::IsTreeActive(int32 Id) const
@@ -61,8 +80,9 @@ void AGHHomeScene::RemoveTrees(TConstArrayView<int32> Ids)
     if (!Changed.IsEmpty()) OnTreeSlotsChanged.Broadcast(Changed);
 }
 
-bool AGHHomeScene::SyncTrees(TConstArrayView<FIntVector> ChangedKeys)
+bool AGHHomeScene::SyncTrees(TConstArrayView<FIntVector> ChangedKeys, TConstArrayView<int32> Restored)
 {
+    using GH::Planet::FTrunk;
     const auto Field = State->Home().Terrain();
     const auto Trees = Field->Trees();
     // 天然位置在本次访问内不变。索引只存槽位，砍伐和冲毁记录始终按编号查询。
@@ -75,7 +95,11 @@ bool AGHHomeScene::SyncTrees(TConstArrayView<FIntVector> ChangedKeys)
         }
     }
     TSet<int32> Candidates;
-    if (ChangedKeys.IsEmpty())
+    if (!Restored.IsEmpty())
+    {
+        for (int32 Slot : Restored) Candidates.Add(Slot);
+    }
+    else if (ChangedKeys.IsEmpty())
     {
         for (int32 I = 0; I < Trees.Num(); ++I) Candidates.Add(I);
     }
@@ -96,17 +120,8 @@ bool AGHHomeScene::SyncTrees(TConstArrayView<FIntVector> ChangedKeys)
             continue;
         }
         if (IsTreeActive(Tree.Id)) continue;
-        auto* Body = NewObject<UCapsuleComponent>(this);
-        Body->ComponentTags.Add(TEXT("HomeTree"));
-        Body->SetMobility(EComponentMobility::Static);
-        Body->InitCapsuleSize(float(Trunk.Radius), float(Trunk.HalfHeight));
-        Body->SetWorldLocationAndRotation(Trunk.Center, FQuat::FindBetweenNormals(FVector::UpVector, Trunk.Up));
-        Body->SetGenerateOverlapEvents(false);
-        Body->SetCollisionObjectType(ECC_WorldDynamic);
-        Body->SetCollisionResponseToAllChannels(ECR_Block);
-        Body->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-        Body->RegisterComponent();
-        if (!Body->IsRegistered() || !Body->IsPhysicsStateCreated())
+        auto* Body = Trunk.Install(*this);
+        if (!Body)
         {
             bReady = false;
             State->Home().Fail(INVTEXT("树木碰撞创建失败，请重新连接服务器。"));
@@ -115,7 +130,9 @@ bool AGHHomeScene::SyncTrees(TConstArrayView<FIntVector> ChangedKeys)
         Trunks.Add(Tree.Id, Body);
         Changed.Add(I);
     }
-    if (!ChangedKeys.IsEmpty() && !Changed.IsEmpty()) OnTreeSlotsChanged.Broadcast(Changed);
+    // 释放订阅时还原天然远景，即使该处没有安装树干碰撞。
+    if (!Restored.IsEmpty()) OnTreeSlotsChanged.Broadcast(Restored);
+    else if (!ChangedKeys.IsEmpty() && !Changed.IsEmpty()) OnTreeSlotsChanged.Broadcast(Changed);
     return !Changed.IsEmpty();
 }
 
@@ -152,18 +169,11 @@ bool AGHHomeScene::PrepareTrees(const TMap<FIntVector, float>& Samples, TArray<i
 TArray<int32> AGHHomeScene::UnsupportedTrees(TConstArrayView<int32> Roots) const
 {
     TArray<int32> Lost;
-    const FCollisionQueryParams Query(SCENE_QUERY_STAT(TreeRoot), true);
-    const FCollisionObjectQueryParams Ground(ECC_WorldStatic);
     const auto Trees = State->Home().Terrain()->Trees();
     for (int32 I : Roots)
     {
         const auto& Tree = Trees[I];
-        const FVector Root = GH::Planet::HomeCenter + Tree.RootM * 100.;
-        const FVector Up = Tree.RootM.GetSafeNormal();
-        FHitResult Hit;
-        if (!GetWorld()->LineTraceSingleByObjectType(Hit, Root + Up * 50., Root - Up * 35., Ground, Query) ||
-            Hit.GetActor() != this || !Hit.GetComponent() || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")))
-            Lost.Add(Tree.Id);
+        if (!GH::Planet::TreeHasGround(*GetWorld(), *this, Tree)) Lost.Add(Tree.Id);
     }
     return Lost;
 }

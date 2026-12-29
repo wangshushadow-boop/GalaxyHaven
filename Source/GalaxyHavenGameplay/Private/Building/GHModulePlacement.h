@@ -42,6 +42,9 @@ namespace GH::Building::Module
     double ContactArea(FContactEnd Lower, FContactEnd Upper, FVector& Center);
     // 判断几何接面是否存在，保留断口和钻损前的历史边时使用。
     bool HasContactGeometry(const FPiece& Lower, const FPiece& Upper, bool bUndrilled);
+    // 分片沿用原上件的坐标系。仅在仍有实体接面时返回该接面继承的局部断口。
+    bool SplitContact(const FPiece& Lower, const FPiece& Upper, const FPiece& Source, int32 SourceLower,
+        TArray<FGHBrokenFace>& Cuts);
     // 与未钻损的保留接面求交。没有剩余面积时返回 false。
     bool ClipBrokenFace(const FPiece& Lower, const FPiece& Upper, FGHBrokenFace& Face);
     bool ValidBrokenFace(const FPiece& Lower, const FPiece& Upper, const FGHBrokenFace& Face);
@@ -55,6 +58,6 @@ namespace GH::Building::Module
         FGHGrip Grip = {}, FQuat Twist = FQuat::Identity, FGripFrame* Match = nullptr,
         TConstArrayView<FPiece> Scene = {}, const FBuildingGrid* Grid = nullptr);
     EPlacement Preview(const AGHPlanetCharacter& Pawn, const TArray<FPiece>& Parts, const FHitResult& Hit,
-        FGHPartSpec Spec, FPiece& Part, FGHBuildRequest& Request, FText* Hint,
-        const FBuildingGrid* Grid, FConstructionPlan& Plan);
+        FGHPartSpec Spec, FPiece& Part, FGHBuildRequest& Request, EPlacement Prerequisite,
+        const FBuildingGrid* Grid, FConstructionPlan& Plan, const FQuat* Heading);
 }

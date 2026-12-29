@@ -15,6 +15,40 @@ UGHJourney::UGHJourney()
     SetIsReplicatedByDefault(true);
 }
 
+void UGHJourney::RestorePlayer(FGHPlayerJourney&& Saved)
+{
+    if (bBound || !GetOwner()->HasAuthority()) return;
+    Journal = MoveTemp(Saved.Journal);
+    Rewards = MoveTemp(Saved.Rewards);
+    Rewards.Refresh(Journal.Loot);
+    Journal.Camp = Saved.Camp.Get();
+    Journal.Mill = Saved.Mill.Get();
+    // 弱引用失效表示离线时失厂。已交付、待领取和营地工单各自保持原状态。
+    if (!Saved.Mill.IsExplicitlyNull() && (!Journal.Mill || !Journal.Mill->HasSupport()))
+        Production.MillLost(*this);
+    Production.Commit(*this, Saved.RemainingSeconds);
+    bBound = true;
+}
+
+void UGHJourney::ReleasePlayer(FGHPlayerJourney& Out)
+{
+    if (!bBound) return;
+    bBound = false;
+    Out.RemainingSeconds = Production.Stop(*this);
+    Out.Camp = Journal.Camp.Get();
+    Out.Mill = Journal.Mill.Get();
+    Journal.Camp = Journal.Mill = nullptr;
+    Journal.Loot = {};
+    Journal.Order.EndTime = 0.;
+    Out.Journal = MoveTemp(Journal);
+    Out.Rewards = MoveTemp(Rewards);
+    Journal = {};
+    Rewards = {};
+    Receipts.Reset();
+    Highest = 0;
+    GuardReceipt = {};
+}
+
 void UGHJourney::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
@@ -103,7 +137,7 @@ void UGHJourney::EndSwordGuard(AGHPlanetCharacter& Fighter, int32 Press, int32 L
 void UGHJourney::ServerSwordGuard_Implementation(AGHPlanetCharacter* Fighter, bool bRaised, int32 Press,
     int32 ExpectedLife, uint8 Entry)
 {
-    if (GetNetMode() != NM_DedicatedServer || Press <= 0) return;
+    if (!bBound || GetNetMode() != NM_DedicatedServer || Press <= 0) return;
     const bool bCurrent = IsValid(Fighter) && CastChecked<APlayerController>(GetOwner())->GetPawn() == Fighter &&
         Fighter->Hands().HeldEntry() == Entry;
     if (!bRaised)
@@ -128,7 +162,7 @@ void UGHJourney::ServerSwordGuard_Implementation(AGHPlanetCharacter* Fighter, bo
 
 void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
 {
-    if (GetNetMode() != NM_DedicatedServer || !Authority.IsBound()) return;
+    if (!bBound || GetNetMode() != NM_DedicatedServer || !Authority.IsBound()) return;
     FGHReceipt Response;
     Response.Id = Request.Id;
     Response.Action = Request.Action;

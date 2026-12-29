@@ -5,9 +5,11 @@
 
 namespace GH::Building::Blueprint
 {
-    inline constexpr uint16 Format = 10, Catalog = 2;
+    inline constexpr uint16 Format = 12, Catalog = 2;
     inline constexpr int32 PageBytes = 4096;
     inline constexpr int32 HandleBytes = 4 * sizeof(uint32);
+    // 含几何标记和额外支撑数，变长的盒、体素和支撑编号另计。
+    inline constexpr int64 BasePartBytes = 5 + 7*sizeof(int32) + 19*sizeof(double);
     inline constexpr int32 FooterBytes = 4 * sizeof(int32) + 1;
     inline constexpr int32 MaxUpload = MaxDesignBytes + MaxDesignParts * sizeof(int32) + FooterBytes;
     // 一个可靠通道只保留一小批未确认的页。服务端只接收顺序数据。

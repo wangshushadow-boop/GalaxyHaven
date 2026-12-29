@@ -11,30 +11,45 @@ void FGHProductionRuntime::SetOperating(UGHJourney& Session, bool bRunning)
     if (IsValid(Station)) Station->SetOperating(Session, bRunning);
 }
 
-void FGHProductionRuntime::Commit(UGHJourney& Session)
+void FGHProductionRuntime::Commit(UGHJourney& Session, TOptional<float> RemainingSeconds)
 {
-    const auto& J = Session.State();
-    const bool bStart = J.Order.Stage == EGHOrder::Running;
-    if (bStart)
+    auto& J = Session.Journal;
+    const bool bRunning = J.Order.Stage == EGHOrder::Running;
+    if (IsValid(J.Mill))
     {
-        Session.GetWorld()->GetTimerManager().SetTimer(Timer,
-            FTimerDelegate::CreateWeakLambda(&Session, [this, &Session] { Finish(Session); }),
-            J.Order.DurationMs / 1000.f, false);
-        SetOperating(Session, true);
+        J.Mill->Operator = &Session;
+        // 暂停释放台面，重连后待领成品也要恢复保护。
+        if (J.Order.FacilityId) J.Mill->SetInUse(bRunning || J.Order.Stage == EGHOrder::Ready);
     }
-    // 完工只停机，取走成品或退料后才解除支撑占用。
-    if (J.Order.FacilityId && IsValid(J.Mill)) J.Mill->SetInUse(bStart);
+    if (!bRunning) return;
+    const float Seconds = RemainingSeconds.Get(J.Order.DurationMs / 1000.f);
+    J.Order.EndTime = Session.GetWorld()->GetTimeSeconds() + Seconds;
+    if (Seconds <= 0.f) return Finish(Session);
+    Session.GetWorld()->GetTimerManager().SetTimer(Timer,
+        FTimerDelegate::CreateWeakLambda(&Session, [this, &Session, Id = J.Order.Id]
+        {
+            if (Session.IsBound() && Session.State().Order.Id == Id) Finish(Session);
+        }), Seconds, false);
+    SetOperating(Session, true);
 }
 
-void FGHProductionRuntime::Stop(UGHJourney& Session)
+float FGHProductionRuntime::Stop(UGHJourney& Session)
 {
     const auto& J = Session.State();
+    float Remaining = 0.f;
     if (J.Order.Stage == EGHOrder::Running)
     {
-        Session.GetWorld()->GetTimerManager().ClearTimer(Timer);
+        auto& Timers = Session.GetWorld()->GetTimerManager();
+        Remaining = FMath::Max(0.f, Timers.GetTimerRemaining(Timer));
+        Timers.ClearTimer(Timer);
         SetOperating(Session, false);
     }
-    if (IsValid(J.Mill)) J.Mill->SetInUse(false);
+    if (IsValid(J.Mill) && J.Mill->Operator.HasSameIndexAndSerialNumber(TWeakObjectPtr<UGHJourney>(&Session)))
+    {
+        J.Mill->SetInUse(false);
+        J.Mill->Operator.Reset();
+    }
+    return Remaining;
 }
 
 void FGHProductionRuntime::Finish(UGHJourney& Session)

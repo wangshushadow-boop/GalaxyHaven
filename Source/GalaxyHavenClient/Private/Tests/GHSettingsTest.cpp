@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "UI/Inventory/GHHotbar.h"
 #include "UI/Settings/SGHSettingsMenu.h"
+#include "Widgets/Layout/SScrollBox.h"
 #include "Tests/GHSlateTest.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
@@ -25,23 +26,16 @@ bool FGHSettingsTest::RunTest(const FString&)
 {
     using namespace GH::Options;
     using namespace GH::SlateTests;
-    FGHCameraControls Pointer;
-    TestTrue(TEXT("环视以 Slate 捕获为准"), Pointer.IsLook(true) && !Pointer.IsLook(false));
-    Pointer.Press();
-    Pointer.Move(16.);
-    TestTrue(TEXT("按下并移动四像素仍可单击"), !Pointer.IsLook(true) && Pointer.CanClick(16.) && !Pointer.CanClick(17.));
-    Pointer.Move(17.);
-    Pointer.Move(0.);
-    TestTrue(TEXT("拖出容差再回来仍是拖动"), Pointer.IsDragging() && !Pointer.CanClick(0.));
-    Pointer.Reset();
-    Pointer.Orbit();
-    TestTrue(TEXT("临时转镜不算环视或左键按压"), Pointer.IsOrbiting() && !Pointer.IsLook(true) && !Pointer.IsPressed());
-    Pointer.Reset();
-    TestTrue(TEXT("归还捕获不残留转镜和拖动"), !Pointer.IsOrbiting() && !Pointer.IsDragging() && Pointer.IsLook(true));
+    FGHCameraControls Controls;
+    TestTrue(TEXT("环视以 Slate 捕获为准"), Controls.IsLook(true) && !Controls.IsLook(false));
+    Controls.Orbit();
+    TestTrue(TEXT("临时转镜不算环视"), Controls.IsOrbiting() && !Controls.IsLook(true));
+    Controls.Reset();
+    TestTrue(TEXT("归还捕获不残留转镜"), !Controls.IsOrbiting() && Controls.IsLook(true));
 
-    Pointer.RememberLook(true);
-    Pointer.OpenSettings(false, true);
-    TestTrue(TEXT("面板与设置独立恢复环视"), Pointer.ResumeLook() && !Pointer.ResumeSettings(true) && Pointer.ResumeSettings(false));
+    Controls.RememberLook(true);
+    Controls.OpenSettings(false, true);
+    TestTrue(TEXT("面板与设置独立恢复环视"), Controls.ResumeLook() && !Controls.ResumeSettings(true) && Controls.ResumeSettings(false));
 
     using GH::Planet::EInputLoss;
     using GH::Planet::FAttackInput;
@@ -156,7 +150,7 @@ bool FGHSettingsTest::RunTest(const FString&)
             if (Run->bReload)
             {
                 CheckValues();
-                Run->Step=11;
+                Run->Step=13;
                 return false;
             }
             for (const auto& D : Registry())
@@ -178,7 +172,18 @@ bool FGHSettingsTest::RunTest(const FString&)
             SendWalkKey(EKeys::W,true);
             Tap(EKeys::Escape);
             SendWalkKey(EKeys::W,false);
-            TestTrue(TEXT("Esc 中断本地移动，释放光标"),View->Menu->Active() && View->HeldKeys.IsEmpty() && !View->HasMouseCapture());
+            TestTrue(TEXT("Esc 中断本地移动，释放光标"),View->Menu->Active() && View->Walk.HeldKeys.IsEmpty() && !View->HasMouseCapture());
+            {
+                auto* PC = World->GetFirstPlayerController();
+                const auto& Geo = View->GetCachedGeometry();
+                PC->SetViewTarget(PC->GetPawn());
+                View->Tick(Geo,Now,0.f);
+                Tap(EKeys::Escape);
+                TestTrue(TEXT("外部镜头期间暂停设置输入"),View->Menu->Active() && !View->Menu->HasKeyboardFocus());
+                PC->SetViewTarget(View->Camera.Actor());
+                View->Tick(Geo,Now,0.f);
+                TestTrue(TEXT("切回后设置页恢复焦点"),View->Menu->HasKeyboardFocus());
+            }
             Tap(EKeys::Tab);
             TestFalse(TEXT("菜单不穿透"),View->Modes.BagOpen());
             break;
@@ -224,9 +229,40 @@ bool FGHSettingsTest::RunTest(const FString&)
         case 7:
             if (!ClickButton("ReplaceBinding")) return false;
             TestTrue(TEXT("替换冲突解除旧绑定"),Settings->Resolve(EKeys::S,{})==EKeys::W && !Settings->Binding(2).Key.IsValid());
-            if (!ClickButton("ResetPage")) return false;
+            if (!TestTrue(TEXT("主键和备用键都被占用时恢复需确认"),
+                Settings->Bind(1,FInputChord(EKeys::Down),true) && ClickButton("RestoreBinding1") &&
+                Settings->Resolve(EKeys::S,{})==EKeys::W && Settings->Resolve(EKeys::Down,{})==EKeys::W)) return true;
             break;
         case 8:
+            if (!ClickButton("CancelBinding")) return false;
+            TestTrue(TEXT("取消单项恢复不改动任一键位"),Settings->Resolve(EKeys::S,{})==EKeys::W &&
+                Settings->Resolve(EKeys::Down,{})==EKeys::W && !Settings->Binding(2).Key.IsValid() && !Settings->Binding(3).Key.IsValid());
+            if (!ClickButton("RestoreBinding1")) return false;
+            break;
+        case 9:
+        {
+            if (!ClickButton("ReplaceBinding")) return false;
+            TestTrue(TEXT("确认后同时恢复主键和备用键"),Settings->Resolve(EKeys::S,{})==EKeys::S &&
+                Settings->Resolve(EKeys::Down,{})==EKeys::S && !Settings->Binding(0).Key.IsValid() && !Settings->Binding(1).Key.IsValid());
+            const auto List=StaticCastSharedPtr<SScrollBox>(FindWidget(View->Menu.ToSharedRef(),"SScrollBox"));
+            const auto Window=Slate.FindWidgetWindow(View.ToSharedRef());
+            if (!TestTrue(TEXT("在滚动列表内录入按键"),List && Window && ClickButton("Bind0"))) return true;
+            const auto& Geo=List->GetCachedGeometry();
+            const auto Point=Geo.LocalToAbsolute(Geo.GetLocalSize()*.5f);
+            const auto Path=Slate.LocateWindowUnderMouse(Point,{Window.ToSharedRef()});
+            const auto Wheel=[&] {
+                Slate.RouteMouseWheelOrGestureEvent(Path,FPointerEvent(FSlateApplication::CursorPointerIndex,
+                    Point,Point,{},EKeys::MouseWheelAxis,-1.f,{}));
+            };
+            Wheel();
+            TestTrue(TEXT("录入滚轮时列表不滚动"),Path.ContainsWidget(List.Get()) && List->GetScrollOffset()==0 &&
+                Settings->Resolve(EKeys::MouseScrollDown,{})==EKeys::W);
+            Wheel();
+            TestTrue(TEXT("录入结束恢复列表滚动"),List->GetScrollOffset()>0);
+            if (!ClickButton("ResetPage")) return false;
+            break;
+        }
+        case 10:
         {
             if (!ClickButton("Bind0")) return false;
             Tap(Forward);
@@ -270,7 +306,7 @@ bool FGHSettingsTest::RunTest(const FString&)
             if (!Page(3)) return false;
             break;
         }
-        case 9:
+        case 11:
             if (!TestTrue(TEXT("仅保留统一拼装选项，旧吸附与分件步长已退役"),
                 FindWidget(View.ToSharedRef(),"Reverse").IsValid() &&
                 !FindWidget(View.ToSharedRef(),"Snap") && !FindWidget(View.ToSharedRef(),"WallTurn") &&
@@ -281,30 +317,30 @@ bool FGHSettingsTest::RunTest(const FString&)
             Settings->Set(EId::Opacity,.5);
             if (!Page(4)) return false;
             break;
-        case 10:
+        case 12:
             if (!TestTrue(TEXT("HUD 颜色选择"),ClickButton("Tint2") && Settings->Get(EId::Tint)==2)) return true;
             Settings->Set(EId::FPS,Run->bSecond);
             CheckValues();
             if (!ClickButton("Done")) return false;
             break;
-        case 11:
+        case 13:
         {
             TestTrue(TEXT("回到原鼠标模式"),!View->Menu->Active() && View->IsMouseLook()==Run->bLook);
             TestEqual(TEXT("相机实际视野"),CastChecked<ACameraActor>(View->Camera.Actor())->GetCameraComponent()->FieldOfView,float(Fov));
             SendWalkKey(Forward,true);
-            TestTrue(TEXT("改绑后驱动角色"),View->HeldKeys.Contains(EKeys::W));
+            TestTrue(TEXT("改绑后驱动角色"),View->Walk.HeldKeys.Contains(EKeys::W));
             SendWalkKey(Forward,false);
             Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::LeftControl,Ctrl,0,false,0,0));
             Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::O,Ctrl,0,false,0,0));
-            TestTrue(TEXT("备用键也驱动角色"),View->HeldKeys.Contains(EKeys::W));
+            TestTrue(TEXT("备用键也驱动角色"),View->Walk.HeldKeys.Contains(EKeys::W));
             SendWalkKey(EKeys::LeftControl,false);
             TestFalse(TEXT("组合键不触发单独的 Ctrl 翻滚"),View->Walker->HasPendingRoll());
             SendWalkKey(Forward,true);
             Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::O,{},0,true,0,0));
             SendWalkKey(Forward,false);
-            TestTrue(TEXT("修饰键松开后，重复事件仍沿用按下时的移动绑定"),View->HeldKeys.Contains(EKeys::W));
+            TestTrue(TEXT("修饰键松开后，重复事件仍沿用按下时的移动绑定"),View->Walk.HeldKeys.Contains(EKeys::W));
             SendWalkKey(EKeys::O,false);
-            TestTrue(TEXT("先松 Ctrl 也能停止移动"),View->HeldKeys.IsEmpty());
+            TestTrue(TEXT("先松 Ctrl 也能停止移动"),View->Walk.HeldKeys.IsEmpty());
             const auto Stock = GH::Pack::FBinding::Stock(1,EGHShape::Rod1);
             View->ApplyViewReply(View->UseChoice(Stock));
             TestTrue(TEXT("选择木方后释放光标，默认按线拖建"),!View->IsMouseLook() &&
@@ -334,7 +370,12 @@ bool FGHSettingsTest::RunTest(const FString&)
             Scroll(.5f);
             TestTrue(TEXT("按住 R 滚动一格调角 15 度"),FMath::IsNearlyEqual(Alignment.TiltDegrees(),15.,.001));
             Scroll(-1.f,true);
+            const int32 Direction = Settings->On(EId::Reverse) ? -1 : 1;
+            TestTrue(TEXT("光标旁的倾角和累计调角同步微调结果"),View->IsBuildAdjusting(EKeys::R) &&
+                View->BuildAdjustment->TurnDegrees == Direction*14 &&
+                FMath::IsNearlyEqual(View->BuildAdjustment->TiltDegrees,14.,.001));
             SendWalkKey(EKeys::R,false);
+            TestFalse(TEXT("松开 R 收起调角提示"),View->IsBuildAdjusting(EKeys::R));
             Scroll(1.f);
             TestTrue(TEXT("Shift 反向微调一度，松开 R 不切姿态，普通滚轮不再调角"),
                 FMath::IsNearlyEqual(Alignment.TiltDegrees(),14.,.001));
@@ -343,15 +384,53 @@ bool FGHSettingsTest::RunTest(const FString&)
             Tap(EKeys::RightAlt);
             Alignment.ApplyTo(Request,{});
             TestTrue(TEXT("复位朝向保留手动抓点"),Request.Twist.IsIdentity() && Request.Grip.bManual && Request.Grip.Local.Z<0.);
-            Tap(EKeys::G);
+            const int32 GripAlt = Settings->Conflict(FInputChord(EKeys::G)) + 1;
+            const auto GripChord = [&](FKey Modifier, const FModifierKeysState& Mods)
+            {
+                TestTrue(TEXT("登记抓取组合键"),Settings->Bind(GripAlt,UGHPlayerSettings::MakeChord(EKeys::G,Mods)));
+                Slate.ProcessKeyDownEvent(FKeyEvent(Modifier,Mods,0,false,0,0));
+                Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::G,Mods,0,false,0,0));
+                SendWalkKey(Modifier,false);
+                TestTrue(TEXT("先松修饰键不打断调整"),View->IsBuildAdjusting(EKeys::G));
+                SendWalkKey(EKeys::G,false);
+            };
+            Settings->Set(EId::SprintToggle,1);
+            GripChord(EKeys::LeftShift,FModifierKeysState(true,false,false,false,false,false,false,false,false));
+            TestFalse(TEXT("Shift 组合键不切换快跑"),View->Walk.bSprintLocked);
+            Tap(EKeys::LeftShift);
+            TestTrue(TEXT("单按 Shift 仍能切换且不残留按住状态"),View->Walk.bSprintLocked && View->Walk.HeldKeys.IsEmpty());
+            Tap(EKeys::LeftShift);
+            const FModifierKeysState Shift(true,false,false,false,false,false,false,false,false);
+            for (bool bShiftFirst : {false,true})
+            {
+                if (!bShiftFirst) SendWalkKey(EKeys::R,true);
+                Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::LeftShift,Shift,0,false,0,0));
+                if (bShiftFirst) Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::R,Shift,0,false,0,0));
+                Scroll(bShiftFirst ? -1.f : 1.f,true);
+                SendWalkKey(EKeys::R,false);
+                SendWalkKey(EKeys::LeftShift,false);
+                TestFalse(TEXT("调角微调不切换快跑"),View->Walk.bSprintLocked);
+            }
+            Settings->Reset(EId::SprintToggle);
             TestTrue(TEXT("轻按恢复自动抓取，保留规格且未施工"),!Alignment.HasGrip() &&
                 View->Construction.Part() == Stock.Spec && !View->Placements.Pending());
+            SendWalkKey(EKeys::R,true);
+            Scroll(1.f);
+            SendWalkKey(EKeys::R,false);
+            GripChord(EKeys::LeftAlt,FModifierKeysState(false,false,false,false,true,false,false,false,false));
+            TestTrue(TEXT("Alt 组合键不复位朝向"),FMath::IsNearlyEqual(Alignment.TiltDegrees(),15.,.001));
+            Settings->Bind(GripAlt,FInputChord());
+            const int32 Reset = Settings->Conflict(FInputChord(EKeys::RightAlt));
+            TestTrue(TEXT("将复位朝向改绑滚轮"),Settings->Bind(Reset,FInputChord(EKeys::MouseScrollUp)));
+            Scroll(1.f);
+            TestTrue(TEXT("施工时显式绑定先于缩放"),FMath::IsNearlyZero(Alignment.TiltDegrees()));
+            Settings->Bind(Reset,FInputChord(EKeys::RightAlt));
             SendWalkKey(Forward,true);
             SendWalkKey(EKeys::LeftShift,true);
             Slate.ProcessKeyDownEvent(FKeyEvent(EKeys::LeftControl,Ctrl,0,false,0,0));
             View->InterruptInput(GH::Planet::EInputLoss::SwitchMode);
-            TestTrue(TEXT("清理地表输入后，无残留移动和冲刺"),View->HeldKeys.IsEmpty() &&
-                !View->bSprintLocked && !View->bRunLocked && View->LastForward < 0.);
+            TestTrue(TEXT("清理地表输入后，无残留移动和冲刺"),View->Walk.HeldKeys.IsEmpty() &&
+                !View->Walk.bSprintLocked && !View->Walk.bRunLocked && View->Walk.LastForward < 0.);
             SendWalkKey(EKeys::LeftControl,false);
             SendWalkKey(EKeys::LeftShift,false);
             SendWalkKey(Forward,false);
@@ -364,15 +443,18 @@ bool FGHSettingsTest::RunTest(const FString&)
                 Plate.Spec = View->Construction.Part();
                 Plate.Spec.Shape = EGHShape::Rod4;
                 Plate.LocalCm = FIntVector(0,0,10);
-                View->Buildings.ShowPreview(*View->Camera.Actor(),View->TerrainMaterial.Get(),Plate,GH::Building::EOutline::Ready);
+                View->Buildings.ShowPreview(Plate,GH::Building::EOutline::Ready);
                 View->Buildings.Outlines.MarkSurface(Plate,{},Settings->On(EId::Grid),Settings->On(EId::Guides));
-                View->Buildings.Outlines.Show(*View->Camera.Actor());
+                View->Buildings.ShowPreview(View->Buildings.Outlines);
             };
             Show();
-            auto* Mesh = View->Camera.Actor()->FindComponentByTag<UDynamicMeshComponent>(TEXT("HomeBuildingPreview"));
+            auto* PreviewHost = View->Scene.Get();
+            if (!TestNotNull(TEXT("地表现场承载建造预览"),PreviewHost)) return true;
+            TestNull(TEXT("镜头不持有建造预览"), View->Camera.Actor()->FindComponentByTag<UDynamicMeshComponent>(TEXT("HomeBuildingPreview")));
+            auto* Mesh = PreviewHost->FindComponentByTag<UDynamicMeshComponent>(TEXT("HomeBuildingPreview"));
             auto* Material = Mesh ? Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(0)) : nullptr;
             if (!TestTrue(TEXT("半透明材质生效"),Material && Material->K2_GetScalarParameterValue("PreviewOpacity")==.5f)) return true;
-            auto* Grid = View->Camera.Actor()->FindComponentByClass<ULineBatchComponent>();
+            auto* Grid = PreviewHost->FindComponentByTag<ULineBatchComponent>(TEXT("HomeBuildingOutline"));
             if (!TestTrue(TEXT("四米杆共 19 处内部刻度，每处四条边"),Grid && Grid->BatchedLines.Num() == 19*4))
                 return true;
             Settings->Set(EId::Grid,0);
@@ -382,7 +464,18 @@ bool FGHSettingsTest::RunTest(const FString&)
                 Mesh->GetMaterial(0)==View->TerrainMaterial.Get());
             Settings->Set(EId::Grid,1);
             Settings->Set(EId::Opacity,.5);
-            View->Buildings.HidePreview();
+            // 现场在星图往返时复用，旧视图的临时组件不能叠到新视图上。
+            const FVector Anchor = View->Walker->GetActorLocation();
+            View->Buildings.ShowWinchPoint(Anchor + FVector::UpVector * 100., &Anchor);
+            auto* Guide = PreviewHost->FindComponentByTag<UDynamicMeshComponent>(TEXT("HomeWinchPreview"));
+            TestTrue(TEXT("绞盘引导线与实体预览共用现场"),Guide && Guide->IsRegistered());
+            View->Buildings.UnbindScene();
+            TestTrue(TEXT("离开视图时卸载预览、网格和绞盘引导线"),
+                !Mesh->IsRegistered() && !Grid->IsRegistered() && Guide && !Guide->IsRegistered());
+            View->Buildings.BindScene(*PreviewHost, {}, View->TerrainMaterial.Get());
+            Show();
+            TestNotNull(TEXT("复用已有现场时恢复预览"),PreviewHost->FindComponentByTag<UDynamicMeshComponent>(TEXT("HomeBuildingPreview")));
+            View->Buildings.ClearPreview();
             Alignment.ResetRotation();
             Settings->Set(EId::Reverse,1);
             Tap(EKeys::R);
@@ -398,7 +491,7 @@ bool FGHSettingsTest::RunTest(const FString&)
             Tap(EKeys::Escape);
             break;
         }
-        case 12:
+        case 14:
             Tap(EKeys::Escape);
             TestFalse(TEXT("Esc 返回游戏"),View->Menu->Active());
             UE_LOG(LogTemp,Display,TEXT("NetworkPlayerSettings OK fov=%d reload=%d"),Fov,Run->bReload);

@@ -1,7 +1,10 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "UI/GHUIFocus.h"
 #include "UI/GHUILayout.h"
+#include "Engine/LocalPlayer.h"
+#include "Framework/Application/SlateUser.h"
 #include "GameFramework/PlayerController.h"
+#include "Layout/WidgetPath.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "UI/Building/SGHBlueprintPanel.h"
 #include "UI/Inventory/SGHHotbar.h"
@@ -11,9 +14,16 @@ using GH::Planet::EInputLoss;
 
 FReply SGHPlanetView::Dispatch(FKey Physical, const FInputEvent& Event, bool bDown, const FPointerEvent* Mouse)
 {
-    if (Menu->Active()) return FReply::Handled();
     if (Camera.Suspended()) return FReply::Unhandled();
-    if (Mouse && Camera.OnSurface() && Modes.PanelOpen()) return bDown ? PointerDown(*Mouse) : PointerUp(*Mouse);
+    if (Menu->Active()) return FReply::Handled();
+    if (Mouse && Camera.OnSurface() && Modes.PanelOpen() && GH::UI::IsPanelClick(Physical))
+        return bDown ? PointerDown(*Mouse) : PointerUp(*Mouse);
+    // 微调读取的是物理 Shift，优先于单键快跑和组合键延迟判定。
+    if (bDown && IsBuildAdjusting(EKeys::R) && (Physical == EKeys::LeftShift || Physical == EKeys::RightShift))
+    {
+        BuildAdjustment->TapUntil = 0.;
+        return FReply::Handled();
+    }
     const auto Context = Modes.Bindings(BlueprintControlsInput());
     const auto Logical = InputBindings.Resolve(*Preferences, Physical, Event.GetModifierKeys(), bDown, Event.IsRepeat(), Context);
     if (!Logical) return FReply::Handled();
@@ -26,7 +36,7 @@ FReply SGHPlanetView::Dispatch(FKey Physical, const FInputEvent& Event, bool bDo
         {
             if (!Logical->bDown)
             {
-                Camera.Controls.Reset();
+                PointerInput.Reset();
                 return FReply::Handled().ReleaseMouseCapture();
             }
             LastPoint = Mouse ? FVector2D(Mouse->GetScreenSpacePosition()) : AimPoint();
@@ -54,13 +64,21 @@ FReply SGHPlanetView::Dispatch(FKey Physical, const FInputEvent& Event, bool bDo
 FReply SGHPlanetView::OnKeyDown(const FGeometry&,const FKeyEvent& Event)
 {
     // 文本编辑先于改键映射，避免把文字输入转换为场景操作。
-    if (BlueprintActive() && Blueprints->Typing()) return Blueprints->Key(Event);
+    if (!Camera.Suspended() && BlueprintActive() && Blueprints->Typing()) return Blueprints->Key(Event);
     return Dispatch(Event.GetKey(),Event,true);
 }
 
 FReply SGHPlanetView::OnKeyUp(const FGeometry&,const FKeyEvent& Event)
 {
     return Dispatch(Event.GetKey(),Event,false);
+}
+
+FReply SGHPlanetView::OnPreviewMouseButtonDown(const FGeometry&, const FPointerEvent& Mouse)
+{
+    // 背包格和窗口会吞掉按下事件，侧键在控件处理点击之前走快捷键分派。
+    const FKey Button = Mouse.GetEffectingButton();
+    if (!Modes.PanelOpen() || Menu->Active() || GH::UI::IsPanelClick(Button)) return FReply::Unhandled();
+    return Dispatch(Button, Mouse, true, &Mouse);
 }
 
 FReply SGHPlanetView::OnMouseButtonDown(const FGeometry&,const FPointerEvent& Mouse)
@@ -81,23 +99,23 @@ bool SGHPlanetView::IsWorldPoint(FVector2D Position) const
     };
     return GetTickSpaceGeometry().IsUnderLocation(Position) &&
         !Over(ConstructionBar.Pin()) && !Over(EditingBar.Pin()) &&
-        !(Blueprints && Blueprints->Browsing() && Blueprints->OverPanel(Position)) &&
-        !(Blueprints && Blueprints->OverBadge(Position)) &&
-        !Over(NavigationBar.Pin()) && !Over(Hotbar) && !Over(CampButton);
+        !(Blueprints && (Blueprints->OverPanel(Position) || Blueprints->OverBadge(Position))) &&
+        !Over(NavigationBar.Pin()) && !(Hotbar && Hotbar->Contains(Position)) && !Over(CampButton);
 }
 
 FReply SGHPlanetView::CapturePress()
 {
-    // 拖建只需要 Slate 接收窗口外的松键，不占用相机的按键状态。
+    // 拖建从起按时就接收相对位移。中途按右键不用重新捕获，也不会丢掉左键的起点。
     bBuildCapture = HoldingStroke();
-    if (!bBuildCapture) Camera.Controls.Press();
+    if (bBuildCapture) return SetViewCapture(true);
+    PointerInput.Press();
     return FReply::Handled().SetUserFocus(SharedThis(this)).CaptureMouse(SharedThis(this));
 }
 
 FReply SGHPlanetView::SetViewCapture(bool bEnable)
 {
-    // 从快捷栏、目录或背包进入施工都释放光标，只有按住右键时临时接管。
-    if (!bEnable || (UsingBuildView() && !Camera.Controls.IsOrbiting())) return GH::UI::FocusPanel(AsShared());
+    if (!bEnable || (UsingBuildView() && !bBuildCapture && !Camera.Controls.IsOrbiting()))
+        return GH::UI::FocusPanel(AsShared());
     auto Reply = FReply::Handled().SetUserFocus(AsShared());
     // 后台自动化仅在 Slate 内捕获，避免锁定开发者的系统光标。
     if (FApp::IsUnattended()) return Reply.CaptureMouse(SharedThis(this));
@@ -118,7 +136,18 @@ void SGHPlanetView::ApplyViewReply(const FReply& Reply)
 
 void SGHPlanetView::ReleaseViewCapture()
 {
-    if (HasMouseCapture()) ApplyViewReply(FReply::Handled().ReleaseMouseCapture().ReleaseMouseLock());
+    // 目录、背包等子控件可独立捕获。切镜不能释放其他窗口或玩家的捕获。
+    const auto* Local = Player.IsValid() ? Player->GetLocalPlayer() : nullptr;
+    const auto User = Local ? Local->GetSlateUser() : nullptr;
+    if (!User) return;
+    const bool bCapture = User->GetWeakCursorCapturePath().ContainsWidget(this);
+    // 字符事件优先到达焦点子控件。切镜时结束文本输入，但不抢占外部窗口的焦点。
+    const bool bChildFocus = Camera.Suspended() && User->HasFocusedDescendants(AsShared());
+    if (!bCapture && !bChildFocus) return;
+    auto Reply = FReply::Handled();
+    if (bCapture) Reply.ReleaseMouseCapture().ReleaseMouseLock();
+    if (bChildFocus) Reply.SetUserFocus(AsShared());
+    ApplyViewReply(Reply);
 }
 
 void SGHPlanetView::OnFocusLost(const FFocusEvent& Event)
@@ -129,9 +158,10 @@ void SGHPlanetView::OnFocusLost(const FFocusEvent& Event)
 
 void SGHPlanetView::ResetPointerInput()
 {
+    PointerInput.Reset();
     Camera.InterruptInput();
     BuildAdjustment.Reset();
-    bDrillHeld = false;
+    BrushInput.Release();
     if (Blueprints) Blueprints->CancelPress();
     SetSwordGuard(false);
     SetAim(false);
@@ -147,7 +177,7 @@ FReply SGHPlanetView::MouseLook(bool bEnable, bool bSwitchMode)
     if (bSwitchMode) InterruptInput(EInputLoss::SwitchMode);
     else
     {
-        if (!bEnable || Modes.Building() || (bBowHeld && Camera.Controls.IsPressed()))
+        if (!bEnable || Modes.Building() || (Bow.Held() && PointerInput.IsPressed()))
         {
             if (LockedEncounter) SetCombatTarget(nullptr);
             CancelAttacks(EInputLoss::SwitchMode);
@@ -164,13 +194,13 @@ void SGHPlanetView::InterruptInput(EInputLoss Reason)
     // 背包丢失捕获只结束拖放或转镜，不能误取消已松手的攻击或行走。
     if (Reason == EInputLoss::BagCapture)
     {
+        PointerInput.Reset();
         Camera.Controls.Reset();
         if (EntryDrag().Pressed()) CancelEntry();
         return;
     }
     if (Reason == EInputLoss::OpenBag)
     {
-        ResetBuildView();
         Construction.ResetIntent();
         InputBindings.ReleasePointer([this](FKey Key) { KeyUp(Key); });
     }
@@ -179,19 +209,18 @@ void SGHPlanetView::InterruptInput(EInputLoss Reason)
 
     if (Reason == EInputLoss::WorldCapture)
     {
-        // 正常转镜结束不应抹掉已锁定的预览。
-        if (BuildFocus.Pinned() && !Camera.Controls.IsOrbiting() && !HoldingStroke() &&
-            !Camera.Controls.IsPressed() && HasKeyboardFocus()) return;
+        // 正常转镜结束保留已锁定的预览和仍按住的调整键，未命中时也可调角。
+        if ((BuildFocus.Pinned() || BuildAdjustment) && !Camera.Controls.IsOrbiting() && !HoldingStroke() &&
+            !PointerInput.IsPressed() && HasKeyboardFocus()) return;
         if (!HasTerrainTool() || !HasKeyboardFocus()) ClearBrush();
         ResetPointerInput();
         return;
     }
 
+    ResetBuildView();
     // 开包仍允许行走。切换模式和失焦都停止移动。
     if (Reason != EInputLoss::OpenBag)
     {
-        ResetBuildView();
-        LastBuildPoint.Reset();
         if (Walker.IsValid()) Walker->Actions().ClearBuffer();
         ResetEntryDrag();
         InputBindings.Reset();
@@ -199,5 +228,5 @@ void SGHPlanetView::InterruptInput(EInputLoss Reason)
     }
     ResetPointerInput();
     ClearBrush();
-    if (Reason == EInputLoss::Focus) ReleaseViewCapture();
+    if (Reason == EInputLoss::Focus && HasMouseCapture()) ReleaseViewCapture();
 }

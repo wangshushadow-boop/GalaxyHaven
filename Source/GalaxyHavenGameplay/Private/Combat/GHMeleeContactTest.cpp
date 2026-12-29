@@ -215,6 +215,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
     ON_SCOPE_EXIT { if (IsValid(Training)) Training->Destroy(); };
     auto* Bag = NewObject<UGHInventoryComponent>(First);
     Bag->RegisterComponent();
+    Bag->RestorePlayer({});
     const int32 InventoryRevision = Bag->GetSnapshot().Revision;
     Moves.Clear();
     First->SetControlRotation(FRotator(0.,180.,0.));

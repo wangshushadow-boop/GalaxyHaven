@@ -1,4 +1,5 @@
 #include "Building/GHConstructionTarget.h"
+#include "Algo/BinarySearch.h"
 #include "Building/GHBuildingView.h"
 #include "Settings/GHPlayerSettings.h"
 #include "UI/Building/GHBuildText.h"
@@ -67,7 +68,7 @@ void FConstructionTarget::AimPart(EGHBuildAction Action, FVector Eye, FVector Ai
                 if (bValid && Settings.On(GH::Options::EId::Guides)) Buildings.Outlines.MarkSnap(Point.Hit,Camera);
                 else Buildings.Outlines.MarkPoint(Point.Hit,bValid ? FLinearColor::White : FLinearColor::Red);
                 Buildings.Outlines.ReportPreview(!bValid,TEXT("SpanPoint"),Result,{},Point);
-                return Buildings.Outlines.Show(*Camera.Actor(),true);
+                return Buildings.ShowPreview(Buildings.Outlines,true);
             }
             // 第一个接点已锁定。整段沿用选中它时的吸附模式，避免起点在复算时移动。
             Request.SnapEnds = FIntPoint(Tool.Draft().Anchor->SnapEnds.X,Focus.SnapEnd());
@@ -108,7 +109,10 @@ void FConstructionTarget::PreviewStock(const FGHBuildRequest& Input, FGHBuildReq
     FConstructionPlan Plan;
     FGHBuildRequest Actual;
     FText Hint;
-    auto Result = Pawn.Construction().PreviewStock(Intent,Plan,Actual,&Hint);
+    // 起按后 Twist 已是施工坐标系内的旋转，拖建和复核直接沿用。
+    const auto* Heading = Tool.Draft().Stroke || Tool.Draft().Frozen ? nullptr : Tool.Alignment.Heading();
+    auto Result = Pawn.Construction().PreviewStock(Intent,Plan,Actual,&Hint,nullptr,Heading);
+    if (Tool.Draft().Stroke) Tool.Gesture.Observe(Actual.Drag,Plan.Drag);
     Tool.Alignment.ObserveGrip(Plan.Grip);
     const bool bSpan = Intent.Pattern == EGHBuildPattern::Span;
     if (!bSpan && Intent.bAutoStock && !Intent.LengthCm) Tool.SetLength(Actual.LengthCm);
@@ -119,7 +123,7 @@ void FConstructionTarget::PreviewStock(const FGHBuildRequest& Input, FGHBuildReq
     }
     Result = Tool.CheckTarget(Actual, Result, State->Structures().Revision(), State->Home().Revision());
     const bool bReady = Result == EPlacement::Ready;
-    const int32 Lost = DrawStock(Intent, Actual, Plan, State->Structures().Pieces(), bReady);
+    DrawStock(Intent, Actual, Plan, State->Structures().Pieces(), bReady);
     const bool bTrim = Actual.Action == EGHBuildAction::Shorten && !Plan.Updated.IsEmpty();
     const bool bRejected = !bReady && (Tool.Draft().Anchor || !Plan.Added.IsEmpty() ||
         !Plan.Updated.IsEmpty() || !Plan.Retired.IsEmpty());
@@ -160,10 +164,10 @@ void FConstructionTarget::PreviewStock(const FGHBuildRequest& Input, FGHBuildReq
         return;
     }
     Tool.Show(Actual, Plan.bRisk);
-    DescribeStock(Actual, Plan, Lost, Tool.MeasureStock(Plan.Added));
+    DescribeStock(Actual, Plan, Tool.MeasureStock(Plan.Added));
 }
 
-int32 FConstructionTarget::DrawStock(const FGHBuildRequest& Intent, const FGHBuildRequest& Actual,
+void FConstructionTarget::DrawStock(const FGHBuildRequest& Intent, const FGHBuildRequest& Actual,
     const FConstructionPlan& Plan, const TArray<FPiece>& Parts, bool bReady)
 {
     const bool bPlacing = Intent.Action == EGHBuildAction::Place;
@@ -183,30 +187,22 @@ int32 FConstructionTarget::DrawStock(const FGHBuildRequest& Intent, const FGHBui
                 Buildings.Outlines.MarkRejectedSpan(Tool.Draft().Anchor->Hit,End.Hit);
         }
     }
-    int32 Lost = 0;
     if (Actual.Action == EGHBuildAction::Shorten && !Plan.Updated.IsEmpty())
     {
         const auto& Kept = Plan.Updated[0];
         const auto Pose = Kept.Pose();
         const auto Tip = .5 * Module::SpanCm(Kept.Spec) * (Actual.bCutStart ? 1. : -1.);
         Buildings.Outlines.MarkPoint(Pose.TransformPosition(FVector(0.,0.,Tip)),FLinearColor::Yellow);
-        for (const auto& Old : Parts)
-        {
-            if (Old.Id == Kept.Id && Old.Active())
-                Buildings.Outlines.Add(Old,FLinearColor::Red);
-            else if (Old.Fixed() && (Kept.ReferencesSupport(Old.Id) || Old.ReferencesSupport(Kept.Id)) &&
-                !Module::Supports(Kept,Old) && !Module::Supports(Old,Kept))
-            {
-                ++Lost;
-                if (Old.Active()) Buildings.Outlines.Add(Old,FLinearColor(1.f,.48f,.02f));
-            }
-        }
+        const int32 Index = Algo::BinarySearchBy(Parts,Kept.Id,&FPiece::Id);
+        if (Index != INDEX_NONE && Parts[Index].Active()) Buildings.Outlines.Add(Parts[Index],FLinearColor::Red);
+        Buildings.Outlines.AddRetired(Plan.LostConnections,Parts,FLinearColor(1.f,.48f,.02f));
+        Buildings.Outlines.AddPieces(Plan.Added,Color);
     }
     Buildings.Outlines.AddPieces(Plan.Updated,Color);
     Buildings.Outlines.AddRetired(Plan.Retired,Parts,Color);
     const bool bGuides = Settings.On(GH::Options::EId::Guides);
     const bool bSnap = bGuides && Plan.Snap.IsSet();
-    if (!Plan.Added.IsEmpty())
+    if (bPlacing && !Plan.Added.IsEmpty())
     {
         const auto& First = Plan.Added[0];
         GH::Debug::ObservePlacement(*Pawn.GetWorld(),First.HostId,First.Pose().GetLocation());
@@ -221,7 +217,7 @@ int32 FConstructionTarget::DrawStock(const FGHBuildRequest& Intent, const FGHBui
         }
     }
     const auto& Shown = Plan.Added.IsEmpty() ? Plan.Skipped : Plan.Added;
-    if (!Shown.IsEmpty() && (bPlacing || !Plan.Added.IsEmpty()))
+    if (bPlacing && !Shown.IsEmpty())
         Buildings.Outlines.MarkSurface(Shown[0],Parts,Settings.On(GH::Options::EId::Grid),
             bGuides && !bSnap,Plan.Added.IsEmpty() ? FLinearColor::Red : Color);
     if (bPlacing && !bSpan && !Shown.IsEmpty() && Shown[0].FloorId)
@@ -231,11 +227,10 @@ int32 FConstructionTarget::DrawStock(const FGHBuildRequest& Intent, const FGHBui
         Tool.Alignment.ObserveView(Piece.Pose().InverseTransformPosition(Pawn.GetActorLocation()));
     }
     if (bSnap) Buildings.Outlines.MarkSnap(*Plan.Snap,Camera);
-    Buildings.Outlines.Show(*Camera.Actor(),bPlacing);
-    return Lost;
+    Buildings.ShowPreview(Buildings.Outlines,bPlacing);
 }
 
-void FConstructionTarget::DescribeStock(const FGHBuildRequest& Actual, const FConstructionPlan& Plan, int32 Lost, double Length)
+void FConstructionTarget::DescribeStock(const FGHBuildRequest& Actual, const FConstructionPlan& Plan, double Length)
 {
     FString Detail;
     if (Actual.IsRemoval())
@@ -244,7 +239,7 @@ void FConstructionTarget::DescribeStock(const FGHBuildRequest& Actual, const FCo
     }
     else if (Actual.Action == EGHBuildAction::Shorten)
         Detail = FText::Format(BuildText::Label(TEXT("黄点为保留端 · 剩 {0} cm · 失去 {1} 处连接 · 余料损耗"),
-            TEXT("Keep yellow end · {0} cm · {1} connections lost · discard offcut")),Actual.LengthCm,Lost).ToString();
+            TEXT("Keep yellow end · {0} cm · {1} connections lost · discard offcut")),Actual.LengthCm,Plan.LostConnections.Num()).ToString();
     else
     {
         Detail = FText::Format(BuildText::Label(TEXT("可放 {0} 根 · {1} cm"),

@@ -1,6 +1,6 @@
 # GalaxyHaven 共享世界架构与模块边界
 
-**2026-12-27 工作区核对。** 本文面向专用服务器和联网客户端，依据 GalaxyHaven `e48f2c5`、GameTools `27b4581` 及两边的本地修改整理。第 1 至 4 节记录源码现状，第 5 节区分本次静态统计与历史实测，第 6 节列出尚缺的验证。本次只做静态核对，当前工作区的构建和联机结果仍待确认。
+本文面向专用服务器和联网客户端。第 1 至 4 节按当前源码说明职责、提交顺序与依赖。第 5 节保留历史统计和实测条件，第 6 节列出验收计划。
 
 **核心判断**　保留现有四个 UE 模块。专服决定共享世界发生了什么，玩家会话保存个人权益，角色执行当次行动。建造、库存、工单各自维护自己的状态，发起操作的一方负责协调必须同时成功的写入。新增玩法时先确定写入方、提交时机和失败后的结果，再决定是否需要新接口。
 
@@ -97,8 +97,8 @@ flowchart TD
 
 ### 2.3 生命周期与客户端
 
-- **切换面板或失焦**　[地表视图](../Source/GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp)协调模式、指针捕获和取消。[按键映射](../Source/GalaxyHavenClient/Private/Planet/GHSettingsInput.cpp)记录按下时的绑定。关面板不能撤销专服已经收到的施工。
-- **返回星图**　释放地表相机、输入和临时表现。联机角色与碰撞继续存在。[星图](../Source/GalaxyHavenClient/Private/Galaxy/SGHGalaxyMap.cpp)保留跨视图快捷栏，重进时[重新装配外观](../Source/GalaxyHavenClient/Private/Planet/GHPlanetActors.cpp)。
+- **切换面板或失焦**　[地表视图](../Source/GalaxyHavenClient/Private/UI/Surface/GHSurfaceInput.cpp)协调模式、指针捕获和取消。[按键映射](../Source/GalaxyHavenClient/Private/Planet/GHPlanetInput.cpp)记录按下时的绑定。关面板不能撤销专服已经收到的施工。
+- **返回星图**　释放地表相机、输入和临时表现。联机角色与碰撞继续存在。[根布局](../Source/GalaxyHavenClient/Private/UI/SGHRootLayout.cpp)保留快捷栏和背包界面状态，重进时[重新装配外观](../Source/GalaxyHavenClient/Private/Planet/GHPlanetActors.cpp)。
 - **断线与空服**　新连接重新同步，原控制器的游标、回执和个人工单不具备跨会话恢复保证。仍有连接在分页时不能关闭场景。空服关闭前把活动残件的位姿、速度、角速度和休眠状态保存到组首件，同进程重开时恢复。
 - **专服进程退出**　当前没有跨进程世界存档或离线生产。本地设计文件与用户设置有各自的保存路径。将来若要求离线生产，先确定停服时间、身份和设施失稳如何影响工单。
 
@@ -175,17 +175,17 @@ flowchart LR
 
 ### 4.1 内容从哪里来，何时生效
 
-[配置手册](../GameData/README.md)维护字段、范围和操作步骤。当前工作区有 **16 张正式 CSV、240 条数据、16 份 DataTable 资产**。这是目录和数据行统计，资产与 CSV 的逐行一致性待导入检查确认。
+[配置手册](../GameData/README.md)维护字段、范围和操作步骤。当前工作区有 **17 张正式 CSV、251 条数据、17 份 DataTable 资产**。这是目录和数据行统计，资产与 CSV 的逐行一致性待导入检查确认。
 
 | 内容 | 当前定义与边界 |
 |---|---|
 | 物品与装备 | [Items](../GameData/Items/) 四表分别管理物品、近战、远程和外观，共用物品目录版本。三端加载相同配置，专服同步版本并校验持有与使用资格。 |
 | 交易、配方与设施 | [Economy](../GameData/Economy/) 三表和 [Building](../GameData/Building/) 两表定义 11 个商品、12 张配方、6 种设施及所需材料。新增同类配方改配方行和投入行，复用现有命令、计时与领取。 |
-| 技能、委托和生物 | [Combat](../GameData/Combat/) 两表定义技能与效果。[World](../GameData/World/) 四表关联委托、怪物与掉落。专服下发公开目录，[抽样权重](../Source/GalaxyHavenGameplay/Public/Journey/GHQuestCatalog.h)留在专服。接单锁定目标和报酬。 |
-| 业务数值 | [Business.csv](../GameData/Tuning/Business.csv) 有 68 个业务键。[调参索引](../Tests/debug_parameter_catalog.json)共 322 项，范围还包含其他调参项。默认值装载与当前世界的运行时覆盖分开。 |
+| 技能、委托和生物 | [Combat](../GameData/Combat/) 两表定义技能与效果。[World](../GameData/World/) 中四表关联委托、怪物与掉落，另有一张[星球模板表](../GameData/World/PlanetTemplates.csv)决定生成参数。专服下发公开目录，[抽样权重](../Source/GalaxyHavenGameplay/Public/Journey/GHQuestCatalog.h)留在专服。接单锁定目标和报酬。 |
+| 业务数值 | [Business.csv](../GameData/Tuning/Business.csv) 有 76 个业务键。[调参索引](../Tests/debug_parameter_catalog.json)还包含非业务参数，运行 `python Tests/check_debug_catalog.py` 核对数量和引用。默认值装载与当前世界的运行时覆盖分开。 |
 
 1. **导入**　[workspace.py](../Scripts/workspace.py) 先检查参数键、业务引用和索引。[导入器](../Source/GalaxyHavenGameplay/Private/Data/GHImportDataCommandlet.cpp)构造并验证候选表与跨表约束。`data --check` 用于只读比对，`data` 写入变化资产。CSV 和对应 DataTable 一起维护。
-2. **发布**　专服启动时加载目录并发布有效版本。目录加载失败时保留基础场景，相关操作仍须通过目录校验。[公开目录限制](../Source/GalaxyHavenGameplay/Private/Data/GHCatalogLimits.h)为每份 128 项，[营地界面](../Source/GalaxyHavenClient/Private/Journey/GHCampPanel.cpp)每页 16 项，界面分页不能当作网络分片。
+2. **发布**　专服启动时加载目录并发布有效版本。目录加载失败时保留基础场景，相关操作仍须通过目录校验。[公开目录限制](../Source/GalaxyHavenGameplay/Private/Data/GHCatalogLimits.h)为每份 128 项，[营地界面](../Source/GalaxyHavenClient/Private/UI/Journey/GHCampPanel.cpp)每页 16 项，界面分页不能当作网络分片。
 3. **调参**　[Data](../Source/GalaxyHavenGameplay/Private/Data/GHDataTables.cpp)读取默认值，[Tuning](../Source/GalaxyHavenGameplay/Private/Debug/GHDebugTuning.cpp)持有本世界有效值。GameState 向普通客户端同步公共规则。[F10 调试会话](../Source/GalaxyHavenGameplay/Private/Debug/GHDebugComponent.cpp)另有授权、完整快照、补丁、回执和断档恢复。只有[允许保存的项目设置](../Source/GalaxyHavenGameplay/Private/Debug/GHProjectTuning.cpp)可写回，本机画面和改键归 Client。`FreeDepthCm`、`SnapDepthCm`、`SnapExitCm` 仍参与[建造参数](../Source/GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp)读取和同步，不能仅凭预览中的引用次数删除。
 
 <a id="rules"></a>
@@ -193,19 +193,22 @@ flowchart LR
 
 ### 4.2 GameTools 的复用范围和依赖缺口
 
-抽取的判断依据是，去掉 UE 对象、游戏编号和网络会话后，普通数据能否完整表达输入、结果和失败原因，并有实际调用者。按 GalaxyHaven 生产源码的直接头文件引用，当前游戏使用 [15 个模块](../../GameTools/cmake/Modules.cmake)中的 **14 个**。
+抽取的判断依据是，去掉 UE 对象、游戏编号和网络会话后，普通数据能否完整表达输入、结果和失败原因，并有实际调用者。按 GalaxyHaven 生产源码的直接头文件引用，当前游戏覆盖 GameTools [全部 17 个模块](../../GameTools/cmake/Modules.cmake)。
 
 | 能力 | 库负责 | GalaxyHaven 保留 |
 |---|---|---|
-| Math、Building、Destruction | AABB 候选、几何查询、裁剪与差集、有向面积和形心、弹簧张力、方材择料、载荷、坍塌和连通分组 | [接面与断口](../Source/GalaxyHavenGameplay/Private/Building/GHStockContacts.cpp)、[设施覆盖](../Source/GalaxyHavenGameplay/Private/Journey/GHMillSupport.cpp)、[绞盘约束](../Source/GalaxyHavenGameplay/Private/Building/GHWinch.cpp)、材料规格、强度与物理移交 |
-| Action、Combat、Attributes、Skill、Equipment | 动作时序、连招、命中窗口、弹匣、数值与资格计算 | 输入和预测、权威角色帧、命中对象、物品目录、GAS 与表现 |
+| Math、Building、Destruction | 包围盒与格网查询、轮廓裁剪、旋转、弹簧张力、方材择料、刚体放置、拖建投影、[单次命中后的耐久](../Source/GalaxyHavenGameplay/Private/Building/GHBlockMaterial.cpp)、载荷、坍塌和连通分组 | [接面与断口](../Source/GalaxyHavenGameplay/Private/Building/GHStockContacts.cpp)、[设施覆盖](../Source/GalaxyHavenGameplay/Private/Journey/GHMillSupport.cpp)、[绞盘约束](../Source/GalaxyHavenGameplay/Private/Building/GHWinch.cpp)、材料规格、强度与物理移交 |
+| Action、Combat、Attributes、Skill、Equipment | 动作时序、连招、命中窗口、弹匣、拉弓与松弦、数值与资格计算 | 输入和预测、权威角色帧、命中对象、物品目录、GAS 与表现 |
 | Inventory、Crafting、Resource、Economy、Quest、Loot | 批量数量和格位运算、合成与工单阶段、采集、交易、进度和抽样 | 所有权、容量配置、工位、计时器、随机票号、真实入账与重放 |
-| Voxel | 独立体素算法 | 当前生产源码未直接引用。保留游戏已有球面地形和编辑流程。 |
+| Planet、Terrain | 球网、短弧与空间路径、[选点与间距](../Source/GalaxyHavenGameplay/Private/Planet/GHSurfaceSites.cpp)、顶点面积与汇流、密度及挖填 | 星球模板、随机种子、[降雨与湖泊](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeClimate.cpp)、河床、矿层和采集结算 |
+| Voxel | 单元分块、格点采样范围与受影响块反查 | [区块加载](../Source/GalaxyHavenGameplay/Private/Planet/GHChunkStreaming.cpp)、[地形编辑](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp)、碰撞和同步 |
 
-**锁定版本尚未覆盖本地接口。** [dependencies.yaml](../dependencies.yaml) 指定 `315b353`，本地 GameTools 的 HEAD 为 `27b4581`，两边还有未提交改动。对照锁定提交的文件树，当前生产代码直接引用的下列头文件在该提交中缺失，路径相对 `gametools/`。
+**锁定版本尚未覆盖本地接口。** [dependencies.yaml](../dependencies.yaml) 中的 `d205774` 缺少以下生产代码直接引用的头文件，路径相对 `gametools/`。
 
-- `action/combo.hpp`、`building/stock.hpp`、`combat/magazine.hpp`、`crafting/order.hpp`、`inventory/slots.hpp`。
-- `math/aabb_index.hpp`、`math/geometry.hpp`、`math/polygon.hpp`、`math/spring.hpp`。
+- `building/anchors.hpp`、`building/projection.hpp`、`building/rigid.hpp`。
+- `math/grid.hpp`、`math/rotation.hpp`、`planet/drainage.hpp`、`planet/sampling.hpp`。
+
+同名头文件也可能缺少接口。例如该提交的 `destruction/damage.hpp` 没有 `remaining_durability`，`voxel/chunk.hpp` 没有 `chunk_samples` 和 `chunks_for_sample`。
 
 [UE 外部模块](../Source/ThirdParty/GameTools/GameTools.Build.cs)读取游戏侧 `BuildArtifacts/GameTools/<平台>` 中的安装头和静态库。开发构建允许使用平级工作树。锁定构建要求干净的指定提交，需先确认包含所需接口的 GameTools 版本已发布，再更新锁并从干净环境验证[安装消费](../Tests/gametools_install_test.cpp)。仅有本机头文件或旧安装包不足以证明可以复现。
 
@@ -220,21 +223,21 @@ flowchart LR
 | 施工重复选料、扣费和展开 | 选料已移入 Building。普通[蓝图展开](../Source/GalaxyHavenGameplay/Private/Building/GHBlueprintPlan.cpp)成功后把草稿移交 `Added`，按组择料和付款复用候选。 | 改建比对、失败轮廓仍需草稿。保留旧件身份、复用摘要、局部跳过与整批超载拒绝。 |
 | 修复、炮击和校验重复 | [修复提交](../Source/GalaxyHavenGameplay/Private/Building/GHBlockRequest.cpp)使用规划结果。专服复核后才按实际命中点枚举炮击范围。批量校验直接按 ID 查重，已去掉旧索引类。 | 请求点与专服命中点用途不同。保留 [RebuildContacts](../Source/GalaxyHavenGameplay/Private/Building/GHSupportIndex.cpp) 和真实接面检查。 |
 | 构件、快照、残件互相搬字段 | `FPieceState` 统一现场和快照的共同数据，[残件成员](../Source/GalaxyHavenGameplay/Public/Building/GHBuildingDebris.h)复用 `FPartGeometry`。 | 不再维护双向复制清单。保留独立修订号、局部姿态、断口和删除记录，旧引用仍会用到。 |
-| 材料、装备、营地的重复入口 | [PrepareMaterials / PlanMaterials](../Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp)统一材料演算。方材加工复用一次配方解析。换装和目录命令分别按明确编号提交。 | 直接入账和普通计划对零变化的处理不同。禁止从手持动作反推同类武器型号，禁止为缺失编号补旧默认值。 |
+| 材料、装备、营地的重复入口 | [PrepareMaterials / PlanMaterials](../Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp)统一材料演算。[方材加工](../Source/GalaxyHavenGameplay/Private/Inventory/GHStock.cpp)由 `QuoteStockCraft` 统一计算费用、可做数量和状态，专服按权威快照重新报价。[接单资格](../Source/GalaxyHavenGameplay/Private/Journey/GHProgressPlans.cpp)由 `CheckAcceptQuest` 检查当前进度和领取历史。换装和目录命令分别按明确编号提交。 | 直接入账和普通计划对零变化的处理不同。禁止从手持动作反推同类武器型号，禁止为缺失编号补旧默认值。 |
 | 受击与进度混杂 | 角色受击和复活已从训练兽实现中分离。生物共用命中入口，工单、设施、掉落队列各自推进。 | 保留野兽和训练兽的预警、仇恨、贡献、奖励与复活差异。 |
-| 面板重复操作或判断同步 | 普通和组合施工已共享[放置确认](../Source/GalaxyHavenClient/Private/Building/GHBuildTool.cpp)、[预览绘制](../Source/GalaxyHavenClient/Private/Building/GHBlueprintPreview.cpp)与[费用文本](../Source/GalaxyHavenClient/Private/Building/GHBuildText.cpp)。 | [蓝图面板](../Source/GalaxyHavenClient/Private/Building/GHBlueprintInput.cpp)仍参与失效清理。上传取消、炮击反馈和普通放置有独立语义。 |
-| 旧协议与未使用的包装 | 当前[联机版本](../Config/DefaultGame.ini)为 `1.0.0.2`。[蓝图格式](../Source/GalaxyHavenGameplay/Private/Building/GHBlueprintTransfer.h)为 `Format=10`、`Catalog=2`，解码只接收当前格式。原 `HandEntry`、`SendQuest`、`SendSkill`、`MakeInventory` 和 `MakePack` 已无调用。 | 按[开发约定](../AGENTS.md)只维护当前版本。会话内的旧断口、已开工快照和回执历史仍是当前玩法数据。 |
+| 面板重复操作或判断同步 | 普通和组合施工已共享[放置确认](../Source/GalaxyHavenClient/Private/Building/GHBuildTool.cpp)、[预览绘制](../Source/GalaxyHavenClient/Private/Building/GHBlueprintPreview.cpp)与[费用文本](../Source/GalaxyHavenClient/Private/UI/Building/GHBuildText.cpp)。 | [蓝图面板](../Source/GalaxyHavenClient/Private/UI/Building/GHBlueprintInput.cpp)仍参与失效清理。上传取消、炮击反馈和普通放置有独立语义。 |
+| 旧协议与未使用的包装 | 项目版本以 [DefaultGame.ini](../Config/DefaultGame.ini) 的 `ProjectVersion` 为准。[蓝图格式](../Source/GalaxyHavenGameplay/Private/Building/GHBlueprintTransfer.h)为 `Format=10`、`Catalog=2`，解码只接收当前格式。原 `HandEntry`、`SendQuest`、`SendSkill`、`MakeInventory` 和 `MakePack` 已无调用。 | 按[开发约定](../AGENTS.md)只维护当前版本。会话内的旧断口、已开工快照和回执历史仍是当前玩法数据。 |
 
 <a id="size"></a>
 <a id="dispatch"></a>
 
 ## 5. 规模、实测与决策依据
 
-### 5.1 当前代码量
+### 5.1 2026-12-27 代码量快照
 
 统计快照取自 2026-12-27 12:14（本机时间）。沿用上一版边界设计的口径，用 `git ls-files -co --exclude-standard -- Source` 枚举实际存在的 `.h / .cpp / .inl`，含未忽略的新文件、注释、空行和生产文件内的条件测试。路径含 `Tests` 或文件名以 `Test.cpp` 结尾的单列。排除引擎、外部库、生成物与构建脚本。
 
-| GalaxyHaven | 原基线文件 / 行 | 本次核对文件 / 行 | 行数变化 |
+| GalaxyHaven | 原基线文件 / 行 | 快照文件 / 行 | 行数变化 |
 |---|---:|---:|---:|
 | Gameplay | 202 / 24,714 | 220 / 24,690 | −24 |
 | Client | 133 / 23,904 | 133 / 23,677 | −227 |
@@ -243,7 +246,7 @@ flowchart LR
 | **生产合计** | **353 / 50,797** | **374 / 50,519** | **−278** |
 | 独立测试 | 104 / 22,949 | 105 / 23,350 | +401 |
 
-原目标是将 50,797 行减至最多 25,398 行。按当前工作区还差 **25,121 行**。这只是两次快照的差值，包含同期功能和文件拆分，不能归功于某一轮重构。迁入 GameTools、资产或生成代码的实现要另计。评审优先检查一个规则还要改几处、同一数据保留了几份、失败和重放是否仍然正确。现有证据不足以承诺功能不变且减半。
+原目标是将 50,797 行减至最多 25,398 行。按当时快照还差 **25,121 行**。这只是两次快照的差值，包含同期功能和文件拆分，不能归功于某一轮重构。迁入 GameTools、资产或生成代码的实现要另计。评审优先检查一个规则还要改几处、同一数据保留了几份、失败和重放是否仍然正确。现有证据不足以承诺功能不变且减半。
 
 ### 5.2 旧版本验证记录
 
@@ -275,7 +278,7 @@ flowchart LR
 
 ## 6. 待办与验收顺序
 
-**优先处理依赖可复现性。** 先核对两仓当前修改和实际消费的接口，完成 GameTools 版本发布与依赖对齐，再从干净工作树核验锁定构建。以下为后续工作，本次文档整理未执行这些操作。
+**优先处理依赖可复现性。** 先核对两仓当前修改和实际消费的接口，完成 GameTools 版本发布与依赖对齐，再从干净工作树核验锁定构建。下表是发布前验收清单。
 
 | 顺序 | 下一步 | 完成条件 |
 |---|---|---|

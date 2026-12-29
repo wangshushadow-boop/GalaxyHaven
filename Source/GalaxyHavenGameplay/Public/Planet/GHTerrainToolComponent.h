@@ -2,6 +2,7 @@
 
 #include "Components/ActorComponent.h"
 #include "Engine/NetSerialization.h"
+#include "Building/GHHomeBuilding.h"
 #include "Planet/GHHomeTerrain.h"
 #include "GHTerrainToolComponent.generated.h"
 
@@ -11,6 +12,17 @@ class AGHGalaxyGameState;
 namespace GH::Planet
 {
     enum class EBrushResult { Ready, Miss, TooFar, Overlap, Blocked, Pending };
+
+    // 固定构件在世界空间连续取点，运动组在刚体空间取点。两端独立从射线命中推进。
+    struct GALAXYHAVENGAMEPLAY_API FDrillStroke : Building::FOpening
+    {
+        uint32 Id = 0;
+        int32 TargetId = 0;
+        TWeakObjectPtr<AActor> Moving;
+        FTransform Frame() const;
+        bool Project(FVector Eye, FVector Aim, double Length, FHitResult& Hit) const;
+        bool Advance(uint32 StrokeId, const FHitResult& Hit, double RadiusCm);
+    };
 }
 
 // 射线和版本来自同一次预览。专服根据命中法线决定挖球还是钻洞。
@@ -30,10 +42,12 @@ struct GALAXYHAVENGAMEPLAY_API FGHTerrainRequest
     UPROPERTY() uint8 RadiusSteps = 0;
     UPROPERTY() int32 TerrainRevision = INDEX_NONE;
     UPROPERTY() int32 BuildRevision = INDEX_NONE;
+    UPROPERTY() uint32 CoverageGeneration = 0;
     UPROPERTY() int32 TuningRevision = INDEX_NONE;
     UPROPERTY() int32 InventoryRevision = 0;
     UPROPERTY() int32 TreeId = INDEX_NONE;
     UPROPERTY() int32 TargetPiece = 0;
+    UPROPERTY() uint32 DrillStroke = 0; // 仅标记同一次按压。客户端不传切削范围和上一落点。
     UPROPERTY() TWeakObjectPtr<AActor> MovingTarget;
 };
 
@@ -44,7 +58,8 @@ class GALAXYHAVENGAMEPLAY_API UGHTerrainToolComponent : public UActorComponent
     GENERATED_BODY()
 public:
     UGHTerrainToolComponent();
-    GH::Planet::EBrushResult TraceBrush(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim, FHitResult& Hit) const;
+    GH::Planet::EBrushResult TraceBrush(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim, FHitResult& Hit,
+        const GH::Planet::FDrillStroke* Stroke = nullptr) const;
     TArray<FIntVector> EditTerrain(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim,
         const FVector* ExpectedHit = nullptr, FText* Feedback = nullptr);
 
@@ -63,5 +78,6 @@ private:
         const GH::Planet::FTerrainBrush& Brush, FText& Feedback);
     int32 NextOperation = 0;
     int32 LastProcessed = 0;
+    GH::Planet::FDrillStroke LastCut;
     double NextEditTime = 0;
 };

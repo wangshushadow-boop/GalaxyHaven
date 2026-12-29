@@ -20,6 +20,11 @@ namespace GH::Building::BuildText
         return FText::FromString(String(Chinese,EnglishText));
     }
 
+    FString Tilt(double Degrees)
+    {
+        return String(TEXT("倾角 "),TEXT("Tilt ")) + FString::Printf(TEXT("%.1f°"),Degrees);
+    }
+
     FText Shape(const Module::FShapeDefinition& Def)
     {
         return FText::FromString(FString::Printf(TEXT("%g m"), double(Def.Size.Z) / 100.));

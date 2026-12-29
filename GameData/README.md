@@ -50,10 +50,10 @@ python3.14 Scripts/workspace.py data
 
 ### 第三步　看懂结果
 
-下面是一轮成功导入的输出示例。行数和写入数量会随内容变化。
+成功导入后会看到类似下例的汇总。表数、行数和写入数量随内容变化。
 
 ```text
-DataTables OK tables=18 rows=232 saved=1 check=0
+DataTables OK tables=17 rows=251 saved=1 check=0
 ```
 
 | 输出 | 含义 |
@@ -167,11 +167,11 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 
 在 F10 搜索 `Bow`、`Rifle`、`Pistol` 或 `LongPistol` 试调。已开始的射击和换弹保持原定时长。枪械命中准星时长用本机的 `Firearms.HitMs`，弓箭用 `Bow.HitMs`。
 
-弹匣余量按角色和枪型分别记录。切换武器后再切回会保留余量，枪支转手时弹匣状态不随物品转移。备弹不限，消耗子弹后按 **R** 换弹。`BlockGun` 是用于积木试射与炮击的独立工具。
+弹匣余量按角色和枪型分别记录。切换武器后再切回会保留余量，枪支转手时弹匣状态不随物品转移。三把枪共用[新背包的 999 发备弹](../Source/GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp)，切枪和重生不补发。按 **R** 换弹，空匣且有备弹时自动换弹，[装填完成](../Source/GalaxyHavenGameplay/Private/Combat/GHFirearm.cpp)时按实际装入量扣除。`BlockGun` 是独立的试射与炮击工具。
 
 ### [Weapons.csv](Items/Weapons.csv)　剑的近战判定与吸血
 
-每行以唯一的 `Key` 标识一套判定参数。多把剑可引用同一套参数，修改前先查找哪些物品引用了这个键。
+每行以唯一的 `Key` 标识一套基础判定参数。多把剑可引用同一套参数，修改前先查找哪些物品引用了这个键。[各段剑路](../Source/GalaxyHavenGameplay/Private/Combat/GHMeleeContact.cpp)还会调整触及距离、半角和接触窗口时长。
 
 | 字段 | 含义 | 当前范围 |
 |---|---|---|
@@ -272,7 +272,7 @@ FireRedBrick_Wood,2003,Wood,1,每炉消耗一份木材
 <a id="stock"></a>
 ### 方材工作台与随身建材仓
 
-在营地按 **J**，选择材质、标准长度和数量，手动批量加工。成品进入独立的随身建材仓。按 **B** 选择基础零件或使用已保存的组合。相同方材横放、竖放、斜放都按同一份材料清单结算。
+在营地按 **J**，选择材质、标准长度和数量，批量加工到随身建材仓。[可加工上限](../Source/GalaxyHavenGameplay/Private/Inventory/GHStock.cpp)取决于背包原料和该材质、该长度的剩余仓位。`--all-items` 开局每种规格都已满仓，先用 **B** 消耗对应方材，或用普通开局测试加工。相同方材横放、竖放、斜放都按同一份材料清单结算。
 
 截面统一为 20 cm × 20 cm。长度 20 cm、1 m、2 m、4 m 分别消耗 1、5、10、20 组下表所列原料，批量加工再乘以根数。原料或仓位不足时整批取消。比如加工三根 2 m 玻璃方材，需要 30 石材和 30 铜矿。
 
@@ -327,9 +327,9 @@ FireRedBrick_Wood,2003,Wood,1,每炉消耗一份木材
 | `RegionScaleM` | 大尺度地貌噪声的空间尺度 | 24–180 |
 | `RidgeHeightM` | 山脊抬升高度 | 7 至 `ReliefM` |
 | `RidgeHalfWidthM` | 山脊中心线到影响边缘的距离 | 9–14 |
-| `CaveRadiusM` | 铜矿洞道半径 | 3–5 |
-| `CaveDepthM` | 矿洞末端轴心距天然地表的深度 | 12–24 |
-| `SoilDepthM` | 天然表土厚度 | 1–5 |
+| `CaveRadiusM` | 主洞基准半径。洞口和末端使用此值，中间随轴线渐变 | 3–5 |
+| `CaveDepthM` | 主洞末端轴心距开洞前地表的深度。地板再向下一个基准半径 | 12–24 |
+| `SoilDepthM` | 搬运前的初始土厚。实际天然土厚随坡面搬运和河湖下切变化 | 1–5 米 |
 | `PlateauRadiusM` | 落地台地的平坦半径，中心预留 6×6 米建造空地 | 6–10 |
 | `PassOffsetM` | 山口沿山脊偏离直达路线的距离，候选再浮动 ±2 米 | 16–24 |
 | `WallThicknessM` | 山脊两侧短洞之间最薄处的目标厚度 | 3–4 |
@@ -361,7 +361,7 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 
 ### [Quests.csv](World/Quests.csv)　接什么委托、怎样完成、交单给多少星币
 
-- `Behavior=Defeat` 的 `MonsterId` 指向 `Site=Camp` 的目标。`FieldHunt` 指向 `Site=Field` 的野兽，启用时需要配套的野外狩猎贡献规则。
+- 正式表用 `Behavior=Defeat`，`MonsterId` 指向 `Site=Camp` 的目标。`FieldHunt` 指向 `Site=Field` 的野兽，目前只有开发服的 [`-GHFieldHunt` 测试配置](../Source/GalaxyHavenGameplay/Private/Data/GHProgressionRows.cpp)提供贡献规则。直接在正式表启用会被校验拒绝。
 - `Target` 是完成所需的击败次数，范围 1–100。`Reward` 是交单时发放的星币，范围 1–1000000。玩家接单时会保存目标和报酬。
 - 「矿道守卫」要求击败 1 只铁背兽，交单获得 160 星币。改成击败 2 只就把 `Target` 改为 `2`。若要调整击败时得到的矿石，去改 LootEntries。
 

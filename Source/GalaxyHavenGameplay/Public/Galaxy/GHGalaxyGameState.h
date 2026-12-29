@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GameFramework/GameStateBase.h"
+#include "Engine/NetSerialization.h"
 #include "Galaxy/GHGalaxyChart.h"
 #include "Galaxy/GHWorldCatalogs.h"
 #include "Building/GHBuildingState.h"
@@ -23,7 +24,20 @@ public:
     UGHHomeState& Home() const { return *HomeState; }
     UGHBuildingState& Structures() const { return *BuildingState; }
 
+    // 碎屑只作短时表现。真实缺口和脱落刚体仍由建筑增量同步。
+    struct GALAXYHAVENGAMEPLAY_API FBlastCue
+    {
+        FVector Center;
+        double Time;
+        float Radius, Wood;
+        FVector Position(FVector Velocity, FVector Acceleration, double Age, double Drag) const;
+    };
+    TConstArrayView<FBlastCue> RecentBlasts() const { return Blasts; }
+    UFUNCTION(NetMulticast, Unreliable)
+    void MulticastBlast(FVector_NetQuantize10 Center, float Radius, float Wood);
+
 private:
+    TArray<FBlastCue> Blasts;
     friend class UGHGalaxySubsystem;
     void PublishChart();
     void ConfigureRules(UGHDebugTuning& Store);

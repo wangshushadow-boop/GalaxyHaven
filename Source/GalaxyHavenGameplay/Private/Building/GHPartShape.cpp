@@ -82,8 +82,14 @@ namespace GH::Building::Module
             Members.Add({ReadPose(Pose.GetLocation(),Pose.GetRotation()),Axes(Part.StockBounds().GetExtent()),
                 Spec.StartCm,Kind,FMath::Abs(Grid.X+Grid.Y) > ContactToleranceCm});
         }
+        const FPoseBoxes Boxes(Parts,Members);
         return gametools::building::distinct_poses({Members.GetData(),size_t(Members.Num())},
             {Order.GetData(),size_t(Order.Num())},ContactToleranceCm);
+    }
+
+    FVector TiltAxis(FQuat Rotation, bool bPreferY)
+    {
+        return FromAxes(gametools::building::tilt_axis(ReadRotation(Rotation),bPreferY));
     }
 
     FQuat Orientation(const FPieceState& Part)
@@ -146,11 +152,19 @@ namespace GH::Building::Module
         const FVector Shift(0.,0.,(bCutStart ? .5 : -.5)*Removed);
         if (!ValidSpec(Next.Spec) || !SetCenter(Next,FVector(Part.LocalCm)+Part.SubCm+
             Orientation(Part).RotateVector(Shift))) return false;
-        if (Next.Drill.Edited())
+        const auto Clip = [&](FGHDrillShape& Shape)
         {
-            for (auto& Region : Next.Drill.Boxes) Region = Region.ShiftBy(-Shift);
-            if (!Solid::RestrictDrill(Next) || !Next.BoxCount()) return false;
+            if (!Shape.Edited()) return true;
+            for (auto& Region : Shape.Materialize()) Region = Region.ShiftBy(-Shift);
+            return Solid::RestrictDrill(Shape,Next.StockBounds());
+        };
+        if (!Clip(Next.Drill) || !Next.BoxCount()) return false;
+        if (Next.Undamaged.IsSet())
+        {
+            if (!Clip(*Next.Undamaged) || !Next.Undamaged->Covers(Next.Drill)) return false;
+            if (Next.Drill.Covers(*Next.Undamaged)) Next.Undamaged.Reset();
         }
+        if (!Next.ValidGeometry()) return false;
         Part = MoveTemp(Next);
         return true;
     }

@@ -3,6 +3,7 @@ GH_PARAM(MoveCrouch,TEXT("Movement.CrouchSpeedCmS"),TEXT("蹲行速度"),TEXT("M
 GH_PARAM(MoveAim,TEXT("Movement.AimSpeedCmS"),TEXT("瞄准速度"),TEXT("Movement"),TEXT("cm/s"),300,1,4000,10,false,TEXT("下一步"))
 GH_PARAM(MoveCharge,TEXT("Movement.ChargeScale"),TEXT("蓄力移速上限"),TEXT("Movement"),TEXT("倍"),0.5,0,1,0.05,false,TEXT("下一步"))
 GH_PARAM(MoveJump,TEXT("Movement.JumpSpeedCmS"),TEXT("起跳初速"),TEXT("Movement"),TEXT("cm/s"),460,1,2000,10,false,TEXT("下一步"))
+GH_PARAM(MoveClimb,TEXT("Movement.ClimbSpeedCmS"),TEXT("攀爬速度"),TEXT("Movement"),TEXT("cm/s"),245,50,800,5,false,TEXT("下一步"))
 GH_PARAM(MoveGravity,TEXT("Movement.GravityScale"),TEXT("球面重力"),TEXT("Movement"),TEXT("倍"),1,0.05,10,0.05,false,TEXT("下一步"))
 GH_PARAM(MoveAir,TEXT("Movement.AirControl"),TEXT("空中控制"),TEXT("Movement"),TEXT("倍"),0.35,0,1,0.05,false,TEXT("下一步"))
 GH_PARAM(MoveAccel,TEXT("Movement.AccelerationCmS2"),TEXT("最大加速度"),TEXT("Movement"),TEXT("cm/s²"),2048,1,12000,50,false,TEXT("下一步"))

@@ -2,7 +2,9 @@
 #include "Planet/GHChunkStreaming.h"
 #include "Planet/GHHomeGeometry.h"
 #include "Planet/GHHomeScene.h"
+#include "Planet/GHHomeTrees.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHResourcePlanner.h"
 #include "Building/GHHomeFootprint.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/DynamicMeshComponent.h"
@@ -25,14 +27,16 @@ namespace GH::Planet
             if (!Demand.RequireSphere(Layout.Sites.Plateau, 8.)) return false;
             for (int32 I = 1; I < Layout.Trail.Num(); ++I)
                 if (!Include(Layout.Trail[I - 1], Layout.Trail[I], 4.)) return false;
-            for (const auto& Adit : Layout.Adit)
-                if (!Include(FromPointM(Adit.Axis[0]), FromPointM(Adit.Axis.Last()), 6.)) return false;
-            for (int32 I = 1; I < Layout.MineFloor.Num(); ++I)
-                if (!Include(Layout.MineFloor[I - 1], Layout.MineFloor[I], Layout.Cave.Radius + 3.)) return false;
+            // 洞段包围盒已包含两端最大半径和插值带，额外留出洞壁试挖的范围。
+            for (const auto& Section : Layout.Caves.Sections())
+                if (!Demand.AddBox(Section.Box, 2.)) return false;
             for (const auto& Route : Routes)
-                if (Route.Kind == EResourceRoute::Wood)
-                    for (int32 I = 1; I < Route.PointsM.Num(); ++I)
-                        if (!Include(Route.PointsM[I - 1], Route.PointsM[I], 4.)) return false;
+            {
+                if (Route.Kind != EResourceRoute::Wood) continue;
+                if (Route.PointsM.IsEmpty() || !Demand.RequireSphere(Route.PointsM.Last(), NearTreeM + 2.)) return false;
+                for (int32 I = 1; I < Route.PointsM.Num(); ++I)
+                    if (!Include(Route.PointsM[I - 1], Route.PointsM[I], 4.)) return false;
+            }
             return true;
         }
 
@@ -81,9 +85,7 @@ namespace GH::Planet
             FVector Aim[2];
             for (int32 I = 0; I < 2; ++I)
             {
-                const auto& Branch = Layout.Adit[I];
-                const FVector Stop = FromPointM(Branch.Axis.Last());
-                const FVector Floor = Stop - Stop.GetSafeNormal() * Branch.Radius;
+                const FVector Floor = Layout.AditFloor[I];
                 const FVector Path[] = {Layout.Trail[I ? Layout.Trail.Num() - 2 : 1], Floor};
                 if (!Walk(World, Path)) return false;
                 Aim[I] = WorldPoint(Floor + Floor.GetSafeNormal() * 1.3);
@@ -94,15 +96,39 @@ namespace GH::Planet
             return Thickness >= 150. && Thickness <= FHomeTerrain::TunnelLength * 100.;
         }
 
+        // 导航列出整片林木，终点收益只计从岸边落脚处可以直接命中的近树。
+        int32 ReachableTrees(const UWorld& World, const FHomeTerrain& Field, const FResourceRoute& Route,
+            const TMap<int32, UCapsuleComponent*>& Trunks)
+        {
+            const FVector End = Route.PointsM.Last(), Up = End.GetSafeNormal();
+            FHitResult Ground;
+            if (!Trace(World, WorldPoint(End) + Up * 110., WorldPoint(End) - Up * 100., Ground)) return 0;
+            const FVector Eye = Ground.ImpactPoint + Up * 140.;
+            const FCollisionQueryParams Query(SCENE_QUERY_STAT(HomeGrove), false);
+            int32 Count = 0;
+            for (const auto& Tree : Field.Trees())
+            {
+                if (FVector::DistSquared(End, Tree.RootM) > NearTreeM * NearTreeM || !Route.TreeIds.Contains(Tree.Id)) continue;
+                const auto* Body = Trunks.FindRef(Tree.Id);
+                if (!Body || !TreeHasGround(World, *Body->GetOwner(), Tree)) continue;
+                const FVector Aim = WorldPoint(Tree.RootM) + Tree.RootM.GetSafeNormal() * 120.;
+                FHitResult Hit;
+                if (World.LineTraceSingleByChannel(Hit, Eye, Aim, ECC_Visibility, Query) &&
+                    Hit.GetComponent() == Body && Hit.Distance <= FTerrainBrush::ReachCm) ++Count;
+            }
+            return Count;
+        }
+
         FString CheckOre(const UWorld& World, const FHomeTerrain& Field, const FHomeLayout& Layout,
-            const FGHPlanetTemplateRow& Config)
+            const FGHPlanetTemplateRow& Config, Inventory::FAmounts& Amounts)
         {
             // 从可走的洞底向两侧瞄准，只累计默认挖掘能触及的实体点。重叠刷区只计一次。
             TSet<FIntVector> Seen;
-            Inventory::FAmounts Amounts{};
             bool bExposed = false;
-            for (FVector Floor : Layout.MineFloor)
+            for (const auto& Section : Layout.Caves.Sections())
             {
+                if (Section.Part != ECavePart::Main) continue;
+                const FVector Floor = Section.FloorAt(1.);
                 const FVector Up = Floor.GetSafeNormal();
                 FHitResult Ground;
                 if (!Trace(World, WorldPoint(Floor) + Up * 110., WorldPoint(Floor) - Up * 100., Ground)) continue;
@@ -110,11 +136,11 @@ namespace GH::Planet
                 for (double Sign : {-1., 1.})
                 {
                     FTerrainBrush Brush(ETool::Dig);
-                    const FVector Aim = Layout.Side * Sign;
+                    const FVector Aim = Section.WallDirection() * Sign;
                     FHitResult Hit;
-                    if (!Trace(World, Eye, Eye + Aim * Brush.RangeCm, Hit) ||
-                        Hit.Distance > (Layout.Cave.Radius + 1.) * 100.) continue;
+                    if (!Trace(World, Eye, Eye + Aim * Brush.RangeCm, Hit)) continue;
                     const FVector Point = (Hit.ImpactPoint - HomeCenter) * .01;
+                    if (!Layout.Caves.IsMineWall(Point)) continue;
                     bExposed |= Field.SurfaceMaterial(Point, Hit.ImpactNormal) == Inventory::CopperOre;
                     Brush.FitSurface(Hit, Aim);
                     const auto Plan = Field.PlanBrush(Brush, Point, Aim, 0);
@@ -130,15 +156,20 @@ namespace GH::Planet
             const int32 Copper = Amounts[Inventory::CopperOre], Stone = Amounts[Inventory::Stone];
             if (Copper < Config.MinCopper || Stone < Config.MinStone)
                 return FString::Printf(TEXT("洞内可采铜矿 %d/%d，石材 %d/%d"), Copper, Config.MinCopper, Stone, Config.MinStone);
+            return {};
+        }
+
+        void LogRoutes(const FHomeTerrain& Field, int32 Reachable, const Inventory::FAmounts& Ore)
+        {
             for (const auto& Route : Field.Routes())
             {
                 const bool bWood = Route.Kind == EResourceRoute::Wood;
-                UE_LOG(LogTemp, Display, TEXT("GalaxyHaven route diameter_m=%d kind=%s length_m=%.2f points=%d trees=%d wood=%d copper=%d stone=%d"),
+                UE_LOG(LogTemp, Display, TEXT("GalaxyHaven route diameter_m=%d kind=%s length_m=%.2f points=%d trees=%d reachable=%d wood=%d copper=%d stone=%d"),
                     FMath::RoundToInt32(Field.Radius() * 2.), bWood ? TEXT("wood") : TEXT("copper"),
-                    Route.LengthM, Route.PointsM.Num(), Route.TreeIds.Num(), Route.TreeIds.Num() * Field.TreeWood(),
-                    bWood ? 0 : Copper, bWood ? 0 : Stone);
+                    Route.LengthM, Route.PointsM.Num(), Route.TreeIds.Num(), bWood ? Reachable : 0,
+                    bWood ? Reachable * Field.TreeWood() : 0,
+                    bWood ? 0 : Ore[Inventory::CopperOre], bWood ? 0 : Ore[Inventory::Stone]);
             }
-            return {};
         }
     }
 
@@ -159,7 +190,12 @@ namespace GH::Planet
         FChunkDemand Demand;
         if (!SurveyChunks(Layout, Field.Routes(), Demand)) return TEXT("候选区块范围无效");
         TArray<UDynamicMeshComponent*> Surfaces;
-        ON_SCOPE_EXIT { for (auto* Surface : Surfaces) Surface->DestroyComponent(); };
+        TMap<int32, UCapsuleComponent*> Trunks;
+        ON_SCOPE_EXIT
+        {
+            for (const auto& Pair : Trunks) Pair.Value->DestroyComponent();
+            for (auto* Surface : Surfaces) Surface->DestroyComponent();
+        };
         for (auto& Chunk : BuildChunks(Field, Demand.Keys(EChunkTier::Required)))
         {
             if (Chunk.Result == EChunkResult::Failed) return TEXT("候选地形生成失败");
@@ -170,6 +206,18 @@ namespace GH::Planet
             Surface->RegisterComponent();
             if (!Surface->IsRegistered()) return TEXT("候选区块注册失败");
         }
+        for (const auto& Tree : Field.Trees())
+        {
+            const FTrunk Trunk(Tree);
+            const auto Range = FChunkBox::FromWorld(Trunk.Bounds());
+            if (!Range) return TEXT("候选树干范围无效");
+            bool bNeeded = false;
+            Range->Visit([&](FChunkKey Key) { bNeeded |= Demand.Contains(Key); });
+            if (!bNeeded) continue;
+            auto* Body = Trunk.Install(*Owner);
+            if (!Body) return TEXT("候选树干注册失败");
+            Trunks.Add(Tree.Id, Body);
+        }
 
         for (const FVector Slot : Layout.Sites.Landing)
         {
@@ -179,9 +227,24 @@ namespace GH::Planet
         if (!Building::CheckHomeFootprint(World, Layout.Sites.Plateau)) return TEXT("空地不平或方材地基不稳");
         if (!Walk(World, Layout.Trail)) return TEXT("山口通路受阻");
         if (!Walk(World, Layout.MineFloor)) return TEXT("铜矿洞入口或洞道受阻");
+        for (const auto& Section : Layout.Caves.Sections())
+        {
+            if (Section.Part != ECavePart::Branch) continue;
+            const FVector Path[] = {Section.FloorAt(0.), Section.FloorAt(1.)};
+            if (!Walk(World, Path)) return TEXT("矿洞支路受阻");
+        }
+        int32 Reachable = 0;
         for (const auto& Route : Field.Routes())
-            if (Route.Kind == EResourceRoute::Wood && !Walk(World, Route.PointsM)) return TEXT("河岸林采集通路受阻");
+        {
+            if (Route.Kind != EResourceRoute::Wood) continue;
+            if (!Walk(World, Route.PointsM)) return TEXT("河岸林采集通路受阻");
+            Reachable = ReachableTrees(World, Field, Route, Trunks);
+            if (!Reachable) return TEXT("河岸林终点附近没有可直接采伐的树干");
+        }
         if (!CheckShortcut(World, Layout)) return TEXT("山脊近路受阻或岩壁厚度不符");
-        return CheckOre(World, Field, Layout, Config);
+        Inventory::FAmounts Ore{};
+        if (const FString Error = CheckOre(World, Field, Layout, Config, Ore); !Error.IsEmpty()) return Error;
+        LogRoutes(Field, Reachable, Ore);
+        return {};
     }
 }

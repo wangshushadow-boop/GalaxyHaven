@@ -3,6 +3,7 @@
 #include "Building/GHModuleGround.h"
 #include "Building/GHBlockMaterial.h"
 #include "Building/GHModuleDamage.h"
+#include "Building/GHPartShape.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -53,8 +54,9 @@ GH::Building::EPlacement UGHConstructionComponent::PlanBlocks(FVector Eye, FVect
     {
         auto* Scene = State->Home().Scene();
         if (!Module::EnsurePart(Scene,P)) return EPlacement::Pending;
-        if (Tool == ETool::Shell && !Scene->EnsureArea(ShellBounds(P,Hit.ImpactPoint,
-            GH::Debug::Read(GetWorld(),EGHParam::ShellRadiusCm)), 0.)) return EPlacement::Pending;
+        if (Tool == ETool::Shell && !Scene->EnsureArea(FBox::BuildAABB(Hit.ImpactPoint,
+            FVector(GH::Debug::Read(GetWorld(),EGHParam::ShellRadiusCm))), Module::ContactToleranceCm))
+            return EPlacement::Pending;
     }
     if (!Out || Tool != ETool::Repair) Preview = P;
     Request.Action = EGHBuildAction::Block;
@@ -97,7 +99,7 @@ GH::Building::EPlacement UGHConstructionComponent::DecideBlock(const FGHBuildReq
     if (Actual.TargetId != Request.TargetId || !Actual.Hit.Equals(Request.Hit,1.) ||
         Actual.InventoryRevision != Request.InventoryRevision) return EPlacement::Stale;
 
-    // 范围判定只用专服射线的交点。请求点通过容差后仍用于原有的残件冲量。
+    // 几何、冲量和飞屑共用专服命中点。请求点只用于意图校验。
     const FVector ImpactPoint = Actual.Hit;
     Actual.Hit = Request.Hit;
     if (!Request.MatchesIntent(MoveTemp(Actual))) return EPlacement::Invalid;
@@ -116,8 +118,7 @@ GH::Building::EPlacement UGHConstructionComponent::DecideBlock(const FGHBuildReq
         const bool bShell = Tool == ETool::Shell;
         const double Radius = bShell ? GH::Debug::Read(GetWorld(),EGHParam::ShellRadiusCm) : 0.;
         const int32 Power = int32(GH::Debug::Read(GetWorld(), bShell ? EGHParam::ShellDamage : EGHParam::ShotDamage));
-        const auto Status = State->Structures().HitModules(Plan.TargetIndex, ImpactPoint, Power, Radius,
-            bShell ? &Request.Hit : nullptr);
+        const auto Status = State->Structures().HitModules(Plan.TargetIndex,ImpactPoint,Power,Radius);
         if (Status != EPlacement::Ready) return Status;
         NextBlockShot = Now + GH::Debug::Read(GetWorld(), bShell ? EGHParam::ShellInterval : EGHParam::ShotInterval);
     }

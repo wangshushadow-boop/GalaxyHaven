@@ -101,7 +101,9 @@ P7 在独立诊断轮复用现有采样器。下表来自同一场 `StockHouseFu
 | 客户端 1 | 30.76 | 27.89 | 0.09 | 7.20 | 5.21 | 0.76 | 19.72 |
 | 客户端 2 | 27.90 | 25.05 | 0.08 | 6.66 | 4.82 | 0.72 | 17.49 |
 
-客户端约七成安装时间花在 [OnBuildingAdded 广播](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeScene.cpp)中。[视图订阅](../Source/GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp)调用 [AddVisual](../Source/GalaxyHavenClient/Private/Building/GHBuildingView.cpp)，逐件构建动态网格和注册显示组件。这是同步回调的墙钟时间，未单独测量网格生成、显示组件注册或 GPU 绘制。另一轮首放的两端回调为 21.80、19.33 ms。144 件组的两轮回调为 9.59～10.55 ms，指向相同的瓶颈。
+P7 客户端约七成安装时间花在 `OnBuildingAdded` 广播中。当时的视图订阅调用 `AddVisual`，逐件构建动态网格和注册显示组件。可用 `git show building-p7:Source/GalaxyHavenClient/Private/Planet/SGHPlanetView.cpp` 查看该阶段的实现。当前客户端改用[批量显示](../Source/GalaxyHavenClient/Private/Building/GHBuildingBatches.cpp)。
+
+以上为 P7 同步回调的墙钟时间，未单独测量网格生成、显示组件注册或 GPU 绘制。另一轮首放的两端回调为 21.80、19.33 ms。144 件组的两轮回调为 9.59～10.55 ms，指向相同的瓶颈。
 
 撤去一次性探针后的最终复测选址为 98。客户端应用分别为 31.13、30.33 ms，安装为 28.34、27.46 ms，其中外观通知用时 19.61、18.88 ms，仍占约 69%。同期 144 件组的两端外观通知为 10.80、9.91 ms。
 

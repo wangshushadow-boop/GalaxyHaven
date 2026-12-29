@@ -73,9 +73,8 @@ void SGHPlanetView::ClearSelection()
 {
     if (Hotbar) Hotbar->Model().Select({});
     if (auto Pack = PackWidget.Pin()) Pack->Notify(FText::GetEmpty());
-    if (bBowHeld || QueuedBow) CancelBowInput();
+    if (Bow.Held() || Bow.Pending()) CancelBowInput();
     SelectionNoticeUntil = 0.;
-    bDrillHeld = false;
 }
 
 GH::Pack::EEntry SGHPlanetView::HeldEntry() const

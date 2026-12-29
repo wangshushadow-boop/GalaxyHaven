@@ -110,8 +110,25 @@ void SGHRootLayout::OnFocusChanging(const FWeakWidgetPath& Previous, const FWidg
 
 FReply SGHRootLayout::OnPreviewKeyDown(const FGeometry&, const FKeyEvent& Event)
 {
+    return RouteChartKey(Event.GetKey(), Event);
+}
+
+FReply SGHRootLayout::OnPreviewMouseButtonDown(const FGeometry&, const FPointerEvent& Event)
+{
+    const auto Button = Event.GetEffectingButton();
+    return GH::UI::IsPanelClick(Button) ? FReply::Unhandled() : RouteChartKey(Button, Event);
+}
+
+FReply SGHRootLayout::OnMouseWheel(const FGeometry&, const FPointerEvent& Event)
+{
+    if (Event.GetWheelDelta() == 0) return FReply::Unhandled();
+    return RouteChartKey(Event.GetWheelDelta() > 0 ? EKeys::MouseScrollUp : EKeys::MouseScrollDown, Event);
+}
+
+FReply SGHRootLayout::RouteChartKey(FKey Physical, const FInputEvent& Event)
+{
     if (Pages->GetActiveWidgetIndex() == PlanetPage || !Settings.IsValid()) return FReply::Unhandled();
-    const auto Key = Settings->Resolve(Event.GetKey(), Event.GetModifierKeys());
+    const auto Key = Settings->Resolve(Physical, Event.GetModifierKeys());
     if (Key == EKeys::Escape && Pages->GetActiveWidgetIndex() == BagPage)
     {
         if (Event.IsRepeat()) return FReply::Handled();

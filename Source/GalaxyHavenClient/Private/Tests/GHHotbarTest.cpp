@@ -51,6 +51,7 @@ bool FGHHotbarTest::RunTest(const FString&)
         const auto View = PlanetView();
         if (!TestTrue(TEXT("地表已绑定快捷栏"), View && View->Hotbar)) return true;
         *Saved = View->Hotbar->Model().Get(7);
+        TestTrue(TEXT("返回星图前收起快捷栏"), ClickButton("HotbarToggle"));
         TestTrue(TEXT("从地表返回星图"), ClickButton("LeaveHome"));
         return true;
     }));
@@ -85,7 +86,8 @@ bool FGHHotbarTest::RunTest(const FString&)
         if (HasAnyErrors()) return true;
         const auto View = PlanetView();
         if (!View || !View->Camera.OnSurface() || !View->Hotbar) return false;
-        TestTrue(TEXT("重建地表视图后保持本地快捷格绑定"), View->Hotbar->Model().Get(7) == *Saved);
+        TestTrue(TEXT("重建地表视图后保持本地快捷格绑定和收起状态"),
+            View->Hotbar->Model().Get(7) == *Saved && View->Hotbar->Model().IsHidden());
         return true;
     }));
     return true;

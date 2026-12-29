@@ -113,6 +113,7 @@ def definitions(path, business):
                        else "ArcheryParty" if path.name == "GHTrainingArcheryParams.inl"
                        else "WildArchery" if path.name == "GHWildArcheryParams.inl"
                        else "HitDebug" if path.name == "GHHitFeedbackParams.inl"
+                       else "Climb" if ident in ("MoveJump", "MoveClimb")
                        else "MeleeCancel" if ident in ("MeleeNoticeMs", "TimeoutMs")
                        else "MeleeInput" if key.startswith("Melee.")
                        else "DebugAnimation" if path.name == "GHAnimationParams.inl"

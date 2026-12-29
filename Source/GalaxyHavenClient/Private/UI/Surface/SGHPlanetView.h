@@ -5,13 +5,14 @@
 #include "UI/Building/SBuildSurface.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Planet/GHHomeScene.h"
-#include "Planet/GHTerrainToolComponent.h"
+#include "Planet/GHBrushInput.h"
 #include "Building/GHPlacementSequence.h"
 #include "Building/GHConstructionTool.h"
 #include "Planet/GHExplorerSuit.h"
 #include "Planet/GHNearbyPickup.h"
 #include "Planet/GHSurfaceInteraction.h"
 #include "Camera/GHCamera.h"
+#include "Camera/GHCameraProjection.h"
 #include "Building/GHBuildingView.h"
 #include "UI/Inventory/GHFieldPack.h"
 #include "UI/Inventory/GHHotbar.h"
@@ -42,12 +43,18 @@ public:
         const TSharedRef<GH::Pack::FPackMemory>& Memory, const TSharedRef<GH::Pack::FHotbar>& Bindings);
     virtual ~SGHPlanetView() override;
     static constexpr float BowReticleY = .45f;
-    bool IsMouseLook() const { return Camera.OnSurface() && !Modes.PanelOpen() && !bBuildCapture && Camera.Controls.IsLook(HasMouseCapture()); }
+    bool IsMouseLook() const
+    {
+        return Camera.OnSurface() && !Modes.PanelOpen() && !bBuildCapture &&
+            !PointerInput.IsPressed() && Camera.Controls.IsLook(HasMouseCapture());
+    }
     const FGHCamera& BuildCamera() const override { return Camera; }
+    const GH::Building::FBuildingView& BuildingView() const override { return Buildings; }
     bool IsBuildAdjusting(const FKey& Key) const override { return BuildAdjustment && BuildAdjustment->Key == Key; }
     FReply ToggleBag(GH::Pack::EPage Page = GH::Pack::EPage::Resume);
     GH::Pack::EEntry HeldEntry() const;
     virtual void Tick(const FGeometry& Geometry, double CurrentTime, float DeltaTime) override;
+    FReply OnPreviewMouseButtonDown(const FGeometry&, const FPointerEvent&) override;
     virtual FReply OnMouseButtonDown(const FGeometry&, const FPointerEvent&) override;
     virtual FReply OnMouseButtonDoubleClick(const FGeometry& Geo, const FPointerEvent& Mouse) override;
     virtual FReply OnMouseButtonUp(const FGeometry&, const FPointerEvent&) override;
@@ -68,13 +75,15 @@ private:
     bool CanBuild() const override;
     FReply UseChoice(const GH::Pack::FBinding& Choice) override;
     FReply SelectUnavailable(FText Reason) override;
-    FReply SwitchBlueprintMode(bool bRestoreLook) override;
+    FReply SwitchBlueprintMode(bool bEntering) override;
     FVector2D AimPoint() const override;
-    bool PlacementRay(FVector2D Position, FVector& Eye, FVector& Aim, bool bDrag = false) const override;
-    void ResetBuildView() override;
+    void SampleDrag(GH::Building::FBuildGesture& Gesture, FVector2D Position) const override;
+    bool PlacementRay(FVector2D Position, FVector& Eye, FVector& Aim, bool bBox = false) const override;
+    void ResetBuildView();
     void UnlockPlacement() override { BuildFocus.Unlock(); }
 
     GH::Planet::FSurfaceInteraction Modes;
+    void ChangeTool(TOptional<EGHBuildAction> Action, TOptional<FGHPartSpec> Part = {});
     void SyncBuildSession() const;
     TSharedPtr<GH::Building::SBlueprintPanel> Blueprints;
     bool BlueprintActive() const;
@@ -83,16 +92,14 @@ private:
     // 左键松开后仍可能按着右键。捕获持续到最后一个按键释放或窗口失焦。
     bool bBuildCapture = false;
     FReply OpenBlueprints();
-    void PrepareDesignInput();
     FReply ToggleConstruction();
     FReply CancelConstruction();
     friend class FGHSettingsTest;
     float SmoothedFPS = 0.f;
     UGHPlayerSettings* Preferences = nullptr;
     TSharedPtr<SGHSettingsMenu> Menu;
-    bool bRunLocked=false, bSprintLocked=false;
-    double LastForward=-1;
     GH::Planet::FInputBindings InputBindings;
+    GH::Planet::FPointerInput PointerInput;
     FReply HandleSurfaceBack(const FKeyEvent& Event);
     FReply RoutePanelKey(const FKeyEvent& Event);
     bool CanSwitchPanel() const;
@@ -180,7 +187,8 @@ private:
         FKey Key;
         FVector2D Point;
         double TapUntil;
-        FVector TiltAxis;
+        double TiltDegrees;
+        int32 TurnDegrees = 0;
         FVector2D Travel = FVector2D::ZeroVector;
         double Wheel = 0.;
     };
@@ -189,6 +197,7 @@ private:
     GH::Building::FBuildAlignment* AlignmentTarget();
     bool HandleAlignmentKey(const FKeyEvent& Event);
     void MoveBuildAdjustment(FVector2D Delta, bool bFine, double Wheel = 0.);
+    void DrawBuildAngle(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     void RefreshAlignment();
     TWeakObjectPtr<AGHBeast> LockedTarget;
     int32 LockedEncounter = 0;
@@ -207,19 +216,9 @@ private:
     FVector CombatForward() const;
     GH::Planet::FMeleeInput Melee;
     FDelegateHandle ReleaseTick;
-    uint64 SlideInputFrame = MAX_uint64;
     FText MeleeNotice;
     double MeleeNoticeUntil = 0.;
-    bool bBowHeld = false;
-    struct FQueuedBow
-    {
-        int32 Life;
-        int32 Seat;
-        bool bLook;
-        TOptional<FVector> ReleasedAim;
-        int32 Request = 0;
-    };
-    TOptional<FQueuedBow> QueuedBow;
+    GH::Planet::FBowInput Bow;
     void UpdateQueuedBow();
     void ReleaseArrow(FVector Direction);
     TWeakObjectPtr<AGHBeast> BowTarget;
@@ -258,7 +257,7 @@ private:
     void ApplyWalkInput();
     void StopWalkInput();
     void InterruptInput(GH::Planet::EInputLoss Reason);
-    void AimBrush(FVector2D Position, FGHBuildRequest* Start = nullptr);
+    void AimBrush(FVector2D Position, FGHBuildRequest* Start = nullptr, bool bPassive = false);
     void ApplyTool(FVector2D Position);
     void SetBuildAction(TOptional<EGHBuildAction> Action, TOptional<FGHPartSpec> Part = {});
     void ClearSelection();
@@ -271,12 +270,10 @@ private:
     }
     FReply NextJoint();
     GH::Building::FBlockGun BlockGun;
-    TOptional<FVector2D> LastBuildPoint;
     GH::Building::FBuildFocus BuildFocus;
     GH::Building::FConstructionTool Construction;
-    bool bPassivePreview = false;
     FReply SampleConstruction();
-    GH::Building::FConstructionTarget BuildTarget();
+    GH::Building::FConstructionTarget BuildTarget(bool bPassive = false);
     FReply BeginConstruction();
     FReply EndConstruction();
     FReply ConfirmStock();
@@ -288,31 +285,17 @@ private:
     static void ConfigureBuildTools(UWorld& World);
     void ClearBuildPreview();
     GH::Building::FBuildingView Buildings;
-    using FTerrainBrush = GH::Planet::FTerrainBrush;
-    FTerrainBrush Brushes[2] = {GH::Planet::ETool::Dig, GH::Planet::ETool::Fill};
-    bool bDrillHeld = false;
-    double NextDrill = 0.;
+    GH::Planet::FBrushInput BrushInput;
     bool HasTerrainTool() const;
-    GH::Planet::EBrushResult TraceTerrain(FVector& Eye, FVector Aim, const FTerrainBrush& Settings, FHitResult& Hit) const;
-    void AimTerrain(FVector Eye, FVector Aim, FVector2D Position, FTerrainBrush Settings);
-    struct FBrushTarget : FGHTerrainRequest
-    {
-        FVector2D Pointer;
-        FTerrainBrush Brush;
-        bool bTerrain;
-        uint8 Material;
-    };
     void ClearBrush();
     void UpdateBrushMaterial();
     void SubmitBrush();
     bool IsShooting() const;
-    FVector2D PressPoint = FVector2D::ZeroVector;
+    FGHCameraProjection DragView;
+    uint64 DragViewFrame = MAX_uint64;
     FText BrushHint;
-    TOptional<FBrushTarget> BrushHit;
     TStrongObjectPtr<UMaterialInstanceDynamic> GroundMaterial;
-    bool bCanBrush = false;
-    FVector LastClick = FVector::ZeroVector;
-    double ClickUntil = 0;
+    TStrongObjectPtr<UMaterialInterface> SceneryMaterial;
     void DrawTarget(const FGHCameraProjection& Projection, const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     void ReleaseCamera();
     void OpenScene(APlayerController& Controller);
@@ -324,7 +307,7 @@ private:
     TStrongObjectPtr<UMaterialInterface> TerrainMaterial;
     TWeakObjectPtr<AGHPlanetCharacter> Walker;
     GH::Planet::FExplorerSuit Suit;
-    TSet<FKey> HeldKeys;
+    GH::Planet::FWalkInput Walk;
     bool bCharacterFailed = false;
     bool bLandingFailed = false;
     TSharedPtr<const GH::Planet::FHomeTerrain> Terrain;

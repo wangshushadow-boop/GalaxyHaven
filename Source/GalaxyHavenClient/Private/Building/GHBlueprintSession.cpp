@@ -110,7 +110,6 @@ namespace GH::Building
 
     void FBlueprintSession::Show(const FGHBuildRequest& Request, EPlacement Result)
     {
-        if (Anchor) Gesture.Lock(Request.Drag);
         Candidate = Request;
         bReady = Result == EPlacement::Ready;
     }
@@ -128,10 +127,10 @@ namespace GH::Building
             MatchesBase(Request);
     }
 
-    bool FBlueprintSession::Lock(const FGHBuildRequest& ShownAtPress)
+    bool FBlueprintSession::Lock(const FGHBuildRequest& ShownAtPress, FVector2D Point)
     {
         if (Anchor || Footprint || RefitBase || !MatchesPreview(ShownAtPress)) return false;
-        Gesture = {};
+        Gesture.Begin(Point,*Candidate);
         Anchor = Candidate;
         return true;
     }
@@ -146,12 +145,12 @@ namespace GH::Building
 
     void FBlueprintSession::ResetPlacement()
     {
-        CancelPress();
+        Anchor.Reset();
         Footprint.Reset();
         Invalidate();
     }
 
-    FGHBuildRequest FBlueprintSession::Intent(FGuid Handle, FVector Eye, FVector Aim, TOptional<FVector2D> DragPoint)
+    FGHBuildRequest FBlueprintSession::Intent(FGuid Handle, FVector Eye, FVector Aim) const
     {
         // 按下锁基准，体积锁底面。每次都用当时的对齐方式重算，不能因临时按键改变接面。
         const auto& Base = Footprint ? Footprint : Anchor;
@@ -161,7 +160,7 @@ namespace GH::Building
         Input.Eye = Base ? Base->Eye : Eye;
         Input.Aim = Base ? Base->Aim : Aim;
         if (Footprint) Input.Drag = Footprint->Drag;
-        else if (Anchor && DragPoint) Input.Drag = Gesture.Sample(*DragPoint,Eye,Aim);
+        else if (Anchor) Input.Drag = Gesture.Ray;
         Alignment.ApplyTo(Input, Base);
         Input.Pattern = Alignment.Mode();
         Input.Layers = Footprint ? Footprint->Layers : 1;
@@ -172,7 +171,8 @@ namespace GH::Building
         FBuildFocus& Focus, bool bSourceCurrent, FConstructionPlan& Plan, FGHBuildRequest& Request) const
     {
         auto Result = Component.Preview(Input.Eye,Input.Aim,Input.Turns,Input.bMirror,Plan,Request,Input.Drag,
-            Input.Grip,Input.Twist,Input.Pattern,Input.Layers,Input.SnapEnds.X);
+            Input.Grip,Input.Twist,Input.Pattern,Input.Layers,Input.SnapEnds.X,nullptr,
+            Anchor || Footprint ? nullptr : Alignment.Heading());
         if (!RefitBase) Focus.Update(Request,Result);
         else if (!bSourceCurrent) return EPlacement::Stale;
         return Result == EPlacement::Ready && !MatchesBase(Request) ? EPlacement::Stale : Result;

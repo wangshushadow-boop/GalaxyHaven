@@ -5,7 +5,6 @@
 
 class FGHCamera;
 class AGHPlanetCharacter;
-class UMaterialInterface;
 class UGHPlayerSettings;
 
 namespace GH::Building
@@ -21,12 +20,11 @@ namespace GH::Building
         const FGHCamera& Camera;
         const UGHPlayerSettings& Settings;
         FBuildingView& Buildings;
-        UMaterialInterface* Material;
         FText& BrushHint;
         bool bPassivePreview;
         bool bShell;
 
-        void Aim(EGHBuildAction Action, FVector Eye, FVector Direction, FVector2D Position, bool bDrag,
+        void Aim(EGHBuildAction Action, FVector Eye, FVector Direction, FVector2D Position,
             bool bShot, FGHBuildRequest* Start);
         void PreviewStock(const FGHBuildRequest& Input, FGHBuildRequest* Start = nullptr);
         bool PickSpan(FVector Eye, FVector Direction);
@@ -34,9 +32,9 @@ namespace GH::Building
     private:
         void Clear();
         void AimPart(EGHBuildAction Action, FVector Eye, FVector Direction, FGHBuildRequest* Start);
-        int32 DrawStock(const FGHBuildRequest& Intent, const FGHBuildRequest& Actual,
+        void DrawStock(const FGHBuildRequest& Intent, const FGHBuildRequest& Actual,
             const FConstructionPlan& Plan, const TArray<FPiece>& Parts, bool bReady);
-        void DescribeStock(const FGHBuildRequest& Actual, const FConstructionPlan& Plan, int32 Lost, double Length);
+        void DescribeStock(const FGHBuildRequest& Actual, const FConstructionPlan& Plan, double Length);
         void AimBlock(FVector Eye, FVector Direction, bool bShot, FGHBuildRequest* Start);
         void AimWinch(FVector Eye, FVector Direction);
         void AimJoint(FVector Eye, FVector Direction);

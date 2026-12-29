@@ -24,6 +24,7 @@ namespace GH::Building
     {
     public:
         FBuildAlignment Alignment;
+        FBuildGesture Gesture;
         const FGHPartSpec& Part() const { return Spec; }
         const FConstructionDraft& Draft() const { return Edit; }
         const TOptional<FGHBuildRequest>& Shown() const { return Candidate; }
@@ -33,7 +34,9 @@ namespace GH::Building
         void ClearPreview();
         void RememberPreview(FVector2D Point) { if (Candidate) PreviewPoint = Point; }
         void CheckArea(const FBuildArea& Area);
-        void SelectPart(const FGHPartSpec& Part, double PreviousLength);
+        void Select(TOptional<FGHPartSpec> Part, bool bKeepLength);
+        bool CancelDraft();
+        TOptional<FVector2D> LastPoint;
         void Sample(const FPiece& Piece);
         void ResetIntent(bool bKeepLength = false);
         void CancelStroke() { Edit.Stroke.Reset(); }
@@ -45,8 +48,7 @@ namespace GH::Building
         EStrokeResult Press(EGHBuildAction Action, FVector2D Point, TFunctionRef<void(FGHBuildRequest&)> Probe);
         EStrokeResult Release(bool bCaptured, TFunctionRef<void()> Probe);
         bool Confirm(TFunctionRef<void(const FGHBuildRequest&)> Probe);
-        bool Dragging() const { return Edit.Stroke && Gesture.Active(); }
-        FGHBuildRequest Batch(FVector2D Point, FVector Eye, FVector Aim);
+        FGHBuildRequest Batch() const;
         EPlacement CheckTarget(const FGHBuildRequest& Actual, EPlacement Result, int32 Revision, int32 TerrainRevision);
 
         void MeasureTrim(const FPiece& Target, int32 Revision);
@@ -65,7 +67,6 @@ namespace GH::Building
 
     private:
         FGHPartSpec Spec;
-        FBuildGesture Gesture;
         FConstructionDraft Edit;
         TOptional<FGHBuildRequest> Candidate;
         FVector2D PreviewPoint = FVector2D::ZeroVector;

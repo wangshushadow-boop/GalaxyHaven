@@ -9,7 +9,7 @@ class UDynamicMeshComponent;
 
 namespace GH::Building
 {
-    // 所有子盒共用一个实体预览和一个线段批次。组件归相机，不参与射线或物理。
+    // 所有子盒共用一个实体预览和一个线段批次。组件归本地现场，不参与射线或物理。
     class FBlueprintPreview
     {
     public:
@@ -46,6 +46,7 @@ namespace GH::Building
             FVector BuildCenter;
             double RadiusCm;
             int32 Building, Terrain, Inventory, Tuning;
+            uint32 Coverage;
             int32 Detail;
             bool bLocked, bGrid, bGuides;
             double Opacity;

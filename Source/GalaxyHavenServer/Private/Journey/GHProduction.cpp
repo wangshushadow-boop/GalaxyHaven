@@ -94,11 +94,9 @@ namespace GH::Journey::Server
         if (Action != A::StartRecipe) return R::Invalid;
         if (Selection.Result != R::Success) return Selection.Result;
         if (Order.Id == MAX_int32) return R::Busy;
-        const auto* State = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
-        if (!State) return R::Invalid;
+        if (!World || !World->GetGameState<AGHGalaxyGameState>()) return R::Invalid;
         const auto Status = StartOrder(Selection.Line, Station.FacilityId, Bag, Order, World);
         if (Status != R::Success) return Status;
-        Order.EndTime = State->GetServerWorldTimeSeconds() + Order.DurationMs / 1000.;
         ++Order.Id;
         return R::Success;
     }

@@ -10,19 +10,23 @@
 
 namespace GH::Building
 {
-    static bool SamePieceAndLinks(const FPieceState& A, const FPieceState& B)
+    static bool SameLocalState(const FPieceState& A, const FPieceState& B, bool bAllowNewLinks = false)
     {
-        return A.Spec == B.Spec && A.LocalCm == B.LocalCm && A.SubCm == B.SubCm &&
-            A.Twist == B.Twist && A.ModuleDamage == B.ModuleDamage && A.HostId == B.HostId &&
-            A.LinkId == B.LinkId && A.ExtraSupports == B.ExtraSupports;
+        if (A.LocalCm != B.LocalCm || A.SubCm != B.SubCm || A.Twist != B.Twist ||
+            A.ModuleDamage != B.ModuleDamage) return false;
+        if (!bAllowNewLinks || A.SupportCount() >= B.SupportCount())
+            return A.HostId == B.HostId && A.LinkId == B.LinkId && A.ExtraSupports == B.ExtraSupports;
+        for (int32 K = 0; K < A.SupportCount(); ++K)
+            if (A.SupportAt(K) != B.SupportAt(K)) return false;
+        return true;
     }
 
     bool SameRecord(const FGHPlacedPart& A, const FGHPlacedPart& B, double FloorTolerance)
     {
-        return A.Id == B.Id && A.Revision == B.Revision && A.Kind == B.Kind && A.Rotation == B.Rotation &&
-            A.FloorId == B.FloorId && A.Floor.Equals(B.Floor,FloorTolerance) && SamePieceAndLinks(A,B) &&
+        return A.Id == B.Id && A.Revision == B.Revision && A.Rotation == B.Rotation &&
+            A.FloorId == B.FloorId && A.Floor.Equals(B.Floor,FloorTolerance) && SameLocalState(A,B) &&
             A.bRemoved == B.bRemoved && A.GroupId == B.GroupId && A.Contacts == B.Contacts &&
-            A.Drill == B.Drill && A.AssemblyPath == B.AssemblyPath &&
+            A.SameGeometry(B) && A.AssemblyPath == B.AssemblyPath &&
             A.BrokenSupports == B.BrokenSupports && A.BrokenFaces == B.BrokenFaces;
     }
 
@@ -66,8 +70,10 @@ namespace GH::Building
                 (Old.bRemoved || Old.GroupId || (!bAcrossVersions && !Blueprint::MayReanchor(Old,Part))))
                 return false;
 
-            // 已移交物理的组可以继续断裂拆分，组首只能向更大的成员编号推进。
-            if ((Old.bRemoved || Old.GroupId) && !SamePieceAndLinks(Old,Part)) return false;
+            // 脱落件只可减料，原设计保持不变。组首只能向更大的成员编号推进。
+            if ((Old.bRemoved || Old.GroupId) && (!SameLocalState(Old,Part,Old.GroupId != 0) ||
+                Old.Spec != Part.Spec || Old.DesignShape() != Part.DesignShape() ||
+                (Old.Drill != Part.Drill && !Old.Drill.Covers(Part.Drill)))) return false;
             if (!Part.bRemoved && (Old.bRemoved || Part.GroupId < Old.GroupId)) return false;
 
             // 截短可以移走整个接面。保留原引用时不能借移动、钻孔或补柱消除断口。
@@ -102,7 +108,20 @@ namespace GH::Building
             for (const auto& Old : Previous)
             {
                 if (Old.BrokenFaces.IsEmpty() && !Old.GroupId && !Old.bRemoved) continue;
-                const auto& Owner = Parts[Indices.FindChecked(Old.Id)];
+                const auto* Index = Indices.Find(Old.Id);
+                if (!Index) continue; // 本批卸载，余下记录仍必须通过完整引用检查。
+                const auto& Owner = Parts[*Index];
+                // 动态件的旧接头不可换位。追加的下件必须来自本次之后的新片，允许快照跨过后续断裂。
+                if (Old.GroupId)
+                {
+                    for (int32 K = Old.SupportCount(); K < Owner.SupportCount(); ++K)
+                    {
+                        const int32 Id = Owner.SupportAt(K);
+                        const auto* J = Indices.Find(Id);
+                        if (Id <= Previous.Last().Id || !J || Parts[*J].Fixed() ||
+                            !Module::HasContactGeometry(Parts[*J],Owner,true)) return false;
+                    }
+                }
                 if (Owner.BrokenFaces == Old.BrokenFaces) continue;
                 TArray<FGHBrokenFace> Required;
                 for (auto Face : Old.BrokenFaces)
@@ -117,7 +136,10 @@ namespace GH::Building
                     }
                     if (Module::ClipBrokenFace(Parts[*Base],Owner,Face)) Required.AddUnique(Face);
                 }
-                if ((Old.GroupId || Old.bRemoved) && Required.Num() != Owner.BrokenFaces.Num()) return false;
+                if (Old.bRemoved && Required.Num() != Owner.BrokenFaces.Num()) return false;
+                if (Old.GroupId)
+                    for (const auto& Face : Owner.BrokenFaces)
+                        if (Face.LowerId <= Previous.Last().Id && !Required.Contains(Face)) return false;
                 for (const auto& Cut : Required)
                     if (!Owner.BrokenFaces.ContainsByPredicate([&](const FGHBrokenFace& F)
                         { return F.LowerId == Cut.LowerId && F.Direction == Cut.Direction &&
@@ -204,13 +226,35 @@ namespace GH::Building
     }
 
     EApply ApplyRecords(TArray<FGHPlacedPart>& Current, int32& CurrentRevision, int32 BaseRevision,
-        int32 Revision, TConstArrayView<FGHPlacedPart> Records, TArray<int32>* Updated)
+        int32 Revision, TConstArrayView<FGHPlacedPart> Records, TArray<int32>* Updated, TOptional<uint32> CoverageCRC)
     {
         if (Revision < 0) return EApply::NeedSnapshot;
-        if (Revision <= CurrentRevision) return EApply::Ignored;
+        if (Revision < CurrentRevision || (Revision == CurrentRevision && !CoverageCRC)) return EApply::Ignored;
         const bool bSnapshot = BaseRevision == INDEX_NONE;
-        if (!bSnapshot && (BaseRevision != CurrentRevision || BaseRevision != Revision - 1 || Records.IsEmpty()))
+        if (!bSnapshot && (BaseRevision != CurrentRevision ||
+            (!CoverageCRC && (BaseRevision != Revision - 1 || Records.IsEmpty()))))
             return EApply::NeedSnapshot;
+
+        // 即使版本不变也能因换区增减记录。没有本地变化时只核对摘要、推进世界水位。
+        if (!bSnapshot && Records.IsEmpty())
+        {
+            uint32 CRC = 0;
+            for (const auto& Part : Current) CRC = ExtendCoverageCRC(CRC,Part);
+            if (CRC != *CoverageCRC) return EApply::NeedSnapshot;
+            CurrentRevision = Revision;
+            return EApply::Applied;
+        }
+        TSet<int32> Released;
+        TArray<int32> Changed;
+        for (const auto& Part : Records)
+        {
+            if (Part.IsRelease())
+            {
+                if (bSnapshot || !CoverageCRC || Released.Contains(Part.Id)) return EApply::NeedSnapshot;
+                Released.Add(Part.Id);
+            }
+            else Changed.Add(Part.Id);
+        }
 
         // 先用指针拼出候选版本，不修改已提交记录。整批复核接点时再构造可修改的副本。
         const int32 Capacity = (bSnapshot ? 0 : Current.Num()) + Records.Num();
@@ -219,21 +263,30 @@ namespace GH::Building
         TMap<int32, int32> Indices;
         Indices.Reserve(Capacity);
         if (!bSnapshot)
-            for (const auto& Old : Current) Indices.Add(Old.Id, Next.Add(&Old));
+        {
+            for (const auto& Old : Current)
+                if (!Released.Contains(Old.Id)) Indices.Add(Old.Id, Next.Add(&Old));
+            if (Next.Num()+Released.Num()!=Current.Num()) return EApply::NeedSnapshot;
+        }
+        const int32 Retained = Next.Num();
         bool bOrdered = true;
+        bool bNewBaseline = bSnapshot;
         for (const auto& Part : Records)
         {
-            if (!ValidRecord(Part) || Part.Revision <= 0 || Part.Revision > Revision ||
-                (!bSnapshot && Part.Revision != Revision)) return EApply::NeedSnapshot;
+            if (Part.IsRelease()) continue;
+            if (!ValidRecord(Part) || Released.Contains(Part.Id) || Part.Revision <= 0 || Part.Revision > Revision ||
+                (!bSnapshot && !CoverageCRC && Part.Revision != Revision)) return EApply::NeedSnapshot;
             if (const auto* Index = Indices.Find(Part.Id))
             {
                 const auto& Old = *Next[*Index];
-                if (bSnapshot || Old.Revision == Revision || !ValidTransition(Old, Part))
+                if (*Index >= Retained || Old.Revision > BaseRevision || Part.Revision <= BaseRevision ||
+                    !ValidTransition(Old,Part,Part.Revision > BaseRevision+1))
                     return EApply::NeedSnapshot;
                 Next[*Index] = &Part;
             }
             else
             {
+                bNewBaseline |= Part.Revision <= BaseRevision;
                 if (!Next.IsEmpty() && Part.Id < Next.Last()->Id) bOrdered = false;
                 Indices.Add(Part.Id, Next.Add(&Part));
             }
@@ -241,30 +294,45 @@ namespace GH::Building
 
         if (bSnapshot)
         {
-            // 全量快照保留已删除的记录，不能通过先省略再添加来复用旧编号。
+            // 区域快照允许旧区域的记录不再出现。相同编号仍须符合原实体的变更约束。
             for (const auto& Old : Current)
             {
                 const auto* Index = Indices.Find(Old.Id);
-                if (!Index || !ValidTransition(Old,*Next[*Index],Next[*Index]->Revision > CurrentRevision+1))
+                if (!Index && CoverageCRC) continue;
+                if (!Index || !ValidTransition(Old,*Next[*Index],Next[*Index]->Revision > int64(CurrentRevision)+1))
                     return EApply::NeedSnapshot;
             }
         }
 
         // 基准件和组内其他成员可以晚于引用方出现。整批合并后再检查，最后一起提交。
-        TArray<int32> Changed;
-        Changed.Reserve(Records.Num());
-        for (const auto& Record : Records) Changed.Add(Record.Id);
-        if (!ValidReferences(Next, Indices, Changed, Current, BaseRevision)) return EApply::NeedSnapshot;
+        if (!ValidReferences(Next, Indices, Changed, Current, bNewBaseline ? INDEX_NONE : BaseRevision))
+            return EApply::NeedSnapshot;
+        if (!bOrdered) Next.Sort([](const auto& A, const auto& B) { return A.Id < B.Id; });
+        if (CoverageCRC)
+        {
+            uint32 CRC = 0;
+            for (const auto* Part : Next) CRC = ExtendCoverageCRC(CRC,*Part);
+            if (CRC != *CoverageCRC) return EApply::NeedSnapshot;
+        }
         // 常规增量按 ID 追加，现有槽位不动。快照或重新排序时由场景全量重建。
         if (Updated) Updated->Reset(Records.Num());
-        Current.SetNum(Next.Num());
-        for (const auto& Part : Records)
+        if (bSnapshot || !bOrdered || !Released.IsEmpty())
         {
-            const int32 I = Indices.FindChecked(Part.Id);
-            Current[I] = Part;
-            if (Updated && !bSnapshot && bOrdered) Updated->Add(I);
+            TArray<FGHPlacedPart> Sorted;
+            Sorted.Reserve(Next.Num());
+            for (const auto* Part : Next) Sorted.Add(*Part);
+            Current = MoveTemp(Sorted);
         }
-        if (!bOrdered) Current.Sort([](const auto& A, const auto& B) { return A.Id < B.Id; });
+        else
+        {
+            Current.SetNum(Next.Num());
+            for (const auto& Part : Records)
+            {
+                const int32 I = Indices.FindChecked(Part.Id);
+                Current[I] = Part;
+                if (Updated) Updated->Add(I);
+            }
+        }
         CurrentRevision = Revision;
         return EApply::Applied;
     }

@@ -260,6 +260,7 @@ bool FGHTrainingTest::RunTest(const FString&)
     // 前一刀从缓存出手时，下一次按压可能已经开始。两次按压都按实际起点判段。
     auto* Bag = NewObject<UGHInventoryComponent>(Player);
     Bag->RegisterComponent();
+    Bag->RestorePlayer({});
     if (!TestTrue(TEXT("装备长剑"), Walker->Hands().SetHeldEntry(GH::Pack::EEntry::Sword))) return false;
     for (const int32 Offset : {-60, 0})
     {

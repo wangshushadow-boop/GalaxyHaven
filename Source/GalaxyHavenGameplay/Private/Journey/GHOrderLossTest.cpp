@@ -74,24 +74,36 @@ bool FGHOrderLossTest::RunTest(const FString&)
         !J.Mill && !AGHFieldStation::InUse(*World,MAX_int32-1) && J.Order.Id == 7 && J.Revision == 2 &&
         J.Order.FacilityId == 8091 && J.Order.Consumed(Wood) == 1 && J.Order.Consumed(Metal) == 1);
     FGHInventorySnapshot Bag;
-    Bag.Bag.Init(0, ResourceCount);
-    Bag.Chest.Init(0, ResourceCount);
+    FAmounts Initial{};
+    Initial[Metal] = 2;
+    Bag.Layout.Initialize(Initial);
     Bag.MaterialLimit = 2;
-    Bag.Bag[Metal] = 2;
-    Bag.Layout.Initialize(Bag.Bag);
     Bag.Revision = 1;
+    const int32 MetalSlot = Bag.Layout.Slots.IndexOfByPredicate([](const FGHBagSlot& Slot) {
+        return Slot.Item() == GH::Pack::EEntry::Metal;
+    });
+    if (!TestTrue(TEXT("拆成两堆金属，退款时须按合计数量复核容量"),
+        Bag.MoveSlot(MetalSlot, Bag.Layout.FreeSlot(), 1, Bag.Layout.Version) == EChange::Success &&
+        Bag.Revision == 1 && Bag.Quantity(Metal) == 2)) return false;
     const auto RefusedIntact = [&]()
     {
         const auto Old = Bag;
-        return GH::Journey::CollectOrder(J.Order, Bag) == EGHResult::NoRoom && Bag.Bag == Old.Bag &&
+        return GH::Journey::CollectOrder(J.Order, Bag) == EGHResult::NoRoom &&
             Bag.Revision == Old.Revision && Bag.Layout.Version == Old.Layout.Version &&
             Bag.Layout.NextInstance == Old.Layout.NextInstance && Bag.Layout.Slots == Old.Layout.Slots;
     };
     const auto Before = Bag;
     TestTrue(TEXT("金属装不下时不提前退木材，工单可重领"), RefusedIntact() && J.Order.Stage == EGHOrder::Refund);
     Bag.MaterialLimit = 3;
+    Bag.Revision = Bag.Layout.Version = LastRegularVersion;
+    FAmounts Delta{};
+    Delta[Wood] = 1;
+    TestTrue(TEXT("普通入包不能占用交付预留版本"), Bag.PlanMaterials(Delta) == EChange::Exhausted &&
+        Bag.Layout.Slots == Before.Layout.Slots && Bag.Layout.NextInstance == Before.Layout.NextInstance &&
+        Bag.Revision == LastRegularVersion && Bag.Layout.Version == LastRegularVersion);
     TestTrue(TEXT("腾出空间后一次退齐原料，不发成品"),
-        GH::Journey::CollectOrder(J.Order, Bag) == EGHResult::Success && Bag.Revision == 2 &&
+        GH::Journey::CollectOrder(J.Order, Bag) == EGHResult::Success &&
+        Bag.Revision == MAX_int32 && Bag.Layout.Version == MAX_int32 &&
         Bag.Quantity(Wood) == 1 && Bag.Quantity(Metal) == 3 && Bag.Quantity(Brick) == 0);
     J.Order.Id = 8;
     J.Mill = Mill;
@@ -105,7 +117,7 @@ bool FGHOrderLossTest::RunTest(const FString&)
     TestTrue(TEXT("完工后保留原工单和成品"), J.Order.Stage == EGHOrder::Ready && J.Order.Id == 8 &&
         !J.Mill && !AGHFieldStation::InUse(*World,MAX_int32-1) && !IsValid(Mill) && J.Order.Produced(Brick) == 2 && J.Revision == 3);
     Bag = Before;
-    FAmounts Delta{};
+    Delta = {};
     Delta[Brick] = 1;
     if (!TestTrue(TEXT("失厂后成品容量不足，保留整单"), Bag.PlanMaterials(Delta) == EChange::Success &&
         RefusedIntact() && J.Order.Stage == EGHOrder::Ready && J.Order.Produced(Brick) == 2)) return false;

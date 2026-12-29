@@ -1,6 +1,6 @@
 # 星球生成五阶段联测
 
-本轮使用地表生成器 6、星图版本 1。A1 直径 400 米适合作为日常联调起点。600 米能完成整球生成、双人采集和空服重开，但本机专服每次重建仍需约 15 秒。若要继续缩短等待，优先验证落地区及首条路线按需生成。帧率和远景绘制成本应另行测量，再决定是否切换远景精度。
+**历史整球生成记录**　下表使用地表生成器 6、星图版本 1。当时 A1 直径 600 米的专服整球重建约需 15 秒。当前已改为[按落地区和移动需求加载区块](../README.md#首次降落与移动加载)，首批就绪的区块数、树干数和计时范围均已变化。原始数据保留用于回顾当时的实现。
 
 ## 验证范围
 
@@ -58,22 +58,23 @@ H1 普通双端交替完成四挖两填。晚加入用例中首位玩家先完�
 
 ## 复跑
 
-先在 GameTools 根目录运行 `cmake -DEXAMPLES=ON -DVERIFY=ON -P build.cmake`。本次 Win64 Release 通过 89 项测试、32 项示例与 27 项独立对照和计时。安装包基准中，512 次四级、六级球面定位中位耗时分别为 60.1、70.8 微秒，单块 19683 点密度运算中位耗时 463.9 微秒，三组计时内均无新增堆分配。
+原整球联测时，GameTools Win64 Release 通过 89 项测试、32 项示例与 27 项独立对照和计时。安装包基准中，512 次四级、六级球面定位中位耗时分别为 60.1、70.8 微秒，单块 19683 点密度运算中位耗时 463.9 微秒，三组计时内均无新增堆分配。
 
-GalaxyHaven 使用已编译的 UE 和锁定的 GameTools。在项目根目录运行以下 PowerShell 命令。
+当前复跑需使用已编译的 UE 和包含[所需接口](../docs/module-boundaries.md#lock)的 GameTools 工作树。库的验证命令见 [GameTools 构建与测试](../../GameTools/README.md#构建与测试)。在 GalaxyHaven 根目录运行以下 PowerShell 命令。
 
 ```powershell
 python Tests/check_layout.py
 python -B -m unittest discover -s Tests -p "test_*.py"
-python Scripts/workspace.py build tools --locked
 python Scripts/workspace.py build editor
-python Tests/verify_planets.py --restore --serial
-python Tests/verify_planets.py --restore
+python Tests/verify_planets.py --restore --serial home arid
+python Tests/verify_planets.py --restore home arid
 python Tests/verify_journey.py Terrain HomeReopen --quick --max-fps 60
 python Tests/verify_journey.py HomeReopen --quick --lag-ms 80 --max-fps 60
 $env:GH_TERRAIN_LATE_JOIN = "1"
 python Tests/verify_journey.py Terrain --quick --max-fps 60
 Remove-Item Env:GH_TERRAIN_LATE_JOIN
 ```
+
+**A1 联测限制**　`python Tests/verify_planets.py --restore 400 500 600` 选择三种初林直径。省略场景名会连同 H1 共跑五组。[脚本](verify_planets.py)仍要求全星树木数等于首次就绪时的树干碰撞数。当前[树干碰撞](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeTrees.cpp)只随所需区块安装，两者可能不同。遇到“初林分区、树木和碰撞数不符”时应分别核对全星分区统计与已加载区块的碰撞，不能据此判断三端地表生成不一致。
 
 编辑器自动化筛选 `GalaxyHaven.Chart.Generation+GalaxyHaven.Chart.Materials+GalaxyHaven.Chart.Terrain+GalaxyHaven.Chart.Support+GalaxyHaven.GameTools.GridSupport+GalaxyHaven.GameTools.WallSupport+GalaxyHaven.Building.StockSupport`。独立空专服使用银河种子 2026 执行 `GalaxyHaven.Server.HomeScene`。用例会在专服创建临时现场，勿在已有玩家的会话中运行。

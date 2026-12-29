@@ -23,12 +23,7 @@ namespace GH::Building::HomeReopenTest
             Group.HasAuthority() || Group.GetGroupId() != Base.Id || Members.Num() != 2 ||
             Members[0].Id != Base.Id || Members[1].Id != Next.Id ||
             Body->GetSimpleCollisionShapes().BoxElems.Num() != 2) return false;
-        TInlineComponentArray<UDynamicMeshComponent*> Models;
-        Group.GetComponents(Models);
-        int32 Visible = 0;
-        for (const auto* Model : Models)
-            if (Model->ComponentHasTag(TEXT("HomeDebrisVisual"))) ++Visible;
-        if (Visible != 2) return false;
+        if (!NetworkChecks::DebrisVisual(Group)) return false;
         for (int32 I = 0; I < Members.Num(); ++I)
         {
             const auto& M = Members[I];
@@ -39,13 +34,7 @@ namespace GH::Building::HomeReopenTest
             const auto& Box = Body->GetSimpleCollisionShapes().BoxElems[I];
             if (!Box.Center.Equals(M.Relative.GetLocation(), .01) ||
                 !Box.Rotation.Quaternion().Equals(M.Relative.GetRotation(), .001) ||
-                !FVector(Box.X, Box.Y, Box.Z).Equals(FVector(20.), .01) ||
-                !Models.ContainsByPredicate([&](const UDynamicMeshComponent* Model)
-                {
-                    return Model->ComponentHasTag(TEXT("HomeDebrisVisual")) && Model->IsRegistered() &&
-                        !Model->IsCollisionEnabled() && Model->GetAttachParent() == Body &&
-                        Model->GetRelativeTransform().Equals(M.Relative, .01);
-                })) return false;
+                !FVector(Box.X, Box.Y, Box.Z).Equals(FVector(20.), .01)) return false;
         }
         return true;
     }

@@ -3,8 +3,10 @@
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "Inventory/GHInventoryComponent.h"
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
+#include <gametools/combat/magazine.hpp>
 
 #if WITH_DEV_AUTOMATION_TESTS
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHDebugCombatTest, "GalaxyHaven.Debug.CombatRules",
@@ -52,9 +54,11 @@ bool FGHDebugCombatTest::RunTest(const FString&)
             const int32 GunVersion = Store->Revision(Rifle->Capacity);
             TestFalse(TEXT("容量超过耗弹计数上限时拒绝"),Apply({{Rifle->Capacity,256}}).Ok());
             TestEqual(TEXT("拒绝不升枪械版本"),Store->Revision(Rifle->Capacity),GunVersion);
-            Ranged.Spent[0] = 3;
+            FGHAmmunition Ammo;
+            Ammo.Spent[0] = 3;
             TestTrue(TEXT("缩容至已用量以下仍保留耗弹数"),Apply({{Rifle->Capacity,2}}).Ok() &&
-                Ranged.MagazineView().Rounds == 0 && Apply({{Rifle->Capacity,255}}).Ok() && Ranged.MagazineView().Rounds == 252);
+                Ranged.ReadMagazine(Rifle,Ammo).rounds() == 0 && Apply({{Rifle->Capacity,255}}).Ok() &&
+                Ranged.ReadMagazine(Rifle,Ammo).rounds() == 252);
             TestTrue(TEXT("只调步枪的命中参数"),Apply({{Rifle->RangeCm,2700},{Rifle->RadiusCm,38},{Rifle->HeightCm,24}}).Ok() &&
                 Ranged.ShotOrigin().Equals(Owner->GetActorLocation()+Owner->GetActorUpVector()*24.) &&
                 Store->Get(Bow->RangeCm) == GH::Debug::Read(nullptr,Bow->RangeCm) &&

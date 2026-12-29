@@ -10,6 +10,7 @@ namespace GH::Building::BuildText
     bool English();
     FString String(const TCHAR* Chinese, const TCHAR* EnglishText);
     FText Label(const TCHAR* Chinese, const TCHAR* EnglishText);
+    FString Tilt(double Degrees);
     FText Shape(const Module::FShapeDefinition& Def);
     FText Material(uint8 Code);
     const TCHAR* Ingredient(int32 Index);

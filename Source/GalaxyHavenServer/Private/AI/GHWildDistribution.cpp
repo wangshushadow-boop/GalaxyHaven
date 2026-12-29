@@ -25,7 +25,11 @@ namespace GH::AI
         TMap<int32, int32> Index;
         Index.Reserve(Sites.Num());
         for (int32 I = 0; I < Sites.Num(); ++I)
-            Index.Add(Sites[I].Surface.Id, I);
+        {
+            const auto& Site = Sites[I];
+            if (Site.Surface.AreaM2 <= 0. || !FMath::IsWithinInclusive(Site.Suitability, 0., 1.)) return {};
+            Index.Add(Site.Surface.Id, I);
+        }
 
         TArray<FSiteWeight> Weights;
         Weights.Reserve(Sites.Num());
@@ -37,7 +41,8 @@ namespace GH::AI
             for (const auto& Site : Sites)
             {
                 const uint32 Keys[] = {Round, uint32(Id), uint32(Site.Surface.Id)};
-                Weights.Add({Site.Surface.Id, SiteTicket(Seed, "rank", Keys), WeightFor(Site.Habitat, *Monster)});
+                const double Weight = Site.Surface.AreaM2 * Site.Suitability * WeightFor(Site.Habitat, *Monster);
+                Weights.Add({Site.Surface.Id, SiteTicket(Seed, "rank", Keys), Weight});
             }
             auto Ranked = RankSites(Weights);
             if (!Ranked) return {};

@@ -70,7 +70,7 @@ namespace GH::Building
 
         const auto Area = Pawn.Construction().GetBuildArea();
         const FContext Next{Pawn.GetUniqueID(),Pawn.GetActorLocation(),Area.Center,Area.RadiusCm,State->Structures().Revision(),
-            State->Home().Revision(),Bag->GetSnapshot().Revision,PlacementVersion(*World),Detail,bLocked,
+            State->Home().Revision(),Bag->GetSnapshot().Revision,PlacementVersion(*World),State->Home().LocalCoverage(),Detail,bLocked,
             Settings->On(Options::EId::Grid),Settings->On(Options::EId::Guides),Settings->Get(Options::EId::Opacity)};
         const double Now = FPlatformTime::Seconds();
         if (Now < Expires && (Lines.IsValid() || Ghost.IsValid()) && Context == Next && LastInput == Input) return true;
@@ -256,6 +256,7 @@ namespace GH::Building
         if (!Lines.IsValid() && (!Boxes.IsEmpty() || !Edges.IsEmpty()))
         {
             Lines = NewObject<ULineBatchComponent>(&Owner);
+            Lines->ComponentTags.Add(TEXT("HomeBuildingOutline"));
             Lines->SetCollisionEnabled(ECollisionEnabled::NoCollision);
             Lines->SetGenerateOverlapEvents(false);
             Lines->SetCanEverAffectNavigation(false);

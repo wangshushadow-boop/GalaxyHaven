@@ -3,6 +3,7 @@
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
+#include "Journey/GHJourney.h"
 #include "TimerManager.h"
 #include "Building/GHBlueprintTransfer.h"
 #include "Serialization/MemoryWriter.h"
@@ -39,7 +40,7 @@ int32 UGHBlueprintComponent::UploadDesign(const FBlueprintDesign& Design, const 
     FPersonalDesign Candidate;
     FBlueprintDesign Layout;
     if (GetOwner()->HasAuthority() || !State || !State->Structures().IsReady() || Next == MAX_int32 ||
-        Design.Parts.Num() > Construction::MaxPieces || Ids.Num() > Construction::MaxPieces ||
+        !Design.FitsConstruction() || Ids.Num() > Construction::MaxPieces ||
         !EncodeBlueprint(Design,Candidate.Encoded,&Layout)) return 0;
     if (Next > Last) CancelUpload(Next);
 
@@ -138,7 +139,8 @@ void UGHBlueprintComponent::ServerCancelUpload_Implementation(int32 Serial)
 void UGHBlueprintComponent::ServerPart_Implementation(int32 Serial, int32 Total, uint32 Digest, int32 Offset,
     const TArray<uint8>& Bytes)
 {
-    if (GetNetMode() != NM_DedicatedServer) return;
+    const auto* Session = GetOwner()->FindComponentByClass<UGHJourney>();
+    if (GetNetMode() != NM_DedicatedServer || !Session || !Session->IsBound()) return;
     const double Now = FPlatformTime::Seconds();
     if (Now-Window >= 1.) { Window = Now; Attempts = 0; }
     if (Offset == 0 && (Serial > Incoming || (Serial == Incoming && bRequestFull)))

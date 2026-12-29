@@ -24,7 +24,8 @@ public:
     GH::Building::EPlacement PreviewSpanPoint(FVector Eye, FVector Aim, FGHBuildRequest& Anchor,
         int32 PreviousEnd = 0) const;
     GH::Building::EPlacement PreviewStock(const FGHBuildRequest& Intent, GH::Building::FConstructionPlan& Plan,
-        FGHBuildRequest& Actual, FText* Hint = nullptr, FGHStockPayment* Payment = nullptr) const;
+        FGHBuildRequest& Actual, FText* Hint = nullptr, FGHStockPayment* Payment = nullptr,
+        const FQuat* Heading = nullptr) const;
     GH::Building::EPlacement PreviewDismantle(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request) const;
     GH::Building::EPlacement PreviewJoint(FVector Eye, FVector Aim, int32 JointIndex,

@@ -9,6 +9,8 @@
 #include "Building/GHStockSolid.h"
 #include "Inventory/GHStock.h"
 #include "Misc/AutomationTest.h"
+#include "Serialization/MemoryReader.h"
+#include "Serialization/MemoryWriter.h"
 #include "Tests/GHSupportTest.h"
 #include <limits>
 
@@ -110,6 +112,24 @@ bool FGHStockGeometryTest::RunTest(const FString&)
             signed_area(Outside,FVector::UpVector) == 0.);
     }
     TestEqual(TEXT("四个规格"),Module::Catalog().Num(),4);
+    {
+        auto Grooved = Piece(1,EGHShape::Rod1,FVector::ZeroVector);
+        for (int32 Z = -30; Z <= 30; Z += 20)
+            if (!TestTrue(TEXT("连续侧切"),Grooved.CutLocal(FVector(10,0,Z),10.))) return false;
+        const auto Snapshot = Grooved;
+        TestTrue(TEXT("复杂余料使用位图且保留体积"),Snapshot.Drill.Voxelized() &&
+            Snapshot.VolumeCm3() == 38000. && Snapshot.Connected());
+        TArray<uint8> Bytes;
+        FMemoryWriter Writer(Bytes);
+        if (!TestTrue(TEXT("只传占用位"),Grooved.Drill.Serialize(Writer) &&
+            Bytes.Num() == Snapshot.Drill.VoxelBytes())) return false;
+        FMemoryReader Reader(Bytes);
+        FGHDrillShape Copy;
+        TestTrue(TEXT("解码后几何一致"),Copy.Serialize(Reader) && Reader.AtEnd() && Copy == Snapshot.Drill);
+        TestTrue(TEXT("切除带槽半边后恢复为单盒，原快照不变"),
+            Grooved.CutLocal(FVector(60,0,0),60.*FMath::Sqrt(3.)) && Grooved.BoxCount() == 1 &&
+            !Grooved.Drill.Voxelized() && Grooved.VolumeCm3() == 20000. && Snapshot.Drill == Copy);
+    }
     const double Lengths[] = {20.,100.,200.,400.};
     for (const auto& Row : Module::Catalog())
     for (uint8 Mat = 1; Mat <= GH::Stock::MaterialCount; ++Mat)

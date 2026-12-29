@@ -24,6 +24,8 @@ struct FGHDebrisRelease
 
     UPROPERTY() int32 GroupId = 0;
     UPROPERTY() int32 MemberCount = 0;
+    UPROPERTY() int32 LastMemberId = 0;
+    UPROPERTY() int32 BuildRevision = 0;
     UPROPERTY() int32 TerrainRevision = 0;
     UPROPERTY() bool bFromFire = false;
 };
@@ -35,6 +37,7 @@ class GALAXYHAVENGAMEPLAY_API AGHBuildingDebris : public AActor
     GENERATED_BODY()
 public:
     AGHBuildingDebris();
+    virtual bool IsNetRelevantFor(const AActor* RealViewer, const AActor* ViewTarget, const FVector& SrcLocation) const override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     virtual void Tick(float DeltaSeconds) override;
     virtual void OnRep_ReplicatedMovement() override;
@@ -53,6 +56,7 @@ private:
     void ApplyReleaseImpulse(const TArray<GH::Building::FPiece>& Parts, TConstArrayView<GH::Building::FImpact> Impacts,
         const FVector* BlastCenter);
     void Reconcile(AGHHomeScene& Scene);
+    void Deactivate(AGHHomeScene& Scene);
     UFUNCTION()
     void OnRep_Release();
 

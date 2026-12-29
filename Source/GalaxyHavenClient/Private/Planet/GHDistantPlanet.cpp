@@ -23,16 +23,20 @@ namespace GH::Planet
 
         void FinishHandover(AGHHomeScene& Scene, UMaterialInterface* Material)
         {
-            // 角色近景、镜头补片和粗面都能接手旧网格。只有相关粗面尚在排队时才保留显示。
+            // 初次构网期间也可能回收地表。先让角色近景或镜头补片接手，否则等粗面真正装好。
+            const auto NeedsOld = [&](FChunkKey Key)
+            {
+                return !Installed.Contains(Key) && !Detail.Covered.Contains(Key) && (!Shell || Shell->NeedsCover(Key));
+            };
             for (auto It = Detail.Retired.CreateIterator(); It; ++It)
             {
-                if (Shell->NeedsCover(It.Key()) && !Removed.Contains(It.Key())) continue;
+                if (NeedsOld(It.Key()) && !Removed.Contains(It.Key())) continue;
                 if (auto* Old = It.Value().Get()) Old->DestroyComponent();
                 It.RemoveCurrent();
             }
             for (auto& Pair : Removed)
             {
-                if (!Shell->NeedsCover(Pair.Key)) continue;
+                if (!NeedsOld(Pair.Key)) continue;
                 auto* Visual = MakeScenery(Scene, Material);
                 Visual->SetMesh(MoveTemp(*Pair.Value));
                 Visual->RegisterComponent();
@@ -87,7 +91,7 @@ void UGHDistantPlanet::CoverageChanged(TConstArrayView<FIntVector> Added, TConst
 void UGHDistantPlanet::SurfaceRemoved(FIntVector Key, UDynamicMeshComponent& Surface)
 {
     // 挖空的块仍在安装集内，必须立即消失。回收时只接管待销毁组件的网格，碰撞照常释放。
-    if (View->Shell && !View->Installed.Contains(Key))
+    if (!View->Installed.Contains(Key))
         View->Removed.Add(Key, Surface.GetDynamicMesh()->ExtractMesh());
 }
 
@@ -109,7 +113,11 @@ void UGHDistantPlanet::TickComponent(float DeltaTime, ELevelTick TickType, FActo
     if (!View || !IsValid(Scene)) return;
     if (!View->Shell)
     {
-        if (!View->Work.IsReady()) return;
+        if (!View->Work.IsReady())
+        {
+            View->FinishHandover(*Scene, Colors.Get());
+            return;
+        }
         View->Shell = View->Work.Consume();
     }
     if (IsReady() && Scene->IsReady())

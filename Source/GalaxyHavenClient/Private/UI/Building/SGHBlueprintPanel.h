@@ -49,7 +49,7 @@ namespace GH::Building
         bool Placing() const { return Mode == EMode::Place || Mode == EMode::Plate; }
         bool Aiming() const { return Mode == EMode::Capture || Mode == EMode::Place; }
         void Update(TWeakObjectPtr<AGHPlanetCharacter> Pawn);
-        void SuspendPreview() { Preview.Clear(); InvalidateCandidate(); }
+        void Suspend() { CancelPick(); Preview.Clear(); InvalidateCandidate(); }
         FReply Key(const FKeyEvent& Event);
         FReply Back();
         bool BeginPress(FVector2D Point);
@@ -105,11 +105,13 @@ namespace GH::Building
         FPlate HeldPlate, DraftPlate;
         TSharedRef<SWidget> PlateEditor();
         FReply EditPlate();
+        void CancelPick();
         TOptional<Pack::FBinding> Picking;
         FVector2D PickStart = FVector2D::ZeroVector;
         FReply Pick(const Pack::FBinding& Choice,const FPointerEvent& Mouse);
         class SMaterialInventory;
-        TWeakPtr<SWidget> StockInventory, StockAmount;
+        TWeakPtr<SWidget> StockInventory;
+        FOnClicked CancelStockDrop;
         TSharedRef<SWidget> StockList();
         TSharedRef<SWidget> DesignList();
         TSharedPtr<SEditableTextBox> TitleBox;
@@ -175,6 +177,6 @@ namespace GH::Building
         enum class EProbe { Tick, Input, Confirm };
         void Aim(EProbe Probe = EProbe::Input);
         void UpdatePlacement(const UGHBlueprintComponent& Component, const AGHGalaxyGameState& Scene,
-            FVector Eye, FVector Aim, EProbe Probe, bool bDrag = false);
+            FVector Eye, FVector Aim, EProbe Probe);
     };
 }

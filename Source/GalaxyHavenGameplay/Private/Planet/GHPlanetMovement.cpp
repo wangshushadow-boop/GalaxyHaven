@@ -2,10 +2,12 @@
 #include "Settings/GHRuleDefaults.h"
 #include "Planet/GHHomeScene.h"
 #include "Building/GHHomeBuilding.h"
+#include "Building/GHBuildingSync.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/Controller.h"
 #include "GameFramework/PlayerState.h"
 
 namespace
@@ -36,11 +38,12 @@ namespace
             Super::SetMoveFor(Character, Delta, Accel, Data);
             auto* Move = CastChecked<UGHPlanetMovement>(Character->GetCharacterMovement());
             Flags = (Move->bSprinting ? FLAG_Custom_0 : 0) | (Move->bAiming ? FLAG_Custom_1 : 0) |
-                (Move->bRoll ? FLAG_Custom_2 : 0);
+                (Move->bRoll ? FLAG_Custom_2 : 0) | (Move->bClimbJump ? FLAG_Custom_3 : 0);
             Before = Move->Step;
             Rules = Move->Snapshot();
             // 合并移动会回退位置后重演前一帧，不能重复扣减自定义动作的冷却。
-            if (Move->bRoll || Before.Cooldown > 0 || Before.Action != EGHTraversal::None ||
+            if (Move->bRoll || Move->bClimbJump ||
+                Before.Cooldown > 0 || Before.Action != EGHTraversal::None ||
                 Move->bWantsToCrouch != Character->bIsCrouched)
                 bForceNoCombine = true;
         }
@@ -56,7 +59,10 @@ namespace
             auto* Move = CastChecked<UGHPlanetMovement>(Character->GetCharacterMovement());
             Move->UseSnapshot(Rules);
             Super::PrepMoveFor(Character);
+            // 短动作恢复历史计时，攀附从服务端校正或上一步重算的结果连续推进。
+            const FVector Inward = Move->Step.ClimbDirection();
             Move->Step = Before;
+            Move->Step.SetClimb(Inward);
         }
 
         virtual uint8 GetCompressedFlags() const override
@@ -117,6 +123,19 @@ void FGHTravelStep::Confirm(const FGHTraversalState& State)
     else if (State.Action != EGHTraversal::None) Action = State.Action;
 }
 
+void FGHTravelStep::SetClimb(const FVector& Inward)
+{
+    if (Inward.IsZero())
+    {
+        if (Action == EGHTraversal::Climb) Action = EGHTraversal::None;
+        return;
+    }
+    Action = EGHTraversal::Climb;
+    Direction = Inward;
+    MoveTime = Duration = 0.f;
+    BackRollDegrees = 0;
+}
+
 float FGHTravelStep::Speed() const
 {
     return Action == EGHTraversal::Slide ? FMath::Lerp(BaseSpeed, Curve, Phase()) :
@@ -129,8 +148,17 @@ float FGHTravelStep::Limit() const
     return FMath::Max(960.f, Peak);
 }
 
+bool FGHMoveResponse::Serialize(UCharacterMovementComponent& Movement, FArchive& Ar, UPackageMap* Map)
+{
+    if (!FCharacterMoveResponseDataContainer::Serialize(Movement, Ar, Map)) return false;
+    if (IsCorrection())
+        NetSerializeOptionalValue(Ar.IsSaving(), Ar, Inward, FVector_NetQuantizeNormal(ForceInitToZero), Map);
+    return !Ar.IsError();
+}
+
 UGHPlanetMovement::UGHPlanetMovement()
 {
+    SetMoveResponseDataContainer(Response);
     ApplyRules();
 }
 
@@ -231,10 +259,21 @@ void UGHPlanetMovement::MoveAutonomous(float TimeStamp, float Delta, uint8 Flags
     UseSnapshot(Latest);
 }
 
+void UGHPlanetMovement::ServerMoveHandleClientError(float TimeStamp, float Delta, const FVector& Accel,
+    const FVector& Location, FMovementBaseInterfaceData* Base, FName Bone, uint8 ClientMode)
+{
+    Super::ServerMoveHandleClientError(TimeStamp, Delta, Accel, Location, Base, Bone, ClientMode);
+    // UE 可能延后发送校正，方向必须与待发位置来自同一个移动步。
+    const auto& Pending = GetPredictionData_Server_Character()->PendingAdjustment;
+    if (!Pending.bAckGoodMove && Pending.TimeStamp == TimeStamp) Response.Inward = Step.ClimbDirection();
+}
+
 void UGHPlanetMovement::OnClientCorrectionReceived(FNetworkPredictionData_Client_Character& ClientData,
     float TimeStamp, FVector Location, FVector NewVelocity, FMovementBaseInterfaceData* Base, FName Bone,
     bool bHasBase, bool bRelative, uint8 ServerMode, FVector Gravity)
 {
+    // UE 已核对移动时间戳。即使没有待重放的输入，也要同步攀附状态。
+    Step.SetClimb(Response.Inward.GetSafeNormal());
     if (Active)
     {
         ++Corrections;
@@ -265,18 +304,20 @@ void UGHPlanetMovement::UpdateFromCompressedFlags(uint8 Flags)
     bSprinting = (Flags & FSavedMove_Character::FLAG_Custom_0) != 0;
     bAiming = (Flags & FSavedMove_Character::FLAG_Custom_1) != 0;
     bRoll = (Flags & FSavedMove_Character::FLAG_Custom_2) != 0;
+    bClimbJump = (Flags & FSavedMove_Character::FLAG_Custom_3) != 0;
 }
 
 bool UGHPlanetMovement::ClientUpdatePositionAfterServerUpdate()
 {
     // 重放使用历史按键，结束时还原玩家这一帧刚按下或松开的输入。
-    const bool Sprint = bSprinting, Aim = bAiming, Roll = bRoll;
+    const bool Sprint = bSprinting, Aim = bAiming, Roll = bRoll, ClimbJump = bClimbJump;
     const auto Latest = Active;
     const bool bReplayed = Super::ClientUpdatePositionAfterServerUpdate();
     UseSnapshot(Latest);
     bSprinting = Sprint;
     bAiming = Aim;
     bRoll = Roll;
+    bClimbJump = ClimbJump;
     return bReplayed;
 }
 
@@ -286,6 +327,7 @@ float UGHPlanetMovement::GetMaxSpeed() const
     {
         const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
         if (Pawn && Pawn->Mount().IsMounted()) return Pawn->Mount().SpeedLimit();
+        if (Step.Action == EGHTraversal::Climb) return Rules().MoveClimb;
         if (Step.Action != EGHTraversal::None) return Step.Limit();
         const bool Sword = Pawn && Pawn->HeldItem() == EGHHeldItem::Sword;
         const auto Motion = Pawn ? Pawn->Actions().Current() : EGHMotion::Idle;
@@ -341,7 +383,12 @@ bool UGHPlanetMovement::EnsureSweep(FVector From, FVector To, double ExtraCm) co
     auto* Scene = State->Home().Scene();
     // 即使本步从蹲姿站起也要容纳完整胶囊和向下探测台阶的距离。
     const double Height = GetDefault<AGHPlanetCharacter>()->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-    return Scene && Scene->EnsureMovement(From, To, Height + MaxStepHeight + MAX_FLOOR_DIST + ExtraCm);
+    const double Margin = Height + MaxStepHeight + MAX_FLOOR_DIST + ExtraCm;
+    if (!Scene || !Scene->EnsureMovement(From, To, Margin)) return false;
+    const auto* Player = CharacterOwner->GetController();
+    if (!Player || (CharacterOwner->HasAuthority() && !Player->GetNetConnection())) return true;
+    const auto* Sync = Player->FindComponentByClass<UGHBuildingSync>();
+    return Sync && Sync->Ready() && Sync->Covers(FBox(ForceInit) + From + To, Margin);
 }
 
 bool UGHPlanetMovement::MoveUpdatedComponentImpl(const FVector& Delta, const FQuat& NewRotation,
@@ -363,6 +410,65 @@ bool UGHPlanetMovement::MoveUpdatedComponentImpl(const FVector& Delta, const FQu
     return Super::MoveUpdatedComponentImpl(Delta, NewRotation, bSweep, OutHit, Teleport);
 }
 
+void UGHPlanetMovement::UpdateClimb(AGHPlanetCharacter& Pawn, bool bWasClimbing)
+{
+    if (bAiming || IsCrouching() || bWantsToCrouch || Pawn.Mount().IsMounted()) return;
+    const FVector Up = -GetGravityDirection();
+    const FVector Input = FVector::VectorPlaneProject(Acceleration, Up).GetSafeNormal();
+    // 抓墙后沿原方向复核。空中起跳的上升阶段不重新吸附。
+    const FVector Toward = bWasClimbing ? Step.Direction : Input;
+    const bool bAirborneGrab = !bWasClimbing && IsFalling();
+    if (Toward.IsZero() || (bAirborneGrab && Velocity.Dot(Up) > 0.)) return;
+
+    const auto* Capsule = Pawn.GetCapsuleComponent();
+    const double Radius = Capsule->GetScaledCapsuleRadius();
+    // 首次抓墙在地面和空中都要越过可走台阶，仅续爬时降至小腿高度以便翻越顶沿。
+    const double Height = bWasClimbing ? Radius * .45 : MaxStepHeight + 5.;
+    const FVector From = Pawn.GetActorLocation() - Up * (Capsule->GetScaledCapsuleHalfHeight() - Height);
+    FHitResult Wall;
+    if (!GetWorld()->LineTraceSingleByChannel(Wall, From, From + Toward * (Radius + 15.),
+        Capsule->GetCollisionObjectType(), FCollisionQueryParams(SCENE_QUERY_STAT(GHClimb), false, &Pawn),
+        FCollisionResponseParams(Capsule->GetCollisionResponseToChannels()))) return;
+    const auto* Surface = Wall.GetComponent();
+    const FVector Normal = Wall.ImpactNormal;
+    // 蹬墙后即使斜向转回，只要仍在远离这面墙就不能借力。
+    if (bAirborneGrab && Velocity.Dot(Normal) > UE_KINDA_SMALL_NUMBER) return;
+    if (!Surface || (!Surface->ComponentHasTag(TEXT("HomeSurface")) && !Surface->IsA<UGHBuildingBox>()) ||
+        IsWalkable(Wall) || Normal.Dot(Up) < -.1 || Normal.Dot(Toward) > -.7 ||
+        Pawn.Ranged().DrawingBow() || Pawn.Ranged().Reloading() || !CanAttemptJump()) return;
+
+    const FVector Inward = FVector::VectorPlaneProject(-Normal, Up).GetSafeNormal();
+    const bool bAdvance = Input.Dot(Inward) >= .5;
+    if (bWasClimbing && bClimbJump)
+    {
+        // 只有上一移动步已攀附且墙面仍在，才允许借力。墙跳不占用或刷新空跳。
+        Velocity = bAdvance ? Up * JumpZVelocity : Up * (JumpZVelocity / 3.) - Inward * (MaxWalkSpeed * .6);
+        return;
+    }
+    if (!bAdvance && !Input.IsZero())
+    {
+        Velocity = FVector::ZeroVector;
+        return;
+    }
+    if (!bWasClimbing)
+    {
+        SetMovementMode(MOVE_Falling);
+        if (Pawn.HasAuthority()) Pawn.Traversal = {};
+        if (!Pawn.bClientUpdating) Pawn.Hands().StopUse();
+    }
+    Step.SetClimb(Inward);
+    Velocity = bAdvance ? FVector::VectorPlaneProject(Up, Normal).GetSafeNormal() * Rules().MoveClimb +
+        Inward * 90. : FVector::ZeroVector;
+}
+
+FVector UGHPlanetMovement::NewFallVelocity(const FVector& InitialVelocity, const FVector& Gravity, float DeltaTime) const
+{
+    // 攀爬沿用 UE 的空中碰撞，悬停时旁观端也不能自行积累下落速度。
+    const auto* Pawn = Cast<AGHPlanetCharacter>(CharacterOwner);
+    if (Pawn && Pawn->GetTraversal() == EGHTraversal::Climb) return InitialVelocity;
+    return Super::NewFallVelocity(InitialVelocity, Gravity, DeltaTime);
+}
+
 void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
 {
     if (UpdatedComponent)
@@ -382,7 +488,8 @@ void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
         const double Extra = MaxStepHeight + (TurnSpeed + FMath::Abs(GetGravityZ()) * DeltaSeconds) * DeltaSeconds;
         if (!EnsureSweep(From, To, Extra))
         {
-            bRoll = false; // 本步输入已记录，等待期间不能向专服反复发送同一次翻滚。
+            CharacterOwner->ClearJumpInput(DeltaSeconds);
+            bRoll = bClimbJump = false; // 等待期间不能重复发送同一次输入。
             bForceNextFloorCheck = true;
             return;
         }
@@ -393,9 +500,10 @@ void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
     if (Rider && Rider->bClientUpdating) Step.Confirm(Rider->Traversal);
     // 只从移动意图、地面状态和当前速度派生动作，客户端不能指定时长或位移。
     Step.Cooldown = FMath::Max(0.f,Step.Cooldown - DeltaSeconds);
+    const bool bWasClimbing = Step.Action == EGHTraversal::Climb;
     const bool bMounted = Rider && Rider->Mount().IsMounted();
     if (bMounted) bWantsToCrouch = false;
-    if (bMounted || !IsMovingOnGround() || (Step.Action == EGHTraversal::Slide && !bWantsToCrouch))
+    if (bWasClimbing || bMounted || !IsMovingOnGround() || (Step.Action == EGHTraversal::Slide && !bWantsToCrouch))
     {
         Step.MoveTime = 0.f; // 已被打断的动作不能因迟到的时长修正再次启动。
         Step.Action = EGHTraversal::None;
@@ -444,9 +552,12 @@ void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
             if (!CharacterOwner->bClientUpdating) Rider->Hands().StopUse();
         }
     }
-    bRoll = false;
+    if (Rider && Step.Action == EGHTraversal::None && (IsMovingOnGround() || IsFalling()))
+        UpdateClimb(*Rider, bWasClimbing && IsFalling());
+    bRoll = bClimbJump = false;
     Super::PerformMovement(DeltaSeconds);
     ReadyCenters.Init();
+    if (Step.Action == EGHTraversal::Climb && !IsFalling()) Step.Action = EGHTraversal::None;
     // 预测的短动作可能先于权威时长结束，等待对应回包期间仍推进它的年龄。
     if (Step.Action != EGHTraversal::None ||
         (Rider && Step.MoveTime > 0.f && Rider->Traversal.MoveTime != Step.MoveTime))
@@ -456,7 +567,7 @@ void UGHPlanetMovement::PerformMovement(float DeltaSeconds)
 
 void UGHPlanetMovement::CalcVelocity(float Delta, float Friction, bool bFluid, float Braking)
 {
-    if (Step.Action == EGHTraversal::None || !IsMovingOnGround())
+    if (Step.Action == EGHTraversal::None || Step.Action == EGHTraversal::Climb || !IsMovingOnGround())
         return Super::CalcVelocity(Delta,Friction,bFluid,Braking);
 
     // 让 UE 行走物理继续处理台阶、墙面阻挡和坠落。

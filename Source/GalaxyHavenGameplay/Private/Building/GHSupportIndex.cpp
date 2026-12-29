@@ -182,6 +182,78 @@ namespace GH::Building
         return Edit.Add(Slot,Source(Slot));
     }
 
+    // 沿原接头向实际接触的分片转移引用和断口。脱落组只处理本次试算的组员。
+    static bool ReassignJoints(FStockModel& Model, const FBuildingGrid& Grid)
+    {
+        const auto& Sources = Model.Edit.FragmentSources;
+        if (Sources.IsEmpty()) return true;
+        const auto& Scene = Model.Scene;
+        TMap<int32,TArray<int32>> Families;
+        TSet<int32> Owners;
+        int32 Count = 0;
+        for (const int32 Slot : Model.Edit.Changed)
+        {
+            if (Scene.IsValidIndex(Slot))
+            {
+                // 脱落组已在试算表中集齐。组外即使仍有历史引用，也不参与组内重分配。
+                if (Scene[Slot].GroupId) Owners.Add(Slot);
+                continue;
+            }
+            const auto* Id = Sources.Find(Model[Slot].Id);
+            if (!Id) continue;
+            const int32 Source = Grid.FindSlot(*Id);
+            if (!Model.Rows.Contains(Source) || !Scene.IsValidIndex(Source)) return false;
+            auto& Family = Families.FindOrAdd(Source);
+            if (Family.IsEmpty())
+            {
+                Family.Add(Source);
+                Owners.Add(Source);
+                if (!Scene[Source].GroupId) Grid.CollectUppers(*Id,Owners);
+            }
+            Family.Add(Slot);
+            ++Count;
+        }
+        if (Count != Sources.Num()) return false;
+        const auto Fragments = [&](const int32& Slot) -> TConstArrayView<int32>
+        {
+            if (const auto* Family = Families.Find(Slot)) return *Family;
+            return {&Slot,1};
+        };
+        const auto Present = [&](int32 Slot, int32 Group)
+        {
+            if (!Scene.IsValidIndex(Slot) || Scene[Slot].GroupId != Group) return false;
+            return Group ? Model.Rows.Contains(Slot) && !Model[Slot].bRemoved : Model[Slot].Fixed();
+        };
+        // 只读现场的原始单向边，避免新写入的边再次参与分配。原件保留旧槽位和断裂历史。
+        TArray<FGHBrokenFace> Cuts;
+        for (const int32 Upper : Owners)
+        {
+            const auto& Old = Scene[Upper];
+            if (!Present(Upper,Old.GroupId)) continue;
+            for (int32 K = 0; K < Old.SupportCount(); ++K)
+            {
+                const int32 Id = Old.SupportAt(K);
+                const int32 Lower = Grid.FindSlot(Id);
+                if (!Present(Lower,Old.GroupId)) continue;
+                for (const int32 A : Fragments(Upper))
+                for (const int32 B : Fragments(Lower))
+                {
+                    if (A == Upper && B == Lower) continue;
+                    if (!Module::SplitContact(Model[B],Model[A],Old,Id,Cuts)) continue;
+                    auto& Owner = Model.Write(A);
+                    const auto& Base = Model[B];
+                    if (!Owner.HostId) Owner.HostId = Base.Id;
+                    else if (!Owner.LinkId) Owner.LinkId = Base.Id;
+                    else Owner.ExtraSupports.Add(Base.Id);
+                    if (Old.BrokenSupports.Contains(Id)) Owner.BrokenSupports.Add(Base.Id);
+                    if (Cuts.Num() > FGHBrokenFace::MaxFaces - Owner.BrokenFaces.Num()) return false;
+                    Owner.BrokenFaces.Append(Cuts);
+                }
+            }
+        }
+        return true;
+    }
+
     bool FStockModel::Prepare(const FBuildingGrid& Grid)
     {
         const auto& Model = *this;
@@ -222,6 +294,7 @@ namespace GH::Building
                     !Grid.AllOnFloor(P.Id,[&](int32 J) { return Model[J].FloorId != P.Id; })) return false;
             }
         }
+        if (!ReassignJoints(*this,Grid)) return false;
         return Edit.ContactIds.IsEmpty() || Relink(Grid);
     }
 

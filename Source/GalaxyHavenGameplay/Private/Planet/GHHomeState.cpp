@@ -1,39 +1,37 @@
 #include "Planet/GHHomeState.h"
-#include "Algo/BinarySearch.h"
 #include "Building/GHHomeBuilding.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "GameFramework/PlayerController.h"
-#include "EngineUtils.h"
 #include "Planet/GHFallenRock.h"
 #include "Planet/GHChunkStreaming.h"
 #include "Planet/GHHomeGeometry.h"
 #include "Planet/GHHomeScene.h"
 
-namespace
+void UGHHomeState::LogUpdate(const TCHAR* Operation, double Start, int32 Chunks, int32 Samples, int32 Trees) const
 {
-    // 仅记录实际提交的更新。专服从提交阶段起算，客户端从收到完整修订起算。
-    void LogPlanetUpdate(const UGHHomeState& Home, const TCHAR* Operation, double Start,
-        int32 Chunks, int32 Samples, int32 Trees)
-    {
-        const auto& Planet = Home.Planet();
-        if (!Planet) return;
-        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven planet perf update id=%s diameter_m=%d side=%s op=%s rev=%d chunks=%d samples=%d trees_removed=%d update_ms=%.3f"),
-            *Planet->Id, Planet->DiameterM, Home.GetOwner()->HasAuthority() ? TEXT("server") : TEXT("client"),
-            Operation, Home.Revision(), Chunks, Samples, Trees, (FPlatformTime::Seconds() - Start) * 1000.);
-    }
+    if (!LocalHome) return;
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven planet perf update id=%s diameter_m=%d side=%s op=%s rev=%d chunks=%d samples=%d trees_removed=%d update_ms=%.3f"),
+        *LocalHome->Id, LocalHome->DiameterM, GetOwner()->HasAuthority() ? TEXT("server") : TEXT("client"),
+        Operation, Revision(), Chunks, Samples, Trees, (FPlatformTime::Seconds() - Start) * 1000.);
 }
 
-void UGHHomeState::Initialize(const FGHGalaxyChart& Chart)
+void UGHHomeState::Initialize(const FGHGalaxyChart& Chart, TSharedPtr<GH::Planet::FHomeTerrain> Field)
 {
     if (HomeTerrain || Chart.bFailed || Chart.Planets.IsEmpty()) return;
     const auto& G = Chart.Generation;
     const bool bHome = G.PlanetId == TEXT("H1");
     const auto* Node = Chart.Planets.FindByPredicate([&](const auto& P) { return P.Id == G.PlanetId; });
     const int32 Previous = Chart.Planets.IndexOfByPredicate([](const auto& P) { return P.Id == TEXT("C"); });
-    const double FieldStart = FPlatformTime::Seconds();
-    auto Field = GH::Planet::FHomeTerrain::Create(G);
-    const double FieldMs = (FPlatformTime::Seconds() - FieldStart) * 1000.;
+    // 专服构建耗时已计入 select_ms，客户端独立校验并重建获选地形。
+    const bool bAuthority = GetOwner()->HasAuthority();
+    double FieldMs = 0.;
+    if (!bAuthority)
+    {
+        const double FieldStart = FPlatformTime::Seconds();
+        Field = GH::Planet::FHomeTerrain::Create(G);
+        FieldMs = (FPlatformTime::Seconds() - FieldStart) * 1000.;
+    }
     if (!Field || Previous == INDEX_NONE ||
         (bHome ? Node != nullptr || Chart.HomePosition.ContainsNaN() :
             !Node || Node->DiameterM != G.DiameterM || Node->Position.ContainsNaN() || Node->Previous != Previous))
@@ -62,7 +60,7 @@ void UGHHomeState::Initialize(const FGHGalaxyChart& Chart)
     else LocalHome = *Node;
     HomeTerrain = MoveTemp(Field);
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven planet perf field id=%s diameter_m=%d seed=%u side=%s field_ms=%.3f"),
-        *G.PlanetId, G.DiameterM, G.TerrainSeed, GetOwner()->HasAuthority() ? TEXT("server") : TEXT("client"), FieldMs);
+        *G.PlanetId, G.DiameterM, G.TerrainSeed, bAuthority ? TEXT("server") : TEXT("client"), FieldMs);
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven planet id=%s version=%d seed=%u diameter=%d template=%s config=%08x candidate=%d material=%08x landmarks=%08x environment=%08x trees=%d"),
         *G.PlanetId, G.GeneratorVersion, G.TerrainSeed, G.DiameterM, *G.TemplateId, G.ConfigCRC, G.Candidate,
         HomeTerrain->MaterialCRC(), HomeTerrain->LandmarkCRC(), HomeTerrain->EnvironmentCRC(), HomeTerrain->Trees().Num());
@@ -144,6 +142,7 @@ TArray<FIntVector> UGHHomeState::CommitBrush(const GH::Planet::FBrushPlan& Plan,
     });
     if (Dirty.IsEmpty()) return {};
     ++TerrainRevision;
+    for (const auto Key : Dirty) GroundChunks.FindOrAdd(Key).Revision = TerrainRevision;
     PendingRoots = MoveTemp(Roots);
     // 缓存和在途结果先失效。已构好的本次权威施工网格可以直接安装。
     HomeScene->InvalidateChunks(Dirty);
@@ -166,15 +165,14 @@ TArray<FIntVector> UGHHomeState::CommitBrush(const GH::Planet::FBrushPlan& Plan,
         TGuardValue<bool> AllowFootings(Buildings->bCommitting, false);
         Buildings->RefreshFootings(GH::Planet::HomeCenter, Dirty, Points);
     }
-    HomeScene->OnTerrainEdited.Broadcast(Points, Uprooted);
-    LogPlanetUpdate(*this, TEXT("brush"), Start, Dirty.Num(), Points.Num(), Uprooted.Num());
+    LogUpdate(TEXT("brush"), Start, Dirty.Num(), Points.Num(), Uprooted.Num());
     return Dirty;
 }
 
 TArray<int32> UGHHomeState::FinishRoots(AGHHomeScene& Scene)
 {
     auto Uprooted = Scene.UnsupportedTrees(PendingRoots);
-    HomeTerrain->RemovedTrees.Append(Uprooted);
+    RecordTrees(Uprooted);
     PendingRoots.Reset();
     return Uprooted;
 }
@@ -187,13 +185,12 @@ bool UGHHomeState::ChopTree(int32 TreeId, TFunctionRef<bool()> Charge)
         HomeTerrain->TreeRemoved(TreeId)) return false;
     TGuardValue<bool> Lock(Buildings->bCommitting, true);
     if (!Charge()) return false;
-    HomeTerrain->RemovedTrees.Add(TreeId);
     ++TerrainRevision;
+    RecordTrees(MakeArrayView(&TreeId, 1));
     RecordGroundChange({}, MakeArrayView(&TreeId, 1));
     HomeScene->RemoveTrees(MakeArrayView(&TreeId, 1));
     HomeScene->RefreshFloors();
-    HomeScene->OnTerrainEdited.Broadcast({}, MakeArrayView(&TreeId, 1));
-    LogPlanetUpdate(*this, TEXT("chop"), Start, 0, 0, 1);
+    LogUpdate(TEXT("chop"), Start, 0, 0, 1);
     return true;
 }
 
@@ -221,50 +218,13 @@ bool UGHHomeState::ChipRock(AGHFallenRock& Rock, FVector Point, double Radius)
     Fallen.RemoveAt(Index);
     for (const auto& Part : Parts) Fallen.Add(Part);
     ++TerrainRevision;
-    GroundHistory.Record(TerrainRevision, Rock.GetComponentsBoundingBox());
+    const FBox Bounds = Rock.GetComponentsBoundingBox();
+    GroundHistory.Record(TerrainRevision, Bounds);
+    // 即使没有格点改动，原岩块覆盖的区域也需要重新核对刚体。
+    if (const auto Range = GH::Planet::FChunkBox::FromWorld(Bounds))
+        Range->Visit([this](FIntVector Key) { GroundChunks.FindOrAdd(Key).Revision = TerrainRevision; });
     HomeScene->ReleaseRocks(Spawned);
     Rock.Destroy();
-    // 岩块分裂也改变碰撞。没有密度点变化时，仍须发布新的地形修订。
-    HomeScene->OnTerrainEdited.Broadcast({}, {});
-    LogPlanetUpdate(*this, TEXT("chip"), Start, 0, 0, 0);
-    return true;
-}
-
-bool UGHHomeState::CanApplyTerrain(TConstArrayView<int32> RemovedTrees, int32 Base, int32 Revision) const
-{
-    if (GetOwner()->HasAuthority() || !HomeTerrain || !HomeScene.IsValid() || !HomeScene->IsReady() ||
-        Revision < TerrainRevision || (Base != INDEX_NONE && (Base != TerrainRevision || Revision <= Base))) return false;
-    // 地形和树木共用一笔修订。先校验整份有序编号，再修改本地现场。
-    int32 Previous = INDEX_NONE;
-    for (int32 Id : RemovedTrees)
-    {
-        if (Id <= Previous || Algo::BinarySearchBy(HomeTerrain->Trees(), Id, &GH::Planet::FTree::Id) == INDEX_NONE ||
-            (Base != INDEX_NONE && HomeTerrain->TreeRemoved(Id))) return false;
-        Previous = Id;
-    }
-    return true;
-}
-
-bool UGHHomeState::ApplyTerrain(const TMap<FIntVector, float>& Values,
-    const TMap<FIntVector, GH::Inventory::EResource>& Fills, TConstArrayView<int32> RemovedTrees,
-    int32 Base, int32 Revision)
-{
-    if (!CanApplyTerrain(RemovedTrees, Base, Revision)) return false;
-    const double Start = FPlatformTime::Seconds();
-    const auto Dirty = Base == INDEX_NONE ? HomeTerrain->ReplaceSnapshot(Values, Fills) : HomeTerrain->ApplyDelta(Values, Fills);
-    if (Base == INDEX_NONE) HomeTerrain->RemovedTrees.Reset();
-    for (int32 Id : RemovedTrees) HomeTerrain->RemovedTrees.Add(Id);
-    HomeScene->RefreshTerrain(Dirty);
-    if (!HomeScene->IsReady()) return false;
-    if (Base == INDEX_NONE) HomeScene->SyncTrees();
-    else HomeScene->RemoveTrees(RemovedTrees);
-    if (!HomeScene->IsReady()) return false;
-    TerrainRevision = Revision;
-    if (Base == INDEX_NONE) HomeScene->OnTreeSlotsChanged.Broadcast({});
-    // 动态刚体走独立的 Actor 通道，可能早于其下方被挖掉的地表到达。
-    for (auto* Rock : TActorRange<AGHFallenRock>(GetWorld())) Rock->Reconcile();
-    HomeScene->SyncDebris();
-    LogPlanetUpdate(*this, Base == INDEX_NONE ? TEXT("snapshot") : TEXT("delta"), Start,
-        Dirty.Num(), Values.Num(), RemovedTrees.Num());
+    LogUpdate(TEXT("chip"), Start, 0, 0, 0);
     return true;
 }

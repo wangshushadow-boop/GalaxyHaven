@@ -112,7 +112,7 @@ void UGHBuildingState::AdvanceBurns(const FGHArrowSource* Ending)
         if (Index == INDEX_NONE || !Fire.Body.IsValid() || HomePieces[Index].Body != Fire.Body ||
             !CanBurn(HomePieces[Index], Fire.Source, Fire.Rules.Power)) return ETickResult::Expired;
         // 单件战损按当前材质扣减，与方块枪共用支撑复核、原子提交和结构增量。
-        const auto Result = HitModules(Index, HomePieces[Index].Pose().GetLocation(), Fire.Rules.Power, 0., nullptr);
+        const auto Result = HitModules(Index, HomePieces[Index].Pose().GetLocation(), Fire.Rules.Power, 0.);
         if (Result == EPlacement::Pending) return ETickResult::Pending;
         return Result == EPlacement::Ready ? ETickResult::Applied : ETickResult::Expired;
     });

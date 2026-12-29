@@ -1,32 +1,13 @@
 #include "Building/GHModuleDamage.h"
 #include "Building/GHBlockMaterial.h"
 #include "Building/GHPartShape.h"
-#include "Building/GHBuildGeometry.h"
 
 namespace GH::Building
 {
-    FBox ShellBounds(const FPiece& Target, FVector Point, double Radius)
-    {
-        FBox Region(Point,Point);
-        if (Target.Spec.Shape == EGHShape::Cube) Region += Target.Pose().GetLocation();
-        return Region.ExpandBy(Radius+Module::ContactToleranceCm);
-    }
-
-    // 小方块按中心距离计算。其他形状按真实受击点裁剪剩余实体，洞内空隙不参与。
-    bool ModuleInShell(const FPiece& Part, const FPiece& Target, FVector Point, double Radius)
-    {
-        if (!Part.Fixed() || Part.Kind != EPart::Module || !Target.Fixed() || Target.Kind != EPart::Module ||
-            !FMath::IsFinite(Radius) || Radius < 0. || Point.ContainsNaN()) return false;
-        const double Limit = Radius*Radius+1.e-6;
-        if (Part.Spec.Shape == EGHShape::Cube && Target.Spec.Shape == EGHShape::Cube)
-            return FVector::DistSquared(Part.Pose().GetLocation(),Target.Pose().GetLocation()) <= Limit;
-        return Geometry::WithinDistanceSquared(Part,Point,Limit,true);
-    }
-
     EPlacement PlanModuleRepair(const FPiece& Target, FPiece* Repaired, FConstructionCost& Quote, const UWorld* World)
     {
         if (!Target.Fixed() || Target.Id <= 0) return EPlacement::Stale;
-        if (Target.Kind != EPart::Module || !Module::ValidSpec(Target.Spec) || !Target.Drill.Valid() ||
+        if (Target.Kind != EPart::Module || !Target.ValidGeometry() ||
             Target.ModuleDamage < 0 || Target.ModuleDamage >= Block::MaxHP(Target.Spec.Material,World))
             return EPlacement::Invalid;
         if (!Target.ModuleDamage) return EPlacement::Undamaged;

@@ -231,7 +231,7 @@ void SGHDebugInspect::DescribePose(const UGHDebugTuning& Store)
     const auto& View=PoseInput.Action;
     const auto& M=View.Frame;
     ActionPlot->Update(View);
-    static const TCHAR* Bases[]={TEXT("步态"),TEXT("翻滚"),TEXT("滑铲"),TEXT("骑乘"),TEXT("倒地")};
+    static const TCHAR* Bases[]={TEXT("步态"),TEXT("翻滚"),TEXT("滑铲"),TEXT("骑乘"),TEXT("倒地"),TEXT("攀爬")};
     static const TCHAR* Layers[]={TEXT("自由"),TEXT("战斗"),TEXT("工具"),TEXT("短手势"),TEXT("搬运")};
     const auto& Trace=PoseTrace;
     Details+=FString::Printf(TEXT("\n姿态   %s / %s    %s   帧 #%d   实例 #%d   段 %d   %s   权重 %.2f   相位 %.2f   纠偏 %+.1f ms"),

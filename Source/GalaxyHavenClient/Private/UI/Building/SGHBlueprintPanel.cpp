@@ -15,6 +15,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "UI/Building/SBuildSurface.h"
+#include "Camera/GHCamera.h"
 #include "UI/Building/GHBlueprintControls.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBorder.h"
@@ -76,12 +77,11 @@ namespace GH::Building
 
     bool SBlueprintPanel::Typing() const
     {
-        return StockAmount.IsValid() || (TitleBox && (TitleBox->HasKeyboardFocus() || TitleBox->HasFocusedDescendants()));
+        return CancelStockDrop.IsBound() || (TitleBox && (TitleBox->HasKeyboardFocus() || TitleBox->HasFocusedDescendants()));
     }
 
     void SBlueprintPanel::Close()
     {
-        if (Active()) View->ResetBuildView();
         Session.Close(Service());
         bSelecting = false;
         Picking.Reset();
@@ -96,7 +96,7 @@ namespace GH::Building
         Preview.Clear();
         Selected = {};
         Edited = {};
-        StockAmount.Reset();
+        CancelStockDrop.Unbind();
         TitleBox.Reset();
         SetVisibility(EVisibility::Collapsed);
         PanelBody.Reset();
@@ -107,7 +107,7 @@ namespace GH::Building
     {
         if (Mode == EMode::Plate) return Back();
         Close();
-        return View->SwitchBlueprintMode(true);
+        return View->SwitchBlueprintMode(false);
     }
 
     FReply SBlueprintPanel::Back()
@@ -152,7 +152,7 @@ namespace GH::Building
 
     FReply SBlueprintPanel::Switch(EMode Next)
     {
-        const bool bFromCatalog = Browsing();
+        const bool bEntering = !Active();
         Mode = Next;
         if (!Browsing()) Replacing = INDEX_NONE;
         Picking.Reset();
@@ -167,8 +167,7 @@ namespace GH::Building
         Hint.Reset();
         SurfacePoint.Reset();
         NextUpdate = 0;
-        // 施工使用自由指针，快捷栏进入时记下离开目录后恢复的镜头模式。
-        auto Reply = View->SwitchBlueprintMode(!bFromCatalog && Quick());
+        auto Reply = View->SwitchBlueprintMode(bEntering);
         if (Mode == EMode::Browse)
         {
             Hotbar->Model().Select({});
@@ -193,7 +192,7 @@ namespace GH::Building
     {
         TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_BlueprintPanel);
         using namespace GH::UIStyle;
-        StockAmount.Reset();
+        CancelStockDrop.Unbind();
         TitleBox.Reset();
         SetVisibility(EVisibility::SelfHitTestInvisible);
         const auto Content = Browsing() ? Browse() : Mode == EMode::Plate ? PlateEditor() :
@@ -287,7 +286,7 @@ namespace GH::Building
 
     FReply SBlueprintPanel::Pick(const Pack::FBinding& Choice, const FPointerEvent& Mouse)
     {
-        if (Mouse.GetEffectingButton() != EKeys::LeftMouseButton || Picking || !Browsing()) return FReply::Handled();
+        if (Mouse.GetEffectingButton() != EKeys::LeftMouseButton || Picking || !Browsing() || !View->BuildCamera().Active()) return FReply::Handled();
         Picking = Choice;
         PickStart = Mouse.GetScreenSpacePosition();
         return FReply::Handled().CaptureMouse(SharedThis(this));
@@ -295,7 +294,7 @@ namespace GH::Building
 
     FReply SBlueprintPanel::OnMouseMove(const FGeometry&,const FPointerEvent& Mouse)
     {
-        if (!Picking) return FReply::Unhandled();
+        if (!Picking || !View->BuildCamera().Active()) return FReply::Unhandled();
         const FVector2D Point = Mouse.GetScreenSpacePosition();
         if (!Pack::Dragged(PickStart,Point) || OverPanel(Point))
         {
@@ -311,6 +310,11 @@ namespace GH::Building
 
     void SBlueprintPanel::OnMouseCaptureLost(const FCaptureLostEvent&)
     {
+        CancelPick();
+    }
+
+    void SBlueprintPanel::CancelPick()
+    {
         if (Picking) Hint.Reset();
         Picking.Reset();
         if (Hotbar) Hotbar->Model().ClearTarget();
@@ -320,11 +324,12 @@ namespace GH::Building
     {
         if (!Picking || Mouse.GetEffectingButton() != EKeys::LeftMouseButton) return FReply::Unhandled();
         const auto Choice = *Picking;
-        Picking.Reset();
-        Hint.Reset();
+        CancelPick();
+        if (!HasMouseCapture()) return FReply::Handled();
+        // 切镜和松键可能落在同一帧，宿主还没来得及 Tick。
+        if (!Browsing() || !View->BuildCamera().Active()) return FReply::Handled().ReleaseMouseCapture();
         const FVector2D Point = Mouse.GetScreenSpacePosition();
         auto Reply = FReply::Handled().ReleaseMouseCapture().SetUserFocus(View->AsShared());
-        if (!HasMouseCapture() || !Browsing()) return Reply;
         // 可移动目录可能覆盖快捷栏。单击只选中目录项，拖出目录后才允许绑定。
         if (!Pack::Dragged(PickStart,Point)) return View->UseChoice(Choice).ReleaseMouseCapture();
         if (!OverPanel(Point) && Hotbar->PointAt(Point,Choice))

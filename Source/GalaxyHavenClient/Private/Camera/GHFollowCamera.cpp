@@ -19,18 +19,9 @@ namespace
     }
 }
 
-void FGHCamera::Land(AActor& Walker)
-{
-    bPendingLanding = false;
-    Mode = EMode::Follow;
-    if (Subject.Get() == &Walker) return;
-    Subject = &Walker;
-    Heading = Walker.GetActorForwardVector();
-    PreviousUp = Walker.GetActorUpVector();
-}
-
 void FGHCamera::FramePlanet()
 {
+    if (!Active() || !OnSurface()) return;
     ClearEffects();
     bFramePlanet = true;
     UpdatePlanetDistance();
@@ -47,6 +38,7 @@ void FGHCamera::UpdatePlanetDistance()
 
 void FGHCamera::ResetFollow()
 {
+    if (!Active()) return;
     bFramePlanet = false;
     bZoomBlocked = false;
     TargetDistance = DefaultDistance;
@@ -99,13 +91,19 @@ void FGHCamera::AlignToGravity(FVector Up)
     PreviousUp = Up;
 }
 
-void FGHCamera::Follow(const AActor& Walker, const FFollowInput& Input, double DeltaSeconds)
+struct FGHCamera::FFollowPose
 {
-    SyncFacing(Input.Facing);
-    const FVector Up = PreviousUp;
-    const auto Tune = [&Walker](EGHParam Id) { return GH::Debug::Read(Walker.GetWorld(), Id); };
-    Elevation = ClampElevation(Walker.GetWorld(), Elevation);
+    FVector Target, Pivot, Side;
+    FQuat Frame, Look;
+    double Distance, Pitch, Focus;
+    bool bPullShoulder;
+    FVector Eye;
+    bool bClose = false;
+};
 
+void FGHCamera::UpdateFollowState(const FFollowInput& Input, double DeltaSeconds)
+{
+    Elevation = ClampElevation(Camera->GetWorld(), Elevation);
     // 对数空间阻尼使从近景到整星的滚轮响应一致。焦点按行星半径从角色过渡到球心。
     const auto SmoothZoom = [this,DeltaSeconds](double Current, double Goal)
     {
@@ -115,13 +113,22 @@ void FGHCamera::Follow(const AActor& Walker, const FFollowInput& Input, double D
     };
     if (bFramePlanet) UpdatePlanetDistance();
     CurrentDistance = SmoothZoom(CurrentDistance, TargetDistance);
-    const double AimSpeed = Tune(EGHParam::AimInterp);
+    const double AimSpeed = GH::Debug::Read(Camera->GetWorld(), EGHParam::AimInterp);
     AimAlpha = FMath::FInterpTo(AimAlpha,Input.bAiming && CanAim() ? 1. : 0.,DeltaSeconds,AimSpeed);
 
     // 环视时持弓或枪切到右肩上方，给弓身和拉弦肘留出空间。贴身视角逐渐收回偏移。
     // 肩位和高度与右键变焦分开，瞄准时只沿原视线推近，避免近处目标横移。
     const double RangedView = Input.bRangedView ? FMath::SmoothStep(100.,230.,CurrentDistance) : 0.;
     RangedAlpha = FMath::FInterpTo(RangedAlpha,RangedView,DeltaSeconds,AimSpeed);
+    const double RecoverSpeed = GH::Debug::Read(Camera->GetWorld(), EGHParam::CameraRecover);
+    ShoulderFraction = FMath::FInterpTo(ShoulderFraction,1.,DeltaSeconds,RecoverSpeed);
+    ArmFraction = FMath::FInterpTo(ArmFraction,1.,DeltaSeconds,RecoverSpeed);
+}
+
+FGHCamera::FFollowPose FGHCamera::ResolveFollowPose(const AActor& Walker, const FFollowInput& Input, double DeltaSeconds)
+{
+    const FVector Up = PreviousUp;
+    const auto Tune = [&Walker](EGHParam Id) { return GH::Debug::Read(Walker.GetWorld(), Id); };
     const double AimDistance = Tune(EGHParam::CameraArm) + 40.*RangedAlpha;
     const double Distance = FMath::Lerp(CurrentDistance,FMath::Min(CurrentDistance,AimDistance),AimAlpha);
     const double Shoulder = Tune(EGHParam::Shoulder)*(1. + .6*RangedAlpha) * FMath::SmoothStep(75.,150.,Distance);
@@ -129,6 +136,7 @@ void FGHCamera::Follow(const AActor& Walker, const FFollowInput& Input, double D
     const FVector Target = Walker.GetActorLocation() + Up*Height;
     if (Input.LockPoint)
     {
+        const double AimSpeed = Tune(EGHParam::AimInterp);
         // 人物直接朝向目标，镜头沿地表最短转角跟进。远程武器补偿右肩偏移，俯仰由鼠标控制。
         double Turn = FMath::Atan2(Input.Facing.Dot(Up.Cross(Heading)),Input.Facing.Dot(Heading));
         if (Input.bOffsetLock)
@@ -146,7 +154,7 @@ void FGHCamera::Follow(const AActor& Walker, const FFollowInput& Input, double D
     const double Focus = FMath::SmoothStep(Start,12500.*Scale,Distance);
     const double Level = FMath::SmoothStep(NearCameraCm,Start,Distance);
     const double Pitch = FMath::Lerp(Elevation,FMath::Min(Elevation,DefaultElevation),Level);
-    FQuat Look = Frame * FRotator(Pitch,0,0).Quaternion();
+    const FQuat Look = Frame * FRotator(Pitch,0,0).Quaternion();
     double Lift = 0.;
     if (Input.bWorkLift)
     {
@@ -156,29 +164,31 @@ void FGHCamera::Follow(const AActor& Walker, const FFollowInput& Input, double D
         Lift = Tune(EGHParam::WorkLift) * FMath::SmoothStep(-.45,.35,Down) * Look.GetUpVector().Dot(Up) *
             FMath::SmoothStep(110.,360.,Distance);
     }
-    const double RecoverSpeed = Tune(EGHParam::CameraRecover);
-    ShoulderFraction = FMath::FInterpTo(ShoulderFraction,1.,DeltaSeconds,RecoverSpeed);
     const FVector Side = Look.GetRightVector()*Shoulder;
     const FVector Pivot = Target + Side*ShoulderFraction + Look.GetUpVector()*Lift;
-    FVector Desired = Pivot - Look.GetForwardVector()*Distance;
-    // 沿跟随方向做扫掠，避免把转向球心后的星球本身当作遮挡。往返时按同一权重释放碰撞。
-    const bool bFollowZoom = Focus == 0. && !Input.bAiming && AimAlpha < UE_KINDA_SMALL_NUMBER;
-    double Limit = 1.;
-    if (Focus < 1.)
+    const bool bPull = Focus == 0. && !Input.LockPoint && !Input.bAiming && AimAlpha < UE_KINDA_SMALL_NUMBER;
+    return {Target, Pivot, Side, Frame, Look, Distance, Pitch, Focus, bPull, FVector::ZeroVector};
+}
+
+void FGHCamera::ResolveCollision(const AActor& Walker, FFollowPose& Pose)
+{
+    const FVector Target = Pose.Target, Side = Pose.Side;
+    FVector Desired = Pose.Pivot - Pose.Look.GetForwardVector()*Pose.Distance;
+    const auto Probe = FCollisionShape::MakeSphere(float(GH::Debug::Read(Walker.GetWorld(), EGHParam::CameraProbe)));
+    const FCollisionQueryParams Query(SCENE_QUERY_STAT(ExplorerCamera),false,&Walker);
+    if (Pose.Focus < 1.)
     {
-        const auto Probe = FCollisionShape::MakeSphere(float(Tune(EGHParam::CameraProbe)));
-        const FCollisionQueryParams Query(SCENE_QUERY_STAT(ExplorerCamera),false,&Walker);
         FHitResult Hit;
         const auto Sweep = [&](FVector Eye)
         {
             return Camera->GetWorld()->SweepSingleByChannel(Hit,Target,Eye,FQuat::Identity,ECC_Visibility,Probe,Query)
                 ? double(Hit.Time) : 1.;
         };
-        Limit = Sweep(Desired);
+        double Limit = Sweep(Desired);
         // 肩位擦到墙边或梁侧时，计算沿横向退到接触平面所需的距离。
         // 正面遮挡无法靠收肩避开，仍按原路径收近镜头。
         const double IntoWall = -Side.Dot(Hit.Normal);
-        if (Limit < 1. && bFollowZoom && !Input.LockPoint && !Hit.bStartPenetrating && IntoWall > UE_KINDA_SMALL_NUMBER)
+        if (Limit < 1. && Pose.bPullShoulder && !Hit.bStartPenetrating && IntoWall > UE_KINDA_SMALL_NUMBER)
         {
             const double Pull = (Hit.Location-Desired).Dot(Hit.Normal)/IntoWall;
             if (Pull > 0. && Pull <= ShoulderFraction)
@@ -193,18 +203,39 @@ void FGHCamera::Follow(const AActor& Walker, const FFollowInput& Input, double D
                 }
             }
         }
-        Limit = FMath::Lerp(Limit,1.,Focus);
+        // 跟随眼位始终受实际命中距离约束，阻尼只用于解除遮挡后的回位。
+        ArmFraction = FMath::Min(Limit, ArmFraction);
     }
-    const double Recovery = FMath::FInterpTo(ArmFraction,1.,DeltaSeconds,RecoverSpeed);
-    ArmFraction = FMath::Min(Limit,FMath::Max(Recovery,Focus));
-    bZoomBlocked = bFollowZoom && ArmFraction < 1.;
-    if (Focus > 0.)
-    {
-        // 遮挡压短镜头臂时延后恢复仰角，以免眼位穿入地表。
-        Look = Frame * FRotator(FMath::Lerp(Pitch,Elevation,Focus * ArmFraction),0,0).Quaternion();
-        Desired = FMath::Lerp(Pivot,HomeCenter,Focus) - Look.GetForwardVector()*Distance;
-    }
-    Camera->SetActorLocationAndRotation(FMath::Lerp(Target,Desired,ArmFraction),Look);
-    Camera->GetCameraComponent()->SetFieldOfView(float(FMath::Max(1.,Preferences->Get(Setting::Fov) - Tune(EGHParam::AimFov)*AimAlpha)));
-    UpdateEffects(Input,ArmFraction * Distance <= 75.);
+    else ArmFraction = 1.;
+    Pose.Eye = FMath::Lerp(Target, Desired, ArmFraction);
+    Pose.bClose = ArmFraction * Pose.Distance <= 75.;
+    bZoomBlocked = ArmFraction < 1. && AimAlpha < UE_KINDA_SMALL_NUMBER;
+    if (Pose.Focus <= 0.) return;
+
+    // 构图权重只计算远景候选，不能放宽近景碰撞。穿越遮挡时等候选离开地表和近景范围再切换。
+    const double Travel = FMath::Lerp(ArmFraction, 1., Pose.Focus);
+    const double Pitch = FMath::Lerp(Pose.Pitch, Elevation, Pose.Focus * Travel);
+    const FQuat Look = Pose.Frame * FRotator(Pitch,0,0).Quaternion();
+    const FVector Far = FMath::Lerp(Pose.Pivot, HomeCenter, Pose.Focus) - Look.GetForwardVector()*Pose.Distance;
+    const FVector Eye = FMath::Lerp(Target, Far, Travel);
+    if (FVector::DistSquared(Eye, HomeCenter) <= FMath::Square(Terrain->OuterRadius()*100. + NearCameraCm) ||
+        (Pose.Focus < 1. && Walker.GetWorld()->OverlapBlockingTestByChannel(Eye, FQuat::Identity, ECC_Visibility, Probe, Query)))
+        return;
+    Pose.Look = Look;
+    Pose.Eye = Eye;
+    Pose.bClose = false;
+    bZoomBlocked = false;
+}
+
+void FGHCamera::Follow(const AActor& Walker, const FFollowInput& Input, double DeltaSeconds)
+{
+    if (!Active() || !OnSurface() || Subject.Get() != &Walker) return;
+    SyncFacing(Input.Facing);
+    UpdateFollowState(Input, DeltaSeconds);
+    auto Pose = ResolveFollowPose(Walker, Input, DeltaSeconds);
+    ResolveCollision(Walker, Pose);
+    Camera->SetActorLocationAndRotation(Pose.Eye, Pose.Look);
+    Camera->GetCameraComponent()->SetFieldOfView(float(FMath::Max(1.,Preferences->Get(Setting::Fov) -
+        GH::Debug::Read(Walker.GetWorld(),EGHParam::AimFov)*AimAlpha)));
+    UpdateEffects(Input, Pose.bClose);
 }

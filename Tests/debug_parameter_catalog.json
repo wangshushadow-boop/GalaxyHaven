@@ -98,16 +98,15 @@
       "scenario": "ContinuousPlacement",
       "consumers": [
         "GalaxyHavenClient/Private/Building/GHBuildTool.cpp",
-        "GalaxyHavenClient/Private/Planet/GHSurfaceTarget.cpp",
+        "GalaxyHavenClient/Private/Planet/GHBuildViewInput.cpp",
         "GalaxyHavenClient/Private/UI/Building/GHBlueprintInput.cpp",
-        "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp",
-        "GalaxyHavenClient/Private/UI/Surface/GHSurfacePointer.cpp"
+        "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp"
       ]
     },
     {
       "id": "Reach",
       "key": "Building.ReachCm",
-      "label": "建造相机与施工共用半径",
+      "label": "施工半径",
       "domain": "Placement",
       "unit": "cm",
       "policy": "下次选位",
@@ -381,7 +380,6 @@
       "definition": "GHBuildParams.inl",
       "scenario": "DebugLocal",
       "consumers": [
-        "GalaxyHavenClient/Private/Camera/GHBuildCamera.cpp",
         "GalaxyHavenClient/Private/Camera/GHFollowCamera.cpp"
       ]
     },
@@ -650,7 +648,7 @@
     {
       "id": "WorkLift",
       "key": "Camera.WorkLiftCm",
-      "label": "施工机位抬高",
+      "label": "地形工具机位抬高",
       "domain": "Camera",
       "unit": "cm",
       "policy": "本机",
@@ -811,7 +809,20 @@
       "unit": "cm/s",
       "policy": "下一步",
       "definition": "GHMoveParams.inl",
-      "scenario": "DebugSprint",
+      "scenario": "Climb",
+      "consumers": [
+        "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
+      ]
+    },
+    {
+      "id": "MoveClimb",
+      "key": "Movement.ClimbSpeedCmS",
+      "label": "攀爬速度",
+      "domain": "Movement",
+      "unit": "cm/s",
+      "policy": "下一步",
+      "definition": "GHMoveParams.inl",
+      "scenario": "Climb",
       "consumers": [
         "GalaxyHavenGameplay/Private/Planet/GHPlanetMovement.cpp"
       ]

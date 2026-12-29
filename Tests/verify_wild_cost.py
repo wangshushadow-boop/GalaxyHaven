@@ -216,13 +216,15 @@ def run_case(editor, folder, mode, count, args):
     folder.mkdir()
     print(folder, flush=True)
     processes = []
+    players = workspace.player_tickets()
 
     def start(name, *flags):
         log = folder / f"{name}.log"
         command = [editor, workspace.PROJECT, *flags, f"-GHWildCostCount={count}",
                    "-unattended", "-nosplash", "-nosound", "-NoLiveCoding", "-NoPause", f"-abslog={log}",
                    "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"]
-        process = subprocess.Popen(command, cwd=ROOT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        process = subprocess.Popen(command, cwd=ROOT, env=workspace.player_env(name, players),
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         processes.append(process)
         return process, log
 

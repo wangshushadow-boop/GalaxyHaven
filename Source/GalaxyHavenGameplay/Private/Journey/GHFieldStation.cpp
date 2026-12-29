@@ -174,8 +174,16 @@ void AGHFieldStation::SetInUse(bool bInUse)
 bool AGHFieldStation::InUse(UWorld& World, int32 Id)
 {
     for (auto* Mill : TActorRange<AGHFieldStation>(&World))
-        if (Mill->bMillInUse && Mill->MillMembers.Contains(Id)) return true;
+        if (Mill->ProtectedSupports().Contains(Id)) return true;
     return false;
+}
+
+TSet<int32> GH::Building::ProtectedSupports(UWorld& World)
+{
+    TSet<int32> Ids;
+    for (auto* Mill : TActorRange<AGHFieldStation>(&World))
+        for (int32 Id : Mill->ProtectedSupports()) Ids.Add(Id);
+    return Ids;
 }
 
 // 工单只限制主动拆改。已脱落的残件不再支撑设施，意外失稳由设施复核处理。
@@ -209,12 +217,8 @@ void AGHFieldStation::Tick(float DeltaSeconds)
     {
         const auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>();
         const int32 Current = Game ? Game->Structures().Revision() : 0;
-        const bool bOwned = Operator.IsValid() && Operator->State().Mill == this;
-        if (!bOwned || !Game || ((!CheckedRevision || Current != CheckedRevision) && !HasSupport()))
-        {
-            if (bOwned) Operator->Production.MillLost(*Operator.Get());
-            Destroy();
-        }
+        // 离线只解绑操作者。失去实体支撑时仍拆厂，在线工单由 EndPlay 统一处理。
+        if (!Game || ((!CheckedRevision || Current != CheckedRevision) && !HasSupport())) Destroy();
         else CheckedRevision = Current;
         return;
     }

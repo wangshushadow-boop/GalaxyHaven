@@ -51,7 +51,11 @@ bool SGHPlanetView::CanSwitchPanel() const
 void SGHPlanetView::OpenPanel(FSurfaceInteraction::EPanel Panel)
 {
     // 从蓝图转入另一面板时沿用进入蓝图前的环视选择。
-    if (BlueprintActive()) Blueprints->Close();
+    if (BlueprintActive())
+    {
+        Blueprints->Close();
+        SyncBuildSession();
+    }
     else Camera.Controls.RememberLook(IsMouseLook());
 
     if (Panel == FSurfaceInteraction::EPanel::Bag) InterruptInput(EInputLoss::OpenBag);
@@ -81,6 +85,7 @@ FReply SGHPlanetView::ClosePanel()
     if (bBag && EntryDrag().Pressed()) return CancelEntry();
 
     // 右键仍按住时也可以关包，恢复镜头前先结束临时转镜。
+    PointerInput.Reset();
     Camera.Controls.Reset();
     if (bBag && Hotbar && Hotbar->Model().PendingDesign())
     {
@@ -121,29 +126,16 @@ FReply SGHPlanetView::ToggleCamp()
     return MouseLook(false, true);
 }
 
-void SGHPlanetView::PrepareDesignInput()
+FReply SGHPlanetView::SwitchBlueprintMode(bool bEntering)
 {
-    if (!Modes.PanelOpen()) Camera.Controls.RememberLook(IsMouseLook());
-    Construction.ResetIntent(Modes.Placing());
-}
-
-FReply SGHPlanetView::SwitchBlueprintMode(bool bRestoreLook)
-{
-    if (bRestoreLook && BlueprintActive() && Blueprints->Quick()) PrepareDesignInput();
-    if (Blueprints && Blueprints->Placing() && Walker.IsValid())
-        Walker->Hands().EquipEntry(GH::Pack::EEntry::Empty);
+    // 首次进入才记录镜头。切换快捷组合或编辑页时沿用原来的环视选择。
+    if (bEntering && !Modes.PanelOpen()) Camera.Controls.RememberLook(IsMouseLook());
     // 仅开关目录时切换光标即可，保留正在按住的移动键及其松键映射。
     const bool bSwitchTool = Modes.Building() || BlueprintControlsInput();
-    Modes.SetTool({});
     DismissPanel();
-    const bool bLook = bRestoreLook && Camera.Controls.ResumeLook();
-    SyncBuildSession();
-    if (bSwitchTool)
-    {
-        BlockGun = {};
-        return MouseLook(bLook,true);
-    }
-    ResetBuildView();
+    ChangeTool({});
+    const bool bLook = !BlueprintActive() && Camera.Controls.ResumeLook();
+    if (bSwitchTool) return MouseLook(bLook,true);
     if (!bLook && !HasMouseCapture()) return SetViewCapture(false);
     return MouseLook(bLook);
 }
@@ -152,17 +144,13 @@ FReply SGHPlanetView::OpenBlueprints()
 {
     if (!CanSwitchPanel() || !bNetworkPlayer || (!Modes.BagOpen() && !Modes.Building()) || !Walker.IsValid() || !Blueprints ||
         EntryDrag().Active() || Construction.Draft().Stroke || Placements.Pending()) return FReply::Handled();
-    PrepareDesignInput();
     return Blueprints->Open(true);
 }
 
 FReply SGHPlanetView::ToggleConstruction()
 {
     if (!CanSwitchPanel() || !bNetworkPlayer || !Walker.IsValid() || !Blueprints || EntryDrag().Active()) return FReply::Handled();
-    if (BlueprintActive()) return Blueprints->Quick() ? Blueprints->Open() : Blueprints->Exit();
-
-    PrepareDesignInput();
-    return Blueprints->Open();
+    return BlueprintActive() && !Blueprints->Quick() ? Blueprints->Exit() : Blueprints->Open();
 }
 
 // 每次只撤销当前操作。全景和设置菜单在进入地表按键分派前已处理返回。

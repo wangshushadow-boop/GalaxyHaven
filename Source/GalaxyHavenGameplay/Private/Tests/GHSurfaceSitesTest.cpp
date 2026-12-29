@@ -79,11 +79,14 @@ bool FGHSurfaceSitesTest::RunTest(const FString&)
 
         bool bWoodCloser = false, bBeyondCloser = false;
         const double R = Field->Radius();
+        double TotalArea = 0.;
         const auto Plateau = Landmarks.Plateau.GetSafeNormal();
         for (int32 I = 0; I < Sites.Num(); ++I)
         {
             const auto& Site = Sites[I];
+            TotalArea += Site.AreaM2;
             if (!TestTrue(TEXT("同种子扰动和顺序一致"), Site.Id == I && Again[I].Id == I &&
+                Site.AreaM2 > 0. && Site.AreaM2 == Again[I].AreaM2 &&
                 Site.FootM == Again[I].FootM && Site.PlateauArcM == Again[I].PlateauArcM &&
                 Site.ApproachArcM == Again[I].ApproachArcM && Site.ApproachUp == Again[I].ApproachUp)) return false;
             const FVector WorldCm = HomeCenter + Site.FootM * 100.;
@@ -104,6 +107,7 @@ bool FGHSurfaceSitesTest::RunTest(const FString&)
             bWoodCloser = bWoodCloser || Closer(Wood);
             bBeyondCloser = bBeyondCloser || Closer(Beyond);
         }
+        TestTrue(TEXT("巢位分摊面积覆盖整个基准球"), FMath::IsNearlyEqual(TotalArea, 4. * UE_DOUBLE_PI * R * R, 1.e-6));
         if (bForest) TestTrue(TEXT("覆盖林区支路或山口后段更近的样本"), bWoodCloser && bBeyondCloser);
     }
     return !HasAnyErrors();

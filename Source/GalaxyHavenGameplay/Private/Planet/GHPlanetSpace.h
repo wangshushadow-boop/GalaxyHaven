@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include <array>
+#include <cmath>
 
 namespace GH::Planet
 {
@@ -10,6 +11,9 @@ namespace GH::Planet
 
     inline FPointM ToPointM(FVector P) { return {P.Y, P.Z, -P.X}; }
     inline FVector FromPointM(FPointM P) { return {-P[2], P[0], P[1]}; }
+
+    // 天然采样与地标摘要共用毫米精度，正负半毫米均向远离零的方向取整。
+    inline double QuantizeM(double Meters) { return std::round(Meters * 1000.) / 1000.; }
 
     inline FBox FromBoundsM(FPointM Min, FPointM Max)
     {

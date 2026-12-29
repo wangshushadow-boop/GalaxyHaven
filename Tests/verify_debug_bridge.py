@@ -26,11 +26,12 @@ def live(editor, port, record=False, visible=False, world=None, observer=None):
     folder = Path(tempfile.mkdtemp(dir=workspace.log_directory(), prefix="DebugBridge-"))
     print(folder, flush=True)
     token, bridge = secrets.token_hex(32), secrets.token_hex(16)
+    players = workspace.player_tickets()
     connection = debug_tools.Bridge(ROOT / "Saved/DebugTools/Bridge" / bridge)
     children = []
 
     def start(name, *args):
-        flags, env = workspace.debug_launch(name, token if name != "Client2" else None,
+        flags, env = workspace.debug_launch(name, players, token if name != "Client2" else None,
                                             auto_open=visible and name == "Client1")
         common = ["-NoLiveCoding", "-nosplash", "-nosound", "-NoPause", f"-abslog={folder / name}.log",
                   "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"]

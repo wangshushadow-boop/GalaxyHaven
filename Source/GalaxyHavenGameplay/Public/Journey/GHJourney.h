@@ -34,6 +34,16 @@ struct GALAXYHAVENGAMEPLAY_API FGHJournal
     UPROPERTY() TObjectPtr<AGHFieldStation> Mill;
 };
 
+// 离线时只借用世界中的设施。连接回执和角色交互目标不随玩家交接。
+struct FGHPlayerJourney
+{
+    FGHJournal Journal;
+    FGHRewardQueue Rewards;
+    TWeakObjectPtr<AGHFieldStation> Camp;
+    TWeakObjectPtr<AGHFieldStation> Mill;
+    float RemainingSeconds = 0.f;
+};
+
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHJourneyRequest
 {
@@ -88,6 +98,9 @@ class GALAXYHAVENGAMEPLAY_API UGHJourney : public UActorComponent
     GENERATED_BODY()
 public:
     UGHJourney();
+    void RestorePlayer(FGHPlayerJourney&& Saved);
+    void ReleasePlayer(FGHPlayerJourney& Out);
+    bool IsBound() const { return bBound; }
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     const FGHJournal& State() const { return Journal; }
@@ -110,6 +123,7 @@ private:
     friend class FGHFieldHuntTest;
     friend class FGHProductionPoseTest;
     int32 Submit(FGHJourneyRequest Request, int32 PressId = 0, AGHBeast* Target = nullptr);
+    bool bBound = false;
     UPROPERTY(Replicated) FGHJournal Journal;
     // 举剑、松防与攻击共用可靠通道。防御排队时上一刀仍有自己的按压号。
     UFUNCTION(Server, Reliable) void ServerSwordGuard(AGHPlanetCharacter* Fighter, bool bRaised, int32 Press, int32 ExpectedLife, uint8 Entry);

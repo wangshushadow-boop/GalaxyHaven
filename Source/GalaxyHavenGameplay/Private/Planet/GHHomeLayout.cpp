@@ -1,7 +1,8 @@
 #include "Planet/GHHomeLayout.h"
+#include "Planet/GHLandform.h"
 #include "Galaxy/GalaxyMap.h"
 #include "Misc/Crc.h"
-#include <gametools/planet/grid.hpp>
+#include <gametools/planet/slope.hpp>
 #include <gametools/planet/path.hpp>
 #include <gametools/terrain/field.hpp>
 #include <cmath>
@@ -14,9 +15,10 @@ namespace GH::Planet
         namespace RockField = gametools::terrain;
         constexpr double MouthX = 24.;
         constexpr double JunctionX = 16.;
+        constexpr double PlateauX = -26.;
+        constexpr double RidgeEndY = 42.;
+        constexpr double WalkRadius = 3.;
         constexpr double AditRadius = 2.5;
-        constexpr int32 SeamThicknessMM = 1500;
-        constexpr int32 SeamSidePercent = 45;
 
         double Blend(double Distance, double Core, double Fade)
         {
@@ -29,22 +31,6 @@ namespace GH::Planet
         }
     }
 
-    bool FHomeLayout::FOpening::Finish(double Width)
-    {
-        Radius = Width;
-        const auto Bounds = RockField::brush_bounds(Path(), {Radius, BrushBandM});
-        if (!Bounds) return false;
-        Box = FromBoundsM(Bounds->min, Bounds->max);
-        return true;
-    }
-
-    double FHomeLayout::FOpening::Carve(FVector P, double Density) const
-    {
-        if (!Box.IsInsideOrOn(P)) return Density;
-        const auto Hit = RockField::closest_on_path(ToPointM(P), Path());
-        return *RockField::apply_brush(Density, Hit->distance, {Radius, BrushBandM}, RockField::Brush::Dig);
-    }
-
     // X 沿台地到矿洞的大圆，Y 沿横向短弧。以山脊中点为原点，在两极也使用同一套布局。
     FVector FHomeLayout::At(double X, double Y, double Height) const
     {
@@ -52,35 +38,81 @@ namespace GH::Planet
         return (Along * std::cos(Y / R) + Side * std::sin(Y / R)) * (R + Height);
     }
 
-    bool FHomeLayout::Build(uint32 Seed, double Radius, const FGHPlanetTemplateRow& Config)
+    bool FHomeLayout::Place(uint32 Seed, const FLandform& Land, const FGHPlanetTemplateRow& Config)
     {
-        R = Radius;
-        const auto Grid = MapSphere::SphereGrid::build(2);
+        // 只在选址时看未塑形的粗地势，后续的排水与通行复核仍读塑形后的地面。
+        static const auto Grid = MapSphere::SphereGrid::build(3);
         if (!Grid) return false;
         const auto Vertices = Grid->directions();
-        const uint32 Index = Galaxy::Sample(Seed, "home/site") % uint32(Vertices.size());
+        std::vector<double> Heights;
+        Heights.reserve(Vertices.size());
+        for (const auto& V : Vertices) Heights.push_back(QuantizeM(Land.Height(FromPointM(V))));
+        const auto Slopes = MapSphere::vertex_slopes(*Grid, R, Heights);
+        if (!Slopes) return false;
+
+        // 在种子落点及一圈邻点中比较预计最大整地量。为山脊和覆岩预留抬升空间。
+        const double Ceiling = FMath::Min(2., Land.Relief - Config.RidgeHeightM);
+        const auto Level = [&](uint32 I) { return FMath::Clamp(Heights[I], -2., Ceiling); };
+        const auto CostMM = [&](uint32 I)
+        {
+            const double Rise = (*Slopes)[I].max_grade * Config.PlateauRadiusM;
+            return FMath::RoundToInt((FMath::Abs(Heights[I] - Level(I)) + Rise) * 1000.);
+        };
+        const uint32 Start = Galaxy::Sample(Seed, "home/site") % uint32(Vertices.size());
+        uint32 Index = Start;
+        for (uint32 I : Grid->neighbors(Start))
+            if (CostMM(I) < CostMM(Index)) Index = I;
+        Base = Level(Index);
+
+        // 下坡朝向台地外侧，反向沿大圆推进到山脊中点。平地或谷底用种子定向。
+        const auto& Down = (*Slopes)[Index].downhill;
         const auto Neighbors = Grid->neighbors(Index);
-        const auto Next = Neighbors[Galaxy::Sample(Seed, "home/heading") % Neighbors.size()];
+        const auto Next = Down ? Down->neighbor : Neighbors[Galaxy::Sample(Seed, "home/heading") % Neighbors.size()];
         const auto Frame = MapSphere::local_frame(Vertices[Index], Vertices[Next]);
         if (!Frame) return false;
-        Up = FromPointM(Frame->up);
-        Forward = -FromPointM(Frame->back);
-        Side = FromPointM(Frame->right);
-        Base = 1. + .1 * (Galaxy::Sample(Seed, "home/level") % 10);
-        PassY = (Galaxy::Sample(Seed, "pass/side") & 1 ? 1. : -1.) *
-            (Config.PassOffsetM + int32(Galaxy::Sample(Seed, "pass/offset") % 5) - 2);
-
-        Sites.Plateau = At(-26, 0, Base);
-        const FVector Out = FVector::VectorPlaneProject(-Forward, Sites.Plateau.GetSafeNormal()).GetSafeNormal();
+        const FVector Site = FromPointM(Frame->up), Inward = FromPointM(Frame->back);
+        const double Angle = -PlateauX / R;
+        Up = Site * std::cos(Angle) + Inward * std::sin(Angle);
+        Forward = Inward * std::cos(Angle) - Site * std::sin(Angle);
+        Side = -FromPointM(Frame->right);
+        Sites.Plateau = Site * (R + Base);
+        const FVector Out = -Inward;
         Sites.Landing[0] = Sites.Plateau + Out * 4.8 - Side * 1.4;
         Sites.Landing[1] = Sites.Plateau + Out * 4.8 + Side * 1.4;
+        return true;
+    }
+
+    bool FHomeLayout::Build(uint32 Seed, const FLandform& Land, const FGHPlanetTemplateRow& Config)
+    {
+        Caves = {};
+        MineFloor.Reset();
+        R = Land.Radius;
+        if (!Place(Seed, Land, Config)) return false;
+        // 山口取两侧较低的鞍部，岔口仍对准平硐。转弯提前切角，通路与净空共用折线。
+        const double Offset = Config.PassOffsetM + int32(Galaxy::Sample(Seed, "pass/offset") % 5) - 2;
+        const auto HeightAt = [&](double X, double Y)
+        {
+            return QuantizeM(Land.Height(At(X, Y, 0.) / R));
+        };
+        const double SignY = HeightAt(0., Offset) <= HeightAt(0., -Offset) ? 1. : -1.;
+        const double PassY = SignY * Offset;
+        const double TurnY = PassY - SignY * 5.;
         Sites.Pass = At(0, PassY, Base);
         Sites.Mouth = At(MouthX, 0, Base);
-        Trail = {Sites.Plateau, At(-JunctionX, 0, Base), At(-JunctionX, PassY, Base),
-                 Sites.Pass, At(JunctionX, PassY, Base), At(JunctionX, 0, Base), Sites.Mouth};
+        Trail = {Sites.Plateau, At(-JunctionX, 0, Base), At(-JunctionX, TurnY, Base),
+                 At(-JunctionX + 5., PassY, Base), Sites.Pass, At(JunctionX - 5., PassY, Base),
+                 At(JunctionX, TurnY, Base), At(JunctionX, 0, Base), Sites.Mouth};
 
-        Ridge[0] = ToPointM(At(0, -40, 0));
-        Ridge[1] = ToPointM(At(0, 40, 0));
+        // 山腹固定覆盖薄壁，两端沿天然地势偏转，贯通同一条球面脊线。
+        const auto Shoulder = [&](double Y)
+        {
+            const double OffsetX = FMath::Clamp(HeightAt(6., Y) - HeightAt(-6., Y), -6., 6.);
+            return ToPointM(At(OffsetX, Y, 0.));
+        };
+        Ridge[0] = Shoulder(-RidgeEndY);
+        Ridge[1] = ToPointM(At(0., -9., 0.));
+        Ridge[2] = ToPointM(At(0., 9., 0.));
+        Ridge[3] = Shoulder(RidgeEndY);
         const auto Bounds = MapSphere::path_bounds(Ridge, R, Config.RidgeHalfWidthM, {R, R});
         if (!Bounds) return false;
         RidgeBox = FromBoundsM(Bounds->min, Bounds->max);
@@ -91,74 +123,157 @@ namespace GH::Planet
             const double Sign = I ? 1. : -1.;
             const FVector Stop = Up * (R + Base + AditRadius) +
                 Forward * (Sign * (AditRadius + Config.WallThicknessM * .5));
-            Adit[I].Axis = {ToPointM(At(Sign * JunctionX, 0, Base + AditRadius)), ToPointM(Stop)};
-            if (!Adit[I].Finish(AditRadius)) return false;
+            AditFloor[I] = Stop - Stop.GetSafeNormal() * AditRadius;
+            if (!Caves.Add(ECavePart::Adit, At(Sign * JunctionX, 0, Base + AditRadius), Stop,
+                AditRadius, AditRadius, R)) return false;
         }
+        return BuildMine(Seed, Config);
+    }
 
-        // 山包抬高洞顶，洞道缓降。埋深从山包顶量起，轴线离洞底一个半径。
+    // 可选空间只从主洞后段向外延伸。按三维距离留住台地、薄壁和每段必经地板。
+    bool FHomeLayout::ClearsRoute(FVector A, FVector B, double Radius, double PlateauRadius) const
+    {
+        if (FMath::PointDistToSegment(Sites.Plateau, A, B) <= PlateauRadius + Radius + 3.) return false;
+        const auto Clear = [&](FVector P, FVector Q, double Margin)
+        {
+            FVector U, V;
+            FMath::SegmentDistToSegmentSafe(A, B, P, Q, U, V);
+            return FVector::DistSquared(U, V) > FMath::Square(Radius + Margin);
+        };
+        if (!Clear(AditFloor[0], AditFloor[1], 2. * AditRadius)) return false;
+        for (const auto& Path : {MakeConstArrayView(Trail), MakeConstArrayView(MineFloor)})
+            for (int32 I = 1; I < Path.Num(); ++I)
+                if (!Clear(Path[I - 1], Path[I], .1)) return false;
+        return true;
+    }
+
+    bool FHomeLayout::BuildMine(uint32 Seed, const FGHPlanetTemplateRow& Config)
+    {
+        // 先定连续的缓降地板，再沿径向抬高轴心。洞口和洞底回到模板半径和原方向。
         Crown = FMath::Min(10., Config.ReliefM - 2.);
         const double Drop = Config.CaveDepthM + Config.CaveRadiusM - Crown;
         EndX = MouthX + FMath::Max(25., Drop * 3.5);
         const int32 N = FMath::CeilToInt((EndX - MouthX) / 4.);
+        const uint32 BendKey = Galaxy::Sample(Seed, "mine/bend");
+        const double Bend = ((BendKey & 1u) ? 1. : -1.) * (1.5 + .01 * ((BendKey >> 1) % 151));
+        const double Amplitude = .55 + .01 * (Galaxy::Sample(Seed, "mine/width") % 41);
+        FVector Previous = FVector::ZeroVector;
+        double PreviousRadius = Config.CaveRadiusM;
         for (int32 I = 0; I <= N; ++I)
         {
             const double T = double(I) / N;
             const double X = FMath::Lerp(MouthX, EndX, T);
-            MineFloor.Add(At(X, 0, Base - Drop * T));
-            Cave.Axis.Add(ToPointM(At(X, 0, Base - Drop * T + Config.CaveRadiusM)));
+            const double Y = I == N ? 0. : Bend * FMath::Square(std::sin(UE_DOUBLE_PI * T));
+            const double Radius = I == N ? Config.CaveRadiusM :
+                QuantizeM(Config.CaveRadiusM + Amplitude * std::sin(2. * UE_DOUBLE_PI * T));
+            const FVector Floor = At(X, Y, Base - Drop * T);
+            const FVector Center = Floor + Floor.GetSafeNormal() * Radius;
+            MineFloor.Add(Floor);
+            if (I && !Caves.Add(ECavePart::Main, Previous, Center, PreviousRadius, Radius, R)) return false;
+            Previous = Center;
+            PreviousRadius = Radius;
         }
         Sites.Mine = MineFloor.Last();
-        return Cave.Finish(Config.CaveRadiusM);
+
+        // 洞厅与短支洞各自接到主路。先给倾斜地板留余量，再用山包高度限制球顶。
+        const int32 Junction = FMath::CeilToInt32(.72 * N);
+        const FVector Floor = MineFloor[Junction], Vertical = Floor.GetSafeNormal();
+        const double Headroom = R + Base + Crown - Floor.Size();
+        constexpr double FloorMargin = .8;
+        const double MaxRadius = (Headroom - FHomeCaves::CoverM - FloorMargin) * .5;
+        const double HallRadius = FMath::Min(MaxRadius, Config.CaveRadiusM + 1.6 +
+            .01 * (Galaxy::Sample(Seed, "mine/hall") % 81));
+        const FVector Hall = Floor + Vertical * (HallRadius + FloorMargin);
+        if (ClearsRoute(Hall, Hall, HallRadius, Config.PlateauRadiusM) &&
+            !Caves.Add(ECavePart::Chamber, Hall, Hall, HallRadius, HallRadius, R)) return false;
+
+        // 支洞从非矿化侧伸出，略微抬高底板。删去支洞不会改变主路和任务矿带。
+        constexpr double BranchRadius = 2.4;
+        const double Length = 10. + .01 * (Galaxy::Sample(Seed, "mine/branch") % 401);
+        const FVector Away = FVector::CrossProduct(Floor, MineFloor[Junction - 1]).GetSafeNormal();
+        const FVector A = Floor + Vertical * (BranchRadius + .45);
+        const FVector B = (Floor + Away * Length).GetSafeNormal() * (Floor.Size() + BranchRadius + .75);
+        if (ClearsRoute(A, B, BranchRadius, Config.PlateauRadiusM) &&
+            !Caves.Add(ECavePart::Branch, A, B, BranchRadius, BranchRadius, R)) return false;
+        return true;
+    }
+
+    double FHomeLayout::TrailDistance(FVector P) const
+    {
+        float Best = MAX_flt;
+        for (int32 I = 1; I < Trail.Num(); ++I)
+            Best = FMath::Min(Best, FMath::PointDistToSegmentSquared(P, Trail[I - 1], Trail[I]));
+        return std::sqrt(Best);
     }
 
     double FHomeLayout::Shape(FVector Unit, double Natural, const FGHPlanetTemplateRow& Config) const
     {
         // 先排除远离本组地标的方向。地表只沿方向采样，地下材料的埋深也取同一结果。
         const double Z = Unit.Dot(Up);
-        if (Z <= 0. || FMath::Abs(Unit.Dot(Side)) * R > 55.) return Natural;
+        const double Lateral = Unit.Dot(Side);
+        if (Z <= 0. || FMath::Abs(Lateral) * R > RidgeEndY) return Natural;
         const double X = R * std::atan2(Unit.Dot(Forward), Z);
-        if (X < -50. || X > EndX + 24.) return Natural;
-        const double Y = R * std::asin(FMath::Clamp(Unit.Dot(Side), -1., 1.));
-        const double AX = FMath::Abs(X), AY = FMath::Abs(Y);
-
-        // 两侧山脚连到山口，矿洞上方留出覆岩。只在通道附近降低天然起伏。
-        const double PassDistance = FMath::Abs(Y - PassY);
-        const double NearestY = FMath::Clamp(Y, FMath::Min(0., PassY), FMath::Max(0., PassY));
-        const double Foot = FMath::Max(FMath::Abs(AX - JunctionX), FMath::Abs(Y - NearestY));
-        const double Path = FMath::Min3(Foot, FMath::Max(AX - JunctionX, PassDistance),
-            FMath::Max3(AY, -26. - X, X - EndX));
-        double H = FMath::Lerp(Natural, Base, Blend(Path, 3., 10.));
+        if (X < PlateauX - 28. || X > EndX + 18.) return Natural;
+        const double AY = R * std::asin(FMath::Abs(Lateral));
         const FVector Ground = Unit * R;
+
+        // 地表路与平硐脚下保留基准高度。山脊只向目标高度混合一次，沿山口逐渐降到路面。
+        const double Path = TrailDistance(Unit * (R + Base));
+        const double AditFloor = FMath::Max(AY, FMath::Abs(X) - JunctionX);
+        double H = FMath::Lerp(Natural, Base, Blend(FMath::Min(Path, AditFloor), WalkRadius, 12.));
         if (RidgeBox.IsInsideOrOn(Ground))
         {
             const auto Hit = MapSphere::closest_on_path(ToPointM(Ground), Ridge, R);
-            const double RidgeWeight = Blend(AY, 29., 11.) * (1. - Blend(PassDistance, 2.5, 8.));
-            H += *RockField::falloff(Hit->distance, Config.RidgeHalfWidthM, Config.RidgeHeightM * RidgeWeight);
+            const double Crest = *RockField::falloff(Hit->distance, Config.RidgeHalfWidthM);
+            const double Weight = Crest * Blend(AY, 26., RidgeEndY - 26.) * (1. - Blend(Path, WalkRadius, 7.));
+            // 薄壁正上方保留覆岩，向两肩逐渐借用天然起伏，避免整段等高。
+            const double Peak = FMath::Lerp(Base + Config.RidgeHeightM, Natural, .2 * FMath::SmoothStep(5., 26., AY));
+            H = FMath::Lerp(H, Peak, Weight);
         }
 
-        const double Hill = Blend(AY, 5., 13.) * Blend(X - EndX, 2., 16.);
+        const double Hill = Blend(AY, 3., 15.) * Blend(X - EndX, 2., 16.);
         H = FMath::Lerp(H, Base + Crown * FMath::SmoothStep(MouthX, MouthX + 12., X),
             Hill * FMath::SmoothStep(MouthX - 5., MouthX, X));
+        // 支洞可能伸出原山包。只补足洞厅和支洞上方的两米覆岩，再向周围平滑过渡。
+        if (X > MouthX)
+        {
+            for (const auto& Section : Caves.Sections())
+            {
+                if (Section.Part != ECavePart::Chamber && Section.Part != ECavePart::Branch) continue;
+                if (H < Section.RoofHeight)
+                    H = FMath::Lerp(H, Section.RoofHeight, Blend(Section.RoofDistance(Ground), 0., 6.));
+            }
+        }
 
-        const double Flat = Blend(FVector::Dist(Ground, Sites.Plateau.GetSafeNormal() * R), Config.PlateauRadiusM, 8.);
+        // 切平面只延伸到建造区外几米，避免在小星球上把长过渡带翘成一圈陡坡。
+        const double Distance = FVector::Dist(Ground, Sites.Plateau.GetSafeNormal() * R);
+        const double Flat = Blend(Distance, Config.PlateauRadiusM, 16.);
         if (Flat > 0.)
-            H = FMath::Lerp(H, *MapSphere::tangent_height(ToPointM(Unit), ToPointM(Sites.Plateau), R), Flat);
+        {
+            const double Plane = *MapSphere::tangent_height(ToPointM(Unit), ToPointM(Sites.Plateau), R);
+            const double Pad = FMath::Lerp(Base, Plane, Blend(Distance, Config.PlateauRadiusM, 6.));
+            H = FMath::Lerp(H, Pad, Flat);
+        }
         return H;
     }
 
-    bool FHomeLayout::CopperSeam(FVector P) const
+    double FHomeLayout::ProtectionDistance(FVector Unit, double PlateauRadius) const
     {
-        // 矿带贴着一侧洞壁，另一侧仍可见天然岩层。先判实体和埋深，洞内空气绝不计矿。
-        if (!Cave.Box.IsInsideOrOn(P) || P.Dot(Side) < Cave.Radius * SeamSidePercent / 100.) return false;
-        return RockField::closest_on_path(ToPointM(P), Cave.Path())->distance <= Cave.Radius + SeamThicknessMM * .001;
+        // 只在建粗网时查询。按基准球上的地表投影保护整个洞顶，包含平硐之间的薄壁。
+        const FVector P = Unit * R;
+        const double Pad = FVector::Dist(P, Sites.Plateau.GetSafeNormal() * R) - PlateauRadius;
+        const double Road = TrailDistance(Unit * (R + Base)) * R / (R + Base) - 5.;
+        const double Wall = FMath::PointDistToSegment(P, AditFloor[0].GetSafeNormal() * R,
+            AditFloor[1].GetSafeNormal() * R) - AditRadius;
+        double Gap = FMath::Min3(Pad, Road, Wall);
+        for (const auto& Section : Caves.Sections()) Gap = FMath::Min(Gap, Section.RoofDistance(P));
+        return Gap;
     }
 
     bool FHomeLayout::Reserved(FVector P, double PlateauRadius) const
     {
         if (FVector::Dist(P, Sites.Plateau) <= PlateauRadius + 3.) return true;
-        for (int32 I = 1; I < Trail.Num(); ++I)
-            if (FMath::PointDistToSegment(P, Trail[I - 1], Trail[I]) < 5.) return true;
-        return Cave.Box.IsInsideOrOn(P) || Adit[0].Box.IsInsideOrOn(P) || Adit[1].Box.IsInsideOrOn(P);
+        return TrailDistance(P) < 5. || Caves.Intersects(FBox(P, P));
     }
 
     uint32 FHomeLayout::Fingerprint(TConstArrayView<FResourceRoute> Routes) const
@@ -171,8 +286,15 @@ namespace GH::Planet
         };
         for (FVector P : Sites.Landing) Add(P);
         for (FVector P : Trail) Add(P);
-        for (const auto& Branch : Adit)
-            for (auto P : Branch.Axis) Add(FromPointM(P));
+        for (auto P : Ridge) Add(FromPointM(P));
+        for (const auto& Section : Caves.Sections())
+        {
+            const int32 Shape[] = {int32(Section.Part), FMath::RoundToInt32(Section.RadiusA * 1000.),
+                FMath::RoundToInt32(Section.RadiusB * 1000.)};
+            Hash = FCrc::MemCrc32(Shape, sizeof(Shape), Hash);
+            Add(Section.A());
+            Add(Section.B());
+        }
         for (FVector P : MineFloor) Add(P);
         for (const auto& Route : Routes)
         {
@@ -187,11 +309,8 @@ namespace GH::Planet
 
     uint32 FHomeLayout::SampleMaterials(const FHomeTerrain& Field) const
     {
-        // 铜矿带由洞道轴线、半径和矿化侧决定。再按固定顺序抽查两侧洞壁、洞底和台地下方。
-        const int32 Seam[] = {SeamThicknessMM, SeamSidePercent, int32(Cave.Radius)};
-        uint32 Hash = FCrc::MemCrc32(Seam, sizeof(Seam));
-        const FIntVector Direction = Millimeters(Side);
-        Hash = FCrc::MemCrc32(&Direction, sizeof(Direction), Hash);
+        // 抽查台地下方、各洞段底部和两侧岩壁。几何摘要另行覆盖完整轴线和半径。
+        uint32 Hash = 0;
         const auto Probe = [&](FVector P)
         {
             const FIntVector Key(FMath::RoundToInt(P.X), FMath::RoundToInt(P.Y), FMath::RoundToInt(P.Z));
@@ -200,15 +319,17 @@ namespace GH::Planet
             Hash = FCrc::MemCrc32(&Material, sizeof(Material), Hash);
         };
         for (int32 I = 1; I <= 6; ++I) Probe(Sites.Plateau - Sites.Plateau.GetSafeNormal() * I);
-        for (auto P : Cave.Axis)
+        for (const auto& Section : Caves.Sections())
         {
-            const FVector Center = FromPointM(P);
-            const FIntVector Key = Millimeters(Center);
-            Hash = FCrc::MemCrc32(&Key, sizeof(Key), Hash);
-            Probe(Center - Center.GetSafeNormal() * (Cave.Radius + .75));
+            const FVector Center = (Section.A() + Section.B()) * .5;
+            const FVector Vertical = Center.GetSafeNormal();
+            const FVector Across = Section.Part == ECavePart::Chamber ? Side : Section.WallDirection();
+            const FIntVector Direction = Millimeters(Across);
+            Hash = FCrc::MemCrc32(&Direction, sizeof(Direction), Hash);
+            Probe(Section.FloorAt(.5) - Vertical * .75);
             for (double Sign : {-1., 1.})
             for (int32 J = -2; J <= 2; ++J)
-                Probe(Center + Side * (Sign * (Cave.Radius + .6)) + Center.GetSafeNormal() * J);
+                Probe(Center + Across * (Sign * (Section.RadiusAt(.5) + .6)) + Vertical * J);
         }
         return Hash;
     }

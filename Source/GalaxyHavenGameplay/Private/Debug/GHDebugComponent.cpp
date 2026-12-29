@@ -3,6 +3,7 @@
 #include "Engine/Engine.h"
 #include "Engine/NetDriver.h"
 #include "GameFramework/PlayerController.h"
+#include "Journey/GHJourney.h"
 
 UGHDebugComponent::FAuthorize UGHDebugComponent::Authorize;
 UGHDebugComponent::FDecide UGHDebugComponent::Decide;
@@ -72,6 +73,8 @@ void UGHDebugComponent::ServerHello_Implementation(const FString& Ticket)
 {
     if (!GH::Debug::Enabled() || GetNetMode() != NM_DedicatedServer || Ticket.Len() > 128 ||
         !Authorize.IsBound() || !Tuning() || Session) return;
+    const auto* Player = GetOwner()->FindComponentByClass<UGHJourney>();
+    if (!Player || !Player->IsBound()) return;
     Session = FMath::Max(1, int32(FGuid::NewGuid().A & MAX_int32));
     bWriter = Authorize.Execute(*this, Ticket);
     ClientSnapshot(Tuning()->Snapshot(Session), bWriter);

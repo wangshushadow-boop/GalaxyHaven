@@ -114,7 +114,7 @@ namespace GH::DebugTests
         int32 Registration = 0;
         int32 Submission = 0;
         FGHBuildRequest BeforeEdit;
-        TArray<int32> BeforeBag, BeforeStock;
+        FGHInventorySnapshot BeforeInventory;
         TWeakObjectPtr<AGHHomeScene> Scene;
         FRun(FAutomationTestBase& InTest, FString InCase) : Test(InTest), Case(MoveTemp(InCase)) {}
 
@@ -450,8 +450,7 @@ namespace GH::DebugTests
                                         BeforeEdit.InventoryRevision != Bag->GetSnapshot().Revision ||
                                         !State->Structures().Pieces().IsEmpty())
                                         return Fail(TEXT("调参前应一次报价四块木方，现场不变"));
-                                    BeforeBag = Bag->GetSnapshot().Bag;
-                                    BeforeStock = Bag->GetSnapshot().Stock;
+                                    BeforeInventory = Bag->GetSnapshot();
                                     break;
                                 }
                                 if (I == 23) return Fail(TEXT("调参前没有可用蓝图落点"));
@@ -562,8 +561,8 @@ namespace GH::DebugTests
                         const auto* Book = PC->FindComponentByClass<UGHBlueprintComponent>();
                         const auto* Bag = PC->FindComponentByClass<UGHInventoryComponent>();
                         if (!Book || !Bag || Book->Handle() != BeforeEdit.BlueprintId ||
-                            !State->Structures().Pieces().IsEmpty() || Bag->GetSnapshot().Revision != BeforeEdit.InventoryRevision ||
-                            Bag->GetSnapshot().Bag != BeforeBag || Bag->GetSnapshot().Stock != BeforeStock)
+                            !State->Structures().Pieces().IsEmpty() ||
+                            !FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&BeforeInventory,&Bag->GetSnapshot(),0))
                             return Fail(TEXT("调参或过期请求改变了登记、现场或库存"));
                         if (Phase == 2)
                         {

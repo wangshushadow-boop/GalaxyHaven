@@ -6,6 +6,7 @@
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Galaxy/GHInventoryGameMode.h"
 #include "GameFramework/PlayerController.h"
 #include <gametools/resource/harvest.hpp>
 
@@ -99,21 +100,37 @@ namespace GH::Journey
         }
 #endif
         if (!World) return {};
+        const auto CheckPlayer = [Values](const FGHInventorySnapshot& Stock, const FGHProductionOrder& Order) -> FString
+        {
+            if (Stock.Revision >= LastRegularVersion) return TEXT("库存版本已用尽");
+            const auto Materials = Stock.Layout.Materials();
+            if (!Materials) return TEXT("背包布局无效，无法复核容量");
+            for (int32 Item = 0; Item < ResourceCount; ++Item)
+            {
+                if (Stock.bFreeTerrain && Item >= Soil && Item <= CopperOre) continue;
+                const int32 Limit = int32(Values[uint16(Item == Wood ? P::WoodLimit : P::MaterialLimit)]);
+                if ((*Materials)[Item] > Limit || Stock.Quantity(Item, false) > Limit)
+                    return TEXT("新上限低于现有背包或箱子数量，请先整理物品");
+                if (!OrderFits(Order, Item, Limit))
+                    return TEXT("容量无法容纳待退原料或工单成品");
+            }
+            return {};
+        };
         for (auto It = World->GetPlayerControllerIterator(); It; ++It)
         {
             if (!It->IsValid()) continue;
-            const auto* Component = It->Get()->FindComponentByClass<UGHInventoryComponent>();
+            const auto* Bag = It->Get()->FindComponentByClass<UGHInventoryComponent>();
             const auto* Session = It->Get()->FindComponentByClass<UGHJourney>();
-            const auto* Stock = Component ? &Component->GetSnapshot() : nullptr;
-            if (Stock && Stock->Revision == MAX_int32) return TEXT("库存版本已用尽");
-            for (int32 Item = 0; Item < ResourceCount; ++Item)
+            if (!Bag || !Session || !Bag->GetSnapshot().Revision) continue;
+            if (auto Error = CheckPlayer(Bag->GetSnapshot(),Session->State().Order); !Error.IsEmpty()) return Error;
+        }
+        if (const auto* Mode = World->GetAuthGameMode<AGHInventoryGameMode>())
+        {
+            for (const auto& Pair : Mode->PlayerSlots())
             {
-                if (Stock && Stock->bFreeTerrain && Item >= Soil && Item <= CopperOre) continue;
-                const int32 Limit = int32(Values[uint16(Item == Wood ? P::WoodLimit : P::MaterialLimit)]);
-                if (Stock && (Stock->Quantity(Item) > Limit || Stock->Quantity(Item, false) > Limit))
-                    return TEXT("新上限低于现有背包或箱子数量，请先整理物品");
-                if (Session && !OrderFits(Session->State().Order, Item, Limit))
-                    return TEXT("容量无法容纳待退原料或工单成品");
+                const auto& Saved = Pair.Value.Offline;
+                if (!Saved) continue;
+                if (auto Error = CheckPlayer(Saved->Inventory.Snapshot,Saved->Journey.Journal.Order); !Error.IsEmpty()) return Error;
             }
         }
         return {};

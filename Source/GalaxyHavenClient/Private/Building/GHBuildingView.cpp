@@ -155,17 +155,15 @@ namespace GH::Building
         const auto Children = Root->GetAttachChildren();
         for (USceneComponent* Child : Children)
             if (Child && Child->ComponentHasTag(VisualTag)) Child->DestroyComponent();
-        Material = BodyMaterial(Material);
+        FDynamicMesh3 Mesh;
         for (const auto& Member : Group.GetMembers())
-        {
-            if (!Member.BoxCount()) continue;
-            auto* Visual = MakeVisual(Group, Material);
-            Visual->ComponentTags.Add(VisualTag);
-            Visual->SetupAttachment(Root);
-            Visual->SetRelativeTransform(Member.Relative);
-            Visual->SetMesh(BodyMesh(Member));
-            Visual->RegisterComponent();
-        }
+            FBuildingView::AppendBody(Mesh,Member,&Member.Relative);
+        if (!Mesh.TriangleCount()) return;
+        auto* Visual = MakeVisual(Group,BodyMaterial(Material));
+        Visual->ComponentTags.Add(VisualTag);
+        Visual->SetupAttachment(Root);
+        Visual->SetMesh(MoveTemp(Mesh));
+        Visual->RegisterComponent();
     }
 
     static UMaterialInstanceDynamic* PreviewMaterial(AActor& Owner)
@@ -174,8 +172,27 @@ namespace GH::Building
         return Parent ? UMaterialInstanceDynamic::Create(Parent,&Owner) : nullptr;
     }
 
-    void FBuildingView::EnsurePreview(AActor& Scene, UMaterialInterface* Material)
+    void FBuildingView::UnbindScene()
     {
+        // 重回星图时现场仍存活，只撤下本视图创建的临时组件，保留共享建筑批次。
+        Outlines.Clear();
+        if (Preview.IsValid()) Preview->DestroyComponent();
+        if (Guide.IsValid()) Guide->DestroyComponent();
+        for (const auto& Part : Anchors) if (Part.IsValid()) Part->DestroyComponent();
+        for (const auto& Part : Ropes) if (Part.IsValid()) Part->DestroyComponent();
+        *this = {};
+    }
+
+    void FBuildingView::ShowPreview(FBlueprintPreview& Batch, bool bPlacement) const
+    {
+        if (auto* Scene = LocalScene.Get()) Batch.Show(*Scene, bPlacement);
+        else Batch.Clear();
+    }
+
+    void FBuildingView::EnsurePreview()
+    {
+        auto& Scene = *LocalScene.Get();
+        auto* Material = PreviewBase.Get();
         if (!Preview.IsValid())
         {
             Preview = MakeVisual(Scene, Material);
@@ -194,10 +211,11 @@ namespace GH::Building
         Preview->SetMaterial(0,TransparentPreview.Get());
     }
 
-    void FBuildingView::ShowMarker(AActor& Scene, UMaterialInterface* Material, EOutline Style, const FTransform& Pose)
+    void FBuildingView::ShowMarker(EOutline Style, const FTransform& Pose)
     {
+        if (!LocalScene.IsValid()) return;
         const bool bRebuild = !Preview.IsValid() || PreviewStyle != Style;
-        EnsurePreview(Scene, Material);
+        EnsurePreview();
         if (bRebuild)
         {
             PreviewStyle = Style;
@@ -207,23 +225,24 @@ namespace GH::Building
         Preview->SetVisibility(true);
     }
 
-    void FBuildingView::ShowConnection(AActor& Scene, UMaterialInterface* Material, FVector Point, bool bIntact)
+    void FBuildingView::ShowConnection(FVector Point, bool bIntact)
     {
-        ShowMarker(Scene, Material, bIntact ? EOutline::Joint : EOutline::BrokenJoint,
+        ShowMarker(bIntact ? EOutline::Joint : EOutline::BrokenJoint,
             FTransform(FQuat::Identity, Point, FVector(10.)));
     }
 
-    void FBuildingView::ShowBlast(AActor& Scene, UMaterialInterface* Material, const FTransform& Sphere)
+    void FBuildingView::ShowBlast(const FTransform& Sphere)
     {
-        ShowMarker(Scene, Material, EOutline::Blast, Sphere);
+        ShowMarker(EOutline::Blast, Sphere);
     }
 
-    void FBuildingView::ShowPreview(AActor& Scene, UMaterialInterface* Material, const FPiece& Piece, EOutline Style,
+    void FBuildingView::ShowPreview(const FPiece& Piece, EOutline Style,
         const AGHBuildingDebris* Group)
     {
+        if (!LocalScene.IsValid()) return;
         const int32 GroupId = Group ? Group->GetGroupId() : 0;
         const bool bNew = !Preview.IsValid();
-        EnsurePreview(Scene, Material);
+        EnsurePreview();
         if (bNew || PreviewGroupId != GroupId || Style != PreviewStyle ||
             (!Group && (PreviewKind != Piece.Kind || PreviewSpec != Piece.Spec || PreviewExtent != Piece.Extent() ||
                 bPreviewPlaced != Piece.Body.IsValid() ||
@@ -248,9 +267,10 @@ namespace GH::Building
         return FTransform(FRotationMatrix::MakeFromX(B-A).ToQuat(), (A+B)*.5, FVector(FVector::Distance(A,B)*.5,1,1));
     }
 
-    void FBuildingView::ShowWinchPoint(AActor& Scene, UMaterialInterface* Material, FVector Hit, const FVector* First)
+    void FBuildingView::ShowWinchPoint(FVector Hit, const FVector* First)
     {
-        ShowMarker(Scene, Material, EOutline::Candidate, FTransform(Hit));
+        if (!LocalScene.IsValid()) return;
+        ShowMarker(EOutline::Candidate, FTransform(Hit));
         if (!First || First->Equals(Hit, .01))
         {
             if (Guide.IsValid()) Guide->SetVisibility(false);
@@ -258,7 +278,7 @@ namespace GH::Building
         }
         if (!Guide.IsValid())
         {
-            Guide = MakeVisual(Scene, Material);
+            Guide = MakeVisual(*LocalScene.Get(), PreviewBase.Get());
             Guide->ComponentTags.Add(TEXT("HomeWinchPreview"));
             Guide->SetMesh(MakeMesh({}, EOutline::Guide));
             Guide->RegisterComponent();
@@ -267,8 +287,10 @@ namespace GH::Building
         Guide->SetVisibility(true);
     }
 
-    void FBuildingView::UpdateWinches(AActor& Scene, UMaterialInterface* Material)
+    void FBuildingView::UpdateWinches()
     {
+        auto* Scene = LocalScene.Get();
+        if (!Scene) return;
         // 模型池只保留几何，不缓存端点归属。每帧按当前有效的角色与残件姿态定位。
         int32 NumAnchors = 0, NumRopes = 0;
         const auto Draw = [&](auto& Pool, int32& Used, EOutline Shape, const FTransform& Pose)
@@ -277,7 +299,7 @@ namespace GH::Building
             auto& Visual = Pool[Used++];
             if (!Visual.IsValid())
             {
-                Visual = MakeVisual(Scene, Material);
+                Visual = MakeVisual(*Scene, PreviewBase.Get());
                 Visual->ComponentTags.Add(Shape == EOutline::Rope ? TEXT("HomeWinchRope") : TEXT("HomeWinchAnchor"));
                 Visual->SetMesh(MakeMesh({}, Shape));
                 Visual->RegisterComponent();
@@ -285,7 +307,7 @@ namespace GH::Building
             Visual->SetWorldTransform(Pose);
             Visual->SetVisibility(true);
         };
-        for (auto* Owner : TActorRange<AGHPlanetCharacter>(Scene.GetWorld()))
+        for (auto* Owner : TActorRange<AGHPlanetCharacter>(Scene->GetWorld()))
         {
             if (!Owner->WinchTool().State().A.Id) continue;
             FVector A, B;

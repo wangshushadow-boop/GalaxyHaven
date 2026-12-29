@@ -4,6 +4,7 @@
 #include "Engine/NetConnection.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "Galaxy/GHPlayerIdentity.h"
 #include "HAL/PlatformMisc.h"
 #include "Misc/AutomationTest.h"
 #include "UObject/ObjectKey.h"
@@ -61,9 +62,7 @@ namespace GH::Debug
             if (!Enabled() || !PC || !PC->HasAuthority() || PC->GetNetMode() != NM_DedicatedServer) return nullptr;
             auto* Connection = PC->GetNetConnection();
             if (!Connection || Connection->GetConnectionState() != USOCK_Open) return nullptr;
-            const FString Address = Connection->LowLevelGetRemoteAddress(false);
-            return Address == TEXT("127.0.0.1") || Address == TEXT("::1") ||
-                   Address == TEXT("::ffff:127.0.0.1") ? Connection : nullptr;
+            return GH::Players::IsLoopback(Connection) ? Connection : nullptr;
         }
 
         bool Grant(UGHDebugComponent& Component, const FString& Ticket)

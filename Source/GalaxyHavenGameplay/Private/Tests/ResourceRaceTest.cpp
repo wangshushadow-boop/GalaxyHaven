@@ -27,6 +27,13 @@ namespace GH::Planet::ResourceTest
         return Best;
     }
 
+    // 路线终点可能在台地加载圈外。只请求真实站位和树根射线需要的碰撞。
+    bool TargetReady(AGHGalaxyGameState& State, const FTree& Tree)
+    {
+        const FVector Root = HomeCenter + Tree.RootM * 100.;
+        return State.Home().Scene()->EnsureMovement(Root, Root, 550.);
+    }
+
     AGHGalaxyGameState* Ready(ENetMode Mode)
     {
         for (const auto& Context : GEngine->GetWorldContexts())
@@ -110,6 +117,7 @@ bool FGHServerResourceRace::RunTest(const FString&)
         if (!Run->bPlaced)
         {
             auto& Home = State->Home();
+            if (!TargetReady(*State, *Tree)) return false;
             // 试算满包拒绝，不改变随后参与竞采的玩家背包。
             auto Full = Walkers[0]->GetController()->FindComponentByClass<UGHInventoryComponent>()->GetSnapshot();
             GH::Inventory::FAmounts Gain{};
@@ -208,6 +216,7 @@ bool FGHClientResourceRace::RunTest(const FString&)
         {
             const FVector Root = HomeCenter + Tree->RootM * 100., Up = Tree->RootM.GetSafeNormal();
             if (FVector::Dist(Pawn->GetActorLocation(), Root) > 500.) return false;
+            if (!TargetReady(*State, *Tree)) return false;
             const FVector Eye = bTree ? Pawn->GetActorLocation() + Up * 50. : Root + Up * 220.;
             const FVector Aim = bTree ? (Root + Up * 130. - Eye).GetSafeNormal() : -Up;
             FTerrainBrush Brush(ETool::Dig);
@@ -286,6 +295,7 @@ bool FGHClientResourceRestore::RunTest(const FString&)
         const auto Field = State->Home().Terrain();
         const auto* Tree = Target(*Field);
         const int32 Rev = State->Home().Revision();
+        if (Tree && !TargetReady(*State, *Tree)) return false;
         if (TestTrue(TEXT("重连已追平树木、挖掘与地表碰撞"), Tree && Rev == 2 && Cleared(*State, *Tree)))
             UE_LOG(LogTemp, Display, TEXT("NetworkResourceRestore OK tree=%d rev=%d samples=%d crc=%08x"),
                 Tree->Id, Rev, Field->GetChanges().Num(), Digest(*Field));

@@ -27,17 +27,19 @@ namespace
 }
 
 gametools::combat::Magazine UGHRangedComponent::ReadMagazine(
-    const GH::Pack::FRangedProfile* Gun, const UGHInventoryComponent* Bag) const
+    const GH::Pack::FRangedProfile* Gun, const FGHAmmunition& Ammo) const
 {
-    static_assert(UE_ARRAY_COUNT(Spent) == GunCount);
+    static_assert(UE_ARRAY_COUNT(Ammo.Spent) == GunCount);
     const int32 Index = GunIndex(Character().Hands().HeldEntry());
     if (Index == INDEX_NONE || !Gun) return {};
-    return {int32(GH::Debug::Read(GetWorld(), Gun->Capacity)), Spent[Index], Bag ? Bag->AmmoCount() : 0};
+    return {int32(GH::Debug::Read(GetWorld(), Gun->Capacity)), Ammo.Spent[Index], Ammo.Reserve};
 }
 
 FGHMagazineView UGHRangedComponent::MagazineView() const
 {
-    const auto Ammo = ReadMagazine(RangedProfile(),Inventory());
+    const auto* Bag = Inventory();
+    if (!Bag) return {};
+    const auto Ammo = ReadMagazine(RangedProfile(),Bag->Ammunition());
     return {Ammo.rounds(), Ammo.capacity, Ammo.can_reload(), Ammo.reserve > 0};
 }
 
@@ -56,7 +58,9 @@ void UGHRangedComponent::UseFirearm(FVector Direction, bool bReload)
         Reloading() || Pawn.Hands().IsCarrying() || !Pawn.Actions().Allows(EGHMotion::Tool)) return;
     // 翻滚等动作可能取消自动装填，空匣再次按开火也能接回换弹。
     const auto* Gun = RangedProfile();
-    const auto Action = ReadMagazine(Gun,Inventory()).use(bReload);
+    const auto* Bag = Inventory();
+    if (!Bag) return;
+    const auto Action = ReadMagazine(Gun,Bag->Ammunition()).use(bReload);
     if (Action == MagazineAction::Blocked || (Action == MagazineAction::Fire && !Direction.IsNormalized())) return;
     bReload = Action == MagazineAction::Reload;
     // 本机只预测动作，弹匣和伤害等待服务端回执。
@@ -103,10 +107,10 @@ void UGHRangedComponent::ServerFirearm_Implementation(uint8 Entry, int32 Life, u
         ClientAutoReload(Entry,Life,Firearm.Started,Firearm.Duration);
         return;
     }
-    const auto* Bag = ValidateFirearm(Entry,Life);
+    auto* Bag = ValidateFirearm(Entry,Life);
     if (!Bag || GetWorld()->GetTimeSeconds()<NextFire) return ClientRejectFirearm(Request);
     const auto* Gun = RangedProfile();
-    auto Magazine = ReadMagazine(Gun,Bag);
+    auto Magazine = ReadMagazine(Gun,Bag->Ammunition());
     // 客户端已将空匣按键转成装填。服务端只执行与请求一致的动作。
     const auto Requested = bReload ? MagazineAction::Reload : MagazineAction::Fire;
     if (Magazine.use(bReload) != Requested || (!bReload && !AllowsShot(Direction,Gun)))
@@ -116,10 +120,10 @@ void UGHRangedComponent::ServerFirearm_Implementation(uint8 Entry, int32 Life, u
     const FVector Ray = Direction.GetSafeNormal();
     const double Range = GH::Debug::Read(GetWorld(), Gun->RangeCm);
     const double Radius = GH::Debug::Read(GetWorld(), Gun->RadiusCm);
-    if (!GH::Archery::EnsureShot(*GetWorld(), ShotOrigin(Gun), Ray, Range, Radius))
+    if (!GH::Archery::EnsureShot(*GetWorld(), ShotOrigin(Gun), Ray, Range, Radius) ||
+        !Bag->CommitMagazine(GunIndex(Entry),Magazine.spent))
         return ClientRejectFirearm(Request);
     const FVector Origin = StartFirearm(*Gun,Ray,false);
-    Spent[GunIndex(Entry)] = uint8(Magazine.spent);
     const int32 ShotId = ++GunShots;
     QueueAutoReload(Magazine);
     const FGHArrowSource Source(Pawn);
@@ -171,7 +175,7 @@ void UGHRangedComponent::AutoReload(uint8 Entry, int32 Life)
     if (Firearm.bReload) return;
     const auto* Bag = ValidateFirearm(Entry,Life);
     const auto* Gun = RangedProfile();
-    if (!Bag || !ReadMagazine(Gun,Bag).auto_reload()) return;
+    if (!Bag || !ReadMagazine(Gun,Bag->Ammunition()).auto_reload()) return;
     StartReload(*Gun,Entry,Life);
     // 持枪者平时预测动作，装备状态只复制给旁观者，自动换弹需单独通知持枪者。
     ClientAutoReload(Entry,Life,Firearm.Started,Firearm.Duration);
@@ -203,9 +207,9 @@ void UGHRangedComponent::FinishReload(uint8 Entry, int32 Life)
     // 动作结束才扣备弹。按缺口装填，剩余不足一匣时只装实际取到的数量。
     if (auto* Bag = ValidateFirearm(Entry,Life))
     {
-        auto Magazine = ReadMagazine(RangedProfile(),Bag);
+        auto Magazine = ReadMagazine(RangedProfile(),Bag->Ammunition());
         const int32 Loaded = Magazine.finish_reload();
-        if (!Loaded || Bag->SpendAmmo(Loaded)) Spent[GunIndex(Entry)] = uint8(Magazine.spent);
+        Bag->CommitMagazine(GunIndex(Entry),Magazine.spent,Loaded);
     }
     Firearm.bReload = false;
     Firearm.Started = -1.f;

@@ -117,7 +117,7 @@ bool FGHBuildingReplicaTest::RunTest(const FString&)
         Large.LinkId = 11;
         for (int32 I = 0; I < PageWords+1; ++I) Large.ExtraSupports.Add(I+12);
         Large.Drill.Remaining = .5f;
-        Large.Drill.Boxes.Emplace(FVector(-10,-10,-10),FVector(0,10,10));
+        Large.Drill.Materialize().Emplace(FVector(-10,-10,-10),FVector(0,10,10));
         TArray<FGHPlacedPart> Outgoing{Large};
         FInbox Inbox;
         FGHBuildingPage Page;
@@ -136,7 +136,7 @@ bool FGHBuildingReplicaTest::RunTest(const FString&)
         Mixed.Floor.AddToTranslation(FVector(1,0,0));
         TestTrue(TEXT("另一姿态的尾片即使单页校验正确也不能合并"),Last(Mixed) == EPage::Invalid);
         Mixed = Large;
-        Mixed.Drill.Boxes[0].Max.X = 1.;
+        Mixed.Drill.Materialize()[0].Max.X = 1.;
         TestTrue(TEXT("另一钻孔余料的尾片不能合并，拒绝后原尾片仍可用"),
             Last(Mixed) == EPage::Invalid && Inbox.Records.IsEmpty() &&
             Last(Large) == EPage::Complete && Inbox.Records[0].ExtraSupports == Large.ExtraSupports);
@@ -160,13 +160,13 @@ bool FGHBuildingReplicaTest::RunTest(const FString&)
         Source.GroupId = 7;
         Source.Contacts = 0;
         Source.Drill.Remaining = .5f;
-        Source.Drill.Boxes.Emplace(FVector(-10,-10,-10),FVector(0,10,10));
+        Source.Drill.Materialize().Emplace(FVector(-10,-10,-10),FVector(0,10,10));
         FPiece Piece{Source};
         Piece.GuideAxis = 2;
         Piece.Motion = MakeShared<FMotion>();
         ++Source.Revision;
         const FGHPlacedPart Published{Piece,Source.Revision};
-        Piece.Drill.Boxes.Reset();
+        Piece.Drill.Materialize().Reset();
         TestTrue(TEXT("构件往返保留损伤、钻孔、断面与分组，发布使用新版本"),
             SameRecord(Source,Published,0.));
         const FPiece Restored{Published};

@@ -32,8 +32,9 @@ public:
     FText Hint(const FText& Text,bool bAlways=false) const;
     const FInputChord& Binding(int32 Slot) const { return Bindings[Slot]; }
     int32 Conflict(const FInputChord& Chord) const;
+    bool UsesModifier(FKey Key) const;
     bool Bind(int32 Slot, const FInputChord& Chord, bool bReplace=false);
-    void ResetAction(int32 Index);
+    bool ResetAction(int32 Index, bool bReplace=false);
 private:
     FString Path;
     TArray<TOptional<double>> Overrides;

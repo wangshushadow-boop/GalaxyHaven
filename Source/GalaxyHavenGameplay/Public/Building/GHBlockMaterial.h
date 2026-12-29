@@ -6,7 +6,7 @@ class UWorld;
 
 namespace GH::Building::Block
 {
-    bool IsWood(uint8 Material);
+    GALAXYHAVENGAMEPLAY_API bool IsWood(uint8 Material);
     GALAXYHAVENGAMEPLAY_API int32 MaxHP(uint8 Material, const UWorld* World = nullptr);
 
     GALAXYHAVENGAMEPLAY_API int32 DamageReduction(uint8 Material);

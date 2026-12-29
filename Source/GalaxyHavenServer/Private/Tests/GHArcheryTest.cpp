@@ -65,6 +65,7 @@ bool FGHArcheryTest::RunTest(const FString&)
         Pawn->SetReplicates(false);
         auto* Bag = NewObject<UGHInventoryComponent>(PC);
         Bag->RegisterComponent();
+        Bag->RestorePlayer({});
         PC->Possess(Pawn);
         Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
         auto& Ranged = Pawn->Ranged();

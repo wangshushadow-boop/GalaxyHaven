@@ -1,6 +1,7 @@
 """在一台专服和两个独立客户端上验收星球生成、竞采、重连，输出各尺度的原始指标。"""
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -59,7 +60,7 @@ def collect(folder, names, case, serial):
         checksums = re.findall(r"LogTemp: Display: GalaxyHaven home ready: .*? crc=(\w+)", text)
         require(checksums and set(checksums) == {surface}, name + " 几何校验失败")
         if name.startswith("Client"):
-            require(f'gh.GrassDensity = "{int(name == "Client2")}"' in text, name + " 草量未生效")
+            require(f'gh.GrassDensity = "{int(name == "Client2")}"' in text, name + " 林下装饰密度未生效")
             target, gain, count, crc = one(text, "LogTemp: Display: NetworkResourceRace" + result)
             require((target, count, crc) == (tree, samples, digest), name + " 地形修订不一致")
             gains += int(gain)
@@ -74,16 +75,23 @@ def collect(folder, names, case, serial):
             "入场修订或人数不符")
     if "Reopen" in names:
         require([(s["reopen"], s["rev"]) for s in server["scene"]] == [(0, 0), (1, 2)], "未完成空服重开")
-        require(server["scene"][0]["trunks"] - server["scene"][1]["trunks"] ==
-                sum(r["trees_removed"] for r in server["update"]), "重开后的树干碰撞总数不符")
+        require(server["scene"][0]["living"] - server["scene"][1]["living"] ==
+                sum(r["trees_removed"] for r in server["update"]), "重开后的存活树数不符")
+    forest = server["forest"][0]
+    zones = ("bed", "bank", "wet", "sparse", "bare")
+    require(sum(forest[k] for k in zones) == forest["samples"] and
+            abs(sum(forest[k + "_m2"] for k in zones) - math.pi * size ** 2) < .05 and
+            sum(forest[k + "_trees"] for k in zones[1:]) == forest["trees"] == server["scene"][0]["living"],
+            "生态分区面积或树数不符")
+    require(all(0 <= s["trunks"] <= s["living"] for s in server["scene"]), "驻留树干超过全星存活树数")
     if planet == "A1":
-        forest = server["forest"][0]
-        require(sum(forest[k] for k in ("bed", "bank", "wet", "sparse", "bare")) == forest["samples"] and
-                sum(forest[k] for k in ("bank_trees", "wet_trees", "sparse_trees")) ==
-                forest["trees"] == server["scene"][0]["trunks"], "初林分区、树木和碰撞数不符")
         routes = {row["kind"]: row for row in server["route"]}
         require(set(routes) == {"wood", "copper"} and
                 all(r["length_m"] > 0 and r[k] > 0 for k, r in routes.items()), "初林路线没有有效收益")
+        grove = routes["wood"]
+        require(grove["length_m"] <= .4 * size and grove["trees"] >= 2 and
+                0 < grove["reachable"] <= grove["trees"] and grove["wood"] == grove["reachable"] * int(wood),
+                "木材路线超长或终点可采量不符")
     report.update(planet=description, surface=surface, edited=digest, tree=int(tree), wood=gains,
                   galaxy_seed=CASES[case][3], server_serial=serial)
     (folder / "metrics.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -96,13 +104,15 @@ def run(editor, case, args):
     folder = Path(tempfile.mkdtemp(prefix=f"Planet-{case}-", dir=workspace.log_directory()))
     print(folder, flush=True)
     processes = {}
+    players = workspace.player_tickets()
 
     def start(name, *flags):
         path = folder / f"{name}.log"
         command = [editor, workspace.PROJECT, *flags, "-unattended", "-nosplash", "-nosound",
                    "-NoLiveCoding", "-NoPause", "-Multiprocess", f"-abslog={path}",
                    "-ini:EditorPerProjectUserSettings:[/Script/ModelContextProtocol.ModelContextProtocolSettings]:bAutoStartServer=False"]
-        processes[name] = subprocess.Popen(command, cwd=ROOT, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        env = workspace.player_env("Client1" if name == "Reopen" else name, players)
+        processes[name] = subprocess.Popen(command, cwd=ROOT, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return path
 
     def client(name, test):

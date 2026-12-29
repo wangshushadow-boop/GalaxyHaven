@@ -58,19 +58,15 @@ namespace GH::Building
         // 第一次按键锁定切换顺序。后续姿态从原基准直接算，不累积旋转误差。
         if (!Basis) SetRotation(FQuat::Identity);
         PoseIndex = (PoseIndex + (bReverse ? Poses.Num()-1 : 1)) % Poses.Num();
+        TiltAxis = FVector::ZeroVector;
     }
 
-    FVector FBuildAlignment::TiltAxis() const
+    void FBuildAlignment::Tilt(int32 Degrees)
     {
-        // 绕水平横轴调坡度。整次按住 R 复用同一轴，越过竖直方向也不会反转。
+        // 转轴属于当前姿态。分次按 R 和一次连续滚动始终沿同一方向。
         const auto Pose = Visible();
-        return FVector::UpVector.Cross(Pose.GetAxisZ()).GetSafeNormal(1.e-8,
-            bPreferY ? -Pose.GetAxisX() : Pose.GetAxisY());
-    }
-
-    void FBuildAlignment::Tilt(FVector Axis, int32 Degrees)
-    {
-        SetRotation((FQuat(Axis,FMath::DegreesToRadians(double(Degrees)))*Visible()).GetNormalized());
+        if (TiltAxis.IsZero()) TiltAxis = Module::TiltAxis(Pose,bPreferY);
+        SetRotation((FQuat(TiltAxis,FMath::DegreesToRadians(double(Degrees)))*Pose).GetNormalized());
     }
 
     double FBuildAlignment::TiltDegrees() const
@@ -81,6 +77,8 @@ namespace GH::Building
     void FBuildAlignment::Sample(const FPiece& Piece)
     {
         ResetGrip();
+        TiltAxis = FVector::ZeroVector;
+        SetHeading(Piece.Floor.GetRotation());
         SetStock(Piece.Spec);
         SetRotation(Module::Orientation(Piece));
     }
@@ -88,14 +86,26 @@ namespace GH::Building
     void FBuildAlignment::ResetRotation()
     {
         Basis.Reset();
+        Reference.Reset();
+        TiltAxis = FVector::ZeroVector;
         PoseIndex = 0;
         bPreferY = false;
+    }
+
+    void FBuildAlignment::ObserveGrip(const TOptional<FGripFrame>& Next)
+    {
+        Frame = Next;
+        if (!Frame) return;
+        // 以首次落点为方向基准。同一区域来回移动不累计偏航，跨半球时再就地建立基准。
+        const auto Floor = (Frame->Rotation*Visible().Inverse()).GetNormalized();
+        if (!Reference || Reference->GetAxisZ().Dot(Floor.GetAxisZ()) < 0.) Reference = Floor;
     }
 
     void FBuildAlignment::AdjustGrip(FVector WorldDelta)
     {
         if (!CanGrip()) return;
         // 只在首次拖动时读取实际接点。随后累积未取整的意图，小幅移动也能跨过一格。
+        if (!HasGrip()) Grip.Bias = Frame->Bias;
         Grip.Local = Frame->Slide(HasGrip() ? Grip.Local : Frame->Local,WorldDelta);
         Grip.bManual = true;
     }
@@ -114,15 +124,19 @@ namespace GH::Building
         Input.bMirror = Base ? Base->bMirror : bMirror;
     }
 
-    FGHDragRay FBuildGesture::Sample(FVector2D Point, FVector Eye, FVector Aim)
+    void FBuildGesture::Begin(FVector2D Point, const FGHBuildRequest& Start)
     {
-        // 走位、缩放和环视都不移动施工终点。下一次真实拖动才采样新视角。
-        if (!Active() || Point.IntPoint() != LastPoint.IntPoint())
-        {
-            LastPoint = Point;
-            Ray.Eye = Eye;
-            Ray.Aim = Aim;
-        }
-        return Ray;
+        LastPoint = Point;
+        Frame = FDragFrame::AtPress(Start);
+        Ray = {};
+    }
+
+    FVector2D FBuildGesture::Consume(FVector2D Point, double Pixels, double Scale)
+    {
+        if (Point.IntPoint() == LastPoint.IntPoint() || (!Active() && !Moved(LastPoint,Point,Pixels,Scale)))
+            return FVector2D::ZeroVector;
+        const auto Delta = Point-LastPoint;
+        LastPoint = Point;
+        return Delta;
     }
 }

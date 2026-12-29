@@ -4,6 +4,7 @@
 #include "Animation/GHPoseProfile.h"
 #include "Animation/GHAnimLibrary.h"
 #include "Animation/GHCombatPose.h"
+#include "Animation/GHLimb.h"
 #include "Mount/GHMountComponent.h"
 #include "Planet/GHToolPose.h"
 #include "Planet/GHSwordContact.h"
@@ -13,7 +14,6 @@
 #include "Planet/GHCharacterMesh.h"
 #include "Animation/AnimInstance.h"
 #include "Components/CapsuleComponent.h"
-#include "Components/DirectionalLightComponent.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -78,6 +78,58 @@ namespace GH::Planet
 
     namespace
     {
+        bool ApplyClimbPose(USkeletalMeshComponent& Body, TArray<FTransform>& Pose, float Phase)
+        {
+            const auto& Bones = Body.GetSkeletalMeshAsset()->GetRefSkeleton();
+            const int32 Pelvis = Body.GetBoneIndex(TEXT("pelvis"));
+            const int32 Spine = Body.GetBoneIndex(TEXT("spine_01"));
+            const int32 Neck = Body.GetBoneIndex(TEXT("neck_01"));
+            if (Pose.Num() != Bones.GetNum() || Pelvis < 0 || Spine < 0 || Neck < 0) return false;
+
+            // 每上升一米循环一次。左手与右脚同时支撑半程，再离墙抬高换点。
+            const auto Target = [Phase](double Side, bool bHand)
+            {
+                const double T = (Side > 0.) == bHand ? Phase : FMath::Frac(Phase + .5);
+                const double Lift = T < .5 ? 0. : FMath::Sin(2.*UE_PI*(T-.5));
+                const double Height = T < .5 ? 25.-100.*T : -25.+50.*FMath::SmoothStep(.5,1.,T);
+                return bHand ? FVector(24.*Side,31.-10.*Lift,154.+Height)
+                             : FVector(19.*Side,14.-9.*Lift,36.+Height);
+            };
+            Animation::FLimb Limbs[] = {
+                {Body.GetBoneIndex(TEXT("thigh_l")),Body.GetBoneIndex(TEXT("calf_l")),Body.GetBoneIndex(TEXT("foot_l")),
+                    Target(1.,false),{1.,.65,0.}},
+                {Body.GetBoneIndex(TEXT("thigh_r")),Body.GetBoneIndex(TEXT("calf_r")),Body.GetBoneIndex(TEXT("foot_r")),
+                    Target(-1.,false),{-1.,.65,0.}},
+                {Body.GetBoneIndex(TEXT("upperarm_l")),Body.GetBoneIndex(TEXT("lowerarm_l")),Body.GetBoneIndex(TEXT("hand_l")),
+                    Target(1.,true),{.85,-.65,-1.}},
+                {Body.GetBoneIndex(TEXT("upperarm_r")),Body.GetBoneIndex(TEXT("lowerarm_r")),Body.GetBoneIndex(TEXT("hand_r")),
+                    Target(-1.,true),{-.85,-.65,-1.}}
+            };
+            for (const auto& Limb : Limbs)
+                if (Limb.First < 0 || Limb.Middle < 0 || Limb.End < 0 ||
+                    Bones.GetParentIndex(Limb.Middle) != Limb.First || Bones.GetParentIndex(Limb.End) != Limb.Middle)
+                    return false;
+            // 双掌贴墙，手指朝上。Quinn 左右手的局部指向相反。
+            Limbs[2].EndTurn = FRotationMatrix::MakeFromXY(FVector::UpVector,-FVector::RightVector).ToQuat();
+            Limbs[3].EndTurn = FRotationMatrix::MakeFromXY(-FVector::UpVector,FVector::RightVector).ToQuat();
+            const auto& Ref = Bones.GetRefBonePose();
+            for (int32 I = 1; I < Pose.Num(); ++I)
+            {
+                auto& Bone = Pose[I];
+                Bone = Ref[I] * Pose[Bones.GetParentIndex(I)];
+                if (I == Pelvis) Bone.SetLocation(FVector(-3.*FMath::Sin(2.*UE_PI*Phase),-10.,88.));
+                else if (I == Spine || I == Neck)
+                    Bone.SetRotation(FQuat(FVector::ForwardVector,I == Spine ? -.21 : .42) * Bone.GetRotation());
+                for (auto& Limb : Limbs)
+                {
+                    if (I == Limb.First) Limb.Solve(Bone,Ref);
+                    else if (I == Limb.Middle) Bone.SetRotation(Limb.MiddleTurn);
+                    else if (I == Limb.End) Bone.SetRotation(Limb.EndTurn);
+                }
+            }
+            return true;
+        }
+
         struct FCharacterPose
         {
             GH::Animation::FAnimLibrary Library;
@@ -87,6 +139,7 @@ namespace GH::Planet
             FSwordContact SwordContact;
 
             float Raise = 0.f;
+            int32 StowedEntry = INDEX_NONE;
 
             void ApplyGun(USkeletalMeshComponent& Body, TArray<FTransform>& Pose, const AGHPlanetCharacter& Pawn,
                 const Animation::FPoseInput& Input, Animation::FPoseTrace& Trace)
@@ -151,6 +204,7 @@ namespace GH::Planet
                 else if (Pawn->Mount().IsMounted()) Input.Base = EBase::Mounted;
                 else if (Travel == EGHTraversal::Roll) Input.Base = EBase::Roll;
                 else if (Travel == EGHTraversal::Slide) Input.Base = EBase::Slide;
+                else if (Travel == EGHTraversal::Climb) Input.Base = EBase::Climb;
                 Input.Item = Hands.HeldItem();
                 Input.bUsing = GH::Planet::IsRanged(Input.Item)
                     ? Pawn->Ranged().GetUse(Input.ToolPhase, Input.Target)
@@ -171,7 +225,27 @@ namespace GH::Planet
                 const auto Plan = Resolve(Input);
                 FPoseTrace Trace;
                 Trace.Plan = Plan;
-                if (Plan.Base == EBase::Mounted)
+                // 攀爬临时隐藏手持模型，保留装备系统独立控制的可见性和穿戴件。
+                const int32 Stow = Plan.Base == EBase::Climb ? Hands.HeldEntry() : INDEX_NONE;
+                if (StowedEntry != Stow)
+                {
+                    StowedEntry = Stow;
+                    for (const FName Tag : {FName(TEXT("HandTool")),FName(TEXT("KnightSword")),
+                        FName(TEXT("LongBow")),FName(TEXT("Firearm"))})
+                        if (auto* Part = Pawn->FindComponentByTag<UMeshComponent>(Tag))
+                            Part->SetHiddenInGame(Stow != INDEX_NONE,true);
+                }
+                if (Plan.Base == EBase::Climb)
+                {
+                    if (ApplyClimbPose(Body,Pose,Input.TravelPhase))
+                    {
+                        Trace.Clip = TEXT("ProceduralClimb");
+                        Trace.Phase = Input.TravelPhase;
+                        Trace.Weight = 1.f;
+                    }
+                    else Trace.Reason = TEXT("ClimbSkeleton");
+                }
+                else if (Plan.Base == EBase::Mounted)
                 {
                     if (!GH::Mount::ApplyPose(Body,Pose)) Trace.Reason = TEXT("MountSkeleton");
                 }
@@ -245,24 +319,7 @@ namespace GH::Planet
         Shadow = Character.FindComponentByTag<UDynamicMeshComponent>(TEXT("SuitShadow"));
         if (Shadow.IsValid()) return true;
 
-        // Entry 场景没有灯光。为默认金属材质补光，灯具随角色的局部竖直方向旋转。
-        const auto Light = [&Character](FRotator Direction, float Strength, FColor Color)
-        {
-            auto* Lamp = NewObject<UDirectionalLightComponent>(&Character);
-            Lamp->SetupAttachment(Character.GetRootComponent());
-            Lamp->SetMobility(EComponentMobility::Movable);
-            Lamp->SetRelativeRotation(Direction);
-            Lamp->SetCastShadows(false);
-            Lamp->SetIntensity(Strength);
-            Lamp->SetForwardShadingPriority(FMath::RoundToInt(Strength));
-            Lamp->SetLightColor(Color);
-            Lamp->RegisterComponent();
-        };
-        Light(FRotator(-38,32,0), 7.f, FColor(255,244,225));
-        Light(FRotator(-18,157,0), 5.f, FColor(202,227,255));
-        Light(FRotator(12,-74,0), 3.f, FColor(145,205,255));
-
-        // 无光照地表不能接收投影，保留沿当地重力投射的接触阴影。
+        // 在背光面和洞内也保留沿当地重力投射的脚下接触阴影。
         auto* Base = LoadObject<UMaterialInterface>(nullptr,
             TEXT("/Engine/EngineDebugMaterials/M_SimpleUnlitTranslucent.M_SimpleUnlitTranslucent"));
         if (Base)

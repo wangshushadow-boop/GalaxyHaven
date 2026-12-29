@@ -8,6 +8,4 @@ namespace GH::Building
     EPlacement PlanModuleRepair(const FPiece& Target, FPiece* Repaired, FConstructionCost& Quote,
         const UWorld* World = nullptr);
     EPlacement PlanModuleHit(const FPiece& Target, int32 Power, FPiece& Damaged, const UWorld* World = nullptr);
-    FBox ShellBounds(const FPiece& Target, FVector Point, double Radius);
-    bool ModuleInShell(const FPiece& Part, const FPiece& Target, FVector Point, double Radius);
 }

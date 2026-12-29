@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Building/GHBuildRequest.h"
+#include "Building/GHConstruction.h"
 #include "GameToolsSpace.h"
 #include <gametools/building/pattern.hpp>
 #include <gametools/building/projection.hpp>
@@ -10,6 +10,8 @@ namespace GH::Building::Construction
     // 吸附确定首件，拖动选取一条局部轴或一张局部平面，最后只展开一次整数阵列。
     struct FDragPlane
     {
+        TOptional<FDragFrame> Drag;
+
         EPlacement Plan(FGHBuildRequest& Request, const FTransform& Frame, FVector Size, int32 ContactAxis,
             const FBuildArea& Area, gametools::building::PatternLimits Limits)
         {
@@ -37,6 +39,13 @@ namespace GH::Building::Construction
             W = Projected.normal_axis;
             Request.Drag.Axis = int8(Projected.locked_axis);
             const auto& Delta = Projected.delta;
+            if (Projected.locked_axis >= 0)
+            {
+                FVector Axis = FVector::ZeroVector;
+                Axis[Projected.locked_axis] = 1.;
+                Drag = FDragFrame{Request.Hit + Frame.TransformVectorNoScale(FromAxes(Start.focus()) + FromAxes(Delta)),
+                    Frame.TransformVectorNoScale(Axis),Request.Pattern == EGHBuildPattern::Line};
+            }
 
             U = W == 0 ? 1 : 0;
             V = W == 2 ? 1 : 2;

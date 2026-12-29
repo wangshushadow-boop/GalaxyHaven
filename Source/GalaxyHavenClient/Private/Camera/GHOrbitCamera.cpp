@@ -37,19 +37,13 @@ void FGHCamera::FocusCave()
 
 void FGHCamera::ResetOrbit()
 {
+    if (!Camera.IsValid() || OnSurface() || Suspended()) return;
     SetOrbit(FRotator(17,-22,0), OrbitAltitude());
-}
-
-void FGHCamera::LeaveSurface(AActor& Walker)
-{
-    ClearEffects();
-    Mode = EMode::Orbit;
-    SetOrbit((Walker.GetActorLocation() - GH::Planet::HomeCenter).Rotation(), OrbitAltitude());
 }
 
 void FGHCamera::Resize(double Aspect)
 {
-    if (AspectRatio == Aspect) return;
+    if (!Active() || AspectRatio == Aspect) return;
     AspectRatio = Aspect;
     if (!OnSurface()) UpdateOrbit();
 }

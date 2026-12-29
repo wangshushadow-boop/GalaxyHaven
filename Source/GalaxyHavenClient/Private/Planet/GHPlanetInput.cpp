@@ -1,9 +1,10 @@
 #include "Planet/GHPlanetInput.h"
 #include "Settings/GHPlayerSettings.h"
 
-// 背包直接接收指针事件，开包前的鼠标绑定不会再经由 Dispatch 收到松键。
+// 切到背包时结束先前的指针动作和待定单键，键盘移动仍保留。
 void GH::Planet::FInputBindings::ReleasePointer(TFunctionRef<void(FKey)> Release)
 {
+    PendingModifiers.Reset();
     for (auto It = Pressed.CreateIterator(); It; ++It)
     {
         const FKey Key = It.Value();
@@ -20,6 +21,8 @@ TOptional<GH::Planet::FLogicalKey> GH::Planet::FInputBindings::Resolve(const UGH
     // 已取消的绑定不能交给新工具，未绑定键仍交回 Slate。
     if (!bDown || bRepeat)
     {
+        FKey Tap;
+        if (!bDown && PendingModifiers.RemoveAndCopyValue(Physical, Tap)) return FLogicalKey{Tap, true};
         const auto* Active = Pressed.Find(Physical);
         if (!Active)
         {
@@ -29,31 +32,31 @@ TOptional<GH::Planet::FLogicalKey> GH::Planet::FInputBindings::Resolve(const UGH
         const FKey Key = *Active;
         if (bDown)
         {
-            if (!Key.IsValid() || Key.IsMouseButton()) return {};
+            if (Key.IsMouseButton()) return {};
             return FLogicalKey{Key, true};
         }
         Pressed.Remove(Physical);
-        if (!Key.IsValid()) return FLogicalKey{EKeys::LeftControl, true};
         if (Pressed.FindKey(Key)) return {};
         return FLogicalKey{Key, false};
     }
 
     if (Context == EBindingContext::Bag && Mapped.IsMouseButton()) return {};
-    // 注册了 Ctrl 组合键时，先记下待定的单键翻滚。命中组合键后不再触发翻滚。
-    const bool bCtrl = Physical == EKeys::LeftControl || Physical == EKeys::RightControl;
-    if (bCtrl && Mapped == EKeys::LeftControl && Context == EBindingContext::World)
+    // 组合键用到的瞬时动作等松键再触发。按住快跑仍须在按下时生效。
+    if (Physical.IsModifierKey())
     {
-        for (int32 I = 0; I < GH::Options::Actions().Num() * 2; ++I)
-            if (Settings.Binding(I).bCtrl)
-            {
-                Pressed.Add(Physical, EKeys::Invalid);
-                return {};
-            }
+        const bool bTap = (Mapped == EKeys::LeftControl && Context == EBindingContext::World) ||
+            (Mapped == EKeys::LeftAlt && Context == EBindingContext::Tool) ||
+            (Mapped == EKeys::LeftShift && Settings.On(GH::Options::EId::SprintToggle));
+        if (bTap && Settings.UsesModifier(Physical))
+        {
+            PendingModifiers.Add(Physical, Mapped);
+            return {};
+        }
     }
-    else if (!bCtrl && Mods.IsControlDown() && Settings.Conflict(UGHPlayerSettings::MakeChord(Physical, Mods)) != INDEX_NONE)
+    else if (!PendingModifiers.IsEmpty())
     {
-        for (const auto& Ctrl : {EKeys::LeftControl, EKeys::RightControl})
-            if (Pressed.FindRef(Ctrl) == EKeys::Invalid) Pressed.Remove(Ctrl);
+        const auto Chord = UGHPlayerSettings::MakeChord(Physical, Mods);
+        if (Chord.HasAnyModifierKeys() && Settings.Conflict(Chord) != INDEX_NONE) PendingModifiers.Reset();
     }
 
     if (Mapped.IsValid()) Pressed.Add(Physical, Mapped);

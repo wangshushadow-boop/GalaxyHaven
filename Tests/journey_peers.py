@@ -53,6 +53,7 @@ ROLES = {
     "Guard": (r"NetworkGuard OK first=(\d) serial=\d+ applied=5 hp=95", ["0", "1"]),
     "MultiHit": (r"NetworkMultiHit OK first=(\d) serial=\d+ applied=40 hp=80", ["0", "1"]),
     "Traversal": (r"NetworkTraversal (local|remote) OK", ["local", "remote"]),
+    "Climb": (r"NetworkClimb (local|remote) OK", ["local", "remote"]),
 }
 
 

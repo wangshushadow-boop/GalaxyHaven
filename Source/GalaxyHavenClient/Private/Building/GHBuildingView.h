@@ -21,19 +21,23 @@ namespace GH::Building
         static FLinearColor Paint(const FGHPartSpec& Spec);
         static UMaterialInterface* BodyMaterial(UMaterialInterface* VertexColor);
         static UE::Geometry::FDynamicMesh3 BodyMesh(const FPartGeometry& Piece);
+        static void AppendBody(UE::Geometry::FDynamicMesh3& Mesh, const FPartGeometry& Piece,
+            const FTransform* Frame = nullptr);
         static UMaterialInstanceDynamic* PlacementMaterial(AActor& Owner);
         static void AppendBox(UE::Geometry::FDynamicMesh3& Mesh, FVector Center, FVector Extent, FLinearColor Tint,
             const FTransform* Frame, const FGHPartSpec* Spec = nullptr);
         static UDynamicMeshComponent* MakeVisual(AActor& Owner, UMaterialInterface* Material);
         static constexpr int32 BatchSize = 32;
-        static void BindScene(AGHHomeScene& Scene, TConstArrayView<FPiece> Pieces, UMaterialInterface* Material);
+        void BindScene(AGHHomeScene& Scene, TConstArrayView<FPiece> Pieces, UMaterialInterface* Material);
+        void UnbindScene();
         void AddDebris(AGHBuildingDebris& Group, UMaterialInterface* Material);
-        void ShowPreview(AActor& Scene, UMaterialInterface* Material, const FPiece& Piece, EOutline Style,
+        void ShowPreview(FBlueprintPreview& Batch, bool bPlacement = false) const;
+        void ShowPreview(const FPiece& Piece, EOutline Style,
             const AGHBuildingDebris* Group = nullptr);
-        void ShowConnection(AActor& Scene, UMaterialInterface* Material, FVector Point, bool bIntact);
-        void ShowBlast(AActor& Scene, UMaterialInterface* Material, const FTransform& Sphere);
-        void ShowWinchPoint(AActor& Scene, UMaterialInterface* Material, FVector Hit, const FVector* First);
-        void UpdateWinches(AActor& Scene, UMaterialInterface* Material);
+        void ShowConnection(FVector Point, bool bIntact);
+        void ShowBlast(const FTransform& Sphere);
+        void ShowWinchPoint(FVector Hit, const FVector* First);
+        void UpdateWinches();
         void HidePreview();
         void ClearPreview()
         {
@@ -45,8 +49,10 @@ namespace GH::Building
         FText PreviewHint;
 
     private:
-        void EnsurePreview(AActor& Scene, UMaterialInterface* Material);
-        void ShowMarker(AActor& Scene, UMaterialInterface* Material, EOutline Style, const FTransform& Pose);
+        TWeakObjectPtr<AActor> LocalScene;
+        TWeakObjectPtr<UMaterialInterface> PreviewBase;
+        void EnsurePreview();
+        void ShowMarker(EOutline Style, const FTransform& Pose);
         FVector PreviewExtent = FVector::ZeroVector;
         TWeakObjectPtr<UDynamicMeshComponent> Preview;
         TWeakObjectPtr<UDynamicMeshComponent> Guide;

@@ -194,48 +194,79 @@ namespace GH::Planet
         Edit.Keys = AffectedChunks(Edit.Samples);
         if (!Prepare(Edit)) return {};
 
-        for (const auto& [Key, Value] : Edit.Samples)
-        {
-            Changes.Add(Key, Value);
-            EditedRadiusM = FMath::Max(EditedRadiusM, FVector(Key).Size());
-            Points.Add(Key);
-        }
         for (const auto& P : Plan.Cut) Placed.Remove(P);
         Placed.Append(Plan.Filled);
         for (const auto& Part : Parts)
             for (const auto& Cell : Part->Cells) Placed.Remove(Cell);
+        const auto Natural = GeometrySnapshot(ESurfaceSource::Natural);
+        for (const auto& [Key, Value] : Edit.Samples)
+        {
+            // 回填材料即使密度相同也要保留。没有覆盖材料且已恢复天然密度的点可直接删除。
+            if (Changes.Contains(Key) && !Placed.Contains(Key) && Value == float(Natural.Density(Key)))
+                SetSample(Key, {});
+            else SetSample(Key, Value);
+            Points.Add(Key);
+        }
         Fallen.Append(MoveTemp(Parts));
-        EditedChunks.Append(Edit.Keys);
         return MoveTemp(Edit.Keys);
     }
 
-    TArray<FIntVector> FHomeTerrain::ApplyDelta(const TMap<FIntVector, float>& Samples,
+    void FHomeTerrain::SetSample(FIntVector Point, TOptional<float> Value)
+    {
+        if (Value)
+        {
+            if (!Changes.Contains(Point))
+                FChunkSamples::ForPoint(Point, [&](FChunkKey Key) { EditedChunks.FindOrAdd(Key).Add(Point); });
+            Changes.Add(Point, *Value);
+            EditedRadiusM = FMath::Max(EditedRadiusM, FVector(Point).Size());
+        }
+        else if (Changes.Remove(Point))
+        {
+            Placed.Remove(Point);
+            FChunkSamples::ForPoint(Point, [&](FChunkKey Key)
+            {
+                auto& Points = EditedChunks.FindChecked(Key);
+                Points.Remove(Point);
+                if (Points.IsEmpty()) EditedChunks.Remove(Key);
+            });
+            if (Changes.IsEmpty()) EditedRadiusM = 0.;
+        }
+    }
+
+    void FHomeTerrain::StoreSamples(const TMap<FIntVector, float>& Samples,
         const TMap<FIntVector, Inventory::EResource>& Fills)
     {
         for (const auto& [Key, Value] : Samples)
         {
-            Changes.Add(Key, Value);
-            EditedRadiusM = FMath::Max(EditedRadiusM, FVector(Key).Size());
+            SetSample(Key, Value);
             if (const auto* Item = Fills.Find(Key)) Placed.Add(Key, *Item);
             else Placed.Remove(Key);
         }
-        auto Dirty = AffectedChunks(Samples);
-        EditedChunks.Append(Dirty);
-        return Dirty;
+    }
+
+#if WITH_DEV_AUTOMATION_TESTS
+    TArray<FIntVector> FHomeTerrain::ApplyDelta(const TMap<FIntVector, float>& Samples,
+        const TMap<FIntVector, Inventory::EResource>& Fills)
+    {
+        StoreSamples(Samples, Fills);
+        return AffectedChunks(Samples);
     }
 
     TArray<FIntVector> FHomeTerrain::ReplaceSnapshot(const TMap<FIntVector, float>& Samples,
         const TMap<FIntVector, Inventory::EResource>& Fills)
     {
-        TSet<FIntVector> Dirty = MoveTemp(EditedChunks);
+        TSet<FIntVector> Dirty;
+        for (const auto& Pair : EditedChunks) Dirty.Add(Pair.Key);
+        EditedChunks.Reset();
         EditedRadiusM = 0.;
         Changes.Reset();
         Placed.Reset();
         Dirty.Append(ApplyDelta(Samples, Fills));
         return SortedChunks(Dirty);
     }
+#endif
 
-    static void VisitSampleChunks(FIntVector P, TFunctionRef<void(FChunkKey)> Visit)
+    void FChunkSamples::ForPoint(FIntVector P, TFunctionRef<void(FChunkKey)> Visit)
     {
         const auto Range = gametools::voxel::chunks_for_sample({P.X, P.Y, P.Z},
             FHomeTerrain::ChunkSize, FHomeTerrain::ChunkHalo);
@@ -249,14 +280,12 @@ namespace GH::Planet
     uint32 FHomeTerrain::RegionEditsCRC(const TSet<FChunkKey>& Keys, uint32 CRC) const
     {
         // 已安装网格已覆盖密度变化。额外核对区域内（含共享边界）的回填格点和材料。
+        if (Placed.IsEmpty()) return CRC;
         TSet<FIntVector> Points;
-        for (const auto& Pair : Placed)
-        {
-            VisitSampleChunks(Pair.Key, [&](FChunkKey Key)
-            {
-                if (Keys.Contains(Key)) Points.Add(Pair.Key);
-            });
-        }
+        for (const auto Key : Keys)
+            if (const auto* Local = EditedChunks.Find(Key))
+                for (const auto Point : *Local)
+                    if (Placed.Contains(Point)) Points.Add(Point);
         for (const auto& P : SortedChunks(Points))
         {
             const auto Material = Placed.FindChecked(P);
@@ -271,7 +300,7 @@ namespace GH::Planet
         // 一批增量可能横跨星球。只更新采样点邻域，包含共享边界和法线差分所需的一格。
         TSet<FChunkKey> Dirty;
         for (const auto& Pair : Samples)
-            VisitSampleChunks(Pair.Key, [&](FChunkKey Key) { Dirty.Add(Key); });
+            FChunkSamples::ForPoint(Pair.Key, [&](FChunkKey Key) { Dirty.Add(Key); });
         return SortedChunks(Dirty);
     }
 }

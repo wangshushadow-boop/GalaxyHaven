@@ -49,6 +49,11 @@ public:
     bool HasSupport() const;
     void Take(bool bWood, int32 Remaining);
     static bool InUse(UWorld& World, int32 Id);
+    TConstArrayView<int32> ProtectedSupports() const
+    {
+        if (bMillInUse) return MillMembers;
+        return {};
+    }
     uint64 SessionSeed = 0;
 private:
     friend struct FGHProductionRuntime;

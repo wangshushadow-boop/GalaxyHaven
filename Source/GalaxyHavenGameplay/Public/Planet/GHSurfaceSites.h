@@ -12,6 +12,7 @@ namespace GH::Planet
         double PlateauArcM;
         double ApproachArcM; // 台地至山口的主路，缺失时为正无穷。
         FVector ApproachUp = FVector::ZeroVector; // 主路上最近点的单位方向
+        double AreaM2 = 0.; // 扰动前球网顶点分摊的基准球面积。
     };
 
     struct FSiteWeight

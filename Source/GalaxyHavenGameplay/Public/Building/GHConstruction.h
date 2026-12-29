@@ -42,13 +42,26 @@ namespace GH::Building
         FVector Point, Normal;
         FQuat Rotation;
         FVector Local, Half;
+        FGHSeatBias Bias{};
 
         GALAXYHAVENGAMEPLAY_API FVector Slide(FVector Start, FVector WorldDelta) const;
+    };
+
+    // 预览反馈保留取整前的世界终点和约束方向。专服仍然只根据两条射线复算。
+    struct GALAXYHAVENGAMEPLAY_API FDragFrame
+    {
+        FVector End = FVector::ZeroVector;
+        FVector Axis = FVector::ZeroVector;
+        bool bLine = false;
+
+        static FDragFrame AtPress(const FGHBuildRequest& Start);
+        void Advance(FGHDragRay& Ray, FVector Eye, FVector Shift) const;
     };
 
     struct FConstructionPlan
     {
         TOptional<FGripFrame> Grip;
+        TOptional<FDragFrame> Drag;
         TOptional<FVector> Snap; // 仅显示最终接点，无需保存或传输候选格。
         TArray<FPiece> BlueprintDraft; // 改建比对和展开失败反馈。普通展开成功后直接移交 Added。
         FConstructionCost Cost;
@@ -57,6 +70,7 @@ namespace GH::Building
         TArray<FPiece> Skipped;
         TArray<FPiece> Kept;
         TArray<int32> Retired;
+        TArray<int32> LostConnections; // 截短后与所有保留片都失去连接的现场槽位。
         int32 Problem = 0;
         int32 Shortage = 0;
         int32 SkippedCount = 0;

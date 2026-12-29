@@ -1,6 +1,7 @@
 #include "Building/GHModuleGround.h"
 #include "Building/GHBuildingGrid.h"
 #include "Building/GHModulePlacement.h"
+#include "Building/GHRigidPlacement.h"
 #include "Building/GHStockSolid.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
@@ -24,6 +25,17 @@ namespace GH::Building::Module
             return Terrain && Terrain->IsSolid((Center - Planet::HomeCenter) * .01);
         }
 
+        // 单向投影以原材中心计，余料全部在中心一侧时支撑面可能落在负半轴。
+        double SupportDepth(const FPiece& Part, FVector Inward)
+        {
+            const auto Axis = Inward.GetAbs();
+            if (!Part.Drill.Edited()) return Axis.Dot(Part.Extent());
+            double Depth = -DBL_MAX;
+            for (const auto& Box : Part.Drill.Regions())
+                Depth = FMath::Max(Depth,Inward.Dot(Box.GetCenter())+Axis.Dot(Box.GetExtent()));
+            return Depth;
+        }
+
         // 从底部开始找离光标最近的接触点。只沿仍可移动的局部轴修正嵌入量，
         // 每轮至少贴到一面或完成修正，竖直岩壁和洞顶都不需要单独处理。
         void SeatOnSurface(FPiece& Part, const FHitResult& Hit)
@@ -31,7 +43,13 @@ namespace GH::Building::Module
             const FTransform Body = Part.Pose();
             const FVector Half = Part.Extent();
             const FVector Inward = Body.InverseTransformVectorNoScale(-Hit.ImpactNormal);
-            const double Radius = Inward.GetAbs().Dot(Half);
+            const double Radius = SupportDepth(Part,Inward);
+            if (Part.Drill.Edited())
+            {
+                // 切向偏移由抓点统一给出，法线方向让最靠近地表的余盒贴地。
+                Part.Floor.AddToTranslation(Hit.ImpactNormal*(Radius-(Body.GetLocation()-Hit.ImpactPoint).Dot(Hit.ImpactNormal)));
+                return;
+            }
             const double Limit = FMath::Min(HalfWidth,Radius*.5);
             FVector Pin = Body.InverseTransformPosition(Part.Floor.GetLocation()).BoundToBox(-Half,Half);
             for (int32 I = 0; I < 3; ++I)
@@ -50,7 +68,7 @@ namespace GH::Building::Module
 
     FBox SolidBounds(const FPiece& Part)
     {
-        return Part.StockBounds().TransformBy(FTransform(Orientation(Part)));
+        return Part.SolidBoundsIn(FTransform(Orientation(Part)));
     }
 
     int32 GroundHeight(const FPiece& Part)
@@ -60,22 +78,18 @@ namespace GH::Building::Module
 
     FQuat GravityFrame(FVector Point)
     {
-        const auto Up = (Point-Planet::HomeCenter).GetSafeNormal();
-        if (Up.IsNearlyZero()) return FQuat::Identity;
-        return FRotationMatrix::MakeFromZX(Up,
-            FMath::Abs(Up.Z) < .99 ? FVector::UpVector : FVector::ForwardVector).ToQuat();
+        return SurfaceFrame((Point-Planet::HomeCenter).GetSafeNormal(),FQuat::Identity);
     }
 
-    EPlacement Ground(const FHitResult& Hit, int32 Turns, FPiece& Part, FQuat Twist)
+    EPlacement Ground(const FHitResult& Hit, int32 Turns, FPiece& Part, FQuat Frame, FQuat Twist)
     {
-        if (Part.Id <= 0 || Part.Kind != EPart::Module || !ValidSpec(Part.Spec) || Turns < 0 || Turns >= 24 ||
+        if (Part.Id <= 0 || !Part.BoxCount() || !ValidSpec(Part.Spec) || Turns < 0 || Turns >= 24 ||
             Hit.ImpactPoint.ContainsNaN() || !Hit.ImpactNormal.IsNormalized() ||
-            !Twist.IsNormalized()) return EPlacement::Invalid;
+            !Frame.IsNormalized() || !Twist.IsNormalized()) return EPlacement::Invalid;
         if (!Hit.bBlockingHit || Hit.bStartPenetrating || !Hit.GetComponent() ||
             !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) return EPlacement::NeedFloor;
         if (Hit.ImpactPoint.Equals(Planet::HomeCenter)) return EPlacement::Invalid;
         // 局部 Z 始终朝重力反方向。接触面确定落点与面内偏移，拖铺另行选面。
-        const auto Frame = GravityFrame(Hit.ImpactPoint);
         Part.Floor = FTransform(Frame,Hit.ImpactPoint);
         Part.FloorId = Part.Id;
         Part.HostId = Part.LinkId = 0;
@@ -96,18 +110,15 @@ namespace GH::Building::Module
         return P.Floor.TransformPosition(Local);
     }
 
-    void AlignGround(TConstArrayView<FPiece> Parts, FPiece& Part, const FHitResult* Surface,
-        const FBuildingGrid* Index)
+    const FPiece* GroundAnchor(TConstArrayView<FPiece> Parts, FVector Point, FVector Up,
+        const FBuildingGrid* Index, int32 IgnoreId)
     {
-        if (!Part.GroundModule()) return;
         constexpr double Radius = 600.;
-        const FVector Point = Part.Floor.GetLocation();
-        const FVector Up = Part.Floor.GetUnitAxis(EAxis::Z);
         const FPiece* Anchor = nullptr;
         double Best = Radius*Radius;
         FBuildingGrid::Visit(Index,Parts,FBox::BuildAABB(Point,FVector(Radius)),[&](const FPiece& P)
         {
-            if (!P.GroundModule() || P.Id == Part.Id) return;
+            if (!P.GroundModule() || P.Id == IgnoreId) return;
             const auto Delta = Point-GroundOrigin(P);
             const double D = Delta.SizeSquared();
             if (D > Best || (Anchor && D == Best && P.Id > Anchor->Id)) return;
@@ -116,37 +127,114 @@ namespace GH::Building::Module
             Best = D;
             Anchor = &P;
         });
-        if (!Anchor) return;
+        return Anchor;
+    }
 
-        // 同一建筑共用起点的重力基准，避免水平拼接时每根各自沿球面偏转。
-        const auto Frame = FTransform(Anchor->Floor.GetRotation(),GroundOrigin(*Anchor));
-        // 邻件的轴向只决定格点位置，构件在重力基准中的朝向由玩家指定。
-        FVector GridX = Frame.GetUnitAxis(EAxis::X);
-        const FVector Z = Frame.GetUnitAxis(EAxis::Z);
-        const FQuat Rotation = Anchor->Pose().GetRotation();
-        if (FMath::Abs(Rotation.GetAxisZ().Dot(Z)) < 1.e-6) GridX = Rotation.GetAxisZ();
-        else if (FMath::Abs(Rotation.GetAxisX().Dot(Z)) < 1.e-6) GridX = Rotation.GetAxisX();
-        const auto GridRotation = FRotationMatrix::MakeFromZX(Z,GridX).ToQuat();
-        const auto Grid = FTransform(GridRotation,Frame.GetLocation());
-        const auto InGrid = [&](const FPiece& P)
-        {
-            return P.StockBounds().TransformBy(FTransform(GridRotation.Inverse()*Frame.GetRotation()*Orientation(P)));
-        };
-        const auto Bias = InGrid(*Anchor).Min-InGrid(Part).Min;
-        const auto Local = Grid.InverseTransformPosition(Point);
-        const auto Snap = [](double V, double Offset) { return FMath::RoundToDouble((V-Offset)/PitchCm)*PitchCm+Offset; };
-        FVector Center(Snap(Local.X,Bias.X),Snap(Local.Y,Bias.Y),0.);
-        Part.Floor = FTransform(Frame.GetRotation(),Grid.TransformPosition(Center));
-        const double HalfHeight = -SolidBounds(Part).Min.Z;
-        SetCenter(Part,FVector(0.,0.,HalfHeight));
-        // 已经贴合或有邻件承托时保持网格。其余位置沿命中面法线修正，竖直岩壁也不会除零。
+    // 首选来自地基网格，无地基时沿命中切面铺格。成员姿态在整个搜索期间固定。
+    static void GroundSeats(const FPiece* Anchor, FPiece& Part, const FHitResult* Surface,
+        FGHSeatBias Bias, int32 Count, TFunctionRef<void(FVector,FGHSeatBias)> Add)
+    {
+        const auto Raw = Part.Floor.GetLocation();
+        const int32 BaseId = Anchor ? Anchor->Id : 0;
+        if (Bias.Side || Bias.HostId != BaseId) Bias = {};
+        if (Bias.SurfacePoint()) return Add(Raw,Bias);
+
+        const auto Frame = Anchor ? Anchor->Floor.GetRotation() : Part.Floor.GetRotation();
+        const FVector Z = Frame.GetAxisZ();
         const FVector Normal = Surface ? FVector(Surface->ImpactNormal) : Z;
-        const auto Body = Part.Pose();
-        const double RadiusOnNormal = Body.InverseTransformVectorNoScale(Normal).GetAbs().Dot(Part.Extent());
-        const double Depth = Surface ? RadiusOnNormal-(Body.GetLocation()-Surface->ImpactPoint).Dot(Normal) : Local.Z;
-        if (Depth >= -TerrainSkinCm && Depth <= FMath::Min(HalfWidth,RadiusOnNormal)) return;
-        if (Depth < 0. && ContactFace(*Anchor,Part)) return;
-        Part.Floor.AddToTranslation(Normal*Depth);
+        FTransform Grid;
+        FVector Phase = FVector::ZeroVector;
+        if (Anchor)
+        {
+            // 邻件的轴向只决定格点位置，构件朝向仍由玩家指定。
+            FVector X = Frame.GetAxisX();
+            const auto Rotation = Anchor->Pose().GetRotation();
+            if (FMath::Abs(Rotation.GetAxisZ().Dot(Z)) < 1.e-6) X = Rotation.GetAxisZ();
+            else if (FMath::Abs(Rotation.GetAxisX().Dot(Z)) < 1.e-6) X = Rotation.GetAxisX();
+            Grid = FTransform(FRotationMatrix::MakeFromZX(Z,X).ToQuat(),GroundOrigin(*Anchor));
+            const auto InGrid = [&](const FPiece& P)
+            {
+                return P.StockBounds().TransformBy(FTransform(Grid.GetRotation().Inverse()*Frame*Orientation(P)));
+            };
+            Phase = InGrid(*Anchor).Min-InGrid(Part).Min;
+        }
+        else Grid = FTransform(SurfaceFrame(Normal,Frame),Raw);
+
+        const auto Local = Grid.InverseTransformPosition(Raw);
+        const auto Cells = gametools::building::grid_seats({Local.X,Local.Y},{Phase.X,Phase.Y},PitchCm);
+        if (!Cells) return;
+        const auto& First = Cells->center;
+        const auto Locate = [&](int8 U, int8 V)
+        {
+            auto Point = Grid.TransformPosition(FVector(First[0]+U*PitchCm,First[1]+V*PitchCm,0.));
+            if (!Anchor) return Point;
+            Part.Floor = FTransform(Frame,Point);
+            const auto Body = Part.Pose();
+            const double Radius = SupportDepth(Part,Body.InverseTransformVectorNoScale(-Normal));
+            const double Depth = Surface ? Radius-(Body.GetLocation()-Surface->ImpactPoint).Dot(Normal) : Local.Z;
+            if ((Depth < -TerrainSkinCm || Depth > FMath::Clamp(Radius,0.,double(HalfWidth))) &&
+                !(Depth < 0. && ContactFace(*Anchor,Part))) Point += Normal*Depth;
+            return Point;
+        };
+        const auto Primary = Locate(Bias.U,Bias.V);
+        Add(Primary,Bias);
+        if (Count > 1)
+        {
+            // 球面上网格悬空时可回到真实命中点，保留相同的整组朝向。
+            const bool bSurface = Anchor && FMath::Abs((Raw-Primary).Dot(Normal)) > TerrainSkinCm &&
+                FVector::DistSquared(Raw,Primary) <= 2.*PitchCm*PitchCm;
+            if (bSurface)
+            {
+                Add(Raw,{BaseId});
+                --Count;
+            }
+            for (auto [U,V] : Cells->neighbors)
+            {
+                if (Count <= 1) break;
+                const auto Point = Locate(U,V);
+                if (FVector::DistSquared(Point,Primary) > FMath::Square(FMath::Sqrt(2.)*PitchCm+ContactToleranceCm) ||
+                    Point.Equals(Primary,ContactToleranceCm) || (bSurface && Point.Equals(Raw,ContactToleranceCm))) continue;
+                Add(Point,{BaseId,0,U,V});
+                --Count;
+            }
+        }
+        Part.Floor = FTransform(Frame,Primary);
+    }
+
+    void AlignGround(TConstArrayView<FPiece> Parts, FPiece& Part, const FHitResult* Surface,
+        const FBuildingGrid* Index)
+    {
+        if (!Part.GroundModule()) return;
+        if (const auto* Anchor = GroundAnchor(Parts,Part.Floor.GetLocation(),Part.Floor.GetUnitAxis(EAxis::Z),Index,Part.Id))
+        {
+            SetCenter(Part,FVector(0.,0.,-SolidBounds(Part).Min.Z));
+            GroundSeats(Anchor,Part,Surface,{},1,[](FVector,FGHSeatBias){});
+        }
+    }
+
+    EPlacement FRigidPlacement::OnGround(const FPlacementSurface& Surface, const FHitResult& Hit,
+        TConstArrayView<FPiece> Parts, int32 Turns, FPiece& Pivot, FPlacementSeats& Seats) const
+    {
+        if (!Scene.IsEmpty() && Scene.Last().Id == MAX_int32) return EPlacement::Limit;
+        const auto Normal = Surface.Floor.UnrotateVector(Hit.ImpactNormal).GetSafeNormal();
+        const auto Seat = gametools::building::ground_grip(Held,Axes(Normal),ContactToleranceCm,
+            ReadRotation(Rotation),RequestedGrip());
+        if (!Seat || Held.size() != size_t(Parts.Num())) return EPlacement::Invalid;
+        const auto& Source = Parts[int32(Seat->member)];
+        Pivot.Kind = EPart::Module;
+        Pivot.Id = Scene.IsEmpty() ? 1 : Scene.Last().Id+1;
+        if (&Pivot != &Source) static_cast<FPartGeometry&>(Pivot) = Source;
+        const auto Result = Ground(Hit,Turns,Pivot,Surface.Floor,Source.Twist);
+        if (Result != EPlacement::Ready) return Result;
+        const auto Shift = Surface.Floor.RotateVector(FromAxes(Seat->offset));
+        const auto Offset = FVector(Pivot.LocalCm)+Pivot.SubCm-FromAxes(Held[Seat->member].pose.center);
+        GroundSeats(Surface.GroundBase,Pivot,&Hit,Grip.Bias,Seats.Count,[&](FVector Point, FGHSeatBias Bias)
+        {
+            const FGripFrame Match{Point,Hit.ImpactNormal,Surface.Floor*Rotation,
+                FromAxes(Seat->grip.point),FromAxes(Seat->grip.half),Bias};
+            Seats.Items.Add({FTransform(Surface.Floor,Point-Shift),Offset,Match});
+        });
+        return Seats.Items.IsEmpty() ? EPlacement::Invalid : EPlacement::Ready;
     }
 
     static bool GroundChanged(const FPiece& Part, FVector Center, const TSet<FIntVector>& Points)

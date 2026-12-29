@@ -196,6 +196,8 @@ namespace GH::Building
 
     void FBuildingView::BindScene(AGHHomeScene& Scene, TConstArrayView<FPiece> Pieces, UMaterialInterface* Material)
     {
+        LocalScene = &Scene;
+        PreviewBase = Material;
         // 现场持有批次。切回星图时仍同步，重新进入同一现场无需重建或重复订阅。
         if (Scene.OnBuildingsChanged.IsBound()) return;
         auto Display = MakeShared<FBuildingBatches>();

@@ -1,4 +1,5 @@
 #include "Building/GHModulePlacement.h"
+#include "Building/GHRigidPlacement.h"
 #include "Building/GHStockSolid.h"
 #include "GameToolsSpace.h"
 
@@ -16,10 +17,20 @@ namespace GH::Building::Module
         return Row ? FVector2D(Row->first[2],Row->at(Row->count-1)[2]) : FVector2D::ZeroVector;
     }
 
-    std::optional<gametools::building::AnchorRow> Solid::HostAnchors(const FPiece& Host, int32 Side)
+    std::optional<gametools::building::AnchorRow> Solid::HostAnchors(const FPiece& Host, int32 Side, FVector Hit)
     {
-        if (!Side || !Host.Fixed() || Host.Kind != EPart::Module || !ValidSpec(Host.Spec)) return std::nullopt;
-        return Anchors(Host.Spec,Side);
+        if (!Side || Side < -3 || Side > 3 || !Host.Fixed() || Host.Kind != EPart::Module ||
+            !ValidSpec(Host.Spec) || Hit.ContainsNaN()) return std::nullopt;
+        const int32 Axis = FMath::Abs(Side)-1;
+        if (!Host.Drill.Edited() || FMath::Abs(Hit[Axis]*FMath::Sign(Side)-Host.Extent()[Axis]) <= ContactToleranceCm)
+            return Anchors(Host.Spec,Side);
+
+        // 孔壁没有原材格心，单件、组合和跨距都以命中切面上的实际投影为接点。
+        gametools::building::PoseMember Local{};
+        const FPoseBoxes Boxes({&Host,1},{&Local,1});
+        const auto Seat = gametools::building::exposed_face_point(Local.regions,Axes(Hit),Side,ContactToleranceCm);
+        if (!Seat) return std::nullopt;
+        return gametools::building::AnchorRow{*Seat,PitchCm,1};
     }
 
     std::optional<gametools::building::LocalPoint> Solid::NearestSeat(const FPiece& Host,
@@ -33,9 +44,10 @@ namespace GH::Building::Module
         if (WorldPoint.ContainsNaN() || !WorldNormal.IsNormalized()) return false;
         const auto Transform = Host.Pose();
         const int32 Face = Solid::FaceOf(Transform.InverseTransformVectorNoScale(WorldNormal));
-        const auto Row = Solid::HostAnchors(Host,Face);
+        const auto Hit = Transform.InverseTransformPosition(WorldPoint);
+        const auto Row = Solid::HostAnchors(Host,Face,Hit);
         if (!Row) return false;
-        const auto Seat = Solid::NearestSeat(Host,*Row,Transform.InverseTransformPosition(WorldPoint).Z);
+        const auto Seat = Solid::NearestSeat(Host,*Row,Hit.Z);
         if (!Seat) return false;
         OutWorld = Transform.TransformPosition(FromAxes(*Seat));
         return true;
@@ -129,10 +141,16 @@ namespace GH::Building::Module
 
         // 每个右盒只变换一次。遍历时数组不再扩容，穿插截面可直接复用对应的六个面。
         TArray<Solid::FCell,TInlineAllocator<1>> RightCells;
+        TArray<FBox,TInlineAllocator<8>> RightBounds;
         RightCells.Reserve(RightBoxes.Num());
+        const bool bFilter = RightBoxes.Num() > 1 || LeftBoxes.Num() > 1;
         for (const auto& Box : RightBoxes)
+        {
             RightCells.Add(Solid::Cell(FullB,Box,&IntoA));
+            if (bFilter) RightBounds.Add(Box.TransformBy(IntoA).ExpandBy(ContactToleranceCm));
+        }
         TArray<FStockOverlap,TInlineAllocator<1>> Overlaps;
+        FContactPatches CutJoint;
         TArray<bool,TInlineAllocator<2>> HasPoint;
         const auto TestCells = [&](const Solid::FCell& Left, const Solid::FCell& Right)
         {
@@ -146,7 +164,6 @@ namespace GH::Building::Module
             for (int32 L = 0; L < 6; ++L)
             for (int32 R = 0; R < 6; ++R)
             {
-                if (!Left.Sides[L] || !Right.Sides[R]) continue;
                 const auto& X = Left.Box.faces()[L];
                 const auto& Y = Right.Box.faces()[R];
                 const auto& First = bReverse ? Y : X;
@@ -155,6 +172,12 @@ namespace GH::Building::Module
                 if (Polygon.IsEmpty()) continue;
                 FContactPatch Face;
                 if (!MakePatch(MoveTemp(Polygon),First.normal,IntoFloor,Face)) continue;
+                if (!Left.Sides[L] || !Right.Sides[R])
+                {
+                    // 余盒不重叠。内部拼缝若有正面积贴合，另一侧必然穿插，最终由统一穿插截面取代。
+                    CutJoint.Add(MoveTemp(Face));
+                    continue;
+                }
                 int32 Group = INDEX_NONE;
                 for (int32 I = 0; I < Out.Num(); ++I)
                 {
@@ -186,7 +209,8 @@ namespace GH::Building::Module
         for (const auto& Box : LeftBoxes)
         {
             const auto Left = Solid::Cell(FullA,Box);
-            for (const auto& Right : RightCells) TestCells(Left,Right);
+            for (int32 I = 0; I < RightCells.Num(); ++I)
+                if (!bFilter || Box.Intersect(RightBounds[I])) TestCells(Left,RightCells[I]);
         }
         if (!Overlaps.IsEmpty())
         {
@@ -196,6 +220,12 @@ namespace GH::Building::Module
         }
         for (int32 I = HasPoint.Num()-1; I >= 0; --I)
             if (!HasPoint[I]) Out.RemoveAt(I,1,EAllowShrinking::No);
+        // 洞壁位于双方原材交体内，与穿插一样按一对构件记断边，保留每片实际接触的面积和力臂。
+        if (!CutJoint.IsEmpty())
+        {
+            Out.Reset();
+            Out.Add(MoveTemp(CutJoint));
+        }
     }
 
     bool HasContactGeometry(const FPiece& Lower, const FPiece& Upper, bool bUndrilled)
@@ -240,13 +270,37 @@ namespace GH::Building::Module
         return ClipBrokenFace(Lower,Upper,Cut) && Cut == Face;
     }
 
+    static bool CutAt(const FGHBrokenFace& Cut, const FBox& Bounds, int32 Direction)
+    {
+        return Cut.Direction == Direction && (Bounds.Min-Cut.Min).GetMin() >= -ContactToleranceCm &&
+            (Cut.Max-Bounds.Max).GetMin() >= -ContactToleranceCm;
+    }
+
     static bool CutAt(const FPiece& Owner, int32 Other, const FBox& Bounds, int32 Direction)
     {
-        for (const auto& Cut : Owner.BrokenFaces)
-            if (Cut.LowerId == Other && Cut.Direction == Direction &&
-                (Bounds.Min-Cut.Min).GetMin() >= -ContactToleranceCm &&
-                (Cut.Max-Bounds.Max).GetMin() >= -ContactToleranceCm) return true;
-        return false;
+        return Owner.BrokenFaces.ContainsByPredicate([&](const auto& Cut)
+            { return Cut.LowerId == Other && CutAt(Cut,Bounds,Direction); });
+    }
+
+    bool SplitContact(const FPiece& Lower, const FPiece& Upper, const FPiece& Source, int32 SourceLower,
+        TArray<FGHBrokenFace>& Cuts)
+    {
+        Cuts.Reset();
+        FContactGroups Groups;
+        BuildGroups(Lower,Upper,Groups,false);
+        if (Groups.IsEmpty()) return false;
+        for (auto Cut : Source.BrokenFaces)
+        {
+            if (Cut.LowerId != SourceLower) continue;
+            for (const auto& Group : Groups)
+            {
+                if (!Group.ContainsByPredicate([&](const auto& P){ return CutAt(Cut,P.Bounds,P.Direction); })) continue;
+                Cut.LowerId = Lower.Id;
+                if (ClipBrokenFace(Lower,Upper,Cut)) Cuts.AddUnique(Cut);
+                break;
+            }
+        }
+        return true;
     }
 
     static void CollectContacts(FContactEnd Bottom, FContactEnd Top, FContactGroups& Out)

@@ -24,9 +24,12 @@ public:
     TSharedRef<SWidget> ChartFocus() const;
     void OnFocusChanging(const FWeakWidgetPath& Previous, const FWidgetPath& Next, const FFocusEvent& Event) override;
     FReply OnPreviewKeyDown(const FGeometry&, const FKeyEvent& Event) override;
+    FReply OnPreviewMouseButtonDown(const FGeometry&, const FPointerEvent& Event) override;
+    FReply OnMouseWheel(const FGeometry&, const FPointerEvent& Event) override;
 
 private:
     enum EPage { ChartPage, BagPage, PlanetPage };
+    FReply RouteChartKey(FKey Physical, const FInputEvent& Event);
     FReply ToggleChartBag();
     FReply ShowChart();
     void VisitPlanet(const FGHChartPlanet& Home, bool bLand);

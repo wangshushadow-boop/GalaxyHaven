@@ -96,10 +96,31 @@ int32 FGHBagLayout::FreeSlot() const
     return GH::Pack::FindFree(Slots, Capacity());
 }
 
-void FGHBagLayout::Initialize(const TArray<int32>& Totals)
+TOptional<GH::Inventory::FAmounts> FGHBagLayout::Materials() const
 {
     using namespace GH::Pack;
-    if (Totals.Num() != GH::Inventory::ResourceCount) return;
+    if (Version <= 0 || Slots.Num() != Total) return {};
+    GH::Inventory::FAmounts Totals{};
+    const int32 Size = Capacity();
+    for (int32 I = 0; I < Size; ++I)
+    {
+        const auto& Slot = Slots[BagSlot(I)];
+        if (Slot.Count < 0 || (!Slot.Count) != (Slot.Item() == EEntry::Empty)) return {};
+        if (!Slot.Count) continue;
+        const auto Item = MaterialIndex(Slot.Item());
+        if (Item == GH::Inventory::ResourceCount) continue;
+        const int64 Sum = int64(Totals[Item]) + Slot.Count;
+        if (Sum > MAX_int32) return {};
+        Totals[Item] = int32(Sum);
+    }
+    return Totals;
+}
+
+void FGHBagLayout::Initialize(const GH::Inventory::FAmounts& Totals)
+{
+    using namespace GH::Pack;
+    for (int32 Count : Totals)
+        if (Count < 0) return;
     Slots.Init(FGHBagSlot(),Total);
     // 每个初始库存分配独立编号段，丢下和拾回时随装备保存实例编号。
     const FGuid Seed = FGuid::NewGuid();
@@ -111,12 +132,12 @@ void FGHBagLayout::Initialize(const TArray<int32>& Totals)
     Reconcile(Totals);
 }
 
-GH::Inventory::EChange FGHBagLayout::Reconcile(TConstArrayView<int32> Totals, bool bCraftSurveyPack)
+GH::Inventory::EChange FGHBagLayout::Reconcile(const GH::Inventory::FAmounts& Totals, bool bCraftSurveyPack)
 {
     using namespace GH::Pack;
     using GH::Inventory::EChange;
     if (Version == MAX_int32) return EChange::Exhausted;
-    if (Slots.Num() != Total || Totals.Num() != GH::Inventory::ResourceCount) return EChange::Invalid;
+    if (Slots.Num() != Total) return EChange::Invalid;
     if (bCraftSurveyPack && Has(EEntry::SurveyPack)) return EChange::Already;
     Inv::Slot Targets[GH::Inventory::ResourceCount + 1];
     int32 Count = 0;

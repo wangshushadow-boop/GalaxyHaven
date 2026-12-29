@@ -38,8 +38,9 @@ bool FGHPlanetSamplingTest::RunTest(const FString&)
     const auto Again = FHomeTerrain::Create(*G);
     // 没有专服游戏状态时，全部候选都无法完成碰撞复核，不得发布最后一次尝试。
     AddExpectedError(TEXT("H1 生成失败 seed=0 candidates=8"), EAutomationExpectedErrorFlags::Contains, 1);
-    TestFalse(TEXT("候选耗尽拒绝发布"),
-        FHomeTerrain::SelectPlanet(*GetDefault<UWorld>(), TEXT("H1"), 200, 0, TEXT("Home")).IsSet());
+    auto Description = *G;
+    const auto Rejected = FHomeTerrain::SelectPlanet(*GetDefault<UWorld>(), TEXT("H1"), 200, 0, TEXT("Home"), Description);
+    TestTrue(TEXT("候选耗尽拒绝发布且不改描述"), !Rejected && Description == *G);
     if (!TestTrue(TEXT("两端独立重建"), First && Again)) return false;
     TestTrue(TEXT("极点与反向射线按星心方向取样"), First->Density(FIntVector(0)) == -100. &&
         First->SurfaceHeight(FVector::ZeroVector) == 0. &&
@@ -80,10 +81,14 @@ bool FGHPlanetDrainageTest::RunTest(const FString&)
     Cells[1] = {-1, false, 2};
     Cells[5].runoff_l = 8;
     Cells[8].runoff_l = 4;
+    const auto Areas = vertex_areas(*Grid, 1.);
+    if (!Areas) return false;
+    for (size_t I = 0; I < Cells.size(); ++I) Cells[I].area_m2 = (*Areas)[I];
     const auto Flows = drainage(*Grid, Cells, 0);
     if (!TestTrue(TEXT("汇流成功"), Flows.has_value())) return false;
     TestTrue(TEXT("支流在汇点只计一次"), (*Flows)[1].liters == 6 && (*Flows)[5].liters == 8 &&
         (*Flows)[0].liters == 15 && !(*Flows)[0].downstream);
+    TestTrue(TEXT("零产流点也计入全球汇水面积"), FMath::IsNearlyEqual((*Flows)[0].area_m2, 4. * UE_DOUBLE_PI));
     for (uint32 Source = 1; Source < Flows->size(); ++Source)
     {
         uint32 I = Source;
@@ -128,14 +133,31 @@ bool FGHPlanetEcologyTest::RunTest(const FString&)
         TestEqual(TEXT("单株可采木材"), Field->TreeWood(), Config.TreeWood);
         const auto Grid = gametools::planet::SphereGrid::build(bForest ? 6 : 4);
         if (!Grid) return false;
-        bool bLake = false, bRiver = false;
+        bool bLake = false, bRiver = false, bThinner = false, bThicker = false;
         for (const auto& Direction : Grid->directions())
         {
-            const auto Env = Field->Environment(FromPointM(Direction));
+            const FVector Unit = FromPointM(Direction);
+            FEnvironment Env;
+            const double Height = Field->SurfaceHeight(Unit, &Env);
+            if (!TestTrue(TEXT("几何与环境共用天然高度，土厚和湿度有界"),
+                Height == Copy->SurfaceHeight(Unit) && FMath::Abs(Height) <= Config.ReliefM &&
+                FMath::IsWithinInclusive(Env.SoilDepthM, 0., Config.SoilDepthM + 1.5) &&
+                FMath::IsWithinInclusive(Env.Moisture, 0., 1.) &&
+                FMath::IsFinite(Env.RegionalGrade) && Env.RegionalGrade >= 0.)) return false;
             bLake |= Env.Lake > 0.;
             bRiver |= Env.River > 0.;
+            bThinner |= Env.SoilDepthM < Config.SoilDepthM;
+            bThicker |= Env.SoilDepthM > Config.SoilDepthM;
         }
         TestTrue(TEXT("湿润模板河湖俱全，干旱模板无河湖"), bLake == (Config.RunoffPercent > 0) && bRiver == bLake);
+        TestTrue(TEXT("湿润和干旱样板均有土层减薄和坡脚堆积"), bThinner && bThicker);
+        const auto& Landmarks = Field->Landmarks();
+        for (const FVector& Protected : {Landmarks.Plateau, Landmarks.Pass, Landmarks.Mouth, Landmarks.Mine})
+        {
+            const auto Env = Field->Environment(Protected);
+            TestTrue(TEXT("地标保留初始土厚，河湖与岸带不穿过保护区"),
+                Env.SoilDepthM == Config.SoilDepthM && Env.River == 0. && Env.Lake == 0. && Env.Bank == 0.);
+        }
 
         const auto Trees = Field->Trees();
         const int32 Limit = bForest ? FMath::RoundToInt32(MaxHomeTrees * FMath::Square(World.Diameter / 600.)) : 768;
@@ -145,8 +167,9 @@ bool FGHPlanetEcologyTest::RunTest(const FString&)
         {
             const auto& Tree = Trees[I];
             const auto Env = Field->Environment(Tree.RootM);
-            if (!TestTrue(TEXT("树号唯一，避开水域、台地和洞口"), Tree.Id > (I ? Trees[I-1].Id : 0) &&
-                Env.River == 0. && Env.Lake == 0. && FVector::Dist(Tree.RootM, Field->Landmarks().Plateau) > Config.PlateauRadiusM &&
+            if (!TestTrue(TEXT("树号唯一，避开河湖床、薄土、陡坡、台地和洞口"), Tree.Id > (I ? Trees[I-1].Id : 0) &&
+                !Env.WaterBed() && Env.SoilDepthM > .45 && Env.RegionalGrade < .65 &&
+                FVector::Dist(Tree.RootM, Field->Landmarks().Plateau) > Config.PlateauRadiusM &&
                 FVector::Dist(Tree.RootM, Field->Landmarks().Mouth) >= 5.)) return false;
             for (int32 J = 0; J < I; ++J)
                 Nearest = FMath::Min(Nearest, FVector::DistSquared(Tree.RootM, Trees[J].RootM));
@@ -175,6 +198,10 @@ bool FGHPlanetEcologyTest::RunTest(const FString&)
         TestTrue(TEXT("采矿经山口和洞口抵达洞底"), Copper->PointsM.Contains(Sites.Pass) &&
             Copper->PointsM.Contains(Sites.Mouth) && Copper->PointsM.Last() == Sites.Mine);
         const FVector End = Wood->PointsM.Last();
+        TestTrue(TEXT("河岸林离开台地至少两成半径，实际路长不超过八成半径"),
+            FVector::Dist(End, Sites.Plateau) >= .2 * Field->Radius() && Wood->LengthM <= .8 * Field->Radius());
+        for (const auto& Point : Wood->PointsM)
+            if (!TestFalse(TEXT("木材路线节点避开水床"), Field->Environment(Point).WaterBed())) return false;
         TArray<int32> Expected;
         bool bNear = false;
         for (const auto& Tree : Trees)

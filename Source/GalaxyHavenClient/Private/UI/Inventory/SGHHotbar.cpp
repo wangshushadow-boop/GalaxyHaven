@@ -7,6 +7,8 @@
 #include "Building/GHBlueprintLibrary.h"
 #include "UI/GHUIStyle.h"
 #include "UI/GHUILayout.h"
+#include "Widgets/Images/SImage.h"
+#include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/SBoxPanel.h"
@@ -69,6 +71,31 @@ namespace GH::Pack
         }
         ChildSlot[SNew(SBorder).BorderImage(Frame()).Padding(3,5)
             .OnMouseButtonDown_Lambda([](const FGeometry&,const FPointerEvent&) { return FReply::Handled(); })[Row]];
+    }
+
+    TSharedRef<SWidget> SHotbar::ToggleButton()
+    {
+        const auto Bar = Bindings;
+        const auto ButtonWidget = SNew(SButton).Tag("HotbarToggle").ButtonStyle(Button())
+            .IsFocusable(false).Cursor(EMouseCursor::Hand).ButtonColorAndOpacity(Panel)
+            .ContentPadding(0).HAlign(HAlign_Center).VAlign(VAlign_Center)
+            .ToolTipText_Lambda([Bar] {
+                return Bar->IsHidden() ? Building::BuildText::Label(TEXT("显示快捷栏"),TEXT("Show hotbar")) :
+                    Building::BuildText::Label(TEXT("隐藏快捷栏"),TEXT("Hide hotbar"));
+            })
+            .OnClicked_Lambda([Bar] { Bar->ToggleVisibility(); return FReply::Handled(); })
+            [
+                SNew(SImage).ColorAndOpacity(Cyan).DesiredSizeOverride(FVector2D(24,24))
+                .RenderTransformPivot(FVector2D(.5,.5)).RenderTransform(FSlateRenderTransform(FScale2f(3,1)))
+                .Image_Lambda([Bar] { return FCoreStyle::Get().GetBrush(Bar->IsHidden() ? "Icons.ChevronDown" : "Icons.ChevronUp"); })
+            ];
+        Toggle = ButtonWidget;
+        return SNew(SBox).WidthOverride(120).HeightOverride(24)[ButtonWidget];
+    }
+
+    bool SHotbar::Contains(FVector2D Point) const
+    {
+        return UI::VisibleAt(AsShared(),Point) || UI::VisibleAt(Toggle.Pin(),Point);
     }
 
     const FSlateBrush* SHotbar::Background(int32 Index) const
@@ -157,7 +184,7 @@ namespace GH::Pack
 
     bool SHotbar::PointAt(FVector2D Point, const FBinding& Choice)
     {
-        if (!UI::VisibleAt(AsShared(),Point))
+        if (!Contains(Point))
         {
             Bindings->ClearTarget();
             return false;
@@ -165,7 +192,8 @@ namespace GH::Pack
         int32 Target = INDEX_NONE;
         for (int32 I = 0; I < FHotbar::Count; ++I)
         {
-            if (!Cells[I]->GetTickSpaceGeometry().IsUnderLocation(Point)) continue;
+            // 按钮与格间空隙只拦截松手，隐藏的旧格位不能接收绑定。
+            if (!UI::VisibleAt(Cells[I],Point,this)) continue;
             Target = I;
             break;
         }

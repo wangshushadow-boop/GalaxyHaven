@@ -6,24 +6,45 @@
 #include "SceneView.h"
 #include "Widgets/SViewport.h"
 
-FGHCameraProjection FGHCamera::Projection(const FGeometry* PaintGeometry) const
+FGHCameraProjection FGHCamera::Projection() const
 {
     const auto* Local = Active() ? Owner->GetLocalPlayer() : nullptr;
     const auto* Client = Local ? Local->ViewportClient.Get() : nullptr;
     FSceneViewProjectionData Data;
     if (!Client || !Local->GetProjectionData(Client->Viewport, Data)) return {};
-    const auto Widget = PaintGeometry ? nullptr : Client->GetGameViewportWidget();
-    if (!PaintGeometry && !Widget) return {};
-    const auto& Geo = PaintGeometry ? *PaintGeometry : Widget->GetCachedGeometry();
+    const auto Widget = Client->GetGameViewportWidget();
+    if (!Widget) return {};
+    return FGHCameraProjection::FromData(Data, Widget->GetCachedGeometry());
+}
+
+void FGHRenderedView::Capture(const FSceneView& View)
+{
+    Frame = View.Family->FrameCounter;
+    Data.SetViewRectangle(View.UnconstrainedViewRect);
+    Data.SetConstrainedViewRectangle(View.UnscaledViewRect);
+    Data.ViewOrigin = View.ViewMatrices.GetViewOrigin();
+    Data.ViewRotationMatrix = View.ViewMatrices.GetTranslatedViewMatrix();
+    // Slate 的屏幕坐标使用 RHI 翻转前的投影，旋转取叠加镜震后的最终矩阵。
+    Data.ProjectionMatrix = View.ProjectionMatrixUnadjustedForRHI;
+}
+
+FGHCameraProjection FGHRenderedView::Projection(const FGeometry& Geo) const
+{
+    if (Frame != GFrameCounter) return {};
+    return FGHCameraProjection::FromData(Data, Geo);
+}
+
+FGHCameraProjection FGHCameraProjection::FromData(const FSceneViewProjectionData& Data, const FGeometry& Geo)
+{
     const FVector2D Size(Geo.GetLocalSize());
     const auto Rect = Data.GetViewRect();
-    const auto Lens = Data.GetConstrainedViewRect();
-    if (Size.X <= 0 || Size.Y <= 0 || Rect.IsEmpty() || Lens.IsEmpty()) return {};
+    const auto Constrained = Data.GetConstrainedViewRect();
+    if (Size.X <= 0 || Size.Y <= 0 || Rect.IsEmpty() || Constrained.IsEmpty()) return {};
 
     // Slate 对应整个视口，UE 的投影矩阵作用于宽高比约束后的矩形。
     FGHCameraProjection View;
     View.Geometry = Geo;
-    View.Lens = Lens;
+    View.Lens = Constrained;
     View.Offset = Rect.Min;
     View.Scale = FVector2D(Rect.Size()) / Size;
     View.Matrix = Data.ComputeViewProjectionMatrix();
@@ -31,7 +52,7 @@ FGHCameraProjection FGHCamera::Projection(const FGeometry* PaintGeometry) const
     View.Right = Data.ViewRotationMatrix.GetColumn(0);
     View.Up = Data.ViewRotationMatrix.GetColumn(1);
     View.Forward = Data.ViewRotationMatrix.GetColumn(2);
-    View.Focal = .5 * Data.ProjectionMatrix.M[0][0] * Lens.Width() / Rect.Width();
+    View.Focal = .5 * Data.ProjectionMatrix.M[0][0] * Constrained.Width() / Rect.Width();
     return View;
 }
 

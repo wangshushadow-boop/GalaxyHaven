@@ -3,9 +3,11 @@
 #include "Planet/GHHomeTerrain.h"
 
 class AActor;
+class UGHBuildingSync;
 
 namespace GH::Planet
 {
+    const UGHBuildingSync* LocalSync(const UWorld& World);
     // 动态组初次安装前不应用物理复制，接触区必须取服务器最新姿态。
     FTransform PendingPose(const AActor& Actor);
     inline constexpr double ContactMarginCm = 300.;
@@ -49,6 +51,8 @@ namespace GH::Planet
         [[nodiscard]] bool RequireWorld(const FBox& BoundsCm, double MarginCm);
         void Require(FChunkKey Key) { Merge({Key, EChunkTier::Required, 0., false}); }
         [[nodiscard]] bool AddBox(const FBox& BoundsM, double MarginM, bool bPrediction = false);
+        bool Contains(FChunkKey Key) const { return Requests.Contains(Key); }
+        void Subscribe(const TSet<FChunkKey>& Previous, TSet<FChunkKey>& Keys) const;
         TArray<FChunkRequest> Ordered() const;
         TArray<FChunkKey> Keys(EChunkTier Through) const;
 

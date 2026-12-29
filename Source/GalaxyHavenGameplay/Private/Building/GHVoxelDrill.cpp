@@ -1,27 +1,20 @@
 #include "Building/GHVoxelDrill.h"
 
-#if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHBuildGeometry.h"
+#if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHConstruction.h"
 #include "Building/GHStockSolid.h"
 #include "HAL/PlatformMisc.h"
-#include <gametools/voxel/boxes.hpp>
 #include <gametools/voxel/components.hpp>
+#endif
 
 namespace GH::Building::VoxelDrill
 {
     namespace V = gametools::voxel;
     constexpr double Step = Geometry::DrillStepCm;
-    constexpr size_t MaxCells = 4*4*80; // 当前最大方材 20 × 20 × 400 cm。
-
-    bool Enabled()
-    {
-        static const bool bEnabled = FPlatformMisc::GetEnvironmentVariable(TEXT("GH_VOXEL_COMPARE")) == TEXT("1");
-        return bEnabled;
-    }
 
     // 以单件原材最小角为格原点。两端必须能按相同坐标精确还原，禁止吸附到最近格。
-    static bool Project(const FVector& Origin, const FBox& Box, V::Region& Out)
+    bool Project(const FVector& Origin, const FBox& Box, V::Region& Out)
     {
         if (!Box.IsValid || Box.ContainsNaN()) return false;
         for (int32 Axis = 0; Axis < 3; ++Axis)
@@ -37,7 +30,7 @@ namespace GH::Building::VoxelDrill
         return true;
     }
 
-    static FBox Restore(const FVector& Origin, const V::Region& Box)
+    FBox Restore(const FVector& Origin, const V::Region& Box)
     {
         FVector Low, High;
         for (int32 Axis = 0; Axis < 3; ++Axis)
@@ -46,6 +39,13 @@ namespace GH::Building::VoxelDrill
             High[Axis] = Origin[Axis]+double(Box.origin[Axis]+Box.extent[Axis])*Step;
         }
         return FBox(Low,High);
+    }
+
+#if WITH_DEV_AUTOMATION_TESTS
+    bool Enabled()
+    {
+        static const bool bEnabled = FPlatformMisc::GetEnvironmentVariable(TEXT("GH_VOXEL_COMPARE")) == TEXT("1");
+        return bEnabled;
     }
 
     static bool ProjectPart(const FPartGeometry& Part, const FVector& Origin, std::vector<V::MaterialBox>& Boxes)
@@ -66,13 +66,14 @@ namespace GH::Building::VoxelDrill
     static bool RestorePart(const FVector& Origin, std::span<const V::MaterialBox> Boxes, FPartGeometry& Shape)
     {
         if (Boxes.size() > FGHDrillShape::MaxBoxes) return false;
-        Shape.Drill.Boxes.Reserve(int32(Boxes.size()));
+        auto& Regions = Shape.Drill.Materialize();
+        Regions.Reserve(int32(Boxes.size()));
         for (const auto& Box : Boxes)
         {
             if (Box.material != Shape.Spec.Material) return false;
-            Shape.Drill.Boxes.Add(Restore(Origin,Box.cells));
+            Regions.Add(Restore(Origin,Box.cells));
         }
-        return Module::Solid::RestrictDrill(Shape);
+        return Module::Solid::RestrictDrill(Shape.Drill,Shape.StockBounds());
     }
 
     std::optional<FGHDrillShape> Repack(const FPartGeometry& Part)
@@ -126,7 +127,7 @@ namespace GH::Building::VoxelDrill
             }
             const double Edited = FPlatformTime::Seconds();
             Edit = (Edited-Encoded)*1000.;
-            if (!bAccepted && Candidate.Drill.Boxes.Num() > FGHDrillShape::MaxBoxes) return TEXT("limit");
+            if (!bAccepted && Candidate.Drill.NumBoxes() > FGHDrillShape::MaxBoxes) return TEXT("limit");
             if (bAccepted != (Changed != 0)) return TEXT("mismatch");
             if (!bAccepted) return TEXT("rejected");
             {
@@ -143,7 +144,7 @@ namespace GH::Building::VoxelDrill
             FPartGeometry Shape{Source.Kind,Source.Spec,{}};
             if (Boxes <= FGHDrillShape::MaxBoxes && !RestorePart(Origin,*Output,Shape)) return TEXT("invalid");
             Merge = (FPlatformTime::Seconds()-Labeled)*1000.;
-            const size_t RebuiltBytes = Bytes(*Materials)+Bytes(*Output)+Shape.Drill.Boxes.GetAllocatedSize();
+            const size_t RebuiltBytes = Bytes(*Materials)+Bytes(*Output)+Shape.Drill.GetAllocatedSize();
             // 分别回填体素合并结果和正式余盒，逐格核对材料、重叠、漏格与越界。
             const auto Matches = [&](const auto& List)
             {
@@ -194,5 +195,5 @@ namespace GH::Building::VoxelDrill
             Sample.Components,Sample.Changed,Elapsed,BoxMs,Sample.Encode,Sample.Edit,Sample.Label,Sample.Merge,
             Verify,int64(Sample.WorkBytes),Sample.Ordered,Sample.First,Sample.Scene,Source.Id);
     }
-}
 #endif
+}

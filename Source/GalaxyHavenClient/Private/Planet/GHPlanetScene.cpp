@@ -1,6 +1,7 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "Building/GHBuildingDebris.h"
 #include "Building/GHHomeBuilding.h"
+#include "Components/DirectionalLightComponent.h"
 #include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "Engine/World.h"
@@ -15,6 +16,25 @@
 #include "Planet/GHFallenRock.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHPlanetMesh.h"
+#include "Planet/GHPlanetWater.h"
+
+namespace
+{
+    // 一个客户端世界共用当前 HomeScene。重开视图不叠灯，换星时随场景一起销毁。
+    void InstallPlanetSun(AGHHomeScene& Scene)
+    {
+        if (Scene.FindComponentByClass<UDirectionalLightComponent>()) return;
+        auto* Sun = NewObject<UDirectionalLightComponent>(&Scene, NAME_None, RF_Transient);
+        Sun->SetMobility(EComponentMobility::Movable);
+        Sun->SetWorldRotation(FVector(-.71, -.26, -.65).Rotation());
+        Sun->SetIntensity(3.4f);
+        Sun->SetLightColor(FColor(255, 250, 237));
+        Sun->SetCastShadows(true);
+        Sun->SetDynamicShadowDistanceMovableLight(12000.f);
+        Sun->SetForwardShadingPriority(1);
+        Sun->RegisterComponent();
+    }
+}
 
 void SGHPlanetView::OpenScene(APlayerController& Controller)
 {
@@ -26,14 +46,17 @@ void SGHPlanetView::OpenScene(APlayerController& Controller)
         TEXT("/Engine/EngineDebugMaterials/VertexColorViewMode_ColorOnly.VertexColorViewMode_ColorOnly")));
     auto* Ground = LoadObject<UMaterialInterface>(nullptr,
         TEXT("/Game/GalaxyHaven/Terrain/M_GHBrushGround.M_GHBrushGround"));
+    SceneryMaterial.Reset(LoadObject<UMaterialInterface>(nullptr,
+        TEXT("/Game/GalaxyHaven/Terrain/M_GHScenery.M_GHScenery")));
     if (Ground) GroundMaterial.Reset(UMaterialInstanceDynamic::Create(Ground,GetTransientPackage()));
-    if (State && TerrainMaterial.IsValid() && GroundMaterial.IsValid())
+    if (State && TerrainMaterial.IsValid() && GroundMaterial.IsValid() && SceneryMaterial.IsValid())
     {
         Terrain = State->Home().Terrain();
         Scene = State->Home().Open();
     }
     if (Scene.IsValid())
     {
+        InstallPlanetSun(*Scene);
         if (bNetworkPlayer)
         {
             for (auto* Character : TActorRange<AGHPlanetCharacter>(World)) DecorateActor(Character);
@@ -47,7 +70,7 @@ void SGHPlanetView::OpenScene(APlayerController& Controller)
             {
                 if (!Surface) return;
                 // 重回星球时保留已有顶点色，但必须换到本次视图的材质实例。
-                Surface->SetMaterial(0, Surface->ComponentHasTag(TEXT("HomeSurface")) ? GroundMaterial.Get() : TerrainMaterial.Get());
+                Surface->SetMaterial(0, Surface->ComponentHasTag(TEXT("HomeSurface")) ? GroundMaterial.Get() : SceneryMaterial.Get());
                 if (Surface->GetMesh()->Attributes()->HasPrimaryColors()) return;
                 GH::Planet::ColorSurface(*Surface->GetMesh(), Origin, *Terrain, Surface->ComponentHasTag(TEXT("HomeSurface")));
                 Surface->NotifyMeshUpdated();
@@ -64,12 +87,14 @@ void SGHPlanetView::OpenScene(APlayerController& Controller)
         Scene->OnSurfaceBuilt.AddSPLambda(this,
             [this](UDynamicMeshComponent& Surface, UE::Geometry::FDynamicMesh3& Mesh, FIntVector Origin)
             {
-                Surface.SetMaterial(0, Surface.ComponentHasTag(TEXT("HomeSurface")) ? GroundMaterial.Get() : TerrainMaterial.Get());
+                Surface.SetMaterial(0, Surface.ComponentHasTag(TEXT("HomeSurface")) ? GroundMaterial.Get() : SceneryMaterial.Get());
                 GH::Planet::ColorSurface(Mesh, Origin, *Terrain, Surface.ComponentHasTag(TEXT("HomeSurface")));
             });
-        DistantPlanet = UGHDistantPlanet::Attach(*Scene, Terrain.ToSharedRef(), TerrainMaterial.Get());
-        GH::Planet::BindVegetation(*Scene, Terrain.ToSharedRef(), TerrainMaterial.Get());
-        GH::Building::FBuildingView::BindScene(*Scene, State->Structures().Pieces(), TerrainMaterial.Get());
+        // 外壳和镜头补片共用未设置笔刷的母材质，只有可交互地表使用当前视图的动态实例。
+        DistantPlanet = UGHDistantPlanet::Attach(*Scene, Terrain.ToSharedRef(), Ground);
+        GH::Planet::BindVegetation(*Scene, Terrain.ToSharedRef(), SceneryMaterial.Get());
+        UGHPlanetWater::Attach(*Scene, Terrain.ToSharedRef());
+        Buildings.BindScene(*Scene, State->Structures().Pieces(), TerrainMaterial.Get());
         Scene->OnDebrisAdded.AddSPLambda(this, [this](AGHBuildingDebris& Group)
         {
             Buildings.AddDebris(Group, TerrainMaterial.Get());
@@ -81,6 +106,7 @@ void SGHPlanetView::CloseScene()
 {
     if (DistantPlanet.IsValid()) DistantPlanet->SetOrbitEye({});
     ReleaseCamera();
+    Buildings.UnbindScene();
     if (SpawnHandle.IsValid() && Player.IsValid() && Player->GetWorld())
     {
         Player->GetWorld()->RemoveOnActorSpawnedHandler(SpawnHandle);

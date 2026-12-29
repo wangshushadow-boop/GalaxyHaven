@@ -1,6 +1,7 @@
 #include "Building/GHBuildingDebris.h"
 #include "Debug/GHDebug.h"
 #include "Building/GHBuildingImpact.h"
+#include "Building/GHBuildingSync.h"
 #include "Components/DynamicMeshComponent.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -12,7 +13,6 @@
 AGHBuildingDebris::AGHBuildingDebris()
 {
     bReplicates = true;
-    bAlwaysRelevant = true;
     SetReplicateMovement(true);
     SetNetUpdateFrequency(MovingHz);
     SetMinNetUpdateFrequency(SleepingHz);
@@ -29,6 +29,12 @@ AGHBuildingDebris::AGHBuildingDebris()
     Body->SetEnableGravity(false);
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.TickGroup = TG_PrePhysics;
+}
+
+bool AGHBuildingDebris::IsNetRelevantFor(const AActor* RealViewer, const AActor*, const FVector&) const
+{
+    const auto* Sync = RealViewer ? RealViewer->FindComponentByClass<UGHBuildingSync>() : nullptr;
+    return Sync && Sync->WantsDebris(GetGroupId());
 }
 
 void AGHBuildingDebris::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -62,29 +68,40 @@ void AGHBuildingDebris::OnRep_ReplicatedMovement()
     Super::OnRep_ReplicatedMovement();
 }
 
+void AGHBuildingDebris::Deactivate(AGHHomeScene& Scene)
+{
+    if (!bActive) return;
+    bActive = false;
+    Motion.Held.Reset();
+    if (Scene.FindDebris(GetGroupId()) == this) Scene.Debris.Remove(GetGroupId());
+    auto& Body = *CastChecked<UDynamicMeshComponent>(GetRootComponent());
+    Body.SetSimulatePhysics(false);
+    Body.SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    SetActorHiddenInGame(true);
+}
+
 void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
 {
     if (Release.MemberCount <= 0 || !Scene.State.IsValid()) return;
-    // 地形增量可能晚于刚体到达，防止新残件被已经挖掉的旧地面弹开。
-    if (!bActive && Scene.State->Home().Revision() < Release.TerrainRevision) return;
-    const auto& Pieces = Scene.State->Structures().Pieces();
+    const auto& Structures = Scene.State->Structures();
+    // 刚体通道可以先于建筑或地形增量到达，等释放时的现场安装完毕。
+    if (!bActive && (Structures.Revision() < Release.BuildRevision ||
+        Scene.State->Home().Revision() < Release.TerrainRevision)) return;
+    const auto& Pieces = Structures.Pieces();
     const int32 GroupId = GetGroupId();
-    const auto Indices = Scene.State->Structures().DebrisMembers(GroupId);
-    auto& Body = *CastChecked<UDynamicMeshComponent>(GetRootComponent());
-    // 组只会拆小，不会追加成员。二次断裂可能保留原组号，必须同时匹配成员数。
+    const auto* Sync = HasAuthority() ? nullptr : GH::Planet::LocalSync(*GetWorld());
+    if (!HasAuthority() && (!Sync || !Sync->WantsDebris(GroupId))) return Deactivate(Scene);
+    const auto Indices = Structures.DebrisMembers(GroupId);
     if (Indices.Num() != Release.MemberCount || Pieces[Indices[0]].Id != GroupId)
+        return Deactivate(Scene);
+    // 动态组不会合并。等量换件只能补进新编号，末件 ID 必然变大，迟到的旧刚体也能识别。
+    const int32 LastId = Pieces[Indices.Last()].Id;
+    if (HasAuthority() && Members.IsEmpty())
     {
-        if (bActive)
-        {
-            bActive = false;
-            Motion.Held.Reset();
-            if (Scene.FindDebris(GroupId) == this) Scene.Debris.Remove(GroupId);
-            Body.SetSimulatePhysics(false);
-            Body.SetCollisionEnabled(ECollisionEnabled::NoCollision);
-            SetActorHiddenInGame(true);
-        }
-        return;
+        Release.BuildRevision = Structures.Revision();
+        Release.LastMemberId = LastId;
     }
+    if (Release.LastMemberId != LastId) return Deactivate(Scene);
 
     bool bReshape = false;
     if (Members.IsEmpty())
@@ -102,9 +119,11 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
     {
         for (int32 I = 0; I < Members.Num(); ++I)
         {
-            const auto& Drill = Pieces[Indices[I]].Drill;
-            if (Members[I].Drill == Drill) continue;
-            Members[I].Drill = Drill;
+            const auto& Part = Pieces[Indices[I]];
+            if (Part.Id != Members[I].Id) return Deactivate(Scene);
+            auto& Geometry = static_cast<GH::Building::FPartGeometry&>(Members[I]);
+            if (Geometry.SameGeometry(Part)) continue;
+            Geometry = Part;
             bReshape = true;
         }
     }
@@ -115,14 +134,21 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
         for (const auto& Member : Members)
         {
             const auto Bounds = Member.StockBounds().TransformBy(Member.Relative * Pose);
-            if (!Scene.EnsureArea(Bounds, GH::Planet::ContactMarginCm)) bComplete = false;
+            if (!Sync->Covers(Bounds, GH::Planet::ContactMarginCm) ||
+                !Scene.EnsureArea(Bounds, GH::Planet::ContactMarginCm)) bComplete = false;
         }
         if (!bComplete) return;
         SetActorTransform(Pose, false, nullptr, ETeleportType::TeleportPhysics);
     }
+    if (auto* Previous = Scene.FindDebris(GroupId); Previous && Previous != this)
+    {
+        if (Previous->Release.BuildRevision >= Release.BuildRevision) return Deactivate(Scene);
+        Previous->Deactivate(Scene);
+    }
     Scene.Debris.Add(GroupId, this);
     if (bActive && !bReshape) return;
 
+    auto& Body = *CastChecked<UDynamicMeshComponent>(GetRootComponent());
     double Mass = 0;
     FKAggregateGeom Collision;
     for (const auto& Member : Members)
@@ -160,6 +186,7 @@ void AGHBuildingDebris::Reconcile(AGHHomeScene& Scene)
     if (HasAuthority())
     {
         if (!Motion.Held) Body.WakeAllRigidBodies();
+        Scene.TrackContact(*this);
     }
     else OnRep_ReplicatedMovement();
     Scene.OnDebrisAdded.Broadcast(*this);

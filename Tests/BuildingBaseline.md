@@ -1,6 +1,6 @@
 # 建造框架 P0 行为与性能基线
 
-**状态**　两仓已用本地标签固定 P0 至 P10。第 1 节保留引入基线前的历史数据。七个阶段的同机测量、原版失败、统一修正和复测结果见 [P7 验证报告](BuildingP7.md)。2026-12-28 的功能验收、L2 复用和 60 ms 延迟见 [当前建造联测](BuildingVerification.md)。P8 显示复用、P9 接头增量计算、P10 复杂组合建造和 P10.5 测试框架待统一验证。单批联机上限仍为 2,048 件。
+**状态**　两仓已用本地标签固定 P0 至 P10。第 1 节保留引入基线前的历史数据。七个阶段的同机测量、原版失败、统一修正和复测结果见 [P7 验证报告](BuildingP7.md)。[2026-12-28 建造联测](BuildingVerification.md)记录了主流程、L2 复用和 60 ms 延迟回归通过，以及联动用例 `HomeReopen` 失败。P8～P10 性能基线和 P10.5 独立会话与复用会话的同机对照仍待完成。单批联机上限为 2,048 件。
 
 ## 1. 先看哪里慢
 
@@ -92,7 +92,7 @@
 | `building-p9` | `29913b9953befd8d0dabea21e977b9d451dfaafa` | `271280eb412c1130845a4af8dc8f6829df2ca511` |
 | `building-p10` | `e153a48d9798f4f3a176bf257429840adf792b94` | `271280eb412c1130845a4af8dc8f6829df2ca511` |
 
-统一测试时按 P0 至 P6 的顺序分别构建和采样。P3 使用 GameTools 的 `AssemblyIndex::reserved_bytes()` 和 `AabbIndex::size()`，P4 新增 `gametools/voxel/boxes.hpp`，P5 新增 `gametools/destruction/solver.hpp`，P6 使用 `voxel::clear_box`。每阶段用对应版本的 GameTools 和采集脚本，最后用 P6 脚本离线比较。依赖锁 `315b353` 与此处的 GameTools 版本有差异，以下显式指定平级工作树。`+dirty` 只能标明存在本地改动，不能唯一标识源码。
+统一测试时按 P0 至 P6 的顺序分别构建和采样。P3 使用 GameTools 的 `AssemblyIndex::reserved_bytes()` 和 `AabbIndex::size()`，P4 新增 `gametools/voxel/boxes.hpp`，P5 新增 `gametools/destruction/solver.hpp`，P6 使用 `voxel::clear_box`。每阶段用对应版本的 GameTools 和采集脚本，最后用 P6 脚本离线比较。当时的依赖锁 `315b353` 与表中的 GameTools 版本有差异，以下显式指定平级工作树。`+dirty` 只能标明存在本地改动，不能唯一标识源码。
 
 在 GalaxyHaven 根目录按对应版本分别执行。复现 P0～P6 对照时还需要应用报告中的公共修正，并统一使用 `--quick` 和相同流量开关。`building-p7` 已含公共修正和分段采样，可直接作为 P8 的对照。
 
@@ -222,9 +222,9 @@ P1 的 27 组结构场景直接调用正式的 [PrepareStock](../Source/GalaxyHa
 
 **已实现，待统一验证。** [现场同步](../Source/GalaxyHavenGameplay/Private/Building/GHBuildingState.cpp)完成一笔碰撞安装后，向客户端传递构件视图和变更下标。空下标表示全量同步。[显示批次](../Source/GalaxyHavenClient/Private/Building/GHBuildingBatches.cpp)跟随场景存活，切换到星图期间仍接收增量。晚进入的视图从已经就绪的现场补建。
 
-- 完整和截短方材按材料与饰面复用带顶点色的标准方块，按真实长度和姿态拼入批次。每 32 个连续槽位一批，批次与蓝图组、承载关系和网络分页独立。重编组沿用原碰撞盒时不重建网格。钻损件单独绘制，随主盒销毁，运动残件和预览保持原路径。
-- 正常增量读取变更的 K 个槽位，只重建受影响的 B 批，每批最多检查 32 个槽位。完整件的预期工作量为 `O(K + 32B)`，另计钻损件余盒。全量同步遍历全部记录。小改动可能增加同批重绘，槽位相邻的构件也可能在空间上相距很远，需观察剔除粒度与帧耗时。
-- 从空现场连续放置未钻损方材，144 件预计用 5 个固定显示组件，265 件预计用 9 个。以上为代码推算。仍保留每件的碰撞体和三角形，实际绘制次数与性能需另测。
+- 近景完整和截短方材按材料与饰面复用带顶点色的标准方块，按真实长度和姿态拼入批次。每 32 个连续槽位一批，批次与蓝图组、承载关系和网络分页独立。重编组沿用原碰撞盒时不重建网格。近景钻损件单独绘制，随主盒销毁，运动残件和预览保持原路径。
+- 当前按需加载下，未装碰撞体的远景固定件按剩余盒生成简模，每 256 个槽位一批。增量读取变更的 K 个槽位，重建受影响的近景 B 批和远景 D 批，最多检查 `K + 32B + 256D` 个槽位，另计余盒绘制。全量同步遍历全部记录。小改动可能增加同批重绘，槽位相邻的构件也可能在空间上相距很远，需观察剔除粒度与帧耗时。
+- 从空现场连续放置未钻损方材且全部位于近景时，144 件预计用 5 个固定显示组件，265 件预计用 9 个。以上为代码推算。近景仍保留每件的碰撞体和三角形，实际绘制次数与性能需另测。
 - P7 的 `notify_body_ms` 累加逐件通知，P8 统计整笔显示同步。两者均在客户端安装阶段内。对比 `StockHouseFull` 首装和门楣拆补、`StockGroup` 原地重编组、`StockEdit` 截短和 `StockFall` 脱落，同时看 `install_ms`、副本总耗时与帧尖峰。另查钻损替换、快照恢复与切出星图期间的增删。[现场验收](../Source/GalaxyHavenClient/Private/Tests/BuildingNetworkChecks.h)逐件核对碰撞、可见三角形世界坐标、绕序和面色。
 
 ## 13. P9 接头增量计算
@@ -281,7 +281,7 @@ python3.14 -B Tests/building_baseline.py Saved/BuildingBaselines/P10-A Saved/Bui
 
 ## 15. P10.5 分级验证与进程复用
 
-本阶段只调整测试调度和对照方式。以下均为待验证的执行计划。使用第 5 节的环境设置，在 GalaxyHaven 根目录执行。修改 UE 源码后先构建对应的 Editor。
+本阶段只调整测试调度和对照方式。调度规则见 [journey_plan.py](journey_plan.py)，已有执行结果见[建造联测](BuildingVerification.md)。使用第 5 节的环境设置，在 GalaxyHaven 根目录执行。修改 UE 源码后先构建对应的 Editor。
 
 | 级别 | 建造覆盖 | 未筛选时的调度 |
 | --- | --- | --- |

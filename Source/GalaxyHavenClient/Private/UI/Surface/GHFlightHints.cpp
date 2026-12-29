@@ -17,10 +17,10 @@ FText SGHPlanetView::HeldItemLabel() const
     const FText Name = GH::Pack::Label(HeldEntry());
     if (!HasTerrainTool()) return Name;
     const auto Tool = GH::Planet::TerrainTool(Walker->HeldItem()).GetValue();
-    auto Brush = Brushes[uint8(Tool)];
+    auto Brush = BrushInput.Settings(Tool);
     if (Walker.IsValid()) Brush.Tune(Walker->GetWorld());
-    if (BrushHit && BrushHit->TargetPiece > 0)
-        return FText::FromString(FString::Printf(TEXT("钻机   半径 %.1f m"),Brush.CuttingRadiusCm()/100.));
+    if (BrushInput.Target() && BrushInput.Target()->TargetPiece > 0)
+        return FText::FromString(FString::Printf(TEXT("钻机   半径 %g cm"),Brush.CuttingRadiusCm()));
     return FText::FromString(FString::Printf(TEXT("%s   半径 %.1f m"),*Name.ToString(),Brush.RadiusM()));
 }
 
@@ -81,9 +81,9 @@ FText SGHPlanetView::BowHint() const
     const auto& Seat = Walker->Mount();
     const int32 Count = Bag->ArrowCount();
     const FText Notice = Ranged.BowNotice();
-    if (QueuedBow && Count)
+    if (Bow.Pending() && Count)
         return FText::FromString(FString::Printf(TEXT("箭 %d    %s"),Count,
-            QueuedBow->Request ? TEXT("拉弓中") : TEXT("准备下一箭")));
+            Bow.Pending()->Request ? TEXT("拉弓中") : TEXT("准备下一箭")));
     if (Ranged.DrawingBow())
         return FText::FromString(FString::Printf(TEXT("箭 %d    蓄力 %d%%    剩 %.1f 秒    %s"),
             Count,FMath::RoundToInt(Ranged.BowCharge()*100),Ranged.BowRemaining(),

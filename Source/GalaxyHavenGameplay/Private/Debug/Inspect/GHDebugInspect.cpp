@@ -34,7 +34,8 @@ GH::Debug::FSample GH::Debug::Sample(const APlayerController& Player)
     State.Life = Pawn->Actions().Life();
     State.ActionSerial = Pawn->Actions().AuthorityFrame().Serial;
     const auto Travel = Pawn->GetTraversal(&State.Phase);
-    if (Travel != EGHTraversal::None)
+    if (Travel == EGHTraversal::Climb) State.Motion = TEXT("攀爬");
+    else if (Travel != EGHTraversal::None)
         State.Motion = Travel == EGHTraversal::Roll ? TEXT("翻滚") : TEXT("滑铲");
     else if (Pawn->Mount().IsMounted()) State.Motion = TEXT("骑乘");
     else if (const auto Action = Pawn->Actions().Current(&State.Phase); Action != EGHMotion::Idle)

@@ -1,4 +1,5 @@
 #include "Planet/GHPlanetCharacter.h"
+#include "Building/GHBuildingSync.h"
 #include "Abilities/GHAbilities.h"
 #include "AbilitySystemComponent.h"
 #include "Planet/GHHomeScene.h"
@@ -37,6 +38,7 @@ AGHPlanetCharacter::AGHPlanetCharacter(const FObjectInitializer& Initializer)
     bReplicates = true;
     SetReplicateMovement(true);
     bUseControllerRotationYaw = false;
+    JumpMaxCount = 2;
     GetCapsuleComponent()->InitCapsuleSize(35.f, 90.f);
     auto* Movement = GetCharacterMovement();
     Movement->bOrientRotationToMovement = true;
@@ -49,6 +51,18 @@ AGHPlanetCharacter::AGHPlanetCharacter(const FObjectInitializer& Initializer)
 void AGHPlanetCharacter::SetSprinting(bool bSprint)
 {
     CastChecked<UGHPlanetMovement>(GetCharacterMovement())->bSprinting = bSprint;
+}
+
+void AGHPlanetCharacter::RequestClimbJump(bool bEnable)
+{
+    CastChecked<UGHPlanetMovement>(GetCharacterMovement())->bClimbJump = bEnable;
+}
+
+void AGHPlanetCharacter::CheckJumpInput(float DeltaTime)
+{
+    // 两次按下可能落在相邻移动包。单帧起跳不能被 UE 当作上一次的持续施力。
+    if (bPressedJump && GetJumpMaxHoldTime() <= 0.f) bWasJumping = false;
+    Super::CheckJumpInput(DeltaTime);
 }
 
 void AGHPlanetCharacter::SetDebugSprint(float Value)
@@ -104,18 +118,22 @@ float AGHPlanetCharacter::GetTraversalDuration() const
 
 EGHTraversal AGHPlanetCharacter::GetTraversal(float* Phase) const
 {
-    if (GetLocalRole() == ROLE_SimulatedProxy)
+    const auto& Step = CastChecked<UGHPlanetMovement>(GetCharacterMovement())->Step;
+    const bool bRemote = GetLocalRole() == ROLE_SimulatedProxy;
+    const auto Action = bRemote ? Traversal.Action : Step.Action;
+    if (Phase)
     {
-        if (Phase)
+        // 每上升一米交替踏步一周。受阻时手脚停在原处，旁观者沿用复制的位置。
+        if (Action == EGHTraversal::Climb)
+            *Phase = float(FMath::Frac(FVector::Dist(GetActorLocation(), GH::Planet::HomeCenter) / 100.));
+        else if (bRemote)
         {
             const auto* Game = GetWorld()->GetGameState();
             *Phase = Game ? Traversal.Phase(Game->GetServerWorldTimeSeconds()) : 0.f;
         }
-        return Traversal.Action;
+        else *Phase = Action == EGHTraversal::None ? 0.f : Step.Phase();
     }
-    const auto& Step = CastChecked<UGHPlanetMovement>(GetCharacterMovement())->Step;
-    if (Phase) *Phase = Step.Action == EGHTraversal::None ? 0.f : Step.Phase();
-    return Step.Action;
+    return Action;
 }
 
 bool AGHPlanetCharacter::GetBackRoll(float Phase, float& Yaw, float& Progress) const
@@ -244,7 +262,7 @@ void AGHPlanetCharacter::PossessedBy(AController* NewController)
         Ranged().SetArrowAvailability(Bag->ArrowCount() > 0);
         Bag->ArrowAvailabilityChanged.BindUObject(&Ranged(), &UGHRangedComponent::SetArrowAvailability);
     }
-    // 旅程进度归控制器。替换角色时只恢复已学技能，不重复扣费。
+    // 旅程进度归玩家。替换角色时只恢复已学技能，不重复扣费。
     const auto* Journey = NewController->FindComponentByClass<UGHJourney>();
     if (Journey)
         for (const int32 Id : Journey->State().Skills.Learned) LearnDash(Id);
@@ -269,6 +287,8 @@ void AGHPlanetCharacter::ServerPickUp_Implementation(AGHGroundItem* Item, int32 
 
 void AGHPlanetCharacter::UnPossessed()
 {
+    TransferUntil = 0.;
+    bReturnNearby = false;
     if (auto* Bag = GetController() ? GetController()->FindComponentByClass<UGHInventoryComponent>() : nullptr)
     {
         if (Bag->WearChanged.IsBoundToObject(&Hands())) Bag->WearChanged.Unbind();
@@ -310,7 +330,7 @@ static bool EnsureDistantSight(AGHHomeScene& Scene, const AGHGalaxyGameState& St
 }
 
 GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim, FHitResult& Hit,
-    ESiteTrace Mode, int32* SnapEnd) const
+    ESiteTrace Mode, int32* SnapEnd, const GH::Planet::FDrillStroke* Stroke) const
 {
     using namespace GH::Planet;
     const bool bTerrain = Mode == ESiteTrace::Terrain;
@@ -357,6 +377,8 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
     const bool bConstruction = Mode == ESiteTrace::Construction;
     double Margin = bConstruction ? GH::Debug::Read(World,EGHParam::SnapEnter) + 1. : 1.;
     bool bHit = World->LineTraceSingleByChannel(Hit, Eye, Eye + Aim * RayLength, ECC_Visibility, Query);
+    // 钻穿后允许在刚才切开的空区继续移动。投影和真实命中共用后面的距离、加载和遮挡校验。
+    if (bTerrain && Stroke && Stroke->Project(Eye,Aim,RayLength,Hit)) bHit = true;
     // 擦过墙顶时，先选端头，避免为端头后方的整段空射线申请区块。
     if (bConstruction && SnapEnd && GH::Building::TrySnapStockEnd(
         *State,Eye,Aim,bHit ? double(Hit.Distance) : RayLength,Query,Area,*SnapEnd,Hit))
@@ -387,6 +409,12 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
         Hit = {};
         return EBrushResult::Pending;
     }
+    if (!HasAuthority() && !bTerrain && Mode != ESiteTrace::Shot)
+    {
+        auto* Sync = GetController()->FindComponentByClass<UGHBuildingSync>();
+        if ((!Sync || !Sync->AimAt(Eye, Aim, Limit)) && bHit && Area.Contains(Hit.ImpactPoint))
+            return EBrushResult::Pending;
+    }
     if (!bHit) return EBrushResult::Miss;
     const FVector Target = Hit.ImpactPoint;
     if (!Area.Contains(Target)) return EBrushResult::TooFar;
@@ -403,7 +431,7 @@ GH::Planet::EBrushResult AGHPlanetCharacter::TraceSite(FVector Eye, FVector Aim,
     if (bTerrain && (Cast<AGHFallenRock>(Hit.GetActor()) || Cast<AGHBuildingDebris>(Hit.GetActor())))
         Query.AddIgnoredActor(Hit.GetActor());
     // 树干和地表共用场景 Actor。只忽略目标树干，保留沿途的其他树和地形遮挡。
-    else if (bTerrain && Scene->TreeId(Hit.GetComponent()) != INDEX_NONE)
+    else if (bTerrain && Hit.GetComponent() && Scene->TreeId(Hit.GetComponent()) != INDEX_NONE)
         Query.AddIgnoredComponent(Hit.GetComponent());
     if (World->LineTraceTestByChannel(From, Target + (From - Target).GetSafeNormal() * 5, ECC_Visibility, Query))
         return EBrushResult::Blocked;

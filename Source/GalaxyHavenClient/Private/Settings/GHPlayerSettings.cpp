@@ -48,7 +48,7 @@ namespace GH::Options
                 {EKeys::S,TEXT("后退"),TEXT("Backward"),EKeys::Down},
                 {EKeys::A,TEXT("左移"),TEXT("Move left"),EKeys::Left},
                 {EKeys::D,TEXT("右移"),TEXT("Move right"),EKeys::Right},
-                {EKeys::SpaceBar,TEXT("跳跃"),TEXT("Jump")},
+                {EKeys::SpaceBar,TEXT("跳跃 / 二段跳 / 跳爬或跳离"),TEXT("Jump / double jump / leap up or off a wall")},
                 {EKeys::LeftShift,TEXT("快跑"),TEXT("Sprint"),EKeys::RightShift},
                 {EKeys::LeftControl,TEXT("翻滚"),TEXT("Roll"),EKeys::RightControl},
                 {EKeys::C,TEXT("蹲下"),TEXT("Crouch")},
@@ -299,6 +299,16 @@ bool UGHPlayerSettings::Flush()
     return !bFailed;
 }
 
+bool UGHPlayerSettings::UsesModifier(FKey Key) const
+{
+    const auto Modifier = EModifierKey::FromBools(
+        Key == EKeys::LeftControl || Key == EKeys::RightControl,
+        Key == EKeys::LeftAlt || Key == EKeys::RightAlt,
+        Key == EKeys::LeftShift || Key == EKeys::RightShift,
+        Key == EKeys::LeftCommand || Key == EKeys::RightCommand);
+    return Bindings.ContainsByPredicate([Modifier](const FInputChord& C) { return (C.GetModifierKey() & Modifier) != 0; });
+}
+
 int32 UGHPlayerSettings::Conflict(const FInputChord& Chord) const
 {
     return Chord.Key.IsValid() ? Bindings.IndexOfByKey(Chord) : INDEX_NONE;
@@ -318,18 +328,20 @@ bool UGHPlayerSettings::Bind(int32 Slot, const FInputChord& Chord, bool bReplace
     return Flush();
 }
 
-void UGHPlayerSettings::ResetAction(int32 Index)
+bool UGHPlayerSettings::ResetAction(int32 Index, bool bReplace)
 {
+    if (!GH::Options::Actions().IsValidIndex(Index)) return false;
     const auto& D=GH::Options::Actions()[Index];
-    for (const auto Key : {D.Key,D.Alternate})
-    {
-        const int32 Taken=Conflict(FInputChord(Key));
-        if (Taken!=INDEX_NONE) Bindings[Taken]=FInputChord();
-    }
+    // 主键与备用键同时恢复，确认前不清空任何占用槽。
+    const int32 Taken[]={Conflict(FInputChord(D.Key)),Conflict(FInputChord(D.Alternate))};
+    for (const int32 Slot : Taken)
+        if (!bReplace && Slot!=INDEX_NONE && Slot/2!=Index) return false;
+    for (const int32 Slot : Taken)
+        if (Slot!=INDEX_NONE) Bindings[Slot]=FInputChord();
     Bindings[Index*2]=FInputChord(D.Key);
     Bindings[Index*2+1]=FInputChord(D.Alternate);
     bDirty=true;
-    Flush();
+    return Flush();
 }
 
 FInputChord UGHPlayerSettings::MakeChord(FKey Key, const FModifierKeysState& Mods)

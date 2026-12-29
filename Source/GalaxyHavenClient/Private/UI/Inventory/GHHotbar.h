@@ -50,6 +50,8 @@ namespace GH::Pack
     {
     public:
         static constexpr int32 Count = 10;
+        bool IsHidden() const { return bHidden; }
+        void ToggleVisibility() { bHidden = !bHidden; ClearTarget(); }
         static bool Accepts(EEntry Item);
         EBindingState State(const FBinding& Choice, const FGHBagLayout& Layout) const;
         void ReloadDesigns(TConstArrayView<Building::FBlueprintEntry> Catalog, FBinding Recolored = {});
@@ -79,6 +81,7 @@ namespace GH::Pack
         TMap<FGuid,FDesignInfo> Designs;
         FBinding Entries[Count];
         bool bInitialized = false;
+        bool bHidden = false;
         uint32 Serial = 0;
         FBinding Current;
         bool bPendingDesign = false;

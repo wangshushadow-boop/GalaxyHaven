@@ -43,62 +43,78 @@ AGHGroundItem* UGHInventoryComponent::NearestItem() const
 
 void UGHInventoryComponent::ServerDrop_Implementation(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard)
 {
+    if (Snapshot.Revision) ClientDropResult(EGHDropSource::Bag, TryDrop(Index, Count, LayoutVersion, bDiscard));
+}
+
+bool UGHInventoryComponent::TryDrop(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard)
+{
     using namespace GH::Pack;
     auto* Pawn = OwnerCharacter();
     auto& Layout = Snapshot.Layout;
     if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Interact) ||
         Layout.Version != LayoutVersion || Layout.Version >= GH::Inventory::LastRegularVersion ||
-        Snapshot.Revision >= GH::Inventory::LastRegularVersion ||
-        !Layout.IsBagSlot(Index) || Count <= 0) return ClientDropResult(false);
-    auto& Slot = Layout.Slots[Index];
+        Snapshot.Revision <= 0 || Snapshot.Revision >= GH::Inventory::LastRegularVersion ||
+        !Layout.IsBagSlot(Index) || Count <= 0) return false;
+    const auto Slot = Layout.Slots[Index];
     const auto Entry = Slot.Item();
-    const auto Material = MaterialIndex(Entry);
-    const bool bResource = Material != GH::Inventory::ResourceCount;
-    if (!CanDrop(Entry) || Count > Slot.Count || (bDiscard && !bResource) ||
-        (bResource && Count > Snapshot.Quantity(Material))) return ClientDropResult(false);
+    const bool bResource = MaterialIndex(Entry) != GH::Inventory::ResourceCount;
+    if (!CanDrop(Entry) || Count > Slot.Count || (bDiscard && !bResource) || !Layout.Materials()) return false;
     // 工具留在手里时不可移出背包。先收起可以保证装备与丢下跨通道到达时不会复制工具。
     if (Pawn->Hands().HeldEntry() == uint8(Entry))
-        return ClientDropResult(false);
-    if (!bDiscard && !AGHGroundItem::Drop(*Pawn,FGHBagSlot(Entry,Count,Slot.InstanceId))) return ClientDropResult(false);
-    if (bResource)
+        return false;
+    if (!bDiscard)
     {
-        Snapshot.Bag[Material] -= Count;
-        ++Snapshot.Revision;
+        const int32 Revision = Snapshot.Revision;
+        auto* Item = AGHGroundItem::Drop(*Pawn,FGHBagSlot(Entry,Count,Slot.InstanceId));
+        if (!Item) return false;
+        if (Snapshot.Revision != Revision || Layout.Version != LayoutVersion)
+        {
+            Item->Destroy();
+            return false;
+        }
     }
-    Slot.Count -= Count;
-    if (!Slot.Count) Slot = {};
+    auto& Selected = Layout.Slots[Index];
+    Selected.Count -= Count;
+    if (!Selected.Count) Selected = {};
+    if (bResource) ++Snapshot.Revision;
     ++Layout.Version;
     GetOwner()->ForceNetUpdate();
-    ClientDropResult(true);
+    return true;
 }
 
 void UGHInventoryComponent::ServerDropStock_Implementation(uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision)
 {
+    if (Snapshot.Revision) ClientDropResult(EGHDropSource::Stock, TryDropStock(Material, Shape, Count, ExpectedRevision));
+}
+
+bool UGHInventoryComponent::TryDropStock(uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision)
+{
     auto* Pawn = OwnerCharacter();
     const int32 Index = GH::Stock::Index(Material,Shape);
     if (!Pawn || !Pawn->Actions().Allows(EGHMotion::Interact) || Snapshot.Revision != ExpectedRevision ||
-        Index == INDEX_NONE || Count <= 0 || Count > GH::Stock::Capacity) return ClientDropResult(false);
+        Index == INDEX_NONE || Count <= 0 || Count > GH::Stock::Capacity) return false;
 
     // 复用建造扣料事务。包裹有合法落点才提交，创建期间库存发生变化则撤回包裹。
     GH::Stock::FDelta Cost;
     Cost.Changes[Index] = -Count;
     FGHStockPayment Payment;
-    if (PrepareConstruction(Cost,&Payment) != GH::Inventory::EChange::Success) return ClientDropResult(false);
+    if (PrepareConstruction(Cost,&Payment) != GH::Inventory::EChange::Success) return false;
     auto* Item = AGHGroundItem::Drop(*Pawn,FGHBagSlot(GH::Pack::EEntry::Stock,Count));
-    if (!Item) return ClientDropResult(false);
+    if (!Item) return false;
     Item->StockMaterial = Material;
     Item->StockShape = Shape;
     if (!CommitConstruction(MoveTemp(Payment),ExpectedRevision))
     {
         Item->Destroy();
-        return ClientDropResult(false);
+        return false;
     }
-    ClientDropResult(true);
+    return true;
 }
 
-void UGHInventoryComponent::ClientDropResult_Implementation(bool bSuccess)
+void UGHInventoryComponent::ClientDropResult_Implementation(EGHDropSource Source, bool bSuccess)
 {
-    DropFeedback = bSuccess ? FText::GetEmpty() : INVTEXT("物品或位置已变化，操作未完成");
+    if (bSuccess) DropFailures.Remove(Source);
+    else DropFailures.Add(Source);
 }
 
 bool UGHInventoryComponent::PickUp(AGHGroundItem* Item)

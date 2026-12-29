@@ -19,9 +19,18 @@ struct FGHTravelStep
     float FirstDelta = 0;
     void Start(EGHTraversal Type, const FGHMoveRules& Rules, float Stamp = 0.f, float Delta = 0.f);
     void Confirm(const FGHTraversalState& State);
+    FVector ClimbDirection() const { return Action == EGHTraversal::Climb ? Direction : FVector::ZeroVector; }
+    void SetClimb(const FVector& Inward);
     float Phase() const { return Duration > 0 ? FMath::Clamp(Elapsed / Duration, 0.f, 1.f) : 0.f; }
     float Speed() const;
     float Limit() const;
+};
+
+// 攀附和自由落体共用 MOVE_Falling。位置校正附带朝墙方向，零向量表示未攀附。
+struct FGHMoveResponse final : FCharacterMoveResponseDataContainer
+{
+    FVector_NetQuantizeNormal Inward = FVector::ZeroVector;
+    virtual bool Serialize(UCharacterMovementComponent& Movement, FArchive& Ar, UPackageMap* Map) override;
 };
 
 // 每个预测、重放及服务端移动步都根据当前位置更新球形重力。
@@ -36,12 +45,15 @@ public:
     bool bSprinting = false;
     bool bAiming = false;
     bool bRoll = false;
+    bool bClimbJump = false;
     FGHTravelStep Step;
     const FGHMoveRules& Rules() const;
     const TSharedPtr<const FGHMoveRules>& Snapshot() const { return Active; }
     void UseSnapshot(const TSharedPtr<const FGHMoveRules>& NewRules);
     void RefreshRules();
     virtual void MoveAutonomous(float TimeStamp, float Delta, uint8 Flags, const FVector& Accel) override;
+    virtual void ServerMoveHandleClientError(float TimeStamp, float Delta, const FVector& Accel,
+        const FVector& Location, FMovementBaseInterfaceData* Base, FName Bone, uint8 ClientMode) override;
     virtual void OnClientCorrectionReceived(FNetworkPredictionData_Client_Character& ClientData, float TimeStamp,
         FVector Location, FVector NewVelocity, FMovementBaseInterfaceData* Base, FName Bone, bool bHasBase,
         bool bRelative, uint8 ServerMode, FVector Gravity) override;
@@ -49,6 +61,7 @@ public:
     double PeakErrorCm = 0;
     virtual FRotator ComputeOrientToMovementRotation(const FRotator& Current, float Delta, FRotator& DeltaRot) const override;
     virtual void CalcVelocity(float Delta, float Friction, bool bFluid, float Braking) override;
+    virtual FVector NewFallVelocity(const FVector& InitialVelocity, const FVector& Gravity, float DeltaTime) const override;
     virtual bool ClientUpdatePositionAfterServerUpdate() override;
     virtual float GetMaxSpeed() const override;
     virtual bool CanCrouchInCurrentState() const override;
@@ -60,6 +73,8 @@ public:
     virtual void ResetPredictionData_Server() override;
 
 private:
+    FGHMoveResponse Response;
+    void UpdateClimb(AGHPlanetCharacter& Pawn, bool bWasClimbing);
     bool EnsureSweep(FVector From, FVector To, double ExtraCm) const;
     virtual bool MoveUpdatedComponentImpl(const FVector& Delta, const FQuat& NewRotation, bool bSweep,
         FHitResult* OutHit, ETeleportType Teleport) override;

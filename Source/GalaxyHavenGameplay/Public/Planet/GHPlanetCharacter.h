@@ -13,7 +13,7 @@
 #include "GHPlanetCharacter.generated.h"
 
 UENUM()
-enum class EGHTraversal : uint8 { None, Roll, Slide };
+enum class EGHTraversal : uint8 { None, Roll, Slide, Climb };
 
 // 开始时间供旁观者定位相位，移动时间戳供操作者匹配预测步。仅在动作切换时复制。
 USTRUCT()
@@ -59,6 +59,7 @@ public:
     int64 DashCooldownMs(int32 SkillId) const;
     bool LearnDash(int32 SkillId);
     bool TryDash(int32 SkillId, bool* bInsufficientStamina = nullptr);
+    bool PrepareTransfer(const FBox& Area);
     UGHActions& Actions() const { return *ActionState; }
     UGHMountComponent& Mount() const { return *Vehicle; }
     UGHConstructionComponent& Construction() const { return *ConstructionState; }
@@ -71,6 +72,8 @@ public:
     UGHEquipmentComponent& Hands() const { return *Equipment; }
     UGHRangedComponent& Ranged() const { return *RangedWeapons; }
     void SetSprinting(bool bSprint);
+    void RequestClimbJump(bool bEnable);
+    virtual void CheckJumpInput(float DeltaTime) override;
     void SetDebugSprint(float Value);
     float DebugSprint() const { return SprintOverride; }
     void SetAiming(bool bAim);
@@ -82,7 +85,8 @@ public:
     bool GetBackRoll(float Phase, float& Yaw, float& Progress) const;
     enum class ESiteTrace { Tool, Terrain, Construction, Shot };
     GH::Planet::EBrushResult TraceSite(FVector Eye, FVector Aim, FHitResult& Hit,
-        ESiteTrace Mode = ESiteTrace::Tool, int32* SnapEnd = nullptr) const;
+        ESiteTrace Mode = ESiteTrace::Tool, int32* SnapEnd = nullptr,
+        const GH::Planet::FDrillStroke* Stroke = nullptr) const;
     void ShowToolFeedback(bool bSuccess, const FText& Message, double Duration);
     FText GetToolFeedback() const;
     bool WasToolRejected() const { return bRejected; }
@@ -113,6 +117,16 @@ private:
     UPROPERTY()
     TObjectPtr<UGHVitals> Vitals;
     FTransform LandingPose;
+    // 传送目的地由专服指定，两端保留当前位置，直到目标碰撞就绪或请求过期。
+    FBox TransferArea = FBox(ForceInit);
+    double TransferUntil = 0.;
+    uint32 TransferId = 0;
+    bool bTransferReady = false;
+    bool bReturnNearby = false;
+    UFUNCTION(Client, Reliable)
+    void ClientPrepareTransfer(uint32 Id, FVector Min, FVector Max);
+    UFUNCTION(Server, Reliable)
+    void ServerTransferReady(uint32 Id);
     FTimerHandle RecoveryTimer;
     FTimerHandle ReturnTimer;
     friend class UGHActions;

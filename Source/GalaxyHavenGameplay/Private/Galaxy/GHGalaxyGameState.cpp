@@ -1,12 +1,26 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Engine/World.h"
 #include "Net/UnrealNetwork.h"
+#include <gametools/math/space.hpp>
 
 AGHGalaxyGameState::AGHGalaxyGameState()
 {
     WorldCatalogs = CreateDefaultSubobject<UGHWorldCatalogs>(TEXT("WorldCatalogs"));
     HomeState = CreateDefaultSubobject<UGHHomeState>(TEXT("Home"));
     BuildingState = CreateDefaultSubobject<UGHBuildingState>(TEXT("Structures"));
+}
+
+FVector AGHGalaxyGameState::FBlastCue::Position(FVector V, FVector A, double Age, double Drag) const
+{
+    const auto Offset = gametools::math::displacement({V.X,V.Y,V.Z},{A.X,A.Y,A.Z},Age,Drag);
+    return Offset ? Center + FVector(Offset->x,Offset->y,Offset->z) : Center;
+}
+
+void AGHGalaxyGameState::MulticastBlast_Implementation(FVector_NetQuantize10 Center, float Radius, float Wood)
+{
+    if (GetNetMode() == NM_DedicatedServer) return;
+    if (Blasts.Num() >= 8) Blasts.RemoveAt(0,1,EAllowShrinking::No);
+    Blasts.Add(FBlastCue{Center,GetWorld()->GetTimeSeconds(),Radius,Wood});
 }
 
 void AGHGalaxyGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -21,8 +35,8 @@ void AGHGalaxyGameState::PublishChart()
     if (!HasAuthority() || !Chart.Planets.IsEmpty()) return;
     WorldCatalogs->Publish();
     FGHGalaxyChart Next;
-    Next.Generate(*GetWorld());
-    if (Next.bFailed)
+    auto Field = Next.Generate(*GetWorld());
+    if (!Field)
     {
         Chart.bFailed = true;
         return;
@@ -34,7 +48,7 @@ void AGHGalaxyGameState::PublishChart()
         GameplayRules = Store->Snapshot(0);
         Store->Changed.AddUObject(this, &ThisClass::OnTuned, Store);
     }
-    Home().Initialize(Chart);
+    Home().Initialize(Chart, MoveTemp(Field));
     if (!Home().Terrain())
     {
         Chart = {};
@@ -101,5 +115,5 @@ void AGHGalaxyGameState::OnRep_World()
     }
     if (Home().Terrain()) return;
     Structures().AwaitSnapshot();
-    Home().Initialize(Chart);
+    Home().Initialize(Chart, nullptr);
 }

@@ -45,16 +45,17 @@ public:
     bool PendingLanding() const { return bPendingLanding; }
     void StopFeedback();
     void InterruptInput() { Controls.Reset(); StopFeedback(); }
-    FGHCameraProjection Projection(const FGeometry* PaintGeometry = nullptr) const;
+    FGHCameraProjection Projection() const;
+    FGHCameraProjection RenderProjection(const FGeometry& Geometry) const;
 
     TOptional<FVector> OrbitEye() const;
     void FocusCave();
     void ResetOrbit();
-    void LeaveSurface(AActor& Walker);
+    enum class EMode : uint8 { Orbit, Follow };
+    void SetMode(EMode Next, AActor& Walker);
     void Resize(double Aspect);
 
     bool OnSurface() const { return Mode != EMode::Orbit; }
-    void Land(AActor& Walker);
     void AlignToGravity(FVector Up);
     void SyncFacing(FVector Facing) const;
     void Follow(const AActor& Walker, const FFollowInput& Input, double DeltaSeconds);
@@ -68,23 +69,28 @@ public:
     bool NearView() const { return CurrentDistance <= NearCameraCm; }
 
 private:
+    friend class FGHCameraEffects;
     friend class FGHTraversalTest;
     friend class FGHArrivalTest;
     friend class FGHBrushTargetTest;
     friend class FGHStockHouseFullTest;
 
+    static bool OwnsView(const APlayerController* Player, const ACameraActor* Lens);
     void OpenEffects();
     void ClearEffects();
     void UpdateEffects(const FFollowInput& Input, bool bClose);
     void SetOrbit(FRotator Direction, double HeightM);
     void RotateOrbit(FVector2D Delta);
     void UpdateOrbit(double ZoomDelta = 0.);
+    struct FFollowPose;
+    void UpdateFollowState(const FFollowInput& Input, double DeltaSeconds);
+    FFollowPose ResolveFollowPose(const AActor& Walker, const FFollowInput& Input, double DeltaSeconds);
+    void ResolveCollision(const AActor& Walker, FFollowPose& Pose);
     void UpdatePlanetDistance();
     void ZoomFollow(double Delta);
     double ZoomScale(double Delta) const;
     double OrbitAltitude() const;
 
-    enum class EMode : uint8 { Orbit, Follow };
     EMode Mode = EMode::Orbit;
 
     TWeakObjectPtr<ACameraActor> Camera;

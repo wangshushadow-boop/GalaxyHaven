@@ -1,6 +1,7 @@
 #pragma once
 
 #include "InputCoreTypes.h"
+#include "HAL/PlatformTime.h"
 #include "GenericPlatform/GenericApplication.h"
 
 class UGHPlayerSettings;
@@ -22,11 +23,72 @@ namespace GH::Planet
         TOptional<FLogicalKey> Resolve(const UGHPlayerSettings& Settings, FKey Physical,
             const FModifierKeysState& Mods, bool bDown, bool bRepeat, EBindingContext Context = EBindingContext::World);
         void ReleasePointer(TFunctionRef<void(FKey)> Release);
+        void ConsumeShift()
+        {
+            PendingModifiers.Remove(EKeys::LeftShift);
+            PendingModifiers.Remove(EKeys::RightShift);
+        }
         bool IsDown(FKey Key) const { return Pressed.FindKey(Key) != nullptr; }
-        void Reset() { Pressed.Reset(); }
+        void Reset() { Pressed.Reset(); PendingModifiers.Reset(); }
 
     private:
         TMap<FKey, FKey> Pressed;
+        TMap<FKey, FKey> PendingModifiers;
+    };
+
+    struct FWalkInput
+    {
+        TSet<FKey> HeldKeys;
+        bool bRunLocked = false, bSprintLocked = false;
+        double LastForward = -1.;
+        uint64 SlideInputFrame = MAX_uint64;
+        bool bClimbJumpQueued = false;
+
+        bool Sprinting() const
+        {
+            return bRunLocked || bSprintLocked || HeldKeys.Contains(EKeys::LeftShift) || HeldKeys.Contains(EKeys::RightShift);
+        }
+
+        bool Shift(FKey Key, bool bToggle, bool bRepeat)
+        {
+            if (!bToggle) HeldKeys.Add(Key);
+            else if (!bRepeat) bSprintLocked = !bSprintLocked;
+            return Sprinting();
+        }
+
+        void Forward(bool bForward, bool bAutoRun)
+        {
+            const double Now = FPlatformTime::Seconds();
+            bRunLocked = bForward && bAutoRun && !bRunLocked && Now - LastForward < .32;
+            LastForward = bForward && !bRunLocked ? Now : -1.;
+        }
+
+        FVector Axes(bool bFlying) const
+        {
+            const auto Held = [this](FKey Key, FKey Arrow) { return HeldKeys.Contains(Key) || HeldKeys.Contains(Arrow); };
+            return FVector((bRunLocked || Held(EKeys::W,EKeys::Up)) - Held(EKeys::S,EKeys::Down),
+                Held(EKeys::D,EKeys::Right) - Held(EKeys::A,EKeys::Left),
+                bFlying ? HeldKeys.Contains(EKeys::SpaceBar) - HeldKeys.Contains(EKeys::C) : 0);
+        }
+    };
+
+    // 拖出容差或取消单击后，即使光标回到起点，本次按压也不能再触发单击。
+    class FPointerInput
+    {
+    public:
+        FVector2D PressPoint = FVector2D::ZeroVector;
+        bool IsPressed() const { return State != EState::Idle; }
+        bool IsDragging() const { return State == EState::Drag; }
+        bool CanClick(double DistanceSquared) const { return State == EState::Press && DistanceSquared <= ClickToleranceSquared; }
+        void Press() { State = EState::Press; }
+        void Move(double DistanceSquared) { if (DistanceSquared > ClickToleranceSquared) CancelClick(); }
+        void CancelClick() { if (IsPressed()) State = EState::Drag; }
+        void Reset() { State = EState::Idle; }
+
+    private:
+        static constexpr double ClickToleranceSquared = 16.;
+        enum class EState { Idle, Press, Drag };
+        EState State = EState::Idle;
     };
 
     // 请求可能提前失效，物理按键仍须等到松开。反过来，松开后也可能还在等同帧的闪避输入。
@@ -86,6 +148,39 @@ namespace GH::Planet
         int32 RequestId = 0;
         bool bHeld = false;
         bool bDash = false;
+    };
+
+    class FBowInput
+    {
+    public:
+        struct FShot
+        {
+            int32 Life, Seat;
+            bool bLook;
+            TOptional<FVector> ReleasedAim;
+            int32 Request = 0;
+        };
+
+        bool Held() const { return bHeld; }
+        bool ReleasedFreeArrow() const { return Queued && !Queued->bLook && Queued->ReleasedAim; }
+        const TOptional<FShot>& Pending() const { return Queued; }
+        void Press() { bHeld = true; }
+        void Queue(FShot Shot) { Queued = Shot; }
+        void Release(FVector Aim)
+        {
+            bHeld = false;
+            if (Queued) Queued->ReleasedAim = Aim;
+        }
+        TOptional<FVector> Take()
+        {
+            const auto Aim = Queued->ReleasedAim;
+            Queued.Reset();
+            return Aim;
+        }
+        void Reset() { *this = {}; }
+    private:
+        bool bHeld = false;
+        TOptional<FShot> Queued;
     };
 
     enum class EInputLoss { OpenBag, BagCapture, WorldCapture, SwitchMode, Focus };

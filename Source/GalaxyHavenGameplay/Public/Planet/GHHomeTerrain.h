@@ -41,6 +41,7 @@ namespace GH::Planet
         FChunkKey Key;
         FIntVector Min, Max;
         static TOptional<FChunkSamples> ForKey(FChunkKey InKey);
+        static void ForPoint(FIntVector Point, TFunctionRef<void(FChunkKey)> Visit);
     };
 
     // 同一笔笔刷和断裂的最终格点。先构建本批网格，准备失败时不改写会话。
@@ -80,7 +81,7 @@ namespace GH::Planet
         GALAXYHAVENGAMEPLAY_API void Tune(const UWorld* World);
         // 地形沿法线判断是地面还是洞壁。只改变切削方向，沿用同一档半径。
         GALAXYHAVENGAMEPLAY_API void FitSurface(const FHitResult& Hit, FVector Aim);
-        double CuttingRadiusCm() const { return FMath::Clamp(RadiusCm() * .4, 20., 100.); }
+        GALAXYHAVENGAMEPLAY_API double CuttingRadiusCm() const;
 
         static constexpr uint8 DefaultSteps(ETool InTool) { return InTool == ETool::Tunnel ? 4 : 3; }
         constexpr FTerrainBrush(ETool InTool) : FTerrainBrush(InTool, DefaultSteps(InTool)) {}
@@ -137,9 +138,9 @@ namespace GH::Planet
     public:
         // 在游戏线程验证完整描述，失败时不发布任何地形或会话状态。
         static TSharedPtr<FHomeTerrain> Create(const FGHPlanetGeneration& Generation);
-        // 专服在发布星图前筛选。客户端只调用 Create 重建获选结果。
-        static TOptional<FGHPlanetGeneration> SelectPlanet(const UWorld& World, const FString& PlanetId,
-            int32 DiameterM, uint32 TerrainSeed, const FString& TemplateId);
+        // 专服只移交通过现场验收的地形，失败不写描述。客户端按描述调用 Create。
+        static TSharedPtr<FHomeTerrain> SelectPlanet(const UWorld& World, const FString& PlanetId,
+            int32 DiameterM, uint32 TerrainSeed, const FString& TemplateId, FGHPlanetGeneration& OutGeneration);
         double Density(FIntVector Point) const;
         // 星心局部米制坐标。空心碰撞网格无法识别完全埋入地形的物体。
         bool IsSolid(FVector LocalM) const;
@@ -149,7 +150,9 @@ namespace GH::Planet
         FBrushPlan PlanBrush(FTerrainBrush Brush, FVector Point, FVector Direction, int32 SoilAvailable) const;
         TArray<FChunkKey> CommitBrush(const FBrushPlan& Plan, TSet<FIntVector>& Changed,
             TFunctionRef<bool(const FChunkEdit&)> Prepare = [](const FChunkEdit&) { return true; });
-        double SurfaceHeight(FVector Direction) const;
+        // 高程与可选环境共用一次球网插值和河段查询。
+        double SurfaceHeight(FVector Direction, FEnvironment* OutEnvironment = nullptr) const;
+        TConstArrayView<FWaterReach> WaterReaches() const;
         // 复用气候球网。只提供天然地表的局部米制顶点和拓扑，不读取施工或驻留状态。
         void SampleSurfaceGrid(TArray<FVector>& PointsM, TArray<FIntVector>& Faces) const;
         FEnvironment Environment(FVector Direction) const;
@@ -182,15 +185,18 @@ namespace GH::Planet
         // 调用方验证权限和射线。只返回采样值发生变化的区块及其共享边界。
         TArray<FIntVector> Apply(FTerrainBrush Brush, FVector Point, FVector Direction, TSet<FIntVector>* Changed = nullptr);
         const TMap<FIntVector, float>& GetChanges() const { return Changes; }
-        // 客户端直接写入权威密度，不重复执行笔刷和承重判定。
+#if WITH_DEV_AUTOMATION_TESTS
         TArray<FIntVector> ApplyDelta(const TMap<FIntVector, float>& Samples,
             const TMap<FIntVector, Inventory::EResource>& Fills = {});
-        // 客户端收齐并校验快照后整批替换。旧快照独有的区块也要恢复天然碰撞。
         TArray<FIntVector> ReplaceSnapshot(const TMap<FIntVector, float>& Samples,
             const TMap<FIntVector, Inventory::EResource>& Fills);
+#endif
 
     private:
         static TArray<FChunkKey> AffectedChunks(const TMap<FIntVector, float>& Samples);
+        void SetSample(FIntVector Point, TOptional<float> Value);
+        void StoreSamples(const TMap<FIntVector, float>& Samples,
+            const TMap<FIntVector, Inventory::EResource>& Fills);
         TArray<TSharedRef<const FFallenRock>> PlanCollapse(const FBrushPlan& Plan) const;
         friend class ::FGHSupportTest;
         friend class ::UGHHomeState;
@@ -201,7 +207,8 @@ namespace GH::Planet
         TSharedRef<const FInitialTerrain> Initial;
         TMap<FIntVector, float> Changes;
         TMap<FIntVector, Inventory::EResource> Placed;
-        TSet<FChunkKey> EditedChunks;
+        // 一个格点只保留一个权威值。索引覆盖所有共享该点或用它计算法线的区块。
+        TMap<FChunkKey, TSet<FIntVector>> EditedChunks;
         double EditedRadiusM = 0;
     };
 }

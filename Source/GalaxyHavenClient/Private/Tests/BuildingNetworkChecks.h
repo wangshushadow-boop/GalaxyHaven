@@ -96,17 +96,36 @@ namespace GH::Building::NetworkChecks
         return Fixed == Expected && Batches == Occupied.Num() && NextTriangle.IsEmpty() && Boxes.IsEmpty();
     }
 
+    inline bool DebrisVisual(const AGHBuildingDebris& Group)
+    {
+        TInlineComponentArray<UDynamicMeshComponent*> Models;
+        Group.GetComponents(Models);
+        const UDynamicMeshComponent* Visual = nullptr;
+        for (const auto* Model : Models)
+        {
+            if (!Model->ComponentHasTag(TEXT("HomeDebrisVisual"))) continue;
+            if (Visual || !Model->IsRegistered() || Model->IsCollisionEnabled() ||
+                Model->GetAttachParent() != Group.GetRootComponent()) return false;
+            Visual = Model;
+        }
+        int32 First = 0;
+        for (const auto& Member : Group.GetMembers())
+        {
+            if (!Member.BoxCount()) continue;
+            const auto Mesh = FBuildingView::BodyMesh(Member);
+            if (!Visual || !Mesh.TriangleCount() ||
+                !MatchesVisual(*Visual,First,Mesh,Member.Relative * Group.GetActorTransform())) return false;
+            First += Mesh.TriangleCount();
+        }
+        return First ? Visual->GetMesh()->TriangleCount() == First : !Visual;
+    }
+
     inline bool Shape(const AGHBuildingDebris& Group, const TArray<FPiece>& Pieces, int32 Count, double& Movement)
     {
         const auto* Body = Cast<UDynamicMeshComponent>(Group.GetRootComponent());
         if (!Body || !Body->IsCollisionEnabled() || !Body->IsSimulatingPhysics() || Group.HasAuthority() ||
             Group.GetMembers().Num() != Count)
             return false;
-        TInlineComponentArray<UDynamicMeshComponent*> Models;
-        Group.GetComponents(Models);
-        int32 Visible = 0;
-        for (const auto* M : Models)
-            if (M->IsRegistered() && M->ComponentHasTag(TEXT("HomeDebrisVisual")) && !M->IsCollisionEnabled()) ++Visible;
         const auto& Shapes = Body->GetSimpleCollisionShapes().BoxElems;
         int32 ShapeIndex = 0;
         TSet<int32> Seen;
@@ -129,17 +148,10 @@ namespace GH::Building::NetworkChecks
                     !Box.Rotation.Quaternion().Equals(Member.Relative.GetRotation(), .001) ||
                     !FVector(Box.X, Box.Y, Box.Z).Equals(ShapePart.GetExtent() * 2, .01)) return false;
             }
-            const bool bShown = Models.ContainsByPredicate([&](const UDynamicMeshComponent* M)
-                {
-                    return M->IsRegistered() && M->ComponentHasTag(TEXT("HomeDebrisVisual")) &&
-                        M->GetRelativeTransform().Equals(Member.Relative, .01);
-                });
-            if (bShown != (Member.Drill.Remaining > 0.f)) return false;
-            if (bShown) --Visible;
             const auto Now = Member.Relative * Group.GetActorTransform();
             Movement = FMath::Max(Movement, FVector::Dist(Part->Pose().GetLocation(), Now.GetLocation()));
             Seen.Add(Member.Id);
         }
-        return !Visible && ShapeIndex == Shapes.Num();
+        return ShapeIndex == Shapes.Num() && DebrisVisual(Group);
     }
 }

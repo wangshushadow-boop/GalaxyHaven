@@ -121,8 +121,7 @@ namespace GH::Building
             {
                 bUniform &= Part.Spec.Material == First;
                 bSameLength &= FMath::IsNearlyEqual(Module::SpanCm(Part.Spec),Length);
-                const FVector Half = Part.Extent();
-                Bounds += FBox(-Half,Half).TransformBy(Part.Pose().ToMatrixWithScale());
+                Bounds += Part.SolidBoundsIn(Part.Pose());
             }
             const FVector Size = Bounds.GetSize() / 100.;
             const FString Dims = FString::Printf(TEXT("%.3g × %.3g × %.3g m"),Size.X,Size.Y,Size.Z);

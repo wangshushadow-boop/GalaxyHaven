@@ -8,7 +8,6 @@
 #include "Net/UnrealNetwork.h"
 #include <gametools/inventory/batch.hpp>
 #include <gametools/inventory/transfer.hpp>
-#include <algorithm>
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Data/GHItemRows.h"
 #endif
@@ -21,40 +20,33 @@ namespace GH::Inventory
     }
 }
 
-GH::Inventory::EChange FGHInventorySnapshot::PrepareMaterials(const GH::Inventory::FAmounts& Deltas,
-    GH::Inventory::EGrant Grant, GH::Inventory::FAmounts& Totals, FGHBagLayout& Candidate) const
+GH::Inventory::EChange FGHInventorySnapshot::PrepareMaterials(TOptional<GH::Inventory::FAmounts> Totals,
+    const GH::Inventory::FAmounts& Deltas, GH::Inventory::EGrant Grant, FGHBagLayout& Candidate) const
 {
     using namespace GH::Inventory;
     using namespace gametools::inventory;
     const int32 Last = Grant == EGrant::Delivery ? MAX_int32 : LastRegularVersion;
     if (Revision <= 0 || Layout.Version <= 0) return EChange::Stale;
     if (Revision >= Last || Layout.Version >= Last) return EChange::Exhausted;
-    if (Bag.Num() != ResourceCount || (Grant != EGrant::SurveyPack && Deltas == FAmounts{})) return EChange::Invalid;
+    if (!Totals || (Grant != EGrant::SurveyPack && Deltas == FAmounts{})) return EChange::Invalid;
 
     FAmounts Limits;
-    for (int32 I = 0; I < ResourceCount; ++I)
-    {
-        Limits[I] = Limit(I);
-        Totals[I] = Bag[I];
-    }
-    const auto Result = apply_batch(Totals, Deltas, Limits);
+    for (int32 I = 0; I < ResourceCount; ++I) Limits[I] = Limit(I);
+    const auto Result = apply_batch(*Totals, Deltas, Limits);
     if (Result == BatchStatus::InsufficientSource) return EChange::Insufficient;
     if (Result == BatchStatus::NoCapacity) return EChange::NoCapacity;
     if (Result != BatchStatus::Success) return EChange::Invalid;
     if (&Candidate != &Layout) Candidate = Layout;
-    return Candidate.Reconcile({Totals.data(), ResourceCount}, Grant == EGrant::SurveyPack);
+    return Candidate.Reconcile(*Totals, Grant == EGrant::SurveyPack);
 }
 
 GH::Inventory::EChange FGHInventorySnapshot::PlanMaterials(const GH::Inventory::FAmounts& Deltas,
     GH::Inventory::EGrant Grant)
 {
     using namespace GH::Inventory;
-    FAmounts Totals;
-    const auto Result = PrepareMaterials(Deltas, Grant, Totals, Layout);
-    if (Result != EChange::Success) return Result;
-    std::copy(Totals.begin(), Totals.end(), Bag.GetData());
-    ++Revision;
-    return EChange::Success;
+    const auto Result = PrepareMaterials(Layout.Materials(), Deltas, Grant, Layout);
+    if (Result == EChange::Success) ++Revision;
+    return Result;
 }
 
 GH::Inventory::EChange FGHInventorySnapshot::MoveSlot(int32 From, int32 To, int32 Amount, int32 ExpectedVersion)
@@ -97,7 +89,7 @@ bool UGHInventoryComponent::CommitSnapshot(FGHInventorySnapshot&& Next, int32 Ex
 
 AGHPlanetCharacter* UGHInventoryComponent::OwnerCharacter() const
 {
-    return CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
+    return Snapshot.Revision ? CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>() : nullptr;
 }
 
 void UGHInventoryComponent::PublishLayout()
@@ -129,21 +121,32 @@ void UGHInventoryComponent::RefreshLimits(EGHParam Id)
 
 void UGHInventoryComponent::BeginPlay()
 {
-    using namespace GH::Inventory;
     Super::BeginPlay();
-    if (GetOwner()->HasAuthority() && Snapshot.Revision == 0)
+    if (GetOwner()->HasAuthority())
+        if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>())
+            Store->Changed.AddUObject(this,&UGHInventoryComponent::RefreshLimits);
+}
+
+void UGHInventoryComponent::RestorePlayer(FGHPlayerInventory&& Saved)
+{
+    using namespace GH::Inventory;
+    if (!GetOwner()->HasAuthority() || Snapshot.Revision) return;
+    Snapshot = MoveTemp(Saved.Snapshot);
+    Ammo = Saved.Ammo;
+    Storage = Saved.Storage.Get();
+    Saved = {};
+    if (Storage) Storage->SetOwner(GetOwner());
+    RefreshLimits(EGHParam::WoodLimit);
+    if (!Snapshot.Revision)
     {
         if (const auto* Bow = GH::Pack::FindRanged(GH::Pack::EEntry::Bow))
-            Arrows = int32(GH::Debug::Read(GetWorld(),Bow->Capacity));
-        Ammo = 999; // 暂时给每个新背包一份充足的通用备弹，切枪和重生不补发。
-        Snapshot.Bag.Init(0, ResourceCount);
+            Ammo.Arrows = int32(GH::Debug::Read(GetWorld(),Bow->Capacity));
+        Ammo.Reserve = 999;
+        FAmounts Initial{};
         Snapshot.Chest.Init(0, ResourceCount);
         Snapshot.Stock.Init(0, GH::Stock::SlotCount);
         Snapshot.Fractions.Init(0, ResourceCount);
-        RefreshLimits(EGHParam::WoodLimit);
-        if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>())
-            Store->Changed.AddUObject(this,&UGHInventoryComponent::RefreshLimits);
-        Snapshot.Bag[Wood] = FMath::Min(InitialBag,Snapshot.WoodLimit);
+        Initial[Wood] = FMath::Min(InitialBag,Snapshot.WoodLimit);
 #if WITH_DEV_AUTOMATION_TESTS
         const bool bAllItems = GetOwner()->GetNetMode() == NM_DedicatedServer &&
             FParse::Param(FCommandLine::Get(),TEXT("GHAllItems"));
@@ -152,19 +155,19 @@ void UGHInventoryComponent::BeginPlay()
             Snapshot.Stock.Init(GH::Stock::Capacity, GH::Stock::SlotCount);
             // 测试开局保留采集和购买的空间，后续仍按正常上限结算。
             for (uint8 Item = 0; Item < ResourceCount; ++Item)
-                Snapshot.Bag[Item] = FMath::Max(1, Snapshot.Limit(Item) / 2);
+                Initial[Item] = FMath::Max(1, Snapshot.Limit(Item) / 2);
         }
         else if (GetOwner()->GetNetMode() == NM_DedicatedServer && FParse::Param(FCommandLine::Get(),TEXT("GHFullBag")))
         {
             Snapshot.Stock.Init(1024, GH::Stock::SlotCount);
             Snapshot.bFreeTerrain = true;
             for (int32 Item = 0; Item < ResourceCount; ++Item)
-                Snapshot.Bag[Item] = Item == Wood ? Snapshot.WoodLimit : Snapshot.MaterialLimit;
+                Initial[Item] = Item == Wood ? Snapshot.WoodLimit : Snapshot.MaterialLimit;
             UE_LOG(LogTemp,Display,TEXT("GalaxyHaven full bag player=%s items=%d wood=%d stone=%d"),
-                *GetOwner()->GetName(),Snapshot.Bag.Num(),Snapshot.Bag[Wood],Snapshot.Bag[Stone]);
+                *GetOwner()->GetName(),int32(ResourceCount),Initial[Wood],Initial[Stone]);
         }
         else if (GetOwner()->GetNetMode() == NM_DedicatedServer && FParse::Param(FCommandLine::Get(),TEXT("GHJourneyTest")))
-            Snapshot.Bag[Soil] = FMath::Min(40,Snapshot.MaterialLimit);
+            Initial[Soil] = FMath::Min(40,Snapshot.MaterialLimit);
         if (GetOwner()->GetNetMode() == NM_DedicatedServer && FParse::Param(FCommandLine::Get(),TEXT("GHPlatformStock")))
         {
             // 生产联机夹具。七根并排铺台面，额外一根石材仅供现场换料报价。
@@ -172,7 +175,7 @@ void UGHInventoryComponent::BeginPlay()
             Snapshot.Stock[GH::Stock::Index(2,EGHShape::Rod2)] = 1;
         }
 #endif
-        Snapshot.Layout.Initialize(Snapshot.Bag);
+        Snapshot.Layout.Initialize(Initial);
 #if WITH_DEV_AUTOMATION_TESTS
         if (bAllItems)
         {
@@ -194,32 +197,45 @@ void UGHInventoryComponent::BeginPlay()
         }
 #endif
         Snapshot.Revision = 1;
-        WearChanged.ExecuteIfBound(Snapshot.Layout.Worn(), Snapshot.Layout.SurveyEquipped());
-        ArrowAvailabilityChanged.ExecuteIfBound(Arrows > 0);
     }
+    PublishLayout();
+    ArrowAvailabilityChanged.ExecuteIfBound(Ammo.Arrows > 0);
+}
+
+void UGHInventoryComponent::ReleasePlayer(FGHPlayerInventory& Out)
+{
+    if (!GetOwner()->HasAuthority() || !Snapshot.Revision) return;
+    WearChanged.Unbind();
+    ArrowAvailabilityChanged.Unbind();
+    if (HasChest() && Storage->GetOwner() == GetOwner()) Storage->SetOwner(nullptr);
+    Out = {MoveTemp(Snapshot), Ammo, Storage.Get()};
+    Snapshot = {};
+    Ammo = {};
+    Storage = nullptr;
 }
 
 void UGHInventoryComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-    DOREPLIFETIME_CONDITION(UGHInventoryComponent, Arrows, COND_OwnerOnly);
     DOREPLIFETIME_CONDITION(UGHInventoryComponent, Ammo, COND_OwnerOnly);
     DOREPLIFETIME_CONDITION(UGHInventoryComponent, Snapshot, COND_OwnerOnly);
     DOREPLIFETIME_CONDITION(UGHInventoryComponent, Storage, COND_OwnerOnly);
 }
 
-bool UGHInventoryComponent::SpendAmmo(int32 Count)
+bool UGHInventoryComponent::CommitMagazine(int32 Index, int32 Spent, int32 Loaded)
 {
-    if (!GetOwner()->HasAuthority() || Count <= 0 || Count > Ammo) return false;
-    Ammo -= Count;
+    if (!GetOwner()->HasAuthority() || !Snapshot.Revision || Index < 0 || Index >= int32(UE_ARRAY_COUNT(Ammo.Spent)) ||
+        Spent < 0 || Spent > MAX_uint8 || Loaded < 0 || Loaded > Ammo.Reserve) return false;
+    Ammo.Spent[Index] = uint8(Spent);
+    Ammo.Reserve -= Loaded;
     GetOwner()->ForceNetUpdate();
     return true;
 }
 
 bool UGHInventoryComponent::SpendArrow()
 {
-    if (!GetOwner()->HasAuthority() || Arrows <= 0) return false;
-    if (--Arrows == 0) ArrowAvailabilityChanged.ExecuteIfBound(false);
+    if (!GetOwner()->HasAuthority() || Ammo.Arrows <= 0) return false;
+    if (--Ammo.Arrows == 0) ArrowAvailabilityChanged.ExecuteIfBound(false);
     GetOwner()->ForceNetUpdate();
     return true;
 }
@@ -228,13 +244,13 @@ int32 UGHInventoryComponent::MakeArrows(int32 ExpectedRevision, int32 WoodCost, 
 {
     using namespace gametools::inventory;
     if (!GetOwner()->HasAuthority() || ExpectedRevision != Snapshot.Revision || WoodCost <= 0) return 0;
-    const auto Plan = plan_transfer(Bundle, Arrows, Capacity, Bundle, TransferPolicy::AllowPartial);
+    const auto Plan = plan_transfer(Bundle, Ammo.Arrows, Capacity, Bundle, TransferPolicy::AllowPartial);
     if (Plan.status != TransferStatus::Success) return 0;
     GH::Inventory::FAmounts Cost{};
     Cost[GH::Inventory::Wood] = -WoodCost;
     if (Snapshot.PlanMaterials(Cost) != GH::Inventory::EChange::Success) return 0;
-    const bool bEmpty = Arrows == 0;
-    Arrows += Plan.quantity;
+    const bool bEmpty = Ammo.Arrows == 0;
+    Ammo.Arrows += Plan.quantity;
     if (bEmpty) ArrowAvailabilityChanged.ExecuteIfBound(true);
     GetOwner()->ForceNetUpdate();
     return Plan.quantity;
@@ -244,7 +260,6 @@ void UGHInventoryComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
     if (GetWorld())
         if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>()) Store->Changed.RemoveAll(this);
-    if (GetOwner()->HasAuthority() && HasChest()) Storage->Destroy();
     Super::EndPlay(Reason);
 }
 
@@ -258,7 +273,7 @@ void UGHInventoryComponent::ServerMove_Implementation(int32 From, int32 To, int3
 
 void UGHInventoryComponent::ServerSort_Implementation(int32 LayoutVersion)
 {
-    if (Snapshot.Layout.Sort(LayoutVersion)) GetOwner()->ForceNetUpdate();
+    if (Snapshot.Revision && Snapshot.Layout.Sort(LayoutVersion)) GetOwner()->ForceNetUpdate();
 }
 
 bool UGHInventoryComponent::CanAccessChest() const
@@ -276,6 +291,7 @@ int32 UGHInventoryComponent::ChestCost() const
 void UGHInventoryComponent::ServerBuildChest_Implementation(int32 ExpectedRevision, int32 ExpectedWoodCost)
 {
     using namespace GH::Inventory;
+    if (!Snapshot.Revision) return;
     auto* Pawn = OwnerCharacter();
     // 调参可能只改变费用而不改变库存版本。仅按专服复核过的本次报价建造。
     const int32 WoodCost = ChestCost();
@@ -304,10 +320,12 @@ int32 UGHInventoryComponent::PreviewTransfer(uint8 Item, bool bToChest) const
 {
     using namespace GH::Inventory;
     if (Item >= ResourceCount || !Snapshot.CanTransfer() || !CanAccessChest()) return 0;
-    if (!bToChest && !Snapshot.CanReceiveMaterial(Item)) return 0;
+    const auto Totals = Snapshot.Layout.Materials();
+    if (!Totals) return 0;
+    const int32 Held = (*Totals)[Item], Stored = Snapshot.Chest[Item];
+    if (!bToChest && !Held && Snapshot.Layout.FreeSlot() == INDEX_NONE) return 0;
     const int32 Limit = TransferLimit(GetWorld(),Item);
-    return Preview(Snapshot.Quantity(Item, bToChest), Snapshot.Quantity(Item, !bToChest),
-        Limit, Snapshot.Limit(Item), Limit);
+    return Preview(bToChest ? Held : Stored, bToChest ? Stored : Held, Limit, Snapshot.Limit(Item), Limit);
 }
 
 void UGHInventoryComponent::RequestTransfer(uint8 Item, bool bToChest)
@@ -321,20 +339,20 @@ void UGHInventoryComponent::RequestTransfer(uint8 Item, bool bToChest)
 void UGHInventoryComponent::ServerTransfer_Implementation(uint8 Item, bool bToChest, int32 ExpectedRevision)
 {
     using namespace GH::Inventory;
+    if (!Snapshot.Revision) return;
     int32 Moved = 0;
-    if (GetOwner()->HasAuthority() && Item < ResourceCount && Snapshot.CanTransfer() && CanAccessChest())
+    if (auto Totals = Snapshot.Layout.Materials(); Totals && GetOwner()->HasAuthority() &&
+        Item < ResourceCount && Snapshot.CanTransfer() && CanAccessChest())
     {
-        FAmounts Totals;
-        std::copy_n(Snapshot.Bag.GetData(), ResourceCount, Totals.begin());
+        int32& Held = (*Totals)[Item];
         int32 Stored = Snapshot.Chest[Item];
         int32 Revision = Snapshot.Revision;
         const int32 Limit = TransferLimit(GetWorld(),Item);
-        Moved = TryMove(bToChest ? Totals[Item] : Stored, bToChest ? Stored : Totals[Item],
+        Moved = TryMove(bToChest ? Held : Stored, bToChest ? Stored : Held,
             Revision, ExpectedRevision, Limit, Snapshot.Limit(Item), Limit);
-        if (Moved && Snapshot.Layout.Reconcile({Totals.data(),ResourceCount}) != EChange::Success) Moved = 0;
+        if (Moved && Snapshot.Layout.Reconcile(*Totals) != EChange::Success) Moved = 0;
         if (Moved)
         {
-            Snapshot.Bag[Item] = Totals[Item];
             Snapshot.Chest[Item] = Stored;
             Snapshot.Revision = Revision;
             GetOwner()->ForceNetUpdate();

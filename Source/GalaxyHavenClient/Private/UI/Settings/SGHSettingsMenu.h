@@ -4,6 +4,7 @@
 #include "Widgets/SCompoundWidget.h"
 
 class SBox;
+class SScrollBox;
 class SGHSettingsMenu final : public SCompoundWidget
 {
 public:
@@ -29,12 +30,15 @@ private:
     FOnClicked Resume;
     GH::Options::EPage Page=GH::Options::EPage::Game;
     bool bEditing=false, bSliding=false;
-    int32 Listening=INDEX_NONE, Replacing=INDEX_NONE;
-    FInputChord Candidate;
+    TWeakPtr<SScrollBox> KeyList;
+    int32 Listening=INDEX_NONE;
+    TFunction<void()> ReplaceBinding;
     FText Notice;
     FText Tr(const TCHAR* CN, const TCHAR* EN) const;
     FReply Close();
+    void Listen(int32 Slot);
     FReply Record(const FInputChord& Chord);
+    FReply Restore(int32 Index);
     void ResetPageInput();
     FReply ShowPage(GH::Options::EPage Index);
     TSharedRef<SWidget> Option(const GH::Options::FOption& Row);

@@ -1,5 +1,4 @@
 #include "UI/Surface/SGHPlanetView.h"
-#include "Camera/CameraActor.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
@@ -45,7 +44,7 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
         if (WaitingForOrbit()) return;
     }
     UpdateSceneCamera(Geometry);
-    if (bNetworkPlayer && Camera.Actor()) Buildings.UpdateWinches(*Camera.Actor(), TerrainMaterial.Get());
+    if (bNetworkPlayer) Buildings.UpdateWinches();
     if (!Camera.Active()) return;
     if (EntryDrag().Pressed())
     {
@@ -57,7 +56,6 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
     UpdateCombatInput();
     if (Walker.IsValid())
     {
-        SyncBuildSession();
         Suit.UpdateShadow(*Walker.Get());
         Walker->Hands().PreviewCarry(Camera.OnSurface() && !Modes.CampOpen() && !EntryDrag().Pulling() &&
             (Modes.Placing() || (Blueprints && Blueprints->Quick())));
@@ -68,11 +66,11 @@ void SGHPlanetView::Tick(const FGeometry& Geometry, double, float DeltaSeconds)
 void SGHPlanetView::UpdateWalking(float DeltaSeconds)
 {
     // 建造手势只保存落点。相机照常跟随，地形笔刷仍按原规则固定视点。
-    if (bDrillHeld && (!HasMouseCapture() || !HasKeyboardFocus() || Modes.Building() ||
+    if (BrushInput.Held() && (!HasMouseCapture() || !HasKeyboardFocus() || Modes.Building() ||
         Walker->HeldItem() != EGHHeldItem::Drill || Walker->GetTraversal() != EGHTraversal::None))
-        bDrillHeld = false;
-    const bool bHoldingBrush = Camera.Controls.IsPressed() && !bDrillHeld && !UsingBuildView() && !Camera.Controls.IsDragging() && BrushHit.IsSet();
-    if (BuildAdjustment && !AlignmentTarget()) BuildAdjustment.Reset();
+        BrushInput.Release();
+    const bool bHoldingBrush = PointerInput.IsPressed() && !BrushInput.Held() && !UsingBuildView() && !PointerInput.IsDragging() && BrushInput.Target().IsSet();
+    if (BuildAdjustment && !Camera.Controls.IsOrbiting() && !AlignmentTarget()) BuildAdjustment.Reset();
     if (UsingBuildView() && (BuildFocus.Pinned() || Construction.Draft().Anchor || Construction.Draft().Frozen))
     {
         const auto Area = Walker->Construction().GetBuildArea();
@@ -86,21 +84,21 @@ void SGHPlanetView::UpdateWalking(float DeltaSeconds)
     BlockGun.Update(Walker->Construction().GetBuildReply(), DeltaSeconds);
 
     if (Menu->Active()) return;
-    // 只复用帧刷新。按下、松开、确认等输入事件始终重新求解。
-    TGuardValue<bool> PassivePreview(bPassivePreview,true);
     if (Blueprints) Blueprints->Update(Walker);
     if (Modes.CampOpen() || (BlueprintControlsInput() && !Blueprints->Aiming())) return;
     if (!Modes.BagOpen()) Pickup.Update(*Walker.Get());
     // 背包只接管指针。移动与相机继续更新，场景操作仅允许主动拖出的物品预览。
-    const bool bTraversing = Walker->GetTraversal() != EGHTraversal::None;
+    const auto Travel = Walker->GetTraversal();
+    const bool bTraversing = Travel != EGHTraversal::None;
     if (Modes.BagOpen())
     {
         if (EntryDrag().Pulling()) AimEntry(LastPoint);
     }
     else if (!bTraversing && !BlueprintControlsInput() && Walker->Actions().Allows(EGHMotion::Tool))
     {
-        if (!bHoldingBrush && (HasKeyboardFocus() || !HasTerrainTool())) AimBrush(AimPoint());
-        if (bDrillHeld && FPlatformTime::Seconds() >= NextDrill) SubmitBrush();
+        // 只有悬停刷新可复用上一帧预览，输入事件始终重新求解。
+        if (!bHoldingBrush && (HasKeyboardFocus() || !HasTerrainTool())) AimBrush(AimPoint(), nullptr, true);
+        if (BrushInput.Due()) SubmitBrush();
     }
     else
     {
@@ -109,7 +107,7 @@ void SGHPlanetView::UpdateWalking(float DeltaSeconds)
         ClearBuildPreview();
         ClearBrush();
     }
-    if (!bTraversing)
+    if (!bTraversing || Travel == EGHTraversal::Climb)
     {
         // 走位只改变观察视角。鼠标重新选点后，下一帧继续沿用新落点。
         if (UsingBuildView() && !HoldingStroke() && !Walker->GetVelocity().IsNearlyZero()) BuildFocus.PinTarget();

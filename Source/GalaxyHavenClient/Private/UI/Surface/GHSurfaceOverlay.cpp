@@ -18,16 +18,46 @@ int32 SGHPlanetView::OnPaint(const FPaintArgs& Args, const FGeometry& Geo, const
     DrawInstruments(Geo, Out, Layer);
     if (Camera.OnSurface() && Walker.IsValid())
     {
-        const auto Projection = Camera.Projection(&Geo);
-        if (Projection && bNetworkPlayer && !Modes.PanelOpen() && !Modes.Building())
+        const auto Projection = Camera.RenderProjection(Geo);
+        if (Projection && bNetworkPlayer && !Modes.PanelOpen())
         {
-            DrawWildlife(Projection, Geo, Out, Layer + 1);
+            if (!Modes.Building()) DrawWildlife(Projection, Geo, Out, Layer + 1);
             DrawImpacts(Projection, Geo, Out, Layer + 2);
         }
         if (Projection && (!Modes.BagOpen() || EntryDrag().Pulling()))
             DrawTarget(Projection, Geo, Out, Layer + 3);
     }
-    return SCompoundWidget::OnPaint(Args, Geo, Clip, Out, Layer + 10, Style, Enabled);
+    const int32 Top = SCompoundWidget::OnPaint(Args, Geo, Clip, Out, Layer + 10, Style, Enabled);
+    if (!IsBuildAdjusting(EKeys::R)) return Top;
+    DrawBuildAngle(Geo,Out,Top+1);
+    return Top+2;
+}
+
+void SGHPlanetView::DrawBuildAngle(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const
+{
+    using namespace GH::UIStyle;
+    namespace Text = GH::Building::BuildText;
+    const auto& Gesture = *BuildAdjustment;
+    const FString Angle = Text::Tilt(Gesture.TiltDegrees);
+    const FString Turn = Text::String(TEXT("本次旋转 "),TEXT("Rotation ")) +
+        FString::Printf(TEXT("%+d°"),Gesture.TurnDegrees);
+    const auto Title = FCoreStyle::GetDefaultFontStyle("Bold",19);
+    const auto Detail = FCoreStyle::GetDefaultFontStyle("Bold",12);
+    const auto Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+    const FVector2f AngleSize(Measure->Measure(Angle,Title)), TurnSize(Measure->Measure(Turn,Detail));
+    const FVector2f Size(FMath::Max(AngleSize.X,TurnSize.X)+26.f,AngleSize.Y+TurnSize.Y+18.f);
+    const FVector2f Point = LocalPointer(Gesture.Point);
+    const FVector2f View(Geo.GetLocalSize());
+    // 靠近视口边缘时换侧，不盖住光标和吸附点。
+    FVector2f Corner(Point.X+Size.X+32.f <= View.X ? Point.X+24.f : Point.X-Size.X-24.f,
+        Point.Y >= Size.Y+26.f ? Point.Y-Size.Y-18.f : Point.Y+24.f);
+    Corner.X = FMath::Clamp(Corner.X,0.f,FMath::Max(0.f,View.X-Size.X));
+    Corner.Y = FMath::Clamp(Corner.Y,0.f,FMath::Max(0.f,View.Y-Size.Y));
+    FSlateDrawElement::MakeBox(Out,Layer,Geo.ToPaintGeometry(Size,FSlateLayoutTransform(Corner)),Frame());
+    FSlateDrawElement::MakeText(Out,Layer+1,Geo.ToPaintGeometry(AngleSize,FSlateLayoutTransform(Corner+FVector2f(13,7))),
+        Angle,Title,ESlateDrawEffect::None,Gold);
+    FSlateDrawElement::MakeText(Out,Layer+1,Geo.ToPaintGeometry(TurnSize,FSlateLayoutTransform(Corner+FVector2f(13,AngleSize.Y+10))),
+        Turn,Detail,ESlateDrawEffect::None,Cyan);
 }
 
 void SGHPlanetView::DrawWildlife(const FGHCameraProjection& Projection, const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const
@@ -114,15 +144,39 @@ void SGHPlanetView::DrawWildlife(const FGHCameraProjection& Projection, const FG
     }
 }
 
+// 在入钻面上画两个半圆和两条公切线。起终点相同自然合成圆，斜视时由相机投影。
+static TArray<FVector2f> DrillOutline(const FGHCameraProjection& Projection, const GH::Planet::FDrillStroke& Cut)
+{
+    const auto World = Cut.TransformBy(Cut.Frame());
+    FVector Along = World.End-World.Start, Side;
+    if (Along.Normalize()) Side = World.Inward.Cross(Along);
+    else World.Inward.FindBestAxisVectors(Along,Side);
+
+    constexpr int32 Steps = 24;
+    TArray<FVector2f> Points;
+    Points.SetNumUninitialized(2*(Steps+1)+1);
+    for (int32 I = 0; I <= Steps; ++I)
+    {
+        double Sin, Cos;
+        FMath::SinCos(&Sin,&Cos,UE_DOUBLE_PI*I/Steps);
+        const FVector Offset = (Side*Cos+Along*Sin)*Cut.Radius;
+        if (!Projection.Project(World.End+Offset,Points[I]) ||
+            !Projection.Project(World.Start-Offset,Points[I+Steps+1])) return {};
+    }
+    Points.Last() = Points[0];
+    return Points;
+}
+
 void SGHPlanetView::DrawTarget(const FGHCameraProjection& Projection, const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const
 {
     using namespace GH::UIStyle;
     using GH::Planet::ETool;
     // 组合的颜色和分区提示由组合预览负责，不套用单件的红叉。
+    const auto& BrushHit = BrushInput.Target();
     if (!BrushHit && !EntryDrag().Pulling()) return;
     // 准星直接使用反投影时的鼠标坐标，不从切面轮廓的屏幕包围盒推算中心。
     const FVector2f Center(LocalPointer(BrushHit ? BrushHit->Pointer : AimPoint()));
-    const bool bValid = BrushHit ? bCanBrush : Construction.Shown().IsSet();
+    const bool bValid = BrushHit ? BrushInput.Ready() || BrushHit->bIdleCut : Construction.Shown().IsSet();
     const bool bFill = EntryDrag().Pulling() || (BrushHit && BrushHit->Brush.Tool == ETool::Fill);
     const FLinearColor Color = !bValid ? Alert : bFill ? Cyan : Gold;
     const auto Stroke = [&](FVector2f A, FVector2f B, FLinearColor Tint, float Width)
@@ -134,7 +188,7 @@ void SGHPlanetView::DrawTarget(const FGHCameraProjection& Projection, const FGeo
     const bool bDrawReticle = IsMouseLook() || Camera.Controls.IsOrbiting() || EntryDrag().Pulling();
     if (bDrawReticle && bValid)
     {
-        const float Gap = 7.f + 5.f * float(FMath::Clamp((ClickUntil - FPlatformTime::Seconds())/.18,0.,1.));
+        const float Gap = 7.f + 5.f * float(FMath::Clamp((BrushInput.ClickUntil - FPlatformTime::Seconds())/.18,0.,1.));
         for (FVector2f Axis : {FVector2f(1,0),FVector2f(-1,0),FVector2f(0,1),FVector2f(0,-1)})
             Stroke(Axis * Gap, Axis * (Gap + 6.f),Color,2.3f);
         Stroke(FVector2f(-2.5,0),FVector2f(2.5,0),FLinearColor::White,5);
@@ -166,7 +220,8 @@ void SGHPlanetView::DrawTarget(const FGHCameraProjection& Projection, const FGeo
         using namespace GH::Inventory;
         const auto& Brush = BrushHit->Brush;
         const double Range = FVector::Dist(Walker->GetActorLocation(),BrushHit->ImpactPoint);
-        if (!bValid) Text = Range > Brush.RangeCm ?
+        if (BrushHit->TargetPiece > 0) Text = BrushHint.ToString();
+        else if (!bValid) Text = Range > Brush.RangeCm ?
             FString::Printf(TEXT("超出 %.1f 米"), Brush.RangeCm / 100.) : FString(TEXT("无法施工"));
         else if (!BrushHit->bTerrain) Text = BrushHint.ToString();
         else Text = bFill ? TEXT("填充") : Brush.Tool == ETool::Tunnel ? TEXT("开凿") : TEXT("挖掘");
@@ -181,13 +236,17 @@ void SGHPlanetView::DrawTarget(const FGHCameraProjection& Projection, const FGeo
         const float Pixels = float(Projection.PixelsPerDepth(Size.X) * Radius / FMath::Max(1.,Depth));
         if (bValid && !BrushHit->bTerrain && Preferences->On(GH::Options::EId::Highlight))
         {
-            FSlateDrawElement::MakeLines(Out,Layer,Geo.ToPaintGeometry(),GH::UI::RingPoints(Center, Pixels, 48),ESlateDrawEffect::None,
-                Color.CopyWithNewOpacity(.8f),true,1.5f);
+            const auto Points = BrushHit->TargetPiece > 0 ? DrillOutline(Projection,BrushHit->Cut) :
+                GH::UI::RingPoints(Center,Pixels,48);
+            if (!Points.IsEmpty())
+                FSlateDrawElement::MakeLines(Out,Layer,Geo.ToPaintGeometry(),Points,ESlateDrawEffect::None,
+                    Color.CopyWithNewOpacity(.8f),true,1.5f);
         }
         Offset = FMath::Clamp(Pixels,42.f,125.f);
-        Detail = FString::Printf(TEXT("半径 %.1f m   距离 %.1f m"),Radius/100.,Range/100.);
+        Detail = BrushHit->TargetPiece > 0 ? FString::Printf(TEXT("半径 %g cm   距离 %.1f m"),Radius,Range/100.) :
+            FString::Printf(TEXT("半径 %.1f m   距离 %.1f m"),Radius/100.,Range/100.);
     }
-    const float Width = EntryDrag().Pulling() ? 126.f : 174.f;
+    const float Width = EntryDrag().Pulling() ? 126.f : !bValid && BrushHit->TargetPiece > 0 ? 240.f : 174.f;
     const float Height = EntryDrag().Pulling() ? 25.f : 46.f;
     const FVector2f Label(Center.X + Width + 24 < Size.X ? Center.X + 19 : Center.X - Width - 19,
         Center.Y + Height + Offset + 54 < Size.Y ? Center.Y + Offset : Center.Y - Height - Offset);

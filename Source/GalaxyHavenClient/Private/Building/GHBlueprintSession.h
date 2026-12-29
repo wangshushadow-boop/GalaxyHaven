@@ -45,6 +45,7 @@ namespace GH::Building
             FObjectKey Character, bool bSceneAndBagReady);
 
         FBuildAlignment Alignment;
+        FBuildGesture Gesture;
 
         const TOptional<FGHBuildRequest>& Shown() const { return Candidate; }
         const TOptional<FGHBuildRequest>& Locked() const { return Anchor; }
@@ -54,13 +55,17 @@ namespace GH::Building
         void Show(const FGHBuildRequest& Request, EPlacement Result);
         void Invalidate() { Candidate.Reset(); Alignment.ObserveGrip({}); }
         bool MatchesPreview(const FGHBuildRequest& Request) const;
-        bool Lock(const FGHBuildRequest& ShownAtPress);
-        void CancelPress() { Anchor.Reset(); }
+        bool Lock(const FGHBuildRequest& ShownAtPress, FVector2D Point = FVector2D::ZeroVector);
+        void CancelPress()
+        {
+            if (!Anchor) return;
+            Anchor.Reset();
+            Invalidate();
+        }
         bool AdjustLayers(int32 Step);
         void ResetPlacement();
 
-        bool Dragging() const { return Anchor && Gesture.Active(); }
-        FGHBuildRequest Intent(FGuid Handle, FVector Eye, FVector Aim, TOptional<FVector2D> DragPoint);
+        FGHBuildRequest Intent(FGuid Handle, FVector Eye, FVector Aim) const;
         EPlacement Preview(const UGHBlueprintComponent& Component, const FGHBuildRequest& Input,
             FBuildFocus& Focus, bool bSourceCurrent, FConstructionPlan& Plan, FGHBuildRequest& Request) const;
         enum class EDecision { Preview, Changed, VolumeLocked, Submitted };
@@ -80,7 +85,6 @@ namespace GH::Building
         double Deadline = 0.;
         int32 Operation = 0;
         TOptional<FGHBuildRequest> Candidate, Anchor, Footprint;
-        FBuildGesture Gesture;
         bool bReady = false;
     };
 }

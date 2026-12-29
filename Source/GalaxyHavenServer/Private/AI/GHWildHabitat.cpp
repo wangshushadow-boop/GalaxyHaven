@@ -1,5 +1,4 @@
 #include "AI/GHWildHabitat.h"
-#include "AI/GHSurfaceTraversal.h"
 #include "Journey/GHQuestCatalog.h"
 #include "Planet/GHHomeTerrain.h"
 
@@ -8,6 +7,16 @@ namespace GH::AI
     namespace
     {
         constexpr double GroveRadiusM = 8.;
+
+        // 温和、湿润、土厚的缓坡更适合筑巢。局部落脚已单独筛选，区域条件只调节偏好。
+        double DenSuitability(const Planet::FEnvironment& Env)
+        {
+            const double Mild = 1. - FMath::SmoothStep(12., 30., FMath::Abs(Env.TemperatureC - 15.));
+            const double Moist = FMath::SmoothStep(0., .7, Env.Moisture);
+            const double Soil = FMath::SmoothStep(0., 2., Env.SoilDepthM);
+            const double Gentle = 1. - FMath::SmoothStep(.1, .55, Env.RegionalGrade);
+            return FMath::Lerp(.5, 1., Mild * Moist * Soil * Gentle);
+        }
 
         FIntVector GroveCell(FVector PointM)
         {
@@ -71,7 +80,7 @@ namespace GH::AI
                 continue;
             }
             const auto Env = Field.Environment(FootM);
-            if (Env.River > 0. || Env.Lake > 0.)
+            if (Env.WaterBed())
             {
                 ++Rejected.Water;
                 continue;
@@ -86,7 +95,7 @@ namespace GH::AI
             if (Env.Bank > 0.) Habitat = EHabitat::Bank;
             else if (FootM.Size() - RadiusM >= 5.) Habitat = EHabitat::Highland;
             else if (NearTree(Roots, FootM)) Habitat = EHabitat::Grove;
-            Sites.Add({Sample, Habitat});
+            Sites.Add({Sample, Habitat, DenSuitability(Env)});
         }
         if (Stats) *Stats = Rejected;
         return Sites;

@@ -20,12 +20,16 @@ namespace GH::Building::Baseline
     uint32 InventoryDigest(const FGHInventorySnapshot& Snapshot)
     {
         uint32 Digest = uint32(Snapshot.Revision);
-        for (const auto* Items : {&Snapshot.Stock,&Snapshot.Bag,&Snapshot.Fractions})
+        const auto Add = [&](TConstArrayView<int32> Items)
         {
-            Digest = HashCombineFast(Digest,uint32(Items->Num()));
-            if (!Items->IsEmpty())
-                Digest = FCrc::MemCrc32(Items->GetData(),Items->Num()*sizeof(int32),Digest);
-        }
+            Digest = HashCombineFast(Digest,uint32(Items.Num()));
+            if (!Items.IsEmpty())
+                Digest = FCrc::MemCrc32(Items.GetData(),Items.Num()*sizeof(int32),Digest);
+        };
+        const auto Totals = Snapshot.Layout.Materials();
+        Add(Snapshot.Stock);
+        Add(Totals ? TConstArrayView<int32>(Totals->data(),GH::Inventory::ResourceCount) : TConstArrayView<int32>{});
+        Add(Snapshot.Fractions);
         return Digest;
     }
 

@@ -1,4 +1,5 @@
 #include "Building/GHBuildingView.h"
+#include "Building/GHBlockMaterial.h"
 #include "Building/GHPartShape.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
@@ -29,15 +30,16 @@ namespace GH::Building
         constexpr int32 Rows[] = {0,1,4,9,19};
         static_assert(UE_ARRAY_COUNT(Rows) == Stock::LengthCount+1);
         constexpr int32 SideRows = Rows[Stock::LengthCount];
-        constexpr int32 Width = 2*Stock::MaterialCount*Tile, Height = (4*SideRows+2)*Tile;
+        // 每种材料的第三列为裸露断面，两种饰面共用。
+        constexpr int32 Width = 3*Stock::MaterialCount*Tile, Height = (4*SideRows+2)*Tile;
         constexpr float Light[] = {.57f,.84f,.8f,.64f,.51f,.98f};
 
         struct FPanel
         {
             int32 X, Y, H;
-            FPanel(const FGHPartSpec& Spec, int32 Face, int32 Length)
+            FPanel(const FGHPartSpec& Spec, int32 Face, int32 Length, bool bCut = false)
             {
-                X = (2*Stock::MaterialRow(Spec.Material)+Spec.Finish)*Tile;
+                X = (3*Stock::MaterialRow(Spec.Material)+(bCut ? 2 : Spec.Finish))*Tile;
                 Y = (Face < 4 ? Face*SideRows+Rows[Length] : 4*SideRows+Face-4)*Tile;
                 H = Face < 4 ? (Rows[Length+1]-Rows[Length])*Tile : Tile;
             }
@@ -69,6 +71,18 @@ namespace GH::Building
             return 1.f+.04f*Noise+.32f*FMath::Max(0.f,1.f-7.f*FMath::Abs(U-.3f));
         }
 
+        float Fracture(bool bWood, bool bEnd, int32 X, int32 Y, float Noise)
+        {
+            const float U = float(X)/Tile, V = float(Y)/Tile;
+            if (bWood)
+            {
+                const float Fiber = bEnd ? FVector2f(U-.34f,V-.41f).Size() : U+.018f*FMath::Sin(5.f*V);
+                return 1.55f+.28f*Noise+.24f*FMath::Sin(31.f*Fiber)-.7f*FMath::Max(0.f,FMath::Sin(59.f*Fiber));
+            }
+            const float Seam = FMath::Abs(FMath::Sin(9.f*U+6.f*V+FMath::Sin(14.f*V)+.3f*Noise));
+            return 1.2f+.36f*Noise-.65f*FMath::Max(0.f,1.f-5.f*Seam);
+        }
+
         UTexture2D* Texture()
         {
             static TWeakObjectPtr<UTexture2D> Atlas;
@@ -77,18 +91,22 @@ namespace GH::Building
             Pixels.SetNumUninitialized(Width*Height);
             FGHPartSpec Spec;
             for (Spec.Material = 1; Spec.Material <= Stock::MaterialCount; ++Spec.Material)
-            for (Spec.Finish = 0; Spec.Finish < 2; ++Spec.Finish)
+            for (int32 Column = 0; Column < 3; ++Column)
             for (int32 Face = 0; Face < 6; ++Face)
             for (int32 Length = 0; Length < (Face < 4 ? Stock::LengthCount : 1); ++Length)
             {
-                const FPanel Panel(Spec,Face,Length);
+                const bool bCut = Column == 2;
+                const bool bWood = bCut && Block::IsWood(Spec.Material);
+                Spec.Finish = Column == 1;
+                const FPanel Panel(Spec,Face,Length,bCut);
                 const auto Tint = FBuildingView::Paint(Spec)*Light[Face];
                 FRandomStream Random(Panel.Y+Spec.Material);
                 for (int32 Y = 0; Y < Panel.H; ++Y)
                 for (int32 X = 0; X < Tile; ++X)
                 {
                     const bool bRim = !X || !Y || X == Tile-1 || Y == Panel.H-1;
-                    const float Shade = bRim ? .48f : Grain(Spec.Material,Face >= 4,X,Y,Random.FRand()*2.f-1.f);
+                    const float Shade = bCut ? Fracture(bWood,Face >= 4,X,Y,Random.FRand()*2.f-1.f) :
+                        bRim ? .48f : Grain(Spec.Material,Face >= 4,X,Y,Random.FRand()*2.f-1.f);
                     Pixels[(Panel.Y+Y)*Width+Panel.X+X] = (Tint*Shade).CopyWithNewOpacity(1.f).ToFColorSRGB();
                 }
             }
@@ -170,12 +188,21 @@ namespace GH::Building
     FDynamicMesh3 FBuildingView::BodyMesh(const FPartGeometry& Part)
     {
         FDynamicMesh3 Mesh;
-        if (Part.Kind != EPart::Module || !Module::ValidSpec(Part.Spec)) return Mesh;
+        AppendBody(Mesh,Part);
+        return Mesh;
+    }
+
+    void FBuildingView::AppendBody(FDynamicMesh3& Mesh, const FPartGeometry& Part, const FTransform* Frame)
+    {
+        if (Part.Kind != EPart::Module || !Module::ValidSpec(Part.Spec)) return;
         TArray<FVector> Vertices;
         TArray<int32> Indices;
         Module::Mesh(Part,Vertices,Indices);
-        Mesh.EnableAttributes();
-        Mesh.Attributes()->EnablePrimaryColors();
+        if (!Mesh.HasAttributes())
+        {
+            Mesh.EnableAttributes();
+            Mesh.Attributes()->EnablePrimaryColors();
+        }
         auto* Colors = Mesh.Attributes()->PrimaryColors();
         auto* UVs = Mesh.Attributes()->PrimaryUV();
         const auto Tint = Paint(Part.Spec);
@@ -187,13 +214,14 @@ namespace GH::Building
             const FVector N = (B-A).Cross(C-A);
             const int32 Axis = N.X != 0. ? 0 : N.Y != 0. ? 1 : 2;
             const int32 Face = 2*Axis+int32(N[Axis] > 0.);
-            const StockAtlas::FPanel Panel(Part.Spec,Face,Length);
-            const auto Shade = Tint*StockAtlas::Light[Face];
+            const bool bCut = FMath::Abs(A[Axis]) < Bounds.Max[Axis]-1.e-5;
+            const StockAtlas::FPanel Panel(Part.Spec,Face,Length,bCut);
+            const auto Shade = Tint*StockAtlas::Light[Face]*(bCut ? 1.35f : 1.f);
             const int32 First = Mesh.VertexCount();
             // 切口和余盒仍从同一根方材取样，不在每个子盒上重复生成接缝。
             for (const FVector& P : {A,C,B})
             {
-                Mesh.AppendVertex(P);
+                Mesh.AppendVertex(Frame ? Frame->TransformPosition(P) : P);
                 const FVector UVW = (P-Bounds.Min)/Bounds.GetSize();
                 UVs->AppendElement(Panel.UV(UVW,Axis));
                 Colors->AppendElement(FVector4f(Shade.R,Shade.G,Shade.B,1.f));
@@ -203,6 +231,5 @@ namespace GH::Building
             Colors->SetTriangle(Triangle,Corners);
             UVs->SetTriangle(Triangle,Corners);
         }
-        return Mesh;
     }
 }

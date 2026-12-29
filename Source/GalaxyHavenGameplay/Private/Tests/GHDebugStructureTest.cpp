@@ -68,17 +68,17 @@ bool FGHDebugStructureTest::RunTest(const FString&)
     TestTrue(TEXT("默认地基可承载"), DetachedGroups(Pieces,1).IsEmpty());
     const auto Unsafe = Apply({{P::CapacityScale,.01},{P::WoodMaxHP,40}});
     TestTrue(TEXT("拒绝使既有建筑坍塌的批次"), !Unsafe.Ok() && Unsafe.Detail.Contains(TEXT("失稳")));
-    TestTrue(TEXT("拒绝后参数、版本和现场不变"), Store->Get(P::CapacityScale) == 1. &&
+    TestTrue(TEXT("拒绝后参数、版本和现场不变"), Store->Get(P::CapacityScale) == 20. &&
         Store->Get(P::WoodMaxHP) == 20. && !Store->Revision(P::SnapEnter) && Part.Fixed() &&
         Part.Spec == Original && State->Structures().Revision() == Revision);
 
-    TestTrue(TEXT("无损试算"), Apply({{P::CapacityScale,2},{P::WoodMaxHP,40}}, true).Ok());
-    TestEqual(TEXT("试算不写"), Store->Get(P::CapacityScale), 1.);
-    TestTrue(TEXT("无损调整整批生效"), Apply({{P::CapacityScale,2},{P::WoodMaxHP,40}}).Ok());
+    TestTrue(TEXT("无损试算"), Apply({{P::CapacityScale,10},{P::WoodMaxHP,40}}, true).Ok());
+    TestEqual(TEXT("试算不写"), Store->Get(P::CapacityScale), 20.);
+    TestTrue(TEXT("无损调整整批生效"), Apply({{P::CapacityScale,10},{P::WoodMaxHP,40}}).Ok());
     TestEqual(TEXT("旧选位预览失效"), Store->Revision(P::SnapEnter), 1);
     if (GH::Debug::Enabled())
     {
-        TestEqual(TEXT("当前世界承载倍率"), CapacityScale(*World), 2.);
+        TestEqual(TEXT("当前世界承载倍率"), CapacityScale(*World), 10.);
         TestEqual(TEXT("未损木块按新上限承受首发"),
             Block::RemainingHP(Block::Wood, Block::MaxHP(Block::Wood,World), 12, World), 30);
         TestEqual(TEXT("纯规则保留默认耐久"), Block::MaxHP(Block::Wood), 20);
@@ -87,7 +87,7 @@ bool FGHDebugStructureTest::RunTest(const FString&)
     const auto Damaged = Apply({{P::WoodMaxHP,0,true},{P::CapacityScale,1.5}});
     TestTrue(TEXT("受损格阻止耐久复位，保留血量和同批承载"), !Damaged.Ok() &&
         Damaged.Detail.Contains(TEXT("损伤")) && Store->Revision(P::SnapEnter) == 1 &&
-        Part.ModuleDamage == 10 && Store->Get(P::CapacityScale) == 2.);
+        Part.ModuleDamage == 10 && Store->Get(P::CapacityScale) == 10.);
     TestTrue(TEXT("木材受损不阻止矿石调整"), Apply({{P::StoneMaxHP,45}}).Ok());
     if (GH::Debug::Enabled())
         TestEqual(TEXT("铜矿与石材共用新耐久"), Block::MaxHP(Block::Copper,World), 45);
@@ -95,7 +95,7 @@ bool FGHDebugStructureTest::RunTest(const FString&)
     TestTrue(TEXT("解除风险后整体复位"),
         Apply({{P::CapacityScale,0,true},{P::WoodMaxHP,0,true},{P::StoneMaxHP,0,true}}).Ok());
     TestTrue(TEXT("复位不重建星图或建筑"), State->Structures().Revision() == Revision && Part.Fixed() &&
-        Part.Spec == Original && Store->Get(P::CapacityScale) == 1. && Store->Get(P::WoodMaxHP) == 20. &&
+        Part.Spec == Original && Store->Get(P::CapacityScale) == 20. && Store->Get(P::WoodMaxHP) == 20. &&
         Store->Get(P::StoneMaxHP) == 30.);
     return true;
 }

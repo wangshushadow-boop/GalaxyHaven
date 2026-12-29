@@ -40,6 +40,10 @@ public:
     uint32 PlateauCRC() const { return InitialPlateauCRC; }
     bool SetLandingRegion(APlayerController& Player, int32 RegionId, FVector FocusCm);
     void ReleaseLandingRegion(APlayerController& Player);
+    bool LandingCovered(const APlayerController& Player, const TSet<FIntVector>& Keys) const;
+    bool NetworkRange(const APlayerController& Player, const TSet<FIntVector>& Previous,
+        const TMap<FIntVector, double>& Targets, TSet<FIntVector>& OutKeys, TSet<int32>& OutGroups, TArray<uint32>& OutRocks) const;
+    void SyncContacts();
     bool LandingDigest(const APlayerController& Player, int32 RegionId, bool bNatural, uint32& OutCRC) const;
     // 只在完整走廊的碰撞已安装时放行。未就绪的区域自动加入下一批必需块。
     bool EnsureMovement(FVector FromCm, FVector ToCm, double MarginCm);
@@ -51,8 +55,6 @@ public:
     bool HasObserver(FVector PointCm, bool bRetain) const;
     DECLARE_MULTICAST_DELEGATE_OneParam(FChestChanged, AActor*);
     FChestChanged OnChestChanged;
-    DECLARE_MULTICAST_DELEGATE_TwoParams(FTerrainEdited, const TSet<FIntVector>&, TConstArrayView<int32>);
-    FTerrainEdited OnTerrainEdited;
     // 树槽下标。空表表示开场或整批快照。
     DECLARE_MULTICAST_DELEGATE_OneParam(FTreeSlotsChanged, TConstArrayView<int32>);
     FTreeSlotsChanged OnTreeSlotsChanged;
@@ -97,7 +99,6 @@ private:
     friend class FGHHouseSceneTest;
     int32 FailBlueprintPart = INDEX_NONE;
 #endif
-    friend class UGHTerrainSync;
     friend class FGHHomeTest;
     void Start(AGHGalaxyGameState& OwnerState, bool bReopen);
     void TickStreaming();
@@ -113,15 +114,17 @@ private:
     void SyncActiveChunks();
     void SyncFacilities();
     bool RestoreContacts(GH::Planet::FChunkDemand& Demand) const;
-    bool KeepRigidBodies(GH::Planet::FChunkDemand& Demand) const;
+    bool KeepRigidBodies(GH::Planet::FChunkDemand& Demand);
+    bool TrackContact(const AActor& Actor, GH::Planet::FChunkDemand* Demand = nullptr);
+    void CollectContacts(TSet<FIntVector>& Keys, TSet<int32>& Groups, TArray<uint32>& RocksInRange) const;
     void RecordInstalled(const GH::Planet::FChunkMesh& Chunk);
     TOptional<FVector> LandingCenter(const APlayerController& Player) const;
-    bool LandingCollision(const TSet<FIntVector>& Keys, uint32& CRC) const;
+    bool LandingCollision(const TSet<FIntVector>& Keys, const TSet<int32>& Groups, uint32& CRC) const;
     bool InstallChunks(TArray<GH::Planet::FChunkMesh>&& Built);
     bool SpawnRocks(int32 Count, TArray<AGHFallenRock*>& Spawned);
     void ReleaseRocks(TConstArrayView<AGHFallenRock*> Spawned);
     void RefreshTerrain(const TArray<FIntVector>& Dirty);
-    bool SyncTrees(TConstArrayView<FIntVector> ChangedKeys = {});
+    bool SyncTrees(TConstArrayView<FIntVector> ChangedKeys = {}, TConstArrayView<int32> Restored = {});
     void RemoveTrees(TConstArrayView<int32> Ids);
     bool PrepareTrees(const TMap<FIntVector, float>& Samples, TArray<int32>& Roots);
     TArray<int32> UnsupportedTrees(TConstArrayView<int32> Roots) const;
@@ -137,6 +140,14 @@ private:
     TMap<int32, TWeakObjectPtr<UCapsuleComponent>> Trunks;
     TArray<TWeakObjectPtr<AGHFallenRock>> Rocks;
     TMap<int32, TWeakObjectPtr<AGHBuildingDebris>> Debris;
+    // 复用专服接触区预测建立索引。每个连接只查询订阅块命中的刚体。
+    struct FContactRegion
+    {
+        TWeakObjectPtr<const AActor> Actor;
+        TArray<FIntVector> Keys;
+    };
+    TArray<FContactRegion> Contacts;
+    TMap<FIntVector, TArray<int32>> ContactsByKey;
     TMap<TWeakObjectPtr<AGHPlanetCharacter>, TWeakObjectPtr<APawn>> PreviousPawns;
     TSharedPtr<GH::Planet::FChunkStreaming> Streaming;
     uint32 InitialPlateauCRC = 0;

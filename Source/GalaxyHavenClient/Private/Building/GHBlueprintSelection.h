@@ -21,7 +21,7 @@ namespace GH::Building
         void ToggleMember(int32 Id, bool bMakeBase);
         void KeepSelected();
         EPlacement Read(FBlueprintDesign& Design, const AGHGalaxyGameState* Scene) const;
-        static EPlacement Sample(const FPiece& Part, const TArray<FPiece>& Scene, FBlueprintDesign& Design);
+        static EPlacement Sample(const FPiece& Part, const AGHGalaxyGameState& Scene, FBlueprintDesign& Design);
 
     private:
         int32 Revision = INDEX_NONE;

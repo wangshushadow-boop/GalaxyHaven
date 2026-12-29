@@ -43,9 +43,8 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
         const auto* Item = Table ? Table->Draw(0) : nullptr;
         TestTrue(TEXT("下次掉落"), Item && Item->Material == Metal && Item->Amount == 3);
         FGHInventorySnapshot Bag;
-        Bag.Bag.Init(0,ResourceCount);
+        Bag.Layout.Initialize({});
         Bag.Chest.Init(0,ResourceCount);
-        Bag.Layout.Initialize(Bag.Bag);
         Bag.Revision = 1;
         FGHJourneyCatalog Catalog;
         TestTrue(TEXT("加载测试世界目录"), GH::Journey::LoadCatalog(Catalog).IsEmpty());

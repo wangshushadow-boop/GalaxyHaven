@@ -1,4 +1,5 @@
 #include "Building/GHBuildRequest.h"
+#include "Building/GHBuildingSync.h"
 #include "Algo/BinarySearch.h"
 #include "Building/GHBuildBaseline.h"
 #include "Building/GHConstructionComponent.h"
@@ -76,27 +77,26 @@ GH::Building::EPlacement UGHConstructionComponent::CommitPlacement(const FGHBuil
     if (!GetOwner()->HasAuthority() || GetNetMode() != NM_DedicatedServer || !State ||
         !Controller || Controller->GetPawn() != GetOwner())
         return EPlacement::Stale;
+    // 用实际占位申请缺失块，远景相机和客户端自报坐标不能扩大订阅范围。
+    const auto& Pieces = State->Structures().Pieces();
     FBox Area(ForceInit);
-    if (Request.TerrainRevision != State->Home().Revision() || Request.Revision != State->Structures().Revision())
+    for (const auto& Part : Plan.Added) Area += Part.WorldBounds();
+    for (const auto& Part : Plan.Updated) Area += Part.WorldBounds();
+    for (const auto& Part : Plan.Kept) Area += Part.WorldBounds();
+    for (const auto& Part : Plan.Skipped) Area += Part.WorldBounds();
+    for (const int32 I : Plan.Retired)
     {
-        // 只使用专服复算的各件及退料前原位，防止第二条射线或蓝图末端越过首击范围。
-        const auto& Pieces = State->Structures().Pieces();
-        if (!Request.Drag.Aim.IsZero())
-        {
-            Area += Request.Eye;
-            Area += Request.Drag.Eye;
-        }
-        for (const auto& Part : Plan.Added) Area += Part.WorldBounds();
-        for (const auto& Part : Plan.Updated) Area += Part.WorldBounds();
-        for (const auto& Part : Plan.Kept) Area += Part.WorldBounds();
-        for (const auto& Part : Plan.Skipped) Area += Part.WorldBounds();
-        for (const int32 I : Plan.Retired)
-        {
-            if (!Pieces.IsValidIndex(I)) return EPlacement::Stale;
-            Area += Pieces[I].WorldBounds();
-        }
-        if (Area.IsValid) Area = Area.ExpandBy(2.);
+        if (!Pieces.IsValidIndex(I)) return EPlacement::Stale;
+        Area += Pieces[I].WorldBounds();
     }
+    auto* Sync = Controller->FindComponentByClass<UGHBuildingSync>();
+    if (Area.IsValid && (!Sync || !Sync->RequireTarget(Area.ExpandBy(2.)))) return EPlacement::Pending;
+    if (!Request.Drag.Aim.IsZero())
+    {
+        Area += Request.Eye;
+        Area += Request.Drag.Eye;
+    }
+    if (Area.IsValid) Area = Area.ExpandBy(2.);
     if (!State->Home().IsCurrentSite(Request.TerrainRevision, Request.Revision, Area)) return EPlacement::Stale;
     auto* Bag = Controller->FindComponentByClass<UGHInventoryComponent>();
     if (!Bag || Bag->GetSnapshot().Revision != Request.InventoryRevision) return EPlacement::Stale;
@@ -106,22 +106,22 @@ GH::Building::EPlacement UGHConstructionComponent::CommitPlacement(const FGHBuil
     };
     if (Request.IsRemoval())
     {
-        const auto& Parts = State->Structures().Pieces();
-        const int32 Slot = Algo::BinarySearchBy(Parts,Request.TargetId,&FPiece::Id);
+        const int32 Slot = Algo::BinarySearchBy(Pieces,Request.TargetId,&FPiece::Id);
         if (Slot == INDEX_NONE) return EPlacement::Stale;
-        const auto Status = State->Structures().Dismantle(Parts[Slot], Pay);
+        const auto Status = State->Structures().Dismantle(Pieces[Slot], Pay);
         if (Status != EPlacement::Ready) return Status;
         PieceId = Request.TargetId;
         return EPlacement::Ready;
     }
     if (Request.Action == EGHBuildAction::Place && (Plan.Added.IsEmpty() || !Plan.Cost.HasCharge()))
         return EPlacement::Invalid;
-    if (Request.Action == EGHBuildAction::Shorten && Plan.Updated.Num() != 1) return EPlacement::Invalid;
-    const int32 First = Plan.Added.IsEmpty() ? Request.TargetId : Plan.Added[0].Id;
+    const bool bTrim = Request.Action == EGHBuildAction::Shorten;
+    if (bTrim && (Plan.Updated.Num() != 1 || Plan.Updated[0].Id != Request.TargetId)) return EPlacement::Invalid;
+    const int32 First = bTrim || Plan.Added.IsEmpty() ? Request.TargetId : Plan.Added[0].Id;
     const int32 Index = State->Structures().Pieces().Num();
     const int32 Added = Plan.Added.Num();
     const auto Status = State->Structures().CommitConstruction(
-        {MoveTemp(Plan.Added), Plan.Updated, Plan.Kept, Plan.Retired}, Pay);
+        {MoveTemp(Plan.Added), Plan.Updated, Plan.Kept, Plan.Retired, bTrim ? First : 0}, Pay);
     if (Status != EPlacement::Ready) return Status;
     PieceId = First;
     if (Request.Action == EGHBuildAction::Place && Request.Pattern == EGHBuildPattern::One)
@@ -211,15 +211,21 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHBuildRequest&
         LastProcessedBuild = Operation;
         Reply.Action = Request.Action;
         auto& Pawn = Character();
+        const auto* Controller = Pawn.GetController();
 #if WITH_DEV_AUTOMATION_TESTS
-        const auto* Inventory = GH::Building::Baseline::Enabled() && Pawn.GetController() ?
-            Pawn.GetController()->FindComponentByClass<UGHInventoryComponent>() : nullptr;
+        const auto* Inventory = GH::Building::Baseline::Enabled() && Controller ?
+            Controller->FindComponentByClass<UGHInventoryComponent>() : nullptr;
         GH::Building::Baseline::FSample Sample;
         if (Inventory) Sample.BeforeStock = GH::Building::Baseline::InventoryDigest(Inventory->GetSnapshot());
         const int32 SceneCount = State ? State->Structures().Pieces().Num() : 0;
         const double Start = FPlatformTime::Seconds();
 #endif
-        if (BuildAuthority.IsBound()) Reply.Result = BuildAuthority.Execute(Pawn, Request, Reply.PieceId);
+        const auto* Sync = Controller ? Controller->FindComponentByClass<UGHBuildingSync>() : nullptr;
+        const bool bRope = Request.Action == EGHBuildAction::Reel || Request.Action == EGHBuildAction::Release;
+        if (!bRope && (!Sync || !Sync->CanEdit(Request.TerrainRevision, Request.Revision, Request.CoverageGeneration) ||
+            (!Request.IsBlueprintAction() && !Sync->Covers(FBox(Request.Hit,Request.Hit), 1.))))
+            Reply.Result = GH::Building::EPlacement::Stale;
+        else if (BuildAuthority.IsBound()) Reply.Result = BuildAuthority.Execute(Pawn, Request, Reply.PieceId);
 #if WITH_DEV_AUTOMATION_TESTS
         const double Duration = FPlatformTime::Seconds()-Start;
         if (Inventory) Sample.AfterStock = GH::Building::Baseline::InventoryDigest(Inventory->GetSnapshot());
@@ -233,7 +239,6 @@ void UGHConstructionComponent::ServerBuild_Implementation(const FGHBuildRequest&
         if (Reply.Result == GH::Building::EPlacement::Ready && Reply.Action == EGHBuildAction::Block &&
             GH::Building::Block::IsShot(GH::Building::Block::ETool(Request.BlockTool))) Pawn.Hands().StartUse(Request.Hit);
         const bool bBatch = Request.IsBlueprintAction();
-        const auto* Controller = Pawn.GetController();
         if ((bBatch || Request.IsRemoval() || Request.Action == EGHBuildAction::Shorten || Request.Spec.Shape != EGHShape::None ||
             Request.Action == EGHBuildAction::Block) && Controller)
         {

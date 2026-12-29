@@ -1,19 +1,28 @@
 #include <gametools/action/combo.hpp>
 #include <gametools/building/snap.hpp>
 #include <gametools/building/stock.hpp>
+#include <gametools/combat/draw.hpp>
 #include <gametools/combat/hit_window.hpp>
 #include <gametools/combat/magazine.hpp>
 #include <gametools/combat/periodic.hpp>
+#include <gametools/math/spring.hpp>
 #include <gametools/crafting/order.hpp>
 #include <gametools/destruction/footprint.hpp>
 #include <gametools/economy/trade.hpp>
 #include <gametools/inventory/slots.hpp>
+#include <gametools/planet/drainage.hpp>
 #include <gametools/planet/grid.hpp>
 #include <gametools/planet/path.hpp>
+#include <gametools/planet/slope.hpp>
 #include <gametools/skill/eligibility.hpp>
 #include <gametools/terrain/field.hpp>
+#include <gametools/terrain/hydrology.hpp>
+#include <gametools/terrain/soil.hpp>
 #include <gametools/voxel/footprint.hpp>
+#include <cmath>
 #include <cstdio>
+#include <numbers>
+#include <vector>
 
 // 直接链接 UE 使用的聚合库，避免只有新头文件、库中却没有对应实现。
 int main()
@@ -39,6 +48,14 @@ int main()
     if (combat::ticks_before(0, 2500, 1000, 1000, 3000) != combat::TickBatch{true, 1000, 2, 3000})
     {
         std::fputs("ticks_before failed\n", stderr);
+        return 1;
+    }
+
+    const combat::Draw Bow{0.8, 0.4};
+    if (Bow.strength(0.4) != 0.5f || Bow.power(1.f, 20, 20) != 40 ||
+        math::critical_tension(10, 0, 2, 7, 1e6) != 980)
+    {
+        std::fputs("draw or spring failed\n", stderr);
         return 1;
     }
 
@@ -118,6 +135,37 @@ int main()
     if (!Grid || !Grid->locate(Point) || !Bounds || Bounds->max[1] < 100 || !Surface || Surface->distance > 1.e-9)
     {
         std::fputs("planet path or grid failed\n", stderr);
+        return 1;
+    }
+
+    const std::vector<double> Heights(Grid->directions().size(), 0.);
+    const auto Slopes = planet::vertex_slopes(*Grid, 100, Heights);
+    constexpr planet::RadialRange Shell{90, 110};
+    if (!Slopes || Slopes->size() != Heights.size() || Slopes->front().downhill ||
+        Shell.intersects_box(Point, Point) != true || Shell.intersects_box({0, 0, 0}, {1, 1, 1}) != false)
+    {
+        std::fputs("planet slope or radial range failed\n", stderr);
+        return 1;
+    }
+
+    // 两个等面积地块搬运半米表土，球网出口汇集全部顶点面积。
+    constexpr terrain::SoilCell Soil[]{{1., 1., 1., terrain::SoilDescent{1, 1.}}, {1., 0., 0.}};
+    const auto Delta = terrain::soil_deltas(Soil, {.5, 1., 1., 2., -2., 2.});
+    const auto Areas = planet::vertex_areas(*Grid, 100);
+    if (!Areas || !Delta || Delta->size() != 2 || (*Delta)[0] != -.5 || (*Delta)[1] != .5)
+    {
+        std::fputs("vertex areas or soil transfer failed\n", stderr);
+        return 1;
+    }
+    std::vector<planet::Catchment> Catchments;
+    for (double Area : *Areas) Catchments.push_back({0, false, 1, Area});
+    const auto Flows = planet::drainage(*Grid, Catchments, 0);
+    if (!Flows || Flows->size() != Heights.size() ||
+        std::abs(Flows->front().area_m2 - 40000. * std::numbers::pi) > 1.e-8 ||
+        !terrain::topographic_wetness(Areas->front(), Flows->front().area_m2, 0., {.01, 4., 10.}) ||
+        terrain::river_incision(1., .5, {.25, 1., 1., 1., 1.}) != .75)
+    {
+        std::fputs("drainage or hydrology failed\n", stderr);
         return 1;
     }
 

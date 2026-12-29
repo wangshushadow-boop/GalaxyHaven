@@ -5,7 +5,7 @@
 
 namespace GH::Animation
 {
-    enum class EBase : uint8 { Travel, Roll, Slide, Mounted, Down };
+    enum class EBase : uint8 { Travel, Roll, Slide, Mounted, Down, Climb };
     enum class EUpper : uint8 { Free, Combat, Tool, Gesture, Carry };
 
     struct FPoseInput

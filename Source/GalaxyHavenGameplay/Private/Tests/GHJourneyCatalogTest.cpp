@@ -173,13 +173,13 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         !Catalog.Find(9001) && Catalog.Version == Version);
 
     auto* World = UWorld::CreateWorld(EWorldType::Game, false);
+    FAmounts Initial{};
+    Initial[Wood] = 4;
+    Initial[Metal] = 2;
+    Initial[Plank] = 1;
     FGHInventorySnapshot Stock;
-    Stock.Bag.Init(0, ResourceCount);
+    Stock.Layout.Initialize(Initial);
     Stock.Chest.Init(0, ResourceCount);
-    Stock.Bag[Wood] = 4;
-    Stock.Bag[Metal] = 2;
-    Stock.Bag[Plank] = 1;
-    Stock.Layout.Initialize(Stock.Bag);
     Stock.Revision = 1;
     for (const auto Action : {A::Trade, A::StartRecipe, A::CraftRecipe, A::BuildMill})
         TestFalse(TEXT("目录操作必须明确指定编号"), !!ResolveDefinition(Action, 0, Catalog));
@@ -208,7 +208,8 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     const auto* Boards = ResolveDefinition(A::StartRecipe, 2001, Catalog);
     const auto* Gear = ResolveDefinition(A::CraftRecipe, 2002, Catalog);
     TestTrue(TEXT("工单不能按即时制作扣料，装备不能开工"), Recipe(Boards, Bag, World) == EGHResult::Invalid &&
-        StartOrder(Gear, 0, Bag, Basic, World) == EGHResult::Invalid && Bag.Bag == Stock.Bag);
+        StartOrder(Gear, 0, Bag, Basic, World) == EGHResult::Invalid &&
+        FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Bag, &Stock, 0));
     TestTrue(TEXT("木板开工后扣料，记录产量和时长"), StartOrder(Boards, 0, Bag, Basic, World) == EGHResult::Success &&
         Basic.Produced(Plank) == 1 && Basic.DurationMs == 3000 && Bag.Quantity(Wood) == 2 && Bag.Quantity(Plank) == 1);
     TestTrue(TEXT("背包按原配方生成实例"), Gear && !Gear->DurationMs.Get(World) &&
@@ -223,8 +224,8 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Balance = -1;
     TestTrue(TEXT("非法余额拒绝交易"), Exchange(Catalog.Find(1002), Bag, Balance, World) == EGHResult::Invalid && Balance == -1);
     TestTrue(TEXT("重复制作拒绝"), Recipe(Gear, Bag, World) == EGHResult::Already);
-    TestTrue(TEXT("拒绝后库存和布局保持不变"), Bag.Revision == Before.Revision && Bag.Layout.Version == Before.Layout.Version &&
-        Bag.Bag == Before.Bag && Bag.Layout.NextInstance == Before.Layout.NextInstance);
+    TestTrue(TEXT("拒绝后库存和布局保持不变"),
+        FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Bag, &Before, 0));
 
     // 使用和双端用例相同的 CSV 再增加一项建造成本和一个同料加工工单。
     using GH::Data::AppendFixture;
@@ -282,8 +283,9 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         CollectOrder(Order, Bag) == EGHResult::NoRoom && Bag.Quantity(Wood) == 3 && !Bag.Quantity(Metal) && Bag.Revision == 2);
     Bag.MaterialLimit = 2;
     auto Returned = Bag;
+    const auto Original = Stock.Layout.Materials();
     TestTrue(TEXT("恢复容量后整单退款"), CollectOrder(Order, Returned) == EGHResult::Success &&
-        Order.Stage == EGHOrder::Collected && Returned.Bag == Stock.Bag);
+        Order.Stage == EGHOrder::Collected && Original && Returned.Layout.Materials() == Original);
     Order.Stage = EGHOrder::Ready;
     TestTrue(TEXT("完工时只保护成品并按快照入包"), OrderFits(Order, Metal, 1) && !OrderFits(Order, Brick, 1) &&
         CollectOrder(Order, Bag) == EGHResult::Success && Bag.Quantity(Brick) == 2 && Bag.Quantity(Metal) == 0);
@@ -292,7 +294,8 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Bag = Stock;
     Bag.WoodLimit = 4;
     TestTrue(TEXT("同料加工按扣费后容量检查，超限不扣费"), StartOrder(Catalog.Find(2098), 0, Bag, Order, World)
-        == EGHResult::NoRoom && Bag.Bag == Stock.Bag && Order.DefinitionId == 2097 &&
+        == EGHResult::NoRoom && Bag.Revision == Stock.Revision &&
+        FGHBagLayout::StaticStruct()->CompareScriptStruct(&Bag.Layout, &Stock.Layout, 0) && Order.DefinitionId == 2097 &&
         Order.Stage == EGHOrder::Collected && Order.Produced(Brick) == 2);
     Bag.WoodLimit = 5;
     TestTrue(TEXT("同料加工先扣全量投入，不提前净额结算"), StartOrder(Catalog.Find(2098), 0, Bag, Order, World)

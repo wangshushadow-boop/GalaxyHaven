@@ -29,12 +29,21 @@ namespace
     {
         double Remaining[] = {Drill.Remaining};
         CRC = CoordinateDigest(Remaining,CRC);
-        for (const auto& Box : Drill.Boxes)
+        for (const auto& Box : Drill.Regions())
         {
             double Bounds[] = {Box.Min.X,Box.Min.Y,Box.Min.Z,Box.Max.X,Box.Max.Y,Box.Max.Z};
             CRC = CoordinateDigest(Bounds,CRC);
         }
         return CRC;
+    }
+
+    uint32 GeometryDigest(const FGHPlacedPart& P, uint32 CRC)
+    {
+        // 标明两层几何的边界和表示，跨页片段不能替换另一种表示或混入战损记录。
+        const int32 Counts[] = {P.Drill.NumBoxes(),P.Drill.VoxelBytes(),
+            P.Undamaged ? P.Undamaged->NumBoxes() : INDEX_NONE,P.Undamaged ? P.Undamaged->VoxelBytes() : 0};
+        CRC = DrillDigest(P.Drill,FCrc::MemCrc32(Counts,sizeof(Counts),CRC));
+        return P.Undamaged ? DrillDigest(*P.Undamaged,CRC) : CRC;
     }
 
     // 每片矩形由两个 int32 与六个双精度局部坐标组成，不对结构体填充字节做摘要。
@@ -61,7 +70,7 @@ namespace
         const auto Scale = P.Floor.GetScale3D();
         double Frame[] = {Origin.X,Origin.Y,Origin.Z,Rotation.X,Rotation.Y,Rotation.Z,Rotation.W,Scale.X,Scale.Y,Scale.Z};
         CRC = CoordinateDigest(Frame,FCrc::MemCrc32(Fields,sizeof(Fields),CRC));
-        return DrillDigest(P.Drill,ShapeDigest(P,CRC));
+        return GeometryDigest(P,ShapeDigest(P,CRC));
     }
 
     uint32 ContactDigest(const FGHBuildingPage& Page)
@@ -86,9 +95,24 @@ namespace
             FaceWords*P.BrokenFaces.Num();
     }
 
+    constexpr int32 BoxWords = 13;
+    static_assert(GH::Building::PageWords >= BoxWords*FGHDrillShape::MaxBoxes + FaceWords);
+
+    int32 ShapeWords(const FGHDrillShape& Shape)
+    {
+        // 体素只传占用位，合并盒是本地碰撞与接触查询用的派生结果。
+        const int32 Bytes = Shape.VoxelBytes();
+        return Bytes ? FMath::DivideAndRoundUp(Bytes,int32(sizeof(int32))) : BoxWords*Shape.NumBoxes();
+    }
+
+    int32 DesignWords(const FGHPlacedPart& P)
+    {
+        return P.Undamaged ? ShapeWords(*P.Undamaged) : 0;
+    }
+
     int32 BuildingWords(const FGHPlacedPart& P)
     {
-        return VariableWords(P) + 13 * P.Drill.Boxes.Num();
+        return VariableWords(P) + ShapeWords(P.Drill) + DesignWords(P);
     }
 
     // 只复制本页区间。先临时移走动态数组，避免深路径每发一页都复制全部剩余内容。
@@ -132,10 +156,12 @@ void GH::Building::FillBuildingPage(FGHBuildingPage& Page, TArrayView<FGHPlacedP
         if (Words > PageWords)
         {
             if (!Page.Records.IsEmpty()) break;
-            if (const int32 Payload = VariableWords(Record))
+            // 双层几何独占一页时只为额外的设计层留空间，接点与断面仍按原预算分片。
+            const int32 Budget = PageWords + DesignWords(Record);
+            if (Words > Budget)
             {
-                const int32 Room = PageWords - (Words - Payload);
-                check(Room > 0);
+                const int32 Payload = VariableWords(Record);
+                const int32 Room = Budget - (Words - Payload);
                 Page.WordTotal = Payload;
                 Page.WordOffset = WordOffset;
                 Page.FaceCRC = FaceDigest(Record.BrokenFaces);
@@ -171,13 +197,14 @@ GH::Building::EPage GH::Building::FInbox::Append(const FGHBuildingPage& Page)
     int32 Words = 0;
     for (const auto& Record : Page.Records)
     {
+        if (Record.IsRelease() && !Page.WordTotal && Page.Base != INDEX_NONE) continue;
         if (Record.Kind != EPart::Module ||
             Record.BrokenFaces.Num() > FGHBrokenFace::MaxFaces ||
-            !Record.Drill.Valid()) return EPage::Invalid;
+            !Record.Drill.Valid() || (Record.Undamaged && !Record.Undamaged->Valid())) return EPage::Invalid;
         Words += BuildingWords(Record);
     }
-    if (Words > PageWords && (Page.Records.Num() != 1 || !Page.Records[0].Drill.Edited() ||
-        VariableWords(Page.Records[0]))) return EPage::Invalid;
+    if (Words > PageWords && (Page.Records.Num() != 1 ||
+        Words > PageWords + DesignWords(Page.Records[0]))) return EPage::Invalid;
     if ((!Page.WordTotal && Page.FaceCRC) || Page.ContactCRC != ContactDigest(Page)) return EPage::Invalid;
     if (Page.WordTotal || Received)
     {
@@ -276,11 +303,11 @@ void GH::Building::TraceBuildingState(TConstArrayView<FGHPlacedPart> Parts, int3
         if (Part.ModuleDamage) CRC = FCrc::MemCrc32(&Part.ModuleDamage,sizeof(int32),CRC);
         if (Part.Drill.Edited())
         {
-            CRC = DrillDigest(Part.Drill,CRC);
+            CRC = GeometryDigest(Part,CRC);
             if (bCompareVoxel)
             {
                 const auto Shape = VoxelDrill::Repack(Part);
-                const int32 Key[] = {Part.Id,Shape ? Shape->Boxes.Num() : INDEX_NONE};
+                const int32 Key[] = {Part.Id,Shape ? Shape->NumBoxes() : INDEX_NONE};
                 VoxelCRC = FCrc::MemCrc32(Key,sizeof(Key),VoxelCRC);
                 if (Shape) VoxelCRC = DrillDigest(*Shape,VoxelCRC);
             }

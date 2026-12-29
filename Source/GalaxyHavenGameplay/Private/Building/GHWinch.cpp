@@ -1,4 +1,5 @@
 #include "Building/GHWinch.h"
+#include "Algo/BinarySearch.h"
 #include "Building/GHPartShape.h"
 #include <gametools/math/spring.hpp>
 
@@ -52,14 +53,35 @@ namespace GH::Building
         return true;
     }
 
-    bool RemapWinchPoint(const TArray<FPiece>& Parts, FGHWinchPoint& Point, TConstArrayView<int32> Changed)
+    bool RemapWinchPoint(const TArray<FPiece>& Parts, FGHWinchPoint& Point, TConstArrayView<int32> Changed,
+        const TMap<int32,int32>* FragmentSources)
     {
-        const int32 Index = Parts.IndexOfByPredicate([&](const FPiece& Part) { return Part.Id == Point.Id; });
-        if (Index == INDEX_NONE) return false;
-        auto Next = Point;
-        if (!Next.GroupId && Changed.Contains(Index)) Next.GroupId = Parts[Index].GroupId;
-        if (!HasWinchMaterial(Parts[Index],Next)) return false;
-        Point = Next;
-        return true;
+        if (Point.Id <= 0) return false;
+        const auto Follow = [&](const FPiece& Part)
+        {
+            auto Next = Point;
+            Next.Id = Part.Id;
+            Next.GroupId = Part.GroupId;
+            if (!HasWinchMaterial(Part,Next)) return false;
+            Point = Next;
+            return true;
+        };
+
+        // 先查原编号。普通提交只允许固定件转入动态组，切割还会重组已有残件。
+        const int32 Index = Algo::BinarySearchBy(Parts,Point.Id,&FPiece::Id);
+        if (Index != INDEX_NONE)
+        {
+            const auto& Part = Parts[Index];
+            const bool bCanRegroup = (!Point.GroupId || FragmentSources) && Changed.Contains(Index);
+            if ((Part.GroupId == Point.GroupId || bCanRegroup) && Follow(Part)) return true;
+        }
+        if (!FragmentSources || FragmentSources->IsEmpty()) return false;
+        for (int32 I : Changed)
+        {
+            if (!Parts.IsValidIndex(I)) continue;
+            const auto& Part = Parts[I];
+            if (FragmentSources->FindRef(Part.Id) == Point.Id && Follow(Part)) return true;
+        }
+        return false;
     }
 }

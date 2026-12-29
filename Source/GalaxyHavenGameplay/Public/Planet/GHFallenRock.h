@@ -25,9 +25,7 @@ public:
     AGHFallenRock();
     void Start(TSharedRef<const GH::Planet::FFallenRock> Source, int32 TerrainRevision);
     uint32 ShapeCRC() const { return ShapeHash; }
-    int32 ReleaseRevision() const { return Release.TerrainRevision; }
-    UFUNCTION()
-    void Reconcile();
+    virtual bool IsNetRelevantFor(const AActor* RealViewer, const AActor* ViewTarget, const FVector& SrcLocation) const override;
     virtual void OnRep_ReplicatedMovement() override;
     void TransferMotion(TConstArrayView<TSharedRef<GH::Planet::FFallenRock>> Parts);
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -36,11 +34,15 @@ public:
     void SaveMotion();
 
 private:
+    friend class AGHHomeScene;
     GH::Planet::FContactMotion Motion;
     TSharedPtr<const GH::Planet::FFallenRock> Rock;
+    void Reconcile();
     void BuildShape();
+    UFUNCTION()
+    void HashRelease();
 
     uint32 ShapeHash = 0;
-    UPROPERTY(ReplicatedUsing=Reconcile)
+    UPROPERTY(ReplicatedUsing=HashRelease)
     FGHRockRelease Release;
 };

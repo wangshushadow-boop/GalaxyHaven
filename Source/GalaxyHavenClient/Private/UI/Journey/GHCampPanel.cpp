@@ -850,10 +850,11 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                                 Line([Bag]{
                                     if (!Bag.IsValid()) return FText::GetEmpty();
                                     using namespace GH::Inventory;
-                                    const auto& Stock = Bag->GetSnapshot();
+                                    const auto Held = Bag->GetSnapshot().Layout.Materials();
+                                    if (!Held) return FText::GetEmpty();
                                     return FText::FromString(FString::Printf(TEXT("%s  %d     %s  %d     %s  %d     %s  %d"),
-                                        MaterialName(Wood),Stock.Quantity(Wood),MaterialName(Metal),Stock.Quantity(Metal),
-                                        MaterialName(Plank),Stock.Quantity(Plank),MaterialName(Brick),Stock.Quantity(Brick)));
+                                        MaterialName(Wood),(*Held)[Wood],MaterialName(Metal),(*Held)[Metal],
+                                        MaterialName(Plank),(*Held)[Plank],MaterialName(Brick),(*Held)[Brick]));
                                 })
                             ]
                             + SHorizontalBox::Slot().AutoWidth()

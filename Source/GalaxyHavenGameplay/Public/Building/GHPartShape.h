@@ -35,6 +35,7 @@ namespace GH::Building::Module
 
     GALAXYHAVENGAMEPLAY_API uint8 EncodeRotation(int32 Turns);
     GALAXYHAVENGAMEPLAY_API FQuat Orientation(uint8 Rotation);
+    GALAXYHAVENGAMEPLAY_API FVector TiltAxis(FQuat Rotation, bool bPreferY);
     // 按给定顺序保留每种不同姿态的首个旋转编号，位号与 Orientation 对应。
     GALAXYHAVENGAMEPLAY_API uint32 DistinctPoses(TConstArrayView<FPiece> Parts, TConstArrayView<uint8> Order);
     inline FQuat PlacementRotation(int32 Turns, const FQuat& Twist)

@@ -28,7 +28,7 @@ public:
         FGHDragRay Drag = {}, FGHGrip Grip = {},
         FQuat Twist = FQuat::Identity,
         EGHBuildPattern Pattern = EGHBuildPattern::Plane, int32 Layers = 1,
-        int32 PreviousEnd = 0, FGHStockPayment* Payment = nullptr) const;
+        int32 PreviousEnd = 0, FGHStockPayment* Payment = nullptr, const FQuat* Heading = nullptr) const;
     GH::Building::EPlacement Decide(const FGHBuildRequest& Request, int32& PieceId);
 private:
     UFUNCTION(Server, Reliable)
