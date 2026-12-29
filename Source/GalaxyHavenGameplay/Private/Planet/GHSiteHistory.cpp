@@ -33,7 +33,7 @@ void UGHPlanetInstance::RecordGroundChange(TConstArrayView<FIntVector> Dirty, TC
 {
     using namespace GH::Planet;
     FBox Bounds(ForceInit);
-    for (const auto Key : Dirty) Bounds += FHomeTerrain::ChunkBounds(Frame().CenterCm, Key);
+    for (const auto Key : Dirty) Bounds += Frame().ToWorld(FHomeTerrain::ChunkBoundsM(Key));
     for (const int32 Id : TreeIds)
     {
         const auto Trees = HomeTerrain->Trees();

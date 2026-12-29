@@ -203,7 +203,7 @@ flowchart LR
 | Planet、Terrain | 球网、短弧与空间路径、[选点与间距](../Source/GalaxyHavenGameplay/Private/Planet/GHSurfaceSites.cpp)、顶点面积与汇流、密度及挖填 | 星球模板、随机种子、[降雨与湖泊](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeClimate.cpp)、河床、矿层和采集结算 |
 | Voxel | 单元分块、格点采样、受影响块反查、多观察者需求合并、排序和订阅判定 | [区块加载](../Source/GalaxyHavenGameplay/Private/Planet/GHChunkStreaming.cpp)、[地形编辑](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp)、碰撞和同步 |
 
-[依赖锁](../dependencies.yaml)指向 GameTools `64b9856`。已验证 Linux 独立安装包及游戏侧的安装消费测试。UE 链接仍需对应平台的引擎工具链。
+[依赖锁](../dependencies.yaml)指向 GameTools `ee46fd7`。已验证 Linux 独立安装包及游戏侧的安装消费测试。UE 链接仍需对应平台的引擎工具链。
 
 [UE 外部模块](../Source/ThirdParty/GameTools/GameTools.Build.cs)读取游戏侧 `BuildArtifacts/GameTools/<平台>` 中的安装头和静态库。开发构建允许使用平级工作树。锁定构建要求干净的指定提交，需先确认包含所需接口的 GameTools 版本已发布，再更新锁并从干净环境验证[安装消费](../Tests/gametools_install_test.cpp)。仅有本机头文件或旧安装包不足以证明可以复现。
 
@@ -316,17 +316,17 @@ python3 Tests/verify_journey.py --quick DebugServer DebugDomains DebugPreset Deb
 
 ### P3 星球与区域
 
-- **P3.1**　专服按[可登陆目录](../Config/DefaultGame.ini)选择星位、模板、直径与加载策略。双端依据同一描述生成地表，核验版本与配置摘要。增加苔谷 A2 只需登记已有公共节点，复用初林的地貌与加载策略。
-- **P3.2**　[星球实例](../Source/GalaxyHavenGameplay/Public/Planet/GHPlanetInstance.h)提供世界厘米与星心局部米换算、重力和地表查询，关联地形、建筑及专服生态。移动、战斗、施工和场景装卸共用这套查询。仍为一服一星，状态保留至进程结束。
-- **P3.3**　GameTools 合并区块需求。UE 安装完成后按变化区块通知[区域组件](../Source/GalaxyHavenGameplay/Private/Planet/GHRegionPresence.cpp)。物件跨块时整批只判断一次，最后一块离场才停用。箱子和工坊自行切换碰撞与外观，区域通知无权结算工单、修改库存或删除建筑。
+- **P3.1**　专服按[可登陆目录](../Config/DefaultGame.ini)选择星位、模板、直径与加载策略。双端依据同一描述生成地表，核验版本与配置摘要。苔谷 A2 只登记现有节点，复用初林地貌与加载策略。专服用 GameTools 的闭区间映射选取直径，支持固定值。下局预设单独指定家园。校验拒绝伪主星与缺少水系的资源林。
+- **P3.2**　[星球实例](../Source/GalaxyHavenGameplay/Public/Planet/GHPlanetInstance.h)提供世界厘米与星心局部米换算、重力和地表查询，关联地形、建筑及专服生态。地锚和区块共用坐标换算。感知和近战射线等待沿途碰撞就绪。休眠保留当代生命上限，复活才读取新配置。仍为一服一星，状态保留至进程结束。
+- **P3.3**　GameTools 合并区块需求。UE 安装完成后按变化区块通知[区域组件](../Source/GalaxyHavenGameplay/Private/Planet/GHRegionPresence.cpp)。物件跨块时整批只判断一次，最后一块离场才停用。箱子和工坊自行切换碰撞与外观，区域通知无权结算工单、修改库存或删除建筑。营地和工坊按完整外观和作业区的并集订阅，施工占地不变。
 
-Linux 独立测试通过 GameTools 109 项、GalaxyHaven 5 项。用临时 C++ 测试替身验证目录越界、模板和摘要冲突、跨块切换及重开。四个观察者的 11,170 条需求合并为 4,205 块，顺序和订阅结果与迁移前一致。区域组件随机切换 10 万次未发现重复或遗漏通知。
+Linux 独立测试通过 GameTools 110 项、GalaxyHaven 5 项。用临时 C++ 测试替身验证目录越界、模板和摘要冲突、跨块切换及重开。四个观察者的 11,170 条需求合并为 4,205 块，顺序和订阅结果与迁移前一致。区域组件随机切换 10 万次未发现重复或遗漏通知。离线复核覆盖 42 组野兽生命配置、150 米视线逐段缺块、平移星心和设施模型旋转。
 
-当前缺少 UE 5.9 编辑器及 Linux v26 SDK，重构前后均无法实跑引擎联测。下列 H1 重开用例比较实际编辑点、回填材料、构件损伤、残件与碰撞。三颗星分别核对专服和两端的种子、校验值、落点与碰撞。
+当前缺少 UE 5.9 编辑器及 Linux v26 SDK，重构前后均无法实跑引擎联测。下列 H1 重开用例比较实际编辑点、回填材料、构件损伤、残件与碰撞。三颗星分别核对专服和两端的种子与地形摘要。每次连接按票据槽和玩家身份核对落点，按区域、批次和修订核对碰撞。交换两端摘要的反例已通过脚本测试。
 
 ```bash
 python3 Scripts/workspace.py build all --locked
-python3 Tests/verify_journey.py --quick Terrain HomeReopen
+python3 Tests/verify_journey.py --quick Terrain HomeReopen TrainingServer ContactServer WildServer
 python3 Tests/verify_planets.py home 500 a2 --restore
 ```
 

@@ -2,6 +2,8 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Building/GHBuildValidation.h"
+#include "Building/GHBuildingGrid.h"
+#include "Planet/GHHomeTerrain.h"
 #include "Building/GHStockSolid.h"
 #include "Inventory/GHStock.h"
 #include "Engine/World.h"
@@ -43,6 +45,36 @@ bool FGHStockGroundTest::RunTest(const FString&)
                 Validation::CheckLoad({P},{},Risk) == EPlacement::Ready && !Risk)) return false;
         }
     }
+
+    // 三轴均平移，格点落在八块共享顶点。地形用星心局部米，建筑索引用世界厘米。
+    const GH::Planet::FPlanetFrame Shifted{FVector(85400., -52300., 31700.)};
+    const FVector Site(83000., -47500., 41300.);
+    const FBox Corner(Site, Site);
+    const auto Keys = GH::Planet::FChunkBox::FromWorld(Shifted, Corner);
+    using GH::Planet::FHomeTerrain;
+    TestTrue(TEXT("负轴共享格点两侧的区块都受影响"), Keys &&
+        Keys->Min == FIntVector(-2, 1, 3) && Keys->Max == FIntVector(-1, 2, 4) &&
+        FHomeTerrain::IntersectsChunk(Shifted, Keys->Min, Corner) &&
+        FHomeTerrain::IntersectsChunk(Shifted, Keys->Max, Corner) &&
+        !FHomeTerrain::IntersectsChunk(Shifted, FIntVector(0), Corner) &&
+        !FHomeTerrain::IntersectsChunk(Shifted, Keys->Max, FBox(ForceInit)));
+
+    auto Anchor = P;
+    Anchor.Floor = FTransform(Site);
+    Anchor.Rotation = 0;
+    Anchor.Spec.Shape = EGHShape::Rod1;
+    Anchor.LocalCm = FIntVector(0, 0, 50);
+    auto Other = Anchor;
+    Other.Id = Other.FloorId = 2;
+    Other.Floor.AddToTranslation(FVector(300., 0., 0.));
+    const TArray<FPiece> Parts{Anchor, Other};
+    FBuildingGrid Grid;
+    Grid.Reset(Parts);
+    const TSet<FIntVector> Samples{FIntVector(-25, 48, 96)};
+    const auto Indexed = Module::AffectedFootings(&Grid, Parts, Shifted, Samples);
+    const auto Scanned = Module::AffectedFootings(nullptr, Parts, Shifted, Samples);
+    TestTrue(TEXT("平移星心后格点只影响一米内的地锚，索引与全扫一致"),
+        Indexed.Num() == 1 && Indexed.Contains(0) && Scanned.Num() == 1 && Scanned.Contains(0));
 
     P.Rotation = 2;
     P.LocalCm.Z = Module::GroundHeight(P);

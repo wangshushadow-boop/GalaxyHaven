@@ -7,6 +7,7 @@
 #include "Data/GHOfferRules.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Debug/GHBusinessValidation.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Crc.h"
@@ -40,6 +41,13 @@ namespace GH::Debug
         FParameterRegistry()
         {
             Items.Append(Table, UE_ARRAY_COUNT(Table));
+            if (const auto* Home = GetDefault<UGHPlanetCatalog>()->StartSite({}, true))
+            {
+                auto& Size = Items[uint16(P::NewDiameter)];
+                Size.Min = Home->MinDiameterM;
+                Size.Max = Home->MaxDiameterM;
+                Size.Setting = Home->DefaultDiameterM ? Home->DefaultDiameterM : Home->MinDiameterM;
+            }
 #if WITH_DEV_AUTOMATION_TESTS
             if (Data::UseItemFixture())
             {

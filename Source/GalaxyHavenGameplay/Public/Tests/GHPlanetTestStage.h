@@ -4,9 +4,10 @@
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Misc/AutomationTest.h"
+#include "Tests/AutomationCommon.h"
 #include "Planet/GHHomeScene.h"
 
-namespace GH::WildlifeTests
+namespace GH::PlanetTests
 {
     enum class EStage { EmptyServer, NetworkArchery };
 
@@ -17,7 +18,7 @@ namespace GH::WildlifeTests
         auto* Game = World.GetGameState<AGHGalaxyGameState>();
         if (!Test.TestNotNull(TEXT("专服游戏状态就绪"), Game)) return false;
         const bool bShared = Stage == EStage::NetworkArchery;
-        if (!bShared && !Test.TestTrue(TEXT("空服打开野怪试验场景"), !Game->Planet().Scene() && Game->Planet().Open()))
+        if (!bShared && !Test.TestTrue(TEXT("空服打开星球试验场景"), !Game->Planet().Scene() && Game->Planet().Open()))
             return false;
         const TWeakObjectPtr<AGHGalaxyGameState> State = Game;
         const TWeakObjectPtr<AGHHomeScene> Expected = Game->Planet().Scene();
@@ -36,7 +37,7 @@ namespace GH::WildlifeTests
                 Scene->EnsureArea(FBox::BuildAABB(Origin, FVector(3800.)), 0.));
             if (!bReady && (Scene->IsLoading() || Scene->IsReady()) && bWaiting) return false;
             if (Test.TestTrue(TEXT("平地和射线所需区块激活"), bReady) && !Run(Scene, Origin) && !Test.HasAnyErrors())
-                Test.AddError(TEXT("野怪试验场景未能完成检查"));
+                Test.AddError(TEXT("星球试验场景未能完成检查"));
             if (!bShared && State->Planet().Scene() == Scene) State->Planet().Close();
             return true;
         }));

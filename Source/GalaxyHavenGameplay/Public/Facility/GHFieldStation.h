@@ -31,6 +31,12 @@ public:
     UPROPERTY(Replicated) int32 FacilityId = 0;
     static constexpr double WorkHeight = 65.;
     static FVector WorkExtent() { return FVector(70,55,60); }
+    // 安装面可能晚于激活复制。订阅两种外观和作业区的并集，换型无须重新触发区域事件。
+    static FBox LocalRegionBounds()
+    {
+        const FBox Model(FVector(-76,-49,-19), FVector(76,49,173));
+        return Model + FBox::BuildAABB(FVector(0,0,WorkHeight), WorkExtent());
+    }
     // 选址只产生候选台面。施工和服役都需要校验整个足迹的实际接地覆盖。
     static TOptional<FTransform> MillPose(const GH::Building::FPiece& Base);
     static bool MillSupport(const FTransform& Pose, TConstArrayView<GH::Building::FPiece> Parts, TArray<int32>& Supports);
@@ -76,10 +82,6 @@ private:
     int64 MetalDelayMs = 5000;
     UFUNCTION() void RefreshDisplay();
     UFUNCTION() void RefreshWorkArea();
-    FBox AreaBounds() const
-    {
-        return FBox::BuildAABB(FVector(0., 0., WorkHeight), WorkExtent()).TransformBy(GetActorTransform());
-    }
     UPROPERTY() TObjectPtr<UGHRegionPresence> Presence;
     void OnRegionChanged(EGHRegionState State);
     UPROPERTY() TObjectPtr<class UBoxComponent> WorkArea;

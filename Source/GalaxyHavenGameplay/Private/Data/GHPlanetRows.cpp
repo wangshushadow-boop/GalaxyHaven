@@ -38,8 +38,10 @@ namespace GH::Data
                 !FMath::IsWithinInclusive(Row.RiverThresholdM3, 1, 50000))
                 return TEXT("湿润星球年雨量至少 500 毫米，径流比例为 1～100%，成河阈值为 1～50000 立方米");
         }
+        else if (Row.bResourceForest)
+            return TEXT("资源林模板须有径流和成河阈值，才能生成河岸采集路线");
         else if (Row.RainfallMm > 300)
-            return TEXT("干旱家园年雨量最多 300 毫米，径流比例和成河阈值均须为零");
+            return TEXT("干旱模板年雨量最多 300 毫米，径流比例和成河阈值均须为零");
         if (!FMath::IsWithinInclusive(Row.TreeCoverPercent, 1, 100) ||
             !FMath::IsWithinInclusive(Row.TreeSpacingM, 3, 15) || !FMath::IsWithinInclusive(Row.TreeWood, 1, 50))
             return TEXT("树木候选比例须为 1～100%，间距为 3～15 米，每棵产出 1～50 份木材");
@@ -50,20 +52,21 @@ namespace GH::Data
     {
         TArray<FGHPlanetTemplateRow> Rows;
         if (auto Error = Read(PlanetTemplatesPath, Rows); !Error.IsEmpty()) return Error;
+        const auto* Catalog = GetDefault<UGHPlanetCatalog>();
         TSet<FString> Names;
         const FGHPlanetTemplateRow* Selected = nullptr;
-        for (const auto& Row : Rows)
+        for (auto& Row : Rows)
         {
             if (Row.TemplateId.IsEmpty() || Names.Contains(Row.TemplateId)) return TEXT("星球模板编号缺失或重复");
             Names.Add(Row.TemplateId);
+            Row.bResourceForest = Catalog->ResourceForests.ContainsByPredicate([&](const FString& Name)
+                { return Name.Equals(Row.TemplateId, ESearchCase::CaseSensitive); });
             if (auto Error = ValidateTemplate(Row); !Error.IsEmpty()) return Row.TemplateId + TEXT(" ") + Error;
             if (TemplateId.Equals(Row.TemplateId, ESearchCase::CaseSensitive)) Selected = &Row;
         }
-        const auto* Catalog = GetDefault<UGHPlanetCatalog>();
         if (auto Error = Catalog->Validate(Names); !Error.IsEmpty()) return Error;
         if (!Selected) return TEXT("未知星球模板 ") + TemplateId;
         Out = *Selected;
-        Out.bResourceForest = Catalog->ResourceForests.Contains(TemplateId);
         return {};
     }
 }

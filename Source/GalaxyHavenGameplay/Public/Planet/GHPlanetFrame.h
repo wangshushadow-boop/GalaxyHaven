@@ -13,6 +13,14 @@ namespace GH::Planet
 
         FVector ToWorld(FVector LocalM) const { return CenterCm + LocalM * 100.; }
         FVector ToLocal(FVector WorldCm) const { return (WorldCm - CenterCm) * .01; }
+        FBox ToWorld(const FBox& LocalM) const
+        {
+            return LocalM.IsValid ? FBox(ToWorld(LocalM.Min), ToWorld(LocalM.Max)) : FBox(ForceInit);
+        }
+        FBox ToLocal(const FBox& WorldCm) const
+        {
+            return WorldCm.IsValid ? FBox(ToLocal(WorldCm.Min), ToLocal(WorldCm.Max)) : FBox(ForceInit);
+        }
         FVector UpAt(FVector WorldCm) const { return (WorldCm - CenterCm).GetSafeNormal(); }
         FVector GravityAt(FVector WorldCm) const { return -UpAt(WorldCm); }
         // 将目标径向投到起点切面，返回切向位移（厘米）。背面或平行时无交点。

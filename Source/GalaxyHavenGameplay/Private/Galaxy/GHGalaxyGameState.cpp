@@ -74,8 +74,7 @@ void AGHGalaxyGameState::ConfigureRules(UGHDebugTuning& Store)
     Store.SetBaseline(P::SnapEnter, Placement.SnapEnterCm);
     Store.SetBaseline(P::SnapExit, Placement.SnapExitCm);
     // 下局预设只适用于独立家园。
-    const auto* Definition = GetDefault<UGHPlanetCatalog>()->Find(Chart.Generation.PlanetId);
-    if (Definition && Definition->HomeSlot > 0)
+    if (Chart.Generation.PlanetId.Equals(GetDefault<UGHPlanetCatalog>()->PresetHomeId, ESearchCase::CaseSensitive))
     {
         Store.SetBaseline(P::NewSeed, Chart.Generation.TerrainSeed);
         Store.SetBaseline(P::NewDiameter, Chart.Generation.DiameterM);

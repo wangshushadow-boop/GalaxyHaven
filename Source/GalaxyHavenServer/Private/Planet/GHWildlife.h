@@ -47,7 +47,7 @@ private:
     struct FRest
     {
         TOptional<GH::AI::FSpawnPose> Pose;
-        int32 Health = 0, Generation = 0;
+        int32 Health = 0, LifeHealth = 0, Generation = 0;
         EGHWildPhase Phase = EGHWildPhase::Roam;
         double PhaseStart = 0., PhaseDuration = 0.;
         TOptional<double> HealAfter;

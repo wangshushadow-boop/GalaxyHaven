@@ -4,7 +4,6 @@
 #include "Engine/World.h"
 #include "Planet/GHHomeTerrain.h"
 #include "Planet/GHPlanetCatalog.h"
-#include "Settings/GHRuleDefaults.h"
 
 TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& World)
 {
@@ -15,14 +14,22 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
 
     const auto* Catalog = GetDefault<UGHPlanetCatalog>();
     const TCHAR* Args = FCommandLine::Get();
-    FString Id = Catalog->DefaultId;
-    FParse::Value(Args, TEXT("GHPlanet="), Id);
-    const auto* Definition = Catalog->Find(Id);
-    if (!Definition)
+    FString Requested, TemplateId, Diameter, PresetSeed, PresetDiameter;
+    const bool bPlanet = FParse::Value(Args, TEXT("GHPlanet="), Requested);
+    const bool bTemplate = FParse::Value(Args, TEXT("GHPlanetTemplate="), TemplateId);
+    const bool bDiameter = FParse::Value(Args, TEXT("GHPlanetDiameter="), Diameter);
+    const bool bSeed = FParse::Value(Args, TEXT("GHDebugTerrainSeed="), PresetSeed);
+    const bool bSize = FParse::Value(Args, TEXT("GHDebugDiameter="), PresetDiameter);
+    const bool bPreset = bSeed || bSize;
+    const auto* Definition = Catalog->StartSite(Requested, bPreset);
+    if (!Definition || (bPlanet && Requested.IsEmpty()) || (bTemplate && TemplateId.IsEmpty()) ||
+        (bPreset && (!GH::Debug::Enabled() || bDiameter || bTemplate)))
     {
-        UE_LOG(LogTemp, Error, TEXT("未配置可登陆的星球 %s"), *Id);
+        UE_LOG(LogTemp, Error, TEXT("登陆星球或家园预设无效或冲突 planet=%s preset=%d"), *Requested, int32(bPreset));
         return nullptr;
     }
+    const FString& Id = Definition->Id;
+    if (TemplateId.IsEmpty()) TemplateId = Definition->Templates[0];
 
     Seed = Map->Seed;
     const auto ToString = [](std::string_view Value)
@@ -41,7 +48,8 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
         Planet.Name = ToString(Source.Name);
         Planet.Arm = ToString(Source.Arm);
         Planet.Resources = ToString(Source.Resources);
-        Planet.DiameterM = Source.DiameterM;
+        const auto* Site = Catalog->Find(Planet.Id);
+        Planet.DiameterM = Site ? Site->DiameterFor(Seed) : Source.DiameterM;
         Planet.Position = FVector2f(Source.X, Source.Y) / float(GH::Galaxy::DiskRadius);
         Indices.Add(Planet.Id, Planets.Num() - 1);
         if (Planet.Id.Equals(Id, ESearchCase::CaseSensitive)) PublicSite = &Source;
@@ -64,9 +72,10 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
         if (!GH::Galaxy::TryAddHome(LocalMap, Definition->HomeSlot)) return nullptr;
         const auto& Source = LocalMap.Planets.back();
         TerrainSeed = Source.TerrainSeed;
+        DiameterM = Definition->DiameterFor(Seed);
         HomePosition = FVector2f(Source.X, Source.Y) / float(GH::Galaxy::DiskRadius);
-        DiameterM = GH::Defaults::NewDiameter;
-        if (const auto* Tuning = World.GetSubsystem<UGHDebugTuning>())
+        if (const auto* Tuning = World.GetSubsystem<UGHDebugTuning>(); Tuning &&
+            Id.Equals(Catalog->PresetHomeId, ESearchCase::CaseSensitive))
         {
             TerrainSeed = Tuning->Configured(EGHParam::NewSeed, TerrainSeed);
             DiameterM = Tuning->Configured(EGHParam::NewDiameter, DiameterM);
@@ -80,20 +89,17 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
             return nullptr;
         }
         TerrainSeed = PublicSite->TerrainSeed;
-        DiameterM = PublicSite->DiameterM;
+        DiameterM = Planets[Indices.FindChecked(Id)].DiameterM;
     }
 
     // 显式指定的测试世界优先。只接受完整整数，避免截断、溢出后误用合法值。
-    const auto ReadNumber = [Args](const TCHAR* Key, auto& Value)
+    const auto ReadNumber = [](const FString& Text, auto& Value)
     {
-        FString Text;
-        return !FParse::Value(Args, Key, Text) || (LexTryParseString(Value, *Text) && LexToString(Value) == Text);
+        return LexTryParseString(Value, *Text) && LexToString(Value) == Text;
     };
-    if (GH::Debug::Enabled() && (!ReadNumber(TEXT("GHDebugTerrainSeed="), TerrainSeed) ||
-        (bHome && !ReadNumber(TEXT("GHDebugDiameter="), DiameterM)))) return nullptr;
-    if (!ReadNumber(TEXT("GHPlanetDiameter="), DiameterM)) return nullptr;
-    FString TemplateId = Definition->Templates[0];
-    FParse::Value(Args, TEXT("GHPlanetTemplate="), TemplateId);
+    if ((bSeed && !ReadNumber(PresetSeed, TerrainSeed)) ||
+        (bSize && !ReadNumber(PresetDiameter, DiameterM)) ||
+        (bDiameter && !ReadNumber(Diameter, DiameterM))) return nullptr;
     auto Field = GH::Planet::FHomeTerrain::SelectPlanet(World, Id, DiameterM, TerrainSeed, TemplateId, Generation);
     if (!Field) return nullptr;
     if (!bHome) Planets[Indices.FindChecked(Id)].DiameterM = DiameterM;
@@ -103,7 +109,8 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
 
 TOptional<FGHChartPlanet> FGHGalaxyChart::LandingNode(const FGHPlanetDefinition& Definition) const
 {
-    if (Planets.IsEmpty() || Planets[0].Previous != INDEX_NONE || Planets[0].Position != FVector2f::ZeroVector ||
+    if (Planets.IsEmpty() || !Planets[0].Id.Equals(UTF8_TO_TCHAR(GH::Galaxy::CentralId), ESearchCase::CaseSensitive) ||
+        Planets[0].Previous != INDEX_NONE || Planets[0].bFree || Planets[0].Position != FVector2f::ZeroVector ||
         !Generation.PlanetId.Equals(Definition.Id, ESearchCase::CaseSensitive)) return {};
     // 生成顺序始终是主星在前，上游先于下游。验证整张航线图，排除断链和循环。
     const FGHChartPlanet* Selected = nullptr;

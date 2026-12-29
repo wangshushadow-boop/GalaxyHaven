@@ -10,7 +10,7 @@ from journey_peers import verify_results
 _RESULT = re.compile(r"Test Completed\. Result=\{(\w+)\}.*?Path=\{([^}]+)\}")
 
 
-def wait_for_tests(tests, processes, *, starts=None):
+def wait_for_tests(tests, processes, *, starts=None, timeout=190):
     """每份日志只读新增的完整行。换图前还须等客户端自动化队列排空。"""
     pending = defaultdict(set)
     for path, name in tests:
@@ -20,7 +20,7 @@ def wait_for_tests(tests, processes, *, starts=None):
     for path in pending:
         offsets.setdefault(path, 0)
     failed = False
-    deadline = time.monotonic() + 190
+    deadline = time.monotonic() + timeout
     while pending and time.monotonic() < deadline:
         for path, offset in offsets.items():
             if not path.exists():

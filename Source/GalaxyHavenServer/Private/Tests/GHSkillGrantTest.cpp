@@ -11,7 +11,7 @@
 #include "Misc/ScopeExit.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Players/GHPlayerSession.h"
-#include "Tests/GHWildTestStage.h"
+#include "Tests/GHPlanetTestStage.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHSkillGrantTest, "GalaxyHaven.Server.SkillGrant",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -23,7 +23,7 @@ bool FGHSkillGrantTest::RunTest(const FString&)
         if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
     if (!TestNotNull(TEXT("需要开启技能测试表的专服"), World)) return false;
 
-    return GH::WildlifeTests::OnStage(*this, *World, [this, World](AGHHomeScene*, FVector Origin)
+    return GH::PlanetTests::OnStage(*this, *World, [this, World](AGHHomeScene*, FVector Origin)
     {
         using A = EGHAction;
         using R = EGHResult;

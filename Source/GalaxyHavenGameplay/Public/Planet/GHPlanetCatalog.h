@@ -29,7 +29,10 @@ struct FGHPlanetDefinition
     UPROPERTY() TArray<FString> Templates;
     UPROPERTY() int32 MinDiameterM = 0;
     UPROPERTY() int32 MaxDiameterM = 0;
+    UPROPERTY() int32 DefaultDiameterM = 0; // 未指定时按银河种子在区间内采样。
     UPROPERTY() FString Streaming;
+
+    int32 DiameterFor(uint32 GalaxySeed) const;
 
     bool Allows(const FString& TemplateId, int32 DiameterM) const
     {
@@ -46,11 +49,13 @@ class GALAXYHAVENGAMEPLAY_API UGHPlanetCatalog : public UObject
     GENERATED_BODY()
 public:
     UPROPERTY(Config) FString DefaultId;
+    UPROPERTY(Config) FString PresetHomeId;
     UPROPERTY(Config) TArray<FGHPlanetDefinition> Planets;
     UPROPERTY(Config) TArray<FGHStreamingRadii> Policies;
     UPROPERTY(Config) TArray<FString> ResourceForests;
 
     const FGHPlanetDefinition* Find(const FString& Id) const;
+    const FGHPlanetDefinition* StartSite(const FString& Requested, bool bPreset) const;
     const FGHStreamingRadii* Policy(const FString& Key) const;
     FString Validate(const TSet<FString>& TemplateIds) const;
 };

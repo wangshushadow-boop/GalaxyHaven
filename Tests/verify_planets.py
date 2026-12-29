@@ -14,6 +14,9 @@ from journey_session import wait_for_tests
 from verify_journey import ROOT, workspace
 
 
+# 星球用例在 UE 内等待 300 秒，另给进程启动和结果写入留出时间。
+PLANET_TIMEOUT = 330
+
 # 同一银河种子比较大小。干旱家园另测一个种子，覆盖非默认初始地貌。
 CASES = {"home": ("H1", 200, "Home", 2026), "arid": ("H1", 240, "Arid", 3141),
          "a2": ("A2", 500, "Forest", 2026),
@@ -44,34 +47,40 @@ def one(text, pattern):
 
 
 def check_landings(logs, seed):
-    # 每次连接有自己的降落中心，不能要求两名玩家的区域校验值相同。
-    natural = r"GalaxyHaven landing region player=(\S+) region=(\d+) natural=(\w+)"
+    # 票据槽由启动器分配。重连仍用第一槽，但 UE 玩家编号、控制器和区域批次均属于新连接。
     server = logs["Server"]
-    regions = {(player, area): crc for player, area, crc in re.findall(natural, server)}
-    ready = r"GalaxyHaven building ready player=(\S+) rev=(\d+) terrain=(\d+) parts=\d+ region=(\d+) crc=(\w+)"
-    landed = [(area, regions.get((player, area)), build, terrain, crc)
-              for player, build, terrain, area, crc in re.findall(ready, server)]
-    require(server.count("GalaxyHaven landing: up=") == len(landed) == len(logs) - 1,
-            "专服安全降落与碰撞确认次数不符")
-    # 双端站稳后、传送到采集点之前采样。按玩家编号匹配，允许角色移动校正带来的厘米级误差。
-    landing = rf"ResourceLanding galaxy={seed} player=(\d+) x=([-\d.]+) y=([-\d.]+) z=([-\d.]+)"
-    positions = {player: tuple(map(float, xyz)) for player, *xyz in re.findall(landing, server)}
-    require(len(positions) == 2, "专服银河种子或初始落点人数不符")
-    expected = []
-    for name, text in logs.items():
-        if name == "Server":
-            continue
-        if name.startswith("Client"):
-            player, *xyz = one(text, landing)
-            require(player in positions and math.dist(positions.pop(player), tuple(map(float, xyz))) <= 5.,
-                    name + " 玩家身份或落点与专服不一致")
-        _, area, digest = one(text, natural)
-        pattern = rf"GalaxyHaven landing confirmed region={area} rev=(\d+) terrain=(\d+) crc=(\w+)"
-        confirmations = re.findall(pattern, text)
-        require(confirmations, name + " 缺少降落碰撞确认")
-        expected.append((area, digest, *confirmations[-1]))
-    require(all(row[1] for row in landed) and sorted(landed) == sorted(expected),
-            "双端降落区域的天然地形、修订或碰撞与专服不一致")
+    first, _, reopened = server.partition("GalaxyHaven home close terrain=2")
+    visits = [("Client1", first, 0, "0"), ("Client2", first, 1, "0")]
+    if "Reopen" in logs:
+        visits.append(("Reopen", reopened, 0, "2"))
+    require(server.count("GalaxyHaven landing: up=") == server.count("GalaxyHaven building ready ") ==
+            server.count("ResourceLanding ") == len(visits), "专服安全降落、碰撞确认或落点采样次数不符")
+
+    def position(text, player):
+        return one(text, rf"ResourceLanding galaxy={seed} player={player} x=([-\d.]+) y=([-\d.]+) z=([-\d.]+) controller=(\S+)")
+
+    def natural(text, controller, area):
+        return one(text, rf"GalaxyHaven landing region player={re.escape(controller)} region={area} natural=([0-9a-f]{{8}})\b")
+
+    players = set()
+    for name, session, slot, revision in visits:
+        text = logs[name]
+        actor, build, terrain, area, crc, player, batch = one(session,
+            r"GalaxyHaven building ready player=(\S+) rev=(\d+) terrain=(\d+) parts=\d+ region=([1-9]\d*) "
+            rf"crc=([0-9a-f]{{8}}) id=(\d+) slot={slot} batch=([1-9]\d*)\b")
+        require((build, terrain) == ("0", revision) and (revision, player) not in players,
+                name + " 入场修订或玩家身份不符")
+        players.add((revision, player))
+        require(text.count("ResourceLanding ") == 1, name + " 落点采样次数不符")
+        *origin, owner = position(session, player)
+        *xyz, local = position(text, player)
+        require(owner == actor and math.dist(tuple(map(float, origin)), tuple(map(float, xyz))) <= 5.,
+                name + " 玩家身份或落点与专服不一致")
+        require(natural(session, actor, area) == natural(text, local, area), name + " 降落区域天然地形不一致")
+        # 换区或追平可能产生多次确认，只接受专服放行该玩家所用的区域与批次。
+        confirmed = one(text, rf"GalaxyHaven landing confirmed region={area} rev=(\d+) terrain=(\d+) "
+                              rf"crc=([0-9a-f]{{8}}) player={re.escape(local)} batch={batch}\b")
+        require(confirmed == (build, terrain, crc), name + " 降落区域修订或碰撞不一致")
 
 
 def collect(folder, names, case, serial):
@@ -153,12 +162,14 @@ def run(editor, case, args):
         log = start(name, address, "-game", rhi, "-windowed", "-RenderOffscreen", "-ResX=900", "-ResY=600",
                     f"-GameUserSettingsIni={folder / name}.ini",
                     f"-ExecCmds=t.MaxFPS 60,gh.GrassDensity {density},Automation Now;RunTests ^{test}$",
-                    "-TestExit=Automation Test Queue Empty")
+                    *([] if name == "Reopen" else ["-TestExit=Automation Test Queue Empty"]))
         return log, test
 
     try:
         test = "GalaxyHaven.Server.ResourceRace"
         options = [f"-GHPlanetTemplate={template}"] if template == "Arid" else []
+        if args.restore:
+            options.append("-GHResourceRestore")
         if not args.serial:
             options.append("-useperfthreads")
         log = start("Server", f"/Engine/Maps/Entry?GalaxySeed={seed}", "-server", "-nullrhi",
@@ -166,15 +177,18 @@ def run(editor, case, args):
                     f"-GHPlanet={planet}", f"-GHPlanetDiameter={size}", f"-ExecCmds=Automation Now;RunTests ^{test}$")
         server = processes["Server"]
         address = workspace.wait_for_server(server, log)
-        tests = [(log, test), *(client(n, "GalaxyHaven.Network.ResourceRace") for n in ("Client1", "Client2"))]
-        require(wait_for_tests(tests, [server]), "双端竞采未通过")
+        tests = [client(n, "GalaxyHaven.Network.ResourceRace") for n in ("Client1", "Client2")]
+        # 重开模式下专服要等新玩家站稳才结束测试，先让竞采双端自动退出。
+        if not args.restore:
+            tests.append((log, test))
+        require(wait_for_tests(tests, [server], timeout=PLANET_TIMEOUT), "双端竞采未通过")
         if args.restore:
             deadline = time.monotonic() + 90
             while "GalaxyHaven home close terrain=2" not in read_log(log):
                 require(time.monotonic() < deadline and server.poll() is None, "未等到空服卸载")
                 time.sleep(.25)
-            require(wait_for_tests([client("Reopen", "GalaxyHaven.Network.ResourceRestore")], [server]),
-                    "空服重开后未追平")
+            require(wait_for_tests([(log, test), client("Reopen", "GalaxyHaven.Network.ResourceRestore")],
+                                   [server], timeout=PLANET_TIMEOUT), "空服重开后未追平")
         collect(folder, processes, case, args.serial)
     finally:
         for process in reversed(processes.values()):

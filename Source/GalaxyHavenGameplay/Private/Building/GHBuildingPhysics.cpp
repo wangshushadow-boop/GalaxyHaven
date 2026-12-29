@@ -13,25 +13,27 @@ using namespace GH::Building;
 
 bool UGHBuildingState::PrepareFootings(const TMap<FIntVector, float>& Samples)
 {
-    auto* Scene = ActiveScene();
+    const auto& WorldPlanet = CastChecked<AGHGalaxyGameState>(GetOwner())->Planet();
+    auto* Scene = WorldPlanet.Scene();
     if (!GetOwner()->HasAuthority() || !Scene || !Scene->IsReady() || !FootingsReady()) return false;
     if (HomePieces.IsEmpty()) return true;
     // 结算前按含断裂的最终格点查全局索引，未驻留的固定件也参与筛选。
     TSet<FIntVector> Points;
     Samples.GetKeys(Points);
-    const auto Candidates = Module::AffectedFootings(Grid(), HomePieces, GH::Planet::FrameFor(GetWorld()).CenterCm, Points);
+    const auto Candidates = Module::AffectedFootings(Grid(), HomePieces, WorldPlanet.Frame(), Points);
     return Module::EnsureFootingAreas(*Scene, HomePieces, Candidates);
 }
 
 void UGHBuildingState::RefreshFootings(const TArray<FIntVector>& Dirty, const TSet<FIntVector>& Points)
 {
-    auto* Scene = ActiveScene();
-    const FVector Center = GH::Planet::FrameFor(GetWorld()).CenterCm;
     if (!GetOwner()->HasAuthority() || (Points.IsEmpty() && FootingsReady())) return;
+    const auto& WorldPlanet = CastChecked<AGHGalaxyGameState>(GetOwner())->Planet();
+    const auto& Frame = WorldPlanet.Frame();
+    auto* Scene = WorldPlanet.Scene();
     if (!Scene || !Scene->IsReady())
     {
         // 施工已经结算但碰撞安装失败时，把本次地锚留给重开后的现场复核。
-        for (int32 Index : Module::AffectedFootings(Grid(), HomePieces, Center, Points))
+        for (int32 Index : Module::AffectedFootings(Grid(), HomePieces, Frame, Points))
             PendingFootings.Add(HomePieces[Index].Id);
         return;
     }
@@ -42,7 +44,7 @@ void UGHBuildingState::RefreshFootings(const TArray<FIntVector>& Dirty, const TS
     const auto Touched = [&](const FBox& Bounds)
     {
         for (const auto& Key : Dirty)
-            if (GH::Planet::FHomeTerrain::IntersectsChunk(Center,Key,Bounds)) return true;
+            if (GH::Planet::FHomeTerrain::IntersectsChunk(Frame, Key, Bounds)) return true;
         return false;
     };
     for (const auto& Pair : Scene->Debris)
@@ -55,7 +57,7 @@ void UGHBuildingState::RefreshFootings(const TArray<FIntVector>& Dirty, const TS
         }
     }
     // 跨区块的长杆只复核一次。重试按编号重新取现场，不能依赖本次有脏区块。
-    auto Candidates = Module::AffectedFootings(Grid(),HomePieces,Center,Points);
+    auto Candidates = Module::AffectedFootings(Grid(), HomePieces, Frame, Points);
     for (const int32 Id : Retry)
     {
         const int32 Index = Algo::BinarySearchBy(HomePieces,Id,&FPiece::Id);

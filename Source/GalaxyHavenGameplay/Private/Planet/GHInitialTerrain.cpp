@@ -22,7 +22,7 @@ namespace GH::Planet
         namespace Terrain = gametools::terrain;
 
         // 算法、坐标约定和量化规则随地表版本更新，独立于星图版本。
-        constexpr int32 SurfaceVersion = 11;
+        constexpr int32 SurfaceVersion = 12;
 
         TOptional<FGHPlanetGeneration> Describe(const FString& Id, int32 Diameter, uint32 Seed,
             int32 Candidate, const FString& TemplateId, FGHPlanetTemplateRow& Config)
@@ -39,7 +39,7 @@ namespace GH::Planet
             // 只按固定顺序摘要生成参数，排除备注和结构体填充字节。
             const auto& Radii = *Catalog->Policy(Definition->Streaming);
             FString Values = Id + TEXT("|") + Config.TemplateId + TEXT("|") + Radii.Key;
-            for (int32 Value : {Definition->HomeSlot, Definition->MinDiameterM, Definition->MaxDiameterM,
+            for (int32 Value : {Definition->HomeSlot, Definition->MinDiameterM, Definition->MaxDiameterM, Definition->DefaultDiameterM,
                 Radii.CoreM, Radii.ActiveM, Radii.PreloadM, Radii.CacheM, int32(Config.bResourceForest),
                 Config.ReliefM, Config.RegionScaleM, Config.RidgeHeightM, Config.RidgeHalfWidthM,
                 Config.CaveRadiusM, Config.CaveDepthM, Config.SoilDepthM, Config.PlateauRadiusM, Config.PassOffsetM,

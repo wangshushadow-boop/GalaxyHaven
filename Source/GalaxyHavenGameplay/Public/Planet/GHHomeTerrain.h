@@ -175,8 +175,12 @@ namespace GH::Planet
         uint32 LandmarkCRC() const;
         static constexpr int32 ChunkSize = 24;
         static constexpr int32 ChunkHalo = 1;
-        static FBox ChunkBounds(FVector Center, FChunkKey Key);
-        static bool IntersectsChunk(FVector Center, FChunkKey Key, const FBox& WorldBounds);
+        static FBox ChunkBoundsM(FChunkKey Key)
+        {
+            const FVector Min = FVector(Key) * ChunkSize;
+            return FBox(Min, Min + FVector(ChunkSize));
+        }
+        static bool IntersectsChunk(const FPlanetFrame& Frame, FChunkKey Key, const FBox& WorldBounds);
         static constexpr double TunnelLength = Defaults::TerrainDepth;
         bool MayHaveSurface(const FChunkSamples& Samples) const;
         // 天然数据始终共享。现场构网只复制密度变化，后台着色还需复制回填材料。

@@ -11,7 +11,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
-#include "Tests/GHWildTestStage.h"
+#include "Tests/GHPlanetTestStage.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
@@ -30,7 +30,7 @@ bool FGHWildFightTest::RunTest(const FString&)
     auto* AI = World->GetSubsystem<UGHWildlife>();
     if (!TestNotNull(TEXT("野怪服务"), AI)) return false;
 
-    return GH::WildlifeTests::OnStage(*this, *World, [this, World, AI](AGHHomeScene*, FVector Origin)
+    return GH::PlanetTests::OnStage(*this, *World, [this, World, AI](AGHHomeScene*, FVector Origin)
     {
         // 在星球外侧的临时平地推进实际模拟，用同一堵墙测试发现、扑咬和玩家攻击。
         auto* Controller = World->SpawnActor<APlayerController>();

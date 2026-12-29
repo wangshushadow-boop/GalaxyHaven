@@ -331,7 +331,7 @@ FireRedBrick_Wood,2003,Wood,1,每炉消耗一份木材
 
 ### [PlanetTemplates.csv](World/PlanetTemplates.csv)　家园与初林
 
-[登陆目录](../Config/DefaultGame.ini)引用的模板须各有一行，`TemplateId` 区分大小写。专服默认选择湿润家园 `Home`，加 `-GHPlanetTemplate=Arid` 选择干旱家园。初林 A1 和苔谷 A2 共用 `Forest`。模板随新世界生效。修改数值后重新导入，专服与客户端需使用相同版本的资产。表中不保存本局地表种子和星球直径，这两项来自服务端发布的生成描述。
+[登陆目录](../Config/DefaultGame.ini)引用的模板须各有一行，`TemplateId` 区分大小写。专服默认选择湿润家园 `Home`，加 `-GHPlanetTemplate=Arid` 选择干旱家园。初林 A1 和苔谷 A2 共用 `Forest`。列入 `ResourceForests` 的模板必须有径流和成河阈值，河岸采集路线依赖这两项。模板随新世界生效。修改数值后重新导入，专服与客户端需使用相同版本的资产。表中不保存本局地表种子和星球直径，这两项来自服务端发布的生成描述。
 
 | 字段 | 用途 | 允许范围（整数，长度用米） |
 |---|---|---|

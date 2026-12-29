@@ -13,7 +13,7 @@
 #include "Misc/AutomationTest.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHWildBeast.h"
-#include "Tests/GHWildTestStage.h"
+#include "Tests/GHPlanetTestStage.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHArcheryTest, "GalaxyHaven.Server.Archery",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -25,7 +25,7 @@ bool FGHArcheryTest::RunTest(const FString&)
         if (Context.World() && Context.World()->GetNetMode() == NM_DedicatedServer) World = Context.World();
     if (!TestNotNull(TEXT("射箭专用服"),World)) return false;
 
-    return GH::WildlifeTests::OnStage(*this, *World, [this, World](AGHHomeScene*, FVector Origin)
+    return GH::PlanetTests::OnStage(*this, *World, [this, World](AGHHomeScene*, FVector Origin)
     {
         // 仅让临时角色消耗箭、销毁座位。测试平台远离正常玩家和星球碰撞。
         auto* PC = World->SpawnActor<APlayerController>();
@@ -283,6 +283,6 @@ bool FGHArcheryTest::RunTest(const FString&)
             return true;
         }));
         return true;
-    }, GH::WildlifeTests::EStage::NetworkArchery);
+    }, GH::PlanetTests::EStage::NetworkArchery);
 }
 #endif

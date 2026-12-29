@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Components/BoxComponent.h"
+#include "Debug/GHDebug.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -377,9 +378,13 @@ bool FGHWildPopulationTest::RunTest(const FString&)
 
         if (!Reset(1)) return true;
         AI->PlacementRound = 0;
+        const int32 Wolf = Game->Catalogs().Monsters().WildMonsterIds.IndexOfByKey(6101);
+        if (!TestTrue(TEXT("选用绑定生命调参的荒原狼"), Wolf != INDEX_NONE)) return true;
+        TGuardValue<int32> Species(AI->FirstSpecies, Wolf);
         if (!TestTrue(TEXT("准备跌落槽位"), Fill().Stats.Selected == 1 && AI->Herd[0].Beast.IsValid())) return true;
         auto& Slot = AI->Herd[0];
         Slot.Beast->HitPoints = 7;
+        Slot.Beast->HealAfter = World->GetTimeSeconds();
         Slot.Beast->SetActorLocation(Coordinates.CenterCm + FVector::UpVector * AGHWildBeast::BodyHeight);
         Slot.FallSpeed = 500.;
         AI->Simulate(Slot, {});
@@ -415,7 +420,8 @@ bool FGHWildPopulationTest::RunTest(const FString&)
         if (!Home.Scene() && !TestNotNull(TEXT("重开地表"), Home.Open())) return true;
         auto* Scene = Home.Scene();
         const auto Position = FirstHome->GetValue();
-        const bool bReady = Scene && Scene->IsReady() && Scene->EnsureArea(FBox::BuildAABB(Position, FVector(900.)), 0.);
+        const FVector Top = Home.Frame().ToWorld(Home.Frame().UpAt(Position) * (Home.Terrain()->OuterRadius() + 1.));
+        const bool bReady = Scene && Scene->IsReady() && Scene->EnsureMovement(Position, Top, 900.);
         if (!bReady && Scene && (Scene->IsLoading() || Scene->IsReady()) &&
             FPlatformTime::Seconds() - Started < 150.) return false;
         auto* AI = World->GetSubsystem<UGHWildlife>();
@@ -437,8 +443,37 @@ bool FGHWildPopulationTest::RunTest(const FString&)
         };
         if (!TestTrue(TEXT("重开后创建玩家"), Player && Controller)) return true;
         Controller->Possess(Player);
-        TestTrue(TEXT("重新接近唤醒原生命"), Scene->UpdateDemand() && AI->UpdateActivity(0, World->GetTimeSeconds()) &&
-            AI->Herd[0].Beast->Health() == 7 && AI->Herd[0].Beast->Encounter() == 1 && !AI->Herd[0].Rest);
+        auto* Store = World->GetSubsystem<UGHDebugTuning>();
+        if (!TestNotNull(TEXT("野怪调参服务"), Store)) return true;
+        const auto SetLimit = [Store](int32 Value)
+        {
+            FGHDebugBatch Batch;
+            Batch.Base = Store->Revision(EGHParam::WildHealth);
+            Batch.Changes.Emplace(EGHParam::WildHealth, Value);
+            return Store->Apply(Batch, false).Ok();
+        };
+        auto& Slot = AI->Herd[0];
+        const int32 OriginalLimit = int32(Store->Get(EGHParam::WildHealth));
+        ON_SCOPE_EXIT { TestTrue(TEXT("恢复野怪生命配置"), SetLimit(OriginalLimit)); };
+        if (!TestTrue(TEXT("休眠时将下代上限降至现有血量以下"), OriginalLimit > 7 && SetLimit(5))) return true;
+        if (!TestTrue(TEXT("重新接近仅唤醒原生命"), Scene->UpdateDemand() && AI->UpdateActivity(0, World->GetTimeSeconds()) &&
+            !Slot.Rest && Slot.Beast->Encounter() == 1 && Slot.Beast->Health() == 7 &&
+            Slot.Beast->HealthLimit() == OriginalLimit && Slot.Beast->Definition()->Health == 5)) return true;
+
+        auto& Beast = *Slot.Beast.Get();
+        AI->Simulate(Slot, {}); // 回巢
+        AI->Simulate(Slot, {}); // 游荡回血
+        TestEqual(TEXT("按原上限恢复生命"), Beast.Health(), FMath::Min(OriginalLimit, 7 + FMath::Max(1, OriginalLimit / 20)));
+        Beast.HitPoints = OriginalLimit - 1;
+        Beast.HealAfter = World->GetTimeSeconds();
+        AI->Simulate(Slot, {});
+        TestTrue(TEXT("回满后停止恢复"), Beast.Health() == OriginalLimit && !Beast.HealAfter);
+        Beast.HitPoints = 0;
+        Beast.SetPhase(EGHWildPhase::Down);
+        Beast.PhaseStart -= Beast.PhaseDuration + .1;
+        AI->Simulate(Slot, {});
+        TestTrue(TEXT("真正复活才采用新上限"), Slot.Beast.IsValid() && Beast.Encounter() == 2 &&
+            Beast.Health() == 5 && Beast.HealthLimit() == 5);
         return true;
     };
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(Reopen));

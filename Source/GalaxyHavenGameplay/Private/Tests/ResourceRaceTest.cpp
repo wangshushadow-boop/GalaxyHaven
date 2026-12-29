@@ -10,6 +10,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
 #include "Tests/GHPlanetChecks.h"
 #include "Planet/GHHomeScene.h"
 #include "Tests/AutomationCommon.h"
@@ -33,11 +34,22 @@ namespace GH::Planet::ResourceTest
         return Best;
     }
 
+    bool Landed(const AGHPlanetCharacter& Pawn)
+    {
+        const auto* Player = Pawn.GetPlayerState();
+        const auto* Movement = Pawn.GetCharacterMovement();
+        if (!Pawn.GetController() || !Player || Player->GetPlayerId() < 0 || !Movement->IsMovingOnGround()) return false;
+        // 静态地表不绑定移动平台。直接复测脚下支撑，排除刚生成时悬空的初始姿态。
+        FFindFloorResult Floor;
+        Movement->FindFloor(Pawn.GetActorLocation(), Floor, false);
+        return Floor.IsWalkableFloor() && Floor.GetDistanceToFloor() <= 5.f;
+    }
+
     void LogLanding(const AGHGalaxyGameState& State, const AGHPlanetCharacter& Pawn)
     {
         const FVector P = Pawn.GetActorLocation();
-        UE_LOG(LogTemp, Display, TEXT("ResourceLanding galaxy=%u player=%d x=%.2f y=%.2f z=%.2f"),
-            State.GetChart().Seed, Pawn.GetPlayerState()->GetPlayerId(), P.X, P.Y, P.Z);
+        UE_LOG(LogTemp, Display, TEXT("ResourceLanding galaxy=%u player=%d x=%.2f y=%.2f z=%.2f controller=%s"),
+            State.GetChart().Seed, Pawn.GetPlayerState()->GetPlayerId(), P.X, P.Y, P.Z, *Pawn.GetController()->GetName());
     }
 
     // 路线终点可能在台地加载圈外。只请求真实站位和树根射线需要的碰撞。
@@ -92,6 +104,7 @@ bool FGHServerResourceRace::RunTest(const FString&)
         double Start = FPlatformTime::Seconds();
         int32 Wood = 0;
         bool bPlaced = false;
+        TWeakObjectPtr<AGHHomeScene> PreviousScene;
     };
     const auto Run = MakeShared<FSession>();
     ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, Run]
@@ -99,6 +112,16 @@ bool FGHServerResourceRace::RunTest(const FString&)
         if (FPlatformTime::Seconds() - Run->Start > 300.) { AddError(TEXT("等待双人采集超时")); return true; }
         auto* State = Ready(NM_DedicatedServer);
         if (!State) return false;
+        if (!Run->PreviousScene.IsExplicitlyNull())
+        {
+            // 两端退出、旧场景销毁后，只采样新场景中重新落地的玩家。
+            if (Run->PreviousScene.IsValid()) return false;
+            auto* PC = State->GetWorld()->GetFirstPlayerController();
+            auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
+            if (!Pawn || !Landed(*Pawn)) return false;
+            LogLanding(*State, *Pawn);
+            return true;
+        }
         const auto Field = State->Planet().Terrain();
         const auto* Tree = Target(*Field, State->Planet().Radii().PreloadM);
         if (!TestNotNull(TEXT("存在可采树"), Tree)) return true;
@@ -109,8 +132,7 @@ bool FGHServerResourceRace::RunTest(const FString&)
             auto* PC = Cast<APlayerController>(Pawn->GetController());
             const auto* Bag = PC ? PC->FindComponentByClass<UGHInventoryComponent>() : nullptr;
             if (!Bag || !Bag->GetSnapshot().Revision) continue;
-            if (!Run->bPlaced && (!Pawn->GetPlayerState() || !Pawn->GetCharacterMovement()->IsMovingOnGround() ||
-                Pawn->HeldItem() != EGHHeldItem::Shovel)) return false;
+            if (!Run->bPlaced && (!Landed(*Pawn) || Pawn->HeldItem() != EGHHeldItem::Shovel)) return false;
             Wood += Bag->GetSnapshot().Quantity(GH::Inventory::Wood);
             Walkers.Add(Pawn);
         }
@@ -152,11 +174,14 @@ bool FGHServerResourceRace::RunTest(const FString&)
         }
         const int32 Rev = State->Planet().Revision();
         if (Rev < 2) return false;
-        if (TestTrue(TEXT("两次竞采只成功伐木和挖掘各一次"), Rev == 2 && Cleared(*State, *Tree) &&
-            Wood - Run->Wood == Field->TreeWood()))
-            UE_LOG(LogTemp, Display, TEXT("ServerResourceRace OK tree=%d wood=%d rev=%d samples=%d crc=%08x"),
-                Tree->Id, Wood - Run->Wood, Rev, Field->GetChanges().Num(), Checks::EditDigest(*Field));
-        return true;
+        if (!TestTrue(TEXT("两次竞采只成功伐木和挖掘各一次"), Rev == 2 && Cleared(*State, *Tree) &&
+            Wood - Run->Wood == Field->TreeWood())) return true;
+        UE_LOG(LogTemp, Display, TEXT("ServerResourceRace OK tree=%d wood=%d rev=%d samples=%d crc=%08x"),
+            Tree->Id, Wood - Run->Wood, Rev, Field->GetChanges().Num(), Checks::EditDigest(*Field));
+        if (!FParse::Param(FCommandLine::Get(), TEXT("GHResourceRestore"))) return true;
+        Run->PreviousScene = State->Planet().Scene();
+        Run->Start = FPlatformTime::Seconds();
+        return false;
     }));
     return true;
 }
@@ -169,7 +194,7 @@ bool FGHClientResourceRace::RunTest(const FString&)
     using namespace GH::Planet;
     using namespace GH::Planet::ResourceTest;
     using GH::Pack::EEntry;
-    enum class EStage { Land, Preview, Armed, Submitted };
+    enum class EStage { Land, Equip, Preview, Armed, Submitted };
     struct FSession
     {
         double Start = FPlatformTime::Seconds(), Next = 0.;
@@ -201,11 +226,17 @@ bool FGHClientResourceRace::RunTest(const FString&)
         const auto& Stock = Bag->GetSnapshot();
         if (Run->Stage == EStage::Land)
         {
-            if (!Pawn->GetPlayerState()) return false;
+            if (!Landed(*Pawn)) return false;
             if (Rev || Stock.bFreeTerrain) return Fail(TEXT("需要普通空服"));
+            // 专服收到两把铲子的换装后才会传送。采样必须先于发出这条可靠请求。
+            if (Pawn->HeldItem() == EGHHeldItem::Shovel) return Fail(TEXT("采样前已持铲"));
+            LogLanding(*State, *Pawn);
+            Run->Stage = EStage::Equip;
+        }
+        if (Run->Stage == EStage::Equip)
+        {
             Pawn->Hands().EquipEntry(EEntry::Fill);
             if (Pawn->HeldItem() != EGHHeldItem::Shovel) return false;
-            LogLanding(*State, *Pawn);
             Run->Wood = Stock.Quantity(GH::Inventory::Wood);
             Run->Soil = Stock.Quantity(GH::Inventory::Soil);
             Run->Stage = EStage::Preview;
@@ -295,11 +326,12 @@ bool FGHClientResourceRestore::RunTest(const FString&)
         auto* State = Ready(NM_Client);
         auto* PC = State ? State->GetWorld()->GetFirstPlayerController() : nullptr;
         auto* Pawn = PC ? PC->GetPawn<AGHPlanetCharacter>() : nullptr;
-        if (!Pawn || !Pawn->GetCharacterMovement()->IsMovingOnGround()) return false;
+        if (!Pawn || !Landed(*Pawn)) return false;
         const auto Field = State->Planet().Terrain();
         const auto* Tree = Target(*Field, State->Planet().Radii().PreloadM);
         const int32 Rev = State->Planet().Revision();
         if (Tree && !TargetReady(*State, *Tree)) return false;
+        LogLanding(*State, *Pawn);
         if (TestTrue(TEXT("重连已追平树木、挖掘与地表碰撞"), Tree && Rev == 2 && Cleared(*State, *Tree)))
             UE_LOG(LogTemp, Display, TEXT("NetworkResourceRestore OK tree=%d rev=%d samples=%d crc=%08x"),
                 Tree->Id, Rev, Field->GetChanges().Num(), Checks::EditDigest(*Field));

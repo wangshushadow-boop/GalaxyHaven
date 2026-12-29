@@ -145,9 +145,10 @@ bool UGHWildlife::CommitBirth(int32 Index, int32 MonsterId, const FSpawnPose& Po
     Walker.Beast = Beast;
     if (Walker.Rest)
     {
-        // 唤醒时恢复原生命。SetPhase 和 BeginLife 会回满生命、重置时钟或再次开启奖励。
+        // 同代唤醒沿用出生时的上限，跳过会回满生命、重置时钟或再次开启奖励的 SetPhase 和 BeginLife。
         const auto& Rest = *Walker.Rest;
         Beast->HitPoints = Rest.Health;
+        Beast->LifeHealth = Rest.LifeHealth;
         Beast->Generation = Rest.Generation;
         Beast->CurrentPhase = Rest.Phase;
         Beast->PhaseStart = Rest.PhaseStart;

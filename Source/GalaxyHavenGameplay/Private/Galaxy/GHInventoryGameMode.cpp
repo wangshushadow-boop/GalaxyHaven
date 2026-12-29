@@ -9,6 +9,7 @@
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Galaxy/GHPlayerIdentity.h"
+#include "GameFramework/PlayerState.h"
 #include "HAL/PlatformMisc.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
@@ -288,8 +289,8 @@ void AGHInventoryPlayerController::PollLanding()
             !Scene->LandingCovered(*this, BuildingSync->ConfirmedKeys()) ||
             !Scene->LandingDigest(*this, LandingRegion, false, CRC)) return;
         ConfirmedBatch = Batch;
-        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven landing confirmed region=%d rev=%d terrain=%d crc=%08x"),
-            LandingRegion, Build, Terrain, CRC);
+        UE_LOG(LogTemp, Display, TEXT("GalaxyHaven landing confirmed region=%d rev=%d terrain=%d crc=%08x player=%s batch=%u"),
+            LandingRegion, Build, Terrain, CRC, *GetName(), Batch);
         ServerSceneReady(LandingRegion, Batch, CRC);
         return;
     }
@@ -365,8 +366,10 @@ void AGHInventoryPlayerController::LandOnSurface()
         else RejectLanding(INVTEXT("服务端未找到安全落点。"));
         return;
     }
-    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building ready player=%s rev=%d terrain=%d parts=%d region=%d crc=%08x"),
-        *GetName(), ConfirmedBuild, ConfirmedTerrain, State->Planet().Structures().Pieces().Num(), LandingRegion, ConfirmedCRC);
+    const auto* Identity = GetPlayerState<APlayerState>();
+    UE_LOG(LogTemp, Display, TEXT("GalaxyHaven building ready player=%s rev=%d terrain=%d parts=%d region=%d crc=%08x id=%d slot=%d batch=%u"),
+        *GetName(), ConfirmedBuild, ConfirmedTerrain, State->Planet().Structures().Pieces().Num(), LandingRegion, ConfirmedCRC,
+        Identity ? Identity->GetPlayerId() : INDEX_NONE, PlayerSlot, ConfirmedBatch);
     // 从控制器绑定到地形、建筑共同追平。连接计数含协议开销及同期其他复制，按无符号数求差。
     if (const auto* Connection = GetNetConnection(); Connection && JoinStart > 0.)
     {

@@ -11,7 +11,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
 #include "Players/GHPlayerSession.h"
-#include "Planet/GHPlanetFrame.h"
+#include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Rewards/GHContribution.h"
 #include "StateTree.h"
@@ -63,8 +63,11 @@ EGHResult AGHTrainingBeast::SpawnNear(AGHPlanetCharacter& Character, int32 Id, i
     if (!Character.HasAuthority() || InitialEncounter <= 0) return EGHResult::Invalid;
     UWorld* World = Character.GetWorld();
     if (!CampMonster(World, Id)) return EGHResult::Missing;
+    const auto& Planet = World->GetGameState<AGHGalaxyGameState>()->Planet();
+    auto* Scene = Planet.Scene();
+    if (!Scene || !Scene->IsReady()) return EGHResult::NotReady;
     const FVector Start = Character.GetActorLocation();
-    const auto Coordinates = GH::Planet::FrameFor(World);
+    const auto& Coordinates = Planet.Frame();
     const FVector Up = Coordinates.UpAt(Start);
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(TrainingLanding), true, &Character);
     double SpawnDistance = GH::Debug::Read(World, EGHParam::TrainSpawn);
@@ -77,13 +80,15 @@ EGHResult AGHTrainingBeast::SpawnNear(AGHPlanetCharacter& Character, int32 Id, i
     {
         const FVector ProbeDirection = Character.GetActorForwardVector().RotateAngleAxis(I * 30., Up);
         const FVector Probe = Start + ProbeDirection * SpawnDistance;
+        const FVector Top = Probe + Up * 300., Bottom = Probe - Up * 600.;
         FHitResult Ground;
-        if (!World->LineTraceSingleByChannel(Ground, Probe + Up * 300., Probe - Up * 600., ECC_Visibility, Query) ||
+        if (!Scene->EnsureSight(Top, Bottom, 1.) ||
+            !World->LineTraceSingleByChannel(Ground, Top, Bottom, ECC_Visibility, Query) ||
             !Ground.GetComponent()->ComponentHasTag(TEXT("HomeSurface")) || Up.Dot(Ground.ImpactNormal) < .8)
             continue;
         const FVector Normal = Coordinates.UpAt(Ground.ImpactPoint);
         const FVector Position = Ground.ImpactPoint + Normal * 85.;
-        if (World->LineTraceTestByChannel(Start + Up * 50., Position, ECC_Visibility, Query)) continue;
+        if (!GH::Combat::HasSightLine(*World, GH::Combat::PlayerEye(Start, Up), Position, Query)) continue;
         const FRotator Facing = FRotationMatrix::MakeFromZX(Normal, Start - Position).Rotator();
         const FTransform Transform(Facing, Position);
         auto* Beast = World->SpawnActorDeferred<AGHTrainingBeast>(StaticClass(), Transform);

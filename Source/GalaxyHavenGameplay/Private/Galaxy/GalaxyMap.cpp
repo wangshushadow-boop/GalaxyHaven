@@ -1,6 +1,7 @@
 #include "Galaxy/GalaxyMap.h"
 
 #include <gametools/math/space.hpp>
+#include <gametools/math/range.hpp>
 #include <charconv>
 #include <cmath>
 #include <numbers>
@@ -36,8 +37,7 @@ namespace GH::Galaxy
                            EKind Kind, int BaseDiameter, int X, int Y)
         {
             const int Spread = BaseDiameter / 5;
-            const auto Value = std::uint64_t{Sample(Seed, Id + "/diameter")} * (2 * Spread + 1);
-            const int Diameter = BaseDiameter - Spread + static_cast<int>(Value >> 32);
+            const int Diameter = *SampleDiameter(Seed, Id, BaseDiameter - Spread, BaseDiameter + Spread);
             return {Id, Name, Kind, {}, {}, X, Y, Diameter, Sample(Seed, Id + "/surface")};
         }
 
@@ -94,6 +94,12 @@ namespace GH::Galaxy
         return Seed ^ (Seed >> 16);
     }
 
+    std::optional<int> SampleDiameter(std::uint32_t Seed, const std::string& Id, int Low, int High)
+    {
+        if (Low <= 0) return std::nullopt;
+        return gametools::math::map_u32(Sample(Seed, Id + "/diameter"), Low, High);
+    }
+
     std::optional<std::uint32_t> ParseSeed(std::string_view Text)
     {
         if (Text.empty())
@@ -113,10 +119,10 @@ namespace GH::Galaxy
     std::optional<FMap> Generate(std::uint32_t Seed)
     {
         FMap Map{Seed, {}, {}};
-        Map.Planets.push_back(MakePlanet(Seed, "C", "银河中心", EKind::Central, 1000, 0, 0));
+        Map.Planets.push_back(MakePlanet(Seed, CentralId, "银河中心", EKind::Central, 1000, 0, 0));
         for (int Arm = 0; Arm < 4; ++Arm)
         {
-            std::string Previous = "C";
+            std::string Previous = CentralId;
             for (int Slot = 0; Slot < 6; ++Slot)
             {
                 const std::string Id = std::string(1, "ABCD"[Arm]) + std::to_string(Slot + 1);
@@ -152,6 +158,6 @@ namespace GH::Galaxy
         // 家园位于旋臂之间，首个示例保留原型的位置采样键。
         const auto Phase = 0.42 + ((HomeId - 1) % 4 + 0.5) * QuarterTurn;
         return Place(Map, MakePlanet(Map.Seed, Id, "私人家园", EKind::Home, 200, 0, 0),
-                     {"C", Id, EAccess::Authorized}, HomeId == 1 ? "home" : Id, 0.49, Phase, 0.12, 0.32);
+                     {CentralId, Id, EAccess::Authorized}, HomeId == 1 ? "home" : Id, 0.49, Phase, 0.12, 0.32);
     }
 }

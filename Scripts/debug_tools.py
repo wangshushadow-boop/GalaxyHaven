@@ -34,7 +34,7 @@ def world_args(root, name):
     values = groups[0]["values"]
     args = []
     rules = {"World.TerrainSeed": (0, 4294967295, "GHDebugTerrainSeed"),
-             "World.DiameterM": (180, 240, "GHDebugDiameter")}
+             "World.DiameterM": (1, 2147483647, "GHDebugDiameter")}
     if not values or not values.keys() <= rules.keys():
         raise ValueError("未知的新世界字段")
     for key, value in values.items():

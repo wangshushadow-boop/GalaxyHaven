@@ -50,7 +50,7 @@ bool UGHWildlife::PlaceFixture(int32 Index, const AGHPlanetCharacter* Near)
         FVector Heading = Random.VRand();
         if (bInPack)
         {
-            if (!GH::Combat::HasSightLine(World, Point, Origin, Near->GetActorUpVector(),
+            if (!GH::Combat::HasSightLine(World, GH::Combat::PlayerEye(Origin, Near->GetActorUpVector()), Point,
                 FCollisionQueryParams(SCENE_QUERY_STAT(PackHuntSpawn), true, Near))) continue;
             Heading = Origin - Point;
         }

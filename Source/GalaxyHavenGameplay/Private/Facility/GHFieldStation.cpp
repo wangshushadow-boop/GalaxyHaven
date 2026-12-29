@@ -43,7 +43,8 @@ void AGHFieldStation::BeginPlay()
         Wood = int32(GH::Debug::Read(GetWorld(),EGHParam::WoodYield));
         Metal = int32(GH::Debug::Read(GetWorld(),EGHParam::MetalYield));
     }
-    Presence->Watch(AreaBounds(), UGHRegionPresence::FChanged::CreateUObject(this, &ThisClass::OnRegionChanged));
+    Presence->Watch(LocalRegionBounds().TransformBy(GetActorTransform()),
+        UGHRegionPresence::FChanged::CreateUObject(this, &ThisClass::OnRegionChanged));
     if (!HasAuthority()) SetActorTickEnabled(false);
 }
 

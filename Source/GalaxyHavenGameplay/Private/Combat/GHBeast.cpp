@@ -5,6 +5,7 @@
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Planet/GHHomeScene.h"
 #include <gametools/combat/strike.hpp>
 
 AGHBeast::AGHBeast()
@@ -44,15 +45,19 @@ bool AGHBeast::HasSightFrom(const FVector& Position, const AGHPlanetCharacter& C
         FVector::DistSquared(Character.GetActorLocation(), Position) > FMath::Square(Range)) return false;
     FCollisionQueryParams Query(SCENE_QUERY_STAT(BeastSight), true, &Character);
     Query.AddIgnoredActor(this);
-    if (Stats) ++Stats->Rays;
-    return GH::Combat::HasSightLine(*GetWorld(), Position, Character.GetActorLocation(), Character.GetActorUpVector(), Query);
+    const FVector Eye = GH::Combat::PlayerEye(Character.GetActorLocation(), Character.GetActorUpVector());
+    return GH::Combat::HasSightLine(*GetWorld(), Eye, Position, Query, Stats);
 }
 
-bool GH::Combat::HasSightLine(UWorld& World, const FVector& BeastCenter,
-    const FVector& PlayerCenter, const FVector& PlayerUp, const FCollisionQueryParams& Query)
+bool GH::Combat::HasSightLine(UWorld& World, const FVector& Start, const FVector& End,
+    const FCollisionQueryParams& Query, FSightStats* Stats)
 {
-    const FVector Eye = PlayerCenter + PlayerUp * 50.;
-    return !World.LineTraceTestByChannel(Eye, BeastCenter, ECC_Visibility, Query);
+    const auto* Game = World.GetGameState<AGHGalaxyGameState>();
+    auto* Scene = Game ? Game->Planet().Scene() : nullptr;
+    // 视线经过的碰撞尚未安装时，请求整段区块，不能把缺失的墙判为可见。
+    if (!Scene || !Scene->EnsureSight(Start, End, 1.)) return false;
+    if (Stats) ++Stats->Rays;
+    return !World.LineTraceTestByChannel(Start, End, ECC_Visibility, Query);
 }
 
 bool AGHBeast::Strike(AGHPlanetCharacter& Pawn, int32 Power, FGHImpactEvent& Event, int32 DrainBp)

@@ -99,7 +99,7 @@ python Scripts/workspace.py run multiplayer --seed 2026 --debug-window
 | `--debug-web` | 另外打开本机调参网页。松开滑块或确认输入后自动提交，保存默认值仍在首端 F10 窗口完成。网页只监听回环地址，关闭首端后退出服务。不要分享带会话凭据的页面地址 |
 | `--debug-record` | 将已确认的调参结果写入 `Saved/DebugTools/Records/*.jsonl`。角色操作与一次性指令不录入 |
 | `--debug-replay <记录路径>` | 新会话中按相对时间重放，检查构建、种子、基线、版本和结果，首处分歧停止 |
-| `--debug-world <预设名>` | 使用预设中 World 组的地表种子和直径启动新服，文件名省略 .json。当前世界保持不变 |
+| `--debug-world <预设名>` | 以 World 组的种子或直径启动目录中 `PresetHomeId` 指定的家园。文件名省略 .json，不能同时指定星球、模板或直径 |
 
 控制台也可执行 `gh.Debug.Set Camera.BaseFovDeg=100`、`gh.Debug.Set Camera.BaseFovDeg=reset` 或 `gh.Debug.Set Building.SnapEnterCm=14 Building.SnapExitCm=20`。所有入口经过同一校验。存量承载重算会造成坍塌或同材质存在受损积木时，专服拒绝该批。质量、碰撞形状和固定网格不支持原地迁移。[参数清单](Tests/debug_parameter_catalog.json) 列出稳定键、生效时机、引用位置和对应回归入口。
 
@@ -181,7 +181,7 @@ F10 显示本机已接收数量、存活数和最近活兽距离。专服日志 
 
 普通追击时，目标死亡、离线、距离超过 16 米、离巢超过 26 米或持续失去视线约 1.5 秒会结束追击。越过领地边界仍可贴身自卫。受到远射后，感知距离可临时扩大到 45 米。活体受困时按球面寻路，失去支撑时下落。倒地期满且附近有玩家时先尝试原巢，再检查 3 米和 8 米两圈邻点。临时占位保留巢心，地表失效或出现固定障碍时才重选领地。专用服每秒模拟 10 步，向所有客户端复制活动实体的位置、朝向、目标、行为、生命值和代次。客户端平滑显示移动并绘制血条和预警。
 
-服务端通过 GameState 发布 25 颗公共导航节点和当前星球的[生成描述](Source/GalaxyHavenGameplay/Public/Planet/GHPlanetGeneration.h)。H1 另带独立星位，A1 直接使用青森臂首站。描述包含星球编号、直径、地表种子、模板编号、配置摘要、地表生成器版本和候选序号。摘要包括获选节点、直径范围、加载半径和地貌数值。当前地表版本为 11，星图版本保持 1。调试覆盖只在发布新世界前生效。
+服务端通过 GameState 发布 25 颗公共导航节点和当前星球的[生成描述](Source/GalaxyHavenGameplay/Public/Planet/GHPlanetGeneration.h)。H1 另带独立星位，A1 直接使用青森臂首站。描述包含星球编号、直径、地表种子、模板编号、配置摘要、地表生成器版本和候选序号。摘要包括获选节点、直径范围与默认值、加载半径和地貌数值。当前地表版本为 12，星图版本保持 1。调试覆盖只在发布新世界前生效。
 
 三端读取同一份[星球模板表](GameData/World/PlanetTemplates.csv)，校验参与生成的字段并冻结参数。修改模板后按[数据导入流程](GameData/README.md#import)更新资产。专服从序号 0 依次[筛选候选](Source/GalaxyHavenGameplay/Private/Planet/GHHomeCandidate.cpp)，家园最多 8 次，初林最多 12 次。先检查台地整地量，再生成水系、树群与初林采集路线，最后用局部地表碰撞复核落点、[地基](Source/GalaxyHavenGameplay/Private/Building/GHHomeFootprint.cpp)、通路和岩壁。默认要求洞内试挖可触及至少 10 份铜矿和 10 份石材。专服直接复用首个合格候选的天然数据，撤下临时碰撞。构建时间计入 `select_ms`，专服的 `field_ms` 为 0。用尽候选则记录失败原因并停止生成。
 
@@ -231,7 +231,7 @@ F10 显示本机已接收数量、存活数和最近活兽距离。专服日志 
 python Scripts/workspace.py run multiplayer --planet A1 --seed 2026 --diameter 500
 ```
 
-省略 `--diameter` 时，初林沿用公共星图的直径和地表种子。`run play`、`run building` 和 `run server` 也接受这两项星球参数。直接启动专服可用 `-GHPlanet=A1 -GHPlanetDiameter=500`。H1 允许 180～240 米，A1 和 A2 允许 400～600 米，均取整米。调参页的下局世界预设仅适用于 H1。对比时一起记录候选序号，改直径可能改变首个合格候选。
+省略 `--diameter` 时，专服优先取目录的 `DefaultDiameterM`。未指定默认值时，按银河种子和星位在登记范围内取整米，最小值和最大值相同即可固定直径。`run play`、`run building` 和 `run server` 也接受这两项星球参数。直接启动专服可用 `-GHPlanet=A1 -GHPlanetDiameter=500`。H1 允许 180～240 米，A1 和 A2 允许 400～600 米，均取整米。下局预设目标为 H1，独立于普通启动的 `DefaultId`。对比时一起记录候选序号，改直径可能改变首个合格候选。
 
 **采集路线**　从台地出发，按左上指引转向河岸林或铜矿洞。星图列出两条路线的全长。可在设置的「营地与采集指引」中关闭地表提示。
 

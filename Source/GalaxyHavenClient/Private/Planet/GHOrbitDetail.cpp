@@ -52,16 +52,16 @@ namespace GH::Planet
         Wanted = ViewChunks(*CenterM, DetailM);
         const auto Priority = [&](FChunkKey Key)
         {
-            const auto Box = FHomeTerrain::ChunkBounds(FVector::ZeroVector, Key);
-            if (Box.ComputeSquaredDistanceToPoint(Field.Landmarks().Mouth * 100.) <= FMath::Square(1200.)) return 0;
+            const auto Box = FHomeTerrain::ChunkBoundsM(Key);
+            if (Box.ComputeSquaredDistanceToPoint(Field.Landmarks().Mouth) <= FMath::Square(12.)) return 0;
             return Field.IsEdited(Key) ? 1 : 2;
         };
         // 同级沿用由近到远的顺序，尽快让真实洞壁替换洞口处的粗地表。
         Wanted.StableSort([&](FChunkKey A, FChunkKey B) { return Priority(A) < Priority(B); });
         for (const auto Key : Covered.Array())
         {
-            const auto Box = FHomeTerrain::ChunkBounds(FVector::ZeroVector, Key);
-            if (Box.ComputeSquaredDistanceToPoint(*CenterM * 100.) > FMath::Square(KeepM * 100.)) Discard(Key);
+            const auto Box = FHomeTerrain::ChunkBoundsM(Key);
+            if (Box.ComputeSquaredDistanceToPoint(*CenterM) > FMath::Square(KeepM)) Discard(Key);
         }
         if (Request && !Wanted.Contains(*Request)) Request.Reset();
     }

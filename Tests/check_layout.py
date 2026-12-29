@@ -278,9 +278,27 @@ class WorkspaceTest(unittest.TestCase):
                          ["-GHPlanet=A2", "-GHPlanetTemplate=Forest", "-GHPlanetDiameter=500"])
         self.assertEqual(launch("server", "--planet", "D6"), ["-GHPlanet=D6"])
         for args in (("client", "--planet", "A2"), ("server", "--diameter", "4294967496"),
-                     ("server", "--planet", "A2 -GHAllItems"), ("server", "--planet-template", "")):
+                     ("server", "--planet", "A2 -GHAllItems"), ("server", "--planet-template", ""),
+                     ("multiplayer", "--debug-world", "home", "--planet", "A2"),
+                     ("multiplayer", "--debug-world", "home", "--diameter", "205")):
             with self.assertRaises(SystemExit), redirect_stderr(StringIO()):
                 launch(*args)
+
+    def test_preset_diameter_uses_server_catalog(self):
+        import debug_tools
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "Saved/DebugTools/Presets/home.json"
+            path.parent.mkdir(parents=True)
+
+            def launch(diameter):
+                group = {"domain": "World", "scope": "World", "values": {"World.DiameterM": diameter}}
+                path.write_text(json.dumps({"schemaVersion": 1, "groups": [group]}), encoding="utf-8")
+                return debug_tools.world_args(Path(root), "home")
+
+            self.assertEqual(launch(500), ["-GHDebugDiameter=500"])
+            for value in (0, -1, 200.5, True, 2 ** 31):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    launch(value)
 
     def test_launch_builds_tools_before_editor(self):
         steps = []

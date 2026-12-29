@@ -2,7 +2,7 @@ GH_PARAM(FreeDepth, TEXT("Building.FreeDepthCm"), TEXT("独立探深"), TEXT("Pl
 GH_PARAM(SnapDepth, TEXT("Building.SnapDepthCm"), TEXT("拼接探深"), TEXT("Placement"), TEXT("cm"), 400, 40, 800, 5, false, TEXT("下次选位"))
 GH_PARAM(Skin, TEXT("Building.ContactSkinCm"), TEXT("接触容差"), TEXT("Placement"), TEXT("cm"), 0.5, 0, 1, 0.05, false, TEXT("下次选位"))
 GH_PARAM(NewSeed, TEXT("World.TerrainSeed"), TEXT("下局地表种子"), TEXT("World"), TEXT("编号"), 2026, 0, 4294967295, 1, true, TEXT("新世界"))
-GH_PARAM(NewDiameter, TEXT("World.DiameterM"), TEXT("下局星球直径"), TEXT("World"), TEXT("m"), 200, 180, 240, 2, true, TEXT("新世界"))
+GH_PARAM(NewDiameter, TEXT("World.DiameterM"), TEXT("下局家园直径"), TEXT("World"), TEXT("m"), 1, 1, 2147483647, 1, true, TEXT("新世界"))
 GH_PARAM(BuildReply, TEXT("Building.ReplySeconds"), TEXT("回执超时"), TEXT("BuildInput"), TEXT("s"), 5, 0.5, 60, 0.5, false, TEXT("本机"))
 GH_PARAM(BuildPixels, TEXT("Building.MovePixels"), TEXT("移动阈值"), TEXT("BuildInput"), TEXT("px"), 4, 0, 500, 1, false, TEXT("本机"))
 GH_PARAM(Reach, TEXT("Building.ReachCm"), TEXT("施工半径"), TEXT("Placement"), TEXT("cm"), 20000, 100, 100000, 100, false, TEXT("下次选位"))

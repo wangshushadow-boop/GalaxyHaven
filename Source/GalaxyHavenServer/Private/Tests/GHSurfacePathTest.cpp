@@ -11,7 +11,7 @@
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildlife.h"
-#include "Tests/GHWildTestStage.h"
+#include "Tests/GHPlanetTestStage.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHSurfacePathTest, "GalaxyHaven.Server.SurfacePath",
     EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
@@ -37,7 +37,7 @@ bool FGHSurfacePathTest::RunTest(const FString&)
     auto* Game = World->GetGameState<AGHGalaxyGameState>();
     if (!TestTrue(TEXT("家园和野兽服务就绪"), Game && Wildlife)) return false;
 
-    return GH::WildlifeTests::OnStage(*this, *World, [this, World, Game, Wildlife](AGHHomeScene* Scene, FVector Origin)
+    return GH::PlanetTests::OnStage(*this, *World, [this, World, Game, Wildlife](AGHHomeScene* Scene, FVector Origin)
     {
         auto* Replacement = World->SpawnActor<AGHHomeScene>();
         auto* Beast = World->SpawnActor<AGHWildBeast>(Origin - FVector(420,0,0), FRotator::ZeroRotator);

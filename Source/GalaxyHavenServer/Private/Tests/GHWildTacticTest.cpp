@@ -9,7 +9,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
-#include "Tests/GHWildTestStage.h"
+#include "Tests/GHPlanetTestStage.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 
@@ -29,7 +29,7 @@ bool FGHWildTacticTest::RunTest(const FString&)
     auto* Catalogs = Game ? Game->FindComponentByClass<UGHWorldCatalogs>() : nullptr;
     if (!TestTrue(TEXT("野兽服务和物种目录就绪"), AI && Catalogs)) return false;
 
-    return GH::WildlifeTests::OnStage(*this, *World, [this, World, AI, Catalogs](AGHHomeScene*, FVector Origin)
+    return GH::PlanetTests::OnStage(*this, *World, [this, World, AI, Catalogs](AGHHomeScene*, FVector Origin)
     {
         // 同一场景、同一物种只替换策略。同步模拟期间不发布目录，离开作用域自动恢复。
         auto* Species = Catalogs->MonsterCatalog.Entries.FindByPredicate([](const auto& Row){ return Row.Id == 6101; });

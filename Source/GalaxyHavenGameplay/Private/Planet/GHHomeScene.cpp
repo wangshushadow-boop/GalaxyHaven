@@ -180,7 +180,7 @@ bool AGHHomeScene::InstallChunks(TArray<GH::Planet::FChunkMesh>&& Built)
         const auto Bounds = Body->Bounds.GetBox().ExpandBy(10);
         if (Built.ContainsByPredicate([&](const auto& Chunk)
         {
-            return GH::Planet::FHomeTerrain::IntersectsChunk(State->Planet().Frame().CenterCm, Chunk.Key, Bounds);
+            return GH::Planet::FHomeTerrain::IntersectsChunk(State->Planet().Frame(), Chunk.Key, Bounds);
         }) && Body->IsSimulatingPhysics()) Body->WakeAllRigidBodies();
     }
     return true;

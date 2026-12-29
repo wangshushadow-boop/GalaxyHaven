@@ -60,7 +60,7 @@
     {
       "id": "NewDiameter",
       "key": "World.DiameterM",
-      "label": "下局星球直径",
+      "label": "下局家园直径",
       "domain": "World",
       "unit": "m",
       "policy": "新世界",

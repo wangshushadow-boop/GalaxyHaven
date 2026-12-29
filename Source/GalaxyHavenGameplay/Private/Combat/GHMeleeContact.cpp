@@ -193,8 +193,8 @@ namespace GH::Melee
         Params.AddIgnoredActor(&Beast);
         // 剑击再从出手原点查到兽心，防止扩大贴身扇区后打穿薄墙。
         const FVector End = Shape.bSword ? Beast.GetActorLocation() : Result.Point;
-        if (!Beast.CanReach(Pawn) || Pawn.GetWorld()->LineTraceTestByChannel(
-            Center + Up * Shape.OriginHeightCm, End, ECC_Visibility, Params))
+        if (!Beast.CanReach(Pawn) || !GH::Combat::HasSightLine(*Pawn.GetWorld(),
+            Center + Up * Shape.OriginHeightCm, End, Params))
             Result.Reason = EGHMissReason::Blocked;
         return Result;
     }

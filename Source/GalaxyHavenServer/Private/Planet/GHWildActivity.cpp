@@ -16,6 +16,7 @@ void UGHWildlife::Sleep(FWalker& Walker)
         auto& Rest = Walker.Rest.Emplace();
         Rest.Pose = GH::AI::FSpawnPose{Beast->GetActorLocation(), Beast->GetActorForwardVector()};
         Rest.Health = Beast->Health();
+        Rest.LifeHealth = Beast->HealthLimit();
         Rest.Generation = Beast->Encounter();
         Rest.Phase = Beast->Phase();
         // 空服关闭时旧玩家、预警、路径和追击目标全部失效，生命与倒地时钟仍属同一槽位。

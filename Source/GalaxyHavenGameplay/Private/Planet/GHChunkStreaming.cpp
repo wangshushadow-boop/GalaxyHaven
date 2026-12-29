@@ -113,7 +113,7 @@ namespace GH::Planet
     TOptional<FChunkBox> FChunkBox::FromWorld(const FPlanetFrame& Frame, const FBox& BoundsCm, double MarginCm)
     {
         if (!BoundsCm.IsValid || BoundsCm.ContainsNaN()) return {};
-        return Query(FBox(Frame.ToLocal(BoundsCm.Min), Frame.ToLocal(BoundsCm.Max)), MarginCm / 100.);
+        return Query(Frame.ToLocal(BoundsCm), MarginCm / 100.);
     }
 
     bool FChunkDemand::AddBox(const FBox& BoundsM, double MarginM, bool bPrediction)
@@ -124,8 +124,7 @@ namespace GH::Planet
         const FVector Center = BoundsM.GetCenter();
         Range->Visit([&](FChunkKey Key)
         {
-            const FVector Min = FVector(Key) * ChunkEdge;
-            const FBox Box(Min, Min + FVector(ChunkEdge));
+            const FBox Box = FHomeTerrain::ChunkBoundsM(Key);
             Merge({Key, {Tier, Box.ComputeSquaredDistanceToPoint(Center), bPrediction}});
         });
         return true;
