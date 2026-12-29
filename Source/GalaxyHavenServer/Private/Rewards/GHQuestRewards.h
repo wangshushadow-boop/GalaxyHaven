@@ -18,7 +18,7 @@ struct FDefeatEvent
 struct FDefeatEligibility
 {
     bool bDrop = false;
-    bool bCredit = false;
+    int32 Accepted = 0; // 命中时的委托数。营地在击败时确定，传 INDEX_NONE。
 };
 
 class FGHQuestRewards

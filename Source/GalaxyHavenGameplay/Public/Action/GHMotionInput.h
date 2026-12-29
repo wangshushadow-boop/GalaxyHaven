@@ -4,11 +4,8 @@
 #include "Inventory/GHBagSlots.h"
 #include "GHMotionInput.generated.h"
 
-class AGHBeast;
-class AGHFieldStation;
+class AActor;
 class AGHPlanetCharacter;
-class AGHTrainingBeast;
-class AGHWildBeast;
 struct FGHJourneyRequest;
 struct FGHReceipt;
 
@@ -21,8 +18,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHMotionIntent
     // 按下和换装来自不同可靠通道，服务端用按下时的装备和双方代次复核。
     UPROPERTY() uint8 PressEntry = uint8(GH::Pack::EEntry::Empty);
     UPROPERTY() TObjectPtr<AGHPlanetCharacter> Fighter;
-    UPROPERTY() TObjectPtr<AGHTrainingBeast> TrainingTarget;
-    UPROPERTY() TObjectPtr<AGHWildBeast> WildTarget;
+    UPROPERTY() TObjectPtr<AActor> Target;
     UPROPERTY() int32 Life = 0;
     bool operator==(const FGHMotionIntent&) const = default;
 };
@@ -30,15 +26,15 @@ struct GALAXYHAVENGAMEPLAY_API FGHMotionIntent
 // 控制器跨角色存在。新角色不能沿用旧角色的按压目标或预测回执。
 struct FGHMotionInput
 {
-    void Capture(FGHJourneyRequest& Request, AGHPlanetCharacter* Pawn, AGHFieldStation* Camp,
-        int32 PressId, AGHBeast* Target);
+    void Capture(FGHJourneyRequest& Request, AGHPlanetCharacter* Pawn,
+        int32 PressId, AActor* Target);
     void Resolve(const FGHReceipt& Receipt, AActor* Owner) const;
 
 private:
     TWeakObjectPtr<AGHPlanetCharacter> PredictingPawn;
     int32 FirstPawnRequest = 0;
     int32 ChargeRequest = 0;
-    TWeakObjectPtr<AGHBeast> ChargeTarget;
+    TWeakObjectPtr<AActor> ChargeTarget;
     int32 ChargeEncounter = 0;
     int32 ChargeLife = 0;
 };

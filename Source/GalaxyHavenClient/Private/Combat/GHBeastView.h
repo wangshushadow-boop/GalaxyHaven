@@ -3,7 +3,7 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "GHBeastView.generated.h"
 
-class AGHBeast;
+struct FGHTargetReaction;
 class AGHTrainingBeast;
 class AGHWildBeast;
 class UDynamicMeshComponent;
@@ -20,10 +20,9 @@ public:
     virtual void Tick(float DeltaTime) override;
     virtual bool IsTickable() const override { return !Models.IsEmpty(); }
     virtual TStatId GetStatId() const override;
-    void React(AGHBeast& Beast, FVector Normal, float Strength, bool bLift, float Hold, float Duration, float Late,
-        bool bRanged);
 
 private:
+    void React(AActor& Actor, const FGHTargetReaction& Hit);
     struct FModel
     {
         TWeakObjectPtr<AGHTrainingBeast> Beast;

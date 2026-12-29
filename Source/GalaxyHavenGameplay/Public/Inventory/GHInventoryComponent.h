@@ -92,8 +92,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
     // 清理材料同时消耗库存和格位版本。整理只消耗格位版本，须按整理后的状态重新计数。
     int32 ChangesLeft() const { return GH::Inventory::LastRegularVersion - FMath::Max(Revision, Layout.Version); }
     // 写入前决定是否需要试算，写入后的候选由 CanDeliver 按实际余量复核。
-    bool NeedsDeliveryCheckAfterWrite(int32 Repeated = 0) const;
-    bool CanDeliver(TConstArrayView<int32> Amounts, uint8 Item = GH::Inventory::ResourceCount, int32 Repeated = 0) const;
+    bool NeedsDeliveryCheckAfterWrite() const;
+    bool CanDeliver(TConstArrayView<int32> Amounts, const GH::Inventory::FAmounts& Gather = {}, int32 Extra = 0) const;
 
     // 只更改调用方持有的候选副本。多项变化共用一次版本递增。
     GH::Inventory::EChange PlanMaterials(const GH::Inventory::FAmounts& Deltas,
@@ -104,23 +104,20 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
 
 private:
     friend struct FGHStockPayment;
-    bool CanDeliverByClearing(TConstArrayView<int32> Amounts, uint8 Item, int32 Repeated) const;
+    bool CanDeliverByClearing(TConstArrayView<int32> Amounts, const GH::Inventory::FAmounts& Gather, int32 Extra) const;
     GH::Inventory::EChange PrepareMaterials(TOptional<GH::Inventory::FAmounts> Totals,
         const GH::Inventory::FAmounts& Deltas, GH::Inventory::EGrant Grant, FGHBagLayout& Candidate,
         GH::Pack::EEntry Product = GH::Pack::EEntry::Empty) const;
 };
 
-// 借用当前会话的待交付数量，仅用于同步试算。两批交付互斥，逐份入包的额度独立保留。
+// 仅在同步试算期间借用开工快照。每单只取成品或退料，多单分别结算。
 struct GALAXYHAVENGAMEPLAY_API FGHInventoryReservation
 {
-    TConstArrayView<int32> Delivery, Alternative;
-    uint8 Item = GH::Inventory::ResourceCount;
-    int32 Repeated = 0;
+    struct FDelivery { TConstArrayView<int32> Delivery, Alternative; };
+    TArray<FDelivery, TInlineAllocator<2>> Orders;
+    GH::Inventory::FAmounts Gather{};
 
-    bool NeedsCheckAfterWrite(const FGHInventorySnapshot& Bag) const
-    {
-        return (Repeated || Delivery.Num() || Alternative.Num()) && Bag.NeedsDeliveryCheckAfterWrite(Repeated);
-    }
+    bool NeedsCheckAfterWrite(const FGHInventorySnapshot& Bag) const;
     GH::Inventory::EChange Check(const FGHInventorySnapshot& Bag,
         const FGHInventorySnapshot* BeforeGather = nullptr) const;
     // 仅供能逐份开采的点位使用，普通采集仍按原批量结算。
@@ -174,7 +171,8 @@ public:
     const FGHInventorySnapshot& GetSnapshot() const { return Snapshot; }
     // 校验通过后写入库存，同步提交其余已确认变更，最后才向穿戴和界面观察者发布。
     EGHResult CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion,
-        TFunctionRef<void()> CommitRelated, GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials);
+        TFunctionRef<void()> CommitRelated, GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials,
+        const FGHInventoryReservation* Proposed = nullptr);
     // 两端读取同一份会话权益。预览只读，提交时重新取得当前预留。
     DECLARE_DELEGATE_RetVal(FGHInventoryReservation, FReservations);
     FReservations Reservations;

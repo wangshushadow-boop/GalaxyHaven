@@ -257,7 +257,7 @@ bool FGHClientResourceRace::RunTest(const FString&)
             FTerrainBrush Brush(ETool::Dig);
             Brush.Tune(World);
             FHitResult Hit;
-            if (Pawn->TerrainTool().TraceBrush(Brush, Eye, Aim, Hit) != EBrushResult::Ready ||
+            if (Pawn->TerrainTool().TraceBrush(Brush, Eye, Aim, Hit) != GH::Interaction::ESiteResult::Ready ||
                 (bTree ? State->Planet().Scene()->TreeId(Hit.GetComponent()) != Tree->Id :
                     !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))))
                 return Fail(TEXT("未命中预期的树干或树下地表"));

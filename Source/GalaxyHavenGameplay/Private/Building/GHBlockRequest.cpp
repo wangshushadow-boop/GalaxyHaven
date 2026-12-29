@@ -1,5 +1,6 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Building/GHBuildPreview.h"
+#include "Interaction/GHSiteRay.h"
 #include "Building/GHModuleGround.h"
 #include "Building/GHBlockMaterial.h"
 #include "Building/GHModuleDamage.h"
@@ -40,9 +41,16 @@ GH::Building::EPlacement UGHConstructionComponent::PlanBlocks(FVector Eye, FVect
     if ((Tool != ETool::Repair && !IsShot(Tool)) || Eye.ContainsNaN() ||
         Aim.ContainsNaN() || !Aim.IsNormalized()) return EPlacement::Invalid;
     FHitResult Hit;
-    using ESiteTrace = AGHPlanetCharacter::ESiteTrace;
-    const auto Mode = Tool == ETool::Repair ? ESiteTrace::Construction : ESiteTrace::Shot;
-    const auto Ray = PlacementFromTrace(Pawn.TraceSite(Eye,Aim,Hit,Mode));
+    const auto Shot = [&]()
+    {
+        const GH::Interaction::FSiteArea Area{Pawn.GetActorLocation(), 1200.};
+        GH::Interaction::FSiteRay Probe(Pawn, Eye, Aim, Hit);
+        if (FVector::DistSquared(Eye, Area.Center) > FMath::Square(Area.RadiusCm + 100.) || !Probe.Cast(3000.))
+            return EPlacement::Miss;
+        const auto Result = PlacementFromTrace(Probe.Check(Area));
+        return Result == EPlacement::Ready ? PlacementFromTrace(Probe.CheckBody()) : Result;
+    };
+    const auto Ray = Tool == ETool::Repair ? TracePlacement(Eye, Aim, Hit) : Shot();
     if (Ray != EPlacement::Ready && (Pawn.HasAuthority() || Tool != ETool::Repair ||
         Ray != EPlacement::TooFar || !Hit.bBlockingHit)) return Ray;
     const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent());

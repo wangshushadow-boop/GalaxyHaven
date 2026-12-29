@@ -3,7 +3,7 @@
 #include "Combat/GHImpactRouter.h"
 #include "Combat/GHHitProfile.h"
 #include "Action/GHActions.h"
-#include "Combat/GHBeast.h"
+#include "Combat/GHCombatTarget.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
@@ -180,8 +180,8 @@ void SGHPlanetView::DrawImpacts(const FGHCameraProjection& Projection, const FGe
             ESlateDrawEffect::None,Color,true,Thickness);
     };
 
-    if (Debug && Debug->Pawn.IsValid() && Debug->Beast.IsValid() &&
-        Debug->Pawn->Actions().Life()==Debug->Life && Debug->Beast->Encounter()==Debug->Encounter)
+    if (Debug && Debug->Pawn.IsValid() && Debug->Other.IsValid() &&
+        Debug->Pawn->Actions().Life()==Debug->Life && GH::Combat::Generation(Debug->Other.Get())==Debug->Encounter)
     {
         const auto Segment = [&](FVector A, FVector B, FLinearColor Color)
         {
@@ -414,9 +414,9 @@ void SGHPlanetView::DrawImpacts(const FGHCameraProjection& Projection, const FGe
     const auto Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
     for (const auto& Cue : Cues)
     {
-        if (!Cue.Pawn.IsValid() || !Cue.Beast.IsValid() || Cue.Pawn->Actions().Life()!=Cue.Life ||
-            Cue.Beast->Encounter()!=Cue.Encounter) continue;
-        auto* Target = Cue.bIncoming ? static_cast<AActor*>(Cue.Pawn.Get()) : static_cast<AActor*>(Cue.Beast.Get());
+        if (!Cue.Pawn.IsValid() || !Cue.Other.IsValid() || Cue.Pawn->Actions().Life()!=Cue.Life ||
+            GH::Combat::Generation(Cue.Other.Get())!=Cue.Encounter) continue;
+        auto* Target = Cue.bIncoming ? static_cast<AActor*>(Cue.Pawn.Get()) : Cue.Other.Get();
         const FVector Point = Target->GetActorTransform().TransformPosition(Cue.LocalPoint);
         FVector2f Center;
         if (!Visible(Point,Target) || !Projection.Project(Point,Center)) continue;

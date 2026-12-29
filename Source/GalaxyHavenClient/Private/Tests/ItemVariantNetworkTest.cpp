@@ -63,7 +63,7 @@ namespace GH::ItemVariantTest
             if (Pawn.IsLocallyControlled() != bDriver || !Event.bSword || Event.Applied != 12 || Event.Encounter != 1)
                 return;
             KillingPress = Event.OriginPress;
-            Defeated = Cast<AGHTrainingBeast>(Event.Beast.Get());
+            Defeated = Cast<AGHTrainingBeast>(Event.Other.Get());
         }
 
         bool CheckKill(const UGHJourney& Journey, const AGHPlanetCharacter& Local)

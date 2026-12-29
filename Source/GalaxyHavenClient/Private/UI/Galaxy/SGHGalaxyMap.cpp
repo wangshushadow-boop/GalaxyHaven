@@ -1,9 +1,11 @@
 #include "UI/Galaxy/SGHGalaxyMap.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Galaxy/GHPlanetTravel.h"
 #include "UI/Galaxy/SGHGalaxyCanvas.h"
 #include "UI/GHUIStyle.h"
 #include "UI/SGHMovableWindow.h"
 #include "Widgets/SOverlay.h"
+#include "Planet/GHPlanetCatalog.h"
 #include "Planet/GHResourceRoutes.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
@@ -46,8 +48,7 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
     if (!Home) return;
     auto Chart = State->GetChart();
     UE_LOG(LogTemp, Display, TEXT("GalaxyHaven chart ready: seed=%u planets=%d"), Chart.Seed, Chart.Planets.Num());
-    // 资源星已在公共星图中，只有家园需要补入独立星位。
-    if (Home->bHome) Chart.Planets.Add(*Home);
+    Chart.Planets.Append(Chart.Homes);
     SAssignNew(Canvas, SGHGalaxyCanvas, Chart).OnSelectionChanged(this, &SGHGalaxyMap::UpdateDetails);
     ChildSlot.HAlign(HAlign_Fill).VAlign(VAlign_Fill)
     [
@@ -113,11 +114,24 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
                         .Visibility_Lambda([Weak = Canvas.ToWeakPtr()]
                         {
                             auto Map = Weak.Pin();
-                            return Map && Map->IsActiveSelected() ? EVisibility::Visible : EVisibility::Collapsed;
+                            return Map && Map->HasSelection() && GetDefault<UGHPlanetCatalog>()->Find(Map->Selected().Id)
+                                ? EVisibility::Visible : EVisibility::Collapsed;
                         })
                         .ButtonColorAndOpacity(Cyan).ForegroundColor(Ink)
-                        .Text(FText::Format(LOCTEXT("Visit", "进入{0}"), FText::FromString(Home->Name)))
-                        .OnClicked(this, &SGHGalaxyMap::EnterHome)
+                        .Text_Lambda([Weak = Canvas.ToWeakPtr()]
+                        {
+                            auto Map = Weak.Pin();
+                            return Map && Map->HasSelection() ? FText::Format(LOCTEXT("Visit", "进入{0}"), FText::FromString(Map->Selected().Name)) : FText();
+                        })
+                        .OnClicked(this, &SGHGalaxyMap::EnterSelected)
+                    ]
+                    + SVerticalBox::Slot().AutoHeight()
+                    [
+                        SNew(STextBlock).AutoWrapText(true).Text_Lambda([Weak = Player]
+                        {
+                            const auto* Travel = Weak.IsValid() ? Weak->FindComponentByClass<UGHPlanetTravel>() : nullptr;
+                            return Travel ? Travel->Status() : FText();
+                        })
                     ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)
                     [
@@ -135,9 +149,11 @@ void SGHGalaxyMap::Tick(const FGeometry&, double, float)
     VisitHome(true);
 }
 
-FReply SGHGalaxyMap::EnterHome()
+FReply SGHGalaxyMap::EnterSelected()
 {
-    VisitHome(Player.IsValid() && Player->GetNetMode() == NM_Client);
+    if (!Player.IsValid() || !Canvas->HasSelection()) return FReply::Handled();
+    if (Canvas->IsActiveSelected()) VisitHome(Player->GetNetMode() == NM_Client);
+    else if (auto* Travel = Player->FindComponentByClass<UGHPlanetTravel>()) Travel->Visit(Canvas->Selected().Id);
     return FReply::Handled();
 }
 

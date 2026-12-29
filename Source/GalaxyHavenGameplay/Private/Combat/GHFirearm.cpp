@@ -1,6 +1,6 @@
 #include "Combat/GHRangedComponent.h"
 #include "Combat/GHArrow.h"
-#include "Combat/GHBeast.h"
+#include "Combat/GHCombatTarget.h"
 #include "Combat/GHRangedWeapons.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
@@ -117,11 +117,13 @@ void UGHRangedComponent::ServerFirearm_Implementation(uint8 Entry, int32 Life, u
     const int32 Power = int32(Gun->Damage.Get(GetWorld()));
     double Distance = 0.;
     FHitResult Surface;
-    auto* Beast = GH::Archery::TraceShot(Source, FGHTrainingEncounter(Pawn), Origin, Ray,
+    const FGHTargetScope Scope(Pawn);
+    auto* Actor = GH::Archery::TraceShot(Source, Scope, Origin, Ray,
         Range, Radius, Distance, Surface);
     if (!IsValid(this) || !Source.Get()) return;
-    if (Beast) Beast->RangedHit(Pawn,Origin + Ray*Distance,Power,
-        ShotId,EGHImpactSource::Firearm,Ray,Gun->bHeavyHit);
+    if (auto* Target = GH::Combat::Eligible(Actor,Pawn,&Scope))
+        Target->RangedHit(Pawn,Origin + Ray*Distance,Power,
+            ShotId,EGHImpactSource::Firearm,Ray,Gun->bHeavyHit);
     else if (Surface.IsValidBlockingHit() && !Cast<APawn>(Surface.GetActor()))
     {
         // 地形与静态建筑两端各自生成。运动刚体使用局部坐标，避免到包时弹孔留在空中。

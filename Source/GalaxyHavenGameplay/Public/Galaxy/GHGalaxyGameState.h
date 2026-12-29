@@ -21,7 +21,7 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     const FGHGalaxyChart& GetChart() const { return Chart; }
     const UGHWorldCatalogs& Catalogs() const { return *WorldCatalogs; }
-    UGHPlanetInstance& Planet() const { return *ActivePlanet; }
+    UGHPlanetInstance& Planet() const { return *LocalPlanet; }
 
     // 碎屑只作短时表现。真实缺口和脱落刚体仍由建筑增量同步。
     struct GALAXYHAVENGAMEPLAY_API FBlastCue
@@ -45,7 +45,7 @@ private:
     void OnRep_World();
 
     UPROPERTY() TObjectPtr<UGHWorldCatalogs> WorldCatalogs;
-    UPROPERTY() TObjectPtr<UGHPlanetInstance> ActivePlanet;
+    UPROPERTY() TObjectPtr<UGHPlanetInstance> LocalPlanet;
     UPROPERTY(ReplicatedUsing=OnRep_World) FGHGalaxyChart Chart;
     UPROPERTY(ReplicatedUsing=OnRep_World) FGHDebugSnapshot GameplayRules;
 

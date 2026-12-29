@@ -1,59 +1,70 @@
 #include "Inventory/GHInventoryComponent.h"
+#include <gametools/crafting/order.hpp>
 #include <gametools/inventory/slots.hpp>
 
 namespace
 {
     constexpr int32 MaxBagCells = GH::Pack::Cells + GH::Pack::MaxBonusCells;
 
+    int64 GatherWrites(const GH::Inventory::FAmounts& Gather)
+    {
+        int64 Writes = 0;
+        for (const int32 Count : Gather) Writes += Count;
+        return Writes;
+    }
+
     bool HasDeliveryIds(const FGHBagLayout& Layout, uint64 NewStacks = 0)
     {
         return Layout.NextInstance && Layout.NextInstance <= MAX_uint64 - GH::Inventory::ResourceCount - NewStacks;
     }
 
-    // 每次采集还可能清一次同类堆。试算前为本次写入预留一个版本和每格至多一个新编号。
-    bool HasDeliveryBudget(const FGHInventorySnapshot& Bag, int32 Repeated, int32 PendingWrites = 0)
+    // 每次采集至多清一次同类堆。每个额外工单都预留一笔写入和重新腾空背包的余量。
+    bool HasDeliveryBudget(const FGHInventorySnapshot& Bag, int64 Gather, int32 Extra = 0, int32 PendingWrites = 0)
     {
-        return Bag.ChangesLeft() > MaxBagCells + 2LL * Repeated + PendingWrites &&
-            HasDeliveryIds(Bag.Layout, uint64(PendingWrites) * MaxBagCells);
+        return Bag.ChangesLeft() > MaxBagCells + 2 * Gather + PendingWrites + int64(Extra) * (MaxBagCells + 1) &&
+            HasDeliveryIds(Bag.Layout, (uint64(PendingWrites) + Extra) * MaxBagCells + Gather);
     }
 }
 
-bool FGHInventorySnapshot::NeedsDeliveryCheckAfterWrite(int32 Repeated) const
+bool FGHInventorySnapshot::NeedsDeliveryCheckAfterWrite() const
 {
-    return !HasDeliveryBudget(*this, Repeated, 1);
+    return !HasDeliveryBudget(*this, 0, 0, 1);
 }
 
-bool FGHInventorySnapshot::CanDeliver(TConstArrayView<int32> Amounts, uint8 Item, int32 Repeated) const
+bool FGHInventorySnapshot::CanDeliver(TConstArrayView<int32> Amounts, const GH::Inventory::FAmounts& Gather,
+    int32 Extra) const
 {
     using namespace GH::Inventory;
     using namespace GH::Pack;
-    const int32 Left = ChangesLeft();
-    if (HasDeliveryBudget(*this, Repeated)) return true;
-    if (Left < Repeated || (Repeated && Item >= MaterialCount()) ||
-        (Amounts.Num() != MaterialCount() && !(Repeated && !Amounts.Num())) || Layout.Slots.Num() != Total) return false;
-    if (CanDeliverByClearing(Amounts, Item, Repeated)) return true;
+    const int64 Repeated = GatherWrites(Gather);
+    if (HasDeliveryBudget(*this, Repeated, Extra)) return true;
+    const int64 Left = int64(ChangesLeft()) - Extra;
+    if (Left < Repeated || (Amounts.Num() != MaterialCount() && !(Repeated && !Amounts.Num())) ||
+        Layout.Slots.Num() != Total) return false;
+    if (CanDeliverByClearing(Amounts, Gather, Extra)) return true;
     if (Left == Repeated && Layout.Version >= Revision) return false;
 
     // 整理可一次合并多堆，只占一个格位版本。先保留原有逐堆方案，再试算整理后的剩余步骤。
     auto Sorted = *this;
-    return Sorted.Layout.Sort(Layout.Version) == EChange::Success && Sorted.CanDeliverByClearing(Amounts, Item, Repeated);
+    return Sorted.Layout.Sort(Layout.Version) == EChange::Success && Sorted.CanDeliverByClearing(Amounts, Gather, Extra);
 }
 
-bool FGHInventorySnapshot::CanDeliverByClearing(TConstArrayView<int32> Amounts, uint8 Item, int32 Repeated) const
+bool FGHInventorySnapshot::CanDeliverByClearing(TConstArrayView<int32> Amounts,
+    const GH::Inventory::FAmounts& Gather, int32 Extra) const
 {
     using namespace GH::Inventory;
     using namespace GH::Pack;
     using namespace gametools::inventory;
-    const int32 Left = ChangesLeft();
-    if (!Left || !HasDeliveryIds(Layout))
+    const int64 Left = int64(ChangesLeft()) - Extra;
+    if (Left < GatherWrites(Gather)) return false;
+    if (!Left || !HasDeliveryIds(Layout, GatherWrites(Gather)))
     {
         // 版本或实例编号接近耗尽时，按实际入包计划检查新堆需要的编号。
-        FAmounts Delta{};
-        for (int32 I = 0; I < Amounts.Num(); ++I) Delta[I] = Amounts[I];
-        if (Repeated)
+        FAmounts Delta = Gather;
+        for (int32 I = 0; I < Amounts.Num(); ++I)
         {
-            if (int64(Delta[Item]) + Repeated > Limit(Item)) return false;
-            Delta[Item] += Repeated;
+            if (int64(Delta[I]) + Amounts[I] > Limit(I)) return false;
+            Delta[I] += Amounts[I];
         }
         FGHBagLayout Candidate;
         return PrepareMaterials(Layout.Materials(), Delta, EGrant::Delivery, Candidate) == EChange::Success;
@@ -69,50 +80,74 @@ bool FGHInventorySnapshot::CanDeliverByClearing(TConstArrayView<int32> Amounts, 
         if (!Cell.Count || CanDrop(Cell.Item()))
             Bag[Size++] = {Cell.Type, Cell.Count, Cell.InstanceId, MaterialIndex(Cell.Item()) != ResourceCount};
     }
-    Incoming Gains[ResourceCount];
-    size_t Count = 0;
+    Incoming Gains[ResourceCount], Units[ResourceCount];
+    size_t Count = 0, UnitCount = 0;
     const auto Entries = MaterialEntries();
     for (int32 I = 0; I < Amounts.Num(); ++I)
         if (Amounts[I]) Gains[Count++] = {uint8(Entries[I]), Amounts[I], Limit(I)};
-    const Incoming Units = Repeated ? Incoming{uint8(Entries[Item]), Repeated, Limit(Item)} : Incoming{};
-    const auto Needed = required_writes({Bag, Size}, Units, {Gains, Count});
-    return (Repeated || Count) && Needed && *Needed <= size_t(Left);
+    for (int32 I = 0; I < MaterialCount(); ++I)
+        if (Gather[I]) Units[UnitCount++] = {uint8(Entries[I]), Gather[I], Limit(I)};
+    const auto Needed = required_writes({Bag, Size}, {Units, UnitCount}, {Gains, Count});
+    return (UnitCount || Count) && Needed && *Needed <= size_t(Left);
+}
+
+bool FGHInventoryReservation::NeedsCheckAfterWrite(const FGHInventorySnapshot& Bag) const
+{
+    const int64 Repeated = GatherWrites(Gather);
+    return (Repeated || !Orders.IsEmpty()) &&
+        !HasDeliveryBudget(Bag, Repeated, FMath::Max(0, Orders.Num() - 1), 1);
 }
 
 GH::Inventory::EChange FGHInventoryReservation::Check(const FGHInventorySnapshot& Bag,
     const FGHInventorySnapshot* BeforeGather) const
 {
     using namespace GH::Inventory;
-    if (HasDeliveryBudget(Bag, Repeated)) return EChange::Success;
-    int32 Left = Repeated;
-    if (Left && BeforeGather)
+    if (HasDeliveryBudget(Bag, GatherWrites(Gather), FMath::Max(0, Orders.Num() - 1))) return EChange::Success;
+    FAmounts Left = Gather;
+    if (BeforeGather)
     {
         // 只有本次采集实际入包的目标材料可以使用预留。转移、购买等不抵扣。
-        const int32 Gain = Bag.Quantity(Item) - BeforeGather->Quantity(Item);
-        Left -= FMath::Clamp(Gain, 0, Left);
+        for (int32 I = 0; I < MaterialCount(); ++I)
+            if (Left[I]) Left[I] -= FMath::Clamp(Bag.Quantity(I) - BeforeGather->Quantity(I), 0, Left[I]);
     }
-    if (Left && !Bag.CanDeliver({}, Item, Left)) return EChange::Exhausted;
-    for (const auto Batch : {Delivery, Alternative})
-        if (Batch.Num() && !Bag.CanDeliver(Batch, Item, Left)) return EChange::DeliveryBlocked;
-    return EChange::Success;
+    if (GatherWrites(Left) && !Bag.CanDeliver({}, Left)) return EChange::Exhausted;
+    if (Orders.IsEmpty()) return EChange::Success;
+    if (Orders.Num() == 1)
+    {
+        for (const auto Batch : {Orders[0].Delivery, Orders[0].Alternative})
+            if (Batch.Num() && !Bag.CanDeliver(Batch, Left)) return EChange::DeliveryBlocked;
+        return EChange::Success;
+    }
+
+    // 临近耗尽时合并各工单的最坏交付量，除最后一笔外均要保留普通写入版本。
+    FAmounts Combined{};
+    const int32 Count = MaterialCount();
+    for (const auto& Batch : Orders)
+        if (!gametools::crafting::reserve_delivery({Combined.data(), size_t(Count)},
+            {Batch.Delivery.GetData(), size_t(Batch.Delivery.Num())},
+            {Batch.Alternative.GetData(), size_t(Batch.Alternative.Num())})) return EChange::DeliveryBlocked;
+    return Bag.CanDeliver(MakeArrayView(Combined.data(), Count), Left, Orders.Num() - 1) ?
+        EChange::Success : EChange::DeliveryBlocked;
 }
 
 int32 FGHInventoryReservation::GatherLimit(const FGHInventorySnapshot& Bag, uint8 Material, int32 Count, int32 Space) const
 {
     using namespace GH::Inventory;
-    if (!Repeated || Material != Item || Space <= 0 || !NeedsCheckAfterWrite(Bag)) return Count;
+    const int32 Repeated = Material < ResourceCount ? Gather[Material] : 0;
+    if (!Repeated || Space <= 0 || !NeedsCheckAfterWrite(Bag)) return Count;
     Count = FMath::Min(Count, Space);
     if (Count <= Repeated) return Count;
 
     // 多采的部分若与在途同类材料争用容量，先检查能否通过后续清理保留整批。
-    int32 Safe = Count;
-    for (const auto Batch : {Delivery, Alternative})
-        if (Item < Batch.Num()) Safe = FMath::Min(Safe, Space - Batch[Item]);
-    if (Safe == Count) return Count;
+    int64 Held = 0;
+    for (const auto& Batch : Orders)
+        Held += FMath::Max(Material < Batch.Delivery.Num() ? Batch.Delivery[Material] : 0,
+            Material < Batch.Alternative.Num() ? Batch.Alternative[Material] : 0);
+    if (Space - Held >= Count) return Count;
     auto Next = Bag;
     FAmounts Gains{};
-    Gains[Item] = Count;
+    Gains[Material] = Count;
     if (Next.PlanMaterials(Gains) == EChange::Success && Check(Next, &Bag) == EChange::DeliveryBlocked)
-        return FMath::Max(Repeated, Safe);
+        return int32(FMath::Max<int64>(Repeated, Space - Held));
     return Count;
 }

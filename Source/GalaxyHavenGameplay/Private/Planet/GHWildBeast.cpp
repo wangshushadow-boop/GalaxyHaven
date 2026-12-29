@@ -1,7 +1,7 @@
 #include "Planet/GHWildBeast.h"
+#include "Combat/GHMeleeContact.h"
 #include "AI/GHWildBrain.h"
 #include "Debug/GHDebug.h"
-#include "EngineUtils.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Net/UnrealNetwork.h"
@@ -78,23 +78,14 @@ TOptional<EGHWildChoice> AGHWildBeast::ChooseTactic(const FGHWildChoiceInput& In
     return {};
 }
 
+double AGHWildBeast::MeleeRadius(const FGHMeleeShape& Shape) const
+{
+    return Shape.WildRadiusCm;
+}
+
 bool AGHWildBeast::CanReach(const AGHPlanetCharacter& Character) const
 {
     return Health() > 0 && HasSight(Character, GH::Debug::Read(GetWorld(), EGHParam::WildPlayerRange));
-}
-
-AGHWildBeast* AGHWildBeast::Nearest(const AGHPlanetCharacter& Character)
-{
-    AGHWildBeast* Best = nullptr;
-    double Distance = FMath::Square(GH::Debug::Read(Character.GetWorld(), EGHParam::WildPlayerRange));
-    for (auto* Beast : TActorRange<AGHWildBeast>(Character.GetWorld()))
-    {
-        const double D = FVector::DistSquared(Character.GetActorLocation(), Beast->GetActorLocation());
-        if (D > Distance || !Beast->CanReach(Character)) continue;
-        Best = Beast;
-        Distance = D;
-    }
-    return Best;
 }
 
 void AGHWildBeast::SetPhase(EGHWildPhase Next, AGHPlanetCharacter* NewTarget)

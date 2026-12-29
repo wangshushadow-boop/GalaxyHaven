@@ -129,7 +129,7 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
             Hunt->MonsterId == Wolf->Id && Hunt->Target == 2 && Hunt->Reward == 150 && !Field.Find(5091) &&
             Field.Entries.Num() == Catalog.Entries.Num() + 1 && Monsters.Version == DefaultSpecies &&
             Field.Version != DefaultVersion && !Field.CaptureValues(nullptr))) return false;
-        FGHQuestProgress Progress;
+        FGHQuestLog Progress;
         TestTrue(TEXT("野外贡献同时包含时限和距离边界，超时、越界或换代失效"),
             Field.FieldRules->HasCredit(2, 2, 3., 18., 9000000.) &&
             !Field.FieldRules->HasCredit(2, 2, 3., 18.001, 0.) &&
@@ -138,19 +138,19 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
         auto Offer = *Hunt;
         Offer.Kind = Kind::None;
         TestTrue(TEXT("无类型委托拒绝接取"), GH::Quests::AcceptQuest(Progress, &Offer) == EGHResult::Invalid &&
-            Progress.Stage == EGHQuest::Available && Progress.CanSummon());
+            Progress.Get(5191).Stage == EGHQuest::Available && Progress.CanSummon());
         TestTrue(TEXT("接取野外委托后不能召唤"), GH::Quests::AcceptQuest(Progress, Hunt) == EGHResult::Success &&
-            Progress.Kind == Kind::FieldHunt && !Progress.CanSummon());
+            Progress.Get(5191).Kind == Kind::FieldHunt && !Progress.CanSummon());
         const int32 TableVersion = Loot.Find(7001)->Version;
         for (auto& Quest : Field.Entries)
             if (Quest.Id == 5191) Quest.Kind = Kind::Defeat;
         TestTrue(TEXT("仅类型变化也更新委托版本，不改掉落表或旧单"), Field.CaptureValues(nullptr) &&
-            Loot.Find(7001)->Version == TableVersion && Progress.Kind == Kind::FieldHunt);
+            Loot.Find(7001)->Version == TableVersion && Progress.Get(5191).Kind == Kind::FieldHunt);
         TestTrue(TEXT("营地击杀和其他野兽不推进野外委托"), !GH::Quests::CreditDefeat(Progress, Kind::Defeat, Wolf->Id) &&
-            !GH::Quests::CreditDefeat(Progress, Kind::FieldHunt, RockWolf->Id) && Progress.Progress == 0);
+            !GH::Quests::CreditDefeat(Progress, Kind::FieldHunt, RockWolf->Id) && Progress.Get(5191).Progress == 0);
         TestTrue(TEXT("按锁定类型完成两次后恢复默认召唤"), GH::Quests::CreditDefeat(Progress, Kind::FieldHunt, Wolf->Id) &&
             !Progress.CanSummon() && GH::Quests::CreditDefeat(Progress, Kind::FieldHunt, Wolf->Id) &&
-            Progress.Stage == EGHQuest::Ready && Progress.Progress == 2 && Progress.CanSummon());
+            Progress.Get(5191).Stage == EGHQuest::Ready && Progress.Get(5191).Progress == 2 && Progress.CanSummon());
     }
     {
         auto Variant = MonsterRows;
@@ -173,24 +173,24 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
             GatherRows.Read(EFixture::GatherQuest).IsEmpty() && Publish().IsEmpty() && !Catalog.Find(5291) &&
             Offers.Entries.Num() == Catalog.Entries.Num() + 1 && Offers.Version != DefaultVersion)) return false;
         const auto* Offer = Offers.Find(5291);
-        FGHQuestProgress Task;
+        FGHQuestLog Task;
         FGHWallet Purse;
         if (!TestTrue(TEXT("接单锁定金属、数量、奖励和当前库存修订，不占用召唤目标"),
             Offer && Offer->Kind == Kind::Gather && Offer->Material == Metal && !Offer->MonsterId &&
             Offer->Target == 5 && Offer->Reward == 75 && AcceptQuest(Task, Offer) == EGHResult::Invalid &&
-            AcceptQuest(Task, Offer, 10) == EGHResult::Success && Task.LastGatherOperation == 10 &&
+            AcceptQuest(Task, Offer, 10) == EGHResult::Success && Task.Get(5291).LastGatherOperation == 10 &&
             Task.CanSummon() && !Task.CampHunt())) return false;
         FAmounts Amounts{};
         Amounts[Wood] = 2;
         TestTrue(TEXT("击杀和其他材料均不推进采集"), !CreditDefeat(Task, Kind::Defeat, DefaultMonster) &&
-            !CreditGather(Task, Amounts, 11) && !Task.Progress && Task.LastGatherOperation == 10);
+            !CreditGather(Task, Amounts, 11) && !Task.Get(5291).Progress && Task.Get(5291).LastGatherOperation == 10);
         Amounts[Metal] = -1;
-        TestTrue(TEXT("非正收益无效"), !CreditGather(Task, Amounts, 11) && Task.LastGatherOperation == 10);
+        TestTrue(TEXT("非正收益无效"), !CreditGather(Task, Amounts, 11) && Task.Get(5291).LastGatherOperation == 10);
         Amounts[Metal] = 3;
         TestTrue(TEXT("只记本次入包的目标数量，拒绝接单前、重复和过期操作"),
             !CreditGather(Task, Amounts, -1) && !CreditGather(Task, Amounts, 10) &&
             CreditGather(Task, Amounts, 12) && !CreditGather(Task, Amounts, 12) && !CreditGather(Task, Amounts, 11) &&
-            Task.Progress == 3 && Task.LastGatherOperation == 12 && GH::Players::TurnIn(Task, Purse) == EGHResult::NotReady);
+            Task.Get(5291).Progress == 3 && Task.Get(5291).LastGatherOperation == 12 && GH::Players::TurnIn(Task, 5291, Purse) == EGHResult::NotReady);
         auto& Row = GatherRows.Quests.Last();
         const int32 MetalVersion = Offers.Version;
         Row.Material = TEXT("Wood");
@@ -203,10 +203,10 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
         Row.MonsterId = 0;
         Row.Enabled = TEXT("Off");
         TestTrue(TEXT("停用恢复默认目录，已接目标不变"), Publish().IsEmpty() && !Offers.Find(5291) &&
-            Offers.Version == DefaultVersion && Task.Material == Metal && Task.Progress == 3);
+            Offers.Version == DefaultVersion && Task.Get(5291).Material == Metal && Task.Get(5291).Progress == 3);
         TestTrue(TEXT("进度封顶，报酬只能领取一次"), CreditGather(Task, Amounts, 14) &&
-            Task.Stage == EGHQuest::Ready && Task.Progress == 5 && !CreditGather(Task, Amounts, 15) &&
-            GH::Players::TurnIn(Task, Purse) == EGHResult::Success && GH::Players::TurnIn(Task, Purse) == EGHResult::Already &&
+            Task.Get(5291).Stage == EGHQuest::Ready && Task.Get(5291).Progress == 5 && !CreditGather(Task, Amounts, 15) &&
+            GH::Players::TurnIn(Task, 5291, Purse) == EGHResult::Success && GH::Players::TurnIn(Task, 5291, Purse) == EGHResult::Already &&
             Purse.Balance == 75 && CheckAcceptQuest(Task, 5291) == EGHResult::Already);
     }
     const int32 Expected = Catalog.Entries.Num() + 1;
@@ -400,6 +400,12 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
         if (!TestTrue(TEXT("调参通知已更新委托与怪物"), Offered.Result == EGHResult::Success &&
             Offered.Quest && Offered.Quest->Target == 2 && Offered.Quest->Reward == 125 &&
             Live->Monsters().Find(6101) && Live->Monsters().Find(6101)->Health == 135)) return false;
+        TestTrue(TEXT("交单必须指定快照编号，召唤可指定委托，二者均不接受目录报价"),
+            GH::Journey::SelectDefinition(*Game, EGHAction::TurnIn, 0).Result == EGHResult::Invalid &&
+            GH::Journey::SelectDefinition(*Game, EGHAction::TurnIn, DefaultQuest, 0).Result == EGHResult::Success &&
+            GH::Journey::SelectDefinition(*Game, EGHAction::TurnIn, DefaultQuest, Offered.Version).Result == EGHResult::Invalid &&
+            GH::Journey::SelectDefinition(*Game, EGHAction::Hunt, DefaultQuest, 0).Result == EGHResult::Success &&
+            GH::Journey::SelectDefinition(*Game, EGHAction::Hunt, DefaultQuest, Offered.Version).Result == EGHResult::Invalid);
         const auto Quote = GH::Offers::QuoteVersion(Action, World, Offered.Version);
         const int32 LiveMonsterVersion = Live->Monsters().Version;
         const int32 LiveLootVersion = Live->Loot().Version;
@@ -411,12 +417,12 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
             Loot.Find(7001)->TotalWeight() == 7 && Loot.Find(7001)->Draw(6) &&
             Loot.Find(7001)->Draw(6)->Amount == 3 && Fixed->Version == FixedVersion);
         const auto Selected = GH::Journey::SelectDefinition(*Game, Action, DefaultQuest, Offered.Version);
-        FGHQuestProgress Accepted;
+        FGHQuestLog Accepted;
         TestTrue(TEXT("调权前报价仍可接单，真正修改委托后旧版失效且旧单不变"),
             Selected.Result == EGHResult::Success && GH::Offers::QuoteVersion(Action, World, Selected.Version) == Quote &&
             GH::Quests::AcceptQuest(Accepted, Selected.Quest) == EGHResult::Success && Apply(P::QuestReward, 126) &&
             GH::Journey::SelectDefinition(*Game, Action, DefaultQuest, Offered.Version).Result == EGHResult::Stale &&
-            Accepted.Reward == 125 && Accepted.Target == 2);
+            Accepted.Get(DefaultQuest).Reward == 125 && Accepted.Get(DefaultQuest).Target == 2);
         TestFalse(TEXT("有效值未变不重发"), Loot.CaptureValues(World));
         TArray<double> Values;
         for (const auto& Param : GH::Debug::Definitions()) Values.Add(Store->Get(Param.Id));

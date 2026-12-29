@@ -12,32 +12,35 @@
 #include "Production/GHProductionPlans.h"
 
 EGHResult FGHProductionService::CheckOrderAccess(const GH::Interaction::FOption& Option,
-    const UGHPlayerSession& Session, int32 OrderId, EGHOrder Stage)
+    const UGHPlayerSession& Session, int32 PlaceId, int32 OrderId, EGHOrder Stage)
 {
-    const auto& Order = Session.State().Order;
-    if (OrderId != Order.Id || Stage != Order.Stage) return EGHResult::Stale;
+    const auto* Place = Session.State().Production.Find(PlaceId);
+    if (!Place || OrderId != Place->Order.Id || Stage != Place->Order.Stage) return EGHResult::Stale;
     if (!Option.Available()) return Option.Status();
     const auto* Station = Option.Selected<AGHFieldStation>();
     return Station && Station->Serves(Session) ? EGHResult::Success : EGHResult::Stale;
 }
 
 EGHResult FGHProductionService::CommitOrder(UGHPlayerSession& Session, UGHInventoryComponent& Inventory,
-    const AGHFieldStation& Station, EGHAction Action, const FGHOffer* Recipe,
+    const AGHFieldStation& Station, int32 PlaceId, EGHAction Action, const FGHOffer* Recipe,
     int32 ExpectedInventory, int32 ExpectedLayout)
 {
     using R = EGHResult;
     const auto& J = Session.State();
     auto Bag = Inventory.GetSnapshot();
-    auto Order = J.Order;
+    const auto* Place = J.Production.Find(PlaceId);
+    if (!Place) return R::Stale;
+    auto Candidate = *Place;
+    auto& Order = Candidate.Order;
     const auto Status = GH::Production::PlanOrder(Action, Recipe, Station.FacilityId, Bag, Order, Session.GetWorld());
     if (Status != R::Success) return Status;
-    if (const auto Check = GH::Players::CheckInventory(Bag, J.Quest, Order); Check != R::Success) return Check;
+    const auto Pending = GH::Players::PendingGrants(J, &Candidate);
 
     // 玩家与工人竞争同一份库存。装备回调只能看到工单与库存都已提交的状态。
     return Inventory.CommitSnapshot(MoveTemp(Bag), ExpectedInventory, ExpectedLayout, [&]
     {
-        Session.CommitOrder(MoveTemp(Order));
-    }, Action == EGHAction::Collect ? GH::Inventory::EGrant::Delivery : GH::Inventory::EGrant::Materials);
+        Session.CommitOrder(PlaceId, MoveTemp(Order));
+    }, Action == EGHAction::Collect ? GH::Inventory::EGrant::Delivery : GH::Inventory::EGrant::Materials, &Pending);
 }
 
 EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C)
@@ -53,15 +56,14 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
     if (Intent.Action != EGHAction::BuildMill)
     {
         const auto Option = GH::Production::WorkOption(&C.Player, J, Intent.Action,
-            C.Selection.Line ? C.Selection.Line->FacilityId : 0);
-        const auto Access = CheckOrderAccess(Option, Session, Intent.OrderId, Intent.OrderStage);
+            C.Selection.Line ? C.Selection.Line->FacilityId : 0, Intent.PlaceId);
+        const auto Access = CheckOrderAccess(Option, Session, Intent.PlaceId, Intent.OrderId, Intent.OrderStage);
         if (Access != R::Success) return Access;
-        return CommitOrder(Session, *Inventory, *Option.Selected<AGHFieldStation>(), Intent.Action,
+        return CommitOrder(Session, *Inventory, *Option.Selected<AGHFieldStation>(), Intent.PlaceId, Intent.Action,
             C.Selection.Line, Intent.Inventory, Intent.Layout);
     }
 
-    if (J.Mill) return R::Already;
-    if (!GH::Production::CanStartOrder(J.Order.Stage)) return R::Busy;
+    if (Intent.PlaceId || Intent.OrderId || Intent.OrderStage != EGHOrder::Idle) return R::Invalid;
     if (Intent.Building != C.State.Planet().Structures().Revision()) return R::Stale;
     const int32 Revision = J.Revision;
     FGHInventoryPlacement Plan(*Inventory);
@@ -72,7 +74,7 @@ EGHResult FGHProductionService::Execute(UGHPlayerSession& Session, const GH::Jou
     if (Payment != R::Success) return Payment;
     return Plan.Commit<AGHFieldStation>(C.Player, Site.Transform, [&]
     {
-        return Session.IsBound() && J.Revision == Revision && !J.Mill &&
+        return Session.IsBound() && J.Revision == Revision &&
             Intent.Building == C.State.Planet().Structures().Revision();
     }, [&](AGHFieldStation& Mill)
     {

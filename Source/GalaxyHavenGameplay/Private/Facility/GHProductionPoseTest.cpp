@@ -106,34 +106,37 @@ bool FGHProductionPoseTest::RunTest(const FString&)
     {
         auto* Job = NewObject<UGHPlayerSession>(Owner);
         Job->RegisterComponent();
+        Job->RestorePlayer({});
         Job->Journal.Camp = Camp;
-        Job->Journal.Order.Stage = EGHOrder::Running;
-        Job->Journal.Order.Id = 1;
-        Job->SetOperating(true);
+        Job->Journal.Production.Places[0].Order.Stage = EGHOrder::Running;
+        Job->Journal.Production.Places[0].Order.Id = 1;
+        Job->Work.SetOperating(*Job, Job->Journal.Production.Places[0], true);
         return Job;
     };
     const int32 Revision = Camp->Revision;
     auto* A = Start(First);
     const double Started = Camp->OperationStart();
-    A->SetOperating(true);
+    A->Work.SetOperating(*A, A->Journal.Production.Places[0], true);
     auto* B = Start(Second);
     TestTrue(TEXT("重入与两人的同号工单都不重启"), Camp->IsOperating() && Camp->OperationStart() == Started);
-    A->FinishProduction();
-    A->FinishProduction();
-    TestTrue(TEXT("一人完工不影响另一人"), Camp->IsOperating() && B->Journal.Order.Stage == EGHOrder::Running &&
-        A->Journal.Order.Stage == EGHOrder::Ready && A->Journal.Revision == 2);
+    A->Work.Finish(*A, 0, 1);
+    A->Work.Finish(*A, 0, 1);
+    TestTrue(TEXT("一人完工不影响另一人"), Camp->IsOperating() && B->Journal.Production.Places[0].Order.Stage == EGHOrder::Running &&
+        A->Journal.Production.Places[0].Order.Stage == EGHOrder::Ready && A->Journal.Revision == 2);
     Second->Destroy();
     TestTrue(TEXT("末名用户离开停机且不改变资源版本"), !Camp->IsOperating() && Camp->Revision == Revision);
 
     // 支撑先消失的工单只退料一次。将该测试设施切换成无支撑锯木厂。
     Camp->FloorId = MAX_int32;
-    A->Journal.Mill = Camp;
-    A->Journal.Order.FacilityId = 8001;
-    A->Journal.Order.Stage = EGHOrder::Running;
-    ++A->Journal.Order.Id;
-    A->SetOperating(true);
-    A->FinishProduction();
-    TestTrue(TEXT("失去支撑停机"), !Camp->IsOperating() && A->Journal.Order.Stage == EGHOrder::Refund);
+    auto& Mill = A->Journal.Production.Places.AddDefaulted_GetRef();
+    Mill.Id = 1;
+    Mill.Station = Camp;
+    Mill.Order.FacilityId = 8001;
+    Mill.Order.Stage = EGHOrder::Running;
+    Mill.Order.Id = 2;
+    A->Work.SetOperating(*A, Mill, true);
+    A->Work.Finish(*A, Mill.Id, Mill.Order.Id);
+    TestTrue(TEXT("失去支撑停机"), !Camp->IsOperating() && Mill.Order.Stage == EGHOrder::Refund);
     FGHWorkCue Cue;
     Cue.Gesture = EGHWorkGesture::Harvest;
     Cue.Life = 2;

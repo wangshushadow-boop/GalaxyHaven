@@ -23,11 +23,12 @@ void UGHJourney::InitializeComponent()
     check(Session);
 }
 
-int32 UGHJourney::Send(EGHAction Action, int32 PressId, AGHBeast* Target)
+int32 UGHJourney::Send(EGHAction Action, int32 PressId, AActor* Target)
 {
     FGHJourneyRequest Request;
     if (Action == EGHAction::Wear || Action == EGHAction::Remove) return 0;
     Request.Action = Action;
+    if (Action == EGHAction::Collect) Request.PlaceId = INDEX_NONE;
     return Submit(Request, PressId, Target);
 }
 
@@ -37,6 +38,17 @@ int32 UGHJourney::SendDefinition(EGHAction Action, int32 DefinitionId)
     FGHJourneyRequest Request;
     Request.Action = Action;
     Request.DefinitionId = DefinitionId;
+    if (Action == EGHAction::StartRecipe) Request.PlaceId = INDEX_NONE;
+    return Submit(Request);
+}
+
+int32 UGHJourney::SendWork(int32 PlaceId, int32 RecipeId)
+{
+    if (PlaceId < 0 || RecipeId < 0) return 0;
+    FGHJourneyRequest Request;
+    Request.Action = RecipeId ? EGHAction::StartRecipe : EGHAction::Collect;
+    Request.DefinitionId = RecipeId;
+    Request.PlaceId = PlaceId;
     return Submit(Request);
 }
 
@@ -60,7 +72,7 @@ int32 UGHJourney::SendStockCraft(uint8 Material, EGHShape Shape, int32 Count)
     return Submit(Request);
 }
 
-int32 UGHJourney::Submit(FGHJourneyRequest Request, int32 PressId, AGHBeast* Target)
+int32 UGHJourney::Submit(FGHJourneyRequest Request, int32 PressId, AActor* Target)
 {
     const auto Action = Request.Action;
     const int32 DefinitionId = Request.DefinitionId;
@@ -74,8 +86,20 @@ int32 UGHJourney::Submit(FGHJourneyRequest Request, int32 PressId, AGHBeast* Tar
     Request.CatalogVersion = Selection.Version;
     const auto& Journal = State();
     Request.Journal = Journal.Revision;
-    Request.OrderId = Journal.Order.Id;
-    Request.OrderStage = Journal.Order.Stage;
+    auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
+    if (Action == EGHAction::StartRecipe || Action == EGHAction::Collect)
+    {
+        if (Request.PlaceId == INDEX_NONE)
+        {
+            Request.PlaceId = 0;
+            GH::Production::WorkOption(Pawn, Journal, Action, Selection.Line ? Selection.Line->FacilityId : 0,
+                INDEX_NONE, &Request.PlaceId);
+        }
+        const auto* Place = Journal.Production.Find(Request.PlaceId);
+        if (!Place) return 0;
+        Request.OrderId = Place->Order.Id;
+        Request.OrderStage = Place->Order.Stage;
+    }
     if (Inventory)
     {
         const auto& Bag = Inventory->GetSnapshot();
@@ -84,8 +108,7 @@ int32 UGHJourney::Submit(FGHJourneyRequest Request, int32 PressId, AGHBeast* Tar
     }
     Request.Resource = IsValid(Journal.Camp) ? Journal.Camp->Revision : 0;
     Request.Building = StateActor->Planet().Structures().Revision();
-    auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>();
-    Input.Capture(Request, Pawn, Journal.Camp, PressId, Target);
+    Input.Capture(Request, Pawn, PressId, Target);
     Sent = MoveTemp(Request);
     ServerAct(Sent);
     return Sent.Id;
@@ -128,11 +151,14 @@ void UGHJourney::ServerAct_Implementation(FGHJourneyRequest Request)
     // 回执中的业务结果可重放，动作校正始终取最新帧，不能把旧攻击重新播放一次。
     if (auto* Pawn = CastChecked<APlayerController>(GetOwner())->GetPawn<AGHPlanetCharacter>())
         Response.Motion = Pawn->Actions().AuthorityFrame();
-    UE_LOG(LogTemp, Display, TEXT("Journey id=%d action=%d owner=%s result=%d replay=%d revision=%d inventory=%d layout=%d order=%d encounter=%d floor=%d serial=%d definition=%d catalog=%d reqJournal=%d life=%d charge=%d motion=%d instance=%d"),
+    const auto* Place = Request.Action == EGHAction::StartRecipe || Request.Action == EGHAction::Collect ?
+        Journal.Production.Find(Request.PlaceId) : &Journal.Production.Places.Last();
+    UE_LOG(LogTemp, Display, TEXT("Journey id=%d action=%d owner=%s result=%d replay=%d revision=%d inventory=%d layout=%d order=%d encounter=%d floor=%d serial=%d definition=%d catalog=%d reqJournal=%d life=%d charge=%d motion=%d instance=%d place=%d"),
         Response.Id, int32(Response.Action), *GetOwner()->GetName(), int32(Response.Result), Response.bReplay,
-        Response.Revision, Response.Inventory, Response.Layout, Journal.Order.Id, Request.Motion.Encounter,
-        IsValid(Journal.Mill) ? Journal.Mill->FloorId : 0, Response.Motion.Serial, Request.DefinitionId,
-        Request.CatalogVersion, Request.Journal, Request.Motion.Life, Request.Motion.ChargeId, int32(Response.Motion.Motion), Response.Motion.Instance);
+        Response.Revision, Response.Inventory, Response.Layout, Place ? Place->Order.Id : 0, Request.Motion.Encounter,
+        Place && IsValid(Place->Station) ? Place->Station->FloorId : 0, Response.Motion.Serial, Request.DefinitionId,
+        Request.CatalogVersion, Request.Journal, Request.Motion.Life, Request.Motion.ChargeId, int32(Response.Motion.Motion), Response.Motion.Instance,
+        Place ? Place->Id : INDEX_NONE);
     ClientReceipt(Response);
 }
 

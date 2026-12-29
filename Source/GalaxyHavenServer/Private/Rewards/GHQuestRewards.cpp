@@ -37,7 +37,7 @@ void FGHQuestRewards::Defeated(AGHTrainingBeast& Beast, const TArray<AGHPlanetCh
         const auto* Camp = Session->State().Camp.Get();
         if (!IsValid(Camp) || Camp->Beast != &Beast) continue;
         GrantDefeat(*Session, Game->Catalogs().Monsters(), Game->Catalogs().Loot(), Event,
-            Player->GetPlayerState()->GetPlayerId(), {true, true}, Camp->SessionSeed);
+            Player->GetPlayerState()->GetPlayerId(), {true, INDEX_NONE}, Camp->SessionSeed);
     }
 }
 
@@ -48,10 +48,11 @@ bool FGHQuestRewards::GrantDefeat(UGHPlayerSession& Session, const FGHMonsterCat
     const auto* Monster = Monsters.Find(Event.MonsterId);
     if (!Monster || Monster->Site != Event.Site) return false;
     const auto& Quest = Session.State().Quest;
-    const bool bCredit = Eligibility.bCredit && Quest.TracksDefeat(GH::Quests::KindForSite(Event.Site), Event.MonsterId);
+    const int32 Accepted = Eligibility.Accepted == INDEX_NONE ? Quest.Entries.Num() : Eligibility.Accepted;
+    const bool bCredit = Quest.MatchingDefeat(GH::Quests::KindForSite(Event.Site), Event.MonsterId, Accepted) != 0;
     if (!bCredit && !Eligibility.bDrop) return false;
     FGHRewardQueue::FDefeat Award{Event.Site, Event.MonsterId, Event.Encounter, Event.Serial, PlayerId,
-        bCredit ? Quest.Id : 0, Eligibility.bDrop ? Monster->TableId : 0, Seed, {}};
+        bCredit ? Accepted : 0, Eligibility.bDrop ? Monster->TableId : 0, Seed, {}};
     if (!Session.RewardQueue().CanQueue(Award)) return false;
     // 同来源前一笔失败时仍按本次击败的权重抽取，随后按原顺序补交，不另发序号。
     if (Award.TableId) Award.Drawn = DrawDefeat(Award, Loot);

@@ -24,7 +24,7 @@ namespace GH::Interaction
     {
         explicit FOption(EVerb InVerb) : Verb(InVerb) {}
 
-        void Consider(const AGHPlanetCharacter& Actor, AActor* Candidate, FReach Reach,
+        bool Consider(const AGHPlanetCharacter& Actor, AActor* Candidate, FReach Reach,
             TFunctionRef<EGHResult()> Check);
         EGHResult Status() const;
         bool Available() const { return Status() == EGHResult::Success; }

@@ -59,7 +59,7 @@ void AGHFieldStation::EndPlay(const EEndPlayReason::Type Reason)
 
 bool AGHFieldStation::Serves(const UGHPlayerSession& Session) const
 {
-    if (FloorId) return Operator.Get() == &Session && Session.State().Mill == this;
+    if (FloorId) return Operator.Get() == &Session && Session.State().Production.Owned(*this);
     return !FacilityId && Session.State().Camp == this;
 }
 
@@ -99,7 +99,7 @@ AGHFieldStation::AGHFieldStation()
 
 void AGHFieldStation::BindOperator(UGHPlayerSession& Session, bool bProtected)
 {
-    if (Session.State().Mill != this) return;
+    if (!Session.State().Production.Owned(*this)) return;
     Operator = &Session;
     SetInUse(bProtected);
 }
@@ -169,36 +169,44 @@ bool AGHFieldStation::InReach(const APawn& Player) const
     return GH::Interaction::CheckReach(Player, *this, StationReach) == EGHResult::Success && IsAreaActive();
 }
 
-AGHFieldStation* GH::Production::OrderStation(const FGHJournal& Journal, EGHAction Action)
+AGHFieldStation* GH::Production::OrderStation(const FGHJournal& Journal, int32 PlaceId)
 {
-    // 营地工单仍在营地领取。失厂时保留工单的设施编号，改在营地取件或退料。
-    if (Action == EGHAction::Collect)
-        return Journal.Order.FacilityId && Journal.Mill ? Journal.Mill.Get() : Journal.Camp.Get();
-    if (Action == EGHAction::StartRecipe)
-        return IsValid(Journal.Mill) ? Journal.Mill.Get() : Journal.Camp.Get();
-    return nullptr;
+    const auto* Place = Journal.Production.Find(PlaceId);
+    if (!Place) return nullptr;
+    return PlaceId && !Place->bLost ? Place->Station.Get() : Journal.Camp.Get();
 }
 
 GH::Interaction::FOption GH::Production::WorkOption(const AGHPlanetCharacter* Actor,
-    const FGHJournal& Journal, EGHAction Action, int32 RequiredFacility)
+    const FGHJournal& Journal, EGHAction Action, int32 RequiredFacility, int32 PlaceId, int32* SelectedId)
 {
     using R = EGHResult;
     Interaction::FOption Option(WorkVerb(Action));
-    auto* Station = OrderStation(Journal, Action);
-    if (Actor) Option.Consider(*Actor, Station, StationReach, [&]
+    if (!Actor) return Option;
+    // 自动选择优先可用的私人设施，同类按距离选。服务端仅复核请求指明的工位。
+    const auto& Places = Journal.Production.Places;
+    for (int32 I = Places.Num() - 1; I >= 0; --I)
     {
-        if (!Station->IsAreaActive()) return R::NotReady;
-        if (Action == EGHAction::StartRecipe)
+        const auto& Place = Places[I];
+        if (PlaceId != INDEX_NONE && Place.Id != PlaceId) continue;
+        if (!Place.Id && Option.Available()) break;
+        if (!Place.Selectable() || (Place.bLost && Action != EGHAction::Collect)) continue;
+        auto* Station = Place.Id && !Place.bLost ? Place.Station.Get() : Journal.Camp.Get();
+        const bool bSelected = Option.Consider(*Actor, Station, StationReach, [&]
         {
-            if (!CanStartOrder(Journal.Order.Stage) || Journal.Order.Id == MAX_int32) return R::Busy;
-            if (!Station->SupportsRecipe(RequiredFacility)) return R::Invalid;
-        }
-        else if (!CanCollectOrder(Journal.Order.Stage)) return R::NotReady;
-        if (!Station->FloorId) return R::Success;
-        const auto* State = Station->GetWorld()->GetGameState<AGHGalaxyGameState>();
-        if (!State || !State->Planet().Structures().FootingsReady()) return R::NotReady;
-        return Station->HasSupport() ? R::Success : R::Stale;
-    });
+            if (!Station->IsAreaActive()) return R::NotReady;
+            if (Action == EGHAction::StartRecipe)
+            {
+                if (!CanStartOrder(Place.Order.Stage) || Place.Order.Id == MAX_int32) return R::Busy;
+                if (!Station->SupportsRecipe(RequiredFacility)) return R::Invalid;
+            }
+            else if (!CanCollectOrder(Place.Order.Stage)) return R::NotReady;
+            if (!Station->FloorId) return R::Success;
+            const auto* State = Station->GetWorld()->GetGameState<AGHGalaxyGameState>();
+            if (!State || !State->Planet().Structures().FootingsReady()) return R::NotReady;
+            return Station->HasSupport() ? R::Success : R::Stale;
+        });
+        if (bSelected && SelectedId) *SelectedId = Place.Id;
+    }
     return Option;
 }
 

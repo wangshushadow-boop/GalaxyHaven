@@ -1,7 +1,7 @@
 #include "Action/GHActions.h"
 #include "Action/GHActionRules.h"
 #include "Abilities/GHAbilities.h"
-#include "Combat/GHBeast.h"
+#include "Combat/GHCombatTarget.h"
 #include "GameFramework/Controller.h"
 #include "Players/GHPlayerSession.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -92,12 +92,13 @@ void UGHActions::Commit(EGHMotion Move, const FGHSkillDefinition* Skill)
     Pawn->Hands().StopUse();
 }
 
-bool UGHActions::Press(int32 Id, AGHBeast* Beast)
+bool UGHActions::Press(int32 Id, AActor* Target)
 {
     using namespace GH::Actions;
     using M = EGHMotion;
     const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    if (!Pawn.HasAuthority() || Id <= 0 || (Beast && !Beast->Health()) || HeldMs() >= 0 ||
+    const auto* Receiver = GH::Combat::Eligible(Target, Pawn);
+    if (!Pawn.HasAuthority() || Id <= 0 || (Target && !Receiver) || HeldMs() >= 0 ||
         !GH::Planet::CanMelee(Pawn.HeldItem()) || Authoritative.Serial == MAX_int32) return false;
     const int64 Time = Now();
     // 练习动作结算和持剑等待格挡期间都不接受下一次攻击按压。
@@ -107,8 +108,8 @@ bool UGHActions::Press(int32 Id, AGHBeast* Beast)
     if (!Result.accepted() && Result.status != gametools::action::Status::Buffered) return false;
     auto Frame = Authoritative;
     if (!CapturePress(Frame, Pawn, Id, Time)) return false;
-    PressBeast = Beast;
-    PressEncounter = Beast ? Beast->Encounter() : 0;
+    PressTarget = Target;
+    PressEncounter = GH::Combat::Generation(Target);
     Publish(Frame);
     return true;
 }
@@ -126,7 +127,7 @@ bool UGHActions::CancelPress(int32 Id)
     return true;
 }
 
-bool UGHActions::Release(int32 Id, int32 Encounter, AGHBeast* Beast)
+bool UGHActions::Release(int32 Id, int32 Encounter, AActor* Target)
 {
     using namespace GH::Actions;
     if (!GetOwner()->HasAuthority() || Id <= 0 || Authoritative.PressId != Id) return false;
@@ -136,9 +137,10 @@ bool UGHActions::Release(int32 Id, int32 Encounter, AGHBeast* Beast)
     if (Authoritative.PressId != Id) return false;
     const FMeleeRelease Shot{Authoritative, PressRules, Time};
     UE_LOG(LogGHMelee, Verbose, TEXT("Melee server id=%d ms=%lld stage=%d"), Id, Shot.HeldMs, int32(Shot.Tier));
-    if (PressBeast.Get() == Beast && Encounter == PressEncounter &&
+    const auto* Receiver = GH::Combat::Eligible(Target, Pawn);
+    if (PressTarget.Get() == Target && Encounter == PressEncounter &&
         PressRules.Life == LifeId && PressRules.Melee.Shape.Matches(Pawn) &&
-        (Beast ? Beast->Encounter() == Encounter && Beast->Health() && Beast->CanReach(Pawn) : Encounter == 0))
+        (Target ? Receiver && Receiver->Encounter() == Encounter && Receiver->CanReach(Pawn) : Encounter == 0))
     {
         if (Shot.YieldsToQueue())
         {
@@ -155,11 +157,11 @@ bool UGHActions::Release(int32 Id, int32 Encounter, AGHBeast* Beast)
             }
         }
         const auto Plan = PlanMelee(Shot);
-        if (Plan == EMeleePlan::Start && TryStartMelee(Beast, Shot)) return true;
+        if (Plan == EMeleePlan::Start && TryStartMelee(Target, Shot)) return true;
         if (Plan == EMeleePlan::Queue)
         {
             const auto Frame = Shot.Queue();
-            Queued = {Shot.Rules, Shot.Before.PressedMs, Shot.HeldMs, Shot.Plan.ready_ms, Encounter, Beast};
+            Queued = {Shot.Rules, Shot.Before.PressedMs, Shot.HeldMs, Shot.Plan.ready_ms, Encounter, Target};
             Publish(Frame);
             return true;
         }
@@ -196,22 +198,23 @@ void UGHActions::AdvanceMeleeInputs(int64 Time)
     }
     if (!PendingPress(Authoritative)) return;
     // 到期出队的空手攻击会重新验距。先处理遮挡，再取动作和目标快照。
-    if (Authoritative.QueuedId && Time >= Queued.ReadyMs && Queued.Beast.IsValid() &&
+    if (Authoritative.QueuedId && Time >= Queued.ReadyMs && Queued.Target.IsValid() &&
         GH::Combat::PrepareSight(*GetWorld()) && (!IsValid(this) || !IsValid(&Pawn))) return;
     auto Frame = Authoritative;
     const bool Valid = HasSession() && Pawn.Health() > 0 && GH::Planet::CanMelee(Pawn.HeldItem()) &&
         !Pawn.Mount().IsMounted() && Pawn.GetTraversal() == EGHTraversal::None;
-    // 预输入与下一次按压可以指向不同的兽，分别核对实体与代次。
-    const auto Live = [&](const AGHBeast* Target, const FGHPressRules& Rules) -> int32
+    // 预输入与下一次按压可以指向不同目标，分别核对实体与代次。
+    const auto Live = [&](AActor* Target, const FGHPressRules& Rules) -> int32
     {
         if (!Valid || Rules.Life != LifeId || !Rules.Melee.Shape.Matches(Pawn))
             return INDEX_NONE;
         if (!Target) return 0;
-        return Target->Health() ? Target->Encounter() : INDEX_NONE;
+        const auto* Receiver = GH::Combat::Eligible(Target, Pawn);
+        return Receiver ? Receiver->Encounter() : INDEX_NONE;
     };
     if (Frame.PressId)
     {
-        const int32 Encounter = Live(PressBeast.Get(), PressRules);
+        const int32 Encounter = Live(PressTarget.Get(), PressRules);
         if (Encounter != PressEncounter)
         {
             UE_LOG(LogGHMelee, Verbose, TEXT("Melee stop id=%d ms=%lld encounter=%d"), Frame.PressId,
@@ -221,16 +224,16 @@ void UGHActions::AdvanceMeleeInputs(int64 Time)
     }
     if (Frame.QueuedId)
     {
-        auto* Beast = Queued.Beast.Get();
-        if (Time >= Frame.ExpiresMs || Live(Beast, Queued.Rules) != Queued.Encounter ||
+        auto* Target = Queued.Target.Get();
+        if (Time >= Frame.ExpiresMs || Live(Target, Queued.Rules) != Queued.Encounter ||
             IsCharging(Frame, Time)) DropQueue(Frame);
-        else if (Time >= Queued.ReadyMs && TryQueuedMelee(Pawn, Frame, Beast, Time)) return;
+        else if (Time >= Queued.ReadyMs && TryQueuedMelee(Pawn, Frame, Target, Time)) return;
     }
     if (Frame.PressId != Authoritative.PressId || Frame.QueuedId != Authoritative.QueuedId)
         Publish(Frame);
 }
 
-bool UGHActions::TryQueuedMelee(const AGHPlanetCharacter& Pawn, FGHActionFrame& Frame, AGHBeast* Beast, int64 Time)
+bool UGHActions::TryQueuedMelee(const AGHPlanetCharacter& Pawn, FGHActionFrame& Frame, AActor* Target, int64 Time)
 {
     // 排队只能推迟出手，不能把上一刀之前的按压变成出手后的续招输入。
     auto Before = Frame;
@@ -242,7 +245,8 @@ bool UGHActions::TryQueuedMelee(const AGHPlanetCharacter& Pawn, FGHActionFrame& 
 
     // 出招窗口开放后才验距离，已消费的松键不会等目标回到范围再补发。
     GH::Actions::DropQueue(Frame);
-    if ((Beast && !Beast->CanReach(Pawn)) || !TryStartMelee(Beast, Shot)) return false;
+    const auto* Receiver = GH::Combat::Eligible(Target, Pawn);
+    if ((Target && (!Receiver || !Receiver->CanReach(Pawn))) || !TryStartMelee(Target, Shot)) return false;
 
     // 等待接招期间可能再次按下。先发布已出手的一刀，再恢复新按压。
     if (Frame.PressId)

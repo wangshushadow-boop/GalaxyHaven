@@ -80,6 +80,7 @@ namespace GH::CatalogTests
         bool Reject(UGHJourney& Session, const FGHInventorySnapshot& Bag, const FGHOffers& Catalog)
         {
             const auto& J = Session.State();
+            const auto& Workplace = J.Production.Places.Last();
             if (Step == 1)
             {
                 const auto LastId = Session.LastRequest().Id;
@@ -99,7 +100,7 @@ namespace GH::CatalogTests
             }
             if (!FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Before, &Bag, 0) ||
                 Original.Wallet.Balance != J.Wallet.Balance || Original.Revision != J.Revision ||
-                J.Order.Stage != EGHOrder::Idle || J.Order.Id) return Fail(TEXT("拒绝后库存、钱包或工单发生变化"));
+                Workplace.Order.Stage != EGHOrder::Idle || Workplace.Order.Id) return Fail(TEXT("拒绝后库存、钱包或工单发生变化"));
 
             // 同一个请求号连续更换定义，必须先命中冲突检查，不能用新报价重新执行。
             auto Request = Invalid;
@@ -150,6 +151,7 @@ namespace GH::CatalogTests
             if (!Pawn || !Inventory || !Session || !State || World->GetNetMode() != NM_Client) return false;
             const auto& Bag = Inventory->GetSnapshot();
             const auto& J = Session->State();
+            const auto& Workplace = J.Production.Places.Last();
             const auto& Catalog = State->Catalogs().Offers();
             if (!Catalog.Shops.Version || !Catalog.Recipes.Version || !Catalog.Facilities.Version ||
                 !Bag.Revision || !Bag.Layout.Version) return false;
@@ -181,12 +183,12 @@ namespace GH::CatalogTests
                     return Fail(TEXT("测试商品、配方与设施未独立发布"));
                 if (!bReject)
                 {
-                    // 专服测试 INI 故意保留冲突的旧键。无调试权限的客户端仍应看到 CSV 基线。
+                    // 无调试权限的客户端仍应看到 CSV 基线。
                     const auto MetalPrice = GH::Economy::Price(Catalog.Shops.Find(1004), World);
                     const auto* Basic = Catalog.Recipes.Find(2001);
                     if (!MetalPrice || MetalPrice->Coins != -GH::Debug::Read(nullptr, BuyMetalPrice->Id) ||
                         !Basic || Basic->Quantity.Get(World) != GH::Debug::Read(nullptr, OrderPlanks->Id))
-                        return Fail(TEXT("旧 INI 覆盖了 CSV 业务基线"));
+                        return Fail(TEXT("客户端未采用 CSV 业务基线"));
                 }
                 InitialWood = Bag.Quantity(Wood);
                 return Wait(Session->Send(A::Open));
@@ -207,7 +209,7 @@ namespace GH::CatalogTests
                 bSawProduction |= J.Camp->IsOperating();
                 if (Step == 2) return Click(*Session, A::Trade, 1091, R::Funds);
                 if (!bSawProduction || J.Camp->IsOperating()) return false;
-                if (J.Wallet.Balance || J.Order.Id || Bag.Quantity(Plank) || Bag.Quantity(Wood) != InitialWood)
+                if (J.Wallet.Balance || Workplace.Order.Id || Bag.Quantity(Plank) || Bag.Quantity(Wood) != InitialWood)
                     return Fail(TEXT("其他玩家的交易影响了观察者"));
             }
             else
@@ -223,14 +225,14 @@ namespace GH::CatalogTests
                     if (J.Wallet.Balance != 13 || Bag.Quantity(Plank) != 1) return Fail(TEXT("新增商品扣费或入包错误"));
                     return Click(*Session, A::StartRecipe, 2091);
                 case 6:
-                    if (J.Order.DefinitionId != 2091 || J.Order.DurationMs != 2000 || J.Order.Consumed(Wood) != 3 ||
-                        J.Order.Produced(Plank) != 2 || InitialWood != 4 || Bag.Quantity(Wood) != 1)
+                    if (Workplace.Order.DefinitionId != 2091 || Workplace.Order.DurationMs != 2000 || Workplace.Order.Consumed(Wood) != 3 ||
+                        Workplace.Order.Produced(Plank) != 2 || InitialWood != 4 || Bag.Quantity(Wood) != 1)
                         return Fail(TEXT("批量配方未按定义扣料或封存产量"));
-                    if (J.Order.Stage != EGHOrder::Ready) return false;
+                    if (Workplace.Order.Stage != EGHOrder::Ready) return false;
                     return Wait(Session->Send(A::Collect));
                 case 7: return Wait(Session->Send(A::Collect), 0, R::NotReady);
                 default:
-                    if (J.Order.Stage != EGHOrder::Collected || Bag.Quantity(Plank) != 3 || J.Wallet.Balance != 13)
+                    if (Workplace.Order.Stage != EGHOrder::Collected || Bag.Quantity(Plank) != 3 || J.Wallet.Balance != 13)
                         return Fail(TEXT("成品丢失或重复领取"));
                 }
             }

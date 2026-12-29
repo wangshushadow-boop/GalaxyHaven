@@ -8,6 +8,7 @@
 #include <gametools/combat/hit_window.hpp>
 #include <gametools/combat/magazine.hpp>
 #include <gametools/combat/periodic.hpp>
+#include <gametools/combat/target.hpp>
 #include <gametools/math/spring.hpp>
 #include <gametools/crafting/order.hpp>
 #include <gametools/crafting/recipe.hpp>
@@ -112,9 +113,14 @@ int main()
 
     // 一格已满。清空旧堆、逐份接收两次，再清出工单所需的格位。
     const inventory::Incoming Delivery[]{{1, 1, 1}};
-    if (inventory::required_writes(Bag, {2, 2, 2}, Delivery) != 4)
+    const inventory::Incoming Repeated[]{{2, 2, 2}};
+    std::int32_t Reserved[]{1, 0};
+    const std::int32_t Produced[]{0, 2}, Refund[]{2, 0};
+    if (!combat::prefer_target({1, 4., 2}, combat::TargetRank{1, 4., 3}) ||
+        !crafting::reserve_delivery(Reserved, Produced, Refund) || Reserved[0] != 3 || Reserved[1] != 2 ||
+        inventory::required_writes(Bag, Repeated, Delivery) != 4)
     {
-        std::fputs("inventory write reservation failed\n", stderr);
+        std::fputs("target ranking or delivery reservation failed\n", stderr);
         return 1;
     }
 

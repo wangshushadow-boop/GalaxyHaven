@@ -1,19 +1,19 @@
 #include "Combat/GHImpactEvent.h"
 #include "Action/GHActions.h"
-#include "Combat/GHBeast.h"
+#include "Combat/GHCombatTarget.h"
 #include "Planet/GHPlanetCharacter.h"
 #include <gametools/combat/strike.hpp>
 
 UGHActions::FOnImpact UGHActions::Impact;
 
-FGHImpactEvent FGHImpactEvent::Contact(AGHPlanetCharacter& Pawn, const AGHBeast& Other,
+FGHImpactEvent FGHImpactEvent::Contact(AGHPlanetCharacter& Pawn, const AActor& Other,
     EGHImpactSource Kind, FVector Position, FVector Direction)
 {
     FGHImpactEvent Event;
     Event.Source = Kind;
     Event.Life = Pawn.Actions().Life();
-    Event.Beast = const_cast<AGHBeast*>(&Other);
-    Event.Encounter = Other.Encounter();
+    Event.Other = const_cast<AActor*>(&Other);
+    Event.Encounter = GH::Combat::Generation(&Other);
     if (Kind == EGHImpactSource::Melee || Kind == EGHImpactSource::Practice)
     {
         const auto& Frame = Pawn.Actions().AuthorityFrame();

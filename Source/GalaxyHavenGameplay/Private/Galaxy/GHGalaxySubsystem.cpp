@@ -1,5 +1,6 @@
 #include "Galaxy/GHGalaxySubsystem.h"
 #include "Galaxy/GHGalaxyGameState.h"
+#include "Galaxy/GHGalaxyHost.h"
 #include "Engine/World.h"
 
 void UGHGalaxySubsystem::OnWorldBeginPlay(UWorld& InWorld)
@@ -18,7 +19,22 @@ void UGHGalaxySubsystem::OnWorldBeginPlay(UWorld& InWorld)
     PublicMap = Seed ? GH::Galaxy::Generate(*Seed) : std::nullopt;
     if (auto* State = InWorld.GetGameState<AGHGalaxyGameState>())
     {
+        const auto* Child = Cast<UGHPlanetGameInstance>(InWorld.GetGameInstance());
+        Host = Child ? Child->Host : MakeShared<FGHGalaxyHost>();
         State->PublishChart();
+        if (Host && PublicMap && State->Planet().Terrain())
+        {
+            const FString& Id = State->GetChart().Generation.PlanetId;
+            if (!Child)
+            {
+                Host->Seed = *Seed;
+                Host->Entry = Id;
+                Host->BasePort = FGHGalaxyHost::ListeningPort(InWorld);
+                Host->EntryDiameterM = State->GetChart().Generation.DiameterM;
+            }
+            if (Host->Seed == *Seed && (!Child || Child->Planet == Id))
+                Host->Worlds.Add(Id, &InWorld);
+        }
     }
     if (!PublicMap)
     {

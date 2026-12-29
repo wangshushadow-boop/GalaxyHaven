@@ -14,6 +14,8 @@
 #include "Players/GHPlayerSession.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/GHPlanetTestStage.h"
+#include "Tests/GHCombatTargetProbe.h"
+#include "Combat/GHArrow.h"
 #include "Misc/CommandLine.h"
 #include "Misc/ScopeExit.h"
 #include "Planet/GHPlanetFrame.h"
@@ -220,7 +222,15 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         // 旧剑击在生效前换装不能借用拳击或新武器的判定，也不能留下迟到的命中。
         auto* Training = World->SpawnActor<AGHTrainingBeast>(NearPoint, FRotator::ZeroRotator);
         if (!TestNotNull(TEXT("准备换装和重入夹具"), Training)) return false;
-        ON_SCOPE_EXIT { if (IsValid(Training)) Training->Destroy(); };
+        auto* Practice = World->SpawnActor<AGHFieldStation>();
+        ON_SCOPE_EXIT
+        {
+            if (IsValid(Training)) Training->Destroy();
+            if (IsValid(Practice)) Practice->Destroy();
+        };
+        if (!TestNotNull(TEXT("训练目标所属营地"), Practice)) return false;
+        Practice->Beast = Training;
+        Session->EnterCamp(*Practice);
         auto* Bag = NewObject<UGHInventoryComponent>(First);
         Bag->RegisterComponent();
         Bag->RestorePlayer({});
@@ -240,6 +250,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         TestTrue(TEXT("武器变化废弃原攻击且不改变背包"), Training->Health() == 120 &&
             !Moves.Active.Instance && Moves.ImpactSequence == 8 && Bag->GetSnapshot().Revision == InventoryRevision);
 
+        Session->Journal.Camp = nullptr;
         // 没有预选目标的剑击也要扫描至接触窗结束，完整收招时才消费右键。
         for (const bool bHeavy : {false, true})
         {
@@ -299,6 +310,8 @@ bool FGHMeleeContactTest::RunTest(const FString&)
 
         if (FParse::Param(FCommandLine::Get(), TEXT("GHItemVariantTest")))
         {
+            Session->EnterCamp(*Practice);
+            ON_SCOPE_EXIT { Session->Journal.Camp = nullptr; };
             constexpr uint8 Variant = 128;
             auto& Hands = Left->Hands();
             Moves.Clear();
@@ -339,7 +352,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
             Moves.NextSwordParryMs = Time;
             Moves.SetSwordGuard(true, Moves.Life());
             Moves.Authoritative.StartedMs = Time - Age;
-            Left->ReceiveCounterattack(Attacker);
+            Left->ReceiveCounterattack(Attacker, Attacker.CounterInput());
             Moves.SetSwordGuard(false, Moves.Life());
         };
         if (!TestTrue(TEXT("正式剑防准备"), Left->Hands().SetHeldEntry(EEntry::Sword))) return false;
@@ -386,6 +399,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
         if (!TestTrue(TEXT("换装移除反击机会"), Left->Hands().SetHeldEntry(EEntry::Empty) &&
             System->GetActiveEffects(Riposte).IsEmpty())) return false;
 
+        Session->EnterCamp(*Practice);
         const int64 ImpactsBeforeDeath = Moves.ImpactSequence;
         int32 Deaths = 0, Contributions = 0;
         const auto Handle = AGHTrainingBeast::Defeated.AddLambda([&](AGHTrainingBeast& Target,
@@ -465,6 +479,37 @@ bool FGHMeleeContactTest::RunTest(const FString&)
             Moves.Clear();
         }
 
+        {
+            auto* Probe = World->SpawnActor<AGHCombatTargetProbe>(Origin + FVector(85,0,0), FRotator::ZeroRotator);
+            if (!TestNotNull(TEXT("创建独立战斗目标"), Probe)) return false;
+            ON_SCOPE_EXIT { Probe->Destroy(); };
+            const FGHTargetScope Scope(*Left);
+            const auto Ray = [&]()
+            {
+                double Distance = 0.;
+                FHitResult Surface;
+                return GH::Archery::TraceShot(FGHArrowSource(*Left), Scope, Origin, FVector::ForwardVector,
+                    110., 20., Distance, Surface);
+            };
+            TestTrue(TEXT("普通对象与玩家不参与战斗目标查询"),
+                !GH::Combat::Eligible(Stage,*Left) && !GH::Combat::Eligible(Right,*Left));
+            Probe->bAllowed = false;
+            TestFalse(TEXT("专服拒绝未获准的目标按压"), Moves.Press(85,Probe));
+            TestTrue(TEXT("目标拒绝准入时近远程均不命中"), SelectTarget(*Left)!=Probe && Ray()!=Probe);
+            Probe->bAllowed = true;
+            if (!TestTrue(TEXT("非兽目标可被选中、射线命中并进入剑击窗口"),
+                SelectTarget(*Left)==Probe && Ray()==Probe && Moves.Press(85,nullptr) && Moves.Release(85,0,nullptr)))
+                return false;
+            Moves.AdvanceMelee(Time+150);
+            Moves.AdvanceMelee(Time+250);
+            TestTrue(TEXT("非兽目标一刀仅受击一次"), Probe->Health()==100);
+            Moves.Clear();
+            Probe->bResetOnSettle = true;
+            TestTrue(TEXT("射线命中后目标换代不继承旧命中"), Ray()!=Probe && Probe->Encounter()==2);
+            Probe->Hp = 0;
+            TestTrue(TEXT("倒地后停止参与索敌"), !GH::Combat::Eligible(Probe,*Left) && SelectTarget(*Left)!=Probe);
+        }
+
         // 按下时不提交目标。侧方、正前方同时中刀，第三只在原接触窗结束后才走进来。
         TArray<AGHWildBeast*> Group;
         ON_SCOPE_EXIT { for (auto* Target : Group) if (IsValid(Target)) Target->Destroy(); };
@@ -523,7 +568,7 @@ bool FGHMeleeContactTest::RunTest(const FString&)
                 Moves.Active.Power == 20 && Moves.Active.DrainBp == 2000)) return false;
             Moves.Active.DrainBp = 10001;
             Moves.AdvanceMelee(Time+150);
-            TestTrue(TEXT("无效吸血率不扣血、不回血、不占用本刀命中机会"), Moves.Active.HitBeasts.IsEmpty() &&
+            TestTrue(TEXT("无效吸血率不扣血、不回血、不占用本刀命中机会"), Moves.Active.HitTargets.IsEmpty() &&
                 Group[0]->Health() == 4 && Group[1]->Health() == 4 && Left->Health() == 80);
             Moves.Active.DrainBp = 2000;
             Moves.AdvanceMelee(Time+250);

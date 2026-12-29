@@ -161,9 +161,10 @@ namespace GH::PoseTests
             const auto* OrderDurationMs = GH::Debug::Find(TEXT("Crafting.OrderDurationMs"));
             if (!OrderDurationMs) return Fail(TEXT("未找到测试所需的报价参数"));
             const auto& J = Journey.State();
+            const auto& Workplace = J.Production.Places.Last();
             const auto& Camp = *J.Camp;
             if (Journey.Last().Result != R::Success) return Fail(TEXT("营地操作被拒"));
-            if (!bFirst && (J.Order.Id || J.Order.EndTime || J.Order.DurationMs))
+            if (!bFirst && (Workplace.Order.Id || Workplace.Order.EndTime || Workplace.Order.DurationMs))
                 return Fail(TEXT("晚加入泄漏私人工单"));
             switch (Step)
             {
@@ -181,7 +182,7 @@ namespace GH::PoseTests
                 if (Service.Tuning()->Get(OrderDurationMs->Id) != 45000.) return false;
                 return Wait(Journey.SendDefinition(A::StartRecipe,2001),3);
             case 3:
-                if (J.Order.Stage != EGHOrder::Running || !Camp.IsOperating() || !Motor.IsComponentTickEnabled()) return false;
+                if (Workplace.Order.Stage != EGHOrder::Running || !Camp.IsOperating() || !Motor.IsComponentTickEnabled()) return false;
                 Started = Camp.OperationStart();
                 UE_LOG(LogTemp,Display,TEXT("NetworkDebugAnimationJoin ready"));
                 Step = 4;
@@ -199,6 +200,7 @@ namespace GH::PoseTests
         bool Production(UGHJourney& Journey, const FGHInventorySnapshot& Bag, URotatingMovementComponent& Motor)
         {
             const auto& J = Journey.State();
+            const auto& Workplace = J.Production.Places.Last();
             const auto& Camp = *J.Camp;
             const auto& Hands = Local->Hands();
             const auto Result = Journey.Last().Result;
@@ -221,7 +223,7 @@ namespace GH::PoseTests
                 return false;
             case 3: return Wait(Journey.SendDefinition(A::StartRecipe,2001),4);
             case 4:
-                if (Result != R::Success || J.Order.Stage != EGHOrder::Running) return Fail(TEXT("开工未获准"));
+                if (Result != R::Success || Workplace.Order.Stage != EGHOrder::Running) return Fail(TEXT("开工未获准"));
                 if (!Own.Operate || !Camp.IsOperating() || !Motor.IsComponentTickEnabled()) return false;
                 Started = Camp.OperationStart();
                 Activated = Own.Operate;
@@ -229,13 +231,13 @@ namespace GH::PoseTests
                 return Replay(Journey,5);
             case 5:
                 if (Result != R::Success || Hands.GestureId() != Activated ||
-                    Bag.Quantity(Inventory::Wood) != Wood + int32(bWon) - J.Order.Consumed(Inventory::Wood))
+                    Bag.Quantity(Inventory::Wood) != Wood + int32(bWon) - Workplace.Order.Consumed(Inventory::Wood))
                     return Fail(TEXT("开工重放导致重复扣料或手势"));
                 return Wait(Journey.Send(A::Collect),6);
             case 6:
                 if (Result != R::NotReady || Planks || Hands.GestureId() != Activated)
                     return Fail(TEXT("过早领取有副作用"));
-                if (J.Order.Stage != EGHOrder::Ready || !Other.Operate) return false;
+                if (Workplace.Order.Stage != EGHOrder::Ready || !Other.Operate) return false;
                 if (bFirst && (!Camp.IsOperating() || Camp.OperationStart() != Started || !Motor.IsComponentTickEnabled()))
                     return Fail(TEXT("并发工单错误停机或重新起转"));
                 Step = 7;
@@ -244,7 +246,7 @@ namespace GH::PoseTests
                 if (Camp.IsOperating() || Motor.IsComponentTickEnabled()) return false;
                 return Wait(Journey.Send(A::Collect),8);
             case 8:
-                if (Result != R::Success || Planks != 1 || J.Order.Stage != EGHOrder::Collected)
+                if (Result != R::Success || Planks != 1 || Workplace.Order.Stage != EGHOrder::Collected)
                     return Fail(TEXT("领取产物异常"));
                 if (!Own.Pickup) return false;
                 return Replay(Journey,9);
@@ -283,6 +285,7 @@ namespace GH::PoseTests
             const auto* OrderDurationMs = GH::Debug::Find(TEXT("Crafting.OrderDurationMs"));
             if (!OrderDurationMs) return Fail(TEXT("未找到测试所需的报价参数"));
             const auto& J = Journey.State();
+            const auto& Workplace = J.Production.Places.Last();
             const auto& Camp = *J.Camp;
             auto& Store = *Service.Tuning();
             const auto& Seen = bFirst ? Own : Other;
@@ -296,7 +299,7 @@ namespace GH::PoseTests
                     FMath::IsNearlyEqual(Hands.GestureDuration(), Seen.Seconds) &&
                     FMath::IsNearlyEqual(Motor.RotationRate.Pitch, 360000. / Period, 0.01);
             };
-            if (!bFirst && (J.Order.Id || J.Order.DurationMs || J.Order.EndTime != 0.))
+            if (!bFirst && (Workplace.Order.Id || Workplace.Order.DurationMs || Workplace.Order.EndTime != 0.))
                 return Fail(TEXT("观察端收到他人工单详情"));
             switch (Step)
             {
@@ -345,7 +348,7 @@ namespace GH::PoseTests
                     Store.Get(P::BowSpeed) != 4200. || Store.Get(P::BowGripY) != Grip)
                     return Fail(TEXT("弓箭规则未整批同步或覆盖了本机握弓位置"));
                 if (!Matches(GestureMs,PeriodMs) || Camp.OperationStart() != Started ||
-                    (bFirst && J.Order.DurationMs != Store.Baseline(OrderDurationMs->Id)))
+                    (bFirst && Workplace.Order.DurationMs != Store.Baseline(OrderDurationMs->Id)))
                     return Fail(TEXT("调参改变了已启动的工单或动作"));
                 Step = 5;
                 return false;
@@ -353,7 +356,7 @@ namespace GH::PoseTests
                 if (Camp.IsOperating() || Motor.IsComponentTickEnabled()) return false;
                 Step = 7;
                 if (!bFirst) return false;
-                if (J.Order.Stage != EGHOrder::Ready) { Step = 5; return false; }
+                if (Workplace.Order.Stage != EGHOrder::Ready) { Step = 5; return false; }
                 return Wait(Journey.Send(A::Collect),6);
             case 6:
                 if (Journey.Last().Result != R::Success) return Fail(TEXT("首单领取失败"));
@@ -362,7 +365,7 @@ namespace GH::PoseTests
             case 7:
                 if (!Camp.IsOperating() || Seen.Operate <= Activated || !Motor.IsComponentTickEnabled()) return false;
                 if (Camp.OperationStart() <= Started || !Matches(GestureMs+100,PeriodMs+250) ||
-                    (bFirst && J.Order.DurationMs != 5000)) return Fail(TEXT("下次开工未使用新值"));
+                    (bFirst && Workplace.Order.DurationMs != 5000)) return Fail(TEXT("下次开工未使用新值"));
                 Service.Submit({{P::AnimOperateMs,0,true},{P::AnimStationLoopMs,0,true}});
                 if (Store.HasOverride(P::AnimOperateMs) || Store.HasOverride(P::AnimStationLoopMs))
                     return Fail(TEXT("本机复位失败"));
@@ -371,7 +374,7 @@ namespace GH::PoseTests
                 return false;
             case 8:
                 if (Store.HasOverride(OrderDurationMs->Id)) return false;
-                if (!Matches(GestureMs+100,PeriodMs+250) || (bFirst && J.Order.DurationMs != 5000))
+                if (!Matches(GestureMs+100,PeriodMs+250) || (bFirst && Workplace.Order.DurationMs != 5000))
                     return Fail(TEXT("复位覆盖正在使用的快照"));
                 UE_LOG(LogTemp,Display,TEXT("NetworkDebugAnimation OK writer=%d gesture=%.3f rate=%.2f"),
                     bFirst,Seen.Seconds,Motor.RotationRate.Pitch);

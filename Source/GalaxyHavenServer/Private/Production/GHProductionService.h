@@ -25,8 +25,8 @@ public:
 private:
     static EGHResult ProcessWork(UGHPlayerSession& Session, const FWorkTicket& Ticket, const FWorkSnapshot& Snapshot);
     static EGHResult CheckOrderAccess(const GH::Interaction::FOption& Option,
-        const UGHPlayerSession& Session, int32 OrderId, EGHOrder Stage);
+        const UGHPlayerSession& Session, int32 PlaceId, int32 OrderId, EGHOrder Stage);
     static EGHResult CommitOrder(UGHPlayerSession& Session, UGHInventoryComponent& Inventory,
-        const AGHFieldStation& Station, EGHAction Action, const FGHOffer* Recipe,
+        const AGHFieldStation& Station, int32 PlaceId, EGHAction Action, const FGHOffer* Recipe,
         int32 ExpectedInventory, int32 ExpectedLayout);
 };

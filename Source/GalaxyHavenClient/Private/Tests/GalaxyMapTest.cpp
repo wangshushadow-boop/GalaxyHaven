@@ -154,7 +154,7 @@ namespace
             FVector Eye, Aim;
             if (!PC.DeprojectScreenPositionToWorld(P.X * Pixels.X, P.Y * Pixels.Y, Eye, Aim)) continue;
             FHitResult Before;
-            if (Walker->TerrainTool().TraceBrush(Tool, Eye, Aim, Before) != GH::Planet::EBrushResult::Ready ||
+            if (Walker->TerrainTool().TraceBrush(Tool, Eye, Aim, Before) != GH::Interaction::ESiteResult::Ready ||
                 FVector::Dist(Before.ImpactPoint, Walker->GetActorLocation()) < 330) continue;
             if (!PointAtHome(P, true)) continue;
             FHitResult After;
@@ -1009,7 +1009,7 @@ bool FGHNetworkTerrainTest::RunTest(const FString&)
         const auto Result = Local->TerrainTool().TraceBrush(Brush, Eye, Aim, Hit);
         UE_LOG(LogTemp, Display, TEXT("NetworkTerrain step=%d pixel=%s preview=%d error=%.1fcm"),
             Run->Step, *(Pixel / Size).ToString(), int32(Result), FVector::Dist(Hit.ImpactPoint, Target));
-        if (!TestTrue(TEXT("客户端仅预览施工点"), Result == EBrushResult::Ready &&
+        if (!TestTrue(TEXT("客户端仅预览施工点"), Result == GH::Interaction::ESiteResult::Ready &&
             Local->TerrainTool().EditTerrain(Brush, Eye, Aim).IsEmpty())) return true;
         if (!Run->Step)
         {
@@ -1456,7 +1456,7 @@ bool FGHHomeTest::RunTest(const FString&)
         FHitResult Feet;
         const auto Fill = GH::Planet::ETool::Fill;
         TestTrue(TEXT("禁止向脚下填土"), Walker->TerrainTool().TraceBrush(Fill, *StartPoint, -Up, Feet) ==
-            GH::Planet::EBrushResult::Overlap && Walker->TerrainTool().EditTerrain(Fill, *StartPoint, -Up).IsEmpty());
+            GH::Interaction::ESiteResult::Overlap && Walker->TerrainTool().EditTerrain(Fill, *StartPoint, -Up).IsEmpty());
         TestTrue(TEXT("脚下指向球心"), Walker->GetActorUpVector().Dot(Up) > .999);
         TestTrue(TEXT("相机保持局部竖直"), PC->GetViewTarget()->GetActorUpVector().Dot(Up) > .9);
         CaptureHome(TEXT("HomeWalk"));
@@ -2219,7 +2219,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
             {
                 Run->Point.Y = Y;
                 if (PC->DeprojectScreenPositionToWorld(Size.X*Run->Point.X,Size.Y*Y,Run->Eye,Run->Aim) &&
-                    Pawn->TerrainTool().TraceBrush(ETool::Dig,Run->Eye,Run->Aim,Hit) == EBrushResult::Ready &&
+                    Pawn->TerrainTool().TraceBrush(ETool::Dig,Run->Eye,Run->Aim,Hit) == GH::Interaction::ESiteResult::Ready &&
                     FVector::Dist(Pawn->GetActorLocation(),Hit.ImpactPoint) > 380.) { bFound = true; break; }
             }
             if (!TestTrue(TEXT("可见斜坡空手点击"),bFound && PointAtHome(Run->Point,true))) return true;
@@ -2275,7 +2275,7 @@ bool FGHBrushTargetTest::RunTest(const FString&)
                 const FVector Shoulder = Pawn->GetActorLocation() + Up*25. + Up.Cross(View->Camera.Forward())*50.;
                 FHitResult Plain;
                 if (!TestTrue(TEXT("原肩高视线命中地面"),
-                    Pawn->TerrainTool().TraceBrush(ETool::Dig,Shoulder-Aim*View->Camera.DefaultDistance,Aim,Plain) == EBrushResult::Ready)) return true;
+                    Pawn->TerrainTool().TraceBrush(ETool::Dig,Shoulder-Aim*View->Camera.DefaultDistance,Aim,Plain) == GH::Interaction::ESiteResult::Ready)) return true;
                 const double Base = (Plain.ImpactPoint-Pawn->GetActorLocation()).Dot(View->Camera.Forward());
                 UE_LOG(LogTemp,Display,TEXT("WorkAim pitch=35 original=%.1fcm current=%.1fcm arm=%.2f"),
                     Base,Reach,View->Camera.ArmFraction);

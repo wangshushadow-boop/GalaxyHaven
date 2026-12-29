@@ -26,6 +26,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHJourneyRequest
     UPROPERTY() EGHAction Action = EGHAction::Open;
     UPROPERTY() int32 Id = 0;
     UPROPERTY() int32 Journal = 0;
+    UPROPERTY() int32 PlaceId = 0;
     UPROPERTY() int32 OrderId = 0;
     UPROPERTY() EGHOrder OrderStage = EGHOrder::Idle;
     UPROPERTY() int32 DefinitionId = 0;
@@ -70,8 +71,9 @@ public:
     virtual void InitializeComponent() override;
     const FGHJournal& State() const { return Session->State(); }
     const FGHReceipt& Last() const { return Reply; }
-    int32 Send(EGHAction Action, int32 PressId = 0, AGHBeast* Target = nullptr);
+    int32 Send(EGHAction Action, int32 PressId = 0, AActor* Target = nullptr);
     int32 SendDefinition(EGHAction Action, int32 DefinitionId);
+    int32 SendWork(int32 PlaceId, int32 RecipeId);
     int32 SendEquipment(int32 From);
     int32 SendStockCraft(uint8 Material, EGHShape Shape, int32 Count);
     const FGHJourneyRequest& LastRequest() const { return Sent; }
@@ -79,7 +81,7 @@ public:
     static FGHJourneyAuthority Authority;
 
 private:
-    int32 Submit(FGHJourneyRequest Request, int32 PressId = 0, AGHBeast* Target = nullptr);
+    int32 Submit(FGHJourneyRequest Request, int32 PressId = 0, AActor* Target = nullptr);
     UPROPERTY(Transient) TObjectPtr<UGHPlayerSession> Session;
     FGHReceipt Reply;
     FGHJourneyRequest Sent;

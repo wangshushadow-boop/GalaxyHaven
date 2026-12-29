@@ -111,6 +111,20 @@ bool FGHPlanetSamplingTest::RunTest(const FString&)
         Node.bFree = Chart.Planets.Num() == 2;
     }
     TestTrue(TEXT("公共星允许经过上游节点"), Chart.LandingNode(*SecondSite).IsSet());
+    const auto* HomeSite = Catalog->Find(TEXT("H1"));
+    if (!TestNotNull(TEXT("已登记家园星位"), HomeSite)) return false;
+    auto& HomeNode = Chart.Homes.AddDefaulted_GetRef();
+    HomeNode.Id = HomeSite->Id;
+    HomeNode.DiameterM = G->DiameterM;
+    HomeNode.bHome = true;
+    HomeNode.Previous = 0;
+    Chart.Generation = *G;
+    TestTrue(TEXT("从公共星图切换到独立家园"), Chart.LandingNode(*HomeSite).IsSet());
+    HomeNode.Previous = 1;
+    TestFalse(TEXT("家园不能冒用公共航线"), Chart.LandingNode(*HomeSite).IsSet());
+    HomeNode.Previous = 0;
+    Chart.Generation = *Extra;
+    TestTrue(TEXT("公共星与家园目录可共存"), Chart.LandingNode(*SecondSite).IsSet());
     Chart.Planets[0].Id = TEXT("X");
     TestFalse(TEXT("位于原点的其他节点不能代替中央主星"), Chart.LandingNode(*SecondSite).IsSet());
     Chart.Planets[0].Id = TEXT("c");

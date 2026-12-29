@@ -10,6 +10,8 @@
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 
+using GH::Interaction::ESiteResult;
+
 #define LOCTEXT_NAMESPACE "GHPlanet"
 
 using namespace GH::Planet;
@@ -47,18 +49,18 @@ void FBrushInput::Submitted(const UWorld& World)
     ClickUntil = FPlatformTime::Seconds() + .18;
 }
 
-EBrushResult FBrushInput::Trace(const AGHPlanetCharacter& Pawn, FVector& Eye, FVector Aim,
+ESiteResult FBrushInput::Trace(const AGHPlanetCharacter& Pawn, FVector& Eye, FVector Aim,
     const FTerrainBrush& Settings, const FHomeTerrain& Terrain, FHitResult& Hit) const
 {
     const auto* Stroke = bDrillHeld && SubmittedCut.Id && Settings.Tool == ETool::Dig ?
         &SubmittedCut : nullptr;
     const FVector Body = Pawn.GetActorLocation();
     const double CameraRange = FVector::Dist(Eye, Body);
-    EBrushResult Result = EBrushResult::Miss;
+    ESiteResult Result = ESiteResult::Miss;
     if (CameraRange <= FGHCamera::NearCameraCm)
     {
         Result = Pawn.TerrainTool().TraceBrush(Settings,Eye,Aim,Hit,Stroke);
-        if (Hit.bBlockingHit || Result == EBrushResult::Pending) return Result;
+        if (Hit.bBlockingHit || Result == ESiteResult::Pending) return Result;
     }
 
     // 用实际镜头找到最前方的面。远景只回传该面之前的短射线，避免大坐标在网络量化后偏离。
@@ -66,7 +68,7 @@ EBrushResult FBrushInput::Trace(const AGHPlanetCharacter& Pawn, FVector& Eye, FV
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(TerrainPointer), false, &Pawn);
     const bool bHit = Pawn.GetWorld()->LineTraceSingleByChannel(Hit,Eye,Eye+Aim*Length,ECC_Visibility,Query);
     if (!(Stroke && Stroke->Project(Eye,Aim,Length,Hit)) && !bHit) return Result;
-    if (FVector::DistSquared(Hit.ImpactPoint, Body) > FMath::Square(Settings.RangeCm)) return EBrushResult::TooFar;
+    if (FVector::DistSquared(Hit.ImpactPoint, Body) > FMath::Square(Settings.RangeCm)) return ESiteResult::TooFar;
     Eye = Hit.ImpactPoint - Aim * FMath::Min(double(Hit.Distance), FTerrainBrush::ProbeCm);
     return Pawn.TerrainTool().TraceBrush(Settings,Eye,Aim,Hit,Stroke);
 }
@@ -84,7 +86,7 @@ void FBrushInput::Preview(AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
     }
     FHitResult Hit;
     const auto Terrain = State->Planet().Terrain();
-    const EBrushResult Result = Trace(Pawn, Eye, Aim, Settings, *Terrain, Hit);
+    const ESiteResult Result = Trace(Pawn, Eye, Aim, Settings, *Terrain, Hit);
     // 开孔后射线可能穿过墙面。保持本笔所属的建筑，移回相邻构件仍可继续。
     if (bDrillHeld && SubmittedCut.Id && Hit.GetComponent() && !Cast<UGHBuildingBox>(Hit.GetComponent()) &&
         !Cast<AGHBuildingDebris>(Hit.GetActor())) return;
@@ -98,18 +100,18 @@ void FBrushInput::Preview(AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
                                         : uint8(GH::Inventory::ResourceCount);
         BrushHit = FBrushTarget{Request, Position, Settings, bSurface, Resource};
     }
-    bCanBrush = Result == EBrushResult::Ready;
+    bCanBrush = Result == ESiteResult::Ready;
     switch (Result)
     {
-    case EBrushResult::Miss:
+    case ESiteResult::Miss:
         BrushHint = Tool == ETool::Dig ? INVTEXT("请瞄准地形、树干、落石或建筑") :
             Hit.bBlockingHit ? LOCTEXT("NotGround","请指向地表") : LOCTEXT("NoHit","未对准地面");
         return;
-    case EBrushResult::TooFar: BrushHint = FText::Format(LOCTEXT("TooFar", "请靠近目标，施工距离为 {0} 米"), FText::AsNumber(Settings.RangeCm / 100.)); return;
-    case EBrushResult::Overlap: BrushHint = LOCTEXT("Overlap", "填土会覆盖角色、树干、岩块或建筑，请调整位置"); return;
-    case EBrushResult::Blocked: BrushHint = LOCTEXT("Blocked", "前方有遮挡，请调整位置"); return;
-    case EBrushResult::Pending: BrushHint = LOCTEXT("Pending", "施工区域正在加载，请稍后再试"); return;
-    case EBrushResult::Ready: break;
+    case ESiteResult::TooFar: BrushHint = FText::Format(LOCTEXT("TooFar", "请靠近目标，施工距离为 {0} 米"), FText::AsNumber(Settings.RangeCm / 100.)); return;
+    case ESiteResult::Overlap: BrushHint = LOCTEXT("Overlap", "填土会覆盖角色、树干、岩块或建筑，请调整位置"); return;
+    case ESiteResult::Blocked: BrushHint = LOCTEXT("Blocked", "前方有遮挡，请调整位置"); return;
+    case ESiteResult::Pending: BrushHint = LOCTEXT("Pending", "施工区域正在加载，请稍后再试"); return;
+    case ESiteResult::Ready: break;
     }
     if (!BrushHit) { bCanBrush = false; return; }
     if (auto* Scene = State->Planet().Scene(); Scene && !BrushHit->bTerrain && Hit.GetComponent())

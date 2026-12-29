@@ -15,10 +15,6 @@ namespace
         return GH::Players::FindOnlineSession(Pawn, World);
     }
 
-    bool HasFieldQuest(const UGHPlayerSession& Session, int32 MonsterId)
-    {
-        return Session.State().Quest.TracksDefeat(EGHQuestKind::FieldHunt, MonsterId);
-    }
 }
 
 void FGHFieldHunt::Start(const TOptional<FGHFieldHuntRules>& SceneRules)
@@ -34,10 +30,13 @@ void FGHFieldHunt::Record(FEncounter& Encounter, const AGHWildBeast& Beast, AGHP
 {
     if (!Rules || !Encounter.Generation || Encounter.Generation != Beast.Encounter()) return;
     auto* Session = FieldSession(&Player, Beast.GetWorld());
-    if (!Session || !HasFieldQuest(*Session, Beast.MonsterId())) return;
+    if (!Session) return;
+    const auto& Quests = Session->State().Quest;
+    const int32 Accepted = Quests.Entries.Num();
+    if (!Quests.MatchingDefeat(EGHQuestKind::FieldHunt, Beast.MonsterId(), Accepted)) return;
 
     const int32 Life = Player.Actions().Life();
-    const FContribution Hit{&Player, Life, Session->State().Quest.Id, Beast.GetWorld()->GetTimeSeconds(), Session};
+    const FContribution Hit{&Player, Life, Accepted, Beast.GetWorld()->GetTimeSeconds(), Session};
     auto* Current = Encounter.Contributions.FindByPredicate([&](const FContribution& Previous)
     {
         return Previous.Pawn.Get() == &Player && Previous.Life == Life;
@@ -62,7 +61,7 @@ void FGHFieldHunt::Prune(FEncounter& Encounter, const AGHWildBeast* Beast, doubl
         auto* Pawn = Hit.Pawn.Get();
         auto* Session = Hit.Session.Get();
         if (!Session || FieldSession(Pawn, Beast->GetWorld()) != Session ||
-            !HasFieldQuest(*Session, Beast->MonsterId()) || Session->State().Quest.Id != Hit.QuestId) return true;
+            !Session->State().Quest.MatchingDefeat(EGHQuestKind::FieldHunt, Beast->MonsterId(), Hit.Accepted)) return true;
         // 只在击败时检查距离。有效期内短暂离开后返回仍算贡献。
         return !Rules->HasCredit(Hit.Life, Pawn->Actions().Life(), Hit.LastHitTime, CreditTime,
             DefeatPoint ? FVector::DistSquared(Pawn->GetActorLocation(), *DefeatPoint) : 0.);
@@ -90,7 +89,7 @@ void FGHFieldHunt::Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, AG
     };
     TArray<FBeneficiary, TInlineAllocator<2>> Recipients;
     if (auto* Session = FieldSession(&Killer, Beast.GetWorld()))
-        Recipients.Add({Session, Killer.GetPlayerState()->GetPlayerId(), {true, false}});
+        Recipients.Add({Session, Killer.GetPlayerState()->GetPlayerId(), {true, 0}});
     for (const auto& Hit : Hits)
     {
         const auto* Pawn = Hit.Pawn.Get();
@@ -98,8 +97,8 @@ void FGHFieldHunt::Defeated(FEncounter& Encounter, const AGHWildBeast& Beast, AG
         {
             return Entry.Session == Hit.Session.Get();
         });
-        if (Match) Match->Eligibility.bCredit = true;
-        else Recipients.Add({Hit.Session.Get(), Pawn->GetPlayerState()->GetPlayerId(), {false, true}});
+        if (Match) Match->Eligibility.Accepted = Hit.Accepted;
+        else Recipients.Add({Hit.Session.Get(), Pawn->GetPlayerState()->GetPlayerId(), {false, Hit.Accepted}});
     }
     for (const auto& Entry : Recipients)
     {

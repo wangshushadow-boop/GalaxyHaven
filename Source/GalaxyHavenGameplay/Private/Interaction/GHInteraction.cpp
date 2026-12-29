@@ -26,23 +26,24 @@ namespace GH::Interaction
         return World->LineTraceTestByChannel(From, To, ECC_Visibility, Query) ? R::TooFar : R::Success;
     }
 
-    void FOption::Consider(const AGHPlanetCharacter& Actor, AActor* Candidate, FReach Reach,
+    bool FOption::Consider(const AGHPlanetCharacter& Actor, AActor* Candidate, FReach Reach,
         TFunctionRef<EGHResult()> Check)
     {
         using namespace gametools::action;
-        if (!IsValid(Candidate) || Candidate->IsActorBeingDestroyed() || Candidate->GetWorld() != Actor.GetWorld()) return;
+        if (!IsValid(Candidate) || Candidate->IsActorBeingDestroyed() || Candidate->GetWorld() != Actor.GetWorld()) return false;
         const double Distance = FVector::DistSquared(Actor.GetActorLocation(), Candidate->GetActorLocation());
         std::optional<InteractionRank> Current;
         if (Target.IsValid()) Current = InteractionRank{Available(), DistanceSquared};
         // 已有更近的可用目标时，无须为其他候选请求碰撞或追踪射线。
-        if (!prefer_interaction({true, Distance}, Current)) return;
+        if (!prefer_interaction({true, Distance}, Current)) return false;
         const auto Motion = Verb == EVerb::PickUp ? EGHMotion::Pickup : EGHMotion::Interact;
         R Next = Actor.Actions().Allows(Motion) ? CheckReach(Actor, *Candidate, Reach) : R::Blocked;
         if (Next == R::Success) Next = Check();
-        if (!prefer_interaction({Next == R::Success, Distance}, Current)) return;
+        if (!prefer_interaction({Next == R::Success, Distance}, Current)) return false;
         Target = Candidate;
         DistanceSquared = Distance;
         Result = Next;
+        return true;
     }
 
     EGHResult FOption::Status() const

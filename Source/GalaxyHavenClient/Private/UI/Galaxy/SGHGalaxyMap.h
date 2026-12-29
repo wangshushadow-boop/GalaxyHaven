@@ -21,7 +21,7 @@ public:
 
 private:
     void UpdateDetails();
-    FReply EnterHome();
+    FReply EnterSelected();
     void VisitHome(bool bLand);
     FOnVisit OnVisit;
     TWeakObjectPtr<APlayerController> Player;

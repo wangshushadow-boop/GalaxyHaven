@@ -23,7 +23,6 @@ namespace GH::Building::FreeBuildTest { struct FRun; }
 
 namespace GH::Pack { class SFieldPack; class SHotbar; }
 class SGHSettingsMenu;
-class AGHBeast;
 class AGHPlanetCharacter;
 class UGHDistantPlanet;
 class UMaterialInterface;
@@ -204,7 +203,7 @@ private:
     void MoveBuildAdjustment(FVector2D Delta, bool bFine, double Wheel = 0.);
     void DrawBuildAngle(const FGeometry& Geo, FSlateWindowElementList& Out, int32 Layer) const;
     void RefreshAlignment();
-    TWeakObjectPtr<AGHBeast> LockedTarget;
+    TWeakObjectPtr<AActor> LockedTarget;
     int32 LockedEncounter = 0;
     int32 GuardLife = 0;
     uint8 GuardEntry = 0;
@@ -213,7 +212,7 @@ private:
     void SetSwordGuard(bool bRaised);
     void UpdateSwordGuard();
     void ClearSwordGuard();
-    void SetCombatTarget(AGHBeast* Target);
+    void SetCombatTarget(AActor* Target);
     bool CycleCombatTarget();
     void UpdateCombatFocus();
     void UpdateCombatInput();
@@ -240,8 +239,8 @@ private:
     bool bAiming = false;
     bool HasAimWeapon() const;
     bool UsingBlockGun() const;
-    TWeakObjectPtr<AGHBeast> RangedTarget;
-    TOptional<FVector> RangedAimPoint(AGHBeast** OutHit = nullptr) const;
+    TWeakObjectPtr<AActor> RangedTarget;
+    TOptional<FVector> RangedAimPoint(AActor** OutHit = nullptr) const;
     bool IsWorldPoint(FVector2D Position) const;
     bool HasRangedAimPoint() const;
     void SetAim(bool bEnable);

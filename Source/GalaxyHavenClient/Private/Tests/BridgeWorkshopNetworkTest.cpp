@@ -36,7 +36,8 @@ namespace GH::JourneyTests
             const auto& Bag = InventoryComponent->GetSnapshot();
             const auto& Layout = Bag.Layout;
             const auto& State = Journey->State();
-            const auto& Job = State.Order;
+            const auto& Workplace = State.Production.Places.Last();
+            const auto& Job = Workplace.Order;
             const int32 Wood = Bag.Quantity(Inventory::Wood);
             if (!Layout.Slots.IsValidIndex(Pack::BackSlot)) return false;
             const auto& Worn = Layout.Slots[Pack::BackSlot];
@@ -59,7 +60,7 @@ namespace GH::JourneyTests
 
             if (!bFirst)
             {
-                if (State.Mill || Job.Id || Job.Stage != EGHOrder::Idle || Layout.BonusSlots() ||
+                if (Workplace.Station || Job.Id || Job.Stage != EGHOrder::Idle || Layout.BonusSlots() ||
                     !FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&ExpectedBag, &Bag, 0))
                     return Fail(TEXT("观察者的私人库存或工单不符"));
                 AGHPlanetCharacter* Peer = nullptr;
@@ -117,17 +118,17 @@ namespace GH::JourneyTests
                     return Wait(*Journey, Journey->SendDefinition(Action::BuildMill, 8001), 4);
                 }
                 case 4:
-                    if (!IsValid(State.Mill) || !State.Mill->HasSupport()) return false;
-                    if (State.Mill->FacilityId != 8001 || Wood != InitialWood - 4) return Fail(TEXT("建厂费用异常"));
+                    if (!IsValid(Workplace.Station) || !Workplace.Station->HasSupport()) return false;
+                    if (Workplace.Station->FacilityId != 8001 || Wood != InitialWood - 4) return Fail(TEXT("建厂费用异常"));
                     CampRevision = State.Camp->Revision;
-                    UE_LOG(LogTemp, Display, TEXT("NetworkBridgeWorkshop ready floor=%d wood=%d"), State.Mill->FloorId, Wood);
+                    UE_LOG(LogTemp, Display, TEXT("NetworkBridgeWorkshop ready floor=%d wood=%d"), Workplace.Station->FloorId, Wood);
                     ++Step;
                     return false;
                 case 5:
                     if (State.Camp->Revision <= CampRevision) return false;
                     return Wait(*Journey, Journey->SendDefinition(Action::StartRecipe, 2001), 6);
                 case 6:
-                    if (Site.Revision() < 3 || IsValid(State.Mill) || Job.Stage != EGHOrder::Refund) return false;
+                    if (Site.Revision() < 3 || IsValid(Workplace.Station) || Job.Stage != EGHOrder::Refund) return false;
                     if (Job.DefinitionId != 2001 || Job.FacilityId != 8001 || Job.Consumed(Inventory::Wood) != 2 ||
                         Wood != InitialWood - 6 || Bag.Quantity(Inventory::Plank) != Planks)
                         return Fail(TEXT("失厂后未保留原料或提前结算"));
@@ -153,7 +154,7 @@ namespace GH::JourneyTests
                     return Fail(TEXT("换装实例或退料结果错误"));
             }
 
-            if (Site.Revision() != 3 || !FBridgeTest::Matches(*Game) || IsValid(State.Mill)) return false;
+            if (Site.Revision() != 3 || !FBridgeTest::Matches(*Game) || IsValid(Workplace.Station)) return false;
             for (auto* Station : TActorRange<AGHFieldStation>(World))
                 if (Station->FloorId) return false;
             if (bFirst && (Job.Stage != EGHOrder::Collected || Job.DefinitionId != 2001 || !Layout.BonusSlots() ||

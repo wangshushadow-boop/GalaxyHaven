@@ -49,6 +49,7 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
             return false;
         const auto& Bag = Inventory->GetSnapshot();
         const auto& J = Session->State();
+        const auto& Workplace = J.Production.Places.Last();
         if (!Run->Request)
         {
             if (!Bag.Revision || !Bag.Layout.Version || !Local->GetCharacterMovement()->IsMovingOnGround()) return false;
@@ -83,7 +84,7 @@ bool FGHWorkOrderNetworkTest::RunTest(const FString&)
         }
         const bool bOperating = J.Camp->IsOperating();
         Run->bOperating |= bOperating;
-        const auto& Order = J.Order;
+        const auto& Order = Workplace.Order;
         if (Run->bFirst)
         {
             Run->bRunning |= Order.Stage == EGHOrder::Running;

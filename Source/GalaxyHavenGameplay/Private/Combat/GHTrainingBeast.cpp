@@ -1,4 +1,5 @@
 #include "Combat/GHTrainingBeast.h"
+#include "Combat/GHMeleeContact.h"
 #include "Combat/GHArrow.h"
 #include "Combat/GHArrowTicks.h"
 #include "Combat/GHBeastAI.h"
@@ -39,15 +40,14 @@ namespace
     }
 }
 
-FGHTrainingEncounter::FGHTrainingEncounter(const AGHPlanetCharacter& Pawn)
-    : Beast(CampBeast(Pawn)), Generation(Beast.IsValid() ? Beast->Encounter() : 0)
+FGHTargetScope::FGHTargetScope(const AGHPlanetCharacter& Pawn)
+    : Personal(CampBeast(Pawn)), Generation(GH::Combat::Generation(Personal.Get()))
 {
 }
 
-AGHTrainingBeast* FGHTrainingEncounter::Resolve(const AGHPlanetCharacter& Pawn) const
+double AGHTrainingBeast::MeleeRadius(const FGHMeleeShape& Shape) const
 {
-    auto* Target = Beast.Get();
-    return Target && Target->Encounter() == Generation && CampBeast(Pawn) == Target ? Target : nullptr;
+    return Shape.TrainingRadiusCm;
 }
 
 AGHTrainingBeast::AGHTrainingBeast()
@@ -181,7 +181,7 @@ void AGHTrainingBeast::Tick(float DeltaSeconds)
     if (Health() && GetWorld()->GetTimeSeconds() < StaggerUntil) return;
     if (GH::Combat::PrepareSight(*GetWorld()) && (!IsValid(this) || !Brain)) return;
     // 感知和反击都会移除过期贡献。在状态树外先结清旧跳，倒地后仍由状态树推进复活。
-    if (Health() && !SettlePoison()) return;
+    if (Health() && !SettleEffects()) return;
     if (!TickBrain(DeltaSeconds)) Destroy();
 }
 
@@ -212,10 +212,10 @@ void AGHTrainingBeast::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
     DOREPLIFETIME(AGHTrainingBeast, VolleyCount);
 }
 
-bool AGHTrainingBeast::CanReceiveArrow(const AGHPlanetCharacter& Shooter, const FGHTrainingEncounter* Training) const
+bool AGHTrainingBeast::AllowsTarget(const AGHPlanetCharacter& Shooter, const FGHTargetScope* Scope) const
 {
     if (HasAuthority() && !Brain) return false;
-    return (Training ? Training->Resolve(Shooter) : CampBeast(Shooter)) == this;
+    return (!Scope || (Scope->Personal.Get() == this && Scope->Generation == Encounter())) && CampBeast(Shooter) == this;
 }
 
 bool AGHTrainingBeast::CanReach(const AGHPlanetCharacter& Character) const
@@ -381,7 +381,7 @@ void AGHTrainingBeast::Retaliate()
         if (!Player) continue;
         if (!(bRanged && HasSight(*Player, GH::Debug::Read(GetWorld(), EGHParam::TrainCounter))) &&
             !(Entry.bMelee && CanReach(*Player))) continue;
-        Player->ReceiveCounterattack(*this);
+        Player->ReceiveCounterattack(*this, CounterInput());
         if (!IsValid(this) || !Health() || Encounter() != Before) return;
     }
     Warning.Reset();

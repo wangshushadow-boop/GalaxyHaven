@@ -1,21 +1,24 @@
 #include "UI/Surface/SGHPlanetView.h"
-#include "Combat/GHTrainingBeast.h"
-#include "EngineUtils.h"
+#include "Combat/GHCombatTarget.h"
+#include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
-#include "Journey/GHJourney.h"
 #include "Combat/GHSwordGuard.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Planet/GHWildBeast.h"
 
 namespace
 {
     // 索敌沿用近处威胁的显示范围，不扩大近战授权距离。
     constexpr double FocusRangeCm = 1600.;
 
-    bool CanFocusBeast(const AGHPlanetCharacter& Pawn, const AGHBeast* Beast)
+    bool FocusVisible(const AGHPlanetCharacter& Pawn, const AActor& Actor)
     {
-        return IsValid(Beast) && Beast->Health() > 0 && Beast->HasSight(Pawn,FocusRangeCm);
+        const auto Position = Actor.GetActorLocation();
+        if (FVector::DistSquared(Position,Pawn.GetActorLocation()) > FMath::Square(FocusRangeCm)) return false;
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(CombatFocus),true,&Pawn);
+        Query.AddIgnoredActor(&Actor);
+        const auto Eye = GH::Combat::PlayerEye(Pawn.GetActorLocation(),Pawn.GetActorUpVector());
+        return GH::Combat::HasSightLine(*Pawn.GetWorld(),Eye,Position,Query);
     }
 
     bool CanLockOn(const AGHPlanetCharacter& Pawn)
@@ -87,10 +90,10 @@ void SGHPlanetView::UpdateSwordGuard()
     if (!bAttacking) Walker->SetAiming(true);
 }
 
-void SGHPlanetView::SetCombatTarget(AGHBeast* Target)
+void SGHPlanetView::SetCombatTarget(AActor* Target)
 {
     LockedTarget = Target;
-    LockedEncounter = Target ? Target->Encounter() : 0;
+    LockedEncounter = GH::Combat::Generation(Target);
     if (!Walker.IsValid()) return;
     // 只借用移动组件已有的朝向同步和侧移，不触发右键变焦。
     Walker->SetAiming(bAiming || bGuardConfirmed || Target != nullptr);
@@ -110,35 +113,32 @@ bool SGHPlanetView::CycleCombatTarget()
 {
     if (!bNetworkPlayer || !Walker.IsValid() || !Player.IsValid() || !IsMouseLook() ||
         Modes.Building() || BlueprintControlsInput() || !CanLockOn(*Walker.Get())) return false;
-    TArray<AGHBeast*,TInlineAllocator<8>> Candidates;
-    for (auto* Beast : TActorRange<AGHWildBeast>(Walker->GetWorld()))
-        if (CanFocusBeast(*Walker.Get(),Beast)) Candidates.Add(Beast);
-    if (const auto* Journal = Player->FindComponentByClass<UGHJourney>())
+    TArray<AActor*,TInlineAllocator<8>> Candidates;
+    GH::Combat::VisitEligible(*Walker.Get(),nullptr,[&](AActor& Actor, IGHCombatTarget&)
     {
-        const auto* Camp = Journal->State().Camp.Get();
-        if (IsValid(Camp) && CanFocusBeast(*Walker.Get(),Camp->Beast.Get())) Candidates.Add(Camp->Beast.Get());
-    }
+        if (FocusVisible(*Walker.Get(),Actor)) Candidates.Add(&Actor);
+    });
     if (Candidates.IsEmpty()) return false;
 
     // 首次选取视线前方的近敌。切换顺序按存活对象固定，镜头转动和敌人交错不会反复选回同一只。
-    Candidates.Sort([](const AGHBeast& A, const AGHBeast& B){ return A.GetUniqueID() < B.GetUniqueID(); });
+    Candidates.Sort([](const AActor& A, const AActor& B){ return A.GetUniqueID() < B.GetUniqueID(); });
     const int32 Index = Candidates.IndexOfByKey(LockedTarget.Get());
     if (Index != INDEX_NONE)
     {
         SetCombatTarget(Candidates.Num() == 1 ? nullptr : Candidates[(Index+1)%Candidates.Num()]);
         return true;
     }
-    AGHBeast* Best = nullptr;
+    AActor* Best = nullptr;
     double BestScore = TNumericLimits<double>::Lowest();
-    for (auto* Beast : Candidates)
+    for (auto* Actor : Candidates)
     {
-        const FVector Offset = Beast->GetActorLocation() - Walker->GetActorLocation();
+        const FVector Offset = Actor->GetActorLocation() - Walker->GetActorLocation();
         const double Distance = Offset.Size();
         const double Score = Camera.Forward().Dot(Offset.GetSafeNormal()) - Distance/FocusRangeCm;
         if (Score > BestScore)
         {
             BestScore = Score;
-            Best = Beast;
+            Best = Actor;
         }
     }
     SetCombatTarget(Best);
@@ -159,8 +159,9 @@ void SGHPlanetView::UpdateCombatFocus()
         else UpdateSwordGuard();
     }
 
-    const auto* Beast = LockedTarget.Get();
-    if (LockedEncounter && (!bCombat || !Beast || Beast->Encounter() != LockedEncounter ||
-        !CanFocusBeast(*Walker.Get(),Beast)))
+    if (!LockedEncounter) return;
+    auto* Actor = LockedTarget.Get();
+    const auto* Target = bCombat ? GH::Combat::Eligible(Actor,*Walker.Get()) : nullptr;
+    if (!Target || Target->Encounter() != LockedEncounter || !FocusVisible(*Walker.Get(),*Actor))
         SetCombatTarget(nullptr);
 }

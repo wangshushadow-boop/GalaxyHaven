@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Interaction/GHSite.h"
 #include "Components/ActorComponent.h"
 #include "Building/GHBlockTypes.h"
 #include "Building/GHConstruction.h"
@@ -20,7 +21,8 @@ public:
 
     void SetBuildMode(bool bActive);
     void ResetSession() { BuildCenter.Reset(); }
-    GH::Building::FBuildArea GetBuildArea() const;
+    GH::Interaction::FSiteArea GetBuildArea() const;
+    GH::Building::EPlacement TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit, int32* SnapTarget = nullptr) const;
     GH::Building::EPlacement PreviewSpanPoint(FVector Eye, FVector Aim, FGHBuildRequest& Anchor,
         int32 PreviousTarget = 0) const;
     GH::Building::EPlacement PreviewStock(const FGHBuildRequest& Intent, GH::Building::FConstructionPlan& Plan,
@@ -61,7 +63,6 @@ private:
 
     friend class FGHBuildAuthority;
     friend class UGHBlueprintComponent;
-    GH::Building::EPlacement TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit, int32& SnapTarget) const;
     GH::Building::EPlacement PreviewTarget(FVector Eye, FVector Aim, GH::Building::FPiece& Plan,
         FGHBuildRequest& Request, EGHBuildAction Action) const;
     GH::Building::EPlacement CommitPlacement(const FGHBuildRequest& Request,

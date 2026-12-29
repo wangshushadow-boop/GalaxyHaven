@@ -517,6 +517,17 @@ def run_multiplayer(editor, server_args, *, play_clients=None, debug_window=Fals
         raise
 
 
+def ensure_planet_maps(editor):
+    """运行时按星球分配独立的 UE 地图。首次联机或新增星球时补齐缺少的包。"""
+    settings = (ROOT / "Config/DefaultGame.ini").read_text(encoding="utf-8-sig")
+    planets = re.findall(r'^\+Planets=\([^)]*?\bId="([A-Za-z0-9_]+)"', settings, re.MULTILINE)
+    directory = ROOT / "Content/GalaxyHaven/PlanetHosts"
+    if planets and all((directory / f"GH_{planet}.umap").is_file() for planet in planets):
+        return
+    run(editor, PROJECT, "-run=GHImportData", "-PlanetMapsOnly", "-unattended", "-nullrhi",
+        "-nosound", "-nosplash", "-NoLiveCoding", "-NoPause", "-stdout", "-UTF8Output", "-log=GHPlanetMaps.log")
+
+
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="action", required=True)
@@ -625,6 +636,8 @@ def main():
                 build_tools(tools, host, unreal, revision, verify=False)
                 build_target(root, host, TARGETS["editor"], "-NoHotReloadFromIDE", "-NoEngineChanges", *modules)
             print("游戏模块已就绪。", flush=True)
+        if args.mode not in ("editor", "client"):
+            ensure_planet_maps(editor)
         entry = "/Engine/Maps/Entry" + (f"?GalaxySeed={args.seed}" if args.seed else "")
         if args.mode in ("play", "building"):
             server = [entry, "-server", "-nullrhi", "-port=7777", "-nosplash"]

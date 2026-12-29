@@ -1,5 +1,8 @@
 #include "Building/GHBuildPreview.h"
 #include "GameToolsSpace.h"
+#include "Interaction/GHSiteRay.h"
+#include "Building/GHBuildingSync.h"
+#include "Debug/GHDebug.h"
 #include <gametools/building/projection.hpp>
 #include "Algo/BinarySearch.h"
 #include "Building/GHModuleGround.h"
@@ -15,16 +18,18 @@
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
 
+using GH::Interaction::ESiteResult;
+
 namespace GH::Building
 {
-    EPlacement PlacementFromTrace(Planet::EBrushResult Result)
+    EPlacement PlacementFromTrace(ESiteResult Result)
     {
         switch (Result)
         {
-        case Planet::EBrushResult::Ready: return EPlacement::Ready;
-        case Planet::EBrushResult::Blocked: return EPlacement::Blocked;
-        case Planet::EBrushResult::Pending: return EPlacement::Pending;
-        case Planet::EBrushResult::TooFar: return EPlacement::TooFar;
+        case ESiteResult::Ready: return EPlacement::Ready;
+        case ESiteResult::Blocked: return EPlacement::Blocked;
+        case ESiteResult::Pending: return EPlacement::Pending;
+        case ESiteResult::TooFar: return EPlacement::TooFar;
         default: return EPlacement::Miss;
         }
     }
@@ -39,11 +44,52 @@ namespace GH::Building
     }
 }
 
-GH::Building::EPlacement UGHConstructionComponent::TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit,
-    int32& SnapTarget) const
+namespace GH::Building
 {
-    return GH::Building::PlacementFromTrace(Character().TraceSite(Eye,Aim,Hit,
-        AGHPlanetCharacter::ESiteTrace::Construction,&SnapTarget));
+    static EPlacement CheckSite(Interaction::FSiteRay& Ray, const GH::Interaction::FSiteArea& Area, double Margin)
+    {
+        const auto Result = PlacementFromTrace(Ray.Check(Area, Margin, !Area.Contains(Ray.Eye)));
+        if (!Ray.Pawn.HasAuthority() && Ray.bSightReady)
+        {
+            auto* Sync = Ray.Pawn.GetController()->FindComponentByClass<UGHBuildingSync>();
+            if ((!Sync || !Sync->AimAt(Ray.Eye, Ray.Aim, Ray.Limit)) && Result == EPlacement::Ready)
+                return EPlacement::Pending;
+        }
+        return Result;
+    }
+
+    static EPlacement TraceConstruction(const AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
+        FHitResult& Hit, bool bFromBody, int32* SnapTarget)
+    {
+        const auto Area = Pawn.Construction().GetBuildArea();
+        const double Length = Area.TraceLengthCm(Eye);
+        Interaction::FSiteRay Ray(Pawn, Eye, Aim, Hit);
+        if (Length <= 0. || Eye.ContainsNaN() || !Ray.Scene || !Ray.Aim.IsNormalized()) return EPlacement::Miss;
+        const FVector Relative = Area.Center - Eye;
+        if ((Relative - FMath::Max(0., Relative.Dot(Ray.Aim)) * Ray.Aim).SizeSquared() >
+            FMath::Square(Area.RadiusCm + Area.PreviewMarginCm)) return EPlacement::TooFar;
+        if (!Ray.Cast(Length)) return EPlacement::Miss;
+        double Margin = bFromBody ? 1. : Debug::Read(Pawn.GetWorld(), EGHParam::SnapEnter) + 1.;
+        if (SnapTarget && TrySnapStockSurface(*Ray.State, Eye, Ray.Aim, Hit.bBlockingHit ? double(Hit.Distance) : Length,
+            Ray.Query, Area, *SnapTarget, Hit))
+        {
+            const FVector Offset = Hit.ImpactPoint - Eye;
+            Margin = FMath::Max(Margin, (Offset - Ray.Aim * Offset.Dot(Ray.Aim)).GetAbsMax() + 1.);
+        }
+        const auto Result = CheckSite(Ray, Area, Margin);
+        return bFromBody && Result == EPlacement::Ready ? PlacementFromTrace(Ray.CheckBody()) : Result;
+    }
+
+    EPlacement TraceHandTool(const AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim, FHitResult& Hit)
+    {
+        return TraceConstruction(Pawn, Eye, Aim, Hit, true, nullptr);
+    }
+}
+
+GH::Building::EPlacement UGHConstructionComponent::TracePlacement(FVector Eye, FVector Aim, FHitResult& Hit,
+    int32* SnapTarget) const
+{
+    return GH::Building::TraceConstruction(Character(), Eye, Aim, Hit, false, SnapTarget);
 }
 
 TOptional<GH::Building::FStockEdge> GH::Building::ProjectStockEdge(FVector Eye, FVector Aim, FVector Half, double Radius)
@@ -68,7 +114,7 @@ TOptional<GH::Building::FStockEdge> GH::Building::ProjectStockEdge(FVector Eye, 
 }
 
 bool GH::Building::TrySnapStockSurface(const AGHGalaxyGameState& State, FVector Eye, FVector Aim, double Length,
-    const FCollisionQueryParams& Query, const FBuildArea& Area, int32& SnapTarget, FHitResult& Hit)
+    const FCollisionQueryParams& Query, const GH::Interaction::FSiteArea& Area, int32& SnapTarget, FHitResult& Hit)
 {
     const int32 Previous = SnapTarget;
     SnapTarget = 0;
@@ -142,12 +188,11 @@ GH::Building::EPlacement UGHConstructionComponent::PreviewTarget(FVector Eye, FV
     Request = {};
     Plan = {};
     FHitResult Hit;
-    using ESiteTrace = AGHPlanetCharacter::ESiteTrace;
-    const auto Mode = Action == EGHBuildAction::Dismantle ? ESiteTrace::Construction : ESiteTrace::Tool;
+    const bool bDismantle = Action == EGHBuildAction::Dismantle;
     const auto& Pawn = Character();
-    const auto Ray = PlacementFromTrace(Pawn.TraceSite(Eye, Aim, Hit, Mode));
+    const auto Ray = bDismantle ? TracePlacement(Eye, Aim, Hit) : TraceHandTool(Pawn, Eye, Aim, Hit);
     // 超出施工区时客户端仍需目标几何画红框，服务端直接拒绝。
-    if (Ray != EPlacement::Ready && (Pawn.HasAuthority() || Mode != ESiteTrace::Construction ||
+    if (Ray != EPlacement::Ready && (Pawn.HasAuthority() || !bDismantle ||
         Ray != EPlacement::TooFar || !Hit.bBlockingHit)) return Ray;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || !State->Planet().Terrain() || !State->Planet().Structures().IsReady() || State->Planet().Revision() < 0) return EPlacement::Stale;

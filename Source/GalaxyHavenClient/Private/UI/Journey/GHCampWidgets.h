@@ -1,0 +1,36 @@
+#pragma once
+
+#include "Journey/GHCampActions.h"
+
+class SWidget;
+class AGHPlanetCharacter;
+class UGHInventoryComponent;
+struct FGHOffer;
+struct FGHSkillDefinition;
+struct FGHQuestDefinition;
+
+namespace GH::Camp
+{
+    const TCHAR* ResultName(EGHResult Result, EGHAction Command);
+    FText Label(EGHAction Command, const UGHJourney& Journal, int32 Id = 0);
+    FText ReplyText(const UGHJourney& Journal);
+    bool ShowActionFailure(EGHAction Command);
+    FString MaterialSummary(TConstArrayView<int32> Amounts);
+    FString Distance(const AGHPlanetCharacter& Character, const AGHFieldStation& Station);
+
+    FString MonsterName(const UWorld* World, int32 Id);
+    TSharedRef<SWidget> Entries(TWeakObjectPtr<UGHJourney> Journal, EGHAction Command, TSharedPtr<FWorkPreview> Preview = {});
+    FName DefinitionTag(EGHAction Command, int32 Id);
+    FName EquipmentTag(int32 Id);
+    TSharedRef<SWidget> OfferRow(FEntryAction Choice, const FGHOffer& Entry,
+        const TOptional<Inventory::FAmounts>& Held, TSharedPtr<FWorkPreview> Preview);
+    TSharedRef<SWidget> StockBench(TWeakObjectPtr<UGHJourney> Journal, TWeakObjectPtr<UGHInventoryComponent> Bag);
+    FText Vitals(const AGHPlanetCharacter& Character, const FGHJournal& Journal, bool bCompact = false);
+    FName SkillTag(EGHAction Command, int32 Id);
+    TSharedRef<SWidget> SkillRow(TWeakObjectPtr<UGHJourney> Owner, const FGHSkillDefinition& Skill, int32 Version);
+    FName QuestTag(int32 Id);
+    FText QuestAction(EGHAction Command, const UGHJourney& Journal, int32 Id);
+    FText QuestSummary(TWeakObjectPtr<UGHJourney> Owner);
+    FText EncounterHint(TWeakObjectPtr<UGHJourney> Owner);
+    TSharedRef<SWidget> QuestRow(TWeakObjectPtr<UGHJourney> Owner, const FGHQuestDefinition& Offer, int32 Version);
+}

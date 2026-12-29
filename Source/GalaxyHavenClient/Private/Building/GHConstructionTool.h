@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Interaction/GHSite.h"
 #include "Building/GHConstruction.h"
 #include "Building/GHBuildGesture.h"
 
@@ -33,7 +34,7 @@ namespace GH::Building
         void Show(const FGHBuildRequest& Request, bool bCollapseRisk = false);
         void ClearPreview();
         void RememberPreview(FVector2D Point) { if (Candidate) PreviewPoint = Point; }
-        void CheckArea(const FBuildArea& Area);
+        void CheckArea(const GH::Interaction::FSiteArea& Area);
         void Select(TOptional<FGHPartSpec> Part, bool bKeepLength);
         bool CancelDraft();
         TOptional<FVector2D> LastPoint;

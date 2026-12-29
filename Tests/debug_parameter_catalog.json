@@ -528,9 +528,9 @@
       "consumers": [
         "GalaxyHavenClient/Private/UI/Debug/GHDebugRelated.cpp",
         "GalaxyHavenClient/Private/UI/Debug/Inspect/GHDebugMetrics.cpp",
+        "GalaxyHavenGameplay/Private/Building/GHBuildPreview.cpp",
         "GalaxyHavenGameplay/Private/Building/GHBuildTuning.cpp",
         "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyGameState.cpp",
-        "GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp",
         "GalaxyHavenServer/Private/Debug/GHDebugAuthority.cpp"
       ]
     },
@@ -1378,7 +1378,7 @@
       "scenario": "Terrain",
       "consumers": [
         "GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp",
-        "GalaxyHavenGameplay/Private/Planet/GHPlanetCharacter.cpp"
+        "GalaxyHavenGameplay/Private/Planet/GHTerrainToolComponent.cpp"
       ]
     },
     {
@@ -2041,7 +2041,7 @@
       "consumers": [
         "GalaxyHavenClient/Private/UI/Debug/Inspect/GHDebugMetrics.cpp",
         "GalaxyHavenClient/Private/UI/Debug/SGHDebugPanel.cpp",
-        "GalaxyHavenClient/Private/UI/Journey/GHCampPanel.cpp",
+        "GalaxyHavenClient/Private/UI/Journey/GHCampQuests.cpp",
         "GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp"
       ]
     },
@@ -2163,7 +2163,7 @@
       "definition": "GHCombatParams.inl",
       "scenario": "Guard",
       "consumers": [
-        "GalaxyHavenClient/Private/UI/Journey/GHCampPanel.cpp",
+        "GalaxyHavenClient/Private/UI/Journey/GHCampSkills.cpp",
         "GalaxyHavenClient/Private/UI/Surface/GHFlightHUD.cpp",
         "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
@@ -2181,7 +2181,7 @@
       "definition": "GHCombatParams.inl",
       "scenario": "Guard",
       "consumers": [
-        "GalaxyHavenClient/Private/UI/Journey/GHCampPanel.cpp",
+        "GalaxyHavenClient/Private/UI/Journey/GHCampSkills.cpp",
         "GalaxyHavenClient/Private/UI/Surface/GHFlightHUD.cpp",
         "GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp",
         "GalaxyHavenGameplay/Private/Action/GHActions.cpp",
@@ -2267,7 +2267,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "HarvestRace",
       "consumers": [
-        "GalaxyHavenClient/Private/UI/Journey/GHCampPanel.cpp",
+        "GalaxyHavenClient/Private/UI/Journey/GHCampFeedback.cpp",
         "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
         "GalaxyHavenGameplay/Private/Facility/GHFieldStation.cpp",
         "GalaxyHavenGameplay/Private/Resource/GHHarvest.cpp"
@@ -2283,7 +2283,7 @@
       "definition": "GHJourneyParams.inl",
       "scenario": "HarvestRace",
       "consumers": [
-        "GalaxyHavenClient/Private/UI/Journey/GHCampPanel.cpp",
+        "GalaxyHavenClient/Private/UI/Journey/GHCampFeedback.cpp",
         "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
         "GalaxyHavenGameplay/Private/Facility/GHFieldStation.cpp",
         "GalaxyHavenGameplay/Private/Resource/GHHarvest.cpp"
@@ -2364,6 +2364,7 @@
         "GalaxyHavenGameplay/Private/Combat/GHRangedWeapons.cpp",
         "GalaxyHavenGameplay/Private/Data/GHOfferRules.cpp",
         "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyHost.cpp",
         "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp",
         "GalaxyHavenGameplay/Private/Rewards/GHLootTable.cpp"
       ]
@@ -2380,6 +2381,7 @@
       "consumers": [
         "GalaxyHavenGameplay/Private/Data/GHOfferRules.cpp",
         "GalaxyHavenGameplay/Private/Debug/GHBusinessValidation.cpp",
+        "GalaxyHavenGameplay/Private/Galaxy/GHGalaxyHost.cpp",
         "GalaxyHavenGameplay/Private/Inventory/GHInventoryComponent.cpp",
         "GalaxyHavenGameplay/Private/Rewards/GHLootTable.cpp"
       ]

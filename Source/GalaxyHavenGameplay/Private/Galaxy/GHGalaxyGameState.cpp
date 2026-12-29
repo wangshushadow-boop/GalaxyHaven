@@ -7,8 +7,8 @@
 AGHGalaxyGameState::AGHGalaxyGameState()
 {
     WorldCatalogs = CreateDefaultSubobject<UGHWorldCatalogs>(TEXT("WorldCatalogs"));
-    ActivePlanet = CreateDefaultSubobject<UGHPlanetInstance>(TEXT("Planet"));
-    ActivePlanet->BuildingState = CreateDefaultSubobject<UGHBuildingState>(TEXT("Structures"));
+    LocalPlanet = CreateDefaultSubobject<UGHPlanetInstance>(TEXT("Planet"));
+    LocalPlanet->BuildingState = CreateDefaultSubobject<UGHBuildingState>(TEXT("Structures"));
 }
 
 FVector AGHGalaxyGameState::FBlastCue::Position(FVector V, FVector A, double Age, double Drag) const

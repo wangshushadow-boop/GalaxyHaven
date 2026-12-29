@@ -37,7 +37,7 @@ struct FGHChartPlanet
     UPROPERTY()
     bool bFree = false;
 
-    // 只有本地补入的家园节点置位。
+    UPROPERTY()
     bool bHome = false;
 };
 
@@ -59,7 +59,7 @@ struct FGHGalaxyChart
 
     // 家园独立星位。公共星球直接使用导航节点。
     UPROPERTY()
-    FVector2f HomePosition = FVector2f::ZeroVector;
+    TArray<FGHChartPlanet> Homes;
 
     UPROPERTY()
     FGHPlanetGeneration Generation;

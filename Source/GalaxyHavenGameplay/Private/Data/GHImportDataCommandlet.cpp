@@ -6,11 +6,45 @@
 #include "Data/GHBusinessDefaults.h"
 #include "HAL/FileManager.h"
 #include "Misc/PackageName.h"
+#include "Planet/GHPlanetCatalog.h"
+#include "Engine/World.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 
 namespace GH::Data
 {
+    // 每个监听世界需要独立的关卡包名，客户端才能通过 UE 的正常地图握手加载它。
+    // 这里只生成空地图，地表、设施和建筑仍由该世界的星球实例安装。
+    static bool PreparePlanetMaps(bool bCheck)
+    {
+        const auto* Catalog = GetDefault<UGHPlanetCatalog>();
+        for (const auto& Definition : Catalog->Planets)
+        {
+            if (!Catalog->Find(Definition.Id)) return false;
+            const FString Name = UGHPlanetCatalog::WorldPackage(Definition.Id);
+            const FString File = FPackageName::LongPackageNameToFilename(Name, FPackageName::GetMapPackageExtension());
+            if (IFileManager::Get().FileExists(*File)) continue;
+            if (bCheck)
+            {
+                UE_LOG(LogTemp, Error, TEXT("缺少星球地图 %s，请执行 workspace.py data"), *Name);
+                return false;
+            }
+            UPackage* Package = CreatePackage(*Name);
+            Package->SetPackageFlags(PKG_ContainsMap);
+            UWorld* World = UWorld::CreateWorld(EWorldType::Inactive, false, FName(*FPackageName::GetShortName(Name)),
+                Package, false);
+            if (!World) return false;
+            World->SetFlags(RF_Public | RF_Standalone);
+            IFileManager::Get().MakeDirectory(*FPaths::GetPath(File), true);
+            FSavePackageArgs Args;
+            Args.TopLevelFlags = RF_Public | RF_Standalone;
+            const bool bSaved = UPackage::SavePackage(Package, World, *File, Args);
+            World->DestroyWorld(false);
+            if (!bSaved) return false;
+        }
+        return true;
+    }
+
     static FString ReadSources(FCandidates& Tables)
     {
         FRegistry Registry;
@@ -91,6 +125,7 @@ int32 UGHImportDataCommandlet::Main(const FString& Params)
 #if WITH_EDITOR
     using namespace GH::Data;
     const bool CheckOnly = FParse::Param(*Params, TEXT("CheckOnly"));
+    if (FParse::Param(*Params, TEXT("PlanetMapsOnly"))) return PreparePlanetMaps(CheckOnly) ? 0 : 1;
     FCandidates Tables;
     if (FString Error = ReadSources(Tables); !Error.IsEmpty())
     {
@@ -100,6 +135,7 @@ int32 UGHImportDataCommandlet::Main(const FString& Params)
     // 谨慎策略夹具与正式服共用同一个烘焙目录。检查时一次列出树和各表的全部差异。
     const auto Update = CheckOnly ? GH::AI::EWildTreeUpdate::CheckOnly : GH::AI::EWildTreeUpdate::CreateMissing;
     bool bValid = GH::AI::PrepareWildTree(Update);
+    bValid &= PreparePlanetMaps(CheckOnly);
     if (!bValid && !CheckOnly) return 1;
     int32 Changed = 0, Rows = 0;
     for (const auto& Entry : Tables)

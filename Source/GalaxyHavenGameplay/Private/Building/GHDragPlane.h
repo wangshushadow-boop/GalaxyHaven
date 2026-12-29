@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Interaction/GHSite.h"
 #include "Building/GHConstruction.h"
 #include "GameToolsSpace.h"
 #include <gametools/building/pattern.hpp>
@@ -13,7 +14,7 @@ namespace GH::Building::Construction
         TOptional<FDragFrame> Drag;
 
         EPlacement Plan(FGHBuildRequest& Request, const FTransform& Floor, FVector Size, int32 NormalAxis,
-            const FBuildArea& Area, gametools::building::PatternLimits Limits)
+            const GH::Interaction::FSiteArea& Area, gametools::building::PatternLimits Limits)
         {
             if (Size.GetMin() <= 0.) return EPlacement::Miss;
             if (NormalAxis < 0 || NormalAxis > 2) return EPlacement::Invalid;

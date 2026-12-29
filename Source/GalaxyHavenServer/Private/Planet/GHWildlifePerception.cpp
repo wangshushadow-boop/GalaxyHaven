@@ -1,5 +1,5 @@
 #include "Planet/GHWildlife.h"
-#include "Combat/GHBeast.h"
+#include "Combat/GHCombatTarget.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Planet/GHHomeScene.h"

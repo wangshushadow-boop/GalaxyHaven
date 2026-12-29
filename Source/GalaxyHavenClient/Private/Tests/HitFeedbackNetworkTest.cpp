@@ -19,6 +19,8 @@
 #include "Misc/CoreDelegates.h"
 #include "Tests/AutomationCommon.h"
 #include "Tests/GHPoseReady.h"
+#include "Tests/GHCombatTargetProbe.h"
+#include "GameFramework/GameStateBase.h"
 
 namespace GH::HitFeedbackTests
 {
@@ -304,7 +306,7 @@ namespace GH::HitFeedbackTests
                     (Event.DistanceCm<=Reach)!=Strike.Hit ||
                     (Strike.Hit && FMath::Abs(Event.HeightCm)>100.f))
                     return Fail(TEXT("专服触及距离或命中高差不符"));
-                if (Event.OriginPress!=Press || Event.Beast!=Beast || Event.Encounter!=Beast->Encounter() ||
+                if (Event.OriginPress!=Press || Event.Other!=Beast || Event.Encounter!=Beast->Encounter() ||
                     Event.Life!=Moves.Life() || Event.bSword!=Strike.Sword || Event.Combo!=1 || Event.Tier ||
                     Event.Outcome!=(Strike.Hit ? EGHImpactOutcome::Hit : EGHImpactOutcome::Miss) ||
                     Event.Reason!=(Strike.Hit ? EGHMissReason::None : EGHMissReason::Range) ||
@@ -337,7 +339,7 @@ namespace GH::HitFeedbackTests
                 for (int32 I=0; I<2; ++I)
                 {
                     const auto& Event = Remote[I];
-                    if (Event.Beast!=Beast || Event.Encounter!=Beast->Encounter() || Event.Applied!=20 ||
+                    if (Event.Other!=Beast || Event.Encounter!=Beast->Encounter() || Event.Applied!=20 ||
                         Event.Life!=Peer->Actions().Life() || Event.bSword!=(I==0) || Event.Outcome!=EGHImpactOutcome::Hit ||
                         !Event.EventSeq || (I && Event.EventSeq<=Remote[0].EventSeq))
                         return Fail(TEXT("远端结算不符"));
@@ -364,7 +366,27 @@ namespace GH::HitFeedbackTests
             UE_LOG(LogTemp,Display,TEXT("NetworkHitFeedback OK first=%d own=2 remote=2 miss=2 hp=40 shakes=%d"),
                 bFirst,Counts.AttackShakes);
             if (!SaveMix()) return Fail(TEXT("输出混音静音或写入失败"));
-            if (!bSoak) return true;
+            if (!bSoak)
+            {
+                // 原有双端断言结束后，单独验证表现订阅者无需野兽视图也能收到命中。
+                auto* Probe = World->SpawnActor<AGHCombatTargetProbe>(Local->GetActorLocation(),FRotator::ZeroRotator);
+                if (!Probe) return Fail(TEXT("创建客户端非兽目标失败"));
+                int32 Reactions = 0;
+                const auto Handle = Router->OnTargetReaction.AddLambda(
+                    [&](AActor& Actor, const FGHTargetReaction& Hit){ if (&Actor==Probe && Hit.bRanged) ++Reactions; });
+                auto Event = FGHImpactEvent::Contact(*Local,*Probe,EGHImpactSource::Arrow,
+                    Probe->GetActorLocation(),FVector::ForwardVector);
+                Event.ServerMs = FMath::FloorToInt64(1000.*World->GetGameState()->GetServerWorldTimeSeconds());
+                Event.Applied = 10;
+                UGHImpactRouter::FSource Source;
+                Router->Present(*Local,Event,Source);
+                ++Probe->Generation;
+                Router->Present(*Local,Event,Source);
+                Router->OnTargetReaction.Remove(Handle);
+                Probe->Destroy();
+                if (Reactions!=1) return Fail(TEXT("非兽目标未响应命中或重播了旧代反馈"));
+                return true;
+            }
             Step = EStep::Soak;
             return false;
         }

@@ -59,6 +59,7 @@ namespace GH::JourneyIsolation
                 World->GetNetMode() != NM_Client || !World->GetGameState()) return false;
             const auto& Bag = InventoryComponent->GetSnapshot();
             const auto& State = Journey->State();
+            const auto& Workplace = State.Production.Places.Last();
             const auto& Reply = Journey->Last();
 
             if (Step == EStep::Meet)
@@ -105,7 +106,7 @@ namespace GH::JourneyIsolation
             const auto Finish = [&]()
             {
                 UE_LOG(LogTemp, Display, TEXT("NetworkJourneyIsolation OK driver=%d hp=60 order=%d origin=%d instance=%d"),
-                    bDriver, State.Order.Id, Origin, Instance);
+                    bDriver, Workplace.Order.Id, Origin, Instance);
                 return true;
             };
             auto* Beast = State.Camp->Beast.Get();
@@ -120,7 +121,7 @@ namespace GH::JourneyIsolation
             switch (Step)
             {
             case EStep::Observe:
-                if (State.Order.Id || State.Order.Stage != EGHOrder::Idle || Bag.Quantity(Inventory::Wood) != InitialWood ||
+                if (Workplace.Order.Id || Workplace.Order.Stage != EGHOrder::Idle || Bag.Quantity(Inventory::Wood) != InitialWood ||
                     Bag.Quantity(Inventory::Plank) != InitialPlanks || State.Wallet.Balance || State.Loot.Pending)
                     return Fail(TEXT("旁观者账目异常"));
                 if (!Instance || Beast->Health() != 60 || Moves.Current() != EGHMotion::Idle) return false;
@@ -133,15 +134,15 @@ namespace GH::JourneyIsolation
                 return false;
             case EStep::Start:
                 if (Reply.Action != A::StartRecipe || Reply.DefinitionId != 2001 ||
-                    State.Order.Stage != EGHOrder::Running || State.Order.Id != 1 ||
+                    Workplace.Order.Stage != EGHOrder::Running || Workplace.Order.Id != 1 ||
                     Bag.Quantity(Inventory::Wood) != InitialWood-2) return Fail(TEXT("开工状态错误"));
                 // 按实际完工时点安排蓄力，为网络往返和满蓄留出余量。
-                if (State.Order.EndTime-World->GetGameState()->GetServerWorldTimeSeconds() > 2.2) return false;
+                if (Workplace.Order.EndTime-World->GetGameState()->GetServerWorldTimeSeconds() > 2.2) return false;
                 Origin = Pending = Journey->Send(A::Charge, 0, Beast);
                 Step = EStep::Press;
                 return false;
             case EStep::Press:
-                if (State.Order.Stage != EGHOrder::Running || Reply.Motion.PressId != Origin)
+                if (Workplace.Order.Stage != EGHOrder::Running || Reply.Motion.PressId != Origin)
                     return Fail(TEXT("未在完工前确认按压"));
                 Held = Journey->LastRequest();
                 Held.Action = A::ReleaseCharge;
@@ -150,7 +151,7 @@ namespace GH::JourneyIsolation
                 Step = EStep::WaitReady;
                 return false;
             case EStep::WaitReady:
-                if (State.Order.Stage != EGHOrder::Ready || Moves.ChargePercent() < 100) return false;
+                if (Workplace.Order.Stage != EGHOrder::Ready || Moves.ChargePercent() < 100) return false;
                 if (State.Revision != Held.Journal+1 || Held.Inventory != Bag.Revision ||
                     Held.Layout != Bag.Layout.Version || Held.Motion.Encounter != Beast->Encounter() || Frame.PressId != Origin)
                     return Fail(TEXT("完工交错期间除日志外的状态发生变化"));
@@ -175,15 +176,15 @@ namespace GH::JourneyIsolation
                 Collect.Journal = State.Revision;
                 Collect.Inventory = Bag.Revision;
                 Collect.Layout = Bag.Layout.Version;
-                Collect.OrderId = State.Order.Id;
-                Collect.OrderStage = State.Order.Stage;
+                Collect.OrderId = Workplace.Order.Id;
+                Collect.OrderStage = Workplace.Order.Stage;
                 Journey->ServerAct(Collect);
                 Pending = Collect.Id;
                 Step = EStep::Verify;
                 return false;
             }
             case EStep::Verify:
-                if (State.Order.Stage != EGHOrder::Collected || State.Order.Id != 1 || Beast->Health() != 60 ||
+                if (Workplace.Order.Stage != EGHOrder::Collected || Workplace.Order.Id != 1 || Beast->Health() != 60 ||
                     Bag.Quantity(Inventory::Plank) != InitialPlanks+1 || Bag.Quantity(Inventory::Wood) != InitialWood-2)
                     return Fail(TEXT("领取或伤害结算异常"));
                 // 新按压仍锁定同一只训练兽。用不同请求号分别检查旧按压和非法目录字段。
@@ -191,7 +192,7 @@ namespace GH::JourneyIsolation
                 Held.Id = Reply.Id + 1;
                 Held.Motion.ChargeId = 0;
                 Held.Journal = State.Revision;
-                Held.OrderStage = State.Order.Stage;
+                Held.OrderStage = Workplace.Order.Stage;
                 Held.Inventory = Bag.Revision;
                 Held.Layout = Bag.Layout.Version;
                 SecondPress = Pending = Held.Id;

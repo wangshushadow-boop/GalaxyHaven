@@ -141,7 +141,7 @@ EPlacement UGHBlueprintComponent::Preview(FVector Eye,FVector Aim,int32 Turns,bo
     FHitResult Hit;
     // 接点由射线校验，展开后的构件由 PlanBlueprint 检查范围、碰撞和支撑。
     R.SnapTargets.X = PreviousTarget;
-    const auto Ray = Pawn->Construction().TracePlacement(Eye,Aim,Hit,R.SnapTargets.X);
+    const auto Ray = Pawn->Construction().TracePlacement(Eye,Aim,Hit,&R.SnapTargets.X);
     if (Ray!=EPlacement::Ready && (!Hit.bBlockingHit || PC->HasAuthority())) return Ray;
     R.Eye=Eye;
     R.Aim=Aim;

@@ -429,6 +429,8 @@ class WorkspaceTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(workspace, "ROOT", Path(directory)), \
              patch.object(sys, "argv", ["workspace.py", "run", mode, "--seed", "2026", *options]):
             (Path(directory) / "dependencies.yaml").write_bytes((ROOT / "dependencies.yaml").read_bytes())
+            (Path(directory) / "Config").mkdir()
+            (Path(directory) / "Config/DefaultGame.ini").write_bytes((ROOT / "Config/DefaultGame.ini").read_bytes())
             workspace.main()
         host, player = [call.args[0] for call in popen.call_args_list]
         self.assertEqual("-GHFullBag" in host, mode == "building")
@@ -447,6 +449,21 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(player[2:4], ["127.0.0.1:7779", "-game"])
         client.wait.assert_called_once()
         server.terminate.assert_called_once()
+
+    @patch.object(workspace, "run")
+    def test_planet_maps(self, run):
+        with tempfile.TemporaryDirectory() as temp, patch.object(workspace, "ROOT", Path(temp)):
+            (Path(temp) / "Config").mkdir()
+            (Path(temp) / "Config/DefaultGame.ini").write_text(
+                '+Planets=(Id="H1",HomeSlot=1)\n+Planets=(Id="A1",Templates=("Forest"))\n')
+            maps = Path(temp) / "Content/GalaxyHaven/PlanetHosts"
+            maps.mkdir(parents=True)
+            (maps / "GH_H1.umap").touch()
+            workspace.ensure_planet_maps("Editor")
+            self.assertIn("-PlanetMapsOnly", run.call_args.args)
+            (maps / "GH_A1.umap").touch()
+            workspace.ensure_planet_maps("Editor")
+            run.assert_called_once()
 
     def test_server_not_ready(self):
         server = Mock()

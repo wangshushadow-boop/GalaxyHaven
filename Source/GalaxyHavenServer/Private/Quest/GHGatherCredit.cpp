@@ -18,7 +18,7 @@ void GH::Quests::OnHarvest(const Resource::FHarvestReceipt& Receipt)
     auto* Session = Receipt.Player.FindComponentByClass<UGHPlayerSession>();
     if (!Session || !Session->IsBound()) return;
     const auto& Journal = Session->State();
-    if (Journal.Quest.Stage != EGHQuest::Active || Journal.Quest.Kind != EGHQuestKind::Gather) return;
+    if (Journal.Quest.Entries.IsEmpty()) return;
     auto Quest = Journal.Quest;
     if (CreditGather(Quest, Receipt.Gains, Receipt.Operation) && ensure(Journal.CanAdvance({}, &Quest)))
         Session->CommitQuest(MoveTemp(Quest), Journal.Wallet);

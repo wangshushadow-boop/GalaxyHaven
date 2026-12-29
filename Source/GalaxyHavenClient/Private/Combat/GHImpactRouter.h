@@ -22,6 +22,13 @@ struct FGHImpactShake
     bool bPlayed = false;
 };
 
+struct FGHTargetReaction
+{
+    FVector Normal;
+    float Strength, Hold, Duration, Late;
+    bool bLift, bRanged;
+};
+
 struct FGHImpactStats
 {
     int32 Received = 0, Hits = 0, LocalHits = 0, Duplicates = 0, Shakes = 0, AttackShakes = 0;
@@ -55,6 +62,8 @@ public:
     void TraceContact(AGHPlanetCharacter& Pawn, const FGHActionView& View, FVector Start, FVector End);
     DECLARE_MULTICAST_DELEGATE_TwoParams(FOnImpactShake, const AActor&, FGHImpactShake&);
     FOnImpactShake OnImpactShake;
+    DECLARE_MULTICAST_DELEGATE_TwoParams(FOnTargetReaction, AActor&, const FGHTargetReaction&);
+    FOnTargetReaction OnTargetReaction;
     float ComfortScale() const;
     FText CycleComfort();
     bool TakeArrow() { return std::exchange(bArrow,false); }
@@ -74,7 +83,7 @@ public:
     struct FCue
     {
         TWeakObjectPtr<AGHPlanetCharacter> Pawn;
-        TWeakObjectPtr<AGHBeast> Beast;
+        TWeakObjectPtr<AActor> Other;
         int32 Life = 0, Encounter = 0, Lane = 0, Grade = 0;
         FVector LocalPoint = FVector::ZeroVector, Normal = FVector::ZeroVector;
         FVector Slash = FVector::ZeroVector;
@@ -102,7 +111,7 @@ public:
     struct FSample
     {
         TWeakObjectPtr<AGHPlanetCharacter> Pawn;
-        TWeakObjectPtr<AGHBeast> Beast;
+        TWeakObjectPtr<AActor> Other;
         int32 Life = 0, Encounter = 0, Press = 0, Instance = 0, Revision = 0, Applied = 0;
         int64 Sequence = 0, Server = 0, Age = 0;
         float Distance = 0, Angle = 0, Height = 0;
@@ -164,7 +173,7 @@ private:
     struct FPending
     {
         TWeakObjectPtr<AGHPlanetCharacter> Pawn;
-        TWeakObjectPtr<AGHBeast> Beast;
+        TWeakObjectPtr<AActor> Other;
         FGHImpactEvent Event;
         double Until;
     };

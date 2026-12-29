@@ -291,7 +291,7 @@ bool UGHRangedComponent::Shoot(FVector Direction)
     Arrow->bFullDraw = Bow.Strength >= 1.f;
     Arrow->ShotId = Shots + 1;
     Arrow->Source = FGHArrowSource(*Pawn);
-    Arrow->Training = FGHTrainingEncounter(*Pawn);
+    Arrow->Scope = FGHTargetScope(*Pawn);
     Arrow->Effect = BowRules.Effect;
     Arrow->Fired = GetWorld()->GetTimeSeconds();
     NextShot = Arrow->Fired + BowRules.Interval;

@@ -111,7 +111,7 @@ namespace GH::BeastTests
             if (Step == EStep::Summon)
             {
                 // 旁观者先召唤，攻击者看见警戒再出手，确保双方都已经接取委托。
-                if (Journal.Quest.Stage != EGHQuest::Active) return Fail(TEXT("未接取委托"));
+                if (Journal.Quest.Get(5001).Stage != EGHQuest::Active) return Fail(TEXT("未接取委托"));
                 if (!bAttacker) return Wait(*Journey, Journey->Send(EGHAction::Hunt), EStep::Alert);
                 Step = EStep::Alert;
             }
@@ -120,7 +120,7 @@ namespace GH::BeastTests
             if (!Partner.IsValid()) return Fail(TEXT("另一名角色失去同步"));
             const auto* Fighter = bAttacker ? Local : Partner.Get();
             const auto* Spectator = bAttacker ? Partner.Get() : Local;
-            if (Spectator->Health() != 100 || (!bAttacker && (Journal.Loot.Pending || Journal.Quest.Stage != EGHQuest::Active)))
+            if (Spectator->Health() != 100 || (!bAttacker && (Journal.Loot.Pending || Journal.Quest.Get(5001).Stage != EGHQuest::Active)))
                 return Fail(TEXT("旁观者受到伤害或获得击败奖励"));
             const double Now = World->GetGameState()->GetServerWorldTimeSeconds();
             if (Step == EStep::Alert)
@@ -192,7 +192,7 @@ namespace GH::BeastTests
             if (Beast->Encounter() != Generation + 1 || Beast->Health() != 120 ||
                 Fighter->Health() != 100 - 10 * Volleys)
                 return Fail(TEXT("刷新代次或生命不符"));
-            if (bAttacker && (Journal.Quest.Stage != EGHQuest::Ready || Journal.Loot.Pending != 1))
+            if (bAttacker && (Journal.Quest.Get(5001).Stage != EGHQuest::Ready || Journal.Loot.Pending != 1))
                 return Fail(TEXT("参战者击败奖励错误"));
             if (Step == EStep::Respawn)
             {
@@ -206,7 +206,7 @@ namespace GH::BeastTests
                 Pending.Action = EGHAction::Charge;
                 Pending.Motion.Fighter = Local;
                 Pending.Motion.Life = Local->Actions().Life();
-                Pending.Motion.TrainingTarget = Beast;
+                Pending.Motion.Target = Beast;
                 Pending.Building = State->Planet().Structures().Revision();
                 Pending.PriceVersion = GH::Offers::QuoteVersion(Pending.Action,World);
                 Pending.Journal = Journal.Revision;

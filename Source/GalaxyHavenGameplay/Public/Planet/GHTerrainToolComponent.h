@@ -2,6 +2,7 @@
 
 #include "Components/ActorComponent.h"
 #include "Engine/NetSerialization.h"
+#include "Interaction/GHSite.h"
 #include "Building/GHHomeBuilding.h"
 #include "Inventory/GHItemTypes.h"
 #include "Planet/GHHomeTerrain.h"
@@ -21,8 +22,6 @@ namespace GH::Planet
         default: return {};
         }
     }
-
-    enum class EBrushResult { Ready, Miss, TooFar, Overlap, Blocked, Pending };
 
     // 固定构件在世界空间连续取点，运动组在刚体空间取点。两端独立从射线命中推进。
     struct GALAXYHAVENGAMEPLAY_API FDrillStroke : Building::FOpening
@@ -69,7 +68,7 @@ class GALAXYHAVENGAMEPLAY_API UGHTerrainToolComponent : public UActorComponent
     GENERATED_BODY()
 public:
     UGHTerrainToolComponent();
-    GH::Planet::EBrushResult TraceBrush(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim, FHitResult& Hit,
+    GH::Interaction::ESiteResult TraceBrush(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim, FHitResult& Hit,
         const GH::Planet::FDrillStroke* Stroke = nullptr) const;
     TArray<FIntVector> EditTerrain(GH::Planet::FTerrainBrush Brush, FVector Eye, FVector Aim,
         const FVector* ExpectedHit = nullptr, FText* Feedback = nullptr);

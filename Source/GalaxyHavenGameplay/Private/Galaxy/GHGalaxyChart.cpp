@@ -1,5 +1,6 @@
 #include "Galaxy/GHGalaxyChart.h"
 #include "Galaxy/GHGalaxySubsystem.h"
+#include "Galaxy/GHGalaxyHost.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Planet/GHHomeTerrain.h"
@@ -13,7 +14,9 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
     if (!Map) return nullptr;
 
     const auto* Catalog = GetDefault<UGHPlanetCatalog>();
-    const TCHAR* Args = FCommandLine::Get();
+    // 启动参数仅指定入口世界。异星目的地由专服目录决定。
+    const auto* Child = Cast<UGHPlanetGameInstance>(World.GetGameInstance());
+    const TCHAR* Args = Child ? TEXT("") : FCommandLine::Get();
     FString Requested, TemplateId, Diameter, PresetSeed, PresetDiameter;
     const bool bPlanet = FParse::Value(Args, TEXT("GHPlanet="), Requested);
     const bool bTemplate = FParse::Value(Args, TEXT("GHPlanetTemplate="), TemplateId);
@@ -21,7 +24,7 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
     const bool bSeed = FParse::Value(Args, TEXT("GHDebugTerrainSeed="), PresetSeed);
     const bool bSize = FParse::Value(Args, TEXT("GHDebugDiameter="), PresetDiameter);
     const bool bPreset = bSeed || bSize;
-    const auto* Definition = Catalog->StartSite(Requested, bPreset);
+    const auto* Definition = Catalog->StartSite(Child ? Child->Planet : Requested, bPreset);
     if (!Definition || (bPlanet && Requested.IsEmpty()) || (bTemplate && TemplateId.IsEmpty()) ||
         (bPreset && (!GH::Debug::Enabled() || bDiameter || bTemplate)))
     {
@@ -64,16 +67,32 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
 
     // 公共星位沿用星图参数，家园独立采样，允许下局预设覆盖。
     const bool bHome = Definition->HomeSlot > 0;
-    uint32 TerrainSeed;
+    uint32 TerrainSeed = 0;
     int32 DiameterM;
+    auto LocalMap = *Map;
+    for (const auto& Site : Catalog->Planets)
+    {
+        if (Site.HomeSlot <= 0) continue;
+        if (!GH::Galaxy::TryAddHome(LocalMap, Site.HomeSlot)) return nullptr;
+        const auto& Source = LocalMap.Planets.back();
+        auto& Home = Homes.AddDefaulted_GetRef();
+        Home.Id = Site.Id;
+        Home.Name = TEXT("共享星球");
+        Home.Previous = 0;
+        Home.bHome = true;
+        Home.Position = FVector2f(Source.X, Source.Y) / float(GH::Galaxy::DiskRadius);
+        Home.DiameterM = Site.DiameterFor(Seed);
+        if (Site.Id == Id) TerrainSeed = Source.TerrainSeed;
+    }
+    if (Child && Child->Host)
+    {
+        const auto& Host = *Child->Host;
+        if (const auto* Index = Indices.Find(Host.Entry)) Planets[*Index].DiameterM = Host.EntryDiameterM;
+        else for (auto& Home : Homes) if (Home.Id == Host.Entry) Home.DiameterM = Host.EntryDiameterM;
+    }
     if (bHome)
     {
-        auto LocalMap = *Map;
-        if (!GH::Galaxy::TryAddHome(LocalMap, Definition->HomeSlot)) return nullptr;
-        const auto& Source = LocalMap.Planets.back();
-        TerrainSeed = Source.TerrainSeed;
         DiameterM = Definition->DiameterFor(Seed);
-        HomePosition = FVector2f(Source.X, Source.Y) / float(GH::Galaxy::DiskRadius);
         if (const auto* Tuning = World.GetSubsystem<UGHDebugTuning>(); Tuning &&
             Id.Equals(Catalog->PresetHomeId, ESearchCase::CaseSensitive))
         {
@@ -103,6 +122,7 @@ TSharedPtr<GH::Planet::FHomeTerrain> FGHGalaxyChart::Generate(const UWorld& Worl
     auto Field = GH::Planet::FHomeTerrain::SelectPlanet(World, Id, DiameterM, TerrainSeed, TemplateId, Generation);
     if (!Field) return nullptr;
     if (!bHome) Planets[Indices.FindChecked(Id)].DiameterM = DiameterM;
+    else for (auto& Home : Homes) if (Home.Id == Id) Home.DiameterM = DiameterM;
     bFailed = false;
     return Field;
 }
@@ -118,23 +138,19 @@ TOptional<FGHChartPlanet> FGHGalaxyChart::LandingNode(const FGHPlanetDefinition&
     for (int32 I = 0; I < Planets.Num(); ++I)
     {
         const auto& Node = Planets[I];
-        if (Node.Id.IsEmpty() || Ids.Contains(Node.Id) || Node.Position.ContainsNaN() || Node.DiameterM <= 0) return {};
+        if (Node.bHome || Node.Id.IsEmpty() || Ids.Contains(Node.Id) || Node.Position.ContainsNaN() || Node.DiameterM <= 0) return {};
         Ids.Add(Node.Id);
         if (I && (Node.Previous < 0 || Node.Previous >= I || Node.bFree != (Node.Previous == 0))) return {};
         if (Node.Id.Equals(Definition.Id, ESearchCase::CaseSensitive)) Selected = &Node;
     }
-    if (!Definition.HomeSlot)
+
+    for (const auto& Home : Homes)
     {
-        if (!Selected || Selected->DiameterM != Generation.DiameterM) return {};
-        return *Selected;
+        if (!Home.bHome || Home.DiameterM <= 0 || Home.Position.ContainsNaN() || Home.Previous != 0 ||
+            Home.Id.IsEmpty() || Ids.Contains(Home.Id)) return {};
+        Ids.Add(Home.Id);
+        if (Home.Id.Equals(Definition.Id, ESearchCase::CaseSensitive)) Selected = &Home;
     }
-    if (Selected || HomePosition.ContainsNaN()) return {};
-    FGHChartPlanet Home;
-    Home.Id = Definition.Id;
-    Home.Name = TEXT("共享星球");
-    Home.DiameterM = Generation.DiameterM;
-    Home.Position = HomePosition;
-    Home.Previous = 0;
-    Home.bHome = true;
-    return Home;
+    if (!Selected || Selected->bHome != (Definition.HomeSlot > 0) || Selected->DiameterM != Generation.DiameterM) return {};
+    return *Selected;
 }

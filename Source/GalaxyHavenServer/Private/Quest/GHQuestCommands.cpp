@@ -6,7 +6,7 @@ EGHResult GH::Quests::HandleQuest(UGHPlayerSession& Session, const GH::Journey::
 {
     const auto Check = Players::CheckTransaction(C, nullptr, true);
     if (Check != EGHResult::Success) return Check;
-    FGHQuestProgress Quest;
+    FGHQuestLog Quest;
     auto Wallet = C.Journal.Wallet;
     if (C.Intent.Action == EGHAction::Accept)
     {
@@ -17,7 +17,7 @@ EGHResult GH::Quests::HandleQuest(UGHPlayerSession& Session, const GH::Journey::
     else
     {
         Quest = C.Journal.Quest;
-        const auto Result = Players::TurnIn(Quest, Wallet);
+        const auto Result = Players::TurnIn(Quest, C.Intent.DefinitionId, Wallet);
         if (Result != EGHResult::Success) return Result;
     }
     Session.CommitQuest(MoveTemp(Quest), Wallet);

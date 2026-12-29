@@ -1,7 +1,7 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Abilities/GHAbilities.h"
 #include "AbilitySystemComponent.h"
-#include "Combat/GHBeast.h"
+#include "Combat/GHCombatTarget.h"
 #include "Components/CapsuleComponent.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
@@ -33,6 +33,7 @@ namespace
 
 void AGHPlanetCharacter::DrainHealth(int32 Applied, int32 RateBp)
 {
+    if (!HasAuthority() || Applied <= 0 || RateBp <= 0 || RateBp > gametools::combat::full_bp) return;
     const int32 Amount = int32(int64(Applied) * RateBp / gametools::combat::full_bp);
     if (!Amount) return;
     const int32 Cap = int32(GH::Debug::Read(GetWorld(), EGHParam::HealthLimit));
@@ -42,13 +43,15 @@ void AGHPlanetCharacter::DrainHealth(int32 Applied, int32 RateBp)
     ForceNetUpdate();
 }
 
-EGHDefenseOutcome AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast)
+EGHDefenseOutcome AGHPlanetCharacter::ReceiveCounterattack(const AActor& Attacker, const FGHCounterInput& Rules)
 {
     using namespace gametools::attributes;
     using namespace gametools::combat;
     if (!HasAuthority() || Health() <= 0) return EGHDefenseOutcome::Inactive;
     if (GH::Debug::Enabled() && Actions().InvincibleLife == Actions().Life()) return EGHDefenseOutcome::Inactive;
-    const auto Rules = Beast.CounterInput();
+    const auto* Source = IsValid(&Attacker) ? Cast<IGHCombatTarget>(&Attacker) : nullptr;
+    if (!Source || Attacker.GetWorld() != GetWorld() || Source->Health() <= 0 || Source->Encounter() <= 0)
+        return EGHDefenseOutcome::Inactive;
     const bool bPractice = Rules.PracticeArmor.IsSet();
     const int32 GearDefense = bPractice && *Rules.PracticeArmor >= 0 ? *Rules.PracticeArmor : GH::Defaults::ArmorDefense;
     const Modifier Gear[]{{ModifierKind::Flat, Hands().HasArmor() ? GearDefense : 0}};
@@ -65,7 +68,7 @@ EGHDefenseOutcome AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast
     const FGHGuardRules DefaultGuard;
     const auto& Guard = bGuard ? Moves.Guard : Rules.Guard.Valid() ? Rules.Guard : DefaultGuard;
     const bool bFront = bGuard && Guard.Covers(GH::Planet::FrameFor(GetWorld()).UpAt(GetActorLocation()),
-        GetActorForwardVector(), Beast.GetActorLocation() - GetActorLocation());
+        GetActorForwardVector(), Attacker.GetActorLocation() - GetActorLocation());
     float Phase = 0.f;
     const bool bEvading = (GetTraversal(&Phase) == EGHTraversal::Roll && Phase >= .12f && Phase <= .82f) ||
         Moves.Current() == EGHMotion::Dash;
@@ -84,11 +87,11 @@ EGHDefenseOutcome AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast
     if (Hit.downed_now)
     {
         // 写入零生命后来源即失效。先结清旧跳，防止本帧稍后的定时器丢掉应有的击败。
-        const int32 Before = Beast.Encounter();
+        const int32 Before = Source->Encounter();
         const uint32 Session = ArrowSession;
         EndArrowEffects();
         if (!IsValid(this) || ArrowSession != Session || Health() != BeforeHealth ||
-            !IsValid(&Beast) || Beast.Encounter() != Before || !Beast.Health()) return EGHDefenseOutcome::Inactive;
+            !IsValid(&Attacker) || Source->Encounter() != Before || !Source->Health()) return EGHDefenseOutcome::Inactive;
     }
 
     const auto [DefenseResult, ImpactResult] = CounterOutcomes(Result.outcome);
@@ -107,8 +110,8 @@ EGHDefenseOutcome AGHPlanetCharacter::ReceiveCounterattack(const AGHBeast& Beast
             Hit.applied, Hit.after.hp, Hit.downed_now);
     }
     // 在破防或倒地清空动作之前保存攻守身份。预警不产生实击反馈。
-    const FVector Direction = Beast.GetActorLocation() - GetActorLocation();
-    auto Event = FGHImpactEvent::Contact(*this, Beast, EGHImpactSource::Counter,
+    const FVector Direction = Attacker.GetActorLocation() - GetActorLocation();
+    auto Event = FGHImpactEvent::Contact(*this, Attacker, EGHImpactSource::Counter,
         GetActorLocation() + Direction.GetSafeNormal() * GetCapsuleComponent()->GetScaledCapsuleRadius(), Direction);
     Event.Damage(Hit);
     Event.Outcome = ImpactResult;

@@ -24,6 +24,10 @@ namespace GH::Journey
         };
         switch (Action)
         {
+        // 交单和指定召唤读取私人接单快照，目录调参或下架不影响既有委托。
+        case A::TurnIn: case A::Hunt:
+            if (Id < 0 || (Action == A::TurnIn && !Id) || ExpectedVersion.Get(0)) Selected.Result = R::Invalid;
+            break;
         case A::Accept: Find(State.Catalogs().Quests(), Selected.Quest); break;
         case A::Learn: case A::Dash:
             Find(State.Catalogs().Skills(), Selected.Skill);

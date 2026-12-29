@@ -13,6 +13,7 @@ class UGHGalaxySubsystem : public UWorldSubsystem
 
 public:
     virtual void OnWorldBeginPlay(UWorld& InWorld) override;
+    TSharedPtr<struct FGHGalaxyHost> Host;
     const GH::Galaxy::FMap* GetPublicMap() const { return PublicMap ? &*PublicMap : nullptr; }
 
 private:

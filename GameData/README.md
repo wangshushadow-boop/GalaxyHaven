@@ -18,7 +18,7 @@
 | 新建生产设施、修改建厂费用 | [Facilities.csv](Building/Facilities.csv) | [FacilityCosts.csv](Building/FacilityCosts.csv) 管建厂费用，配方的 `Station` 决定在哪生产 |
 | 方材用料、重量和承载 | [方材配方与物性](#stock) | 营地按材质和长度批量加工，施工从随身建材仓扣除成品 |
 | 技能学习价格、位移速度和时长 | [Skills.csv](Combat/Skills.csv) | [Effects.csv](Combat/Effects.csv) 控制施放消耗和冷却 |
-| H1、A1 地貌、水系、气候、树木和选图条件 | [PlanetTemplates.csv](World/PlanetTemplates.csv) | 专服与客户端使用同一份模板，单位见字段说明 |
+| H1、A1、A2 地貌、水系、气候、树木和选图条件 | [PlanetTemplates.csv](World/PlanetTemplates.csv) | 专服与客户端使用同一份模板，单位见字段说明 |
 | 委托目标、达标数量、交单奖励 | [Quests.csv](World/Quests.csv) | [Monsters.csv](World/Monsters.csv) 控制目标的生命、反击和刷新 |
 | 野外物种、栖息偏好、生命、伤害和复活时间 | [Monsters.csv](World/Monsters.csv) | `Site=Field`，用 `TableId` 指定掉落组 |
 | 击败怪物后掉什么、掉多少、概率多大 | [LootEntries.csv](World/LootEntries.csv) | [LootTables.csv](World/LootTables.csv) 定义掉落组，怪物通过 `TableId` 选择一组 |
@@ -383,7 +383,7 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 - 营地击败委托用 `Behavior=Defeat`，`MonsterId` 指向 `Site=Camp` 的目标。`FieldHunt` 指向 `Site=Field` 的野兽，目前只有开发服的 [`-GHFieldHunt` 测试配置](../Source/GalaxyHavenGameplay/Private/Data/GHProgressionRows.cpp)提供贡献规则。直接在正式表启用会被校验拒绝。
 - 击败类委托的 `Material` 填 `-`。采集委托填 `Behavior=Gather`、`MonsterId=0`，`Material` 填可采集的材料键 `Wood`、`Metal`、`Soil`、`Stone`、`IronOre` 或 `CopperOre`。
 - 开发服加 `-GHGatherQuest` 加载[备齐金属](../Tests/GameData/GatherQuest/Quests.csv)，停用时去掉参数或把该行的 `Enabled` 改成 `Off`。只累计接单后本人采集并入包的目标数量。交易、开箱和领取掉落不计入，交单保留材料。
-- `Target` 是完成所需的击败次数或采集份数，范围 1–100。`Reward` 是交单时发放的星币，范围 1–1000000。玩家接单时会保存目标和报酬。
+- `Target` 是完成所需的击败次数或采集份数，范围 1–100。`Reward` 是交单时发放的星币，范围 1–1000000。玩家接单时会保存目标和报酬。多个编号可以并行接取，同目标共享一次有效击败或采集进度，各自交单领奖。
 - 「矿道守卫」要求击败 1 只铁背兽，交单获得 160 星币。改成击败 2 只就把 `Target` 改为 `2`。若要调整击败时得到的矿石，去改 LootEntries。
 
 ### [Monsters.csv](World/Monsters.csv)　怪物的战斗数值、刷新与栖息偏好
@@ -497,7 +497,7 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 
 **看懂 F10 的数值**　每行显示本局值、基线来源、作用范围和生效时机。业务键的基线是已导入的表值。项目设置、本机选项和服务端同步值可按来源区分。本局覆盖不改变 CSV。若角色有单独设置，请同时看个人值。练习专用的护甲参数只在开启练习时生效，普通战斗和野兽攻击仍按常规护甲结算。
 
-F10 的「保存配置」只保存允许持久化的项目设置。旧 [DefaultTuning.ini](../Config/DefaultTuning.ini) 里的业务键会被跳过，其他合法设置继续生效。移动、镜头等手感参数直接使用 [UE 项目设置与参数声明](../README.md#业务默认值与手感调参)，不需要补入 Business。
+F10 的「保存配置」只保存允许持久化的项目设置。[DefaultTuning.ini](../Config/DefaultTuning.ini) 混入业务键时整份拒绝，业务默认值只从 Business 表导入。移动、镜头等手感参数直接使用 [UE 项目设置与参数声明](../README.md#业务默认值与手感调参)，不需要补入 Business。
 
 新增其他业务键时按[扩展配置与验证](../README.md#扩展配置与验证)登记 `GH_CSV`、填写默认值并接入对应业务字段。新增可调列还需同步 [BUSINESS_FIELDS](../Tests/check_debug_catalog.py)。在项目根目录执行 `python3.14 Tests/check_debug_catalog.py` 可检查注册表、默认值和实际引用。导入时 UE 会再检查各列允许的键及跨表约束。
 

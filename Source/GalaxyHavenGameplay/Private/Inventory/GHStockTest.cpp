@@ -99,7 +99,7 @@ bool FGHStockTest::RunTest(const FString&)
     Payout.Init(0, GH::Inventory::MaterialCount());
     Payout[Wood] = State.WoodLimit;
     FGHInventoryReservation Pending;
-    Pending.Delivery = Payout;
+    Pending.Orders.AddDefaulted_GetRef().Delivery = Payout;
     for (bool bLayout : {false, true})
     {
         State = Make(20);
@@ -112,8 +112,7 @@ bool FGHStockTest::RunTest(const FString&)
             Partial.Status == EChange::DeliveryBlocked && Partial.Maximum == 20 &&
             Whole.Status == EChange::Success && Whole.Maximum == 20 && Same(Old));
         FGHInventoryReservation Gathering;
-        Gathering.Item = Stone;
-        Gathering.Repeated = 1;
+        Gathering.Gather[Stone] = 1;
         const auto Reserved = State.QuoteStockCraft(1, EGHShape::Cube, 20, Gathering);
         TestTrue(TEXT("加工不可占用采集预留，费用仍可见"),
             Reserved.Status == EChange::Exhausted && !Reserved.Maximum && Reserved.Cost[Wood] == 20 && Same(Old));

@@ -62,7 +62,7 @@ namespace GH::Building
         Probe->Reservations.BindLambda([&Delivery]
         {
             FGHInventoryReservation Pending;
-            Pending.Delivery = Delivery;
+            Pending.Orders.AddDefaulted_GetRef().Delivery = Delivery;
             return Pending;
         });
         FGHChestPreview View;
@@ -800,7 +800,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 Bag->CommitSnapshot(MoveTemp(Supply),Bag->GetSnapshot().Revision,Bag->GetSnapshot().Layout.Version, [] {}) == EGHResult::Success)) return true;
             FHitResult Before, After;
             TestTrue(TEXT("远端伪造视点无效"), Walker->TerrainTool().EditTerrain(ETool::Dig, Eye + Up * 3000, Aim).IsEmpty());
-            if (TestTrue(TEXT("服务端独立命中地表"), Walker->TerrainTool().TraceBrush(ETool::Dig, Eye, Aim, Before) == EBrushResult::Ready))
+            if (TestTrue(TEXT("服务端独立命中地表"), Walker->TerrainTool().TraceBrush(ETool::Dig, Eye, Aim, Before) == GH::Interaction::ESiteResult::Ready))
             {
                 FHitResult FillHit;
                 FVector FillAim = Aim;
@@ -808,7 +808,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 for (int32 Angle = 180; Angle < 540 && !bCanFill; Angle += 30)
                 {
                     FillAim = Aim.RotateAngleAxis(Angle, Up);
-                    bCanFill = Walker->TerrainTool().TraceBrush(ETool::Fill, Eye, FillAim, FillHit) == EBrushResult::Ready;
+                    bCanFill = Walker->TerrainTool().TraceBrush(ETool::Fill, Eye, FillAim, FillHit) == GH::Interaction::ESiteResult::Ready;
                 }
                 TestTrue(TEXT("找到附近无人时可以填充的施工点"), bCanFill);
                 using namespace GH::Inventory;
@@ -830,7 +830,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 auto* Visitor = State->GetWorld()->SpawnActor<AGHPlanetCharacter>(Beside, Walker->GetActorRotation(), Spawn);
                 if (TestNotNull(TEXT("在施工点旁加入另一名角色"), Visitor))
                 {
-                    TestTrue(TEXT("填土不能覆盖其他角色"), Walker->TerrainTool().TraceBrush(ETool::Fill, Eye, FillAim, FillHit) == EBrushResult::Overlap &&
+                    TestTrue(TEXT("填土不能覆盖其他角色"), Walker->TerrainTool().TraceBrush(ETool::Fill, Eye, FillAim, FillHit) == GH::Interaction::ESiteResult::Overlap &&
                         Walker->TerrainTool().EditTerrain(ETool::Fill, Eye, FillAim).IsEmpty());
                     Visitor->Destroy();
                 }
@@ -846,7 +846,7 @@ bool FGHHomeSceneTest::RunTest(const FString&)
                 TestFalse(TEXT("挖掘产生脏块"), Walker->TerrainTool().EditTerrain(ETool::Dig, Eye, Aim).IsEmpty());
                 TestTrue(TEXT("挖掘成功后采集到泥土"), Stock.Revision == PaidRevision + 3 && Stock.Quantity(Soil) > 0);
                 const auto Result = Walker->TerrainTool().TraceBrush(ETool::Dig, Eye, Aim, After);
-                TestTrue(TEXT("同帧碰撞反映挖掘结果"), Result == EBrushResult::Miss || After.Distance > Before.Distance + 100);
+                TestTrue(TEXT("同帧碰撞反映挖掘结果"), Result == GH::Interaction::ESiteResult::Miss || After.Distance > Before.Distance + 100);
             }
             FGHBuildRequest Input, Quote;
             Input.Eye = Eye;

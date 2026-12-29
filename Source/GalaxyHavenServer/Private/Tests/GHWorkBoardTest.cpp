@@ -115,11 +115,12 @@ bool FGHWorkBoardTest::RunTest(const FString&)
         const auto& Observer = Players[1];
         auto& Session = *Owner.Session;
         const auto& J = Session.State();
+        const auto& Workplace = J.Production.Places.Last();
         const auto& Bag = Owner.Bag->GetSnapshot();
         auto& Camp = *J.Camp.Get();
         auto* Subsystem = World->GetSubsystem<UGHWorkSubsystem>();
-        if (!TestTrue(TEXT("玩家共享营地，工单各自独立"), Subsystem && !J.Mill &&
-            Observer.Session->State().Camp == &Camp && !Observer.Session->State().Order.Id)) return true;
+        if (!TestTrue(TEXT("玩家共享营地，工单各自独立"), Subsystem && !Workplace.Station &&
+            Observer.Session->State().Camp == &Camp && !Observer.Session->State().Production.Places[0].Order.Id)) return true;
         auto& Board = Subsystem->Board();
         if (!Run->Abandoned)
         {
@@ -179,7 +180,7 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             if (!TestTrue(TEXT("工人离开后不能借用玩家位置"),
                 GH::Production::WorkOption(&First, J, A::StartRecipe).Status() == R::TooFar &&
                 Execute(*Moving) == R::TooFar &&
-                J.Revision == Run->Journal && Bag.Revision == Run->Inventory && !J.Order.Id)) return true;
+                J.Revision == Run->Journal && Bag.Revision == Run->Inventory && !Workplace.Order.Id)) return true;
             First.SetActorLocation(Here);
 
             const auto Job = Board.Authorize(Session, First, Camp, A::StartRecipe, SawPlank);
@@ -200,10 +201,14 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             if (!TestTrue(TEXT("同一交互位互斥，抢位失败退还认领"), Waiting &&
                 !Board.TryOccupy(Waiting->Claim) && !Board.Release(Waiting->Claim))) return true;
             auto Forged = *Start;
+            ++Forged.Ticket.PlaceId;
+            if (!TestTrue(TEXT("工单号一致也不能替换原授权工位"), Execute(Forged) == R::Stale &&
+                !Board.Authorize(Session, First, Camp, A::StartRecipe, SawPlank, 30., Forged.Ticket.PlaceId))) return true;
+            Forged = *Start;
             ++Forged.Snapshot.PriceVersion;
             if (!TestTrue(TEXT("篡改报价拒绝且不消耗原授权"), Execute(Forged) == R::Stale &&
                 J.Revision == Run->Journal && Bag.Revision == Run->Inventory && Bag.Layout.Version == Run->Layout &&
-                !J.Order.Id && !Camp.IsOperating())) return true;
+                !Workplace.Order.Id && !Camp.IsOperating())) return true;
             // 沿用真实穿戴回调，确认库存通知期间已能读到工单，且重入不能再次开工。
             auto OriginalWear = MoveTemp(Owner.Bag->WearChanged);
             int32 Notifications = 0;
@@ -211,8 +216,8 @@ bool FGHWorkBoardTest::RunTest(const FString&)
             Owner.Bag->WearChanged.BindLambda([&](uint8 Worn, bool bPack)
             {
                 ++Notifications;
-                bCommittedTogether = J.Revision == Run->Journal + 1 && J.Order.Stage == EGHOrder::Running &&
-                    J.Order.Id == 1 && Camp.IsOperating() && Bag.Revision == Run->Inventory + 1 &&
+                bCommittedTogether = J.Revision == Run->Journal + 1 && Workplace.Order.Stage == EGHOrder::Running &&
+                    Workplace.Order.Id == 1 && Camp.IsOperating() && Bag.Revision == Run->Inventory + 1 &&
                     Bag.Layout.Version == Run->Layout + 1 && Bag.Quantity(Wood) == Run->InitialWood - 2 &&
                     Execute(*Start) == R::Busy;
                 OriginalWear.ExecuteIfBound(Worn, bPack);
@@ -225,9 +230,9 @@ bool FGHWorkBoardTest::RunTest(const FString&)
                 Replayed == R::Success && Execute(Forged) == R::Stale && J.Revision == Run->Journal + 1 &&
                 Bag.Revision == Run->Inventory + 1 && Bag.Layout.Version == Run->Layout + 1 &&
                 Bag.Quantity(Wood) == Run->InitialWood - 2 && !Bag.Quantity(Plank) && Camp.IsOperating() &&
-                J.Order.Stage == EGHOrder::Running && J.Order.Id == 1 && J.Order.DefinitionId == SawPlank &&
-                J.Order.Consumed(Wood) == 2 && J.Order.Produced(Plank) == 1 && J.Order.DurationMs == 3000 &&
-                J.Order.EndTime > World->GetTimeSeconds())) return true;
+                Workplace.Order.Stage == EGHOrder::Running && Workplace.Order.Id == 1 && Workplace.Order.DefinitionId == SawPlank &&
+                Workplace.Order.Consumed(Wood) == 2 && Workplace.Order.Produced(Plank) == 1 && Workplace.Order.DurationMs == 3000 &&
+                Workplace.Order.EndTime > World->GetTimeSeconds())) return true;
 
             const auto Revoked = Board.TryClaim(Rival->JobId, First);
             if (!TestTrue(TEXT("开工已释放工位，撤权后失去提交权限"), Revoked && Board.TryOccupy(Revoked->Claim) &&
@@ -248,10 +253,10 @@ bool FGHWorkBoardTest::RunTest(const FString&)
 
         if (!TestTrue(TEXT("开工会话与领取工人保持有效"), Run->Owner.Get() == &Session && Run->Second.IsValid()))
             return true;
-        if (J.Order.Stage == EGHOrder::Running) return false;
+        if (Workplace.Order.Stage == EGHOrder::Running) return false;
         if (!TestTrue(TEXT("销毁与过期任务不能提交，原工单按真实时钟完工"), Execute(*Run->Abandoned) == R::Stale &&
             Run->Expiring && Execute(*Run->Expiring) == R::Stale && !Board.Release(Run->Expiring->Claim) &&
-            J.Order.Stage == EGHOrder::Ready && J.Revision == Run->Journal + 2 && !Camp.IsOperating() &&
+            Workplace.Order.Stage == EGHOrder::Ready && J.Revision == Run->Journal + 2 && !Camp.IsOperating() &&
             !Bag.Quantity(Plank) && Bag.Revision == Run->Inventory + 1)) return true;
 
         auto& Worker = *Run->Second.Get();
@@ -271,24 +276,28 @@ bool FGHWorkBoardTest::RunTest(const FString&)
         if (!TestTrue(TEXT("满包拒绝只留下回执，保留工单、产量与版本"), Full &&
             Execute(*Full) == R::NoRoom && Execute(*Full) == R::NoRoom && Bag.Quantity(Plank) == Capacity &&
             Bag.Revision == Run->Inventory + 2 && Bag.Layout.Version == Run->Layout + 2 &&
-            J.Order.Stage == EGHOrder::Ready && J.Order.Produced(Plank) == 1 && J.Revision == Run->Journal + 2 &&
+            Workplace.Order.Stage == EGHOrder::Ready && Workplace.Order.Produced(Plank) == 1 && J.Revision == Run->Journal + 2 &&
             ChangePlanks(*Owner.Bag, -Capacity) && Execute(*Full) == R::NoRoom)) return true;
 
         // 在同一帧按同一份就绪快照竞争。玩家仍经原判定入口，工人另行申请取件授权。
         FGHJourneyRequest Intent;
         Intent.Action = A::Collect;
         Intent.Journal = J.Revision;
-        Intent.OrderId = J.Order.Id;
-        Intent.OrderStage = J.Order.Stage;
+        Intent.OrderId = Workplace.Order.Id;
+        Intent.OrderStage = Workplace.Order.Stage;
         Intent.Inventory = Bag.Revision;
         Intent.Layout = Bag.Layout.Version;
+        Intent.PlaceId = MAX_int32;
+        if (!TestTrue(TEXT("不认识的工位不能回退到营地领取"), FGHJourneyService::Decide(Session, Intent) == R::Stale &&
+            Workplace.Order.Stage == EGHOrder::Ready && !Bag.Quantity(Plank))) return true;
+        Intent.PlaceId = Workplace.Id;
         const auto Retry = Board.Authorize(Session, Worker, Camp, A::Collect, SawPlank);
         if (!TestTrue(TEXT("工人领取后拒绝同帧玩家请求，只交付一份木板"), Retry &&
             FGHProductionService::PerformWork(Retry->JobId, Worker) == R::Success &&
-            FGHJourneyService::Decide(Session, Intent) == R::Stale && J.Order.Stage == EGHOrder::Collected &&
-            J.Order.Id == 1 && J.Revision == Run->Journal + 3 && Bag.Quantity(Wood) == Run->InitialWood - 2 &&
+            FGHJourneyService::Decide(Session, Intent) == R::Stale && Workplace.Order.Stage == EGHOrder::Collected &&
+            Workplace.Order.Id == 1 && J.Revision == Run->Journal + 3 && Bag.Quantity(Wood) == Run->InitialWood - 2 &&
             Bag.Quantity(Plank) == 1 && Bag.Revision == Run->Inventory + 4 &&
-            Bag.Layout.Version == Run->Layout + 4 && !Observer.Session->State().Order.Id)) return true;
+            Bag.Layout.Version == Run->Layout + 4 && !Observer.Session->State().Production.Places[0].Order.Id)) return true;
         Worker.Destroy();
         auto EmptyWorker = *Full;
         EmptyWorker.Ticket.Worker.Reset();

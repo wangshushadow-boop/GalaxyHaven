@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Combat/GHBeast.h"
+#include "Combat/GHCombatTarget.h"
 
 namespace GH::AI
 {

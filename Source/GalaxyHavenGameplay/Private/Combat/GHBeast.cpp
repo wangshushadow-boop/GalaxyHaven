@@ -2,10 +2,8 @@
 #include "Combat/GHArrowTicks.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
-#include "Galaxy/GHGalaxyGameState.h"
 #include "Net/UnrealNetwork.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Planet/GHHomeScene.h"
 #include <gametools/combat/strike.hpp>
 
 AGHBeast::AGHBeast()
@@ -20,16 +18,6 @@ void AGHBeast::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetime
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AGHBeast, HitPoints);
     DOREPLIFETIME(AGHBeast, Generation);
-}
-
-bool GH::Combat::PrepareSight(UWorld& World)
-{
-    auto* Game = World.GetGameState<AGHGalaxyGameState>();
-    if (!Game || !Game->HasAuthority()) return false;
-    auto& Structures = Game->Planet().Structures();
-    const int32 Before = Structures.Revision();
-    Structures.AdvanceBurns();
-    return Structures.Revision() != Before;
 }
 
 bool AGHBeast::HasSight(const AGHPlanetCharacter& Character, double Range, GH::Combat::FSightStats* Stats) const
@@ -47,17 +35,6 @@ bool AGHBeast::HasSightFrom(const FVector& Position, const AGHPlanetCharacter& C
     Query.AddIgnoredActor(this);
     const FVector Eye = GH::Combat::PlayerEye(Character.GetActorLocation(), Character.GetActorUpVector());
     return GH::Combat::HasSightLine(*GetWorld(), Eye, Position, Query, Stats);
-}
-
-bool GH::Combat::HasSightLine(UWorld& World, const FVector& Start, const FVector& End,
-    const FCollisionQueryParams& Query, FSightStats* Stats)
-{
-    const auto* Game = World.GetGameState<AGHGalaxyGameState>();
-    auto* Scene = Game ? Game->Planet().Scene() : nullptr;
-    // 视线经过的碰撞尚未安装时，请求整段区块，不能把缺失的墙判为可见。
-    if (!Scene || !Scene->EnsureSight(Start, End, 1.)) return false;
-    if (Stats) ++Stats->Rays;
-    return !World.LineTraceTestByChannel(Start, End, ECC_Visibility, Query);
 }
 
 bool AGHBeast::Strike(AGHPlanetCharacter& Pawn, int32 Power, FGHImpactEvent& Event, int32 DrainBp)
@@ -98,7 +75,7 @@ void AGHBeast::RangedHit(AGHPlanetCharacter& Pawn, FVector Point,
     int32 Power, int32 ShotId, EGHImpactSource Source, FVector Direction, bool bHeavy, const FGHArrowEffect& Effect)
 {
     if (!HasAuthority() || Power < 0 || (Source != EGHImpactSource::Arrow && Source != EGHImpactSource::Firearm) ||
-        !SettlePoison()) return;
+        !SettleEffects()) return;
     // 以实际弹道计算受力方向。箭离弦后即使射手绕到背面或换枪，也不改变这一击。
     auto Event = FGHImpactEvent::Contact(Pawn, *this, Source, Point, -Direction);
     Event.Instance = ShotId;
@@ -140,7 +117,7 @@ TOptional<double> AGHBeast::NextPoisonTime() const
 }
 
 // 新接触和自然回血都要让已到期的毒跳先结算。死亡通知可销毁或重置目标。
-bool AGHBeast::SettlePoison(const FGHArrowSource* Ending)
+bool AGHBeast::SettleEffects(const FGHArrowSource* Ending)
 {
     if (!HasAuthority() || !Health()) return false;
     if (Poisons.IsEmpty()) return true;
@@ -167,7 +144,7 @@ bool AGHBeast::SettlePoison(const FGHArrowSource* Ending)
 
 void AGHBeast::AdvancePoison()
 {
-    if (SettlePoison() && !Poisons.IsEmpty())
+    if (SettleEffects() && !Poisons.IsEmpty())
         GH::Archery::Schedule(*this, PoisonTimer, Poisons, &AGHBeast::AdvancePoison);
 }
 

@@ -1,4 +1,5 @@
 #include "Combat/GHBeastView.h"
+#include "Combat/GHImpactRouter.h"
 #include "Debug/GHDebug.h"
 #include "Combat/GHTrainingBeast.h"
 #include "Components/DynamicMeshComponent.h"
@@ -11,12 +12,15 @@
 void UGHBeastView::Initialize(FSubsystemCollectionBase& Collection)
 {
     Super::Initialize(Collection);
+    if (auto* Router = Collection.InitializeDependency<UGHImpactRouter>())
+        Router->OnTargetReaction.AddUObject(this, &UGHBeastView::React);
     AGHTrainingBeast::Appeared.AddUObject(this, &UGHBeastView::Attach);
     AGHWildBeast::Appeared.AddUObject(this, &UGHBeastView::AttachWild);
 }
 
 void UGHBeastView::Deinitialize()
 {
+    if (auto* Router = GetWorld()->GetSubsystem<UGHImpactRouter>()) Router->OnTargetReaction.RemoveAll(this);
     AGHTrainingBeast::Appeared.RemoveAll(this);
     AGHWildBeast::Appeared.RemoveAll(this);
     Models.Reset();
@@ -165,9 +169,11 @@ double UGHBeastView::FModel::Reaction(double Now, int32 Current, bool bDown, dou
     return FMath::Square(1.-T);
 }
 
-void UGHBeastView::React(AGHBeast& Beast, FVector Normal, float Strength, bool bLift,
-    float Hold, float Duration, float Late, bool bRanged)
+void UGHBeastView::React(AActor& Actor, const FGHTargetReaction& Hit)
 {
+    const auto* Target = Cast<AGHBeast>(&Actor);
+    if (!Target) return;
+    const auto& Beast = *Target;
     const double Now = GetWorld()->GetTimeSeconds();
     for (auto& Model : Models)
     {
@@ -175,15 +181,15 @@ void UGHBeastView::React(AGHBeast& Beast, FVector Normal, float Strength, bool b
         double Height;
         const double Previous = Model.Reaction(Now,Beast.Encounter(),false,Height);
         const float Limit = float(GH::Debug::Read(GetWorld(),EGHParam::FlinchDeg));
-        Model.Angle = FMath::Min(Limit,FMath::Max(Limit*Strength,float(Model.Angle*Previous)));
-        Model.Away = -Beast.GetActorQuat().UnrotateVector(Normal).GetSafeNormal2D();
-        if (bRanged && Model.Away.IsNearlyZero()) Model.Away.X = -1.;
-        Model.bRanged = bRanged;
-        Model.Lift = bLift && Model.Wild.IsValid() ? float(GH::Debug::Read(GetWorld(),EGHParam::LiftCm)) : 0.f;
+        Model.Angle = FMath::Min(Limit,FMath::Max(Limit*Hit.Strength,float(Model.Angle*Previous)));
+        Model.Away = -Beast.GetActorQuat().UnrotateVector(Hit.Normal).GetSafeNormal2D();
+        if (Hit.bRanged && Model.Away.IsNearlyZero()) Model.Away.X = -1.;
+        Model.bRanged = Hit.bRanged;
+        Model.Lift = Hit.bLift && Model.Wild.IsValid() ? float(GH::Debug::Read(GetWorld(),EGHParam::LiftCm)) : 0.f;
         Model.Encounter = Beast.Encounter();
-        Model.Start = Now-Late;
-        Model.Hold = Hold;
-        Model.Duration = Duration;
+        Model.Start = Now-Hit.Late;
+        Model.Hold = Hit.Hold;
+        Model.Duration = Hit.Duration;
         return;
     }
 }

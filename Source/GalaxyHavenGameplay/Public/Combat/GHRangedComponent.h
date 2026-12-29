@@ -8,7 +8,6 @@
 #include "GHRangedComponent.generated.h"
 
 class AGHPlanetCharacter;
-class AGHBeast;
 class UGHInventoryComponent;
 struct FGHAmmunition;
 namespace GH::Pack { struct FRangedProfile; }
@@ -101,7 +100,7 @@ public:
     void NotifyBow(const FText& Message);
     FVector ShotOrigin() const;
     // 按准星选定世界点。起拉与举枪只同步姿态方向，真正发射时从当前出射点重新计算。
-    TOptional<FVector> ResolveSightPoint(FVector Eye, FVector Aim, AGHBeast** OutHit = nullptr) const;
+    TOptional<FVector> ResolveSightPoint(FVector Eye, FVector Aim, AActor** OutHit = nullptr) const;
     FVector ShotDirection(FVector TargetPoint) const;
     // 释放与取消共用同一可靠通道，重复或过期编号不再生效。
     UFUNCTION(Server, Reliable)

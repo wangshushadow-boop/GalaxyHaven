@@ -40,8 +40,8 @@ bool UGHWildlife::AdvanceAttack(FStepContext& Frame)
     {
         TGuardValue<bool> Resolving(Beast.bResolvingBite, true);
         const int32 Encounter = Beast.Encounter();
-        if (!Beast.SettlePoison()) return true;
-        [[maybe_unused]] const auto Outcome = Target->ReceiveCounterattack(Beast);
+        if (!Beast.SettleEffects()) return true;
+        [[maybe_unused]] const auto Outcome = Target->ReceiveCounterattack(Beast, Beast.CounterInput());
         if (!IsValid(&Beast) || Beast.Encounter() != Encounter || Beast.Phase() != Phase::Windup ||
             !IsValid(Target) || Beast.Target() != Target || Target->Actions().Life() != Frame.Observation.Focus.Life)
             return true;
@@ -112,7 +112,7 @@ EStep UGHWildlife::ExecuteWild(FStepContext& Frame, const GH::AI::FWildIntent& I
         // 回巢后只计游荡期间的恢复，不补追击和回程时间。
         if (Beast.HealAfter && Now >= *Beast.HealAfter)
         {
-            if (!Beast.SettlePoison()) return EStep::Stale;
+            if (!Beast.SettleEffects()) return EStep::Stale;
             const int32 Gain = FMath::Max(1, Beast.LifeHealth / 20);
             Beast.HitPoints = FMath::Min(Beast.HitPoints + Gain, Beast.LifeHealth);
             if (Beast.HitPoints == Beast.LifeHealth)

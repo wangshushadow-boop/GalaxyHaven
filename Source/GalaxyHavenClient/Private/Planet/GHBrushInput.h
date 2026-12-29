@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Interaction/GHSite.h"
 #include "Planet/GHTerrainToolComponent.h"
 
 class AGHPlanetCharacter;
@@ -41,7 +42,7 @@ namespace GH::Planet
 
     private:
         FTerrainBrush Brushes[2] = {ETool::Dig, ETool::Fill};
-        EBrushResult Trace(const AGHPlanetCharacter& Pawn, FVector& Eye, FVector Aim,
+        GH::Interaction::ESiteResult Trace(const AGHPlanetCharacter& Pawn, FVector& Eye, FVector Aim,
             const FTerrainBrush& Settings, const FHomeTerrain& Terrain, FHitResult& Hit) const;
         TOptional<FBrushTarget> BrushHit;
         bool bCanBrush = false;

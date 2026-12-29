@@ -1,17 +1,17 @@
 #include "Action/GHMotionInput.h"
 #include "Journey/GHJourney.h"
-#include "Combat/GHTrainingBeast.h"
 #include "GameFramework/Controller.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Planet/GHWildBeast.h"
+#include "Combat/GHCombatTarget.h"
 
 void FGHMotionInput::Capture(FGHJourneyRequest& Request, AGHPlanetCharacter* Pawn,
-    AGHFieldStation* Camp, int32 PressId, AGHBeast* Target)
+    int32 PressId, AActor* Target)
 {
     const auto Action = Request.Action;
     auto& Motion = Request.Motion;
-    Motion.Encounter = IsValid(Camp) && IsValid(Camp->Beast) ? Camp->Beast->Encounter() : 0;
     if (!Pawn) return;
+    const FGHTargetScope Scope(*Pawn);
+    Motion.Encounter = Scope.Generation;
     if (PredictingPawn.Get() != Pawn)
     {
         *this = {};
@@ -21,7 +21,7 @@ void FGHMotionInput::Capture(FGHJourneyRequest& Request, AGHPlanetCharacter* Paw
     if (Action == EGHAction::Dash || Action == EGHAction::Guard || Action == EGHAction::MultiHit)
     {
         Motion.Fighter = Pawn;
-        if (Action != EGHAction::Dash && Motion.Encounter) Motion.TrainingTarget = Camp->Beast.Get();
+        if (Action != EGHAction::Dash && Motion.Encounter) Motion.Target = Scope.Personal.Get();
         Motion.Life = Pawn->Actions().Life();
     }
     if (Action == EGHAction::Charge)
@@ -29,14 +29,13 @@ void FGHMotionInput::Capture(FGHJourneyRequest& Request, AGHPlanetCharacter* Paw
         Motion.PressEntry = Pawn->Hands().HeldEntry();
         ChargeRequest = Request.Id;
         ChargeTarget = Target;
-        ChargeEncounter = Target ? Target->Encounter() : 0;
+        ChargeEncounter = GH::Combat::Generation(Target);
         ChargeLife = Pawn->Actions().Life();
     }
     if (Action == EGHAction::Charge || Action == EGHAction::ReleaseCharge)
     {
         Motion.Fighter = Pawn;
-        Motion.WildTarget = Cast<AGHWildBeast>(ChargeTarget.Get());
-        Motion.TrainingTarget = Cast<AGHTrainingBeast>(ChargeTarget.Get());
+        Motion.Target = ChargeTarget.Get();
         Motion.Encounter = ChargeEncounter;
         Motion.Life = ChargeLife;
     }

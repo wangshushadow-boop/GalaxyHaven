@@ -325,8 +325,7 @@ bool FGHAirComboTest::RunTest(const FString&)
                 (!Run->Sent || Moves.View().AgeMs >= Moves.AuthorityFrame().ComboOpenMs - 100))
             {
                 if (!TestTrue(TEXT("无目标左键轻点"), GH::MeleeInput::FRun::Press(Moves, *Journal, true) &&
-                    !Journal->LastRequest().Motion.Encounter && !Journal->LastRequest().Motion.TrainingTarget &&
-                    !Journal->LastRequest().Motion.WildTarget)) return true;
+                    !Journal->LastRequest().Motion.Encounter && !Journal->LastRequest().Motion.Target)) return true;
                 ++Run->Sent;
             }
             const auto& Blade = Sword ? Moves : Peer->Actions();

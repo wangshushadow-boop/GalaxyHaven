@@ -93,7 +93,7 @@ namespace GH::ArcheryParty
             if (Step == EStep::Equip)
             {
                 if (bFirst && Peer->HeldItem() != EGHHeldItem::Bow) return false;
-                if (State.Quest.Stage != EGHQuest::Active || !Tap(EKeys::U) || Local->HeldItem() != EGHHeldItem::Bow)
+                if (State.Quest.Get(5001).Stage != EGHQuest::Active || !Tap(EKeys::U) || Local->HeldItem() != EGHHeldItem::Bow)
                     return Fail(TEXT("接单后按 U 持弓失败"));
                 Step = EStep::Summon;
                 return false;
@@ -156,8 +156,8 @@ namespace GH::ArcheryParty
                     Bag->ArrowCount() > 30 - Shots) return false;
                 if (!bSawDraw || Local->Health() >= 100 || Peer->Health() >= 100 ||
                     Shots != (bFirst ? 2 : 1) || Ranged.BowShots() != Shots || Peer->Ranged().BowShots() != 3 - Shots ||
-                    Bag->ArrowCount() != 30 - Shots || State.Loot.Pending != 1 || State.Quest.Stage != EGHQuest::Ready ||
-                    State.Quest.Progress != 1 || State.Loot.Material != Inventory::Metal ||
+                    Bag->ArrowCount() != 30 - Shots || State.Loot.Pending != 1 || State.Quest.Get(5001).Stage != EGHQuest::Ready ||
+                    State.Quest.Get(5001).Progress != 1 || State.Loot.Material != Inventory::Metal ||
                     State.Loot.Amount < 1 || State.Loot.Amount > 3)
                     return Fail(TEXT("协同射击、反击、弹药或奖励不一致"));
                 Loot = State.Loot.Amount;

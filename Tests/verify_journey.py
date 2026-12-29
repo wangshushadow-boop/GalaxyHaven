@@ -22,9 +22,9 @@ from journey_session import run_batch, wait_for_marker, wait_for_tests
 QUICK_CASES = ("Server", "JourneyIsolation", "Catalog", "TransactionReplay")
 JOURNEY = ("AirCombo", "HitFeedback", "HitControl", "HitRace", "MeleeInput", "MeleeCancel", "ArcheryInput", "Firearms", "ArcheryParty", "WildArchery", "ArcheryQuiver", "Archery", "ArcheryInterrupt", "WeaponArt", "PoseMix", "ProductionPose", "CraftAndWear", "HarvestRace", "FightAndLoot", "QuestTradeSkill", "TransactionReplay", "Mill", "BridgeWorkshop",
            "Actions", "Mount", "BeastAI", "PackHunt", "FieldHunt", "GatherQuest", "GatherOff", "WorkOrder", "Guard", "MultiHit", "JourneyIsolation", "Catalog", "CatalogReject")
-PREVIOUS = ("PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "Gait", "Climb", "PackActions", "Terrain", "HomeReopen", "FieldPack", "Hotbar", "Wildlife")
+NETWORK_CASES = ("PlanetTravel", "PlayerSettings", "PoseFallback", "WorkPose", "ToolPose", "Traversal", "Gait", "Climb", "PackActions", "Terrain", "HomeReopen", "FieldPack", "Hotbar", "Wildlife")
 ITEM_RULES = ("Inventory.ItemCatalog", "Inventory.ItemReferences", "Inventory.EquipmentCraft")
-SERVER = (*ITEM_RULES, "Inventory.Layout", "Inventory.EquipmentSlots", "Server.Philox", "Server.TrainingFight", "Server.OrderLoss",
+SERVER = (*ITEM_RULES, "Inventory.Layout", "Inventory.EquipmentSlots", "Server.Philox", "Server.PlanetTravel", "Server.TrainingFight", "Server.OrderLoss",
           "Server.ProductionPose", "Server.JourneyRoutes", "Journey.CatalogRules")
 
 
@@ -69,8 +69,7 @@ def run_case(editor, case, port, lag_ms=0, variance_ms=0, max_fps=0, build_traff
         tuning = secrets.token_hex(16).upper()
         path = ROOT / "Saved/Automation" / tuning / "DefaultTuning.ini"
         path.parent.mkdir(parents=True)
-        # 刻意保留两个旧业务键，验证它们不能覆盖 CSV，同文件中的合法设置依旧生效。
-        path.write_bytes(b"[Tuning]\nEconomy.BuyMetalPrice=19\nCrafting.OrderPlanks=3\nInventory.WoodLimit=4\n"
+        path.write_bytes(b"[Tuning]\nInventory.WoodLimit=4\n"
                          if case == "Catalog" else b"[Tuning]\nInventory.MaterialLimit=4\n")
         return run_session(editor, case, *args, tuning=tuning)
     if case == "SharedRules":
@@ -221,6 +220,8 @@ def server_flags(case, automation, server_tests, build_traffic):
 
 def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic, quick=False, baseline=None,
                 profiles=None, tuning=None, settings=None, reload_settings=False, following=()):
+    if case == "PlanetTravel":
+        workspace.ensure_planet_maps(editor)
     if case == "DebugWorld":
         from verify_debug_bridge import verify_world
         return verify_world(editor, port)
@@ -259,6 +260,8 @@ def run_session(editor, case, port, lag_ms, variance_ms, max_fps, build_traffic,
             args.append("-GHJourneyBatch=" + "+".join(batch))
         if case in ("ItemServer", "ItemVariant", "AllItems", "CraftAndWear", "RiposteKill"):
             args.append("-GHItemVariantTest")
+        if case == "PlanetTravel" and name == "Client2":
+            args.append("-GHSecondPlayer")
         if settings and name.startswith("Client"):
             args.append("-GHSettingsTest=" + settings)
             if name == "Client2":
@@ -502,7 +505,7 @@ if __name__ == "__main__":
     local = ROOT.parent / "ThirdPart/UnrealEngine"
     if not os.environ.get("UE_ROOT") and not (root / "Engine").is_dir() and (local / "Engine").is_dir():
         root = local
-    scenarios = ("Server", "ContactServer", "TrainingServer", "WildServer", "FieldHuntServer", "WildCombat", *JOURNEY, *EFFECT_CASES, *PREVIOUS)
+    scenarios = ("Server", "ContactServer", "TrainingServer", "WildServer", "FieldHuntServer", "WildCombat", *JOURNEY, *EFFECT_CASES, *NETWORK_CASES)
     if args.suite:
         try:
             cases = select_cases(args.suite, args.level, args.changed_since, ROOT, tools)

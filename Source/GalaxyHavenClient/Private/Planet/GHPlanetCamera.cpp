@@ -1,7 +1,6 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "UI/Building/SGHBlueprintPanel.h"
 #include "UI/Settings/SGHSettingsMenu.h"
-#include "Combat/GHBeast.h"
 #include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -159,9 +158,9 @@ void SGHPlanetView::UpdateFollowCamera(double DeltaSeconds)
     Camera.AlignToGravity(-Walker->GetCharacterMovement()->GetGravityDirection());
     FGHCamera::FFollowInput Input;
     Input.Facing = CombatForward();
-    if (const auto* Beast = LockedTarget.Get())
+    if (const auto* Target = LockedTarget.Get())
     {
-        Input.LockPoint = Beast->GetActorLocation();
+        Input.LockPoint = Target->GetActorLocation();
         Input.bOffsetLock = GH::Planet::IsRanged(Walker->HeldItem());
     }
     Input.bAiming = bAiming;

@@ -3,7 +3,7 @@
 #include "CoreMinimal.h"
 #include "GHImpactEvent.generated.h"
 
-class AGHBeast;
+class AActor;
 class AGHPlanetCharacter;
 namespace gametools::combat { struct StrikeResult; }
 
@@ -28,7 +28,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHImpactEvent
     UPROPERTY() EGHImpactSource Source = EGHImpactSource::Melee;
     UPROPERTY() EGHImpactOutcome Outcome = EGHImpactOutcome::Hit;
     UPROPERTY() EGHMissReason Reason = EGHMissReason::None;
-    UPROPERTY() TObjectPtr<AGHBeast> Beast;
+    UPROPERTY() TObjectPtr<AActor> Other;
     UPROPERTY() int32 Life = 0;
     UPROPERTY() int32 Encounter = 0;
     UPROPERTY() int32 Instance = 0;
@@ -50,7 +50,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHImpactEvent
     UPROPERTY() float HeightCm = 0;
     UPROPERTY() float AngleDeg = 0;
 
-    static FGHImpactEvent Contact(AGHPlanetCharacter& Pawn, const AGHBeast& Other,
+    static FGHImpactEvent Contact(AGHPlanetCharacter& Pawn, const AActor& Other,
         EGHImpactSource Kind, FVector Position, FVector Direction);
     void Damage(const gametools::combat::StrikeResult& Result);
 };

@@ -112,7 +112,7 @@ namespace GH::Building::Construction
 
     EPlacement Span(const TArray<FPiece>& Parts, const FGHInventorySnapshot& Bag,
         FGHBuildRequest& R, const FHitResult& Start, const FHitResult& End, FConstructionPlan& Plan,
-        const FBuildingGrid* Grid, const FBuildArea* Area)
+        const FBuildingGrid* Grid, const GH::Interaction::FSiteArea* Area)
     {
         using namespace GH::Stock;
         FVector A,B;
@@ -218,7 +218,7 @@ EPlacement UGHConstructionComponent::PreviewSpanPoint(FVector Eye, FVector Aim, 
     Anchor = {};
     FHitResult Hit;
     Anchor.SnapTargets.X = PreviousTarget;
-    const auto Ray = TracePlacement(Eye,Aim,Hit,Anchor.SnapTargets.X);
+    const auto Ray = TracePlacement(Eye,Aim,Hit,&Anchor.SnapTargets.X);
     if (Ray == EPlacement::Pending) return Ray;
     const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
     if (!State || !Hit.bBlockingHit || !Hit.GetComponent()) return EPlacement::Miss;
@@ -341,7 +341,7 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
 
     FHitResult Hit;
     R.SnapTargets.X = Intent.SnapTargets.X;
-    const auto Ray = TracePlacement(Intent.Eye,Intent.Aim,Hit,R.SnapTargets.X);
+    const auto Ray = TracePlacement(Intent.Eye,Intent.Aim,Hit,&R.SnapTargets.X);
     // 相机命中但超距时，客户端仍计算红框。服务端直接拒绝。
     if (Ray != EPlacement::Ready && (!Hit.bBlockingHit || Pawn.HasAuthority() || bSpan)) return Ray;
     auto Status = Ray;
@@ -366,7 +366,7 @@ EPlacement UGHConstructionComponent::PreviewStock(const FGHBuildRequest& Intent,
     {
         FHitResult End;
         R.SnapTargets.Y = Intent.SnapTargets.Y;
-        Status = TracePlacement(R.Drag.Eye,R.Drag.Aim,End,R.SnapTargets.Y);
+        Status = TracePlacement(R.Drag.Eye,R.Drag.Aim,End,&R.SnapTargets.Y);
         if (Status != EPlacement::Ready) return Status;
         const auto Area = GetBuildArea();
         Status = Construction::Span(Parts,Bag,R,Hit,End,Plan,State->Planet().Structures().Grid(),&Area);

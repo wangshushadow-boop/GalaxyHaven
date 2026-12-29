@@ -1,4 +1,7 @@
 #include "Galaxy/GHInventoryGameMode.h"
+#include "Galaxy/GHGalaxyHost.h"
+#include "Galaxy/GHPlanetTravel.h"
+#include "Debug/GHBusinessValidation.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Journey/GHJourney.h"
 #include "Combat/GHSwordGuard.h"
@@ -44,13 +47,32 @@ bool AGHInventoryGameMode::Join(AGHInventoryPlayerController& Player, const FStr
     if (!GH::Players::Identify.IsBound()) return false;
     const int32 Id = GH::Players::Identify.Execute(Player,Ticket);
     if (Id == INDEX_NONE) return false;
-    auto& Slot = Players.FindOrAdd(Id);
+    auto* Host = FGHGalaxyHost::For(*GetWorld());
+    auto* State = GetGameState<AGHGalaxyGameState>();
+    if (!Host || !State || !State->Planet().Terrain()) return false;
+    const auto& Planet = State->GetChart().Generation.PlanetId;
+    auto& Slot = Host->Players.FindOrAdd(Id);
+    if (!Slot.Admits(Planet, Host->Entry, FPlatformTime::Seconds())) return false;
+    // 启动器总连接入口世界。离线重登先回到上次确认的星球，不在入口发放或搬动库存。
+    if (Slot.Offline && Planet == Host->Entry && Slot.Current != Planet &&
+        (Slot.Destination != Planet || Slot.Deadline <= FPlatformTime::Seconds()))
+    {
+        auto* Home = Host->Worlds.FindRef(Slot.Current).Get();
+        const int32 Port = Home ? FGHGalaxyHost::ListeningPort(*Home) : 0;
+        if (!Port || !GH::Players::IsLoopback(Player.GetNetConnection())) return false;
+        Player.ClientTravel(FString::Printf(TEXT("127.0.0.1:%d"), Port), TRAVEL_Absolute);
+        return true;
+    }
+    // 新端可能先于旧连接 Logout 到达。先停旧角色和同步，确保只移交一份权益。
+    if (auto* Previous = Slot.Online.Get()) Previous->Disconnect();
     if (!Slot.Online.IsExplicitlyNull()) return false;
-
-    Slot.Online = &Player;
-    Player.PlayerSlot = Id;
+    if (Slot.Offline && !Slot.CheckArrival(*GetWorld(), Planet, Slot.Offline->Inventory.Snapshot,
+        Slot.Offline->Session.Journal).IsEmpty()) return false;
     auto Data = Slot.Offline ? MoveTemp(*Slot.Offline) : FGHOfflinePlayer{};
     Slot.Offline.Reset();
+    Slot.Arrive(Planet, Data);
+    Slot.Online = &Player;
+    Player.PlayerSlot = Id;
     Player.Inventory->RestorePlayer(MoveTemp(Data.Inventory));
     Player.Session->RestorePlayer(MoveTemp(Data.Session));
     return true;
@@ -58,7 +80,8 @@ bool AGHInventoryGameMode::Join(AGHInventoryPlayerController& Player, const FStr
 
 void AGHInventoryGameMode::Leave(AGHInventoryPlayerController& Player)
 {
-    auto* Slot = Players.Find(Player.PlayerSlot);
+    auto* Host = FGHGalaxyHost::For(*GetWorld());
+    auto* Slot = Host ? Host->Players.Find(Player.PlayerSlot) : nullptr;
     if (!Slot || Slot->Online.Get(true) != &Player) return;
     Player.PlayerSlot = INDEX_NONE;
     Player.StopSync();
@@ -66,6 +89,37 @@ void AGHInventoryGameMode::Leave(AGHInventoryPlayerController& Player)
     Player.Session->ReleasePlayer(Data.Session);
     Player.Inventory->ReleasePlayer(Data.Inventory);
     Slot->Online.Reset();
+}
+
+FString AGHInventoryGameMode::CheckOfflineLimits(int32 Wood, int32 Material) const
+{
+    const auto* Host = FGHGalaxyHost::For(*GetWorld());
+    const auto* State = GetGameState<AGHGalaxyGameState>();
+    if (!Host || !State) return {};
+    const auto& Planet = State->GetChart().Generation.PlanetId;
+    for (const auto& Pair : Host->Players)
+    {
+        const auto& Slot = Pair.Value;
+        if (Slot.Current == Planet) // 本星在线玩家已由调用方检查。
+        {
+            if (!Slot.Offline) continue;
+            if (auto Error = GH::Debug::ValidateLimits(Slot.Offline->Inventory.Snapshot,
+                Slot.Offline->Session.Journal, Wood, Material); !Error.IsEmpty()) return Error;
+        }
+        else if (const auto* Local = Slot.Holds.Find(Planet))
+        {
+            // 离星玩家的背包归当前世界管理，本星只保有箱子。再次抵达时还会复核随身物品。
+            FGHInventorySnapshot Chest;
+            Chest.WoodLimit = Wood;
+            Chest.MaterialLimit = Material;
+            const auto* Owner = Slot.Online.Get();
+            Chest.bFreeTerrain = Owner ? Owner->Inventory->GetSnapshot().bFreeTerrain :
+                Slot.Offline && Slot.Offline->Inventory.Snapshot.bFreeTerrain;
+            Chest.Chest = Local->Chest;
+            if (auto Error = GH::Debug::ValidateLimits(Chest, {}, Wood, Material); !Error.IsEmpty()) return Error;
+        }
+    }
+    return {};
 }
 
 bool AGHInventoryGameMode::PlayerCanRestart_Implementation(APlayerController* Player)
@@ -95,6 +149,7 @@ AGHInventoryPlayerController::AGHInventoryPlayerController()
 #if !UE_BUILD_SHIPPING && !UE_BUILD_TEST
     CreateDefaultSubobject<UGHDebugComponent>(TEXT("DebugTools"));
 #endif
+    CreateDefaultSubobject<UGHPlanetTravel>(TEXT("PlanetTravel"));
     BuildingSync = CreateDefaultSubobject<UGHBuildingSync>(TEXT("BuildingSync"));
     CreateDefaultSubobject<UGHBlueprintComponent>(TEXT("Blueprints"));
     Inventory = CreateDefaultSubobject<UGHInventoryComponent>(TEXT("Inventory"));
@@ -140,6 +195,7 @@ void AGHInventoryPlayerController::ServerIdentify_Implementation(const FString& 
         return RejectLanding(INVTEXT("物品目录版本不一致，请更新客户端与专服配置。"));
     if (!Mode || !Mode->Join(*this,Ticket))
         return RejectLanding(INVTEXT("玩家身份无效或已在线，请检查本局玩家槽。"));
+    if (!Session->IsBound()) return; // 已重定向到上次登录的星球。
     if (auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>()) State->Planet().Open();
     ChooseLanding(true);
 }

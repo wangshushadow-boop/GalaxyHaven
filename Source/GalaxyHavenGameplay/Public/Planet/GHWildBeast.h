@@ -22,7 +22,9 @@ public:
     int32 MonsterId() const { return DefinitionId; }
     int32 HealthLimit() const { return LifeHealth; }
     TOptional<EGHWildChoice> ChooseTactic(const FGHWildChoiceInput& Input);
-    void TryApplyMeleeReaction(const AGHPlanetCharacter& Attacker, const FGHMeleeControl& Rules);
+    virtual void TryApplyMeleeReaction(const AGHPlanetCharacter& Attacker, const FGHMeleeControl& Rules) override;
+    virtual double MeleeRadius(const FGHMeleeShape& Shape) const override;
+    virtual uint32 TargetId() const override { return GetNumber(); }
     double StaggerEnd() const { return StaggerUntil; }
     virtual FGHCounterInput CounterInput() const override;
     AGHWildBeast();
@@ -31,7 +33,6 @@ public:
     AGHPlanetCharacter* Target() const { return Focus.Get(); }
     int32 TargetLife() const { return FocusLife; }
     virtual bool CanReach(const AGHPlanetCharacter& Character) const override;
-    static AGHWildBeast* Nearest(const AGHPlanetCharacter& Character);
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
     DECLARE_MULTICAST_DELEGATE_OneParam(FOnAppeared, AGHWildBeast&);

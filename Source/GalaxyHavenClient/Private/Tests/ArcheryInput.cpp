@@ -3,7 +3,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Camera/CameraActor.h"
 #include "Combat/GHArrow.h"
-#include "Combat/GHBeast.h"
 #include "Debug/GHDebug.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Framework/Application/SlateApplication.h"
@@ -74,7 +73,7 @@ namespace GH::ArcheryInput
     }
 
     // 准星对准时弓口仍可能被遮挡。只预检本地出箭方向，实箭仍由专服结算。
-    bool ClearShot(const AGHPlanetCharacter& Shooter, const AGHBeast& Target)
+    bool ClearShot(const AGHPlanetCharacter& Shooter, const AActor& Target)
     {
         const auto& Bow = Shooter.Ranged();
         const auto* World = Shooter.GetWorld();

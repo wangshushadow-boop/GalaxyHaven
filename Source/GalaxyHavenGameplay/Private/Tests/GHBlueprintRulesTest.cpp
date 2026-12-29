@@ -42,7 +42,7 @@ bool FGHBlueprintRulesTest::RunTest(const FString&)
         R.Hit = Floor.GetLocation();
         R.Eye = Floor.TransformPosition(FVector(0,0,500));
         R.Aim = (R.Hit-R.Eye).GetSafeNormal();
-        const FBuildArea Area{R.Hit,2000.};
+        const GH::Interaction::FSiteArea Area{R.Hit,2000.};
         const auto AimAt = [&](FVector End)
         {
             R.Drag = FGHDragRay(R.Eye,(Floor.TransformPosition(R.Twist.RotateVector(End))-R.Eye).GetSafeNormal());

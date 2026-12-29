@@ -54,6 +54,7 @@ public:
     UPROPERTY(Config) TArray<FGHStreamingRadii> Policies;
     UPROPERTY(Config) TArray<FString> ResourceForests;
 
+    static FString WorldPackage(const FString& Id) { return TEXT("/Game/GalaxyHaven/PlanetHosts/GH_") + Id; }
     const FGHPlanetDefinition* Find(const FString& Id) const;
     const FGHPlanetDefinition* StartSite(const FString& Requested, bool bPreset) const;
     const FGHStreamingRadii* Policy(const FString& Key) const;

@@ -9,10 +9,10 @@
 namespace GH::Players
 {
     EGHResult PlanAcceptance(const FGHJournal& Journal, const FGHQuestDefinition* Offer,
-        const FGHInventorySnapshot* Bag, FGHQuestProgress* Out)
+        const FGHInventorySnapshot* Bag, FGHQuestLog* Out)
     {
         using R = EGHResult;
-        const bool bGather = Offer && Offer->Kind == EGHQuestKind::Gather;
+        const bool bGather = Offer && Offer->NeedsInventory();
         if (bGather && (!Bag || Bag->Revision <= 0 || Bag->Layout.Version <= 0)) return R::NotReady;
         auto Next = Journal.Quest;
         const auto Status = Quests::AcceptQuest(Next, Offer, bGather ? Bag->Revision : 0);
@@ -20,18 +20,18 @@ namespace GH::Players
         if (!Journal.CanAdvance(EGHAction::Accept, &Next)) return R::JournalLimit;
         if (bGather)
         {
-            if (const auto Result = CheckInventory(*Bag, Next, Journal.Order); Result != R::Success) return Result;
+            if (const auto Result = CheckInventory(*Bag, Next, Journal.Production); Result != R::Success) return Result;
         }
         if (Out) *Out = MoveTemp(Next);
         return R::Success;
     }
 
-    EGHResult TurnIn(FGHQuestProgress& Quest, FGHWallet& Wallet)
+    EGHResult TurnIn(FGHQuestLog& Log, int32 Id, FGHWallet& Wallet)
     {
-        if (const auto Check = Quests::CheckClaim(Quest); Check != EGHResult::Success) return Check;
-        const auto Credit = Economy::ApplyBalance(Wallet.Balance, Quest.Reward);
-        if (Credit == EGHResult::Success) Quest.RecordClaim();
-        return Credit;
+        return Quests::Claim(Log, Id, [&Wallet](int32 Reward)
+        {
+            return Economy::ApplyBalance(Wallet.Balance, Reward);
+        });
     }
 
     EGHResult Learn(FGHSkillBook& Skills, FGHWallet& Wallet, const FGHSkillDefinition* Skill)

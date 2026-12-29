@@ -16,6 +16,7 @@
 #include "Players/GHPlayerSession.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/GHPlanetTestStage.h"
+#include "Tests/GHCombatTargetProbe.h"
 #include "Misc/CommandLine.h"
 #include "Misc/ScopeExit.h"
 #include "StateTree.h"
@@ -122,6 +123,7 @@ bool FGHTrainingTest::RunTest(const FString&)
         auto* Session = NewObject<UGHPlayerSession>(Player);
         Session->RegisterComponent();
         Session->RestorePlayer({});
+        Session->EnterCamp(*Camp);
         auto* Movement = CastChecked<UGHPlanetMovement>(Walker->GetCharacterMovement());
         Movement->SetMovementMode(MOVE_Walking);
         const auto ResetMelee = [&]
@@ -296,10 +298,10 @@ bool FGHTrainingTest::RunTest(const FString&)
         TestTrue(TEXT("目标换代后缓存作废"), !Frame.QueuedId && Frame.Combo == 1 && Beast->Health() == 100);
 
         {
-            auto* NextTarget = World->SpawnActor<AGHTrainingBeast>(Position + FVector(135,40,0), FRotator::ZeroRotator);
+            auto* NextTarget = World->SpawnActor<AGHCombatTargetProbe>(Position + FVector(135,40,0), FRotator::ZeroRotator);
             if (!TestNotNull(TEXT("独立的下一次按压目标"), NextTarget)) return false;
             ON_SCOPE_EXIT { NextTarget->Destroy(); };
-            if (!TestTrue(TEXT("缓存第二拳时按向另一只兽"), QueueAt(0) && Moves.Press(3, NextTarget))) return false;
+            if (!TestTrue(TEXT("缓存第二拳时按向另一目标"), QueueAt(0) && Moves.Press(3, NextTarget))) return false;
             // 模拟两次按下之间调参。新按压仍在轻点档，不能改动第二拳的目标或威力。
             Frame.PressedMs = Time - 230;
             Moves.PressRules.Timing.LightMs = Frame.Timing.LightMs = 250;
@@ -312,12 +314,12 @@ bool FGHTrainingTest::RunTest(const FString&)
                 Frame.QueuedId == 3 && !Frame.PressId)) return false;
             AdvanceQueueBy(300);
             Moves.TickMelee();
-            TestTrue(TEXT("跨过第二拳接触窗再向另一只兽出第三拳"), Beast->Health() == 75 &&
+            TestTrue(TEXT("跨过第二拳接触窗再向另一目标出第三拳"), Beast->Health() == 75 &&
                 Frame.OriginPress == 3 && Frame.Combo == 3 && Frame.Motion == M::Strike &&
                 Moves.Active.Target.Get() == NextTarget && Moves.Active.Power == 41);
             Contact();
             Contact();
-            TestTrue(TEXT("两只兽各按对应威力结算一次"), Beast->Health() == 75 && NextTarget->Health() == 79);
+            TestTrue(TEXT("两类目标各按对应威力结算一次"), Beast->Health() == 75 && NextTarget->Health() == 79);
 
             if (!TestTrue(TEXT("再次排队后换目标按下"), QueueAt(100) && Moves.Press(3, NextTarget))) return false;
             {
@@ -558,6 +560,7 @@ bool FGHTrainingTest::RunTest(const FString&)
             // 临时目标只测命中后的归属和反击。实际箭矢飞行与委托进度由双端 ArcheryParty 验证。
             auto* Distant = World->SpawnActor<AGHTrainingBeast>(Position + FVector(2000,0,0), FRotator::ZeroRotator);
             if (!TestNotNull(TEXT("远程训练目标"), Distant)) return false;
+            TGuardValue<TObjectPtr<AGHTrainingBeast>> SwapTarget(Camp->Beast, Distant);
             int32 Defeats = 0, Awards = 0;
             const auto Handle = AGHTrainingBeast::Defeated.AddLambda([&](AGHTrainingBeast& Target,
                 const TArray<AGHPlanetCharacter*>& Members)
@@ -662,7 +665,7 @@ bool FGHTrainingTest::RunTest(const FString&)
             TestFalse(TEXT("普通反击不提供练习护甲"), Beast->CounterInput().PracticeArmor.IsSet());
             Walker->Hands().SetWorn(1u << 1, false);
             const int32 Energy = Walker->Stamina();
-            Walker->ReceiveCounterattack(*Beast);
+            Walker->ReceiveCounterattack(*Beast, Beast->CounterInput());
             TestTrue(TEXT("未开练习时忽略调参且不发布练习反馈"), Walker->Health() == 90 &&
                 Walker->Stamina() == Energy && !Moves.LastCounter().Volley);
             return true;
@@ -780,7 +783,7 @@ bool FGHTrainingTest::RunTest(const FString&)
             Moves.Poise == INDEX_NONE && Walker->Health() == 100 && Walker->DebugSprint() == 0.f);
 
         ResetPlayer();
-        auto* Other = World->SpawnActor<AGHTrainingBeast>(Position + FVector(450,200,0), FRotator::ZeroRotator);
+        auto* Other = World->SpawnActor<AGHCombatTargetProbe>(Position + FVector(450,200,0), FRotator::ZeroRotator);
         ON_SCOPE_EXIT { if (IsValid(Other)) Other->Destroy(); };
         if (!TestNotNull(TEXT("第二个独立目标夹具"), Other)) return false;
         const auto StartSwing = [&]

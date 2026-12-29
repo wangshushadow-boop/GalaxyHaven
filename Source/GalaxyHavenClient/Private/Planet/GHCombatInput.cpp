@@ -1,7 +1,7 @@
 #include "UI/Surface/SGHPlanetView.h"
 #include "Combat/GHImpactRouter.h"
 #include "Combat/GHMeleeContact.h"
-#include "Combat/GHTrainingBeast.h"
+#include "Combat/GHCombatTarget.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -54,17 +54,19 @@ void SGHPlanetView::BeginAttack()
         return;
     MeleeNoticeUntil = 0.;
     auto* Journal = Player->FindComponentByClass<UGHJourney>();
-    // 剑击由专服在挥剑时找目标，只有空手在按下时绑定一只兽。
-    AGHBeast* Target = nullptr;
+    // 剑击由专服在挥剑时找目标，只有空手在按下时绑定目标。
+    AActor* Target = nullptr;
     if (Journal && Walker->HeldItem() != EGHHeldItem::Sword)
     {
-        const auto* Camp = Journal->State().Camp.Get();
         // 锁定距离大于可攻击距离，够不到时照常空挥。
         Target = LockedTarget.Get();
         if (!LockedEncounter)
-            Target = GH::Melee::SelectTarget(*Walker.Get(), IsValid(Camp) ? Camp->Beast.Get() : nullptr);
-        else if (Target && (Target->Encounter() != LockedEncounter || !Target->Health() || !Target->CanReach(*Walker.Get())))
-            Target = nullptr;
+            Target = GH::Melee::SelectTarget(*Walker.Get());
+        else
+        {
+            const auto* Receiver = GH::Combat::Eligible(Target,*Walker.Get());
+            if (!Receiver || Receiver->Encounter() != LockedEncounter || !Receiver->CanReach(*Walker.Get())) Target = nullptr;
+        }
     }
     Melee.Press([Journal, Target] { return Journal ? Journal->Send(EGHAction::Charge, 0, Target) : 0; });
 }
@@ -130,7 +132,7 @@ void SGHPlanetView::UpdateAimFeedback(float DeltaSeconds)
     auto& Ranged = Walker->Ranged();
     if (GH::Planet::IsRanged(HeldItem) && HasRangedAimPoint())
     {
-        AGHBeast* Target = nullptr;
+        AActor* Target = nullptr;
         const auto Point = RangedAimPoint(&Target);
         const FVector Direction = Point ? Ranged.ShotDirection(*Point) : FVector::ZeroVector;
         const auto& Seat = Walker->Mount();
@@ -195,7 +197,7 @@ void SGHPlanetView::CancelAttacks(GH::Planet::EInputLoss Reason)
     if (Input.CancelMelee(Reason)) CancelMelee();
 }
 
-TOptional<FVector> SGHPlanetView::RangedAimPoint(AGHBeast** OutHit) const
+TOptional<FVector> SGHPlanetView::RangedAimPoint(AActor** OutHit) const
 {
     FVector Eye, Aim;
     if (!Walker.IsValid() || !Player.IsValid() || !AimRay(AimPoint(), Eye, Aim)) return {};

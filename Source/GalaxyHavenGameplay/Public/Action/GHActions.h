@@ -3,13 +3,12 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Combat/GHTrainingRules.h"
+#include "Combat/GHCombatTarget.h"
 #include "Combat/GHMeleeContact.h"
 #include "Settings/GHRuleDefaults.h"
 #include "GHActions.generated.h"
 
 class AGHPlanetCharacter;
-class AGHTrainingBeast;
-class AGHBeast;
 class UGHDebugTuning;
 struct FGHSkillDefinition;
 enum class EGHParam : uint16;
@@ -159,12 +158,12 @@ public:
     int32 InfiniteStaminaLife = 0;
     int32 Life() const { return LifeId; }
     const FGHCounterReport& LastCounter() const { return Counter; }
-    bool StartTraining(EGHMotion Move, AGHTrainingBeast& Beast);
+    bool StartTraining(EGHMotion Move, AActor& Actor);
     void SetSwordGuard(bool bRaised, int32 ExpectedLife);
     void InterruptForEvade();
     int64 HeldMs() const;
-    bool Press(int32 Id, AGHBeast* Beast);
-    bool Release(int32 Id, int32 Encounter, AGHBeast* Beast);
+    bool Press(int32 Id, AActor* Target);
+    bool Release(int32 Id, int32 Encounter, AActor* Target);
     bool CancelPress(int32 Id);
     void OnHeldChange();
     void CancelLocalMelee();
@@ -200,7 +199,7 @@ private:
     // 同一招共用角色、生命代次和动作序号。每个目标独立记录已结算的段。
     struct FSwingTarget
     {
-        TWeakObjectPtr<AGHTrainingBeast> Beast;
+        TWeakObjectPtr<AActor> Actor;
         int32 Encounter;
         uint8 HitMask = 0;
     };
@@ -220,7 +219,7 @@ private:
     FGHActionFrame Confirmed;
     FGHActionFrame Predicted;
     int32 PredictionId = 0;
-    TWeakObjectPtr<AGHBeast> PressBeast;
+    TWeakObjectPtr<AActor> PressTarget;
     int32 PressEncounter = 0;
     FGHPressRules PressRules;
     bool CapturePress(FGHActionFrame& Frame, const AGHPlanetCharacter& Pawn, int32 Id, int64 Time);
@@ -230,7 +229,7 @@ private:
         FGHPressRules Rules;
         int64 PressedMs = 0, HeldMs = 0, ReadyMs = 0;
         int32 Encounter = 0;
-        TWeakObjectPtr<AGHBeast> Beast;
+        TWeakObjectPtr<AActor> Target;
     };
     FQueuedMelee Queued;
     struct FMeleeRelease;
@@ -244,23 +243,23 @@ private:
     {
         int32 Instance = 0, Life = 0, Encounter = 0, Power = 0, DrainBp = 0;
         int64 ProgressMs = 0;
-        TWeakObjectPtr<AGHBeast> Target;
-        FGHTrainingEncounter Training;
-        // 同一刀可跨多个移动步命中不同的兽，已结算的实体不会因离开再进入而重复受伤。
-        TArray<TWeakObjectPtr<AGHBeast>, TInlineAllocator<4>> HitBeasts;
+        TWeakObjectPtr<AActor> Target;
+        FGHTargetScope Scope;
+        // 同一刀可跨多个移动步命中不同目标，已结算的实体不会因离开再进入而重复受伤。
+        TArray<TWeakObjectPtr<AActor>, TInlineAllocator<4>> HitTargets;
         FGHMeleeShape Shape;
         FGHMeleeControl Control;
     };
     FActiveMelee Active;
     bool bCommittingMelee = false;
-    bool TryStartMelee(AGHBeast* Beast, const FMeleeRelease& Shot);
+    bool TryStartMelee(AActor* Target, const FMeleeRelease& Shot);
     void AdvanceMelee(int64 Time, bool bInterrupt = false);
     void CancelMelee(EGHMissReason Reason);
     bool HasMeleeWork() const;
     void RefreshTickEnabled();
     void TickMelee();
     void AdvanceMeleeInputs(int64 Time);
-    bool TryQueuedMelee(const AGHPlanetCharacter& Pawn, FGHActionFrame& Frame, AGHBeast* Beast, int64 Time);
+    bool TryQueuedMelee(const AGHPlanetCharacter& Pawn, FGHActionFrame& Frame, AActor* Target, int64 Time);
     // 本机翻滚和疾步共用一个输入位，时限按本地世界时间计算。
     struct FBufferedEvade
     {

@@ -7,7 +7,7 @@
 UENUM()
 enum class EGHQuest : uint8 { Available, Active, Ready, Claimed };
 
-// 每人同时跟踪一份委托。接单时锁定类型、目标和报酬，已交单编号在本局内保留。
+// 接单锁定每份委托的目标和报酬，后续调参不追溯。
 USTRUCT()
 struct GALAXYHAVENGAMEPLAY_API FGHQuestProgress
 {
@@ -23,7 +23,6 @@ struct GALAXYHAVENGAMEPLAY_API FGHQuestProgress
     UPROPERTY() int32 Target = 0;
     UPROPERTY() int32 Progress = 0;
     UPROPERTY() int32 Reward = 0;
-    UPROPERTY() TArray<int32> Claimed;
 
     bool TracksDefeat(EGHQuestKind Source, int32 Monster) const
     {
@@ -36,19 +35,20 @@ struct GALAXYHAVENGAMEPLAY_API FGHQuestProgress
         return Kind == EGHQuestKind::Gather && Stage == EGHQuest::Active ? Target - Progress : 0;
     }
 
-    // 交单只需再写一次日志。
-    int64 ReservedRevisions() const
-    {
-        return Kind == EGHQuestKind::Gather && (Stage == EGHQuest::Active || Stage == EGHQuest::Ready)
-            ? int64(RemainingGather()) + 1 : 0;
-    }
-
-    void RecordClaim()
-    {
-        Claimed.Add(Id);
-        Stage = EGHQuest::Claimed;
-    }
-
     bool CampHunt() const { return Stage == EGHQuest::Active && Kind == EGHQuestKind::Defeat; }
-    bool CanSummon() const { return Stage != EGHQuest::Active || Kind != EGHQuestKind::FieldHunt; }
+};
+
+// 只追加，不重排。命中时记录已接单数量，击败补发时不能把旧贡献记给后来接的委托。
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHQuestLog
+{
+    GENERATED_BODY()
+    UPROPERTY() TArray<FGHQuestProgress> Entries;
+
+    const FGHQuestProgress& Get(int32 Id) const;
+    const FGHQuestProgress* CampHunt(int32 Id = 0) const;
+    bool CanSummon() const;
+    int32 MatchingDefeat(EGHQuestKind Kind, int32 MonsterId, int32 Accepted) const;
+    GH::Inventory::FAmounts GatherNeeds() const;
+    int64 ReservedRevisions() const;
 };

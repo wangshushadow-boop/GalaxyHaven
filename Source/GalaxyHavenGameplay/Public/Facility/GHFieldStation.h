@@ -95,7 +95,8 @@ namespace GH::Production
     {
         return Action == EGHAction::StartRecipe ? Interaction::EVerb::StartWork : Interaction::EVerb::Collect;
     }
-    GALAXYHAVENGAMEPLAY_API AGHFieldStation* OrderStation(const FGHJournal& Journal, EGHAction Action);
+    GALAXYHAVENGAMEPLAY_API AGHFieldStation* OrderStation(const FGHJournal& Journal, int32 PlaceId);
     GALAXYHAVENGAMEPLAY_API Interaction::FOption WorkOption(const AGHPlanetCharacter* Actor,
-        const FGHJournal& Journal, EGHAction Action, int32 RequiredFacility = 0);
+        const FGHJournal& Journal, EGHAction Action, int32 RequiredFacility = 0,
+        int32 PlaceId = INDEX_NONE, int32* SelectedId = nullptr);
 }

@@ -43,11 +43,6 @@ static FString ParseProjectTuning(const FString& SourceText, TArray<double>& Can
         if (!Lines[I].Split(TEXT("="), &Key, &Text)) return FString::Printf(TEXT("第 %d 行格式错误"), I+1);
         Key.TrimStartAndEndInline();
         const auto* D = Find(Key);
-        if (D && D->Business())
-        {
-            UE_LOG(LogTemp, Warning, TEXT("DefaultTuning.ini 忽略旧业务键 %s，默认值来自 Tuning/Business.csv"), D->Key);
-            continue;
-        }
         if (!D || !Persistent(D->Id) || Seen[uint16(D->Id)]) return TEXT("未知、临时或重复的参数 ") + Key;
         Text.TrimStartAndEndInline();
         const auto Number = StringCast<ANSICHAR>(*Text);

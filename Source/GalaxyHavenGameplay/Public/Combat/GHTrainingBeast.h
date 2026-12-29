@@ -27,7 +27,9 @@ public:
     bool ChangeMonster(int32 Id);
     EGHBeastPhase Phase() const { return CurrentPhase; }
     virtual bool CanReach(const AGHPlanetCharacter& Character) const override;
-    virtual bool CanReceiveArrow(const AGHPlanetCharacter& Shooter, const FGHTrainingEncounter* Training) const override;
+    virtual bool AllowsTarget(const AGHPlanetCharacter& Shooter, const FGHTargetScope* Scope) const override;
+    virtual double MeleeRadius(const FGHMeleeShape& Shape) const override;
+    virtual int32 TargetPriority(bool) const override { return 1; }
     int32 Counterattacks() const { return VolleyCount; }
     virtual FGHCounterInput CounterInput() const override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
@@ -48,7 +50,6 @@ private:
     friend struct FGHDebugCommands;
     friend struct FGHBeastTask;
     friend struct FGHBeastCondition;
-    friend class UGHActions;
     static EGHResult SpawnNear(AGHPlanetCharacter& Character, int32 Id, int32 InitialEncounter, AGHTrainingBeast*& OutBeast);
     bool TickBrain(float DeltaSeconds);
     virtual void RecordHit(AGHPlanetCharacter& Character, int32 Applied, bool bRanged) override;

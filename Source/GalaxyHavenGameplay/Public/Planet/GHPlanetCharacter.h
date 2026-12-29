@@ -37,7 +37,6 @@ struct FGHTraversalState
     }
 };
 
-class AGHBeast;
 class AGHGroundItem;
 class UGHVitals;
 class UGHPlanetInstance;
@@ -55,6 +54,8 @@ public:
     virtual void PossessedBy(AController* NewController) override;
     virtual void OnRep_Controller() override;
     int32 Health() const;
+    void DrainHealth(int32 Applied, int32 RateBp);
+    EGHDefenseOutcome ReceiveCounterattack(const AActor& Attacker, const FGHCounterInput& Rules);
     int32 Stamina() const;
     bool RiposteReady() const;
     bool GrantSkill(int32 SkillId);
@@ -91,10 +92,6 @@ public:
     float GetTraversalDuration() const;
     EGHTraversal GetTraversal(float* Phase = nullptr) const;
     bool GetBackRoll(float Phase, float& Yaw, float& Progress) const;
-    enum class ESiteTrace { Tool, Terrain, Construction, Shot };
-    GH::Planet::EBrushResult TraceSite(FVector Eye, FVector Aim, FHitResult& Hit,
-        ESiteTrace Mode = ESiteTrace::Tool, int32* SnapTarget = nullptr,
-        const GH::Planet::FDrillStroke* Stroke = nullptr) const;
     void ShowToolFeedback(bool bSuccess, const FText& Message, double Duration);
     FText GetToolFeedback() const;
     bool WasToolRejected() const { return bRejected; }
@@ -107,18 +104,13 @@ private:
     TWeakObjectPtr<AController> SkillOwner;
     friend class UGHDashAbility;
     FGHDashCast* PendingDash = nullptr;
-    friend class AGHBeast;
     friend struct FGHArrowSource;
     uint32 ArrowSession = 0;
     void EndArrowEffects();
-    friend class AGHTrainingBeast;
     friend struct FGHDebugCommands;
-    friend class UGHWildlife;
     friend class FGHTrainingTest;
     friend class FGHMeleeContactTest;
     friend class FGHArcheryTest;
-    void DrainHealth(int32 Applied, int32 RateBp);
-    EGHDefenseOutcome ReceiveCounterattack(const AGHBeast& Beast);
     void StartStaminaRecovery();
     void ReturnToLanding();
     void RecoverStamina();

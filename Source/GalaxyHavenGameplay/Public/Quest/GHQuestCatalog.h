@@ -24,6 +24,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHQuestDefinition
     UPROPERTY() int32 Target = 0;
     UPROPERTY() int32 Reward = 0;
     UPROPERTY(NotReplicated) uint8 Bindings = 0;
+
+    bool NeedsInventory() const { return Kind == EGHQuestKind::Gather; }
 };
 
 // 与委托目录一起发布，专服登记命中和结算贡献使用同一组参数。

@@ -1,4 +1,5 @@
 #include "Production/GHProductionPlans.h"
+#include "Production/GHOrderRules.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Data/GHOfferCatalog.h"
@@ -51,12 +52,18 @@ namespace GH::Production
         return Rule && crafting::can_collect_order(*Rule);
     }
 
-    int32 ReservedRevisions(EGHOrder Stage, bool bHasMill, TOptional<EGHAction> Action)
+    int64 ReservedRevisions(const FGHProductionState& Production, TOptional<EGHAction> Action)
     {
-        // 完工、领取和可能的失厂各留一次写入，其他操作不能占用。
-        const bool bRunning = Action == EGHAction::StartRecipe || Stage == EGHOrder::Running;
-        const bool bPending = Action != EGHAction::Collect && (bRunning || CanCollectOrder(Stage));
-        return int32(bRunning) + int32(bPending) + int32(bHasMill || Action == EGHAction::BuildMill);
+        // 正在加工要留完工和领取两次写入，尚存的每个私人设施还要保留失厂通知。
+        int64 Reserved = Production.AwayFacilities;
+        for (const auto& Place : Production.Places) Reserved += int32(Place.Id && !Place.bLost);
+        Production.ForEachOrder([&](const auto& Order)
+        {
+            Reserved += Order.Stage == EGHOrder::Running ? 2 : int32(CanCollectOrder(Order.Stage));
+        });
+        if (Action == EGHAction::StartRecipe) return Reserved + 2;
+        if (Action == EGHAction::BuildMill) return Reserved + 1;
+        return Reserved - int32(Action == EGHAction::Collect && Reserved > 0);
     }
 
     bool OrderFits(const FGHProductionOrder& Order, int32 Item, int32 Limit)
@@ -65,14 +72,14 @@ namespace GH::Production
         return Rule && crafting::fits_order_capacity(*Rule, Order.Consumed(Item), Order.Produced(Item), Limit);
     }
 
-    FGHInventoryReservation DeliveryFor(const FGHProductionOrder& Order)
+    void ReserveOrder(FGHInventoryReservation& Pending, const FGHProductionOrder& Order)
     {
         // 个人设施加工中可能失厂，成品和退料互斥。
-        FGHInventoryReservation Result;
-        if (Order.Stage == EGHOrder::Running || Order.Stage == EGHOrder::Ready) Result.Delivery = Order.Outputs;
+        if (CanStartOrder(Order.Stage)) return;
+        auto& Batch = Pending.Orders.AddDefaulted_GetRef();
+        if (Order.Stage == EGHOrder::Running || Order.Stage == EGHOrder::Ready) Batch.Delivery = Order.Outputs;
         if (Order.Stage == EGHOrder::Refund || (Order.Stage == EGHOrder::Running && Order.FacilityId))
-            Result.Alternative = Order.Inputs;
-        return Result;
+            Batch.Alternative = Order.Inputs;
     }
 
     EGHOrder FinishOrder(EGHOrder Stage, bool bFacilityAvailable)
@@ -181,7 +188,9 @@ namespace GH::Production
         Job.Outputs = TArray<int32>(Produced.data(), MaterialCount());
         if (Pending)
         {
-            if (DeliveryFor(Job).Check(*Pending) != EChange::Success) return EGHResult::DeliveryBlocked;
+            FGHInventoryReservation Grants;
+            ReserveOrder(Grants, Job);
+            if (Grants.Check(*Pending) != EChange::Success) return EGHResult::DeliveryBlocked;
             Bag = MoveTemp(*Pending);
         }
         Order = MoveTemp(Job);

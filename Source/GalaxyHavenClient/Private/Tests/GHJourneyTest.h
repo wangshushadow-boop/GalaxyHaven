@@ -18,7 +18,7 @@ namespace GH::JourneyTests
 {
     using Action = EGHAction;
     using Result = EGHResult;
-    enum class EExpect { Success, Refusal, Full, Replay, Conflict, WrongStation, ResourceRace, Stale, Blocked, NotReady, Busy };
+    enum class EExpect { Success, Refusal, Full, Replay, Conflict, WrongStation, ResourceRace, Stale, Blocked, NotReady };
 
     // 回执、日志和库存可能分帧到达。所有旅程场景等三者对齐后再推进。
     struct FJourneyTest
@@ -60,7 +60,6 @@ namespace GH::JourneyTests
             switch (Expected)
             {
             case EExpect::Success: return Reply.Result == Result::Success;
-            case EExpect::Busy: return Reply.Result == Result::Busy;
             case EExpect::Blocked: return Reply.Result == Result::Blocked;
             case EExpect::NotReady: return Reply.Result == Result::NotReady;
             case EExpect::Refusal:
@@ -141,7 +140,7 @@ namespace GH::JourneyTests
                 if (State.Revision < Reply.Revision || Bag.Revision < Reply.Inventory || Bag.Layout.Version < Reply.Layout)
                     return false;
                 if ((Expected == EExpect::Refusal || Expected == EExpect::Full ||
-                    Expected == EExpect::Blocked || Expected == EExpect::NotReady || Expected == EExpect::Busy ||
+                    Expected == EExpect::Blocked || Expected == EExpect::NotReady ||
                     Expected == EExpect::WrongStation) &&
                     (Request.Inventory != Bag.Revision || Request.Layout != Bag.Layout.Version || Request.Journal != State.Revision))
                     return Fail(TEXT("拒绝后背包或日志版本变化"));

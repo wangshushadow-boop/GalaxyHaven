@@ -112,7 +112,7 @@ GH::Inventory::EChange UGHInventoryComponent::ChangeInventory(TFunctionRef<GH::I
 }
 
 EGHResult UGHInventoryComponent::CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion,
-    TFunctionRef<void()> CommitRelated, GH::Inventory::EGrant Grant)
+    TFunctionRef<void()> CommitRelated, GH::Inventory::EGrant Grant, const FGHInventoryReservation* Proposed)
 {
     using namespace GH::Inventory;
     if (!GetOwner()->HasAuthority() || ExpectedRevision <= 0 || ExpectedRevision == MAX_int32 ||
@@ -120,9 +120,10 @@ EGHResult UGHInventoryComponent::CommitSnapshot(FGHInventorySnapshot&& Next, int
         Snapshot.Revision != ExpectedRevision || Snapshot.Layout.Version != ExpectedLayoutVersion ||
         Next.Revision != ExpectedRevision + 1 || Next.Layout.Version != ExpectedLayoutVersion + 1) return EGHResult::Stale;
     if (Grant != EGrant::Delivery && Next.ChangesLeft() < 0) return InventoryResult(EChange::Exhausted);
-    auto Pending = PendingGrants();
-    if (Grant == EGrant::Delivery) Pending.Delivery = Pending.Alternative = {};
-    const auto Status = Pending.Check(Next, Grant == EGrant::Gather ? &Snapshot : nullptr);
+    // 工单与背包同批写入时按提交后的整组预留复核，领取一单不能释放其余工单。
+    if (Grant == EGrant::Delivery && !Proposed) return EGHResult::Invalid;
+    const auto* BeforeGather = Grant == EGrant::Gather ? &Snapshot : nullptr;
+    const auto Status = Proposed ? Proposed->Check(Next, BeforeGather) : PendingGrants().Check(Next, BeforeGather);
     if (Status != EChange::Success) return InventoryResult(Status);
     Snapshot = MoveTemp(Next);
     CommitRelated();

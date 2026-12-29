@@ -8,7 +8,7 @@ import unittest
 from journey_building import BUILDING, verify_race
 from journey_catalog import catalog_size, published_version, verify_version
 from journey_plan import select_cases, sessions
-from verify_journey import JOURNEY, PREVIOUS, ROOT, SERVER_CASES, server_flags
+from verify_journey import JOURNEY, NETWORK_CASES, ROOT, SERVER_CASES, server_flags
 from journey_peers import verify_results
 
 
@@ -74,7 +74,9 @@ class JourneyResultsTest(unittest.TestCase):
         full = select_cases("building", 3, None, ROOT, ROOT.parent / "GameTools")
         self.assertEqual(full.count("HomeReopen"), 1)
         self.assertIn(["HomeReopen"], sessions(full, reuse=True))
-        self.assertIn("HomeReopen", PREVIOUS)
+        self.assertIn("HomeReopen", NETWORK_CASES)
+        self.assertIn("PlanetTravel", NETWORK_CASES)
+        self.assertIn("Server.PlanetTravel", SERVER_CASES["Server"])
         self.assertNotIn("HomeReopen", BUILDING)  # 重开单独验收，不参与建造性能基线。
         flags = server_flags("HomeReopen", "Automation RunTests", None, False)
         self.assertIn("-GHKeepReopenedHome", flags)

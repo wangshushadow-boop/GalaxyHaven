@@ -14,7 +14,7 @@ class FGHFieldHunt
     {
         TWeakObjectPtr<AGHPlanetCharacter> Pawn;
         int32 Life;
-        int32 QuestId;
+        int32 Accepted;
         double LastHitTime;
         TWeakObjectPtr<UGHPlayerSession> Session;
     };

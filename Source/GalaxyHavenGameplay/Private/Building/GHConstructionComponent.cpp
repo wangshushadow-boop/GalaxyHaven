@@ -40,7 +40,7 @@ void UGHConstructionComponent::ClientBuildCenter_Implementation(uint32 Session, 
     if (BuildCenter && Session == BuildSession) BuildCenter = Center;
 }
 
-GH::Building::FBuildArea UGHConstructionComponent::GetBuildArea() const
+GH::Interaction::FSiteArea UGHConstructionComponent::GetBuildArea() const
 {
     return {BuildCenter ? *BuildCenter : GetOwner()->GetActorLocation(), GH::Debug::Read(GetWorld(), EGHParam::Reach)};
 }

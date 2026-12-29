@@ -1,8 +1,8 @@
 #include "Combat/GHArrowEffect.h"
-#include "Combat/GHBeast.h"
+#include "Combat/GHCombatTargets.h"
+#include "Combat/GHCombatTarget.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
-#include "EngineUtils.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Planet/GHPlanetCharacter.h"
 
@@ -37,7 +37,8 @@ void AGHPlanetCharacter::EndArrowEffects()
     auto* World = GetWorld();
     if (!HasAuthority() || !Health() || !IsPlayerControlled() || !World || World->bIsTearingDown) return;
     const FGHArrowSource Ending(*this);
-    for (auto* Beast : TActorRange<AGHBeast>(World)) Beast->SettlePoison(&Ending);
+    if (auto* Registry = World->GetSubsystem<UGHCombatTargets>())
+        Registry->Visit([&](AActor&, IGHCombatTarget& Target){ Target.SettleEffects(&Ending); });
     if (auto* Game = World->GetGameState<AGHGalaxyGameState>())
         Game->Planet().Structures().AdvanceBurns(&Ending);
 }

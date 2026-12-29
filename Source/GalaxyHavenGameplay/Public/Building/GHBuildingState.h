@@ -89,7 +89,6 @@ public:
         bDiscardAfterAck = bAfterAck;
     }
     bool ReplaySkippedBuildDeltaForTest();
-    bool HasSkippedBuildDeltaForTest() const { return !bSkipNextDelta && !bDiscardAfterAck && !SkippedRecords.IsEmpty(); }
     int32 GetBuildRecoveryCount() const { return RecoveryCount; }
 #endif
 

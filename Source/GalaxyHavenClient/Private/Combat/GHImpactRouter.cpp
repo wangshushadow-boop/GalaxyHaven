@@ -1,8 +1,7 @@
 #include "Combat/GHImpactRouter.h"
 #include "Combat/GHHitProfile.h"
 #include "Action/GHActions.h"
-#include "Combat/GHBeastView.h"
-#include "Combat/GHBeast.h"
+#include "Combat/GHCombatTarget.h"
 #include "Debug/GHDebug.h"
 #include "Engine/World.h"
 #include "Settings/GHPlayerSettings.h"
@@ -50,6 +49,7 @@ void UGHImpactRouter::Deinitialize()
     UGHRangedComponent::SurfaceHit.RemoveAll(this);
     ClearMarks();
     OnImpactShake.Clear();
+    OnTargetReaction.Clear();
     Sources.Reset();
     Cues.Reset();
     Blades.Reset();
@@ -143,7 +143,7 @@ void UGHImpactRouter::Record(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E)
     if (Samples.Num()==32) Samples.RemoveAt(0,1,EAllowShrinking::No);
     auto& S = Samples.AddDefaulted_GetRef();
     S.Pawn = &Pawn;
-    S.Beast = E.Beast.Get();
+    S.Other = E.Other.Get();
     S.Life = E.Life;
     S.Encounter = E.Encounter;
     S.Press = E.OriginPress;
@@ -159,7 +159,7 @@ void UGHImpactRouter::Record(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E)
     S.Point = E.Point;
     S.Outcome = E.Outcome;
     S.Reason = E.Reason;
-    if (!S.Beast.IsValid() || E.Source!=EGHImpactSource::Melee || E.Outcome==EGHImpactOutcome::Cancelled) return;
+    if (!S.Other.IsValid() || E.Source!=EGHImpactSource::Melee || E.Outcome==EGHImpactOutcome::Cancelled) return;
     // 由接触法线、局部半径及专服高差重建扇区原点。不同版本或已换招时只画可确定的信息。
     S.Radius = float(E.LocalPoint.Size());
     S.Center = S.Point-E.Normal*S.Radius;
@@ -214,10 +214,10 @@ void UGHImpactRouter::Receive(AGHPlanetCharacter& Pawn, const FGHImpactEvent& Ev
 {
     if (Pawn.GetWorld()!=GetWorld() || GetWorld()->GetNetMode()!=NM_Client) return;
     ++Counts.Received;
-    const auto* Beast = Event.Beast.Get();
-    if (Pawn.Actions().Life() < Event.Life || (IsValid(Beast) && Beast->Encounter() < Event.Encounter))
+    const auto* Other = Event.Other.Get();
+    if (Pawn.Actions().Life() < Event.Life || (IsValid(Other) && GH::Combat::Generation(Other) < Event.Encounter))
     {
-        // 角色与兽的属性可能晚于事件。等同一 Actor 的复制代次，禁止按距离猜另一个目标。
+        // 角色与目标的属性可能晚于事件。等同一 Actor 的复制代次，禁止按距离猜另一个目标。
         if (Pending.Num() == 32)
         {
             Pending.RemoveAt(0,1,EAllowShrinking::No);
@@ -225,9 +225,9 @@ void UGHImpactRouter::Receive(AGHPlanetCharacter& Pawn, const FGHImpactEvent& Ev
         }
         auto& Wait = Pending.AddDefaulted_GetRef();
         Wait.Pawn = &Pawn;
-        Wait.Beast = Event.Beast.Get();
+        Wait.Other = Event.Other.Get();
         Wait.Event = Event;
-        Wait.Event.Beast = nullptr;
+        Wait.Event.Other = nullptr;
         Wait.Until = GetWorld()->GetTimeSeconds()+Value(EGHParam::ExpireMs)*.001;
         return;
     }
@@ -258,11 +258,11 @@ void UGHImpactRouter::Tick(float DeltaTime)
     for (int32 I = Pending.Num()-1; I>=0; --I)
     {
         auto& Wait = Pending[I];
-        if (!Wait.Pawn.IsValid() || !Wait.Beast.IsValid() || Now >= Wait.Until) ++Counts.Expired;
+        if (!Wait.Pawn.IsValid() || !Wait.Other.IsValid() || Now >= Wait.Until) ++Counts.Expired;
         else
         {
-            if (Wait.Pawn->Actions().Life()<Wait.Event.Life || Wait.Beast->Encounter()<Wait.Event.Encounter) continue;
-            Wait.Event.Beast = Wait.Beast.Get();
+            if (Wait.Pawn->Actions().Life()<Wait.Event.Life || GH::Combat::Generation(Wait.Other.Get())<Wait.Event.Encounter) continue;
+            Wait.Event.Other = Wait.Other.Get();
             --Counts.Received;
             Receive(*Wait.Pawn,Wait.Event);
         }
@@ -272,8 +272,8 @@ void UGHImpactRouter::Tick(float DeltaTime)
         if (!It.Key().IsValid() || It.Key()->Actions().Life()!=It.Value().Life) It.RemoveCurrent();
     Cues.RemoveAllSwap([Now](const FCue& Cue)
     {
-        return Now-Cue.Start >= FMath::Max(Cue.Number,Cue.Burst) || !Cue.Pawn.IsValid() || !Cue.Beast.IsValid() ||
-            Cue.Pawn->Actions().Life()!=Cue.Life || Cue.Beast->Encounter()!=Cue.Encounter;
+        return Now-Cue.Start >= FMath::Max(Cue.Number,Cue.Burst) || !Cue.Pawn.IsValid() || !Cue.Other.IsValid() ||
+            Cue.Pawn->Actions().Life()!=Cue.Life || GH::Combat::Generation(Cue.Other.Get())!=Cue.Encounter;
     },EAllowShrinking::No);
     Blades.RemoveAll([Now](const FBlade& B)
     {
@@ -304,8 +304,8 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
     }
     const bool bLocal = Pawn.IsLocallyControlled();
     if (E.Outcome==O::Cancelled || E.Outcome==O::Evaded) return;
-    auto* Beast = E.Beast.Get();
-    if (!IsValid(Beast) || Beast->GetWorld()!=GetWorld() || Beast->Encounter()!=E.Encounter)
+    auto* Other = E.Other.Get();
+    if (E.Encounter<=0 || !IsValid(Other) || Other->GetWorld()!=GetWorld() || GH::Combat::Generation(Other)!=E.Encounter)
     {
         ++Counts.Stale;
         return;
@@ -343,11 +343,10 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
             Source.StopUntil = Now + (Stop-float(LastAge))*.001;
         }
         if (!E.bDowned && Late<React)
-            if (auto* Models = GetWorld()->GetSubsystem<UGHBeastView>())
-            {
-                Models->React(*Beast,E.Normal,Strength,Grade==2,Hold,React,Late,bRangedHit);
-                ++Counts.Reactions;
-            }
+        {
+            OnTargetReaction.Broadcast(*Other, FGHTargetReaction{E.Normal,Strength,Hold,React,Late,Grade==2,bRangedHit});
+            ++Counts.Reactions;
+        }
     }
     else if (!E.bDowned && Late<React)
     {
@@ -371,7 +370,7 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
         ++Counts.Reactions;
     }
 
-    AActor* Target = bIncoming ? static_cast<AActor*>(&Pawn) : static_cast<AActor*>(Beast);
+    AActor* Target = bIncoming ? static_cast<AActor*>(&Pawn) : Other;
     const FVector Point = Target->GetActorTransform().TransformPosition(E.LocalPoint);
     if (bLocal && E.Source==EGHImpactSource::Arrow)
     {
@@ -409,7 +408,7 @@ void UGHImpactRouter::Present(AGHPlanetCharacter& Pawn, const FGHImpactEvent& E,
     }
     auto& Cue = Cues.AddDefaulted_GetRef();
     Cue.Pawn = &Pawn;
-    Cue.Beast = Beast;
+    Cue.Other = Other;
     Cue.Life = E.Life;
     Cue.Encounter = E.Encounter;
     Cue.Lane = int32(E.EventSeq%3)-1;

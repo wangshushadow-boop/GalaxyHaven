@@ -68,7 +68,7 @@ FVector UGHRangedComponent::ShotDirection(FVector TargetPoint) const
     return (TargetPoint - ShotOrigin()).GetSafeNormal();
 }
 
-TOptional<FVector> UGHRangedComponent::ResolveSightPoint(FVector Eye, FVector Aim, AGHBeast** OutHit) const
+TOptional<FVector> UGHRangedComponent::ResolveSightPoint(FVector Eye, FVector Aim, AActor** OutHit) const
 {
     if (OutHit) *OutHit = nullptr;
     const auto& Pawn = Character();
@@ -80,7 +80,7 @@ TOptional<FVector> UGHRangedComponent::ResolveSightPoint(FVector Eye, FVector Ai
     // 镜头可能在玩家背后数米，从与发射点齐平的准星射线开始，排除身后目标。
     const FVector Start = Eye + Aim*FMath::Max(0.,(Origin-Eye).Dot(Aim));
     double Distance;
-    // 保留准星射线上的入点，瞄到边缘也不吸附到兽心。再从发射点复查近身遮挡。
+    // 保留准星射线上的入点，瞄到边缘也不吸附到目标中心。再从发射点复查近身遮挡。
     GH::Archery::Trace(Pawn,Start,Aim,Range,Radius,Distance);
     const FVector Point = Start + Aim*Distance;
     const FVector Direction = (Point-Origin).GetSafeNormal();

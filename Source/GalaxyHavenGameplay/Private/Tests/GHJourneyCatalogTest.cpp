@@ -1,6 +1,6 @@
 #include "Data/GHOfferCatalog.h"
 #include "Economy/GHTradePlans.h"
-#include "Production/GHProductionPlans.h"
+#include "Production/GHOrderRules.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Data/GHDataTables.h"
@@ -425,10 +425,13 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
             Order.Stage == EGHOrder::Idle && Order.Inputs.IsEmpty());
         --Full.Layout.Version;
         FGHProductionOrder Pending;
-        TestTrue(TEXT("还可腾一格时允许开工，整理后使用保留的交付版本"),
-            GH::Production::StartOrder(Work, 8091, Full, Pending, World) == EGHResult::Success &&
+        if (!TestTrue(TEXT("还可腾一格时允许开工"),
+            GH::Production::StartOrder(Work, 8091, Full, Pending, World) == EGHResult::Success)) return false;
+        FGHInventoryReservation Grants;
+        GH::Production::ReserveOrder(Grants, Pending);
+        TestTrue(TEXT("整理后使用保留的交付版本"),
             Full.Layout.Sort(Full.Layout.Version) == EChange::Success && Full.Layout.Version == LastRegularVersion &&
-            GH::Production::DeliveryFor(Pending).Check(Full) == GH::Inventory::EChange::Success);
+            Grants.Check(Full) == GH::Inventory::EChange::Success);
         Pending.Stage = EGHOrder::Ready;
         TestTrue(TEXT("最后一版只领取一次"), GH::Production::CollectOrder(Pending, Full) == EGHResult::Success &&
             Full.Layout.Version == MAX_int32 && Full.Quantity(Brick) == 2 &&

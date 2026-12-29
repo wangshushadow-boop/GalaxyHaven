@@ -41,7 +41,7 @@ bool FGHRewardQueue::CanQueue(const FDefeat& Event) const
     if ((Event.Site != EGHMonsterSite::Camp && Event.Site != EGHMonsterSite::Field) ||
         Event.Encounter <= 0 || Event.MonsterId <= 0 || Event.PlayerId < 0 ||
         (Event.Site == EGHMonsterSite::Camp && Event.Encounter != Event.Serial) ||
-        Event.TableId < 0 || Event.QuestId < 0 || (!Event.TableId && !Event.QuestId)) return false;
+        Event.TableId < 0 || Event.Accepted < 0 || (!Event.TableId && !Event.Accepted)) return false;
     const bool bCamp = Event.Site == EGHMonsterSite::Camp;
     const auto& Pending = bCamp ? Camp : Field;
     const int32 Last = bCamp ? LastCampDefeat : LastFieldDefeat;
@@ -66,18 +66,24 @@ bool UGHPlayerSession::CommitReward(const FGHRewardQueue::FDefeat& Event, const 
     if (Drop && !Event.Drawn) Pending[0].Drawn = Drop;
     if (!Rewards.CanGrant(Event.Site, Event.Serial, Drop.IsSet(), Journal.Loot)) return false;
     const auto Kind = GH::Quests::KindForSite(Event.Site);
-    const bool bCredit = Event.QuestId == Journal.Quest.Id && Journal.Quest.TracksDefeat(Kind, Event.MonsterId);
-    // 前一笔补发可能刚好完成委托。多余助攻只封存序号，不产生新的日志版本。
-    if ((Drop || bCredit) && !Journal.CanAdvance()) return false;
-    if (bCredit && !GH::Quests::CreditDefeat(Journal.Quest, Kind, Event.MonsterId)) return false;
+    const int32 QuestId = Journal.Quest.MatchingDefeat(Kind, Event.MonsterId, Event.Accepted);
+    // 命中时已接的所有匹配委托一起推进，只发布一次版本。多余助攻只封存序号。
+    if (QuestId)
+    {
+        auto Next = Journal.Quest;
+        if (!GH::Quests::CreditDefeat(Next, Kind, Event.MonsterId, Event.Accepted) ||
+            !Journal.CanAdvance({}, &Next)) return false;
+        Journal.Quest = MoveTemp(Next);
+    }
+    else if (Drop && !Journal.CanAdvance()) return false;
     const bool bNewHead = Drop && !Journal.Loot.Pending;
     Rewards.Grant(Event.Site, Event.Serial, Drop, Journal.Loot);
-    if (Drop || bCredit) ++Journal.Revision;
+    if (Drop || QuestId) ++Journal.Revision;
     if (bNewHead) Journal.LootChanged = Journal.Revision;
-    if (bCredit) Journal.QuestChanged = Journal.Revision;
+    if (QuestId) Journal.QuestChanged = Journal.Revision;
     UE_LOG(LogTemp, Display, TEXT("Quest defeat player=%d encounter=%d monster=%d table=%d version=%d quest=%d progress=%d pending=%d serial=%d drop=%d credit=%d"),
         Event.PlayerId, Event.Encounter, Event.MonsterId, Drop ? Drop->TableId : 0, Drop ? Drop->TableVersion : 0,
-        Journal.Quest.Id, Journal.Quest.Progress, Journal.Loot.Pending, Event.Serial, int32(Drop.IsSet()), int32(bCredit));
+        QuestId, Journal.Quest.Get(QuestId).Progress, Journal.Loot.Pending, Event.Serial, int32(Drop.IsSet()), int32(QuestId != 0));
     Pending.RemoveAt(0, 1, EAllowShrinking::No);
     return true;
 }

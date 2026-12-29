@@ -56,7 +56,7 @@ namespace
         {
             TGuardValue<TArray<uint32>> Invalid(Table->Weights, TArray<uint32>{});
             if (!Test.TestTrue(TEXT("训练兽抽取失败保留资格且不写进度"),
-                Kill() && Session.RewardQueue().HasDeferred() && J.Revision == 1 && !J.Loot.Pending && !J.Quest.Progress))
+                Kill() && Session.RewardQueue().HasDeferred() && J.Revision == 1 && !J.Loot.Pending && !J.Quest.Get(5001).Progress))
                 return false;
         }
         FGHSessionSnapshot Offline;
@@ -64,7 +64,7 @@ namespace
         Session.RestorePlayer(MoveTemp(Offline));
         AGHTrainingBeast::Defeated.Broadcast(*Camp->Beast, TArray<AGHPlanetCharacter*>{&Pawn});
         if (!Test.TestTrue(TEXT("恢复会话补发一次，重放同次训练兽击败不再入队"),
-            !Session.RewardQueue().HasDeferred() && J.Revision == 2 && J.Quest.Stage == EGHQuest::Ready &&
+            !Session.RewardQueue().HasDeferred() && J.Revision == 2 && J.Quest.Get(5001).Stage == EGHQuest::Ready &&
             J.Loot.Pending == 1 && J.Loot.TableId == 7001 && J.LootChanged == 2)) return false;
 
         const auto& Stock = Bag->GetSnapshot();
@@ -150,7 +150,7 @@ bool FGHFieldHuntTest::RunTest(const FString&)
             const auto& Last = Commands->Receipts.Last().Receipt;
             if (Last.Action != EGHAction::Hunt || Last.Result != EGHResult::Blocked) continue;
             const auto& J = Session->State();
-            if (J.Quest.Id == 5191 && J.Quest.Stage == EGHQuest::Active && J.Quest.Kind == EGHQuestKind::FieldHunt)
+            if (J.Quest.Get(5191).Id == 5191 && J.Quest.Get(5191).Stage == EGHQuest::Active && J.Quest.Get(5191).Kind == EGHQuestKind::FieldHunt)
                 Players.Add({Pawn, &J, Session});
         }
         if (Players.Num() != 2) return false;
@@ -171,7 +171,7 @@ bool FGHFieldHuntTest::RunTest(const FString&)
             const auto& A = *Players[1].Journal;
             if (!TestTrue(TEXT("服务端定时补发，未重击或重算助攻"),
                 K.Revision == Retry->BeforeK + 1 && A.Revision == Retry->BeforeA + 1 &&
-                K.Quest.Progress == 1 && A.Quest.Progress == 1 && K.Loot.Pending == 1 &&
+                K.Quest.Get(5191).Progress == 1 && A.Quest.Get(5191).Progress == 1 && K.Loot.Pending == 1 &&
                 K.LootChanged == K.Revision && K.QuestChanged == K.Revision &&
                 K.Loot.TableId == 7101 && !A.Loot.Pending)) return true;
         }
@@ -180,8 +180,8 @@ bool FGHFieldHuntTest::RunTest(const FString&)
             if (!TrainingRecovery(*this, *Players[0].Pawn, *Players[0].Session, Catalogs)) return true;
             for (const auto& Player : Players)
             {
-                if (!TestTrue(TEXT("接单后无初始进度和待领掉落"), Player.Journal->Quest.MonsterId == 6101 &&
-                    Player.Journal->Quest.Target == 2 && !Player.Journal->Quest.Progress && !Player.Journal->Loot.Pending))
+                if (!TestTrue(TEXT("接单后无初始进度和待领掉落"), Player.Journal->Quest.Get(5191).MonsterId == 6101 &&
+                    Player.Journal->Quest.Get(5191).Target == 2 && !Player.Journal->Quest.Get(5191).Progress && !Player.Journal->Loot.Pending))
                     return true;
                 // 两种可能掉落的材料都填至上限，客户端先验证拒绝，再腾出一个单位重领。
                 auto* Bag = Player.Pawn->GetController()->FindComponentByClass<UGHInventoryComponent>();
@@ -217,7 +217,7 @@ bool FGHFieldHuntTest::RunTest(const FString&)
             const auto& Hits = Walker.Encounter.Contributions;
             if (!TestTrue(TEXT("助攻者同生命重复命中只登记一份贡献"), Hits.Num() == 1 &&
                 Hits[0].Pawn.Get() == Assist.Pawn && Hits[0].Life == Assist.Pawn->Actions().Life() &&
-                Hits[0].QuestId == 5191 && Hits[0].Session.IsValid())) return true;
+                Hits[0].Accepted == 1 && Hits[0].Session.IsValid())) return true;
             if (I == 0)
             {
                 // 在独立副本上推进时间或使贡献失效，保留真实玩家的生命、会话和最后命中时间。
@@ -233,9 +233,9 @@ bool FGHFieldHuntTest::RunTest(const FString&)
                 AI->FieldHunt.Prune(Probe, &Wolf, Time, Far);
                 if (!TestTrue(TEXT("结算距离外的玩家无助攻进度"), Probe.Contributions.IsEmpty())) return true;
                 Probe = Walker.Encounter;
-                ++Probe.Contributions[0].QuestId;
+                ++Probe.Contributions[0].Accepted;
                 AI->FieldHunt.Prune(Probe, &Wolf, Time);
-                if (!TestTrue(TEXT("另一份委托不能继承旧命中"), Probe.Contributions.IsEmpty())) return true;
+                if (!TestTrue(TEXT("越界的接单记录不能继承旧命中"), Probe.Contributions.IsEmpty())) return true;
                 Probe = Walker.Encounter;
                 --Probe.Contributions[0].Life;
                 AI->FieldHunt.Prune(Probe, &Wolf, Time);
@@ -260,8 +260,8 @@ bool FGHFieldHuntTest::RunTest(const FString&)
                 AI->OnDefeated(Wolf, *Assist.Pawn, World->GetTimeSeconds());
                 if (!TestTrue(TEXT("击败后抽取失败，改报击杀者不能顶替原奖励或重复发助攻"),
                     !Wolf.Health() && !Walker.Encounter.Generation && Walker.Encounter.Contributions.IsEmpty() &&
-                    AI->FieldHunt.DefeatSerial == 1 && K.Revision == BeforeK && !K.Loot.Pending && !K.Quest.Progress &&
-                    Killer.Session->RewardQueue().HasDeferred() && A.Revision == BeforeA + 1 && A.Quest.Progress == 1 &&
+                    AI->FieldHunt.DefeatSerial == 1 && K.Revision == BeforeK && !K.Loot.Pending && !K.Quest.Get(5191).Progress &&
+                    Killer.Session->RewardQueue().HasDeferred() && A.Revision == BeforeA + 1 && A.Quest.Get(5191).Progress == 1 &&
                     !A.Loot.Pending && !Assist.Session->RewardQueue().HasDeferred())) return true;
                 Retry->Killer = Killer.Session;
                 Retry->BeforeK = BeforeK;
@@ -275,14 +275,14 @@ bool FGHFieldHuntTest::RunTest(const FString&)
             if (!TestTrue(TEXT("双方各推进一次，仅击杀者新增一份掉落"),
                 K.Revision == BeforeK + 1 && A.Revision == BeforeA + 1 &&
                 K.QuestChanged == K.Revision && A.QuestChanged == A.Revision &&
-                K.Quest.Stage == EGHQuest::Ready && A.Quest.Stage == EGHQuest::Ready && K.Quest.Progress == 2 && A.Quest.Progress == 2 &&
+                K.Quest.Get(5191).Stage == EGHQuest::Ready && A.Quest.Get(5191).Stage == EGHQuest::Ready && K.Quest.Get(5191).Progress == 2 && A.Quest.Get(5191).Progress == 2 &&
                 K.LootChanged == K.Revision && A.LootChanged == AssistLoot && A.Loot.Pending == I &&
                 K.Loot.Pending == 1 && K.Loot.TableId == 7101 && K.Loot.Version > 0 && K.Loot.Amount == 1 &&
                 (K.Loot.Material == GH::Inventory::Wood || K.Loot.Material == GH::Inventory::Stone))) return true;
             AI->OnDefeated(Wolf, *Killer.Pawn, World->GetTimeSeconds());
             if (!TestTrue(TEXT("重复击败通知不再分配序号或改写个人日志"),
                 AI->FieldHunt.DefeatSerial == I + 1 && K.Revision == BeforeK + 1 && A.Revision == BeforeA + 1 &&
-                K.Quest.Progress == I + 1 && A.Quest.Progress == I + 1 && K.Loot.Pending == 1 && A.Loot.Pending == I)) return true;
+                K.Quest.Get(5191).Progress == I + 1 && A.Quest.Get(5191).Progress == I + 1 && K.Loot.Pending == 1 && A.Loot.Pending == I)) return true;
         }
         UE_LOG(LogTemp, Display, TEXT("ServerFieldHunt OK players=2 wolves=2 progress=2 loot=1"));
         return true;

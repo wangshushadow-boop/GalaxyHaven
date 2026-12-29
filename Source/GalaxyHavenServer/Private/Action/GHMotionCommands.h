@@ -15,7 +15,7 @@ namespace GH::Action
 
 namespace GH::Combat
 {
-    EGHResult HandleMelee(AGHPlanetCharacter& Player, const FGHJourneyRequest& Request, AGHFieldStation* Camp);
+    EGHResult HandleMelee(AGHPlanetCharacter& Player, const FGHJourneyRequest& Request);
     EGHResult HandleTraining(AGHPlanetCharacter& Player, EGHAction Action, const FGHMotionIntent& Intent, AGHFieldStation* Camp);
 }
 

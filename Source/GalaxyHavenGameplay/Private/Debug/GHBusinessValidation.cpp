@@ -2,7 +2,7 @@
 #include "Data/GHOfferRules.h"
 #include "Players/GHPlayerSession.h"
 #include "Players/GHInventoryReservations.h"
-#include "Production/GHProductionPlans.h"
+#include "Production/GHOrderRules.h"
 #include "Rewards/GHLootTable.h"
 #include "Inventory/GHInventoryComponent.h"
 #include "Debug/GHDebug.h"
@@ -18,7 +18,14 @@ namespace GH::Debug
 
     FString ValidateLimits(const FGHInventorySnapshot& Stock, const FGHJournal& Journal, int32 WoodLimit, int32 MaterialLimit)
     {
-        if (Stock.WoodLimit == WoodLimit && Stock.MaterialLimit == MaterialLimit) return {};
+        if (Stock.Chest.Num() != MaterialCount()) return TEXT("仓库容量数据无效");
+        const bool bChanged = Stock.WoodLimit != WoodLimit || Stock.MaterialLimit != MaterialLimit;
+        if (!bChanged)
+        {
+            for (int32 Item = 0; Item < MaterialCount(); ++Item)
+                if (Stock.Quantity(Item, false) > Stock.Limit(Item)) return TEXT("仓库存量超过星球上限");
+            return {};
+        }
         if (Stock.Revision >= LastRegularVersion) return TEXT("库存版本已用尽");
         const auto Materials = Stock.Layout.Materials();
         if (!Materials) return TEXT("背包布局无效，无法复核容量");
@@ -31,10 +38,15 @@ namespace GH::Debug
             const int32 Limit = Next.Limit(Item);
             if ((*Materials)[Item] > Limit || Stock.Quantity(Item, false) > Limit)
                 return TEXT("新上限低于现有背包或箱子数量，请先整理物品");
-            if (!GH::Production::OrderFits(Journal.Order, Item, Limit))
+            bool bFits = true;
+            Journal.Production.ForEachOrder([&](const auto& Order)
+            {
+                bFits &= GH::Production::OrderFits(Order, Item, Limit);
+            });
+            if (!bFits)
                 return TEXT("容量无法容纳待退原料或工单成品");
         }
-        if (Players::CheckInventory(Next, Journal.Quest, Journal.Order) != EGHResult::Success)
+        if (Players::CheckInventory(Next, Journal.Quest, Journal.Production) != EGHResult::Success)
             return TEXT("剩余库存操作次数不足以完成委托或交付工单");
         return {};
     }
@@ -107,14 +119,7 @@ namespace GH::Debug
             if (auto Error = CheckPlayer(Bag->GetSnapshot(),Session->State()); !Error.IsEmpty()) return Error;
         }
         if (const auto* Mode = World->GetAuthGameMode<AGHInventoryGameMode>())
-        {
-            for (const auto& Pair : Mode->PlayerSlots())
-            {
-                const auto& Saved = Pair.Value.Offline;
-                if (!Saved) continue;
-                if (auto Error = CheckPlayer(Saved->Inventory.Snapshot,Saved->Session.Journal); !Error.IsEmpty()) return Error;
-            }
-        }
+            return Mode->CheckOfflineLimits(Amount(P::WoodLimit), Amount(P::MaterialLimit));
         return {};
     }
 }

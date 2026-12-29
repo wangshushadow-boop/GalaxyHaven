@@ -5,20 +5,6 @@
 #include "GHTrainingRules.generated.h"
 
 class AGHPlanetCharacter;
-class AGHTrainingBeast;
-
-// 横扫和远射不要求预选目标，但只能命中出手时本营地的那一代训练兽。
-struct FGHTrainingEncounter
-{
-    FGHTrainingEncounter() = default;
-    explicit FGHTrainingEncounter(const AGHPlanetCharacter& Pawn);
-    AGHTrainingBeast* Resolve(const AGHPlanetCharacter& Pawn) const;
-
-private:
-    TWeakObjectPtr<AGHTrainingBeast> Beast;
-    int32 Generation = 0;
-};
-
 USTRUCT()
 struct FGHGuardRules
 {
@@ -36,6 +22,15 @@ struct FGHGuardRules
 
     bool Valid() const;
     bool Covers(FVector Up, FVector Forward, FVector Incoming) const;
+};
+
+// 反击只提供攻击方的规则。护甲是否穿戴、格挡和闪避仍由角色在接触时判断。
+struct FGHCounterInput
+{
+    int32 Power = 0;
+    FGHGuardRules Guard;
+    TOptional<int32> PracticeArmor; // 仅练习模式有值，零护甲也是有效配置。
+    int32 Volley = 0;
 };
 
 USTRUCT()

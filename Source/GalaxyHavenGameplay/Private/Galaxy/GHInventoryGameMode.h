@@ -23,6 +23,7 @@ public:
 
 private:
     friend class AGHInventoryGameMode;
+    friend class UGHPlanetTravel;
     UFUNCTION(Server, Reliable)
     void ServerIdentify(const FString& Ticket, int32 ItemsVersion);
     void Disconnect();
@@ -80,12 +81,6 @@ struct FGHOfflinePlayer
     FGHSessionSnapshot Session;
 };
 
-struct FGHPlayerSlot
-{
-    TWeakObjectPtr<AGHInventoryPlayerController> Online;
-    TOptional<FGHOfflinePlayer> Offline;
-};
-
 UCLASS()
 class AGHInventoryGameMode : public AGameModeBase
 {
@@ -96,11 +91,10 @@ public:
     virtual void HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer) override;
     virtual bool PlayerCanRestart_Implementation(APlayerController* Player) override;
     virtual void Logout(AController* Exiting) override;
-    const TMap<int32, FGHPlayerSlot>& PlayerSlots() const { return Players; }
+    FString CheckOfflineLimits(int32 Wood, int32 Material) const;
 
 private:
     friend class AGHInventoryPlayerController;
     bool Join(AGHInventoryPlayerController& Player, const FString& Ticket);
     void Leave(AGHInventoryPlayerController& Player);
-    TMap<int32, FGHPlayerSlot> Players;
 };

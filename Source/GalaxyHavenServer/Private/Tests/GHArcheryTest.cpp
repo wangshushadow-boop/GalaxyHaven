@@ -86,7 +86,7 @@ bool FGHArcheryTest::RunTest(const FString&)
         const FVector Muzzle = Ranged.ShotOrigin();
         const FVector Side(0., 30., 0.);
         const FVector Eye = Muzzle + Side - Aim * 215.;
-        AGHBeast* Seen = nullptr;
+        AActor* Seen = nullptr;
         const auto Blocked = Ranged.ResolveSightPoint(Eye, Aim, &Seen);
         TestTrue(TEXT("准星与出箭点在墙面会合"), !Seen && Blocked &&
             Blocked->Equals(Muzzle + Aim * 395. + Side, .05));
@@ -279,7 +279,7 @@ bool FGHArcheryTest::RunTest(const FString&)
                     if (!TestTrue(TEXT("反击已锁定伤害"),Target->CounterInput().Power > 0)) return true;
                     const int32 Health = Rider->Health();
                     for (int32 I=0; I<Health && Rider->Health()>0; ++I)
-                        Rider->ReceiveCounterattack(*Target);
+                        Rider->ReceiveCounterattack(*Target, Target->CounterInput());
                     TestEqual(TEXT("骑乘中死亡"),Rider->Health(),0);
                 }
                 Equipment.ServerEndBow_Implementation(Request,true,Point);

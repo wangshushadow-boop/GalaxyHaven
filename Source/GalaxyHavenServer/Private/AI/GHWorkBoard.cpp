@@ -30,7 +30,7 @@ bool FWorkTicket::operator==(const FWorkTicket& Other) const
     return JobId == Other.JobId && Session.HasSameIndexAndSerialNumber(Other.Session) &&
         Worker.HasSameIndexAndSerialNumber(Other.Worker) && WorkerLife == Other.WorkerLife &&
         Station.HasSameIndexAndSerialNumber(Other.Station) && Scene.HasSameIndexAndSerialNumber(Other.Scene) &&
-        Action == Other.Action && DefinitionId == Other.DefinitionId && OrderId == Other.OrderId &&
+        Action == Other.Action && DefinitionId == Other.DefinitionId && PlaceId == Other.PlaceId && OrderId == Other.OrderId &&
         ExpiresAt == Other.ExpiresAt;
 }
 
@@ -54,15 +54,16 @@ bool FGHWorkBoard::IsAuthorized(const FWorkTicket& Ticket) const
         return false;
 
     const auto& J = Session->State();
-    if (!IsValid(J.Camp) || J.Order.Id != Ticket.OrderId ||
-        GH::Production::OrderStation(J, Ticket.Action) != Station) return false;
+    const auto* Place = J.Production.Find(Ticket.PlaceId);
+    if (!Place || !IsValid(J.Camp) || Place->Order.Id != Ticket.OrderId ||
+        GH::Production::OrderStation(J, Ticket.PlaceId) != Station) return false;
     if (Ticket.Action == EGHAction::Collect)
-        return GH::Production::CanCollectOrder(J.Order.Stage) && Ticket.DefinitionId == J.Order.DefinitionId;
-    return Ticket.Action == EGHAction::StartRecipe && GH::Production::CanStartOrder(J.Order.Stage);
+        return GH::Production::CanCollectOrder(Place->Order.Stage) && Ticket.DefinitionId == Place->Order.DefinitionId;
+    return Ticket.Action == EGHAction::StartRecipe && !Place->bLost && GH::Production::CanStartOrder(Place->Order.Stage);
 }
 
 TOptional<FWorkTicket> FGHWorkBoard::Authorize(UGHPlayerSession& Session, AGHPlanetCharacter& Worker,
-    AGHFieldStation& Station, EGHAction Action, int32 DefinitionId, double LifetimeSeconds)
+    AGHFieldStation& Station, EGHAction Action, int32 DefinitionId, double LifetimeSeconds, int32 PlaceId)
 {
     auto* Current = World.Get();
     auto* State = Current ? Current->GetGameState<AGHGalaxyGameState>() : nullptr;
@@ -70,14 +71,19 @@ TOptional<FWorkTicket> FGHWorkBoard::Authorize(UGHPlayerSession& Session, AGHPla
         DefinitionId <= 0 || !FMath::IsFinite(LifetimeSeconds) || LifetimeSeconds <= 0.) return {};
 
     const double Until = Current->GetTimeSeconds() + LifetimeSeconds;
+    const auto& Production = Session.State().Production;
+    // 营地可同时办理本地工单和多台已损毁设施的退料，后者必须明确原工位。
+    const auto* Place = PlaceId != INDEX_NONE ? Production.Find(PlaceId) :
+        Station.FloorId ? Production.Owned(Station) : Production.Find(0);
+    if (!Place) return {};
     FWorkTicket Ticket{LastJob + 1, &Session, &Worker, Worker.Actions().Life(), &Station,
-        State->Planet().Scene(), Action, DefinitionId, Session.State().Order.Id, Until};
+        State->Planet().Scene(), Action, DefinitionId, Place->Order.Id, Until, Place->Id};
     if (!FMath::IsFinite(Until) || !IsAuthorized(Ticket)) return {};
     if (Action == EGHAction::StartRecipe)
     {
         const auto Selection = GH::Journey::SelectDefinition(*State, Action, DefinitionId);
         if (!Selection.Line || Selection.Result != EGHResult::Success ||
-            (Selection.Line->FacilityId && Selection.Line->FacilityId != Station.FacilityId)) return {};
+            !Station.SupportsRecipe(Selection.Line->FacilityId)) return {};
     }
     if (Station.FloorId && !Station.HasSupport()) return {};
     Jobs.Add(++LastJob).Work.Ticket = Ticket;
@@ -126,7 +132,9 @@ TOptional<FWorkAssignment> FGHWorkBoard::TryClaim(uint64 JobId, AGHPlanetCharact
     if (!Inventory) return {};
     const auto& Bag = Inventory->GetSnapshot();
     const auto& J = Session.State();
-    FWorkSnapshot Snapshot{J.Revision, Bag.Revision, Bag.Layout.Version, J.Order.Id, J.Order.Stage};
+    const auto* Place = J.Production.Find(Ticket.PlaceId);
+    if (!Place) return {};
+    FWorkSnapshot Snapshot{J.Revision, Bag.Revision, Bag.Layout.Version, Place->Order.Id, Place->Order.Stage};
     if (Ticket.Action == EGHAction::StartRecipe)
     {
         const auto& Game = *World->GetGameState<AGHGalaxyGameState>();

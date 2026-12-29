@@ -47,34 +47,34 @@ bool FGHGatherCreditTest::RunTest(const FString&)
     {
         auto Limited = Bag;
         auto& Version = bLayout ? Limited.Layout.Version : Limited.Revision;
-        FGHQuestProgress Candidate;
+        FGHQuestLog Candidate;
         for (int32 Left = 0; Left < Offer.Target; ++Left)
         {
             Version = GH::Inventory::LastRegularVersion - Left;
             if (!TestTrue(TEXT("库存或格位写入不足，预览与接单均拒绝且不占用委托"),
                 PlanAcceptance(Saved.Journal, &Offer, &Limited) == R::InventoryLimit &&
                 PlanAcceptance(Saved.Journal, &Offer, &Limited, &Candidate) == R::InventoryLimit &&
-                !Candidate.Id && !Saved.Journal.Quest.Id)) return false;
+                !Candidate.Get(Offer.Id).Id && !Saved.Journal.Quest.Get(Offer.Id).Id)) return false;
         }
         Version = GH::Inventory::LastRegularVersion - Offer.Target;
         if (!TestTrue(TEXT("刚好够逐份入包时允许接单"),
             PlanAcceptance(Saved.Journal, &Offer, &Limited) == R::Success &&
             PlanAcceptance(Saved.Journal, &Offer, &Limited, &Candidate) == R::Success &&
-            Candidate.RemainingGather() == Offer.Target && Candidate.LastGatherOperation == Limited.Revision))
+            Candidate.Get(Offer.Id).RemainingGather() == Offer.Target && Candidate.Get(Offer.Id).LastGatherOperation == Limited.Revision))
             return false;
         FGHJournal Busy;
-        Busy.Order.Stage = EGHOrder::Running;
-        Busy.Order.FacilityId = 1;
-        auto& Pending = bLayout ? Busy.Order.Inputs : Busy.Order.Outputs;
+        Busy.Production.Places[0].Order.Stage = EGHOrder::Running;
+        Busy.Production.Places[0].Order.FacilityId = 1;
+        auto& Pending = bLayout ? Busy.Production.Places[0].Order.Inputs : Busy.Production.Places[0].Order.Outputs;
         Pending.Init(0, GH::Inventory::MaterialCount());
         Pending[Offer.Material] = Limited.Limit(Offer.Material) - Limited.Quantity(Offer.Material) - Offer.Target + 1;
         if (!TestTrue(TEXT("工单成品或退料也要占用空间，需多留一次清理写入"),
-            PlanAcceptance(Busy, &Offer, &Limited) == R::DeliveryBlocked && !Busy.Quest.Id)) return false;
+            PlanAcceptance(Busy, &Offer, &Limited) == R::DeliveryBlocked && !Busy.Quest.Get(Offer.Id).Id)) return false;
         --Version;
         TestTrue(TEXT("清理后可同时完成采集和工单"), PlanAcceptance(Busy, &Offer, &Limited) == R::Success);
 
         Busy.Quest = Candidate;
-        Busy.Quest.Progress = Offer.Target - 1;
+        Busy.Quest.Entries[0].Progress = Offer.Target - 1;
         Version = GH::Inventory::LastRegularVersion - 1;
         const int32 Space = Limited.Limit(Offer.Material) - Limited.Quantity(Offer.Material);
         Pending[Offer.Material] = Space - 1;
@@ -100,18 +100,18 @@ bool FGHGatherCreditTest::RunTest(const FString&)
     const auto Notify = [&]{ FHarvestReceipt::Publish(*PC, Before, Plan.Gains); };
     Notify();
     TestTrue(TEXT("试算和过期提交不通知任务"), Inventory->CommitSnapshot(MoveTemp(Next), Before,
-        Bag.Layout.Version + 1, Notify) == R::Stale && Journal.Revision == Start && !Journal.Quest.Progress);
+        Bag.Layout.Version + 1, Notify) == R::Stale && Journal.Revision == Start && !Journal.Quest.Get(Offer.Id).Progress);
     bool bObserved = false;
     Inventory->WearChanged.BindLambda([&](uint8, bool)
     {
-        bObserved = Bag.Revision == Before + 1 && Journal.Quest.Progress == 1;
+        bObserved = Bag.Revision == Before + 1 && Journal.Quest.Get(Offer.Id).Progress == 1;
     });
     const auto Result = Inventory->CommitSnapshot(MoveTemp(Next), Before, Bag.Layout.Version, Notify);
     Inventory->WearChanged.Unbind();
     if (!TestTrue(TEXT("库存观察者只看见已提交结果"),
         Result == R::Success && bObserved && Journal.Revision == Start + 1)) return false;
     Notify();
-    TestTrue(TEXT("同一次提交不重复推进"), Journal.Quest.Progress == 1 && Journal.Revision == Start + 1);
+    TestTrue(TEXT("同一次提交不重复推进"), Journal.Quest.Get(Offer.Id).Progress == 1 && Journal.Revision == Start + 1);
 
     FGHPlayerInventory Stored;
     Session->ReleasePlayer(Saved);
@@ -119,15 +119,15 @@ bool FGHGatherCreditTest::RunTest(const FString&)
     Inventory->RestorePlayer(MoveTemp(Stored));
     Session->RestorePlayer(MoveTemp(Saved));
     Notify();
-    TestTrue(TEXT("重连保留去重记录"), Journal.Quest.Progress == 1 &&
-        Journal.Quest.LastGatherOperation == Before + 1 && Journal.Revision == Start + 1);
+    TestTrue(TEXT("重连保留去重记录"), Journal.Quest.Get(Offer.Id).Progress == 1 &&
+        Journal.Quest.Get(Offer.Id).LastGatherOperation == Before + 1 && Journal.Revision == Start + 1);
 
     Session->ReleasePlayer(Saved);
     auto& Last = Saved.Journal;
     Last.Quest = {};
-    Last.Order.Stage = EGHOrder::Running;
-    Saved.RemainingSeconds = 60.f;
-    FGHQuestProgress Mining;
+    Last.Production.Places[0].Order.Stage = EGHOrder::Running;
+    Saved.Production.FindOrAdd(0).Remaining = 60.f;
+    FGHQuestLog Mining;
     Offer.Material = GH::Inventory::Stone;
     Offer.Target = 1;
     if (!TestTrue(TEXT("试算采石目标"), GH::Quests::AcceptQuest(Mining, &Offer, Bag.Revision) == R::Success))
@@ -147,16 +147,16 @@ bool FGHGatherCreditTest::RunTest(const FString&)
     Mixed[GH::Inventory::Soil] = Mixed[GH::Inventory::Stone] = 1;
     TestTrue(TEXT("命中目标的整批采集被拒，库存与进度均不变"),
         !DepositHarvest(*Inventory, Edge, Mixed, Error) && !Error.IsEmpty() &&
-        Bag.Revision == Edge && !Journal.Quest.Progress && Journal.Revision == MAX_int32 - 2);
+        Bag.Revision == Edge && !Journal.Quest.Get(Offer.Id).Progress && Journal.Revision == MAX_int32 - 2);
     TestTrue(TEXT("无关采集无需占用日志版本"),
         GH::Players::TransactionMatches({EGHAction::Mine, Journal.Revision, Edge, Bag.Layout.Version}, Journal, &Bag) &&
         DepositHarvest(*Inventory, Edge, Plan.Gains, Error));
     FHarvestReceipt::Publish(*PC, Edge, Plan.Gains);
-    TestTrue(TEXT("非目标金属正常入包"), Bag.Revision == Edge + 1 && !Journal.Quest.Progress);
+    TestTrue(TEXT("非目标金属正常入包"), Bag.Revision == Edge + 1 && !Journal.Quest.Get(Offer.Id).Progress);
 
     Session->ReleasePlayer(Saved);
     Last.Revision = MAX_int32 - 4;
-    Last.Quest.Material = GH::Inventory::Wood;
+    Last.Quest.Entries[0].Material = GH::Inventory::Wood;
     Session->RestorePlayer(MoveTemp(Saved));
     GH::Inventory::FAmounts Wood{};
     Wood[GH::Inventory::Wood] = 1;
@@ -165,9 +165,9 @@ bool FGHGatherCreditTest::RunTest(const FString&)
     FHarvestReceipt::Publish(*PC, Edge + 1, Wood);
     auto Completed = Journal.Quest;
     auto Wallet = Journal.Wallet;
-    if (!TestTrue(TEXT("交单不占用工单保留版本"), Completed.Stage == EGHQuest::Ready &&
+    if (!TestTrue(TEXT("交单不占用工单保留版本"), Completed.Get(Offer.Id).Stage == EGHQuest::Ready &&
         !Journal.CanAdvance(EGHAction::Trade) && Journal.CanAdvance(EGHAction::TurnIn) &&
-        GH::Players::TurnIn(Completed, Wallet) == R::Success)) return false;
+        GH::Players::TurnIn(Completed, Offer.Id, Wallet) == R::Success)) return false;
     Session->CommitQuest(MoveTemp(Completed), Wallet);
     TestTrue(TEXT("工单仍可完工与领取"), Journal.Wallet.Balance == 75 &&
         Journal.Revision == MAX_int32 - 2 && !Journal.CanAdvance());
@@ -194,11 +194,11 @@ bool FGHGatherCreditTest::RunTest(const FString&)
     };
     const auto Deposit = [&]{ return Inventory->ApplyMaterials(Plan.Gains, Bag.Revision, Error); };
     TestTrue(TEXT("普通入库不能占用预留，批量采集释放两次写入，余下两份仍可逐次入包"),
-        !Deposit() && Bag.ChangesLeft() == 5 && !Journal.Quest.Progress &&
-        Gather(3) && Journal.Quest.RemainingGather() == 2 &&
-        Deposit() && Deposit() && !Deposit() && Bag.ChangesLeft() == 2 && Journal.Quest.Progress == 3 &&
-        Gather(1) && Gather(1) && !Bag.ChangesLeft() && Journal.Quest.Stage == EGHQuest::Ready &&
-        !Journal.Quest.RemainingGather() && Journal.Quest.ReservedRevisions() == 1);
+        !Deposit() && Bag.ChangesLeft() == 5 && !Journal.Quest.Get(Offer.Id).Progress &&
+        Gather(3) && Journal.Quest.Get(Offer.Id).RemainingGather() == 2 &&
+        Deposit() && Deposit() && !Deposit() && Bag.ChangesLeft() == 2 && Journal.Quest.Get(Offer.Id).Progress == 3 &&
+        Gather(1) && Gather(1) && !Bag.ChangesLeft() && Journal.Quest.Get(Offer.Id).Stage == EGHQuest::Ready &&
+        !Journal.Quest.Get(Offer.Id).RemainingGather() && Journal.Quest.ReservedRevisions() == 1);
     return true;
 }
 #endif

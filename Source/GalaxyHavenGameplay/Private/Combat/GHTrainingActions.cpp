@@ -1,17 +1,17 @@
 #include "Action/GHActions.h"
-#include "Combat/GHTrainingBeast.h"
+#include "Combat/GHCombatTarget.h"
 #include "Engine/World.h"
 #include "Planet/GHPlanetCharacter.h"
-#include <gametools/combat/contact.hpp>
 #include <gametools/combat/hit_window.hpp>
 
-bool UGHActions::StartTraining(EGHMotion Move, AGHTrainingBeast& Beast)
+bool UGHActions::StartTraining(EGHMotion Move, AActor& Actor)
 {
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
     if (!Pawn.HasAuthority() || bCommittingMelee || !UGHTrainingRules::PracticeEnabled() ||
         (Move != EGHMotion::Guard && Move != EGHMotion::MultiHit)) return false;
+    const auto* Target = GH::Combat::Eligible(&Actor, Pawn);
     if (Authoritative.PressId || Authoritative.QueuedId || !Allows(Move) ||
-        Pawn.HeldItem() != EGHHeldItem::Empty || !Beast.Brain || !Beast.Health() || !Beast.CanReach(Pawn))
+        Pawn.HeldItem() != EGHHeldItem::Empty || !Target || !Target->CanReach(Pawn))
         return false;
 
     const FGHTrainingSnapshot Rules(GetWorld());
@@ -35,10 +35,10 @@ bool UGHActions::StartTraining(EGHMotion Move, AGHTrainingBeast& Beast)
     if (Active.Instance)
     {
         const int32 Serial = Authoritative.Serial;
-        const int32 Encounter = Beast.Encounter();
+        const int32 Encounter = Target->Encounter();
         AdvanceMelee(Now(), true);
-        if (!IsValid(this) || !IsValid(&Pawn) || Authoritative.Serial != Serial || !IsValid(&Beast) ||
-            Beast.Encounter() != Encounter || !Beast.Health() || !Beast.CanReach(Pawn)) return false;
+        if (!IsValid(this) || !IsValid(&Pawn) || Authoritative.Serial != Serial ||
+            !GH::Combat::Eligible(&Actor, Pawn) || Target->Encounter() != Encounter || !Target->CanReach(Pawn)) return false;
     }
     Publish(Frame);
     if (Move == EGHMotion::MultiHit)
@@ -46,7 +46,7 @@ bool UGHActions::StartTraining(EGHMotion Move, AGHTrainingBeast& Beast)
         Swing.Serial = Authoritative.Serial;
         Swing.Life = LifeId;
         Swing.Rules = MultiHit;
-        Swing.Targets.Add(FSwingTarget{&Beast, Beast.Encounter()});
+        Swing.Targets.Add(FSwingTarget{&Actor, Target->Encounter()});
         RefreshTickEnabled();
     }
     Pawn.Hands().StopUse();
@@ -114,23 +114,28 @@ void UGHActions::AdvanceSwing()
 
 bool UGHActions::TrySegment(FSwingTarget& Target, uint32 Segment)
 {
-    using namespace gametools::combat;
     const uint8 Bit = uint8(1u << Segment);
+    if (Target.HitMask & Bit) return false;
     auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
-    auto* Beast = Target.Beast.Get();
-    if ((Target.HitMask & Bit) || !Beast || Beast->Encounter() != Target.Encounter ||
-        !Beast->Brain || !Beast->Health() || !Beast->CanReach(Pawn) || !Beast->SettlePoison()) return false;
+    auto* Actor = Target.Actor.Get();
+    auto* Receiver = GH::Combat::Eligible(Actor, Pawn);
+    const int32 Serial = Swing.Serial;
+    const int32 Generation = Target.Encounter;
+    if (!Receiver || Receiver->Encounter() != Generation || !Receiver->CanReach(Pawn) ||
+        !Receiver->SettleEffects() || !IsValid(this) || Swing.Serial != Serial ||
+        !GH::Combat::Eligible(Actor, Pawn) || Receiver->Encounter() != Generation) return false;
 
-    const DamagePart Parts[]{{Swing.Rules.Power}};
-    const auto Result = resolve_contact({Parts}, {Beast->Health()}, {}, {});
-    if (Result.hit.status != HitStatus::Success) return false;
-    Target.HitMask |= Bit;
-    UE_LOG(LogTemp, Display, TEXT("Training multi life=%d serial=%d encounter=%d segment=%u applied=%d hp=%d down=%d"),
-        LifeId, Swing.Serial, Target.Encounter, Segment, Result.hit.applied, Result.hit.after.hp, Result.hit.downed_now);
-    auto Event = FGHImpactEvent::Contact(Pawn, *Beast, EGHImpactSource::Practice, Beast->GetActorLocation(),
-        (Pawn.GetActorLocation() - Beast->GetActorLocation()).GetSafeNormal());
+    auto Event = FGHImpactEvent::Contact(Pawn, *Actor, EGHImpactSource::Practice, Actor->GetActorLocation(),
+        Pawn.GetActorLocation() - Actor->GetActorLocation());
     Event.Segment = uint8(Segment);
-    Beast->CommitHit(Pawn, Result.hit, Event);
+    Target.HitMask |= Bit;
+    if (!Receiver->Strike(Pawn, Swing.Rules.Power, Event, 0))
+    {
+        if (IsValid(this) && Swing.Serial == Serial) Target.HitMask &= ~Bit;
+        return false;
+    }
+    UE_LOG(LogTemp, Display, TEXT("Training multi life=%d serial=%d encounter=%d segment=%u applied=%d hp=%d down=%d"),
+        Event.Life, Serial, Generation, Segment, Event.Applied, IsValid(Actor) ? Receiver->Health() : 0, Event.bDowned);
     if (IsValid(&Pawn)) PublishImpact(Event);
     return true;
 }

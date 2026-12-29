@@ -1,8 +1,7 @@
 #include "Combat/GHArrow.h"
 #include "Building/GHBuildingState.h"
-#include "Combat/GHBeast.h"
+#include "Combat/GHCombatTarget.h"
 #include "Components/SceneComponent.h"
-#include "EngineUtils.h"
 #include "GameFramework/GameStateBase.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Net/UnrealNetwork.h"
@@ -19,34 +18,40 @@ bool GH::Archery::EnsureShot(const UWorld& World, FVector Start, FVector Directi
     return Scene && Scene->EnsureSight(Start, Start + Direction * Length, Radius);
 }
 
-static AGHBeast* TraceArrowSegment(const AGHPlanetCharacter& Shooter, const FGHTrainingEncounter* Training, FVector Start,
+static AActor* TraceArrowSegment(const AGHPlanetCharacter& Shooter, const FGHTargetScope* Scope, FVector Start,
     FVector Direction, double Length, double Radius, double& Distance, FHitResult* Surface,
-    TConstArrayView<AGHBeast*> Ignored)
+    TConstArrayView<AActor*> Ignored)
 {
     auto* World = Shooter.GetWorld();
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(BowSight),true,&Shooter);
     FHitResult Wall;
     const bool Blocked = World->LineTraceSingleByChannel(Wall,Start,Start + Direction*Length,ECC_Visibility,Query);
     Distance = Blocked ? FMath::Max(0.,double(Wall.Distance)-UE_KINDA_SMALL_NUMBER) : Length;
-    AGHBeast* First = nullptr;
-    // 兽只在客户端有外观，服务端用球体求线段的入点，避免高速箭穿过目标或薄墙。
-    for (auto* Beast : TActorRange<AGHBeast>(World))
+    // 有实体碰撞的目标沿用 UE 首击。没有碰撞代理时按球体入点判断，遮挡与球体同距时遮挡优先。
+    AActor* First = nullptr;
+    GH::Combat::VisitEligible(Shooter,Scope,[&](AActor& Actor, IGHCombatTarget&)
     {
-        if (!Beast->Health() || Ignored.Contains(Beast) || !Beast->CanReceiveArrow(Shooter, Training)) continue;
-        const FVector Center = Beast->GetActorLocation();
+        if (Ignored.Contains(&Actor)) return;
+        const FVector Center = Actor.GetActorLocation();
         const auto Hit = gametools::math::segment_sphere_entry(GH::Axes(Center-Start),GH::Axes(Direction),Distance,Radius);
-        if (!Hit || *Hit >= Distance) continue;
-        // 球的前缘可能从墙后探出。墙体与目标同时接触时遮挡优先。
-        if (World->LineTraceTestByChannel(Start,Center,ECC_Visibility,Query)) continue;
-        First = Beast;
+        if (!Hit || *Hit >= Distance) return;
+        FCollisionQueryParams Sight = Query;
+        Sight.AddIgnoredActor(&Actor);
+        if (World->LineTraceTestByChannel(Start,Center,ECC_Visibility,Sight)) return;
+        First = &Actor;
         Distance = *Hit;
+    });
+    if (!First && Blocked && !Ignored.Contains(Wall.GetActor()) && GH::Combat::Eligible(Wall.GetActor(), Shooter, Scope))
+    {
+        First = Wall.GetActor();
+        Distance = Wall.Distance;
     }
     // 只有第一接触面是环境时才返回它，避免打中怪物后又在背后的墙上留下弹孔。
     if (Surface) *Surface = Blocked && !First ? Wall : FHitResult{};
     return First;
 }
 
-AGHBeast* GH::Archery::Trace(const AGHPlanetCharacter& Shooter, FVector Start,
+AActor* GH::Archery::Trace(const AGHPlanetCharacter& Shooter, FVector Start,
     FVector Direction, double Length, double Radius, double& Distance)
 {
     Distance = Length;
@@ -54,19 +59,23 @@ AGHBeast* GH::Archery::Trace(const AGHPlanetCharacter& Shooter, FVector Start,
     return TraceArrowSegment(Shooter, nullptr, Start, Direction, Length, Radius, Distance, nullptr, {});
 }
 
-AGHBeast* GH::Archery::TraceShot(FGHArrowSource Source, const FGHTrainingEncounter& Training, FVector Start,
+AActor* GH::Archery::TraceShot(FGHArrowSource Source, const FGHTargetScope& Scope, FVector Start,
     FVector Direction, double Length, double Radius, double& Distance, FHitResult& Surface)
 {
     const auto* Shooter = Source.Get();
     if (!Shooter || !Shooter->HasAuthority() || Shooter->GetNetMode() != NM_DedicatedServer) return nullptr;
     GH::Combat::PrepareSight(*Shooter->GetWorld());
 
-    // 击败回调可能重置同一只兽或改变遮挡。重查完整线段，跳过本次已失效的目标。
-    TArray<AGHBeast*, TInlineAllocator<2>> Ignored;
+    // 击败回调可能重置同一目标或改变遮挡。重查完整线段，跳过本次已失效的目标。
+    TArray<AActor*, TInlineAllocator<2>> Ignored;
     while (Source.Get())
     {
-        auto* First = TraceArrowSegment(*Shooter, &Training, Start, Direction, Length, Radius, Distance, &Surface, Ignored);
-        if (!First || First->SettlePoison()) return First;
+        auto* First = TraceArrowSegment(*Shooter, &Scope, Start, Direction, Length, Radius, Distance, &Surface, Ignored);
+        if (!First) return nullptr;
+        auto* Target = CastChecked<IGHCombatTarget>(First);
+        const int32 Generation = Target->Encounter();
+        if (Target->SettleEffects() && Source.Get() && IsValid(First) && Target->Encounter() == Generation &&
+            GH::Combat::Eligible(First, *Shooter, &Scope)) return First;
         Ignored.Add(First);
     }
     return nullptr;
@@ -132,7 +141,7 @@ void AGHArrow::Tick(float DeltaSeconds)
     TGuardValue<bool> Tracing(bTracing, true);
     double Step = 0.;
     FHitResult Surface;
-    auto* Beast = GH::Archery::TraceShot(Source,Training,GetActorLocation(),Direction,End-Travel,Radius,Step,Surface);
+    auto* Actor = GH::Archery::TraceShot(Source,Scope,GetActorLocation(),Direction,End-Travel,Radius,Step,Surface);
     if (!IsValid(this)) return;
     auto* Pawn = Source.Get();
     if (!Pawn)
@@ -140,7 +149,8 @@ void AGHArrow::Tick(float DeltaSeconds)
         Destroy();
         return;
     }
-    const bool Hit = Beast || Surface.bBlockingHit;
+    const int32 Generation = GH::Combat::Generation(Actor);
+    const bool Hit = Actor || Surface.bBlockingHit;
     Travel = Hit ? Travel+float(Step) : End;
     SetActorLocation(Origin+Direction*Travel);
     if (!Hit && Travel < Range) return;
@@ -150,8 +160,9 @@ void AGHArrow::Tick(float DeltaSeconds)
     ForceNetUpdate();
     SetLifeSpan(StaySeconds);
     // 移动箭体可触发同步回调，提交伤害前仍须属于发射时的遭遇。
-    if (IsValid(Beast) && Source.Get() && Beast->CanReceiveArrow(*Pawn, &Training))
-        Beast->RangedHit(*Pawn,GetActorLocation(),Power,ShotId,EGHImpactSource::Arrow,Direction,bFullDraw,Effect);
+    auto* Target = Source.Get() ? GH::Combat::Eligible(Actor,*Pawn,&Scope) : nullptr;
+    if (Target && Target->Encounter() == Generation)
+        Target->RangedHit(*Pawn,GetActorLocation(),Power,ShotId,EGHImpactSource::Arrow,Direction,bFullDraw,Effect);
     else if (Effect.Kind == FGHArrowEffect::EKind::Fire && Surface.IsValidBlockingHit())
     {
         if (auto* Game = GetWorld()->GetGameState<AGHGalaxyGameState>())

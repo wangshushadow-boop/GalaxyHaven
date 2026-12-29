@@ -23,21 +23,21 @@ bool FGHProgressPlansTest::RunTest(const FString&)
     Offer.Target = 1;
     Offer.MonsterId = 2;
     Offer.Reward = 9;
-    FGHQuestProgress Quest;
+    FGHQuestLog Quest;
     FGHWallet Wallet;
     if (!TestTrue(TEXT("接单时锁定目标与报酬"), Quests::AcceptQuest(Quest, &Offer) == R::Success)) return false;
     Offer.Reward = 15;
     TestTrue(TEXT("同编号的营地击败不计入野外委托"),
         !Quests::CreditDefeat(Quest, EGHQuestKind::Defeat, Offer.MonsterId) &&
-        Players::TurnIn(Quest, Wallet) == R::NotReady && !Wallet.Balance);
+        Players::TurnIn(Quest, Offer.Id, Wallet) == R::NotReady && !Wallet.Balance);
     if (!TestTrue(TEXT("按任务目标推进一次"), Quests::CreditDefeat(Quest, Offer.Kind, Offer.MonsterId))) return false;
     Wallet.Balance = MAX_int64 - 8;
     TestTrue(TEXT("无法全额入账时保留交单资格"),
-        Players::TurnIn(Quest, Wallet) == R::WalletLimit && Wallet.Balance == MAX_int64 - 8 &&
-        Quest.Stage == EGHQuest::Ready && Quest.Claimed.IsEmpty());
+        Players::TurnIn(Quest, Offer.Id, Wallet) == R::WalletLimit && Wallet.Balance == MAX_int64 - 8 &&
+        Quest.Get(Offer.Id).Stage == EGHQuest::Ready);
     Wallet.Balance = 0;
-    TestTrue(TEXT("重试只按原价交单一次"), Players::TurnIn(Quest, Wallet) == R::Success &&
-        Players::TurnIn(Quest, Wallet) == R::Already && Wallet.Balance == 9 && Quest.Claimed.Num() == 1);
+    TestTrue(TEXT("重试只按原价交单一次"), Players::TurnIn(Quest, Offer.Id, Wallet) == R::Success &&
+        Players::TurnIn(Quest, Offer.Id, Wallet) == R::Already && Wallet.Balance == 9 && Quest.Get(Offer.Id).Stage == EGHQuest::Claimed);
 
     FGHSkillBook Book;
     FGHSkillDefinition Skill;
@@ -49,6 +49,56 @@ bool FGHProgressPlansTest::RunTest(const FString&)
     Skill.LearnPrice = 9;
     TestTrue(TEXT("重复学习不再扣款"), Players::Learn(Book, Wallet, &Skill) == R::Success &&
         Players::Learn(Book, Wallet, &Skill) == R::Already && !Wallet.Balance && Book.Learned.Num() == 1);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGHConcurrentQuestsTest, "GalaxyHaven.Progress.ConcurrentQuests",
+    EAutomationTestFlags::ServerContext | EAutomationTestFlags::EngineFilter)
+
+bool FGHConcurrentQuestsTest::RunTest(const FString&)
+{
+    using namespace GH;
+    using namespace GH::Quests;
+    using R = EGHResult;
+    FGHQuestLog Log;
+    FGHQuestDefinition Offer;
+    Offer.Id = 1;
+    Offer.Kind = EGHQuestKind::FieldHunt;
+    Offer.MonsterId = 6101;
+    Offer.Target = 2;
+    Offer.Reward = 10;
+    if (!TestTrue(TEXT("接取野外委托"), AcceptQuest(Log, &Offer) == R::Success)) return false;
+    const int32 AtHit = Log.Entries.Num();
+    Offer.Id = 2;
+    TestTrue(TEXT("接单前的命中不会追溯计入新委托"), AcceptQuest(Log, &Offer) == R::Success &&
+        CreditDefeat(Log, Offer.Kind, Offer.MonsterId, AtHit) && Log.Get(1).Progress == 1 && !Log.Get(2).Progress);
+    TestTrue(TEXT("同目标并行推进，完成后不再累加"), CreditDefeat(Log, Offer.Kind, Offer.MonsterId) &&
+        Log.Get(1).Stage == EGHQuest::Ready && Log.Get(2).Progress == 1 &&
+        CreditDefeat(Log, Offer.Kind, Offer.MonsterId) && Log.Get(1).Progress == 2 && Log.Get(2).Stage == EGHQuest::Ready);
+    FGHWallet Wallet;
+    TestTrue(TEXT("可逆序按编号交单且各自只奖励一次"), Players::TurnIn(Log, 2, Wallet) == R::Success &&
+        Players::TurnIn(Log, 2, Wallet) == R::Already && Players::TurnIn(Log, 1, Wallet) == R::Success &&
+        Wallet.Balance == 20 && !Log.ReservedRevisions());
+
+    Offer.Kind = EGHQuestKind::Gather;
+    Offer.MonsterId = 0;
+    const auto Gather = [&](int32 Id, uint8 Material, int32 Count)
+    {
+        Offer.Id = Id;
+        Offer.Material = Material;
+        Offer.Target = Count;
+        return AcceptQuest(Log, &Offer, 10) == R::Success;
+    };
+    if (!TestTrue(TEXT("同材料共享采集额度，异材料分别预留"), Gather(3, Inventory::Metal, 3) &&
+        Gather(4, Inventory::Metal, 5) && Gather(5, Inventory::Wood, 2) &&
+        Log.GatherNeeds()[Inventory::Metal] == 5 && Log.GatherNeeds()[Inventory::Wood] == 2 &&
+        Log.ReservedRevisions() == 10)) return false;
+    Inventory::FAmounts Amounts{};
+    Amounts[Inventory::Metal] = 4;
+    Amounts[Inventory::Wood] = 1;
+    TestTrue(TEXT("同一笔多材料提交对每份委托只结算一次"), CreditGather(Log, Amounts, 11) &&
+        !CreditGather(Log, Amounts, 11) && Log.Get(3).Stage == EGHQuest::Ready &&
+        Log.Get(4).Progress == 4 && Log.Get(5).Progress == 1 && Log.ReservedRevisions() == 5);
     return true;
 }
 

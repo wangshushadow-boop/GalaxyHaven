@@ -25,7 +25,8 @@ public:
     FReply ResetView();
     FReply CenterSelection();
     FReply SelectHome();
-    bool IsActiveSelected() const { return View.Selected == ActiveIndex; }
+    bool HasSelection() const { return Chart.Planets.IsValidIndex(View.Selected); }
+    bool IsActiveSelected() const { return HasSelection() && View.Selected == ActiveIndex; }
     int32 ZoomPercent() const { return FMath::RoundToInt(View.Camera.Magnification() * 100); }
     const FGHChartPlanet& Selected() const { return Chart.Planets[View.Selected]; }
     const FSlateBrush* Portrait() const { return &Sprites[View.Selected].Brush; }

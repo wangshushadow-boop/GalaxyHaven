@@ -1,5 +1,6 @@
 #include "Planet/GHTerrainToolComponent.h"
 #include "Planet/GHPlanetCharacter.h"
+#include "Interaction/GHSiteRay.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHFallenRock.h"
 #include "Building/GHBuildingDebris.h"
@@ -13,6 +14,8 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Resource/GHHarvest.h"
 
+using GH::Interaction::ESiteResult;
+
 namespace
 {
     UGHInventoryComponent* InventoryOf(const AGHPlanetCharacter& Walker)
@@ -20,6 +23,25 @@ namespace
         const auto* Controller = Walker.GetController();
         return Controller ? Controller->FindComponentByClass<UGHInventoryComponent>() : nullptr;
     }
+}
+
+static ESiteResult TraceTerrain(const AGHPlanetCharacter& Pawn, FVector Eye, FVector Aim,
+    FHitResult& Hit, const GH::Planet::FDrillStroke* Stroke)
+{
+    using namespace GH::Planet;
+    const GH::Interaction::FSiteArea Area{Pawn.GetActorLocation(), GH::Debug::Read(Pawn.GetWorld(), EGHParam::TerrainReach)};
+    const double DistanceSq = FVector::DistSquared(Eye, Area.Center);
+    const double Length = DistanceSq > FMath::Square(900.) ? FTerrainBrush::ProbeCm + 2. : 3000.;
+    GH::Interaction::FSiteRay Ray(Pawn, Eye, Aim, Hit, false);
+    if (DistanceSq > FMath::Square(Area.RadiusCm + Length) || !Ray.Cast(Length)) return ESiteResult::Miss;
+    if (Stroke) Stroke->Project(Eye, Ray.Aim, Length, Hit);
+    if (const auto Result = Ray.Check(Area); Result != ESiteResult::Ready) return Result;
+    // 肩部视线忽略目标本身。树干与地表共用场景，只排除命中组件。
+    if (Cast<AGHFallenRock>(Hit.GetActor()) || Cast<AGHBuildingDebris>(Hit.GetActor()))
+        Ray.Query.AddIgnoredActor(Hit.GetActor());
+    else if (Hit.GetComponent() && Ray.Scene->TreeId(Hit.GetComponent()) != INDEX_NONE)
+        Ray.Query.AddIgnoredComponent(Hit.GetComponent());
+    return Ray.CheckBody();
 }
 
 double GH::Planet::FTerrainBrush::CuttingRadiusCm() const
@@ -109,38 +131,38 @@ AGHPlanetCharacter& UGHTerrainToolComponent::Character() const
     return *CastChecked<AGHPlanetCharacter>(GetOwner());
 }
 
-GH::Planet::EBrushResult UGHTerrainToolComponent::TraceBrush(GH::Planet::FTerrainBrush Brush,
+ESiteResult UGHTerrainToolComponent::TraceBrush(GH::Planet::FTerrainBrush Brush,
     FVector Eye, FVector Aim, FHitResult& Hit, const GH::Planet::FDrillStroke* Stroke) const
 {
     using namespace GH::Planet;
     Brush.Tune(GetWorld());
-    if (!Brush.IsValid()) return EBrushResult::Miss;
-    const auto Result = Character().TraceSite(Eye,Aim,Hit,AGHPlanetCharacter::ESiteTrace::Terrain,nullptr,Stroke);
-    if (Result != EBrushResult::Ready) return Result;
-    if (!Hit.GetComponent()) return Stroke && Brush.Tool == ETool::Dig ? EBrushResult::Ready : EBrushResult::Miss;
+    if (!Brush.IsValid()) return ESiteResult::Miss;
+    const auto Result = TraceTerrain(Character(),Eye,Aim,Hit,Stroke);
+    if (Result != ESiteResult::Ready) return Result;
+    if (!Hit.GetComponent()) return Stroke && Brush.Tool == ETool::Dig ? ESiteResult::Ready : ESiteResult::Miss;
     if (Brush.Tool == ETool::Dig)
     {
         if (const auto* Scene = Cast<AGHHomeScene>(Hit.GetActor()); Scene && Scene->TreeId(Hit.GetComponent()) != INDEX_NONE)
-            return EBrushResult::Ready;
-        if (Cast<AGHFallenRock>(Hit.GetActor())) return EBrushResult::Ready;
+            return ESiteResult::Ready;
+        if (Cast<AGHFallenRock>(Hit.GetActor())) return ESiteResult::Ready;
         if (const auto* Group = Cast<AGHBuildingDebris>(Hit.GetActor()))
-            return Group->IsActiveGroup() ? EBrushResult::Ready : EBrushResult::Miss;
+            return Group->IsActiveGroup() ? ESiteResult::Ready : ESiteResult::Miss;
         if (const auto* Box = Cast<UGHBuildingBox>(Hit.GetComponent()))
         {
             const auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>();
             const auto& Parts = State->Planet().Structures().Pieces();
-            if (!Parts.IsValidIndex(Box->PieceIndex)) return EBrushResult::Miss;
+            if (!Parts.IsValidIndex(Box->PieceIndex)) return ESiteResult::Miss;
             const auto& Part = Parts[Box->PieceIndex];
-            if (!Part.Active() || !Part.Owns(Box)) return EBrushResult::Miss;
+            if (!Part.Active() || !Part.Owns(Box)) return ESiteResult::Miss;
             // 完整刀具由本次按压和命中面确定。CheckOpening 对所有实际切中的构件统一预检。
-            return EBrushResult::Ready;
+            return ESiteResult::Ready;
         }
     }
-    if (!Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) return EBrushResult::Miss;
+    if (!Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface"))) return ESiteResult::Miss;
     auto* Scene = Cast<AGHHomeScene>(Hit.GetActor());
     const double Radius = Brush.RadiusCm() + (Brush.Tool == ETool::Fill ?
         GH::Debug::Read(GetWorld(), EGHParam::TerrainClearance) : 0.);
-    if (!Scene || !Scene->EnsureMovement(Hit.ImpactPoint, Hit.ImpactPoint, Radius)) return EBrushResult::Pending;
+    if (!Scene || !Scene->EnsureMovement(Hit.ImpactPoint, Hit.ImpactPoint, Radius)) return ESiteResult::Pending;
 
     // 填土时为胶囊和插值误差留出空间，防止角色被埋进新网格。
     if (Brush.Tool == ETool::Fill)
@@ -148,14 +170,14 @@ GH::Planet::EBrushResult UGHTerrainToolComponent::TraceBrush(GH::Planet::FTerrai
         const FVector Target = Hit.ImpactPoint;
         // 检查现场所有玩家，包括发起者和正在经过施工区域的其他玩家。
         if (GetWorld()->OverlapAnyTestByObjectType(Target, FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn),
-            FCollisionShape::MakeSphere(Radius))) return EBrushResult::Overlap;
+            FCollisionShape::MakeSphere(Radius))) return ESiteResult::Overlap;
         // 填土不能覆盖已落地的岩块、树干或建筑。
         FCollisionObjectQueryParams Objects(ECC_PhysicsBody);
         Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
         if (GetWorld()->OverlapAnyTestByObjectType(Target, FQuat::Identity, Objects,
-            FCollisionShape::MakeSphere(Brush.RadiusCm()))) return EBrushResult::Overlap;
+            FCollisionShape::MakeSphere(Brush.RadiusCm()))) return ESiteResult::Overlap;
     }
-    return EBrushResult::Ready;
+    return ESiteResult::Ready;
 }
 
 int32 UGHTerrainToolComponent::SubmitTerrain(const FGHTerrainRequest& Request)
@@ -233,10 +255,10 @@ void UGHTerrainToolComponent::ServerEditTerrain_Implementation(const FGHTerrainR
         const auto* Stroke = Request.DrillStroke && Request.DrillStroke == LastCut.Id &&
             Request.TargetPiece == LastCut.TargetId && !Request.MovingTarget.IsStale() &&
             Request.MovingTarget == LastCut.Moving && Request.TreeId == INDEX_NONE ? &LastCut : nullptr;
-        const auto Result = Walker.TraceSite(Request.Eye,Request.Aim,Hit,AGHPlanetCharacter::ESiteTrace::Terrain,nullptr,Stroke);
-        if (Result == GH::Planet::EBrushResult::Pending)
+        const auto Result = TraceTerrain(Walker,Request.Eye,Request.Aim,Hit,Stroke);
+        if (Result == ESiteResult::Pending)
             Feedback = GH::Building::PlacementMessage(GH::Building::EPlacement::Pending);
-        const bool bApplied = Walker.HeldItem() == EGHHeldItem::Drill && Result == GH::Planet::EBrushResult::Ready &&
+        const bool bApplied = Walker.HeldItem() == EGHHeldItem::Drill && Result == ESiteResult::Ready &&
             (Hit.GetComponent() || Stroke) &&
             FVector::DistSquared(Request.ImpactPoint,Hit.ImpactPoint) <= FMath::Square(MovingTarget ? 60. : 2.) &&
             DrillObject(Hit,Request,Brush,Feedback);
@@ -274,9 +296,9 @@ TArray<FIntVector> UGHTerrainToolComponent::EditTerrain(GH::Planet::FTerrainBrus
     Brush.Tune(GetWorld());
     FHitResult Hit;
     const auto Result = TraceBrush(Brush, Eye, Aim, Hit);
-    if (Result != GH::Planet::EBrushResult::Ready || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")))
+    if (Result != ESiteResult::Ready || !Hit.GetComponent()->ComponentHasTag(TEXT("HomeSurface")))
     {
-        if (Feedback && Result == GH::Planet::EBrushResult::Pending)
+        if (Feedback && Result == ESiteResult::Pending)
             *Feedback = GH::Building::PlacementMessage(GH::Building::EPlacement::Pending);
         UE_LOG(LogTemp, Verbose, TEXT("GalaxyHaven terrain rejected tool=%d result=%d"), int32(Brush.Tool), int32(Result));
         return {};

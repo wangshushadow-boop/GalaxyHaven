@@ -44,14 +44,14 @@ def published_version(case, data):
                 or data.count("Quest defeat player=") != 2):
             print("同场贡献者或个人掉落次数不符", grants)
             return None
-        # 每人接单、交单各一次，战利品依次经历满包、入包、重复领取拒绝。
+        # 每人并行接两单、交一单，战利品依次经历满包、入包、重复领取拒绝。
         events = re.findall(r"Journey id=\d+ action=(9|12|13) owner=(\S+) result=(\d+) replay=0\b", data)
         owners = {owner for _, owner, _ in events}
         if len(owners) != 2:
             return None
         for owner in owners:
             awards = [(op, result) for op, who, result in events if who == owner and (op == "13" or result == "0")]
-            if awards != [("9", "0"), ("13", "4"), ("13", "0"), ("13", "7"), ("12", "0")]:
+            if awards != [("9", "0"), ("9", "0"), ("13", "4"), ("13", "0"), ("13", "7"), ("12", "0")]:
                 print("专服委托或领取次数不符", owner, awards)
                 return None
         return serial

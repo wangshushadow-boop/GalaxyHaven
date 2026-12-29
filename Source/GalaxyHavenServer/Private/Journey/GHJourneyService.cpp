@@ -28,6 +28,7 @@ EGHResult FGHJourneyService::Decide(UGHPlayerSession& Session, const FGHJourneyR
         if (Kind == ERoute::Equipment ? Request.EquipmentSlot < 0 : Request.EquipmentSlot != INDEX_NONE)
             return EGHResult::Invalid;
         if (Kind != ERoute::StockCraft && Request.Stock != FGHStockCraftIntent{}) return EGHResult::Invalid;
+        if (Kind != ERoute::Production && Request.PlaceId) return EGHResult::Invalid;
         Context.Selection = GH::Journey::SelectDefinition(*State, Request.Action, Request.DefinitionId, Request.CatalogVersion);
         if (Context.Selection.Result != EGHResult::Success) return Context.Selection.Result;
     }
@@ -44,7 +45,7 @@ EGHResult FGHJourneyService::Decide(UGHPlayerSession& Session, const FGHJourneyR
     switch (Kind)
     {
     case ERoute::Encounter: return GH::Combat::HandleHunt(Context);
-    case ERoute::Melee: return GH::Combat::HandleMelee(*Player, Request, Camp);
+    case ERoute::Melee: return GH::Combat::HandleMelee(*Player, Request);
     case ERoute::Training: return GH::Combat::HandleTraining(*Player, Request.Action, Request.Motion, Camp);
     case ERoute::Mount: return GH::Mount::HandleRide(*Player, Request.Action, Camp);
     case ERoute::Skill: return GH::Skills::HandleDash(*Player, Request.Motion, Request.DefinitionId, Session.State().Skills);

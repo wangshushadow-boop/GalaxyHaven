@@ -25,6 +25,7 @@ struct FWorkTicket
     int32 DefinitionId = 0;
     int32 OrderId = 0;
     double ExpiresAt = 0.;
+    int32 PlaceId = 0;
     bool operator==(const FWorkTicket& Other) const;
 };
 
@@ -62,7 +63,8 @@ class FGHWorkBoard
 {
 public:
     TOptional<FWorkTicket> Authorize(UGHPlayerSession& Session, AGHPlanetCharacter& Worker,
-        AGHFieldStation& Station, EGHAction Action, int32 DefinitionId, double LifetimeSeconds = 30.);
+        AGHFieldStation& Station, EGHAction Action, int32 DefinitionId, double LifetimeSeconds = 30.,
+        int32 PlaceId = INDEX_NONE);
     bool Revoke(UGHPlayerSession& Session, uint64 JobId);
     TOptional<FWorkTicket> Reassign(UGHPlayerSession& Session, uint64 JobId, AGHPlanetCharacter& Worker);
     TOptional<FWorkAssignment> TryClaim(uint64 JobId, AGHPlanetCharacter& Worker);

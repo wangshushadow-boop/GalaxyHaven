@@ -6,7 +6,7 @@ class UWorld;
 
 namespace GH::Planet
 {
-    // Entry 地图中每个世界只装配一颗星。厘米用于 UE，星心局部米用于地貌与规则库。
+    // 每颗星球使用独立的 UE 世界。厘米用于 UE，星心局部米用于地貌与规则库。
     struct GALAXYHAVENGAMEPLAY_API FPlanetFrame
     {
         FVector CenterCm{0., 0., 100000.};

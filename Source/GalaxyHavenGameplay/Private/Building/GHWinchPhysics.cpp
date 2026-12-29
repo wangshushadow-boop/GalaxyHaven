@@ -103,7 +103,7 @@ EPlacement UGHWinchComponent::Preview(FVector Eye, FVector Aim, FGHBuildRequest&
         return EPlacement::Stale;
     FHitResult Hit;
     const auto* Pawn = CastChecked<AGHPlanetCharacter>(GetOwner());
-    const auto Ray = PlacementFromTrace(Pawn->TraceSite(Eye, Aim, Hit));
+    const auto Ray = TraceHandTool(*Pawn, Eye, Aim, Hit);
     if (Ray != EPlacement::Ready) return Ray;
     FGHWinchPoint Anchor;
     const auto Capture = [&](const FPiece& Part, const FTransform& Pose)

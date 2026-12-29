@@ -4,8 +4,7 @@
 #include "Combat/GHImpactEvent.h"
 
 class AGHPlanetCharacter;
-class AGHTrainingBeast;
-class AGHBeast;
+struct FGHTargetScope;
 namespace GH::Pack { enum class EEntry : uint8; }
 
 // 新按压、预输入和已起招的攻击各自持有武器与判定范围的快照。
@@ -49,7 +48,7 @@ namespace GH::Melee
     };
     FSwordCut SwordCut(bool Heavy, uint8 Combo);
     // 空手按下时选定目标，剑击只在完全挥空时用它定位未命中原因。
-    GALAXYHAVENGAMEPLAY_API AGHBeast* SelectTarget(const AGHPlanetCharacter& Pawn, AGHTrainingBeast* Training);
+    GALAXYHAVENGAMEPLAY_API AActor* SelectTarget(const AGHPlanetCharacter& Pawn, const FGHTargetScope* Scope = nullptr);
     FVector Facing(const AGHPlanetCharacter& Pawn, const FVector& Up);
     FGHMeleeContact Probe(const FGHMeleeShape& Shape, const FVector& Center, const FVector& Up,
         const FVector& Forward, const FVector& Target, double Radius);

@@ -175,6 +175,7 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
             return Fail(TEXT("甲提前离服"));
         const auto& Owner = Players[0];
         const auto& J = Owner.Journal();
+        const auto& Workplace = J.Production.Places.Last();
         const auto& Bag = Owner.Bag();
         if (R.Step == EBridgeWorkshopStep::Bridge)
         {
@@ -185,13 +186,13 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
         }
         if (R.Step == EBridgeWorkshopStep::Mill)
         {
-            if (!J.Mill) return false;
+            if (!Workplace.Station) return false;
             if (Build != 2 || Parts.Num() != BridgeCount + PlatformCount || !R.Builder.Construction(Parts, BridgeCount) ||
                 !R.Builder.ChangeWood(-4) || !SameBag(R.Builder.Bag, Bag) ||
-                J.Mill->FacilityId != 8001 || !J.Mill->HasSupport() || J.Order.Id)
+                Workplace.Station->FacilityId != 8001 || !Workplace.Station->HasSupport() || Workplace.Order.Id)
                 return Fail(TEXT("铺台、建厂或扣料错误"));
-            R.Mill = J.Mill.Get();
-            R.Floor = J.Mill->FloorId;
+            R.Mill = Workplace.Station.Get();
+            R.Floor = Workplace.Station->FloorId;
             UE_LOG(LogTemp, Display, TEXT("ServerBridgeWorkshop built build=2 bridge=%d floor=%d wood=%d"),
                 BridgeCount, R.Floor, Bag.Quantity(Wood));
             R.Step = EBridgeWorkshopStep::Join;
@@ -206,7 +207,7 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
                 !Owner.PackId() || Peer.PackId() == Owner.PackId() ||
                 Peer.Bag().Stock.Num() != GH::Stock::SlotCount ||
                 Peer.Bag().Stock.ContainsByPredicate([](int32 Count){ return Count != GH::Stock::Capacity; }) ||
-                Peer.Journal().Mill || Peer.Journal().Order.Id || J.Mill.Get() != R.Mill.Get())
+                Peer.Journal().Production.Places.Last().Station || Peer.Journal().Production.Places.Last().Order.Id || Workplace.Station.Get() != R.Mill.Get())
                 return Fail(TEXT("乙继承了甲的施工或私人权益"));
             R.Peer = Peer.Session;
             R.Guest.Save(Peer);
@@ -215,12 +216,12 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
         }
         if (R.Step == EBridgeWorkshopStep::Start)
         {
-            if (J.Order.Stage == EGHOrder::Idle) return false;
+            if (Workplace.Order.Stage == EGHOrder::Idle) return false;
             auto* Mill = R.Mill.Get();
-            if (Build != 2 || !Mill || Mill != J.Mill.Get() || !Mill->IsOperating() ||
+            if (Build != 2 || !Mill || Mill != Workplace.Station.Get() || !Mill->IsOperating() ||
                 !Mill->HasSupport() || !R.Guest.Matches(Peer) ||
-                J.Order.Stage != EGHOrder::Running || J.Order.FacilityId != 8001 || J.Order.DefinitionId != 2001 ||
-                J.Order.Id <= 0 || J.Order.Consumed(Wood) != 2 || J.Order.Produced(Plank) != 1)
+                Workplace.Order.Stage != EGHOrder::Running || Workplace.Order.FacilityId != 8001 || Workplace.Order.DefinitionId != 2001 ||
+                Workplace.Order.Id <= 0 || Workplace.Order.Consumed(Wood) != 2 || Workplace.Order.Produced(Plank) != 1)
                 return Fail(TEXT("采集、真实工单或受保护台面不符"));
             // 正式选址可能跨接缝。按实际承重件编号记录七根台面的覆盖，击毁后设施可能已销毁。
             const auto Supports = Mill->ProtectedSupports();
@@ -241,7 +242,7 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
             if (I == INDEX_NONE) return Fail(TEXT("击毁目标未实际承重"));
             const auto Material = Parts[I].Spec.Material;
             const int32 Power = Block::MaxHP(Material, World) + Block::DamageReduction(Material);
-            R.Order = J.Order.Id;
+            R.Order = Workplace.Order.Id;
             R.RunningRevision = J.Revision;
             const auto Result = Buildings.HitModules(I, Parts[I].Pose().GetLocation(), Power, 0.);
             if (Result == EPlacement::Pending) return false;
@@ -252,21 +253,21 @@ bool FGHBridgeWorkshopTest::RunTest(const FString&)
             R.Step = EBridgeWorkshopStep::Refund;
             return false;
         }
-        if (Build != 3 || J.Order.Id != R.Order || !R.Guest.Matches(Peer))
+        if (Build != 3 || Workplace.Order.Id != R.Order || !R.Guest.Matches(Peer))
             return Fail(TEXT("工单、乙的私人权益或建筑版本改变"));
         if (R.Step == EBridgeWorkshopStep::Refund)
         {
-            if (J.Order.Stage == EGHOrder::Running || R.Mill.IsValid()) return false;
-            if (J.Mill || J.FacilityChanged != R.RunningRevision + 1 ||
-                (J.Order.Stage != EGHOrder::Refund && J.Order.Stage != EGHOrder::Collected) ||
-                (J.Order.Stage == EGHOrder::Refund && !SameBag(R.Builder.Bag, Bag)) ||
+            if (Workplace.Order.Stage == EGHOrder::Running || R.Mill.IsValid()) return false;
+            if (Workplace.Station || J.FacilityChanged != R.RunningRevision + 1 ||
+                (Workplace.Order.Stage != EGHOrder::Refund && Workplace.Order.Stage != EGHOrder::Collected) ||
+                (Workplace.Order.Stage == EGHOrder::Refund && !SameBag(R.Builder.Bag, Bag)) ||
                 !R.Builder.ChangeWood(2)) return Fail(TEXT("失厂未转退料或提前入包"));
             UE_LOG(LogTemp, Display, TEXT("ServerBridgeWorkshop refund order=%d"), R.Order);
             R.Step = EBridgeWorkshopStep::Wear;
         }
         if (R.Step == EBridgeWorkshopStep::Wear)
         {
-            if (J.Order.Stage != EGHOrder::Collected || !Bag.Layout.BonusSlots()) return false;
+            if (Workplace.Order.Stage != EGHOrder::Collected || !Bag.Layout.BonusSlots()) return false;
             const auto& Worn = Bag.Layout.Slots[GH::Pack::BackSlot];
             const int32 From = R.Builder.Bag.Layout.Slots.IndexOfByKey(Worn);
             if (!Owner.PackId() || Owner.PackId() == Peer.PackId() ||

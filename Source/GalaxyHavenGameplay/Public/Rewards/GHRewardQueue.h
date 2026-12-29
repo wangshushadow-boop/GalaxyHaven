@@ -19,7 +19,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHRewardQueue
 {
     struct FDrop { uint64 DrawId; int32 TableId; int32 TableVersion; int32 Material; int32 Amount; };
 
-    // 只保存击败时已获得的资格。表号为零表示仅助攻，任务号为零表示只获掉落。
+    // 只保存击败时已获得的资格。表号为零表示仅助攻，已接数为零表示只获掉落。
     struct FDefeat
     {
         EGHMonsterSite Site;
@@ -27,7 +27,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHRewardQueue
         int32 Encounter;
         int32 Serial;
         int32 PlayerId;
-        int32 QuestId;
+        int32 Accepted;
         int32 TableId;
         uint64 Seed;
         TOptional<FDrop> Drawn;
@@ -43,6 +43,14 @@ struct GALAXYHAVENGAMEPLAY_API FGHRewardQueue
     bool CanCollect(const FGHLootSummary& Summary) const;
     void Collect(FGHLootSummary& Summary);
     void Refresh(FGHLootSummary& Summary) const;
+    // 击败流水号和未决凭证属于来源世界，已发放但未领取的掉落仍随玩家走。
+    void SwapReceipts(FGHRewardQueue& Other)
+    {
+        Swap(Camp, Other.Camp);
+        Swap(Field, Other.Field);
+        Swap(LastCampDefeat, Other.LastCampDefeat);
+        Swap(LastFieldDefeat, Other.LastFieldDefeat);
+    }
 
 private:
     friend class UGHPlayerSession;

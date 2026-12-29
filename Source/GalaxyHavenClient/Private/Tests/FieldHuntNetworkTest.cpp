@@ -112,7 +112,7 @@ namespace GH::FieldHuntTests
             if (Step == EStep::Accept)
                 return Wait(Journal->SendDefinition(EGHAction::Accept, 5191), EStep::Summon);
 
-            const auto& Quest = State.Quest;
+            const auto& Quest = State.Quest.Get(5191);
             if (Quest.Id != 5191 || Quest.Kind != EGHQuestKind::FieldHunt || Quest.MonsterId != 6101 ||
                 Quest.Target != 2 || Quest.Reward != 150 || State.Wallet.Balance)
                 return Fail(TEXT("接单快照或钱包不符"));

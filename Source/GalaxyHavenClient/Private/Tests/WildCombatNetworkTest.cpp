@@ -1,4 +1,5 @@
 #include "Planet/GHWildBeast.h"
+#include "Combat/GHMeleeContact.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Engine/Engine.h"
@@ -50,7 +51,7 @@ namespace GH::WildCombatTests
             auto* Journal = PC ? PC->FindComponentByClass<UGHJourney>() : nullptr;
             if (!Local || !Journal || World->GetNetMode() != NM_Client) return false;
             const auto& State = Journal->State();
-            if (State.Camp || State.Loot.Pending > 1 || State.Quest.Progress) return Fail(TEXT("意外触发营地、任务或重复奖励"));
+            if (State.Camp || State.Loot.Pending > 1 || State.Quest.Get(5001).Progress) return Fail(TEXT("意外触发营地、任务或重复奖励"));
             if (!Seen.IsValid())
                 for (auto* Beast : TActorRange<AGHWildBeast>(World))
                     if (Beast->GetNumber() == 1) Seen = Beast;
@@ -93,7 +94,7 @@ namespace GH::WildCombatTests
                 }
                 if (!bFighter || !bBitten || Now < Next || Hits >= 4) return false;
                 if (!Approach.Ready(*Local,*Beast)) return false;
-                if (AGHWildBeast::Nearest(*Local) != Beast || Beast->Health() != 80 - 20 * Hits)
+                if (GH::Melee::SelectTarget(*Local) != Beast || Beast->Health() != 80 - 20 * Hits)
                     return Fail(TEXT("选中目标错误或发生重复伤害"));
                 if (!Journal->Send(EGHAction::Charge, 0, Beast)) return Fail(TEXT("无法按下"));
                 Pending = Journal->Send(EGHAction::ReleaseCharge);

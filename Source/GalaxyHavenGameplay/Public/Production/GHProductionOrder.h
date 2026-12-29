@@ -23,3 +23,55 @@ struct GALAXYHAVENGAMEPLAY_API FGHProductionOrder
     int32 Consumed(int32 Item) const { return Inputs.IsValidIndex(Item) ? Inputs[Item] : 0; }
     int32 Produced(int32 Item) const { return Outputs.IsValidIndex(Item) ? Outputs[Item] : 0; }
 };
+
+class AGHFieldStation;
+
+// 营地工位编号为 0，私人设施沿用安装时的日志版本。同种设施也各有独立工单。
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHWorkplace
+{
+    GENERATED_BODY()
+    UPROPERTY() int32 Id = 0;
+    UPROPERTY() TObjectPtr<AGHFieldStation> Station;
+    UPROPERTY() FGHProductionOrder Order;
+    // 复制时 Actor 可能尚未解析，只有专服明确失厂才允许到营地领取。
+    UPROPERTY() bool bLost = false;
+    bool Selectable() const;
+};
+
+USTRUCT()
+struct GALAXYHAVENGAMEPLAY_API FGHProductionState
+{
+    GENERATED_BODY()
+    UPROPERTY() TArray<FGHWorkplace> Places;
+
+    // 异星设施和计时留在原星球，仅带上跨星球共享的交付与日志预留。
+    UPROPERTY() TArray<FGHProductionOrder> Away;
+    UPROPERTY() int32 AwayFacilities = 0;
+    void ClearAway() { Away.Reset(); AwayFacilities = 0; }
+    void AddAway(const FGHWorkplace& Place);
+
+    FGHProductionState() { Places.AddDefaulted(); }
+    template<class F> void ForEachOrder(F&& Visit, const FGHWorkplace* Candidate = nullptr) const
+    {
+        for (const auto& Place : Places)
+            Visit(Candidate && Candidate->Id == Place.Id ? Candidate->Order : Place.Order);
+        for (const auto& Order : Away) Visit(Order);
+    }
+    const FGHWorkplace* Find(int32 Id) const
+    {
+        return Places.FindByPredicate([Id](const auto& P){ return P.Id == Id; });
+    }
+    FGHWorkplace* Find(int32 Id)
+    {
+        return Places.FindByPredicate([Id](const auto& P){ return P.Id == Id; });
+    }
+    const FGHWorkplace* Owned(const AGHFieldStation& Station) const;
+};
+
+// 离线不持有场景对象。截止时间按专服当前世界重新建立。
+struct FGHPausedWork
+{
+    TWeakObjectPtr<AGHFieldStation> Station;
+    float Remaining = 0.f;
+};

@@ -80,7 +80,7 @@ void FConstructionTool::ClearPreview()
     Candidate.Reset();
 }
 
-void FConstructionTool::CheckArea(const FBuildArea& Area)
+void FConstructionTool::CheckArea(const GH::Interaction::FSiteArea& Area)
 {
     if ((Edit.Anchor && !Area.Contains(Edit.Anchor->Hit)) || (Edit.Frozen && !Area.Contains(Edit.Frozen->Hit)))
         ResetIntent();

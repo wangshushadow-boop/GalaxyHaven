@@ -10,7 +10,7 @@
 #include "Inventory/GHInventoryComponent.h"
 #include "Inventory/GHItemCatalog.h"
 #include "Misc/AutomationTest.h"
-#include "Production/GHProductionPlans.h"
+#include "Production/GHOrderRules.h"
 #include "Rewards/GHLootTable.h"
 #include "Rewards/GHRewardQueue.h"
 

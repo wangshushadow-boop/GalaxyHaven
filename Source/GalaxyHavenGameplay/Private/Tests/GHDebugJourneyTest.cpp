@@ -93,22 +93,22 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
         int64 Balance = 100;
         TestTrue(TEXT("只扣当前报价"),GH::Economy::Exchange(ResolveDefinition(A::Trade, 1004, Catalog), Bag, Balance, World) == EGHResult::Success &&
             Balance == 82 && Bag.Quantity(Metal) == 1);
-        FGHQuestProgress State;
+        FGHQuestLog State;
         FGHWallet Wallet;
         TestTrue(TEXT("接单"), GH::Quests::AcceptQuest(State, Quests.Find(5001)) == EGHResult::Success &&
-            State.Kind == Kind::Defeat && State.CanSummon());
+            State.Get(5001).Kind == Kind::Defeat && State.CanSummon());
         TestTrue(TEXT("修改下一单"), Apply({{P::QuestReward,1},{P::QuestTarget,3}}) && Quests.CaptureValues(World));
-        FGHQuestProgress Next;
+        FGHQuestLog Next;
         TestTrue(TEXT("新接单使用新值"), GH::Quests::AcceptQuest(Next, Quests.Find(5001)) == EGHResult::Success &&
-            Next.Reward == 1 && Next.Target == 3);
+            Next.Get(5001).Reward == 1 && Next.Get(5001).Target == 3);
         TestTrue(TEXT("非目标类型和怪物不计进度"), !GH::Quests::CreditDefeat(State, Kind::FieldHunt, 6001) &&
-            !GH::Quests::CreditDefeat(State, Kind::Defeat, 6091) && State.Progress == 0);
-        TestTrue(TEXT("第一场"), GH::Quests::CreditDefeat(State, Kind::Defeat, 6001) && State.Stage == EGHQuest::Active &&
-            TurnIn(State, Wallet) == EGHResult::NotReady && Wallet.Balance == 0);
-        TestTrue(TEXT("旧单沿用原目标"), GH::Quests::CreditDefeat(State, Kind::Defeat, 6001) && State.Stage == EGHQuest::Ready &&
-            !GH::Quests::CreditDefeat(State, Kind::Defeat, 6001) && State.Progress == 2);
-        TestTrue(TEXT("交单只发原奖励一次"), TurnIn(State, Wallet) == EGHResult::Success &&
-            TurnIn(State, Wallet) == EGHResult::Already && Wallet.Balance == 125 &&
+            !GH::Quests::CreditDefeat(State, Kind::Defeat, 6091) && State.Get(5001).Progress == 0);
+        TestTrue(TEXT("第一场"), GH::Quests::CreditDefeat(State, Kind::Defeat, 6001) && State.Get(5001).Stage == EGHQuest::Active &&
+            TurnIn(State, 5001, Wallet) == EGHResult::NotReady && Wallet.Balance == 0);
+        TestTrue(TEXT("旧单沿用原目标"), GH::Quests::CreditDefeat(State, Kind::Defeat, 6001) && State.Get(5001).Stage == EGHQuest::Ready &&
+            !GH::Quests::CreditDefeat(State, Kind::Defeat, 6001) && State.Get(5001).Progress == 2);
+        TestTrue(TEXT("交单只发原奖励一次"), TurnIn(State, 5001, Wallet) == EGHResult::Success &&
+            TurnIn(State, 5001, Wallet) == EGHResult::Already && Wallet.Balance == 125 &&
             GH::Quests::AcceptQuest(State, Quests.Find(5001)) == EGHResult::Already);
 
         const int32 Before = Store->Revision(OrderWood->Id);

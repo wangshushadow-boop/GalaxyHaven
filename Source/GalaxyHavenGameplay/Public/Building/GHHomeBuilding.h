@@ -132,26 +132,6 @@ namespace GH::Building
 
     GALAXYHAVENGAMEPLAY_API FLoadRules LoadRules(const UWorld& World);
 
-    // 施工位置以进入建造时确定的球心为准，观察视点可在球外。
-    struct FBuildArea
-    {
-        FVector Center;
-        double RadiusCm;
-
-        bool Contains(FVector Point) const
-        {
-            return !Point.ContainsNaN() && FVector::DistSquared(Point,Center) <= FMath::Square(RadiusCm + .001);
-        }
-
-        // 覆盖球的远端并多探测一段供越界红框使用。拒绝超出厘米精度的异常射线。
-        static constexpr double PreviewMarginCm = 3000.;
-        double TraceLengthCm(FVector Eye) const
-        {
-            const double Distance = FVector::Dist(Eye,Center);
-            return Distance <= (1 << 23) ? FMath::Max(Distance,RadiusCm)+RadiusCm+PreviewMarginCm : 0.;
-        }
-    };
-
     enum class EPart : uint8 { None, Module };
     enum class EGeometryEdit : uint8 { Design, Damage };
 
