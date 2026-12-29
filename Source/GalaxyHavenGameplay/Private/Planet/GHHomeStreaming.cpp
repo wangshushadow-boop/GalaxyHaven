@@ -24,7 +24,7 @@ namespace GH::Planet
             if (!Local.RequireSphere(Frame.ToLocal(Focus), LandingRadiusM)) return false;
             Id = Number;
             FocusCm = Focus;
-            Keys = Local.Keys(EChunkTier::Required);
+            Keys = Local.RequiredKeys();
             Keys.Sort(ChunkKeyLess);
             return !Keys.IsEmpty();
         }
@@ -88,7 +88,7 @@ void AGHHomeScene::Start(AGHGalaxyGameState& OwnerState, bool bReopen)
     // 重开时，先恢复刚体下方和待复核地基的碰撞，再激活原来的现场。
     FChunkDemand Restore;
     if (!RestoreContacts(Restore)) return FailStreaming();
-    S.Restore = Restore.Keys(EChunkTier::Required);
+    S.Restore = Restore.RequiredKeys();
 }
 
 bool AGHHomeScene::SetLandingRegion(APlayerController& Player, int32 RegionId, FVector FocusCm)
@@ -367,7 +367,7 @@ void AGHHomeScene::SyncActiveChunks()
     TArray<FChunkKey> Changed;
     for (const auto& Request : Streaming->Queue.Order)
     {
-        if (Request.Priority.tier > EChunkTier::Active) break;
+        if (!Request.Priority.requires_installation()) break;
         const auto* Slot = Streaming->Queue.Find(Request.Key);
         if (!Slot || !Slot->bInstalled) continue;
         Next.Add(Request.Key);
@@ -421,7 +421,7 @@ void AGHHomeScene::TickStreaming()
     const auto HasBudget = [&] { return Remaining > 0 && FPlatformTime::Seconds() - StartTime < .002; };
     for (const auto& Request : Queue.Order)
     {
-        if (Request.Priority.tier > EChunkTier::Active || !HasBudget()) break;
+        if (!Request.Priority.requires_installation() || !HasBudget()) break;
         auto Mesh = Queue.Take(Request.Key);
         if (!Mesh) continue;
         TArray<FChunkMesh> Batch;

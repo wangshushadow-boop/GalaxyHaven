@@ -43,6 +43,7 @@ bool FGHOrderLossTest::RunTest(const FString&)
     Last.Revision = MAX_int32 - 1;
     TestTrue(TEXT("待领时采集和击败结算不能消耗最后一个版本"),
         !Last.CanAdvance(EGHAction::Harvest) && !Last.CanAdvance() && Last.CanAdvance(EGHAction::Collect));
+    TestFalse(TEXT("方材加工不能占用工单领取的日志版本"), Last.CanAdvance(EGHAction::StockCraft));
     auto* Job = NewObject<UGHPlayerSession>(Owner);
     Job->RegisterComponent();
     Job->RestorePlayer({});

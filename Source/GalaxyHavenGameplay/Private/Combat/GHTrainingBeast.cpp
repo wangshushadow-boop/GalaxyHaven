@@ -13,9 +13,9 @@
 #include "Players/GHPlayerSession.h"
 #include "Planet/GHHomeScene.h"
 #include "Planet/GHPlanetCharacter.h"
-#include "Rewards/GHContribution.h"
 #include "StateTree.h"
 #include "StateTreeExecutionContext.h"
+#include <gametools/combat/contribution.hpp>
 
 AGHTrainingBeast::FOnDefeated AGHTrainingBeast::Defeated;
 AGHTrainingBeast::FOnAppeared AGHTrainingBeast::Appeared;
@@ -228,18 +228,19 @@ AGHTrainingBeast::FParticipant::FParticipant(AGHPlanetCharacter& Character, bool
 {
 }
 
-AGHPlanetCharacter* AGHTrainingBeast::FParticipant::ControlledPawn() const
+AGHTrainingBeast::FParticipant::FPresence AGHTrainingBeast::FParticipant::Resolve(
+    double At, const FVector* Center, double RangeSq) const
 {
+    using namespace gametools::combat;
     auto* Character = Pawn.Get();
-    return Character && Character->IsPlayerControlled() && Character->GetController() == Controller.Get() &&
-        Character->Health() > 0 ? Character : nullptr;
-}
+    if (!Character || !Character->IsPlayerControlled() || Character->GetController() != Controller.Get() ||
+        Character->Health() <= 0) return {};
 
-AGHPlanetCharacter* AGHTrainingBeast::FParticipant::Get() const
-{
-    auto* Character = ControlledPawn();
-    if (!Character || Character->Actions().Life() != Life) return nullptr;
-    return bMelee || Character->GetWorld()->GetTimeSeconds() < RangedUntil ? Character : nullptr;
+    const Contribution Hit{Life, Character->Actions().Life(), At, RangedUntil,
+        Center ? FVector::DistSquared(Character->GetActorLocation(), *Center) : 0., RangeSq, Deadline::Exclusive};
+    const bool bRanged = qualifies_for_credit(Hit);
+    if (!bRanged && !(bMelee && Hit.same_life())) return {};
+    return {Character, bRanged};
 }
 
 void AGHTrainingBeast::ApplyRangedReaction(FVector Direction, uint8 Tier)
@@ -271,15 +272,11 @@ void AGHTrainingBeast::NotifyDefeat(AGHPlanetCharacter&, double DefeatTime)
     TArray<AGHPlanetCharacter*> Eligible;
     // 贡献时限按致命伤时刻判断，控制权、生命代次和距离按结算现场复核。
     const double RewardSq = FMath::Square(GH::Debug::Read(GetWorld(), EGHParam::TrainReward));
+    const FVector Center = GetActorLocation();
     for (const auto& Player : Participants)
     {
-        auto* Pawn = Player.ControlledPawn();
-        if (!Pawn) continue;
-        const int32 Life = Pawn->Actions().Life();
-        const bool bRangedCredit = GH::Rewards::HasCredit(Player.Life, Life,
-            DefeatTime, Player.RangedUntil, GH::Rewards::EDeadline::Exclusive,
-            FVector::DistSquared(Pawn->GetActorLocation(), GetActorLocation()), RewardSq);
-        if (bRangedCredit || (Player.bMelee && Player.Life == Life && CanReach(*Pawn))) Eligible.Add(Pawn);
+        const auto [Pawn, bRanged] = Player.Resolve(DefeatTime, &Center, RewardSq);
+        if (Pawn && (bRanged || CanReach(*Pawn))) Eligible.Add(Pawn);
     }
     Participants.Reset();
     Targets.Reset();
@@ -308,11 +305,11 @@ void AGHTrainingBeast::SensePlayers()
         return true;
     };
     // 失去视线立即撤销本轮反击。射手可在贡献有效期内回到射界，但必须重新经历完整预警。
+    const double Now = GetWorld()->GetTimeSeconds();
     Participants.RemoveAll([&](FParticipant& Player)
     {
-        auto* Pawn = Player.Get();
+        const auto [Pawn, bRanged] = Player.Resolve(Now);
         if (!Pawn) return true;
-        const bool bRanged = Player.RangedUntil > GetWorld()->GetTimeSeconds();
         const double Range = bRanged ? GH::Debug::Read(GetWorld(), EGHParam::TrainAggro) : 0.;
         const bool bVisible = Consider(Pawn, Player.bMelee ? FMath::Max(MeleeRange, Range) : Range);
         const double Distance = FVector::DistSquared(Pawn->GetActorLocation(), GetActorLocation());
@@ -377,18 +374,18 @@ void AGHTrainingBeast::Retaliate()
     const auto Pending = MoveTemp(Warned);
     const int32 Before = Encounter();
     if (VolleyCount < MAX_int32) ++VolleyCount;
+    const double Now = GetWorld()->GetTimeSeconds();
     for (const auto& Entry : Pending)
     {
-        auto* Player = Entry.Get();
+        const auto [Player, bRanged] = Entry.Resolve(Now);
         if (!Player) continue;
-        const bool bRanged = Entry.RangedUntil > GetWorld()->GetTimeSeconds() &&
-            HasSight(*Player, GH::Debug::Read(GetWorld(), EGHParam::TrainCounter));
-        if (!bRanged && !(Entry.bMelee && CanReach(*Player))) continue;
+        if (!(bRanged && HasSight(*Player, GH::Debug::Read(GetWorld(), EGHParam::TrainCounter))) &&
+            !(Entry.bMelee && CanReach(*Player))) continue;
         Player->ReceiveCounterattack(*this);
         if (!IsValid(this) || !Health() || Encounter() != Before) return;
     }
     Warning.Reset();
-    Participants.RemoveAll([](const auto& Entry) { return !Entry.Get(); });
+    Participants.RemoveAll([Now](const auto& Entry) { return !Entry.Resolve(Now).Character; });
 }
 
 void AGHTrainingBeast::Respawn()

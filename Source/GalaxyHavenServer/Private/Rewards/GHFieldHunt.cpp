@@ -6,7 +6,6 @@
 #include "Planet/GHPlanetCharacter.h"
 #include "Planet/GHWildBeast.h"
 #include "Rewards/GHQuestRewards.h"
-#include "Rewards/GHContribution.h"
 
 namespace
 {
@@ -65,10 +64,8 @@ void FGHFieldHunt::Prune(FEncounter& Encounter, const AGHWildBeast* Beast, doubl
         if (!Session || FieldSession(Pawn, Beast->GetWorld()) != Session ||
             !HasFieldQuest(*Session, Beast->MonsterId()) || Session->State().Quest.Id != Hit.QuestId) return true;
         // 只在击败时检查距离。有效期内短暂离开后返回仍算贡献。
-        return !GH::Rewards::HasCredit(Hit.Life, Pawn->Actions().Life(), CreditTime,
-            Hit.LastHitTime + Rules->CreditSeconds, GH::Rewards::EDeadline::Inclusive,
-            DefeatPoint ? FVector::DistSquared(Pawn->GetActorLocation(), *DefeatPoint) : 0.,
-            FMath::Square(Rules->CreditRangeCm));
+        return !Rules->HasCredit(Hit.Life, Pawn->Actions().Life(), Hit.LastHitTime, CreditTime,
+            DefeatPoint ? FVector::DistSquared(Pawn->GetActorLocation(), *DefeatPoint) : 0.);
     }, EAllowShrinking::No);
 }
 

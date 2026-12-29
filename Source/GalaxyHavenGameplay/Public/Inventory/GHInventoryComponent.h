@@ -12,6 +12,7 @@
 
 enum class EGHParam : uint16;
 enum class EGHShape : uint8;
+struct FGHInventoryReservation;
 
 UENUM()
 enum class EGHDropSource : uint8 { Bag, Stock };
@@ -40,7 +41,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
     UPROPERTY() TArray<int32> Fractions;
     int32 StockCount(uint8 Material, EGHShape Shape) const;
     int32 StockPickupQuantity(int32 Slot, int32 Count) const;
-    GH::Stock::FCraftQuote QuoteStockCraft(uint8 Material, EGHShape Shape, int32 Count) const;
+    GH::Stock::FCraftQuote QuoteStockCraft(uint8 Material, EGHShape Shape, int32 Count,
+        const FGHInventoryReservation& Pending) const;
     GH::Inventory::EChange PlanStockCraft(uint8 Material, EGHShape Shape, int32 Count);
 
     UPROPERTY()

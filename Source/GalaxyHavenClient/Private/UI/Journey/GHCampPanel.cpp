@@ -2,6 +2,7 @@
 #include "Economy/GHTradePlans.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Journey/GHCampActions.h"
+#include "Players/GHInventoryReservations.h"
 #include "Production/GHProductionPlans.h"
 #include "Abilities/GHSkillCatalog.h"
 #include "Combat/GHTrainingBeast.h"
@@ -58,7 +59,7 @@ namespace GH::Camp
             if (Command == A::CraftRecipe) return TEXT("无法放入成品，请先腾出背包格位");
             return TEXT("请先整理背包或腾出空间");
         case EGHResult::Missing:
-            if (Command == A::CraftRecipe) return TEXT("制作材料不足");
+            if (Command == A::CraftRecipe || Command == A::StockCraft) return TEXT("制作材料不足");
             return Command == A::Hunt ? TEXT("当前训练兽配置不可用") : TEXT("缺少所需物品或技能");
         case EGHResult::Busy:
             if (Command == A::Accept) return TEXT("请先完成当前委托");
@@ -295,20 +296,45 @@ namespace GH::Camp
 
     static TSharedRef<SWidget> StockBench(TWeakObjectPtr<UGHJourney> Journal, TWeakObjectPtr<UGHInventoryComponent> Bag)
     {
+        struct FInputs
+        {
+            uint8 Material;
+            EGHShape Shape;
+            int32 Count, Inventory, Layout, JournalRevision, Catalog;
+            TWeakObjectPtr<APawn> Pawn;
+            bool operator==(const FInputs&) const = default;
+        };
         struct FSelection
         {
             uint8 Material = 1;
             EGHShape Shape = EGHShape::Cube;
             int32 Count = 1;
+            FInputs Last{};
+            Stock::FCraftQuote Cached;
         };
         const auto Pick = MakeShared<FSelection>();
-        const auto Quote = [Bag,Pick]{
-            return Bag.IsValid() ? Bag->GetSnapshot().QuoteStockCraft(Pick->Material,Pick->Shape,Pick->Count)
-                                 : Stock::FCraftQuote{};
+        // 按钮、费用文本和最大数量共用报价。选择、换角、配方或库存预留改变时立即重算。
+        const auto Quote = [Journal,Bag,Pick]{
+            if (!Bag.IsValid() || !Journal.IsValid()) return Stock::FCraftQuote{};
+            const auto& State = Journal->State();
+            const auto& Snapshot = Bag->GetSnapshot();
+            const auto* Player = Cast<APlayerController>(Bag->GetOwner());
+            const FInputs Inputs{Pick->Material, Pick->Shape, Pick->Count, Snapshot.Revision, Snapshot.Layout.Version,
+                State.Revision, Pack::ItemCatalogVersion(), Player ? Player->GetPawn() : nullptr};
+            if (Inputs != Pick->Last)
+            {
+                Pick->Last = Inputs;
+                Pick->Cached = Snapshot.QuoteStockCraft(Pick->Material, Pick->Shape, Pick->Count,
+                    Players::PendingGrants(State));
+            }
+            return Pick->Cached;
         };
         const auto CanCraft = [Journal,Bag,Quote]{
-            return CanCommand(Journal,A::StockCraft) && Bag.IsValid() &&
-                Journal->Last().Inventory <= Bag->GetSnapshot().Revision && Quote().Status == Inventory::EChange::Success;
+            if (!CanCommand(Journal,A::StockCraft) || !Bag.IsValid()) return false;
+            const auto& Last = Journal->Last();
+            const auto& Snapshot = Bag->GetSnapshot();
+            return Last.Inventory <= Snapshot.Revision && Last.Layout <= Snapshot.Layout.Version &&
+                Last.Revision <= Journal->State().Revision && Quote().Status == Inventory::EChange::Success;
         };
         const auto Step = [](FName Tag, FText Caption, TFunction<void()> Run){
             return SNew(SButton).Tag(Tag).IsFocusable(false).ButtonStyle(Button()).TextStyle(Action())
@@ -359,6 +385,11 @@ namespace GH::Camp
             .ButtonColorAndOpacity(Cyan).ForegroundColor(Ink).ContentPadding(FMargin(12,5))
             .Text(INVTEXT("批量加工"))
             .IsEnabled_Lambda(CanCraft)
+            .ToolTipText_Lambda([Journal,Quote]{
+                const auto Result = Journal.IsValid() && !Journal->State().CanAdvance(A::StockCraft)
+                    ? EGHResult::JournalLimit : Inventory::InventoryResult(Quote().Status);
+                return Result == EGHResult::Success ? FText::GetEmpty() : FText::FromString(ResultName(Result, A::StockCraft));
+            })
             .OnClicked_Lambda([Journal,Pick,CanCraft]{
                 if (CanCraft())
                     Journal->SendStockCraft(Pick->Material,Pick->Shape,Pick->Count);

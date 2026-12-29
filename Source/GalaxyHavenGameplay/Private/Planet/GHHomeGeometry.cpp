@@ -117,7 +117,11 @@ namespace GH::Planet
     {
         FChunkDemand View;
         if (!View.RequireSphere(CenterM, RadiusM)) return {};
-        return View.Keys(EChunkTier::Required);
+        TArray<FChunkKey> Result;
+        const auto Ordered = View.Ordered();
+        Result.Reserve(Ordered.Num());
+        for (const auto& Request : Ordered) Result.Add(Request.Key);
+        return Result;
     }
 
     FChunkMesh BuildChunk(const FHomeTerrain& Terrain, FChunkKey Key, const TMap<FIntVector, float>* Pending)

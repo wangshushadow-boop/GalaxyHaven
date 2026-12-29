@@ -54,12 +54,6 @@ namespace GH::Planet
         return FChunkSamples{InKey, GridVector(Range->min), GridVector(Range->max)};
     }
 
-    void FChunkDemand::Merge(FChunkRequest Request)
-    {
-        if (auto* Existing = Requests.Find(Request.Key)) Existing->Priority.merge(Request.Priority);
-        else Requests.Add(Request.Key, Request);
-    }
-
     bool FChunkDemand::AddObserver(FVector LocalM, const FGHStreamingRadii& Radii)
     {
         const auto Bands = gametools::voxel::ChunkBands::make(Radii.CoreM, Radii.ActiveM, Radii.PreloadM, Radii.CacheM);
@@ -90,7 +84,7 @@ namespace GH::Planet
             // 闭球查询已保证距离有限且在同一缓存半径内。
             const auto Priority = Bands ? *Bands->observe(Hit.distance_squared) :
                 gametools::voxel::ChunkPriority{EChunkTier::Required, Hit.distance_squared, false};
-            Merge({GridVector(Hit.key), Priority});
+            Requests.FindOrAdd(GridVector(Hit.key)).merge(Priority);
         }
         return true;
     }
@@ -125,7 +119,7 @@ namespace GH::Planet
         Range->Visit([&](FChunkKey Key)
         {
             const FBox Box = FHomeTerrain::ChunkBoundsM(Key);
-            Merge({Key, {Tier, Box.ComputeSquaredDistanceToPoint(Center), bPrediction}});
+            Requests.FindOrAdd(Key).merge({Tier, Box.ComputeSquaredDistanceToPoint(Center), bPrediction});
         });
         return true;
     }
@@ -133,14 +127,15 @@ namespace GH::Planet
     void FChunkDemand::Subscribe(const TSet<FChunkKey>& Previous, TSet<FChunkKey>& Keys) const
     {
         // 内圈提前取数，缓存圈只续订已收到的块。网络集合不需要按距离排序。
-        for (const auto& [Key, Request] : Requests)
-            if (Request.Priority.subscribe(Previous.Contains(Key))) Keys.Add(Key);
+        for (const auto& [Key, Priority] : Requests)
+            if (Priority.retain(Previous.Contains(Key))) Keys.Add(Key);
     }
 
     TArray<FChunkRequest> FChunkDemand::Ordered() const
     {
         TArray<FChunkRequest> Result;
-        Requests.GenerateValueArray(Result);
+        Result.Reserve(Requests.Num());
+        for (const auto& [Key, Priority] : Requests) Result.Add({Key, Priority});
         Result.Sort([](const FChunkRequest& A, const FChunkRequest& B)
         {
             return A.Priority == B.Priority ? ChunkKeyLess(A.Key, B.Key) : A.Priority < B.Priority;
@@ -148,14 +143,12 @@ namespace GH::Planet
         return Result;
     }
 
-    TArray<FChunkKey> FChunkDemand::Keys(EChunkTier Through) const
+    TArray<FChunkKey> FChunkDemand::RequiredKeys() const
     {
         TArray<FChunkKey> Result;
-        for (const auto& Request : Ordered())
-        {
-            if (Request.Priority.tier > Through) break;
-            Result.Add(Request.Key);
-        }
+        Result.Reserve(Requests.Num());
+        for (const auto& [Key, Priority] : Requests)
+            if (Priority.tier == EChunkTier::Required) Result.Add(Key);
         return Result;
     }
 }

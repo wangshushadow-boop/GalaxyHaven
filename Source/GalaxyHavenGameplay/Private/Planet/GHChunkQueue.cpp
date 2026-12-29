@@ -2,6 +2,7 @@
 #include "Planet/GHHomeGeometry.h"
 #include "Async/Async.h"
 #include "Misc/Crc.h"
+#include <utility>
 
 namespace GH::Planet
 {
@@ -10,19 +11,19 @@ namespace GH::Planet
         Order = MoveTemp(Next);
         bIdle = false;
         // 已安装块可保留到缓存圈。未安装的结果只保留当前队首，转向后同步淘汰旧预取。
-        TSet<FChunkKey> Keep;
-        Keep.Reserve(Order.Num());
-        int32 Waiting = 0;
+        int32 Remaining = Window;
         for (const auto& Request : Order)
         {
-            const auto* Slot = Slots.Find(Request.Key);
-            if (Slot && Slot->bInstalled) Keep.Add(Request.Key);
-            else if (Request.Priority.tier < EChunkTier::Cache && ++Waiting <= Window) Keep.Add(Request.Key);
+            auto* Slot = Slots.Find(Request.Key);
+            const bool bInstalled = Slot && Slot->bInstalled;
+            if (!Request.Priority.retain(bInstalled, Remaining)) continue;
+            if (!bInstalled) --Remaining;
+            if (Slot) Slot->bKeep = true;
         }
         Retire.Reset();
         for (auto It = Slots.CreateIterator(); It; ++It)
         {
-            if (Keep.Contains(It.Key())) continue;
+            if (std::exchange(It.Value().bKeep, false)) continue;
             if (It.Value().bInstalled) Retire.Add(It.Key());
             else It.RemoveCurrent();
         }
@@ -33,16 +34,17 @@ namespace GH::Planet
     void FChunkQueue::Dispatch(const FHomeTerrain& Field)
     {
         if (Work.IsValid()) return;
-        int32 Waiting = 0;
+        int32 Remaining = Window;
         bool bWaitingForInstall = false;
         TArray<FChunkKey> Keys;
         for (const auto& Request : Order)
         {
-            if (Request.Priority.tier == EChunkTier::Cache) break;
+            // 新块已超出窗口时停止，避免先为它创建空槽。
+            if (!Request.Priority.retain(false, Remaining)) break;
             auto& Slot = Slots.FindOrAdd(Request.Key);
             if (Slot.bInstalled) continue;
-            if (++Waiting > Window) break;
-            bWaitingForInstall |= Request.Priority.tier <= EChunkTier::Active;
+            --Remaining;
+            bWaitingForInstall |= Request.Priority.requires_installation();
             if (Slot.Pending || Slot.Request) continue;
             Slot.Request = Serial + 1;
             Keys.Add(Request.Key);

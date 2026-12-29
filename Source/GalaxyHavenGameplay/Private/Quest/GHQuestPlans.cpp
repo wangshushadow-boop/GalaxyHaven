@@ -1,6 +1,14 @@
 #include "Quest/GHQuestPlans.h"
 #include "Resource/GHHarvest.h"
+#include <gametools/combat/contribution.hpp>
 #include <gametools/quest/progress.hpp>
+
+bool FGHFieldHuntRules::HasCredit(int32 HitLife, int32 CurrentLife, double LastHitTime, double At, double DistanceSqCm) const
+{
+    using namespace gametools::combat;
+    return qualifies_for_credit({HitLife, CurrentLife, At, LastHitTime + CreditSeconds,
+        DistanceSqCm, FMath::Square(CreditRangeCm), Deadline::Inclusive});
+}
 
 namespace GH::Quests
 {

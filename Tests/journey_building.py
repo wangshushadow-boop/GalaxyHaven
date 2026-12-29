@@ -9,7 +9,7 @@ BUILDING = {"PlacementInput": 1, "ContinuousPlacement": 2, "BatchPlacement": 1,
             "UnifiedGUI": 1, "UnifiedRace": 2, "StockHouse": 2, "StockHouseFull": 3, "StockHouseCraft": 1,
             **dict.fromkeys(GROUPS, 2), "StockEdit": 3, "StockFall": 4}
 BUILDING_SERVER = (
-    "Server.ProductionPose", "Server.HomeScene", "Server.Stock",
+    "Planet.ChunkDemand", "Server.ProductionPose", "Server.HomeScene", "Server.Stock",
     *("Building.Stock"+name for name in ("Geometry", "Support", "Fit", "Ground", "Structure", "Fall", "Perf", "Damage", "Replica")),
     *("GameTools."+name for name in (
         "Construction", "AssemblyGroups", "AssemblyEdit", "AssemblyRefit", "AssemblyBounds",

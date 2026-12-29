@@ -198,12 +198,12 @@ flowchart LR
 | 能力 | 库负责 | GalaxyHaven 保留 |
 |---|---|---|
 | Math、Building、Destruction | 包围盒与格网查询、轮廓裁剪、旋转、弹簧张力、方材择料、刚体放置、拖建投影、[单次命中后的耐久](../Source/GalaxyHavenGameplay/Private/Building/GHBlockMaterial.cpp)、载荷、坍塌和连通分组 | [接面与断口](../Source/GalaxyHavenGameplay/Private/Building/GHStockContacts.cpp)、[设施覆盖](../Source/GalaxyHavenGameplay/Private/Facility/GHMillSupport.cpp)、[绞盘约束](../Source/GalaxyHavenGameplay/Private/Building/GHWinch.cpp)、材料规格、强度与物理移交 |
-| Action、Combat、Attributes、Skill、Equipment | 交互目标排序、动作时序、连招、命中窗口、弹匣、拉弓与松弦、数值与资格计算 | 输入和预测、权威角色帧、命中对象、物品目录、GAS 与表现 |
-| Inventory、Crafting、Resource、Economy、Quest、Loot | 批量数量和格位运算、合成与工单阶段、采集、交易、进度与操作去重、抽样 | 所有权、容量配置、工位、计时器、随机票号、真实入账与重放 |
+| Action、Combat、Attributes、Skill、Equipment | 交互目标排序、动作时序、连招、命中窗口、战斗贡献资格、弹匣、拉弓与松弦、数值与资格计算 | 输入和预测、权威角色帧、命中对象、物品目录、GAS 与表现 |
+| Inventory、Crafting、Resource、Economy、Quest、Loot | 批量数量和格位运算、批量制作报价、合成与工单阶段、采集、交易、进度与操作去重、抽样 | 所有权、容量配置、工位、计时器、随机票号、真实入账与重放 |
 | Planet、Terrain | 球网、短弧与空间路径、[选点与间距](../Source/GalaxyHavenGameplay/Private/Planet/GHSurfaceSites.cpp)、顶点面积与汇流、密度及挖填 | 星球模板、随机种子、[降雨与湖泊](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeClimate.cpp)、河床、矿层和采集结算 |
-| Voxel | 单元分块、格点采样、受影响块反查、多观察者需求合并、排序和订阅判定 | [区块加载](../Source/GalaxyHavenGameplay/Private/Planet/GHChunkStreaming.cpp)、[地形编辑](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp)、碰撞和同步 |
+| Voxel | 单元分块、格点采样、受影响块反查、多观察者需求合并、排序、安装和预取保留判定 | [区块加载](../Source/GalaxyHavenGameplay/Private/Planet/GHChunkStreaming.cpp)、[地形编辑](../Source/GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp)、碰撞和同步 |
 
-[依赖锁](../dependencies.yaml)指向 GameTools `e06f3ce`。已验证 Linux 独立安装包及游戏侧的安装消费测试。UE 链接仍需对应平台的引擎工具链。
+[依赖锁](../dependencies.yaml)指向 GameTools `d21142c`。已验证 Linux 独立安装包及游戏侧的安装消费测试。UE 链接仍需对应平台的引擎工具链。
 
 [UE 外部模块](../Source/ThirdParty/GameTools/GameTools.Build.cs)读取游戏侧 `BuildArtifacts/GameTools/<平台>` 中的安装头和静态库。开发构建允许使用平级工作树。锁定构建要求干净的指定提交，需先确认包含所需接口的 GameTools 版本已发布，再更新锁并从干净环境验证[安装消费](../Tests/gametools_install_test.cpp)。仅有本机头文件或旧安装包不足以证明可以复现。
 
@@ -338,7 +338,7 @@ python3 Tests/verify_planets.py home 500 a2 --restore
 
 GameTools 的 `required_writes` 只计算逐份入库和整批交付前所需的写入与腾格次数。游戏分别检查成品和失厂退料，开工、存取、拾取、放置和在线或离线调参都要保留可结算的路径。临界时营地只扣可入包的目标材料，批量采集释放多余预留，地表采挖仍整批提交。
 
-拆堆和丢包复用 GameTools 的 `move_slot`，方材扣料复用 `apply_batch`，工坊沿用 `plan_order_start` 和 `plan_collection`。UE 管理实体生命周期和通知，游戏负责权限、日志额度及配置。下一阶段按实际调用方检查剩余可复用规则。
+拆堆和丢包复用 GameTools 的 `move_slot`，方材扣料复用 `apply_batch`，工坊沿用 `plan_order_start` 和 `plan_collection`。UE 管理实体生命周期和通知，游戏负责权限、日志额度及配置。
 
 Linux 离线通过 GameTools 111 项、游戏侧独立 C++ 5 项、布局与调试隔离 34 项、Python 单测 52 项。另用 UE 接口替身和 UBSan 执行实际 C++ 规则，覆盖工坊报价、延迟生成、9,500 次回执、48 万次常规存取预览、临界版本的取箱与拾取、5,200 组日志边界、150 组接单边界和 60 组采集与交付组合。启用和关闭任务的两组离线结算均剩 4 份金属、20 星币，进度分别为 5 和 0。
 
@@ -351,6 +351,26 @@ python3 Scripts/workspace.py build all --locked
 python3 Scripts/workspace.py data --check
 python3 Tests/verify_journey.py --quick Hotbar MeleeCancel FacilityVariant QuestServer GatherQuest GatherOff DebugDomains Terrain
 ```
+
+### P5 通用计算与同输入对照
+
+- **P5.1**　[方材加工](../Source/GalaxyHavenGameplay/Private/Inventory/GHStock.cpp)预览和提交共用 Crafting 的 `quote_batches`，去掉重复的批数和扣料算式。游戏负责材料规格、交付预留与实际入账。Slate 按选择、角色、目录、日志和库存版本复用报价，专服仍独立复核。
+- **P5.2**　[区块需求](../Source/GalaxyHavenGameplay/Private/Planet/GHChunkStreaming.cpp)按块合并到 UE 的 `TMap`。Voxel 统一优先级、安装与预取保留规则，去掉重复键、临时集合和多余排序。游戏掌握加载半径、帧预算、场景装卸和同步范围。
+- **P5.3**　训练兽和野外狩猎复用 Combat 的生命代次、距离和时限判断，删除旧贡献包装。训练兽到期失效，野外狩猎包含截止时刻。UE 和游戏仍负责角色归属、遮挡、任务和发奖。现有任务只有单一目标，工人使用 UE 分配的岗位，尚无共用的多目标进度或岗位评分规则。
+
+以 GalaxyHaven `17c3772` 和 GameTools `e06f3ce` 为基线，使用 GCC 14.2、`-O3` 和 UE 接口替身做同输入离线对照。下表为中位耗时，不含引擎渲染、构网或网络。
+
+| 场景 | 重构前 | 重构后 |
+|---|---:|---:|
+| 方材报价，每帧查询两次，每 100 帧修改输入 | 606.86 ns/帧 | 14.34 ns/帧 |
+| 四名观察者，11,191 次命中合并为 4,105 块，含排序、保留和调度 | 1.637 ms/批 | 1.360 ms/批 |
+| 训练兽日常筛选，4,096 条 | 6.726 μs | 9.562 μs |
+| 训练兽击杀结算筛选，4,096 条 | 51.579 μs | 23.185 μs |
+| 野外狩猎贡献判定，4,096 条 | 46.229 μs | 7.695 μs |
+
+日常筛选增加了生命代次和时间有效性检查，每 4,096 条多耗时 2.836 μs。方材加工 36,000 组结果一致，其中 24,028 组拒绝后状态不变。区块 250 组场景及连续 80 次跨区、三条贡献路径各 4,096 条均通过对照。
+
+GameTools 通过 111 项单测、34 项示例和 27 项独立验证。游戏通过 5 项独立 C++ 测试、34 项布局与调试隔离检查和 52 项 Python 单测。缺可选动作资源跳过 1 项。因缺少 UE 5.9 和 Linux v26 SDK，使用工程脚本的锁写入函数对齐已发布版本并验证安装消费。七个场景仅核对调度计划，引擎编译、自动化和联机仍待验证。下一步按 P6 固定模块边界检查、扩展示例和组合回归。
 
 ### 一服双端必须覆盖的场景
 

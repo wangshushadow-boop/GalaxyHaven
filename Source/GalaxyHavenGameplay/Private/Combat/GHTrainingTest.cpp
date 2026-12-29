@@ -618,7 +618,14 @@ bool FGHTrainingTest::RunTest(const FString&)
                 Contact();
                 return Distant->Health() == Before - 20;
             };
-            const double UntilArrow = Distant->Participants[0].RangedUntil;
+            const auto& Shooter = Distant->Participants[0];
+            const double UntilArrow = Shooter.RangedUntil;
+            const FVector Center = Distant->GetActorLocation();
+            const double DistanceSq = FVector::DistSquared(Walker->GetActorLocation(), Center);
+            TestTrue(TEXT("远程贡献按致命伤原定时刻结算，包含半径边界，不含到期时刻"),
+                Shooter.Resolve(UntilArrow - .001, &Center, DistanceSq).bRanged &&
+                !Shooter.Resolve(UntilArrow, &Center, DistanceSq).Character &&
+                !Shooter.Resolve(UntilArrow - .001, &Center, DistanceSq - 1.).Character);
             if (!TestTrue(TEXT("箭伤后近战命中"), StrikeNear(20))) return false;
             Moves.Clear();
             Distant->SetActorLocation(Position + FVector(2000,0,0));
@@ -963,12 +970,12 @@ bool FGHTrainingTest::RunTest(const FString&)
         TestTrue(TEXT("无会话的控制器不能继承技能和冷却"), !Walker->HasSkill(DefaultDash) &&
             !Walker->DashCooldownMs(DefaultDash));
         TestTrue(TEXT("新控制器不继承原玩家的命中贡献和预警"),
-            Walker->GetController() == Replacement && !Original.Get() &&
+            Walker->GetController() == Replacement && !Original.Resolve(World->GetTimeSeconds()).Character &&
             !(Original == AGHTrainingBeast::FParticipant(*Walker, true)));
         Replacement->UnPossess();
         Replacement->Destroy();
         Player->Possess(Walker);
-        TestTrue(TEXT("同一玩家和生命代次的原贡献仍可识别"), Original.Get() == Walker);
+        TestTrue(TEXT("同一玩家和生命代次的原贡献仍可识别"), Original.Resolve(World->GetTimeSeconds()).Character == Walker);
 
         const int32 LastEncounter = Beast->Encounter();
         {

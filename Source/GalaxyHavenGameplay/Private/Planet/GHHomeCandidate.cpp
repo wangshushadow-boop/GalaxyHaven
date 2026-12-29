@@ -199,7 +199,7 @@ namespace GH::Planet
             for (const auto& Pair : Trunks) Pair.Value->DestroyComponent();
             for (auto* Surface : Surfaces) Surface->DestroyComponent();
         };
-        for (auto& Chunk : BuildChunks(Field, Demand.Keys(EChunkTier::Required)))
+        for (auto& Chunk : BuildChunks(Field, Demand.RequiredKeys()))
         {
             if (Chunk.Result == EChunkResult::Failed) return TEXT("候选地形生成失败");
             if (Chunk.Result == EChunkResult::Empty) continue;

@@ -53,9 +53,12 @@ int main()
 
     const std::int32_t Held[]{1, 2}, Desired[]{2, 3};
     const auto Grants = skill::plan_grants(Held, Desired);
+    std::int32_t BatchCost[2]{};
+    const auto Quote = crafting::quote_batches(Held, Desired, 1, 2, 6, BatchCost);
+    const combat::Contribution Strike{1, 1, 2., 2., 4., 4., combat::Deadline::Inclusive};
     if (!Grants || Grants->grant != std::vector<std::int32_t>{3} || Grants->revoke != std::vector<std::int32_t>{1} ||
-        !combat::qualifies_for_credit({1, 1, 2., 2., 4., 4., combat::Deadline::Inclusive}) ||
-        crafting::max_batches(Held, Desired, 2, 6) != 1)
+        !Strike.same_life() || !combat::qualifies_for_credit(Strike) ||
+        Quote.status != crafting::RecipeStatus::Success || Quote.maximum != 1 || BatchCost[0] != 1 || BatchCost[1] != 2)
     {
         std::fputs("skill, combat or crafting rules failed\n", stderr);
         return 1;
@@ -161,8 +164,10 @@ int main()
     }
 
     const auto Bands = voxel::ChunkBands::make(24, 48, 72, 96);
-    if (!Bands || !Bands->observe(96 * 96) || Bands->observe(96 * 96)->subscribe(false) ||
-        !Bands->observe(96 * 96)->subscribe(true) || Bands->observe(97 * 97))
+    if (!Bands || !Bands->observe(0) || !Bands->observe(0)->requires_installation() ||
+        Bands->observe(0)->retain(false, 0) || !Bands->observe(96 * 96) ||
+        Bands->observe(96 * 96)->retain(false) || !Bands->observe(96 * 96)->retain(true, 0) ||
+        Bands->observe(97 * 97))
     {
         std::fputs("chunk subscription failed\n", stderr);
         return 1;

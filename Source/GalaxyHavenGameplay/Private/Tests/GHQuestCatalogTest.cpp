@@ -130,6 +130,11 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
             Field.Entries.Num() == Catalog.Entries.Num() + 1 && Monsters.Version == DefaultSpecies &&
             Field.Version != DefaultVersion && !Field.CaptureValues(nullptr))) return false;
         FGHQuestProgress Progress;
+        TestTrue(TEXT("野外贡献同时包含时限和距离边界，超时、越界或换代失效"),
+            Field.FieldRules->HasCredit(2, 2, 3., 18., 9000000.) &&
+            !Field.FieldRules->HasCredit(2, 2, 3., 18.001, 0.) &&
+            !Field.FieldRules->HasCredit(2, 2, 3., 18., 9000001.) &&
+            !Field.FieldRules->HasCredit(2, 3, 3., 18., 0.));
         auto Offer = *Hunt;
         Offer.Kind = Kind::None;
         TestTrue(TEXT("无类型委托拒绝接取"), GH::Quests::AcceptQuest(Progress, &Offer) == EGHResult::Invalid &&

@@ -65,6 +65,7 @@ namespace GH::Camp
                 FWorkPreview{}.Check(*Journal.Get(), Command, RecipeId);
             return Status == EGHResult::Success;
         }
+        if (Command == A::StockCraft) return Journal->State().CanAdvance(Command);
         if (Command == A::Hunt) return Journal->State().Quest.CanSummon();
         if (Command != A::Guard && Command != A::MultiHit) return true;
         const auto* Camp = Journal->State().Camp.Get();

@@ -17,28 +17,52 @@ static GH::Stock::FCraftQuote QuoteCraft(const FGHInventorySnapshot& Source,
     FAmounts Units{};
     if (Count <= 0 || Count > GH::Stock::Capacity || !GH::Stock::GetIngredients(Material,Shape,Units)) return {};
 
-    // 缺料、满仓或背包尚未同步时，面板仍需显示整批用料。
-    GH::Stock::FCraftQuote Quote;
-    for (int32 I = 0; I < ResourceCount; ++I)
-    {
-        const int64 Amount = int64(Units[I]) * Count;
-        if (Amount > MAX_int32) return {};
-        Quote.Cost[I] = int32(Amount);
-    }
-    if (!Totals || Source.Stock.Num() != GH::Stock::SlotCount) return Quote;
+    // 未同步时使用空库存报价，只展示费用。
+    using namespace gametools::crafting;
+    static constexpr FAmounts Empty{};
     const int32 Current = Source.StockCount(Material,Shape);
-    if (Current < 0 || Current > GH::Stock::Capacity) return Quote;
-    const int32 Room = GH::Stock::Capacity - Current;
-    Quote.Maximum = gametools::crafting::max_batches(Units, *Totals, 1, Room);
-    if (Count > Room) Quote.Status = EChange::NoCapacity;
-    else if (Count > Quote.Maximum) Quote.Status = EChange::Insufficient;
-    else Quote.Status = EChange::Success;
+    const bool bReady = Totals && Source.Stock.Num() == GH::Stock::SlotCount &&
+        Current >= 0 && Current <= GH::Stock::Capacity;
+    GH::Stock::FCraftQuote Quote;
+    const auto Plan = quote_batches(Units, Totals ? *Totals : Empty, Count, 1,
+        bReady ? GH::Stock::Capacity - Current : 0, Quote.Cost);
+    if (!bReady) return Quote;
+    if (Source.ChangesLeft() <= 0) Quote.Status = EChange::Exhausted;
+    else if (Source.Revision <= 0 || Source.Layout.Version <= 0) Quote.Status = EChange::Stale;
+    else
+    {
+        Quote.Maximum = Plan.maximum;
+        if (Plan.status == RecipeStatus::Success) Quote.Status = EChange::Success;
+        else if (Plan.status == RecipeStatus::NoCapacity) Quote.Status = EChange::NoCapacity;
+        else if (Plan.status == RecipeStatus::InsufficientMaterials) Quote.Status = EChange::Insufficient;
+    }
     return Quote;
 }
 
-GH::Stock::FCraftQuote FGHInventorySnapshot::QuoteStockCraft(uint8 Material, EGHShape Shape, int32 Count) const
+GH::Stock::FCraftQuote FGHInventorySnapshot::QuoteStockCraft(uint8 Material, EGHShape Shape, int32 Count,
+    const FGHInventoryReservation& Pending) const
 {
-    return QuoteCraft(*this,Layout.Materials(),Material,Shape,Count);
+    using GH::Inventory::EChange;
+    auto Quote = QuoteCraft(*this,Layout.Materials(),Material,Shape,Count);
+    if (!Quote.Maximum || !Pending.NeedsCheck(*this)) return Quote;
+
+    // 同一批只写一次。加工更多可能恰好清掉整堆，为交付腾格，因此分别检查上限和选中数量。
+    const auto Check = [&](int32 Amount)
+    {
+        auto Next = *this;
+        const auto Result = Next.PlanStockCraft(Material, Shape, Amount);
+        return Result == EChange::Success ? Pending.Check(Next) : Result;
+    };
+    const auto Limit = Check(Quote.Maximum);
+    if (Limit != EChange::Success)
+    {
+        // 整堆清空后，同类交付可能需要新实例。少做一批就能保留所有原料种类。
+        const int32 Partial = Quote.Maximum - 1;
+        Quote.Maximum = Partial && Check(Partial) == EChange::Success ? Partial : 0;
+        if (Quote.Status == EChange::Success && Count > Quote.Maximum) Quote.Status = Limit;
+    }
+    if (Count < Quote.Maximum) Quote.Status = Check(Count);
+    return Quote;
 }
 
 GH::Inventory::EChange FGHInventorySnapshot::PlanStockCraft(uint8 Material, EGHShape Shape, int32 Count)

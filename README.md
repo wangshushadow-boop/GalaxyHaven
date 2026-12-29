@@ -870,7 +870,7 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 |---|---|---|
 | [天然地形](Source/GalaxyHavenGameplay/Private/Planet/GHInitialTerrain.cpp)与[施工](Source/GalaxyHavenGameplay/Private/Planet/GHHomeTerrain.cpp) | 球面网格、坡度与最陡邻点、局部基准、路径距离与范围、球壳相交、衰减、球壳密度、挖填 | 描述校验、模板、种子、多尺度地貌、地标选址和洞穴布置、矿层、会话改动和联机结算 |
 | [气候和水系](Source/GalaxyHavenGameplay/Private/Planet/GHHomeClimate.cpp) | 球面三角形面积分摊、单出口汇流与各点累计水量 | 选择湖泊与保护带，将雨量换算为升，根据流量刻河床并校验生成结果 |
-| [局部区块](Source/GalaxyHavenGameplay/Private/Planet/GHChunkStreaming.cpp) | 闭盒与球查询、格点分块、含法线邻域的采样范围和改动反查 | 坐标换算、范围预算、优先级、去重、空块判定和按块构网 |
+| [局部区块](Source/GalaxyHavenGameplay/Private/Planet/GHChunkStreaming.cpp) | 闭盒与球查询、格点分块、采样范围与改动反查、多观察者合并、优先级和窗口保留 | 坐标换算、范围和帧预算、同分坐标顺序、[调度](Source/GalaxyHavenGameplay/Private/Planet/GHChunkQueue.cpp)、构网与装卸 |
 | [随身背包](Source/GalaxyHavenGameplay/Private/Inventory/GHBagSlots.cpp) | 拆分选量、拆合堆、交换、按目标数量调整格位、整理和缩容搬迁 | 物品与穿戴位映射、实例编号、容量和版本 |
 | [方材选配](Source/GalaxyHavenGameplay/Private/Building/GHStockSelection.cpp) | 优先选够长的最短整根，需拼接时依次减少损耗和接缝，整组预占 | 材质与规格表、构件几何、[加工报价与扣料](Source/GalaxyHavenGameplay/Private/Inventory/GHStock.cpp) |
 | [方材实体](Source/GalaxyHavenGameplay/Private/Building/GHStockSolid.cpp)与[接触](Source/GalaxyHavenGameplay/Private/Building/GHStockContacts.cpp) | 有向盒分离轴判定、交集边界、截面裁剪、相向凸面求交、点投影和共边检测 | 厘米坐标与位姿、容差、原材面号与格点、钻孔余块、穿插截面选择、接头分组和断口历史 |
@@ -879,8 +879,8 @@ Item_129,129,练习头盔,Helmet,-,-,-,true,练习同槽换装
 | [支撑与分载](Source/GalaxyHavenGameplay/Private/Building/GHBuildingSupport.cpp) | 有向支撑图索引、最优路径、整数分载及连锁失效 | 选取影响域、识别接面与地锚、计算自重和容量、映射现场槽位并提交 |
 | [组合层级](Source/GalaxyHavenGameplay/Private/Building/GHAssemblyGroups.cpp)与[编辑](Source/GalaxyHavenGameplay/Private/Building/GHAssemblyEdit.cpp) | 父子关系与路径预算、现场路径展开和重建、成组与拆组、提取、嵌入和替换时的编号映射 | 实例编号、基准件和位姿、支点重映射、碰撞复核、现场损伤、蓝图编解码与专服提交 |
 | [技能授予](Source/GalaxyHavenGameplay/Private/Abilities/GHAbilities.cpp) | 校验技能编号集合，列出应撤销与补授的编号 | 角色换主时清除旧能力与冷却，使用 GAS 按技能簿授予 |
-| [战斗贡献](Source/GalaxyHavenGameplay/Private/Rewards/GHContribution.cpp) | 核对生命代次、时限与距离 | 按训练兽、野兽各自规则确定进度和掉落归属 |
-| [方材加工](Source/GalaxyHavenGameplay/Private/Inventory/GHStock.cpp) | 按原料与剩余仓位计算最大制作批数 | 材质、形状、用料和库存提交 |
+| [训练兽](Source/GalaxyHavenGameplay/Private/Combat/GHTrainingBeast.cpp)与[野外贡献](Source/GalaxyHavenServer/Private/Rewards/GHFieldHunt.cpp) | 核对生命代次、时限和距离 | 训练兽远程贡献到期即失效，野外包含截止时刻。专服复核控制权、视线、任务和奖励归属 |
+| [方材加工](Source/GalaxyHavenGameplay/Private/Inventory/GHStock.cpp) | 按原料、产量和剩余仓位计算最大批数及整批消耗 | 材质、规格、库存预留和实际提交。面板在选择或版本变化时重新报价 |
 | [生产工单](Source/GalaxyHavenGameplay/Private/Production/GHProductionPlans.cpp) | 按开工时的用量决定完工领成品或中途失厂退原料 | 设施支撑复核、计时和库存提交，整单成功入包后确认领取 |
 | [交互目标](Source/GalaxyHavenGameplay/Private/Interaction/GHInteraction.cpp) | 优先选择可执行的操作，再比较距离 | UE 碰撞与视线、目标权限、玩法约束、反馈和提交 |
 | [任务进度](Source/GalaxyHavenGameplay/Private/Quest/GHQuestPlans.cpp) | 接单、进度、达标、交单与按确认操作号去重 | 委托目录、接单资格、领取历史、奖励和日志提交 |
