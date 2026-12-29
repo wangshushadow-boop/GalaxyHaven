@@ -117,15 +117,31 @@ bool FGHStockTest::RunTest(const FString&)
         const auto Reserved = State.QuoteStockCraft(1, EGHShape::Cube, 20, Gathering);
         TestTrue(TEXT("加工不可占用采集预留，费用仍可见"),
             Reserved.Status == EChange::Exhausted && !Reserved.Maximum && Reserved.Cost[Wood] == 20 && Same(Old));
-        State.Layout.NextInstance = MAX_uint64;
+        // 报价必须和提交时的候选库存一致，包括刚好跨入交付检查范围的那一次写入。
         Payout[Wood] = 1;
-        Old = State;
-        const auto Keep = State.QuoteStockCraft(1, EGHShape::Cube, 20, Pending);
-        TestTrue(TEXT("无法为交付分配新实例时，最大批数保留同类原料堆"),
-            Keep.Status == EChange::DeliveryBlocked && Keep.Maximum == 19 &&
-            State.QuoteStockCraft(1, EGHShape::Cube, 19, Pending).Status == EChange::Success && Same(Old));
-        Payout[Wood] = State.WoodLimit;
+        constexpr int32 Cells = GH::Pack::Cells + GH::Pack::MaxBonusCells;
+        Version = LastRegularVersion - Cells - 2;
+        TestFalse(TEXT("余量充足时无需复制库存试算"), Pending.NeedsCheckAfterWrite(State));
         ++Version;
+        TestTrue(TEXT("本次加工将跨入交付检查范围"), Pending.NeedsCheckAfterWrite(State));
+        for (int32 Left : {1, Cells, Cells + 1, Cells + 2})
+        for (bool bHasId : {false, true})
+        {
+            Version = LastRegularVersion - Left;
+            State.Layout.NextInstance = bHasId ? MAX_uint64 - 1 : MAX_uint64;
+            Old = State;
+            for (int32 Count : {19, 20})
+            {
+                const auto Quote = State.QuoteStockCraft(1, EGHShape::Cube, Count, Pending);
+                auto Next = State;
+                const auto Expected = Count == 20 && !bHasId ? EChange::DeliveryBlocked : EChange::Success;
+                TestTrue(TEXT("原料耗尽时为交付保留实例，报价与提交一致且不改原库存"),
+                    Next.PlanStockCraft(1, EGHShape::Cube, Count) == EChange::Success && Pending.Check(Next) == Expected &&
+                    Quote.Status == Expected && Quote.Maximum == (bHasId ? 20 : 19) && Quote.Cost[Wood] == Count && Same(Old));
+            }
+        }
+        Payout[Wood] = State.WoodLimit;
+        Version = LastRegularVersion;
         Old = State;
         const auto Exhausted = State.QuoteStockCraft(1, EGHShape::Cube, 1, {});
         TestTrue(TEXT("次数用完后报价和执行都拒绝"),

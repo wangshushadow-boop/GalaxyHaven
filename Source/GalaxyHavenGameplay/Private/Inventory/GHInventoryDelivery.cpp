@@ -1,12 +1,34 @@
 #include "Inventory/GHInventoryComponent.h"
 #include <gametools/inventory/slots.hpp>
 
+namespace
+{
+    constexpr int32 MaxBagCells = GH::Pack::Cells + GH::Pack::MaxBonusCells;
+
+    bool HasDeliveryIds(const FGHBagLayout& Layout, uint64 NewStacks = 0)
+    {
+        return Layout.NextInstance && Layout.NextInstance <= MAX_uint64 - GH::Inventory::ResourceCount - NewStacks;
+    }
+
+    // 每次采集还可能清一次同类堆。试算前为本次写入预留一个版本和每格至多一个新编号。
+    bool HasDeliveryBudget(const FGHInventorySnapshot& Bag, int32 Repeated, int32 PendingWrites = 0)
+    {
+        return Bag.ChangesLeft() > MaxBagCells + 2LL * Repeated + PendingWrites &&
+            HasDeliveryIds(Bag.Layout, uint64(PendingWrites) * MaxBagCells);
+    }
+}
+
+bool FGHInventorySnapshot::NeedsDeliveryCheckAfterWrite(int32 Repeated) const
+{
+    return !HasDeliveryBudget(*this, Repeated, 1);
+}
+
 bool FGHInventorySnapshot::CanDeliver(TConstArrayView<int32> Amounts, uint8 Item, int32 Repeated) const
 {
     using namespace GH::Inventory;
     using namespace GH::Pack;
     const int32 Left = ChangesLeft();
-    if (!NeedsDeliveryCheck(Repeated)) return true;
+    if (HasDeliveryBudget(*this, Repeated)) return true;
     if (Left < Repeated || (Repeated && Item >= MaterialCount()) ||
         (Amounts.Num() != MaterialCount() && !(Repeated && !Amounts.Num())) || Layout.Slots.Num() != Total) return false;
     if (CanDeliverByClearing(Amounts, Item, Repeated)) return true;
@@ -23,9 +45,9 @@ bool FGHInventorySnapshot::CanDeliverByClearing(TConstArrayView<int32> Amounts, 
     using namespace GH::Pack;
     using namespace gametools::inventory;
     const int32 Left = ChangesLeft();
-    if (!Left || !Layout.NextInstance || Layout.NextInstance > MAX_uint64 - ResourceCount)
+    if (!Left || !HasDeliveryIds(Layout))
     {
-        // 不能再腾格时，直接沿用领取规划，同时复核新堆的实例编号。
+        // 版本或实例编号接近耗尽时，按实际入包计划检查新堆需要的编号。
         FAmounts Delta{};
         for (int32 I = 0; I < Amounts.Num(); ++I) Delta[I] = Amounts[I];
         if (Repeated)
@@ -38,7 +60,7 @@ bool FGHInventorySnapshot::CanDeliverByClearing(TConstArrayView<int32> Amounts, 
     }
 
     // 只考察能清理的普通格和空格。穿戴格、锁定的扩展格和固定建造工具不能用于交付。
-    Slot Bag[Cells + MaxBonusCells];
+    Slot Bag[MaxBagCells];
     size_t Size = 0;
     const int32 Capacity = Layout.Capacity();
     for (int32 I = 0; I < Capacity; ++I)
@@ -61,7 +83,7 @@ GH::Inventory::EChange FGHInventoryReservation::Check(const FGHInventorySnapshot
     const FGHInventorySnapshot* BeforeGather) const
 {
     using namespace GH::Inventory;
-    if (!NeedsCheck(Bag)) return EChange::Success;
+    if (HasDeliveryBudget(Bag, Repeated)) return EChange::Success;
     int32 Left = Repeated;
     if (Left && BeforeGather)
     {
@@ -78,7 +100,7 @@ GH::Inventory::EChange FGHInventoryReservation::Check(const FGHInventorySnapshot
 int32 FGHInventoryReservation::GatherLimit(const FGHInventorySnapshot& Bag, uint8 Material, int32 Count, int32 Space) const
 {
     using namespace GH::Inventory;
-    if (!Repeated || Material != Item || Space <= 0 || !NeedsCheck(Bag)) return Count;
+    if (!Repeated || Material != Item || Space <= 0 || !NeedsCheckAfterWrite(Bag)) return Count;
     Count = FMath::Min(Count, Space);
     if (Count <= Repeated) return Count;
 

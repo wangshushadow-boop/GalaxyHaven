@@ -168,7 +168,7 @@ namespace GH::Production
         if (Start.status != OrderStatus::Success || !Next) return EGHResult::Invalid;
         // 平时直接在调用方候选上扣料。只有临近耗尽时，扣料后才可能因无法交付而撤回。
         TOptional<FGHInventorySnapshot> Pending;
-        if (Bag.NeedsDeliveryCheck()) Pending = Bag;
+        if (Bag.NeedsDeliveryCheckAfterWrite()) Pending = Bag;
         const auto Paid = InventoryResult((Pending ? *Pending : Bag).PlanMaterials(Plan.Deltas));
         if (Paid != EGHResult::Success) return Paid;
         FGHProductionOrder Job;

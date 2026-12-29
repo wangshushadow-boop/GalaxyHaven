@@ -91,11 +91,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
 
     // 清理材料同时消耗库存和格位版本。整理只消耗格位版本，须按整理后的状态重新计数。
     int32 ChangesLeft() const { return GH::Inventory::LastRegularVersion - FMath::Max(Revision, Layout.Version); }
-    // 最多清理全部可用格，每次新增还可能需要再清一次同类堆。
-    bool NeedsDeliveryCheck(int32 Repeated = 0) const
-    {
-        return ChangesLeft() <= GH::Pack::Cells + GH::Pack::MaxBonusCells + 2LL * Repeated;
-    }
+    // 写入前决定是否需要试算，写入后的候选由 CanDeliver 按实际余量复核。
+    bool NeedsDeliveryCheckAfterWrite(int32 Repeated = 0) const;
     bool CanDeliver(TConstArrayView<int32> Amounts, uint8 Item = GH::Inventory::ResourceCount, int32 Repeated = 0) const;
 
     // 只更改调用方持有的候选副本。多项变化共用一次版本递增。
@@ -120,9 +117,9 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventoryReservation
     uint8 Item = GH::Inventory::ResourceCount;
     int32 Repeated = 0;
 
-    bool NeedsCheck(const FGHInventorySnapshot& Bag) const
+    bool NeedsCheckAfterWrite(const FGHInventorySnapshot& Bag) const
     {
-        return (Repeated || Delivery.Num() || Alternative.Num()) && Bag.NeedsDeliveryCheck(Repeated);
+        return (Repeated || Delivery.Num() || Alternative.Num()) && Bag.NeedsDeliveryCheckAfterWrite(Repeated);
     }
     GH::Inventory::EChange Check(const FGHInventorySnapshot& Bag,
         const FGHInventorySnapshot* BeforeGather = nullptr) const;

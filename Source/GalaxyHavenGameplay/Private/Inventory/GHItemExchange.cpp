@@ -94,7 +94,7 @@ GH::Interaction::FOption UGHInventoryComponent::PickupOption() const
             using namespace GH::Inventory;
             FPickupPlan Plan;
             const auto Status = Plan.Prepare(*Item, Snapshot);
-            if (Status != EGHResult::Success || !Pending.NeedsCheck(Snapshot)) return Status;
+            if (Status != EGHResult::Success || !Pending.NeedsCheckAfterWrite(Snapshot)) return Status;
             auto Next = Snapshot;
             const auto Result = Plan.Apply(Next, Item->Contents);
             return InventoryResult(Result == EChange::Success ? Pending.Check(Next) : Result);

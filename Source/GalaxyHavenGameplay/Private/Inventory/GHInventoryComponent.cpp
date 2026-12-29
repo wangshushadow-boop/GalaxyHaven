@@ -100,7 +100,7 @@ GH::Inventory::EChange UGHInventoryComponent::ChangeInventory(TFunctionRef<GH::I
 {
     using namespace GH::Inventory;
     const auto Pending = PendingGrants();
-    if (!Pending.NeedsCheck(Snapshot)) return Change();
+    if (!Pending.NeedsCheckAfterWrite(Snapshot)) return Change();
 
     // 只在此处变更库存本身，地上物、设备状态和网络通知须在成功之后发布。
     auto Before = Snapshot;
@@ -373,7 +373,7 @@ GH::Interaction::FOption UGHInventoryComponent::ChestOption(FGHChestPreview* Out
     if (!Totals || Snapshot.Chest.Num() != MaterialCount()) return Option;
     Out->Held = *Totals;
     const auto Pending = PendingGrants();
-    const bool bCheck = Pending.NeedsCheck(Snapshot);
+    const bool bCheck = Pending.NeedsCheckAfterWrite(Snapshot);
     const bool bTransfer = Snapshot.CanTransfer();
     const bool bFree = Snapshot.Layout.FreeSlot() != INDEX_NONE;
     for (uint8 Item = 0; Item < Snapshot.Chest.Num(); ++Item)

@@ -44,7 +44,7 @@ GH::Stock::FCraftQuote FGHInventorySnapshot::QuoteStockCraft(uint8 Material, EGH
 {
     using GH::Inventory::EChange;
     auto Quote = QuoteCraft(*this,Layout.Materials(),Material,Shape,Count);
-    if (!Quote.Maximum || !Pending.NeedsCheck(*this)) return Quote;
+    if (!Quote.Maximum || !Pending.NeedsCheckAfterWrite(*this)) return Quote;
 
     // 同一批只写一次。加工更多可能恰好清掉整堆，为交付腾格，因此分别检查上限和选中数量。
     const auto Check = [&](int32 Amount)
