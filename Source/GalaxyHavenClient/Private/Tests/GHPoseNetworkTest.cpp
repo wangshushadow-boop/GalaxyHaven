@@ -158,6 +158,8 @@ namespace GH::PoseTests
         // 等第一端真实开工后再拉起第二个进程，不能用开工瞬间的多播恢复运转。
         bool LateJoin(UGHJourney& Journey, UGHDebugComponent& Service, URotatingMovementComponent& Motor)
         {
+            const auto* OrderDurationMs = GH::Debug::Find(TEXT("Crafting.OrderDurationMs"));
+            if (!OrderDurationMs) return Fail(TEXT("未找到测试所需的报价参数"));
             const auto& J = Journey.State();
             const auto& Camp = *J.Camp;
             if (Journey.Last().Result != R::Success) return Fail(TEXT("营地操作被拒"));
@@ -172,11 +174,11 @@ namespace GH::PoseTests
                     Started = Camp.OperationStart();
                     return Wait(Journey.Send(A::Harvest),4);
                 }
-                if (!Service.Submit({{P::OrderDurationMs,45000}})) return Fail(TEXT("开工计时设置失败"));
+                if (!Service.Submit({{OrderDurationMs->Id,45000}})) return Fail(TEXT("开工计时设置失败"));
                 Step = 2;
                 return false;
             case 2:
-                if (Service.Tuning()->Get(P::OrderDurationMs) != 45000.) return false;
+                if (Service.Tuning()->Get(OrderDurationMs->Id) != 45000.) return false;
                 return Wait(Journey.SendDefinition(A::StartRecipe,2001),3);
             case 3:
                 if (J.Order.Stage != EGHOrder::Running || !Camp.IsOperating() || !Motor.IsComponentTickEnabled()) return false;
@@ -278,6 +280,8 @@ namespace GH::PoseTests
 
         bool DebugCase(UGHJourney& Journey, UGHDebugComponent& Service, URotatingMovementComponent& Motor)
         {
+            const auto* OrderDurationMs = GH::Debug::Find(TEXT("Crafting.OrderDurationMs"));
+            if (!OrderDurationMs) return Fail(TEXT("未找到测试所需的报价参数"));
             const auto& J = Journey.State();
             const auto& Camp = *J.Camp;
             auto& Store = *Service.Tuning();
@@ -312,7 +316,7 @@ namespace GH::PoseTests
                 if (!bFirst)
                 {
                     if (Service.Submit({{P::BowPower,30}})) return Fail(TEXT("只读端能改弓箭伤害"));
-                    if (Service.Submit({{P::OrderDurationMs,4500}})) return Fail(TEXT("只读端能改共享规则"));
+                    if (Service.Submit({{OrderDurationMs->Id,4500}})) return Fail(TEXT("只读端能改共享规则"));
                     return Wait(Journey.Send(A::Harvest),3);
                 }
                 Step = 2;
@@ -331,17 +335,17 @@ namespace GH::PoseTests
                 Started = Camp.OperationStart();
                 Activated = Seen.Operate;
                 Service.Submit({{P::AnimOperateMs,GestureMs+100},{P::AnimStationLoopMs,PeriodMs+250}});
-                if (!Service.Last().Ok() || (bFirst && !Service.Submit({{P::OrderDurationMs,5000}})))
+                if (!Service.Last().Ok() || (bFirst && !Service.Submit({{OrderDurationMs->Id,5000}})))
                     return Fail(TEXT("中途修改失败"));
                 Step = 4;
                 return false;
             case 4:
-                if (Store.Get(P::OrderDurationMs) != 5000. || !Store.Revision(P::BowPower)) return false;
+                if (Store.Get(OrderDurationMs->Id) != 5000. || !Store.Revision(P::BowPower)) return false;
                 if (Store.Revision(P::BowPower) != 1 || Store.Get(P::BowPower) != 28. ||
                     Store.Get(P::BowSpeed) != 4200. || Store.Get(P::BowGripY) != Grip)
                     return Fail(TEXT("弓箭规则未整批同步或覆盖了本机握弓位置"));
                 if (!Matches(GestureMs,PeriodMs) || Camp.OperationStart() != Started ||
-                    (bFirst && J.Order.DurationMs != Store.Baseline(P::OrderDurationMs)))
+                    (bFirst && J.Order.DurationMs != Store.Baseline(OrderDurationMs->Id)))
                     return Fail(TEXT("调参改变了已启动的工单或动作"));
                 Step = 5;
                 return false;
@@ -362,11 +366,11 @@ namespace GH::PoseTests
                 Service.Submit({{P::AnimOperateMs,0,true},{P::AnimStationLoopMs,0,true}});
                 if (Store.HasOverride(P::AnimOperateMs) || Store.HasOverride(P::AnimStationLoopMs))
                     return Fail(TEXT("本机复位失败"));
-                if (bFirst) Service.Submit({{P::OrderDurationMs,0,true}});
+                if (bFirst) Service.Submit({{OrderDurationMs->Id,0,true}});
                 Step = 8;
                 return false;
             case 8:
-                if (Store.HasOverride(P::OrderDurationMs)) return false;
+                if (Store.HasOverride(OrderDurationMs->Id)) return false;
                 if (!Matches(GestureMs+100,PeriodMs+250) || (bFirst && J.Order.DurationMs != 5000))
                     return Fail(TEXT("复位覆盖正在使用的快照"));
                 UE_LOG(LogTemp,Display,TEXT("NetworkDebugAnimation OK writer=%d gesture=%.3f rate=%.2f"),

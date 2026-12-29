@@ -1,28 +1,36 @@
 #pragma once
 
-#include "Inventory/GHBagSlots.h"
-#include "Planet/GHEquipment.h"
+#include "Inventory/GHItemTypes.h"
+#include "Inventory/GHMaterials.h"
 
 namespace GH::Pack
 {
-    // 前六格预留给材料，手持行为从 1 起算，按行为编号放入默认格。
-    inline constexpr int32 HandSlotBase = 6;
-    inline constexpr int32 FirstBuildSlot = HandSlotBase + int32(EGHHeldItem::Bow) + 1;
-
     // Entry 是背包、掉落和手持同步的稳定编号。Hand 仅描述复用的行为。
     struct FItemDefinition
     {
         EEntry Entry = EEntry::Empty;
+        FString Key;
         FString Label;
-        int32 Slot = INDEX_NONE;
+        EWearSlot Slot = EWearSlot::None;
+        bool bStackable = false;
+        int32 ExtraSlots = 0;
+        uint8 Material = Inventory::ResourceCount;
         EGHHeldItem Hand = EGHHeldItem::Empty;
         FName Attack;
         FName Visual;
         bool bStarter = false;
+
+        bool IsWearable() const { return Slot < EWearSlot::Count; }
+        bool IsVariant() const
+        {
+            return (Entry > EEntry::Brick && Entry < EEntry::Sword) ||
+                (int32(Entry) >= 128 && int32(Entry) <= LastVariantId);
+        }
     };
 
-    // 进程启动后只读。版本同时覆盖物品、攻击和外观，0 表示配置无效。
+    // 进程启动后只读。版本同时覆盖物品规则、攻击和外观，0 表示配置无效。
     GALAXYHAVENGAMEPLAY_API const FItemDefinition* FindItem(EEntry Entry);
+    GALAXYHAVENGAMEPLAY_API const FItemDefinition* FindItem(const FString& Key);
     GALAXYHAVENGAMEPLAY_API int32 ItemCatalogVersion();
 
     inline EGHHeldItem HandItem(EEntry Entry)
@@ -32,5 +40,10 @@ namespace GH::Pack
         return Item ? Item->Hand : EGHHeldItem::Empty;
     }
 
-    void InitializeEquipment(FGHBagLayout& Bag);
+    // 材料结算使用连续索引，背包按物品表编号存放。
+    GALAXYHAVENGAMEPLAY_API TConstArrayView<EEntry> MaterialEntries();
+    GALAXYHAVENGAMEPLAY_API Inventory::EResource MaterialIndex(EEntry Item);
+
+    GALAXYHAVENGAMEPLAY_API bool IsHandItem(EEntry Item);
+    void ForEachStarter(TFunctionRef<void(const FItemDefinition&)> Visit);
 }

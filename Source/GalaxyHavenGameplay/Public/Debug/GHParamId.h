@@ -7,5 +7,6 @@ enum class EGHParam : uint16
 #define GH_PARAM(Id, ...) Id,
 #include "Debug/GHParams.inl"
 #undef GH_PARAM
-    Count
+    FirstOffer,  // 按稳定键排序的配置项从这里接续编号。
+    Invalid = 0xffff
 };

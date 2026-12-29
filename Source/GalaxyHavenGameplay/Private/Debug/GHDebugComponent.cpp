@@ -107,8 +107,8 @@ void UGHDebugComponent::ServerRefresh_Implementation(int32 ExpectedSession)
 
 int32 UGHDebugComponent::Submit(const TArray<FGHDebugChange>& Changes, int32 Base)
 {
-    if (!GH::Debug::Enabled() || Changes.IsEmpty() || Changes.Num() > 64 ||
-        Changes[0].Index >= uint16(EGHParam::Count) || !Tuning() || Sequence == MAX_int32) return 0;
+    if (!GH::Debug::Enabled() || Changes.IsEmpty() || Changes.Num() > GH::Debug::MaxBatchChanges ||
+        !GH::Debug::Valid(Changes[0].Id()) || !Tuning() || Sequence == MAX_int32) return 0;
     const auto Id = Changes[0].Id();
     const bool bLocal = GH::Debug::Def(Id).Local();
     if (!bLocal && !CanWrite()) return 0;

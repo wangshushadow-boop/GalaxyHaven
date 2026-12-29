@@ -8,7 +8,7 @@ namespace GH::Journey::Server
     enum class ERoute : uint8
     {
         Invalid, Camp, Encounter, Melee, Training, Skill, Mount,
-        Resource, Production, Equipment, Quest, Reward, Learning, Trade, StockCraft
+        Resource, Production, Equipment, Quest, Reward, Learning, Trade, StockCraft, Craft
     };
 
     // 请求、日志与目录条目只在本次同步调用中借用。
@@ -62,5 +62,6 @@ namespace GH::Inventory
 
 namespace GH::Production
 {
+    EGHResult CraftRecipe(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C);
     EGHResult CraftStock(UGHPlayerSession& Session, const GH::Journey::Server::FContext& C);
 }

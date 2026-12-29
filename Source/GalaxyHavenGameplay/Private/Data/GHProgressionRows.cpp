@@ -53,12 +53,17 @@ FString GH::Data::SelectWorldFixture(EWorldFixture& Out)
 {
     Out = EWorldFixture::None;
 #if WITH_DEV_AUTOMATION_TESTS
+    if (UseItemFixture()) Out = EWorldFixture::ItemVariant;
     if (IsRunningDedicatedServer())
     {
-        if (FParse::Param(FCommandLine::Get(), TEXT("GHQuestVariantTest"))) Out = EWorldFixture::QuestVariant;
+        if (FParse::Param(FCommandLine::Get(), TEXT("GHQuestVariantTest")))
+        {
+            if (Out != EWorldFixture::None) return TEXT("物品和委托测试配置不能同时启用");
+            Out = EWorldFixture::QuestVariant;
+        }
         if (FParse::Param(FCommandLine::Get(), TEXT("GHFieldHunt")))
         {
-            if (Out != EWorldFixture::None) return TEXT("委托测试配置 GHQuestVariantTest 和 GHFieldHunt 不能同时启用");
+            if (Out != EWorldFixture::None) return TEXT("野外狩猎不能同时启用其他测试配置");
             Out = EWorldFixture::FieldHunt;
         }
     }
@@ -82,6 +87,8 @@ FString GH::Quests::FQuestRows::Read(Data::EWorldFixture Fixture)
     const TCHAR* Extra = Fixture == Data::EWorldFixture::QuestVariant ? TEXT("QuestVariant/Quests") : nullptr;
     FieldRules.Reset();
 #if WITH_DEV_AUTOMATION_TESTS
+    if (Fixture == Data::EWorldFixture::ItemVariant)
+        return Data::ReadFixture(TEXT("ItemVariant/Quests"), Quests);
     if (Fixture == Data::EWorldFixture::FieldHunt)
     {
         Extra = TEXT("FieldHunt/Quests");
@@ -93,12 +100,23 @@ FString GH::Quests::FQuestRows::Read(Data::EWorldFixture Fixture)
 
 FString GH::Monsters::ReadRows(TArray<FGHMonsterRow>& Rows, Data::EWorldFixture Fixture)
 {
+#if WITH_DEV_AUTOMATION_TESTS
+    if (Fixture == Data::EWorldFixture::ItemVariant)
+        return Data::ReadFixture(TEXT("ItemVariant/Monsters"), Rows);
+#endif
     return Data::Read(TEXT("World/Monsters"), Rows,
         Fixture == Data::EWorldFixture::QuestVariant ? TEXT("QuestVariant/Monsters") : nullptr);
 }
 
 FString GH::Rewards::FLootRows::Read(Data::EWorldFixture Fixture)
 {
+#if WITH_DEV_AUTOMATION_TESTS
+    if (Fixture == Data::EWorldFixture::ItemVariant)
+    {
+        if (auto Error = Data::ReadFixture(TEXT("ItemVariant/LootTables"), Tables); !Error.IsEmpty()) return Error;
+        return Data::ReadFixture(TEXT("ItemVariant/LootEntries"), Entries);
+    }
+#endif
     const bool bVariant = Fixture == Data::EWorldFixture::QuestVariant;
     auto Error = Data::Read(TEXT("World/LootTables"), Tables, bVariant ? TEXT("QuestVariant/LootTables") : nullptr);
     if (!Error.IsEmpty()) return Error;

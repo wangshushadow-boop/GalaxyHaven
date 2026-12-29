@@ -1,0 +1,14 @@
+Name,Id,Key,bStackable,ExtraSlots
+Rule_0,0,Wood,true,0
+Rule_1,1,Soil,true,0
+Rule_2,2,Stone,true,0
+Rule_3,3,IronOre,true,0
+Rule_4,4,CopperOre,true,0
+Rule_28,28,Pack,false,0
+Rule_31,31,Plank,true,0
+Rule_32,32,Metal,true,0
+Rule_33,33,Brick,true,0
+Rule_34,34,SurveyPack,false,2
+Rule_129,129,PracticeHelmet,false,0
+Rule_130,130,TrailPack,false,4
+Rule_131,131,Fiber,true,0

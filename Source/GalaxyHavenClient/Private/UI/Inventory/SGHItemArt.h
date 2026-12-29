@@ -119,14 +119,6 @@ namespace GH::Pack
                 Face(FColor(247,145,102),{{6,28},{39,10},{58,20},{25,38}});
                 Stroke(FColor(154,69,49),{{24,25},{35,19}},4);
                 break;
-            case EEntry::SurveyPack:
-                Face(Warm,{{4,28},{60,28},{60,48},{4,48}});
-                Face(Blue,{{13,17},{22,8},{42,8},{51,17},{51,55},{13,55}});
-                Face(Dark,{{17,33},{47,33},{47,51},{17,51}});
-                Stroke(Aqua,{{13,23},{32,28},{51,23}},4);
-                Stroke(Warm,{{26,42},{38,42}},3);
-                Stroke(Warm,{{32,36},{32,48}},3);
-                break;
             case EEntry::Stock:
                 Stroke(Blue,{{9,36},{45,15},{55,21},{19,42},{9,36}},6);
                 Stroke(Aqua,{{9,36},{9,46},{19,52},{55,31},{55,21}},4);
@@ -160,15 +152,37 @@ namespace GH::Pack
                 Stroke(Warm,{{20,36},{16,52},{29,52}},7);
                 break;
             default:
-                if (HandItem(Item) != EGHHeldItem::Sword) break;
-                [[fallthrough]];
-            case EEntry::Sword:
+            {
+                const auto* Definition = FindItem(Item);
+                if (!Definition) break;
+                if (Definition->ExtraSlots)
+                {
+                    Face(Warm,{{4,28},{60,28},{60,48},{4,48}});
+                    Face(Blue,{{13,17},{22,8},{42,8},{51,17},{51,55},{13,55}});
+                    Face(Dark,{{17,33},{47,33},{47,51},{17,51}});
+                    Stroke(Aqua,{{13,23},{32,28},{51,23}},4);
+                    Stroke(Warm,{{26,42},{38,42}},3);
+                    Stroke(Warm,{{32,36},{32,48}},3);
+                    break;
+                }
+                if (Definition->bStackable)
+                {
+                    // 新材料即使没有专属图标也可见、可拖拽。
+                    Face(Aqua,{{6,19},{31,7},{57,19},{32,32}});
+                    Face(Blue,{{6,19},{32,32},{32,57},{6,44}});
+                    Face(Dark,{{32,32},{57,19},{57,44},{32,57}});
+                    Stroke(Warm,{{19,50},{19,26},{44,13}},5);
+                    Stroke(Snow,{{6,19},{32,32},{57,19}},2);
+                    break;
+                }
+                if (Definition->Hand != EGHHeldItem::Sword) break;
                 Stroke(Warm,{{9,55},{24,40}},6);
                 Face(Item == EEntry::Sword ? Snow : Aqua,{{18,38},{47,9},{58,6},{55,17},{26,46}});
                 Face(Blue,{{22,42},{58,6},{55,17},{26,46}});
                 Stroke(Warm,{{12,31},{32,51}},5);
                 Stroke(Aqua,{{20,41},{24,45}},5);
                 break;
+            }
             case EEntry::Bow:
                 Stroke(Snow,{{8,14},{20,45},{50,56}},2);
                 Stroke(Warm,{{8,14},{26,13},{39,21},{49,36},{50,56}},5);

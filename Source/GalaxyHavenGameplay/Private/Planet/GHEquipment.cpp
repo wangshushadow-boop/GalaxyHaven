@@ -35,10 +35,10 @@ void UGHEquipmentComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
     DOREPLIFETIME_CONDITION(UGHEquipmentComponent, bCarrying, COND_SimulatedOnly);
 }
 
-void UGHEquipmentComponent::SetWorn(uint8 Mask, bool bSurvey)
+void UGHEquipmentComponent::SetWorn(uint8 Mask, bool bExpanded)
 {
-    // 低 8 位沿用穿戴部位，第 9 位同时控制勘探背包的两只侧袋。
-    const uint16 Next = Mask | (bSurvey ? 0x100 : 0);
+    // 低 8 位沿用穿戴部位，第 9 位控制扩容背包共用的侧袋外观。
+    const uint16 Next = Mask | (bExpanded ? 0x100 : 0);
     if (GetOwner()->HasAuthority() && WearMask != Next)
     {
         WearMask = Next;
@@ -58,6 +58,13 @@ bool UGHEquipmentComponent::CanEquip(EGHHeldItem Item) const
     if (!Pawn.Mount().IsMounted()) return Pawn.Actions().Allows(EGHMotion::Equip);
     return Item == EGHHeldItem::Bow && Pawn.Mount().CanHoldBow() && Pawn.Health() > 0 &&
         Pawn.GetTraversal() == EGHTraversal::None && Pawn.Actions().Current() == EGHMotion::Idle;
+}
+
+bool UGHEquipmentComponent::CanChangeWearables() const
+{
+    // 换手持物可以主动收弓，穿脱装备不能中断或绕过蓄弓。
+    const auto& Pawn = *CastChecked<AGHPlanetCharacter>(GetOwner());
+    return Pawn.HasAuthority() && !Pawn.Ranged().DrawingBow() && Pawn.Actions().Allows(EGHMotion::Equip);
 }
 
 void UGHEquipmentComponent::EquipEntry(GH::Pack::EEntry Entry)

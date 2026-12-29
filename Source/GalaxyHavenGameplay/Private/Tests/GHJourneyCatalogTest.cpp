@@ -2,6 +2,7 @@
 #include "Economy/GHTradePlans.h"
 #include "Production/GHProductionPlans.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Data/GHDataTables.h"
 #include "Data/GHJourneyRows.h"
 #include "Data/GHCatalogInteger.h"
@@ -43,6 +44,13 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         AddError(Error);
         return false;
     }
+    // 先核对完整目录。后续要注入重号、越界和额外工厂，只保留约定的基础条目。
+    Rows.Shops.RemoveAll([](const auto& Row){ return Row.Id < 1001 || Row.Id > 1004; });
+    Rows.Recipes.RemoveAll([](const auto& Row){ return Row.Id != 2001 && Row.Id != 2002; });
+    Rows.RecipeInputs.RemoveAll([](const auto& Row){ return Row.OwnerId != 2001 && Row.OwnerId != 2002; });
+    Rows.Facilities.RemoveAll([](const auto& Row){ return Row.Id != 8001; });
+    Rows.FacilityCosts.RemoveAll([](const auto& Row){ return Row.OwnerId != 8001; });
+    if (!TestTrue(TEXT("基础条目能独立加载"), BuildCatalog(Rows, Catalog).IsEmpty())) return false;
     const int32 TradeVersion = Catalog.Shops.Version;
     const int32 RecipeVersion = Catalog.Recipes.Version;
     const int32 FacilityVersion = Catalog.Facilities.Version;
@@ -106,6 +114,14 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Invalid(TEXT("Id 非正或重复"), [](auto& R){ R.Facilities.Add(FGHFacilityRow(R.Facilities[0])); });
     Invalid(TEXT("Item"), [](auto& R){ R.Shops[0].Item = TEXT("BadItem"); });
     Invalid(TEXT("UnitPrice"), [](auto& R){ R.Shops[0].UnitPrice = TEXT("Crafting.OrderWood"); });
+    Invalid(TEXT("UnitPrice"), [](auto& R)
+    {
+        for (auto& Shop : R.Shops) if (Shop.Id == 1002) Shop.UnitPrice = TEXT("Economy.SellMetalPrice");
+    });
+    Invalid(TEXT("Quantity"), [](auto& R)
+    {
+        for (auto& Shop : R.Shops) if (Shop.Id == 1001) Shop.Quantity = TEXT("Economy.SellWoodCount");
+    });
     Invalid(TEXT("Quantity"), [](auto& R){ R.Shops[0].Quantity = TEXT("0"); });
     Invalid(TEXT("Quantity"), [](auto& R){ R.Shops[0].Quantity.Reset(); R.Shops[0].UnitPrice.Reset(); });
     Invalid(TEXT("UnitPrice"), [](auto& R){ R.Shops[0].UnitPrice = TEXT("9223372036854775807"); });
@@ -137,17 +153,28 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Invalid(TEXT("RecipeInputs.Quantity"), [](auto& R)
     {
         for (auto& Cost : R.RecipeInputs)
-            if (Cost.Material == TEXT("Wood")) Cost.Quantity = TEXT("1001");
+            if (MaterialIndex(Cost.Material) == Wood) Cost.Quantity = TEXT("1001");
     });
     Invalid(TEXT("FacilityCosts.Quantity"), [](auto& R)
     {
         for (auto& Cost : R.FacilityCosts)
-            if (Cost.Material == TEXT("Wood")) Cost.Quantity = TEXT("1001");
+            if (MaterialIndex(Cost.Material) == Wood) Cost.Quantity = TEXT("1001");
     });
     Invalid(TEXT("Recipes.Quantity"), [](auto& R)
     {
-        for (auto& Recipe : R.Recipes)
-            if (Recipe.Product == TEXT("Wood")) Recipe.Quantity = TEXT("1001");
+        // 不依赖正式表是否配置了回收木材的工单。
+        auto Recipe = R.Recipes[0];
+        Recipe.Id = 9001;
+        Recipe.Kind = TEXT("Work");
+        Recipe.Station = TEXT("Mill");
+        Recipe.Product = TEXT("Wood");
+        Recipe.DurationMs = TEXT("1000");
+        Recipe.Quantity = TEXT("1001");
+        R.Recipes.Add(Recipe);
+        auto& Input = R.RecipeInputs.AddDefaulted_GetRef();
+        Input.OwnerId = Recipe.Id;
+        Input.Material = TEXT("Plank");
+        Input.Quantity = TEXT("1");
     });
 
     // 直接在行副本上修改，不依赖 DataTable 的遍历次序。
@@ -160,14 +187,28 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         return *R.Recipes.FindByPredicate([](const auto& Row){ return Row.Id == 2002; });
     };
     if (!TestTrue(TEXT("默认生产和制作指令存在"), Catalog.Recipes.Find(2001) && Catalog.Recipes.Find(2002))) return false;
-    Invalid(TEXT("Product"), [&](auto& R){ WorkRow(R).Product = TEXT("SurveyPack"); });
+    const auto* Product = GH::Pack::FindItem(Craft(Rows).Product);
+    TestTrue(TEXT("商品、工单和装备发布稳定物品编号，设施没有产物"),
+        Catalog.Shops.Find(1001) && Catalog.Shops.Find(1001)->ProductId == int32(GH::Pack::EEntry::Metal) &&
+        Catalog.Recipes.Find(2001)->ProductId == int32(GH::Pack::EEntry::Plank) &&
+        Catalog.Recipes.Find(2001)->Material() == Plank &&
+        Product && Catalog.Recipes.Find(2002)->ProductId == int32(Product->Entry) &&
+        Catalog.Recipes.Find(2002)->Material() == ResourceCount &&
+        Catalog.Facilities.Find(8001) && Catalog.Facilities.Find(8001)->ProductId == INDEX_NONE);
+    Invalid(TEXT("Product"), [&](auto& R){ WorkRow(R).Product = Craft(R).Product; });
+    Invalid(TEXT("Product"), [&](auto& R){ Craft(R).Product = TEXT("Metal"); });
+    Invalid(TEXT("Product"), [&](auto& R){ Craft(R).Product = TEXT("41"); });
+    Invalid(TEXT("Item"), [](auto& R){ R.Shops[0].Item = TEXT("256"); });
+    Invalid(TEXT("Product"), [&](auto& R){ Craft(R).Product = TEXT("Unknown"); });
+    Invalid(TEXT("Item"), [&](auto& R){ R.Shops[0].Item = Craft(R).Product; });
+    Invalid(TEXT("Material 未知"), [&](auto& R){ R.FacilityCosts[0].Material = Craft(R).Product; });
     Invalid(TEXT("Quantity"), [&](auto& R){ WorkRow(R).Product = TEXT("Brick"); });
     Invalid(TEXT("Station"), [&](auto& R){ WorkRow(R).Station = TEXT("1001"); });
     Invalid(TEXT("Station"), [&](auto& R){ WorkRow(R).Station = TEXT("9999"); });
     Invalid(TEXT("DurationMs"), [&](auto& R){ WorkRow(R).DurationMs = TEXT("1"); });
     Invalid(TEXT("DurationMs"), [&](auto& R){ WorkRow(R).DurationMs = TEXT("crafting.orderdurationms"); });
     Invalid(TEXT("Quantity"), [&](auto& R){ Craft(R).Quantity = TEXT("2"); });
-    Invalid(TEXT("Kind/Item"), [&](auto& R){ WorkRow(R).Product = TEXT("Brick"); WorkRow(R).Quantity = TEXT("1"); });
+    Invalid(TEXT("Kind/Item"), [&](auto& R){ WorkRow(R).Product = TEXT("Brick"); WorkRow(R).Quantity = TEXT("1"); WorkRow(R).DurationMs = TEXT("10"); });
     Invalid(TEXT("Kind/Item"), [&](auto& R){ WorkRow(R).Station = TEXT("8001"); });
     {
         auto Shared = Rows;
@@ -232,8 +273,15 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     Initial[Plank] = 1;
     FGHInventorySnapshot Stock;
     Stock.Layout.Initialize(Initial);
-    Stock.Chest.Init(0, ResourceCount);
+    Stock.Chest.Init(0, MaterialCount());
     Stock.Revision = 1;
+    FGHOffer InvalidProduct;
+    InvalidProduct.Quantity.Constant = InvalidProduct.UnitPrice.Constant = 1;
+    for (int32 Id : {int32(INDEX_NONE), 256, int32(GH::Pack::EEntry::Helmet)})
+    {
+        InvalidProduct.ProductId = Id;
+        TestFalse(TEXT("无效编号和不能堆叠的装备不生成材料报价"), !!GH::Economy::Price(&InvalidProduct, World));
+    }
     for (const auto Action : {A::Trade, A::StartRecipe, A::CraftRecipe, A::BuildMill})
         TestFalse(TEXT("目录操作必须明确指定编号"), !!ResolveDefinition(Action, 0, Catalog));
     struct FCase { int32 Id; EResource Item; int32 Amount; int64 Coins; };
@@ -266,7 +314,7 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     TestTrue(TEXT("木板开工后扣料，记录产量和时长"), GH::Production::StartOrder(Boards, 0, Bag, Basic, World) == EGHResult::Success &&
         Basic.Produced(Plank) == 1 && Basic.DurationMs == 3000 && Bag.Quantity(Wood) == 2 && Bag.Quantity(Plank) == 1);
     TestTrue(TEXT("背包按原配方生成实例"), Gear && !Gear->DurationMs.Get(World) &&
-        GH::Production::Recipe(Gear, Bag, World) == EGHResult::Success && Bag.Layout.Has(GH::Pack::EEntry::SurveyPack) &&
+        GH::Production::Recipe(Gear, Bag, World) == EGHResult::Success && Bag.Layout.Has(GH::Pack::EEntry(Gear->ProductId)) &&
         Bag.Quantity(Plank) == 0 && Bag.Quantity(Metal) == 1);
     const auto Before = Bag;
     int64 Balance = 0;
@@ -301,6 +349,7 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
     SameItem.Id = 2098;
     SameItem.Product = TEXT("Wood");
     SameItem.Quantity = TEXT("3");
+    SameItem.DurationMs = TEXT("1000");
     Rows.Recipes.Add(SameItem);
     auto& WoodCost = Rows.RecipeInputs.AddDefaulted_GetRef();
     WoodCost.OwnerId = 2098;
@@ -324,6 +373,35 @@ bool FGHJourneyCatalogTest::RunTest(const FString&)
         EGHResult::Success && Bag.Quantity(Wood) == 2 && Bag.Quantity(Metal) == 1 && Bag.Revision == 2);
     FGHProductionOrder Order;
     const auto* Work = Catalog.Recipes.Find(2097);
+    {
+        // 扣料后木材和金属都还有剩余，砖块须另占一格。
+        auto Full = Stock;
+        auto Counts = Initial;
+        Counts[Metal] = 3;
+        Counts[Soil] = GH::Pack::Cells;
+        Full.Layout.Initialize(Counts);
+        const int32 From = Full.Layout.Slots.IndexOfByPredicate([](const auto& Cell)
+            { return Cell.Item() == GH::Pack::EEntry::Soil; });
+        while (Full.Layout.FreeSlot() != INDEX_NONE)
+            if (!TestTrue(TEXT("拆堆至满格"),
+                Full.MoveSlot(From, Full.Layout.FreeSlot(), 1, Full.Layout.Version) == EChange::Success)) return false;
+        Full.Layout.Version = LastRegularVersion - 1;
+        const auto Old = Full;
+        TestTrue(TEXT("开工后将无法腾格，拒绝扣料和创建工单"),
+            GH::Production::StartOrder(Work, 8091, Full, Order, World) == EGHResult::DeliveryBlocked &&
+            FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Full, &Old, 0) &&
+            Order.Stage == EGHOrder::Idle && Order.Inputs.IsEmpty());
+        --Full.Layout.Version;
+        FGHProductionOrder Pending;
+        TestTrue(TEXT("还可腾一格时允许开工，整理后使用保留的交付版本"),
+            GH::Production::StartOrder(Work, 8091, Full, Pending, World) == EGHResult::Success &&
+            Full.Layout.Sort(Full.Layout.Version) == EChange::Success && Full.Layout.Version == LastRegularVersion &&
+            GH::Production::CanDeliver(Pending, Full));
+        Pending.Stage = EGHOrder::Ready;
+        TestTrue(TEXT("最后一版只领取一次"), GH::Production::CollectOrder(Pending, Full) == EGHResult::Success &&
+            Full.Layout.Version == MAX_int32 && Full.Quantity(Brick) == 2 &&
+            GH::Production::CollectOrder(Pending, Full) == EGHResult::NotReady);
+    }
     TestTrue(TEXT("营地和其他设施不能办理专用工单"), GH::Production::StartOrder(Work, 0, Bag, Order, World) == EGHResult::Invalid &&
         GH::Production::StartOrder(Work, 8001, Bag, Order, World) == EGHResult::Invalid);
     TestTrue(TEXT("缺一项原料不扣费、不建单"), GH::Production::StartOrder(Work, 8091, Bag, Order, World) == EGHResult::Missing &&

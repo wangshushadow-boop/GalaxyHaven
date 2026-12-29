@@ -15,14 +15,9 @@
 #include "Misc/AutomationTest.h"
 #include "Planet/GHPlanetCharacter.h"
 #include "Tests/AutomationCommon.h"
+#include "Tests/GHCampTest.h"
 #include "Tests/GHPoseReady.h"
 #include "Widgets/SViewport.h"
-
-namespace GH::Camp
-{
-    bool ClickDefinition(const TSharedRef<SWidget>& Root, int32 Id);
-    bool NextTradePage(const TSharedRef<SWidget>& Root);
-}
 
 namespace GH::CatalogTests
 {
@@ -65,12 +60,12 @@ namespace GH::CatalogTests
             return false;
         }
 
-        bool Click(UGHJourney& Session, int32 Id, R Result = R::Success)
+        bool Click(UGHJourney& Session, A Op, int32 Id, R Result = R::Success)
         {
             auto View = FSlateApplication::Get().GetGameViewport();
             const int32 LastId = Session.LastRequest().Id;
             if (!View) return false;
-            if (!Camp::ClickDefinition(View.ToSharedRef(), Id))
+            if (!Camp::ClickDefinition(View.ToSharedRef(), Op, Id))
             {
                 if (Id == 1091 && Camp::NextTradePage(View.ToSharedRef())) ++PageTurns;
                 return false;
@@ -78,7 +73,7 @@ namespace GH::CatalogTests
             if (Id == 1091)
                 UE_LOG(LogTemp, Display, TEXT("Catalog pagination pagesTurned=%d"), PageTurns);
             const auto& Request = Session.LastRequest();
-            if (Request.Id != LastId + 1 || Request.DefinitionId != Id) return Fail(TEXT("按钮未提交对应定义"));
+            if (Request.Id != LastId + 1 || Request.Action != Op || Request.DefinitionId != Id) return Fail(TEXT("按钮未提交对应定义"));
             return Wait(Request.Id, Id, Result);
         }
 
@@ -142,6 +137,9 @@ namespace GH::CatalogTests
 
         bool Tick()
         {
+            const auto* BuyMetalPrice = GH::Debug::Find(TEXT("Economy.BuyMetalPrice"));
+            const auto* OrderPlanks = GH::Debug::Find(TEXT("Crafting.OrderPlanks"));
+            if (!BuyMetalPrice || !OrderPlanks) return Fail(TEXT("未找到测试所需的报价参数"));
             if (FPlatformTime::Seconds() - Started > 85.) return Fail(TEXT("等待同步超时"));
             auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
             auto* PC = World ? World->GetFirstPlayerController() : nullptr;
@@ -186,8 +184,8 @@ namespace GH::CatalogTests
                     // 专服测试 INI 故意保留冲突的旧键。无调试权限的客户端仍应看到 CSV 基线。
                     const auto MetalPrice = GH::Economy::Price(Catalog.Shops.Find(1004), World);
                     const auto* Basic = Catalog.Recipes.Find(2001);
-                    if (!MetalPrice || MetalPrice->Coins != -GH::Debug::Read(nullptr, EGHParam::BuyMetalPrice) ||
-                        !Basic || Basic->Quantity.Get(World) != GH::Debug::Read(nullptr, EGHParam::OrderPlanks))
+                    if (!MetalPrice || MetalPrice->Coins != -GH::Debug::Read(nullptr, BuyMetalPrice->Id) ||
+                        !Basic || Basic->Quantity.Get(World) != GH::Debug::Read(nullptr, OrderPlanks->Id))
                         return Fail(TEXT("旧 INI 覆盖了 CSV 业务基线"));
                 }
                 InitialWood = Bag.Quantity(Wood);
@@ -207,7 +205,7 @@ namespace GH::CatalogTests
             if (bObserver)
             {
                 bSawProduction |= J.Camp->IsOperating();
-                if (Step == 2) return Click(*Session, 1091, R::Funds);
+                if (Step == 2) return Click(*Session, A::Trade, 1091, R::Funds);
                 if (!bSawProduction || J.Camp->IsOperating()) return false;
                 if (J.Wallet.Balance || J.Order.Id || Bag.Quantity(Plank) || Bag.Quantity(Wood) != InitialWood)
                     return Fail(TEXT("其他玩家的交易影响了观察者"));
@@ -217,13 +215,13 @@ namespace GH::CatalogTests
                 switch (Step)
                 {
                 case 2: return Wait(Session->Send(A::Mine));
-                case 3: return Click(*Session, 1001);
+                case 3: return Click(*Session, A::Trade, 1001);
                 case 4:
                     if (J.Wallet.Balance != 20 || Bag.Quantity(Metal) != 1) return Fail(TEXT("原有交易不等价"));
-                    return Click(*Session, 1091);
+                    return Click(*Session, A::Trade, 1091);
                 case 5:
                     if (J.Wallet.Balance != 13 || Bag.Quantity(Plank) != 1) return Fail(TEXT("新增商品扣费或入包错误"));
-                    return Click(*Session, 2091);
+                    return Click(*Session, A::StartRecipe, 2091);
                 case 6:
                     if (J.Order.DefinitionId != 2091 || J.Order.DurationMs != 2000 || J.Order.Consumed(Wood) != 3 ||
                         J.Order.Produced(Plank) != 2 || InitialWood != 4 || Bag.Quantity(Wood) != 1)

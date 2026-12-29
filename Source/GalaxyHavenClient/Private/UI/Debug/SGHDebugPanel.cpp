@@ -533,13 +533,13 @@ void SGHDebugPanel::Shortcut(int32 Direction)
 
 void SGHDebugPanel::EditRelated(EGHParam Id,double N)
 {
-    if (Id < EGHParam::Count && (InvalidInputs.Contains(Id) || N != Value(Id))) Edit(Id,N);
+    if (GH::Debug::Valid(Id) && (InvalidInputs.Contains(Id) || N != Value(Id))) Edit(Id,N);
 }
 
 void SGHDebugPanel::Edit(EGHParam Id, double N, bool bReset)
 {
     using namespace GH::Debug;
-    if (!Component.IsValid() || !Tuning.IsValid() || Id >= P::Count || EditSource != EEditSource::Manual) return;
+    if (!Component.IsValid() || !Tuning.IsValid() || !GH::Debug::Valid(Id) || EditSource != EEditSource::Manual) return;
     const auto& D = Def(Id);
     if (!bFlushing && Drag == Id && !D.Local() && !bReset)
     {

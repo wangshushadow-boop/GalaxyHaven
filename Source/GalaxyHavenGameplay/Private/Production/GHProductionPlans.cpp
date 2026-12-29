@@ -1,5 +1,6 @@
 #include "Production/GHProductionPlans.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Data/GHOfferCatalog.h"
 #include <gametools/crafting/order.hpp>
 #include <gametools/crafting/recipe.hpp>
@@ -64,6 +65,16 @@ namespace GH::Production
         return Rule && crafting::fits_order_capacity(*Rule, Order.Consumed(Item), Order.Produced(Item), Limit);
     }
 
+    bool CanDeliver(const FGHProductionOrder& Order, const FGHInventorySnapshot& Bag)
+    {
+        // 个人设施加工途中可能失厂。成品和退料互斥，两种结果分别可达即可。
+        if (Order.Stage == EGHOrder::Running)
+            return Bag.CanDeliver(Order.Outputs) && (!Order.FacilityId || Bag.CanDeliver(Order.Inputs));
+        if (Order.Stage == EGHOrder::Ready) return Bag.CanDeliver(Order.Outputs);
+        if (Order.Stage == EGHOrder::Refund) return Bag.CanDeliver(Order.Inputs);
+        return true;
+    }
+
     EGHOrder FinishOrder(EGHOrder Stage, bool bFacilityAvailable)
     {
         const auto Rule = ToRuleStage(Stage);
@@ -71,12 +82,13 @@ namespace GH::Production
         return ToOrderStage(crafting::finish_order(*Rule, bFacilityAvailable)).Get(Stage);
     }
 
-    // 最后一项代表独立产物。勘探背包由格位布局创建，设施由专服提交时放置。
+    // 工单产物和原料共用材料索引。末位供独立产物计数，装备另存物品编号，设施由专服放置。
     struct FRecipePlan
     {
         int32 Counts[ResourceCount + 1]{};
         crafting::RecipeLine Lines[ResourceCount + 1]{};
         FAmounts Deltas{};
+        Pack::EEntry Equipment = Pack::EEntry::Empty;
     };
 
     static EGHResult PlanRecipe(const FGHOffer& Line, const FGHInventorySnapshot& Bag,
@@ -84,18 +96,32 @@ namespace GH::Production
     {
         using namespace crafting;
         const auto Materials = Bag.Layout.Materials();
-        if (!Materials || Line.Inputs.Num() > ResourceCount) return EGHResult::Invalid;
-        if (Line.Kind == EGHOfferKind::Craft && Bag.Layout.Has(Pack::EEntry::SurveyPack)) return EGHResult::Already;
+        const int32 Count = MaterialCount();
+        if (!Materials || Line.Inputs.Num() > Count) return EGHResult::Invalid;
+        const int32 Quantity = Line.Quantity.Get(World);
+        uint8 Product = ResourceCount;
+        if (Line.Kind == EGHOfferKind::Work)
+        {
+            Product = Line.Material();
+            if (Product >= Count) return EGHResult::Invalid;
+        }
+        else if (Line.Kind == EGHOfferKind::Craft)
+        {
+            const auto* Item = Line.EquipmentProduct();
+            if (Quantity != 1 || !Item) return EGHResult::Invalid;
+            Plan.Equipment = Item->Entry;
+            if (Bag.Layout.Has(Plan.Equipment)) return EGHResult::Already;
+        }
+        else if (Line.ProductId != INDEX_NONE || Quantity != 1) return EGHResult::Invalid;
         Ingredient Inputs[ResourceCount]{};
         int32 Size = 0;
         for (const auto& Input : Line.Inputs)
         {
             // 最后一个索引仅供独立产物使用，不能当作可扣除的原料。
-            if (Input.Item >= ResourceCount) return EGHResult::Invalid;
+            if (Input.Item >= Count) return EGHResult::Invalid;
             Inputs[Size++] = {Input.Item, Input.Quantity.Get(World)};
         }
-        const uint32 Product = Line.Kind == EGHOfferKind::Work ? uint32(Line.Item) : uint32(ResourceCount);
-        const Ingredient Result[]{{Product, Line.Quantity.Get(World)}};
+        const Ingredient Result[]{{Product, Quantity}};
         for (int32 I = 0; I < ResourceCount; ++I) Plan.Counts[I] = (*Materials)[I];
         const auto Status = plan_recipe({Inputs, size_t(Size)}, Result, 1, Plan.Counts, Plan.Lines).status;
         if (Status == RecipeStatus::InsufficientMaterials) return EGHResult::Missing;
@@ -110,8 +136,7 @@ namespace GH::Production
             return EGHResult::Invalid;
         FRecipePlan Plan;
         if (const auto Result = PlanRecipe(*Line, Bag, World, Plan); Result != EGHResult::Success) return Result;
-        const auto Grant = Line->Kind == EGHOfferKind::Craft ? EGrant::SurveyPack : EGrant::Materials;
-        return InventoryResult(Bag.PlanMaterials(Plan.Deltas, Grant));
+        return InventoryResult(Bag.PlanMaterials(Plan.Deltas, EGrant::Materials, Plan.Equipment));
     }
 
     EGHResult StartOrder(const FGHOffer* Line, int32 FacilityId, FGHInventorySnapshot& Bag,
@@ -121,7 +146,7 @@ namespace GH::Production
         const auto Rule = ToRuleStage(Order.Stage);
         if (!Rule) return EGHResult::Invalid;
         if (!can_start_order(*Rule)) return EGHResult::Busy;
-        if (!Line || Line->Kind != EGHOfferKind::Work || Line->Item >= ResourceCount ||
+        if (!Line || Line->Kind != EGHOfferKind::Work ||
             (Line->FacilityId && Line->FacilityId != FacilityId)) return EGHResult::Invalid;
         FRecipePlan Plan;
         if (const auto Result = PlanRecipe(*Line, Bag, World, Plan); Result != EGHResult::Success) return Result;
@@ -132,14 +157,25 @@ namespace GH::Production
         if (Start.status == OrderStatus::NoCapacity) return EGHResult::NoRoom;
         const auto Next = ToOrderStage(Start.next);
         if (Start.status != OrderStatus::Success || !Next) return EGHResult::Invalid;
-        const auto Paid = InventoryResult(Bag.PlanMaterials(Plan.Deltas));
+        // 平时直接在调用方候选上扣料。只有临近耗尽时，扣料后才可能因无法交付而撤回。
+        TOptional<FGHInventorySnapshot> Pending;
+        if (Bag.NeedsDeliveryCheck()) Pending = Bag;
+        const auto Paid = InventoryResult((Pending ? *Pending : Bag).PlanMaterials(Plan.Deltas));
         if (Paid != EGHResult::Success) return Paid;
-        Order.Stage = *Next;
-        Order.FacilityId = FacilityId;
-        Order.DurationMs = Line->DurationMs.Get(World);
-        Order.DefinitionId = Line->Id;
-        Order.Inputs = TArray<int32>(Consumed.data(), ResourceCount);
-        Order.Outputs = TArray<int32>(Produced.data(), ResourceCount);
+        FGHProductionOrder Job;
+        Job.Id = Order.Id;
+        Job.Stage = *Next;
+        Job.FacilityId = FacilityId;
+        Job.DurationMs = Line->DurationMs.Get(World);
+        Job.DefinitionId = Line->Id;
+        Job.Inputs = TArray<int32>(Consumed.data(), MaterialCount());
+        Job.Outputs = TArray<int32>(Produced.data(), MaterialCount());
+        if (Pending)
+        {
+            if (!CanDeliver(Job, *Pending)) return EGHResult::DeliveryBlocked;
+            Bag = MoveTemp(*Pending);
+        }
+        Order = MoveTemp(Job);
         return EGHResult::Success;
     }
 
@@ -148,10 +184,10 @@ namespace GH::Production
         using namespace crafting;
         const auto Rule = ToRuleStage(Order.Stage);
         if (!Rule) return EGHResult::Invalid;
-        FAmounts Delta;
+        FAmounts Delta{};
         const auto Plan = plan_collection(*Rule,
             {Order.Inputs.GetData(), size_t(Order.Inputs.Num())},
-            {Order.Outputs.GetData(), size_t(Order.Outputs.Num())}, Delta);
+            {Order.Outputs.GetData(), size_t(Order.Outputs.Num())}, {Delta.data(), size_t(MaterialCount())});
         if (Plan.status == OrderStatus::InvalidTransition) return EGHResult::NotReady;
         const auto Next = ToOrderStage(Plan.next);
         if (Plan.status != OrderStatus::Success || !Next) return EGHResult::Invalid;

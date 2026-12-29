@@ -257,7 +257,7 @@ void AGHPlanetCharacter::PossessedBy(AController* NewController)
     if (auto* Bag = NewController->FindComponentByClass<UGHInventoryComponent>())
     {
         const auto& Layout = Bag->GetSnapshot().Layout;
-        Hands().SetWorn(Layout.Worn(), Layout.SurveyEquipped());
+        Hands().SetWorn(Layout.Worn(), Layout.BonusSlots() > 0);
         Bag->WearChanged.BindUObject(&Hands(), &UGHEquipmentComponent::SetWorn);
         Ranged().SetArrowAvailability(Bag->ArrowCount() > 0);
         Bag->ArrowAvailabilityChanged.BindUObject(&Ranged(), &UGHRangedComponent::SetArrowAvailability);

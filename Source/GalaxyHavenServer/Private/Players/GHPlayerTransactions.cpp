@@ -36,15 +36,16 @@ namespace GH::Players
         const auto& Intent = C.Intent;
         const auto Action = Intent.Action;
         const auto* World = C.Player.GetWorld();
-        const auto* Camp = C.Journal.Camp.Get();
         // 目录交易和建材加工均检查报价。领取工单只认开工快照。
         const bool bQuoted = Intent.DefinitionId || Action == A::StockCraft;
         if (!TransactionMatches({Action, Intent.Journal, Intent.Inventory, Intent.Layout}, C.Journal, Current) ||
             (bQuoted && Intent.PriceVersion != GH::Offers::QuoteVersion(Action, World, Intent.CatalogVersion))) return R::Stale;
+        if (Action == A::Wear || Action == A::Remove)
+            return C.Player.Hands().CanChangeWearables() ? R::Success : R::Blocked;
+        const auto* Camp = C.Journal.Camp.Get();
         if (C.Player.Ranged().DrawingBow()) return R::Blocked;
         if (!IsValid(Camp)) return R::NotReady;
-        const auto Motion = Action == A::Wear || Action == A::Remove ? EGHMotion::Equip : EGHMotion::Interact;
-        if (!C.Player.Actions().Allows(Motion)) return R::Blocked;
+        if (!C.Player.Actions().Allows(EGHMotion::Interact)) return R::Blocked;
         if (bRequireReach && !Camp->InReach(C.Player)) return R::TooFar;
         return R::Success;
     }
@@ -58,7 +59,6 @@ namespace GH::Players
         auto Bag = Inventory->GetSnapshot();
         const auto Result = Plan(Bag);
         if (Result != R::Success) return Result;
-        return Inventory->CommitSnapshot(MoveTemp(Bag), C.Intent.Inventory, C.Intent.Layout, Commit)
-            ? R::Success : R::Stale;
+        return Inventory->CommitSnapshot(MoveTemp(Bag), C.Intent.Inventory, C.Intent.Layout, Commit);
     }
 }

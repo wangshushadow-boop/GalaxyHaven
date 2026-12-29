@@ -20,7 +20,8 @@ namespace GH::Journey::Server
         case A::Harvest: case A::Mine: return ERoute::Resource;
         case A::StockCraft: return ERoute::StockCraft;
         case A::StartRecipe: case A::Collect: case A::BuildMill: return ERoute::Production;
-        case A::CraftRecipe: case A::Wear: case A::Remove: return ERoute::Equipment;
+        case A::CraftRecipe: return ERoute::Craft;
+        case A::Wear: case A::Remove: return ERoute::Equipment;
         case A::Accept: case A::TurnIn: return ERoute::Quest;
         case A::Loot: return ERoute::Reward;
         case A::Learn: return ERoute::Learning;

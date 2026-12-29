@@ -22,6 +22,7 @@ bool FGHBagLayoutTest::RunTest(const FString&)
             if (Slot.Item() == Item) N += Slot.Count;
         return N;
     };
+    constexpr int32 HeadSlot = WearSlot(EWearSlot::Helmet);
     const int32 First = Bag.Version;
     const auto Initial = Bag;
     FAmounts Invalid{};
@@ -35,11 +36,11 @@ bool FGHBagLayoutTest::RunTest(const FString&)
         TestTrue(TEXT("初始背包各有一件武器"),Count(Weapon)==1 && IsHandItem(Weapon));
         const int32 Slot = Bag.Slots.IndexOfByPredicate([Weapon](const FGHBagSlot& Cell){ return Cell.Item()==Weapon; });
         TestTrue(TEXT("武器只占普通格"),Bag.IsBagSlot(Slot) &&
-            Bag.Move(Slot,Cells,1,First) == EChange::Invalid && Count(Weapon)==1);
+            Bag.Move(Slot,HeadSlot,1,First) == EChange::Invalid && Count(Weapon)==1);
     }
     TestTrue(TEXT("不接受负数"),Bag.Move(0,2,-1,First) == EChange::Invalid);
     TestTrue(TEXT("不接受越界"),Bag.Move(Total,2,1,First) == EChange::Invalid);
-    TestTrue(TEXT("不能替换穿戴件"),Bag.Move(0,Cells,5,First) == EChange::Invalid);
+    TestTrue(TEXT("不能替换穿戴件"),Bag.Move(0,HeadSlot,5,First) == EChange::Invalid);
     const int32 Drill = Bag.Slots.IndexOfByPredicate([](const FGHBagSlot& Cell){ return Cell.Item()==EEntry::Tunnel; });
     if (!TestTrue(TEXT("初始钻机数量和格位"),Drill == 8 && Count(EEntry::Tunnel)==1)) return false;
     TestTrue(TEXT("不允许半堆覆盖工具"),Bag.Move(0,Drill,2,First) == EChange::Invalid);
@@ -68,9 +69,9 @@ bool FGHBagLayoutTest::RunTest(const FString&)
     TestTrue(TEXT("整堆移动到空格保留编号"),Bag.Move(0,Drill,4,Bag.Version) == EChange::Success &&
         Bag.Slots[Drill].InstanceId==MainId && Bag.Move(Drill,0,4,Bag.Version) == EChange::Success &&
         Bag.Slots[0].InstanceId==MainId);
-    TestTrue(TEXT("卸下头盔"),Bag.Move(Cells,Drill,1,Bag.Version) == EChange::Success && Bag.Worn()==254);
-    TestTrue(TEXT("手套不能装到头盔槽"),Bag.Move(Cells+2,Cells,1,Bag.Version) == EChange::Invalid);
-    TestTrue(TEXT("重新穿戴"),Bag.Move(Drill,Cells,1,Bag.Version) == EChange::Success && Bag.Worn()==255);
+    TestTrue(TEXT("卸下头盔"),Bag.Move(HeadSlot,Drill,1,Bag.Version) == EChange::Success && Bag.Worn()==254);
+    TestTrue(TEXT("手套不能装到头盔槽"),Bag.Move(WearSlot(EWearSlot::Gloves),HeadSlot,1,Bag.Version) == EChange::Invalid);
+    TestTrue(TEXT("重新穿戴"),Bag.Move(Drill,HeadSlot,1,Bag.Version) == EChange::Success && Bag.Worn()==255);
     Totals[Soil] = MAX_int32;
     if (!TestTrue(TEXT("大堆可入包"),Bag.Reconcile(Totals) == EChange::Success)) return false;
     const int32 SoilSlot = Bag.Slots.IndexOfByPredicate([](const FGHBagSlot& Slot){return Slot.Item()==EEntry::Soil;});
@@ -83,8 +84,8 @@ bool FGHBagLayoutTest::RunTest(const FString&)
     Totals[Stone] = 1;
     TestTrue(TEXT("满格不自动合并拆开的材料堆"),Bag.Reconcile(Totals) == EChange::NoSlot &&
         Bag.Version == Full.Version && Bag.Slots == Full.Slots && Bag.NextInstance == Full.NextInstance);
-    TestFalse(TEXT("不能用旧版本整理"),Bag.Sort(First));
-    TestTrue(TEXT("手动整理只推进一次版本且总量不变"),Bag.Sort(Bag.Version) &&
+    TestTrue(TEXT("不能用旧版本整理"), Bag.Sort(First) == EChange::Stale);
+    TestTrue(TEXT("手动整理只推进一次版本且总量不变"),Bag.Sort(Bag.Version) == EChange::Success &&
         Bag.Version == Full.Version+1 && Bag.Materials() == Expected);
     Expected[Stone] = 1;
     TestTrue(TEXT("整理后可以存入新材料"),Bag.Reconcile(Totals) == EChange::Success &&
@@ -92,7 +93,7 @@ bool FGHBagLayoutTest::RunTest(const FString&)
     Bag.Version = LastRegularVersion;
     const auto Before = Bag;
     TestTrue(TEXT("移动与整理不会占用最后一次工单入库版本"),
-        Bag.Move(0,Bag.FreeSlot(),1,Bag.Version) == EChange::Exhausted && !Bag.Sort(Bag.Version) &&
+        Bag.Move(0,Bag.FreeSlot(),1,Bag.Version) == EChange::Exhausted && Bag.Sort(Bag.Version) == EChange::Exhausted &&
         Bag.Slots == Before.Slots && Bag.NextInstance == Before.NextInstance && Bag.Version == Before.Version);
     return true;
 }

@@ -61,10 +61,10 @@ void UGHWorldCatalogs::Publish()
         OfferCatalogs.Facilities.Version, OfferCatalogs.Facilities.Entries.Num());
 
     if (auto* Store = GetWorld()->GetSubsystem<UGHDebugTuning>(); Store && !Store->Changed.IsBoundToObject(this))
-        Store->Changed.AddUObject(this, &ThisClass::OnTuned, Store);
+        Store->Changed.AddUObject(this, &ThisClass::OnTuned);
 }
 
-void UGHWorldCatalogs::OnTuned(EGHParam Id, UGHDebugTuning* Store)
+void UGHWorldCatalogs::OnTuned(EGHParam Id)
 {
     // 一次提交可能同时变更多个领域，分别刷新目录后再通知复制。
     using P = EGHParam;
@@ -81,14 +81,6 @@ void UGHWorldCatalogs::OnTuned(EGHParam Id, UGHDebugTuning* Store)
         Id == P::DashCooldownMs || Id == P::DashDurationMs || Id == P::DashSpeed))
         bChanged |= SkillCatalog.CaptureValues(GetWorld());
 
-    const auto Refresh = [&](FGHOfferCatalog& Catalog, P Domain)
-    {
-        if (!Catalog.Version || Catalog.Revision == Store->Revision(Domain)) return;
-        Catalog.CaptureValues(GetWorld(), Domain);
-        bChanged = true;
-    };
-    Refresh(OfferCatalogs.Shops, P::BuyMetalPrice);
-    Refresh(OfferCatalogs.Recipes, P::OrderWood);
-    Refresh(OfferCatalogs.Facilities, P::MillWood);
+    bChanged |= OfferCatalogs.CaptureValues(GetWorld(), true);
     if (bChanged) GetOwner()->ForceNetUpdate();
 }

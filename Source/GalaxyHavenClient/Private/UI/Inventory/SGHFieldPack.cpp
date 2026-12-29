@@ -19,6 +19,7 @@
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScaleBox.h"
+#include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Layout/SSeparator.h"
 #include "Widgets/Layout/SWidgetSwitcher.h"
 #include "Widgets/SBoxPanel.h"
@@ -105,7 +106,7 @@ namespace GH::Pack
         if (!Shared.IsValid())
             Shared = FImageUtils::ImportFileAsTexture2D(FPaths::ProjectContentDir()/TEXT("GalaxyHaven/Inventory/PackAtlas.png"));
         Atlas.Reset(Shared.Get());
-        Icons.SetNum(int32(EEntry::SurveyPack)+3);
+        Icons.SetNum(int32(EEntry::Boots)+3);
         const auto Region = [this](int32 Id,float X,float Y,float W,float H)
         {
             if (!Atlas.IsValid()) return;
@@ -153,10 +154,10 @@ namespace GH::Pack
 
     TSharedRef<SWidget> SFieldPack::Art(EEntry Item,float Size)
     {
-        // 穿戴变体沿用对应装备位的图标，勘探背包保留独立图标。
-        const int32 Slot = WearSlot(Item);
-        const int32 Index = Slot != INDEX_NONE && Item != EEntry::SurveyPack
-            ? int32(EEntry::Helmet) + Slot - Cells : int32(Item);
+        // 穿戴变体共享部位图标，带扩容效果的装备沿用侧袋外观。
+        const auto* Definition = FindItem(Item);
+        const int32 Index = Definition && Definition->IsWearable() && !Definition->ExtraSlots
+            ? int32(EEntry::Helmet) + int32(Definition->Slot) : int32(Item);
         // 图集末尾两项用于面板装饰，新增道具走独立图标。
         if (Index >= Icons.Num()-2)
             return SNew(SItemArt,TAttribute<EEntry>(Item),Size);
@@ -178,7 +179,7 @@ namespace GH::Pack
     TSharedRef<SWidget> SFieldPack::MakeTile(int32 Index, int32 Position)
     {
         const bool bWear = IsWearSlot(Index);
-        const bool bWornPack = Index == WearSlot(EEntry::Pack);
+        const bool bWornPack = Index == BackSlot;
         const auto Cell = Layout().Slots[Index];
         const auto Item = bWear && !Cell.Count ? EEntry(int32(EEntry::Helmet)+Index-Cells) : Cell.Item();
         const auto Material = MaterialIndex(Item);
@@ -192,7 +193,6 @@ namespace GH::Pack
         }
         else if (Item == EEntry::Sword) TileTag = TEXT("PackSword");
         else if (Item == EEntry::Bow) TileTag = TEXT("PackBow");
-        else if (Item == EEntry::SurveyPack) TileTag = TEXT("SurveyPack");
         else if (Item == EEntry::Blast) TileTag = TEXT("Blast");
         else if (Item == EEntry::Winch) TileTag = TEXT("Winch");
         else if (Cell.Count && Item >= EEntry::Fill && Item <= EEntry::Boots)
@@ -203,17 +203,24 @@ namespace GH::Pack
             Content->AddSlot()[BuildIcon(Item)];
         else if (Cell.Count || bWear)
         {
-            Content->AddSlot().HAlign(HAlign_Center).VAlign(VAlign_Center).Padding(0,0,0,bWear && !bWornPack ? 16 : 0)
+            Content->AddSlot().Padding(0,0,0,bWear && !bWornPack ? 16 : 0)
             [
-                SNew(SBox).RenderOpacity(Cell.Count ? 1.f : .19f)
+                SNew(SScaleBox).HAlign(HAlign_Center).VAlign(VAlign_Center).RenderOpacity(Cell.Count ? 1.f : .19f)
+                .Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)
                 [Art(Item,bWear ? 39.f : (bMaterial ? 36.f : 40.f))]
             ];
+            if (const auto* Definition = FindItem(Item); Cell.Count && Definition && Definition->ExtraSlots)
+                Content->AddSlot().HAlign(HAlign_Right).VAlign(VAlign_Top)
+                [SNew(SBorder).BorderImage(Frame()).Padding(3,0)
+                    [MakeCaption(FText::Format(INVTEXT("+{0}"), Definition->ExtraSlots),10,Gold)]];
             if (bWornPack)
                 Content->AddSlot().HAlign(HAlign_Right).VAlign(VAlign_Bottom)
-                [SNew(SBorder).BorderImage(Frame()).Padding(3,0)[MakeCaption(INVTEXT("已穿戴"),9,Cyan)]];
+                [SNew(SBorder).BorderImage(Frame()).Padding(3,0)
+                    [MakeCaption(Cell.Count ? INVTEXT("已穿戴") : INVTEXT("背部"),9,Cyan)]];
             else if (bWear)
-                Content->AddSlot().HAlign(HAlign_Center).VAlign(VAlign_Bottom)
-                [MakeCaption(Label(Item),11,Cell.Count ? Light : Muted)];
+                Content->AddSlot().VAlign(VAlign_Bottom)
+                [SNew(SScaleBox).HAlign(HAlign_Center).Stretch(EStretch::ScaleToFitX)
+                    .StretchDirection(EStretchDirection::DownOnly)[MakeCaption(Label(Item),11,Cell.Count ? Light : Muted)]];
             if (bMaterial)
                 Content->AddSlot().HAlign(HAlign_Right).VAlign(VAlign_Bottom).Padding(0,0,3,0)
                 [
@@ -286,12 +293,12 @@ namespace GH::Pack
         if (Bindings) Bindings->Initialize(Layout());
         Selected = Memory->Restore(Layout());
         // 手持格只映射当前武器或工具，背包仍使用原有的穿戴槽和扩容规则。
-        const int32 PackIndex = WearSlot(EEntry::Pack);
         for (int32 I = 0; I < Wearables; ++I)
             (I < 4 ? Left : Right)->AddSlot().FillHeight(1).Padding(0,3)
-            [Cells+I == PackIndex ? StaticCastSharedRef<SWidget>(Hand.ToSharedRef()) : MakeTile(Cells+I)];
-        constexpr int32 Columns = 6;
+            [Cells+I == BackSlot ? StaticCastSharedRef<SWidget>(Hand.ToSharedRef()) : MakeTile(Cells+I)];
         const int32 Capacity = Layout().Capacity();
+        // 六行内显示当前可用格，装备页另留一个明确标记的背部穿戴位。
+        const int32 Columns = FMath::Max(6, FMath::DivideAndRoundUp(Capacity + int32(Tab == EPage::Equipment), 6));
         if (Tab == EPage::All)
         {
             for (int32 I = 0; I < Capacity; ++I)
@@ -308,8 +315,8 @@ namespace GH::Pack
                 Grid->AddSlot(I % Columns,I / Columns)[Index == INDEX_NONE ? MakeBlank(I) : MakeTile(Index,I)];
             }
         }
-        if (Tab == EPage::Equipment && Layout().Slots[PackIndex].Count)
-            Grid->AddSlot(Capacity % Columns,Capacity / Columns)[MakeTile(PackIndex)];
+        if (Tab == EPage::Equipment)
+            Grid->AddSlot(Capacity % Columns,Capacity / Columns)[MakeTile(BackSlot)];
     }
 
     FText SFieldPack::Notice() const
@@ -321,14 +328,14 @@ namespace GH::Pack
         if (Drag.Carrying()) return INVTEXT("点击空格或同类材料放下，滚轮调整数量，右键取消");
         if (!Bindings) return FText::GetEmpty();
         if (Tab == EPage::Materials || Tab == EPage::All)
-            return Building::BuildText::Label(TEXT("原料可在营地工作台加工为方材"),TEXT("Process raw materials at the camp workbench."));
+            return Building::BuildText::Label(TEXT("在营地工作台查看配方，靠近私人箱子可存取材料"),TEXT("Check camp recipes or store materials in your chest."));
         return FText::GetEmpty();
     }
 
     TSharedRef<SWidget> SFieldPack::ChestWindow()
     {
-        auto Rows = SNew(SVerticalBox);
-        for (int32 I = 0; I < Inventory::ResourceCount; ++I)
+        auto Rows = SNew(SScrollBox);
+        for (int32 I = 0; I < Inventory::MaterialCount(); ++I)
         {
             const auto Transfer = [this,I](bool bStore)
             {
@@ -347,10 +354,10 @@ namespace GH::Pack
                         return FReply::Handled();
                     });
             };
-            Rows->AddSlot().FillHeight(1).Padding(0,1)
+            Rows->AddSlot().Padding(0,1)
             [
                 SNew(SHorizontalBox)
-                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Art(MaterialEntries[I],32)]
+                + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Art(MaterialEntries()[I],32)]
                 + SHorizontalBox::Slot().FillWidth(2).VAlign(VAlign_Center).Padding(10,0)
                 [
                     SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Bold",11)).ColorAndOpacity(Light)
@@ -464,7 +471,8 @@ namespace GH::Pack
                 SNew(STextBlock).Tag("BagTitle").Font(FCoreStyle::GetDefaultFontStyle("Bold",17)).ColorAndOpacity(Light)
                 .Text_Lambda([this]{
                     if (bChest) return Building::BuildText::Label(TEXT("私人箱子"),TEXT("Chest"));
-                    return Layout().SurveyEquipped() ? FText::Format(Building::BuildText::Label(TEXT("随身背包    ·    {0} 格"),TEXT("Backpack  ·  {0} slots")), Layout().Capacity()) : Building::BuildText::Label(TEXT("随身背包"),TEXT("Backpack"));
+                    return FText::Format(Building::BuildText::Label(TEXT("随身背包 · {0} 格"),TEXT("Pack · {0} slots")),
+                        Layout().Capacity());
                 })
             ]
             + SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(0,0,10,0)

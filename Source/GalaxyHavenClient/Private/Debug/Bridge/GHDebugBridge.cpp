@@ -126,7 +126,7 @@ namespace GH::Debug
                     auto Baseline = MakeShared<FJsonObject>();
                     for (const auto& Item : Reply.Values)
                     {
-                        if (Item.Id()>=P::Count) continue;
+                        if (!GH::Debug::Valid(Item.Id())) continue;
                         const auto* Key = Def(Item.Id()).Key;
                         Values->SetNumberField(Key,Item.Value);
                         Baseline->SetNumberField(Key,Owner->Tuning()->Baseline(Item.Id()));
@@ -176,7 +176,7 @@ namespace GH::Debug
                 const TSharedPtr<FJsonObject>* Values = nullptr;
                 if (!Obj->TryGetNumberField(TEXT("session"),Session) || Session!=Component.SessionId() ||
                     !Obj->TryGetNumberField(TEXT("base"),Base) || Base<0 ||
-                    !Obj->TryGetObjectField(TEXT("values"),Values) || (*Values)->Values.Num()>64) return Reject();
+                    !Obj->TryGetObjectField(TEXT("values"),Values) || (*Values)->Values.Num()>MaxBatchChanges) return Reject();
                 TArray<FGHDebugChange> Changes;
                 for (const auto& Pair : (*Values)->Values)
                 {

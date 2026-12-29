@@ -3,6 +3,7 @@
 #include "Inventory/GHInventoryComponent.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
+#include "Debug/GHBusinessValidation.h"
 #include "Production/GHProductionPlans.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -53,8 +54,8 @@ bool FGHOrderLossTest::RunTest(const FString&)
     J.Order.DurationMs = 2000;
     J.Order.DefinitionId = 2097;
     J.Order.FacilityId = Mill->FacilityId;
-    J.Order.Inputs.Init(0, ResourceCount);
-    J.Order.Outputs.Init(0, ResourceCount);
+    J.Order.Inputs.Init(0, GH::Inventory::MaterialCount());
+    J.Order.Outputs.Init(0, GH::Inventory::MaterialCount());
     J.Order.Inputs[Wood] = 1;
     J.Order.Inputs[Metal] = 1;
     J.Order.Outputs[Brick] = 2;
@@ -220,6 +221,67 @@ bool FGHOrderLossTest::RunTest(const FString&)
             Bag.Quantity(Wood) == (bReady ? 0 : 1) && Bag.Quantity(Metal) == (bReady ? 2 : 3) &&
             Bag.Quantity(Brick) == (bReady ? 3 : 0));
     }
+    // 再次交接后使用组件真实写入入口。两种退料都超限时至少要分两次清理。
+    FGHSessionSnapshot Offline;
+    Job->ReleasePlayer(Offline);
+    Offline.Journal.Order.Stage = EGHOrder::Refund;
+    auto* Inventory = NewObject<UGHInventoryComponent>(Owner);
+    Inventory->RegisterComponent();
+    Inventory->RestorePlayer({});
+    FGHPlayerInventory Data;
+    Inventory->ReleasePlayer(Data);
+    auto& Saved = Data.Snapshot;
+    FAmounts Held{};
+    Held[Wood] = Saved.WoodLimit - 1;
+    Held[Metal] = Saved.MaterialLimit - 1;
+    Saved.Layout.Initialize(Held);
+    Saved.Revision = Saved.Layout.Version = LastRegularVersion - 2;
+    Inventory->RestorePlayer(MoveTemp(Data));
+    Job->RestorePlayer(MoveTemp(Offline));
+    const auto& Current = Inventory->GetSnapshot();
+    const auto Original = Current;
+    FText Error;
+    Delta = {};
+    Delta[Wood] = Delta[Metal] = 1;
+    TestTrue(TEXT("只剩一次整理机会时不能同时占满两种退料容量"),
+        !Inventory->ApplyMaterials(Delta, Current.Revision, Error) &&
+        FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Current, &Original, 0));
+    Delta[Wood] = 0;
+    if (!TestTrue(TEXT("还能移走一堆时允许临时占用一种退料容量"),
+        Inventory->ApplyMaterials(Delta, Current.Revision, Error) && Current.ChangesLeft() == 1)) return false;
+    TestTrue(TEXT("调参也占用库存版本，只有能直接整单退款的新限额可用"),
+        !GH::Debug::ValidateLimits(Current, J.Order, Current.WoodLimit + 1, Current.MaterialLimit).IsEmpty() &&
+        GH::Debug::ValidateLimits(Current, J.Order, Current.WoodLimit, Current.MaterialLimit + 1).IsEmpty());
+    const auto Blocked = Current;
+    Inventory->ServerSort(Current.Layout.Version);
+    auto Extra = Current;
+    bool bCommitted = false;
+    Delta = {};
+    Delta[Brick] = 1;
+    TestTrue(TEXT("只整理布局和直接写入都不能挤掉最后的清理机会"),
+        !Inventory->ApplyMaterials(Delta, Current.Revision, Error) &&
+        FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Current, &Blocked, 0));
+    if (!TestTrue(TEXT("背包本身可放入砖块"), Extra.PlanMaterials(Delta) == EChange::Success)) return false;
+    auto Stale = Extra;
+    TestTrue(TEXT("旧请求和占用工单容量分别返回过期和交付受阻，均不提交"),
+        Inventory->CommitSnapshot(MoveTemp(Stale), Current.Revision - 1, Current.Layout.Version,
+            [&] { bCommitted = true; }) == EGHResult::Stale &&
+        Inventory->CommitSnapshot(MoveTemp(Extra), Current.Revision, Current.Layout.Version,
+            [&] { bCommitted = true; }) == EGHResult::DeliveryBlocked &&
+        !bCommitted && FGHInventorySnapshot::StaticStruct()->CompareScriptStruct(&Current, &Blocked, 0));
+    Delta = {};
+    Delta[Metal] = -1;
+    if (!TestTrue(TEXT("可以用最后一次普通写入腾出容量"),
+        Inventory->ApplyMaterials(Delta, Current.Revision, Error) && !Current.ChangesLeft())) return false;
+    auto Refund = J.Order;
+    auto Received = Current;
+    TestTrue(TEXT("真实库存和工单一次提交，失厂退料不会再次入包"),
+        GH::Production::CollectOrder(Refund, Received) == EGHResult::Success &&
+        Inventory->CommitSnapshot(MoveTemp(Received), Current.Revision, Current.Layout.Version,
+            [&] { Job->CommitOrder(MoveTemp(Refund)); }, EGrant::Delivery) == EGHResult::Success &&
+        Current.Revision == MAX_int32 && Current.Layout.Version == MAX_int32 &&
+        Current.Quantity(Wood) == Current.WoodLimit && Current.Quantity(Metal) == Current.MaterialLimit &&
+        J.Order.Stage == EGHOrder::Collected && GH::Production::CollectOrder(J.Order, Bag) == EGHResult::NotReady);
     return true;
 }
 #endif

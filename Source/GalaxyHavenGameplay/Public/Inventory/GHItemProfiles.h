@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Planet/GHEquipment.h"
+#include "Inventory/GHItemTypes.h"
 
 namespace GH::Pack
 {

@@ -22,7 +22,7 @@ namespace GH::Options
     static_assert([]
     {
         for (const auto& D : Items)
-            if (D.Initial.IsSet() != (D.Source == EGHParam::Count)) return false;
+            if (D.Initial.IsSet() != (D.Source == EGHParam::Invalid)) return false;
         return true;
     }(), "Each player option needs exactly one default source");
     TConstArrayView<FOption> Registry() { return Items; }

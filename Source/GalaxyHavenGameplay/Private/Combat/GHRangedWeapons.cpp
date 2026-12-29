@@ -44,7 +44,7 @@ namespace GH::Pack
             {TEXT("Capacity"), &FGHRangedWeaponRow::Capacity, &FRangedProfile::Capacity,
                 {P::BowQuiver, P::RifleCapacity, P::PistolCapacity, P::LongPistolCapacity}},
             {TEXT("ReloadMs"), &FGHRangedWeaponRow::ReloadMs, &FRangedProfile::ReloadMs,
-                {P::Count, P::RifleReloadMs, P::PistolReloadMs, P::LongPistolReloadMs}},
+                {P::Invalid, P::RifleReloadMs, P::PistolReloadMs, P::LongPistolReloadMs}},
             {TEXT("RangeCm"), &FGHRangedWeaponRow::RangeCm, &FRangedProfile::RangeCm,
                 {P::BowRange, P::RifleRangeCm, P::PistolRangeCm, P::LongPistolRangeCm}},
             {TEXT("RadiusCm"), &FGHRangedWeaponRow::RadiusCm, &FRangedProfile::RadiusCm,
@@ -53,28 +53,28 @@ namespace GH::Pack
                 {P::BowHeight, P::RifleHeightCm, P::PistolHeightCm, P::LongPistolHeightCm}},
             {TEXT("BackToleranceDeg"), &FGHRangedWeaponRow::BackToleranceDeg, &FRangedProfile::BackToleranceDeg,
                 {P::BowBackTolerance, P::RifleBackToleranceDeg, P::PistolBackToleranceDeg, P::LongPistolBackToleranceDeg}},
-            {TEXT("Bonus"), &FGHRangedWeaponRow::Bonus, &FRangedProfile::Bonus, {P::BowBonus, P::Count, P::Count, P::Count}},
-            {TEXT("DrawMs"), &FGHRangedWeaponRow::DrawMs, &FRangedProfile::DrawMs, {P::BowDrawMs, P::Count, P::Count, P::Count}},
-            {TEXT("HoldMs"), &FGHRangedWeaponRow::HoldMs, &FRangedProfile::HoldMs, {P::BowHoldMs, P::Count, P::Count, P::Count}},
-            {TEXT("SpeedCmS"), &FGHRangedWeaponRow::SpeedCmS, &FRangedProfile::SpeedCmS, {P::BowSpeed, P::Count, P::Count, P::Count}},
-            {TEXT("Bundle"), &FGHRangedWeaponRow::Bundle, &FRangedProfile::Bundle, {P::BowBundle, P::Count, P::Count, P::Count}},
-            {TEXT("Wood"), &FGHRangedWeaponRow::Wood, &FRangedProfile::Wood, {P::BowWood, P::Count, P::Count, P::Count}},
+            {TEXT("Bonus"), &FGHRangedWeaponRow::Bonus, &FRangedProfile::Bonus, {P::BowBonus, P::Invalid, P::Invalid, P::Invalid}},
+            {TEXT("DrawMs"), &FGHRangedWeaponRow::DrawMs, &FRangedProfile::DrawMs, {P::BowDrawMs, P::Invalid, P::Invalid, P::Invalid}},
+            {TEXT("HoldMs"), &FGHRangedWeaponRow::HoldMs, &FRangedProfile::HoldMs, {P::BowHoldMs, P::Invalid, P::Invalid, P::Invalid}},
+            {TEXT("SpeedCmS"), &FGHRangedWeaponRow::SpeedCmS, &FRangedProfile::SpeedCmS, {P::BowSpeed, P::Invalid, P::Invalid, P::Invalid}},
+            {TEXT("Bundle"), &FGHRangedWeaponRow::Bundle, &FRangedProfile::Bundle, {P::BowBundle, P::Invalid, P::Invalid, P::Invalid}},
+            {TEXT("Wood"), &FGHRangedWeaponRow::Wood, &FRangedProfile::Wood, {P::BowWood, P::Invalid, P::Invalid, P::Invalid}},
             {TEXT("ArrowEffect"), &FGHRangedWeaponRow::ArrowEffect, &FRangedProfile::ArrowEffect,
-                {P::BowArrowEffect, P::Count, P::Count, P::Count}},
+                {P::BowArrowEffect, P::Invalid, P::Invalid, P::Invalid}},
             {TEXT("PoisonPower"), &FGHRangedWeaponRow::PoisonPower, &FRangedProfile::PoisonPower,
-                {P::BowPoisonPower, P::Count, P::Count, P::Count}},
+                {P::BowPoisonPower, P::Invalid, P::Invalid, P::Invalid}},
             {TEXT("PoisonDurationMs"), &FGHRangedWeaponRow::PoisonDurationMs, &FRangedProfile::PoisonDurationMs,
-                {P::BowPoisonDurationMs, P::Count, P::Count, P::Count}},
+                {P::BowPoisonDurationMs, P::Invalid, P::Invalid, P::Invalid}},
             {TEXT("PoisonIntervalMs"), &FGHRangedWeaponRow::PoisonIntervalMs, &FRangedProfile::PoisonIntervalMs,
-                {P::BowPoisonIntervalMs, P::Count, P::Count, P::Count}},
+                {P::BowPoisonIntervalMs, P::Invalid, P::Invalid, P::Invalid}},
             {TEXT("PoisonMaxStacks"), &FGHRangedWeaponRow::PoisonMaxStacks, &FRangedProfile::PoisonMaxStacks,
-                {P::BowPoisonMaxStacks, P::Count, P::Count, P::Count}},
+                {P::BowPoisonMaxStacks, P::Invalid, P::Invalid, P::Invalid}},
             {TEXT("FirePower"), &FGHRangedWeaponRow::FirePower, &FRangedProfile::FirePower,
-                {P::BowFirePower, P::Count, P::Count, P::Count}},
+                {P::BowFirePower, P::Invalid, P::Invalid, P::Invalid}},
             {TEXT("FireDurationMs"), &FGHRangedWeaponRow::FireDurationMs, &FRangedProfile::FireDurationMs,
-                {P::BowFireDurationMs, P::Count, P::Count, P::Count}},
+                {P::BowFireDurationMs, P::Invalid, P::Invalid, P::Invalid}},
             {TEXT("FireIntervalMs"), &FGHRangedWeaponRow::FireIntervalMs, &FRangedProfile::FireIntervalMs,
-                {P::BowFireIntervalMs, P::Count, P::Count, P::Count}}
+                {P::BowFireIntervalMs, P::Invalid, P::Invalid, P::Invalid}}
         };
 
         TArray<uint32> Hashes;
@@ -92,12 +92,12 @@ namespace GH::Pack
             {
                 const auto& Text = Row.*Field.Source;
                 const auto Key = Field.Keys[Index];
-                const TCHAR* Expected = Key == P::Count ? TEXT("-") : Debug::Def(Key).Key;
+                const TCHAR* Expected = Key == P::Invalid ? TEXT("-") : Debug::Def(Key).Key;
                 if (!Text.Equals(Expected, ESearchCase::CaseSensitive))
                     return FString::Printf(TEXT("Items/RangedWeapons ItemId=%d 的 %s 需要 %s"),
                         Row.ItemId, Field.Label, Expected);
                 Profile.*Field.Target = Key;
-                if (Key == P::Count) continue;
+                if (Key == P::Invalid) continue;
                 const double Base = Debug::Read(nullptr, Key);
                 Hash = FCrc::MemCrc32(&Base, sizeof(Base), FCrc::StrCrc32(*Text, Hash));
             }

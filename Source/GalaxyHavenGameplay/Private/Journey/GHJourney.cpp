@@ -26,6 +26,7 @@ void UGHJourney::InitializeComponent()
 int32 UGHJourney::Send(EGHAction Action, int32 PressId, AGHBeast* Target)
 {
     FGHJourneyRequest Request;
+    if (Action == EGHAction::Wear || Action == EGHAction::Remove) return 0;
     Request.Action = Action;
     return Submit(Request, PressId, Target);
 }
@@ -36,6 +37,15 @@ int32 UGHJourney::SendDefinition(EGHAction Action, int32 DefinitionId)
     FGHJourneyRequest Request;
     Request.Action = Action;
     Request.DefinitionId = DefinitionId;
+    return Submit(Request);
+}
+
+int32 UGHJourney::SendEquipment(int32 From)
+{
+    if (From < 0) return 0;
+    FGHJourneyRequest Request;
+    Request.Action = GH::Pack::IsWearSlot(From) ? EGHAction::Remove : EGHAction::Wear;
+    Request.EquipmentSlot = From;
     return Submit(Request);
 }
 

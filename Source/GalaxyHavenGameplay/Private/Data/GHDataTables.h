@@ -25,7 +25,6 @@ namespace GH::Data
     void RegisterOffers(FRegistry& Registry);
     void RegisterProgression(FRegistry& Registry);
     void RegisterPlanets(FRegistry& Registry);
-    FString ValidateItems();
     FString ValidateOffers();
     FString ValidateProgression();
     FString ValidateProjectCapacity(const FString& Settings);
@@ -42,10 +41,13 @@ namespace GH::Data
 #endif
 #if WITH_EDITOR
     using FCandidates = TMap<FString, TStrongObjectPtr<UDataTable>>;
+    FString ValidateItems(TFunctionRef<FString()> CheckReferences);
     FString ValidateCandidates(const FCandidates& Tables);
 #endif
 
 #if WITH_DEV_AUTOMATION_TESTS
+    bool UseItemFixture();
+
     // 变体和正式表共用同一行类型与导入校验，测试数据不随游戏发布。
     template<typename Row>
     FString AppendFixture(const TCHAR* Fixture, TArray<Row>& Out)
@@ -55,6 +57,13 @@ namespace GH::Data
         if (FString Error = ImportCSV(File, Row::StaticStruct(), *Extra); !Error.IsEmpty()) return Error;
         Extra->ForeachRow<Row>(Fixture, [&Out](FName, const Row& Value) { Out.Add(Value); });
         return {};
+    }
+
+    template<typename Row>
+    FString ReadFixture(const TCHAR* Fixture, TArray<Row>& Out)
+    {
+        Out.Reset();
+        return AppendFixture(Fixture, Out);
     }
 #endif
 

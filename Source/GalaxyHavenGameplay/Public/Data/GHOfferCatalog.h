@@ -5,6 +5,8 @@
 #include "Shared/GHAction.h"
 #include "GHOfferCatalog.generated.h"
 
+namespace GH::Pack { struct FItemDefinition; }
+
 // 专服解析配置一次。复制给客户端的是经过校验的公开条目，不含任何库存或个人状态。
 UENUM()
 enum class EGHOfferKind : uint8 { Buy, Sell, Work, Craft, Facility };
@@ -15,7 +17,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHOfferNumber
     GENERATED_BODY()
     UPROPERTY() int32 Constant = 0;
     // 只有专服保留调参绑定，客户端只读随目录一起发布的有效值。
-    UPROPERTY(NotReplicated) uint16 Parameter = uint16(EGHParam::Count);
+    UPROPERTY(NotReplicated) uint16 Parameter = uint16(EGHParam::Invalid);
     int32 Get(const UWorld* World) const;
 };
 
@@ -37,13 +39,16 @@ struct GALAXYHAVENGAMEPLAY_API FGHOffer
     UPROPERTY() EGHOfferKind Kind = EGHOfferKind::Buy;
     // 仅工单使用。0 表示原有通用工位，正数限定为对应的个人设施。
     UPROPERTY() int32 FacilityId = 0;
-    UPROPERTY() uint8 Item = 0;
+    // 商品和配方发布物品目录中的稳定编号。设施没有产物。
+    UPROPERTY() int32 ProductId = INDEX_NONE;
     UPROPERTY() FGHOfferNumber Quantity;
     UPROPERTY() FGHOfferNumber UnitPrice;
     UPROPERTY() FGHOfferNumber DurationMs;
     UPROPERTY() TArray<FGHOfferIngredient> Inputs;
 
     bool IsTrade() const { return Kind == EGHOfferKind::Buy || Kind == EGHOfferKind::Sell; }
+    uint8 Material() const;
+    const GH::Pack::FItemDefinition* EquipmentProduct() const;
 };
 
 USTRUCT()
@@ -54,7 +59,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHOfferCatalog
     UPROPERTY() int32 Revision = 0;
     UPROPERTY() TArray<FGHOffer> Entries;
     const FGHOffer* Find(int32 Id) const;
-    void CaptureValues(const UWorld* World, EGHParam Domain);
+    void CaptureValues(const UWorld* World, int32 NewRevision);
 };
 
 // 共用材料、数值和展示格式。编号、配置版本、调价版本和装载结果均按领域隔离。
@@ -66,7 +71,7 @@ struct GALAXYHAVENGAMEPLAY_API FGHOffers
     UPROPERTY() FGHOfferCatalog Recipes;
     UPROPERTY() FGHOfferCatalog Facilities;
     const FGHOfferCatalog& For(EGHAction Action) const;
-    void CaptureValues(const UWorld* World);
+    bool CaptureValues(const UWorld* World, bool bOnlyChanged = false);
 };
 
 namespace GH::Offers

@@ -20,8 +20,8 @@ bool FGHDebugContractTest::RunTest(const FString&)
         TestEqual(TEXT("默认体力来自参数声明"), Vitals->Stamina.GetCurrentValue(), float(GH::Debug::Read(nullptr,P::StaminaLimit)));
         TestEqual(TEXT("默认木材容量"), Bag.WoodLimit, int32(GH::Debug::Read(nullptr,P::WoodLimit)));
         TestEqual(TEXT("默认材料容量"), Bag.MaterialLimit, int32(GH::Debug::Read(nullptr,P::MaterialLimit)));
-        for (uint8 I=0; I<GH::Inventory::ResourceCount; ++I)
-            TestEqual(TEXT("材料目录与裸快照容量一致"), GH::Inventory::Resources[I].Capacity, Bag.Limit(I));
+        for (uint8 I=0; I < GH::Inventory::MaterialCount(); ++I)
+            TestEqual(TEXT("材料目录与裸快照容量一致"), GH::Inventory::DefaultLimit(I), Bag.Limit(I));
         FGHDebugBatch Batch;
         for (const auto& D : GH::Debug::Definitions())
         {
@@ -37,6 +37,15 @@ bool FGHDebugContractTest::RunTest(const FString&)
                 !GH::Debug::Persistent(D.Id) && !D.Local());
             Store->SetBaseline(D.Id, Base + 1.);
             TestEqual(TEXT("场景不得覆盖业务基线"), Store->Baseline(D.Id), Base);
+        }
+        for (const P Invalid : {P(GH::Debug::Definitions().Num()), P::Invalid})
+        {
+            Batch.Changes = {{Invalid, 1}};
+            TestFalse(TEXT("拒绝注册表末尾以外的调参请求"), Store->Apply(Batch, false).Ok());
+            TestFalse(TEXT("拒绝越界增量"), Store->ReceivePatch(1, Batch.Changes));
+            auto Wrong = Store->Snapshot(0);
+            Wrong.Values[0].Index = uint16(Invalid);
+            TestFalse(TEXT("拒绝越界快照"), Store->Receive(Wrong));
         }
         Batch.Changes = {{P::BaseFov,100}};
         Batch.Base = Store->Revision(P::BaseFov);

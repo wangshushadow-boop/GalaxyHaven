@@ -53,7 +53,7 @@ void SGHDebugPanel::EndDrag()
     {
         if (FlushDrag(0,0) == EActiveTimerReturnType::Stop) UnRegisterActiveTimer(Timer.ToSharedRef());
     }
-    else Drag = EGHParam::Count;
+    else Drag = EGHParam::Invalid;
 }
 
 EActiveTimerReturnType SGHDebugPanel::FlushDrag(double, float)
@@ -70,7 +70,7 @@ EActiveTimerReturnType SGHDebugPanel::FlushDrag(double, float)
         SentAt = Now;
     }
     if (Request || !bReleased || Latest.IsSet()) return EActiveTimerReturnType::Continue;
-    Drag = EGHParam::Count;
+    Drag = EGHParam::Invalid;
     Throttle.Reset();
     return EActiveTimerReturnType::Stop;
 }

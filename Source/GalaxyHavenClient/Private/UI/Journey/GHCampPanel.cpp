@@ -12,6 +12,7 @@
 #include "GameFramework/PlayerController.h"
 #include "UI/Inventory/GHFieldPack.h"
 #include "Inventory/GHInventoryComponent.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Inventory/GHStock.h"
 #include "Building/GHPartShape.h"
 #include "Journey/GHJourney.h"
@@ -25,6 +26,9 @@
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/Text/STextBlock.h"
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Tests/GHCampTest.h"
+#endif
 
 namespace GH::Camp
 {
@@ -36,10 +40,22 @@ namespace GH::Camp
         switch (Result)
         {
         case EGHResult::Success: return TEXT("已完成");
+        case EGHResult::Invalid:
+            if (Command == A::Wear || Command == A::Remove) return TEXT("装备位置无效，请重新选择");
+            return TEXT("操作无效");
         case EGHResult::Stale: return TEXT("状态已更新，请重新确认");
         case EGHResult::TooFar: return TEXT("请靠近对应站点并避开遮挡");
-        case EGHResult::NoRoom: return Command == A::StockCraft ? TEXT("随身建材仓已满") : TEXT("请先整理背包或腾出空间");
-        case EGHResult::Missing: return Command == A::Hunt ? TEXT("当前训练兽配置不可用") : TEXT("缺少所需物品或技能");
+        case EGHResult::InventoryLimit: return TEXT("本局库存操作次数已达上限");
+        case EGHResult::DeliveryBlocked: return TEXT("请先移出材料，为工单成品或退料留出空间");
+        case EGHResult::NoRoom:
+            if (Command == A::StockCraft) return TEXT("随身建材仓已满");
+            if (Command == A::Wear) return TEXT("换装后格位不足，请先整理背包");
+            if (Command == A::Remove) return TEXT("卸下后格位不足，请先整理背包");
+            if (Command == A::CraftRecipe) return TEXT("无法放入成品，请先腾出背包格位");
+            return TEXT("请先整理背包或腾出空间");
+        case EGHResult::Missing:
+            if (Command == A::CraftRecipe) return TEXT("制作材料不足");
+            return Command == A::Hunt ? TEXT("当前训练兽配置不可用") : TEXT("缺少所需物品或技能");
         case EGHResult::Busy:
             if (Command == A::Accept) return TEXT("请先完成当前委托");
             if (Command == A::Hunt) return TEXT("当前目标仍在战斗，稍后再召唤");
@@ -57,13 +73,16 @@ namespace GH::Camp
             if (Command == A::Learn) return TEXT("已学会此技能");
             if (Command == A::Hunt) return TEXT("目标已在场");
             if (Command == A::Accept) return TEXT("此委托已接取或已领赏");
-            if (Command == A::Remove) return TEXT("尚未穿戴扩容背包");
+            if (Command == A::CraftRecipe) return TEXT("已拥有这件装备");
+            if (Command == A::Wear) return TEXT("已穿戴这件装备");
+            if (Command == A::Remove) return TEXT("尚未穿戴这件装备");
             return TEXT("已拥有或已领取");
         case EGHResult::Cooldown: return TEXT("请等待冷却或当前动作结束");
         case EGHResult::Exhausted: return TEXT("体力不足");
         case EGHResult::NoTarget: return Command == A::Hunt ? TEXT("附近没有合适的空地") : TEXT("没有可攻击的目标");
         case EGHResult::NoFloor: return Command == A::Open ? TEXT("请移至平坦空地重新连接") : TEXT("请靠近有连续水平支撑面的平台，并确保能看到台面");
         case EGHResult::Blocked:
+            if (Command == A::Wear || Command == A::Remove) return TEXT("当前无法换装，请先收弓、下车或结束动作");
             if (Command == A::Mount) return TEXT("收起工具和绞盘，站在平地上再试");
             if (Command == A::Dismount) return TEXT("请在平地上下车");
             if (Command == A::Guard || Command == A::MultiHit)
@@ -102,6 +121,11 @@ namespace GH::Camp
         {
             const auto* Entry = Offers::ResolveDefinition(Command, Id, World);
             if (!Entry) return INVTEXT("目录已更新");
+            if (Command == A::CraftRecipe)
+            {
+                const auto* Product = Entry->EquipmentProduct();
+                return Product ? FText::FromString(TEXT("制作") + Product->Label) : INVTEXT("装备目录已更新");
+            }
             return FText::FromString(Command == A::BuildMill ? TEXT("建造") + Entry->Label : Entry->Label);
         }
         const auto& Quest = Journal.State().Quest;
@@ -177,7 +201,7 @@ namespace GH::Camp
         return FString::Printf(TEXT("%.1f m"),FVector::Dist(Character.GetActorLocation(),Station.GetActorLocation()) / 100.);
     }
 
-    static FString OrderMaterials(TConstArrayView<int32> Amounts)
+    static FString MaterialSummary(TConstArrayView<int32> Amounts)
     {
         FString Items;
         for (int32 Item = 0; Item < Amounts.Num(); ++Item)
@@ -198,10 +222,10 @@ namespace GH::Camp
         {
             const auto* Game = Journal.GetWorld()->GetGameState();
             const double Left = Game ? Order.EndTime - Game->GetServerWorldTimeSeconds() : 0.;
-            return FString::Printf(TEXT("%s  加工中  %.1f 秒"), *OrderMaterials(Order.Outputs), FMath::Max(0., Left));
+            return FString::Printf(TEXT("%s  加工中  %.1f 秒"), *MaterialSummary(Order.Outputs), FMath::Max(0., Left));
         }
-        case EGHOrder::Ready: return OrderMaterials(Order.Outputs) + TEXT(" 待领");
-        case EGHOrder::Refund: return TEXT("设施已毁，待退 ") + OrderMaterials(Order.Inputs);
+        case EGHOrder::Ready: return MaterialSummary(Order.Outputs) + TEXT(" 待领");
+        case EGHOrder::Refund: return TEXT("设施已毁，待退 ") + MaterialSummary(Order.Inputs);
         case EGHOrder::Collected: return TEXT("已领取");
         default: return TEXT("可开工");
         }
@@ -334,16 +358,18 @@ namespace GH::Camp
                     if (!Bag.IsValid()) return FText::GetEmpty();
                     const auto Plan = Quote();
                     return FText::Format(INVTEXT("消耗 {0}     ·     最多可做 {1} 根     ·     随身建材仓现有 {2} 根"),
-                        FText::FromString(OrderMaterials(MakeArrayView(Plan.Cost.data(),int32(Plan.Cost.size())))),
+                        FText::FromString(MaterialSummary(MakeArrayView(Plan.Cost.data(),int32(Plan.Cost.size())))),
                         Plan.Maximum,Bag->GetSnapshot().StockCount(Pick->Material,Pick->Shape));
                 })
             ];
     }
 
-    static FText DefinitionText(const FGHOffer& Entry, const UWorld* World)
+    static FText DefinitionText(const FGHOffer& Entry, const UWorld* World, const TOptional<Inventory::FAmounts>& Held)
     {
-        if (const auto Offer = GH::Economy::Price(&Entry, World))
+        if (Entry.IsTrade())
         {
+            const auto Offer = GH::Economy::Price(&Entry, World);
+            if (!Offer) return INVTEXT("商品报价暂不可用");
             // 主行按实际结算材料和方向展示，自定义名称不能代替报价。
             const FString Trade = FString::Printf(TEXT("%s%s"), Offer->Quantity > 0 ? TEXT("买入") : TEXT("出售"),
                 GH::Inventory::MaterialName(Offer->Item));
@@ -356,7 +382,15 @@ namespace GH::Camp
         for (const auto& Cost : Entry.Inputs)
         {
             if (!Inputs.IsEmpty()) Inputs += TEXT(" + ");
-            Inputs += FString::Printf(TEXT("%d %s"), Cost.Quantity.Get(World), GH::Inventory::MaterialName(Cost.Item));
+            const int32 Required = Cost.Quantity.Get(World);
+            Inputs += FString::Printf(TEXT("%s ×%d"), Inventory::MaterialName(Cost.Item), Required);
+            if (Held && Cost.Item < Inventory::MaterialCount())
+            {
+                const int32 Have = (*Held)[Cost.Item];
+                Inputs += FString::Printf(TEXT("（有%d"), Have);
+                if (Have < Required) Inputs += FString::Printf(TEXT("，缺%d"), Required - Have);
+                Inputs += TEXT("）");
+            }
         }
         if (Entry.Kind == EGHOfferKind::Facility)
             return FText::FromString(TEXT("建造") + Entry.Label + TEXT("   ·   ") + Inputs);
@@ -365,14 +399,75 @@ namespace GH::Camp
             const auto* Required = Entry.FacilityId ? Offers::ResolveDefinition(A::BuildMill, Entry.FacilityId, World) : nullptr;
             const FString Title = Required ? Entry.Label + TEXT("   ·   需") + Required->Label + TEXT("\n") : Entry.Label + TEXT("   ");
             return FText::FromString(FString::Printf(TEXT("%s%s → %d %s   %g 秒"),
-                *Title, *Inputs, Entry.Quantity.Get(World), Inventory::MaterialName(Entry.Item), Entry.DurationMs.Get(World) / 1000.));
+                *Title, *Inputs, Entry.Quantity.Get(World), Inventory::MaterialName(Entry.Material()), Entry.DurationMs.Get(World) / 1000.));
         }
-        return FText::FromString(Entry.Label + TEXT("   ") + Inputs);
+        const auto* Product = Entry.EquipmentProduct();
+        if (!Product) return INVTEXT("装备目录已更新");
+        FString Title = TEXT("制作") + Product->Label;
+        if (Product->ExtraSlots > 0)
+            Title += FString::Printf(TEXT("   ·   扩容 +%d 格"), Product->ExtraSlots);
+        return FText::FromString(Title + TEXT("\n") + Inputs);
     }
 
-    static FName DefinitionTag(int32 Id)
+    static FName DefinitionTag(A Command, int32 Id)
     {
-        return FName(*FString::Printf(TEXT("CampDefinition%d"), Id));
+        return FName(*FString::Printf(TEXT("CampDefinition_%d_%d"), int32(Command), Id));
+    }
+
+    static FName EquipmentTag(int32 Id)
+    {
+        return FName(*FString::Printf(TEXT("CampEquipment%d"), Id));
+    }
+
+    static TSharedRef<SWidget> CraftRow(const FEntryAction& Choice, const FGHOffer& Entry, const FText& Text)
+    {
+        const auto* Product = Entry.EquipmentProduct();
+        if (!Product) return SNew(STextBlock).ColorAndOpacity(Muted).Text(Text);
+        const TWeakObjectPtr<UGHInventoryComponent> Bag =
+            Choice.Journal->GetOwner()->FindComponentByClass<UGHInventoryComponent>();
+        // 配方行不缓存格号。整理、换装或复制更新后始终按该产物定位，优先选中已穿戴的实例。
+        const auto Source = [Bag, Item = Product->Entry]
+        {
+            return Bag.IsValid() ? Bag->GetSnapshot().Layout.EquipmentSource(Item) : INDEX_NONE;
+        };
+        const auto Ready = [Choice, Bag]
+        {
+            if (!Bag.IsValid() || !Choice.Enabled()) return false;
+            const auto& Snapshot = Bag->GetSnapshot();
+            const auto& Last = Choice.Journal->Last();
+            return Snapshot.Revision > 0 && Snapshot.Layout.Version > 0 &&
+                Snapshot.Layout.Version >= Last.Layout && Snapshot.Revision >= Last.Inventory;
+        };
+        const auto CanMake = [Ready, Source]{ return Ready() && Source() == INDEX_NONE; };
+        return SNew(SHorizontalBox)
+            + SHorizontalBox::Slot()
+            [
+                SNew(SButton).Tag(DefinitionTag(Choice.Command, Entry.Id)).IsFocusable(false).HAlign(HAlign_Center)
+                .ButtonStyle(Button()).ContentPadding(FMargin(4, 4)).ButtonColorAndOpacity(Cyan).ForegroundColor(Ink)
+                .ToolTipText(Text).IsEnabled_Lambda(CanMake)
+                .OnClicked_Lambda([CanMake, Choice]
+                {
+                    if (CanMake()) Choice.Submit();
+                    return FReply::Handled();
+                })
+                [
+                    SNew(STextBlock).TextStyle(Action()).Text(Text).Justification(ETextJustify::Center).WrapTextAt(248.f)
+                ]
+            ]
+            + SHorizontalBox::Slot().AutoWidth().Padding(4, 0)
+            [
+                SNew(SButton).Tag(EquipmentTag(Entry.Id)).IsFocusable(false).HAlign(HAlign_Center)
+                .ButtonStyle(Button()).TextStyle(Action()).ContentPadding(FMargin(10, 4))
+                .ButtonColorAndOpacity(Ink).ForegroundColor(Light)
+                .Text_Lambda([Source]{ return Pack::IsWearSlot(Source()) ? INVTEXT("卸下") : INVTEXT("穿戴"); })
+                .IsEnabled_Lambda([Ready, Source]{ return Ready() && Source() != INDEX_NONE; })
+                .OnClicked_Lambda([Ready, Source, Journal = Choice.Journal]
+                {
+                    const int32 From = Source();
+                    if (From != INDEX_NONE && Ready()) Journal->SendEquipment(From);
+                    return FReply::Handled();
+                })
+            ];
     }
 
     static FName SkillTag(A Command, int32 Id)
@@ -450,7 +545,7 @@ namespace GH::Camp
         return FName(*FString::Printf(TEXT("CampPage_%d_%d"), int32(Command), Step));
     }
 
-    // 目录或报价更新、切页才重建当前页，条目仍按服务端排序，提交使用稳定编号。
+    // 只在当前页数据变化时重建。用料页按库存版本刷新，保留玩家的滚动位置。
     class SCampEntries final : public SCompoundWidget
     {
     public:
@@ -461,6 +556,8 @@ namespace GH::Camp
         {
             Journal = InJournal;
             Command = InCommand;
+            if (Journal.IsValid() && (Command == A::CraftRecipe || Command == A::StartRecipe || Command == A::BuildMill))
+                Bag = Journal->GetOwner()->FindComponentByClass<UGHInventoryComponent>();
             Refresh();
         }
 
@@ -471,6 +568,9 @@ namespace GH::Camp
         A Command = A::Trade;
         int32 Version = INDEX_NONE;
         int64 Quote = 0;
+        int32 InventoryRevision = 0;
+        TWeakObjectPtr<UGHInventoryComponent> Bag;
+        TWeakPtr<SScrollBox> Scroll;
         static constexpr int32 PageSize = 16;
         int32 Page = 0;
 
@@ -515,12 +615,14 @@ namespace GH::Camp
             ];
         }
 
-        TSharedRef<SWidget> DefinitionButton(const FGHOffer& Entry, const UWorld* World) const
+        TSharedRef<SWidget> DefinitionButton(const FGHOffer& Entry, const UWorld* World,
+            const TOptional<Inventory::FAmounts>& Held) const
         {
             const FEntryAction Choice{Journal, Command, Entry.Id, Version, Quote, Entry.FacilityId};
-            const auto Text = DefinitionText(Entry, World);
+            const auto Text = DefinitionText(Entry, World, Held);
+            if (Command == A::CraftRecipe) return CraftRow(Choice, Entry, Text);
             const bool Trade = Command == A::Trade;
-            return SNew(SButton).Tag(DefinitionTag(Entry.Id)).IsFocusable(false).HAlign(HAlign_Center)
+            return SNew(SButton).Tag(DefinitionTag(Choice.Command, Entry.Id)).IsFocusable(false).HAlign(HAlign_Center)
                 .TextStyle(Action()).ButtonStyle(Button()).ContentPadding(FMargin(4, 5))
                 .ButtonColorAndOpacity(Trade ? Ink : Cyan).ForegroundColor(Trade ? Light : Ink)
                 .ToolTipText(Text).IsEnabled_Lambda([Choice]{ return Choice.Enabled(); })
@@ -539,7 +641,12 @@ namespace GH::Camp
             const bool bQuests = Command == A::Accept;
             const int32 Current = CatalogVersion(Command, Game);
             const int64 CurrentQuote = bSkills || bQuests ? 0 : Offers::QuoteVersion(Command, World);
-            if (Current == Version && CurrentQuote == Quote) return;
+            const auto* Stock = Bag.IsValid() ? &Bag->GetSnapshot() : nullptr;
+            const int32 Revision = Stock ? Stock->Revision : 0;
+            if (Current == Version && CurrentQuote == Quote && InventoryRevision == Revision) return;
+            const auto Previous = Scroll.Pin();
+            const float Offset = Previous && Current == Version ? Previous->GetScrollOffset() : 0.f;
+            InventoryRevision = Revision;
             TRACE_CPUPROFILER_EVENT_SCOPE(GHUI_CampList);
             Version = Current;
             Quote = CurrentQuote;
@@ -549,6 +656,8 @@ namespace GH::Camp
                 return;
             }
             auto List = SNew(SScrollBox);
+            Scroll = List;
+            if (Offset > 0.f) List->SetScrollOffset(Offset);
             const auto First = [this](int32 Count)
             {
                 Page = FMath::Clamp(Page, 0, FMath::Max(0, Count - 1) / PageSize);
@@ -570,6 +679,7 @@ namespace GH::Camp
             TArray<const FGHOffer*> Entries;
             for (const auto& Entry : Game->Catalogs().Offers().For(Command).Entries)
                 if (Offers::MatchesAction(Command, Entry)) Entries.Add(&Entry);
+            const auto Held = Stock ? Stock->Layout.Materials() : TOptional<Inventory::FAmounts>{};
             const int32 Begin = First(Entries.Num());
             TSharedPtr<SHorizontalBox> Row;
             const bool Trade = Command == A::Trade;
@@ -581,7 +691,7 @@ namespace GH::Camp
                     Row = SNew(SHorizontalBox);
                     List->AddSlot()[Row.ToSharedRef()];
                 }
-                Row->AddSlot().Padding(3, 2)[DefinitionButton(Entry, World)];
+                Row->AddSlot().Padding(3, 2)[DefinitionButton(Entry, World, Held)];
             }
             if (Entries.IsEmpty())
             {
@@ -611,9 +721,14 @@ namespace GH::Camp
         return true;
     }
 
-    bool ClickDefinition(const TSharedRef<SWidget>& Root, int32 Id)
+    bool ClickDefinition(const TSharedRef<SWidget>& Root, A Command, int32 Id)
     {
-        return ClickButton(Root, DefinitionTag(Id));
+        return ClickButton(Root, DefinitionTag(Command, Id));
+    }
+
+    bool ClickEquipment(const TSharedRef<SWidget>& Root, int32 Id)
+    {
+        return ClickButton(Root, EquipmentTag(Id));
     }
 
     bool NextTradePage(const TSharedRef<SWidget>& Root)
@@ -790,20 +905,17 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
         ];
 
     auto Workshop = SNew(SVerticalBox)
-        + SVerticalBox::Slot().VAlign(VAlign_Center)
+        + SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 2)
         [
             Line([Bag]{
                 if (!Bag.IsValid()) return FText::GetEmpty();
                 const auto& Layout = Bag->GetSnapshot().Layout;
-                const FText Pack = GH::Pack::Label(GH::Pack::EEntry::SurveyPack);
-                if (Layout.SurveyEquipped()) return FText::Format(INVTEXT("{0}已穿戴    ·    {1} 格"), Pack, Layout.Capacity());
-                if (Layout.Has(GH::Pack::EEntry::SurveyPack))
-                    return FText::Format(INVTEXT("{0}在背包内    ·    穿戴后增加 {1} 格"), Pack, GH::Pack::BonusCells);
-                return FText::Format(INVTEXT("穿戴{0}增加 {1} 格"), Pack, GH::Pack::BonusCells);
+                return Layout.BonusSlots() > 0 ?
+                    FText::Format(INVTEXT("背包容量 {0} 格    ·    已扩容 {1} 格"), Layout.Capacity(), Layout.BonusSlots()) :
+                    FText::Format(INVTEXT("背包容量 {0} 格"), Layout.Capacity());
             })
         ]
         + SVerticalBox::Slot().AutoHeight()[SNew(SCampEntries, Journal, A::CraftRecipe)]
-        + SVerticalBox::Slot().AutoHeight()[Commands(Journal,{A::Wear,A::Remove})]
         + SVerticalBox::Slot().AutoHeight()
         [Line([]{return INVTEXT("在已接地的水平平台上建造设施，每人限一座");},Muted)]
         + SVerticalBox::Slot()[SNew(SCampEntries, Journal, A::BuildMill)];
@@ -858,14 +970,15 @@ TSharedRef<SWidget> SGHPlanetView::BuildCampPanel()
                             SNew(SHorizontalBox)
                             + SHorizontalBox::Slot()
                             [
-                                Line([Bag]{
+                                SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular",12))
+                                .ColorAndOpacity(Light).AutoWrapText(true)
+                                .Text_Lambda([Bag]
+                                {
                                     if (!Bag.IsValid()) return FText::GetEmpty();
-                                    using namespace GH::Inventory;
                                     const auto Held = Bag->GetSnapshot().Layout.Materials();
-                                    if (!Held) return FText::GetEmpty();
-                                    return FText::FromString(FString::Printf(TEXT("%s  %d     %s  %d     %s  %d     %s  %d"),
-                                        MaterialName(Wood),(*Held)[Wood],MaterialName(Metal),(*Held)[Metal],
-                                        MaterialName(Plank),(*Held)[Plank],MaterialName(Brick),(*Held)[Brick]));
+                                    if (!Held) return INVTEXT("正在同步材料");
+                                    const auto Items = MaterialSummary(MakeArrayView(Held->data(), GH::Inventory::MaterialCount()));
+                                    return Items.IsEmpty() ? INVTEXT("暂无随身材料") : FText::FromString(Items);
                                 })
                             ]
                             + SHorizontalBox::Slot().AutoWidth()

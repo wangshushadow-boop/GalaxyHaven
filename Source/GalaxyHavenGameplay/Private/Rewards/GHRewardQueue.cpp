@@ -12,7 +12,7 @@ EGHResult GH::Rewards::PlanLoot(const FGHLootSummary& Summary, FGHInventorySnaps
 {
     using namespace GH::Inventory;
     if (Summary.Pending <= 0 || Summary.Amount <= 0 || Summary.Material < 0 ||
-        Summary.Material >= ResourceCount) return EGHResult::NotReady;
+        Summary.Material >= MaterialCount()) return EGHResult::NotReady;
     FAmounts Delta{};
     Delta[Summary.Material] = Summary.Amount;
     return InventoryResult(Bag.PlanMaterials(Delta));

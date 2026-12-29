@@ -54,13 +54,13 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
     {
         if (!bBag) return Chest.IsValidIndex(Item) ? Chest[Item] : 0;
         const auto Totals = Layout.Materials();
-        return Totals && Item >= 0 && Item < GH::Inventory::ResourceCount ? (*Totals)[Item] : 0;
+        return Totals && Item >= 0 && Item < GH::Inventory::MaterialCount() ? (*Totals)[Item] : 0;
     }
 
     bool CanReceiveMaterial(uint8 Item, int32 Count = 1) const
     {
         using namespace GH::Inventory;
-        if (Item >= ResourceCount || Count <= 0 || Revision <= 0 ||
+        if (Item >= MaterialCount() || Count <= 0 || Revision <= 0 ||
             Revision >= LastRegularVersion || Layout.Version >= LastRegularVersion) return false;
         const auto Totals = Layout.Materials();
         if (!Totals) return false;
@@ -71,20 +71,28 @@ struct GALAXYHAVENGAMEPLAY_API FGHInventorySnapshot
     bool CanTransfer() const
     {
         using namespace GH::Inventory;
-        return Chest.Num() == ResourceCount &&
+        return Chest.Num() == MaterialCount() &&
             Revision > 0 && Revision < LastRegularVersion && Layout.Version > 0 && Layout.Version < LastRegularVersion;
     }
 
+    // 清理材料同时消耗库存和格位版本。整理只消耗格位版本，须按整理后的状态重新计数。
+    int32 ChangesLeft() const { return GH::Inventory::LastRegularVersion - FMath::Max(Revision, Layout.Version); }
+    bool NeedsDeliveryCheck() const { return ChangesLeft() <= GH::Pack::Cells + GH::Pack::MaxBonusCells; }
+    bool CanDeliver(TConstArrayView<int32> Amounts) const;
+
     // 只更改调用方持有的候选副本。多项变化共用一次版本递增。
     GH::Inventory::EChange PlanMaterials(const GH::Inventory::FAmounts& Deltas,
-        GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials);
-    GH::Inventory::EChange PlanSurveyPack(bool bEquip);
+        GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials,
+        GH::Pack::EEntry Product = GH::Pack::EEntry::Empty);
+    GH::Inventory::EChange PlanEquipment(int32 From, bool bEquip);
     GH::Inventory::EChange MoveSlot(int32 From, int32 To, int32 Amount, int32 ExpectedVersion);
 
 private:
     friend struct FGHStockPayment;
+    bool CanDeliverByClearing(TConstArrayView<int32> Amounts) const;
     GH::Inventory::EChange PrepareMaterials(TOptional<GH::Inventory::FAmounts> Totals,
-        const GH::Inventory::FAmounts& Deltas, GH::Inventory::EGrant Grant, FGHBagLayout& Candidate) const;
+        const GH::Inventory::FAmounts& Deltas, GH::Inventory::EGrant Grant, FGHBagLayout& Candidate,
+        GH::Pack::EEntry Product = GH::Pack::EEntry::Empty) const;
 };
 
 // 仅在同一次专服调用中有效。返料凑足整份时才生成背包布局。
@@ -133,8 +141,11 @@ public:
     void ReleasePlayer(FGHPlayerInventory& Out);
     const FGHInventorySnapshot& GetSnapshot() const { return Snapshot; }
     // 校验通过后写入库存，同步提交其余已确认变更，最后才向穿戴和界面观察者发布。
-    bool CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion,
-        TFunctionRef<void()> CommitRelated);
+    EGHResult CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion,
+        TFunctionRef<void()> CommitRelated, GH::Inventory::EGrant Grant = GH::Inventory::EGrant::Materials);
+    // 已扣料的业务在专服绑定。只在普通写入接近耗尽时复核候选库存。
+    DECLARE_DELEGATE_RetVal_OneParam(bool, FDeliveryCheck, const FGHInventorySnapshot&);
+    FDeliveryCheck DeliveryCheck;
     // 控制器保留库存。当前角色在接管时订阅，只接收专服提交后的结果。
     DECLARE_DELEGATE_TwoParams(FWearChanged, uint8, bool);
     DECLARE_DELEGATE_OneParam(FArrowAvailabilityChanged, bool);
@@ -145,6 +156,12 @@ public:
     void ServerDrop(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard);
     UFUNCTION(Server, Reliable)
     void ServerDropStock(uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision);
+    EGHResult ConsumeMoveFailure()
+    {
+        const auto Failure = MoveFailure;
+        MoveFailure = EGHResult::Success;
+        return Failure;
+    }
     bool ConsumeDropFailure(EGHDropSource Source) { return DropFailures.Remove(Source) != 0; }
     bool PickUp(AGHGroundItem* Item);
     AGHGroundItem* NearestItem() const;
@@ -178,6 +195,8 @@ protected:
 
 private:
     AGHPlanetCharacter* OwnerCharacter() const;
+    GH::Inventory::EChange ChangeInventory(TFunctionRef<GH::Inventory::EChange()> Change);
+    GH::Inventory::EChange CheckDelivery(const FGHInventorySnapshot& Next) const;
     void PublishLayout();
     bool ApplyMaterial(GH::Inventory::EResource Item, int32 Amount, int32 ExpectedRevision);
 
@@ -190,6 +209,9 @@ private:
 
     UFUNCTION(Client, Reliable)
     void ClientChestResult(bool bBuilt);
+    UFUNCTION(Client, Reliable)
+    void ClientMoveRejected(EGHResult Reason);
+    EGHResult MoveFailure = EGHResult::Success;
 
     bool TryDrop(int32 Index, int32 Count, int32 LayoutVersion, bool bDiscard);
     bool TryDropStock(uint8 Material, EGHShape Shape, int32 Count, int32 ExpectedRevision);

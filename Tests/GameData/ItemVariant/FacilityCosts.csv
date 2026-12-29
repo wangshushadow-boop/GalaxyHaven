@@ -1,0 +1,3 @@
+Name,OwnerId,Material,Quantity,Comment
+Sawmill_Wood,8001,Wood,Crafting.MillWood,建造一座锯木厂所需的木材
+Workshop_Fiber,8073,Fiber,1,扩展材料也可用作设施成本

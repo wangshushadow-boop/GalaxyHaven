@@ -34,6 +34,7 @@ namespace GH::Data
 
     FString BuildBusinessDefaults(TConstArrayView<FGHBusinessDefaultRow> Rows, TArray<double>& InOut)
     {
+        if (const auto& Error = Debug::BindingError(); !Error.IsEmpty()) return Error;
         const auto Definitions = Debug::Definitions();
         if (InOut.Num() != Definitions.Num()) return TEXT("Tuning/Business 参数数组长度与注册表不符");
 
@@ -59,10 +60,28 @@ namespace GH::Data
         return {};
     }
 
+    FString ReadBusinessRows(TArray<FGHBusinessDefaultRow>& Rows)
+    {
+        if (auto Error = Read(BusinessPath, Rows); !Error.IsEmpty()) return Error;
+#if WITH_DEV_AUTOMATION_TESTS
+        if (UseItemFixture())
+        {
+            // 测试只替换报价参数，其他模块保留各自的正式基线。
+            const auto& Bindings = GetDefault<UGHOfferTuning>()->Bindings;
+            Rows.RemoveAll([&](const auto& Row)
+            {
+                return Bindings.ContainsByPredicate([&](const auto& Binding){ return Binding.Key == Row.Key; });
+            });
+            return AppendFixture(TEXT("ItemVariant/Business"), Rows);
+        }
+#endif
+        return {};
+    }
+
     FString ReadBusinessDefaults(TArray<double>& InOut)
     {
         TArray<FGHBusinessDefaultRow> Rows;
-        if (auto Error = Read(BusinessPath, Rows); !Error.IsEmpty()) return Error;
+        if (auto Error = ReadBusinessRows(Rows); !Error.IsEmpty()) return Error;
         return BuildBusinessDefaults(Rows, InOut);
     }
 }

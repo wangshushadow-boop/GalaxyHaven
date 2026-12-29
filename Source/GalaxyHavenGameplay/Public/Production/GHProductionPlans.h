@@ -8,6 +8,7 @@ struct FGHOffer;
 
 namespace GH::Production
 {
+    // 即时制作一次提交原料和配方指定的装备，设施只扣除原料。
     GALAXYHAVENGAMEPLAY_API EGHResult Recipe(const FGHOffer* Line, FGHInventorySnapshot& Bag, const UWorld* World);
     GALAXYHAVENGAMEPLAY_API bool CanStartOrder(EGHOrder Stage);
     GALAXYHAVENGAMEPLAY_API bool CanCollectOrder(EGHOrder Stage);
@@ -19,5 +20,6 @@ namespace GH::Production
 
     // 调整容量和工厂失稳时只认开工快照。
     GALAXYHAVENGAMEPLAY_API bool OrderFits(const FGHProductionOrder& Order, int32 Item, int32 Limit);
+    GALAXYHAVENGAMEPLAY_API bool CanDeliver(const FGHProductionOrder& Order, const FGHInventorySnapshot& Bag);
     GALAXYHAVENGAMEPLAY_API EGHOrder FinishOrder(EGHOrder Stage, bool bFacilityAvailable);
 }

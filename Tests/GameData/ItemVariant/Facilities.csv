@@ -1,0 +1,3 @@
+Name,Id,SortOrder,Enabled,Station,Label,Behavior,Comment
+Sawmill,8001,10,On,Foundation,锯木厂,Mill,在空地基上建造，供玩家在厂内加工木板
+FiberWorkshop,8073,20,On,Foundation,纺织工坊,Mill,核对新材料可用于建造设施

@@ -55,11 +55,13 @@ namespace GH::DebugTests
     // DebugSave 和 TuningRestart 共用一份隔离配置。分别验证开启和关闭调试时的真实世界。
     static bool CheckSources(FAutomationTestBase& Test, APlayerController& PC, const AGHGalaxyGameState& State, bool bReloaded)
     {
+        const auto* BuyMetalPrice = GH::Debug::Find(TEXT("Economy.BuyMetalPrice"));
+        if (!BuyMetalPrice) return false;
         auto* World = PC.GetWorld();
         const auto* Store = World->GetSubsystem<UGHDebugTuning>();
         const auto* Inventory = PC.FindComponentByClass<UGHInventoryComponent>();
         if (!Store || !Inventory) return false;
-        if (!Store->UsesProjectFile(P::FreeDepth) || Store->UsesProjectFile(P::BuyMetalPrice) ||
+        if (!Store->UsesProjectFile(P::FreeDepth) || Store->UsesProjectFile(BuyMetalPrice->Id) ||
             Store->PracticeEnabled()) return false;
         int32 Checked = 0;
         for (const auto& D : Debug::Definitions())
@@ -127,6 +129,8 @@ namespace GH::DebugTests
 
         bool Tick()
         {
+            const auto* BuyMetalPrice = GH::Debug::Find(TEXT("Economy.BuyMetalPrice"));
+            if (!BuyMetalPrice) return Fail(TEXT("未找到测试所需的报价参数"));
             if (FPlatformTime::Seconds() - Started > 80.) return Fail(TEXT("等待调参或场景同步超时"));
             auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
             auto* PC = World ? World->GetFirstPlayerController() : nullptr;
@@ -141,7 +145,7 @@ namespace GH::DebugTests
                 auto* Camera = Cast<ACameraActor>(PC->GetViewTarget());
                 if (!Camera) return false;
                 if (Debug::Enabled() || (Service && Service->SessionId())) return Fail(TEXT("重启时仍启用调参"));
-                if (Debug::Read(World,P::BuyMetalPrice)!=Debug::Read(nullptr,P::BuyMetalPrice))
+                if (Debug::Read(World,BuyMetalPrice->Id)!=Debug::Read(nullptr,BuyMetalPrice->Id))
                     return Fail(TEXT("重启后金属买价没有采用业务表默认值"));
                 const auto Settings = Tuning(*World);
                 if (Settings.SnapDepthCm!=450 || Settings.FreeDepthCm!=260 ||
@@ -195,7 +199,7 @@ namespace GH::DebugTests
                     if (!Sub->GetPanel()) return Fail(TEXT("按 F10 未打开调参窗口"));
                     const auto Info = [&Sub](P Id) { return Sub->GetPanel()->ParameterInfo(Id).ToString(); };
                     if (!Info(P::FreeDepth).Contains(TEXT("项目设置 INI")) ||
-                        !Info(P::BuyMetalPrice).Contains(TEXT("业务 CSV")) ||
+                        !Info(BuyMetalPrice->Id).Contains(TEXT("业务 CSV")) ||
                         !Info(P::BaseFov).Contains(TEXT("本机")) ||
                         !Info(P::MoveWalk).Contains(TEXT("全服 · 角色")) ||
                         !Info(P::NewDiameter).Contains(TEXT("下次开服")) ||
@@ -210,7 +214,7 @@ namespace GH::DebugTests
                 const auto Save = Panel ? SaveButton(Panel.ToSharedRef()) : nullptr;
                 if (!Save || (Phase==1 && Save->IsEnabled()!=bWriter)) return Fail(TEXT("保存按钮权限不符"));
                 // 选取可变的 CSV 价格，避免测试固化具体的业务默认值。
-                const auto& Price = Debug::Def(P::BuyMetalPrice);
+                const auto& Price = Debug::Def(BuyMetalPrice->Id);
                 const double Original = Debug::Read(nullptr,Price.Id);
                 const double NewPrice = Original < Price.Max ? Original + 1 : Original - 1;
                 if (!Price.Business() || Debug::Persistent(Price.Id) || Store->Baseline(Price.Id)!=Original ||
@@ -401,7 +405,7 @@ namespace GH::DebugTests
                 if (Case == TEXT("DebugPlacement"))
                     Edits.Append({{P::ShellRadiusCm,60},{P::ShellDamage,22},{P::ShellInterval,.75},
                         {P::FreeDepth,250},{P::SnapDepth,425},{P::Skin,.75},{P::Reach,1180}});
-                if (Case == TEXT("DebugDomains")) { Id=P::BuyMetalPrice; Expected=18; Edits={{Id,Expected}}; }
+                if (Case == TEXT("DebugDomains")) { Id=BuyMetalPrice->Id; Expected=18; Edits={{Id,Expected}}; }
                 if (Case == TEXT("DebugCombat"))
                 {
                     if (!Store->PracticeEnabled()) return Fail(TEXT("未同步专服开启的练习模式"));
@@ -481,7 +485,7 @@ namespace GH::DebugTests
                 if (Store->Revision(Id)<1) return false;
                 if (Store->Revision(Id)!=1 || Store->Get(Id)!=Expected)
                     return Fail(TEXT("生效值或版本错误"));
-                if (Id==P::BuyMetalPrice)
+                if (Id==BuyMetalPrice->Id)
                 {
                     if (State->Catalogs().Offers().Shops.Revision < Store->Revision(Id)) return false;
                     const auto Quote = GH::Economy::Price(State->Catalogs().Offers().Shops.Find(1004), World);

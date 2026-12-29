@@ -298,6 +298,7 @@ bool FGHQuestCatalogTest::RunTest(const FString&)
     BadLoot(TEXT("SortOrder"), [](auto& Bad){ Bad.Entries.Last().SortOrder = 0; });
     BadLoot(TEXT("SortOrder"), [](auto& Bad){ Bad.Entries[0].SortOrder = Bad.Entries[1].SortOrder; });
     BadLoot(TEXT("Material"), [](auto& Bad){ Bad.Entries.Last().Material = TEXT("Bow"); });
+    BadLoot(TEXT("Material"), [](auto& Bad){ Bad.Entries.Last().Material = TEXT("41"); });
     BadLoot(TEXT("Amount"), [EntryCount](auto& Bad){ Bad.Entries[EntryCount + 1].Amount = int32(GH::Debug::Read(nullptr,P::WoodLimit)) + 1; });
     BadLoot(TEXT("Weight"), [](auto& Bad){ Bad.Entries.Last().Weight = TEXT("Quest.QuestTarget"); });
     BadLoot(TEXT("Weight"), [](auto& Bad){ Bad.Entries.Last().Weight = TEXT("100001"); });

@@ -15,6 +15,29 @@ namespace GH::Debug
     using namespace GH::Inventory;
     using P = EGHParam;
 
+    FString ValidateLimits(const FGHInventorySnapshot& Stock, const FGHProductionOrder& Order, int32 WoodLimit, int32 MaterialLimit)
+    {
+        if (Stock.WoodLimit == WoodLimit && Stock.MaterialLimit == MaterialLimit) return {};
+        if (Stock.Revision >= LastRegularVersion) return TEXT("库存版本已用尽");
+        const auto Materials = Stock.Layout.Materials();
+        if (!Materials) return TEXT("背包布局无效，无法复核容量");
+        auto Next = Stock;
+        Next.WoodLimit = WoodLimit;
+        Next.MaterialLimit = MaterialLimit;
+        ++Next.Revision;
+        for (int32 Item = 0; Item < MaterialCount(); ++Item)
+        {
+            const int32 Limit = Next.Limit(Item);
+            if ((*Materials)[Item] > Limit || Stock.Quantity(Item, false) > Limit)
+                return TEXT("新上限低于现有背包或箱子数量，请先整理物品");
+            if (!GH::Production::OrderFits(Order, Item, Limit))
+                return TEXT("容量无法容纳待退原料或工单成品");
+        }
+        if (!GH::Production::CanDeliver(Order, Next))
+            return TEXT("剩余库存版本不足以整理背包和领取工单");
+        return {};
+    }
+
     FString ValidateBusiness(TConstArrayView<double> Values, const TBitArray<>& Seen, UWorld* World)
     {
         const auto* Game = World ? World->GetGameState<AGHGalaxyGameState>() : nullptr;
@@ -36,8 +59,14 @@ namespace GH::Debug
         }
 
         // 运行中只读取本局目录。导入、启动和显式保存时还没有本局目录，从当前批次的表构造。
-        if (bLimits || Changed(P::SellMetalCount) || Changed(P::SellWoodCount) || Changed(P::OrderWood) ||
-            Changed(P::OrderPlanks) || Changed(P::GearMetal) || Changed(P::GearPlank) || Changed(P::MillWood))
+        bool bCheckOffers = bLimits;
+        for (const auto& Item : Definitions())
+            if (Item.Field != EGHOfferField::None && Changed(Item.Id))
+            {
+                bCheckOffers = true;
+                break;
+            }
+        if (bCheckOffers)
         {
             FGHOffers Loaded;
             if (!Game)
@@ -64,21 +93,9 @@ namespace GH::Debug
         }
 #endif
         if (!World) return {};
-        const auto CheckPlayer = [Values](const FGHInventorySnapshot& Stock, const FGHProductionOrder& Order) -> FString
+        const auto CheckPlayer = [Amount](const FGHInventorySnapshot& Stock, const FGHProductionOrder& Order)
         {
-            if (Stock.Revision >= LastRegularVersion) return TEXT("库存版本已用尽");
-            const auto Materials = Stock.Layout.Materials();
-            if (!Materials) return TEXT("背包布局无效，无法复核容量");
-            for (int32 Item = 0; Item < ResourceCount; ++Item)
-            {
-                if (Stock.bFreeTerrain && Item >= Soil && Item <= CopperOre) continue;
-                const int32 Limit = int32(Values[uint16(Item == Wood ? P::WoodLimit : P::MaterialLimit)]);
-                if ((*Materials)[Item] > Limit || Stock.Quantity(Item, false) > Limit)
-                    return TEXT("新上限低于现有背包或箱子数量，请先整理物品");
-                if (!GH::Production::OrderFits(Order, Item, Limit))
-                    return TEXT("容量无法容纳待退原料或工单成品");
-            }
-            return {};
+            return ValidateLimits(Stock, Order, Amount(P::WoodLimit), Amount(P::MaterialLimit));
         };
         for (auto It = World->GetPlayerControllerIterator(); It; ++It)
         {

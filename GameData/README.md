@@ -13,7 +13,7 @@
 | 三把枪的名称和初始发放 | [Items.csv](Items/Items.csv) 中的 `142–144` | [枪械参数](#firearms)说明弹匣、伤害和射程的来源 |
 | 长弓和三把枪的伤害、射击间隔与射程 | [RangedWeapons.csv](Items/RangedWeapons.csv) | 对照武器行中的键，在 [Business.csv](Tuning/Business.csv) 改值 |
 | 剑的攻击距离、角度、命中时机和吸血比例 | [Weapons.csv](Items/Weapons.csv) | [WeaponVisuals.csv](Items/WeaponVisuals.csv) 控制手持模型、贴图和缩放 |
-| 营地商品、每次交易的数量和单价 | [Shops.csv](Economy/Shops.csv) | 交易用材料英文名，见[材料对照表](#materials) |
+| 营地商品、每次交易的数量和单价 | [Shops.csv](Economy/Shops.csv) | 交易用物品编号或[材料键](#materials) |
 | 每次生产什么、要等多久 | [Recipes.csv](Economy/Recipes.csv) | [RecipeInputs.csv](Economy/RecipeInputs.csv) 决定每单扣哪些材料 |
 | 新建生产设施、修改建厂费用 | [Facilities.csv](Building/Facilities.csv) | [FacilityCosts.csv](Building/FacilityCosts.csv) 管建厂费用，配方的 `Station` 决定在哪生产 |
 | 方材用料、重量和承载 | [方材配方与物性](#stock) | 营地按材质和长度批量加工，施工从随身建材仓扣除成品 |
@@ -103,22 +103,22 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 | 商品、配方、设施 | 每表独立使用正整数编号，各自最多启用 128 行。编号可以跨表重复。保留默认商品 `1001–1004`、配方 `2001–2002` 和锯木厂 `8001` 的原用途 |
 | 技能、效果 | 两表共用正整数编号。技能最多启用 128 行，效果最多 256 行。保留默认疾步 `3001` |
 | 委托、怪物、掉落表 | 三表共用正整数编号。委托最多启用 128 行，怪物最多 128 行，掉落组最多 256 行。保留默认委托 `5001` 和训练兽 `6001` |
-| 物品 | 沿用已有固定编号和槽位。同类装备变体使用 `128–191` 中未占用的编号，`142–144` 专供三种枪械 |
+| 物品 | 沿用已有固定编号和槽位。新增普通材料、装备使用 `128–191` 中未占用的编号，`142–144` 专供三种枪械 |
 
-各表目前使用的千位分段便于辨认。选新编号时也要避开 [Tests/GameData](../Tests/GameData/) 中的样例编号。自动化场景可能将样例追加到正式数据中，普通游戏只加载正式配置。
+物品回归使用[独立目录](../Tests/GameData/ItemVariant/)，与正式物品不共享编号空间或材料名额。其他采用追加方式的联测场景仍需避开对应[样例](../Tests/GameData/)的编号。
 
 有启用开关的目录只统计启用条目，停用行也要通过编号、字段和引用检查。营地按操作类型筛选后每页显示 16 项。翻页只改变界面显示，服务端仍整批同步已发布的目录。调整上限前请核对 [目录限制](../Source/GalaxyHavenGameplay/Private/Data/GHCatalogLimits.h)，并用 `Catalog` 双端场景检查复制、翻页与实际交易。
 
 <a id="materials"></a>
 ### 材料对照表
 
-商店的 `Item`、加工配方的 `Product`、用料和掉落明细的 `Material` 按下表填写英文名，大小写要一致。数字物品 ID、中文显示名和 `Item_0` 这样的行名都不能替代材料名。
+商店的 `Item`、加工配方的 `Product`、用料和掉落明细的 `Material` 填写物品编号或下表中大小写一致的材料键。`0` 是合法的木材编号。目录在加载时解析到同一物品，中文显示名和 `Item_0` 这样的行名不能用作引用。
 
 | 木材 | 泥土 | 石材 | 铁矿 | 铜矿 | 木板 | 金属 | 砖块 |
 |---|---|---|---|---|---|---|---|
 | `Wood` | `Soil` | `Stone` | `IronOre` | `CopperOre` | `Plank` | `Metal` | `Brick` |
 
-`IronOre` 和 `CopperOre` 是矿石，冶炼产物为 `Metal`。新增材料种类需要同时扩展[材料定义](../Source/GalaxyHavenGameplay/Public/Inventory/GHMaterials.h)和对应的库存处理。
+`IronOre` 和 `CopperOre` 是矿石，冶炼产物为 `Metal`。新增普通材料只需配置物品行和规则，再在需要的业务表中引用它。地形采集和方材配比仍由各自的玩法定义。
 
 <a id="items"></a>
 ## 3. Items　物品、装备和武器
@@ -135,9 +135,21 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 | `Hand` | 手持行为。现有工具和武器用 `Shovel`、`Drill`、`BlockGun`、`Sword`、`Bow`、`Firearm`。非手持物填 `-` |
 | `Attack` | 剑的攻击参数键，指向 Weapons 的 `Key`。其他类型填 `-` |
 | `Visual` | 剑和弓的外观键，指向 WeaponVisuals 的 `Key`，且两边的 `Hand` 必须相符。其他类型填 `-` |
-| `bStarter` | 小写 `true` 表示初始化装备时发放，`false` 表示不自动发放。材料和勘探背包填 `false` |
+| `bStarter` | 小写 `true` 表示初始化装备时发放，`false` 表示不自动发放。材料和扩容背包填 `false` |
 
-自行增加手持变体时，使用 `Hand` 槽和 `Sword` 行为。新增穿戴件可复用已有穿戴槽，扩容背包槽 `Pack` 有专门的制作和回收规则。方材改用独立建材仓后，初始背包最多发放 16 件变体，巡林短剑 `140` 和下列三把枪已占用 4 个名额。矿卫重剑 `141` 默认关闭初始发放，若要让玩家在开局时拿到它，可把该行的 `bStarter` 改为 `true`。
+自行增加手持变体时，使用 `Hand` 槽和 `Sword` 行为。新增穿戴件复用已有穿戴槽。初始发放的变体数加上材料种类数不能超过 24。当前八种材料可配 16 件初始变体，巡林短剑 `140` 和下列三把枪已占用 4 个名额。矿卫重剑 `141` 默认关闭初始发放，若要让玩家在开局时拿到它，可把该行的 `bStarter` 改为 `true`。
+
+### 堆叠与扩容
+
+[DefaultGame.ini](../Config/DefaultGame.ini) 的 `[/Script/GalaxyHavenGameplay.GHItemRules]` 按 `Id` 补充物品表。每项只填一次，`Key` 用字母开头，后续允许字母、数字、下划线，最多 64 个 ASCII 字符。大小写不同的同名键也视作重复。
+
+| 新增物品 | 物品行与规则 | 业务表如何引用 |
+|---|---|---|
+| 普通材料 | `Slot=Bag`、`bStackable=True`、`ExtraSlots=0`，总计最多 16 种 | 商店、掉落、用料或加工产物可填同一个 `Id` 或 `Key` |
+| 背包 | `Slot=Pack`、`bStackable=False`、`ExtraSlots=0–16`，零表示不扩容 | `Craft` 配方填物品编号，换装按新背包的总增量重新计算 |
+| 其他可穿戴物品 | 复用对应槽位，默认不可堆叠，不扩容，按需配置 `Key` | 随身制作可直接引用编号 |
+
+测试配置中的[物品行](../Tests/GameData/ItemVariant/Items.csv)与[规则](../Tests/GameData/ItemVariant/Rules.csv)演示了纤维 `131` 和远行背包 `130`。[商品 2073](../Tests/GameData/ItemVariant/Shops.csv)卖出两份纤维。[配方 2073](../Tests/GameData/ItemVariant/Recipes.csv)消耗[两份纤维和一份金属](../Tests/GameData/ItemVariant/RecipeInputs.csv)，制作的背包复用扩容外观，穿戴后增加四格。测试条目仅在 `-GHItemVariantTest` 下加载。正式配置使用已导入的数据表和上述 INI，修改后重启两端。
 
 <a id="firearms"></a>
 ### [RangedWeapons.csv](Items/RangedWeapons.csv)　长弓和枪械的战斗参数
@@ -197,7 +209,7 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 
 ### [Shops.csv](Economy/Shops.csv)　每次交易的物品与价格
 
-一行对应一个交易选项。`Kind` 以玩家为视角，`Buy` 表示支付星币买入，`Sell` 表示交出材料换取星币。`Station` 填 `Camp`，`Item` 填[材料英文名](#materials)。
+一行对应一个交易选项。`Kind` 以玩家为视角，`Buy` 表示支付星币买入，`Sell` 表示交出材料换取星币。`Station` 填 `Camp`，`Item` 填[材料键](#materials)或物品编号。
 
 - `Quantity` 是一次交易的份数，范围 1–2048。`UnitPrice` 是每份单价，范围 1–100000 星币。一次交易的总价等于数量乘以单价。
 - 例如 `BuySoil` 的数量为 2、单价为 2，点击一次花 4 星币买到 2 份泥土。若只想降低价格，改 `UnitPrice`，保留 `Quantity`。
@@ -210,7 +222,7 @@ Loot_7003,7003,"铁背兽,矿物掉落"
 | 字段 | `Work` 加工工单 | `Craft` 随身制作 |
 |---|---|---|
 | `Station` | `Mill` 为通用锯木工位，填写设施编号可限定专用工位 | `Portable` |
-| `Product` | 一种材料英文名，如 `Brick` | 当前支持 `SurveyPack` 勘探背包 |
+| `Product` | 材料编号或键，如 `33` 或 `Brick` | 可穿戴物品编号或键，如 `34` 或 `SurveyPack` |
 | `Quantity` | 完工可领取的份数，1–2048 | 固定为 `1` |
 | `DurationMs` | 每单耗时 10–600000 毫秒 | 即时完成，填 `-` |
 
@@ -409,7 +421,7 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 |---|---|
 | `TableId` | 指向 LootTables 的 `Id`。一组最多 64 行 |
 | `SortOrder` | 同组内唯一的正整数，用于稳定分配抽样顺序。概率由 `Weight` 决定 |
-| `Material` | 掉落的材料英文名 |
+| `Material` | 掉落的材料编号或键 |
 | `Amount` | 抽中这一行时发放的份数，必须为正整数，且不能超过对应材料容量和当前持有上限 |
 | `Weight` | 非负整数权重，范围 0–100000，也可用受支持的 F10 键。权重为 0 时不会被抽中，同组总权重必须大于 0 |
 
@@ -427,6 +439,26 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 ## 8. 固定值和 F10 调参
 
 同一列可以出现固定数值和已注册的调参键。例如疾步的速度填 `Dash.SpeedCmS`，运行时使用对应 F10 参数。奔袭的速度填 `1900`，调整该参数不会改变奔袭。新增独立条目时可直接填数字。每个注册的业务键都需要至少一处有效引用，若把最后一处引用改成数字，调参索引检查会报错。写在 `Label` 或 `Comment` 里的键不计入引用。
+
+<a id="offer-tuning"></a>
+### 给新材料配置独立报价
+
+固定价格可直接填数字。需要单独调价时，以下三处使用同一稳定键。以已配置的纤维材料为例。
+
+1. 在 [DefaultGame.ini](../Config/DefaultGame.ini) 的 `[/Script/GalaxyHavenGameplay.GHOfferTuning]` 段添加 `+Bindings=(Key="Economy.BuyFiberPrice",Field=BuyPrice,Material="Fiber",Label="纤维买价")`。
+2. 在 [Business.csv](Tuning/Business.csv) 添加 `BuyFiberPrice,Economy.BuyFiberPrice,1,每份纤维的购买价格`。在 [Shops.csv](Economy/Shops.csv) 的纤维购买行将 `UnitPrice` 填成 `Economy.BuyFiberPrice`。
+3. 运行 `python Tests/check_debug_catalog.py --write` 更新索引，再运行 `python Scripts/workspace.py data` 导入。向专服和客户端分发相同配置和资产后重启。新增同类键无需重编 C++。本局按 F10 调价，重置时恢复表值。
+
+`Key` 用英文字母开头，可包含英文字母、数字、点和下划线，最长 100 个字符。键名不可重复。首次加载时按键名排序分配编号，联机同步同时核对用途和材料。
+
+| `Field` | 业务列 | 范围 |
+|---|---|---|
+| `BuyPrice`、`SellPrice` | Shops.UnitPrice | 1–100000 星币 |
+| `BuyQuantity`、`SellQuantity` | Shops.Quantity | 1–2048 份 |
+| `WorkOutput`、`WorkDuration` | Recipes.Quantity、Recipes.DurationMs | 1–2048 份、10–600000 毫秒 |
+| `WorkInput`、`CraftInput`、`FacilityInput` | RecipeInputs.Quantity、FacilityCosts.Quantity | 1–2048 份 |
+
+交易按买卖方向分别绑定数量和单价。加工产量与工时绑定产物，工单、随身制作、建厂的投入各自绑定所耗材料。物品编号和材料键可互换，误用另一种材料的键会使该目录校验失败。
 
 以下是现有表中的常用绑定。每个字段只接受该字段允许的键，大小写要与原表一致。
 
@@ -458,7 +490,7 @@ LootEntries  TableId=7003 的三行   铁矿、铜矿、金属
 
 F10 的「保存配置」只保存允许持久化的项目设置。旧 [DefaultTuning.ini](../Config/DefaultTuning.ini) 里的业务键会被跳过，其他合法设置继续生效。移动、镜头等手感参数直接使用 [UE 项目设置与参数声明](../README.md#业务默认值与手感调参)，不需要补入 Business。
 
-新增业务键时按[扩展配置与验证](../README.md#扩展配置与验证)登记 `GH_CSV`、填写默认值并接入对应业务字段。新增可调列还需同步 [BUSINESS_FIELDS](../Tests/check_debug_catalog.py)。在项目根目录执行 `python3.14 Tests/check_debug_catalog.py` 可检查注册表、默认值和实际引用。导入时 UE 会再检查各列允许的键及跨表约束。
+新增其他业务键时按[扩展配置与验证](../README.md#扩展配置与验证)登记 `GH_CSV`、填写默认值并接入对应业务字段。新增可调列还需同步 [BUSINESS_FIELDS](../Tests/check_debug_catalog.py)。在项目根目录执行 `python3.14 Tests/check_debug_catalog.py` 可检查注册表、默认值和实际引用。导入时 UE 会再检查各列允许的键及跨表约束。
 
 <a id="errors"></a>
 ## 9. 常见问题

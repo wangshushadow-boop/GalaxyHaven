@@ -91,7 +91,7 @@ bool FGHDebugRaceTest::RunTest(const FString&)
             if (Last.Status != TEXT("Denied")) return Fail(TEXT("失效会话未拒绝"));
             ++Batch.Request;
             Batch.Session = Service->SessionId();
-            Batch.Changes.Init(FGHDebugChange(P::SnapEnter,12.),65);
+            Batch.Changes.Init(FGHDebugChange(P::SnapEnter,12.), GH::Debug::MaxBatchChanges + 1);
             return Send();
         case 5:
             if (Last.Status != TEXT("Invalid")) return Fail(TEXT("超长数组未拒绝"));

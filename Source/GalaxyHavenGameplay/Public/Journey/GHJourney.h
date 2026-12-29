@@ -35,6 +35,8 @@ struct GALAXYHAVENGAMEPLAY_API FGHJourneyRequest
     UPROPERTY() int32 Resource = 0;
     UPROPERTY() int32 Building = 0;
     UPROPERTY() FGHMotionIntent Motion;
+    // 与 Layout 版本配对，装备操作只提交来源格，穿戴位置与容量由专服决定。
+    UPROPERTY() int32 EquipmentSlot = INDEX_NONE;
     UPROPERTY() FGHStockCraftIntent Stock;
     UPROPERTY() int64 PriceVersion = 1;
     bool operator==(const FGHJourneyRequest&) const = default;
@@ -70,6 +72,7 @@ public:
     const FGHReceipt& Last() const { return Reply; }
     int32 Send(EGHAction Action, int32 PressId = 0, AGHBeast* Target = nullptr);
     int32 SendDefinition(EGHAction Action, int32 DefinitionId);
+    int32 SendEquipment(int32 From);
     int32 SendStockCraft(uint8 Material, EGHShape Shape, int32 Count);
     const FGHJourneyRequest& LastRequest() const { return Sent; }
     UFUNCTION(Server, Reliable) void ServerAct(FGHJourneyRequest Request);

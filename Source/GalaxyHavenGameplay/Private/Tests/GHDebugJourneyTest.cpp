@@ -22,6 +22,13 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
     using P = EGHParam;
     using A = EGHAction;
     using Kind = EGHQuestKind;
+    const auto* BuyMetalPrice = GH::Debug::Find(TEXT("Economy.BuyMetalPrice"));
+    const auto* SellWoodCount = GH::Debug::Find(TEXT("Economy.SellWoodCount"));
+    const auto* OrderDurationMs = GH::Debug::Find(TEXT("Crafting.OrderDurationMs"));
+    const auto* OrderWood = GH::Debug::Find(TEXT("Crafting.OrderWood"));
+    const auto* OrderPlanks = GH::Debug::Find(TEXT("Crafting.OrderPlanks"));
+    const auto* MillWood = GH::Debug::Find(TEXT("Crafting.MillWood"));
+    if (!BuyMetalPrice || !SellWoodCount || !OrderDurationMs || !OrderWood || !OrderPlanks || !MillWood) { AddError(TEXT("未找到测试所需的报价参数")); return false; }
     auto* World = UWorld::CreateWorld(EWorldType::Game,false);
     auto* Store = World->GetSubsystem<UGHDebugTuning>();
     if (TestNotNull(TEXT("本局调参"), Store))
@@ -35,7 +42,7 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
         };
         const auto Quote = QuoteVersion(A::Trade,World);
         const auto Release = QuoteVersion(A::ReleaseCharge,World);
-        TestTrue(TEXT("调整买价"),Apply({{P::BuyMetalPrice,18}}));
+        TestTrue(TEXT("调整买价"),Apply({{BuyMetalPrice->Id,18}}));
         TestFalse(TEXT("掉落不能全为零"),Apply({{P::LootOne,0},{P::LootTwo,0},{P::LootThree,0}}));
         TestEqual(TEXT("拒绝不升版"),Store->Revision(P::LootOne),0);
         TestTrue(TEXT("指定第三档掉落"),Apply({{P::LootOne,0},{P::LootTwo,0}}));
@@ -53,7 +60,7 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
         TestTrue(TEXT("下次掉落"), Item && Item->Material == Metal && Item->Amount == 3);
         FGHInventorySnapshot Bag;
         Bag.Layout.Initialize({});
-        Bag.Chest.Init(0,ResourceCount);
+        Bag.Chest.Init(0, GH::Inventory::MaterialCount());
         Bag.Revision = 1;
         FGHOffers Catalog;
         TestTrue(TEXT("加载测试世界目录"), GH::Offers::LoadCatalog(Catalog).IsEmpty());
@@ -64,7 +71,7 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
         const int32 MillRevision = Catalog.Facilities.Revision;
         const int32 RecipeRevision = Catalog.Recipes.Revision;
         const int32 TradeRevision = Catalog.Shops.Revision;
-        TestTrue(TEXT("设置下一座锯木厂的费用"), Apply({{P::MillWood,3}}));
+        TestTrue(TEXT("设置下一座锯木厂的费用"), Apply({{MillWood->Id,3}}));
         Catalog.CaptureValues(World);
         const auto* Mill = ResolveDefinition(A::BuildMill, 8001, Catalog);
         const auto NewMillQuote = QuoteVersion(A::BuildMill, World);
@@ -74,7 +81,7 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
             Catalog.Facilities.Revision == MillRevision + 1 && NewMillQuote == MillQuote + 1 &&
             Catalog.Recipes.Revision == RecipeRevision && QuoteVersion(A::StartRecipe, World) == RecipeQuote &&
             Catalog.Shops.Revision == TradeRevision && QuoteVersion(A::Trade, World) == TradeQuote);
-        TestTrue(TEXT("调整加工时长"), Apply({{P::OrderDurationMs,3200}}));
+        TestTrue(TEXT("调整加工时长"), Apply({{OrderDurationMs->Id,3200}}));
         Catalog.CaptureValues(World);
         const auto* Recipe = ResolveDefinition(A::StartRecipe, 2001, Catalog);
         TestTrue(TEXT("配方调参不影响建厂和交易，开工与即时制作共用新配方报价"),
@@ -104,17 +111,17 @@ bool FGHDebugJourneyTest::RunTest(const FString&)
             TurnIn(State, Wallet) == EGHResult::Already && Wallet.Balance == 125 &&
             GH::Quests::AcceptQuest(State, Quests.Find(5001)) == EGHResult::Already);
 
-        const int32 Before = Store->Revision(P::OrderWood);
-        TestFalse(TEXT("木材超限拒绝整个配方批次"), Apply({{P::OrderWood,1001},{P::OrderPlanks,2}}));
-        TestTrue(TEXT("拒绝后单耗、产量和报价版本不变"), Store->Get(P::OrderWood) == 2 &&
-            Store->Get(P::OrderPlanks) == 1 && Store->Revision(P::OrderWood) == Before);
+        const int32 Before = Store->Revision(OrderWood->Id);
+        TestFalse(TEXT("木材超限拒绝整个配方批次"), Apply({{OrderWood->Id,1001},{OrderPlanks->Id,2}}));
+        TestTrue(TEXT("拒绝后单耗、产量和报价版本不变"), Store->Get(OrderWood->Id) == 2 &&
+            Store->Get(OrderPlanks->Id) == 1 && Store->Revision(OrderWood->Id) == Before);
         TestTrue(TEXT("容量等于最大单笔原料时允许下调"), Apply({{P::WoodLimit,4},{P::MaterialLimit,4}}));
-        TestFalse(TEXT("收购批量不能超过木材上限"), Apply({{P::SellWoodCount,5}}));
-        TestFalse(TEXT("设施成本不能超过木材上限"), Apply({{P::MillWood,5}}));
+        TestFalse(TEXT("收购批量不能超过木材上限"), Apply({{SellWoodCount->Id,5}}));
+        TestFalse(TEXT("设施成本不能超过木材上限"), Apply({{MillWood->Id,5}}));
         TestFalse(TEXT("箱子不能超过木材上限"), Apply({{P::ChestCost,5}}));
         TestFalse(TEXT("制箭不能超过木材上限"), Apply({{P::BowWood,5}}));
         TestFalse(TEXT("整批采集不能超过容量"), Apply({{P::MetalYield,5}}));
-        TestFalse(TEXT("产量不能超过容量"), Apply({{P::OrderPlanks,5}}));
+        TestFalse(TEXT("产量不能超过容量"), Apply({{OrderPlanks->Id,5}}));
         TestTrue(TEXT("费率与容量相等允许调参"), Apply({{P::ChestCost,4}}));
         TestFalse(TEXT("反向下调容量也须复核既有费用"), Apply({{P::WoodLimit,3}}));
         TestTrue(TEXT("拒绝后容量和费用不变"), Store->Get(P::WoodLimit) == 4 && Store->Get(P::ChestCost) == 4);

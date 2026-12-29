@@ -1,13 +1,9 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
-#include "Inventory/GHBagSlots.h"
-#include "Planet/GHHomeTerrain.h"
+#include "Engine/NetSerialization.h"
+#include "Inventory/GHItemTypes.h"
 #include "GHEquipment.generated.h"
-
-// 角色随身携带的常用装备。建造是单独的临时模式，进入时收起手持物。
-UENUM()
-enum class EGHHeldItem : uint8 { Empty, Shovel, Drill, BlockGun, Sword, Bow, Firearm };
 
 namespace GH::Planet
 {
@@ -74,15 +70,15 @@ public:
     uint8 HeldEntry() const { return State.Entry; }
     void EquipEntry(GH::Pack::EEntry Entry);
     bool CanEquip(EGHHeldItem Item) const;
+    bool CanChangeWearables() const;
 
     uint8 Worn() const { return uint8(WearMask); }
     bool HasArmor() const
     {
-        using GH::Pack::EEntry;
-        return (Worn() & (1u << (int32(EEntry::Armor) - int32(EEntry::Helmet)))) != 0;
+        return (Worn() & (1u << int32(GH::Pack::EWearSlot::Armor))) != 0;
     }
     uint16 Appearance() const { return WearMask; }
-    void SetWorn(uint8 Mask, bool bSurvey);
+    void SetWorn(uint8 Mask, bool bExpanded);
 
     // 只驱动表现。耐久、材料和地形仍由原来的服务端请求结算。
     void StartUse(FVector Target);
@@ -140,16 +136,3 @@ private:
     void OnRep_State(const FGHHandState& Previous);
     double LocalStart = -1.;
 };
-
-namespace GH::Planet
-{
-    inline TOptional<ETool> TerrainTool(EGHHeldItem Item)
-    {
-        switch (Item)
-        {
-        case EGHHeldItem::Shovel: return ETool::Fill;
-        case EGHHeldItem::Drill: return ETool::Dig;
-        default: return {};
-        }
-    }
-}

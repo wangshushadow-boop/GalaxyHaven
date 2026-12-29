@@ -3,6 +3,8 @@
 #include "Combat/GHRangedWeapons.h"
 #include "Combat/GHTrainingRules.h"
 #include "Data/GHDataTables.h"
+#include "Data/GHBusinessDefaults.h"
+#include "Data/GHOfferRules.h"
 #include "Engine/World.h"
 #include "Galaxy/GHGalaxyGameState.h"
 #include "Debug/GHBusinessValidation.h"
@@ -18,21 +20,80 @@ namespace GH::Debug
 #undef GH_PARAM
 #undef GH_CSV
     };
-    static_assert(UE_ARRAY_COUNT(Table) == uint16(P::Count));
+    static_assert(UE_ARRAY_COUNT(Table) == uint16(P::FirstOffer));
 
-    TConstArrayView<FDef> Definitions() { return Table; }
+    // 同一进程只构造一次。绑定数组在生成视图前排好序，之后不再修改，保证字符串指针有效。
+    struct FParameterRegistry
+    {
+        TArray<FGHOfferBinding> Bindings;
+        TArray<FDef> Items;
+        FString Error;
+
+        static bool ValidKey(const FString& Key)
+        {
+            if (Key.IsEmpty() || Key.Len() > 100 || !FChar::IsAlpha(Key[0])) return false;
+            for (TCHAR Ch : Key)
+                if (Ch > 127 || (!FChar::IsAlnum(Ch) && Ch != TEXT('_') && Ch != TEXT('.'))) return false;
+            return true;
+        }
+
+        FParameterRegistry()
+        {
+            Items.Append(Table, UE_ARRAY_COUNT(Table));
+#if WITH_DEV_AUTOMATION_TESTS
+            if (Data::UseItemFixture())
+            {
+                Error = Data::ReadFixture(TEXT("ItemVariant/OfferBindings"), Bindings);
+                if (!Error.IsEmpty()) return;
+            }
+            else
+#endif
+                Bindings = GetDefault<UGHOfferTuning>()->Bindings;
+            Bindings.Sort([](const auto& A, const auto& B){ return A.Key.Compare(B.Key, ESearchCase::CaseSensitive) < 0; });
+            using F = EGHOfferField;
+            for (const auto& Row : Bindings)
+            {
+                const F Field = Row.Field;
+                const bool bTrade = Field == F::BuyPrice || Field == F::SellPrice || Field == F::BuyQuantity || Field == F::SellQuantity;
+                const bool bPrice = Field == F::BuyPrice || Field == F::SellPrice;
+                const bool bTime = Field == F::WorkDuration;
+                if (Field == F::None || Field > F::FacilityInput || !ValidKey(Row.Key) || Row.Material.IsEmpty() ||
+                    Row.Label.IsEmpty() || Items.Num() >= uint16(P::Invalid) ||
+                    Items.ContainsByPredicate([&](const FDef& D){ return Row.Key.Equals(D.Key, ESearchCase::IgnoreCase); }))
+                {
+                    Error = FString::Printf(TEXT("GHOfferTuning 调参绑定无效或重复。%s"), *Row.Key);
+                    return;
+                }
+                const auto Range = Offers::NumberRange(Field);
+                Items.Add(FDef{P(Items.Num()), *Row.Key, *Row.Label,
+                    bTrade ? TEXT("Economy") : Field == F::FacilityInput ? TEXT("Facility") : TEXT("Crafting"),
+                    bPrice ? TEXT("星币") : bTime ? TEXT("ms") : TEXT("份"), NullOpt,
+                    double(Range.Min), double(Range.Max), 1., true,
+                    bTrade ? TEXT("下次交易") : TEXT("下次开工"), Field, *Row.Material});
+            }
+        }
+    };
+
+    static const FParameterRegistry& Registry()
+    {
+        static const FParameterRegistry Instance;
+        return Instance;
+    }
+
+    TConstArrayView<FDef> Definitions() { return Registry().Items; }
+    const FString& BindingError() { return Registry().Error; }
 
     const FDef* Find(const FString& Key)
     {
-        for (const auto& Item : Table)
+        for (const auto& Item : Definitions())
             if (Key.Equals(Item.Key, ESearchCase::CaseSensitive)) return &Item;
         return nullptr;
     }
 
     const FDef& Def(P Id)
     {
-        check(Id < P::Count);
-        return Table[uint16(Id)];
+        check(Valid(Id));
+        return Definitions()[uint16(Id)];
     }
 
     bool Enabled()
@@ -53,8 +114,9 @@ namespace GH::Debug
             uint32 Hash = 0;
             for (const auto& Item : Definitions())
             {
-                const FString Field = FString::Printf(TEXT("%s/%s/%d/%d/%d;"),
-                    Item.Key, Item.Domain, Item.Local(), Item.Integer, Item.Business());
+                const FString Field = FString::Printf(TEXT("%s/%s/%d/%d/%d/%d/%s;"),
+                    Item.Key, Item.Domain, Item.Local(), Item.Integer, Item.Business(), int32(Item.Field),
+                    Item.Material ? Item.Material : TEXT(""));
                 Hash = FCrc::StrCrc32(*Field, Hash);
             }
             return Hash;
@@ -90,7 +152,7 @@ void UGHDebugTuning::Initialize(FSubsystemCollectionBase& Collection)
 
 void UGHDebugTuning::SetBaseline(EGHParam Id, double Value)
 {
-    if (Id >= EGHParam::Count || GH::Debug::Def(Id).Business() || !FMath::IsFinite(Value)) return;
+    if (!GH::Debug::Valid(Id) || GH::Debug::Def(Id).Business() || !FMath::IsFinite(Value)) return;
     const int32 Index = uint16(Id);
     if (Defaults[Index] != Value)
     {
@@ -156,8 +218,8 @@ FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, boo
 #if UE_BUILD_SHIPPING || UE_BUILD_TEST
     return Reject(TEXT("Denied"), TEXT("此构建禁用调参"));
 #else
-    if (!Batch.Command.IsEmpty() || Batch.Changes.IsEmpty() || Batch.Changes.Num() > Values.Num() ||
-        Batch.Changes[0].Id() >= P::Count)
+    if (!Batch.Command.IsEmpty() || Batch.Changes.IsEmpty() || Batch.Changes.Num() > MaxBatchChanges ||
+        !GH::Debug::Valid(Batch.Changes[0].Id()))
         return Reject(TEXT("Invalid"), TEXT("无效的参数批次"));
 
     const auto& First = Def(Batch.Changes[0].Id());
@@ -171,7 +233,7 @@ FGHDebugReply UGHDebugTuning::Apply(const FGHDebugBatch& Batch, bool bLocal, boo
     TArray<P> Dirty;
     for (const auto& Change : Batch.Changes)
     {
-        if (Change.Id() >= P::Count || Seen[Change.Index])
+        if (!GH::Debug::Valid(Change.Id()) || Seen[Change.Index])
             return Reject(TEXT("Invalid"), TEXT("未知或重复的参数"));
         Seen[Change.Index] = true;
         const auto& Item = Def(Change.Id());
@@ -246,7 +308,7 @@ bool UGHDebugTuning::Receive(const FGHDebugSnapshot& State)
     TBitArray<> Seen(false, Values.Num());
     for (const auto& Entry : State.Values)
     {
-        if (Entry.Id() >= EGHParam::Count || Seen[Entry.Index] || GH::Debug::Def(Entry.Id()).Local() ||
+        if (!GH::Debug::Valid(Entry.Id()) || Seen[Entry.Index] || GH::Debug::Def(Entry.Id()).Local() ||
             State.Revisions[Entry.Index] < 0 || !FMath::IsFinite(Entry.Value) ||
             !FMath::IsFinite(State.Baselines[Entry.Index])) return false;
         Seen[Entry.Index] = true;
@@ -284,7 +346,7 @@ bool UGHDebugTuning::Receive(const FGHDebugSnapshot& State)
 bool UGHDebugTuning::ReceivePatch(int32 Version, TConstArrayView<FGHDebugChange> Changes)
 {
     using namespace GH::Debug;
-    if (Changes.IsEmpty() || Changes[0].Id() >= P::Count) return false;
+    if (Changes.IsEmpty() || !GH::Debug::Valid(Changes[0].Id())) return false;
     const auto Id = Changes[0].Id();
     const int32 Previous = Revision(Id);
     if (Version <= Previous) return true;
@@ -292,7 +354,7 @@ bool UGHDebugTuning::ReceivePatch(int32 Version, TConstArrayView<FGHDebugChange>
     const auto& First = Def(Id);
     for (const auto& Entry : Changes)
     {
-        if (Entry.Id() >= P::Count || !FMath::IsFinite(Entry.Value)) return false;
+        if (!GH::Debug::Valid(Entry.Id()) || !FMath::IsFinite(Entry.Value)) return false;
         const auto& D = Def(Entry.Id());
         if (D.Local() || !First.SameDomain(D)) return false;
     }

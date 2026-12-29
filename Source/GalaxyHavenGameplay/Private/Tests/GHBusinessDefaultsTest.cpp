@@ -15,7 +15,7 @@ bool FGHBusinessDefaultsTest::RunTest(const FString&)
     TArray<double> Baseline;
     Baseline.Init(-1., GH::Debug::Definitions().Num());
     TArray<FGHBusinessDefaultRow> Rows;
-    if (auto Error = Read(TEXT("Tuning/Business"), Rows); !Error.IsEmpty())
+    if (auto Error = ReadBusinessRows(Rows); !Error.IsEmpty())
     {
         AddError(Error);
         return false;

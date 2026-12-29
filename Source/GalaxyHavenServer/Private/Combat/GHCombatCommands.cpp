@@ -45,7 +45,8 @@ namespace GH::Combat
                 Moves.CancelPress(Intent.ChargeId);
             return Reason;
         };
-        if (Request.DefinitionId || Request.CatalogVersion || Request.Stock != FGHStockCraftIntent{}) return Reject(R::Invalid);
+        if (Request.DefinitionId || Request.CatalogVersion || Request.EquipmentSlot != INDEX_NONE ||
+            Request.Stock != FGHStockCraftIntent{}) return Reject(R::Invalid);
         if (Request.Action == A::CancelCharge)
             return Moves.CancelPress(Intent.ChargeId) ? R::Success : R::NotReady;
         if (Player.Ranged().DrawingBow()) return Reject(R::Blocked);

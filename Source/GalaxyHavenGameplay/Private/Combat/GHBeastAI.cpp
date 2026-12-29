@@ -41,7 +41,7 @@ EStateTreeRunStatus FGHBeastTask::EnterState(FStateTreeExecutionContext& Context
     }
     else
     {
-        EGHParam Key = EGHParam::Count;
+        EGHParam Key = EGHParam::Invalid;
         switch (Phase)
         {
         case EGHBeastPhase::Windup: Key = EGHParam::TrainWindup; break;
@@ -49,7 +49,7 @@ EStateTreeRunStatus FGHBeastTask::EnterState(FStateTreeExecutionContext& Context
         case EGHBeastPhase::Recover: Key = EGHParam::TrainRecover; break;
         default: break;
         }
-        if (Key != EGHParam::Count)
+        if (Key != EGHParam::Invalid)
             Data.ActiveDuration = float(GH::Debug::Read(Beast->GetWorld(), Key) / 1000.);
     }
     Beast->CurrentPhase = Phase;

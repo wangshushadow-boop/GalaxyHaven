@@ -7,6 +7,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
 #include <gametools/inventory/batch.hpp>
+#include <gametools/inventory/slots.hpp>
 #include <gametools/inventory/transfer.hpp>
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Data/GHItemRows.h"
@@ -21,10 +22,11 @@ namespace GH::Inventory
         case EChange::Success: return EGHResult::Success;
         case EChange::Insufficient: return EGHResult::Missing;
         case EChange::Already: return EGHResult::Already;
+        case EChange::DeliveryBlocked: return EGHResult::DeliveryBlocked;
         case EChange::NoCapacity:
         case EChange::NoSlot: return EGHResult::NoRoom;
-        case EChange::Stale:
-        case EChange::Exhausted: return EGHResult::Stale;
+        case EChange::Stale: return EGHResult::Stale;
+        case EChange::Exhausted: return EGHResult::InventoryLimit;
         default: return EGHResult::Invalid;
         }
     }
@@ -36,14 +38,16 @@ namespace GH::Inventory
 }
 
 GH::Inventory::EChange FGHInventorySnapshot::PrepareMaterials(TOptional<GH::Inventory::FAmounts> Totals,
-    const GH::Inventory::FAmounts& Deltas, GH::Inventory::EGrant Grant, FGHBagLayout& Candidate) const
+    const GH::Inventory::FAmounts& Deltas, GH::Inventory::EGrant Grant, FGHBagLayout& Candidate,
+    GH::Pack::EEntry Product) const
 {
     using namespace GH::Inventory;
     using namespace gametools::inventory;
     const int32 Last = Grant == EGrant::Delivery ? MAX_int32 : LastRegularVersion;
     if (Revision <= 0 || Layout.Version <= 0) return EChange::Stale;
     if (Revision >= Last || Layout.Version >= Last) return EChange::Exhausted;
-    if (!Totals || (Grant != EGrant::SurveyPack && Deltas == FAmounts{})) return EChange::Invalid;
+    if (!Totals || (Product == GH::Pack::EEntry::Empty && Deltas == FAmounts{}) ||
+        (Grant == EGrant::Delivery && Product != GH::Pack::EEntry::Empty)) return EChange::Invalid;
 
     FAmounts Limits;
     for (int32 I = 0; I < ResourceCount; ++I) Limits[I] = Limit(I);
@@ -52,16 +56,64 @@ GH::Inventory::EChange FGHInventorySnapshot::PrepareMaterials(TOptional<GH::Inve
     if (Result == BatchStatus::NoCapacity) return EChange::NoCapacity;
     if (Result != BatchStatus::Success) return EChange::Invalid;
     if (&Candidate != &Layout) Candidate = Layout;
-    return Candidate.Reconcile(*Totals, Grant == EGrant::SurveyPack);
+    return Candidate.Reconcile(*Totals, Product);
 }
 
 GH::Inventory::EChange FGHInventorySnapshot::PlanMaterials(const GH::Inventory::FAmounts& Deltas,
-    GH::Inventory::EGrant Grant)
+    GH::Inventory::EGrant Grant, GH::Pack::EEntry Product)
 {
     using namespace GH::Inventory;
-    const auto Result = PrepareMaterials(Layout.Materials(), Deltas, Grant, Layout);
+    const auto Result = PrepareMaterials(Layout.Materials(), Deltas, Grant, Layout, Product);
     if (Result == EChange::Success) ++Revision;
     return Result;
+}
+
+bool FGHInventorySnapshot::CanDeliver(TConstArrayView<int32> Amounts) const
+{
+    using namespace GH::Inventory;
+    using namespace GH::Pack;
+    const int32 Left = ChangesLeft();
+    if (Left >= Cells + MaxBonusCells) return true;
+    if (Left < 0 || Amounts.Num() != MaterialCount() || Layout.Slots.Num() != Total) return false;
+    if (CanDeliverByClearing(Amounts)) return true;
+
+    // 整理可一次合并多堆，只占一个格位版本。先保留原有逐堆方案，再试算整理后的剩余步骤。
+    auto Sorted = *this;
+    return Sorted.Layout.Sort(Layout.Version) == EChange::Success && Sorted.CanDeliverByClearing(Amounts);
+}
+
+bool FGHInventorySnapshot::CanDeliverByClearing(TConstArrayView<int32> Amounts) const
+{
+    using namespace GH::Inventory;
+    using namespace GH::Pack;
+    using namespace gametools::inventory;
+    const int32 Left = ChangesLeft();
+    if (!Left || !Layout.NextInstance || Layout.NextInstance > MAX_uint64 - ResourceCount)
+    {
+        // 不能再腾格时，直接沿用领取规划，同时复核新堆的实例编号。
+        FAmounts Delta{};
+        for (int32 I = 0; I < Amounts.Num(); ++I) Delta[I] = Amounts[I];
+        FGHBagLayout Candidate;
+        return PrepareMaterials(Layout.Materials(), Delta, EGrant::Delivery, Candidate) == EChange::Success;
+    }
+
+    // 只考察能清理的普通格和空格。穿戴格、锁定的扩展格和固定建造工具不能用于交付。
+    Slot Bag[Cells + MaxBonusCells];
+    size_t Size = 0;
+    const int32 Capacity = Layout.Capacity();
+    for (int32 I = 0; I < Capacity; ++I)
+    {
+        const auto& Cell = Layout.Slots[BagSlot(I)];
+        if (!Cell.Count || CanDrop(Cell.Item()))
+            Bag[Size++] = {Cell.Type, Cell.Count, Cell.InstanceId, MaterialIndex(Cell.Item()) != ResourceCount};
+    }
+    Incoming Gains[ResourceCount];
+    size_t Count = 0;
+    const auto Entries = MaterialEntries();
+    for (int32 I = 0; I < Amounts.Num(); ++I)
+        if (Amounts[I]) Gains[Count++] = {uint8(Entries[I]), Amounts[I], Limit(I)};
+    const auto Needed = minimum_clears({Bag, Size}, {Gains, Count});
+    return Count && Needed && *Needed <= size_t(Left);
 }
 
 GH::Inventory::EChange FGHInventorySnapshot::MoveSlot(int32 From, int32 To, int32 Amount, int32 ExpectedVersion)
@@ -71,37 +123,66 @@ GH::Inventory::EChange FGHInventorySnapshot::MoveSlot(int32 From, int32 To, int3
     if (Revision <= 0) return EChange::Stale;
     const bool bWear = IsWearSlot(From) || IsWearSlot(To);
     if (bWear && Revision >= LastRegularVersion) return EChange::Exhausted;
-    const int32 Before = bWear ? Layout.Capacity() : 0;
     const auto Result = Layout.Move(From,To,Amount,ExpectedVersion);
-    if (Result == EChange::Success && bWear && Before != Layout.Capacity()) ++Revision;
+    if (Result == EChange::Success && bWear) ++Revision;
     return Result;
 }
 
-GH::Inventory::EChange FGHInventorySnapshot::PlanSurveyPack(bool bEquip)
+GH::Inventory::EChange FGHInventorySnapshot::PlanEquipment(int32 From, bool bEquip)
 {
     using namespace GH::Pack;
     using GH::Inventory::EChange;
-    if (bEquip == Layout.SurveyEquipped()) return EChange::Already;
-    const int32 From = Layout.Slots.IndexOfByPredicate([](const FGHBagSlot& Slot){
-        return Slot.Item() == EEntry::SurveyPack && Slot.Count == 1;
-    });
-    if (From == INDEX_NONE) return EChange::Insufficient;
-    const int32 To = bEquip ? WearSlot(EEntry::Pack) : Layout.FreeSlot();
+    if (!Layout.Slots.IsValidIndex(From)) return EChange::Invalid;
+    const auto& Slot = Layout.Slots[From];
+    const int32 Worn = WearSlot(Slot.Item());
+    if (Slot.Count != 1 || Worn == INDEX_NONE) return EChange::Invalid;
+    if (bEquip && From == Worn) return EChange::Already;
+    if (bEquip ? !Layout.IsBagSlot(From) : From != Worn) return EChange::Invalid;
+    const int32 To = bEquip ? Worn : Layout.FreeSlot();
     if (To == INDEX_NONE) return EChange::NoSlot;
-    return MoveSlot(From,To,1,Layout.Version);
+    return MoveSlot(From, To, 1, Layout.Version);
 }
 
-bool UGHInventoryComponent::CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion,
-    TFunctionRef<void()> CommitRelated)
+GH::Inventory::EChange UGHInventoryComponent::ChangeInventory(TFunctionRef<GH::Inventory::EChange()> Change)
 {
+    using namespace GH::Inventory;
+    if (!Snapshot.NeedsDeliveryCheck() || !DeliveryCheck.IsBound()) return Change();
+
+    // 只在此处变更库存本身，地上物、设备状态和网络通知须在成功之后发布。
+    auto Before = Snapshot;
+    const auto Result = Change();
+    if (Result != EChange::Success) return Result;
+    const auto Status = CheckDelivery(Snapshot);
+    if (Status != EChange::Success) Snapshot = MoveTemp(Before);
+    return Status;
+}
+
+GH::Inventory::EChange UGHInventoryComponent::CheckDelivery(const FGHInventorySnapshot& Next) const
+{
+    using GH::Inventory::EChange;
+    if (Next.NeedsDeliveryCheck() && DeliveryCheck.IsBound() && !DeliveryCheck.Execute(Next))
+        return EChange::DeliveryBlocked;
+    return EChange::Success;
+}
+
+EGHResult UGHInventoryComponent::CommitSnapshot(FGHInventorySnapshot&& Next, int32 ExpectedRevision, int32 ExpectedLayoutVersion,
+    TFunctionRef<void()> CommitRelated, GH::Inventory::EGrant Grant)
+{
+    using namespace GH::Inventory;
     if (!GetOwner()->HasAuthority() || ExpectedRevision <= 0 || ExpectedRevision == MAX_int32 ||
         ExpectedLayoutVersion <= 0 || ExpectedLayoutVersion == MAX_int32 ||
         Snapshot.Revision != ExpectedRevision || Snapshot.Layout.Version != ExpectedLayoutVersion ||
-        Next.Revision != ExpectedRevision + 1 || Next.Layout.Version != ExpectedLayoutVersion + 1) return false;
+        Next.Revision != ExpectedRevision + 1 || Next.Layout.Version != ExpectedLayoutVersion + 1) return EGHResult::Stale;
+    if (Grant != EGrant::Delivery)
+    {
+        if (Next.ChangesLeft() < 0) return InventoryResult(EChange::Exhausted);
+        const auto Status = CheckDelivery(Next);
+        if (Status != EChange::Success) return InventoryResult(Status);
+    }
     Snapshot = MoveTemp(Next);
     CommitRelated();
     PublishLayout();
-    return true;
+    return EGHResult::Success;
 }
 
 AGHPlanetCharacter* UGHInventoryComponent::OwnerCharacter() const
@@ -111,7 +192,7 @@ AGHPlanetCharacter* UGHInventoryComponent::OwnerCharacter() const
 
 void UGHInventoryComponent::PublishLayout()
 {
-    WearChanged.ExecuteIfBound(Snapshot.Layout.Worn(), Snapshot.Layout.SurveyEquipped());
+    WearChanged.ExecuteIfBound(Snapshot.Layout.Worn(), Snapshot.Layout.BonusSlots() > 0);
     GetOwner()->ForceNetUpdate();
 }
 
@@ -127,13 +208,14 @@ void UGHInventoryComponent::RefreshLimits(EGHParam Id)
     const int32 Wood = int32(GH::Debug::Read(GetWorld(),EGHParam::WoodLimit));
     const int32 Other = int32(GH::Debug::Read(GetWorld(),EGHParam::MaterialLimit));
     if (Wood == Snapshot.WoodLimit && Other == Snapshot.MaterialLimit) return;
-    Snapshot.WoodLimit = Wood;
-    Snapshot.MaterialLimit = Other;
-    if (Snapshot.Revision > 0)
+    const auto Result = ChangeInventory([&]
     {
-        ++Snapshot.Revision;
-        GetOwner()->ForceNetUpdate();
-    }
+        Snapshot.WoodLimit = Wood;
+        Snapshot.MaterialLimit = Other;
+        if (Snapshot.Revision) ++Snapshot.Revision;
+        return GH::Inventory::EChange::Success;
+    });
+    if (Snapshot.Revision && Result == GH::Inventory::EChange::Success) GetOwner()->ForceNetUpdate();
 }
 
 void UGHInventoryComponent::BeginPlay()
@@ -160,9 +242,9 @@ void UGHInventoryComponent::RestorePlayer(FGHPlayerInventory&& Saved)
             Ammo.Arrows = int32(GH::Debug::Read(GetWorld(),Bow->Capacity));
         Ammo.Reserve = 999;
         FAmounts Initial{};
-        Snapshot.Chest.Init(0, ResourceCount);
+        Snapshot.Chest.Init(0, MaterialCount());
         Snapshot.Stock.Init(0, GH::Stock::SlotCount);
-        Snapshot.Fractions.Init(0, ResourceCount);
+        Snapshot.Fractions.Init(0, MaterialCount());
         Initial[Wood] = FMath::Min(InitialBag,Snapshot.WoodLimit);
 #if WITH_DEV_AUTOMATION_TESTS
         const bool bAllItems = GetOwner()->GetNetMode() == NM_DedicatedServer &&
@@ -171,17 +253,17 @@ void UGHInventoryComponent::RestorePlayer(FGHPlayerInventory&& Saved)
         {
             Snapshot.Stock.Init(GH::Stock::Capacity, GH::Stock::SlotCount);
             // 测试开局保留采集和购买的空间，后续仍按正常上限结算。
-            for (uint8 Item = 0; Item < ResourceCount; ++Item)
+            for (uint8 Item = 0; Item < MaterialCount(); ++Item)
                 Initial[Item] = FMath::Max(1, Snapshot.Limit(Item) / 2);
         }
         else if (GetOwner()->GetNetMode() == NM_DedicatedServer && FParse::Param(FCommandLine::Get(),TEXT("GHFullBag")))
         {
             Snapshot.Stock.Init(1024, GH::Stock::SlotCount);
             Snapshot.bFreeTerrain = true;
-            for (int32 Item = 0; Item < ResourceCount; ++Item)
+            for (int32 Item = 0; Item < MaterialCount(); ++Item)
                 Initial[Item] = Item == Wood ? Snapshot.WoodLimit : Snapshot.MaterialLimit;
             UE_LOG(LogTemp,Display,TEXT("GalaxyHaven full bag player=%s items=%d wood=%d stone=%d"),
-                *GetOwner()->GetName(),int32(ResourceCount),Initial[Wood],Initial[Stone]);
+                *GetOwner()->GetName(),MaterialCount(),Initial[Wood],Initial[Stone]);
         }
         else if (GetOwner()->GetNetMode() == NM_DedicatedServer && FParse::Param(FCommandLine::Get(),TEXT("GHJourneyTest")))
             Initial[Soil] = FMath::Min(40,Snapshot.MaterialLimit);
@@ -222,6 +304,7 @@ void UGHInventoryComponent::RestorePlayer(FGHPlayerInventory&& Saved)
 void UGHInventoryComponent::ReleasePlayer(FGHPlayerInventory& Out)
 {
     if (!GetOwner()->HasAuthority() || !Snapshot.Revision) return;
+    DeliveryCheck.Unbind();
     WearChanged.Unbind();
     ArrowAvailabilityChanged.Unbind();
     if (HasChest() && Storage->GetOwner() == GetOwner()) Storage->SetOwner(nullptr);
@@ -265,7 +348,7 @@ int32 UGHInventoryComponent::MakeArrows(int32 ExpectedRevision, int32 WoodCost, 
     if (Plan.status != TransferStatus::Success) return 0;
     GH::Inventory::FAmounts Cost{};
     Cost[GH::Inventory::Wood] = -WoodCost;
-    if (Snapshot.PlanMaterials(Cost) != GH::Inventory::EChange::Success) return 0;
+    if (ChangeInventory([&] { return Snapshot.PlanMaterials(Cost); }) != GH::Inventory::EChange::Success) return 0;
     const bool bEmpty = Ammo.Arrows == 0;
     Ammo.Arrows += Plan.quantity;
     if (bEmpty) ArrowAvailabilityChanged.ExecuteIfBound(true);
@@ -282,15 +365,32 @@ void UGHInventoryComponent::EndPlay(const EEndPlayReason::Type Reason)
 
 void UGHInventoryComponent::ServerMove_Implementation(int32 From, int32 To, int32 Amount, int32 LayoutVersion)
 {
-    auto* Pawn = OwnerCharacter();
-    if ((GH::Pack::IsWearSlot(From) || GH::Pack::IsWearSlot(To)) &&
-        (!Pawn || !Pawn->Actions().Allows(EGHMotion::Equip))) return;
-    if (Snapshot.MoveSlot(From,To,Amount,LayoutVersion) == GH::Inventory::EChange::Success) PublishLayout();
+    if (GH::Pack::IsWearSlot(From) || GH::Pack::IsWearSlot(To))
+    {
+        const auto* Pawn = OwnerCharacter();
+        if (!IsValid(Pawn) || Pawn->GetController() != GetOwner() || !Pawn->Hands().CanChangeWearables())
+            return ClientMoveRejected(EGHResult::Blocked);
+    }
+    const auto Result = GH::Inventory::InventoryResult(ChangeInventory([&]
+    {
+        return Snapshot.MoveSlot(From, To, Amount, LayoutVersion);
+    }));
+    if (Result == EGHResult::Success) PublishLayout();
+    else ClientMoveRejected(Result);
+}
+
+void UGHInventoryComponent::ClientMoveRejected_Implementation(EGHResult Reason)
+{
+    MoveFailure = Reason;
 }
 
 void UGHInventoryComponent::ServerSort_Implementation(int32 LayoutVersion)
 {
-    if (Snapshot.Revision && Snapshot.Layout.Sort(LayoutVersion)) GetOwner()->ForceNetUpdate();
+    using namespace GH::Inventory;
+    if (!Snapshot.Revision) return;
+    const auto Result = InventoryResult(ChangeInventory([&] { return Snapshot.Layout.Sort(LayoutVersion); }));
+    if (Result == EGHResult::Success) GetOwner()->ForceNetUpdate();
+    else ClientMoveRejected(Result);
 }
 
 bool UGHInventoryComponent::CanAccessChest() const
@@ -336,7 +436,7 @@ void UGHInventoryComponent::ClientChestResult_Implementation(bool bBuilt)
 int32 UGHInventoryComponent::PreviewTransfer(uint8 Item, bool bToChest) const
 {
     using namespace GH::Inventory;
-    if (Item >= ResourceCount || !Snapshot.CanTransfer() || !CanAccessChest()) return 0;
+    if (Item >= MaterialCount() || !Snapshot.CanTransfer() || !CanAccessChest()) return 0;
     const auto Totals = Snapshot.Layout.Materials();
     if (!Totals) return 0;
     const int32 Held = (*Totals)[Item], Stored = Snapshot.Chest[Item];
@@ -359,7 +459,7 @@ void UGHInventoryComponent::ServerTransfer_Implementation(uint8 Item, bool bToCh
     if (!Snapshot.Revision) return;
     int32 Moved = 0;
     if (auto Totals = Snapshot.Layout.Materials(); Totals && GetOwner()->HasAuthority() &&
-        Item < ResourceCount && Snapshot.CanTransfer() && CanAccessChest())
+        Item < MaterialCount() && Snapshot.CanTransfer() && CanAccessChest())
     {
         int32& Held = (*Totals)[Item];
         int32 Stored = Snapshot.Chest[Item];
@@ -367,13 +467,15 @@ void UGHInventoryComponent::ServerTransfer_Implementation(uint8 Item, bool bToCh
         const int32 Limit = TransferLimit(GetWorld(),Item);
         Moved = TryMove(bToChest ? Held : Stored, bToChest ? Stored : Held,
             Revision, ExpectedRevision, Limit, Snapshot.Limit(Item), Limit);
-        if (Moved && Snapshot.Layout.Reconcile(*Totals) != EChange::Success) Moved = 0;
-        if (Moved)
+        if (Moved && ChangeInventory([&]
         {
+            const auto Result = Snapshot.Layout.Reconcile(*Totals);
+            if (Result != EChange::Success) return Result;
             Snapshot.Chest[Item] = Stored;
             Snapshot.Revision = Revision;
-            GetOwner()->ForceNetUpdate();
-        }
+            return EChange::Success;
+        }) != EChange::Success) Moved = 0;
+        if (Moved) GetOwner()->ForceNetUpdate();
     }
     ClientTransferResult(Item, Moved, Snapshot.Revision);
 }
@@ -381,7 +483,7 @@ void UGHInventoryComponent::ServerTransfer_Implementation(uint8 Item, bool bToCh
 void UGHInventoryComponent::ClientTransferResult_Implementation(uint8 Item, int32 Moved, int32 ServerRevision)
 {
     using namespace GH::Inventory;
-    TransferFeedback = Moved && Item < ResourceCount ?
+    TransferFeedback = Moved && Item < MaterialCount() ?
         FText::FromString(FString::Printf(TEXT("已转移 %d 份%s"), Moved, GH::Inventory::MaterialName(Item))) :
         NSLOCTEXT("GHInventory", "Stale", "库存已变化，请重试");
     ConfirmedRevision = ServerRevision;
@@ -391,6 +493,7 @@ void UGHInventoryComponent::ClientTransferResult_Implementation(uint8 Item, int3
 bool UGHInventoryComponent::ApplyMaterial(GH::Inventory::EResource Item, int32 Amount, int32 ExpectedRevision)
 {
     GH::Inventory::FAmounts Delta{};
+    if (Item >= GH::Inventory::MaterialCount()) return false;
     Delta[Item] = Amount;
     FText Error;
     return ApplyMaterials(Delta,ExpectedRevision,Error);
@@ -406,7 +509,7 @@ bool UGHInventoryComponent::ApplyMaterials(const GH::Inventory::FAmounts& Amount
         return false;
     }
     if (Amounts == FAmounts{}) return true;
-    const auto Result = Snapshot.PlanMaterials(Amounts);
+    const auto Result = ChangeInventory([&] { return Snapshot.PlanMaterials(Amounts); });
     if (Result == EChange::Success)
     {
         GetOwner()->ForceNetUpdate();
@@ -414,6 +517,10 @@ bool UGHInventoryComponent::ApplyMaterials(const GH::Inventory::FAmounts& Amount
     }
     if (Result == EChange::Insufficient)
         Error = NSLOCTEXT("GHInventory", "Short", "材料不足，请先采集或从箱子取出");
+    else if (Result == EChange::Exhausted)
+        Error = INVTEXT("本局库存操作次数已达上限");
+    else if (Result == EChange::DeliveryBlocked)
+        Error = INVTEXT("请先移出材料，为工单成品或退料留出空间");
     else if (Result == EChange::NoCapacity)
         Error = NSLOCTEXT("GHInventory", "Full", "背包容量不足，可在自己建造的箱子旁按 E 存放");
     else if (Result == EChange::NoSlot)

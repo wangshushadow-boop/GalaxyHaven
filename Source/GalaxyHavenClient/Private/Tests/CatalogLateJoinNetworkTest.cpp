@@ -40,6 +40,11 @@ namespace GH::CatalogLateJoin
 
         bool Tick()
         {
+            const auto* BuyMetalPrice = GH::Debug::Find(TEXT("Economy.BuyMetalPrice"));
+            const auto* OrderWood = GH::Debug::Find(TEXT("Crafting.OrderWood"));
+            const auto* OrderPlanks = GH::Debug::Find(TEXT("Crafting.OrderPlanks"));
+            const auto* MillWoodKey = GH::Debug::Find(TEXT("Crafting.MillWood"));
+            if (!BuyMetalPrice || !OrderWood || !OrderPlanks || !MillWoodKey) return Fail(TEXT("未找到测试所需的报价参数"));
             if (FPlatformTime::Seconds() - Started > 120.) return Fail(TEXT("等待同步超时"));
             auto* World = GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
             auto* PC = World ? World->GetFirstPlayerController() : nullptr;
@@ -109,7 +114,7 @@ namespace GH::CatalogLateJoin
             {
                 if (J.Order.Stage != EGHOrder::Running || J.Order.Id != 1 || J.Order.DefinitionId != RecipeId || J.Order.Produced(Inventory::Plank) != 1)
                     return Fail(TEXT("旧工单未按开工时配方锁定"));
-                Edit = Service->Submit({{P::BuyMetalPrice,18}});
+                Edit = Service->Submit({{BuyMetalPrice->Id,18}});
                 if (!Edit) return Fail(TEXT("调参提交失败"));
                 Step = EStep::TuneRecipe;
                 return false;
@@ -121,7 +126,7 @@ namespace GH::CatalogLateJoin
                 if (!Catalog.Shops.Revision) return false;
                 if (Price->Coins != -18 || Recipe->Quantity.Get(World) != 1 || MillWood != 4 || !QuotesMatch(1, 0, 0))
                     return Fail(TEXT("商品调价影响了配方或设施"));
-                Edit = Service->Submit({{P::OrderWood,3},{P::OrderPlanks,5}});
+                Edit = Service->Submit({{OrderWood->Id,3},{OrderPlanks->Id,5}});
                 if (!Edit) return Fail(TEXT("超限配方提交失败"));
                 Step = EStep::RejectRecipe;
                 return false;
@@ -133,7 +138,7 @@ namespace GH::CatalogLateJoin
                 if (Refusal.Status != TEXT("Invalid") || !Refusal.Detail.Contains(TEXT("Recipes.Quantity")) ||
                     Refusal.Revision != 0 || Catalog.Recipes.Revision != 0 || Recipe->Quantity.Get(World) != 1)
                     return Fail(TEXT("超限配方未整批拒绝或影响了旧报价"));
-                Edit = Service->Submit({{P::OrderPlanks,3}});
+                Edit = Service->Submit({{OrderPlanks->Id,3}});
                 if (!Edit) return Fail(TEXT("配方调参提交失败"));
                 Step = EStep::TuneFacility;
                 return false;
@@ -144,21 +149,21 @@ namespace GH::CatalogLateJoin
                 if (Service->Last().Status != TEXT("Applied")) return Fail(*Service->Last().Status);
             }
             const auto* Store = Service->Tuning();
-            if (!Store || !Store->Revision(P::BuyMetalPrice) || !Store->Revision(P::OrderPlanks)) return false;
+            if (!Store || !Store->Revision(BuyMetalPrice->Id) || !Store->Revision(OrderPlanks->Id)) return false;
             // 调参回执与公开目录分别复制。等到两者都到达，再核对显示值和提交版本。
-            if (Catalog.Shops.Revision != Store->Revision(P::BuyMetalPrice) ||
-                Catalog.Recipes.Revision != Store->Revision(P::OrderPlanks)) return false;
+            if (Catalog.Shops.Revision != Store->Revision(BuyMetalPrice->Id) ||
+                Catalog.Recipes.Revision != Store->Revision(OrderPlanks->Id)) return false;
             if (Step == EStep::TuneFacility)
             {
                 if (Price->Coins != -18 || Recipe->Quantity.Get(World) != 3 || MillWood != 4 ||
-                    Store->Revision(P::MillWood) || !QuotesMatch(1, 1, 0))
+                    Store->Revision(MillWoodKey->Id) || !QuotesMatch(1, 1, 0))
                     return Fail(TEXT("配方调参不应改变设施用料或报价版本"));
-                Edit = Service->Submit({{P::MillWood,3}});
+                Edit = Service->Submit({{MillWoodKey->Id,3}});
                 if (!Edit) return Fail(TEXT("设施调参提交失败"));
                 Step = EStep::Sync;
                 return false;
             }
-            if (!Store->Revision(P::MillWood) || Catalog.Facilities.Revision != Store->Revision(P::MillWood)) return false;
+            if (!Store->Revision(MillWoodKey->Id) || Catalog.Facilities.Revision != Store->Revision(MillWoodKey->Id)) return false;
             if (Price->Coins != -18 || Recipe->Quantity.Get(World) != 3 || MillWood != 3 || !QuotesMatch(1, 1, 1))
                 return Fail(TEXT("商品、配方或设施未独立同步数值和报价版本"));
 

@@ -1,4 +1,5 @@
 #include "Galaxy/GHInventoryGameMode.h"
+#include "Inventory/GHItemCatalog.h"
 #include "Journey/GHJourney.h"
 #include "Combat/GHSwordGuard.h"
 #include "Building/GHBlueprintComponent.h"
@@ -111,7 +112,7 @@ void AGHInventoryPlayerController::BeginPlay()
         if (GH::Players::IsLoopback(GetNetConnection()))
             Ticket = FPlatformMisc::GetEnvironmentVariable(TEXT("GH_PLAYER_TICKET"));
 #endif
-        ServerIdentify(Ticket);
+        ServerIdentify(Ticket, GH::Pack::ItemCatalogVersion());
     }
     Super::BeginPlay();
 }
@@ -128,11 +129,14 @@ void AGHInventoryPlayerController::ReceivedPlayer()
     }
 }
 
-void AGHInventoryPlayerController::ServerIdentify_Implementation(const FString& Ticket)
+void AGHInventoryPlayerController::ServerIdentify_Implementation(const FString& Ticket, int32 ItemsVersion)
 {
     if (!LoginTimer.IsValid()) return;
     GetWorldTimerManager().ClearTimer(LoginTimer);
     auto* Mode = GetWorld()->GetAuthGameMode<AGHInventoryGameMode>();
+    // 必须在恢复库存前核对材料下标和装备能力。客户端不提交实际容量。
+    if (!ItemsVersion || ItemsVersion != GH::Pack::ItemCatalogVersion())
+        return RejectLanding(INVTEXT("物品目录版本不一致，请更新客户端与专服配置。"));
     if (!Mode || !Mode->Join(*this,Ticket))
         return RejectLanding(INVTEXT("玩家身份无效或已在线，请检查本局玩家槽。"));
     if (auto* State = GetWorld()->GetGameState<AGHGalaxyGameState>()) State->Home().Open();

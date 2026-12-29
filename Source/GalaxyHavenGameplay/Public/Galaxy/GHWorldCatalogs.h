@@ -8,8 +8,6 @@
 #include "Rewards/GHLootTable.h"
 #include "GHWorldCatalogs.generated.h"
 
-class UGHDebugTuning;
-
 // 专服发布本世界的公共目录。各目录按自身版本复制，不包含玩家的个人进度。
 UCLASS()
 class GALAXYHAVENGAMEPLAY_API UGHWorldCatalogs : public UActorComponent
@@ -29,7 +27,7 @@ public:
 
 private:
     friend class FGHWildTacticTest;
-    void OnTuned(EGHParam Id, UGHDebugTuning* Store);
+    void OnTuned(EGHParam Id);
 
     UPROPERTY(Replicated)
     FGHOffers OfferCatalogs;

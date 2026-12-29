@@ -75,7 +75,7 @@ bool FGHRewardDeliveryTest::RunTest(const FString&)
         !Bag.Quantity(Inventory::Wood) && Summary.Pending == 2 && Queue.CanCollect(Summary));
     FGHOffer Line;
     Line.Kind = EGHOfferKind::Buy;
-    Line.Item = Inventory::Wood;
+    Line.ProductId = int32(Pack::EEntry::Wood);
     Line.Quantity.Constant = 2;
     Line.UnitPrice.Constant = 3;
     int64 Coins = 7;

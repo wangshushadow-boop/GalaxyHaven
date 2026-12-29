@@ -23,7 +23,6 @@ namespace GH::ItemVariantTest
 {
     using Pack::EEntry;
     constexpr EEntry Practice = EEntry(128);
-    constexpr EEntry Helmet = EEntry(129);
     enum class EStep { Meet, Wear, Variant, Press, Swap, Second, Late, Cancel, Return,
         Camp, Approach, Strike, Drain, Replay, Guard, RaiseAgain, Riposte, Stale, Kill };
 
@@ -179,12 +178,15 @@ namespace GH::ItemVariantTest
                 if (Other->GetLocalRole() == ROLE_SimulatedProxy && Other->GetPlayerState()) { Peer = Other; break; }
             if (!Peer) return false;
             const auto& Layout = Bag->GetSnapshot().Layout;
+            const auto* Helmet = Pack::FindItem(TEXT("PracticeHelmet"));
+            if (!Helmet || Helmet->Slot != Pack::EWearSlot::Helmet) return Fail(TEXT("缺少测试头盔定义"));
+            const int32 Head = Pack::WearSlot(Helmet->Slot);
             if (Step == EStep::Meet)
             {
                 if (bKill && !TestTuning::Ready(*PC, Test, TuningRequest, {{EGHParam::TrainHealth, 52}}))
                     return Test.HasAnyErrors();
                 Version = Pack::ItemCatalogVersion();
-                if (Version != Game->Catalogs().ItemVersion() || !Layout.Has(Practice) || !Layout.Has(Helmet))
+                if (Version != Game->Catalogs().ItemVersion() || !Layout.Has(Practice) || !Layout.Has(Helmet->Entry))
                     return Fail(TEXT("目录版本或初始物品不一致"));
                 bDriver = Local->GetPlayerState()->GetPlayerId() < Peer->GetPlayerState()->GetPlayerId();
                 if (!Local->GetCharacterMovement()->IsMovingOnGround() || !Pair.Ready(*Local, *Peer, bDriver)) return false;
@@ -192,12 +194,12 @@ namespace GH::ItemVariantTest
                 JournalBefore = Journey->State().Revision;
                 if (Journey->State().Loot.Pending) return Fail(TEXT("开局已有掉落"));
                 if (!bDriver) { Step = EStep::Variant; return false; }
-                HelmetIndex = Layout.Slots.IndexOfByPredicate([](const auto& Cell) { return Cell.Item() == Helmet; });
+                HelmetIndex = Layout.Slots.IndexOfByPredicate([Helmet](const auto& Cell) { return Cell.Item() == Helmet->Entry; });
                 if (!Layout.IsBagSlot(HelmetIndex)) return Fail(TEXT("头盔不在普通背包"));
                 HelmetInstance = Layout.Slots[HelmetIndex].InstanceId;
                 // 同一版本先投错槽再投正确槽，只有拒绝未改变状态时第二个请求才能成功。
-                Bag->ServerMove(HelmetIndex, Pack::WearSlot(EEntry::Armor), 1, BagVersion);
-                Bag->ServerMove(HelmetIndex, Pack::WearSlot(EEntry::Helmet), 1, BagVersion);
+                Bag->ServerMove(HelmetIndex, Pack::WearSlot(Pack::EWearSlot::Armor), 1, BagVersion);
+                Bag->ServerMove(HelmetIndex, Head, 1, BagVersion);
                 Step = EStep::Wear;
                 return false;
             }
@@ -223,7 +225,7 @@ namespace GH::ItemVariantTest
             case EStep::Wear:
                 if (Layout.Version == BagVersion || Peer->HeldItem() != EGHHeldItem::Empty) return false;
                 if (Layout.Version != BagVersion + 1 || !HelmetInstance ||
-                    Layout.Slots[Pack::Cells].InstanceId != HelmetInstance || Layout.Slots[HelmetIndex].Item() != EEntry::Helmet)
+                    Layout.Slots[Head].InstanceId != HelmetInstance || Layout.Slots[HelmetIndex].Item() != EEntry::Helmet)
                     return Fail(TEXT("错误槽位被接受或替换丢失实例"));
                 Local->Hands().EquipEntry(Practice);
                 Step = EStep::Variant;

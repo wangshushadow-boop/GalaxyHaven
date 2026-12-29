@@ -1,0 +1,14 @@
+Name,Key,Value,Comment
+GearMetal,Crafting.GearMetal,1,制作勘探背包所需金属份数
+GearPlank,Crafting.GearPlank,1,制作勘探背包所需木板份数
+MillWood,Crafting.MillWood,4,建造一座锯木厂所需木材份数
+OrderDurationMs,Crafting.OrderDurationMs,3000,锯木厂每单加工木板所需时间，单位毫秒
+OrderPlanks,Crafting.OrderPlanks,1,锯木厂每单加工完成产出的木板份数
+OrderWood,Crafting.OrderWood,2,锯木厂每单加工木板消耗的木材份数
+BuyBrickPrice,Economy.BuyBrickPrice,10,向营地购买每份砖块的星币价格
+BuyMetalPrice,Economy.BuyMetalPrice,15,向营地购买每份金属的星币价格
+SellMetalCount,Economy.SellMetalCount,2,向营地出售金属时每笔交易的份数
+SellMetalPrice,Economy.SellMetalPrice,10,向营地出售每份金属获得的星币
+SellWoodCount,Economy.SellWoodCount,2,向营地出售木材时每笔交易的份数
+SellWoodPrice,Economy.SellWoodPrice,2,向营地出售每份木材获得的星币
+BuyFiberPrice,Economy.BuyFiberPrice,1,仅物品联测使用

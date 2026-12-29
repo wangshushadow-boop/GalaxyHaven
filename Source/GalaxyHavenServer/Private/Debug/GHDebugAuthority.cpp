@@ -102,9 +102,9 @@ namespace GH::Debug
         {
             if (Batch.Session != Writer.Session)
                 return Reject(Batch,TEXT("Denied"),TEXT("调试会话已过期"));
-            if (Batch.Request <= 0 || Batch.Changes.Num() > 64 || Batch.Command.Len() > 64)
+            if (Batch.Request <= 0 || Batch.Changes.Num() > GH::Debug::MaxBatchChanges || Batch.Command.Len() > 64)
                 return Reject(Batch,TEXT("Invalid"),TEXT("编号或批次长度无效"));
-            const int32 Revision = !Batch.Changes.IsEmpty() && Batch.Changes[0].Index < uint16(P::Count)
+            const int32 Revision = !Batch.Changes.IsEmpty() && GH::Debug::Valid(Batch.Changes[0].Id())
                 ? Store.Revision(Batch.Changes[0].Id()) : 0;
             // 授权后先查原始请求，允许基版已经过期的包重取回执。
             if (Batch.Request <= Writer.Highest)
@@ -148,7 +148,7 @@ namespace GH::Debug
             {
                 for (const auto& Change : Batch.Changes)
                 {
-                    if (Change.Index >= uint16(P::Count)) continue;
+                    if (!GH::Debug::Valid(Change.Id())) continue;
                     const P Id = Change.Id();
                     Delta += FString::Printf(TEXT(" %s=%.17g->%.17g%s"),Def(Id).Key,Store.Get(Id),
                         Change.Reset ? Store.Baseline(Id) : Change.Value, Change.Reset ? TEXT("(reset)") : TEXT(""));
